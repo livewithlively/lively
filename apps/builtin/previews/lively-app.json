@@ -1,0 +1,21 @@
+{
+  "$schema": "https://dev.lvly.io/ui/lively-app.schema.json",
+  "id": "previews",
+  "title": "미리보기",
+  "version": "0.1.0",
+  "publisher": {
+    "name": "Lively"
+  },
+  "instances": {
+    "project": "global",
+    "multiplicity": "single"
+  },
+  "system": {
+    "renderer": "previews",
+    "route": "#/previews"
+  },
+  "permissions": {
+    "scopes": [],
+    "tools": []
+  }
+}

@@ -1,5 +1,7 @@
 // ───────────────────────────────────────────────────────────────────────────
 // org_hook 소스 (event=UserPromptSubmit·PreCompact·PostToolUse·Stop) — 시드 훅 knowledge-recall · knowledge-recall-compact · knowledge-recall-deliver · knowledge-recall-stop.
+//  lively-hook-order: free — 이 훅은 앞 훅의 결과(프로젝트 붙이기 · 자료 받기)에 기대지 않고, 뒤 훅도 이 훅에 기대지 않는다.
+//   그래서 러너가 뜨자마자 다른 훅과 함께 돈다(run-custom.mjs «차례가 필요 없는 훅» · #6793). 출력 자리는 종전 그대로다.
 //  ⚠ 키트 번들 파일 아님. run-custom.mjs 가 매 세션 게이트웨이에서 fetch 해 임시 .mjs(ESM)로 실행한다.
 //  하는 일: 입력 프롬프트와 **의미적으로 가까운 팀 지식 인덱스**를 주입(벡터검색 #172, proactive 회수).
 //   게이트웨이 /api/ui/knowledge/recall(text, prev) 이 **절대 관련도 게이팅** → 무관 프롬프트엔 무주입(노이즈 억제). 기준선·건수·질의는 서버가 정한다(#5204 — 되돌릴 때 훅을 안 바꿔도 된다).
@@ -93,6 +95,18 @@ const pendingFileOf = (seenFile) => (seenFile ? seenFile.replace(/\.recall-seen$
 //   (꺼진 워크스페이스에서 대화 기록을 읽고 보내지 않게). 대화의 첫 요청은 앞 대화가 없으니 표시가 없어도 잃는 것이 없다.
 const modeFileOf = (seenFile) => (seenFile ? seenFile.replace(/\.recall-seen$/, ".recall-v2") : null);
 const readMode = (file) => { try { return fs.readFileSync(file, "utf8").trim(); } catch { return ""; } };
+// 할 일이 없다는 표(#6793 — 읽는 쪽 규칙은 kit/hooks/hook-skip.mjs ②) — «이 이벤트들에서 · ms 동안 · 이 파일들이 이대로면» 러너가 이 훅을 띄우지 않는다.
+//  자리(LIVELY_HOOK_IDLE_FILE)는 러너가 준다. 안 주면(옛 러너 · 막는 이벤트) 아무것도 적지 않는다 = 종전처럼 늘 뜬다.
+const idle = (events, ms, paths = []) => {
+  const file = String(process.env.LIVELY_HOOK_IDLE_FILE || "").trim();
+  if (!file) return;
+  const at = Date.now(), tmp = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  try { fs.writeFileSync(tmp, JSON.stringify({ at, until: at + ms, events, paths }), { mode: 0o600 }); fs.renameSync(tmp, file); }
+  catch { try { fs.rmSync(tmp, { force: true }); } catch { /* 표가 안 남으면 다음에 또 뜰 뿐이다 */ } }
+};
+//  전달 두 판(도구 뒤 · 턴 끝)은 기다리는 소환이 없으면 할 일이 없다 — 다음 요청이 pending 파일을 만들면 표가 저절로 무효가 된다.
+//   pf 가 없으면(하위 에이전트 · 나중 전달을 안 쓰는 하네스) 이 대화에선 생길 일이 없다.
+const restDeliver = (pf = null) => idle(["PostToolUse", "Stop"], 60 * 60_000, pf ? [[pf, null, null]] : []);
 const PENDING_KEEP_MS = 3 * 60_000;   // 이보다 오래된 것은 지난 일이다 — 넣지 않는다
 const DELIVER_FETCH_MS = 1500;        // 도구 호출마다 도는 판이라 짧게 — 못 받으면 다음 도구 호출이 다시 묻는다
 const STOP_WAIT_MS = 3000;            // 턴 끝 — 아직 고르는 중이면 게이트웨이가 이만큼 기다려 준다(이 턴의 마지막 기회다)
@@ -273,11 +287,11 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
 
   // #6183 v2 — 첫 도구 호출: 게이트웨이가 뒤에서 고른 소환을 받아 넣는다. 적어 둔 것이 없으면 파일 하나만 보고 끝난다(망에 안 나간다).
   if (input.hook_event_name === "PostToolUse") {
-    if (!CAN_DEFER) return;
+    if (!CAN_DEFER) { restDeliver(); return; }
     const pf = pendingFileOf(seenFile);
-    if (!pf) return;
+    if (!pf) { restDeliver(); return; }
     let pend;
-    try { pend = JSON.parse(fs.readFileSync(pf, "utf8")); } catch { return; }
+    try { pend = JSON.parse(fs.readFileSync(pf, "utf8")); } catch { if (!fs.existsSync(pf)) restDeliver(pf); return; }
     const id = Number(pend && pend.id), at = Number(pend && pend.at);
     const drop = () => {   // 이 id 를 아직 들고 있을 때만 지운다 — 그 사이 새 요청이 새 id 를 적었을 수 있다
       try { const cur = JSON.parse(fs.readFileSync(pf, "utf8")); if (Number(cur && cur.id) === id) fs.rmSync(pf, { force: true }); }
@@ -298,12 +312,12 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
   //  넣을 것이 있으면 «막기»(decision:block)로 이유에 실어 모델이 한 번 더 보게 한다 — 러너가 그것만 하네스에 넘긴다.
   //  이미 한 번 이어 가게 한 턴(stop_hook_active)이면 묻지도 않는다. 받든 못 받든 이 요청의 기다림은 여기서 끝낸다.
   if (input.hook_event_name === "Stop") {
-    if (!CAN_DEFER) return;
+    if (!CAN_DEFER) { restDeliver(); return; }
     if (input.stop_hook_active === true || input.stopHookActive === true) return;
     const pf = pendingFileOf(seenFile);
-    if (!pf) return;
+    if (!pf) { restDeliver(); return; }
     let pend;
-    try { pend = JSON.parse(fs.readFileSync(pf, "utf8")); } catch { return; }
+    try { pend = JSON.parse(fs.readFileSync(pf, "utf8")); } catch { if (!fs.existsSync(pf)) restDeliver(pf); return; }
     const id = Number(pend && pend.id), at = Number(pend && pend.at);
     const drop = () => {
       try { const cur = JSON.parse(fs.readFileSync(pf, "utf8")); if (Number(cur && cur.id) === id) fs.rmSync(pf, { force: true }); }

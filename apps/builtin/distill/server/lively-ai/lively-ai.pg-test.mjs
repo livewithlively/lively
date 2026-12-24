@@ -256,7 +256,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     play((b) => (mine(b).includes(bad) ? { next: "error", code: "model_refused", fault: "source", message: "거절" } : skipAll(b)));
     const sets = []; for (let i = 0; i < 4; i++) { const { rows } = await go(); sets.push([cloud.seen.flatMap(mine), rows.map((r) => r.status)]); cloud.seen = []; }
     assert.deepEqual(sets, [[[bad, good], ["failed"]], [[bad, good], ["failed"]], [[bad], ["done"]], [[good], ["done"]]]); assert.deepEqual(await waiting(bad, good), []); assert.deepEqual(await trouble(), {});
-    assert.match((await tasks()).find((t) => t.result?.given_up)?.result.notes.join(), /3번 다루지 못해 넘김: 거절/); assert.equal((await go()).rows.length, 0);
+    assert.match((await tasks()).find((t) => t.result?.given_up)?.result.notes.join(), /3번 다루지 못해 넘김\(자료 \d+\): 거절/); assert.equal((await go()).rows.length, 0);
     const touch = () => sql(W1, `UPDATE source SET updated_at = now() WHERE id = $1`, [bad]); await touch(); cloud.seen = []; await go(); assert.deepEqual([cloud.seen.flatMap(mine), await trouble()], [[bad], { [bad]: 1 }]);
     await go(); assert.deepEqual(await trouble(), { [bad]: 2 }); await touch(); await go(); assert.deepEqual(await trouble(), { [bad]: 1 }, "넘기기 전에 바뀌어도 처음부터 센다");
   });
@@ -304,6 +304,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     play(ask("s", { id: "q", kind: "read", names: ["doc-open"] }), done({ items: [{ op: "append", name: "doc-open", title: null, body: "한 번만", sources: [s[0]], why: null }, create("둘째", [s[1]])] }));
     await boom("knowledge", "NEW.name = '둘째'", async () => { await cron(); await until("첫 글이 저장된다", async () => (await text("doc-open")).version > v); await new Promise((r) => setTimeout(r, 150)); });
     const [b] = await batches(); assert.deepEqual([Object.values(b.saved), await text("둘째"), (await task(b.task)).status], [["doc-open"], undefined, "running"]);
+    await sql(W1, `UPDATE org_distill_batch SET reply = reply - 'missed'`);   // 새 칸을 모르던 판이 받아 둔 답이어도 이어받는다
     const calls = cloud.seen.length; await tidyUp(); await quiet(); assert.equal(cloud.seen.length, calls, "받아 둔 결과로 마저 저장한다"); assert.ok(await text("둘째"));
     assert.deepEqual([(await text("doc-open")).body_md, (await text("doc-open")).version], ["열린 본문\n\n한 번만", v + 1]); const t = await task(b.task); assert.deepEqual([t.status, t.result.append, t.result.create], ["done", 1, 1]);
     await sql(W1, `UPDATE knowledge SET body_md = '열린 본문' WHERE name = 'doc-open'`);
@@ -404,8 +405,15 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
   await step("★ G9 라이블리 AI 배치를 열지 못해도 다른 업무는 돌고, 반쯤 열린 것이 남지 않는다", async () => {
     await wipe(); await by("lively"); await lane("a", { priority: 2 }); await lane("b", { by: "account", priority: 1 }); const s = await source("a"); await source("b"); await source("기타");
     await boom("org_distill_batch", "true", async () => { const { rows, summary } = await go(); assert.deepEqual(rows.map((r) => r.marker), ["cron:all#b"]); assert.deepEqual(summary.batches.filter((b) => b.by === "lively").map((b) => [b.distiller, b.status]), [["a", "error"], [null, "error"]]); }); assert.deepEqual([await waiting(s), await batches()], [[s], []]);
-    await sql(W1, `DELETE FROM org_task`); await own.query(`ALTER TABLE org_stranded_seen RENAME TO org_stranded_seen_away`);
-    try { const { rows, summary } = await go(); assert.deepEqual(rows.map((r) => r.marker), ["cron:all#b"], "고르다 실패한 것은 라이블리 AI가 맡은 쪽뿐이다"); assert.deepEqual(summary.lane_errors.map((e) => e.distiller), ["a", "맡은 업무가 없는 자료"]); } finally { await own.query(`ALTER TABLE org_stranded_seen_away RENAME TO org_stranded_seen`); }
+    await sql(W1, `DELETE FROM org_task`); await own.query(`ALTER TABLE org_distill_trouble RENAME TO org_distill_trouble_away`);
+    try { const { rows, summary } = await go(); assert.deepEqual(rows.map((r) => r.marker), ["cron:all#b"], "고르다 실패한 것은 라이블리 AI가 맡은 쪽뿐이다"); assert.deepEqual(summary.lane_errors.map((e) => e.distiller), ["a", "맡은 업무가 없는 자료"]); } finally { await own.query(`ALTER TABLE org_distill_trouble_away RENAME TO org_distill_trouble`); }
+  });
+  await step("G11 고치는 중인 파일은 라이블리 AI로 돌 때도 기다린다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const f = await source("a"); await sql(W1, `UPDATE source SET external_system = 'local', updated_at = now() - interval '2 hours' WHERE id = $1`, [f]);
+    play(skipAll); await go(); assert.equal(cloud.seen.length > 0, true, "처음 보는 파일은 낸다");
+    await sql(W1, `UPDATE org_distiller_seen SET seen_at = now() - interval '90 minutes' WHERE source_id = $1`, [f]); await sql(W1, `UPDATE source SET updated_at = now() - interval '10 minutes' WHERE id = $1`, [f]);
+    play(skipAll); assert.deepEqual([(await go()).rows.length, cloud.seen.length], [0, 0], "10분 전에 고친 파일");
+    await sql(W1, `UPDATE source SET updated_at = now() - interval '61 minutes' WHERE id = $1`, [f]); play(skipAll); assert.equal((await go()).rows.length, 1, "한 시간이 지난 파일");
   });
   await step("G10 사람이 방금 쓴 글에 근거를 이었다고 그 글을 고칠 수 있게 되지는 않는다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const s = await source("a"); await sql(W1, `INSERT INTO knowledge(name, title, body_md, visibility, type) VALUES('방금-글', '방금', '사람이 쓴 말', 'open', 'reference')`);
@@ -419,6 +427,56 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     await wipe(); await lane("a", { by: "lively" }); const m = await source("a"), fix = (was, now) => ({ op: "edit", name: "만든-글", title: null, edits: [{ old: was, new: now }], sources: [m], why: null });
     play(done({ items: [create("만든-글", [m], { body: "화요일에 한다" }), create("doc-open", [m])] }), done({ items: [fix("화요일", "수요일")] })); const { rows: [one] } = await go(); assert.deepEqual([(await text("만든-글")).body_md, one.result.edit], ["수요일에 한다", 1]);
     await sql(W1, `UPDATE source SET body_md = '목요일로 바뀌었다', updated_at = now() WHERE id = $1`, [m]); play(ask("s", { id: "r", kind: "read", names: ["만든-글"] }), done({ items: [fix("수요일", "목요일")] })); await go(); assert.deepEqual([cloud.seen[1].answers[0].docs[0].can, (await text("만든-글")).body_md], ["edit", "목요일에 한다"]);
+  });
+
+  await step("G12 웹 문서는 글만 뽑아 보낸다 — 앞을 채운 꾸밈 코드에 밀려 글이 빠지지 않는다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const junk = "a{src:url(data:font/woff2;base64," + "QUJD".repeat(70_000) + ")}", put = (id, title, body) => sql(W1, `UPDATE source SET title = $2, body_md = $3 WHERE id = $1`, [id, title, body]);
+    const big = await source("a"), head = await source("a"), md = await source("a"), stub = await source("a"), chat = await source("a"), app = await source("a");
+    const said = "<@U0ABC123> 이 링크 <https://acme.com/a|보고서> 확인하고 고쳐 주세요 index.html", spa = "<html><head><title>흐름지도</title></head><body><div id=\"root\"></div><script>{\"글\":\"본문\"}</script></body></html>";
+    await put(chat, said, said); await put(app, "앱.html", spa);
+    await put(big, "흐름지도.html", `<!doctype html><html><head><style>${junk}</style></head><body><h1>흐름지도</h1><p>화면은 113개다. 값은 1 &lt; 2 다.</p></body></html>`); await put(head, "이름 없는 문서", "<html><body><p>결정: 월요일에 연다</p></body></html>");
+    await put(md, "메모.md", "표시 <b> 는 그대로 둔다"); await put(stub, "받지못함.html", "[BINARY] filename=받지못함.html mime=text/html size=10 url=#/f?root=shared&path=x");
+    play(skipAll); await go(); const got = Object.fromEntries(cloud.seen[0].sources.map((x) => [x.id, x]));
+    assert.match(got[big].body, /흐름지도[\s\S]*화면은 113개다\. 값은 1 < 2 다\./); assert.ok(got[big].body.length < 200, `꾸밈 코드가 남았다: ${got[big].body.length}자`); assert.deepEqual([got[big].cut, got[big].marks.includes("html_text")], [false, true]);
+    assert.deepEqual([got[head].body.trim(), got[head].marks.includes("html_text")], ["결정: 월요일에 연다", true]); assert.deepEqual([got[md].body, got[md].marks.includes("html_text")], ["표시 <b> 는 그대로 둔다", false]); assert.deepEqual([got[stub].body, got[stub].marks.includes("html_text"), got[stub].file.name], ["[BINARY]", false, "받지못함.html"]);
+    assert.match(got[chat].body, /<https:\/\/acme\.com\/a\|보고서> 확인하고 고쳐 주세요 index\.html$/); assert.equal(got[chat].marks.includes("html_text"), false, "이름이 .html 로 끝날 뿐인 글은 그대로 보낸다"); assert.deepEqual([got[app].body, got[app].marks.includes("html_text")], [spa, false]);
+  });
+
+  await step("G13 사람이 확인한 뒤에 쓰는 곳인지 알려 준다 — 아니면 검토 대기로 낸 글을 볼 사람이 없다", async () => {
+    const sent = async () => { await wipe(); await lane("a", { by: "lively" }); await source("a"); play(skipAll); await go(); const w = cloud.seen[0].workspace; return [w.review, /pending 금지/.test(w.policy)]; }, rule = (action, on = true) => sql(W1, `INSERT INTO org_ingest_policy(action, enabled) VALUES($1, $2)`, [action, on]);
+    try {
+      assert.deepEqual(await sent(), [false, true], "규칙이 없다"); await rule("auto"); await rule("confirm", false); assert.deepEqual(await sent(), [false, true], "켜진 확인 규칙이 없다");
+      await rule("confirm"); assert.deepEqual(await sent(), [true, false], "확인 규칙이 켜져 있다");
+    } finally { await sql(W1, `DELETE FROM org_ingest_policy`); }
+  });
+
+  await step("G14 원문과 견주어 뺀 말은 실행 기록에 남긴다 — 잠긴 자료의 것은 적지 않는다", async () => {
+    const run = async (o) => { await wipe(); await lane("a", { by: "lively", ...(o.who ? { requester: "u1" } : {}) }); const s = await source("a", o); play(done({ items: [{ ...create("뺀-글", [s]), dropped: "금요일에 배포한다" }, create("그냥-글", [s])] })); return (await go()).rows[0].result.notes; };
+    assert.deepEqual(await run({}), ["뺀-글에서 뺀 말(원문에서 확인하지 못함): 금요일에 배포한다"]); assert.deepEqual(await run({ who: ["u1", "u2"] }), []);
+    //  많아도 다른 까닭을 밀어내지 않고, 길어도 자르지 않는다
+    await wipe(); await lane("a", { by: "lively" }); const s = [await source("a", { age: 2 }), await source("a", { age: 1 })], long = "가".repeat(500);
+    play(done({ items: [...Array(8)].map((_, i) => ({ ...create(`글-${i}`, [s[0]]), dropped: long })), skipped: [{ sources: [s[1]], why: "잡담" }] })); const { notes } = (await go()).rows[0].result;
+    assert.equal(notes.length, 7); assert.equal(notes[0], "넘김 1건: 잡담"); assert.ok(notes[1].endsWith(long)); assert.equal(notes[6], "뺀 말이 있는 글이 3개 더 있다");
+  });
+
+  await step("★ G15 다 쓰지 못한 자료는 된 글로 끝내고, 쓰지 못한 내용을 기록에 남긴다", async () => {
+    const lost = (s, why = "failed") => [{ sources: [s], why, points: ["요금은 월말에 정한다", "담당은 나래다"] }], fresh = async (o = {}) => { await wipe(); await lane("a", { by: "lively", ...(o.who ? { requester: "u1" } : {}) }); return source("a", o); }, one = async (...turns) => { play(...turns); return (await go()).rows[0]; };
+    let s = await fresh(), t = await one(done({ items: [create("된-글", [s])], missed: lost(s, "cost") })); const said = [`쓰지 못한 내용(자료 ${s} · 한 배치에 쓸 수 있는 비용이 다 됨): 요금은 월말에 정한다 / 담당은 나래다`];
+    assert.deepEqual([t.status, t.result.create, t.result.back, t.result.notes], ["done", 1, 0, said]); assert.match(t.result.summary, /새 글 1건\. 다 쓰지 못한 자료가 있습니다/); assert.ok(!("lost" in t.result));
+    const seen = async (who) => (await tool("org_auto_run_detail", { kind: "d", id: t.id }, who)).notes; assert.deepEqual([await seen("boss"), await seen("u1")], [said, []], "자료의 내용이라 관리자와 실행 계정에게만 보인다");
+    assert.deepEqual([(await go()).rows.length, await trouble()], [0, {}], "그 자료는 다시 내지 않고 실패로 세지도 않는다");
+    s = await fresh({ who: ["u1", "u2"] }); t = await one(done({ items: [create("잠긴-된-글", [s])], missed: lost(s) })); assert.deepEqual([t.result.create, t.result.notes], [1, []], "잠긴 자료의 내용은 적지 않는다"); assert.ok(!/다 쓰지 못한/.test(t.result.summary));
+    s = await fresh(); t = await one(done({ missed: lost(s) })); assert.deepEqual([t.result.back, t.result.notes, await trouble()], [1, [], { [s]: 1 }], "글이 하나도 없으면 다루지 못한 것이다");
+    //  저장하지 못해 한 번 더 하는 자료는 거기서 다시 쓴다
+    s = await fresh(); t = await one(done({ items: [create("doc-open", [s])], missed: lost(s) }), done({ items: [create("다시-쓴-글", [s])] }));
+    assert.equal(t.result.create, 1); assert.ok(t.result.notes.some((n) => /저장하지 못함 doc-open/.test(n))); assert.ok(!t.result.notes.some((n) => /쓰지 못한 내용/.test(n)));
+    //  다른 자료 때문에 한 바퀴 더 돌아도 첫 바퀴의 것이 남는다
+    s = await fresh(); const other = await source("a"); t = await one(done({ items: [create("첫-바퀴-글", [s]), create("doc-open", [other])], missed: lost(s) }), done({ items: [create("둘째-바퀴-글", [other])] }));
+    assert.deepEqual([cloud.seen.length, t.result.create, t.result.notes[0].startsWith(`쓰지 못한 내용(자료 ${s} · 끝내 쓰지 못함)`)], [2, 2, true]);
+    //  여기 말고는 흔적이 없다 — 다른 까닭이 많아도 밀려나지 않고, 길어도 잘리지 않고, 넘치면 자료 번호라도 남는다
+    s = await fresh(); const chat = await source("a"), full = { sources: [s], why: "failed", points: [...Array(20)].map((_, i) => `${i}`.padEnd(200, "가")) };
+    t = await one(done({ items: [create("많은-글", [s])], skipped: [...Array(25)].map(() => ({ sources: [chat], why: "잡담" })), missed: [...Array(12)].map(() => full) }));
+    assert.equal(t.result.notes.length, 31); assert.ok(t.result.notes.slice(0, 10).every((n) => n.startsWith("쓰지 못한 내용") && full.points.every((p) => n.includes(p)))); assert.equal(t.result.notes[10], `다 쓰지 못한 자료가 더 있다: ${s}`); assert.match(t.result.notes[11], /^넘김 1건: 잡담/);
   });
 
   // ── 알림, 워크스페이스, 차례 ──
@@ -466,9 +524,9 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     await wipe(); await lane("a"); const s = [await source("a", { thread: "T", age: 9 }), await source("a", { thread: "T" })]; await doc("지난번-글", { from: s[1], body: "화요일 배포 원래 글" }); await doc("앞글의-글", { from: s[0] });
     const all = async () => JSON.stringify([await sql(W1, `SELECT name, version, body_md FROM knowledge ORDER BY name`), await sql(W1, `SELECT * FROM knowledge_source ORDER BY 1, 2`), await tasks(), await waiting(...s), await trouble()]), before = await all();
     const wait = async (id) => { let r; await until("시험이 끝난다", async () => { r = await tool("org_distill_trial_get", { id }); return ["done", "failed"].includes(r.status); }); return r; };
-    play(ask("s", { id: "q", kind: "search", queries: ["화요일 배포"], limit: 5 }, { id: "r", kind: "read", names: ["지난번-글", "앞글의-글"] }), done({ items: [create("지난번-글", [s[1]]), create("doc-open", [s[1]]), { op: "append", name: "앞글의-글", title: null, body: "보탬", sources: [s[1]], why: null }], used: { read_units: 1, items: 0, credits: 0 } }));
+    play(ask("s", { id: "q", kind: "search", queries: ["화요일 배포"], limit: 5 }, { id: "r", kind: "read", names: ["지난번-글", "앞글의-글"] }, { id: "c", kind: "check", items: [create("지난번-글", [s[1]]), create("doc-open", [s[1]])] }), done({ items: [create("지난번-글", [s[1]]), create("doc-open", [s[1]]), { op: "append", name: "앞글의-글", title: null, body: "보탬", sources: [s[1]], why: null }], used: { read_units: 1, items: 0, credits: 0 } }));
     const t = await wait((await tool("org_distill_trial_start", { by: "lively", key: "a", source_ids: [s[1]] })).id), [one, two] = cloud.seen;
-    assert.deepEqual([t.status, t.error, one.purpose, one.run, one.known.map((k) => k.name)], ["done", null, "trial", `t${t.id}`, ["앞글의-글"]]); assert.ok(!two.answers[0].hits.some((h) => h.name === "지난번-글")); assert.deepEqual(two.answers[1].docs.map((d) => d.can ?? "missing"), ["missing", "edit"]);
+    assert.deepEqual([t.status, t.error, one.purpose, one.run, one.known.map((k) => k.name)], ["done", null, "trial", `t${t.id}`, ["앞글의-글"]]); assert.ok(t.result.pace.length > 0 && t.result.pace.every((x, i, l) => x >= (l[i - 1] ?? 0) && x <= t.result.ms), "걸음마다 끝난 때"); assert.deepEqual(t.result.looked.map((l) => l.kind), ["search", "read", "check"]); assert.deepEqual(t.result.looked[2].what.map((w) => [w.name, w.problems.map((x) => x.split(":")[0])]), [["지난번-글", []], ["doc-open", ["name_taken"]]]); assert.match(t.result.looked[2].what[1].problems[0], /^name_taken: ./); assert.ok(!two.answers[0].hits.some((h) => h.name === "지난번-글")); assert.deepEqual(two.answers[1].docs.map((d) => d.can ?? "missing"), ["missing", "edit"]);
     assert.deepEqual(t.result.items.map((i) => i.problems.map((p) => p.code)), [[], ["name_taken"], []]); assert.deepEqual([t.result.saved, t.result.hidden, t.result.steps, await all() === before], [0, ["지난번-글"], 2, true]);
     play({ next: "error", code: "x", fault: "source", message: "거절" }); const bad = await wait((await tool("org_distill_trial_start", { by: "lively", source_ids: [s[0]] })).id); assert.deepEqual([bad.status, bad.error, cloud.seen[0].duty.key], ["failed", "거절", null]);
     cloud.plan = null; await refused(tool("org_distill_trial_start", { by: "lively", key: "a" }), 409); cloud.plan = OPEN; const locked = await source("a", { who: ["boss"] }); await refused(tool("org_distill_trial_start", { by: "lively", source_ids: [s[0], locked] }), 400); assert.equal(await all().then((x) => x === before), true);

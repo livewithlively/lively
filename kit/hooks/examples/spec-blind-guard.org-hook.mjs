@@ -24,6 +24,11 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
+// 볼 것이 있을 수 있는 입력인가 — 편집 대상 경로에 test · spec · IT. 가 있거나 codex 패치가 들어 있다(아래 판정들보다 **넓다**).
+//  아니면 러너가 아예 띄우지 않는다(kit/hooks/hook-skip.mjs ①). 아래 isTestFile · normalizeEdits 를 넓히면 여기도 넓힌다.
+// lively-hook-when: tool_input RELEVANT
+const RELEVANT = /"file_?path":"(?:[^"\\]|\\.)*(?:test|spec|IT\.)|apply_patch|\*\*\* (?:Add|Update) File:/i;
+
 // 테스트 파일 판정 — 프로덕션 코드(섞임) 오탐 줄이려 보수적으로.
 function isTestFile(fp) {
   if (!fp) return false;
@@ -100,6 +105,7 @@ process.stdin.on("data", (c) => { input += c; });
 process.stdin.on("end", () => {
   try {
     const data = JSON.parse(input);
+    if (!RELEVANT.test(JSON.stringify(data.tool_input || {}))) return;
     const edits = normalizeEdits(data.tool_name, data.tool_input || {});
     // 테스트 파일에 테스트 로직(케이스·단언)을 새로 도입하는 편집만 게이트. 기계적/compat 편집(import·스텁·rename)은
     // 통과시켜 불필요한 ack 낭비를 없앤다(마커도 안 건드리므로 이후 진짜 테스트 작성은 정상 게이트됨).

@@ -26,7 +26,8 @@ export interface DutyOut {
   key: string | null; label: string | null; scope: string | null; criteria: string | null; format: string | null;
   target_category: string | null; default_type: string | null; name_prefix: string | null; by_thread: boolean;
 }
-export interface WorkspaceOut { today: string; policy: string; writing: string; locks: boolean; categories: Array<{ key: string; name: string | null; covers: string | null }> }
+/** review = 사람이 확인한 뒤에 쓰는 곳인가. false 면 우리 서버는 pending 글을 내지 않는다. */
+export interface WorkspaceOut { today: string; policy: string; review: boolean; writing: string; locks: boolean; categories: Array<{ key: string; name: string | null; covers: string | null }> }
 export interface KnownOut { name: string; title: string | null; thread: string }
 /** 배치 하나에서 걸음이 바뀌어도 그대로인 부분. */
 export interface BatchOut { run: string; purpose: "save" | "trial"; duty: DutyOut; workspace: WorkspaceOut; sources: SourceOut[]; known: KnownOut[] }
@@ -41,7 +42,8 @@ export interface Problem { code: ProblemCode; message: string }
 export type Answer = { id: string } & ({ hits: HitOut[] } | { docs: DocOut[] } | { checks: Array<{ problems: Problem[] }> } | { file: { mime: string; bytes: number; data: string } } | { missing: true } | { unsupported: true });
 
 // ── 돌아오는 것 ──
-interface ItemBase { name: string; sources: number[]; why: string | null }
+/** dropped = 원문과 견주어 확인하지 못해 이 글에서 뺀 말. */
+interface ItemBase { name: string; sources: number[]; why: string | null; dropped?: string | null }
 export type Item = ItemBase & (
   | { op: "create"; title: string; type: string; category: string | null; lifecycle: "active" | "pending"; body: string }
   | { op: "append"; title: string | null; body: string }
@@ -58,10 +60,12 @@ export type Ask = { id: string } & (
   | { kind: "other" });
 export interface Settled { sources: number[]; why: string }
 export interface Broken { name: string; sources: number[] }
+/** 글은 나왔지만 다 쓰지 못한 자료 — 쓰지 못한 내용(points). 글이 하나도 없는 자료는 left 로 온다. */
+export interface Missed { sources: number[]; why: string; points: string[] }
 export type Reply =
   | { next: "ask"; state: string | null; asks: Ask[] }
   /** broken = 모양이 규약과 달라 저장할 수 없는 글. 저장하지 못한 글로 다룬다. */
-  | { next: "done"; items: Item[]; broken: Broken[]; skipped: Settled[]; left: Settled[]; used: { read_units: number; items: number; credits: number } }
+  | { next: "done"; items: Item[]; broken: Broken[]; skipped: Settled[]; left: Settled[]; missed: Missed[]; used: { read_units: number; items: number; credits: number } }
   | { next: "wait"; reason: string; until: string | null; message: string }
   | { next: "error"; code: string; fault: "source" | "service"; message: string };
 
@@ -85,7 +89,7 @@ const ids = (v: unknown, own: ReadonlySet<number>): number[] => [...new Set(list
 
 /** 글 하나. 모양이 어긋나거나 근거 자료가 이 배치의 것이 아니면 null. */
 export function itemOf(raw: unknown, own: ReadonlySet<number>): Item | null {
-  const o = obj(raw), base = { name: text(o.name), sources: ids(o.sources, own), why: line(o.why) || null };
+  const o = obj(raw), base = { name: text(o.name), sources: ids(o.sources, own), why: line(o.why) || null, ...(line(o.dropped, 500) ? { dropped: line(o.dropped, 500) } : {}) };
   if (!base.name || base.name.length > 64 || !base.sources.length) return null;
   const title = text(o.title) || null, body = typeof o.body === "string" ? o.body : "";
   switch (o.op) {
@@ -103,6 +107,9 @@ export function itemOf(raw: unknown, own: ReadonlySet<number>): Item | null {
 }
 
 const settled = (v: unknown, own: ReadonlySet<number>): Settled[] => list(v).map(obj).map((s) => ({ sources: ids(s.sources, own), why: line(s.why, 200) })).filter((s) => s.sources.length);
+
+const missed = (v: unknown, own: ReadonlySet<number>): Missed[] => list(v).map(obj)
+  .map((m) => ({ sources: ids(m.sources, own), why: line(m.why, 200), points: list(m.points).map((p) => line(p, 200)).filter(Boolean).slice(0, 20) })).filter((m) => m.sources.length && m.points.length);
 
 function askOf(raw: unknown, own: ReadonlySet<number>): Ask {
   const o = obj(raw), id = text(o.id);
@@ -129,7 +136,7 @@ export function parseReply(raw: unknown, own: ReadonlySet<number>): Reply {
     case "done": {
       const raw = list(o.items), items = raw.map((i) => itemOf(i, own)), used = obj(o.used);
       const broken = raw.flatMap((r, n) => (items[n] ? [] : [{ name: line(obj(r).name, 64) || "이름 없는 글", sources: ids(obj(r).sources, own) }]));
-      return { next: "done", items: items.filter((i) => i !== null), broken, skipped: settled(o.skipped, own), left: settled(o.left, own),
+      return { next: "done", items: items.filter((i) => i !== null), broken, skipped: settled(o.skipped, own), left: settled(o.left, own), missed: missed(o.missed, own),
         used: { read_units: num(used.read_units), items: num(used.items), credits: num(used.credits) } };
     }
     case "wait": return { next: "wait", reason: text(o.reason) || "off", until: text(o.until) || null, message: line(o.message) || "지금은 증류를 쉽니다" };

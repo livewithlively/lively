@@ -1,6 +1,6 @@
 // 「애자일」 앱의 계획 · 백로그와 들머리(#5975). 목표 → 계획 → 실행 가운데 «계획» 층을 사람이 보고 적는 자리다.
 //  프로젝트 · 태스크는 세션이 저절로 만드는 실행 기록이라 «이번 주에 무엇을 끝내기로 했나» 가 거기서는 보이지 않는다.
-//  그 약속(계획 항목)과 날마다의 스크럼 · 주기 끝의 회고를 코어 기록(v6/record/tools-plan)에 두고, 이 화면이 읽고 쓴다.
+//  그 약속(계획 항목)과 날마다의 스크럼 · 주기 끝의 회고를 에이전트 기록의 도구(server/plan.ts)에 두고, 이 화면이 읽고 쓴다.
 //  에이전트도 같은 도구로 같은 표에 적는다 — 화면에는 사람과 나란히 선다.
 //
 //  화면(주소가 정본)
@@ -24,7 +24,7 @@ import {
 } from '../shared/model.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type J = any;   // 읽기 응답 — 꼴은 서버(v6/record/tools-plan)가 정한다
+type J = any;   // 읽기 응답 — 꼴은 서버(server/plan.ts)가 정한다
 
 const errText = (e: unknown): string => String((e as { message?: string } | null)?.message || e || '하지 못했어요');
 const post = (path: string, body: Record<string, unknown>): Promise<J> => api(path, { method: 'POST', body: JSON.stringify(body) });

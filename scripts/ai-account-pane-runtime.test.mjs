@@ -38,7 +38,7 @@ function PAGE_SETUP() {
       is_admin: true, can_change_runner: true, session_login_allowed: true,
     },
     ai: {
-      mine: [acc("anthropic", "me", { agents: [{ key: "liv", name: "리브" }] }), acc("openai", "me"), acc("anthropic", X1, { name: "예비 Max", primary: false, via: undefined, state: "limit", until: new Date(2026, 11, 24, 9).toISOString() })],
+      mine: [acc("anthropic", "me", { agents: [{ key: "liv", name: "리브" }] }), acc("openai", "me"), acc("anthropic", X1, { name: "예비 Max", primary: false, via: undefined, state: "limit", until: new Date(2099, 11, 24, 9).toISOString() })],
       workspace: [acc("anthropic", "sm", { owner: "sm", owner_name: "상민", shared: true }), { ...acc("anthropic", "workspace"), id: "key:anthropic:workspace", kind: "key", owner: null, owner_name: null, primary: false }],
       is_admin: true, first: false, daily_tokens: 5000000,
       agents: [{ key: "liv", name: "리브", provider: "anthropic" }, { key: "raon", name: "라온", provider: "anthropic" }, { key: "gpt", name: "지피", provider: "openai" }],
@@ -150,7 +150,7 @@ async function PAGE_MAIN() {
   await step("def", async () => { $$('[data-f="menu:w:codex"]')[0].click(); const m = $$(".v2ac-mp button").map(txt); byText("기본으로 쓰기").click(); await sleep(250); return { m, calls: [...calls], rows: rows()[1].rows, sw: txt(pane().querySelector(".v2ac-swr")) }; });
   await step("fall", async () => { calls.length = 0; pane().querySelector('[data-f="fall"]').click(); await sleep(250); return { calls: [...calls], on: pane().querySelector('[data-f="fall"]').getAttribute("aria-checked"), focus: document.activeElement.dataset.f }; });
   await step("cut", async () => { await scene(W((w) => { w.mine.ai.codex = use("none"); }), "workspace"); pane().querySelector('[data-f="menu:w:claude"]').click(); byText("연결 끊기").click(); const ask = txt(pane().querySelector(".v2ac-sub")); byText("연결 끊기", pane().querySelector(".v2ac-sub")).click(); await sleep(200); return { ask, calls: [...calls], sw: $$('[data-f="fall"]').length }; });
-  await step("limit", async () => { await scene(W((w) => { w.mine.ai.claude = use("limit", new Date(2026, 11, 24, 9).toISOString()); w.mine.using = "codex"; w.team[0] = { ...w.team[0], ...use("limit") }; }), "workspace"); return { rows: rows(), over: over(), blue: blue() }; });
+  await step("limit", async () => { await scene(W((w) => { w.mine.ai.claude = use("limit", new Date(2099, 11, 24, 9).toISOString()); w.mine.using = "codex"; w.team[0] = { ...w.team[0], ...use("limit") }; }), "workspace"); return { rows: rows(), over: over(), blue: blue() }; });
   await step("expired", async () => { await scene(W((w) => { w.mine.ai.claude = use("expired"); w.mine.using = "codex"; }), "workspace"); return { rows: rows()[1].rows, blue: blue() }; });
   await step("none", async () => { await scene(W((w) => { w.mine.ai = { claude: use("none"), codex: use("none") }; w.mine.using = null; w.team = []; w.runner = { member: null, name: null, source: "default", is_me: false }; }), "workspace"); const before = rows().map((x) => x.h); byText("정하기").click(); await sleep(50); return { before, r: rows(), b: blue(), calls: [...calls], ask: $$(".v2ac-sub").length }; });
   await step("via", async () => { await scene(W((w) => { w.mine.ai = { claude: use("ok", null, true), codex: use("none") }; }), "workspace"); return rows()[1].rows; });
@@ -176,7 +176,7 @@ if (process.env.SHOT) {
     first: 'scene(s=>{s.ai.mine=[];s.accounts[0].loggedIn=false;s.ai.first=true;s.ai.workspace=[];s.central={n:0,done(){s.ai.mine=[acc("anthropic","me")]}}}).then(async()=>{byText("로그인",sec("내 계정")).click();await sleep(5000)})',
     ws: 'scene(null,"workspace")', wsNone: 'scene(s=>{s.ai.workspace=[]},"workspace")',
     member: `scene(s=>{const w=s.work;${sm}w.is_admin=false;w.can_change_runner=false;w.mine.ai={claude:use("ok",null,true),codex:use("none")};s.ai.is_admin=false;s.ai.workspace=s.ai.workspace.map(({kind,provider,owner_name,name})=>({kind,provider,owner_name,name}))},"workspace")`,
-    adv: 'scene().then(()=>AI.openMeModal({tab:"advanced"}))',
+    adv: 'scene().then(()=>AI.openMeModal({tab:"aiacct"}))',   // #6702 — 자주 쓰지 않는 둘은 이 칸 맨 아래에 선다
   };
   for (const [k, js] of Object.entries(S)) writeFileSync(path.join(process.env.SHOT, k + ".html"), html(js));
 }

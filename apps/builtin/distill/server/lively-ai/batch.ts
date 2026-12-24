@@ -9,14 +9,16 @@ import { currentTenant, itemsPool, lively, withTenant, withTx } from "../core.js
 import { bumpCoverageVersion } from "../distill/coverage-version.js";
 import { getDistiller, markDistillerSeen, markStrandedSeen, type DistillerRow } from "../distill/distiller.js";
 import { answer } from "./answer.js";
-import { clean, LIMITS, type Item } from "./contract.js";
+import { clean, LIMITS, type Item, type Missed } from "./contract.js";
 import { Lost, NotSaved, rejected, save, type Scope } from "./documents.js";
 import { audienceOf, fit, pack, readSources, sameAudience, type Row } from "./pack.js";
 import { pace, talk, type Done, type End, type Kept, type TalkDeps } from "./talk.js";
 
 /** 이 배치가 한 일. 작업 행에 그대로 적는다. */
-export interface Tally { create: number; append: number; edit: number; cite: number; skipped: number; back: number; given_up: number; unsaved: number; read_units: number; credits: number; notes: string[] }
-const NOTHING: Tally = { create: 0, append: 0, edit: 0, cite: 0, skipped: 0, back: 0, given_up: 0, unsaved: 0, read_units: 0, credits: 0, notes: [] };
+export interface Tally { create: number; append: number; edit: number; cite: number; skipped: number; back: number; given_up: number; unsaved: number; read_units: number; credits: number; notes: string[];
+  /** 쓰지 못한 내용. 닫힌 자료에서 무엇이 빠졌는지는 여기에만 남으므로, 다른 까닭에 밀려나지 않게 따로 둔다. 닫을 때 notes 의 맨 앞에 세운다. */
+  lost: string[] }
+const NOTHING: Tally = { create: 0, append: 0, edit: 0, cite: 0, skipped: 0, back: 0, given_up: 0, unsaved: 0, read_units: 0, credits: 0, notes: [], lost: [] };
 interface Closing { ok: boolean; note: string | null; rest?: { reason: string; until: string | null } }
 interface Batch {
   task: number; member: string; attempt: number; distiller_id: number | null; ids: number[]; again: boolean;
@@ -32,6 +34,11 @@ export const TRIES = 3;
 /** 한 워크스페이스에서 함께 도는 배치. 우리 서버의 상한과 같다. */
 const AT_ONCE = 2;
 const NOTES = 20;
+/** 뺀 말을 적는 글 수. 다른 까닭(넘김, 저장하지 못함)을 밀어내지 않게 따로 묶고, 맨 뒤에 적는다. */
+const DROPPED = 5;
+/** 쓰지 못한 내용을 그대로 적는 수. 넘치면 자료 번호만 적는다. */
+const LOST = 10;
+const WHY_MISSED: Record<string, string> = { failed: "끝내 쓰지 못함", cost: "한 배치에 쓸 수 있는 비용이 다 됨" };
 
 // ── 열기 ──
 export interface Start {
@@ -130,7 +137,7 @@ async function work(task: number, owner: string, signal: AbortSignal): Promise<v
     });
     if (end.end === "too_big" && rows.length > 1) { await halve(b, owner, rows); continue; }
     if (end.end !== "done") { await stop(end); continue; }
-    if (audienceOf(await readSources(b.ids)) !== b.audience) { await stop(MOVED); continue; }
+    if (audienceOf(await readSources(b.ids, 0)) !== b.audience) { await stop(MOVED); continue; }
     await settle(b, owner, rows, end, await saveAll(b, owner, end.reply, scope, last), last);
   }
 }
@@ -192,15 +199,17 @@ const proposed = async (name: string): Promise<boolean> => (await itemsPool.quer
  *  저장하지 못한 글이 있으면 그 자료들로 한 번 더 한다. 더 이어받지 않는 배치(last)면 하지 않는다 — 데이터베이스가 받지 않는 글 하나로 끝없이 되풀이하게 된다.
  */
 async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, failed: readonly Failed[], last = false): Promise<void> {
-  const t: Tally = { ...b.tally, notes: [...b.tally.notes] }, own = rows.map((r) => r.id), open = rows.every((r) => r.visibility !== "members");
+  const t: Tally = { ...b.tally, notes: [...b.tally.notes], lost: [...b.tally.lost] }, own = rows.map((r) => r.id), open = rows.every((r) => r.visibility !== "members");
   //  잠긴 자료의 배치에는 까닭을 적지 않는다. 작업 목록은 그 자료를 볼 수 없는 관리자도 읽는다.
-  const note = (text: string): void => { if (open && t.notes.length < NOTES) t.notes.push(clean(text.slice(0, 300))); };
+  const note = (text: string, max = 300): void => { if (open && t.notes.length < NOTES) t.notes.push(clean(text.slice(0, max))); };
   const told = (text: string, instead: string): string => (open ? clean(text.slice(0, 300)) : instead);
   const back = new Map<number, string | null>();   // 되돌릴 자료 → 실패로 세는 까닭(서비스 탓이면 null)
-  let retry: number[] = [], closing: Closing = { ok: true, note: null };
+  let retry: number[] = [], cut: Item[] = [], lost: Missed[] = [], closing: Closing = { ok: true, note: null };
   if (end.end === "done") {
-    const { items, skipped, left, used } = end.reply, bad = new Set(failed.map((f) => f.item));   // 저장하지 못한 글의 자료도 다룬 것이다 — 아래 retry 로 간다
+    const { items, skipped, left, missed = [], used } = end.reply,   // 이 칸이 생기기 전의 판이 받아 둔 답을 이어받을 수 있다
+       bad = new Set(failed.map((f) => f.item));   // 저장하지 못한 글의 자료도 다룬 것이다 — 아래 retry 로 간다
     for (const i of items) if (!bad.has(i)) t[i.op]++;
+    cut = items.filter((i) => i.dropped && !bad.has(i));
     t.read_units += used.read_units; t.credits += used.credits;
     const dealt = new Set([...items, ...skipped, ...failed].flatMap((x) => x.sources));
     t.skipped += new Set(skipped.flatMap((x) => x.sources)).size;
@@ -210,6 +219,8 @@ async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, f
     t.unsaved = failed.length;
     for (const f of failed) note(`저장하지 못함 ${f.name}: ${f.why}`);
     if (failed.length && !b.again && !last) retry = own.filter((id) => failed.some((f) => f.sources.includes(id)));
+    //  한 번 더 하는 자료는 거기서 다시 쓴다 — 지금 적으면 다 쓴 뒤에도 «쓰지 못했다» 가 남는다.
+    lost = missed.map((m) => ({ ...m, sources: m.sources.filter((id) => dealt.has(id) && !retry.includes(id)) })).filter((m) => m.sources.length);
   } else {
     const why = end.end === "rest" ? end.message : end.end === "too_big" ? "자료 하나가 한 번에 보내기에 큽니다"
       : told(end.message, end.end === "bad" ? "이 자료를 다루지 못했습니다" : "우리 서버와 끝까지 주고받지 못했습니다");
@@ -222,9 +233,16 @@ async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, f
       `SELECT s.id, 1 + CASE WHEN x.at >= s.updated_at THEN x.fails ELSE 0 END AS n FROM source s LEFT JOIN org_distill_trouble x ON x.source_id = s.id WHERE s.id = ANY($1::int[])`, [counted]);
     for (const { id, n } of fails as Array<{ id: number; n: number }>) {
       const why = back.get(Number(id))!;
-      if (n >= TRIES && own.length === 1) { back.delete(Number(id)); t.given_up++; note(`${n}번 다루지 못해 넘김: ${why}`); continue; }
+      if (n >= TRIES && own.length === 1) { back.delete(Number(id)); t.given_up++; note(`${n}번 다루지 못해 넘김(자료 ${id}): ${WHY_MISSED[why] ?? why}`); continue; }
       await db.query(`INSERT INTO org_distill_trouble(source_id, fails, why) VALUES ($1, $2, $3) ON CONFLICT ON CONSTRAINT org_distill_trouble_pkey DO UPDATE SET fails = $2, why = $3, at = now()`, [id, n, clean(why.slice(0, 300))]);
     }
+    if (open && lost.length) {
+      const room = Math.max(0, LOST - t.lost.length), rest = [...new Set(lost.slice(room).flatMap((m) => m.sources))];
+      for (const m of lost.slice(0, room)) t.lost.push(clean(`쓰지 못한 내용(자료 ${m.sources.join(", ")} · ${WHY_MISSED[m.why] ?? (m.why || "까닭을 받지 못했다")}): ${m.points.join(" / ")}`));
+      if (rest.length) t.lost.push(`다 쓰지 못한 자료가 더 있다: ${rest.join(", ")}`);
+    }
+    for (const i of cut.slice(0, DROPPED)) note(`${i.name}에서 뺀 말(원문에서 확인하지 못함): ${i.dropped}`, 600);
+    if (cut.length > DROPPED) note(`뺀 말이 있는 글이 ${cut.length - DROPPED}개 더 있다`);
     //  한 번 더 하는 자료의 실패한 수는 두고 간다. 지우면 첫 바퀴마다 0이 되어, 두 번째에서 늘 막히는 자료가 끝없이 나간다.
     const settled = own.filter((id) => !back.has(id) && !retry.includes(id));
     await db.query(`DELETE FROM org_distill_trouble WHERE source_id = ANY($1::int[])`, [settled]);
@@ -249,11 +267,12 @@ async function restUntil(db: pg.PoolClient, end: Extract<End, { end: "rest" }>):
 
 const say = (t: Tally, note: string | null): string => {
   const did = ([["새 글", t.create], ["덧붙인 글", t.append], ["고친 글", t.edit], ["근거만 이은 글", t.cite], ["넘긴 자료", t.skipped + t.given_up], ["되돌린 자료", t.back], ["저장하지 못한 글", t.unsaved]] as const).filter(([, n]) => n).map(([what, n]) => `${what} ${n}건`);
-  return [did.join(", "), note].filter(Boolean).join(". ") || "다룰 것이 없었습니다";
+  return [did.join(", "), t.lost.length ? "다 쓰지 못한 자료가 있습니다" : "", note].filter(Boolean).join(". ") || "다룰 것이 없었습니다";
 };
 
 async function finish(b: Batch, owner: string, c: Closing): Promise<void> {
-  if (!(await lively.appTasks.close(b.task, owner, c.ok, { by: "lively", summary: say(b.tally, c.note), ...b.tally, ...(c.rest ? { rest: c.rest } : {}) }, c.ok ? null : c.note))) throw new Lost();
+  const { lost, ...t } = b.tally;
+  if (!(await lively.appTasks.close(b.task, owner, c.ok, { by: "lively", summary: say(b.tally, c.note), ...t, notes: [...lost, ...t.notes], ...(c.rest ? { rest: c.rest } : {}) }, c.ok ? null : c.note))) throw new Lost();
   await itemsPool.query(`DELETE FROM org_distill_batch WHERE task_id = $1`, [b.task]);
   bumpCoverageVersion();
 }

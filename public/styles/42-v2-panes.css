@@ -947,7 +947,9 @@ body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt
 .pn-web-ai.paused { border-color: color-mix(in srgb, var(--red, #E5484D) 45%, var(--line)); background: color-mix(in srgb, var(--red, #E5484D) 9%, var(--bg)); color: var(--red, #C8333A); }
 @keyframes pn-web-ai-pulse { 50% { opacity: .25; } }
 /* 사람에게 넘기기 — AI 가 부탁한 일(로그인·인증)과 [완료]. 주소줄 바로 아래(무대를 덮지 않게 무대를 밀어낸다). */
-/*  (원준 2026-12-11 «AI 의 부탁 부분 구림 · 확 눈에 띄게») 옅은 보라 줄 → 채운 빨강 띠(2026-12-12 파랑 → 빨강, 색 값은 57-connect-hub.css 의 --turn). 이름표는 «내 차례», 글은 흰 글씨, [완료] 는 흰 단추. */
+/*  (원준 2026-12-11 «AI 의 부탁 부분 구림 · 확 눈에 띄게») 옅은 보라 줄 → 채운 빨강 띠(2026-12-12 파랑 → 빨강, 색 값은 apps/builtin/connect/ui/connect.css 의 --turn). 이름표는 «내 차례», 글은 흰 글씨, [완료] 는 흰 단추. */
+/* 내 차례 빨강 — 가져오기 앱(connect.css)과 같은 값 */
+.pn-web-handoff { --turn: #D0433E; --turn-deep: #B23630; --turn-rgb: 208, 67, 62; --turn-ink: #C23A35; }
 .pn-web-handoff { flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 0;
   background: var(--turn); font-size: 13.5px; font-weight: 600; line-height: 1.5; color: var(--on-fill); }
 .pn-web-handoff[hidden] { display: none; }

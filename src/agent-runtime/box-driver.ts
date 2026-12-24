@@ -4,8 +4,9 @@ import { itemsPool, one, q, withTx } from "../db/client.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import type { CreateInput } from "../terminal/catalog.js";
-import { TRANSCRIPT_RAW_MAX } from "../agent-jobs/plan.js";
-import { appendSessionLog, moveSessionLogKey, readSessionLog, sessionLogWatermark } from "../v6/session-log-store.js";
+import { carriedClaudeModel } from "../terminal/model-use-observer.js";
+import { readTalk, TALK_MAX, type Talk } from "./talk-log.js";
+import { appendSessionLog, moveSessionLogKey, sessionLogWatermark } from "../v6/session-log-store.js";
 import { captureConfirmed, logPlace, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { sha256, stoppedIn, type StopMark } from "./transfer-artifacts.js";
 import { banLease, dropLease, grantLease, lastConfirmed, leaseOf, leaseSpent, saveConfirmed } from "./execution-lease.js";
@@ -14,7 +15,7 @@ import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingB
 import type { SeatCall } from "./execution-target.js";
 import type { PortableExecution } from "./portable-transfer.js";
 import { currentWorkspaceId } from "./ports.js";
-import { asideFolder } from "./transfer-texts.js";
+import { asideFolder, foldedText } from "./transfer-texts.js";
 import { closeTurnEffects, lastTransfer, moveNote, reopened, sessionPoint } from "./turn-transfer-store.js";
 import { samePlace, type Attempt, type Candidate, type Location, type MoveRequest, type Seat, type Transfer } from "./turn-transfer.js";
 
@@ -23,7 +24,7 @@ export interface BoxRow {
   project_id:number|null; root_key:string|null; subpath:string|null; dir:string|null; kind:string|null;
   /** 그 사람이 볼 수 있는 프로젝트의 공유 폴더(project/<이름>)에서 도는 세션이면 그 폴더. 아니면 null이다. */
   folder:string|null;
-  incognito:boolean; exited:boolean; superseded:boolean;
+  incognito:boolean; read_only:boolean; exited:boolean; superseded:boolean;
 }
 type Reply=Record<string,any>;
 export interface Launch { user:LivelyUser; input:CreateInput; invites:string[]; hostProfile?:boolean }
@@ -32,6 +33,8 @@ export interface BoxDeps {
   /** 확정할 수 있는 대화의 크기. 시험에서만 준다. */
   talkMax?:number;
   row(id:string):Promise<BoxRow|null>;
+  /** 이 세션의 대화를 중앙에 남겨도 되나. 평소의 기록과 같은 문이다(sessions/session-log-gate.ts). */
+  keeps(row:BoxRow):Promise<boolean>;
   seat(place:Location):SeatCall;
   candidates(a:Attempt):Promise<Candidate[]>;
   allowed(from:Attempt,to:Attempt,need:MoveRequest):Promise<boolean>;
@@ -66,7 +69,7 @@ export interface BoxDeps {
 const MOVABLE_KINDS=new Set(["human","auxiliary"]);
 /** 작업 폴더를 옮기지 않는 세션(프로젝트 밖)의 판. 빈 폴더와 다르다. */
 export const NO_FILES=sha256("lively:no-files");
-const CHUNK=512*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024;
+const CHUNK=512*1024, STAGE_PAGE=8*1024*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024, STOP_REACH=16*1024*1024;
 const nodeKey=(p:Location)=>p.kind==="node" ? p.id : "";
 
 /** 옮길 수 있는 작업 폴더. 프로젝트 폴더만이다. 개인 폴더와 그 컴퓨터에서 고른 폴더는 그 자리에 남는다. */
@@ -76,7 +79,7 @@ export interface Held { code:string; detail?:unknown }
 class Hold extends Error { constructor(readonly code:string,readonly detail?:unknown) { super(code); } }
 
 export function boxDriver(d:BoxDeps) {
-  const talkMax=()=>d.talkMax ?? TRANSCRIPT_RAW_MAX;
+  const talkMax=()=>d.talkMax ?? TALK_MAX;
   const sleep=d.sleep ?? ((ms:number)=>new Promise<void>(r=>setTimeout(r,ms)));
   /** 왜 멈춰 있는지 이동 기록 곁에 적는다. 화면과 에이전트가 읽는다. 판정에는 쓰지 않는다. */
   const note=(move:string,patch:Record<string,unknown>)=>itemsPool.query(
@@ -85,10 +88,13 @@ export function boxDriver(d:BoxDeps) {
   const where=async(row:BoxRow,a:Attempt)=>({...ref(a),harness:row.harness,conversation:row.conversation,dir:row.dir??"",
     reported:row.transcript_path,hostProfile:await d.hostProfile(row,a.place)});
 
-  async function resolve(session:string):Promise<Attempt|null> {
+  /** unkept는 기록을 남기지 않기로 한 세션까지 답한다. 이미 이어받은 세션의 되풀이를 막는 데만 쓴다. */
+  async function resolve(session:string,unkept=false):Promise<Attempt|null> {
     const row=await d.row(session);
     if (!row || row.exited || row.superseded || row.incognito || !row.conversation || !MOVABLE_KINDS.has(row.kind || "human")) return null;
     const m=await lastTransfer(session);
+    // 사람이나 조직이 기록을 남기지 않기로 한 세션이다. 중앙에 확정할 수 없으므로 옮기지도 이어받지도 않는다. 이미 시작한 이동은 끝까지 간다.
+    if (!unkept && (!m || ["running","aborted"].includes(m.stage)) && !await d.keeps(row)) return null;
     const attempt=!m ? session : m.stage==="running" ? m.to.attempt : m.stage==="aborted" ? reopened(m) : m.from.attempt;
     const place:Location=m && !["running","aborted"].includes(m.stage) ? m.from.place : row.node_id ? {kind:"node",id:row.node_id} : {kind:"central"};
     return {workspace:currentWorkspaceId(),conversation:session,run:session,attempt,place,identity:row.owner,account:"own",audience:"private",harness:row.harness};
@@ -98,8 +104,8 @@ export function boxDriver(d:BoxDeps) {
   async function pull(seat:SeatCall,at:Reply,part:string,from:number,size:number,put:(at:number,data:Buffer)=>Promise<void>) {
     for (let offset=from;offset<size;) {
       const r=await seat("read",{...at,part,offset,len:CHUNK});
-      const data=Buffer.from(String(r.data??""),"base64");
-      if (!data.length || Number(r.size)!==size) throw new Hold("changed");
+      const data=Buffer.from(String(r.data??""),"base64").subarray(0,size-offset);
+      if (!data.length || Number(r.size)<size) throw new Hold("changed"); // 뒤로 길어진 것은 괜찮다. 잰 데까지만 읽고, 맞는지는 지문으로 본다.
       await put(offset,data);
       offset+=data.length;
     }
@@ -107,27 +113,28 @@ export function boxDriver(d:BoxDeps) {
   // 훅은 턴이 끝난 순간까지만 올린다. 하네스가 그 뒤에 적은 줄까지 원문과 길이·내용을 똑같이 맞춘다.
   async function syncLog(row:BoxRow,a:Attempt,seat:SeatCall,at:Reply,want:{bytes:number;sha256:string}) {
     const key=nodeKey(a.place), id=row.conversation!;
+    const put=async (atOffset:number,data:Buffer)=>{
+      const v=await appendSessionLog({nodeId:key,sessionId:id,atOffset,data,harness:row.harness,owner:row.owner});
+      // 그 사이 훅이 같은 구간을 올렸으면 이어진 자리에서 계속하도록 처음부터 다시 맞춘다.
+      if (!v.ok || v.bytes!==atOffset+data.length) throw new Hold("log-race");
+    };
     const fill=async()=>{
       const have=await sessionLogWatermark(key,id);
       if (have>want.bytes) return;
-      await pull(seat,at,"transcript",have,want.bytes,async (atOffset,data)=>{
-        const v=await appendSessionLog({nodeId:key,sessionId:id,atOffset,data,harness:row.harness,owner:row.owner});
-        // 그 사이 훅이 같은 구간을 올렸으면 이어진 자리에서 계속하도록 처음부터 다시 맞춘다.
-        if (!v.ok || v.bytes!==atOffset+data.length) throw new Hold("log-race");
-      });
+      if (!have) throw new Hold("unrecorded"); // 훅이 한 번도 올리지 않은 대화다. 기록하는 세션인지 아직 모른다.
+      await pull(seat,at,"transcript",have,want.bytes,put);
     };
     await fill().catch(async e=>{ if ((e as Hold).code!=="log-race") throw e; await fill(); });
-    const saved=await readSessionLog(key,id);
-    if (saved.bytes===want.bytes && sha256(saved.data)===want.sha256) return;
+    const same=async()=>await sessionLogWatermark(key,id)===want.bytes && (await readTalk(itemsPool,key,id,row.harness,want.bytes))?.sha256===want.sha256;
+    if (await same()) return;
     // 앞부분이 다르다. 원문이 다시 쓰였거나 다른 자리에서 갈라진 기록이다. 지우지 않고 따로 남긴 뒤 원문으로 다시 채운다.
     const aside="replaced:"+a.run+":"+key;
     await withTx(async c=>{
       for (const t of ["session_log_chunk","session_log"]) await c.query(`DELETE FROM ${t} WHERE node_id=$1 AND session_id=$2`,[aside,id]);
       for (const t of ["session_log_chunk","session_log"]) await c.query(`UPDATE ${t} SET node_id=$1 WHERE node_id=$2 AND session_id=$3`,[aside,key,id]);
     });
-    await fill();
-    const again=await readSessionLog(key,id);
-    if (again.bytes!==want.bytes || sha256(again.data)!==want.sha256) throw new Hold("log-mismatch");
+    await pull(seat,at,"transcript",0,want.bytes,put);
+    if (!await same()) throw new Hold("log-mismatch");
   }
   async function saveSide(seat:SeatCall,at:Reply,side:SideEntry[]) {
     for (const h of await missingBlobs(side.map(f=>f.sha256))) {
@@ -165,9 +172,14 @@ export function boxDriver(d:BoxDeps) {
   async function measure(a:Attempt,seal:boolean,still=false):Promise<TurnReceipt> {
     const row=await d.row(a.run);
     if (!row?.conversation) throw new Hold("no-conversation");
+    if (!await d.keeps(row)) throw new Hold("not-kept");
     const seat=d.seat(a.place), at=await where(row,a);
     const p=await seat("prepareTransfer",{...at,peek:!seal},60_000).catch(()=>{ throw new Hold("unreachable"); });
-    if (p.ok!==true) throw new Hold(p.code==="busy" ? "jobs" : String(p.reason??p.code??"unmeasurable"),p.jobs?{jobs:p.jobs}:undefined);
+    if (p.ok!==true) {
+      const [why="",...file]=String(p.reason??p.code??"unmeasurable").split(":"); // «file-changed:subagents/agent-1.jsonl»
+      throw new Hold(p.code==="busy" ? "jobs" : why,p.jobs ? {jobs:p.jobs} : file.length ? {file:file.join(":")} : undefined);
+    }
+    if (a.place.kind==="node" && p.marked!==false) throw new Hold("old-node"); // 기록을 끈 표식을 볼 줄 모르는 판이다. 곧 새 판으로 바뀐다.
     if (p.transcript.bytes>talkMax()) throw new Hold("too-long"); // 확정할 때 중앙이 받아 주지 않는 크기다. 통째로 읽어 온 다음에 알면 늦다.
     if (seal && p.rest) await closeTurnEffects(a); // 하네스가 꺼져 있다. 결과를 모르던 바깥 동작도 더는 돌고 있지 않다.
     const side:SideEntry[]=p.side?.files??[];
@@ -197,17 +209,23 @@ export function boxDriver(d:BoxDeps) {
       const row=(await d.row(session))!;
       const again=await d.seat(a.place)("prepareTransfer",{...await where(row,a),peek:true},60_000);
       if (again.ok!==true || again.transcript?.sha256!==receipt.transcript.sha256) return {code:"changed"};
+      let why="";
       const saved=await withTx(async c=>{
-        const p=await captureConfirmed(c,a,receipt);
+        const p=await captureConfirmed(c,a,receipt,x=>{ why=x; });
         if (p) await saveConfirmed(c,a,p);
         return p;
       });
-      return saved ? "confirmed" : {code:"not-settled"};
+      return saved ? "confirmed" : {code:"not-settled",detail:{code:why}};
     } catch (e) { return e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"failed",detail:(e as Error).message.slice(0,200)}; }
   }
 
   // 중앙에서 사양만 바꿔 다시 연다. 작업 폴더는 그 자리에 그대로 있다. 노드에서는 그 컴퓨터가 끝내 못 열면 중앙으로 와야 하므로 담아 둔다.
   const stays=(m:Transfer)=>m.request.respec===true && m.from.place.kind==="central";
+
+  /** 세션에 안내를 넣는다. 밀린 말이 있으면 그보다 먼저 닿는다. */
+  const tell=(c:Pick<typeof itemsPool,"query">,session:string,text:string)=>c.query(`INSERT INTO org_session_outbox(session_id,seq,text,trust_ok,kind)
+    SELECT $1,CASE WHEN MIN(seq) FILTER (WHERE status='queued') IS NULL THEN COALESCE(MAX(seq),0)+1
+      ELSE MIN(seq) FILTER (WHERE status='queued')-1 END,$2,false,'prompt' FROM org_session_outbox WHERE session_id=$1`,[session,text]);
 
   // ── 새 자리 준비 ──
   // 세션을 컨테이너로 띄우는 자리는 작업 폴더를 풀려고 그 시도의 컨테이너를 먼저 연다. 띄울 때 그 예약을 그대로 댄다. 새로 예약하면 쓰이지
@@ -234,11 +252,14 @@ export function boxDriver(d:BoxDeps) {
     if (r.aside?.length) await note(m.id,{aside:{folder:aside,count:r.aside.length,files:r.aside.slice(0,20),...(r.branches ? {branches:r.branches} : {}),...(r.at ? {at:r.at} : {})}});
     return {project:row.project_id,digest:String(r.digest)};
   }
-  async function stage(seat:SeatCall,base:Reply,part:string,data:Buffer) {
-    for (let offset=0;offset===0 || offset<data.length;offset+=CHUNK) {
-      await seat("put",{...base,part,offset,data:data.subarray(offset,offset+CHUNK).toString("base64")});
+  async function stage(seat:SeatCall,base:Reply,part:string,src:Talk) {
+    for (let at=0,more=true;more;) {
+      const page=await src.read(at,at+STAGE_PAGE);
+      for (let o=0;o===0 || o<page.length;o+=CHUNK) await seat("put",{...base,part,offset:at+o,data:page.subarray(o,o+CHUNK).toString("base64")});
+      at+=page.length;
+      more=page.length>0 && at<src.bytes; // 읽는 사이 지워져 모자라면 받는 쪽이 지문을 견주고 거절한다
     }
-    const r=await seat("commit",{...base,part,bytes:data.length,sha256:sha256(data)},60_000);
+    const r=await seat("commit",{...base,part,bytes:src.bytes,sha256:src.sha256},60_000+src.bytes/10_000); // 느린 디스크에서도 초당 10MB는 확인하고 옮겨 적는다
     if (r.ok!==true) throw new Hold("place-transcript",{code:r.code});
   }
 
@@ -248,27 +269,39 @@ export function boxDriver(d:BoxDeps) {
   const take=(to:Attempt,need:MoveRequest)=>d.seat(to.place)("reserve",{attempt:to.attempt,session:to.run,
     need:needOf(need),ttlMs:RESERVE_MS}).catch(()=>null);
 
+  /** 마지막에 쓰던 모델. 거의 늘 끝에 있으므로 끝에서부터 넓혀 가며 본다. */
+  async function lastModel(talk:Talk):Promise<string|undefined> {
+    for (let span=STOP_TAIL;;span*=8) {
+      const from=Math.max(0,talk.bytes-span), model=carriedClaudeModel(await talk.read(from,talk.bytes));
+      if (model || from===0 || span>=STOP_REACH) return model;
+    }
+  }
+
   async function resume(m:Transfer,turn:VerifiedTurn):Promise<"running"|"unknown"|"refused"> {
     const row=await d.row(m.from.run), to=m.to, seat=d.seat(to.place);
     if (!row) return "refused";
     try {
       const made=await d.launch(row,to,turn.conversation);
-      const first=row.harness==="codex" ? turn.transcript.subarray(0,64*1024).toString("utf8").split("\n",1)[0] : null;
+      const model=row.harness==="claude" ? await lastModel(turn.transcript) : undefined; // 별칭(opus)은 컴퓨터마다 다른 모델로 풀린다
+      const first=row.harness==="codex" ? (await turn.transcript.read(0,64*1024)).toString("utf8").split("\n",1)[0] : null;
       const base={...ref(to),user:made.user,harness:row.harness,conversation:turn.conversation,rootKey:made.input.rootKey,subpath:made.input.subpath,
         hostProfile:made.hostProfile,firstLine:first};
       await stage(seat,base,"transcript",turn.transcript);
       const kept=m.checkpoint?.files===NO_FILES ? await latestFiles(m.from,NO_FILES) : await filesByDigest(m.from.run,m.checkpoint!.files);
-      for (const f of kept?.side??[]) await stage(seat,base,"side/"+f.name,await sideBytes(m,kept!,f));
+      for (const f of kept?.side??[]) {
+        const data=await sideBytes(m,kept!,f);
+        await stage(seat,base,"side/"+f.name,{bytes:data.length,sha256:f.sha256,read:async (x,y)=>data.subarray(x,y)});
+      }
       // 예약은 한 번 쓰면 사라지고, 그 컴퓨터의 에이전트가 다시 떴어도 사라진다. 띄우기 직전에 다시 받는다.
       const open=opened.get(to.attempt), held=open ? {ok:true as const,reservation:{id:open}} : await take(to,m.request);
       if (!held || (!held.ok && !held.soft)) throw new Hold(held?.code==="capacity" || held?.code==="limit" ? "no-room" : "unreachable",held?{reason:held.reason}:undefined);
       // 새 자리는 방금 알려 준 제 시각부터 임대를 센다. 시작 요청이 늦게 닿으면(잠들었다 깬 컴퓨터) 스스로 거절한다.
       // 중앙은 그 답을 받은 지금부터 센다. 늘 새 자리보다 늦게 끝난다. 새 자리의 첫 갱신이 이 행을 찾아야 하므로 띄우기 전에 연다.
       const leased=to.place.kind==="node", clock=leased ? await seat("observe",ref(to)) : null;
-      if (leased && !await grantLease(itemsPool,to)) return "refused";
+      if (leased && !await grantLease(itemsPool,to,undefined,{talk:turn.conversation})) return "refused";
       d.arriving(to.place,to.run);
-      const r=await seat("start",{...base,input:{...made.input,...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {})},invites:made.invites,leased,from:clock?.at,
-        transcript:{bytes:turn.transcript.length,sha256:sha256(turn.transcript)}},90_000);
+      const r=await seat("start",{...base,input:{...made.input,...(model ? {resumeModel:model} : {}),...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {})},invites:made.invites,leased,from:clock?.at,
+        transcript:{bytes:turn.transcript.bytes,sha256:turn.transcript.sha256}},90_000);
       // 띄우지 못했으면 예약이 남는다. 다시 해 볼 때는 새로 받는다.
       if (held.ok && !open && r.state!=="unknown") await seat("release",{attempt:to.attempt,reservation:held.reservation.id}).catch(()=>undefined);
       if (r.state==="running") {
@@ -302,15 +335,18 @@ export function boxDriver(d:BoxDeps) {
 
   // 띄우기 전에 자리가 거둬진 시도. 끝난 시도의 번호로는 다시 열 수 없으므로 그 이동을 접고 새 번호로 다시 한다.
   const lapsed=new Set<string>();
-  /** 마지막 확정 뒤에 사람이 멈춘 자국. 하네스를 세우지 않고 원문의 끝만 읽는다. at은 원문 안의 자리다. */
-  async function stopped(session:string):Promise<StopMark|null> {
+  /** 마지막 확정 뒤에 사람이 멈춘 자국. 하네스를 세우지 않고 원문의 끝만 읽는다. at은 원문 안의 자리다. whole이면 이미 확정한 것도 보고, far면 사람의 말이 나올 때까지 앞으로 넓혀 읽는다. */
+  async function stopped(session:string,whole=false,far=false):Promise<StopMark|null> {
     const a=await resolve(session), row=a && await d.row(session);
-    if (!a || !row || a.place.kind!=="node") return null;
+    if (!a || !row) return null;
     const seat=d.seat(a.place), at=await where(row,a), size=Number((await seat("read",{...at,part:"transcript",offset:0,len:0})).size);
-    const from=Math.max((await sessionPoint(a))?.checkpoint.seal?.bytes ?? 0,size-STOP_TAIL), parts:Buffer[]=[];
-    await pull(seat,at,"transcript",from,size,async (_at,data)=>{ parts.push(data); });
-    const mark=stoppedIn(row.harness,Buffer.concat(parts));
-    return mark && {...mark,at:from+mark.at};
+    const floor=whole ? 0 : (await sessionPoint(a))?.checkpoint.seal?.bytes ?? 0;
+    for (let span=STOP_TAIL;;span*=8) {
+      const from=Math.max(floor,size-span), parts:Buffer[]=[];
+      await pull(seat,at,"transcript",from,size,async (_at,data)=>{ parts.push(data); });
+      const mark=stoppedIn(row.harness,Buffer.concat(parts));
+      if (!mark || !far || mark.last!==null || from===floor || span>=STOP_REACH) return mark && {...mark,at:from+mark.at};
+    }
   }
 
   const ready=async(p:Location)=>d.online(p) || await d.wake(p);
@@ -363,6 +399,16 @@ export function boxDriver(d:BoxDeps) {
         logger.warn({move:m.id,session:m.from.run,...h},"세션 이동: 새 자리에 작업 폴더를 놓지 못했다");
         return null;
       }
+    },
+    async unsettled(m,why) {
+      await note(m.id,{held:{code:"not-settled",detail:{code:why}}});
+      logger.warn({move:m.id,session:m.from.run,why},"세션 이동: 끝난 턴으로 확정하지 못했다");
+    },
+    // 사람이 고른 것이면 화면에 까닭을 남긴다. AI가 청한 이동과 사양 바꾸기는 남은 일을 이 자리에서 이어 가게 대화에 알린다. 밀린 말보다 먼저 닿아야 한다.
+    async folded(m) {
+      const held=(await moveNote(m.id))?.held as Held|null|undefined ?? null;
+      if (m.request.chosen) return void await note(m.id,{failed:held ?? {code:"expired"}});
+      await tell(itemsPool,m.from.run,foldedText(m,held));
     },
     // 확정에 실패했거나 이동을 그만뒀다. 멈춰 둔 원본을 다시 잇는다.
     async unseal(m) {
@@ -418,14 +464,31 @@ export function boxDriver(d:BoxDeps) {
         const queued=Number((await one(c,"SELECT count(*) AS n FROM org_session_outbox WHERE session_id=$1 AND status='queued'",[m.from.run]))?.n);
         const said=text({replay:replay.length,queued,dropped});
         // 밀린 말이 있으면 안내가 그보다 먼저 닿아야 한다.
-        if (said) await c.query(`INSERT INTO org_session_outbox(session_id,seq,text,trust_ok,kind)
-          SELECT $1,CASE WHEN MIN(seq) FILTER (WHERE status='queued') IS NULL THEN COALESCE(MAX(seq),0)+1
-            ELSE MIN(seq) FILTER (WHERE status='queued')-1 END,$2,false,'prompt' FROM org_session_outbox WHERE session_id=$1`,[m.from.run,said]);
+        if (said) await tell(c,m.from.run,said);
       });
       d.deliver(m.from.run,m.to.place);
     },
   };
-  return {...driver,confirm,stopped,note,adoptable:async(session:string)=>{ const a=await resolve(session); return a?.place.kind==="node" ? a : null; },
+  /** 도는 도중 기록을 남기지 않기로 바뀐 세션인가. 끝난 세션은 아니다. */
+  async function unkept(session:string):Promise<boolean> {
+    const row=await d.row(session);
+    return !!row && !row.exited && !row.superseded && !await d.keeps(row);
+  }
+  /** 평소의 기록이 이 대화를 받은 적이 있나. 그 컴퓨터에서 처음부터 기록을 끄고 연 세션은 서버가 모르고, 올라오는 것만 없다. */
+  async function recorded(a:Attempt):Promise<boolean> {
+    const row=await d.row(a.run);
+    return !!row?.conversation && await sessionLogWatermark(nodeKey(a.place),row.conversation)>0;
+  }
+  /** 맡긴 뒤 대화가 바뀌었으면(known과 다르면) 새 대화를 알린다. 알릴 것이 없거나 아직 재지 못하면 null이다. */
+  async function introduce(a:Attempt,known:unknown):Promise<{conversation:string}|"not-kept"|null> {
+    const row=await d.row(a.run);
+    if (!row?.conversation || row.conversation===known) return null;
+    const p=await d.seat(a.place)("prepareTransfer",{...await where(row,a),peek:true},60_000).catch(()=>null);
+    return p?.ok===true ? {conversation:row.conversation} : p?.reason==="not-kept" ? "not-kept" : null;
+  }
+  /** 임대를 맡길 때 함께 알릴 대화의 자리. 그 컴퓨터가 기록을 끈 표식을 찾는다. */
+  const talkOf=async(a:Attempt)=>{ const row=await d.row(a.run); return row ? where(row,a) : null; };
+  return {...driver,confirm,stopped,note,unkept,recorded,introduce,talkOf,attemptOf:(session:string)=>resolve(session,true),adoptable:async(session:string)=>{ const a=await resolve(session); return a?.place.kind==="node" ? a : null; },
     lastConfirmed};
 }
 export type BoxDriver=ReturnType<typeof boxDriver>;

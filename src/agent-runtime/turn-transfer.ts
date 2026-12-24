@@ -107,6 +107,8 @@ export interface TransferHost {
   settle?(m:Transfer):Promise<void>;
   // 실행권을 거두기 전에 멈췄다. 재려고 세워 둔 원본을 다시 잇는다.
   unseal?(m:Transfer):Promise<void>;
+  /** 떠나지 못하고 접었다. 그만두라고 한 사람이 없으니 왜 그대로인지 알린다. unseal보다 먼저 부른다. */
+  folded?(m:Transfer):Promise<void>;
   // 새 자리는 running으로 확정됐다는 답을 들어야 일을 시작하나. 그러면 확정하지 못한 자리를 버리고 다른 자리로 돌려도 안전하다.
   startsOnAccept?(m:Transfer):boolean;
 }
@@ -124,7 +126,7 @@ export function unfit(a:Attempt, q:MoveRequest, c:Candidate, back=false):Unfit|n
   if (!back && samePlace(a.place,c.place)!==!!q.respec) return "here";
   // 꽉 찼거나 로그인이 없다는 것은 새로 앉을 때의 이야기다. 지금까지 돌던 자리에서 다시 여는 것은 막지 않는다. 되는지는 예약이 정한다.
   if (!c.online || c.blocked && !(samePlace(a.place,c.place) && ["memory","login"].includes(c.blocked))) return "offline";
-  if (!c.isolated && !(q.chosen && q.destination)) return "not-isolated";
+  if (!c.isolated && (q.respec || !(q.chosen && q.destination))) return "not-isolated";
   if (q.os && q.os!==c.os) return "os";
   if (!c.harnesses.includes(a.harness)) return "harness";
   if (!q.tools.every(t=>c.tools.includes(t))) return "tools";
@@ -194,7 +196,7 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
         }
         return "aborted";
       };
-      const abort=async () => {
+      const abort=async (tell=false) => {
         // 취소 표시가 먼저 확정되어야 늦은 시작 응답이 running으로 되살릴 수 없다.
         let previous=m;
         if (m.stage==="starting") {
@@ -206,7 +208,10 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
         }
         const cancelled:Transfer={...previous,stage:"aborted",releasePending:true};
         if (!await journal.replace(previous,cancelled)) return "conflict";
-        if (m.stage==="reserved" && !m.lost) await host.unseal?.(m).catch(()=>undefined);
+        if (m.stage==="reserved" && !m.lost) {
+          if (tell) await host.folded?.(m).catch(()=>undefined);
+          await host.unseal?.(m).catch(()=>undefined);
+        }
         return release(cancelled);
       };
       const accept=async () => {
@@ -239,14 +244,14 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
       if (m.stopping) return state==="cancelled" ? abort() : "waiting-destination";
       if (m.stage==="reserved") {
         if (state==="cancelled" || !(await permitted(m)) || (m.lost && await host.returned?.(m))) {
-          return abort();
+          return abort(state!=="cancelled");
         }
         const checkpoint=await host.checkpoint(m.from,m);
         const thaw=async (why:string)=>{ if (!m.lost) await host.unseal?.(m).catch(()=>undefined); return why; };
         if (!safeCheckpoint(m.from,checkpoint)) return thaw("waiting-checkpoint");
         const latest=await host.current(m.from);
         if (latest==="unknown") return thaw("waiting");
-        if (latest==="cancelled" || !await permitted(m)) return abort();
+        if (latest==="cancelled" || !await permitted(m)) return abort(latest!=="cancelled");
         if (!await change("fenced",checkpoint)) {
           // 다른 작업자가 이미 거뒀으면 멈춘 채로 둔다. 그대로 예약 상태일 때만 원본을 잇는다.
           return (await journal.load(m.id))?.stage==="reserved" ? thaw("conflict") : "conflict";

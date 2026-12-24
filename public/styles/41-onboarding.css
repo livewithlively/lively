@@ -119,6 +119,16 @@
 .ob-gs-paste{display:flex; gap:6px; align-items:center}
 .ob-gs-paste .ob-gs-in{flex:1; min-width:0; height:34px; font-family:ui-monospace, Menlo, monospace; font-size:13px}
 .ob-gs-paste .btn{flex:none; height:34px}
+/* 설치 막대(ai-login-panel.ts) — 설치 도구가 내는 글은 보이지 않고 막대 하나만 */
+.ob-gs-inst { display: flex; flex-direction: column; gap: 5px; max-width: 440px; margin-top: 4px; }
+.ob-gs-inst-t { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--ink-sub); }
+.ob-gs-inst-p { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.ob-gs-bar { height: 6px; border-radius: 3px; background: var(--bg-tint-2); overflow: hidden; }
+.ob-gs-bar i { position: relative; display: block; height: 100%; width: 12%; border-radius: 3px; background: var(--blue); transition: width .9s linear; overflow: hidden; }
+/* (#6205 원준 2026-12-14 «설치 중 막대가 가만히 멈춰 있다 · 진척되는 느낌») 채운 부분 위로 빛이 흐른다 — 숫자가 서 있어도 돌고 있는 게 보인다. */
+.ob-gs-bar i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 0, rgba(255, 255, 255, .55) 50%, transparent 100%); transform: translateX(-100%); animation: ob-gs-shine 1.6s ease-in-out infinite; }
+@keyframes ob-gs-shine { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .ob-gs-bar i::after { animation: none; display: none; } }
 .ob-guide .aiacct-coderow{margin:0}
 .ob-guide .aiacct-copy{background:var(--bg); border-color:var(--line); color:var(--ink)}
 .ob-guide .aiacct-foot{padding:10px 20px; background:var(--card)}
@@ -161,6 +171,11 @@
 #v2-root.ob-import > .v2-rail, #v2-root.ob-import > .v2-topbar, #v2-root.ob-import .v2-tabs, #v2-root.ob-import > .v2-split-x {
   filter: blur(2.5px); opacity: .45; pointer-events: none; user-select: none; -webkit-user-select: none; }
 @media (max-width: 900px) { #v2-root.ob-import > .v2-mtabs { filter: blur(2.5px); opacity: .45; pointer-events: none; } }
+/* 팀 온보딩 창이 펴진 동안(가져오기 화면의 data-cover · app.ts paintSheet)에는 흐린 셸도 비치지 않는다(원준 2026-12-24 «뒤 화면에 라이블리 가져오기 배경이 뜨는데 안 보이게»).
+   자리는 그대로 두고 보이지만 않는다 — 맨윗줄은 데스크톱 앱에서 창을 끄는 손잡이다. 작게 보기를 누르거나 끝나면 위의 흐린 셸로 돌아간다. */
+#v2-root.ob-import:has(.cnh[data-cover="true"]) { background: #3F0E40; }   /* 흐린 슬랙의 바탕색 — 그림(가져오기 앱 connect.css .cnh-bk)이 이 위를 다 덮는다 */
+#v2-root.ob-import:has(.cnh[data-cover="true"]) > .v2-rail, #v2-root.ob-import:has(.cnh[data-cover="true"]) > .v2-topbar, #v2-root.ob-import:has(.cnh[data-cover="true"]) .v2-tabs,
+#v2-root.ob-import:has(.cnh[data-cover="true"]) > .v2-mtabs, #v2-root.ob-import:has(.cnh[data-cover="true"]) > .v2-split-x { opacity: 0; }
 /* #5058 처음 설정 잠금 띠 — 리브 대화(앱 연결)까지가 처음 설정이다. 흐린 맨윗줄 위에 떠서 «왜 잠겼나 · 어떻게 나가나» 를 말한다.
    ⚠ #v2-root 의 직속 자식이라 유령 잠금(inert)에 걸리지 않는다. z-index 는 유령 셸·처음 설정 본문(35)보다 위, 셸의 창(60~)보다 아래. */
 .ob-lockbar { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 10px;

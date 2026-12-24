@@ -6,11 +6,13 @@
 //  **계약**(408 · 임시파일 0 · 사슬 종료)이고, 종료 수단의 우열은 실박스 관측(#1272)이 근거다.
 //  실제 sudo 권한은 CI·개발기에 없으므로 `sudo`·box-spawn 을 **스텁**으로 끼운다(PATH + LIVELY_BOX_SPAWN).
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import fsp from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 
 const MAX = 1024 * 1024; // 이 테스트의 업로드 상한(1MB)
 const STALL = 300;       // 이 테스트의 정지 상한(운영 기본은 UPLOAD_STALL_MS=120s)
@@ -34,6 +36,7 @@ async function main(): Promise<void> {
   await fsp.writeFile(path.join(bin, "box-spawn"),
     '#!/bin/sh\n'
     + 'while [ "$1" = "--cwd" ]; do shift 2; done\n'
+    + `while [ -e ${JSON.stringify(path.join(root, "hold"))} ]; do sleep 0.05; done\n`
     + '"$@"; st=$?\n'
     + `echo "exit=$st" >> ${JSON.stringify(marker)}\n`
     + 'exit $st\n', { mode: 0o755 });
@@ -94,6 +97,15 @@ async function main(): Promise<void> {
   await new Promise((r) => setTimeout(r, 400)); // 사슬 종료 + 임시파일 삭제 시간
   assert.deepEqual(await ls(), ["ok.txt"], "정지한 업로드가 임시파일/부분 파일을 남겼다");
   assert.ok(await exits() > afterOk, "정지 후에도 자식 사슬(sh·cat)이 살아 있다 — 고아 누수");
+
+  // ③ 받는 쪽이 아직 읽지 않으면 원본을 더 읽지 않는다(#6706). 다시 읽기 시작하면 끝까지 온전하게 쓴다.
+  const { memberWriteFrom } = await import("./terminal-member-fs.js"), piece = randomBytes(1024 * 1024), whole = createHash("sha256"); let given = 0;
+  await fsp.writeFile(path.join(root, "hold"), "");
+  const big = memberWriteFrom("boxuser", path.join(files, "big.bin"), Readable.from((async function* () { for (; given < 24; given++) { whole.update(piece); yield piece; } })()), 24 * piece.length);
+  await new Promise((r) => setTimeout(r, 300));
+  const ahead = given; await fsp.rm(path.join(root, "hold")); await big;
+  assert.ok(ahead <= 3, `받는 쪽이 읽기도 전에 ${ahead}MB를 읽어 메모리에 쌓았다`);
+  assert.equal(createHash("sha256").update(await fsp.readFile(path.join(files, "big.bin"))).digest("hex"), whole.digest("hex"));
 
   server.close();
   await fsp.rm(root, { recursive: true, force: true });

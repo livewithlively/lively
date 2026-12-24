@@ -113,6 +113,15 @@ export function jobSeatOf(nodes: readonly OrgNode[], id: string, sponsor: string
   return nodes.find((n) => n.enabled && n.host_node === id && n.owner_member === sponsor && !!n.last_seen && !!n.agent_caps?.includes("runJob")
     && !!guestOf(n.guest) && guestOf(n.guest)!.reason !== "disabled")?.id ?? id;
 }
+/**
+ * (순수) 에이전트의 실행을 옮길 때 자리로 보일 컴퓨터인가(#6706). 위와 같은 까닭으로 책임자 자신의 격리 실행만 보인다. 남이 함께 쓰라고 연 격리 실행에도 들이지 않는다.
+ *  격리 실행이 아닌 컴퓨터는 책임자가 정해 두었거나(home) 지금 도는 곳, 옮기는 중이면 떠나온 곳(at)일 때만 보인다. 떠나온 곳은 새 자리와 중앙이 모두 안 될 때 돌아갈 곳이다.
+ */
+export function runSeatOffered(n: OrgNode, o: { sponsor: string | null; home: string | null; at: readonly (string | null)[] }): boolean {
+  if (!n.enabled || n.session_host) return false;
+  const g = guestOf(n.guest);
+  return g ? g.state !== "unsupported" && !!o.sponsor && n.owner_member === o.sponsor : n.id === o.home || o.at.includes(n.id);
+}
 
 const kitLabel = (id: string): string => `guest-box:${id}`;
 /** 그 게스트의 세션이 쓸 구성원 토큰. 중앙 세션의 토큰과 같이 권한은 언제나 그 사람의 지금 권한을 따른다. 앞서 준 것은 회수한다. */

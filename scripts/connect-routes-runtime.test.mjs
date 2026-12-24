@@ -44,13 +44,14 @@
 //  K6 서버가 낼 수 있는 «내가 끈» 길을 넣은 전수에서도 «null» 이 없고, 그 칸에는 누를 것([다시 켜기])이 있다
 //
 // 왜 런타임인가: 결함은 DOM 쪽에서 나왔다(replaceChildren 에 null · li 를 flex 로 만들어 번호가 사라짐). 말 표 시험
-//  (connect-routes-view.test.mjs)은 그것을 못 본다. 실제 화면 모듈(web/v2/connect-routes.ts)을 묶어 진짜 DOM 에서 돌리고,
+//  (connect-routes-view.test.mjs)은 그것을 못 본다. 실제 화면 모듈(apps/builtin/connect/ui/routes.ts)을 묶어 진짜 DOM 에서 돌리고,
 //  서버 자리(fetch)만 정해진 응답으로 바꾼다. 크롬이 없는 면에서는 조용히 건너뛴다(종료코드 0).
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BREATHE_URL, dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
+import { livelyAlias } from "./app-ui-load.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const chrome = findChrome();
@@ -70,7 +71,7 @@ if (!existsSync(UNREG)) { console.error("FAIL  dist 가 없다(connect-unregiste
 const { registrationImpact } = await import(pathToFileURL(UNREG).href);
 
 const bundle = execFileSync(ESBUILD, [
-  path.join(ROOT, "web/v2/connect-routes.ts"), "--bundle", "--format=iife", "--global-name=CR", "--platform=browser", "--log-level=error",
+  path.join(ROOT, "apps/builtin/connect/ui/routes.ts"), "--bundle", "--format=iife", "--global-name=CR", "--platform=browser", "--log-level=error", ...livelyAlias(ROOT),
 ], { encoding: "utf8", maxBuffer: 1 << 26 });   // 화면 모듈이 셸 코어(나 창 등)를 함께 묶어 1MB 를 넘는다
 
 // ── 서버가 낼 수 있는 앱 상태(길 셋을 다 가진 앱 기준 — 조합 전수) ──

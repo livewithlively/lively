@@ -176,14 +176,13 @@ That organization's CTO started as a user and contributed 24 commits to this rep
 | Cost | Free, unlimited users | Free up to the included allowance |
 | AI accounts | Each teammate's own account or key | Each teammate's own account or key |
 
-Plans are structured as follows. Paid plans are in preparation.
+You pay per workspace, not per person. On the managed service, every plan includes all features and has no limit on the number of users. Prices and allowances for each plan are at [lvly.io/plans](https://lvly.io/plans).
 
-- **Free**: Shared store, team setup rollout, basic integrations. Concurrent sessions, storage, and session time come with an included allowance.
-- **Premium**: For individuals and teams who go beyond the included allowance. Pay for the usage above it, and run always-on agents.
-- **Enterprise**: For organizations with multiple teams and governance needs. Member permission management, data masking, access records, SSO.
-- **Self-hosted support**: A contract to install on your internal or air-gapped network and have us operate it.
+- **Free**: No card required. AI credits, cloud session hours, and storage come with an included allowance.
+- **Pro, Max, Ultra**: From KRW 49,000 per month, VAT included. Higher plans come with larger allowances. Card payment is not open yet. Until it is, email lively@lvly.io and we'll set up your plan by bank transfer.
+- **Enterprise**: For larger organizations, or companies that want Lively installed on their own servers. We agree on the terms together and contract by quote.
 
-Access is currently by invitation. Join the waitlist at [app.lvly.io](https://app.lvly.io) and we'll send you an invite. To move between self-hosted and managed, contact lively@lvly.io.
+Sign up with your email at [lvly.io/signup](https://lvly.io/signup). To run AI sessions, you need your own paid AI subscription (Claude, ChatGPT, Gemini, or Grok). To move between self-hosted and managed, contact lively@lvly.io.
 
 ## Licensing
 

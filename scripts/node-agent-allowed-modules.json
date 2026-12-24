@@ -15,6 +15,7 @@
   "dist/node/proc-control.js",
   "dist/node/proc-identity.js",
   "dist/node/seat-files.js",
+  "dist/node/seat-stage.js",
   "dist/node/workspace-jobs.js",
   "dist/node/workspace-pack-job.js",
   "dist/node/workspace-pack.js",
@@ -211,5 +212,6 @@
   "dist/node/job-pane.js",
   "dist/node/guest-files.js",
   "dist/node/guest-job.js",
-  "dist/sessions/container-jobs.js"
+  "dist/sessions/container-jobs.js",
+  "dist/util/find-git.js"
 ]

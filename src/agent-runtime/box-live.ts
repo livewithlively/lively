@@ -2,19 +2,21 @@
 import type { LivelyUser } from "../context.js";
 import { itemsPool, one, q } from "../db/client.js";
 import { logger } from "../log.js";
-import { listNodes, getNode } from "../node/store.js";
+import { listNodes, getNode, type OrgNode } from "../node/store.js";
 import { guestOf, guestWakeable, wakeGuest } from "../node/guest.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
-import { nodeHarnesses } from "../node/protocol.js";
+import { nodeHarnesses, type NodeOp } from "../node/protocol.js";
 import { arriveNodeSession, departNodeSession, isSelfNode, isSessionHostNode, liveNodes, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionRow, nodeSupports } from "../node/registry.js";
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
 import { getSessionState, nodeSessionMapFor, setNodeSessionMap } from "../sessions/session-state.js";
 import { normalizeSessionKind } from "../sessions/session-kind.js";
+import { mayKeepLog } from "../sessions/session-log-gate.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
 import { aiAccountStatus, mintSessionHookToken, mintSessionMcpToken } from "../terminal/profiles.js";
 import { inspectSeat } from "../capabilities/session-resources.js";
+import type { ResourceReport } from "../terminal/local-resources.js";
 import { assertCloudCompute } from "../capabilities/delivery/plan-gate.js";
 import { forgetMintedTokens } from "../terminal/node-session-token-backfill.js";
 import { getProjectRow } from "../v6/project-store.js";
@@ -84,13 +86,15 @@ export async function centralLogin(owner:string,harness:string):Promise<boolean|
 }
 /** 매니지드에서 이번 주 컴퓨팅 크레딧을 다 썼나. 다 썼으면 새 컨테이너가 거절된다. 도는 세션을 끈 다음에 알면 다시 열 수 없다. */
 export const computeSpent=()=>contained() ? assertCloudCompute().then(()=>false,e=>(e as {status?:number}).status===402) : Promise.resolve(false);
-/** 지금 기본보다 늘려 쓰는 사양. 상한이 없는 자리와 답하지 못한 자리는 null이다. */
-export async function grownSpec(a:{run:string;place:Location;identity:string}):Promise<{cpus?:number;memMb?:number}|null> {
-  const r=await inspectSeat({session:a.run,node:a.place.kind==="node" ? a.place.id : null,run:null},{userId:a.identity} as LivelyUser);
+/** 기본보다 늘려 쓰는 사양. 줄이기로 했지만 아직 쓰는 중이라 미뤄 둔 메모리는 줄일 크기로 본다. 옮기면 그 메모리를 쓰던 것도 끝난다(#6705). */
+export function grownOf(r:ResourceReport):{cpus?:number;memMb?:number}|null {
   const base=r.base as {cpus?:number;memMb?:number}|undefined, more=(now:unknown,was:number|undefined)=>typeof now==="number" && was!==undefined && now>was ? now : undefined;
-  const cpus=more(r.cpus,base?.cpus), memMb=more(r.memMb,base?.memMb);
+  const cpus=more(r.cpus,base?.cpus), memMb=more(r.status==="releasing" && typeof r.targetMemMb==="number" ? r.targetMemMb : r.memMb,base?.memMb);
   return cpus || memMb ? {...(cpus?{cpus}:{}),...(memMb?{memMb}:{})} : null;
 }
+/** 지금 늘려 쓰는 사양. 상한이 없는 자리와 답하지 못한 자리는 null이다. */
+export const grownSpec=async(a:{run:string;place:Location;identity:string})=>
+  grownOf(await inspectSeat({session:a.run,node:a.place.kind==="node" ? a.place.id : null,run:null},{userId:a.identity} as LivelyUser));
 
 export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);
@@ -102,7 +106,7 @@ export async function boxRow(id:string):Promise<BoxRow|null> {
     conversation:s.claude_session_id ?? map?.conv_uuid ?? null,transcript_path:s.transcript_path ?? null,
     project_id:s.project_id==null?null:Number(s.project_id),root_key:s.root_key,subpath:s.subpath,dir:s.dir,kind:s.kind ?? null,
     folder:await projectIdForSessionCoord(s.root_key,s.subpath,s.owner) ? projectFolderOfCoord(s.root_key,s.subpath) : null,
-    incognito:s.incognito,exited:!!more?.exited,superseded:!!more?.superseded};
+    incognito:s.incognito,read_only:s.read_only,exited:!!more?.exited,superseded:!!more?.superseded};
 }
 
 // 새 자리에서 열 때 복원(restore)과 같은 값을 쓴다. 모델·이름·권한은 지금 행의 값이다.
@@ -127,16 +131,20 @@ const isHostProfile=(node:string,owner:string)=>getNode(node).then(n=>!!n && nod
 
 /** 게스트를 지금 켤 수 없는 까닭 가운데 화면이 따로 말하는 것. 나머지(끔, 앱이 꺼짐)는 꺼진 컴퓨터와 같다. */
 const GUEST_SHUT:ReadonlySet<string>=new Set(["preparing","needs-consent","needs-reboot"]);
+/** 그 컴퓨터가 지금 이 AI의 일을 받을 수 있나. needs는 그 컴퓨터가 알아야 하는 연산이다. 꺼 둔 게스트는 마지막으로 알린 것으로 본다. */
+export function nodeFit(n:OrgNode,online:boolean,harness:string,needs:readonly NodeOp[]) {
+  const guest=guestOf(n.guest), asleep=!online && guestWakeable(guest), list=(asleep ? nodeHarnesses(n.agent_harnesses) : nodeHarnessList(n.id))??[];
+  const why=!online && !asleep ? guest && GUEST_SHUT.has(guest.state) ? guest.state : "offline" : online && !nodeReady(n.id) ? "connecting" :
+    !needs.every(op=>asleep ? n.agent_caps?.includes(op) : nodeSupports(n.id,op)) ? "update" : !list.includes(harness) ? "harness" : undefined;
+  return {guest,asleep,list,why};
+}
 async function candidates(a:{identity:string;harness:string;workspace:string}):Promise<Candidate[]> {
   const movable=MOVABLE_HARNESSES.includes(a.harness);
   const base={workspace:a.workspace,tools:[] as string[]}, live=new Map(liveNodes().map(n=>[n.id,n]));
   const nodes=(await listNodes()).filter(n=>n.enabled && nodeOpenTo(n,a.identity) && !isSelfNode(n.id) && !n.session_host && guestOf(n.guest)?.state!=="unsupported");
   const [login,broke,here,...there]=await Promise.all([movable ? centralLogin(a.identity,a.harness) : null,computeSpent(),capsOf({kind:"central"}),...nodes.map(async (n):Promise<Candidate>=>{
-    const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, guest=guestOf(n.guest), asleep=!online && guestWakeable(guest);
-    // 꺼 둔 게스트는 마지막으로 알린 것으로 본다.
-    const list=(asleep ? nodeHarnesses(n.agent_harnesses) : nodeHarnessList(n.id))??[], can=asleep ? n.agent_caps?.includes("exec") : nodeSupports(n.id,"exec"), login=asleep ? guest!.logins?.[a.harness] : nodeLoginOf(n.id,a.harness);
-    const shut=!movable ? "harness-unsupported" : !online && !asleep ? guest && GUEST_SHUT.has(guest.state) ? guest.state : "offline" : online && !nodeReady(n.id) ? "connecting" : !can ? "update" :
-      !list.includes(a.harness) ? "harness" : login===false ? "login" : undefined;
+    const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, {guest,asleep,list,why}=nodeFit(n,online,a.harness,["exec"]);
+    const login=asleep ? guest!.logins?.[a.harness] : nodeLoginOf(n.id,a.harness), shut=!movable ? "harness-unsupported" : why ?? (login===false ? "login" : undefined);
     const c=shut || asleep ? null : await capsOf(place), blocked=shut ?? (full(c) ? "memory" : undefined);
     return {...base,...room(c),place,os:n.platform??"linux",harnesses:list,online:online || asleep,isolated:!!guest || (c?.isolated ?? false),...(asleep?{asleep:true as const}:{}),...(blocked?{blocked}:{})};
   })]);
@@ -145,8 +153,13 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
     ...(blocked?{blocked}:{})},...there];
 }
 
+/**
+ * 훅이 읽기전용이라고 알린 세션. 그 컴퓨터에서 하네스를 읽기전용으로 다시 연 것이면 표식도 없어 이 말뿐이다. 단계를 알릴 때마다 다시 듣는다.
+ */
+export const quieted=new Set<string>();
 const deps:BoxDeps={
   now:Date.now,row:boxRow,candidates,launch,wake,
+  keeps:async r=>!quieted.has(r.id) && await mayKeepLog({nodeId:r.node_id??"",conversation:r.conversation??"",harness:r.harness,owner:r.owner,read_only:r.read_only,incognito:r.incognito}),
   seat:seatAt,
   online:place=>place.kind==="central" || nodeOnline(place.id),
   hostProfile:async (r,place)=>place.kind==="node" ? isHostProfile(place.id,r.owner) : undefined,

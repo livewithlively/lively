@@ -52,7 +52,7 @@ export const APP_INSTANCE_MULTIPLICITIES = ["single", "multiple"] as const;
 //  inbox — 「확인할 것」은 #6578 에 앱에서 뺐지만(패키지 없음 · 시더가 회수) 이름은 남긴다. 저장된 매니페스트를 다시 읽는 자리
 //   (capabilities/app-instances.ts 인스턴스 목록 · worker-service 등)가 이 enum 으로 검증하는데, 아직 회수되지 않은 행(다음 시딩 전 ·
 //   배포가 겹치는 동안 옛 판이 다시 심은 행)을 읽다가 400 으로 던지면 그 목록이 통째로 실패한다. 빌트인만 신뢰하는 이름이라 남겨도 열리는 길은 없다.
-export const APP_SYSTEM_RENDERERS = ["session", "browser", "classic", "inbox", "sources", "taxonomy", "learn", "builder", "connect", "archive", "trash", "agents", "passwords", "agile"] as const;   // builder = 앱빌더(#4632) · connect · archive · trash = 외부 앱 연결 · 지난 세션 · 휴지통(#5568) · passwords = 암호 관리(#5918) · agile = 애자일(#5975)
+export const APP_SYSTEM_RENDERERS = ["session", "browser", "classic", "inbox", "sources", "taxonomy", "learn", "builder", "connect", "archive", "trash", "agents", "passwords", "agile", "automation", "previews"] as const;   // builder = 앱빌더(#4632) · connect · archive · trash = 외부 앱 연결 · 지난 세션 · 휴지통(#5568) · passwords = 암호 관리(#5918) · agile = 애자일(#5975)
 /** #1891 — 알림 권한이 함의하는 능력 이름. 이 이름이 바뀌면 파생도 같이 바뀌어야 한다. */
 export const NOTIFY_TOOL = "app_notify";
 /** #4594 — 「세션에 글 보내기」 권한(permissions.chat_send)이 함의하는 능력 이름. 앱 화면의 lively.chat.send 가 이 도구를 grant 에서 찾는다. */
@@ -377,6 +377,8 @@ export const appManifestSchema = z.object({
   web: z.object({
     root: z.string().min(1).max(512).optional(),
     devices: z.array(z.enum(APP_DEVICES)).max(APP_DEVICES.length).optional(),
+    //  제 머리줄이 있는 기본 앱(#6760) — 크게 보기에서 셸의 머리줄을 접어 달라는 말(lively.ui.chrome)을 셸이 받는다. 읽는 곳은 apps/builtin-decl.ts ownHeaderOf.
+    own_header: z.boolean().optional().describe("기본 앱만 — 제 머리줄이 있어 크게 보기에서 라이블리의 머리줄을 접을 수 있다. 구성원이 만든 앱에 적으면 무시한다"),
   }).passthrough().optional(),
   // 실행 인스턴스 정책. 기존 v1 앱은 optional+multiple 로 해석해 무회귀.
   instances: instancesSchema,

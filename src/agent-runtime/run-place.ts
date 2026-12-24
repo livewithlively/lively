@@ -52,12 +52,6 @@ export async function jobOfAttempt(run:string,attempt:string,db:Db=itemsPool):Pr
   return r ? {...jobOf(r),job:Number(r.job??0)} : null;
 }
 
-/**
- * 고객 컴퓨터의 격리 실행에서 도는 실행인가(#6707). 그 안의 작업 컨테이너가 연결이 끊겼을 때 제때 멈추는지 실물로 확인하지 않았다.
- * 확인할 때까지 옮기지도, 중앙이 이어받지도 않는다. 같은 일을 두 자리에서 하는 것보다 돌아올 때까지 기다리는 편이 낫다.
- */
-export const inGuest=(s:Pick<RunJob,"node">)=>!!s.node && /^guest-[0-9a-f]{16}$/.test(s.node);
-
 const over=(m:Transfer|null)=>!m || m.stage==="running" || m.stage==="aborted";
 export async function runAttempt(ref:string):Promise<Attempt|null> {
   const s=await runSeat(ref);

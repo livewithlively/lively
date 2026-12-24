@@ -4,6 +4,7 @@ import { lively } from "../core.js";
 import type { DistillerRow } from "../distill/distiller.js";
 import { answer } from "./answer.js";
 import { wire } from "./batch.js";
+import type { Answer, Ask } from "./contract.js";
 import { problemsOf, type Scope } from "./documents.js";
 import { audienceOf, fit, madeFrom, pack, readSources, type Row } from "./pack.js";
 import { talk } from "./talk.js";
@@ -15,18 +16,28 @@ export async function trialRows(ids: readonly number[]): Promise<Row[]> {
   return fit(rows);
 }
 
+/** 서버가 무엇을 물었고, 저장 전 확인에서 무엇이 걸렸나 — 글이 왜 그렇게 나왔고 어디서 오래 걸렸는지 결과만 보고 알게 한다. */
+function whatOf(a: Ask, r: Answer | undefined): unknown {
+  if (a.kind === "check") return a.items.map((it, i) => ({ name: it?.name ?? null, title: it && "title" in it ? it.title : null, problems: (r && "checks" in r ? r.checks[i]?.problems : undefined)?.map((p) => `${p.code}: ${p.message.slice(0, 200)}`) ?? [] }));
+  return a.kind === "search" ? a.queries : a.kind === "read" ? a.names : a.kind === "file" ? a.source : undefined;
+}
+
 export async function tryBatch(run: string, duty: DistillerRow | null, rows: readonly Row[]): Promise<Record<string, unknown>> {
   const ids = rows.map((r) => r.id), hide = await madeFrom(ids), body = await pack(duty, rows, hide), began = Date.now();
   const scope: Scope = { ids, member: "system", viewer: duty?.requester?.trim() ?? "", duty: body.duty, hide, offered: new Set(body.known.map((k) => k.name)) };
-  const looked: Array<{ kind: string; what: unknown }> = [];
+  const looked: Array<{ at: number; kind: string; what: unknown }> = [], pace: number[] = [], since = (): number => Date.now() - began;
   let steps = 0;
   const end = await talk({ run, purpose: "trial", ...body }, null, {
     ...wire(new AbortController().signal),
-    answer: (asks) => { for (const a of asks) looked.push({ kind: a.kind, what: a.kind === "search" ? a.queries : a.kind === "read" ? a.names : a.kind === "file" ? a.source : undefined }); return answer(asks, scope); },
-    keep: async (k) => { steps = k.step; },
+    answer: async (asks) => {
+      const at = since(), out = await answer(asks, scope);
+      for (const a of asks) looked.push({ at, kind: a.kind, what: whatOf(a, out.find((x) => x.id === a.id)) });
+      return out;
+    },
+    keep: async (k) => { steps = k.step; pace.push(since()); },
   });
   if (end.end !== "done") throw new Error(end.end === "too_big" ? "자료가 많아 한 번에 보낼 수 없습니다. 줄여서 다시 돌리세요" : end.message);
   const items = [];
   for (const it of end.reply.items) { items.push({ ...it, problems: await problemsOf(it, scope) }); scope.offered.add(it.name); }
-  return { by: "lively", saved: 0, sources: ids, context: body.sources.filter((s) => s.context).map((s) => s.id), known: body.known, hidden: [...hide], steps, ms: Date.now() - began, looked, items, broken: end.reply.broken, skipped: end.reply.skipped, left: end.reply.left, used: end.reply.used };
+  return { by: "lively", saved: 0, sources: ids, context: body.sources.filter((s) => s.context).map((s) => s.id), known: body.known, hidden: [...hide], steps, /** 걸음마다 끝난 때(ms) */ pace, ms: since(), looked, items, broken: end.reply.broken, skipped: end.reply.skipped, left: end.reply.left, missed: end.reply.missed, used: end.reply.used };
 }

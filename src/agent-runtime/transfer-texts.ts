@@ -27,6 +27,14 @@ const CANNOT_SAVE:Readonly<Record<string,string>>={"root-repo":"작업 폴더 �
 /** 떠나려고 멈췄지만 옮기지 못한 실행. why는 작업 폴더를 저장하지 못한 까닭이다. */
 export const stayedText=(why?:{code:string;path?:string})=>"[라이블리] 다른 컴퓨터로 옮기지 못해 지금 자리에서 이어 갑니다"+
   (why ? `(작업 폴더를 저장하지 못했습니다: ${CANNOT_SAVE[why.code] ?? why.code}${why.path ? ", "+why.path : ""})` : "")+`. ${SHELL} 하던 일을 이어서 진행하세요. 여기서 할 수 없는 일이면 무엇이 필요한지 알려 주세요.`;
+const HELD:Readonly<Record<string,string>>={jobs:"백그라운드 작업이 끝나지 않았습니다","too-long":"대화가 너무 깁니다","not-kept":"기록을 남기지 않는 세션입니다",unrecorded:"아직 저장되지 않은 대화가 있습니다","old-node":"그 컴퓨터의 라이블리가 옛 버전입니다",marks:"기록을 끈 세션인지 확인하지 못했습니다",unreachable:"그 컴퓨터가 응답하지 않습니다","no-room":"그 컴퓨터의 메모리가 부족합니다",
+  "file-conflict":"두 컴퓨터에서 다르게 고친 파일이 있습니다"};
+/** 떠나지 못하고 접힌 이동이나 사양 바꾸기. AI는 남은 일을 두고 턴을 마쳤으므로 이 자리에서 이어서 하라고 알린다. */
+export function foldedText(m:Transfer,held:{code?:string;detail?:unknown}|null):string {
+  const why=HELD[held?.code ?? ""] ?? CANNOT_SAVE[(held?.detail as {code?:string}|undefined)?.code ?? ""];
+  if (m.request.respec) return `[라이블리] 요청한 사양으로 다시 열지 못했습니다${why ? `(${why})` : ""}. 지금 사양 그대로입니다. 하던 일을 이어서 진행하고, 이 사양으로 할 수 없는 일이면 사용자에게 알려 주세요.`;
+  return `[라이블리] 다른 컴퓨터로 옮기지 못했습니다${why ? `(${why})` : ""}. 지금 자리에서 그대로 이어 갑니다. 이어서 할 일: ${m.request.remaining}\n여기서 할 수 없는 일이면 무엇이 필요한지 사용자에게 알려 주세요.`;
+}
 /** 에이전트에 정해 둔 컴퓨터가 꺼져 있어 처음부터 중앙에서 한다. */
 export const awayText=(node:string)=>`[라이블리] 이 일을 하기로 정해 둔 컴퓨터(${node})가 꺼져 있어 중앙 컴퓨터에서 합니다. 그 컴퓨터에만 있는 폴더나 로그인해 둔 브라우저는 여기서 쓸 수 없습니다. 그것이 필요한 일만 남겨 두고, 무엇 때문에 그 컴퓨터를 켜야 하는지 알려 주세요.`;
 /** 등록 실행을 옮긴 뒤의 첫 말. 사람이 고른 것이어도 하던 일을 멈추고 옮겼으므로 이어서 하라고 말한다. */
@@ -41,6 +49,8 @@ export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null}
     `${SHELL} 앞 컴퓨터의 절대 경로는 이 컴퓨터에 없을 수 있습니다. 무시 파일(node_modules, .env 등)은 옮기지 않았습니다.${p.aside ? asideText(p.aside,p.to) : ""}\n\n이어서 할 일: ${m.request.remaining}`;
 }
 
+// 이 안내와 다시 전하는 요청은 따로 닿는다. 그렇다고 말해 주지 않으면 AI가 안내만 읽고 사용자에게 요청을 다시 보내 달라고 한다(실측 2026-12-23, 실제 모델).
+const REPLAY="\n\n끊기기 전에 받았지만 처리 결과를 확인하지 못한 요청은 라이블리가 바로 다음 말로 다시 전합니다. 사용자에게 다시 보내 달라고 하지 말고 기다렸다가 이어서 하세요.";
 /** 끊긴 자리에서 이어받은 경우. 확정 뒤의 일은 알 수 없으므로 되풀이하기 전에 확인하게 한다. */
 export function recoveredText(p:{from:string;to:string;at:number;replay:number;dropped?:number;effects:readonly {label:string;done:boolean;asked?:boolean}[];aside?:Aside|null}):string {
   return `[라이블리] ${p.from}의 연결이 끊겨 ${p.to}에서 이어갑니다. 대화와 파일은 ${at(p.at)}에 확정한 상태입니다. ${SHELL}\n`+
@@ -50,7 +60,7 @@ export function recoveredText(p:{from:string;to:string;at:number;replay:number;d
       " 보낸 메시지나 올린 커밋처럼 바깥에 이미 반영됐을 수 있는 일은 다시 하기 전에 결과를 확인하세요.")+
     (p.aside ? asideText(p.aside,p.to) : "")+
     (p.dropped ? "\n\n끊기기 전에 사용자가 멈춘 요청이 있습니다. 여기에는 전하지 않았으니 다시 하지 마세요." : "")+
-    (p.dropped && !p.replay ? "" : p.replay ? "\n\n이어서 전하는 말은 끊기기 전에 받았지만 처리 결과를 확인하지 못한 요청입니다." : "\n\n끊기기 전에 하던 일이 있으면 위 기록을 보고 이어서 진행하세요.");
+    (p.dropped && !p.replay ? "" : p.replay ? REPLAY : "\n\n끊기기 전에 하던 일이 있으면 위 기록을 보고 이어서 진행하세요.");
 }
 
 // ── 고를 수 없는 까닭 ── 세션과 등록 실행이 같은 말을 쓴다.

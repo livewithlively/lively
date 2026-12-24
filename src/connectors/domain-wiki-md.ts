@@ -61,7 +61,8 @@ export function parseFrontmatter(raw: string): { title: string | null; body: str
   return { title, body };
 }
 
-const RE_MD = /(!?)\[([^\]]*)\]\(([^)\s]+)\)/g;         // [txt](href) / ![alt](href)
+// [txt](href) / ![alt](href) — 닫히기 전에 또 열리면 앞의 것은 링크가 아니다(RE_WIKI 와 같은 까닭).
+const RE_MD = /(!?)\[([^[\]]*)\]\((?![^)\s]*?\]\()([^)\s]+)\)/g;
 
 /**
  * 링크 정규화. 코드펜스(```)·인라인코드(`…`) 밖의 텍스트에서만(mapProseSegments):
@@ -146,7 +147,7 @@ export function firstHeading(md: string): string | null {
     const m = /^ {0,3}#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
     if (!m) continue;
     //  링크는 글자만, 강조·코드 표시는 걷는다. 낱개 `_` 는 남긴다 — `card_policy` 같은 이름이 붙어 버린다.
-    const t = m[1].replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|`/g, "").trim();
+    const t = m[1].replace(/\[([^[\]]*)\]\((?![^)]*?\]\()[^)]*\)/g, "$1").replace(/\*\*|__|`/g, "").trim();
     if (t) return t;
   }
   return null;

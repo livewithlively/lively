@@ -807,6 +807,9 @@ export async function purgeSessionLog(nodeId: string, sessionId: string, purgedB
     //  배포 직후 이관이 끝나기 전에는 표가 없다 — 없는 표를 건드리면 이 삭제 전체가 되돌아간다.
     for (const t of ["org_execution_files", "org_execution_confirm"]) if ((await client.query("SELECT to_regclass($1) AS t", [t])).rows[0]?.t) await client.query(`DELETE FROM ${t} WHERE run_ref IN (SELECT box_id FROM org_session_conv WHERE conv_uuid = ANY($1))`, [ids]);
     for (const t of ["session_log_chunk", "session_log"]) await client.query(`DELETE FROM ${t} WHERE node_id LIKE 'replaced:%' AND session_id = ANY($1)`, [ids]);
+    //  바깥 동작의 장부에는 명령의 앞부분이 남아 있다. 되풀이를 막는 지문은 두고 글만 지운다.
+    if ((await client.query("SELECT to_regclass('org_execution_effect') AS t")).rows[0]?.t) await client.query(
+      `UPDATE org_execution_effect SET label='' WHERE label <> '' AND run_ref IN (SELECT box_id FROM org_session_conv WHERE conv_uuid = ANY($1))`, [ids]);
     await client.query(`DELETE FROM org_session_conv WHERE conv_uuid = ANY($1)`, [ids]);
     // 묘비 — 이 좌표는 다시 받지 않는다. 없으면 워터마크가 0으로 돌아간 자리에 캡처 훅이 전문을 다시 올려
     //  지운 것이 부활한다(세션이 아직 살아 있을 때 특히). 서브에이전트 좌표도 각각 세운다(각자 append 대상이다).

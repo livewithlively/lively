@@ -402,13 +402,14 @@ const restingNote = (a: { name: string }): string => `증류를 맡은 에이전
 //   자료 12건이 방치된 채 초록불이 켜져 있었다(실측). 0 이 «없다» 인지 «못 봤다» 인지 구분되지 않으면
 //   그건 상태 표시가 아니다.
 async function idleSummary(considered: number, extra: Record<string, unknown>): Promise<{ status: string; summary: unknown }> {
-  let undistilled = 0;
+  let undistilled = 0, settling = 0;
   try { const { countUndistilled } = await import("../distill/distiller.js"); undistilled = await countUndistilled(null); }
   catch { /* 못 세면 아래에서 -1 로 «못 셌다» 를 말한다 */ undistilled = -1; }
   if (undistilled === 0) return { status: "ok", summary: { skipped: "미증류 자료 없음", undistilled: 0, distillers: considered, ...extra } };
   if (undistilled < 0) {
     return { status: "error", summary: { error: "미증류 자료 수를 세지 못했습니다 — «없음» 인지 «못 봄» 인지 구분할 수 없어 정상으로 보고하지 않습니다.", distillers: considered, ...extra } };
   }
+  settling = await (await import("../distill/distiller.js")).countSettling(null).catch(() => 0);   // 못 세면 까닭을 덜 말할 뿐이다
   //  남아 있는데 배치가 안 나왔다 = 켜진 레인들이 이미 판정했고 처리 중이라는 뜻이다(방치는 위에서 폴백이 가져간다).
   //  «없음» 이라고 말하지 않는다 — 몇 건이 어디에 있는지 그대로 적는다.
   const failed = Array.isArray(extra.lane_errors) ? extra.lane_errors.length : 0;
@@ -416,8 +417,8 @@ async function idleSummary(considered: number, extra: Record<string, unknown>): 
     skipped: failed
       ? `업무 ${failed}개 배치 준비 실패 — 나머지 업무는 새로 낼 배치 없음`
       : typeof extra.lively_waiting === "string" ? `라이블리 AI가 맡은 업무는 쉬는 중 — ${extra.lively_waiting.replace(/\.$/, "")}. 다른 업무는 새로 낼 배치 없음`   // 판정한 것이 아니라 기다리는 것이다(#6128)
-      : "켜진 증류 업무가 이미 판정함(처리 중) — 새로 낼 배치 없음",
-    undistilled, stranded: 0, distillers: considered, ...extra } };
+      : `켜진 증류 업무가 이미 판정함(처리 중) — 새로 낼 배치 없음${settling ? `. 고친 지 한 시간이 안 된 파일 ${settling}건은 아직 고르지 않음` : ""}`,   // #6131
+    undistilled, ...(settling ? { settling } : {}), stranded: 0, distillers: considered, ...extra } };
 }
 
 // 증류 잡 id 전부(꺼진 잡 포함 — 꺼도 이미 나간 배치는 돈다). 못 읽으면 빈 목록 — 자기 표식만 보는 종전 가드로 돌아간다.
@@ -457,6 +458,14 @@ async function recordDistillerRunSafe(id: number, status: string, summary: unkno
   catch { /* 관측 실패는 삼킨다 */ }
 }
 
+/** 켜진 인입 허용선 규칙. 읽지 못하면 규칙이 없는 것으로 본다. */
+async function ingestRules(): Promise<Array<Record<string, unknown>>> {
+  try { return ((await listIngestPolicies()) as unknown as Array<Record<string, unknown>>).filter((p) => p.enabled !== false); }
+  catch { return []; }
+}
+/** 사람이 확인한 뒤에 쓰는 곳인가. 아니면 pending 으로 저장한 글을 볼 사람이 없고 검색에도 나오지 않는다 — 라이블리 AI 가 pending 을 내도 되는지 여기로 안다. */
+export const reviewOn = async (): Promise<boolean> => (await ingestRules()).some((p) => p.action === "confirm");
+
 // #638 인입 허용선 정책을 distill 프롬프트용 요약으로 — LLM 이 각 지식을 규칙에 대입해 lifecycle 자기판정. 규칙 0이면 기본 auto 안내.
 //  ⚠ 규칙 0개 분기는 오래 "'쿠킹중·기획단계·미확정·미완결' 이면 규칙이 없어도 pending 으로 저장해" 라고 지시했다(#638 설계, 어니스트 CTO 요구).
 //   그 한 문장이 제품의 기본값을 뒤집었다 — 관리탭 「사람이 확인한 뒤에 쓰기」가 **꺼짐**인데도 증류 산출이 검토 큐에 갇혔고
@@ -465,10 +474,7 @@ async function recordDistillerRunSafe(id: number, status: string, summary: unkno
 //   ⇒ 규칙 0개 = 게이트 없음(ingest-policy.ts DEFAULT_DECISION)을 프롬프트도 그대로 말한다. 검토가 필요한 조직은 스위치를 켠다.
 //  export — 가벼운 증류 시험(#6126)이 같은 허용선 문장을 쓴다.
 export async function buildDistillPolicySummary(): Promise<string> {
-  let rows: Array<Record<string, unknown>> = [];
-  try { rows = (await listIngestPolicies()) as unknown as Array<Record<string, unknown>>; }
-  catch { rows = []; }
-  const active = rows.filter((p) => p.enabled !== false);
+  const active = await ingestRules();
   if (!active.length) {
     return "설정된 허용선 정책 규칙이 없다 — 전부 active(즉시 지식화)다. lifecycle 을 **지정하지 마**(pending 금지) — 네가 '쿠킹중·기획단계·미확정' 이라고 판단해도 마찬가지다. 그 판단은 조직이 관리탭에서 「사람이 확인한 뒤에 쓰기」를 켜서 하는 것이지 네가 하는 것이 아니다.";
   }

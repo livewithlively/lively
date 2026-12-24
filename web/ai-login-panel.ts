@@ -94,7 +94,7 @@ export interface AiLoginPanel {
 /** (#6324) 로그인 뒤 같은 칸에서 이어 받을 둘째 걸음의 칸 — [AI 계정 연결] 의 자료 정리 승인 칸(me-ai headlessLoginPanel)과 같은 꼴. */
 export interface AiLoginSeatPart { panel: HTMLElement; run(restart?: boolean): void; stop(): void }
 /**
- * (#6324) 로그인을 마친 뒤 같은 칸에서 이어 받을 것 — 부른 쪽이 서버에 물어 정한다(lib/connect-hub-view loginNext).
+ * (#6324) 로그인을 마친 뒤 같은 칸에서 이어 받을 것 — 부른 쪽이 서버에 물어 정한다(apps/builtin/connect/ui/hub-model.ts loginNext).
  *  central — 이 PC 로그인 뒤 라이블리 서버(중앙 컴퓨터) 로그인(more — 그 뒤에 자료 정리 승인이 하나 더 남는다: 세션 로그인을 빌려 쓰지 않는 워크스페이스)
  *  seat — 자료 정리 승인 칸(make 가 만든다 · done 은 승인이 끝났을 때 부른다).
  */
@@ -126,7 +126,7 @@ export function aiLoginShape(key: string): AiLoginShape { return LOGIN_SHAPE[key
 
 /** (#5965) 번호 붙은 안내의 걸음 — 할 일만 짧게(2026-12-09 원준 «안내가 불친절하다 · 줄글 말고 번호로»). */
 export const AI_GUIDE_STEPS: Readonly<Record<AiLoginShape, readonly string[]>> = Object.freeze({
-  paste: ['브라우저에서 로그인', '권한 허용 (Authorize)', '코드를 복사해 여기에 붙여넣기'],
+  paste: ['브라우저에서 로그인', '권한 승인 (Authorize)', '코드를 복사해 여기에 붙여넣기'],
   code: ['브라우저에서 로그인', '아래 코드 입력', '권한 허용'],
   browser: ['브라우저에서 로그인', '권한 허용'],
 });
@@ -211,7 +211,7 @@ function installBar(alive: () => boolean, onPct: (pct: number) => void): { node:
 
 /**
  * (#6173) 앱 로그인 칸이 지금 어디에 있나 — 칸(panel)의 data-phase 와 같은 값이고, 바뀔 때마다 칸에서 AI_LOGIN_PHASE 사건이 위로 오른다.
- *  가져오기(connect-hub)가 이걸 읽어 처음 설정의 말풍선에 진행을 적고(설치 몇 % · 브라우저에서 로그인), 사람 차례(login)인 칸을 밝힌다.
+ *  가져오기(apps/builtin/connect/ui/app.ts)가 이걸 읽어 처음 설정의 말풍선에 진행을 적고(설치 몇 % · 브라우저에서 로그인), 사람 차례(login)인 칸을 밝힌다.
  *  · prep — 준비 · install — 설치 중(pct) · login — 브라우저에서 사람이 로그인할 차례(칸에 data-wait="login") · done · failed · cancelled · code(코드로 옮김)
  */
 export type AiLoginPhase = 'prep' | 'install' | 'login' | 'done' | 'failed' | 'cancelled' | 'code';

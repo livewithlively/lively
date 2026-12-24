@@ -9,6 +9,8 @@ export interface SpecReport {
   heldMb?: number | null;
   /** 작은 사양으로 시작한 세션이면 그 크기와, 지금 그 안에서 쓰고 있는지. */
   small?: { memMb: number; now: boolean };
+  /** 쓰는 양이 줄면 저절로 내려갈 메모리(status releasing). */
+  targetMemMb?: number;
   base?: { cpus: number | null; memMb: number | null }; available?: { cpus: number; memMb: number };
   /** 메모리 상한을 넘어 마지막으로 종료된 프로그램. */
   lastKilled?: { name: string; memMb: number; at: number } | null;
@@ -79,6 +81,7 @@ export function killedText(r: SpecReport, now: number): string {
 export function specOutcome(r: SpecReport): { text: string; ok: boolean } {
   const elsewhere = r.alternatives?.length ? ' 다른 컴퓨터에는 여유가 있습니다. «사용하는 컴퓨터»를 바꾸면 이 대화를 이어서 쓸 수 있습니다.' : '';
   if (r.status === 'applied') return { ok: true, text: `사양을 바꿨습니다. 지금 ${spec(r.memMb, r.cpus)}입니다.${creditText(r) ? ` ${creditText(r)}.` : ''}` };
+  if (r.status === 'releasing' && r.targetMemMb && r.targetMemMb !== r.base?.memMb) return { ok: true, text: `메모리는 아직 쓰는 중이라 그대로입니다. 사용이 줄면 ${gb(r.targetMemMb)}로 자동으로 줄어듭니다.` };
   if (r.status === 'releasing') return { ok: true, text: r.appliesAt ? 'CPU를 돌려줬습니다. 메모리는 아직 쓰는 중이라, 사용이 줄면 자동으로 돌려줍니다.'
     : 'CPU를 돌려줬습니다. 메모리는 아직 쓰는 중이라 그대로입니다. 작업이 끝난 뒤 다시 기본 사양을 골라 주세요.' };
   if (r.status === 'restart-required') {

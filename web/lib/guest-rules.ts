@@ -13,6 +13,8 @@ export interface GuestState {
   folders: GuestFolder[]; tools: GuestTool[];
   /** 이 컴퓨터에서 «나중에» 라고 답한 때(ms). 어느 워크스페이스에서 답했든 같다. 앱이 주지 않으면 null. */
   laterAt: number | null;
+  /** 라이블리를 처음 설치한 컴퓨터라 앱이 묻지 않고 준비를 시작했다. */
+  quiet: boolean;
   /** 이 컴퓨터가 받는 묶음의 오픈소스 고지 주소. 앱이 주지 않으면 빈 글. */
   notices: string;
 }
@@ -30,7 +32,7 @@ export function readGuestState(raw: unknown): GuestState | null {
   const size = obj(o.size), cpus = num(size.cpus), mem = num(size.memoryMb);
   return {
     state, reason: str(o.reason) || null, text: str(o.text), percent: typeof o.percent === 'number' && o.percent >= 0 && o.percent <= 100 ? Math.floor(o.percent) : null,
-    laterAt: num(o.laterAt) || null, notices: /^https:\/\//.test(str(o.notices)) ? str(o.notices) : '', enabled: o.enabled === true, lan: o.lan === true, sessions: num(o.sessions), bytes: num(o.bytes),
+    laterAt: num(o.laterAt) || null, quiet: o.quiet === true, notices: /^https:\/\//.test(str(o.notices)) ? str(o.notices) : '', enabled: o.enabled === true, lan: o.lan === true, sessions: num(o.sessions), bytes: num(o.bytes),
     size: cpus && mem ? { cpus, memoryGb: Math.round(mem / 1024) } : null,
     folders: list(o.folders).map((f) => ({ id: str(f.id), name: str(f.name) || '폴더', write: f.write === true, ok: f.ok !== false, reason: str(f.reason) || null })),
     tools: list(o.harnesses).map((h) => ({ id: str(h.id), name: str(h.name) || str(h.id), vendor: str(h.vendor), bytes: num(h.bytes), wanted: h.wanted === true, installing: h.installing === true, installed: h.installed === true })),
@@ -59,14 +61,14 @@ export function guestView(s: GuestState): GuestView {
     case 'needs-reboot':
       return { pill: '재시작 필요', tone: 'warn', text: `컴퓨터를 다시 시작하고 로그인하면 남은 준비를 이어갑니다. ${CENTRAL}`, ...none };
     case 'preparing':
-      return { pill: '준비 중', tone: 'none', text: `${s.text || '준비하고 있습니다.'}${s.percent === null ? '' : ` ${s.percent}%`} ${CENTRAL}`, ...none, progress: s.percent };
+      return { pill: s.percent === null ? '준비 중' : `준비 중 ${s.percent}%`, tone: 'none', text: `${s.text || '준비하고 있습니다.'} ${CENTRAL}`, ...none, progress: s.percent };
     case 'ready':
       return { pill: '켜짐', tone: 'ok', text: s.sessions ? `작업 ${s.sessions}개가 돌고 있습니다.` : '바로 쓸 수 있습니다. 작업이 없으면 10분 뒤에 꺼서 메모리를 돌려줍니다.', ...none };
     case 'idle':
       return { pill: '쉬는 중', tone: 'ok', text: '작업을 시작하면 자동으로 켜집니다. 지금은 메모리를 쓰지 않습니다.', ...none };
     default: {
       const failed = ['start-failed', 'download-failed', 'server-unreachable'].includes(s.reason ?? '');
-      if (failed) return { pill: '문제 있음', tone: 'warn', text: `${s.text} ${CENTRAL}`, action: 'resume', actionText: '다시 시도' };
+      if (failed) return { pill: '문제 있음', tone: 'warn', text: `${s.text} 「다시 시도」를 눌러 주세요. ${CENTRAL}`, action: 'resume', actionText: '다시 시도' };
       if (s.reason === 'disk-damaged') return { pill: '문제 있음', tone: 'warn', text: `${s.text} ${CENTRAL}`, ...none };
       if (s.reason === 'elsewhere') return { pill: '다른 워크스페이스에서 사용 중', tone: 'none', text: `${s.text} ${CENTRAL}`, ...none };
       if (s.reason === 'cut') return { pill: '연결 끊음', tone: 'warn', text: `${s.text} ${CENTRAL}`, ...none };
@@ -97,10 +99,24 @@ export const toolsOf = (s: GuestState, connected: readonly string[] | null): str
 
 /** [나중에] 뒤에 이만큼은 먼저 묻지 않는다. 설정 «내 컴퓨터» 에서는 언제든 준비할 수 있다. */
 export const GUEST_PROMPT_SNOOZE_MS = 30 * 24 * 60 * 60 * 1000;
+interface PromptFacts { guest: GuestState | null; snoozedAt: unknown; now: number }
+const saidLater = (o: PromptFacts): boolean =>
+  [o.snoozedAt, o.guest?.laterAt].some((at) => typeof at === 'number' && Number.isFinite(at) && at <= o.now && o.now - at < GUEST_PROMPT_SNOOZE_MS);
 /**
  * 앱에 들어왔을 때 먼저 물을까. 앱과 웹에서 여는 세션은 격리 실행이 기본이라(상민 2026-12-23), 쓸 수 있는 컴퓨터면 모두 한 번 묻는다.
+ *  라이블리를 처음 설치한 컴퓨터는 앱이 묻지 않고 준비하므로(quiet) 여기에 걸리지 않는다.
  */
-export function shouldPromptGuest(o: { guest: GuestState | null; snoozedAt: unknown; now: number }): boolean {
-  if (!o.guest || o.guest.state !== 'needs-consent' || o.guest.enabled) return false;
-  return ![o.snoozedAt, o.guest.laterAt].some((at) => typeof at === 'number' && Number.isFinite(at) && at <= o.now && o.now - at < GUEST_PROMPT_SNOOZE_MS);
+export const shouldPromptGuest = (o: PromptFacts): boolean => o.guest?.state === 'needs-consent' && !o.guest.enabled && !saidLater(o);
+/** 준비는 시작했고 Windows 기능의 관리자 승인만 남았다. 이 승인은 운영체제가 요구해서 묻지 않을 수 없다. */
+export const shouldPromptPlatform = (o: PromptFacts): boolean => o.guest?.state === 'needs-consent' && o.guest.enabled && o.guest.reason === 'platform-off' && !saidLater(o);
+/** 묻지 않고 시작한 준비를 알릴 때. 받기 시작한 다음이다. 그 전에는 Windows 의 승인이 필요한지 아직 모른다. */
+export const quietStarted = (s: GuestState): boolean => s.quiet && s.state === 'preparing' && s.reason === 'download';
+/** 뒤에서 하는 일을 알리는 글의 끝 문장. 붙임 빈칸이라 좁은 알림에서도 이 문장이 통째로 한 줄에 선다. */
+export const KEEP_USING = '계속\u00a0쓰셔도\u00a0돼요.';
+/** 묻지 않고 시작한 준비를 알리는 글. 용량과 «격리 실행» 은 말하지 않는다(원준 2026-12-24 «너무 어렵고 쓸데없다»). 자세한 것은 [진행 보기] 에 있다. */
+export const QUIET_TEXT = `필요한 파일을 받고 있어요. ${KEEP_USING}`;
+/** 묻지 않고 준비한 컴퓨터에서, 방금 연결한 AI 계정의 도구를 받는다고 알리는 글. 준비하기 창을 본 사람은 거기서 들었다. 받을 것이 없으면 빈 글. */
+export function followText(s: GuestState, ids: readonly string[]): string {
+  const more = s.quiet ? s.tools.filter((t) => ids.includes(t.id) && !t.wanted) : [];
+  return more.map((t) => `${t.name} 프로그램을 ${t.vendor}에서 받아요. ${t.vendor}의 약관이 적용돼요.`).join(' ');
 }

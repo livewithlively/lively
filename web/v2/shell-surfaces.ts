@@ -50,7 +50,7 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
   app: { kind: "todo", plan: "클래식 화면 iframe(#/app/<key>). APPS 표의 항목을 하나씩 builtin AppPackage(system.renderer)로 옮기고, 표가 비면 이 라우트도 없앤다." },
   agents: { kind: "app", appId: "agent-record", note: "에이전트(#5827) — 사업 목표를 맡은 에이전트의 목적 · 결정 · 믿음 · 성장을 보고, 변경안을 판정한다. project=global·single 빌트인. 딥링크 #/agents(목록) · #/agents/<key>(한 에이전트 · ?tab= · ?d=결정 · ?b=믿음) · #/agents/inbox(판정함). 화면은 apps/builtin/agent-record/ui, 재료는 에이전트 기록의 읽기(/api/ui/record/*)." },
   agile: { kind: "app", appId: "agile", note: "애자일(#5975) — 목표 → 계획 → 실행 가운데 계획 층. 주기(스프린트)의 계획 항목 · 날마다의 스크럼 · 주기 끝의 회고를 사람과 에이전트가 같이 적는다. project=global·single 빌트인. 딥링크 #/agile(계획 · ?c=주기 · ?v=보기 방식 · ?i=항목) · #/agile/scrum(스크럼) · #/agile/retro(회고). 화면은 apps/builtin/agile/ui, 재료는 코어 기록의 계획 도구(/api/ui/record/plan · scrum · retro)." },
-  taxonomy: { kind: "app", appId: "taxonomy", note: "분류체계(#4233). 옛 카테고리 탭을 앱으로 뺐다. 전체 지도(묶음 칸 · 분류마다 지식 수와 프로젝트 수) · 손볼 것 · 분류 상세(연결 그림 + 지식 · 프로젝트 목록). project=global·single 빌트인. 딥링크 #/taxonomy 와 분류 하나 #/taxonomy/<id> 가 정본이다." },
+  taxonomy: { kind: "app", appId: "taxonomy", note: "분류 편집(#4233 · #6689 앱 목록에서 빠져 위키의 한 화면이 됐다). 전체 지도(묶음 칸 · 분류마다 지식 수와 프로젝트 수) · 손볼 것 · 분류 상세(연결 그림 + 지식 · 프로젝트 목록). project=global·single 빌트인. 딥링크 #/taxonomy 와 분류 하나 #/taxonomy/<id> 가 정본이다." },
   sources: { kind: "app", appId: "sources", note: "자료(#2423) — 라이블리가 가진 원본을 출처별로 훑고 하나를 열어 원문을 본다. project=global·single 빌트인. 딥링크 #/sources 와 자료 하나 #/sources/<id> 가 정본이다." },
   f: { kind: "app", appId: "sources", note: "자료 보기(#4672) — 파일 링크(#/f?root=&path=) 하나를 자료 앱의 한 화면으로 연다: 미리보기 · 정보(종류 · 크기 · 위치 · 주소 · 볼 수 있는 사람 · 올린 사람 · 여기서 나온 지식) · 속한 프로젝트 · 앱으로 가는 문 · 내려받기. 화면 코드는 web/filepage.ts 한 벌(클래식 셸도 같은 코드). 링크 주소는 #1436 그대로 정본이다(서버 자료 링크 · file_address 가 이 꼴을 준다)." },
   learn: { kind: "app", appId: "learn", note: "사용 가이드(#4179). 클래식 액자에서 셸이 직접 그리는 화면으로 옮겼다. 첫 화면 #/learn · 문서 #/learn/docs/<문서> · 절 ?h=<절>. project=global·single 빌트인. 코드는 apps/builtin/learn." },
@@ -62,6 +62,8 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
   archive: { kind: "app", appId: "archive", note: "지난 세션(#1851 → #3778) — 멈춘 세션과 목록에서 치운 세션을 프로젝트로 묶어 보고 그대로 이어서 연다. project=global·single 빌트인. 딥링크 #/archive 가 정본이다." },
   trash: { kind: "app", appId: "trash", note: "휴지통(#1851 → #3778) — 버린 세션 · 프로젝트 · 자료 · 지식을 되돌리거나 완전히 지운다. project=global·single 빌트인. 딥링크 #/trash 가 정본이다. ⚠ 클래식 표에도 'trash' 가 있어 라우터에서 이 분기가 먼저 서야 한다(WIKI 옛 휴지통과 다르다)." },
   passwords: { kind: "app", appId: "passwords", note: "암호 관리(#5918) — 사이트 로그인 칸(아이디 · 비밀번호 · 일회용 번호)을 두고 AI 는 이름으로만 넣어 달라고 한다(값은 등록한 컴퓨터 안에서만 열린다). 내 칸 · 팀 칸 · AI 가 쓴 기록 · 기기. project=global·single 빌트인. 딥링크 #/passwords 가 정본이다. [나] 창 · 세션 카드는 여기로 잇기만 한다." },
+  automation: { kind: "app", appId: "automation", note: "자동화(#6702) — 정해진 시각이나 간격에 도는 작업과 상시 에이전트. [고급 설정]에 있던 화면을 앱으로 꺼냈다(패널은 관리 화면의 것 — v2/admin-app.ts). project=global·single 빌트인. 화면은 apps/builtin/automation. 딥링크 #/automation · 상시 에이전트 #/automation/sessions 가 정본이다." },
+  previews: { kind: "app", appId: "previews", note: "미리보기(#6702) — 아직 반영하지 않은 화면을 시험용으로 띄운다. [고급 설정]에 있던 화면을 앱으로 꺼냈다(패널은 관리 화면의 것). project=global·single 빌트인. 화면은 apps/builtin/previews. 딥링크 #/previews 가 정본이다." },
   connect: { kind: "app", appId: "connect", note: "외부 앱 연결 — 슬랙 · 노션 · 드라이브 같은 바깥 서비스를 잇는 현황판과 앱마다의 연결 화면. project=global·single 빌트인. 딥링크 #/connect · 앱 하나 #/connect/<앱> · 코드와 데이터 #/connect/_git · #/connect/_db 가 정본이다(서버가 만드는 연결 주소도 이 꼴 — capabilities/connect-status). 자격 · 권한 중개 자체는 서버(OS) 몫이고, 앱인 것은 그 화면이다." },
 };
 
@@ -84,5 +86,5 @@ export function activeNavKey(page: string, id?: string): string {
   const s = SHELL_SURFACES[page];
   if (!s) return "";
   // OS 표면·앱화 대상 중 사이드바 도크에 자리가 있는 것만 활성 표시를 갖는다.
-  return ["inbox", "sources", "taxonomy", "agents", "agile", "learn", "builder", "connect", "archive", "trash", "passwords", "liv"].includes(page) ? page : "";
+  return ["inbox", "sources", "taxonomy", "agents", "agile", "learn", "builder", "connect", "archive", "trash", "passwords", "automation", "previews", "liv"].includes(page) ? page : "";
 }

@@ -46,7 +46,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { autoToolPlan, firstRunRows, createAutoTool, ANSWER_INSTALL, ANSWER_CANCEL } from "./auto-tool.mjs";
+import { autoToolPlan, firstRunRows, createAutoTool, ANSWER_INSTALL, ANSWER_CANCEL, quietGuestOk } from "./auto-tool.mjs";
 import { autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine } from "./computer-bridge.mjs";
 
 const GW = "https://ws-1.example.test";
@@ -422,7 +422,12 @@ test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이
   //  N5 — 노드 상태: 이번 실행에서 읽은 적이 없으면 null(모름 → 묻지 않는다). 게이트웨이 박스면 묻지 않는다.
   assert.match(blk, /nodeRegistered: nodeKnown \? !!state\.nodeRegistered : null,/);
   assert.match(blk, /nodeSelfBox: state\.nodeSelfBox === true,/);
-  assert.match(blk, /apply: \(target\) => applySetup\(\{ tools: \[\], target, rows: firstRunRows\(\{ workRoot: tildePath\(WORK_ROOT\) \}\), still: \(\) => sameLoginTarget\(target, aiLoginTargetNow\(\)\) \}\),/);
+  assert.match(blk, /await applySetup\(\{ tools: \[\], target, rows: firstRunRows\(\{ workRoot: tildePath\(WORK_ROOT\) \}\), still \}\);/);
+  assert.match(blk, /still = \(\) => sameLoginTarget\(target, aiLoginTargetNow\(\)\);/, "까는 사이에 워크스페이스를 옮긴 것을 모른다");
+  //  격리 실행의 묻지 않는 준비(#6707)는 여기서만 시작하고, 해도 되는지는 quietGuestOk 가 정한다(G1 이 표로 본다). 까기 전에 적어 둔 사람과 견준다.
+  assert.match(blk, /const before = accountEmail,[^\n]*\n\s+const r = await applySetup\(/, "까는 사이에 사람이 바뀐 것을 모른다");
+  assert.match(blk, /if \(quietGuestOk\(\{ fresh, before, now: accountEmail, sameTarget: still\(\) \}\)\) await guest\?\.begin\(target\.gateway\);\n\s+return r;/);
+  assert.equal(main.split("guest?.begin(").length - 1, 1, "묻지 않는 준비를 시작하는 자리가 둘이다");
   assert.match(blk, /if \(computerBusy === "tool-install"\) computerBusy = null;/, "끝난 뒤에도 «작업 중» 이 남는다(또는 남의 표시를 지운다)");
   //  사실은 그 자리에서 다시 잰다(파일 유무) — 30초 폴링의 옛 값으로 판단하지 않고, 입장마다 상태 전체를 다시 읽지도 않는다.
   assert.match(blk, /cliFound: !!locateCli\(existsSync\),/);
@@ -439,6 +444,21 @@ test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이
   assert.equal(main.split("writeFileSync(SETUP_SKIPPED_FILE").length - 1, 1, "«나중에» 를 적는 자리가 둘이다");
   //  applySetup 을 부르는 자리는 셋(설정 · AI 로그인의 도구 설치 · 이 자리)이고 셋 다 네이티브 확인 뒤다(desktop-core.test.mjs CB14 가 수를 못박는다).
   assert.equal(main.split("applySetup(").length - 1, 4);
+});
+test("G1 ★ 격리 실행을 묻지 않고 준비할 판 — 라이블리가 없던 컴퓨터에서 같은 사람이 같은 곳에 있을 때만", () => {
+  const ok = { fresh: true, before: "kim@example.com", now: "kim@example.com", sameTarget: true };
+  assert.equal(quietGuestOk(ok), true);
+  for (const [why, o] of [
+    ["명령어를 이미 쓰던 컴퓨터(노드만 새로 켠다)", { fresh: false }], ["판정을 모른다", { fresh: undefined }], ["까는 사이에 다른 사람이 로그인했다", { now: "lee@example.com" }],
+    ["까는 사이에 로그아웃했다", { now: null }], ["처음부터 누구인지 몰랐다", { before: null, now: null }], ["빈 글", { before: "", now: "" }], ["다른 워크스페이스로 옮겼다", { sameTarget: false }],
+  ]) assert.equal(quietGuestOk({ ...ok, ...o }), false, `묻지 않고 준비한다: ${why}`);
+  assert.equal(quietGuestOk(), false);
+});
+test("G2 ★ 까는 일은 «라이블리가 없던 컴퓨터인가» 를 판정한 때의 사실로 받는다 — 깔고 나면 언제나 명령어가 있다", async () => {
+  for (const [cliFound, fresh] of [[false, true], [true, false], [undefined, false]]) {
+    const got = [], { s, slot } = rig({ apply: async (_t, o) => { got.push(o); return { ok: true }; } }); Object.assign(s.facts, { cliFound, nodeRegistered: false });
+    await slot.kick(); assert.deepEqual(got, [{ fresh }], String(cliFound));
+  }
 });
 test("D7 ★ [취소] 를 줄 판 — 앱의 로그인(loginStart)이면 없음 · 앱 주소가 계정을 들여오거나 바꾸면 있음 · 로그아웃 · 다시 켬도 있음", () => {
   assert.match(main, /^let accountByApp = false;$/m, "앱을 다시 켜서 누가 로그인했는지 모를 때 [취소] 없이 묻는다");

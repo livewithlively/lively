@@ -118,7 +118,7 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
   //   정책을 못 읽었으면 띄우지 않는다(fail-closed) — 끈 워크스페이스에서 DB 가 잠깐 막힌 사이에 수집이 돌지 않게.
   const policy = await memberAiConnectorsPolicy();
   if (policy === "blocked") {
-    throw new HttpError(403, "이 워크스페이스는 구성원 Claude 커넥터를 쓰지 않도록 설정돼 있어 수집 실행을 띄우지 않습니다 — 관리자가 [고급 설정 ▸ 구성원 권한 관리 ▸ Claude 커넥터]에서 켤 수 있습니다");
+    throw new HttpError(403, "이 워크스페이스는 구성원 Claude 커넥터를 쓰지 않도록 설정돼 있어 수집 실행을 띄우지 않습니다 — 관리자가 [전체 설정 ▸ AI 도구 ▸ Claude 커넥터]에서 켤 수 있습니다");
   }
   if (policy !== "allowed") throw new HttpError(503, "구성원 Claude 커넥터 정책을 읽지 못해 수집 실행을 띄우지 않았습니다 — 잠시 뒤 다시 시도해 주세요");
   const provider = collectProviderOf(input.provider);

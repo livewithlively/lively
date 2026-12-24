@@ -14,7 +14,7 @@ import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffec
 import { grantLease, lastConfirmed, leaseOf, noteLease, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
 import { beginFiles, blobFor, filesMerged, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
-import { appendSessionLog } from "../../dist/v6/session-log-store.js";
+import { appendSessionLog, purgeSessionLog, sessionLogWatermark } from "../../dist/v6/session-log-store.js";
 import { sideDigest } from "../../dist/node/seat-files.js";
 import { seatCall } from "../../dist/agent-runtime/execution-target.js";
 
@@ -27,8 +27,15 @@ const turn=(conv,ask,say)=>Buffer.concat([line(conv,"user",ask),line(conv,"assis
 // 컴퓨터 하나. 세션마다 원문과 상태를 갖고, 프로젝트 폴더 하나를 갖는다. fail에 적은 연산은 그대로 던지거나 바꿔 답한다.
 class Computer {
   constructor(place,name) { Object.assign(this,{place,name,mark:randomUUID(),online:true,sessions:new Map(),homes:new Map(),retired:new Set(),disk:new Map(),fail:{},log:[],stages:new Map(),seats:new Map(),full:false}); }
+  /** 노드는 기록을 끈 표식을 보았다고 함께 답한다. old면 볼 줄 모르는 옛 판이다. */
+  sees() { return this.place.kind==="node" && !this.old ? {marked:false} : {}; }
   digest() { return versionOf([...this.disk].sort()); }
   alive(id) { return this.sessions.get(id); }
+  /** 턴이 끝나면 기록 훅이 대화를 올린다. off면 사람이 이 컴퓨터에서 이 세션의 기록을 껐다. 중앙은 그것을 모른다. */
+  async hook(a,text) {
+    const key=this.place.id??"", have=this.off || !text ? Infinity : await sessionLogWatermark(key,a.conversation);
+    for (let at=have;at<text?.length;at+=8<<20) await appendSessionLog({nodeId:key,sessionId:a.conversation,atOffset:at,data:text.subarray(at,at+(8<<20)),harness:"claude",owner:a.owner});
+  }
   type(id,data) { const s=this.sessions.get(id); assert.ok(s && !s.frozen && !s.lost,"멈춘 세션은 쓰지 못한다"); s.text=Buffer.concat([s.text,data]); this.homes.set(id,s.text); }
   call=async(op,a={})=>{
     if (!this.online) throw Object.assign(Error("node-offline"),{sent:false});
@@ -40,16 +47,17 @@ class Computer {
     const s=this.sessions.get(a.session), at=Date.now();
     switch (op) {
       case "prepareTransfer":
-        if (!s) { const t=this.homes.get(a.session); return t ? {ok:true,rest:true,checkpointId:"ck",conversation:a.conversation,transcript:{bytes:t.length,sha256:sha256(t)},side:{digest:sideDigest([]),files:[]},runningJobs:0,unknownWrites:0,conflicted:false,at} : {ok:false,code:"gone",at}; }
+        await this.hook(a,s?.text??this.homes.get(a.session));
+        if (!s) { const t=this.homes.get(a.session); return t ? {ok:true,rest:true,checkpointId:"ck",conversation:a.conversation,transcript:{bytes:t.length,sha256:sha256(t)},side:{digest:sideDigest([]),files:[]},runningJobs:0,unknownWrites:0,conflicted:false,at,...this.sees()} : {ok:false,code:"gone",at}; }
         if (s.jobs?.length && !a.peek) return {ok:false,code:"busy",reason:"jobs",jobs:s.jobs,at};
         if (!a.peek) s.frozen=true;
         return {ok:true,checkpointId:"ck",conversation:a.conversation,transcript:{bytes:s.text.length,sha256:sha256(s.text)},side:{digest:sideDigest(s.side),files:s.side},
-          runningJobs:0,unknownWrites:0,conflicted:false,at};
+          runningJobs:0,unknownWrites:0,conflicted:false,at,...this.sees()};
       case "resume": if (s) s.frozen=false; return {ok:true};
       case "read": { const b=a.part==="transcript"?(s?.text??this.homes.get(a.session)):s.sideBytes.get(a.part.slice(5)); return {size:b.length,data:b.subarray(a.offset,a.offset+a.len).toString("base64")}; }
       case "stop": this.retired.add(a.attempt); if (s?.attempt===a.attempt || s && !s.attempt) this.sessions.delete(a.session); return {state:"gone"};
-      case "put": { const k=a.attempt+a.part, b=Buffer.from(a.data,"base64"); this.stages.set(k,a.offset?Buffer.concat([this.stages.get(k),b]):b); return {size:a.offset+b.length}; }
-      case "commit": { const b=this.stages.get(a.attempt+a.part); if (sha256(b)!==a.sha256) return {ok:false,code:"corrupt"};
+      case "put": { const k=a.attempt+a.part, b=Buffer.from(a.data,"base64"); if (a.offset) this.stages.get(k).push(b); else this.stages.set(k,[b]); return {size:a.offset+b.length}; }
+      case "commit": { const b=Buffer.concat(this.stages.get(a.attempt+a.part)); if (sha256(b)!==a.sha256) return {ok:false,code:"corrupt"};
         if (a.part==="transcript") this.homes.set(a.session,b); else this.homes.set(a.session+"/"+a.part.slice(5),b); return {ok:true}; }
       case "start": {
         if (this.retired.has(a.attempt)) return {state:"refused",code:"retired"};
@@ -60,7 +68,7 @@ class Computer {
         const text=this.homes.get(a.session);
         if (!text || sha256(text)!==a.transcript.sha256) return {state:"refused",code:"transcript"};
         const side=[...this.homes].filter(([k])=>k.startsWith(a.session+"/")).map(([k,b])=>[k.slice(a.session.length+1),b]);
-        this.sessions.set(a.session,{attempt:a.attempt,text,side:side.map(([name,b])=>({name,size:b.length,sha256:sha256(b)})),sideBytes:new Map(side)});
+        this.sessions.set(a.session,{attempt:a.attempt,text,model:a.input.resumeModel,side:side.map(([name,b])=>({name,size:b.length,sha256:sha256(b)})),sideBytes:new Map(side)});
         return {state:"running"};
       }
       // 예약은 한 번 쓰면 사라지고, 에이전트가 다시 떠도 사라진다. 같은 시도로 다시 부르면 같은 번호다.
@@ -107,11 +115,12 @@ async function world(o={}) {
   if (here===mac) await sql("UPDATE org_session_state SET node_id='pgt-mac' WHERE id=$1",[id]);
   here.sessions.set(id,{attempt:null,text,side:[],sideBytes:new Map()}); here.homes.set(id,text);
   if (!o.with) here.disk.set("notes.md","첫 판");
-  const delivered=[], phases=o.with?.phases ?? {idle:true}, deny=new Set(), blocked={}, grown={};
+  const keep={on:true}, delivered=[], phases=o.with?.phases ?? {idle:true}, deny=new Set(), blocked={}, grown={};
   const driver=boxDriver({
     now:Date.now, get talkMax() { return o.talkMax; }, seat:p=>seatCall(at(p).call), online:p=>at(p).online, wake:async p=>{ const c=at(p); if (!c.asleep) return c.online; c.woken=(c.woken??0)+1; if (c.asleep!=="stuck") c.online=true; return c.online; }, sleep:async()=>{},
-    row:async sid=>{ const r=await one(itemsPool,`SELECT id,owner,harness,node_id,claude_session_id AS conversation,transcript_path,project_id,root_key,subpath,dir,kind,incognito,
+    row:async sid=>{ const r=await one(itemsPool,`SELECT id,owner,harness,node_id,COALESCE(claude_session_id,(SELECT conv_uuid FROM org_node_session_map WHERE box_id=org_session_state.id)) AS conversation,transcript_path,project_id,root_key,subpath,dir,kind,incognito,read_only,
       exited_at IS NOT NULL AS exited,superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1`,[sid]); return r?{...r,project_id:r.project_id===null?null:Number(r.project_id),folder:r.subpath||null}:null; },
+    keeps:async()=>keep.on,
     candidates:async a=>all.map(c=>({workspace:a.workspace,place:c.place,os:"linux",tools:[],harnesses:["claude"],online:c.online || !!c.asleep,isolated:c===central || c.isolated===true,availableCpus:8,availableMb:8192,...(blocked[c.name]?{blocked:blocked[c.name]}:{})})),
     allowed:async(a,b)=>!deny.has(at(b.place).name),
     launch:async(row,to)=>({user:{userId:row.owner},input:{rootKey:row.root_key,subpath:row.subpath,preissued:{id:row.id}},invites:[]}),
@@ -123,10 +132,10 @@ async function world(o={}) {
   const backend={...portableTransferBackend(driver),idle:async()=>phases.idle,pendingWork:async()=>!phases.idle,placeName:async p=>at(p).name,grown:async()=>grown.spec??null};
   bindTransferBackend(ws=>ws===currentWorkspaceId()?backend:null);
   const go=(c,extra={})=>requestTransfer(id,undefined,owner,{reason:"시험",remaining:"이어서",tools:[],chosen:true,destination:c.place,...extra});
-  const until=async(ok,what)=>{ for(let i=0;i<200;i++){ if(await ok()) return; await new Promise(r=>setTimeout(r,25)); } const m=await lastTransfer(id); assert.fail("기다린 상태가 오지 않는다: "+what+" "+JSON.stringify([m?.stage,m?.note])); };
+  const until=async(ok,what,sec=5)=>{ for(let i=0;i<sec*40;i++){ if(await ok()) return; await new Promise(r=>setTimeout(r,25)); } const m=await lastTransfer(id); assert.fail("기다린 상태가 오지 않는다: "+what+" "+JSON.stringify([m?.stage,m?.note])); };
   const stage=async()=>(await lastTransfer(id))?.stage;
   const where=()=>all.filter(c=>c.alive(id)).map(c=>c.name);
-  return {id,conv,owner,central,mac,pc,all,driver,backend,phases,deny,blocked,grown,delivered,go,until,stage,where,
+  return {id,conv,owner,central,mac,pc,all,keep,driver,backend,phases,deny,blocked,grown,delivered,go,until,stage,where,
     row:()=>one(itemsPool,"SELECT node_id,dir FROM org_session_state WHERE id=$1",[id]),
     lease:ms=>sql("UPDATE org_execution_lease SET lease_until=now()+make_interval(secs=>$2) WHERE run_ref=$1",[id,ms/1000]),
     logs:async()=>(await q(itemsPool,"SELECT node_id,bytes FROM session_log WHERE session_id=$1 ORDER BY node_id",[conv])).map(r=>[r.node_id,Number(r.bytes)]),
@@ -141,6 +150,12 @@ function folders() {
   const save=async(p,m)=>{ const v={v:1,files:[],dirs:[],repos:[],skipped:[],...m}; return saveManifest(await openTicket(p.t,"push"),{...v,digest:sha256(JSON.stringify(v))}); };
   return {start,save,mac,central,pull:async(p,files,at)=>openTicket(await issueTicket({run:p.run,attempt:p.run,place:at.place},"pull",{files,folder}),"pull")};
 }
+
+// 뒤에서 이미 돌던 확인이 있으면 복구는 그 결과를 그대로 받는다. 그 확인은 조건이 바뀌기 전에 본 것일 수 있어, 한 번으로 단정하지 않는다.
+const carried=w=>w.until(async()=>{ await recoverTransfers(); return await w.stage()==="running"; },"복구가 끝까지 잇는다");
+/** 새 자리가 1분 넘게 받지 못한 것으로 해 두고, 다른 시도로 이어질 때까지 정비를 부른다. 막힌 때는 뒤에서 도는 다시 해 보기도 적으므로, 한 번만 적으면 지금 시각으로 덮일 수 있다. */
+const giveUp=async(w,what)=>{ const {id}=await lastTransfer(w.id);
+  await w.until(async()=>{ await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); await recoverTransfers(); return await w.stage()==="running"; },what); return id; };
 
 /** 같은 컴퓨터들의 같은 폴더를 쓰는 다른 세션. */
 const beside=async(w,o={})=>world({...o,with:w,folder:(await one(itemsPool,"SELECT subpath FROM org_session_state WHERE id=$1",[w.id])).subpath});
@@ -172,6 +187,12 @@ const cases={
     assert.deepEqual((await departures()).filter(d=>d.run===w.id),[{node:"pgt-pc",run:w.id}],"다시 돌아온 맥은 떠난 자리로 치지 않는다");
     assert.deepEqual(await movedRuns([w.id,"box-other-00000000"]),[w.id]);
   },
+  "옮긴 대화는 세션의 별칭이 아니라 쓰던 모델의 이름으로 잇는다 (#6782)":async()=>{
+    const w=await world(), said=JSON.stringify({type:"assistant",sessionId:w.conv,timestamp:new Date().toISOString(),message:{model:"claude-opus-5-5",content:[{type:"text",text:"네"}]}})+"\n";
+    w.central.type(w.id,Buffer.concat([line(w.conv,"user","안녕"),Buffer.from(said)]));
+    await w.go(w.mac); await w.until(async()=>await w.stage()==="running","맥에서 재개");
+    assert.equal(w.mac.alive(w.id).model,"claude-opus-5-5");
+  },
   "턴이 도는 동안에는 자리만 잡아 두고, 끝났다는 보고가 오면 옮긴다":async()=>{
     const w=await world(); w.phases.idle=false;
     await w.go(w.mac); await recoverTransfers();
@@ -199,7 +220,7 @@ const cases={
     await w.go(w.mac); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held,"사유");
     assert.deepEqual((await placeStatus(w.id,w.owner)).move.held,{code:"jobs",detail:{jobs:["node dev.js"]}});
     assert.ok(!w.central.alive(w.id).frozen); assert.deepEqual(w.where(),["central"]);
-    w.central.alive(w.id).jobs=[]; await recoverTransfers(); assert.equal(await w.stage(),"running");
+    w.central.alive(w.id).jobs=[]; await carried(w);
   },
   "목적지의 파일이 다르게 바뀌어 있으면 원본을 끄지 않고 까닭을 남긴다":async()=>{
     const w=await world(); w.mac.disk.set("notes.md","맥에서 따로 쓴 글");
@@ -332,10 +353,7 @@ const cases={
     w.pc.fail.start=async()=>({state:"refused",code:"create"});
     await w.go(w.pc); await w.until(async()=>["starting","stopped"].includes(await w.stage()),"기동 실패");
     assert.deepEqual(w.where(),[]); await recoverTransfers();
-    const id=(await lastTransfer(w.id)).id;
-    await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]);
-    await recoverTransfers();
-    const m=await lastTransfer(w.id);
+    const id=await giveUp(w,"중앙에서 재개"), m=await lastTransfer(w.id);
     assert.deepEqual([m.stage,m.to.place.kind,m.redirected],["running","central",id]); assert.deepEqual(w.where(),["central"]);
     assert.equal((await transferJournal().load(id)).stage,"aborted");
   },
@@ -345,6 +363,20 @@ const cases={
     await w.until(async()=>{ await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); await recoverTransfers(); return await w.stage()==="running"; },"고른 자리에서 재개");
     const m=await lastTransfer(w.id); assert.deepEqual([m.to.place.id,m.redirected],["pgt-pc",id]); assert.notEqual(m.to.attempt,old); assert.deepEqual(w.where(),["pc"]);
   },
+  "오래 써서 수십 MB가 된 대화도 턴마다 확정하고, 두 자리를 거쳐도 바이트까지 같다. 한 번에 보내는 양은 늘지 않는다":async()=>{
+    const w=await world({at:"mac"}); await grantLease(itemsPool,await w.driver.resolve(w.id)); let most=0;
+    for (const c of w.all) c.fail.put=async a=>{ most=Math.max(most,a.data.length); };
+    w.mac.type(w.id,Buffer.concat(Array.from({length:70},(_,i)=>turn(w.conv,"부탁 "+i,String(i).padEnd(1<<20,"가나다라 ")))));
+    const text=w.mac.alive(w.id).text; assert.ok(text.length>70<<20); assert.equal(await w.driver.confirm(w.id),"confirmed");
+    for (const c of [w.pc,w.central]) { assert.equal((await w.go(c)).status,"reserved"); await w.until(async()=>w.where()[0]===c.name && await w.stage()==="running",c.name+"에서 재개",60); assert.ok(c.alive(w.id).text.equals(text)); }
+    assert.ok(most>0 && most<=Math.ceil((512<<10)/3)*4,"조각 하나는 512KB까지다");
+  },
+  "재는 사이 곁 파일이 자랐어도 잰 만큼 담는다. 그 컴퓨터가 재지 못했으면 까닭과 파일을 남긴다":async()=>{
+    const w=await world({at:"mac"}), first=Buffer.from("하위 에이전트의 첫 줄\n"), s=w.mac.alive(w.id); await grantLease(itemsPool,await w.driver.resolve(w.id));
+    s.side=[{name:"subagents/a.jsonl",size:first.length,sha256:sha256(first)}]; s.sideBytes.set("subagents/a.jsonl",Buffer.concat([first,Buffer.from("그 뒤에 자란 줄\n")]));
+    assert.equal(await w.driver.confirm(w.id),"confirmed"); assert.equal((await w.go(w.pc)).status,"reserved"); await w.until(async()=>await w.stage()==="running","윈도우에서 재개"); assert.deepEqual(w.pc.homes.get(w.id+"/subagents/a.jsonl"),first,"새 자리에도 잰 만큼만 놓인다"); await w.go(w.mac); await w.until(async()=>w.where()[0]==="mac" && await w.stage()==="running","맥으로");
+    w.mac.fail.prepareTransfer=async()=>({ok:false,at:Date.now(),code:"unmeasurable",reason:"file-changed:subagents/a.jsonl"}); assert.deepEqual(await w.driver.confirm(w.id),{code:"file-changed",detail:{file:"subagents/a.jsonl"}});
+  },
   "확정할 수 없을 만큼 긴 대화는 읽어 오지 않고 까닭을 알리며, 끊긴 뒤에는 앞서 확정한 지점으로 잇게 둔다":async()=>{
     const o={at:"mac"}, w=await world(o), why=async()=>(await placeStatus(w.id,w.owner)).choices.map(c=>String(c.why)).sort(); await grantLease(itemsPool,await w.driver.resolve(w.id));
     assert.equal(await w.driver.confirm(w.id),"confirmed"); assert.deepEqual(await why(),["here","null","null"]);
@@ -352,6 +384,50 @@ const cases={
     assert.equal((await w.driver.confirm(w.id)).code,"too-long"); assert.deepEqual(w.mac.log.filter(x=>["read","files"].includes(x)),[],"대화도 폴더도 가져오지 않는다");
     assert.deepEqual(await why(),["here","too-long","too-long"]); assert.notEqual((await w.go(w.pc)).status,"reserved"); assert.equal(await w.stage(),undefined);
     w.mac.online=false; assert.ok(!(await why()).includes("too-long"));
+  },
+  "기록을 남기지 않기로 한 세션은 옮기지도 이어받지도 않고, 대화와 파일을 중앙에 두지 않는다":async()=>{
+    const w=await world({at:"mac"}), files=async()=>Number((await one(itemsPool,"SELECT count(*) AS n FROM org_execution_files WHERE run_ref=$1",[w.id])).n); w.mac.off=true; w.keep.on=false;
+    assert.equal(await w.driver.resolve(w.id),null); assert.equal(await w.driver.confirm(w.id),"skipped"); assert.notEqual((await w.go(w.central)).status,"reserved"); assert.deepEqual([await w.logs(),await files()],[[],0]);
+    // 도는 도중에 바뀌었다. 끊겨도 이어받지 않고, 임대만 없애 돌아온 컴퓨터가 하던 대로 쓰게 한다. 회수하면 그 세션이 꺼진다.
+    w.mac.off=false; w.keep.on=true; const a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); assert.equal(await w.driver.confirm(w.id),"confirmed"); const saved=[await w.logs(),await files()]; assert.equal(saved[1],1);
+    w.mac.type(w.id,turn(w.conv,"남기지 마","네")); w.mac.disk.set("notes.md","둘째 판"); w.keep.on=false; assert.equal(await w.driver.unkept(w.id),true); assert.equal(await w.driver.confirm(w.id),"skipped");
+    w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"unavailable"); assert.equal(await leaseOf(w.id),null); assert.equal(await lastTransfer(w.id),null); assert.deepEqual([await w.logs(),await files()],saved);
+  },
+  "한 번도 기록이 올라오지 않은 세션과, 그 컴퓨터가 기록을 껐다고 한 세션은 중앙에 두지 않는다. 멈춘 턴처럼 훅이 올리지 못한 것은 채운다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), files=async()=>Number((await one(itemsPool,"SELECT count(*) AS n FROM org_execution_files WHERE run_ref=$1",[w.id])).n); await grantLease(itemsPool,a);
+    w.mac.off=true; assert.equal(await w.driver.recorded(a),false); assert.equal((await w.driver.confirm(w.id)).code,"unrecorded"); assert.deepEqual([await w.logs(),await files()],[[],0]);
+    w.mac.off=false; assert.equal(await w.driver.confirm(w.id),"confirmed"); assert.equal(await w.driver.recorded(a),true);
+    // 사람이 멈췄거나 사용 한도로 끝난 턴은 훅이 올리지 않는다. 기록을 끈 것이 아니다. 여기서 막으면 멈춘 뒤에 컴퓨터를 바꿀 수 없다.
+    w.mac.off=true; w.mac.type(w.id,turn(w.conv,"하다가 멈춘 말","하던 답")); assert.equal(await w.driver.confirm(w.id),"confirmed"); assert.equal((await w.logs())[0][1],w.mac.alive(w.id).text.length);
+    // 그 컴퓨터에 기록을 끈 표식이 있으면 아무것도 두지 않고, 옮기지도 않는다. 옮기면 표식이 따라가지 않는다.
+    const saved=[await w.logs(),await files()]; w.mac.type(w.id,turn(w.conv,"이제 기록하지 마","네")); w.mac.disk.set("notes.md","둘째 판"); w.mac.fail.prepareTransfer=()=>({ok:false,code:"unmeasurable",reason:"not-kept",at:Date.now()});
+    assert.equal((await w.driver.confirm(w.id)).code,"not-kept"); assert.equal((await w.go(w.central)).status,"reserved"); await transferAtBoundary({session:w.id});
+    assert.equal(await w.stage(),"reserved"); assert.deepEqual(w.where(),["mac"]); assert.equal((await moveNote((await lastTransfer(w.id)).id)).held.code,"not-kept"); assert.deepEqual([await w.logs(),await files()],saved);
+    // 옮기기로 한 다음 조직이 기록을 껐다. 아직 떠나지 않았으면 재지 않고, 끊겨도 이어받지 않는다.
+    w.mac.fail={}; w.keep.on=false; await transferAtBoundary({session:w.id}); assert.equal(await w.stage(),"reserved"); assert.deepEqual([await w.logs(),await files()],saved); w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"unavailable"); assert.equal(await leaseOf(w.id),null);
+  },
+  "대화를 완전히 지우면 이어받으려고 둔 사본과 장부에 남은 명령의 글도 지워진다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), left=async()=>[await w.logs(),Number((await one(itemsPool,"SELECT count(*) AS n FROM org_execution_files WHERE run_ref=$1",[w.id])).n),Number((await one(itemsPool,"SELECT count(*) AS n FROM org_execution_confirm WHERE run_ref=$1",[w.id])).n)];
+    await sql("INSERT INTO org_session_conv(box_id,conv_uuid,owner) VALUES ($1,$2,$3)",[w.id,w.conv,w.owner]); await grantLease(itemsPool,a); assert.equal(await w.driver.confirm(w.id),"confirmed"); assert.deepEqual((await left()).slice(1),[1,1]);
+    await sql("INSERT INTO org_execution_effect(run_ref,op,attempt,intent_hash,call_id,label) VALUES ($1,1,$1,'h1','c1','git push origin 비밀-가지')",[w.id]);
+    await purgeSessionLog("pgt-mac",w.conv,w.owner); assert.deepEqual(await left(),[[],0,0]); assert.deepEqual((await sql("SELECT label,intent_hash FROM org_execution_effect WHERE run_ref=$1",[w.id])).rows,[{label:"",intent_hash:"h1"}],"되풀이를 막는 지문은 남는다");
+    await sql("DELETE FROM session_purged WHERE session_id=$1",[w.conv]);
+  },
+  "떠나지 못하고 접히면 사람이 고른 것은 화면에, AI가 청한 것은 대화에 까닭을 남기고 하던 자리에서 잇는다":async()=>{
+    const stuck=async o=>{ const w=await world(); w.mac.isolated=true; w.central.fail.files=async()=>({state:"done",result:{ok:false,code:"too-large"}}); await w.go(w.mac,o); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="files","보류");
+      await w.say("기다리던 말","queued"); await sql("UPDATE org_execution_transfer SET payload=jsonb_set(payload,'{seat,expiresAt}','1') WHERE run_ref=$1",[w.id]); await w.until(async()=>{ await recoverTransfers(); return (await one(itemsPool,"SELECT stage FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1",[w.id])).stage==="aborted"; },"접힘"); return w; };
+    const a=await stuck({}), s=await placeStatus(a.id,a.owner); assert.deepEqual([s.move,s.failed.toName,s.failed.detail.code,s.failed.detail.detail.code],[null,"mac","files","too-large"]); assert.deepEqual(await a.inbox(),[["queued","기다리던 말"]]);
+    assert.deepEqual([a.where(),a.central.alive(a.id).frozen],[["central"],false]); await sql("UPDATE org_execution_transfer SET updated_at=now()-interval '2 hours' WHERE run_ref=$1",[a.id]); assert.equal((await placeStatus(a.id,a.owner)).failed,undefined);
+    const b=await stuck({chosen:undefined,remaining:"보고서 마무리"}), [first,next]=await b.inbox(); assert.match(first[1],/^\[라이블리\] 다른 컴퓨터로 옮기지 못했습니다\(폴더가 너무 큽니다\)\..*이어서 할 일: 보고서 마무리/); assert.equal(next[1],"기다리던 말"); assert.equal((await placeStatus(b.id,b.owner)).failed,undefined);
+    // 사양만 바꾸는 것도 같다. 사람이 고른 것이 잘 됐으면 쉬던 AI에 말을 걸지 않는다.
+    const spec=async(o,ok)=>{ const w=await world(); if (!ok) w.central.sessions.get(w.id).jobs=["node dev.js"]; assert.equal((await requestRespec(w.id,undefined,w.owner,{memMb:600,reason:"memory-in-use",...o})).status,"reserved");
+      if (!ok) { await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="jobs","보류"); await sql("UPDATE org_execution_transfer SET payload=jsonb_set(payload,'{seat,expiresAt}','1') WHERE run_ref=$1",[w.id]); }
+      await w.until(async()=>{ await recoverTransfers(); return ["aborted","running"].includes((await one(itemsPool,"SELECT stage FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1",[w.id])).stage); },"끝남"); return w; };
+    const p=await spec({chosen:true}), f=(await placeStatus(p.id,p.owner)).failed; assert.deepEqual([f.respec,f.detail.code,await p.inbox()],[true,"jobs",[]]);
+    const ai=await spec({}); assert.match((await ai.inbox())[0][1],/^\[라이블리\] 요청한 사양으로 다시 열지 못했습니다\(백그라운드 작업이 끝나지 않았습니다\)/); assert.equal((await placeStatus(ai.id,ai.owner)).failed,undefined);
+    const good=await spec({chosen:true},true); assert.deepEqual([good.where(),await good.inbox(),(await placeStatus(good.id,good.owner)).failed],[["central"],[],undefined]);
+    // 사람이 그만두라고 한 것에는 아무 말도 하지 않는다.
+    const c=await world(); c.mac.isolated=true; c.phases.idle=false; assert.equal((await c.go(c.mac,{chosen:undefined})).status,"reserved"); assert.equal(await cancelTransfer(c.id,c.owner),"cancelled"); assert.deepEqual([await c.inbox(),(await placeStatus(c.id,c.owner)).failed],[[],undefined]);
   },
   "원본의 입력을 막은 다음 온 말은 원본에 치지 않고, 치는 중인 말이 있으면 막지 않는다":async()=>{
     const w=await world(); let open; const gate=new Promise(r=>{ open=r; }); w.mac.fail.files=async()=>{ await gate; };
@@ -379,8 +455,7 @@ const cases={
     w.backend.settle=async m=>{ await settle(m); if (!died) { died=true; w.mac.online=false; throw Error("게이트웨이와 맥이 함께 멈췄다"); } };
     const text=w.central.alive(w.id).text; await w.go(w.mac); await w.until(()=>died,"멈춤");
     assert.equal((await leaseOf(w.id)).revoked,false); assert.deepEqual((await w.logs()).map(([n])=>n),["pgt-mac"],"원문은 이미 새 자리의 것이다");
-    const id=(await lastTransfer(w.id)).id; await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); await w.lease(-60_000);
-    await w.until(async()=>{ await recoverTransfers(); return await w.stage()==="running"; },"다른 자리에서 재개");
+    await w.lease(-60_000); await giveUp(w,"다른 자리에서 재개");
     const m=await lastTransfer(w.id); assert.deepEqual([m.stage,m.to.place.kind],["running","central"]); assert.deepEqual(w.central.alive(w.id).text,text);
     assert.equal((await leaseOf(w.id)).revoked,true); assert.deepEqual((await w.logs()).map(([n])=>n),[""]);
   },
@@ -388,7 +463,7 @@ const cases={
     const w=await world({at:"mac",project:null}); assert.equal(await leaseOf(w.id),null);
     w.mac.fail.stop=async()=>{ w.mac.online=false; throw Error("꺼짐"); };
     await w.go(w.pc); await w.until(async()=>await w.stage()==="fenced","실행권 회수"); await recoverTransfers(); assert.equal(await w.stage(),"fenced");
-    await w.lease(-20_000); await recoverTransfers(); assert.equal(await w.stage(),"running"); assert.ok(w.pc.alive(w.id));
+    await w.lease(-20_000); await carried(w); assert.ok(w.pc.alive(w.id));
     // 옮기지 않기로 하면 임대도 사라진다.
     const v=await world({at:"mac",project:null}); v.mac.alive(v.id).jobs=["하던 작업"]; await v.go(v.pc); await v.until(async()=>(await placeStatus(v.id,v.owner)).move?.held,"작업 대기");
     assert.ok(await leaseOf(v.id)); await cancelTransfer(v.id,v.owner); await v.until(async()=>!await leaseOf(v.id),"임대 거둠");
@@ -400,7 +475,7 @@ const cases={
     assert.equal((await w.go(w.mac)).status,"reserved"); w.mac.seats.clear(); w.phases.idle=true; await transferAtBoundary({session:w.id}); assert.equal(await w.stage(),"running"); assert.equal(w.mac.seats.size,0,"쓴 예약은 남지 않는다");
     // 원본을 끝낸 다음 자리가 차 있으면 까닭을 남기고 기다린다.
     w.pc.fail.files=async()=>{ delete w.pc.fail.files; w.pc.full=true; }; await w.go(w.pc); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="no-room","자리 없음"); assert.deepEqual(w.where(),[]);
-    w.pc.full=false; await recoverTransfers(); assert.equal(await w.stage(),"running"); assert.deepEqual(w.where(),["pc"]);
+    w.pc.full=false; await carried(w); assert.deepEqual(w.where(),["pc"]);
     // 상한을 걸 수 없는 컴퓨터의 «여유 부족»은 짐작이다. 새 세션처럼 막지 않는다.
     w.mac.full="soft"; assert.equal((await w.go(w.mac)).status,"reserved"); await w.until(async()=>await w.stage()==="running" && w.where()[0]==="mac","예약 없이 재개");
     // 컨테이너로 띄우는 자리는 작업 폴더를 풀 때 먼저 연다. 띄울 때 그 예약을 그대로 댄다.
@@ -419,9 +494,7 @@ const cases={
     // 새 사양으로 끝내 열리지 않으면 같은 자리에서 원래 사양으로 잇는다.
     const v=await world(); v.central.fail.start=async(a,run)=>v.central.want ? {state:"refused",code:"create"} : run(); v.central.fail.reserve=async a=>{ v.central.want=a.need.memMb; };
     await requestRespec(v.id,undefined,v.owner,{memMb:2304,reason:"memory-in-use"}); await v.until(async()=>["starting","stopped"].includes(await v.stage()),"기동 실패"); assert.deepEqual(v.where(),[]);
-    const id=(await lastTransfer(v.id)).id; await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); // 다시 해 보기와 정비가 겹치면 한쪽이 물러난다. 정비는 되풀이해 돈다.
-    await v.until(async()=>{ await recoverTransfers(); return await v.stage()==="running"; },"원래 사양");
-    const m=await lastTransfer(v.id); assert.deepEqual([m.stage,m.to.place.kind,m.redirected,m.request.memMb],["running","central",id,undefined]); assert.deepEqual(v.where(),["central"]);
+    const id=await giveUp(v,"원래 사양"), m=await lastTransfer(v.id); assert.deepEqual([m.stage,m.to.place.kind,m.redirected,m.request.memMb],["running","central",id,undefined]); assert.deepEqual(v.where(),["central"]);
   },
   "세션을 컨테이너로 띄우는 컴퓨터에서도 사양만 바꿔 같은 자리에서 다시 연다. 작업 폴더는 풀지 않고 중앙에 담아만 둔다":async()=>{
     const guest=async()=>{ const w=await world({at:"mac"}), acts=[]; Object.assign(w.mac,{isolated:true,opened:new Map()}); w.mac.fail.files=a=>{ acts.push(a.action); }; w.mac.disk.set("notes.md","맥에서 고친 판"); return {w,acts}; };
@@ -491,8 +564,7 @@ const cases={
     const w=await world({at:"mac"}), spent=new Set(); await grantLease(itemsPool,await w.driver.resolve(w.id)); await w.driver.confirm(w.id);
     w.central.fail.start=async(a,run)=>{ if (!spent.size || spent.has(a.attempt)) { spent.add(a.attempt); return {state:"refused",code:"create",reason:"이미 끝난 시도입니다"}; } return run(); };
     w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); await takeOver(await leaseOf(w.id)); const id=(await lastTransfer(w.id)).id; assert.notEqual(await w.stage(),"running");
-    await recoverTransfers(); assert.equal((await lastTransfer(w.id)).id,id,"잠깐이면 기다린다"); await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]);
-    await w.until(async()=>{ await recoverTransfers(); return await w.stage()==="running"; },"새 시도"); const m=await lastTransfer(w.id); assert.deepEqual([m.to.place.kind,m.redirected,!!m.lost],["central",id,true]); assert.ok(w.central.alive(w.id));
+    await recoverTransfers(); assert.equal((await lastTransfer(w.id)).id,id,"잠깐이면 기다린다"); await giveUp(w,"새 시도"); const m=await lastTransfer(w.id); assert.deepEqual([m.to.place.kind,m.redirected,!!m.lost],["central",id,true]); assert.ok(w.central.alive(w.id));
   },
   "이어 열린 하네스가 곧바로 끝나면 재개로 치지 않는다":async()=>{
     const w=await world(); w.mac.fail.observe=async(a,run)=>({...await run(),harness:false});
@@ -556,6 +628,13 @@ const lost={
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id);
     w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id),true),"started");
     assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id)); assert.deepEqual(await w.inbox(),[]);
+  },
+  "같은 끊김을 여러 곳이 함께 이어받아도 이동은 하나이고, 어느 쪽도 이을 수 없다고 하지 않는다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); w.mac.online=false; await w.lease(-60_000);
+    // 셋 다 이동이 없는 것을 보고 자리를 고르러 온 다음에 함께 나아간다.
+    let come=0, go; const all=new Promise(ok=>{ go=ok; }), seats=w.driver.seats; w.driver.seats=async x=>{ if (++come===3) go(); await all; return seats(x); };
+    const l=await leaseOf(w.id); assert.deepEqual(await Promise.all([1,2,3].map(()=>takeOver(l,true))),["started","started","started"]); assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id));
+    assert.equal(Number((await sql("SELECT count(*) AS n FROM org_execution_transfer WHERE run_ref=$1",[w.id])).rows[0].n),1); assert.equal((await leaseOf(w.id))?.state.waiting ?? null,null);
   },
   "옮기기로 예약한 컴퓨터가 끊기면 쉬던 세션이라도 확정 지점에서 고른 곳으로 간다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id);
@@ -628,13 +707,36 @@ const lost={
     w.mac.online=false; await w.lease(-60_000); w.phases.idle=false; assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running"); const box=await w.inbox(), next=box.filter(([s])=>s==="queued").map(([,t])=>t);
     assert.ok(!next.includes("지워 줘"),"멈춘 지시는 다시 전하지 않는다"); assert.match(next[0],/사용자가 멈춘 요청이 있습니다/); assert.deepEqual(next.slice(1),["멈추기 전에 끝낸 일","다른 일을 해 줘"],"멈추지 않은 말은 순서대로 전한다");
   },
+  "끝을 모르는 바깥 동작이 남아 있으면 떠나지 않고 까닭을 남긴다. 그 컴퓨터가 도는 작업을 보지 못할 수 있다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), held=async()=>(await one(itemsPool,"SELECT note->'held' AS h FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1",[w.id])).h; await grantLease(itemsPool,a);
+    await beginSessionEffect(a,{call:"c1",digest:sha256("배포"),label:"npm run deploy",checked:false}); await w.go(w.central); await w.until(async()=>(await held())?.detail?.code==="effects","까닭"); assert.equal(await w.stage(),"reserved");
+    await closeTurnEffects(a); await recoverTransfers(); await w.until(async()=>await w.stage()==="running","끝난 것을 알면 떠난다");
+  },
+  "확정하지 못한 까닭을 남긴다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), held=async()=>(await one(itemsPool,"SELECT note->'held' AS h FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1",[w.id])).h; await grantLease(itemsPool,a);
+    w.mac.type(w.id,line(w.conv,"user","아직 답이 없다")); assert.deepEqual(await w.driver.confirm(w.id),{code:"not-settled",detail:{code:"turn"}});
+    await w.go(w.central); await w.until(async()=>(await held())?.detail?.code==="turn","이동에도 까닭"); assert.equal(await w.stage(),"reserved");
+    w.mac.type(w.id,line(w.conv,"assistant","답했다")); await recoverTransfers(); await w.until(async()=>await w.stage()==="running","답이 끝나면 떠난다");
+  },
+  "대화 번호가 세션 행에 없고 노드의 매핑에만 있어도 확정하고 옮긴다":async()=>{
+    // 노드에서 연 세션은 하네스의 첫 보고가 세션 행보다 먼저 올 수 있다. 그 보고는 매핑에만 적히고 다시 오지 않는다.
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await itemsPool.query("UPDATE org_session_state SET claude_session_id=NULL WHERE id=$1",[w.id]);
+    assert.equal(await w.driver.confirm(w.id),"skipped","번호를 모르면 맡지 않는다"); await itemsPool.query("INSERT INTO org_node_session_map(box_id,node_id,conv_uuid,owner) VALUES ($1,$2,$3,$4)",[w.id,w.mac.place.id,w.conv,w.owner]); assert.equal(await w.driver.confirm(w.id),"confirmed");
+    await w.go(w.central); await w.until(async()=>await w.stage()==="running","중앙에서 재개"); assert.ok(w.central.alive(w.id));
+  },
+  "멈춘 턴이 길면 그 턴을 연 말이 나올 때까지 원문을 앞으로 넓혀 읽는다":async()=>{
+    const w=await world({at:"mac"}), says=n=>w.mac.type(w.id,line(w.conv,"assistant","x".repeat(n))), stop=()=>w.mac.type(w.id,line(w.conv,"user","[Request interrupted by user]")), look=async far=>{ const m=await w.driver.stopped(w.id,true,far); return [m.end,m.last,m.at]; };
+    w.mac.type(w.id,line(w.conv,"user","긴 일")); says(300*1024); const at=Buffer.byteLength(w.mac.alive(w.id).text); stop(); assert.deepEqual(await look(false),[true,null,at],"끝자락만 읽었다"); assert.deepEqual(await look(true),[true,"긴 일",at]);
+    w.mac.type(w.id,line(w.conv,"user","더 긴 일")); says(3*1024*1024); const far=Buffer.byteLength(w.mac.alive(w.id).text); stop(); assert.deepEqual(await look(true),[true,"더 긴 일",far],"두 번 넓힌다");
+  },
   "하네스가 꺼진 세션은 결과를 모르던 바깥 동작이 남아 있어도 옮긴다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await beginSessionEffect(a,{call:"c1",digest:sha256("서버"),label:"서버",checked:false}); w.mac.sessions.delete(w.id);
     await w.go(w.central); await w.until(async()=>await w.stage()==="running","중앙에서 재개"); assert.ok(w.central.alive(w.id));
   },
   "끝난 턴이 둘 이상 중앙에 남지 않았으면 스스로 되감지 않고, 알고 고르면 저장된 곳부터 잇는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); w.phases.idle=false; w.mac.online=false; await w.lease(-60_000);
-    await noteLease(w.id,a.attempt,{missed:2}); assert.equal(await takeOver(await leaseOf(w.id)),"behind"); assert.equal((await placeStatus(w.id,w.owner)).guard.waiting,"behind"); assert.ok(!(await overdueLeases(500)).some(l=>l.run===w.id),"거듭 묻지 않는다");
+    const why={code:"files",detail:{code:"no-git",path:"app"}}; await noteLease(w.id,a.attempt,{missed:1,confirmHeld:{...why,detail:{...why.detail,note:"보내지 않는 칸"}}}); assert.equal((await placeStatus(w.id,w.owner)).guard.unsaved,null,"한 번은 곧 풀릴 수 있다"); await noteLease(w.id,a.attempt,{missed:2}); assert.deepEqual((await placeStatus(w.id,w.owner)).guard.unsaved,why);
+    assert.equal(await takeOver(await leaseOf(w.id)),"behind"); assert.equal((await placeStatus(w.id,w.owner)).guard.waiting,"behind"); assert.ok(!(await overdueLeases(500)).some(l=>l.run===w.id),"거듭 묻지 않는다");
     assert.equal(await takeOver(await leaseOf(w.id),true),"started"); assert.equal(await w.stage(),"running");
     const v=await world({at:"mac"}), b=await v.driver.resolve(v.id); await grantLease(itemsPool,b); await v.driver.confirm(v.id); await noteLease(v.id,b.attempt,{missed:1}); v.phases.idle=false; v.mac.online=false; await v.lease(-60_000); assert.equal(await takeOver(await leaseOf(v.id)),"started","하나까지는 다시 한다");
   },
@@ -710,7 +812,7 @@ try {
   bindTransferBackend(()=>null);
   for (const {id,conv} of made) {
     for (const t of ["org_execution_effect","org_execution_transfer","org_execution_lease","org_execution_confirm","org_execution_files","org_execution_ticket"]) await sql(`DELETE FROM ${t} WHERE run_ref=$1`,[id]);
-    await sql("DELETE FROM org_session_outbox WHERE session_id=$1",[id]); await sql("DELETE FROM org_session_state WHERE id=$1",[id]);
+    await sql("DELETE FROM org_session_outbox WHERE session_id=$1",[id]); await sql("DELETE FROM org_session_state WHERE id=$1",[id]); await sql("DELETE FROM org_node_session_map WHERE box_id=$1",[id]);
     for (const t of ["session_log_chunk","session_log","session"]) await sql(`DELETE FROM ${t} WHERE session_id=$1`,[conv]);
   }
   await itemsPool.end();

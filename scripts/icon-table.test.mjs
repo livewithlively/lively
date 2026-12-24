@@ -213,12 +213,12 @@ for (const [f, src] of Object.entries(srcOf)) {
 }
 ok(miss5.length === 0, "G5 우클릭 메뉴 줄의 icon 이 전부 표에 있다", [...new Set(miss5)].join(" | "));
 
-const SIDE = srcOf["web/v2/side.ts"] || "", CONNECT = srcOf["web/v2/connect.ts"] || "";
+const SIDE = srcOf["web/v2/side.ts"] || "", CONNECT = srcOf["apps/builtin/connect/ui/detail.ts"] || "";
 {
   ok(/footLink\('#\/app\/sessions', 'sess',/.test(SIDE), "G6 사이드바 「세션 이력」 줄이 세션 이력 앱과 같은 그림(sess)을 쓴다");
 }
 ok(!/const ICON_PATHS\b/.test(KIT) && /from '\.\.\/lib\/icon-paths\.js'/.test(KIT), "G6 우측 사이드바(panes-kit)에 제 그림 표가 없고 한 벌을 읽는다");
-ok(!/const ICON_PATH\b/.test(CONNECT) && /from '\.\.\/lib\/icon-paths\.js'/.test(CONNECT), "G6 외부 앱 연결(connect)에 제 그림 표가 없고 한 벌을 읽는다");
+ok(!/const ICON_PATH\b/.test(CONNECT) && /import \{[^}]*\biconPath\b[^}]*\} from '@lively\/ui'/.test(CONNECT), "G6 외부 앱 연결(connect)에 제 그림 표가 없고 한 벌을 읽는다");
 {
   const a = SIDE.indexOf("function glyph("), g = a >= 0 ? SIDE.slice(a, SIDE.indexOf("\n}\n", a)) : "";
   ok(!!g && !/\bD\[kind\]|const D:/.test(g) && /iconPath\(kind\)/.test(g), "G6 사이드바 glyph() 에 제 표가 없다(표에 없는 이름은 F1 이 본다)");
@@ -325,7 +325,7 @@ const GLYPH_OF = { home: "dashboard", sys: "gear" };
   };
   const cases = [
     ["사이드바 glyph()", evalFn(srcOf["web/v2/side.ts"] || "", "function glyph(", "\n}\n", "glyph"), "archive", ICONS.archive],
-    ["외부 앱 연결 icon()", evalFn(srcOf["web/v2/connect.ts"] || "", "const icon = (k: string): SVGElement =>", ";\n", "icon"), "key", ICONS["cn-key"]],
+    ["외부 앱 연결 icon()", evalFn(srcOf["apps/builtin/connect/ui/detail.ts"] || "", "const icon = (k: string): SVGElement =>", ";\n", "icon"), "key", ICONS["cn-key"]],
     ["icon()", evalFn((srcOf["web/v2/icons.ts"] || "").replace("export function icon(", "function icon("), "function icon(", "\n}\n", "icon"), "wiki", ICONS.wiki],
   ];
   for (const [label, fn, known, want] of cases) {

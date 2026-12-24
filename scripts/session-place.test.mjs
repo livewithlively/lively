@@ -73,7 +73,24 @@ eq([null, at(CENTRAL, "", { choices: two }), at(CENTRAL, "", { choices: [two[0]]
   const lost = at(MAC, "맥북", { choices: [choice(MAC, "맥북", here), choice(CENTRAL, "중앙 컴퓨터")], guard: { automatic: true, overdue: true, waiting: "idle" } });
   const notes = [P.placeNote(at(CENTRAL, "", { choices: two }), "n-mac"), P.placeNote(lost, ""), P.placeNote(at(CENTRAL, "", { choices: [two[0], choice(MAC, "맥북", no("offline"))] }), null)];
   said.push(...notes);
+  const unsaved = (u, o = {}) => P.placeNote(at(MAC, "맥북", { choices: [choice(MAC, "맥북", here), choice(CENTRAL, "중앙 컴퓨터")], guard: { automatic: true, overdue: false, waiting: null, unsaved: u, ...o } }), ""), noGit = { code: "files", detail: { code: "no-git" } };
+  eq([unsaved(noGit), unsaved({ code: "too-long" }), unsaved({ code: "changed" }) === notes[0], unsaved(noGit, { overdue: true }) === notes[1]], [
+    "지금 컴퓨터에 git이 없어 저장소를 옮길 수 없어요. git을 설치하거나 격리 실행에서 세션을 열어 주세요. 최근에 한 일은 중앙 컴퓨터에 저장되지 않아서, 지금 컴퓨터가 끊기면 이어갈 수 없어요.",
+    "대화가 너무 길어 컴퓨터를 바꿀 수 없어요. 최근에 한 일은 중앙 컴퓨터에 저장되지 않아서, 지금 컴퓨터가 끊기면 이어갈 수 없어요.", true, true], "B3 저장되지 않는 세션이면 까닭을 먼저 말한다 · 곧 풀릴 까닭이거나 이미 끊겼으면 평소의 글");
+  said.push(unsaved(noGit), unsaved({ code: "side-files-too-large" }));
   ok(/함께 가요/.test(notes[0]) && /남아요/.test(notes[0]) && /마지막으로 저장된 곳부터/.test(notes[1]) && /바꿀 수 있는 컴퓨터가 없어요/.test(notes[2]), "B2 무엇이 함께 가고 무엇이 남나 · 끊긴 컴퓨터는 저장된 곳부터 · 고를 것이 없으면 그렇게");
+}
+
+// 떠나지 못하고 접힌 것 — 까닭과 다시 고르는 법을 말한다. 옮기는 중이면 그 줄이 먼저다.
+{
+  const failed = (detail) => ({ failed: { id: "m9", to: MAC, toName: "맥북", detail } }), text = (d) => { const l = P.foldedLine(at(CENTRAL, "", { choices: two, ...failed(d) })); said.push(l.head, l.text); return [l.head, l.text, l.act]; };
+  eq([text({ code: "too-long" }), text({ code: "files", detail: { code: "too-large" } }), text({ code: "jobs", detail: { jobs: ["node dev.js"] } }), text({ code: "expired" })].map(([h, t, a]) => [h, t, a]), [
+    ["컴퓨터를 바꾸지 못했어요.", "대화가 너무 길어 저장할 수 없어요.", "close"],
+    ["컴퓨터를 바꾸지 못했어요.", "프로젝트 폴더가 너무 커서 컴퓨터를 바꿀 수 없어요. 다시 고르면 새로 해 봐요.", "close"],
+    ["컴퓨터를 바꾸지 못했어요.", "AI가 켜 둔 작업(node dev.js)이 끝나지 않았어요. 다시 고르면 새로 해 봐요.", "close"],
+    ["컴퓨터를 바꾸지 못했어요.", "다시 고르면 새로 해 봐요.", "close"]], "B3 떠나지 못하고 접힌 까닭");
+  eq(P.foldedLine(at(CENTRAL, "", { choices: two, failed: { id: "m9", respec: true, to: CENTRAL, toName: "", detail: { code: "jobs" } } })), { head: "사양을 바꾸지 못했어요.", text: "AI가 켜 둔 작업이 끝나지 않았어요. 다시 고르면 새로 해 봐요.", act: "close" }, "B3-1 사양을 바꾸지 못했다");
+  eq([P.foldedLine(null), P.foldedLine(at(CENTRAL, "", { choices: two })), P.foldedLine(at(CENTRAL, "", { choices: two, move: go(), ...failed({}) }))], [null, null, null], "B3-2 평소와 옮기는 중에는 없다");
 }
 
 // ── C. 한 줄 — 떠나기 전 ─────────────────────────────────────────────────
@@ -85,6 +102,8 @@ for (const [held, text] of [
   [null, "AI가 답을 마치면 맥북에서 이어가요."],
   [{ code: "changed" }, "AI가 답을 마치면 맥북에서 이어가요."],
   [{ code: "not-settled" }, "AI가 답을 마치면 맥북에서 이어가요."],
+  [{ code: "not-settled", detail: { code: "turn" } }, "AI가 답을 마치면 맥북에서 이어가요."],
+  [{ code: "not-settled", detail: { code: "effects" } }, "끝났는지 확인하지 못한 작업이 있어요. AI가 답을 한 번 마치면 맥북에서 이어가요."],
   [{ code: "jobs", detail: { jobs: ["/bin/zsh(pgid 900)", "node(pgid 12)", "node(pgid 13)", "sleep(pgid 5)"] } }, "AI가 켜 둔 작업(zsh, node 외 1개)이 끝나면 맥북에서 이어가요."],
   [{ code: "jobs", detail: { jobs: ["npm run dev"] } }, "AI가 켜 둔 작업(npm run dev)이 끝나면 맥북에서 이어가요."],
   [{ code: "jobs", detail: { jobs: [] } }, "AI가 켜 둔 작업이 끝나면 맥북에서 이어가요."],

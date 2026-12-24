@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// #5965 연결 화면 — 판정(web/lib/connect-hub-view.ts). 순수 함수라 표로 돈다.
+// #5965 연결 화면 — 판정(apps/builtin/connect/ui/hub-model.ts). 순수 함수라 표로 돈다.
 //
 //  AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스가 같은 모양의 줄로 서고(묶음 넷), 연결은 세션이 한다(2026-12-08 원준
 //  «외부 앱 연결 화면을 완전히 새로» · «AI 계정부터» · «터미널 세션을 띄워서 걔가 브라우저를 조작하면서» · «카테고리가 외부 앱 / 코드 저장소 /
@@ -49,7 +49,7 @@
 //  RN  알림 한 줄 · RH 머리 한 줄
 //  AO  (#6074) 웹에서 앱을 여는 주소 — AO1 스킴 없음 = 종전 lively:// 그대로  AO2 ★ 계정 서버가 준 lively-qa 면 그 스킴  AO3 ★ 앱 스킴 꼴이 아니면 lively
 //      AO4 워크스페이스 · 열쇠가 없으면 질의 없이  AO5 열쇠는 takeKeys 를 지난 것만(꼴 · 겹침 · 12개)
-//      AO6 ★ 배선 — 화면(web/v2/connect-hub.ts)은 계정 서버가 준 스킴(app-gate 의 scheme)으로 이 함수를 부르고, lively:// 를 손으로 짓지 않는다
+//      AO6 ★ 배선 — 화면(apps/builtin/connect/ui/app.ts)은 계정 서버가 준 스킴(app-gate 의 scheme)으로 이 함수를 부르고, lively:// 를 손으로 짓지 않는다
 //  LN  (#5999 · 2026-12-15 상민) AI 로그인 차례 — LN1 ★ 로그인이 먼저인가: 중앙 없음(내 컴퓨터 있음 · 없음) · 중앙 있음 · 모름 · AI 를 못 읽음 · 새 칸이 없음(옛 값)
 //      LN2 ★ 차례 — 같은 AI 둘 → 하나 · AI 가 섞이면 하나씩 · 바로 연결 → 로그인 → 승인 → 앱 · AI 길이 아닌 앱만 → 없음  LN3 끝 — 중앙 로그인으로만  LN4 건너뛰기는 그 AI 의 앱만
 //      LN5 ★ 승인 걸음(loginSeat) — 필요 · 필요 없음 · 이미 있음 · 모름 · 화면에서 못 하는 AI · 다른 AI 가 승인돼 있음(짚어 왔나에 따라)  LN6 까닭 한 줄 — 까닭마다 · 날짜 있음/없음 · 모르는 까닭 · 어려운 말 0 · ★ ChatGPT 는 «모은다» 고 하지 않는다
@@ -68,24 +68,20 @@
 //  RULE1 ★ 규칙 — 연결 전인 앱 줄은 길이 어떻게 생겼든(서버 길 → 목록 줄 → 칸 → 얼굴을 화면과 같은 길로) 체크칸이고, 고르면 그 앱의 차례 칸이 선다.
 //      연결 전용 앱은 고를 것이 하나면 묻지 않는다. 새 앱 · 새 길이 «연결 방법 선택» 같은 칸으로 고르기에서 빠지면 이 행이 빨갛게 떨어진다.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
-const out = mkdtempSync(path.join(tmpdir(), "connect-hub-view-"));
 let M = null;
 try {
-  execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/typescript/bin/tsc"),
-    [path.join(root, "web/lib/connect-hub-view.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
-    { stdio: "pipe" });
-  M = await import(path.join(out, "connect-hub-view.js"));
+  const names = ["ai-logos", "connect-routes-view", "connect-shared"].map((f) => `export * from "./web/lib/${f}.ts";`).join("\n");
+  M = { ...await loadAppModule("web/lib/connect-shared.ts"), ...await loadAppModule("apps/builtin/connect/ui/hub-model.ts", { "@lively/shell": names }) };   // 셸과 함께 쓰는 판정(connect-shared)까지 한 표로 본다
 } catch (_) { /* 고치기 전 코드에는 이 모듈이 없다 — 아래 행마다 빨갛게 떨어진다 */ }
-const need = () => { assert.ok(M, "web/lib/connect-hub-view.ts 가 없다 — 연결 화면의 판정이 없다"); return M; };
-//  목록 줄 판정(connect-routes-view) — 칸 판정이 끌어다 쓰는 모듈이라 같은 자리에 함께 컴파일된다(K2b 가 «목록 줄 → 칸» 을 한 줄로 본다).
+const need = () => { assert.ok(M, "apps/builtin/connect/ui/hub-model.ts 가 없다 — 연결 화면의 판정이 없다"); return M; };
+//  목록 줄 판정(web/lib/connect-routes-view) — 칸 판정이 끌어다 쓰는 모듈이다(K2b 가 «목록 줄 → 칸» 을 한 줄로 본다).
 let RV = null;
-try { RV = await import(path.join(out, "connect-routes-view.js")); } catch (_) { /* K2b 가 빨갛게 떨어진다 */ }
+try { RV = await loadAppModule("web/lib/connect-routes-view.ts"); } catch (_) { /* K2b 가 빨갛게 떨어진다 */ }
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
@@ -224,8 +220,8 @@ t("RH9 저장소 상세의 제목 — 곳마다", () => {
 });
 t("RH10 ★ 배선 — 저장소 패널이 곳으로 거르고, 깃허브 · 깃랩 상세와 다른 Git 저장소 상세가 곳을 넘기며, 연결 화면이 누른 줄의 곳을 건넨다", () => {
   const repos = readFileSync(path.join(root, "web/admin-repos.ts"), "utf8");
-  const conn = readFileSync(path.join(root, "web/v2/connect.ts"), "utf8");
-  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const conn = readFileSync(path.join(root, "apps/builtin/connect/ui/detail.ts"), "utf8");
+  const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(repos, /reposAt\(all, host\)/, "저장소 패널이 곳으로 거르지 않는다");
   assert.match(conn, /reposPanel\(panel, data, \{ host: codeHost \}\)/, "저장소 상세가 곳을 넘기지 않는다");
   assert.doesNotMatch(conn, /reposPanel\(panel, data\)/, "곳 없이 전부를 그리는 자리가 남았다");
@@ -909,7 +905,7 @@ t("HN ★ 도우미의 말 — 마지막 사람 말 뒤의 말만 · 턴 끝 표
   assert.equal(long.length, M); assert.ok(long.endsWith("…"));
   assert.equal(V.trimHelperNote("가".repeat(M)).length, M, "정확히 최대 길이를 잘랐다");
   //  N8 배선 — 창이 화면 시계로 조용함을 재고 · 접어도 읽고 · 새 앱을 보낼 때 지난 말을 지운다
-  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(hub, /\{ sinceMs: RUN\.sentAt \? RUN\.sentAt - NOTE_SINCE_SLACK_MS : 0, quietMs: Date\.now\(\) - noteGrewAt \}/, "창이 조용함을 화면 시계로 재지 않는다");
   //  (상민 2026-12-17) 같은 박자에 도우미가 알린 칸의 끝도 읽는다 — 접어 둔 동안에도 건너뜀이면 다음 칸으로 간다.
   assert.match(hub, /noteTimer = window\.setInterval\(\(\) => \{ if \(sheet\) \{ void readNote\(sid\); void readStep\(sid\); \} \}, NOTE_POLL_MS\);/, "접어 둔 동안 도우미 말 · 칸의 끝을 안 읽는다(띠가 «기다려요» 를 못 말하고, 건너뜀을 알려도 다음 칸으로 안 간다)");
@@ -1038,7 +1034,7 @@ t("DR11 ★ 이 워크스페이스가 아닌 곳의 콜백 — 바로 실패(1�
   }
   assert.deepEqual(need().directReturned(other, relay), { ok: true, err: "" }, "콜백 주소를 넘기지 않는 옛 부름이 막힌다");
   //  배선 — 화면은 연결 상태에서 읽은 이 워크스페이스의 콜백 주소를 넘기고, 남의 콜백이면 그 까닭의 문구를 쓴다
-  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(hub, /directReturned\(url, relayReturnOf, hubCallback\(\)\)/, "★ 화면이 콜백 주소를 넘기지 않는다(판정이 늘 종전대로 돈다)");
   assert.match(hub, /prereq\.callback_url/, "화면이 연결 상태의 콜백 주소를 읽지 않는다");
   assert.match(hub, /back\.elsewhere \? HUB_COPY\.directElsewhere/, "남의 콜백인데 일반 실패 문구를 쓴다");
@@ -1117,6 +1113,22 @@ t("DR10 로그인을 먼저 연 칸 — 슬랙 앱 화면(app.slack.com/client)�
     assert.equal(f("slack", u), false, `★ 로그인 · 허용 전인 화면을 «로그인 끝» 으로 읽는다: ${u}`);
   }
   assert.equal(f("notion", "https://app.slack.com/client/T1"), false, "슬랙이 아닌 칸에서 슬랙 주소를 본다");
+});
+//  (#6494 상민 2026-12-17 · 원준 2026-12-23 «일반인 입장에서는 헷갈려 · 로그인 퍼널로 보내는 게 아니야?») 평소 브라우저로 여는 슬랙은 이메일 로그인 화면에서 시작한다.
+//   로그인 안 된 브라우저에서 허용 주소를 바로 열면 슬랙은 «워크스페이스의 Slack URL» 을 묻는다. 로그인 화면에 허용 주소를 달아 열면 로그인 뒤(이미 로그인했으면
+//   목록의 [열기] 뒤) 그 허용 화면으로 간다. 엣지: 허용 주소 → 감싼다 · 계정 서버의 시작 주소 → 그대로(그 서버가 한다) · 이미 로그인 화면 · 남의 호스트 · 깨진 값 → 그대로.
+t("DR11 ★ 평소 브라우저로 여는 슬랙의 허용 주소는 이메일 로그인 화면부터 연다 — 같은 허용 주소로 돌아간다 · 그 밖의 주소는 그대로", () => {
+  const f = need().slackSignInFirst;
+  assert.equal(typeof f, "function", "slackSignInFirst 가 없다");
+  const q = "?client_id=11.22&scope=channels%3Ahistory&redirect_uri=https%3A%2F%2Fgw.example.invalid%2Foauth%2Fcallback&state=abc";
+  const o = new URL(f("https://slack.com/oauth/v2/authorize" + q));
+  assert.deepEqual([o.origin + o.pathname, [...o.searchParams.keys()]], ["https://slack.com/signin", ["redir"]]);
+  //  목록의 [열기] 는 redir 을 <팀>.slack.com 에 붙여 연다 — /oauth/v2/authorize 면 슬랙 오류 화면이 떴다(원준 2026-12-24). 슬랙이 스스로 싣는 /oauth 와 그 표지로 보낸다.
+  const back = new URL(o.searchParams.get("redir"), "https://slack.com"), want = Object.fromEntries(new URLSearchParams(q));
+  assert.equal(back.origin + back.pathname, "https://slack.com/oauth", "★ [열기] 가 슬랙 오류로 끝나는 주소다");
+  assert.deepEqual(Object.fromEntries(back.searchParams), { ...want, granular_bot_scope: "1", single_channel: "0", install_redirect: "", tracked: "1", user_default: "0", team: "", original_team: "" }, "★ 로그인 뒤 돌아갈 허용 주소의 값이 다르다");
+  for (const u of ["https://app.lvly.io/oauth/slack-agent/start?state=s&gw=https%3A%2F%2Fws.app.lvly.io", "https://slack.com/signin?redir=%2Foauth", "http://slack.com/oauth/v2/authorize" + q, "https://slack.com.evil.example/oauth/v2/authorize" + q, "https://evil.example/oauth/v2/authorize" + q, "not a url", ""])
+    assert.equal(f(u), u, `그대로 둘 주소를 바꿨다: ${u}`);
 });
 t("DR6 ★ 바로 연결 칸의 끝 — 연결만 되면 끝(범위를 정할 AI 가 없다 — halfOk)", () => {
   const it = { key: "app:outlook", kind: "app", label: "Outlook", icon: "outlook", way: "direct" };
@@ -1307,7 +1319,7 @@ t("AO1~AO5 ★ 웹에서 앱을 여는 주소 — 스킴은 계정 서버가 정
 });
 
 t("AO6 ★ 배선 — 화면은 계정 서버의 스킴으로 appOpenUrl 을 부르고, 앱 주소를 손으로 짓지 않는다", () => {
-  const src = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const src = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(src, /appOpenUrl\(g\?\.scheme, ws, keys\)/, "앱을 여는 자리가 계정 서버의 스킴을 넘기지 않는다");
   assert.doesNotMatch(src, /['"`]lively:\/\//, "화면이 lively:// 를 손으로 짓는다 — QA 서버에서 운영 앱이 열린다");
 });
@@ -1468,7 +1480,7 @@ t("MS5 묻는 말 · 단추 — 을/를 · 둘 다 연결이면 그 사실 · �
 });
 //  ★ 규칙(#6531) — 서버 길(routes) → 목록 줄(rowView) → 칸(hubAppIn · hubTiles) → 얼굴(tileFace) → 차례(runPlan)를 화면과 같은 길로 지난다.
 //   길의 생김새 × 연결된 AI × 서버가 권할 수 있는 «연결» 길마다 — 연결 전인 앱 줄은 체크칸이고, 고르면 그 앱의 차례 칸이 선다.
-//   새 앱이나 새 길이 «연결 방법 선택» 같은 칸으로 고르기에서 빠지면 여기서 빨갛게 떨어진다(규칙 문장은 connect-hub-view.ts pickable 머리말).
+//   새 앱이나 새 길이 «연결 방법 선택» 같은 칸으로 고르기에서 빠지면 여기서 빨갛게 떨어진다(규칙 문장은 apps/builtin/connect/ui/hub-model.ts pickable 머리말).
 t("RULE1 ★ 연결 전인 앱 줄은 길이 어떻게 생겼든 모두 함께 고를 수 있다 — 연결 전용 앱은 고를 것이 하나면 묻지 않는다", () => {
   const v = need();
   const CL = (state, o) => ({ kind: "ai", state, ai_app: "x", ...o });
@@ -1640,7 +1652,7 @@ t("SE7 끝냄 → 상태 다시 읽기(턴과 무관)", () => {
   assert.equal(MV({ ended: END({ outcome: "done" }), turnOver: false }), "recheck");
 });
 t("SE9 배선 — 칸을 맡길 때 · 이어 하기 때 지금 칸을 보내고, 칸의 끝을 서버에서 읽어 건너뜀이면 그 칸을 건너뛰고 다음 칸을 맡긴다", () => {
-  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(hub, /drive!\.start\(connectSaySkipped\([\s\S]{0,200}?planSay\(it\)\), \{ fromWelcome: firstRun, sessionId: RUN\.sessionId,(?: clearAsks: true,)? step: stepOf\(it\) \}\)/, "★ 칸을 맡길 때 지금 칸을 안 보낸다 — 서버가 붙들 칸 · 끝을 묶을 칸이 없다");
   assert.match(hub, /RUN\.skipped\.add\(it\.key\);\n\s+RUN\.told\.add\(it\.key\);[^\n]*\n[\s\S]{0,120}?void advance\(\);/, "★ 도우미가 스스로 건너뛴 칸에 «사용자가 [건너뛰기]를 눌렀어» 머리를 붙인다");
   assert.match(hub, /drive\.start\(text, \{ fromWelcome: firstRun, sessionId: old, retryWith, \.\.\.\(cur \? \{ step: stepOf\(cur\) \} : \{\}\) \}\)/, "이어 하기로 새 도우미를 열 때 지금 칸을 안 보낸다");
@@ -1648,7 +1660,7 @@ t("SE9 배선 — 칸을 맡길 때 · 이어 하기 때 지금 칸을 보내고
   assert.match(hub, /stepEndMove\(\{ ended: e, cur: planStepName\(it\),/, "지금 칸의 이름으로 끝을 대어 보지 않는다(다른 칸의 끝으로 건너뛴다)");
   assert.match(hub, /if \(move === 'recheck'\) \{ void reloadTiles\(\); return; \}\n\s+RUN\.skipped\.add\(it\.key\);[\s\S]{0,200}?void advance\(\);/, "★ 건너뜀을 받고도 그 칸을 건너뛰고 다음 칸을 맡기지 않는다");
   assert.match(hub, /stepEndSeen = null;[^\n]*\n\s+RUN\.sent = it\.key; RUN\.sentAt = Date\.now\(\); sending = true;/, "새 칸을 맡길 때 앞 칸의 끝 기억을 안 지운다");
-  const own = readFileSync(path.join(root, "web/v2/connect-own-ai.ts"), "utf8");
+  const own = readFileSync(path.join(root, "apps/builtin/connect/ui/run.ts"), "utf8");
   assert.match(own, /if \(o\.step\) body\.step = o\.step;/, "가져오기 문에 지금 칸을 싣지 않는다");
   //  창이 칸을 끝냈을 때(연결됨을 봤다 · 사람이 [건너뛰기]) 서버의 지금 칸도 끝낸다 — 안 끝내면 그 뒤 다른 일(정리 지시)의 턴을 훅이 지난 칸으로 붙든다.
   assert.match(hub, /RUN\.done\.add\(it\.key\);\n\s+closeStep\(it, 'done'\);/, "★ 연결됨을 보고 넘긴 칸을 서버에 끝내지 않는다");
@@ -1740,33 +1752,32 @@ t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   assert.equal(TV().planItemDone(it, [{ key: "app:slack", tone: "on", linked: true }], null, true), false, "★ 줄(칸 목록)만 보고 AI 팀원 칸을 끝냈다");
   assert.equal(TV().TEAM_AGENT_ITEM_KEY, "agent:slack");
   //  창 본체 — 처음 설정 · 데스크톱 앱에서만 묻고, 못 읽으면 그대로 둔다.
-  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(hub, /if \(onb && firstRun && drive && !picked\.size\) void teamLandingStart\(\);/, "첫 화면의 문");
   assert.match(hub, /try \{ view = await api\('\/api\/ui\/me\/team-onboarding'\); \} catch \(_\) \{ return; \}/, "못 읽으면 종전 화면 그대로");
 });
 
-//  ── (#6749) 내 AI 계정에 슬랙 연결 ──
-//   TL7 칸이 서는 때 · 서지 않는 때 / TL8 계정은 끝난 로그인으로 정해진다 · 로그인을 다 건너뛰면 함께 건너뛴다 / TL9 끝 판정 — 두 연결을 섞지 않는다 / TL10 확인의 답 풀이 / TL11 주소 · 알림 글
+//  ── 슬랙은 Lively 앱 추가 하나로 끝난다 (2026-12-24 원준 «앱 설치만 하면 되게. 따로 추가 연결 누르지 않게») ──
+//   TL7 Claude · ChatGPT 에 슬랙을 따로 잇는 칸은 어떤 계정 상태에서도 서지 않는다 / TL9 끝 판정 — Claude 에만 이어진 슬랙은 Lively 앱 추가의 끝이 아니다
 const AIR = (claude, chatgpt) => ({ claude: { state: claude, app: "slack" }, ...(chatgpt ? { chatgpt: { state: chatgpt, app: "slack" } } : {}) });
-t("TL7 ★ AI 계정에 슬랙 연결 — 로그인 다음 · 슬랙 앱 앞에 서고, 쓸 수 없거나 이미 이어졌으면 서지 않는다", () => {
-  const P = (ai, slack) => TV().teamLandingPlan(TL_ON, ai, slack, { directOk: true });
-  const none = P(TL_AI(), TL_SLACK({ aiRoutes: AIR("connect") }));
-  assert.deepEqual(tlKeys(none), ["login:claude", "login:codex", "ailink:slack:direct", "app:slack:direct", "agent:slack"]);
-  assert.equal(none[2].ai, undefined, "로그인 전에는 어느 계정인지 모른다");
-  const L = (ai, r) => P(ai, TL_SLACK({ aiRoutes: r })).find((x) => x.aiLink)?.label ?? null;
-  const C = TL_AI({ claude: { central: true } }), G = TL_AI({ codex: { central: true } });
-  assert.deepEqual([L(C, AIR("connect")), L(G, AIR("connect")), L(G, AIR("connect", "connect")), L(TL_AI({ claude: { central: true }, codex: { central: true } }), AIR("connect"))],
-    ["Claude에 슬랙 연결", "ChatGPT에 슬랙 연결", "ChatGPT에 슬랙 연결", "Claude에 슬랙 연결"]);
-  assert.deepEqual([L(C, AIR("connected")), L(C, AIR("off")), L(G, AIR("connect", "connected")), L(G, AIR("connect", "off")), L(G, AIR("off")), L(C, undefined), L([], AIR("connect"))], Array(7).fill(null));
-  assert.equal(L(C, AIR("reconnect")), "Claude에 슬랙 연결", "다시 로그인이 필요하면 선다");
+t("TL7 ★ AI 로그인 다음은 곧바로 Lively 앱 추가다 — AI 계정에 슬랙을 따로 잇는 칸은 서지 않는다", () => {
+  const P = (ai, r) => tlKeys(TV().teamLandingPlan(TL_ON, ai, TL_SLACK({ aiRoutes: r }), { directOk: true }));
+  const routes = [AIR("connect"), AIR("reconnect"), AIR("connected"), AIR("off"), AIR("connect", "connect"), AIR("connect", "connected"), undefined];
+  for (const r of routes) {
+    assert.deepEqual(P(TL_AI(), r), ["login:claude", "login:codex", "app:slack:direct", "agent:slack"], JSON.stringify(r));
+    for (const k of ["claude", "codex"]) assert.deepEqual(P(TL_AI({ [k]: { central: true } }), r), ["app:slack:direct", "agent:slack"], `${k} ${JSON.stringify(r)}`);
+  }
 });
-t("TL8 ★ 계정은 끝난 로그인으로 정해지고, 로그인을 다 건너뛰면 이 칸도 건너뛴다", () => {
-  const plan = TV().teamLandingPlan(TL_ON, TL_AI(), TL_SLACK({ aiRoutes: AIR("connect") }), { directOk: true });
-  assert.equal(TV().resolveAiLink(plan, new Set()), null);
-  const g = TV().resolveAiLink(plan, new Set(["login:codex"]));
-  assert.deepEqual([g.key, g.ai, g.label], ["ailink:slack", "codex", "ChatGPT에 슬랙 연결"]);
-  assert.equal(TV().resolveAiLink(plan.map((x) => (x.key === g.key ? g : x)), new Set(["login:codex"])), null, "이미 정해졌다");
-  assert.deepEqual(TV().teamLandingSkips(plan, new Set(), new Set(["login:claude", "login:codex"])), { skip: ["ailink:slack", "agent:slack"], blocked: true });
+//  (원준 2026-12-23) 끝 흐름에서 고른 도구는 리브 칸 뒤에 덧붙는다 — 그 칸들은 «AI 계정 · 슬랙» 판정에 들지 않는다.
+t("TV ★ 리브 칸 뒤에 덧붙은 칸만 도구의 칸이다 — 그 앞의 로그인은 팀 차례의 것이다", () => {
+  const f = TV().teamToolItem;
+  assert.equal(typeof f, "function", "teamToolItem 이 없다");
+  const plan = [{ key: "login:claude", kind: "login" }, { key: "app:slack", kind: "app" }, { key: "agent:slack", kind: "agent" }, { key: "seat:claude", kind: "seat" }, { key: "app:notion", kind: "app" }];
+  assert.deepEqual(plan.map((x) => f(plan, x.key)), [false, false, false, true, true]);
+  assert.equal(f(plan, "app:gone"), false, "차례에 없는 칸");
+  assert.equal(f(plan.filter((x) => x.kind !== "agent"), "app:notion"), false, "★ 리브 칸이 없는 평소 가져오기의 칸을 도구 단계로 봤다");
+  const late = [{ key: "agent:slack", kind: "agent" }, { key: "login:codex", kind: "login" }, { key: "app:notion", kind: "app" }];
+  assert.deepEqual(TV().teamLandingSkips(late, new Set(["agent:slack"]), new Set(["login:codex"])), { skip: [], blocked: false }, "★ 도구 단계의 로그인을 건너뛰었다고 팀 차례가 막혔다고 본다");
 });
 t("TL9 ★ 끝 판정 — Claude 에만 이어진 슬랙은 Lively 앱 추가의 끝이 아니다", () => {
   const app = (a, c) => TV().hubAppIn({ app: "slack", label: "슬랙", app_ready: true, recommended: c === "connected" ? 1 : 0, blocked_before: [], routes: [{ kind: "app", state: a }, { kind: "ai", state: c, ai_app: "slack" }] }, true);
@@ -1776,26 +1787,6 @@ t("TL9 ★ 끝 판정 — Claude 에만 이어진 슬랙은 Lively 앱 추가의
   assert.deepEqual(tlKeys(plan), ["app:slack:direct", "agent:slack"], "★ Claude 커넥터가 있다고 Lively 앱 추가를 뺐다");
   assert.equal(TV().planItemDone(plan[0], [tile("connect", "connected")], null, true), false);
   assert.equal(TV().planItemDone(plan[0], [tile("collecting", "connected")], null, true), true);
-  const link = TV().teamLandingPlan(TL_ON, TL_AI({ claude: { central: true } }), tile("connect", "connect"), { directOk: true })[0];
-  assert.deepEqual([["connect", "connect"], ["collecting", "connect"], ["connect", "connected"]].map(([a, c]) => TV().planItemDone(link, [tile(a, c)], null, true)), [false, false, true]);
-});
-t("TL10 ★ 확인의 답 — 이어짐 · 아직 · 다시 볼 것 · 잴 수 없음", () => {
-  const S = (o) => TV().aiLinkSeen(o);
-  const rec = (ok, error, connectors) => ({ ok: true, skipped: null, record: { scan: { ok, error }, connectors } });
-  assert.equal(S(rec(true, null, [{ app: "Notion", status: "connected" }, { app: "Slack", status: "connected" }])), "linked");
-  assert.equal(S({ ...rec(true, null, [{ app: "Slack", status: "connected" }]), skipped: "recent" }), "linked");
-  for (const st of ["needs-auth", "failed", "pending", "removed", "unknown"]) assert.equal(S(rec(true, null, [{ app: "Slack", status: st }])), "no", st);
-  assert.equal(S(rec(true, null, [])), "no");
-  for (const e of ["timeout", "no-capacity", "unconfirmed-empty", "probe-output"]) assert.equal(S(rec(false, e, [{ app: "Slack", status: "connected" }])), "later", e);
-  for (const e of ["not-logged-in", "not-claude-ai-login", "external-policy", "no-cli"]) assert.equal(S(rec(false, e, [])), "cannot", e);
-  for (const k of ["switch-off", "policy-off", "policy-unknown", "shared-home"]) assert.equal(S({ ok: true, skipped: k, record: null }), "cannot", k);
-  for (const bad of [null, undefined, {}, "x", { record: null }]) assert.equal(S(bad), "later");
-});
-t("TL11 여는 주소 · 알림 글", () => {
-  assert.ok(readFileSync(path.join(root, "src/org/collect/chatgpt-apps.ts"), "utf8").includes(`installUrl: "${TV().AI_LINK_URL.codex}"`), "ChatGPT 주소가 서버 표와 다르다");
-  assert.match(TV().AI_LINK_URL.claude, /^https:\/\/claude\.ai\//);
-  const it = { kind: "app", label: "Claude에 슬랙 연결", aiLink: true };
-  assert.deepEqual([TV().runNotice(it, false, { label: "슬랙" }), TV().runNotice(it, true, { label: "슬랙" })], ["Claude에 슬랙 연결 끝 · 다음은 슬랙", "Claude에 슬랙 연결 건너뜀 · 다음은 슬랙"]);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

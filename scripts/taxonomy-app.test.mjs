@@ -92,8 +92,8 @@ if (lib) {
 const APPS = read("web/v2/apps.ts");
 const appsTable = cut(APPS, "export const APPS", "\n];");
 const appRow = (appsTable.split("\n").find((l) => /key:\s*'taxonomy'/.test(l)) || "");
-ok(/kind:\s*'native'/.test(appRow) && /route:\s*'taxonomy'/.test(appRow) && /icon:\s*'tags'/.test(appRow) && /title:\s*'분류체계'/.test(appRow),
-  "W1 앱 표에 native 앱 「분류체계」(route taxonomy · 아이콘 tags)가 있다");
+ok(/kind:\s*'native'/.test(appRow) && /route:\s*'taxonomy'/.test(appRow) && /icon:\s*'tags'/.test(appRow) && /title:\s*'분류 편집'/.test(appRow) && /hidden:\s*true/.test(appRow),
+  "W1 앱 표에 「분류 편집」(route taxonomy · 아이콘 tags) 줄이 남아 있고 숨겨져 있다(지우면 빌트인 패키지가 앱 찾기에 도로 선다)");
 ok(/tags:\s*ICONS\.tags/.test(APPS) && /'tags'/.test(cut(APPS, "export interface AppDef", "\n}")), "W1 앱 아이콘 유니온 · 선 아이콘 표에 tags");
 ok(/ROUTE_ALIAS[^=]*=\s*\{[^}]*categories:\s*'#\/taxonomy'/.test(APPS) && !/categories:\s*'context'/.test(code(APPS)), "W2 새 셸에서 #/categories 는 액자가 아니라 #/taxonomy 로 간다");
 let mani = null; try { mani = JSON.parse(read("apps/builtin/taxonomy/lively-app.json")); } catch { /* 빨간불 */ }
@@ -103,18 +103,24 @@ ok(/APP_SYSTEM_RENDERERS = \[[^\]]*"taxonomy"/.test(read("src/apps/manifest.ts")
 ok(/taxonomy:\s*\{\s*kind:\s*"app",\s*appId:\s*"taxonomy"/.test(read("web/v2/shell-surfaces.ts")), "W1 셸 대장에 taxonomy = 앱");
 const MAIN = read("web/v2/main.ts");
 const route = code(cut(MAIN, "async function renderRoute", "\nfunction markActive"));
-ok(/page === 'taxonomy'/.test(route) && /openAppScreen\(tab\.center, 'taxonomy'/.test(route) && /ensureSingletonAppInstance\('taxonomy'/.test(route) && /noteAppUse\('taxonomy'\)/.test(route),
-  "W1 라우터가 #/taxonomy 에 앱을 세우고 최근 앱 · 인스턴스를 세운다");
+ok(/page === 'taxonomy'/.test(route) && /openAppScreen\(tab\.center, 'taxonomy'/.test(route) && /ensureSingletonAppInstance\('taxonomy'/.test(route) && /markActive\('taxonomy'\);\s*noteAppUse\('knowledge'\);/.test(route),
+  "W1 라우터가 #/taxonomy 에 화면 · 인스턴스를 세우고, 최근 앱에는 위키로 적는다");
 ok(/const aliasTo = aliasRoute\(page, segs\);\s*if \(aliasTo\)/.test(route) && /export function aliasRoute\(/.test(APPS), "W2 라우터가 옛 주소를 새 앱 주소로 넘긴다(#/categories/<id> 는 그 분류로)");
 ok(/if \(p === 'taxonomy'\) return 'taxonomy';/.test(read("web/v2/tabs.ts")), "W1 분류체계는 한 창(탭 키 하나)");
 const SIDE = read("web/v2/side.ts");
-//  #4632 — 누가 사이드바를 갖나는 lib/side-owner 한 자리(분류체계 = 'taxonomy')가 정하고, side.ts 는 그 답으로 갈래를 고른다.
-ok(/const own = ownerNow\(\);/.test(SIDE) && /if \(own === 'taxonomy'\) \{[^}]*renderAppSection\('taxonomy', '분류체계'\)/.test(SIDE) && /taxonomy: 'taxonomy'/.test(read("web/lib/side-owner.ts")),
-  "W1 사이드바가 분류체계 갈래를 그린다(앱 소유 사이드바)");
+//  #6689 — 분류 편집은 위키 구역의 화면이다(lib/side-owner DOOR). 줄은 앱 폴더가 준다. 실제로 서는 모양은 app-side-foot-phone.test.mjs F8 이 브라우저로 잰다.
+ok(/if \(sec === 'wiki' && last\.activeKey\(\) === 'taxonomy'\) \{[^}]*renderAppSection\('taxonomy', '분류 편집'\)/.test(SIDE) && /taxonomy: 'wiki'/.test(read("web/lib/side-owner.ts")),
+  "W4 분류 편집은 위키 구역에 서고 사이드바 줄은 앱이 준다");
+ok(/aka:\s*\[[^\]]*'분류체계'/.test(appsTable.split("\n").find((l) => /key:\s*'knowledge'/.test(l)) || ""), "W4 「분류체계」 로 찾으면 위키가 나온다(aka)");
+const LF = code(read("web/projects/list-forms.ts"));
+ok(/openTaxonomyApp\(selectEl\.value \|\| null\)/.test(LF) && /분류 고치기/.test(LF) && /confirmDialog\(/.test(cut(LF, "const toTaxonomy", "const row")),
+  "W4 프로젝트 리스트 설정의 카테고리 칸에서 분류 편집으로 간다(쓰던 폼이 사라지므로 먼저 묻는다)");
+ok(/!\(a\.system && a\.id === 'taxonomy'\)/.test(cut(code(read("web/v2/panes-parts.ts")), "const list = async", "if (ctx.dead())")), "W4 곁칸의 앱 목록에도 서지 않는다");
 const taxSide = code(read("apps/builtin/taxonomy/ui/side.ts"));
 ok(/'전체 지도'/.test(taxSide) && /'손볼 것'/.test(taxSide) && /'묶음'/.test(taxSide) && /'정리'/.test(taxSide) && /fitWikiList\(listEl, s\.order/.test(SIDE) && /order, sizes, forced, build,/.test(taxSide) && /빈 분류/.test(taxSide),
   "W1 사이드바: 고정 두 줄 · 「묶음」 이름표와 [정리] · 높이에 맞춘 줄 나누기 · 빈 분류 접기");
 ok(taxSide.length > 0 && !/team|담당/.test(taxSide), "W1 사이드바에 팀 · 담당이 없다");
+ok(/openForm\(null, reloadTaxonomy\)/.test(taxSide) && /openGroupManager\(reloadTaxonomy\)/.test(taxSide) && !/loadTaxonomy\(redraw, true\)/.test(taxSide), "W4 사이드바에서 고치면 사이드바만이 아니라 가운데 화면도 다시 그린다(O6)");
 //  #4233(2026-09-27): 앱 아이콘은 타일 + 선 아이콘이 됐고, 선 아이콘 표는 lib/icon-paths.ts 한 벌로 옮겼다.
 ok(/APP_ICON_NAMES\s*=\s*\[[^\]]*'tags'/.test(read("web/v2/glass-icon.ts")) && /--gi-c-tags\s*:/.test(read("public/styles/01-base.css")), "W1 앱 아이콘에 tags(이름 · 색 토큰)");
 ok(/^\s*tags:\s*'M/m.test(read("web/lib/icon-paths.ts")), "W1 선 아이콘 표에 tags");
@@ -146,7 +152,7 @@ ok(/page === 'domainmap' \|\| page === 'categories'/.test(CMAIN) && /openTaxonom
 ok(/\(window\.top \|\| window\)\.location\.hash = to/.test(read("web/taxonomy-link.ts")), "W2 액자 안 클래식 화면은 셸 창(window.top)을 옮긴다");
 const wikiSide = code(cut(SIDE, "function renderWiki(", "\nfunction renderLegacy"));
 ok(/v2-ksp-edit', href: '#\/taxonomy'/.test(wikiSide) && /v2-kedit', href: '#\/taxonomy'/.test(wikiSide) && !/#\/categories/.test(wikiSide),
-  "W2 위키 사이드바 「분류 · 편집」 · 묶음 ✎ 은 분류체계 앱으로");
+  "W2 위키 사이드바 「분류 · 편집」 · 묶음 ✎ 은 분류 편집 화면으로");
 ok(/v2-kcat-edit'[\s\S]{0,400}'#\/taxonomy\/' \+ encodeURIComponent\(String\(c\.id\)\)/.test(wikiSide), "W2 위키 분류 줄의 ✎ 는 그 분류를 앱에서 연다");
 ok(/openTaxonomyApp\(cat && cat\.id\)/.test(read("web/wiki-category.ts")), "W2 위키 분류 화면의 정의 편집은 그 분류를 앱에서 연다");
 
@@ -181,9 +187,9 @@ ok(/openTaxonomyApp\(cat && cat\.id\)/.test(read("web/wiki-category.ts")), "W2 �
   const on = new Set();   // 지금 걸린 듣개
   const box = () => ({ addEventListener: (n, f) => on.add(f), removeEventListener: (n, f) => on.delete(f) });
   const heard = () => [...on].forEach((f) => f({ key: "" }));
-  Object.assign(globalThis, { window: box(), document: { ...box(), querySelector: () => null }, location: { hash: "#/home" }, __draws: [] });
+  Object.assign(globalThis, { window: box(), document: { ...box(), querySelector: () => null }, location: { hash: "#/home" }, __draws: [], __api: () => new Promise(() => {}) });
   const { openTaxonomy } = await loadAppModule("apps/builtin/taxonomy/ui/app.ts", {
-    "@lively/shell": "module.exports = { api: () => new Promise(() => {}), hasScope: () => true };",
+    "@lively/shell": "module.exports = { api: (u) => globalThis.__api(u), hasScope: () => true, navOn: () => true };",
     "@lively/ui": "module.exports = { el: () => ({}), icon: () => ({}), sv: () => ({}), replaceKids: (host) => globalThis.__draws.push(host.id) };",
   });
   const host = (id) => ({ id, isConnected: true, dataset: {}, querySelector: () => ({}) });
@@ -201,6 +207,20 @@ ok(/openTaxonomyApp\(cat && cat\.id\)/.test(read("web/wiki-category.ts")), "W2 �
   ok(drew() === "a" && on.size === 2, "O4 다른 창의 분류체계를 닫고 돌아오면 다시 그리고 다시 듣는다");
   a.close(); location.hash = "#/taxonomy"; heard();
   ok(drew() === "" && on.size === 0, "O5 닫으면 더 듣지 않는다");
+  //  O6(#6689) — 사이드바의 [새 분류] · [정리] 로 고친 뒤. 자료를 새로 받고, 그 끝에 가운데 화면과 사이드바를 함께 그린다.
+  const fresh = await loadAppModule("apps/builtin/taxonomy/ui/app.ts", {
+    "@lively/shell": "module.exports = { api: () => Promise.reject(new Error('x')), hasScope: () => true, navOn: () => true };",
+    "@lively/ui": "module.exports = { el: () => ({}), icon: () => ({}), sv: () => ({}), replaceKids: (host) => globalThis.__draws.push(host.id) };",
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  let side = 0; fresh.onSide(() => { side++; });
+  const c = fresh.openTaxonomy(host("c"), () => "#/taxonomy", () => []);
+  await settle(); drew(); side = 0;
+  fresh.reloadTaxonomy(); await settle();
+  ok(drew().includes("c") && side >= 1, "O6 사이드바에서 고치면 가운데 화면과 사이드바를 함께 다시 그린다");
+  c.close(); side = 0; drew();
+  fresh.reloadTaxonomy(); await settle();
+  ok(drew() === "" && side >= 1, "O6b 화면이 닫혔으면 사이드바만 그린다");
 }
 
 // ───────────────────────── X. 치운 분류는 위키 사이드바에 서지 않는다 · 「더 보기」 단추가 보인다 (#5594) ─────────────────────────

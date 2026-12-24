@@ -399,10 +399,6 @@
   .v2-noti-row .v2-noti-dot { margin-top: 6px; }
   /* 외부 앱 연결 — 통계 셋은 한 줄로 흐르고, 찾기 칸은 그 아래 전폭. */
   .cn-top { flex-direction: column; align-items: stretch; gap: 10px; }
-  .cn-sum { flex-wrap: wrap; gap: 8px 16px; }
-  .cn-sum-i { white-space: nowrap; }
-  .cn-find { width: 100%; }
-  .cn-head { align-items: flex-start; gap: 10px; }
   /* 지난 세션·휴지통 — 표 줄은 이름이 꺾이고 부제는 아래로. */
   .v2-bin-row { flex-wrap: wrap; row-gap: 2px; }
   .v2-bin-row .tw { flex: 1 1 200px; flex-wrap: wrap; }
@@ -723,7 +719,9 @@
   .sc-wrap > .sc-head > .sc-head-r { flex: none; gap: 2px; padding: 1px 3px; }
   /* 떠 있는 단추가 가리는 자리 — 이어서 여는 중 같은 안내 줄은 그 아래로 내린다. */
   .sc-wrap > .sc-wait { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
-  .sc-wrap > .sc-wait:not([hidden]) ~ .sc-wait { margin-top: 0; }  /* 줄이 둘이면 위의 것만 머리줄을 비켜난다 */
+  .sc-wrap > .sc-ask { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
+  .sc-wrap > .sc-ask:not([hidden]) ~ .sc-wait { margin-top: 0; }  /* 줄이 둘이면 위의 것만 머리줄을 비켜난다 */
+  .livc-tui .sc-ask .btn { padding: 12px 0; }  /* 손가락으로 누를 높이 */
   /* #4940 — 터미널을 볼 때 머리줄 아래로 옮긴 리브 물음 카드도 같은 이유로 내린다(바로 위 안내 줄이 보이면 그 줄이 이미 내려 준다). */
   .sc-wrap > .sc-wait[hidden] + .sc-liv-askdock:not(:empty) { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
   .sc-wrap .sc-titlebox { min-width: 0; flex: 0 1 auto; }
@@ -985,8 +983,10 @@
   .sc-wrap > .sc-head:has(.sc-termstat.err:not([hidden])) .sc-pair:not([hidden]) { display: flex; }
   /* 터미널 WKView만 화면 끝까지 그린다. 일반 화면·로그인은 UIKit 안전 영역 아래다. */
   .sc-mode-term > .sc-head { top: calc(6px + max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px))); }
+  .sc-mode-term > .sc-ask,
   .sc-mode-term > .sc-wait,
   .sc-mode-term > .sc-wait[hidden] + .sc-liv-askdock:not(:empty) { margin-top: calc(56px + max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px))); }
+  .sc-wrap > .sc-ask:not([hidden]) ~ .sc-wait, .sc-wrap > .sc-ask:not([hidden]) ~ .sc-liv-askdock:not(:empty) { margin-top: 0; }  /* #6787 — 위 줄이 이미 머리줄을 비켜났다 */
 
   /* 세션 자료 서랍의＋가 탭에 밀려 사라지지 않게 한다. */
   .pn-wrap { --pn-head-h: 52px; }

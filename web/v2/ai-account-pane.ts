@@ -74,7 +74,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     try { pc = readComputerState(await computerBridge()?.state()); } catch (_) { /* 브라우저 · 옛 앱 */ }
     const list = readImportDevices(data.devices);
     localNode = undefined;
-    //  이 앱이 이 워크스페이스에 붙어 있을 때만 «이 컴퓨터» 다(가져오기의 기기 목록과 같은 판정 — import-device-ai loadFacts).
+    //  이 앱이 이 워크스페이스에 붙어 있을 때만 «이 컴퓨터» 다(가져오기의 기기 목록과 같은 판정 — apps/builtin/connect/ui/device-ai.ts loadFacts).
     const allowed = !pc?.node.id || !Array.isArray(data.devices) || list.some((d) => d.id === pc!.node.id && !d.memberProfile && d.mine !== false);
     if (pc && allowed && !boundElsewhere(pc.gatewayUrl, location.origin)) {
       localNode = pc.node.id || undefined;
@@ -557,18 +557,18 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   return { show: (t) => show(t) };
 }
 
-/** [고급 설정 ▸ AI 계정] — 자주 쓰지 않는 것 둘: 토큰 직접 넣기 · (관리자) 중앙 컴퓨터 로그인을 팀 작업에 빌려 쓰기. */
+/** [나 ▸ AI 계정] 맨 아래(#6702 — 종전 [고급 설정] 맨 위) — 자주 쓰지 않는 것 둘: 토큰 직접 넣기 · (관리자) 중앙 컴퓨터 로그인을 팀 작업에 빌려 쓰기. */
 export function aiAccountAdvanced(pasteToken: (h: { key: string; label: string; kind: string }) => void): HTMLElement {
   const box = el('div', { class: 'v2ac v2ac-adv' });
   const load = async (): Promise<void> => {
     let w: WorkAccounts;
-    try { w = await api('/api/ui/me/headless?detail=1') as WorkAccounts; } catch (_) { box.replaceChildren(); return; }   // 이 칸이 없어도 아래 목록은 그대로 쓴다
+    try { w = await api('/api/ui/me/headless?detail=1') as WorkAccounts; } catch (_) { box.replaceChildren(); return; }   // 이 칸이 없어도 위 계정 목록은 그대로 쓴다
     const on = w.session_login_allowed;
     const sw = el('button', { type: 'button', role: 'switch', class: 'v2a-sw' + (on ? '' : ' off'), 'aria-checked': String(on), 'aria-labelledby': 'v2ac-borrow', onclick: () => {
       sw.disabled = true;
       void api('/api/ui/org/context-job/session-login', { method: 'POST', body: JSON.stringify({ allowed: !on }) }).catch((e) => toast(errText(e), true)).then(load);
     } }) as HTMLButtonElement;
-    box.replaceChildren(el('div', { class: 'v2me-more-k', text: 'AI 계정' }), el('div', { class: 'v2ac-bx' },
+    box.replaceChildren(el('div', { class: 'v2me-more-k', text: '고급' }), el('div', { class: 'v2ac-bx' },
       ...w.harnesses.map((h) => el('div', { class: 'v2ac-swr' }, el('b', { text: `${AI_BRAND[h.key]} 로그인 정보 직접 넣기` }), btn('넣기', () => pasteToken(h)))),
       w.can_change_runner ? el('div', { class: 'v2ac-swr' }, el('b', { id: 'v2ac-borrow', text: '중앙 컴퓨터의 Claude 로그인을 팀 작업에 사용' }), sw) : null));
   };

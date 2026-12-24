@@ -167,3 +167,17 @@ export function makeMenuMemo(
     return stale;
   };
 }
+
+/**
+ * #6782 — 옮겨 온 클로드 대화를 이어 열 때 `--model` 에 쓸 값(순수). 빈 글이면 세션의 flags 대로 뜬다.
+ * 별칭(opus)은 뜨는 컴퓨터의 Claude Code 가 제 버전대로 푼다. 버전이 다른 곳으로 옮기면 모델이 말없이 바뀌고, 캐시는 모델마다 따로라
+ * 대화 전체를 다시 쓴다(실측 2026-12-23: 2.1.353 은 opus-5-5, 2.1.355 는 opus-5-6 · 캐시 읽기 130,724 → 0). 정확한 이름을 주면
+ * 버전이 달라도 이어진다. Bedrock · Vertex 를 거치는 컴퓨터는 모델 이름이 달라 쓰지 않는다.
+ */
+export function resumeModelArg(
+  harness: string, input: { resume?: string; resumeModel?: string }, env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (harness !== "claude" || !input.resume || env.CLAUDE_CODE_USE_BEDROCK || env.CLAUDE_CODE_USE_VERTEX) return "";
+  const model = input.resumeModel ?? "";
+  return /^(?:claude-[a-z0-9-]{1,60}|fable|opus|sonnet|haiku)$/.test(model) ? model : "";
+}

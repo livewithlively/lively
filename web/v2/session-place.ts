@@ -20,9 +20,10 @@ export interface SessionPlace {
   choices: PlaceChoice[];
   move: PlaceMove | null;
   last: { from: PlaceRef; fromName: string; lost: boolean } | null;
-  guard: { automatic: boolean; overdue: boolean; waiting: string | null } | null;
-  /** 마지막으로 고른 것이 폴더를 저장하지 못해 접혔다(등록 에이전트의 실행). */
-  failed?: { to: PlaceRef; toName: string; detail: unknown };
+  /** unsaved — 끝난 턴이 거듭 중앙에 저장되지 못했다. 그 까닭(없으면 저장되고 있다). */
+  guard: { automatic: boolean; overdue: boolean; waiting: string | null; unsaved?: PlaceMove['held'] } | null;
+  /** 마지막으로 고른 컴퓨터나 사양(respec)이 떠나지 못하고 접혔다. */
+  failed?: { id?: string; respec?: boolean; to: PlaceRef; toName: string; detail: unknown };
 }
 
 /** 고르는 창과 세션 행이 쓰는 자리 글자 — '' = 중앙 · 노드 id. */
@@ -61,6 +62,8 @@ export const canChangePlace = (v: SessionPlace | null): boolean => !!v && !v.mov
 /** 고르는 창 아래 글 — 바꾸면 무엇이 함께 가고 무엇이 남나. */
 export function placeNote(v: SessionPlace, pick: string | null): string {
   if (!v.choices.some((c) => c.fit && !c.here)) return '지금 바꿀 수 있는 컴퓨터가 없어요.';
+  const stuck = unsavedWhy(v);
+  if (stuck && !v.guard?.overdue) return `${stuck} 최근에 한 일은 중앙 컴퓨터에 저장되지 않아서, 지금 컴퓨터가 끊기면 이어갈 수 없어요.`;
   if (v.guard?.overdue && pick === '') return '중앙 컴퓨터에 마지막으로 저장된 곳부터 이어가요. 그 뒤에 한 일은 들어 있지 않아요.';
   return '대화와 프로젝트 폴더의 파일이 함께 가요. 다른 폴더의 파일은 지금 컴퓨터에 남아요. AI가 답하는 중이면 끝난 뒤에 바꿔요.';
 }
@@ -96,20 +99,33 @@ function tooMuch(detail: unknown): string {
     case 'too-many-files': return '프로젝트 폴더에 파일이 너무 많아 컴퓨터를 바꿀 수 없어요.';
     case 'git-operation': return '병합이나 리베이스를 하던 저장소가 있어요. 그 일을 끝내면 이어가요.';
     case 'root-repo': return '작업 폴더 자체가 git 저장소라 컴퓨터를 바꿀 수 없어요.';
-    case 'no-git': return '그 컴퓨터에 git이 없어 저장소를 옮길 수 없어요.';
+    case 'no-git': return '그 컴퓨터에 git이 없어 저장소를 옮길 수 없어요. git을 설치하거나 격리 실행에서 세션을 열어 주세요.';
     case 'repo-access': return `${repo || '저장소'}를 받을 git 권한이 없어요. 프로필에서 git 계정을 연결해 주세요.`;
     default: return '';
   }
+}
+
+/** 끝난 턴이 거듭 저장되지 않는 까닭 — 기다려도 풀리지 않아 사람이 알아야 하는 것만 말한다. */
+function unsavedWhy(v: SessionPlace): string {
+  const u = v.guard?.unsaved;
+  if (u?.code === 'too-long') return '대화가 너무 길어 컴퓨터를 바꿀 수 없어요.';
+  if (u?.code === 'side-files-too-large') return '대화에 딸린 파일이 너무 커서 컴퓨터를 바꿀 수 없어요.';
+  const why = u?.code === 'files' ? tooMuch(u.detail) : '';
+  return why.replace(/^그 컴퓨터/, '지금 컴퓨터');   // 고르는 창에서 «그 컴퓨터» 는 받을 컴퓨터로 읽힌다
 }
 
 /** 아직 떠나기 전 — 지금 컴퓨터에서 턴이 끝나고 저장되기를 기다린다. */
 function waitingText(m: PlaceMove, from: string, to: string): string {
   const jobs = jobsOf(m.held?.detail);
   switch (m.held?.code) {
-    case undefined: case 'changed': case 'not-settled': return `AI가 답을 마치면 ${to}에서 이어가요.`;
+    case undefined: case 'changed': return `AI가 답을 마치면 ${to}에서 이어가요.`;
+    case 'not-settled': return ((m.held?.detail as { code?: unknown } | null | undefined)?.code === 'effects' ? '끝났는지 확인하지 못한 작업이 있어요. AI가 답을 한 번 마치면' : 'AI가 답을 마치면') + ` ${to}에서 이어가요.`;
     case 'jobs': return `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이 끝나면 ${to}에서 이어가요.`;
     case 'unreachable': return `지금은 ${from}에서 응답이 없어요.`;
     case 'too-long': return '대화가 너무 길어 컴퓨터를 바꿀 수 없어요.';
+    case 'not-kept': return '기록을 남기지 않는 세션이라 컴퓨터를 바꿀 수 없어요.';
+    case 'unrecorded': return `아직 저장된 대화가 없어요. AI가 답을 한 번 마치면 ${to}에서 이어가요.`;
+    case 'old-node': return `${from}의 라이블리가 새 버전으로 바뀌면 ${to}에서 이어가요.`;
     case 'files': return conflictText(m.held) || tooMuch(m.held?.detail) || '작업한 파일을 저장하지 못해 다시 시도하고 있어요.';
     default: return conflictText(m.held) || `준비가 끝나면 ${to}에서 이어가요.`;
   }
@@ -138,7 +154,7 @@ export function runPlaceLine(v: SessionPlace): { text: string; act: PlaceLine['a
     return { text: openingText(m, to), act: null };
   }
   const line = placeLine(v);
-  return line ? { text: `${line.head} ${line.text}`, act: line.act } : { text: `도는 컴퓨터: ${from}${v.failed ? ` · ${tooMuch(v.failed.detail) || '작업 폴더를 저장하지 못해 컴퓨터를 바꾸지 못했어요.'}` : ''}`, act: null };
+  return line ? { text: `${line.head} ${line.text}`, act: line.act } : { text: `도는 컴퓨터: ${from}${v.failed ? ` · ${tooMuch(v.failed.detail) || ((v.failed.detail as { code?: string } | null)?.code === 'expired' ? '' : '작업 폴더를 저장하지 못해 ') + '컴퓨터를 바꾸지 못했어요.'}` : ''}`, act: null };
 }
 
 /**
@@ -182,6 +198,17 @@ export function wakeLine(v: SessionPlace | null, node: string): PlaceLine | null
 }
 /** 기다렸는데 끝내 못 바꿨다 — 알림은 기다리는 사이 지나가 버려 줄에 남긴다. */
 export const failLine = (why: string): PlaceLine => ({ head: '컴퓨터를 바꾸지 못했어요.', text: why, act: 'close' });
+/** 고른 것이 떠나지 못하고 접혔다 — 서버가 남긴 까닭. 지금은 원래 자리에서 그대로 돈다. */
+export function foldedLine(v: SessionPlace | null): PlaceLine | null {
+  if (!v?.failed || v.move) return null;
+  const held = v.failed.detail as PlaceMove['held'], jobs = jobsOf(held?.detail);
+  const head = v.failed.respec ? '사양을 바꾸지 못했어요.' : '컴퓨터를 바꾸지 못했어요.';
+  if (held?.code === 'too-long') return { ...failLine('대화가 너무 길어 저장할 수 없어요.'), head };
+  if (held?.code === 'not-kept') return { ...failLine('기록을 남기지 않는 세션이에요.'), head };
+  const why = held?.code === 'jobs' ? `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이 끝나지 않았어요.`
+    : conflictText(held) || (held?.code === 'files' ? tooMuch(held.detail) || '작업한 파일을 저장하지 못했어요.' : held?.code === 'unreachable' ? '컴퓨터에서 응답이 없었어요.' : '');
+  return { ...failLine(`${why ? why + ' ' : ''}다시 고르면 새로 해 봐요.`), head };
+}
 
 /** 끊긴 컴퓨터의 세션을 중앙이 곧 이어받나 — 아직 못 한 까닭(waiting)이 적혀 있지 않다. */
 export const takeoverDue = (v: SessionPlace | null): boolean =>

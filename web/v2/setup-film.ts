@@ -2,9 +2,9 @@
 // Its footer has exactly the original three steps; AI installation stays in the import page.
 import { api } from '../core.js';
 import { readComputerState, type ComputerState } from '../lib/computer-rules.js';
-import { teamLandingOn } from '../lib/connect-hub-view.js';
-import { openFilmNotice, openWelcomeFilm, WELCOME_FILM } from './welcome-film.js';
-import { filmCloseGate, filmDue, needsSetupFilm, prepReady, prepText, prepView, readFailShown, readPrepProgress, FILM_WAIT, PREP_CHECK_MAX_MS, PREP_GATE_MAX_MS, PREP_STALL_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
+import { teamLandingOn } from '../lib/connect-shared.js';
+import { openWelcomeFilm, WELCOME_FILM } from './welcome-film.js';
+import { filmDue, needsSetupFilm, prepNote, prepReady, prepText, prepView, readFailShown, readPrepProgress, FILM_CLOSED_KEY, PREP_CHECK_MAX_MS, PREP_LONG_MS, PREP_STALL_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
 
 interface ComputerBridge {
   state(): Promise<unknown>;
@@ -24,7 +24,6 @@ interface Prep {
   started(): boolean;
   aiMissing(): boolean;
   canReconnect(): boolean;
-  verify(): Promise<boolean>;
   retry(): Promise<void>;
   subscribe(fn: () => void): () => void;
   stop(): void;
@@ -88,8 +87,8 @@ function watchPrep(): Prep {
   }
   const view = (): PrepView => {
     if (!bridge || readError) return { kind: 'fail', label: bridge ? '설치 상태 확인' : '앱 업데이트' };
-    //  (#6707) 앱이 설치를 시작하지 않는 판이 있다 — 회사 서버에 직접 로그인했거나 사람이 설정을 거절했다. 그때 «준비하고 있어요» 라며 잠그면
-    //   기다릴 것이 없는 화면에 5분을 갇힌다. 시작한 흔적이 있을 때만 진행 중으로 본다. 늦게라도 시작하면 그때부터 진행을 보인다.
+    //  (#6707) 앱이 설치를 시작하지 않는 판이 있다 — 회사 서버에 직접 로그인했거나 사람이 설정을 거절했다. 그때 «준비하고 있어요» 라고
+    //   하면 없는 일을 있다고 하는 것이다. 시작한 흔적이 있을 때만 진행 중으로 본다. 늦게라도 시작하면 그때부터 진행을 보인다.
     return prepView({ inDesktop: true, busy: state?.busy || null, rows, ready: prepReady(state, location.origin), step: state?.setup.done ? 3 : started() ? 1 : undefined });
   };
   const canReconnect = (): boolean => {
@@ -102,7 +101,6 @@ function watchPrep(): Prep {
     initial, view, started, needsSetup: () => needsSetupFilm(state, location.origin),
     aiMissing: () => !!state && !state.tools.some((t) => t.detected && t.installed),
     canReconnect,
-    verify: async () => { if (readTask) await readTask; return await read() && view().kind === 'done'; },
     retry: async () => {
       if (canReconnect()) {
         rows.node = 'run'; emit();
@@ -140,51 +138,37 @@ function openWithPrep(prep: Prep, goToImport: boolean): boolean {
   foot.innerHTML = '<span class="sf-prep-i" aria-hidden="true"></span><span class="sf-prep-b"><span class="sf-prep-t"></span><span class="sf-prep-s" hidden></span></span><span class="sf-prep-bar" aria-hidden="true"></span>';
   const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'sf-retry'; retry.hidden = true; foot.append(retry);
   const openedAt = Date.now(), initialRoute = location.hash;
-  let retrying = false, shutNotice: (() => void) | null = null;
-  //  마지막으로 한 걸음 나아간 때 — 잠금은 이것으로 잰다(filmCloseGate stalledMs). 걸음이 바뀌거나 실패 · 완료로 바뀌면 다시 잰다.
-  //  한 번 «닫을 수 있어요» 라고 했으면 다음 걸음으로 넘어가도 다시 잠그지 않는다(말을 거두면 고장으로 보인다).
-  let movedAt = openedAt, lastStep = '', released = false;
+  let retrying = false;
+  //  마지막으로 한 걸음 나아간 때 — «오래 걸린다» 는 이것으로 잰다(prepNote stalledMs). 걸음이 바뀌거나 실패 · 완료로 바뀌면 다시 잰다.
+  let movedAt = openedAt, lastStep = '';
   const stepOf = (v: PrepView): string => v.kind + (v.kind === 'run' ? ':' + v.n : '');
-  const gateNow = () => {
-    const v = prep.view(), key = stepOf(v), now = Date.now();
-    if (key !== lastStep) { lastStep = key; movedAt = now; }
-    const gate = filmCloseGate(v, { waitedMs: now - openedAt, stalledMs: released ? PREP_STALL_MS : now - movedAt });
-    if (gate.kind === 'late') released = true;
-    return gate;
-  };
-  //  다음에 잠금이 풀릴 수 있는 때에 다시 그린다 — 한 걸음의 상한 · 전체 상한 중 먼저 오는 것.
-  let gateTimer: ReturnType<typeof setTimeout> | undefined;
+  //  «오래 걸린다» 고 말할 때에 다시 그린다 — 한 걸음의 상한 · 전체 상한 중 먼저 오는 것.
+  let noteTimer: ReturnType<typeof setTimeout> | undefined;
   const arm = (): void => {
-    clearTimeout(gateTimer);
-    const due = Math.min(movedAt + PREP_STALL_MS, openedAt + PREP_GATE_MAX_MS) - Date.now();
-    if (due > 0) gateTimer = setTimeout(paint, due + 5);
+    clearTimeout(noteTimer);
+    const due = Math.min(movedAt + PREP_STALL_MS, openedAt + PREP_LONG_MS) - Date.now();
+    if (due > 0) noteTimer = setTimeout(paint, due + 5);
   };
   const paint = (): void => {
-    const gate = gateNow(); paintPrep(foot, prep.view(), gate.aside); arm();
-    retry.hidden = gate.kind !== 'failed' && gate.kind !== 'late' && !prep.canReconnect();
+    const v = prep.view(), key = stepOf(v), now = Date.now();
+    if (key !== lastStep) { lastStep = key; movedAt = now; }
+    const note = prepNote(v, { waitedMs: now - openedAt, stalledMs: now - movedAt });
+    paintPrep(foot, v, note.aside); arm();
+    retry.hidden = note.kind !== 'failed' && note.kind !== 'late' && !prep.canReconnect();
     retry.textContent = prep.canReconnect() ? '다시 연결' : '다시 확인'; retry.disabled = retrying;
-    if (gate.enabled && shutNotice) { shutNotice(); shutNotice = null; }
   };
   retry.onclick = async () => { if (retrying) return; retrying = true; paint(); try { await prep.retry(); } finally { retrying = false; paint(); } };
   const off = prep.subscribe(paint);
-  const release = (): void => { clearTimeout(gateTimer); off(); prep.stop(); };
+  const release = (): void => { clearTimeout(noteTimer); off(); prep.stop(); };
   const opened = openWelcomeFilm(WELCOME_FILM, {
     first: true, foot,
-    canClose: () => {
-      const gate = gateNow();
-      return gate.kind === 'ready' ? prep.verify() : gate.enabled;
-    },
-    onBlocked: () => {
-      const copy = prep.view().kind === 'fail' ? { title: '설정을 마치지 못했어요', body: gateNow().aside, ok: '확인' } : FILM_WAIT;
-      shutNotice = openFilmNotice(copy) ?? shutNotice;
-    },
     onClose: () => {
-      const completed = prep.view().kind === 'done';
-      const importNeeded = completed && goToImport && prep.aiMissing(), waiting = prep.started();
+      const kind = prep.view().kind, completed = kind === 'done', importNeeded = completed && goToImport && prep.aiMissing(), began = prep.started();
       release();
-      if (!completed && !waiting) { markFilmSeen(); return; }   // 설치가 없는 판 — 소개 영상으로만 보았다
-      if (!completed) return;
+      if (kind === 'fail' && began) return;   // 마치지 못했다 — 다음에 앱을 켜면 다시 해 보고 그 진행을 보인다
       markFilmSeen();
+      //  설치가 남아 있어도 닫을 수 있다. 앱이 뒤에서 이어 하고, 실패하면 앱이 알린다(desktop reportAutoToolFail).
+      if (kind === 'run') { try { localStorage.setItem(FILM_CLOSED_KEY, new Date().toISOString()); } catch { /* 다음에 한 번 더 뜬다 */ } }
       if (importNeeded && location.hash === initialRoute && ['', '#', '#/'].includes(initialRoute)) location.hash = '#/connect/ai';
     },
   });
@@ -215,6 +199,9 @@ export async function maybeOpenSetupFilm(wsSwitched = false): Promise<void> {
     if (teamLandingOn(team)) { prep.stop(); return; }
   }
   if (prep.needsSetup()) {
+    let closed: string | null = null;
+    try { closed = localStorage.getItem(FILM_CLOSED_KEY); } catch { /* 못 읽으면 띄운다 */ }
+    if (closed) { prep.stop(); return; }
     //  앱은 화면에 들어온 직후 설치를 시작한다. 잠깐 기다려도 시작하지 않으면 설치가 없는 판이다 — 이미 본 영상을 켤 때마다 다시 띄우지 않는다(#6707).
     for (let i = 0; i < 12 && !prep.started(); i++) await new Promise((r) => setTimeout(r, 250));
     if (!prep.started() && !filmDue(await profile)) { prep.stop(); return; }
@@ -224,7 +211,6 @@ export async function maybeOpenSetupFilm(wsSwitched = false): Promise<void> {
   const previous = await profile;
   const showWelcome = prep.view().kind === 'done' && filmDue(previous);
   prep.stop();
-  // An introduction on a prepared device must never turn into an installation lock.
   if (showWelcome) openWelcomeFilm(WELCOME_FILM, {
     first: true,
     onClose: markFilmSeen,

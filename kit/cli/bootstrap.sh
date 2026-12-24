@@ -33,7 +33,7 @@ NODE_DIR="$LIVELY_DIR/runtime"
 #  libatomic.so.1 을 요구하는데 그 이미지엔 없다(v24·v22 는 요구하지 않는다). 줄을 올릴 땐 .github/workflows/test.yml 과
 #  bootstrap.ps1 을 함께 올린다(bootstrap-node-gate 시험이 셋의 일치를 고정한다).
 NODE_LINE="22"
-NODE_FALLBACK="v22.14.0"   # nodejs.org/dist/index.json 해석 실패 시 폴백(같은 줄 · 실재 확인됨)
+NODE_FALLBACK="v22.24.0"   # nodejs.org/dist/index.json 해석 실패 시 폴백(같은 줄 · 실재 확인됨 · bootstrap.ps1 과 같은 값)
 NODE_MIN_MAJOR=20          # CLI·훅이 요구하는 최소 Node — package.json engines(">=20") · lively.mjs 의 NODE_MIN_MAJOR 와 같은 계약.
 
 say()  { printf '%s\n' "$*" >&2; }

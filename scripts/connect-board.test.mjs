@@ -1,4 +1,4 @@
-// [외부 앱 연결] «앱 × 구성원» 현황판 판정(web/lib/connect-board.ts) — 값으로 지킨다(#4213 T13, 상민님 2026-10-15 To-Be §7).
+// [외부 앱 연결] «앱 × 구성원» 현황판 판정(apps/builtin/connect/ui/board-model.ts) — 값으로 지킨다(#4213 T13, 상민님 2026-10-15 To-Be §7).
 //
 //  사양 — 칸·줄·고치기 판정. 엣지 표 행마다 한 단언(각 단언은 서로 다른 관측):
 //   B1  구성원이 Claude 로 앱을 연결했다             → 칸 «Claude로 연결됨» · 그 앱 줄의 연결 구성원 수 · 팀이 쓰는 앱
@@ -24,13 +24,14 @@
 import { strict as assert } from "node:assert";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0;
 const eq = (got, want, what) => { assert.deepEqual(got, want, what); pass++; };
 const ok = (cond, what) => { assert.ok(cond, what); pass++; };
 
-const B = await import(join(root, "public/app/lib/connect-board.js"));
+const B = await loadAppModule("apps/builtin/connect/ui/board-model.ts", { "@lively/shell": "export * from './web/lib/claude-connectors.ts'" });
 ok(typeof B.buildBoard === "function" && typeof B.canEditUnit === "function" && typeof B.visibilityChoices === "function", "W0 배선 — 판정 셋을 불러왔다");
 
 const people = [{ id: "sumin", name: "수민" }, { id: "me", name: "상민" }, { id: "jiwoo", name: "지우" }];

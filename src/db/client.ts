@@ -174,6 +174,16 @@ export function trackClient(client: pg.PoolClient): pg.PoolClient {
   }) as pg.PoolClient;
 }
 
+/**
+ * 이 풀에서 빌려 간 연결이 끊겨도 프로세스가 죽지 않게 한다 — trackClient 를 거치지 않는 풀(외부 DB 소스 · 앱 SQL)이 쓴다.
+ *  pg-pool 은 빌려주면서 유휴 리스너를 떼므로 그동안의 'error' 는 여기서 받는다. 돌던 문장은 pg 가 그 오류로 끝내고,
+ *  반납하면 pg-pool 이 그 연결을 버린다.
+ */
+export function onBorrowedError(pool: pg.Pool, listener: (err: Error) => void): void {
+  pool.on("acquire", (client) => { client.on("error", listener); });
+  pool.on("release", (_err, client) => { client.removeListener("error", listener); });
+}
+
 /** 트랜잭션 오류 뒤 정리 — 연결이 멀쩡하면 ROLLBACK 하고, 깨졌거나 ROLLBACK 이 실패하면 반납 때 버릴 오류를 돌려준다. */
 async function rollbackOrBreak(client: pg.PoolClient, e: unknown): Promise<Error | undefined> {
   if (connectionSuspect(e)) return e as Error;

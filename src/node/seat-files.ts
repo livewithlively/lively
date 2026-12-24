@@ -3,6 +3,7 @@
 // 자리를 바꿔 적어도 그 사람이 원래 볼 수 있는 것 밖은 열리지 않는다.
 import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { LivelyUser } from "../context.js";
 import { measureTransferFile } from "../agent-runtime/file-digest.js";
@@ -19,10 +20,13 @@ export interface Placing { harness:string; conversation:string; rootKey:string; 
 
 /** 이 컴퓨터에서 그 대화의 원문이 있는 자리. */
 export async function transcriptAt(q:TranscriptWhere,osUser:string|null):Promise<string|null> {
-  if (q.harness==="codex") return findCodexRolloutAt({osUser,codexHome:forkHomes({userId:q.owner} as LivelyUser,osUser,q.hostProfile).codexHome},q.conversation);
+  const homes=()=>forkHomes({userId:q.owner} as LivelyUser,osUser,q.hostProfile);
+  if (q.harness==="codex") return findCodexRolloutAt({osUser,codexHome:homes().codexHome},q.conversation);
   const io=harnessIo(q.harness);
   if (!io || (io.convIdOk && !io.convIdOk(q.conversation))) return null;
-  return (await locateTranscript(io,{cwd:q.dir,convId:q.conversation,owner:q.owner,reportedPath:q.reported||null},transcriptFsFor(osUser).stat))?.file??null;
+  // 남의 컴퓨터에서 연 클로드 세션은 그 사람 몫으로 따로 둔 폴더에서 돈다. 평소의 뿌리에는 없으므로 띄울 때와 같은 셈으로 더한다.
+  const at=q.harness==="claude" ? {...io,roots:(h:string[],o:string)=>[...io.roots(h,o),path.join(homes().claudeRoot,"projects")]} : io;
+  return (await locateTranscript(at,{cwd:q.dir,convId:q.conversation,owner:q.owner,reportedPath:q.reported||null},transcriptFsFor(osUser).stat))?.file??null;
 }
 /** 새로 둘 자리. 하네스가 이어 열 때 찾는 곳과 같아야 한다. */
 export async function transcriptHome(user:LivelyUser,q:Placing,osUser:string|null):Promise<string|null> {
@@ -46,14 +50,35 @@ export interface SeatFiles {
   read(file:string,offset:number,len:number):Promise<{size:number;data:Buffer}>;
   /** 온전한 것으로 바꿔 놓는다. keep이면 그 자리에 있던 예전 사본을 하나만 곁에 남긴다. */
   place(file:string,src:ForkSource,keep:boolean):Promise<void>;
+  /**
+   * 훅이 표식을 두는 홈 가운데 원문의 경로로는 알 수 없는 것. 이 프로세스의 계정으로 도는 세션만 해당한다. 워크스페이스를 따로 이은 노드는
+   * LIVELY_HOME을 쓴다. 계정을 나눈 사람의 표식은 늘 그 사람의 홈에 있다. 그 계정으로 이 프로세스의 홈을 열면 권한이 없어 늘 실패한다.
+   */
+  homes():string[];
 }
 /** 곁 폴더. 원문이 .jsonl이 아니면 곁 폴더도 없다. */
 export const sideDir=(transcript:string)=>transcript.replace(/\.jsonl$/,"");
+/** 옮길 수 있는 파일의 자리. 대화 원문과 그 곁 폴더 안의 것뿐이고, 그 밖은 null이다. */
+export function partAt(transcript:string,part:string):string|null {
+  const side=sideDir(transcript), at=part==="transcript" ? transcript : path.join(side,part.slice(5));
+  return part==="transcript" || part.startsWith("side/") && at.startsWith(side+path.sep) ? at : null;
+}
+/**
+ * 사람이 세션 안에서 이 대화의 기록을 껐거나 읽기전용으로 바꿨나(kit/hooks/record-scope.mjs의 표식). 이 컴퓨터만 안다. 옮기면 표식이 따라가지 않아
+ * 새 자리에서 다시 기록하게 된다. 표식은 훅이 도는 홈에 있다. 읽지 못하면 던진다.
+ */
+export async function mutedHere(hand:Pick<SeatFiles,"measure"|"homes">,transcript:string,conversation:string):Promise<boolean> {
+  if (!conversation) return false;
+  const near=/^(.+?)[\\/]\.(?:claude|codex)[\\/]/.exec(transcript)?.[1];
+  const marks=[...new Set([...(near ? [near] : []),...hand.homes()])].flatMap(h=>["session-off","session-mode"].map(d=>path.join(h,".lively",d,conversation)));
+  return (await Promise.all(marks.map(f=>hand.measure(f).then(Boolean,e=>{ if ((e as NodeJS.ErrnoException).code==="ENOTDIR") return false; throw e; })))).some(Boolean);
+}
 export const sideDigest=(files:readonly SideFile[])=>createHash("sha256").update(JSON.stringify(
   [...files].sort((a,b)=>a.name<b.name?-1:1).map(f=>[f.name,f.size,f.sha256]))).digest("hex");
 
 const SIDE_FILES=5_000, SIDE_BYTES=512*1024*1024, DEPTH=4;
 const own:SeatFiles={
+  homes:()=>[homedir(),process.env.LIVELY_HOME].filter((h):h is string=>!!h),
   measure:file=>measureTransferFile(file).catch(e=>{ if ((e as NodeJS.ErrnoException).code==="ENOENT") return null; throw e; }),
   async side(transcript) {
     const dir=sideDir(transcript), files:SideFile[]=[];
@@ -63,7 +88,9 @@ const own:SeatFiles={
         const name=rel?rel+"/"+e.name:e.name;
         if (e.isDirectory() && depth<DEPTH) await walk(path.join(at,e.name),name,depth+1);
         else if (e.isFile()) {
-          const m=await measureTransferFile(path.join(at,e.name));
+          // 임시 파일은 그 사이 없어질 수 있다. 그 밖의 실패에는 어느 파일인지 붙인다. 이것이 없으면 까닭을 밖에서 알 수 없다.
+          const m=await measureTransferFile(path.join(at,e.name),{grows:true}).catch((x:NodeJS.ErrnoException)=>{ if (x.code==="ENOENT") return null; throw Error((x.code??x.message)+":"+name); });
+          if (!m) continue;
           total+=m.bytes;
           if (files.length>=SIDE_FILES || total>SIDE_BYTES) throw Error("side-files-too-large");
           files.push({name,size:m.bytes,sha256:m.sha256});
@@ -104,6 +131,7 @@ function ofMember(osUser:string):SeatFiles {
   };
   const tfs=transcriptFsFor(osUser);
   return {
+    homes:()=>[],
     measure:file=>ask(MEASURE_JS,{file}),
     side:async transcript=>sideDir(transcript)===transcript ? [] : ask(SIDE_JS,{dir:sideDir(transcript)}),
     async read(file,offset,len) {

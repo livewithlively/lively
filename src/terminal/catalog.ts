@@ -837,6 +837,9 @@ export interface CreateInput {
   //     그 폴더의 **남의 세션 전부**가 고아로 잡혀 걷혔다 — SessionInfo.managed 주석 참조).
   //  ⚠ boolean 이 아니라 id 다. 종전 `managed?: boolean` 을 바꾼 것 — 참/거짓만으로는 "누구의 것인가"를 못 말한다.
   managed?: string;
+  // #6782 — 이어받는 대화가 실제로 쓰던 모델(claude-opus-5-5 …). 세션 이동만 싣고 실행 인자에만 쓴다(harness-models.ts resumeModelArg). 저장하는
+  //  flags 는 별칭 그대로다. 정확한 이름을 저장하면 그 세션은 다시 열 때마다 옛 모델에 묶인다. 이 칸을 모르는 옛 노드는 종전대로 별칭으로 뜬다.
+  resumeModel?: string;
   // #1059 — claude UUID 를 모를 때 인자 없는 --resume 로 후보 picker 를 띄운다(restorable 복원. resume 과 배타 — resume 우선).
   resumePick?: boolean;
   // #4135 세션 복제 — **이 대화를 아는 새 대화**로 연다(값 = 원래 세션의 하네스 대화 id). resume·resumePick 과 배타(fork 우선).
@@ -1425,7 +1428,7 @@ function managedStatusLineSpec(): { type: string; command: string } {
  *  · 그 밖 — statusLine 주입 경로도 끌 커넥터 값도 없어 종전 테마 argv 그대로(무회귀).
  *  blockMemberAiConnectors — 구성원 AI 계정 커넥터를 막은 워크스페이스인가(판정: claude-ai-connectors-policy.memberAiConnectorsBlocked).
  */
-export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean }): string[] {
+export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean; accepted?: boolean }): string[] {
   const key = String(harnessKey || "");
   if (key !== "claude") {
     const theme = harnessThemeArgv(key, opts.theme);
@@ -1439,6 +1442,9 @@ export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown;
   if (opts.managed && opts.platform !== "win32") s.statusLine = managedStatusLineSpec();
   //  #4427 — 구성원 AI 계정 커넥터를 막은 워크스페이스: claude.ai 커넥터를 싣지 않는다(claude-ai-connectors-off.ts 머리말 — 실측·경계).
   if (opts.blockMemberAiConnectors) s.env = { ...CLAUDE_AI_CONNECTORS_OFF_ENV };
+  //  #6704 — 옮겨 온 대화다. 앞 컴퓨터에서 이미 자동 승인으로 돌고 있었으므로 이 홈에서 처음이라고 «Bypass Permissions mode» 확인을 다시 받지 않는다.
+  //   받는 동안 이어받은 일이 멈춘다. 이 실행에만 듣고 사람의 설정 파일은 바뀌지 않는다(실측 2026-12-23, claude 2.1.357).
+  if (opts.accepted) s.skipDangerousModePermissionPrompt = true;
   return Object.keys(s).length ? ["--settings", JSON.stringify(s)] : [];
 }
 

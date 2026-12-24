@@ -2,7 +2,7 @@
 // 실행기가 설치되고 파일 동기화와 외부 쓰기 차단을 갖춘 환경에서만 명시적으로 바인딩한다.
 import { isDeepStrictEqual } from "node:util";
 import { bindTransferBackend, type TransferBackend } from "./transfer-control.js";
-import { captureTurnCheckpoint, restoreTurnCheckpoint, type ProjectVersion, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
+import { captureTurnCheckpoint, restoreTurnCheckpoint, warmLog, type ProjectVersion, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { transferJournal } from "./turn-transfer-store.js";
 import { confirmedAt } from "./execution-lease.js";
 import type { Transfer } from "./turn-transfer.js";
@@ -10,6 +10,8 @@ import type { Transfer } from "./turn-transfer.js";
 export interface PortableExecution extends Omit<TransferBackend,"checkpoint"|"start"> {
   // 입력·작업을 멈추고 원본을 고정한 실행기가 측정한다. 실행 세션과 하네스 대화 번호는 다르다.
   boundary(move:Transfer):Promise<TurnReceipt|null>;
+  /** 멈춰 세우고 쟀지만 끝난 턴으로 확정하지 못했다. 까닭을 남긴다. */
+  unsettled?(move:Transfer,why:string):Promise<void>;
   // 목적지에서 실제로 장착할 격리된 파일 트리를 고정하고 같은 방식으로 다시 잰다.
   destinationFiles(move:Transfer):Promise<ProjectVersion|null>;
   // 원래 대화 번호로 재개한다. 이전 권한은 싣지 않는다. 예약·취소·시도 번호는 실행기가 원자적으로 확인한다.
@@ -22,7 +24,7 @@ export function portableTransferBackend(driver:PortableExecution):TransferBacken
     seats:a=>driver.seats(a), reserve:(a,q)=>driver.reserve(a,q), valid:s=>driver.valid(s),
     release:s=>driver.release(s), stop:a=>driver.stop(a), status:a=>driver.status(a),
     operation:driver.operation?.bind(driver), returned:driver.returned?.bind(driver),
-    settle:driver.settle?.bind(driver), unseal:driver.unseal?.bind(driver), finished:driver.finished?.bind(driver),
+    settle:driver.settle?.bind(driver), unseal:driver.unseal?.bind(driver), folded:driver.folded?.bind(driver), finished:driver.finished?.bind(driver), unkept:driver.unkept?.bind(driver),
     resolve:s=>driver.resolve(s), relayAvailable:(a,q)=>driver.relayAvailable(a,q),
     resizeAvailable:(a,q)=>driver.resizeAvailable(a,q),
     async checkpoint(a,m) {
@@ -31,13 +33,15 @@ export function portableTransferBackend(driver:PortableExecution):TransferBacken
         // 원본에는 묻지 않는다. 마지막 확정 지점의 파일을 새 자리에 먼저 맞추고, 대조는 실행권을 거두는 트랜잭션이 한다.
         const p=await confirmedAt(a,m.lost.confirmed);
         const files=p && await driver.destinationFiles({...m,checkpoint:p});
-        return p && files?.digest===p.files ? p : null;
+        if (!p || files?.digest!==p.files) return null;
+        await warmLog(a,p);
+        return p;
       }
       const receipt=await driver.boundary(m);
       if (!receipt || !isDeepStrictEqual(await driver.resolve(receipt.session),a)) return null;
       // 원본을 닫기 전에도 확인한다. 목적지에 일부만 동기화된 상태로 실행권을 잃지 않게 한다.
       if (!isDeepStrictEqual(await driver.destinationFiles(m),receipt.files)) return null;
-      return captureTurnCheckpoint(m,receipt);
+      return captureTurnCheckpoint(m,receipt,why=>driver.unsettled?.(m,why));
     },
     async start(m,p) {
       if (!isDeepStrictEqual(p,m.checkpoint) || m.stopping || m.stage!=="starting") return "refused";
