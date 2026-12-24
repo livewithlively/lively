@@ -25,6 +25,11 @@ test("PATH의 상대 경로와 빈 칸은 보지 않고, 따옴표로 싼 자리
   try { process.chdir(dir); process.env.PATH=["","상대",".","./상대"].join(delimiter); assert.equal(findGit(),null); const good=put("바른 자리"); process.env.PATH=["상대",`"${dirname(good)}"`].join(delimiter); assert.equal(findGit(),good); }
   finally { process.chdir(here); if (own===undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA=own; }
 });
+test("PATH에 없어도 라이블리의 도구 폴더에 풀어 둔 MinGit을 쓴다",{skip},()=>{
+  Object.defineProperty(process,"platform",{...platform,value:"win32"}); const home=join(dir,"집"), exe=join(home,".lively/tools/mingit/cmd/git.exe"), old=[process.env.USERPROFILE,process.env.LOCALAPPDATA,process.env.PATH]; mkdirSync(dirname(exe),{recursive:true});
+  try { process.env.USERPROFILE=home; delete process.env.LOCALAPPDATA; process.env.PATH=join(dir,"빈 자리"); assert.equal(findGit(),null); writeFileSync(exe,""); assert.equal(findGit(),exe); }
+  finally { for (const [i,k] of ["USERPROFILE","LOCALAPPDATA","PATH"].entries()) if (old[i]===undefined) delete process.env[k]; else process.env[k]=old[i]; }
+});
 test("윈도우의 SSH 명령은 빈칸과 작은따옴표가 든 경로에서도 sh가 그대로 읽는다",{skip},async()=>{
   Object.defineProperty(process,"platform",{...platform,value:"win32"}); process.env.PATH=was.PATH; const temp=process.env.TMPDIR; process.env.TMPDIR=join(dir,"O'Brien 임시"); mkdirSync(process.env.TMPDIR);
   try {
