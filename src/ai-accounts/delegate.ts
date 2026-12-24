@@ -19,9 +19,12 @@ export function movesOf(result: unknown): Move[] {
   return Array.isArray(v) ? v as Move[] : [];
 }
 
-/** 다음 계정으로 이을 수 있는 위탁인가. ai_account 칸이 없는 행이면 계정을 적을 데가 없다 — 배포 중에는 새 게이트웨이가 스키마보다 먼저 뜬다. */
-export const canMove = (t: { harness: string; exec_profile?: string | null; ai_account?: string | null; result?: unknown }): boolean =>
-  !t.exec_profile && t.ai_account !== undefined && HARNESSES.includes(t.harness) && movesOf(t.result).length < MAX_MOVES;
+/**
+ * 다음 계정으로 이을 수 있는 위탁인가. ai_account 칸이 없는 행이면 계정을 적을 데가 없다 — 배포 중에는 새 게이트웨이가 스키마보다 먼저 뜬다.
+ *  정리 업무(context)도 잇는다. 중앙 샌드박스에서 돈 판(sandboxed)은 접수할 때 계정을 고른 것이라 다음 차례가 다시 고른다. 앱의 실행과 노드 작업은 이 길이 아니다.
+ */
+export const canMove = (t: { harness: string; exec_profile?: string | null; ai_account?: string | null; result?: unknown }, sandboxed: boolean): boolean =>
+  !sandboxed && (!t.exec_profile || t.exec_profile === "context") && t.ai_account !== undefined && HARNESSES.includes(t.harness) && movesOf(t.result).length < MAX_MOVES;
 
 /**
  * 끝난 판이 계정 탓에 아무 일도 하지 못했나. 아니면 null. block = 그 계정에 적을 막힘(duty-live.dutyBlock) · tools = 쓴 도구의 수(재지 못했으면 null).

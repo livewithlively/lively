@@ -204,6 +204,33 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     await on(); const e = await cron({ harness: "claude" }), f = await end(mini, e.t, CL_LIMIT), g = await cron({ harness: "claude" });
     chk("G3 ★ 맡겨 둔 Claude 토큰이 한도면 풀릴 때까지 쉰다 — 같은 토큰을 든 계정을 이을 계정으로 치지 않는다", accountIn(sent(mini, e.t.id)[0]) === "22" && f.status === "failed" && /한도 소진/.test(g.summary.skipped ?? ""), { f: f.status, g: g.summary }); await on(); }
 
+  // ── X 셀프호스팅의 정리 업무(증류 · 카테고리 붙이기 · 관리기) — 샌드박스가 없어 위탁과 같은 길로 돈다 ──
+  { await drop(); await free(); await sql(`UPDATE org_cron SET enabled=true`); await sql(`INSERT INTO org_cron(id, label, action, params, interval_sec, enabled) VALUES ('distill', 'd', 'distill_sources_headless', '{}', 600, true)`); await sql(`INSERT INTO org_distiller(key, label, enabled) VALUES ('a', 'a', true)`);
+    const duty = (o = {}) => cron({ job: "distill", marker: "cron:distill#a", execProfile: "context", agentKey: "scout", ...o }), notes = async (m) => (await sql(`SELECT count(*)::int AS n FROM org_app_notification WHERE member_id=$1`, [m])).rows[0].n;
+    const on = async () => J([(await cronOf("distill")).enabled, (await sql(`SELECT enabled FROM org_distiller WHERE key='a'`)).rows[0].enabled]) === "[true,true]", accounts = async (id) => sent(mini, id).map(accountIn);
+    //  sang 의 ChatGPT 는 이미 워크스페이스 계정이고, «조사» 에도 할당한다. 기본 에이전트(리브)에 할당한 것은 없다.
+    await inT(() => store.assignAccount(itemsPool, acct("sang", "openai"), { agentKey: "scout", owner: "sang", ref: null }));
+    const a = await duty(), first = sent(mini, a.t.id), b = await end(mini, a.t, LIMIT); await tick(); const c = await task(a.t.id);
+    chk("X1 ★ 셀프호스팅의 정리 업무도 한도로 시작하지 못하면 닫지 않고 같은 컴퓨터에서 다음 계정으로 다시 돈다", a.t.exec_profile === "context" && J(first[0]) === "{}" && b.status === "queued" && c.status === "running" && c.node_id === "mini" && c.ai_account === "login:openai:sang", { a: a.t, b, c });
+    chk("X2 ★ 업무를 맡은 에이전트에 할당된 계정이 먼저다 — 기본 에이전트의 것이 아니다", c.agent_key === "scout" && c.result.account_from === "assigned", c);
+    const d = await end(mini, c, OK); chk("X1' 잘 끝나면 업무와 증류기는 그대로 켜져 있다", d.status === "done" && (await on()) && (await cronOf("distill")).last_status === "ok", d);
+    const e = await duty({ agentKey: null }); await end(mini, e.t, LIMIT); await tick(); const f = await task(e.t.id); chk("X3 맡은 에이전트가 없으면 기본 에이전트의 것을 본다", f.agent_key === null && f.ai_account === "login:openai:sang" && f.result.account_from === "workspace", f); await end(mini, f, OK);
+    const g = await inT(() => tasks.createTask({ requester: "sang", prompt: "p", harness: "codex", nodePref: "mini", execProfile: "context", aiAccount: "login:openai:sang", agentKey: "scout" })), h = await inT(() => sched.tryAssignNow(g));
+    chk("X5 ★ 접수할 때 계정을 고른 정리 업무는 샌드박스가 없으면 기다린다 — 구성원의 컴퓨터로 나가지 않는다", h.assigned === false && /샌드박스를 기다리는 중/.test(h.reason) && sent(mini, g.id).length === 0, h); await inT(() => tasks.markCanceled(g.id));
+    const i = await duty(); await end(mini, i.t, LIMIT); await tick(); const j = await task(i.t.id); mini.ws.terminate(); await until(async () => { await tick(); return (await task(i.t.id)).status !== "running" || !!(await task(i.t.id)).node_lost_at; });
+    await sql(`UPDATE org_task SET node_lost_at = now() - interval '1 hour' WHERE id=$1`, [i.t.id]); await tick(); const k = await task(i.t.id); await join(mini); await tick(); const l = await task(i.t.id);
+    chk("X7 ★ 이어 간 판이 돌던 컴퓨터를 잃으면 첫 자격부터 다시다 — 고른 계정이 남아 샌드박스를 기다리는 줄에 갇히지 않는다", j.ai_account === "login:openai:sang" && k.status === "queued" && k.ai_account === null && !k.result.account_moves && l.status === "running" && J((await accounts(i.t.id)).at(-1)) === "null", { j, k, l }); await end(mini, l, OK);
+    //  정해 둔 사람의 로그인이 한도다.
+    await drop(); await block(acct("sang", "openai"), { limitedUntil: Date.now() + 2 * H, refusedAt: null }); const m = await duty(), n = await end(mini, m.t, LIMIT), o = await duty({ nodePref: null });
+    chk("X8' ★ 이을 계정이 없으면 종전처럼 실패로 닫고, 풀릴 때까지 쉰다", n.status === "failed" && /이어서 쓸/.test(n.error ?? "") && (await on()) && /한도 소진/.test(o.summary.skipped ?? "") && !o.t, { n, o: o.summary });
+    await block(acct("sang", "openai"), null); const p = await duty({ nodePref: null });
+    chk("X8 ★ 이을 계정이 생기면 쉬지 않고 낸다 — 컴퓨터를 정하지 않은 업무는 그 계정을 쓸 수 있는 중앙에 정해 둔다", p.t?.node_pref === "central" && p.t.agent_key === "scout", p); await inT(() => tasks.markCanceled(p.t.id));
+    const q = await duty(); chk("X9 컴퓨터를 정한 업무는 그 컴퓨터로 낸다", q.t?.node_pref === "mini" && q.t.status === "running", q); await end(mini, q.t, OK);
+    //  로그인이 풀렸고 이을 계정도 없다 — 종전처럼 끄고 알린다.
+    await drop(); await free(); await block(acct("sang", "openai"), { limitedUntil: null, refusedAt: Date.now() }); const n0 = await notes("sang"), r = await duty(), s = await end(mini, r.t, NOT_IN); await until(async () => !(await on()), 4_000);
+    chk("X10 ★ 로그인이 풀렸고 이을 계정이 없으면 종전처럼 그 사람의 증류기를 끄고 알린다", s.status === "failed" && !(await on()) && (await notes("sang")) === n0 + 1, { s, notes: await notes("sang") - n0 });
+    await free(); await sql(`DELETE FROM org_ai_account_agent WHERE agent_key='scout' AND account_id='sang'`); await sql(`UPDATE org_cron SET enabled=true`); }
+
   // ── 상한 ──
   { const a = await give({ by: "sang" }); await sql(`UPDATE org_task SET result = $2::jsonb WHERE id=$1`, [a.id, J({ account_moves: Array.from({ length: 4 }, () => ({ code: "limit", until: null, said: "x" })) })]); const b = await end(mini, a, LIMIT);
     chk("M12 네 번 넘어간 위탁은 더 넘어가지 않는다", b.status === "failed" && b.result.account_moves.length === 4, b); }

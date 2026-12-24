@@ -63,7 +63,7 @@ const fn = (s: string, name: string): string => {
   assert.match(fin, /revokeSessionHookToken\(t\.session_id\)/, "W3 종결 때 토큰 회수");
   const watch = fn(SCHED, "watchRunning");
   assert.match(watch, /isSandboxTaskDir\(t\.task_dir\)\s*\?\s*await checkSandboxTask/, "W3 감시는 종료 줄 판정");
-  assert.match(DELEGATE, /isSandboxTaskDir\(t\.task_dir\)\) \{\s*[^}]*tailTask\(t\.task_dir, from, null\)/, "W3 로그 tail 은 직접 읽기");
+  assert.match(DELEGATE, /sandboxed = [^;]*\.isSandboxTaskDir\(t\.task_dir\);\s*if \(t\.node_id === CENTRAL_NODE_ID\) \{\s*if \(sandboxed\) \{\s*[^}]*tailTask\(t\.task_dir, from, null\)/, "W3 로그 tail 은 직접 읽기");
   assert.match(DELEGATE, /isSandboxTaskDir\(t\.task_dir\)\) await stopSandboxTask/, "W3 취소는 op 멈춤");
   assert.match(REAPER, /SELECT id, node_id, session_id, requester, task_dir,/, "W3 회수기가 폴더 좌표를 읽는다");
 }

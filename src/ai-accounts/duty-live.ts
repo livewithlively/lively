@@ -1,6 +1,6 @@
 // 정리 업무의 계정(#6830) — duty.ts 의 규칙을 저장소 · 로그인 · 구성원 표에 잇는다.
 //  접수(scheduler/actions/_headless)가 고르고, 배정과 종결(node/task-scheduler)이 토큰을 빌리고 결과를 적는다. 그 사이에는 위탁 행의 ai_account(계정의 id)와 agent_key(맡은 에이전트)만 남는다.
-//  도는 자리는 매니지드의 중앙 샌드박스다. 셀프호스팅의 정리 업무는 종전처럼 정해 둔 사람의 로그인으로 돈다.
+//  도는 자리는 매니지드의 중앙 샌드박스다. 셀프호스팅의 정리 업무는 정해 둔 사람의 로그인으로 시작하고, 계정 탓에 시작하지 못하면 위탁과 같이 다음 계정으로 잇는다(delegate-live.ts).
 import { itemsPool, one } from "../db/client.js";
 import { logger } from "../log.js";
 import { blockFrom } from "../agent-runtime/account-plan.js";

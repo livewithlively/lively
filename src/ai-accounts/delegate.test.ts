@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { accountId, type Account, type Assigned, type Listed, type Pools } from "./choose.js";
-import { canMove, delegateCandidates, MAX_MOVES, moveCause, movesOf, type DelegateAsk } from "./delegate.js";
+import { canMove as canMoveAt, delegateCandidates, MAX_MOVES, moveCause, movesOf, type DelegateAsk } from "./delegate.js";
 
 const NOW = Date.UTC(2026, 11, 24, 6), UNTIL = NOW + 40 * 3_600_000;
 const LIMIT = { limitedUntil: UNTIL, refusedAt: null }, REFUSED = { limitedUntil: null, refusedAt: NOW };
@@ -13,7 +13,8 @@ const pools = (o: Partial<Pools> = {}): Pools => ({ mine: [], assigned: [], work
 /** won 이 시켰고, won 의 컴퓨터(관리자)에서 돈다. */
 const ask = (o: Partial<DelegateAsk> = {}): DelegateAsk => ({ requester: "won", cron: false, provider: "anthropic", place: { owner: "won", ownerIsAdmin: true }, ...o });
 const list = (p: Pools, o: Partial<DelegateAsk> = {}): string => delegateCandidates(p, ask(o)).map((c) => `${c.why}:${c.account.id}`).join(" ");
-const row = (o: Record<string, unknown> = {}): Parameters<typeof canMove>[0] => ({ harness: "codex", exec_profile: null, ai_account: null, result: null, ...o });
+const canMove = (t: Parameters<typeof canMoveAt>[0], sandboxed = false): boolean => canMoveAt(t, sandboxed);
+const row = (o: Record<string, unknown> = {}): Parameters<typeof canMoveAt>[0] => ({ harness: "codex", exec_profile: null, ai_account: null, result: null, ...o });
 const moved = (n: number): { account_moves: unknown[] } => ({ account_moves: Array.from({ length: n }, () => ({ code: "limit", until: null, said: null })) });
 
 test("M1 · M9 잘 끝났거나 계정 탓이 아닌 실패면 넘어가지 않는다", () => {
@@ -35,9 +36,14 @@ test("M7 · M8 ★ 무엇을 했는지 모르면 넘어가지 않는다 — 옛 
   assert.equal(moveCause({ block: LIMIT, tools: null, summary: undefined }), null);
   assert.equal(moveCause({ block: LIMIT, tools: null, summary: null }), null);
 });
-test("M10 · M11 정리 업무 · 노드 작업 · 앱의 작업과 다른 하네스는 대상이 아니다", () => {
+test("X4 ★ 정리 업무도 잇는다 — 중앙 샌드박스에서 돈 판은 아니다(접수할 때 계정을 고르므로 다음 차례가 다시 고른다)", () => {
+  assert.equal(canMove(row({ exec_profile: "context" })), true);
+  assert.equal(canMove(row({ exec_profile: "context" }), true), false);
+  assert.equal(canMove(row(), true), false);
+});
+test("M10 · M11 · X6 노드 작업 · 앱의 작업과 다른 하네스는 대상이 아니다", () => {
   assert.equal(canMove(row()), true); assert.equal(canMove(row({ harness: "claude" })), true); assert.equal(canMove(row({ exec_profile: undefined })), true, "실행 프로필 칸이 없는 옛 행도 보통 위탁이다");
-  for (const p of ["context", "action", "app"]) assert.equal(canMove(row({ exec_profile: p })), false, p);
+  for (const p of ["action", "app"]) assert.equal(canMove(row({ exec_profile: p })), false, p);
   for (const h of ["antigravity", "grok", "action", "shell"]) assert.equal(canMove(row({ harness: h })), false, h);
 });
 test("M12 ★ 네 번까지만 넘어간다", () => {

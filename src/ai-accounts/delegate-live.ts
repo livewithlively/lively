@@ -28,13 +28,13 @@ async function placeOf(node: string | null, requester: string, provider: Provide
 
 const picker = livePicker({ dailyLimitUntil: async () => null });
 /** 이 위탁을 이어 갈 계정. first = 첫 판이 쓴 자격(그 토큰을 든 계정은 건너뛴다) · waitMs = 토큰 갱신을 기다리는 시간. 저장소를 읽지 못하면 던진다. */
-export async function nextAccount(t: Pick<DelegateTask, "requester" | "requester_session" | "harness" | "timeout_sec">, node: string | null, o: { first?: Record<string, string>; waitMs?: number } = {}): Promise<NextAccount> {
+export async function nextAccount(t: Pick<DelegateTask, "requester" | "requester_session" | "harness" | "timeout_sec" | "agent_key">, node: string | null, o: { first?: Record<string, string>; waitMs?: number } = {}): Promise<NextAccount> {
   const provider = providerOfHarness(t.harness), at = (await activeHuman(t.requester)) ? await placeOf(node, t.requester, provider) : null;
   if (!at) return { state: "none" };
   const cron = cronJobIdFromMarker(t.requester_session) !== null;
   const [{ sessionAgentOf }, { defaultAgentKey }] = await Promise.all([import("../v6/record/session-agent.js"), import("../agent-runtime/live.js")]);
-  //  위탁을 시킨 세션을 맡은 에이전트. 붙인 에이전트가 없는 세션과 정기 작업은 기본 에이전트의 일이다.
-  const agentKey = (cron ? null : await sessionAgentOf(t.requester_session, t.requester)) ?? (await defaultAgentKey());
+  //  정리 업무는 맡은 에이전트가 행에 적혀 있다. 그 밖에는 위탁을 시킨 세션을 맡은 에이전트다. 붙인 에이전트가 없는 세션과 정기 작업은 기본 에이전트의 일이다.
+  const agentKey = t.agent_key ?? (cron ? null : await sessionAgentOf(t.requester_session, t.requester)) ?? (await defaultAgentKey());
   const { pools } = await picker.pools({ asker: cron ? { kind: "none" } : { kind: "person", memberId: t.requester }, agentKey });
   const used = Object.values(o.first ?? {});
   let env: Record<string, string> = {};

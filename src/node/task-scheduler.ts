@@ -283,7 +283,7 @@ async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary
   //  #6830 — 고른 AI 계정으로 돈 판의 결과는 그 계정에 적는다. 종결을 적으면 다음 차례가 곧바로 계정을 고를 수 있어 그보다 먼저 적는다.
   if (account) await (await import("../ai-accounts/duty-live.js")).noteDuty(account, { ok, summary, error, refused: !!auth, startedAt: t.started_at, tz });
   //  #6830 — 위탁이 계정 탓에 아무 일도 하지 못했으면 닫지 않고 다음 AI 계정으로 잇는다. 이을 계정이 없을 때만 아래 종전 처리(정기 작업 멈춤 · 알림)로 간다.
-  const movable = !ok && canMove(t);
+  const movable = !ok && canMove(t, isSandboxTaskDir(t.task_dir));
   let stuck = !movable;   // 이을 계정이 없다
   if (movable) {
     const moved = await moveOn(t, { summary, error, refused: !!auth, tools: runMetrics?.tool_calls ?? null, tz });
@@ -634,7 +634,7 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
     //  #6830 — 고른 AI 계정으로 도는 판은 중앙 샌드박스에서만 돈다. 접수한 뒤 샌드박스가 잠깐 사라졌다고 의뢰자의 로그인으로 다른 자리에서 돌리지 않는다.
     if (t.ai_account && !sandboxJob) return { assigned: false, code: "capacity", reason: "중앙 샌드박스를 기다리는 중 — 고른 AI 계정으로 도는 위탁은 그 자리에서만 돈다" };
     //  #6830 — 계정 때문에 다시 선 위탁은 앞 판이 돈 컴퓨터에서 다음 계정으로 돈다. 어느 계정인지는 여기서 다시 고른다 — 줄에 있는 사이 한도가 차거나 승격이 풀렸을 수 있다.
-    const again = !t.exec_profile && movesOf(t.result).length > 0, on = again ? { ...t, node_pref: String(t.result?.retry_on ?? "") || t.node_pref } : t;
+    const again = !sandboxJob && movesOf(t.result).length > 0, on = again ? { ...t, node_pref: String(t.result?.retry_on ?? "") || t.node_pref } : t;
     const pick = matchNode(sandboxJob ? { ...t, node_pref: null } : on, nodes);
     if (!pick) { const why = capacityReason(t, nodes); return { assigned: false, code: why.code, reason: why.text }; }
     const next = again ? await (await import("../ai-accounts/delegate-live.js")).nextAccount(t, accountPlace(pick.id), { first: own }) : null;
@@ -930,7 +930,7 @@ async function watchRunning(): Promise<void> {
             //  재큐하면 session_id 가 NULL 이 되어 **그 세션을 다시는 못 찾는다** — 노드가 돌아왔을 때 남아 있으면
             //  영구 고아다. 그래서 좌표를 결과에 남겨 노드 복귀 후 추적할 수 있게 한다(회수는 노드 자체의
             //  부팅 스윕/사람 정리 몫 — 중앙이 닿지 못하는 남의 머신을 장부만으로 지웠다고 할 수는 없다).
-            await requeue(t.id, { node: t.node_id, session: t.session_id }, { dropAccount: !t.exec_profile && !!t.ai_account });   // #6830 — 넘어간 위탁도 첫 자격부터 다시다
+            await requeue(t.id, { node: t.node_id, session: t.session_id }, { dropAccount: !!t.ai_account });   // #6830 — 구성원의 컴퓨터에서 계정이 적힌 판은 넘어간 것이다. 첫 자격부터 다시다
             logger.warn({ task: t.id, node: t.node_id, attempt: t.attempt }, "노드 유실 — 재큐");
           } else {
             await finish(t, false, null, undefined, `node-lost(${t.node_id})`);

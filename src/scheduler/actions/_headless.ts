@@ -108,7 +108,7 @@ export function headlessHarness(params: Record<string, unknown>, cfg?: { harness
 }
 
 /** #6830 — 그 컴퓨터에서 이어서 쓸 AI 계정이 있나. 컴퓨터를 정하지 않았거나 고르지 못하면 없는 것으로 본다. 첫 판이 쓸 토큰을 든 계정은 세지 않는다 — 지금 막혀 있는 것이 그 토큰이다. */
-async function canContinue(t: { requester: string; requester_session: string; harness: string }, node: string | null | undefined): Promise<boolean> {
+async function canContinue(t: { requester: string; requester_session: string; harness: string; agent_key: string | null }, node: string | null): Promise<boolean> {
   if (!node) return false;
   const [{ nextAccount }, { CENTRAL_NODE_ID, leaseEnvFor }] = await Promise.all([import("../../ai-accounts/delegate-live.js"), import("../../node/task-scheduler.js")]);
   return (await nextAccount({ ...t, timeout_sec: 3600 }, node === CENTRAL_NODE_ID ? null : node, { first: await leaseEnvFor(t) }).catch(() => null))?.state === "ready";
@@ -152,7 +152,6 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   } catch { /* org_task 부재 등 — 계속 진행(생성 시점에 다시 실패하면 그때 보고) */ }
 
   const { createTask } = await import("../../node/task-store.js");
-  const { tryAssignNow } = await import("../../node/task-scheduler.js");
   const { resolveHeadlessHarness, resolveSandboxHarness } = await import("../../node/headless-harness.js");
   const { isContextJob, sandboxAvailable } = await import("../../node/sandbox-task.js");
 
@@ -187,13 +186,20 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   //  skip 은 ok 로 돌려준다 — error 면 크론 브레이커가 잡을 꺼 버려 풀린 뒤에도 사람이 다시 켜야 한다. task_id 를 싣지 않는다
   //   (acceptedTaskId 가 skipped 를 접수로 보지 않으니 «봤음» 표식도 안 남고, 자료는 인박스에 그대로 남아 풀린 뒤 처리된다).
   //  연결된 다른 AI 로 넘어갈 수 있으면 위에서 이미 넘어갔다(#6657) — 여기 걸리는 것은 넘어갈 곳이 없거나 AI 를 명시한 일이다.
-  //  #6830 — 도는 컴퓨터를 정해 둔 위탁은 한도에 걸리면 그 컴퓨터에서 다음 AI 계정으로 이어진다(node/task-scheduler). 이을 계정이 있으면 쉬지 않는다.
+  //  #6830 — 샌드박스 밖에서 도는 위탁은 한도에 걸리면 같은 컴퓨터에서 다음 AI 계정으로 이어진다(node/task-scheduler). 이을 계정이 있으면 쉬지 않는다.
+  //   컴퓨터를 정하지 않은 정리 업무는 중앙에서 본다. 거기에 이을 계정이 있으면 거기서 돌게 정한다 — 다른 컴퓨터에서는 그 계정을 쓰지 못할 수 있다.
+  const { tryAssignNow, CENTRAL_NODE_ID } = await import("../../node/task-scheduler.js");
+  let node = o.nodePref ?? null;
   try {
     if (!account && isHeadlessLoginHarness(harness)) {
       const { readLimits } = await import("../../org/credentials/headless-choice.js");
       const { limit, hold } = (await readLimits(o.requester, context))[harness];
-      if (hold && limit && !(await canContinue({ requester: o.requester, requester_session: marker, harness }, context ? null : o.nodePref))) {
-        return { status: "ok", summary: { skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기", hold_until: limit.until, requester: o.requester, harness, ...extra } };
+      if (hold && limit) {
+        const at = sandboxed ? null : node ?? (context ? CENTRAL_NODE_ID : null);
+        if (!(await canContinue({ requester: o.requester, requester_session: marker, harness, agent_key: o.agentKey ?? null }, at))) {
+          return { status: "ok", summary: { skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기", hold_until: limit.until, requester: o.requester, harness, ...extra } };
+        }
+        node = at;
       }
     }
   } catch (e) {
@@ -210,7 +216,7 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   let task: Awaited<ReturnType<typeof createTask>>;
   // nodePref(#1881) — 잡이 실행 위치를 고정할 수 있다(예: node="central" = 게이트웨이 박스에서).
   //  기본은 미지정(스케줄러 자유 배정 — 오프로드 취지). matchNode 가 node_pref 있으면 그 노드만 후보로 삼는다.
-  try { task = await createTask({ requester: o.requester, requesterSession: marker, prompt: o.prompt, harness, repo: o.repo ?? null, flags: run.flags, nodePref: o.nodePref ?? null, execProfile: o.execProfile ?? null, runRules: o.runRules ?? null, aiAccount: account?.account ?? null, agentKey: account ? o.agentKey : null }); }
+  try { task = await createTask({ requester: o.requester, requesterSession: marker, prompt: o.prompt, harness, repo: o.repo ?? null, flags: run.flags, nodePref: node, execProfile: o.execProfile ?? null, runRules: o.runRules ?? null, aiAccount: account?.account ?? null, agentKey: account || (context && !sandboxed) ? o.agentKey : null }); }
   catch (e) { return { status: "error", summary: { error: "위탁 태스크 생성 실패: " + ((e as Error)?.message ?? String(e)), requester: o.requester, harness } }; }
 
   // 요청→즉답: 지금 배치 가능한지 그 자리에서 판정(위탁 스케줄러 tick 을 안 기다림). 안 되면 큐에 남겨 상한 내 재시도(중첩가드가 pileup 차단).

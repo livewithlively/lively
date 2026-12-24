@@ -214,6 +214,13 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
     chk("A3' ★ 두 시간 내내 확인하지 못했으면 그때는 알린다 — 정기 작업은 정상으로 끝나 아무도 모른다. 한 번이라도 됐으면 다시 센다", quiet === 0 && told === 1 && ok.do === "run" && /두 시간 넘게/.test(await notice("sang")) && (await notices("sang")) - m === 1, { quiet, told, ok });
     for (const [i, a] of all.entries()) await block(a, was[i]); }
 
+  // ── 위탁과 달리 같은 자리에서 이어 가지 않는다(ai-accounts/delegate.canMove) — 정해 둔 사람이 더한 계정이라 이 자리로 보낼 수 있는 때에도 ──
+  { const all = [acct("kim"), acct("sang")], was = [], MORE = acct("own-claude-000000000000000b"); for (const a of all) { was.push(await blockOf(a)); await block(a, null); } await block(acct("kim"), { limitedUntil: Date.now() + H, refusedAt: null });
+    await claudeIn(MORE.id, 7); await inT(() => store.putAccount(itemsPool, MORE, { owner: "won", workspaceSort: 8 }));
+    const r = await enq({ harness: "claude", lane: "mv" }), x = await end(r.t, CLAUDE_LIMIT), n = x.status === "failed" ? await enq({ harness: "claude", lane: "mv" }) : {};
+    chk("C8 ★ 샌드박스의 판은 계정 탓에 끝나도 다시 줄을 서지 않는다 — 그 판은 닫고, 다음 차례가 다음 계정을 고른다", r.t?.ai_account === "login:anthropic:sang" && x.status === "failed" && x.result?.account_moves === undefined && n.t?.ai_account === `login:anthropic:${MORE.id}` && n.run?.creds.anthropic === tok(7), { r: r.t, x, n: n.t });
+    if (n.run) await end(n.t, claudeSays("끝", false), { ok: true }); await inT(async () => { await store.dropAccount(itemsPool, MORE); await deleteMemberSecret(memberOwner(MORE.id), "claude_setup_token", ""); }); for (const [i, a] of all.entries()) await block(a, was[i]); }
+
   // ── 종전 길로 남는 것 ──
   await inT(() => itemsPool.query(`UPDATE org_ai_account SET workspace_sort = NULL`));
   { const r = await enq({ requester: "new", agentKey: null });
