@@ -44,7 +44,7 @@ delete process.env.LIVELY_NODE_TOKEN;
       assert.ok(err instanceof HttpError, "HttpError 여야");
       assert.equal(err.status, 507, "507 Insufficient Storage — 정체불명 500 이 아니라");
       assert.match(err.message, /새 세션/, "무엇이 막혔는지 말해야");
-      assert.match(err.message, /저장소·로그/, "무엇을 해야 하는지 말해야");
+      assert.match(err.message, /저장 공간 에서/, "무엇을 해야 하는지 말해야");
       return true;
     },
     "위험 임계를 넘으면 차단해야 한다",
@@ -92,7 +92,7 @@ delete process.env.LIVELY_NODE_TOKEN;
   invalidateDiskState();
 }
 
-// ── 문구: 노드(사람 컴퓨터)에선 그 컴퓨터를 이름으로 가리킨다 — 관리 ▸ 저장소·로그 는 서버 디스크라 헛걸음이다 ──
+// ── 문구: 노드(사람 컴퓨터)에선 그 컴퓨터를 이름으로 가리킨다 — 전체 설정 ▸ 서버 ▸ 저장 공간 는 서버 디스크라 헛걸음이다 ──
 {
   const G = 1024 ** 3;
   const st = { usedPct: 97.9, level: "critical" as const, path: "/Users/me/workspace", availBytes: 4.2 * G };
@@ -100,13 +100,13 @@ delete process.env.LIVELY_NODE_TOKEN;
   const gw = diskFullError("새 세션", st, t);
   assert.match(gw.message, /4\.2GB 남음/);
   assert.match(gw.message, /남은 공간이 5GB보다 적으면/, "바닥은 5GB 로 읽혀야 한다(5.0GB 아님)");
-  assert.match(gw.message, /저장소·로그/, "게이트웨이에선 관리탭 정리로 안내");
+  assert.match(gw.message, /저장 공간 에서/, "게이트웨이에선 관리탭 정리로 안내");
   const prev = process.env.LIVELY_NODE_TOKEN;
   process.env.LIVELY_NODE_TOKEN = "test-node";
   try {
     const onNodeMsg = diskFullError("새 세션", st, t).message;
     assert.ok(onNodeMsg.includes(`노드 컴퓨터(${os.hostname()})의 디스크에서 공간을 비우세요`), `노드에선 그 컴퓨터를 이름으로: ${onNodeMsg}`);
-    assert.doesNotMatch(onNodeMsg, /저장소·로그/, "노드에서 서버 관리 화면으로 보내면 헛걸음이다");
+    assert.doesNotMatch(onNodeMsg, /저장 공간 에서/, "노드에서 서버 관리 화면으로 보내면 헛걸음이다");
   } finally {
     if (prev === undefined) delete process.env.LIVELY_NODE_TOKEN; else process.env.LIVELY_NODE_TOKEN = prev;
   }

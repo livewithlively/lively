@@ -25,12 +25,14 @@ export interface DiskState {
 }
 
 // 쓰기 경로마다 statfs 를 때리면 낭비 → 짧게 캐시. 디스크는 초 단위로 급변하지 않는다.
-let cache: { at: number; state: DiskState | null } | null = null;
+//  등급(level)은 임계치로 정해지고 임계치는 워크스페이스마다 다를 수 있다 — 잰 곳과 임계치가 같을 때만 다시 쓴다.
+const cache = new Map<string, { at: number; state: DiskState | null }>();
 const TTL_MS = Number(process.env.DISK_GUARD_TTL_MS ?? 15_000);
 
 /** 감시 대상 볼륨 중 **가장 나쁜 것**. 하나라도 위험하면 위험이다. 못 재면 null(가드는 통과 — 못 잰다고 서비스를 막지 않는다). */
 export async function diskState(paths: string[], thresholds: Thresholds, now: () => number = Date.now): Promise<DiskState | null> {
-  if (cache && now() - cache.at < TTL_MS) return cache.state;
+  const key = JSON.stringify([paths, thresholds]), hit = cache.get(key);
+  if (hit && now() - hit.at < TTL_MS) return hit.state;
   let worst: DiskState | null = null;
   try {
     for (const d of await checkDisks(paths, thresholds)) {
@@ -42,18 +44,18 @@ export async function diskState(paths: string[], thresholds: Thresholds, now: ()
     logger.warn({ err }, "디스크 상태 확인 실패 — 가드는 통과시킨다(못 잰다고 서비스를 막지 않는다)");
     worst = null;
   }
-  cache = { at: now(), state: worst };
+  cache.set(key, { at: now(), state: worst });
   return worst;
 }
 
 export function invalidateDiskState(): void {
-  cache = null;
+  cache.clear();
 }
 
 /**
  * 507 Insufficient Storage — 정체불명 500 대신 **무엇을 해야 하는지** 말해준다.
  *  t 를 주면 막는 기준을 한 문장으로 싣는다 — 얼마나 비워야 다시 열리는지 사람이 셈할 수 있게(#4780).
- *  ⚠ 노드(사람 컴퓨터)에서 찬 건 **그 컴퓨터의 디스크**다. 관리 ▸ 저장소·로그 는 서버 디스크를 보여 주므로 그리로 보내면
+ *  ⚠ 노드(사람 컴퓨터)에서 찬 건 **그 컴퓨터의 디스크**다. 전체 설정 ▸ 서버 ▸ 저장 공간 는 서버 디스크를 보여 주므로 그리로 보내면
  *   헛걸음이다(2026-10-16 맥미니 노드 실측 문구가 그랬다). 화면에선 다른 컴퓨터로 볼 수 있어 «이 컴퓨터» 대신 이름을 댄다.
  */
 export function diskFullError(what: string, st: DiskState, t?: Thresholds): HttpError {
@@ -66,7 +68,7 @@ export function diskFullError(what: string, st: DiskState, t?: Thresholds): Http
       : `사용률이 ${t.criticalPct}% 이상이면 새 작업을 막습니다. `;
   const hint = onNode()
     ? `노드 컴퓨터(${os.hostname()})의 디스크에서 공간을 비우세요.`
-    : `관리 ▸ 저장소·로그 에서 프로젝트 워크스페이스를 정리하거나 디스크를 늘리세요.`;
+    : `전체 설정 ▸ 서버 ▸ 저장 공간 에서 프로젝트 워크스페이스를 정리하거나 디스크를 늘리세요.`;
   return new HttpError(
     507,
     `디스크 공간이 부족해 ${what}을(를) 시작할 수 없습니다 (${st.usedPct}% 사용, ${fmtMb(st.availBytes)} 남음). ${rule}${hint}`,

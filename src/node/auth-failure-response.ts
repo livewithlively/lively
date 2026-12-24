@@ -20,6 +20,7 @@
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { sendBoxAlert } from "../ops/alerts.js";
+import { perTenantState } from "../org/tenant-context.js";
 import type { AuthFailure } from "./task-failure.js";
 
 /**
@@ -29,11 +30,11 @@ import type { AuthFailure } from "./task-failure.js";
  */
 const ALERT_COOLDOWN_MS = Math.max(60_000, Number(process.env.LIVELY_AUTH_ALERT_COOLDOWN_MS ?? 30 * 60_000));
 
-/** requester → 마지막 알림 시각. 프로세스 메모리(재시작하면 초기화 = 다시 알린다 — 안전한 쪽). */
-const lastAlertAt = new Map<string, number>();
+/** requester → 마지막 알림 시각. 프로세스 메모리(재시작하면 초기화 = 다시 알린다 — 안전한 쪽). 구성원 id 는 워크스페이스마다 겹친다. */
+const alerted = perTenantState(() => new Map<string, number>());
 
 /** 테스트·운영 리셋용. */
-export function resetAuthAlertCooldown(): void { lastAlertAt.clear(); }
+export function resetAuthAlertCooldown(): void { alerted.forgetAll(); }
 
 /**
  * 쿨다운 판정(순수) — 지금 알려야 하나.
@@ -354,6 +355,7 @@ export async function handleAuthFailure(
   //   여럿이 죽는다)를 접는 장치다. 그런데 계정 하나가 죽으면 증류·카테고리 붙이기·관리 레인이 테이블마다 따로 꺼지고,
   //   둘째부터 접으면 그 레인들은 아무 말 없이 꺼진 채 몫을 붙잡고 남는다 — 사람은 첫 알림에 적힌 레인만 다시 켠다.
   const freshLanes = out.lanesStopped.length > 0;
+  const lastAlertAt = alerted();
   if (freshLanes || shouldAlertNow(lastAlertAt.get(ctx.requester), now)) {
     const noun = laneNoun(table);
     const reenable = scope === "lanes" ? `꺼진 ${noun}` : "그 크론";

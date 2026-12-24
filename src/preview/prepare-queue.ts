@@ -11,9 +11,11 @@
 //  (preview-envs 의 PREPARE_STUCK_MS 주석이 적은 그 사고). 사람이 누른 준비는 줄 **앞**에 세운다 —
 //  [띄우기]를 누른 사람이 자동 갱신 여섯 개 뒤에서 기다리게 두지 않는다.
 
+import { AsyncResource } from "node:async_hooks";
+
 export interface PrepareQueue {
   /**
-   * 줄에 세운다. 이미 줄에 있거나 도는 중인 키면 새로 세우지 않고 false —
+   * 줄에 세운다. 차례가 오면 세운 쪽의 문맥(워크스페이스)에서 돈다. 이미 줄에 있거나 도는 중인 키면 새로 세우지 않고 false —
    *  단 `front` 이고 아직 기다리는 중이면 줄 맨 앞으로 옮긴다(사람이 누른 것이 자동 갱신 뒤에 묻히지 않게).
    */
   schedule(key: string, job: () => Promise<void>, opts?: { front?: boolean }): boolean;
@@ -48,7 +50,9 @@ export function createPrepareQueue(concurrency: number, onError?: (key: string, 
         return false;
       }
       inflight.add(key);
-      if (opts.front) waiting.unshift({ key, job }); else waiting.push({ key, job });
+      //  앞 일이 끝난 자리에서 다음 일을 시작하므로, 묶어 두지 않으면 앞 일의 문맥으로 돈다.
+      const own = { key, job: AsyncResource.bind(job) };
+      if (opts.front) waiting.unshift(own); else waiting.push(own);
       pump();
       return true;
     },

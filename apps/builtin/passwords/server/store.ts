@@ -351,13 +351,14 @@ export interface VaultUse {
   field: VaultField; host: string | null; outcome: UseOutcome; reason: string | null; at: string | null;
 }
 
-let lastSweep = 0;
+const lastSweep = new Map<string, number>();   // 워크스페이스 → 마지막으로 치운 때
 export async function logUse(u: { item_id: string; member_id: string; session_id: string | null; field: VaultField; outcome: UseOutcome; reason?: string | null; host?: string | null }): Promise<number> {
   const r = await lively.db.query(
     `INSERT INTO vault_use(item_id, member_id, session_id, field, outcome, reason, host) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
     [u.item_id, u.member_id, u.session_id, u.field, u.outcome, u.reason ?? null, u.host ?? null]);
   //  90일 지난 기록은 한 시간에 한 번 치운다(쓰는 길에서 — 읽기 길이 지우지 않게).
-  if (Date.now() - lastSweep > 3_600_000) { lastSweep = Date.now(); await lively.db.query(`DELETE FROM vault_use WHERE at < now() - interval '90 days'`).catch(() => {}); }
+  const ws = lively.currentTenant()?.id ?? "";
+  if (Date.now() - (lastSweep.get(ws) ?? 0) > 3_600_000) { lastSweep.set(ws, Date.now()); await lively.db.query(`DELETE FROM vault_use WHERE at < now() - interval '90 days'`).catch(() => {}); }
   return Number((r.rows[0] as { id: unknown }).id);
 }
 

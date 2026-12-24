@@ -16,6 +16,7 @@ import { APP_OWN_RUN_TOOLS, toolAllowed } from "./grant.js";
 import { namesTool } from "../mcp/tool-names.js";
 import { canSeeApp } from "./visibility.js";
 import { getMember } from "../org/store/members.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 // 앱 세션 토큰 기본 수명 — reaper 밖에서 죽는 세션(박스 재부팅·노드 종료)의 고아 토큰을 막는다(design R2-6).
 //  세션이 살아 있으면 heartbeat 로 재발급/연장한다(PR3 스폰 배선). 12시간.
@@ -50,18 +51,18 @@ export async function mintAppToken(
   return { token, expiresAt, tokenHash };
 }
 
-// grant.tools 캐시 — (tenant 는 요청 컨텍스트가 이미 고정하므로 키에 안 넣는다; app,member 로 충분).
+// grant.tools 캐시 — 앱 id 와 구성원 id 는 워크스페이스마다 겹치므로 워크스페이스마다 따로 둔다.
 //  revoke 즉시성은 **토큰 축**이 담당한다(verifyDbToken 이 매 요청 revoked 토큰을 거부) — grant 캐시는 tools 목록만.
 //  짧은 TTL 로 grant 편집(도구 추가/축소)이 몇 초 내 반영되게 한다.
 interface CacheEntry { tools: string[] | null; at: number }
-const grantCache = new Map<string, CacheEntry>();
+const grants = perTenantState(() => new Map<string, CacheEntry>());
 const CACHE_TTL_MS = 5000;
 let nowMs: () => number = () => Date.now();
 export function setAppToolClock(fn: () => number): void { nowMs = fn; } // 테스트 주입(캐시 TTL 검증용)
 
 async function grantTools(appId: string, memberId: string): Promise<string[] | null> {
   const key = `${appId}\0${memberId}`;
-  const hit = grantCache.get(key);
+  const grantCache = grants(), hit = grantCache.get(key);
   if (hit && nowMs() - hit.at < CACHE_TTL_MS) return hit.tools;
   const grant = await getActiveGrant(appId, memberId);
   const tools = grant ? grant.tools : null; // null = grant 없음(앱 비활성 대우)
@@ -192,4 +193,4 @@ export function requireAppToolMcp(user: LivelyUser, toolName: string): void {
 }
 
 // 테스트 훅 — grant 캐시 비우기.
-export function _clearAppToolCache(): void { grantCache.clear(); }
+export function _clearAppToolCache(): void { grants().clear(); }

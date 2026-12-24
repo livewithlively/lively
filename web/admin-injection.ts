@@ -305,10 +305,10 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
       el('div', { class: 'admin-actions' }, historyBtn(name, cur, false))));
   }
 
-  // #6666 — 이 문서를 누구의 세션 · 실행에 실을지. 규칙이 없으면 종전처럼 모든 구성원의 세션과 기본 에이전트에 실린다.
+  // #6666 — 이 문서를 누구의 세션 · 실행에 실을지. 규칙이 없으면 모든 구성원의 세션과 모든 에이전트의 실행에 실린다(#6818 — 바깥의 일은 기본 에이전트만: v6/record/policy.likesPeople).
   function openSectionRules(name) {
     overlay('주입 문서 배정 · ' + name, el('div', { class: 'mem-modal' },
-      el('p', { class: 'admin-hint' }, ...uiText('따로 배정하지 않은 문서는 모든 구성원의 세션과 기본 에이전트의 실행에 실립니다. 여기서 뺀다고 정책이 풀리지는 않습니다. 하면 안 되는 일은 도구와 권한이 막습니다.')),
+      el('p', { class: 'admin-hint' }, ...uiText('따로 배정하지 않은 문서는 모든 구성원의 세션과 모든 에이전트의 실행에 실립니다. 다른 조직 사람이 보는 대화나 가입하지 않은 사람이 맡긴 일에서는 기본 에이전트에만 실립니다. 여기서 뺀다고 정책이 풀리지는 않습니다. 하면 안 되는 일은 도구와 권한이 막습니다.')),
       harnessRulesField('opening', name)));
   }
 

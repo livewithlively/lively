@@ -33,7 +33,7 @@ import { onNode } from "../exec-topology.js";
 export interface GatewayCapabilities {
   /** 멤버의 등록 git 자격을 그 홈에 반영한다(세션 시작 경로). DB 를 탄다 → 게이트웨이 전용.
    *  #3668 T2 — 첫 인자는 실행 자리다(`{osUser, sessionId}` 면 `git config` 가 그 세션 컨테이너에서 돈다). */
-  materializeMemberGit?: (at: ExecAt, memberId: string) => Promise<void>;
+  materializeMemberGit?: (at: ExecAt, memberId: string, opts?: { evenIfEmpty?: boolean }) => Promise<void>;
   /** 이 멤버/호스트의 git 자격을 해소한다(레지스트리·금고·GitHub App 폴백). DB 를 탄다 → 게이트웨이 전용. */
   resolveGitSecret?: (memberId: string | null, host: string, opts?: { repoFullName?: string | null }) => Promise<GitCredentialSecret | null>;
   /** 멤버 키트 시딩이 쓰는 바깥 데이터(멤버 조회 · 설치 번들 생성). DB·번들 생성을 탄다 → 게이트웨이 전용. */
@@ -51,6 +51,8 @@ export interface GatewayCapabilities {
   materializeAppAssets?: (sessionHome: string, appId: string, writer: unknown) => Promise<void>;
   /** 노드에 실어 보낼 자격 리스(조직 폴백 없음). DB 를 탄다 → 게이트웨이 전용. */
   leaseGitSecretForNode?: (requesterId: string, host: string, nodeKind: "worker" | "member") => Promise<GitCredentialSecret | null>;
+  /** 이 사람이 세션에 넣을 비밀값을 저장해 두었나(#6811). DB 를 탄다 → 게이트웨이 전용(노드 세션에는 preissued.secrets 로 실어 보낸다). */
+  memberHasSessionSecrets?: (memberId: string) => Promise<boolean>;
   /**
    * 하네스 바이너리를 돌릴 **세션 자리**(그 사람의 세션 컨테이너)를 확보·회수한다 (#3668 T3).
    *  세션 생성을 탄다(DB·키트 시딩·자격 물질화) → 게이트웨이 전용. 노드 에이전트에는 등록이 없어 undefined 이고,
@@ -124,7 +126,7 @@ export interface GatewayCapabilities {
 }
 
 /** 선언된 능력 이름 — 배선 가드가 이 목록으로 index.ts 를 검사한다(추가하면 가드가 자동으로 요구한다). */
-export const GATEWAY_CAPABILITY_NAMES = ["materializeMemberGit", "resolveGitSecret", "leaseGitSecretForNode", "kitSeedDeps", "mintAppToken", "materializeAppAssets", "harnessSeat", "outboxHost", "assertSessionCwdVisible", "sessionAppFolders", "memberAiConnectorsPolicy", "assertCloudCompute"] as const;
+export const GATEWAY_CAPABILITY_NAMES = ["materializeMemberGit", "resolveGitSecret", "leaseGitSecretForNode", "memberHasSessionSecrets", "kitSeedDeps", "mintAppToken", "materializeAppAssets", "harnessSeat", "outboxHost", "assertSessionCwdVisible", "sessionAppFolders", "memberAiConnectorsPolicy", "assertCloudCompute"] as const;
 
 const caps: GatewayCapabilities = {};
 

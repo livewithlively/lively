@@ -849,6 +849,11 @@ ALTER TABLE agent ADD COLUMN IF NOT EXISTS member_id text`,
 ALTER TABLE agent ADD COLUMN IF NOT EXISTS writes jsonb`,
   `-- #6666 — 어떤 모델로 · 얼마나 깊이 · 어느 컴퓨터에서 도나 {model, effort, node}. null · 빠진 칸 = 계정과 워크스페이스의 기본값(v6/record/run-setup). node 는 셸이 그 컴퓨터에서 돌게 하는 일이라 관리자가 판정한다.
 ALTER TABLE agent ADD COLUMN IF NOT EXISTS run_setup jsonb`,
+  `-- #6818 — 에이전트는 일반 구성원 한 명과 같은 기본 도구를 쓴다(v6/record/member-tools).
+--   like_member: null · true = 쓴다(기본) · false = 손발(tools)에서 고른 것만 쓴다.
+--   tools_off: 그 기본 도구 가운데 이 에이전트에게서 뺀 것 [도구 이름]. null · [] = 뺀 것이 없다.
+ALTER TABLE agent ADD COLUMN IF NOT EXISTS like_member boolean`,
+  `ALTER TABLE agent ADD COLUMN IF NOT EXISTS tools_off jsonb`,
   `-- #5827 4단계 — 사람이 대화(세션)에서 에이전트로 일하며 낸 변경안 · 결정의 그 사람(구성원 id). 이 기록은 결정권의 바로 확정을 쓰지 않고,
 --   잇기 · 고치기 · 거두기는 그 사람만 한다(격리 리뷰 4단계 R1 F1 · F2). null = 에이전트가 스스로(실행) 냈거나 사람이 사람으로 냈다.
 ALTER TABLE change_request ADD COLUMN IF NOT EXISTS steered_by text`,

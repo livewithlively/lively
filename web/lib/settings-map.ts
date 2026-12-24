@@ -15,7 +15,7 @@ export type SettingsMenuKey =
   | 'login' | 'tools' | 'assets' | 'audit' | 'server';
 export type SettingsGroupKey = 'me' | 'space' | 'admin';
 /** [나] 창의 칸(v2/me-modal.ts SecKey 가운데 찾기 · 옛 주소가 가리키는 것). */
-export type SettingsMeTab = 'profile' | 'account' | 'usage' | 'look' | 'notify' | 'aiacct' | 'ai';
+export type SettingsMeTab = 'profile' | 'account' | 'usage' | 'look' | 'notify' | 'aiacct' | 'ai' | 'secret';
 
 export interface SettingsPart {
   /** 관리 패널의 키(registerPanel). '@' 로 시작하면 패널이 아니라 v2/settings.ts 가 직접 그리는 칸이다. */
@@ -34,7 +34,7 @@ export interface SettingsMenu {
   group: SettingsGroupKey;
   /** 목록에 마우스를 올리면 뜨는 한 줄. */
   tip: string;
-  /** 화면 제목 아래 한 줄. 빈 글이면 안 그린다. */
+  /** 화면 제목 옆 ? 를 누르면 펼치는 설명. 빈 글이면 ? 도 없다. */
   hint: string;
   /** 조각이 여럿일 때 어떻게 펴나. tabs = 하나씩, stack = 위에서 아래로 모두. */
   layout: 'tabs' | 'stack';
@@ -49,14 +49,14 @@ export const SETTINGS_GROUPS: ReadonlyArray<{ key: SettingsGroupKey; label: stri
 
 export const SETTINGS_MENUS: readonly SettingsMenu[] = [
   { key: 'skill', label: '내 스킬', group: 'me', layout: 'tabs', tip: '내 AI가 쓸 스킬 켜고 끄기',
-    hint: '내 AI가 쓰는 스킬과 훅을 켜고 끕니다. 다음에 여는 AI부터 적용됩니다. 나에게만 적용됩니다.',
+    hint: '나에게만 적용됩니다. 다음에 여는 AI부터 적용됩니다. 팀이 필수나 금지로 정한 항목은 여기서 바꿀 수 없습니다.',
     parts: [{ key: 'me-assets', label: '내 스킬', gate: 'me-assets', aka: ['내 스킬 · 훅', '훅', '자동 실행', '서브에이전트', '커맨드', '끄기', '컴퓨터별 라이블리 연결'] }] },
   { key: 'pc', label: '내 컴퓨터', group: 'me', layout: 'tabs', tip: '라이블리에 연결한 내 컴퓨터',
-    hint: '라이블리에 연결한 컴퓨터를 관리합니다. 기본으로 나만 쓸 수 있습니다.',
+    hint: '',
     parts: [{ key: 'me-nodes', label: '내 컴퓨터', gate: 'me-nodes', aka: ['노드', '노트북', '서버 연결', '컴퓨터 추가', '공유', '허용한 사람', '연결 해제'] }] },
 
   { key: 'general', label: '일반', group: 'space', layout: 'stack', tip: '워크스페이스 이름과 기본 설정',
-    hint: '워크스페이스 전체에 적용됩니다.',
+    hint: '',
     parts: [
       { key: '@name', label: '이름과 아이콘', gate: null, aka: ['워크스페이스 설정', '아바타', '워크스페이스 이름', '색'] },
       { key: 'profile', label: '조직 정보', gate: 'profile', aka: ['조직 이름', '표시명', '게이트웨이 주소', '접속 주소', '시간대', '언어'] },
@@ -71,13 +71,13 @@ export const SETTINGS_MENUS: readonly SettingsMenu[] = [
   { key: 'members', label: '구성원', group: 'space', layout: 'stack', tip: '사람 초대와 권한', hint: '',
     parts: [
       { key: '@invite', label: '초대', gate: 'members', aka: ['초대 보내기', '다시 보내기', '공동 관리자', '내보내기'] },
-      { key: 'members-list', label: '구성원 목록', gate: 'members', aka: ['명부', '이름', '닉네임', '이메일', '역할', '권한', '개인 레이어', '비밀번호 초기화', '구성원 제거', '옛 권한 전환'] },
+      { key: 'members-list', label: '구성원 목록', gate: 'members', aka: ['명부', '이름', '닉네임', '이메일', '역할', '권한', '비밀번호 초기화', '구성원 제거', '옛 권한 전환'] },
     ] },
   { key: 'teams', label: '팀', group: 'space', layout: 'tabs', tip: '팀 만들기와 팀원',
-    hint: '팀을 만들고 팀원, 팀 안의 역할, 팀이 주는 권한을 정합니다.',
+    hint: '',
     parts: [{ key: 'teams', label: '팀', gate: 'members', aka: ['새 팀', '팀원', '리드', '팀 charter', '권한 그룹', '팀이 주는 권한'] }] },
   { key: 'record', label: 'AI 대화 기록', group: 'space', layout: 'stack', tip: 'AI와 나눈 대화를 모으고 보관하기',
-    hint: '무엇을 모으고, 얼마나 두고, 누가 볼지 정합니다.',
+    hint: '',
     parts: [
       { key: 'session-share', label: '대화 모으기', gate: 'session-share', aka: ['세션 공유', '대화 기록', '보관 기간', '이어받기', '열람'] },
       { key: 'record-scope', label: '기록 범위', gate: 'agent-assets', cap: 'edit', aka: ['기록할 폴더', '라이블리를 켤 폴더', '제외 폴더'] },
@@ -90,36 +90,37 @@ export const SETTINGS_MENUS: readonly SettingsMenu[] = [
     parts: [
       { key: 'login-idp', label: '회사 로그인', gate: 'login-idp', aka: ['로그인 · 회사 계정', 'SSO', 'OIDC', 'Google 로그인', '자동 가입', '도메인'] },
       { key: 'tokens', label: '접속 토큰', gate: 'member-access', aka: ['구성원 권한 관리', '토큰 발급', '토큰 폐기', 'CLI', '만료'] },
-      { key: 'profiles', label: 'AI 실행 계정', gate: 'member-access', aka: ['중앙 컴퓨터 계정', '프로필', '격리', 'Claude 로그인 상태'] },
+      { key: 'profiles', label: 'AI 실행 계정', gate: 'member-access', aka: ['중앙 컴퓨터 계정', '프로필', '격리', 'Claude 로그인 상태', '공용 AI 계정', '서비스 계정'] },
     ] },
   { key: 'tools', label: 'AI 도구', group: 'admin', layout: 'tabs', tip: 'AI가 쓸 외부 도구와 앱 등록',
-    hint: 'AI가 쓸 수 있는 외부 도구와 앱을 등록하고, 접속에 필요한 로그인을 관리합니다.',
+    hint: '',
     parts: [
       { key: 'tools-proxy', label: '직접 등록한 도구', gate: 'tools', cap: 'runtime', aka: ['사내 API 도구', 'API', '외부 호출 허용 주소', '안전범위', 'allowlist'] },
-      { key: 'tools-builtin', label: '기본 제공 도구', gate: 'tools', cap: 'runtime', aka: ['기본 도구', '도구 켜고 끄기'] },
       { key: 'mcp', label: '외부 도구 서버', gate: 'tools', cap: 'edit', aka: ['MCP', 'MCP 서버', '도구 서버 등록', '프리셋'] },
       { key: 'credentials', label: '공용 로그인', gate: 'credentials', aka: ['서비스 로그인 (조직)', '조직 공용 계정', 'API 키', '자격', '금고'] },
       { key: 'ai-connectors', label: 'Claude 커넥터', gate: 'member-access', aka: ['커넥터', '구성원 Claude 앱', '커넥터 허용'] },
     ] },
   { key: 'assets', label: '스킬과 훅', group: 'admin', layout: 'tabs', tip: '구성원의 AI에 설치할 스킬과 자동 실행',
-    hint: '구성원의 AI에 설치할 스킬과, 정해진 시점에 자동으로 실행되는 훅을 정합니다.',
+    hint: '',
     parts: [
       { key: 'harness-assets', label: '스킬', gate: 'agent-assets', aka: ['스킬 · 서브에이전트 · 커맨드', '서브에이전트', '커맨드', '배포', '승인', '위험도'] },
       { key: 'custom-hooks', label: '훅', gate: 'agent-assets', aka: ['커스텀 훅', '코드', '자동 실행'] },
     ] },
   { key: 'audit', label: '사용 기록', group: 'admin', layout: 'tabs', tip: '누가 무엇을 쓰고 바꿨는지',
-    hint: '누가 무엇을 썼고 무엇을 바꿨는지 봅니다. 옛 이름은 감사 로그입니다.',
+    hint: '',
     parts: [
       { key: 'tool-usage', label: 'AI 도구 호출', gate: 'audit', aka: ['감사 로그', 'MCP 호출 통계', '호출 기록', '실패'] },
       { key: 'org-audit', label: '관리 변경', gate: 'audit', aka: ['변경 감사 로그', '이전 값', '바뀐 값'] },
       { key: 'db-audit', label: '데이터베이스 조회', gate: 'audit', aka: ['DB 조회', 'DB 접근 감사', '쿼리'] },
     ] },
   { key: 'server', label: '서버', group: 'admin', layout: 'tabs', tip: '서버 상태, 저장 공간, 경보',
-    hint: '직접 설치한 곳에서만 보입니다. 매니지드에서는 라이블리가 관리합니다.',
+    hint: '',
     parts: [
-      { key: 'storage', label: '상태와 저장 공간', gate: 'storage', aka: ['컴퓨팅 리소스', '메모리', 'PTY', '디스크', '경보 알림', '웹훅', '정리', '회수', '구성원 컴퓨터'] },
+      { key: 'server-state', label: '상태', gate: 'storage', aka: ['컴퓨팅 리소스', '메모리', '스왑', 'PTY', '디스크', '로그 파일', '게이트웨이 로그'] },
       { key: 'sessions', label: '실행 중인 세션', gate: 'sessions', aka: ['세션 회수', '세션 종료', 'AI 세션'] },
-      { key: 'logs', label: '로그', gate: 'logs', aka: ['게이트웨이 로그', '회전', '보관 상한'] },
+      { key: 'server-rules', label: '종료 규칙', gate: 'storage', aka: ['세션 정리', '자동 종료', 'MemoryHigh', 'MemoryMax', '맡긴 작업'] },
+      { key: 'server-disk', label: '저장 공간', gate: 'storage', aka: ['저장소', '프로젝트 폴더', '정리', '회수', '로그', '로그 보관', '회전', '보관 상한'] },
+      { key: 'server-alert', label: '경보', gate: 'storage', aka: ['경보 알림', '웹훅', '경고 기준', '위험 기준'] },
     ] },
 ];
 
@@ -132,12 +133,14 @@ export const SETTINGS_ME: ReadonlyArray<{ tab: SettingsMeTab; label: string; aka
   { tab: 'notify', label: '알림', aka: ['배너', '푸시', '언급', '댓글', '소리'] },
   { tab: 'aiacct', label: 'AI 계정', aka: ['Claude', 'ChatGPT', 'Codex', '로그인', '토큰 붙여넣기', '중앙 컴퓨터 로그인'] },
   { tab: 'ai', label: 'AI 개인화', aka: ['역할', '호칭', '개발 이해도', '말투', '언어', '추가 메모', '개인 규칙'] },
+  { tab: 'secret', label: '비밀값', aka: ['환경변수', '시크릿', 'API 키', '토큰', 'env', '샌드박스'] },
 ];
 
 /** 찾기가 다른 화면으로 보내는 것. 설정에서 앱으로 옮긴 둘과, 이미 다른 자리에 있던 것. */
 export const SETTINGS_ELSEWHERE: ReadonlyArray<{ label: string; where: string; href: string; aka: readonly string[]; gate?: string }> = [
-  { label: '자동화', where: '앱', href: '#/automation', gate: 'automation', aka: ['스케줄', '예약 실행', '크론', '상시 에이전트', '상시 세션'] },
+  { label: '자동화', where: '앱', href: '#/automation', gate: 'automation', aka: ['예약', '스케줄', '예약 실행', '크론', '항상 켜 두는 AI', '상시 에이전트', '상시 세션'] },
   { label: '미리보기', where: '앱', href: '#/previews', gate: 'preview-envs', aka: ['미리보기 환경', '스테이지', '스택 프로필'] },
+  { label: '기본 제공 도구', where: '수집 · 증류', href: '#/context/deliver/builtin', gate: 'tools', aka: ['기본 도구', '도구 켜고 끄기', '빌트인'] },
   { label: '코드 저장소', where: '가져오기', href: '#/connect/_git', aka: ['레포', 'git', 'github', 'SSH 키'] },
   { label: '데이터베이스', where: '가져오기', href: '#/connect/_db', aka: ['DB 데이터소스', '테이블 범위', '마스킹'] },
   { label: '외부 앱 연결', where: '가져오기', href: '#/connect', aka: ['외부 서비스 관리', '슬랙', '노션', '구글', '클릭업'] },
@@ -160,12 +163,14 @@ const ALIAS: Record<string, { menu: SettingsMenuKey; part?: string; add?: boolea
   'safety': { menu: 'tools', part: 'tools-proxy' },
   'tools': { menu: 'tools' },
   'audit': { menu: 'audit' },
+  'storage': { menu: 'server', part: 'server-state' },
+  'logs': { menu: 'server', part: 'server-disk' },
 };
 const ME: Record<string, SettingsMeTab> = { 'me-profile': 'profile', 'me-ai': 'aiacct' };
 const ROUTE: Record<string, string> = {
   'me-logins': '#/connect',
   'automation': '#/automation', 'cron': '#/automation', 'managed-sessions': '#/automation/sessions',
-  'preview-envs': '#/previews',
+  'preview-envs': '#/previews', 'tools-builtin': '#/context/deliver/builtin',
 };
 
 /** 해시가 설정 주소인가. 탭으로 만들지 않고 창으로 연다(v2/main.ts). */

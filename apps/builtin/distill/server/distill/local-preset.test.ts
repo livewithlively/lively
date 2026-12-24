@@ -44,4 +44,14 @@ t("형식: 출처 한 줄·자료 id 나열 금지·인용 규칙", () => {
 });
 t("잡 id 는 증류기 전용 네임스페이스", () => { assert.equal(LOCAL_DISTILL_JOB_ID, "distill-local-files"); });
 
+{
+  const { currentTenant, itemsPool, withTenant } = await import("../core.js"), { ensureLocalFilesDistillerOnce } = await import("./local-preset.js");
+  const asked: string[] = [], pool = itemsPool as unknown as { query: unknown }, real = pool.query;
+  pool.query = async () => { asked.push(currentTenant()?.slug ?? ""); return { rows: [{ key: LOCAL_DISTILLER_KEY, enabled: false }], rowCount: 1 }; };
+  try { for (const w of ["a", "b", "a"]) await withTenant({ id: `ws-${w}`, slug: w }, () => ensureLocalFilesDistillerOnce("someone")); } finally { pool.query = real; }
+  t("첫 업로드 때의 준비 — 워크스페이스마다 한 번씩이고, 같은 워크스페이스에서는 다시 하지 않는다", () => {
+    assert.deepEqual([...new Set(asked)], ["a", "b"]); assert.ok(!asked.join("").endsWith("a"));
+  });
+}
+
 console.log(`\n${pass} passed (local-files 증류기 프리셋)`);

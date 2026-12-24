@@ -1683,7 +1683,7 @@ curl -fsSL {{origin}}/cli | sh
 lively work-root add
 \`\`\`
 
-그 폴더에서 끄려면 \`lively work-root remove\` 를 실행합니다. 관리자가 넣은 폴더는 지워지지 않고 내 컴퓨터에서만 꺼집니다. 방식은 관리자가 「관리 ▸ AI 능력 ▸ 스킬 · 훅 ▸ 기록 범위」에서 바꿉니다.
+그 폴더에서 끄려면 \`lively work-root remove\` 를 실행합니다. 관리자가 넣은 폴더는 지워지지 않고 내 컴퓨터에서만 꺼집니다. 적용 범위는 관리자가 「전체 설정」의 「AI 대화 기록」에서 바꿉니다.
 
 \`lively scope\` 나 \`lively status\` 의 기록 범위 줄에서 지금 폴더가 켜져 있는지 확인합니다.
 

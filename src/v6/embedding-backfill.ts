@@ -8,6 +8,7 @@
 //  재진입/재실행 안전: 기본 모드는 embedding_vector IS NULL 잔여만 집어 갱신 → 중단/재실행해도 채운 행은 안 건드린다.
 //  config: org_runtime_config.embedding_config(DB) 우선, 비면 env(EMBEDDINGS_*) 시드 — 모든 타깃 공유(같은 모델·차원).
 import { boundTenantId, itemsPool } from "../db/client.js";
+import { perTenantState } from "../org/tenant-context.js";
 import {
   type EmbeddingConfig,
   type EmbeddingProvider,
@@ -292,10 +293,10 @@ export interface BackfillJob {
   finishedAt: string | null;
 }
 
-const jobs = new Map<string, BackfillJob>();
+const allJobs = perTenantState(() => new Map<string, BackfillJob>());
 
 export function getBackfillJob(target: EmbeddingTarget = KNOWLEDGE_TARGET): BackfillJob | null {
-  return jobs.get(target.name) ?? null;
+  return allJobs().get(target.name) ?? null;
 }
 
 // 잡 시작(fire-and-forget). 같은 타깃이 이미 돌면 started:false. 진행은 getBackfillJob(target) 폴링.
@@ -303,7 +304,7 @@ export function startBackfillJob(
   mode: BackfillMode = "pending",
   target: EmbeddingTarget = KNOWLEDGE_TARGET,
 ): { started: boolean; job: BackfillJob | null } {
-  const existing = jobs.get(target.name);
+  const jobs = allJobs(), existing = jobs.get(target.name);
   if (existing?.running) return { started: false, job: existing };
   const job: BackfillJob = {
     target: target.name, running: true, mode, total: 0, done: 0, embedded: 0, model: null, reason: null,
@@ -335,41 +336,48 @@ export function startBackfillJob(
 //   대량 스톡 드레인이 sync 런을 수십 분 붙들어 커서 전진·run 하트비트를 위협한다(그래서 미러는 리셋만 하고 떠난다).
 //  비용 가드: provider off=설정 1회 조회 후 즉시 반환 · pending 0=카운트 쿼리만 · 스윕/잡 중복=자체 거부.
 //  타깃 순차 — CPU 임베딩 백엔드(bge-m3 등)에서 두 잡이 동시에 돌아 요청당 시간이 늘어나 타임아웃에 가까워지는 것 방지.
-let sweepRunning = false;
+//  워크스페이스가 여럿이면 차례로 돈다 — 겹친 쪽을 버리면 작은 워크스페이스가 큰 워크스페이스에 밀려 굶는다. 같은 워크스페이스의 것은 하나만 줄에 선다.
+const autoSweep = perTenantState(() => ({ queued: false, nudged: false }));
+let sweepTurn: Promise<unknown> = Promise.resolve(), sweepsInLine = 0;
 export async function runAutoBackfillSweep(): Promise<void> {
-  if (sweepRunning) return;
-  sweepRunning = true;
-  try {
-    // #1060 — 일시중지면 스윕 자체가 no-op. DB 를 읽어 캐시 재수화(부팅 스윕이 영속 상태를 픽업) 후 게이트한다.
-    //  이 한 곳이 4개 자동 트리거(부팅 30초·10분 주기·connector_sync 완료 후·쓰기 nudge)의 공통 급소 — 전부 여기로 수렴한다.
-    if (await refreshBackfillPausedFromDb()) return;
-    const cfg = await resolveConfigFromDb();   // #1059 메모리 게이트가 cfg.backfill_min_available_mb 를 읽으므로 변수로 보관
-    const provider = resolveEmbeddingProvider(cfg);
-    if (!provider) return;
-    // G2(#1059) 백필 pre-flight 메모리 게이트 — 임베딩 백엔드 로드(예: Ollama bge-m3 ~3.3GB)가 세션 baseline 과
-    //  겹쳐 물리 초과→OOM 스래싱 되던 것(고객사 A 2026-07-21)을 사전 회피. 가용 메모리가 임계 미만이면 이번 스윕을
-    //  건너뛴다 — pending 은 DB 에 남아(embedding_vector IS NULL) 다음 주기(10분)·nudge 스윕이 여유 생기면 흡수(재진입 안전).
-    //  0=비활성(무회귀). 수동 백필(startBackfillJob = 관리탭 버튼)은 사용자 명시 의도라 게이트하지 않는다 — 자동 스윕만.
-    const minMb = cfg.backfill_min_available_mb;
-    if (minMb > 0) {
-      const availMb = await memAvailableMb();
-      if (availMb < minMb) {
-        console.warn(`[embedding] 자동 백필 스윕 보류 — 가용메모리 ${availMb}MB < 임계 ${minMb}MB (pending 유지, 다음 주기 재시도)`);
-        return;
-      }
+  const own = autoSweep();
+  if (own.queued) return;
+  own.queued = true;
+  const behind = sweepsInLine++ > 0;
+  const mine = sweepTurn.then(autoSweepOnce).finally(() => { sweepsInLine--; own.queued = false; });   // 부른 쪽의 문맥으로 이어진다
+  sweepTurn = mine.catch(() => undefined);   // 하나가 실패해도 뒤의 것은 제 차례에 돈다
+  if (!behind) return mine;
+  //  앞에 다른 워크스페이스가 있으면 차례만 잡고 돌아간다 — 기다리면 함께 쓰는 정비 칸(scheduler/system-work)을 쥔 채 서서 다른 정비까지 멈춘다.
+  mine.catch((e) => console.warn(`[embedding] 차례를 기다린 자동 채우기 실패: ${(e as Error)?.message ?? e}`));
+}
+async function autoSweepOnce(): Promise<void> {
+  // #1060 — 일시중지면 스윕 자체가 no-op. DB 를 읽어 캐시 재수화(부팅 스윕이 영속 상태를 픽업) 후 게이트한다.
+  //  이 한 곳이 4개 자동 트리거(부팅 30초·10분 주기·connector_sync 완료 후·쓰기 nudge)의 공통 급소 — 전부 여기로 수렴한다.
+  if (await refreshBackfillPausedFromDb()) return;
+  const cfg = await resolveConfigFromDb();   // #1059 메모리 게이트가 cfg.backfill_min_available_mb 를 읽으므로 변수로 보관
+  const provider = resolveEmbeddingProvider(cfg);
+  if (!provider) return;
+  // G2(#1059) 백필 pre-flight 메모리 게이트 — 임베딩 백엔드 로드(예: Ollama bge-m3 ~3.3GB)가 세션 baseline 과
+  //  겹쳐 물리 초과→OOM 스래싱 되던 것(고객사 A 2026-07-21)을 사전 회피. 가용 메모리가 임계 미만이면 이번 스윕을
+  //  건너뛴다 — pending 은 DB 에 남아(embedding_vector IS NULL) 다음 주기(10분)·nudge 스윕이 여유 생기면 흡수(재진입 안전).
+  //  0=비활성(무회귀). 수동 백필(startBackfillJob = 관리탭 버튼)은 사용자 명시 의도라 게이트하지 않는다 — 자동 스윕만.
+  const minMb = cfg.backfill_min_available_mb;
+  if (minMb > 0) {
+    const availMb = await memAvailableMb();
+    if (availMb < minMb) {
+      console.warn(`[embedding] 자동 백필 스윕 보류 — 가용메모리 ${availMb}MB < 임계 ${minMb}MB (pending 유지, 다음 주기 재시도)`);
+      return;
     }
-    for (const target of [KNOWLEDGE_TARGET, PROJECT_TARGET, CATEGORY_TARGET, SESSION_CARD_TARGET, COLLECT_UNIT_TARGET]) {
-      if (isBackfillPaused()) break; // 스윕 도중 일시중지되면 남은 타깃으로 넘어가지 않는다(실행 중 잡은 shouldStop 으로 이미 중단).
-      await purgeExcludedVectors(target);   // #5169 — 채울 것이 없어 잡을 안 띄우는 스윕에서도 걷는다
-      let pending = 0;
-      try { pending = (await countEmbeddingBacklog(target)).pending; } catch { continue; }
-      if (pending === 0) continue;
-      const { started, job } = startBackfillJob("pending", target);
-      if (!started || !job) continue;
-      while (job.running) await new Promise((r) => setTimeout(r, 2_000));
-    }
-  } finally {
-    sweepRunning = false;
+  }
+  for (const target of [KNOWLEDGE_TARGET, PROJECT_TARGET, CATEGORY_TARGET, SESSION_CARD_TARGET, COLLECT_UNIT_TARGET]) {
+    if (isBackfillPaused()) break; // 스윕 도중 일시중지되면 남은 타깃으로 넘어가지 않는다(실행 중 잡은 shouldStop 으로 이미 중단).
+    await purgeExcludedVectors(target);   // #5169 — 채울 것이 없어 잡을 안 띄우는 스윕에서도 걷는다
+    let pending = 0;
+    try { pending = (await countEmbeddingBacklog(target)).pending; } catch { continue; }
+    if (pending === 0) continue;
+    const { started, job } = startBackfillJob("pending", target);
+    if (!started || !job) continue;
+    while (job.running) await new Promise((r) => setTimeout(r, 2_000));
   }
 }
 
@@ -567,17 +575,17 @@ async function purgeExcludedVectors(target: EmbeddingTarget): Promise<void> {
 }
 
 // nudge — 방금 생긴 pending 을 10분 주기 스윕까지 안 기다리고 곧(디바운스) 드레인한다. arm-once(고정 지연):
-//  버스트(대량 저장·연속 편집)는 지연창 안에서 한 번의 스윕으로 합쳐지고, 스윕은 단일비행(sweepRunning)이라 겹치면
+//  버스트(대량 저장·연속 편집)는 지연창 안에서 한 번의 스윕으로 합쳐지고, 스윕은 워크스페이스마다 하나(autoSweep)라 겹치면
 //  자체 거부한다. 실행 중 스윕은 pending IS NULL 을 0행까지 재조회하므로 창 사이에 새로 생긴 pending 도 흡수한다.
 //  ⚠ 게이트웨이 프로세스 전용 실효 — run-sync 서브프로세스에서 스윕을 돌리지 않으려 그 경로(flushProjectEmbeds)는
 //   nudge=false 로 부른다(리셋만; 게이트웨이 post-sync 스윕이 드레인). unref 로 타이머가 프로세스를 붙잡지 않는다.
-let nudgeArmed = false;
 const NUDGE_DELAY_MS = 1000;
 export function nudgeAutoBackfill(): void {
-  if (nudgeArmed) return; // 이미 예약됨 — 합친다
-  nudgeArmed = true;
-  const t = setTimeout(() => { nudgeArmed = false; void runAutoBackfillSweep(); }, NUDGE_DELAY_MS);
+  const own = autoSweep();
+  if (own.nudged) return; // 이미 예약됨 — 합친다
+  own.nudged = true;
+  const t = setTimeout(() => { own.nudged = false; void runAutoBackfillSweep(); }, NUDGE_DELAY_MS);
   t.unref?.();
 }
 /** 시험 전용 — 걸어 둔 nudge 도 도는 자동 스윕도 없나. 앞 단계 저장이 깨운 스윕(NUDGE_DELAY_MS 뒤)이 다음 단계의 측정과 겹치지 않게 기다릴 때 쓴다. */
-export function __autoBackfillIdle(): boolean { return !nudgeArmed && !sweepRunning; }
+export function __autoBackfillIdle(): boolean { const own = autoSweep(); return !own.nudged && !own.queued; }

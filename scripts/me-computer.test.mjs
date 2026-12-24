@@ -689,7 +689,8 @@ async function PAGE_MAIN() {
   // W1 — 웹(다리 없음): 목록과 안내만
   const keepBridge = window.livelyDesktop; delete window.livelyDesktop; resetNodes();
   const s1 = count("state"); await mount(); await sleep(20);
-  R.w1 = { rows: host.querySelectorAll(".v2mc-pc").length, note: !!host.querySelector(".v2mc-webnote"), tools: host.querySelectorAll(".v2mc-tool").length,
+  //  #6702 — 웹에서 이 PC 설정이 어디 있는지 알리는 글은 제목 옆 ? 로 옮겼다(본문에 문장을 깔지 않는다).
+  R.w1 = { rows: host.querySelectorAll(".v2mc-pc").length, note: /그 컴퓨터의 라이블리 앱에서 바꿉니다/.test(host.querySelector(".v2me-pane")?.dataset.hint || ""), tools: host.querySelectorAll(".v2mc-tool").length,
     switches: host.querySelectorAll("input[data-sw]").length, tag: host.querySelectorAll(".v2mc-tag").length, stateCalls: count("state") - s1, menus: host.querySelectorAll("[data-menu]").length };
 
   // W6 — 잠자기 선택지(#6555): 배터리 없음 확인 = 둘 · 노트북 · 모름(옛 연결 프로그램) = 셋 · 데스크톱 그림 · 고르면 그 모드를 보낸다
@@ -863,9 +864,9 @@ t("W6c 시작에 실패한 데스크톱의 [다시 시도] — 예전의 «항�
   assert.deepEqual(R.w6.retry.post, [["pc-desk-fail", { mode: "ac" }]]);
   assert.equal(R.w6.retry.dialogs, 0, "배터리 없는 컴퓨터에 «배터리 사용 중에도» 확인 창을 띄운다");
 });
-t("W7 ★ 섹션 설명과 물음표(원준 2026-12-18) — 섹션 설명은 하는 일 · 잠자기 문장은 물음표 맨 위 · 선택지 전부와 지금 설정 하나 · 그 기기의 주의와 할 일", () => {
+t("W7 ★ 섹션 설명과 물음표(원준 2026-12-18 · 2026-12-24 시안) — 제목 옆 ? 는 켜 두는 까닭과 이 PC 설정이 있는 곳 · 잠자기 문장은 물음표 맨 위 · 선택지 전부와 지금 설정 하나 · 그 기기의 주의와 할 일", () => {
   const INTRO = "다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 설정하세요.";
-  assert.equal(R.w7.hint, "라이블리에 연결한 컴퓨터를 관리합니다.");
+  assert.equal(R.w7.hint, "다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 두세요. AI 도구 연결과 자동 시작은 그 컴퓨터의 라이블리 앱에서 바꿉니다.");
   const { desk, lap } = R.w7;
   for (const h of [desk, lap]) { assert.equal(h.before, true, "누르기 전부터 열려 있다"); assert.equal(h.open, true, "눌러도 안 열린다"); assert.equal(h.intro, INTRO); assert.equal(h.nowTag, 1); }
   //  윈도우 데스크톱(최신 대기를 쓰는 PC · 예전에 고른 «항상»): 둘 · 지금 «방지» · 덮개 없음 · «이 PC는» + 할 일

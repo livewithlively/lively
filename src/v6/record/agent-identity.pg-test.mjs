@@ -12,7 +12,7 @@
 //   N5 이어진 구성원 행이 없어짐 → 다음 보장이 같은 id 로 다시 만든다 · 관리자 역할을 받아 있음 → 이름 바꾸기가 서고 역할은 구성원으로 내린다
 //   I4 · S10 물러남 · 멈춤 → 구성원 inactive → 그 토큰 거절 · 되살리면 active → 토큰 통과
 //   I5 이어진 구성원 — 관리자 역할 · 종류 바꾸기 · 지우기 · 사람용 토큰 발급 거절
-//   S11 팀의 access_role(admin)로 들어온 관리 권한 — 사람에게는 실리고(배선) 에이전트 작업 토큰에서는 빠진다(scope · 권한)
+//   S11 팀의 access_role(admin)로 들어온 관리 권한 — 사람에게는 실리고(배선) 에이전트 작업 토큰에서는 빠진다(scope · 권한 — 하네스 설정은 보기만 남는다)
 //   T1 에이전트 작업 토큰(작업 행 · 실제 배선 mintMcpToken) — appId 없음 · 상한 있음 · 신원 = 에이전트 구성원 · 작업 허락 통과(멈추면 409)
 //   T2 사람 구성원 토큰에 상한 — 발급 거절 · 앱이 지워진 상한 토큰 행은 검증 거절
 //   T3 상한 밖 도구는 403 · 안 도구는 통과
@@ -281,9 +281,9 @@ try {
   for (const m of ["agent-id-a", MATE]) await sql(`INSERT INTO team_member(team_id, member_id) VALUES ($1::int, $2)`, [tadm, m]);
   const mateTok = (await mintToken({ userId: MATE, memberId: MATE, scopes, followMemberScopes: true, label: "device-cli" }, "pgt")).token;
   const vMate = await verifyDbToken(mateTok), vAgent = await verifyDbToken(agentTok);
-  chk("S11 팀의 관리 역할 — 사람 토큰에는 실리고(배선) 에이전트 작업 토큰에서는 admin · runtime scope 와 위험 권한이 빠진다",
+  chk("S11 팀의 관리 역할 — 사람 토큰에는 실리고(배선) 에이전트 작업 토큰에서는 admin · runtime scope 와 위험 권한이 빠진다. 하네스 설정은 구성원처럼 보기까지만이다(#6818)",
     vMate?.grants?.admin != null && vAgent && !vAgent.scopes.includes("admin") && !vAgent.scopes.includes("runtime")
-      && !["admin", "secrets", "harness"].some((k) => vAgent.grants?.[k] != null),
+      && !["admin", "secrets"].some((k) => vAgent.grants?.[k] != null) && [undefined, null, "read"].includes(vAgent.grants?.harness),
     { mate: vMate?.grants, agent: { scopes: vAgent?.scopes, grants: vAgent?.grants } });
   await sql(`DELETE FROM team_member WHERE team_id = $1::int`, [tadm]);
 

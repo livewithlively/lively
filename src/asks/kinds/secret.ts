@@ -5,8 +5,9 @@
 //  계약:
 //   - 값은 대화 · 트랜스크립트 · 모델 컨텍스트 어디에도 안 남는다(result · say 에도 없다).
 //   - 넣을 자리는 **서버가 저장해 둔 요청**에서만 온다 — 브라우저가 대상을 바꿔 보낼 수 없다.
-//   - 넣을 자리는 셋 중 하나 — 수집기의 시크릿 칸(collector_id + field) · 요청자 **본인 금고** 칸(vault_kind + vault_scope) ·
-//     **DB 소스의 접속 비밀번호**(db_source — #5999, 조직 금고의 그 소스 전용 칸 · DB 소스를 등록할 수 있는 사람만).
+//   - 넣을 자리는 넷 중 하나 — 수집기의 시크릿 칸(collector_id + field) · 요청자 **본인 금고** 칸(vault_kind + vault_scope) ·
+//     **DB 소스의 접속 비밀번호**(db_source — #5999, 조직 금고의 그 소스 전용 칸 · DB 소스를 등록할 수 있는 사람만) ·
+//     요청자 본인의 **비밀값**(env — #6811, 그 사람의 모든 샌드박스 세션에 환경변수나 파일로 들어간다).
 //  판정(어디에 넣어도 되나 · 아직 물어야 하나)은 순수 모듈 org/delivery/liv-secret.ts 가 한다 — 여기는 그 결과를 옮긴다.
 //  종전(#1631)엔 리브 도구(me_liv_ask_secret · me_liv_put_secret)였다. 어느 세션이든 쓰게 풀면서(#5713) 이리로 옮겼다 — 판정은 그대로다.
 import { z } from "zod";
@@ -14,8 +15,9 @@ import { HttpError } from "../../http-error.js";
 import { logger } from "../../log.js";
 import {
   askTargetVerdict, askStillOpen, askTargetChoice, vaultAskVerdict, vaultAskLabel, livSecretPutPlan,
-  vaultScopeVerdict, vaultAskDest, vaultKindName, dbSourceAskVerdict, dbSourceAskDest, type VaultSlot, type LivAskLike,
+  vaultScopeVerdict, vaultAskDest, vaultKindName, dbSourceAskVerdict, dbSourceAskDest, sessionSecretAskDest, type VaultSlot, type LivAskLike,
 } from "../../org/delivery/liv-secret.js";
+import { sessionSecretNameProblem, type SessionSecretType } from "../../org/credentials/session-secret-rules.js";
 import { HOST_SCOPED_KINDS, RESERVED_KIND_MESSAGE } from "../../org/credentials/member-secret-rules.js";
 import { permits, type GrantHolder } from "../../auth/permissions.js";
 import { needFor } from "../../capabilities/permission-map.js";
@@ -25,7 +27,7 @@ import { clip, type AskKind } from "../kinds.js";
 export interface SecretAskPayload {
   at: string;
   kind?: "secret";
-  target?: "collector" | "vault" | "db_source";
+  target?: "collector" | "vault" | "db_source" | "session_secret";
   collector_id?: number;
   field?: string;
   vault_kind?: string;
@@ -34,6 +36,9 @@ export interface SecretAskPayload {
   db_source?: string;
   /** 요청을 걸 때 그 소스의 접속 호스트 — 카드가 사람에게 보여 준 곳. 값을 넣는 순간의 호스트가 이것과 다르면 저장하지 않는다. */
   db_host?: string;
+  /** 비밀값의 이름(#6811) — target 이 session_secret 일 때. env_file 이면 값을 파일로 두고 환경변수에는 그 경로를 넣는다(카드는 여러 줄을 받는다). */
+  env?: string;
+  env_file?: boolean;
   /** 사람에게 보일 것. label = 칸 이름, why = 왜 필요한지 한 줄, hint = 값이 어떻게 생겼는지. */
   label: string;
   why?: string;
@@ -64,7 +69,7 @@ export async function vaultSecretAsk(userId: string, input: Record<string, unkno
   if (!v.ok) {
     if (v.reason === "admin-only") throw new HttpError(403, "그 자격은 본인이 넣을 수 없습니다 — 관리자가 통합 자격으로만 넣습니다");
     //  예약 kind(DB 소스 비밀번호 등)는 본인 금고 칸으로 받지 않는다 — 전용 자리(db_source)로 건다.
-    if (v.reason === "reserved") throw new HttpError(400, `${RESERVED_KIND_MESSAGE}(vault_kind 가 아니라 db_source 로 주세요)`);
+    if (v.reason === "reserved") throw new HttpError(400, `${RESERVED_KIND_MESSAGE}(vault_kind 가 아니라 db_source 나 env 로 주세요)`);
     if (v.reason === "no-master-key") throw new HttpError(409, "이 게이트웨이는 자격을 안전하게 보관할 수 없습니다(마스터키 미설정) — 운영자에게 알려주세요");
     throw new HttpError(400, v.reason === "no-kind" ? "vault_kind 가 필요합니다"
       : v.reason === "bad-kind" ? "vault_kind 형식 오류(소문자·숫자·_ 1~40자)" : "vault_scope 형식 오류(영숫자·._:- 120자 이내)");
@@ -172,7 +177,34 @@ export const realDbSourceAskDeps: DbSourceAskDeps = {
   },
 };
 
-/** 화면이 보낸 값 저장의 의존(시험 seam) — 실제 구현은 아래 realPutDeps. ⚠ 값은 저장 함수 셋에만 건넨다. */
+// ── 비밀값(#6811) ────────────────────────────────────────────────────────────────────
+/** 비밀값 요청의 의존(시험 seam) — slot = 그 이름의 칸(이미 값이 있으면 카드가 «바꿉니다» 를 말한다). 없으면 null. */
+export interface SessionSecretAskDeps {
+  secretsEnabled: () => Promise<boolean>;
+  slot: (userId: string, name: string) => Promise<{ has_secret: boolean; updated_at?: string | null } | null>;
+}
+
+/** 요청자 본인의 비밀값을 요청한다 — 판정(이름 · 마스터키) → 저장 위치 문장. 거절은 HttpError 로 던진다. */
+export async function sessionSecretAsk(userId: string, input: Record<string, unknown>, d: SessionSecretAskDeps): Promise<SecretAskPayload> {
+  const name = String(input.env).trim(), type: SessionSecretType = input.env_file === true ? "file" : "env";
+  const bad = sessionSecretNameProblem(name);
+  if (bad) throw new HttpError(400, bad);
+  if (!(await d.secretsEnabled())) throw new HttpError(409, "이 게이트웨이는 자격을 안전하게 보관할 수 없습니다(마스터키 미설정) — 운영자에게 알려주세요");
+  return {
+    at: new Date().toISOString(), kind: "secret", target: "session_secret", env: name, env_file: type === "file",
+    label: clip(input.label, 80) ?? name,
+    why: clip(input.why, 300),
+    hint: clip(input.hint, 120),
+    dest: sessionSecretAskDest(name, type, !!(await d.slot(userId, name))?.has_secret),
+  };
+}
+
+export const realSessionSecretAskDeps: SessionSecretAskDeps = {
+  secretsEnabled: async () => (await import("../../org/credentials/secret-box.js")).secretsEnabled(),
+  slot: async (userId, name) => (await import("../../org/credentials/session-secret.js")).sessionSecretSlot(userId, name),
+};
+
+/** 화면이 보낸 값 저장의 의존(시험 seam) — 실제 구현은 아래 realPutDeps. ⚠ 값은 저장 함수에만 건넨다. */
 export interface SecretPutDeps {
   /** 저장된 요청 — **대상은 여기서만** 읽는다. */
   getAsk: (userId: string) => Promise<LivAskLike | null | undefined>;
@@ -189,12 +221,17 @@ export interface SecretPutDeps {
   dbSourceHost: (name: string) => Promise<string | null>;
   /** (#5999) 조직 금고의 그 소스 칸에 넣고, 그 소스의 기억한 값 · 연결 풀을 비운다(다음 접속이 새 값으로 붙는다). */
   saveDbSourcePassword: (name: string, value: string, actor: string, host: string) => Promise<unknown>;
+  /** (#6811) 답한 것이 사람의 화면인가. */
+  onScreen: () => Promise<boolean>;
+  /** (#6811) 본인의 비밀값으로 저장한다 — 화면의 저장(me_session_secret_set)과 같은 함수다. */
+  saveSessionSecret: (memberId: string, i: { name: string; type: SessionSecretType; value: string }) => Promise<unknown>;
   log: (o: Record<string, unknown>, msg: string) => void;
 }
 
 export type SecretPutOut =
   | { ok: true; target: "vault"; vault_kind: string; vault_scope: string }
   | { ok: true; target: "db_source"; db_source: string }
+  | { ok: true; target: "session_secret"; env: string }
   | { ok: true; field: string };
 
 /**
@@ -242,12 +279,21 @@ export async function secretAskPut(userId: string, input: Record<string, unknown
     return { ok: true, target: "db_source", db_source: target.db_source };  // 값은 절대 되돌려주지 않는다
   }
 
+  if (target.target === "session_secret") {
+    //  화면의 저장(me_session_secret_set)과 같은 문이다 — 세션이 카드를 걸고 제 열쇠로 스스로 답하지 못한다.
+    if (!(await d.onScreen())) throw new HttpError(403, "비밀값은 사람이 화면에서 입력합니다", { body: { code: "human_only" } });
+    await d.saveSessionSecret(userId, { name: target.name, type: target.type, value });
+    d.log({ member: userId, name: target.name, type: target.type, source: "session-ask" }, "안전 입력칸으로 비밀값 저장");
+    await d.clearAsk(userId);
+    return { ok: true, target: "session_secret", env: target.name };  // 값은 절대 되돌려주지 않는다
+  }
+
   await d.saveCollectorSecret(target.collector_id, target.field, value, userId);
   await d.clearAsk(userId);
   return { ok: true, field: target.field };  // 값은 절대 되돌려주지 않는다
 }
 
-export const realPutDeps: Omit<SecretPutDeps, "getAsk" | "clearAsk" | "canManageDbSources"> = {
+export const realPutDeps: Omit<SecretPutDeps, "getAsk" | "clearAsk" | "canManageDbSources" | "onScreen"> = {
   vaultSlot: async (userId, kind, scope) => {
     const s = await import("../../org/credentials/member-secret-store.js");
     return s.getMemberSecretPublic(s.memberOwner(userId), kind, scope);
@@ -277,6 +323,16 @@ export const realPutDeps: Omit<SecretPutDeps, "getAsk" | "clearAsk" | "canManage
     forgetDbSecret(livelyRefOf(name));
     invalidatePool(name);
   },
+  saveSessionSecret: async (memberId, i) => {
+    const { saveSessionSecret, SessionSecretError } = await import("../../org/credentials/session-secret.js");
+    try {
+      return await saveSessionSecret(memberId, i, memberId);
+    } catch (e) {
+      //  저장소가 스스로 거절한 것(너무 김 · 50개를 넘음 · 금고 꺼짐)만 사람에게 옮긴다 — 그 문장에 값은 없다.
+      if (e instanceof SessionSecretError) throw new HttpError(e.code === "vault-off" ? 409 : 400, e.message);
+      throw e;
+    }
+  },
   log: (o, msg) => logger.info(o, msg),
 };
 
@@ -289,7 +345,10 @@ const secretInput = {
   db_source: z.string().optional().describe("DB 소스(org_db_source_upsert 의 name)의 **접속 비밀번호**를 받을 때 그 소스 이름. collector_id·field · vault_kind 와 함께 주지 않는다. " +
     "값은 워크스페이스 금고의 그 소스 전용 칸에 저장되고, 그 소스를 auth_ref \"lively:<소스 이름>\" 으로 등록하면 접속에 쓰인다. " +
     "DB 소스를 등록할 수 있는 관리자만 걸 수 있다(아니면 403). **소스를 먼저 등록한 뒤** 건다(org_db_source_upsert — 등록 전이면 409): 카드가 그 비밀번호가 갈 접속 호스트를 사람에게 보여 준다. 요청한 뒤 그 소스의 주소가 바뀌면 값은 저장되지 않는다."),
-  label: z.string().optional().describe("칸 이름 — 사람이 읽는다. 없으면 프리셋 라벨(본인 금고면 자격 종류)."),
+  env: z.string().optional().describe("명령줄 도구가 환경변수로 읽는 값(예: NPM_TOKEN)을 받을 때 그 이름. 그 사람의 비밀값으로 저장되어 앞으로 여는 모든 샌드박스 세션에 들어간다. " +
+    "이미 떠 있는 이 세션에서는 `lively env -- <명령>` 으로 쓴다(샌드박스 세션에서만 — 그 사람의 컴퓨터에서 바로 도는 세션은 그 컴퓨터의 설정을 쓴다). 값을 출력하지 마라 — 대화 기록에 남는다. 다른 자리와 함께 주지 않는다. 세션이 쓰는 이름(PATH · LIVELY_* 등)은 거절된다."),
+  env_file: z.boolean().optional().describe("env 와 함께. true 면 값을 파일로 두고 환경변수에는 그 경로를 넣는다(서비스 계정 키 · 인증서처럼 여러 줄인 것)."),
+  label: z.string().optional().describe("칸 이름 — 사람이 읽는다. 없으면 프리셋 라벨(본인 금고면 자격 종류 · 비밀값이면 그 이름)."),
   why: z.string().optional().describe("왜 필요한지 한 줄. 이유를 모르면 사람은 겁이 나서 멈춘다."),
   hint: z.string().optional().describe("값이 어떻게 생겼는지(예: ntn_ 로 시작하는 긴 문자열)."),
   cancel: z.boolean().optional().describe("true 면 이 세션에서 걸어 둔 자격 요청을 내린다."),
@@ -306,9 +365,10 @@ export const secretAskKind: AskKind = {
       "⚠ 시크릿을 대화로 받지 마라. 사람에게 다른 탭 · 메뉴로 가라고 하지도 마라. " +
       "사람이 웹의 세션 화면을 보고 있으면 그 자리에서 끝난다. 로컬 터미널처럼 그 화면이 안 보이는 자리면 응답의 url 을 사람에게 주고 «이 링크에서 넣어 주세요» 라고 하라 — 누르면 그 입력칸으로 바로 간다. " +
       "값은 화면이 받아 곧바로 금고로 넣고, 너는 값을 보지 못한다(저장됐는지만 안다). 저장되면 이 세션에 한 마디가 들어온다 — 안 들어오는 자리(로컬 터미널)면 사람이 끝냈다고 할 때 session_ask_status 로 확인하라. " +
-      "넣을 자리는 셋 중 **하나만** 준다 — 수집기 자격 칸이면 collector_id+field, 그 사람 본인의 개인 자격(me_credential_set 이 쓰는 금고 — 예: 슬랙 봇 토큰)이면 vault_kind(+vault_scope), " +
+      "넣을 자리는 넷 중 **하나만** 준다 — 수집기 자격 칸이면 collector_id+field, 그 사람 본인의 개인 자격(me_credential_set 이 쓰는 금고 — 예: 슬랙 봇 토큰)이면 vault_kind(+vault_scope), " +
       "DB 소스의 접속 비밀번호면 db_source(소스 이름 — 관리자만 · 그 뒤 org_db_source_upsert 에 auth_ref \"lively:<소스 이름>\" 으로 등록한다). " +
-      "본인 금고 · DB 소스면 저장 위치(어느 칸 · 어느 호스트 · 이미 있던 값을 바꾸는지)를 서버가 문장으로 만들어 카드에 따로 보여 준다(응답의 ask.payload.dest).",
+      "명령줄 도구가 환경변수나 파일로 읽는 값(NPM_TOKEN · 서비스 계정 키)이면 env(그 사람의 모든 샌드박스 세션에 들어간다 — 이미 저장된 이름은 me_session_secrets 로 본다). " +
+      "본인 금고 · DB 소스 · 비밀값이면 저장 위치(어느 칸 · 어느 호스트 · 이미 있던 값을 바꾸는지)를 서버가 문장으로 만들어 카드에 따로 보여 준다(응답의 ask.payload.dest).",
     input: secretInput,
   },
   aliases: [{ name: "me_liv_ask_secret", title: "자격 입력칸 띄우기(옛 이름)", restPath: "/api/ui/me/liv-secret-ask" }],
@@ -317,8 +377,12 @@ export const secretAskKind: AskKind = {
     const choice = askTargetChoice(input);
     if (!choice.ok) {
       throw new HttpError(400, choice.reason === "both"
-        ? "넣을 자리는 하나만 — collector_id+field(수집기) · vault_kind(본인 금고) · db_source(DB 소스 비밀번호) 중 하나를 주세요"
-        : "넣을 자리가 필요합니다 — collector_id+field(수집기) · vault_kind(본인 금고) · db_source(DB 소스 비밀번호)");
+        ? "넣을 자리는 하나만 — collector_id+field(수집기) · vault_kind(본인 금고) · db_source(DB 소스 비밀번호) · env(비밀값) 중 하나를 주세요"
+        : "넣을 자리가 필요합니다 — collector_id+field(수집기) · vault_kind(본인 금고) · db_source(DB 소스 비밀번호) · env(비밀값)");
+    }
+    if (choice.target === "session_secret") {
+      const p = await sessionSecretAsk(who.userId, input, realSessionSecretAskDeps);
+      return { payload: p as unknown as Record<string, unknown>, slot: `session_secret:${p.env}` };
     }
     if (choice.target === "db_source") {
       const p = await dbSourceSecretAsk(canManageDbSources(who.user), input, realDbSourceAskDeps);
@@ -362,6 +426,7 @@ export const secretAskKind: AskKind = {
       const { dbSourcePasswordSlot } = await import("../../db/source-password.js");
       return askStillOpen(p, [], [], p.db_source ? await dbSourcePasswordSlot(p.db_source) : null);
     }
+    if (p.target === "session_secret") return askStillOpen(p, [], [], p.env ? await realSessionSecretAskDeps.slot(who.userId, p.env) : null);
     if (p.target === "vault") {
       const { listMemberSecretsPublic, memberOwner } = await import("../../org/credentials/member-secret-store.js");
       return askStillOpen(p, [], await listMemberSecretsPublic(memberOwner(who.userId)));
@@ -374,6 +439,7 @@ export const secretAskKind: AskKind = {
     const out = await secretAskPut(who.userId, input, {
       ...realPutDeps,
       canManageDbSources: () => canManageDbSources(who.user),
+      onScreen: who.onScreen,
       getAsk: async () => ask.payload as LivAskLike,
       clearAsk: async () => { /* 닫기는 공통이 한다 */ },
     });
@@ -381,8 +447,11 @@ export const secretAskKind: AskKind = {
     return {
       result: !("target" in out) ? { saved: true, target: "collector", field: out.field }
         : out.target === "db_source" ? { saved: true, target: "db_source", db_source: out.db_source, auth_ref: `lively:${out.db_source}` }
-          : { saved: true, target: "vault", vault_kind: out.vault_kind, vault_scope: out.vault_scope },
-      say: label ? `«${label}» 값을 저장했어요. 확인하고 이어서 진행해 주세요.` : "요청하신 값을 저장했어요. 확인하고 이어서 진행해 주세요.",
+          : out.target === "session_secret" ? { saved: true, target: "session_secret", env: out.env, use: "lively env -- <명령>" }
+            : { saved: true, target: "vault", vault_kind: out.vault_kind, vault_scope: out.vault_scope },
+      say: "target" in out && out.target === "session_secret"
+        ? `${out.env} 값을 저장했어요. 샌드박스 세션에서는 \`lively env -- <명령>\` 으로 실행한 명령에 바로 들어갑니다. 이어서 진행해 주세요.`
+        : label ? `«${label}» 값을 저장했어요. 확인하고 이어서 진행해 주세요.` : "요청하신 값을 저장했어요. 확인하고 이어서 진행해 주세요.",
     };
   },
 };

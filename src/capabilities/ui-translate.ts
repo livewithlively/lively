@@ -5,9 +5,10 @@ import type { Capability } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { RateWindow } from "../apps/app-chat-send.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 /** 사람마다 1분에 묶음 40번 — 화면 하나가 많아야 몇 묶음이라 넉넉하고, 고장 난 화면이 키를 태우지는 못한다. */
-const perMember = new RateWindow(40);
+const perMember = perTenantState(() => new RateWindow(40));
 
 const uiTranslate: Capability = {
   name: "ui_translate",
@@ -25,7 +26,7 @@ const uiTranslate: Capability = {
     const t = await import("../ui-translate/translate.js");
     const v = t.validateTexts(input.texts);
     if ("error" in v) throw new HttpError(400, v.error);
-    if (!perMember.take(user.userId, Date.now())) throw new HttpError(429, "화면 번역을 너무 자주 불렀습니다 — 잠시 뒤 다시 시도하세요");
+    if (!perMember().take(user.userId, Date.now())) throw new HttpError(429, "화면 번역을 너무 자주 불렀습니다 — 잠시 뒤 다시 시도하세요");
     try {
       return await t.translateTexts(v.texts, "en", await t.liveTranslateDeps());
     } catch (e) {

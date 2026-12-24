@@ -8,7 +8,7 @@ export { hasScope } from './core.js';
 export { confirmDialog, copyButton, copyText, field, fieldWithHelp, overlay } from './ui-primitives.js';
 export { loadAdmin, registerPanel, rerenderPanel } from './admin-rerender.js';
 export { allowlistCard, fmtBytes, fmtElapsed, mcpFieldsEl, psBlock, psInputStyle, sectionHead, sectionTitle, segTabs, targetMembersField } from './admin-widgets.js';
-export { deployCommands, installCmd, installMinterBlock } from './admin-install.js';
+export { deployCommands, installCmd } from './admin-install.js';
 export { dbAuditEditor, orgAuditPanel, toolUsagePanel, tuPageNumbers } from './admin-audit.js';
 export { cronPanel, managedSessionsPanel } from './admin-automation.js';
 export { previewEnvsPanel } from './admin-preview.js';

@@ -18,6 +18,7 @@ import { inspectMysqlUrl, assertSecretRefUsable, pinHost, sourceHostOf } from ".
 import { SELF_SOURCE } from "./self-source.js";
 import { isSecretStoreRef } from "./secret-ref.js";
 import { readDbSecret, assertBoundHost, DbSecretError, type DbSecret } from "./secret-store.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 export type AuthMode = "password" | "iam" | "mtls" | "vault";
 
@@ -127,21 +128,20 @@ async function loadDbSources(): Promise<Map<string, DbSource>> {
 }
 
 // ── 스냅샷(org_db_source, 짧은 TTL 재쿼리) ──
-let _snapshot: Map<string, DbSource> | null = null;
-let _dbLoadedAt = 0;
+const state = perTenantState(() => ({ snapshot: null as Map<string, DbSource> | null, loadedAt: 0 }));
 const DB_TTL_MS = 5000;
 
 // 동기 스냅샷 — tools/db.ts 진입부에서 refreshSources() 가 먼저 await 된 전제. 미초기화면 빈 맵.
 function sources(): Map<string, DbSource> {
-  return _snapshot ?? new Map<string, DbSource>();
+  return state().snapshot ?? new Map<string, DbSource>();
 }
 
 // org_db_source(웹 SoT)를 TTL 만료 시 재쿼리해 스냅샷 교체 — 등록 소스의 유일 출처(env 자동등록 폐기).
 export async function refreshSources(force = false): Promise<void> {
-  const now = Date.now();
-  if (!force && _snapshot && now - _dbLoadedAt < DB_TTL_MS) return;
-  _snapshot = await loadDbSources();
-  _dbLoadedAt = now;
+  const own = state(), now = Date.now();
+  if (!force && own.snapshot && now - own.loadedAt < DB_TTL_MS) return;
+  own.snapshot = await loadDbSources();
+  own.loadedAt = now;
 }
 
 export function getSourceConfig(name: string): DbSource | undefined {
@@ -267,6 +267,5 @@ export async function resolvePgPoolSpec(src: DbSource): Promise<PgPoolSpec> {
 
 // 테스트 전용 — 모듈 캐시 무효화.
 export function _resetSourcesCacheForTest(): void {
-  _snapshot = null;
-  _dbLoadedAt = 0;
+  Object.assign(state(), { snapshot: null, loadedAt: 0 });
 }

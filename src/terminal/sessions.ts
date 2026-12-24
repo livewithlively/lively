@@ -29,6 +29,7 @@ import { takeNativeSeat } from "./local-seats.js";   // #6705 — 옮겨 온 세
 import { wrapAsMember, memberExecConfigured, SCOPE_WITHOUT_CAPS, type CgroupLimit } from "./terminal-isolation.js";
 import { sessionMaxFileEnvArgs } from "./session-file-limit.js";
 import { tmuxInSessionContainer, sessionEnsureArgv, sessionPaneArgv, ensureSessionContainerViaRelay, seatFailure } from "./session-tmux.js";   // #2545 — 새 세션은 자기 세션 컨테이너 안 tmux(3단계)
+import { launchWithSecrets } from "./session-secret-launch.js";   // #6811
 import { collectPaneArgv, isCollectRunDir } from "./collect-run-pane.js";   // #4213 T11 — 수집 실행 세션(판 = 러너 하나 · 작은 크기)
 import { onNode } from "../exec-topology.js";   // #2599 T2 — 「노드 프로세스인가」의 단일 출처
 import { effectiveSessionMemoryPolicy, effectiveCollectSessionPolicy } from "../sessions/session-memory-policy.js"; // #1059 D — per-session cgroup 메모리 캡 · #4213 T11 수집 세션 크기
@@ -44,7 +45,7 @@ import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts as effortsFor
 import { memberModelMenus } from "./member-model-menus.js";
 import { ensureCodexHooksTrusted } from "./codex-hook-trust-apply.js";   // #4135 후속 — «Hooks need review» 를 미리 지운다   // #1631·#2478 — 첫 실행 «폴더 신뢰» 물음이 첫 지시를 삼키던 것
 import { autoTrustWorkspace } from "./session-create-guards.js";
-import { ensureGitSafeDirectory } from "../org/credentials/git-credential-materialize.js";
+import { ensureGitHome } from "../org/credentials/git-credential-materialize.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #2165 — DB 를 타는 자격 주입은 게이트웨이 능력이다
 import { memberAiConnectorsBlocked } from "./claude-ai-connectors-policy.js";   // #4427 · #6302 — 판(claude·codex)·대화 런타임 한 벌 판정
 // #1780 D3·D4 — 앱 세션: 앱 토큰 발급 + 세션 폴더에 앱 홈·앱 하네스 자산 물질화.
@@ -582,9 +583,9 @@ export async function prepareMemberHome(user: LivelyUser, at: ExecAt): Promise<v
   //  (멱등·마커 1-stat 빠른 경로·중계 미설정이면 no-op). 키트가 없으면 work-flag 훅이 없어 대화창 매핑(claude-uuid)이 영영 안 생긴다.
   await ensureMemberKitSeeded(user, at).catch((e) =>
     logger.warn({ err: e, osUser }, "멤버 홈 키트 시딩 실패(비치명) — 세션은 뜨나 훅·대화창 매핑이 비어 있을 수 있다"));
-  // 공유 레포 dubious-ownership 방지(#522) — 자격 유무와 무관하게 항상(게이트웨이-소유 클론을 멤버 git 이 거부 않게).
-  await ensureGitSafeDirectory(at).catch((e) => console.warn("[terminal] safe.directory 설정 실패 — 세션은 계속:", (e as Error)?.message ?? e));
-  // git 자격 materialize(#540, Slice 2) — 그 멤버의 등록 git 자격을 홈(~/.ssh·~/.lively)에 뿌린다. DB 미등록이면 no-op.
+  // 홈의 git 설정 — 공유 레포를 거부하지 않게(#522) · https 자격은 쓸 때 서버에 묻게(#6807). 자격 유무와 무관하게 항상.
+  await ensureGitHome(at).catch((e) => console.warn("[terminal] 홈의 git 설정 실패 — 세션은 계속:", (e as Error)?.message ?? e));
+  // git 자격 materialize(#540, Slice 2) — 그 멤버의 등록 SSH 키를 홈(~/.ssh)에 뿌린다. DB 미등록이면 no-op.
   //  #2165 — 노드엔 DB 가 없어 이 호출은 원래도 실패하고 catch 로 넘어갔다(= 노드에선 죽은 코드). 능력이 없으면 그냥 건너뛴다.
   const mid = ownerId(user);
   const materializeMemberGit = gatewayCapability("materializeMemberGit");
@@ -793,6 +794,11 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       //  #4695 T5 — 하네스 종료 규칙을 따르는 세션(매니지드 ∧ 사람 세션 ∧ claude·codex·agy)은 런처 ①②③(비정상 종료 처리)을 쓴다.
       //   그 밖(셀프호스트·위탁·앱·grok·opencode)은 종전 런처 그대로 — 셸로 떨어진다.
       : harnessLaunchArgv(harness.key, cmd, process.platform, { stopRule: input.kind === "human" && tmuxInSessionContainer(tenantSlug()), resumeArgc });
+  //  #6811 — 샌드박스에서 띄울 명령. 비밀값을 저장한 사람이 직접 연 세션이면 그것을 넣고 띄운다. 노드에는 DB 가 없어 게이트웨이가 미리 실어 보낸 답을 쓴다.
+  const boxed = await launchWithSecrets(launch, {
+    sandbox: !!osUser, kind: input.kind,
+    saved: () => (input.preissued ? input.preissued.secrets : gatewayCapability("memberHasSessionSecrets")?.(ownerId(user))),
+  });
   const invites = await validInvites(input.invites, ownerId(user));
   // 이름(#1808) — ① 사람이 준 이름 ② 없으면 **첫 지시**로 짓는다 ③ 그것도 없으면 id(= '아직 이름 없음' 표식. 근거는 아래 tmux(args) 뒤 주석).
   //  #2545 — 선언을 여기로 올렸다: 새 경로는 desired 행을 new-session **전**에 쓴다(생성 순서 역전). 값은 종전과 같다.
@@ -1027,11 +1033,11 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //  ④ 판 명령
     if (inside) {
       // 컨테이너 안 tmux 가 멤버 uid 로 돌므로 sudo 도 spawn 훅도 없다. box-spawn 이 env 계약·cwd·exec 만 한다.
-      args.push(...sessionPaneArgv(target, launch));
+      args.push(...sessionPaneArgv(target, boxed));
     } else {
       // ★ session: true — 여기가 **유일한 세션 spawn** 이다. 파일 브리지 호출들과 구별되어야
       //  세션 spawn 훅(LIVELY_SESSION_SPAWN)이 그쪽까지 가로채지 않는다(terminal-isolation 헤더 참조).
-      args.push(...wrapAsMember(osUser, launch, target, cg, { session: true }));
+      args.push(...wrapAsMember(osUser, boxed, target, cg, { session: true }));
     }
   } else {
     args.push("-c", target);
@@ -1129,7 +1135,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //   subpath(`resolveRootPath`, `..` 탈출만 거부)도 되므로, 가드 없이 부르면 화면 수락층이 «사람이 답해야
   //   한다» 고 판정한 폴더를 이 층이 파일에 미리 신뢰로 박아 **대화상자 자체가 안 뜬다**(가드 우회).
   //  ⚠ 로그인 상태는 쓰지 않는다(#2232 에서 보류된 판단 그대로).
-  //  비치명 — 못 심어도 세션은 뜬다(종전대로 프롬프트가 뜰 뿐). 같은 부류의 선례: ensureGitSafeDirectory(#522).
+  //  비치명 — 못 심어도 세션은 뜬다(종전대로 프롬프트가 뜰 뿐). 같은 부류의 선례: ensureGitHome(#522).
   //  신뢰 자동화의 판정은 **한 자리에서만** 낸다(#1867) — 루트 그 자체이거나 그 프로젝트의 canonical 폴더.
   const trustOk = autoTrustWorkspace({ projectId: input.projectId, subpath: subpathUsed, rootKey: rootKeyUsed, kind: input.kind, moved: !!input.trackEffects });
   //  ⚠ 하네스마다 **자리도 형식도 다르다**(#2478) — 표에 있는 하네스만 다룬다(모르는 하네스엔 짐작해 쓰지 않는다).
