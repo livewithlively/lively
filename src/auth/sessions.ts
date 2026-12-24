@@ -6,6 +6,7 @@ import { itemsPool } from "../db/client.js";
 import { isScope } from "./scopes.js";
 import { memberGrants, effectiveScopes } from "./permissions.js";
 import { teamAccessSql } from "../org/store/team-access-sql.js";
+import { markUsed } from "../org/store/tokens.js";
 import { workspaceAccessAllowed } from "../org/tenancy/gate.js";
 import type { LivelyUser } from "../context.js";
 
@@ -79,7 +80,7 @@ export async function userFromSession(sessionId: string): Promise<LivelyUser | n
     if (!(await workspaceAccessAllowed(row.member_id))) return null;
     //  역할을 받은 구성원이면 scopes 도 지금 권한(역할 ∪ 개별 ∪ 팀)을 비춘 값이다 — 팀이 준 권한을 scopes 를 읽는 자리가 놓치지 않게(effectiveScopes).
     const scopes = effectiveScopes(row).filter(isScope);
-    itemsPool.query(`UPDATE web_session SET last_used_at=now() WHERE session_hash=$1`, [sha256(sessionId)]).catch(() => {});
+    markUsed("web_session", sha256(sessionId));
     //  역할을 받은 구성원이면 새 권한을 싣는다(#5799) — 웹 세션은 사람 본인이라 구성원의 권한 그대로다. 옛 구성원은 싣지 않는다(scopes 로 판정).
     const grants = memberGrants(row);
     return { userId: row.member_id, email: row.email ?? "", scopes, ...(grants ? { grants } : {}), projects: ["*"], tokenSource: "session" };

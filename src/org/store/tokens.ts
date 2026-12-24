@@ -2,7 +2,7 @@
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리. mintToken 의 PoolClient 오버로드(#880) 시그니처 불변.
 import crypto from "node:crypto";
 import type pg from "pg";
-import { itemsPool } from "../../db/client.js";
+import { boundTenantId, itemsPool } from "../../db/client.js";
 import { isScope, DANGEROUS_SCOPES, SAFE_SCOPES } from "../../auth/scopes.js";
 import { memberGrants, principalGrants, type Grants, effectiveScopes, DANGEROUS_PERMISSIONS } from "../../auth/permissions.js";
 import { teamAccessSql } from "./team-access-sql.js";
@@ -405,6 +405,25 @@ export function runRefOf(raw: unknown): RunRef | null {
   return { ws: o.ws, run: o.run, ...(typeof o.grant === "string" ? { grant: o.grant } : {}) };
 }
 
+const USED_EVERY_MS = 60_000, USED_REMEMBER = 20_000, usedAt = new Map<string, number>();
+const USED_SQL = {
+  auth_token: `UPDATE auth_token SET last_used_at=now() WHERE token_hash=$1`,
+  web_session: `UPDATE web_session SET last_used_at=now() WHERE session_hash=$1`,
+} as const;
+/**
+ * 토큰 · 웹 로그인 세션의 «마지막 사용 시각»(#6820) — 관리 화면에 보이는 값이고 판정에는 쓰지 않는다. 그래서 1분에 한 번만 적는다.
+ *  요청마다 적으면 같은 행을 고치는 문장이 한 줄로 선다. 커밋이 늦어지는 동안 한 사람의 요청 여덟 개가 풀의 연결 20개를 모두
+ *  붙잡았다(스테이지 실측 2026-12-24 — 전부 이 갱신의 행 잠금을 기다렸다).
+ * 기다리지 않는다 — 이 기록이 늦거나 실패해도 인증은 그대로 통과하고, 실패한 기록은 다음 요청이 다시 적는다.
+ */
+export function markUsed(table: keyof typeof USED_SQL, hash: string): void {
+  const key = `${table} ${boundTenantId() ?? ""} ${hash}`, now = Date.now(), last = usedAt.get(key);
+  if (last !== undefined && now - last < USED_EVERY_MS) return;
+  if (usedAt.size >= USED_REMEMBER) usedAt.clear();
+  usedAt.set(key, now);
+  itemsPool.query(USED_SQL[table], [hash]).catch(() => { usedAt.delete(key); });
+}
+
 // 인증 경로(bearer.ts) — 평문 토큰 → 해시 조회. revoked 아니면 LivelyUser shape 반환, 아니면 null.
 // ITEMS_DATABASE_URL 미설정/오류 시 null(fail-closed: 무효 토큰 취급).
 // ⚠ 만료는 **DB 의 now() 로** 판정한다(#1473 T2) — 앱 서버 시계에 의존하지 않고, web_session 검증과 같은
@@ -499,8 +518,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
     const dbSourceCeiling = row.follow_member_scopes === true || followSafeScopes ? null : dbSourceCeilingOf(tokenScopes);
     const followsMemberSafe = !!row.member_id && !row.client_id && !row.app_id && !run
       && (row.follow_member_scopes === true || followSafeScopes || SAFE_SCOPES.every((s) => held.has(s)));
-    // last_used 갱신은 베스트에포트(인증 핫패스 — 실패 무시).
-    itemsPool.query(`UPDATE auth_token SET last_used_at=now() WHERE token_hash=$1`, [sha256(token)]).catch(() => {});
+    markUsed("auth_token", sha256(token));
     return {
       userId: row.user_id, email: row.email ?? "", scopes: liveScopes, projects: strArr(row.projects, ["*"]),
       ...(grants ? { grants } : {}),

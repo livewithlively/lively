@@ -114,6 +114,8 @@ export async function sessionParent(nodeId: string, sessionId: string): Promise<
 
 // 제목 유도(#905 C1 슬⑤b) — 트랜스크립트 JSONL 에서 **첫 사람 발화**를 뽑아 세션 제목으로(uuid 대신 읽을 수 있게).
 //  주입/툴결과/메타 라인은 건너뛴다. 첫 append(offset 0)에서만 계산해 COALESCE 로 굳힌다(한 번 정해지면 불변).
+//  ⚠ 제목이 빈 세션을 나중에 다시 훑는 정비를 두지 않는다(#6839) — 같은 첫 조각에 같은 함수를 또 돌리는 일이라 새로 나올 제목이 없다.
+//   종전 정비는 사람 말이 없는 대화(서브에이전트 등)를 한 번에 500개씩 쉬지 않고 파싱해, 배포 직후마다 게이트웨이를 5~6초 세웠다.
 //  `[라이블리 자동 확인]`(#6174) — 라이블리가 넣는 확인 글(sessions/session-stop-rule.ts STALE_REMINDER_HEAD). 압축 뒤 새 대화 파일에서
 //   첫 사람 말 자리에 올 수 있다 — 제목(과 그 제목으로 짓는 세션 이름)이 그 글로 굳지 않게 건너뛴다.
 const TITLE_INJECTED = /^\s*(<command-name|<local-command-|<command-message|<command-args|<bash-|<task-notification|<system-reminder|\[Request interrupted|Caveat:|This session is being continued|\[라이블리 자동 확인\])/;
@@ -710,29 +712,6 @@ export async function listSubagentsForSession(nodeId: string, parentSessionId: s
   return r.rows.map(mapSessionRow);
 }
 
-// 기존 세션 제목 백필(#905 C1 슬⑤b) — title 컬럼 도입 전 캡처/백필된 세션은 title=null(목록에 uuid 로 보임).
-//  제목은 append 시점에만 유도되므로, 이미 들어온 로그엔 소급이 필요하다. 첫 청크(at_offset=0)에서 제목을 뽑아 채운다.
-//  멱등: title IS NULL 인 것만 손댄다(다 채우면 no-op). 첫 청크에 사람 발화 없으면 그대로 null(다음에 재시도).
-export async function backfillSessionTitles(limit = 500): Promise<number> {
-  const rows = await itemsPool.query(
-    `SELECT s.node_id, s.session_id, c.data
-       FROM session s
-       JOIN session_log_chunk c ON c.node_id = s.node_id AND c.session_id = s.session_id AND c.at_offset = 0
-      WHERE s.title IS NULL
-      LIMIT $1`,
-    [Math.min(Math.max(Number(limit) || 500, 1), 5000)]);
-  let n = 0;
-  for (const r of rows.rows) {
-    const title = firstUserPromptTitle((r.data as Buffer).toString("utf8"));
-    if (!title) continue;
-    await itemsPool.query(
-      `UPDATE session SET title = $3 WHERE node_id = $1 AND session_id = $2 AND title IS NULL`,
-      [r.node_id, r.session_id, title]);
-    n++;
-  }
-  return n;
-}
-
 // 보존 reap(설계 §5 ③) — retentionDays 지나도록 **손대지 않은**(updated_at 기준) 로그를 통째로 지운다.
 //  · **세션 단위**로 지운다(청크만 부분삭제 금지 — offset 연속성이 깨져 회수가 구멍남). updated_at 은 마지막 append.
 //  · retentionDays<=0 → 무제한(아무것도 안 지움). session 레코드는 **불멸**(로그·청크만 삭제, '있었다'는 남는다).
@@ -844,8 +823,9 @@ export async function purgeSessionLog(nodeId: string, sessionId: string, purgedB
 
 // 이 좌표가 완전 삭제된 적 있나(#1850) — append·watermark 게이트가 재수집을 거부하는 근거.
 //  ⚠ 조회는 (node, session) 정확일치. 묘비는 되살리지 않는다(복원 경로 없음 — 그게 '완전 삭제'의 뜻이다).
-export async function isSessionPurged(nodeId: string, sessionId: string): Promise<boolean> {
+//  sentAs = 훅이 보낸 이름. 서버가 이름을 채운 업로드(requestCapture)는 채우기 전 이름의 묘비도 막는다.
+export async function isSessionPurged(nodeId: string, sessionId: string, sentAs = nodeId): Promise<boolean> {
   const r = await itemsPool.query(
-    `SELECT 1 FROM session_purged WHERE node_id=$1 AND session_id=$2`, [nodeId, sessionId]);
+    `SELECT 1 FROM session_purged WHERE node_id IN ($1,$3) AND session_id=$2`, [nodeId, sessionId, sentAs]);
   return r.rows.length > 0;
 }

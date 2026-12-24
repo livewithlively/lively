@@ -1,0 +1,9 @@
+{
+ "version": "11.2.0",
+ "url": "https://github.com/livewithlively/lively/releases/download/guest-qemu-11.2.0-1/qemu-system-x86_64.exe",
+ "sha256": "5390e2047e326954ecce3c06087f33016f9c29c2781df11fe144689a16ee1cec",
+ "source": "https://github.com/livewithlively/lively/releases/tag/guest-qemu-11.2.0-1",
+ "bundles": [
+  "7536ce3233bd2ef753228cf5d12e3f52be4502013594230b11f3f32dee85dafe"
+ ]
+}

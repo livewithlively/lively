@@ -39,7 +39,6 @@ import { parseConvSort, parseSessionIds, SESSION_ID_RE } from "../v6/conv-search
 import { logSearch, searchLogSummary } from "../v6/search-log-store.js";   // #4530 검색 품질 — 무엇을 쳤고 무엇을 열었나
 import { isAdmin } from "../capabilities/principal.js";
 import { checkAppendGate, type AppendGateInput } from "./session-log-gate.js";
-import { logNodeOf } from "./log-node.js";   // #6706 — 격리 실행 안의 훅은 제 이름을 모른다
 import { modeFromHeaders, sessionFromHeaders, captureMode, SESSION_ID_RE as BOX_ID_RE, type SessionMode } from "../org/auth/agent-identity.js";   // #5048 — 읽기전용·인코그니토 대화는 받지 않는다
 export { captureMode };
 
@@ -58,7 +57,7 @@ import { createSession, editSession, sharedRoot } from "../terminal/terminal-ses
 import { ensureMemberOsUser } from "../terminal/profiles.js";   // #6302 — 중앙 codex 대화를 그 사람 자리에서 잇는다
 import { ensureCodexRollout, forkHomes } from "../terminal/session-fork-copy.js";
 import { autoNameUnnamedSession } from "./session-autoname.js";
-import { nodeRpc, nodeOnline, nodeSupports, isSelfNode, liveNodes, nodeSessionGone } from "../node/registry.js";
+import { nodeRpc, nodeOnline, nodeSupports, isSelfNode, liveNodes, memberNode, nodeSessionGone } from "../node/registry.js";
 import { getNode } from "../node/store.js";
 import { guestOf } from "../node/guest.js";
 import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
@@ -73,15 +72,25 @@ export const MAX_DELTA = 8 * 1024 * 1024;   // 한 번에 받는 델타 상한(8
 
 export { checkAppendGate, type AppendGateInput };
 
-//  조회 실패는 삼키지 않는다(fail-closed) — 프라이버시 게이트라 «모르겠으니 normal» 로 받으면 안 된다. 500 이면 훅이
-//   다음 턴에 다시 보내고 offset-CAS 가 이어 준다. lookup 은 테스트 주입용(기본 getSessionState).
-export async function requestCaptureMode(
-  req: Pick<express.Request, "headers">,
-  lookup: (id: string) => Promise<{ read_only: boolean; incognito: boolean } | undefined> = getSessionState,
-): Promise<SessionMode> {
+type CaptureRow = { read_only: boolean; incognito: boolean; owner: string; node_id?: string | null };
+/**
+ * 보낸 실행 세션이 정하는 세 가지 — 받아도 되는 모드인가(#5048), 어느 컴퓨터의 기록인가(#6820), 그 세션이 이미 떠난 자리에서 왔나(#6706).
+ *  격리 실행 안의 훅은 제 컴퓨터의 이름을 몰라 빈 이름, 곧 중앙의 이름으로 보낸다. 그대로 쌓으면 옮기기와 이어받기가 그 컴퓨터의 이름으로 찾다가
+ *  기록이 없다고 본다. 어디서 도는지는 세션 행이 안다. 훅이 밝힌 이름(given)이 먼저이고, 남의 세션이면 채우지 않는다.
+ *  left — 격리 실행의 훅은 세션이 옮겨 가도 죽지 않는 토큰을 쓴다(guest = 그 토큰이 심긴 격리 실행). 끊긴 사이 중앙이 이어받은 뒤에도 옛 자리의 AI가
+ *   답을 마저 하면 그 기록이 온다. 받으면 지금 자리의 기록 뒤에 섞이거나, 이름을 밝힌 것이면 지금 자리의 기록을 가져간다.
+ *  조회 실패는 삼키지 않는다(fail-closed) — 프라이버시 게이트라 «모르겠으니 normal» 로 받으면 안 된다. 500 이면 훅이
+ *   다음 턴에 다시 보내고 offset-CAS 가 이어 준다. lookup · nameOf 는 테스트 주입용.
+ */
+export async function requestCapture(
+  req: Pick<express.Request, "headers">, requester: string, given: string, guest?: string,
+  lookup: (id: string) => Promise<CaptureRow | undefined> = getSessionState,
+  nameOf: (nodeId: string | null | undefined) => string = memberNode,
+): Promise<{ mode: SessionMode; nodeId: string; left: boolean }> {
   const execution = sessionFromHeaders(req.headers);
   const state = execution ? await lookup(execution) : undefined;
-  return captureMode(modeFromHeaders(req.headers), state);
+  const at = state?.owner === requester ? nameOf(state.node_id) : null;   // 그 세션이 지금 있는 곳('' = 중앙). 모르면 null
+  return { mode: captureMode(modeFromHeaders(req.headers), state), nodeId: given || (at && NODE_RE.test(at) ? at : ""), left: !!guest && at !== null && at !== guest };
 }
 
 /**
@@ -464,33 +473,32 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     res.json({ sessions: await listSessionsForProject(projectId, requester) });
   }));
 
-  // 델타 append — offset-CAS. at=현재 보낸 쪽 오프셋, node=실행 노드('' 기본). 응답 {ok, verdict, bytes} 로 오프셋 정정.
+  // 델타 append — offset-CAS. at=현재 보낸 쪽 오프셋, node=실행 노드(비면 세션 행이 아는 컴퓨터 — requestCapture). 응답 {ok, verdict, bytes} 로 오프셋 정정.
   app.post("/api/ui/v6/sessions/:id/log", auth, wrap(async (req, res) => {
     const requester = idOf(userOf(req));
     if (!requester) throw new HttpError(403, "사용자 신원이 없습니다");
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
-    const said = String(req.query.node ?? "");
-    if (!NODE_RE.test(said)) throw new HttpError(400, "node 형식 오류");
+    const given = String(req.query.node ?? "");
+    if (!NODE_RE.test(given)) throw new HttpError(400, "node 형식 오류");
     // 이 엔드포인트는 octet-stream 델타 전용. 다른 content-type(특히 application/json)은 전역 express.json 이
     //  먼저 스트림을 소진해 readRawBody 가 영원히 매달린다 → DB 접근 전에 415 로 일찍 막는다. 훅은 항상 octet-stream 전송.
     if (!req.is("application/octet-stream")) throw new HttpError(415, "본문은 application/octet-stream 이어야 합니다");
     const atOffset = Number(req.query.at);
     const harness = req.query.harness ? String(req.query.harness) : null;
-    // 서브에이전트 트리(#905 C1 슬⑥) — parent=부모(주) 세션 id. 최상위 목록엔 안 나오고 부모 대화록 아래에 붙는다.
-    const parentSessionId = req.query.parent !== undefined && SID_RE.test(String(req.query.parent)) ? String(req.query.parent) : null;
-    const nodeId = await logNodeOf({ said, guest: userOf(req).guestNode, owner: requester, box: sessionFromHeaders(req.headers), id: sessionId, parent: parentSessionId });
-    if (nodeId === null) throw new HttpError(409, "다른 컴퓨터로 옮겨 갔거나 지운 대화입니다");
 
     // 인가 게이트(순수 checkAppendGate) — enabled·하네스·소유자·오프셋. config·owner 는 DB 에서 채운다.
     const cfg = (await getRuntimeConfig()).session_share;
+    const { mode, nodeId, left } = await requestCapture(req, requester, given, userOf(req).guestNode);
+    if (left) throw new HttpError(409, "다른 컴퓨터로 옮겨 간 세션입니다");
     const owner = await sessionOwner(nodeId, sessionId);
-    const purged = await isSessionPurged(nodeId, sessionId);
-    const mode = await requestCaptureMode(req);
+    const purged = await isSessionPurged(nodeId, sessionId, given);
     const denied = checkAppendGate({ enabled: cfg.enabled, harnesses: cfg.harnesses, requester, harness, owner, atOffset, purged, mode });
     if (denied) throw new HttpError(denied.status, denied.message);
 
     const data = await readRawBody(req, MAX_DELTA);
+    // 서브에이전트 트리(#905 C1 슬⑥) — parent=부모(주) 세션 id. 최상위 목록엔 안 나오고 부모 대화록 아래에 붙는다.
+    const parentSessionId = req.query.parent !== undefined && SID_RE.test(String(req.query.parent)) ? String(req.query.parent) : null;
     //  #6165 — 이 열쇠(노드 이름 · 대화)에 기록이 아직 없는데 같은 사람의 같은 대화 기록이 다른 노드 이름으로 있으면, 올라오는 조각을 그 기록과
     //   견줘 **끝까지 같을 때** 그 기록을 이 이름으로 옮겨 뒤만 잇는다(session-log-store «옮겨 잇기» 머리말). 훅은 응답의 bytes 를 다음 자리로 쓴다.
     const r = await appendOrAdoptSessionLog({
@@ -548,20 +556,18 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (!requester) throw new HttpError(403, "사용자 신원이 없습니다");
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
-    const said = String(req.query.node ?? "");
-    if (!NODE_RE.test(said)) throw new HttpError(400, "node 형식 오류");
-    let nodeId = await logNodeOf({ said, guest: userOf(req).guestNode, owner: requester, box: sessionFromHeaders(req.headers), id: sessionId });
-    //  find=1 — 컴퓨터를 모르고 찾는 명령줄 도구(lively resume). 있는 자리를 node 로 알려 준다. 훅은 보내지 않는다.
-    const find = req.query.find === "1";
-    if (find && !(nodeId && await sessionLogWatermark(nodeId, sessionId))) nodeId = await sessionLogPlace(sessionId, requester);
-    const owner = nodeId === null ? null : await sessionOwner(nodeId, sessionId);
+    const given = String(req.query.node ?? "");
+    if (!NODE_RE.test(given)) throw new HttpError(400, "node 형식 오류");
+    const { mode, nodeId: at, left } = await requestCapture(req, requester, given, userOf(req).guestNode);
+    //  find=1 — 컴퓨터를 모르고 찾는 명령줄 도구(lively resume). 있는 자리를 node 로 알려 준다. 훅은 보내지 않는다(#6706).
+    const find = req.query.find === "1", nodeId = find && !await sessionLogWatermark(at, sessionId) ? await sessionLogPlace(sessionId, requester) : at;
+    const owner = await sessionOwner(nodeId, sessionId);
     if (owner && owner !== requester) throw new HttpError(403, "이 세션 로그의 소유자가 아닙니다");
     // 묘비(#1850) — 완전 삭제된 좌표는 **capture.enabled=false** 로 답한다. 훅은 이 한 번의 GET 으로 "보낼지"를
     //  정하므로(`if (cap.enabled !== true) return`), 여기서 끄면 델타를 아예 만들지 않는다 — POST 로 와서
     //  410 을 맞는 것보다 조용하고 싸다. append 쪽 묘비 게이트는 그대로 둔다(구 훅·직접 호출 방어).
-    //  읽기전용·인코그니토(#5048)도 같은 답이다 — 훅이 델타를 만들지 않게. append 쪽 모드 게이트가 둘째 겹.
-    //  다른 컴퓨터로 옮겨 간 대화(#6706)도 같은 답이다.
-    if (nodeId === null || await isSessionPurged(nodeId, sessionId) || await requestCaptureMode(req) !== "normal") {
+    //  읽기전용·인코그니토(#5048)도 같은 답이다 — 훅이 델타를 만들지 않게. append 쪽 모드 게이트가 둘째 겹. 세션이 떠난 자리(left)도 같다.
+    if ((left && !find) || mode !== "normal" || await isSessionPurged(nodeId, sessionId, given)) {
       res.setHeader("Cache-Control", "no-store");
       res.json({ bytes: 0, capture: { enabled: false, harnesses: [], scope: "main", store: "slim" } });
       return;
@@ -769,9 +775,10 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const harness = transcriptHarnessHint(logText)
       || (await sessionHarness(nodeId, sessionId).catch(() => null))
       || (await getSessionState(sessionId).catch(() => undefined))?.harness || "claude";
-    //  지운 격리 실행도 같다. 행이 없으면 번호의 꼴로 안다(node/guest.ts).
-    const at = nodeId && underShared ? await getNode(nodeId) : undefined, guest = underShared && (at ? !!guestOf(at.guest) : nodeId.startsWith("guest-"));
-    const start = archivedResumeStart({ nodeId, guest, cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession, harness });
+    //  꺼졌거나 지운 격리 실행 — 물을 데가 없지만 폴더가 중앙과 같은 자리라 중앙에서 잇는다(#6706). 지운 것은 행이 없어 번호의 꼴로 안다(node/guest.ts).
+    const origin = nodeId && underShared ? await getNode(nodeId) : undefined;
+    const guestOff = underShared && (origin ? !!guestOf(origin.guest) && !nodeOnline(nodeId) : nodeId.startsWith("guest-"));
+    const start = archivedResumeStart({ nodeId, guestOff, cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession, harness });
     if (start.kind === "refuse") throw refusalError(start);
 
     // 원본이 이 박스이고 cwd 가 공유 루트 아래 → 원본 경로에서 이어받기(로컬 없으면 중앙본 물질화).
