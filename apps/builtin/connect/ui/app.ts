@@ -44,6 +44,7 @@ import { loadConnectStatus } from './routes.js';
 import { HUB_RUN_TOUCH_MS, type HubRunView, packHubRun, unpackHubRun } from './run-store.js';
 import { openConnectSession } from './run.js';
 import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan, teamToolSpan } from './team-progress.js';
+import { teamBackdrop } from './team-backdrop.js';
 import { livFace, livWave, TEAM_UI_COPY, type TeamChannelsSeen, teamEndFlow, teamNoticeCard, teamSlackGuide, type TeamToolGroup, teamWaitPanel } from './team.js';
 import { openUploadFiles } from './upload-files.js';
 
@@ -409,10 +410,12 @@ export const HUB_COPY = {
   teamBrowserHost: { claude: 'claude.ai', codex: 'auth.openai.com' } as Record<string, string>,
   teamBrowserT: (l: string, code: boolean): string => code ? `${l} 계정으로 로그인하고 코드를 입력해요` : `${l} 계정으로 로그인하고 허용을 눌러요`,
   teamBrowserNo: '취소', teamBrowserOk: '허용',
-  //  실제 화면의 글 그대로(영어) — 사람이 브라우저에서 같은 글자를 찾는다. 걸음 꼬리표만 우리말이다.
-  teamBrowserReal: { claude: { title: 'Claude Code would like to connect to your Claude chat account', ok: 'Authorize', codeT: 'Authentication Code', codeS: 'Paste this into Claude Code:', copy: 'Copy Code',
-    dos: ['브라우저에 이 화면이 뜨면 Authorize 를 눌러요', 'Copy Code 를 누르고 아래 칸에 붙여 넣어요'] } } as Record<string, { title: string; ok: string; codeT: string; codeS: string; copy: string; dos: readonly [string, string] }>,
-  teamBrowserS: { paste: (l: string): string => `Authorize 를 누르면 ${l}가 코드를 보여 줘요. Copy Code 로 복사해 아래에 붙여 넣으면 끝나요.`,
+  //  실제 화면의 글 그대로 — 사람이 브라우저에서 같은 글자를 찾는다. 승인 화면은 한국어 브라우저에서 뜬 것을 옮겼다(원준 2026-12-24 캡처). 코드 화면의 한국어 글은 아직 보지 못해 영어 그대로다.
+  teamBrowserReal: { claude: { title: 'Claude Code 앱이 Claude 채팅 계정에 연결하려고 합니다', why: '계정은 다음 용도로 사용됩니다:',
+    uses: ['Anthropic 프로필 정보에 접근', 'Claude 구독 사용량에 기여', 'Claude Code 세션 액세스', '커넥터 사용 및 관리', '사용자를 대신하여 파일을 업로드합니다', '플러그인 액세스 및 관리', '코딩 세션에 개인정보 보호 설정 적용'],
+    ok: '승인', no: '거절', who: '로그인 계정: hana@example.test', swap: '계정 전환', codeT: 'Authentication Code', codeS: 'Paste this into Claude Code:', copy: 'Copy Code',
+    dos: ['브라우저에 이 화면이 뜨면 승인을 눌러요', '브라우저에 나온 코드를 복사해 3번 칸에 붙여 넣어요'] } } as Record<string, { title: string; why: string; uses: readonly string[]; ok: string; no: string; who: string; swap: string; codeT: string; codeS: string; copy: string; dos: readonly [string, string] }>,
+  teamBrowserS: { paste: (l: string): string => `승인을 누르면 ${l}가 코드를 보여 줘요. 복사해 아래에 붙여 넣으면 끝나요.`,
     code: (): string => '브라우저에 아래 코드를 넣고 허용을 눌러요',
     browser: (): string => '브라우저에서 허용을 눌러요' } as Record<string, (l: string) => string>,
   teamBrowserSafe: (l: string): string => `비밀번호는 ${l}에만 가요. 라이블리도 리브도 볼 수 없어요.`,
@@ -1052,10 +1055,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let teamEnd: ReturnType<typeof teamEndFlow> | null = null;
   const aiHome = aiHost.parentElement as HTMLElement;
   const sheetScrim = el('div', { class: 'cnh-scrim cnh-sheet-scrim' }) as HTMLElement;
+  const backdrop = teamBackdrop();   // 팀 창 뒤의 흐린 슬랙(paintSheet 의 data-cover)
   sheetEl.hidden = true; sheetScrim.hidden = true;
 
   const root = el('div', { class: 'cnh', 'data-mode': opts.mode, 'data-web': drive ? 'false' : 'true' },
-    scroll, selbar, sheetScrim, sheetEl) as HTMLElement;
+    scroll, selbar, backdrop.node, sheetScrim, sheetEl) as HTMLElement;
   host.replaceChildren(root);
   if (onb) {
     markWelcomeSeen();
@@ -2396,7 +2400,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     await selGoNow({ ask: false, team: true });
     if (mini && !gone && planLive()) { sheet = 'mini'; paint(); }
   }
-  sheetScrim.onclick = () => miniBtn.click();
+  sheetScrim.onclick = () => { if (root.dataset.cover !== 'true') miniBtn.click(); };   // 팀 창 뒤의 그림은 장식이다 — 눌러도 접히지 않는다
   troubleBtn.onclick = () => { help = true; chatOff = false; paintSheet(); };
   //  ✕ — 차례 있는 연결은 차례 화면으로, 차례 없는 연결은 진행 화면으로(chatOff 머리말). 도우미는 그대로 일한다(창을 닫는 것은 [작게 보기]).
   talkX.onclick = () => { help = false; if (!RUN.plan.length) chatOff = true; paintSheet(); void syncClose(); };
@@ -2541,12 +2545,15 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const shape = aiLoginShape(it.icon);
     const codeRow = shape === 'code' ? el('span', { class: 'cnh-tbw-code' }, ...[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => el(i === 4 ? 'b' : 'i'))) : null;
     const lock = svgNode('cnh-tbw-lock', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>');
-    //  (원준 2026-12-22 «실제로 브라우저 열기를 누르면 나오는 화면하고 많이 다를 것 같은데») Claude 는 실제 화면의 영어 문구와 두 걸음(Authorize → Copy Code)을 그대로 그린다.
+    //  (원준 2026-12-22 «실제로 브라우저 열기를 누르면 나오는 화면하고 많이 다를 것 같은데») Claude 는 실제 화면의 두 걸음(승인 → 코드 복사)을 그대로 그린다.
     const real = HUB_COPY.teamBrowserReal[it.icon];
     const here = (): HTMLElement => el('span', { class: 'cnh-tbw-here' }, svgNode('', '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg>'), el('em', { text: TEAM_UI_COPY.slackHere })) as HTMLElement;
     const realBody = real && shape === 'paste' ? el('div', { class: 'cnh-tbw-body cnh-tbw-real', 'data-step': 'auth' },
-      el('div', { class: 'cnh-tbw-step', 'data-k': 'auth' }, aiTile(it.icon), el('b', { text: real.title }), el('span', { class: 'cnh-tbw-lines' }, el('i'), el('i'), el('i')),
-        el('i', { class: 'cnh-tbw-cta' }, real.ok, here())),
+      el('div', { class: 'cnh-tbw-step cnh-tbw-ask', 'data-k': 'auth' },
+        el('div', { class: 'cnh-tbw-card' }, el('b', { text: real.title }),
+          el('div', { class: 'cnh-tbw-uses' }, el('span', { text: real.why }), el('ul', {}, ...real.uses.map((t) => el('li', {}, svgNode('', '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11.2 7 16 17.5 3.8"/></svg>'), t)))),
+          el('i', { class: 'cnh-tbw-cta' }, real.ok, here()), el('span', { class: 'cnh-tbw-no', text: real.no })),
+        el('span', { class: 'cnh-tbw-who' }, real.who, el('u', { text: real.swap }))),
       el('div', { class: 'cnh-tbw-step', 'data-k': 'code' }, aiTile(it.icon), el('b', { text: real.codeT }), el('span', { class: 'cnh-tbw-paste', text: real.codeS }),
         el('span', { class: 'cnh-tbw-codebox', text: 'x7Kp…#9fQ2' }), el('i', { class: 'cnh-tbw-cta' }, real.copy, here()))) as HTMLElement : null;
     //  (원준 2026-12-22 «누른 버튼에 따라 위의 창 모습이 달라지게 · 뭐 해야 하는지 명확히») 창에는 지금 걸음 하나만 그린다.
@@ -2785,6 +2792,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     placeLogin();
     const on = sheet === 'open' && runOn();
     sheetEl.hidden = !on; sheetScrim.hidden = !on;
+    //  (원준 2026-12-24 «뒤 화면에 라이블리 가져오기 배경이 뜨는데 안 보이게») 팀 창이 펴진 동안에만 뒤에 흐린 슬랙이 선다(team-backdrop.ts · connect.css · 셸은 41-onboarding.css). 접거나 끝나면 원래 화면이다.
+    root.dataset.cover = on && teamRun() && RUN.flow?.done !== true ? 'true' : 'false';
+    if (root.dataset.cover === 'true') backdrop.fill();
     if (!on) return;
     const b = board();
     const it = b.cur;
