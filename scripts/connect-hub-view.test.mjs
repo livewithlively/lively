@@ -1122,7 +1122,11 @@ t("DR11 ★ 평소 브라우저로 여는 슬랙의 허용 주소는 이메일 �
   assert.equal(typeof f, "function", "slackSignInFirst 가 없다");
   const q = "?client_id=11.22&scope=channels%3Ahistory&redirect_uri=https%3A%2F%2Fgw.example.invalid%2Foauth%2Fcallback&state=abc";
   const o = new URL(f("https://slack.com/oauth/v2/authorize" + q));
-  assert.deepEqual([o.origin + o.pathname, o.searchParams.get("redir"), [...o.searchParams.keys()]], ["https://slack.com/signin", "/oauth/v2/authorize" + q, ["redir"]], "★ 로그인 뒤 돌아갈 허용 주소가 다르다");
+  assert.deepEqual([o.origin + o.pathname, [...o.searchParams.keys()]], ["https://slack.com/signin", ["redir"]]);
+  //  목록의 [열기] 는 redir 을 <팀>.slack.com 에 붙여 연다 — /oauth/v2/authorize 면 슬랙 오류 화면이 떴다(원준 2026-12-24). 슬랙이 스스로 싣는 /oauth 와 그 표지로 보낸다.
+  const back = new URL(o.searchParams.get("redir"), "https://slack.com"), want = Object.fromEntries(new URLSearchParams(q));
+  assert.equal(back.origin + back.pathname, "https://slack.com/oauth", "★ [열기] 가 슬랙 오류로 끝나는 주소다");
+  assert.deepEqual(Object.fromEntries(back.searchParams), { ...want, granular_bot_scope: "1", single_channel: "0", install_redirect: "", tracked: "1", user_default: "0", team: "", original_team: "" }, "★ 로그인 뒤 돌아갈 허용 주소의 값이 다르다");
   for (const u of ["https://app.lvly.io/oauth/slack-agent/start?state=s&gw=https%3A%2F%2Fws.app.lvly.io", "https://slack.com/signin?redir=%2Foauth", "http://slack.com/oauth/v2/authorize" + q, "https://slack.com.evil.example/oauth/v2/authorize" + q, "https://evil.example/oauth/v2/authorize" + q, "not a url", ""])
     assert.equal(f(u), u, `그대로 둘 주소를 바꿨다: ${u}`);
 });

@@ -4892,7 +4892,10 @@ t("S33d ★ 평소 가져오기의 슬랙에는 평소 브라우저 안내가 �
   const a = got("s33").a, r = got("s33d");
   assert.deepEqual([a.guide, a.frame, a.sw], [false, true, "기본 브라우저에서 로그인"], "★ 팀 온보딩의 안내가 일반 가져오기에 섰거나, 바꾸는 단추가 없다");
   const self = new URL(r.self.outside.outs[0]);
-  assert.deepEqual([r.relay.outside.outs, r.self.outside.outs.length, self.origin + self.pathname, "https://slack.com" + self.searchParams.get("redir")], [[SLACK_RELAY], 1, "https://slack.com/signin", r.AUTH], "평소 브라우저로 여는 주소가 다르다(직접 설치는 로그인 화면부터)");
+  assert.deepEqual([r.relay.outside.outs, r.self.outside.outs.length, self.origin + self.pathname], [[SLACK_RELAY], 1, "https://slack.com/signin"], "평소 브라우저로 여는 주소가 다르다(직접 설치는 로그인 화면부터)");
+  //  돌아갈 곳은 슬랙이 스스로 싣는 /oauth 다 — /oauth/v2/authorize 면 목록의 [열기] 가 슬랙 오류로 끝난다(원준 2026-12-24).
+  const back = new URL(self.searchParams.get("redir"), "https://slack.com"); assert.equal(back.origin + back.pathname, "https://slack.com/oauth");
+  for (const [k, v] of new URL(r.AUTH).searchParams) assert.deepEqual(back.searchParams.getAll(k), [v], k);
   for (const [k, url] of [["relay", SLACK_RELAY], ["self", r.AUTH]]) {
     assert.deepEqual([r[k].outside.guide, r[k].outside.nowT, r[k].outside.sw, r[k].outside.pages], [false, "슬랙 연결을 기다리고 있어요", "앱에서 다시 열기", 1], k);
     assert.deepEqual(r[k].back, { outs: [], pages: [url, url], frame: true }, `${k} — 앱으로 돌아왔는데 이 창의 브라우저 칸이 서지 않는다`);
