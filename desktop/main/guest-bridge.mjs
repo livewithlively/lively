@@ -1,7 +1,6 @@
 // 웹 화면의 «이 컴퓨터의 격리 실행» 칸과 앱 사이(#6707). 페이지가 준 값의 꼴을 보고, 네이티브 확인 창의 글을 만든다. 순수.
 //  페이지가 시킨 내려받기, 폴더 열어 주기, 지우기는 여기서 만든 확인 창을 사람이 누른 뒤에만 한다. 페이지가 준 글은 창에 싣지 않는다.
 //  라이블리를 처음 설치하는 컴퓨터의 첫 준비만 묻지 않는다(상민 2026-12-23). 그것은 페이지가 아니라 앱이 시작한다(guest-app begin).
-import { ALLOW_SANDBOX } from "./guest-policy.mjs";
 
 const mb = (n) => `${Math.max(1, Math.round(n / 1_000_000)).toLocaleString("ko-KR")}MB`;
 //  title 은 윈도우의 창 제목줄에만 보인다. 비워 두면 앱의 내부 이름(lively-desktop)이 나온다.
@@ -34,7 +33,6 @@ export function enableSpec({ state, harnesses, accounts = null, platform, autola
     ...tools.map(toolLine),
     ...after.map((h) => `· 나중에 ${h.vendor} 계정을 연결하면 ${h.name}도 ${h.vendor}에서 약 ${mb(h.bytes)}를 내려받습니다.`),
     `· 켜져 있는 동안 메모리를 최대 ${Math.round((state.size?.memoryMb ?? 0) / 1024)}GB까지 씁니다. 작업이 없으면 10분 뒤에 끕니다.`,
-    ...(platform === "win32" ? [`· ${ALLOW_SANDBOX}`] : []),
     ...(autolaunch ? [] : ["· 컴퓨터를 켤 때 라이블리 앱을 함께 켭니다. 설정에서 끌 수 있습니다."]),
     ...(state.reason === "platform-off" ? ["· «Windows 하이퍼바이저 플랫폼» 기능을 켭니다. 다음 창에서 관리자 승인이 필요합니다. 컴퓨터를 다시 시작해야 할 수 있지만 자동으로 다시 시작하지는 않습니다."] : []),
   ];
@@ -47,7 +45,6 @@ export const platformSpec = (state = {}) => spec("계속", "Windows의 가상화
     "· «Windows 하이퍼바이저 플랫폼» 기능 하나를 켭니다. 다음 창에서 관리자 승인이 필요합니다.",
     "· 컴퓨터를 다시 시작해야 할 수 있지만 자동으로 다시 시작하지는 않습니다.",
     ...(state.quiet && state.bytes ? [`· 필요한 파일 약 ${mb(state.bytes)}는 뒤에서 내려받고 있습니다. 승인하지 않으면 멈춥니다.`] : []),
-    `· ${ALLOW_SANDBOX}`,
     "\n승인하지 않으면 기능을 켜지 않습니다. 중앙 컴퓨터에서 계속 일할 수 있습니다."].join("\n"));
 /** 처음으로 준비가 끝났다는 알림. 아직 연결한 AI 계정이 없으면 세션을 열 수 있다고 하지 않는다. */
 export const preparedBanner = ({ tools, autolaunch }) => ({ title: "격리 실행 준비가 끝났습니다", body: [

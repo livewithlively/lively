@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { realpath, rm, statfs } from "node:fs/promises";
 import { networkInterfaces, release as osRelease } from "node:os";
 import { join } from "node:path";
-import { ALLOW_SANDBOX, accountKey, failureOf, folderName, guestSize, readinessOf, reasonText, RETRY_REASONS, retryDelay, serverHere, shouldStop } from "./guest-policy.mjs";
+import { accountKey, failureOf, folderName, guestSize, readinessOf, reasonText, RETRY_REASONS, retryDelay, serverHere, shouldStop } from "./guest-policy.mjs";
 import { doubtRelease, ensureDisk, ensureRelease, haveRelease, pruneReleases } from "./guest-files.mjs";
 
 const TICK_MS = 20_000, REPORT_MS = 60_000, BOOT_MS = 120_000;
@@ -551,7 +551,7 @@ export function createGuest(o) {
     /** 화면에 보일 값. 파일 경로와 토큰은 넣지 않는다. */
     state() {
       const a = mine();
-      return { laterAt: settings.laterAt ?? null, quiet: !!a?.ahead, note: platform === "win32" ? ALLOW_SANDBOX : "", state: view.state, reason: view.reason, text: reasonText(view.reason, platform), percent: view.percent ?? null, enabled: wanted(), prepared: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
+      return { laterAt: settings.laterAt ?? null, quiet: !!a?.ahead, state: view.state, reason: view.reason, text: reasonText(view.reason, platform), percent: view.percent ?? null, enabled: wanted(), prepared: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
         bytes: kept ? 0 : release?.bytes ?? 0, notices: release ? new URL("NOTICES.txt", release.base).href : null, node: a?.node ?? null, size: readiness ? guestSize(readiness) : null,
         folders: (a?.folders ?? []).map((f) => ({ id: f.id, name: f.name, write: f.write, ok: phase !== "running" || shares.get(f.id)?.ok !== false, reason: shares.get(f.id)?.reason ?? null })),
         harnesses: (release?.harnesses ?? []).map((h) => ({ id: h.id, name: h.name, vendor: h.vendor, bytes: h.bytes, version: h.version, wanted: !!a?.harnesses.includes(h.id), installing: installing.has(h.id), installed: phase === "running" ? installed(h.id) : !!a?.tools?.ids.includes(h.id) })) };
