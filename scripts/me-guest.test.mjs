@@ -90,7 +90,7 @@ t("P2 ★ 묻지 않고 준비한 새 컴퓨터 — Windows 기능의 승인만 
   for (const o of [{ enabled: false }, { reason: "not-enabled" }, { state: "needs-reboot" }, { state: "preparing", reason: "download" }, { laterAt: NOW - 1000 }]) assert.equal(ask(o), false, JSON.stringify(o));
   assert.equal(ask({}, NOW - 1000), false); assert.equal(G.shouldPromptPlatform({ guest: null, snoozedAt: null, now: NOW }), false);
   assert.equal(st({ quiet: "yes" }).quiet, false, "옛 앱이나 이상한 값을 묻지 않은 준비로 읽는다");
-  assert.match(G.quietText(st({ bytes: 715e6 })), /약 715MB를 내려받습니다\. 그동안 계속 일할 수 있습니다\.$/); assert.match(G.quietText(st({ bytes: 891e6, note: "물으면 허용해 주세요." })), /있습니다\. 물으면 허용해 주세요\.$/);
+  assert.match(G.quietText(st({ bytes: 715e6 })), /약 715MB를 내려받습니다\. 그동안 계속 일할 수 있습니다\.$/);
   const began = (o) => G.quietStarted(st({ state: "preparing", reason: "download", quiet: true, ...o })); assert.equal(began({}), true);
   for (const o of [{ reason: "starting" }, { quiet: false }, { state: "needs-consent", reason: "platform-off" }, { state: "ready", reason: null }]) assert.equal(began(o), false, `받지 않는데 받는다고 알린다: ${JSON.stringify(o)}`);
 });

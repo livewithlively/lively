@@ -441,9 +441,9 @@ test("서명된 가상 머신 프로그램 ★ 앱에 든 것의 자리를 실�
   assert.equal(m.specs[0].sandbox, exe); assert.deepEqual(m.warmed, [{ dir: join(x.dir, "files", release().version, "qemu"), sandbox: exe }]);
   const n = machine(); await ready(n); assert.equal("sandbox" in n.specs[0], false); assert.equal(n.warmed[0].sandbox, "");
 });
-test("보안 프로그램 ★ 윈도우에서는 물으면 허용하라고 미리 말하고, 서버에 닿지 못했을 때도 말한다 · 맥에는 말하지 않는다", () => {
+test("보안 프로그램 ★ 윈도우에서 서버에 닿지 못했을 때만 허용하라고 말한다 · 준비하기 전에는 말하지 않는다(서명한 프로그램은 묻지 않는다) · 맥에는 말하지 않는다", () => {
   const said = (platform) => enableSpec({ state: { bytes: 1, size: { memoryMb: 3072 }, harnesses: [] }, harnesses: [], platform, autolaunch: true }).detail;
-  assert.match(said("win32"), /보안 프로그램이 «LivelySandbox\.exe»의 인터넷 접속을 물으면 허용/); assert.doesNotMatch(said("darwin"), /보안 프로그램|LivelySandbox/); assert.ok(ALLOW_SANDBOX.includes(SANDBOX_EXE));
+  for (const p of ["win32", "darwin"]) assert.doesNotMatch(said(p), /보안 프로그램|LivelySandbox/); assert.doesNotMatch(platformSpec({ quiet: true, bytes: 1 }).detail, /보안 프로그램/); assert.ok(ALLOW_SANDBOX.includes(SANDBOX_EXE));
   assert.match(reasonText("server-unreachable", "win32"), /네트워크 연결을 확인해 주세요\. 보안 프로그램이 «LivelySandbox\.exe»/); assert.doesNotMatch(reasonText("server-unreachable", "darwin"), /보안 프로그램/);
   assert.doesNotMatch(reasonText("start-failed", "win32"), /보안 프로그램/); assert.equal(reasonText("없는 까닭", "win32"), "");
 });
@@ -497,7 +497,7 @@ test("처음 설치한 컴퓨터 ★ 쓸 수 없거나, 이미 준비했거나, 
 test("처음 설치한 윈도우 ★ 기능을 켜는 승인을 기다리는 동안에도 받아 둔다 · 승인을 묻는 창은 까닭과 받는 양을 말한다 · 승인하면 이어간다", async () => {
   const readiness = { ...HOST, state: "needs-consent" }, m = machine({ readiness }), x = app(m); await x.a.sync(); await x.a.begin("https://acme.test");
   await until(() => x.files.hits.length >= Object.keys(BODY).length); await settle(); assert.deepEqual([x.a.state().state, x.a.state().reason, x.a.state().enabled, m.boots], ["needs-consent", "platform-off", true, 0]); assert.deepEqual(x.asked, []);
-  const said = (o) => platformSpec(o).detail; assert.match(said({ quiet: true, bytes: 891e6 }), /전용 공간에서 실행하는 데 필요합니다[\s\S]*약 891MB는 뒤에서[\s\S]*LivelySandbox/); for (const o of [{ quiet: true, bytes: 0 }, { quiet: false, bytes: 891e6 }, undefined]) assert.doesNotMatch(said(o), /내려받/);
+  const said = (o) => platformSpec(o).detail; assert.match(said({ quiet: true, bytes: 891e6 }), /전용 공간에서 실행하는 데 필요합니다[\s\S]*약 891MB는 뒤에서/); for (const o of [{ quiet: true, bytes: 0 }, { quiet: false, bytes: 891e6 }, undefined]) assert.doesNotMatch(said(o), /내려받/);
   m.platform = readiness.state = "ready"; assert.equal((await x.a.bridge.platform()).ok, true); await until(() => x.a.state().state === "ready");
 });
 test("처음 설치한 윈도우 ★ 승인을 미루거나 거절하거나 회사 정책으로 막히면 받던 것을 멈추고 기억한다 · 앱을 다시 켜도 받지 않는다 · 나중에 승인하면 이어받는다", async () => {
