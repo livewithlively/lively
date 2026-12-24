@@ -109,7 +109,7 @@ import { registerNodeRoutes } from "../node/routes.js";
 import { registerSessionChatRoutes } from "./chat-routes.js";   // #1719 — 세션 대화창(트랜스크립트 창 읽기·Enter/Esc)
 import { mirrorNodeSession, decorateNodeRows } from "./node-session-state.js";   // #1791 — 노드 세션 desired-state(정본 = DB, 게이트웨이가 쓴다)
 import { claudeSessionIdsFor, setNodeSessionMap, nodeSessionMapFor, setLastPrompt, lastPromptsFor, labelSourcesFor, claimSessionLabel, updateSessionStateMeta, getSessionStates, recordConvContinuation } from "../sessions/session-state.js";   // #1719 라이브 행에 대화 uuid · #1752 노드 세션 매핑 · #2197 마지막 말 · #6254 옮겨 이어 간 대화
-import { applyTaskMarks, missingOrigins, taskOriginsForRows, visibleOriginStates, type OriginRowLike } from "../node/task-origin.js";   // #4551 — 위탁 워커에 «누가 시켰나» 표식
+import { applyTaskMarks, isMachineOpenedSession, missingOrigins, taskOriginsForRows, visibleOriginStates, type OriginRowLike } from "../node/task-origin.js";   // #4551 — 위탁 워커에 «누가 시켰나» 표식
 import { projectIdForSessionCoord } from "../project/folder-bind.js";   // #4551 — 프로젝트 폴더에서 여는 세션은 그 프로젝트의 세션이다
 import { isWorkSession } from "../sessions/session-kind.js";
 import { viewerOf } from "../capabilities/principal.js";
@@ -2699,7 +2699,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
         .catch((e) => logger.warn({ id, err: (e as Error)?.message ?? String(e) }, "세션 이동을 확인하지 못해 보류했습니다"));
     });
   };
-  const notifyPhaseChange = async (id: string, owner: string, change: SessionPhaseChange, label: string | null, info: Omit<NotifySessionInfo, "label">, state: SessionState | undefined): Promise<void> => {
+  const notifyPhaseChange = async (id: string, owner: string, change: SessionPhaseChange, label: string | null, info: Omit<NotifySessionInfo, "label"> & { workDir?: string | null; kind?: string | null }, state: SessionState | undefined): Promise<void> => {
     try {
       // 브라우저 조작이 아닌 승인 요청은 대기 알림이 유일할 수 있다. 완료 배너와 완료 푸시만 거른다.
       // 상태 저장은 이미 마쳤다. 이름이 바뀐 도우미도 소유자의 기록으로 확인한다.
@@ -2709,6 +2709,11 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
         const { getLivProfile } = await import("../org/store.js");
         const profile = await getLivProfile(owner).catch(() => null);
         if (helperIdsOf(profile?.connect_helper).includes(id)) return;
+        //  #6832 — AI · 예약 작업이 연 세션의 완료도 거른다(사이드바에 없는 세션이다). 확인 요청(waiting)은 그대로 간다.
+        //   조회가 실패하면 알린다 — 사람이 기다리는 완료를 잃는 것보다 한 번 더 울리는 쪽이 낫다.
+        const machine = await isMachineOpenedSession({ id, owner, dir: state?.dir ?? info.workDir, kind: state?.kind ?? info.kind })
+          .catch((e) => { logger.warn({ err: e, id }, "위탁 세션 확인 실패 — 완료를 알린다(비치명)"); return false; });
+        if (machine) return;
       }
       const account = accountRoutesActive() ? await notifyAccountOf(owner) : null;
       const name = kind
@@ -2794,7 +2799,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const ns = nodeSessionsFor(me).find((x) => x.id === id);
     if (!ns?.node) throw new HttpError(404, "세션 상태 기록이 없습니다");   // #2592 — 좌표 없는 행 = 이 박스 세션(릴레이 대상 아님)
     if (ns.owner !== me) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
-    const notifyInfo = { savedLabel: st?.label, title: ns.title, nodeId: ns.node.id };
+    const notifyInfo = { savedLabel: st?.label, title: ns.title, nodeId: ns.node.id, workDir: ns.dir, kind: ns.kind };
     if (hold) {   // #5964 — 위 중앙 갈래와 같다(알림 판정에만 · 노드에 새기지 않는다)
       turnNotify.report(id, turnOf(null), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo, st); });
       res.json({ ok: true });
