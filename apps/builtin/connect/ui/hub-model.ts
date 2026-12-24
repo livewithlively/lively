@@ -851,6 +851,35 @@ export function directAnswer(r: unknown): { url: string } | { authorized: true }
   const u = typeof o.authorization_url === 'string' ? o.authorization_url : typeof o.url === 'string' ? o.url : '';
   try { return u && new URL(u).protocol === 'https:' ? { url: u } : null; } catch { return null; }
 }
+/** (#6494) 한 번의 연결 시도에서 슬랙 주소 입력 화면을 로그인 화면으로 바꿔 싣는 횟수의 상한 — 슬랙이 로그인 화면을 다시 주소 입력으로 돌려도 돌고 돌지 않게. */
+export const SLACK_LOGIN_SWAPS = 2;
+/**
+ * (#6494) 바로 연결의 슬랙 칸이 «워크스페이스의 Slack URL» 화면에 섰을 때 대신 실을 이메일 로그인 주소 — 아니면 null.
+ *  로그인 안 된 브라우저에서 허용 화면(oauth/v2/authorize)을 열면 슬랙은 `slack.com/workspace-signin?redir=/oauth?…` 로 돌린다
+ *  («워크스페이스에 로그인 · 워크스페이스의 Slack URL을 입력하세요»). 그 주소를 아는 사람은 드물다(상민 2026-12-17 «워크스페이스 주소 아는 사람이
+ *  얼마나되겠니 · 슬랙 계정으로 로그인한 후 워크스페이스 선택하는 플로우로»). 같은 redir(로그인 뒤 갈 허용 화면)을 단 이메일 로그인 화면
+ *  (`slack.com/signin` — 이메일 · Google · Apple)을 대신 연다 — 로그인하면 슬랙이 그 계정의 워크스페이스를 고르게 하고 허용 화면으로 간다.
+ *  실측(2026-12-17, 로그인 안 된 크롬): 그 로그인 화면의 단추들이 같은 redir 을 싣는다(entry_point=redirect_flow).
+ *  이미 로그인한 사람은 이 화면을 만나지 않는다 — 슬랙이 허용 화면을 바로 열고, 거기 오른쪽 위에서 워크스페이스를 고른다.
+ *  #6205 는 허용 주소가 slack.com 일 때 로그인 화면을 **먼저** 열었다. 매니지드의 허용 주소는 계정 서버 중계(app.lvly.io/oauth/slack/start)라
+ *  그 길이 한 번도 걸리지 않았다 — 그래서 주소가 아니라 슬랙이 돌린 화면을 보고 바꾼다(중계 · 직결 어느 쪽이든 같다).
+ *  redir 이 없거나 허용 화면으로 가는 길이 아니면 그대로 둔다 — 사람이 로그인 화면의 «워크스페이스 URL을 입력해 보세요» 를 고른 것이다.
+ */
+export function slackLoginSwap(app: string, url: string): string | null {
+  if (app !== 'slack') return null;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' || u.hostname !== 'slack.com' || !/^(?:\/intl\/[a-z]{2}(?:-[a-z]{2})?)?\/workspace-signin\/?$/i.test(u.pathname)) return null;
+    const redir = u.searchParams.get('redir') ?? '';
+    if (!/^\/oauth(?:[/?]|$)/.test(redir)) return null;
+    return 'https://slack.com/signin?redir=' + encodeURIComponent(redir);
+  } catch { return null; }
+}
+/** (#6205) 로그인 화면으로 바꿔 실은 칸(slackLoginSwap)에서 «로그인은 끝났는데 허용 화면이 아닌 곳» 에 섰나 — 슬랙 앱 화면(app.slack.com/client). 서면 허용 주소로 보낸다. */
+export function directSignedIn(app: string, url: string): boolean {
+  if (app !== 'slack') return false;
+  try { const u = new URL(url); return u.hostname === 'app.slack.com' && u.pathname.startsWith('/client'); } catch { return false; }
+}
 /**
  * (순수) 슬랙의 허용 주소를 이메일 로그인 화면부터 열게 바꾼다 — 로그인하면(이미 로그인했으면 목록의 [열기]) 슬랙이 그 허용 화면으로 데려간다.
  *  로그인 안 된 브라우저에서 허용 주소를 바로 열면 슬랙은 «워크스페이스의 Slack URL» 을 묻는다. 그 주소를 아는 사람은 드물다(#6494 · 원준 2026-12-23).

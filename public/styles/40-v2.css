@@ -2245,12 +2245,11 @@ input.v2-pad-search::-webkit-search-cancel-button { -webkit-appearance: none; ap
 .v2-relay-title{font-size:20px; font-weight:700; letter-spacing:-.01em; margin:0 0 8px; color:var(--ink)}
 .v2-relay-sub{margin:0 0 22px; font-size:14px; color:var(--ink-sub)}
 .v2-relay-err{margin:-8px 0 22px; padding:8px 12px; width:100%; box-sizing:border-box; border-radius:10px; background:var(--line-row); color:var(--ink-sub); font-size:12.5px; word-break:break-word}
-.v2-relay-card .v2-relay-close{width:100%; box-sizing:border-box; justify-content:center; text-align:center; text-decoration:none; padding:11px 16px; font-size:15px; font-weight:600; border-radius:11px}
-.v2-relay-card .v2-relay-close + .v2-relay-close{margin-top:8px}
+.v2-relay-card .v2-relay-close{width:100%; padding:11px 16px; font-size:15px; font-weight:600; border-radius:11px}
 .v2-relay-blocked{margin:12px 0 0; font-size:12.5px; color:var(--ink-sub)}
 .v2-relay-alt{margin-top:16px; font-size:12.5px; color:var(--muted); text-decoration:none}
 .v2-relay-alt:hover{color:var(--ink); text-decoration:underline}
-/* 원준 2026-12-23 «저 버튼 왜 또 파래 · 화면 자체가 안 예뻐» — 허용 뒤 돌아온 탭(성공 · 실패 한 벌). 상자를 걷고 리브 얼굴 · 큰 제목 · 잉크 단추 하나로 선다. 가입 창과 같은 말투다. */
+/* 원준 2026-12-23 «저 버튼 왜 또 파래 · 화면 자체가 안 예뻐» — 팀 온보딩에서 허용 뒤 돌아온 탭(relay_team=1 · 성공 · 실패 한 벌). 일반 워크스페이스는 위의 상자 그대로다. 상자를 걷고 리브 얼굴 · 큰 제목 · 잉크 단추 하나로 선다. 가입 창과 같은 말투다. */
 .v2-relay-page:has(> .v2-relay-liv){background:var(--paper, var(--bg-tint))}
 .v2-relay-card.v2-relay-liv{max-width:400px; padding:0; border:0; background:none; box-shadow:none}
 .v2-relay-face{position:relative; width:112px; height:112px; margin-bottom:28px; border-radius:50%; background:color-mix(in srgb, #16C79A 13%, var(--paper, var(--bg-tint)))}
@@ -2261,7 +2260,8 @@ input.v2-pad-search::-webkit-search-cancel-button { -webkit-appearance: none; ap
 .v2-relay-liv .v2-relay-title{margin:0; font-size:28px; line-height:1.35; letter-spacing:-.025em}
 .v2-relay-liv .v2-relay-sub{margin:10px 0 0; font-size:16px; color:var(--ink-sub)}
 .v2-relay-liv .v2-relay-err{width:auto; margin:18px 0 0; padding:10px 16px; font-size:14px; color:var(--ink)}
-.v2-relay-liv .v2-relay-close{height:54px; margin-top:10px; padding:0 20px; border:1px solid var(--line); border-radius:999px; background:none; color:var(--ink); font-size:16px; font-weight:700; line-height:52px; box-shadow:none}
+.v2-relay-liv .v2-relay-close{box-sizing:border-box; justify-content:center; text-align:center; text-decoration:none; height:54px; margin-top:10px; padding:0 20px; border:1px solid var(--line); border-radius:999px; background:none; color:var(--ink); font-size:16px; font-weight:700; line-height:52px; box-shadow:none}
+.v2-relay-liv .v2-relay-close + .v2-relay-close{margin-top:8px}
 .v2-relay-liv .v2-relay-close.btn-primary{margin-top:32px; border-color:var(--ink); background:var(--ink); color:var(--bg)}
 .v2-relay-card.v2-relay-liv .v2-relay-close.btn-primary:hover{background:color-mix(in srgb, var(--ink) 88%, var(--bg))}
 .v2-relay-liv .v2-relay-alt{margin-top:20px; font-size:14px}

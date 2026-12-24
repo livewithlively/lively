@@ -198,7 +198,9 @@ const between = (s: string, a: string, b: string): string => {
 test("K11 ★ 못 읽으면 잠그지 않는다 — 알릴 곳이 없으면(셀프호스트) 부르지 않고, 조회가 실패해도 던지지 않고 «대상 아님» 을 준다", () => {
   const body = between(srcOf("managed-cp.ts"), "export async function readAppGate(", "\n}\n");
   assert.match(body, /const t = await resolveCpTarget\(user, \{ optional: true \}\);\s*if \(!t\) return NO_APP_GATE;/);
-  assert.match(body, /return appGateView\(await callCp<unknown>\(t, "\/api\/tenant\/membership", \{\}, \{ timeoutMs: [\d_]+ \}\), t\.base\);/);
+  assert.match(body, /const \[r, team\] = await Promise\.all\(\[callCp<unknown>\(t, "\/api\/tenant\/membership", \{\}, \{ timeoutMs: [\d_]+ \}\), teamOnboardingOn\(\)\]\);\s*const view = appGateView\(r, t\.base\);/);
+  //  팀 온보딩 표시 — 문 대상일 때만 싣는다. 이 칸이 없거나 거짓이면 화면은 일반 얼굴이다(scripts/app-gate-modal.test.mjs T1 · T2)
+  assert.match(body, /return view\.state \? \{ \.\.\.view, team \} : view;/);
   assert.match(body, /\} catch \(err\) \{[\s\S]*return NO_APP_GATE;\s*\}/);
   //  부르는 것도, 답을 고르는 것도 try 안이다 — 밖에 있으면 계정 서버가 죽은 날 화면 부팅이 500 을 받는다
   assert.ok(body.indexOf("try {") < body.indexOf("resolveCpTarget("), "resolveCpTarget 이 try 밖에 있다");

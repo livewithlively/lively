@@ -13,6 +13,7 @@
 //   M3c ★ 초대 칸은 한 줄 칩 칸이다(#6173 «너무 넓고 광활한 텍스트 입력칸이라 감이 안 옴») — 큰 글 상자 없음 · 낮다 · 커서가 칸에 · Enter 를 알려 주는 한 줄 ·
 //       Enter · 쉼표로 칩 하나 · 적는 중인 조각은 칸에 남는다 · 여러 주소 붙여 넣기는 한꺼번에 칩(모양 아니면 빨간 칩 + 그 주소를 말한다) · 중복은 한 번 ·
 //       내 주소는 회색 칩 · 빈 칸의 Backspace 는 마지막 칩을 뺀다 · × 로 뺀다 · 보내면 ok 칩마다 한 번(종전 요청 그대로) · 보낸 칩은 걷힌다
+//   T1~T3 ★ 일반 워크스페이스와 팀 온보딩(gate.team)의 얼굴 — 이름 타일 · 고리(일반) / 리브 소개 · 막대(팀) · team 이 정확히 true 일 때만 팀
 //   M4  ★ [앱 받기] 를 눌러야 받는 중으로 간다 — 맥은 계정 서버 중계로 한 번 받고(원본 받기는 부르지 않는다) 자리(recv)가 남는다.
 //       ★ 받은 양을 물어 퍼센트로 그리고(내림), 다 받으면 100% 를 잠깐 보인 뒤 **스스로** 설치 안내(그림)로 간다(2026-12-12 원준 «감지를 못하고 계속 받는 중»)
 //   M4d 맥 · 중계 주소가 없다(옛 계정 서버) — 원본에서 받는다. 끝을 모른다: 고리가 돌지 않고 받기 그림 · [다음] 이 앞에 선다 → 설치 안내
@@ -422,8 +423,7 @@ async function PAGE_MAIN() {
   log = start({ mode: "web-lock", step: "get" }); await sleep(30);
   { const n9 = posts("/api/ui/me/welcome/progress").length;
     press("open"); await sleep(40);
-    const mid = { step: step(), go: log.go.length, web: !!act("web") };
-    for (let i = 0; i < 80 && !act("web"); i++) await sleep(100);   // 앱이 안 열린 줄이 서면 그때 브라우저 링크가 선다(2026-12-22)
+    const mid = { step: step(), go: log.go.length };
     press("web"); await sleep(600);
     R.l9 = { mid, modal: !!back(), saved: posts("/api/ui/me/welcome/progress").length - n9, unlock: log.unlock, cards: document.querySelectorAll(".apg-card").length }; }
   cur = null; sessionStorage.clear();
@@ -456,8 +456,6 @@ async function PAGE_MAIN() {
   // M11 — 앱 받기 얼굴의 [브라우저에서 사용]
   sessionStorage.clear();
   log = start({ mode: "web-lock", step: "get" }); await sleep(30);
-  R.m11get = { web: !!act("web"), open: !!act("open") };
-  log = start({ mode: "web-lock", step: "get" }, { gate: { launch_url: null, open_url: null } }); await sleep(30);
   opened = 0;
   { const n11 = posts("/api/ui/me/welcome/progress").length;
     press("web"); await sleep(40);
@@ -472,12 +470,37 @@ async function PAGE_MAIN() {
     R.m13.cleared = (await AG.planAppGate()).plan; }
   // M11b — 표식을 남길 수 없는 창
   { const oSet = Storage.prototype.setItem;
-    log = start({ mode: "web-lock", step: "get" }, { gate: { launch_url: null, open_url: null } }); await sleep(30);
+    log = start({ mode: "web-lock", step: "get" }); await sleep(30);
     Storage.prototype.setItem = function () { throw new Error("blocked"); };
     let threw = null; try { press("web"); } catch (e) { threw = String(e); }
     Storage.prototype.setItem = oSet; await sleep(40);
     R.m11b = { threw, modal: !!back(), unlock: log.unlock, mark: sessionStorage.getItem("lively-apg-web") }; }
   cur = null;
+  // T — 같은 문의 두 얼굴: 일반 워크스페이스와 팀 온보딩(gate.team)
+  { const look = async (g) => {
+      sessionStorage.clear(); srv.dl = null;
+      log = start({ mode: "web-lock", step: "get" }, { gate: g }); await sleep(30);
+      const card = () => document.querySelector(".apg-card"), has = (q) => !!card().querySelector(q), w = () => Math.round(card().getBoundingClientRect().width);
+      const get = { team: card().dataset.team ?? null, tile: has(".apg-tile"), liv: has(".apg-liv"), why: has(".apg-why"), named: card().textContent.includes("디자인팀 시작"), web: !!act("web"), open: !!act("open"), get: !!act("get"), width: w() };
+      act("get").click(); await sleep(120);
+      const rb = ring().getBoundingClientRect();
+      const recv = { step: step(), arc: has(".apg-ring-svg .apg-ring-arc"), bar: has(".apg-bar-track"), tour: has(".apg-tour"), round: Math.abs(rb.width - rb.height) < 1, width: w(), acts: acts().map((b) => b.dataset.act).filter(Boolean) };
+      return { get, recv };
+    };
+    R.t = { plain: await look({}), no: await look({ team: false }), team: await look({ team: true }) };
+    //  팀 얼굴 — 앱이 안 열린 사람에게만 [브라우저에서 사용] 이 선다
+    sessionStorage.clear();
+    log = start({ mode: "web-lock", step: "get" }, { gate: { team: true } }); await sleep(30);
+    press("open"); await sleep(40);
+    const wait = !!act("web");
+    for (let i = 0; i < 80 && !act("web"); i++) await sleep(100);
+    R.t.miss = { wait, web: !!act("web"), step: step() };
+    //  서버의 답 → 문 — 참일 때만 팀이다
+    const readTeam = async (v) => { srv.gate = gate(v === undefined ? {} : { team: v }); return (await AG.planAppGate()).gate.team ?? null; };
+    sessionStorage.clear();
+    R.t.read = { yes: await readTeam(true), no: await readTeam(false), none: await readTeam(undefined), odd: await readTeam("true") };
+    srv.gate = gate(); }
+  cur?.destroy(); cur = null;
   // M12 — 앱 받기 얼굴의 [앱 열기](이미 설치)
   sessionStorage.clear();
   log = start({ mode: "web-lock", step: "get" }); await sleep(30);
@@ -763,7 +786,7 @@ t("G1 ★ 받는 중 화면에는 파일 올리기가 없다 — 고리와 [다�
   assert.equal(R.g1.inputs, 0, "파일 입력 칸을 세웠다");
   assert.equal(R.g1.puts, 0); assert.equal(R.g1.marks, 0);
   assert.equal(R.g1.ringCentered, true, "고리가 가운데 서지 않는다(옆 칸이 빠졌는데 왼쪽에 남았다)");
-  assert.ok(R.g1.width <= 560, `올리기 칸이 빠졌는데 모달이 넓은 채다(${R.g1.width}px)`);
+  assert.ok(R.g1.width <= 520, `올리기 칸이 빠졌는데 모달이 넓은 채다(${R.g1.width}px)`);
   //  자리를 남길 때 없는 올린 파일 칸을 지어내지 않는다
   assert.deepEqual(R.g1.saves, ["gate,scene"]);
 });
@@ -863,8 +886,8 @@ t("L7 ★ 안 열린 줄이 뜬 뒤에도 앱으로 들어온 것을 보면 «�
 t("L8 받기 얼굴의 [앱 열기] 도 같다 — 안 열리면 받기 얼굴에 남아 한 줄로 말한다", () => {
   assert.equal(R.l8.step, "get"); assert.match(R.l8.miss, /설치를 끝낸 뒤 다시/); assert.equal(R.l8.go, 1); assert.equal(R.l8.saved, 0); assert.equal(R.l8.get, true);
 });
-t("L9 ★ 앱이 안 열린 뒤 [브라우저에서 사용] 으로 닫으면 — 그 뒤 아무것도 그리지 않고 남기지 않는다", () => {
-  assert.deepEqual(R.l9.mid, { step: "get", go: 1, web: false }, "기다리는 중인데 브라우저 링크가 서 있다");
+t("L9 ★ 기다리는 중에 [브라우저에서 사용] 으로 닫으면 — 그 뒤 아무것도 그리지 않고 남기지 않는다", () => {
+  assert.deepEqual(R.l9.mid, { step: "get", go: 1 });
   assert.deepEqual({ modal: R.l9.modal, cards: R.l9.cards, saved: R.l9.saved, unlock: R.l9.unlock }, { modal: false, cards: 0, saved: 0, unlock: 1 });
 });
 t("L10 안 열린 한 줄은 걸음을 옮기면 걷힌다 — 기다리는 중에 옮겼으면 뒤늦게 뜨지 않는다", () => {
@@ -912,7 +935,6 @@ t("M9 초대할 수 없는 사람의 걸음 점에는 초대가 없다(3개)", (
   assert.equal(R.m9.steps, 3); assert.equal(R.m9.step, "get");
 });
 t("M11 ★ [브라우저에서 사용] — 모달이 사라지고 잠금이 풀린다. 받기 · 진행 저장 · 이동은 일어나지 않고 이 탭에 표식이 남는다", () => {
-  assert.deepEqual(R.m11get, { web: false, open: true }, "★ 앱을 열 길이 있는 받기 얼굴에 브라우저 링크가 남았다(2026-12-22 — 처음 설정은 앱에서만 이어진다)");
   assert.equal(R.m11.modal, false, "★ 눌렀는데 모달이 남아 있다");
   assert.deepEqual(R.m11.lock, [true, false], "★ 뒤 화면 잠금을 풀지 않았다");
   assert.equal(R.m11.unlock, 1); assert.deepEqual(R.m11.why, ["web"]);
@@ -923,6 +945,26 @@ t("M11 ★ [브라우저에서 사용] — 모달이 사라지고 잠금이 풀�
 });
 t("M11b 표식을 남길 수 없는 창에서도 던지지 않고 풀린다", () => {
   assert.equal(R.m11b.threw, null, R.m11b.threw); assert.equal(R.m11b.modal, false); assert.equal(R.m11b.unlock, 1); assert.equal(R.m11b.mark, null);
+});
+t("T1 ★ 일반 워크스페이스의 앱 받기 — 이름 타일 · «○○ 시작» · [브라우저에서 사용] · 받는 중에는 고리. 팀 온보딩의 리브 소개가 서지 않는다", () => {
+  for (const k of ["plain", "no"]) {
+    const { get, recv } = R.t[k];
+    assert.deepEqual({ ...get, width: 0 }, { team: null, tile: true, liv: false, why: false, named: true, web: true, open: true, get: true, width: 0 }, `★ ${k} — 팀 온보딩의 얼굴이 일반 워크스페이스에 섰다`);
+    assert.deepEqual({ ...recv, width: 0 }, { step: "recv", arc: true, bar: false, tour: false, round: true, width: 0, acts: ["again", "next"] }, `★ ${k} — 받는 중 화면이 종전 고리가 아니다`);
+    assert.ok(get.width <= 460 && recv.width <= 460, `카드 폭이 팀용이다(${get.width} · ${recv.width}px)`);
+  }
+});
+t("T2 팀 온보딩(gate.team)의 앱 받기 — 리브 얼굴 · 앱에서 할 일 · 받는 중에는 소개와 막대 · 앱이 안 열린 사람에게만 [브라우저에서 사용]", () => {
+  const { get, recv } = R.t.team;
+  //  시험 화면에는 그림 파일이 없어 리브 얼굴이 이름 타일로 물러난다(app-gate.ts face.onerror) — 둘 중 하나만 선다.
+  assert.equal(get.tile !== get.liv, true, "얼굴 자리에 하나만 서지 않았다");
+  assert.deepEqual({ ...get, tile: 0, liv: 0, width: 0 }, { team: "true", tile: 0, liv: 0, why: true, named: false, web: false, open: true, get: true, width: 0 });
+  assert.deepEqual({ ...recv, width: 0 }, { step: "recv", arc: false, bar: true, tour: true, round: false, width: 0, acts: ["again", "next"] });
+  assert.ok(get.width > 500 && recv.width > 500 && recv.width <= 560, `팀 카드 폭(${get.width} · ${recv.width}px)`);
+  assert.deepEqual(R.t.miss, { wait: false, web: true, step: "get" }, "앱을 끝내 못 여는 사람이 갇힌다");
+});
+t("T3 서버가 team 을 정확히 true 로 줄 때만 팀 얼굴이다 — 없음 · 거짓 · 다른 꼴은 일반", () => {
+  assert.deepEqual(R.t.read, { yes: true, no: null, none: null, odd: null });
 });
 t("M12 ★ [앱 열기](이미 설치) — 받지 않고 곧장 연다: 자리 handoff · 바로 여는 주소로 한 번 · 잠금은 그대로", () => {
   assert.equal(R.m12.dl, 0, "★ 이미 설치한 사람인데 받기를 시작했다"); assert.equal(R.m12.legacyOpened, 0);
