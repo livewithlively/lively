@@ -1761,7 +1761,7 @@
   .cnh-login > .cnh-tlh .cnh-tbw:has(.cnh-tbw-ask) .cnh-tbw-addr { display: none; }
   .cnh-tbw-ask { --ask: clamp(9.5px, calc((100vh - 612px) / 32), 12px); }
 }
-@media (min-width: 861px) and (max-height: 919px), (min-width: 861px) and (max-width: 1100px) {
+@media (min-width: 861px) and (max-height: 919px), (min-width: 861px) and (max-width: 1360px) {
   .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]):has(> .cnh-tlh:not([hidden]) .cnh-tbw-ask) { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-content: safe center; align-items: center; column-gap: 20px; }
   .cnh-login > .cnh-tlh:has(.cnh-tbw-ask) > .cnh-tlh-do { grid-area: 1 / 1 / auto / -1; margin-top: 0; }
   .cnh-login > .cnh-tlh:has(.cnh-tbw-ask) > .cnh-tbw { grid-area: 2 / 1; }
@@ -1771,7 +1771,7 @@
   .cnh-login:has(> .cnh-tlh:not([hidden]) .cnh-tbw-ask) .ob-guide-steps:has(.ob-gs-paste) { grid-template-columns: minmax(0, 1fr); }
   .cnh-tbw-ask { --ask: clamp(8.5px, calc((100vh - 420px) / 32), 12px); }
 }
-@media (min-width: 861px) and (max-width: 1100px) {
+@media (min-width: 861px) and (max-width: 1100px), (min-width: 861px) and (max-width: 1180px) and (min-height: 700px) {
   .cnh-tbw-ask { --ask: clamp(8.5px, calc((100vh - 420px) / 32), .9vw); }
   .cnh-login:has(> .cnh-tlh:not([hidden]) .cnh-tbw-ask) .ob-gs-paste { flex-wrap: wrap; }
   .cnh-login:has(> .cnh-tlh:not([hidden]) .cnh-tbw-ask) .ob-gs-paste .ob-gs-in { flex: 1 1 100%; }
