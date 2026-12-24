@@ -357,6 +357,7 @@ export function computeEffectiveScopes(opts: {
 //  clientId/resource/expiresAt 은 사람이 발급한 장기 토큰이면 전부 null(종전 동작 그대로).
 /** 격리 실행(게스트)에 심는 구성원 토큰의 표식. 뒤에 그 노드의 id가 온다(node/guest.ts mintGuestKitToken). */
 export const GUEST_TOKEN_LABEL = "guest-box:";
+const guestNodeOf = (label: string | null): string | undefined => label?.startsWith(GUEST_TOKEN_LABEL) ? /^[A-Za-z0-9._-]{1,64}$/.exec(label.slice(GUEST_TOKEN_LABEL.length))?.[0] : undefined;
 
 export interface DbTokenIdentity {
   userId: string;
@@ -511,7 +512,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       ...(toolCeiling != null ? { toolCeiling } : {}),
       ...(followsMemberSafe ? { followsMemberSafe: true as const } : {}),
       ...(run ? { run } : {}),
-      ...(row.label?.startsWith(GUEST_TOKEN_LABEL) ? { guestNode: row.label.slice(GUEST_TOKEN_LABEL.length) } : {}),
+      ...(guestNodeOf(row.label) ? { guestNode: guestNodeOf(row.label) } : {}),
       // numeric → JS number. NaN/음수는 만료없음으로 오독되면 안 되므로 유한수만 통과시킨다.
       expiresAt: row.expires_epoch == null ? null : (Number.isFinite(Number(row.expires_epoch)) ? Math.floor(Number(row.expires_epoch)) : null),
     };

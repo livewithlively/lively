@@ -480,7 +480,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     // 서브에이전트 트리(#905 C1 슬⑥) — parent=부모(주) 세션 id. 최상위 목록엔 안 나오고 부모 대화록 아래에 붙는다.
     const parentSessionId = req.query.parent !== undefined && SID_RE.test(String(req.query.parent)) ? String(req.query.parent) : null;
     const nodeId = await logNodeOf({ said, guest: userOf(req).guestNode, owner: requester, box: sessionFromHeaders(req.headers), id: sessionId, parent: parentSessionId });
-    if (nodeId === null) throw new HttpError(409, "다른 컴퓨터로 옮겨 간 대화입니다");
+    if (nodeId === null) throw new HttpError(409, "다른 컴퓨터로 옮겨 갔거나 지운 대화입니다");
 
     // 인가 게이트(순수 checkAppendGate) — enabled·하네스·소유자·오프셋. config·owner 는 DB 에서 채운다.
     const cfg = (await getRuntimeConfig()).session_share;
@@ -550,7 +550,10 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
     const said = String(req.query.node ?? "");
     if (!NODE_RE.test(said)) throw new HttpError(400, "node 형식 오류");
-    const nodeId = await logNodeOf({ said, guest: userOf(req).guestNode, owner: requester, box: sessionFromHeaders(req.headers), id: sessionId });
+    let nodeId = await logNodeOf({ said, guest: userOf(req).guestNode, owner: requester, box: sessionFromHeaders(req.headers), id: sessionId });
+    //  find=1 — 컴퓨터를 모르고 찾는 명령줄 도구(lively resume). 있는 자리를 node 로 알려 준다. 훅은 보내지 않는다.
+    const find = req.query.find === "1";
+    if (find && !nodeId) nodeId = await sessionLogPlace(sessionId, requester);
     const owner = nodeId === null ? null : await sessionOwner(nodeId, sessionId);
     if (owner && owner !== requester) throw new HttpError(403, "이 세션 로그의 소유자가 아닙니다");
     // 묘비(#1850) — 완전 삭제된 좌표는 **capture.enabled=false** 로 답한다. 훅은 이 한 번의 GET 으로 "보낼지"를
@@ -569,6 +572,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     //   다음 훅 실행이 처음부터가 아니라 거기서 이어 간다. 확인 상태가 없으면 0(종전 그대로).
     const mark = await sessionLogWatermark(nodeId, sessionId);
     res.json({
+      ...(find ? { node: nodeId } : {}),
       bytes: mark > 0 || owner ? mark : adoptVerifiedTo(currentTenant()?.id ?? PRIMARY_TENANT_ID, nodeId, sessionId),
       capture: { enabled: c.enabled, harnesses: c.harnesses, scope: c.scope, store: c.store },
     });
@@ -585,7 +589,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     let nodeId = String(req.query.node ?? "");
     if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
     //  공유 주소(lively share)에는 컴퓨터 이름이 없다. 빈 이름에 없으면 그 대화가 있는 곳을 연다. 볼 수 있는지는 아래에서 그 기록으로 가린다.
-    if (!nodeId && !await sessionOwner("", sessionId)) nodeId = await sessionLogPlace(sessionId);
+    if (!nodeId) nodeId = await sessionLogPlace(sessionId, requester);
     const from = req.query.from !== undefined ? Number(req.query.from) : 0;
     if (!Number.isFinite(from) || from < 0 || Math.floor(from) !== from) throw new HttpError(400, "from(오프셋)은 0 이상 정수여야 합니다");
     // #2233 — 이 대화가 딸린 **박스** id(선택). 있으면 얇은 판이 그 박스가 갈아탄 대화들까지 이어 붙인다.
@@ -715,8 +719,9 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (!requester) throw new HttpError(403, "사용자 신원이 없습니다");
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
-    const nodeId = String(req.query.node ?? "");
+    let nodeId = String(req.query.node ?? "");
     if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
+    if (!nodeId) nodeId = await sessionLogPlace(sessionId, requester);   // 공유 주소에는 컴퓨터 이름이 없다(#6706)
     const cfg = (await getRuntimeConfig()).session_share;
     const owner = await sessionOwner(nodeId, sessionId);
     //  기록이 아직 없으면(첫 대화 전) owner 는 null 이다 — 그때만 레지스트리 축을 보조로 본다(#1631).
@@ -741,8 +746,9 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const nodeId = String(body.node ?? req.query.node ?? "");
+    let nodeId = String(body.node ?? req.query.node ?? "");
     if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
+    if (!nodeId) nodeId = await sessionLogPlace(sessionId, requester);   // 공유 주소에는 컴퓨터 이름이 없다(#6706)
     // 소유자 게이트 — 이어받기는 소유자만.
     const owner = await sessionOwner(nodeId, sessionId);
     if (!owner) throw new HttpError(404, "세션 기록이 없습니다");
@@ -763,7 +769,8 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const harness = transcriptHarnessHint(logText)
       || (await sessionHarness(nodeId, sessionId).catch(() => null))
       || (await getSessionState(sessionId).catch(() => undefined))?.harness || "claude";
-    const guest = !!nodeId && underShared && !!guestOf((await getNode(nodeId))?.guest);
+    //  지운 컴퓨터도 같다. 폴더가 중앙과 같은 자리이고 그 컴퓨터에는 이제 물을 수 없다.
+    const at = nodeId && underShared ? await getNode(nodeId) : undefined, guest = !!nodeId && underShared && (!at || !!guestOf(at.guest));
     const start = archivedResumeStart({ nodeId, guest, cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession, harness });
     if (start.kind === "refuse") throw refusalError(start);
 

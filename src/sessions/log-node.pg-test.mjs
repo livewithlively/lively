@@ -3,7 +3,7 @@
 // 그 안의 훅은 제 컴퓨터의 이름을 모르고 빈 이름(중앙)으로 올린다. 기록이 세션과 다른 이름에 있으면 저장 지점이 생기지 않아 옮기지도 이어받지도 못했다.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -29,9 +29,9 @@ async function session(node = GUEST) {
   mkdirSync(join(home, ".lively"), { recursive: true }); mkdirSync(join(home, "projects")); writeFileSync(file, line("user", "안녕") + line("assistant", "네"));
   await upsertSessionState({ id: box, owner: ME, label: box, harness: "claude", dir: "/work", root_key: "shared", subpath: "", flags: {}, auto_approve: false, invites: [], project_id: null, project_src: null, node_id: node });
   await setClaudeSessionId(box, talk, ME);
-  const hook = async (token = guest) => {
+  const hook = async (token = guest, more = { LIVELY_LOGCAP_BG_OFF: "1" }) => {
     const c = spawn(process.execPath, [HOOK], { cwd: root, stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOME: home, LIVELY_HARNESS: "claude", LIVELY_GATEWAY_URL: base, LIVELY_TOKEN: token,
-      LIVELY_SESSION_ID: box, LIVELY_NODE_ID: "", CODEX_THREAD_ID: "", CODEX_SESSION_ID: "", CLAUDE_SESSION_ID: "", LVLY_TENANT_SLUG: "", LIVELY_MODE: "", LIVELY_LOGCAP_BG_OFF: "1" } });
+      LIVELY_SESSION_ID: box, LIVELY_NODE_ID: "", CODEX_THREAD_ID: "", CODEX_SESSION_ID: "", CLAUDE_SESSION_ID: "", LVLY_TENANT_SLUG: "", LIVELY_MODE: "", ...more } });
     c.stdin.end(JSON.stringify({ hook_event_name: "Stop", session_id: talk, transcript_path: file })); assert.equal(await new Promise((r) => c.on("exit", r)), 0);
   };
   return { box, talk, file, hook, say: (...t) => { for (const x of t) appendFileSync(file, line("assistant", x)); }, all: () => readFileSync(file, "utf8"),
@@ -64,6 +64,16 @@ test("앞서 빈 이름으로 쌓인 기록은 다음 답에서 그 컴퓨터의
   const s = await session(); await appendSessionLog({ nodeId: "", sessionId: s.talk, atOffset: 0, data: Buffer.from(s.all()), harness: "claude", owner: ME });
   s.say("다음 답"); await s.hook(); assert.equal(await s.kept(GUEST), s.all()); assert.equal(await sessionLogWatermark("", s.talk), 0);
 });
+test("긴 대화를 나눠 옮겨 잇는 동안에도 서브에이전트의 기록은 멈추지 않는다", async () => {
+  // 8MB를 넘으면 첫 조각 다음은 훅이 뒤에서 올린다. 그동안 서브에이전트의 기록이 먼저 닿는다.
+  const s = await session(), sub = `lognodepg-sub-${n}`, subs = join(s.file.replace(/\.jsonl$/, ""), "subagents"), f = join(subs, sub + ".jsonl"); mkdirSync(subs, { recursive: true }); writeFileSync(f, line("assistant", "하위"));
+  s.say(...Array.from({ length: 9 }, (_, i) => `${i} ` + "a".repeat(1024 * 1024)));
+  for (const [id, file, parent] of [[s.talk, s.file, null], [sub, f, s.talk]]) await appendSessionLog({ nodeId: "", sessionId: id, atOffset: 0, data: readFileSync(file), harness: "claude", owner: ME, parentSessionId: parent });
+  s.say("다음 답"); appendFileSync(f, line("assistant", "하위 둘")); await s.hook(guest, { TMPDIR: root, LIVELY_LOGCAP_BG_QUIET_MS: "300" });
+  for (const until = Date.now() + 20_000; await sessionLogWatermark(GUEST, s.talk) < statSync(s.file).size && Date.now() < until;) await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await sessionLogWatermark(GUEST, s.talk), statSync(s.file).size); assert.equal(await sessionLogWatermark("", s.talk), 0); await new Promise((r) => setTimeout(r, 900));
+  appendFileSync(f, line("assistant", "하위 셋")); await s.hook(); assert.equal((await readSessionLog(GUEST, sub)).data.toString("utf8"), readFileSync(f, "utf8")); assert.equal(await sessionLogWatermark("", sub), 0);
+});
 test("중앙으로 옮겨 간 다음 되살아난 옛 자리의 기록은 중앙의 것에 섞이지 않고 가져가지도 않는다", async () => {
   const s = await session(); await s.hook(); const upto = s.all();
   await moveSessionLogKey({ from: GUEST, to: "", sessionId: s.talk, owner: ME, expectBytes: Buffer.byteLength(upto) }); await s.to(null);
@@ -84,5 +94,8 @@ test("완전 삭제한 대화를 새 이름으로 되살리지 않는다", async
 });
 test("컴퓨터 이름이 없는 공유 주소는 그 대화가 있는 곳을 연다. 볼 수 없는 사람에게는 열지 않는다", async () => {
   const s = await session(); await s.hook();
-  assert.equal((await get(`${s.talk}/log`, central)).text, s.all()); const no = await get(`${s.talk}/log`, other); assert.ok(no.status === 403 || no.status === 404, String(no.status)); assert.ok(!no.text.includes("안녕"));
+  assert.equal((await get(`${s.talk}/log`, central)).text, s.all()); const head = (await get(`${s.talk}/log/watermark?node=&find=1`, central)).json; assert.deepEqual([head.node, head.bytes], [GUEST, Buffer.byteLength(s.all())]);
+  assert.equal((await get(`${s.talk}/log/watermark?node=`, central)).json.bytes, 0, "훅에게는 전처럼 빈 이름의 것을 답한다"); assert.equal((await get(`${s.talk}/log/watermark?node=&find=1`, other)).status, 403);
+  await appendSessionLog({ nodeId: "pc-lognodepg", sessionId: s.talk, atOffset: 0, data: Buffer.from(s.all() + s.all()), harness: "claude", owner: OTHER }); assert.equal((await get(`${s.talk}/log`, central)).text, s.all(), "남의 사본이 더 커도 제 것을 연다"); await sql("DELETE FROM session WHERE node_id='pc-lognodepg'"); await sql("DELETE FROM session_log WHERE node_id='pc-lognodepg'");
+ const no = await get(`${s.talk}/log`, other); assert.ok(no.status === 403 || no.status === 404, String(no.status)); assert.ok(!no.text.includes("안녕"));
 });
