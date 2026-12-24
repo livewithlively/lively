@@ -7,7 +7,7 @@
 //  여기서는 **사람에게 일어난 일의 때**로 센다:
 //   · 도는 세션 — 내가 마지막으로 시킨 때. 끝났다가 스스로 다시 도는 세션이면 직전에 끝난 때와 견줘 늦은 쪽(다시 돈다고 아래로 떨어지지 않게).
 //   · 끝난 세션 · 답을 기다리는 세션 — 그렇게 된 때(= 알림이 온 때). 그때의 lastSeen 이 이 값이다.
-//   · 셸 세션 — 시킨 말도 끝난 턴도 없다. 내가 마지막으로 연 때.
+//   · 도는 셸 세션 — 시킨 말도 끝난 턴도 없다. 내가 마지막으로 연 때(멈추면 위와 같이 멈춘 때).
 //  ⚠ 이 값은 «최근 세션» 의 것이다. [세션 목록] 표의 「마지막 활동」 열과 사이드바는 lastSeen 그대로 쓴다(열 이름이 그 뜻이다).
 import { lastViewedAt } from '../session-status.js';
 
@@ -25,8 +25,7 @@ export function recentAt(s: RecentSessLike): number {
   const asked = (Number(r.lastPromptAt) || 0) * 1000;
   const opened = Math.max(Number(s.createdAt) || 0, lastViewedAt(r) * 1000);
   const seen = Number(s.lastSeen) || 0;
-  if (r.harness === 'shell') return Math.max(asked, opened) || seen;
-  if (r.working && !r.awaiting) return Math.max(asked, Number(s.logAt) || 0) || opened || seen;
+  if (r.working && !r.awaiting) return Math.max(asked, Number(s.logAt) || 0, r.harness === 'shell' ? opened : 0) || opened || seen;
   return Math.max(asked, seen);
 }
 

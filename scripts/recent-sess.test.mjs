@@ -7,6 +7,7 @@
 //  | 끝났다                                           | 끝난 때(시킨 때보다 늦다)       |
 //  | 답을 기다린다(도는 표식이 함께 와도)             | 기다리기 시작한 때              |
 //  | 셸 · 프로그램이 계속 돈다                        | 내가 마지막으로 연 때           |
+//  | 셸 · 멈췄다 / 안에서 띄운 AI 가 기다린다         | 멈춘 때 / 기다리기 시작한 때    |
 //  | 구 서버(시킨 때가 안 온다) · 끝났다              | 종전 그대로(lastSeen)           |
 import assert from "node:assert/strict";
 import { recentAt, sortRecentSess } from "../public/app/v2/recent-sess.js";
@@ -21,6 +22,8 @@ assert.equal(at(s("모르는 도는 중", 0, { working: true, lastViewed: sec(50
 assert.equal(at(s("끝남", 3, { lastPromptAt: sec(40) })), 3);
 assert.equal(at(s("기다림", 2, { working: true, awaiting: true, lastPromptAt: sec(40) })), 2);
 assert.equal(at(s("셸", 0, { harness: "shell", working: true, lastAttached: sec(1060) })), 1060);
+assert.equal(at(s("멈춘 셸", 1440, { harness: "shell" })), 1440, "지난주에 만들어 어제 쓴 셸은 어제 자리다");
+assert.equal(at(s("셸 안 AI 가 기다림", 3, { harness: "shell", working: true, awaiting: true, lastAttached: sec(500) })), 3);
 assert.equal(at(s("구 서버", 7)), 7);
 assert.equal(at({ lastSeen: ago(7) }), 7, "raw 가 없는 기록 줄");
 
