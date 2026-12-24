@@ -50,6 +50,7 @@ import { listMembers } from "../org/store.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { transcriptRange } from "../sessions/transcript-range.js";
 import { harnessIo, isChatAction, type ChatAction } from "./harness-io/adapter.js";
+import { CONVERT_TARGETS } from "./harness-io/transcript-convert.js";
 import { readAlignedWindow, type AlignedWindow } from "./harness-io/window.js";
 import { parseWindow } from "./harness-io/parse-cache.js";
 import { toNdjson, THIN_MAX_BYTES, THIN_CHAIN_MAX_BYTES } from "./harness-io/chat-line.js";
@@ -238,11 +239,15 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
     //  얇은 판은 **이 박스가 돌린 대화 전부**를 오래된 순으로 이어 붙여 낸다(무엇을 합칠지는 conv-chain.ts 가 가른다).
     //  창(비-thin)은 손대지 않는다 — 그건 대화창이 지금 대화를 이어 읽는 통로다.
     if (thin) {
-      const convs = await sessionConvsFor(id).catch(() => []);
+      const history = await sessionConvsFor(id).catch(() => []);
+      const convs = history.filter((c) => !c.carried);   // #6520 — 뒤 대화가 통째로 담은 옛 대화는 잇지 않는다(같은 질문이 두 번 보인다)
       const known = convs.map((c) => c.conv_uuid);
       //  #6302 — 지금 폴더 밖(codex 는 대화가 날마다 다른 칸에 쌓인다)의 지난 대화는 **기록된 경로**로 찾는다. 그 주인의 뿌리 안 ·
       //   그 대화의 이름일 때만 믿는다(knownConvFiles — 훅 보고 경로에 거는 검사와 같은 자).
       const knownFiles = knownConvFiles(io, convs, io.roots(ownerHomes(owner), owner));
+      //  #6520 — AI 를 바꾼 세션은 앞 대화가 다른 AI 의 기록이다. 그 AI 의 규약 · 뿌리로 같은 검사를 한다.
+      const foreignFiles = new Map(CONVERT_TARGETS.filter((h) => h !== io.key).map((h) => harnessIo(h)).filter((o) => !!o?.parse)
+        .flatMap((o) => [...knownConvFiles(o!, convs, o!.roots(ownerHomes(owner), owner))].map(([conv, file]) => [conv, { file, io: o! }] as const)));
       //  #6302 — «이 작업 폴더를 이 박스만 쓴다» 가 «대화 폴더의 형제가 다 이 박스의 것» 이 되는 건 **대화 폴더가 작업 폴더의 칸일 때뿐**이다
       //   (siblings.perCwd). codex 의 날짜 칸엔 그날 그 홈의 모든 codex 대화가 있다 — 종전엔 그걸 다 이 세션 타임라인에 이었다.
       const exclusive = !!io.siblings?.perCwd && !!cwd && !(await dirSharedWithOtherSession(id, cwd));
@@ -250,9 +255,9 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
       const report: ConvChainReport = { dropped: 0 };
       // 폴더에서 찾은 후보와 기록된 대화를 함께 확인한다. 파일이 옮겨진 기록도 다른 박스에 속할 수 있다.
       const candidates = exclusive ? [...new Set([...known, ...await convUuidsInDir(io, tfs, found.file)])] : known;
-      const taken = await convsTakenByOtherSession(id, candidates);
+      const taken = new Set([...await convsTakenByOtherSession(id, candidates), ...history.filter((c) => c.carried).map((c) => c.conv_uuid)]);
       const chain = await resolveConvChain(io, tfs, {
-        curFile: found.file, curUuid: uuid, curSize: found.size, exclusive, known, knownFiles, taken,
+        curFile: found.file, curUuid: uuid, curSize: found.size, exclusive, known, knownFiles, foreignFiles, taken,
         budget: THIN_CHAIN_MAX_BYTES,
         hasArchivedLog: (conv) => ownedSessionHasLog(conv, requester),
         report,
