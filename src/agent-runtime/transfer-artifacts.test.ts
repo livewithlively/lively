@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { inspectSession, stoppedIn, versionOf } from "./transfer-artifacts.js";
+import { stoppedIn, TurnReader, versionOf } from "./transfer-artifacts.js";
 
 const id=randomUUID();
+const inspectSession=(harness:string,talk:string,raw:Buffer,files?:ReadonlySet<string>|null)=>{ const r=new TurnReader(harness,talk); r.feed(raw); return r.end(files); };
 const lines=(rows:unknown[])=>Buffer.from(rows.map(x=>JSON.stringify(x)+"\n").join(""));
 const whole=(rows:unknown[],files?:ReadonlySet<string>|null,harness="claude")=>{ try { return !!inspectSession(harness,id,Array.isArray(rows) ? lines(rows) : rows,files); } catch { return false; } };
 
@@ -74,4 +75,16 @@ test("사람이 멈춘 자국은 원문에서 찾고, 그 뒤로 이어진 말�
   assert.deepEqual(look("codex",event("task_started"),{type:"event_msg",payload:{type:"user_message",message:"앞의 일"}},event("task_complete"),event("task_started"),event("turn_aborted")),[4,true,null,[]]);
   const codexSaid=(message:string)=>({type:"event_msg",payload:{type:"user_message",message}});
   assert.equal(look("claude",user("«[Request interrupted by user]» 라고 나와요")),null); assert.deepEqual(look("codex",event("task_started"),codexSaid("해 줘"),event("turn_aborted")),[2,true,"해 줘",[]]); assert.deepEqual(look("codex",event("turn_aborted"),event("task_started"),codexSaid("다른 일")),[0,false,null,["다른 일"]]); assert.equal(look("codex",event("task_complete")),null);
+});
+
+// ── 조각째 읽기 ──
+test("원문을 어디서 끊어 넣어도 통째로 넣은 것과 같고, 이어 보려고 복사한 것은 서로 섞이지 않는다",()=>{
+  const raw=lines([user("작업"),call("t"),result("t","한글 결과"),answer]), want=inspectSession("claude",id,raw);
+  for (let cut=0;cut<=raw.length;cut++) { const r=new TurnReader("claude",id); r.feed(raw.subarray(0,cut)); r.feed(raw.subarray(cut)); assert.deepEqual(r.end(),want,cut+"바이트에서 끊음"); }
+  const bytes=new TurnReader("claude",id); for (const b of raw) bytes.feed(Buffer.from([b])); assert.deepEqual(bytes.end(),want);
+  const first=new TurnReader("claude",id); first.feed(raw);
+  const next=first.copy(), more=lines([user("다음"),call("u"),result("u"),answer]); next.feed(more.subarray(0,30));
+  assert.throws(()=>next.end(),"줄이 끝나지 않았다"); assert.deepEqual(first.end(),want); next.feed(more.subarray(30));
+  assert.deepEqual(next.end(),inspectSession("claude",id,Buffer.concat([raw,more]))); assert.deepEqual(first.end(),want); assert.notDeepEqual(next.end(),want);
+  const broken=first.copy(); broken.feed(Buffer.from("깨진 줄\n")); broken.feed(more); assert.throws(()=>broken.end(),"깨진 줄 뒤에 온전한 턴이 와도 되살아나지 않는다");
 });

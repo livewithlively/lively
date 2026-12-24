@@ -58,6 +58,11 @@ export interface SeatFiles {
 }
 /** 곁 폴더. 원문이 .jsonl이 아니면 곁 폴더도 없다. */
 export const sideDir=(transcript:string)=>transcript.replace(/\.jsonl$/,"");
+/** 옮길 수 있는 파일의 자리. 대화 원문과 그 곁 폴더 안의 것뿐이고, 그 밖은 null이다. */
+export function partAt(transcript:string,part:string):string|null {
+  const side=sideDir(transcript), at=part==="transcript" ? transcript : path.join(side,part.slice(5));
+  return part==="transcript" || part.startsWith("side/") && at.startsWith(side+path.sep) ? at : null;
+}
 /**
  * 사람이 세션 안에서 이 대화의 기록을 껐거나 읽기전용으로 바꿨나(kit/hooks/record-scope.mjs의 표식). 이 컴퓨터만 안다. 옮기면 표식이 따라가지 않아
  * 새 자리에서 다시 기록하게 된다. 표식은 훅이 도는 홈에 있다. 읽지 못하면 던진다.
@@ -83,7 +88,9 @@ const own:SeatFiles={
         const name=rel?rel+"/"+e.name:e.name;
         if (e.isDirectory() && depth<DEPTH) await walk(path.join(at,e.name),name,depth+1);
         else if (e.isFile()) {
-          const m=await measureTransferFile(path.join(at,e.name));
+          // 임시 파일은 그 사이 없어질 수 있다. 그 밖의 실패에는 어느 파일인지 붙인다. 이것이 없으면 까닭을 밖에서 알 수 없다.
+          const m=await measureTransferFile(path.join(at,e.name),{grows:true}).catch((x:NodeJS.ErrnoException)=>{ if (x.code==="ENOENT") return null; throw Error((x.code??x.message)+":"+name); });
+          if (!m) continue;
           total+=m.bytes;
           if (files.length>=SIDE_FILES || total>SIDE_BYTES) throw Error("side-files-too-large");
           files.push({name,size:m.bytes,sha256:m.sha256});

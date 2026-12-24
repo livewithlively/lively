@@ -1,7 +1,7 @@
 // #6706. 이동과 이어받기에 실제로 쓰는 모듈을 본다. 고객 컴퓨터의 격리 실행(게스트)에서 도는 세션도 그 대상이다. 실제 Postgres를 쓴다.
 import assert from "node:assert/strict";
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
-const D=new URL("../../dist",import.meta.url).href, {itemsPool}=await import(D+"/db/client.js"), {boxRow,boxes}=await import(D+"/agent-runtime/box-live.js"), {trackedAt}=await import(D+"/agent-runtime/execution-watch.js"), {grantLease}=await import(D+"/agent-runtime/execution-lease.js"), P="blive-"+process.pid, sql=(s,a=[])=>itemsPool.query(s,a);
+const D=new URL("../../dist",import.meta.url).href, {itemsPool}=await import(D+"/db/client.js"), {boxRow,boxes,grownOf}=await import(D+"/agent-runtime/box-live.js"), {trackedAt}=await import(D+"/agent-runtime/execution-watch.js"), {grantLease}=await import(D+"/agent-runtime/execution-lease.js"), P="blive-"+process.pid, sql=(s,a=[])=>itemsPool.query(s,a);
 const clean=async()=>{ await sql("DELETE FROM org_execution_lease WHERE run_ref LIKE $1",["box-"+P+"%"]); await sql("DELETE FROM org_session_state WHERE owner=$1",[P]); await sql("DELETE FROM org_node WHERE owner_member=$1",[P]); };
 let failed=0, mine=false; // 기록 훅은 제품이 까는 것이라 시험 DB에 없을 수 있다. 여기서 넣었으면 지운다.
 try {
@@ -9,6 +9,10 @@ try {
   const node=(id,guest)=>sql("INSERT INTO org_node(id,name,owner_member,guest) VALUES ($1,$1,$2,$3::jsonb)",[P+id,P,guest ? JSON.stringify(guest) : null]), box=async(n,id)=>{ await sql("INSERT INTO org_session_state(id,owner,harness,node_id) VALUES ($1,$2,'claude',$3)",[id,P,n && P+n]); return id; };
   await node("-pc"); await node("-guest",{state:"ready",base:P+"-pc"}); const [pc,guest,central]=[await box("-pc","box-"+P+"-1"),await box("-guest","box-"+P+"-2"),await box(null,"box-"+P+"-3")];
   assert.equal((await boxRow(pc))?.node_id,P+"-pc"); assert.equal((await boxRow(central))?.node_id,null); assert.equal((await boxRow(guest))?.node_id,P+"-guest"); console.log("ok 게스트의 세션도 이동과 이어받기의 대상이다");
+  // 옮길 때 가져갈 사양. 줄이기를 미뤄 둔 채 옮기면 줄일 크기로 연다.
+  const size=(o,base={cpus:1,memMb:1024})=>grownOf({status:"ok",cpus:1,memMb:4096,base,...o});
+  assert.deepEqual([size({}),size({cpus:2,memMb:1024}),size({status:"releasing",targetMemMb:2048}),size({status:"releasing",targetMemMb:1024}),size({status:"releasing"}),grownOf({status:"unavailable"}),size({status:"unsupported",memMb:null})],
+    [{memMb:4096},{cpus:2},{memMb:2048},null,{memMb:4096},null,null]); console.log("ok 늘려 쓰던 사양을 가져가고, 줄이기로 한 것은 줄일 크기로 가져간다");
   // 꺼진 컴퓨터의 세션에 건 말은 중앙이 이어받는 계기다. 쉬느라 꺼 둔 게스트는 그 자리를 켜서 되살려야 하므로 그 길로 보내지 않는다.
   const at=(state,ago=0)=>sql("UPDATE org_node SET guest=$2::jsonb WHERE id=$1",[P+"-guest",JSON.stringify({device:"a".repeat(16),os:"win32",state,reason:null,at:new Date(Date.now()-ago).toISOString()})]);
   for (const [s,n] of [[pc,"-pc"],[guest,"-guest"]]) await grantLease(itemsPool,{run:s,attempt:"a-"+s,place:{kind:"node",id:P+n}}); assert.deepEqual(await trackedAt(pc),{node:P+"-pc"});

@@ -196,8 +196,6 @@ export const GUIDE_SECTION_DEFAULTS: Record<string, string> = {
 
 // (#1245) 잠금 섹션 판정 — 편집 차단(delivery)·잠금 렌더(publish)·웹 표시가 같은 판정을 쓴다.
 export const isLockedSection = (section: string): boolean => GUIDE_SECTION_DEFAULTS[section] !== undefined;
-/** 제품이 모든 세션에 싣는 짧은 안내의 이름. 워크스페이스가 같은 이름으로 문구를 적으면 그 글이 대신하고, 구성원마다 끌 수 있다. */
-export const BUILTIN_OPENINGS: ReadonlySet<string> = new Set(["desktop-browser-default", "session-computer-default"]);
 
 // (#1245) 섹션의 유효 템플릿 결정(순수) — 잠금 키는 DB 행 본문을 무시하고 항상 코드 기본값, 주입 토글 off 면 null(미주입).
 //  일반 섹션은 행 본문 그대로. null 반환 = 그 섹션을 렌더하지 않는다.

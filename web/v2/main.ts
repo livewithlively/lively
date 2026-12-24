@@ -2972,7 +2972,14 @@ function sideInstances(): SideInstance[] {
   sideRowRoute.clear(); sideRowInstance.clear(); dismissBasis.clear();
   //  중계가 못 본 판의 세션(#869 observed:false) — «모름» 으로 자리를 옮기지 않게 자리 규칙에 알린다(#3856).
   const unobserved = new Set<string>();
-  for (const s of data.sessions) if (s.raw && s.raw.observed === false) unobserved.add('sess:' + s.id);
+  //  #6832(원준 2026-12-24 «사이드바에 위탁작업같은거 아예 안띄우기로 하지 않았어?») — AI · 예약 작업이 연 세션의 줄.
+  //   종전(#5579)엔 «사람이 한 번 연 것» 은 세웠는데, 완료 알림을 한 번 눌러 보기만 해도 그 줄이 끝난 뒤까지 남았다.
+  //   이제 어느 줄기(내 세션 · 초대 · 열린 창)로도 안 선다. 사람이 직접 고정한 것만 예외다. 찾는 곳은 [AI 세션] 의 「AI가 연 세션」 칩.
+  const machineRows = new Set<string>();
+  for (const s of data.sessions) {
+    if (s.raw && s.raw.observed === false) unobserved.add('sess:' + s.id);
+    if (isMachineOpened(s)) machineRows.add('sess:' + s.id);
+  }
   interface Row extends SideInstance { at: number; rank: number }
   const rows = new Map<string, Row>();
   const put = (key: string, route: string, at: number, stateKey?: string, force?: boolean, draft?: string, past?: boolean, invited?: boolean, hosting?: boolean): void => {
@@ -2980,6 +2987,7 @@ function sideInstances(): SideInstance[] {
     if (homeRowExcluded(route)) return;
     // 열린 탭과 고정 항목도 도우미를 다시 세우지 않는다.
     if (key.startsWith('sess:') && isHelperSession(key.slice(5))) return;
+    if (machineRows.has(key) && !isAppPinned(key)) return;   // #6832 — 줄기마다 거르지 않고 여기 한 곳에서 막는다(보고 있는 창도 같다)
     const prev = rows.get(key);
     //  기준값은 **그 행을 처음 세우는 줄기**(세션이면 ①)가 든 원본 stateKey 에서 뜬다. ③은 prev 의 것을 잇는다 —
     //   ③이 넘기는 stateKey 는 이미 그려진 status.key(표시용 가공을 거친 값)라, 여기서 다시 뜨면 자가 어긋난다.
@@ -3051,20 +3059,13 @@ function sideInstances(): SideInstance[] {
       const liveNow = s.live && s.alive;
       const hostVerdict = sessRowVerdict({ ids: [s.id, s.logId || '', ...(s.altIds || [])], live: false, lastSeen: 0, dayStart: 0, kept, dismissed: gone });
       const dismissedNow = hostVerdict === 'dismissed';
-      if (isMachineOpened(s) && hostVerdict !== 'kept') continue;   // #5579 — AI · 예약 작업이 연 세션은 사람이 한 번 연 것만 선다(① 머리말)
       if (!invitedRowStands({ live: liveNow, lastSeen: s.lastSeen || 0, now, dismissed: dismissedNow })) continue;
       put('sess:' + s.id, '#/s/' + encodeURIComponent(s.id), s.lastSeen || 0, liveNow ? s.stateKey : (s.stopDot || ''), false, undefined, !liveNow && s.stopPast !== false, false, true);
     }
   }
   for (const s of data.sessions) {                                   // ① 내 세션 — 목록에 둔 것 + 도는 것 + 오늘 쓴 것
     if (!s.owned || isTrashedSess(s)) continue;
-    //  ★ #5579(원준 2026-11-17 «내가 직접 +로 해서 새로 연 세션이 아니고 세션 안에서 서브에이전트가 열거나 한 세션은 좌측 사이드바에
-    //   표시하지 않았으면 좋겠고, 특별히 원할 때만 접근할 수 있게») — 세션 안의 AI(위탁)나 예약 작업이 연 세션은 «도는 것 · 오늘 것»
-    //   규칙으로 **스스로 서지 않는다.** 사람이 한 번 연 것(«목록에 둠» kept)만 선다 — 위탁은 인스턴스를 안 세우고(spawnTaskSession 은
-    //   registerSessionInstance 를 안 탄다), 화면에서 #/s/:id 를 열 때 비로소 생긴다(아래 ensureSessionAppInstance). 그래서 kept 는
-    //   «사람이 원해서 열었다» 는 뜻이다 — [AI 세션] 목록의 「AI가 연 세션」 칩에서 열거나, 시킨 세션의 링크를 눌렀을 때다. × 로 치우면 다시 물러난다.
     const verdict = homeRowVerdict(s, facts);
-    if (isMachineOpened(s) && verdict !== 'kept') continue;
     const liveNow = s.live && s.alive;
     //  ★ 종전엔 도는 것만 세웠다. 그래서 오늘 쓰고 끝낸 세션이 목록에서 통째로 빠졌다 —
     //   실측(2026-08-27, 상민님 계정): 오늘 활동한 내 세션 16건 중 **5건만** 섰고 나머지 11건(offline·종료)은

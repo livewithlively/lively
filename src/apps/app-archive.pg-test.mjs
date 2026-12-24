@@ -182,8 +182,12 @@ try {
   await legacy("crm_y__gone__20250101000000");
   await q(`UPDATE org_app SET source = '{"kind":"builtin"}'::jsonb WHERE id = 'crm-y'`);
   const appY = (await q(`SELECT * FROM org_app WHERE id = 'crm-y'`))[0];
+  await q(`INSERT INTO app.crm_y__t(v) VALUES ('다른 워크스페이스의 행')`);
   const r7 = await removeInstalledApp(appY, { actor: "pgt-boss", source: "seed" }, "retire");   // #4778 입구 이름(시더의 은퇴 회수)
   chk("R7 기본 앱 지우기 — 보관 표 그대로 · 응답에 archives 없음", await exists("app_archive", "crm_y__gone__20250101000000") && r7.archives === undefined, JSON.stringify(r7));
+  //  #6805 기본 앱의 표는 여러 워크스페이스가 나눠 쓴다 — 한 곳에서 거둬도 표와 행은 남는다(종전엔 표를 통째로 지웠다).
+  chk("R7b ★ 기본 앱 지우기 — 앱 행은 지워지고 공유 표와 그 행은 그대로", (await q(`SELECT 1 FROM org_app WHERE id = 'crm-y'`)).length === 0
+    && (await exists("app", "crm_y__t")) && (await q(`SELECT v FROM app.crm_y__t`)).length === 1);
 
   // ── R5 백업 상한 초과 — 지우지 않고 남긴다 · 앱은 지워진다 ──
   process.env.LIVELY_APP_SNAPSHOT_MAX_BYTES = "1";

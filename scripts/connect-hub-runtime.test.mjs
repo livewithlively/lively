@@ -227,7 +227,7 @@ if (!existsSync(path.join(ROOT, "apps/builtin/connect/ui/app.ts"))) { console.lo
 //  없는 이름(고치기 전 코드의 resetHubRun 등)은 undefined 로 둔다 — 묶기에서 죽지 않고 행마다 빨갛게 떨어지게.
 const bundle = buildSync({
   //  hub-upload.ts 는 2026-12-10 에 생겼다 — 고치기 전 나무(SRC_ROOT)에 없으면 빈 것으로 묶는다(묶기에서 죽지 않고 행마다 빨갛게 떨어지게).
-  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './apps/builtin/connect/ui/app.ts'; import * as C from './web/v2/central-login.ts'; export const openCentralLogin = C.openCentralLogin; export { bgUploadRetry } from './web/v2/bg-upload.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, HELPER_CLOSE_RETRY_MS = H.HELPER_CLOSE_RETRY_MS, HELPER_CLOSE_TRIES = H.HELPER_CLOSE_TRIES, NOTE_POLL_MS = H.NOTE_POLL_MS, TALK_QUIET_MS = H.TALK_QUIET_MS, HELPER_LOOK_MS = H.HELPER_LOOK_MS, DECLINE_IDLE_MS = H.DECLINE_IDLE_MS, askedInWords = H.askedInWords, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts'; export { openConnectRun } from './apps/builtin/connect/ui/run.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './apps/builtin/connect/ui/app.ts'; import * as C from './web/v2/central-login.ts'; export const openCentralLogin = C.openCentralLogin; export { bgUploadRetry } from './web/v2/bg-upload.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, HELPER_CLOSE_RETRY_MS = H.HELPER_CLOSE_RETRY_MS, HELPER_CLOSE_TRIES = H.HELPER_CLOSE_TRIES, NOTE_POLL_MS = H.NOTE_POLL_MS, TALK_QUIET_MS = H.TALK_QUIET_MS, HELPER_LOOK_MS = H.HELPER_LOOK_MS, DECLINE_IDLE_MS = H.DECLINE_IDLE_MS, askedInWords = H.askedInWords, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts'; export { openConnectRun } from './apps/builtin/connect/ui/run.ts'; export { livWave } from './apps/builtin/connect/ui/team.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "HUB", alias: livelyNames(ROOT), write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -3804,6 +3804,20 @@ async function PAGE_MAIN() {
   //  (#6584 5판 03) 첫 카드 — 보이나 · 제목 · 손 흔드는 리브 · [초대하기] 하나 · 그동안 왼쪽 칸이 보이나.
   const introFace = () => ({ on: vis(".cnh-tintro"), sheetIntro: q(".cnh-sheet")?.dataset.intro ?? null, h: q(".cnh-tintro-h")?.textContent ?? null, liv: qa(".cnh-tintro .cnh-wave").length, buttons: qa(".cnh-tintro button").length, words: (q(".cnh-tintro")?.textContent ?? "").replace(/\s+/g, " ").trim(),
     go: q(".cnh-tintro-go")?.textContent ?? null, left: vis(".cnh-sh-left"), pick: vis(".cnh-tpick"), login: vis(".cnh-login") });
+  //  (원준 2026-12-24 캡처 4건) 첫 카드의 리브 그림 두 장 · 창 뒤의 막(가리나 · 비치지 않나) · Claude 승인 화면 그림.
+  //  시험 화면에는 그림 파일이 없어 곧 «못 불러옴» 이 된다 — 갓 만든 것을 바로 읽는다. bare — 손 그림만 못 불러왔을 때 남는 그림.
+  const waveFace = () => {
+    const w = HUB.livWave(), imgs = () => [...w.querySelectorAll("img")]; q(".cnh").append(w);
+    const parts = imgs().map((i) => { const c = getComputedStyle(i); return { cls: i.className, src: i.getAttribute("src"), cut: c.clipPath, moves: c.animationName }; });
+    imgs().find((i) => i.className === "cnh-wave-hand").dispatchEvent(new Event("error"));
+    const bare = imgs().map((i) => i.getAttribute("src")); w.remove();
+    return { parts, bare };
+  };
+  const coverFace = () => { const c = getComputedStyle(q(".cnh-sheet-scrim")).backgroundColor, a = /^rgba\(.*, *([\d.]+)\)$/.exec(c), k = q(".cnh-bk"), b = k?.getBoundingClientRect();
+    return { cover: q(".cnh").dataset.cover ?? null, scrim: vis(".cnh-sheet-scrim"), veil: a ? Number(a[1]) : 1, slack: vis(".cnh-bk"), full: !!b && b.width >= innerWidth && b.height >= innerHeight,
+      deco: k ? [k.getAttribute("aria-hidden"), getComputedStyle(k).pointerEvents, k.querySelectorAll("a, button, input, [tabindex]").length] : null, words: k?.textContent ?? "" }; };
+  const consentFace = () => { const s = q('.cnh-tbw-step[data-k="auth"]'); return { shown: vis('.cnh-tbw-step[data-k="auth"]') && getComputedStyle(s).visibility, code: getComputedStyle(q('.cnh-tbw-step[data-k="code"]')).visibility, do: q(".cnh-tlh-do")?.textContent ?? null, title: s?.querySelector("b")?.textContent ?? null, why: s?.querySelector(".cnh-tbw-uses > span")?.textContent ?? null,
+    uses: [...(s?.querySelectorAll(".cnh-tbw-uses li") ?? [])].map((x) => x.textContent), ok: s?.querySelector(".cnh-tbw-cta")?.firstChild?.textContent ?? null, no: s?.querySelector(".cnh-tbw-no")?.textContent ?? null, who: s?.querySelector(".cnh-tbw-who")?.textContent ?? null, words: s?.textContent ?? "" }; };
   const introGo = async () => { if (q(".cnh-tintro-go")) await press(q(".cnh-tintro-go"), 200); };
   //  tl0 — 표시 없음(대상 아님 · 옛 서버 · 관리자 아님 · 끝남): 처음 설정 화면이 p2 와 같고 차례가 서지 않는다.
   await step("tl0", async () => {
@@ -3838,8 +3852,12 @@ async function PAGE_MAIN() {
     const logins = () => posts("/api/ui/me/ai-login/start").length;
     const l0 = logins();
     const intro = { ...introFace(), plan: planNow().length, logins: logins() - l0 };
+    const wave = waveFace(), cover = { open: coverFace() };
+    await press(q(".cnh-sheet-scrim"), 300); cover.pressed = coverFace();   // 뒤 그림을 눌러도 창은 그대로다
+    await press(q(".cnh-mini"), 300); cover.mini = coverFace();
+    await press(q(".cnh-qbar"), 300); cover.back = coverFace();
     await introGo();
-    const r = { plan: planNow(), sheet: !!snap().sheet, starts: D.start.length, nowT: snap().sheet ? snap().sheet.nowT : null, face: teamFace(), pick: pickFace(), intro, after: introFace() };
+    const r = { plan: planNow(), sheet: !!snap().sheet, starts: D.start.length, nowT: snap().sheet ? snap().sheet.nowT : null, face: teamFace(), pick: pickFace(), intro, after: introFace(), wave, cover };
     //  다시 열어도(차례를 새로 세운다) 첫 카드는 다시 서지 않는다 — 이 기기에서 한 번이다.
     await mount("onboarding", { drive: mkDrive(), admin: true }); await sleep(300);
     r.again = introFace();
@@ -3857,7 +3875,7 @@ async function PAGE_MAIN() {
     await press(q('.cnh-tpick-c[data-ai="codex"]'), 600);
     const codex = at();
     await press(q(".cnh-tlh-back"), 900);
-    const claude = at();
+    const claude = at(), consent = consentFace(), guide = qa(".cnh-login .ob-gs-t").map((x) => x.textContent);
     await sleep(900); await press(q('.cnh-tp[data-key="login:claude"] .cnh-plan-skip'), 900);
     const skipped = at();
     //  건너뛴 뒤에도 [Claude 고르기] 가 듣는다(건너뛴 칸을 되살린다) → 화면을 새로 세운다(차례는 그대로다).
@@ -3867,7 +3885,7 @@ async function PAGE_MAIN() {
     if (!vis(".cnh-sheet") && q(".cnh-qbar")) await press(q(".cnh-qbar"), 400);
     const remount = at();
     srv = base();
-    return { codex, claude, skipped, again, remount };
+    return { codex, claude, consent, guide, skipped, again, remount };
   });
   //  tl2 — 표시 켬 · AI 로그인됨 · 슬랙 연결 전: 슬랙 → 슬랙 AI 팀원(로그인 칸 없음). 첫 말은 슬랙 연결이다.
   await step("tl2", async () => {
@@ -4146,7 +4164,7 @@ async function PAGE_MAIN() {
     await press(tile("app:slack")); await press(tile("app:notion"));
     await press(q(".cnh-sel-go"), 120);
     await press(modal().go, 260);
-    const r = { face: teamFace(), steps: qa(".cnh-steps > .cnh-step").length, head: q(".cnh-plan-t")?.textContent ?? null, pick: pickFace(), intro: introFace() };
+    const r = { face: teamFace(), steps: qa(".cnh-steps > .cnh-step").length, head: q(".cnh-plan-t")?.textContent ?? null, pick: pickFace(), intro: introFace(), cover: coverFace() };
     srv = base();
     return r;
   });
@@ -4411,6 +4429,32 @@ t("TL1i ★ 첫 카드가 먼저 선다 — 손 흔드는 리브와 [초대하�
   assert.equal(r.go, "초대하기");
   assert.equal(r.plan, 4, "차례는 이미 서 있다(걷히면 곧바로 고르기)"); assert.equal(r.logins, 0, "★ [초대하기] 전에 로그인을 시작했다");
 });
+t("TL1w ★ 손 흔드는 리브 — 손이 없는 몸 그림 위에서 손 그림만 움직인다 · 네모로 자르지 않는다(원준 2026-12-24 «머리도 잘림»)", () => {
+  const { parts: w, bare } = got("tl1").wave;
+  assert.deepEqual(w.map((x) => [x.cls, x.src]), [["cnh-wave-body", "media/liv-wave-body.webp"], ["cnh-wave-hand", "media/liv-wave-hand.webp"]], "★ 몸이 아래 · 손이 위 — 두 그림이 따로다");
+  assert.deepEqual(w.map((x) => x.cut), ["none", "none"], "★ 그림을 네모로 잘라 머리 일부가 손과 함께 움직인다");
+  assert.deepEqual(w.map((x) => x.moves), ["none", "cnh-wave"], "손만 움직인다");
+  for (const x of w) assert.ok(existsSync(path.join(ROOT, "public", x.src)), x.src + " 가 없다");
+  assert.deepEqual(bare, ["media/liv-mascot.webp"], "★ 손 그림이 안 뜨면 손 없는 몸이 아니라 온전한 리브가 가만히 선다");
+});
+t("TL1c ★ 팀 창이 펴진 동안 뒤에는 가입 창 뒤와 같은 흐린 슬랙만 보인다 · 누를 수 없다 · [작게 보기] 면 걷히고 다시 펴면 또 가린다(원준 2026-12-24)", () => {
+  const c = got("tl1").cover;
+  const { words, ...open } = c.open;
+  assert.deepEqual(open, { cover: "true", scrim: true, veil: 0, slack: true, full: true, deco: ["true", "none", 0] }, "★ 창 뒤로 가져오기 화면이 비친다");
+  assert.match(words, /우리 팀 검색[\s\S]*# 고객문의[\s\S]*#고객문의에 메시지 보내기/, "뒤 그림이 슬랙이 아니다");
+  assert.deepEqual(c.pressed, c.open, "★ 뒤 그림을 눌렀더니 창이 접힌다");
+  assert.deepEqual({ cover: c.mini.cover, scrim: c.mini.scrim, slack: c.mini.slack }, { cover: "false", scrim: false, slack: false }, "★ 창을 접었는데 원래 화면이 가려져 있다");
+  assert.deepEqual(c.back, c.open);
+});
+t("TL5g ★ Claude 승인 화면 그림이 실제 화면과 같다 — 제목 · 용도 일곱 줄 · 승인 · 거절 · 로그인 계정(원준 2026-12-24 캡처)", () => {
+  const { consent: c, guide } = got("tl5");
+  assert.deepEqual([c.shown, c.code], ["visible", "hidden"], "창에는 지금 걸음 하나만 선다"); assert.equal(c.do, "브라우저에 이 화면이 뜨면 승인을 눌러요");
+  assert.equal(c.title, "Claude Code 앱이 Claude 채팅 계정에 연결하려고 합니다"); assert.equal(c.why, "계정은 다음 용도로 사용됩니다:");
+  assert.deepEqual(c.uses, ["Anthropic 프로필 정보에 접근", "Claude 구독 사용량에 기여", "Claude Code 세션 액세스", "커넥터 사용 및 관리", "사용자를 대신하여 파일을 업로드합니다", "플러그인 액세스 및 관리", "코딩 세션에 개인정보 보호 설정 적용"]);
+  assert.deepEqual([c.ok, c.no, c.who], ["승인", "거절", "로그인 계정: hana@example.test계정 전환"]);
+  assert.doesNotMatch(c.words, /Authorize|would like/, "그림에 영어 화면이 남았다");
+  assert.ok(guide.some((x) => /승인/.test(x)), "★ 아래 걸음이 화면에 있는 단추 이름(승인)을 말하지 않는다: " + guide.join(" / "));
+});
 t("TL1j [초대하기] 를 누르면 걷히고 왼쪽 칸이 돌아온다 — 다시 열어도 첫 카드는 서지 않는다", () => {
   const r = got("tl1");
   assert.deepEqual({ on: r.after.on, sheetIntro: r.after.sheetIntro, left: r.after.left, pick: r.after.pick }, { on: false, sheetIntro: "false", left: true, pick: true });
@@ -4428,6 +4472,7 @@ t("TL3m ★ 도구를 고르고 창을 접었다 — 접힌 채 연결이 끝나
 t("TL4 ★ 평소 가져오기의 차례는 종전 모양 — 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸 없음", () => {
   const r = got("tl4");
   assert.deepEqual({ on: r.intro.on, sheetIntro: r.intro.sheetIntro }, { on: false, sheetIntro: "false" }, "평소 가져오기에 첫 카드가 섰다");
+  assert.deepEqual([r.cover.cover, r.cover.scrim, r.cover.veil, r.cover.slack, r.cover.words], ["false", true, 0.35, false, ""], "★ 평소 가져오기의 막은 종전대로 뒤가 비치고, 슬랙 그림을 만들지도 않는다");
   assert.deepEqual({ on: r.pick.on, tab: r.pick.tab, back: r.pick.back, sheetPick: r.pick.sheetPick }, { on: false, tab: null, back: null, sheetPick: "false" }, "평소 가져오기에 AI 계정 고르기 · 창 그림이 섰다");
   assert.deepEqual({ team: r.face.team, ds3: r.face.ds3, bar: r.face.bar, ai: r.face.ai, n: r.face.n }, { team: "false", ds3: false, bar: [], ai: null, n: null });
   assert.notEqual(r.face.name, "슬랙에 리브 초대하기");
