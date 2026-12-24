@@ -127,7 +127,8 @@ const LIST_CACHE_KEEP_MS = 60 * 60 * 1000;   // 이보다 오래된 세션별 �
 //  재사용 시간이 지난 목록으로 먼저 돌아도 되는 이벤트인가(#6793). 막는 훅은 관리자가 방금 넣은 것도 첫 호출부터 막아야 하고, 세션 시작은
 //   «끄면 다음 세션부터 안 돈다» 는 약속의 자리다. SessionEnd 는 새 목록을 기다릴 시간이 없다.
 const LIST_STALE_OK = !["PreToolUse", "SessionStart", "SessionEnd"].includes(EVENT);
-const REFRESH_WAIT_MS = 1500;                // 훅이 다 끝난 뒤 새 목록을 기다려 주는 상한 — 넘으면 다음 실행이 다시 받는다
+//  훅이 다 끝난 뒤 새 목록을 기다려 주는 상한. 받기 상한(FETCH_MS)보다 짧으면 그 사이에 오는 응답을 매번 버려, 끈 훅이 저장본이 낡을 때까지 돈다.
+const REFRESH_WAIT_MS = FETCH_MS + 200;
 // ③ 이벤트 시간 예산(#5034) = 하네스가 러너를 끊는 상한 − 여유(5초, 상한이 짧으면 그 1/3). 상한보다 앞서 끝내야 의미가
 //  있고, 상한보다 짧게 잡으면 원래 상한까지 돌던 훅을 일찍 자른다(SessionStart 의 project-pull 은 timeout_sec 120).
 //  상한을 모르는 하네스·이벤트는 예산이 없다. 결정 이벤트(PreToolUse)엔 두지 않는다 — 막는 훅을 예산 때문에 건너뛰지 않는다.

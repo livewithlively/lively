@@ -22,7 +22,7 @@ async function world(name, fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `idle-flow-${name}-`));
   const proj = path.join(root, "proj"), tmp = path.join(root, "tmp"), home = path.join(root, "home"), log = path.join(root, "ran");
   for (const d of [proj, tmp, home, path.join(proj, "docs"), path.join(proj, ".lively")]) fs.mkdirSync(d, { recursive: true });
-  const w = { root, proj, tmp, home, hits: [], files: new Map(), hooks: [], recall: { status: "gone" }, condPut: true, context: { found: true, changed: false, project_id: 7, revision: 3, applied_revision: 3, sync: "both", folder_abs_path: proj, naming_open: false } };
+  const w = { root, proj, tmp, home, hits: [], files: new Map(), hooks: [], recall: { status: "gone" }, listDelay: 0, condPut: true, context: { found: true, changed: false, project_id: 7, revision: 3, applied_revision: 3, sync: "both", folder_abs_path: proj, naming_open: false } };
   const src = (file) => `import { appendFileSync as __ran } from "node:fs"; __ran(${JSON.stringify(log)}, ${JSON.stringify(file + "\n")});\n` + fs.readFileSync(path.join(EXAMPLES, `${file}.org-hook.mjs`), "utf8").replace(/^#!.*\n/, "");
   w.hook = (id, file, event, sort = 0) => { const s = src(file); w.hooks.push({ id, event, matcher: null, timeout_sec: 15, sort, seed: true, source_code: s, content_hash: createHash("sha256").update(s).digest("hex") }); };
   const srv = http.createServer((req, res) => {
@@ -30,7 +30,7 @@ async function world(name, fn) {
     req.on("data", (c) => chunks.push(c)); req.on("end", () => {
       const body = Buffer.concat(chunks); const json = (o, st = 200) => { res.writeHead(st, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
       w.hits.push(`${req.method} ${u.pathname}${u.search}`);
-      if (u.pathname === "/api/ui/org/runner/hooks") return json({ hooks: w.hooks.filter((h) => h.event === u.searchParams.get("event")), concurrent: true, runtime: null });
+      if (u.pathname === "/api/ui/org/runner/hooks") { const list = { hooks: w.hooks.filter((h) => h.event === u.searchParams.get("event")), concurrent: true, runtime: null }; return void setTimeout(() => json(list), w.listDelay); }
       if (u.pathname.endsWith("/project-context")) return json(w.context);
       if (u.pathname.endsWith("/shared/manifest")) { const files = [...w.files].map(([p, f]) => ({ path: p, size: f.size, mtime: f.mtime })); return json({ files, newest: Math.max(0, ...files.map((f) => f.mtime)), truncated: false, cond_put: w.condPut }); }
       if (u.pathname.endsWith("/file") && req.method === "PUT") { const f = { size: body.length, mtime: Date.now() - 5 }; w.files.set(u.searchParams.get("path"), f); return json({ ok: true, ...f }); }
@@ -136,6 +136,22 @@ const cases = [
     assert.deepEqual(turn(), []); ok("E3 끝나면 나눠 쓴 답을 지운다");
     r = await w.say("/help"); assert.equal(r.ran.length, 3); assert.equal(ctx(r), 2);
     ok("E4 첫 훅이 묻지 않은 지시에선 뒤 훅들이 직접 묻는다");
+  }),
+  world("no-inject", async (w) => {   // 규칙 싣기(project-agents-inject)를 끈 조직 — 본문 revision 을 적는 훅이 없다
+    w.hook("project-auto-bind", "project-auto-bind", "UserPromptSubmit"); w.hook("project-pull-turn", "project-pull-turn", "UserPromptSubmit", 5);
+    const asks = (r) => r.hits.filter((h) => h.includes("/project-context?")); await w.say();
+    let r = await w.say(); assert.equal(asks(r).length, 1, r.hits.join("\n")); assert.ok(asks(r)[0].includes("content=0"), asks(r)[0]);
+    ok("E5 규칙을 싣는 훅이 없으면 두 번째 지시부터 본문을 청하지 않고, 답은 그대로 나눠 쓴다");
+    w.hook("project-agents-inject", "project-agents-inject", "UserPromptSubmit", 10); w.context = { ...w.context, changed: true, content: "규칙-늦게" };
+    for (const f of fs.readdirSync(path.join(w.home, ".lively", "hook-list-cache"))) fs.rmSync(path.join(w.home, ".lively", "hook-list-cache", f));
+    r = await w.say(); assert.ok(r.out.includes("규칙-늦게"), r.out);
+    ok("E6 그 훅이 나중에 켜지면 본문 없는 답을 쓰지 않고 직접 물어 싣는다");
+  }),
+  world("slow-list", async (w) => {   // 게이트웨이가 느려도(2.2초 — 받기 상한 3초 안) 새 목록은 저장된다
+    w.hook("connect-turn-guard", "connect-turn-guard", "Stop"); fs.mkdirSync(path.join(w.proj, "liv")); const env = { LIVELY_HOOK_LIST_TTL_MS: "1" }, liv = { cwd: path.join(w.proj, "liv") };
+    let r = await w.fire("Stop", liv, env); assert.equal(r.ran.length, 1); w.hooks = []; w.listDelay = 2200;
+    await w.fire("Stop", liv, env); r = await w.fire("Stop", liv, env); assert.deepEqual(r.ran, []);
+    ok("F4 목록 응답이 느려도 끈 훅은 다음 실행부터 돌지 않는다");
   }),
   world("list", async (w) => {
     w.hook("knowledge-recall-stop", "knowledge-recall", "Stop"); w.hook("g", "spec-blind-guard", "PreToolUse"); const env = { LIVELY_HOOK_LIST_TTL_MS: "1" };

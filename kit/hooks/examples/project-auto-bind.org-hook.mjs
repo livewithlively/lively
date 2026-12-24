@@ -156,11 +156,18 @@ async function request(base, token, executionId, url, method = "GET", body) {
   const turnFile = String(process.env.LIVELY_HOOK_TURN_FILE || "").trim();
   const node = String(process.env.LIVELY_NODE_ID || "");
   const known = (() => { try { const r = JSON.parse(fs.readFileSync(path.join(FLAG_DIR, `${executionId}.projagents`), "utf8"))?.revision; return Number.isSafeInteger(r) ? r : -1; } catch { return -1; } })();
+  //  본문까지 청했는데도 revision 이 안 적힌 세션 = 규칙을 싣는 훅이 없는 조직이다 → 다음 지시부터 본문을 청하지 않는다(매니지드 0.99초).
+  //   그때 두는 답은 known 을 비워, 그 훅이 나중에 켜져도 본문 없는 답을 쓰지 않고 직접 묻게 한다.
+  const askedFile = path.join(FLAG_DIR, `${executionId}.projasked`);
+  const light = known < 0 && fs.existsSync(askedFile);
   const current = await request(base, token, executionId, `/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context`
-    + (turnFile ? `?knownRevision=${known}&node=${encodeURIComponent(node)}` : "?knownRevision=-1&content=0"));
+    + (turnFile ? `?knownRevision=${known}&node=${encodeURIComponent(node)}${light ? "&content=0" : ""}` : "?knownRevision=-1&content=0"));
   if (!current) return;
   if (current.found && Number(current.project_id) > 0) {
-    if (turnFile) { try { fs.writeFileSync(turnFile, JSON.stringify({ exec: executionId, node, known, body: current }), { mode: 0o600 }); } catch { /* 뒤 훅이 직접 묻는다 */ } }
+    if (turnFile) {
+      try { fs.writeFileSync(turnFile, JSON.stringify({ exec: executionId, node, known: light ? null : known, body: current }), { mode: 0o600 }); } catch { /* 뒤 훅이 직접 묻는다 */ }
+      if (known < 0 && !light) { try { fs.writeFileSync(askedFile, "1", { mode: 0o600 }); } catch { /* 다음 지시에 한 번 더 청할 뿐이다 */ } }
+    }
     return;
   }
 

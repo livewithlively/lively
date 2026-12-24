@@ -48,11 +48,19 @@ function unwanted(source, input) {
   return !texts.some((t) => w.re.test(t));
 }
 
+//  공용 임시 폴더에 남이 먼저 만들어 둔 자리면 쓰지 않는다 — 나눠 쓰는 답(turn-*)은 받을 폴더까지 정한다. 아직 없으면 우리가 만든다.
+function dirIsMine() {
+  try {
+    const st = lstatSync(IDLE_DIR(), { throwIfNoEntry: false });
+    return !st || (st.isDirectory() && (typeof process.getuid !== "function" || st.uid === process.getuid()));
+  } catch { return false; }
+}
+
 /** 쉬는 표의 자리. 대화를 가를 수 없으면 null — 표를 쓰지 않는다. scope 는 훅이 보는 세상이 달라지는 값들(게이트웨이 · 워크스페이스 · 세션 · 모드). */
 export function idleFileOf({ contentHash, event, input, scope = [] }) {
   if (OFF() || event === "PreToolUse" || !contentHash) return null;
   const sid = String((input && (input.session_id || input.sessionId)) || "").trim();
-  if (!sid) return null;
+  if (!sid || !dirIsMine()) return null;
   const parts = [contentHash, sid, String((input && input.agent_id) || ""), ...scope.map((x) => String(x || ""))];
   return join(IDLE_DIR(), `idle-${createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32)}.json`);
 }

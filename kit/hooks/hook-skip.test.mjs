@@ -4,6 +4,7 @@
 //   어느 쪽이든 모르면 돈다. 막는 훅(PreToolUse)은 쉬는 표로 끌 수 없다.
 //  실행: node scripts/run-tests.mjs hook-skip
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ok, bad, finish, run as runRaw, dbg, decisionOf, decide, SANDBOX, TMP, wDir, readLog, logHook, sha256 } from "../testlib/run-custom-harness.mjs";
@@ -103,6 +104,12 @@ function second({ ms = 60_000, events = ["PostToolUse"], paths, raw, event = "Po
   const at = (now) => nothingToDo({ source: "", event: "Stop", input: {}, idleFile: file, now });
   check("B3c 기한 경계 — 1999 는 쉬고 2000 은 돈다 · 적힌 시각보다 앞선 시계(999)면 돈다", at(1999) && !at(2000) && !at(999), "경계가 어긋났다");
   check("B6d 대화를 가를 수 없으면 표를 쓰지 않는다", idleFileOf({ contentHash: "h", event: "Stop", input: {} }) === null, "자리를 주었다");
+  if (typeof process.getuid === "function") {   // 공용 임시 폴더를 남이 먼저 만들어 둔 머신
+    const real = process.getuid, ask = () => idleFileOf({ contentHash: "h", event: "Stop", input: { session_id: "s" } });
+    mkdirSync(join(tmpdir(), "lively-hooks"), { recursive: true, mode: 0o700 }); const mine = ask();
+    process.getuid = () => real() + 1; const others = ask(); process.getuid = real;
+    check("B6e 임시 폴더의 주인이 내가 아니면 표도 나눠 쓰는 답도 쓰지 않는다", !!mine && others === null, `${mine} ${others}`);
+  }
 }
 
 // ── 시드 훅 — 조건이 본문의 판정보다 좁지 않다(좁으면 할 일이 있는데 안 뜬다) ──
