@@ -1672,22 +1672,16 @@
 .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:has(> .cnh-tlh:not([hidden])) .aiacct-login { border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
 .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps + * { padding-inline: 0; }
 .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-opt-cards { max-width: none; }
-.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps, .cnh-ts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; margin: 0; padding: 0; list-style: none; text-align: left; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; margin: 0; padding: 0; list-style: none; text-align: left; }
 .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps:has(.ob-gs-paste) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.55fr); }
-.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs, .cnh-ts-c { display: grid; grid-template-columns: 24px minmax(0, 1fr); grid-template-rows: auto 1fr; align-items: start; gap: 12px 10px; padding: 16px; border: 1px solid var(--d3-line); border-radius: 12px; background: var(--d3-surface); }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs { display: grid; grid-template-columns: 24px minmax(0, 1fr); grid-template-rows: auto 1fr; align-items: start; gap: 12px 10px; padding: 16px; border: 1px solid var(--d3-line); border-radius: 12px; background: var(--d3-surface); }
 .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-b { display: contents; }
 .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-n, .cnh-ts-n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--d3-primary); color: var(--d3-on-primary); font-size: 12.5px; font-style: normal; font-weight: 700; }
-.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-t, .cnh-ts-c > b { align-self: center; min-width: 0; font-size: 14.5px; line-height: 1.4; font-weight: 700; color: var(--d3-ink); word-break: keep-all; }
-.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-b > :not(.ob-gs-t), .cnh-ts-c > .cnh-ts-b { grid-column: 1 / -1; align-self: end; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-t { align-self: center; min-width: 0; font-size: 14.5px; line-height: 1.4; font-weight: 700; color: var(--d3-ink); word-break: keep-all; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-b > :not(.ob-gs-t) { grid-column: 1 / -1; align-self: end; }
 .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-open { display: flex; align-items: center; justify-content: center; width: 100%; height: 40px; box-sizing: border-box; border-color: var(--d3-primary); background: var(--d3-primary); color: var(--d3-on-primary); font-size: 14px; }
 .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-row { width: 100%; }
 .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-paste .ob-gs-in, .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-paste .btn { height: 40px; }
-.cnh-ts-c .cnh-ts-b { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-width: 0; height: 40px; margin: 0; padding: 0 12px; border-radius: 8px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
-.cnh-ts-c .cnh-sg-again { border: 1px solid var(--d3-line-2); background: var(--d3-surface); color: var(--d3-ink-2); }
-.cnh-ts-c[data-state="done"] .cnh-ts-n { background: var(--d3-fill); color: var(--d3-ink-3); }
-.cnh-al > .cnh-ts { max-width: 760px; margin-top: 18px; }
-.cnh-al > .cnh-tbw { max-width: 680px; }
-.cnh-al > .cnh-sg-ns { margin-top: 16px; }
 /* 낮은 창 — 그림을 줄여 걸음 카드까지 한 화면에 든다. */
 @media (max-height: 820px) {
   .cnh-login > .cnh-tlh > .cnh-tlh-do { margin-bottom: 12px; font-size: 21px; }
@@ -1695,10 +1689,10 @@
   .cnh-login > .cnh-tlh .cnh-tbw-body { min-height: 0; padding-block: 12px 32px; }
   .cnh-login > .cnh-tlh .cnh-tbw-step { padding: 12px 18px 14px; }
   .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]):has(> .cnh-tlh:not([hidden])) { padding: 16px 24px; }
-  .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs, .cnh-ts-c { padding: 12px; gap: 10px; }
+  .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs { padding: 12px; gap: 10px; }
 }
 @media (max-width: 1100px) {
-  .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps, .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps:has(.ob-gs-paste), .cnh-ts { grid-template-columns: minmax(0, 1fr); }
+  .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps, .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps:has(.ob-gs-paste) { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ── (원준 2026-12-23) 끝 흐름의 채널 · 도구 고르기 — 사원증 다음의 두 장. 다른 끝 화면과 같은 틀(큰 제목 · 한 줄 · 내용 · 단추 하나). ── */
@@ -1755,6 +1749,8 @@
 .cnh-sg2-h { display: flex; align-items: center; gap: 9px; margin: 0 0 12px; } .cnh-sg2-h b { font-size: 16px; font-weight: 700; letter-spacing: -.01em; color: var(--d3-ink); }
 .cnh-sg2-s { margin: 12px 0 0; font-size: 14px; line-height: 1.55; color: var(--d3-ink-2); }
 .cnh-sgw { display: flex; flex: 1; flex-direction: column; max-width: none; background: #fff; }
+/* 그림 속 화면은 어두운 화면에서도 흰 바탕이다 — 굵은 글씨가 앱의 글자색(어두운 화면에서는 흰색)을 받으면 안 보인다. */
+.cnh-sgw b { color: inherit; }
 .cnh-sgw .cnh-sgw-logo { border-bottom: 0; } .cnh-sgw[data-k="sign"] .cnh-sgw-logo { justify-content: center; padding-top: 16px; }
 .cnh-sgw-sign { display: flex; flex: 1; flex-direction: column; align-items: center; padding: 0 28px 18px; border-top: 1px solid var(--d3-line); background: #fff; color: #1d1c1d; text-align: center; }
 .cnh-sgw-sign > .cnh-sgw-logo { border-top: 0; padding: 14px 0 8px; }
@@ -1809,43 +1805,6 @@
 @media (max-height: 740px) { .cnh-sg { padding-block: 12px; } .cnh-sg > .cnh-tlh-do { margin-bottom: 8px; } .cnh-sg-ns { margin-top: 8px; font-size: 13px; line-height: 1.5; } .cnh-sg2-s { margin-top: 6px; font-size: 13px; } .cnh-sgw-had, .cnh-sgw[data-k="sign"] .cnh-sgw-or { margin-block: 6px; } .cnh-sgw-flag, .cnh-sgw-box { display: none; } .cnh-sgw-st { font-size: 13.5px; margin-bottom: 8px; } .cnh-sgw-in, .cnh-sgw-mail, .cnh-sgw-so > i { height: 27px; } }
 @media (max-width: 960px) { .cnh-sg2 { gap: 14px; } } @media (max-width: 640px) { .cnh-sg2 { grid-template-columns: minmax(0, 1fr); max-width: 460px; } }
 @media (max-width: 860px) { .cnh .cnh-sheet[data-team="true"][data-slackout="true"] > .cnh-sh-b { grid-template-columns: minmax(0, 1fr); } .cnh-sg { margin: 4px 14px 14px; padding: 20px 16px; } }
-
-/* ── (#6749) 내 Claude · ChatGPT 에 슬랙 연결 — 위 안내(.cnh-sg)와 같은 자리 · 같은 짜임. 창 그림은 그 AI 의 슬랙 화면이다(누르는 것이 아니다 · 늘 밝은 화면). */
-.cnh-al-logo { display: inline-grid; place-items: center; width: 18px; height: 18px; } .cnh-al-logo svg { display: block; width: 100%; height: 100%; }
-.cnh-al .cnh-tbw-tab .cnh-al-logo { width: 16px; height: 16px; }
-.cnh-sgw-app .cnh-al-logo { width: 26px; height: 26px; color: #0d0d0d; }
-.cnh-al[data-ai="claude"] .cnh-sgw-app { background: #d97757; } .cnh-al[data-ai="claude"] .cnh-sgw-app path { fill: #fff; }
-.cnh-sg-go .cnh-al-logo { width: 26px; height: 26px; box-sizing: border-box; padding: 4px; border-radius: 7px; background: #fff; color: #0d0d0d; }
-.cnh-al > .cnh-alw { max-width: 780px; }
-.cnh-alw-b { padding: 18px 30px 0; border-top: 1px solid var(--d3-line); background: #fff; color: #1a1915; }
-.cnh-alw-path { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #5d5c57; } .cnh-alw-path i { font-style: normal; } .cnh-alw-path b { font-weight: 500; color: #1a1915; }
-.cnh-alw-h { display: flex; align-items: center; gap: 13px; margin-top: 12px; }
-.cnh-alw-ic { display: grid; flex: none; place-items: center; width: 40px; height: 40px; box-sizing: border-box; border: 1px solid #e6e5e0; border-radius: 10px; }
-.cnh-alw-ic .svc-tile { width: 25px; height: 25px; }
-.cnh-alw-n { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; } .cnh-alw-n b { font-size: 17px; line-height: 1.3; font-weight: 600; } .cnh-alw-n span { font-size: 11.5px; color: #6b6a63; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cnh-alw-add { flex: none; padding: 6px 11px; border-radius: 7px; background: #1a1915; font-size: 11.5px; font-weight: 600; color: #fff; }
-.cnh-alw-2 { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 26px; margin-top: 14px; padding-top: 14px; border-top: 1px solid #e6e5e0; }
-.cnh-alw-say { margin: 0; font-size: 11.5px; line-height: 1.55; color: #1a1915; }
-.cnh-alw-art { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 12px; } .cnh-alw-art > div { display: flex; justify-content: flex-end; height: 74px; box-sizing: border-box; padding: 11px; border-radius: 9px; background: #fafaf9; }
-.cnh-alw-ask { align-self: flex-start; padding: 7px 10px; border-radius: 7px; background: #efeeec; font-size: 10px; line-height: 1.45; } .cnh-alw-art > div .cnh-alw-ask { max-width: 84%; }
-.cnh-alw-k { display: block; margin-top: 14px; font-size: 12.5px; font-weight: 600; }
-.cnh-alw-row { display: flex; align-items: center; gap: 9px; margin-top: 9px; padding: 13px 15px 38px; border-radius: 11px 11px 0 0; background: #f5f5f4; }
-.cnh-alw-row .svc-tile { width: 18px; height: 18px; } .cnh-alw-row > b { font-size: 13px; font-weight: 600; }
-.cnh-alw-row > em { padding: 2px 7px; border-radius: 6px; background: #e7e6e1; font-size: 10.5px; font-style: normal; color: #6b6a63; }
-.cnh-alw-info p { display: flex; flex-direction: column; gap: 2px; margin: 0 0 12px; font-size: 11.5px; } .cnh-alw-info span { font-size: 10.5px; color: #6b6a63; } .cnh-alw-info b { font-weight: 500; }
-.cnh-alw-go { position: relative; flex: none; margin-left: auto; padding: 7px 14px; border-radius: 8px; background: #e4e2dd; box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--d3-mint); font-size: 12.5px; font-style: normal; font-weight: 600; white-space: nowrap; }
-.cnh-alw .cnh-tbw-here { left: auto; right: -12px; top: calc(100% - 8px); flex-direction: row-reverse; z-index: 1; } .cnh-alw .cnh-tbw-here em { margin: 14px 2px 0 0; }
-/* ChatGPT — 왼쪽 메뉴 · 검은 알약 [+ 연결] · 보랏빛 예시 그림 */
-.cnh-alw[data-ai="codex"] .cnh-alw-b { display: grid; grid-template-columns: 138px minmax(0, 1fr); padding: 0; }
-.cnh-alw-side { display: flex; flex-direction: column; gap: 2px; padding: 15px 8px 18px; border-right: 1px solid #ececec; background: #fcfcfc; } .cnh-alw-side > b { margin: 0 0 9px 8px; font-size: 13.5px; font-weight: 600; } .cnh-alw-side > span { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 7px; font-size: 12px; } .cnh-alw-side > span[data-on="true"] { background: #ececec; } .cnh-alw-side svg { display: block; width: 14px; height: 14px; }
-.cnh-alw[data-ai="codex"] .cnh-alw-main { min-width: 0; padding: 15px 26px 22px; }
-.cnh-alw-dots { flex: none; font-size: 13px; font-weight: 700; letter-spacing: .06em; }
-.cnh-alw[data-ai="codex"] .cnh-alw-go { border-radius: 999px; background: #0d0d0d; color: #fff; }
-.cnh-alw[data-ai="codex"] .cnh-alw-art { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 9px; margin-top: 18px; padding: 34px 26px 24px; border-radius: 13px; background: linear-gradient(120deg, #b5c4ee, #cdd2f6 45%, #e6d3f6); }
-.cnh-alw[data-ai="codex"] .cnh-alw-ask { display: flex; align-items: center; gap: 5px; width: 100%; max-width: 380px; box-sizing: border-box; align-self: auto; padding: 9px 12px; border-radius: 9px; background: rgba(255, 255, 255, .78); font-size: 11.5px; } .cnh-alw-ask .svc-tile { flex: none; width: 13px; height: 13px; } .cnh-alw-ask b { font-weight: 500; color: #611f69; } .cnh-alw-ask > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .cnh-alw[data-ai="codex"] .cnh-alw-ask > span:last-child { white-space: nowrap; }
-@media (max-height: 870px) { .cnh-alw .cnh-tbw-addr, .cnh-alw-say { display: none; } .cnh-alw-art { margin-top: 0; } .cnh-alw-b { padding-top: 14px; } .cnh-alw-info p:nth-child(n + 4) { display: none; } }
-@media (max-height: 740px) { .cnh-alw[data-ai="claude"] .cnh-alw-art { display: none; } .cnh-alw-k { margin-top: 0; } .cnh-alw-info p:nth-child(n + 3) { display: none; } }
-@media (max-width: 1100px) { .cnh-alw-b { padding-inline: 20px; } .cnh-alw-2 { grid-template-columns: minmax(0, 1fr); } .cnh-alw-info, .cnh-alw-side { display: none; } .cnh-alw[data-ai="codex"] .cnh-alw-b { grid-template-columns: minmax(0, 1fr); } }
 
 /* ── (원준 2026-12-23) 서버가 리브 설치를 마치는 동안 — 조작하는 화면이 없으니 브라우저 칸을 걷고 손 흔드는 리브가 선다. ── */
 .cnh-twait { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 24px; background: var(--d3-surface); color: var(--d3-ink); text-align: center; }

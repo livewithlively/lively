@@ -480,7 +480,7 @@ type ProjectCreateV6Input = z.infer<z.ZodObject<typeof projectCreateV6Input>>;
 const projectCreateV6: Capability = {
   name: "project_create_v6",
   title: "프로젝트 생성(v6)",
-  description: "새 프로젝트 생성 + 팀원 초기 등록. **list_id(소속 리스트/영역)는 MCP 생성 시 필수**(project_list_index_v6 로 id 조회). follow_up=선행 프로젝트 id(선택) 주면 생성 직후 follow_up 엣지(이 프로젝트가 그 선행의 후속)도 연결. 공개 범위는 워크스페이스 설정을 따른다 — 기본은 초대제(만든 사람과 members 만 본다). 응답의 project.invite_only 가 true 면 그 프로젝트는 초대한 사람만 본다.",
+  description: "새 프로젝트 생성 + 팀원 초기 등록. 클릭업을 연결한 워크스페이스도 할 일은 여기서 만든다(라이블리가 클릭업에 짝을 만들어 잇는다). **list_id(소속 리스트/영역)는 MCP 생성 시 필수**(project_list_index_v6 로 id 조회). follow_up=선행 프로젝트 id(선택) 주면 생성 직후 follow_up 엣지(이 프로젝트가 그 선행의 후속)도 연결. 공개 범위는 워크스페이스 설정을 따른다 — 기본은 초대제(만든 사람과 members 만 본다). 응답의 project.invite_only 가 true 면 그 프로젝트는 초대한 사람만 본다.",
   scope: "memory",
   input: projectCreateV6Input,
   expose: {

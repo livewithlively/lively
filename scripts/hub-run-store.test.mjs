@@ -122,8 +122,8 @@ t("S3 ★ 허용 화면 주소는 적지 않는다 — 되살리면 주소 '' ·
   const raw = text({ ...base, direct: { key: "app:linear", url, back: false, err: "", backAt: 0, at: NOW - 1000 } });
   assert.ok(!raw.includes("slack.com/oauth") && !raw.includes("ONE-TIME-STATE"), "★ 일회용 허용 주소(state)를 저장소에 적었다");
   assert.deepEqual(back(raw).run.direct, { key: "app:linear", url: "", back: false, err: "", backAt: 0, at: 0 }, "주소 없는 자리로 되살리지 않았다(그 칸을 새로 시작할 수 없다)");
-  const backed = back(text({ ...base, direct: { key: "app:linear", url, back: true, err: "", backAt: NOW - 2000, at: NOW - 9000, external: true } })).run.direct;
-  assert.deepEqual(backed, { key: "app:linear", url: "", back: true, err: "", backAt: NOW - 2000, at: 0, external: true }, "돌아옴 · 돌아온 때 · 바깥 브라우저를 잃었다");
+  const backed = back(text({ ...base, direct: { key: "app:linear", url, back: true, err: "", backAt: NOW - 2000, at: NOW - 9000, external: true, swaps: 2 } })).run.direct;
+  assert.deepEqual(backed, { key: "app:linear", url: "", back: true, err: "", backAt: NOW - 2000, at: 0, external: true, swaps: 2 }, "돌아옴 · 돌아온 때 · 바깥 브라우저 · 바꿔 실은 수를 잃었다");
   assert.equal(back(text({ ...base, direct: { key: "app:linear", url, back: false, err: "막혔어요", backAt: 0, at: NOW } })).run.direct.err, "막혔어요");
 });
 
@@ -273,11 +273,20 @@ t("S13 ★ (#6531) 계정 고르기 칸 · 고른 계정의 칸이 왕복한다 
   const raw = JSON.parse(text(r)); raw.run.plan[1].askVia = "yes";
   assert.equal(back(JSON.stringify(raw)), null, "꼴이 틀린 계정 고르기 표시를 되살렸다");
 });
-t("S13b ★ (#6749) AI 계정에 슬랙 연결 칸(aiLink)과 Lively 앱 칸의 표시(ownRoute)가 왕복한다 · 꼴이 틀리면 버린다", () => {
-  const LINK = { key: "ailink:slack", kind: "app", label: "Claude에 슬랙 연결", icon: "slack", way: "direct", aiLink: true, ai: "claude" };
-  const r = live({ sessionId: null, plan: [{ ...LINK }, { ...SLACK, ownRoute: true }], sent: "ailink:slack" });
+t("S13b ★ Lively 앱 칸의 표시(ownRoute)가 왕복한다 · 꼴이 틀리면 버린다", () => {
+  const r = live({ sessionId: null, plan: [{ ...SLACK, ownRoute: true }], sent: null });
   assert.deepEqual(back(text(r)).run.plan, r.plan);
-  for (const k of ["aiLink", "ownRoute"]) { const raw = JSON.parse(text(r)); raw.run.plan[0][k] = "yes"; assert.equal(back(JSON.stringify(raw)), null, k); }
+  const raw = JSON.parse(text(r)); raw.run.plan[0].ownRoute = "yes"; assert.equal(back(JSON.stringify(raw)), null);
+});
+t("S13c ★ 없앤 칸(AI 계정에 슬랙 연결)에 멈춰 있던 차례는 그 칸만 빼고 되살린다 — 다음 칸부터 다시 시작한다", () => {
+  const LINK = { key: "ailink:slack", kind: "app", label: "Claude에 슬랙 연결", icon: "slack", way: "direct", aiLink: true, ai: "claude" };
+  const AGENT = { key: "agent:slack", kind: "agent", label: "슬랙 AI 팀원", icon: "slack" };
+  const plan = [{ ...LOGIN, pc: false }, LINK, { ...SLACK, ownRoute: true }, AGENT];
+  const at = back(text(live({ sessionId: null, plan, done: new Set(["login:claude"]), sent: "ailink:slack" })));
+  assert.ok(at, "★ 옛 판에서 적은 차례를 통째로 버렸다");
+  assert.deepEqual(at.run.plan, [plan[0], plan[2], plan[3]]); assert.equal(at.run.sent, null, "★ 없는 칸을 «맡긴 칸» 으로 기억한다"); assert.ok(at.run.done.has("login:claude"));
+  const past = back(text(live({ sessionId: null, plan, done: new Set(["login:claude", "ailink:slack"]), sent: "app:slack" })));
+  assert.deepEqual(past.run.plan.map((x) => x.key), ["login:claude", "app:slack", "agent:slack"]);
 });
 t("S14 ★ (#6584) 팀 랜딩 온보딩의 «슬랙 AI 팀원» 칸이 왕복한다 — 페이지를 다시 실어도 차례에서 빠지지 않는다 · 모르는 칸 종류는 여전히 버린다", () => {
   const AGENT = { key: "agent:slack", kind: "agent", label: "슬랙 AI 팀원", icon: "slack" };

@@ -1068,15 +1068,65 @@ t("기본 브라우저에는 해당 앱의 승인 시작 주소만 보낸다", (
   }
 });
 
-//  (#6494 상민 2026-12-17 · 원준 2026-12-23 «일반인 입장에서는 헷갈려 · 로그인 퍼널로 보내는 게 아니야?») 슬랙은 늘 이메일 로그인 화면에서 시작한다.
+//  (#6494 상민 2026-12-17 «워크스페이스 주소 아는 사람이 얼마나되겠니 · 슬랙 계정으로 로그인한 후 워크스페이스 선택하는 플로우로»)
+//   엣지 표 E1~E19 — 입력(앱 · 브라우저 칸 주소) × 기대(바꿔 실을 이메일 로그인 주소 · 아니면 null). 행마다 단언 하나.
+//   실측(2026-12-17, 로그인 안 된 크롬): 허용 화면(oauth/v2/authorize)을 열면 슬랙이 workspace-signin?redir=/oauth?… 로 돌린다(«워크스페이스의 Slack URL을 입력하세요»).
+//   signin?redir=<같은 값> 은 «로그인하려면 이메일 주소를 입력하세요»(이메일 · Google · Apple)이고, 그 화면의 로그인 단추들이 같은 redir 을 싣는다.
+t("DR9 ★ 슬랙 «워크스페이스의 Slack URL» 화면 → 같은 redir 을 단 이메일 로그인 화면(#6494) · 허용 화면으로 가는 길만 · 다른 앱 · 다른 호스트 · 사람이 고른 주소 입력은 그대로", () => {
+  const f = need().slackLoginSwap;
+  assert.equal(typeof f, "function", "slackLoginSwap 이 없다");
+  const redir = "/oauth?client_id=11.22&scope=channels%3Ahistory&redirect_uri=https%3A%2F%2Fapp.lvly.io%2Foauth%2Fslack%2Fcallback&state=abc&granular_bot_scope=1&team=";
+  const wsi = "https://slack.com/workspace-signin?redir=" + encodeURIComponent(redir);
+  const login = (u) => { const r = f("slack", u); if (!r) return null; const o = new URL(r); return { at: o.origin + o.pathname, redir: o.searchParams.get("redir") }; };
+  //  E1~E4 — 바꿔 싣는다(로그인 화면 · 슬랙이 준 redir 그대로)
+  assert.deepEqual(login(wsi), { at: "https://slack.com/signin", redir }, "★ E1 주소 입력 화면을 이메일 로그인 화면으로 바꾸지 않았다(또는 돌아갈 길이 다르다)");
+  assert.deepEqual(login("https://slack.com/workspace-signin/?redir=" + encodeURIComponent("/oauth/v2/authorize?client_id=1&state=s")), { at: "https://slack.com/signin", redir: "/oauth/v2/authorize?client_id=1&state=s" }, "E2 끝 빗금 · v2 허용 주소");
+  assert.deepEqual(login("https://slack.com/intl/ko-kr/workspace-signin?redir=" + encodeURIComponent("/oauth?client_id=1&state=s")), { at: "https://slack.com/signin", redir: "/oauth?client_id=1&state=s" }, "E3 지역 경로");
+  assert.deepEqual(login("https://slack.com/workspace-signin?redir=%2Foauth#x"), { at: "https://slack.com/signin", redir: "/oauth" }, "E4 해시가 붙음");
+  //  E5~E19 — 그대로(null)
+  for (const [app, u, why] of [
+    ["slack", "https://slack.com/workspace-signin", "E5 사람이 로그인 화면의 «워크스페이스 URL을 입력해 보세요» 를 골랐다(redir 없음)"],
+    ["slack", "https://slack.com/workspace-signin?redir=", "E6 redir 이 빈 값"],
+    ["slack", "https://slack.com/workspace-signin?redir=%2Fmessages", "E7 허용 화면으로 가는 길이 아니다"],
+    ["slack", "https://slack.com/workspace-signin?redir=%2Foauthx", "E8 허용 화면이 아니다(/oauth 로 시작만 같다)"],
+    ["slack", "https://slack.com/workspace-signin?redir=https%3A%2F%2Fevil.example%2Foauth", "E9 redir 이 바깥 주소다"],
+    ["slack", "https://slack.com/signin?redir=" + encodeURIComponent(redir), "E10 이미 이메일 로그인 화면이다"],
+    ["slack", "https://slack.com/get-started?redir=%2Foauth#/find", "E11 이미 슬랙의 계정 찾기 화면이다"],
+    ["slack", "https://evil.example/workspace-signin?redir=%2Foauth", "E12 슬랙이 아닌 호스트"],
+    ["slack", "https://slack.com.evil.example/workspace-signin?redir=%2Foauth", "E13 슬랙처럼 보이는 남의 호스트"],
+    ["slack", "https://lvly.slack.com/workspace-signin?redir=%2Foauth", "E14 워크스페이스 하위 호스트는 이 화면이 아니다"],
+    ["slack", "http://slack.com/workspace-signin?redir=%2Foauth", "E15 https 가 아니다"],
+    ["slack", "https://slack.com/oauth/v2/authorize?client_id=1&state=s", "E16 허용 화면 자체(로그인돼 있으면 여기서 워크스페이스를 고른다)"],
+    ["slack", "https://app.slack.com/client/T1", "E17 슬랙 앱 화면"],
+    ["notion", wsi, "E18 슬랙이 아닌 칸"],
+    ["slack", "not a url", "E19 깨진 주소"], ["slack", "about:blank", "E19 빈 화면"], ["slack", "", "E19 빈 값"],
+  ]) {
+    assert.equal(f(app, u), null, `${why}: ${app} · ${u} 를 바꿔 싣는다`);
+  }
+  assert.equal(need().SLACK_LOGIN_SWAPS, 2, "한 시도에 바꿔 싣는 상한이 2 가 아니다(R8)");
+});
+t("DR10 로그인을 먼저 연 칸 — 슬랙 앱 화면(app.slack.com/client)에 서면 «로그인은 끝났다» 로 읽어 허용 주소로 보낸다 · 로그인 · 허용 화면은 아니다", () => {
+  const f = need().directSignedIn;
+  assert.equal(f("slack", "https://app.slack.com/client/T0123/C0456"), true);
+  assert.equal(f("slack", "https://app.slack.com/client"), true);
+  for (const u of ["https://slack.com/signin#/signin", "https://slack.com/signin?redir=%2Foauth", "https://slack.com/workspace-signin", "https://slack.com/oauth/v2/authorize?x=1", "https://app.slack.com/", "https://app.slack.com.evil.example/client", "about:blank", ""]) {
+    assert.equal(f("slack", u), false, `★ 로그인 · 허용 전인 화면을 «로그인 끝» 으로 읽는다: ${u}`);
+  }
+  assert.equal(f("notion", "https://app.slack.com/client/T1"), false, "슬랙이 아닌 칸에서 슬랙 주소를 본다");
+});
+//  (#6494 상민 2026-12-17 · 원준 2026-12-23 «일반인 입장에서는 헷갈려 · 로그인 퍼널로 보내는 게 아니야?») 평소 브라우저로 여는 슬랙은 이메일 로그인 화면에서 시작한다.
 //   로그인 안 된 브라우저에서 허용 주소를 바로 열면 슬랙은 «워크스페이스의 Slack URL» 을 묻는다. 로그인 화면에 허용 주소를 달아 열면 로그인 뒤(이미 로그인했으면
 //   목록의 [열기] 뒤) 그 허용 화면으로 간다. 엣지: 허용 주소 → 감싼다 · 계정 서버의 시작 주소 → 그대로(그 서버가 한다) · 이미 로그인 화면 · 남의 호스트 · 깨진 값 → 그대로.
-t("DR9 ★ 슬랙의 허용 주소는 이메일 로그인 화면부터 연다 — 같은 허용 주소로 돌아간다 · 그 밖의 주소는 그대로", () => {
+t("DR11 ★ 평소 브라우저로 여는 슬랙의 허용 주소는 이메일 로그인 화면부터 연다 — 같은 허용 주소로 돌아간다 · 그 밖의 주소는 그대로", () => {
   const f = need().slackSignInFirst;
   assert.equal(typeof f, "function", "slackSignInFirst 가 없다");
   const q = "?client_id=11.22&scope=channels%3Ahistory&redirect_uri=https%3A%2F%2Fgw.example.invalid%2Foauth%2Fcallback&state=abc";
   const o = new URL(f("https://slack.com/oauth/v2/authorize" + q));
-  assert.deepEqual([o.origin + o.pathname, o.searchParams.get("redir"), [...o.searchParams.keys()]], ["https://slack.com/signin", "/oauth/v2/authorize" + q, ["redir"]], "★ 로그인 뒤 돌아갈 허용 주소가 다르다");
+  assert.deepEqual([o.origin + o.pathname, [...o.searchParams.keys()]], ["https://slack.com/signin", ["redir"]]);
+  //  목록의 [열기] 는 redir 을 <팀>.slack.com 에 붙여 연다 — /oauth/v2/authorize 면 슬랙 오류 화면이 떴다(원준 2026-12-24). 슬랙이 스스로 싣는 /oauth 와 그 표지로 보낸다.
+  const back = new URL(o.searchParams.get("redir"), "https://slack.com"), want = Object.fromEntries(new URLSearchParams(q));
+  assert.equal(back.origin + back.pathname, "https://slack.com/oauth", "★ [열기] 가 슬랙 오류로 끝나는 주소다");
+  assert.deepEqual(Object.fromEntries(back.searchParams), { ...want, granular_bot_scope: "1", single_channel: "0", install_redirect: "", tracked: "1", user_default: "0", team: "", original_team: "" }, "★ 로그인 뒤 돌아갈 허용 주소의 값이 다르다");
   for (const u of ["https://app.lvly.io/oauth/slack-agent/start?state=s&gw=https%3A%2F%2Fws.app.lvly.io", "https://slack.com/signin?redir=%2Foauth", "http://slack.com/oauth/v2/authorize" + q, "https://slack.com.evil.example/oauth/v2/authorize" + q, "https://evil.example/oauth/v2/authorize" + q, "not a url", ""])
     assert.equal(f(u), u, `그대로 둘 주소를 바꿨다: ${u}`);
 });
@@ -1707,28 +1757,16 @@ t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   assert.match(hub, /try \{ view = await api\('\/api\/ui\/me\/team-onboarding'\); \} catch \(_\) \{ return; \}/, "못 읽으면 종전 화면 그대로");
 });
 
-//  ── (#6749) 내 AI 계정에 슬랙 연결 ──
-//   TL7 칸이 서는 때 · 서지 않는 때 / TL8 계정은 끝난 로그인으로 정해진다 · 로그인을 다 건너뛰면 함께 건너뛴다 / TL9 끝 판정 — 두 연결을 섞지 않는다 / TL10 확인의 답 풀이 / TL11 주소 · 알림 글
+//  ── 슬랙은 Lively 앱 추가 하나로 끝난다 (2026-12-24 원준 «앱 설치만 하면 되게. 따로 추가 연결 누르지 않게») ──
+//   TL7 Claude · ChatGPT 에 슬랙을 따로 잇는 칸은 어떤 계정 상태에서도 서지 않는다 / TL9 끝 판정 — Claude 에만 이어진 슬랙은 Lively 앱 추가의 끝이 아니다
 const AIR = (claude, chatgpt) => ({ claude: { state: claude, app: "slack" }, ...(chatgpt ? { chatgpt: { state: chatgpt, app: "slack" } } : {}) });
-t("TL7 ★ AI 계정에 슬랙 연결 — 로그인 다음 · 슬랙 앱 앞에 서고, 쓸 수 없거나 이미 이어졌으면 서지 않는다", () => {
-  const P = (ai, slack) => TV().teamLandingPlan(TL_ON, ai, slack, { directOk: true });
-  const none = P(TL_AI(), TL_SLACK({ aiRoutes: AIR("connect") }));
-  assert.deepEqual(tlKeys(none), ["login:claude", "login:codex", "ailink:slack:direct", "app:slack:direct", "agent:slack"]);
-  assert.equal(none[2].ai, undefined, "로그인 전에는 어느 계정인지 모른다");
-  const L = (ai, r) => P(ai, TL_SLACK({ aiRoutes: r })).find((x) => x.aiLink)?.label ?? null;
-  const C = TL_AI({ claude: { central: true } }), G = TL_AI({ codex: { central: true } });
-  assert.deepEqual([L(C, AIR("connect")), L(G, AIR("connect")), L(G, AIR("connect", "connect")), L(TL_AI({ claude: { central: true }, codex: { central: true } }), AIR("connect"))],
-    ["Claude에 슬랙 연결", "ChatGPT에 슬랙 연결", "ChatGPT에 슬랙 연결", "Claude에 슬랙 연결"]);
-  assert.deepEqual([L(C, AIR("connected")), L(C, AIR("off")), L(G, AIR("connect", "connected")), L(G, AIR("connect", "off")), L(G, AIR("off")), L(C, undefined), L([], AIR("connect"))], Array(7).fill(null));
-  assert.equal(L(C, AIR("reconnect")), "Claude에 슬랙 연결", "다시 로그인이 필요하면 선다");
-});
-t("TL8 ★ 계정은 끝난 로그인으로 정해지고, 로그인을 다 건너뛰면 이 칸도 건너뛴다", () => {
-  const plan = TV().teamLandingPlan(TL_ON, TL_AI(), TL_SLACK({ aiRoutes: AIR("connect") }), { directOk: true });
-  assert.equal(TV().resolveAiLink(plan, new Set()), null);
-  const g = TV().resolveAiLink(plan, new Set(["login:codex"]));
-  assert.deepEqual([g.key, g.ai, g.label], ["ailink:slack", "codex", "ChatGPT에 슬랙 연결"]);
-  assert.equal(TV().resolveAiLink(plan.map((x) => (x.key === g.key ? g : x)), new Set(["login:codex"])), null, "이미 정해졌다");
-  assert.deepEqual(TV().teamLandingSkips(plan, new Set(), new Set(["login:claude", "login:codex"])), { skip: ["ailink:slack", "agent:slack"], blocked: true });
+t("TL7 ★ AI 로그인 다음은 곧바로 Lively 앱 추가다 — AI 계정에 슬랙을 따로 잇는 칸은 서지 않는다", () => {
+  const P = (ai, r) => tlKeys(TV().teamLandingPlan(TL_ON, ai, TL_SLACK({ aiRoutes: r }), { directOk: true }));
+  const routes = [AIR("connect"), AIR("reconnect"), AIR("connected"), AIR("off"), AIR("connect", "connect"), AIR("connect", "connected"), undefined];
+  for (const r of routes) {
+    assert.deepEqual(P(TL_AI(), r), ["login:claude", "login:codex", "app:slack:direct", "agent:slack"], JSON.stringify(r));
+    for (const k of ["claude", "codex"]) assert.deepEqual(P(TL_AI({ [k]: { central: true } }), r), ["app:slack:direct", "agent:slack"], `${k} ${JSON.stringify(r)}`);
+  }
 });
 //  (원준 2026-12-23) 끝 흐름에서 고른 도구는 리브 칸 뒤에 덧붙는다 — 그 칸들은 «AI 계정 · 슬랙» 판정에 들지 않는다.
 t("TV ★ 리브 칸 뒤에 덧붙은 칸만 도구의 칸이다 — 그 앞의 로그인은 팀 차례의 것이다", () => {
@@ -1749,26 +1787,6 @@ t("TL9 ★ 끝 판정 — Claude 에만 이어진 슬랙은 Lively 앱 추가의
   assert.deepEqual(tlKeys(plan), ["app:slack:direct", "agent:slack"], "★ Claude 커넥터가 있다고 Lively 앱 추가를 뺐다");
   assert.equal(TV().planItemDone(plan[0], [tile("connect", "connected")], null, true), false);
   assert.equal(TV().planItemDone(plan[0], [tile("collecting", "connected")], null, true), true);
-  const link = TV().teamLandingPlan(TL_ON, TL_AI({ claude: { central: true } }), tile("connect", "connect"), { directOk: true })[0];
-  assert.deepEqual([["connect", "connect"], ["collecting", "connect"], ["connect", "connected"]].map(([a, c]) => TV().planItemDone(link, [tile(a, c)], null, true)), [false, false, true]);
-});
-t("TL10 ★ 확인의 답 — 이어짐 · 아직 · 다시 볼 것 · 잴 수 없음", () => {
-  const S = (o) => TV().aiLinkSeen(o);
-  const rec = (ok, error, connectors) => ({ ok: true, skipped: null, record: { scan: { ok, error }, connectors } });
-  assert.equal(S(rec(true, null, [{ app: "Notion", status: "connected" }, { app: "Slack", status: "connected" }])), "linked");
-  assert.equal(S({ ...rec(true, null, [{ app: "Slack", status: "connected" }]), skipped: "recent" }), "linked");
-  for (const st of ["needs-auth", "failed", "pending", "removed", "unknown"]) assert.equal(S(rec(true, null, [{ app: "Slack", status: st }])), "no", st);
-  assert.equal(S(rec(true, null, [])), "no");
-  for (const e of ["timeout", "no-capacity", "unconfirmed-empty", "probe-output"]) assert.equal(S(rec(false, e, [{ app: "Slack", status: "connected" }])), "later", e);
-  for (const e of ["not-logged-in", "not-claude-ai-login", "external-policy", "no-cli"]) assert.equal(S(rec(false, e, [])), "cannot", e);
-  for (const k of ["switch-off", "policy-off", "policy-unknown", "shared-home"]) assert.equal(S({ ok: true, skipped: k, record: null }), "cannot", k);
-  for (const bad of [null, undefined, {}, "x", { record: null }]) assert.equal(S(bad), "later");
-});
-t("TL11 여는 주소 · 알림 글", () => {
-  assert.ok(readFileSync(path.join(root, "src/org/collect/chatgpt-apps.ts"), "utf8").includes(`installUrl: "${TV().AI_LINK_URL.codex}"`), "ChatGPT 주소가 서버 표와 다르다");
-  assert.match(TV().AI_LINK_URL.claude, /^https:\/\/claude\.ai\//);
-  const it = { kind: "app", label: "Claude에 슬랙 연결", aiLink: true };
-  assert.deepEqual([TV().runNotice(it, false, { label: "슬랙" }), TV().runNotice(it, true, { label: "슬랙" })], ["Claude에 슬랙 연결 끝 · 다음은 슬랙", "Claude에 슬랙 연결 건너뜀 · 다음은 슬랙"]);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

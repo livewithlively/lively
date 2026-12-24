@@ -1026,7 +1026,7 @@ type KnowledgeSetWikiInput = z.infer<z.ZodObject<typeof knowledgeSetWikiInput>>;
 export const knowledgeSetWiki: Capability = {
   name: "knowledge_set_wiki",
   title: "WIKI 핀 토글",
-  description: "지식을 WIKI 인덱스에 핀(고정)하거나 해제한다. 핀된 지식의 제목+메타가 컨텍스트 온톨로지 가이드의 ${wiki} 위치에 매 세션 항상-주입된다(본문 제외 — 인덱스).",
+  description: "지식을 WIKI 인덱스에 핀(고정)하거나 해제한다. 핀된 지식의 제목+메타가 컨텍스트 온톨로지 가이드의 ${wiki} 위치에 매 세션 항상-주입된다(본문 제외 — 인덱스, 제목은 앞 60자까지). 모든 구성원의 모든 세션에 실리므로 모두가 늘 알아야 하는 것만 핀한다.",
   scope: "memory",
   input: knowledgeSetWikiInput,
   expose: {

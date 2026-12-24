@@ -95,76 +95,40 @@ export async function categoryMapForIndex(viewer: Viewer): Promise<CategoryMapEn
 //  06-23 재설계(윤상민): 3섹션으로 쪼개지 않고 **하나의 편집 가능한 템플릿**. 동적 데이터는 플레이스홀더로 주입:
 //   `${categories}` = 카테고리 지도 항목('key — name (N)'), `${rules}` = 사용자-저작 강제 규칙(R) 전문.
 //  편집값(섹션)이 비거나 DB 가 없으면 이 상수로 폴백 → 계약(온톨로지 골격) 안 깨짐. 기본값은 코드가 단일 출처
-//  (쓰기 가이드는 이 템플릿의 '## 맥락 로드/기록 가이드' 섹션으로 통합 — 별도 블록 없음. 06-23 재설계).
+//  (쓰기 가이드는 이 템플릿의 «기록» 묶음으로 통합 — 별도 블록 없음. 06-23 재설계).
+//  카테고리가 하나도 없는 워크스페이스(갓 만든 곳)에는 머리글도 싣지 않는다(#6320) — substituteBlocks 가 이 글자 그대로를 찾아 함께 걷는다.
+const CATEGORY_HEAD = "## 카테고리\n지식을 찾을 때 좁히고 새 지식을 넣을 때 고르는 분류다.\n\n";
 export const DEFAULT_CONTEXT_ONTOLOGY_GUIDE = [
   // ⚠ '# Knowledge Index' H1 은 두지 않는다(#906) — 이 템플릿은 주입 블록의 한 섹션일 뿐이라 문서 제목이 필요 없다.
-  //  라이블리 org 는 07-02 편집에서 이미 이 H1 을 뺐었고, 코드만 들고 있어 드리프트의 한 축이었다. 양쪽에서 제거해 통일.
-  //  (materialize.test.ts 가 '0개'로 못박는다 — 무심코 되살리지 말 것.)
-  "## 컨텍스트 온톨로지 개념 (맥락, 카테고리, 프로젝트, 지식)",
-  // 이 한 줄은 라이블리 org 의 DB 섹션에만 있던 편집분을 코드 폴백으로 역이관한 것(#906) — 양쪽을 같게 유지한다.
-  //  DB 행이 진실이고 코드는 폴백인데, 편집이 DB 에만 쌓이면 코드 릴리스로 지침을 못 배달한다(#537 함정).
-  "라이브 데이터가 필요하면 MCP 툴(`knowledge_search`/`knowledge_grep`/`knowledge_get`, `category_*`, `db_query`, `project_*_v6`/`task_*_v6` 등)을 적극적으로 호출하여, 컨텍스트 온톨로지로부터 맥락(지식, 프로젝트 등)을 가져온다.",
+  //
+  // ★ 이 글은 모든 워크스페이스의 모든 세션에 실린다. 여기에는 «처음 행동하기 전에 알아야 하는 것» 만 둔다(#6320, 2026-12-24).
+  //  하네스는 세션 시작 훅의 출력을 자른다 — Claude Code 는 10,000자를 넘으면 앞 2,000자만, Codex 는 10,000바이트를 넘으면 가운데를 지운다(#4503).
+  //  종전 가이드는 혼자 14,054바이트라 아무것도 적지 않은 새 워크스페이스에서도 Codex 한도를 넘었고, 뒤에 오는 개인 규칙이 잘려 나갔다.
+  //  도구 하나를 부를 때만 필요한 사용법(칸의 뜻 · 대체 · 연결 규칙 · REST 주소)은 **그 도구의 설명**에 적는다. 크기는 knowledge-index.test.ts 가 잰다.
+  "## 라이블리 쓰는 법",
+  "라이블리는 이 조직의 지식·프로젝트·원문 자료를 모아 둔 곳이고 lively MCP 도구로 읽고 쓴다. 자세한 사용법은 도구마다 그 설명에 있다.",
   "",
-  "**맥락(Context)** 은 일할 때 알아야 할 조직의 모든 것이다. 세 축으로 본다.",
-  "",
-  "- **카테고리 — 분류축.** 맥락을 *어디에 두는지*. 이 조직이 자기 일에서 뽑아낸 분류들이고, 위에 고정된 상위 분류는 없다(무엇이 축이 될지는 조직마다 다르다). 각 축은 **정의(should)** — 무엇을 담고 무엇을 담지 않는지 — 를 갖는다. 코드가 붙는 축이면 거기에 구현·의존(**is**)과 둘의 갭(**debt**), 축 간 관계(엣지)가 더 붙어 **도메인맵**을 이룬다.",
-  "- **지식 — 맥락의 *기록*(정적).** 지속되는 사실·결정·설계·런북. 카테고리 1개(단일 home)에 속한다 — 교차주제는 복수 카테고리 태깅이 아니라 `knowledge_link`(지식↔지식)로 잇는다(`knowledge_link_category`는 append 가 아니라 교체 시맨틱). **provenance**(`authored`=저작 / `observed`=외부 미러)로 출처를 가른다. 주입 방식은 저작자가 정하지 않는다 — 지식은 항상 `recalled`(검색 소환)이고, 세션마다 항상 깔리는 규칙·페르소나는 지식이 아니라 세션 주입 섹션 문서다(#335).",
-  "- **프로젝트 — 맥락의 *변화*(동적).** 맥락을 바꾸는 일. **project ▸ task ▸ subtask** 위계. 카테고리 1개(단일 home)에 속한다 — 프로젝트 간 관계는 `project_link_project_v6`(선후속 등)로 잇는다. **필요지식**(required)을 요구하고 **산출지식**(produced)을 만든다. 진척은 **작업(activity)** 으로 기록되고, 작업 중 **커밋은 도메인의 is**를, **비커밋(결정·리뷰 등)은 should**를 바꾼다.",
-  "",
-  "## 카테고리 (주제 — 검색으로 소환)",
-  "관련 카테고리가 보이면 그걸로 검색(`knowledge_search`/`knowledge_grep`/`knowledge_list` category=)해 지식을 그때 소환한다.",
-  "",
-  "${categories}## 맥락 로드/기록 가이드",
-  "",
-  "*맥락을 다루는 규칙은 (조건 발동 훅이 아니라) 여기에 명시한다 — stop 훅 등은 보조 리마인더일 뿐이다.*",
-  "",
-  "**로드 — 필요한 맥락을 그때 소환한다 (전부 미리 읽지 않는다).**",
-  "- 위 **카테고리** 목록에서 관련 주제를 찾는다.",
-  "- 지식: `knowledge_search`(찾기의 기본 — 자연어든 키워드든 식별자든. 낱말+뜻 하이브리드) · `knowledge_grep`(글자 그대로의 일치 · 정규식 · 건수) · `knowledge_list`(category·injection 필터) · `knowledge_get`(name→전문, 부분읽기).",
-  "- 도메인맵: `category_list` / `category_get`(should·is·debt·의존 엣지) · `category_edge_list`.",
-  "- 프로젝트: `project_list_v6` / `project_get_v6`(태스크 위계·필요/산출지식).",
-  "- 라이브 데이터(코드·DB): `db_query`(admin이면 별도 등록 없이 내장 `self` 소스로 이 라이블리 DB=지식·프로젝트·카테고리·도메인맵을 읽기전용 SQL 조회) · `context_overview`.",
-  "- **외부 자료 미러**: 슬랙·메일·드라이브 등에서 커넥터가 끌어온 **원문**은 지식이 아니라 자료로 있다 — `source_list` · `source_get` · `source_undistilled`(아직 지식이 안 된 것). 노션·클릭업은 지식·프로젝트로 바로 들어와 있어 위 경로로 잡힌다.",
-  "- **⚠ 사람의 초기 맥락은 라이블리 밖에 있을 수 있다** — 노션·클릭업·슬랙·메일에 먼저 쓰고 여기로 흘러온다. 그러니 \"라이블리에 없다 = 조직에 없다\"가 아니다. 커넥터가 덮는 범위는 위 경로로 이미 들어와 있으니 **먼저 라이블리에서 찾고**, 거기 없을 때만 외부를 직접 본다(`ext__*` 프록시 툴 — 개인·미공유 페이지, 커넥터 없는 툴, 방금 쓴 것). **끌어온 건 반드시 남긴다 → 아래 기록.**",
+  "**찾기**",
+  "- 회사 일은 `knowledge_search` 로 먼저 찾고 `knowledge_get` 으로 전문을 읽는다. 프로젝트와 할 일은 `project_search`, 아직 지식으로 정리되지 않은 메일·메신저 원문은 `source_list` 로 찾는다.",
+  "- 사람들은 메신저·메일·문서에 먼저 쓴다. 라이블리에 없다고 조직에 없는 것은 아니니, 못 찾으면 외부 서비스를 직접 본다.",
   // #1242(고객사 A: claude.ai 슬랙 커넥터 사용) → #4427(#4213 T6): 이 줄은 워크스페이스 정책(allow_member_ai_connectors)에 따라
-  //  두 벌 중 하나로 채워진다(아래 MEMBER_AI_CONNECTORS_GUIDE). 같은 서비스가 양쪽에 있으면 ext__ 우선은 두 벌 모두 같다.
+  //  두 벌 중 하나로 채워진다(아래 MEMBER_AI_CONNECTORS_GUIDE). 같은 서비스가 양쪽에 있으면 조직 연결 우선은 두 벌 모두 같다.
   "${member_ai_connectors}",
   "",
   // #4220·#4219(2026-09-30, 윤상민 확정) — «생기면 즉시 knowledge_save» 가 기록을 한 건씩 흩어 메인을 멈추게 했다(knowledge_save 1건
-  //  메인 멈춤 p50 46초 · 세션당 쓰기 에피소드 p50 4개). 그래서 «그 턴 안, 보고 직전에» 로 바꾸고, Claude Code 대화형은 대화 전체를 물려받는
-  //  fork 하나에 넘긴다. 지시문은 **고정 한 줄** — 메인이 목록·요지를 쓰게 한 옛 기록 묶음 스킬은 지시문이 기록 본문만큼 길어져(p50 2,222자,
-  //  메인 멈춤 p50 21초) 절감이 사라졌다. 이 고정 문장은 kit/hooks/record-nudge.mjs 의 RECORD_FORK_PROMPT 와 **글자 그대로 같아야** 한다
-  //  (record-nudge.test.mjs 가 대조한다). #6302(2026-12-15) — codex 도 0.163 부터 multi_agent v2 의 full fork(`fork_turns:"all"`)가
-  //  부모의 툴 결과까지 물려주고 부모 접두로 캐시를 탄다(0.172.0 실측: 부모만 본 값을 자식이 그대로 씀 · 첫 호출 캐시 97%). 그래서 codex
-  //  대화형도 같은 고정문으로 넘긴다 — 호출 모양(RECORD_FORK_CALL_CODEX)도 record-nudge 와 글자 그대로 같아야 한다. v1(fork_turns 없음)은
-  //  옛 fork(사용자 말·최종 답만)라 메인이 바로 쓴다. 0.163 미만 v2 는 모델이 가를 수 없어 codex 훅이 세션 시작에 따로 알린다.
-  "**기록 — 지속될 맥락은 그 턴 안에서 남긴다(세션 끝으로 미루지 않는다).**",
-  "- **언제·누가**: 기록할 것이 생긴 턴은 사람에게 보고하기 직전에 남긴다. **Claude Code·Codex 대화형 세션**에선 메인이 본문을 쓰지 말고, 기록 전용 fork 하나를 이 호출 그대로 띄운 뒤 곧바로 보고한다 — Claude Code는 `Agent{subagent_type:\"fork\", description:\"기록: <주제>\", prompt:\"기록 전용 fork 다. 마지막 기록 이후 대화에서 라이블리에 남길 것을 네가 판단해 직접 기록하라(기존 지식은 append, 대화에 없는 사실은 쓰지 않는다, fork 를 다시 띄우지 않는다). 끝나면 저장한 이름·id 만 한 줄씩 남겨라.\"}`, Codex는 `spawn_agent{task_name:\"record_<n>\", fork_turns:\"all\", message:\"기록 전용 fork 다. 마지막 기록 이후 대화에서 라이블리에 남길 것을 네가 판단해 직접 기록하라(기존 지식은 append, 대화에 없는 사실은 쓰지 않는다, fork 를 다시 띄우지 않는다). 끝나면 저장한 이름·id 만 한 줄씩 남겨라.\"}`(라이블리 시작 훅이 이 세션에 전체 이력을 넘길 수 있다고 안내하고 `spawn_agent` 에 `fork_turns` 가 보일 때 쓴다. n 은 세션마다 중복되지 않는 번호다. 성공하면 바로 보고한다. 도구가 없거나 띄우기에 실패하면 메인이 직접 기록한다). fork 는 대화 전체(툴 결과 포함)를 물려받아 무엇을 쓸지 스스로 정한다 — 메인은 쓸 목록·요지를 지시문에 적지 않는다(적으면 fork 로 아끼는 시간이 사라진다). fork 는 턴당 하나. 한두 줄짜리 기록(상태 변경·짧은 작업 기록)과 곧바로 id 가 필요한 생성은 메인이 바로 한다. 그 밖의 하네스와 사람이 대화하지 않는 실행(`claude -p`·`codex exec` 등)은 메인이 바로 쓴다.",
-  "- 지식: 연구·결정·설계·런북은 `knowledge_save`로 **전문**을 기록한다(요약·링크 X). provenance(`authored`)를 정하고 `knowledge_link_category`로 카테고리(제품이면 도메인)에 연결한다. 주입 방식은 서버가 정한다 — 지식은 항상 `recalled`(검색 소환)이고, **세션마다 항상 깔려야 하는 규칙·페르소나는 지식이 아니라 세션 주입 섹션 문서**(관리 ▸ 세션 주입 · `org_update_section` — 관리자)로 쓴다.",
-  // 지식 분류는 type 하나다 — 옛 kind(R·K·H·W, runbooks/knowledge-types.md)를 분류로 읽는 두 번째 안내가 남지 않게 여기서 못박는다.
-  //  confidence 두 칸은 이름이 같아 내용 신뢰도로 오독되기 쉽다(컬럼명은 유지하기로 했다 — 런북 §0).
-  "- 지식의 분류는 `type` 하나다 — decision·concept·how-to·reference·research·entity 중 하나(뜻은 `knowledge_save` 의 type 설명). 옛 종류 R·K·H·W 는 저장 자리 이름이지 지식 분류가 아니다. 외부 미러(`observed`)는 type 이 비어 들어올 수 있어 type 축 밖이다 — type 이 비었다고 미분류 지식으로 세지 않는다.",
-  "- `confidence` 는 칸이 둘이고 뜻이 다르다. 지식의 `confidence`(human·ai·observed 등)는 **마지막으로 저장한 채널**(사람 웹·에이전트 MCP·외부 미러)이라 서버가 채우고, 내용의 신뢰도가 아니다(되돌리기와 이미 반영된 수정 제안의 반려는 이전 값을, 가져오기로 새로 들이는 지식은 꾸러미에 실린 원본의 값을 유지하고, 수정 제안 승인은 제안자의 채널을 따른다). 지식↔카테고리 연결의 `confidence`(0~1)는 **분류 신뢰도**다 — 분류를 제안할 때 매기고, 문턱 이상이면 확정으로 들어간다.",
-  "- **MCP 도구는 대부분 REST로도 열려 있다 (`/api/ui/*`) — 같은 bearer 토큰·같은 scope.** 그래서 **코드로 짜서 호출하거나 대량 마이그레이션 같은 기계적 방식**이 나을 땐, 건별 MCP 대신 REST를 반복 호출하는 스크립트로 처리할 수 있다(거의 모든 쓰기 툴에 대응 REST 존재). 예: `POST /api/ui/knowledge`(=knowledge_save)·`POST /api/ui/knowledge/:name/category`(연결)·`POST /api/ui/sources`·`POST /api/ui/v6/projects[/:id/tasks]`·`POST /api/ui/activity`(=activity_log). 게이트웨이 주소는 org 프로필 `gateway_url`.",
-  "- 대체: 새 지식이 옛 지식을 대신하게 되면 옛 지식을 `knowledge_set_lifecycle`(lifecycle=`superseded`, `superseded_by`=새 지식 name)으로 바꾼다 — 후속 없이는 superseded 로 못 바꾸니, 대신할 지식이 없으면 `archived` 로 보관한다. 대체된 지식은 검색에서 빠지고, `knowledge_get` 으로 열면 `superseded_by` 가 후속을 가리킨다.",
-  "- WIKI 인덱스 핀: 어떤 지식이 **모두가 항상 인덱스에서 봐야 할 만큼** 중요하면 `knowledge_set_wiki`로 핀한다 — 핀된 지식의 제목·소환키가 아래 **WIKI 인덱스**에 항상 노출되어 전원이 발견한다(본문은 여전히 `knowledge_get`/검색으로 소환).",
-  "- 작업 진척: `activity_log`로 한 작업을 얇게 기록한다 — type 은 작업의 성격(feature·fix·decision·docs·research·review·chore·other). 커밋은 유형이 아니라 commit_sha 로 표현하고(어떤 유형이든 동반 가능), author_agent(어떤 AI)는 게이트웨이가 접속 신원으로 자동 식별하니 넘기지 않아도 된다. 커밋이면 건드린 코드(is)를, 비커밋이면 바뀐 의도(should)를 함께 표시하고, 실질 산출물은 지식으로 따로 써서 작업에 연결한다.",
-  "- 프로젝트/태스크: `task_create_v6` / `task_set_status_v6`, 필요·산출지식은 `project_link_knowledge_v6`.",
-  "- 도메인 의도: should 변경은 `category_update`, 도메인 간 의존(should 엣지)은 `category_edge_set` — is 엣지는 코드 스캔이 채운다. should 엣지의 `relation`(64자 이내)은 정해진 어휘가 아니라 **「종류 접두 + 설명」** 꼴로 쓴다(예: `depends_on: 정산 집계가 결제 상태값을 읽는다`). 같은 방향(from→to)의 should 엣지는 하나뿐이라 다시 걸면 relation 이 덮인다 — 관계가 둘이면 접두를 나열하고 설명은 줄인다(예: `depends_on·related: 결제 상태값`).",
-  "- 외부(클릭업·노션·코드): 원본은 외부 소유 → 미러(`observed`)로 둔다. 복제하지 말고, 거기서 얻은 **파생 인사이트만** 별도 지식(`authored`)으로 저작한다.",
-  "- **외부에서 끌어온 건 남긴다** — `ext__*` 프록시나 외부 MCP 로 읽은 내용은 **세션이 끝나면 증발한다**(게이트웨이는 무엇을 읽었는지 안 남긴다 — 호출 로그에 응답이 없다). 그러니 조직에 남을 값이면: 미러가 이미 갖고 있으면(먼저 검색해 확인) **중복 저장 말고**, 라이블리에 없으면 `source_save`로 **원문**을 자료로 남긴다(외부 좌표 `external_*` 포함 — 나중에 미러와 이어진다). 파생 인사이트는 그와 별개로 `knowledge_save`.",
-  "- **외부에 쓸 때도 라이블리가 먼저다** — 과업은 `ext__clickup__*`이 아니라 `project_create_v6`로 만든다(라이블리에 남고, 아웃박스가 클릭업에 껍데기를 만들어 링크백한다). 외부에 직접 쓰면 그 맥락이 라이블리에 안 남는다. 투영 경로가 없는 곳(노션 등)에서만 직접 쓰고, 그 땐 위 규칙대로 남긴다.",
+  //  메인 멈춤 p50 46초 · 세션당 쓰기 에피소드 p50 4개). 그래서 «그 턴 안, 보고 직전에» 로 바꾸고, 대화형은 대화 전체를 물려받는 fork 하나에
+  //  넘긴다. 지시문은 **고정 한 줄** — 메인이 목록·요지를 쓰게 한 옛 기록 묶음 스킬은 지시문이 기록 본문만큼 길어져(p50 2,222자, 메인 멈춤
+  //  p50 21초) 절감이 사라졌다. 이 고정 문장은 kit/hooks/record-nudge.mjs 의 RECORD_FORK_CALL 과 **글자 그대로 같아야** 한다(record-nudge.test.mjs 가 대조한다).
+  //  Codex 의 호출은 여기 적지 않는다(#6320) — fork 를 쓸 수 있는 판인지 재서 세션 시작에 따로 알려 주는 훅(recordModeHint)이 있어 두 번 실리던 것이다.
+  //  ⚠ 제목의 «기록» 은 세션 종료 안내(hook-defaults.ts)가 «세션 주입 «기록» 절» 로 가리키는 이름이다.
+  "**기록**",
+  "- 다시 쓸 결정·조사·설계·절차는 그 턴 안에, 사람에게 보고하기 직전에 `knowledge_save` 로 전문을 남긴다. 한 일은 `activity_log` 로 남기고, 할 일은 외부 도구가 아니라 `project_create_v6`·`task_create_v6` 로 만든다.",
+  "- 외부 서비스에서 읽은 원문은 세션이 끝나면 사라진다. 다시 쓸 것이 라이블리에 없으면 `source_save` 로 남긴다.",
+  "- 사람과 대화하는 세션에서 한두 줄을 넘는 기록은 fork 하나에 넘기고 곧바로 보고한다. Claude Code 는 이 호출을 그대로 쓴다: `Agent{subagent_type:\"fork\", description:\"기록: <주제>\", prompt:\"기록 전용 fork 다. 마지막 기록 이후 대화에서 라이블리에 남길 것을 네가 판단해 직접 기록하라(기존 지식은 append, 대화에 없는 사실은 쓰지 않는다, fork 를 다시 띄우지 않는다). 끝나면 저장한 이름·id 만 한 줄씩 남겨라.\"}`. Codex 는 세션 시작 때 받은 «라이블리 기록 방식» 안내를 따른다. 그런 안내가 없거나 사람이 대화하지 않는 실행이면 직접 쓴다.",
+  "- 조직 지식은 레포의 `.md` 나 로컬 메모리가 아니라 라이블리에 남긴다. 로컬 메모리는 같은 폴더에서 연 세션만 읽으므로, 그 밖의 누구에게든 쓸모 있으면 지식이다.",
   "",
-  "**원칙**",
-  "- 조직 지식의 유일한 집은 **WIKI**(지식 스토어)다 — 레포에 `.md`를 새로 만들거나 포인터만 남기지 않는다.",
-  "- 전문을 담는다 — 나중의 나/동료가 그것만 읽고 일할 수 있도록.",
-  "- **로컬 메모리와 WIKI는 직교다.** 하네스 로컬 메모리(예: Claude `~/.claude/.../memory`, Codex 메모리)는 **이 세션이 뿌리내린 스코프(작업 디렉터리 — 플젝 폴더든, 공유 워크스페이스 디렉터리든, 플젝과 무관한 경로든)에 바인딩**된다 — 다른 스코프에서 뜬 세션엔 **로드조차 안 된다**. ⚠ 라이블리 맥락은 플젝 유무·경로와 무관하게 주입되니 **\"지금 세션이 플젝 안\"이라 전제하지 말 것**.",
-  "- 따라서 **이 한 세션-스코프를 넘어 가치 있는 모든 것**(다른 세션·다른 디렉터리/플젝·워크스페이스 전체·동료·다른 에이전트)은 로컬 금지 → 조직 지식(남에게도 가치 있는 것)은 WIKI(`knowledge_save`)에 올린다. 로컬은 \"오직 나·오직 이 세션-스코프 안\"일 때만. **\"AI가 어떻게 일해야 하나\" 류 피드백도 자동 로컬이 아니다** — 스코프 밖 누구든 득 보면 WIKI다.",
-  "- 자문 한 줄: **이게 이 세션-스코프 밖 누군가·어딘가에서 쓰일 수 있나? → yes면 WIKI**.",
-  "- 조직 지식의 **발견**은 이 인덱스(매 세션 주입)가 전담한다 — 로컬 메모리에 WIKI 포인터를 두지 않는다(중복·드리프트).",
-  "",
-  "${wiki}",
-].join("\n");
+  "${categories}${wiki}",
+].join("\n").replace("${categories}", () => `${CATEGORY_HEAD}\${categories}`);
 
 // ── 외부 서비스 MCP 줄 — 구성원 AI 계정(Claude) 커넥터 정책(#4213 T6 #4427)에 따라 두 벌 중 하나 ──
 //  허용(기본 — 상민 2026-10-16): 조직 연결이 있으면 그것, 없으면 그 구성원 본인의 Claude 커넥터가 1순위다(연결·수집 To-Be 의
@@ -174,9 +138,11 @@ export const DEFAULT_CONTEXT_ONTOLOGY_GUIDE = [
 //  ⚠ 두 벌 모두 «같은 서비스가 양쪽에 보이면 반드시 ext__» 는 같다(#1242 의 조직 통제 — 금융 고객이 계기였다).
 //  #4213 T12 #4744 — 허용 줄 끝의 «가져올 곳이 있으면 그 커넥터로 직접 찾는다» 가 검색 실패 보조 안내의 세션 쪽 한 줄이다(약한 권유 —
 //   정상 주기라면 새로 얻을 것은 마지막 수집 이후의 새 글 정도다). 막은 워크스페이스는 «가져올 곳» 단위를 아예 싣지 않는다(unit-find).
+//  #6320 — 도구 이름을 `ext__*` 하나로만 적으면 기본 연결(slack_* · google_* …)만 쓰는 워크스페이스에는 없는 이름을 가리킨다. 두 꼴을 함께 적는다.
+//   검색이 약할 때의 collect_hint · 단위 찾기는 knowledge_search · collect_unit_find 의 설명이 말한다.
 export const MEMBER_AI_CONNECTORS_GUIDE = {
-  allowed: "- **⚠ 외부 서비스 MCP — 조직 연결(`ext__*`)이 먼저, 없으면 구성원 본인의 Claude 커넥터** — 같은 서비스(슬랙·노션·드라이브·메일 등)가 라이블리 프록시(`ext__*`)와 개인 커넥터(claude.ai 연동 `mcp__claude_ai_*`·자체 설치 MCP) 양쪽에 보이면 **반드시 `ext__*` 를 쓴다** — 조직이 관리하는 커넥터·자격·감사 경로다. \"이미 로드돼 있어서\"·\"이름이 먼저 보여서\"는 선택 근거가 아니다. 그 서비스가 라이블리에 연결돼 있지 않거나 실패하면 **이 구성원 본인의 Claude 커넥터(`mcp__claude_ai_*`)를 1순위로 쓴다** — 이 워크스페이스가 허용한 경로라 따로 양해를 구하지 않는다. 그렇게 읽은 것도 아래 «외부에서 끌어온 건 남긴다» 를 따른다. **가져올 곳이 있으면 그 커넥터로 직접 찾는다** — 지식이 약하면 `knowledge_search` 응답에 `collect_hint` 가 붙는다: `sources`(아직 지식이 안 된 원문 자료)면 먼저 `source_get` 으로 보고, `units`(마지막 수집 시각이 적힌 채널·메일함·페이지)면 그 뒤 새 글이 필요할 때 그 커넥터로 한번 찾아본다(주제로 단위를 고르려면 `collect_unit_find`).",
-  blocked: "- **⚠ 외부 서비스 MCP 는 라이블리 `ext__*` 만 쓴다(관리자 정책)** — 이 워크스페이스는 구성원 개인 커넥터(claude.ai 연동 `mcp__claude_ai_*`·자체 설치 MCP)로 슬랙·노션·드라이브·메일 같은 외부 서비스를 읽지 않는다. 라이블리가 띄운 세션에는 claude.ai 커넥터가 실리지 않으며, 다른 자리에서 개인 커넥터 도구가 보여도 쓰지 않는다. 그 서비스가 `ext__*` 에 없거나 실패하면 개인 커넥터로 대신하지 말고, 사람에게 [가져오기]에서 라이블리에 연결해 달라고 하거나 관리자에게 알린다.",
+  allowed: "- 외부 서비스는 조직이 연결한 lively 도구(`slack_*`·`google_*`·`ext__*` 등)를 먼저 쓴다. 같은 서비스의 개인 커넥터가 함께 보여도 조직 연결을 쓴다. 조직 연결이 없거나 실패하면 이 구성원 본인의 Claude 커넥터(`mcp__claude_ai_*`)를 쓴다. 이 워크스페이스가 허용한 길이라 따로 묻지 않는다.",
+  blocked: "- 외부 서비스는 조직이 연결한 lively 도구(`slack_*`·`google_*`·`ext__*` 등)만 쓴다(관리자 정책). 개인 커넥터(`mcp__claude_ai_*`·직접 설치한 MCP)는 보여도 쓰지 않는다. 조직 연결이 없거나 실패하면 사람에게 [가져오기]에서 연결해 달라고 하거나 관리자에게 알린다.",
 } as const;
 
 /** (순수) 템플릿의 `${member_ai_connectors}` 자리를 정책에 맞는 줄로 채운다. 관리 화면(sectionsPayload)이 원본 대신 이걸 보여 준다 — 화면 = 실제 주입. */
@@ -263,15 +229,21 @@ export async function wikiCategoryMap(): Promise<Map<string, string>> {
 //  wikiCats = name→대표 category.key(wikiCategoryMap 라이브 조회). 정렬은 sort,name. 본문 follow 차단 위해 비-링크.
 //  ⚠ units 에는 **핀 전량**(listWikiPins)을 넘겨라 — 일반 목록의 한 페이지를 넘기면 아래 is_wiki 필터가
 //   그 페이지 안에서만 골라, 창 밖 핀이 인덱스에서 조용히 빠진다(#1247 의 원인. 여기 필터는 방어용 멱등).
+//  제목은 앞부분만 싣는다(#6320) — 제목 칸은 200자까지라 핀 21개가 5KB 를 넘긴 워크스페이스가 있었다. 핀은 하나도 빼지 않는다.
+const WIKI_TITLE_MAX = 60;
+const clipTitle = (title: string): string => {
+  const chars = [...title];
+  return chars.length > WIKI_TITLE_MAX ? chars.slice(0, WIKI_TITLE_MAX).join("").trimEnd() + "…" : title;
+};
 function buildWikiBlock(units: KnowledgeRow[], wikiCats: Map<string, string>): string {
   const wiki = units
     .filter((u) => u.is_wiki && u.lifecycle === "active")
     .sort((a, b) => (Number(a.sort) - Number(b.sort)) || a.name.localeCompare(b.name));
   if (!wiki.length) return "";
-  const out: string[] = ["## WIKI 인덱스 (핀 — 제목·소환키만, 본문은 `knowledge_get` 으로)", ""];
+  const out: string[] = ["## WIKI 인덱스 (늘 알아야 한다고 고정한 지식 — 본문은 `knowledge_get`)", ""];
   for (const u of wiki) {
     const cat = wikiCats.get(u.name);
-    out.push(`- ${u.name} — ${u.title?.trim() || u.name}${cat ? ` · ${cat}` : ""}`);
+    out.push(`- ${u.name} — ${clipTitle(u.title?.trim() || u.name)}${cat ? ` · ${cat}` : ""}`);
   }
   return out.join("\n").trimEnd() + "\n\n";
 }
@@ -288,7 +260,8 @@ export function substituteBlocks(
     memberAiConnectorsAllowed?: boolean;
   } = {},
 ): string {
-  const assembled = fillMemberAiConnectorsLine(typeof template === "string" ? template : "", opts.memberAiConnectorsAllowed !== false)
+  const tpl = typeof template === "string" ? template : "";
+  const assembled = fillMemberAiConnectorsLine(opts.categoryMap?.length ? tpl : tpl.replace(`${CATEGORY_HEAD}\${categories}`, ""), opts.memberAiConnectorsAllowed !== false)
     .replace(/\$\{team\}/g, () => { if (opts.consumedTeam) opts.consumedTeam.v = true; return (opts.team ?? "").trim(); })
     .replace(/\$\{categories\}/g, () => buildCategoryBlock(opts.categoryMap ?? []))
     .replace(/\$\{wiki\}/g, () => buildWikiBlock(opts.wikiUnits ?? [], opts.wikiCats ?? new Map()))

@@ -87,7 +87,7 @@ ok(!/onAppIntroDone/.test(MAIN), "W6 ★ 앱에는 모달이 없다 — 앱 소�
 //  (2026-12-13 공동창업자 «동료 초대 뜨기 바로 전에 잠깐 워크스페이스 반짝». 덮개의 동작 자체는 app-gate-modal.test.mjs C 가 잰다.)
 {
   const iHidden = MAIN.indexOf("root.hidden = false;");
-  const iRelay = MAIN.indexOf("if (landing) { renderRelayLanding(root, landing); return; }");
+  const iRelay = MAIN.indexOf("if (landing) { renderRelayLanding(root, landing, team); return; }");
   const iCover = MAIN.indexOf("coverAppGate();");
   const iFirstAwait = MAIN.indexOf("await ", iHidden);
   const iFirstPaint = MAIN.indexOf("root.replaceChildren(", iHidden);
