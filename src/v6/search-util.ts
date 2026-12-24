@@ -269,7 +269,7 @@ export async function embedQuery(
   if (hit && now() - hit.at < QUERY_EMBED_TTL_MS) { qeRemember(key, hit.vec, hit.at); return { vec: hit.vec, status: "ok" }; }
   let p = qeInflight.get(key);
   if (!p) {
-    p = act.provider.embed([t])
+    p = act.provider.embed([t], { purpose: "query" })
       .then(([v]) => (Array.isArray(v) && v.length ? v : null), () => null)
       .then((v) => { if (v) qeRemember(key, v, now()); return v; })
       .finally(() => { qeInflight.delete(key); });
