@@ -22,7 +22,7 @@ import { execFileSync, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { sandboxEnv } from "../testlib/os-sandbox.mjs";   // HOME/TMPDIR 만으론 윈도우 격리가 안 된다(#1510)
-import { RECORD_FORK_PROMPT, RECORD_FORK_CALL, RECORD_FORK_CALL_CODEX, COMPACT_ONCE_MS } from "./record-nudge.mjs";   // 고정 지시문·호출 — 넛지가 가리키는 호출의 계약 · 압축 1회 창
+import { RECORD_FORK_PROMPT, RECORD_FORK_CALL, RECORD_FORK_CALL_CODEX, COMPACT_ONCE_MS, recordModeHint } from "./record-nudge.mjs";   // 고정 지시문·호출 — 넛지가 가리키는 호출의 계약 · 압축 1회 창
 
 const HERE = join(fileURLToPath(import.meta.url), "..");
 const HOOKS = process.env.RN_HOOKS_DIR || HERE;
@@ -431,8 +431,11 @@ const plainText = (out) => out.trim().length > 0 && envelope(out) === null && !o
   check("G3 고정 지시문은 짧다(메인 멈춤 몇 초 — 200자 이하)", RECORD_FORK_PROMPT.length <= 200, `길이 ${RECORD_FORK_PROMPT.length}`);
   // TS 문자열 안의 \" 를 풀어 호출 모양 그대로 대조한다(가이드가 가리키는 호출 = 넛지가 가리키는 호출).
   const plain = guide.replace(/\\"/g, '"');
-  check("G4 가이드에 claude·codex 고정 호출이 넛지와 글자 그대로 있다(#6302)", plain.includes(RECORD_FORK_CALL) && plain.includes(RECORD_FORK_CALL_CODEX),
-    `claude=${plain.includes(RECORD_FORK_CALL)} codex=${plain.includes(RECORD_FORK_CALL_CODEX)}`);
+  //  codex 호출은 가이드에 없다(#6320) — 쓸 수 있는 판인지 재는 세션 시작 안내(recordModeHint)가 알려 주고, 가이드는 그 안내의 이름을 가리킨다.
+  const hint = recordModeHint({ harnessId: "codex", payload: { source: "startup", transcript_path: rollout("codex-tui", "cli", "0.172.0"), model: "gpt-6.1-sol" }, env: {} }) || "";
+  check("G4 가이드에 claude 고정 호출이 넛지와 글자 그대로 있고, codex 호출은 세션 시작 안내가 싣는다(#6302 · #6320)",
+    plain.includes(RECORD_FORK_CALL) && !plain.includes("spawn_agent{") && plain.includes("«라이블리 기록 방식» 안내") && hint.startsWith("[라이블리 기록 방식]") && hint.includes(RECORD_FORK_CALL_CODEX),
+    `claude=${plain.includes(RECORD_FORK_CALL)} hint=${hint.slice(0, 120)}`);
 }
 
 // ── W. 배선 — 이 훅이 실제로 그 이벤트에 불리는가(user-install 의 claude user-level 블록) ──────────────

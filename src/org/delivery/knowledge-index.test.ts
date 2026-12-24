@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { sessionComputerNote } from "./computer-note.js";
 import { buildKnowledgeIndex, substituteBlocks, effectiveSectionTemplate, isLockedSection, DEFAULT_CONTEXT_ONTOLOGY_GUIDE, CONTEXT_ONTOLOGY_GUIDE_SECTION, MEMBER_AI_CONNECTORS_GUIDE, fillMemberAiConnectorsLine, type CategoryMapEntry } from "./knowledge-index.js";
 import type { KnowledgeRow } from "../../v6/knowledge-store.js";
 
@@ -86,13 +87,20 @@ t("categories: 카테고리 지도가 key — name (N) 평면 목록으로 렌�
     category({ key: "gtm", name: "GTM", active_units: 16 }),
     category({ key: "audit-history", name: "감사 이력", active_units: 0 }),
   ]);
-  assert.ok(idx.includes("## 카테고리 (주제 — 검색으로 소환)"), "카테고리 지도 헤더");
+  assert.ok(idx.includes("## 카테고리\n"), "카테고리 지도 헤더");
   assert.ok(!/^### (product|business|system)$/m.test(idx), "space 소제목이 남으면 없는 위계를 가르친다");
   assert.ok(idx.includes("- agent-gateway — 에이전트 게이트웨이 (8)"), "active>0 은 (N) 표기");
   assert.ok(idx.includes("- gtm — GTM (16)"), "옛 business 축도 같은 목록에 나온다");
   assert.ok(idx.includes("- audit-history — 감사 이력"), "active=0 축도 완전성 위해 나열");
   assert.ok(!idx.includes("- audit-history — 감사 이력 (0)"), "active=0 은 (0) 미표기");
   assert.ok(idx.indexOf("- agent-gateway") < idx.indexOf("- gtm"), "들어온 순서를 뒤집지 않는다(정렬은 stable)");
+});
+
+t("categories: 카테고리가 하나도 없으면 머리글도 싣지 않고 핀은 그대로 싣는다 — 조직이 직접 적은 머리글은 건드리지 않는다(#6320)", () => {
+  const pin = [unit({ name: "p", title: "고정", is_wiki: true })];
+  assert.ok(!buildKnowledgeIndex([], []).includes("## 카테고리"), "빈 카테고리의 머리글");
+  assert.ok(!buildKnowledgeIndex(pin, []).includes("## 카테고리") && buildKnowledgeIndex(pin, []).includes("- p — 고정"), "핀은 남는다");
+  assert.equal(substituteBlocks("## 분류표\n${categories}끝", {}), "## 분류표\n끝");
 });
 
 t("wiki: is_wiki 핀이 ${wiki} 블록에 소환키·제목·category 로 인덱스됨(본문 제외)", () => {
@@ -130,14 +138,14 @@ t("wiki-c: 대표 category 없는 핀은 칩 없이 소환키 — 제목", () =>
   assert.ok(!idx.includes("분류없음 ·"), "칩 구분자 미출력");
 });
 
-// ── (guide) 맥락 로드/기록 가이드는 기본 템플릿에 항상 박힌다(빈 입력에도). ──
-t("guide: 맥락 로드/기록 가이드가 항상 주입된다(빈 입력에도)", () => {
+// ── (guide) 찾기 · 기록 안내는 기본 템플릿에 항상 박힌다(빈 입력에도). ──
+t("guide: 찾기 · 기록 안내가 항상 주입된다(빈 입력에도)", () => {
   const idx = buildKnowledgeIndex([], []);
-  assert.ok(idx.includes("## 맥락 로드/기록 가이드"), "로드/기록 가이드 헤더");
-  assert.ok(idx.includes("knowledge_save"), "기록=knowledge_save 안내");
-  // #533: MCP 도구는 대부분 REST로도 열려 있고, 코드/기계적 호출 상황에서 REST 사용 가능 — 이 안내가 항상 주입되어야 한다.
-  assert.ok(idx.includes("MCP 도구는 대부분 REST로도 열려 있다"), "기록: MCP 대부분 REST 지원 안내");
-  assert.ok(idx.includes("/api/ui/knowledge"), "기록: REST 엔드포인트 예시");
+  assert.ok(idx.includes("## 라이블리 쓰는 법") && idx.includes("**찾기**") && idx.includes("**기록**"), "사용 안내의 두 묶음");
+  for (const tool of ["knowledge_search", "knowledge_get", "source_list", "knowledge_save", "activity_log", "source_save"]) assert.ok(idx.includes(`\`${tool}\``), `처음 부를 도구의 이름: ${tool}`);
+  // #533 의 REST 안내는 도구마다 그 설명 끝의 «REST 등가» 줄이 말한다(#6320 — 매 세션 싣던 것을 걷었다).
+  assert.ok(!idx.includes("클릭업"), "쓰지 않는 고객이 있는 도구 이름을 기본 문구에 적지 않는다");
+  assert.ok(!idx.includes("/api/ui/"), "REST 주소는 도구 설명에 있다 — 시작 문구에 다시 싣지 않는다");
 });
 
 // ── (mask) H1-b 시크릿 출력게이트: 동적 블록(카테고리 표시명)·템플릿 본문의 시크릿이 [REDACTED] 로 마스킹(서빙=throw 금지). ──
@@ -168,7 +176,7 @@ t("idem: 멱등 — 같은 입력 2회 호출 byte-identical(중복 누적 0)", 
   assert.equal((a.match(/# Knowledge Index/g) ?? []).length, 0, "H1 헤더 없음(#906 — 코드↔DB 통일)");
   assert.equal((a.match(/## 강제 규칙/g) ?? []).length, 0, "강제 규칙 섹션은 폐기(0개)");
   assert.equal((a.match(/## 카테고리/g) ?? []).length, 1, "카테고리 지도 헤더 1개");
-  assert.equal((a.match(/## 맥락 로드\/기록 가이드/g) ?? []).length, 1, "로드/기록 가이드 헤더 1개");
+  assert.equal((a.match(/## 라이블리 쓰는 법/g) ?? []).length, 1, "사용 안내 헤더 1개");
 });
 
 // ── (#1245) 잠금(제품 소유) 섹션 — 사양: 본문은 항상 코드 기본값(행 무시), org 는 주입 여부만 정한다. ──
@@ -222,21 +230,22 @@ t("G1 기본 가이드에 외부 서비스 MCP 줄 자리가 정확히 한 번 �
 t("G2 정책을 안 주거나 true 면 허용 줄 — 라이블리에 없으면 본인 Claude 커넥터 1순위", () => {
   for (const o of [{}, { memberAiConnectorsAllowed: true }]) {
     const r = substituteBlocks(DEFAULT_CONTEXT_ONTOLOGY_GUIDE, o);
-    assert.ok(r.includes("본인의 Claude 커넥터(`mcp__claude_ai_*`)를 1순위로 쓴다"), JSON.stringify(o));
-    assert.ok(!r.includes("`ext__*` 만 쓴다(관리자 정책)"), JSON.stringify(o));
+    assert.ok(r.includes("본인의 Claude 커넥터(`mcp__claude_ai_*`)를 쓴다"), JSON.stringify(o));
+    assert.ok(!r.includes("만 쓴다(관리자 정책)"), JSON.stringify(o));
   }
 });
 
 t("G3 정책이 false 면 막음 줄 — ext__ 만, 허용 줄은 없다", () => {
   const r = substituteBlocks(DEFAULT_CONTEXT_ONTOLOGY_GUIDE, { memberAiConnectorsAllowed: false });
-  assert.ok(r.includes("`ext__*` 만 쓴다(관리자 정책)"));
-  assert.ok(r.includes("개인 커넥터로 대신하지 말고"));
-  assert.ok(!r.includes("1순위로 쓴다"), "막았는데 허용 줄이 남았다");
+  assert.ok(r.includes("만 쓴다(관리자 정책)"));
+  assert.ok(r.includes("보여도 쓰지 않는다"));
+  assert.ok(!r.includes("본인의 Claude 커넥터"), "막았는데 허용 줄이 남았다");
 });
 
-t("G4 두 줄 모두 «같은 서비스면 ext__» 를 지킨다(#1242 조직 통제)", () => {
-  assert.ok(MEMBER_AI_CONNECTORS_GUIDE.allowed.includes("양쪽에 보이면 **반드시 `ext__*` 를 쓴다**"));
-  assert.ok(MEMBER_AI_CONNECTORS_GUIDE.blocked.includes("`ext__*` 만 쓴다"));
+t("G4 두 줄 모두 «같은 서비스면 조직 연결» 을 지키고, 기본 연결(slack_* …)과 프록시(ext__*)의 이름을 함께 적는다(#1242 · #6320)", () => {
+  assert.ok(MEMBER_AI_CONNECTORS_GUIDE.allowed.includes("개인 커넥터가 함께 보여도 조직 연결을 쓴다"));
+  assert.ok(MEMBER_AI_CONNECTORS_GUIDE.blocked.includes("조직이 연결한 lively 도구"));
+  for (const line of [MEMBER_AI_CONNECTORS_GUIDE.allowed, MEMBER_AI_CONNECTORS_GUIDE.blocked]) assert.ok(line.includes("`slack_*`") && line.includes("`ext__*`"), line);
 });
 
 t("G5 어느 정책이든 렌더 결과에 자리 문자열이 남지 않는다", () => {
@@ -246,14 +255,35 @@ t("G5 어느 정책이든 렌더 결과에 자리 문자열이 남지 않는다"
 });
 
 t("G6 buildKnowledgeIndex 가 정책을 그대로 넘긴다(발행물·미리보기 경로)", () => {
-  assert.ok(buildKnowledgeIndex([], [], undefined, new Map(), { memberAiConnectorsAllowed: false }).includes("`ext__*` 만 쓴다(관리자 정책)"));
-  assert.ok(buildKnowledgeIndex([], []).includes("1순위로 쓴다"), "정책 생략 = 허용");
+  assert.ok(buildKnowledgeIndex([], [], undefined, new Map(), { memberAiConnectorsAllowed: false }).includes("만 쓴다(관리자 정책)"));
+  assert.ok(buildKnowledgeIndex([], []).includes("본인의 Claude 커넥터"), "정책 생략 = 허용");
 });
 
 t("G7 fillMemberAiConnectorsLine 은 다른 자리를 건드리지 않는다(관리 화면은 그 둘을 자리 그대로 보여 준다)", () => {
   const f = fillMemberAiConnectorsLine(DEFAULT_CONTEXT_ONTOLOGY_GUIDE, false);
   assert.ok(f.includes("${categories}") && f.includes("${wiki}"));
   assert.ok(f.includes(MEMBER_AI_CONNECTORS_GUIDE.blocked) && !f.includes("${member_ai_connectors}"));
+});
+
+// ── (#6320) 크기 — 하네스가 세션 시작 훅의 출력을 자르므로(#4503 — Claude Code 10,000자 · Codex 10,000바이트) 기본 문구가 자리를 다 쓰면
+//  뒤에 오는 조직 문구와 개인 규칙이 잘린다. 이 상한에 걸리면 숫자를 올리지 말고, 도구 하나에만 필요한 말을 그 도구의 설명으로 옮긴다. ──
+const bytes = (s: string): number => Buffer.byteLength(s, "utf8");
+t("size: 제품 기본 안내는 2,600바이트, 컴퓨터 안내는 700바이트를 넘지 않는다", () => {
+  for (const allowed of [true, false]) {
+    const n = bytes(buildKnowledgeIndex([], [], undefined, new Map(), { memberAiConnectorsAllowed: allowed }));
+    assert.ok(n <= 2_600, `기본 안내(커넥터 ${allowed ? "허용" : "막음"}) ${n}바이트`);
+  }
+  assert.ok(bytes(sessionComputerNote(true)) <= 700, `컴퓨터 안내 ${bytes(sessionComputerNote(true))}바이트`);
+});
+
+t("size: 핀의 제목은 60자까지만 싣고 핀은 하나도 빼지 않는다 — 짧은 제목은 그대로", () => {
+  const long = "가".repeat(200), exact = "나".repeat(60);
+  const pins = Array.from({ length: 40 }, (_, i) => unit({ name: `pin-${i}`, title: i === 0 ? exact : long, is_wiki: true }));
+  const idx = buildKnowledgeIndex(pins, []);
+  for (let i = 0; i < 40; i++) assert.ok(idx.includes(`- pin-${i} — `), `핀 ${i} 이 빠졌다`);
+  assert.ok(idx.includes(`- pin-0 — ${exact}\n`), "60자 제목은 자르지 않는다");
+  assert.ok(idx.includes(`- pin-1 — ${"가".repeat(60)}…`) && !idx.includes("가".repeat(61)), "긴 제목은 앞 60자");
+  assert.ok(buildKnowledgeIndex([unit({ name: "e", title: "😀".repeat(61), is_wiki: true })], []).includes(`${"😀".repeat(60)}…`), "글자를 반으로 자르지 않는다");
 });
 
 // ── (#1247 E9) ${wiki} 소스 배선 — 세 표면이 '핀 전량 조회'를 넘겨야 한다. ──
