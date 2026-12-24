@@ -458,6 +458,14 @@ async function recordDistillerRunSafe(id: number, status: string, summary: unkno
   catch { /* 관측 실패는 삼킨다 */ }
 }
 
+/** 켜진 인입 허용선 규칙. 읽지 못하면 규칙이 없는 것으로 본다. */
+async function ingestRules(): Promise<Array<Record<string, unknown>>> {
+  try { return ((await listIngestPolicies()) as unknown as Array<Record<string, unknown>>).filter((p) => p.enabled !== false); }
+  catch { return []; }
+}
+/** 사람이 확인한 뒤에 쓰는 곳인가. 아니면 pending 으로 저장한 글을 볼 사람이 없고 검색에도 나오지 않는다 — 라이블리 AI 가 pending 을 내도 되는지 여기로 안다. */
+export const reviewOn = async (): Promise<boolean> => (await ingestRules()).some((p) => p.action === "confirm");
+
 // #638 인입 허용선 정책을 distill 프롬프트용 요약으로 — LLM 이 각 지식을 규칙에 대입해 lifecycle 자기판정. 규칙 0이면 기본 auto 안내.
 //  ⚠ 규칙 0개 분기는 오래 "'쿠킹중·기획단계·미확정·미완결' 이면 규칙이 없어도 pending 으로 저장해" 라고 지시했다(#638 설계, 어니스트 CTO 요구).
 //   그 한 문장이 제품의 기본값을 뒤집었다 — 관리탭 「사람이 확인한 뒤에 쓰기」가 **꺼짐**인데도 증류 산출이 검토 큐에 갇혔고
@@ -466,10 +474,7 @@ async function recordDistillerRunSafe(id: number, status: string, summary: unkno
 //   ⇒ 규칙 0개 = 게이트 없음(ingest-policy.ts DEFAULT_DECISION)을 프롬프트도 그대로 말한다. 검토가 필요한 조직은 스위치를 켠다.
 //  export — 가벼운 증류 시험(#6126)이 같은 허용선 문장을 쓴다.
 export async function buildDistillPolicySummary(): Promise<string> {
-  let rows: Array<Record<string, unknown>> = [];
-  try { rows = (await listIngestPolicies()) as unknown as Array<Record<string, unknown>>; }
-  catch { rows = []; }
-  const active = rows.filter((p) => p.enabled !== false);
+  const active = await ingestRules();
   if (!active.length) {
     return "설정된 허용선 정책 규칙이 없다 — 전부 active(즉시 지식화)다. lifecycle 을 **지정하지 마**(pending 금지) — 네가 '쿠킹중·기획단계·미확정' 이라고 판단해도 마찬가지다. 그 판단은 조직이 관리탭에서 「사람이 확인한 뒤에 쓰기」를 켜서 하는 것이지 네가 하는 것이 아니다.";
   }
