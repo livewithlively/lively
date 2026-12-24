@@ -954,7 +954,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     try {
       const rows = [...local, ...remote, ...localRestorable];
       const pm = await lastPromptsFor(rows.map((s) => s.id));
-      for (const s of rows) { const p = pm.get(s.id); if (p) s.lastPrompt = p; }
+      for (const s of rows) { const p = pm.get(s.id); if (p) { s.lastPrompt = p.text; if (p.at) s.lastPromptAt = p.at; } }
     } catch { /* 조회 실패 — 값 없이 나간다(화면 폴백) */ }
     // 이름의 출처(label_source) — 사람이 지은 이름은 프로젝트명과 같아도 화면이 걷지 않는다(web/lib/sess-name.ts human).
     try {
