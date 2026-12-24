@@ -9,6 +9,7 @@ import path from "node:path";
 import { provisionProjectRepos } from "../project/project-provision.js";
 import { createProjectFolder } from "../project/project-fs.js";
 import { getProject, setProjectFolder } from "../v6/project-store.js";
+import { assertPreviewHere } from "./preview-scope.js";
 
 const BUILD_TIMEOUT_MS = 900_000;   // 15분
 const INSTALL_TIMEOUT_MS = 600_000; // 10분 — 첫 준비의 의존성 설치(둘을 합쳐도 재시도 창 30분 안에 든다)
@@ -51,7 +52,8 @@ export function runBuild(cwd: string, cmd: string, timeoutMs = BUILD_TIMEOUT_MS)
 }
 
 // 준비 단계의 셸 실행기 — 설치·빌드가 같은 규율(타임아웃·꼬리 2000자·throw 안 함)을 공유한다.
-function runCmd(cwd: string, cmd: string, timeoutMs: number): Promise<{ ok: boolean; out: string }> {
+async function runCmd(cwd: string, cmd: string, timeoutMs: number): Promise<{ ok: boolean; out: string }> {
+  assertPreviewHere();
   return new Promise((resolve) => {
     const child = spawn("sh", ["-c", cmd], { cwd, env: { ...process.env }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", done = false;
