@@ -303,6 +303,7 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .nkp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nkp-tag { margin-left: auto; flex: none; font-size: 11.5px; color: var(--muted-2); white-space: nowrap; }
 .nkp-tag.ok { color: var(--ok, #34d399); }
+.cf-opts { max-height: 240px; margin: 5px 0; overflow-y: auto; }  /* #6824 종료할 세션 고르기 */
 .nkp-pop .fk-note { margin-top: 10px; }
 .pn-title { margin: 0; min-width: 0; font-size: 25px; font-weight: 800; letter-spacing: -.022em; line-height: 1.22; }
 /* 제목이 다시 왼쪽 끝이다(원준 2026-09-03, 순서 = 이름 › 번호 › 상태) — 링크 판의 좌측 패딩 8px 만큼
