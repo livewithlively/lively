@@ -42,6 +42,8 @@ export interface Stage1Cand extends RecallCand {
 export interface RecallV2Deps {
   embed: (texts: string[]) => Promise<number[][] | null>;
   reader: () => Promise<ReaderDeps>;
+  /** 낱말 채널(BM25) — 안 주면 살아 있는 색인. */
+  lex?: typeof bm25Scores;
   /** 나란히 기록 · 판정 표본을 뽑는 난수(0~1) — 안 주면 Math.random. */
   rng?: () => number;
   /** 판정이 후보에 더할 지금 소환(v1)의 결과 — 안 주면 살아 있는 지금 소환. */
@@ -78,7 +80,7 @@ const creditsOf = (mode: "shadow" | "on", plan: ReaderPlan): number => recallAiC
  *  벡터: 요청 앞 1,000자 + 요청 조각(300자 · 최대 8)을 각각 조각 색인에서 찾고 문서마다 최고값. BM25: 요청 앞 3,000자. 둘을 순위로 합친다.
  *  공개범위 · 카테고리 제한 · 수명 · 검색 제외는 두 채널 모두에 건다(지금 소환 · 찾기와 같은 술어).
  */
-export async function recallStage1(text: string, viewer: Viewer | null, deps: Pick<RecallV2Deps, "embed"> = liveDeps): Promise<{ cands: Stage1Cand[]; pieces: number; note: string | null } | null> {
+export async function recallStage1(text: string, viewer: Viewer | null, deps: Pick<RecallV2Deps, "embed" | "lex"> = liveDeps): Promise<{ cands: Stage1Cand[]; pieces: number; note: string | null } | null> {
   let categories: readonly number[] | null;
   try { categories = await knowledgeCategoryRestriction(viewer); } catch { return null; }
   const ix = await chunkIndex({ categories });
@@ -91,7 +93,7 @@ export async function recallStage1(text: string, viewer: Viewer | null, deps: Pi
   //   모델이 답을 시작하기 전에 기다리는 자리다. 이 채널이 실패하면 벡터만으로 간다 — 그러나 조용히 넘기지 않는다(실험의 성적은 두 채널을
   //   전제로 쟀다). 기록 줄의 stage1_note 에 남긴다. 아래에서 일찍 끝나도(임베딩 없음) 이 약속은 스스로 잡혀 있어 새지 않는다.
   let note: string | null = null;
-  const bmP = bm25Scores(headCp(text, BM25_QUERY_CHARS), { categories, maxTerms: BM25_MAX_TERMS }, viewer).catch((e) => {
+  const bmP = (deps.lex ?? bm25Scores)(headCp(text, BM25_QUERY_CHARS), { categories, maxTerms: BM25_MAX_TERMS }, viewer).catch((e) => {
     note = `bm25 실패: ${String((e as Error)?.message ?? e).slice(0, 160)}`;
     logger.warn({ err: (e as Error)?.message }, "[recall-v2] 낱말 채널 실패 — 벡터만으로");
     return new Map<string, number>();

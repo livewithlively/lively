@@ -197,16 +197,20 @@ export async function agentsMdStorage(p: { id: number; name?: string | null; fol
 //   건너뛰는 동안 놓치는 것은 «누가 파일을 직접 지우거나 자동 영역을 손으로 고친 것» 의 복구뿐이고, 그것은 ENSURE_FRESH_MS
 //   안에 다음 호출이 고친다. 사람 규칙 저장(manualOverride)은 늘 끝까지 간다.
 //   게이트웨이를 거쳐 그 프로젝트의 파일을 바꾸는 요청(올리기 · 지우기 · 옮기기 · 규칙 저장)은 forgetAgentsMd 로 기억을 지운다
-//   (project-routes 의 v6 마운트) — 세션이 올려 보낸 AGENTS.md 의 자동 영역이 낡았으면 바로 다음 호출이 고친다.
+//   (project-routes 의 v6 마운트) — 세션이 올려 보낸 AGENTS.md 의 자동 영역이 낡았으면 바로 다음 호출이 고친다. 그 문을 안 지나는
+//   변경(중앙 세션의 셸 · 터미널에 파일 놓기)은 ENSURE_FRESH_MS 가 상한이다.
+//  ③ 같은 자리의 쓰기는 한 줄로 선다(규칙 저장 포함). 겹쳐 돌면 나중에 쓴 쪽이 이긴다 — 옛 규칙을 읽은 재생성이 방금 저장한 사람 규칙을
+//   덮거나, 옛 digest 가 마지막에 써지고 새 digest 를 «맞춰 뒀다» 고 적을 수 있다. 앞의 것이 멈춰 버리면 ENSURE_WAIT_MS 만 기다린다.
 const ENSURE_FRESH_MS = 60_000;
+const ENSURE_WAIT_MS = 10_000;
 const ENSURE_MEMO_MAX = 2_000;
 const ensured = new Map<string, { digest: string; at: number; projectId: number }>();
-const ensuring = new Map<string, Promise<void>>();
+const lines = new Map<string, Promise<void>>();   // 자리마다 줄의 맨 끝
 //  지금 도는 재생성 — 도는 사이에 forgetAgentsMd 가 오면 «낡음» 으로 찍힌다. 파일이 바뀌기 전에 읽은 것으로 «맞춰 뒀다» 고 적지 않는다.
 const runs = new Set<{ projectId: number; stale: boolean }>();
 
 /** 시험 전용 — 이 프로세스의 «맞춰 둔 자리» 기억을 비운다 */
-export function resetAgentsMdMemo(): void { ensured.clear(); ensuring.clear(); runs.clear(); }
+export function resetAgentsMdMemo(): void { ensured.clear(); lines.clear(); runs.clear(); }
 
 /** 그 프로젝트의 «맞춰 둔 자리» 기억을 지운다 — 다음 ensureAgentsMd 는 끝까지 간다. 워크스페이스는 가리지 않는다(더 지울 뿐이다). */
 export function forgetAgentsMd(projectId: number): void {
@@ -233,27 +237,41 @@ export async function ensureAgentsMd(projectId: number, store?: ProjectStorage, 
   const p = await deps.getProject(projectId).catch(() => null);
   if (!p) return;
   const st = store ?? (await agentsMdStorage(p));
-  const digest = buildProjectDigest(p);
   const key = ensureKey(p.id, st);
-  const digestHash = sha(digest);
-  if (manualOverride === undefined) {
+  const inPlace = (digest: string): boolean => {
     const memo = ensured.get(key);
-    if (memo && memo.digest === digestHash && Date.now() - memo.at < ENSURE_FRESH_MS) return;
-    //  같은 자리를 지금 다른 요청이 맞추는 중이면(동기화 훅 둘 · 화면이 동시에) 그 결과를 기다린다 — 같은 일을 두 벌 하지 않는다.
-    //  그 요청이 실패했으면 이 요청이 스스로 한 번 더 간다(기억이 안 생겼다).
-    const running = ensuring.get(key);
-    if (running) { await running.catch(() => { /* 아래에서 다시 간다 */ }); if (ensured.get(key)?.digest === digestHash) return; }
-  }
-  const mine = { projectId: p.id, stale: false };
+    return manualOverride === undefined && !!memo && memo.digest === sha(digest) && Date.now() - memo.at < ENSURE_FRESH_MS;
+  };
+  const digest = buildProjectDigest(p);
+  if (inPlace(digest)) return;
+  const ahead = lines.get(key);
+  const run = ahead ? waitFor(ahead).then(async () => {
+    //  기다리는 사이 프로젝트가 바뀌었을 수 있다 — 다시 읽는다. 앞의 것이 이미 맞춰 뒀으면 할 일이 없다.
+    const now = (await deps.getProject(projectId).catch(() => null)) ?? p;
+    const d = buildProjectDigest(now);
+    if (!inPlace(d)) await regenerate(key, now, st, d, manualOverride);
+  }) : regenerate(key, p, st, digest, manualOverride);
+  lines.set(key, run);
+  try { await run; }
+  finally { if (lines.get(key) === run) lines.delete(key); }
+}
+
+/** 앞의 것이 끝나기를 기다린다 — 실패해도 이어 가고, 멈춰 버린 것은 ENSURE_WAIT_MS 까지만. */
+async function waitFor(ahead: Promise<void>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([ahead.catch(() => { /* 뒤에 선 쪽이 다시 간다 */ }), new Promise<void>((r) => { timer = setTimeout(r, ENSURE_WAIT_MS); timer.unref?.(); })]);
+  if (timer) clearTimeout(timer);
+}
+
+async function regenerate(key: string, p: any, st: ProjectStorage, digest: string, manualOverride?: string): Promise<void> {
+  const mine = { projectId: p.id as number, stale: false };
   runs.add(mine);
-  const run = writeAgentsMd(p, st, digest, manualOverride).then(() => {
+  try {
+    await writeAgentsMd(p, st, digest, manualOverride);
     if (mine.stale) return;   // 도는 사이 그 프로젝트의 파일이 바뀌었다 — 다음 호출이 다시 본다
     if (ensured.size >= ENSURE_MEMO_MAX) ensured.clear();
-    ensured.set(key, { digest: digestHash, at: Date.now(), projectId: p.id });
-  }).finally(() => { runs.delete(mine); });
-  if (manualOverride === undefined) ensuring.set(key, run);
-  try { await run; }
-  finally { if (ensuring.get(key) === run) ensuring.delete(key); }
+    ensured.set(key, { digest: sha(digest), at: Date.now(), projectId: p.id });
+  } finally { runs.delete(mine); }
 }
 
 async function writeAgentsMd(p: any, st: ProjectStorage, digest: string, manualOverride?: string): Promise<void> {

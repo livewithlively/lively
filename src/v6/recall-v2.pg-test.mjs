@@ -24,6 +24,7 @@
 //   V16 나중 전달 훅 — 시드는 꺼짐 · on 이 되면 켜지고(시드 전이면 시드 정의로 만든다) · shadow · off 로 가면 꺼진다 · 상태가 말한다
 //   V17 그림자 · auto 는 구성원 구독을 안 쓴다(API 키가 없으면 읽는 모델 없이) · on · auto 는 본인 구독까지
 //   V18 on 인데 전달 훅이 꺼졌거나 대상에서 빠지면 지금 소환 + 기록 · 상태가 경고한다
+//   V2b 낱말 채널은 임베딩과 함께 뜬다(#6793)
 //   V19 낱말 채널 실패는 벡터만으로 가되 stage1_note 에 남긴다
 //   V20 뒤의 일이 어디서 던져도 줄은 failed 로 닫힌다
 //   V13+ on 의 즉시 넣기 문턱 — 후보 점수가 고르면 즉시 0건 · 거른 것은 나중 전달로
@@ -175,6 +176,15 @@ try {
   chk("V1 조각으로만 맞는 문서 — 벡터 점수 1 · 위 셋 안", s1 && Math.abs(c("v-piece")?.vec - 1) < 1e-6 && at("v-piece") >= 0 && at("v-piece") < 3, JSON.stringify(s1?.cands.slice(0, 4)));
   chk("V1 요청 조각 수 · 임베딩에 원문 앞 1,000자 + 조각이 갔다", s1?.pieces === 3 && embedded.some((t) => t.startsWith("질의5")), JSON.stringify([s1?.pieces, embedded.length]));
   chk("V2 드문 낱말로만 맞는 문서 — BM25 점수 · 위 셋 안", c("v-lex")?.bm25 > 0 && at("v-lex") < 3, JSON.stringify(c("v-lex")));
+  {
+    //  #6793 — 낱말 채널은 임베딩을 기다리지 않는다. 임베딩이 «낱말 채널이 떴다» 를 기다리게 해, 차례로 돌면 3초 뒤 임베딩 없음(null)이 된다.
+    let up; const started = new Promise((res) => { up = res; });
+    const both = await v2.recallStage1(REQ, "pgt-stranger", {
+      embed: async (texts) => (await Promise.race([started.then(() => true), sleep(3000).then(() => false)])) ? liveEmbedOnly(noReader.reader).embed(texts) : null,
+      lex: async () => { up(); return new Map(); },
+    });
+    chk("V2b 낱말 채널은 임베딩과 함께 뜬다(차례로 기다리지 않는다)", both !== null && both.cands.length > 0, JSON.stringify(both && both.cands.length));
+  }
   chk("V3 숨은 문서는 남에게 안 나온다", at("v-hid") === -1);
   const s1priv = await v2.recallStage1(REQ, null);
   chk("V3 특권 신원에게는 나온다", s1priv?.cands.some((x) => x.name === "v-hid"));

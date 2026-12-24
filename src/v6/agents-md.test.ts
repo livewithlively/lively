@@ -1,4 +1,4 @@
-// AGENTS.md 생성기의 «바뀐 것이 없으면 저장소를 건드리지 않는다» (#6793) — 사양 엣지 표 R1~R16 를 행마다 잠근다.
+// AGENTS.md 생성기의 «바뀐 것이 없으면 저장소를 건드리지 않는다» (#6793) — 사양 엣지 표 R1~R18 를 행마다 잠근다.
 //
 // 왜: 매니페스트(동기화 훅이 이벤트마다 부른다)·주입 문맥이 매번 ensureAgentsMd 를 부른다. 매니지드에선 저장소 op 하나가
 //  구성원 경계 중계로 node 를 새로 띄워(0.1~0.25초), 바뀐 것이 없어도 다섯 번을 차례로 띄우던 것이 매니페스트 한 번을 1초로 만들었다
@@ -263,6 +263,45 @@ test("R15 ★ 재생성이 도는 사이에 파일이 바뀌면(forgetAgentsMd) 
     await running;
     await ensureAgentsMd(7, s.st);
     assert.equal(s.files.get(s.agents), good, "바뀌기 전에 읽은 결과를 «맞춰 뒀다» 고 적어 낡은 자동 영역이 남았다");
+  } finally { s.done(); }
+});
+
+test("R17 ★ 재생성이 도는 사이에 저장한 사람 규칙은 사라지지 않는다 — 같은 자리의 쓰기는 한 줄로 선다", async () => {
+  const s = setup();
+  try {
+    await ensureAgentsMd(7, s.st, "옛 규칙");
+    //  재생성을 «옛 규칙을 읽은 뒤 · 쓰기 전» 에 세운다.
+    const orig = s.st.writeText;
+    let reached = (): void => { /* 아래에서 채운다 */ }, open = (): void => { /* 아래에서 채운다 */ };
+    const atGate = new Promise<void>((r) => { reached = r; });
+    const gate = new Promise<void>((r) => { open = r; });
+    let first = true;
+    (s.st as unknown as { writeText: ProjectStorage["writeText"] }).writeText = async (abs, data) => {
+      if (first) { first = false; reached(); await gate; }
+      return orig(abs, data);
+    };
+    s.project.tasks.push({ id: 71, name: "새 태스크", status: "active" });   // digest 가 바뀌어 재생성이 쓴다
+    const running = ensureAgentsMd(7, s.st);
+    await atGate;
+    const saving = ensureAgentsMd(7, s.st, "방금 저장한 규칙");
+    await new Promise((r) => setTimeout(r, 20));                              // 줄을 안 섰다면 이 사이에 먼저 쓴다
+    open();
+    await Promise.all([running, saving]);
+    const out = s.files.get(s.agents) ?? "";
+    assert.match(out, /## 규칙\n방금 저장한 규칙\n$/, "옛 규칙을 읽은 재생성이 방금 저장한 규칙을 덮었다");
+    assert.match(out, /새 태스크/);
+  } finally { s.done(); }
+});
+
+test("R18 줄에서 기다린 호출은 프로젝트를 다시 읽는다 — 기다리는 사이의 변화가 마지막에 남는다", async () => {
+  const s = setup({ delayMs: 15 });
+  try {
+    const a = ensureAgentsMd(7, s.st);
+    const b = ensureAgentsMd(7, s.st);
+    await new Promise((r) => setTimeout(r, 5));
+    s.project.tasks.push({ id: 72, name: "기다리는 사이 생긴 태스크", status: "active" });
+    await Promise.all([a, b]);
+    assert.match(s.files.get(s.agents) ?? "", /기다리는 사이 생긴 태스크/);
   } finally { s.done(); }
 });
 
