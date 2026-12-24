@@ -55,7 +55,8 @@ import { toolLabel } from './session-tool-labels.js';
 // #1850 기록 완전 삭제 — 확인창·실행·토스트의 단일 정의(#1582 규약).
 import { confirmSessionTrash, confirmSessionTrashLive, eulReul, leaveInvitedSession, sessionNames, sessionTrashOp } from './session-actions.js';
 import { AUTO_CHECK_LABEL, AUTO_CHECK_RE, CONTINUED_RE, INJECTED_RE, INTERRUPT_RE, isHiddenBrief, trailMsg, trailSay, type TrailWidget } from './session-trail.js';
-import { sessionHandoffContext } from './session-handoff-context.js';
+import { sessionHandoffContext, switchesInPlace } from './session-handoff-context.js';
+import { confirmDialog } from './ui-primitives.js';
 import { onSessionEvents } from './session-events.js';   // #3699 대화 파일 통보(되묻기 → 밀어주기)
 import { effortChoices, effortKo, findHarness, flagChoices, prettyModel, providerLabel, runCatalogAt, type RunHarness } from './v2/run-picker.js';
 import { rememberCreated } from './v2/created-cache.js';
@@ -134,7 +135,7 @@ const POLL_LOG_LIVE_MS = 3000;     // 중앙 기록인데 살아서 도는 노�
 // 사람 말 걸러내기 규칙(INJECTED/INTERRUPT/CONTINUED)의 정본은 session-trail.ts 다 — 타임라인 되감기와 같은 자를 써야 한다.
 
 // ── 원문 읽기(ndjson + 워터마크 헤더) ────────────────────────────────────────────────────────
-interface RawChunk { status: number; text: string; bytes: number; from: number; to: number; uuid?: string; prev?: string }
+interface RawChunk { status: number; text: string; bytes: number; from: number; to: number; uuid?: string; prev?: string; harness?: string }
 async function rawGet(path: string): Promise<RawChunk> {
   const headers: Record<string, string> = {};
   const tok = localStorage.getItem(TOKEN_KEY); if (tok) headers.Authorization = 'Bearer ' + tok;
@@ -147,7 +148,7 @@ async function rawGet(path: string): Promise<RawChunk> {
     throw e;
   }
   const n = (h: string): number => { const v = Number(res.headers.get(h)); return Number.isFinite(v) ? v : 0; };
-  return { status: res.status, text, bytes: n('X-Log-Bytes'), from: n('X-Log-From'), to: n('X-Log-To') || (n('X-Log-From') + text.length), uuid: res.headers.get('X-Session-Uuid') || undefined, prev: res.headers.get('X-Prev-Session') || undefined };
+  return { status: res.status, text, bytes: n('X-Log-Bytes'), from: n('X-Log-From'), to: n('X-Log-To') || (n('X-Log-From') + text.length), uuid: res.headers.get('X-Session-Uuid') || undefined, prev: res.headers.get('X-Prev-Session') || undefined, harness: res.headers.get('X-Harness') || undefined };
 }
 type Source = { kind: 'box'; id: string } | { kind: 'log'; sid: string; node: string };
 const srcPath = (s: Source, q: Record<string, string | number>): string => {
@@ -873,15 +874,18 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       if (cwd) codexStatus.append(' · ', el('span', { class: 'cx-cwd', text: String(cwd) }));
       if (titleText && !idLabel(titleText)) codexStatus.append(' · ', el('span', { class: 'cx-title', text: titleText }));
     }
-    const canHandoff = canType() && target.owned && hcats.some((h) => h.key !== 'shell');
+    //  #6520 — 꺼진 세션에서도 고른다(한도가 끝나 멈춘 AI 의 대화를 다른 AI 로 잇는 것이 이 선택기의 첫째 쓸모다). 그때는 기록 파일로
+    //   옮길 수 있는 AI 만 낸다 — 새 세션을 만드는 종전 전환은 살아 있는 세션에서만 된다.
+    const others = hcats.filter((h) => h.key !== 'shell' && (h.key === hcat?.key || canType() || switchesInPlace(hcat?.key, h.key)));
+    const canHandoff = target.owned && !!hcat && (canType() || canRevive()) && others.length > 1;
     if (canHandoff) {
       const keep = selHarness.value || hcat?.key || '';
-      selHarness.replaceChildren(...hcats.filter((h) => h.key !== 'shell').map((h) =>
-        el('option', { value: h.key }, runInModal ? `${providerLabel(h)} ${h.label}` : `${providerLabel(h)} · ${h.label}`)));
+      selHarness.replaceChildren(...others.map((h) => el('option', { value: h.key }, runInModal ? `${providerLabel(h)} ${h.label}` : h.label)));
+      selHarness.title = `지금 이 세션의 AI는 ${hcat!.label}입니다. 골라서 바꿉니다.`;
       selHarness.value = hcats.some((h) => h.key === keep) ? keep : (hcat?.key || '');
       selHarness.hidden = false; chipProv.hidden = true;
     } else {
-      selHarness.hidden = true; chip(chipProv, hcat ? (runInModal ? `${providerLabel(hcat)} ${hcat.label}` : `${providerLabel(hcat)} · ${hcat.label}`) : '');
+      selHarness.hidden = true; chip(chipProv, hcat ? (runInModal ? `${providerLabel(hcat)} ${hcat.label}` : hcat.label) : '');
     }
     //  선택지 문구 — 모델은 읽을 수 있게 다듬고(긴 id 그대로면 칸이 …로 잘려 무엇인지 못 읽는다), 추론강도는
     //   고른 뒤에도 축 이름을 달고 다닌다('매우 높음' 만 남으면 무엇의 값인지 줄에서 안 읽힌다 — 원준 2026-08-25).
@@ -947,6 +951,22 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     rememberCreated(r.session);
     if (opts.onResumed) opts.onResumed(String(r.session.id));
     else location.hash = '#/s/' + encodeURIComponent(String(r.session.id));
+    return true;
+  }
+  /** #6520 — 같은 세션 안에서 AI 를 바꾼다: 서버가 대화 기록을 새 AI 의 형식으로 옮기고 지금 AI 를 멈추면, 그 대화를 새 AI 로 다시 연다.
+   *  원래 AI 가 한도에 걸렸거나 꺼졌어도 된다. 일하는 중이면 그 일이 멈추므로 먼저 묻는다. 그만두면 false. */
+  async function switchAi(next: RunHarness): Promise<boolean> {
+    if (canType() && running && !await confirmDialog({
+      title: `일을 멈추고 ${next.label}로 바꿀까요?`,
+      message: `${hcat?.label || '지금 AI'}가 아직 일하고 있어요. 바꾸면 하던 일은 멈추고, 여기까지의 대화를 ${next.label}가 이어받아요.`,
+      confirmText: '멈추고 바꾸기',
+    })) return false;
+    view.setNote(`대화를 ${next.label}로 옮기고 있어요…`);
+    await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/switch-ai`, { method: 'POST', body: JSON.stringify({ harness: next.key }) });
+    //  장부는 이미 새 AI 다 — 다시 열기가 실패해도 화면이 옛 AI 를 가리키지 않게 한다.
+    target = { ...target, raw: { ...(target.raw || {}), harness: next.key } };
+    hcat = next;
+    if (!await resumeSession(null, { canRestore: true, fresh: true })) throw new Error(`${next.label}로 바꿨지만 다시 열지 못했어요. 아래에 말을 걸면 ${next.label}로 이어서 열려요.`);
     return true;
   }
   async function switchAxis(a: Axis, box: HTMLSelectElement): Promise<void> {
@@ -1017,7 +1037,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const next = findHarness(hcats, selHarness.value);
     if (!next || next.key === hcat?.key || switching) { paintRun(); return; }
     switching = true; selHarness.disabled = true; selModel.disabled = true; selEffort.disabled = true;
-    void handoff(next, {}, selHarness, `${next.label}로 이어 여는 중…`)
+    void (switchesInPlace(hcat?.key, next.key) ? switchAi(next) : handoff(next, {}, selHarness, `${next.label}로 이어 여는 중…`))
       .then((went) => { if (!went) { selHarness.value = hcat?.key || ''; paintRun(); } })   // 창에서 그만뒀다
       .catch((e: any) => { view.setNote(e?.message || '다른 AI로 전환하지 못했습니다.'); selHarness.value = hcat?.key || ''; paintRun(); })
       .finally(() => { switching = false; selHarness.disabled = false; selModel.disabled = false; selEffort.disabled = false; });
@@ -2036,6 +2056,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   // 맥락 압축 사슬 — Claude Code 는 압축 때 새 uuid 의 새 파일을 연다(서버 findPrevTranscript 주석). curUuid = 지금 자라는 파일,
   //  oldestUuid/oldestPrev = 화면 맨 위 창이 속한 파일과 그 이전 파일(있으면 [압축 전 대화 불러오기]).
   let curUuid: string | null = null; let oldestUuid: string | null = null; let oldestPrev: string | null = null;
+  let curHarness: string | null = null;       // #6520 — 지금 그려 둔 기록을 쓴 AI(X-Harness)
   let carry = '';                             // 잘린 마지막 줄(다음 폴에서 이어 붙인다)
   // 낙관적으로 그린 내 말들 — 서버 아웃박스(#1753)와 짝. 파일에 그 글이 나타나면(에코) 그 턴을 재사용하고 목록에서 뺀다.
   //  obId 로 서버 큐 행과 연결 — 새로고침해도 큐(GET outbox)에서 되살아나 "다 날아감"이 없다. state = 말풍선 밑 상태 줄.
@@ -2608,7 +2629,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     }
     unDrawFirst();   // 미리 그린 첫 지시(Emil 안 13)는 기록이 없다는 판단 위에 섰다 — 기록이 있으면 걷고 아래 종전 갈래가 정한다
     loadedFrom = chunk.from; loadedTo = chunk.to;      // 서버가 줄 경계로 맞춘 창 — 첫 줄 버리기·조각 이어붙이기가 필요 없다(#1746 window.ts)
-    curUuid = chunk.uuid || null; oldestUuid = curUuid; oldestPrev = chunk.from === 0 ? (chunk.prev || null) : null;
+    curUuid = chunk.uuid || null; curHarness = chunk.harness || null; oldestUuid = curUuid; oldestPrev = chunk.from === 0 ? (chunk.prev || null) : null;
     if (chunk.from === 0) noteBannerFrom(chunk.text);
     applyText(chunk.text);
     olderBar();
@@ -2913,6 +2934,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //   새 곳의 첫 읽기가 엉뚱한 오프셋에서 시작한다.
       if (src !== src0 || loadedTo !== from0) { pokePoll(); return; }
       if (adoptedLog && src.kind === 'box') adoptedLog = null;   // #6165 — 이어받은 새 세션의 박스 경로가 읽혔다 — 물러날 자리는 더 필요 없다
+      //  #6520 — 이 세션의 AI 가 바뀌었다(이 화면 · 다른 창 · 다른 기기에서 골랐다). 새 AI 의 기록에는 앞 대화가 옮겨져 있어, 압축처럼 이어 붙이면
+      //   같은 말이 두 번 선다. 비우고 그 기록을 처음부터 연다.
+      if (c.harness && curHarness && c.harness !== curHarness) {
+        const note = switching ? view.noteEl.textContent || '' : '';   // «옮기고 있어요» 는 새 AI 가 열릴 때까지 남긴다(open 이 안내를 비운다)
+        clearAll(); await open();
+        if (note && switching && !destroyed) view.setNote(note);
+        return;
+      }
       if (src.kind === 'box' && c.uuid && curUuid && c.uuid !== curUuid) {
         // 맥락 압축 — 박스가 새 uuid 의 새 파일로 넘어갔다. 화면을 비우지 않는다(지금까지가 곧 '압축 전 대화'다). 새 파일을 0 부터 이어 읽는다 —
         //  그 첫 줄(compact_boundary + 요약)이 곧 구분선으로 그려진다.
@@ -2924,6 +2953,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       } else if (c.bytes < loadedTo) {     // 같은 파일이 줄었다(교체됨) — 처음부터 다시
         clearAll(); await open(); return;
       }
+      if (!curHarness && c.harness) curHarness = c.harness;
       if (!curUuid && c.uuid) { curUuid = c.uuid; oldestUuid = c.uuid; }   // 열 때는 파일이 없었다가 지금 생겼다
       if (loadedTo === 0 && c.from === 0 && c.prev && !oldestPrev && oldestUuid === c.uuid) { oldestPrev = c.prev; olderBar(); }
       if (c.text) {
@@ -3735,7 +3765,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       goneByFrame = l.gone; listSawGone = l.listSaw;
     }
     head.dataset.sid = t.id;   // #3784 우클릭 메뉴가 읽는 세션 id — 겉(머리줄)이 다른 세션으로 바뀌면 같이 바뀐다
-    if (!hcat && t.raw?.harness) { void runCatalogAt(remoteNodeOf(t.node) || '').then((hs) => { hcat = findHarness(hs, String(t.raw.harness)); paintRun(); }); }
+    //  #6520 — AI 는 이 세션이 도는 채로 바뀔 수 있다(다른 창 · 다른 기기에서 골랐다). 행이 말하는 AI 와 다르면 다시 읽는다.
+    if (t.raw?.harness && hcat?.key !== String(t.raw.harness)) { void runCatalogAt(remoteNodeOf(t.node) || '').then((hs) => { hcat = findHarness(hs, String(target.raw?.harness || t.raw.harness)); paintRun(); }); }
     paintRun();                                 // 세션이 끝나면 드롭다운은 물러나고 사실 표시(칩)만 남는다
     if (t.label && !idLabel(t.label)) { titleText = t.label; titleHuman = t.raw?.labelSource === 'human'; }
     paintTitle();                               // pane 이름은 턴마다 바뀌고, 살아있음·소유가 바뀌면 '고칠 수 있는 이름'인지도 바뀐다

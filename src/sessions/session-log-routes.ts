@@ -643,7 +643,8 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
           const rd = { read: (s: number, e: number) => readSessionLog(nodeId, conv, s, e).then((r) => r.data) };
           const s0 = Math.max(0, t - THIN_MAX_BYTES);
           const w = await readAlignedWindow(rd, t, s0, t, false);
-          return { text: w.data.length ? toThinNdjson(parseWindow(io.parse!, `log|${nodeId}|${conv}`, w.from, w.to, w.data.toString("utf8"))) : "", from: w.from };
+          const own = harnessIo(await sessionHarness(nodeId, conv))?.parse ?? io.parse!;   // #6520 — 앞 대화는 다른 AI 의 기록일 수 있다
+          return { text: w.data.length ? toThinNdjson(parseWindow(own, `log|${nodeId}|${conv}`, w.from, w.to, w.data.toString("utf8"))) : "", from: w.from };
         };
         const reader = { read: (s: number, e: number) => readSessionLog(nodeId, sessionId, s, e).then((r) => r.data) };
         const win = rng.end > rng.start ? await readAlignedWindow(reader, total, rng.start, rng.end, !thin && req.query.to !== undefined) : { from: rng.start, to: rng.start, data: Buffer.alloc(0) };
@@ -664,7 +665,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
               const mapped = maps.get(boxId);
               return mapped?.node_id === nodeId && mapped?.conv_uuid === sessionId;
             }).catch(() => false));
-          const known = linked ? history.map((c) => c.conv_uuid).filter((u) => !!u && u !== sessionId) : [];
+          const known = linked ? history.filter((c) => !c.carried).map((c) => c.conv_uuid).filter((u) => !!u && u !== sessionId) : [];
           const taken = await convsTakenByOtherSession(boxId, known);
           const viewable = async (conv: string): Promise<boolean> => {
             const o = await sessionOwner(nodeId, conv);
