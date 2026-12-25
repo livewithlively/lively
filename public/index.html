@@ -39,6 +39,9 @@
   @media (prefers-reduced-motion: reduce) { #boot-splash, #gate:not([hidden]) ~ #boot-splash, #app:not([hidden]) ~ #boot-splash { transition: none; } }
 </style>
 <script>(function(){var r=document.documentElement,f=function(){r.toggleAttribute('data-away',document.hidden)};document.addEventListener('visibilitychange',f);f()})();</script>
+<!-- 스타일 한 장을 받다 끊기면 그 장만 같은 자리에 다시 받는다(#6783 · QA 실측 2026-12-25: 504 로 끊긴 채 모양이 깨져 떴다).
+     ⚠ 반드시 아래 <link> 들보다 먼저 — 스크립트는 앞선 스타일을 기다렸다 돌아서, 뒤에 두면 끊긴 소식을 못 듣는다. 세 번에서 멈춘다. -->
+<script>(function(){document.addEventListener('error',function(e){var t=e&&e.target;if(!t||t.tagName!=='LINK'||t.rel!=='stylesheet')return;var n=(+t.getAttribute('data-again')||0)+1;if(n>3)return;var c=t.cloneNode(false);c.setAttribute('data-again',n);setTimeout(function(){if(t.parentNode)t.parentNode.replaceChild(c,t)},300*n)},true)})();</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@latest/dist/web/static/pretendard.min.css">
 <!-- 스타일시트 — 옛 단일 public/styles.css(8,600줄)를 섹션 주석 경계에서 화면별로 분할한 것(#1313 R50).
      ⚠ 이 <link> 나열 **순서가 곧 계약**이다: 파일 순서대로 이어붙인 합본이 옛 styles.css 와 byte 동일하며,
@@ -227,20 +230,21 @@
      배포·빌드가 스치는 순간에는 한 페이지가 옛 모듈과 새 모듈을 섞어 받을 수 있고, 그러면 ESM 은 export 불일치로
      그 자리에서 죽어 화면이 통째로 백지가 된다(사람 눈에는 원인 없는 하얀 화면). 서버는 그 시점에 이미 온전한
      번들을 갖고 있고 HTML 은 no-store 라 다시 열면 새 버전 스탬프를 받으므로, 재로드 한 번이면 복구된다.
-     되풀이를 막으려고 세션당 한 번만 시도하고, 부팅이 실제로 끝나면 그 표시를 지운다. -->
+     받다 끊긴 파일(504 등)도 같은 길로 온다. 되풀이를 막으려고 세 번까지만 시도하고, 부팅이 실제로 끝나면 그 표시를 지운다. -->
 <script>
 (function () {
-  var KEY = 'lv:asset-reload';
+  var KEY = 'lv:asset-reload', WAIT = [0, 1000, 3000];   // 다시 여는 횟수와 그 앞의 틈 — 끊긴 파일이 여럿이면 한 번으로는 모자란다(#6783 · QA 실측 2026-12-25)
   var RE = /does not provide an export|dynamically imported module|Importing a module script failed|Unexpected token/i;
   var tried = false;
   function recover(why) {
     if (tried) return; tried = true;
     try {
-      if (sessionStorage.getItem(KEY)) { console.error('[assets] 재로드 후에도 모듈 로드 실패 — 자동 복구를 멈춘다:', why); return; }
-      sessionStorage.setItem(KEY, String(Date.now()));
+      var n = Number(sessionStorage.getItem(KEY)) || 0;
+      if (n >= WAIT.length) { console.error('[assets] 재로드 후에도 모듈 로드 실패 — 자동 복구를 멈춘다:', why); return; }
+      sessionStorage.setItem(KEY, String(n + 1));
     } catch (_) { return; } // 스토리지가 막힌 브라우저에선 무한 리로드 위험이 있어 복구를 포기한다
-    console.warn('[assets] 자산 세대가 섞여 로드됐다 — 최신 버전으로 다시 연다:', why);
-    location.reload();
+    console.warn('[assets] 자산을 받다 끊겼거나 세대가 섞였다 — 다시 연다:', why);
+    setTimeout(function () { location.reload(); }, WAIT[n]);
   }
   // 모듈 실패는 두 경로로 온다 — 태그의 error 이벤트(네트워크·파싱)와 window 의 error(평가 중 예외).
   window.addEventListener('error', function (e) {
@@ -252,8 +256,8 @@
     var m = e && e.reason && (e.reason.message || e.reason);
     if (typeof m === 'string' && RE.test(m)) recover(m);
   });
-  // 부팅이 실제로 끝났으면 표시를 지운다 — 다음 사고 때 다시 복구할 수 있도록.
-  window.addEventListener('load', function () { setTimeout(function () { try { sessionStorage.removeItem(KEY); } catch (_) { /* noop */ } }, 3000); });
+  // 부팅이 실제로 끝났으면 표시를 지운다 — 다음 사고 때 다시 복구할 수 있도록. 끊긴 화면에서도 load 는 온다 — 그때 지우면 횟수가 처음으로 돌아가 끝없이 다시 연다.
+  window.addEventListener('load', function () { setTimeout(function () { if (tried) return; try { sessionStorage.removeItem(KEY); } catch (_) { /* noop */ } }, 3000); });
 })();
 </script>
 <script type="module" src="./app/main.js"></script>
