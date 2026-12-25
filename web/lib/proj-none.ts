@@ -45,6 +45,20 @@ export function isSpentLoginSess(r: LoginRowLike | null | undefined, alive: bool
 }
 
 /**
+ * 서버가 스스로 연 로그인 자리인가 — 도는 중이어도 목록에 세우지 않는다.
+ *  (#6783 QA 실측 2026-12-25) 온보딩을 막 끝낸 사람의 홈에 «AI 로그인 (claude) · (cursor) · (antigravity)» 세 줄이 서 있었다. 서버가 하네스 명령을
+ *   돌리려고 여는 빈 셸이고(src/terminal/ai-login-run.ts ensureHarnessSeat) 다시 쓰려고 살려 둬서, 회수될 때까지 남는다. 사람이 볼 화면이 없다.
+ *  ⚠ 사람이 로그인하는 창은 이름이 다르다(«내 계정 로그인 (…)» — lib/ai-login-inline.ts). 그건 도는 동안 그대로 세운다(위 isSpentLoginSess).
+ *  종류가 실려 왔으면 login 일 때만 — 사람이 같은 이름을 지은 작업 세션을 숨기지 않는다.
+ */
+export function isLoginSeatRow(r: LoginRowLike | null | undefined): boolean {
+  if (!r) return false;
+  const kind = String(r.kind || '').trim().toLowerCase();
+  if (kind && kind !== 'login') return false;
+  return /^AI 로그인 \([^()]+\)$/.test(String(r.label || r.title || '').trim());
+}
+
+/**
  * 수집 실행 세션인가(#4213 T11) — 서버가 수집 러너 한 판을 돌리려고 연 세션이다(종류 collect). 판이 러너 하나라 사람이 들어가
  *  볼 화면이 없고, 끝나면 서버가 바로 지운다. 그래서 도는 중이든 끝났든 목록에 세우지 않는다. 종류는 서버만 붙인다(요청으로 못 만든다).
  */
