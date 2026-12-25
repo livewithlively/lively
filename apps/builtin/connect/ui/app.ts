@@ -2845,7 +2845,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     sheetEl.hidden = !on; sheetScrim.hidden = !on;
     //  (원준 2026-12-24 «뒤 화면에 라이블리 가져오기 배경이 뜨는데 안 보이게») 팀 창이 펴진 동안에만 뒤에 흐린 슬랙이 선다(team-backdrop.ts · connect.css · 셸은 41-onboarding.css). 접거나 끝나면 원래 화면이다.
     root.dataset.cover = on && teamRun() && RUN.flow?.done !== true ? 'true' : 'false';
-    if (root.dataset.cover === 'true') backdrop.fill();
+    if (root.dataset.cover === 'true') { backdrop.fill(); teamBootOff(); }
     //  윈도우 앱의 창 단추 색은 맨윗줄 바탕과 body 글자색을 따르고 body 의 class 가 바뀔 때 다시 읽는다(desktop/preload/web.cjs pageColors). 색은 41-onboarding.css.
     document.body.classList.toggle('cnh-cover', root.dataset.cover === 'true');
     if (!on) return;
@@ -4080,6 +4080,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    *  도우미에게 맡길 길이 있는 데스크톱 앱에서만이다(웹에는 맡길 도우미가 없다). 이미 도는 차례가 있으면(되살린 차례 · 웹에서 넘어온 칸) 끼어들지 않는다.
    */
   let teamLandingAsked = false;
+  /** 앱이 켜질 때 셸이 씌운 덮개를 걷는다(web/v2/team-boot.ts) — 온보딩 창이 섰거나 세울 차례가 없을 때. */
+  function teamBootOff(): void { document.body.classList.remove('team-boot'); }
   async function teamLandingStart(): Promise<void> {
     if (teamLandingAsked || gone || !drive || !onb || !firstRun || planLive()) return;
     teamLandingAsked = true;
@@ -4144,7 +4146,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (picked.size) void selGoNow({ ask: false });
     }
     //  (#6584) 팀 랜딩 온보딩 대상이면 처음 설정의 차례를 스스로 세운다 — 대상이 아니면 아무 일도 없다(teamLandingStart 머리말).
-    if (onb && firstRun && drive && !picked.size) void teamLandingStart();
+    if (onb && firstRun && drive && !picked.size) void teamLandingStart().finally(() => { if (!planLive() || !teamRun()) teamBootOff(); });
+    else teamBootOff();
   }
   /** 자료 정리 자리 — 늦게 와도 된다. 차례를 정할 때(selGoNow · seatFirst)만 기다린다. */
   let hlWait: Promise<HlState | null> = Promise.resolve(null);

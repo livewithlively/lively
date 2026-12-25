@@ -21,6 +21,7 @@ import { currentTenant } from "../org/tenant-context.js";
 import { agentRecordEnabledSafe, agileEnabledSafe, recordSessionApplyEnabled } from "../v6/record/enabled.js";
 import { vaultEnabledSafe } from "../vault/enabled.js";
 import { memberWelcomeState } from "../org/delivery/first-run.js"; // #2039·#2171 — 처음 설정(#/welcome) 노출 판정은 서버가 한다
+import { teamOnboardingOn } from "../org/team-onboarding/flag.js";
 
 // ── me — 토큰 게이트 확인(스코프 불요, REST 전용). 핸들러가 partial user 에서 null-default 구성. ──
 //  ⚠ MCP 로 열지 않는다(expose.mcp:false 유지) — 응답의 avatar 가 base64 data URL 이미지라 하네스 컨텍스트를 잡아먹는다.
@@ -55,6 +56,8 @@ const me: Capability = {
     //  (#5965) 처음 설정을 끝낸 사람이면 계정 서버에 알린다 — 끝내던 순간의 신호가 유실됐어도 다음 부팅에 문이 닫힌다(managed-cp.ts).
     //   기다리지 않는다(부팅을 늦추지 않는다) · 이미 알린 사람은 프로세스 안에서 다시 묻지 않는다 · 셀프호스트에선 아무 일도 없다.
     //   모를 때의 폴백(위 두 줄)은 onboarded 를 싣지 않는다 — «모름» 은 «끝냈다» 가 아니다(=== true 만 알린다).
+    //  (#6783) 처음 설정을 볼 사람에게만 묻는다 — 온보딩을 끝낸 사람의 부팅에는 물음이 늘지 않는다. 모르면 거짓(종전 화면 그대로).
+    const teamFirst = !!(welcome as { firstRun?: boolean }).firstRun && await teamOnboardingOn();
     if (memberId && (welcome as { onboarded?: boolean }).onboarded === true) {
       void import("./delivery/managed-cp.js").then(({ signalAppOnboarded }) => signalAppOnboarded(u as LivelyUser)).catch(() => { /* 부수효과 */ });
     }
@@ -97,6 +100,8 @@ const me: Capability = {
       //  ★ #2171 — 자동 진입은 **평생 한 번**이다(보낸 사실을 서버가 기억한다). 끌고 가지 않을 뿐 버리지도
       //   않는다 — 못 끝낸 사람에겐 아래 welcome_pending 으로 홈에 «이어서 하기» 를 띄운다.
       first_run: !!(welcome as { firstRun?: boolean }).firstRun,
+      // #6783 — 그 처음 설정이 팀 온보딩(lvly.io/team 가입)인가. 앱이 켜질 때 온보딩 창이 서기까지 다른 화면이 비치지 않게 덮는 데 쓴다(web/v2/team-boot.ts).
+      team_first_run: teamFirst,
       // #6207 — 처음 설정을 끝냈나(서버의 사실). 끝낸 사람이 #/welcome 에 오면 화면이 홈으로 보낸다. 못 읽었으면 false.
       welcome_done: (welcome as { onboarded?: boolean }).onboarded === true,
       // #2171 — 보여는 줬는데 아직 안 끝냈나. 홈(web/v2/views.ts)이 «처음 설정 이어서 하기» 줄을 그린다.

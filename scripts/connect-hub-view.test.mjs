@@ -1753,7 +1753,7 @@ t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   assert.equal(TV().TEAM_AGENT_ITEM_KEY, "agent:slack");
   //  창 본체 — 처음 설정 · 데스크톱 앱에서만 묻고, 못 읽으면 그대로 둔다.
   const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
-  assert.match(hub, /if \(onb && firstRun && drive && !picked\.size\) void teamLandingStart\(\);/, "첫 화면의 문");
+  assert.match(hub, /if \(onb && firstRun && drive && !picked\.size\) void teamLandingStart\(\)\.finally\(/, "첫 화면의 문");
   assert.match(hub, /try \{ view = await api\('\/api\/ui\/me\/team-onboarding'\); \} catch \(_\) \{ return; \}/, "못 읽으면 종전 화면 그대로");
 });
 

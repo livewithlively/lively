@@ -10,6 +10,7 @@
 //  데스크톱(일렉트론)에서 그대로 쓰기 위한 규약: 정적 자산 + 해시 라우트 + api()(상대 경로·bearer/쿠키)만 쓴다.
 import { appOpenLink, RELAY_TEAM_PARAM, relayMark, relayTeamOf } from '../lib/relay-return.js';   // #6748 허용 뒤 앱으로 돌아가는 단추 · 결과 그림
 import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화면 새로고침 복귀
+import { coverTeamBoot } from './team-boot.js';
 import { onboardingDone, markWelcomeSeen } from './welcome-state.js'; // #/welcome 처음 설정의 표식(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
@@ -599,6 +600,7 @@ export async function bootV2(): Promise<void> {
     try { const v = sessionStorage.getItem(WS_SWITCH_KEY) === '1'; if (v) sessionStorage.removeItem(WS_SWITCH_KEY); return v; }
     catch (_) { return false; }
   })();
+  coverTeamBoot(wsSwitched);   // #6783 — 팀 온보딩 창이 서기까지 셸과 가져오기 화면이 비치지 않게 덮는다
   await maybeOpenSetupFilm(wsSwitched);
   //  #4632 앱빌더 ③ 의 앱 화면(#/i/…)을 보던 중 새로고침 — 앱빌더로 돌려보내 같은 화면과 코멘트 막대를 다시 연다(v2/review-resume.ts).
   { const to = reviewResumeTarget(location.hash); if (to) location.replace(location.pathname + location.search + to); }
