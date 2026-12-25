@@ -23,6 +23,11 @@ export function teamPercentSpan(bars: readonly number[], now: number | null, ste
   return { floor: clamp(floor, 0, 99), ceil: clamp(ceil, 0, 99) };
 }
 
+/** 보이기 시작하는 값 — 0% 는 «아무것도 안 됐다» 로 읽혀 3 에서 시작한다. 가입하며 슬랙에 앱을 먼저 추가했으면(#6783) 그 칸의 몫을 얹는다. */
+export function teamPercentStart(slackFirst: boolean): number {
+  return 3 + (slackFirst ? TEAM_SHARE[1] : 0);
+}
+
 /** 한 걸음이 보통 걸리는 시간 — 이만큼 지나면 그 걸음 몫의 63% 쯤 왔다고 본다. */
 export const TEAM_STEP_MS = 40_000;
 

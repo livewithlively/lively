@@ -934,6 +934,7 @@ export function connectSayTeammate(): string {
 /**
  * (순수) 팀 랜딩 온보딩의 차례 — AI 로그인(라이블리에 로그인된 AI 가 하나도 없을 때 · Claude 와 ChatGPT 둘 다 세운다: 하나만 하면 된다) →
  *  슬랙 연결(아직 이어지지 않았을 때 · 바로 연결할 수 있으면 그 길) → 슬랙 AI 팀원. 대상이 아니면 빈 차례.
+ *  가입하면서 슬랙에 앱을 이미 추가한 사람(slack_app.signup · #6783)에게는 슬랙 칸을 세우지 않는다 — 슬랙 줄이 아직 옛 값이어도 그렇다.
  *  ai — 연결 화면의 AI 줄(central = 라이블리에 로그인됨) · slack — 슬랙 줄(없으면 그 칸을 세우지 않는다) · directOk — 셸이 세션 없는 브라우저 칸을 줄 수 있나.
  */
 export function teamLandingPlan(view: unknown,
@@ -950,7 +951,8 @@ export function teamLandingPlan(view: unknown,
   }
   //  라이블리 자신의 길로 잰다 — 슬랙이 내 Claude 에만 이어져 있으면 Lively 앱은 아직 추가하지 않은 것이다.
   const own = slack?.own;
-  if (slack && (own ? !own.linked : !slack.linked && slack.tone !== 'on')) {
+  const app = (view as { slack_app?: { installed?: unknown; signup?: unknown } }).slack_app;
+  if (slack && !(app?.installed === true && app.signup === true) && (own ? !own.linked : !slack.linked && slack.tone !== 'on')) {
     const unified = (view as { slack_app?: { unified?: boolean } }).slack_app?.unified === true;
     const mark = own ? { ownRoute: true as const } : {};
     plan.push((own ? own.direct : slack.direct) && o.directOk ? { key: slack.key, kind: 'app', label: slack.label, icon: slack.icon, way: 'direct', ...mark, ...(unified ? { unifiedSlack: true } : {}) }
@@ -974,6 +976,15 @@ export function teamEndPlan(view: unknown, spot: boolean): PlanItem[] {
 export function teamToolItem(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>, key: string): boolean {
   const at = plan.findIndex((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
   return at >= 0 && plan.findIndex((x) => x.key === key) > at;
+}
+/**
+ * (순수) 슬랙이 AI 로그인보다 먼저 끝나 있던 차례인가(#6783) — 리브 칸 앞에 로그인 칸은 있고 슬랙 칸은 없다. 그러면 화면은 슬랙을 끝난 일로 맨 앞에 두고 AI 계정을 센다.
+ *  차례에서 읽으므로 화면을 새로 열어도 · 로그인에 실패해도 같은 답이다. 로그인하는 도중에 슬랙이 끝난 차례는 슬랙 칸이 있으니 아니다(보던 순서를 바꾸지 않는다).
+ */
+export function teamSlackFirst(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>): boolean {
+  const at = plan.findIndex((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
+  const core = plan.slice(0, Math.max(0, at));
+  return core.some((x) => x.kind === 'login') && !core.some((x) => x.kind === 'app');
 }
 /**
  * (순수) 팀 랜딩 차례에서 로그인 칸에 따라 덩달아 건너뛸 칸 — AI 로그인은 하나면 된다:

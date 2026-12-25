@@ -38,12 +38,12 @@ import {
   NOTE_SINCE_SLACK_MS, type NoteFeed, noteFeedEmpty, noteFeedNext, noteFeedQuery, PANE_AI, PANE_DB, PANE_GIT, pickable, planFaces, type PlanItem, planItemDone, planNeedsAi,
   planSay, planStepInfo, planStepName, planWantsSeat, PROVIDER_AI, RELOGIN_WHY, runBoard, type RunFace, runNotice, runPlan, SEAT_SUB, seatAtFinish, seatFor,
   seatReason, skippedDone, SLACK_LOGIN_SWAPS, slackLoginSwap, slackSignInFirst, splitAppRows, stepEndMove, type StepState, takeKeys, takeToken, TEAM_AGENT_ITEM_KEY, teamEndPlan, teamLandingPlan,
-  teamLandingSkips, teamToolItem, tileFace, welcomeFace,
+  teamLandingSkips, teamSlackFirst, teamToolItem, tileFace, welcomeFace,
 } from './hub-model.js';
 import { loadConnectStatus } from './routes.js';
 import { HUB_RUN_TOUCH_MS, type HubRunView, packHubRun, unpackHubRun } from './run-store.js';
 import { openConnectSession } from './run.js';
-import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan, teamToolSpan } from './team-progress.js';
+import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan, teamPercentStart, teamToolSpan } from './team-progress.js';
 import { teamBackdrop } from './team-backdrop.js';
 import { livFace, livWave, TEAM_UI_COPY, packTeamEnd, type TeamChannelsSeen, teamEndFlow, type TeamEndSpot, unpackTeamEnd, teamNoticeCard, teamSlackGuide, type TeamToolGroup, teamWaitPanel } from './team.js';
 import { openUploadFiles } from './upload-files.js';
@@ -2692,7 +2692,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     return cols;
   }
   function teamBar(b: ReturnType<typeof board>): HTMLElement[] {
-    return teamCols(b).map((c) => {
+    const cols = teamCols(b);
+    if (teamSlackFirst(RUN.plan)) cols.splice(0, 2, cols[1], cols[0]);   // (#6783) 가입하며 슬랙에 앱을 먼저 추가했다 — 한 순서대로 보인다(셈은 teamCols 의 순서 그대로다)
+    return cols.map((c) => {
       const w = c.st === 'done' ? 100 : c.st === 'now' ? Math.min(96, Math.round((c.ratio + c.stepOf * 0.5) * 100)) : 0;
       const bar = el('i', { 'aria-hidden': 'true' }) as HTMLElement;
       bar.style.setProperty('--w', `${w}%`);
@@ -2723,8 +2725,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (key !== teamPctKey) { teamPctKey = key; teamPctAt = t; }
     else if (!teamPctCreeps && teamPctLast) teamPctAt += t - teamPctLast;
     teamPctLast = t;
-    //  처음부터 3% — 0% 는 «아무것도 안 됐다» 로 읽힌다(첫 카드와 계정 고르기를 지나왔다).
-    teamPct = Math.max(3, teamPercentShown(teamPct, teamPctCreeps ? teamPercentCreep(span, t - teamPctAt) : span.floor, false));
+    //  처음부터 3% — 0% 는 «아무것도 안 됐다» 로 읽힌다(첫 카드와 계정 고르기를 지나왔다). 슬랙이 먼저 끝난 차례는 그 몫을 얹어 시작한다.
+    teamPct = Math.max(tooling ? 3 : teamPercentStart(teamSlackFirst(RUN.plan)), teamPercentShown(teamPct, teamPctCreeps ? teamPercentCreep(span, t - teamPctAt) : span.floor, false));
     teamPctEl.replaceChildren((tooling ? TEAM_UI_COPY.pctTools : TEAM_UI_COPY.pct) + ' ', el('b', { text: `${teamPct}%` }));
     teamProgBar.style.setProperty('--p', `${teamPct}%`);
     teamProgNum.textContent = `${teamPct}%`;
@@ -2794,8 +2796,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const lead = logins.find((s) => s.state === 'doing' || s.state === 'turn') ?? logins.find((s) => s.state === 'done') ?? logins.find((s) => s.state === 'wait') ?? logins[0] ?? null;
     const mine = [
       ...(logins.length ? logins.map((s) => row(s, HUB_COPY.teamRowAi, s !== lead)) : [pre(HUB_COPY.teamRowAi)]),
-      ...(apps.length ? apps.map((s) => row(s, HUB_COPY.teamRowSlack)) : [pre(HUB_COPY.teamRowSlack)]),
     ];
+    const slackRows = apps.length ? apps.map((s) => row(s, HUB_COPY.teamRowSlack)) : [pre(HUB_COPY.teamRowSlack)];
+    if (teamSlackFirst(RUN.plan)) mine.unshift(...slackRows); else mine.push(...slackRows);
     const groupDone = (ss: typeof logins): boolean => !ss.length || (ss.every((s) => overState(s.state)) && ss.some((s) => s.state === 'done'));
     const must = [logins, apps];
     const doneN = must.filter(groupDone).length;
@@ -4153,13 +4156,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     help = false; sheet = 'open'; paint();
   }
   /** AI 팀원 칸 — 도우미가 끝을 알렸다. 서버의 온보딩 상태가 끝남이면 그 칸을 끝내고, 아니면 그대로 둔다(사람이 [건너뛰기] 로 넘길 수 있다). */
-  /** 리브 칸을 서버가 마무리한다 — 끝났으면 true. 이 기기에서 앱 추가를 누른 사람만이다(teamAcked). 못 마친 까닭은 가리지 않는다(AI 가 이어 받는다). */
+  /** 리브 칸을 서버가 마무리한다 — 끝났으면 true. 이 기기에서 앱 추가를 누른 사람(teamAcked)과 가입하면서 추가한 사람(slack_app.signup)만이다. 못 마친 까닭은 가리지 않는다(AI 가 이어 받는다). */
   async function teamFinishDirect(): Promise<boolean> {
     try {
       const view: any = await api('/api/ui/me/team-onboarding');
       if (!view || view.on !== true) return false;
       if (view.done === true) return true;
-      if (!teamAcked() || view.can_run !== true || view.slack_app?.installed !== true) return false;
+      if (!(teamAcked() || view.slack_app?.signup === true) || view.can_run !== true || view.slack_app?.installed !== true) return false;
       const r: any = await api('/api/ui/org/team-onboarding/run', { method: 'POST', body: JSON.stringify({ external_ack: true }) });
       return !!r && r.done === true;
     } catch (_) { return false; }

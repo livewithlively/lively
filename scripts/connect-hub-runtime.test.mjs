@@ -4299,6 +4299,48 @@ async function PAGE_MAIN() {
       return { noai, fail, liv: { held, end: [vis(".cnh-sheet"), q(".cnh-tend")?.dataset.stage ?? null] } };
     } finally { localStorage.removeItem("lively_team_end"); localStorage.removeItem("lively_team_slack_ack"); srv = base(); }
   });
+  /* ── (#6783) 가입하며 슬랙에 앱을 먼저 추가한 사람 ── */
+  const signedUp = () => { srv.team = { ...TEAM_ON, slack_app: { installed: true, signup: true } }; };
+  const pctNow = () => Number((vis(".cnh-tpct") ? q(".cnh-tpct b").textContent : "").replace("%", "")) || null;
+  const faceNow = () => { const f = teamFace(); return { names: qa(".cnh-tb").map((x) => x.textContent), bar: f.bar, mine: f.mine, n: f.n, end: f.end, pct: pctNow(), sg: vis(".cnh-sg"), plan: planNow() }; };
+  const teamRuns = (at) => calls.slice(at).filter((c) => c.post && c.p === "/api/ui/org/team-onboarding/run").map((c) => JSON.parse(c.body));
+  await step("tl8first", async () => {
+    try { localStorage.removeItem("lively_team_slack_ack"); } catch (_) { /* */ }
+    const D = mkDriveP(); srv = base(); srv.claude = false; srv.codex = false; signedUp();   // 슬랙 줄은 아직 옛 값(연결 전)이다
+    const at = calls.length;
+    await mount("onboarding", { drive: D, admin: true }); await sleep(300); await introGo();
+    const pick = { ...faceNow(), cards: pickFace().cards };
+    await press(q('.cnh-tpick-c[data-ai="claude"]'), 600); const login = faceNow();
+    await mount("onboarding", { drive: D, admin: true, keepRun: true }); await sleep(400); const back = faceNow();   // 화면을 새로 열었다
+    await press(q(".cnh-tp:not([hidden]) .cnh-plan-skip"), 600); const skip = faceNow();   // 고른 로그인을 건너뛰어 남은 로그인이 섰다
+    srv.teamRunAns = { hang: true };
+    srv.codex = true; window.dispatchEvent(new Event("focus")); await sleep(1500);
+    const enter = { ...faceNow(), nowT: q(".cnh-now-t")?.textContent ?? null, runs: teamRuns(at), starts: D.start.length };
+    srv = base(); return { pick, login, back, skip, enter };
+  });
+  await step("tl8done", async () => {
+    //  다른 기기처럼 누른 기록이 없어도 서버가 마무리한다 — 리브 칸을 AI 에 맡기지 않는다.
+    const D = mkDriveP(); srv = base(); srv.claude = false; srv.codex = false; signedUp(); srv.teamRunAns = { done: true, steps: [] };
+    const at = calls.length;
+    await mount("onboarding", { drive: D, admin: true }); await sleep(300); await introGo();
+    await press(q('.cnh-tpick-c[data-ai="codex"]'), 600);
+    srv.codex = true; window.dispatchEvent(new Event("focus")); await sleep(2500);
+    const r = { end: teamFace().end, runs: teamRuns(at), starts: D.start.length, guides: (srv.authzCalls || []).length };
+    srv = base(); return r;
+  });
+  await step("tl8late", async () => {
+    //  앱이 열렸을 때는 설치가 아직이다 — 종전 순서로 시작하고, 로그인 도중 설치가 끝나면 하던 로그인은 그대로 두고 다음 전환 때 앱 추가를 건너뛴다.
+    const D = mkDriveP(); srv = base(); srv.claude = false; srv.codex = false; srv.team = { ...TEAM_ON, slack_app: { unified: true } };
+    const at = calls.length;
+    await mount("onboarding", { drive: D, admin: true }); await sleep(300); await introGo();
+    await press(q('.cnh-tpick-c[data-ai="claude"]'), 600); const before = { ...faceNow(), login: vis(".cnh-login"), nowT: q(".cnh-now-t")?.textContent ?? null };
+    signedUp(); collecting("slack"); await sleep(9200); const mid = { ...faceNow(), login: vis(".cnh-login"), nowT: q(".cnh-now-t")?.textContent ?? null };
+    srv.teamRunAns = { done: true, steps: [] };
+    const seen = []; const watch = window.setInterval(() => { if (vis(".cnh-sg")) seen.push(1); }, 20);
+    srv.claude = true; window.dispatchEvent(new Event("focus")); await sleep(2500); window.clearInterval(watch);
+    const r = { before, mid, seen: seen.length, end: teamFace().end, runs: teamRuns(at), starts: D.start.length };
+    srv = base(); return r;
+  });
   //  tl4 — (#6584 5판) 평소 가져오기의 차례(슬랙 · 노션)는 종전 모양 그대로다: 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸이 없다.
   await step("tl4", async () => {
     const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
@@ -4660,6 +4702,40 @@ t("TL3m ★ 도구를 연결하는 중에 화면을 떠났다 와도 창이 그�
     assert.deepEqual(r[k].back, { sheet: true, bar: false, plan: ["app:notion:doing"], starts: 1 }, "★ " + k + " — 돌아오니 창이 접혀 있거나 도구를 다시 시작했다");
     assert.deepEqual(r[k].after, { sheet: true, stage: "survey", celeb: false, starts: 1 }, "★ " + k + " — 도구 차례가 끝났는데 설문이 서지 않았다");
   }
+});
+//  ── (#6783) 가입하며 슬랙에 앱을 먼저 추가한 사람 — 엣지 표 ──
+//   TL8a  설치가 끝나 있다(줄은 옛 값)      → 슬랙(완료) · AI 계정 · 리브 초대 순서 · 「1 / 2」 · 28% · 앱 추가 안내 없음
+//   TL8b  로그인하다 새로 연다 · 건너뛴다     → 같은 순서 · 같은 셈 · 퍼센트가 내려가지 않는다
+//   TL8c  AI 로그인이 끝났다                 → 앱 추가를 건너뛰고 곧바로 리브 칸 · 서버가 마무리(AI 에 맡기지 않는다 · 누른 기록 없어도)
+//   TL8d  열었을 때는 설치 전, 로그인 도중 끝 → 하던 로그인과 줄 순서는 그대로 · 다음 전환 때 앱 추가를 건너뛴다
+t("TL8a ★ 가입하며 앱을 추가했으면 슬랙이 먼저 끝난 순서로 선다 — 1 / 2 · 28%", () => {
+  const r = got("tl8first");
+  assert.deepEqual(r.pick, { names: ["슬랙 앱 추가", "AI 계정", "리브 초대"], bar: ["done", "now", "todo"], mine: ["슬랙에 Lively 앱 추가", "AI 계정 연결"], n: "1 / 2", end: null, pct: 28, sg: false,
+    plan: ["login:claude:turn", "login:codex:wait", "agent:slack:wait"], cards: ["claude", "codex"] }, "★ 앱을 이미 추가한 사람에게 종전 순서를 보인다");
+});
+t("TL8b ★ 로그인을 기다리는 동안에도 · 화면을 새로 열어도 · 고른 로그인을 건너뛰어도 같은 순서와 셈이다", () => {
+  const r = got("tl8first");
+  for (const k of ["login", "back", "skip"]) {
+    assert.deepEqual([r[k].names, r[k].bar, r[k].mine, r[k].n, r[k].sg], [r.pick.names, r.pick.bar, r.pick.mine, "1 / 2", false], k);
+    assert.ok(r[k].pct >= 28 && r[k].pct < 45, `★ ${k} — 퍼센트가 뒤로 갔거나 다음 칸을 앞질렀다: ${r[k].pct}`);
+  }
+});
+t("TL8c ★ AI 로그인이 끝나면 앱 추가를 건너뛰고 리브가 들어온다 — 서버가 마무리하고 끝 화면이 선다", () => {
+  const e = got("tl8first").enter, d = got("tl8done");
+  assert.deepEqual([e.names, e.bar, e.n, e.sg, e.nowT, e.starts], [["슬랙 앱 추가", "AI 계정", "리브 초대"], ["done", "done", "now"], "2 / 2", false, "리브가 슬랙에 들어오는 중", 0]);
+  assert.ok(e.pct >= 45, "★ 리브 칸의 퍼센트 — " + e.pct);
+  assert.deepEqual(e.runs, [{ external_ack: true }]);
+  assert.deepEqual([d.runs, d.starts, d.guides], [[{ external_ack: true }], 0, 0], "★ 가입하며 앱을 추가한 사람의 리브 칸을 AI 에 맡기거나 앱 추가를 또 청했다");
+  assert.match(String(d.end), /^축하합니다! 리브가 .+에 입사했어요$/);
+});
+t("TL8d ★ 설치가 늦게 끝나도 하던 로그인은 그대로다 — 다음 전환 때 앱 추가를 건너뛴다", () => {
+  const r = got("tl8late");
+  assert.deepEqual([r.before.names, r.before.bar, r.before.n, r.before.login], [["AI 계정", "슬랙 앱 추가", "리브 초대"], ["now", "todo", "todo"], "0 / 2", true], "설치 전에는 종전 순서다");
+  assert.deepEqual([r.mid.names, r.mid.mine, r.mid.login, r.mid.nowT], [r.before.names, r.before.mine, true, r.before.nowT], "★ 로그인하는 동안 화면이 바뀌었다");
+  assert.deepEqual([r.mid.bar, r.mid.n], [["now", "done", "todo"], "1 / 2"]);
+  assert.ok(r.mid.pct >= r.before.pct, "★ 퍼센트가 뒤로 갔다");
+  assert.deepEqual([r.seen, r.runs, r.starts], [0, [{ external_ack: true }], 0], "★ 이미 추가한 앱을 또 추가하라고 했다");
+  assert.match(String(r.end), /^축하합니다! 리브가 .+에 입사했어요$/);
 });
 t("TL4 ★ 평소 가져오기의 차례는 종전 모양 — 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸 없음", () => {
   const r = got("tl4");

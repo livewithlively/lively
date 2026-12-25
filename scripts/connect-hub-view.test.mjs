@@ -1748,6 +1748,24 @@ t("TL5 ★ 로그인은 하나면 된다 — 끝나면 남은 로그인을, 전�
   //  로그인 칸이 없는 팀 랜딩 차례(AI 가 이미 로그인됨)
   assert.deepEqual(TV().teamLandingSkips([{ key: "agent:slack", kind: "agent" }], new Set(), new Set()), { skip: [], blocked: false });
 });
+//  ── (#6783) 가입하며 슬랙에 앱을 먼저 추가한 사람 — 서버가 slack_app.signup 으로 알린다 ──
+//   줄(목록)이 아직 옛 값이어도 슬랙 칸이 없다 / signup 이라는 말만 있고 설치 전이면 종전 칸 / 순서 판정은 차례에서 읽는다(저장된 차례도 같다)
+t("TL5S ★ 가입하며 앱을 추가했으면 슬랙 칸이 서지 않는다 — AI 로그인 → 슬랙 AI 팀원", () => {
+  const P = (app, ai, slack) => tlKeys(TV().teamLandingPlan({ ...TL_ON, slack_app: app }, ai, slack, { directOk: true }));
+  const late = TL_SLACK({ own: { linked: false, direct: true } });
+  assert.deepEqual(P({ installed: true, signup: true }, TL_AI(), late), ["login:claude", "login:codex", "agent:slack"], "★ 앱을 이미 추가한 사람에게 또 추가하라고 한다");
+  assert.deepEqual(P({ installed: true, signup: true }, TL_AI({ claude: { central: true } }), late), ["agent:slack"]);
+  for (const app of [{ installed: false, signup: true }, { signup: true }, { installed: true }, { installed: true, signup: "yes" }, undefined]) {
+    assert.deepEqual(P(app, TL_AI(), late), ["login:claude", "login:codex", "app:slack:direct", "agent:slack"], `★ 종전 차례가 바뀌었다 — ${JSON.stringify(app)}`);
+  }
+});
+t("TL5T ★ 슬랙이 먼저 끝난 차례인가 — 로그인 칸은 있고 슬랙 칸은 없다", () => {
+  const f = TV().teamSlackFirst;
+  assert.equal(typeof f, "function", "teamSlackFirst 가 없다");
+  const L = { key: "login:claude", kind: "login" }, S = { key: "app:slack", kind: "app" }, A = { key: "agent:slack", kind: "agent" }, N = { key: "app:notion", kind: "app" };
+  assert.deepEqual([[L, A], [L, S, A], [S, A], [A], [L, A, N], [A, L, N], [L, S], [L], []].map((p) => f(p)), [true, false, false, false, true, false, false, false, false]);
+  assert.equal(f([L, A, S]), true, "리브 칸 뒤의 슬랙은 도구의 칸이다");
+});
 t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   const it = TV().teamLandingPlan(TL_ON, TL_AI({ claude: { central: true } }), null, { directOk: true })[0];
   const say = TV().planSay(it);
