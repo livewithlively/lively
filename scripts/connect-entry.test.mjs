@@ -93,7 +93,8 @@ test("E6 · E7 · E8 처음 설정", () => {
   assert.deepEqual(T.calls, [["잠금", true], ["세움", "onboarding", null, null, "", null, "cnh-host"]]);
   assert.equal(w.host.class, "cnh-host");
   assert.equal(T.opts.drive, "drive", "처음 설정에서도 AI 에게 연결을 맡길 수 있다");
-  assert.equal(T.opts.onFirstRun, undefined, "처음 설정 주소의 잠금은 화면을 떠날 때 풀린다");
+  //  (#6783) 떠날 때만 풀면 마친 사람의 홈 이동을 셸이 뒤로 가기로 보고 되돌린다(main.ts setupHolds) — 마치는 순간에도 푼다.
+  T.calls = []; T.first = true; T.opts.onFirstRun(); T.first = false; T.opts.onFirstRun(); assert.deepEqual(T.calls, [["잠금", true], ["잠금", false]], "남았으면 잠그고 마치면 푼다"); T.calls = [];
   w.go("#/welcome"); assert.deepEqual(T.calls.map((c) => c[0]), ["치움", "잠금", "세움"]);
   w.go("#/connect"); assert.deepEqual(T.calls, [["치움"], ["잠금", false], ["세움", "normal", null, null, "", null, "root"]]);
   T.calls = []; w.off(); assert.deepEqual(T.calls, [["치움"], ["잠금", false]]); assert.equal(w.hear, null);
