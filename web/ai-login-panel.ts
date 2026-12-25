@@ -393,9 +393,11 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     const list = el('ol', { class: 'ob-guide-steps' });
     const step = (text: string, ...body: (Node | null)[]): HTMLElement => {
       const n = list.children.length + 1;
+      //  괄호 속 영어 단추 이름은 따로 감싼다 — 팀 온보딩은 한국어 화면을 그림으로 보여 주므로 걷는다(connect.css .ob-gs-en · 원준 2026-12-25 «이건 또 왜 영어야»).
+      const en = text.match(/ \([A-Za-z ]+\)$/)?.[0] ?? '';
       const li = el('li', { class: 'ob-gs', 'data-step': String(n) },
         el('span', { class: 'ob-gs-n', 'aria-hidden': 'true', text: String(n) }),
-        el('div', { class: 'ob-gs-b' }, el('span', { class: 'ob-gs-t', text }), ...body));
+        el('div', { class: 'ob-gs-b' }, el('span', { class: 'ob-gs-t' }, en ? text.slice(0, -en.length) : text, en ? el('span', { class: 'ob-gs-en', text: en }) : null), ...body));
       list.append(li);
       return li;
     };

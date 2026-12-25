@@ -51,7 +51,6 @@ export function relayLandingCopy(r: RelayReturn): { title: string; sub: string; 
 }
 
 const MARK_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12.500l4 4L18 8"/></svg>';
-const MARK_ERR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 6.500v7"/><path d="M12 17.500v.01"/></svg>';
 
 const PLAIN_OK = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
 const PLAIN_ERR = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 6.5v7"/><path d="M12 17.5v.01"/></svg>';
@@ -66,9 +65,11 @@ export function relayMark(doc: Document, ok: boolean, team: boolean): HTMLElemen
   }
   const box = doc.createElement('div'); box.className = 'v2-relay-face' + (ok ? '' : ' is-err');
   box.setAttribute('aria-hidden', 'true');
-  const img = doc.createElement('img'); img.setAttribute('src', 'media/liv-mascot.webp'); img.setAttribute('alt', '');
+  //  (#6783 · 원준 2026-12-25 «실패했는데 왜 좋아하면서 웃고 있어») 되지 않았으면 처진 눈썹의 리브가 선다. 표정이 말하니 느낌표를 덧붙이지 않는다.
+  const img = doc.createElement('img'); img.setAttribute('src', ok ? 'media/liv-mascot.webp' : 'media/liv-sad.webp'); img.setAttribute('alt', '');
+  if (!ok) { box.append(img); return box; }
   const mark = doc.createElement('span');
-  mark.innerHTML = ok ? MARK_OK : MARK_ERR;   // 고정 그림 — 주소의 값은 여기 들어가지 않는다
+  mark.innerHTML = MARK_OK;   // 고정 그림 — 주소의 값은 여기 들어가지 않는다
   box.append(img, mark);
   return box;
 }

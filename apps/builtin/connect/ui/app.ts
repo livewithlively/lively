@@ -411,11 +411,11 @@ export const HUB_COPY = {
   teamBrowserHost: { claude: 'claude.ai', codex: 'auth.openai.com' } as Record<string, string>,
   teamBrowserT: (l: string, code: boolean): string => code ? `${l} 계정으로 로그인하고 코드를 입력해요` : `${l} 계정으로 로그인하고 허용을 눌러요`,
   teamBrowserNo: '취소', teamBrowserOk: '허용',
-  //  실제 화면의 글 그대로 — 사람이 브라우저에서 같은 글자를 찾는다. 승인 화면은 한국어 브라우저에서 뜬 것을 옮겼다(원준 2026-12-24 캡처). 코드 화면의 한국어 글은 아직 보지 못해 영어 그대로다.
+  //  실제 화면의 글 그대로 — 사람이 브라우저에서 같은 글자를 찾는다. 승인 화면(원준 2026-12-24 캡처)도 코드 화면(2026-12-25 한국어 브라우저로 열어 봄)도 한국어 브라우저에서 뜬 것을 옮겼다.
   teamBrowserReal: { claude: { title: 'Claude Code 앱이 Claude 채팅 계정에 연결하려고 합니다', why: '계정은 다음 용도로 사용됩니다:',
     uses: ['Anthropic 프로필 정보에 접근', 'Claude 구독 사용량에 기여', 'Claude Code 세션 액세스', '커넥터 사용 및 관리', '사용자를 대신하여 파일을 업로드합니다', '플러그인 액세스 및 관리', '코딩 세션에 개인정보 보호 설정 적용'],
-    ok: '승인', no: '거절', who: '로그인 계정: hana@example.test', swap: '계정 전환', codeT: 'Authentication Code', codeS: 'Paste this into Claude Code:', copy: 'Copy Code',
-    dos: ['브라우저에 이 화면이 뜨면 승인을 눌러요', '브라우저에 나온 코드를 복사해 3번 칸에 붙여 넣어요'] } } as Record<string, { title: string; why: string; uses: readonly string[]; ok: string; no: string; who: string; swap: string; codeT: string; codeS: string; copy: string; dos: readonly [string, string] }>,
+    ok: '승인', no: '거절', codeT: '인증 코드', codeS: '다음 내용을 Claude Code 앱에 붙여넣으세요:', copy: '코드 복사', codeHost: 'platform.claude.com',
+    dos: ['브라우저에 이 화면이 뜨면 승인을 눌러요', '브라우저에 나온 코드를 복사해 아래 3번 칸에 붙여 넣어요'] } } as Record<string, { title: string; why: string; uses: readonly string[]; ok: string; no: string; codeT: string; codeS: string; copy: string; codeHost: string; dos: readonly [string, string] }>,
   teamBrowserS: { paste: (l: string): string => `승인을 누르면 ${l}가 코드를 보여 줘요. 복사해 아래에 붙여 넣으면 끝나요.`,
     code: (): string => '브라우저에 아래 코드를 넣고 허용을 눌러요',
     browser: (): string => '브라우저에서 허용을 눌러요' } as Record<string, (l: string) => string>,
@@ -2390,9 +2390,19 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   /** 다 끝난 창을 닫는다 — 처음 설정 중이면 축하 창 → 처음 설정을 끝내고 홈 + 소개 영상(원준 2026-12-11 «가져오기로 돌려보내지 말고 홈으로»). */
   function closeFinished(): void {
+    if (firstRun && !busy && teamRun()) { void teamHome(); return; }
     sheet = null; help = false; RUN.talk = false; RUN.say = null; RUN.what = ''; RUN.said = null; RUN.flow = null; paint();
     if (firstRun && !busy) void finish(false);
     else openNextLogin();
+  }
+  /**
+   * (#6783 · 원준 2026-12-25 «뒤에 왜 가져오기 창이..? 애초에 일로 갈 게 아닌 거 같아») 팀 흐름의 끝 — 축하 창을 띄우지 않는다. 마지막 장을 세워 둔 채
+   *  처음 설정을 마치고 곧바로 홈으로 가서, 그 사이 뒤의 가져오기 화면이 드러나지 않는다. 물어야 할 것(AI 계정 · 자료 정리 승인)이 남았으면 그때만 창을 닫고 묻는다.
+   */
+  async function teamHome(): Promise<void> {
+    const shut = (): void => { sheet = null; help = false; RUN.talk = false; RUN.say = null; RUN.what = ''; RUN.said = null; RUN.flow = null; };
+    await finish(false, () => { shut(); paint(); });
+    if (!firstRun) shut();   // 홈으로 떠났다 — 다시 와도 끝난 창이 서지 않는다
   }
   /* ── (#6584 원준 2026-12-23) 팀 랜딩 끝 흐름의 채널 · 도구 고르기 — 화면은 team.ts, 읽고 쓰는 것은 가져오기의 것 그대로다. ── */
   /** 모을 채널 목록. 이미 채널을 정해 두었으면(AI 가 대화로 물었다 · 다시 열었다) 또 묻지 않는다. */
@@ -2584,12 +2594,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const here = (): HTMLElement => el('span', { class: 'cnh-tbw-here' }, svgNode('', '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg>'), el('em', { text: TEAM_UI_COPY.slackHere })) as HTMLElement;
     const realBody = real && shape === 'paste' ? el('div', { class: 'cnh-tbw-body cnh-tbw-real', 'data-step': 'auth' },
       el('div', { class: 'cnh-tbw-step cnh-tbw-ask', 'data-k': 'auth' },
-        el('div', { class: 'cnh-tbw-card' }, el('b', { text: real.title }),
-          el('div', { class: 'cnh-tbw-uses' }, el('span', { text: real.why }), el('ul', {}, ...real.uses.map((t) => el('li', {}, svgNode('', '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11.2 7 16 17.5 3.8"/></svg>'), t)))),
-          el('i', { class: 'cnh-tbw-cta' }, real.ok, here()), el('span', { class: 'cnh-tbw-no', text: real.no })),
-        el('span', { class: 'cnh-tbw-who' }, real.who, el('u', { text: real.swap }))),
-      el('div', { class: 'cnh-tbw-step', 'data-k': 'code' }, aiTile(it.icon), el('b', { text: real.codeT }), el('span', { class: 'cnh-tbw-paste', text: real.codeS }),
-        el('span', { class: 'cnh-tbw-codebox', text: 'x7Kp…#9fQ2' }), el('i', { class: 'cnh-tbw-cta' }, real.copy, here()))) as HTMLElement : null;
+        el('b', { text: real.title }),
+        el('div', { class: 'cnh-tbw-uses' }, el('span', { text: real.why }), el('ul', {}, ...real.uses.map((t) => el('li', {}, svgNode('', '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11.2 7 16 17.5 3.8"/></svg>'), t)))),
+        el('i', { class: 'cnh-tbw-cta' }, real.ok, here()), el('span', { class: 'cnh-tbw-no', text: real.no })),
+      el('div', { class: 'cnh-tbw-step', 'data-k': 'code' }, el('b', { text: real.codeT }), el('span', { class: 'cnh-tbw-paste', text: real.codeS }),
+        el('span', { class: 'cnh-tbw-codebox', text: 'x7Kp…#9fQ2' }), el('i', { class: 'cnh-tbw-cta' }, svgNode('cnh-tbw-copy', '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3" y="3" width="10" height="10" rx="2"/><path d="M15.500 7.500H16a1.500 1.500 0 0 1 1.500 1.500v7a1.500 1.500 0 0 1-1.500 1.500H9A1.500 1.500 0 0 1 7.500 16v-.5"/></svg>'), real.copy, here()))) as HTMLElement : null;
     //  (원준 2026-12-22 «누른 버튼에 따라 위의 창 모습이 달라지게 · 뭐 해야 하는지 명확히») 창에는 지금 걸음 하나만 그린다.
     //  (원준 2026-12-23 «상단 알약 슬라이더 다 빼 · 상황마다 맞는 거 그냥 보여주면 되지») 걸음을 고르는 단추는 없다 — 그림은 사람이 한 일을 따라 저절로 바뀐다(teamHeadFollow).
     //  (원준 2026-12-23 «상단에 브라우저 목업 · 아래에 1·2·3») 어느 AI 든 큰 한 줄 · 브라우저 그림 · 걸음 카드 셋이다. 그림 아래의 덧붙임 글은 두지 않는다.
@@ -2597,11 +2606,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     teamHeadStep = (k: 'auth' | 'code'): void => {
       if (!realBody || !real || realBody.dataset.step === k) return;
       realBody.dataset.step = k;
+      host.textContent = k === 'code' ? real.codeHost : HUB_COPY.teamBrowserHost[it.icon] ?? it.label;
       doLine.textContent = real.dos[k === 'code' ? 1 : 0];
     };
+    const host = el('b', { text: HUB_COPY.teamBrowserHost[it.icon] ?? it.label }) as HTMLElement;
     const win = el('div', { class: 'cnh-tbw', 'aria-hidden': 'true' },
       el('div', { class: 'cnh-tbw-bar' }, el('i'), el('i'), el('i'), el('span', { class: 'cnh-tbw-tab' }, aiTile(it.icon), el('span', { text: it.label }))),
-      el('div', { class: 'cnh-tbw-addr' }, lock, el('b', { text: HUB_COPY.teamBrowserHost[it.icon] ?? it.label })),
+      el('div', { class: 'cnh-tbw-addr' }, lock, host),
       realBody ?? el('div', { class: 'cnh-tbw-body' }, aiTile(it.icon),
         el('b', { class: 'cnh-tbw-t', text: HUB_COPY.teamBrowserT(it.label, shape === 'code') }),
         codeRow,
@@ -2829,6 +2840,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  (원준 2026-12-24 «뒤 화면에 라이블리 가져오기 배경이 뜨는데 안 보이게») 팀 창이 펴진 동안에만 뒤에 흐린 슬랙이 선다(team-backdrop.ts · connect.css · 셸은 41-onboarding.css). 접거나 끝나면 원래 화면이다.
     root.dataset.cover = on && teamRun() && RUN.flow?.done !== true ? 'true' : 'false';
     if (root.dataset.cover === 'true') backdrop.fill();
+    //  윈도우 앱의 창 단추 색은 맨윗줄 바탕과 body 글자색을 따르고 body 의 class 가 바뀔 때 다시 읽는다(desktop/preload/web.cjs pageColors). 색은 41-onboarding.css.
+    document.body.classList.toggle('cnh-cover', root.dataset.cover === 'true');
     if (!on) return;
     const b = board();
     const it = b.cur;
@@ -3782,7 +3795,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
 
   /** 끝내기 전에 남은 자료 정리 승인(#6015). true — 지금은 끝내지 않는다. */
-  async function seatFirst(): Promise<boolean> {
+  async function seatFirst(before?: () => void): Promise<boolean> {
     if (!groups) return false;
     if (!hl) await hlWait;
     if (gone || !groups) return false;
@@ -3800,6 +3813,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (pending) {
       if (pendingTold) return false;
       pendingTold = true;
+      before?.();
       const key = pending.closest<HTMLElement>('.ob-ai-item')?.dataset.ai;
       if (key) aiList?.show?.(key);
       pending.scrollIntoView?.({ block: 'nearest' });
@@ -3809,6 +3823,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const seat = seatAtFinish(seatFor(groups.ai, hl, HEADLESS_INLINE), { plan: RUN.plan, canDrive: !!drive, tried: seatTried });
     if (!seat) return false;
     if (modalOpen) return true;
+    before?.();
     const plan = runPlan(seat, []);
     const ok = await planModal(plan, seat);
     if (!ok || gone) return true;
@@ -4179,23 +4194,25 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
 
   /* ── 처음 설정 끝내기 — [나중에 할게요] · [홈으로] 둘 다 곧바로 홈으로 간다(영상은 띄우지 않는다 · 원준 2026-12-14) ── */
   let finishing = false;
-  async function finish(later: boolean): Promise<void> {
+  /** team — 팀 흐름의 끝에서 왔다(teamHome): 축하 창을 건너뛰고, 물을 것이 있으면 그 전에 이것을 불러 끝 화면을 걷는다. */
+  async function finish(later: boolean, team?: () => void): Promise<void> {
     if (finishing) return;
     finishing = true;
-    try { await finishOnce(later); } finally { finishing = false; }
+    try { await finishOnce(later, team); } finally { finishing = false; }
   }
-  async function finishOnce(later: boolean): Promise<void> {
+  async function finishOnce(later: boolean, team?: () => void): Promise<void> {
     if (busy) return;
     if (later) {
       const ok = await confirmDialog({ title: HUB_COPY.laterT, lines: [HUB_COPY.laterL1, HUB_COPY.laterL2], confirmText: HUB_COPY.laterGo, cancelText: HUB_COPY.laterBack, primary: 'cancel' });
       if (!ok || gone) return;
     }
     if (!later && groups && hubCounts(groups).ai === 0) {
+      team?.();
       const ok = await confirmDialog({ title: HUB_COPY.noAiTitle, lines: [...HUB_COPY.noAiLines], confirmText: HUB_COPY.home, cancelText: 'AI 계정 연결하기' });
       if (!ok) { needAi(); return; }
     }
-    if (!later && await seatFirst()) return;
-    if (!later) { await celebrate(); if (gone) return; }
+    if (!later && await seatFirst(team)) return;
+    if (!later && !team) { await celebrate(); if (gone) return; }
     busy = true; wBtn.disabled = true; wBtn.textContent = HUB_COPY.starting;
     try {
       await markSetupDone();
@@ -4262,6 +4279,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     firstRun: () => !gone && firstRun && !!groups,
     destroy(): void {
       if (gone) return; gone = true;
+      document.body.classList.remove('cnh-cover');
       shownWatch?.stop(); doneWait = null;   // (#6324)
       //  (#6518) 화면을 내린다(다른 화면으로 감) — 돌아오면 차례는 접힌 띠로 선다(마운트 머리). 그 사이 페이지가 새로 실려도 같은 모양이게 적는다.
       if (drive) { runView = sheet ? 'mini' : null; saveRun(); }

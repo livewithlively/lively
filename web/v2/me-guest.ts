@@ -5,7 +5,7 @@ import { el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { TOOL_LOGO } from '../lib/ai-logos.js';
 import { readComputerState } from '../lib/computer-rules.js';
-import { defaultTools, folderNote, followText, guestSwitch, guestView, KEEP_USING, memoryNote, quietStarted, QUIET_TEXT, readGuestState, shouldPromptGuest, shouldPromptPlatform, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
+import { defaultTools, folderNote, followText, guestSwitch, guestView, KEEP_USING, memoryNote, readGuestState, shouldPromptGuest, shouldPromptPlatform, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
 import { connectedAi, onConnectedAi } from './ai-connected.js';
 
 interface GuestBridge {
@@ -182,9 +182,6 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
 }
 
 // ── 새 컴퓨터에서 한 번 묻기 ──
-/** 묻지 않고 시작한 준비를 이 컴퓨터에서 이미 알렸다. */
-const TOLD_KEY = 'lively.guestPrompt.told';
-const told = (): boolean => { try { return localStorage.getItem(TOLD_KEY) !== null; } catch (_) { return false; } };
 const SNOOZE_KEY = 'lively.guestPrompt.snoozedAt';
 const snoozed = (): number | null => { try { const v = localStorage.getItem(SNOOZE_KEY); return v === null ? null : Number(v); } catch (_) { return null; } };
 let typedAt = 0;
@@ -196,10 +193,10 @@ const GLANCE_MS = 700;
 /**
  * 앱과 웹에서 여는 세션은 격리 실행이 기본이다. 준비하지 않은 컴퓨터면 앱의 확인 창으로 한 번 묻고, 나머지는 뒤에서 한다(상민 2026-12-23).
  *  웹 창으로 먼저 묻지 않는다. 내려받기를 허락하는 창은 페이지가 대신 누를 수 없는 앱의 것 하나면 된다.
- *  라이블리를 처음 설치한 컴퓨터는 앱이 묻지 않고 준비를 시작한다(상민 2026-12-23). 여기서는 시작했다고 한 번 알리고, Windows 기능의 승인이 남았으면 그것만 묻는다.
+ *  라이블리를 처음 설치한 컴퓨터는 앱이 묻지 않고 준비를 시작한다(상민 2026-12-23). 받는 동안 아무것도 띄우지 않고(원준 2026-12-25 «굳이 이걸 왜 띄워»), Windows 기능의 승인이 남았으면 그것만 묻는다. 진행은 설정 «내 컴퓨터» 에 있다.
  *  waitFree 는 다른 창이 닫히기를 기다린다(pc-link-prompt.ts 와 같은 규칙). 돌려주는 값은 시험이 본다.
  */
-export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; openComputer?: () => void; pollMs?: number; maxWaitMs?: number }): Promise<'none' | 'later' | 'started' | 'told'> {
+export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; openComputer?: () => void; pollMs?: number; maxWaitMs?: number }): Promise<'none' | 'later' | 'started'> {
   const bridge = guestBridge(), computer = desktop()?.computer, end = Date.now() + (o.maxWaitMs ?? 30 * 60_000);
   if (!bridge) return 'none';
   const later = (): 'later' => {
@@ -207,25 +204,20 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
     toast('설정의 「내 컴퓨터」에서 언제든 준비할 수 있어요.');
     return 'later';
   };
-  let glances = 0, said = false;
+  let glances = 0;
   for (;; await new Promise((r) => setTimeout(r, o.pollMs ?? 2000))) {
-    if (!(await o.waitFree()) || Date.now() > end) return said ? 'told' : 'none';
+    if (!(await o.waitFree()) || Date.now() > end) return 'none';
     const guest = readGuestState(await bridge.state().catch(() => null));
-    if (!guest) return said ? 'told' : 'none';
+    if (!guest) return 'none';
     //  로그인 직후에는 앱이 이 계정을 아직 따라오지 못해 «꺼짐» 으로 답한다. 앱이 다른 설치를 하는 중일 수도 있다. 그 답으로 «묻지 않는다» 고 정하지 않는다.
     if (guest.state === 'off') continue;
-    const facts = { guest, snoozedAt: snoozed(), now: Date.now() }, platform = shouldPromptPlatform(facts), tell = quietStarted(guest) && !told();
+    const facts = { guest, snoozedAt: snoozed(), now: Date.now() }, platform = shouldPromptPlatform(facts);
     //  묻지 않고 시작한 준비는 Windows 의 승인이 필요한지 드러날 때까지 지켜본다. 앱은 그것을 확인하기 전에도 «준비 중» 이라고 답한다.
-    if (!platform && !tell && !shouldPromptGuest(facts)) { if (guest.quiet && guest.state === 'preparing') continue; return said ? 'told' : 'none'; }
+    if (!platform && !shouldPromptGuest(facts)) { if (guest.quiet && guest.state === 'preparing') continue; return 'none'; }
     if (readComputerState(await computer?.state?.().catch(() => null))?.busy) continue;
-    const connected = platform || tell ? null : await connectedAi();
+    const connected = platform ? null : await connectedAi();
     if (!(await o.waitFree()) || !watching()) continue;
     const action = o.openComputer ? { label: '진행 보기', run: o.openComputer } : undefined;
-    if (tell) {
-      try { localStorage.setItem(TOLD_KEY, '1'); } catch (_) { /* 다음에 또 알린다 */ }
-      toast(QUIET_TEXT, action ? { action } : {}); said = true;
-      continue;
-    }
     const asked = Date.now(), r = await ask(() => (platform ? bridge.platform() : bridge.enable({ harnesses: defaultTools(guest, connected), accounts: accountsOf(guest, connected) })));
     if (r.cancelled) { if (Date.now() - asked >= GLANCE_MS || ++glances > 2) return later(); continue; }
     if (!r.ok) { toast(r.text || (action ? '준비를 시작하지 못했어요. 「진행 보기」에서 다시 해 주세요.' : '준비를 시작하지 못했어요.'), { error: true, ...(action ? { action } : {}) }); return 'none'; }
