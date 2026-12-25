@@ -883,6 +883,11 @@ export function directSignedIn(app: string, url: string): boolean {
 /** 슬랙이 로그인 화면으로 돌릴 때 redir 의 /oauth 에 스스로 붙이는 표지 — granular_bot_scope=1 이 scope · user_scope 를 v2 의 뜻으로 읽게 한다. */
 const SLACK_OAUTH_MARKS = { granular_bot_scope: '1', single_channel: '0', install_redirect: '', tracked: '1', user_default: '0', team: '', original_team: '' } as const;
 /**
+ * redir 끝에 붙이는 표지 — [열기] 를 누르면 슬랙이 redir 을 풀어 selected_team_id 를 끼워 넣는데, 허용 화면은 모르는 값이 붙으면 404 «결함이 있습니다» 다(실측 2026-12-25).
+ *  풀 수 없는 «%» 가 있으면 redir 을 그대로 쓴다. # 뒤라 슬랙 서버에는 가지 않는다. 계정 서버의 slackrelay.ts SLACK_REDIR_KEEP 과 같은 값이다.
+ */
+const SLACK_REDIR_KEEP = '#%';
+/**
  * (순수) 슬랙의 허용 주소를 이메일 로그인 화면부터 열게 바꾼다 — 로그인하면(이미 로그인했으면 목록의 [열기]) 슬랙이 그 허용 화면으로 데려간다.
  *  로그인 안 된 브라우저에서 허용 주소를 바로 열면 슬랙은 «워크스페이스의 Slack URL» 을 묻는다. 그 주소를 아는 사람은 드물다(#6494 · 원준 2026-12-23).
  *  ⚠ redir 에 /oauth/v2/authorize 를 싣지 않는다 — [열기] 가 그 경로를 <팀>.slack.com 에 붙여 열면 슬랙 오류 화면이 떴다(원준 2026-12-24). 슬랙이 스스로 싣는 /oauth 로 보낸다.
@@ -893,7 +898,7 @@ export function slackSignInFirst(address: string): string {
     const u = new URL(address);
     if (u.origin + u.pathname !== AUTHORIZATION_PAGES.get('slack')) return address;
     for (const [k, v] of Object.entries(SLACK_OAUTH_MARKS)) u.searchParams.set(k, v);
-    return 'https://slack.com/signin?redir=' + encodeURIComponent('/oauth?' + u.searchParams);
+    return 'https://slack.com/signin?redir=' + encodeURIComponent('/oauth?' + u.searchParams + SLACK_REDIR_KEEP);
   } catch { return address; }
 }
 /**
