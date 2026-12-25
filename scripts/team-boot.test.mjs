@@ -66,4 +66,10 @@ t("B7 ★ 온보딩 도중에 뒤로 가도 홈이 드러나지 않는다 — �
   const hub = read("apps/builtin/connect/ui/app.ts"), done = hub.indexOf("async function finishOnce("), off = hub.indexOf("opts.onFirstRun?.();", done), home = hub.indexOf("location.hash = '#/';", done);
   assert.ok(done > 0 && off > done && home > off, "★ 잠금을 풀기 전에 홈으로 간다");
 });
+t("B8 ★ 온보딩 창도 마치면 잠금을 푼다 — 안 풀면 B7 이 [슬랙 열기] 뒤의 홈까지 되돌려 마지막 장에 갇힌다(QA 실측 2026-12-25)", () => {
+  const m = read("apps/builtin/connect/ui/main.ts"), modes = [...m.matchAll(/renderConnectHub\([^;]*?\{\s*mode: '(onboarding|normal)'[^;]*?\}\);/g)];
+  assert.deepEqual(modes.map((x) => x[1]).sort(), ["normal", "onboarding"]);
+  for (const x of modes) assert.match(x[0], /[\s,]onFirstRun[,\s}]/, `★ ${x[1]} 창이 잠금을 풀지 않는다`);
+  assert.match(m, /const onFirstRun = \(\): void => desk!\.lock\(!!hub\?\.firstRun\(\)\);/);
+});
 console.log(`team-boot: ${n} 통과`);
