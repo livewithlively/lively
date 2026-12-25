@@ -26,12 +26,12 @@ let version = 5;
     if (fail) throw new Error("query failed");
     return { rows: [{ bucket: 0, mark: "1" }, { bucket: 1, mark: String(version) }] };
   }
-  const only = params[0] as number[];   // 지문이 달라진 묶음의 행
+  const only = params[0] as number[];   // 지문이 달라진 묶음의 행 · 그 행들의 지문
   const cols = q.slice(7, q.indexOf(" FROM org_session_state")).split(", ");
   const project = (row: Record<string, unknown>) => Object.fromEntries(Object.entries(row).filter(([k]) => k.startsWith("_") || cols.includes(k)));
   const rows = [
-    project({ _id: "old", _bucket: 0, id: "old", owner: "kim", created: "20", dir: "/personal", invites: [] }),
-    project({ _id: tenant, _bucket: 1, id: tenant, owner: "lee", created: "10", last_busy: "30", dir: "/personal", invites: ["kim"],
+    project({ _id: "old", _bucket: 0, _mark: "1", id: "old", owner: "kim", created: "20", dir: "/personal", invites: [] }),
+    project({ _id: tenant, _bucket: 1, _mark: String(version), id: tenant, owner: "lee", created: "10", last_busy: "30", dir: "/personal", invites: ["kim"],
       stop_note: { why: "done", at: 20 }, node_id: "node-a", claude_session_id: "conv", exited_at: new Date(0) }),
   ].filter((r) => only.includes(r._bucket as number));
   rowReads += rows.length;
