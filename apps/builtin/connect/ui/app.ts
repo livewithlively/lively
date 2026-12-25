@@ -2777,7 +2777,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         steps.length ? el('ol', { class: 'cnh-tp-steps' }, ...steps) : null) as HTMLElement;
     };
     //  이미 한 일(로그인돼 있다 · 슬랙이 이어져 있다) — 차례 칸이 없다. 끝난 줄로만 보인다.
-    const pre = (name: string): HTMLElement => el('li', { class: 'cnh-tp cnh-tp-pre', 'data-state': 'done' }, mark('done'),
+    const pre = (name: string, first = false): HTMLElement => el('li', { class: 'cnh-tp cnh-tp-pre' + (first ? ' cnh-tp-first' : ''), 'data-state': 'done' }, mark('done'),
       el('span', { class: 'cnh-plan-txt' }, el('span', { class: 'cnh-plan-nm', text: name })),
       el('span', { class: 'cnh-plan-st', text: STEP_WORD.done })) as HTMLElement;
     if (teamToolNow()) {
@@ -2797,8 +2797,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const mine = [
       ...(logins.length ? logins.map((s) => row(s, HUB_COPY.teamRowAi, s !== lead)) : [pre(HUB_COPY.teamRowAi)]),
     ];
-    const slackRows = apps.length ? apps.map((s) => row(s, HUB_COPY.teamRowSlack)) : [pre(HUB_COPY.teamRowSlack)];
-    if (teamSlackFirst(RUN.plan)) mine.unshift(...slackRows); else mine.push(...slackRows);
+    const slackFirst = teamSlackFirst(RUN.plan);
+    const slackRows = apps.length ? apps.map((s) => row(s, HUB_COPY.teamRowSlack)) : [pre(HUB_COPY.teamRowSlack, slackFirst)];
+    if (slackFirst) mine.unshift(...slackRows); else mine.push(...slackRows);
     const groupDone = (ss: typeof logins): boolean => !ss.length || (ss.every((s) => overState(s.state)) && ss.some((s) => s.state === 'done'));
     const must = [logins, apps];
     const doneN = must.filter(groupDone).length;

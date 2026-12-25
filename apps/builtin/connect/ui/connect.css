@@ -1384,6 +1384,7 @@
 .cnh-tp .cnh-plan-nm { font-weight: 600; }
 .cnh-tp .cnh-plan-sub { font-size: 12px; color: var(--d3-ink-4); }
 .cnh-tp .cnh-plan-st { font-size: 12px; font-weight: 500; color: var(--d3-ink-4); }
+.cnh-tp-first .cnh-plan-st { color: var(--ok); }   /* (#6783) 가입하며 먼저 끝낸 슬랙 줄 — 아래에서 끝나는 AI 계정 줄의 «완료» 와 같은 색 */
 .cnh-tp-mk { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--d3-line-2); color: #fff; }
 .cnh-tp-mk svg { width: 12px; height: 12px; }
 .cnh-tp[data-state="done"] .cnh-tp-mk { background: var(--d3-mint); box-shadow: none; }
