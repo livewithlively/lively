@@ -4116,10 +4116,14 @@ async function PAGE_MAIN() {
       await next(); await sleep(500);
       const runFace = () => ({ plan: planNow(), team: q(".cnh-sheet")?.dataset.team ?? null, fin: q(".cnh-sheet")?.dataset.fin ?? null, tend: !!q(".cnh-tend"), sheet: vis(".cnh-sheet"), name: q(".cnh-sh-name")?.textContent ?? null, bars: qa(".cnh-tb").map((x) => x.dataset.state), list: q(".cnh-plan-t")?.textContent ?? null, starts: D.start.length });
       end.run = runFace();
+      //  (#6783 QA 실측) 연결하는 동안에는 고른 도구가 켜진 도구 장으로 적는다 — 도우미가 서기 전에 새로고침해도 고른 것이 남는다. 창이 펴져 있으면 «연결됨» 알림을 띄우지 않는다(단추를 덮었다).
+      const spotNow = () => { const o = JSON.parse(localStorage.getItem("lively_team_end") || "null"); return o && [o.stage, o.tools]; };
+      end.spotRun = spotNow(); document.querySelectorAll("#toasts .toast").forEach((x) => x.remove());
       collecting("notion"); srv.turn = { step: steps.at(-1), ended: { outcome: "done", label: steps.at(-1) ? steps.at(-1).label : "", why: "", at: 23 }, hold: false, why: "ended" };
       window.dispatchEvent(new Event("focus"));
       for (let i = 0; i < 400 && !q(".cnh-tend"); i++) await sleep(25);
       await sleep(200);
+      end.spotDone = spotNow(); end.toasts = [...document.querySelectorAll("#toasts .toast-t")].map((x) => x.textContent);
       end.survey = endFace(); end.before = (srv.surveys || []).slice();
       q('.cnh-tsv-o[data-id="linkedin"]').click(); await sleep(120);
       end.slack = endFace(); end.sent = (srv.surveys || []).slice();
@@ -4203,6 +4207,9 @@ async function PAGE_MAIN() {
       const saved = (srv.chanSaves || []).slice(-1)[0]; srv.chanSet = "a c";
       q('.cnh-ttl-c[data-key="app:notion"]').click(); await sleep(20);
       const tools = await again();
+      //  그사이 노션이 연결됐다 — 고른 것에서 빠지고 [연결하기] 는 꺼진다.
+      const apps0 = srv.apps; srv.apps = srv.apps.map((a) => (a.app === "notion" ? APP("notion", "노션", "collecting") : a));
+      const toolsOn = { ...(await again()), off: q('.cnh-tend-go[data-act="next"]')?.disabled ?? null }; srv.apps = apps0;
       q('.cnh-tend-skip[data-act="skip"]').click(); await sleep(60);
       const survey = await again();
       q(".cnh-tend-skip").click(); await sleep(60);
@@ -4227,7 +4234,7 @@ async function PAGE_MAIN() {
       localStorage.removeItem(KEY2); srv.team = { ...TEAM_ON, slack_app: { installed: true, unified: true } }; srv.teamRunAns = { hang: true }; const runs1 = srv.teamRuns || 0;
       await mount("onboarding", { drive: mkDriveP(), admin: true }); await sleep(400);
       const wait = [vis(".cnh-sheet"), q(".cnh-tend")?.dataset.stage ?? null, (srv.teamRuns || 0) - runs1];
-      return { card, channels, saved, tools, survey, slack, other, broken, left, lost, wait };
+      return { card, channels, saved, tools, toolsOn, survey, slack, other, broken, left, lost, wait };
     } finally { localStorage.removeItem(KEY2); localStorage.removeItem("lively_team_slack_ack"); document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove()); srv = base(); }
   });
   //  tl3m — 고른 도구를 맡긴 채 화면을 떠났다 돌아왔을 때: 접힌 띠가 아니라 창이 서고, 연결이 끝나거나 건너뛰면 설문이 선다 · 앞의 도구를 다시 시작하지 않는다.
@@ -4382,12 +4389,14 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
   //  (원준 2026-12-23) 고른 도구는 같은 창에서 이어 연결한다 — 앞의 차례(리브 칸)는 끝난 채 두고 도구의 줄만 보인다. 끝나면 설문이다(사원증부터 다시 돌지 않는다).
   assert.equal(r.done.end.connectT, "연결하기");
   assert.deepEqual(r.done.end.run, { plan: ["app:notion:doing"], team: "true", fin: "false", tend: false, sheet: true, name: "리브가 쓸 도구 연결하기", bars: ["done", "done", "done", "now"], list: "연결할 도구", starts: 2 }, "★ 고른 도구를 이 창에서 이어 연결하지 않는다");
+  assert.deepEqual([r.done.end.spotRun, r.done.end.spotDone], [["tools", ["app:notion"]], ["survey", []]], "★ 도구를 연결하다 새로고침하면 고른 도구가 사라지거나, 다 끝난 뒤에도 도구 고르기로 되돌아간다");
+  assert.deepEqual(r.done.end.toasts, [], "★ 온보딩 창이 펴져 있는데 «연결됨» 알림이 떠 단추를 덮는다");
   assert.deepEqual(r.done.end.lastBtns, ["슬랙 열기"], "★ 마지막 장에 [슬랙 열기] 말고 다른 단추가 있다");
   assert.deepEqual(r.done.end.home, { hash: "#/", posts: 1, party: false, bare: false }, "★ [슬랙 열기] 뒤에 축하 창이나 가져오기 화면을 거친다");
   assert.equal(r.done.end.survey.stage, "survey"); assert.equal(r.done.end.survey.opts.length, 12); assert.deepEqual(r.done.end.before, [], "고르기 전에는 보내지 않는다");
   assert.deepEqual(r.done.end.sent, ["linkedin"], "★ 고른 유입 경로를 한 번 보낸다");
   assert.deepEqual([r.done.end.slack.stage, r.done.end.after], ["slack", "slack"], "설문 뒤 슬랙에서 부르기(무료 제공량 장은 뺐다 — 원준 2026-12-22) · 다시 그려도 그 자리");
-  assert.match(r.done.toasts, /슬랙에 리브가 들어왔어요/);
+  assert.doesNotMatch(r.done.toasts, /슬랙에 리브가 들어왔어요/, "사원증이 선 창에 같은 말을 한 번 더 띄웠다 — 그 알림이 다음 단추를 덮는다");
   assert.equal(r.done.starts, 1, "끝난 뒤 같은 일을 또 맡겼다");
   assert.deepEqual([r.first.face.bar, r.first.face.n, r.first.face.ai, r.first.face.aiT, r.first.face.chips], [["done", "done", "now"], "2 / 2", "doing", "리브가 슬랙에 들어오는 중", ["now", "wait", "wait"]]);
   assert.deepEqual([r.done.face.bar, r.done.face.ai, r.done.face.chips, r.done.face.end], [["done", "done", "done"], null, [], r.done.face.end]);
@@ -4416,6 +4425,7 @@ t("TL3E ★ 끝 흐름의 어느 장에서 새로고침해도 같은 장이 같�
   assert.deepEqual(r.channels, f("channels", ["a", "c"]), "★ 새로고침하자 채널 고르기에서 튕기거나 고른 것이 풀렸다");
   assert.deepEqual(r.saved, { enabled: true, channels: "a c" }, "★ 되살린 선택과 다른 채널을 저장했다");
   assert.deepEqual(r.tools, f("tools", [], ["app:notion"], true), "★ 새로고침하자 도구 고르기에서 튕기거나 고른 것이 풀렸다");
+  assert.deepEqual(r.toolsOn, { ...f("tools", [], [], true), off: true }, "★ 이미 연결된 도구를 다시 연결하려 한다");
   assert.deepEqual([r.survey, r.slack], [f("survey"), f("slack")], "★ 새로고침하자 사원증부터 다시 돈다");
   assert.deepEqual([r.other.stage, r.broken.stage], ["card", "card"]);
   assert.equal(r.left, null, "★ 끝낸 뒤에도 자리가 남았다");

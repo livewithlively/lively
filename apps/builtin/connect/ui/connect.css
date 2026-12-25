@@ -2008,3 +2008,12 @@
 .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]) { padding: 24px 28px; }
 .cnh-tlh { gap: 12px; margin-bottom: 16px; }
 .cnh-tlh-do { font-weight: 700; }
+/* 도구 고르기 — 데이터베이스 칸이 다섯이면(실제 워크스페이스) 한 줄이 더 선다. 그 여섯 줄로 높이마다 다시 재어 스크롤이 0 이 되게 했다(#6783 QA 실측). */
+@media (max-height: 990px) { .cnh-tend[data-stage="tools"] .cnh-ttl-c { min-height: 46px; padding-block: 4px; } }
+@media (max-height: 880px) { .cnh-tend[data-stage="tools"] .cnh-ttl-c { min-height: 39px; padding-block: 1px; } .cnh-tend[data-stage="tools"] .cnh-ttl-c > * { line-height: 1.3; } }
+@media (max-height: 810px) { .cnh-tend[data-stage="tools"] .cnh-ttl-c { min-height: 34px; } }
+@media (max-height: 770px) { .cnh-tend[data-stage="tools"] .cnh-ttl-c { min-height: 32px; } .cnh-tend[data-stage="tools"] .cnh-ttl { gap: 6px; } }
+@media (max-height: 700px) { .cnh-tend[data-stage="tools"] .cnh-ttl-c { min-height: 30px; padding-block: 1px; } .cnh-tend[data-stage="tools"] .cnh-ttl { gap: 5px; } }
+/* 온보딩 창이 떠 있는 동안의 알림 — 오른쪽 아래에 서면 창의 단추([연결하기] 등)를 덮어 누를 수 없었다. 창 위 빈자리 가운데에 한 장만 세운다. */
+body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts { top: 12px; bottom: auto; left: 50%; right: auto; width: 356px; height: 0; transform: translateX(-50%); }
+body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts > .toast { top: 0; bottom: auto; }
