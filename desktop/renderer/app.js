@@ -30,6 +30,7 @@ function render() {
   $("ver").textContent = view.appVersion ? `버전 ${view.appVersion}` : "";
   //  시험용 번들이면 이름 옆에 표시를 단다(메인이 준 글 — 운영은 null 이라 그대로다).
   $("brand-name").textContent = view.channel ? `라이블리 ${view.channel}` : "라이블리";
+  $("brand-tile").setAttribute("fill", view.channel ? "#A78BFA" : "#16C79A");   // 앱 아이콘과 같은 색 — 시험용 앱은 연보라(tools-gen-icon.mjs QA · #6846)
   document.body.classList.toggle("mac", view.platform === "darwin");
   for (const id of ["go-cloud", "go-server", "gw-go"]) $(id).disabled = busy;
 }
