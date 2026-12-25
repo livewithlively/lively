@@ -1,5 +1,5 @@
 import { runtimePort } from "../../messenger/runtime.js";
-import { agentBridgeId, slackAgentInstallable } from "../../messenger/slack/install.js";
+import { agentBridgeId, SIGNUP_INSTALL, slackAgentInstallable } from "../../messenger/slack/install.js";
 import type { BridgeRow } from "../bridge/plan.js";
 import { listBridges } from "../bridge/store.js";
 import { GATEWAY_OWNER, getMemberSecretPublic, memberOwner } from "../credentials/member-secret-store.js";
@@ -31,6 +31,12 @@ export async function managedSlack(member: string): Promise<ManagedSlack | null>
   const meta = one && await getMemberSecretPublic(GATEWAY_OWNER, TEAM_BRIDGE_BOT_KIND, one.id);
   const mine = meta?.has_secret && meta.updated_by === member && meta.meta.team_id === one?.slack_app?.team_id;
   return { teamId: mine ? one?.slack_app?.team_id ?? null : null, teamName: null, ready: ready && !!mine };
+}
+
+/** (#6783) 이 사람이 가입하면서 추가한 앱인가 — 앱을 열기 전에 슬랙에서 안내를 보고 허용까지 마쳤다. 온보딩은 앱 추가 단계를 다시 세우지 않고, AI 로그인이 끝나면 바로 마무리한다. */
+export async function signupInstall(bridgeId: string, member: string): Promise<boolean> {
+  const bot = await getMemberSecretPublic(GATEWAY_OWNER, TEAM_BRIDGE_BOT_KIND, bridgeId);
+  return !!bot?.has_secret && bot.updated_by === member && bot.meta.via === SIGNUP_INSTALL;
 }
 
 /** 설치 주소로 돌아온 사실만으로 완료 처리하지 않는다. 대화하는 봇과 실제 팀이 모두 맞아야 한다. */

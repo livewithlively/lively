@@ -41,6 +41,14 @@ export const HELLO_LINK = (url: string, minutes: number): string => `안녕하�
 /** 연결한 뒤 — 이제 무엇을 하면 되는지. why 는 아직 일을 시작할 수 없는 까닭. */
 export const LINKED_NOW = (name: string, why: string | null): string => `${LINKED_TO(name)} ${why === null ? HOW_TO_ASK : NOT_READY(why)}`;
 
+/**
+ * 팀 온보딩이 끝나기 전에 불렀는데 AI 계정이 아직 하나도 없다(#6783) — 채널의 모두가 볼 수 있으므로 누가 연결하면 되는지만 말한다. 이름을 모르면 이름 없이 말한다.
+ */
+export const WAITING_FOR_AI = (name: string | null): string => `아직 일을 시작할 수 없어요.\n${name ? `${literal(name)} 님이 ` : ""}Lively 앱에서 AI 계정을 연결하면 바로 답할게요.`;
+/** 그 답으로 바꿀 수 있는 까닭 — 쓸 계정이 없거나, 에이전트가 아직 준비되지 않은 워크스페이스다. */
+const WAITING_CODES: ReadonlySet<string> = new Set(["no_account", "login_required", "account_unavailable", "off", "policy_denied"]);
+export const mayBeWaiting = (code: string): boolean => WAITING_CODES.has(code);
+
 const ACCOUNT_DOWN = "지금 AI 실행 계정을 쓸 수 없어 작업을 하지 못했어요. 관리자에게 알려 주세요.";
 const ACCOUNT_LOGIN = "지금 쓸 수 있는 AI 계정이 없어 작업을 하지 못했어요. 라이블리 환경설정의 AI 계정에서 로그인하거나 관리자에게 알려 주세요.";
 const ACCOUNT_LIMIT = "AI 실행 계정의 사용 한도가 찼어요. 잠시 뒤 다시 요청하거나 관리자에게 알려 주세요.";

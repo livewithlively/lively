@@ -7,8 +7,10 @@ import { withTx } from "../db/client.js";
 import { logger } from "../log.js";
 import { installationExists, openInstallation, type Installation } from "./installation.js";
 import { parseConversationKey, placeKeyOf } from "./keys.js";
+import { waitingText } from "./link.js";
+import { runtimePort } from "./runtime.js";
 import * as store from "./store.js";
-import { APPROVAL_LABEL, CANCELLED, EMPTY_ANSWER, failureText, literal, PRIVATE_UNSENT, REASON_STAYS, resourceText, SENT_PRIVATELY, STOPPED_BY_SYSTEM } from "./texts.js";
+import { APPROVAL_LABEL, CANCELLED, EMPTY_ANSWER, failureText, literal, mayBeWaiting, PRIVATE_UNSENT, REASON_STAYS, resourceText, SENT_PRIVATELY, STOPPED_BY_SYSTEM } from "./texts.js";
 import { ANSWER_END, answerEnds, noMarks, type Finale } from "./view.js";
 
 type EventOf<K extends OutboundEvent["kind"]> = Extract<OutboundEvent, { kind: K }>;
@@ -50,6 +52,10 @@ async function askHere(inst: Installation, r: store.RunRow, answerers: string[],
 /** 끝난 실행에 보일 것. */
 async function finaleOf(inst: Installation, r: store.RunRow, e: OutboundEvent): Promise<Finale | null> {
   if (e.kind === "cancelled") return { kind: "notice", text: e.payload.by === "system" ? STOPPED_BY_SYSTEM : CANCELLED, keep: true };
+  if (e.kind === "failed") {
+    const rt = mayBeWaiting(e.payload.code) ? runtimePort() : null, waiting = rt && !r.outside ? await waitingText(inst, rt) : null;
+    if (waiting) return { kind: "notice", text: waiting, keep: true };
+  }
   if (e.kind === "failed") return { kind: "notice", text: failureText(e.payload.code, e.payload.message, e.payload.retryable, r.scope === "person"), keep: true };
   if (e.kind !== "completed") return null;
   const files = e.payload.files.map((f) => f.name).filter(Boolean);

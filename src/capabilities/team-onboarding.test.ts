@@ -69,6 +69,7 @@ function world(o: Partial<{
     agent: (o.agent ? { ...o.agent, external: o.agent.external ?? true } : null) as OnboardingAgent | null,
     tokens: o.tokens ?? true, apiKey: o.apiKey ?? true, switchFails: o.switchFails ?? false, defineStatus: o.defineStatus ?? "applied",
     slack: o.slack ?? "ok" as "ok" | "not_in_channel" | "throw", claimLost: o.claimLost ?? false, dm: "ok" as "ok" | "unknown" | "throw",
+    signup: null as string | null,
     bridge: (o.otherBridge ? { id: TEAM_BRIDGE_ID, transport: "slack_socket", app_id: "policy", route: "/api/x", enabled: true, agent_only: false, bot_token_ref: { owner: "gateway", kind: "k", scope_key: "x" } } : null) as BridgeRow | null,
     routes: [] as AgentRoute[],
     channelPosts: [] as Array<{ channel: string; text: string; ts: string }>,
@@ -100,6 +101,7 @@ function world(o: Partial<{
       return { status: w.defineStatus, ...(w.defineStatus === "applied" ? {} : { note: "판정을 기다린다" }) };
     },
     managedSlack: async () => null,
+    signupInstall: async (id, member) => !!w.signup && w.bridge?.id === id && w.signup === member,
     getBridge: async () => w.bridge,
     bridgeRoutes: async () => w.routes,
     saveBridge: async (raw, user) => {
@@ -276,6 +278,18 @@ test("M2 같은 팀의 대화용 앱이 있으면 기존 봇 하나로 고른 �
   assert.deepEqual([r.bridge?.id, w.state.bridge_id, w.calls.save, w.calls.post], ["liv-t12345", "liv-t12345", [], 1]);
   await rejects(run(), 409);
   assert.equal(w.calls.post, 1);
+});
+
+test("M2s 가입하며 앱을 추가한 사람에게만 signup 을 알린다 — 설치 전 · 이 창에서 설치 · 다른 관리자의 설치에는 없다", async () => {
+  const signup = async (w: { signup: string | null }, d: TeamOnboardingDeps, by: string | null) => { w.signup = by; const v = await teamOnboardingView(ADMIN, d); assert.ok(v.on); return v.slack_app.signup; };
+  const { w, d } = withManagedSlack();
+  assert.equal(await signup(w, d, ADMIN.userId), undefined, "M2s 아직 설치되지 않았다");
+  w.bridge = relayBridge();
+  assert.equal(await signup(w, d, ADMIN.userId), true, "★ M2s 가입하며 추가한 설치를 알리지 않는다");
+  assert.equal(await signup(w, d, null), undefined, "★ M2s 종전 설치의 답이 달라졌다");
+  assert.equal(await signup(w, d, "someone"), undefined, "M2s 다른 사람의 설치다");
+  d.signupInstall = async () => { throw new Error("db"); };
+  assert.equal(await signup(w, d, ADMIN.userId), undefined, "M2s 못 읽으면 종전 답이다");
 });
 
 // (#6584 · 원준 2026-12-22 «슬랙 앱 추가만 하는 걸로») 라이블리 슬랙 앱을 설치했으면 채널 없이 끝난다 — 인사는 설치한 사람의 DM 한 번.

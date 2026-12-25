@@ -57,12 +57,30 @@ export async function completeSlackAgentInstall(stateToken: string, access: unkn
   if (st.s !== (withData ? WITH_DATA : PURPOSE) || (withData && !slackUnified())) throw new HttpError(400, "슬랙 앱 설치의 요청이 아닙니다");
   if (st.k !== currentWorkspaceId()) throw new HttpError(400, "다른 워크스페이스에서 시작한 설치입니다 — 설치할 워크스페이스에서 다시 시작하세요");
   if (!runtimePort()) throw new HttpError(409, "대화를 실행할 기능이 아직 연결되지 않아 설치할 수 없습니다");
+  return finishInstall(st.m, access, withData);
+}
+
+/**
+ * (#6783) 구성원을 지목해 설치를 마친다 — 가입하며 슬랙에 앱을 추가한 사람은 그때 워크스페이스가 없어 서명한 state 를 받지 못했다. 누구의 설치인지는 계정 서버가
+ *  구성원 id 로 말하고, 그 사람이 설치할 수 있는 사람인지는 부르는 쪽(capabilities/messenger)이 본다. 다시 불러도 같은 다리다(계정 서버가 답을 못 들으면 같은 응답을 또 보낸다).
+ */
+export async function installSlackAgentFor(memberId: string, access: unknown, withData: boolean): Promise<AgentInstallResult> {
+  if (withData ? !slackUnified() : !slackAgentInstallable()) throw new HttpError(409, "이 배포에서는 라이블리의 슬랙 앱으로 설치할 수 없습니다");
+  if (!runtimePort()) throw new HttpError(503, "대화를 실행할 기능이 아직 연결되지 않았습니다 — 잠시 뒤 다시 부르세요");
+  return withData ? finishInstall(memberId, access, true, SIGNUP_INSTALL) : finishInstall(memberId, access, false);
+}
+
+/** 가입하며 슬랙에 앱을 추가한 설치의 표시(봇 토큰 칸의 meta.via) — 팀 온보딩이 앱 추가 단계를 다시 세우지 않는 근거다(org/team-onboarding/slack.ts signupInstall). */
+export const SIGNUP_INSTALL = "slack_signup_install";
+
+/** 설치의 몸통 — memberId 는 설치한 구성원, access 는 슬랙 응답 원문. */
+async function finishInstall(memberId: string, access: unknown, withData: boolean, via = "slack_agent_install"): Promise<AgentInstallResult> {
   let i, data;
   try {
     if (withData) ({ agent: i, data } = parseUnifiedSlackInstall(access));
     else i = parseSlackAgentInstall(access);
   } catch (e) { throw new HttpError(400, (e as Error).message); }
-  const saveData = data ? await prepareSlackDataInstall(st.m) : null;
+  const saveData = data ? await prepareSlackDataInstall(memberId) : null;
   const bot = await botAuthTest(i.botToken, liveBridgeDeps().api).catch((e) => { throw new HttpError(502, shortError(e)); });
   if (bot.team_id !== i.team.id) throw new HttpError(400, "슬랙이 준 봇 토큰의 팀이 설치한 팀과 다릅니다");
   const id = agentBridgeId(i.team.id), prev = await getBridge(id);
@@ -71,7 +89,7 @@ export async function completeSlackAgentInstall(stateToken: string, access: unkn
     || prev.slack_app?.app_id !== i.appId || prev.slack_app?.team_id !== i.team.id))) {
     throw new HttpError(409, "기존 대화 설정과 일치하지 않습니다. 연결된 앱과 대화 사용 설정을 확인해 주세요.");
   }
-  await setMemberSecret(GATEWAY_OWNER, "slack_bridge_bot", id, { secret: i.botToken, meta: { team_id: i.team.id, team_name: i.team.name, app_id: i.appId, scope: i.scopes.join(","), via: "slack_agent_install", ...(i.installer ? { installer: i.installer } : {}) } }, st.m);
+  await setMemberSecret(GATEWAY_OWNER, "slack_bridge_bot", id, { secret: i.botToken, meta: { team_id: i.team.id, team_name: i.team.name, app_id: i.appId, scope: i.scopes.join(","), via, ...(i.installer ? { installer: i.installer } : {}) } }, memberId);
   const row: BridgeInput = {
     id, transport: "slack_http", app_id: prev?.app_id ?? "", route: prev?.route ?? "", enabled: true, app_token_ref: null, webhook: null,
     bot_token_ref: { owner: GATEWAY_OWNER, kind: "slack_bridge_bot", scope_key: id },
@@ -80,11 +98,11 @@ export async function completeSlackAgentInstall(stateToken: string, access: unkn
     events: prev?.events ?? [...DEFAULT_BRIDGE_EVENTS], places: prev?.places ?? [], bot_events: prev?.bot_events ?? false, bot_ids: prev?.bot_ids ?? [], run_as: prev?.run_as ?? null,
     run_as_human: prev?.run_as_human ?? false, agent_only: prev?.agent_only ?? true, react: prev?.react ?? null, note: prev?.note ?? `라이블리 슬랙 앱 · ${i.team.name ?? i.team.id}`,
   };
-  await upsertBridge(row, st.m);
+  await upsertBridge(row, memberId);
   clearSlackInstallations();
   if (saveData && data) await saveData(data);
   await reconcileBridges(undefined, { fresh: true }).catch(() => undefined);   // 다음 정비가 다시 한다
-  logger.info({ bridge: id, team: i.team.id, by: st.m, again: !!prev }, "[messenger] 슬랙 앱을 설치했다");
+  logger.info({ bridge: id, team: i.team.id, by: memberId, again: !!prev }, "[messenger] 슬랙 앱을 설치했다");
   const greeted = !withData && i.installer ? await greet(id, i.installer, !prev?.enabled).catch((e) => { logger.warn({ bridge: id, err: shortError(e) }, "[messenger] 첫 인사를 보내지 못했다"); return false; }) : false;
   return { bridge_id: id, app_id: i.appId, team_id: i.team.id, team_name: i.team.name, created: !prev, missing_scopes: missingAgentScopes(i.scopes), greeted };
 }

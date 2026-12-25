@@ -27,7 +27,7 @@ import { HttpError } from "./rest-util.js";
 import { isAdmin } from "./principal.js";
 import { logger } from "../log.js";
 import { teamOnboardingOn } from "../org/team-onboarding/flag.js";
-import { isInstalledLiv, managedSlack } from "../org/team-onboarding/slack.js";
+import { isInstalledLiv, managedSlack, signupInstall } from "../org/team-onboarding/slack.js";
 import { agentBridgeId, greetSlackInstaller, slackUnified } from "../messenger/slack/install.js";
 import {
   readTeamOnboarding, patchTeamOnboarding, markTeamOnboardingStep, claimGreeting, releaseGreeting, setGreetingTs,
@@ -56,6 +56,7 @@ export interface OnboardingAgent { key: string; name: string; stage: string; ext
 /** 바깥(계정 서버 · DB · 기록 서비스 · 다리 · 슬랙)을 갈아 끼우는 자리 — 시험이 가짜를 넣는다. */
 export interface TeamOnboardingDeps {
   managedSlack: typeof managedSlack;
+  signupInstall: typeof signupInstall;
   flagOn: () => Promise<boolean>;
   readState: () => Promise<TeamOnboardingState>;
   patchState: typeof patchTeamOnboarding;
@@ -104,7 +105,7 @@ async function agentView(key: string): Promise<OnboardingAgent | null> {
 }
 
 const LIVE: TeamOnboardingDeps = {
-  managedSlack,
+  managedSlack, signupInstall,
   flagOn: teamOnboardingOn,
   readState: readTeamOnboarding,
   patchState: patchTeamOnboarding,
@@ -471,8 +472,9 @@ export type TeamOnboardingView = { on: false } | {
   tool: string;
   agent: { key: string; name: string };
   bridge: { id: string | null; token_targets: readonly string[] };
-  /** 슬랙에 만들 앱 — 이름이 팀원의 이름이다. create_url 은 이름 · 권한 · 소켓 모드가 채워진 만들기 화면(매니페스트가 슬랙 규칙에 어긋나면 null). */
-  slack_app: { name: string; create_url: string | null; unified?: boolean; installed?: boolean; install_tool?: string | null; team_name?: string | null };
+  /** 슬랙에 만들 앱 — 이름이 팀원의 이름이다. create_url 은 이름 · 권한 · 소켓 모드가 채워진 만들기 화면(매니페스트가 슬랙 규칙에 어긋나면 null).
+   *  signup — 이 사람이 가입하면서 이미 추가했다(#6783). 화면은 앱 추가 단계를 세우지 않고, 리브 칸을 서버가 바로 마무리하게 한다. */
+  slack_app: { name: string; create_url: string | null; unified?: boolean; installed?: boolean; signup?: boolean; install_tool?: string | null; team_name?: string | null };
   greeting: { channel: string; posted: boolean } | null;
   external_notice: string;
 };
@@ -483,11 +485,12 @@ export function teamSlackApp(): { name: string; create_url: string | null } {
   return { name: TEAM_SLACK_APP_NAME, create_url: slackManifestProblems(manifest).length ? null : slackAppCreateUrl(manifest) };
 }
 
-export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardingDeps, "flagOn" | "readState" | "managedSlack" | "getBridge"> = LIVE): Promise<TeamOnboardingView> {
+export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardingDeps, "flagOn" | "readState" | "managedSlack" | "signupInstall" | "getBridge"> = LIVE): Promise<TeamOnboardingView> {
   if (!user?.userId || user.appId || user.appServer || user.toolCeiling != null) return { on: false };
   if (!(await d.flagOn().catch(() => false))) return { on: false };
   const st = await d.readState();
   const liv = isAdmin(user) && !st.done_at ? await livInstall(d, st, user.userId) : null;
+  const signup = !!liv?.bridge && await d.signupInstall(liv.bridge.id, user.userId).catch(() => false);
   return {
     on: true, can_run: isAdmin(user) && !st.done_at, done: !!st.done_at, done_at: st.done_at, mine: !!st.done_at && st.done_by === user.userId,
     steps_done: TEAM_ONBOARDING_STEPS.filter((k) => !!st.steps[k]),
@@ -495,7 +498,7 @@ export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardin
     agent: { key: st.agent_key ?? TEAM_AGENT_KEY, name: TEAM_AGENT_NAME },
     bridge: { id: liv ? liv.id : st.bridge_id ?? TEAM_BRIDGE_ID, token_targets: liv ? [] : ["slack_bridge_app", "slack_bridge_bot"] },
     slack_app: liv ? { name: slackUnified() ? "Lively" : TEAM_SLACK_APP_NAME, create_url: null,
-      ...(slackUnified() && liv.canInstall ? { unified: true } : {}), installed: !!liv.bridge, team_name: liv.teamName,
+      ...(slackUnified() && liv.canInstall ? { unified: true } : {}), installed: !!liv.bridge, ...(signup ? { signup: true } : {}), team_name: liv.teamName,
       install_tool: liv.canInstall ? "org_messenger_install" : null } : teamSlackApp(),
     greeting: st.greeting ? { channel: st.greeting.channel, posted: !!st.greeting.ts } : null,
     external_notice: EXTERNAL_NOTICE,
