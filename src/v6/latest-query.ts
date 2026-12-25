@@ -13,7 +13,7 @@ const inFlight = new Map<string, InFlight>();
 let tickets = 0;
 
 const QUERY_CANCELED = "57014";
-const CANCEL_WAIT_MS = 2_000;
+export const CANCEL_WAIT_MS = 2_000;
 const superseded = (): HttpError => new HttpError(409, "같은 사람의 새 검색이 이 검색을 대신했습니다.");
 
 //  취소를 공유 풀로 보내면 풀이 찼을 때 취소가 슬롯을 기다리고, 끊길 쪽은 연결을 쥔 채 그 취소를 기다린다(hold-and-wait).
@@ -27,12 +27,16 @@ function cancelVia(): pg.Pool {
 }
 
 let lastCancelWarn = 0;
-function cancel(r: InFlight): void {
-  r.cancelling ??= cancelVia().query("SELECT pg_cancel_backend($1)", [r.pid]).catch((e: { code?: string; message?: string }) => {
+/** pid 의 지금 문장을 끊는 신호를 보낸다(던지지 않는다). 신호는 pid 에 가므로, 부른 쪽은 이 약속을 기다린 뒤 그 연결을 버려야 한다. */
+export function cancelBackend(pid: number): Promise<unknown> {
+  return cancelVia().query("SELECT pg_cancel_backend($1)", [pid]).catch((e: { code?: string; message?: string }) => {
     if (Date.now() - lastCancelWarn < 60_000) return;
     lastCancelWarn = Date.now();
-    console.warn(`[latest-query] 앞선 문장 취소 실패 — 그 문장은 끝까지 돈다: ${e?.code ?? ""} ${e?.message ?? ""}`);
+    console.warn(`[db-cancel] 문장 취소 실패 — 그 문장은 끝까지 돈다: ${e?.code ?? ""} ${e?.message ?? ""}`);
   });
+}
+function cancel(r: InFlight): void {
+  r.cancelling ??= cancelBackend(r.pid);
 }
 
 function discard(client: pg.PoolClient): void {
