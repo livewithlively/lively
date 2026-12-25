@@ -1,82 +1,41 @@
 name: desktop-e2e
-# 데스크톱 앱 e2e — 깨끗한 맥 · 윈도우 러너에서 **main 의 앱을 진짜로 띄우고** 화면이 스스로 누른다 (scripts/desktop-e2e/run.ci.mjs).
-#
-# 왜 있나 (상민 2026-12-15 «애초에 이런 건 자동 테스트화 못 함? 언제까지 일일이 사람이나 AI 가 확인하냐»)
-#  가져오기의 [연결] → 앱의 확인 창 → 라이블리 명령어 · AI 도구 진짜 설치(또는 연결) → 이 PC 로그인 걸음까지가 한 줄로
-#  이어지는지는 단위 시험이 못 본다(조각마다 가짜 이웃과 시험된다). 사람이 깨끗한 PC 를 구해 눌러 보던 일을 여기서 한다.
-#  서버만 시험용이다(fixture-gateway.mjs) — 앱 · preload · 화면 · CLI · 공급사 설치기는 진짜다.
-#
-# 언제 도나 (#6250, 상민 2026-12-15 «PR 로 트리거하지 말고 하루 한 번씩»)
-#  · 하루 한 번(새벽 3시 KST) main — 결과 알림은 desktop-e2e-report.yml 이 이 실행이 끝난 뒤 한다(#6252): 실패면 이슈
-#    «데스크톱 앱 e2e 실패» 를 상민님께 배정해 열거나 댓글을 달고(깃허브가 메일 · 앱으로 알린다), 기계를 못 받아 취소됐으면
-#    세 번째 시도까지 다시 돌린다. 다시 통과하면 닫는다.
-#  · 알림 길 시험 — 수동 실행에 `-f alert_test=true` 를 주면 실행 이름이 «[알림 시험] …» 이 되고, 그 결과도 위처럼 알린다.
-#  · 수동 실행 — 앱을 고친 브랜치를 머지 전에 볼 때: `gh workflow run desktop-e2e.yml -R livewithlively/lively -f ref=<브랜치>`
-#  PR 마다 돌지 않는 이유: 비용은 아니다(공개 레포라 기본 러너가 무료다). 맥(arm64) 러너가 붐비면 작업이 기계를 못 받고
-#  취소되는데, 그때 상관없는 PR 에 빨간 표시가 붙는다.
-#
-# ⚠ 러너의 홈에 라이블리 명령어 · Node · AI 도구를 진짜로 깔고 노드도 켜려 한다 — 버려지는 러너라서 한다
-#  (스크립트도 GitHub 제공 러너 · GITHUB_ACTIONS=true · LIVELY_HOST_EFFECTS=allow 가 아니면 exit 2 로 거부한다).
-run-name: ${{ inputs.alert_test && '[알림 시험] desktop-e2e' || 'desktop-e2e' }}
+# 버리는 브랜치 (#6894) — 팀 온보딩을 시험용 앱으로 끝까지 밟고 화면을 찍는다. main 에 넣지 않는다.
+run-name: qa-6894
 on:
-  schedule:
-    - cron: "0 18 * * *"   # 03:00 KST
   workflow_dispatch:
     inputs:
-      ref:
-        description: "시험할 브랜치 · 태그 · 커밋 (기본 main)"
-        type: string
-        default: main
-      alert_test:
-        description: "결과 알림 길까지 시험한다(실행 이름 «[알림 시험]» — desktop-e2e-report.yml 이 이 실행도 알린다)"
-        type: boolean
-        default: false
-
-concurrency:
-  group: desktop-e2e-${{ inputs.ref || github.ref }}
-  cancel-in-progress: true
-
+      jobs: { description: "돌릴 작업(JSON)", type: string, required: true }
 permissions:
   contents: read
-
 jobs:
   e2e:
-    name: ${{ matrix.scenario }} (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-        # claude — 새 PC 에서 Claude [연결] → 설치 → 이 PC 로그인 · 다시 누르면 묻지 않음
-        # codex-wire — ChatGPT [연결] → Codex 설치(처음 설정) → 로그인 · 라이블리 밖에서 깐 Claude Code → [연결] 이 라이블리와 잇는다
-        # 둘 다 처음 설정의 «웹에서 이 컴퓨터 쓰기» 까지 본다(#6252) — 노드 등록 → 진짜 에이전트 묶음 → 데몬 → 에이전트가 붙어 hello
-        #  그리고 웹이 하듯 그 컴퓨터에 셸 세션을 열어 명령을 치면 그 셸이 계산한 결과가 돌아오는지(#6261 — N4 · N5)
-        scenario: [claude, codex-wire]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    name: ${{ matrix.j.leg }} (${{ matrix.j.os }})
+    strategy: { fail-fast: false, matrix: { j: "${{ fromJSON(inputs.jobs) }}" } }
+    runs-on: ${{ matrix.j.os == 'win' && 'windows-latest' || 'macos-latest' }}
+    timeout-minutes: 60
+    env:
+      QA_OUT: ${{ github.workspace }}/out
+      QA_LEG: ${{ matrix.j.leg }}
+      QA_MAIL: ${{ matrix.j.mail }}
+      QA_MAX_MIN: ${{ matrix.j.min }}
+      GH_TOKEN: ${{ github.token }}
+      LIVELY_HOST_EFFECTS: allow
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref || github.sha }}
+        with: { sparse-checkout: scripts/qa-6894 }
       - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      # 화면 묶기(esbuild)와 키트 조립에 루트 의존성이, 앱 실행에 일렉트론이 필요하다.
-      - name: 의존성
-        shell: bash
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          (cd desktop && npm ci --no-audit --no-fund)
-      - name: 앱 e2e — ${{ matrix.scenario }}
-        shell: bash
-        env:
-          LIVELY_HOST_EFFECTS: allow
-          LIVELY_E2E_OUT: ${{ runner.temp }}/desktop-e2e
-        run: node scripts/desktop-e2e/run.ci.mjs --scenario=${{ matrix.scenario }}
-      - name: 기록 올리기
+        with: { node-version: '22' }
+      - name: 도구
+        run: mkdir -p "$RUNNER_TEMP/pw" out && cd "$RUNNER_TEMP/pw" && echo '{"private":true}' > package.json && npm i --no-audit --no-fund --silent playwright-core ffmpeg-static
+      - name: 시작
+        run: nohup node scripts/qa-6894/run.mjs > out/기록.txt 2>&1 & sleep 1; echo ok
+      - name: 넘겨줄 주소 기다리기 1
+        run: for i in $(seq 1 700); do ls out/relay/*.json >/dev/null 2>&1 && break; [ -f out/relay/done ] && break; sleep 2; done; ls out/relay || true
+      - uses: actions/upload-artifact@v4
+        with: { name: "relay-${{ matrix.j.os }}-${{ matrix.j.leg }}", path: out/relay, if-no-files-found: ignore, retention-days: 1 }
+      - name: 끝날 때까지
+        run: for i in $(seq 1 1600); do [ -f out/relay/done ] && break; sleep 2; done; sleep 2; cat out/기록.txt
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: desktop-e2e-${{ matrix.scenario }}-${{ matrix.os }}
-          path: ${{ runner.temp }}/desktop-e2e
-          if-no-files-found: ignore
-          retention-days: 14
+        with: { name: "qa6894-${{ matrix.j.os }}-${{ matrix.j.leg }}", path: out, if-no-files-found: ignore, retention-days: 3 }
