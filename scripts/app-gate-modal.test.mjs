@@ -496,9 +496,12 @@ async function PAGE_MAIN() {
     for (let i = 0; i < 80 && !act("web"); i++) await sleep(100);
     R.t.miss = { wait, web: !!act("web"), step: step() };
     //  서버의 답 → 문 — 참일 때만 팀이다
-    const readTeam = async (v) => { srv.gate = gate(v === undefined ? {} : { team: v }); return (await AG.planAppGate()).gate.team ?? null; };
+    const readTeam = async (v) => { srv.gate = gate(v === undefined ? { can_invite: false } : { can_invite: false, team: v }); return (await AG.planAppGate()).gate.team ?? null; };
     sessionStorage.clear();
     R.t.read = { yes: await readTeam(true), no: await readTeam(false), none: await readTeam(undefined), odd: await readTeam("true") };
+    //  만든 본인 — 이 화면을 세우지 않고 계정 서버의 앱 받기 창으로 떠난다. 부팅은 답을 받지 못하고 멈춘다(셸이 그려지지 않는다)
+    srv.gate = gate({ team: true });
+    { const left = []; const got = await Promise.race([AG.planAppGate(3500, (u) => left.push(u)).then(() => "답"), sleep(600).then(() => "멈춤")]); R.t.away = { left, got }; }
     srv.gate = gate(); }
   cur?.destroy(); cur = null;
   // M12 — 앱 받기 얼굴의 [앱 열기](이미 설치)
@@ -965,6 +968,7 @@ t("T2 팀 온보딩(gate.team)의 앱 받기 — 리브 얼굴 · 앱에서 할 
 });
 t("T3 서버가 team 을 정확히 true 로 줄 때만 팀 얼굴이다 — 없음 · 거짓 · 다른 꼴은 일반", () => {
   assert.deepEqual(R.t.read, { yes: true, no: null, none: null, odd: null });
+  assert.deepEqual(R.t.away, { left: [OPEN], got: "멈춤" }, "★ 팀 온보딩을 시작한 본인에게 동료 초대부터 묻는 화면을 세운다");
 });
 t("M12 ★ [앱 열기](이미 설치) — 받지 않고 곧장 연다: 자리 handoff · 바로 여는 주소로 한 번 · 잠금은 그대로", () => {
   assert.equal(R.m12.dl, 0, "★ 이미 설치한 사람인데 받기를 시작했다"); assert.equal(R.m12.legacyOpened, 0);

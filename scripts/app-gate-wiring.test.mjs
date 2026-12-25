@@ -212,7 +212,7 @@ ok(/<link rel="stylesheet" href="\.\/styles\/56-app-gate\.css">/.test(HTML), "H1
   //  화면 코드가 붙이는 클래스는 그 시트에 있는 이름이다(이름만 바꾸고 한쪽을 빠뜨리면 모달이 맨몸으로 뜬다).
   const GATE_TS = code(read("web/v2/app-gate.ts"));
   //  W10 ★ 팀 온보딩을 시작한 본인은 이 화면을 세우지 않고 계정 서버의 앱 받기 창으로 간다 — 부팅은 답하지 않고 멈춘다(셸 · 처음 설정이 그려지지 않는다)
-  ok(/const away = teamGateAway\(gate\);\s*if \(away\) return/.test(GATE_TS) && /if \(got\.away\) \{ location\.replace\(got\.away\); return new Promise<never>\(/.test(GATE_TS)
+  ok(/const away = teamGateAway\(gate\);\s*if \(away\) return/.test(GATE_TS) && /if \(got\.away\) \{ leave\(got\.away\); return new Promise<never>\(/.test(GATE_TS) && /leave = \(u: string\): void => \{ location\.replace\(u\); \}/.test(GATE_TS)
     && GATE_TS.indexOf("if (got.away)") < GATE_TS.indexOf("if (got.plan.mode === 'none') dropAppGateCover()"), "W10 ★ 팀 온보딩의 본인은 앱 받기 창으로 보낸다 · 덮개를 걷기 전에");
   const used = rootCls ? [...new Set([...GATE_TS.matchAll(/[\s'"`.]([a-zA-Z][\w]*-[\w-]+)/g)].map((m) => m[1]).filter((c) => c.startsWith(rootCls)))] : [];
   const missing = used.filter((c) => !classes.includes(c));

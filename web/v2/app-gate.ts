@@ -200,7 +200,7 @@ export async function appGateOnce(): Promise<AppGate> {
 let prior: PriorProgress | null = null;
 
 /** 부팅 때 한 번 — 문 상태와 판정 재료를 모아 «무엇을 띄울까» 를 정한다. 기다리는 한도를 넘으면 아무것도 띄우지 않는다. */
-export async function planAppGate(waitMs = 3500): Promise<{ gate: AppGate; plan: GatePlan }> {
+export async function planAppGate(waitMs = 3500, leave = (u: string): void => { location.replace(u); }): Promise<{ gate: AppGate; plan: GatePlan }> {
   const none = { gate: NO_GATE, plan: { mode: 'none' } as GatePlan };
   const got: { gate: AppGate; plan: GatePlan; away?: string } = await withTimeout((async (): Promise<{ gate: AppGate; plan: GatePlan; away?: string }> => {
     const read = readAppGate();
@@ -224,7 +224,7 @@ export async function planAppGate(waitMs = 3500): Promise<{ gate: AppGate; plan:
   })(), waitMs, none);
   //  가입 직후에 본 그 창으로 — 열어 둔 탭 · 즐겨찾기로 여기 바로 닿은 사람이 동료 초대부터 묻는 일반 화면을 보지 않는다(원준 2026-12-25).
   //   덮개를 둔 채 넘어간다: 부팅은 여기서 멈추고(답하지 않는다) 셸도 처음 설정도 그리지 않는다.
-  if (got.away) { location.replace(got.away); return new Promise<never>(() => { /* 화면이 넘어간다 */ }); }
+  if (got.away) { leave(got.away); return new Promise<never>(() => { /* 화면이 넘어간다 */ }); }
   //  모달이 서지 않는다 — 덮개를 곧바로 걷는다(서면 startAppGate 가 모달을 세운 뒤 걷는다).
   if (got.plan.mode === 'none') dropAppGateCover();
   return got;
