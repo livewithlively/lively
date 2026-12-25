@@ -2,8 +2,9 @@
 //  사연과 걷는 자리는 web/v2/team-boot.ts 머리말.
 
 export const TEAM_BOOT_CLASS = 'team-boot';
-/** 온보딩 창이 끝내 서지 못했을 때 덮개를 걷는 상한 — 그 뒤에는 종전처럼 뒤 화면(까닭이 적혀 있다)이 보인다. */
-export const TEAM_BOOT_MAX_MS = 8_000;
+/** 답이 영영 오지 않을 때 덮개를 걷는 상한. 화면을 불러오지 못한 것이 확실하면 그때 바로 걷는다(web/app-ui.ts).
+ *  8초로 두었더니 느린 회선에서 덮개가 먼저 걷혀 빈 앱 화면이 드러났다(QA 실측 2026-12-25). */
+export const TEAM_BOOT_MAX_MS = 30_000;
 
 export interface TeamBootFacts {
   /** 데스크톱 앱 안인가 — 브라우저에는 온보딩 창이 서지 않는다(앱 받기 창으로 간다). */

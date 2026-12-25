@@ -191,8 +191,9 @@ body.team-boot::after { content: ""; position: fixed; inset: calc(34px + var(--v
 @media (max-width: 1100px) { body.team-boot::after { inset: calc(16px + var(--v2-tb-h, 0px)) 16px 16px; } }
 @media (max-width: 860px) { body.team-boot::after { inset: var(--v2-tb-h, 0px) 0 0; border-radius: 16px 16px 0 0; } }
 .team-boot-wait { display: none; }
-body.team-boot > .team-boot-wait { display: block; position: fixed; left: 50%; top: 50%; z-index: 1292; width: 30px; height: 30px; margin: -15px 0 0 -15px; box-sizing: border-box;
-  border: 3px solid #E3F5F0; border-top-color: #16C79A; border-radius: 50%; opacity: 0; animation: team-boot-spin .9s linear infinite, team-boot-show .2s 1.2s forwards; }
+body.team-boot > .team-boot-wait { display: grid; justify-items: center; gap: 14px; position: fixed; left: 50%; top: 50%; z-index: 1292; transform: translate(-50%, -50%); opacity: 0; animation: team-boot-show .2s 1.2s forwards; }
+.team-boot-wait::before { content: ""; width: 30px; height: 30px; box-sizing: border-box; border: 3px solid #E3F5F0; border-top-color: #16C79A; border-radius: 50%; animation: team-boot-spin .9s linear infinite; }
+.team-boot-wait > p { margin: 0; font-size: 14px; color: var(--ink-sub); }
 @keyframes team-boot-spin { to { transform: rotate(360deg); } }
 @keyframes team-boot-show { to { opacity: 1; } }
 /* #5058 처음 설정 잠금 띠 — 리브 대화(앱 연결)까지가 처음 설정이다. 흐린 맨윗줄 위에 떠서 «왜 잠겼나 · 어떻게 나가나» 를 말한다.

@@ -5,7 +5,7 @@
 //  B1 ★ 앱 · 팀 온보딩의 처음 설정 → 덮는다(주소가 비었거나 처음 설정 주소)
 //  B2 ★ 그 밖에는 덮지 않는다 — 브라우저 · 팀 아님 · 처음 설정 아님 · 이 기기에서 끝냄 · 워크스페이스 전환 · 갈 화면이 있는 주소 · me 없음 · 옛 서버(값 없음)
 //  B3 ★ 셸을 그리기(drawSide) 전에 덮는다
-//  B4 ★ 걷는 길 셋 — 온보딩 창이 섰다 · 세울 차례가 없다 · 상한
+//  B4 ★ 걷는 길 넷 — 온보딩 창이 섰다 · 세울 차례가 없다 · 화면을 불러오지 못했다 · 상한(느린 회선에서 먼저 걷히지 않게 넉넉히)
 //  B5 서버는 처음 설정을 볼 사람에게만 계정 서버에 묻는다
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -32,7 +32,7 @@ t("B3 ★ 셸을 그리기 전에 덮는다", () => {
   const m = read("web/v2/main.ts"), boot = m.indexOf("export async function bootV2"), cover = m.indexOf("coverTeamBoot(wsSwitched)", boot), draw = m.indexOf("drawSide(); // 데이터 전", boot), show = m.indexOf("root.hidden = false;", boot);
   assert.ok(boot > 0 && cover > boot && cover < show && cover < draw, `boot ${boot} cover ${cover} show ${show} draw ${draw}`);
 });
-t("B4 ★ 걷는 길 셋이 다 있다", () => {
+t("B4 ★ 걷는 길 넷이 다 있다", () => {
   const hub = read("apps/builtin/connect/ui/app.ts"), css = read("public/styles/41-onboarding.css");
   const sheet = hub.slice(hub.indexOf("function paintSheet(): void {"), hub.indexOf("if (!on) return;", hub.indexOf("function paintSheet(): void {")));
   assert.match(sheet, /data(set)?\.cover === 'true'\) \{ backdrop\.fill\(\); teamBootOff\(\); \}/, "★ 온보딩 창이 섰는데 덮개가 남는다");
@@ -40,7 +40,8 @@ t("B4 ★ 걷는 길 셋이 다 있다", () => {
   assert.match(show, /void teamLandingStart\(\)\.finally\(\(\) => \{ if \(!planLive\(\) \|\| !teamRun\(\)\) teamBootOff\(\); \}\);\s+else teamBootOff\(\);/, "★ 세울 차례가 없는데 덮개가 남는다");
   assert.ok(hub.includes(`function teamBootOff(): void { document.body.classList.remove('${TEAM_BOOT_CLASS}'); }`));
   assert.match(read("web/v2/team-boot.ts"), /setTimeout\(\(\) => \{ document\.body\.classList\.remove\(TEAM_BOOT_CLASS\); wait\.remove\(\); \}, TEAM_BOOT_MAX_MS\)/);
-  assert.ok(TEAM_BOOT_MAX_MS <= 8_000);
+  assert.ok(TEAM_BOOT_MAX_MS >= 20_000 && TEAM_BOOT_MAX_MS <= 45_000, "★ 느린 회선에서 덮개가 먼저 걷힌다(QA 실측 14초 넘김)");
+  assert.match(read("web/app-ui.ts"), /errorNote\(e, '화면을 불러오지 못했습니다\. 새로고침해 주세요'\)\); document\.body\.classList\.remove\(TEAM_BOOT_CLASS\);/, "★ 불러오지 못했는데 덮개가 남는다");
   assert.ok(css.includes(`body.${TEAM_BOOT_CLASS}::before`) && css.includes(`body.${TEAM_BOOT_CLASS}::after`));
 });
 t("B5 처음 설정을 볼 사람에게만 묻는다", () => {
