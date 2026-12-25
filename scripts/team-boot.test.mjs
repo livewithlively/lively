@@ -42,7 +42,7 @@ t("B4 ★ 걷는 길 넷이 다 있다", () => {
   assert.match(show, /void teamLandingStart\(\)\.finally\(\(\) => \{ if \(!planLive\(\) \|\| !teamRun\(\)\) teamBootOff\(\); \}\);\s+else teamBootOff\(\);/, "★ 세울 차례가 없는데 덮개가 남는다");
   assert.ok(hub.includes(`function teamBootOff(): void { document.body.classList.remove('${TEAM_BOOT_CLASS}'); }`));
   assert.match(read("web/v2/team-boot.ts"), /setTimeout\(\(\) => \{ document\.body\.classList\.remove\(TEAM_BOOT_CLASS\); wait\.remove\(\); \}, TEAM_BOOT_MAX_MS\)/);
-  assert.ok(TEAM_BOOT_MAX_MS >= 20_000 && TEAM_BOOT_MAX_MS <= 45_000, "★ 느린 회선에서 덮개가 먼저 걷힌다(QA 실측 14초 넘김)");
+  assert.ok(TEAM_BOOT_MAX_MS > 60_400 && TEAM_BOOT_MAX_MS <= 90_000, "★ 끊긴 요청을 한 번 더 묻는 동안(30초 두 번) 덮개가 먼저 걷혀 가져오기 뼈대가 드러난다(QA 실측 2026-12-25)");
   assert.match(read("web/app-ui.ts"), /errorNote\(e, '화면을 불러오지 못했습니다\. 새로고침해 주세요'\)\); document\.body\.classList\.remove\(TEAM_BOOT_CLASS\);/, "★ 불러오지 못했는데 덮개가 남는다");
   assert.ok(css.includes(`body.${TEAM_BOOT_CLASS}::before`) && css.includes(`body.${TEAM_BOOT_CLASS}::after`));
 });

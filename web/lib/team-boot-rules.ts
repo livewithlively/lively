@@ -3,8 +3,9 @@
 
 export const TEAM_BOOT_CLASS = 'team-boot';
 /** 답이 영영 오지 않을 때 덮개를 걷는 상한. 화면을 불러오지 못한 것이 확실하면 그때 바로 걷는다(web/app-ui.ts).
- *  8초로 두었더니 느린 회선에서 덮개가 먼저 걷혀 빈 앱 화면이 드러났다(QA 실측 2026-12-25). 앞단이 답을 포기하는 30초보다 길어야 한다 — 한 번 끊겼다 다시 붙는 동안에도 가린다. */
-export const TEAM_BOOT_MAX_MS = 45_000;
+ *  8초로 두었더니 느린 회선에서 덮개가 먼저 걷혀 빈 앱 화면이 드러났다(QA 실측 2026-12-25). 앞단이 답을 포기하는 30초의 두 배보다 길어야 한다 —
+ *  끊긴 요청을 한 번 더 묻는 동안(apps/builtin/connect/ui/app.ts twice)에도 가린다. 45초로는 가져오기 뼈대가 드러났다(QA 실측 2026-12-25). */
+export const TEAM_BOOT_MAX_MS = 75_000;
 
 export interface TeamBootFacts {
   /** 데스크톱 앱 안인가 — 브라우저에는 온보딩 창이 서지 않는다(앱 받기 창으로 간다). */
