@@ -34,36 +34,38 @@ interface Kept<T> { at: number; buckets: ReadonlyMap<number, Bucket<T>>; rows: R
  *  쓴 줄은 xmin 까지 같아서, 기억을 함께 쓰면 남의 줄이 나온다.
  *  돌려준 Map 과 그 안의 값은 다음 호출이 다시 쓴다. 고치지 않는다. 바뀐 줄이 없으면 지난번과 같은 Map 을 준다.
  */
-export function changedRows<T>(spec: ChangedRowsSpec<T>): (scope: string, params?: readonly unknown[]) => Promise<ReadonlyMap<string, T>> {
+export function changedRowsCache<T>(spec: ChangedRowsSpec<T>): (scope: string, params?: readonly unknown[]) => Promise<ReadonlyMap<string, T>> {
   const kept = new Map<string, Kept<T>>();
   const bucket = `(hashtext(${spec.id}) & ${BUCKETS - 1})`;
+  const mark = (over = ""): string => `count(*)${over} || ':' || bit_xor(hashtextextended(${spec.id} || ' ' || xmin::text, 0))${over}`;
 
   return async (scope, params = []) => {
     const at = Date.now();
     for (const [k, v] of kept) if (at - v.at > IDLE_MS) kept.delete(k);
     const had = kept.get(scope);
     const marks = await itemsPool.query<{ bucket: number; mark: string }>(
-      `SELECT ${bucket} AS bucket, count(*) || ':' || bit_xor(hashtextextended(${spec.id} || ' ' || xmin::text, 0)) AS mark
-         FROM ${spec.table} WHERE ${spec.where} GROUP BY 1 ORDER BY 1`, [...params]);
-    // 묶음 번호 순으로 늘어놓는다 — 같은 내용이면 늘 같은 차례라, 이 목록으로 만든 응답도 같은 글이 된다(304).
+      `SELECT ${bucket} AS bucket, ${mark()} AS mark FROM ${spec.table} WHERE ${spec.where} GROUP BY 1`, [...params]);
     const buckets = new Map<number, Bucket<T>>();
-    const changed = new Map<number, Array<readonly [string, T]>>();
-    for (const { bucket: no, mark } of marks.rows) {
-      const b = had?.buckets.get(no);
-      if (b?.mark === mark) { buckets.set(no, b); continue; }
-      const rows: Array<readonly [string, T]> = [];
-      buckets.set(no, { mark, rows });
-      changed.set(no, rows);
+    const changed: number[] = [];
+    for (const m of marks.rows) {
+      const b = had?.buckets.get(m.bucket);
+      if (b?.mark === m.mark) buckets.set(m.bucket, b); else changed.push(m.bucket);
     }
-    if (had && !changed.size && buckets.size === had.buckets.size) { had.at = at; return had.rows; }
-    if (changed.size) {
-      // 지문을 받은 뒤 또 바뀐 줄은 새 값으로 온다. 적어 둔 지문은 옛 것이라 다음 호출이 그 묶음을 한 번 더 받을 뿐, 낡은 값이 굳지 않는다.
+    if (had && !changed.length && buckets.size === had.buckets.size) { had.at = at; return had.rows; }
+    if (changed.length) {
+      // 적어 두는 지문은 줄과 같은 문장에서 만든다. 앞에서 받은 지문을 적으면, 그 사이에 들어온 줄이 나중에 지워졌을 때 지문이 도로 같아져
+      //  지운 줄이 목록에 계속 남는다.
       const r = await itemsPool.query(
-        `SELECT ${spec.cols}, ${spec.id} AS _id, ${bucket} AS _bucket FROM ${spec.table} WHERE ${spec.where} AND ${bucket} = ANY($${params.length + 1}::int[]) ORDER BY _id`,
-        [...params, [...changed.keys()]]);
-      for (const row of r.rows as Array<Record<string, any>>) changed.get(row._bucket)?.push([row._id, spec.map(row)]);
+        `SELECT ${spec.cols}, ${spec.id} AS _id, ${bucket} AS _bucket, ${mark(` OVER (PARTITION BY ${bucket})`)} AS _mark
+           FROM ${spec.table} WHERE ${spec.where} AND ${bucket} = ANY($${params.length + 1}::int[]) ORDER BY _id`, [...params, changed]);
+      for (const row of r.rows as Array<Record<string, any>>) {
+        let b = buckets.get(row._bucket) as Bucket<T> & { rows: Array<readonly [string, T]> } | undefined;
+        if (!b) buckets.set(row._bucket, b = { mark: row._mark, rows: [] });
+        b.rows.push([row._id, spec.map(row)]);
+      }
     }
-    const rows = new Map([...buckets.values()].flatMap((b) => b.rows));
+    // 묶음 번호 순으로 늘어놓는다 — 같은 내용이면 늘 같은 차례라, 이 목록으로 만든 응답도 같은 글이 된다(304).
+    const rows = new Map([...buckets].sort(([a], [b]) => a - b).flatMap(([, b]) => b.rows));
     kept.set(scope, { at, buckets, rows });
     return rows;
   };

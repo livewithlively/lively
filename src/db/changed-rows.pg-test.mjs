@@ -8,8 +8,10 @@
 //   C1 updated_at 을 안 건드린 수정도 보인다               C2 한 줄을 고치면 그 묶음만 다시 받는다
 //   C3 지움 · 조건에서 빠짐 · 조건에 들어옴 · 새 줄          C4 모두 지우면 빈 목록
 //   T1 먼저 시작해 늦게 커밋된 수정도 보인다                 T2 지문과 줄 사이에 끼어든 수정이 굳지 않는다(되돌린 값까지)
+//   T3 지문과 줄 사이에 들어온 줄도 지우면 사라진다            T4 그 사이 조건에 들어온 줄도 빠지면 사라진다
 //   S1 params 가 다른 목록은 섞이지 않는다                  S2 같은 id 를 가진 두 워크스페이스가 섞이지 않는다
 //   O1 같은 내용이면 늘 같은 차례                           R1 무작위 변경 300판이 매번 전부 읽은 것과 같다
+//   R2 여럿이 읽는 도중에 줄이 들고 나도, 멎은 뒤에는 전부 읽은 것과 같다
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -35,14 +37,14 @@ const via = new URL(REAL);
 Object.assign(via, { username: ROLE, password: PW });
 process.env.ITEMS_DATABASE_URL = via.toString();
 const { itemsPool, installTenantResolver, clearTenantResolver } = await import("../../dist/db/client.js");
-const { changedRows } = await import("../../dist/db/changed-rows.js");
+const { changedRowsCache } = await import("../../dist/db/changed-rows.js");
 const who = new AsyncLocalStorage();
 installTenantResolver(() => who.getStore() ?? null);
 const as = (id, fn) => who.run(id, fn);
 
 // 받은 줄을 센다 — map 이 불린 횟수가 곧 DB 에서 받은 줄이다.
 let got = 0;
-const read = changedRows({ table: T, where: "owner=$1 AND NOT gone", id: "id", cols: "id, v", map: (r) => { got++; return r.v; } });
+const read = changedRowsCache({ table: T, where: "owner=$1 AND NOT gone", id: "id", cols: "id, v", map: (r) => { got++; return r.v; } });
 const list = async (tenant, owner) => { got = 0; const rows = await as(tenant, () => read(`${tenant}|${owner}`, [owner])); return { rows, got }; };
 const truth = async (tenant, owner) => Object.fromEntries((await admin.query(`SELECT id, v FROM ${T} WHERE tenant_id=$1 AND owner=$2 AND NOT gone`, [tenant, owner])).rows.map((r) => [r.id, r.v]));
 const same = async (name, tenant = A, owner = "kim") => {
@@ -83,21 +85,35 @@ try {
   await slow.query("COMMIT"); await slow.end();
   r = await same("T1 뒤"); assert.equal(r.rows.get("s20"), "늦은 커밋"); ok("T1 먼저 시작해 늦게 커밋된 수정도 보인다");
 
-  // T2 — 지문을 받은 뒤, 줄을 받기 전에 다른 연결이 같은 줄을 또 고친다. 그리고 원래 값으로 되돌린다.
-  await admin.query(`UPDATE ${T} SET v='하나' WHERE tenant_id=$1 AND id='s30'`, [A]);
-  const q0 = pg.Client.prototype.query; let armed = true;
-  pg.Client.prototype.query = function (...a) {
-    const text = typeof a[0] === "string" ? a[0] : String(a[0]?.text ?? "");
-    if (!armed || this === admin || !text.includes("AS _bucket")) return q0.apply(this, a);
-    armed = false;
-    admin.query(`UPDATE ${T} SET v='둘' WHERE tenant_id=$1 AND id='s30'`, [A]).then(() => q0.apply(this, a));
-    return undefined;
+  // 지문을 받은 뒤 줄을 받기 전에, 다른 연결이 work 를 끝낸다.
+  const q0 = pg.Client.prototype.query;
+  const between = async (reader, work) => {
+    let armed = true;
+    pg.Client.prototype.query = function (...a) {
+      const text = typeof a[0] === "string" ? a[0] : String(a[0]?.text ?? "");
+      if (!armed || this === admin || !text.includes("AS _bucket")) return q0.apply(this, a);
+      armed = false;
+      work().then(() => q0.apply(this, a));
+      return undefined;
+    };
+    try { return await reader(); } finally { pg.Client.prototype.query = q0; assert.equal(armed, false, "끼어들 자리를 지났다"); }
   };
-  r = await list(A, "kim");
-  pg.Client.prototype.query = q0;
-  assert.equal(armed, false); assert.equal(r.rows.get("s30"), "둘");
+  await admin.query(`UPDATE ${T} SET v='하나' WHERE tenant_id=$1 AND id='s30'`, [A]);
+  r = await between(() => list(A, "kim"), () => admin.query(`UPDATE ${T} SET v='둘' WHERE tenant_id=$1 AND id='s30'`, [A]));
+  assert.equal(r.rows.get("s30"), "둘");
   await admin.query(`UPDATE ${T} SET v='하나' WHERE tenant_id=$1 AND id='s30'`, [A]);
   r = await same("T2"); assert.equal(r.rows.get("s30"), "하나"); ok("T2 지문과 줄 사이에 끼어든 수정이 굳지 않는다");
+  // 들어온 줄이 다시 나가면 묶음의 줄이 앞에서 물은 때와 같아진다 — 그때의 지문을 적어 두었으면 지운 줄이 남는다.
+  for (const [name, enter, leave] of [
+    ["T3 지문과 줄 사이에 들어온 줄도 지우면 사라진다", () => put("ghost", "막 생긴 줄"), () => admin.query(`DELETE FROM ${T} WHERE tenant_id=$1 AND id='ghost'`, [A])],
+    ["T4 그 사이 조건에 들어온 줄도 빠지면 사라진다", () => put("s9", "돌아온 줄"), () => put("s9", "돌아온 줄", "kim", A, true)],
+  ]) {
+    const first = changedRowsCache({ table: T, where: "owner=$1 AND NOT gone", id: "id", cols: "id, v", map: (x) => x.v });
+    const reading = () => as(A, () => first("처음", ["kim"])), id = name.startsWith("T3") ? "ghost" : "s9";
+    assert.ok((await between(reading, enter)).has(id), name);
+    await leave();
+    assert.equal((await reading()).has(id), false, name); ok(name);
+  }
 
   await put("s40", "이씨 것", "lee");
   const [kim, lee] = await Promise.all([same("S1 kim"), as(A, () => read(`${A}|lee`, ["lee"]))]);
@@ -109,7 +125,7 @@ try {
   await admin.query(`INSERT INTO ${T}(tenant_id, id, owner, v) VALUES($1,'twin','park','A 것'),($2,'twin','park','B 것')`, [A, B]);
   assert.deepEqual([(await list(A, "park")).rows.get("twin"), (await list(B, "park")).rows.get("twin")], ["A 것", "B 것"]); ok("S2 두 워크스페이스가 섞이지 않는다");
 
-  const fresh = changedRows({ table: T, where: "owner=$1 AND NOT gone", id: "id", cols: "id, v", map: (x) => x.v });
+  const fresh = changedRowsCache({ table: T, where: "owner=$1 AND NOT gone", id: "id", cols: "id, v", map: (x) => x.v });
   assert.deepEqual([...(await as(A, () => fresh("새로", ["kim"]))).keys()], [...(await list(A, "kim")).rows.keys()]); ok("O1 같은 내용이면 늘 같은 차례");
 
   // R1 — 무작위 변경. 씨를 고정해 실패하면 그대로 다시 볼 수 있다.
@@ -127,6 +143,14 @@ try {
     await same(`R1 ${round}판`);
   }
   ok("R1 무작위 변경 300판이 매번 전부 읽은 것과 같다");
+  // R2 — 여럿이 함께 읽는 도중에 들고 난다. 도중의 답은 앞뒤 어느 쪽이어도 되지만, 멎은 뒤의 답은 맞아야 한다.
+  for (let round = 0; round < 200; round++) {
+    const id = `t${rnd(40)}`;
+    await Promise.all([list(A, "kim"), put(id, `들어옴 ${round}`), list(A, "kim"), put(`s${1 + rnd(N)}`, `고침 ${round}`)]);
+    await Promise.all([list(A, "kim"), admin.query(`DELETE FROM ${T} WHERE tenant_id=$1 AND id=$2`, [A, id])]);
+    await same(`R2 ${round}판`);
+  }
+  ok("R2 읽는 도중에 들고 난 뒤에도 전부 읽은 것과 같다");
   await admin.query(`DELETE FROM ${T} WHERE tenant_id=$1`, [A]);
   r = await same("C4"); assert.equal(r.rows.size, 0); ok("C4 모두 지우면 빈 목록");
   console.log(`changed-rows: ${pass} ok`);

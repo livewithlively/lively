@@ -4,11 +4,18 @@
 //  이게 틀리면: 세션 목록의 이름 · 시킨 말 · 실행 모드가 틀리게 붙고, 앱 창의 차례가 바뀌고, 고친 스킬이 구성원 컴퓨터에 옛 본문으로 깔린다.
 //   S1 목록용 행의 모든 칸이 getSessionStates 와 같다(현재 · 이어진 · 정리 작업 행)     S2 이어진 행은 현재 행에 없고, 찾으면 준다 · 없는 id 는 없다
 //   S3 시킨 말 · 이름 · 대화 uuid 를 적은 직후의 목록에 바로 보인다                    S4 표시용 목록은 종전 조회와 같은 행 · 최근 순
+//   L1 실제 응답(GET /api/ui/terminal/sessions)에 도는 세션 · 지난 세션 · 위탁 세션의 값이 실리고, 이어진 옛 세션은 빠진다
 //   I1 앱 창 목록이 종전 조회와 같은 줄 · 같은 차례(마이크로초 차이까지)                 I2 연 창 · 닫은 창 · 고친 창이 바로 보인다
+//   W1 세션과 앱 창의 기억은 워크스페이스마다 따로다
 //   H1 자산 목록이 종전 조회와 같다                                                  H2 두 번째부터 본문을 다시 받지 않는다
 //   H3 본문을 고치면(판 번호 · 지문 칸을 안 고쳐도) 새 본문이 나온다                     H4 줄과 본문 사이에 본문이 바뀌어도 맞는 짝이 나온다
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import express from "express";
 import pg from "pg";
+import { WebSocket } from "ws";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
@@ -39,7 +46,8 @@ const db = new pg.Client({ connectionString: process.env.ITEMS_DATABASE_URL }); 
 const D = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
 await initAllSchemas({ quiet: true });
-const { itemsPool } = await import(`${D}/db/client.js`);
+const { itemsPool, installTenantResolver, clearTenantResolver } = await import(`${D}/db/client.js`);
+const { withTenant } = await import(`${D}/org/tenant-context.js`);
 const st = await import(`${D}/sessions/session-state.js`);
 const inst = await import(`${D}/org/store/app-instances.js`);
 const assets = await import(`${D}/org/store/harness-assets.js`);
@@ -100,6 +108,36 @@ try {
   const at = new Map(was.map((r) => [r.id, r.at]));
   assert.deepEqual([...shown].sort(), was.map((r) => r.id).sort()); assert.ok(shown.every((id, i) => i === 0 || at.get(shown[i - 1]) >= at.get(id))); ok("S4 표시용 목록은 종전과 같은 행 · 최근 순");
 
+  // ── 응답 ─────────────────────────────────────────────────────────────────
+  const app = express(), server = createServer(app); app.use(express.json());
+  const { registerTerminal } = await import(`${D}/terminal/routes.js`), { setupNodeUpgrade } = await import(`${D}/node/registry.js`), { createNode } = await import(`${D}/node/store.js`);
+  registerTerminal(app, server, { verifyAccessToken: async (who) => ({ token: who, clientId: who, expiresAt: Math.floor(Date.now() / 1000) + 600, scopes: [], extra: { userId: who, scopes: [], projects: [] } }) });
+  setupNodeUpgrade(server); server.listen(0, "127.0.0.1"); await once(server, "listening");
+  await db.query("INSERT INTO org_member(id, display_name, updated_by) VALUES('kim', '김', 't')");
+  const { token } = await createNode({ id: "pgt-mini", owner: "kim" });
+  const [LIVE, OLD, DEAD, WORKER, ASKED] = ["a", "b", "c", "d", "e"].map((x) => `box-kim-0000${x.repeat(4)}`);
+  const add = (id, o) => db.query(`INSERT INTO org_session_state(id, owner, label, label_source, dir, kind, read_only, incognito, claude_session_id, superseded_by, last_prompt, last_prompt_at, created, node_id)
+    VALUES($1, 'kim', $2, $3, $4, $5, $6, $7, $8, $9, $10, CASE WHEN $10::text IS NOT NULL THEN to_timestamp(1790000000) END, 1000, $11)`,
+    [id, o.label ?? id, o.source ?? null, o.dir ?? "/w", o.kind ?? "human", !!o.readonly, !!o.incognito, o.conv ?? null, o.next ?? null, o.said ?? null, o.node ?? null]);
+  await add(LIVE, { label: "도는 세션", source: "human", readonly: true, conv: "conv-live", said: "도는 세션에 시킨 말", node: "pgt-mini" });
+  await add(OLD, { next: LIVE, node: "pgt-mini" });                                   // 이어진 뒤에도 옛 화면이 남아 컴퓨터가 계속 보고한다
+  await add(DEAD, { label: "지난 세션", incognito: true, said: "지난 세션에 시킨 말" });
+  await add(WORKER, { dir: "/w/delegated/task-77", kind: "task" });
+  await add(ASKED, { label: "시킨 세션", next: LIVE });                                // 위탁을 시킨 세션은 이어져서 목록에 없다
+  await db.query("INSERT INTO org_task(id, requester, prompt, harness, status, session_id, requester_session) VALUES(77, 'kim', '할 일', 'claude', 'done', $1, $2)", [WORKER, ASKED]);
+  const node = new WebSocket(`ws://127.0.0.1:${server.address().port}/node/ws`, { headers: { authorization: `Bearer ${token}` } }); await once(node, "open");
+  node.send(JSON.stringify({ t: "state", res: null, sessions: [LIVE, OLD].map((id) => ({ id, label: id, harness: "claude", dir: "/w", owner: "kim", owned: false, created: 1000, attached: false, invites: [], flags: {}, projectId: 0, agentState: "idle" })) }));
+  const list = async () => (await (await fetch(`http://127.0.0.1:${server.address().port}/api/ui/terminal/sessions?includeProjects=1`, { headers: { authorization: "Bearer kim" } })).json()).sessions;
+  let rows = await list();
+  for (let i = 0; i < 100 && !rows.find((r) => r.id === LIVE)?.node?.online; i++) { await new Promise((r) => setTimeout(r, 30)); rows = await list(); }
+  const by = (id) => rows.find((r) => r.id === id), of = (id, ...keys) => keys.map((k) => by(id)?.[k]);
+  assert.deepEqual(of(LIVE, "claudeSessionId", "lastPrompt", "lastPromptAt", "labelSource", "livelyMode", "kind"), ["conv-live", "도는 세션에 시킨 말", 1790000000, "human", "readonly", "human"]);
+  assert.equal(by(OLD), undefined, "이어진 옛 세션이 목록에 남았다");
+  assert.deepEqual(of(DEAD, "restorable", "lastPrompt", "livelyMode"), [true, "지난 세션에 시킨 말", "incognito"]);
+  assert.deepEqual([by(WORKER).kind, by(WORKER).task.originLabel], ["task", "시킨 세션"]);
+  assert.deepEqual(await list(), rows, "바뀐 것이 없으면 같은 응답이다");
+  node.close(); server.close(); ok("L1 실제 응답에 값이 실리고 이어진 옛 세션은 빠진다");
+
   // ── 앱 창 ────────────────────────────────────────────────────────────────
   await db.query("INSERT INTO org_app(id, title, status) VALUES('pgt-memo', '메모', 'active')");
   await db.query(`INSERT INTO org_app_instance(id, app_id, owner_member, subject_kind, subject_ref, title, state, status, updated_at)
@@ -113,6 +151,18 @@ try {
   await inst.closeAppInstance("ai-1", "kim", "user"); await inst.patchAppInstance("ai-2", "kim", { title: "고친 이름" });
   await inst.createAppInstance({ appId: "pgt-memo", owner: "kim", projectId: null, title: "새 창" });
   await sameWindows("I2"); assert.equal((await inst.listAppInstances("kim"))[0].title, "새 창"); ok("I2 연 창 · 닫은 창 · 고친 창이 바로 보인다");
+
+  // ── 워크스페이스 ───────────────────────────────────────────────────────────
+  const rowReads = () => sent.filter((t) => t.includes("AS _bucket")).length;
+  const bound = async (id, fn) => { installTenantResolver(() => id); try { return await fn(); } finally { clearTenantResolver(); } };
+  for (const [what, read] of [["세션", () => st.currentSessionRows()], ["앱 창", () => inst.listAppInstances("kim")]]) {
+    for (const [how, as] of [["요청의 워크스페이스", (id, fn) => withTenant({ id, slug: id.slice(0, 8) }, fn)], ["DB 의 워크스페이스", bound]]) {
+      const [a, b] = [randomUUID(), randomUUID()];
+      await as(a, read); const n = rowReads(); await as(a, read); assert.equal(rowReads(), n, `${what} · ${how}: 같은 곳은 기억을 쓴다`);
+      await as(b, read); assert.ok(rowReads() > n, `${what} · ${how}: 다른 곳의 기억을 썼다`);
+    }
+  }
+  ok("W1 기억은 워크스페이스마다 따로다");
 
   // ── 하네스 자산 ───────────────────────────────────────────────────────────
   await db.query(`INSERT INTO org_harness_asset(id, kind, label, harness, description, body, sort) SELECT 'pgt-' || i, CASE i % 3 WHEN 0 THEN 'command' ELSE 'skill' END, '라벨 ' || i,

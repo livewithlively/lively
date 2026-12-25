@@ -185,7 +185,7 @@ export async function listRestorableSessions(user: LivelyUser, liveIds: Set<stri
     out.push({
       id: s.id, label: s.label || s.id, harness: s.harness || "shell", dir: s.dir || "",
       autoApprove: s.auto_approve, owner: s.owner, owned: s.owner === me,
-      created: s.created || 0, attached: false, invites: s.invites, flags: s.flags,
+      created: s.created || 0, attached: false, invites: [...s.invites], flags: { ...s.flags },   // 행은 여러 요청이 함께 쓴다(#6887)
       projectId: s.project_id || 0, appId: s.app_id || undefined,
       agentState: "offline", title: "",
       lastActive: s.last_busy || undefined,

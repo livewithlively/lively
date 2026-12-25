@@ -17,7 +17,7 @@
 //  남겼다(하루 9천 줄 — 실 오류를 가렸다). 노드 세션의 정본 행은 게이트웨이가 create 릴레이 직후 쓴다
 //  (terminal/node-session-state.ts). 노드가 이 표를 읽지 않아도 되는 이유: 노드는 자기 tmux(@box_*)로 충분하고,
 //  가시성·복원 판정은 전부 게이트웨이 몫이다(F7 정책/실행 분리).
-import { changedRows } from "../db/changed-rows.js";
+import { changedRowsCache } from "../db/changed-rows.js";
 import { boundTenantId, itemsPool, withTx } from "../db/client.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { creationOriginOf, type SessionCreationOrigin } from "./session-creation.js";
@@ -709,7 +709,7 @@ const LIST_COLS = `id, owner, label, label_source, harness, dir, root_key, subpa
             superseded_by, stop_note, end_note, last_run_state, last_prompt, FLOOR(EXTRACT(EPOCH FROM last_prompt_at))::bigint AS prompt_at`;
 const listRow = (r: Record<string, any>): SessionListRow =>
   ({ ...rowToState(r), last_prompt: (r.last_prompt as string | null) || null, last_prompt_at: Number(r.prompt_at) || 0 });
-const readCurrentRows = changedRows<SessionListRow>({ table: "org_session_state", where: "superseded_by IS NULL", id: "id", cols: LIST_COLS, map: listRow });
+const readCurrentRows = changedRowsCache<SessionListRow>({ table: "org_session_state", where: "superseded_by IS NULL", id: "id", cols: LIST_COLS, map: listRow });
 
 const displayReads = new Map<string, { at: number; result: Promise<ReadonlyMap<string, SessionListRow>> }>();
 const displayScope = () => JSON.stringify([boundTenantId(), currentTenant()?.id]);
@@ -743,7 +743,7 @@ export async function listSessionStatesForDisplay(): Promise<readonly DisplaySes
 }
 
 /**
- * 여러 세션의 목록용 행을 한 번에. 현재 행에 없는 id(이어진 옛 행)만 따로 묻는다. 행이 없는 id 는 결과에 없다.
+ * 여러 세션의 목록용 행을 한 번에. 현재 행에 없는 id(이어진 옛 행)만 따로 묻는다. 행이 없거나 그 조회가 실패한 id 는 결과에 없다.
  *  current 는 방금 읽은 currentSessionRows() 의 답이다. 한 요청에서 여러 번 부를 때 넘기면 다시 읽지 않는다.
  */
 export async function sessionListRowsFor(ids: readonly string[], current?: ReadonlyMap<string, SessionListRow>): Promise<Map<string, SessionListRow>> {
@@ -754,8 +754,10 @@ export async function sessionListRowsFor(ids: readonly string[], current?: Reado
   const rest: string[] = [];
   for (const id of want) { const s = rows.get(id); if (s) out.set(id, s); else rest.push(id); }
   if (!rest.length) return out;
-  const r = await itemsPool.query(`SELECT ${LIST_COLS} FROM org_session_state WHERE id = ANY($1::text[])`, [rest]);
-  for (const row of r.rows) out.set(String(row.id), listRow(row));
+  try {
+    const r = await itemsPool.query(`SELECT ${LIST_COLS} FROM org_session_state WHERE id = ANY($1::text[])`, [rest]);
+    for (const row of r.rows) out.set(String(row.id), listRow(row));
+  } catch (e) { console.warn(`[session-state] 옛 세션 ${rest.length}건 조회 실패 — 찾은 행만 준다: ${(e as Error)?.message}`); }
   return out;
 }
 

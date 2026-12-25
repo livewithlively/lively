@@ -1,7 +1,7 @@
 // 앱 실행 인스턴스 스토어(#1780 v2.1) — package(org_app)와 실제 실행/창/프로젝트 맥락을 분리한다.
 import crypto from "node:crypto";
 import type pg from "pg";
-import { changedRows } from "../../db/changed-rows.js";
+import { changedRowsCache } from "../../db/changed-rows.js";
 import { boundTenantId, itemsPool } from "../../db/client.js";
 import { currentTenant } from "../tenant-context.js";
 
@@ -62,7 +62,7 @@ export async function getAppInstance(id: string, owner?: string): Promise<AppIns
 }
 
 // 셸이 8초마다 다시 받는 목록이라 바뀐 줄만 읽는다(#6887). 차례는 마이크로초까지 견준다 — row() 의 시각은 초에서 잘려 차례를 못 가린다.
-const readActive = changedRows<{ row: AppInstanceRow; at: number }>({
+const readActive = changedRowsCache<{ row: AppInstanceRow; at: number }>({
   table: "org_app_instance", where: "owner_member=$1 AND status='active'", id: "id",
   cols: "*, (EXTRACT(EPOCH FROM updated_at) * 1000000)::bigint AS updated_us",
   map: (r) => ({ row: row(r), at: Number(r.updated_us) }),
