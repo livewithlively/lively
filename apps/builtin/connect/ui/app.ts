@@ -1025,7 +1025,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const teamWait = teamWaitPanel();
   webFrame.append(teamWait);
   /**
-   * (#6584 · 원준 2026-12-22 «슬랙 앱 추가만 하는 걸로») 바깥 사람 요청 안내를 본 채로 [Lively 앱 추가] 를 눌렀나 — 이 기기 · 이 사람.
+   * (#6584 · 원준 2026-12-22 «슬랙 앱 추가만 하는 걸로») [슬랙에 추가하기] 를 눌렀나 — 이 기기 · 이 사람.
+   *  바깥 사람(가입하지 않은 팀원 · 게스트)도 리브를 부를 수 있다는 안내 문장은 이 화면에서 뺐다(원준 2026-12-25 «그냥 삭제해 이거»).
    *  눌렀으면 앱을 추가한 뒤 리브 칸을 AI 에 맡기지 않고 서버가 마무리한다(teamFinishDirect). 누른 적이 없으면(이미 연결돼 있던 워크스페이스 ·
    *  다른 기기) 종전대로 AI 가 안내하고 동의를 묻는다.
    */
@@ -1040,7 +1041,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     RUN.sent = null;
     void advance('app:slack', true);
   };
-  const slackGuide = teamSlackGuide({ open: slackStart, later: () => { void teamLater(); } });
+  const slackGuide = teamSlackGuide({ open: slackStart });
   teamIntroBox.after(slackGuide.node);
   /** (#6584) 어디까지 왔나 — 머리의 «전체 n%» 와 지금 할 일 칸의 막대. 값은 team-progress.ts(바닥 + 지난 시간만큼의 흐름 · 내려가지 않는다). */
   const teamPctEl = el('span', { class: 'cnh-tpct', hidden: true, role: 'status' }) as HTMLElement;
@@ -2354,18 +2355,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   miniBtn.onclick = () => {
     if (RUN.flow?.done) { flowClose(); return; }
     if (planOver()) { closeFinished(); return; }
-    if (planLive()) { if (teamRun()) void teamLater(); else foldSheet(); return; }
+    if (planLive()) { if (!teamRun()) foldSheet(); return; }   // 팀 창은 접거나 미루지 않는다(이 단추도 숨어 있다)
     shutTalk();
   };
   function foldSheet(): void { sheet = 'mini'; help = false; RUN.talk = false; paint(); }
-  /**
-   * (#6783) 팀 창에서 나가는 길 — 팀 창에는 [작게 보기] 가 없다. 처음 설정 중이면 종전 [나중에 할게요] 와 같은 확인을 거쳐 홈으로 간다.
-   *  홈으로 간 뒤에 가져오기를 다시 열면 띠의 [열기] 로 이어 한다. 그때는 이미 물었으니 창만 접는다.
-   */
-  async function teamLater(): Promise<void> {
-    if (firstRun) { await finish(true); if (gone || firstRun) return; }
-    foldSheet();
-  }
   /**
    * (#5999 · 2026-12-15) 차례 없는 연결의 창을 사람이 닫았다(닫기 단추 · 바깥 누르기) — 그만두기다. 그 연결의 기억을 지우고,
    *  도우미가 쉬는 중이고 넘김 · 물음이 없으면 **바로** 닫아 달라고 부른다(종전엔 서버 정비의 10분을 기다렸다). 일하는 중이면 닫지 않는다 —
@@ -4121,7 +4114,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     help = false; sheet = 'open'; paint();
   }
   /** AI 팀원 칸 — 도우미가 끝을 알렸다. 서버의 온보딩 상태가 끝남이면 그 칸을 끝내고, 아니면 그대로 둔다(사람이 [건너뛰기] 로 넘길 수 있다). */
-  /** 리브 칸을 서버가 마무리한다 — 끝났으면 true. 앱을 추가하며 안내를 본 사람만이다(teamAcked). 못 마친 까닭은 가리지 않는다(AI 가 이어 받는다). */
+  /** 리브 칸을 서버가 마무리한다 — 끝났으면 true. 이 기기에서 앱 추가를 누른 사람만이다(teamAcked). 못 마친 까닭은 가리지 않는다(AI 가 이어 받는다). */
   async function teamFinishDirect(): Promise<boolean> {
     try {
       const view: any = await api('/api/ui/me/team-onboarding');

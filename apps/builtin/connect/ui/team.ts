@@ -43,7 +43,6 @@ export const TEAM_UI_COPY = {
   noticeOk: '알겠어요',
   pct: '전체', pctTools: '도구 연결',
   waitT: '리브가 슬랙에 들어오고 있어요',
-  slackAck: '라이블리에 가입하지 않은 팀원과 게스트도 슬랙에서 리브를 부를 수 있어요. 리브의 답에는 회사 자료가 포함될 수 있어요.',
   cardKicker: '축하합니다!',
   cardT: (ws: string): string => (ws ? `리브가 ${ws}에 입사했어요` : '리브가 우리 팀에 입사했어요'),
   cardS: '리브가 슬랙 DM으로 첫 인사를 보냈어요.',
@@ -62,7 +61,7 @@ export const TEAM_UI_COPY = {
   slackCh: 'Lively · DM', slackHi: '안녕하세요, 오늘부터 함께 일하게 된 리브예요. 필요한 일이 있으면 언제든 불러 주세요.',
   slackAskT: '슬랙에 Lively를 추가해 주세요', slackWaitT: '브라우저에서 허용을 눌러 주세요',
   slackAdd: '슬랙에 추가하기', slackOpening: '브라우저를 여는 중이에요', slackAgain: '브라우저 다시 열기', slackRetry: '다시 시도하기',
-  slackHere: '여기를 눌러요', slackLater: '나중에 할게요',
+  slackHere: '여기를 눌러요',
   slackNextSeparate: '팀이 나눈 대화를 라이블리로 가져와요. 다음 단계에서 대화용 리브를 초대해요.',
   //  (원준 2026-12-23 «그다음에 대한 안내 말고 로그인 화면에 대한 안내를 해 줘 · 워크스페이스 URL 은 어디 있고 찾아야 하는 건지») 브라우저에서 만나는 두 화면을 차례대로 보인다.
   //   로그인 화면의 글은 slack.com/signin 의 글 그대로다(2026-12-23 확인).
@@ -116,23 +115,19 @@ function slackConsentWin(): HTMLElement {
  *  그림은 브라우저에서 만나는 두 화면(로그인 · 허용)이고 누르는 것이 아니다. 끝났는지는 연결 상태를 읽는 쪽(app.ts)이 안다.
  *  (원준 2026-12-23 «앱 안에서 여는 플로우를 전부 없애고 외부 브라우저로 여는 플로우만 둬») 여는 길은 기본 브라우저 하나다. 팀 랜딩 차례에서만 선다 — 일반 가져오기의 슬랙은 창 안의 브라우저 칸에서 허용한다(app.ts openDirect).
  */
-export function teamSlackGuide(o: { open(): void; later(): void }): SlackGuide {
+export function teamSlackGuide(o: { open(): void }): SlackGuide {
   const C = TEAM_UI_COPY;
   const steps = el('ol', { class: 'cnh-sg2' }, ...[slackSignInWin(), slackConsentWin()].map((win, i) => el('li', { class: 'cnh-sg2-c' },
     el('p', { class: 'cnh-sg2-h' }, el('i', { class: 'cnh-ts-n', 'aria-hidden': 'true', text: String(i + 1) }), el('b', { text: C.slackSteps[i][0] })),
     win, el('p', { class: 'cnh-sg2-s', text: C.slackSteps[i][1] })))) as HTMLElement;
   const title = el('h3', { class: 'cnh-tlh-do', role: 'status' }) as HTMLElement;
   const err = el('p', { class: 'cnh-sg-err', role: 'alert' }) as HTMLElement;
-  const next = el('span', { text: C.slackNextSeparate }) as HTMLElement;
-  const ack = el('span', { 'data-slack-ack': '', text: C.slackAck }) as HTMLElement;
-  const notes = el('p', { class: 'cnh-sg-ns' }, next, ack) as HTMLElement;
+  const notes = el('p', { class: 'cnh-sg-ns', text: C.slackNextSeparate }) as HTMLElement;
   const goT = el('span') as HTMLElement;
   const go = el('button', { class: 'cnh-sg-go', type: 'button', onclick: () => o.open() }, svcTile('slack', '슬랙', true), goT) as HTMLButtonElement;
   const again = el('button', { class: 'cnh-sg-again', type: 'button', text: C.slackAgain, onclick: () => o.open() }) as HTMLButtonElement;
-  //  (#6783) 이 단계는 건너뛸 수 없다 — 슬랙 관리자의 승인을 기다려야 하는 사람이 나갈 길은 이 단추다. [추가하기] 와 같은 줄에 둔다: 아래 줄이면 낮은 창(높이 840px 이하)에서 잘려 보이지 않는다.
-  const later = el('button', { class: 'cnh-sg-later', type: 'button', text: C.slackLater, onclick: () => o.later() }) as HTMLButtonElement;
-  const acts = el('div', { class: 'cnh-sg-acts' }, go, el('div', { class: 'cnh-sg-more' }, again, later)) as HTMLElement;
-  //  notes 를 본 사람이 [추가하기] 를 누르는 것이 바깥 사람 요청의 동의다(따로 묻지 않는다 · 원준 2026-12-22 «슬랙 앱 추가만»). 그래서 단추보다 위다 — 낮은 창에서 못 보고 누르지 않게.
+  //  (원준 2026-12-25 «슬랙 연결을 나중에 하는 선택지는 없어야») 이 단계를 미루는 단추는 두지 않는다.
+  const acts = el('div', { class: 'cnh-sg-acts' }, go, el('div', { class: 'cnh-sg-more' }, again)) as HTMLElement;
   const node = el('div', { class: 'cnh-sg ds3', role: 'group', 'aria-label': C.slackAskT, hidden: true }, title, steps, err, notes, acts) as HTMLElement;
   return { node, paint(s) {
     node.hidden = !s;
@@ -143,10 +138,9 @@ export function teamSlackGuide(o: { open(): void; later(): void }): SlackGuide {
     goT.textContent = s.phase === 'opening' ? C.slackOpening : s.err ? C.slackRetry : C.slackAdd;
     go.disabled = s.phase === 'opening';
     go.hidden = waiting;
-    notes.hidden = waiting;                 // 누르기 전에 읽고 누르는 것
+    notes.hidden = waiting || s.unified;    // 대화용 리브를 따로 초대하는 워크스페이스에서만 다음 단계를 알린다
     again.hidden = !waiting;
     err.hidden = !s.err; err.textContent = s.err;
-    next.hidden = s.unified; ack.hidden = !s.unified;
   } };
 }
 
