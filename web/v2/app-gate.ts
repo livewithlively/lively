@@ -199,11 +199,31 @@ export async function appGateOnce(): Promise<AppGate> {
 /** 부팅 때 읽은 처음 설정의 진행 — 자리를 남길 때 그 위에 얹는다(더 나아간 사람의 자리를 덮지 않게). */
 let prior: PriorProgress | null = null;
 
+/**
+ * 팀 온보딩 중인 사람이 브라우저로 왔을 때 문 상태를 기다리는 한도 · 다시 묻는 간격 · «대상 아님» 을 다시 확인하는 횟수(#6783).
+ *  한도가 짧으면 답이 늦은 날 앱 받기 창 대신 브라우저의 옛 처음 설정이 선다(QA 실측 2026-12-25: 답이 4초 걸리자 그랬다). 기다리는 동안은 덮개가 화면을 가린다.
+ *  «대상 아님» 은 계정 서버를 못 읽었을 때의 답이기도 하다(delivery/managed-cp.ts readAppGate) — 그래서 두 번 더 묻되, 정말 대상이 아닌 사람을 오래 붙들지 않는다.
+ */
+const TEAM_GATE_WAIT_MS = 20_000, TEAM_GATE_AGAIN_MS = 2500, TEAM_GATE_NULLS = 3;
+/** 답을 받을 때까지 겹쳐 묻는다 — 매달린 요청 하나가 다음 물음을 막지 않게. 먼저 온 답을 쓴다. */
+function readTeamGate(maxMs: number, againMs: number): Promise<{ gate: AppGate; answered: boolean }> {
+  return new Promise((done) => {
+    let nulls = 0, over = false;
+    const end = (r: { gate: AppGate; answered: boolean }): void => { if (over) return; over = true; clearInterval(every); clearTimeout(last); done(r); };
+    const ask = (): void => { void readAppGate().then((r) => { if (r.gate.state != null || (r.answered && ++nulls >= TEAM_GATE_NULLS)) end(r); }); };
+    const every = setInterval(ask, againMs), last = setTimeout(() => end({ gate: NO_GATE, answered: false }), maxMs);
+    ask();
+  });
+}
+
 /** 부팅 때 한 번 — 문 상태와 판정 재료를 모아 «무엇을 띄울까» 를 정한다. 기다리는 한도를 넘으면 아무것도 띄우지 않는다. */
-export async function planAppGate(waitMs = 3500, leave = (u: string): void => { location.replace(u); }): Promise<{ gate: AppGate; plan: GatePlan }> {
+export async function planAppGate(waitMs = 3500, leave = (u: string): void => { location.replace(u); }, againMs = TEAM_GATE_AGAIN_MS): Promise<{ gate: AppGate; plan: GatePlan }> {
   const none = { gate: NO_GATE, plan: { mode: 'none' } as GatePlan };
+  const me = state.me as { first_run?: boolean; team_first_run?: boolean } | null;
+  const teamMe = managedWs() && !inDesktopApp() && !webChosen() && me?.first_run === true && me.team_first_run === true;
+  if (teamMe) { waitMs = Math.max(waitMs, TEAM_GATE_WAIT_MS); if (cover) { if (coverT) clearTimeout(coverT); coverT = setTimeout(dropAppGateCover, waitMs); } }
   const got: { gate: AppGate; plan: GatePlan; away?: string } = await withTimeout((async (): Promise<{ gate: AppGate; plan: GatePlan; away?: string }> => {
-    const read = readAppGate();
+    const read = teamMe ? readTeamGate(waitMs - 500, againMs) : readAppGate();
     lastGate = read.then((r) => r.gate);   // 부팅은 늘 새로 묻는다 — 그 답을 처음 설정 화면이 이어 쓴다
     const { gate, answered } = await read;
     //  다음 부팅의 덮개 — 답을 받았을 때만 적는다(대기면 덮고, 그 밖이면 덮지 않는다).
@@ -214,7 +234,8 @@ export async function planAppGate(waitMs = 3500, leave = (u: string): void => { 
     //  이 탭에서 «브라우저에서 사용» 을 골랐다 — 잠그지 않는다. 자리(진행)는 읽을 일이 없다.
     if (webChosen()) return { gate, plan: gatePlan({ state: gate.state, inDesktop: false, firstRun: false, canInvite: gate.can_invite, saved: null, webChosen: true }) };
     //  팀 온보딩을 시작한 본인은 이 화면을 세우지 않는다 — 계정 서버의 앱 받기 창으로 보낸다(아래). 자리(진행)는 읽을 일이 없다.
-    const away = teamGateAway(gate);
+    //   팀 표시는 서버가 1.5초 안에 못 읽으면 빠진다 — 내 정보에 이미 실려 있으면 그것을 믿는다(빠지면 동료 초대부터 묻는 화면이 선다).
+    const away = teamGateAway(teamMe ? { ...gate, team: true } : gate);
     if (away) return { gate, plan: { mode: 'none' } as GatePlan, away };
     const firstRun = (state.me as { first_run?: boolean } | null)?.first_run === true;
     const w = await (api('/api/ui/me/welcome').catch(() => null) as Promise<{ progress?: unknown } | null>);

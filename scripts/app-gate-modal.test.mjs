@@ -502,6 +502,11 @@ async function PAGE_MAIN() {
     //  만든 본인 — 이 화면을 세우지 않고 계정 서버의 앱 받기 창으로 떠난다. 부팅은 답을 받지 못하고 멈춘다(셸이 그려지지 않는다)
     srv.gate = gate({ team: true });
     { const left = []; const got = await Promise.race([AG.planAppGate(3500, (u) => left.push(u)).then(() => "답"), sleep(600).then(() => "멈춤")]); R.t.away = { left, got }; }
+    //  계정 서버가 느리거나 한 번 끊겼다(QA 실측 2026-12-25) — 팀 온보딩 중인 본인은 답을 받을 때까지 덮어 둔 채 다시 묻는다. 그 밖의 사람은 종전 한도 그대로다.
+    { const slow = async (team, o) => { const me = AG.state.me, left = []; AG.state.me = { ...me, first_run: true, team_first_run: team }; Object.assign(srv, o); const did = AG.coverAppGate(200);
+        const got = await Promise.race([AG.planAppGate(120, (u) => left.push(u), 60).then((p) => p.plan.mode), sleep(1000).then(() => { srv.gateFail = false; return sleep(700); }).then(() => "멈춤")]);
+        const r = { left, got, covers: document.querySelectorAll(".apg-cover").length }; AG.state.me = me; srv.gateDelay = 0; srv.gateFail = false; AG.dropAppGateCover(); await sleep(700); return r; };
+      R.t.slow = { mine: await slow(true, { gateDelay: 500 }), cut: await slow(true, { gateFail: true }), other: await slow(false, { gateDelay: 500 }) }; }
     srv.gate = gate(); }
   cur?.destroy(); cur = null;
   // M12 — 앱 받기 얼굴의 [앱 열기](이미 설치)
@@ -968,6 +973,9 @@ t("T2 팀 온보딩(gate.team)의 앱 받기 — 리브 얼굴 · 앱에서 할 
 });
 t("T3 서버가 team 을 정확히 true 로 줄 때만 팀 얼굴이다 — 없음 · 거짓 · 다른 꼴은 일반", () => {
   assert.deepEqual(R.t.read, { yes: true, no: null, none: null, odd: null });
+  assert.deepEqual(R.t.slow.mine, { left: [OPEN], got: "멈춤", covers: 1 }, "★ 답이 늦자 팀 온보딩 본인을 브라우저의 옛 처음 설정으로 들여보냈거나 뒤 화면이 드러났다");
+  assert.deepEqual([R.t.slow.cut.left[0], R.t.slow.cut.got], [OPEN, "멈춤"], "★ 답이 끊기자 다시 묻지 않았다");
+  assert.deepEqual([R.t.slow.other.left, R.t.slow.other.got, R.t.slow.other.covers], [[], "none", 0], "그 밖의 사람은 종전 한도 그대로다");
   assert.deepEqual(R.t.away, { left: [OPEN], got: "멈춤" }, "★ 팀 온보딩을 시작한 본인에게 동료 초대부터 묻는 화면을 세운다");
 });
 t("M12 ★ [앱 열기](이미 설치) — 받지 않고 곧장 연다: 자리 handoff · 바로 여는 주소로 한 번 · 잠금은 그대로", () => {

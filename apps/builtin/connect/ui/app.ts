@@ -595,10 +595,20 @@ let HUB_LAST: { who: string; groups: HubGroups; hl: HlState | null } | null = nu
 let HUB_CALLBACK: { who: string; url: string | null } | null = null;
 const hubCallback = (): string | null => (HUB_CALLBACK && HUB_CALLBACK.who === hubWho() ? HUB_CALLBACK.url : null);
 const hubWho = (): string => String(location.host) + ':' + String((state.me && (state.me as { userId?: unknown }).userId) || '');
+/** 잠깐 끊긴 답(5xx · 연결 끊김)만 한 번 더 묻는다. 한 번에 포기하면 새로고침한 화면이 예비 목록(다른 이름 · 연결 표시 없음)으로 바뀐다(QA 실측 2026-12-25 #6783). 거절(4xx)은 그대로 둔다. */
+const LOAD_AGAIN_MS = 400;
+async function twice<T>(ask: () => Promise<T>): Promise<T> {
+  try { return await ask(); } catch (e) {
+    const st = Number((e as { status?: unknown } | null)?.status) || 0;
+    if (st >= 400 && st < 500) throw e;
+    await new Promise((r) => setTimeout(r, LOAD_AGAIN_MS));
+    return ask();
+  }
+}
 async function loadAll(browser = false): Promise<Loaded> {
   const [ai, status, mine, repos, dbs] = await Promise.all([
-    api('/api/ui/me/ai-accounts').then((r: any) => visibleAiRows((Array.isArray(r?.accounts) ? r.accounts : []) as AiAccountRow[])).catch(() => null),
-    loadConnectStatus().catch(() => null),
+    twice(() => api('/api/ui/me/ai-accounts')).then((r: any) => visibleAiRows((Array.isArray(r?.accounts) ? r.accounts : []) as AiAccountRow[])).catch(() => null),
+    twice(loadConnectStatus).catch(() => null),
     loadMyApps(),
     api('/api/ui/repos').then((r: any) => (Array.isArray(r?.domainmapRepos ?? r?.repos) ? ((r.domainmapRepos ?? r.repos) as any[]).map((x) => String(x?.clone_url ?? '')) : null)).catch(() => null),
     hasScope('admin')

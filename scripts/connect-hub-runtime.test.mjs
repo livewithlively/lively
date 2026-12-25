@@ -310,6 +310,7 @@ async function PAGE_MAIN() {
     if (p === "/api/ui/me/ai-login/state" && srv.loginFail) return J({ step: "failed", error: srv.loginFail });
     //  (#6559) 칸 목록(연결 상태)이 늦다 — 풀어 줄 때까지 불러오는 동안의 뼈대가 선다.
     if (srv.hangStatus && p === ST) await srv.hangStatus;
+    if (p === ST && srv.statusDown > 0) { srv.statusDown--; return J({ error: "Gateway Timeout" }, 504); }
     if (p === ST) return J({ prereq: { vault_ready: true, callback_url: srv.callbackUrl ?? null }, can_collect: srv.canCollect ?? true, gateway_url: null, apps: srv.apps });
     if (p === "/api/ui/me/credentials" && srv.credentials) return J({ credentials: srv.credentials });
     if (p === GC && srv.githubCollection) {
@@ -4202,6 +4203,9 @@ async function PAGE_MAIN() {
       const saved = (srv.chanSaves || []).slice(-1)[0]; srv.chanSet = "a c";
       q('.cnh-ttl-c[data-key="app:notion"]').click(); await sleep(20);
       const tools = await again();
+      //  새로 고치는데 앱 상태 답이 한 번 끊겼다 — 예비 목록(다른 이름 · 연결 표시 없음)이 아니라 같은 목록이 선다(QA 실측 2026-12-25).
+      const names = () => qa(".cnh-ttl-c").map((x) => x.textContent).join("|"); const n0 = names(); srv.statusDown = 1; const cut = await again(); await until(() => names() === n0, 60);
+      const toolsCut = { stage: cut.stage, same: names() === n0, tl: face().tl, left: srv.statusDown };
       //  그사이 노션이 연결됐다 — 고른 것에서 빠지고 [연결하기] 는 꺼진다.
       const apps0 = srv.apps; srv.apps = srv.apps.map((a) => (a.app === "notion" ? APP("notion", "노션", "collecting") : a));
       const toolsOn = { ...(await again()), off: q('.cnh-tend-go[data-act="next"]')?.disabled ?? null }; srv.apps = apps0;
@@ -4229,7 +4233,7 @@ async function PAGE_MAIN() {
       localStorage.removeItem(KEY2); srv.team = { ...TEAM_ON, slack_app: { installed: true, unified: true } }; srv.teamRunAns = { hang: true }; const runs1 = srv.teamRuns || 0;
       await mount("onboarding", { drive: mkDriveP(), admin: true }); await sleep(400);
       const wait = [vis(".cnh-sheet"), q(".cnh-tend")?.dataset.stage ?? null, (srv.teamRuns || 0) - runs1];
-      return { card, channels, saved, tools, toolsOn, survey, slack, other, broken, left, lost, wait };
+      return { card, channels, saved, tools, toolsCut, toolsOn, survey, slack, other, broken, left, lost, wait };
     } finally { localStorage.removeItem(KEY2); localStorage.removeItem("lively_team_slack_ack"); document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove()); srv = base(); }
   });
   //  tl3m — 고른 도구를 맡긴 채 화면을 떠났다 돌아왔을 때: 접힌 띠가 아니라 창이 서고, 연결이 끝나거나 건너뛰면 설문이 선다 · 앞의 도구를 다시 시작하지 않는다.
@@ -4452,6 +4456,7 @@ t("TL3E ★ 끝 흐름의 어느 장에서 새로고침해도 같은 장이 같�
   assert.deepEqual(r.channels, f("channels", ["a", "c"]), "★ 새로고침하자 채널 고르기에서 튕기거나 고른 것이 풀렸다");
   assert.deepEqual(r.saved, { enabled: true, channels: "a c" }, "★ 되살린 선택과 다른 채널을 저장했다");
   assert.deepEqual(r.tools, f("tools", [], ["app:notion"], true), "★ 새로고침하자 도구 고르기에서 튕기거나 고른 것이 풀렸다");
+  assert.deepEqual(r.toolsCut, { stage: "tools", same: true, tl: ["app:notion"], left: 0 }, "★ 새로고침하다 앱 상태 답이 한 번 끊기자 도구 목록이 예비 이름으로 바뀌었다");
   assert.deepEqual(r.toolsOn, { ...f("tools", [], [], true), off: true }, "★ 이미 연결된 도구를 다시 연결하려 한다");
   assert.deepEqual([r.survey, r.slack], [f("survey"), f("slack")], "★ 새로고침하자 사원증부터 다시 돈다");
   assert.deepEqual([r.other.stage, r.broken.stage], ["card", "card"]);
