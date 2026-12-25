@@ -4325,7 +4325,10 @@ async function PAGE_MAIN() {
     await mount("onboarding", { drive: D, admin: true }); await sleep(300); await introGo();
     await press(q('.cnh-tpick-c[data-ai="codex"]'), 600);
     srv.codex = true; window.dispatchEvent(new Event("focus")); await sleep(2500);
-    const r = { end: teamFace().end, runs: teamRuns(at), starts: D.start.length, guides: (srv.authzCalls || []).length };
+    const r = { end: teamFace().end, names: faceNow().names, runs: teamRuns(at), starts: D.start.length, guides: (srv.authzCalls || []).length };
+    //  입사 카드에서 화면을 새로 열었다 — 적어 둔 차례가 없는 기기라 서버의 말로 다시 선다.
+    srv.team = { ...srv.team, done: true, mine: true };
+    await mount("onboarding", { drive: mkDriveP(), admin: true }); await sleep(1500); r.back = faceNow();
     srv = base(); return r;
   });
   await step("tl8late", async () => {
@@ -4727,6 +4730,7 @@ t("TL8c ★ AI 로그인이 끝나면 앱 추가를 건너뛰고 리브가 들�
   assert.deepEqual(e.runs, [{ external_ack: true }]);
   assert.deepEqual([d.runs, d.starts, d.guides], [[{ external_ack: true }], 0, 0], "★ 가입하며 앱을 추가한 사람의 리브 칸을 AI 에 맡기거나 앱 추가를 또 청했다");
   assert.match(String(d.end), /^축하합니다! 리브가 .+에 입사했어요$/);
+  assert.deepEqual([d.names, d.back.names, d.back.end], [["슬랙 앱 추가", "AI 계정", "리브 초대"], d.names, d.end], "★ 입사 카드에서 새로 열면 단계의 순서가 뒤집힌다");
 });
 t("TL8d ★ 설치가 늦게 끝나도 하던 로그인은 그대로다 — 다음 전환 때 앱 추가를 건너뛴다", () => {
   const r = got("tl8late");

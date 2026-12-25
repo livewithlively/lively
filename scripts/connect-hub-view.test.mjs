@@ -1765,6 +1765,11 @@ t("TL5T ★ 슬랙이 먼저 끝난 차례인가 — 로그인 칸은 있고 슬
   const L = { key: "login:claude", kind: "login" }, S = { key: "app:slack", kind: "app" }, A = { key: "agent:slack", kind: "agent" }, N = { key: "app:notion", kind: "app" };
   assert.deepEqual([[L, A], [L, S, A], [S, A], [A], [L, A, N], [A, L, N], [L, S], [L], []].map((p) => f(p)), [true, false, false, false, true, false, false, false, false]);
   assert.equal(f([L, A, S]), true, "리브 칸 뒤의 슬랙은 도구의 칸이다");
+  //  로그인 칸이 없는 차례 — 이미 로그인했거나, 다 끝난 뒤(입사 카드) 화면을 새로 열었다. 서버의 말을 리브 칸에 달아 같은 순서를 지킨다.
+  const both = { installed: true, signup: true }, done = { ...TL_ON, done: true, mine: true };
+  assert.equal(f(TV().teamLandingPlan({ ...TL_ON, slack_app: both }, TL_AI({ claude: { central: true } }), TL_SLACK(), { directOk: true })), true, "★ 이미 로그인한 사람의 순서가 뒤집힌다");
+  assert.equal(f(TV().teamEndPlan({ ...done, slack_app: both }, false)), true, "★ 입사 카드에서 새로 열면 순서가 뒤집힌다");
+  for (const app of [{ installed: true }, { signup: true }, undefined]) assert.equal(f(TV().teamEndPlan({ ...done, slack_app: app }, false)), false, JSON.stringify(app));
 });
 t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   const it = TV().teamLandingPlan(TL_ON, TL_AI({ claude: { central: true } }), null, { directOk: true })[0];

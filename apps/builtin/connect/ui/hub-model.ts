@@ -584,7 +584,7 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
  *  ownRoute — (앱 칸 · #6749) 라이블리 자신의 길(라이블리 앱 · 토큰)이 이어져야 끝이다. 같은 앱이 AI 계정으로만 이어진 것은 끝으로 치지 않는다.
  *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인).
  */
-export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git' | 'agent'; label: string; icon: string; from?: string; way?: 'direct'; unifiedSlack?: true; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; askVia?: true; ownRoute?: true; via?: { provider: AppAiProvider; tileKey: string } }
+export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git' | 'agent'; label: string; icon: string; from?: string; way?: 'direct'; unifiedSlack?: true; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; askVia?: true; ownRoute?: true; slackFirst?: true; via?: { provider: AppAiProvider; tileKey: string } }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -951,15 +951,24 @@ export function teamLandingPlan(view: unknown,
   }
   //  라이블리 자신의 길로 잰다 — 슬랙이 내 Claude 에만 이어져 있으면 Lively 앱은 아직 추가하지 않은 것이다.
   const own = slack?.own;
-  const app = (view as { slack_app?: { installed?: unknown; signup?: unknown } }).slack_app;
-  if (slack && !(app?.installed === true && app.signup === true) && (own ? !own.linked : !slack.linked && slack.tone !== 'on')) {
+  const signed = signedWithSlack(view);
+  if (slack && !signed && (own ? !own.linked : !slack.linked && slack.tone !== 'on')) {
     const unified = (view as { slack_app?: { unified?: boolean } }).slack_app?.unified === true;
     const mark = own ? { ownRoute: true as const } : {};
     plan.push((own ? own.direct : slack.direct) && o.directOk ? { key: slack.key, kind: 'app', label: slack.label, icon: slack.icon, way: 'direct', ...mark, ...(unified ? { unifiedSlack: true } : {}) }
       : { key: slack.key, kind: 'app', label: slack.label, icon: slack.icon, ...mark });
   }
-  plan.push({ key: TEAM_AGENT_ITEM_KEY, kind: 'agent', label: TEAM_AGENT_ITEM_LABEL, icon: 'slack' });
+  plan.push(teamAgentItem(signed));
   return plan;
+}
+/** 가입하면서 슬랙에 앱까지 추가한 사람인가(#6783) — 서버가 두 가지를 함께 말할 때만이다. */
+function signedWithSlack(view: unknown): boolean {
+  const app = (view as { slack_app?: { installed?: unknown; signup?: unknown } } | null)?.slack_app;
+  return app?.installed === true && app.signup === true;
+}
+/** 리브 칸 — 가입하며 슬랙을 먼저 끝낸 사람의 칸에는 그 표시를 단다(로그인 칸이 없는 차례에서도 같은 순서로 보이게). */
+function teamAgentItem(signed: boolean): PlanItem {
+  return { key: TEAM_AGENT_ITEM_KEY, kind: 'agent', label: TEAM_AGENT_ITEM_LABEL, icon: 'slack', ...(signed ? { slackFirst: true as const } : {}) };
 }
 /**
  * (순수) 끝난 팀 차례 — 리브는 이미 들어왔는데 그 사람이 끝 흐름(사원증 ~ 슬랙에서 부르기)을 아직 마치지 않았다. 이 기기에 적어 둔 자리가 있거나(spot) 서버가
@@ -967,7 +976,7 @@ export function teamLandingPlan(view: unknown,
  */
 export function teamEndPlan(view: unknown, spot: boolean): PlanItem[] {
   const v = view && typeof view === 'object' ? view as { on?: unknown; done?: unknown; mine?: unknown } : {};
-  return v.on === true && v.done === true && (spot || v.mine === true) ? [{ key: TEAM_AGENT_ITEM_KEY, kind: 'agent', label: TEAM_AGENT_ITEM_LABEL, icon: 'slack' }] : [];
+  return v.on === true && v.done === true && (spot || v.mine === true) ? [teamAgentItem(signedWithSlack(view))] : [];
 }
 /**
  * (순수) 이 칸은 끝 흐름에서 고른 도구의 칸인가 — 차례에서 리브 칸 **뒤에** 선 칸이면 그렇다(앱 · 데이터베이스 · 저장소와 그 앞의 로그인 · 승인).
@@ -978,11 +987,12 @@ export function teamToolItem(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>
   return at >= 0 && plan.findIndex((x) => x.key === key) > at;
 }
 /**
- * (순수) 슬랙이 AI 로그인보다 먼저 끝나 있던 차례인가(#6783) — 리브 칸 앞에 로그인 칸은 있고 슬랙 칸은 없다. 그러면 화면은 슬랙을 끝난 일로 맨 앞에 두고 AI 계정을 센다.
+ * (순수) 슬랙이 AI 로그인보다 먼저 끝나 있던 차례인가(#6783) — 리브 칸에 그 표시(slackFirst)가 있거나, 리브 칸 앞에 로그인 칸은 있고 슬랙 칸은 없다. 그러면 화면은 슬랙을 끝난 일로 맨 앞에 두고 AI 계정을 센다.
  *  차례에서 읽으므로 화면을 새로 열어도 · 로그인에 실패해도 같은 답이다. 로그인하는 도중에 슬랙이 끝난 차례는 슬랙 칸이 있으니 아니다(보던 순서를 바꾸지 않는다).
  */
-export function teamSlackFirst(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>): boolean {
+export function teamSlackFirst(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind' | 'slackFirst'>>): boolean {
   const at = plan.findIndex((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
+  if (at >= 0 && plan[at].slackFirst === true) return true;   // 로그인 칸이 없는 차례(이미 로그인했다 · 끝난 뒤 새로 열었다)
   const core = plan.slice(0, Math.max(0, at));
   return core.some((x) => x.kind === 'login') && !core.some((x) => x.kind === 'app');
 }
