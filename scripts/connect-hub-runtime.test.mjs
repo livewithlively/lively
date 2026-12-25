@@ -267,6 +267,7 @@ async function PAGE_MAIN() {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     calls.push({ p, post, body: post ? String(init.body || "") : "" });
     //  (#5999) 로그아웃할 수 있나(canLogout)는 서버가 준다 — 로그인된 내 계정일 때만 참(srv.canLogout 을 켠 장면에서만 싣는다).
+    if (p === "/api/ui/me/ai-accounts" && srv.aiDown > 0) { srv.aiDown--; return J({ error: "Gateway Timeout" }, 504); }
     if (p === "/api/ui/me/ai-accounts" && srv.deviceReadFails) return J({}, 503);
     if (p === "/api/ui/me/ai-accounts") return J({ accounts: srv.noAi ? [] : [
       { key: "claude", label: "Claude Code", installed: true, loggedIn: srv.claude, ...(srv.canLogout ? { canLogout: srv.claude === true, scope: "isolated", where: "내 홈" } : {}),
@@ -402,6 +403,9 @@ async function PAGE_MAIN() {
       if (srv.teamRunAns.done) srv.team = { ...srv.team, done: true, can_run: false };
       return J(srv.teamRunAns);
     }
+    //  srv.teamDown · srv.aiDown 이 남은 수만큼 실패한다(서버가 잠깐 멈췄다 — QA 실측 2026-12-25).
+    if (p === "/api/ui/me/team-onboarding") srv.teamAsks = (srv.teamAsks || 0) + 1;
+    if (p === "/api/ui/me/team-onboarding" && srv.teamDown > 0) { srv.teamDown--; return J({ error: "Gateway Timeout" }, 504); }
     if (p === "/api/ui/me/team-onboarding") return srv.team === "404" ? J({ error: "없는 주소" }, 404) : J(srv.team || { on: false });
     //  느린 서버 — 처음 설정 진행 · 자료 정리 자리가 오래 걸린다(실측 3초 · 1초). 풀어 줄 때까지 답하지 않는다.
     if (srv.hang && (p === "/api/ui/me/headless" || (p === W && !post))) await srv.hang;
@@ -446,7 +450,7 @@ async function PAGE_MAIN() {
     if (HUB.resetHubUpload && !o.keepUp) HUB.resetHubUpload();
     try { if (o.first || mode === "onboarding") localStorage.removeItem("lively_ob_done"); else localStorage.setItem("lively_ob_done", "1"); } catch (_) { /* */ }
     document.getElementById("toasts").replaceChildren();
-    me(!!o.admin); HUB.state.me.welcome_pending = !!(o.first || mode === "onboarding"); if (o.userId) HUB.state.me.userId = o.userId; window.livelyDesktop = o.desk || undefined; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
+    me(!!o.admin); HUB.state.me.welcome_pending = !!(o.first || mode === "onboarding"); if (o.userId) HUB.state.me.userId = o.userId; if (o.teamFirst) HUB.state.me.team_first_run = true; window.livelyDesktop = o.desk || undefined; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
     host = document.createElement("div"); document.getElementById("root").append(host);
     const log = { done: 0 };
     cur = HUB.renderConnectHub(host, { mode, noticeSid: o.noticeSid, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login ?? o.central ?? null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
@@ -4164,6 +4168,19 @@ async function PAGE_MAIN() {
     localStorage.removeItem("lively_team_slack_ack"); srv = base();
     return { reopened, set, noLogin, fail, again, saved, afterSkip, last };
   });
+  //  tl0r — (#6783 · 원준 2026-12-25 «온보딩 도중에 새로고침하니까 여전히 가져오기로 빠지는데») 켜질 때 서버가 잠깐 실패해도 온보딩 창이 선다.
+  await step("tl0r", async () => {
+    const until = async (f, n = 240) => { for (let i = 0; i < n && !f(); i++) await sleep(25); await sleep(120); };
+    const one = async (o, team = true) => {
+      const D = mkDriveP(); srv = base(); srv.claude = false; srv.codex = false; srv.team = TEAM_ON; Object.assign(srv, o);
+      localStorage.removeItem("lively_team_end");
+      await mount("onboarding", { drive: D, admin: true, teamFirst: team }); await until(() => vis(".cnh-sheet"), team && srv.team !== "404" ? 240 : 60);
+      return { sheet: vis(".cnh-sheet"), plan: HUB.hubRunSnapshot ? null : qa(".cnh-tp[data-key], .cnh-plan-i[data-key]").map((x) => x.dataset.key), asks: srv.teamAsks || 0 };
+    };
+    try {
+      return { fine: await one({}), team: await one({ teamDown: 2 }), status: await one({ aiDown: 1 }), old: await one({ team: "404" }), other: await one({ teamDown: 2 }, false) };
+    } finally { srv = base(); me(true); }
+  });
   //  tl3e — (#6783 · 원준 2026-12-25 «중간에 새로고침을 하든 이상하게 나가지든 그 다음 플로우도 문제 없게») 끝 흐름 어느 장에서 화면이 새로 서도 같은 장 · 같은 선택이다.
   await step("tl3e", async () => {
     const KEY2 = "lively_team_end"; const who = String(location.host) + ":" + String(HUB.state.me.userId || "");
@@ -4384,6 +4401,14 @@ t("TL3C ★ 채널을 이미 정했거나 내 슬랙 로그인이 없으면 묻�
   assert.deepEqual(r.saved, [{ enabled: true, channels: "" }], "★ 모두 골랐으면 범위를 비워 저장한다");
   assert.deepEqual([r.afterSkip, r.last], ["survey", { stage: "slack", go: "슬랙 열기" }], "도구를 고르지 않으면 평소의 마지막 장이다");
   assert.equal(r.reopened, "survey", "★ 도구 연결을 시작한 뒤 창을 다시 열었는데 사원증부터 다시 돈다");
+});
+t("TL0R ★ 켜질 때 서버가 잠깐 실패해도 팀 온보딩 창이 선다 — 가져오기 화면으로 나가지 않는다 · 옛 서버와 그 밖의 사람은 종전 그대로", () => {
+  const r = got("tl0r");
+  assert.equal(r.fine.sheet, true); assert.equal(r.fine.asks, 1);
+  assert.deepEqual([r.team.sheet, r.team.plan], [true, r.fine.plan], "★ 상태를 한 번 못 읽었다고 가져오기 화면에 남았다");
+  assert.deepEqual([r.status.sheet, r.status.plan], [true, r.fine.plan], "★ AI 계정을 못 읽은 채 로그인 칸이 빠진 차례를 세웠다");
+  assert.deepEqual([r.old.sheet, r.old.asks], [false, 1], "옛 서버에 되풀이해 묻는다");
+  assert.deepEqual([r.other.sheet, r.other.asks], [false, 1], "팀 온보딩이 아닌 사람에게 되풀이해 묻는다");
 });
 t("TL3E ★ 끝 흐름의 어느 장에서 새로고침해도 같은 장이 같은 선택으로 선다 · 남의 자리와 깨진 글은 버린다 · 끝내면 지운다", () => {
   const r = got("tl3e"); const f = (stage, ch = [], tl = [], rows = false) => ({ stage, ch, tl, rows });

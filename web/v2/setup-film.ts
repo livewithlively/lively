@@ -1,9 +1,10 @@
 // The existing onboarding film also covers a returning account's unprepared computer.
 // Its footer has exactly the original three steps; AI installation stays in the import page.
-import { api } from '../core.js';
+import { api, state } from '../core.js';
 import { readComputerState, type ComputerState } from '../lib/computer-rules.js';
 import { teamLandingOn } from '../lib/connect-shared.js';
 import { openWelcomeFilm, WELCOME_FILM } from './welcome-film.js';
+import { onboardingDone } from './welcome-state.js';
 import { filmDue, needsSetupFilm, prepNote, prepReady, prepText, prepView, readFailShown, readPrepProgress, FILM_CLOSED_KEY, PREP_CHECK_MAX_MS, PREP_LONG_MS, PREP_STALL_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
 
 interface ComputerBridge {
@@ -177,6 +178,17 @@ function openWithPrep(prep: Prep, goToImport: boolean): boolean {
 }
 export function openSetupFilm(): boolean { return openWithPrep(watchPrep(), false); }
 
+/**
+ * (#6783) 리브는 들어왔는데 처음 설정이 아직 끝나지 않은 사람 — 사원증부터 «슬랙에서 부르기» 까지의 장이 남았다. 이때 새로고침하면 영상이 그 창 위에 겹쳐 떴다(QA 실측 2026-12-25).
+ *  서버가 늦어 못 읽었으면(null) whoami 의 사실로 정한다 — 팀 온보딩으로 처음 설정을 하는 중이면 띄우지 않는다(영상은 다음에도 볼 수 있다).
+ */
+function teamEnding(team: unknown): boolean {
+  const me = state.me as { welcome_done?: unknown; first_run?: unknown; team_first_run?: unknown } | null | undefined;
+  if (onboardingDone() || me?.welcome_done === true) return false;
+  if (team === null) return me?.first_run === true && me.team_first_run === true;
+  return (team as { mine?: unknown }).mine === true;
+}
+
 let checked = false;
 /** Same film, also for a previously onboarded account on a computer that still needs preparing. */
 export async function maybeOpenSetupFilm(wsSwitched = false): Promise<void> {
@@ -196,7 +208,7 @@ export async function maybeOpenSetupFilm(wsSwitched = false): Promise<void> {
     let teamTimer: ReturnType<typeof setTimeout> | undefined;
     const team = await Promise.race([api('/api/ui/me/team-onboarding').catch(() => null), new Promise<null>((r) => { teamTimer = setTimeout(() => r(null), 1500); })]);
     clearTimeout(teamTimer);
-    if (teamLandingOn(team)) { prep.stop(); return; }
+    if (teamLandingOn(team) || teamEnding(team)) { prep.stop(); return; }
   }
   if (prep.needsSetup()) {
     let closed: string | null = null;

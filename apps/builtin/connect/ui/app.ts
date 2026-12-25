@@ -255,6 +255,8 @@ if (typeof window !== 'undefined') {
 }
 const planOver = (): boolean => !RUN.approvalCheck && RUN.plan.length > 0 && RUN.plan.every((i) => RUN.done.has(i.key) || RUN.skipped.has(i.key));
 const planLive = (): boolean => RUN.plan.length > 0 && !planOver();
+/** 팀 온보딩의 상태를 못 읽었을 때 다시 묻기까지의 틈 — 모두 합쳐 30초쯤이다. 그동안 앱이 켜질 때의 덮개(web/v2/team-boot.ts)가 화면을 가린다. */
+const TEAM_ASK_WAITS = [600, 1200, 2500, 4000, 5000, 5000, 6000, 6000];
 /** 가져오는 동안 칸 상태를 다시 읽는 간격. */
 export const HUB_POLL_MS = 8000;
 /** (#5999) 가져오기 창이 떠 있는 동안 도우미의 말을 읽는 간격. */
@@ -4086,8 +4088,19 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (teamLandingAsked || gone || !drive || !onb || !firstRun || planLive()) return;
     teamLandingAsked = true;
     let view: unknown = null;
-    try { view = await api('/api/ui/me/team-onboarding'); } catch (_) { return; }   // 옛 서버(404) · 잠깐 끊김 — 종전 화면 그대로
-    if (gone || !groups || planLive() || modalOpen) return;
+    //  (#6783 · 원준 2026-12-25 «온보딩 도중에 새로고침하니까 여전히 가져오기로 빠지는데») 서버가 잠깐 늦거나 실패한 것과 «대상이 아님» 은 다르다 — 팀 온보딩으로 온 사람이면 읽힐 때까지
+    //   다시 묻는다. AI 계정이나 앱을 못 읽은 채 차례를 세우면 그 칸이 빠지므로 그것도 다시 읽는다. 옛 서버(404)와 그 밖의 사람은 종전 화면 그대로다.
+    const mine = (state.me as { team_first_run?: unknown } | null | undefined)?.team_first_run === true;
+    for (let n = 0; ; n++) {
+      let read = false;
+      try { view = await api('/api/ui/me/team-onboarding'); read = true; } catch (e) { if ((e as { status?: unknown } | null)?.status === 404) return; }
+      if (gone || !groups || planLive() || modalOpen) return;
+      if (read && (!mine || [...groups.ai, ...groups.apps].every((t) => t.key !== 'ai:_' && t.key !== 'app:_'))) break;
+      if (!mine || n >= TEAM_ASK_WAITS.length) return;
+      await new Promise((r) => setTimeout(r, TEAM_ASK_WAITS[n]));
+      if (gone) return;
+      if (read) await reloadTiles();
+    }
     const slack = groups.apps.find((t) => t.key === 'app:slack') ?? null;
     const ai = groups.ai.map((t) => (aiList?.row(t.icon)?.loggedIn === true ? { ...t, central: true } : t));
     const plan = teamLandingPlan(view, ai, slack, { directOk: !!drive.page });

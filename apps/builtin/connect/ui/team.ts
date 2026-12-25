@@ -156,10 +156,17 @@ export function teamNoticeCard(onOk: () => void): HTMLElement {
   return el('div', { class: 'cnh-tnotice', role: 'dialog', 'aria-label': C.noticeT },
     el('div', { class: 'cnh-tnotice-c' },
       el('div', { class: 'cnh-tnotice-art', 'aria-hidden': 'true' }, livFace('cnh-liv-lg'),
-        el('span', { class: 'cnh-tnotice-cur' }), el('span', { class: 'cnh-tnotice-btn' })),
+        cursorArt(), el('span', { class: 'cnh-tnotice-btn' })),
       el('b', { class: 'cnh-tnotice-t', text: C.noticeT }),
       ...C.noticeS.map((t) => el('p', { class: 'cnh-tnotice-s', text: t })),
       el('button', { class: 'cnh-tnotice-ok', type: 'button', text: C.noticeOk, onclick: onOk }))) as HTMLElement;
+}
+
+/** 화살표 커서 — 컴퓨터에서 보는 그 모양이다(원준 2026-12-25 «커서가 도형이 웃김»). 끝점은 그림의 왼쪽 위다. */
+function cursorArt(): HTMLElement {
+  const n = el('span', { class: 'cnh-tnotice-cur' }) as HTMLElement;
+  n.innerHTML = '<svg viewBox="0 0 16 22" width="16" height="22" aria-hidden="true"><path d="M1.5 1.5v16.2l3.9-3.6 2.6 6 2.9-1.3-2.6-5.8h5.4z" fill="#15233B" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  return n;
 }
 
 /** 서버가 리브 설치를 마치는 동안의 오른쪽 칸. 리브가 화면을 조작하지 않으므로 빈 브라우저 창을 세우지 않는다(원준 2026-12-23). */
