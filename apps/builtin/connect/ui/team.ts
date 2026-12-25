@@ -232,7 +232,24 @@ export type TeamChannelsSeen = { list: ReadonlyArray<TeamChannel> } | 'skip' | '
 /** 도구 한 칸 — pick: 고를 수 있다 · on: 이미 연결됐다 · off: 지금은 못 고른다. */
 export interface TeamTool { key: string; label: string; sub: string; state: 'pick' | 'on' | 'off'; icon: HTMLElement }
 export interface TeamToolGroup { title: string; items: TeamTool[] }
-export interface TeamEndFlow { node: HTMLElement; stage(): TeamEndStage; go(s: TeamEndStage): void }
+/** 끝 흐름에서 지금 선 자리 — 장 · 고른 채널(null = 아직 목록을 못 읽었다) · 고른 도구. 새로고침해도 같은 자리에 서게 화면이 이 기기에 적는다. */
+export interface TeamEndSpot { stage: TeamEndStage; channels: string[] | null; tools: string[] }
+export interface TeamEndFlow { node: HTMLElement; stage(): TeamEndStage; go(s: TeamEndStage): void; /** 도구 목록이 늦게 왔다 — 도구 장이면 다시 그린다. */ refresh(): void }
+
+const END_STAGES: ReadonlyArray<TeamEndStage> = ['card', 'channels', 'tools', 'survey', 'slack'];
+/** (순수) 자리 → 적는 글. */
+export const packTeamEnd = (who: string, s: TeamEndSpot): string => JSON.stringify({ who, stage: s.stage, channels: s.channels, tools: s.tools });
+/** (순수) 적어 둔 글 → 자리. 남의 것 · 꼴이 틀린 것은 null(처음부터). 옛 판은 사람만 적었다 — 도구를 고른 뒤라는 뜻이라 설문부터다. */
+export function unpackTeamEnd(raw: string | null | undefined, who: string): TeamEndSpot | null {
+  if (!raw) return null;
+  if (raw === who) return { stage: 'survey', channels: null, tools: [] };
+  try {
+    const o = JSON.parse(raw) as { who?: unknown; stage?: unknown; channels?: unknown; tools?: unknown } | null;
+    if (!o || o.who !== who || !END_STAGES.includes(o.stage as TeamEndStage)) return null;
+    const ids = (x: unknown): string[] | null => (Array.isArray(x) && x.every((v) => typeof v === 'string') ? x as string[] : null);
+    return { stage: o.stage as TeamEndStage, channels: ids(o.channels), tools: ids(o.tools) ?? [] };
+  } catch (_) { return null; }
+}
 
 const CHECK = '<svg viewBox="0 0 16 16"><path d="M3.4 8.4l3 3 6.2-6.6"/></svg>';
 /** 검색어로 줄을 거른다 — 낱말이 그대로 든 줄만 남기고, 하나도 없으면 none 을 보인다. */
@@ -247,18 +264,21 @@ function filterRows(rows: ReadonlyArray<HTMLElement>, q: string, none: HTMLEleme
  *  · 채널 — 처음에는 모두 골라 둔다(서버가 연결 직후 공개 채널을 모으기 시작하므로 그것이 지금 상태다). 모두면 null 로 저장한다(나중에 생긴 채널도 읽는다).
  *    고를 것이 없으면 이 장은 서지 않는다. 못 읽었으면 까닭과 [다시 불러오기] · [건너뛰기] 를 낸다.
  *  · 도구 — 가져오기 화면의 줄 그대로다. [연결하기] 를 누르면 같은 창에서 이어서 연결한다(connect). 다 끝나면 설문부터 이어진다(원준 2026-12-23).
+ *  · 자리(장 · 고른 채널 · 고른 도구)는 바뀔 때마다 moved 로 알린다 — 화면이 적어 두고 spot 으로 돌려주면 새로고침해도 같은 장이 같은 선택으로 선다(원준 2026-12-25).
  *  · 설문은 누르면 바로 넘어간다(확인 단추 없음). 저장이 실패해도 넘어간다 — 설문 때문에 사람을 붙잡지 않는다.
  */
 export function teamEndFlow(o: {
-  ws: string; date?: Date; survey(id: string, label: string): void; close(): void; connect?(picks: string[]): Promise<unknown>; start?: TeamEndStage;
+  ws: string; date?: Date; survey(id: string, label: string): void; close(): void; connect?(picks: string[]): Promise<unknown>; spot?: TeamEndSpot | null; moved?(s: TeamEndSpot): void;
   channels?: { load(): Promise<TeamChannelsSeen>; save(ids: string[] | null): Promise<void> };
   tools?(): TeamToolGroup[];
 }): TeamEndFlow {
   const C = TEAM_UI_COPY;
-  let stage: TeamEndStage = o.start ?? 'card';
+  let stage: TeamEndStage = o.spot?.stage ?? 'card';
   let seen: TeamChannelsSeen | 'loading' = o.channels ? 'loading' : 'skip';
   const chosen = new Set<string>();   // 고른 채널
-  const tools = new Set<string>();    // 고른 도구
+  let kept: ReadonlyArray<string> | null = o.spot?.channels ?? null;   // 지난번에 고른 채널 — 목록이 오면 그대로 되살린다
+  const tools = new Set<string>(o.spot?.tools ?? []);    // 고른 도구
+  const moved = (): void => { try { o.moved?.({ stage, channels: typeof seen === 'object' ? [...chosen] : kept ? [...kept] : null, tools: [...tools] }); } catch (_) { /* 저장 차단 — 이번 화면에서만 기억한다 */ } };
   const node = el('div', { class: 'cnh-tend' }) as HTMLElement;
   const col = (...kids: unknown[]): HTMLElement => el('div', { class: 'cnh-tend-col' }, ...kids) as HTMLElement;
   const art = (kind: string, ...kids: unknown[]): HTMLElement => el('div', { class: 'cnh-tart', 'data-art': kind, 'aria-hidden': 'true' }, ...kids) as HTMLElement;
@@ -276,7 +296,7 @@ export function teamEndFlow(o: {
     seen = 'loading';
     void o.channels.load().catch(() => 'fail' as const).then((r) => {
       seen = r !== 'skip' && r !== 'fail' && !r.list.length ? 'skip' : r;
-      if (seen !== 'skip' && seen !== 'fail') { chosen.clear(); for (const c of (seen as { list: ReadonlyArray<TeamChannel> }).list) chosen.add(c.id); }
+      if (seen !== 'skip' && seen !== 'fail') { chosen.clear(); for (const c of (seen as { list: ReadonlyArray<TeamChannel> }).list) if (!kept || kept.includes(c.id)) chosen.add(c.id); kept = null; }
       if (stage === 'channels') { if (seen === 'skip') go(after('channels')); else paint(); }
     });
   }
@@ -298,7 +318,7 @@ export function teamEndFlow(o: {
     const rows = list.map((c) => {
       const r = el('button', { class: 'cnh-tpk-r', type: 'button', role: 'checkbox', 'data-id': c.id, 'data-find': c.label.toLowerCase() },
         el('b', { text: c.label }), el('span', { text: c.hint ?? '' }), box()) as HTMLButtonElement;
-      r.onclick = () => { if (chosen.has(c.id)) chosen.delete(c.id); else chosen.add(c.id); sync(); };
+      r.onclick = () => { if (chosen.has(c.id)) chosen.delete(c.id); else chosen.add(c.id); sync(); moved(); };
       return r;
     });
     const live = (): HTMLButtonElement[] => rows.filter((r) => !r.hidden);
@@ -312,7 +332,7 @@ export function teamEndFlow(o: {
     };
     const q = find(C.chFind);
     q.oninput = () => { filterRows(rows, q.value, none); sync(); };
-    all.onclick = () => { const vis = live(); const want = !vis.every((r) => chosen.has(r.dataset.id!)); for (const r of vis) if (want) chosen.add(r.dataset.id!); else chosen.delete(r.dataset.id!); sync(); };
+    all.onclick = () => { const vis = live(); const want = !vis.every((r) => chosen.has(r.dataset.id!)); for (const r of vis) if (want) chosen.add(r.dataset.id!); else chosen.delete(r.dataset.id!); sync(); moved(); };
     const later = skip(); later.hidden = true;   // 저장이 막혔을 때만 — 그 밖에는 [계속] 하나다
     go1.onclick = () => {
       go1.disabled = true; go1.textContent = C.chSaving; err.hidden = true;
@@ -340,7 +360,7 @@ export function teamEndFlow(o: {
         const pick = t.state === 'pick';
         const b = el('button', { class: 'cnh-ttl-c', type: 'button', role: pick ? 'checkbox' : null, 'data-key': t.key, 'data-state': t.state, disabled: pick ? null : true, 'data-find': `${t.label} ${t.sub}`.toLowerCase(),
           'aria-checked': pick ? String(tools.has(t.key)) : null }, t.icon, el('b', { text: t.label }), el('span', { text: t.sub }), pick ? box() : null) as HTMLButtonElement;
-        if (pick) b.onclick = () => { if (tools.has(t.key)) tools.delete(t.key); else tools.add(t.key); b.setAttribute('aria-checked', String(tools.has(t.key))); sync(); };
+        if (pick) b.onclick = () => { if (tools.has(t.key)) tools.delete(t.key); else tools.add(t.key); b.setAttribute('aria-checked', String(tools.has(t.key))); sync(); moved(); };
         return b;
       });
       return { items, node: el('section', { class: 'cnh-ttl-g' }, el('p', { class: 'cnh-ttl-t', text: g.title }), el('div', { class: 'cnh-ttl' }, ...items)) as HTMLElement };
@@ -387,8 +407,9 @@ export function teamEndFlow(o: {
         dots()));
     }
   }
-  function go(s: TeamEndStage): void { stage = s; paint(); }
+  function go(s: TeamEndStage): void { stage = s; paint(); moved(); }
+  function refresh(): void { if (stage === 'tools' && !node.querySelector('.cnh-ttl-c')) paint(); }
   readChannels();   // 사원증을 보는 동안 미리 읽는다
   paint();
-  return { node, stage: () => stage, go };
+  return { node, stage: () => stage, go, refresh };
 }

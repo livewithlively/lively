@@ -396,7 +396,9 @@ async function PAGE_MAIN() {
     //  (#6584) 팀 랜딩 온보딩 상태 — srv.team 이 답을 정한다(없으면 대상 아님 · "404" 면 이 창구를 모르는 옛 서버).
     //  (#6584) 온보딩 도구 — srv.teamRunAns 가 답이다(없으면 거절). 끝났다고 답하면 상태도 끝난 것으로 바꾼다.
     if (post && p === "/api/ui/org/team-onboarding/run") {
+      srv.teamRuns = (srv.teamRuns || 0) + 1;
       if (!srv.teamRunAns) return J({ error: "리브 앱을 설치해 주세요" }, 409);
+      if (srv.teamRunAns.hang) return new Promise(() => {});
       if (srv.teamRunAns.done) srv.team = { ...srv.team, done: true, can_run: false };
       return J(srv.teamRunAns);
     }
@@ -4162,6 +4164,55 @@ async function PAGE_MAIN() {
     localStorage.removeItem("lively_team_slack_ack"); srv = base();
     return { reopened, set, noLogin, fail, again, saved, afterSkip, last };
   });
+  //  tl3e — (#6783 · 원준 2026-12-25 «중간에 새로고침을 하든 이상하게 나가지든 그 다음 플로우도 문제 없게») 끝 흐름 어느 장에서 화면이 새로 서도 같은 장 · 같은 선택이다.
+  await step("tl3e", async () => {
+    const KEY2 = "lively_team_end"; const who = String(location.host) + ":" + String(HUB.state.me.userId || "");
+    const D = mkDriveP();
+    const face = () => ({ stage: q(".cnh-tend")?.dataset.stage ?? null, ch: qa('.cnh-tpk-r[aria-checked="true"]').map((x) => x.dataset.id), tl: qa('.cnh-ttl-c[aria-checked="true"]').map((x) => x.dataset.key), rows: qa(".cnh-ttl-c").length > 0 });
+    const until = async (f, n = 200) => { for (let i = 0; i < n && !f(); i++) await sleep(25); await sleep(120); };
+    const again = async (o) => { await mount("onboarding", { drive: D, admin: true, keepRun: true, ...(o || {}) }); await until(() => q(".cnh-tend")); return face(); };
+    try {
+      localStorage.removeItem(KEY2);
+      srv = base(); srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a));
+      srv.team = { ...TEAM_ON, slack_app: { installed: true, unified: true } }; srv.teamRunAns = { done: true };
+      srv.chans = [{ id: "a", label: "#a" }, { id: "b", label: "#b" }, { id: "c", label: "#c" }];
+      me(true); localStorage.setItem("lively_team_slack_ack", who);
+      await mount("onboarding", { drive: D, admin: true }); await until(() => q(".cnh-tend"));
+      const card = await again();
+      q('.cnh-tend-go[data-act="next"]').click(); await sleep(120);
+      q('.cnh-tpk-r[data-id="b"]').click(); await sleep(20);
+      const channels = await again();
+      q('.cnh-tend-go[data-act="next"]').click(); await sleep(150);
+      const saved = (srv.chanSaves || []).slice(-1)[0]; srv.chanSet = "a c";
+      q('.cnh-ttl-c[data-key="app:notion"]').click(); await sleep(20);
+      const tools = await again();
+      q('.cnh-tend-skip[data-act="skip"]').click(); await sleep(60);
+      const survey = await again();
+      q(".cnh-tend-skip").click(); await sleep(60);
+      const slack = await again();
+      //  남의 자리 · 깨진 글은 처음부터 선다.
+      localStorage.setItem(KEY2, JSON.stringify({ who: "other", stage: "slack", channels: null, tools: [] })); const other = await again();
+      localStorage.setItem(KEY2, "{"); const broken = await again();
+      //  끝내면 지운다 — 다음 팀 차례가 마지막 장에서 시작하지 않는다.
+      localStorage.setItem(KEY2, JSON.stringify({ who, stage: "slack", channels: null, tools: [] })); await again();
+      const noOut = (e) => { if (e.target.closest?.('a[href^="slack:"]')) e.preventDefault(); }; document.addEventListener("click", noOut, true);
+      q('.cnh-tend-go[data-act="slack"]').click(); await until(() => localStorage.getItem(KEY2) === null, 80); document.removeEventListener("click", noOut, true);
+      const left = localStorage.getItem(KEY2);
+      //  차례가 이 기기에 없다(하루 넘게 지났다 · 다른 컴퓨터) — 서버가 끝났다고 답한다. 적어 둔 자리가 있거나 끝낸 본인이면 이어 보이고, 나중에 온 사람에게는 세우지 않는다. 다시 맡기지도 않는다.
+      const bare = async (o, spot) => {
+        localStorage.removeItem(KEY2); if (spot) localStorage.setItem(KEY2, JSON.stringify({ who, stage: "survey", channels: null, tools: [] }));
+        srv.team = { ...TEAM_ON, done: true, can_run: false, slack_app: { installed: true, unified: true }, ...o }; const D2 = mkDriveP(); const runs = srv.teamRuns || 0;
+        await mount("onboarding", { drive: D2, admin: true }); await sleep(500);
+        return [q(".cnh-tend")?.dataset.stage ?? null, vis(".cnh-sheet"), D2.start.length, (srv.teamRuns || 0) - runs];
+      };
+      const lost = { spot: await bare({ mine: false }, true), mine: await bare({ mine: true }, false), guest: await bare({ mine: false }, false) };
+      //  서버가 마치는 동안 화면이 새로 섰다 — 차례에 리브 칸만 있어도 «들어오는 중» 창이 선다(가져오기 화면이 드러나지 않는다).
+      localStorage.removeItem(KEY2); srv.team = { ...TEAM_ON, slack_app: { installed: true, unified: true } }; srv.teamRunAns = { hang: true }; const runs1 = srv.teamRuns || 0;
+      await mount("onboarding", { drive: mkDriveP(), admin: true }); await sleep(400);
+      const wait = [vis(".cnh-sheet"), q(".cnh-tend")?.dataset.stage ?? null, (srv.teamRuns || 0) - runs1];
+      return { card, channels, saved, tools, survey, slack, other, broken, left, lost, wait };
+    } finally { localStorage.removeItem(KEY2); localStorage.removeItem("lively_team_slack_ack"); document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove()); srv = base(); }
+  });
   //  tl3m — 고른 도구를 맡긴 채 화면을 떠났다 돌아왔을 때: 접힌 띠가 아니라 창이 서고, 연결이 끝나거나 건너뛰면 설문이 선다 · 앞의 도구를 다시 시작하지 않는다.
   await step("tl3m", async () => {
     const realSI = window.setInterval;
@@ -4333,6 +4384,18 @@ t("TL3C ★ 채널을 이미 정했거나 내 슬랙 로그인이 없으면 묻�
   assert.deepEqual(r.saved, [{ enabled: true, channels: "" }], "★ 모두 골랐으면 범위를 비워 저장한다");
   assert.deepEqual([r.afterSkip, r.last], ["survey", { stage: "slack", go: "슬랙 열기" }], "도구를 고르지 않으면 평소의 마지막 장이다");
   assert.equal(r.reopened, "survey", "★ 도구 연결을 시작한 뒤 창을 다시 열었는데 사원증부터 다시 돈다");
+});
+t("TL3E ★ 끝 흐름의 어느 장에서 새로고침해도 같은 장이 같은 선택으로 선다 · 남의 자리와 깨진 글은 버린다 · 끝내면 지운다", () => {
+  const r = got("tl3e"); const f = (stage, ch = [], tl = [], rows = false) => ({ stage, ch, tl, rows });
+  assert.deepEqual(r.card, f("card"));
+  assert.deepEqual(r.channels, f("channels", ["a", "c"]), "★ 새로고침하자 채널 고르기에서 튕기거나 고른 것이 풀렸다");
+  assert.deepEqual(r.saved, { enabled: true, channels: "a c" }, "★ 되살린 선택과 다른 채널을 저장했다");
+  assert.deepEqual(r.tools, f("tools", [], ["app:notion"], true), "★ 새로고침하자 도구 고르기에서 튕기거나 고른 것이 풀렸다");
+  assert.deepEqual([r.survey, r.slack], [f("survey"), f("slack")], "★ 새로고침하자 사원증부터 다시 돈다");
+  assert.deepEqual([r.other.stage, r.broken.stage], ["card", "card"]);
+  assert.equal(r.left, null, "★ 끝낸 뒤에도 자리가 남았다");
+  assert.deepEqual(r.lost, { spot: ["survey", true, 0, 0], mine: ["card", true, 0, 0], guest: [null, false, 0, 0] }, "★ 차례를 잃은 본인이 끝 흐름을 못 보거나, 나중에 온 사람에게 섰거나, 끝난 일을 다시 맡겼다");
+  assert.deepEqual(r.wait, [true, null, 1], "★ 리브가 들어오는 동안 새로 연 화면에 가져오기가 드러난다");
 });
 t("TL2UNIFIED 관리자가 앱 추가를 눌러야 자료와 대화를 한 번에 신청한다", () => {
   const r = got("tl2unified");

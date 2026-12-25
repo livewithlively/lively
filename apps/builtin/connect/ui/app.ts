@@ -37,7 +37,7 @@ import {
   hubCounts, hubFinishBody, type HubGroups, hubPane, type HubTile, hubTiles, LOGIN_SUB, loginItem, loginNeed, loginNext, loginReason, loginSeat, loginSkips, needsFix,
   NOTE_SINCE_SLACK_MS, type NoteFeed, noteFeedEmpty, noteFeedNext, noteFeedQuery, PANE_AI, PANE_DB, PANE_GIT, pickable, planFaces, type PlanItem, planItemDone, planNeedsAi,
   planSay, planStepInfo, planStepName, planWantsSeat, PROVIDER_AI, RELOGIN_WHY, runBoard, type RunFace, runNotice, runPlan, SEAT_SUB, seatAtFinish, seatFor,
-  seatReason, skippedDone, SLACK_LOGIN_SWAPS, slackLoginSwap, slackSignInFirst, splitAppRows, stepEndMove, type StepState, takeKeys, takeToken, TEAM_AGENT_ITEM_KEY, teamLandingPlan,
+  seatReason, skippedDone, SLACK_LOGIN_SWAPS, slackLoginSwap, slackSignInFirst, splitAppRows, stepEndMove, type StepState, takeKeys, takeToken, TEAM_AGENT_ITEM_KEY, teamEndPlan, teamLandingPlan,
   teamLandingSkips, teamToolItem, tileFace, welcomeFace,
 } from './hub-model.js';
 import { loadConnectStatus } from './routes.js';
@@ -45,7 +45,7 @@ import { HUB_RUN_TOUCH_MS, type HubRunView, packHubRun, unpackHubRun } from './r
 import { openConnectSession } from './run.js';
 import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan, teamToolSpan } from './team-progress.js';
 import { teamBackdrop } from './team-backdrop.js';
-import { livFace, livWave, TEAM_UI_COPY, type TeamChannelsSeen, teamEndFlow, teamNoticeCard, teamSlackGuide, type TeamToolGroup, teamWaitPanel } from './team.js';
+import { livFace, livWave, TEAM_UI_COPY, packTeamEnd, type TeamChannelsSeen, teamEndFlow, type TeamEndSpot, unpackTeamEnd, teamNoticeCard, teamSlackGuide, type TeamToolGroup, teamWaitPanel } from './team.js';
 import { openUploadFiles } from './upload-files.js';
 
 /** 연결을 세션에 맡기는 데 필요한 것 — 셸이 준다(세션 화면 · 웹 칸은 셸의 부품이다). */
@@ -736,7 +736,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   {
     const lost = !!RUN.sessionId && drive?.exists?.(RUN.sessionId) === false;
     const open = planLive() || (RUN.talk && RUN.plan.length === 0);
-    if (planOver() || (lost && !(drive?.alive && open))) resetHubRun();
+    //  (#6783 · 원준 2026-12-25) 처음 설정 중인 팀 차례는 리브 칸이 끝나도 걷지 않는다 — 끝 흐름(사원증 ~ 슬랙에서 부르기)이 남았다. 걷으면 새로고침 한 번에 일반 가져오기 화면으로 나간다.
+    const ending = firstRun && planOver() && RUN.done.has(TEAM_AGENT_ITEM_KEY);
+    if (ending) { if (lost) RUN.closed = RUN.sessionId; sheet = 'open'; }
+    else if (planOver() || (lost && !(drive?.alive && open))) resetHubRun();
     else if (lost && RUN.closed !== RUN.sessionId && (RUN.seen === RUN.sessionId || Date.now() - RUN.sentAt >= REST_GRACE_MS)) RUN.closed = RUN.sessionId;
   }
   //  가져오는 중이던 차례가 남아 있으면 창은 작게 접힌 채로 선다(탭을 오가도 맨 위 한 줄이 남는다).
@@ -748,7 +751,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   //   그 창에는 로그인 넘김의 [완료] 가 있을 수 있다: 다시 세우지 않으면 사람이 누를 자리가 없고 도우미는 기다리다 멈춘다.
   //   사라진 세션(위에서 걷었다)은 다시 세우지 않는다. 차례가 살아 있으면 띠가 먼저다(위).
   //   닫힌 세션(RUN.closed)이어도 다시 세운다 — 사람이 그만두지 않은 연결이다: 대화 대신 «도우미가 쉬고 있어요» 와 [이어서 하기] 가 선다(restNow).
-  else if (RUN.talk && RUN.sessionId) { sheet = 'open'; help = true; }
+  else if (RUN.talk && RUN.sessionId && sheet !== 'open') { sheet = 'open'; help = true; }
   else RUN.talk = false;
   //  (#6518) 되살린 차례 — 페이지가 내려갈 때 창을 크게 펴 두었으면 크게 다시 세운다(신고 «연결 화면도 닫히고»). 접어 두었으면 띠 그대로다.
   //  (#6783 · 원준 2026-12-24 «작게보기 싹 다 빼버려») 처음 설정 중인 팀 차례는 접힌 모양이 없다 — 돌아와도 창이 그대로 선다.
@@ -1283,7 +1286,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   //  (#6531) 계정을 차례에서 고르는 칸(askVia)도 세션 없이 창을 세운다 — 아웃룩만 고른 사람도 그 물음을 볼 수 있어야 한다. 고른 뒤(asked)에도
   //   도우미가 뜨기까지 몇 초 동안 창이 사라졌다 다시 서지 않게 그 칸을 센다(로그인 · 바로 연결 칸이 차례에 남아 창을 지키는 것과 같다).
   const runOn = (): boolean => !!RUN.sessionId || booting || RUN.flow?.done === true || RUN.plan.some((i) => i.way === 'direct' || i.kind === 'login' || i.kind === 'seat' || i.askVia === true || RUN.asked.has(i.key)
-    || (i.key === TEAM_AGENT_ITEM_KEY && RUN.done.has(i.key)));   // (#6584) 리브 칸을 세션 없이 서버가 마쳤다 — 끝 화면이 설 창이 있어야 한다
+    || i.key === TEAM_AGENT_ITEM_KEY);   // (#6584) 리브 칸은 세션 없이 서버가 마친다 — 마치는 동안 · 마친 뒤 끝 화면이 설 창이 있어야 한다
   /** (#5999) 차례 칸 없이 말만 맡긴 연결이 열려 있나([ChatGPT 로 연결] · [AI에게 부탁하기] · 이 화면이 이어받은 도우미). */
   const talkRun = (): boolean => RUN.talk && RUN.plan.length === 0;
   /**
@@ -2391,6 +2394,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** 다 끝난 창을 닫는다 — 처음 설정 중이면 축하 창 → 처음 설정을 끝내고 홈 + 소개 영상(원준 2026-12-11 «가져오기로 돌려보내지 말고 홈으로»). */
   function closeFinished(): void {
     if (firstRun && !busy && teamRun()) { void teamHome(); return; }
+    if (teamRun()) teamEndDrop();
     sheet = null; help = false; RUN.talk = false; RUN.say = null; RUN.what = ''; RUN.said = null; RUN.flow = null; paint();
     if (firstRun && !busy) void finish(false);
     else openNextLogin();
@@ -2402,7 +2406,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   async function teamHome(): Promise<void> {
     const shut = (): void => { sheet = null; help = false; RUN.talk = false; RUN.say = null; RUN.what = ''; RUN.said = null; RUN.flow = null; };
     await finish(false, () => { shut(); paint(); });
-    if (!firstRun) shut();   // 홈으로 떠났다 — 다시 와도 끝난 창이 서지 않는다
+    if (!firstRun) { shut(); teamEndDrop(); }   // 홈으로 떠났다 — 다시 와도 끝난 창이 서지 않는다
   }
   /* ── (#6584 원준 2026-12-23) 팀 랜딩 끝 흐름의 채널 · 도구 고르기 — 화면은 team.ts, 읽고 쓰는 것은 가져오기의 것 그대로다. ── */
   /** 모을 채널 목록. 이미 채널을 정해 두었으면(AI 가 대화로 물었다 · 다시 열었다) 또 묻지 않는다. */
@@ -2428,9 +2432,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     };
     return [{ title: HUB_COPY.sApps, items: groups.apps.map(item) }, { title: HUB_COPY.sCode, items: groups.code.map(item) }, { title: HUB_COPY.sDb, items: groups.db.map(item) }];
   }
-  /** 끝 흐름에서 도구까지 골랐나 — 이 기기 · 이 사람. 도구를 연결하는 동안 새로고침해도, 끝나면 사원증이 아니라 설문부터 이어진다. */
+  /** 끝 흐름에서 선 자리 — 이 기기 · 이 사람. 새로고침 · 앱을 껐다 켜기 뒤에도 같은 장이 같은 선택으로 선다. 도구를 연결하는 동안은 설문으로 적는다(끝나면 설문부터 이어진다). */
   const TEAM_END_STORE = 'lively_team_end';
-  const teamEndSeen = (): boolean => { try { return localStorage.getItem(TEAM_END_STORE) === hubWho(); } catch (_) { return false; } };
+  const teamEndSpot = (): TeamEndSpot | null => { try { return unpackTeamEnd(localStorage.getItem(TEAM_END_STORE), hubWho()); } catch (_) { return null; } };
+  const teamEndKeep = (s: TeamEndSpot): void => { try { localStorage.setItem(TEAM_END_STORE, packTeamEnd(hubWho(), s)); } catch (_) { /* 비치명 */ } };
+  const teamEndDrop = (): void => { try { localStorage.removeItem(TEAM_END_STORE); } catch (_) { /* 비치명 */ } };
   /**
    * 끝 흐름에서 고른 도구를 같은 창에서 이어 연결한다(원준 2026-12-23 «109번 창 저런 데로 보내지 말고 그 연결을 저 창 위에서 하면서 보여주는 게 맞다»).
    *  차례를 새로 세우지 않고 리브 칸 뒤에 덧붙인다 — 팀 차례(teamRun)와 끝 흐름(teamEnd)이 살아 있어, 다 끝나면 설문부터 이어진다.
@@ -2439,7 +2445,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     picked.clear();
     for (const k of keys) picked.add(k);
     if (!pickedTiles().length) { picked.clear(); return; }
-    try { localStorage.setItem(TEAM_END_STORE, hubWho()); } catch (_) { /* 비치명 */ }
+    teamEndKeep({ stage: 'survey', channels: null, tools: [] });
     await selGoNow({ ask: false, team: true });
   }
   sheetScrim.onclick = () => { if (root.dataset.cover !== 'true') miniBtn.click(); };   // 팀 창 뒤의 그림은 장식이다 — 눌러도 접히지 않는다
@@ -3127,9 +3133,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!teamRun()) teamEnd = null;
     //  (#6584) 팀 랜딩 차례가 리브의 첫 인사까지 끝났다 — 한 일의 목록 대신 사원증 → 유입 설문 → 무료 제공량 세 장을 차례로 보인다(team.ts).
     if (teamOk && b.finished) {
-      if (!teamEnd) teamEnd = teamEndFlow({ ws: wsName(), start: teamEndSeen() ? 'survey' : 'card', close: closeFinished, connect: (keys) => teamConnect(keys),
+      if (!teamEnd) teamEnd = teamEndFlow({ ws: wsName(), spot: teamEndSpot(), moved: teamEndKeep, close: closeFinished, connect: (keys) => teamConnect(keys),
         channels: { load: teamChannelsLoad, save: teamChannelsSave }, tools: teamToolGroups,
         survey: (id) => { void api('/api/ui/me/team-onboarding/survey', { method: 'POST', body: JSON.stringify({ choice: id }) }).catch(() => null); } });
+      teamEnd.refresh();
       if (planHost.firstElementChild !== teamEnd.node || planHost.childElementCount !== 1) planHost.replaceChildren(teamEnd.node);
       return;
     }
@@ -3270,6 +3277,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (it.key === TEAM_AGENT_ITEM_KEY) {
       teamFinishing = Date.now();
       const late = window.setTimeout(() => { if (!gone && teamFinishing) paintSheet(); }, TEAM_FINISH_LATE_MS + 100);
+      //  (#6783) 첫 칸이면 서버가 답하기 전에 창부터 세운다 — 앱 추가까지 하고 화면을 새로 연 사람에게 가져오기 화면이 드러나지 않게.
+      if (first && !sheet) { help = false; sheet = 'open'; }
       paint();
       const ok = await teamFinishDirect();
       window.clearTimeout(late);
@@ -4080,8 +4089,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const slack = groups.apps.find((t) => t.key === 'app:slack') ?? null;
     const ai = groups.ai.map((t) => (aiList?.row(t.icon)?.loggedIn === true ? { ...t, central: true } : t));
     const plan = teamLandingPlan(view, ai, slack, { directOk: !!drive.page });
-    if (!plan.length) return;
-    enqueue(plan);
+    if (plan.length) { enqueue(plan); return; }
+    //  (#6783) 리브는 들어왔는데 끝 흐름을 마치지 않은 채 차례가 없어졌다(다른 컴퓨터 · 하루 넘게 지남) — 남은 장부터 이어 보인다.
+    const end = teamEndPlan(view, !!teamEndSpot());
+    if (!end.length) return;
+    resetPlan(); RUN.plan = end; RUN.done.add(TEAM_AGENT_ITEM_KEY);   // 끝난 칸으로 세운다 — 맡기지 않는다(서버는 이미 끝났다)
+    help = false; sheet = 'open'; paint();
   }
   /** AI 팀원 칸 — 도우미가 끝을 알렸다. 서버의 온보딩 상태가 끝남이면 그 칸을 끝내고, 아니면 그대로 둔다(사람이 [건너뛰기] 로 넘길 수 있다). */
   /** 리브 칸을 서버가 마무리한다 — 끝났으면 true. 앱을 추가하며 안내를 본 사람만이다(teamAcked). 못 마친 까닭은 가리지 않는다(AI 가 이어 받는다). */

@@ -955,6 +955,14 @@ export function teamLandingPlan(view: unknown,
   return plan;
 }
 /**
+ * (순수) 끝난 팀 차례 — 리브는 이미 들어왔는데 그 사람이 끝 흐름(사원증 ~ 슬랙에서 부르기)을 아직 마치지 않았다. 이 기기에 적어 둔 자리가 있거나(spot) 서버가
+ *  «끝낸 사람이 너다»(mine)라고 할 때만이다. 나중에 초대받은 사람 · 옛 서버(mine 없음)는 빈 차례다(#6783 원준 2026-12-25 «새로고침을 하든 이상하게 나가지든 그 다음 플로우도 문제 없게»).
+ */
+export function teamEndPlan(view: unknown, spot: boolean): PlanItem[] {
+  const v = view && typeof view === 'object' ? view as { on?: unknown; done?: unknown; mine?: unknown } : {};
+  return v.on === true && v.done === true && (spot || v.mine === true) ? [{ key: TEAM_AGENT_ITEM_KEY, kind: 'agent', label: TEAM_AGENT_ITEM_LABEL, icon: 'slack' }] : [];
+}
+/**
  * (순수) 이 칸은 끝 흐름에서 고른 도구의 칸인가 — 차례에서 리브 칸 **뒤에** 선 칸이면 그렇다(앱 · 데이터베이스 · 저장소와 그 앞의 로그인 · 승인).
  *  팀 차례의 «AI 계정 · 슬랙» 판정(하나만 로그인 · 고르기 · 목록의 줄)은 리브 칸 앞의 칸만 센다.
  */
