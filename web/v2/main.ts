@@ -10,6 +10,7 @@
 //  데스크톱(일렉트론)에서 그대로 쓰기 위한 규약: 정적 자산 + 해시 라우트 + api()(상대 경로·bearer/쿠키)만 쓴다.
 import { appOpenLink, RELAY_TEAM_PARAM, relayMark, relayTeamOf } from '../lib/relay-return.js';   // #6748 허용 뒤 앱으로 돌아가는 단추 · 결과 그림
 import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화면 새로고침 복귀
+import { setupHolds } from '../lib/team-boot-rules.js';
 import { coverTeamBoot } from './team-boot.js';
 import { onboardingDone, markWelcomeSeen } from './welcome-state.js'; // #/welcome 처음 설정의 표식(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
@@ -1778,6 +1779,8 @@ async function onHash(): Promise<void> {
   if (!tabsApi) return;
   if (suppressHash > 0) { suppressHash--; return; }
   let hash = location.hash || '#/';
+  //  #6783 — 처음 설정 도중의 뒤로 가기는 홈으로 나가지 않는다. 화면은 다시 그리지 않고 주소만 되돌린다(하던 자리가 그대로 남는다).
+  { const at = tabsApi.active(); if (setupHolds({ locked: !!at.setupLock, from: at.route, to: hash })) { suppressHash++; location.hash = at.route; return; } }
   // #5598 — «누가 무엇을 보나요» 다시 보기 주소(CLI 설치 끝 상자의 링크). 화면이 아니라 창이라 탭을 만들지 않는다(아래 #4051 과 같은 방식).
   if (SHARE_GUIDE_ROUTE.test(hash)) {
     openShareGuide({ again: true });

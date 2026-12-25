@@ -7,6 +7,7 @@
 //  B3 ★ 셸을 그리기(drawSide) 전에 덮는다
 //  B4 ★ 걷는 길 넷 — 온보딩 창이 섰다 · 세울 차례가 없다 · 화면을 불러오지 못했다 · 상한(느린 회선에서 먼저 걷히지 않게 넉넉히)
 //  B6 ★ 덮개의 창은 온보딩 창과 같은 자리다
+//  B7 ★ 온보딩 도중의 뒤로 가기는 홈으로 나가지 않는다 · 마친 사람과 다른 화면으로 가는 사람은 붙잡지 않는다
 //  B5 서버는 처음 설정을 볼 사람에게만 계정 서버에 묻는다
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,7 +18,7 @@ import { buildSync } from "esbuild";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (f) => readFileSync(path.join(ROOT, f), "utf8");
 const js = buildSync({ entryPoints: [path.join(ROOT, "web/lib/team-boot-rules.ts")], bundle: true, format: "esm", write: false }).outputFiles[0].text;
-const { teamBootNow, TEAM_BOOT_CLASS, TEAM_BOOT_MAX_MS } = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
+const { teamBootNow, setupHolds, TEAM_BOOT_CLASS, TEAM_BOOT_MAX_MS } = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
 let n = 0; const t = (name, f) => { f(); n++; console.log("ok -", name); };
 const base = { desktop: true, done: false, switched: false, hash: "", me: { first_run: true, team_first_run: true } };
 
@@ -54,5 +55,15 @@ t("B6 ★ 덮개의 창은 온보딩 창과 같은 자리다 — 맨 윗줄 높�
   const sheet = [...hub.matchAll(/\.cnh\[data-cover="true"\] > \.cnh-sheet \{[^}]*?inset: ([^;]+);/g)].map((m) => m[1].replaceAll("var(--v2-tb-h, 0px)", "TB"));
   assert.equal(cover.length, 3); assert.deepEqual(cover, sheet, "★ 창이 설 때 자리가 튄다");
   assert.match(read("web/v2/team-boot.ts"), /announceDeskTitlebar\(\);[^\n]*\n  document\.body\.classList\.add/);
+});
+t("B7 ★ 온보딩 도중에 뒤로 가도 홈이 드러나지 않는다 — 마치거나 미룬 사람과 다른 화면으로 가는 사람은 붙잡지 않는다", () => {
+  for (const to of ["#/", "#", "", "#/?x=1"]) for (const from of ["#/welcome", "#/welcome?resume=1"]) assert.equal(setupHolds({ locked: true, from, to }), true, `★ ${from} 에서 ${to || "빈 주소"}`);
+  for (const [k, v] of Object.entries({ 마침: { locked: false }, 다른화면: { to: "#/s/box-1" }, 가져오기: { to: "#/connect" }, 그대로: { to: "#/welcome" }, 홈에있던사람: { from: "#/" }, 가져오기에있던사람: { from: "#/connect/slack" } }))
+    assert.equal(setupHolds({ locked: true, from: "#/welcome", to: "#/", ...v }), false, k);
+  const m = read("web/v2/main.ts"), on = m.indexOf("async function onHash()"), hold = m.indexOf("if (setupHolds({ locked: !!at.setupLock, from: at.route, to: hash })) { suppressHash++; location.hash = at.route; return; }", on);
+  assert.ok(on > 0 && hold > on && hold < m.indexOf("SHARE_GUIDE_ROUTE.test(hash)", on), "★ 주소가 바뀌었을 때 맨 먼저 묻지 않는다");
+  //  마치거나 미루는 길은 잠금을 풀고 나서 홈으로 간다 — 순서가 바뀌면 다 마친 사람이 온보딩에 갇힌다.
+  const hub = read("apps/builtin/connect/ui/app.ts"), done = hub.indexOf("async function finishOnce("), off = hub.indexOf("opts.onFirstRun?.();", done), home = hub.indexOf("location.hash = '#/';", done);
+  assert.ok(done > 0 && off > done && home > off, "★ 잠금을 풀기 전에 홈으로 간다");
 });
 console.log(`team-boot: ${n} 통과`);

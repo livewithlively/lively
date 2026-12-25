@@ -22,3 +22,14 @@ export function teamBootNow(f: TeamBootFacts): boolean {
   const at = f.hash.replace(/^#\/?/, '').split('?')[0];
   return f.desktop && !f.done && !f.switched && (at === '' || at === 'welcome') && f.me?.first_run === true && f.me.team_first_run === true;
 }
+
+/**
+ * 처음 설정을 하는 중에 주소만 홈으로 바뀌었나 — 그러면 처음 설정으로 되돌린다(web/v2/main.ts onHash).
+ *  (QA 실측 2026-12-25) 앱은 홈에서 처음 설정으로 들어오므로 뒤로 가기(마우스 옆 단추 등) 한 번이면 온보딩이 사라지고 홈이 드러났다.
+ *  마치거나 미루고 나가는 길은 잠금부터 풀고 홈으로 간다(apps/builtin/connect/ui/app.ts finishOnce) — 잠긴 채 홈으로 오는 것은 뒤로 가기뿐이다.
+ *  홈이 아닌 주소(알림이 연 화면 등)는 막지 않는다.
+ */
+export function setupHolds(f: { locked: boolean; from: string; to: string }): boolean {
+  const at = (h: string): string => h.replace(/^#\/?/, '').split(/[?/]/)[0];
+  return f.locked && at(f.from) === 'welcome' && at(f.to) === '';
+}
