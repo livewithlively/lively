@@ -2438,12 +2438,38 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    * 끝 흐름에서 고른 도구를 같은 창에서 이어 연결한다(원준 2026-12-23 «109번 창 저런 데로 보내지 말고 그 연결을 저 창 위에서 하면서 보여주는 게 맞다»).
    *  차례를 새로 세우지 않고 리브 칸 뒤에 덧붙인다 — 팀 차례(teamRun)와 끝 흐름(teamEnd)이 살아 있어, 다 끝나면 설문부터 이어진다.
    */
-  async function teamConnect(keys: string[]): Promise<void> {
+  async function teamConnect(keys: string[]): Promise<boolean> {
     picked.clear();
     for (const k of keys) picked.add(k);
-    if (!pickedTiles().length) { picked.clear(); return; }
+    if (!pickedTiles().length) { picked.clear(); return false; }
     await selGoNow({ ask: false, team: true });
-    if (teamToolNow()) teamLinking = [...keys];   // 실제로 이어졌을 때만 — 시작하지 못했으면 종전처럼 설문으로 간다
+    if (!teamToolNow()) return false;   // 시작하지 못했다 — 도구 고르기에 머문다
+    teamLinking = [...keys];
+    return true;
+  }
+  let teamToolErr = '';
+  let teamHeld = '';
+  /**
+   * (#6783 QA 실측 2026-12-25) 팀 온보딩의 칸을 도우미에게 맡기지 못했다 — 차례를 지우고 창을 닫으면 온보딩 밖(가져오기)이 드러난다. 여기 머문다: 참이면 처리했다.
+   *  · 도구 칸 — 남은 도구를 켠 채 도구 고르기로 돌아가 까닭을 말한다. · 리브 칸 — 창을 둔 채 다음 읽기에서 다시 맡긴다(알림은 한 번).
+   */
+  function teamHold(it: PlanItem, was: string | null, why: string, toolWhy: string): boolean {
+    if (!teamRun()) return false;
+    help = false; sheet = 'open';
+    if (teamTool(it)) {
+      const at = RUN.plan.findIndex((x) => x.key === TEAM_AGENT_ITEM_KEY);
+      const left = (teamLinking ?? RUN.plan.slice(at + 1).filter((x) => x.kind !== 'login' && x.kind !== 'seat').map((x) => x.key))
+        .filter((k) => !RUN.done.has(k) && !RUN.skipped.has(k));
+      RUN.plan = RUN.plan.slice(0, at + 1); RUN.sent = TEAM_AGENT_ITEM_KEY; RUN.direct = null; RUN.note = ''; RUN.noteOf = null;
+      teamLinking = null; picked.clear();
+      teamEndKeep({ stage: 'tools', channels: null, tools: left });
+      if (teamEnd) teamEnd.retools(left, toolWhy); else teamToolErr = toolWhy;
+    } else {
+      RUN.sent = was;
+      if (teamHeld !== it.key) { teamHeld = it.key; toast(why, true); }
+    }
+    paint();
+    return true;
   }
   sheetScrim.onclick = () => { if (root.dataset.cover !== 'true') miniBtn.click(); };   // 팀 창 뒤의 그림은 장식이다 — 눌러도 접히지 않는다
   troubleBtn.onclick = () => { help = true; chatOff = false; paintSheet(); };
@@ -3136,10 +3162,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       //  도구를 연결하다 새로고침한 차례가 이제 끝났다 — 적어 둔 도구 장이 아니라 그다음(설문)이다.
       const spot: TeamEndSpot | null = !teamEnd && at?.stage === 'tools' && RUN.plan.some((x) => teamTool(x)) ? { stage: 'survey', channels: null, tools: [] } : at;
       if (!teamEnd && spot && spot !== at) { teamLinking = null; teamEndKeep(spot); }
-      if (!teamEnd) teamEnd = teamEndFlow({ ws: wsName(), spot, moved: teamEndKeep, close: closeFinished, connect: (keys) => teamConnect(keys),
+      if (!teamEnd) teamEnd = teamEndFlow({ ws: wsName(), spot, moved: teamEndKeep, close: closeFinished, connect: (keys) => teamConnect(keys), toolErr: teamToolErr,
         channels: { load: teamChannelsLoad, save: teamChannelsSave }, tools: teamToolGroups,
         survey: (id) => { void api('/api/ui/me/team-onboarding/survey', { method: 'POST', body: JSON.stringify({ choice: id }) }).catch(() => null); } });
       if (teamLinking) { teamLinking = null; teamEndKeep({ stage: teamEnd.stage(), channels: null, tools: [] }); }   // 도구 연결이 끝났다 — 이제부터는 선 장 그대로 적는다
+      teamToolErr = '';
       teamEnd.refresh();
       if (planHost.firstElementChild !== teamEnd.node || planHost.childElementCount !== 1) planHost.replaceChildren(teamEnd.node);
       return;
@@ -3397,6 +3424,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (!r.ai) {
         booting = false;
         if (helperSeat(it) && curItem() === it) { approveDirectly(it); return; }
+        if (teamHold(it, was, HUB_COPY.needAi, TEAM_UI_COPY.tlNoAi)) return;
         if (first) sheet = null;
         resetPlan(); paint(); needAi(); return;
       }
@@ -3418,6 +3446,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (gone) return;
       booting = false;
       if (helperSeat(it) && curItem() === it) { approveDirectly(it); return; }
+      if (teamHold(it, was, `${HUB_COPY.openFail} — ${(e && e.message) || '알 수 없는 오류'}`, TEAM_UI_COPY.tlFail)) return;
       toast(`${HUB_COPY.openFail} — ${(e && e.message) || '알 수 없는 오류'}`, true);
       if (first) { resetPlan(); sheet = null; paint(); } else RUN.sent = was;
     } finally {

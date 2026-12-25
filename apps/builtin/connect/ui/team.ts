@@ -73,7 +73,7 @@ export const TEAM_UI_COPY = {
   chT: '리브가 읽을 슬랙 채널을 골라 주세요', chS: '비공개 채널은 리브를 초대하기 전까지 그대로 비공개예요.',
   chFind: '채널 검색', chNone: '찾는 채널이 없어요.', chAll: '모두', chCount: (n: number): string => `${n}개 선택`, chGo: '계속', chSaving: '저장하는 중이에요',
   chLoading: '채널 목록을 불러오는 중이에요', chFail: '채널 목록을 불러오지 못했어요.', chRetry: '다시 불러오기', chSaveFail: '고른 채널을 저장하지 못했어요. 다시 눌러 주세요.', chSkip: '건너뛰기',
-  tlT: '리브가 쓸 도구를 골라 주세요', tlS: '고른 도구를 이 창에서 바로 연결해요.', tlFind: '도구 검색', tlNone: '찾는 도구가 없어요.', tlGo: '연결하기', tlSkip: '건너뛰기',
+  tlT: '리브가 쓸 도구를 골라 주세요', tlS: '고른 도구를 이 창에서 바로 연결해요.', tlFind: '도구 검색', tlNone: '찾는 도구가 없어요.', tlGo: '연결하기', tlSkip: '건너뛰기', tlFail: '연결을 시작하지 못했어요. 다시 누르거나 건너뛰어 주세요.', tlNoAi: '리브가 쓸 AI 계정을 확인하지 못했어요. 다시 누르거나 건너뛰어 주세요.',
   slackAsk: '이번 주 회의에서 정한 것 정리해 줘', slackGo: '슬랙 열기',
 };
 
@@ -235,7 +235,7 @@ export interface TeamTool { key: string; label: string; sub: string; state: 'pic
 export interface TeamToolGroup { title: string; items: TeamTool[] }
 /** 끝 흐름에서 지금 선 자리 — 장 · 고른 채널(null = 아직 목록을 못 읽었다) · 고른 도구. 새로고침해도 같은 자리에 서게 화면이 이 기기에 적는다. */
 export interface TeamEndSpot { stage: TeamEndStage; channels: string[] | null; tools: string[] }
-export interface TeamEndFlow { node: HTMLElement; stage(): TeamEndStage; go(s: TeamEndStage): void; /** 도구 목록이 늦게 왔다 — 도구 장이면 다시 그린다. */ refresh(): void }
+export interface TeamEndFlow { node: HTMLElement; stage(): TeamEndStage; go(s: TeamEndStage): void; /** 도구 목록이 늦게 왔다 — 도구 장이면 다시 그린다. */ refresh(): void; /** 도구 연결을 시작하지 못했다 — 고른 것을 켠 채 도구 장으로 되돌리고 까닭을 말한다. */ retools(keys: ReadonlyArray<string>, why: string): void }
 
 const END_STAGES: ReadonlyArray<TeamEndStage> = ['card', 'channels', 'tools', 'survey', 'slack'];
 /** (순수) 자리 → 적는 글. */
@@ -269,7 +269,7 @@ function filterRows(rows: ReadonlyArray<HTMLElement>, q: string, none: HTMLEleme
  *  · 설문은 누르면 바로 넘어간다(확인 단추 없음). 저장이 실패해도 넘어간다 — 설문 때문에 사람을 붙잡지 않는다.
  */
 export function teamEndFlow(o: {
-  ws: string; date?: Date; survey(id: string, label: string): void; close(): void; connect?(picks: string[]): Promise<unknown>; spot?: TeamEndSpot | null; moved?(s: TeamEndSpot): void;
+  ws: string; date?: Date; survey(id: string, label: string): void; close(): void; connect?(picks: string[]): Promise<boolean>; toolErr?: string; spot?: TeamEndSpot | null; moved?(s: TeamEndSpot): void;
   channels?: { load(): Promise<TeamChannelsSeen>; save(ids: string[] | null): Promise<void> };
   tools?(): TeamToolGroup[];
 }): TeamEndFlow {
@@ -279,6 +279,7 @@ export function teamEndFlow(o: {
   const chosen = new Set<string>();   // 고른 채널
   let kept: ReadonlyArray<string> | null = o.spot?.channels ?? null;   // 지난번에 고른 채널 — 목록이 오면 그대로 되살린다
   const tools = new Set<string>(o.spot?.tools ?? []);    // 고른 도구
+  let toolErr = o.toolErr ?? '';                         // 도구 연결을 시작하지 못한 까닭 — 고르거나 다시 누르면 걷는다
   const moved = (): void => { try { o.moved?.({ stage, channels: typeof seen === 'object' ? [...chosen] : kept ? [...kept] : null, tools: [...tools] }); } catch (_) { /* 저장 차단 — 이번 화면에서만 기억한다 */ } };
   const node = el('div', { class: 'cnh-tend' }) as HTMLElement;
   const col = (...kids: unknown[]): HTMLElement => el('div', { class: 'cnh-tend-col' }, ...kids) as HTMLElement;
@@ -347,14 +348,18 @@ export function teamEndFlow(o: {
   function paintTools(): void {
     const none = el('p', { class: 'cnh-tpk-none', text: C.tlNone, hidden: true }) as HTMLElement;
     const go1 = el('button', { class: 'cnh-tend-go', type: 'button', 'data-act': 'next', text: C.tlGo, onclick: async () => {
-      go1.disabled = true;
-      try { await o.connect?.([...tools]); } catch (_) { /* 시작하지 못했으면 다음 장으로 간다 — 가져오기에서 다시 고를 수 있다 */ }
+      go1.disabled = true; toolErr = '';
+      let ok = !o.connect;
+      try { if (o.connect) ok = await o.connect([...tools]); } catch (_) { /* 아래에서 까닭을 말한다 */ }
+      if (stage !== 'tools') return;
+      //  시작하지 못했다 — 고른 것을 둔 채 이 장에 머문다(retools 가 먼저 까닭을 적었으면 그대로 둔다). 다시 누르거나 [건너뛰기] 로 넘어간다.
+      if (!ok) { toolErr = toolErr || C.tlFail; paint(); return; }
       tools.clear();
-      if (stage === 'tools') go(after('tools'));
+      go(after('tools'));
     } }) as HTMLButtonElement;
     const n = el('p', { class: 'cnh-ttl-n', 'aria-live': 'polite' }) as HTMLElement;
     const names = new Map<string, string>();
-    const sync = (): void => { go1.disabled = tools.size === 0; n.textContent = tools.size ? `${C.chCount(tools.size)} · ${[...tools].map((k) => names.get(k) ?? '').filter(Boolean).join(' · ')}` : ''; };
+    const sync = (): void => { go1.disabled = tools.size === 0; n.dataset.bad = String(!!toolErr); n.textContent = toolErr || (tools.size ? `${C.chCount(tools.size)} · ${[...tools].map((k) => names.get(k) ?? '').filter(Boolean).join(' · ')}` : ''); };
     const secs = groups().map((g) => {
       const items = g.items.map((t) => {
         names.set(t.key, t.label);
@@ -362,7 +367,7 @@ export function teamEndFlow(o: {
         if (t.state === 'on') tools.delete(t.key);   // 연결하다 새로고침했다 — 그사이 연결된 것은 고른 것에서 뺀다
         const b = el('button', { class: 'cnh-ttl-c', type: 'button', role: pick ? 'checkbox' : null, 'data-key': t.key, 'data-state': t.state, disabled: pick ? null : true, 'data-find': `${t.label} ${t.sub}`.toLowerCase(),
           'aria-checked': pick ? String(tools.has(t.key)) : null }, t.icon, el('b', { text: t.label }), el('span', { text: t.sub }), pick ? box() : null) as HTMLButtonElement;
-        if (pick) b.onclick = () => { if (tools.has(t.key)) tools.delete(t.key); else tools.add(t.key); b.setAttribute('aria-checked', String(tools.has(t.key))); sync(); moved(); };
+        if (pick) b.onclick = () => { toolErr = ''; if (tools.has(t.key)) tools.delete(t.key); else tools.add(t.key); b.setAttribute('aria-checked', String(tools.has(t.key))); sync(); moved(); };
         return b;
       });
       return { items, node: el('section', { class: 'cnh-ttl-g' }, el('p', { class: 'cnh-ttl-t', text: g.title }), el('div', { class: 'cnh-ttl' }, ...items)) as HTMLElement };
@@ -411,7 +416,8 @@ export function teamEndFlow(o: {
   }
   function go(s: TeamEndStage): void { stage = s; paint(); moved(); }
   function refresh(): void { if (stage === 'tools' && !node.querySelector('.cnh-ttl-c')) paint(); }
+  function retools(keys: ReadonlyArray<string>, why: string): void { toolErr = why; tools.clear(); for (const k of keys) tools.add(k); go('tools'); }
   readChannels();   // 사원증을 보는 동안 미리 읽는다
   paint();
-  return { node, stage: () => stage, go, refresh };
+  return { node, stage: () => stage, go, refresh, retools };
 }

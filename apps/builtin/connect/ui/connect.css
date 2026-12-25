@@ -2017,3 +2017,4 @@
 /* 온보딩 창이 떠 있는 동안의 알림 — 오른쪽 아래에 서면 창의 단추([연결하기] 등)를 덮어 누를 수 없었다. 창 위 빈자리 가운데에 한 장만 세운다. */
 body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts { top: 12px; bottom: auto; left: 50%; right: auto; width: 356px; height: 0; transform: translateX(-50%); }
 body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts > .toast { top: 0; bottom: auto; }
+.cnh-ttl-n[data-bad="true"] { color: var(--danger); }

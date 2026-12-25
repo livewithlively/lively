@@ -4263,6 +4263,38 @@ async function PAGE_MAIN() {
     try { return { done: await run(true), skip: await run(false) }; }
     finally { window.setInterval = realSI; localStorage.removeItem("lively_team_end"); localStorage.removeItem("lively_team_slack_ack"); srv = base(); }
   });
+  //  tl3f — (#6783 QA 실측 2026-12-25) 도우미에게 맡기지 못해도 온보딩 밖(가져오기)으로 나가지 않는다: 도구는 고른 채로 도구 고르기에 머물고, 리브 칸은 창을 둔 채 다시 맡긴다.
+  await step("tl3f", async () => {
+    const until = async (f, n = 200) => { for (let i = 0; i < n && !f(); i++) await sleep(25); await sleep(150); };
+    const who = () => String(location.host) + ":" + String(HUB.state.me.userId || "");
+    const ready = () => {
+      srv = base(); srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a));
+      localStorage.removeItem("lively_team_end"); srv.team = { ...TEAM_ON, slack_app: { installed: true, unified: true } }; srv.chans = [{ id: "a", label: "#a" }]; srv.chanSet = "a";
+      me(true); localStorage.setItem("lively_team_slack_ack", who());
+    };
+    const tool = async (mode, reload) => {
+      const D = mkDrive(); ready(); srv.teamRunAns = { done: true };
+      await mount("onboarding", { drive: D, admin: true }); await until(() => q(".cnh-tend"));
+      q('.cnh-tend-go[data-act="next"]').click(); await sleep(150);
+      q('.cnh-ttl-c[data-key="app:notion"]').click(); await sleep(20);
+      D.mode = mode; D.delay = 200; q('.cnh-tend-go[data-act="next"]').click(); await until(() => q(".cnh-ttl-n")?.dataset.bad === "true");
+      const face = () => ({ sheet: vis(".cnh-sheet"), stage: q(".cnh-tend")?.dataset.stage ?? null, on: qa('.cnh-ttl-c[aria-checked="true"]').map((x) => x.dataset.key), off: q('.cnh-tend-go[data-act="next"]')?.disabled ?? null });
+      const held = { ...face(), why: q(".cnh-ttl-n")?.textContent ?? null, toasts: toasts() };
+      if (reload) await mount("onboarding", { drive: D, admin: true, keepRun: true });
+      const back = reload ? face() : null;
+      D.mode = "ok"; q('.cnh-tend-go[data-act="next"]')?.click(); await sleep(700);
+      return { held, back, again: [vis(".cnh-sheet"), planNow()] };
+    };
+    try {
+      const noai = await tool("noai"), fail = await tool("throw", true);
+      //  앱 추가까지 하고 화면을 새로 연 사람 — 리브 칸이 첫 칸이다. 서버도 도우미도 받지 못했다가 다음 읽기에 서버가 마친다.
+      const D = mkDrive("throw"); ready();
+      await mount("onboarding", { drive: D, admin: true }); await until(() => D.start.length > 0); await sleep(200);
+      const held = { sheet: vis(".cnh-sheet"), plan: planNow(), starts: D.start.length };
+      srv.teamRunAns = { done: true }; window.dispatchEvent(new Event("focus")); await until(() => q(".cnh-tend"));
+      return { noai, fail, liv: { held, end: [vis(".cnh-sheet"), q(".cnh-tend")?.dataset.stage ?? null] } };
+    } finally { localStorage.removeItem("lively_team_end"); localStorage.removeItem("lively_team_slack_ack"); srv = base(); }
+  });
   //  tl4 — (#6584 5판) 평소 가져오기의 차례(슬랙 · 노션)는 종전 모양 그대로다: 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸이 없다.
   await step("tl4", async () => {
     const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
@@ -4426,6 +4458,15 @@ t("TL3E ★ 끝 흐름의 어느 장에서 새로고침해도 같은 장이 같�
   assert.equal(r.left, null, "★ 끝낸 뒤에도 자리가 남았다");
   assert.deepEqual(r.lost, { spot: ["survey", true, 0, 0], mine: ["card", true, 0, 0], guest: [null, false, 0, 0] }, "★ 차례를 잃은 본인이 끝 흐름을 못 보거나, 나중에 온 사람에게 섰거나, 끝난 일을 다시 맡겼다");
   assert.deepEqual(r.wait, [true, null, 1], "★ 리브가 들어오는 동안 새로 연 화면에 가져오기가 드러난다");
+});
+t("TL3F ★ 연결을 맡기지 못해도 온보딩 창이 닫히지 않는다 — 고른 도구를 켠 채 까닭을 말하고 다시 누를 수 있다 · 리브 칸은 다음 읽기에 이어진다", () => {
+  const r = got("tl3f"); const on = { sheet: true, stage: "tools", on: ["app:notion"], off: false };
+  assert.deepEqual(r.noai.held, { ...on, why: "리브가 쓸 AI 계정을 확인하지 못했어요. 다시 누르거나 건너뛰어 주세요.", toasts: "" }, "★ 서버가 AI 가 없다고 하자 온보딩 밖으로 나갔거나 고른 것이 사라졌다");
+  assert.deepEqual(r.fail.held, { ...on, why: "연결을 시작하지 못했어요. 다시 누르거나 건너뛰어 주세요.", toasts: "" }, "★ 서버가 실패하자 온보딩 밖으로 나갔거나 고른 것이 사라졌다");
+  assert.deepEqual(r.fail.back, on, "★ 실패한 뒤 새로고침하자 고른 것이 사라졌다");
+  assert.deepEqual([r.noai.again, r.fail.again], [[true, ["app:notion:doing"]], [true, ["app:notion:doing"]]], "★ 다시 눌러도 연결이 시작되지 않는다");
+  assert.equal(r.liv.held.sheet, true, "★ 리브 칸을 맡기지 못하자 가져오기 화면이 드러났다");
+  assert.deepEqual(r.liv.end, [true, "card"], "★ 서버가 돌아왔는데 리브 칸이 이어지지 않는다");
 });
 t("TL2UNIFIED 관리자가 앱 추가를 눌러야 자료와 대화를 한 번에 신청한다", () => {
   const r = got("tl2unified");
