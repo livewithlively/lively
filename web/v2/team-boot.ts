@@ -6,12 +6,14 @@
 import { el, state } from '../core.js';
 import { TEAM_BOOT_CLASS, TEAM_BOOT_MAX_MS, type TeamBootFacts, teamBootNow } from '../lib/team-boot-rules.js';
 import { inDesktopApp } from './app-gate.js';
+import { announceDeskTitlebar } from './titlebar.js';
 import { onboardingDone } from './welcome-state.js';
 
 export function coverTeamBoot(switched: boolean): void {
   if (!teamBootNow({ desktop: inDesktopApp(), done: onboardingDone(), switched, hash: location.hash, me: state.me as TeamBootFacts['me'] })) return;
   const wait = el('div', { class: 'team-boot-wait', role: 'status' }, el('p', { text: '워크스페이스를 불러오는 중입니다.' })) as HTMLElement;   // 1초 넘게 걸릴 때만 보인다(CSS 지연)
   document.body.append(wait);
+  announceDeskTitlebar();   // 덮개의 창이 온보딩 창과 같은 높이에 서게 — 셸이 맨 윗줄을 가져가기 전이다
   document.body.classList.add(TEAM_BOOT_CLASS);
   setTimeout(() => { document.body.classList.remove(TEAM_BOOT_CLASS); wait.remove(); }, TEAM_BOOT_MAX_MS);
 }

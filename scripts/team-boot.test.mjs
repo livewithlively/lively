@@ -6,6 +6,7 @@
 //  B2 ★ 그 밖에는 덮지 않는다 — 브라우저 · 팀 아님 · 처음 설정 아님 · 이 기기에서 끝냄 · 워크스페이스 전환 · 갈 화면이 있는 주소 · me 없음 · 옛 서버(값 없음)
 //  B3 ★ 셸을 그리기(drawSide) 전에 덮는다
 //  B4 ★ 걷는 길 넷 — 온보딩 창이 섰다 · 세울 차례가 없다 · 화면을 불러오지 못했다 · 상한(느린 회선에서 먼저 걷히지 않게 넉넉히)
+//  B6 ★ 덮개의 창은 온보딩 창과 같은 자리다
 //  B5 서버는 처음 설정을 볼 사람에게만 계정 서버에 묻는다
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -46,5 +47,12 @@ t("B4 ★ 걷는 길 넷이 다 있다", () => {
 });
 t("B5 처음 설정을 볼 사람에게만 묻는다", () => {
   assert.match(read("src/capabilities/whoami.ts"), /const teamFirst = !!\(welcome as \{ firstRun\?: boolean \}\)\.firstRun && await teamOnboardingOn\(\);/);
+});
+t("B6 ★ 덮개의 창은 온보딩 창과 같은 자리다 — 맨 윗줄 높이만 다른 이름으로 받는다", () => {
+  const css = read("public/styles/41-onboarding.css"), hub = read("apps/builtin/connect/ui/connect.css");
+  const cover = [...css.matchAll(/body\.team-boot::after \{[^}]*?inset: ([^;]+);/g)].map((m) => m[1].replaceAll("var(--v2-desk-tb, 42px)", "TB"));
+  const sheet = [...hub.matchAll(/\.cnh\[data-cover="true"\] > \.cnh-sheet \{[^}]*?inset: ([^;]+);/g)].map((m) => m[1].replaceAll("var(--v2-tb-h, 0px)", "TB"));
+  assert.equal(cover.length, 3); assert.deepEqual(cover, sheet, "★ 창이 설 때 자리가 튄다");
+  assert.match(read("web/v2/team-boot.ts"), /announceDeskTitlebar\(\);[^\n]*\n  document\.body\.classList\.add/);
 });
 console.log(`team-boot: ${n} 통과`);
