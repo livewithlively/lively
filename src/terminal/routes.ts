@@ -108,7 +108,7 @@ import { launchReply, launchSession, sessionInputFromBody, relayNodeOp, requireC
 import { registerNodeRoutes } from "../node/routes.js";
 import { registerSessionChatRoutes } from "./chat-routes.js";   // #1719 — 세션 대화창(트랜스크립트 창 읽기·Enter/Esc)
 import { mirrorNodeSession, decorateNodeRows } from "./node-session-state.js";   // #1791 — 노드 세션 desired-state(정본 = DB, 게이트웨이가 쓴다)
-import { claudeSessionIdsFor, setNodeSessionMap, nodeSessionMapFor, setLastPrompt, lastPromptsFor, labelSourcesFor, claimSessionLabel, updateSessionStateMeta, getSessionStates, recordConvContinuation } from "../sessions/session-state.js";   // #1719 라이브 행에 대화 uuid · #1752 노드 세션 매핑 · #2197 마지막 말 · #6254 옮겨 이어 간 대화
+import { currentSessionRows, sessionListRowsFor, setNodeSessionMap, nodeSessionMapFor, setLastPrompt, claimSessionLabel, updateSessionStateMeta, recordConvContinuation, type SessionListRow } from "../sessions/session-state.js";   // #1719 라이브 행에 대화 uuid · #1752 노드 세션 매핑 · #2197 마지막 말 · #6254 옮겨 이어 간 대화
 import { applyTaskMarks, isMachineOpenedSession, missingOrigins, taskOriginsForRows, visibleOriginStates, type OriginRowLike } from "../node/task-origin.js";   // #4551 — 위탁 워커에 «누가 시켰나» 표식
 import { projectIdForSessionCoord } from "../project/folder-bind.js";   // #4551 — 프로젝트 폴더에서 여는 세션은 그 프로젝트의 세션이다
 import { isWorkSession } from "../sessions/session-kind.js";
@@ -900,8 +900,11 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     // 복원 가능(#1059 E) — DB desired-state 에만 있고 지금 tmux 에 없는 세션(재부팅 사망·reaper 회수). 라이브 우선(이중표기 방지).
     //  #1791 — 노드 세션 행(node_id)도 여기 온다: 노드 스냅샷에 살아 있는 id 는 라이브가 SoT 라 뺀다(local ∪ remote).
     //  #4065 — 갓 만든 세션은 관측(호스트 스냅샷)에 늦게 잡힌다. 그 창에서 «중단됨» 으로 내면 화면이 대화창으로 열린다.
-    const restorable = await listRestorableSessions(userOf(req), new Set([...all, ...remoteAll].map((s) => s.id)),
-      { startingGraceMs: SESSION_STARTING_GRACE_MS });
+    //  #6887 — current 는 이 응답이 세션마다 덧붙이는 값(대화 uuid · 시킨 말 · 이름 출처 · 실행 모드)의 재료다. 복원 목록과 같은 행이라 함께 읽어 한 번만 묻는다.
+    const [restorable, current] = await Promise.all([
+      listRestorableSessions(userOf(req), new Set([...all, ...remoteAll].map((s) => s.id)), { startingGraceMs: SESSION_STARTING_GRACE_MS }),
+      currentSessionRows().catch(() => undefined),   // 실패는 아래 sessionListRowsFor 가 다시 묻고 말한다
+    ]);
     const proj = (s: SessionInfo): boolean => isProjectSessionDir(s.dir);
     const keep = (s: SessionInfo): boolean => includeProjects || !proj(s) || (ownedProjectsOnly && !!s.owned);
     // #4989 — `only=<세션 id>` 면 그 세션 행 하나만 낸다. 저속망에서 세션 주소로 켠 셸이 목록 전량(수백 행 · 수백 KB)을 기다리지 않고
@@ -915,33 +918,27 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const localRestorable = restorable.filter((s) => keep(s) && pick(s));
     // #1791 — 복원 가능 노드 세션 행의 노드 이름·온라인 여부(listRestorableSessions 는 id 만 안다). 프론트가 &node= 로 릴레이한다.
     await decorateNodeRows(localRestorable);
+    // 세션마다 덧붙일 값을 한 번에 읽는다. DB 가 죽어도 목록은 나간다(best-effort — 값 없이).
+    const rows = [...local, ...remote, ...localRestorable];
+    const book = await sessionListRowsFor(rows.map((s) => s.id), current)
+      .catch((e) => { logger.warn({ err: e }, "세션 목록 덧붙임 조회 실패 — 값 없이 나간다(비치명)"); return new Map<string, SessionListRow>(); });
     // #1719 — 라이브 행에 대화 uuid(claudeSessionId)를 싣는다. 새 셸의 세션 화면이 이 값으로 로컬 트랜스크립트를 잇고,
-    //  중앙 세션 기록(v6/sessions — session_id 가 곧 이 uuid)과 같은 세션임을 알아 목록을 한 장으로 접는다.
-    //  한 번의 일괄 조회(세션 수만큼 왕복하지 않는다). DB 가 죽어도 목록은 나간다(best-effort).
-    //  #1791 — 노드 세션도 org_session_state 행이 생겼으므로(/claude-uuid 가 그 행을 갱신) 같은 조회로 remote 행까지 채운다.
-    try {
-      const map = await claudeSessionIdsFor([...local, ...remote].map((s) => s.id));
-      for (const s of [...local, ...remote]) { const u = map.get(s.id); if (u) s.claudeSessionId = u; }
-    } catch { /* 미러 조회 실패 — uuid 없이 나간다(화면은 '기록 없음'으로 다룬다) */ }
-    // #2197 — 사람이 **마지막으로 시킨 말**(훅 UserPromptSubmit 보고 → org_session_state.last_prompt). 사이드바 둘째 줄의 정본 —
-    //  종전엔 화면이 세션마다 대화 꼬리(48~240KB)를 받아 찾았고, 노드 세션은 기록이 턴 끝에만 올라와 실시간이 아니었다.
-    //  박스·노드 세션 모두 같은 행에 있다(#1791). 없으면(옛 훅·코덱스·셸) 화면이 종전 꼬리 조회로 폴백한다.
-    //  ⚠ 복원 가능 행(localRestorable)도 덮는다 — dev 실측 목록 350행 중 323행이 그 부류(tmux 가 죽은 지난 세션)라,
-    //   라이브만 덮으면 사이드바 '지난 세션' 묶음이 통째로 꼬리 조회 폴백(권한 403 → 빈 줄)에 남는다.
-    try {
-      const rows = [...local, ...remote, ...localRestorable];
-      const pm = await lastPromptsFor(rows.map((s) => s.id));
-      for (const s of rows) { const p = pm.get(s.id); if (p) { s.lastPrompt = p.text; if (p.at) s.lastPromptAt = p.at; } }
-    } catch { /* 조회 실패 — 값 없이 나간다(화면 폴백) */ }
-    // 이름의 출처(label_source) — 사람이 지은 이름은 프로젝트명과 같아도 화면이 걷지 않는다(web/lib/sess-name.ts human).
-    try {
-      const rows = [...local, ...remote, ...localRestorable];
-      const lm = await labelSourcesFor(rows.map((s) => s.id));
-      for (const s of rows) { const v = lm.get(s.id); if (v) s.labelSource = v; }
-    } catch { /* 조회 실패 — 값 없이 나간다(화면은 종전 규칙) */ }
+    //  중앙 세션 기록(v6/sessions — session_id 가 곧 이 uuid)과 같은 세션임을 알아 목록을 한 장으로 접는다. 없으면 화면은 '기록 없음'으로 다룬다.
+    //  #1791 — 노드 세션도 org_session_state 행이 생겼으므로(/claude-uuid 가 그 행을 갱신) 같은 값으로 remote 행까지 채운다.
+    for (const s of [...local, ...remote]) { const u = book.get(s.id)?.claude_session_id; if (u) s.claudeSessionId = u; }
+    for (const s of rows) {
+      const r = book.get(s.id);
+      // #2197 — 사람이 **마지막으로 시킨 말**(훅 UserPromptSubmit 보고 → org_session_state.last_prompt). 사이드바 둘째 줄의 정본 —
+      //  종전엔 화면이 세션마다 대화 꼬리(48~240KB)를 받아 찾았고, 노드 세션은 기록이 턴 끝에만 올라와 실시간이 아니었다.
+      //  박스·노드 세션 모두 같은 행에 있다(#1791). 없으면(옛 훅·코덱스·셸) 화면이 종전 꼬리 조회로 폴백한다.
+      //  ⚠ 복원 가능 행(localRestorable)도 덮는다 — dev 실측 목록 350행 중 323행이 그 부류(tmux 가 죽은 지난 세션)라,
+      //   라이브만 덮으면 사이드바 '지난 세션' 묶음이 통째로 꼬리 조회 폴백(권한 403 → 빈 줄)에 남는다.
+      if (r?.last_prompt) { s.lastPrompt = r.last_prompt; if (r.last_prompt_at) s.lastPromptAt = r.last_prompt_at; }
+      // 이름의 출처(label_source) — 사람이 지은 이름은 프로젝트명과 같아도 화면이 걷지 않는다(web/lib/sess-name.ts human).
+      if (r?.label_source) s.labelSource = r.label_source;
+    }
     // 세션이 맡은 태스크 번호 — 세션 머리줄이 이름 뒤에 프로젝트처럼 `#번호` 를 적는다(원준 2026-10-10).
     try {
-      const rows = [...local, ...remote, ...localRestorable];
       const tm = await sessionTaskIdsFor(rows.map((s) => s.id));
       for (const s of rows) { const n = tm.get(s.id); if (n) s.taskNo = n; }
     } catch { /* 조회 실패 — 번호 없이 나간다 */ }
@@ -970,7 +967,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  ⚠ 목록만 «있다» 하고 나머지 전부가 «없다» 하는 행은 그 자체로 막다른 길이다 — 재는 자를 하나로 맞춘다.
     //  ⚠ 조회 실패는 거르지 않고 내보낸다(best-effort) — 막다른 행 몇 개보다 목록이 통째로 비는 게 나쁘다.
     try {
-      const retired = await retiredSessionIds(merged.map((s) => s.id));
+      const retired = await retiredSessionIds(merged.map((s) => s.id).filter((id) => !current?.has(id)));   // 현재 행에 있는 id 는 은퇴한 것이 아니다
       if (retired.size) merged = merged.filter((s) => !retired.has(s.id));
     } catch (e) { logger.warn({ err: e }, "세션 목록 은퇴행 필터 실패 — 거르지 않고 나간다(비치명)"); }
     for (const s of merged) withChatFields(s);
@@ -1001,7 +998,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       const origins = await taskOriginsForRows(merged.map((s) => ({ id: s.id, dir: s.dir, owner: s.owner })));
       if (origins.size) {
         const miss = missingOrigins(merged, origins);
-        const states = miss.length ? await getSessionStates(miss) : new Map<string, SessionState>();
+        const states = await sessionListRowsFor(miss, current);
         //  ⚠ 내 세션(주인 · 초대)만 푼다 — 남의 세션 이름 · 프로젝트가 표식으로 새지 않게(visibleOriginStates 머리말).
         //  #5579 — 보는 사람을 넘겨 «무엇을 맡겼나» 는 그 워커의 주인에게만 싣는다(applyTaskMarks 머리말).
         const viewer = idOf(userOf(req));
@@ -1015,21 +1012,16 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       const ids = helperIdsOf((await getLivProfile(idOf(userOf(req))))?.connect_helper);
       if (ids.length) markHelperRows(merged, new Set(ids), (s) => s.id);
     } catch (e) { logger.warn({ err: e }, "세션 목록 도우미 표시 실패 — 표시 없이 나간다(비치명)"); }
-    // 프로젝트가 없는 세션에는 이유를 표시한다. 노드·중단된 세션도 DB의 생성 모드를
-    // 한 번에 읽어야 현재 세션과 사이드바가 같은 말을 한다. 조회 실패 시 기존 표시로 남긴다.
-    try {
-      const withoutProject = merged;
-      const modes = await getSessionStates(withoutProject.map((s) => s.id));
-      for (const s of withoutProject) {
-        const st = modes.get(s.id);
-        if (st) {
-          s.livelyMode = st.incognito ? "incognito" : st.read_only ? "readonly" : "normal";
-          if (st.owner === idOf(userOf(req)) && isHelperLaunch(st)) Object.assign(s, { helper: CONNECT_HELPER_MARK });
-          if (!("task" in s && s.task)) s.kind = normalizeSessionKind(st.kind);
-          if (st.owner === idOf(userOf(req)) && st.creation_origin) s.creationOrigin = st.creation_origin;
-        }
-      }
-    } catch (e) { logger.warn({ err: e }, "세션 실행 모드 조회 실패 — 기본 문구로 표시"); }
+    // 프로젝트가 없는 세션에는 이유를 표시한다. 노드·중단된 세션도 DB의 생성 모드를 읽어야 현재 세션과 사이드바가 같은 말을 한다.
+    // 행을 못 읽은 세션은 기존 표시로 남는다.
+    for (const s of merged) {
+      const st = book.get(s.id);
+      if (!st) continue;
+      s.livelyMode = st.incognito ? "incognito" : st.read_only ? "readonly" : "normal";
+      if (st.owner === idOf(userOf(req)) && isHelperLaunch(st)) Object.assign(s, { helper: CONNECT_HELPER_MARK });
+      if (!("task" in s && s.task)) s.kind = normalizeSessionKind(st.kind);
+      if (st.owner === idOf(userOf(req)) && st.creation_origin) s.creationOrigin = st.creation_origin;
+    }
     res.json({ sessions: merged });
   }));
   // 세션 종료 확인창이 '대화 기록이 남는지'를 **사실대로** 말하기 위한 최소 정책 조회(#1582).

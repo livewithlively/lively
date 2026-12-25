@@ -45,7 +45,9 @@ let nodeQueries = 0;
 const NODE_ROWS = [{ id: "n-mac", name: "상민 맥북" }];
 (itemsPool as unknown as { query: unknown }).query = async (sqlIn: unknown) => {
   const sql = String(sqlIn).replace(/\s+/g, " ").trim();
-  if (sql.startsWith("SELECT id, owner, label, harness,") && sql.includes("FROM org_session_state WHERE superseded_by IS NULL")) { stateQueries++; return { rows }; }
+  //  목록은 묶음마다 지문을 묻고 달라진 묶음의 행만 받는다(db/changed-rows). 여기서는 묶음이 하나고 물을 때마다 지문이 달라, 늘 행을 받는다.
+  if (sql.includes("FROM org_session_state WHERE superseded_by IS NULL") && sql.includes("GROUP BY 1")) return { rows: [{ bucket: 0, mark: `m${stateQueries}` }] };
+  if (sql.startsWith("SELECT id, owner, label, label_source, harness,") && sql.includes("FROM org_session_state WHERE superseded_by IS NULL")) { stateQueries++; return { rows: rows.map((r) => ({ ...r, _id: r.id, _bucket: 0, _mark: "늘 다름" })) }; }
   //  노드 행 보강(decorateNodeRows)이 이름을 찾는 조회 — 이 시험 프로세스엔 연결된 노드가 없어 DB 갈래로 온다.
   if (sql.startsWith("SELECT * FROM org_node ORDER BY created_at")) { nodeQueries++; return { rows: NODE_ROWS }; }
   throw new Error(`시험 페이크가 모르는 SQL: ${sql.slice(0, 80)}`);

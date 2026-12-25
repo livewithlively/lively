@@ -21,6 +21,7 @@
   "dist/node/workspace-pack.js",
   "dist/org/store/team-access-sql.js",
   "dist/auth/scopes.js",
+  "dist/db/changed-rows.js",
   "dist/db/client.js",
   "dist/domainmap/core/changelog.js",
   "dist/domainmap/core/repos.js",
