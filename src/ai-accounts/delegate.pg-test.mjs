@@ -213,7 +213,7 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     mini.log = codexLog(T(2), CUT); const e = await start(), f = await end(mini, e, WORK); await tick(); const g = await task(e.id);
     chk("N2 ★ 일을 하다 로그인이 끊겼으면 하네스가 끝내며 한 말을 그 컴퓨터에서 읽어 잇는다", f.status === "queued" && f.result.account_moves[0].code === "login" && f.result.account_moves[0].midway === true && /401/.test(f.result.account_moves[0].said) && g.ai_account === "login:openai:sang" && /로그인이 끊겨서/.test(prompts(mini, e.id)[1]), { f, g });
     //  이어 간 계정의 토큰이 도중에 끊겼다(중앙이 새 토큰을 받으면 앞 토큰은 그 자리에서 끊긴다).
-    mini.log = codexLog(T(3), CUT); const h = await end(mini, g, WORK), k = await blockOf(acct("sang", "openai")); await tick(); const l = await task(e.id), p3 = prompts(mini, e.id)[2] ?? "";
+    mini.log = codexLog(T(3), CUT); const h = await end(mini, g, { ...WORK, error: CUT }), k = await blockOf(acct("sang", "openai")); await tick(); const l = await task(e.id), p3 = prompts(mini, e.id)[2] ?? "";
     chk("N3 ★ 고른 계정이 일을 하다 거절됐으면 그 계정에 «풀렸다»고 적지 않고, 새 토큰으로 그 계정부터 다시 고른다", h.status === "queued" && k.refusedAt === null && l.status === "running" && l.ai_account === "login:openai:sang" && l.result.account_moves.length === 2, { h, k, l });
     chk("N3' ★ 두 번 끊겼으면 두 대화를 모두 알려 준다", p3.includes(T(2)) && p3.includes(T(3)) && p3.endsWith("\n보고서를 써서 올려") && p3.split("앞에서 이 일을 하던 대화가").length === 2, p3);
     mini.log = undefined; const m = await end(mini, l, NOT_IN), n = await blockOf(acct("sang", "openai"));
@@ -225,13 +225,13 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     //  계정 탓이 아니다 — 셋 다 «401» 이 어딘가에 적혀 있다.
     const MCP = { error: "ERROR rmcp: authentication required; sign in to the MCP server (401 Unauthorized)" };
     mini.log = codexLog(T(5), "stream disconnected before completion"); const s1 = await end(mini, await start(), { ...WORK, ...MCP });
-    mini.log = codexLog(T(5), null, "서버가 401 Unauthorized 를 돌려줘 멈춥니다"); const s2 = await end(mini, await start(), { summary: "서버가 401 Unauthorized 를 돌려줘 멈춥니다", metrics: M(9) });
+    mini.log = codexLog(T(5), null, "배포 서버가 authentication_error(401 Unauthorized)를 돌려줘 멈춥니다"); const s2 = await end(mini, await start(), { summary: "배포 서버가 authentication_error(401 Unauthorized)를 돌려줘 멈춥니다", metrics: M(9) });
     mini.log = codexLog(T(5), null) + lines({ type: "error", message: CUT }); const s3 = await end(mini, await start(), WORK);
     chk("N6 ★ 다른 서버의 로그인 오류 · AI 가 쓴 말 · 하네스가 스스로 되살아난 끊김을 계정 탓으로 읽지 않는다 — 끝난 일을 되풀이한다", [s1, s2, s3].every((x) => x.status === "failed" && !x.result.account_moves && !/이어서 쓸/.test(x.error ?? "")), [s1, s2, s3]);
 
     mini.log = null; const u = await start(), v = await end(mini, u, { ...LIMIT, metrics: M(1) }); await tick(); const p4 = prompts(mini, u.id)[1] ?? "";
     chk("N7 ★ 그 컴퓨터의 기록을 읽지 못해도 요약에 한도라고 적혀 있으면 잇는다 — 대화 번호 없이 폴더를 보고 판단하게 한다", v.status === "queued" && v.result.account_moves[0].midway === true && v.result.account_moves[0].conversation === null && NOTE.test(p4) && /찾지 못했습니다/.test(p4) && !/rollout/.test(p4), { v, p4 }); await end(mini, await task(u.id), OK);
-    const w = await end(mini, await start(), { summary: "요청이 401 Unauthorized 로 거절됐다", metrics: M(1) }); chk("N7' ★ 기록을 읽지 못했으면 요약에 적힌 로그인 거절은 믿지 않는다", w.status === "failed" && !w.result.account_moves, w);
+    const w = await end(mini, await start(), { summary: "배포 서버가 authentication_error 로 거절했습니다(401 Unauthorized)", metrics: M(1) }); chk("N7' ★ 기록을 읽지 못했으면 요약에 적힌 로그인 거절은 믿지 않는다", w.status === "failed" && !w.result.account_moves, w);
     mini.log = codexLog(T(6), FULL); const x = await end(mini, await start(), { ...LIMIT, metrics: undefined }); chk("N8 도구를 몇 번 썼는지 모르는 옛 컴퓨터의 판도 일을 한 것으로 보고 이어 간다", x.status === "queued" && x.result.account_moves[0].midway === true && x.result.account_moves[0].conversation === T(6), x); await inT(() => tasks.markCanceled(x.id));
     mini.log = lines({ type: "thread.started", thread_id: T(7) }) + lines({ type: "item.completed", item: { type: "command_execution", aggregated_output: "가".repeat(200) } }).repeat(900) + lines({ type: "turn.failed", error: { message: CUT } });
     const y = await end(mini, await start(), WORK); chk("N9 ★ 기록이 한 번에 읽는 양보다 길어도 앞의 대화 번호와 끝의 까닭을 읽는다", Buffer.byteLength(mini.log) > 512 * 1024 && y.status === "queued" && y.result.account_moves[0].conversation === T(7) && y.result.account_moves[0].code === "login", y.result); await inT(() => tasks.markCanceled(y.id));
@@ -250,6 +250,14 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     { const sid = "box-sang-00000001"; await inT(async () => (await at("v6/record/session-agent.js")).attachSessionAgent(sid, "sang", "scout")); await drop(); await free(); mini.log = codexLog(T(6), FULL);
       const v = await start({ requesterSession: sid, agentKey: "scout" }); await end(mini, v, { ...LIMIT, metrics: M(2) }); await tick(); const w = await task(v.id), [q1 = "", q2 = ""] = prompts(mini, v.id), i = [q2.indexOf("«조사»(scout)"), q2.search(NOTE), q2.lastIndexOf("보고서를 써서 올려")];
       chk("N14 ★ 다음 계정으로 이어 가는 판도 그 에이전트로 일한다 — 에이전트의 글, 이어 가는 안내, 받은 지시의 차례다", /«조사»\(scout\)/.test(q1) && !NOTE.test(q1) && w.status === "running" && w.session_id !== v.session_id && w.agent_key === "scout" && i[0] >= 0 && i[0] < i[1] && i[1] < i[2] && q2.endsWith("\n보고서를 써서 올려"), { i, q2 }); }
+
+    //  Codex 가 시작하자마자 거절됐는데 stderr 에는 까닭이 없다 — 끝내며 한 말이 그 컴퓨터의 기록에만 있다.
+    { await drop(); await free(); const BARE = { summary: "", error: "Reading prompt from stdin...", metrics: M(0) }, atOnce = (why) => lines({ type: "thread.started", thread_id: T(1) }, { type: "turn.failed", error: { message: why } });
+      mini.log = atOnce(CUT); const a = await start(), b = await end(mini, a, BARE); await tick(); const c = await task(a.id), again = prompts(mini, a.id)[1];
+      chk("N15 ★ 시작하자마자 거절된 까닭이 기록에만 있어도 다음 계정으로 잇는다 — 한 일이 없으니 안내 없이 처음부터 돈다", b.status === "queued" && b.result.account_moves[0].code === "login" && !b.result.account_moves[0].midway && /401/.test(b.result.account_moves[0].said) && c.ai_account === "login:openai:sang" && again === "보고서를 써서 올려", { b, c, again });
+      const d = await end(mini, c, BARE), e = await blockOf(acct("sang", "openai")); chk("N15' ★ 이어 간 계정이 그렇게 거절되면 그 계정에 적는다 — 적지 않으면 다음 위탁이 또 그 계정을 고른다", e.refusedAt !== null && d.status === "failed" && /로그인이 풀렸고/.test(d.error), { d, e }); await free();
+      mini.log = atOnce("stream disconnected before completion"); const f = await end(mini, await start(), BARE); mini.log = null; const g = await end(mini, await start(), BARE);
+      chk("N15'' ★ 계정 탓이 아니거나 기록을 읽지 못했으면 종전처럼 닫는다", [f, g].every((x) => x.status === "failed" && !x.result.account_moves), [f, g]); }
 
     //  멈춤 알림 — 보는 사람이 없는 정기 작업에만.
     const told = async () => (await sql(`SELECT member_id, title, body FROM org_app_notification ORDER BY id`)).rows, quiet = () => sql(`DELETE FROM org_app_notification`);

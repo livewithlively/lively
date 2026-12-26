@@ -350,12 +350,15 @@ async function moveOn(t: DelegateTask, o: { summary?: string; error?: string; re
   if (!t.node_id) return null;
   try {
     //  일을 하다 끊긴 판은 하네스가 끝내며 한 말만 본다. 요약은 AI 가 쓴 글일 수 있고, stderr 에는 다른 서버의 로그인 오류가 섞인다(MCP «authentication required») — 그것까지 읽으면 다른 일로 끝난 판을 되풀이한다.
-    //   그 말을 읽지 못했으면 요약에 적힌 한도만 믿는다.
-    const { dutyBlock } = await import("../ai-accounts/duty-live.js"), worked = workedIn(o), trace = worked ? await traceOf(t) : null;
-    const said = !worked ? o : trace ? { error: trace.stop, refused: !!detectAuthFailure({ error: trace.stop }) } : { summary: o.summary };
-    const read = dutyBlock({ ok: false, ...said, tz: o.tz }, Date.now()), block = worked && !trace && !read?.limitedUntil ? null : read;
+    //   그 말을 읽지 못했으면 요약에 적힌 한도만 믿는다. 시작도 못 한 판은 요약과 stderr 를 먼저 보고, 거기 까닭이 없을 때 그 말을 본다(Codex 는 거절을 스트림에만 적을 수 있다).
+    const { dutyBlock, noteDuty } = await import("../ai-accounts/duty-live.js"), worked = workedIn(o), at = Date.now();
+    if (worked === null) return null;   // 하네스가 끝낸 판이 아니다
+    const plain = worked ? null : dutyBlock({ ok: false, ...o }, at), trace = plain ? null : await traceOf(t);
+    const said = { ok: false, tz: o.tz, ...(trace ? { error: trace.stop, refused: !!detectAuthFailure({ error: trace.stop }) } : { summary: o.summary }) };
+    const read = plain ?? dutyBlock(said, at), block = worked && !trace && !read?.limitedUntil ? null : read;
     const cause = moveCause({ block, tools: o.tools, summary: o.summary });
     if (!cause) return null;
+    if (t.ai_account && !worked && !plain) await noteDuty(t.ai_account, { ...said, startedAt: t.started_at });   // 종결 처리는 이 말을 보지 못했다 — 적지 않으면 같은 계정을 다시 고른다
     const why = cause.code === "limit" ? "이 위탁을 돌린 AI 계정의 한도가 찼고" : "이 위탁을 돌린 AI 계정의 로그인이 풀렸고";
     if (movesOf(t.result).length >= MAX_MOVES) return { code: cause.code, tired: true, why: `${why}, 이미 ${MAX_MOVES}번 이어 가서 더 잇지 않습니다.` };
     const { nextAccount } = await import("../ai-accounts/delegate-live.js"), { BOOT_WAIT_MS } = await import("../ai-accounts/logins.js");
