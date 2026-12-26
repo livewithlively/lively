@@ -325,6 +325,7 @@ async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary
   //  #4051 — 맥락 잡이면 실행 멤버의 화면에도 올린다(조직 웹훅은 관리자만 본다 — 고칠 사람은 그 멤버다).
   //  #6830 — 고른 AI 계정이 거절된 것이면 둘 다 하지 않는다. 다음 차례가 다른 계정을 고르고, 남은 계정이 없으면 접수 쪽이 고칠 사람에게 알린다.
   //   첫 판의 로그인이 풀려 넘어온 위탁이 여기서도 거절됐고 이을 계정이 없으면, 풀린 그 첫 로그인을 두고 종전처럼 한다. 첫 판이 한도였으면 하지 않는다: 그 로그인은 살아 있어 한도가 풀리면 다시 돈다.
+  //   거절이 그 컴퓨터의 기록에만 적혀 있던 판(moveOn 이 읽는다)은 정기 작업을 끄지 않고 알리기만 한다 — 토큰 갱신이 겹친 잠깐의 401 도 기록에 적힌다.
   const first = movesOf(t.result)[0], broken = !account ? auth : auth && stuck && first?.code === "login" ? detectAuthFailure({ error: first.said }) ?? auth : null;
   if (broken && isContextJob(t)) await notifyHeadless({ memberId: t.requester, harness: t.harness, reason: "auth_failure", label: broken.label });
   if (broken) {

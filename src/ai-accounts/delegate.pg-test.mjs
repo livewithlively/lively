@@ -257,7 +257,8 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
       chk("N15 ★ 시작하자마자 거절된 까닭이 기록에만 있어도 다음 계정으로 잇는다 — 한 일이 없으니 안내 없이 처음부터 돈다", b.status === "queued" && b.result.account_moves[0].code === "login" && !b.result.account_moves[0].midway && /401/.test(b.result.account_moves[0].said) && c.ai_account === "login:openai:sang" && again === "보고서를 써서 올려", { b, c, again });
       const d = await end(mini, c, BARE), e = await blockOf(acct("sang", "openai")); chk("N15' ★ 이어 간 계정이 그렇게 거절되면 그 계정에 적는다 — 적지 않으면 다음 위탁이 또 그 계정을 고른다", e.refusedAt !== null && d.status === "failed" && /로그인이 풀렸고/.test(d.error), { d, e }); await free();
       mini.log = atOnce("stream disconnected before completion"); const f = await end(mini, await start(), BARE); mini.log = null; const g = await end(mini, await start(), BARE);
-      chk("N15'' ★ 계정 탓이 아니거나 기록을 읽지 못했으면 종전처럼 닫는다", [f, g].every((x) => x.status === "failed" && !x.result.account_moves), [f, g]); }
+      chk("N15'' ★ 계정 탓이 아니거나 기록을 읽지 못했으면 종전처럼 닫는다", [f, g].every((x) => x.status === "failed" && !x.result.account_moves), [f, g]);
+      mini.log = atOnce(FULL); const h = await end(mini, await start(), BARE); chk("N15‴ ★ 기록에만 적힌 한도도 같다", h.status === "queued" && h.result.account_moves[0].code === "limit" && !h.result.account_moves[0].midway, h); }
 
     //  멈춤 알림 — 보는 사람이 없는 정기 작업에만.
     const told = async () => (await sql(`SELECT member_id, title, body FROM org_app_notification ORDER BY id`)).rows, quiet = () => sql(`DELETE FROM org_app_notification`);

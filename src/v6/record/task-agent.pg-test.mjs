@@ -180,6 +180,7 @@ await flowTest("taskagent", async ({ chk, owner, T1, withTenant }) => {
     chk("H7⁗' 관리자는 정해 둔 에이전트를 뺄 수 있고, 그 에이전트가 지워졌으면 누구나 고친다", J(boss.params) === J({ prompt: "p" }) && lost.params?.prompt === "새 지시", { boss, lost });
     await put(null, "lee"); const byLee = await set("kim", { id: "watch", params: MINE }); await put(null); const asLee = await set("kim", { id: "watch", params: { ...MINE, requester: "lee" } }), mine = await set("kim", { id: "watch", params: MINE });
     chk("H7⁗'' ★ 그 작업을 돌리는 사람이 맡길 수 없는 에이전트는 정하지 못한다 — 저장돼도 돌 때마다 실패한다", byLee === 400 && asLee === 400 && J(mine.params) === J(MINE), { byLee, asLee, mine });
+    const wide = await set("kim", { id: "watch", params: { ...MINE, agent_key: "\n scout\t" } }); chk("H7⁗‴ ★ 이름의 앞뒤 빈칸은 떼어 저장한다 — 그대로 두면 «맡은 업무»에 안 보이고, 맡은 채로 물러날 수 있다", J(wide.params) === J(MINE), wide);
 
     const duty = async () => (await view("kim")).duties, retire = async () => { try { return (await inT(() => record.call("agent_define", { surface: "web", member: "lead", admin: true }, { key: "scout", stage: "retired", reason: "시험", apply: true }))).status; } catch (err) { return String(err.message); } };
     const held = await duty(), stay = await retire(); await set("kim", { id: "watch", enabled: false }); const idle = await duty(), go = await retire();

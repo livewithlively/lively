@@ -221,6 +221,7 @@ const cronSet: Capability = {
       const kept = saveParams ?? finalParams, agentKey = agentOnJob(finalAction, kept), before = agentOnJob(existing?.action, existing?.params);
       if (before && before !== agentKey && !isAdmin(user)) await assertMayAsk(before, actorId);
       if (agentKey) {
+        if (kept.agent_key !== agentKey) saveParams = { ...kept, agent_key: agentKey };   // 앞뒤 빈칸을 떼어 저장한다 — «맡은 업무»와 물러날 때의 검사가 저장된 글자 그대로 찾는다
         if (!(await assertMayAsk(agentKey, actorId))) throw new HttpError(400, `에이전트 '${agentKey}' 가 없습니다`);
         //  돌리는 사람이 맡길 수 없으면 저장해도 돌 때마다 실패한다.
         const runner = newTarget ? String(kept.requester ?? "") : await (await import("../scheduler/actions/_headless.js")).resolveJobRunner(kept.requester, existing ? existing.created_by : actorId);
