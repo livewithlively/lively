@@ -90,6 +90,11 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
   chk("C3 잘 돌면 적힌 막힘을 지운다", sx.status === "done" && b4.limitedUntil === null && b4.refusedAt === null, { sx, b4 });
   const o1 = await enq(), o1x = await end(o1.t, claudeSays("자료에 «You've hit your weekly limit» 라는 글이 있었습니다. ".repeat(20)));
   chk("C4 ★ 계정 탓이 아닌 실패는 적지 않는다 — 긴 요약에 나온 «한도» 는 읽은 자료의 글이다", o1x.status === "failed" && (await blockOf(acct("sang"))).limitedUntil === null, o1x.result);
+  //  일을 하다 끊긴 판 — 로그인이 풀린 것이 아니라 그사이 새 토큰이 나와 앞서 받은 것이 끊겼을 수 있다. 한도는 그 계정의 것이 맞다.
+  { const used = { type: "assistant", message: { id: "m1", type: "message", role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }], usage: { input_tokens: 1, output_tokens: 1 } } };
+    const p1 = await enq(), p1x = await end(p1.t, [used, ...claudeSays("Failed to authenticate. API Error: 401 OAuth access token has been revoked.")]), b = await blockOf(acct("sang")), p2 = await enq(), p2x = await end(p2.t, [used, ...CLAUDE_LIMIT]), c = await blockOf(acct("sang"));
+    chk("C9 ★ 도구를 쓴 뒤 거절된 판은 그 계정에 «풀렸다»고 적지 않는다 — 다음 차례가 새 토큰으로 그 계정을 다시 쓴다", p1x.status === "failed" && p1x.result.metrics?.tool_calls === 1 && b.refusedAt === null && p2.t?.ai_account === "login:anthropic:sang" && (await on()) && (await notices("won")) === 0, { p1x, b, p2: p2.summary });
+    chk("C9' ★ 도구를 쓴 뒤 한도에 닿은 것은 적는다", p2x.status === "failed" && c.limitedUntil > Date.now(), { p2x, c }); await block(acct("sang"), null); }
   const l1 = await enq(), l1x = await end(l1.t, CLAUDE_LIMIT), b1 = await blockOf(acct("sang"));
   chk("C1 ★ 한도로 끝나면 그 계정에 풀리는 때를 적는다 — 정기 작업은 켜져 있고 의뢰자에게 알리지 않는다", l1x.status === "failed" && b1.limitedUntil === +day && (await on()) && (await notices("won")) === 0, { b1, day: +day });
 

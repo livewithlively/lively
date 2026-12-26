@@ -350,8 +350,9 @@ function newAgentDrawer(onClose: () => void): HTMLElement {
 const runRow = (r: J): HTMLElement => el('div', { class: 'ag-li' }, dot(runTone(r.status)),
   el('span', {}, el('strong', {}, r.label ?? '실행'), el('small', { class: r.status === 'failed' ? 'bad' : '' },
     [RUN_STATUS[r.status] ?? r.status, whenLabel(r.at), runCost(r), runAccountText(r.account), r.status === 'failed' ? r.error : null].filter(Boolean).join(' · ')),
-    r.ref && ['queued', 'running', 'waiting'].includes(r.status) ? runPlace(r.ref) : null,
-    //  맡긴 일의 결과 — 책임자와 관리자에게만 서버가 싣는다. 대화의 내용은 오지 않는다.
+    //  위탁(source 'delegate')은 맡길 때 정한 컴퓨터에서 끝까지 돈다 — 도중에 바꾸지 않는다.
+    r.ref && r.source !== 'delegate' && ['queued', 'running', 'waiting'].includes(r.status) ? runPlace(r.ref) : null,
+    //  맡긴 일의 결과 — 볼 수 있는 사람에게만 서버가 싣는다. 대화의 내용은 오지 않는다.
     r.result ? el('details', { class: 'ag-run-r' }, el('summary', {}, '결과 보기'), el('p', {}, String(r.result))) : null));
 
 /** 피드백 — 누구나 남긴다. 다음 실행의 지시에 실리고, 실리면 «전달됨». */

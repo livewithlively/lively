@@ -18,7 +18,7 @@ export interface DelegateTask {
   run_rules?: unknown;
   /** #6830 — 이 판이 쓰는 AI 계정의 id(ai-accounts/choose.accountId). 없으면 의뢰자 자신의 자격으로 돈다. 정리 업무는 접수할 때, 계정을 넘어간 위탁은 다시 띄울 때 적는다. */
   ai_account?: string | null;
-  /** #6830 — 이 정리 업무를 맡은 에이전트. ai_account 와 함께만 있다. */
+  /** #6830 — 이 위탁을 맡은 에이전트(v6/record/task-agent.agentOfTask). 모르면 없다. */
   agent_key?: string | null;
   status: DelegateStatus; node_id: string | null; session_id: string | null; task_dir: string | null;
   attempt: number; max_attempts: number; timeout_sec: number;
@@ -40,7 +40,7 @@ export async function createTask(input: {
   runRules?: TaskRules | null;
   // #6830 — 이 판이 쓸 AI 계정. 비우면 컬럼을 안 쓴다. 게이트웨이가 고른 것만 싣는다 — 사용자 입력을 여기로 넘기지 않는다.
   aiAccount?: string | null;
-  /** #6830 — 위 계정을 고른 업무를 맡은 에이전트. */
+  /** #6830 — 이 위탁을 맡은 에이전트. 비우면 컬럼을 안 쓴다. */
   agentKey?: string | null;
 }): Promise<DelegateTask> {
   const harness = (input.harness ?? "").trim();   // 빈 값은 컬럼을 아예 안 써서 DB DEFAULT 가 살아 있게 한다
@@ -278,7 +278,7 @@ export async function requeue(id: number, orphan?: { node: string | null; sessio
 const orphanMark = (o?: { node: string | null; session: string | null } | null): Record<string, unknown> => (o?.session ? { orphan_session: { node: o.node, session: o.session } } : {});
 
 /**
- * 계정 탓에 아무 일도 하지 못한 판을 거두고, 같은 컴퓨터에서 다음 AI 계정으로 돌게 다시 줄을 세운다(#6830). 넘어간 까닭은 결과(account_moves)에 쌓인다.
+ * 계정 탓에 끝난 판을 거두고, 같은 컴퓨터에서 다음 AI 계정으로 돌게 다시 줄을 세운다(#6830). 넘어간 까닭은 결과(account_moves)에 쌓인다.
  *  어느 계정으로 돌지는 다시 띄울 때 고른다. 노드를 잃고 다시 해 볼 횟수(max_attempts)는 쓰지 않는다. orphan = 걷지 못한 앞 판의 세션.
  *  false = 그 사이 취소됐거나 다른 쪽이 먼저 닫았다.
  */
