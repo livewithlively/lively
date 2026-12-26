@@ -14,6 +14,7 @@ import { killTaskSession, tailTask, type TailResult } from "../node/tasks.js";
 import { CENTRAL_NODE_ID, tryAssignNow } from "../node/task-scheduler.js";
 import { delegateRunNext } from "../node/assign-outcome.js";
 import { HEADLESS_KEYS, resolveHeadlessHarness } from "../node/headless-harness.js"; // #1884 실행 하네스
+import { canMove } from "../ai-accounts/delegate.js";   // #6830
 import { originSessionOf } from "../node/task-origin.js";   // #4551 — 시킨 세션을 적어 둔다(목록이 그 세션의 프로젝트 아래에 워커를 세운다)
 
 // 밖으로 나가는 태스크 행은 **읽는 순간** 가린다(#4422) — 결과·오류에 남은 자격 리스가 delegate_status·list 응답으로 새지 않게.
@@ -191,9 +192,9 @@ const logs: Capability = {
     // 아직 배정 전(queued) — 로그 파일이 없다. CLI 가 '대기 중'을 알 수 있게 상태를 실어 준다.
     if (t.status === "queued" || !t.task_dir || !t.node_id) return unplacedLogsReply(t.status, from, t.attempt);
     let tail: TailResult;
+    const sandboxed = (await import("../node/sandbox-task.js")).isSandboxTaskDir(t.task_dir);
     if (t.node_id === CENTRAL_NODE_ID) {
-      const { isSandboxTaskDir } = await import("../node/sandbox-task.js");
-      if (isSandboxTaskDir(t.task_dir)) {
+      if (sandboxed) {
         //  샌드박스 판(#4012)의 폴더는 게이트웨이가 **직접** 읽는다 — 멤버 경계 감옥에는 그 자리가 없다.
         tail = await tailTask(t.task_dir, from, null);
       } else {
@@ -208,6 +209,10 @@ const logs: Capability = {
     const doneByDb = t.status === "done" || t.status === "failed" || t.status === "canceled";
     //  attempt(#6174) — 시도마다 로그 파일이 새로 시작된다(prepareTaskDir 가 stream.jsonl 을 지운다 · 다른 노드면 폴더도 다르다). 따라 읽는 쪽은
     //   앞 시도에서 센 from 을 그대로 들고 있으니, 시도가 바뀐 것을 알려 0 부터 다시 읽게 한다(안 그러면 새 로그의 앞 from 바이트를 건너뛴다).
+    //  #6830 — 실패로 끝난 판이라도 위탁이 아직 닫히지 않았으면 끝이라고 하지 않는다. 계정 탓이면 다음 AI 계정으로 이어지고(시도가 바뀐다), 아니면 곧 실패로 닫힌다.
+    //   지금 행을 다시 읽는다 — 로그를 읽는 사이 이미 넘어갔을 수 있고, 가린 사본(getTask)에는 계정 칸이 없다.
+    const cur = t.status === "running" && tail.done && tail.exit !== 0 ? await getTaskRow(t.id) : undefined;
+    if (cur && (cur.status === "queued" || cur.attempt !== t.attempt || (cur.status === "running" && canMove(cur, sandboxed)))) return { status: t.status, pending: false, attempt: t.attempt, ...tail, done: false, exit: null };
     return { status: t.status, pending: false, attempt: t.attempt, ...tail, done: tail.done || doneByDb };
   },
 };

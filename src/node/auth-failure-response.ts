@@ -60,6 +60,8 @@ export async function lastAuthFailureFor(requester: string): Promise<LastAuthFai
       `SELECT id, finished_at, result->'auth_failure'->>'label' AS label
          FROM org_task
         WHERE requester = $1 AND result -> 'auth_failure' IS NOT NULL
+          -- (#6830) 다른 계정으로 돈 판의 거절은 이 사람의 로그인 문제가 아니다.
+          AND (ai_account IS NULL OR ai_account = ANY(ARRAY['login:anthropic:' || requester, 'login:openai:' || requester]))
           -- ⚠ 기간을 자른다(#1675 리뷰). 두 가지를 동시에 막는다:
           --  ① org_task 는 지우는 경로가 없어 계속 자란다 — 이 조회는 '내 로그인' 화면을 열 때마다 돈다.
           --  ② 노드 **로컬** 자격으로 돌던 위탁의 실패도 여기 잡히는데, 그건 member_secret 을 다시 등록해도
@@ -374,9 +376,8 @@ export async function handleAuthFailure(
         title: `헤드리스 자격 실패 — ${ctx.requester}`,
         text:
           `위탁 #${ctx.taskId} 이(가) **${ctx.auth.label}** 로 실패했습니다. ${what}\n`
-          + `조치: ${ctx.requester} 님이 내 프로필 ▸ AI 계정 ▸ «자동 실행 업무» 에서 [다시 연결]을 누르게 한 뒤`
-          + `(화면에서 setup-token 을 새로 발급해 저장한다 — #4051), 관리탭에서 ${reenable}${particle(reenable, "을", "를")} 다시 켜세요.`
-          + ` 다시 연결하기 전까지는 재시도해도 같은 결과입니다.\n`
+          + `조치: ${ctx.requester} 님이 환경설정 ▸ AI 계정 ▸ «내 계정» 에서 다시 로그인하게 한 뒤, 관리탭에서 ${reenable}${particle(reenable, "을", "를")} 다시 켜세요.`
+          + ` 다시 로그인하기 전까지는 재시도해도 같은 결과입니다.\n`
           + `판정 근거: ${ctx.auth.evidence}`,
         detail: {
           task_id: ctx.taskId, requester: ctx.requester, cron_job: ctx.cronJobId, lane,

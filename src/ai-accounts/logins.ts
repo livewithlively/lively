@@ -4,7 +4,7 @@
 //   · 자격 저장소(member_secret · 주인 member:<id>) — 자동 실행용으로 따로 연결한 것, 추가로 등록한 로그인, 워크스페이스에 바로 등록한 로그인.
 //   · 그 사람의 중앙 홈 — 세션을 여는 데 쓰는 정식 로그인. 접근 토큰만 읽는다(terminal/direct-collect-login · session-login-lease).
 //  한 사람에게 둘 다 있으면 나중에 로그인한 것이 그 사람의 계정이다 — 화면에서 계정을 바꿨는데 에이전트가 예전 것을 계속 쓰지 않게. 언제 로그인했는지 모르면 저장소의 것이다(종전과 같다).
-//  ⚠ 증류 · 카테고리 붙이기 · 관리기 · 코드 분류는 이 파일을 쓰지 않는다(node/sandbox-credentials — #6744 가 끝난 뒤에 옮긴다).
+//  매니지드의 정리 업무(증류 · 카테고리 붙이기 · 관리기)는 duty-live 를 거쳐 여기서 빌린다. 위탁 · 코드 분류와 셀프호스팅의 그 업무는 시킨 사람이나 정해 둔 사람의 로그인으로 시작하고, 막히면 delegate-live 를 거쳐 여기서 빌린다.
 import { createHash } from "node:crypto";
 import type { LivelyUser } from "../context.js";
 import { logger } from "../log.js";

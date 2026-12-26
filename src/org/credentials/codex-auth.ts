@@ -100,6 +100,8 @@ export function codexAuthParserSource(): string {
 
 export type CodexReturnVerdict = { accept: true } | { accept: false; why: string };
 
+const hasRefreshToken = (raw: string): boolean => { const t = (JSON.parse(raw) as { tokens?: { refresh_token?: unknown } }).tokens?.refresh_token; return typeof t === "string" && !!t.trim(); };
+
 /**
  * 판이 돌려준 auth.json 을 저장본 대신 받아들일까(순수).
  *  받아들이는 경우는 하나뿐이다: **같은 계정 · 저장본보다 새 갱신 시각 · 내용이 다름**.
@@ -113,11 +115,21 @@ export function codexReturnVerdict(storedText: string | null | undefined, return
   if (stored.mode !== "chatgpt") return { accept: false, why: "키 방식 자격은 갱신할 것이 없다" };
   const next = parseCodexAuth(ret);
   if (!next || next.mode !== "chatgpt") return { accept: false, why: "반환된 파일을 codex 자격으로 해석하지 못했다" };
+  if (!hasRefreshToken(ret)) return { accept: false, why: "반환된 파일에 갱신 토큰이 없다 — 저장하면 다음 갱신부터 끊긴다" };
   if (next.accountId !== stored.accountId) return { accept: false, why: "다른 계정의 자격이다" };
   if (next.lastRefresh === null) return { accept: false, why: "반환된 파일에 갱신 시각이 없다" };
   if (stored.lastRefresh !== null && next.lastRefresh <= stored.lastRefresh) return { accept: false, why: "저장본보다 새것이 아니다" };
   if (ret === String(storedText).trim()) return { accept: false, why: "바뀐 것이 없다" };
   return { accept: true };
+}
+
+/** 접근 토큰만 남긴 로그인 파일 — 갱신 토큰을 빼고 준다(갱신은 중앙이 한다). ChatGPT 로그인이 아니면 null. */
+export function accessOnlyCodexAuth(raw: string | null | undefined): string | null {
+  const info = raw ? parseCodexAuth(raw) : null;
+  if (info?.mode !== "chatgpt") return null;
+  const auth = JSON.parse(raw!) as { last_refresh?: unknown; tokens?: { id_token?: unknown; access_token?: unknown } }, t = auth.tokens;
+  if (typeof t?.id_token !== "string" || !t.id_token || typeof t.access_token !== "string" || !t.access_token) return null;
+  return JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: info.accountId, id_token: t.id_token, access_token: t.access_token, refresh_token: "" }, last_refresh: auth.last_refresh });
 }
 
 /** 확인 문장(순수) — 저장 직후 «어느 계정인지» 를 사람 말로. 네트워크를 타지 않는다. */

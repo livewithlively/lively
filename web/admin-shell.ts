@@ -31,6 +31,7 @@ import { serverAlertPanel, serverDiskPanel, serverRulesPanel, serverStatePanel, 
 import { appArchivesEditor } from './admin-app-archives.js';
 import { logsEditor, sessionShareEditor, sessionsAdminEditor } from './admin-ops.js';
 import { uiModeSection } from './admin-ui-mode.js'; // #1719 관리탭 ▸ 화면(새 셸/클래식)
+import { agentJobsSection } from './admin-agent-jobs.js'; // #6830 서버 ▸ 에이전트 실행(동시 실행 수)
 import { embeddingsEditor } from './admin-embeddings.js';
 import { loginIdpEditor } from './admin-login-idp.js'; // #1520 회사 계정(OIDC) 로그인 설정
 // ── #1313 R40 분해 ④ — 도메인 패널 B. 셸은 아래 등록 블록에서만 이들을 부른다. ──
@@ -230,6 +231,8 @@ const ADMIN_SECTIONS = [
   // 컴퓨팅 리소스(#813·#1059) — 메모리·저장소(디스크). 서브탭으로 메모리/저장소를 가른다. 디스크가 100% 면 DB 가
   //  죽어 전 기능 500(2026-07-13 사고), 메모리가 마르면 OOM(2026-07 #1059). 고객 박스는 SSH 불가 → 여기가 유일 관측·조절 창구.
   { key: 'storage', label: '컴퓨팅 리소스', meaning: null, group: 'ops' },
+  // #6830 — 에이전트가 이 서버에서 동시에 몇 개까지 도나. 자가호스팅만(매니지드는 라이블리가 워크스페이스마다 정한다 — sectionHidden).
+  { key: 'agent-jobs', label: '에이전트 실행', meaning: null, group: 'ops' },
   // #1059 — 로그(회전·보관)는 별도 메뉴. 컴퓨팅 리소스(메모리·저장소)와 성격이 달라 분리(사용자 피드백).
   { key: 'logs', label: '로그', meaning: null, group: 'ops' },
   // #4733 앱 보관 — 앱이 표를 빼거나 칸을 지울 때 데이터를 잃지 않으려고 옮겨 둔 표. 워크스페이스 표 개수 한도에 세어지는데
@@ -279,7 +282,7 @@ const SECTION_EXIT = { 'review-queue': '#/knowledge/review', 'wiki-categories': 
 //  애초에 관리자 전용이 아니었다: 팀이 자기 채널의 증류 기준을 직접 조절하는 게 그 기능의 취지다.)
 // 2026-09-12 대표 결정 — 워크스페이스 관리(외부 내보내기·자동화)는 구성원도 한다. 여기 남는 것은 인원 관리와 인프라·감사다.
 //  ('embeddings' 는 남긴다 — 백필은 구성원이 할 수 있으나 그 화면의 설정 저장이 runtime-config(admin) 이라 반쪽이 된다.)
-const ADMIN_ONLY = ['member-add', 'member-access', 'login-idp', 'credentials', 'db-sources', 'storage', 'logs', 'app-archives', 'sessions', 'embeddings', 'audit', 'session-share', 'visibility-axes',
+const ADMIN_ONLY = ['member-add', 'member-access', 'login-idp', 'credentials', 'db-sources', 'storage', 'agent-jobs', 'logs', 'app-archives', 'sessions', 'embeddings', 'audit', 'session-share', 'visibility-axes',
   // 'nodes' = 조직 전체 컴퓨터 + 공유 지정. 구성원 개인 컴퓨터가 그대로 보이고, 공유 지정은 남의 기계를
   //  전체에 여는 결정이라 관리자 전용. (개인용 [내 설정 ▸ 내 컴퓨터]='me-nodes' 는 여기 넣지 않는다.)
   'nodes'];
@@ -336,6 +339,7 @@ const PERSONAL_HIDDEN = [
   'project-outbound',  // 프로젝트 아웃바운드
   'audit',             // 감사 로그
   'storage',           // 컴퓨팅 리소스
+  'agent-jobs',        // 에이전트 실행(동시 실행 수)
   'logs',              // 로그
   'sessions',          // 세션(회수)
 ];
@@ -367,6 +371,8 @@ function sectionHidden(key, data) {
   //   넷이 다 감춰지면 [데이터 연결] 그룹은 항목 0 이 되어 저절로 사라진다(adminDirectory 가 그렇게 센다).
   if (V2_MOVED[key] && uiMode() === 'v2') return true;
   if (uiProfilePersonal() && PERSONAL_HIDDEN.includes(key)) return true; // #1454 S4 — 심플 어드민
+  //  매니지드는 관리 화면을 모두 여는 워크스페이스에서도 이 칸이 없다(#6830) — 저장해도 서버가 받지 않는다. 배포를 모르는 옛 서버면 보인다.
+  if (key === 'agent-jobs' && data.host_settings === false) return true;
   if (ADMIN_ONLY.includes(key) && !data.canEdit) return true;
   if (RUNTIME_ONLY.includes(key) && !data.canRuntime) return true;
   // 합집합 섹션([도구]) — 요구 권한 중 하나라도 있으면 노출(안에서 서브탭별로 다시 건다).
@@ -497,6 +503,7 @@ registerPanel('server-state', (detail, data) => serverStatePanel(detail, data));
 registerPanel('server-rules', (detail, data) => serverRulesPanel(detail, data));
 registerPanel('server-disk', (detail, data) => serverDiskPanel(detail, data));
 registerPanel('server-alert', (detail, data) => serverAlertPanel(detail, data));
+registerPanel('agent-jobs', (detail, data) => void agentJobsSection(detail, data)); // #6830
 registerPanel('logs', (detail, data) => logsEditor(detail, data));
 registerPanel('app-archives', (detail, data) => appArchivesEditor(detail, data));
 registerPanel('sessions', (detail, data) => sessionsAdminEditor(detail, data));

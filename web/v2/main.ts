@@ -1769,7 +1769,7 @@ function applyTabChrome(tab: ShellTab): void {
  *  않고 창만 연다. 한 곳에서 판정해야 두 자리가 어긋나지 않는다(어긋나면 부팅에서만 «모르는 화면» 탭이 선다).
  */
 const ME_AI_ROUTE = /^#\/me\/ai(?:[/?]|$)/;
-/** 그 창을 어느 쪽으로 펼지 — 자동 실행이 멈췄다는 알림은 for=work 를 싣는다(#6657 · 서버 HEADLESS_NOTICE_HREF). */
+/** 그 창을 어느 탭으로 펼지 — for=work 면 «워크스페이스 계정» 이다(에이전트가 쓸 계정이 없어 멈췄다는 알림이 싣는다 — 서버 ai-accounts/stopped.ts). */
 const meAiTab = (h: string): AiAccountTab => (/[?&]for=work(?:&|$)/.test(h) ? 'workspace' : 'mine');
 
 async function onHash(): Promise<void> {

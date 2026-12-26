@@ -4,7 +4,7 @@
 //   · 워크스페이스 계정의 차례와 빼기는 관리자. 주인은 자기 것을 언제든 뺀다.
 import { itemsPool, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
-import { accountId, providerOf, sameLogin, troubleShown, type Account, type Candidate, type Listed, type PassedCode, type Provider, type Why } from "./choose.js";
+import { accountId, providerOf, sameLogin, troubleShown, type Account, type Candidate, type Listed, type PassedCode, type Provider, type Why, parseAccount } from "./choose.js";
 import { importSharedSubscriptions } from "./legacy.js";
 import { isAdmin, livePicker, ownerOf } from "./live.js";
 import { isLoginTag, logins } from "./logins.js";
@@ -34,9 +34,9 @@ export interface AccountItem {
 }
 const bad = (message: string, code: string, status = 400): HttpError => new HttpError(status, message, { body: { code } });
 export function parseAccountId(v: unknown): Account {
-  const m = /^(login|key):(anthropic|openai):(.{1,200})$/.exec(typeof v === "string" ? v : "");
-  if (!m) throw bad("계정의 id 가 아닙니다. 목록을 다시 열어 주세요", "bad_account");
-  return { kind: m[1] as Account["kind"], provider: m[2] as Provider, id: m[3]! };
+  const a = parseAccount(v);
+  if (!a) throw bad("계정의 id 가 아닙니다. 목록을 다시 열어 주세요", "bad_account");
+  return a;
 }
 
 /** 목록 화면은 하루 한도를 따로 보인다 — 여기서는 계정마다의 막힘만 본다. */
@@ -81,10 +81,23 @@ async function agentsToAssign(): Promise<AccountsView["agents"]> {
 }
 /** API 키로 도는 일의 하루 한도 — 앱마다 하나다(org/policies/ai-run-policy). */
 export async function dailyTokens(): Promise<number> { return (await (await (await import("../ai-runs/live.js")).liveAiRunDeps()).policy()).daily_tokens_per_app; }
+/**
+ * 기본 로그인 둘(Claude · ChatGPT)을 정리 업무가 쓰는 차례대로 보인다(#6830) — 차례를 정한 적이 없으면 예전에 고른 기본 AI 가, 그것도 없으면 Claude 가 먼저다(headless-choice.getHeadlessPref).
+ *  차례를 정한 사람의 기본은 그 차례에서 나오므로 바뀌는 것이 없다.
+ */
+function shownOrder(list: readonly Listed[], me: string, first: "claude" | "codex"): readonly Listed[] {
+  const at = (p: Provider): number => list.findIndex((x) => x.kind === "login" && x.id === me && x.provider === p);
+  const [want, other] = first === "codex" ? [at("openai"), at("anthropic")] : [at("anthropic"), at("openai")];
+  if (want < 0 || other < 0 || want < other) return list;
+  const out = [...list], [x] = out.splice(want, 1);
+  out.splice(other, 0, x!);
+  return out;
+}
 export async function accountsView(me: string): Promise<AccountsView> {
   logins.forget(me);   // 방금 로그인하고 이 화면으로 돌아왔을 수 있다
-  const [{ pools }, admin] = await Promise.all([picker.pools({ asker: { kind: "person", memberId: me }, agentKey: null }), isAdmin(me)]);
-  const [mine, workspace, agents, daily] = await Promise.all([describe(pools.mine, "requester"), describe(pools.workspace, "workspace"), agentsToAssign(), admin ? dailyTokens() : null]);
+  const { getHeadlessPref } = await import("../org/credentials/headless-choice.js");
+  const [{ pools }, admin, pref] = await Promise.all([picker.pools({ asker: { kind: "person", memberId: me }, agentKey: null }), isAdmin(me), getHeadlessPref(me)]);
+  const [mine, workspace, agents, daily] = await Promise.all([describe(shownOrder(pools.mine, me, pref.default ?? "claude"), "requester"), describe(pools.workspace, "workspace"), agentsToAssign(), admin ? dailyTokens() : null]);
   return {
     //  로그인하지 않은 것은 목록에 없다 — 화면은 [계정 추가] 로 로그인하게 한다. 승격 · 할당해 둔 것이면 남긴다(로그인이 없어 쓰이지 않는다는 것을 알아야 한다).
     mine: mine.filter((x) => x.state !== "none" || x.shared || x.agents.length > 0),

@@ -7,7 +7,7 @@ import {
   notifyHeadlessCredentialProblem, HEADLESS_NOTICE_COOLDOWN_MS, HEADLESS_NOTICE_HREF, HEADLESS_NOTICE_APP,
   isActiveAdminMember, memberIsAdminNow, headlessAdminFor, claimRunnerFromScreen, hasHeadlessCredential, headlessCredentialRow,
   headlessAdminBasis, adminFromBasis, HEADLESS_ADMIN_BASES, headlessNeedOf, sessionFailingOf, SESSION_FAIL_WINDOW_MS,
-  replaceRunnerFromScreen, aiUseOf, CONTEXT_JOB_ACTIONS,
+  replaceRunnerFromScreen, aiUseOf, CONTEXT_JOB_ACTIONS, separateLoginOf,
   type StoreDeps, type ClaimDeps,
 } from "./headless-connect.js";
 
@@ -169,7 +169,7 @@ await t("★ N1 알림 한 건 — 창 주소 · 하네스×사유 중복키 · 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].memberId, "kim");
   assert.equal(sent[0].appId, HEADLESS_NOTICE_APP);
-  assert.equal(sent[0].href, "#/me/ai?for=work");
+  assert.equal(sent[0].href, "#/me/ai", "H1 «내 계정» 탭 — 다시 로그인하는 자리가 거기다(#6830)");
   assert.equal(sent[0].href, HEADLESS_NOTICE_HREF);
   assert.equal(sent[0].dedupe_key, "headless-cred:claude:no_credential");
   assert.equal(sent[0].cooldownMs, 12 * 60 * 60_000);
@@ -204,7 +204,9 @@ await t("★ N4·N5 스케줄러 — 판 자격 표에 있는 하네스만 · �
   assert.ok(i > 0, "자격 없음 종결 자리를 찾았다");
   const branch = s.slice(i, i + 600);
   assert.match(branch, /if \(cred\) await notifyHeadless\(\{ memberId: t\.requester, harness: t\.harness, reason: "no_credential" \}\)/);
-  assert.match(s, /if \(auth && isContextJob\(t\)\) await notifyHeadless\(\{ memberId: t\.requester, harness: t\.harness, reason: "auth_failure", label: auth\.label \}\)/);
+  //  #6830 — 고른 AI 계정으로 돈 판은 뺀다: 거절된 것이 이 멤버의 로그인이 아닐 수 있다(동작은 ai-accounts/duty.pg-test 의 C2 · C5 · delegate.pg-test 의 G1 · G2).
+  assert.match(s, /broken = !account \? auth : auth && stuck && first\?\.code === "login" \?/);
+  assert.match(s, /if \(broken && isContextJob\(t\)\) await notifyHeadless\(\{ memberId: t\.requester, harness: t\.harness, reason: "auth_failure", label: broken\.label \}\)/);
   assert.match(s, /async function notifyHeadless[^]*?try \{[^]*?notifyHeadlessCredentialProblem\(o\)[^]*?\} catch/, "알림 실패가 tick 을 깨지 않는다");
 });
 
@@ -310,7 +312,7 @@ await t("★ M7·M8 비관리자는 403 · 자격이 없으면 409 — 둘 다 �
   const b = claimDeps({ cred: false });
   const r2 = await claimRunnerFromScreen({ memberId: "boss", actor: "boss", isAdmin: true }, b.deps);
   assert.equal(r2.ok === false && r2.status, 409);
-  assert.match(r2.ok === false ? r2.error : "", /연결해 주세요/, "무엇을 하면 되는지 말한다");
+  assert.match(r2.ok === false ? r2.error : "", /Claude 나 ChatGPT 에 로그인해 주세요/, "C4 무엇을 하면 되는지 말한다");
   assert.deepEqual([b.calls.policy, b.calls.fill.length], [0, 0], "M8 자격 없는 멤버를 앉히면 모든 맥락 잡이 멈춘다");
 });
 
@@ -344,7 +346,7 @@ await t("★ 배선 M1·M5·M10·M12 — 헤드리스 경로 셋이 판정 한 �
   assert.match(claim, /claimRunnerFromScreen\(\{ memberId: me, actor: me, isAdmin: await headlessAdminFor\(userOf\(req\), me\) \}\)/);
   assert.ok(!/req\.(body|query|params)/.test(claim), "M10 요청에서 멤버를 읽지 않는다 — 대상은 인증된 본인");
   assert.match(claim, /throw new HttpError\(out\.status, out\.error\)/, "거절은 그 상태코드로");
-  //  #6657 — 정해진 팀 계정 바꾸기도 대상은 본인뿐이고, 권한은 «로그인에 든 관리 권한» 만이다(구성원 역할만으로는 안 된다).
+  //  #6657 — 정해진 사람을 바꾸는 [내가 맡기] 도 대상은 본인뿐이고, 권한은 «로그인에 든 관리 권한» 만이다(구성원 역할만으로는 안 된다).
   const at2 = block.indexOf('app.post("/api/ui/me/headless/runner/replace"');
   const swap = block.slice(at2, block.indexOf("}));", at2));
   assert.match(swap, /replaceRunnerFromScreen\(\{ memberId: me, actor: me, basis: headlessAdminBasis\(userOf\(req\)\) \}\)/);
@@ -461,8 +463,8 @@ await t("Q18 «지금도 실패 중» — 가장 최근 자격 실패가 하루 
   assert.equal(sessionFailingOf({ at: "garbage" }, null, NOW), false);
 });
 
-// ── #6657 — 팀 계정 바꾸기 · 한 AI 의 상태 ──
-await t("★ T1 팀 계정 바꾸기 — 관리 권한이 든 로그인만 · 자격이 있어야 · 거절이면 아무것도 쓰지 않는다", async () => {
+// ── #6657 — 자료 정리를 내가 맡기 · 한 AI 의 상태 ──
+await t("★ T1 자료 정리를 내가 맡기 — 관리 권한이 든 로그인만 · 자격이 있어야 · 거절이면 아무것도 쓰지 않는다", async () => {
   const calls: string[] = [];
   const deps = (has: boolean) => ({ hasCredential: async () => has, setRunner: async (id: string) => { calls.push("set:" + id); }, clearJobs: async () => { calls.push("clear"); return 2; } });
   for (const basis of ["none", "member"] as const) {
@@ -491,6 +493,22 @@ await t("T3 한 AI 의 상태 — 없음 · 쓸 수 있음 · 한도(읽은 시�
   assert.equal(aiUseOf({ ...base, failure: { at } }).state, "expired");
   assert.equal(aiUseOf({ ...base, failure: { at }, okAt: later }).state, "ok", "그 뒤에 성공했으면 지난 일");
   assert.equal(aiUseOf({ ...base, failure: { at: later }, okAt: at }).state, "expired");
+});
+
+// ── #6830 — 자료 정리용 로그인을 따로 해야 하나 ──
+await t("★ T4 중앙 로그인을 이 일에 쓰지 않는 곳에서만 묻고, 그것이 없어 멈춰 있을 때만 필요하다고 말한다", () => {
+  const EARLY = "2026-12-20T00:00:00.000Z", LATE = "2026-12-20T01:00:00.000Z", row = (o: { connected?: boolean; needed?: boolean; failed?: string } = {}) => ({ connected: false, needed: true, failure: o.failed ? { at: o.failed } : null, ...o });
+  const of = (rows: Array<ReturnType<typeof row>>, o: { central?: "all" | "some" | "none" | null; lastOk?: string | null } = {}) => separateLoginOf({ central: "none", lastOk: null, ...o, rows });
+  assert.equal(of([row(), row()], { central: "all" }), null, "중앙 로그인으로 도는 곳"); assert.equal(of([row(), row()], { central: null }), null, "확인하지 못했다");
+  assert.deepEqual(of([row(), row()], { central: "some" }), { state: "none", needed: false }, "한 AI 라도 중앙 로그인으로 돌면 거기에 로그인하면 된다 — 먼저 말하지 않는다");
+  assert.deepEqual(of([row(), row()]), { state: "none", needed: true });
+  assert.equal(of([row({ connected: true, needed: false }), row()]), null, "쓸 수 있는 것을 하나 해 두었다");
+  assert.equal(of([row({ connected: true, failed: LATE }), row({ connected: true, needed: false })]), null, "하나가 막혀도 다른 하나로 돈다");
+  assert.deepEqual(of([row({ connected: true, failed: LATE }), row()]), { state: "expired", needed: true });
+  assert.deepEqual(of([row({ connected: true, failed: LATE }), row({ needed: false })]), { state: "expired", needed: false }, "내 이름으로 도는 일이 없다");
+  assert.deepEqual(of([row(), row()], { lastOk: LATE }), { state: "none", needed: false }, "다른 계정으로 잘 돌고 있다");
+  assert.deepEqual(of([row({ failed: EARLY }), row()], { lastOk: LATE }), { state: "none", needed: false }, "막힌 뒤에 다시 잘 돌았다");
+  assert.deepEqual(of([row({ failed: LATE }), row()], { lastOk: EARLY }), { state: "none", needed: true }, "잘 돌다가 막혔다");
 });
 
 console.log(`\n${pass} passed`);

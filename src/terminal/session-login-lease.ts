@@ -152,8 +152,13 @@ async function defaultDeps(): Promise<LeaseDeps> {
   };
 }
 
+/**
+ * 빌려 달라는 말의 답. 토큰이 없으면 까닭이 있다 — none 로그인이 없다 · failed 갱신해 봤는데 새 토큰을 받지 못했다(둘 다 다시 로그인해야 한다) ·
+ *  wait 갱신하는 중이거나, 갱신할 때가 아직 아니거나, 지금 읽지 못했거나, 갱신을 해 보지도 못했다(조금 뒤 다시 보면 된다).
+ */
+export type SessionLease = { token: string } | { token: null; why: "none" | "failed" | "wait" };
 /** 사람마다 한 번에 하나 — 같은 사람의 판 여럿이 겹쳐도 갱신을 두 번 돌리지 않는다. */
-const inflight = new Map<string, Promise<string | null>>();
+const inflight = new Map<string, Promise<SessionLease>>();
 /** 뒤에서 도는 갱신 — 배차 경로가 기다리지 않는 갱신이다(background). 끝나면 지운다. */
 const refreshing = new Map<string, Promise<void>>();
 /** 이 사람의 갱신이 지금 뒤에서 돌고 있나 — 배차 쪽이 «자격 없음» 으로 끝내지 않고 다음 틱을 기다리는 근거다. */
@@ -180,7 +185,8 @@ export function sessionLeaseSoon(key: string, now = Date.now()): boolean {
 }
 /** 갱신을 시도했는데도 못 빌린 사람은 이 동안 다시 갱신하지 않는다 — 배치마다 자리(컨테이너)를 띄우지 않게. */
 export const REFRESH_BACKOFF_MS = 15 * 60_000;
-const refreshFailedAt = new Map<string, number>();
+/** dead = 갱신해 봤는데 새 토큰을 받지 못했다. 아니면 해 보지도 못한 것이다(그 사람의 자리가 뜨지 않았다) — 로그인이 풀렸다고 하는 것은 dead 뿐이다. */
+const refreshFailed = new Map<string, { at: number; dead: boolean }>();
 
 /**
  * 이 구성원의 Claude 정식 로그인에서 지금 쓸 수 있는 접근 토큰. 없으면 null(로그인 없음 · 만료됐고 갱신도 못 함 · 읽기 실패).
@@ -191,48 +197,63 @@ const refreshFailedAt = new Map<string, number>();
 export async function claudeSessionAccessToken(
   memberId: string, inject?: Partial<LeaseDeps>, key = memberId, opts: { background?: boolean } = {},
 ): Promise<string | null> {
+  return (await claudeSessionLease(memberId, inject, key, opts)).token;
+}
+/**
+ * claudeSessionAccessToken 과 같고, 못 빌린 까닭도 말한다(#6830).
+ *  ⚠ 갱신에 실패한 뒤 다시 갱신하는 동안에도 failed 다. «갱신하는 중» 이라고 답하면, 갱신 토큰이 죽은 로그인을 15분(REFRESH_BACKOFF_MS)보다 뜸하게 묻는 쪽은
+ *   물을 때마다 새 갱신이 시작돼 «곧 된다» 만 듣고, 그 사람에게 다시 로그인하라고 알리는 이가 없다.
+ */
+export async function claudeSessionLease(
+  memberId: string, inject?: Partial<LeaseDeps>, key = memberId, opts: { background?: boolean } = {},
+): Promise<SessionLease> {
   const pending = inflight.get(key);
   if (pending) return pending;
-  const p = (async (): Promise<string | null> => {
+  const p = (async (): Promise<SessionLease> => {
+    const no = (why: "none" | "failed" | "wait"): SessionLease => ({ token: null, why });
+    /** 살아 있는 토큰이다 — 앞의 갱신 실패는 지난 로그인의 일이다. */
+    const alive = (t: ClaudeLogin): SessionLease => { refreshFailed.delete(key); return { token: t.accessToken }; };
+    const failed = (at: number, ran: boolean): void => { refreshFailed.set(key, { at, dead: ran || !!refreshFailed.get(key)?.dead }); };
+    const notYet = (): SessionLease => no(refreshFailed.get(key)?.dead ? "failed" : "wait");
     try {
       const d = { ...(inject?.read && inject.refresh && inject.now ? {} : await defaultDeps()), ...inject } as LeaseDeps;
       const first = parseClaudeLogin((await d.read(memberId)) ?? "");
       const v = leaseVerdict(first, d.now());
-      if (v === "none") return null;
-      if (v === "ok") return first!.accessToken;
+      if (v === "none") return no("none");
+      if (v === "ok") return alive(first!);
       //  아직 갱신될 때가 아니다 — 돌려도 토큰은 그대로다. 쓸 만큼 남았으면 빌려 주고, 아니면 갱신할 수 있을 때까지 기다리게 한다.
       const left = first!.expiresAt === null ? 0 : first!.expiresAt - d.now();
       if (left > REFRESHABLE_MS) {
-        if (left >= LEASE_MIN_MS) return first!.accessToken;
+        if (left >= LEASE_MIN_MS) return alive(first!);
         refreshableAt.set(key, first!.expiresAt! - REFRESHABLE_MS);
-        return null;
+        refreshFailed.delete(key);
+        return no("wait");
       }
       refreshableAt.delete(key);
       //  모자라다 — 그 사람 자리에서 갱신을 시도한다(최근에 실패했으면 건너뛴다).
-      const failed = refreshFailedAt.get(key) ?? 0;
-      if (opts.background) {
-        if (d.now() - failed >= REFRESH_BACKOFF_MS && !refreshing.has(key)) {
-          const job = (async () => {
-            await d.refresh(memberId).catch((e) => { logger.warn({ memberId, err: (e as Error)?.message }, "세션 로그인 토큰 갱신 시도 실패(#5999)"); });
-            const again = parseClaudeLogin((await d.read(memberId).catch(() => null)) ?? "");
-            if (leaseVerdict(again, d.now(), LEASE_MIN_MS) === "ok") refreshFailedAt.delete(key); else refreshFailedAt.set(key, d.now());
-          })().catch(() => { refreshFailedAt.set(key, d.now()); }).finally(() => { refreshing.delete(key); });
-          refreshing.set(key, job);
-        }
-        return leaseVerdict(first, d.now(), LEASE_MIN_MS) === "ok" ? first!.accessToken : null;
-      }
-      if (d.now() - failed >= REFRESH_BACKOFF_MS) {
-        await d.refresh(memberId).catch((e) => { logger.warn({ memberId, err: (e as Error)?.message }, "세션 로그인 토큰 갱신 시도 실패(#5999)"); });
+      const rested = d.now() - (refreshFailed.get(key)?.at ?? 0) >= REFRESH_BACKOFF_MS;
+      /** 갱신을 한 번 해 보고 다시 읽는다. 새 토큰이 없으면 적어 두고 null. */
+      const renew = async (): Promise<ClaudeLogin | null> => {
+        const ran = await d.refresh(memberId).then(() => true, (e) => { logger.warn({ memberId, err: (e as Error)?.message }, "세션 로그인 토큰 갱신 시도 실패(#5999)"); return false; });
         const again = parseClaudeLogin((await d.read(memberId)) ?? "");
-        if (leaseVerdict(again, d.now(), LEASE_MIN_MS) === "ok") { refreshFailedAt.delete(key); return again!.accessToken; }
-        refreshFailedAt.set(key, d.now());
+        if (leaseVerdict(again, d.now(), LEASE_MIN_MS) === "ok") return again;
+        failed(d.now(), ran);
         return null;
+      };
+      /** 갱신하지 않고도 아직 판 하나를 버티는 토큰이면 빌려 준다. */
+      const still = (): SessionLease => (leaseVerdict(first, d.now(), LEASE_MIN_MS) === "ok" ? { token: first!.accessToken } : notYet());
+      if (opts.background) {
+        if (rested && !refreshing.has(key)) {
+          refreshing.set(key, renew().then((t) => { if (t) refreshFailed.delete(key); }, () => failed(d.now(), false)).finally(() => { refreshing.delete(key); }));
+        }
+        return still();
       }
-      //  갱신을 쉬는 동안에도 아직 살아 있는 토큰이면 빌려 준다.
-      return leaseVerdict(first, d.now(), LEASE_MIN_MS) === "ok" ? first!.accessToken : null;
+      if (!rested) return still();
+      const got = await renew();
+      return got ? alive(got) : notYet();
     } catch (e) {
       logger.warn({ memberId, err: (e as Error)?.message }, "세션 로그인 토큰을 읽지 못했다 — 자격 없음으로 접는다(#5999)");
-      return null;
+      return no("wait");
     }
   })().finally(() => inflight.delete(key));
   inflight.set(key, p);
@@ -240,6 +261,6 @@ export async function claudeSessionAccessToken(
 }
 
 /** (시험용) 겹침 · 쉬는 표를 비운다. */
-export function _resetLeaseStateForTest(): void { inflight.clear(); refreshFailedAt.clear(); refreshing.clear(); refreshableAt.clear(); }
+export function _resetLeaseStateForTest(): void { inflight.clear(); refreshFailed.clear(); refreshing.clear(); refreshableAt.clear(); }
 /** (시험용) 뒤에서 도는 갱신이 끝날 때까지 기다린다. */
 export async function _settleLeaseRefreshForTest(key: string): Promise<void> { await refreshing.get(key); }

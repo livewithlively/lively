@@ -92,7 +92,7 @@ export function redactTaskResult<T>(result: T): T {
   return out as T;
 }
 
-/** 밖으로 내보낼 태스크 행 — result·error 를 가리고 run_rules(게이트웨이만 쓰는 규칙 — 행마다 1KB 남짓)를 뺀 사본(원본은 안 바꾼다). 가림이 들어가기 전에 쌓인 옛 행도 읽는 순간 가려진다. */
+/** 밖으로 내보낼 태스크 행 — result·error 를 가리고 run_rules(게이트웨이만 쓰는 규칙 — 행마다 1KB 남짓)와 ai_account(누구의 AI 계정으로 돌았나) · agent_key 를 뺀 사본(원본은 안 바꾼다). 가림이 들어가기 전에 쌓인 옛 행도 읽는 순간 가려진다. */
 export function redactTaskRow<T extends { result?: unknown; error?: unknown }>(row: T): T;
 export function redactTaskRow<T extends { result?: unknown; error?: unknown }>(row: T | null | undefined): T | null | undefined;
 export function redactTaskRow<T extends { result?: unknown; error?: unknown }>(row: T | null | undefined): T | null | undefined {
@@ -103,6 +103,8 @@ export function redactTaskRow<T extends { result?: unknown; error?: unknown }>(r
     error: typeof row.error === "string" ? redactTaskText(row.error) : row.error,
   };
   delete (out as { run_rules?: unknown }).run_rules;
+  delete (out as { ai_account?: unknown }).ai_account;
+  delete (out as { agent_key?: unknown }).agent_key;
   return out;
 }
 

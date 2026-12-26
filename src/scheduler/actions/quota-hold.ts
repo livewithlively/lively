@@ -13,8 +13,11 @@
 //   «You've hit your weekly limit · resets Oct 30, 9pm (UTC)»       (org_task 7458, 2026-10-29)
 //   «You've hit your weekly limit · resets 9pm (UTC)»               (org_task 8074, 2026-10-30 — 풀림이 같은 날이면 날짜가 빠진다)
 //   «You've hit your weekly limit · resets Oct 24, 6am (Asia/Seoul)» (agent_job #17, 2026-10-22)
+//   «You've hit your weekly limit · resets Dec 26 at 6am (Asia/Seoul)» (org_task 31381, 2026-12-24 — 쉼표 대신 at)
 //   «You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Dec 27th, 2026 5:26 AM.»
-//                                                                   (org_task 31223, 2026-12-24 — codex. 시간대가 안 적혀 풀림 시각은 읽지 않는다)
+//                                                                   (org_task 31223, 2026-12-24 — codex)
+//    Codex 는 시간대를 적지 않는다 — 돌린 컴퓨터의 벽시계다(같은 때를 중앙은 5:26 AM, 서울의 맥미니는 2:26 PM 으로 적었다).
+//    그래서 그 컴퓨터의 시간대를 아는 자리만 시각을 믿고(localTz), 모르면 FALLBACK_HOLD_MS 만 쉰다.
 //  ⚠ 문구는 Claude Code 가 바꿀 수 있다. «hit your … limit» 만 맞고 풀림 시각을 못 읽으면 FALLBACK_HOLD_MS 만 쉰다
 //   (한 시간에 한 번 시험 배치가 간다 — 종전 5분마다보다 낫고, 영영 멈추지는 않는다).
 
@@ -26,8 +29,10 @@ export const MAX_HOLD_MS = 8 * 24 * 60 * 60_000;
 const NEAR_PAST_MS = 10 * 60_000;
 
 const LIMIT = /\bhit your\b[^·\n]*\blimit\b/i;
-//  resets [Mon D, ]H[:MM]am|pm (TZ)
-const RESET = /\bresets\s+(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)/i;
+//  resets [Mon D,|Mon D at ]H[:MM]am|pm (TZ)
+const RESET = /\bresets\s+(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)/i;
+//  try again at [Mon D(th), YYYY ]H:MM AM|PM
+const RETRY_AT = /\btry again at\s+(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\s+)?(\d{1,2}):(\d{2})\s*(AM|PM)\b/i;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /** (순수) 사용 한도에 닿았다는 말인가. */
@@ -60,14 +65,14 @@ function wallDate(utcMs: number, tz: string): { y: number; m: number; d: number 
  * (순수) 배치 실패 문장에서 «한도 소진이면 언제까지 쉴지» 를 읽는다. 한도 문구가 아니면 null.
  * @param text 실패 문장(org_task.result.summary · error 를 이어 붙인 것)
  * @param failedAtMs 그 배치가 끝난 시각 — 날짜 없는 풀림 시각(«resets 9pm») 은 이 시각 **뒤의** 첫 9pm 이다.
+ * @param localTz 그 배치를 돌린 컴퓨터의 시간대 — 글에 시간대가 없는 문구(Codex)에만 쓴다. 모르면 비운다.
  */
-export function quotaHoldUntil(text: string | null | undefined, failedAtMs: number): number | null {
+export function quotaHoldUntil(text: string | null | undefined, failedAtMs: number, localTz: string | null = null): number | null {
   if (typeof text !== "string" || !LIMIT.test(text)) return null;
   const fallback = failedAtMs + FALLBACK_HOLD_MS;
-  const m = RESET.exec(text);
-  if (!m) return fallback;
-  const [, mon, day, hh, mm, ampm, tzRaw] = m;
-  const tz = tzRaw.trim();
+  const m = RESET.exec(text), r = !m && localTz ? RETRY_AT.exec(text) : null;
+  if (!m && !r) return fallback;
+  const [mon, day, year, hh, mm, ampm, tz] = m ? [m[1], m[2], undefined, m[3], m[4], m[5], m[6].trim()] : [r![1], r![2], r![3], r![4], r![5], r![6], localTz!];
   const mi = mm ? Number(mm) : 0;
   //  12시간제 — 1~12 밖이면 깨진 문구다(«13pm» 을 1pm 으로 읽지 않는다).
   if (Number(hh) < 1 || Number(hh) > 12 || mi > 59) return fallback;
@@ -77,10 +82,10 @@ export function quotaHoldUntil(text: string | null | undefined, failedAtMs: numb
     if (mon) {
       const mo = MONTHS.indexOf(mon.toLowerCase());
       if (mo < 0) return fallback;
-      const { y } = wallDate(failedAtMs, tz);
+      const y = year ? Number(year) : wallDate(failedAtMs, tz).y;
       until = wallToUtc(y, mo, Number(day), h, mi, tz);
-      //  연말에 걸친 풀림(12/30 에 «resets Jan 2») — 이미 지난 날짜면 다음 해다.
-      if (until <= failedAtMs - 24 * 60 * 60_000) until = wallToUtc(y + 1, mo, Number(day), h, mi, tz);
+      //  연말에 걸친 풀림(12/30 에 «resets Jan 2») — 이미 지난 날짜면 다음 해다. 해를 적은 글은 그대로 믿는다.
+      if (!year && until <= failedAtMs - 24 * 60 * 60_000) until = wallToUtc(y + 1, mo, Number(day), h, mi, tz);
     } else {
       const { y, m: mo, d } = wallDate(failedAtMs, tz);
       until = wallToUtc(y, mo, d, h, mi, tz);
@@ -94,7 +99,7 @@ export function quotaHoldUntil(text: string | null | undefined, failedAtMs: numb
 }
 
 /** 그 계정의 가장 최근 종결 배치(org_task) — 접수 직전에 읽는다. */
-export interface LastTask { status: string; text: string | null; finishedAt: Date | string | null }
+export interface LastTask { status: string; text: string | null; finishedAt: Date | string | null; /** 그 배치를 돌린 컴퓨터의 시간대(quotaHoldUntil 의 localTz). */ tz?: string | null }
 
 /**
  * (순수) 지금 쉬어야 하면 풀림 시각(ms), 아니면 null.
@@ -105,6 +110,6 @@ export function activeQuotaHold(last: LastTask | null | undefined, nowMs: number
   if (!last || last.status !== "failed" || last.finishedAt == null) return null;
   const failedAtMs = new Date(last.finishedAt).getTime();
   if (!Number.isFinite(failedAtMs)) return null;
-  const until = quotaHoldUntil(last.text, failedAtMs);
+  const until = quotaHoldUntil(last.text, failedAtMs, last.tz ?? null);
   return until != null && nowMs < until ? until : null;
 }

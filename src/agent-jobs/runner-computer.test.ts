@@ -7,7 +7,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { BOOT_SOURCE, RUNNER_SOURCE, MCP_CONFIG_PLACEHOLDER, CONFIG_DIR_PLACEHOLDER, WORK_DIR_PLACEHOLDER, PLUGIN_DIR_PLACEHOLDER, JOB_DIR_PLACEHOLDER, JOB_DIR_ENV, JOB_BOOT_ENV, JOB_ID_ENV, claudeJobArgv } from "./runner.js";
+import { BOOT_SOURCE, RUNNER_SOURCE, MCP_CONFIG_PLACEHOLDER, CONFIG_DIR_PLACEHOLDER, WORK_DIR_PLACEHOLDER, PLUGIN_DIR_PLACEHOLDER, JOB_DIR_PLACEHOLDER, JOB_DIR_ENV, JOB_BOOT_ENV, JOB_ID_ENV, claudeJobArgv, codexScheduleArgv } from "./runner.js";
+import { HEADLESS } from "../node/tasks.js";
 
 let pass = 0;
 const t = async (name: string, fn: () => Promise<void> | void): Promise<void> => {
@@ -85,6 +86,16 @@ await t("코덱스 정기 업무는 자기 도구로 실행하고 중간 글 대
   assert.equal(x.result.result.text, "완료"); assert.equal(x.result.result.usage.output_tokens, 2);
   assert.equal(x.result.steps[0].name, "whoami"); assert.ok(x.result.steps[0].ended_at);
   assert.ok(!JSON.stringify(x.result).includes("dummy"));
+});
+
+await t("컴퓨터 C0 ChatGPT 계정의 실행도 Claude 계정의 실행 · 위탁과 같은 범위로 일한다 — 승인할 사람이 없으니 샌드박스와 승인에 맡기지 않는다", () => {
+  //  ★ 맡기면 중앙에서는 셸 명령이, 어느 컴퓨터에서든 «읽기만» 표시가 없는 라이블리 도구가 모두 거절되는데도 실행은 성공으로 끝난다(codexScheduleArgv 머리말의 실측).
+  for (const a of [codexScheduleArgv(null, null), codexScheduleArgv("gpt-6.2-sol", "max")]) {
+    assert.equal(count(a, HEADLESS.codex!.bypassFlag!), 1, "위탁의 Codex 와 같은 인자");
+    for (const x of ["--sandbox", "-s", "--ask-for-approval", "-a", "--approve-for-me"]) assert.equal(count(a, x), 0, x);
+    assert.equal(a.at(-1), "-", "지시는 stdin 으로 받는다");
+  }
+  assert.equal(count(claudeJobArgv({ mcp: true, computer: { hooks: null } }), HEADLESS.claude!.bypassFlag!), 1);
 });
 
 await t("컴퓨터 C1 claudeJobArgv — 내장 도구를 줄이지 않고, 사람이 앞에 있는 세션의 도구만 뺀다 · 하네스가 설정 파일을 하나도 읽지 않는다 · 배정된 훅만 돌고, 도는 중에 끄지 못한다", () => {

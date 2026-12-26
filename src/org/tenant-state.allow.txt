@@ -449,7 +449,7 @@ src/terminal/member-kit-seed.ts inflight
 src/terminal/member-kit-seed.ts seeded
 src/terminal/restore-line.ts restoreSerial
 src/terminal/session-login-lease.ts inflight
-src/terminal/session-login-lease.ts refreshFailedAt
+src/terminal/session-login-lease.ts refreshFailed
 src/terminal/session-login-lease.ts refreshableAt
 src/terminal/session-login-lease.ts refreshing
 src/terminal/session-presence.ts lastLeaveAt

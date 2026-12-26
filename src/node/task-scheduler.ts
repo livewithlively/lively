@@ -26,9 +26,10 @@ import { nodeOnline, nodeRpc, nodeSessionGone, schedulableRemotes, onTaskDone, o
 import { getNode, listNodes } from "./store.js";
 import { remoteDelegateAllowed } from "./node-access.js";
 import {
-  queuedTasks, runningTasks, runningCountByNode, runningCountFor, markRunning, markFinished, requeue, setNodeLost, getTask, ACTION_PROFILE,
+  queuedTasks, runningTasks, runningCountByNode, runningCountFor, markRunning, markFinished, requeue, requeueOnAccount, queuedAt, movedNote, setNodeLost, getTask, ACTION_PROFILE,
   noteAssignFailure, matchNode, type DelegateTask, type SchedulableNode,
 } from "./task-store.js";
+import { canMove, moveCause, movesOf } from "../ai-accounts/delegate.js";   // #6830 계정 탓에 시작도 못 한 위탁을 다음 AI 계정으로 잇는다(순수 규칙)
 import type { AssignFailCode } from "./assign-outcome.js";
 import { spawnTaskSession, checkTask, killTaskSession, sampleResources, detectDocker, detectHarnesses, tailTask, type RunTaskResult, type TailResult } from "./tasks.js";
 import { nodeHarnesses, type TaskDoneMsg } from "./protocol.js";
@@ -42,6 +43,7 @@ import {
 } from "./sandbox-task.js";
 import { SANDBOX_CREDS, sandboxLeaseFor, harvestSandboxReturn, sessionLeasePending } from "./sandbox-credentials.js";
 import { redactTaskError, redactTaskText, taskSecretValues } from "./task-secrets.js";   // #4422 — 배치 실패 문장에서 리스 값 가림
+import { keepCodexRunsSwept } from "./codex-run-home.js";
 import { sanitizeRunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록 — result.metrics 로 남긴다
 import { taskHarnessArgs } from "./task-rules.js";   // #6114 위탁에 적힌 실행 인자
 
@@ -49,7 +51,8 @@ export const CENTRAL_NODE_ID = "central";
 const TICK_MS = 5_000;
 // 절전 복귀·VPN 재연결 창 — 이 안에 돌아오면 감시만 재장전(작업 계속). env 는 e2e/운영 튜닝용.
 const OFFLINE_GRACE_MS = Math.max(3_000, Number(process.env.LIVELY_TASK_OFFLINE_GRACE_MS ?? 90_000));
-const CAP_CENTRAL = Math.max(0, Number(process.env.LIVELY_CENTRAL_TASK_CAP ?? 1));  // §9-8 저용량 워커
+/** 중앙(tmux)이 한꺼번에 맡는 위탁 수 — 0 이면 중앙은 위탁을 받지 않는다. */
+export const capCentral = (): number => Math.max(0, Number(process.env.LIVELY_CENTRAL_TASK_CAP ?? 1));  // §9-8 저용량 워커
 const CAP_MEMBER = Math.max(0, Number(process.env.LIVELY_MEMBER_TASK_CAP ?? 1));    // ⑶ '적당히' 기본값
 const CAP_WORKER = Math.max(0, Number(process.env.LIVELY_WORKER_TASK_CAP ?? 2));
 //  #4012 T3 — 샌드박스(매니지드 중앙 맥락 잡) 동시 수. op 의 context 프로필 몫(4)과 맞춘다 — 넘기면 op 가 busy 로 돌려보낸다.
@@ -224,7 +227,7 @@ async function reapKill(t: FailedTaskRow): Promise<ReapAttempt> {
       await revokeSessionHookToken(t.session_id).catch(() => { /* 다음 회차 */ });
     }
     //  codex 판이 토큰을 갱신했으면 **치우기 전에** 거둔다(치우면 반환 파일도 사라진다 — #4012 T2).
-    await harvestSandboxReturn({ id: t.id, requester: t.requester, harness: String(t.harness ?? ""), task_dir: t.task_dir ?? null });
+    await harvestSandboxReturn({ id: t.id, requester: t.requester, harness: String(t.harness ?? ""), task_dir: t.task_dir ?? null, ai_account: t.ai_account ?? null });
     const r = await reapSandboxTask(String(t.task_dir), false);
     return decideReap(r.done, null, r.why, r.reached);
   }
@@ -268,18 +271,33 @@ async function notifyHeadless(o: { memberId: string; harness: string; reason: "n
 // 상태 전이만 DB 에 기록한다 — 의뢰 세션 통지는 하지 않는다(§11: 흐름은 CLI 프로세스가 pull/스트림).
 //  metrics(#6111) — 판의 실행 기록(토큰 · 비용 · 왕복 · 도구 호출). 스트림을 읽고 끝난 판(정상 · exit 비0)만 있다 —
 //   시간 상한 · 무출력 · 노드 유실로 닫는 판은 스트림을 안 읽으므로 없다. 원격 노드가 보낸 값도 여기서 다시 만든다(sanitize).
-async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary?: string, error?: string, metrics?: unknown): Promise<void> {
+async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary?: string, error?: string, metrics?: unknown, failure?: string): Promise<void> {
   liveSeen.delete(t.id);
+  //  #6830 — AI 계정 목록에서 고른 계정으로 돈 판이면 하네스가 말한 까닭(failure)까지 오류에 싣는다. 그 밖의 판에는 싣지 않는다 —
+  //   아래 자격 실패 판정이 오류를 읽고 업무를 끄는데, 토큰 갱신이 겹친 잠깐의 401 도 까닭에 적혀 온다(#6745).
+  const account = t.ai_account ?? null, tz = isSandboxTaskDir(t.task_dir) ? "UTC" : null;   // 샌드박스의 시계는 세계표준시다. 구성원의 컴퓨터는 시간대를 모른다.
+  if (account && failure) error = [error, failure].filter(Boolean).join(" — ");
   // 자격 실패 판정(#1675 ②③) — markFinished **전에** 해서 결과에 함께 남긴다(사후 조회로 원인이 보이게).
   //  #6097 노드 작업은 하네스 로그인을 안 쓴다 — 실패 문장이 우연히 인증 실패 모양이어도 크론 정지·자격 알림을 울리지 않는다.
   const auth = ok || t.exec_profile === ACTION_PROFILE ? null : detectAuthFailure({ error, summary });
   const runMetrics = metrics == null ? null : sanitizeRunMetrics(metrics);
-  await markFinished(t.id, ok, {
+  //  #6830 — 고른 AI 계정으로 돈 판의 결과는 그 계정에 적는다. 종결을 적으면 다음 차례가 곧바로 계정을 고를 수 있어 그보다 먼저 적는다.
+  if (account) await (await import("../ai-accounts/duty-live.js")).noteDuty(account, { ok, summary, error, refused: !!auth, startedAt: t.started_at, tz });
+  //  #6830 — 위탁이 계정 탓에 아무 일도 하지 못했으면 닫지 않고 다음 AI 계정으로 잇는다. 이을 계정이 없을 때만 아래 종전 처리(정기 작업 멈춤 · 알림)로 간다.
+  const movable = !ok && canMove(t, isSandboxTaskDir(t.task_dir));
+  let stuck = !movable;   // 이을 계정이 없다
+  if (movable) {
+    const moved = await moveOn(t, { summary, error, refused: !!auth, tools: runMetrics?.tool_calls ?? null, tz });
+    if (moved === "queued") return;
+    if (moved) { stuck = true; error = [error, moved].filter(Boolean).join(" — "); }
+  }
+  const closed = await markFinished(t.id, ok, {
     exit, node: t.node_id, session: t.session_id, task_dir: t.task_dir,
-    summary: (summary ?? "").slice(0, 8192),
+    summary: (summary ?? "").slice(0, 8192), ...movedNote(t),
     ...(auth ? { auth_failure: { label: auth.label, from: auth.from } } : {}),
     ...(runMetrics ? { metrics: runMetrics } : {}),
-  }, error ?? null);
+  }, error ?? null, movable ? { run: t.session_id ?? null } : undefined);
+  if (!closed) return;   // 다음 계정을 찾는 사이 취소됐거나, 같은 판의 보고가 또 와서 이미 넘어갔다
   // 성공 = 세션 즉시 정리 · 실패 = 세션 보존(사후 검시 — 웹터미널로 열람)하되 **상한 안에서만**(#1675 ①).
   //  종전엔 실패 세션이 무기한 남았고, 그게 어니스트 2026-08-12 에 2,300개까지 쌓여 박스를 무너뜨렸다.
   if (t.node_id === CENTRAL_NODE_ID && isSandboxTaskDir(t.task_dir)) {
@@ -306,11 +324,14 @@ async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary
 
   // 자격 실패 대응 — 크론 정지 + 대기분 취소 + 알림. 실패해도 종결 자체는 이미 끝났다.
   //  #4051 — 맥락 잡이면 실행 멤버의 화면에도 올린다(조직 웹훅은 관리자만 본다 — 고칠 사람은 그 멤버다).
-  if (auth && isContextJob(t)) await notifyHeadless({ memberId: t.requester, harness: t.harness, reason: "auth_failure", label: auth.label });
-  if (auth) {
+  //  #6830 — 고른 AI 계정이 거절된 것이면 둘 다 하지 않는다. 다음 차례가 다른 계정을 고르고, 남은 계정이 없으면 접수 쪽이 고칠 사람에게 알린다.
+  //   첫 판의 로그인이 풀려 넘어온 위탁이 여기서도 거절됐고 이을 계정이 없으면, 풀린 그 첫 로그인을 두고 종전처럼 한다. 첫 판이 한도였으면 하지 않는다: 그 로그인은 살아 있어 한도가 풀리면 다시 돈다.
+  const first = movesOf(t.result)[0], broken = !account ? auth : auth && stuck && first?.code === "login" ? detectAuthFailure({ error: first.said }) ?? auth : null;
+  if (broken && isContextJob(t)) await notifyHeadless({ memberId: t.requester, harness: t.harness, reason: "auth_failure", label: broken.label });
+  if (broken) {
     const policy = await effectiveDelegatePolicy(loadDelegatePolicy).catch(() => null);
     await handleAuthFailure(
-      { taskId: t.id, requester: t.requester, cronJobId: cronJobIdFromMarker(t.requester_session), lane: cronLaneFromMarker(t.requester_session), auth },
+      { taskId: t.id, requester: t.requester, cronJobId: cronJobIdFromMarker(t.requester_session), lane: cronLaneFromMarker(t.requester_session), auth: broken },
       { stopCron: policy?.auth_fail_stop_cron ?? true },
     ).catch((err) => logger.warn({ err, task: t.id }, "자격 실패 대응 오류(비치명)"));
   }
@@ -318,6 +339,35 @@ async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary
   //  (사고 당시 한 주기에 9건이 동시에 죽었다).
   if (!ok) await reapFailedSessions();
 }
+
+/**
+ * #6830 — 끝난 판이 계정 탓(한도 · 로그인)에 도구를 하나도 쓰지 못했으면 같은 컴퓨터에서 다음 AI 계정으로 다시 돌게 줄을 세운다. 규칙은 ai-accounts/delegate.ts.
+ *  "queued" = 이 판은 닫지 않는다(줄을 세웠거나, 그 사이 취소돼 세우지 못했다) · 글 = 이을 계정이 없다 — 오류에 덧붙일 말 · null = 계정 탓이 아니다. 던지지 않는다.
+ */
+async function moveOn(t: DelegateTask, o: { summary?: string; error?: string; refused: boolean; tools: number | null; tz: string | null }): Promise<"queued" | string | null> {
+  if (!t.node_id) return null;
+  try {
+    const { dutyBlock } = await import("../ai-accounts/duty-live.js"), cause = moveCause({ block: dutyBlock({ ok: false, ...o }, Date.now()), tools: o.tools, summary: o.summary });
+    if (!cause) return null;
+    const { nextAccount } = await import("../ai-accounts/delegate-live.js"), { BOOT_WAIT_MS } = await import("../ai-accounts/logins.js");
+    const next = await nextAccount(t, accountPlace(t.node_id), { first: await leaseEnvFor(t), waitMs: BOOT_WAIT_MS });
+    if (next.state === "none") {
+      const why = cause.code === "limit" ? "이 위탁을 돌린 AI 계정의 한도가 찼고" : "이 위탁을 돌린 AI 계정의 로그인이 풀렸고";
+      return next.outdated ? `${why}, 이어서 쓸 AI 계정은 있지만 이 컴퓨터의 라이블리가 오래되어 받지 못합니다 — 그 컴퓨터의 라이블리를 업데이트하면 다음부터 이어 갑니다.`
+        : `${why}, 이어서 쓸 다른 AI 계정이 없습니다(개인 계정은 그 주인의 컴퓨터에서만 씁니다).`;
+    }
+    //  앞 판의 세션은 걷는다 — 행의 좌표가 새 판의 것으로 바뀌면 다시 찾을 길이 없다. 못 걷었으면 좌표를 남긴다(requeue 와 같다).
+    const k = await killTaskAnywhere(t), said = redactTaskText((o.summary ?? "").trim() || (o.error ?? "").trim()).slice(0, 300) || null;
+    const queued = await requeueOnAccount(t.id, { session: t.session_id, node: t.node_id, move: { ...cause, said }, orphan: k.gone ? null : { node: t.node_id, session: t.session_id } });
+    logger.info({ task: t.id, node: t.node_id, code: cause.code, queued }, "위탁을 다음 AI 계정으로 잇는다");
+    return "queued";
+  } catch (err) {
+    logger.warn({ task: t.id, err: redactTaskText((err as Error)?.message ?? err) }, "위탁을 다음 AI 계정으로 잇지 못했다 — 종전처럼 닫는다");
+    return null;
+  }
+}
+/** 계정을 고를 때의 자리 — 셀프호스팅의 중앙이면 null(ai-accounts/delegate-live). */
+const accountPlace = (nodeId: string): string | null => (nodeId === CENTRAL_NODE_ID ? null : nodeId);
 
 /** #6097 노드 작업 배정 재판정 — 개인 노드면 의뢰자 = 지금의 주인, 공유 노드면 주인 ∪ 관리자. */
 async function nodeActionAssignable(row: { owner_member: string | null; shared?: boolean | null }, requester: string): Promise<boolean> {
@@ -408,7 +458,7 @@ function capacityReason(t: Pick<DelegateTask, "need_cpu" | "need_ram_mb" | "need
   if (t.exec_profile === ACTION_PROFILE) {
     return { code: "no_nodes", text: `노드 작업 ${t.flags?.action ?? "?"} 을 받을 노드가 없다(${t.node_pref ?? "?"} — 오프라인 · 권한 없음 · 그 컴퓨터의 lively 가 이 작업을 모름(lively update))` };
   }
-  if (!nodes.length) return { code: "no_nodes", text: "가용 노드 없음(쓸 수 있는 노드가 없음 — 위탁은 중앙 + 본인이 등록한 노드 + 관리자가 공유 노드로 지정한 노드에만 갑니다. 공유 노드를 쓰려면 내 셋업토큰 등록이 필요합니다)" };
+  if (!nodes.length) return { code: "no_nodes", text: "가용 노드 없음(쓸 수 있는 노드가 없음 — 위탁은 중앙 + 본인이 등록한 노드 + 관리자가 공유 노드로 지정한 노드에만 갑니다. 공유 노드로 보내려면 환경설정 ▸ AI 계정 맨 아래의 «로그인 정보 직접 넣기»에 Claude 로그인 정보를 넣어 두어야 합니다)" };
   // #1884 — 하네스를 못 띄우는 건 용량 문제가 아니다. 후보 전부가 그 사유면 그렇게 말한다(셋업토큰 안내로 헛다리 짚지 않게).
   if (!nodes.some((n) => n.harnesses.includes(t.harness))) {
     // ⚠ #2128 — "지원하는 노드 없음"이라고 **단정하지 않는다.** 이 목록은 노드가 hello 로 스스로 보고한 것이고,
@@ -468,7 +518,8 @@ async function candidatesFor(t: DelegateTask, counts: Map<string, number>, extra
   const route = schedulingRoute(sandboxAvailable(), isContextJob(t));
   //  자격 — 샌드박스 판은 **샌드박스 자격 표**(codex 포함, #4012 T2)로, 그 밖은 원격 노드 리스 표로 빌린다.
   //   ⚠ 두 표를 합치지 않는다: codex 를 원격 리스 표에 넣으면 공유 노드가 노드 주인 로그인으로 codex 판을 돈다.
-  const env = route.central === "sandbox" ? await sandboxLeaseFor(t) : await leaseEnvFor(t);
+  //   AI 계정을 골라 둔 판(#6830)의 토큰은 자리가 난 뒤 assignOne 이 빌린다.
+  const env = route.central === "sandbox" && t.ai_account ? undefined : route.central === "sandbox" ? await sandboxLeaseFor(t) : await leaseEnvFor(t);
   const running = (id: string): number => (counts.get(id) ?? 0) + (extra.get(id) ?? 0);
   const nodes: SchedulableNode[] = [];
   if (route.central === "sandbox") {
@@ -480,7 +531,7 @@ async function candidatesFor(t: DelegateTask, counts: Map<string, number>, extra
       res: await sampleResources(sharedRoot().base).catch(() => null), capacity: CAP_SANDBOX, running: running(CENTRAL_NODE_ID),
     });
   }
-  if (route.central === "tmux" && CAP_CENTRAL > 0) {
+  if (route.central === "tmux" && capCentral() > 0) {
     if (centralDocker === null) centralDocker = await detectDocker();
     // #1884 — 중앙 박스에 실제로 깔린 CLI ∪ 기준선(claude·codex·shell). 기준선을 합치는 이유: 게이트웨이 프로세스의 PATH 는
     //  launchd/systemd 것이라 사람 셸의 ~/.local/bin 이 빠져 `--version` 프로브가 못 찾을 수 있는데(스폰은 로그인 셸을 타서 된다),
@@ -489,7 +540,7 @@ async function candidatesFor(t: DelegateTask, counts: Map<string, number>, extra
     if (centralHarnesses === null) centralHarnesses = [...new Set([...await detectHarnesses(), ...nodeHarnesses(null)])];
     nodes.push({
       id: CENTRAL_NODE_ID, kind: "central", central: true, hasDocker: centralDocker, harnesses: centralHarnesses,
-      res: await sampleResources(sharedRoot().base).catch(() => null), capacity: CAP_CENTRAL, running: running(CENTRAL_NODE_ID),
+      res: await sampleResources(sharedRoot().base).catch(() => null), capacity: capCentral(), running: running(CENTRAL_NODE_ID),
     });
   }
   if (!route.remotes) return { nodes, env };
@@ -578,11 +629,27 @@ const NOT_QUEUED: AssignResult = { assigned: false, code: "in_flight", reason: "
 
 async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Map<string, number>): Promise<AssignResult> {
   const r = await withAssignClaim(t.id, async () => (await getTask(t.id))?.status === "queued", async (): Promise<AssignResult> => {
-    const { nodes, env } = await candidatesFor(t, counts, extra);
+    const { nodes, env: own } = await candidatesFor(t, counts, extra);
     //  #4012 T3 — 맥락 잡은 멤버·워커 고정(node_pref)을 따르지 않는다: 기본 제공 잡은 중앙에서 돈다(상민님 결정).
     const sandboxJob = sandboxAvailable() && isContextJob(t);
-    const pick = matchNode(sandboxJob ? { ...t, node_pref: null } : t, nodes);
+    //  #6830 — 고른 AI 계정으로 도는 판은 중앙 샌드박스에서만 돈다. 접수한 뒤 샌드박스가 잠깐 사라졌다고 의뢰자의 로그인으로 다른 자리에서 돌리지 않는다.
+    if (t.ai_account && !sandboxJob) return { assigned: false, code: "capacity", reason: "중앙 샌드박스를 기다리는 중 — 고른 AI 계정으로 도는 위탁은 그 자리에서만 돈다" };
+    //  #6830 — 계정 때문에 다시 선 위탁은 앞 판이 돈 컴퓨터에서 다음 계정으로 돈다. 어느 계정인지는 여기서 다시 고른다 — 줄에 있는 사이 한도가 차거나 승격이 풀렸을 수 있다.
+    const again = !sandboxJob && movesOf(t.result).length > 0, on = again ? { ...t, node_pref: String(t.result?.retry_on ?? "") || t.node_pref } : t;
+    const pick = matchNode(sandboxJob ? { ...t, node_pref: null } : on, nodes);
     if (!pick) { const why = capacityReason(t, nodes); return { assigned: false, code: why.code, reason: why.text }; }
+    const next = again ? await (await import("../ai-accounts/delegate-live.js")).nextAccount(t, accountPlace(pick.id), { first: own }) : null;
+    if (next?.state === "later") return { assigned: false, code: "capacity", reason: "다음 AI 계정의 토큰을 새로 받는 중 — 끝나면 이어서 돈다" };
+    if (next?.state === "none") {
+      //  앞 판이 막힌 자격으로 또 돌리지 않는다. 정기 작업은 멈추지 않는다 — 다음 차례가 종전 규칙으로 다시 본다.
+      const reason = "줄에 있는 사이 이어서 쓸 AI 계정이 없어졌다(한도 · 로그인 · 할당이나 승격이 풀림)", said = movesOf(t.result).at(-1)?.said;
+      if (!(await markFinished(t.id, false, { reason: "account_lost", ...movedNote(t), last_assign: { code: "no_credential", reason } }, [reason, said].filter(Boolean).join(" — "), "queued"))) return NOT_QUEUED;
+      logger.warn({ task: t.id, node: pick.id }, "이어 갈 AI 계정이 없어짐 — 위탁을 실패로 닫는다");
+      return { assigned: false, code: "no_credential", reason };
+    }
+    //  #6830 — 접수 때 고른 AI 계정이 있으면 그 계정의 토큰으로 돈다(의뢰자의 것이 아니다).
+    const duty = sandboxJob && t.ai_account ? await (await import("../ai-accounts/duty-live.js")).leaseDuty(t.ai_account, { runner: t.requester, agentKey: t.agent_key ?? null }) : null;
+    const env = next ? next.env : duty ? (duty.state === "ready" ? duty.env : undefined) : own;
     const runArgs: Record<string, unknown> = {
       user: { userId: t.requester }, taskId: t.id, rootKey: "shared", subpath: t.subpath,
       prompt: t.prompt, harness: t.harness, repo: t.repo, gitRef: t.git_ref, flags: t.flags ?? {}, env,
@@ -623,6 +690,13 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
         //  자격이 없으면 **지금** 끝낸다 — 기다려도 안 풀리고, 종전엔 이 경우가 10분 뒤 «적합 노드 없음» 으로만 드러났다.
         //   실패로 닫으면 증류 «판정함» 기록도 되돌아가(markFinished) 자료가 인박스로 돌아온다.
         //  (#5999) 세션 로그인의 토큰을 뒤에서 갱신하는 중이면 끝내지 않는다 — 기다리면 풀리는 것이라 배압이다(다음 틱이 새 토큰을 읽는다).
+        if (duty && duty.state !== "ready") {
+          if (duty.state === "later") return { assigned: false, code: "capacity", reason: "고른 AI 계정의 토큰을 새로 받는 중 — 끝나면 이어서 배정한다" };
+          const reason = "접수한 뒤 고른 AI 계정의 로그인이 풀렸거나, 이 업무에 쓸 수 없게 됐거나, 실행 멤버가 비활성이 됐다 — 다음 차례에 다시 고른다";
+          await markFinished(t.id, false, { reason: "account_lost", last_assign: { code: "no_credential", reason } }, reason);
+          logger.warn({ task: t.id, harness: t.harness }, "고른 AI 계정으로 돌 수 없게 됨 — 이 판은 실패로 닫는다");
+          return { assigned: false, code: "no_credential", reason };
+        }
         if (!env && t.harness === "claude" && await sessionLeasePending(t.requester).catch(() => false)) {
           return { assigned: false, code: "capacity", reason: `실행 멤버(${t.requester})의 Claude 로그인 토큰을 갱신하는 중 — 끝나면 이어서 배정한다` };
         }
@@ -638,11 +712,11 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
           if (cred) await notifyHeadless({ memberId: t.requester, harness: t.harness, reason: "no_credential" });
           return { assigned: false, code: "no_credential", reason };
         }
-        //  같은 멤버의 codex 판은 **한 번에 하나** — 둘이 동시에 토큰을 갱신하면 한쪽이 다른 쪽의 refresh token 을
-        //   무효화할 수 있다(#4012 T2). 기다리면 풀리는 것이라 배압(capacity)이다.
-        if (t.harness === "codex"
-          && await runningCountFor({ requester: t.requester, harness: "codex", taskDirPrefix: sandboxDataRoot(), except: t.id }) > 0) {
-          return { assigned: false, code: "capacity", reason: `실행 멤버(${t.requester})의 codex 판이 이미 돌고 있다 — 토큰 갱신 충돌을 피해 한 번에 하나씩` };
+        //  같은 로그인의 codex 판은 **한 번에 하나** — 둘이 동시에 토큰을 갱신하면 한쪽이 다른 쪽의 refresh token 을
+        //   무효화할 수 있다(#4012 T2). 기다리면 풀리는 것이라 배압(capacity)이다. 접근 토큰만 준 판은 갱신하지 않으므로 함께 돌 수 있다(#6830).
+        if (t.harness === "codex" && (!duty || duty.harvest)
+          && await runningCountFor({ account: t.ai_account ?? `login:openai:${t.requester}`, harness: "codex", taskDirPrefix: sandboxDataRoot(), except: t.id }) > 0) {
+          return { assigned: false, code: "capacity", reason: `${duty ? "고른 AI 계정" : `실행 멤버(${t.requester})`}의 codex 판이 이미 돌고 있다 — 토큰 갱신 충돌을 피해 한 번에 하나씩` };
         }
         try {
           r = await spawnSandboxTask({ ...(runArgs as object), attempt: t.attempt + 1, timeoutSec: t.timeout_sec } as never);
@@ -665,7 +739,7 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
       const git = (runArgs.repoAuth as RepoProvisionAuth | undefined)?.secret;
       throw redactTaskError(e, taskSecretValues(env, { t: git?.https_token, k: git?.ssh_private_key }));
     }
-    if (!(await markRunning(t.id, pick.id, r.sessionId, r.taskDir))) {
+    if (!(await markRunning(t.id, pick.id, r.sessionId, r.taskDir, next ? { account: next.account, from: next.from } : null))) {
       await discardRacedSpawn({ node_id: pick.id, session_id: r.sessionId, requester: t.requester, task_dir: r.taskDir });
       logger.warn({ task: t.id, node: pick.id, session: r.sessionId }, "위탁 배정 경합 — 행이 이미 queued 가 아니라 방금 띄운 판을 거둔다");
       return NOT_QUEUED;
@@ -738,12 +812,12 @@ async function assignQueuedWith(counts: Map<string, number>, extra: Map<string, 
     try {
       // 큐 대기 상한(⑤) — 적합 노드를 QUEUE_MAX 안에 못 얻으면 무한 대기 대신 no_capacity 실패.
       //  ★ 백오프보다 **먼저** 본다 — 백오프 중인 태스크도 제 시각에 끝나야 한다(상한이 미뤄지면 안 된다).
-      if (QUEUE_MAX_MS > 0 && now - new Date(t.created_at).getTime() > QUEUE_MAX_MS) {
+      if (QUEUE_MAX_MS > 0 && now - queuedAt(t) > QUEUE_MAX_MS) {
         // 마지막으로 **왜** 못 갔는지를 실패 문장에 싣는다(#3994 T5 · #968) — 종전 문구는 늘 «적합 노드 없음»
         //  이라, 그 10분 동안 하네스를 보고한 노드가 없었는지·스폰이 죽었는지가 어디에도 안 남았다.
         //  기록은 noteAssignFailure 가 매 시도마다 해 둔다(없으면 종전 문구 그대로).
         const last = (t.result as { last_assign?: { code?: string; reason?: string } } | null)?.last_assign ?? null;
-        await markFinished(t.id, false, { reason: "no_capacity_timeout", ...(last ? { last_assign: last } : {}) },
+        await markFinished(t.id, false, { reason: "no_capacity_timeout", ...movedNote(t), ...(last ? { last_assign: last } : {}) },
           `대기 시간 초과(${Math.round(QUEUE_MAX_MS / 60000)}분) — ${last?.reason || "적합 노드 없음"}`);
         logger.info({ task: t.id }, "큐 대기 초과 — no_capacity 실패");
         assignBackoff.delete(t.id);
@@ -828,7 +902,7 @@ async function watchRunning(): Promise<void> {
           const lease = LEASE_SECRET[t.harness];
           await finish(t, false, null, undefined,
             `무출력 stall(${Math.round(STALL_MS / 1000)}s) — 워커(${t.harness})가 한 바이트도 내지 않았습니다. `
-            + (lease
+            + (t.ai_account ? `고른 AI 계정의 로그인이나 ${isSandboxTaskDir(t.task_dir) ? "중앙 샌드박스" : "그 컴퓨터"}의 네트워크를 확인하세요. ` : lease
               ? `의뢰자(${t.requester})의 ${lease.kind} 미등록/만료로 인증이 안 됐을 수 있습니다(격리 박스엔 공유 로그인 폴백이 없습니다). `
               : `의뢰자(${t.requester})가 그 박스(${t.node_id ?? "?"})에서 ${t.harness} 에 로그인돼 있지 않을 수 있습니다(이 하네스는 env 리스가 없어 워커 로컬 로그인에만 의존합니다). `)
             + `레포 준비가 오래 걸리는 박스면 LIVELY_TASK_STALL_MS 를 늘리세요.`);
@@ -843,7 +917,7 @@ async function watchRunning(): Promise<void> {
         const out = isSandboxTaskDir(t.task_dir)
           ? await checkSandboxTask({ taskId: t.id, taskDir: t.task_dir ?? "", harness: t.harness ?? null })
           : await checkTask({ taskId: t.id, sessionId: t.session_id ?? "", taskDir: t.task_dir ?? "", harness: t.harness ?? undefined, osUser: await requesterOsUser(t.requester) });   // #1710 — 하네스별 결과 스키마
-        if (out) await finish(t, out.ok, out.exit, out.summary, out.error, out.metrics);
+        if (out) await finish(t, out.ok, out.exit, out.summary, out.error, out.metrics, out.failure);
         continue;
       }
       // 원격 노드 생존 처리(③) — 오프라인이면 grace, 복귀면 감시 재장전.
@@ -857,7 +931,7 @@ async function watchRunning(): Promise<void> {
             //  재큐하면 session_id 가 NULL 이 되어 **그 세션을 다시는 못 찾는다** — 노드가 돌아왔을 때 남아 있으면
             //  영구 고아다. 그래서 좌표를 결과에 남겨 노드 복귀 후 추적할 수 있게 한다(회수는 노드 자체의
             //  부팅 스윕/사람 정리 몫 — 중앙이 닿지 못하는 남의 머신을 장부만으로 지웠다고 할 수는 없다).
-            await requeue(t.id, { node: t.node_id, session: t.session_id });
+            await requeue(t.id, { node: t.node_id, session: t.session_id }, { dropAccount: !!t.ai_account });   // #6830 — 구성원의 컴퓨터에서 계정이 적힌 판은 넘어간 것이다. 첫 자격부터 다시다
             logger.warn({ task: t.id, node: t.node_id, attempt: t.attempt }, "노드 유실 — 재큐");
           } else {
             await finish(t, false, null, undefined, `node-lost(${t.node_id})`);
@@ -879,6 +953,7 @@ async function watchRunning(): Promise<void> {
 
 export function startTaskScheduler(): void {
   armTaskDoneHook();
+  keepCodexRunsSwept();   // 셀프호스팅의 중앙에서 돈 위탁의 폴더는 게이트웨이의 홈에 있다
   setInterval(() => {
     if (ticking) return;
     ticking = true;
@@ -890,5 +965,5 @@ export function startTaskScheduler(): void {
       finally { ticking = false; }
     })();
   }, TICK_MS).unref();
-  logger.info({ capCentral: CAP_CENTRAL, capMember: CAP_MEMBER, capWorker: CAP_WORKER }, "위탁 태스크 스케줄러 시작(P2)");
+  logger.info({ capCentral: capCentral(), capMember: CAP_MEMBER, capWorker: CAP_WORKER }, "위탁 태스크 스케줄러 시작(P2)");
 }

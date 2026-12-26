@@ -14,6 +14,8 @@
 //  L5 로그인 없음 → null · 갱신하지 않는다
 //  L6 읽기가 던져도 던지지 않는다 → null
 //  L7 같은 사람의 요청이 겹쳐도 갱신은 한 번
+//  L11 못 빌린 까닭 — 로그인 없음 · 갱신 실패(다시 갱신하는 동안에도) · 기다리면 됨(갱신 중 · 아직 때가 아님 · 읽지 못함)
+//  L12 갱신을 해 보지도 못했으면(그 사람의 자리가 뜨지 않음) 갱신 실패가 아니라 «기다리면 됨» — 그래도 15분은 다시 띄우지 않는다 · 앞서 갱신 실패로 본 로그인은 그대로 실패다
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -21,7 +23,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  LEASE_MIN_MS, LEASE_WANT_MS, REFRESH_BACKOFF_MS, _resetLeaseStateForTest, _settleLeaseRefreshForTest, claudeSessionAccessToken,
+  LEASE_MIN_MS, LEASE_WANT_MS, REFRESH_BACKOFF_MS, _resetLeaseStateForTest, _settleLeaseRefreshForTest, claudeSessionAccessToken, claudeSessionLease,
   claudeSessionLoginPresent, leaseVerdict, parseClaudeLogin, readLoginScript, refreshLoginScript, sessionLeaseRefreshing, sessionLeaseSoon, REFRESHABLE_MS, SOON_MS,
 } from "./session-login-lease.js";
 
@@ -178,6 +180,32 @@ test("L10 ★ 갱신될 때가 아니면 돌리지 않고 기다리게 하고, �
     now = NOW + 20 * 60_000 - REFRESHABLE_MS - SOON_MS - 1; assert.equal(await ask(), null); assert.equal(sessionLeaseSoon(key, now), false); now += 1; assert.equal(sessionLeaseSoon(key, now), true, "★ 배차가 «자격 없음» 으로 끝낸다");
     now = NOW + 20 * 60_000 - REFRESHABLE_MS - 1000; assert.equal(await ask(), null); assert.equal(calls.refresh, 0);
     now += 1000; const at = await ask(); assert.equal(calls.refresh, 1, "때가 됐는데 갱신하지 않았다"); assert.equal(background ? await ask() : at, "at-new"); assert.equal(sessionLeaseSoon(key, now), false);
+  }
+});
+
+test("L11 ★ 못 빌린 까닭 — 죽은 로그인을 15분보다 뜸하게 물어도 «곧 된다» 만 되풀이하지 않는다. 그러면 정리 업무가 멈춰도 그 사람에게 알리는 이가 없다(#6830)", async () => {
+  _resetLeaseStateForTest(); let now = NOW, left = -1000; const calls = { refresh: 0 }, key = "t|kim";
+  const d = { now: () => now, read: async () => file("at", now + left - NOW), refresh: async () => { calls.refresh++; } };
+  const ask = async (background = true): Promise<string> => { const v = await claudeSessionLease("kim", d, key, { background }); await _settleLeaseRefreshForTest(key); return v.token ?? v.why; };
+  assert.equal(await ask(), "wait", "처음 묻는 것은 아직 모른다 — 뒤에서 갱신하고 있다");
+  assert.equal(await ask(), "failed", "갱신해 봤는데 새 토큰이 없다");
+  now += REFRESH_BACKOFF_MS + 60_000; assert.equal(await ask(), "failed", "★ 다시 갱신을 시작했다고 «곧 된다» 고 하면 이 물음이 끝없이 되풀이된다"); assert.equal(calls.refresh, 2, "그래도 갱신은 다시 해 본다");
+  left = 8 * 3_600_000; assert.equal(await ask(), "at", "다시 로그인했다"); left = -1000; assert.equal(await ask(), "wait", "★ 그 로그인이 처음 만료된 것을, 지난 로그인이 풀렸던 일로 읽지 않는다");
+  left = 20 * 60_000; assert.equal(await ask(), "wait", "갱신될 때가 아니다 — 기다리면 된다");
+  left = -1000; assert.equal(await ask(), "wait", "★ 앞의 실패는 지난 로그인의 일이다 — 새 로그인이 만료된 것까지 풀렸다고 하지 않는다");
+  _resetLeaseStateForTest(); assert.equal(await ask(false), "failed", "기다리는 쪽은 그 자리에서 안다");
+  assert.deepEqual(await claudeSessionLease("lee", deps([""]).d, "t|lee"), { token: null, why: "none" });
+  assert.deepEqual(await claudeSessionLease("park", deps([file("x", 1)], { readThrows: true }).d, "t|park"), { token: null, why: "wait" }, "읽지 못한 것을 풀렸다고 하지 않는다");
+});
+
+test("L12 ★ 갱신을 해 보지도 못한 것을 로그인이 풀렸다고 하지 않는다 — 자리가 잠깐 안 떴을 뿐인데 멀쩡한 사람에게 다시 로그인하라고 알린다(#6830)", async () => {
+  for (const background of [true, false]) {
+    _resetLeaseStateForTest(); let now = NOW, seat = false; const calls = { refresh: 0 }, key = `t|kim${background}`;
+    const d = { now: () => now, read: async () => file("at", -1000), refresh: async () => { calls.refresh++; if (!seat) throw new Error("no seat"); } };
+    const ask = async (): Promise<string> => { const v = await claudeSessionLease("kim", d, key, { background }); await _settleLeaseRefreshForTest(key); return v.token ?? v.why; };
+    assert.deepEqual([await ask(), await ask(), calls.refresh], ["wait", "wait", 1], "15분은 자리를 다시 띄우지 않는다");
+    seat = true; now += REFRESH_BACKOFF_MS; await ask(); assert.deepEqual([await ask(), calls.refresh], ["failed", 2], "이번에는 해 봤는데 새 토큰이 없다");
+    seat = false; now += REFRESH_BACKOFF_MS; await ask(); assert.deepEqual([await ask(), calls.refresh], ["failed", 3], "풀린 것을 이미 안다 — 다시 못 해 봤다고 모르는 것이 되지 않는다");
   }
 });
 

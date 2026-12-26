@@ -79,10 +79,8 @@
   font-size: 12px; font-weight: 500; line-height: 1.55; text-align: left; box-shadow: 0 8px 24px rgba(var(--shadow-ink), .25); }
 .v2me-qm:hover .v2me-qm-tip, .v2me-qm:focus .v2me-qm-tip { display: block; }
 
-/* AI 계정 연결 — 표 한 장(줄 = AI, 열 = AI 세션 · 자동 작업). 카드 없음. */
+/* 가져오기 ▸ AI 계정 — 표 한 장(줄 = AI, 열 = 내 컴퓨터 · 중앙 컴퓨터). 카드 없음. */
 .v2me-phead, .v2me-prow { display: grid; grid-template-columns: minmax(150px, 1.1fr) 1fr 1fr; gap: 16px; align-items: center; }
-/* (#6237) 내 컴퓨터 · 중앙 컴퓨터 · 수집·증류 — 세 자리 */
-.v2me-phead.v2me-p4, .v2me-prow.v2me-p4 { grid-template-columns: minmax(140px, 1fr) 1fr 1fr 1fr; }
 .v2me-phead { padding: 0 0 8px; border-bottom: 1px solid var(--line-row); }
 .v2me-pk { font-size: 12.5px; font-weight: 700; color: var(--muted-head); }
 .v2me-pblock { border-bottom: 1px solid var(--line-row); }
@@ -119,7 +117,7 @@
 
 @media (max-width: 760px) {
   .v2me-phead { display: none; }
-  .v2me-prow, .v2me-prow.v2me-p4 { grid-template-columns: 1fr 1fr; }
+  .v2me-prow { grid-template-columns: 1fr 1fr; }
   .v2me-pid { grid-column: 1 / -1; }
 }
 

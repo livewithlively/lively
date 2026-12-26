@@ -74,6 +74,11 @@ function metaOf(v: unknown): Record<string, unknown> {
   return v as Record<string, unknown>;
 }
 
+/** AI 로그인을 바꾸거나 지웠으면 그 계정에 적힌 막힘을 지운다(#6830). 자격은 이미 저장했거나 지웠다 — 이것이 안 돼도 그 일은 끝난 것이다. */
+const aiLoginChanged = async (memberId: string, kind: unknown, scopeKey: unknown): Promise<void> => {
+  await import("../ai-accounts/live.js").then((m) => m.storedLoginChanged(memberId, kind, scopeKey)).catch((e) => logger.warn({ memberId, err: (e as Error)?.message }, "바뀐 AI 로그인의 막힘을 지우지 못했다"));
+};
+
 /**
  * 본인 금고에 자격을 넣는 **유일한 길** — me_credential_set 과 세션 요청의 안전 입력칸(session_ask_submit — asks/kinds/secret.ts)이 같이 부른다.
  *  두 입구가 따로 저장하면 값 검사·암호화 키 확인·저장 뒤 부작용(Zotero 도구 묶음) 중 하나가 한쪽에서 빠진다.
@@ -106,6 +111,7 @@ export async function saveOwnCredential(
   }
   const owner = memberOwner(memberId);
   const cred = await setMemberSecret(owner, v.kind, v.scope_key, { secret, meta: i.meta, label: i.label }, actor);
+  if (secret) await aiLoginChanged(memberId, v.kind, v.scope_key);
   //  키를 저장한 순간 그 키를 쓰는 AI 도구가 있게 한다 — Zotero 는 원격 MCP 가 없어 이 REST 묶음이 «내 계정으로 직접 사용»의 전부다.
   //   없으면 키 칸은 수집에만 쓰이는 반쪽 표면이 된다(피그마 #1881 이 한 번 겪은 «토큰 칸은 있는데 도구 0개»).
   //   Outlook 이 연결 직후 묶음을 심는 것(#4211)과 같은 함수 — 관리자가 꺼 둔 도구는 되살리지 않는다. best-effort.
@@ -207,7 +213,9 @@ const meCredentialDelete: Capability = {
     const i = (input ?? {}) as Record<string, unknown>;
     if (!s(i.kind)) throw new HttpError(400, "kind 는 필수입니다");
     assertNotReservedKind(i.kind);
-    return { deleted: await deleteMemberSecret(memberOwner(user.userId), i.kind, i.scope_key) };
+    const deleted = await deleteMemberSecret(memberOwner(user.userId), i.kind, i.scope_key);
+    if (deleted) await aiLoginChanged(user.userId, i.kind, i.scope_key);
+    return { deleted };
   },
 };
 
@@ -243,6 +251,7 @@ const orgCredentialSet: Capability = {
       { secret: i.secret === undefined ? null : s(i.secret), meta: metaOf(i.meta), label: s(i.label, 200) || null },
       user.userId,
     );
+    if (target && s(i.secret)) await aiLoginChanged(target, i.kind, i.scope_key);
     return { credential: cred, owner };
   },
 };
@@ -255,8 +264,9 @@ const orgCredentialDelete: Capability = {
     const i = (input ?? {}) as Record<string, unknown>;
     if (!s(i.kind)) throw new HttpError(400, "kind 는 필수입니다");
     assertNotReservedKind(i.kind);
-    const target = s(i.member);
-    return { deleted: await deleteMemberSecret(target ? memberOwner(target) : GATEWAY_OWNER, i.kind, i.scope_key) };
+    const target = s(i.member), deleted = await deleteMemberSecret(target ? memberOwner(target) : GATEWAY_OWNER, i.kind, i.scope_key);
+    if (target && deleted) await aiLoginChanged(target, i.kind, i.scope_key);
+    return { deleted };
   },
 };
 
