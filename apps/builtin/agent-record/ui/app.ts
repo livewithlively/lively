@@ -477,12 +477,14 @@ function tabOverview(o: J, mine: J[], openD: (id: number) => void, redraw: () =>
         : empty('정해 둔 선이 없어요.')));
 }
 
-/** 앱에서 맡은 일(#6744 — 증류 업무처럼). 누르면 그 일을 고치는 화면으로 간다. 맡은 일이 없으면 그리지 않는다. */
+/** 앱에서 맡은 일(#6744 — 증류 업무처럼)과 맡기로 정한 정기 작업(#6830). 누르면 그 일을 고치는 화면으로 간다. 맡은 일이 없으면 그리지 않는다. */
 function dutyTile(o: J): HTMLElement | null {
   const duties: J[] = o.duties ?? [], on = duties.filter((d) => d.on), paused = o.agent.stage === 'paused';
   if (!duties.length) return null;
+  const jobs = duties.every((d) => String(d.key).startsWith('cron:'));   // 정기 작업뿐이면 기다리는 자료가 없다
   return tile('w3 duties', head('맡은 업무', 'layers', 'mint', on.length === duties.length ? `${on.length}개` : `${duties.length}개 가운데 ${on.length}개 켜짐`),
-    el('p', { class: 'ag-mute' }, paused ? '에이전트가 멈춰 있어 업무도 기다리고 있어요. 다시 일하게 하면 쌓인 자료부터 이어서 해요.' : '에이전트를 멈추면 업무도 멈추고, 자료는 사라지지 않고 기다려요.'),
+    el('p', { class: 'ag-mute' }, jobs ? (paused ? '에이전트가 멈춰 있어 정기 작업도 쉬고 있어요. 다시 일하게 하면 다음 차례부터 돌아요.' : '에이전트를 멈추면 정기 작업도 쉬어요.')
+      : paused ? '에이전트가 멈춰 있어 업무도 기다리고 있어요. 다시 일하게 하면 쌓인 자료부터 이어서 해요.' : '에이전트를 멈추면 업무도 멈추고, 자료는 사라지지 않고 기다려요.'),
     el('div', { class: 'ag-list cols' }, [...on, ...duties.filter((d) => !d.on)].map((d) => {
       const body = [dot(!d.on ? 'off' : paused || d.stopped ? 'watch' : 'live'), el('span', {}, el('strong', {}, d.label), el('small', {}, [d.note, d.stopped ?? (!d.on ? '꺼짐' : paused ? '기다리는 중' : '켜짐')].filter(Boolean).join(' · ')))];
       return d.href ? el('a', { class: 'ag-li', href: d.href }, body) : el('div', { class: 'ag-li' }, body);

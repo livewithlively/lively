@@ -23,18 +23,19 @@ export async function agentOfTask(o: { requester: string; session: string | null
   } catch (e) { warn("맡을 에이전트를 알아내지 못했다", { requester: o.requester }, e); return null; }
 }
 
-const RESTS: Record<Exclude<AgentBar, "off">, string> = {
+const BARS: Record<Exclude<AgentBar, "off">, string> = {
   missing: "맡기로 정한 에이전트가 없습니다", paused: "맡기로 정한 에이전트가 멈춰 있습니다", retired: "맡기로 정한 에이전트가 물러났습니다",
   relation: "이 작업을 돌리기로 정한 사람이 그 에이전트에게 일을 맡길 수 없습니다",
 };
 /**
- * 정기 작업에 정해 둔 에이전트(params.agent_key)가 지금 맡을 수 있나. 맡을 수 없으면 까닭(rest)을 준다 — 그동안 그 정기 작업은 쉰다(에이전트의 리듬과 같다).
+ * 정기 작업에 정해 둔 에이전트(params.agent_key)가 지금 맡을 수 있나. 맡을 수 없으면 까닭을 준다.
+ *  rest = 멈춰 있다. 다시 일할 때까지 그 정기 작업도 쉰다(에이전트의 리듬과 같다) · broken = 없거나 물러났거나 시킬 수 없다. 사람이 고쳐야 다시 돈다.
  *  에이전트 기록을 껐거나 읽지 못했으면 에이전트 없이 돈다. 던지지 않는다.
  */
-export async function agentOfJob(key: string, requester: string): Promise<{ key: string | null; rest?: string }> {
+export async function agentOfJob(key: string, requester: string): Promise<{ key: string | null; rest?: string; broken?: string }> {
   try {
     const bar = await agentBar(key, requester);
-    return bar === null ? { key } : bar === "off" ? { key: null } : { key: null, rest: RESTS[bar] };
+    return bar === null ? { key } : bar === "off" ? { key: null } : { key: null, [bar === "paused" ? "rest" : "broken"]: BARS[bar] };
   } catch (e) { warn("정기 작업을 맡은 에이전트를 읽지 못했다", { agent: key, requester }, e); return { key: null }; }
 }
 /** 그 정기 작업에 지금 정해 둔 에이전트. */
