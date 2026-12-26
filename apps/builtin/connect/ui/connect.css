@@ -1384,6 +1384,7 @@
 .cnh-tp .cnh-plan-nm { font-weight: 600; }
 .cnh-tp .cnh-plan-sub { font-size: 12px; color: var(--d3-ink-4); }
 .cnh-tp .cnh-plan-st { font-size: 12px; font-weight: 500; color: var(--d3-ink-4); }
+.cnh-tp-first .cnh-plan-st { color: var(--ok); }   /* (#6783) 가입하며 먼저 끝낸 슬랙 줄 — 아래에서 끝나는 AI 계정 줄의 «완료» 와 같은 색 */
 .cnh-tp-mk { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--d3-line-2); color: #fff; }
 .cnh-tp-mk svg { width: 12px; height: 12px; }
 .cnh-tp[data-state="done"] .cnh-tp-mk { background: var(--d3-mint); box-shadow: none; }
@@ -1552,7 +1553,8 @@
 .cnh-tnotice-c { display: flex; flex-direction: column; align-items: center; width: min(360px, 100%); padding: 22px 22px 18px; border-radius: var(--d3-r5); background: var(--d3-surface); box-shadow: 0 24px 60px rgba(13, 22, 40, .28); text-align: center; animation: cnh-celeb-rise .28s ease-out; }
 .cnh-tnotice-art { position: relative; display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; height: 86px; margin-bottom: 14px; border-radius: var(--d3-r3); background: linear-gradient(135deg, var(--d3-mint-tint), var(--d3-sunken)); overflow: hidden; }
 .cnh-tnotice-btn { width: 92px; height: 30px; border-radius: 8px; background: var(--d3-surface); box-shadow: inset 0 0 0 1.5px var(--d3-line-2); animation: cnh-tn-press 2.4s ease-in-out infinite; }
-.cnh-tnotice-cur { position: absolute; right: 26%; bottom: 14px; width: 0; height: 0; border-left: 9px solid var(--d3-primary); border-top: 6px solid transparent; border-bottom: 6px solid transparent; transform: rotate(-52deg); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .25)); animation: cnh-tn-cur 2.4s ease-in-out infinite; }
+.cnh-tnotice-cur { position: absolute; z-index: 1; left: calc(50% + 56px); top: 47px; width: 16px; height: 22px; filter: drop-shadow(0 1px 1.5px rgba(13, 22, 40, .28)); animation: cnh-tn-cur 2.4s ease-in-out infinite; }
+.cnh-tnotice-cur svg { display: block; }
 @keyframes cnh-tn-cur { 0%, 100% { translate: 34px 16px; } 45%, 70% { translate: 0 0; } }
 @keyframes cnh-tn-press { 0%, 44%, 72%, 100% { box-shadow: inset 0 0 0 1.5px var(--d3-line-2); background: var(--d3-surface); } 50%, 66% { box-shadow: inset 0 0 0 2px var(--d3-mint); background: var(--d3-mint-tint); } }
 .cnh-tnotice-t { margin: 0 0 8px; font-size: 16.5px; font-weight: 700; letter-spacing: -.02em; color: var(--d3-ink); word-break: keep-all; }
@@ -1914,7 +1916,7 @@
 .cnh-sg-err { margin: 22px 0 0; font-size: 14.5px; font-weight: 600; color: var(--danger); }
 .cnh-sg-err + .cnh-sg-ns { margin-top: 18px; } .cnh-sg-err:not([hidden]) + .cnh-sg-ns { margin-top: 8px; }
 .cnh-sg-go { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-width: 260px; height: 50px; padding: 0 28px; border: 0; border-radius: var(--d3-r3); background: var(--d3-primary); color: var(--d3-on-primary); font: inherit; font-size: 16px; font-weight: 700; cursor: pointer; }
-/* 단추 줄 — [추가하기] 는 한가운데, [나중에 할게요] 는 그 오른쪽. 허용을 기다릴 땐 글 단추 둘만 가운데에 선다. */
+/* 단추 줄 — [추가하기] 는 한가운데. 허용을 기다릴 땐 [브라우저 다시 열기] 만 가운데에 선다. */
 .cnh-sg-acts { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; width: 100%; margin-top: 18px; }
 .cnh-sg-acts > .cnh-sg-go { grid-column: 2; }
 .cnh-sg-go .svc-tile { width: 18px; height: 18px; }
@@ -2007,3 +2009,13 @@
 .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]) { padding: 24px 28px; }
 .cnh-tlh { gap: 12px; margin-bottom: 16px; }
 .cnh-tlh-do { font-weight: 700; }
+/* 도구 고르기 — 데이터베이스 칸이 다섯이면(실제 워크스페이스) 한 줄이 더 선다. 그 여섯 줄로 높이마다 다시 재어 스크롤이 0 이 되게 했다(#6783 QA 실측). */
+@media (max-height: 990px) { .cnh-tend[data-stage="tools"] .cnh-ttl-c { min-height: 45px; padding-block: 3px; } }
+@media (max-height: 880px) { .cnh-tend[data-stage="tools"] .cnh-ttl-c { min-height: 39px; padding-block: 1px; } .cnh-tend[data-stage="tools"] .cnh-ttl-c > * { line-height: 1.3; } }
+@media (max-height: 810px) { .cnh-tend[data-stage="tools"] .cnh-ttl-c { min-height: 34px; } }
+@media (max-height: 770px) { .cnh-tend[data-stage="tools"] .cnh-ttl-c { min-height: 32px; } .cnh-tend[data-stage="tools"] .cnh-ttl { gap: 6px; } }
+@media (max-height: 700px) { .cnh-tend[data-stage="tools"] .cnh-ttl-c { min-height: 30px; padding-block: 1px; } .cnh-tend[data-stage="tools"] .cnh-ttl { gap: 5px; } }
+/* 온보딩 창이 떠 있는 동안의 알림 — 오른쪽 아래에 서면 창의 단추([연결하기] 등)를 덮어 누를 수 없었다. 창 위 빈자리 가운데에 한 장만 세운다. */
+body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts { top: 12px; bottom: auto; left: 50%; right: auto; width: 356px; height: 0; transform: translateX(-50%); }
+body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts > .toast { top: 0; bottom: auto; }
+.cnh-ttl-n[data-bad="true"] { color: var(--danger); }

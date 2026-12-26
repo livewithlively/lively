@@ -182,6 +182,21 @@
 body.cnh-cover { color: #fff; }
 :where(body.cnh-cover) > * { color: var(--ink); }
 body.cnh-cover #v2-root.ob-import > .v2-topbar { background: #360D37; }
+/* 팀 온보딩으로 켜진 앱 — 온보딩 창이 서기까지 덮는다(web/v2/team-boot.ts). 바탕은 흐린 슬랙의 세 칸 색(덮개를 얹은 값), 창은 connect.css [data-cover] > .cnh-sheet 와 같은 자리 · 같은 모서리다.
+   맨 윗줄 높이는 body 에서 --v2-tb-h 를 못 읽어(#v2-root 안에서만 정해진다) --v2-desk-tb 로 받는다. 창틀을 쓰는 리눅스는 셸의 웹 줄 42px 다. */
+body.team-boot { color: #fff; }
+:where(body.team-boot) > * { color: var(--ink); }
+body.team-boot::before { content: ""; position: fixed; inset: 0; z-index: 1290; -webkit-app-region: drag;
+  background: linear-gradient(#360D37, #360D37) 0 0 / 100% 66px no-repeat, linear-gradient(90deg, #360D37 70px, #4C2550 70px 320px, #C9C5C9 320px); }
+body.team-boot::after { content: ""; position: fixed; inset: calc(34px + var(--v2-desk-tb, 42px)) 64px 30px; z-index: 1291; border-radius: 20px; background: #fff; }
+@media (max-width: 1100px) { body.team-boot::after { inset: calc(16px + var(--v2-desk-tb, 42px)) 16px 16px; } }
+@media (max-width: 860px) { body.team-boot::after { inset: var(--v2-desk-tb, 42px) 0 0; border-radius: 16px 16px 0 0; } }
+.team-boot-wait { display: none; }
+body.team-boot > .team-boot-wait { display: grid; justify-items: center; gap: 14px; position: fixed; left: 50%; top: 50%; z-index: 1292; transform: translate(-50%, -50%); opacity: 0; animation: team-boot-show .2s 1.2s forwards; }
+.team-boot-wait::before { content: ""; width: 30px; height: 30px; box-sizing: border-box; border: 3px solid #E3F5F0; border-top-color: #16C79A; border-radius: 50%; animation: team-boot-spin .9s linear infinite; }
+.team-boot-wait > p { margin: 0; font-size: 14px; color: var(--ink-sub); }
+@keyframes team-boot-spin { to { transform: rotate(360deg); } }
+@keyframes team-boot-show { to { opacity: 1; } }
 /* #5058 처음 설정 잠금 띠 — 리브 대화(앱 연결)까지가 처음 설정이다. 흐린 맨윗줄 위에 떠서 «왜 잠겼나 · 어떻게 나가나» 를 말한다.
    ⚠ #v2-root 의 직속 자식이라 유령 잠금(inert)에 걸리지 않는다. z-index 는 유령 셸·처음 설정 본문(35)보다 위, 셸의 창(60~)보다 아래. */
 .ob-lockbar { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 10px;

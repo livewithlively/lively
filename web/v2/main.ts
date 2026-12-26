@@ -10,6 +10,8 @@
 //  데스크톱(일렉트론)에서 그대로 쓰기 위한 규약: 정적 자산 + 해시 라우트 + api()(상대 경로·bearer/쿠키)만 쓴다.
 import { appOpenLink, RELAY_TEAM_PARAM, relayMark, relayTeamOf } from '../lib/relay-return.js';   // #6748 허용 뒤 앱으로 돌아가는 단추 · 결과 그림
 import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화면 새로고침 복귀
+import { setupHolds } from '../lib/team-boot-rules.js';
+import { coverTeamBoot } from './team-boot.js';
 import { onboardingDone, markWelcomeSeen } from './welcome-state.js'; // #/welcome 처음 설정의 표식(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
@@ -116,7 +118,7 @@ import { startLiveSync } from './live-sync.js';   // #2041 — 배너가 뜨는 
 import { startPaneSync } from './pane-sync.js';   // #6256 — 곁칸 상태(열린 앱 · 탭 · 웹 주소)의 정본은 서버 — 다른 기기 · 창과 맞춘다
 import { startBrowserHost } from './browser-host.js';   // #4993 AI 와 사람이 같이 쓰는 브라우저 — 게이트웨이 명령을 받는 자리
 import { installFrameFocus } from './frame-focus.js';
-import { NO_PROJECT_NAME, isSpentLoginSess, isCollectSessRow, isHelperSessRow } from '../lib/proj-none.js';
+import { NO_PROJECT_NAME, isSpentLoginSess, isLoginSeatRow, isCollectSessRow, isHelperSessRow } from '../lib/proj-none.js';
 import { helperRoute, isHelperSession, setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
 import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
 import { isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, placeLivWork, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
@@ -599,6 +601,7 @@ export async function bootV2(): Promise<void> {
     try { const v = sessionStorage.getItem(WS_SWITCH_KEY) === '1'; if (v) sessionStorage.removeItem(WS_SWITCH_KEY); return v; }
     catch (_) { return false; }
   })();
+  coverTeamBoot(wsSwitched);   // #6783 — 팀 온보딩 창이 서기까지 셸과 가져오기 화면이 비치지 않게 덮는다
   await maybeOpenSetupFilm(wsSwitched);
   //  #4632 앱빌더 ③ 의 앱 화면(#/i/…)을 보던 중 새로고침 — 앱빌더로 돌려보내 같은 화면과 코멘트 막대를 다시 연다(v2/review-resume.ts).
   { const to = reviewResumeTarget(location.hash); if (to) location.replace(location.pathname + location.search + to); }
@@ -1437,7 +1440,7 @@ async function loadData(opts?: { projects?: boolean }): Promise<void> {
   }
   lastLive = lastLive.map((r) => settleAsk(r));   // #6787 — 터미널 액자가 «묻는 창이 없다» 고 말한 세션의 낡은 «확인 필요» 를 내린다
   const merged = mergeSessions(lastLive, lastLogs);
-  //  끝난 로그인 세션은 목록에 세우지 않는다(#4551 — lib/proj-none 머리말). 도는 것은 둔다(지금 로그인 중인 창이다).
+  //  끝난 로그인 세션은 목록에 세우지 않는다(#4551 — lib/proj-none 머리말). 사람이 로그인 중인 창은 둔다 · 서버가 연 빈 자리는 돌아도 뺀다(isLoginSeatRow).
   //  앱빌더의 시험 세션(«"이름" 앱 시험» — ③ 세션 위젯으로 보기)도 세우지 않는다 — 앱빌더 안에서만 산다(원준 2026-10-15 «다른 사이드바나 이런 곳에 노출하지는 말고»).
   //  수집 실행 세션(#4213 T11)도 세우지 않는다 — 서버가 러너 한 판을 돌리는 자리라 들어가 볼 것이 없다(lib/proj-none isCollectSessRow).
   const listed = merged.filter(listsSess);
@@ -1467,7 +1470,7 @@ const findSess = (id: string): Sess | undefined => findSessIn(data.sessions, id)
 /** 목록에 세우는 세션인가 — 끝난 로그인 세션 · 수집 실행 · 앱빌더 시험 세션은 뺀다(loadData 의 그 자리 주석).
  *  세션 행 하나로 먼저 그리는 부팅(primeBootSession, #4989)도 같은 판정을 쓴다 — 목록에 안 서는 세션을 그 판에만 세우지 않게. */
 function listsSess(s: Sess): boolean {
-  return !isSpentLoginSess(s.raw, s.live && s.alive) && !isCollectSessRow(s.raw) && !isTrySessionRow(s);
+  return !isSpentLoginSess(s.raw, s.live && s.alive) && !isLoginSeatRow(s.raw) && !isCollectSessRow(s.raw) && !isTrySessionRow(s);
 }
 
 // ── 세션 이름 기억(원준 2026-08-26 신고: "켤 때마다 `세션 1564e3` 처럼 이름이 안 뜬다") ────────────────
@@ -1776,6 +1779,8 @@ async function onHash(): Promise<void> {
   if (!tabsApi) return;
   if (suppressHash > 0) { suppressHash--; return; }
   let hash = location.hash || '#/';
+  //  #6783 — 처음 설정 도중의 뒤로 가기는 홈으로 나가지 않는다. 화면은 다시 그리지 않고 주소만 되돌린다(하던 자리가 그대로 남는다).
+  { const at = tabsApi.active(); if (setupHolds({ locked: !!at.setupLock, from: at.route, to: hash })) { suppressHash++; location.hash = at.route; return; } }
   // #5598 — «누가 무엇을 보나요» 다시 보기 주소(CLI 설치 끝 상자의 링크). 화면이 아니라 창이라 탭을 만들지 않는다(아래 #4051 과 같은 방식).
   if (SHARE_GUIDE_ROUTE.test(hash)) {
     openShareGuide({ again: true });

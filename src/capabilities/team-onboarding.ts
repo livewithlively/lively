@@ -27,7 +27,7 @@ import { HttpError } from "./rest-util.js";
 import { isAdmin } from "./principal.js";
 import { logger } from "../log.js";
 import { teamOnboardingOn } from "../org/team-onboarding/flag.js";
-import { isInstalledLiv, managedSlack } from "../org/team-onboarding/slack.js";
+import { isInstalledLiv, managedSlack, signupInstall } from "../org/team-onboarding/slack.js";
 import { agentBridgeId, greetSlackInstaller, slackUnified } from "../messenger/slack/install.js";
 import {
   readTeamOnboarding, patchTeamOnboarding, markTeamOnboardingStep, claimGreeting, releaseGreeting, setGreetingTs,
@@ -56,6 +56,7 @@ export interface OnboardingAgent { key: string; name: string; stage: string; ext
 /** 바깥(계정 서버 · DB · 기록 서비스 · 다리 · 슬랙)을 갈아 끼우는 자리 — 시험이 가짜를 넣는다. */
 export interface TeamOnboardingDeps {
   managedSlack: typeof managedSlack;
+  signupInstall: typeof signupInstall;
   flagOn: () => Promise<boolean>;
   readState: () => Promise<TeamOnboardingState>;
   patchState: typeof patchTeamOnboarding;
@@ -104,7 +105,7 @@ async function agentView(key: string): Promise<OnboardingAgent | null> {
 }
 
 const LIVE: TeamOnboardingDeps = {
-  managedSlack,
+  managedSlack, signupInstall,
   flagOn: teamOnboardingOn,
   readState: readTeamOnboarding,
   patchState: patchTeamOnboarding,
@@ -464,13 +465,16 @@ export type TeamOnboardingView = { on: false } | {
   can_run: boolean;
   done: boolean;
   done_at: string | null;
+  /** 끝낸 사람이 나인가 — 끝낸 본인이 처음 설정을 다 마치기 전에 화면을 새로 열면 끝 흐름(사원증부터)을 이어 보인다. 나중에 초대받은 사람은 아니다(#6783). */
+  mine: boolean;
   /** 끝난 걸음(차례대로). */
   steps_done: TeamOnboardingStep[];
   tool: string;
   agent: { key: string; name: string };
   bridge: { id: string | null; token_targets: readonly string[] };
-  /** 슬랙에 만들 앱 — 이름이 팀원의 이름이다. create_url 은 이름 · 권한 · 소켓 모드가 채워진 만들기 화면(매니페스트가 슬랙 규칙에 어긋나면 null). */
-  slack_app: { name: string; create_url: string | null; unified?: boolean; installed?: boolean; install_tool?: string | null; team_name?: string | null };
+  /** 슬랙에 만들 앱 — 이름이 팀원의 이름이다. create_url 은 이름 · 권한 · 소켓 모드가 채워진 만들기 화면(매니페스트가 슬랙 규칙에 어긋나면 null).
+   *  signup — 이 사람이 가입하면서 이미 추가했다(#6783). 화면은 앱 추가 단계를 세우지 않고, 리브 칸을 서버가 바로 마무리하게 한다. */
+  slack_app: { name: string; create_url: string | null; unified?: boolean; installed?: boolean; signup?: boolean; install_tool?: string | null; team_name?: string | null };
   greeting: { channel: string; posted: boolean } | null;
   external_notice: string;
 };
@@ -481,19 +485,20 @@ export function teamSlackApp(): { name: string; create_url: string | null } {
   return { name: TEAM_SLACK_APP_NAME, create_url: slackManifestProblems(manifest).length ? null : slackAppCreateUrl(manifest) };
 }
 
-export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardingDeps, "flagOn" | "readState" | "managedSlack" | "getBridge"> = LIVE): Promise<TeamOnboardingView> {
+export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardingDeps, "flagOn" | "readState" | "managedSlack" | "signupInstall" | "getBridge"> = LIVE): Promise<TeamOnboardingView> {
   if (!user?.userId || user.appId || user.appServer || user.toolCeiling != null) return { on: false };
   if (!(await d.flagOn().catch(() => false))) return { on: false };
   const st = await d.readState();
   const liv = isAdmin(user) && !st.done_at ? await livInstall(d, st, user.userId) : null;
+  const signup = !!liv?.bridge && await d.signupInstall(liv.bridge.id, user.userId).catch(() => false);
   return {
-    on: true, can_run: isAdmin(user) && !st.done_at, done: !!st.done_at, done_at: st.done_at,
+    on: true, can_run: isAdmin(user) && !st.done_at, done: !!st.done_at, done_at: st.done_at, mine: !!st.done_at && st.done_by === user.userId,
     steps_done: TEAM_ONBOARDING_STEPS.filter((k) => !!st.steps[k]),
     tool: TEAM_ONBOARDING_TOOL,
     agent: { key: st.agent_key ?? TEAM_AGENT_KEY, name: TEAM_AGENT_NAME },
     bridge: { id: liv ? liv.id : st.bridge_id ?? TEAM_BRIDGE_ID, token_targets: liv ? [] : ["slack_bridge_app", "slack_bridge_bot"] },
     slack_app: liv ? { name: slackUnified() ? "Lively" : TEAM_SLACK_APP_NAME, create_url: null,
-      ...(slackUnified() && liv.canInstall ? { unified: true } : {}), installed: !!liv.bridge, team_name: liv.teamName,
+      ...(slackUnified() && liv.canInstall ? { unified: true } : {}), installed: !!liv.bridge, ...(signup ? { signup: true } : {}), team_name: liv.teamName,
       install_tool: liv.canInstall ? "org_messenger_install" : null } : teamSlackApp(),
     greeting: st.greeting ? { channel: st.greeting.channel, posted: !!st.greeting.ts } : null,
     external_notice: EXTERNAL_NOTICE,
@@ -508,7 +513,7 @@ const meTeamOnboarding: Capability = {
   name: "me_team_onboarding",
   title: "팀 랜딩 온보딩 상태",
   description: "이 워크스페이스가 팀 랜딩 온보딩 대상인지와 어디까지 했는지를 준다. on:false 면 대상이 아니다(셀프호스트 · 그 랜딩으로 만들지 않은 워크스페이스 · 계정 서버에 못 물음). "
-    + "on:true 면 can_run(이 사람이 온보딩 도구를 부를 수 있나) · done · steps_done · agent · bridge · greeting 이 온다. 화면의 가져오기 창이 읽는다.",
+    + "on:true 면 can_run(이 사람이 온보딩 도구를 부를 수 있나) · done · mine(끝낸 사람이 나인가) · steps_done · agent · bridge · greeting 이 온다. 화면의 가져오기 창이 읽는다.",
   scope: null,
   input: {},
   expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/me/team-onboarding"], parse: () => ({}) }] },

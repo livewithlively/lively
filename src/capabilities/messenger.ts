@@ -2,14 +2,16 @@
 //  대화 · 선택 · 중단은 메신저 안에서 하는 일이라 여기 도구가 없다. 다른 앱의 보내기는 앱 간 호출(messenger.send — messenger/send.ts)이다.
 import { z } from "zod";
 import type { Capability } from "./types.js";
-import { HttpError } from "./rest-util.js";
+import { HttpError, slug } from "./rest-util.js";
 import type { LivelyUser } from "../context.js";
+import { effectiveScopes } from "../auth/permissions.js";
+import { getMember } from "../org/store/members.js";
 import { BRIDGE_ID_RE, isSlackTransport } from "../org/bridge/plan.js";
 import { listBridges } from "../org/bridge/store.js";
 import { openInstallation } from "../messenger/installation.js";
 import { linkAccount } from "../messenger/link.js";
 import * as store from "../messenger/store.js";
-import { completeSlackAgentInstall, slackAgentInstallable, startSlackAgentInstall } from "../messenger/slack/install.js";
+import { completeSlackAgentInstall, installSlackAgentFor, slackAgentInstallable, startSlackAgentInstall } from "../messenger/slack/install.js";
 
 const personOnly = (user: LivelyUser): string => {
   if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
@@ -34,6 +36,23 @@ const complete: Capability = {
   handler: async (i: { state?: unknown; access?: unknown; with_data?: boolean }) => {
     if (typeof i.state !== "string" || !i.access || typeof i.access !== "object") throw new HttpError(400, "state · access 가 필요합니다");
     return completeSlackAgentInstall(i.state, i.access, i.with_data === true);
+  },
+};
+/** (#6783) 가입하면서 슬랙에 앱을 추가한 사람의 설치 — 그때는 워크스페이스가 없어 서명한 state 가 없다. 워크스페이스가 생긴 뒤 계정 서버가 구성원을 지목해 부른다. */
+const installFor: Capability = {
+  name: "org_messenger_install_for", title: "구성원의 슬랙 앱 설치 마치기(계정 서버 전용)",
+  description: "라이블리 계정 서버가 슬랙과 교환한 oauth.v2.access 응답을, 설치한 구성원의 id 와 함께 넣는다. 그 구성원은 이 워크스페이스의 활성 관리자여야 한다. 하는 일과 답은 org_messenger_install_complete 와 같고, 같은 응답을 다시 넣어도 같은 다리다. 응답에 토큰은 없다. 사람이 직접 부를 일은 없다.",
+  scope: "admin", input: { member: z.string().max(200), access: z.record(z.unknown()), with_data: z.boolean().optional() },
+  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/org/messenger/install-for"], parse: (req) => ({ member: body(req).member, access: body(req).access, with_data: body(req).with_data }) }] },
+  handler: async (i: { member?: unknown; access?: unknown; with_data?: boolean }) => {
+    const id = slug(i.member, "member");
+    if (!i.access || typeof i.access !== "object") throw new HttpError(400, "access 가 필요합니다");
+    const m = await getMember(id);
+    if (!m) throw new HttpError(404, `구성원을 찾을 수 없습니다: ${id}`);
+    if (m.kind !== "human") throw new HttpError(400, "슬랙 앱은 사람 구성원의 이름으로만 설치합니다");
+    if (m.state !== "active") throw new HttpError(400, "비활성 구성원의 이름으로는 설치할 수 없습니다");
+    if (!effectiveScopes(m).includes("admin")) throw new HttpError(403, "슬랙 앱은 관리자만 설치할 수 있습니다");
+    return installSlackAgentFor(m.id, i.access, i.with_data === true);
   },
 };
 
@@ -80,4 +99,4 @@ const link: Capability = {
   handler: async (i: { token?: unknown; confirm?: boolean }, user: LivelyUser) => linkAccount(typeof i.token === "string" ? i.token : "", personOnly(user), i.confirm === true),
 };
 
-export const messengerCapabilities: Capability[] = [install, complete, contacts, contactSet, link];
+export const messengerCapabilities: Capability[] = [install, complete, installFor, contacts, contactSet, link];

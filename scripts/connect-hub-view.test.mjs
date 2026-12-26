@@ -1127,6 +1127,11 @@ t("DR11 ★ 평소 브라우저로 여는 슬랙의 허용 주소는 이메일 �
   const back = new URL(o.searchParams.get("redir"), "https://slack.com"), want = Object.fromEntries(new URLSearchParams(q));
   assert.equal(back.origin + back.pathname, "https://slack.com/oauth", "★ [열기] 가 슬랙 오류로 끝나는 주소다");
   assert.deepEqual(Object.fromEntries(back.searchParams), { ...want, granular_bot_scope: "1", single_channel: "0", install_redirect: "", tracked: "1", user_default: "0", team: "", original_team: "" }, "★ 로그인 뒤 돌아갈 허용 주소의 값이 다르다");
+  //  슬랙은 [열기] 를 누르면 redir 을 풀어 selected_team_id 를 끼워 넣고, 풀 수 없으면 그대로 쓴다. 허용 화면은 모르는 값이 붙으면 «결함이 있습니다» 다(원준 2026-12-25).
+  const opened = (signin) => { const r = new URL(signin).searchParams.get("redir"); try { const x = new URL(decodeURIComponent(r), "https://slack.com"); x.searchParams.set("selected_team_id", "T1"); return x.pathname + x.search; } catch { return r; } };
+  assert.ok(opened("https://slack.com/signin?redir=" + encodeURIComponent("/oauth?client_id=1")).includes("selected_team_id=T1"), "흉내가 슬랙의 규칙과 다르다");
+  const landed = new URL(opened(o.href), "https://acme.slack.com");
+  assert.deepEqual([landed.pathname, landed.search], ["/oauth", back.search], "★ [열기] 를 누르면 허용 화면에 모르는 값이 붙는다");
   for (const u of ["https://app.lvly.io/oauth/slack-agent/start?state=s&gw=https%3A%2F%2Fws.app.lvly.io", "https://slack.com/signin?redir=%2Foauth", "http://slack.com/oauth/v2/authorize" + q, "https://slack.com.evil.example/oauth/v2/authorize" + q, "https://evil.example/oauth/v2/authorize" + q, "not a url", ""])
     assert.equal(f(u), u, `그대로 둘 주소를 바꿨다: ${u}`);
 });
@@ -1743,6 +1748,29 @@ t("TL5 ★ 로그인은 하나면 된다 — 끝나면 남은 로그인을, 전�
   //  로그인 칸이 없는 팀 랜딩 차례(AI 가 이미 로그인됨)
   assert.deepEqual(TV().teamLandingSkips([{ key: "agent:slack", kind: "agent" }], new Set(), new Set()), { skip: [], blocked: false });
 });
+//  ── (#6783) 가입하며 슬랙에 앱을 먼저 추가한 사람 — 서버가 slack_app.signup 으로 알린다 ──
+//   줄(목록)이 아직 옛 값이어도 슬랙 칸이 없다 / signup 이라는 말만 있고 설치 전이면 종전 칸 / 순서 판정은 차례에서 읽는다(저장된 차례도 같다)
+t("TL5S ★ 가입하며 앱을 추가했으면 슬랙 칸이 서지 않는다 — AI 로그인 → 슬랙 AI 팀원", () => {
+  const P = (app, ai, slack) => tlKeys(TV().teamLandingPlan({ ...TL_ON, slack_app: app }, ai, slack, { directOk: true }));
+  const late = TL_SLACK({ own: { linked: false, direct: true } });
+  assert.deepEqual(P({ installed: true, signup: true }, TL_AI(), late), ["login:claude", "login:codex", "agent:slack"], "★ 앱을 이미 추가한 사람에게 또 추가하라고 한다");
+  assert.deepEqual(P({ installed: true, signup: true }, TL_AI({ claude: { central: true } }), late), ["agent:slack"]);
+  for (const app of [{ installed: false, signup: true }, { signup: true }, { installed: true }, { installed: true, signup: "yes" }, undefined]) {
+    assert.deepEqual(P(app, TL_AI(), late), ["login:claude", "login:codex", "app:slack:direct", "agent:slack"], `★ 종전 차례가 바뀌었다 — ${JSON.stringify(app)}`);
+  }
+});
+t("TL5T ★ 슬랙이 먼저 끝난 차례인가 — 로그인 칸은 있고 슬랙 칸은 없다", () => {
+  const f = TV().teamSlackFirst;
+  assert.equal(typeof f, "function", "teamSlackFirst 가 없다");
+  const L = { key: "login:claude", kind: "login" }, S = { key: "app:slack", kind: "app" }, A = { key: "agent:slack", kind: "agent" }, N = { key: "app:notion", kind: "app" };
+  assert.deepEqual([[L, A], [L, S, A], [S, A], [A], [L, A, N], [A, L, N], [L, S], [L], []].map((p) => f(p)), [true, false, false, false, true, false, false, false, false]);
+  assert.equal(f([L, A, S]), true, "리브 칸 뒤의 슬랙은 도구의 칸이다");
+  //  로그인 칸이 없는 차례 — 이미 로그인했거나, 다 끝난 뒤(입사 카드) 화면을 새로 열었다. 서버의 말을 리브 칸에 달아 같은 순서를 지킨다.
+  const both = { installed: true, signup: true }, done = { ...TL_ON, done: true, mine: true };
+  assert.equal(f(TV().teamLandingPlan({ ...TL_ON, slack_app: both }, TL_AI({ claude: { central: true } }), TL_SLACK(), { directOk: true })), true, "★ 이미 로그인한 사람의 순서가 뒤집힌다");
+  assert.equal(f(TV().teamEndPlan({ ...done, slack_app: both }, false)), true, "★ 입사 카드에서 새로 열면 순서가 뒤집힌다");
+  for (const app of [{ installed: true }, { signup: true }, undefined]) assert.equal(f(TV().teamEndPlan({ ...done, slack_app: app }, false)), false, JSON.stringify(app));
+});
 t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   const it = TV().teamLandingPlan(TL_ON, TL_AI({ claude: { central: true } }), null, { directOk: true })[0];
   const say = TV().planSay(it);
@@ -1753,7 +1781,7 @@ t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   assert.equal(TV().TEAM_AGENT_ITEM_KEY, "agent:slack");
   //  창 본체 — 처음 설정 · 데스크톱 앱에서만 묻고, 못 읽으면 그대로 둔다.
   const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
-  assert.match(hub, /if \(onb && firstRun && drive && !picked\.size\) void teamLandingStart\(\);/, "첫 화면의 문");
+  assert.match(hub, /if \(onb && firstRun && drive && !picked\.size\) void teamLandingStart\(\)\.finally\(/, "첫 화면의 문");
   assert.match(hub, /try \{ view = await api\('\/api\/ui\/me\/team-onboarding'\); \} catch \(_\) \{ return; \}/, "못 읽으면 종전 화면 그대로");
 });
 

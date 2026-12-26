@@ -229,7 +229,7 @@ test("CS4 주소의 꼴 — 경로와 포트는 남기고 끝 빗금만 뗀다 �
 /** 로그인 창의 화면 코드(renderer/app.js)를 가짜 화면에서 돌린다 — 메인이 보낸 상태가 주소 칸에 어떻게 남는지 본다. */
 async function signinWindow() {
   const els = new Map(), calls = [];
-  const el = (id) => { if (!els.has(id)) els.set(id, { id, value: "", textContent: "", on: {}, disabled: false, focus() {}, classList: { set: new Set(), toggle(c, v) { v ? this.set.add(c) : this.set.delete(c); } }, addEventListener(t, f) { this.on[t] = f; } }); return els.get(id); };
+  const el = (id) => { if (!els.has(id)) els.set(id, { id, value: "", textContent: "", on: {}, disabled: false, focus() {}, setAttribute() {}, classList: { set: new Set(), toggle(c, v) { v ? this.set.add(c) : this.set.delete(c); } }, addEventListener(t, f) { this.on[t] = f; } }); return els.get(id); };
   let push = null;
   const ctx = { document: { getElementById: el, body: { classList: { toggle() {} } } }, console, window: { lively: {
     onSignin: (f) => { push = f; }, getState: async () => ({ signin: { screen: "start", error: null, code: "", cloud: true, gw: "" } }),

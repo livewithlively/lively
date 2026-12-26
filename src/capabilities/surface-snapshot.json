@@ -7166,6 +7166,16 @@
   "input_hash": "48e25bcb4759dc5a"
  },
  {
+  "name": "org_messenger_install_for",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/messenger/install-for"
+  ],
+  "input_hash": "5b8662c0d891a06b"
+ },
+ {
   "name": "org_messenger_contacts",
   "scope": "admin",
   "mcp": true,
