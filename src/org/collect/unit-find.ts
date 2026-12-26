@@ -16,6 +16,7 @@ import { activeEmbeddingProvider, embedQuery } from "../../v6/search-util.js";
 import { toVectorLiteral } from "../../v6/embedding-provider.js";
 import { sourceVisWhere } from "../../v6/source-store.js";
 import { parseQueryTerms, termAltPatterns, termPatterns } from "../../v6/query-terms.js";
+import { startStatementBudget, type StatementBudget } from "../../v6/statement-budget.js";
 import { knowledgeSearchStrength } from "../../v6/knowledge-search.js";
 import type { ChunkIndex } from "../../v6/knowledge-chunk-search.js";
 import { connectorOfApp } from "./unit-store.js";
@@ -150,7 +151,7 @@ export async function findUnitsFor(actor: { member: string; isAdmin: boolean }, 
  *  source_list 의 q 는 낱말이 **전부** 들어야 맞아서, 세션이 자연어로 묻는 질의(낱말 다섯)로는 거의 늘 0건이다 — 그래서 따로 센다.
  *  · **아직 지식이 안 된 자료만**(지식의 근거로 묶인 자료는 지식 검색이 이미 봤다 — 안내 문구 «아직 지식이 안 된» 과 같다).
  *  · 그 가운데 **최근에 들어온**(id 역순) LOOSE_SCAN_ROWS 건만 — 먼저 id 만 그만큼 고르고(기본키를 거꾸로 읽다 멈춘다 · 넓은 행을 정렬하지
- *    않는다) 그 행에서만 본문 앞 LOOSE_BODY_CHARS 자를 풀어 소문자로 한 번 바꾼다. 문장 시간 상한(SET LOCAL statement_timeout).
+ *    않는다) 그 행에서만 본문 앞 LOOSE_BODY_CHARS 자를 풀어 소문자로 한 번 바꾼다. 문장 시간 상한(startStatementBudget).
  *    — 리뷰 2026-10-17 실측: 시각 순으로 자르면 본문을 다 푼 뒤에 정렬해(디스크 정렬) 30,000건에서 0.5~19초였다. 고친 뒤 같은 규모 합성
  *      자료(본문 20% 8,000자 · 30% 지식이 됨)에서 0.29~0.52초(디스크 정렬 약 92MB) → 0.036초(디스크 정렬 없음).
  *      id 역순은 «들어온 순서» 라 옛 날짜로 한꺼번에 옮겨 온 자료도 창에 든다.
@@ -196,24 +197,26 @@ async function looseSources(q: string, viewer: string, limit: number, deadline?:
      ORDER BY score DESC, at DESC NULLS LAST, id DESC LIMIT ${limP}`;
   const client = await itemsPool.connect();
   if (deadline != null && Date.now() > deadline) { client.release(); throw new Error("hint deadline passed"); }
+  let budget: StatementBudget | null = null;
   try {
     await client.query("BEGIN");
-    //  남은 시간만큼만(부르는 쪽이 포기한 뒤까지 연결을 쥐지 않게) — 마감이 없으면 LOOSE_TIMEOUT_MS.
-    const budget = deadline != null ? Math.max(50, Math.min(LOOSE_TIMEOUT_MS, deadline - Date.now())) : LOOSE_TIMEOUT_MS;
-    await client.query(`SET LOCAL statement_timeout = ${Math.floor(budget)}`);
     //  짧은 쿼리라 JIT 컴파일(수백 ms)이 득이 안 된다 — 추정 비용이 문턱을 넘어 JIT 가 켜지는 일을 막는다.
     await client.query("SET LOCAL jit = off");
+    //  남은 시간만큼만(부르는 쪽이 포기한 뒤까지 연결을 쥐지 않게 — 취소가 닿지 못했을 때만 더 쥔다). 마감이 없으면 LOOSE_TIMEOUT_MS.
+    budget = await startStatementBudget(client, deadline != null ? Math.max(50, Math.min(LOOSE_TIMEOUT_MS, deadline - Date.now())) : LOOSE_TIMEOUT_MS);
     const r = await client.query(sql, params);
-    await client.query("COMMIT");
     return (r.rows as Array<Record<string, unknown>>).map((x) => ({
       id: Number(x.id), title: (x.title as string | null) ?? null, system: (x.external_system as string | null) ?? null,
       container: (x.container as string | null) ?? null, occurred_at: iso(x.occurred_at ?? null),
     }));
-  } catch (e) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw e;
   } finally {
-    client.release();
+    if (await budget?.end()) {
+      client.release(new Error("statement budget"));
+    } else {
+      //  읽기만 했다 — 성공이든 실패든 되돌려 닫는다.
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+    }
   }
 }
 
