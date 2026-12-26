@@ -84,7 +84,8 @@ const cronSet: Capability = {
     "⚠ cron_expr 은 **조직 시간대**(org_profile.timezone, 기본 Asia/Seoul — cron_list 의 timezone)의 벽시계로 해석된다(UTC·서버 로컬 아님). " +
     "cron_expr=\"\"(빈문자열)로 보내면 interval 모드로 되돌림. " +
     "run_once=true 면 한 번 돈 뒤 스스로 꺼진다 — cron_expr 가 있으면 저장 뒤 첫 매치에 돌고(응답 first_run_at 으로 언제인지 확인한다 · 이미 지난 날짜를 주면 다음 해다), 없으면 다음 틱에 돈다. " +
-    "params=액션 인자(예: refresh_repo→{repo}, connector_sync→{system}). 커스텀 잡은 이걸로 추가.",
+    "params=액션 인자(예: refresh_repo→{repo}, connector_sync→{system}). 커스텀 잡은 이걸로 추가. " +
+    "agent_headless 에 agent_key 를 주면 그 에이전트가 맡는다 — 그 에이전트로 일하고, 실행이 그 에이전트의 화면에 남고, 그 에이전트를 멈추면 쉰다. 비우면 기본 에이전트가 맡는다.",
   scope: "memory",
   input: {
     id: z.string(),
@@ -200,6 +201,14 @@ const cronSet: Capability = {
       });
       if (!v.ok) throw new HttpError(v.status, v.message);
       saveParams = v.params;
+    }
+
+    //  #6830 — 맡을 에이전트를 정한 작업은 그 에이전트의 이름으로, 그 에이전트에 할당된 AI 계정으로 돈다. 그래서 그 에이전트에게 일을 맡길 수 있는 사람만 정하고 고친다. 끄기는 누구나 한다.
+    const agentKey = finalAction === "agent_headless" && typeof finalParams.agent_key === "string" ? finalParams.agent_key.trim() : "";
+    if (agentKey && !narrowingOnly) {
+      const may = await (await import("../v6/record/session-agent.js")).mayAskAgent(agentKey, actorId);
+      if (may === null) throw new HttpError(400, `에이전트 '${agentKey}' 가 없습니다`);
+      if (!may) throw new HttpError(403, `에이전트 '${agentKey}' 에게 일을 맡길 수 있는 사람만 이 작업을 만들거나 고칠 수 있습니다. 끄기는 누구나 할 수 있습니다`);
     }
 
     if (!existing) {

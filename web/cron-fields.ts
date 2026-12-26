@@ -72,6 +72,7 @@ const FIELD: Record<string, FieldWord> = {
   'agent_headless.requester': { name: '누구 계정으로', empty: '정하지 않음', help: '고른 사람의 권한으로 실행하고, AI는 그 사람의 계정과 워크스페이스 계정을 씁니다. 비우면 자료 정리 담당, 그다음은 예약을 만든 사람으로 실행합니다. 개인 컴퓨터를 고르면 그 컴퓨터 주인의 계정으로 실행합니다.' },
   'distill_sources_headless.requester': { name: '누구 계정으로', empty: '정하지 않음', help: '고른 사람의 권한으로 실행하고, AI는 그 사람의 계정과 워크스페이스 계정을 씁니다. 규칙에 정한 사람이 있으면 그 사람이 먼저입니다. 둘 다 없으면 자료 정리 담당, 그다음은 예약을 만든 사람으로 실행합니다.' },
   requester: { name: '누구 계정으로', empty: '정하지 않음', help: '고른 사람의 권한으로 실행하고, AI는 그 사람의 계정과 워크스페이스 계정을 씁니다. 비우면 자료 정리 담당, 그다음은 예약을 만든 사람으로 실행합니다.' },
+  'agent_headless.agent_key': { name: '맡을 에이전트', empty: '기본 에이전트', help: '고른 에이전트의 역할과 일하는 방식으로 실행하고, 실행 기록이 그 에이전트의 화면에 남습니다. 그 에이전트를 멈추면 이 예약도 쉽니다.' },
   'agent_headless.repo': { name: '코드 저장소', empty: '없음', help: '고르면 그 저장소의 코드를 받아 둔 폴더에서 시작합니다. 없으면 빈 폴더에서 시작합니다.' },
   'map_unmapped_headless.repo': { name: '저장소', empty: '정하지 않음 (context-ontology)' },
   'map_unmapped.repo': { name: '저장소', empty: '정하지 않음 (context-ontology)' },

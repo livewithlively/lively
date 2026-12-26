@@ -43,9 +43,13 @@ export async function runAgentHeadless(params: Record<string, unknown>, jobId: s
     if (!requester) return HEADLESS_REQUESTER_MISSING;
   }
   const repo = (typeof params.repo === "string" && params.repo.trim()) ? params.repo.trim() : null;
+  //  #6830 — 맡을 에이전트를 정한 작업. 그 에이전트가 멈춰 있으면 그동안 쉰다. 고장으로 세지 않는다 — 다시 일하게 하면 다음 차례부터 돈다.
+  const agent = typeof params.agent_key === "string" ? params.agent_key.trim() : "";
+  const by = agent ? await (await import("../../v6/record/task-agent.js")).agentOfJob(agent, requester) : null;
+  if (by?.rest) return { status: "skipped", summary: { skipped: by.rest, agent } };
   return enqueueHeadlessTask({
     prompt, requester, jobId, repo, harness: headlessHarness(params), ...headlessRun({}, params),
-    ...(nodePref ? { nodePref } : {}),
-    extra: { repo, prompt_chars: prompt.length, ...(nodePref ? { node: nodePref } : {}) },
+    ...(nodePref ? { nodePref } : {}), ...(by ? { agentKey: by.key } : {}),
+    extra: { repo, prompt_chars: prompt.length, ...(nodePref ? { node: nodePref } : {}), ...(agent ? { agent } : {}) },
   });
 }
