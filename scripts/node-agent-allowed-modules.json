@@ -181,6 +181,7 @@
   "dist/terminal/tmux-exec.js",
   "dist/terminal/tmux-route.js",
   "dist/terminal/write-cap.js",
+  "dist/v6/agents-md-rules.js",
   "dist/v6/embedding-provider.js",
   "dist/v6/execution-session-store.js",
   "dist/v6/project-invite-column.js",

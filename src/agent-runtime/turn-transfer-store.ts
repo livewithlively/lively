@@ -36,8 +36,24 @@ export async function movedRuns(runs:readonly string[]):Promise<string[]> {
   if (!runs.length) return [];
   return (await q(itemsPool,"SELECT DISTINCT run_ref FROM org_execution_transfer WHERE run_ref=ANY($1::text[])",[runs])).map(r=>String(r.run_ref));
 }
-/** 원본의 입력을 막았거나 자리를 바꾸는 사이인가. 이때 넣은 글은 사라진다. */
-export const inputClosed=async(run:string)=>!!await one(itemsPool,`SELECT 1 FROM (SELECT stage,note FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1) m
+// 사람이 컴퓨터를 고른 순간부터 그 자리를 잡아 장부에 적기까지. 꺼 둔 컴퓨터를 켜면 1분까지 걸린다. 그동안은 이 프로세스만 안다.
+const picks=new Map<string,number>(), pickKey=(run:string)=>currentWorkspaceId()+"\0"+run;
+export const picking=(run:string)=>picks.has(pickKey(run));
+/** 고르는 동안 원본의 입력을 막는다. 돌려준 함수가 푼다. 처음 부를 때만 참이다. */
+export function holdPick(run:string):()=>boolean {
+  const key=pickKey(run);
+  let held=true;
+  picks.set(key,(picks.get(key) ?? 0)+1);
+  return ()=>{
+    if (!held) return false;
+    held=false;
+    const left=picks.get(key)!-1;
+    if (left) picks.set(key,left); else picks.delete(key);
+    return true;
+  };
+}
+/** 원본의 입력을 막았거나 자리를 바꾸는 사이인가. 이때 온 말은 줄에 세워 두었다가 도착한 자리에 전한다. 멈춘 판에 넣은 글은 사라진다. */
+export const inputClosed=async(run:string)=>picking(run) || !!await one(itemsPool,`SELECT 1 FROM (SELECT stage,note FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1) m
   WHERE stage IN ('fenced','stopped','starting') OR stage='reserved' AND COALESCE(note->>'sealed','false')='true'`,[run]);
 /** 그 실행의 지금 자리를 정하는 마지막 인계. 확정 전에 그만둔 것은 세지 않는다. */
 export const lastTransfer=async (run:string,db:Db=itemsPool):Promise<Transfer|null>=>extracted(await one(db,`SELECT payload FROM org_execution_transfer

@@ -155,6 +155,10 @@ function folders() {
   return {start,save,mac,central,pull:async(p,files,at)=>openTicket(await issueTicket({run:p.run,attempt:p.run,place:at.place},"pull",{files,folder}),"pull")};
 }
 
+/** 이 세션의 밀린 말을 전한 자리들. 정비는 앞 시험이 남긴 이동도 함께 처리하므로 제 것만 본다. */
+const got=w=>w.delivered.filter(([s])=>s===w.id).map(([,at])=>at);
+/** 원본을 재는 일을 붙들어 둔다. 단정이 어긋나 풀지 못해도 20초 뒤에는 저절로 풀려 뒤 시험을 막지 않는다. */
+const paused=w=>{ const checkpoint=w.backend.checkpoint; let open; const gate=new Promise(r=>{ const t=setTimeout(r,20_000); open=()=>{ clearTimeout(t); r(); }; }); w.backend.checkpoint=async(...a)=>{ await gate; return checkpoint(...a); }; return open; };
 // 뒤에서 이미 돌던 확인이 있으면 복구는 그 결과를 그대로 받는다. 그 확인은 조건이 바뀌기 전에 본 것일 수 있어, 한 번으로 단정하지 않는다.
 const carried=w=>w.until(async()=>{ await recoverTransfers(); return await w.stage()==="running"; },"복구가 끝까지 잇는다");
 /** 새 자리가 1분 넘게 받지 못한 것으로 해 두고, 다른 시도로 이어질 때까지 정비를 부른다. 막힌 때는 뒤에서 도는 다시 해 보기도 적으므로, 한 번만 적으면 지금 시각으로 덮일 수 있다. */
@@ -226,15 +230,24 @@ const cases={
     assert.ok(!w.central.alive(w.id).frozen); assert.deepEqual(w.where(),["central"]);
     w.central.alive(w.id).jobs=[]; await carried(w);
   },
-  "목적지의 파일이 다르게 바뀌어 있으면 원본을 끄지 않고 까닭을 남긴다":async()=>{
-    const w=await world(); w.mac.disk.set("notes.md","맥에서 따로 쓴 글");
-    await w.go(w.mac); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="file-conflict","충돌");
+  "AI가 청한 이동은 목적지의 파일이 다르게 바뀌어 있으면 원본을 끄지 않고 까닭을 남긴다":async()=>{
+    const w=await world(); w.mac.isolated=true; w.mac.disk.set("notes.md","맥에서 따로 쓴 글");
+    await w.go(w.mac,{chosen:undefined}); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="file-conflict","충돌");
     assert.deepEqual((await placeStatus(w.id,w.owner)).move.held.detail.conflicts,["notes.md"]);
     assert.ok(!w.central.alive(w.id).frozen); assert.equal(w.mac.disk.get("notes.md"),"맥에서 따로 쓴 글"); assert.deepEqual(w.where(),["central"]);
   },
+  "사람이 고른 이동은 겹친 파일이 있어도 멈추지 않는다. 받는 쪽의 것은 그대로 두고 이 대화의 것은 새 폴더에 담아 가며, 합치라는 말을 기다리던 말보다 먼저 한 번 전한다":async()=>{
+    const w=await world(); w.mac.disk.set("notes.md","맥에서 따로 쓴 글"); await w.say("바꾸기를 누르고 바로 보낸 말","queued");
+    await w.go(w.mac); await w.until(async()=>await w.stage()==="running" && (await w.inbox()).length===2,"맥에서 재개");
+    const folder=[...w.mac.disk.keys()].find(k=>k.endsWith("/notes.md")); assert.deepEqual([w.mac.disk.get("notes.md"),w.mac.disk.get(folder),w.central.disk.get("notes.md")],["맥에서 따로 쓴 글","첫 판","첫 판"]);
+    const [[,text],[,said]]=await w.inbox(); assert.ok(text.startsWith("[라이블리]") && text.includes(folder.split("/")[0]) && text.includes("- notes.md"),text); assert.equal(said,"바꾸기를 누르고 바로 보낸 말"); assert.deepEqual(got(w),["mac"],"옛 자리에서는 돌지 않는다");
+    // 이미 새 폴더에 담기로 한 것이라 화면은 그럴지 다시 묻지 않는다. AI가 청한 이동이면 묻는다.
+    const [x,y]=[await world(),await world()]; for (const v of [x,y]) { v.mac.isolated=true; v.phases.idle=false; } await x.go(x.mac); await y.go(y.mac,{chosen:undefined});
+    assert.deepEqual([(await placeStatus(x.id,x.owner)).move.beside,(await placeStatus(y.id,y.owner)).move.beside],[true,undefined]);
+  },
   "겹친 파일 때문에 멈춘 이동을 따로 두고 가기로 하면, 받는 쪽의 것은 그대로 두고 합치라고 한 번 알린다":async()=>{
-    const w=await world(); w.mac.disk.set("notes.md","맥에서 따로 쓴 글"); assert.equal(await moveBeside(w.id,w.owner),false,"멈춘 이동이 없다");
-    await w.go(w.mac); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="file-conflict","충돌");
+    const w=await world(); w.mac.isolated=true; w.mac.disk.set("notes.md","맥에서 따로 쓴 글"); assert.equal(await moveBeside(w.id,w.owner),false,"멈춘 이동이 없다");
+    await w.go(w.mac,{chosen:undefined}); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="file-conflict","충돌");
     assert.equal(await moveBeside(w.id,"다른 사람"),false); assert.equal(await moveBeside(w.id,w.owner),true); await w.until(async()=>await w.stage()==="running","맥에서 재개");
     const folder=[...w.mac.disk.keys()].find(k=>k.endsWith("/notes.md")); assert.deepEqual([w.mac.disk.get("notes.md"),w.mac.disk.get(folder)],["맥에서 따로 쓴 글","첫 판"]);
     await w.until(async()=>(await w.inbox()).length===1,"안내"); const [[,text]]=await w.inbox(); assert.ok(text.startsWith("[라이블리]") && text.includes(folder.split("/")[0]) && text.includes("- notes.md"),text);
@@ -361,6 +374,17 @@ const cases={
     assert.deepEqual([m.stage,m.to.place.kind,m.redirected],["running","central",id]); assert.deepEqual(w.where(),["central"]);
     assert.equal((await transferJournal().load(id)).stage,"aborted");
   },
+  "고른 자리가 받지 못해 중앙으로 돌린 이동은 중앙에 겹친 파일이 있어도 멈추지 않는다":async()=>{
+    // 원본은 이미 멈췄다. 물으며 기다리면 그동안 어디서도 돌지 않는다. AI가 청한 이동도 같다.
+    for (const chosen of [true,undefined]) {
+      const w=await world({at:"mac"}); await grantLease(itemsPool,await w.driver.resolve(w.id)); w.pc.isolated=true;
+      w.pc.fail.start=async()=>({state:"refused",code:"create"}); w.central.disk.set("notes.md","중앙에서 따로 쓴 글");
+      await w.go(w.pc,{chosen}); await w.until(async()=>["starting","stopped"].includes(await w.stage()),"기동 실패");
+      const id=await giveUp(w,"중앙에서 재개"), m=await lastTransfer(w.id), folder=[...w.central.disk.keys()].find(k=>k.endsWith("/notes.md"));
+      assert.deepEqual([m.stage,m.to.place.kind,m.redirected],["running","central",id]); assert.deepEqual(w.where(),["central"]);
+      assert.deepEqual([w.central.disk.get("notes.md"),w.central.disk.get(folder)],["중앙에서 따로 쓴 글","첫 판"]);
+    }
+  },
   "중앙도 원래 컴퓨터도 받지 못하면 고른 자리를 새 시도로 다시 연다":async()=>{
     const w=await world({at:"mac"}); let old; w.pc.fail.start=async(a,run)=>(old??=a.attempt)===a.attempt ? {state:"refused",code:"create"} : run();
     await w.go(w.pc); await w.until(async()=>["starting","stopped"].includes(await w.stage()) && !!old,"기동 실패"); w.blocked.central="login"; w.mac.online=false; const id=(await lastTransfer(w.id)).id;
@@ -447,18 +471,77 @@ const cases={
     // 사람이 그만두라고 한 것에는 아무 말도 하지 않는다.
     const c=await world(); c.mac.isolated=true; c.phases.idle=false; assert.equal((await c.go(c.mac,{chosen:undefined})).status,"reserved"); assert.equal(await cancelTransfer(c.id,c.owner),"cancelled"); assert.deepEqual([await c.inbox(),(await placeStatus(c.id,c.owner)).failed],[[],undefined]);
   },
-  "원본의 입력을 막은 다음 온 말은 원본에 치지 않고, 치는 중인 말이 있으면 막지 않는다":async()=>{
+  "원본의 입력을 막은 다음 온 말은 원본에 치지 않고, 치는 중인 말이 있으면 떠나지 않는다":async()=>{
     const w=await world(); let open; const gate=new Promise(r=>{ open=r; }); w.mac.fail.files=async()=>{ await gate; };
     const typing=await w.say("치는 중","sending"); await w.go(w.mac);
-    await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="sending","보내는 중"); assert.equal(await inputClosed(w.id),false); assert.ok(!w.central.alive(w.id).frozen);
+    await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="sending","보내는 중"); assert.equal(await inputClosed(w.id),true,"곧 다시 해 볼 것이라 그사이 온 말은 줄에 둔다"); assert.ok(!w.central.alive(w.id).frozen);
     await sql("UPDATE org_session_outbox SET status='delivered' WHERE id=$1",[typing]); const pass=recoverTransfers();
     await w.until(async()=>w.mac.log.includes("files"),"파일을 받는 중"); assert.equal(await w.stage(),"reserved"); assert.equal(await inputClosed(w.id),true,"실행권을 거두기 전이라도 원본은 이미 막혀 있다");
     open(); await pass; await w.until(async()=>await w.stage()==="running","재개"); assert.equal(await inputClosed(w.id),false);
+    // AI가 청한 이동이면 하던 대로 바로 연다.
+    const v=await world(); v.mac.isolated=true; await v.say("치는 중","sending"); await v.go(v.mac,{chosen:undefined}); await v.until(async()=>(await placeStatus(v.id,v.owner)).move?.held?.code==="sending","보내는 중"); assert.equal(await inputClosed(v.id),false);
+  },
+  "정비가 줄의 말을 집었다 놓는 사이와 겹쳐도 옛 자리로 보내지 않는다":async()=>{
+    // 재는 동안 집혀 있던 말은 확정할 때 보인다. 놓은 다음 다시 해 보면 떠난다.
+    const w=await world(), said=await w.say("기다리는 말","queued"), set=to=>sql("UPDATE org_session_outbox SET status=$2 WHERE id=$1",[said,to]);
+    w.central.fail.prepareTransfer=async()=>{ delete w.central.fail.prepareTransfer; await set("sending"); };
+    await w.go(w.mac); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.detail?.code==="sending","확정하지 못함"); await w.until(()=>!w.central.alive(w.id).frozen,"원본은 멈춰 두지 않는다");
+    assert.deepEqual([await inputClosed(w.id),got(w)],[true,[]]); await set("queued"); await carried(w); await w.until(()=>got(w).length,"전함"); assert.deepEqual(got(w),["mac"]);
+  },
+  "쉬는 세션을 고르면 재기 전부터 옛 자리의 입력을 닫는다. 그때 보낸 말은 도착한 다음 새 자리에서만 돈다":async()=>{
+    // 켜 둔 채 쉬는 세션과, 쓰지 않아 회수된 세션이 같다.
+    for (const off of [false,true]) {
+      const w=await world(), open=paused(w);
+      if (off) w.central.sessions.delete(w.id);
+      assert.equal((await w.go(w.mac)).status,"reserved"); assert.equal(await inputClosed(w.id),true,"답하는 순간 이미 닫혀 있다"); assert.equal((await placeStatus(w.id,w.owner)).move.sealed,true,"화면도 안다");
+      await w.say("바꾸기를 누르고 바로 보낸 말","queued"); open(); await w.until(async()=>await w.stage()==="running" && got(w).length,"맥에서 재개");
+      assert.deepEqual([got(w),await inputClosed(w.id),w.where()],[["mac"],false,["mac"]],"옛 자리에는 한 번도 전하지 않는다");
+    }
+  },
+  "답하는 중에 고른 이동과 AI가 청한 이동은 턴이 끝날 때까지 입력을 닫지 않는다":async()=>{
+    const w=await world(); w.phases.idle=false; await w.go(w.mac); await recoverTransfers(); assert.deepEqual([await inputClosed(w.id),(await placeStatus(w.id,w.owner)).move.sealed],[false,undefined]);
+    const v=await world(), open=paused(v); v.mac.isolated=true;
+    await v.go(v.mac,{chosen:undefined}); assert.equal(await inputClosed(v.id),false); open(); await v.until(async()=>await v.stage()==="running","맥에서 재개");
+  },
+  "잠깐이면 풀리는 까닭이면 닫은 채 다시 해 보고, 오래 걸리는 까닭이면 풀어 원래 자리로 전한다":async()=>{
+    // 재는 사이 꺼 둔 세션이 깨어났다. 곧 다시 재면 된다.
+    const w=await world(); let n=0; w.central.fail.prepareTransfer=async()=>n++ ? undefined : {ok:false,code:"unmeasurable",reason:"file-changed",at:Date.now()};
+    await w.say("기다리는 말","queued"); await w.go(w.mac); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="file-changed","다시 해 볼 까닭"); await w.until(()=>!w.central.alive(w.id).frozen,"원본은 멈춰 두지 않는다");
+    assert.deepEqual([await inputClosed(w.id),got(w)],[true,[]]); await carried(w); await w.until(()=>got(w).length,"전함"); assert.deepEqual(got(w),["mac"]);
+    // 끝날 때를 알 수 없는 작업이 남아 있다. 말을 붙들어 두지 않는다.
+    const v=await world(); v.central.alive(v.id).jobs=["node dev.js"]; await v.say("기다리는 말","queued"); await v.go(v.mac); await v.until(()=>got(v).length,"풀림");
+    assert.deepEqual([await inputClosed(v.id),got(v),(await placeStatus(v.id,v.owner)).move.sealed],[false,["central"],undefined]);
+    // 잠깐이면 될 까닭도 되풀이되면 푼다.
+    const u=await world(); u.central.fail.prepareTransfer=async()=>({ok:false,code:"unmeasurable",reason:"file-changed",at:Date.now()}); await u.say("기다리는 말","queued"); await u.go(u.mac);
+    await u.until(async()=>{ await recoverTransfers(); return got(u).length; },"되풀이되면 푼다",10); assert.deepEqual([await inputClosed(u.id),got(u)[0]],[false,"central"]);
+  },
+  "닫아 둔 사이 원래 자리에서 턴이 시작되면 풀고, 그 턴이 끝난 다음 옮긴다":async()=>{
+    const w=await world(); let n=0; w.central.fail.prepareTransfer=async()=>n++ ? undefined : {ok:false,code:"unmeasurable",reason:"file-changed",at:Date.now()};
+    await w.go(w.mac); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="file-changed","다시 해 볼 까닭"); assert.equal(await inputClosed(w.id),true);
+    w.phases.idle=false; await w.until(async()=>{ await recoverTransfers(); return got(w).length; },"터미널에서 바로 친 말이 돌고 있다"); assert.deepEqual([await inputClosed(w.id),got(w)],[false,["central"]]);
+    w.phases.idle=true; assert.equal(await transferAtBoundary({session:w.id}),true); assert.deepEqual([await w.stage(),w.where()],["running",["mac"]]);
+  },
+  "닫은 입력을 푸는 사이 그 턴이 끝났다고 알려 와도 놓치지 않는다. 다 푼 다음 바로 옮긴다":async()=>{
+    const w=await world(); let n=0, ask, answer; const asked=new Promise(f=>{ ask=f; }), gate=new Promise(f=>{ answer=f; }); w.central.fail.prepareTransfer=async()=>n++ ? undefined : {ok:false,code:"unmeasurable",reason:"file-changed",at:Date.now()};
+    await w.go(w.mac); await w.until(async()=>(await one(itemsPool,"SELECT note->>'tries' AS n FROM org_execution_transfer WHERE run_ref=$1",[w.id])).n==="1","첫 시도가 끝남");
+    // 터미널에서 바로 친 말로 턴이 시작돼 입력을 푸는데, 그 컴퓨터가 늦게 답한다.
+    w.phases.idle=false; w.central.fail.resume=async()=>{ delete w.central.fail.resume; ask(); await gate; }; const opening=recoverTransfers(); await asked;
+    w.phases.idle=true; const ended=transferAtBoundary({session:w.id}); await new Promise(f=>setTimeout(f,50)); assert.equal(await w.stage(),"reserved"); answer();
+    assert.equal(await ended,true); assert.deepEqual([await w.stage(),w.where()],["running",["mac"]]); await opening;
+  },
+  "취소하거나 접히면 닫아 둔 입력을 풀고 기다리던 말을 원래 자리로 전한다":async()=>{
+    const w=await world(), open=paused(w);
+    await w.say("기다리는 말","queued"); await w.go(w.mac); assert.equal(await inputClosed(w.id),true); assert.equal(await cancelTransfer(w.id,w.owner),"cancelled"); assert.deepEqual([await inputClosed(w.id),got(w)],[false,["central"]]);
+    open(); await new Promise(r=>setTimeout(r,200)); assert.deepEqual([w.where(),await inputClosed(w.id),!!w.central.alive(w.id).frozen],[["central"],false,false],"재는 사이 취소해도 원본은 멈춘 채 남지 않는다");
+  },
+  "이미 고른 컴퓨터를 다시 누르면 다음 확인을 기다리지 않고 바로 다시 해 본다":async()=>{
+    const w=await world(); w.central.alive(w.id).jobs=["node dev.js"]; await w.go(w.mac); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="jobs","작업 대기"); await w.until(async()=>!await inputClosed(w.id),"풀림");
+    w.central.alive(w.id).jobs=[]; const open=paused(w); assert.equal((await w.go(w.mac)).status,"reserved"); assert.equal(await inputClosed(w.id),true,"다시 누른 순간에도 닫는다"); open(); await w.until(async()=>await w.stage()==="running","맥에서 재개");
   },
   "옮기지 못하게 되면 막았던 입력을 풀고 기다리던 말을 다시 보낸다":async()=>{
-    const w=await world(); w.mac.disk.set("notes.md","맥에만 있는 수정"); await w.go(w.mac);
-    await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="file-conflict","충돌"); await w.until(async()=>w.delivered.length,"풀림"); assert.equal(await inputClosed(w.id),false);
-    assert.deepEqual(w.delivered.at(-1),[w.id,"central"]);
+    const w=await world(); w.mac.isolated=true; w.mac.disk.set("notes.md","맥에만 있는 수정"); await w.go(w.mac,{chosen:undefined});
+    await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="file-conflict","충돌"); await w.until(async()=>got(w).length,"풀림"); assert.equal(await inputClosed(w.id),false);
+    assert.equal(got(w).at(-1),"central");
   },
   "이어 갈 말을 넣기 직전에 게이트웨이가 죽어도 다음 정비가 넣는다":async()=>{
     const w=await world(), finished=w.backend.finished; let died=false;

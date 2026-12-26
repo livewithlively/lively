@@ -78,16 +78,17 @@ eq([null, at(CENTRAL, "", { choices: two }), at(CENTRAL, "", { choices: [two[0]]
     "지금 컴퓨터에 git이 없어 저장소를 옮길 수 없어요. git을 설치하거나 격리 실행에서 세션을 열어 주세요. 최근에 한 일은 중앙 컴퓨터에 저장되지 않아서, 지금 컴퓨터가 끊기면 이어갈 수 없어요.",
     "대화가 너무 길어 컴퓨터를 바꿀 수 없어요. 최근에 한 일은 중앙 컴퓨터에 저장되지 않아서, 지금 컴퓨터가 끊기면 이어갈 수 없어요.", true, true], "B3 저장되지 않는 세션이면 까닭을 먼저 말한다 · 곧 풀릴 까닭이거나 이미 끊겼으면 평소의 글");
   said.push(unsaved(noGit), unsaved({ code: "side-files-too-large" }));
-  ok(/함께 가요/.test(notes[0]) && /남아요/.test(notes[0]) && /마지막으로 저장된 곳부터/.test(notes[1]) && /바꿀 수 있는 컴퓨터가 없어요/.test(notes[2]), "B2 무엇이 함께 가고 무엇이 남나 · 끊긴 컴퓨터는 저장된 곳부터 · 고를 것이 없으면 그렇게");
+  ok(/함께 가요/.test(notes[0]) && /다르게 고친 파일은 덮어쓰지 않고 새 폴더에/.test(notes[0]) && /남아요/.test(notes[0]) && /마지막으로 저장된 곳부터/.test(notes[1]) && /바꿀 수 있는 컴퓨터가 없어요/.test(notes[2]), "B2 무엇이 함께 가고 무엇이 남나 · 끊긴 컴퓨터는 저장된 곳부터 · 고를 것이 없으면 그렇게");
 }
 
 // 떠나지 못하고 접힌 것 — 까닭과 다시 고르는 법을 말한다. 옮기는 중이면 그 줄이 먼저다.
 {
   const failed = (detail) => ({ failed: { id: "m9", to: MAC, toName: "맥북", detail } }), text = (d) => { const l = P.foldedLine(at(CENTRAL, "", { choices: two, ...failed(d) })); said.push(l.head, l.text); return [l.head, l.text, l.act]; };
-  eq([text({ code: "too-long" }), text({ code: "files", detail: { code: "too-large" } }), text({ code: "jobs", detail: { jobs: ["node dev.js"] } }), text({ code: "expired" })].map(([h, t, a]) => [h, t, a]), [
+  eq([text({ code: "too-long" }), text({ code: "files", detail: { code: "too-large" } }), text({ code: "jobs", detail: { jobs: ["node dev.js"] } }), text({ code: "booked" }), text({ code: "expired" })].map(([h, t, a]) => [h, t, a]), [
     ["컴퓨터를 바꾸지 못했어요.", "대화가 너무 길어 저장할 수 없어요.", "close"],
     ["컴퓨터를 바꾸지 못했어요.", "프로젝트 폴더가 너무 커서 컴퓨터를 바꿀 수 없어요. 다시 고르면 새로 해 봐요.", "close"],
     ["컴퓨터를 바꾸지 못했어요.", "AI가 켜 둔 작업(node dev.js)이 끝나지 않았어요. 다시 고르면 새로 해 봐요.", "close"],
+    ["컴퓨터를 바꾸지 못했어요.", "AI가 예약해 둔 일이 남아 있어요. 다시 고르면 새로 해 봐요.", "close"],
     ["컴퓨터를 바꾸지 못했어요.", "다시 고르면 새로 해 봐요.", "close"]], "B3 떠나지 못하고 접힌 까닭");
   eq(P.foldedLine(at(CENTRAL, "", { choices: two, failed: { id: "m9", respec: true, to: CENTRAL, toName: "", detail: { code: "jobs" } } })), { head: "사양을 바꾸지 못했어요.", text: "AI가 켜 둔 작업이 끝나지 않았어요. 다시 고르면 새로 해 봐요.", act: "close" }, "B3-1 사양을 바꾸지 못했다");
   eq([P.foldedLine(null), P.foldedLine(at(CENTRAL, "", { choices: two })), P.foldedLine(at(CENTRAL, "", { choices: two, move: go(), ...failed({}) }))], [null, null, null], "B3-2 평소와 옮기는 중에는 없다");
@@ -108,6 +109,7 @@ for (const [held, text] of [
   [{ code: "jobs", detail: { jobs: ["npm run dev"] } }, "AI가 켜 둔 작업(npm run dev)이 끝나면 맥북에서 이어가요."],
   [{ code: "jobs", detail: { jobs: [] } }, "AI가 켜 둔 작업이 끝나면 맥북에서 이어가요."],
   [{ code: "jobs" }, "AI가 켜 둔 작업이 끝나면 맥북에서 이어가요."],
+  [{ code: "booked" }, "AI가 예약해 둔 일이 있어요. 그 일을 마치거나 예약을 없애면 맥북에서 이어가요."],
   [{ code: "unreachable" }, "지금은 중앙 컴퓨터에서 응답이 없어요."],
   [{ code: "too-long" }, "대화가 너무 길어 컴퓨터를 바꿀 수 없어요."],
   [{ code: "files", detail: { code: "network" } }, "작업한 파일을 저장하지 못해 다시 시도하고 있어요."],
@@ -124,9 +126,22 @@ for (const [held, text] of [
 }
 eq(line(from({ held: { code: "file-conflict", detail: { conflicts: ["a"] } }, beside: true })), { head: WAIT, text: "두 컴퓨터에서 다르게 바뀐 파일이 있어요: a.", act: "cancel" }, "C3 새 폴더에 담기로 한 뒤에는 다시 묻지 않는다");
 
+//  #6895 — 예약 단계라도 지금 컴퓨터의 입력을 막았으면 바꾸는 중이다. 떠나기 전이라 취소는 된다.
+const THERE = " 지금 보낸 말도 거기서 답해요.";
+eq(line(from({ sealed: true })), { head: MOVE, text: "곧 맥북에서 이어가요." + THERE, act: "cancel" }, "C4 입력을 막은 예약 → 기다린다고 하지 않는다 · 취소는 된다");
+eq(line(from({ sealed: true, held: { code: "files", detail: { code: "network" } } })), { head: MOVE, text: "맥북에서 파일을 받지 못해 다시 시도하고 있어요. 계속 안 되면 중앙 컴퓨터에서 이어가요.", act: "cancel" }, "C4-1 막힌 까닭이 있으면 그것부터 말한다");
+eq(line(from({ sealed: false })).head, WAIT, "C4-2 막지 않았으면 기다리는 것이다");
+{
+  const v = at(CENTRAL, "중앙 컴퓨터", { choices: two }), picked = (node) => { const l = P.pickedLine(v, node); if (l) said.push(l.head, l.text); return l; };
+  eq([picked("n-mac"), picked("n-gone"), P.pickedLine(null, "")], [{ head: MOVE, text: "곧 맥북에서 이어가요." + THERE, act: null }, null, null], "C5 막 골랐다 — 서버의 답이 오기 전에도 같은 말 · 모르는 컴퓨터면 없다");
+  const bubble = (v) => { const t = P.movingSaid(v); said.push(t); return t; };
+  eq([bubble(null), bubble(from({ sealed: true })), bubble(from({ to: CENTRAL, toName: "중앙 컴퓨터", stage: "starting" }))],
+    ["컴퓨터를 바꾸고 있어요. 끝나면 이 말을 전달해요.", "컴퓨터를 바꾸고 있어요. 끝나면 이 말을 전달해요.", "세션을 다시 열고 있어요. 열리면 이 말을 전달해요."], "C6 그동안 보낸 말풍선 아래의 글");
+}
+
 // ── D. 한 줄 — 떠난 뒤 ───────────────────────────────────────────────────
 const BACK = " 계속 안 되면 중앙 컴퓨터에서 이어가요.";
-for (const stage of ["fenced", "stopped", "starting", "later-stage"]) eq(line(from({ stage })), { head: MOVE, text: "곧 맥북에서 이어가요.", act: null }, `D1 ${stage} — 이제 취소할 수 없다`);
+for (const stage of ["fenced", "stopped", "starting", "later-stage"]) eq(line(from({ stage })), { head: MOVE, text: "곧 맥북에서 이어가요." + THERE, act: null }, `D1 ${stage} — 이제 취소할 수 없다`);
 for (const [held, text] of [
   [{ code: "file-conflict", detail: { code: "conflict", conflicts: ["web/a.ts", "web/b.ts", "c.md"] } }, "두 컴퓨터에서 다르게 바뀐 파일이 있어요: web/a.ts, web/b.ts 외 1개." + BACK],
   [{ code: "files", detail: { code: "timeout" } }, "맥북에서 파일을 받지 못해 다시 시도하고 있어요." + BACK],
@@ -143,6 +158,7 @@ eq(line(at(MAC, "맥북", { move: go({ stage: "starting", to: CENTRAL, toName: "
   "중앙 컴퓨터에서 세션을 열지 못해 다시 시도하고 있어요. 계속 안 되면 원래 컴퓨터에서 이어가요.", "D3 중앙으로 가다 막히면 돌아갈 곳은 원래 컴퓨터다");
 eq([line(from({ to: CENTRAL, toName: "중앙 컴퓨터" })).head, line(from({ to: CENTRAL, toName: "중앙 컴퓨터", stage: "starting" })).head],
   ["세션을 다시 열려고 기다리고 있어요.", "세션을 다시 열고 있어요."], "D4 같은 컴퓨터에서 새로 여는 것을 컴퓨터를 바꾼다고 하지 않는다");
+eq(line(from({ to: CENTRAL, toName: "중앙 컴퓨터", stage: "starting" })).text, "곧 중앙 컴퓨터에서 이어가요. 지금 보낸 말은 다시 연 뒤에 답해요.", "D4-1 그때 보낸 말도 다른 데서 답한다고 하지 않는다");
 ok(line(from({ stage: "stopped", held: { code: "file-conflict", detail: { conflicts: ["a/".repeat(80) + "z.ts"] } } })).text.length < 200, "D5 아주 긴 경로는 줄인다");
 
 // ── E. 한 줄 — 쓰던 컴퓨터가 끊겼다 ───────────────────────────────────────
@@ -192,7 +208,7 @@ ok(/^맥북 연결이 끊겼어요\. 중앙 컴퓨터/.test(runLine(at(MAC, "맥
 eq(P.placeRows(at(MAC, "맥북", { choices: [choice(MAC, "맥북", here), choice(CENTRAL, "중앙 컴퓨터", no("no-seat"))] }), "지금 도는 자리").map((r) => r.tag), ["지금 도는 자리", "에이전트를 돌릴 수 없음"], "R6 고르는 창은 세션과 같다");
 
 // ── G. 말 ─────────────────────────────────────────────────────────────────
-const raw = said.filter((s) => /(^|[^\w.])(offline|connecting|update|harness|login|cpus|memory|tools|os|isolated|jobs|changed|settled|files|conflict|unreachable|start|exited|transcript|idle|unconfirmed|unavailable|mismatch|missing|new|network|timeout|pgid)([^\w.]|$)/.test(s));
+const raw = said.filter((s) => /(^|[^\w.])(offline|connecting|update|harness|login|cpus|memory|tools|os|isolated|jobs|booked|sealed|changed|settled|files|conflict|unreachable|start|exited|transcript|idle|unconfirmed|unavailable|mismatch|missing|new|network|timeout|pgid)([^\w.]|$)/.test(s));
 eq(raw, [], "G1 서버의 코드가 화면 글에 없다(모르는 코드도)");
 eq(said.filter((s) => /옮기|옮겨|노드|게이트웨이|[«»—→]|undefined|null|NaN/.test(s)), [], "G2 옮기기 · 노드 · 게이트웨이 · 줄표 · 꺾쇠 없음");
 ok(said.length > 80, "G3 위 두 줄이 실제로 글을 보았다");
