@@ -43,7 +43,6 @@ export const TEAM_UI_COPY = {
   noticeOk: '알겠어요',
   pct: '전체', pctTools: '도구 연결',
   waitT: '리브가 슬랙에 들어오고 있어요',
-  slackAck: '라이블리에 가입하지 않은 팀원과 게스트도 슬랙에서 리브를 부를 수 있어요. 리브의 답에는 회사 자료가 포함될 수 있어요.',
   cardKicker: '축하합니다!',
   cardT: (ws: string): string => (ws ? `리브가 ${ws}에 입사했어요` : '리브가 우리 팀에 입사했어요'),
   cardS: '리브가 슬랙 DM으로 첫 인사를 보냈어요.',
@@ -62,7 +61,7 @@ export const TEAM_UI_COPY = {
   slackCh: 'Lively · DM', slackHi: '안녕하세요, 오늘부터 함께 일하게 된 리브예요. 필요한 일이 있으면 언제든 불러 주세요.',
   slackAskT: '슬랙에 Lively를 추가해 주세요', slackWaitT: '브라우저에서 허용을 눌러 주세요',
   slackAdd: '슬랙에 추가하기', slackOpening: '브라우저를 여는 중이에요', slackAgain: '브라우저 다시 열기', slackRetry: '다시 시도하기',
-  slackHere: '여기를 눌러요', slackLater: '나중에 할게요',
+  slackHere: '여기를 눌러요',
   slackNextSeparate: '팀이 나눈 대화를 라이블리로 가져와요. 다음 단계에서 대화용 리브를 초대해요.',
   //  (원준 2026-12-23 «그다음에 대한 안내 말고 로그인 화면에 대한 안내를 해 줘 · 워크스페이스 URL 은 어디 있고 찾아야 하는 건지») 브라우저에서 만나는 두 화면을 차례대로 보인다.
   //   로그인 화면의 글은 slack.com/signin 의 글 그대로다(2026-12-23 확인).
@@ -74,7 +73,7 @@ export const TEAM_UI_COPY = {
   chT: '리브가 읽을 슬랙 채널을 골라 주세요', chS: '비공개 채널은 리브를 초대하기 전까지 그대로 비공개예요.',
   chFind: '채널 검색', chNone: '찾는 채널이 없어요.', chAll: '모두', chCount: (n: number): string => `${n}개 선택`, chGo: '계속', chSaving: '저장하는 중이에요',
   chLoading: '채널 목록을 불러오는 중이에요', chFail: '채널 목록을 불러오지 못했어요.', chRetry: '다시 불러오기', chSaveFail: '고른 채널을 저장하지 못했어요. 다시 눌러 주세요.', chSkip: '건너뛰기',
-  tlT: '리브가 쓸 도구를 골라 주세요', tlS: '고른 도구를 이 창에서 바로 연결해요.', tlFind: '도구 검색', tlNone: '찾는 도구가 없어요.', tlGo: '연결하기', tlSkip: '건너뛰기',
+  tlT: '리브가 쓸 도구를 골라 주세요', tlS: '고른 도구를 이 창에서 바로 연결해요.', tlFind: '도구 검색', tlNone: '찾는 도구가 없어요.', tlGo: '연결하기', tlSkip: '건너뛰기', tlFail: '연결을 시작하지 못했어요. 다시 누르거나 건너뛰어 주세요.', tlNoAi: '리브가 쓸 AI 계정을 확인하지 못했어요. 다시 누르거나 건너뛰어 주세요.',
   slackAsk: '이번 주 회의에서 정한 것 정리해 줘', slackGo: '슬랙 열기',
 };
 
@@ -116,23 +115,19 @@ function slackConsentWin(): HTMLElement {
  *  그림은 브라우저에서 만나는 두 화면(로그인 · 허용)이고 누르는 것이 아니다. 끝났는지는 연결 상태를 읽는 쪽(app.ts)이 안다.
  *  (원준 2026-12-23 «앱 안에서 여는 플로우를 전부 없애고 외부 브라우저로 여는 플로우만 둬») 여는 길은 기본 브라우저 하나다. 팀 랜딩 차례에서만 선다 — 일반 가져오기의 슬랙은 창 안의 브라우저 칸에서 허용한다(app.ts openDirect).
  */
-export function teamSlackGuide(o: { open(): void; later(): void }): SlackGuide {
+export function teamSlackGuide(o: { open(): void }): SlackGuide {
   const C = TEAM_UI_COPY;
   const steps = el('ol', { class: 'cnh-sg2' }, ...[slackSignInWin(), slackConsentWin()].map((win, i) => el('li', { class: 'cnh-sg2-c' },
     el('p', { class: 'cnh-sg2-h' }, el('i', { class: 'cnh-ts-n', 'aria-hidden': 'true', text: String(i + 1) }), el('b', { text: C.slackSteps[i][0] })),
     win, el('p', { class: 'cnh-sg2-s', text: C.slackSteps[i][1] })))) as HTMLElement;
   const title = el('h3', { class: 'cnh-tlh-do', role: 'status' }) as HTMLElement;
   const err = el('p', { class: 'cnh-sg-err', role: 'alert' }) as HTMLElement;
-  const next = el('span', { text: C.slackNextSeparate }) as HTMLElement;
-  const ack = el('span', { 'data-slack-ack': '', text: C.slackAck }) as HTMLElement;
-  const notes = el('p', { class: 'cnh-sg-ns' }, next, ack) as HTMLElement;
+  const notes = el('p', { class: 'cnh-sg-ns', text: C.slackNextSeparate }) as HTMLElement;
   const goT = el('span') as HTMLElement;
   const go = el('button', { class: 'cnh-sg-go', type: 'button', onclick: () => o.open() }, svcTile('slack', '슬랙', true), goT) as HTMLButtonElement;
   const again = el('button', { class: 'cnh-sg-again', type: 'button', text: C.slackAgain, onclick: () => o.open() }) as HTMLButtonElement;
-  //  (#6783) 이 단계는 건너뛸 수 없다 — 슬랙 관리자의 승인을 기다려야 하는 사람이 나갈 길은 이 단추다. [추가하기] 와 같은 줄에 둔다: 아래 줄이면 낮은 창(높이 840px 이하)에서 잘려 보이지 않는다.
-  const later = el('button', { class: 'cnh-sg-later', type: 'button', text: C.slackLater, onclick: () => o.later() }) as HTMLButtonElement;
-  const acts = el('div', { class: 'cnh-sg-acts' }, go, el('div', { class: 'cnh-sg-more' }, again, later)) as HTMLElement;
-  //  notes 를 본 사람이 [추가하기] 를 누르는 것이 바깥 사람 요청의 동의다(따로 묻지 않는다 · 원준 2026-12-22 «슬랙 앱 추가만»). 그래서 단추보다 위다 — 낮은 창에서 못 보고 누르지 않게.
+  //  (원준 2026-12-25 «슬랙 연결을 나중에 하는 선택지는 없어야») 이 단계를 미루는 단추는 두지 않는다.
+  const acts = el('div', { class: 'cnh-sg-acts' }, go, el('div', { class: 'cnh-sg-more' }, again)) as HTMLElement;
   const node = el('div', { class: 'cnh-sg ds3', role: 'group', 'aria-label': C.slackAskT, hidden: true }, title, steps, err, notes, acts) as HTMLElement;
   return { node, paint(s) {
     node.hidden = !s;
@@ -143,10 +138,9 @@ export function teamSlackGuide(o: { open(): void; later(): void }): SlackGuide {
     goT.textContent = s.phase === 'opening' ? C.slackOpening : s.err ? C.slackRetry : C.slackAdd;
     go.disabled = s.phase === 'opening';
     go.hidden = waiting;
-    notes.hidden = waiting;                 // 누르기 전에 읽고 누르는 것
+    notes.hidden = waiting || s.unified;    // 대화용 리브를 따로 초대하는 워크스페이스에서만 다음 단계를 알린다
     again.hidden = !waiting;
     err.hidden = !s.err; err.textContent = s.err;
-    next.hidden = s.unified; ack.hidden = !s.unified;
   } };
 }
 
@@ -156,10 +150,17 @@ export function teamNoticeCard(onOk: () => void): HTMLElement {
   return el('div', { class: 'cnh-tnotice', role: 'dialog', 'aria-label': C.noticeT },
     el('div', { class: 'cnh-tnotice-c' },
       el('div', { class: 'cnh-tnotice-art', 'aria-hidden': 'true' }, livFace('cnh-liv-lg'),
-        el('span', { class: 'cnh-tnotice-cur' }), el('span', { class: 'cnh-tnotice-btn' })),
+        cursorArt(), el('span', { class: 'cnh-tnotice-btn' })),
       el('b', { class: 'cnh-tnotice-t', text: C.noticeT }),
       ...C.noticeS.map((t) => el('p', { class: 'cnh-tnotice-s', text: t })),
       el('button', { class: 'cnh-tnotice-ok', type: 'button', text: C.noticeOk, onclick: onOk }))) as HTMLElement;
+}
+
+/** 화살표 커서 — 컴퓨터에서 보는 그 모양이다(원준 2026-12-25 «커서가 도형이 웃김»). 끝점은 그림의 왼쪽 위다. */
+function cursorArt(): HTMLElement {
+  const n = el('span', { class: 'cnh-tnotice-cur' }) as HTMLElement;
+  n.innerHTML = '<svg viewBox="0 0 16 22" width="16" height="22" aria-hidden="true"><path d="M1.5 1.5v16.2l3.9-3.6 2.6 6 2.9-1.3-2.6-5.8h5.4z" fill="#15233B" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  return n;
 }
 
 /** 서버가 리브 설치를 마치는 동안의 오른쪽 칸. 리브가 화면을 조작하지 않으므로 빈 브라우저 창을 세우지 않는다(원준 2026-12-23). */
@@ -232,7 +233,24 @@ export type TeamChannelsSeen = { list: ReadonlyArray<TeamChannel> } | 'skip' | '
 /** 도구 한 칸 — pick: 고를 수 있다 · on: 이미 연결됐다 · off: 지금은 못 고른다. */
 export interface TeamTool { key: string; label: string; sub: string; state: 'pick' | 'on' | 'off'; icon: HTMLElement }
 export interface TeamToolGroup { title: string; items: TeamTool[] }
-export interface TeamEndFlow { node: HTMLElement; stage(): TeamEndStage; go(s: TeamEndStage): void }
+/** 끝 흐름에서 지금 선 자리 — 장 · 고른 채널(null = 아직 목록을 못 읽었다) · 고른 도구. 새로고침해도 같은 자리에 서게 화면이 이 기기에 적는다. */
+export interface TeamEndSpot { stage: TeamEndStage; channels: string[] | null; tools: string[] }
+export interface TeamEndFlow { node: HTMLElement; stage(): TeamEndStage; go(s: TeamEndStage): void; /** 도구 목록이 늦게 왔다 — 도구 장이면 다시 그린다. */ refresh(): void; /** 도구 연결을 시작하지 못했다 — 고른 것을 켠 채 도구 장으로 되돌리고 까닭을 말한다. */ retools(keys: ReadonlyArray<string>, why: string): void }
+
+const END_STAGES: ReadonlyArray<TeamEndStage> = ['card', 'channels', 'tools', 'survey', 'slack'];
+/** (순수) 자리 → 적는 글. */
+export const packTeamEnd = (who: string, s: TeamEndSpot): string => JSON.stringify({ who, stage: s.stage, channels: s.channels, tools: s.tools });
+/** (순수) 적어 둔 글 → 자리. 남의 것 · 꼴이 틀린 것은 null(처음부터). 옛 판은 사람만 적었다 — 도구를 고른 뒤라는 뜻이라 설문부터다. */
+export function unpackTeamEnd(raw: string | null | undefined, who: string): TeamEndSpot | null {
+  if (!raw) return null;
+  if (raw === who) return { stage: 'survey', channels: null, tools: [] };
+  try {
+    const o = JSON.parse(raw) as { who?: unknown; stage?: unknown; channels?: unknown; tools?: unknown } | null;
+    if (!o || o.who !== who || !END_STAGES.includes(o.stage as TeamEndStage)) return null;
+    const ids = (x: unknown): string[] | null => (Array.isArray(x) && x.every((v) => typeof v === 'string') ? x as string[] : null);
+    return { stage: o.stage as TeamEndStage, channels: ids(o.channels), tools: ids(o.tools) ?? [] };
+  } catch (_) { return null; }
+}
 
 const CHECK = '<svg viewBox="0 0 16 16"><path d="M3.4 8.4l3 3 6.2-6.6"/></svg>';
 /** 검색어로 줄을 거른다 — 낱말이 그대로 든 줄만 남기고, 하나도 없으면 none 을 보인다. */
@@ -247,18 +265,22 @@ function filterRows(rows: ReadonlyArray<HTMLElement>, q: string, none: HTMLEleme
  *  · 채널 — 처음에는 모두 골라 둔다(서버가 연결 직후 공개 채널을 모으기 시작하므로 그것이 지금 상태다). 모두면 null 로 저장한다(나중에 생긴 채널도 읽는다).
  *    고를 것이 없으면 이 장은 서지 않는다. 못 읽었으면 까닭과 [다시 불러오기] · [건너뛰기] 를 낸다.
  *  · 도구 — 가져오기 화면의 줄 그대로다. [연결하기] 를 누르면 같은 창에서 이어서 연결한다(connect). 다 끝나면 설문부터 이어진다(원준 2026-12-23).
+ *  · 자리(장 · 고른 채널 · 고른 도구)는 바뀔 때마다 moved 로 알린다 — 화면이 적어 두고 spot 으로 돌려주면 새로고침해도 같은 장이 같은 선택으로 선다(원준 2026-12-25).
  *  · 설문은 누르면 바로 넘어간다(확인 단추 없음). 저장이 실패해도 넘어간다 — 설문 때문에 사람을 붙잡지 않는다.
  */
 export function teamEndFlow(o: {
-  ws: string; date?: Date; survey(id: string, label: string): void; close(): void; connect?(picks: string[]): Promise<unknown>; start?: TeamEndStage;
+  ws: string; date?: Date; survey(id: string, label: string): void; close(): void; connect?(picks: string[]): Promise<boolean>; toolErr?: string; spot?: TeamEndSpot | null; moved?(s: TeamEndSpot): void;
   channels?: { load(): Promise<TeamChannelsSeen>; save(ids: string[] | null): Promise<void> };
   tools?(): TeamToolGroup[];
 }): TeamEndFlow {
   const C = TEAM_UI_COPY;
-  let stage: TeamEndStage = o.start ?? 'card';
+  let stage: TeamEndStage = o.spot?.stage ?? 'card';
   let seen: TeamChannelsSeen | 'loading' = o.channels ? 'loading' : 'skip';
   const chosen = new Set<string>();   // 고른 채널
-  const tools = new Set<string>();    // 고른 도구
+  let kept: ReadonlyArray<string> | null = o.spot?.channels ?? null;   // 지난번에 고른 채널 — 목록이 오면 그대로 되살린다
+  const tools = new Set<string>(o.spot?.tools ?? []);    // 고른 도구
+  let toolErr = o.toolErr ?? '';                         // 도구 연결을 시작하지 못한 까닭 — 고르거나 다시 누르면 걷는다
+  const moved = (): void => { try { o.moved?.({ stage, channels: typeof seen === 'object' ? [...chosen] : kept ? [...kept] : null, tools: [...tools] }); } catch (_) { /* 저장 차단 — 이번 화면에서만 기억한다 */ } };
   const node = el('div', { class: 'cnh-tend' }) as HTMLElement;
   const col = (...kids: unknown[]): HTMLElement => el('div', { class: 'cnh-tend-col' }, ...kids) as HTMLElement;
   const art = (kind: string, ...kids: unknown[]): HTMLElement => el('div', { class: 'cnh-tart', 'data-art': kind, 'aria-hidden': 'true' }, ...kids) as HTMLElement;
@@ -276,7 +298,7 @@ export function teamEndFlow(o: {
     seen = 'loading';
     void o.channels.load().catch(() => 'fail' as const).then((r) => {
       seen = r !== 'skip' && r !== 'fail' && !r.list.length ? 'skip' : r;
-      if (seen !== 'skip' && seen !== 'fail') { chosen.clear(); for (const c of (seen as { list: ReadonlyArray<TeamChannel> }).list) chosen.add(c.id); }
+      if (seen !== 'skip' && seen !== 'fail') { chosen.clear(); for (const c of (seen as { list: ReadonlyArray<TeamChannel> }).list) if (!kept || kept.includes(c.id)) chosen.add(c.id); kept = null; }
       if (stage === 'channels') { if (seen === 'skip') go(after('channels')); else paint(); }
     });
   }
@@ -298,7 +320,7 @@ export function teamEndFlow(o: {
     const rows = list.map((c) => {
       const r = el('button', { class: 'cnh-tpk-r', type: 'button', role: 'checkbox', 'data-id': c.id, 'data-find': c.label.toLowerCase() },
         el('b', { text: c.label }), el('span', { text: c.hint ?? '' }), box()) as HTMLButtonElement;
-      r.onclick = () => { if (chosen.has(c.id)) chosen.delete(c.id); else chosen.add(c.id); sync(); };
+      r.onclick = () => { if (chosen.has(c.id)) chosen.delete(c.id); else chosen.add(c.id); sync(); moved(); };
       return r;
     });
     const live = (): HTMLButtonElement[] => rows.filter((r) => !r.hidden);
@@ -312,7 +334,7 @@ export function teamEndFlow(o: {
     };
     const q = find(C.chFind);
     q.oninput = () => { filterRows(rows, q.value, none); sync(); };
-    all.onclick = () => { const vis = live(); const want = !vis.every((r) => chosen.has(r.dataset.id!)); for (const r of vis) if (want) chosen.add(r.dataset.id!); else chosen.delete(r.dataset.id!); sync(); };
+    all.onclick = () => { const vis = live(); const want = !vis.every((r) => chosen.has(r.dataset.id!)); for (const r of vis) if (want) chosen.add(r.dataset.id!); else chosen.delete(r.dataset.id!); sync(); moved(); };
     const later = skip(); later.hidden = true;   // 저장이 막혔을 때만 — 그 밖에는 [계속] 하나다
     go1.onclick = () => {
       go1.disabled = true; go1.textContent = C.chSaving; err.hidden = true;
@@ -326,21 +348,26 @@ export function teamEndFlow(o: {
   function paintTools(): void {
     const none = el('p', { class: 'cnh-tpk-none', text: C.tlNone, hidden: true }) as HTMLElement;
     const go1 = el('button', { class: 'cnh-tend-go', type: 'button', 'data-act': 'next', text: C.tlGo, onclick: async () => {
-      go1.disabled = true;
-      try { await o.connect?.([...tools]); } catch (_) { /* 시작하지 못했으면 다음 장으로 간다 — 가져오기에서 다시 고를 수 있다 */ }
+      go1.disabled = true; toolErr = '';
+      let ok = !o.connect;
+      try { if (o.connect) ok = await o.connect([...tools]); } catch (_) { /* 아래에서 까닭을 말한다 */ }
+      if (stage !== 'tools') return;
+      //  시작하지 못했다 — 고른 것을 둔 채 이 장에 머문다(retools 가 먼저 까닭을 적었으면 그대로 둔다). 다시 누르거나 [건너뛰기] 로 넘어간다.
+      if (!ok) { toolErr = toolErr || C.tlFail; paint(); return; }
       tools.clear();
-      if (stage === 'tools') go(after('tools'));
+      go(after('tools'));
     } }) as HTMLButtonElement;
     const n = el('p', { class: 'cnh-ttl-n', 'aria-live': 'polite' }) as HTMLElement;
     const names = new Map<string, string>();
-    const sync = (): void => { go1.disabled = tools.size === 0; n.textContent = tools.size ? `${C.chCount(tools.size)} · ${[...tools].map((k) => names.get(k) ?? '').filter(Boolean).join(' · ')}` : ''; };
+    const sync = (): void => { go1.disabled = tools.size === 0; n.dataset.bad = String(!!toolErr); n.textContent = toolErr || (tools.size ? `${C.chCount(tools.size)} · ${[...tools].map((k) => names.get(k) ?? '').filter(Boolean).join(' · ')}` : ''); };
     const secs = groups().map((g) => {
       const items = g.items.map((t) => {
         names.set(t.key, t.label);
         const pick = t.state === 'pick';
+        if (t.state === 'on') tools.delete(t.key);   // 연결하다 새로고침했다 — 그사이 연결된 것은 고른 것에서 뺀다
         const b = el('button', { class: 'cnh-ttl-c', type: 'button', role: pick ? 'checkbox' : null, 'data-key': t.key, 'data-state': t.state, disabled: pick ? null : true, 'data-find': `${t.label} ${t.sub}`.toLowerCase(),
           'aria-checked': pick ? String(tools.has(t.key)) : null }, t.icon, el('b', { text: t.label }), el('span', { text: t.sub }), pick ? box() : null) as HTMLButtonElement;
-        if (pick) b.onclick = () => { if (tools.has(t.key)) tools.delete(t.key); else tools.add(t.key); b.setAttribute('aria-checked', String(tools.has(t.key))); sync(); };
+        if (pick) b.onclick = () => { toolErr = ''; if (tools.has(t.key)) tools.delete(t.key); else tools.add(t.key); b.setAttribute('aria-checked', String(tools.has(t.key))); sync(); moved(); };
         return b;
       });
       return { items, node: el('section', { class: 'cnh-ttl-g' }, el('p', { class: 'cnh-ttl-t', text: g.title }), el('div', { class: 'cnh-ttl' }, ...items)) as HTMLElement };
@@ -387,8 +414,10 @@ export function teamEndFlow(o: {
         dots()));
     }
   }
-  function go(s: TeamEndStage): void { stage = s; paint(); }
+  function go(s: TeamEndStage): void { stage = s; paint(); moved(); }
+  function refresh(): void { if (stage === 'tools' && !node.querySelector('.cnh-ttl-c')) paint(); }
+  function retools(keys: ReadonlyArray<string>, why: string): void { toolErr = why; tools.clear(); for (const k of keys) tools.add(k); go('tools'); }
   readChannels();   // 사원증을 보는 동안 미리 읽는다
   paint();
-  return { node, stage: () => stage, go };
+  return { node, stage: () => stage, go, refresh, retools };
 }

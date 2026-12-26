@@ -8,7 +8,7 @@ const root = process.env.SRC_ROOT || process.cwd();
 const chrome = findChrome();
 if (!chrome) { console.log('skip Chrome unavailable (set CHROME_BIN)'); process.exit(0); }
 const source = process.env.SETUP_FILM_SOURCE;
-const bundle = buildSync({ stdin: { contents: source ? readFileSync(source, 'utf8') : "export * from './web/v2/setup-film.ts';", resolveDir: source ? path.join(root, 'web/v2') : root, loader: 'ts' }, bundle: true, format: 'iife', globalName: 'SF', write: false }).outputFiles[0].text;
+const bundle = buildSync({ stdin: { contents: source ? readFileSync(source, 'utf8') : "export * from './web/v2/setup-film.ts'; export { state } from './web/core.ts';", resolveDir: source ? path.join(root, 'web/v2') : root, loader: 'ts' }, bundle: true, format: 'iife', globalName: 'SF', write: false }).outputFiles[0].text;
 async function run() {
   const results = [], calls = [];
   const check = (name, pass) => { results.push({ name, pass: !!pass }); if (!pass) throw new Error(name); };
@@ -35,6 +35,7 @@ async function run() {
   window.fetch = async (url, init) => {
     const p = new URL(String(url), location.href).pathname; calls.push({ p, method: init?.method || 'GET' });
     if (p === '/api/ui/me/liv-profile') { if (profilePending && !init?.method) return profilePending; return new Response(JSON.stringify(profileFail ? { error: 'unavailable' } : profile), { status: profileFail ? 500 : 200, headers: { 'content-type': 'application/json' } }); }
+    if (p === '/api/ui/me/team-onboarding' && team?.__fail) return new Response('{}', { status: 502 });
     if (p === '/api/ui/me/team-onboarding' && team) return new Response(JSON.stringify(team), { headers: { 'content-type': 'application/json' } });
     return new Response('{}', { headers: { 'content-type': 'application/json' } });
   };
@@ -87,7 +88,23 @@ async function run() {
   b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
   await freshModule().maybeOpenSetupFilm(); await sleep();
   check('finished team onboarding uses the installation film as before', film() && line().includes('1/3'));
-  q('.wf-close').click(); await sleep(); dismiss(); localStorage.removeItem('lv:setup-film-closed'); team = null;
+  q('.wf-close').click(); await sleep(); dismiss(); localStorage.removeItem('lv:setup-film-closed');
+  //  (#6783) 리브는 들어왔고 처음 설정은 남은 본인 — 사원증 화면에서 새로고침해도 영상이 온보딩 창 위에 겹치지 않는다.
+  const withMe = async (me) => { const m = freshModule(); m.state.me = me; await m.maybeOpenSetupFilm(); await sleep(); };
+  team = { on: true, can_run: false, done: true, mine: true };
+  b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/welcome';
+  await withMe({ first_run: true, team_first_run: true, welcome_done: false });
+  check('reload at the end of team onboarding keeps the installation film away', !film() && b.changes.size === 0);
+  b = bridge(); b.value = ready(); window.livelyDesktop = { computer: b.api }; profile = {};
+  await withMe({ first_run: true, team_first_run: true, welcome_done: false });
+  check('reload at the end of team onboarding keeps the welcome film away', !film() && b.changes.size === 0);
+  await withMe({ first_run: false, welcome_done: true });
+  check('the person who finished everything still gets the welcome film', film());
+  q('.wf-close').click(); await sleep(); dismiss(); profile = { welcome_film_seen_at: 'seen-on-other-computer' };
+  team = { __fail: true }; b = bridge(); window.livelyDesktop = { computer: b.api };
+  await withMe({ first_run: true, team_first_run: true, welcome_done: false });
+  check('an unreadable team status does not put the film over team onboarding', !film() && b.changes.size === 0);
+  team = null; localStorage.removeItem('lv:setup-film-closed');
   b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
   await freshModule().maybeOpenSetupFilm(); await sleep();
   check('seen account on new computer uses original film over home', film() && !!q('.wf-modal video') && !q('.ds-screen') && line().includes('1/3'));

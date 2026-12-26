@@ -79,7 +79,7 @@ const M = await import(path.join(out, "app-gate-rules.js"));
 const { gatePlan, gateProgress, nextGateStep, parseInviteEmails, readGateSaved, readPrior, GATE_STEPS } = M;
 //  새 함수는 이름으로 꺼낸다 — 고치기 전 코드에는 없어서, 없으면 그 행이 «함수가 아니다» 로 빨갛게 떨어진다.
 const { readGateUpload, installSteps } = M;
-const { installArt, wsInitial, gateTitle, readWebChosen, markWebChosen, WEB_CHOSEN_KEY, unlockDest } = M;
+const { installArt, wsInitial, gateTitle, readWebChosen, teamGateAway, markWebChosen, WEB_CHOSEN_KEY, unlockDest } = M;
 //  2026-12-10 — 파일 올리기가 앱의 처음 설정으로 갔다. 그 화면이 진행에 올린 수를 얹는 규칙.
 const { uploadProgress, laterUpload } = M;
 //  2026-12-12 — 설치 안내의 «다운로드 완료» 머리 · 다 받은 뒤 넘어가기까지.
@@ -467,6 +467,12 @@ t("GC ★ «잠그지 않음» 표식 — pending 은 지우고 done · 대상 �
   const bad = { getItem() { throw new Error("x"); }, setItem() { throw new Error("x"); }, removeItem() { throw new Error("x"); } };
   assert.equal(readGateClear(bad, "u1"), false); assert.doesNotThrow(() => noteGateClear(bad, "u1", "done")); assert.doesNotThrow(() => noteGateClear(null, "u1", "done"));
   assert.equal(readGateClear(null, "u1"), false);
+});
+
+t("TA ★ 팀 온보딩을 시작한 본인은 계정 서버의 앱 받기 창으로 — 동료 초대부터 묻는 화면을 보지 않는다", () => {
+  const url = "https://lvly.io/get-app?ws=ws_1", g = (o = {}) => ({ state: "pending", team: true, can_invite: true, open_url: url, ...o });
+  assert.equal(teamGateAway(g()), url, "★ 같은 단계인데 다른 모양의 화면을 세운다");
+  for (const o of [{ state: "done" }, { state: null }, { team: false }, { team: undefined }, { can_invite: false }, { open_url: null }, { open_url: "" }, { open_url: "https://lvly.io/get-app" }, { open_url: "https://lvly.io/get-app?ws=" }]) assert.equal(teamGateAway(g(o)), null, JSON.stringify(o));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

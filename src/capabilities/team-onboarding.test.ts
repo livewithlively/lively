@@ -649,6 +649,9 @@ test("V1 한눈 보기 — 표시 없음이면 on:false 뿐", async () => {
   const done = await teamOnboardingView(ADMIN, x.d);
   assert.equal(done.on && done.done, true); assert.equal(done.on && done.can_run, false, "V1 끝나면 다시 부를 수 없다");
   assert.deepEqual(done.on && done.steps_done, ["agent_record", "agent", "bridge", "greeting"]);
+  //  (#6783) 끝낸 본인만 끝 흐름을 이어 본다 — 끝나기 전 · 나중에 들어온 사람은 아니다.
+  const other = await teamOnboardingView(MEMBER, x.d);
+  assert.deepEqual([a.on && a.mine, done.on && done.mine, other.on && other.done, other.on && other.mine], [false, true, true, false], "V1 끝낸 본인을 가리지 못한다");
 });
 
 test("W1 등록부 · 권한 표 · 세션의 도구 목록", async () => {

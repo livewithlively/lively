@@ -17,7 +17,7 @@ import { api, currentWorkspace, el, loadPeopleAvatars, personDisplayName, state 
 import { cacheGet, cacheSet } from '../lib/idb-cache.js';   // «지난 판» 먼저 그리기(보드와 같은 보관함)
 import { isMineSess, mergeSessions, type Sess } from '../v2/sess-merge.js';
 import { SESS_TABLE_PAGE, sessFilterPicks, sessTable, stateRank, type SessTableItem, type SessTableUi } from '../v2/sess-table.js';
-import { isCollectSessRow, isSpentLoginSess } from '../lib/proj-none.js';
+import { isCollectSessRow, isLoginSeatRow, isSpentLoginSess } from '../lib/proj-none.js';
 import { isTrySessionRow } from '../lib/builder-flow.js';
 import { type PastPeriod } from '../lib/past-sess.js';
 import { ownerCounts, selectAllSess, type SessGroupBy } from '../lib/sess-all.js';
@@ -87,7 +87,7 @@ function fetchSessions(): void {
     api(LOGS_URL).then((d: any) => (d && d.sessions) || []).catch(() => []),
     loadPeopleAvatars().catch(() => null),   // 사람 이름 — 첫 그림에 id 대신 이름이 서게
   ]).then(([live, logs]) => mergeSessions(live, logs)
-    .filter((s) => !isSpentLoginSess(s.raw, s.live && s.alive) && !isCollectSessRow(s.raw) && !isTrySessionRow(s)));
+    .filter((s) => !isSpentLoginSess(s.raw, s.live && s.alive) && !isLoginSeatRow(s.raw) && !isCollectSessRow(s.raw) && !isTrySessionRow(s)));
   liveP = lp; cache = p;
   void p.then((all) => {
     ready = { p, all };

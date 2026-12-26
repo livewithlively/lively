@@ -1127,6 +1127,11 @@ t("DR11 ★ 평소 브라우저로 여는 슬랙의 허용 주소는 이메일 �
   const back = new URL(o.searchParams.get("redir"), "https://slack.com"), want = Object.fromEntries(new URLSearchParams(q));
   assert.equal(back.origin + back.pathname, "https://slack.com/oauth", "★ [열기] 가 슬랙 오류로 끝나는 주소다");
   assert.deepEqual(Object.fromEntries(back.searchParams), { ...want, granular_bot_scope: "1", single_channel: "0", install_redirect: "", tracked: "1", user_default: "0", team: "", original_team: "" }, "★ 로그인 뒤 돌아갈 허용 주소의 값이 다르다");
+  //  슬랙은 [열기] 를 누르면 redir 을 풀어 selected_team_id 를 끼워 넣고, 풀 수 없으면 그대로 쓴다. 허용 화면은 모르는 값이 붙으면 «결함이 있습니다» 다(원준 2026-12-25).
+  const opened = (signin) => { const r = new URL(signin).searchParams.get("redir"); try { const x = new URL(decodeURIComponent(r), "https://slack.com"); x.searchParams.set("selected_team_id", "T1"); return x.pathname + x.search; } catch { return r; } };
+  assert.ok(opened("https://slack.com/signin?redir=" + encodeURIComponent("/oauth?client_id=1")).includes("selected_team_id=T1"), "흉내가 슬랙의 규칙과 다르다");
+  const landed = new URL(opened(o.href), "https://acme.slack.com");
+  assert.deepEqual([landed.pathname, landed.search], ["/oauth", back.search], "★ [열기] 를 누르면 허용 화면에 모르는 값이 붙는다");
   for (const u of ["https://app.lvly.io/oauth/slack-agent/start?state=s&gw=https%3A%2F%2Fws.app.lvly.io", "https://slack.com/signin?redir=%2Foauth", "http://slack.com/oauth/v2/authorize" + q, "https://slack.com.evil.example/oauth/v2/authorize" + q, "https://evil.example/oauth/v2/authorize" + q, "not a url", ""])
     assert.equal(f(u), u, `그대로 둘 주소를 바꿨다: ${u}`);
 });
@@ -1753,7 +1758,7 @@ t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   assert.equal(TV().TEAM_AGENT_ITEM_KEY, "agent:slack");
   //  창 본체 — 처음 설정 · 데스크톱 앱에서만 묻고, 못 읽으면 그대로 둔다.
   const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
-  assert.match(hub, /if \(onb && firstRun && drive && !picked\.size\) void teamLandingStart\(\);/, "첫 화면의 문");
+  assert.match(hub, /if \(onb && firstRun && drive && !picked\.size\) void teamLandingStart\(\)\.finally\(/, "첫 화면의 문");
   assert.match(hub, /try \{ view = await api\('\/api\/ui\/me\/team-onboarding'\); \} catch \(_\) \{ return; \}/, "못 읽으면 종전 화면 그대로");
 });
 
