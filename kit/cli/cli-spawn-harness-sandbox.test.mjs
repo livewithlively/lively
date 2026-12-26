@@ -9,9 +9,9 @@
 //  → 원인을 프로브 쪽에서도 고쳤지만(우리 서버만 조회), **CLI 의 어떤 하위명령이 언제 하네스를 만질지는 모른다**
 //    (`resume` 는 실제로 `claude` 를 띄우는 명령이다). 그래서 '띄우는 쪽'에 관례를 걸어 재침식을 막는다.
 //
-// 규칙 — `kit/**/*.test.mjs` 중 **CLI 경로를 argv 로 넘겨 프로세스를 띄우는** 파일은 그 파일 안에
+// 규칙 — `kit/**/*.test.mjs`와 `kit/testlib`의 보조 모듈에서 CLI를 프로세스로 띄우는 파일은 그 파일 안에
 //  `PATH:` 오버라이드가 있어야 한다(스텁 bin 을 앞에 두어 실제 claude·codex 를 가리는 관례 —
-//  `kit/cli/lively.test.mjs` 의 newHome 이 원형이다). 닫힌 PATH 로 아예 없애는 것도 통과다.
+//  `kit/testlib/lively-cli-fixture.mjs` 의 newHome 이 원형이다). 닫힌 PATH 로 아예 없애는 것도 통과다.
 //  ⚠ '문구' 가 아니라 **관례 존재**를 본다 — 무엇을 어떻게 스텁했는지는 각 테스트의 자유다.
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -39,11 +39,12 @@ const violation = (src) => (spawnsCli(src) && !shieldsPath(src) ? "CLI 를 띄�
 
 // ── ① 레포 전수 스캔 ──
 const files = [];
+const testlib = path.join(ROOT, "kit", "testlib") + path.sep;
 (function walk(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const f = path.join(dir, e.name);
     if (e.isDirectory()) walk(f);
-    else if (/\.test\.mjs$/.test(e.name)) files.push(f);
+    else if (/\.test\.mjs$/.test(e.name) || (f.startsWith(testlib) && e.name.endsWith(".mjs"))) files.push(f);
   }
 })(path.join(ROOT, "kit"));
 
@@ -64,6 +65,10 @@ violations.length
 spawners.length >= 3
   ? ok(`② 배선 — 스캐너가 CLI 스포너를 ${spawners.length}건 찾았다(공허한 통과 아님)`)
   : bad("② 배선 — CLI 스포너를 거의 못 찾았다(탐지 규칙이 깨졌을 가능성)", `찾은 것: ${JSON.stringify(spawners)}`);
+const cliFixture = path.join("kit", "testlib", "lively-cli-fixture.mjs");
+spawners.includes(cliFixture)
+  ? ok("② 배선 — 세 CLI 시험이 쓰는 공용 실행기도 검사한다")
+  : bad("② 배선 — 공용 CLI 실행기가 검사에서 빠졌다", cliFixture);
 
 // ── ③ 자기검증 — 규칙이 '무력화'되지 않았음을 known-bad / known-good 샘플로 증명 ──
 const BAD = [
