@@ -26,8 +26,10 @@ export interface TransferBackend extends TransferHost {
   finished?(m:Transfer,text:(o:{replay:number;queued:number;dropped:number})=>string|null):Promise<void>;
   /** 도는 도중 기록을 남기지 않기로 바뀐 실행인가. */
   unkept?(run:string):Promise<boolean>;
-  /** 지금 턴이 끝나 있나. 모르면 false다. 턴이 끝난 보고를 기다린다. */
-  idle?(a:Attempt):Promise<boolean>;
+  /** 지금 턴이 끝나 있나. 모르면 null이고, 턴이 끝난 보고를 기다린다. */
+  idle?(a:Attempt):Promise<boolean|null>;
+  /** 답은 끝났는데 떠나지 못하는 까닭(켜 둔 작업, 예약). 답하는 중이면 null, 모르면 undefined다. */
+  lingers?(a:Attempt):Promise<{code:string}|null|undefined>;
   /** 끊긴 시도에 하던 턴이나 전달하지 못한 말이 남아 있나. */
   pendingWork?(a:Attempt,l:LeaseRow):Promise<boolean>;
   /** 받는 자리가 아직 준비하는 중인가. 그동안은 늦어도 다른 자리로 돌리지 않는다. */
@@ -98,11 +100,13 @@ export async function assessMove(a:Attempt,q:MoveRequest,h:Pick<TransferBackend,
 // 한 이동을 끝까지 민다. 새 자리로 확정되면 이어 갈 말과 밀린 입력을 한 번만 전한다.
 // 같은 이동을 둘이 동시에 밀면 한쪽이 멈춘 원본을 다른 쪽이 잇는 일이 생긴다. 이 프로세스 안에서는 한 번에 하나만 민다.
 const driving=new Map<string,Promise<string>>();
+// 미는 것이 아니라 막아 둔 입력을 푸는 중인 이동. 그사이 턴이 끝났다고 알려 오면 다 푼 다음 민다.
+const opening=new Set<string>();
 // 이 프로세스가 한 번이라도 민 이동. 서버가 다시 떴으면 앞에서 밀던 것이 여기에 없다.
 const touched=new Set<string>();
 function drive(h:TransferBackend,id:string):Promise<string> {
-  const now=driving.get(id);
-  if (now) return now;
+  const now=driving.get(id), next=()=>drive(h,id);
+  if (now) return opening.has(id) ? now.then(next,next) : now;
   if (touched.size>2_000) touched.clear();
   touched.add(id);
   const job=push(h,id).finally(()=>driving.delete(id));
@@ -137,6 +141,24 @@ function nudge(h:TransferBackend,id:string,spentAt=0) {
     else nudges.delete(id);
   },wait);
 }
+/**
+ * 입력을 막아 두었는데 원본이 쉬고 있지 않다. 터미널에 바로 친 말로 턴이 시작됐으면 그 턴이 끝날 때까지는 말을 그리로 보낸다. 모르는 것이면 몇 번은 막은 채
+ * 다시 본다. 재는 일과 겹치면 멈춘 판에 말이 들어가므로 미는 일과 한 줄로 선다.
+ */
+async function reopen(h:TransferBackend,m:Transfer,known:boolean):Promise<void> {
+  if ((await moveNote(m.id))?.sealed!==true || driving.has(m.id)) return;
+  const job=(async()=>{ await h.unseal?.(m,known); return "waiting-turn"; })().finally(()=>{ driving.delete(m.id); opening.delete(m.id); });
+  driving.set(m.id,job);
+  opening.add(m.id);
+  await job;
+}
+/** 답이 끝난 세션을 골랐는데 남은 일 때문에 바로 떠나지 못하면 그 까닭을 적고, 다시 답하기 시작했으면 지운다. 재다가 알게 된 다른 까닭은 그대로 둔다. */
+async function tellWhy(h:TransferBackend,m:Transfer):Promise<void> {
+  const why=await h.lingers?.(m.from), was=(await moveNote(m.id))?.held?.code;
+  if (why===undefined || was===why?.code || was && !LINGERS.has(was)) return;
+  await noteMove(m.id,{held:why});
+}
+const LINGERS=new Set(["jobs","booked","changed","not-settled"]);
 /** 새 자리가 준비를 마쳤다. 다음 확인을 기다리지 않고 곧바로 민다. */
 export const pushTransfer=async(id:string):Promise<string>=>{ const h=backend(currentWorkspaceId()); return h ? drive(h,id) : "absent"; };
 /** 저장하지 못한 이동을 접는다. 실행이 아직 이 자리의 것이면 "source"다. */
@@ -168,7 +190,10 @@ export async function requestTransfer(session:string, run:string|undefined, owne
   const previous=await transferFor(a);
   if (previous && previous.from.attempt===a.attempt) {
     const {grown:_,...asked}=previous.request;
-    return isDeepStrictEqual(asked,need) ? took(previous) : {status:"already-planned"};
+    if (!isDeepStrictEqual(asked,need)) return {status:"already-planned"};
+    // 기다리는 이동을 다시 골랐다. 다음 확인까지 두지 않고 지금 다시 해 본다.
+    if (!run) { nudges.delete(previous.id); await begin(h,a,previous); }
+    return took(previous);
   }
   if (!await attemptCanWrite(a)) return {status:"unavailable"};
   // 2분 안에 같은 사유로 방금 떠난 컴퓨터를 다시 찾으면 자동 왕복을 막는다.
@@ -181,9 +206,15 @@ export async function requestTransfer(session:string, run:string|undefined, owne
   const grown=need.respec || need.cpus || need.memMb ? null : await h.grown?.(a).catch(()=>null);
   const move=await transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,{...need,...(grown?.cpus || grown?.memMb ? {grown} : {})});
   if (!move) return {status:"unavailable"};
-  // 이미 턴이 끝나 있으면 다음 턴을 기다릴 까닭이 없다.
-  if (!run || await h.idle?.(a)) void carryOn(h,move).catch(e=>logger.warn({err:(e as Error).message,move:move.id},"세션 이동을 시작하지 못해 다음 정비로 미룬다"));
+  await begin(h,a,move,run);
   return took(move);
+}
+const start=(h:TransferBackend,m:Transfer)=>void carryOn(h,m).catch(e=>logger.warn({err:(e as Error).message,move:m.id},"세션 이동을 시작하지 못해 다음 정비로 미룬다"));
+/** 자리를 잡은 이동을 시작한다. 사람이 쉬는 세션을 골랐으면 재기 전부터 옛 자리의 입력을 막는다. 이제 보내는 말은 새 자리에서 시작한다. */
+async function begin(h:TransferBackend,a:Attempt,m:Transfer,run?:string):Promise<void> {
+  const rests=await h.idle?.(a).catch(()=>null)===true;
+  if (!run && m.request.chosen && m.stage==="reserved" && rests) await noteMove(m.id,{sealed:true});
+  if (!run || rests) start(h,m); // 이미 턴이 끝나 있으면 다음 턴을 기다릴 까닭이 없다.
 }
 
 /** 자리는 그대로 두고 사양만 바꾼다(#6705). 턴이 끝나면 같은 자리에서 새 시도로 다시 연다. */
@@ -227,7 +258,7 @@ export async function moveBeside(session:string,owner:string):Promise<boolean> {
   if (!m || m.from.attempt!==a.attempt || ["running","aborted"].includes(m.stage) || (await moveNote(m.id))?.held?.code!=="file-conflict") return false;
   await noteMove(m.id,{beside:true});
   nudges.delete(m.id);
-  void carryOn(h,m).catch(e=>logger.warn({err:(e as Error).message,move:m.id},"세션 이동을 다음 정비로 미룬다"));
+  start(h,m);
   return true;
 }
 
@@ -250,7 +281,8 @@ export async function placeStatus(session:string,owner:string|null) {
   if (open && !touched.has(open.id) && !nudges.has(open.id)) nudge(h,open.id);
   const note=m ? await moveNote(m.id) : null;
   return {place:a.place,name:await name(a.place),attempt:a.attempt,choices,
-    move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,since:open.created,held:note?.held??null,...(note?.beside ? {beside:true} : {})} : null,
+    move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,since:open.created,held:note?.held??null,...(note?.beside || open.request.chosen || open.redirected ? {beside:true} : {}),
+      ...(open.stage==="reserved" && note?.sealed===true ? {sealed:true} : {})} : null,
     ...(await failedMove(a.run,name)),
     last:m?.stage==="running" ? {id:m.id,from:m.from.place,fromName:await name(m.from.place),lost:!!m.lost,at:m.created} : null,
     guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired && !await h.resting?.(a.place),waiting:lease.state.waiting??null,
@@ -312,8 +344,11 @@ export async function recoverTransfers() {
 }
 // 예약만 있는 턴은 아직 작업 중일 수 있다. 자리를 붙들어 둔 채 턴이 끝나기를 기다린다. 이미 끝난 실행이면 접는다.
 async function carryOn(h:TransferBackend,m:Transfer):Promise<void> {
-  if (m.stage==="reserved" && !m.lost && m.seat.expiresAt>h.now() && await h.current(m.from)!=="cancelled" && !await h.idle?.(m.from)) {
+  const rests=m.stage==="reserved" && !m.lost && m.seat.expiresAt>h.now() && await h.current(m.from)!=="cancelled" ? await h.idle?.(m.from) ?? null : true;
+  if (!rests) {
     nudge(h,m.id); // 끝났다는 보고와 이 확인이 엇갈릴 수 있다. 잠시 더 보고, 그다음은 보고를 기다린다.
+    await reopen(h,m,rests===false);
+    if (m.request.chosen) await tellWhy(h,m);
     if (m.seat.expiresAt-h.now()<5*60_000 && h.now()-m.created<WAIT_TURN_MS) {
       const seat=await h.reserve(m.to,m.request);
       if (seat && !await extendSeat(m,seat)) await h.release(seat);

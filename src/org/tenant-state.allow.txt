@@ -292,6 +292,7 @@ src/agent-runtime/box-live.ts logins
 src/agent-runtime/execution-watch.ts takeovers
 src/agent-runtime/execution-watch.ts tidied
 src/agent-runtime/talk-log.ts points
+src/agent-runtime/turn-transfer-store.ts picks
 src/ai-accounts/guest-login.ts unreached
 src/ai-accounts/legacy.ts moved
 src/ai-accounts/logins.ts logins
@@ -494,9 +495,11 @@ src/agent-runtime/execution-watch.ts passed
 src/agent-runtime/execution-watch.ts pauses
 src/agent-runtime/execution-watch.ts pressedAt
 src/agent-runtime/execution-watch.ts reopening
+src/agent-runtime/execution-watch.ts serving
 src/agent-runtime/execution-watch.ts telling
 src/agent-runtime/transfer-control.ts driving
 src/agent-runtime/transfer-control.ts nudges
+src/agent-runtime/transfer-control.ts opening
 src/agent-runtime/transfer-control.ts touched
 src/apps/app-front-routes.ts gzCache
 src/apps/session-app-folders.ts lanes

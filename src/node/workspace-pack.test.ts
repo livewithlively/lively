@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { manifestDigest, packWorkspace, plainOrigin, type HashCache, type PackedRepo, type WorkspaceManifest } from "./workspace-pack.js";
 import { runPackJob, sessionRepos } from "./workspace-pack-job.js";
-import { chmod, code, commit, type Files, git, listing, lstat, type Machine, messy, mkdir, type Packed, put, read, readdir, readFile, readlink, realpath, reasons, rev, rm, SEED, sha, symlink, tapped, traces, unlink, utimes, view, world, writeFile } from "./__fixtures__/pack-world.js";
+import { GENERATED_BANNER, RULES_MARK } from "../v6/agents-md-rules.js";
+import { type ApplyOptions, chmod, code, commit, type Files, git, listing, lstat, type Machine, messy, mkdir, type Packed, put, read, readdir, readFile, readlink, realpath, reasons, rev, rm, SEED, sha, symlink, tapped, traces, unlink, utimes, view, world, writeFile } from "./__fixtures__/pack-world.js";
 
 describe("작업 폴더 담기와 되살리기",{concurrency:8},()=>{
 
@@ -467,6 +468,22 @@ test("겹친 파일을 따로 둘 폴더를 주면 여기 것을 지키고 새 �
   await put(r,{"n.txt":"저쪽"}); await put(join(b.root,"repo"),{"n.txt":"여기"}); await put(a.root,{"안 겹침":"3"});
   const last=await w.apply(b,await w.pack(a),next,{aside:"겹친 파일"});
   assert.deepEqual([last.conflicts,last.aside.includes("repo/"),last.placed,await read(b.root,"안 겹침"),await read(b.root,"repo/n.txt"),await read(b.root,"겹친 파일/repo/n.txt")],[[],true,true,"3","여기","저쪽"]);
+});
+
+test("라이블리가 만든 AGENTS.md는 컴퓨터마다 글이 달라도, 사람이 적은 규칙이 같으면 겹친 것으로 보지 않는다",async t=>{
+  const w=await world(t), made=(digest:string,rules="- 먼저 묻는다")=>`# 시험   (프로젝트 #1)\n\n${GENERATED_BANNER}\n${digest}\n${RULES_MARK}\n## 규칙\n${rules}\n`;
+  let n=0;
+  const tried=async(theirs:string,mine:string,path:string,o:ApplyOptions={})=>{
+    const a=await w.machine("a"+ ++n), b=await w.machine("b"+n); await put(a.root,{[path]:theirs,"함께":"1"}); await put(b.root,{[path]:mine});
+    const r=await w.apply(b,await w.pack(a),null,o); return [r.conflicts,r.kept,r.aside,r.placed,await read(b.root,path)===mine];
+  };
+  assert.deepEqual(await tried(made("태스크 3개"),made("태스크 2개"),"AGENTS.md"),[[],["AGENTS.md"],[],true,true]);
+  // 규칙이 다르거나, 사람이 쓴 문서이거나, 아래 폴더의 것이면 겹친 것이다.
+  const cases:[string,string,string][]=[[made("태스크","- 저쪽 규칙"),made("태스크"),"AGENTS.md"],["사람이 쓴 글",made("태스크"),"AGENTS.md"],[made("태스크"),"사람이 쓴 글","AGENTS.md"],[made("하나"),made("둘"),"아래/AGENTS.md"]];
+  for (const [theirs,mine,path] of cases) {
+    assert.deepEqual(await tried(theirs,mine,path),[[path],[],[],false,true],theirs);
+    assert.deepEqual(await tried(theirs,mine,path,{aside:"따로"}),[[],[],[path],true,true],theirs);
+  }
 });
 
 test("합의한 판과 같은 파일만 바꾸고 지운다. 여기에만 있는 파일은 둔다",async t=>{

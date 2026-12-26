@@ -17,6 +17,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { sameVolume } from "../agent-runtime/file-digest.js";
 import { fileUnit, LOOSE, OPEN_MAX, repoUnit, vectorOf, type Seen } from "../agent-runtime/folder-versions.js";
 import { findGit } from "../util/find-git.js";
+import { isGeneratedAgentsMd, sameRules } from "../v6/agents-md-rules.js";
 
 export interface PackedFile { path:string; size:number; sha256:string; exec:boolean }
 export interface Bundle { sha256:string; size:number }
@@ -909,6 +910,12 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     // 저쪽이 합의한 뒤 손대지 않은 파일이면, 여기서 고친 것이 더 새것이다.
     const agreed=new Set((base?.files??[]).map(versionKey)), kept=new Set<string>(), aside=new Map<string,PackedFile>(), reused=new Map<string,string>(), barred=new Set<string>();
     const clash=(path:string,f?:PackedFile)=>{ if (o.aside===undefined) conflicts.add(path); else if (f) { aside.set(f.path,f); const s=spots.find(s=>{ const h=!s.repo && s.path===f.path ? have.get(s.at) : undefined; return h && (h.sha256===f.sha256 || h.sha256===(s.base as PackedFile|null)?.sha256); }); if (s) reused.set(f.path,s.at); } else kept.add(path); };
+    // 프로젝트의 AGENTS.md는 세션을 열 때마다 서버가 다시 만들어 컴퓨터마다 글이 다르다. 사람이 적은 규칙이 같으면 겹친 것이 아니다. 여기 것을 둔다.
+    const remade=async(c:PackedFile,f:PackedFile)=>{
+      if (f.path!=="AGENTS.md" || Math.max(c.size,f.size)>1<<20) return false;
+      const [mine,theirs]=await Promise.all([at(f.path),take(f.sha256,f.size)].map(async p=>readFile(await p,"utf8")));
+      return isGeneratedAgentsMd(mine!) && isGeneratedAgentsMd(theirs!) && sameRules(mine!,theirs!);
+    };
     // 저쪽에 있지만 크기나 종류 때문에 보내지 않은 것은 지운 것이 아니다. 여기 것을 둔다.
     const unsent=new Set(m.skipped.map(s=>s.path)), withheld=(p:string)=>{ for (let d=p;d!==".";d=dirname(d)) if (unsent.has(d)) return true; return false; };
     for (const path of new Set([...versions].map(v=>v.slice(0,v.indexOf("\0"))))) {
@@ -924,7 +931,7 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       const c=have.get(f.path);
       if (c?.sha256===f.sha256) { if (c.exec!==f.exec) mode.push(f); }
       else if (c ? !known(c) && agreed.has(versionKey(f)) : erased.has(versionKey(f))) kept.add(f.path);
-      else if (c && !known(c)) clash(f.path,f);
+      else if (c && !known(c)) { if (await remade(c,f)) kept.add(f.path); else clash(f.path,f); }
       else {
         const b=c ? null : await blocked(root,f.path,false,gone,closed,seen), v=b===null ? undefined : have.get(b);
         if (v && fold(v.path)===fold(f.path) && (known(v) || v.sha256===f.sha256)) gone.add(v.path);

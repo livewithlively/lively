@@ -3,8 +3,8 @@ import assert from "node:assert/strict"; import { createServer } from "node:http
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
 process.env.ANTHROPIC_API_KEY??="시험"; // 중앙에 AI 로그인이 있다
 process.env.PUBLIC_URL??="http://127.0.0.1:1"; // 노드가 폴더를 올릴 주소. 가짜 노드는 올리지 않는다
-const D=new URL("../../dist",import.meta.url).href, [{itemsPool},{setupNodeUpgrade,nodeOnline,nodeSupports},{NODE_OPS,NODE_WS_PATH,PROTO_VER},watch,{boxes,quieted},{grantLease,leaseOf,revokeLease},{appendSessionLog},{requestTransfer,takeOver},{trashMarkedIds,trashSessions},{beginFiles,openTicket,saveManifest}]=
-  await Promise.all(["/db/client.js","/node/registry.js","/node/protocol.js","/agent-runtime/execution-watch.js","/agent-runtime/box-live.js","/agent-runtime/execution-lease.js","/v6/session-log-store.js","/agent-runtime/transfer-control.js","/sessions/session-trash.js","/agent-runtime/transfer-files.js"].map(f=>import(D+f)));
+const D=new URL("../../dist",import.meta.url).href, [{itemsPool},{setupNodeUpgrade,nodeOnline,nodeSupports},{NODE_OPS,NODE_WS_PATH,PROTO_VER},watch,{boxes,deliverQueued,quieted},{grantLease,leaseOf,revokeLease},{appendSessionLog},{requestTransfer,takeOver},{trashMarkedIds,trashSessions},{beginFiles,openTicket,saveManifest},{carryOutbox}]=
+  await Promise.all(["/db/client.js","/node/registry.js","/node/protocol.js","/agent-runtime/execution-watch.js","/agent-runtime/box-live.js","/agent-runtime/execution-lease.js","/v6/session-log-store.js","/agent-runtime/transfer-control.js","/sessions/session-trash.js","/agent-runtime/transfer-files.js","/sessions/session-outbox.js"].map(f=>import(D+f)));
 const P="nlease-"+process.pid, sql=(s,a=[])=>itemsPool.query(s,a), wait=ms=>new Promise(f=>setTimeout(f,ms)), sha=s=>createHash("sha256").update(s).digest("hex"), folder="project/"+P;
 const until=async(what,ok,ms=8_000)=>{ for (const end=Date.now()+ms;;await wait(50)) { const v=await ok(); if (v) return v; if (Date.now()>end) throw Error("오지 않는 상태: "+what); } };
 const clean=async()=>{ for (const t of ["org_execution_lease","org_execution_transfer","org_execution_confirm","org_execution_effect"]) await sql(`DELETE FROM ${t} WHERE run_ref LIKE $1`,["box-"+P+"%"]);
@@ -15,11 +15,11 @@ const server=createServer(), sockets=[]; setupNodeUpgrade(server); server.listen
 const usual={observe:{state:"running"},adopt:{ok:true,marked:false},reserve:a=>({ok:true,reservation:{id:"rs-"+a.attempt,attempt:a.attempt,expiresAt:Date.now()+60_000,cpus:0,memMb:0,requestMb:1}}),release:{ok:true},resume:{ok:true},
   prepareTransfer:a=>({ok:true,marked:false,checkpointId:"c",conversation:a.conversation,transcript:{bytes:1e12,sha256:sha("")},side:{digest:sha(""),files:[]},runningJobs:0,unknownWrites:0,conflicted:false})}; // 너무 길어 담지는 않는다
 async function computer(name) {
-  const id=P+name, token="lvk_"+randomUUID().replaceAll("-",""), c={id,said:{},heard:[],answers:new Map()};
+  const id=P+name, token="lvk_"+randomUUID().replaceAll("-",""), c={id,said:{},heard:[],told:[],dead:new Set(),answers:new Map()};
   await sql("INSERT INTO auth_token(token_hash,user_id,label,scopes) VALUES ($1,$2,$3,'[]')",[sha(token),P,"node:"+id]); await sql("INSERT INTO org_node(id,name,owner_member,token_hash) VALUES ($1,$1,$2,$3)",[id,P,sha(token)]);
   const ws=new WebSocket(`ws://127.0.0.1:${server.address().port}${NODE_WS_PATH}`,{headers:{authorization:"Bearer "+token}}); sockets.push(ws);
   ws.on("message",raw=>{ const m=JSON.parse(String(raw)); if (m.t==="leased") c.answers.get(m.at)?.(m); if (m.t!=="req") return;
-    if (m.op!=="exec") return ws.send(JSON.stringify({t:"res",id:m.id,ok:true,data:m.op==="gone" ? {gone:false} : {}})); // 세션은 떠 있다
+    if (m.op!=="exec") { if (m.args?.text) c.told.push([m.args.id,m.args.text]); return ws.send(JSON.stringify({t:"res",id:m.id,ok:true,data:m.op==="gone" ? c.dead.has(m.args.id) : {}})); } // 세션은 떠 있다. 꺼 둔 것은 dead에 넣는다
     if (m.args.op!=="capabilities") c.heard.push(m.args); // 다른 시험이 옮길 곳을 고를 때 모든 컴퓨터에 여유를 묻는다
     const v=c.said[m.args.op] ?? usual[m.args.op], said=typeof v==="function" ? v(m.args) : v; if (said!==null) ws.send(JSON.stringify({t:"res",id:m.id,ok:true,data:{at:Date.now(),...said}})); }); // null이면 답하지 않는다
   await once(ws,"open"); ws.send(JSON.stringify({t:"hello",ver:PROTO_VER,caps:[...NODE_OPS],harnesses:["claude"],platform:"darwin"})); await until("붙음",()=>nodeSupports(id,"exec"));
@@ -103,6 +103,32 @@ try {
           await choose(s); await until("확정한 뒤에 고른 것도 떠나려고 잼",()=>left(s),4_000); })(),
         // 임대가 없는 세션도 예약해 둔 일이 있으면 기다린다.
         (async()=>{ const s=await box(c.id); text.set(s.id,cut); await row(s.id,"subpath",folder+"/.."); await watch.onPhase(s.id,idle({cron:1})); await watch.onPhase(s.id,busy()); assert.equal(await leaseOf(s.id),null); await row(s.id,"subpath",folder); await choose(s); await wait(3_000); assert.equal(left(s),0,"임대가 없어도 예약을 안다"); })(),
+      ]);
+    }),
+    test("사람이 컴퓨터를 고르는 동안에는 쉬는 세션의 옛 자리로 말을 보내지도, 거기서 되살리지도 않는다. 고르기가 거절되면 기다리던 말을 옛 자리에 전한다",async()=>{
+      const c=await computer("-pick"), at=async s=>[await watch.trackedAt(s.id),await watch.restoreGate(s.id,0)], here=[{node:c.id},"go"], shut=["moving","moving"], put=(s,t)=>sql("INSERT INTO org_session_outbox(session_id,seq,text) VALUES ($1,(SELECT COALESCE(MAX(seq),0)+1 FROM org_session_outbox WHERE session_id=$1),$2)",[s.id,t]), told=s=>c.told.filter(([id])=>id===s.id).map(([,t])=>t);
+      const pick=(s,who=P)=>{ let end; const work=new Promise((ok,no)=>{ end={ok,no}; }); return {...end,done:watch.whilePicking(s.id,who,()=>work).then(v=>[v],e=>e.message)}; };
+      const rest=async(o={})=>{ const s=await box(c.id); await watch.onPhase(s.id,busy()); await watch.onPhase(s.id,idle(o)); assert.deepEqual(await at(s),here); return s; };
+      // 답이 끝나 쉬는 세션. 거절되면(그 컴퓨터가 받을 수 없다) 고르는 동안 온 말은 옛 자리에서 처리한다.
+      const closed=s=>until("막음",async()=>(await at(s)).every(v=>v==="moving")), s=await rest(), p=pick(s); await closed(s); await wait(400); assert.deepEqual(await at(s),shut,"쉬는 세션이라 풀지 않는다"); await put(s,"고르는 중에 보낸 말"); await wait(300); assert.deepEqual(told(s),[]); p.no(Error("받을 수 없다")); assert.equal(await p.done,"받을 수 없다"); assert.deepEqual(await at(s),here); await until("거절된 뒤 전함",()=>told(s).length); assert.deepEqual(told(s),["고르는 중에 보낸 말"]);
+      // 회수돼 꺼져 있는 세션과, 켜 둔 서버만 남은 세션도 같다. 겹쳐 골랐으면 마지막 것이 끝날 때까지 막는다.
+      const off=await box(c.id), serving=await rest({bg:1,waits:false}); await watch.onPhase(off.id,busy()); c.dead.add(off.id); const [a,b,d]=[pick(off),pick(off),pick(serving)]; await closed(off); await closed(serving); await put(off,"꺼진 세션에 보낸 말"); await wait(400); assert.deepEqual([await at(off),await at(serving)],[shut,shut]); a.ok(1); assert.deepEqual(await a.done,[1]); assert.deepEqual(await at(off),shut); b.ok(2); d.ok(3); assert.deepEqual([await b.done,await d.done],[[2],[3]]); assert.deepEqual([await at(off),await at(serving)],[here,here]);
+      // 바꾸지 못하고 끝났는데 세션이 꺼져 있다. 거기로 보내면 갔는지 모르는 말로 남으므로 줄에 둔다. 새 번호로 다시 열면 그리로 넘겨 그 컴퓨터에 전한다.
+      const line=async x=>(await sql("SELECT text,status,last_error AS why FROM org_session_outbox WHERE session_id=$1",[x.id])).rows; assert.deepEqual(await line(off),[{text:"꺼진 세션에 보낸 말",status:"queued",why:"session-gone-restorable"}]); assert.deepEqual(told(off),[]);
+      const again=await box(c.id); let woke; assert.equal(await carryOutbox(off.id,again.id,x=>{ woke=deliverQueued(x,{kind:"node",id:c.id}); }),1); await woke; assert.deepEqual([told(again),(await line(again))[0].status,await line(off)],[["꺼진 세션에 보낸 말"],"delivered",[]]);
+      // 답하는 중이면 곧바로 푼다. 그 말은 지금 도는 턴의 자리로 간다. 예약해 둔 일이나 백그라운드 작업이 남은 세션도 바로 떠나지 못하니 같다.
+      for (const o of [busy(),idle({cron:1}),idle({bg:1})]) { const t=await box(c.id); await watch.onPhase(t.id,busy()); await watch.onPhase(t.id,o); const q=pick(t); await put(t,"도는 중에 보낸 말"); await until("고르는 중에 전함",()=>told(t).length); assert.deepEqual(await at(t),here); q.ok(1); assert.deepEqual(await q.done,[1]); assert.deepEqual(told(t),["도는 중에 보낸 말"]); }
+      // 남의 세션을 골라도 그 사람의 입력은 막히지 않는다.
+      const mine=await rest(), other=pick(mine,"남"); await wait(200); assert.deepEqual(await at(mine),here); other.ok(1); assert.deepEqual(await other.done,[1]);
+    }),
+    test("답이 끝난 세션을 골랐는데 남은 일이 있으면 까닭을 알리고, 다시 답하기 시작하면 지운다. 켜 둔 서버만 남았으면 다음 턴을 기다리지 않고 떠나 본다",async()=>{
+      const c=await computer("-left"), left=s=>c.heard.filter(a=>a.session===s.id && a.op==="prepareTransfer" && a.peek===false).length, held=async s=>(await sql("SELECT note->'held' AS h FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1",[s.id])).rows[0]?.h ?? null;
+      c.said={prepareTransfer:a=>a.peek===false ? {ok:false,code:"busy",reason:"jobs",jobs:["node dev.js"]} : usual.prepareTransfer(a)};
+      const go=async(o,later)=>{ const s=await box(c.id); await watch.onPhase(s.id,busy()); if (!later) await watch.onPhase(s.id,idle(o)); await choose(s); if (later) await watch.onPhase(s.id,idle(o)); return s; };
+      await Promise.all([
+        (async()=>{ const s=await go({cron:1}); await until("예약",async()=>(await held(s))?.code==="booked"); await watch.onPhase(s.id,busy()); await until("다시 답하는 중",async()=>await held(s)===null,12_000); assert.equal(left(s),0); })(),
+        (async()=>{ const s=await go({bg:2}); await until("작업",async()=>(await held(s))?.code==="jobs"); await wait(1_000); assert.equal(left(s),0,"끝나기를 기다리는 작업이다"); })(),
+        ...[false,true].map(async later=>{ const s=await go({bg:1,waits:false},later); await until("떠나려고 잼",()=>left(s)); await until("그 컴퓨터가 답한 까닭",async()=>(await held(s))?.detail?.jobs?.[0]==="node dev.js"); }),
       ]);
     }),
     test("멈춘 뒤에 보낸 말이 아직 원문에 없으면 떠나지 않는다. 떠나면 그 말은 어디서도 돌지 않는다",async()=>{
