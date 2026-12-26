@@ -58,7 +58,8 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   ok(/await dropOwnRow\(\)/.test(rb), "③-a ensure 실패 시 방금 쓴 desired 행을 지운다(dropOwnRow)");
   ok(/const dropOwnRow = \(\): Promise<void> => \(mirrored && !reuseId \? deleteSessionState\(id\)/.test(blk),
     "③-a2 그 삭제는 이번 호출이 쓴 행(mirrored)이고 같은 id 재생성이 아닐 때만 — 되살리기 한 번 실패가 세션을 지우지 않게(#4694)");
-  ok(/HttpError\(503/.test(rb), "③-b ensure 실패는 503 — 조용한 옛 경로 폴백이 없다");
+  ok(/await dropOwnRow\(\);\s*await dropCarried\(\);\s*throw seatFailure\(e, onNode\(\)\);/.test(rb),
+    "③-b ensure 실패는 되돌린 뒤 던진다 — 조용한 옛 경로 폴백이 없다(503 과 글은 session-tmux.test.ts ④)");
   const after = blk.slice(ns, ns + 600);
   ok(/if \(inside\)[^\n]*dropOwnRow\(\)|inside[\s\S]{0,200}dropOwnRow\(\)/.test(after), "③-c new-session 실패에도 (이번 호출이 쓴) 행을 지운다");
   // ── 새 경로에서만 빠지는 env: 공유 빌드 캐시(경로가 세션 컨테이너에 없다) ──

@@ -35,6 +35,8 @@ export interface NodeRpcErrorMap {
 const UNSUPPORTED_PREFIX = "node-unsupported-op:";
 /** 브로커가 자리가 없어 세션을 받지 않았다는 표식(lvly-cloud sessionbroker.ts CAPACITY_REFUSAL). 기기 안 격리 실행(#6707)의 거절이 이 글자로 온다. */
 const CAPACITY_REFUSAL = "LVLY_NODE_CAPACITY";
+/** 이 실패가 «세션을 열 자리가 없다» 인가(순수) — 브로커의 거절을 그대로 실어 나른 글에서 그 표식을 찾는다. */
+export const isCapacityRefusal = (msg: string): boolean => msg.includes(CAPACITY_REFUSAL);
 /** 화면이 «고른 컴퓨터가 꽉 찼다» 를 알아보는 값(web/v2/computer-full.ts). */
 export const COMPUTER_FULL = "computer-full";
 
@@ -45,7 +47,7 @@ export function translateNodeRpcError(msg: string, map: NodeRpcErrorMap): HttpEr
   if (map.unsupported && msg.startsWith(UNSUPPORTED_PREFIX)) {
     return new HttpError(409, map.unsupported(msg.slice(UNSUPPORTED_PREFIX.length)));
   }
-  if (map.full && msg.includes(CAPACITY_REFUSAL)) return new HttpError(503, map.full.text, { body: { code: COMPUTER_FULL, node: map.full.node } });
+  if (map.full && isCapacityRefusal(msg)) return new HttpError(503, map.full.text, { body: { code: COMPUTER_FULL, node: map.full.node } });
   return new HttpError(502, map.failed(msg));
 }
 

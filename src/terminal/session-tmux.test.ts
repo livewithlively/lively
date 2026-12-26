@@ -10,8 +10,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { BOX_SPAWN } from "./terminal-isolation.js";
-import { ensureSessionContainerViaRelay, sessionEnsureArgv, sessionEnsureConfigured, sessionPaneArgv, tmuxInSessionContainer } from "./session-tmux.js";
+import { ensureSessionContainerViaRelay, seatFailure, sessionEnsureArgv, sessionEnsureConfigured, sessionPaneArgv, tmuxInSessionContainer } from "./session-tmux.js";
 import { computeExecTopology } from "../exec-topology.js";
+import { COMPUTER_FULL, translateNodeRpcError } from "../node/rpc-error.js";
 
 // #2599 T2 — 이 판정들은 env 가 아니라 **실행 토폴로지**를 받는다. 시험은 표면(env 한 벌)에서 토폴로지를 만들어 넘긴다.
 const ENV_ON = { LIVELY_SESSION_ENSURE: "node /opt/lively/libexec/session-ensure-relay.cjs {slug}" };
@@ -71,4 +72,33 @@ test("③ ensure — 비-0 종료는 stderr 를 실어 던진다 · 비JSON·con
   await assert.rejects(ensureSessionContainerViaRelay(relay(`process.stdout.write(JSON.stringify({message:"용량 부족"}))`), REQ), /container/);
   await assert.rejects(ensureSessionContainerViaRelay(relay(`setTimeout(()=>{}, 5000)`), REQ, { timeoutMs: 300 }), /시간|timeout/i);
   await assert.rejects(ensureSessionContainerViaRelay([], REQ), /훅/);
+});
+
+// ── ④ 자리가 없을 때 — 사람이 보는 답(#6870) ──
+//  | 어디서 | 실패 | 답 |
+//  | 중앙 | 자리 없음 | 할 일만 말한다 · 원문은 cause 로 로그에 남는다 |
+//  | 중앙 | 그 밖(연결 실패 등) | 종전대로 원문 |
+//  | 노드 | 자리 없음 | 원문 그대로 — 게이트웨이가 그 글자로 «고른 컴퓨터가 꽉 찼다» 를 가린다 |
+//  아래 글은 lvly-cloud 의 session-ensure-relay.cjs · sessionbroker.ts 가 실제로 내는 것이다.
+const FULL = "lvly session-ensure-relay: 브로커가 거절했다(400): LVLY_NODE_CAPACITY: 노드 메모리 용량 부족 — 이미 약속 5184MB + 요청 1024MB = 6208MB > 예산 5708MB";
+const refused = async (stderr: string): Promise<unknown> =>
+  ensureSessionContainerViaRelay(relay(`process.stderr.write(${JSON.stringify(stderr)});process.exit(1)`), REQ).then(() => assert.fail("거절이 성공으로 읽혔다"), (e: unknown) => e);
+
+test("④ 중앙 컴퓨터에 자리가 없다 — 할 일을 말하고, 원문은 화면이 아니라 원인으로 남긴다", async () => {
+  const why = await refused(FULL), e = seatFailure(why, false);
+  assert.deepEqual([e.status, e.message], [503, "지금 중앙 컴퓨터에 세션을 열 자리가 없습니다. 몇 분 뒤 다시 시도해 주세요."]);
+  assert.equal(e.cause, why, "로그에 남길 원문을 잃었다");
+});
+
+test("④ 자리 탓이 아닌 실패는 자리 탓으로 말하지 않는다 — 종전 문장 그대로", async () => {
+  const why = await refused("lvly session-ensure-relay: 브로커가 거절했다(503): node channel unavailable");
+  assert.deepEqual([seatFailure(why, false).status, seatFailure(why, false).message],
+    [503, "세션 컨테이너를 확보하지 못해 세션 생성을 취소했습니다: 세션 컨테이너 확보 실패(훅 종료코드 1): lvly session-ensure-relay: 브로커가 거절했다(503): node channel unavailable"]);
+  assert.equal(seatFailure("문자열로 던진 실패", false).message, "세션 컨테이너를 확보하지 못해 세션 생성을 취소했습니다: 문자열로 던진 실패");
+});
+
+test("④ 노드에서는 원문을 넘긴다 — 게이트웨이가 «고른 컴퓨터가 꽉 찼다» 로 가른다(#6824)", async () => {
+  const sent = seatFailure(await refused(FULL), true).message;
+  const e = translateNodeRpcError(sent, { offline: "off", full: { text: "그 컴퓨터가 꽉 찼습니다.", node: "mac-1" }, failed: (m) => m });
+  assert.deepEqual([e.status, e.message, e.body], [503, "그 컴퓨터가 꽉 찼습니다.", { code: COMPUTER_FULL, node: "mac-1" }]);
 });

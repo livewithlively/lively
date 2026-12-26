@@ -255,6 +255,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   let term: LoginTerminal | null = null;
   let fellBack = false;   // 카드가 못 떠서 터미널로 옮겼나(한 번만)
   let noteEl: HTMLElement | null = null;
+  let waitEl: HTMLElement | null = null;   // 지금 카드의 «기다리는 중» 글 — 실패하면 걷는다(#6870)
   const note = (t: string) => { if (noteEl) noteEl.textContent = t || ''; };
 
   /**
@@ -308,7 +309,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     put.onclick = submit;
     inp.onkeydown = (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); void submit(); } };
     pasteRow.append(inp, put);
-    noteEl = el('span', { class: 'aiacct-note' });
+    noteEl = el('span', { class: 'aiacct-note' }); waitEl = addr;
     panel.replaceChildren(
       el('div', { class: 'aiacct-addrrow' }, addr, open),
       code.row, pasteRow,
@@ -317,7 +318,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
         noteEl,
         el('button', { type: 'button', class: 'ob-linkbtn aiacct-dev', text: '터미널에서 직접 로그인 (개발자용) ↗', onclick: () => openWindow() })));
     return {
-      url: (u) => { addr.textContent = u.replace(/^https?:\/\//, ''); open.setAttribute('href', u); open.hidden = false; },
+      url: (u) => { waitEl = null; addr.hidden = false; addr.textContent = u.replace(/^https?:\/\//, ''); open.setAttribute('href', u); open.hidden = false; },
       code: (c) => code.set(c),
       needsPaste: () => { pasteRow.hidden = false; setTimeout(() => inp.focus(), 100); },
       done: () => finish('✓ 로그인이 끝났어요'),
@@ -376,7 +377,8 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       void paintTerminal();
       return;
     }
-    note(m + ' — [다시 시도] 를 눌러 보세요.');
+    if (waitEl) waitEl.hidden = true;
+    note(/다시 시도/.test(m) ? m : m + ' — [다시 시도] 를 눌러 보세요.');   // 서버의 글이 이미 그렇게 말하면 되풀이하지 않는다
   };
   const cardStalled = () => note('주소가 늦네요 — 조금 더 기다리시거나 [다시 시도] 를 눌러 보세요.');
 
@@ -437,7 +439,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     step(steps[1]!, code.row);   // 코드는 서버가 보낼 때만 보인다(codex · grok)
     if (shape === 'paste') { pasteShown = true; step(steps[2]!, pasteRow); }
     else if (steps[2]) step(steps[2]);
-    noteEl = el('span', { class: 'aiacct-note' });
+    noteEl = el('span', { class: 'aiacct-note' }); waitEl = wait;
     panel.replaceChildren(list,
       el('div', { class: 'aiacct-foot' },
         el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', onclick: () => { handle?.stop(); run(true); } }),
