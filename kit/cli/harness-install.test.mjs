@@ -298,7 +298,7 @@ test("H5 syncKit 이 «하네스 없이 진행» 에서 claude 로 바꿔치지 
 //  (상민 2026-12-14 «디폴트로 하네스 그냥 깔지말고, 가져오기에서 클로드 누르면 그때 클로드코드 깔게»)
 //  종전엔 안 골랐고 이 PC 에 AI 도구가 하나도 없으면 claude 를 깔았다 — 터미널 한 줄(`curl … | sh` → `lively setup`)이 Node · 명령어와 함께
 //  Claude Code 까지 깔던 길이다. 이제 AI 도구는 고른 것(`--harness` · LIVELY_INSTALL_HARNESS · 앱의 [연결])만 깐다.
-//  실제 설치 흐름(키트 · 이벤트 · 설치기 호출 · 서버 welcome 요청)은 lively.test.mjs ㉒ 가 픽스처 게이트웨이로 본다.
+//  실제 설치 흐름(키트 · 이벤트 · 설치기 호출 · 서버 welcome 요청)은 lively-profile-setup.test.mjs ㉒ 가 픽스처 게이트웨이로 본다.
 test("I1 ★ 안 골랐고 이 PC 에 AI 도구가 하나도 없어도 깔 것은 없다", () => {
   assert.deepEqual(M.planHarnessInstalls("", [], { known: KNOWN }).toInstall, [], "고르지 않은 설치 계획에 AI 도구가 들어 있다");
 });
