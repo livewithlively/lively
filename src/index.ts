@@ -448,6 +448,8 @@ await Promise.race([ensureInviteOnlyColumn(), new Promise((r) => setTimeout(r, 3
 
 // #6704 세션의 컴퓨터 옮기기 · 끊긴 컴퓨터 이어받기. 노드가 붙기 전에 이어야 첫 임대 갱신에 답한다.
 await import("./agent-runtime/execution-watch.js").then((m) => m.bindExecution()).catch((err) => logger.error({ err }, "[execution] 세션 이동을 잇지 못했다 — 옮기기와 이어받기는 닫혀 있다"));
+// #6827 격리 실행에서 혼자 사라진 세션을 그 자리에서 다시 연다. 노드가 붙기 전에 이어야 첫 목록부터 견준다. 잇지 못하면 중앙의 이어받기만 남는다.
+await import("./agent-runtime/reopen-in-place.js").then((m) => m.bindReopening()).catch((err) => logger.error({ err }, "[execution] 사라진 세션의 자동 다시 열기를 잇지 못했다"));
 // #6667 메신저 대화 · 실행 — 신원 · 메신저 · 실행 코어를 잇는다. 요청을 받기 전에 한다(agent-runtime/connect.ts 머리말). 잇지 못해도 부팅은 간다 — 대화 방식만 닫혀 있고 종전 경로는 그대로다.
 await import("./agent-runtime/connect.js").then((m) => m.connectAgentRuntime()).catch((err) => logger.error({ err }, "[agent-runtime] 대화 · 실행을 잇지 못했다 — 대화 방식은 닫혀 있다"));
 

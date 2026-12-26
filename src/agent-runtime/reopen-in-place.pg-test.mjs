@@ -1,0 +1,382 @@
+// #6827. 격리 실행은 붙어 있는데 그 안의 세션만 혼자 사라졌을 때. 가짜 게스트를 실제 접속 경로로 붙여, 언제 같은 번호로 다시 열고 언제 손대지
+// 않는지 본다. 실제 Postgres를 쓴다. 앞의 번호는 프로젝트 6827의 엣지 표다(V). N은 짜면서 더한 경우다.
+import assert from "node:assert/strict";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import express from "express";
+import { WebSocket } from "ws";
+if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
+process.env.ANTHROPIC_API_KEY??="시험"; // 중앙에 AI 로그인이 있다
+process.env.PUBLIC_URL??="http://127.0.0.1:1"; // 그 컴퓨터가 파일을 올릴 주소다. 가짜 컴퓨터는 올리지 않는다
+const D=new URL("../../dist",import.meta.url).href;
+const [{itemsPool},{setupNodeUpgrade,nodeRpc,nodeSessionGone,nodeSupports},{NODE_OPS,NODE_WS_PATH,PROTO_VER},watch,{banLease,leaseOf,revokeLease},{appendSessionLog},{bindReopening},{restoreKey,restoreSerial},{REOPENED},{registerTerminal},{takeOver},{boxes,deliverQueued},{registerGatewayCapabilities},{kickOutbox}]=
+  await Promise.all(["/db/client.js","/node/registry.js","/node/protocol.js","/agent-runtime/execution-watch.js","/agent-runtime/execution-lease.js","/v6/session-log-store.js",
+    "/agent-runtime/reopen-in-place.js","/terminal/restore-line.js","/agent-runtime/transfer-texts.js","/terminal/routes.js","/agent-runtime/transfer-control.js",
+    "/agent-runtime/box-live.js","/sessions/gateway-capabilities.js","/sessions/session-outbox.js"].map(f=>import(D+f)));
+
+const P="reopen-"+process.pid, folder="project/"+P, sql=(s,a=[])=>itemsPool.query(s,a), wait=ms=>new Promise(f=>setTimeout(f,ms)), sha=s=>createHash("sha256").update(s).digest("hex");
+const until=async(what,ok,ms=15_000)=>{ for (const end=Date.now()+ms;;await wait(50)) { const v=await ok(); if (v) return v; if (Date.now()>end) throw Error("오지 않는 상태: "+what); } };
+const nodes=[], sockets=[], mine="box-"+P+"%";
+const clean=async()=>{
+  for (const t of ["org_execution_lease","org_execution_transfer","org_execution_confirm","org_execution_effect"]) await sql(`DELETE FROM ${t} WHERE run_ref LIKE $1`,[mine]);
+  for (const t of ["session_log_chunk","session_log","session"]) await sql(`DELETE FROM ${t} WHERE node_id=ANY($1::text[])`,[nodes]);
+  await sql("DELETE FROM org_session_outbox WHERE session_id LIKE $1",[mine]); await sql("DELETE FROM org_node_session_map WHERE box_id LIKE $1",[mine]);
+  await sql("DELETE FROM org_session_trash WHERE owner=$1",[P]);
+  await sql("DELETE FROM org_session_state WHERE id LIKE $1",[mine]); await sql("DELETE FROM org_node_state WHERE node_id=ANY($1::text[])",[nodes]);
+  await sql("DELETE FROM org_node WHERE owner_member=$1",[P]); await sql("DELETE FROM auth_token WHERE user_id=$1",[P]);
+  await sql("DELETE FROM project WHERE folder=$1",[folder]); await sql("DELETE FROM org_member WHERE id=$1",[P]);
+};
+const app=express(); app.use(express.json());
+const server=createServer(app); setupNodeUpgrade(server);
+// 화면이 부르는 실제 라우트다. 인증만 가짜다.
+registerTerminal(app,server,{verifyAccessToken:async t=>({token:t,clientId:t,scopes:[],expiresAt:Math.floor(Date.now()/1000)+3600,extra:{userId:t,scopes:[],projects:[]}})});
+server.listen(0,"127.0.0.1"); await once(server,"listening");
+watch.bindExecution(); bindReopening();
+registerGatewayCapabilities({trackedSession:{at:watch.trackedAt,movedTo:watch.movedTo,leaving:watch.leaving,lost:watch.promptForLost,deliver:(id,node)=>deliverQueued(id,{kind:"node",id:node})}}); // index.ts와 같다
+
+/** 그 컴퓨터. rows가 지금 떠 있는 세션이고, push하면 목록을 올린다. 세션의 said에 적은 답을 먼저 쓴다. 답이 던지면 그 컴퓨터가 실패했다고 답한 것이다. */
+async function computer(id="guest-"+randomBytes(8).toString("hex")) {
+  const token="lvk_"+randomUUID().replaceAll("-",""), c={id,rows:new Map(),said:new Map(),heard:[],ws:null};
+  nodes.push(id);
+  await sql("INSERT INTO auth_token(token_hash,user_id,label,scopes) VALUES ($1,$2,$3,'[]')",[sha(token),P,"node:"+id]);
+  await sql("INSERT INTO org_node(id,name,owner_member,token_hash,guest) VALUES ($1,$1,$2,$3,$4::jsonb)",[id,P,sha(token),id.startsWith("guest-") ? JSON.stringify({state:"ready",at:new Date().toISOString()}) : null]);
+  const start=a=>{ const at=a.input.preissued.id; c.rows.set(at,shown(at)); c.push(); return {...shown(at),dir:"/다시/"+at}; };
+  const usual={gone:a=>!c.rows.has(a.id),list:()=>[...c.rows.values()],create:start,createAppSession:start,kill:a=>{ c.rows.delete(a.id); c.push(); return {}; },
+    observe:()=>({state:"running",at:Date.now()}),adopt:()=>({ok:true,marked:false,at:Date.now()}),stop:a=>{ c.rows.delete(a.session); c.push(); return {ok:true}; },
+    read:()=>({size:0,data:""}),prepareTransfer:()=>({ok:false,code:"too-long"})};
+  c.push=()=>c.ws.send(JSON.stringify({t:"state",sessions:[...c.rows.values()],res:null}));
+  c.attach=async()=>{
+    const ws=c.ws=new WebSocket(`ws://127.0.0.1:${server.address().port}${NODE_WS_PATH}`,{headers:{authorization:"Bearer "+token}}); sockets.push(ws);
+    ws.on("message",async raw=>{
+      const m=JSON.parse(String(raw)); if (m.t!=="req") return;
+      const op=m.op==="exec" ? m.args.op : m.op, at=m.op==="exec" ? m.args.session : m.args?.input?.preissued?.id ?? m.args?.id, f=c.said.get(at)?.[op] ?? usual[op];
+      c.heard.push({op,at,args:m.args});
+      try { ws.send(JSON.stringify({t:"res",id:m.id,ok:true,data:f ? await f(m.args) : {}})); } catch (e) { if (ws.readyState===1) ws.send(JSON.stringify({t:"res",id:m.id,ok:false,error:e.message})); }
+    });
+    await once(ws,"open");
+    // 로그인을 빌려주는 능력은 알리지 않는다. 시험을 돌리는 컴퓨터의 진짜 로그인을 읽지 않게 한다.
+    ws.send(JSON.stringify({t:"hello",ver:PROTO_VER,caps:NODE_OPS.filter(o=>o!=="lendLogin"),harnesses:["claude","codex"],platform:"linux"}));
+    await until("붙음",()=>nodeSupports(id,"exec")); c.push();
+  };
+  await c.attach();
+  return c;
+}
+const shown=(id,o={})=>({id,label:id,harness:"claude",dir:"/w",autoApprove:false,owner:P,owned:false,created:1,attached:false,invites:[],flags:{},projectId:0,agentState:"offline",...o});
+const idle=(o={})=>({phase:"idle",bg:0,wake:0,cron:0,harness:"claude",...o}), busy=(o={})=>idle({phase:"busy",...o});
+const set=(id,k,v)=>sql(`UPDATE org_session_state SET ${k}=$2 WHERE id=$1`,[id,v]);
+/** 그 컴퓨터에 있는 대화 원문. said에 넣는다. */
+const talk=(...rows)=>{ const b=Buffer.from(rows.map(r=>JSON.stringify(r)+"\n").join("")); return {read:a=>({size:b.length,data:b.subarray(a.offset,a.offset+a.len).toString("base64")})}; };
+const line=(type,text)=>({type,message:{role:type,content:[{type:"text",text}]}}), using={type:"assistant",message:{role:"assistant",content:[{type:"tool_use",id:"t",name:"Bash",input:{}}]}}, ended={type:"system",subtype:"turn_duration",durationMs:1};
+const cut=talk(line("user","긴 일"),line("user","[Request interrupted by user]"));
+/** 바빠서 원문을 끝내 주지 못하는 컴퓨터와, 두 번 못 주고 세 번째에 주는 컴퓨터. */
+const deaf={read:()=>{ throw Error("바쁩니다"); }}, later=o=>{ let n=0; return {read:a=>{ if (n++<2) throw Error("바쁩니다"); return o.read(a); }}; };
+
+let n=0;
+/** 그 컴퓨터에서 도는 세션. phase가 null이면 훅이 이 서버에 알린 것이 없다. cols는 행에 적을 값, seen은 목록에 실릴 값이다. */
+async function live(c,{phase=busy(),cols={},seen={},said={},recorded=true}={}) {
+  const id=`box-${P}-${++n}`, conv=randomUUID(), s={id,conv,c};
+  const v={owner:P,harness:"claude",node_id:c.id,claude_session_id:conv,root_key:"shared",subpath:folder,kind:"human",created:1,...cols};
+  if (v.owner) await sql(`INSERT INTO org_session_state(id,${Object.keys(v).join()}) VALUES ($1,${Object.keys(v).map((_,i)=>"$"+(i+2)).join()})`,[id,...Object.values(v)]);
+  if (recorded) await appendSessionLog({nodeId:c.id,sessionId:conv,atOffset:0,data:Buffer.from('{"type":"user"}\n'),harness:"claude",owner:P});
+  c.said.set(id,said); c.rows.set(id,shown(id,{harness:v.harness,...seen})); c.push();
+  await until("목록에 오름",()=>nodeSessionGone(c.id,id).then(x=>x===false));
+  // 턴이 끝났다는 보고는 중앙에 확정하느라 오래 걸린다. 임대에 그 단계가 적힌 데까지만 기다린다.
+  if (phase) { const p={...phase,harness:v.harness}; await Promise.race([watch.onPhase(id,p),until("단계",async()=>(await leaseOf(id))?.state.phase===p.phase)]); }
+  return s;
+}
+const vanish=s=>{ s.c.rows.delete(s.id); s.c.push(); };
+const heard=(s,op)=>s.c.heard.filter(h=>h.op===op && h.at===s.id);
+const state=async s=>(await sql("SELECT *,end_note->>'why' AS why FROM org_session_state WHERE id=$1",[s.id])).rows[0];
+const box=async s=>(await sql("SELECT text,status FROM org_session_outbox WHERE session_id=$1 ORDER BY seq,id",[s.id])).rows;
+/** 입력함의 말이 다 닿기를 기다려, 닿은 차례대로 댄다. */
+const reached=async s=>{ const rows=()=>sql("SELECT text,status FROM org_session_outbox WHERE session_id=$1 ORDER BY delivered_at",[s.id]).then(r=>r.rows); await until("다 닿음",async()=>(await rows()).every(r=>r.status==="delivered")); return (await rows()).map(r=>r.text); };
+const reopened=async s=>{ await until("다시 엶",()=>heard(s,"create").length); await until("안내가 닿음",async()=>(await box(s)).some(r=>r.text.startsWith(REOPENED) && r.status==="delivered")); };
+/** 다시 열지 않은 것을 본다. 그 컴퓨터가 올린 목록을 서버가 다 읽고, 다시 열지 정하는 일도 끝난 다음이다. 같은 줄의 뒤에 서서 기다린다. why는 적힌 까닭이다. */
+const left=async(s,why)=>{ await nodeRpc(s.c.id,"list",{}).catch(()=>null); await restoreSerial.run(restoreKey(s.id),async()=>undefined); assert.equal(heard(s,"create").length,0,"다시 열지 않는다"); assert.equal((await state(s))?.why ?? null,why); assert.equal((await box(s)).filter(r=>r.text.startsWith(REOPENED) && r.status!=="sent").length,0,"안내도 없다"); };
+/** 열었다가 되돌린 것을 본다. 새로 연 것을 끄고 이으라고 하지 않는다. 구운 토큰은 그 세션이 끝난 것일 때만 거둔다. */
+const undone=async(s,{tokens=0}={})=>{
+  await until("엶",()=>heard(s,"create").length); await until("끔",()=>heard(s,"kill").length); await restoreSerial.run(restoreKey(s.id),async()=>undefined);
+  assert.ok(!s.c.rows.has(s.id),"새로 연 것을 끈다"); assert.deepEqual((await box(s)).filter(r=>r.text.startsWith(REOPENED)),[],"이으라고 하지 않는다");
+  assert.equal((await sql("SELECT 1 FROM auth_token WHERE label LIKE $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now()+interval '1 hour')",["%"+s.id])).rowCount>0,tokens>0,"구운 토큰");
+};
+/** 서버가 그 컴퓨터의 목록을 여기까지 다 읽었다. */
+const seenBy=c=>nodeRpc(c.id,"list",{});
+/** 사람이 화면에서 누르는 것. */
+const press=async(method,at,body)=>{
+  const r=await fetch(`http://127.0.0.1:${server.address().port}/api/ui/terminal/${at}`,{method,headers:{authorization:"Bearer "+P,"content-type":"application/json"},...(body ? {body:JSON.stringify(body)} : {})}), said=await r.json().catch(()=>({}));
+  assert.equal(r.status,200,JSON.stringify(said)); return said;
+};
+const shelve=s=>press("DELETE",`sessions/${s.id}?node=${s.c.id}&reclaim=1`);
+const toss=async s=>assert.deepEqual((await press("POST","session-trash",{op:"trash",ids:[s.id]})).skipped,[]);
+/** 사람이 끝냈거나 버린 세션이다. 끝낸 것은 임대를 거두고, 버린 것은 남아 있어도 중앙이 이어받지 않는다. */
+const unheld=async s=>{ const l=await leaseOf(s.id); if (l && !l.revoked) await rests(s); };
+/** 다시 할 일이 없는 세션이다. 임대가 끝나도 중앙이 이어받지 않는다. */
+const rests=async s=>{ await sql("UPDATE org_execution_lease SET lease_until=now()-interval '1 minute' WHERE run_ref=$1",[s.id]); assert.equal(await takeOver(await leaseOf(s.id)),"idle","중앙이 그 일을 이어받으려 한다"); };
+/** 다시 열려다 실패해 까닭이 적혔다. */
+const lost2=s=>until("까닭",async()=>(await state(s)).why==="lost").then(()=>restoreSerial.run(restoreKey(s.id),async()=>undefined));
+const lost=(s,ms)=>until("까닭",async()=>(await state(s)).why==="lost",ms).then(()=>left(s,"lost"));
+/** 중앙으로 옮기는 중이다. */
+const move=async(s,stage="fenced")=>{
+  const id=randomUUID(), from=await boxes.resolve(s.id), to={...from,attempt:"다음",place:{kind:"central"}}, seat={id,attempt:to.attempt,place:to.place,expiresAt:Date.now()+600_000};
+  await sql("INSERT INTO org_execution_transfer(move_id,run_ref,from_attempt,to_attempt,stage,payload) VALUES ($1,$2,$3,$4,$5,$6::jsonb)",[id,s.id,from.attempt,to.attempt,stage,JSON.stringify({id,stage,from,to,seat,request:{tools:[]},created:Date.now()})]);
+};
+const told=(s,ago)=>sql("INSERT INTO org_session_outbox(session_id,seq,text,status,created_at) VALUES ($1,(SELECT COALESCE(MAX(seq),0)+1 FROM org_session_outbox WHERE session_id=$1),$2,'sent',now()-$3::interval)",[s.id,REOPENED+" 앞서",ago]);
+
+let failed=0, hook=false;
+const only=process.env.ONLY?.split(","), tests=[], test=(name,f)=>{ if (!only || only.includes(name.split(" ")[0])) tests.push({name,f}); };
+const run=async({name,f})=>{ try { await f(); console.log("ok "+name); } catch (e) { failed++; console.error("not ok "+name+"\n   "+String(e?.message ?? e).split("\n").slice(0,6).join("\n   ")); } };
+try {
+  await clean(); await sql("INSERT INTO org_member(id,display_name) VALUES ($1,$1)",[P]); await sql("INSERT INTO project(name,folder) VALUES ($1,$2)",[P,folder]);
+  hook=(await sql("INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled) VALUES ('session-log-capture','기록','Stop','all','x','x',true) ON CONFLICT DO NOTHING RETURNING id")).rowCount>0;
+  const g=await computer(), pc=await computer(P+"-mac");
+  test("V1 일하던 중 사라지면 같은 번호로 다시 열고 이으라고 한 번 말한다",async()=>{
+    const s=await live(g); assert.ok(await leaseOf(s.id)); vanish(s); await reopened(s); await wait(2_500);
+    const [made,...more]=heard(s,"create"); assert.equal(more.length,0,"한 번만 연다"); assert.equal(made.args.input.preissued.id,s.id); assert.equal(made.args.input.resume,s.conv);
+    assert.ok(made.args.input.preissued.hookToken,"훅이 쓸 토큰을 새로 굽는다"); assert.equal(made.args.input.subpath,folder); assert.deepEqual((await box(s)).map(r=>r.status),["delivered"]);
+    const now=await state(s); assert.equal(now.why,null); assert.equal(now.node_id,g.id); assert.equal(now.dir,"/다시/"+s.id); assert.equal(now.claude_session_id,s.conv);
+  });
+  test("V2 쉬던 중 사라지면 열지 않고 까닭만 적는다",async()=>{ const s=await live(g,{phase:idle()}); vanish(s); await lost(s); });
+  test("V2b 턴은 끝났어도 AI가 기다리는 작업이 남았으면 연다. 띄워 둔 서버뿐이면 열지 않는다",async()=>{
+    const [a,b]=await Promise.all([live(g,{phase:idle({bg:1})}),live(g,{phase:idle({bg:1,waits:false})})]); vanish(a); vanish(b); await Promise.all([reopened(a),lost(b)]);
+  });
+  test("V3 라이블리가 끄라고 보낸 것이면 열지 않고 아무것도 적지 않는다. 끝낸 것도 옮긴 것도 같다",async()=>{
+    const [a,b]=await Promise.all([live(g),live(g)]); // 끈 쪽은 노드의 답을 받은 다음에 행을 고친다. 목록이 먼저 온다.
+    await nodeRpc(g.id,"kill",{user:{userId:P},id:a.id}); await nodeRpc(g.id,"exec",{op:"stop",session:b.id}); await Promise.all([left(a,null),left(b,null)]);
+  });
+  test("V3c 사라진 것을 안 다음에라도 끄라고 했으면 열지 않는다",async()=>{ const s=await live(g); vanish(s); await wait(300); await nodeRpc(g.id,"kill",{user:{userId:P},id:s.id}); await left(s,null); });
+  test("V3b 끄라고 한 세션이 같은 번호로 다시 왔다가 혼자 사라지면 연다",async()=>{
+    const s=await live(g); await nodeRpc(g.id,"kill",{user:{userId:P},id:s.id}); await wait(300); g.rows.set(s.id,shown(s.id)); g.push(); await wait(300); vanish(s); await reopened(s);
+  });
+  test("V3d 사양을 바꿔 같은 번호로 다시 연 뒤에 혼자 사라지면 연다. 앞서 끄라고 한 것은 지난 판의 일이다",async()=>{
+    const s=await live(g,{said:{stop:()=>({ok:true}),start:()=>({state:"running"})}}); // 목록은 그 사이를 보지 못했다
+    await nodeRpc(g.id,"exec",{op:"stop",session:s.id}); await nodeRpc(g.id,"exec",{op:"start",session:s.id}); vanish(s); await reopened(s);
+  });
+  test("V4 하네스가 스스로 정상으로 끝난 것이면 열지 않는다",async()=>{
+    const [a,b]=await Promise.all([live(g),live(g)]); await set(a.id,"exited_at",new Date()); await set(b.id,"end_note",{v:1,why:"harness_exit",at:1}); vanish(a); vanish(b); await Promise.all([left(a,null),left(b,"harness_exit")]); await rests(b);
+  });
+  test("V5 일하던 하네스가 오류로 끝났으면 연다",async()=>{ const s=await live(g); await set(s.id,"end_note",{v:1,why:"harness_crash",at:1,code:137}); vanish(s); await reopened(s); assert.equal((await state(s)).why,null); });
+  test("V5b 오류로 끝난 하네스가 까닭을 알리는 사이 셸만 남은 모습이 목록에 올랐어도 연다",async()=>{ const s=await live(g,{seen:{agentState:"exited"}}); await set(s.id,"end_note",{v:1,why:"harness_crash",at:1,code:137}); vanish(s); await reopened(s); });
+  test("V6 뜨자마자 끝난 것이면 열지 않는다",async()=>{ const s=await live(g); await set(s.id,"end_note",{v:1,why:"launch_fail",at:1,prov:true}); vanish(s); await left(s,"launch_fail"); });
+  test("V7 그 컴퓨터가 아직 있다고 하거나 답하지 못하면 열지도 적지도 않는다",async()=>{
+    const [a,b]=await Promise.all([live(g,{said:{gone:()=>false}}),live(g,{said:{gone:()=>{ throw Error("바쁩니다"); }}})]); vanish(a); vanish(b); await Promise.all([left(a,null),left(b,null)]); assert.ok(heard(b,"gone").length>1,"한 번 답하지 못했다고 그만두지 않는다");
+  });
+  test("V8 격리 실행이 아닌 컴퓨터의 세션은 전과 같다",async()=>{ const s=await live(pc); vanish(s); await left(s,null); });
+  test("V9 행이 다른 자리를 가리키거나, 옮기는 중이거나, 이어진 세션이 있거나, 행이 없으면 열지 않는다",async()=>{
+    const [a,b,c,d]=await Promise.all([live(g),live(g),live(g),live(g)]);
+    await set(a.id,"node_id",pc.id); await set(b.id,"superseded_by","box-다음"); await sql("DELETE FROM org_session_state WHERE id=$1",[c.id]);
+    await move(d);
+    for (const s of [a,b,c,d]) vanish(s); await Promise.all([left(a,null),left(b,null),left(c,null),left(d,null)]);
+  });
+  test("V10 끊겼다가 다시 붙은 뒤의 첫 목록에서 빠진 것은 사라진 것으로 보지 않는다",async()=>{
+    const c=await computer(), s=await live(c); c.ws.terminate(); await until("끊김",()=>!nodeSupports(c.id,"exec")); c.rows.delete(s.id); await c.attach(); c.push(); await left(s,null);
+  });
+  test("V11 한 시간에 두 번까지만 연다",async()=>{
+    const [a,b,c]=await Promise.all([live(g),live(g),live(g)]); await told(a,"10 minutes"); for (const ago of ["10 minutes","50 minutes"]) await told(b,ago); for (const ago of ["61 minutes","2 hours","10 minutes"]) await told(c,ago);
+    for (const s of [a,b,c]) vanish(s); await Promise.all([reopened(a),lost(b),reopened(c)]);
+  });
+  test("V12 다시 열지 못하면 까닭을 적고 임대를 남겨 중앙이 이어받게 한다",async()=>{
+    const s=await live(g,{said:{create:()=>{ throw Error("메모리가 모자랍니다"); }}}); vanish(s); await until("까닭",async()=>(await state(s)).why==="lost"); assert.equal(heard(s,"create").length,1,"거듭 열지 않는다");
+    const l=await leaseOf(s.id); assert.ok(l && !l.revoked); assert.equal(l.state.phase,"busy"); assert.deepEqual(await box(s),[]); await wait(500); assert.equal((await sql("SELECT 1 FROM auth_token WHERE label LIKE $1 AND revoked_at IS NULL",["%"+s.id])).rowCount,0,"구운 토큰을 거둔다");
+  });
+  test("V13 대화 번호를 모르면 열지 않는다",async()=>{ const s=await live(g,{cols:{claude_session_id:null}}); vanish(s); await lost(s); });
+  test("V14 먼저 줄을 선 복원이 살렸으면 열지 않고, 뒤에 선 복원은 이미 살아난 세션을 본다",async()=>{
+    const [a,b]=await Promise.all([live(g),live(g)]);
+    const person=restoreSerial.run(restoreKey(a.id),async()=>{ await wait(1_000); await set(a.id,"superseded_by","box-사람이-연-것"); }); vanish(a);
+    vanish(b); await until("알아챔",()=>nodeSessionGone(g.id,b.id)); const later=restoreSerial.run(restoreKey(b.id),()=>nodeSessionGone(g.id,b.id));
+    await person; await Promise.all([left(a,null),later.then(x=>assert.equal(x,false,"뒤에 선 복원은 살아 있다는 답을 듣는다")),reopened(b)]); assert.equal(heard(b,"create").length,1);
+  });
+  test("V17 사람이 연 종류가 아니면 열지 않는다",async()=>{ const all=await Promise.all(["task","auxiliary","managed"].map(kind=>live(g,{cols:{kind}}))); all.forEach(vanish); await Promise.all(all.map(s=>left(s,null))); });
+  test("V19 밀린 말이 있으면 안내가 먼저 닿고 그다음에 밀린 말이 닿는다. 쉬던 세션도 밀린 말이 있으면 연다",async()=>{
+    const both=await Promise.all([live(g),live(g,{phase:idle()})]); for (const s of both) await sql("INSERT INTO org_session_outbox(session_id,seq,text) VALUES ($1,7,'밀린 말')",[s.id]);
+    for (const s of both) vanish(s); await Promise.all(both.map(reopened));
+    for (const s of both) { const [first,...rest]=await reached(s); assert.ok(first.startsWith(REOPENED)); assert.deepEqual(rest,["밀린 말"]); }
+  });
+  test("V20 다시 연 뒤에는 앞의 임대가 남지 않고, 다음 단계 보고가 새로 맡긴다",async()=>{
+    const s=await live(g), was=await leaseOf(s.id); vanish(s); await reopened(s); assert.equal(await leaseOf(s.id),null); await watch.onPhase(s.id,busy()); const l=await leaseOf(s.id); assert.ok(l && l.renewedAt>was.renewedAt); assert.equal(l.attempt,s.id);
+    assert.equal((await sql("SELECT 1 FROM org_execution_transfer WHERE run_ref=$1",[s.id])).rowCount,0,"중앙이 이어받지 않는다");
+  });
+  test("N1 여는 사이에 사람이 끝내면 새로 연 것을 끈다. 지운 것도 같다",async()=>{
+    const open=s=>a=>{ const at=a.input.preissued.id; g.rows.set(at,shown(at)); g.push(); return {...shown(at)}; };
+    const a=await live(g), b=await live(g); g.said.set(a.id,{create:async x=>{ await set(a.id,"end_note",{v:1,why:"stop",at:1}); return open()(x); }}); g.said.set(b.id,{create:async x=>{ await sql("DELETE FROM org_session_state WHERE id=$1",[b.id]); return open()(x); }});
+    vanish(a); vanish(b); for (const s of [a,b]) await undone(s); assert.equal((await state(a)).why,"stop");
+  });
+  test("N2 다른 번호로 뜨면 그것을 끄고 실패로 본다",async()=>{
+    const s=await live(g), other=`box-${P}-other`; g.said.set(s.id,{create:()=>{ g.rows.set(other,shown(other)); g.push(); return shown(other); }}); vanish(s); await until("까닭",async()=>(await state(s)).why==="lost"); assert.ok(g.heard.some(h=>h.op==="kill" && h.at===other)); assert.deepEqual(await box(s),[]);
+  });
+  test("N3 답만 잃고 떠 있으면 연 것으로 본다",async()=>{ const s=await live(g); g.said.set(s.id,{create:()=>{ g.rows.set(s.id,shown(s.id)); g.push(); throw Error("node-rpc-timeout"); }}); vanish(s); await reopened(s); assert.equal((await state(s)).why,null); });
+  test("N4 여는 사이에 끊기면 아무것도 적지 않고 임대를 남긴다. 중앙이 이어받는다. 떴다고 답하고 목록에 오르기 전에 끊겨도 같다",async()=>{
+    await Promise.all([0,300].map(async ms=>{
+      const c=await computer(), s=await live(c); c.said.set(s.id,{create:async()=>{ if (ms) setTimeout(()=>c.ws.terminate(),ms); else c.ws.terminate(); return shown(s.id); }}); vanish(s); await until("엶",()=>heard(s,"create").length); await wait(ms ? 9_000 : 3_000);
+      assert.equal((await state(s)).why,null); const l=await leaseOf(s.id); assert.ok(l && !l.revoked); assert.deepEqual(await box(s),[]);
+    }));
+  });
+  test("N5 사람이 턴을 멈춘 뒤였으면 그 일을 다시 시키지 않는다",async()=>{
+    const s=await live(g,{said:cut}); vanish(s); await lost(s); await rests(s);
+  });
+  test("N6 하네스가 이미 끝나 셸만 남아 있던 것이면 열지 않는다",async()=>{ const s=await live(g,{seen:{agentState:"exited"}}); vanish(s); await left(s,null); await rests(s); });
+  test("N7 중앙이 이미 거둔 임대면 열지도 까닭을 적지도 않는다. 쉬던 세션도 같다",async()=>{
+    const [a,b]=await Promise.all([live(g),live(g,{phase:idle()})]); for (const s of [a,b]) { assert.ok(await leaseOf(s.id)); await revokeLease(itemsPool,{run:s.id,attempt:s.id,place:{kind:"node",id:g.id}}); vanish(s); } await Promise.all([left(a,null),left(b,null)]);
+  });
+  test("N8 이 서버가 다시 떠 훅에게 들은 것이 없으면 그 컴퓨터의 목록으로 안다. 아무 말도 없으면 열지 않는다",async()=>{
+    const now=Math.floor(Date.now()/1000), [a,b,c]=await Promise.all([live(g,{phase:null,seen:{lastReport:{phase:"busy",at:now}}}),live(g,{phase:null,seen:{lastReport:{phase:"idle",at:now,bg:0,wake:0,cron:0}}}),live(g,{phase:null})]);
+    for (const s of [a,b,c]) vanish(s); await Promise.all([reopened(a),lost(b),lost(c)]);
+  });
+  test("N9 오래 걸려도 여는 동안 임대가 끝나지 않는다",async()=>{
+    const s=await live(g); let at=null; g.said.set(s.id,{create:async()=>{ at=(await leaseOf(s.id)).leaseUntil-Date.now(); g.rows.set(s.id,shown(s.id)); g.push(); return shown(s.id); }});
+    await sql("UPDATE org_execution_lease SET lease_until=now()+interval '3 seconds' WHERE run_ref=$1",[s.id]); vanish(s); await reopened(s); assert.ok(at>50_000,"여는 때 남은 임대: "+at);
+  });
+  test("N10 codex는 대화에 적힌 모델로 이어 연다",async()=>{ const s=await live(g,{cols:{harness:"codex",flags:{"--model":"옛 모델","--sandbox":"x"}},recorded:false}); vanish(s); await reopened(s); assert.deepEqual(heard(s,"create")[0].args.input.flags,{"--sandbox":"x"}); });
+  test("N11 기록은 남아도 이어 열 줄 모르는 AI는 까닭만 적는다",async()=>{ const s=await live(g,{cols:{harness:"antigravity"},recorded:false}); vanish(s); await lost(s); });
+  test("N12 여럿이 한꺼번에 사라져도 저마다 한 번씩 연다",async()=>{ const c=await computer(), all=await Promise.all([live(c),live(c),live(c)]); c.rows.clear(); c.push(); await Promise.all(all.map(reopened)); for (const s of all) assert.equal(heard(s,"create").length,1); });
+  const crash=s=>set(s.id,"end_note",{v:1,why:"harness_crash",at:1,code:137});
+  /** 뜨는 사이에 일이 생긴다. */
+  const meanwhile=(s,f)=>g.said.set(s.id,{create:async a=>{ await f(s); const at=a.input.preissued.id; g.rows.set(at,shown(at)); g.push(); return shown(at); }});
+  for (const [what,act] of [["보관하면",shelve],["휴지통에 넣으면",toss]]) test(`N13 오류로 끝난 세션을 다시 여는 사이에 사람이 ${what} 열지 않고, 이미 떴으면 끈다. 맡긴 임대가 없는 세션도 같다`,async()=>{
+    const bare={phase:null,seen:{lastReport:{phase:"busy",at:Math.floor(Date.now()/1000)}}}, all=await Promise.all([live(g),live(g),live(g,bare),live(g,bare)]), [a,b,c,d]=all;
+    await Promise.all(all.map(crash)); for (const s of [b,d]) meanwhile(s,act); for (const s of all) vanish(s); await seenBy(g); await Promise.all([a,c].map(act));
+    await Promise.all([left(a,"harness_crash"),undone(b),left(c,"harness_crash"),undone(d)]); await Promise.all(all.map(unheld));
+  });
+  for (const [what,act] of [["보관하면",shelve],["휴지통에 넣으면",toss]]) test(`N18 까닭이 이미 적힌 세션을 사람이 ${what} 중앙도 이어받지 않는다`,async()=>{
+    const s=await live(g,{said:{create:()=>{ throw Error("메모리가 모자랍니다"); }}}); vanish(s); await lost2(s); assert.equal((await leaseOf(s.id))?.revoked,false); await act(s); await unheld(s);
+    if (act===shelve) { const mac=await live(pc); await crash(mac); await act(mac); await unheld(mac); }
+  });
+  test("N14 여는 사이에 옮기기가 시작되면 새로 연 것을 끄고 그 이동에 맡긴다",async()=>{
+    const s=await live(g); meanwhile(s,()=>move(s)); vanish(s); await undone(s,{tokens:1}); assert.equal((await state(s)).why,null);
+  });
+  test("N15 여는 사이에 끄라고 한 것은, 그 컴퓨터의 목록에서 그 까닭으로 빠진 다음에도 잊지 않는다",async()=>{
+    const s=await live(g); g.said.set(s.id,{create:async()=>{ g.rows.set(s.id,shown(s.id)); g.push(); await seenBy(g); await nodeRpc(g.id,"kill",{user:{userId:P},id:s.id}); await seenBy(g); return shown(s.id); }}); vanish(s); await undone(s);
+  });
+  test("N16 끝을 알리지 않는 판은 사람이 끝낸 것과 가를 수 없다. 까닭을 적지 않는다",async()=>{
+    const all=await Promise.all(["shell","opencode"].map(harness=>live(g,{cols:{harness},recorded:false,phase:null}))); all.forEach(vanish); await Promise.all(all.map(s=>left(s,null)));
+  });
+  test("N17 AI가 일하는 사이에 보내 하네스의 줄에 서 있던 말은 다시 전한다. 안내 다음이고 밀린 말보다 먼저다",async()=>{
+    const op=(operation,content)=>({type:"queue-operation",operation,content});
+    const s=await live(g,{said:talk(op("enqueue","읽은 말"),op("enqueue","첫째 말"),op("remove","읽은 말"),op("enqueue","둘째 말"))}); await sql("INSERT INTO org_session_outbox(session_id,seq,text) VALUES ($1,7,'밀린 말')",[s.id]);
+    vanish(s); await reopened(s); const [first,...rest]=await reached(s); assert.ok(first.startsWith(REOPENED)); assert.deepEqual(rest,["첫째 말","둘째 말","밀린 말"]);
+  });
+  test("N19 턴이 끝난 것을 그 컴퓨터의 목록만 알고 임대에는 일하는 중으로 남았어도, 열지 않고 중앙도 이어받지 않는다",async()=>{
+    const s=await live(g,{seen:{lastReport:{phase:"idle",at:Math.floor(Date.now()/1000)+60,bg:0,wake:0,cron:0}}}); assert.equal((await leaseOf(s.id)).state.phase,"busy"); vanish(s); await lost(s); await rests(s);
+  });
+  test("N20 뜨자마자 끝났거나 앞서 다시 열지 못한 세션에 하던 일이 남았으면 중앙이 이어받게 둔다",async()=>{
+    const [a,b]=await Promise.all([live(g),live(g)]); await set(a.id,"end_note",{v:1,why:"launch_fail",at:1,prov:true}); await set(b.id,"end_note",{v:1,why:"lost",at:1}); vanish(a); vanish(b);
+    await Promise.all([left(a,"launch_fail"),left(b,"lost")]); for (const s of [a,b]) assert.equal((await leaseOf(s.id)).state.resting,false);
+  });
+  test("N21 다시 연 다음 말을 전하다 실패해도, 남은 말은 밀린 말을 살피는 정비가 그 컴퓨터로 마저 전한다",async()=>{
+    const s=await live(g); let down=true; g.said.set(s.id,{sendKeys:()=>{ if (down) throw Error("바쁩니다"); return {}; }}); await sql("INSERT INTO org_session_outbox(session_id,seq,text) VALUES ($1,7,'밀린 말')",[s.id]);
+    vanish(s); await until("한 번 실패함",async()=>(await box(s)).map(r=>r.status).join()==="sent,queued"); assert.equal(await leaseOf(s.id),null,"맡긴 임대가 없어 이어받기의 정비는 이 세션을 보지 않는다");
+    down=false; kickOutbox(s.id); await until("마저 닿음",async()=>(await box(s))[1].status==="delivered"); assert.equal(heard(s,"sendKeys").at(-1).args.text,"밀린 말");
+  });
+  test("N22 접은 이동이 남긴 거둔 임대는 이 세션의 실행권이 아니다. 그것이 있어도 다시 연다",async()=>{
+    const all=await Promise.all([pc,g].map(async to=>{ const s=await live(g,{phase:null,seen:{lastReport:{phase:"busy",at:Math.floor(Date.now()/1000)}}}); await banLease({run:s.id,attempt:"접은-시도-"+s.id,place:{kind:"node",id:to.id}}); assert.ok((await leaseOf(s.id)).revoked); return s; }));
+    all.forEach(vanish); await Promise.all(all.map(reopened));
+  });
+  test("N23 원문을 한두 번 읽지 못했다고 사람이 멈춘 일을 다시 시키지 않는다. 끝내 읽지 못하면 들은 말을 따른다",async()=>{
+    const [a,b]=await Promise.all([live(g),live(g)]);
+    g.said.set(a.id,later(cut)); g.said.set(b.id,deaf);
+    vanish(a); vanish(b); await Promise.all([lost(a,30_000).then(()=>rests(a)),until("다시 엶",()=>heard(b,"create").length,30_000)]);
+  });
+  test("N24 다시 돈다고 적기 직전에 사람이 끝내도 끝냈다는 것이 남고, 새로 연 것을 끈다",async()=>{
+    const s=await live(g), c=await itemsPool.connect(); meanwhile(s,async()=>{ await c.query("BEGIN"); await c.query("SELECT 1 FROM org_session_state WHERE id=$1 FOR UPDATE",[s.id]); }); vanish(s);
+    try {
+      await until("적으려 함",async()=>(await sql("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%claude_session_id=COALESCE%'")).rowCount);
+      await c.query("UPDATE org_session_state SET end_note='{\"v\":1,\"why\":\"stop\",\"at\":1}' WHERE id=$1",[s.id]); await c.query("COMMIT");
+    } finally { c.release(); }
+    await undone(s); assert.equal((await state(s)).why,"stop");
+  });
+  const open=talk(line("user","앞의 일"),line("assistant","했다"),ended,line("user","긴 일"),using), over=talk(line("user","긴 일"),using,line("assistant","했다"),ended);
+  /** 훅이 이 서버에 단계를 알린다. ms를 주면 그만큼만 기다리고 끊는다. */
+  const report=(s,state,ms)=>fetch(`http://127.0.0.1:${server.address().port}/api/ui/terminal/sessions/${s.id}/active`,{method:"POST",headers:{authorization:"Bearer "+P,"content-type":"application/json"},body:JSON.stringify({state,harness:"claude",...(state==="idle" ? {bg:0,wake:0,cron:0} : {})}),...(ms ? {signal:AbortSignal.timeout(ms)} : {})}).then(r=>r.status,()=>"끊음");
+  test("N25 새 일을 시작했다는 보고를 듣지 못해 쉬는 중으로 알았어도, 원문에 끝나지 않은 턴이 있으면 연다",async()=>{
+    const all=await Promise.all([live(g,{phase:idle(),said:open}),live(g,{phase:idle({bg:1,waits:false}),said:open}),live(g,{phase:idle(),said:later(open)}),live(g,{phase:null,said:open})]); all.forEach(vanish); await Promise.all(all.map(reopened));
+  });
+  test("N26 쉬는 중으로 알았고 원문의 턴도 끝났으면 열지 않는다. 사람이 멈춘 턴도, 원문을 끝내 읽지 못한 세션도 같다",async()=>{
+    const all=await Promise.all([over,cut,deaf].map(said=>live(g,{phase:idle(),said}))); all.forEach(vanish); await Promise.all(all.map(s=>lost(s,30_000))); for (const s of all) await rests(s);
+  });
+  test("N27 훅이 답을 기다리다 끊은 보고도 듣는다. 그 보고를 늦게 다뤄도 뒤에 온 보고를 덮지 않는다",async()=>{
+    const slow=a=>a.state==="busy" ? wait(900).then(()=>({})) : {}, [a,b]=await Promise.all([live(g,{phase:idle(),said:{markActive:slow}}),live(g,{phase:idle(),said:{markActive:slow}})]);
+    assert.deepEqual(await Promise.all([a,b].map(s=>report(s,"busy",300))),["끊음","끊음"]); assert.equal(await report(b,"idle"),200); await until("들음",()=>watch.lastHeard(a.id)?.phase==="busy",5_000);
+    await wait(500); assert.equal(watch.lastHeard(b.id).phase,"idle","먼저 보낸 보고가 나중 것을 덮었다"); vanish(a); vanish(b); await Promise.all([reopened(a),lost(b)]);
+  });
+  const before=[line("user","앞의 일"),line("assistant","했다"),ended], word=(text="취소한 일")=>({...line("user",text),uuid:randomUUID()}), sent=[{type:"attachment"},{type:"api-request"}]; // 답이 나오기 전에 취소한 원문은 여기서 끝난다(클로드 2.1.357 실측)
+  test("N28 답이 나오기 전에 취소한 말은 이어서 시키지 않는다. 하네스가 알리지도 원문에 적지도 않으므로 멈추기를 누른 것으로 안다",async()=>{
+    const w=word(), said=talk(...before,w,...sent), [a,b,c,d]=await Promise.all([live(g,{said}),live(g,{said,recorded:false}),live(g,{said,phase:null}),live(pc,{said,recorded:false})]);
+    await sql("INSERT INTO org_session_outbox(session_id,seq,text,status,delivered_at) VALUES ($1,1,'취소한 일','delivered',now())",[a.id]);
+    await Promise.all([a,b,d].map(s=>watch.stopPressed(s.id))); const l=(await leaseOf(a.id)).state; assert.equal(await leaseOf(b.id),null); assert.equal(heard(d,"read").length,0,"다시 열 세션도 이어받을 세션도 아니면 원문을 읽지 않는다");
+    assert.deepEqual([l.resting,l.cancelled,l.confirmHeld ?? null,l.dropped ?? null],[true,w.uuid,null,null],"확정할 턴이 아니다. 잘못 보았을 수도 있어 그 말을 버리지는 않는다");
+    await watch.onPhase(b.id,idle()); // 한참 쉬었다고 뒤늦게 알려 온다
+    await watch.holdForMove(await boxes.resolve(c.id)); await sql("UPDATE org_execution_lease SET state=state||$2 WHERE run_ref=$1",[c.id,JSON.stringify(l)]); assert.equal(watch.lastHeard(c.id),null,"그 뒤에 서버가 다시 떴다");
+    for (const s of [a,b,c]) vanish(s); await Promise.all([a,b,c].map(s=>lost(s))); await rests(a); await rests(c);
+  });
+  test("N34 멈추기를 눌렀어도 그 말이 돌고 있거나 새로 시킨 일이면 다시 연다",async()=>{
+    const w=word(), again=word(), told=(s,...rows)=>g.said.set(s.id,talk(...before,...rows)), op=(operation,content)=>({type:"queue-operation",operation,content}), next=word("줄 선 말");
+    const [other,resent,queued,twice]=await Promise.all([[w],[w],[using,op("enqueue","줄 선 말"),line("user","[Request interrupted by user]"),op("dequeue"),next],[w]].map(rows=>live(g,{recorded:false,said:talk(...before,...rows)})));
+    const hits=[other,resent,queued,twice].map(s=>watch.stopPressed(s.id)); await wait(300); hits.push(watch.stopPressed(twice.id)); await wait(2_700); told(twice,w,again);
+    await Promise.all(hits); told(other,w,using); told(resent,w,again); // 메뉴를 닫으려고 누른 것이었다 · 고쳐서 다시 보냈는데 그 보고를 듣지 못했다 · 멈추자 줄 서 있던 말이 돈다 · 두 번 누르고 곧바로 다시 보냈다
+    for (const s of [other,resent,queued,twice]) vanish(s); await Promise.all([other,resent,queued,twice].map(reopened));
+  });
+  test("N35 취소한 것을 서버가 잊었어도, 답 없이 오래 남은 말은 취소하고 두고 간 것으로 보고 다시 시키지 않는다",async()=>{
+    // 취소를 적어 두는 데는 서버의 기억이다. 서버가 다시 뜨면 그 말을 시작했다는 보고만 그 컴퓨터에 남는다.
+    const ago=min=>new Date(Date.now()-min*60_000).toISOString(), busyAt=min=>({lastReport:{phase:"busy",at:Math.floor(Date.now()/1000)-min*60}});
+    const at=(min,seen,...rows)=>live(g,{phase:null,recorded:false,seen,said:talk(...before,{...word(),timestamp:ago(min)},...rows)});
+    const [told,silent,recent,fresh,queued]=await Promise.all([at(31,busyAt(31),...sent),at(31,{}),at(29,busyAt(29),...sent),at(1,{}),at(90,busyAt(1),{type:"attachment",timestamp:ago(1)})]); // 마지막은 오래 줄을 섰다가 방금 시작한 말이다
+    for (const s of [told,silent,recent,fresh,queued]) vanish(s); await Promise.all([lost(told),lost(silent),...[recent,fresh,queued].map(reopened)]);
+  });
+  test("N36 답 없이 선 말은 클로드의 원문에서만 찾는다. 다른 하네스의 긴 원문을 멈추기를 누를 때마다 앞까지 읽지 않는다",async()=>{
+    const said=talk(...Array(3_000).fill({type:"response_item",payload:{type:"reasoning",summary:"가".repeat(60)}})), size=said.read({offset:0,len:0}).size, s=await live(g,{cols:{harness:"codex"},recorded:false,said}); assert.ok(size>600_000);
+    await watch.stopPressed(s.id); assert.deepEqual(heard(s,"read").filter(h=>h.args.len && h.args.offset<size-256*1024).map(h=>h.args.offset),[],"앞까지 읽었다");
+  });
+  test("N37 멈추기를 눌렀을 때 연결이 잠깐 끊겨 원문을 읽지 못했어도, 취소한 말은 이어서 시키지 않는다",async()=>{
+    const at=ms=>({timestamp:new Date(Date.now()+ms).toISOString()}), w={...word(),...at(-1_000)}, all=await Promise.all([live(g,{recorded:false}),live(g),live(g,{recorded:false}),live(g)]), [dead,kept,resent,anew]=all;
+    let off=true; const read=(s,...rows)=>{ const t=talk(...before,w,...sent,...rows); g.said.set(s.id,{read:a=>{ if (off) throw Error("node-rpc-timeout"); return t.read(a); }}); };
+    for (const s of all) read(s); const hits=all.map(s=>watch.stopPressed(s.id)); await until("끊긴 동안 읽어 봄",()=>all.every((s,i)=>heard(s,"read").length>=(i%2 ? 3 : 1))); // 임대가 있으면 멈춘 자국도 함께 찾는다
+    off=false; for (const s of [resent,anew]) read(s,{...word("다시 시킨 말"),...at(2_000)}); // 다시 붙은 다음 새로 시켰는데 그 보고를 듣지 못했다
+    vanish(dead); vanish(resent); await Promise.all([lost(dead),reopened(resent),...hits]);
+    const l=(await leaseOf(kept.id)).state; assert.deepEqual([l.resting,l.cancelled],[true,w.uuid],"컴퓨터가 꺼지면 중앙이 취소한 말을 이어받는다"); await rests(kept); assert.equal((await leaseOf(anew.id)).state.cancelled ?? null,null,"새로 시킨 말을 취소한 것으로 보았다");
+  });
+  test("N29 원문을 보고서야 일하던 것을 안 세션도, 다시 열지 못하면 중앙이 이어받는다",async()=>{
+    const s=await live(g,{phase:idle(),said:{...open,create:()=>{ throw Error("메모리가 모자랍니다"); }}}); assert.equal((await leaseOf(s.id)).state.settled,true); vanish(s); await lost2(s); assert.equal(heard(s,"create").length,1);
+    await sql("UPDATE org_execution_lease SET lease_until=now()-interval '1 minute' WHERE run_ref=$1",[s.id]); assert.equal(await takeOver(await leaseOf(s.id)),"unconfirmed","쉬던 세션으로 알고 이어받지 않는다");
+  });
+  test("N30 턴이 끝났다는 보고를 늦게 다뤄도 그사이 시작한 일을 덮지 않고, 끝난 턴의 확정은 그대로 한다",async()=>{
+    const slow={markActive:a=>a.state==="idle" ? wait(900).then(()=>({})) : {}}, [s,m]=await Promise.all([live(g,{said:slow}),live(g,{said:slow})]), tried=async()=>(await leaseOf(s.id))?.state.confirmHeld?.code; assert.equal(await tried(),undefined);
+    const open=()=>sql("SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND done_at IS NULL",[s.id]).then(r=>r.rowCount);
+    await move(m,"reserved"); const ends=[s,m].map(x=>report(x,"idle")); await wait(200); assert.deepEqual(await Promise.all([s,m].map(x=>report(x,"busy"))),[200,200]);
+    await watch.sessionEffect(s.id,{phase:"start",call:"c",digest:"a".repeat(64),label:"새 턴이 하는 일"}); assert.equal(await open(),1); assert.deepEqual(await Promise.all(ends),[200,200]); await until("확정해 봄",tried);
+    assert.equal(watch.lastHeard(s.id).phase,"busy","먼저 보낸 보고가 나중 것을 덮었다"); assert.equal((await leaseOf(s.id)).state.phase,"busy"); assert.equal(await open(),1,"새 턴이 하는 일을 끝났다고 적었다");
+    await until("옮기기로 한 세션도 재어 봄",()=>heard(m,"prepareTransfer").length); assert.ok(heard(m,"prepareTransfer").every(h=>h.args.peek===true),"새 턴을 멈추고 떠나려 했다");
+    await report(s,"idle"); await until("새 턴도 끝남",async()=>!await open());
+  });
+  test("N31 방금 끝난 턴을 확정하는 사이에 꺼지면 그 확정이 끝난 다음에 열고, 여는 동안에는 새로 확정하지 않는다",async()=>{
+    // 꺼진 세션의 폴더를 담으려고 그 컴퓨터는 같은 번호로 컨테이너를 잠깐 열었다 닫는다. 그 사이에 뜬 세션은 그 안에 들어갔다가 함께 닫힌다.
+    const c=await computer(), s=await live(c), log='{"type":"user"}\n', seen=[], done={state:"done",result:{ok:false,code:"시험"}}; let packing=0, opening=0;
+    c.said.set(s.id,{
+      prepareTransfer:a=>({ok:true,marked:false,checkpointId:"c",conversation:a.conversation,transcript:{bytes:log.length,sha256:sha(log)},side:{digest:sha(""),files:[]},runningJobs:0,unknownWrites:0,conflicted:false,at:Date.now(),...(c.rows.has(s.id) ? {} : {rest:true})}),
+      files:async a=>{ if (a.rest) { if (opening) seen.push("여는데 담음"); packing++; await wait(3_000); packing--; } return done; },
+      create:async()=>{ if (packing) seen.push("담는데 엶"); opening++; await wait(2_500); opening--; c.rows.set(s.id,shown(s.id)); c.push(); return shown(s.id); }});
+    void watch.onPhase(s.id,idle()); await wait(100); await watch.onPhase(s.id,busy()); c.rows.delete(s.id); await until("담음",()=>packing); c.push(); // 꺼지고 조금 뒤에 목록이 온다
+    await reopened(s); await watch.settling(s.id,30_000); assert.deepEqual(seen,[]); assert.equal(heard(s,"create").length,1);
+  });
+  test("N32 다시 열자마자 목록에 오르기도 전에 또 사라지면 한 번 더 연다. 그래도 사라지면 까닭을 적고 중앙에 맡긴다",async()=>{
+    const [a,b]=await Promise.all([live(g),live(g)]), gone=x=>shown(x.input.preissued.id); let n=0; // 떴다고 답하지만 남은 것이 없다
+    g.said.set(a.id,{create:x=>{ if (n++) { g.rows.set(a.id,shown(a.id)); g.push(); } return gone(x); }}); g.said.set(b.id,{create:gone}); vanish(a); vanish(b);
+    await until("다시 엶",()=>g.rows.has(a.id),40_000); await reopened(a); assert.equal(heard(a,"create").length,2); assert.equal((await box(a)).filter(r=>r.text.startsWith(REOPENED)).length,1); assert.equal((await state(a)).why,null);
+    await until("까닭",async()=>(await state(b)).why==="lost",40_000); assert.equal(heard(b,"create").length,2); assert.deepEqual(await box(b),[]);
+    await sql("UPDATE org_execution_lease SET lease_until=now()-interval '1 minute' WHERE run_ref=$1",[b.id]); assert.equal(await takeOver(await leaseOf(b.id)),"unconfirmed","중앙이 이어받지 않는다");
+  });
+  test("N33 다시 연 세션이 말을 다 듣기 전에 또 사라져도, 안내와 읽지 않은 말은 한 번씩만 닿는다",async()=>{
+    // 앞의 것은 안내를 넣다가, 뒤의 것은 안내를 넣기도 전에 사라졌다.
+    const unread=talk({type:"queue-operation",operation:"enqueue",content:"읽지 않은 말"}), all=await Promise.all([live(g,{said:{...unread}}),live(g,{said:{...unread}})]);
+    for (const [i,s] of all.entries()) {
+      const usual={...unread}; let first=true;
+      g.said.set(s.id,{...usual,sendKeys:async()=>{ if (!first) return {}; first=false; g.rows.delete(s.id); throw Error("can't find session"); }}); vanish(s);
+      await until("넣다가 사라짐",async()=>!first && (await box(s)).some(r=>r.text.startsWith(REOPENED) && r.status==="sent")); if (i) await sql("UPDATE org_session_outbox SET status='queued' WHERE session_id=$1",[s.id]); g.push();
+    }
+    for (const s of all) { await until("또 엶",()=>heard(s,"create").length===2); await reopened(s); await until("다 닿음",async()=>(await box(s)).every(r=>["sent","delivered"].includes(r.status))); assert.deepEqual((await box(s)).filter(r=>r.status==="delivered").map(r=>r.text.startsWith(REOPENED) ? "안내" : r.text),["안내","읽지 않은 말"]); }
+    assert.equal(await watch.pendingWork(await boxes.resolve(all[1].id),{state:{phase:"idle",settled:true,phaseAt:Date.now()}}),false,"줄에서 치운 안내를 하던 일로 센다");
+  });
+  // 서로 기대지 않고 기다리는 시간이 대부분이라 함께 돌린다. 한꺼번에 다 돌리면 느린 컴퓨터에서 저마다의 기다림이 밀린다.
+  await Promise.all(Array.from({length:6},async()=>{ for (let t;(t=tests.shift());) await run(t); }));
+} catch (e) { failed++; console.error("not ok",e); }
+finally { for (const s of sockets) s.terminate(); await wait(200); await clean().catch(e=>console.error(e.message)); if (hook) await sql("DELETE FROM org_hook WHERE id='session-log-capture'"); server.close(); await itemsPool.end(); }
+process.exit(failed ? 1 : 0);

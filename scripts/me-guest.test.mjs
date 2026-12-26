@@ -103,9 +103,6 @@ t("P2 ★ 묻지 않고 준비한 새 컴퓨터 — Windows 기능의 승인만 
   for (const o of [{ enabled: false }, { reason: "not-enabled" }, { state: "needs-reboot" }, { state: "preparing", reason: "download" }, { laterAt: NOW - 1000 }]) assert.equal(ask(o), false, JSON.stringify(o));
   assert.equal(ask({}, NOW - 1000), false); assert.equal(G.shouldPromptPlatform({ guest: null, snoozedAt: null, now: NOW }), false);
   assert.equal(st({ quiet: "yes" }).quiet, false, "옛 앱이나 이상한 값을 묻지 않은 준비로 읽는다");
-  assert.equal(G.QUIET_TEXT.replace(/\u00a0/g, " "), "필요한 파일을 받고 있어요. 계속 쓰셔도 돼요.", "용량이나 기능 이름을 알림에 싣는다(원준 2026-12-24)");
-  const began = (o) => G.quietStarted(st({ state: "preparing", reason: "download", quiet: true, ...o })); assert.equal(began({}), true);
-  for (const o of [{ reason: "starting" }, { quiet: false }, { state: "needs-consent", reason: "platform-off" }, { state: "ready", reason: null }]) assert.equal(began(o), false, `받지 않는데 받는다고 알린다: ${JSON.stringify(o)}`);
 });
 t("P3 ★ 묻지 않고 준비한 컴퓨터에 AI 계정을 연결하면, 무엇을 어디서 받는지와 약관을 알린다 · 준비하기 창을 본 사람과 이미 있는 도구에는 말하지 않는다", () => {
   const say = (ids, o = {}, wanted = []) => G.followText(st({ quiet: true, harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })), ...o }), ids);
@@ -191,9 +188,9 @@ let pc: any = { tools: [] };
   const quick = { ...w, pollMs: 20 }; pc = { tools: [], busy: 'setup' }; const asking = { ...state }; state = { ...asking, state: 'off', reason: 'signed-out' };
   p = maybePromptGuest(quick); await tick(120); R.earlyOff = took().length; state = asking; await tick(120); R.earlyBusy = took().length; pc = { tools: [] }; await p; R.asksAfter = took().length;
   localStorage.clear(); state = { ...asking, state: 'off', reason: 'signed-out' }; R.givesUp = await maybePromptGuest({ ...quick, maxWaitMs: 80 }); state = { ...asking, state: 'unsupported', reason: 'mac-intel' }; R.cannot = await maybePromptGuest(quick);
-  //  라이블리를 처음 설치한 컴퓨터: 앱이 묻지 않고 준비를 시작했다. 한 번 알리고, Windows 기능의 승인이 남았으면 그것만 묻는다.
-  const quiet = { ...RAW, state: 'preparing', reason: 'download', percent: 3, enabled: true, quiet: true, bytes: 715e6 }; let opened = 0; const open = { ...quick, openComputer: () => { opened++; } };
-  reset(); answer = YES; state = quiet; p = maybePromptGuest(open); await tick(120); state = { ...quiet, state: 'ready', reason: null }; R.quiet = [await p, took().length, said()]; (document.querySelector('#toasts button') as any)?.click(); R.quietOpen = opened; document.getElementById('toasts')?.replaceChildren(); R.quietAgain = [await maybePromptGuest(open), said()];
+  //  라이블리를 처음 설치한 컴퓨터: 앱이 묻지 않고 준비를 시작했다. 받는 동안은 조용하고, Windows 기능의 승인이 남았으면 그것만 묻는다.
+  const quiet = { ...RAW, state: 'preparing', reason: 'download', percent: 3, enabled: true, quiet: true, bytes: 715e6 }; const open = { ...quick, openComputer: () => { /* 단추 이름만 본다 */ } };
+  reset(); answer = YES; state = quiet; p = maybePromptGuest(open); await tick(120); state = { ...quiet, state: 'ready', reason: null }; R.quiet = [await p, took().length, said()];
   //  앱은 Windows 의 승인이 필요한지 확인하기 전에도 «준비 중» 이라고 답한다. 그 답에 끝내면 승인을 묻지 못한다.
   reset(); state = { ...quiet, reason: 'starting', percent: null }; p = maybePromptGuest(quick); await tick(120); const early = [took().length, said()]; state = { ...quiet, state: 'needs-consent', reason: 'platform-off' }; R.lateOff = [...early, await p, took()];
   reset(); state = { ...quiet, state: 'needs-consent', reason: 'platform-off' }; R.platform = [await maybePromptGuest(quick), took()]; answer = NO; reset(); slowly(900); R.platformNo = [await maybePromptGuest(quick), took(), await maybePromptGuest(quick), took()]; hold = null; answer = YES;
@@ -238,8 +235,8 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   t("D9 ★ 로그인 직후의 «꺼짐» 으로 정하지 않는다 · 앱이 바쁘면 기다린다 · 끝내 모르거나 못 쓰는 컴퓨터면 묻지 않는다", () => {
     assert.deepEqual([R.earlyOff, R.earlyBusy, R.asksAfter], [0, 0, 1]); assert.deepEqual([R.givesUp, R.cannot], ["none", "none"]);
   });
-  t("D9b ★ 묻지 않고 시작한 준비 — 받고 있다고 한 번 알리고 진행을 볼 수 있다 · 앱의 창을 띄우지 않는다 · 사람이 시작한 준비는 알리지 않는다", () => {
-    assert.deepEqual(R.quiet.slice(0, 2), ["told", 0]); assert.match(R.quiet[2], /^필요한 파일을 받고 있어요\. 계속 쓰셔도 돼요\.진행 보기/); assert.doesNotMatch(R.quiet[2], /격리|MB|GB/); assert.equal(R.quietOpen, 1); assert.deepEqual(R.quietAgain, ["none", ""]); assert.deepEqual(R.loud, ["none", 0, ""]);
+  t("D9b ★ 묻지 않고 시작한 준비 — 받는 동안 알림도 창도 띄우지 않는다(원준 2026-12-25 «그냥 띄우지 말자») · 사람이 시작한 준비도 같다", () => {
+    assert.deepEqual(R.quiet, ["none", 0, ""]); assert.deepEqual(R.loud, ["none", 0, ""]);
   });
   t("D9d ★ 사람이 할 일이 있으면 무엇을 하면 되는지 말한다 — 다시 시작 · 시작하지 못함", () => {
     assert.match(R.reboot, /^컴퓨터를 다시 시작해 주세요\. 그 전까지 계속 쓰셔도 돼요\./); assert.match(R.notStarted, /^준비를 시작하지 못했어요\. 진행 보기에서 다시 해 주세요\./);

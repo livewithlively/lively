@@ -231,6 +231,8 @@ export interface ConvertNote {
   skippedBytes?: number;
 }
 
+/** 그 안내의 머리글. 여기서 앞 AI 의 일은 끝났고 새 AI 는 다음 말을 기다린다 — 꺼진 세션이 하던 일이 있었나 볼 때 이 글로 알아본다(transfer-artifacts unfinishedIn, #6827). */
+export const SWITCH_NOTE = "[라이블리 — AI 전환]";
 /** 기록 끝에 붙는 안내 — 사람 화면에는 안 보인다(claude 는 isMeta · codex 는 developer 채널). */
 export function convertNote(n: ConvertNote): string {
   const cut = [
@@ -239,7 +241,7 @@ export function convertNote(n: ConvertNote): string {
     n.report.saysCut ? `오래된 말 ${n.report.saysCut}건을 줄이거나 뺐습니다` : "",
   ].filter(Boolean);
   return [
-    "[라이블리 — AI 전환]",
+    SWITCH_NOTE,
     `여기까지는 같은 세션에서 ${n.fromLabel}가 진행한 대화입니다. 사용자가 AI 를 바꿔 지금부터 ${n.toLabel}인 당신이 이어서 맡습니다. 작업 폴더와 프로젝트는 그대로입니다.`,
     `- 위 기록의 도구 이름과 입력 형식은 ${n.fromLabel}의 것입니다. 지금 당신에게 있는 도구만 부르세요.`,
     "- 이미 끝낸 일을 다시 하지 마세요. 배포·발송·결제·삭제처럼 되돌리기 어려운 일은 결과부터 확인하세요.",

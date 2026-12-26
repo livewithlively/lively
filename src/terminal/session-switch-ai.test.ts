@@ -1,7 +1,8 @@
 // 같은 세션 안에서 AI 바꾸기(#6520) — 순서(옮겨 둔 뒤 멈춘다)와 실패했을 때 세션이 원래대로인가.
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { canSwitchInPlace, prepareSwitch, readConvertItems, switchFlags, switchRefusal, type SwitchFacts, type SwitchIo } from "./session-switch-ai.js";
+import { canSwitchInPlace, prepareSwitch, readConvertItems, switchFlags, switchRefusal, usableModel, type SwitchFacts, type SwitchIo } from "./session-switch-ai.js";
+import { HARNESSES } from "./catalog.js";
 import type { ForkSource } from "./session-fork-copy.js";
 
 const line = (role: string, text: string): string => JSON.stringify({ type: "response_item", timestamp: "2026-12-24T01:00:00Z", payload: { type: "message", role, content: [{ type: role === "user" ? "input_text" : "output_text", text }] } }) + "\n";
@@ -78,6 +79,19 @@ test("S8 ★승인 방식은 따라가고 모델은 옮겨 간 AI 의 마지막 
   assert.deepEqual(switchFlags({ "--model": "opus", "@auto_mode": "0" }, { "--model": "gpt-5", effort: "" }), { "--model": "gpt-5", "@auto_mode": "0" });
   assert.deepEqual(switchFlags({ "--model": "opus", "@auto_mode": "1" }, undefined), { "@auto_mode": "1" });
   assert.deepEqual(switchFlags({ "--model": "opus" }, undefined), {}, "원래 AI 의 모델 이름은 넘기지 않는다");
+});
+
+test("S8b ★마지막에 쓴 모델을 이 컴퓨터가 받지 않으면 그 AI 의 기본값으로 연다", () => {
+  const codex = HARNESSES.find((h) => h.key === "codex")!;
+  const inCatalog = codex.flags.find((f) => f.name === "--model")!.choices!.filter(Boolean)[0]!;
+  const newer = { "--model": "gpt-99-new", "--effort": "high" }, menu = { models: ["gpt-99-new"], efforts: { "gpt-99-new": ["low", "medium"] } };
+  assert.deepEqual(usableModel(newer, codex, null), {}, "목록을 모르면 카탈로그로 본다 — 없는 모델은 넘기지 않는다");
+  assert.deepEqual(usableModel(newer, codex, { models: [inCatalog], efforts: {} }), {}, "그 컴퓨터의 목록에도 없다");
+  assert.deepEqual(usableModel(newer, codex, menu), { "--model": "gpt-99-new" }, "모델은 알지만 그 강도는 받지 않는다");
+  assert.deepEqual(usableModel({ ...newer, "--effort": "low" }, codex, menu), { "--model": "gpt-99-new", "--effort": "low" });
+  assert.deepEqual(usableModel({ "--model": inCatalog, "--effort": "medium" }, codex, null), { "--model": inCatalog, "--effort": "medium" });
+  assert.deepEqual(usableModel({ "--model": "", "--effort": "high" }, codex, null), { "--effort": "high" }, "모델을 안 고르고 강도만 쓴 사람");
+  for (const none of [undefined, {}]) assert.deepEqual(usableModel(none, codex, null), {});
 });
 
 test("S9 ★못 바꾸는 까닭은 멈추기 전에 다 잰다", () => {

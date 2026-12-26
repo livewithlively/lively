@@ -95,7 +95,7 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   let nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
   if (nodeId) {
     const v = await nodeCanAttach(nodeId, sessionId, memberId);
-    if (!v.ok) throw new HttpError(v.code === 4410 ? 404 : v.code === 4462 ? 503 : 403, v.reason);
+    if (!v.ok) throw v.code === 4462 ? new HttpError(503, "그 컴퓨터가 꺼져 있거나 연결이 끊겼어요.") : new HttpError(v.code === 4410 ? 404 : 403, v.reason);
   } else if (!(await canAttach(sessionId, memberId))) {
     throw new HttpError(404, SESSION_NOT_FOUND);
   }

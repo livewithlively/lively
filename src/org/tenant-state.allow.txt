@@ -23,6 +23,7 @@ src/agent-runtime/live.ts runtimeOnce
 src/agent-runtime/ports.ts functions
 src/agent-runtime/ports.ts messengers
 src/agent-runtime/ports.ts policy
+src/agent-runtime/reopen-in-place.ts bound
 src/agent-runtime/transfer-control.ts backend
 src/ai-accounts/guest-login.ts once
 src/ai-runs/live.ts cached
@@ -145,6 +146,7 @@ src/node/registry.ts selfNodeHandler
 src/node/registry.ts snapshotCensus
 src/node/registry.ts stopKeyHandler
 src/node/registry.ts taskDoneHandler
+src/node/registry.ts vanishedHandler
 src/node/registry.ts workerStateHandler
 src/node/registry.ts wss
 src/node/task-scheduler.ts centralDocker
@@ -362,6 +364,7 @@ src/node/registry.ts platforms
 src/node/registry.ts selfNodeCleaned
 src/node/registry.ts selfNodes
 src/node/registry.ts states
+src/node/registry.ts stopAsked
 src/node/task-rules.ts sessions
 src/node/task-rules.ts taskRows
 src/ops/alerts.ts channel
@@ -390,6 +393,7 @@ src/org/collect/unit-store.ts freshAt
 src/org/liv/group-backfill.ts settled
 src/org/liv/second-turn-sweep.ts sweepLivSecondTurn
 src/org/liv/session.ts opening
+src/org/store/app-instances.ts readActive
 src/org/store/connect-pref.ts cache
 src/org/store/harness-rules.ts noToolRules
 src/org/store/tokens.ts usedAt
@@ -421,7 +425,9 @@ src/sessions/session-log-gate.ts captures
 src/sessions/session-log-routes.ts recentNodeResumes
 src/sessions/session-log-routes.ts resumeSerial
 src/sessions/session-reaper.ts unknownStreak
+src/sessions/session-state.ts displayOrder
 src/sessions/session-state.ts displayReads
+src/sessions/session-state.ts readCurrentRows
 src/sessions/session-stop-rule.ts inFlight
 src/sessions/session-stop-rule.ts jobHold
 src/sessions/session-stop-rule.ts limitHold
@@ -441,7 +447,7 @@ src/terminal/member-ai-connector-probe.ts inflight
 src/terminal/member-ai-connector-probe.ts lastDone
 src/terminal/member-kit-seed.ts inflight
 src/terminal/member-kit-seed.ts seeded
-src/terminal/routes.ts restoreSerial
+src/terminal/restore-line.ts restoreSerial
 src/terminal/session-login-lease.ts inflight
 src/terminal/session-login-lease.ts refreshFailedAt
 src/terminal/session-login-lease.ts refreshableAt
@@ -482,10 +488,12 @@ src/agent-runtime/execution-watch.ts endedAgain
 src/agent-runtime/execution-watch.ts ending
 src/agent-runtime/execution-watch.ts heard
 src/agent-runtime/execution-watch.ts looking
+src/agent-runtime/execution-watch.ts measuring
 src/agent-runtime/execution-watch.ts nextPoint
 src/agent-runtime/execution-watch.ts passed
 src/agent-runtime/execution-watch.ts pauses
 src/agent-runtime/execution-watch.ts pressedAt
+src/agent-runtime/execution-watch.ts reopening
 src/agent-runtime/execution-watch.ts telling
 src/agent-runtime/transfer-control.ts driving
 src/agent-runtime/transfer-control.ts nudges
@@ -582,6 +590,8 @@ src/node/registry.ts denialLoggedAt — 같은 로그를 되풀이하지 않는 
 src/node/registry.ts selfProbeAt — 노드가 서버와 같은 컴퓨터인지 재는 때(30초에 한 번). 나누면 세션 목록 조회가 워크스페이스 수만큼 는다. 다른 워크스페이스의 판정이 늦어질 수 있다
 src/node/registry.ts selfProbing — 노드가 서버와 같은 컴퓨터인지 재는 때(30초에 한 번). 나누면 세션 목록 조회가 워크스페이스 수만큼 는다. 다른 워크스페이스의 판정이 늦어질 수 있다
 src/org/bridge/slack/transport.ts channelTypes — 열쇠가 같으면 값도 같다(슬랙 채널이 비공개인지)
+src/org/store/harness-assets.ts bodies — 열쇠가 같으면 값도 같다(본문의 sha256). 줄은 늘 제 워크스페이스에서 읽고, 그 줄의 지문으로만 찾는다
+src/org/store/harness-assets.ts bodyChars — 위 본문들의 글자 수
 src/terminal/profiles.ts inflightProvision — OS 계정(box_<구성원>)은 이 컴퓨터에 하나다. 매니지드는 이 길에 오기 전에 돌아간다
 src/terminal/profiles.ts provisionFailedAt — OS 계정(box_<구성원>)은 이 컴퓨터에 하나다. 매니지드는 이 길에 오기 전에 돌아간다
 src/terminal/terminal-transcript.ts promptEmbedCache — 열쇠가 같으면 값도 같다(모델과 글)

@@ -66,6 +66,14 @@ test("D14 ★#6123 — 그 대화가 그 컴퓨터의 라이블리 세션 안에
   assert.match(p.fallback.message, /열려 있어요\(프로세스 71183\)/);
 });
 
+test("D15 #6827 — 격리 실행의 세션은 프로세스 번호를 모른다. 그 세션을 열고, 거절하는 말에 번호를 지어내지 않는다", () => {
+  const p = decide([node({ probe: { ...ok, coord: null, running: { pid: 0, box: "box-a-1" } } })]);
+  assert.equal(p.kind, "open");
+  if (p.kind !== "open") return;
+  assert.equal(p.sessionId, "box-a-1");
+  assert.match(p.fallback.message, /에서 열려 있어요\. 같은 대화를/);
+});
+
 test("O1 · O2 · O3 · O4 ★#6123 — 그 세션은 이 사람의 것일 때만 연다(남의 세션 · 행 없음 · 신원 없음은 종전 거절)", () => {
   const p = decide([node({ probe: { ...ok, running: { pid: 71183, box: "box-sangmin-yoon-370e8bc3" } } })]);
   assert.equal(p.kind, "open");

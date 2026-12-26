@@ -188,7 +188,7 @@
 //
 //  크롬이 없는 면에서는 건너뛴다(app-gate-modal.test.mjs 와 같은 규약).
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { buildSync } from "esbuild";
 import { CONNECT_CSS, livelyNames } from "./app-ui-load.mjs";
@@ -3814,10 +3814,15 @@ async function PAGE_MAIN() {
     return { parts, bare };
   };
   const coverFace = () => { const c = getComputedStyle(q(".cnh-sheet-scrim")).backgroundColor, a = /^rgba\(.*, *([\d.]+)\)$/.exec(c), k = q(".cnh-bk"), b = k?.getBoundingClientRect();
-    return { cover: q(".cnh").dataset.cover ?? null, scrim: vis(".cnh-sheet-scrim"), veil: a ? Number(a[1]) : 1, slack: vis(".cnh-bk"), full: !!b && b.width >= innerWidth && b.height >= innerHeight,
+    return { cover: q(".cnh").dataset.cover ?? null, body: document.body.classList.contains("cnh-cover"), scrim: vis(".cnh-sheet-scrim"), veil: a ? Number(a[1]) : 1, slack: vis(".cnh-bk"), full: !!b && b.width >= innerWidth && b.height >= innerHeight,
       deco: k ? [k.getAttribute("aria-hidden"), getComputedStyle(k).pointerEvents, k.querySelectorAll("a, button, input, [tabindex]").length] : null, words: k?.textContent ?? "" }; };
   const consentFace = () => { const s = q('.cnh-tbw-step[data-k="auth"]'); return { shown: vis('.cnh-tbw-step[data-k="auth"]') && getComputedStyle(s).visibility, code: getComputedStyle(q('.cnh-tbw-step[data-k="code"]')).visibility, do: q(".cnh-tlh-do")?.textContent ?? null, title: s?.querySelector("b")?.textContent ?? null, why: s?.querySelector(".cnh-tbw-uses > span")?.textContent ?? null,
-    uses: [...(s?.querySelectorAll(".cnh-tbw-uses li") ?? [])].map((x) => x.textContent), ok: s?.querySelector(".cnh-tbw-cta")?.firstChild?.textContent ?? null, no: s?.querySelector(".cnh-tbw-no")?.textContent ?? null, who: s?.querySelector(".cnh-tbw-who")?.textContent ?? null, words: s?.textContent ?? "" }; };
+    uses: [...(s?.querySelectorAll(".cnh-tbw-uses li") ?? [])].map((x) => x.textContent), ok: s?.querySelector(".cnh-tbw-cta")?.firstChild?.textContent ?? null, no: s?.querySelector(".cnh-tbw-no")?.textContent ?? null, words: s?.textContent ?? "" }; };
+  //  로그인 칸이 한 화면에 드나 — 창 높이를 줄여 가며, 브라우저 그림이 가로로 넓은지 · 칸이 스크롤되는지 · 누를 단추가 그림 안에 다 있는지 잰다.
+  const fitFace = () => { const sheet = q(".cnh-sheet"), out = [];
+    for (const h of [null, 740, 700, 640, 600]) { sheet.style.cssText = h ? `bottom:auto;height:${h}px` : ""; const w = q(".cnh-tbw").getBoundingClientRect(), pane = q(".cnh-sh-b > .cnh-login"), b = [...document.querySelectorAll(".cnh-tbw .cnh-tbw-cta, .cnh-tbw .cnh-tbw-ok")].find((x) => getComputedStyle(x).visibility === "visible").getBoundingClientRect();
+      out.push([h, w.width > w.height * 1.25, pane.scrollHeight - pane.clientHeight, b.bottom <= w.bottom && b.top >= w.top]); }
+    sheet.style.cssText = ""; return out; };
   const introGo = async () => { if (q(".cnh-tintro-go")) await press(q(".cnh-tintro-go"), 200); };
   //  tl0 — 표시 없음(대상 아님 · 옛 서버 · 관리자 아님 · 끝남): 처음 설정 화면이 p2 와 같고 차례가 서지 않는다.
   await step("tl0", async () => {
@@ -3875,9 +3880,9 @@ async function PAGE_MAIN() {
     const at = () => ({ plan: planNow().slice(0, 2), pick: pickFace(), starts: starts().slice(s0), nowT: snap().sheet ? snap().sheet.nowT : null, note: q(".cnh-plan-note")?.textContent ?? null });
     await introGo();
     await press(q('.cnh-tpick-c[data-ai="codex"]'), 600);
-    const codex = at();
+    const codex = at(), fit = { codex: fitFace() };
     await press(q(".cnh-tlh-back"), 900);
-    const claude = at(), consent = consentFace(), guide = qa(".cnh-login .ob-gs-t").map((x) => x.textContent);
+    const claude = at(), consent = consentFace(); fit.claude = fitFace(); const guide = qa(".cnh-login .ob-gs-t").map((x) => x.textContent);
     await sleep(900); await press(q('.cnh-tp[data-key="login:claude"] .cnh-plan-skip'), 900);
     const skipped = at();
     //  건너뛴 뒤에도 [Claude 고르기] 가 듣는다(건너뛴 칸을 되살린다) → 화면을 새로 세운다(차례는 그대로다).
@@ -3887,7 +3892,7 @@ async function PAGE_MAIN() {
     if (!vis(".cnh-sheet") && q(".cnh-qbar")) await press(q(".cnh-qbar"), 400);
     const remount = at();
     srv = base();
-    return { codex, claude, consent, guide, skipped, again, remount };
+    return { codex, claude, consent, fit, guide, skipped, again, remount };
   });
   //  tl2 — 표시 켬 · AI 로그인됨 · 슬랙 연결 전: 슬랙 → 슬랙 AI 팀원(로그인 칸 없음). 첫 말은 슬랙 연결이다.
   await step("tl2", async () => {
@@ -4004,7 +4009,7 @@ async function PAGE_MAIN() {
     const left = { posts: posts(W).length - n0, done: log.done, hash: location.hash };
     //  홈으로 간 뒤 가져오기를 다시 열었다 — 가져오기 화면이 보이고 맨 위 띠에서 이어 한다. 이미 물었으니 다시 묻지 않는다.
     await mount("normal", { drive: D, admin: true, keepRun: true }); await sleep(300);
-    const strip = { sheet: vis(".cnh-sheet"), strip: vis(".cnh-qbar"), cover: q(".cnh").dataset.cover };
+    const strip = { sheet: vis(".cnh-sheet"), strip: vis(".cnh-qbar"), cover: q(".cnh").dataset.cover, body: document.body.classList.contains("cnh-cover") };
     await press(q(".cnh-qbar"), 300); const open = { sheet: vis(".cnh-sheet"), slack: sg().on, mini: vis(".cnh-mini") };
     await press(q(".cnh-sg-later"), 300); const fold = { ask: !!ask(), sheet: vis(".cnh-sheet"), strip: vis(".cnh-qbar") };
     srv = base(); return { first, row, asked, stay, left, strip, open, fold };
@@ -4116,6 +4121,13 @@ async function PAGE_MAIN() {
       await sleep(1200); end.after = endFace().stage;
       //  (원준 «라이블리 둘러보기 없애도 돼») 마지막 장의 단추는 [슬랙 열기] 하나다.
       end.lastBtns = qa(".cnh-tend a, .cnh-tend button").filter((b) => b.offsetParent).map((b) => b.textContent);
+      //  (#6783 · 원준 2026-12-25 «뒤에 왜 가져오기 창이..? 애초에 일로 갈 게 아닌 거 같아») [슬랙 열기] — 축하 창 없이 끝 화면이 선 채로 처음 설정을 마치고 홈으로 간다.
+      const noOut = (e) => { if (e.target.closest?.('a[href^="slack:"]')) e.preventDefault(); }; document.addEventListener("click", noOut, true);
+      location.hash = "#/context"; const posts0 = posts(W).length; let bare = false, party = false;
+      q('.cnh-tend-go[data-act="slack"]').click();
+      for (let i = 0; i < 80 && location.hash !== "#/"; i++) { await sleep(25); if (document.querySelector(".cnh-celeb")) party = true; if (location.hash !== "#/" && !vis(".cnh-sheet")) bare = true; }
+      document.removeEventListener("click", noOut, true); document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());
+      end.home = { hash: location.hash, posts: posts(W).length - posts0, party, bare };
       done.end = end;
       srv = base();
       return { first, notYet, done };
@@ -4303,6 +4315,7 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
   assert.equal(r.done.end.connectT, "연결하기");
   assert.deepEqual(r.done.end.run, { plan: ["app:notion:doing"], team: "true", fin: "false", tend: false, sheet: true, name: "리브가 쓸 도구 연결하기", bars: ["done", "done", "done", "now"], list: "연결할 도구", starts: 2 }, "★ 고른 도구를 이 창에서 이어 연결하지 않는다");
   assert.deepEqual(r.done.end.lastBtns, ["슬랙 열기"], "★ 마지막 장에 [슬랙 열기] 말고 다른 단추가 있다");
+  assert.deepEqual(r.done.end.home, { hash: "#/", posts: 1, party: false, bare: false }, "★ [슬랙 열기] 뒤에 축하 창이나 가져오기 화면을 거친다");
   assert.equal(r.done.end.survey.stage, "survey"); assert.equal(r.done.end.survey.opts.length, 12); assert.deepEqual(r.done.end.before, [], "고르기 전에는 보내지 않는다");
   assert.deepEqual(r.done.end.sent, ["linkedin"], "★ 고른 유입 경로를 한 번 보낸다");
   assert.deepEqual([r.done.end.slack.stage, r.done.end.after], ["slack", "slack"], "설문 뒤 슬랙에서 부르기(무료 제공량 장은 뺐다 — 원준 2026-12-22) · 다시 그려도 그 자리");
@@ -4463,10 +4476,13 @@ t("TL1w ★ 손 흔드는 리브 — 손이 없는 몸 그림 위에서 손 그�
 t("TL1c ★ 팀 창이 펴진 동안 뒤에는 가입 창 뒤와 같은 흐린 슬랙만 보인다 · 누를 수 없다 · 돌아와도 그대로다(원준 2026-12-24)", () => {
   const c = got("tl1").cover;
   const { words, ...open } = c.open;
-  assert.deepEqual(open, { cover: "true", scrim: true, veil: 0, slack: true, full: true, deco: ["true", "none", 0] }, "★ 창 뒤로 가져오기 화면이 비친다");
+  assert.deepEqual(open, { cover: "true", body: true, scrim: true, veil: 0, slack: true, full: true, deco: ["true", "none", 0] }, "★ 창 뒤로 가져오기 화면이 비친다");
   assert.match(words, /우리 팀 검색[\s\S]*# 고객문의[\s\S]*#고객문의에 메시지 보내기/, "뒤 그림이 슬랙이 아니다");
   assert.deepEqual(c.pressed, c.open, "★ 뒤 그림을 눌렀더니 창이 접힌다");
   assert.deepEqual(c.back, c.open);
+  //  윈도우 앱의 창 단추는 맨윗줄 바탕과 body 글자색을 쓴다 — 이 둘이 없으면 보라색 창 오른쪽 위에 흰 네모가 뜬다.
+  const css = readFileSync(path.join(ROOT, "public/styles/41-onboarding.css"), "utf8");
+  assert.match(css, /body\.cnh-cover \{ color: #fff; \}/); assert.match(css, /body\.cnh-cover #v2-root\.ob-import > \.v2-topbar \{ background: #360D37; \}/);
 });
 t("TL7 ★ 팀 창에는 [작게 보기] 가 없다 · 떠났다 돌아와도 접히지 않는다(원준 2026-12-24 «작게보기 싹 다 빼버려»)", () => {
   assert.deepEqual(got("tl1").noMini, { btn: false, words: false, back: { sheet: true, strip: false } });
@@ -4478,18 +4494,22 @@ t("TL7b ★ 슬랙 칸의 [나중에 할게요] — 확인에서 되돌리면 �
   assert.match(String(r.asked), /처음 설정을 여기서 끝낼까요\?[\s\S]*끝내기/);
   assert.deepEqual(r.stay, { sheet: true, slack: true, posts: 0, done: 0 }, "★ 되돌렸는데 창이 닫혔거나 처음 설정이 끝났다");
   assert.deepEqual(r.left, { posts: 1, done: 1, hash: "#/" }, "★ 끝냈는데 홈으로 가지 않는다");
-  assert.deepEqual(r.strip, { sheet: false, strip: true, cover: "false" }, "★ 나중에 하겠다고 했는데 가져오기를 열면 팀 창이 다시 덮는다");
+  assert.deepEqual(r.strip, { sheet: false, strip: true, cover: "false", body: false }, "★ 나중에 하겠다고 했는데 가져오기를 열면 팀 창이 다시 덮는다");
   assert.deepEqual(r.open, { sheet: true, slack: true, mini: false });
   assert.deepEqual(r.fold, { ask: false, sheet: false, strip: true });
 });
-t("TL5g ★ Claude 승인 화면 그림이 실제 화면과 같다 — 제목 · 용도 일곱 줄 · 승인 · 거절 · 로그인 계정(원준 2026-12-24 캡처)", () => {
+t("TL5g ★ Claude 승인 화면 그림이 실제 화면과 같다 — 제목 · 용도 일곱 줄 · 승인 · 거절(원준 2026-12-24 캡처)", () => {
   const { consent: c, guide } = got("tl5");
   assert.deepEqual([c.shown, c.code], ["visible", "hidden"], "창에는 지금 걸음 하나만 선다"); assert.equal(c.do, "브라우저에 이 화면이 뜨면 승인을 눌러요");
   assert.equal(c.title, "Claude Code 앱이 Claude 채팅 계정에 연결하려고 합니다"); assert.equal(c.why, "계정은 다음 용도로 사용됩니다:");
   assert.deepEqual(c.uses, ["Anthropic 프로필 정보에 접근", "Claude 구독 사용량에 기여", "Claude Code 세션 액세스", "커넥터 사용 및 관리", "사용자를 대신하여 파일을 업로드합니다", "플러그인 액세스 및 관리", "코딩 세션에 개인정보 보호 설정 적용"]);
-  assert.deepEqual([c.ok, c.no, c.who], ["승인", "거절", "로그인 계정: hana@example.test계정 전환"]);
+  assert.deepEqual([c.ok, c.no], ["승인", "거절"]);
   assert.doesNotMatch(c.words, /Authorize|would like/, "그림에 영어 화면이 남았다");
   assert.ok(guide.some((x) => /승인/.test(x)), "★ 아래 걸음이 화면에 있는 단추 이름(승인)을 말하지 않는다: " + guide.join(" / "));
+});
+t("TL5h ★ AI 로그인 칸은 스크롤 없이 한 화면에 든다 · 브라우저 그림은 늘 가로로 넓다(원준 2026-12-25)", () => {
+  const { fit } = got("tl5");
+  for (const [ai, rows] of Object.entries(fit)) for (const [h, wide, over, whole] of rows) assert.deepEqual([wide, over, whole], [true, 0, true], `${ai} · 창 높이 ${h ?? "그대로"} — 가로로 넓은가 · 넘친 높이 · 누를 단추가 다 보이나`);
 });
 t("TL1j [초대하기] 를 누르면 걷히고 왼쪽 칸이 돌아온다 — 다시 열어도 첫 카드는 서지 않는다", () => {
   const r = got("tl1");

@@ -120,12 +120,8 @@ const saidLater = (o: PromptFacts): boolean =>
 export const shouldPromptGuest = (o: PromptFacts): boolean => o.guest?.state === 'needs-consent' && !o.guest.enabled && !saidLater(o);
 /** 준비는 시작했고 Windows 기능의 관리자 승인만 남았다. 이 승인은 운영체제가 요구해서 묻지 않을 수 없다. */
 export const shouldPromptPlatform = (o: PromptFacts): boolean => o.guest?.state === 'needs-consent' && o.guest.enabled && o.guest.reason === 'platform-off' && !saidLater(o);
-/** 묻지 않고 시작한 준비를 알릴 때. 받기 시작한 다음이다. 그 전에는 Windows 의 승인이 필요한지 아직 모른다. */
-export const quietStarted = (s: GuestState): boolean => s.quiet && s.state === 'preparing' && s.reason === 'download';
 /** 뒤에서 하는 일을 알리는 글의 끝 문장. 붙임 빈칸이라 좁은 알림에서도 이 문장이 통째로 한 줄에 선다. */
 export const KEEP_USING = '계속\u00a0쓰셔도\u00a0돼요.';
-/** 묻지 않고 시작한 준비를 알리는 글. 용량과 «격리 실행» 은 말하지 않는다(원준 2026-12-24 «너무 어렵고 쓸데없다»). 자세한 것은 [진행 보기] 에 있다. */
-export const QUIET_TEXT = `필요한 파일을 받고 있어요. ${KEEP_USING}`;
 /** 묻지 않고 준비한 컴퓨터에서, 방금 연결한 AI 계정의 도구를 받는다고 알리는 글. 준비하기 창을 본 사람은 거기서 들었다. 받을 것이 없으면 빈 글. */
 export function followText(s: GuestState, ids: readonly string[]): string {
   const more = s.quiet ? s.tools.filter((t) => ids.includes(t.id) && !t.wanted) : [];

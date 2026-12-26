@@ -65,6 +65,45 @@ const ASSET_COLS =
   "id, kind, label, harness, description, summary, body, frontmatter, target_members, paired_hook_id, enabled, sort, version, content_hash, created_by, updated_at, updated_by";
 const ASSET_COLS_Q = ASSET_COLS.split(", ").map((c) => "a." + c).join(", "); // JOIN 용 정규화(updated_at/updated_by 모호성 회피, #699)
 
+// ── 본문은 내용으로 기억한다 (#6887) ─────────────────────────────────────────
+// 자산 목록은 대화가 시작될 때마다 읽는다. 종전엔 그때마다 본문까지 모두 DB 에서 받았다. 2026-12-25 매니지드에서 재니 한 번이 1MB · 분당 21번인데,
+//  워크스페이스 47곳의 2,104건 중 서로 다른 본문은 66개(1.2MB)뿐이었다. 그래서 줄에는 본문 대신 지문(sha256)을 받고, 처음 보는 지문의 본문만 더 받는다.
+//  본문을 고치면 지문이 달라지므로 낡은 본문이 나갈 수 없다.
+const BODY_SHA = "encode(sha256(convert_to(body, 'UTF8')), 'hex')";
+const BODY_KEEP_CHARS = 8_000_000;
+const bodies = new Map<string, string>();
+let bodyChars = 0;
+
+/** 본문 자리에 지문(body_sha)을 받는 칸 목록. */
+const withoutBody = (cols: string, a = ""): string => cols.replace(`${a}body,`, `${BODY_SHA.replace("body", `${a}body`)} AS body_sha,`);
+
+/** body_sha 만 있는 줄에 본문을 채운다. 그사이 본문이 바뀌어 지문이 안 맞는 줄이 있으면 null — 부른 쪽이 본문까지 함께 다시 읽는다. */
+async function fillBodies(rows: Array<Record<string, unknown>>): Promise<Array<Record<string, unknown>> | null> {
+  const got = new Map<string, string>();
+  const need: string[] = [];
+  for (const r of rows) {
+    const sha = String(r.body_sha);
+    const body = bodies.get(sha);
+    if (body !== undefined) got.set(sha, body); else need.push(String(r.id));
+  }
+  if (need.length) {
+    const r = await itemsPool.query(`SELECT body, ${BODY_SHA} AS body_sha FROM org_harness_asset WHERE id = ANY($1::text[])`, [need]);
+    for (const x of r.rows as Array<{ body: string; body_sha: string }>) {
+      got.set(x.body_sha, x.body);
+      if (!bodies.has(x.body_sha)) { bodies.set(x.body_sha, x.body); bodyChars += x.body.length; }
+    }
+    // 오래된 것부터 내린다. 방금 채운 답(got)은 따로 쥐고 있어 이 호출에는 영향이 없다.
+    for (const [sha, body] of bodies) { if (bodyChars <= BODY_KEEP_CHARS) break; bodies.delete(sha); bodyChars -= body.length; }
+  }
+  return rows.every((r) => got.has(String(r.body_sha))) ? rows.map((r) => ({ ...r, body: got.get(String(r.body_sha)) })) : null;
+}
+
+/** 자산 목록 조회 — sql 은 칸 목록을 받아 문장을 만든다. */
+async function queryAssets(sql: (cols: string) => string, cols: string, a: string, params: unknown[] = []): Promise<Array<Record<string, unknown>>> {
+  const r = await itemsPool.query(sql(withoutBody(cols, a)), params);
+  return await fillBodies(r.rows) ?? (await itemsPool.query(sql(cols), params)).rows;
+}
+
 // content_hash — materialize 결과에 영향 주는 필드만 정규화 해시(클라 변경감지=재작성 skip). 관리메타(label·sort·enabled)는 제외.
 //  export: 시딩(seed-content.ts)이 "손 안 댄 시드만 갱신"을 이 해시의 IS DISTINCT 로 판정한다(관리메타 제외라 토글·정렬 변경엔 재시딩 안 함, #878).
 export function assetContentHash(a: { kind: string; harness: string; description: string; body: string; frontmatter: Record<string, unknown> }): string {
@@ -75,25 +114,22 @@ export function assetContentHash(a: { kind: string; harness: string; description
 
 export async function listOrgHarnessAssets(): Promise<OrgHarnessAsset[]> {
   //  주인 에이전트는 to_jsonb 로 읽는다 — 칸이 아직 없는 롤 창에도 목록이 깨지지 않게(#5827 4단계 격리 리뷰 R1 F7).
-  const r = await itemsPool.query(`SELECT ${ASSET_COLS}, to_jsonb(t)->>'agent_key' AS agent_key FROM org_harness_asset t ORDER BY kind, sort, id`);
-  return r.rows.map(mapAsset);
+  const rows = await queryAssets((cols) => `SELECT ${cols}, to_jsonb(t)->>'agent_key' AS agent_key FROM org_harness_asset t ORDER BY kind, sort, id`, ASSET_COLS, "");
+  return rows.map(mapAsset);
 }
 
 // materializer fetch 용 — enabled 자산만. harness(그 하네스 또는 'all'), kind 옵션, memberId 로 per-member 유효성.
 //  누구에게 가나는 org/asset-visibility.effectiveVisible 하나가 정한다(배정 규칙 #6666 · 개인 오버라이드 #699 · target_members). 여기서는 재료만 읽는다.
 export async function listEnabledAssets(harness?: string, kind?: string, memberId?: string | null): Promise<OrgHarnessAsset[]> {
   const rules = await rulesFor({ member: memberId ?? null }, ["skill", "subagent", "command"]);
-  const r = await itemsPool.query(
-    `SELECT ${ASSET_COLS_Q}, p.state AS pref_state FROM org_harness_asset a
+  const rows = await queryAssets((cols) => `SELECT ${cols}, p.state AS pref_state FROM org_harness_asset a
        LEFT JOIN org_asset_pref p ON p.target_kind='harness_asset' AND p.ref_id=a.id AND p.member_id=$3
       WHERE a.enabled=true
         AND (to_jsonb(a)->>'agent_key') IS NULL   -- #5827 4단계 — 주인 에이전트가 있는 자산은 머신에 깔지 않는다(그 에이전트의 세션 · 실행에만 실린다)
         AND ($1::text IS NULL OR a.harness=$1 OR a.harness='all')
         AND ($2::text IS NULL OR a.kind=$2)
-      ORDER BY a.kind, a.sort, a.id`,
-    [harness ?? null, kind ?? null, memberId ?? null],
-  );
-  return r.rows.filter((row) => effectiveVisible({ enabled: true, targetMembers: Array.isArray(row.target_members) ? row.target_members : null, memberId: memberId ?? null,
+      ORDER BY a.kind, a.sort, a.id`, ASSET_COLS_Q, "a.", [harness ?? null, kind ?? null, memberId ?? null]);
+  return rows.filter((row) => effectiveVisible({ enabled: true, targetMembers: Array.isArray(row.target_members) ? row.target_members : null, memberId: memberId ?? null,
     override: typeof row.pref_state === "boolean" ? row.pref_state : null, rule: rules.get(ruleKey(String(row.kind), String(row.id))) ?? null })).map(mapAsset);
 }
 

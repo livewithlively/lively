@@ -21,8 +21,11 @@ const SRC = readFileSync(
 const SCHED = SRC.slice(SRC.indexOf("function schedule()"), SRC.indexOf("function pokePoll()"));
 
 test("① 죽은 세션은 폴링을 멈춘다 — 중앙 기록만이 아니라 박스 파일도", () => {
-  assert.match(SCHED, /if \(dead\(\) && !running && \(src\.kind === 'log' \|\| loadedTo === 0\)\) return;/,
+  assert.match(SCHED, /if \(dead\(\) && !running && \(src\.kind === 'log' \|\| loadedTo === 0\) && !boxLater\) return;/,
     "죽은 박스 세션이 계속 폴링한다 — 생길 일 없는 파일을 3초마다 묻는다");
+  //  예외는 boxLater 하나다(#6827 — 그 컴퓨터가 잠깐 답하지 못해 중앙 기록으로 보이는 화면). 거기에도 끝이 있어야 한다.
+  //   실제로 멈추는지는 scripts/chat-node-session-reread-runtime.test.mjs 의 A3 가 화면을 돌려 잰다.
+  assert.match(SRC, /\+\+boxTries >= 20\) boxLater = false;/, "그 컴퓨터를 다시 묻는 일에 끝이 없다 — 답 없는 컴퓨터를 영원히 묻는다");
 });
 
 test("② 대화가 **있었던** 세션까지 끊지 않는다(무회귀)", () => {

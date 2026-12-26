@@ -27,8 +27,8 @@ export async function grantLease(db:Db,a:Pick<Attempt,"run"|"attempt"|"place">,m
     WHERE run_ref=$1 AND CASE WHEN attempt=$2 THEN revoked_at IS NULL AND node_id=$3 ELSE revoked_at IS NOT NULL END RETURNING id`,v);
 }
 /** 그 컴퓨터가 시작하지 않겠다고 답했다. 쓰는 쪽이 없으므로 지운다. 같은 시도로 다시 해 볼 수 있다. */
-export const dropLease=(a:Pick<Attempt,"run"|"attempt">)=>
-  itemsPool.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]).then(()=>undefined);
+export const dropLease=(a:Pick<Attempt,"run"|"attempt">,db:Db=itemsPool)=>
+  db.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]).then(()=>undefined);
 /** 그 컴퓨터가 이 시도의 이어받기를 그만두게 했다. 지금 그 컴퓨터가 맡고 있을 때만 없앤다. 없앴으면 참이다. */
 export const quitLease=async(node:string,a:{run:string;attempt:string}):Promise<boolean>=>
   !!await one(itemsPool,"DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND node_id=$3 AND revoked_at IS NULL RETURNING id",[a.run,a.attempt,node]);
