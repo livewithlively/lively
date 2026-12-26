@@ -168,7 +168,9 @@ const MIB = 1024 * 1024;
 const INLINE = 25 * MIB;   // 이 크기까지는 훅 안에서, 넘으면 뒤에서 올린다(훅의 INLINE_MAX_BYTES)
 async function mkBig(file, bytes) { await fsp.writeFile(file, ""); await fsp.truncate(file, bytes); }   // 내용 없이 크기만
 const ledgerOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, ".lively", "sync-ledger.json"), "utf8")).files; } catch { return null; } };
-const reset = () => { epoch++; puts = []; deletes = []; heads = []; manifests = 0; COND_PUT = true; PUT_RACE = null; PUT_FAIL = 0; SERVER = {}; HIDDEN = {}; TRUNCATED = false; SLOW_MS = 0; HEAD_FAIL = 0; HEAD_BARE = false; };
+// 훅 상태도 비운다 — 안 비우면 앞 시험의 훑기가 느렸던 러너에서 PostToolUse 판이 자기제한에 걸려 아무것도 올리지 않는다.
+const clearHookState = () => fs.rmSync(path.join(HOOK_TMP, "lively-hooks"), { recursive: true, force: true });
+const reset = () => { epoch++; clearHookState(); puts = []; deletes = []; heads = []; manifests = 0; COND_PUT = true; PUT_RACE = null; PUT_FAIL = 0; SERVER = {}; HIDDEN = {}; TRUNCATED = false; SLOW_MS = 0; HEAD_FAIL = 0; HEAD_BARE = false; };
 // 원장 항목 = '우리가 받은 서버 버전의 신원'. 서버 상태에서 그대로 떠서 만든다.
 const heldFrom = (paths) => Object.fromEntries(paths.map((p) => [p, { mtime: SERVER[p].mtime, size: Buffer.byteLength(SERVER[p].body) }]));
 

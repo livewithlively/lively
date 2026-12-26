@@ -657,6 +657,7 @@ try {
     before = (await jobs()).length;
     await send(message("U_ALICE", "<@UBOT> 별표 태그", { ts: "1003.1", channel_type: "channel" }));
     await send(mention("U_ALICE", { ts: "1003.1", text: "<@UBOT> 별표 태그" }));
+    await until(async () => (await jobs()).length > before, 3000, "별표 태그 작업");
     await sleep(250);
     const J7 = (await jobs()).slice(before);
     chk("P7 \"*\" 로도 태그 글은 app_mention 작업 하나", J7.length === 1 && JSON.parse(J7[0].body).event.type === "app_mention", JSON.stringify(J7.map((j) => JSON.parse(j.body).event.type)));
