@@ -137,6 +137,7 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   // #6744 — 이 위탁의 판에 거는 규칙(도구 목록 · 실행 인자 · 저장 규약). 작업 행에 그대로 적힌다(node/task-rules.ts).
   runRules?: TaskRules | null;
   // #6830 — 이 업무를 맡은 에이전트. 이 에이전트에 할당된 계정 → 워크스페이스 계정 → 의뢰자의 로그인 차례로 돈다(ai-accounts/duty.ts).
+  //  정리 업무가 아닌 정기 작업은 비워 두면 기본 에이전트가 맡는다. null 은 «적지 않는다» 다.
   agentKey?: string | null;
 }): Promise<{ status: string; summary: unknown }> {
   // 중첩 방지 마커 — 기본은 잡 단위(cron:<job>). #1289 증류기처럼 한 잡이 여러 배치를 병렬 접수하면 배치별로 갈라
@@ -174,6 +175,8 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
     return { status: "ok", summary: { skipped, ...(stop.until ? { hold_until: new Date(stop.until).toISOString() } : {}), requester: o.requester, ...extra } };
   }
   const account = turn?.do === "run" ? turn : null;
+  //  맡은 에이전트를 적는다. 샌드박스에서 의뢰자의 자격으로 도는 정리 업무에는 적지 않는다.
+  const agentKey = context ? (account || !sandboxed ? o.agentKey ?? null : null) : o.agentKey !== undefined ? o.agentKey : await (await import("../../v6/record/task-agent.js")).agentOfTask({ requester: o.requester, session: null });
   let harness: string;
   try {
     harness = account ? account.harness : sandboxed
@@ -196,7 +199,7 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
       const { limit, hold } = (await readLimits(o.requester, context))[harness];
       if (hold && limit) {
         const at = sandboxed ? null : node ?? (context && capCentral() > 0 ? CENTRAL_NODE_ID : null);
-        if (!(await canContinue({ requester: o.requester, requester_session: marker, harness, agent_key: o.agentKey ?? null }, at))) {
+        if (!(await canContinue({ requester: o.requester, requester_session: marker, harness, agent_key: agentKey }, at))) {
           return { status: "ok", summary: { skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기", hold_until: limit.until, requester: o.requester, harness, ...extra } };
         }
         node = at;
@@ -216,7 +219,7 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   let task: Awaited<ReturnType<typeof createTask>>;
   // nodePref(#1881) — 잡이 실행 위치를 고정할 수 있다(예: node="central" = 게이트웨이 박스에서).
   //  기본은 미지정(스케줄러 자유 배정 — 오프로드 취지). matchNode 가 node_pref 있으면 그 노드만 후보로 삼는다.
-  try { task = await createTask({ requester: o.requester, requesterSession: marker, prompt: o.prompt, harness, repo: o.repo ?? null, flags: run.flags, nodePref: node, execProfile: o.execProfile ?? null, runRules: o.runRules ?? null, aiAccount: account?.account ?? null, agentKey: account || (context && !sandboxed) ? o.agentKey : null }); }
+  try { task = await createTask({ requester: o.requester, requesterSession: marker, prompt: o.prompt, harness, repo: o.repo ?? null, flags: run.flags, nodePref: node, execProfile: o.execProfile ?? null, runRules: o.runRules ?? null, aiAccount: account?.account ?? null, agentKey }); }
   catch (e) { return { status: "error", summary: { error: "위탁 태스크 생성 실패: " + ((e as Error)?.message ?? String(e)), requester: o.requester, harness } }; }
 
   // 요청→즉답: 지금 배치 가능한지 그 자리에서 판정(위탁 스케줄러 tick 을 안 기다림). 안 되면 큐에 남겨 상한 내 재시도(중첩가드가 pileup 차단).

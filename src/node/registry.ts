@@ -1120,7 +1120,7 @@ export function schedulableRemotes(): RemoteSchedulable[] {
   const out: RemoteSchedulable[] = [];
   for (const [id, c] of inScope(conns)) {
     // #2108 — 게이트웨이 자신인 노드는 후보에서 뺀다. CENTRAL 후보가 이미 그 박스를 대표하므로, 두면
-    //  같은 머신이 두 번 올라 용량(capCentral + CAP_MEMBER)이 이중계산되고 실행 경로만 원격으로 돌아간다.
+    //  같은 머신이 두 번 올라 용량(capCentral + task-slots)이 이중계산되고 실행 경로만 원격으로 돌아간다.
     if (isSelfNode(id)) continue;
     const st = states.get(keyOf(id));
     out.push({ id, hasDocker: c.hasDocker, res: st?.res ?? null });

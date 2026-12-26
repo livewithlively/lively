@@ -20,6 +20,19 @@ import { automationOf, isSystemAction, schedulesFor, type AutomationView } from 
 /** #6097 node_action 잡의 id 이름공간 — 노드 화면만 쓴다. */
 const NODE_ACTION_ID_PREFIX = "nodeact-";
 
+/** #6830 이 작업을 맡기로 정한 에이전트(agent_headless 의 params.agent_key). 없으면 빈 글. */
+const agentOnJob = (action: string | undefined, params: Record<string, unknown> | null | undefined): string =>
+  (action === "agent_headless" && typeof params?.agent_key === "string" ? params.agent_key.trim() : "");
+/**
+ * #6830 — 에이전트를 정한 작업은 그 에이전트의 이름으로, 그 에이전트에 할당된 AI 계정으로 돈다. 그래서 그 에이전트에게 일을 맡길 수 있는 사람만 만들고, 고치고, 지금 돌린다(아니면 403).
+ *  끄기와 지우기는 막지 않는다. 그런 에이전트가 없으면 false.
+ */
+async function assertMayAsk(agentKey: string, member: string): Promise<boolean> {
+  const may = await (await import("../v6/record/session-agent.js")).mayAskAgent(agentKey, member);
+  if (may === false) throw new HttpError(403, `에이전트 '${agentKey}' 에게 일을 맡길 수 있는 사람만 이 작업을 만들거나 고치거나 지금 돌릴 수 있습니다. 끄기는 누구나 할 수 있습니다`);
+  return may !== null;
+}
+
 /** 노드 지정 잡의 손잡이 판정(run_now · delete) — 통과 못 하면 403. 노드 지정이 아니면 아무것도 안 한다. */
 async function assertPinHandle(job: { action: string; params: Record<string, unknown> | null } | undefined, user: any, ctx: any, kind: "narrow" | "widen"): Promise<void> {
   const target = job ? nodePinTarget(job.action, job.params) : null;
@@ -84,7 +97,8 @@ const cronSet: Capability = {
     "⚠ cron_expr 은 **조직 시간대**(org_profile.timezone, 기본 Asia/Seoul — cron_list 의 timezone)의 벽시계로 해석된다(UTC·서버 로컬 아님). " +
     "cron_expr=\"\"(빈문자열)로 보내면 interval 모드로 되돌림. " +
     "run_once=true 면 한 번 돈 뒤 스스로 꺼진다 — cron_expr 가 있으면 저장 뒤 첫 매치에 돌고(응답 first_run_at 으로 언제인지 확인한다 · 이미 지난 날짜를 주면 다음 해다), 없으면 다음 틱에 돈다. " +
-    "params=액션 인자(예: refresh_repo→{repo}, connector_sync→{system}). 커스텀 잡은 이걸로 추가.",
+    "params=액션 인자(예: refresh_repo→{repo}, connector_sync→{system}). 커스텀 잡은 이걸로 추가. " +
+    "agent_headless 에 agent_key 를 주면 그 에이전트가 맡는다 — 그 에이전트로 일하고, 실행이 그 에이전트의 화면에 남고, 그 에이전트를 멈추면 쉰다. 비우면 기본 에이전트가 맡는다.",
   scope: "memory",
   input: {
     id: z.string(),
@@ -202,6 +216,19 @@ const cronSet: Capability = {
       saveParams = v.params;
     }
 
+    //  #6830 — 맡을 에이전트. 이미 정해 둔 에이전트를 빼거나 바꾸는 것도 고치는 것이다. 관리자도 할 수 있고, 그 에이전트가 지워졌으면 누구나 한다.
+    if (!narrowingOnly) {
+      const kept = saveParams ?? finalParams, agentKey = agentOnJob(finalAction, kept), before = agentOnJob(existing?.action, existing?.params);
+      if (before && before !== agentKey && !isAdmin(user)) await assertMayAsk(before, actorId);
+      if (agentKey) {
+        if (kept.agent_key !== agentKey) saveParams = { ...kept, agent_key: agentKey };   // 앞뒤 빈칸을 떼어 저장한다 — «맡은 업무»와 물러날 때의 검사가 저장된 글자 그대로 찾는다
+        if (!(await assertMayAsk(agentKey, actorId))) throw new HttpError(400, `에이전트 '${agentKey}' 가 없습니다`);
+        //  돌리는 사람이 맡길 수 없으면 저장해도 돌 때마다 실패한다.
+        const runner = newTarget ? String(kept.requester ?? "") : await (await import("../scheduler/actions/_headless.js")).resolveJobRunner(kept.requester, existing ? existing.created_by : actorId);
+        if (runner && !(await (await import("../v6/record/session-agent.js")).mayAskAgent(agentKey, runner))) throw new HttpError(400, `이 작업을 돌리는 사람(${runner})은 에이전트 '${agentKey}' 에게 일을 맡길 수 없어, 저장해도 돌지 않습니다. 돌리는 사람(params.requester)을 바꾸거나, 그 사람도 맡길 수 있게 에이전트의 책임자가 정해야 합니다`);
+      }
+    }
+
     if (!existing) {
       if (!input.action) throw new HttpError(400, "신규 잡은 action 이 필요합니다");
       const job = await insertCronJob({
@@ -274,6 +301,8 @@ const cronRunNow: Capability = {
     const state = await getCronJobState(id);
     if (state?.action === "node_action") throw new HttpError(400, "노드 작업은 즉시 실행하지 않습니다 — 노드 화면의 [정리](미리보기 → 적용)를 쓰세요");
     await assertPinHandle(state, user, ctx, "widen");
+    const agentKey = agentOnJob(state?.action, state?.params);
+    if (agentKey) await assertMayAsk(agentKey, String(ctx?.actor ?? user?.userId ?? ""));
     if (input.lanes_only !== true) return runCronById(id);
     await distillJob(id);
     return runCronById(id, { lanes_only: true });

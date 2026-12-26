@@ -93,14 +93,29 @@ async function mayRequest(a: Record<string, unknown>, member: string): Promise<b
 export async function sessionAgentUsable(key: string, member: string): Promise<boolean> {
   return (await sessionAgentWhyNot(key, member)) === null;
 }
+/** 그 에이전트가 지금 이 사람의 일을 맡을 수 없는 까닭 — off 기능이 꺼짐 · missing 없음 · paused 멈춤 · retired 물러남 · relation 이 사람은 맡길 수 없음. */
+export type AgentBar = "off" | "missing" | "paused" | "retired" | "relation";
+const agentRow = async (key: string): Promise<Record<string, unknown> | undefined> => (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [key])).rows[0] as Record<string, unknown> | undefined;
+export async function agentBar(key: string, member: string): Promise<AgentBar | null> {
+  if (!(await agentRecordEnabled())) return "off";
+  const a = await agentRow(key);
+  if (!a) return "missing";
+  if (a.stage === "paused" || a.stage === "retired") return a.stage;
+  return (await mayRequest(a, member)) ? null : "relation";
+}
+/** 그 사람이 그 에이전트에게 일을 맡길 수 있는 사람인가. 단계와 스위치는 보지 않는다 — 맡을 에이전트를 미리 정해 두는 자리가 묻는다. 그런 에이전트가 없으면 null. */
+export async function mayAskAgent(key: string, member: string): Promise<boolean | null> {
+  const a = await agentRow(key);
+  return a ? mayRequest(a, member) : null;
+}
+const WHY_NOT: Record<AgentBar, string> = {
+  off: "이 워크스페이스의 에이전트 기록이 꺼졌다", missing: "그 에이전트가 없다", paused: "그 에이전트가 멈췄다", retired: "그 에이전트가 물러났다",
+  relation: "너와 대화하는 사람이 그 에이전트에게 일을 맡길 수 있는 사람에서 빠졌다",
+};
 /** 붙인 에이전트로 지금 일할 수 없는 까닭(일할 수 있으면 null) — 맥락 글이 «그 에이전트로 일하지 않는다» 를 말할 때 쓴다. */
 export async function sessionAgentWhyNot(key: string, member: string): Promise<string | null> {
-  if (!(await agentRecordEnabled())) return "이 워크스페이스의 에이전트 기록이 꺼졌다";
-  const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [key])).rows[0] as Record<string, unknown> | undefined;
-  if (!a) return "그 에이전트가 없다";
-  if (a.stage === "paused") return "그 에이전트가 멈췄다";
-  if (a.stage === "retired") return "그 에이전트가 물러났다";
-  return (await mayRequest(a, member)) ? null : "너와 대화하는 사람이 그 에이전트에게 일을 맡길 수 있는 사람에서 빠졌다";
+  const bar = await agentBar(key, member);
+  return bar && WHY_NOT[bar];
 }
 /** 실행 세션의 맥락 리비전을 올린다 — 다음 턴에 맥락 훅(project-agents-inject)이 프로젝트 맥락과 붙은 에이전트의 글을 다시 싣는다. 실행 세션이 아니면 false. */
 export async function bumpSessionContext(sessionId: string, owner: string): Promise<boolean> {

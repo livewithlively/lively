@@ -115,9 +115,13 @@ function stopTab(c: Pane): HTMLElement {
 // ── 상태 ──
 function statTab(c: Pane): HTMLElement {
   const host = el('div', {}) as HTMLElement;
-  const d = draft(host, { name: nameOf(c.n) }, {
+  const d = draft(host, { name: nameOf(c.n), slots: typeof c.n.task_slots === 'number' ? String(c.n.task_slots) : '' }, {
     check: (x) => (x.name.trim() ? null : '이름을 적어 주세요.'), redraw: () => draw(),
-    save: async (_p, x) => { const r = await post(c.n, '/name', { name: x.name.trim() }); c.n.name = typeof r?.name === 'string' ? r.name : x.name.trim(); await c.again(); },
+    save: async (p, x) => {
+      if ('name' in p) { const r = await post(c.n, '/name', { name: x.name.trim() }); c.n.name = typeof r?.name === 'string' ? r.name : x.name.trim(); }
+      if ('slots' in p) { const slots = x.slots === '' ? null : Number(x.slots); await post(c.n, '/task-slots', { slots }); c.n.task_slots = slots; }
+      await c.again();
+    },
   });
   /** 바꾸고 나서 목록과 이 화면을 다시 그린다. */
   const did = async (text: string): Promise<void> => { toast(text); await c.again(); draw(); };
@@ -163,6 +167,8 @@ function statTab(c: Pane): HTMLElement {
       group('', null,
         row('팀에 공유', { help: '팀원이 이 컴퓨터에서 세션을 열고 파일과 도구를 쓸 수 있게 됩니다. 바꿔도 열려 있던 세션은 끊기지 않습니다.' }, toggle(!!n.shared, share)),
         row('새 작업 받기', { help: '끄면 이 컴퓨터의 연결을 막습니다. 등록은 그대로 남고, 언제든 다시 켤 수 있습니다.' }, toggle(!cut, (next) => setEnabled(n, next, did))),
+        row('동시에 받는 작업 수', { help: 'AI가 이 컴퓨터에 맡긴 작업을 동시에 몇 개까지 돌릴지 정합니다. 비우면 기본값을 따르고, 0이면 받지 않습니다. 사람이 연 세션은 세지 않습니다. 이미 돌고 있는 작업은 멈추지 않습니다.' },
+          num(d.cur.slots, (slots) => d.set({ slots }), { unit: '개', max: 16, placeholder: String(n.task_slots_default ?? 1), label: '동시에 받는 작업 수' })),
         row('접속 열쇠', { help: '열쇠가 유출됐을 때 다시 발급합니다.' }, button('다시 발급', rotate, '', { label: '접속 열쇠 다시 발급' }))),
       group('', null, row('컴퓨터 지우기', null, button('지우기', remove, 'danger', { label: '컴퓨터 지우기' }))));
   }

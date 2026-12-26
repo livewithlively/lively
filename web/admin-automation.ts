@@ -109,7 +109,7 @@ async function runCron(j: any, ctx: CronCtx): Promise<void> {
 const LISTS: Record<string, readonly [string, string]> = {
   session: ['/api/ui/managed-sessions', 'sessions'], distiller: ['/api/ui/org/distillers', 'distillers'], classifier: ['/api/ui/org/classifiers', 'classifiers'],
   manager: ['/api/ui/org/managers', 'managers'], node: ['/api/ui/nodes?usable=1', 'nodes'], repo: ['/api/ui/repos', 'domainmapRepos'],
-  system: ['/api/ui/org/connectors', 'connectors'], harness: ['/api/ui/terminal/config', 'harnesses'],
+  system: ['/api/ui/org/connectors', 'connectors'], harness: ['/api/ui/terminal/config', 'harnesses'], agent: ['/api/ui/record/agents', 'agents'],
 };
 const CHECKS: Record<string, string> = { mismatch: '분류가 어긋난 지식', outdated: '오래된 지식', contradiction: '서로 어긋나는 지식', code_drift: '코드와 다른 지식' };
 const offWord = (x: any): string => (x.enabled ? '' : ' (꺼 둠)');
@@ -166,7 +166,8 @@ function openCron(job: any, ctx: CronCtx): void {
     if (!got[kind]) {
       got[kind] = 'wait';
       const [url, key] = LISTS[kind];
-      void api(url).then((r: any) => { got[kind] = r?.[key] || []; }, () => { got[kind] = 'fail'; }).then(() => { if (host.isConnected) draw(); });
+      //  에이전트 기능을 끈 워크스페이스는 404 다. 고를 것이 없는 것이지 못 불러온 것이 아니다.
+      void api(url).then((r: any) => { got[kind] = r?.[key] || []; }, (e: any) => { got[kind] = kind === 'agent' && e?.status === 404 ? [] : 'fail'; }).then(() => { if (host.isConnected) draw(); });
     }
     return got[kind];
   };
@@ -174,6 +175,7 @@ function openCron(job: any, ctx: CronCtx): void {
     session: (s) => [s.id, (s.label || s.id) + offWord(s)], distiller: (d) => [d.key, (d.label || d.key) + offWord(d)], classifier: (c) => [c.key, (c.label || c.key) + offWord(c)],
     manager: (g) => [g.key, (g.label || g.key) + (CHECKS[g.kind] ? ' · ' + CHECKS[g.kind] : '') + offWord(g)],
     node: (n) => [n.id, (n.name || n.id) + (n.shared ? ' (공유' : ' (내 컴퓨터') + (n.online ? ')' : ', 꺼짐)')], repo: (r) => [r.name, r.name], system: (c) => [c.system, c.label || c.system],
+    agent: (a) => [a.key, (a.name || a.key) + (a.stage === 'paused' ? ' (멈춤)' : a.stage === 'retired' ? ' (물러남)' : '')],
   };
   const field = (p: CronParam): HTMLElement => {
     const { action, params } = box.cur, w = fieldWord(action, p), cur = params[p.name] || '', help = w.help;
@@ -206,7 +208,7 @@ function openCron(job: any, ctx: CronCtx): void {
     const kind = p.name === 'node' ? 'node' : p.kind, all = LISTS[kind] ? list(kind) : null;
     if (all === 'fail') return row(w.name, { help, sub: '목록을 불러오지 못해 직접 적습니다.' }, input(cur, put, { placeholder: w.empty }));
     if (all === 'wait') return choose([['', cur ? w.empty || '' : '불러오는 중']], put, '');
-    if (all) return choose([['', w.empty || ''], ...(kind === 'node' && p.kind === 'text' ? [['central', '중앙 컴퓨터'] as const] : []), ...all.filter((x) => !x.deprecated || x.name === cur).map(OPTION[kind])],
+    if (all) return choose([['', w.empty || ''], ...(kind === 'node' && p.kind === 'text' ? [['central', '중앙 컴퓨터'] as const] : []), ...all.filter((x) => (kind === 'agent' ? x.stage !== 'retired' || x.key === cur : !x.deprecated || x.name === cur)).map(OPTION[kind])],
       kind === 'node' ? (v) => { put(v); draw(); } : put, kind === 'node' ? ' (쓸 수 없는 컴퓨터, 확인 필요)' : undefined);
     return row(w.name, { help }, input(cur, put, { placeholder: w.empty }));
   };

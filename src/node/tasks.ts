@@ -255,6 +255,13 @@ export interface HeadlessSpec {
   extract: (jsonl: string) => string;
   /** 하네스가 말한 실패의 까닭 — 최종 응답과 다른 줄에 적는 하네스만 둔다. 없으면 extract 가 까닭까지 준다(claude 의 result 줄). */
   failure?: (jsonl: string) => string;
+  /** 도중에 끊긴 위탁을 이을 때 읽는 것(#6830) — 그럴 수 있는 하네스만 둔다. 둘 다 스트림의 한 줄을 받는다. */
+  trace?: {
+    /** 대화의 번호. 하네스가 그 컴퓨터에 남긴 기록의 파일 이름에 든다. */
+    conversation: (ev: Record<string, unknown>) => unknown;
+    /** 하네스가 판을 실패로 끝내며 한 말. AI 가 쓴 글이나 스스로 되살아난 끊김은 아니다. */
+    stop: (ev: Record<string, unknown>) => unknown;
+  };
   /** 프롬프트가 argv 로 가는 하네스인가(=크기 상한이 걸린다). */
   promptViaArgv?: boolean;
 }
@@ -274,6 +281,7 @@ export const HEADLESS: Record<string, HeadlessSpec> = {
     run: (bin, f, p, bypass) => `${bin} -p ${f} --output-format stream-json --verbose${bypass} < "${p}"`,
     bypassFlag: "--dangerously-skip-permissions",
     extract: (j) => lastMatch(j, (ev) => (ev.type === "result" ? (typeof ev.result === "string" ? ev.result : JSON.stringify(ev)) : null)),
+    trace: { conversation: (ev) => ev.session_id, stop: (ev) => (ev.type === "result" && ev.is_error !== false ? ev.result : null) },
   },
   codex: {
     // exec = codex 의 헤드리스 서브커맨드. `--json` 이 진행 이벤트를 JSONL 로 뱉고, 프롬프트는 stdin 으로 받는다
@@ -294,6 +302,7 @@ export const HEADLESS: Record<string, HeadlessSpec> = {
       const said = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
       return lastMatch(j, (ev) => (ev.type === "turn.failed" ? said((ev.error as { message?: unknown } | undefined)?.message) : null)) || lastMatch(j, (ev) => (ev.type === "error" ? said(ev.message) : null));
     },
+    trace: { conversation: (ev) => (ev.type === "thread.started" ? ev.thread_id : null), stop: (ev) => (ev.type === "turn.failed" ? (ev.error as { message?: unknown } | undefined)?.message : null) },
   },
   antigravity: {
     // ⚠ agy 는 `--print` 가 **값을 요구**한다(`--print < file` 은 "flag needs an argument" 로 exit 2). 그래서
@@ -906,6 +915,19 @@ export function extractFailure(streamJsonl: string, harnessKey?: string): string
   return (HEADLESS[harnessKey || "claude"]?.failure?.(streamJsonl) ?? "").slice(0, 1000);
 }
 
+/**
+ * 끝난 판의 스트림에서 대화의 번호와, 하네스가 실패로 끝내며 한 말(#6830). head = 앞부분(두 하네스 모두 첫 줄에 번호를 적는다) · tail = 끝부분.
+ *  번호는 없거나 파일 이름으로 쓸 수 없는 꼴이면 null 이다 — 그대로 명령에 들어가는 글이 된다. 말이 없으면 빈 글이다(강제로 끝난 판).
+ */
+export function readTrace(ends: { head: string; tail: string }, harnessKey: string): { conversation: string | null; stop: string } {
+  const spec = HEADLESS[harnessKey]?.trace;
+  const first = (text: string, pick: (ev: Record<string, unknown>) => string | null): string | null => lastMatch(text.split("\n").reverse().join("\n"), pick) || null;
+  return {
+    conversation: spec ? first(ends.head, (ev) => { const id = spec.conversation(ev); return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/.test(id) ? id : null; }) : null,
+    stop: (spec ? lastMatch(ends.tail, (ev) => { const v = spec.stop(ev); return typeof v === "string" && v.trim() ? v.trim() : null; }) : "").slice(0, 1000),
+  };
+}
+
 export async function checkTask(w: TaskWatch): Promise<TaskOutcome | null> {
   const tfs = taskFsFor(w.osUser);
   // 두 단계로 읽는다 — 실행 중인 틱마다 스트림 전체를 끌어오지 않게(멤버 경계면 그게 곧 왕복 크기다).
@@ -949,6 +971,8 @@ export function utf8CompleteLength(buf: Uint8Array): number {
 // 진행 로그 tail(§11) — stream.jsonl 을 from 바이트부터 읽어 청크 반환. done=exit 파일 존재.
 //  중앙(로컬)·원격(노드 RPC 릴레이) 공용. 파일 미존재(claude 시작 전)면 빈 청크.
 export interface TailResult { chunk: string; next: number; done: boolean; exit: number | null }
+/** 한 번에 읽는 상한. */
+export const TAIL_CHUNK = 256 * 1024;
 export async function tailTask(taskDir: string, from: number, osUser?: string | null): Promise<TailResult> {
   let chunk = "", next = from, exit: number | null = null, done = false;
   let got: Record<string, TaskRead | null>;
@@ -958,7 +982,7 @@ export async function tailTask(taskDir: string, from: number, osUser?: string | 
     //   거꾸로면 스트림을 읽은 직후 끝난 판에서 낡은 size 로 atFinalEof 가 서서 잘린 문자를 그대로 내준다.
     got = await taskFsFor(osUser).readMany([
       { key: "exit", path: path.join(taskDir, "exit"), max: 64 },
-      { key: "stream", path: path.join(taskDir, "stream.jsonl"), from, max: 256 * 1024 },   // 청크 상한 256KB
+      { key: "stream", path: path.join(taskDir, "stream.jsonl"), from, max: TAIL_CHUNK },
     ]);
   } catch { return { chunk, next, done, exit }; }   // 조회 실패 = 모름(실행 중으로 둔다)
   const s = got.stream;
@@ -973,6 +997,17 @@ export async function tailTask(taskDir: string, from: number, osUser?: string | 
   }
   if (got.exit) { const e = got.exit.buf.toString("utf8").trim(); done = true; exit = Number.isFinite(Number(e)) ? Number(e) : null; }
   return { chunk, next, done, exit };
+}
+
+/**
+ * 끝난 판의 스트림에서 앞부분과 끝부분(#6830) — 끝에는 하네스가 말한 까닭이, 앞에는 대화의 번호가 있다. read = 그 판이 돈 자리의 tailTask.
+ *  새 연산을 두지 않고 있는 것만 쓴다 — 옛 컴퓨터에서도 읽힌다. 파일보다 뒤를 물으면 끝의 자리를 준다.
+ */
+export async function streamEnds(read: (from: number) => Promise<TailResult>, tailBytes = 64 * 1024): Promise<{ head: string; tail: string }> {
+  const first = await read(0);
+  if (first.next < TAIL_CHUNK - 4) return { head: first.chunk, tail: first.chunk };   // 한 번에 다 읽었다(-4 = 잘린 글자를 뺀 몫)
+  const end = (await read(Number.MAX_SAFE_INTEGER)).next;
+  return { head: first.chunk, tail: end > first.next ? (await read(Math.max(first.next, end - tailBytes))).chunk : first.chunk };
 }
 
 /** 작업 폴더의 작은 파일 하나(턴의 `session` 표지 등). 없거나 못 읽으면 null. */

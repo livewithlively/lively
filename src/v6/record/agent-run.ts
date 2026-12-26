@@ -5,6 +5,7 @@
 import { noteNames, noteView } from "../../ai-accounts/note.js";
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
+import { redactTaskText } from "../../node/task-secrets.js";
 import type { Routine } from "./agent-spec.js";
 import type { Q, Row } from "./service.js";
 
@@ -197,9 +198,31 @@ async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: st
     return [];
   }
 }
-/** 그 에이전트의 실행 기록(최근 것부터) — 옛 길과 실행 코어의 것을 때로 섞는다. */
+const firstLine = (s: unknown): string => String(s ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+/**
+ * 그 에이전트가 맡은 위탁(#6830) — 구성원의 세션이나 정기 작업이 맡긴 일이다. 정리 업무(증류 …) · 노드 작업 · 앱의 실행은 제 화면이 따로 있어 싣지 않는다.
+ *  ★ 위탁은 시킨 사람의 일이다. 무엇을 시켰고 어떻게 끝났는지는 그 사람과 관리자만 보고, 비용은 책임자도 본다. 그 밖에는 언제 돌았고 어떻게 끝났는지뿐이다.
+ */
+async function taskRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: string | null; admin?: boolean }): Promise<Row[]> {
+  const num = (v: unknown): number | null => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  const rows = await readOr(q, "task_runs_of_agent", () => q.all(
+    `SELECT t.id, t.requester, t.status, t.created_at, t.finished_at, left(t.prompt, 400) AS prompt, left(t.error, 2000) AS error, left(t.result->>'summary', 2000) AS summary,
+            t.result#>>'{metrics,input_tokens}' AS tokens_in, t.result#>>'{metrics,output_tokens}' AS tokens_out, t.result#>>'{metrics,cost_usd}' AS cost_usd,
+            t.requester_session LIKE 'cron:%' AS scheduled, c.label AS job
+       FROM (SELECT * FROM org_task WHERE agent_key = $1 AND exec_profile IS NULL ORDER BY id DESC LIMIT $2) t
+       LEFT JOIN org_cron c ON t.requester_session LIKE 'cron:%' AND c.id = split_part(substr(t.requester_session, 6), '#', 1) ORDER BY t.id DESC`, [agent.key, limit]), () => [] as Row[]);
+  return rows.map((r) => {
+    const own = viewer.admin === true || (!!viewer.member && viewer.member === r.requester), pays = own || (!!viewer.member && viewer.member === String(agent.sponsor_member));
+    const tokens = [num(r.tokens_in), num(r.tokens_out)];
+    return { id: Number(r.id), ref: `node:${r.id}`, source: "delegate", routine: null, status: r.status, at: r.created_at, ended_at: r.finished_at,
+      label: r.scheduled ? (own && r.job) || "정기 작업" : (own && redactTaskText(firstLine(r.prompt)).slice(0, 80)) || "맡긴 일",
+      error: own && r.error ? redactTaskText(r.error).slice(0, 300) : null, ...(own && r.status === "done" && r.summary ? { result: redactTaskText(r.summary) } : {}),
+      tokens: pays && tokens.some((n) => n !== null) ? (tokens[0] ?? 0) + (tokens[1] ?? 0) : null, cost_usd: pays ? num(r.cost_usd) : null };
+  });
+}
+/** 그 에이전트의 실행 기록(최근 것부터) — 실행 코어 · 위탁 · 옛 길의 것을 때로 섞는다. */
 export async function runsOfAgent(q: Q, agent: Row, limit = 20, viewer: { member?: string | null; admin?: boolean } = {}): Promise<Row[]> {
-  const all = [...await coreRunsOf(q, agent, limit, viewer), ...await oldRunsOf(q, agent, limit)];
+  const all = [...await coreRunsOf(q, agent, limit, viewer), ...await taskRunsOf(q, agent, limit, viewer), ...await oldRunsOf(q, agent, limit)];
   return all.sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, limit);
 }
 
