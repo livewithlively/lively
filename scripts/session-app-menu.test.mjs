@@ -25,7 +25,7 @@ const pad = await import(join(root, "public/app/lib/pad-hidden.js"));
   const calls = [];
   const h = Object.fromEntries(["edit", "prefs", "versions", "original", "big", "detach"].map((k) => [k, () => calls.push(k)]));
   const rows = menu.sessAppMenuRows({ title: "장표 수정", hasPrefs: true, overridesBuiltin: true, versionNo: 3 }, h);
-  eq(rows.map((r) => (r.sep ? "—" : r.label)), ["AI에게 고치기…", "표시 설정", "버전 이력…", "원본으로 되돌리기", "—", "크게 보기", "이 세션에서 떼기"], "S6-1 여섯 항목 + 구분선, 고치는 길 → 보는 길 → 떼기 순서");
+  eq(rows.map((r) => (r.sep ? "—" : r.label)), ["AI에게 고치기…", "표시 설정", "버전 이력…", "원본으로 되돌리기", "—", "크게 보기", "이 세션에서 빼기"], "S6-1 여섯 항목 + 구분선, 고치는 길 → 보는 길 → 떼기 순서");
   rows.filter((r) => r.run).forEach((r) => r.run());
   eq(calls, ["edit", "prefs", "versions", "original", "big", "detach"], "S6-1 줄마다 제 손잡이를 부른다");
   ok(rows[rows.length - 1].danger === true && !rows[0].danger, "S6-1 떼기만 위험색(맨 아래 관례)");
@@ -36,7 +36,7 @@ const pad = await import(join(root, "public/app/lib/pad-hidden.js"));
   //  #4482 「새 탭에서 열기」 — 앱 주소가 켜진 자리(손잡이 tab 이 있음)에서만, 「크게 보기」 다음 · 떼기 위에
   const tabbed = [];
   const withTab = menu.sessAppMenuRows({ title: "x", hasPrefs: true, overridesBuiltin: false, versionNo: 1 }, { ...h, tab: () => tabbed.push("tab") });
-  eq(withTab.map((r) => (r.sep ? "—" : r.label)), ["AI에게 고치기…", "표시 설정", "버전 이력…", "원본으로 되돌리기", "—", "크게 보기", "새 탭에서 열기", "이 세션에서 떼기"], "S6-1b 새 탭에서 열기는 크게 보기 다음");
+  eq(withTab.map((r) => (r.sep ? "—" : r.label)), ["AI에게 고치기…", "표시 설정", "버전 이력…", "원본으로 되돌리기", "—", "크게 보기", "새 탭에서 열기", "이 세션에서 빼기"], "S6-1b 새 탭에서 열기는 크게 보기 다음");
   withTab.find((r) => r.label === "새 탭에서 열기").run();
   eq(tabbed, ["tab"], "S6-1b 그 줄이 tab 손잡이를 부른다");
   ok(!rows.some((r) => r.label === "새 탭에서 열기"), "S6-1b 손잡이가 없으면(앱 주소 꺼짐) 줄도 없다");

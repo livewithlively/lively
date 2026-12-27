@@ -217,7 +217,7 @@ async function renderWikiTrash(view) {
           renderWikiTrash(view);
         } catch (err) {
           (restoreBtn as any).disabled = false;
-          toast('복원 실패 — ' + err.message, true);
+          toast('되돌리지 못했습니다. ' + err.message, true);
         }
       };
       return restoreBtn;
@@ -249,7 +249,7 @@ async function renderSources(view, params?: URLSearchParams) {
   const hash = src ? '#/sources/' + encodeURIComponent(src) : '#/sources' + (p.toString() ? '?' + p.toString() : '');
   try { (window.top || window).location.hash = hash; } catch (_) { location.hash = hash; }
   view.replaceChildren(el('div', { class: 'wk-plainpad' },
-    el('p', { class: 'empty', text: '자료는 「자료」 앱으로 옮겼습니다. 그리로 보내 드릴게요.' })));
+    el('p', { class: 'empty', text: '자료는 「자료」 앱으로 옮겼습니다. 「자료」 앱을 엽니다.' })));
 }
 
 export { renderWiki, renderWikiTrash };

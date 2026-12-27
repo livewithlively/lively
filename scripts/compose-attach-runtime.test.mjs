@@ -115,7 +115,7 @@ async function exercise() {
     await until(() => xhrs.length === 4);
     xhrs[3].fail();
     await until(() => tiles().length === 3);
-    out.failed = { n: tiles().length, toast: /broken\.png 올리기 실패/.test(toasts()) };
+    out.failed = { n: tiles().length, toast: /broken\.png 파일을 올리지 못했어요/.test(toasts()) };
 
     const sized = (name, size) => { const f = new File(["z"], name); Object.defineProperty(f, "size", { value: size }); return f; };
     paste(sized("edge.bin", 1024 ** 3), sized("over.bin", 1024 ** 3 + 1));
@@ -132,7 +132,7 @@ async function exercise() {
     key("ArrowRight"); out.toolsGone = !view().querySelector(".imgv-tool"); key("Escape");
     out.csv = await openAt(1, (d) => d.querySelectorAll("tbody tr").length === 2); key("Escape");
     out.txt = await openAt(2, (d) => /첫 줄/.test(d.textContent)); key("Escape");
-    out.fakePng = await openAt(3, (d) => /열 수 없어요/.test(d.textContent)); key("Escape");
+    out.fakePng = await openAt(3, (d) => /열 수 없습니다/.test(d.textContent)); key("Escape");
     out.empty = await openAt(4, (d) => /빈 파일/.test(d.textContent)); key("Escape");
     card(0).click(); key("ArrowRight"); key("ArrowRight");
     await until(() => /첫 줄/.test(doc().textContent)); await new Promise((r) => setTimeout(r, 200));

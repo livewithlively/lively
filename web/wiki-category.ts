@@ -176,7 +176,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
       try {
         await api('/api/ui/categories/' + cat.id, { method: 'POST', body: JSON.stringify({ description: t }) });
         cat.description = t;
-      } catch (e) { toast('설명 저장 실패 — ' + e.message, true); descEl.textContent = cat.description || ''; }
+      } catch (e) { toast('설명을 저장하지 못했습니다. ' + e.message, true); descEl.textContent = cat.description || ''; }
     });
   }
 
@@ -433,7 +433,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
       savedBaseline = cur;
       builderFirstEditAt = 0;
       setChip('저장됨');   // 상시 유지
-    } catch (e) { setChip('저장 안 됨', true); toast('대문 저장 실패 — ' + e.message, true); }
+    } catch (e) { setChip('저장 안 됨', true); toast('대문을 저장하지 못했습니다. ' + e.message, true); }
   }
   //  실시간 저장 리듬 — 600ms 디바운스 + 최초 편집 후 4s maxWait 강제 flush.
   function scheduleSave() {

@@ -138,7 +138,7 @@ function editor(c: any | null, reload: () => void) {
       });
       toast(isNew ? '업무를 만들었습니다' : '저장했습니다');
       reload();
-    } catch (e) { toast('실패 — ' + (e as Error).message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('저장하지 못했습니다. ' + (e as Error).message, true); saveBtn.disabled = false; }
   });
   const cancelBtn = el('button', { class: 'btn-text', text: '닫기' });
   const prevBtn = isNew ? null : el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '맡은 지식 보기' });

@@ -185,7 +185,7 @@ export const rejoinLine = (node: string, name: string): PlaceLine =>
   ({ head: `${computerLabel(node, name)}에 다시 연결하고 있습니다.`, text: '연결되면 그대로 이어집니다.', act: null });
 
 /** 폰 머리줄의 짧은 연결 상태. 터미널이 말한 것만 줄인다 — 다시 붙기를 그만둔 뒤에도 «다시 연결 중» 이라고 했다(#6909). */
-export const phoneTermErr = (text: string): string => (/끊김|연결돼 있지 않/.test(text) ? '연결 끊김 · 다시 연결 중' : /재연결/.test(text) ? '다시 연결 중' : /^서버가 준비 중/.test(text) ? '서버 준비 중' : text);
+export const phoneTermErr = (text: string): string => (/끊김|끊겼|연결되지 않/.test(text) ? '연결 끊김 · 다시 연결 중' : /재연결|다시 연결하는 중/.test(text) ? '다시 연결 중' : /^서버가 준비 중/.test(text) ? '서버 준비 중' : text);
 
 /**
  * 지금 알릴 것 한 줄 — 바꾸는 중이거나 그 컴퓨터가 끊겼을 때만. 없으면 null.

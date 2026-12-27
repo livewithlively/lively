@@ -174,7 +174,7 @@ function openCategoryForm(existing, reload, opts) {
       }
       back.remove();
       reload();
-    } catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('분류를 저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) go(); });   // IME 가드(#505)

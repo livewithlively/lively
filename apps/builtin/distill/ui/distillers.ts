@@ -84,7 +84,7 @@ export async function distillersPanel(detail) {
   const showBy = (v: ByView | null) => { by = v ?? by; const card = whoAt.parentNode ? byCard(by, rerender) : null; if (card) whoAt.replaceWith(card); };
   let first: ByView | null = null;
   try { [res, catRes, runs, first] = await Promise.all([api('/api/ui/org/distillers'), api('/api/ui/categories?light=1').catch(() => null), fetchRecentRuns(), loadBy(800, showBy)]); }
-  catch (e) { detail.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + e.message }))); return; }
+  catch (e) { detail.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + e.message }))); return; }
   const catName = categoryNames(catRes);
 
   const distillers = res.distillers || [];
@@ -974,7 +974,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
       savedToast(res, '저장했습니다');
       titleEl.textContent = body.label || body.key;
       markClean();
-    } catch (e) { toast('실패 — ' + e.message, true); }
+    } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); }
     finally { (saveBtn as HTMLButtonElement).disabled = false; }
   }
   saveBtn.addEventListener('click', () => { void save(); });

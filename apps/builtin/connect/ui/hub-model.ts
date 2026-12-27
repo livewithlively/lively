@@ -1298,12 +1298,12 @@ export function fixWord(word: string): string {
   return w;
 }
 /**
- * 연결 전 · 준비 필요 칸의 아랫줄 — 칸 안에 한 줄로 들어가게 짧게. 지금은 «내가 꺼 둔 길»(#5999 — connect-routes-view rowView)만 줄인다:
+ * 연결 전 · 준비 필요 칸의 아랫줄 — 칸 안에 한 줄로 들어가게 짧게. 지금은 «꺼 둔 연결 방법»(#5999 — connect-routes-view rowView)만 줄인다:
  *  끈 사람이 칸만 보고도 자기가 끈 것임을 알아야 한다(다시 켜기는 칸을 누르면 열리는 상세에 있다). 모르는 말은 그대로.
  */
 export function restWord(word: string): string {
   const w = String(word ?? '');
-  return /^내가 꺼 둔 길/.test(w) ? '내가 꺼 두었어요' : w;
+  return /^꺼 둔 연결 방법/.test(w) ? '내가 꺼 두었어요' : w;
 }
 /** 손볼 것인가 — 앱 줄인데 한 걸음이 남았다(다시 로그인 · 꺼진 수집 · 멈춘 수집). 페이지 맨 위 알림 줄과 레일 배지가 센다. */
 export function needsFix(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'collectionOff'>): boolean {

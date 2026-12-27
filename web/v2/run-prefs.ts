@@ -234,7 +234,7 @@ export function nodeWhere(nodes: RunNode[], pref: string, want?: RunWant | null)
   //  (#6237) 그 자리에서 쓸 AI 가 로그인 전이면 무엇이 일어나는지 덧붙인다.
   const ai = (want && (want.label || want.ai)) || 'AI';
   const login = !needsLoginAt(nodes, ch.id, want) ? ''
-    : ch.id ? `이 컴퓨터의 ${ai} 로그인은 가져오기에서 할 수 있습니다.`
+    : ch.id ? ` 이 컴퓨터의 ${ai} 로그인은 가져오기에서 할 수 있습니다.`
     : ` 중앙 컴퓨터에 ${ai} 로그인이 필요합니다. 보낼 때 안내하겠습니다.`;
   if (ch.fellBack && ch.fellBack.why !== 'resting') {
     const why = ch.fellBack.why === 'offline' ? '지금 꺼져 있어' : ch.fellBack.why === 'gone' ? '지금 목록에 없어' : '띄울 수 있는 AI 를 못 찾아';

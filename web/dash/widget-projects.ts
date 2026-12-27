@@ -176,7 +176,7 @@ function projInlineAdd(ctx: ProjCtx, listId, countEl?) {
       } catch (err: any) {
         pending.remove();
         if (countEl) countEl.textContent = String(Math.max(0, (parseInt(countEl.textContent, 10) || 1) - 1));
-        toast('프로젝트 생성 실패 — ' + (err && err.message || err), true);
+        toast('프로젝트를 만들지 못했어요. ' + (err && err.message || err), true);
         // 친 이름을 잃지 않게 되돌린다 — 입력칸이 비어 있을 때만(그 사이 다음 이름을 치고 있으면 건드리지 않는다).
         if (!(input.value || '').trim()) { if (!row.classList.contains('editing')) expand(); input.value = name; input.focus(); }
       }

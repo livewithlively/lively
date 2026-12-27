@@ -314,7 +314,7 @@ t("P5 ★ 윈도우 최신 대기(#6555, 원준 «오류가 날 수 있다는 �
   assert.equal(unk.length, 1); assert.match(unk[0], /^일부 Windows PC는/);
   assert.equal(standbyNote(undefined).length, 1, "칸이 없으면 모름으로 본다");
   for (const s of [yes[0], unk[0]]) assert.ok(s.endsWith(MY.STANDBY_FIX), "문제만 말하고 할 일을 안 적는다");
-  assert.ok(/«안 함»/.test(MY.STANDBY_FIX));
+  assert.ok(/\[안 함\]/.test(MY.STANDBY_FIX));
   assert.deepEqual(no, [], "안 쓴다고 잰 PC 에 겁을 준다");
   assert.deepEqual(mac, [], "맥에 윈도우 얘기를 한다");
 });
@@ -866,12 +866,12 @@ t("W6c 시작에 실패한 데스크톱의 [다시 시도] — 예전의 «항�
 });
 t("W7 ★ 섹션 설명과 물음표(원준 2026-12-18 · 2026-12-24 시안) — 제목 옆 ? 는 켜 두는 까닭과 이 PC 설정이 있는 곳 · 잠자기 문장은 물음표 맨 위 · 선택지 전부와 지금 설정 하나 · 그 기기의 주의와 할 일", () => {
   const INTRO = "다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 설정하세요.";
-  assert.equal(R.w7.hint, "다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 두세요. AI 도구 연결과 자동 시작은 그 컴퓨터의 라이블리 앱에서 바꿉니다.");
+  assert.equal(R.w7.hint, "다른 기기에서 접속하려면 컴퓨터가 절전 상태가 되지 않게 해 두세요. AI 도구 연결과 자동 시작은 그 컴퓨터의 라이블리 앱에서 바꿉니다.");
   const { desk, lap } = R.w7;
   for (const h of [desk, lap]) { assert.equal(h.before, true, "누르기 전부터 열려 있다"); assert.equal(h.open, true, "눌러도 안 열린다"); assert.equal(h.intro, INTRO); assert.equal(h.nowTag, 1); }
   //  윈도우 데스크톱(최신 대기를 쓰는 PC · 예전에 고른 «항상»): 둘 · 지금 «방지» · 덮개 없음 · «이 PC는» + 할 일
   assert.deepEqual(desk.opts, ["ac", "off"]); assert.deepEqual(desk.now, ["ac"]);
-  assert.equal(desk.notes.length, 1); assert.match(desk.notes[0], /^이 PC는.*«안 함»으로 바꿔 주세요\.$/);
+  assert.equal(desk.notes.length, 1); assert.match(desk.notes[0], /^이 PC는.*\[안 함\]으로 바꿔 주세요\.$/);
   //  맥북: 셋 · 지금 «충전 중일 때만» · 덮개 주의만(윈도우 얘기 없음)
   assert.deepEqual(lap.opts, ["ac", "always", "off"]); assert.deepEqual(lap.now, ["ac"]);
   assert.deepEqual(lap.notes, ["맥북은 덮개를 닫으면 잠들 수 있으니 열어 두세요."]);

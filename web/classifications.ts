@@ -274,7 +274,7 @@ async function confirmOne(it: ClsItem, drop: (k: string) => void): Promise<void>
       { method: 'POST', body: JSON.stringify({ category_id: it.categoryId, state: 'confirmed' }) });
     toast('분류를 확정했습니다');
     drop(it.key);
-  } catch (e: any) { toast('실패 — ' + e.message, true); }
+  } catch (e: any) { toast('분류를 확정하지 못했습니다. ' + e.message, true); }
 }
 
 async function reclassifyOne(it: ClsItem, categoryId: number, drop: (k: string) => void): Promise<void> {
@@ -283,7 +283,7 @@ async function reclassifyOne(it: ClsItem, categoryId: number, drop: (k: string) 
       { method: 'POST', body: JSON.stringify({ category_id: categoryId, state: 'confirmed' }) });
     toast(categoryId === it.categoryId ? '확정했습니다' : '다른 카테고리로 바꿔 확정했습니다');
     drop(it.key);
-  } catch (e: any) { toast('실패 — ' + e.message, true); }
+  } catch (e: any) { toast('분류를 바꾸지 못했습니다. ' + e.message, true); }
 }
 
 async function rejectOne(it: ClsItem, drop: (k: string) => void): Promise<void> {
@@ -293,7 +293,7 @@ async function rejectOne(it: ClsItem, drop: (k: string) => void): Promise<void> 
       { method: 'POST', body: JSON.stringify({ category_id: it.categoryId, unlink: true }) });
     toast('반려했습니다. 미분류로 되돌렸습니다');
     drop(it.key);
-  } catch (e: any) { toast('실패 — ' + e.message, true); }
+  } catch (e: any) { toast('제안을 반려하지 못했습니다. ' + e.message, true); }
 }
 
 // ── 일괄 확정(확정 전용) — review.ts bulkBar 동형. 재분류·반려는 대상/파괴적이라 건별로만 둔다. ──

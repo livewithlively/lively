@@ -487,7 +487,7 @@ function planView(batch: Batch, plan: Plan, targets: Array<{ key: string; name: 
       el('span', { class: 'v2xfer-chip', text: `새 이름으로 ${count.rename}` }),
       el('span', { class: 'v2xfer-chip', text: `갱신·덮어쓰기 ${count.update + count.overwrite}` }),
       el('span', { class: 'v2xfer-chip', text: `건너뛰기 ${count.skip}` }),
-      s.invalid ? el('span', { class: 'v2xfer-chip v2xfer-chip--warn', text: `들일 수 없음 ${s.invalid}` }) : null,
+      s.invalid ? el('span', { class: 'v2xfer-chip v2xfer-chip--warn', text: `가져올 수 없음 ${s.invalid}` }) : null,
     ].filter(Boolean));
   };
 

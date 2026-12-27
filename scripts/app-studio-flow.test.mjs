@@ -336,7 +336,7 @@ check(/시험해 보는 세션/.test(tb2) && /meeting-notes/.test(tb2) && /app_s
   check(SN("글자를 키웠어요") === false && !/판|—/.test(n4) && /초안/.test(n4), "N4 AI 고침 — 「판」 「—」 없이", n4);
   check(SN("") === false && SN(null) === false && PN(null) === "" && PN("") === "", "N5 빈 note · null — AI 고침 · 빈 글");
   const PNo = F.parseNotify || (() => "없음");
-  const t1 = PNo("[[알림]] 알렸어요"), t2 = PNo("[[알림]] 못 했어요: 슬랙이 연결되지 않았어요"), t3 = PNo("알렸어요"), t4 = PNo("앱을 다 만들고 나서 팀에 알렸어요. 그리고 이런 것도 했어요."), t5 = PNo("받았어요");
+  const t1 = PNo("[[알림]] 알렸어요"), t2 = PNo("[[알림]] 못 했습니다: 슬랙이 연결되지 않았어요"), t3 = PNo("알렸어요"), t4 = PNo("앱을 다 만들고 나서 팀에 알렸어요. 그리고 이런 것도 했어요."), t5 = PNo("받았어요");
   check(t1 && t1.ok === true, "T1 [[알림]] 알렸어요 — 굳힌다", t1);
   check(t2 && t2.ok === false && /슬랙/.test(t2.why), "T2 못 했어요 — 까닭", t2);
   check(t3 && t3.ok === true && t4 === null && t5 === null, "T3 표식 없는 「알렸어요」 한 줄은 ok · 긴 답 속 낱말 · 다른 답은 아니다", { t3, t4, t5 });
@@ -385,10 +385,10 @@ check(/시험해 보는 세션/.test(tb2) && /meeting-notes/.test(tb2) && /app_s
   check(JSON.stringify(vn) === JSON.stringify(["알림을 눌러 들어온 자리로. 목록이 바로 열려요", "글자 크기 키움", "", "", "V3 로 되돌렸어요", "마감일 칸 더함"]),
     "V1 versionNote — 머리의 «n판:» · «n판 ·» 는 걷고(줄 앞에 버전 이름이 선다) «—» 는 마침표로 · 빈 글은 빈 글 · 사람 글은 그대로", vn);
   //  C1 — 앱빌더 · 앱 찾기 · 실행할 곳 화면 글에 «—» 와 합니다체가 없다. 주석을 걷은 소스의 따옴표 글(한글이 든 것)만 본다.
-  //   AI 에게 가는 글(lib/studio-flow 의 brief)은 화면 글이 아니라 뺐다.
+  //   AI 에게 가는 글(lib/studio-flow 의 brief)은 화면 글이 아니라 뺐다. web/v2/run-prefs.ts 는 홈 · 세션 · 설정이 함께 쓰는 글이라 합니다체다(#6915).
   const { readFileSync } = await import("node:fs");
   const files = ["apps/builtin/builder/ui/app.ts", "apps/builtin/builder/ui/model.ts", "apps/builtin/builder/ui/studio.ts", "apps/builtin/builder/ui/review.ts", "apps/builtin/builder/ui/wire-board.ts", "apps/builtin/builder/ui/try-session.ts", "web/v2/apps.ts",
-    "apps/builtin/builder/ui/spec-page.ts", "apps/builtin/builder/ui/publish-preview.ts", "web/v2/app-instance.ts", "web/v2/run-prefs.ts", "web/v2/mobile.ts", "web/v2/notify-bell.ts", "web/v2/quick-session.ts", "web/lib/app-menu.ts",
+    "apps/builtin/builder/ui/spec-page.ts", "apps/builtin/builder/ui/publish-preview.ts", "web/v2/app-instance.ts", "web/v2/mobile.ts", "web/v2/notify-bell.ts", "web/v2/quick-session.ts", "web/lib/app-menu.ts",
     "web/v2/app-runtime.ts", "web/v2/app-session.ts"];
   const left = [];
   for (const f of files) {

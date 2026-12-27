@@ -1161,7 +1161,7 @@ function scopeChooser(app: string, cur: Record<string, string>, enabled: boolean
       const n = picked().length;
       if (n > 0) return `${n}개 선택됨`;
       if (startingGitHub && o.emptyMeansAll) return allRepos;
-      return o.emptyMeansAll ? `아무것도 안 고르면 전체 ${o.unit}를 가져옵니다` : `가져올 ${o.unit}${eulReul(o.unit)} 하나는 골라 주세요`;
+      return o.emptyMeansAll ? `아무것도 안 고르면 전체 ${o.unit}${eulReul(o.unit)} 가져옵니다` : `가져올 ${o.unit}${eulReul(o.unit)} 하나는 골라 주세요`;
     };
     const update = (): void => {
       count.textContent = summary();
@@ -1631,7 +1631,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
       // 캘린더는 '모으기'가 아니라 '읽기'다 — 문구가 하는 일과 어긋나면 사람이 다른 걸 기대한다.
       const onlyCal = missing.length === 1 && missing[0] === '캘린더';
       extra.push(el('p', { class: 'cn-help' }, ...uiText(
-        `${missing.join(' · ')}는 아직 허용하지 않았습니다. [권한 넓히기]를 눌러 허용하면 ` +
+        `${missing.join(' · ')} 권한은 아직 허용하지 않았습니다. [권한 넓히기]를 눌러 허용하면 ` +
         (onlyCal ? 'AI가 일정을 읽을 수 있습니다.' : '바로 시작합니다.'))));
     }
     if (connected) {
@@ -1649,7 +1649,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
             const rest = [!drive.scope_ok ? 'Google Drive 문서' : '', gmailOffered && !gmail.scope_ok ? 'Gmail 메일' : '',
               calOffered && !cal.scope_ok ? '캘린더 일정' : '']
               .filter(Boolean).join(' · ');
-            toast(rest ? `위에서 ${rest}을 고른 뒤 눌러 주세요. 지금은 추가할 권한이 없습니다` : '이미 모두 허용했습니다', true);
+            toast(rest ? `위에서 ${rest}${eulReul(rest)} 고른 뒤 눌러 주세요. 지금은 추가할 권한이 없습니다` : '이미 모두 허용했습니다', true);
             return;
           }
           try {
@@ -1679,7 +1679,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
           });
         } else if (r && r.ok) {
           const skipped = (r.skipped || []) as Array<{ service: string; reason: string }>;
-          if (skipped.length) toast(`${skipped.map((x) => x.service === 'gmail' ? 'Gmail' : 'Google Drive').join(' · ')}는 아직 허용하지 않아 켜지 못했습니다. [권한 넓히기]를 눌러 주세요`, true);
+          if (skipped.length) toast(`${skipped.map((x) => x.service === 'gmail' ? 'Gmail' : 'Google Drive').join(' · ')} 권한은 아직 허용하지 않아 켜지 못했습니다. [권한 넓히기]를 눌러 주세요`, true);
           else toast(chk.checked ? '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐습니다');
         }
       } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }

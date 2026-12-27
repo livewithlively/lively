@@ -2261,7 +2261,7 @@ function dropUpRow(job: UpJob) {
   if (!upUi.size && upqEl) { upqEl.remove(); if (upqWatch) { upqWatch.dispose(); upqWatch = null; } }
 }
 function upButton(job: UpJob) {
-  if (job.state === 'wait') { job.state = 'cancel'; upBook.release(job); dropUpRow(job); guardUploadUnload(); toast('올리기를 취소했습니다. ' + job.name + unplace(job)); return; }
+  if (job.state === 'wait') { job.state = 'cancel'; upBook.release(job); dropUpRow(job); guardUploadUnload(); toast(job.name + ' 파일 올리기를 취소했습니다.' + unplace(job)); return; }
   if (job.state === 'send') { const u = upUi.get(job.id); if (u && u.ctl) u.ctl.abort(); return; }   // 마무리는 sendUpload 의 catch 가 한다
   dropUpRow(job);   // 다 올렸다·못 올렸다 — 사람이 닫는다
 }
@@ -2354,7 +2354,7 @@ async function sendUpload(job: UpJob, file, rel: string): Promise<any> {
     }, ctl.signal);
     return j || {};
   } catch (e) {
-    if (e && e.name === 'AbortError') { job.state = 'cancel'; dropUpRow(job); toast('올리기를 취소했습니다. ' + job.name + unplace(job)); }
+    if (e && e.name === 'AbortError') { job.state = 'cancel'; dropUpRow(job); toast(job.name + ' 파일 올리기를 취소했습니다.' + unplace(job)); }
     else { job.state = 'fail'; job.error = (e && e.message) || ''; job.note = unplace(job).trim(); paintUpload(job); }
     return null;
   } finally {

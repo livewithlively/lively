@@ -86,7 +86,7 @@ export async function renderClaudeRunsScreen(host: HTMLElement): Promise<void> {
   let v: any;
   try { v = await fetchStats(days, 100); }
   catch (e) {
-    replaceKids(body, el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message })));
+    replaceKids(body, el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const s = v.stats || {}, p = v.policy || {};

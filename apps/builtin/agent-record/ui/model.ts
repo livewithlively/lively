@@ -123,7 +123,7 @@ export function outcomeText(p: Prediction): { text: string; tone: 'good' | 'bad'
   if (!o) return { text: p.due ? `${String(p.due).slice(5, 10).replace('-', '.')}에 결과 확인` : '아직', tone: 'wait' };
   if (p.kind === 'signal') return { text: o.signal_observed === 'yes' ? '신호를 봤다' : o.signal_observed === 'partly' ? '일부만 봤다' : '보지 못했다', tone: o.signal_observed === 'yes' ? 'good' : o.signal_observed === 'partly' ? 'mute' : 'bad' };
   const val = `${o.baseline != null ? `${fmtVal(o.baseline)} → ` : ''}${fmtVal(o.actual, p.unit)}`;
-  if (o.in_range == null) return { text: `${val} · 범위 판정 없음${o.def_changed ? '(계산법이 바뀜)' : ''}`, tone: 'mute' };
+  if (o.in_range == null) return { text: `${val} · 범위를 정하지 않음${o.def_changed ? '(계산법이 바뀜)' : ''}`, tone: 'mute' };
   return { text: `${val} · 예상 ${o.in_range ? '안' : '밖'}`, tone: o.in_range ? 'good' : 'bad' };
 }
 
@@ -166,7 +166,7 @@ export function measureCaption(m: Pick<Measure, 'role' | 'unit' | 'baseline' | '
   if (m.role === 'guardrail') {
     const ok = guardrailOk(m);
     const line = [m.low != null ? `${fmtVal(m.low, m.unit)} 이상` : '', m.high != null ? `${fmtVal(m.high, m.unit)} 이하` : ''].filter(Boolean).join(' · ');
-    return { text: [line, ok === false ? '선을 넘음' : ok ? '선 안' : ''].filter(Boolean).join(' · '), tone: ok === false ? 'bad' : '' };
+    return { text: [line, ok === false ? '한도를 넘음' : ok ? '한도 안' : ''].filter(Boolean).join(' · '), tone: ok === false ? 'bad' : '' };
   }
   if (trend(m) === -1 && m.latest && m.baseline != null) {
     return { text: [`기준선 ${fmtVal(m.baseline, m.unit)} 보다 ${m.latest.value < m.baseline ? '낮음' : '높음'}`, m.target != null ? `목표 ${fmtVal(m.target, m.unit)}` : ''].filter(Boolean).join(' · '), tone: 'warn' };

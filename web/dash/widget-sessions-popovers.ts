@@ -190,7 +190,7 @@ function openSessRename(s, onChange) {
       await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id), { method: 'POST', body: JSON.stringify({ label: to }) });
       toast('이름을 바꿨어요'); close(); onChange && onChange();
     } catch (e: any) {
-      err.textContent = '이름 변경 실패 — ' + ((e && e.message) || e); err.hidden = false;
+      err.textContent = '이름을 바꾸지 못했어요. ' + ((e && e.message) || e); err.hidden = false;
       save.disabled = false; save.textContent = '저장';
     }
   };
@@ -224,9 +224,9 @@ function openSessMenu(anchor, s, onChange) {
     if (!ok) return;
     try {
       const how = await retireSession(s);
-      toast(how === 'trashed' ? '휴지통으로 보냈어요 — 휴지통에서 되돌릴 수 있어요' : await endedToast(1, [s]));
+      toast(how === 'trashed' ? '휴지통으로 보냈어요. 휴지통에서 되돌릴 수 있어요' : await endedToast(1, [s]));
       onChange && onChange();
-    } catch (e: any) { toast((s.restorable ? '휴지통으로 보내기' : '종료') + ' 실패 — ' + (e && e.message || e), true); }
+    } catch (e: any) { toast((s.restorable ? '휴지통으로 보내지 못했어요. ' : '세션을 끝내지 못했어요. ') + (e && e.message || e), true); }
   });
   close = dashPopover(anchor, panel);
 }

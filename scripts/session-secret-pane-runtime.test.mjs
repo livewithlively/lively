@@ -123,7 +123,7 @@ for (const size of ["390,844", "768,1000", "1440,900"]) {
   assert.ok(got.text, `결과가 없다(${size}): ${got.out}`);
   const R = JSON.parse(got.text), at = (name) => `${name} (${size})`;
   for (const [k, v] of Object.entries(R)) assert.equal(v.err, undefined, at(k));
-  const rows = [["GCP_KEY", "파일", null, ["수정"]], ["NPM_TOKEN", "환경변수", null, ["수정"]], ["OPENAI_API_KEY", "환경변수", "AI 계정과 겹쳐 자동으로 넣지 않음", ["수정"]]];
+  const rows = [["GCP_KEY", "파일", null, ["수정"]], ["NPM_TOKEN", "환경변수", null, ["수정"]], ["OPENAI_API_KEY", "환경변수", "AI 계정과 겹쳐 자동으로 전달하지 않음", ["수정"]]];
   assert.deepEqual([R.empty.rows, R.empty.foot], [[], [["저장한 비밀값이 없습니다", "추가"]]], at("비었음"));
   assert.deepEqual([R.list.rows, R.list.foot, R.list.box], [rows, [["", "추가"]], 0], at("있음"));
   assert.deepEqual([R.long.inside, R.long.beside], [true, true], at("64자 이름 — 단추가 이름 옆에 있다"));

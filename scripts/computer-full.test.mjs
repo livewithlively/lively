@@ -51,10 +51,10 @@ t("R3 아직 보지 않은 결과가 있으면 그렇게 적는다 · 시각을 
   assert.equal(restingOn([row("a", { lastActive: 0, lastViewed: 0 })], "guest-1", NOW)[0].tag, "");
 });
 t("C 종료할 세션이 없으면 종료하라고 하지 않는다 · 메모리 설정은 더 늘릴 수 있을 때만 말한다", () => {
-  const say = (o) => fullCopy({ name: "맥북 (격리 실행)", rows: 2, again: false, more: false, ...o });
-  assert.match(say().msg, /맥북 \(격리 실행\)에서 쉬고 있는 세션을 하나 종료하면/); assert.match(say().msg, /목록에 남고/); assert.equal(say().line, "");
+  const say = (o) => fullCopy({ name: "맥북 (분리된 공간에서 실행)", rows: 2, again: false, more: false, ...o });
+  assert.match(say().msg, /맥북 \(분리된 공간에서 실행\)에서 쉬고 있는 세션을 하나 종료하면/); assert.match(say().msg, /목록에 남고/); assert.equal(say().line, "");
   assert.match(say({ again: true }).msg, /하나 더 종료하면/); assert.match(say({ more: true }).line, /내 컴퓨터/);
-  assert.match(say({ rows: 0 }).msg, /모두 일하고 있어요\. 중앙 컴퓨터에서/); assert.doesNotMatch(say({ rows: 0 }).msg, /종료하면/);
+  assert.match(say({ rows: 0 }).msg, /모두 작업 중입니다\. 중앙 컴퓨터에서/); assert.doesNotMatch(say({ rows: 0 }).msg, /종료하면/);
 });
 
 // ── 런타임 ──
@@ -100,10 +100,10 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
     assert.deepEqual(R.names, ["b 정리", "a 정리"]); assert.equal(R.first, "b", "가장 오래 쉰 세션이 골라져 있지 않다"); assert.match(R.msg, /맥북/);
     assert.deepEqual(R.late, ["열림", ["같은 자리", "같은 자리", "같은 자리", "같은 자리"], ["a?reclaim=1&node=guest-1"], false]);
   });
-  t("D2b 끝내 모자라면 하나 더 묻는다 · D3 중앙은 '' 로 다시 연다", () => { assert.deepEqual(R.more, ["메모리가 아직 모자라요", ["b?reclaim=1&node=guest-1"], false]); assert.deepEqual(R.central, ["열림", "", 0]); });
+  t("D2b 끝내 모자라면 하나 더 묻는다 · D3 중앙은 '' 로 다시 연다", () => { assert.deepEqual(R.more, ["메모리가 아직 부족합니다", ["b?reclaim=1&node=guest-1"], false]); assert.deepEqual(R.central, ["열림", "", 0]); });
   t("D4 ★ 그만두면 아무것도 종료하지 않고 null 을 돌려준다 · 곧바로 친 엔터도 취소다", () => { assert.equal(R.focus, "취소"); assert.deepEqual(R.stop, ["취소", "Esc", "바깥", "엔터"].map((how) => [how, null, 1, 0])); });
   t("D5 다른 실패는 창 없이 그대로 던진다", () => assert.deepEqual(R.other, ["노드가 오프라인입니다", false]));
-  t("D6 쉬는 세션이 없으면 중앙만 권한다", () => { assert.equal(R.none[0], false); assert.match(R.none[1], /btn-primary/); assert.match(R.none[2], /모두 일하고/); assert.equal(R.noneOpen, "열림"); });
+  t("D6 쉬는 세션이 없으면 중앙만 권한다", () => { assert.equal(R.none[0], false); assert.match(R.none[1], /btn-primary/); assert.match(R.none[2], /모두 작업 중/); assert.equal(R.noneOpen, "열림"); });
 } else console.log("skip  D — 크롬이 없다");
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

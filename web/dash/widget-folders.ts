@@ -209,7 +209,7 @@ async function openFolderVisibilityForm(root, rel, name, onSaved) {
       back.remove();
       toast(vis === 'members' ? '이제 지정한 사람에게만 보여요' : '전체 공개로 바꿨어요');
       if (onSaved) onSaved();
-    } catch (e: any) { toast('저장 실패 — ' + e.message, true); saving = false; saveBtn.disabled = false; }
+    } catch (e: any) { toast('저장하지 못했어요. ' + e.message, true); saving = false; saveBtn.disabled = false; }
   };
 }
 
@@ -237,7 +237,7 @@ function dashFolderBrowser(root, startPath) {
     if (!name) return;
     setBusy(true);
     try { await api('/api/ui/terminal/browse/mkdir?' + qp(relOf(name)), { method: 'POST' }); await load(); }
-    catch (e) { toast('폴더 생성 실패 — ' + e.message, true); setBusy(false); }
+    catch (e) { toast('폴더를 만들지 못했어요. ' + e.message, true); setBusy(false); }
   };
   // ── 업로드: 파일 + '폴더' + 드래그앤드롭 (#795) — 프로젝트 공유 폴더(#781)의 프리미티브를 그대로 쓴다. ──
   //  items[].rel = 현재 폴더 기준 상대경로. 폴더를 올리면 'sub/child/a.png' 처럼 중첩 경로가 들어오고,
@@ -289,7 +289,7 @@ function dashFolderBrowser(root, startPath) {
     if (!to || to === name) return;
     setBusy(true);
     try { await api('/api/ui/terminal/browse/rename?' + qp(relOf(name)) + '&to=' + encodeURIComponent(to), { method: 'POST' }); await load(); }
-    catch (e) { if (await goneReload(e)) return; toast('이름 변경 실패 — ' + e.message, true); setBusy(false); }
+    catch (e) { if (await goneReload(e)) return; toast('이름을 바꾸지 못했어요. ' + e.message, true); setBusy(false); }
   };
   const deleteItem = async (name, isDir) => {
     //  #3778 — 서버가 자료로 등록된 파일을 숨김 자리에 보관한다(휴지통 ▸ 자료 탭에서 되살린다). 그 밖(압축·영상·빈 폴더)은 종전대로
@@ -303,7 +303,7 @@ function dashFolderBrowser(root, startPath) {
       toast(kept ? '휴지통으로 보냈어요. [휴지통]의 [자료] 탭에서 되살릴 수 있어요' + (isDir ? ` (자료 ${kept}건)` : '') : '삭제했어요');
       await load();
     }
-    catch (e) { if (await goneReload(e)) return; toast('삭제 실패 — ' + e.message, true); setBusy(false); }
+    catch (e) { if (await goneReload(e)) return; toast('삭제하지 못했어요. ' + e.message, true); setBusy(false); }
   };
   const download = (name) => authDownload('/api/ui/terminal/browse/file?download=1&' + qp(relOf(name)), name);
 
@@ -355,7 +355,7 @@ function dashFolderBrowser(root, startPath) {
         onError: (m) => toast(m, true),
       });
     } catch (e) {
-      stage.replaceChildren(el('div', { class: 'dash-fp-msg' }, '미리보기 실패 — ' + ((e && e.message) || e)));
+      stage.replaceChildren(el('div', { class: 'dash-fp-msg' }, '미리보기를 열지 못했어요. ' + ((e && e.message) || e)));
       return;
     }
     bar.append(...out.tools, fullBtn,

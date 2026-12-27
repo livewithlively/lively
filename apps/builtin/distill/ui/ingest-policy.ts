@@ -6,7 +6,7 @@ import { api } from '@lively/shell';
 /** 스위치가 관리하는 규칙의 표식 — 사람이 손으로 만든 세부 규칙과 가른다(서버 org_ingest_policy.preset). */
 const GATE_PRESET = 'agent-knowledge';
 
-// 신규 저장 시 동작 — 「제목 — 뜻」. 고르기 카드·규칙 줄·규칙 폼이 같은 표를 쓴다(#3830: 사람 말로).
+// 신규 저장 시 동작 — 「제목. 뜻」. 고르기 카드·규칙 줄·규칙 폼이 같은 표를 쓴다(#3830: 사람 말로).
 const CREATE_ACTS: [string, string][] = [
   ['confirm', '확인한 뒤에 쓰기. 확인하기 전에는 검색, AI 세션, 목록에 나오지 않습니다'],
   ['auto', '바로 쓰기. 확인 없이 곧바로 지식이 됩니다'],
@@ -19,12 +19,12 @@ const UPDATE_ACTS: [string, string][] = [
   ['auto', '바로 바꾸기. 확인 없이 덮어씁니다'],
   ['drop', '막기. AI가 기존 지식을 고칠 수 없습니다'],
 ];
-/** 「제목 — 뜻」 한 줄을 둘로. */
+/** 「제목. 뜻」 한 줄을 둘로 — 제목에는 마침표를 쓰지 않는다. */
 function actParts(list: [string, string][], v: string): [string, string] {
   const hit = list.find((x) => x[0] === v);
   const t = hit ? hit[1] : String(v || '');
-  const i = t.indexOf(' — ');
-  return i > 0 ? [t.slice(0, i), t.slice(i + 3)] : [t, ''];
+  const i = t.indexOf('. ');
+  return i > 0 ? [t.slice(0, i), t.slice(i + 2)] : [t, ''];
 }
 const HARNESSES = ['claude-code', 'codex', 'openclaw', 'cursor', 'cline', 'windsurf'];
 const PAGE_TYPES = ['decision', 'concept', 'how-to', 'reference', 'research', 'entity'];
@@ -186,7 +186,7 @@ async function gateSave(patch: any, reload: () => void, msg: string, onFail?: ()
     });
     toast(msg);
     reload();
-  } catch (e: any) { toast('실패 — ' + e.message, true); onFail?.(); }
+  } catch (e: any) { toast('저장하지 못했습니다. ' + e.message, true); onFail?.(); }
 }
 
 // 세부 규칙 — 전 축(카테고리·출처·작성자·AI 도구·종류…) CRUD. 맨 아래 접힌 「고급 설정」.
@@ -250,7 +250,7 @@ async function ruleToggle(pol: any, reload: () => void): Promise<void> {
   try {
     await api('/api/ui/org/ingest-policy', { method: 'POST', body: JSON.stringify({ ...pol, enabled: !pol.enabled }) });
     reload();
-  } catch (e: any) { toast('실패 — ' + e.message, true); reload(); }
+  } catch (e: any) { toast('켜고 끄지 못했습니다. ' + e.message, true); reload(); }
 }
 async function ruleDelete(id: number, reload: () => void): Promise<void> {
   //  네이티브 confirm() 금지(DS §6.5 — 포커스가 확인에 놓여 파괴 동작이 오발된다). 잃는 것만 말한다.
@@ -261,7 +261,7 @@ async function ruleDelete(id: number, reload: () => void): Promise<void> {
   });
   if (!ok) return;
   try { await api('/api/ui/org/ingest-policy/remove', { method: 'POST', body: JSON.stringify({ id }) }); toast('삭제했습니다'); reload(); }
-  catch (e: any) { toast('실패 — ' + e.message, true); }
+  catch (e: any) { toast('삭제하지 못했습니다. ' + e.message, true); }
 }
 
 // 규칙 폼 — 8축 + 신규/수정 액션 + 예외.
@@ -327,6 +327,6 @@ async function openIngestPolicyForm(pol: any, reload: () => void): Promise<void>
     if (pol) body.id = pol.id;
     saveBtn.disabled = true;
     try { await api('/api/ui/org/ingest-policy', { method: 'POST', body: JSON.stringify(body) }); toast(isNew ? '규칙을 추가했습니다' : '저장했습니다'); back.remove(); reload(); }
-    catch (e: any) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+    catch (e: any) { toast('저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
 }

@@ -141,8 +141,8 @@ async function PAGE_MAIN() {
     const chat = () => box.querySelector(".sc-chat") || box;
     return {
       count: (text) => chat().innerText.split(text).length - 1,   // 보이는 글(innerText)로 센다
-      warn: () => chat().innerText.includes("보냈지만 세션 기록에서 확인되지 않았어요"),
-      failed: () => chat().innerText.includes("전달 안 됨"),
+      warn: () => chat().innerText.includes("보냈지만 세션 기록에서 확인되지 않았습니다"),
+      failed: () => chat().innerText.includes("전달하지 못했습니다"),
       buttons: () => [...box.querySelectorAll(".dt-qstate button")].map((b) => b.textContent.trim()),
       done: () => { try { h.destroy(); } catch (_) { /* 이미 */ } box.remove(); },
     };

@@ -274,7 +274,7 @@ function sessDraw(ctx: SessCtx) {
           const ns = r && r.session;
           // #1791 — 노드에서 복원된 세션은 그 노드로 붙는다(서버가 session.node 를 준다).
           if (ns && ns.id) dashOpenSessionTab(ns.id, ns.label || s.label || '', ns.node && ns.node.id);
-          toast('열었어요 — 새 터미널에서 대화를 이어받아요(정확한 대화를 못 찾으면 목록에서 고르세요).'); ctx.reloadSessions && ctx.reloadSessions();
+          toast('열었어요. 새 터미널에서 대화를 이어받아요(정확한 대화를 못 찾으면 목록에서 고르세요).'); ctx.reloadSessions && ctx.reloadSessions();
         } catch (e: any) {
           openBtn.disabled = false; openBtn.textContent = dRestoreVerb;
           //  #3870 — 서버가 «모름이라 멈췄다(force 로 풀린다)» 고 하면 그 선택지를 여기서 준다(종전엔 «화면의
@@ -283,7 +283,7 @@ function sessDraw(ctx: SessCtx) {
             if (await confirmForceRestore({ name: s.label })) await doRestore(true);
             return;
           }
-          toast(dRestoreVerb + ' 실패 — ' + (e && e.message || e), true);
+          toast('세션을 열지 못했어요. ' + (e && e.message || e), true);
         }
       };
       openBtn.onclick = () => { void doRestore(); };

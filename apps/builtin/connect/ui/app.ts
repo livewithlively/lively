@@ -335,7 +335,7 @@ export const HUB_COPY = {
   //  (#6173) 앱 가져오기를 눌렀는데 AI 로그인이 사람을 기다린다 — 그 로그인 칸만 밝히고 이 말을 띄운다.
   needLogin: 'AI 로그인을 마치면 고른 앱을 바로 이어서 가져와요.',
   //  처음 설정 따라하기(#6065) — 위 띠의 1 · 2 · 3 을 차례로 밝힌다
-  tourFiles: '내 파일을 올려 두세요', tourApps: '쓰던 앱을 골라 두세요', tourAppsS: '여러 개 골라 한 번에 가져와요', tourSkip: '건너뛰기',
+  tourFiles: '내 파일을 올려 두세요', tourApps: '쓰던 앱을 골라 두세요', tourAppsS: '여러 개를 골라 한 번에 가져와요', tourSkip: '건너뛰기',
   tourFolder: '아래에서 폴더 동기화도 설정할 수 있어요', tourBg: ' 연결은 뒤에서 계속돼요',
   //  파일 걸음 — 올려도 저절로 넘어가지 않는다(원준 2026-12-14 «원하는 만큼 올리고 [다음]»).
   tourFilesMore: '더 올리거나 다음을 누르세요', tourNext: '다음',
@@ -459,7 +459,7 @@ export const HUB_COPY = {
   restFail: (m: string): string => `다시 시작하지 못했어요. ${m}`,
   restNote: '도우미가 마지막으로 한 말', restShort: '도우미가 쉬고 있어요',
   //  하던 일을 사람에게 부르는 이름(차례 없이 맡긴 일).
-  whatVia: (l: string): string => `${l} · ChatGPT 로 연결`, whatScope: (l: string): string => `${l} 범위 바꾸기`, whatFind: (q: string): string => `${q} 연결`, whatHelp: 'AI에게 부탁한 일',
+  whatVia: (l: string): string => `${l} · ChatGPT로 연결`, whatScope: (l: string): string => `${l} 범위 바꾸기`, whatFind: (q: string): string => `${q} 연결`, whatHelp: 'AI에게 부탁한 일',
   //  AI 가 묻는 것(고르기 등) — 대화창이 아니라 이 창의 브라우저 아래에 뜬다(원준 2026-12-11 «AI 창을 볼 일이 없게»).
   nowAsk: ': 골라 주세요', nowAskS: '브라우저 아래에서 골라 주세요. 고르면 AI가 이어서 합니다.', askHead: 'AI가 묻고 있어요',
   //  브라우저를 덮는 판 — 다음 앱으로 넘어갔는데 앞 앱의 끝 화면이 남아 있거나 빈 탭일 때(원준 2026-12-11 «노션 시작했는데 슬랙 끝 화면»).
@@ -3159,7 +3159,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     qbar.replaceChildren(
       me ? el('span', { class: 'cnh-q-dot', 'aria-hidden': 'true' }) : el('span', { class: 'cnh-spin', 'aria-hidden': 'true' }),
       el('b', { text: HUB_COPY.qbar }),
-      el('span', { class: 'cnh-q-t', text: it ? `${it.label} · ${rest ? HUB_COPY.restShort : ask ? HUB_COPY.askViaTurn : lg ? HUB_COPY.turn : asks.length ? HUB_COPY.nowAsk.replace(/^ — /, '') : handoff || curDirect() ? HUB_COPY.turn : waitingNow() ? HUB_COPY.nowWait.replace(/^ — /, '') : HUB_COPY.doing}` : '' }),
+      el('span', { class: 'cnh-q-t', text: it ? `${it.label} · ${rest ? HUB_COPY.restShort : ask ? HUB_COPY.askViaTurn : lg ? HUB_COPY.turn : asks.length ? HUB_COPY.nowAsk.replace(/^: /, '') : handoff || curDirect() ? HUB_COPY.turn : waitingNow() ? HUB_COPY.nowWait.replace(/^: /, '') : HUB_COPY.doing}` : '' }),
       next ? el('span', { class: 'cnh-q-n', text: `· ${HUB_COPY.qNext} ${next.label}` }) : el('span'),
       el('span', { class: 'cnh-q-open', text: HUB_COPY.open }));
   }
@@ -3405,7 +3405,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (gone) return;
       booting = false;
       if (helperSeat(it) && curItem() === it) { approveDirectly(it); return; }
-      toast(`${HUB_COPY.openFail} ${(e && e.message) || '알 수 없는 오류'}`, true);
+      toast(`${HUB_COPY.openFail}. ${(e && e.message) || '알 수 없는 오류'}`, true);
       if (first) { resetPlan(); sheet = null; paint(); } else RUN.sent = was;
     } finally {
       sending = false; booting = false;
@@ -3876,7 +3876,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       RUN.restErr = ''; quietAt = 0;
       openSheet();
     } catch (e: any) {
-      if (!gone) toast(`${HUB_COPY.openFail} ${(e && e.message) || '알 수 없는 오류'}`, true);
+      if (!gone) toast(`${HUB_COPY.openFail}. ${(e && e.message) || '알 수 없는 오류'}`, true);
     } finally {
       starting.delete(key); helpBtn.disabled = false;
       trackQuiet();   // 맡긴 때부터 조용함을 잰다(다음 살핌을 기다리지 않는다)
@@ -4049,7 +4049,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       ownAi.hidden = false;
       try { ownAi.scrollIntoView({ block: 'nearest' }); } catch (_) { /* 비치명 */ }
     } catch (e: any) {
-      if (!gone) toast(`${HUB_COPY.openFail} ${(e && e.message) || '알 수 없는 오류'}`, true);
+      if (!gone) toast(`${HUB_COPY.openFail}. ${(e && e.message) || '알 수 없는 오류'}`, true);
     } finally { helpBtn.disabled = false; }
   };
   helpBtn.onclick = () => { askFind(); };

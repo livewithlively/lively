@@ -48,7 +48,7 @@ const VIEW = code(read("apps/builtin/agent-record/ui/access.ts"));
 const SPON = (o = {}) => ({ kind: "sponsor", confirm: true, labels: { once: "지우기", deny: "거절" }, choices: ["once", "deny"], agent: { key: "agile", name: "스크럼 마스터" }, requester: "정해 둔 때", trigger: "schedule", ...o });
 eq([M.askHead(SPON()), M.askHead(ASK), M.askHead({ kind: "data" }), M.askHead({ kind: "모르는 것" }), M.askHead(null)], ["책임자 승인", "본인 확인", "자료 읽기", "권한 요청", "권한 요청"], "C3 머리글 — 책임자가 정할 것을 «본인 확인» 이라 하지 않는다");
 eq([SPON(), SPON({ trigger: "event", requester: "주문 봇" }), SPON({ trigger: "manual", requester: "유하나" }), SPON({ trigger: "app_call", requester: "유하나" }), SPON({ trigger: "", requester: "유하나" }), SPON({ trigger: "", requester: "" }), { kind: "tool", trigger: "message", requester: "유하나", agent: { name: "리브" } }, {}].map(M.askFrom),
-  ["스크럼 마스터 · 정해 둔 업무", "스크럼 마스터 · 바깥에서 온 신호", "스크럼 마스터 · 유하나 님 · 지금 깨우기", "스크럼 마스터 · 유하나 님 · 앱의 부탁", "스크럼 마스터 · 유하나 님의 부탁", "스크럼 마스터", "리브 · 유하나 님의 부탁", ""], "C3 어느 일에서 나왔나 — 정해 둔 업무를 «정해 둔 때 님의 부탁» 이라 하지 않는다");
+  ["스크럼 마스터 · 정해 둔 업무", "스크럼 마스터 · 바깥에서 온 신호", "스크럼 마스터 · 유하나 님 · 지금 실행", "스크럼 마스터 · 유하나 님 · 앱의 부탁", "스크럼 마스터 · 유하나 님의 부탁", "스크럼 마스터", "리브 · 유하나 님의 부탁", ""], "C3 어느 일에서 나왔나 — 정해 둔 업무를 «정해 둔 때 님의 부탁» 이라 하지 않는다");
 ok(/에이전트의 이름으로 했어요/.test(M.choiceDone(SPON(), "once")) && !/이어서/.test(M.choiceDone(SPON(), "once")) && /거절했어요/.test(M.choiceDone(SPON(), "deny")) && M.choiceLabel(SPON(), "deny") === "거절", "C3 허용하면 그 자리에서 했다고 말한다 — 서버가 하지 못했으면 이 말 대신 그 까닭이 온다");
 ok(/cardHead\(askHead\(x\), askFrom\(x\), x\.askedAt\)/.test(VIEW) && /forSponsor\(x\) \? el\('p'/.test(VIEW), "C3 카드가 그 머리글과 «허용하면 바로 해요» 를 보인다");
 ok(/choiceLabel\(x, c\)/.test(VIEW) && /x\.detail \?/.test(VIEW) && /\[x\.audienceText, deadlineText/.test(VIEW), "C2 판정함 카드가 덧붙임을 보이고 빈 줄을 두지 않는다");
@@ -61,7 +61,7 @@ eq(M.grantLine({ lifetime: "once", expiresAt: after(90), used: 0, requester: "�
 eq(M.grantLine({ lifetime: "conversation", expiresAt: after(30), used: 3 }, NOW), "이 대화에서 · 30분 남음 · 3번 씀", "G1 대화 · 부탁한 사람 없음");
 
 // ── 실행 계정 ──
-eq(M.availabilityLine({ available: true, code: "ready", message: "도는 중" }), { tone: "live", head: "지금 쓸 수 있어요", lines: [] }, "A1 쓸 수 있음");
+eq(M.availabilityLine({ available: true, code: "ready", message: "실행 중" }), { tone: "live", head: "지금 쓸 수 있어요", lines: [] }, "A1 쓸 수 있음");
 eq(M.availabilityLine({ available: false, code: "no_account", message: "키가 없습니다", fix: { who: "admin", text: "관리자가 등록합니다" } }), { tone: "bad", head: "지금은 쓸 수 없어요", lines: ["키가 없습니다", "관리자가 등록합니다"] }, "A1 없음 — 까닭과 할 일");
 const unknown = M.availabilityLine({ available: false, code: "unknown", message: "확인하지 못했습니다", fix: null });
 ok(unknown.tone === "watch" && /확인하지 못했어요/.test(unknown.head), "A1 확인하지 못한 것을 «쓸 수 없음» 이라 말하지 않는다", unknown);
@@ -114,11 +114,11 @@ ok(/ 에이전트도 이 배정을 기본값으로 따릅니다/.test(M.ruleHint
 // ── 손발 — 구성원과 같은 기본 도구 ──
 const SPEC = { tools: ["bridge_post", "old_tool"], like_member: true, tools_off: ["knowledge_get"],
   member_tools: { own: ["project_list_v6", "knowledge_get", "knowledge_list", "zz"], confirm: [{ name: "knowledge_delete", title: "지식 지우기" }], shared: [{ name: "ext__a__b", title: "a: b", reads: true }] },
-  tool_choices: [{ name: "knowledge_get", title: "지식 상세", description: "**한** 건", group: "지식" }, { name: "knowledge_list", title: "지식 목록", group: "지식" }, { name: "project_list_v6", title: "프로젝트 목록(v6)", group: "프로젝트 · 태스크" }, { name: "bridge_post", title: "바깥에 쓰기", group: "바깥 앱" }] };
+  tool_choices: [{ name: "knowledge_get", title: "지식 상세", description: "**한** 건", group: "지식" }, { name: "knowledge_list", title: "지식 목록", group: "지식" }, { name: "project_list_v6", title: "프로젝트 목록(v6)", group: "프로젝트와 태스크" }, { name: "bridge_post", title: "바깥에 쓰기", group: "바깥 앱" }] };
 const names = (gs) => gs.map((g) => [g.label, g.rows.map((r) => `${r.title}${r.base ? "" : "+"}`)]);
-eq(names(M.handGroups(SPEC, true)), [["지식", ["지식 상세", "지식 목록"]], ["프로젝트 · 태스크", ["프로젝트 목록"]], ["그 밖", ["zz"]], ["확인을 받고 하는 일", ["지식 지우기"]], ["바깥 앱", ["a: b"]], ["저절로 켜지지 않는 것", ["바깥에 쓰기+"]], ["지금은 고를 수 없는 것", ["old_tool+"]]],
+eq(names(M.handGroups(SPEC, true)), [["지식", ["지식 상세", "지식 목록"]], ["프로젝트와 태스크", ["프로젝트 목록"]], ["그 밖", ["zz"]], ["확인을 받고 하는 일", ["지식 지우기"]], ["바깥 앱", ["a: b"]], ["저절로 켜지지 않는 것", ["바깥에 쓰기+"]], ["지금은 고를 수 없는 것", ["old_tool+"]]],
   "M1 켜 두면 저절로 쓰는 것이 분야별로 앞에, 확인 · 바깥 앱 · 저절로 켜지지 않는 것이 뒤에 — 사람이 읽는 이름으로");
-eq(names(M.handGroups(SPEC, false)), [["지식", ["지식 상세+", "지식 목록+"]], ["프로젝트 · 태스크", ["프로젝트 목록+"]], ["바깥 앱", ["바깥에 쓰기+"]], ["지금은 고를 수 없는 것", ["old_tool+"]]], "M1 끄면 고를 수 있는 것 전부 — 확인받는 일과 바깥 앱의 도구는 없다");
+eq(names(M.handGroups(SPEC, false)), [["지식", ["지식 상세+", "지식 목록+"]], ["프로젝트와 태스크", ["프로젝트 목록+"]], ["바깥 앱", ["바깥에 쓰기+"]], ["지금은 고를 수 없는 것", ["old_tool+"]]], "M1 끄면 고를 수 있는 것 전부 — 확인받는 일과 바깥 앱의 도구는 없다");
 eq([names(M.handGroups({ ...SPEC, member_tools: null, tools: null }, true)).length, M.handGroups({}, true), M.handGroups(null, false)], [3, [], []], "M1 서버가 세지 못했거나 빈 응답이어도 던지지 않는다");
 ok(M.handGroups(SPEC, true)[0].rows[0].about === "한 건" && M.handGroups(SPEC, true).filter((g) => g.note).map((g) => g.key).join() === "confirm,apps,more,gone", "M1 다루는 법이 다른 묶음에만 설명이 있다");
 const [KN, , , CONF, APPS, MORE, GONE] = M.handGroups(SPEC, true), P = await loadAppModule("apps/builtin/agent-record/ui/model.ts");
@@ -145,14 +145,14 @@ eq(["knowledge_get", "knowledge_list", "zz", "knowledge_delete", "ext__a__b", "o
 eq(Object.values(byName(M.handGroups(RULED, false))).map((r) => [r.name, r.fixed ?? "", M.handUsed(r, { ...rnow(), like_member: false })]), [["knowledge_get", "off", false], ["knowledge_list", "", true], ["project_list_v6", "", false], ["bridge_post", "on", true], ["old_tool", "", false]], "M5 스위치를 꺼도 켬과 금지는 그대로 선다 · 끔은 고른 것에 힘이 없다");
 eq(Object.values(byName(M.handGroups({ ...SPEC, tool_rules: undefined }, true))).some((r) => r.fixed || r.pick || r.why), false, "M5 서버가 배정을 주지 않으면(옛 서버) 종전 그대로");
 const many = (n, o = {}) => M.handsOver({ tools: Array.from({ length: n }, (_, i) => `t${i}`), like_member: true, ...o });
-ok(many(60) === null && M.handsOver({ tools: null }) === null && /60개까지예요\. 지금 61개를 골라 저장할 수 없어요\.$/.test(many(61)) && /«구성원과 같은 기본 도구 쓰기»를 켜고/.test(many(61, { like_member: false })), "M6 60개를 넘기면 저장이 거절되기 전에 말한다 — 스위치가 꺼져 있으면 켜는 길을 알려 준다", [many(61), many(61, { like_member: false })]);
+ok(many(60) === null && M.handsOver({ tools: null }) === null && /60개까지예요\. 지금 61개를 골라 저장할 수 없어요\.$/.test(many(61)) && /\[구성원과 같은 기본 도구 쓰기\]를 켜고/.test(many(61, { like_member: false })), "M6 60개를 넘기면 저장이 거절되기 전에 말한다 — 스위치가 꺼져 있으면 켜는 길을 알려 준다", [many(61), many(61, { like_member: false })]);
 eq(Number(/export const AGENT_TOOLS_MAX = (\d+);/.exec(read("src/v6/record/agent-spec.ts"))?.[1]), M.HANDS_MAX, "M6 서버의 수와 같다");
 const TXT = M.MEMBER_TOOLS_TEXT, HANDS = code(read("apps/builtin/agent-record/ui/hands.ts")), PAGE = code(read("apps/builtin/agent-record/ui/app.ts"));
-ok(/정해 둔 업무/.test(TXT.who) && /1:1 대화/.test(TXT.ask) && /판정함에 14일/.test(TXT.ask) && /채널에서는 하지 않아요/.test(TXT.ask) && !/지우기/.test(TXT.not.replace("워크스페이스를 만들거나 지우기", "")) && ["who", "not"].every((k) => HANDS.includes(`MEMBER_TOOLS_TEXT.${k}`)), "M3 정해 둔 업무에서도 쓴다고, 되돌리기 어려운 일은 누가 확인하는지 말한다");
+ok(/정해 둔 업무/.test(TXT.who) && /1:1 대화/.test(TXT.ask) && /승인 요청에 14일/.test(TXT.ask) && /채널에서는 하지 않아요/.test(TXT.ask) && !/지우기/.test(TXT.not.replace("워크스페이스를 만들거나 지우기", "")) && ["who", "not"].every((k) => HANDS.includes(`MEMBER_TOOLS_TEXT.${k}`)), "M3 정해 둔 업무에서도 쓴다고, 되돌리기 어려운 일은 누가 확인하는지 말한다");
 ok(/now\.like_member = b\.checked; draw\(\); dirty\(\)/.test(HANDS) && /setHands\(\[r\], box\.checked, now\); changed\(\)/.test(HANDS) && /handsTile\(spec, now, dirty\)/.test(PAGE) && /tools_off: spec\.tools_off \?\? \[\]/.test(PAGE), "M2 켜고 끄거나 체크하면 저장할 것이 된다");
 ok(/\.\.\.\(r\.fixed \? \{ disabled: 'true' \} : \{\}\)/.test(HANDS) && /free = g\.rows\.filter\(\(r\) => !r\.fixed\)/.test(HANDS) && /setHands\(free, /.test(HANDS) && /r\.why \?\? toolNeedsGrant/.test(HANDS) && /over\.textContent = handsOver\(now\)/.test(HANDS), "M5 · M6 배정이 정한 줄은 잠그고 까닭을 보인다 · 묶음 단추는 바꿀 수 있는 것만 바꾼다 · 넘친 것을 말한다");
 ok(/all\.setAttribute\('aria-label', `\$\{g\.label\} 묶음 모두 /.test(HANDS), "M2 묶음 단추를 소리로 들어도 어느 묶음인지 안다");
-ok(/ChatGPT 계정으로 도는 실행에는 모두가 받는 훅이 실리지 않아요/.test(M.WITH_COMPUTER_NOTE), "M3 받는 것 칸이 ChatGPT 계정으로 도는 실행의 훅을 말한다");
+ok(/ChatGPT 계정으로 실행하면 모두가 받는 훅은 적용되지 않아요/.test(M.WITH_COMPUTER_NOTE), "M3 받는 것 칸이 ChatGPT 계정으로 도는 실행의 훅을 말한다");
 
 // ── 배선 ──
 const UI = code(read("apps/builtin/agent-record/ui/access.ts")), APP = code(read("apps/builtin/agent-record/ui/app.ts")), ADMIN = code(read("web/admin-harness-rules.ts"));

@@ -113,7 +113,7 @@ async function stack(b: HTMLElement, parts: Array<(h: HTMLElement) => Promise<vo
   b.replaceChildren(...hosts);
   await Promise.all(parts.map(async (part, i) => {
     try { await part(hosts[i]); }
-    catch (e) { hosts[i].replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message }))); }
+    catch (e) { hosts[i].replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message }))); }
   }));
 }
 
@@ -200,7 +200,7 @@ export async function renderContext(view: HTMLElement, sub?: string | null, sub2
   try { await item.draw(host); }
   catch (e) {
     host.replaceChildren(el('div', { class: 'card' },
-      el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message })));
+      el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
   }
 }
 

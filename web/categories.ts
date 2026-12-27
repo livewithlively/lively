@@ -223,7 +223,7 @@ function addBundleBtn(ctx: CatCtx) {
           : '묶음을 만들었습니다');
         //  다시 그리면 그 구획이 (비어 있어도) 서고, 행의 묶음 칸에도 곧바로 선택지로 들어온다.
         ctx.reload();
-      } catch (e) { toast('실패 — ' + (e as Error).message, true); okBtn.disabled = false; }
+      } catch (e) { toast('묶음을 만들지 못했습니다. ' + (e as Error).message, true); okBtn.disabled = false; }
     };
     okBtn.addEventListener('click', save);
     inp.addEventListener('keydown', (e: any) => {
@@ -381,7 +381,7 @@ function startBundleRename(g: CatGroup, nameWrap: any, title: any, acts: any, ct
       await api('/api/ui/category-groups', { method: 'POST', body: JSON.stringify({ key: g.key, name }) });
       toast('묶음 이름을 바꿨습니다');
       ctx.reload();
-    } catch (e) { toast('실패 — ' + (e as Error).message, true); okBtn.disabled = false; }
+    } catch (e) { toast('묶음 이름을 바꾸지 못했습니다. ' + (e as Error).message, true); okBtn.disabled = false; }
   };
   okBtn.addEventListener('click', save);
   noBtn.addEventListener('click', restore);
@@ -446,7 +446,7 @@ async function deleteBundle(g: CatGroup, shown: number, ctx: CatCtx) {
     await api('/api/ui/category-groups/' + encodeURIComponent(g.key) + '/delete', {
       method: 'POST', body: JSON.stringify(sel ? { reassign_to: sel.value } : {}) });
     toast('묶음을 지웠습니다'); ctx.reload();
-  } catch (e) { toast('실패 — ' + (e as Error).message, true); }
+  } catch (e) { toast('묶음을 지우지 못했습니다. ' + (e as Error).message, true); }
 }
 
 // 한 행 — 이름·키·묶음·정의 한 줄 + 표류 배지 + 연결 레포. 액션은 hover 시 진해진다(wikicat-row-acts).
@@ -529,7 +529,7 @@ async function deleteCategory(c: any, reload: () => void) {
   try {
     await api('/api/ui/categories/' + c.id + '/delete', { method: 'POST' });
     toast('삭제했습니다'); reload();
-  } catch (e) { toast('실패 — ' + (e as Error).message, true); }
+  } catch (e) { toast('분류를 삭제하지 못했습니다. ' + (e as Error).message, true); }
 }
 
 export { renderCategories, renderCategoryList };

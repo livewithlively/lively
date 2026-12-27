@@ -106,7 +106,7 @@ t("P2 ★ 묻지 않고 준비한 새 컴퓨터 — Windows 기능의 승인만 
 });
 t("P3 ★ 묻지 않고 준비한 컴퓨터에 AI 계정을 연결하면, 무엇을 어디서 받는지와 약관을 알린다 · 준비하기 창을 본 사람과 이미 있는 도구에는 말하지 않는다", () => {
   const say = (ids, o = {}, wanted = []) => G.followText(st({ quiet: true, harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })), ...o }), ids);
-  assert.equal(say(["claude"]), "Claude Code 프로그램을 Anthropic에서 받아요. Anthropic의 약관이 적용돼요."); assert.equal(say(["claude"], {}, ["claude"]), ""); assert.equal(say(["claude"], { quiet: false }), ""); assert.equal(say(["grok"]), ""); assert.equal(say([]), "");
+  assert.equal(say(["claude"]), "Claude Code 프로그램을 Anthropic에서 받습니다. Anthropic의 약관이 적용됩니다."); assert.equal(say(["claude"], {}, ["claude"]), ""); assert.equal(say(["claude"], { quiet: false }), ""); assert.equal(say(["grok"]), ""); assert.equal(say([]), "");
 });
 t("A ★ 미리 고를 도구 — 이미 고른 것 · 연결한 계정의 것 · 맞는 계정이 없거나 모르면 전부", () => {
   const pick = (connected, wanted = []) => G.defaultTools(st({ harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })) }), connected);
@@ -115,9 +115,9 @@ t("A ★ 미리 고를 도구 — 이미 고른 것 · 연결한 계정의 것 �
 const row = (o) => MY.readMyComputers({ nodes: [{ id: "guest-1", name: "맥북 (격리)", platform: "linux", enabled: true, online: false, last_seen: "2026-12-22T03:00:00Z", host_node: "mac", ...o, guest: { state: "idle", os: "darwin", at: "2026-12-22T04:59:30Z", ...o?.guest } }] })[0];
 t("L1 ★ 목록 줄 — 쉬는 중은 꺼진 것이 아니다 · 소식이 끊기면 오프라인 · 연결 끊음이 먼저", () => {
   const v = (o) => MY.pcRowView(row(o), { thisId: null, now: NOW });
-  assert.deepEqual(v({}), { pill: "쉬는 중", tone: "ok", meta: "macOS 안의 격리 실행", isThis: false });
+  assert.deepEqual(v({}), { pill: "쉬는 중", tone: "ok", meta: "macOS 안의 분리된 공간", isThis: false });
   assert.equal(v({ online: true, guest: { state: "ready" } }).pill, "온라인");
-  assert.deepEqual(v({ guest: { at: "2026-12-22T04:57:00Z" } }), { pill: "오프라인", tone: "off", meta: "macOS 안의 격리 실행 · 마지막 연결 2시간 전", isThis: false });
+  assert.deepEqual(v({ guest: { at: "2026-12-22T04:57:00Z" } }), { pill: "오프라인", tone: "off", meta: "macOS 안의 분리된 공간 · 마지막 연결 2시간 전", isThis: false });
   assert.equal(v({ enabled: false, online: true }).pill, "연결 끊음");
   for (const [state, pill] of [["preparing", "준비 중"], ["needs-consent", "준비 필요"], ["needs-reboot", "준비 필요"], ["unsupported", "쓸 수 없음"], ["off", "꺼짐"]]) { assert.equal(v({ guest: { state } }).pill, pill); assert.notEqual(v({ guest: { state } }).tone, "ok"); }
 });
@@ -227,9 +227,9 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   t("D7 다리가 없으면 숨는다", () => assert.equal(R.hidden, true));
   const ENABLE = [["enable", { harnesses: ["claude", "codex"], accounts: [] }]];
   t("D8 ★ 먼저 묻기 — 웹 창 없이 앱의 창 하나로 묻는다 · 쓰던 AI 도구가 있는 컴퓨터에도 묻는다", () => {
-    assert.equal(R.webWindow, false, "웹 창과 앱 창으로 두 번 묻는다"); assert.deepEqual([R.started, R.startCalls], ["started", ENABLE]); assert.match(R.startSaid, /^준비하고 있어요\. 계속 쓰셔도 돼요\./); assert.deepEqual(R.hasTools, ["started", 1]);
+    assert.equal(R.webWindow, false, "웹 창과 앱 창으로 두 번 묻는다"); assert.deepEqual([R.started, R.startCalls], ["started", ENABLE]); assert.match(R.startSaid, /^준비하고 있습니다\. 계속 쓰셔도 됩니다\./); assert.deepEqual(R.hasTools, ["started", 1]);
   });
-  t("D8b ★ [나중에] — 미루고 어디서 준비하는지 말한다 · 다시 묻지 않는다", () => { assert.deepEqual([R.later, R.laterCalls, R.again], ["later", ENABLE, ["none", 0]]); assert.match(R.laterSaid, /^설정의 내 컴퓨터에서 언제든 준비할 수 있어요\./); });
+  t("D8b ★ [나중에] — 미루고 어디서 준비하는지 말한다 · 다시 묻지 않는다", () => { assert.deepEqual([R.later, R.laterCalls, R.again], ["later", ENABLE, ["none", 0]]); assert.match(R.laterSaid, /^설정의 내 컴퓨터에서 언제든 준비할 수 있습니다\./); });
   t("D8c ★ 창을 보고 있지 않거나 글을 쓰는 중이면 묻지 않고 기다린다", () => { assert.deepEqual([R.notLooking, R.typing], [0, 0]); assert.deepEqual(R.afterTyping, ["started", 1]); });
   t("D8d ★ 곧바로 닫힌 창은 답이 아니다 — 미루지 않고 다시 묻는다 · 그래도 되풀이하지는 않는다", () => { assert.deepEqual(R.glance, ["started", null]); assert.deepEqual(R.glances, ["later", 3]); });
   t("D9 ★ 로그인 직후의 «꺼짐» 으로 정하지 않는다 · 앱이 바쁘면 기다린다 · 끝내 모르거나 못 쓰는 컴퓨터면 묻지 않는다", () => {
@@ -239,7 +239,7 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
     assert.deepEqual(R.quiet, ["none", 0, ""]); assert.deepEqual(R.loud, ["none", 0, ""]);
   });
   t("D9d ★ 사람이 할 일이 있으면 무엇을 하면 되는지 말한다 — 다시 시작 · 시작하지 못함", () => {
-    assert.match(R.reboot, /^컴퓨터를 다시 시작해 주세요\. 그 전까지 계속 쓰셔도 돼요\./); assert.match(R.notStarted, /^준비를 시작하지 못했어요\. 진행 보기에서 다시 해 주세요\./);
+    assert.match(R.reboot, /^컴퓨터를 다시 시작해 주세요\. 그 전까지 계속 쓰셔도 됩니다\./); assert.match(R.notStarted, /^준비를 시작하지 못했습니다\. 진행 보기에서 다시 해 주세요\./);
   });
   t("D9c ★ Windows 기능의 승인이 남았으면 그것만 묻는다 · 미루면 다시 묻지 않는다 · 승인이 필요한 것이 늦게 드러나도 묻는다", () => {
     assert.deepEqual(R.platform, ["started", [["platform"]]]); assert.deepEqual(R.platformNo, ["later", [["platform"]], "none", []]); assert.deepEqual(R.lateOff, [0, "", "started", [["platform"]]]);

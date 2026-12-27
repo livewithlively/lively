@@ -75,7 +75,7 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
   try { d = await api('/api/ui/org/collectors'); }
   catch (e) {
     host.replaceChildren(el('div', { class: 'card' },
-      el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message })));
+      el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const collectors: any[] = d.collectors || [];
@@ -245,7 +245,7 @@ function collectorRow(c: any, all: any[], presets: any[], reload: () => void, ca
       const r = await api(`/api/ui/org/collectors/${c.id}/sync`, { method: 'POST', body: '{}' });
       toast(r.already_running ? '이미 수집하는 중입니다' : '수집을 시작했습니다');
       openRunLog(c, r.run_id);
-    } catch (e) { toast('실패 — ' + (e as Error).message, true); }
+    } catch (e) { toast('수집을 시작하지 못했습니다. ' + (e as Error).message, true); }
   });
   const edit = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: editingId === c.id ? '닫기' : '설정', 'aria-expanded': String(editingId === c.id) });
   edit.addEventListener('click', () => { editingId = editingId === c.id ? null : c.id; creatingPreset = null; choosingPreset = false; reload(); });
@@ -271,7 +271,7 @@ function collectorRow(c: any, all: any[], presets: any[], reload: () => void, ca
  */
 function tokenlessIssue(c: any, all: any[], canEdit: boolean, reload: () => void): HTMLElement {
   const app = connectAppOf(c.preset_key);
-  if (!app) return el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { text: '접속 토큰이 없어 수집할 수 없습니다 — [설정]에서 넣어 주세요.' }));
+  if (!app) return el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { text: '접속 토큰이 없어 수집할 수 없습니다. [설정]에서 넣어 주세요.' }));
   const takers = all.filter((x) => x.id !== c.id && x.preset_key === c.preset_key && isLivMade(x));
   if (takers.length) {
     const on = takers.filter((x) => x.enabled);
@@ -554,7 +554,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
       }) });
       toast(isNew ? '수집기를 만들었습니다' : '저장했습니다');
       editingId = null; creatingPreset = null; reload();
-    } catch (e) { toast('실패 — ' + (e as Error).message, true); saveBtn.disabled = false; saveBtn.textContent = isNew ? '수집기 만들기' : '저장'; }
+    } catch (e) { toast('저장하지 못했습니다. ' + (e as Error).message, true); saveBtn.disabled = false; saveBtn.textContent = isNew ? '수집기 만들기' : '저장'; }
   });
   const cancelBtn = el('button', { class: 'btn-text', type: 'button', text: isNew ? '취소' : '닫기' });
   cancelBtn.addEventListener('click', () => { editingId = null; creatingPreset = null; reload(); });

@@ -2,7 +2,7 @@
 // 대화창 — 멈춘 세션에 친 **첫 말**이 세션을 되살린다(#5620). 런타임.
 //
 // 신고(2026-11-19 #대방어): «가끔 재시동 걸 때 치는 말은 무시하더라 · 세션 중단되고 재시동 거는 거 무시해서 두 번 쳐야 해».
-//  실측(매니지드 · 멤버 PC 세션): 세션이 멈추면 액자는 곧바로 «없다» 를 듣고 «아래에 말을 걸면 이어서 열려요» 를 띄운다. 그런데 목록은
+//  실측(매니지드 · 멤버 PC 세션): 세션이 멈추면 액자는 곧바로 «없다» 를 듣고 «아래에 글을 보내면 이어서 열려요» 를 띄운다. 그런데 목록은
 //  약 15초 동안 그 세션을 «살아 있다» 로 냈고, 대화창은 그 낡은 행으로 액자의 말을 지웠다 — 안내를 보고 친 말은 되살리기 대신
 //  POST …/prompt 로 갔고 서버는 그 말을 멈춘 세션의 큐에 묻었다(queued:true · 아무도 안 되살림 · 화면엔 «그 컴퓨터로 전달했어요»).
 //
@@ -108,7 +108,7 @@ async function PAGE_MAIN() {
     R.s1Frame0 = frames(s1.box);
     R.s1Posted = frameSaysGone(s1.box, "box-s1");
     await sleep(400);
-    R.s1Note = (s1.box.innerText.match(/[^\n]*아래에 말을 걸면[^\n]*/) || [""])[0];
+    R.s1Note = (s1.box.innerText.match(/[^\n]*아래에 글을 보내면[^\n]*/) || [""])[0];
     s1.h.update(row("box-s1", true));            // 목록의 낡은 행 — 액자가 들은 말보다 먼저 만들어졌다
     await sleep(500);
     R.s3Frames = frames(s1.box);
@@ -134,10 +134,10 @@ async function PAGE_MAIN() {
     await sleep(600);
     R.s9Posted = frameSaysGone(s9.box, "box-s9");
     await sleep(400);
-    R.s9Note = /아래에 말을 걸면/.test(s9.box.innerText);
+    R.s9Note = /아래에 글을 보내면/.test(s9.box.innerText);
     s9.h.update(born("box-s9", now));
     await sleep(500);
-    R.s9After = { note: /세션이에요/.test(s9.box.innerText), frames: frames(s9.box) };
+    R.s9After = { note: /세션입니다/.test(s9.box.innerText), frames: frames(s9.box) };
     R.s9Again = [];      // 한 번 더 꺼졌다 다시 떠도 같다
     for (const at of [now + 60, now + 120]) {
       frameSaysGone(s9.box, "box-s9");
@@ -191,13 +191,13 @@ async function PAGE_MAIN() {
     await sleep(600);
     await say(s7.box, "첫 말 S7");
     R.s7 = postsOf("box-s7");
-    R.s7Claim = /그 컴퓨터로 전달했어요/.test(s7.box.innerText);
+    R.s7Claim = /그 컴퓨터로 전달했습니다/.test(s7.box.innerText);
     PROMPT["box-s8"] = { st: 200, body: { ok: true } };
     const s8 = mount("box-s8", true, { terminalSrc: () => null }, { node: "pc-1" });
     await sleep(600);
     await say(s8.box, "첫 말 S8");
     R.s8 = postsOf("box-s8");
-    R.s8Claim = /그 컴퓨터로 전달했어요/.test(s8.box.innerText);
+    R.s8Claim = /그 컴퓨터로 전달했습니다/.test(s8.box.innerText);
   } catch (e) { R.err = String(e && e.stack || e); }
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
@@ -219,7 +219,7 @@ const check = (cond, n, got) => { if (cond) { pass++; console.log(`ok  ${n}`); }
 if (R.fatal || R.err) { fail++; console.error(`FAIL  페이지가 던졌다: ${String(R.fatal || R.err).split("\n").slice(0, 3).join(" | ")}`); }
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 check(R.s1Frame0 === 1 && R.s1Posted && R.s2Posted, "배선 — 살아 있는 세션은 터미널 액자를 붙였고 그 액자 안에서 «없다» 를 보냈다", { f: R.s1Frame0, p1: R.s1Posted, p2: R.s2Posted });
-check(/아래에 말을 걸면/.test(R.s1Note || ""), "배선 — 액자의 «없다» 를 받아 «아래에 말을 걸면 이어서 열려요» 안내를 띄웠다", R.s1Note);
+check(/아래에 글을 보내면/.test(R.s1Note || ""), "배선 — 액자의 «없다» 를 받아 «아래에 글을 보내면 이어서 열려요» 안내를 띄웠다", R.s1Note);
 check(eq(R.s1, ["restore", "prompt"]), "★ S1 낡은 «살아 있음» 행 뒤에 친 첫 말 → 먼저 되살리고(/restore) 그 말을 넣는다", R.s1);
 check(R.s1Count === 1, "S1 말풍선은 하나다", R.s1Count);
 check(R.s3Frames === 0, "S3 낡은 행으로 죽은 터미널에 다시 붙지 않는다", R.s3Frames);

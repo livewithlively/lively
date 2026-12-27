@@ -248,7 +248,7 @@ async function syncLocal(st: VState): Promise<void> {
   //   (자동 묻기로 저장한 것). 컴퓨터를 연결하고 올린다(sync.ts). 로그인이 없으면 아무것도 하지 않는다(연결은 사람이 단추로).
   if (!st.this_device) {
     const r = await syncThisComputer(st.me, st).catch((e) => ({ local: 0, uploaded: 0, connectedNow: false, connected: false, failed: 1, error: errMsg(e) }));
-    if (r.connectedNow) toast(`이 컴퓨터를 연결했습니다${r.uploaded ? ` 이 컴퓨터에 저장해 둔 로그인 ${r.uploaded}개를 목록에 올렸습니다` : ''}`);
+    if (r.connectedNow) toast(`이 컴퓨터를 연결했습니다${r.uploaded ? `. 이 컴퓨터에 저장해 둔 로그인 ${r.uploaded}개를 목록에 올렸습니다` : ''}`);
     else if (r.error && r.local > 0) toast(`이 컴퓨터에 저장한 로그인 ${r.local}개가 아직 목록에 없습니다. ${r.error}`, true);
     if ((r.connectedNow || r.uploaded) && ctx?.st === st) reload();
     return;

@@ -611,7 +611,7 @@ function openKnowledgeLinkPicker(k, reload) {
           } catch (err) { toast('실패했습니다. ' + err.message, true); }
         } }, el('div', { class: 'row-title', text: e.title || e.name }), el('div', { class: 'row-meta' }, el('span', { class: 'mono', text: e.name }),
           e.searchable === false ? el('span', { text: ' · 검색 제외' }) : null))));
-    } catch (err) { results.replaceChildren(errorNote(err, '검색 실패')); }
+    } catch (err) { results.replaceChildren(errorNote(err, '검색하지 못했습니다')); }
   }
   qIn.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 250); });
   setTimeout(() => { qIn.focus(); search(); }, 0);
@@ -747,7 +747,7 @@ async function knDelete(name, after?) {
   try {
     await api('/api/ui/knowledge/' + encodeURIComponent(name) + '/delete', { method: 'POST' });
     knInvalidateTreeCaches();   // 사이드바 트리/폴더 캐시에 죽은 행이 남지 않게(#592)
-    toast('삭제했습니다 — 휴지통에서 복원할 수 있습니다');
+    toast('삭제했습니다. 휴지통에서 복원할 수 있습니다');
     if (after) after(); else location.hash = '#/knowledge';
   } catch (e) {
     toast('삭제하지 못했습니다. ' + e.message, true);
@@ -876,7 +876,7 @@ function knCommentsSection(name: string) {
         const d = await api('/api/ui/knowledge/' + encodeURIComponent(name) + '/comments',
           { method: 'POST', body: JSON.stringify({ text, parent_id: pid }) });
         feed = (d && d.feed) || []; openThreads.add(pid); paint();
-      } catch (e) { toast('답글 실패 — ' + e.message, true); send.disabled = false; ta.disabled = false; }
+      } catch (e) { toast('답글을 등록하지 못했습니다. ' + e.message, true); send.disabled = false; ta.disabled = false; }
     };
     ta.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !(e as any).isComposing && (e as any).keyCode !== 229) { e.preventDefault(); go(); }
@@ -943,7 +943,7 @@ async function knFolderChildrenBlock(k) {
   const children = Array.isArray(k.children) ? k.children : [];
   if (!children.length) {
     return el('div', { class: 'wk-empty',
-      text: '폴더가 비어 있습니다 — 문서 상세의 ‘이동’으로 이 폴더에 담을 수 있습니다.' });
+      text: '폴더가 비어 있습니다. 문서 상세의 ‘이동’으로 이 폴더에 담을 수 있습니다.' });
   }
   const rows = children.map((c) => el('a', {
     class: 'kn-linkrow' + (c.lifecycle === 'archived' ? ' kn-row-archived' : ''),

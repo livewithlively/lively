@@ -201,7 +201,7 @@ if (R.error) { console.error("FAIL  페이지 오류\n" + R.error + "\n요청: "
 let pass = 0, fail = 0;
 const t = (cond, name, extra) => { if (cond) { pass++; console.log(`ok  ${name}`); } else { fail++; console.error(`FAIL ${name}${extra !== undefined ? " — " + JSON.stringify(extra) : ""}`); } };
 t(R.R1_title === "장표 수정" && R.R1_pill === false && R.R1_tab === "장표 수정" && R.R1_iframe, "R1 머리줄에 앱 이름 · 판을 모르면 「N판」 없음 · 탭 이름 = 앱 이름 · 앱 화면이 떴다", R);
-t(JSON.stringify(R.R2_rows) === JSON.stringify(["AI에게 고치기…", "표시 설정", "버전 이력…", "원본으로 되돌리기", "크게 보기", "이 세션에서 떼기"]), "R2 ⋯ 메뉴 여섯 줄 · 순서", R.R2_rows);
+t(JSON.stringify(R.R2_rows) === JSON.stringify(["AI에게 고치기…", "표시 설정", "버전 이력…", "원본으로 되돌리기", "크게 보기", "이 세션에서 빼기"]), "R2 ⋯ 메뉴 여섯 줄 · 순서", R.R2_rows);
 t(R.R2_prefsOff === true && R.R2_prefsHint === "이 앱은 표시 설정이 없어요", "R2 구독 전 「표시 설정」은 흐리고 까닭을 힌트로(리뷰 (1))", [R.R2_prefsOff, R.R2_prefsHint]);
 t(R.R2_verHint === null && R.R2_origOff === true, "R2 판을 모르면 「판 이력…」 힌트 없음 · 원본 그대로면 「원본으로」 흐림(리뷰 (3))", [R.R2_verHint, R.R2_origOff]);
 t(R.R3_prefsOff === false && R.R3_prefsHint === "나에게만" && R.R3_prefsGot >= 1, "R3 앱이 prefs-open 을 구독하면 켜지고, 누르면 앱 문서가 알림을 받는다", [R.R3_prefsOff, R.R3_prefsHint, R.R3_prefsGot, "rpc:" + R.R3_rpc, "ready:" + R.R3_appReady]);
@@ -209,7 +209,7 @@ t(!!R.R3i_set && R.R3i_set.css === "70px" && R.R3i_set.api === 70, "R3i-1 ★ �
 t(!!R.R3i_change && R.R3i_change.css === "36px" && !!R.R3i_clear && R.R3i_clear.css === "0px" && R.R3i_clear.api === 0, "R3i-2 독 크기가 바뀌거나 독이 비키면(이음매로 옮김) 따라 바뀐다", [R.R3i_change, R.R3i_clear]);
 t(!!R.R3i_reload && R.R3i_reload.css === "52px", "R3i-3 앱 화면이 다시 불러와져도(새 문서) 지금 값을 다시 받는다", R.R3i_reload);
 t(R.R3h_before === true && R.R3h_hidden === true && R.R3h_ok === true && !!R.R3h_caps && R.R3h_caps.menu === true && R.R3h_caps.chrome === true, "R3h-1 ★ 앱이 청하면 호스트의 앱 머리줄(이름 · 판 · ⋯)이 접힌다 — 인사의 capabilities 가 menu · chrome 을 알린다", [R.R3h_before, R.R3h_hidden, R.R3h_ok, R.R3h_caps]);
-t(Array.isArray(R.R3h_rows) && R.R3h_rows[0] === "문서 전체 의견" && R.R3h_rows.includes("AI에게 고치기…") && R.R3h_rows.includes("버전 이력…") && R.R3h_rows.includes("이 세션에서 떼기") && !R.R3h_rows.includes("빈 id 는 버린다") && Math.abs(R.R3h_at[0] - 300) < 260 && R.R3h_at[1] >= 0, "R3h-2 ★ 앱의 ⋯ 가 여는 메뉴 = 앱의 항목(맨 위) + 호스트의 앱 메뉴 · 앱이 알려 준 자리 근처에 선다", [R.R3h_rows, R.R3h_at]);
+t(Array.isArray(R.R3h_rows) && R.R3h_rows[0] === "문서 전체 의견" && R.R3h_rows.includes("AI에게 고치기…") && R.R3h_rows.includes("버전 이력…") && R.R3h_rows.includes("이 세션에서 빼기") && !R.R3h_rows.includes("빈 id 는 버린다") && Math.abs(R.R3h_at[0] - 300) < 260 && R.R3h_at[1] >= 0, "R3h-2 ★ 앱의 ⋯ 가 여는 메뉴 = 앱의 항목(맨 위) + 호스트의 앱 메뉴 · 앱이 알려 준 자리 근처에 선다", [R.R3h_rows, R.R3h_at]);
 t(R.R3h_picked === "doccm" && R.R3h_null === null, "R3h-3 앱의 항목을 고르면 그 id 가, 닫으면 null 이 앱에 돌아간다", [R.R3h_picked, R.R3h_null]);
 t(R.R3h_reloadHold === true && R.R3h_reloadBack === true, "R3h-4 새 문서(다시 불러옴)가 다시 청하지 않으면 머리줄이 돌아온다(잠깐 기다렸다가 — 깜빡이지 않게)", [R.R3h_reloadHold, R.R3h_reloadBack]);
 t(R.R4_pill === "V3" && R.R4_verHint === "V3" && R.R4_origOff === false, "R4 목록이 다시 오면 「3판」 알약 · 힌트 · 「원본으로」 켜짐", [R.R4_pill, R.R4_verHint, R.R4_origOff]);

@@ -321,8 +321,8 @@ for (const [i, size] of SIZES.entries()) {
     eq([others.own, others.focus], [null, "tab:mine"]); assert.match(others.say, FIRST); assert.match(old.say, FIRST); eq([sep.own, sep.focus], [row("자료 정리용 로그인", "로그인 안 됨", "로그인"), "own"]); assert.match(sep.say, /먼저 자료 정리용 계정에 로그인해 주세요/); eq(spare, 1, "이어 쓸 계정이 있으면 물어보고 맡는다");
   });
   T("P13 ★ [내가 맡기] — 내 권한과 내 계정이 쓰인다는 것과 약관을 말한 뒤에 부른다. 쓰일 내 계정이 없으면 그 말은 없다", () => {
-    eq(r.replace.r, [row("상민님", null, "내가 맡기")]); eq(r.replace.b.t.replace(/취소.*$/, ""), "자료 정리를 내가 맡을까요?내 권한으로 자료를 읽고, 내 계정도 이 일에 씁니다. " + TERMS + " ChatGPT 약관은 계정을 다른 사람과 함께 쓰는 것을 허용하지 않습니다.");
-    eq(r.replace.before, 0); eq(r.replace.calls, ["/me/headless/runner/replace {}"]); eq(r.bare.none.replace(/취소.*$/, ""), "자료 정리를 내가 맡을까요?내 권한으로 자료를 읽습니다."); assert.match(r.bare.gpt, /ChatGPT 약관/); assert.doesNotMatch(r.bare.gpt, /Claude 약관/);
+    eq(r.replace.r, [row("상민님", null, "내가 맡기")]); eq(r.replace.b.t.replace(/취소.*$/, ""), "자료 정리에 내 계정을 쓸까요?내 권한으로 자료를 읽고, 내 계정도 이 일에 씁니다. " + TERMS + " ChatGPT 약관은 계정을 다른 사람과 함께 쓰는 것을 허용하지 않습니다.");
+    eq(r.replace.before, 0); eq(r.replace.calls, ["/me/headless/runner/replace {}"]); eq(r.bare.none.replace(/취소.*$/, ""), "자료 정리에 내 계정을 쓸까요?내 권한으로 자료를 읽습니다."); assert.match(r.bare.gpt, /ChatGPT 약관/); assert.doesNotMatch(r.bare.gpt, /Claude 약관/);
   });
   T("P14 관리 권한 없는 로그인 — 정해진 자리는 못 바꾸고 빈 자리만 채운다", () => { eq(r.app.kept, [row("상민님", null)]); eq(r.app.calls, ["/me/headless/runner {}"]); });
   T("P15 구성원 — 이름만 흐리게, 누를 것이 없다", () => { eq(r.member.tab, "워크스페이스 계정"); eq(r.member.dim, "워크스페이스 계정"); eq(r.member.btns, 0); eq(r.member.bg, true); eq(r.member.rows, [{ h: "자료 정리 담당관리자만", rows: [row("상민님", null)] }]); });

@@ -120,8 +120,8 @@ async function renderList(host: HTMLElement, params: URLSearchParams): Promise<v
         el('div', { class: 'ag-card-t' }, p.baseline != null && p.target != null ? `${fmtVal(p.baseline)}에서 목표 ${fmtVal(p.target, p.unit)}까지` : measureCaption(p).text))
         : el('div', { class: 'ag-card-m none' }, '아직 지표가 없어요'),
       el('div', { class: 'ag-card-f' },
-        a.waiting_on_humans ? el('span', { class: 'wait' }, dot('watch'), `사람을 기다리는 것 ${a.waiting_on_humans}`) : el('span', {}, dot('off'), '기다리는 것 없음'),
-        broken.length ? el('span', { class: 'bad' }, dot('bad'), `${broken[0].m.label} 선을 넘음`) : guards.length ? el('span', {}, dot('live'), '선 안') : null,
+        a.waiting_on_humans ? el('span', { class: 'wait' }, dot('watch'), `사람이 답해야 하는 것 ${a.waiting_on_humans}`) : el('span', {}, dot('off'), '답해야 하는 것 없음'),
+        broken.length ? el('span', { class: 'bad' }, dot('bad'), `${broken[0].m.label} 한도를 넘음`) : guards.length ? el('span', {}, dot('live'), '한도 안') : null,
         a.last_run ? el('span', { class: 'last' }, `${RUN_STATUS[a.last_run.status] ?? ''} · ${whenLabel(a.last_run.at)}`)
           : a.last_decision ? el('span', { class: 'last' }, a.last_decision.title) : null));
   });
@@ -440,7 +440,7 @@ function measureBlock(m: Measure, big: boolean): HTMLElement {
     el('div', { class: 'ag-meas-v' }, el('b', {}, fmtVal(m.latest?.value, m.unit)), el('span', { class: cap.tone }, cap.text)),
     spark(m, big ? 560 : 260, big ? 150 : 56, big),
     big ? el('div', { class: 'ag-legend' }, m.target != null ? legend('goal', `목표 ${fmtVal(m.target, m.unit)}`) : null, m.baseline != null ? legend('base', `기준선 ${fmtVal(m.baseline, m.unit)}`) : null,
-      m.high != null || m.low != null ? legend('limit', `넘으면 안 되는 선 ${fmtVal(m.high ?? m.low, m.unit)}`) : null, cut != null ? legend('cut', '계산법이 바뀐 날') : null) : null,
+      m.high != null || m.low != null ? legend('limit', `지켜야 할 한도 ${fmtVal(m.high ?? m.low, m.unit)}`) : null, cut != null ? legend('cut', '계산법이 바뀐 날') : null) : null,
     big || cut != null ? el('p', { class: 'ag-meas-n' }, cut != null ? `${day(m.def_since)}에 계산법이 바뀌었어요${m.def_note ? `(${m.def_note})` : ''}. 그래서 앞뒤 값을 바로 비교하지 않아요.` : (m.proxy_rationale_md ?? '')) : null);
 }
 
@@ -496,7 +496,7 @@ function tabGoal(o: J): HTMLElement {
     ...(g.measures ?? []).map((m: Measure) => tile('w1 h1', measureBlock(m, false))),
     (o.boundaries ?? []).length ? tile('w1 h1', head('지켜야 할 한도', 'lock', 'red'), el('div', { class: 'ag-list' }, o.boundaries.map((b: J) => el('div', { class: 'ag-li' }, dot('bad'), el('span', {}, el('strong', {}, b.statement), b.risk_md ? el('small', {}, b.risk_md) : null))))) : null,
     (g.objections ?? []).length ? tile('w3', head('이 목적에 대한 이의', 'quote', 'violet'), el('div', { class: 'ag-list' }, g.objections.map((x: J) => el('div', { class: 'ag-li' }, dot(x.status === 'applied' ? 'live' : x.status === 'rejected' ? 'off' : 'watch'),
-      el('span', {}, el('strong', {}, x.reason), el('small', {}, `${who(x.proposed_by)} · ${day(x.created_at)} · ${x.status === 'applied' ? `받아들임${x.decision_note ? ` — ${x.decision_note}` : ''}` : x.status === 'rejected' ? `받아들이지 않음: ${x.decision_note ?? ''}` : '판정 대기'}`)))))) : null,
+      el('span', {}, el('strong', {}, x.reason), el('small', {}, `${who(x.proposed_by)} · ${day(x.created_at)} · ${x.status === 'applied' ? `받아들임${x.decision_note ? `: ${x.decision_note}` : ''}` : x.status === 'rejected' ? `받아들이지 않음: ${x.decision_note ?? ''}` : '판정 대기'}`)))))) : null,
   ]));
 }
 
@@ -654,7 +654,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     const patch = specPatch(before, now);
     if (!Object.keys(patch).length) return;
     //  물러나게 하기는 되돌리기 어렵다 — 리듬이 모두 꺼지고 그 에이전트는 기록을 쓰지 못한다. 한 번 묻는다.
-    if (patch.stage === 'retired' && !(await confirmDialog({ title: `${a.name} 에이전트의 일을 끝낼까요?`, danger: true, confirmText: '물러나게 하기', cancelText: '취소',
+    if (patch.stage === 'retired' && !(await confirmDialog({ title: `${a.name} 에이전트의 일을 끝낼까요?`, danger: true, confirmText: '일 끝내기', cancelText: '취소',
       message: '정해 둔 때가 모두 꺼지고, 이 에이전트는 더 기록을 쓰지 못해요. 지난 기록은 그대로 남아요.' }))) return;
     save.disabled = true;
     try {
@@ -715,7 +715,7 @@ function predictionList(preds: Prediction[]): HTMLElement | null {
 
 function decisionDrawer(d: J, onClose: () => void): HTMLElement {
   return drawer(d.title, `${area(d.area)} · ${WEIGHT_LABEL[d.weight] ?? d.weight} · ${DECISION_STATUS[d.status] ?? d.status}${d.tier ? ` · ${TIER_LABEL[d.tier] ?? d.tier}` : ''}`, onClose,
-    d.overridden ? el('div', { class: 'ag-note bad' }, el('strong', {}, `${who(d.approver)} — ${d.status === 'rejected' ? '받아들이지 않음' : '다르게 정함'}`), para(d.override_reason_md)) : null,
+    d.overridden ? el('div', { class: 'ag-note bad' }, el('strong', {}, `${who(d.approver)}: ${d.status === 'rejected' ? '받아들이지 않음' : '다르게 정함'}`), para(d.override_reason_md)) : null,
     sec('상황', para(d.situation_md)),
     sec('고른 것', para(d.chosen_md), para(d.rationale_md)),
     sec('검토한 선택지', (d.options ?? []).length ? el('div', { class: 'ag-list' }, d.options.map((x: J) => el('div', { class: 'ag-li' }, dot(x.chosen ? 'live' : 'off'), el('span', {}, el('strong', {}, x.label), x.rejected_reason_md ? el('small', {}, `버린 이유: ${x.rejected_reason_md}`) : null)))) : null),

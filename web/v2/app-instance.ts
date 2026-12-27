@@ -257,7 +257,7 @@ export async function chooseAppExecution(title: string, runtime: AppWorkerRuntim
       .map((n: any) => ({ id: String(n.id), name: String(n.name || n.id), online: true, agent_latest: true }));
   } catch { /* 선택 창에서 중앙 실행은 계속 가능하다. remote 전용은 아래에서 막는다. */ }
   if (runtime.placement === 'remote' && !nodes.length) {
-    toast('이 앱을 실행할 수 있는 최신 버전의 컴퓨터가 연결되어 있지 않습니다.', true);
+    toast('이 앱을 실행할 수 있는 최신 버전의 컴퓨터가 연결되어 있지 않아요.', true);
     return null;
   }
   if (runtime.placement === 'any' && !nodes.length) return { kind: 'central' };

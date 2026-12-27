@@ -281,7 +281,7 @@ function sessionsPart(ctx: PartCtx): Part {
   };
   const ta = el('textarea', {
     class: 'v2-launch-in', rows: '2', 'aria-label': '새 세션에 시킬 일',
-    placeholder: (ctx.id > 0 ? '무엇이든 시키세요. 이 프로젝트에 새 세션이 열립니다.' : '무엇이든 시키세요. 새 세션이 열립니다.') + '\n@이름 을 적으면 그 사람을 이 세션에 초대합니다',
+    placeholder: (ctx.id > 0 ? '무엇이든 시키세요. 이 프로젝트에 새 세션이 열립니다.' : '무엇이든 시키세요. 새 세션이 열립니다.') + '\n@이름을 적으면 그 사람을 이 세션에 초대합니다',
   }) as HTMLTextAreaElement;
   const send = el('button', { class: 'btn btn-primary v2-launch-send', type: 'button', title: 'Enter 로도 보낼 수 있습니다', onclick: () => void spawn() },
     el('span', { text: '시키기' })) as HTMLButtonElement;
@@ -363,7 +363,7 @@ function sessionsPart(ctx: PartCtx): Part {
     mounted = { sid: sel, h, ok: !!h };
     if (!h) {
       stage.replaceChildren(el('div', { class: 'pn-empty' }, el('b', { text: '세션을 여는 중입니다.' }),
-        el('p', { class: 'pn-fine', text: '곧 대화가 여기에 나타나요.' })));
+        el('p', { class: 'pn-fine', text: '곧 대화가 여기에 나타납니다.' })));
       scheduleRetry();
     } else { retry = 0; }
   }
@@ -1715,7 +1715,7 @@ function viewerPart(ctx: PartCtx): Part {
     //  (도장을 못 구했으면 묻지 않는다 — 모르는 것을 충돌이라고 우기면 저장이 영영 막힌다.)
     const cur = await stampNow();
     if (cur && ed.stamp && cur !== ed.stamp && !(await confirmDialog({
-      title: `「${base(p2)}」가 그 사이 바뀌었습니다`,
+      title: `「${base(p2)}」 파일이 그 사이 바뀌었습니다`,
       message: '고치는 동안 다른 곳(세션이나 다른 사람)에서 이 파일이 바뀌었습니다. 덮어쓰면 그 수정은 사라집니다.',
       confirmText: '덮어쓰기', danger: true,
     }))) return;

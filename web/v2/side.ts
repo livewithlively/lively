@@ -903,9 +903,7 @@ function projGrpHead(g: ProjGrp, rail = false): HTMLElement {
   const headN = g.rows.length || g.past;
   const head = el('div', { class: 'v2-pg-row' + (g.active && !g.open ? ' act' : '') + (g.pinned ? ' pinned' : '') + (allPast ? ' past' : '') },
     el('button', { class: 'v2-pg-t', type: 'button', 'aria-expanded': String(g.open),
-      title: g.name + (g.id ? `\n#${g.id} · 세션 ${headN}` : g.liv ? `
-리브가 대신 처리한 작업 ${headN}개예요. 예약 작업이거나, 프로젝트가 없는 세션이 넘긴 일이에요` : `
-프로젝트에 연결되지 않은 세션과 화면 ${headN}`),
+      title: g.name + (g.id ? `\n#${g.id} · 세션 ${headN}` : g.liv ? `\n리브가 대신 처리한 작업 ${headN}개예요. 예약 작업이거나, 프로젝트가 없는 세션이 넘긴 일이에요` : `\n프로젝트에 연결되지 않은 세션과 화면 ${headN}`),
       //  ⚠ **두 번째 클릭은 삼킨다** — 더블클릭은 «이름 고치기»(아래 dblclick)라, 접기가 두 번 일어나면 사람이 고른
       //   접힘 상태가 편집 도중에 뒤집힌다. 첫 클릭의 접기는 그대로 둔다(단일 클릭 문법은 안 건드린다 — #2579 와 같은 처방).
       onclick: (e: MouseEvent) => { if (e.detail >= 2) return; toggleGrp(g.key, g.open, allPast); } },

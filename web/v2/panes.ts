@@ -1846,8 +1846,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const d = partDef(tabBase(key) as PartType);
     const nm = tabName(key);
     const head = nm === d.name || tabNum(key) > 1 && !tabTitles.get(key) ? `${nm} — ${d.hint}` : nm;
-    return isPinned(key) ? `${head}
-(고정한 탭입니다. ${touchText('길게 눌러', '우클릭해')} 고정을 해제할 수 있습니다)` : head;
+    return isPinned(key) ? `${head}\n(고정한 탭입니다. ${touchText('길게 눌러', '우클릭해')} 고정을 해제할 수 있습니다)` : head;
   }
   function tabEl(zone: Zone, key: TabKey, on: boolean): HTMLElement {
     const nm = tabName(key);

@@ -199,7 +199,7 @@ assert.equal(r.progress.length, 2);
 assert.equal(r.sessionsWhileBusy, 0);
 // W10
 assert.equal(r.afterFail.chips.length, 1);
-assert.match(r.afterFail.toast, /올리기 실패 — 서버가 받지 않았어요\(500\)/);
+assert.match(r.afterFail.toast, /파일을 올리지 못했어요\. 서버가 받지 않았어요\(500\)/);
 // W11
 assert.deepEqual(r.doneChips, ["사진.png"]);
 assert.equal(r.sent.sessions.length, 1, "세션을 한 번 만들었다(배선)");

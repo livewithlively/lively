@@ -21,7 +21,7 @@ import { UP_CONFIRM, authDownload, upControl, upDirSupported, upDropZone, upPrec
 import { pjvPopover } from './popover.js';
 import { type CtxRow, type Fill, SEP, btn, copyRow, emptyNote, footText, hubCtx, hubCtxSurface, hubIcon } from './detail-hub-kit.js';
 import { recentFiles, splitDirs } from './detail-hub-model.js';
-import { touchText } from '../lib/touch-only.js';
+import { touchOnly, touchText } from '../lib/touch-only.js';
 
 // 프로젝트별 «보고 있는 폴더»·«고른 파일» — 다시 그려도 남는다.
 type Nav = { path: string; picked: string; sort: 'recent' | 'name' | 'size' };
@@ -321,7 +321,7 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
     upToast(r);
     refresh();
   }
-  const dropBox = (wide = false): HTMLElement => el('div', { class: 'pjh-drop' + (wide ? ' wide' : '') }, hubIcon('up', 14), el('span', { text: wide ? touchText('눌러서 파일 고르기', '파일을 여기에 끌어다 놓기') : touchText('파일 고르기', '끌어다 놓기') }));
+  const dropBox = (wide = false): HTMLElement => el('div', { class: 'pjh-drop' + (wide ? ' wide' : ''), style: touchOnly() ? 'display:none' : null }, hubIcon('up', 14), el('span', { text: wide ? '파일을 여기에 끌어다 놓기' : '끌어다 놓기' }));
   const makeFolder = async (name: string): Promise<boolean> => {
     try { await api(B + pid + '/folder?path=' + enc(relOf(name)), { method: 'POST' }); toast('폴더를 만들었습니다'); return true; }
     catch (err: any) { toast('폴더를 만들지 못했습니다. ' + (err && err.message || err), true); return false; }

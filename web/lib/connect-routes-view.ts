@@ -178,7 +178,7 @@ export function aiOffConfirm(label: string, routes: ReadonlyArray<Pick<RouteIn, 
   const ai = andList(brands);
   const collects = routes.some((r) => routeCollects(r));
   return {
-    title: collects ? `${label}${eulReul(label)} ${ai} 로 모으는 것을 끌까요?` : `${label}${eulReul(label)} ${ai} 로 잇는 것을 끌까요?`,
+    title: collects ? `${label}${eulReul(label)} ${ai}로 모으는 것을 끌까요?` : `${label}${eulReul(label)} ${ai}로 연결하는 것을 끌까요?`,
     message: collects ? `앞으로 내 ${ai} 계정으로 ${label} 자료를 모으지 않습니다.` : `앞으로 라이블리가 내 ${ai} 계정의 ${label} 연결을 쓰지 않습니다.`,
     note: `이미 모은 자료는 남습니다. ${ai} 안의 ${label} 연결도 그대로입니다. 그 연결까지 끊으려면 ${ai} 설정에서 해제해 주세요.`,
     confirmText: '끄기',
@@ -241,7 +241,7 @@ export function blockedWord(r: RouteIn, appReady: boolean | null): string | null
     if (r.off_reason === 'member') return `${name} 내가 꺼 두었습니다`;
     return r.off_reason === 'unknown' ? `${name} 지금 확인하지 못했습니다` : `${name} 이 워크스페이스에서 쓰지 않습니다`;
   }
-  if (r.state === 'ask_admin') return `${ROUTE_NAME[r.kind]}은 관리자가 수집을 켜야 합니다`;
+  if (r.state === 'ask_admin') return `${ROUTE_NAME[r.kind]} 수집은 관리자가 켜야 합니다`;
   return null;
 }
 
@@ -307,7 +307,7 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
       if (r.kind === 'app') return { blockedNote, word: '아직 연결하지 않았습니다. 계정으로 한 번 허용하면 됩니다', button: '연결', bucket: 'off' };
       if (r.kind === 'token') return { blockedNote, word: '아직 연결하지 않았습니다. 개인 토큰으로 연결합니다', button: '토큰 넣기', bucket: 'off' };
       if (r.needs === 'claude_login') return { blockedNote, word: 'Claude 로그인부터 하면 모을 수 있습니다', button: 'Claude 로그인', bucket: 'off' };
-      return { blockedNote, word: 'Claude에 연결해 둔 앱으로 모을 수 있습니다', button: 'Claude 로 연결', bucket: 'off' };
+      return { blockedNote, word: 'Claude에 연결해 둔 앱으로 모을 수 있습니다', button: 'Claude로 연결', bucket: 'off' };
     case 'ask_admin':
       return { blockedNote, word: r.kind === 'app' && a.app_ready === false ? '관리자가 라이블리 앱을 먼저 등록해야 합니다' : '연결됨. 수집은 관리자가 켭니다', button: null, bucket: 'soon' };
     case 'preparing':
@@ -331,13 +331,13 @@ function connectionRowView(r: RouteIn): Omit<RowView, 'blockedNote'> {
   const ai = aiBrand(r);
   const soon = r.connection_only || routeCollects(r) ? '' : ': 자료 모으기는 준비 중입니다';
   switch (r.state) {
-    case 'collecting': return { word: [`${ai} 로`, chatgptWhat(r), '모으는 중'].filter(Boolean).join(' '), button: null, bucket: 'on' };
-    case 'connected': return { word: `${ai} 로 연결됨${soon}`, button: null, bucket: 'on' };
+    case 'collecting': return { word: [`${ai}로`, chatgptWhat(r), '모으는 중'].filter(Boolean).join(' '), button: null, bucket: 'on' };
+    case 'connected': return { word: `${ai}로 연결됨${soon}`, button: null, bucket: 'on' };
     case 'reconnect': return { word: `${ai}: 다시 로그인해야 합니다`, button: '다시 연결', bucket: 'half' };
     case 'off': return r.off_reason === 'member' ? { word: '꺼 둔 연결 방법입니다', button: '다시 켜기', bucket: 'soon' } : offRow(r);
     default:
       if (r.needs === 'chatgpt_login') return { word: `${ai} 로그인부터 하면 연결할 수 있습니다`, button: `${ai} 로그인`, bucket: 'off' };
-      return { word: `${ai}에 앱을 연결해 둘 수 있습니다${soon}`, button: `${ai} 로 연결`, bucket: 'off' };
+      return { word: `${ai}에 앱을 연결해 둘 수 있습니다${soon}`, button: `${ai}로 연결`, bucket: 'off' };
   }
 }
 

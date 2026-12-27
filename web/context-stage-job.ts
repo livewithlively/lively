@@ -145,7 +145,7 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
     try {
       await patch(c.id, { label: c.label, action: c.action, params: c.params ?? {}, interval_sec: c.interval_sec, enabled: true, note: c.note });
       toast(`${spec.stage} 자동 실행을 켰습니다`); rerender();
-    } catch (e) { toast('실패 — ' + (e as Error).message, true); btn.disabled = false; }
+    } catch (e) { toast('자동 실행을 켜지 못했습니다. ' + (e as Error).message, true); btn.disabled = false; }
   };
 
   let jobs: any[] = [];

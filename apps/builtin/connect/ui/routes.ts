@@ -192,7 +192,7 @@ export function routesSection(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement 
     more.addEventListener('toggle', () => { if (more.open && !loaded) { loaded = true; for (const c of cards) c.load?.(); } });
     kids.push(more);
   }
-  if (!kids.length) kids.push(el('p', { class: 'v2-desc', text: `지금은 ${a.label}을 연결할 수 있는 방법이 없습니다.` }));
+  if (!kids.length) kids.push(el('p', { class: 'v2-desc', text: `지금은 ${a.label} 앱을 연결할 수 있는 방법이 없습니다.` }));
   const choice = routeChoiceRow(a, ctx);
   if (choice) kids.push(choice);
   return el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, head, ...kids);
@@ -397,11 +397,11 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
       if (r.state === 'connect' || r.state === 'reconnect') {
         const again = r.state === 'reconnect';
         //  데스크톱 도우미는 ChatGPT 웹에서 연결하고 로그인과 권한 동의를 넘긴다. 직접 여는 링크는 서버가 준 https 주소만 쓴다.
-        if (ctx.aiVia) acts.appendChild(btn(again ? `${ai} 로 다시 연결` : `${ai} 로 연결`, () => ctx.aiVia!('chatgpt'), true));
+        if (ctx.aiVia) acts.appendChild(btn(again ? `${ai}로 다시 연결` : `${ai}로 연결`, () => ctx.aiVia!('chatgpt'), true));
         const url = httpsUrl(r.ai_connect_url);
         if (url) {
           acts.appendChild(el('a', { class: 'btn btn-sm ' + (ctx.aiVia ? 'btn-ghost' : 'btn-primary'), href: url, target: '_blank', rel: 'noopener noreferrer',
-            text: ctx.aiVia ? `${ai} 에서 직접 열기 ↗` : again ? `${ai} 에서 다시 연결 ↗` : `${ai} 에서 연결 ↗`,
+            text: ctx.aiVia ? `${ai}에서 직접 열기 ↗` : again ? `${ai}에서 다시 연결 ↗` : `${ai}에서 연결 ↗`,
             title: `${ai} 웹의 앱 화면을 엽니다. 라이블리에 로그인해 둔 그 ${ai} 계정이어야 합니다.` }));
         }
       }
@@ -425,7 +425,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     if (r.state === 'off') return null;
     if (r.needs === 'claude_login') acts.appendChild(btn('Claude 로그인하기', ctx.loginFirst?.('claude') ?? (() => openMeModal({ tab: 'aiacct' })), true));
     else if (r.state === 'connect' || r.state === 'reconnect') {
-      acts.appendChild(el('a', { class: 'btn btn-sm btn-primary', href: CLAUDE_CONNECTORS_URL, target: '_blank', rel: 'noopener', text: r.state === 'reconnect' ? 'Claude 에서 다시 연결 ↗' : 'Claude 에서 연결 ↗',
+      acts.appendChild(el('a', { class: 'btn btn-sm btn-primary', href: CLAUDE_CONNECTORS_URL, target: '_blank', rel: 'noopener', text: r.state === 'reconnect' ? 'Claude에서 다시 연결 ↗' : 'Claude에서 연결 ↗',
         title: 'Claude 웹의 커넥터 설정을 엽니다. 라이블리에 로그인해 둔 그 Claude 계정이어야 합니다.' }));
     }
     //  «로그인부터» 에도 [다시 확인] 을 둔다(ChatGPT 칸과 같은 까닭) — 이 말은 마지막 확인의 사유라, 로그인한 뒤 다시 재지 않으면 카드가 또 로그인을 청한다.

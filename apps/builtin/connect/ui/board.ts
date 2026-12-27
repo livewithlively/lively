@@ -94,7 +94,7 @@ export async function renderAppClaude(host: HTMLElement, aiApp: string, opts: { 
     const unitSum = units.length ? [count('active') ? `모으는 중 ${count('active')}` : '', count('candidate') ? `후보 ${count('candidate')}` : '', count('excluded') ? `뺌 ${count('excluded')}` : ''].filter(Boolean).join(' · ') : '';
     host.replaceChildren(
       el('div', { class: 'cn-rt-sub' },
-        el('b', { text: 'Claude 로 이어 둔 구성원' }),
+        el('b', { text: 'Claude로 연결한 구성원' }),
         people.length
           ? el('div', { class: 'cn-rt-people' }, ...people.map((c) => personNode(c, c.member === d.me ? `${nameOf(c.member)}(나)` : nameOf(c.member))))
           : el('span', { class: 'cn-bd-note', text: '아직 없습니다. Claude에서 이 앱을 연결하면 여기에 보입니다.' })),

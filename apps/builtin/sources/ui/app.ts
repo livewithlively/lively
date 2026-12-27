@@ -404,7 +404,7 @@ async function uploadFiles(files: File[]): Promise<void> {
       // 순차 업로드(compose-attach 와 같은 이유) — 병렬로 쏘면 큰 파일 여럿이 회선을 나눠 서로 오래 걸린다.
       await authUploadProgress(apiUrl('/api/ui/terminal/browse/file?root=personal&path=' + encodeURIComponent('uploads/' + (f.name || '파일'))), f, () => { /* 조용히 */ });
       ok++;
-    } catch (e: any) { toast(`${f.name || '파일'}을 올리지 못했습니다. ${(e && e.message) || e}`, true); }
+    } catch (e: any) { toast(`${f.name ? `${f.name} 파일` : '파일'}을 올리지 못했습니다. ${(e && e.message) || e}`, true); }
   }
   if (!ok) return;
   toast(`${ok}개를 올렸습니다. 이제 AI가 읽을 수 있습니다.`);

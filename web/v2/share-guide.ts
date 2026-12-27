@@ -109,7 +109,7 @@ export function mountShareGuide(host: HTMLElement, opts: Opts = {}): ShareGuide 
       const opts3 = [['일반', '라이블리를 읽고 기록합니다'], ['읽기전용', '읽기만 하고 기록하지 않습니다'], ['인코그니토', '라이블리를 사용하지 않습니다']]
         .map(([t, d], i) => `<span class="${i === 0 ? 'sg-was' : i === P.pick ? 'sg-sel sg-on' : ''}">${t}<small>${d}</small></span>`).join('');
       mini.innerHTML = `
-        <div class="sg-cmp"><div class="sg-cmp-in">무엇이든 시키세요<br><span>@이름 을 적으면 그 사람을 이 세션에 초대해요</span></div>
+        <div class="sg-cmp"><div class="sg-cmp-in">무엇이든 시키세요<br><span>@이름을 적으면 그 사람을 이 세션에 초대해요</span></div>
           <div class="sg-cmp-row"><span class="sg-cmp-ctl">중앙 컴퓨터 · Claude · Opus</span><span class="sg-sp"></span><span class="sg-cmp-gear">${GEAR}</span><span class="sg-cmp-plus">＋</span><span class="sg-cmp-send">시키기</span></div></div>
         <div class="sg-cmp-tip">새 세션 기본값 — ${P.name}</div>
         <div class="sg-mdl"><div class="sg-mdl-h">새 세션 기본값<span>✕</span></div>

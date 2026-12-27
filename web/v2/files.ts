@@ -174,7 +174,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
         onError: (m: string) => toast(m, true),
       });
     } catch (e: any) {
-      if (mine === seq) stage.replaceChildren(el('p', { class: 'v2-empty', text: '미리보기 실패 — ' + (e?.message || e) }));
+      if (mine === seq) stage.replaceChildren(el('p', { class: 'v2-empty', text: '미리보기를 열지 못했어요. ' + (e?.message || e) }));
       return;
     }
     if (destroyed || mine !== seq) return;
@@ -228,7 +228,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
     if (!name || !name.trim()) return;
     const rel = (curDir ? curDir + '/' : '') + name.trim();
     try { await api(sUrl('/mkdir?path=' + encodeURIComponent(rel)), { method: 'POST', body: '{}' }); toast('폴더를 만들었어요: ' + name.trim()); void loadDir(curDir); }
-    catch (e: any) { toast('폴더를 만들지 못했어요 — ' + (e?.message || e), true); }
+    catch (e: any) { toast('폴더를 만들지 못했어요. ' + (e?.message || e), true); }
   }
 
   void loadDir('');

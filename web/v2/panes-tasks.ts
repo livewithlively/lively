@@ -37,6 +37,7 @@ import { putIntoSession } from './sess-input.js';
 import { onTaskPicks, setTaskPicks, taskPicks, toggleTaskPick } from './task-picks.js';
 import { TASK_DRAG_TYPE } from './compose-tasks.js';
 import { projGlyph } from '../lib/icon-paths.js';   // #4233 «프로젝트» 칸 그림 = 프로젝트 과녁(13px 머리는 작은 과녁)
+import { josa } from '../lib/studio-flow.js';
 import { touchOnly, touchText } from '../lib/touch-only.js';
 
 const refsOf = (t: any): TaskSessRef[] => (Array.isArray(t && t.sessions) ? t.sessions : []);
@@ -526,7 +527,7 @@ export function tasksPart(ctx: PartCtx): Part {
     if (kind === 'go') {
       const s = extra?.s || null;
       return el('button', { class: 'pn-tk-chip on pj-act go' + (s && !s.alive ? ' past' : ''), type: 'button',
-        title: s ? `이 태스크를 맡은 세션 "${s.label}"으로 갑니다. ${s.stateLabel}` : '이 태스크를 맡은 세션으로 갑니다',
+        title: s ? `이 태스크를 맡은 세션 ${josa(`"${s.label}"`, '으로')} 갑니다. ${s.stateLabel}` : '이 태스크를 맡은 세션으로 갑니다',
         onclick: (e: Event) => { e.stopPropagation(); if (s) goSession(s.id); } },
       pnIcon('goto', 'pn-i sm'), el('span', { text: '세션으로' }));
     }
@@ -810,7 +811,7 @@ export function tasksPart(ctx: PartCtx): Part {
       ...cands.map((t, k) => el('div', { class: 'pj-dd-i' + (k === slotSel ? ' sel' : ''), role: 'option',
         onmousedown: (e: Event) => { e.preventDefault(); pick(t); } },
       el('span', { class: 'pn-tk-st static ' + statusKey(t), 'aria-hidden': 'true' }),
-      el('span', { class: 'pj-dd-n' }, el('span', { class: 'ell', text: t.name || '이름 없는 태스크' }), el('span', { class: 'pj-dd-m', text: '#' + t.id + (refsOf(t).length ? '· 다른 세션에도 있습니다' : '') })))),
+      el('span', { class: 'pj-dd-n' }, el('span', { class: 'ell', text: t.name || '이름 없는 태스크' }), el('span', { class: 'pj-dd-m', text: '#' + t.id + (refsOf(t).length ? ' · 다른 세션에도 있습니다' : '') })))),
       touchOnly() ? null : el('div', { class: 'pj-dd-f', text: '↑↓로 고르고, Enter로 추가하고, Esc로 닫습니다' }));
     return [el('div', { class: 'pj-slot on' }, el('span', { class: 'pj-num', text: (n + 1) + '.' }), pnIcon('search', 'pn-i sm'), inp), dd];
   }
@@ -823,7 +824,7 @@ export function tasksPart(ctx: PartCtx): Part {
     let act: HTMLElement;
     if (opening === tid) act = el('span', { class: 'pp-act', text: '여는 중…' });
     else if (mode === 'new' && pickN) act = textAct(`✓ 담김 ${pickN}`, '골랐습니다. 누르면 뺍니다. 순서는 입력칸의 번호로 바꿉니다', () => toggleTaskPick(picksRoot(), tid), true);
-    else if (o) act = textAct('세션으로', `이 태스크를 맡은 세션 "${o.s.label}"으로 갑니다. ${o.s.stateLabel}`, () => goSession(o.s.id));
+    else if (o) act = textAct('세션으로', `이 태스크를 맡은 세션 ${josa(`"${o.s.label}"`, '으로')} 갑니다. ${o.s.stateLabel}`, () => goSession(o.s.id));
     else if (mode === 'new') act = textAct('담기 +', '새 세션이 맡을 태스크로 고릅니다. 입력칸에 번호로 표시되고, 여러 개를 고르면 그 순서대로 진행합니다', () => toggleTaskPick(picksRoot(), tid));
     else act = textAct('이 세션에 넣기 +', '이 세션의 다음 번호로 추가하고, 태스크 이름과 본문을 입력칸에 적습니다. 보내지는 않습니다', () => void takeIntoThis(t));
     const rows = (): CtxRow[] => [

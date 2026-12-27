@@ -108,7 +108,7 @@ ok(/chip\(ui\.mode === 'proj', '보관한 프로젝트'/.test(BINS) && /function
 //  #5568 — 발치 도크는 걷었다(지난 세션은 앱이 됐다). 입구 둘은 앱 표의 줄(앱 찾기 · 통합검색 · 최근 연 앱)과 옛 트리 발치 행이다.
 ok(!/dock\('archive'/.test(SIDE) && /key: 'archive', title: '지난 세션'/.test(read("web/v2/apps.ts")) && /row\('archive', '지난 세션'/.test(SIDE),
   "W4 두 입구(앱 표 · 트리 발치)가 같은 이름을 쓴다 — 사이드바 발치 도크는 없다");
-ok(!/아카이브 ▸ 치운 세션/.test(SIDE) && /\[지난 세션\] 화면에서 다시 열거나 되돌릴 수 있어요/.test(SIDE),
+ok(!/아카이브 ▸ 치운 세션/.test(SIDE) && /\[지난 세션\]에서 다시 열 수 있어요/.test(SIDE),
   "W5 ★× 툴팁이 가리키는 곳이 「지난 세션」이다 — 이 신고의 본문");
 ok(/if \(p === 'archive'\) return \{ title: '지난 세션'/.test(MAIN) && /openAppScreen\(tab\.center, page, shellFor\(tab\)/.test(MAIN) && /renderPast\(root, data\(\)/.test(read("apps/builtin/archive/ui/main.ts"))
   && !/renderArchive/.test(MAIN),

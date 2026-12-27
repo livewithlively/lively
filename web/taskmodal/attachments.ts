@@ -49,7 +49,7 @@ function pjvtmAttachments(d, t, refresh) {
               if (Number(r && r.trashed) > 0) toast('휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다');
               refresh();
             }
-            catch (e) { toast('삭제 실패 — ' + e.message, true); } } })));
+            catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); } } })));
     }
   })();
   const fileInput = el('input', { type: 'file', multiple: 'true', style: 'display:none' });

@@ -68,7 +68,7 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
   ]);
   let d: any = null;
   try { d = await pipeP; } catch (e) {
-    box.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '현황을 불러오지 못했습니다 — ' + (e as Error).message })));
+    box.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '현황을 불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const [colD, treeD, knowD, secD, sessD, aiD] = await decoP;

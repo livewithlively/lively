@@ -21,6 +21,7 @@
 import { anchoredPopover, api, apiUrl, el, personDisplayName, personFace, replaceKids, spin12, state, sv, toast, TOKEN_KEY } from './core.js';
 import { faceRoster } from './lib/face-roster.js';   // #3870 — 얼굴 줄 = 초대 명단(보는 사람은 진하게)
 import { ICONS, MOBILE_HOME_PATH } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
+import { josa } from './lib/studio-flow.js';
 import { safeAreaBottomPx } from './lib/safe-area.js';   // #6197 — 액자 안 터미널에 아래 시스템 막대 높이를 넘긴다
 import { isIdLabel, isSessionTitle, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
 import { sessWork } from './v2/sess-merge.js';
@@ -172,7 +173,7 @@ export interface SessAppDoor {
 //   리브 세션 자체(#4032 «리브 — 대화»)는 이름으로 알아보지 않는다 — 셸이 리브 좌표로 알아본다(#4970 «리브 = 세션 하나» — 사람이 이름을
 //   바꿔도 리브 세션은 리브 세션이다). 보기는 일반 세션이다(#4940 — chatHome 을 안 준다). AI 가 건 요청(옛 리브 물음 카드)은 이 화면이 아니라
 //   곁칸 «요청» 칸에 뜬다(#5713 — 어느 세션이든, v2/session-ask-pane.ts).
-const LIV_KICKOFF_LABEL = '리브의 처음 설정 점검';
+const LIV_KICKOFF_LABEL = '리브 — 처음 설정 점검';
 /** 보낸 말이 대화 기록에 사람 말로 나타나나 — 슬래시 명령(`/compact`)·셸(`!ls`)은 하네스가 그 자리에서 실행하고 사람 말 줄로 안 남는다(에코 없음). */
 const echoable = (t: string): boolean => !/^[/!]/.test(t.trim());
 
@@ -1026,7 +1027,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //   **같은 대화를** 그 설정으로 다시 연다(복원이 `codex resume <대화>` 로 띄운다). 대화를 정확히 모르면 피커 대신 새 대화(fresh).
       //   보관·복원은 [종료]→[이어서 열기] 와 같은 길이라 노드·중앙을 가리지 않는다.
       if (r?.relaunch) {
-        view.setNote(`${AXIS[a].obj} 「${said}」으로 바꿔 같은 대화를 다시 여는 중… (이 Codex는 실행 중에 바꿀 수 없습니다)`);
+        view.setNote(`${AXIS[a].obj} ${josa(`「${said}」`, '으로')} 바꿔 같은 대화를 다시 여는 중… (이 Codex는 실행 중에 바꿀 수 없습니다)`);
         const nd = remoteNode();
         await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}?reclaim=1${nd ? '&node=' + encodeURIComponent(nd) : ''}`, { method: 'DELETE' });
         const moved = await resumeSession(null, { canRestore: true, fresh: true });
@@ -1034,8 +1035,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         return;
       }
       const msg = r?.pending
-        ? `${AXIS[a].obj} 「${said}」으로 바꾸도록 예약했습니다. AI 입력창이 열리면 적용됩니다.`
-        : `${AXIS[a].obj} 「${said}」으로 바꿨습니다.`;
+        ? `${AXIS[a].obj} ${josa(`「${said}」`, '으로')} 바꾸도록 예약했습니다. AI 입력창이 열리면 적용됩니다.`
+        : `${AXIS[a].obj} ${josa(`「${said}」`, '으로')} 바꿨습니다.`;
       view.setNote(msg);
       if (!r?.pending) {
         picked[a] = { v, was: a === 'model' ? obsModel : obsEffort };

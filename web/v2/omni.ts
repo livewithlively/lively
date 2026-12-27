@@ -57,6 +57,7 @@ import { isOmniChordLike, OMNI_MSG, OMNI_CLOSED_MSG, type ChordLike } from '../l
 import { createPreview, type PvRef, type PvOpenMode } from './omni-preview.js';   // #4530 안 A — 고른 결과의 안을 옆 칸에
 import { canOpenInAside, openInAside } from './aside-slot.js';
 import { pinGuest } from '../lib/wiki-list.js';
+import { josa } from '../lib/studio-flow.js';
 import { projHitHref } from '../lib/proj-page.js';   // #3870 프로젝트 줄은 프로젝트 화면으로(사이드바 [→] 와 같은 문)
 
 type Kind = 'proj' | 'know' | 'src' | 'sess' | 'app';
@@ -844,7 +845,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
       : showNone ? [el('b', { text: '결과가 없습니다' }), el('p', { text: emptyWhy() }),
         ...(other ? [el('button', { class: 'v2-omni-none-go', type: 'button', onclick: () => setTab('all') }, el('span', { text: `전체에서 ${fmtN(other)}개 보기` }))] : [])]
         : []));
-    if (q && convLoosened.length && kindShown('sess') && rowHits.some((h) => h.tier === 'weak')) parts.push(`"${convLoosened.join(', ')}"과 똑같은 글이 없어 비슷한 글로 찾았습니다.`);
+    if (q && convLoosened.length && kindShown('sess') && rowHits.some((h) => h.tier === 'weak')) parts.push(`"${convLoosened.join(', ')}" 그대로인 글이 없어 비슷한 글로 찾았습니다.`);
     if (q && convNoteText && kindShown('sess')) parts.push(convNoteText);
     if (q && simDegraded && kindShown('know')) parts.push('뜻이 비슷한 지식은 지금 가져오지 못했습니다.');
     note.hidden = !parts.length;
@@ -1035,14 +1036,14 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
       if (hooks!.openMe) {
         for (const m of ME_TABS.filter((x) => matchAllAcross([x.title, x.aka], terms)).slice(0, 3)) {
           out.push({ kind: 'app', key: 'me:' + m.tab, title: m.title, sub: '[나] 창에서 엽니다', label: '설정',
-            pv: { t: 'text', lines: [`[나] 창의 [${m.title}]을 엽니다.`], act: '열기' },
+            pv: { t: 'text', lines: [`[나] 창의 [${m.title}] 칸을 엽니다.`], act: '열기' },
             run: () => { omniClose({ restoreFocus: false }); hooks!.openMe!(m.tab); } });
         }
       }
       //  명령 — 찾는 것이 없을 때 바로 할 수 있는 일. 늘 맨 아래(시각이 없어 «바로 가기» 묶음).
       const short = q.length > 40 ? q.slice(0, 40) + '…' : q;
-      if (q && hooks!.newSession) out.push({ kind: 'app', key: 'cmd:new-session', title: `"${short}"로 새 세션 시작`, sub: '이 글을 첫 지시로 새 AI 세션을 엽니다', label: '명령',
-        pv: { t: 'text', lines: ['찾는 것이 없으면 바로 시킬 수 있습니다.', `새 탭에 홈을 열고 입력칸에 "${short}"를 적어 둡니다. 보내기 전에 고칠 수 있습니다.`], act: '새 세션 시작' },
+      if (q && hooks!.newSession) out.push({ kind: 'app', key: 'cmd:new-session', title: `${josa(`"${short}"`, '으로')} 새 세션 시작`, sub: '이 글을 첫 지시로 새 AI 세션을 엽니다', label: '명령',
+        pv: { t: 'text', lines: ['찾는 것이 없으면 바로 시킬 수 있습니다.', `새 탭에 홈을 열고 입력칸에 ${josa(`"${short}"`, '을')} 적어 둡니다. 보내기 전에 고칠 수 있습니다.`], act: '새 세션 시작' },
         run: () => { omniClose({ restoreFocus: false }); hooks!.newSession!(q); } });
       if (q) out.push({ kind: 'app', key: 'cmd:new-know', title: `"${short}" 제목으로 새 지식 쓰기`, sub: '새 지식 문서를 엽니다', label: '명령', href: '#/knowledge/new?title=' + encodeURIComponent(q),
         pv: { t: 'text', lines: [`제목이 "${short}"인 새 지식 문서를 엽니다.`] } });

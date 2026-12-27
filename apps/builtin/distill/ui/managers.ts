@@ -32,7 +32,7 @@ export async function renderFindings(host: HTMLElement): Promise<void> {
     if (findingFilter.severity) qs.set('severity', findingFilter.severity);
     d = await api('/api/ui/org/manager-findings?' + qs);
   } catch (e) {
-    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message })));
+    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const findings: any[] = d.findings || [];
@@ -170,7 +170,7 @@ export async function renderManagers(host: HTMLElement): Promise<void> {
   let d: any;
   try { d = await api('/api/ui/org/managers'); }
   catch (e) {
-    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message })));
+    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const list: any[] = d.managers || [];
@@ -371,7 +371,7 @@ function managerEditor(m: any | null, reload: () => void) {
       }) });
       toast(isNew ? '관리기를 만들었습니다' : '저장했습니다');
       editingKey = null; creating = false; reload();
-    } catch (e) { toast('실패 — ' + (e as Error).message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('저장하지 못했습니다. ' + (e as Error).message, true); saveBtn.disabled = false; }
   });
   const cancelBtn = el('button', { class: 'btn-text', text: '닫기' });
   cancelBtn.addEventListener('click', () => { editingKey = null; creating = false; reload(); });

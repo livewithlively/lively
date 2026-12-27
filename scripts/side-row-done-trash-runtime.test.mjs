@@ -68,7 +68,7 @@ const j = (o) => JSON.stringify(o);
   const SIDE = code(readFileSync(process.env.SIDE_SRC || path.join(ROOT, "web/v2/side.ts"), "utf8"));
   const a = SIDE.indexOf("export function sessionCtxRows("), b = SIDE.indexOf("export function projectCtxRows(");
   const CTX = a > 0 && b > a ? SIDE.slice(a, b) : "";
-  check(/if \(mine && !isTrashedSess\(s\)\) rows\.push\(\{ sep: true, label: '' \}, \{ label: '완료 — 목록에서 내리기'[^\n]*run: \(\) => doDone\(s\) \}\);/.test(CTX)
+  check(/if \(mine && !isTrashedSess\(s\)\) rows\.push\(\{ sep: true, label: '' \}, \{ label: '완료하고 목록에서 내리기'[^\n]*run: \(\) => doDone\(s\) \}\);/.test(CTX)
     && /if \(mine && !isTrashedSess\(s\)\) rows\.push\(\{ label: live \? '멈추고 휴지통으로 보내기' : '휴지통으로 보내기'[^\n]*run: \(\) => void doTrash\(s\) \}\);/.test(CTX)
     && !/mine && !live && !isTrashedSess/.test(CTX),
     "W1 우클릭 메뉴 — 내 세션엔 «완료» 와 휴지통(도는 세션도) · 휴지통에 든 세션엔 없다");

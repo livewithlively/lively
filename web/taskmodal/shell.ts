@@ -205,7 +205,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
   async function load() {
     let d: any;
     try { d = await api('/api/ui/v6/tasks/' + taskId + '/detail'); }
-    catch (e) { box.replaceChildren(el('div', { class: 'pjv-tm-loading' }, errorNote ? errorNote(e, '태스크를 불러오지 못했습니다') : ('실패 — ' + e.message),
+    catch (e) { box.replaceChildren(el('div', { class: 'pjv-tm-loading' }, errorNote ? errorNote(e, '태스크를 불러오지 못했습니다') : ('태스크를 불러오지 못했습니다. ' + e.message),
       el('button', { class: 'btn btn-ghost btn-sm', text: '닫기', onclick: () => closeModal() }))); return; } // 참조로 넘기면 MouseEvent 가 mode 인자로 샌다(#810)
     render(d);
   }
@@ -424,7 +424,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
       if (!name || subBusy) return;
       subBusy = true; addInput.disabled = true;
       try { await api('/api/ui/v6/projects/' + d.project.id + '/tasks', { method: 'POST', body: JSON.stringify({ name, parent_task_id: t.id }) }); refresh(); }
-      catch (err) { toast('실패 — ' + err.message, true); addInput.disabled = false; subBusy = false; }
+      catch (err) { toast('하위 태스크를 추가하지 못했습니다. ' + err.message, true); addInput.disabled = false; subBusy = false; }
     };
     addInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); subCommit(); } });
     addInput.addEventListener('blur', () => { subCommit(); });
@@ -455,7 +455,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
             el('button', { class: 'pjv-tm-link-x', type: 'button', title: '연결 해제', text: '✕',
               onclick: async () => {
                 try { await api('/api/ui/v6/tasks/' + t.id + '/links', { method: 'POST', body: JSON.stringify({ to_task: l.id, type, remove: true }) }); refresh(); }
-                catch (e) { toast('실패 — ' + e.message, true); } } })));
+                catch (e) { toast('연결을 해제하지 못했습니다. ' + e.message, true); } } })));
         }
       }
     }

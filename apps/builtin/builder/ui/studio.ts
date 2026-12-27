@@ -1965,7 +1965,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
         //  #4667 만든 사람 · 만들기 세션 · 원본은 서버가 이미 기록했다 — 매니페스트엔 자리 · 기획 카드 · 마무리 표시만(옛 칸은 걷는다).
         //   저장과 공개를 나눠 부른다 — 한 번에 부르면 공개만 막혀도 «저장하지 못했어요» 로 읽혔다(점검 2-4).
         await patchManifest(rec.appId, (man) => { if (newName) man.title = newName; if (pickedIcon) man.icon = pickedIcon; man.studio = { ...studioUiOnly(man.studio), place: rec.place, put: true, ...(rec.card ? { card: rec.card } : {}) }; }, '마무리 · ' + newName + (pickedIcon ? ' · 아이콘' : ''));
-      } catch (e: any) { toast('저장하지 못했어요. ' + why(e) + ' 앱은 그대로 쓸 수 있어요.', true); return; }   // ④ 그대로 — 다시 누를 수 있다
+      } catch (e: any) { toast('저장하지 못했어요. ' + why(e).replace(/[.\s]*$/, '.') + ' 앱은 그대로 쓸 수 있어요.', true); return; }   // ④ 그대로 — 다시 누를 수 있다
       delete rec.icon; delete rec.iconBase;   // 매니페스트에 실렸다 — 다음 ④ 는 저장된 아이콘에서 시작한다
     }
     //  저장이 됐으면 바꾼 이름은 공개가 막혀도 머리줄 · 세션 이름에 들어간다(점검 2-4).
