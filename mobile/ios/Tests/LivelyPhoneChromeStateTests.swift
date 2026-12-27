@@ -255,4 +255,62 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         XCTAssertTrue(f.content.navigationItem.searchController === search)
     }
 
+    private func lastReady(_ f: Fixture) -> [String: Any]? { f.events.last { $0.0 == "lively:native-phone-ready" }?.1 }
+
+    func testPhonesWithoutAFoldNeverMentionBars() {
+        let f = Fixture()
+        f.send(1)
+        f.replies[0].1(true)
+        XCTAssertNotNil(lastReady(f))
+        XCTAssertNil(lastReady(f)?["bars"])
+        XCTAssertNil(lastReady(f)?["fold"])
+    }
+
+    func testSideBarsKeepTheHeaderOverATerminalAndReturnOnUnfold() {
+        let f = Fixture()
+        f.send(1, terminal: true)
+        f.replies[0].1(true)
+        XCTAssertTrue(f.navigation.isNavigationBarHidden)
+        let capsule = f.content.navigationItem.leftBarButtonItem
+        XCTAssertNotNil(capsule?.customView)
+
+        f.content.testPlacement = LivelyBarPlacement(side: true, folds: true, fold: nil)
+        f.controller.geometryDidChange()
+        XCTAssertFalse(f.navigation.isNavigationBarHidden)
+        XCTAssertNil(f.content.navigationItem.leftBarButtonItem?.customView)
+        XCTAssertNotNil(f.content.navigationItem.leftBarButtonItem?.image)
+        XCTAssertEqual(f.content.navigationItem.leftBarButtonItem?.title, "Lively")
+        XCTAssertEqual(f.content.additionalSafeAreaInsets.top, 0)
+        XCTAssertEqual(lastReady(f)?["bars"] as? String, "side")
+        XCTAssertNil(lastReady(f)?["fold"])
+
+        f.content.testPlacement = LivelyBarPlacement(side: false, folds: true, fold: nil)
+        f.controller.geometryDidChange()
+        XCTAssertTrue(f.navigation.isNavigationBarHidden)
+        XCTAssertTrue(f.content.navigationItem.leftBarButtonItem === capsule)
+        XCTAssertEqual(lastReady(f)?["bars"] as? String, "top")
+    }
+
+    func testHalfOpenHingeReachesThePageOnce() {
+        let f = Fixture()
+        f.send(1)
+        f.replies[0].1(true)
+        f.content.testPlacement = LivelyBarPlacement(side: true, folds: true, fold: 455.5...495.5)
+        f.controller.geometryDidChange()
+        f.controller.geometryDidChange()
+        let sent = f.events.filter { $0.0 == "lively:native-phone-ready" && $0.1["fold"] != nil }
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual((sent.first?.1["fold"] as? [String: Double])?["start"], 455.5)
+        XCTAssertEqual((sent.first?.1["fold"] as? [String: Double])?["end"], 495.5)
+    }
+
+    func testDimAroundThePageLeavesThePageTouchable() {
+        let dim = LivelyDimView(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        dim.hole = CGRect(x: 0, y: 0, width: 382, height: 678)
+        dim.layoutIfNeeded()
+        XCTAssertFalse(dim.point(inside: CGPoint(x: 100, y: 300), with: nil))
+        XCTAssertTrue(dim.point(inside: CGPoint(x: 424, y: 300), with: nil))
+        dim.hole = nil
+        XCTAssertTrue(dim.point(inside: CGPoint(x: 100, y: 300), with: nil))
+    }
 }
