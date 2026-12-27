@@ -45,7 +45,7 @@ import { HUB_RUN_TOUCH_MS, type HubRunView, packHubRun, unpackHubRun } from './r
 import { openConnectSession } from './run.js';
 import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan, teamPercentStart, teamToolSpan } from './team-progress.js';
 import { teamBackdrop } from './team-backdrop.js';
-import { claudeDemo, type DemoPhase, demoSeen, type DemoStage, demoStage, markDemoSeen } from './demo.js';
+import { claudeDemo, type DemoPhase, type DemoStage, demoStage } from './demo.js';
 import { livFace, livWave, TEAM_UI_COPY, packTeamEnd, type TeamChannelsSeen, teamEndFlow, type TeamEndSpot, unpackTeamEnd, teamNoticeCard, teamSlackGuide, type TeamToolGroup, teamWaitPanel } from './team.js';
 import { openUploadFiles } from './upload-files.js';
 
@@ -2637,7 +2637,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   /** 로그인 칸의 머리 — 평소 쓰는 브라우저의 창 그림(그 AI 의 이름 · 주소 · 허용 단추 모양)과 한 줄 안내. */
   let teamHeadFor = '';
-  /** 움직이는 안내의 차례를 바꾼다(watch 보는 중 → do 이제 하기 → out 브라우저를 열었다) — 안내가 없는 AI(ChatGPT)면 아무 일도 없다. */
+  /** 움직이는 안내의 차례를 바꾼다(do 이제 하기 → out 브라우저를 열었다) — 안내가 없는 AI(ChatGPT)면 아무 일도 없다. */
   let teamDemoPhase: (p: DemoPhase) => void = () => {};
   let teamDemo: DemoStage | null = null;
   function paintTeamLoginHead(it: PlanItem | null): void {
@@ -2655,21 +2655,18 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //   종전에는 [브라우저 열기] 를 누르고 돌아온 뒤에야 그림이 «코드 복사» 로 바뀌어, 안내가 보이는 때에는 이미 복사를 끝낸 뒤였다.
     if (it.icon === 'claude' && shape === 'paste') {
       const line = el('p', { class: 'cnh-tlh-do', role: 'status' }) as HTMLElement;
-      const skip = el('button', { class: 'cnh-dm-skip', type: 'button', text: TEAM_UI_COPY.demoSkip, onclick: () => demo.skip() }) as HTMLButtonElement;
-      const again = el('button', { class: 'cnh-dm-again', type: 'button', text: TEAM_UI_COPY.demoAgain, onclick: () => teamDemoPhase('do') }) as HTMLButtonElement;
-      const demo = demoStage(claudeDemo(() => aiTile('claude')), { onSeen: () => { markDemoSeen('claude'); if (loginBox.dataset.demo === 'watch') teamDemoPhase('do'); } });
+      //  (원준 2026-12-27 «위에 모션, 아래에는 계속 있던 창에 붙여넣게») 그림은 위에서 되풀이되고 [브라우저 열기]와 코드 칸은 처음부터 끝까지 그 아래에 있다. 화면을 갈아 끼우지 않는다.
+      const demo = demoStage(claudeDemo(() => aiTile('claude')));
       teamDemo = demo;
       teamDemoPhase = (p: DemoPhase): void => {
         if (loginBox.dataset.demo === p) return;
         loginBox.dataset.demo = p;
-        line.textContent = p === 'watch' ? TEAM_UI_COPY.demoT : p === 'do' ? HUB_COPY.teamDemoDo : HUB_COPY.teamDemoOut;
-        skip.hidden = p !== 'watch'; again.hidden = p !== 'out';
-        if (p === 'out') demo.stop(); else demo.play();
+        line.textContent = p === 'out' ? HUB_COPY.teamDemoOut : HUB_COPY.teamDemoDo;
         const opener = loginBox.querySelector('.ob-gs-open');
         if (opener) opener.textContent = p === 'out' ? '브라우저 다시 열기 ↗' : '브라우저 열기 ↗';
       };
-      teamLoginHead.replaceChildren(line, demo.node, el('p', { class: 'cnh-tlh-safe' }, lock, HUB_COPY.teamBrowserSafe(it.label)), skip, again);
-      teamDemoPhase(demoSeen('claude') ? 'do' : 'watch');
+      teamLoginHead.replaceChildren(line, demo.node, el('p', { class: 'cnh-tlh-safe' }, lock, HUB_COPY.teamBrowserSafe(it.label)));
+      teamDemoPhase('do'); demo.play();
       return;
     }
     const here = (): HTMLElement => el('span', { class: 'cnh-tbw-here' }, svgNode('', '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg>'), el('em', { text: TEAM_UI_COPY.slackHere })) as HTMLElement;

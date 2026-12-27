@@ -3901,12 +3901,12 @@ async function PAGE_MAIN() {
     srv = base();
     return { codex, repick, claude, fit, guide, skipped, again, remount };
   });
-  //  tl9 — (#6911 · 원준 2026-12-27) 브라우저를 열기 전의 움직이는 안내 — 처음 온 사람(demo)에게 한 번 튼다.
+  //  tl9 — (#6911 · 원준 2026-12-27) 브라우저를 열기 전의 움직이는 안내 — 되풀이해 돌고, 할 일은 그 아래에 처음부터 있다.
   await step("tl9", async () => {
     const watch = async (box) => {
       const steps = [], words = [];
-      for (let i = 0; i < 400 && box().dataset.demo === "watch"; i++) {
-        const n = Number(q(".dm-say i")?.textContent); if (steps.at(-1) !== n) steps.push(n);
+      for (let i = 0; i < 400; i++) {
+        const n = Number(q(".dm-say i")?.textContent); if (n === 1 && steps.length > 1 && steps.at(-1) !== 1) break; if (steps.at(-1) !== n) steps.push(n);
         const w = q(".dm-page")?.innerText ?? ""; if (words.at(-1) !== w) words.push(w);
         await sleep(100);
       }
@@ -3915,13 +3915,14 @@ async function PAGE_MAIN() {
     const lg = () => q(".cnh-sh-b > .cnh-login"), sl = () => q(".cnh-sg");
     const openClaude = async (demo) => { srv = base(); srv.claude = false; srv.codex = false; srv.team = TEAM_ON; await mount("onboarding", { drive: mkDrive(), admin: true, demo }); await sleep(300); await introGo(); await press(q('.cnh-tpick-c[data-ai="claude"]'), 400); };
     await openClaude(true);
-    const claude = { start: { demo: lg().dataset.demo, list: vis("#cnhAiList"), skip: vis(".cnh-dm-skip") }, ...(await watch(lg)) };
-    await openClaude(true); await press(q(".cnh-login .cnh-dm-skip"), 200); const skip = lg().dataset.demo;
-    await openClaude(false); const seen = lg().dataset.demo;
+    const claude = { start: { demo: lg().dataset.demo, input: vis(".cnh-login .ob-gs-in"), put: vis(".cnh-login .ob-gs-put"), clip: !!q(".ob-gs-clip"), skip: !!q(".cnh-dm-skip") }, ...(await watch(lg)) };
+    const top = () => Math.round(q(".cnh-login .ob-gs-in").getBoundingClientRect().top - q(".cnh-login .dm-fit").getBoundingClientRect().bottom);
+    const t0 = top(); const a = q(".cnh-login .ob-gs-open"); a.removeAttribute("target"); a.setAttribute("href", "#x"); a.hidden = false; a.addEventListener("click", (e) => e.preventDefault()); await press(a, 300);
+    const out = { demo: lg().dataset.demo, pic: vis(".cnh-login .dm-fit"), input: vis(".cnh-login .ob-gs-in"), moved: Math.abs(top() - t0) > 60 };
     srv = base(); srv.team = { ...TEAM_ON, slack_app: { unified: true } };
     await mount("onboarding", { drive: mkDriveP(), admin: true, demo: true }); await sleep(400);
-    const slack = { start: { demo: sl().dataset.demo, go: vis(".cnh-sg-go"), skip: vis(".cnh-sg .cnh-dm-skip") }, ...(await watch(sl)) };
-    srv = base(); return { claude, slack, skip, seen };
+    const slack = { start: { demo: sl().dataset.demo, go: vis(".cnh-sg-go"), skip: !!q(".cnh-sg .cnh-dm-skip") }, ...(await watch(sl)) };
+    srv = base(); return { claude, slack, out };
   });
   //  tl2 — 표시 켬 · AI 로그인됨 · 슬랙 연결 전: 슬랙 → 슬랙 AI 팀원(로그인 칸 없음). 첫 말은 슬랙 연결이다.
   await step("tl2", async () => {
@@ -4708,16 +4709,15 @@ t("TL7b ★ 슬랙 추가 단계에는 나중으로 미루는 길이 없다(원�
   assert.deepEqual(r.strip, { sheet: false, strip: true, cover: "false", body: false });
   assert.deepEqual(r.open, { sheet: true, slack: true, mini: false });
 });
-t("TL9 ★ 브라우저를 열기 전에 로그인 · 승인 · 코드 복사 · 붙여넣기를 차례로 보여 준다 — 다 보면 [브라우저 열기], 건너뛸 수도 있고 한 번 본 사람에게는 다시 틀지 않는다(#6911)", () => {
-  const { claude: c, slack: s, skip, seen } = got("tl9");
-  assert.deepEqual(c.start, { demo: "watch", list: false, skip: true }, "★ 보여 주는 동안 할 일 단추가 함께 섰다");
-  assert.deepEqual(c.steps, [1, 2, 3, 4], "★ 안내의 차례"); assert.equal(c.end, "do", "★ 다 보였는데 할 일로 넘어가지 않았다");
-  assert.match(c.words, /이메일로 계속하기[\s\S]*승인[\s\S]*인증 코드[\s\S]*코드 복사[\s\S]*붙여넣기/, "★ 로그인부터 붙여넣기까지 다 보이지 않는다");
+t("TL9 ★ 로그인 · 승인 · 코드 복사 · 붙여넣기를 위에서 되풀이해 보여 주고, [브라우저 열기]와 코드 칸은 처음부터 끝까지 그 아래에 있다(#6911)", () => {
+  const { claude: c, slack: s, out } = got("tl9");
+  assert.deepEqual(c.start, { demo: "do", input: true, put: true, clip: false, skip: false }, "★ 그림 아래에 코드 칸이 처음부터 있지 않거나 [붙여넣기] · [건너뛰기] 가 남았다");
+  assert.deepEqual(c.steps, [1, 2, 3, 4], "★ 안내의 차례"); assert.deepEqual(out, { demo: "out", pic: true, input: true, moved: false }, "★ 브라우저를 연 뒤 화면이 바뀌었다");
+  assert.match(c.words, /이메일로 계속하기[\s\S]*승인[\s\S]*인증 코드[\s\S]*코드 복사[\s\S]*Claude를 연결했어요/, "★ 로그인부터 붙여넣기까지 다 보이지 않는다");
   for (const x of ["Claude Code 앱이 Claude", "계정은 다음 용도로 사용됩니다:", "Anthropic 프로필 정보에 접근", "코딩 세션에 개인정보 보호 설정 적용", "거절"]) assert.ok(c.words.includes(x), "실제 승인 화면의 말이 없다: " + x);
   assert.doesNotMatch(c.words + s.words, /Authorize|would like|Sign in|Allow/, "그림에 영어 화면이 남았다");
-  assert.deepEqual([s.start, s.steps, s.end], [{ demo: "watch", go: false, skip: true }, [1, 2, 3], "do"], "★ 슬랙 안내의 차례");
+  assert.deepEqual([s.start, s.steps, s.end], [{ demo: "do", go: true, skip: false }, [1, 2, 3], "do"], "★ 슬랙 안내의 차례");
   assert.match(s.words, /로그인하려면 이메일 주소를 입력하세요[\s\S]*Slack에서 승인하지 않은 앱[\s\S]*허용[\s\S]*앱으로 돌아가기/);
-  assert.equal(skip, "do", "★ [건너뛰기] 가 듣지 않는다"); assert.equal(seen, "do", "★ 한 번 본 사람에게 다시 틀었다");
 });
 t("TL5h ★ AI 로그인 칸은 스크롤 없이 한 화면에 든다 · 브라우저 그림은 늘 가로로 넓다(원준 2026-12-25)", () => {
   const { fit } = got("tl5");

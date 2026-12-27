@@ -7,7 +7,7 @@
 //   · «유입 설문도 넣어 줘 · 기본 제공 크레딧을 적는 창도 하나»
 //  차례 · 상태 판정은 app.ts 에 있다. 여기는 그림과 그 안의 걸음(끝 흐름의 세 장)만 안다.
 import { el, svcTile } from '@lively/ui';
-import { demoSeen, demoStage, markDemoSeen, slackDemo } from './demo.js';
+import { demoStage, slackDemo } from './demo.js';
 import { LIV_FACE_SRC, livFace } from './liv-face.js';
 
 export { LIV_FACE_SRC, livFace };
@@ -56,7 +56,7 @@ export const TEAM_UI_COPY = {
   slackCh: 'Lively · DM', slackHi: '안녕하세요, 오늘부터 함께 일하게 된 리브예요. 필요한 일이 있으면 언제든 불러 주세요.',
   slackAskT: '슬랙에 Lively를 추가해 주세요', slackWaitT: '브라우저에서 허용을 눌러 주세요',
   //  (#6911 · 원준 2026-12-27) 브라우저를 열기 전에 움직이는 그림으로 먼저 보여 준다(demo.ts).
-  demoT: '브라우저에서 이렇게 하면 돼요', demoSkip: '건너뛰기', demoAgain: '안내 다시 보기', prev: '이전',
+  prev: '이전',
   slackAdd: '슬랙에 추가하기', slackOpening: '브라우저를 여는 중이에요', slackAgain: '브라우저 다시 열기', slackRetry: '다시 시도하기',
   slackHere: '여기를 눌러요',
   slackNextSeparate: '팀이 나눈 대화를 라이블리로 가져와요. 다음 단계에서 대화용 리브를 초대해요.',
@@ -74,42 +74,36 @@ export interface SlackGuide { node: HTMLElement; paint(s: { phase: SlackGuidePha
 const svgIcon = (cls: string, svg: string): HTMLElement => { const n = el('span', { class: cls, 'aria-hidden': 'true' }) as HTMLElement; n.innerHTML = svg; return n; };   // 정적 문자열
 /**
  * (#6748 · 원준 2026-12-22 «우리 모달 말고 클로드나 지피티 설치처럼 가이드 · 외부 기본 브라우저에서 열게») 슬랙에 Lively 를 추가하는 안내.
- *  (#6911 · 원준 2026-12-27) 먼저 움직이는 그림으로 로그인 → 허용 → 돌아오기를 보여 주고(demo.ts), 다 보거나 [건너뛰기] 를 누르면 [슬랙에 추가하기] 가 선다.
+ *  (#6911 · 원준 2026-12-27) 위에는 로그인 → 허용 → 돌아오기를 되풀이해 보여 주는 그림(demo.ts)이, 아래에는 [슬랙에 추가하기] 가 처음부터 함께 있다.
  *  끝났는지는 연결 상태를 읽는 쪽(app.ts)이 안다. 여는 길은 기본 브라우저 하나다(원준 2026-12-23). 팀 랜딩 차례에서만 선다.
  *  prev — 앞 단계로 돌아갈 수 있을 때만 준다(없으면 [이전] 을 두지 않는다).
  */
 export function teamSlackGuide(o: { open(): void; prev(): void }): SlackGuide {
   const C = TEAM_UI_COPY;
-  let last: Parameters<SlackGuide['paint']>[0] = null;
-  let seen = demoSeen('slack'), playing = false;
-  const stage = demoStage(slackDemo(), { onSeen: () => { seen = true; markDemoSeen('slack'); paint(last); } });
+  let playing = false;
+  const stage = demoStage(slackDemo());
   const title = el('h3', { class: 'cnh-tlh-do', role: 'status' }) as HTMLElement;
   const err = el('p', { class: 'cnh-sg-err', role: 'alert' }) as HTMLElement;
   const notes = el('p', { class: 'cnh-sg-ns', text: C.slackNextSeparate }) as HTMLElement;
   const goT = el('span') as HTMLElement;
   const go = el('button', { class: 'cnh-sg-go', type: 'button', onclick: () => o.open() }, svcTile('slack', '슬랙', true), goT) as HTMLButtonElement;
-  const skip = el('button', { class: 'cnh-dm-skip', type: 'button', text: C.demoSkip, onclick: () => stage.skip() }) as HTMLButtonElement;
   const again = el('button', { class: 'cnh-sg-again', type: 'button', text: C.slackAgain, onclick: () => o.open() }) as HTMLButtonElement;
   const prev = el('button', { class: 'cnh-prev', type: 'button', text: C.prev, onclick: () => o.prev() }) as HTMLButtonElement;
-  //  (원준 2026-12-25 «슬랙 연결을 나중에 하는 선택지는 없어야») 이 단계를 미루는 단추는 두지 않는다. [건너뛰기] 는 그림만 건너뛴다.
-  const acts = el('div', { class: 'cnh-sg-acts' }, prev, go, skip, again) as HTMLElement;
+  //  (원준 2026-12-25 «슬랙 연결을 나중에 하는 선택지는 없어야») 이 단계를 미루는 단추는 두지 않는다.
+  const acts = el('div', { class: 'cnh-sg-acts' }, prev, go, again) as HTMLElement;
   const node = el('div', { class: 'cnh-sg ds3', role: 'group', 'aria-label': C.slackAskT, hidden: true }, title, stage.node, err, notes, acts) as HTMLElement;
   function paint(s: Parameters<SlackGuide['paint']>[0]): void {
-    last = s;
     node.hidden = !s;
     if (!s) { if (playing) { playing = false; stage.stop(); } return; }
     if (!playing) { playing = true; stage.play(); }
     const waiting = s.phase === 'wait';
-    //  막혔거나 이미 브라우저를 연 사람에게는 그림을 다 보게 하지 않는다.
-    const watch = !seen && !waiting && !s.err;
-    node.dataset.phase = s.phase; node.dataset.demo = watch ? 'watch' : 'do';
-    title.textContent = waiting ? C.slackWaitT : watch ? C.demoT : C.slackAskT;
+    node.dataset.phase = s.phase; node.dataset.demo = 'do';
+    title.textContent = waiting ? C.slackWaitT : C.slackAskT;
     goT.textContent = s.phase === 'opening' ? C.slackOpening : s.err ? C.slackRetry : C.slackAdd;
     go.disabled = s.phase === 'opening';
-    go.hidden = waiting || watch;
-    skip.hidden = !watch;
+    go.hidden = waiting;
     prev.hidden = !s.prev;
-    notes.hidden = waiting || watch || s.unified;    // 대화용 리브를 따로 초대하는 워크스페이스에서만 다음 단계를 알린다
+    notes.hidden = waiting || s.unified;    // 대화용 리브를 따로 초대하는 워크스페이스에서만 다음 단계를 알린다
     again.hidden = !waiting;
     err.hidden = !s.err; err.textContent = s.err;
   }
@@ -376,7 +370,7 @@ export function teamEndFlow(o: {
   function paint(): void {
     node.dataset.stage = stage;
     if (stage === 'card') {
-      //  (#6911 · 원준 2026-12-27 «축하합니다랑 사원증이랑 여백이 정신나감») 사원증과 축하 글을 나란히 한 덩어리로 둔다. 좁은 창에서만 위아래다.
+      //  (#6911 · 원준 2026-12-27 «사원증은 이전처럼 중앙») 사원증은 가운데, 축하 글은 바로 아래에 붙인다.
       node.replaceChildren(
         el('div', { class: 'cnh-tcard' },
           el('div', { class: 'cnh-tend-stage' }, teamIdCard({ ws: o.ws, date: o.date ?? new Date() })),

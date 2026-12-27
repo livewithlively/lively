@@ -1,7 +1,7 @@
 // demo.ts — 팀 온보딩의 «움직이는 안내»(#6911 · 원준 2026-12-27).
 //
-//  브라우저를 열기 **전에**, 거기서 만날 화면과 누를 곳을 커서가 움직이며 차례로 보여 준다. 종전에는 코드 복사 안내가 사람이 이미 복사를 끝내고 돌아온 뒤에야
-//  떴다(«2번 화면에 대한 안내가 보이는 시점은 막상 외부에서 복사하기를 누른 시점»). 다 보거나 [건너뛰기]를 누르면 onSeen 이 한 번 불리고, 그 뒤로는 되풀이해 돈다.
+//  브라우저에서 만날 화면과 누를 곳을 커서가 움직이며 차례로 보여 주고 되풀이한다. 할 일 단추와 코드 칸은 그림 아래에 늘 함께 있다
+//  (원준 2026-12-27 «위에 모션, 아래에는 계속 있던 창에 붙여넣게»). 그림을 보느라 기다리게 하지 않는다.
 //
 //  화면은 실제 화면을 옮긴 것이다(글 · 배치 · 색): Claude 승인(원준 캡처 2026-12-24) · 인증 코드(platform.claude.com 2026-12-27) ·
 //   Claude 로그인, 슬랙 로그인, 슬랙 허용(QA 녹화 2026-12-25). 바뀌면 여기도 맞춘다.
@@ -13,15 +13,9 @@ import { livFace } from './liv-face.js';
 export interface DemoBeat { step: number; scene: string; at: string; say: string; sub?: string; click?: boolean; set?: string; hold?: number }
 interface DemoScene { app?: boolean; tab: string; host: string; logo: () => HTMLElement; page: () => HTMLElement }
 export interface DemoPlan { steps: number; scenes: Record<string, DemoScene>; beats: readonly DemoBeat[] }
-export interface DemoStage { node: HTMLElement; play(): void; stop(): void; skip(): void; readonly seen: boolean }
-/** 시연 다음에 사람이 하는 차례 — 보는 중 · 이제 하기 · 브라우저에 다녀온 뒤. */
-export type DemoPhase = 'watch' | 'do' | 'out';
-
-/** 이 기기에서 이미 다 본 안내 — 새로고침 · 다시 고르기 뒤에는 기다리지 않게 한다. 저장이 막혀 있으면 매번 보여 준다. */
-const SEEN_STORE = 'lively_team_demo';
-const seenList = (): string[] => { try { return (localStorage.getItem(SEEN_STORE) ?? '').split(' ').filter(Boolean); } catch (_) { return []; } };
-export const demoSeen = (id: string): boolean => seenList().includes(id);
-export function markDemoSeen(id: string): void { if (demoSeen(id)) return; try { localStorage.setItem(SEEN_STORE, [...seenList(), id].join(' ')); } catch (_) { /* 비치명 */ } }
+export interface DemoStage { node: HTMLElement; play(): void; stop(): void }
+/** 사람이 하는 차례 — 이제 하기 · 브라우저를 연 뒤. 안내 그림은 둘 다에서 그대로 돈다. */
+export type DemoPhase = 'do' | 'out';
 
 /** 무대의 크기 — 안의 자리는 모두 이 크기로 잡고, 놓이는 폭과 높이에 맞춰 통째로 줄인다. */
 export const DEMO_W = 960, DEMO_H = 560;
@@ -58,10 +52,10 @@ const claudeAsk = (): HTMLElement => el('div', { class: 'dm-p dm-ask' },
 const claudeCode = (): HTMLElement => el('div', { class: 'dm-p dm-code' },
   el('b', { text: '인증 코드' }), el('span', { text: '다음 내용을 Claude Code 앱에 붙여넣으세요:' }), el('code', { text: sampleCode }),
   el('i', { class: 'dm-code-b', 'data-at': 'copy' }, art('dm-ic', COPY), '코드 복사')) as HTMLElement;
-/** 라이블리 창의 3번 칸 — 붙여넣기 · 넣기는 실제 단추와 같은 이름이다(web/ai-login-panel.ts paintGuide). */
+/** 라이블리 창의 코드 칸 — 실제 칸과 같은 글이다(web/ai-login-panel.ts paintGuide). */
 const pasteBack = (): HTMLElement => el('div', { class: 'dm-p dm-back' },
-  el('div', { class: 'dm-back-card' }, el('p', {}, el('u', { text: '3' }), el('b', { text: '코드를 복사해 여기에 붙여넣기' })),
-    el('div', { class: 'dm-back-row' }, el('i', { class: 'dm-back-in' }, el('s', { text: '인증 코드' }), el('code', { text: sampleCode })), el('i', { class: 'dm-back-paste', 'data-at': 'paste', text: '붙여넣기' }), el('i', { class: 'dm-back-put', 'data-at': 'put', text: '넣기' })),
+  el('div', { class: 'dm-back-card' }, el('p', {}, el('b', { text: '코드를 복사해 여기에 붙여넣기' })),
+    el('div', { class: 'dm-back-row' }, el('i', { class: 'dm-back-in', 'data-at': 'paste' }, el('s', { text: '복사한 코드를 여기에 붙여넣으세요' }), el('code', { text: sampleCode })), el('i', { class: 'dm-back-put', 'data-at': 'put', text: '넣기' })),
     el('span', { class: 'dm-back-ok' }, art('dm-ic', TICK), 'Claude를 연결했어요'))) as HTMLElement;
 
 /** Claude 로그인 — 로그인 → 승인 → 코드 복사 → 라이블리에 붙여넣기. */
@@ -77,8 +71,7 @@ export function claudeDemo(logo: () => HTMLElement): DemoPlan {
       { step: 1, scene: 'login', at: 'mail', say: 'Claude에 로그인해요', sub: '이미 로그인돼 있으면 이 화면은 나오지 않아요.', click: true },
       { step: 2, scene: 'ask', at: 'ok', say: '승인을 눌러요', click: true },
       { step: 3, scene: 'code', at: 'copy', say: '코드 복사를 눌러요', click: true },
-      { step: 4, scene: 'back', at: 'paste', say: '라이블리로 돌아와 붙여넣기를 눌러요', click: true, set: 'filled', hold: 500 },
-      { step: 4, scene: 'back', at: 'put', say: '넣기를 누르면 끝나요', click: true, set: 'done', hold: 1500 },
+      { step: 4, scene: 'back', at: 'paste', say: '라이블리로 돌아와 아래 칸에 붙여넣어요', click: true, set: 'done', hold: 1900 },
     ] };
 }
 
@@ -124,7 +117,7 @@ export const demoLength = (p: DemoPlan): number => p.beats.reduce((n, b) => n + 
  * 무대를 세운다. 문서에 붙은 뒤 play() 를 부른다 — 떼면 스스로 멈춘다.
  *  움직임 줄이기 설정이면 커서가 미끄러지지 않고 누를 곳에 바로 선다(connect.css).
  */
-export function demoStage(plan: DemoPlan, o: { onSeen(): void }): DemoStage {
+export function demoStage(plan: DemoPlan): DemoStage {
   const tab = el('span', { class: 'dm-tab' }) as HTMLElement, host = el('b') as HTMLElement;
   const chrome = el('div', { class: 'dm-chrome' }, el('div', { class: 'dm-bar' }, el('i'), el('i'), el('i'), tab), el('div', { class: 'dm-addr' }, art('dm-ic', LOCK), host)) as HTMLElement;
   const page = el('div', { class: 'dm-page' }) as HTMLElement, spot = el('span', { class: 'dm-spot' }) as HTMLElement, cur = art('dm-cur', CURSOR);
@@ -135,9 +128,8 @@ export function demoStage(plan: DemoPlan, o: { onSeen(): void }): DemoStage {
   const say = el('p', { class: 'dm-say' }) as HTMLElement;
   const art0 = el('div', { class: 'dm-art', 'aria-hidden': 'true' }, say, fit, dots) as HTMLElement;
   const node = el('div', { class: 'dm' }, el('ol', { class: 'sr-only' }, ...plan.beats.map((b) => el('li', { text: b.sub ? `${b.say}. ${b.sub}` : b.say }))), art0) as HTMLElement;
-  let run = 0, seen = false, shown = '', timer: ReturnType<typeof setTimeout> | undefined;
+  let run = 0, shown = '', timer: ReturnType<typeof setTimeout> | undefined;
   const scale = (): void => { const w = fit.clientWidth, h = fit.clientHeight; if (w && h) box.style.setProperty('--dm-k', String(Math.min(w / DEMO_W, h / DEMO_H, 1))); };
-  const see = (): void => { if (!seen) { seen = true; node.dataset.seen = 'true'; o.onSeen(); } };
   const show = (name: string): void => {
     if (shown === name) return;
     const s = plan.scenes[name]; shown = name;
@@ -163,7 +155,7 @@ export function demoStage(plan: DemoPlan, o: { onSeen(): void }): DemoStage {
   };
   const step = (i: number, my: number): void => {
     const wait = (ms: number, f: () => void): void => { timer = setTimeout(() => { if (my !== run) return; if (!node.isConnected) { stop(); return; } f(); }, ms); };
-    if (i >= plan.beats.length) { see(); shown = ''; cur.dataset.on = 'false'; wait(500, () => step(0, my)); return; }
+    if (i >= plan.beats.length) { shown = ''; cur.dataset.on = 'false'; wait(500, () => step(0, my)); return; }
     const b = plan.beats[i]; if (shown !== b.scene) far(); show(b.scene); scale();
     say.replaceChildren(el('i', { text: String(b.step) }), el('b', { text: b.say }), el('span', { text: b.sub ?? '' }));
     node.dataset.beat = String(i);
@@ -176,6 +168,6 @@ export function demoStage(plan: DemoPlan, o: { onSeen(): void }): DemoStage {
     }); });
   };
   function stop(): void { run += 1; clearTimeout(timer); window.removeEventListener('resize', scale); }
-  return { node, stop, skip: see, get seen() { return seen; },
+  return { node, stop,
     play() { stop(); shown = ''; window.addEventListener('resize', scale); step(0, run); } };
 }

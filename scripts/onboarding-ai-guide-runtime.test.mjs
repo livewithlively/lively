@@ -5,12 +5,10 @@
 //   «AI 하나 연결되면 잠깐 연결됨을 보이고 다음 단계로».
 //
 // ── 엣지 표 (행마다 단언 하나 이상) ──────────────────────────────────────────────
-//   G1  ★ Claude [연결] → 줄 아래 번호 안내 3걸음(브라우저에서 로그인 · 권한 허용 · 코드 붙여넣기) · 코드 칸 + [붙여넣기] + [넣기]가 처음부터 ·
+//   G1  ★ Claude [연결] → 줄 아래 번호 안내 3걸음(브라우저에서 로그인 · 권한 허용 · 코드 붙여넣기) · 코드 칸 + [넣기]가 처음부터 ·
 //       로그인 시작 1번(claude) · 클립보드는 아직 안 읽음 · 겹화살괄호 없음 · 아직 1단계
 //   G2  주소가 오면 [브라우저 열기]가 그 주소로 선다(준비 중 글은 걷힘)
-//   G3  ★ [붙여넣기]를 눌렀는데 못 읽음 → 조용히(알림 없음) 칸이 단축키 안내를 품고 값은 그대로
-//   G4  ★ [붙여넣기] → 그때 한 번 읽어 칸을 채운다(보내지는 않는다)
-//   G5  [넣기] → 붙여넣기 요청 1번(그 코드)
+//   G3  ★ 칸에 붙여넣음 → 곧바로 붙여넣기 요청 1번(그 코드) · 클립보드를 읽지 않는다
 //   A1  ★ 로그인이 끝나 줄이 ✓ 연결됨 — 승인 칸(자리에 없을 때 · 승인하기) 없음 · 자동 정리 현황도 안 묻는다 · 그 순간은 아직 1단계
 //   A2  ★ (#6065) 잠깐 뒤에도 같은 페이지에 남는다(넘길 단계가 없다)
 //   A3  둘째 AI 를 이어도 같은 페이지
@@ -126,22 +124,11 @@ async function PAGE_MAIN() {
   await step("g2", async () => { await sleep(2500); return guide(item(/Claude/)); });
   await step("g3", async () => {
     const it = item(/Claude/); const inp = it.querySelector(".ob-gs-in");
-    srv.clipFail = true;
-    it.querySelector(".ob-gs-clip").click();
+    //  사람이 칸에 직접 붙여넣는다 — 값이 들어간 뒤 곧바로 보낸다.
+    inp.dispatchEvent(new Event("paste", { bubbles: true })); inp.value = "  " + CODE + "\n";
     await sleep(60);
-    srv.clipFail = false;
-    return { reads: srv.clipReads, value: inp.value, ph: inp.getAttribute("placeholder") || "", focus: document.activeElement === inp, toast: document.getElementById("toasts").textContent };
-  });
-  await step("g4", async () => {
-    const it = item(/Claude/); const inp = it.querySelector(".ob-gs-in");
-    it.querySelector(".ob-gs-clip").click();
-    await sleep(60);
-    return { reads: srv.clipReads, value: inp.value, pasted: srv.pasted.length };
-  });
-  await step("g5", async () => {
-    item(/Claude/).querySelector(".ob-gs-put").click();
-    await sleep(60);
-    return { pasted: srv.pasted.slice() };
+    it.querySelector(".ob-gs-put").click(); await sleep(60);
+    return { reads: srv.clipReads, pasted: srv.pasted.slice() };
   });
   await step("a1", async () => {
     //  이 행은 «로그인 뒤» 만 본다 — 붙여넣기가 안 됐으면(고치기 전 화면) 브라우저 쪽에서 끝난 것으로 둔다(G5 가 따로 잡는다).
@@ -219,15 +206,14 @@ assert.ok(!R.fatal, `장면이 죽었다: ${R.fatal}`);
 const ok = (k) => { assert.ok(R[k] && !R[k].threw, `${k} 단계가 죽었다: ${R[k] && R[k].threw}`); return R[k]; };
 const GUILLEMET = /[«»]/;
 
-t("G1 ★ [연결] → 번호 안내 3걸음 · 코드 칸 + [붙여넣기] + [넣기] · 로그인 시작 1번 · 클립보드 안 읽음 · 아직 1단계", () => {
+t("G1 ★ [연결] → 번호 안내 3걸음 · 코드 칸 + [넣기] · 로그인 시작 1번 · 클립보드 안 읽음 · 아직 1단계", () => {
   const g = ok("g1");
   assert.deepEqual(g.starts, ["claude"], `로그인을 시작하지 않았다: ${JSON.stringify(g.starts)}`);
   assert.equal(g.goHidden, true, "[연결]이 남아 있다");
   assert.deepEqual(g.nums, ["1", "2", "3"], `★ 번호 붙은 안내가 없다(줄글 카드): ${JSON.stringify(g)}`);
   assert.deepEqual(g.steps, ["브라우저에서 로그인", "권한 승인 (Authorize)", "코드를 복사해 여기에 붙여넣기"]);
   assert.equal(g.input, true, "★ 코드 넣는 칸이 처음부터 보이지 않는다");
-  assert.equal(g.clip, true, "★ [붙여넣기] 가 없다");
-  assert.equal(g.clipText, "붙여넣기");
+  assert.equal(g.clip, false, "★ [붙여넣기] 단추가 남았다");
   assert.equal(g.put, true, "[넣기] 가 없다"); assert.equal(g.putText, "넣기");
   assert.equal(g.clipReads, 0, "★ 누르지도 않았는데 클립보드를 읽었다");
   assert.doesNotMatch(g.text, GUILLEMET, `안내에 겹화살괄호: ${g.text}`);
@@ -239,22 +225,9 @@ t("G2 주소가 오면 [브라우저 열기]가 그 주소로 선다", () => {
   assert.equal(g.open.href, "https://claude.ai/oauth/authorize?code=true");
   assert.doesNotMatch(g.text, /준비하는 중/, "주소가 왔는데 준비 중 글이 남았다");
 });
-t("G3 ★ [붙여넣기] 못 읽음 → 조용히 칸에 단축키 안내 · 값 그대로 · 알림 없음", () => {
+t("G3 ★ 칸에 붙여넣으면 곧바로 그 코드를 보낸다 · 확인하는 동안 [넣기] 를 눌러도 한 번뿐 · 클립보드는 읽지 않는다", () => {
   const g = ok("g3");
-  assert.equal(g.reads, 1, "누른 순간 한 번 읽지 않았다");
-  assert.equal(g.value, "", "못 읽었는데 칸이 바뀌었다");
-  assert.match(g.ph, /(⌘V|Ctrl\+V)로 붙여넣어 주세요/, `단축키 안내가 없다: ${g.ph}`);
-  assert.equal(g.focus, true, "칸에 손을 옮기지 않았다");
-  assert.equal(g.toast, "", `★ 조용하지 않다(알림): ${g.toast}`);
-});
-t("G4 ★ [붙여넣기] → 그때 읽어 칸을 채운다 · 보내지는 않는다", () => {
-  const g = ok("g4");
-  assert.equal(g.reads, 2);
-  assert.equal(g.value, "kx9Q2-claude-auth-code#st4te", "읽은 코드를 (앞뒤 공백을 걷어) 칸에 넣지 않았다");
-  assert.equal(g.pasted, 0, "★ [넣기] 전에 보냈다");
-});
-t("G5 [넣기] → 붙여넣기 요청 1번(그 코드)", () => {
-  assert.deepEqual(ok("g5").pasted, ["kx9Q2-claude-auth-code#st4te"]);
+  assert.equal(g.reads, 0); assert.deepEqual(g.pasted, ["kx9Q2-claude-auth-code#st4te"]);
 });
 t("A1 ★ 로그인 끝 → ✓ 연결됨 · 승인 칸 없음 · 자동 정리 현황을 안 묻는다 · 그 순간은 아직 1단계", () => {
   const a = ok("a1");

@@ -392,7 +392,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
    * (#5965) 번호 붙은 안내 — 처음 설정의 줄 아래(opts.guide). 주고받는 것(startInlineAiLogin 의 콜백)과 탈출로는 종전 카드와 같고,
    *  보이는 모양만 다르다: 사람이 할 일을 차례대로 적고, 할 일이 있는 걸음에 그 자리의 단추를 둔다.
    *  · 1 브라우저에서 로그인 — 서버가 띄우면 브라우저가 저절로 열린다. 안 열렸을 때를 위해 주소가 오면 [브라우저 열기].
-   *  · (code) 보여 준 코드 + [복사] · (paste) 받아 온 코드를 넣는 칸 + [붙여넣기](사람이 누를 때만 클립보드를 읽는다) + [넣기].
+   *  · (code) 보여 준 코드 + [복사] · (paste) 받아 온 코드를 넣는 칸 + [넣기]. 칸에 붙여넣으면 [넣기]를 누르지 않아도 바로 확인한다.
    *  붙여넣을 칸은 claude 면 처음부터 보인다 — 사람이 코드를 들고 돌아왔을 때 찾을 자리가 이미 있어야 한다(종전엔 서버가 묻기 전엔 숨었다).
    */
   const paintGuide = () => {
@@ -412,22 +412,9 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     const wait = el('span', { class: 'ob-gs-wait', text: '준비하는 중…' });
     const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener', text: '브라우저 열기 ↗', hidden: true });
     const code = aiLoginCodeRow();
-    const inp = el('input', { class: 'input ob-gs-in', type: 'text', placeholder: '인증 코드', 'aria-label': '인증 코드', spellcheck: 'false' }) as HTMLInputElement;
-    const clip = el('button', { type: 'button', class: 'btn btn-ghost btn-sm ob-gs-clip', text: '붙여넣기' }) as HTMLButtonElement;
+    const inp = el('input', { class: 'input ob-gs-in', type: 'text', placeholder: '복사한 코드를 여기에 붙여넣으세요', 'aria-label': '인증 코드', spellcheck: 'false' }) as HTMLInputElement;
     const put = el('button', { type: 'button', class: 'btn btn-primary btn-sm ob-gs-put', text: '넣기' }) as HTMLButtonElement;
-    const pasteRow = el('div', { class: 'ob-gs-paste' }, inp, clip, put);
-    //  [붙여넣기] — 누른 그 순간에만 읽는다. 못 읽으면(권한 · 빈 클립보드) 말없이 칸에 손을 옮기고 단축키를 칸 안에 적는다.
-    clip.onclick = async () => {
-      try {
-        const t = String(await navigator.clipboard.readText()).trim();
-        if (!t) throw new Error('빈 클립보드');
-        inp.value = t;
-        put.focus();
-      } catch (_) {
-        inp.placeholder = (/Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? '⌘V' : 'Ctrl+V') + '로 붙여넣어 주세요';
-        inp.focus();
-      }
-    };
+    const pasteRow = el('div', { class: 'ob-gs-paste' }, inp, put);
     //  (#6911) 넣은 코드를 확인하는 동안 — 누른 그 순간 칸이 «확인하고 있어요» 로 바뀐다(팀 온보딩의 창만 크게 보인다 — connect.css .ob-gs-check).
     //   틀린 코드 · 끊김 · CHECK_LATE_MS 동안 답이 없으면 코드 칸으로 돌아온다.
     const checking = el('div', { class: 'ob-gs-check', role: 'status', hidden: true }, el('i', { 'aria-hidden': 'true' }), el('b', { text: CHECKING_TEXT })) as HTMLElement;
@@ -448,6 +435,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       catch (e: any) { check(false); note('코드를 넣지 못했어요 — ' + ((e && e.message) || e)); }
     };
     put.onclick = () => { void submit(); };
+    inp.addEventListener('paste', () => { setTimeout(() => { void submit(); }, 0); });   // 붙여넣은 값이 칸에 들어간 뒤
     inp.onkeydown = (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); void submit(); } };
     let pasteShown = false;
     const showPaste = () => { if (pasteShown) return; pasteShown = true; step(AI_GUIDE_STEPS.paste[2]!, pasteRow); };
