@@ -30,6 +30,7 @@ import { termAutoApprovePref } from '../terminal.js';
 import { effortKo, flagChoices, providerLabel, refreshNodes, runCatalog, type RunHarness } from '../v2/run-picker.js';
 import { nodePickDefault, nodePickNeeded, pickRunNode } from '../v2/node-pick.js';   // #6023 «클로드로 실행» 의 컴퓨터 칩
 import { runPrefs, type RunNode } from '../v2/run-prefs.js';   // #1758 — 제공자·모델·추론강도(홈 입력창과 같은 말·같은 표)
+import { touchText } from '../lib/touch-only.js';
 
 // ════════════════════════════════════════════════════════════════════════════
 // 클릭업식 다중선택 — 행 호버 시 좌측 체크박스 + 제목 우측 아이콘 3개(추가·태그·이름변경),
@@ -903,7 +904,7 @@ async function pjvTagPopover(anchor, t, reload) {
       };
       menu.append(item);
     }
-    const inp = el('input', { type: 'text', class: 'pjv-rowtag-input', placeholder: '새 태그 이름 후 Enter', maxlength: '40' });
+    const inp = el('input', { type: 'text', class: 'pjv-rowtag-input', enterkeyhint: 'done', placeholder: touchText('새 태그 이름', '새 태그 이름을 적고 Enter'), maxlength: '40' });
     inp.onkeydown = async (e) => {
       if (e.key === 'Enter') {
         e.preventDefault(); const name = (inp as any).value.trim(); if (!name) return;

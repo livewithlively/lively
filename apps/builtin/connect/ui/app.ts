@@ -26,7 +26,7 @@ import {
   setRailImportBadge, SETUP_OPTIONAL, SETUP_STEPS, showLoginDone, type ShownWatch, skipShareGuideAuto, startSetupWatch, state, syncAskCards, takeLoginPress, TOKEN_KEY, upDirSupported, upDropZone, upFromInput,
   type UpItem, visibleAiRows, watchAsks, watchShown, wireOwnAiSteps,
 } from '@lively/shell';
-import { closeOverlay, confirmDialog, el, icon, openOverlay, relTime, svcTile, toast } from '@lively/ui';
+import { closeOverlay, confirmDialog, el, icon, openOverlay, relTime, svcTile, toast, touchText } from '@lively/ui';
 import { KIND_LABEL, unitDisplayName, type UnitIn } from './board-model.js';
 import { appDisconnector, loadMyApps, renderConnectApp, renderConnectData } from './detail.js';
 import { type DeviceAiList, mountDeviceAiList } from './device-ai.js';
@@ -341,9 +341,9 @@ export const HUB_COPY = {
   tourFilesMore: '더 올리거나 다음을 누르세요', tourNext: '다음',
   //  파일 칸
   sFiles: '파일', filesPd: '내 파일과 폴더를 AI가 읽게 합니다.',
-  filesDrop: '파일을 여기로 끌어다 놓으세요',
+  filesDrop: touchText('올릴 파일을 고르세요', '파일을 여기로 끌어다 놓으세요'),
   filesPick: '파일 고르기', dirPick: '폴더째 올리기', filesNone: '올릴 파일을 찾지 못했습니다.',
-  filesMore: '파일을 더 끌어 놓거나', filesUp: '올리는 중', filesN: '개', filesSee: '올린 파일 보기',
+  filesMore: touchText('파일을 더 올리려면', '파일을 더 끌어다 놓거나'), filesUp: '올리는 중', filesN: '개', filesSee: '올린 파일 보기',
   fWait: '대기', fOk: '올렸어요', fFail: '못 올렸어요',
   //  자동으로 가져올 폴더(데스크톱 앱만) — 2026-12-10 원준 «내 컴퓨터의 특정 경로를 정해놓고 지속적으로 가져온다는 느낌 · 사용자는 일반인».
   autoName: '폴더 동기화',

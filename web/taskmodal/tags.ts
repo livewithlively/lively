@@ -6,6 +6,7 @@ import { ICONS } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 // 소유처 직결(#1313 R56) — 배럴 경유였다면 순환 가지가 늘어난다(composer.ts 주석과 같은 이유).
 import { pjvPopover } from '../projects/popover.js';
 import { pjvCheckMini } from '../projects/icons.js';
+import { touchText } from '../lib/touch-only.js';
 
 // ── 태그 색 팔레트(클릭업식) + 태그 편집 아이콘(기어/휴지통/없음/뒤로). ──
 const PJV_TAG_COLORS = ['#8b7fd6', '#6b8fff', '#4aa3e0', '#2bb3a3', '#56b877', '#e0b341', '#e8853a', '#e98aa8', '#d96bb0', '#b07fd6', '#a98e7d', '#cfd6e0', '#98a3b5'];
@@ -176,7 +177,7 @@ async function pjvtmTagPop(anchor, d, t, renderField) {
     back.onclick = () => showList('');
     const list = el('div', { class: 'pjv-tm-tagresults' });
     // 새 태그 생성은 '모든 태그 관리' 안에서만. 정의만 만들고 현재 항목엔 적용하지 않는다(생성 직후 링크 해제).
-    const createIn = el('input', { type: 'text', class: 'pjv-tm-taginput', placeholder: '＋ 새 태그 이름 입력 후 Enter', maxlength: '40' });
+    const createIn = el('input', { type: 'text', class: 'pjv-tm-taginput', enterkeyhint: 'done', placeholder: touchText('＋ 새 태그 이름', '＋ 새 태그 이름을 적고 Enter'), maxlength: '40' });
     const doCreate = async () => {
       const v = createIn.value.trim(); if (!v) return;
       if (all.some((x) => x.name.toLowerCase() === v.toLowerCase())) { toast('이미 있는 태그입니다', true); return; }

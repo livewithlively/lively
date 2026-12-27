@@ -22,6 +22,7 @@ import { draftTipFor } from '../lib/proj-access.js';   // #5598 초안 설명 �
 import { pjvReloadKeepScroll } from './state.js';
 import { pjvFmtDate, pjvIsOverdue, pjvProjStatusMeta, pjvStatusIconStd } from './status.js';
 import { pjvPriorityControl, pjvSaveProjMembers } from './task-controls.js';
+import { touchText } from '../lib/touch-only.js';
 
 // ── 프로젝트 클릭업식 메타데이터 패널 (상세 헤더, 이름 아래) — 태스크 모달의 pjv-tm-fields 동형 ──
 //  상태·담당자·기간·우선순위는 /api/ui/v6/projects/:id(updateProject) 로, 태그·시간추적은 /tasks/:id/(tags|time) 를
@@ -197,7 +198,7 @@ function pjvProjTagsField(p, reload) {
       back.onclick = () => showList('');
       const list = el('div', { class: 'pjv-tm-tagresults' });
       // 새 태그 생성은 여기('모든 태그 관리')에서만. 정의만 만들고 이 프로젝트엔 적용하지 않는다(생성 직후 링크 해제).
-      const createIn = el('input', { type: 'text', class: 'pjv-tm-taginput', placeholder: '＋ 새 태그 이름 입력 후 Enter', maxlength: '40' });
+      const createIn = el('input', { type: 'text', class: 'pjv-tm-taginput', enterkeyhint: 'done', placeholder: touchText('＋ 새 태그 이름', '＋ 새 태그 이름을 적고 Enter'), maxlength: '40' });
       const doCreate = async () => {
         const v = createIn.value.trim(); if (!v) return;
         if (all.some((x) => x.name.toLowerCase() === v.toLowerCase())) { toast('이미 있는 태그입니다', true); return; }

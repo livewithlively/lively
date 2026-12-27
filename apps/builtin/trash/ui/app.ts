@@ -7,7 +7,7 @@ import {
   purgedToast, purgeSessionRecord, sessionNames, sessionTrashOp, sessText, setTrashConfirmSkipped, setTrashCounts, trashConfirmSkipped, type Proj, type Sess, type V2Data,
 } from '@lively/shell';
 import {
-  confirmDialog, el, fillSlide, fillWhere, fmtSize, guard, holdButton, projIcon, renderMarkdown, replaceKids, rowCheck as cb, sessDot as dot, sessIcon, toast, when, whenCell,
+  confirmDialog, el, fillSlide, fillWhere, fmtSize, guard, holdButton, projIcon, renderMarkdown, replaceKids, rowCheck as cb, sessDot as dot, sessIcon, toast, when, whenCell, touchText,
 } from '@lively/ui';
 import {
   auditProjItems, bundleOpen, extraCountsOf, fileTrashUrl, groupByProject, knowItems, levelLabel, matchesQuery, pickInitialTab, srcItems, TRASH_TABS,
@@ -372,7 +372,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     }
     if (projRows.length) kids.push(el('section', { class: 'v2-trash-grp' }, ...projRows.filter(Boolean) as HTMLElement[]));
     const m = more(visProj.length); if (m) kids.push(m);
-    if (!visProj.length && !visOld.length) kids.push(extras || tps.length ? emptyNote('프로젝트', '사이드바의 프로젝트를 오른쪽 클릭해 [휴지통으로 보내기]로 보낼 수 있어요.') : (waiting() as HTMLElement));
+    if (!visProj.length && !visOld.length) kids.push(extras || tps.length ? emptyNote('프로젝트', touchText('사이드바의 프로젝트를 길게 눌러 [휴지통으로 보내기]로 보낼 수 있어요.', '사이드바의 프로젝트를 오른쪽 클릭해 [휴지통으로 보내기]로 보낼 수 있어요.')) : (waiting() as HTMLElement));
     // ── 옛 길로 지운 것 — 프로젝트 앱의 [삭제]는 아직 휴지통을 거치지 않고 바로 지운다. 남는 것은 이름·본문뿐이다. ──
     if (visOld.length) {
       kids.push(el('section', { class: 'v2-trash-old' },

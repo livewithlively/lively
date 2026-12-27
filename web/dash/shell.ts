@@ -29,6 +29,7 @@ import { fillNotifications } from './widget-notifications.js';
 import { dashModal, fillActivity, fillMyTasks, fillReviewQueue } from './widget-tasks-review-log.js';
 import { fillLivelyLog, fillLivelyLogTimeline } from './widget-lively-log.js';
 import { fillPreviews } from './widget-previews.js';
+import { touchText } from '../lib/touch-only.js';
 
 // ── 위젯 레지스트리 + 배치(#1232) — '대시보드 편집' 모달이 이 표 하나만 보고 화면을 조립한다. ──
 //  위젯을 새로 만들면 여기에 한 줄 + fill 매핑(renderMyDashboard 의 위젯별 호출)만 추가하면 편집 모달에 자동으로 나온다.
@@ -439,7 +440,7 @@ function openDashLayoutModal(onApply) {
     const reset = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '기본 배치로 되돌리기' });
     reset.onclick = () => { dashResetLayout(); lay = dashDefaultLayout(); draw(); scheduleApply(); };
     body.replaceChildren(
-      el('p', { class: 'dash-lay-hint', text: '화면에 보일 위젯과 위치를 정합니다. 카드를 끌어 옮기거나, 카드를 고른 뒤 버튼이나 방향키(좌우는 열 이동, 위아래는 순서)를 쓰세요. 열 폭과 높이는 대시보드에서 위젯 사이 경계를 끌어 조절합니다.' }),
+      el('p', { class: 'dash-lay-hint', text: touchText('화면에 보일 위젯과 위치를 정합니다. 카드를 누른 뒤 버튼으로 옮기세요.', '화면에 보일 위젯과 위치를 정합니다. 카드를 끌어 옮기거나, 카드를 고른 뒤 버튼이나 방향키(좌우는 열 이동, 위아래는 순서)를 쓰세요. 열 폭과 높이는 대시보드에서 위젯 사이 경계를 끌어 조절합니다.') }),
       cols,
       el('div', { class: 'dash-lay-th', text: '숨긴 위젯' }),
       tray,

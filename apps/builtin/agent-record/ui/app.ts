@@ -307,7 +307,7 @@ function chatTile(o: J): HTMLElement {
   }
   return tile('', head('대화에서 쓰기', 'chat', '', n ? `최근 7일 이 에이전트로 일한 세션 ${n}개` : '연결한 세션 없음'),
     el('p', { class: 'ag-mute' }, '라이블리 대화 세션에서 "이 세션을 ' + String(o.agent?.name ?? '') + josa(String(o.agent?.name ?? ''), '으로', '로') + ' 일하게 해 줘"라고 말하면 그 세션이 이 에이전트로 일해요. 세션의 결정과 결과는 이 에이전트의 기록으로 남고, 맡은 역할, 일하는 방식, 기억이 세션에 적용돼요. 도구 권한은 그 사람의 것이에요.'),
-    el('p', { class: 'ag-mute' }, may ? `붙이는 말: session_agent_attach — agent ${String(o.agent?.key ?? '')}` : '이 에이전트에게 일을 맡길 수 있는 사람만 할 수 있어요. 책임자에게 [요청할 수 있는 사람]에 추가해 달라고 하세요.'));
+    may ? null : el('p', { class: 'ag-mute' }, '이 에이전트에게 일을 맡길 수 있는 사람만 할 수 있어요. 책임자에게 [요청할 수 있는 사람]에 추가해 달라고 하세요.'));
 }
 
 /** 새 에이전트 — 이름 · 맡은 일 · 책임자만 묻는다(나머지는 만든 뒤 «설정»). 관리자가 아니면 관리자의 판정을 기다린다. */
@@ -798,7 +798,7 @@ function sessionApplyCard(redraw: () => void): HTMLElement | null {
   });
   return el('article', { class: 'ag-judge ag-session-apply' },
     el('h3', {}, `관리자 세션의 바로 확정 · ${on ? '켜짐' : '꺼짐'}`),
-    el('p', { class: 'ag-mute' }, `${on ? '' : '켜면 '}관리자가 대화 세션에 시킨 에이전트 · 목적 · 지표 변경이 이 판정함을 거치지 않고 바로 반영돼요. 에이전트가 스스로 낸 변경은 그대로 여기서 판정해요.`),
+    el('p', { class: 'ag-mute' }, `${on ? '' : '켜면 '}관리자가 대화 세션에서 시킨 에이전트, 목적, 지표 변경이 승인 없이 바로 반영돼요. 에이전트가 스스로 낸 변경은 계속 여기서 승인해요.`),
     el('div', { class: 'ag-judge-f' }, btn));
 }
 const field = (placeholder: string, rows = 2): HTMLTextAreaElement => el('textarea', { class: 'ag-why', rows: String(rows), placeholder, 'aria-label': placeholder });

@@ -33,6 +33,7 @@ import { pjvGroupCheck, pjvGroupReorderTarget, pjvRowActions, pjvRowCheck, pjvRo
 import { pjvFolderDrag, pjvLocalSortOverride, pjvProjClosedView, pjvReloadKeepScroll } from './state.js';
 import { PJV_STATUS_CATS, pjvCatMeta, pjvCustomStatusDot, pjvFmtDate, pjvListIsCustomStatus, pjvListStatusDefs, pjvNativeStatusColor, pjvNativeStatusOf, pjvProjStatusMeta, pjvRegisterProjList, pjvResolveProjStatus, pjvStatusIcon, pjvStatusIconBtn, pjvStatusIconStd, pjvStatusReg } from './status.js';
 import { pjvAssigneeControl, pjvDueControl, pjvMemberDirectory, pjvPatchTask, pjvPriorityControl, pjvSaveProjMembers, pjvSaveTask, pjvStatusControl } from './task-controls.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 상태 그룹 렌더(사이드바 본문) — 단일 리스트 선택이고 커스텀 상태면 각 상태를 그룹으로(스크린샷),
 //  아니면(전체/폴더/미분류/기본 리스트) 표준 3버킷. #475.
@@ -730,7 +731,7 @@ function pjvProjAddRow(statusKey, reload, body, countEl, fields, select, canDele
   const trigger = el('button', { class: 'pjv-addrow-trigger', type: 'button', 'data-tour': 'pd-new-project' },   // #853 '프로젝트 체험' 투어 앵커
     el('span', { class: 'pjv-row-check-spacer', 'aria-hidden': 'true' }),
     el('span', { class: 'pjv-addrow-plus', text: '＋' }), el('span', { text: '프로젝트' }));
-  const input = el('input', { type: 'text', class: 'pjv-addrow-input', placeholder: '프로젝트 이름 입력 후 Enter (Esc 취소)', maxlength: '200', spellcheck: 'false', autocomplete: 'off' });
+  const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('프로젝트 이름', '프로젝트 이름을 적고 Enter (취소는 Esc)'), maxlength: '200', spellcheck: 'false', autocomplete: 'off' });
   // 생성 전 드래프트 — 팀원·마감·우선순위를 그 자리(인라인 셀)에서 지정해 생성 직후 한 번에 반영(태스크 추가행 pjvAddRow 와 동형).
   const draft: any = { memberIds: [], due_date: null, priority: null };
   const cTeam = el('div', { class: 'pjv-tcell' });
@@ -761,8 +762,8 @@ function pjvProjAddRow(statusKey, reload, body, countEl, fields, select, canDele
     const old = row.querySelector('.pjv-trow-title-cell');
     if (old) old.replaceWith(buildTitleCell());
     input.placeholder = indentParent
-      ? ('“' + (indentParent.name || '위 프로젝트') + '”의 태스크. 이름을 적고 Enter (Shift+Tab으로 해제)')
-      : '프로젝트 이름 입력 후 Enter (Esc 취소)';
+      ? ('“' + (indentParent.name || '위 프로젝트') + touchText('”의 태스크 이름', '”의 태스크. 이름을 적고 Enter (Shift+Tab으로 해제)'))
+      : touchText('프로젝트 이름', '프로젝트 이름을 적고 Enter (취소는 Esc)');
     input.focus();
   };
   const collapse = () => { row.classList.remove('editing'); draft.memberIds = []; draft.due_date = draft.priority = null; indentParent = null; row.replaceChildren(trigger); };

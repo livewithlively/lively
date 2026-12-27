@@ -21,6 +21,7 @@ import { wkMarkRead, wkRecordVisit, wkTick } from './wiki-ui.js';
 import { openKnHistory } from './wiki-history.js';   // #1546 변경 이력 패널(속성 줄의 '갱신 …'에서 연다)
 import { isKKey } from './lib/omni-chord.js';   // #4530 ⌘K 판정 — 한글 자판에서도(글자가 'ㅏ' 로 와도 자리로 본다)
 import { omniFrameActive } from './v2/omni-frame.js';   // #4530 액자 안이면 셸 통합검색이 연다
+import { touchText } from './lib/touch-only.js';
 
 // 시딩 지식 편집 경고(#846) — 저장 응답에 seed_warning 이 오면(서버가 canonical 게이트웨이에서만 실어
 //  준다) 띄운다. 자동저장이 짧은 간격으로 반복 커밋하므로 name 당 한 번만(같은 문서 재편집은 60s 쿨다운)
@@ -149,7 +150,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         try {
           await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/searchable', { method: 'POST', body: JSON.stringify({ searchable: off }) });
           k.searchable = off;
-          toast(off ? '다시 검색에 나옵니다' : 'AI의 검색과 자동 추천에서 뺐습니다. 사람은 ⌘K와 목록에서 찾을 수 있습니다');
+          toast(off ? '다시 검색에 나옵니다' : 'AI의 검색과 자동 추천에서 뺐습니다. 사람은 검색과 목록에서 찾을 수 있습니다');
           knInvalidateTreeCaches();
           paintPropline();
         } catch (e) { toast('실패했습니다. ' + (e as any).message, true); }
@@ -711,7 +712,7 @@ function openWikiSearch() {
   const input = el('input', { class: 'qk-input', type: 'search',
     placeholder: '찾을 내용을 문장으로 입력하세요', 'aria-label': '빠른 검색' }) as HTMLInputElement;
   const list = el('div', { class: 'qk-results' },
-    el('div', { class: 'qk-hint', text: '전체 지식에서 의미로 찾습니다. ↑↓ 이동 · Enter 미리보기 · ⌘Enter 페이지로' }));
+    el('div', { class: 'qk-hint', text: touchText('전체 지식에서 뜻이 비슷한 글을 찾습니다. 누르면 미리 볼 수 있습니다.', '전체 지식에서 뜻이 비슷한 글을 찾습니다. ↑↓로 고르고, Enter로 미리 보고, ⌘Enter로 페이지를 엽니다.') }));
   const newRow = el('button', { class: 'qk-newrow', type: 'button', hidden: true });
   const panel = el('div', { class: 'qk-panel', role: 'dialog', 'aria-label': '빠른 검색' },
     el('div', { class: 'qk-inrow' }, el('span', { class: 'qk-glass', 'aria-hidden': 'true', text: '🔍' }), input,
@@ -747,7 +748,7 @@ function openWikiSearch() {
       el('span', { text: '"' + q + '" 제목으로 새 페이지' }));
     if (!entries.length) {
       list.replaceChildren(el('div', { class: 'qk-hint',
-        text: q ? '결과가 없습니다. 다른 말로 찾아보세요.' : '전체 지식에서 의미로 찾습니다. ↑↓ 이동 · Enter 미리보기 · ⌘Enter 페이지로' }));
+        text: q ? '결과가 없습니다. 다른 말로 찾아보세요.' : touchText('전체 지식에서 뜻이 비슷한 글을 찾습니다. 누르면 미리 볼 수 있습니다.', '전체 지식에서 뜻이 비슷한 글을 찾습니다. ↑↓로 고르고, Enter로 미리 보고, ⌘Enter로 페이지를 엽니다.') }));
       return;
     }
     list.replaceChildren(...entries.map((e, i) => {

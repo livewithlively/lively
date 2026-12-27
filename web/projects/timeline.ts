@@ -571,7 +571,7 @@ function pjvTimelineView(projects, ctx) {
       el('span', { class: 'pjv-gt-name group', text: '일정 없음' }),
       el('span', { class: 'pjv-gt-count', text: String(unscheduled.length) })),
       el('div', { class: 'pjv-gt-track', style: 'width:' + trackW + 'px' },
-        el('div', { class: 'pjv-gt-unsched-hint', text: '오른쪽 빈 칸을 클릭하면 그 날짜로 일정이 잡힙니다' })));
+        el('div', { class: 'pjv-gt-unsched-hint', text: '오른쪽 빈칸을 누르면 그 날짜로 일정을 정합니다' })));
     bodyEl.append(hr);
     if (!collapsed) {
       // 여기 있는 것들은 자기도 하위도 일정이 없다 — 그래도 하위 작업은 펼쳐 볼 수 있다(그 자리에서 바로 계획).

@@ -56,6 +56,7 @@ import {
   noteGateClear, parseInviteEmails, readGateClear, readGateSaved, readGateUpload, readPrior, readWebChosen, splitInviteDraft, wsInitial, COVER_MAX_MS, DL_DONE_ADVANCE_MS, HELPER_READY_MS, PID_RE,
   type DlFace, type DlProgress, type GatePlan, type GateState, type GateStep, type GateUpload, type InviteChip, type PriorProgress,
 } from '../lib/app-gate-rules.js';
+import { touchText } from '../lib/touch-only.js';
 
 export interface AppGate {
   state: GateState;
@@ -83,7 +84,7 @@ export const AG_COPY = {
   inviteGo: '초대 보내기', inviteSkip: '건너뛰기', inviteNext: '다음',
   inviteDone: (n: number): string => n > 1 ? `초대 메일 ${n}통을 보냈어요` : '초대 메일을 보냈어요',
   //  초대 칸(#6173) — 한 명씩 칩으로. 아래 줄은 해요체로(2026-12-13).
-  inviteHint: '이메일을 입력하고 Enter를 누르면 한 명씩 추가돼요. 여러 주소를 한 번에 붙여 넣어도 돼요.',
+  inviteHint: touchText('이메일을 입력하고 [완료]를 누르면 한 명씩 추가돼요. 여러 주소를 한 번에 붙여 넣어도 돼요.', '이메일을 입력하고 Enter를 누르면 한 명씩 추가돼요. 여러 주소를 한 번에 붙여 넣어도 돼요.'),
   inviteMore: '한 명 더 추가',
   inviteInputLabel: '초대할 이메일 주소', inviteListLabel: '초대할 사람',
   inviteRemove: (email: string) => `${email} 빼기`,
@@ -123,7 +124,7 @@ export const AG_COPY = {
   openedBody: '이 탭은 닫아도 됩니다.',
   openedClose: '탭 닫기',
   openedCount: (s: number) => `${s}초 뒤에 이 탭을 닫아요`,
-  openedCant: (mac: boolean) => `브라우저가 막았어요. ${mac ? '⌘W' : 'Ctrl+W'} 로 닫아 주세요.`,
+  openedCant: (mac: boolean) => touchText('이 창을 자동으로 닫지 못했어요. 직접 닫아 주세요.', `브라우저가 막았어요. ${mac ? '⌘W' : 'Ctrl+W'}로 닫아 주세요.`),
   openedWeb: '브라우저에서 계속 사용',
   /** (#6543) 중앙 컴퓨터 안내 창에서 연 문 — 받는 중 · 설치 안내에서 쓰던 화면으로 돌아가는 링크. */
   noticeBack: '브라우저로 돌아가기',

@@ -15,6 +15,7 @@ import { copyFileLink, fileLinkUrl, shareLinkIcon } from '../lib/sharelink.js'; 
 import { dashModal } from './widget-tasks-review-log.js'; // 전체 보기 팝업 — 작업로그 팝업과 **같은** 경량 모달
 import { dashAuthFetch, wheelToHorizontal } from './widget-folders-preview.js';
 import { buildFilePreview } from '../lib/file-preview.js';   // #1436 후속 — 미리보기 판정·렌더의 단일 소유
+import { touchText } from '../lib/touch-only.js';
 
 // ── ③ 팀 공유 폴더 — 공유 워크스페이스 루트의 폴더. 목록형→아이콘형(#621). ──
 //  프로젝트 상세 '공유 폴더'와 동일한 아이콘 카드(proj-file-*): 맥 스타일 폴더 아이콘 + 이름 + '폴더'.
@@ -461,7 +462,7 @@ function dashFolderBrowser(root, startPath) {
     const items = fileSortApply(data.items || [], sort);   // #1118 — 열 정렬(폴더 우선)
     let body;
     if (prog) { body = prog.row; }   // 업로드 중 — 목록 대신 진행·취소 바(같은 노드를 다시 넣는다 = 이동이라 리스너 유지)
-    else if (!items.length) { body = el('div', { class: 'proj-file-grid dash-fb-grid' }, dashEmpty('이 폴더가 비어 있어요. ‘⬆ 업로드’를 누르거나, 파일·폴더를 끌어다 놓으세요.')); }
+    else if (!items.length) { body = el('div', { class: 'proj-file-grid dash-fb-grid' }, dashEmpty(touchText('이 폴더가 비어 있어요. [⬆ 업로드]를 눌러 파일을 올리세요.', '이 폴더가 비어 있어요. [⬆ 업로드]를 누르거나, 파일이나 폴더를 끌어다 놓으세요.'))); }
     else if (viewMode === 'list') {
       body = el('div', { class: 'dash-fb-list' });
       // 열 머리글(#1118) — 어떤 필드인지(이름/크기/수정 일시) 이름표 + 클릭 정렬. 스크롤 시 상단 고정.

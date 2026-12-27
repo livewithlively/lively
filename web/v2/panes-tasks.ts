@@ -37,6 +37,7 @@ import { putIntoSession } from './sess-input.js';
 import { onTaskPicks, setTaskPicks, taskPicks, toggleTaskPick } from './task-picks.js';
 import { TASK_DRAG_TYPE } from './compose-tasks.js';
 import { projGlyph } from '../lib/icon-paths.js';   // #4233 «프로젝트» 칸 그림 = 프로젝트 과녁(13px 머리는 작은 과녁)
+import { touchOnly, touchText } from '../lib/touch-only.js';
 
 const refsOf = (t: any): TaskSessRef[] => (Array.isArray(t && t.sessions) ? t.sessions : []);
 const DONE_OPEN_KEY = 'pn_tasks_done_open';   // 취향(완료 묶음을 펴 둘까) — 내용이 아니라 워크스페이스로 가르지 않는다
@@ -611,7 +612,7 @@ export function tasksPart(ctx: PartCtx): Part {
       const dirty = c.t !== orig.t || c.b !== orig.b;
       if (dirty) { const prev = edits.get(tid); if (!prev || prev.t !== c.t || prev.b !== c.b) edits.set(tid, c); } else edits.delete(tid);
       ok.disabled = !ti.value.trim() || !dirty;
-      hint.textContent = document.activeElement === ta ? `${MOD}+Enter 저장 · Esc 취소` : 'Enter 저장 · Esc 취소';
+      hint.textContent = touchOnly() ? '' : document.activeElement === ta ? `${MOD}+Enter로 저장, Esc로 취소` : 'Enter로 저장, Esc로 취소';
     };
     ti.addEventListener('keydown', (e: KeyboardEvent) => {
       if (imeEnter(e)) return;
@@ -786,7 +787,7 @@ export function tasksPart(ctx: PartCtx): Part {
       return [el('button', { class: 'pp-slot', type: 'button', title: '이 세션이 이어서 할 태스크를 찾아 추가합니다. 아래 목록에서 끌어와도 됩니다',
         onclick: () => { slotOpen = true; slotQ = ''; slotSel = 0; paintList(true); } },
       el('span', { class: 'pp-num ghost', text: String(n + 1) }), pnIcon('search', 'pn-i xs'),
-      el('span', { class: 'pj-slot-in pj-ph', text: n ? '다음 태스크 찾기 · 아래에서 끌어 오기' : '이 세션이 할 태스크 찾기 · 아래에서 끌어 오기' }))];
+      el('span', { class: 'pj-slot-in pj-ph', text: n ? touchText('다음 태스크 찾기', '다음 태스크를 찾거나 아래에서 끌어오기') : touchText('이 세션이 할 태스크 찾기', '이 세션이 할 태스크를 찾거나 아래에서 끌어오기') }))];
     }
     const inp = el('input', { class: 'pj-slot-q', type: 'text', placeholder: '태스크 이름이나 #번호', value: slotQ, 'aria-label': '추가할 태스크 찾기' }) as HTMLInputElement;
     const q = slotQ.trim().toLowerCase().replace(/^#/, '');
@@ -810,7 +811,7 @@ export function tasksPart(ctx: PartCtx): Part {
         onmousedown: (e: Event) => { e.preventDefault(); pick(t); } },
       el('span', { class: 'pn-tk-st static ' + statusKey(t), 'aria-hidden': 'true' }),
       el('span', { class: 'pj-dd-n' }, el('span', { class: 'ell', text: t.name || '이름 없는 태스크' }), el('span', { class: 'pj-dd-m', text: '#' + t.id + (refsOf(t).length ? '· 다른 세션에도 있습니다' : '') })))),
-      el('div', { class: 'pj-dd-f', text: '↑↓ 고르기 · Enter 넣기 · Esc 닫기' }));
+      touchOnly() ? null : el('div', { class: 'pj-dd-f', text: '↑↓로 고르고, Enter로 추가하고, Esc로 닫습니다' }));
     return [el('div', { class: 'pj-slot on' }, el('span', { class: 'pj-num', text: (n + 1) + '.' }), pnIcon('search', 'pn-i sm'), inp), dd];
   }
 
@@ -947,7 +948,7 @@ export function tasksPart(ctx: PartCtx): Part {
     addOk.disabled = addBusy || !addTitle.value.trim();
     addOk.textContent = addBusy ? '더하는 중…' : '추가';
     ghostText.textContent = draftEmpty() ? '새 태스크' : '새 태스크 · 쓰던 글 있음';
-    addHint.textContent = document.activeElement === addBody ? `${MOD}+Enter 추가 · Esc 닫기` : 'Enter 추가 · Tab 본문 · Esc 닫기';
+    addHint.textContent = touchOnly() ? '' : document.activeElement === addBody ? `${MOD}+Enter로 추가, Esc로 닫기` : 'Enter로 추가, Tab으로 본문 이동, Esc로 닫기';
   }
   const growBody = (): void => fitTa(addBody);
   let draftTimer = 0;

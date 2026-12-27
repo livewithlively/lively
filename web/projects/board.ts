@@ -51,6 +51,7 @@ import { setAccessConfig } from './access-ui.js';
 import { projPeopleStack } from './people-ui.js';                    // #5630 사람 한 벌(리드 + 함께)
 import { projRelation, RELATION_LABEL } from '../lib/proj-relation.js';   // #5630 관계 스코프     // #5598 «누가 보나» 표시 · 워크스페이스 설정
 import { pjvMySessionCounts, pjvPrefetchSessions, pjvSessGroupLabel, pjvSessGroupMenu, pjvSessionListView } from './session-list.js';   // #4865 「리스트」 뷰 = 스코프 안 프로젝트(줄마다 세션 요약)
+import { touchText } from '../lib/touch-only.js';
 
 /** #5522 「초안」 스코프가 비었을 때 — 초안은 무언가를 남기면 풀려 제 리스트 · 「기타 (미분류)」로 간다. */
 const PJV_NO_DRAFTS = '초안이 없습니다. 세션 첫 지시로 생긴 프로젝트가 아무것도 남기기 전까지 여기 섭니다.';
@@ -1130,7 +1131,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
         archiveFolder ? caret : null);
       const go = (e) => {
         e.stopPropagation();
-        if (!archiveFolder) { toast('아카이브가 비어 있습니다. 리스트, 폴더, 프로젝트를 여기로 끌어다 놓으세요'); return; }
+        if (!archiveFolder) { toast(touchText('아카이브가 비어 있습니다.', '아카이브가 비어 있습니다. 리스트, 폴더, 프로젝트를 여기로 끌어다 놓으세요')); return; }
         pjvSetFolderOpen(archiveFolder.id, true);
         // 아카이브엔 완료 프로젝트가 대부분 — 들어갈 때 Closed 를 켜서 '있는데 안 보이는' 상황을 막는다(툴바에서 다시 끌 수 있음).
         pjvProjClosedView.done = true; syncToggles();

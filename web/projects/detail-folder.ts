@@ -4,6 +4,7 @@
 import { api, busy, el, errorNote, toast } from '../core.js';
 import { overlayBox, skeletonRows } from '../learn.js';
 import { UP_CONFIRM, UP_MANY, debounce, iconFor, openFolderGrid, openPasteDialog, projFileCardEl, projUpCardEl, upControl, upDropZone, upPrecheckOverwrite, upProgress, upSend, upToast, type UpItem } from './files.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 새 프로젝트 오버레이 폼 — 이름(필수)·설명(선택)·팀원. 생성 시 폴더 자동 생성 + 새 전용 페이지로 이동.
 // ── 상세 ① 공유 폴더 — 프로젝트 폴더 탐색 + 업로드/다운로드 + 검색. ──
@@ -194,7 +195,7 @@ function projectFolderSection(id, base, shareBase?) {
       if (data.path) crumb.append(el('span', { text: ' / ' + data.path }));
       frag.push(crumb);
       pairs = data.items.map((it) => ({ it, rel: join(st.path, it.name) }));
-      if (!data.items.length && !data.path) frag.push(el('div', { class: 'empty', text: '빈 폴더입니다. ‘＋ 업로드’를 누르거나, 파일·폴더를 끌어다 놓으세요.' }));
+      if (!data.items.length && !data.path) frag.push(el('div', { class: 'empty', text: touchText('빈 폴더입니다. [＋ 업로드]를 눌러 파일을 올리세요.', '빈 폴더입니다. [＋ 업로드]를 누르거나, 파일이나 폴더를 끌어다 놓으세요.') }));
     }
     const cards: any[] = [];
     for (const u of uploading) cards.push(uploadingCard(u)); // 업로드 중 카드 먼저(비활성 + 실시간 %)

@@ -2475,7 +2475,7 @@ async function runDrop(job: UpJob, file) {
     uploadDir = '';
     const more = unplace(job);
     insertPath(quotedPath(abs));
-    toast('세션 폴더가 바뀌어 새 경로를 입력했습니다.' + (more ? ' 앞에 넣은 경로는 지워 주세요.' : ''));
+    toast('세션 폴더가 바뀌어 새 경로를 입력했습니다.' + (more ? ' 앞에 입력한 경로는 지워 주세요.' : ''));
   }
   //  올리는 줄은 바로 걷는다(#6526 — «다 올렸어요» 줄을 남기지 않는다).
   upDone(job);
@@ -4169,7 +4169,7 @@ function paintQuestion(q: CodexQuestion | null) {
     },
   });
   if (q.kind === 'pending') {
-    questionBar.append(el('strong', { text: '코덱스 질문 ' + q.count + '개' }), button('답변하기  ⇧←', QUESTION_LEFT, 'primary'));
+    questionBar.append(el('strong', { text: '코덱스 질문 ' + q.count + '개' }), button(IS_MOBILE ? '답변하기' : '답변하기 ⇧←', QUESTION_LEFT, 'primary'));
     return;
   }
   const screen = term.element?.querySelector('.xterm-screen');
@@ -4188,10 +4188,11 @@ function paintQuestion(q: CodexQuestion | null) {
     questionRows.addEventListener('mouseup', e => e.stopPropagation());
     screen.append(questionRows);
   }
-  const hint = q.choices.length ? '답을 누르거나 ↑ ↓ 로 고른 뒤 Enter를 누르세요.' : '답을 입력한 뒤 Enter를 누르세요.';
+  const hint = IS_MOBILE ? (q.choices.length ? '답을 누르세요.' : '답을 입력해 보내세요.')
+    : q.choices.length ? '답을 누르거나 ↑ ↓로 고른 뒤 Enter를 누르세요.' : '답을 입력한 뒤 Enter를 누르세요.';
   questionBar.append(el('span', { text: hint }),
-    button(q.previous ? '이전 질문 (⇧와 오른쪽 방향키)' : '입력창으로 (⇧와 오른쪽 방향키)', QUESTION_RIGHT));
-  if (q.next) questionBar.append(button('다음 질문  ⇧←', QUESTION_LEFT));
+    button((q.previous ? '이전 질문' : '입력창으로') + (IS_MOBILE ? '' : ' (⇧와 오른쪽 방향키)'), QUESTION_RIGHT));
+  if (q.next) questionBar.append(button(IS_MOBILE ? '다음 질문' : '다음 질문 ⇧←', QUESTION_LEFT));
 }
 
 export function setupQuestionBar(pane: HTMLElement) {
@@ -4357,7 +4358,7 @@ function openModeSheet() {
   const close = mSheet('일하는 방식', [
     el('p', { class: 'mset-lead', text: TERM_UI.label + '가 일할 때 무엇을 묻고 무엇을 바로 할지 고릅니다.' }),
     el('div', { class: 'mset-group' }, ...rows),
-    el('p', { class: 'mset-note', text: '컴퓨터에서 Shift+Tab으로 바꾸는 것과 같습니다.' }),
+    el('p', { class: 'mset-note', text: '고르면 이 세션의 일하는 방식이 바뀝니다.' }),
   ]);
 }
 // 화면 글자를 '고를 수 있는 글'로 — 폰에선 xterm 캔버스 위 꾹 누르기가 안 먹으니, 최근 화면·스크롤백을 일반 텍스트로
@@ -6224,7 +6225,7 @@ function wireTermCtxMenu(host: HTMLElement): void {
       ...(plan.linkRow ? [{ label: '링크 복사', hint: shortLink(link), run: () => copyText(link, false, true) }] : []),
       ...(url ? [{ label: '링크 열기', hint: openHint, run: () => openLinkFromTerminal(url) }] : []),
       { label: '붙여넣기', hint: '⌘V', off: !secure, run: () => {
-        navigator.clipboard.readText().then((t) => { if (t) pasteReplacingSel(t); }).catch(() => toast('클립보드를 읽지 못했습니다. ⌘V로 붙여넣어 주세요.', true));
+        navigator.clipboard.readText().then((t) => { if (t) pasteReplacingSel(t); }).catch(() => toast(IS_MOBILE ? '클립보드를 읽지 못했습니다. 입력칸을 길게 눌러 붙여넣어 주세요.' : `클립보드를 읽지 못했습니다. ${IS_MAC ? '⌘V' : 'Ctrl+V'}로 붙여넣어 주세요.`, true));
       } },
       { label: '전체 선택', hint: '⌘A', run: () => { try { term.selectAll(); } catch (_) { /* noop */ } } },
       { sep: true, label: '' },
@@ -6389,7 +6390,7 @@ export function askBannerCopy(f) {
   const x = f || {};
   const tail = ' 대화를 이어서 다시 열 수 있습니다.';
   if (x.exitedByUser || x.endWhy === 'harness_exit' || x.endWhy === 'stop') return { title: '이 세션은 끝났습니다.', body: '직접 끝낸 세션입니다.' + tail };
-  if (x.endWhy === 'harness_crash') return { title: '이 세션이 비정상적으로 끝났습니다.', body: 'AI가 오류로 끝났습니다' + (typeof x.endCode === 'number' ? '(종료 코드 ' + x.endCode + ')' : '') + ' —' + tail };
+  if (x.endWhy === 'harness_crash') return { title: '이 세션이 비정상적으로 끝났습니다.', body: 'AI가 오류로 끝났습니다' + (typeof x.endCode === 'number' ? '(종료 코드 ' + x.endCode + ')' : '') + '.' + tail };
   if (x.endWhy === 'launch_fail') return { title: '이 세션이 비정상적으로 끝났습니다.', body: 'AI가 실행되자마자 끝났습니다.' + tail };
   if (x.endWhy === 'lost') return { title: '이 세션이 비정상적으로 끝났습니다.', body: '끝난 이유를 알 수 없습니다.' + tail };
   if (x.oomKilled) return { title: '이 세션이 비정상적으로 끝났습니다.', body: '메모리가 부족해 멈췄습니다.' + tail };
@@ -6512,7 +6513,7 @@ async function restoreThisSession(force?) {
       });
       return;
     }
-    showEndedBar({ title: '열지 못했습니다.', body: (e && e.message || String(e)) + '. 세션 목록에서 다시 시도해 주세요.' });
+    showEndedBar({ title: '열지 못했습니다.', body: String(e && e.message || e).replace(/[.\s]+$/, '') + '. 세션 목록에서 다시 시도해 주세요.' });
     return;
   }
   // #2231 — 이 id 는 이미 이어졌다(다른 탭·다른 칸이 먼저 눌렀다). **새 세션으로 옮긴다** — 여기서 그냥

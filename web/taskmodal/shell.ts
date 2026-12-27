@@ -11,6 +11,7 @@ import { pjvtmTagsField } from './tags.js';
 import { PJV_LINK_TYPE, pjvtmChecklists, pjvtmLinkPop } from './blocks.js';
 import { pjvtmAttachments, pjvtmPasteImage } from './attachments.js';
 import { pjvtmSide } from './activity.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 본문(좌) ↔ Activity(우) 경계 드래그로 폭 조절(#496) — box(.pjv-tm)의 --pjv-side-w(우측 폭)를 조절하고 localStorage 저장.
 //  더블클릭 = 기본값 리셋. box 는 재렌더(refresh)해도 유지되므로 변수/복원을 box 에 건다.
@@ -363,7 +364,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     const pid = (pasteCtx && pasteCtx.pid != null) ? pasteCtx.pid : t.id;
     bodyEditor = mountBodyEditor({
       initial: t.description || '',
-      placeholder: '본문을 입력하세요.  ‘/’ 로 블록 삽입 · 이미지 붙여넣기/드롭',
+      placeholder: touchText('본문을 입력하세요', "본문을 입력하세요. '/'를 입력하면 블록을 추가할 수 있습니다"),
       uploadFile: (file) => uploadBodyFile(pid, '_attachments/task-' + t.id, file),
       save: async (md) => {
         t.description = md; dirty = true;
@@ -416,7 +417,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     sec.append(list);
 
     // 인라인 추가
-    const addInput = el('input', { type: 'text', class: 'pjv-tm-sub-add', placeholder: '＋ 하위 태스크 추가 후 Enter', maxlength: '200' });
+    const addInput = el('input', { type: 'text', class: 'pjv-tm-sub-add', enterkeyhint: 'done', placeholder: touchText('＋ 하위 태스크 추가', '＋ 하위 태스크를 적고 Enter'), maxlength: '200' });
     let subBusy = false;
     const subCommit = async () => {
       const name = addInput.value.trim();

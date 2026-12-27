@@ -14,6 +14,7 @@
 import { api, apiUrl, currentWorkspace, el, secretInput, toast, TOKEN_KEY } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { icon } from './icons.js';
+import { touchOnly } from '../lib/touch-only.js';
 
 // ── 서버 모양 ────────────────────────────────────────────────────────────────
 interface Cat { key: string; name: string | null; count: number; archived: number; restricted: number }
@@ -379,7 +380,7 @@ function startView(onPlan: (b: Batch, p: Plan, t: Array<{ key: string; name: str
   const pw = secretInput({ placeholder: '내보낼 때 정한 비밀번호', 'aria-label': '파일 비밀번호' });
   const pwGo = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '열기' });
   const pwRow = el('div', { class: 'v2xfer-pw', hidden: true }, pw, pwGo);
-  const drop = el('div', { class: 'v2xfer-drop' }, el('span', { class: 'v2xfer-drop-ic' }, icon('upload')), el('span', { text: '여기에 파일을 끌어다 놓아도 됩니다.' }));
+  const drop = el('div', { class: 'v2xfer-drop', hidden: touchOnly() }, el('span', { class: 'v2xfer-drop-ic' }, icon('upload')), el('span', { text: '여기에 파일을 끌어다 놓아도 됩니다.' }));
   let current: File | null = null;
 
   const upload = async (file: File, password?: string): Promise<void> => {

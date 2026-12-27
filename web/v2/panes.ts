@@ -74,6 +74,7 @@ import { openProjectSharePopover, projAccessTag, setAccessConfig } from '../proj
 import { editHold } from '../lib/edit-hold.js';   // #3870 — 이름 칸이 열린 동안 문패를 다시 그리지 않는다
 import { appGlyphName, glyphAt } from '../lib/icon-paths.js';
 import { applyHeadH, headGrip, savedHeadH } from './head-grip.js';   // #5319 — 머리 줄 높이(세션 큰 머리 · 곁칸 독 줄이 같이 읽는 --pn-bighead-h)   // #4233 «프로젝트» 부품 그림을 그 자리 크기에 맞춘다(13px 이하 = 작은 과녁)
+import { touchText } from '../lib/touch-only.js';
 
 export interface PanesOpts {
   data: () => V2Data;
@@ -1746,7 +1747,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     }
     thawAll();
     saveLayout(); paintAll();
-    if (keys.length > 1) toast(`탭 ${keys.length}개를 닫았습니다. 탭 줄을 우클릭해 [닫은 탭 다시 열기]로 되살릴 수 있습니다.`);
+    if (keys.length > 1) toast(`탭 ${keys.length}개를 닫았습니다. 탭 줄을 ${touchText('길게 눌러', '우클릭해')} [닫은 탭 다시 열기]로 되살릴 수 있습니다.`);
   }
   /** [닫은 탭 다시 열기] — 가장 최근에 닫은 묶음을 닫기 전 자리에 되살린다. 뷰어는 펴 두었던 파일로 돌아온다.
    *  늘 곁칸으로 — 아래 칸에서 닫은 탭은 곁칸 맨 끝에 선다(아래 칸은 새 탭을 받지 않는다 · lib/pane-tabs landZone). */
@@ -1846,7 +1847,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const nm = tabName(key);
     const head = nm === d.name || tabNum(key) > 1 && !tabTitles.get(key) ? `${nm} — ${d.hint}` : nm;
     return isPinned(key) ? `${head}
-(고정한 탭입니다. 우클릭해 고정을 해제할 수 있습니다)` : head;
+(고정한 탭입니다. ${touchText('길게 눌러', '우클릭해')} 고정을 해제할 수 있습니다)` : head;
   }
   function tabEl(zone: Zone, key: TabKey, on: boolean): HTMLElement {
     const nm = tabName(key);
@@ -2103,7 +2104,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); openFromBlank('web', input.value.trim()); } });
       page.append(face,
         el('b', { class: 'pn-blank-t', text: '열린 웹 탭이 없습니다' }),
-        el('p', { class: 'pn-fine', text: '주소를 입력하고 Enter를 누르면 새 탭으로 열립니다. AI가 웹을 쓰면 그 탭도 여기에 보입니다.' }),
+        el('p', { class: 'pn-fine', text: '주소를 입력하고 [열기]를 누르면 새 탭으로 열립니다. AI가 웹을 쓰면 그 탭도 여기에 보입니다.' }),
         el('div', { class: 'pn-blank-row' }, input,
           el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '열기', onclick: () => openFromBlank('web', input.value.trim()) })));
       return page;
@@ -2706,7 +2707,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       recordClosed(keys);                                 // [닫은 탭 다시 열기] 로 한꺼번에 돌아온다(탭 줄의 한꺼번에 닫기와 같다)
       for (const k of keys) dropTab(zoneOf(k) || 'side', k, { paint: false });
       thawAll(); saveLayout(); paintAll();
-      if (keys.length > 1) toast(`${partDef(type as PartType).name} ${keys.length}개를 닫았습니다. 탭 줄을 우클릭해 [닫은 탭 다시 열기]로 되살릴 수 있습니다.`);
+      if (keys.length > 1) toast(`${partDef(type as PartType).name} ${keys.length}개를 닫았습니다. 탭 줄을 ${touchText('길게 눌러', '우클릭해')} [닫은 탭 다시 열기]로 되살릴 수 있습니다.`);
     },
     curSession: () => curSession(),
     //  [더보기]의 «이 세션에 붙이기» — [＋] 앱 서랍과 같은 길(attachApp).

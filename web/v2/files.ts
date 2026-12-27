@@ -21,6 +21,7 @@ import { buildFilePreview } from '../lib/file-preview.js';
 import { copyFileLink, fileLinkUrl, shareLinkIcon } from '../lib/sharelink.js';
 import { authDownload } from '../projects/files-upload.js';
 import { fmtSize } from '../projects/files-format.js';
+import { touchText } from '../lib/touch-only.js';
 
 export interface FilesOpts {
   sessionId: string;
@@ -137,7 +138,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
           shareRel ? act(shareLinkIcon(), '링크 복사', () => { void copyFileLink(shareRoot as string, shareRel, isDir ? 'dir' : 'file'); }) : null,
           !isDir ? act('⬇', '다운로드', () => { void download(childPath, it.name); }) : null)));
     }
-    listEl.replaceChildren(...(rows.length ? rows : [el('p', { class: 'v2-empty', text: '이 폴더는 비어 있어요. 파일을 끌어다 놓거나 [⬆] 로 올릴 수 있어요.' })]));
+    listEl.replaceChildren(...(rows.length ? rows : [el('p', { class: 'v2-empty', text: touchText('이 폴더는 비어 있어요. [⬆]를 눌러 파일을 올리세요.', '이 폴더는 비어 있어요. 파일을 끌어다 놓거나 [⬆]를 눌러 올리세요.') })]));
   }
   function act(label: string | Node, title: string, onClick: () => void): HTMLElement {
     return el('button', { class: 'fx-act', type: 'button', title, 'aria-label': title, onclick: onClick }, label as any);

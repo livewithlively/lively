@@ -26,6 +26,7 @@ import { CTX_TAB } from './lib/ctx-names.js';   // #4233 앱 · 탭 이름은 �
 import { LIV_ROW, livIcon, livMark, livSum, madeBy } from './liv-mark.js';   // #4135 «리브가 세팅한 것» 공통 표시
 import { countLiv } from './lib/liv-mark.js';
 import { type RunsByMachine, collectorLast, fetchRecentRuns, historyBox, issueInline, machineRuns } from './context-machine-runs.js';   // #4135 행 안의 최근 실행
+import { touchText } from './lib/touch-only.js';
 
 let editingId: number | null = null;
 let creatingPreset: string | null = null;   // 프리셋을 고른 뒤 생성 폼
@@ -153,7 +154,7 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
 // ── '내 컴퓨터' 행(#1881 L5) — 로컬 업로드가 자료로 쌓이는 현황. 만들 것도 켤 것도 없다. ──
 //  숫자 셋: 자료 n건(source_list kind=local_file total) · 마지막 접수 · 읽지 않은 폴더(local 채널 중 미증류 남은 것).
 async function localRow() {
-  let meta = '파일이나 폴더를 자료 칸·세션 입력창에 끌어다 놓으면 그대로 자료가 됩니다.';
+  let meta = touchText('자료 칸의 [＋ 올리기]로 올린 파일도 자료가 됩니다.', '파일이나 폴더를 자료 칸이나 세션 입력창에 끌어다 놓아도 자료가 됩니다.');
   let folders = '';
   try {
     const [src, ch] = await Promise.all([

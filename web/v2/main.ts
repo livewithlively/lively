@@ -120,6 +120,7 @@ import { NO_PROJECT_NAME, isSpentLoginSess, isCollectSessRow, isHelperSessRow } 
 import { helperRoute, isHelperSession, setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
 import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
 import { isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, placeLivWork, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
+import { touchText } from '../lib/touch-only.js';
 
 // 팝아웃 창(#1744) — 세션 화면 [⋯ ▸ 새 창]이 `?solo=1` 로 여는 같은 앱. **좌측(과 탭 줄)만 없다**:
 //  가운데(터미널·대화)와 우패널은 본 화면과 한 코드다. 실험장으로 갈아타도 이 창은 그대로 서야 한다.
@@ -563,7 +564,7 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
   const liv = l.app === 'slack_agent';
   const back = location.pathname + (liv ? '#/' : '#/connect/' + encodeURIComponent(l.app));
   const blocked = el('p', { class: 'v2-relay-blocked', hidden: true,
-    text: '브라우저가 이 창을 자동으로 닫지 못했어요. 탭의 ✕ 를 누르거나 ⌘W(윈도우는 Ctrl+W)로 닫아 주세요.' });
+    text: touchText('이 창을 자동으로 닫지 못했어요. 직접 닫아 주세요.', '이 창을 자동으로 닫지 못했어요. 탭의 닫기 단추나 ⌘W(윈도우는 Ctrl+W)를 눌러 닫아 주세요.') });
   //  팀 온보딩이어도 리브 설치(#6668)는 슬랙에서 첫 인사를 확인하면 끝이라 돌아갈 앱 화면이 없다 — 그때는 [이 창 닫기] 가 첫 단추다.
   const goApp = team && !liv ? appOpenLink(document) : null;
   const closeBtn = el('button', { type: 'button', class: `btn ${goApp ? '' : 'btn-primary '}v2-relay-close`, text: '이 창 닫기' }) as HTMLButtonElement;

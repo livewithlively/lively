@@ -16,6 +16,7 @@ import { viewersOf, type Viewer } from './presence.js';
 import { inviteAdded, inviteDirty, shareEnterAction } from '../lib/share-enter.js';   // #3870 — 빈 칸 ↵ = 초대
 import { leaveInvitedSession } from '../session-actions.js';   // #3870 — 초대받은 사람만 나간다
 import { sessionInviteProjectNote, sessionInviteProjectToast, type AccessConfig } from '../lib/proj-access.js';   // #5598 — 세션에 초대하면 프로젝트에도 초대된다
+import { touchOnly, touchText } from '../lib/touch-only.js';
 
 interface ShareSess {
   id: string;
@@ -121,10 +122,10 @@ export function openSharePopover(anchor: HTMLElement, s: ShareSess, onSaved?: (i
     const paintAct = (): void => {
       const toSave = enterNow() === 'save';
       save.replaceChildren(el('span', { text: inviteAdded(s.invites, chosen).length ? '초대' : '저장' }),
-        ...(toSave ? [el('span', { class: 'pn-share-kbd pn-share-kbd--btn', 'aria-hidden': 'true', text: '↵' })] : []));   // replaceChildren 은 null 을 글자 «null» 로 붙인다 — 없는 조각은 넘기지 않는다
+        ...(toSave && !touchOnly() ? [el('span', { class: 'pn-share-kbd pn-share-kbd--btn', 'aria-hidden': 'true', text: '↵' })] : []));   // replaceChildren 은 null 을 글자 «null» 로 붙인다 — 없는 조각은 넘기지 않는다
       save.disabled = saving || !dirty();   // 저장 중엔 꺼 둔다 — 그 사이 타이핑이 단추를 다시 켜 두 번째 요청이 나가지 않게(격리 리뷰)
       hint.textContent = toSave
-        ? (inviteAdded(s.invites, chosen).length ? 'Enter를 한 번 더 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.' : 'Enter를 누르면 저장합니다.')
+        ? (inviteAdded(s.invites, chosen).length ? touchText('[초대]를 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.', 'Enter를 한 번 더 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.') : touchText('[저장]을 누르면 저장합니다.', 'Enter를 누르면 저장합니다.'))
         : '';
       hint.hidden = !toSave;
     };

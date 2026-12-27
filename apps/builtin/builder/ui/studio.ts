@@ -26,7 +26,7 @@ import {
   versionNote,
 } from '@lively/shell';
 import {
-  appGlassIcon, appGlyphName, builtinAppIcon, darkPair, el, growText, hexToHsv, type Hsv, hsvToHex, icon, iconPath, normHex, spin12, toast, tooLight,
+  appGlassIcon, appGlyphName, builtinAppIcon, darkPair, el, growText, hexToHsv, type Hsv, hsvToHex, icon, iconPath, normHex, spin12, toast, tooLight, touchText,
 } from '@lively/ui';
 import {
   assistantTexts, CARD_ROWS, type CardExtra, cardText, checkBrief, copyBrief, copyId, DRAFT_STEPS, draftBrief, editBrief, emptyCard, fixBrief, freshApps,
@@ -1299,7 +1299,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
     const list = el('div', { class: 'v2-studio-tray-list' }, el('div', { class: 'v2-studio-tray-row all' }, el('span', { class: 'w', text: '앱 전체' }), g), ...rows);   // 앱 전체 칸은 머리 바로 아래(원준 2026-10-15)
     tray.replaceChildren(el('div', { class: 'v2-studio-tray-h' }, el('b', { text: '코멘트' + (cmCount() ? ' · ' + cmCount() + '건' : '') }), el('span', { class: 'v2-studio-sp' }), el('small', { text: S.pins.length ? '실제 화면에서 번호를 누르면 그 자리를 보여줘요.' : '실제 화면에서 선택, 핀, 영역으로 코멘트를 남기면 여기 모여요. 앱 전체에 주는 코멘트는 바로 적어도 돼요.' })),
       list,
-      el('div', { class: 'v2-studio-tray-f' }, el('small', { text: 'Enter 완료, Shift+Enter 줄바꿈' }), el('span', { class: 'v2-studio-sp' }),
+      el('div', { class: 'v2-studio-tray-f' }, el('small', { text: touchText('', 'Enter로 마치기, Shift+Enter로 줄 바꾸기') }), el('span', { class: 'v2-studio-sp' }),
         el('button', { class: 'v2-studio-now-pri v2-studio-fix-in', type: 'button', onclick: () => { void sendFix(); } })));
     syncFixIn();
     list.scrollTop = keepScroll;

@@ -19,6 +19,7 @@ import { el } from '../lib/dom.js';
 import { icon as lineIcon } from './icons.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 단추로 연 메뉴만 누른 자리에서 자라난다
 import { PHONE_MQ } from '../lib/phone-layout.js';
+import { touchText } from '../lib/touch-only.js';
 
 export interface CtxRow {
   label: string;
@@ -425,7 +426,7 @@ export function showCtxMenu(x: number, y: number, rows: CtxRow[], opts: CtxOpts 
 export async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; }
   catch (_) {
-    try { window.prompt('복사할 글이에요. ⌘C(Ctrl+C)로 복사하세요:', text); } catch (__) { /* noop */ }
+    try { window.prompt(touchText('복사할 글이에요. 길게 눌러 복사하세요:', '복사할 글이에요. ⌘C(Ctrl+C)로 복사하세요:'), text); } catch (__) { /* noop */ }
     return false;
   }
 }

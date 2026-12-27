@@ -6,6 +6,7 @@ import { api, el, toast } from '../core.js';
 import { pjvPopover } from '../projects/popover.js';
 import { debounce } from '../projects/files.js';
 import { pjvStatusIconStd, pjvStatusMeta } from '../projects/status.js';
+import { touchText } from '../lib/touch-only.js';
 
 const PJV_LINK_TYPE = {
   blocking:   { label: '막고 있음',  short: 'blocking' },
@@ -87,7 +88,7 @@ function pjvtmChecklists(d, t, members, refresh) {
         el('button', { class: 'pjv-tm-cl-x', type: 'button', title: '항목 삭제', text: '✕',
           onclick: async () => { try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'delete_item', item_id: it.id }) }); refresh(); } catch (e) { toast('실패 — ' + e.message, true); } } })));
     }
-    const itemIn = el('input', { type: 'text', class: 'pjv-tm-cl-add', placeholder: '＋ 항목 추가 후 Enter', maxlength: '200' });
+    const itemIn = el('input', { type: 'text', class: 'pjv-tm-cl-add', enterkeyhint: 'done', placeholder: touchText('＋ 항목 추가', '＋ 항목을 적고 Enter'), maxlength: '200' });
     // Enter 로 연속 추가 — 전체 새로고침 대신 항목을 낙관적으로 붙이고 입력 포커스를 유지(커서가 안 사라짐).
     itemIn.addEventListener('keydown', async (e) => {
       if (e.key !== 'Enter') return;

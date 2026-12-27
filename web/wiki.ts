@@ -16,6 +16,7 @@ import { openWikiPeek, reanchorWikiPeek, renderWikiDraft, setWikiPeekList } from
 import { renderCategorySurface } from './wiki-category.js';
 import { reviewQueuePanel } from './review.js';   // #837 검토 큐 — 관리탭에서 이관(지식의 대기열이니 집은 WIKI)
 import { renderClassificationReview } from './classifications.js';   // #1102 분류 검토 대기 — 분류기 제안 확정/재분류/반려
+import { touchText } from './lib/touch-only.js';
 
 // ── 라우터 진입 — sub ∈ { ''|new|pinned|sources|review|기타(구 URL — 무시) } ──
 async function renderWiki(view, sub, params) {
@@ -149,7 +150,7 @@ async function renderFilterList(box: HTMLElement, ctx: any) {
   const uncat = f.category === KN_UNCAT && !f.indexed;
   const title = f.indexed ? '인덱스' : (f.q ? '검색' : uncat ? '미분류' : '전체 지식');
   const hint = f.indexed ? '매 대화 첫머리에 항상 깔리는 핀 문서'
-    : (f.q ? '제목·본문 일치(정확 검색) — 의미로 찾으려면 ⌘K'
+    : (f.q ? touchText('제목과 본문에서 같은 글자를 찾았습니다. 비슷한 뜻도 찾으려면 위쪽 검색을 쓰세요', '제목과 본문에서 같은 글자를 찾았습니다. 비슷한 뜻도 찾으려면 ⌘K를 누르세요')
       : uncat ? '카테고리가 없어 소환(recall)에 안 잡히는 지식 — 문서를 열어 분류를 지정하세요' : '');
   const cat = f.category ? ctx.findCat(f.category) : null;
   const names = entries.map((e) => e.name);
@@ -171,7 +172,7 @@ async function renderFilterList(box: HTMLElement, ctx: any) {
   const body = el('div', { class: 'wk-board-body' });
   const cols = wkDocCols({ category: !cat || uncat, catName: (e) => e.category_name || '' });
   if (!entries.length) {
-    body.append(wkEmpty(f.q ? '일치하는 문서가 없어요 — ⌘K 의미검색으로 시도해 보세요.' : '문서가 없습니다.'));
+    body.append(wkEmpty(f.q ? touchText('일치하는 문서가 없습니다. 위쪽 검색에서 비슷한 뜻으로 찾아보세요.', '일치하는 문서가 없습니다. ⌘K를 눌러 비슷한 뜻으로 찾아보세요.') : '문서가 없습니다.'));
   } else if (f.q) {
     body.append(wkTableGroup('검색 결과', entries, { cols, open: openDoc, count: entries.length }));
   } else {

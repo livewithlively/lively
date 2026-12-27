@@ -208,7 +208,7 @@ function projectTimelineSection(id, members, base) {
     el('div', { class: 'card-head' }, el('h3', { text: '작업 타임라인' })),
     el('p', { class: 'proj-tl-note' },
       el('span', { class: 'proj-tl-note-ic', text: 'ⓘ' }),
-      el('span', {}, '여기엔 ', el('b', { text: '이 프로젝트에 연결된 작업' }),
+      el('span', {}, el('b', { text: '이 프로젝트에 연결된 작업' }),
         '이 여기에 표시됩니다. 이 프로젝트의 터미널 세션에서 AI와 함께 진행했거나, 이 프로젝트로 직접 기록한 작업입니다. 다른 프로젝트의 작업은 나오지 않습니다. ',
         el('b', { text: '확실하게 진행이 된 일을 위주로' }),
         ' 프로젝트 진행의 큰 맥락을 확인하는 용도로 사용해주세요.')),

@@ -143,7 +143,7 @@ export function draftTipFor(p: AccessLike | null | undefined): string {
 export function sessionInviteProjectNote(p: (AccessLike & { name?: string | null }) | null | undefined, cfg: AccessConfig = ACCESS_CONFIG_DEFAULT): string | null {
   if (!p || !cfg.enforced || !isPrivateProj(p)) return null;
   const nm = String(p.name ?? '').replace(/\s+/g, ' ').trim();
-  return `초대한 사람은 이 세션이 속한 프로젝트${nm ? ` «${nm}»` : ''}도 함께 볼 수 있습니다. 본문, 태스크, 파일까지 볼 수 있고, 프로젝트의 다른 세션은 따로 초대해야 볼 수 있습니다.`;
+  return `초대한 사람은 이 세션이 속한 프로젝트${nm ? ` "${nm}"` : ''}도 함께 볼 수 있습니다. 본문, 태스크, 파일까지 볼 수 있고, 프로젝트의 다른 세션은 따로 초대해야 볼 수 있습니다.`;
 }
 
 /** 프로젝트를 아직 모르는 자리(새 세션 — 프로젝트가 함께 생긴다)에서 하는 같은 말. */

@@ -15,6 +15,7 @@ import {
   type AccessConfig, type AccessLike,
 } from '../lib/proj-access.js';
 import { inviteAdded, inviteDirty, shareEnterAction } from '../lib/share-enter.js';
+import { touchOnly, touchText } from '../lib/touch-only.js';
 
 // ── 워크스페이스 설정(새 프로젝트 공개 방식 · 축 켜짐) ──────────────────────────────
 //  프로젝트 목록 응답이 access 를 함께 준다(src/capabilities/projects-v6.ts) — 목록을 받는 자리가 setAccessConfig 로 넣는다.
@@ -214,10 +215,10 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
     const paintAct = (): void => {
       const toSave = enterNow() === 'save';
       save.replaceChildren(el('span', { text: inviteAdded(invited, chosen).length ? '초대' : '저장' }),
-        ...(toSave ? [el('span', { class: 'pn-share-kbd pn-share-kbd--btn', 'aria-hidden': 'true', text: '↵' })] : []));   // replaceChildren 은 null 을 글자 «null» 로 붙인다 — 없는 조각은 넘기지 않는다
+        ...(toSave && !touchOnly() ? [el('span', { class: 'pn-share-kbd pn-share-kbd--btn', 'aria-hidden': 'true', text: '↵' })] : []));   // replaceChildren 은 null 을 글자 «null» 로 붙인다 — 없는 조각은 넘기지 않는다
       save.disabled = saving || !dirty();
       hint.textContent = toSave
-        ? (inviteAdded(invited, chosen).length ? 'Enter를 한 번 더 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.' : '↵ 를 누르면 저장합니다.')
+        ? (inviteAdded(invited, chosen).length ? touchText('[초대]를 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.', 'Enter를 한 번 더 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.') : touchText('[저장]을 누르면 저장합니다.', 'Enter를 누르면 저장합니다.'))
         : '';
       hint.hidden = !toSave;
     };

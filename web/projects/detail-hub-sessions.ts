@@ -64,7 +64,7 @@ export const fillSessions: Fill = (ctx, f, body, foot, sub, acts) => {
     const attachTo = async (s: any, t: any): Promise<void> => {
       try {
         await api(o.base + pid + '/sessions/' + encodeURIComponent(s.id) + '/task', { method: 'POST', body: JSON.stringify({ taskId: t.id }) });
-        toast('«' + (t.name || t.id) + '에 연결했습니다. 태스크가 진행 중으로 바뀝니다');
+        toast('"' + (t.name || t.id) + '" 태스크에 연결했습니다. 태스크가 진행 중으로 바뀝니다');
         o.reload();
       } catch (err: any) { toast('연결하지 못했습니다. ' + (err && err.message || err), true); }
     };
@@ -102,7 +102,7 @@ export const fillSessions: Fill = (ctx, f, body, foot, sub, acts) => {
               ev.stopPropagation(); close();
               try {
                 await api(o.base + pid + '/sessions/' + encodeURIComponent(s.id) + '/task', { method: 'POST', body: JSON.stringify({ taskId: t.id }) });
-                toast('«' + (t.name || t.id) + '에 연결했습니다. 태스크가 진행 중으로 바뀝니다');
+                toast('"' + (t.name || t.id) + '" 태스크에 연결했습니다. 태스크가 진행 중으로 바뀝니다');
                 o.reload();   // tasks[].sessions 가 바뀐다 — 상세 전체 재조회(태스크 위젯 칩도 같이 바뀐다)
               } catch (err: any) { toast('연결하지 못했습니다. ' + (err && err.message || err), true); }
             } })));

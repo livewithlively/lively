@@ -16,6 +16,7 @@ import { pjvCustomColsSection, pjvDefaultColsSection } from './columns.js';
 import { pjvApplyView, pjvBoardMineOnly, pjvBoardView, pjvClosedView, pjvDefaultView, pjvExitAreaMode, pjvKeepScopeOnCollapse, pjvOwnSideAllowed, pjvPersistSideOpen, pjvProjClosedView, pjvSavedView, pjvScopeIsFolder, pjvSidebarSel } from './state.js';
 import { pjvTlClearTasks } from './timeline.js';   // #1313 R33 — 타임라인 캐시는 timeline.ts 소유(적출 완료). 배럴 우회 = 역방향 엣지 아님
 import { pjvMeMode } from './filters-state.js';
+import { touchText } from '../lib/touch-only.js';
 
 // ── 'Me mode' 팝오버(#1067) — 내 아바타를 누르면 뜬다. ClickUp 은 Comments/Subtasks/Checklists 지만
 //  우리 보드의 단위는 프로젝트와 태스크라 그 둘로 옮겼다(없는 개념을 흉내내면 눌러도 아무 일이 안 생긴다).
@@ -154,7 +155,7 @@ function pjvBoardSettingsPopover(anchor, ctx) {
   };
   mkMode('status', '그룹으로 나누기', '툴바의 그룹 기준(기본: 상태)으로');
   mkMode('list', '리스트로 나누기', '리스트마다 박스 하나로');
-  mkMode('kanban', '칸반 보드', '상태별 컬럼에 카드로 (드래그로 상태 변경)');
+  mkMode('kanban', '칸반 보드', touchText('상태마다 카드로 나눠 보기', '상태마다 카드로 나눠 보기(카드를 끌어 상태 변경)'));
   // 개요 — 폴더/스페이스에서 하위 폴더·리스트를 요약 카드로. 예전 폴더 기본 뷰(#1067 에서 기본 자리는 리스트 박스에 내줌).
   if (pjvScopeIsFolder(pjvSidebarSel.key)) mkMode('overview', '개요', '하위 폴더·리스트를 요약 카드로');
   syncs.forEach((s) => s());

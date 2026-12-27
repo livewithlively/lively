@@ -13,6 +13,7 @@ import { btnOf, errBox, fitHeight, ibtnOf, ico, leftPanel, paneHead, sessionLink
 // #1850 완전 삭제 — 확인창·실행·토스트는 session-actions 의 단일 정의를 쓴다(#1582 규약: 같은 동작은 한 정의).
 import { confirmSessionTrash, eulReul, sessionTrashOp } from './session-actions.js';
 import { isTrySessionRow } from './lib/builder-flow.js';   // #4632 앱빌더 시험 세션은 세우지 않는다
+import { touchText } from './lib/touch-only.js';
 
 interface SessRow {
   node_id: string; session_id: string; harness: string | null; title: string | null;
@@ -152,9 +153,9 @@ export async function openProjectSessionsModal(projectId: number | string, proje
 // 터미널 탭 '내 세션 기록' — 소유자=나인 세션만(/sessions 는 서버에서 owner=요청자로 스코프됨).
 export async function openMySessionsModal(): Promise<void> {
   return openSessionsModal('내 세션 기록',
-    '어느 환경/멤버 노드에서 만들었든 중앙에 기록된 내 세션들. 클릭하면 대화를 이어봅니다.',
+    '중앙에 기록된 내 세션입니다. 누르면 대화를 볼 수 있습니다.',
     '/api/ui/v6/sessions',
-    '중앙에 기록된 내 세션이 없습니다. [관리]의 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.');
+    touchText('중앙에 기록된 내 세션이 없습니다. 컴퓨터의 [관리]에서 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.', '중앙에 기록된 내 세션이 없습니다. [관리]의 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.'));
 }
 
 // ── 대화록 페이지(공유 링크) ──
@@ -268,7 +269,7 @@ export async function resumeSessionRecord(sid: string, node: string, btn?: HTMLB
     //  #6123 — 그 대화는 이미 그 컴퓨터의 라이블리 세션에서 돈다(서버 mode=open) — 새로 띄우지 않고 그 세션으로 간다.
     if (r?.mode === 'open' && r?.open?.id) {
       const liveId = String(r.open.id);
-      toast(`이 대화는 이미 ${r.open.label ? `«${String(r.open.label)}» ` : ''}세션에서 실행 중입니다. 그 세션을 열었습니다.`);
+      toast(`이 대화는 이미 ${r.open.label ? `${String(r.open.label)} ` : ''}세션에서 실행 중입니다. 그 세션을 열었습니다.`);
       if (EMBEDDED) requestOpenRoute('#/s/' + encodeURIComponent(liveId), true);
       else location.hash = '#/s/' + encodeURIComponent(liveId);
       if (btn) { btn.disabled = false; setBtnLabel(btn, orig || '이어 질문하기'); }

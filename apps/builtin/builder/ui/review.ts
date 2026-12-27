@@ -13,7 +13,7 @@
 //  상태(짚은 곳 · 앱 전체 의견 · 판 · 기다림)는 부르는 쪽(앱빌더 만들기 화면)이 쥔다 — 이 층은 보여 주고 받아 적고(onChange) 단추를 전할 뿐(onSend · onLike · onBack).
 //  떠나면(다른 주소로 · 「‹ 앱빌더」 · 부르는 쪽이 close) 층과 막대를 걷는다. 한 번에 하나만 뜬다.
 import { ensureReviewProbe, markReviewProbe, verName } from '@lively/shell';
-import { el, fitGrow, growText } from '@lively/ui';
+import { el, fitGrow, growText, touchText } from '@lively/ui';
 import { type HitRes, readHitRes, scrollPx, type StudioPin, unsent, whereText } from './flow.js';
 
 export type ReviewTool = 'try' | 'pick' | 'pin' | 'box';
@@ -330,7 +330,7 @@ export function openReview(host: ReviewHost): ReviewApi {
       ta,
       el('div', { class: 'act' },
         el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '취소', title: '이 자리 코멘트를 지워요', onclick: () => removePin(p) }),
-        el('small', { class: 'v2-studio-pop-key', text: 'Shift+Enter 줄바꿈' }),
+        el('small', { class: 'v2-studio-pop-key', text: touchText('', 'Shift+Enter로 줄 바꾸기') }),
         el('span', { class: 'v2-studio-sp' }), el('button', { type: 'button', class: 'v2-studio-now-pri', text: '완료', onclick: () => closePop() })));
     pp.addEventListener('pointerdown', (e) => e.stopPropagation());
     pop = pp; placePop(); layer.append(pp); fitGrow(ta); ta.focus();
@@ -380,7 +380,7 @@ export function openReview(host: ReviewHost): ReviewApi {
         el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '접기', onclick: () => closeTray() })),
       //  앱 전체 의견 칸은 머리 바로 아래 — 짚은 자리 줄들보다 위(원준 2026-10-15 «텍스트 박스 위치가 그 윗줄에 보낼 의견 아래에»)
       list,
-      el('div', { class: 'v2-studio-tray-f' }, el('small', { text: 'Enter 완료, Shift+Enter 줄바꿈' }), el('span', { class: 'v2-studio-sp' }), traySend)];
+      el('div', { class: 'v2-studio-tray-f' }, el('small', { text: touchText('', 'Enter로 마치기, Shift+Enter로 줄 바꾸기') }), el('span', { class: 'v2-studio-sp' }), traySend)];
     //  이미 열려 있으면 그 상자를 그대로 두고 속만 간다 — 세션 위젯 꼴의 고정 자리(--fixed · 위치)가 남는다.
     if (tray) tray.replaceChildren(...kids);
     else {

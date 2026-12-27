@@ -16,6 +16,7 @@ import { createBlockEditor } from '../block-editor.js';
 import { pjvtmComposerToolbar } from '../taskmodal/composer.js';
 import { authUpload } from './files.js';
 import { pjvPopover } from './popover.js';
+import { touchText } from '../lib/touch-only.js';
 
 // ── 본문 섹션 — 태스크 위, 다른 섹션(공유 폴더·터미널 세션·작업 타임라인)과 동일 위계·디자인(.card + .card-head). ──
 //  마크다운 렌더 + 본문 클릭/✎ 편집 버튼으로 그 자리 편집(Enter 저장·Shift+Enter 줄바꿈·Esc 취소). 길면 접힘+Expand.
@@ -102,7 +103,7 @@ function projectBodySection(id, p, reload, onWide?) {
   // #730 노션형 블록 에디터로 통일 — 슬래시(/) 명령·블록 드래그·선택 툴바·이미지 붙여넣기/드롭. 항시 편집(자동저장).
   const bodyEd = mountBodyEditor({
     initial: p.description || '',
-    placeholder: '본문을 입력하세요.  ‘/’ 로 블록 삽입 · 이미지 붙여넣기/드롭 · 드래그로 정렬',
+    placeholder: touchText('본문을 입력하세요', "본문을 입력하세요. '/'를 입력하면 블록을 추가할 수 있습니다"),
     uploadFile: (file) => uploadBodyFile(id, '_attachments/project-' + id, file),
     save: async (md) => { await api('/api/ui/v6/projects/' + id, { method: 'POST', body: JSON.stringify({ description: md || null }) }); p.description = md; },
   });
@@ -200,7 +201,7 @@ function projectCommentsSection(id, members) {
   card.append(
     el('div', { class: 'card-head pjv-cmt-sec-head' },
       el('h3', {}, el('span', { text: '코멘트' }), countEl, unreadBadge),
-      el('span', { class: 'pjv-cmt-sec-hint', text: '클릭해서 작성 (모두 보기)' })),
+      el('span', { class: 'pjv-cmt-sec-hint', text: '눌러서 작성 (모두 보기)' })),
     strip);
   // 안 읽은 코멘트 강조 — 기기별 마지막 읽음 id(localStorage)보다 새 코멘트(내가 쓴 것 제외)를 안읽음으로. 클릭(드로어 열기)=읽음 처리.
   const cmtMeId = (state.me && (state.me.userId || state.me.email)) || '';

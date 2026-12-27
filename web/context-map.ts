@@ -163,7 +163,7 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
   //  발치 첫 칸 — 미분류 지식이 있으면 그 수(검색에 안 잡히는 것)를, 없으면 조용히 «모두 칸에 들어 있음».
   const fillFoot = fillN ? '미분류 지식 ' + fmt(fillN) + '건' : '모두 카테고리에 들어 있음';
   const stKnow = station({ href: '#/knowledge', go: { section: 'wiki', route: '#/knowledge' }, icon: 'wiki', name: '지식', v: fmt(st.distill?.output), unit: '건',
-    def: '증류를 통과해 남은 것입니다. 카테고리 ' + fmt(d?.taxonomy?.categories ?? st.classify?.categories) + '칸에 정리됩니다', x: knowX,
+    def: '자료에서 정리한 지식입니다. 카테고리 ' + fmt(d?.taxonomy?.categories ?? st.classify?.categories) + '개로 나눕니다', x: knowX,
     foot: fillFoot, lv: lv.distill });
 
   //  #5147(원준 2026-10-30) — 실물은 **이 계정에 연결된 AI 의 로고**다(외부 앱 역이 연결된 앱 로고를 보이는 것과 같은 모양).
@@ -277,7 +277,7 @@ async function loadBlindspot(): Promise<HTMLElement | null> {
     const r: any = await api('/api/ui/org/distillers');
     const n = Number(r?.coverage?.uncovered || 0);
     //  (#5235) 종전 설명은 «이대로 두면 영영 지식이 되지 않습니다» 였는데 #1631 뒤로 사실이 아니다 — 기본 기준으로 나간다.
-    return n > 0 ? el('span', { class: 'cxm-mc-x', title: '맡은 증류 업무가 없는 자료입니다. 자동 실행을 할 때마다 기본 기준으로 지식이 됩니다', text: '사각지대 ' + fmtNum(n) }) : null;
+    return n > 0 ? el('span', { class: 'cxm-mc-x', title: '맡은 증류 업무가 없는 자료입니다. 자동 실행을 할 때마다 기본 기준으로 지식이 됩니다', text: '담당 업무 없는 자료 ' + fmtNum(n) }) : null;
   } catch { return null; }
 }
 // 셸은 이 이름 하나만 부른다.

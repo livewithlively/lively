@@ -12,7 +12,7 @@
 //  CSS 는 agile.css — 모든 이름에 aj- 가 붙는다(h() 가 붙인다). 색은 3판 토큰만.
 /* eslint-disable @typescript-eslint/no-explicit-any, no-var */
 import { api as netApi, deviceStore, loadPeopleAvatars, onPeopleChanged, personDisplayName, personFace, state } from '@lively/shell';
-import { toast as shellToast } from '@lively/ui';
+import { toast as shellToast, touchOnly, touchText } from '@lively/ui';
 import { scrumSlackControls } from './slack-publish.js';
 import {
   C_SIM, KPT_SECS, SIM,
@@ -503,7 +503,7 @@ function ListEditor(o?: any) {
     var gut = o.checkable
       ? h('button', { type: 'button', class: 'gut cb', role: 'checkbox', tabindex: '-1', 'data-menu': 'le', html: ICON.check })
       : h('span', { class: 'gut dot', 'data-menu': 'le' });
-    var ta = h('textarea', { class: 'le-ta', rows: '1', spellcheck: 'false', autocomplete: 'off', 'aria-label': o.label || '' });
+    var ta = h('textarea', { class: 'le-ta', rows: '1', spellcheck: 'false', autocomplete: 'off', enterkeyhint: touchOnly() ? 'done' : null, 'aria-label': o.label || '' });
     row.appendChild(gut); row.appendChild(ta); row.appendChild(h('span', { class: 'tail' }));
     return row;
   }
@@ -1065,7 +1065,7 @@ function buildCompose(day?: any) {
   ctx.carryAll = h('button', { type: 'button', class: 'chip carry-all', hidden: true });
   ctx.review = h('div', { class: 'review', role: 'list', 'aria-label': '직전 영업일에 하기로 한 일' });
   ctx.extra = ListEditor({
-    items: parseItems(pr && pr.extra), levels: 2, label: '직전 영업일에 한 일 추가', placeholder: '한 일을 더 적고 Enter를 누르세요.', rowHint: '적고 Enter',
+    items: parseItems(pr && pr.extra), levels: 2, label: '직전 영업일에 한 일 추가', placeholder: touchText('한 일을 더 적고 [완료]를 누르세요.', '한 일을 더 적고 Enter를 누르세요.'), rowHint: touchText('적고 [완료]를 누르세요', '적고 Enter를 누르세요'),
     onChange: function (ed) { saveScrum(pd, { extra: ed.dump() }); renderSoon(); renderPreview(ctx); },
     onRoute: function (lines) { return route(ctx, lines); }
   });
@@ -1073,7 +1073,7 @@ function buildCompose(day?: any) {
   // ② 오늘 할 일
   var planName = ctx.planName = ctx.word + ' 할 일';
   ctx.plan = ListEditor({
-    items: parseItems(r && r.plan), checkable: true, levels: 2, label: planName, placeholder: planName + '을 적고 Enter를 누르세요.', rowHint: '적고 Enter',
+    items: parseItems(r && r.plan), checkable: true, levels: 2, label: planName, placeholder: planName + touchText('을 적고 [완료]를 누르세요.', '을 적고 Enter를 누르세요.'), rowHint: touchText('적고 [완료]를 누르세요', '적고 Enter를 누르세요'),
     onChange: function (ed) { saveScrum(day, { plan: ed.dump() }, true); renderReview(ctx); renderSoon(); },
     onRoute: function (lines) { return route(ctx, lines); },
     extraMenu: planItemMenu,
@@ -1091,7 +1091,7 @@ function buildCompose(day?: any) {
   ctx.pv = h('div', { class: 'pv-t pv-r' });
   ctx.pvd = h('details', { class: 'pv' }, h('summary', null, '슬랙에 올릴 글 미리 보기'), ctx.pv);
   ctx.pvd.addEventListener('toggle', function () { renderPreview(ctx); });
-  ctx.el.appendChild(h('div', { class: 'c-foot' }, ctx.slack.mount('foot', copyButton('copy-foot')), ctx.pvd, h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' },
+  ctx.el.appendChild(h('div', { class: 'c-foot' }, ctx.slack.mount('foot', copyButton('copy-foot')), ctx.pvd, touchOnly() ? null : h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' },
     h('kbd', null, 'Enter'), ' 다음 줄 · ', h('kbd', null, '⇧Enter'), ' 줄 안에서 줄바꿈 · ', h('kbd', null, 'Tab'), ' 세부 항목으로 들여쓰기 · ', h('kbd', null, KM + 'Enter'), ' 끝냄 표시 · ', h('kbd', null, KM + 'Z'), ' 되돌리기 · ', h('kbd', null, KA + '⇧↑↓'), ' 줄 옮기기. 글머리를 우클릭하면 메뉴가 열립니다. 슬랙 스크럼을 통째로 붙여 넣으면 칸에 나눠 담습니다.'))));
   renderReview(ctx);
   ctx.slack.start();
@@ -2035,7 +2035,7 @@ function buildRetroEditor(key: string): any {
   KPT.forEach(function (k: any, idx: number) {
     var sec = k[0];
     ctx.eds[sec] = ListEditor({
-      items: parseItems(r && r[sec]), levels: 2, label: k[1], placeholder: PH[sec][1], rowHint: '적고 Enter · Tab 들여쓰기',
+      items: parseItems(r && r[sec]), levels: 2, label: k[1], placeholder: PH[sec][1], rowHint: touchText('적고 [완료]를 누르세요', '적고 Enter를 누르세요. Tab을 누르면 들여씁니다'),
       onChange: function (ed: any) { var f: any = {}; f[sec] = ed.dump(); saveRetro(key, f); renderSoon(); },
       onRoute: function (lines: any) { return routeRetro(ctx, lines); }
     });
@@ -2043,7 +2043,7 @@ function buildRetroEditor(key: string): any {
   });
   ctx.el.appendChild(row);
   ctx.el.appendChild(h('div', { class: 'c-foot' },
-    h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' }, h('kbd', null, 'Enter'), ' 다음 줄 · ', h('kbd', null, 'Tab'), ' 세부 항목으로 들여쓰기 · ', h('kbd', null, KM + 'Z'), ' 되돌리기. 슬랙의 회고 글(Keep · Problem · Try)을 통째로 붙여 넣으면 칸마다 나눠 담습니다.')),
+    touchOnly() ? null : h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' }, h('kbd', null, 'Enter'), ' 다음 줄 · ', h('kbd', null, 'Tab'), ' 세부 항목으로 들여쓰기 · ', h('kbd', null, KM + 'Z'), ' 되돌리기. 슬랙의 회고 글(Keep · Problem · Try)을 통째로 붙여 넣으면 칸마다 나눠 담습니다.')),
     tipsBox()));
   return ctx;
 }

@@ -28,6 +28,7 @@ import { fillKnowledge } from './detail-hub-knowledge.js';
 import { fillFolder } from './detail-hub-folder.js';
 import { fillTimeline } from './detail-hub-timeline.js';
 import { mountHubNow } from './detail-hub-now.js';
+import { touchText } from '../lib/touch-only.js';
 
 export type { HubOpts, HubSectionFactory, HubTasksListOpts } from './detail-hub-kit.js';
 
@@ -251,7 +252,7 @@ export function mountProjectHub(host: HTMLElement, o: HubOpts): void {
       onclick: () => { const r = setHubScope(pid, scope === 'project' ? 'global' : 'project', layout); layout = r.layout; scope = r.scope; render(); } },
       el('i'), '이 프로젝트에서만');
     return el('div', { class: 'pjh-edbar' }, hubIcon('grid', 15),
-      el('span', {}, el('b', { text: '배치 편집' }), '. 손잡이(⋮⋮)를 끌어 순서를 바꾸고, 오른쪽 아래 모서리를 끌거나 크기 단추를 눌러 크기를 고르세요. 빈칸은 자동으로 채워집니다.'),
+      el('span', {}, el('b', { text: '배치 편집' }), touchText('. 크기 단추를 눌러 크기를 고르세요. 빈칸은 자동으로 채워집니다.', '. 손잡이(⋮⋮)를 끌어 순서를 바꾸고, 오른쪽 아래 모서리를 끌거나 크기 단추를 눌러 크기를 고르세요. 빈칸은 자동으로 채워집니다.')),
       el('span', { class: 'pjh-edbar-r' }, presetBtn, sw,
         btn('기본으로', 'btn-ghost', () => { layout = resetHubLayout(pid, scope); renderGrid(); }),
         btn('완료', 'btn-primary', () => { editing = false; render(); })));

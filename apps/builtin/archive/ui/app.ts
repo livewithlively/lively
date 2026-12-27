@@ -16,7 +16,7 @@ import {
   projName, restoreDismissedSessions, selectPast, sessionNames, sessionTrashOp, sessText, standsInPast, trashProjectsFlow, confirmSessionTrash, eulReul,
   type DismissedSession, type PastPeriod, type PastScope, type PastSessLike, type Proj, type Sess, type V2Data,
 } from '@lively/shell';
-import { el, guard, projIcon, rowCheck as cb, sessDot as dot, sessIcon, toast, when, whenCell, whenMs } from '@lively/ui';
+import { el, guard, projIcon, rowCheck as cb, sessDot as dot, sessIcon, toast, when, whenCell, whenMs, touchText } from '@lively/ui';
 
 const PAGE = 50;
 // 날짜 묶음 — 오늘 · 어제 · 이번 주(7일) · 이전. 긴 목록의 눈금(OS 휴지통과 같은 문법).
@@ -389,7 +389,7 @@ function archivedProjects(tblWrap: HTMLElement, barEl: HTMLElement, countEl: HTM
         el('th', { class: 'c-cb' }, master), el('th', { text: '이름' }), el('th', { text: '세션' }),
         el('th', { text: '보관한 때' }), el('th', {}))),
       body),
-    ...(!vis.length ? [el('p', { class: 'v2-bin-empty', text: '보관한 프로젝트가 없어요. 사이드바의 프로젝트를 오른쪽 클릭해 [보관하기]를 누르면 여기로 옮겨져요.' })] : []));
+    ...(!vis.length ? [el('p', { class: 'v2-bin-empty', text: touchText('보관한 프로젝트가 없어요. 사이드바의 프로젝트를 길게 눌러 [보관하기]를 누르면 여기로 옮겨져요.', '보관한 프로젝트가 없어요. 사이드바의 프로젝트를 오른쪽 클릭해 [보관하기]를 누르면 여기로 옮겨져요.') })] : []));
 
   const picked = vis.filter((p) => ui.sel.has(p.id));
   barEl.replaceChildren(...(picked.length ? [

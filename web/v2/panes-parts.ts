@@ -14,7 +14,7 @@ import { canForceRestore, restorePath } from '../lib/restore-force.js';   // #38
 import { fmtSize } from '../projects/files.js';
 import { authDownload, upDropZone, upFromInput, upSend, upToast, type UpItem } from '../projects/files-upload.js';
 import { confirmDialog } from '../ui-primitives.js';
-import { touchOnly } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다
+import { touchOnly, touchText } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다
 import { mountProjectChat, type ProjectChatHandle } from '../project-chat.js';
 import { hasBrowserSurface } from './browser-surface.js';
 import { remoteWebPart } from './remote-web.js';
@@ -165,7 +165,7 @@ export const PART_DEFS: PartDef[] = [
   { type: 'console', name: '콘솔', icon: 'console', hint: '이 세션에 시키는 일을 돕고, 다른 세션에 갔다 돌아왔을 때 그 사이 생긴 것과 남긴 것을 보여 줍니다.' },
   //  #4882(원준 2026-10-19 «세션 우측의 자료 위젯도 자료 앱에서 나온 위젯인걸로») — 자료 앱(apps.ts APPS 'sources')의 세션 위젯이다.
   //   그림은 그 앱의 이름(src)을 써서 탭 · 독 · 앱 서랍이 런치패드의 자료 앱과 같은 얼굴(폴더 · 자료 색)로 선다. 칸 머리에 그 앱으로 가는 문이 있다(panes-files).
-  { type: 'files', name: '자료', icon: 'src', multi: true, hint: '이 프로젝트의 모든 세션이 참고하는 자료입니다. 파일을 끌어다 놓거나 붙여넣으면 올라갑니다.' },
+  { type: 'files', name: '자료', icon: 'src', multi: true, hint: touchText('이 프로젝트의 모든 세션이 참고하는 자료입니다. [＋ 올리기]를 눌러 파일을 올립니다.', '이 프로젝트의 모든 세션이 참고하는 자료입니다. 파일을 끌어다 놓거나 붙여넣으면 올라갑니다.') },
   // #4088 후속(2026-09-23) — 세션이 만든 파일이 **프로젝트 폴더 밖**(프로젝트 없는 세션·개인 폴더)에 있으면 여기서 본다. 폰의 «자료로 바로 가기»가 이 칸을 연다.
   { type: 'sessfiles', name: '세션 파일', icon: 'sessfiles', hint: '지금 보는 세션의 작업 폴더입니다. 세션이 만든 파일을 보고 내려받을 수 있습니다.' },
   { type: 'knowledge', name: '지식', icon: 'wiki', hint: '세션들이 쓰고 고치는 글입니다. 워크스페이스 전체가 함께 봅니다.' },
@@ -187,7 +187,7 @@ export const PART_DEFS: PartDef[] = [
   { type: 'web', name: '웹', icon: 'web', multi: true, hint: '주소를 입력하면 이 칸에서 그 페이지를 봅니다.' },
   { type: 'preview', name: '미리보기', icon: 'preview', hint: '띄워 둔 화면 목록입니다. 누르면 웹 칸에 그 화면이 실립니다.' },
   // #4135(원준 2026-09-25) — 뷰어는 [+] 로 열지 않는다. 자료 칸에서 파일을 두 번 누르면 **파일마다** 뷰어가 하나씩 뜬다.
-  { type: 'editor', name: '뷰어', icon: 'eye', multi: true, pickable: false, hint: '자료 칸에서 파일을 두 번 누르면 여기에 열립니다. 문서, 그림, PDF, 시안, 영상을 볼 수 있습니다.' },
+  { type: 'editor', name: '뷰어', icon: 'eye', multi: true, pickable: false, hint: touchText('자료 칸에서 파일을 누르면 여기에 열립니다. 문서, 그림, PDF, 시안, 영상을 볼 수 있습니다.', '자료 칸에서 파일을 두 번 누르면 여기에 열립니다. 문서, 그림, PDF, 시안, 영상을 볼 수 있습니다.') },
   //  #4443(원준 10-05) — 탭으로는 더 못 연다(pickable:false). 세션에 앱을 붙이는 일은 [＋] 앱 서랍 · 독 ⊞ 의 «이 세션에 붙이기» 가 한다.
   { type: 'apps', name: '앱', icon: 'apps', pickable: false, hint: '앱을 누르면 지금 세션에 추가되고 사이드바에 그 앱 탭이 생깁니다. AI도 그 앱을 함께 씁니다. 탭을 닫으면 앱만 빠지고 세션은 남습니다.' },
   // #4225 — 이 세션에 붙은 앱. [+] 로 넣지 않는다 — 앱을 붙이면 셸이 세우고 떼면 걷는다(배치에 저장하지 않는 탭, panes.ts DERIVED_TABS).
@@ -1761,7 +1761,7 @@ function viewerPart(ctx: PartCtx): Part {
     const noProject = !(ctx.id > 0);
     showPlain(el('div', { class: 'pn-empty' },
       pnIcon('eye', 'pn-i big'),
-      el('b', { text: '자료 칸에서 파일을 두 번 누르면 여기에 열립니다.' }),
+      el('b', { text: touchText('자료 칸에서 파일을 누르면 여기에 열립니다.', '자료 칸에서 파일을 두 번 누르면 여기에 열립니다.') }),
       el('p', { class: 'pn-fine', text: noProject
         ? '세션이 만든 파일은 [세션 파일] 칸이나 타임라인의 산출물에서 여세요. 거기서 보고 내려받을 수 있습니다.'
         : '파일마다 창이 하나씩 열리고, 먼저 연 파일은 그대로 남습니다. 컴퓨터의 파일을 바로 보려면 [올리기]를 누르세요.' }),

@@ -22,6 +22,7 @@ import { dashInitRowResize } from './resize.js';
 import { dashChips, dashCtl, dashEmpty, dashPopover } from './chrome.js';
 import { projListAddCard, projOpenListFilter, projOpenOvPrefs } from './widget-projects-popovers.js';
 import { dashOpenSessionTab } from './widget-sessions.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 위젯 한 벌의 지역 상태 — 종전 fillProjects 클로저의 let/const 를 그대로 옮겨 담은 것(이름·의미 무변경).
 type ProjCtx = {
@@ -133,7 +134,7 @@ function projInlineAdd(ctx: ProjCtx, listId, countEl?) {
   // 대시보드 프로젝트 행(projRow)은 상태아이콘이 셀 맨앞(체크박스·캐럿 자리 없음) — 추가행도 동일하게 spacer/caret 없이 맞춰 ＋가 상태점과 같은 들여쓰기에 오게(#670).
   const trigger = el('button', { class: 'pjv-addrow-trigger', type: 'button' },
     el('span', { class: 'pjv-addrow-plus', text: '＋' }), el('span', { text: '프로젝트' }));
-  const input = el('input', { type: 'text', class: 'pjv-addrow-input', placeholder: '프로젝트 이름 입력 후 Enter (Esc 취소)', maxlength: '200', spellcheck: 'false', autocomplete: 'off' });
+  const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('프로젝트 이름', '프로젝트 이름을 적고 Enter (취소는 Esc)'), maxlength: '200', spellcheck: 'false', autocomplete: 'off' });
   const collapse = () => { row.classList.remove('editing'); row.replaceChildren(trigger); };
   // Enter / 바깥클릭 → **설정 팝업 없이 바로 생성**(#1130). 프로젝트 탭 추가행(pjvProjAddRow, #1067)과 동일 —
   //  이름만으로 POST /v6/projects 즉시 생성하고, 새 행을 그 자리에 인라인 삽입한 뒤 입력을 열어 둬(keepOpen) 연속 추가한다.

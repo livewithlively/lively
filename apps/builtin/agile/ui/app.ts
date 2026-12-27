@@ -13,7 +13,7 @@
 //  보기 방식은 프로젝트 화면의 뷰(보드 · 표 · 묶어 보기)를 계획 층으로 옮긴 것이다 — 실행 쪽에 붙어 있던 뷰가 정작 필요한 곳은 계획이다(대표 2026-12-07).
 //  디자인은 agile.css(aj-*, 3판 토큰만). 셈과 말(묶기 · 날짜 · 줄 다듬기 · 같은 일 알아보기)은 shared/model.ts 에 두어 화면 없이 잰다(scripts/agile-app.test.mjs).
 import { api, featureOn, peopleFaces, personFace, pickRunNode, runAi, runPrefs, spawnSession, state } from '@lively/shell';   // runAi — #6015 후속, 고른 적 없으면 연결한 AI
-import { el, icon, replaceKids, toast } from '@lively/ui';
+import { el, icon, replaceKids, toast, touchText } from '@lively/ui';
 import { clearStaleNotice, refreshAgile, showAgile, staleNotice, type Tab } from './scrum-retro.js';
 import {
   CYCLE_STATUS_LABEL, DRAFT_LABEL, ITEM_STATUS_LABEL, PRIORITY_LABEL, TRACK_LABEL, VIEWS,
@@ -204,8 +204,8 @@ function boardView(items: PlanItem[], cycle: Cycle): HTMLElement {
         //  [자세히 적기](#6639) — 그 칸의 상태와 지금 주기를 미리 채운 빈 항목 모달. 한 줄 더하기는 그대로 둔다.
         open && (g.key === 'planned' || g.key === 'active') ? el('button', { type: 'button', class: 'aj-mini aj-pl-colnew', title: `${g.label} 칸에 추가할 항목을 자세히 적어요`, onclick: () => openNewItem({ st: g.key }) }, icon('plus'), '자세히 적기') : null),
       el('div', { class: 'aj-pl-list' }, g.items.map((x) => itemCard(x, open)),
-        !g.items.length ? el('p', { class: 'aj-empty aj-pl-colempty' }, g.drop && open ? '여기로 끌어다 놓아요' : '없어요') : null,
-        g.key === 'planned' && open ? quickAdd(cycle.id, '이번 주기에 끝낼 일을 적고 Enter', {}, '', (statement) => openNewItem({ st: 'planned', statement })) : null)) as HTMLElement;
+        !g.items.length ? el('p', { class: 'aj-empty aj-pl-colempty' }, g.drop && open ? touchText('아직 없어요', '여기로 끌어다 놓아요') : '없어요') : null,
+        g.key === 'planned' && open ? quickAdd(cycle.id, touchText('이번 주기에 끝낼 일을 적고 [완료]를 누르세요', '이번 주기에 끝낼 일을 적고 Enter를 누르세요'), {}, '', (statement) => openNewItem({ st: 'planned', statement })) : null)) as HTMLElement;
     if (g.drop && open) {
       col.addEventListener('dragover', (e: DragEvent) => { e.preventDefault(); col.classList.add('aj-over'); });
       col.addEventListener('dragleave', () => col.classList.remove('aj-over'));
@@ -757,7 +757,7 @@ function mountEd(e: Ed): void {
     leave();
   };
   const saveB = chipBtn('저장', () => { void save(); }, 'aj-primary') as HTMLButtonElement;
-  saveB.title = '저장 (Ctrl/⌘+Enter)';
+  saveB.title = touchText('저장', '저장 (Ctrl/⌘+Enter)');
   const live = !!x && ['proposed', 'planned', 'active'].includes(e.orig.status);
   const target = e.ctx.target;
   const putB = x && inBacklog && live
@@ -1024,7 +1024,7 @@ async function renderPlan(host: HTMLElement, params: URLSearchParams, quiet = fa
       kpi(`${s.unlinked ?? 0}개`, '연결된 프로젝트나 태스크가 없는 일', null))));
     kids.push(el('div', { class: 'aj-pl-viewbar' }, seg(VIEWS, view, (k) => { localStorage.setItem(VIEW_KEY, k); go(href({ v: k })); }, '계획 보기 방식', 'aj-modes')));
     kids.push(view === 'table' ? tableView(items) : view === 'people' ? groupedView(peopleGroups(items), true, cycle.status !== 'closed') : view === 'goals' ? groupedView(goalGroups(items), false) : boardView(items, cycle));
-    if (view !== 'board' && cycle.status !== 'closed') kids.push(el('div', { class: 'aj-card aj-pl-addcard' }, quickAdd(cycle.id, '이번 주기에 끝낼 일을 적고 Enter', {}, '', (statement) => openNewItem({ st: 'planned', statement }))));
+    if (view !== 'board' && cycle.status !== 'closed') kids.push(el('div', { class: 'aj-card aj-pl-addcard' }, quickAdd(cycle.id, touchText('이번 주기에 끝낼 일을 적고 [완료]를 누르세요', '이번 주기에 끝낼 일을 적고 Enter를 누르세요'), {}, '', (statement) => openNewItem({ st: 'planned', statement }))));
     kids.push(unlinkedSection(cycle));
   }
   kids.push(el('section', { class: 'aj-card aj-scard aj-pl-backlog', 'aria-label': '백로그' },
@@ -1032,7 +1032,7 @@ async function renderPlan(host: HTMLElement, params: URLSearchParams, quiet = fa
     backlog.length ? el('div', { class: 'aj-pl-rows' }, backlog.map((x) => el('div', { class: `aj-pl-row aj-s-${x.status}`, 'data-item': String(x.id) }, dot(statusTone(x.status)), face(x.owner),
       el('a', { class: 'aj-pl-rt', href: href({ i: String(x.id) }) }, x.statement, x.goal && !x.goal.hidden ? el('small', {}, ` · ${x.goal.statement}`) : null),
       cycle && cycle.status !== 'closed' ? el('button', { type: 'button', class: 'aj-mini', onclick: () => { void send(null, () => post('/api/ui/record/plan/items', { id: x.id, cycle_id: cycle.id, ...(x.status === 'proposed' ? {} : { status: 'planned' }) })); } }, icon('plus'), '이 주기에 넣기') : null)))
-      : empty('아직 주기에 넣지 않은 일이 없어요.'), quickAdd(null, '나중에 할 일을 백로그에 적고 Enter', {}, '', (statement) => openNewItem({ backlog: true, statement }))));
+      : empty('아직 주기에 넣지 않은 일이 없어요.'), quickAdd(null, touchText('나중에 할 일을 적고 [완료]를 누르세요', '나중에 할 일을 적고 Enter를 누르세요'), {}, '', (statement) => openNewItem({ backlog: true, statement }))));
   //  모달 — 항목(고친 채 떠난 것 포함)이 먼저다. 앞 · 다음 항목은 지금 이 보기 방식에 보이는 차례로 넘긴다.
   const openCycle = cycle && cycle.status !== 'closed' ? cycle : null;
   const im = await itemModalFor(params, { cycles, goals: g.goals ?? [], people, cycle: openCycle, target: openCycle ?? pickTargetCycle(cycles, b.as_of), today: b.as_of,
@@ -1129,7 +1129,7 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
   const moreNew = (statement: string): void => openNewItem({ backlog: true, statement });
   if (!items.length) {
     kids.push(el('div', { class: 'aj-card aj-emptybox aj-bl-empty' }, el('h2', {}, '백로그가 비어 있어요'),
-      el('p', {}, '나중에 할 일, 회의에서 나온 일을 여기에 적어 두고 계획 회의에서 주기에 추가해요.'), quickAdd(null, '나중에 할 일을 백로그에 적고 Enter', STACK_ONLY, '', moreNew)));
+      el('p', {}, '나중에 할 일, 회의에서 나온 일을 여기에 적어 두고 계획 회의에서 주기에 추가해요.'), quickAdd(null, touchText('나중에 할 일을 적고 [완료]를 누르세요', '나중에 할 일을 적고 Enter를 누르세요'), STACK_ONLY, '', moreNew)));
   } else {
     const meId = String((state.me as { userId?: string } | null)?.userId ?? '');
     //  칸들이 서는 판 — 다시 그릴 때마다 통째로 바꿔 끼운다(칸 ↔ 사람별 줄).
@@ -1204,14 +1204,14 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
     const board = (cols: StackerCol[]): HTMLElement => el('section', { class: 'aj-card aj-pl-boardc aj-bl-board', 'aria-label': '쌓은 사람별 백로그' },
       el('div', { class: 'aj-pl-board', style: `--n:${cols.length}` }, cols.map((c) => {
         const col = el('section', { class: 'aj-pl-col aj-bl-col', 'aria-label': `${c.who.name} · 쌓은 일` }, head(c, 'aj-pl-colh aj-bl-colh'),
-          el('div', { class: 'aj-pl-list aj-bl-list' }, c.items.map(card), c.me ? quickAdd(null, '백로그에 적고 Enter', STACK_ONLY, 'aj-bl-addme', moreNew) : null)) as HTMLElement;
+          el('div', { class: 'aj-pl-list aj-bl-list' }, c.items.map(card), c.me ? quickAdd(null, touchText('백로그에 추가할 일을 적고 [완료]를 누르세요', '백로그에 추가할 일을 적고 Enter를 누르세요'), STACK_ONLY, 'aj-bl-addme', moreNew) : null)) as HTMLElement;
         wire(col, c, false);
         return col;
       }))) as HTMLElement;
     /** 사람마다 한 줄로 — 사람이 많아 칸이 좁아질 때. 내 줄 맨 앞에 한 줄 더하기. */
     const lanes = (cols: StackerCol[]): HTMLElement => el('section', { class: 'aj-card aj-bl-lanes', 'aria-label': '쌓은 사람별 백로그' }, cols.map((c) => {
       const lane = el('div', { class: 'aj-bl-lane', role: 'group', 'aria-label': `${c.who.name} · 쌓은 일` }, head(c, 'aj-bl-laneh'),
-        el('div', { class: 'aj-bl-lanel' }, c.me ? quickAdd(null, '적고 Enter', STACK_ONLY, 'aj-bl-addme', moreNew) : null, c.items.map(card))) as HTMLElement;
+        el('div', { class: 'aj-bl-lanel' }, c.me ? quickAdd(null, touchText('적고 [완료]를 누르세요', '적고 Enter를 누르세요'), STACK_ONLY, 'aj-bl-addme', moreNew) : null, c.items.map(card))) as HTMLElement;
       wire(lane, c, true);
       return lane;
     })) as HTMLElement;

@@ -75,6 +75,7 @@ import { compareProjRows, freshMs } from '../lib/proj-order.js';
 import { projRelation } from '../lib/proj-relation.js';   // #5630 「초대받은」 · 「내가 만든」 줄 — 보드 스코프와 같은 잣대   // #5522 초안 — 「초안」 줄 · 「초안 보기」 토글이 보드와 같은 잣대로 센다
 import { screenLangOn, setScreenLang } from '../lib/screen-lang.js';   // #5141 화면 영어 보기 — «EN» 알약은 #5319 에서 걷었다(켜 둔 채 남은 것만 끈다)
 import { LIV_BUCKET_NAME, isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
+import { touchText } from '../lib/touch-only.js';
 
 // 기본은 **전부 접힘**(상민님 2026-08-18: 선택된 프로젝트 외에는 다 접어둔다) — 사용자가 편 것만 기억한다.
 //  지금 보는 프로젝트(선택)는 늘 펼침이 기본이고, 그걸 접은 건 잠깐의 상태라 기억하지 않는다(다음 방문엔 다시 펼쳐 보인다).
@@ -388,9 +389,9 @@ let favLoading = false;
 type NewKind = 'proj' | 'list' | 'folder';
 let newKind: NewKind = 'proj';             // ＋ 줄이 무엇을 만드나 — [프로젝트] 구역의 ＋ 메뉴에서 셋 중 고른다
 const NEW_COPY: Record<NewKind, { ph: string; label: string }> = {
-  proj: { ph: '새 프로젝트 이름을 적고 Enter', label: '새 프로젝트 이름' },
-  list: { ph: '새 리스트 이름을 적고 Enter', label: '새 리스트 이름' },
-  folder: { ph: '새 폴더 이름을 적고 Enter', label: '새 폴더 이름' },
+  proj: { ph: touchText('새 프로젝트 이름', '새 프로젝트 이름을 적고 Enter'), label: '새 프로젝트 이름' },
+  list: { ph: touchText('새 리스트 이름', '새 리스트 이름을 적고 Enter'), label: '새 리스트 이름' },
+  folder: { ph: touchText('새 폴더 이름', '새 폴더 이름을 적고 Enter'), label: '새 폴더 이름' },
 };
 let hooks: SideHooks = {};
 /** 지금 열려 있는 이름 입력칸(아래 inlineRename). 저절로 도는 붓(render · repaintList — 폴링·last-ask·휴지통 수 등)은 renaming.skip() 을 먼저 묻는다.

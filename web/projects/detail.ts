@@ -24,6 +24,7 @@ import { pjvGoTaskWorkspace, pjvOpenTaskFromHub, pjvTasksSection } from './detai
 import { pjvSelReset } from './selection.js';
 import { clearSortCtx, consumeKeepScroll, pjvReloadKeepScroll, pjvRestoreScroll } from './state.js';
 import { pjvLoadStatusTemplates, pjvRegisterProjList, pjvSetStatusRegistry, pjvStatusReg } from './status.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 프로젝트 상세(v2) #/projects2/p/:id — 헤더(이름·상태 토글·팀원) + 태스크▸하위 트리 + 필요/산출 지식.
 //  renderProjectDetail 의 헤더 결을 따르되, 본문은 태스크 계층 + 지식 두 섹션(GET /api/ui/v6/projects/:id).
@@ -359,7 +360,7 @@ async function renderProjectV2Detail(view, idStr) {
     // 본문 위젯의 편집 = 섹션과 같은 블록 에디터(항시 자동저장) · 폴더 위젯의 열기 = 섹션과 같은 파일 뷰어 · 공유 링크 좌표 = 프로젝트 폴더.
     bodyEditor: () => mountBodyEditor({
       initial: p.description || '',
-      placeholder: '본문을 입력하세요.  ‘/’ 로 블록 삽입 · 이미지 붙여넣기/드롭 · 드래그로 정렬',
+      placeholder: touchText('본문을 입력하세요', "본문을 입력하세요. '/'를 입력하면 블록을 추가할 수 있습니다"),
       uploadFile: (file) => uploadBodyFile(id, '_attachments/project-' + id, file),
       save: async (md) => { await api('/api/ui/v6/projects/' + id, { method: 'POST', body: JSON.stringify({ description: md || null }) }); p.description = md; },
     }),

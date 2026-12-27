@@ -21,6 +21,7 @@ import { UP_CONFIRM, authDownload, upControl, upDirSupported, upDropZone, upPrec
 import { pjvPopover } from './popover.js';
 import { type CtxRow, type Fill, SEP, btn, copyRow, emptyNote, footText, hubCtx, hubCtxSurface, hubIcon } from './detail-hub-kit.js';
 import { recentFiles, splitDirs } from './detail-hub-model.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 프로젝트별 «보고 있는 폴더»·«고른 파일» — 다시 그려도 남는다.
 type Nav = { path: string; picked: string; sort: 'recent' | 'name' | 'size' };
@@ -320,7 +321,7 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
     upToast(r);
     refresh();
   }
-  const dropBox = (wide = false): HTMLElement => el('div', { class: 'pjh-drop' + (wide ? ' wide' : '') }, hubIcon('up', 14), el('span', { text: wide ? '파일을 여기에 끌어다 놓기' : '끌어다 놓기' }));
+  const dropBox = (wide = false): HTMLElement => el('div', { class: 'pjh-drop' + (wide ? ' wide' : '') }, hubIcon('up', 14), el('span', { text: wide ? touchText('눌러서 파일 고르기', '파일을 여기에 끌어다 놓기') : touchText('파일 고르기', '끌어다 놓기') }));
   const makeFolder = async (name: string): Promise<boolean> => {
     try { await api(B + pid + '/folder?path=' + enc(relOf(name)), { method: 'POST' }); toast('폴더를 만들었습니다'); return true; }
     catch (err: any) { toast('폴더를 만들지 못했습니다. ' + (err && err.message || err), true); return false; }
@@ -329,7 +330,7 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
     const b = btn('＋ 폴더', 'btn-ghost');
     b.onclick = (e) => {
       e.stopPropagation();
-      const inp = el('input', { type: 'text', class: 'pjh-search-in', placeholder: '새 폴더 이름 (Enter)', maxlength: '80' }) as HTMLInputElement;
+      const inp = el('input', { type: 'text', class: 'pjh-search-in', enterkeyhint: 'done', placeholder: touchText('새 폴더 이름', '새 폴더 이름을 적고 Enter'), maxlength: '80' }) as HTMLInputElement;
       const menu = el('div', { class: 'pjv-menu pjh-pop' }, el('div', { class: 'pjh-pop-h', text: '새 폴더' }), inp);
       const close = pjvPopover(b, menu);
       setTimeout(() => inp.focus(), 0);
@@ -417,13 +418,13 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
     };
 
     if (!rootItems.length && !nav.path) {
-      body.append(emptyNote('아직 올린 파일이 없습니다. 여기에 끌어다 놓거나 업로드하세요.'), dropBox(true), progBox);
+      body.append(emptyNote(touchText('아직 올린 파일이 없습니다. [업로드]를 눌러 파일을 올리세요.', '아직 올린 파일이 없습니다. 여기에 끌어다 놓거나 업로드하세요.')), dropBox(true), progBox);
       foot.append(footText('맨 위'), up.btn, up.fileIn, up.dirIn, btn('폴더 열기', 'btn-ghost', open));
       return;
     }
 
     // 끌어다 놓기 낱장(격자의 마지막 자리) — 누르면 업로드 고르기(바닥의 [업로드] 와 같은 문). 한 줄 높이의 바닥은 [폴더 열기] 만(시안).
-    const dropCard = (): HTMLElement => el('div', { class: 'pjh-fc drop', title: '파일을 끌어다 놓거나 눌러서 고르기', onclick: () => up.btn.click() }, hubIcon('up', 14), el('span', { text: '끌어다 놓기' }));
+    const dropCard = (): HTMLElement => el('div', { class: 'pjh-fc drop', title: '파일을 끌어다 놓거나 눌러서 고르기', onclick: () => up.btn.click() }, hubIcon('up', 14), el('span', { text: touchText('파일 고르기', '끌어다 놓기') }));
     if (w <= 1 && h <= 1) {
       const list = el('div', { class: 'pjh-frl short' });   // 1×1: 한 줄짜리 줄 셋(32px) + 끌어다 놓기 34px = 138px 안
       for (const it of recentFiles(items as any[], 3) as Entry[]) list.append(frow(it, true));

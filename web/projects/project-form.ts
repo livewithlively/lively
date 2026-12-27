@@ -18,6 +18,7 @@ import { pjvStatusIconStd } from './status.js';
 import { refreshNodes } from '../v2/run-picker.js';   // #6023 «실행 컴퓨터» 칸 — 홈 입력창과 같은 목록 · 같은 규칙
 import { nodeOptions, prefOption, resolveNodeChoice, runPrefs, type RunNode, type RunWant } from '../v2/run-prefs.js';
 import { nodePickNeeded } from '../v2/node-pick.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 할 일(선택) — 프로젝트 안의 하위태스크 리스트 UI를 가볍게 옮긴 인메모리 트리 에디터(생성 전이라 API 없이 메모리에만 담고, '만들기' 때 한 번에 생성).
 //  클릭업식 결: 상태점(할 일 점선 링) + 이름, [＋하위]로 한 단계 중첩, ×로 삭제. ＋할 일 추가행은 Enter=추가·계속, Esc/빈칸=닫기.
@@ -80,7 +81,7 @@ function npTaskEditor() {
   const showSubInput = (task) => {
     const existing = task.subBox.querySelector('.np-subadd');
     if (existing) { existing.querySelector('textarea, input').focus(); return; }
-    const input = mkGrowInput('하위 태스크 이름 후 Enter (Esc 취소)');
+    const input = mkGrowInput(touchText('하위 태스크 이름', '하위 태스크 이름을 적고 Enter (취소는 Esc)'));
     const addRow = el('div', { class: 'np-trow np-trow-sub np-subadd' }, dot(), input);
     task.subBox.append(addRow);
     setTimeout(() => { input.focus(); growTa(input); }, 0);
@@ -117,14 +118,14 @@ function npTaskEditor() {
   // 상위 ＋할 일 추가행 — 트리거(＋ 할 일 추가) ↔ 입력 토글. Enter=추가·계속, Esc/빈 blur=닫기. (pjvProjAddRow 의 인메모리·이름전용판)
   //  Tab(#663) = 바로 위(마지막) 태스크의 '하위'로 들여쓰기(클릭업식), Shift+Tab = 해제. 들여쓴 채 Enter 연타로 하위 연속 추가.
   const trigger = el('button', { class: 'np-add-trigger', type: 'button' }, el('span', { class: 'pjv-addrow-plus', text: '＋' }), el('span', { text: '태스크 추가' }));
-  const addInput = mkGrowInput('태스크 이름 후 Enter (여러 개면 계속, Tab 하위로, Esc 닫기)');
+  const addInput = mkGrowInput(touchText('태스크 이름', '태스크 이름을 적고 Enter (Tab은 하위 태스크, Esc는 닫기)'));
   const addRow = el('div', { class: 'np-addrow' }, trigger);
   let indentTask: any = null; // Tab 들여쓰기 대상(바로 위 태스크). null=상위 태스크로 추가.
   const applyIndent = () => {
     addRow.style.paddingLeft = indentTask ? '22px' : '';
     addInput.placeholder = indentTask
-      ? ('“' + (indentTask.name || '위 태스크') + '”의 하위 태스크. 이름을 적고 Enter (Shift+Tab으로 해제)')
-      : '태스크 이름 후 Enter (여러 개면 계속, Tab 하위로, Esc 닫기)';
+      ? ('“' + (indentTask.name || '위 태스크') + touchText('”의 하위 태스크 이름', '”의 하위 태스크. 이름을 적고 Enter (Shift+Tab으로 해제)'))
+      : touchText('태스크 이름', '태스크 이름을 적고 Enter (Tab은 하위 태스크, Esc는 닫기)');
     addInput.focus();
   };
   const collapse = () => { addRow.classList.remove('editing'); indentTask = null; addRow.style.paddingLeft = ''; addRow.replaceChildren(trigger); };

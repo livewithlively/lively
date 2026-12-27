@@ -12,6 +12,7 @@ import { openRouteMsg } from '../lib/open-route.js';
 import { pickRunNode } from '../v2/node-pick.js';
 import { runPrefs } from '../v2/run-prefs.js';
 import { runAi } from '../v2/ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
+import { touchText } from '../lib/touch-only.js';
 
 // #4084 세션 = 태스크 — 세션 화면으로 간다. 보드는 새 셸 안의 액자로 떠 있으므로 주소는 **바깥 셸**이 연다
 //  (context-map.ts 와 같은 'lively:open-route' 규약). 액자가 아니면(구 셸 단독) 제 주소를 바꾼다.
@@ -59,7 +60,7 @@ function pjvGoTaskWorkspace(projectId, t, reload, anchor?, picked?: string) {
 function pjvShowInlineSubtask(projectId, parentTask, subBox, reload) {
   const existing = subBox.querySelector('.pjv-subadd');
   if (existing) { const i = existing.querySelector('input'); if (i) i.focus(); return; }
-  const input = el('input', { type: 'text', class: 'pjv-addrow-input', placeholder: '하위 태스크 이름 입력 후 Enter (Esc 취소)', maxlength: '200' });
+  const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('하위 태스크 이름', '하위 태스크 이름을 적고 Enter (취소는 Esc)'), maxlength: '200' });
   const row = el('div', { class: 'pjv-subadd' }, input);
   subBox.append(row);
   setTimeout(() => input.focus(), 0);

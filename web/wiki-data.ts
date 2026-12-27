@@ -5,6 +5,7 @@
 import { absTime, api, busy, el, errorNote, LIFECYCLE_LABEL, personFace, relTime, renderInline, renderMarkdown, safeHref, selectFilter, state, toast, withTip } from './core.js';
 import { overlayBox, skeletonRows } from './learn.js';
 import { WIKI_TYPE_LABEL } from './lib/wiki-list.js';   // #4233 유형 이름 사전은 한 벌 — 셸의 위키 목록(v2/wiki-main)과 같은 것
+import { touchText } from './lib/touch-only.js';
 
 // ── 카테고리 대문 문서 컨벤션(#657 → #764 이관) — 카테고리당 지식 문서 `category-home-<key>` 1건이
 //  대문의 전부(본문=body_md, 아이콘/커버=props_ui)를 담는다. 스키마 변경 0. 빈 본문은 ZWSP 1자(HOME_EMPTY —
@@ -902,7 +903,7 @@ function knCommentsSection(name: string) {
   // 최상위 작성칸.
   const composer = el('div', { class: 'kn-cmt-composer' });
   if (hasMemoryScope()) {
-    const ta = el('textarea', { class: 'kn-cmt-input', placeholder: '댓글을 입력하세요…  (Enter 전송 · Shift+Enter 줄바꿈)', rows: '1' }) as HTMLTextAreaElement;
+    const ta = el('textarea', { class: 'kn-cmt-input', placeholder: touchText('댓글을 입력하세요', '댓글을 입력하세요. Enter로 보내고 Shift+Enter로 줄을 바꿉니다'), rows: '1' }) as HTMLTextAreaElement;
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(Math.max(ta.scrollHeight, 38), 200) + 'px'; };
     ta.addEventListener('input', grow);
     const send = el('button', { class: 'kn-cmt-send', type: 'button', text: '댓글' });

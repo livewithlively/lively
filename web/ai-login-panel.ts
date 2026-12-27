@@ -18,6 +18,7 @@ import {
 import { APP_LOGIN_STEP, appLoginRoute, readAppLoginBridge, readAppLoginProgress, runAppAiLogin, type AppLoginBridge } from './lib/app-ai-login.js';   // #6015 — 앱에서는 ChatGPT 를 기기 코드 없이
 import { appToolRoute, readAppToolBridge, runAppTool, type AppToolBridge } from './lib/app-ai-login.js';   // #6220 — 앱에서는 Claude [연결] 이 Claude Code 를 먼저 깐다
 import { appPcRoute, readAppPcBridge } from './lib/app-ai-login.js';   // #6237 — 앱에서는 [연결] 이 이 PC 에 로그인한다
+import { touchText } from './lib/touch-only.js';
 
 /**
  * 칸이 다루는 AI 한 줄 — /api/ui/me/ai-accounts 의 행.
@@ -616,7 +617,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       el('div', { class: 'aiacct-termbar' }, st, out),
       frame,
       el('div', { class: 'aiacct-foot' },
-        el('span', { class: 'aiacct-note', text: '창 안을 누르면 글자를 입력할 수 있습니다. 붙여넣으려면 ⌘V(윈도우는 Ctrl+V)를 누르세요. 끝나면 [상태 새로고침]을 누르세요.' }),
+        el('span', { class: 'aiacct-note', text: touchText('창 안을 누르면 글자를 입력할 수 있습니다. 붙여넣으려면 입력칸을 길게 누르세요. 끝나면 [상태 새로고침]을 누르세요.', '창 안을 누르면 글자를 입력할 수 있습니다. 붙여넣으려면 ⌘V(윈도우는 Ctrl+V)를 누르세요. 끝나면 [상태 새로고침]을 누르세요.') }),
         el('button', { type: 'button', class: 'ob-linkbtn', text: '상태 새로고침', onclick: () => void reload() })));
     try {
       term = await ensureLoginTerminal(a.key, a.label, term);

@@ -837,7 +837,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       modeEl.className = 'tui-mode';
       modeEl.textContent = '? for shortcuts';
       modeEl.title = '입력칸이 비었을 때 ? 를 치면 단축키를 봅니다.';
-      modeEl.hidden = canEsc;
+      modeEl.hidden = canEsc || touchOnly();   // 휴대폰에는 그 단축키를 누를 자판이 없다(#6915)
     }
     escBtn.hidden = !canEsc;
     escSep.hidden = !(canEsc && !modeEl.hidden);
@@ -1149,10 +1149,10 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (desktop) {
       // ✻ 표식 + 작은 상태 글자. 도구가 도는 중이면 그 이름은 접힌 도구 줄이 이미 말하고 있어 여기선 시간만.
       const txt = t.live!.querySelector('.dt-live-t');
-      if (txt) txt.textContent = `${dur}${opts.onStop ? ' · Esc 로 멈춤' : ''}`;
+      if (txt) txt.textContent = `${dur}${opts.onStop && !touchOnly() ? '. Esc를 누르면 멈춥니다' : ''}`;
       return;
     }
-    t.live!.textContent = `${doing ? doing + ' · ' : ''}${dur}${opts.onStop ? ' · Esc 로 멈춤' : ''}`;
+    t.live!.textContent = `${doing ? doing + ' · ' : ''}${dur}${opts.onStop && !touchOnly() ? '. Esc를 누르면 멈춥니다' : ''}`;
   };
   const running = (t: ChatTurn | null): void => {
     if (runningTurn && runningTurn !== t) {

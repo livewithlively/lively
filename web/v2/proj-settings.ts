@@ -13,6 +13,7 @@ import { clearUnsaved, keepUnsaved } from './unsaved-store.js';   // #4084 — �
 import { autoSaveCore } from '../lib/autosave.js';
 import { pnIcon } from './panes-parts.js';
 import { confirmProjectArchive, trashProjectFlow } from '../session-actions.js';   // #1851 — [보관] 확인창(사이드바 우클릭과 같은 문구)
+import { touchText } from '../lib/touch-only.js';
 
 export interface ProjSettingsOpts {
   id: number;
@@ -138,7 +139,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
 
   // ── 할 일 ──
   const taskList = el('div', { class: 'pn-set-tasks' });
-  const taskIn = el('input', { class: 'pn-set-tin', type: 'text', placeholder: '할 일을 적고 Enter 를 누르세요.', 'aria-label': '새 할 일' }) as HTMLInputElement;
+  const taskIn = el('input', { class: 'pn-set-tin', type: 'text', enterkeyhint: 'done', placeholder: touchText('할 일을 적고 [완료]를 누르세요.', '할 일을 적고 Enter를 누르세요.'), 'aria-label': '새 할 일' }) as HTMLInputElement;
   taskIn.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || e.isComposing) return;
     const name = taskIn.value.trim();
