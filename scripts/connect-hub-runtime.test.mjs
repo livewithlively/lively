@@ -2190,7 +2190,7 @@ async function PAGE_MAIN() {
     const input = q('#cnhAiList .ob-ai-open input');
     input.value = 'test-auth-code';
     const paste0 = posts('/api/ui/me/ai-login/paste').length;
-    await press(Array.from(q('#cnhAiList .ob-ai-open').querySelectorAll('button')).find(b => b.textContent === '넣기'), 150);
+    await press(Array.from(q('#cnhAiList .ob-ai-open').querySelectorAll('button')).find(b => b.textContent === '확인'), 150);
     return { opened, refreshed, pasted: posts('/api/ui/me/ai-login/paste').slice(paste0), sheet: vis('.cnh-sheet') };
   });
   await step("pc5codex", async () => {
