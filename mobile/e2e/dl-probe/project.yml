@@ -1,0 +1,40 @@
+name: DlProbe
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  ProbeNoKey:
+    type: application
+    platform: iOS
+    sources: [App.swift]
+    info:
+      path: gen/NoKey.plist
+      properties:
+        UILaunchScreen: {}
+        NSPhotoLibraryUsageDescription: read
+    settings:
+      base: { PRODUCT_BUNDLE_IDENTIFIER: io.lvly.probe.nokey, SWIFT_VERSION: "5.0", TARGETED_DEVICE_FAMILY: "1", CODE_SIGNING_ALLOWED: "NO" }
+  ProbeKey:
+    type: application
+    platform: iOS
+    sources: [App.swift]
+    info:
+      path: gen/Key.plist
+      properties:
+        UILaunchScreen: {}
+        NSPhotoLibraryUsageDescription: read
+        NSPhotoLibraryAddUsageDescription: add
+    settings:
+      base: { PRODUCT_BUNDLE_IDENTIFIER: io.lvly.probe.key, SWIFT_VERSION: "5.0", TARGETED_DEVICE_FAMILY: "1", CODE_SIGNING_ALLOWED: "NO" }
+  ProbeTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [ProbeTests.swift]
+    settings:
+      base: { PRODUCT_BUNDLE_IDENTIFIER: io.lvly.probe.tests, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.0", TARGETED_DEVICE_FAMILY: "1", CODE_SIGNING_ALLOWED: "NO" }
+schemes:
+  Probe:
+    build:
+      targets: { ProbeNoKey: all, ProbeKey: all, ProbeTests: [test] }
+    test:
+      targets: [ProbeTests]
