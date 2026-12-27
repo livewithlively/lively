@@ -32,6 +32,7 @@ import { appByKey, appHref, closeLaunchpad, openLaunchpad, setLaunchpadHub } fro
 import { openMeModal } from './me-modal.js';
 import { notifyBell } from './notify-bell.js';
 import { omniOpen } from './omni.js';
+import { foldWide, nativeBarsSide, onNativeBars } from './native-bars.js';
 import { mountPhoneChrome, type PhoneMenu } from './phone-chrome.js';
 import { phoneDock, type DockPage } from './phone-dock.js';
 import { routeKey } from './tabs.js';
@@ -193,8 +194,15 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     if (returnFocus) { (was === 'side' ? menuBtn : asideBtn).focus({ preventScroll: true }); }
     else if (panel.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
   };
+  //  펼친 접는 아이폰(#6915)은 사이드바가 본문 왼쪽에 늘 서 있다 — 서랍으로 열지 않고 그 자리에서 접고 편다.
+  //  자료는 화면 안에 제 목록이 있어 사이드바(출처 나무)를 접어 두고 시작한다 — 그 화면에서만 ☰ 가 펴는 쪽이다(52-fold.css ④).
+  const toggleFoldSide = (on?: boolean): void => {
+    if (root.querySelector('.v2-main > .v2-tabpane:not([hidden]) .v2-src')) root.classList.toggle('fold-side-own', on);
+    else root.classList.toggle('fold-side-off', on === undefined ? undefined : !on);
+  };
   const openOne = (w: Which): void => {
     if (!isMobile()) return;
+    if (w === 'side' && foldWide()) { toggleFoldSide(true); return; }
     open = w; meOpen = false; paint();
     const panel = w === 'side' ? side : (asideTarget || aside);
     panel.focus({ preventScroll: true });
@@ -207,6 +215,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   menuBtn.addEventListener('click', () => {   // ☰ = 지금 화면(앱)의 사이드바 — 없는 앱이면 아무것도 안 연다
     if (open === 'side') { closeAll(); return; }
     if (!sideOn) return;
+    if (foldWide()) { toggleFoldSide(); return; }
     sheetSec = null; openOne('side');
   });
   asideBtn.addEventListener('click', () => (open === 'aside' ? closeAll() : openOne('aside')));
@@ -301,7 +310,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   tabs.append(dock.el);
   root.append(mePop);   // 받침(.v2-mtabs)이 아니라 셸에 — 맨 윗줄에 붙어 서는 메뉴다
   function onSectionTap(sec: RailSection): void {
-    if (!isPhone()) return;
+    if (!isPhone() && !foldWide()) return;
     //  홈은 **화면**이다(목록이 아니라) — 그 화면으로 간다. 이미 그 구역이면 setRailSection 이 changed=false 라
     //   navigate 를 명시해야 주소가 옮겨진다.
     if (sec === 'home') { closeAll(); setRailSection(sec, { navigate: true }); return; }
@@ -328,7 +337,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     };
   }
   function toggleMe(): void {
-    if (!isPhone()) return;
+    if (!isPhone() && !foldWide()) return;
     if (meOpen) { closeAll(); return; }
     const m = meMenu(), me: any = state.me || {};
     const pick = (run: () => void) => (): void => { closeAll(); run(); };
@@ -351,10 +360,10 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   document.addEventListener('click', (e: MouseEvent) => { if (eatClick) { eatClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
   window.addEventListener('blur', () => { if (meOpen && focusMovedIntoFrame()) closeAll(); });   // 액자(앱 화면) 안을 눌렀다 — 그 누름은 이 문서에 오지 않는다
   function paintTabs(): void {
-    const on = isPhone() && dockReady && open !== 'aside';
+    const on = isPhone() && dockReady && open !== 'aside' && !nativeBarsSide();   // 막대가 옆 열에 있으면 아래 독은 자리를 내준다
     dock.el.hidden = !on;
     root.classList.toggle('phone-has-dock', on);
-    if (on) dock.sync(dockPage);
+    if (on || nativeBarsSide()) dock.sync(dockPage);
   }
   //  앱 찾기 「바로가기」 줄(#5820) — 폰에서만 선다. 칸을 누르면 앱 찾기를 닫고 종전 탭과 같은 일을 한다.
   // Main destinations live in the dock; profile lives in the header.
@@ -372,6 +381,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const onMq = (): void => { if (!mq.matches) closeAll(); placeStrip(); for (const fn of [...changeFns]) { try { fn(); } catch (_) { /* 한 구독이 넘어져도 나머지는 간다 */ } } };
   if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMq); else (mq as any).addListener(onMq);
   //  폰 문턱을 벗어나면 내 얼굴 메뉴도 접는다 — 단추가 사라지는데 메뉴만 떠 있으면 안 된다.
+  onNativeBars(() => { closeAll(); onPmq(); });
   const onPmq = (): void => { if (!pmq.matches && meOpen) closeAll(); else paintTabs(); };
   if (typeof pmq.addEventListener === 'function') pmq.addEventListener('change', onPmq); else (pmq as any).addListener(onPmq);
 

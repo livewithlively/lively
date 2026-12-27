@@ -1,0 +1,158 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   52-fold.css — 접는 아이폰(아이폰 듀오) (#6915)
+   ─────────────────────────────────────────────────────────────────────────────
+   시계 · 메뉴 막대가 화면 오른쪽 세로 열에 서는 화면이다. 그 열은 앱이 그리고, 웹뷰는 열을 뺀 폭만 받는다.
+     · 접음(바깥) 382 × 678   — 폰 배치(≤640) 그대로. 맨 윗줄과 아래 독이 열로 옮겨 가 본문이 위에서 아래까지 쓴다.
+     · 펼침(안쪽) 867 × 669   — 목록(사이드바)과 내용을 나란히 세운다. 레일 · 맨 윗줄은 세우지 않는다(열이 맡는다).
+     · 책처럼 접음            — 목록과 내용의 경계를 접힌 자리(앱이 알려 준다)에 맞춘다.
+   클래스는 web/v2/native-bars.ts 가 단다. 브라우저 · 옛 앱 · 일반 아이폰에는 이 파일이 걸리지 않는다.
+   ⚠ 폭 문턱은 미디어쿼리가 아니라 .v2-fold 하나다. 641~900 태블릿 규칙(40 · 47 · 51)을 같은 요소에서 되잡으므로 그 뒤에 둔다.
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 1. 색 — 접었을 때와 펼쳤을 때 같은 민트를 쓴다(50-mobile.css 휴대폰 팔레트와 같은 값). 액자(iframe) 안 화면도 같다 ── */
+html.v2-phone-app:root[data-theme], html.v2-phone-app:root:not([data-theme]) {
+  --phone-mint-wash: color-mix(in srgb, var(--mint) 5%, var(--bg));
+  --phone-mint-tint: color-mix(in srgb, var(--mint) 9%, var(--bg));
+  --phone-mint-selection: color-mix(in srgb, var(--mint) 13%, var(--bg));
+  --phone-mint-cover: color-mix(in srgb, var(--brand-mint) 18%, white);
+  --phone-mint-pigment: var(--mint);
+  --phone-mint-light-ink: #087B65;
+  --phone-mint-stroke: #0C9477;
+  --phone-mint-badge: color-mix(in srgb, var(--mint) 38%, var(--bg));
+  --phone-mint-dark-ink: #6BE3C2;
+  --phone-mint-ink: var(--phone-mint-light-ink);
+  --phone-mint-ink-alt: color-mix(in srgb, var(--phone-mint-ink) 65%, var(--ink));
+  --phone-mint-soft: color-mix(in srgb, var(--mint) 52%, var(--bg));
+  --phone-mint-bright: color-mix(in srgb, var(--brand-mint) 58%, white);
+  --phone-mint-panel: color-mix(in srgb, var(--brand-mint) 21%, var(--on-mint-fill));
+  --phone-mint-press: #13B68C;
+  --phone-mint-on-fill: var(--on-mint-fill);
+  --blue: var(--phone-mint-ink);
+  --blue-deep: var(--phone-mint-ink);
+  --blue-fill: var(--phone-mint-pigment);
+  --blue-fill-deep: var(--phone-mint-press);
+  --on-blue-fill: var(--phone-mint-on-fill);
+  --accent: var(--phone-mint-ink);
+  --ink-note: var(--phone-mint-ink);
+  --node-blue-soft: var(--phone-mint-soft);
+  --gi-c-chat: var(--phone-mint-ink);
+  --gi-c-web: var(--phone-mint-ink);
+  --gi-c-ctx: var(--phone-mint-ink);
+  --gi-c-agent: var(--phone-mint-ink);
+  --gi-c-link: var(--phone-mint-ink);
+  --gi-c-import: var(--phone-mint-ink);
+  --gi-c-lock: var(--phone-mint-ink);
+  accent-color: var(--phone-mint-ink);
+  --bg-punch: var(--phone-mint-tint);
+  --bg-note: var(--phone-mint-wash);
+  --bg-sel: var(--phone-mint-selection);
+  --line-note: color-mix(in srgb, var(--mint) 22%, var(--line));
+  accent-color: var(--phone-mint-ink);
+  --bg-punch: var(--phone-mint-tint); --bg-note: var(--phone-mint-wash); --bg-sel: var(--phone-mint-selection);
+}
+html.v2-phone-app:root[data-theme="dark"] { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); } }
+html.v2-phone-app #v2-root {
+  --phone-accent: var(--mint);
+  --phone-accent-text: var(--ink);
+  --phone-dock-shine: rgb(255 255 255 / .7);
+  --teal: var(--phone-accent);
+  --bg-sel: var(--phone-mint-selection);
+  --bg-punch: var(--phone-mint-tint);
+  --bg-note: var(--phone-mint-wash);
+  --gi-c-chat: var(--phone-accent-text);
+  --gi-c-proj: var(--phone-accent-text);
+  --gi-c-wiki: var(--phone-accent-text);
+  --gi-c-ctx: var(--phone-accent-text);
+  --gi-c-web: var(--phone-accent-text);
+  --gi-c-agent: var(--phone-accent-text);
+  --gi-c-link: var(--phone-accent-text);
+  --gi-c-import: var(--phone-accent-text);
+  --gi-c-lock: var(--phone-accent-text);
+  --gi-c-liv: var(--phone-accent-text);
+  --gi-c-agile: var(--phone-accent-text);
+  font-family: "Pretendard", "Apple SD Gothic Neo", "Lively Hangul Fallback", -apple-system, sans-serif;
+}
+
+/* 앱이 그리는 열의 색과 내 워크스페이스 얼굴 — phone-chrome.ts 가 이 값을 읽어 앱에 보낸다. 넓은 폭에는 정의가 없어 다른 색이 갔다. */
+html.v2-phone-app:root { --v2-phone-header-bg: #D0F5EB; --v2-phone-header-ink: #163C30; }
+html.v2-phone-app:root[data-theme="dark"] { --v2-phone-header-bg: #153D33; --v2-phone-header-ink: #EDF9F4; }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --v2-phone-header-bg: #153D33; --v2-phone-header-ink: #EDF9F4; } }
+html.v2-fold .v2-mws-face { background: var(--ink); color: var(--bg); }
+
+/* ── 2. 뼈대 — [목록 | 내용]. 레일 · 맨 윗줄 · 경계 손잡이는 없다 ── */
+html.v2-fold { --fold-side: 300px; --fold-aside: 400px; }
+html.v2-fold.v2-fold-split { --fold-side: var(--v2-fold-a); --fold-aside: calc(100vw - var(--v2-fold-b)); }
+html.v2-fold #v2-root, html.v2-fold #v2-root.rail-mode, html.v2-fold #v2-root.rail-mode.no-aside, html.v2-fold #v2-root.has-topbar {
+  --v2-tb-h: 0px; --fold-side-bg: var(--gray-bg-2);
+  display: flex; flex-direction: row; align-items: stretch; padding: 0; background: var(--bg);
+}
+html.v2-fold #v2-root > :is(.v2-rail, .v2-topbar, .v2-mbar), html.v2-fold #v2-root.has-topbar > :is(.v2-topbar, .v2-mbar) { display: none !important; }
+html.v2-fold #v2-root > .v2-main { flex: 1 1 0; width: auto; min-width: 0; min-height: 0; height: 100%; }
+html.v2-fold #v2-root > .v2-side, html.v2-fold #v2-root.rail-mode > .v2-side {
+  position: static; flex: 0 0 var(--fold-side); width: var(--fold-side); max-width: none; height: 100%; min-height: 0; box-sizing: border-box;
+  transform: none; visibility: visible; box-shadow: none; border-right: 1px solid var(--line); border-radius: 0; padding: 18px 0 0; transition: none; z-index: auto;
+  background: var(--fold-side-bg);
+}
+/* 사이드바가 없는 화면 · 사람이 접어 둔 목록 — 내용이 전폭을 쓴다. */
+html.v2-fold #v2-root:is(.app-ctx, .fold-side-off, .side-off, .solo, .m-aside) > .v2-side { display: none; }
+html.v2-fold .v2-side-foot { padding-bottom: max(10px, env(safe-area-inset-bottom, 0px)); }
+
+/* ── 3. 책처럼 접었을 때 — 경계 = 접힌 자리. 띠 안에는 글도 단추도 두지 않는다 ── */
+html.v2-fold-split #v2-root:not(.app-ctx, .fold-side-off, .side-off, .solo, .m-aside) > .v2-main { margin-left: calc(var(--v2-fold-b) - var(--v2-fold-a)); }
+
+/* ── 4. 자료 — [목록 | 원문]. 출처 나무는 ☰ 로 연다(세 칸이 서기에는 좁다) ── */
+html.v2-fold #v2-root:not(.fold-side-own):has(> .v2-main > .v2-tabpane:not([hidden]) .v2-src) > .v2-side { display: none; }
+html.v2-fold .v2-src { flex-direction: row; }
+html.v2-fold .v2-src > .v2-srl { flex: 0 0 300px; width: 300px; max-height: none; border-right: 1px solid var(--line); border-bottom: 0; }
+html.v2-fold .v2-src .v2-srl-hd { height: auto; padding: 12px 16px; flex-wrap: wrap; gap: 8px; }
+html.v2-fold .v2-src .v2-srl-crumb { flex: 1 1 100%; }
+html.v2-fold .v2-src .v2-srl-hd .sp { display: none; }
+html.v2-fold .v2-src .v2-srl-src { display: none; }   /* 줄 맨 앞 그림이 이미 출처를 말한다 */
+html.v2-fold-split #v2-root:not(.fold-side-own):has(> .v2-main > .v2-tabpane:not([hidden]) .v2-src) > .v2-main { margin-left: 0; }   /* 자료는 제 목록이 접힌 자리까지 선다 */
+html.v2-fold-split .v2-src > .v2-srl { flex-basis: var(--v2-fold-a); width: var(--v2-fold-a); }
+html.v2-fold-split .v2-src > .v2-src-reader { margin-left: calc(var(--v2-fold-b) - var(--v2-fold-a)); }
+
+/* ── 5. 세션 · 프로젝트의 곁칸 — 덮지 않고 오른쪽에 나란히 선다(그동안 왼쪽 목록은 자리를 비운다) ── */
+html.v2-fold #v2-root > :is(.v2-scrim, .v2-scrim[hidden]) { display: none !important; }
+html.v2-fold #v2-root.m-aside > .v2-main { padding-right: var(--fold-aside); box-sizing: border-box; }
+html.v2-fold #v2-root .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)) { width: var(--fold-aside); box-shadow: none; }
+html.v2-fold #v2-root.m-aside .pn-door.in-sess { display: none; }      /* 휴대폰처럼 세션 이름 줄만 남긴다 — 467폭에 프로젝트 줄까지 서면 이름이 한 글자로 줄었다 */
+html.v2-fold #v2-root .pn-pane[data-zone="side"] .pn-tabtail > .pn-blank-new { height: 28px; align-self: center; margin-top: 8px; }   /* 34px 단추가 줄보다 커서 위 끝에 붙었다 */
+html.v2-fold-split #v2-root .pn-door.in-sess { display: none; }
+html.v2-fold-split #v2-root .sc-head--big .sc-sub { flex: none; }
+html.v2-fold-split #v2-root .sc-head--big :is(.sc-files-label, .sc-faces) { display: none; }   /* 371폭 — [화면 복구]와 이름이 먼저다. [자료]는 그림만 남는다 */
+
+/* ── 6. 넓은 화면용 모양이 이 폭에 맞지 않던 자리 ── */
+html.v2-fold .ov-back { box-sizing: border-box; padding: 16px 16px max(16px, env(safe-area-inset-bottom, 0px)); }
+html.v2-fold .ov-back > .ov-box { box-sizing: border-box; max-height: calc(100dvh - 32px - env(safe-area-inset-bottom, 0px)); overflow-y: auto; }
+html.v2-fold .ov-box.v2-def-box { display: flex; flex-direction: column; overflow: hidden; }
+html.v2-fold .v2-def-box > .ov-head, html.v2-fold .v2-def-acts { flex: none; }
+html.v2-fold .v2-def-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+html.v2-fold .v2-wspop { left: auto !important; right: 12px; top: 12px !important; }   /* 워크스페이스 단추가 오른쪽 열에 있다 */
+html.v2-fold .v2-pad-more:not(:focus-visible) { opacity: 0; pointer-events: none; }      /* 휴대폰처럼 길게 눌러 연다 */
+html.v2-fold .v2-tx-lane { grid-template-columns: minmax(0, 1fr); }
+html.v2-phone-app .cxm-st { min-width: 0; }
+html.v2-phone-app .cxm-kn-row { grid-template-columns: minmax(0, 1fr); }
+html.v2-phone-app .cxm-kn-m { display: none; }   /* 100폭 칸에서 시각이 지식 제목을 11px 로 눌렀다 */
+
+/* 펼친 화면의 모서리는 55pt 로 둥글다 — 왼쪽 위 끝에 서는 칸의 제목이 모서리에 걸리지 않게 위를 비운다(목록 칸의 18px 는 ② 에 있다). */
+html.v2-fold #v2-root:is(.app-ctx, .fold-side-off, .side-off, .m-aside) > .v2-main,
+html.v2-fold #v2-root:not(.fold-side-own):has(> .v2-main > .v2-tabpane:not([hidden]) .v2-src) > .v2-main { padding-top: 14px; box-sizing: border-box; }
+html.v2-fold #v2-root:has(> .v2-main > .v2-tabpane:not([hidden]) .ag-page) > .v2-main { padding-top: 0; }   /* 에이전트는 바탕이 회색이고 제 위 여백이 있다 */
+
+/* ── 7. 접은 화면 — 맨 윗줄 · 독이 비운 자리까지 쓴다 ── */
+@media (max-width: 640px) {
+  html.v2-bars-side #v2-root .v2-side { padding-bottom: 0; }
+  /* 막대가 없는 화면 맨 위에 민트 띠만 남지 않게 — 애자일 탭 줄 · 통합 검색 머리는 본문 색으로 잇는다. */
+  html.v2-bars-side :is(.aj-page > .aj-top, .v2-omni-top) { --v2-phone-header-bg: var(--bg); --v2-phone-header-ink: var(--ink); --v2-phone-header-line: var(--line); }
+}
+/* 세션 목록 — 찾기 칸을 열면 [+ 새 세션]이 화면 밖으로 밀리던 것(567폭). 찾는 동안 단추는 그림만 남고 칸이 남은 폭을 쓴다. */
+html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-tools:has(> .v2-sa-q) > .v2-sa-q { flex: 1 1 100px; width: auto; min-width: 100px; }
+html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-tools:has(> .v2-sa-q) > .sp, html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-tools:has(> .v2-sa-q) > .v2-sa-new span { display: none; }
+html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-new { flex: none; }
+/* 세션 목록의 표 — 목록 칸 옆(567폭)에서는 고정 폭 여섯 칸이 자리를 다 써서 세션 이름이 사라졌다. 이름 · 상태 · 마지막 활동만 남긴다.
+   나머지(프로젝트 · 사람 · 생성 시각)는 왼쪽 목록을 접으면 다시 나온다. */
+html.v2-fold #v2-root:not(.app-ctx, .fold-side-off, .side-off, .solo, .m-aside) .v2-sa:not(.v2-wk) :is(.v2-sa-head, .v2-sa-gh, .v2-sa-row):not(.pp) { grid-template-columns: minmax(0, 1fr) auto 72px 32px; column-gap: 12px; }
+html.v2-fold #v2-root:not(.app-ctx, .fold-side-off, .side-off, .solo, .m-aside) .v2-sa:not(.v2-wk) :is(.v2-sa-gh:not(.pp) .hc, .v2-sa-head:not(.pp) .hc:not(:first-child), .v2-sa-row:not(.pp) :is(.c-proj, .c-who, .c-made)) { display: none; }
+html.v2-fold #v2-root:not(.app-ctx, .fold-side-off, .side-off, .solo, .m-aside) .v2-sa:not(.v2-wk) .v2-sa-row:not(.pp) .c-when { text-align: right; }

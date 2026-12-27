@@ -43,6 +43,7 @@ import { mountClassicCtx } from './classic-ctx.js';   // #3784 클래식 화면 
 import { installOmniForwarder } from './v2/omni-frame.js';   // #4530 액자 안 ⌘K → 셸 통합검색
 import { renderMessengerLinkAlone } from './v2/messenger-link.js';   // #6709 슬랙 계정 연결 — 셸 없이 그 화면만
 import { bootV2 } from './v2/main.js'; // #1719 새 1탭 셸 — boot() 가 ui_mode 로 고른다. 정적 import(스탬프 경로 단일화), 부르기 전엔 아무 일도 안 함.
+import './v2/native-bars.js'; // #6915 접는 아이폰 — 앱이 막대를 두는 자리(html 클래스). 액자 안 화면도 같은 팔레트를 쓴다
 import { renderShareSignedOut, SHARE_SHEET } from './v2/share-sheet.js'; // #6565 휴대폰 공유 창(?share=1)
 import { applyTheme, nextTheme, setThemePref, themeIconSvg, themePref, themeTitle, watchTheme } from './theme.js'; // #1683 다크모드 — 3단 테마
 

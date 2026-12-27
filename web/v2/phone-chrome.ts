@@ -1,3 +1,4 @@
+import { applyNativeBars, foldWide, nativeBarsSide, onNativeBars } from './native-bars.js';
 import { phoneDocumentId, phoneNative, phoneSearchState } from './phone-native.js';
 import type { icon } from './icons.js';
 import type { DockPage } from './phone-dock.js';
@@ -44,9 +45,12 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
   let seq = 0, sent = '', pending = false, suspended = false, dockActive = false, nativeHeader = false, nativeDock = false, wantsHeader = false, rechecks = 0, recheck = 0;
   function update(): void {
     pending = false;
-    const terminal = !!root.querySelector('.v2-tabpane:not([hidden]) .sc-wrap.sc-mode-term');
     // The native ACK deliberately hides the web header. Never infer wanted state from its resulting zero height.
-    const headerVisible = !suspended && phone.matches && !terminal && root.isConnected;
+    //  막대가 옆 열에 있으면(접는 아이폰 #6915) 시계 열이 늘 서 있다 — 터미널 · 글쓰기 중에도 숨기지 않는다.
+    const side = nativeBarsSide(), shown = phone.matches || foldWide();
+    //  태블릿 배치로 선 폭(펼친 화면을 세로로 쥐었을 때)에서는 터미널도 시계 아래에서 시작한다 — 그 배치의 머리줄은 시계 자리를 비우지 않는다.
+    const terminal = shown && !!root.querySelector('.v2-tabpane:not([hidden]) .sc-wrap.sc-mode-term');
+    const headerVisible = !suspended && shown && (side || !terminal) && root.isConnected;
     // Toggle in the same task as the page change: waiting for the next ACK painted the web header for a few frames.
     wantsHeader = headerVisible;
     root.classList.toggle('v2-native-header', nativeHeader && wantsHeader);
@@ -55,12 +59,12 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     const dialog = [...document.querySelectorAll<HTMLElement>(DIALOGS)].filter(onScreen).pop() || null;
     const r = dock.getBoundingClientRect();
     // A rising sheet does not cover the dock on its first frame, so hit-testing alone would miss it.
-    const dockWanted = !suspended && phone.matches && !sheet && r.width > 0 && r.height > 0;
-    const dockVisible = dockWanted && buttons.every((button) => {
+    const dockWanted = !suspended && !sheet && (side ? shown && root.isConnected : phone.matches && r.width > 0 && r.height > 0);
+    const dockVisible = dockWanted && (side || buttons.every((button) => {
       const b = button.getBoundingClientRect(); const top = document.elementFromPoint(b.x + b.width / 2, r.y + r.height / 2);
       // No element at all: the dock is outside the viewport while the web view is being resized. Keep the last answer.
       return top ? dock.contains(top) : dockActive;
-    });
+    }));
     // A closing sheet or a resize can still be in the way, and nothing in the DOM changes when it is gone. Look again for about a second.
     window.clearTimeout(recheck);
     if (dockVisible || !dockWanted) rechecks = 0;
@@ -100,6 +104,7 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     const d = (event as CustomEvent).detail;
     if (d?.version !== 1 || d.documentId !== phoneDocumentId) return;
     // While a terminal owns the screen the native bar is away on purpose; keep the knowledge that this app has one.
+    applyNativeBars(d);
     if (d.headerVisible === true) nativeHeader = true; else if (!d.terminal) nativeHeader = false;
     root.classList.toggle('v2-native-header', nativeHeader && wantsHeader);
     if (Number.isFinite(d.safeAreaTop)) { const top = `${Math.max(0, d.safeAreaTop)}px`; root.style.setProperty('--v2-native-safe-top', top); document.documentElement.style.setProperty('--v2-phone-overlay-top', d.terminal ? top : '0px'); }
@@ -110,7 +115,7 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
   });
   window.addEventListener('lively:native-phone-action', (event) => {
     const d = (event as CustomEvent).detail;
-    if (d?.documentId !== phoneDocumentId || !phone.matches) return;
+    if (d?.documentId !== phoneDocumentId || !(phone.matches || foldWide())) return;
     // The bar stays above sheets and dialogs. A tap there puts a sheet away, as tapping its backdrop does; a dialog keeps its own close button.
     if ([...document.querySelectorAll<HTMLElement>(DIALOGS)].some(onScreen)) return;
     if (document.documentElement.classList.contains('v2-wspop-open') || root.classList.contains('m-me')) {
@@ -126,6 +131,7 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     const control = ({ workspace: controls.workspace, profile: controls.profile, menu: controls.menu, apps: controls.apps, aside: controls.aside } as Record<string, HTMLElement>)[d.action];
     if (control && !control.hidden) control.click();
   });
+  onNativeBars(schedule);
   window.addEventListener('lively:phone-chrome-state', schedule);
   window.addEventListener('resize', schedule);
   document.addEventListener('transitionend', schedule);
