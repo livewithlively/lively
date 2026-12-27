@@ -83,7 +83,8 @@ jobs:
         run: |
           SDK="$(xcrun --sdk iphonesimulator --show-sdk-version)"
           RT="$(xcrun simctl list runtimes -j | SDK="$SDK" node -e '
-            const rs = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes.filter((r) => r.isAvailable && r.platform === "iOS");
+            const rs = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes.filter((r) => r.isAvailable && r.platform === "iOS"
+              && r.supportedDeviceTypes.some((d) => d.name === "iPhone 16 Pro"));   // 같은 27.2 에 접는 아이폰만 되는 런타임이 따로 있다
             const major = process.env.SDK.split(".")[0];
             const same = rs.filter((r) => r.version.split(".")[0] === major);
             const pick = (same.length ? same : rs).sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).pop();
