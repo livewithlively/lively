@@ -12,14 +12,12 @@ import { livFace } from './liv-face.js';
 /** 한 박자 — 어느 화면의(scene) 어디를(at) 비추고, 누르는지(click), 누른 뒤 화면이 어떻게 되는지(set = data-st). */
 export interface DemoBeat { step: number; scene: string; at: string; say: string; sub?: string; click?: boolean; set?: string; hold?: number }
 interface DemoScene { app?: boolean; tab: string; host: string; logo: () => HTMLElement; page: () => HTMLElement }
-export interface DemoPlan { steps: number; scenes: Record<string, DemoScene>; beats: readonly DemoBeat[] }
+export interface DemoPlan { w: number; h: number; steps: number; scenes: Record<string, DemoScene>; beats: readonly DemoBeat[] }
 export interface DemoStage { node: HTMLElement; play(): void; stop(): void }
 /** 사람이 하는 차례 — 이제 하기 · 브라우저를 연 뒤. 안내 그림은 둘 다에서 그대로 돈다. */
 export type DemoPhase = 'do' | 'out';
 
-/** 무대의 크기 — 안의 자리는 모두 이 크기로 잡고, 놓이는 폭과 높이에 맞춰 통째로 줄인다. */
-export const DEMO_W = 960, DEMO_H = 560;
-const MOVE_MS = 750, PRESS_MS = 260, HOLD_MS = 900, FIRST_MS = 550, ZOOM = 1.5;
+const MOVE_MS = 750, PRESS_MS = 260, HOLD_MS = 900, FIRST_MS = 550;
 
 const art = (cls: string, svg: string): HTMLElement => { const n = el('span', { class: cls }) as HTMLElement; n.innerHTML = svg; return n; };
 const G = '<svg viewBox="0 0 18 18"><path fill="#4285F4" d="M17.6 9.2c0-.6 0-1.200-.2-1.800H9v3.500h4.800a4.100 4.100 0 0 1-1.800 2.700v2.200h2.900c1.700-1.600 2.700-3.900 2.700-6.600z"/><path fill="#34A853" d="M9 18c2.400 0 4.500-.8 6-2.200l-2.900-2.200a5.400 5.400 0 0 1-8.100-2.900H1v2.300A9 9 0 0 0 9 18z"/><path fill="#FBBC05" d="M4 10.700a5.400 5.400 0 0 1 0-3.400V5H1a9 9 0 0 0 0 8l3-2.300z"/><path fill="#EA4335" d="M9 3.600c1.300 0 2.500.5 3.400 1.300L15 2.300A9 9 0 0 0 1 5l3 2.300A5.400 5.400 0 0 1 9 3.600z"/></svg>';
@@ -54,13 +52,13 @@ const claudeCode = (): HTMLElement => el('div', { class: 'dm-p dm-code' },
   el('i', { class: 'dm-code-b', 'data-at': 'copy' }, art('dm-ic', COPY), '코드 복사')) as HTMLElement;
 /** 라이블리 창의 코드 칸 — 실제 칸과 같은 글이다(web/ai-login-panel.ts paintGuide). */
 const pasteBack = (): HTMLElement => el('div', { class: 'dm-p dm-back' },
-  el('div', { class: 'dm-back-card' }, el('p', {}, el('b', { text: '코드를 복사해 여기에 붙여넣기' })),
-    el('div', { class: 'dm-back-row' }, el('i', { class: 'dm-back-in', 'data-at': 'paste' }, el('s', { text: '복사한 코드를 여기에 붙여넣으세요' }), el('code', { text: sampleCode })), el('i', { class: 'dm-back-put', 'data-at': 'put', text: '넣기' })),
-    el('span', { class: 'dm-back-ok' }, art('dm-ic', TICK), 'Claude를 연결했어요'))) as HTMLElement;
+  el('div', { class: 'dm-back-card' }, el('p', {}, el('b', { text: '인증 코드' })),
+    el('div', { class: 'dm-back-row' }, el('i', { class: 'dm-back-in', 'data-at': 'paste' }, el('s', { text: '복사한 코드를 여기에 붙여넣으세요' }), el('code', { text: sampleCode })), el('i', { class: 'dm-back-put', 'data-at': 'put', text: '확인' })),
+    el('span', { class: 'dm-back-ok' }, art('dm-ic', TICK), 'Claude가 연결됐습니다'))) as HTMLElement;
 
 /** Claude 로그인 — 로그인 → 승인 → 코드 복사 → 라이블리에 붙여넣기. */
 export function claudeDemo(logo: () => HTMLElement): DemoPlan {
-  return { steps: 4,
+  return { w: 700, h: 500, steps: 4,
     scenes: {
       login: { tab: '로그인', host: 'claude.ai', logo, page: () => claudeLogin(logo) },
       ask: { tab: 'Claude', host: 'claude.ai', logo, page: claudeAsk },
@@ -68,10 +66,10 @@ export function claudeDemo(logo: () => HTMLElement): DemoPlan {
       back: { app: true, tab: '슬랙에 리브 초대하기', host: '', logo: () => livFace(), page: pasteBack },
     },
     beats: [
-      { step: 1, scene: 'login', at: 'mail', say: 'Claude에 로그인해요', sub: '이미 로그인돼 있으면 이 화면은 나오지 않아요.', click: true },
-      { step: 2, scene: 'ask', at: 'ok', say: '승인을 눌러요', click: true },
-      { step: 3, scene: 'code', at: 'copy', say: '코드 복사를 눌러요', click: true },
-      { step: 4, scene: 'back', at: 'paste', say: '라이블리로 돌아와 아래 칸에 붙여넣어요', click: true, set: 'done', hold: 1900 },
+      { step: 1, scene: 'login', at: 'mail', say: 'Claude에 로그인하세요', click: true },
+      { step: 2, scene: 'ask', at: 'ok', say: '[승인]을 누르세요', click: true },
+      { step: 3, scene: 'code', at: 'copy', say: '[코드 복사]를 누르세요', click: true },
+      { step: 4, scene: 'back', at: 'paste', say: '라이블리로 돌아와 아래 칸에 코드를 붙여넣으세요', click: true, set: 'done', hold: 1900 },
     ] };
 }
 
@@ -95,18 +93,18 @@ const slackDone = (): HTMLElement => el('div', { class: 'dm-p dm-done' }, livFac
 
 /** 슬랙에 Lively 추가 — 로그인(두 갈래를 같은 무게로) → 허용 → 앱으로 돌아가기. */
 export function slackDemo(): DemoPlan {
-  return { steps: 3,
+  return { w: 960, h: 560, steps: 3,
     scenes: {
       sign: { tab: '로그인 | Slack', host: 'slack.com', logo: slackMark, page: slackSign },
       allow: { tab: 'Slack', host: 'slack.com', logo: slackMark, page: slackAllow },
       done: { tab: 'Lively', host: 'lvly.io', logo: () => livFace(), page: slackDone },
     },
     beats: [
-      { step: 1, scene: 'sign', at: 'form', say: '슬랙에 로그인해요', sub: '평소 슬랙에 쓰는 이메일로 로그인해요.', hold: 1500 },
-      { step: 1, scene: 'sign', at: 'open', say: '우리 팀이 보이면 열기를 눌러요', sub: '이미 로그인돼 있으면 아래에 우리 팀이 나와요.', click: true },
-      { step: 2, scene: 'allow', at: 'team', say: '우리 팀이 맞는지 봐요', hold: 700 },
-      { step: 2, scene: 'allow', at: 'ok', say: '허용을 눌러요', click: true },
-      { step: 3, scene: 'done', at: 'app', say: '앱으로 돌아가기를 누르면 끝나요', click: true, hold: 1300 },
+      { step: 1, scene: 'sign', at: 'form', say: '슬랙에서 쓰는 이메일로 로그인하세요', hold: 1500 },
+      { step: 1, scene: 'sign', at: 'open', say: '이미 로그인했으면 [열기]를 누르세요', click: true },
+      { step: 2, scene: 'allow', at: 'team', say: '우리 팀 슬랙이 맞는지 확인하세요', hold: 700 },
+      { step: 2, scene: 'allow', at: 'ok', say: '[허용]을 누르세요', click: true },
+      { step: 3, scene: 'done', at: 'app', say: '[앱으로 돌아가기]를 누르세요', click: true, hold: 1300 },
     ] };
 }
 
@@ -114,7 +112,8 @@ export function slackDemo(): DemoPlan {
 export const demoLength = (p: DemoPlan): number => p.beats.reduce((n, b) => n + FIRST_MS + MOVE_MS + (b.click ? PRESS_MS : 0) + (b.hold ?? HOLD_MS), 0);
 
 /**
- * 무대를 세운다. 문서에 붙은 뒤 play() 를 부른다 — 떼면 스스로 멈춘다.
+ * 무대를 세운다. 화면은 확대하거나 줄이지 않고 가만히 둔다. 커서와 누를 곳의 테두리만 움직인다(원준 2026-12-27 «확대 축소 정신사나워»).
+ *  문서에 붙은 뒤 play() 를 부른다 — 떼면 스스로 멈춘다.
  *  움직임 줄이기 설정이면 커서가 미끄러지지 않고 누를 곳에 바로 선다(connect.css).
  */
 export function demoStage(plan: DemoPlan): DemoStage {
@@ -122,14 +121,14 @@ export function demoStage(plan: DemoPlan): DemoStage {
   const chrome = el('div', { class: 'dm-chrome' }, el('div', { class: 'dm-bar' }, el('i'), el('i'), el('i'), tab), el('div', { class: 'dm-addr' }, art('dm-ic', LOCK), host)) as HTMLElement;
   const page = el('div', { class: 'dm-page' }) as HTMLElement, spot = el('span', { class: 'dm-spot' }) as HTMLElement, cur = art('dm-cur', CURSOR);
   const cam = el('div', { class: 'dm-cam' }, chrome, page, spot, cur) as HTMLElement;
-  const box = el('div', { class: 'dm-box', 'data-app': 'false' }, cam) as HTMLElement;
-  const dots = el('div', { class: 'dm-dots' }, ...Array.from({ length: plan.steps }, () => el('i'))) as HTMLElement;
-  const fit = el('div', { class: 'dm-fit' }, box) as HTMLElement;
+  const box = el('div', { class: 'dm-box', 'data-app': 'false', style: `width:${plan.w}px;height:${plan.h}px` }, cam) as HTMLElement;
+  const dots = el('div', { class: 'dm-dots' }, ...Array.from({ length: plan.steps }, (_, n) => el('button', { type: 'button', 'aria-label': `${n + 1}단계 안내 보기`, onclick: () => jump(n + 1) }))) as HTMLElement;
+  const fit = el('div', { class: 'dm-fit', style: `aspect-ratio:${plan.w} / ${plan.h}` }, box) as HTMLElement;
   const say = el('p', { class: 'dm-say' }) as HTMLElement;
-  const art0 = el('div', { class: 'dm-art', 'aria-hidden': 'true' }, say, fit, dots) as HTMLElement;
+  const art0 = el('div', { class: 'dm-art', }, el('div', { class: 'dm-pic', 'aria-hidden': 'true' }, say, fit), dots) as HTMLElement;
   const node = el('div', { class: 'dm' }, el('ol', { class: 'sr-only' }, ...plan.beats.map((b) => el('li', { text: b.sub ? `${b.say}. ${b.sub}` : b.say }))), art0) as HTMLElement;
   let run = 0, shown = '', timer: ReturnType<typeof setTimeout> | undefined;
-  const scale = (): void => { const w = fit.clientWidth, h = fit.clientHeight; if (w && h) box.style.setProperty('--dm-k', String(Math.min(w / DEMO_W, h / DEMO_H, 1))); };
+  const scale = (): void => { const w = fit.clientWidth, h = fit.clientHeight; if (w && h) box.style.setProperty('--dm-k', String(Math.min(w / plan.w, h / plan.h, 1.3))); };
   const show = (name: string): void => {
     if (shown === name) return;
     const s = plan.scenes[name]; shown = name;
@@ -138,25 +137,18 @@ export function demoStage(plan: DemoPlan): DemoStage {
     delete page.dataset.st; page.replaceChildren(s.page());
     spot.style.transition = 'none'; spot.dataset.on = 'false';   // 앞 화면에서 비추던 자리가 새 화면 위에 남지 않게
   };
-  /** 비출 곳으로 다가간다 — 작은 창에서도 단추의 글이 읽히게 그 자리를 가운데 두고 키운다. 화면이 바뀔 때는 전체를 먼저 보인다. */
-  const near = (x: number, y: number): void => {
-    const at = (v: number, full: number): number => Math.min(0, Math.max(full * (1 - ZOOM), full / 2 - v * ZOOM));
-    cam.style.transform = `translate(${at(x, DEMO_W)}px, ${at(y, DEMO_H)}px) scale(${ZOOM})`; cam.style.transformOrigin = '0 0';
-  };
-  const far = (): void => { cam.style.transform = 'none'; };
   /** 비출 곳의 자리 — 줄인 배율을 되돌려 무대 좌표로 읽는다. */
   const aim = (at: string): void => {
     const t = page.querySelector<HTMLElement>(`[data-at="${at}"]`); if (!t) return;
-    const b = cam.getBoundingClientRect(), r = t.getBoundingClientRect(), k = b.width / DEMO_W || 1, pad = 7;
+    const b = cam.getBoundingClientRect(), r = t.getBoundingClientRect(), k = b.width / plan.w || 1, pad = 7;
     const x = (r.left - b.left) / k, y = (r.top - b.top) / k, w = r.width / k, h = r.height / k;
     Object.assign(spot.style, { left: `${x - pad}px`, top: `${y - pad}px`, width: `${w + pad * 2}px`, height: `${h + pad * 2}px` });
     cur.style.transform = `translate(${x + w * 0.62}px, ${y + h * 0.58}px)`;
-    near(x + w / 2, y + h / 2);
   };
   const step = (i: number, my: number): void => {
     const wait = (ms: number, f: () => void): void => { timer = setTimeout(() => { if (my !== run) return; if (!node.isConnected) { stop(); return; } f(); }, ms); };
     if (i >= plan.beats.length) { shown = ''; cur.dataset.on = 'false'; wait(500, () => step(0, my)); return; }
-    const b = plan.beats[i]; if (shown !== b.scene) far(); show(b.scene); scale();
+    const b = plan.beats[i]; show(b.scene); scale();
     say.replaceChildren(el('i', { text: String(b.step) }), el('b', { text: b.say }), el('span', { text: b.sub ?? '' }));
     node.dataset.beat = String(i);
     Array.from(dots.children).forEach((d, n) => { (d as HTMLElement).dataset.st = n + 1 < b.step ? 'done' : n + 1 === b.step ? 'now' : ''; });
@@ -167,6 +159,8 @@ export function demoStage(plan: DemoPlan): DemoStage {
       cur.dataset.press = 'true'; wait(PRESS_MS, after);
     }); });
   };
+  /** 진행 막대를 누르면 그 단계의 처음부터 다시 보여 준다. */
+  function jump(n: number): void { clearTimeout(timer); run += 1; shown = ''; cur.dataset.on = 'false'; step(plan.beats.findIndex((b) => b.step === n), run); }
   function stop(): void { run += 1; clearTimeout(timer); window.removeEventListener('resize', scale); }
   return { node, stop,
     play() { stop(); shown = ''; window.addEventListener('resize', scale); step(0, run); } };

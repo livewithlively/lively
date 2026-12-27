@@ -54,17 +54,17 @@ export const TEAM_UI_COPY = {
   slackT: ['이제 슬랙에서 ', '@Lively', '를 불러 보세요'] as const,
   slackS: '채널에서 부르거나 DM을 보내면 리브가 답해요.',
   slackCh: 'Lively · DM', slackHi: '안녕하세요, 오늘부터 함께 일하게 된 리브예요. 필요한 일이 있으면 언제든 불러 주세요.',
-  slackAskT: '슬랙에 Lively를 추가해 주세요', slackWaitT: '브라우저에서 허용을 눌러 주세요',
+  slackAskT: '슬랙에 Lively를 추가해 주세요', slackWaitT: '브라우저에서 [허용]을 누르세요',
   //  (#6911 · 원준 2026-12-27) 브라우저를 열기 전에 움직이는 그림으로 먼저 보여 준다(demo.ts).
   prev: '이전',
-  slackAdd: '슬랙에 추가하기', slackOpening: '브라우저를 여는 중이에요', slackAgain: '브라우저 다시 열기', slackRetry: '다시 시도하기',
+  slackAdd: '슬랙에 추가하기', slackOpening: '브라우저를 여는 중입니다', slackAgain: '브라우저 다시 열기', slackRetry: '다시 시도하기',
   slackHere: '여기를 눌러요',
-  slackNextSeparate: '팀이 나눈 대화를 라이블리로 가져와요. 다음 단계에서 대화용 리브를 초대해요.',
+  slackNextSeparate: '다음 단계에서 리브를 슬랙에 초대합니다.',
   //  (원준 2026-12-23 «우리 채널 고르기 걸음 있어 · 도구 고르기도 만들어 놨잖아») 사원증 다음의 두 장.
   chT: '리브가 읽을 슬랙 채널을 골라 주세요', chS: '비공개 채널은 리브를 초대하기 전까지 그대로 비공개예요.',
   chFind: '채널 검색', chNone: '찾는 채널이 없어요.', chAll: '모두', chCount: (n: number): string => `${n}개 선택`, chGo: '계속', chSaving: '저장하는 중이에요',
-  chLoading: '채널 목록을 불러오는 중이에요', chFail: '채널 목록을 불러오지 못했어요.', chRetry: '다시 불러오기', chSaveFail: '고른 채널을 저장하지 못했어요. 다시 눌러 주세요.', chSkip: '건너뛰기',
-  tlT: '리브가 쓸 도구를 골라 주세요', tlS: '고른 도구를 이 창에서 바로 연결해요.', tlFind: '도구 검색', tlNone: '찾는 도구가 없어요.', tlGo: '연결하기', tlSkip: '건너뛰기', tlFail: '연결을 시작하지 못했어요. 다시 누르거나 건너뛰어 주세요.', tlNoAi: '리브가 쓸 AI 계정을 확인하지 못했어요. 다시 누르거나 건너뛰어 주세요.',
+  chLoading: '채널 목록을 불러오는 중이에요', chFail: '채널 목록을 불러오지 못했습니다.', chRetry: '다시 불러오기', chSaveFail: '고른 채널을 저장하지 못했습니다. [계속]을 다시 누르세요.', chSkip: '건너뛰기',
+  tlT: '리브가 쓸 도구를 골라 주세요', tlS: '고른 도구를 이 창에서 바로 연결해요.', tlFind: '도구 검색', tlNone: '찾는 도구가 없어요.', tlGo: '연결하기', tlSkip: '건너뛰기', tlFail: '도구 연결을 시작하지 못했습니다. [연결하기]를 다시 누르거나 [건너뛰기]를 누르세요.', tlNoAi: '리브가 쓸 AI 계정을 확인하지 못했습니다. [연결하기]를 다시 누르거나 [건너뛰기]를 누르세요.',
   slackAsk: '이번 주 회의에서 정한 것 정리해 줘', slackGo: '슬랙 열기', slackHome: '라이블리로 가기',
   tlMore: '더 보기', tlLess: '접기', tlSoon: '준비 중', dot: { card: '사원증', channels: '채널 고르기', tools: '도구 고르기', survey: '설문', slack: '슬랙에서 부르기' } as Record<string, string>,
 };
@@ -350,16 +350,19 @@ export function teamEndFlow(o: {
     });
     let more = [...tools].some((k) => !front.has(k));   // 고른 것이 접힌 쪽에 있으면 펴 둔다
     const moreBtn = el('button', { class: 'cnh-ttl-more', type: 'button', onclick: () => { more = !more; show(); } }) as HTMLButtonElement;
+    //  (원준 2026-12-27 «공간 여백 저렇게 많은데 더보기로 숨겨») 다 들어가는 창에서는 모두 보인다. [더 보기] 는 작은 창에서만 둔다.
+    const roomy = matchMedia('(min-width: 1100px) and (min-height: 680px)');
     const show = (): void => {
       const typed = !!q.value.trim();
       filterRows(items, q.value, none);
-      if (!typed) for (const i of items) i.hidden = !more && !front.has(i.dataset.key!);
-      moreBtn.hidden = typed || items.length <= front.size;
+      if (!typed) for (const i of items) i.hidden = !roomy.matches && !more && !front.has(i.dataset.key!);
+      moreBtn.hidden = roomy.matches || typed || items.length <= front.size;
       moreBtn.textContent = more ? C.tlLess : `${C.tlMore} ${items.length - front.size}`;
       moreBtn.setAttribute('aria-expanded', String(more));
     };
     const q = find(C.tlFind);
     q.oninput = show;
+    roomy.onchange = show;
     const c = col(el('h3', { class: 'cnh-tend-t', text: C.tlT }), el('p', { class: 'cnh-tend-s', text: C.tlS }), q, el('div', { class: 'cnh-ttl', role: 'group', 'aria-label': C.tlT }, ...items), none, moreBtn,
       el('div', { class: 'cnh-ttl-f' }, n, el('button', { class: 'cnh-tend-skip', type: 'button', 'data-act': 'skip', text: C.tlSkip, onclick: () => { tools.clear(); go(after('tools')); } }), go1), dots());
     show();

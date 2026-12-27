@@ -214,7 +214,7 @@ t("G1 ★ [연결] → 번호 안내 3걸음 · 코드 칸 + [넣기] · 로그�
   assert.deepEqual(g.steps, ["브라우저에서 로그인", "권한 승인 (Authorize)", "코드를 복사해 여기에 붙여넣기"]);
   assert.equal(g.input, true, "★ 코드 넣는 칸이 처음부터 보이지 않는다");
   assert.equal(g.clip, false, "★ [붙여넣기] 단추가 남았다");
-  assert.equal(g.put, true, "[넣기] 가 없다"); assert.equal(g.putText, "넣기");
+  assert.equal(g.put, true, "[넣기] 가 없다"); assert.equal(g.putText, "확인");
   assert.equal(g.clipReads, 0, "★ 누르지도 않았는데 클립보드를 읽었다");
   assert.doesNotMatch(g.text, GUILLEMET, `안내에 겹화살괄호: ${g.text}`);
   assert.equal(g.stage, "ai");

@@ -400,10 +400,10 @@ export const HUB_COPY = {
   //  (#6584 5판 · 원준 2026-12-21 «할 일이 너무 많아 보인다 · AI가 해 주는 티 · 퍼널 길지 않은 것처럼») 팀 랜딩 창 — 내가 할 일 둘 + 나머지는 AI.
   teamSheet: '슬랙에 리브 초대하기', teamMine: '내가 할 일', teamBar: ['AI 계정', '슬랙 앱 추가', '리브 초대'], teamBarTools: '도구 연결', teamToolSheet: '리브가 쓸 도구 연결하기', teamTools: '연결할 도구',
   teamRowAi: 'AI 계정 연결', teamRowSlack: '슬랙에 Lively 앱 추가',
-  teamAiIdle: '나머지는 리브가 해요', teamAiNow: '리브가 슬랙에 들어오는 중', teamAiDone: '슬랙에 리브가 들어왔어요', teamAiSkip: '리브 초대는 건너뛰었어요',
+  teamAiIdle: '나머지는 리브가 합니다', teamAiNow: '리브가 슬랙에 들어오는 중', teamAiDone: '슬랙에 리브가 들어왔어요', teamAiSkip: '리브 초대는 건너뛰었어요',
   teamChips: ['리브 설치', '대화 켜기', '첫 인사'],
   teamFinS: '리브가 슬랙 DM으로 첫 인사를 보냈어요.',
-  teamLoginS: '로그인이 끝나면 다음 단계로 저절로 넘어가요.',
+  teamLoginS: '로그인하면 다음 단계로 넘어갑니다.',
   //  (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 팀 랜딩 차례의 첫 칸.
   teamPickT: '리브가 쓸 AI 계정을 골라 주세요', teamPickS: '리브가 생각하고 답할 때 쓰는 계정이에요. 지금 쓰는 구독 계정이면 됩니다.',
   teamPickH: '어느 AI 계정으로 일할까요?', teamPickP: '고르면 평소 쓰는 브라우저에 로그인 창이 열려요. 이미 로그인돼 있으면 허용만 누르면 돼요.',
@@ -414,11 +414,10 @@ export const HUB_COPY = {
   teamBrowserT: (l: string, code: boolean): string => code ? `${l} 계정으로 로그인하고 코드를 입력해요` : `${l} 계정으로 로그인하고 허용을 눌러요`,
   teamBrowserNo: '취소', teamBrowserOk: '허용',
   //  (#6911) Claude 는 움직이는 안내(demo.ts)를 먼저 보여 준다 — 보는 중 · 이제 하기 · 다녀온 뒤의 큰 한 줄.
-  teamDemoDo: '이제 브라우저를 열어 로그인해 주세요', teamDemoOut: '복사한 코드를 여기에 붙여넣어 주세요', teamPrep: '로그인을 준비하고 있어요',
-  teamBrowserS: { paste: (l: string): string => `승인을 누르면 ${l}가 코드를 보여 줘요. 복사해 아래에 붙여 넣으면 끝나요.`,
-    code: (): string => '브라우저에 아래 코드를 넣고 허용을 눌러요',
-    browser: (): string => '브라우저에서 허용을 눌러요' } as Record<string, (l: string) => string>,
-  teamBrowserSafe: (l: string): string => `비밀번호는 ${l}에만 가요. 라이블리도 리브도 볼 수 없어요.`,
+  teamDemoDo: '브라우저를 열어 Claude에 로그인하세요', teamDemoOut: '복사한 코드를 아래에 붙여넣으세요', teamPrep: '로그인 주소를 받는 중…',
+  teamBrowserS: { paste: (l: string): string => `${l}에서 [승인]을 누르고, 나온 코드를 복사해 아래에 붙여넣으세요.`,
+    code: (): string => '브라우저에 아래 코드를 입력하고 [허용]을 누르세요',
+    browser: (): string => '브라우저에서 [허용]을 누르세요' } as Record<string, (l: string) => string>,
   teamAskNowT: '리브가 물어보는 것을 골라 주세요', teamAskNowS: '오른쪽 창에서 골라 주세요. 고르면 리브가 이어서 해요.',
   teamAskFind: '채널 검색', teamAskAll: '모두', teamAskNone: '찾는 채널이 없어요.', teamAskCount: (n: number): string => `${n}개 선택`,
   teamAskT: '리브가 물어봐요', teamAskSafe: ['고른 것은 언제든 바꿀 수 있어요.', '비공개 채널은 리브를 초대하기 전까지 그대로 비공개예요.'],
@@ -479,7 +478,7 @@ export const HUB_COPY = {
   nowDirectSlackS: '오른쪽 브라우저에서 슬랙 계정으로 로그인하고, 연결할 워크스페이스를 고른 뒤 [허용]을 누르면 연결돼요. 수집은 기본 범위로 켜져요.',
   //  팀 온보딩의 슬랙은 이 창의 브라우저 칸에 싣지 않는다 — 평소 쓰는 브라우저에서 로그인하고 허용한다(원준 2026-12-23). 안내는 teamSlackGuide 가 세운다.
   slackLate: '슬랙 연결이 확인되지 않았어요. 다시 시도해 주세요.', slackOpenFail: '슬랙 화면을 열지 못했어요. 다시 시도해 주세요.',
-  slackOutWaitS: '허용하면 다음 단계로 저절로 넘어가요.', slackOutS: '평소 쓰는 브라우저가 열려요. 로그인하고 허용을 눌러 주세요.',
+  slackOutWaitS: '허용하면 다음 단계로 넘어갑니다.', slackOutS: '브라우저가 열리면 슬랙에 로그인하고 [허용]을 누르세요.',
   directLate: '허용 뒤 1분이 지나도 연결이 확인되지 않았어요. 오른쪽 브라우저에 오류가 보이면 [다시 열기]로 다시 시도해 주세요.',
   //  (#6498) 허용 뒤 이 워크스페이스가 아닌 주소의 콜백에 섰다 — 결과가 이 워크스페이스에 오지 않는다. 1분을 기다리지 않고 바로 알린다.
   directElsewhere: '허용은 마쳤는데 이 워크스페이스가 아닌 주소로 돌아와서 연결이 저장되지 않았어요.',
@@ -2663,9 +2662,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         loginBox.dataset.demo = p;
         line.textContent = p === 'out' ? HUB_COPY.teamDemoOut : HUB_COPY.teamDemoDo;
         const opener = loginBox.querySelector('.ob-gs-open');
-        if (opener) opener.textContent = p === 'out' ? '브라우저 다시 열기 ↗' : '브라우저 열기 ↗';
+        if (opener) opener.textContent = p === 'out' ? '브라우저 다시 열기' : '브라우저 열기';
       };
-      teamLoginHead.replaceChildren(line, demo.node, el('p', { class: 'cnh-tlh-safe' }, lock, HUB_COPY.teamBrowserSafe(it.label)));
+      teamLoginHead.replaceChildren(line, demo.node);
       teamDemoPhase('do'); demo.play();
       return;
     }
@@ -2683,8 +2682,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     teamLoginHead.replaceChildren(...([
       //  (원준 2026-12-23 «평소쓰는 뭐시기 알약 버렸으면 · 상단 알약 다 빼») «평소 쓰는 브라우저에서» 알약은 Claude · ChatGPT 어느 로그인에도 두지 않는다.
       doLine,
-      win,
-      el('p', { class: 'cnh-tlh-safe' }, lock.cloneNode(true), HUB_COPY.teamBrowserSafe(it.label))] as Array<Node | null>).filter((n): n is Node => !!n));
+      win] as Array<Node | null>).filter((n): n is Node => !!n));
   }
   const TEAM_KINDS: ReadonlyArray<(x: PlanItem) => boolean> = [(x) => x.kind === 'login' || x.kind === 'seat', (x) => x.kind === 'app', (x) => x.kind === 'agent'];
   const overState = (s: StepState): boolean => s === 'done' || s === 'skip';
@@ -3026,7 +3024,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       : codeNow ? [it.label + HUB_COPY.codePickT, HUB_COPY.codePickS]
       : slackOut && !dnow!.err ? (dnow!.external ? [TEAM_UI_COPY.slackWaitT, HUB_COPY.slackOutWaitS] : [TEAM_UI_COPY.slackAskT, HUB_COPY.slackOutS])
       : dir ? (dnow && dnow.err ? [it.label + HUB_COPY.nowDirectErr, team && !teamTool(it) ? dnow.err : `${dnow.err} ${HUB_COPY.directSkipHint}`]
-        : dnow?.external ? [it.label + ' 연결을 기다리고 있어요', '기본 브라우저에서 로그인하고 허용하면 다음 단계로 넘어가요.']
+        : dnow?.external ? [it.label + ' 연결을 기다리고 있어요', '브라우저에서 로그인하고 [허용]을 누르면 다음 단계로 넘어갑니다.']
         : dnow && dnow.back ? [it.label + HUB_COPY.nowDirectBack, HUB_COPY.nowDirectBackS]
           : dnow && dnow.url ? [it.label + HUB_COPY.nowDirect, team ? HUB_COPY.teamToolDirectS : it.key === 'app:slack' ? HUB_COPY.nowDirectSlackS : HUB_COPY.nowDirectS] : [it.label + HUB_COPY.nowDirectOpen, HUB_COPY.nowDirectOpenS])
       : asking ? (team ? [HUB_COPY.teamAskNowT, HUB_COPY.teamAskNowS] : [it.label + HUB_COPY.nowAsk, HUB_COPY.nowAskS])

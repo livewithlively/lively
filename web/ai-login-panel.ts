@@ -219,7 +219,7 @@ export interface AiLoginPhaseDetail { key: string; brand: string; phase: AiLogin
 export const AI_LOGIN_PHASE = 'ai-login-phase';
 
 /** 붙여넣은 코드를 확인하는 동안의 말 · 이만큼 답이 없으면 코드 칸으로 돌려준다(#6911). */
-const CHECKING_TEXT = '로그인을 확인하고 있어요';
+const CHECKING_TEXT = '로그인을 확인하고 있습니다';
 const CHECK_LATE_MS = 25_000;
 
 /**
@@ -308,7 +308,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       const v = inp.value.trim(); if (!v || !handle) return;
       put.disabled = true; put.textContent = '넣는 중…';
       try { await handle.paste(v); put.textContent = '넣었어요'; note('코드를 넣었어요 — 확인하는 중이에요'); }
-      catch (e: any) { put.disabled = false; put.textContent = '넣기'; note('코드를 넣지 못했어요 — ' + ((e && e.message) || e)); }
+      catch (e: any) { put.disabled = false; put.textContent = '넣기'; note('코드를 보내지 못했습니다. ' + ((e && e.message) || e)); }
     };
     put.onclick = submit;
     inp.onkeydown = (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); void submit(); } };
@@ -384,9 +384,9 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       return;
     }
     if (waitEl) waitEl.hidden = true;
-    note(/다시 시도/.test(m) ? m : m + ' — [다시 시도] 를 눌러 보세요.');   // 서버의 글이 이미 그렇게 말하면 되풀이하지 않는다
+    note(/다시 시도/.test(m) ? m : String(m).replace(/[.\s]*$/, '') + '. [다시 시도]를 누르세요.');   // 서버의 글이 이미 그렇게 말하면 되풀이하지 않는다
   };
-  const cardStalled = () => note('주소가 늦네요 — 조금 더 기다리시거나 [다시 시도] 를 눌러 보세요.');
+  const cardStalled = () => note('로그인 주소를 아직 받지 못했습니다. 계속 기다리거나 [다시 시도]를 누르세요.');
 
   /**
    * (#5965) 번호 붙은 안내 — 처음 설정의 줄 아래(opts.guide). 주고받는 것(startInlineAiLogin 의 콜백)과 탈출로는 종전 카드와 같고,
@@ -409,11 +409,11 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       list.append(li);
       return li;
     };
-    const wait = el('span', { class: 'ob-gs-wait', text: '준비하는 중…' });
+    const wait = el('span', { class: 'ob-gs-wait', text: '로그인 주소를 받는 중…' });
     const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener', text: '브라우저 열기 ↗', hidden: true });
     const code = aiLoginCodeRow();
     const inp = el('input', { class: 'input ob-gs-in', type: 'text', placeholder: '복사한 코드를 여기에 붙여넣으세요', 'aria-label': '인증 코드', spellcheck: 'false' }) as HTMLInputElement;
-    const put = el('button', { type: 'button', class: 'btn btn-primary btn-sm ob-gs-put', text: '넣기' }) as HTMLButtonElement;
+    const put = el('button', { type: 'button', class: 'btn btn-primary btn-sm ob-gs-put', text: '확인' }) as HTMLButtonElement;
     const pasteRow = el('div', { class: 'ob-gs-paste' }, inp, put);
     //  (#6911) 넣은 코드를 확인하는 동안 — 누른 그 순간 칸이 «확인하고 있어요» 로 바뀐다(팀 온보딩의 창만 크게 보인다 — connect.css .ob-gs-check).
     //   틀린 코드 · 끊김 · CHECK_LATE_MS 동안 답이 없으면 코드 칸으로 돌아온다.
@@ -422,8 +422,8 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     const check = (on: boolean): void => {
       clearTimeout(late); checking.hidden = !on;
       if (on) panel.dataset.check = 'true'; else delete panel.dataset.check;
-      put.disabled = on; put.textContent = on ? '확인 중…' : '넣기';
-      if (on) late = setTimeout(() => { if (!panel.contains(checking)) return; check(false); note('아직 확인되지 않았어요. 코드를 다시 복사해 붙여넣어 주세요.'); }, CHECK_LATE_MS);
+      put.disabled = on; put.textContent = on ? '확인 중…' : '확인';
+      if (on) late = setTimeout(() => { if (!panel.contains(checking)) return; check(false); note('로그인을 확인하지 못했습니다. 브라우저에서 코드를 다시 복사해 붙여넣으세요.'); }, CHECK_LATE_MS);
     };
     uncheck = () => check(false);
     const submit = async () => {
@@ -432,7 +432,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       if (!handle || panel.dataset.check) return;
       note(''); check(true);
       try { await handle.paste(v); }
-      catch (e: any) { check(false); note('코드를 넣지 못했어요 — ' + ((e && e.message) || e)); }
+      catch (e: any) { check(false); note('코드를 보내지 못했습니다. ' + ((e && e.message) || e)); }
     };
     put.onclick = () => { void submit(); };
     inp.addEventListener('paste', () => { setTimeout(() => { void submit(); }, 0); });   // 붙여넣은 값이 칸에 들어간 뒤
@@ -452,7 +452,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
         noteEl,
         el('button', { type: 'button', class: 'ob-linkbtn aiacct-dev', text: '터미널에서 직접 로그인 (개발자용) ↗', onclick: () => openWindow() })));
     return {
-      url: (u: string) => { open.setAttribute('href', u); open.hidden = false; wait.hidden = true; },
+      url: (u: string) => { note(''); open.setAttribute('href', u); open.hidden = false; wait.hidden = true; },
       code: (c: string) => code.set(c),
       needsPaste: () => { showPaste(); setTimeout(() => inp.focus(), 100); },
       done: () => finish('✓ 연결됐어요'),
