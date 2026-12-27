@@ -168,13 +168,16 @@ export interface SessAppDoor {
   open(): void;
 }
 
-//  #1631 — 서버 킥오프 세션 이름(src/org/liv/kickoff.ts LIV_SESSION_LABEL)과 **글자가 같아야** 이 세션을 알아본다(둘이 갈리면 숨김·로딩이 조용히 꺼진다 — liv-kickoff-chat-view 시험이 잠근다).
+//  #1631 — 서버 킥오프 세션 이름(src/org/liv/labels.ts LIV_SESSION_LABEL)과 **글자가 같아야** 이 세션을 알아본다(둘이 갈리면 숨김·로딩이 조용히 꺼진다 — liv-kickoff-chat-view 시험이 잠근다).
 //   ⚠ SessionInfo 에 kind 가 안 실려 지금은 이름으로 가른다 — 사람이 다른 세션을 이 이름으로 바꾸면 그 세션도 첫 말을 숨긴다(막다른 길은 아님, [터미널로 보기]로 원문). kind 가 프런트까지 오면 그걸로 바꾼다.
 //   (#4970) 처음 설정은 이제 킥오프를 열지 않는다 — 이 이름은 이미 진행 중인 리브 2턴(재개 세션)이 쓰는 동안만 남긴다(2턴과 함께 걷는다).
-//   리브 세션 자체(#4032 «리브 — 대화»)는 이름으로 알아보지 않는다 — 셸이 리브 좌표로 알아본다(#4970 «리브 = 세션 하나» — 사람이 이름을
+//   리브 세션 자체(#4032 «리브와 대화»)는 이름으로 알아보지 않는다 — 셸이 리브 좌표로 알아본다(#4970 «리브 = 세션 하나» — 사람이 이름을
 //   바꿔도 리브 세션은 리브 세션이다). 보기는 일반 세션이다(#4940 — chatHome 을 안 준다). AI 가 건 요청(옛 리브 물음 카드)은 이 화면이 아니라
 //   곁칸 «요청» 칸에 뜬다(#5713 — 어느 세션이든, v2/session-ask-pane.ts).
-const LIV_KICKOFF_LABEL = '리브 — 처음 설정 점검';
+const LIV_KICKOFF_LABEL = '리브의 처음 설정 점검';
+//   (#6915) 저장된 이름은 서버가 바꾼다. 도는 세션의 tmux 표식에는 옛 이름이 남을 수 있어 함께 알아본다.
+const LIV_KICKOFF_LABEL_OLD = '리브 — 처음 설정 점검';
+const isLivKickoff = (label: string): boolean => label === LIV_KICKOFF_LABEL || label === LIV_KICKOFF_LABEL_OLD;
 /** 보낸 말이 대화 기록에 사람 말로 나타나나 — 슬래시 명령(`/compact`)·셸(`!ls`)은 하네스가 그 자리에서 실행하고 사람 말 줄로 안 남는다(에코 없음). */
 const echoable = (t: string): boolean => !/^[/!]/.test(t.trim());
 
@@ -189,8 +192,7 @@ const echoable = (t: string): boolean => !/^[/!]/.test(t.trim());
  *   하네스가 뜨면 일반 세션처럼 터미널로 넘어간다. 옛 킥오프 이름은 진행 중인 리브 2턴과 함께 걷힌다.
  */
 export function sessionChatLook(label: string, chatHome: boolean): 'tui' | 'desktop' {
-  const l = String(label || '');
-  return chatHome || l === LIV_KICKOFF_LABEL ? 'desktop' : 'tui';
+  return chatHome || isLivKickoff(String(label || '')) ? 'desktop' : 'tui';
 }
 
 // ── 마운트 ────────────────────────────────────────────────────────────────────────────────
@@ -813,12 +815,12 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
    *
    *  판정: 터미널이 본자리다. 화면이 대화를 요청한 자리(opts.chatHome)와 가입 온보딩의 리브 세션만 대화로 연다.
    *  (#1631, 원준 2026-09-14) «가입 온보딩 때 처음에 만들어 주는 세션은 대화로 보기 형식으로 기본» — 처음 설정이 끝나면 서버가 여는
-   *   리브 킥오프 세션(src/org/liv/kickoff.ts LIV_SESSION_LABEL)은 터미널이 아니라 대화창으로 연다. 알아보는 자는 세션 이름이다
+   *   리브 킥오프 세션(src/org/liv/labels.ts LIV_SESSION_LABEL)은 터미널이 아니라 대화창으로 연다. 알아보는 자는 세션 이름이다
    *   (서버 상수와 같은 글자 — liv-kickoff-chat-view 시험이 둘을 맞춘다). 사람이 이름을 바꾸면 여느 세션처럼 터미널이 기본으로 돌아간다.
    */
   //  옛 킥오프 세션 이름(LIV_KICKOFF_LABEL)은 파일 머리(mountSessionChat 위)에 있다 — 대화창 문법을 고르는 자리가
   //   대화창을 만들기 **전**에 그 이름을 봐야 해서 올렸다(#4707). 규칙·사연은 그 자리 주석 그대로다.
-  const livKickoff = (): boolean => String(target.label || '') === LIV_KICKOFF_LABEL;
+  const livKickoff = (): boolean => isLivKickoff(String(target.label || ''));
   const chatHome = (): boolean => livKickoff() || !!opts.chatHome;
 
   // 하네스·모델·추론강도 바꾸기 — 홈 입력창과 같은 서버 카탈로그를 쓴다(목록 두 벌 금지).

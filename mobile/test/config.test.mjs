@@ -209,3 +209,16 @@ test("F14 번지는 원(#6916) — 가만히 선 로고에서 이어지고, 시�
     assert.ok(Math.abs(glow * left ** 3 - 1) < 0.001, `${ring}: 첫 순간의 진하기`);
   }
 });
+
+test("F15 (#6915) 아이폰 앱은 정식 Xcode 27.1 이상으로 짓는다 — 배포와 시뮬레이터 시험이 같은 맥 · 같은 고르기를 쓴다", () => {
+  for (const name of ["release-mobile", "mobile-share-e2e"]) {
+    const flow = read(`../.github/workflows/${name}.yml`);
+    assert.match(flow, /runs-on: xcode-27\b/, name);
+    assert.match(flow, /bash mobile\/scripts\/pick-xcode\.sh/, name);
+    assert.doesNotMatch(flow, /Xcode_\d|macos-\d/, name);
+  }
+  const [, src] = /grep -E '([^']+)'/.exec(read("scripts/pick-xcode.sh"));
+  const picks = ["27", "27.1", "27.2", "27.2.1", "27.10", "27.0", "27.3_Release_Candidate", "27.4_beta", "27.4_beta_2", "26.6"].filter((v) => new RegExp(src).test(`/Applications/Xcode_${v}.app`));
+  assert.deepEqual(picks, ["27.1", "27.2", "27.2.1", "27.10"]);
+  assert.match(read("scripts/prepare-ios-export.py"), />= \(27, 1\)/);
+});
