@@ -17,6 +17,8 @@
      처음 화면이 좀 오래 하얀 화면"). 물러나는 것은 CSS 만으로: #gate·#app 둘 중 하나가 드러나면(hidden 이 풀리면) 뒤 형제인 이 판이 사라진다 —
      부팅 코드 어느 갈래(로그인 문·새 셸·클래식·액자)도 이 판을 알 필요가 없다. 색은 토큰(01-base.css) — 첫 그리기는 어차피 그 CSS 뒤다. -->
 <style>
+  /* 01-base.css 에도 있는 규칙이다. 그 파일을 받다 끊기면 숨겨 둔 로그인 칸(#gate)이 드러나서(원준 QA 2026-12-28) 문서에도 적는다. */
+  [hidden] { display: none !important; }
   #boot-splash { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
     background: var(--bg); color: var(--ink-sub); text-align: center; padding: 24px;
     /* 150ms 를 기다렸다가 선다 — 그 안에 부팅이 끝나면 한 번도 보이지 않는다(Emil 안 15). transition 이라 도중에 끝나도 그 값에서 되돌아 나간다.
@@ -32,13 +34,18 @@
   #boot-splash .spin12 { color: var(--muted); }
   html[data-away] #boot-splash .spin12 * { animation-play-state: paused; }
   .boot-cap { margin: 0; font-size: 13.5px; }
-  /* 10초가 넘으면 그때 한 줄 — 모듈 로드가 죽어 이 판이 영영 서 있을 때 사람이 할 수 있는 일을 말한다. */
+  /* 10초가 넘으면 그때 단추 하나 — 모듈 로드가 죽어 이 판이 영영 서 있을 때 여기서 다시 부른다(글로 «새로고침해 주세요» 라고 시키지 않는다 · #6911). */
   /*  visibility 로 감춘다 — opacity 만 0 이면 보이지 않는데도 접근성 트리에는 남아, 정상 부팅 중인 스크린리더 사용자가 «새로고침» 을 듣는다. */
-  .boot-hint { margin: 0; font-size: 12.5px; color: var(--muted); opacity: 0; visibility: hidden; animation: boot-hint-in 300ms ease 10s forwards; }
+  .boot-hint { opacity: 0; visibility: hidden; animation: boot-hint-in 300ms ease 10s forwards; }
   @keyframes boot-hint-in { to { opacity: 1; visibility: visible; } }
+  /* 화면이 섰으면 단추도 걷는다 — 자식의 visible 이 부모의 hidden 을 이겨, 보이지 않는데 Tab 으로 닿는 단추가 남는다. */
+  #gate:not([hidden]) ~ #boot-splash .boot-hint, #app:not([hidden]) ~ #boot-splash .boot-hint { animation: none; }
   @media (prefers-reduced-motion: reduce) { #boot-splash, #gate:not([hidden]) ~ #boot-splash, #app:not([hidden]) ~ #boot-splash { transition: none; } }
 </style>
 <script>(function(){var r=document.documentElement,f=function(){r.toggleAttribute('data-away',document.hidden)};document.addEventListener('visibilitychange',f);f()})();</script>
+<!-- 스타일 한 장을 받다 끊기면 그 장만 같은 자리에 다시 받는다(#6783 · QA 실측 2026-12-25: 504 로 끊긴 채 모양이 깨져 떴다).
+     ⚠ 반드시 아래 <link> 들보다 먼저 — 스크립트는 앞선 스타일을 기다렸다 돌아서, 뒤에 두면 끊긴 소식을 못 듣는다. 세 번에서 멈춘다. -->
+<script>(function(){document.addEventListener('error',function(e){var t=e&&e.target;if(!t||t.tagName!=='LINK'||t.rel!=='stylesheet')return;var n=(+t.getAttribute('data-again')||0)+1;if(n>3)return;var c=t.cloneNode(false);c.setAttribute('data-again',n);setTimeout(function(){if(t.parentNode)t.parentNode.replaceChild(c,t)},300*n)},true)})();</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@latest/dist/web/static/pretendard.min.css">
 <!-- 스타일시트 — 옛 단일 public/styles.css(8,600줄)를 섹션 주석 경계에서 화면별로 분할한 것(#1313 R50).
      ⚠ 이 <link> 나열 **순서가 곧 계약**이다: 파일 순서대로 이어붙인 합본이 옛 styles.css 와 byte 동일하며,
@@ -219,7 +226,7 @@
   <div class="wordmark boot-mark">Lively<span class="pulse-dot" aria-hidden="true"></span></div>
   <span class="spin12" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
   <p class="boot-cap">워크스페이스를 불러오는 중입니다.</p>
-  <p class="boot-hint">오래 걸리면 새로고침해 주세요.</p>
+  <button class="btn btn-ghost boot-hint" type="button" onclick="location.reload()">다시 불러오기</button>
 </div>
 
 <div id="toasts" aria-live="polite"></div>
@@ -228,20 +235,26 @@
      배포·빌드가 스치는 순간에는 한 페이지가 옛 모듈과 새 모듈을 섞어 받을 수 있고, 그러면 ESM 은 export 불일치로
      그 자리에서 죽어 화면이 통째로 백지가 된다(사람 눈에는 원인 없는 하얀 화면). 서버는 그 시점에 이미 온전한
      번들을 갖고 있고 HTML 은 no-store 라 다시 열면 새 버전 스탬프를 받으므로, 재로드 한 번이면 복구된다.
-     되풀이를 막으려고 세션당 한 번만 시도하고, 부팅이 실제로 끝나면 그 표시를 지운다. -->
+     받다 끊긴 파일(504 등)도 같은 길로 온다. 되풀이를 막으려고 세 번까지만 시도하고, 부팅이 실제로 끝나면 그 표시를 지운다. -->
 <script>
 (function () {
-  var KEY = 'lv:asset-reload';
+  var KEY = 'lv:asset-reload', WAIT = [0, 1000, 3000];   // 다시 여는 횟수와 그 앞의 틈 — 끊긴 파일이 여럿이면 한 번으로는 모자란다(#6783 · QA 실측 2026-12-25)
   var RE = /does not provide an export|dynamically imported module|Importing a module script failed|Unexpected token/i;
   var tried = false;
   function recover(why) {
     if (tried) return; tried = true;
     try {
-      if (sessionStorage.getItem(KEY)) { console.error('[assets] 재로드 후에도 모듈 로드 실패 — 자동 복구를 멈춘다:', why); return; }
-      sessionStorage.setItem(KEY, String(Date.now()));
+      var n = Number(sessionStorage.getItem(KEY)) || 0;
+      if (n >= WAIT.length) { console.error('[assets] 재로드 후에도 모듈 로드 실패 — 자동 복구를 멈춘다:', why); return; }
+      sessionStorage.setItem(KEY, String(n + 1));
     } catch (_) { return; } // 스토리지가 막힌 브라우저에선 무한 리로드 위험이 있어 복구를 포기한다
-    console.warn('[assets] 자산 세대가 섞여 로드됐다 — 최신 버전으로 다시 연다:', why);
-    location.reload();
+    console.warn('[assets] 자산을 받다 끊겼거나 세대가 섞였다 — 다시 연다:', why);
+    var again = function () { if (again.done) return; again.done = true; setTimeout(function () { location.reload(); }, WAIT[n]); };
+    //  데스크톱 앱은 첫 화면이 다 실리기 전에 새로고침하면 못 들어간 것으로 읽고 오류 창을 띄운다(이미 나간 앱 — 원준 QA 2026-12-28). 앱에서는 다 실린 뒤에 연다.
+    //   끊긴 파일이 서버의 제한(30초)까지 붙들릴 수 있어 8초까지만 기다린다.
+    if (!window.livelyDesktop || document.readyState === 'complete') { again(); return; }
+    window.addEventListener('load', function () { setTimeout(again, 300); });
+    setTimeout(again, 8000);
   }
   // 모듈 실패는 두 경로로 온다 — 태그의 error 이벤트(네트워크·파싱)와 window 의 error(평가 중 예외).
   window.addEventListener('error', function (e) {
@@ -253,8 +266,8 @@
     var m = e && e.reason && (e.reason.message || e.reason);
     if (typeof m === 'string' && RE.test(m)) recover(m);
   });
-  // 부팅이 실제로 끝났으면 표시를 지운다 — 다음 사고 때 다시 복구할 수 있도록.
-  window.addEventListener('load', function () { setTimeout(function () { try { sessionStorage.removeItem(KEY); } catch (_) { /* noop */ } }, 3000); });
+  // 부팅이 실제로 끝났으면 표시를 지운다 — 다음 사고 때 다시 복구할 수 있도록. 끊긴 화면에서도 load 는 온다 — 그때 지우면 횟수가 처음으로 돌아가 끝없이 다시 연다.
+  window.addEventListener('load', function () { setTimeout(function () { if (tried) return; try { sessionStorage.removeItem(KEY); } catch (_) { /* noop */ } }, 3000); });
 })();
 </script>
 <script type="module" src="./app/main.js"></script>

@@ -33,7 +33,8 @@ export const DESKTOP_ACCOUNT_PURPOSE = "desktop_account";
 
 /**
  * ① 시작 — 코드와 주소를 받는다. purpose 를 주면 그대로 싣는다(계정 로그인 — 위 머리말).
- * @returns {Promise<{ok:true, start:object, verifier:string} | {ok:false, unsupported?:boolean, error:string}>}
+ *  error 는 사람이 읽는 글, detail 은 기록에만 남기는 원래 오류다.
+ * @returns {Promise<{ok:true, start:object, verifier:string} | {ok:false, unsupported?:boolean, error:string, detail:string}>}
  */
 export async function deviceStart({ base, label, purpose, fetchImpl, randomBytes, createHash }) {
   const verifier = randomBytes(32).toString("base64url");
@@ -45,13 +46,13 @@ export async function deviceStart({ base, label, purpose, fetchImpl, randomBytes
     });
     text = await res.text();
   } catch (e) {
-    return { ok: false, error: `서버에 연결하지 못했습니다. 주소와 네트워크를 확인하세요. (${e?.message || e})` };
+    return { ok: false, error: "서버에 연결하지 못했습니다. 주소와 네트워크를 확인하세요.", detail: String(e?.message || e) };
   }
   let start = null;
   try { start = JSON.parse(text); } catch { /* 비-JSON(로그인 HTML·프록시 오류 등) */ }
   // 브라우저 로그인을 모르는 서버(구 게이트웨이·롤백)는 폴백으로 넘긴다 — CLI 와 같은 판정(404·501·500·비-JSON).
   if (res.status === 404 || res.status === 501 || res.status === 500 || !start || !res.ok || !start.device_code) {
-    return { ok: false, unsupported: true, error: `이 주소는 브라우저 로그인을 지원하지 않습니다. (HTTP ${res.status})` };
+    return { ok: false, unsupported: true, error: "이 서버는 브라우저 로그인을 지원하지 않습니다. 관리자에게 서버 업데이트를 요청하세요.", detail: `HTTP ${res.status}` };
   }
   return { ok: true, start, verifier };
 }

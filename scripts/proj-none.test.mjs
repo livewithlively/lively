@@ -41,7 +41,7 @@ try {
 ok(!!lib, "V0 잣대가 잎 모듈(lib/proj-none)에 있다");
 
 if (lib) {
-  const { NO_PROJECT_NAME, isLoginSessRow, isSpentLoginSess, isCollectSessRow } = lib;
+  const { NO_PROJECT_NAME, isLoginSessRow, isSpentLoginSess, isLoginSeatRow, isCollectSessRow } = lib;
   ok(NO_PROJECT_NAME === "기타 (미분류)", "N1 묶음 이름 = 「기타 (미분류)」", String(NO_PROJECT_NAME));
   ok(isLoginSessRow({ kind: "login", label: "아무 이름" }) === true, "L1 종류가 login 이면 로그인 세션");
   ok(isLoginSessRow({ label: "AI 로그인 (codex)" }) === true && isLoginSessRow({ label: "AI 로그인 (claude)" }) === true, "L2 종류가 없어도 «AI 로그인 (…)» 은 로그인 세션(옛 서버 · 옛 노드)");
@@ -57,6 +57,11 @@ if (lib) {
   const login = { label: "AI 로그인 (codex)" }, plain = { label: "결제 백오프", kind: "human" };
   ok(isSpentLoginSess(login, false) === true && isSpentLoginSess(login, true) === false && isSpentLoginSess(plain, false) === false && isSpentLoginSess(plain, true) === false,
     "S1 ★★ 끝난 로그인만 숨긴다 — 도는 로그인(지금 로그인 중인 창)과 보통 세션은 그대로 선다");
+  //  #6783 — 서버가 연 로그인 자리는 돌아도 세우지 않는다. 사람이 로그인하는 창과 사람이 지은 이름은 그대로 선다.
+  ok(typeof isLoginSeatRow === "function" && ["claude", "cursor", "antigravity", "hl-codex"].every((h) => isLoginSeatRow({ kind: "login", label: `AI 로그인 (${h})` }) === true && isLoginSeatRow({ label: `AI 로그인 (${h})` }) === true),
+    "S2 ★★ 서버가 연 로그인 자리는 도는 중이어도 숨긴다(온보딩 직후 홈에 세 줄이 서 있었다)");
+  ok(typeof isLoginSeatRow === "function" && [{ kind: "login", label: "내 계정 로그인 (Claude Code)" }, { kind: "human", label: "내 계정 로그인 (Claude Code)" }, { kind: "human", label: "AI 로그인 (codex)" }, { kind: "login", label: "AI 로그인" }, { kind: "login", label: "AI 로그인 (codex) 왜 안 되지" }, null, undefined, {}].every((r) => isLoginSeatRow(r) === false),
+    "S3 ★ 사람이 로그인하는 창 · 사람이 지은 이름은 숨기지 않는다 · 빈 값은 아니다");
   //  #4213 T11 — 수집 실행 세션은 도는 중이든 끝났든 세우지 않는다(서버가 러너 한 판을 돌리는 자리 — 들어가 볼 화면이 없다).
   ok(typeof isCollectSessRow === "function" && isCollectSessRow({ kind: "collect", label: "수집 실행" }) === true && isCollectSessRow({ kind: " COLLECT " }) === true,
     "K1 종류가 collect 면 수집 실행 세션(대소문자 · 앞뒤 공백 무관)");
@@ -77,6 +82,7 @@ ok(/^!isSpentLoginSess\(s\.raw, s\.live && s\.alive\)(?: && [^;]*)?$/.test(LISTS
   && /data = \{ projects, sessions, hidden, lists,/.test(MAIN),
   "W1 ★ 셸이 세션 목록을 짤 때 끝난 로그인 세션을 걷는다(사이드바 · 세션 목록 · 카드 접힘이 전부 이 목록을 쓴다)");
 ok(/&& !isTrySessionRow\(s\)/.test(LISTS_SESS), "W1b #4632 같은 목록에서 앱빌더 시험 세션(«\"이름\" 앱 시험»)도 걷는다");
+ok(/&& !isLoginSeatRow\(s\.raw\)/.test(LISTS_SESS) && /!isLoginSeatRow\(s\.raw\)/.test(code(read("web/projects/session-list.ts"))) && /!isLoginSeatRow\(s\)/.test(code(read("web/sessions-scope.ts"))), "W1e #6783 셸 목록과 프로젝트 화면 · 세션 이력이 서버가 연 로그인 자리를 걷는다");
 ok(/&& !isCollectSessRow\(s\.raw\)/.test(LISTS_SESS), "W1c #4213 같은 목록에서 수집 실행 세션도 걷는다");
 ok(/async function primeBootSession\([\s\S]*?if \(!s \|\| !listsSess\(s\)\) return false;/.test(MAIN),
   "W1d #4989 세션 행 하나로 먼저 그리는 부팅도 같은 잣대를 쓴다(목록에 안 서는 세션을 그 판에만 세우지 않게)");

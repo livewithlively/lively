@@ -9,61 +9,85 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<!-- 로그인 창(#5965 2026-12-07 «창은 하나») — 로그인 안 된 사람만 본다. 하는 일은 로그인 하나다.
-     · [계속하기]                브라우저에 된 로그인을 넘겨받아 워크스페이스를 연다(원준 2026-12-10 — main.mjs loginStart "cloud").
-                                  이름은 [Lively 앱 열기] 였다 — 이미 앱 안이라 어색해서 2026-12-13 원준 «계속하기 느낌으로».
-     · [서버 주소로 연결]         회사가 라이블리를 자체 서버에 설치한 경우 — 그 주소만 넣는다(loginStart "gateway").
-                                  흔한 길이 아니라 단추가 아닌 맨 아래 작은 글 링크로 둔다(2026-12-08 원준 — 헷갈리는 사람이 누르지 않게).
-     가입 · 초대 · 비밀번호는 브라우저의 웹이 하고, 설치 · 노드 · 점검은 로그인 뒤 워크스페이스 화면의 «이 컴퓨터 설정» 이 한다.
-     그래서 이 창에는 그 화면들이 없다(종전의 초대 확인 · 가입 · 승인 · 설정 · 완료 · 상태 화면을 없앴다). -->
-<div class="drag"></div>
-<main class="signin">
-  <div class="brand">
-    <svg width="44" height="44" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="#16C79A"></rect><circle cx="14" cy="14" r="6.6" fill="none" stroke="#FFFFFF" stroke-width="3.5"></circle></svg>
-    <span id="brand-name">라이블리</span>
+<!-- 로그인 창(#5965 «창은 하나» · #6914 원준 2026-12-27 «온보딩과 같이 떠야 하는 창인데 너무 이질적») — 로그인 안 된 사람만 본다.
+     온보딩 창과 같은 크기 · 같은 배경 · 같은 카드다. 로그인이 끝나면 같은 자리에 워크스페이스 창이 선다(main.mjs showSignIn).
+     화면은 넷이고 어느 것을 보일지는 메인이 정한다(app.js):
+     · opening   브라우저에 된 로그인을 받아 오는 중. 누를 것이 없다. 앱을 처음 열면 이 화면부터다(main.mjs · web-shell.startupLogin).
+     · start     로그인 전 · 로그인 실패(사유) · 로그아웃. 단추는 [로그인하기] 하나, 회사 서버 입구는 맨 아래 작은 글이다.
+     · server    회사가 라이블리를 자체 서버에 설치한 경우, 그 주소만 넣는다(loginStart "gateway").
+     · wait      브라우저에서 사람이 로그인해야 한다. 코드가 있으면 견줘 보게 한다.
+     가입 · 초대 · 비밀번호는 브라우저의 웹이 하고, 설치 · 노드 · 점검은 로그인 뒤 «이 컴퓨터 설정» 이 한다. -->
+<!-- 뒤의 슬랙 그림은 장식이다 — apps/builtin/connect/ui/team-backdrop.ts 와 같은 그림이다. 한쪽을 고치면 다른 쪽도 고친다. -->
+<div class="cnh-bk" aria-hidden="true">
+  <div class="cnh-bk-win">
+  <div class="cnh-bk-top"><span class="cnh-bk-search">우리 팀 검색</span></div>
+  <div class="cnh-bk-rail"><b>우</b><span class="cnh-bk-rl on"><i><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 9 10 3.5 16.5 9v7.5h-4.500v-4h-4v4h-4.500z"/></svg></i>홈</span><span class="cnh-bk-rl"><i><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.500 5h13v9h-6.500l-3.500 3v-3h-3z"/></svg></i>DM</span><span class="cnh-bk-rl"><i><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.500 8.500a4.500 4.500 0 0 1 9 0c0 4 1.500 5 1.500 5h-12s1.500-1 1.500-5zM8.500 16a1.600 1.600 0 0 0 3 0"/></svg></i>내 활동</span><span class="cnh-bk-rl"><i><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.500h8v13l-4-3-4 3z"/></svg></i>나중에</span></div>
+  <div class="cnh-bk-side"><b>우리 팀</b>
+  <em>채널</em><i># 공지</i><i class="on"># 고객문의</i><i># 디자인</i><i># 개발</i><i class="new"># 마케팅</i><i># 운영</i>
+  <em>다이렉트 메시지</em><i class="dm a">김지원</i><i class="dm b">박서연</i>
+  <em>앱</em><i class="liv">리브</i></div>
+  <div class="cnh-bk-main">
+  <div class="cnh-bk-head"># 고객문의</div>
+  <div class="cnh-bk-tabs"><span class="on">메시지</span><span>파일</span></div>
+  <div class="cnh-bk-day"><span>오늘</span></div>
+  <div class="cnh-bk-msg"><span class="cnh-bk-av a"><svg viewBox="0 0 24 24"><circle cx="12" cy="9.200" r="4.100"/><path d="M3.600 24c.5-5.500 4-8 8.400-8s7.900 2.500 8.400 8z"/></svg></span><div><p class="cnh-bk-who"><b>김지원</b><time>오전 10:12</time></p><p><em class="cnh-bk-at">@리브</em> 지난주 환불 문의 몇 건이었고, 가장 많은 이유가 뭐였어?</p></div></div>
+  <div class="cnh-bk-msg"><span class="cnh-bk-av liv"><img src="media/liv-avatar.webp" alt="" draggable="false"></span><div><p class="cnh-bk-who"><b>리브</b><u>앱</u><time>오전 10:12</time></p><p>지난주 환불 문의는 14건이에요. 이유는 세 가지로 모였어요.</p>
+  <div class="cnh-bk-table"><span>배송 지연</span><span>6건</span><span>옵션 선택 실수</span><span>5건</span><span>중복 결제</span><span>3건</span></div></div></div>
+  <div class="cnh-bk-msg"><span class="cnh-bk-av b"><svg viewBox="0 0 24 24"><circle cx="12" cy="9.200" r="4.100"/><path d="M3.600 24c.5-5.500 4-8 8.400-8s7.900 2.500 8.400 8z"/></svg></span><div><p class="cnh-bk-who"><b>박서연</b><time>오전 10:20</time></p><p><em class="cnh-bk-at">@리브</em> 배송 지연 6건 고객에게 보낼 안내 문구 초안 부탁해.</p></div></div>
+  <div class="cnh-bk-msg"><span class="cnh-bk-av liv"><img src="media/liv-avatar.webp" alt="" draggable="false"></span><div><p class="cnh-bk-who"><b>리브</b><u>앱</u><time>오전 10:21</time></p><p>초안을 스레드에 올렸어요. 보내기 전에 확인해 주세요.</p><p class="cnh-bk-thread">댓글 2개</p></div></div>
+  <div class="cnh-bk-input"><div class="cnh-bk-fmt"><b>B</b><i>I</i><s>S</s></div><p>#고객문의에 메시지 보내기</p><div class="cnh-bk-send"><span>+</span><span>Aa</span><span>@</span><i></i></div></div>
+  </div>
+  </div>
+</div>
+<main class="card" aria-live="polite">
+  <!-- 리브 — 몸 그림 위에 손만 따로 얹어 손을 흔든다(온보딩 첫 화면과 같은 그림). 실패하면 시무룩한 리브 한 장이다. -->
+  <div class="liv" id="liv" aria-hidden="true">
+    <img class="liv-body" src="media/liv-wave-body.webp" alt="" draggable="false" />
+    <img class="liv-hand" src="media/liv-wave-hand.webp" alt="" draggable="false" />
+    <img class="liv-sad" src="media/liv-sad.webp" alt="" draggable="false" />
   </div>
 
-  <!-- 1 시작 — 단추 하나 · 맨 아래에 자체 서버 링크 -->
+  <!-- 여는 중 -->
+  <section class="screen hidden" id="scr-opening">
+    <h1>라이블리를 여는 중입니다</h1>
+    <p class="p" id="opening-p">브라우저에 로그인된 계정을 확인하고 있습니다.</p>
+    <span class="spin" aria-hidden="true"></span>
+  </section>
+
+  <!-- 로그인 전 · 실패 · 로그아웃 — 제목과 글은 app.js 가 상황에 맞게 바꾼다 -->
   <section class="screen hidden" id="scr-start">
-    <div class="mhead"><h1>라이블리에 로그인</h1><p class="p">브라우저에서 로그인하면
-이 앱에 워크스페이스가 열립니다.</p></div>
-    <div class="mbody">
-      <button class="btn pri wide" id="go-cloud">계속하기</button>
-      <p class="err" id="start-err"></p>
-      <p class="hint">계정이 없으면 브라우저에서 바로 만들 수 있습니다.</p>
-    </div>
-    <p class="alt">회사 자체 서버를 쓰나요? <button class="lnk" id="go-server" type="button">서버 주소로 연결</button></p>
+    <h1 id="start-h">라이블리에 로그인하세요</h1>
+    <p class="p" id="start-p">브라우저에 로그인된 계정이 있으면 자동으로 로그인됩니다.</p>
+    <p class="p" id="start-err" role="alert"></p>
+    <button class="btn" id="go-cloud" type="button">로그인하기</button>
+    <button class="lnk foot" id="go-server" type="button">회사 서버 주소로 연결</button>
   </section>
 
-  <!-- 1b 회사 서버 주소 -->
+  <!-- 회사 서버 주소 -->
   <section class="screen hidden" id="scr-server">
-    <div class="mhead"><h1>서버 주소로 연결</h1><p class="p">회사가 라이블리를 자체 서버에 설치한 경우에만 씁니다. 관리자에게 받은 주소를 입력하세요.</p></div>
-    <div class="mbody">
-      <label class="lbl" for="gw">라이블리 주소</label>
-      <input id="gw" class="input" type="text" placeholder="예: lively.우리회사.com" spellcheck="false" autocapitalize="off" autocorrect="off" />
-      <p class="hint" id="gw-hint">https:// 는 생략해도 됩니다.</p>
-      <p class="err" id="gw-err"></p>
-    </div>
-    <div class="mfoot">
-      <button class="btn gh" id="server-back">‹ 처음으로</button><span class="grow"></span>
-      <button class="btn pri" id="gw-go">다음</button>
-    </div>
+    <h1 id="server-h">회사 서버 주소를 입력하세요</h1>
+    <p class="p">회사가 라이블리를 자체 서버에 설치한 경우에만 사용합니다.
+주소를 모르면 관리자에게 문의하세요.</p>
+    <input id="gw" class="input" type="text" aria-labelledby="server-h" aria-describedby="gw-err gw-hint" placeholder="예: lively.우리회사.com" spellcheck="false" autocapitalize="off" autocorrect="off" />
+    <p class="note err" id="gw-err" role="alert"></p>
+    <p class="note" id="gw-hint">https:// 는 생략해도 됩니다.</p>
+    <button class="btn" id="gw-go" type="button">다음</button>
+    <button class="lnk" id="server-back" type="button">처음으로</button>
   </section>
 
-  <!-- 2 로그인 대기 — 도는 표시 없이 글 두 줄과 단추(2026-12-11 원준). 끝나면 메인이 이 창을 내린다 — 창이 닫히는 것이 곧 끝났다는 신호다. -->
+  <!-- 브라우저에서 로그인하기를 기다린다 — 도는 표시를 두지 않는다(2026-12-11 원준). 코드가 있으면 제목과 글이 코드 확인으로 바뀐다. -->
   <section class="screen hidden" id="scr-wait">
-    <div class="mhead"><h1>브라우저에서 로그인하세요</h1><p class="p" id="wait-p">브라우저에서 로그인을 마치면
-이 창은 저절로 닫힙니다.</p></div>
-    <div class="mbody">
-      <div class="codechip hidden" id="wait-chip"><div class="k">연결 코드</div><div class="c" id="wait-code"></div></div>
-      <p class="hint" id="wait-ttl">15분 안에 승인하지 않으면 다시 시작해야 합니다.</p>
-      <button class="btn sec wide" id="wait-reopen">브라우저 다시 열기</button>
-      <button class="lnk" id="wait-cancel" type="button">취소</button>
-    </div>
+    <h1 id="wait-h">브라우저에서 로그인하세요</h1>
+    <p class="p" id="wait-p">가입한 계정으로 로그인하면 라이블리가 자동으로 열립니다.</p>
+    <p class="note hidden" id="wait-k">연결 코드</p>
+    <p class="code hidden" id="wait-code"></p>
+    <p class="note hidden" id="wait-ttl">코드는 15분 뒤에 만료됩니다.</p>
+    <button class="btn" id="wait-reopen" type="button">브라우저 다시 열기</button>
+    <button class="lnk" id="wait-cancel" type="button">취소</button>
   </section>
-
-  <div class="ver"><span id="ver"></span></div>
 </main>
+<!-- 시험용 번들에서만 보인다(운영에서는 화면 읽기 프로그램과 산출물 검사만 읽는다 — verify-packaged.mjs) -->
+<p class="meta" id="meta"><b id="channel"></b><span id="ver"></span></p>
 <script src="app.js"></script>
 </body>
 </html>

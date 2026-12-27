@@ -46,7 +46,7 @@ beforeEach(() => {
   globalThis.requestIdleCallback = (f) => queueMicrotask(f);
   focus = [];
   globalThis.window = { addEventListener: (_n, f) => { focus.push(f); } };
-  globalThis.document = { createElement: () => Object.assign(rootEl(), { style: {}, remove() {} }), querySelector: () => ({ before: (l) => { styles.push(l.href); queueMicrotask(l.onload); } }) };
+  globalThis.document = { body: { classList: Object.assign(new Set(["team-boot"]), { remove(c) { this.delete(c); } }) }, createElement: () => Object.assign(rootEl(), { style: {}, remove() {} }), querySelector: () => ({ before: (l) => { styles.push(l.href); queueMicrotask(l.onload); } }) };
 });
 
 test("앱을 열면 그 앱의 화면과 스타일을 같은 ?v= 로 받고 지금 주소로 그린다", async () => {
@@ -95,6 +95,7 @@ test("앱이 그리다 던지면 그 칸에 까닭을 말하고, 다시 열 수 
   T.mount = () => { throw new Error("그리다 멈춤"); };
   await open();
   assert.match(String(el.kids[0]), /화면을 불러오지 못했습니다.*그리다 멈춤/);
+  assert.equal(document.body.classList.has("team-boot"), false, "온보딩 덮개가 까닭을 가린 채 남는다(#6783)");
   T.mount = good;
   await open();
   assert.deepEqual([T.mounts.length, el.kids[0].kids], [1, [{ app: 1 }]]);

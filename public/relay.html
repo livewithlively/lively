@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>라이블리</title>
+<!-- 팀 온보딩에서 외부 앱의 [허용] 을 누르고 온 탭의 결과 한 장. 서버(src/web.ts sendRelay)가 그리는 코드를 이 문서에 넣어 보낸다.
+     앱 전체를 받지 않으려고 따로 둔 문서다(까닭은 src/web-assets.ts relayAlone). 모양은 public/styles/40-v2.css 의 .v2-relay-liv 와 같다 — 한쪽을 고치면 다른 쪽도 고친다. -->
+<script>(function(){try{var t=localStorage.getItem('lv:theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}})();</script>
+<style>
+  :root { color-scheme: light; --paper: #F4F5F7; --bg: #FFFFFF; --ink: #15233B; --ink-sub: #49566B; --line-row: #ECEEF2; }
+  :root[data-theme="dark"] { color-scheme: dark; --paper: #0B0F18; --bg: #151B28; --ink: #EEF1F6; --ink-sub: #C4CBD8; --line-row: #1F2635; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --paper: #0B0F18; --bg: #151B28; --ink: #EEF1F6; --ink-sub: #C4CBD8; --line-row: #1F2635; } }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font-family: "Pretendard", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+  .v2-relay-page { display: flex; align-items: center; justify-content: center; min-height: 100vh; box-sizing: border-box; padding: 24px 16px; line-height: 1.6; word-break: keep-all; text-wrap: balance; }
+  .v2-relay-card { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 400px; text-align: center; }
+  .v2-relay-face { position: relative; width: 112px; height: 112px; margin-bottom: 28px; border-radius: 50%; background: color-mix(in srgb, #16C79A 13%, var(--paper)); }
+  .v2-relay-face img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; transform: scale(1.06) translateY(3%); }
+  .v2-relay-face.is-err img { transform: none; }
+  .v2-relay-face span { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center; width: 34px; height: 34px; box-sizing: border-box; border: 3px solid var(--paper); border-radius: 50%; background: #16C79A; color: #fff; }
+  .v2-relay-face svg { display: block; width: 18px; height: 18px; }
+  .v2-relay-title { margin: 0; font-size: 28px; font-weight: 700; line-height: 1.35; letter-spacing: -.025em; }
+  .v2-relay-sub { margin: 10px 0 0; font-size: 16px; color: var(--ink-sub); }
+  .v2-relay-err { margin: 18px 0 0; padding: 10px 16px; border-radius: 10px; background: var(--line-row); font-size: 14px; word-break: break-word; }
+  .v2-relay-close { display: block; box-sizing: border-box; width: 100%; height: 54px; margin-top: 32px; padding: 0 20px; border: 1px solid var(--ink); border-radius: 999px; background: var(--ink); color: var(--bg); font-size: 16px; font-weight: 700; line-height: 52px; text-decoration: none; }
+  .v2-relay-close:hover { background: color-mix(in srgb, var(--ink) 88%, var(--bg)); }
+  .v2-relay-close:focus-visible { outline: 3px solid color-mix(in srgb, #16C79A 55%, transparent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<div id="app" hidden><div id="v2-root" hidden></div></div>
+<script type="module">
+/*relay-return*/
+const back = relayReturnOf(location.search);
+//  읽을 결과가 없는 주소면 표지를 떼고 전체 화면으로 — 표지를 둔 채 다시 열면 이 문서로 되돌아온다.
+if (back) renderPublicRelayLanding(document, back); else location.replace('./' + location.hash);
+</script>
+</body>
+</html>

@@ -50,14 +50,16 @@ export const mount: MountApp = (root, { shell }) => {
     onb = welcome; at = pane;
     desk!.lock(welcome);
     const onDone = (): void => { void desk!.refresh('sessions'); };
+    //  처음 설정이 남았으면 잠그고 마치면 푼다 — 두 창이 같이 쓴다. 온보딩 창이 풀지 않으면 마친 사람의 홈 이동을 셸이 뒤로 가기로 알고 되돌린다(#6783 · main.ts setupHolds).
+    const onFirstRun = (): void => desk!.lock(!!hub?.firstRun());
     if (welcome) {
       const host = el('div', { class: 'cnh-host' });
       root.replaceChildren(host);
-      hub = renderConnectHub(host, { mode: 'onboarding', drive: hubDrive(desk!), onDone });
+      hub = renderConnectHub(host, { mode: 'onboarding', drive: hubDrive(desk!), onDone, onFirstRun });
     } else {
       hub = renderConnectHub(root, {
         mode: 'normal', pane: pane || null, drive: hubDrive(desk!), take: take ? take.split(',') : null, noticeSid: take ? '' : noticeSid, login, returnToSource: desk!.back, onDone,
-        onFirstRun: () => desk!.lock(!!hub?.firstRun()),   // 평소 주소로 왔어도 처음 설정이 남았으면 잠근다
+        onFirstRun,   // 평소 주소로 왔어도 처음 설정이 남았으면 잠근다
       });
     }
   }
