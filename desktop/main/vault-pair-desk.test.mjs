@@ -133,7 +133,7 @@ function syncOnce(c, pb, active) {
   assert.throws(() => B.desk.receive({ pair_id: other.id, bundle: other.r.bundle }), PairError, "★ 넣은 적 없는 승인의 꾸러미는 받지 않는다");
   assert.throws(() => A.desk.approve({ pair_id: "vp_1", peer: pub(B), who }), /승인 번호/);
   assert.throws(() => A.desk.approve({ pair_id: pid(), peer: pub(A), who }), /자신/);
-  assert.throws(() => A.desk.approve({ pair_id: pid(), peer: { ...pub(B), enc_pub: "x" }, who }), /모양/);
+  assert.throws(() => A.desk.approve({ pair_id: pid(), peer: { ...pub(B), enc_pub: "x" }, who }), /모양|읽지 못했습니다/);
   assert.throws(() => B.desk.enter({ pair_id: pid(), peer: pub(A), y_a: a.y_a, code: "12345", who }), PairError, "번호는 6자리");
   ok("D3 번호는 한 번 · 넣은 적 없는 꾸러미 거절 · 모양 · 자기 자신");
 }

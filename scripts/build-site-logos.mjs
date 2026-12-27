@@ -310,6 +310,8 @@ writeFileSync(path.join(out, "README.md"), `# 사이트 로고
 - 출처: SVG Logos(@iconify-json/logos ${JSON.parse(readFileSync(req.resolve("@iconify-json/logos/package.json"), "utf8")).version}), simple-icons(${JSON.parse(readFileSync(path.join(path.resolve(from), "node_modules/simple-icons/package.json"), "utf8")).version}). 둘 다 CC0-1.0 입니다.
 - 로고의 상표권은 각 회사에 있습니다. 여기서는 그 서비스를 가리키는 데만 씁니다.
 `);
+//  같은 표를 데스크톱 앱도 쓴다(저장 창의 이름 · 로고 — desktop/main/vault-site.mjs). 로고와 한 폴더에 두어 앱에 함께 담긴다(desktop/package.json build.files).
+writeFileSync(path.join(out, "names.json"), `{\n${rows.map(([d, n, f, k]) => `${JSON.stringify(d)}: ${JSON.stringify([n, f, ...(k ? [k] : [])])}`).join(",\n")}\n}\n`);
 writeFileSync(path.join(ROOT, "apps/builtin/passwords/ui/site-names.ts"), `// scripts/build-site-logos.mjs 가 만든 파일 — 손으로 고치지 않는다. 도메인 → [화면 이름, 로고 파일(public/site-logos/<이름>.svg · 빈 글자면 파비콘), 같은 서비스의 대표 도메인(있을 때만)].
 export const SITE_NAMES: Readonly<Record<string, readonly [string, string, string?]>> = {
 ${rows.map(([d, n, f, k]) => `  ${JSON.stringify(d)}: [${[n, f, ...(k ? [k] : [])].map((x) => JSON.stringify(x)).join(", ")}],`).join("\n")}

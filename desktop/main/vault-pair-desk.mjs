@@ -38,9 +38,9 @@ export function createPairDesk({ keys, local, label, fails = createFailCounter()
     approve({ pair_id, peer, who }) {
       sweep();
       const id = pairId(pair_id);
-      if (fails.blocked(now())) throw new PairError("틀린 번호가 여러 번 들어와 한 시간 동안 이 컴퓨터의 승인을 멈췄습니다 — 모르는 사람이 시도했을 수 있습니다.");
+      if (fails.blocked(now())) throw new PairError("틀린 번호가 여러 번 들어와 한 시간 동안 이 컴퓨터의 승인을 멈췄습니다. 모르는 사람이 시도했을 수 있습니다.");
       const p = peerOf(peer);
-      if (!p) throw new PairError("새 컴퓨터의 열쇠 모양이 맞지 않습니다.");
+      if (!p) throw new PairError("새 컴퓨터의 정보를 읽지 못했습니다. 새 컴퓨터에서 처음부터 다시 하세요.");
       const me = keys.identity();
       if (p.key_id === me.key_id) throw new PairError("이 컴퓨터 자신은 승인할 수 없습니다.");
       local.peers(who);   // 누구의 칸인지 · 파일을 열 수 있는지 먼저 본다(못 열면 던진다)
@@ -53,7 +53,7 @@ export function createPairDesk({ keys, local, label, fails = createFailCounter()
     answer({ pair_id, y_b, mac_b }) {
       const id = pairId(pair_id);
       const st = pairs.get(id);
-      if (!st || st.role !== "A") throw new PairError("이 컴퓨터가 시작한 승인이 아닙니다 — 처음부터 다시 하세요.");
+      if (!st || st.role !== "A") throw new PairError("이 컴퓨터가 시작한 승인이 아닙니다. 처음부터 다시 하세요.");
       pairs.delete(id);
       let k = null;
       try { k = st.cp.finish(String(y_b || "")); } catch { k = null; }
@@ -77,9 +77,9 @@ export function createPairDesk({ keys, local, label, fails = createFailCounter()
     enter({ pair_id, peer, y_a, code, who }) {
       sweep();
       const id = pairId(pair_id);
-      if (pairs.has(id)) throw new PairError("이미 번호를 넣었습니다 — 원래 컴퓨터가 확인하기를 기다리세요.");
+      if (pairs.has(id)) throw new PairError("이미 번호를 입력했습니다. 원래 컴퓨터가 확인할 때까지 기다리세요.");
       const p = peerOf(peer);
-      if (!p) throw new PairError("원래 컴퓨터의 열쇠 모양이 맞지 않습니다.");
+      if (!p) throw new PairError("원래 컴퓨터의 정보를 읽지 못했습니다. 처음부터 다시 하세요.");
       const me = keys.identity();
       if (p.key_id === me.key_id) throw new PairError("이 컴퓨터 자신에게서는 가져올 수 없습니다.");
       local.peers(who);
@@ -92,10 +92,10 @@ export function createPairDesk({ keys, local, label, fails = createFailCounter()
     receive({ pair_id, bundle }) {
       const id = pairId(pair_id);
       const st = pairs.get(id);
-      if (!st || st.role !== "B") throw new PairError("이 컴퓨터에서 번호를 넣은 승인이 아닙니다 — 처음부터 다시 하세요.");
+      if (!st || st.role !== "B") throw new PairError("이 컴퓨터에서 번호를 입력한 승인이 아닙니다. 처음부터 다시 하세요.");
       const obj = openBundle(st.k.bundleKey, id, bundle);
       pairs.delete(id);
-      if (!obj || obj.v !== 1 || !Array.isArray(obj.items) || obj.items.length > MAX_BUNDLE_ITEMS) throw new PairError("받은 꾸러미의 모양이 맞지 않습니다.");
+      if (!obj || obj.v !== 1 || !Array.isArray(obj.items) || obj.items.length > MAX_BUNDLE_ITEMS) throw new PairError("받은 로그인을 읽지 못했습니다. 처음부터 다시 하세요.");
       const me = keys.identity();
       local.addPeer(st.peer, st.who, me.key_id);
       //  원래 컴퓨터가 믿는 다른 컴퓨터 — 꾸러미는 번호로 확인한 원래 컴퓨터가 잠근 것이라 그대로 믿는다(원래 컴퓨터 자신은 서버가 준 열쇠를 쓴다).

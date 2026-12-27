@@ -50,15 +50,15 @@ interface VState { me: string; via: string; this_device: string | null; groups: 
 interface Use { id: number; item_id: string; item_title: string | null; member_id: string; session_id: string | null; field: Field; host: string | null; outcome: string; reason: string | null; at: string | null }
 
 const POLICIES: Policy[] = ['always', 'ask', 'never'];
-const POLICY_LABEL: Record<Policy, string> = { always: '바로 넣기', ask: '매번 묻기', never: '쓰지 않음' };
-const policyToast = (p: Policy): string => `AI 사용 권한을 ${POLICY_LABEL[p]}${p === 'never' ? '으로' : '로'} 바꿨습니다`;
+const POLICY_LABEL: Record<Policy, string> = { always: '바로 입력', ask: '매번 묻기', never: '쓰지 않음' };
+const policyToast = (p: Policy): string => `AI 사용 권한을 ${POLICY_LABEL[p]}${p === 'ask' ? '로' : '으로'} 바꿨습니다`;
 const POLICY_HELP: Record<Policy, string> = {
   always: 'AI가 부탁하면 묻지 않고 입력합니다. 저장한 웹사이트의 로그인 화면에서만 입력합니다.',
-  ask: '입력하기 전에 데스크톱 앱이 물어봅니다. [넣기]를 눌러야 입력합니다.',
+  ask: '입력하기 전에 데스크톱 앱이 물어봅니다. [입력]을 눌러야 입력합니다.',
   never: 'AI는 이 로그인을 쓸 수 없습니다. 부탁이 오면 사람이 직접 입력하도록 넘깁니다.',
 };
 const FIELD_LABEL: Record<Field, string> = { username: '아이디', password: '비밀번호', otp: '2단계 인증 번호' };
-const OUTCOME_LABEL: Record<string, string> = { sent: '보냄', filled: '넣음', declined: '거절함', refused: '막힘', failed: '실패' };
+const OUTCOME_LABEL: Record<string, string> = { sent: '보냄', filled: '입력함', declined: '거절함', refused: '막힘', failed: '실패' };
 const OUTCOME_TONE: Record<string, string> = { sent: 'wait', filled: 'ok', declined: 'bad', refused: 'bad', failed: 'bad' };
 /** 서버가 기록에 남기는 이유 코드(apps/builtin/passwords/server/tools.ts) — 데스크톱 앱이 남기는 이유는 이미 문장이다. */
 const REASON_LABEL: Record<string, string> = { policy_never: '[쓰지 않음]으로 막아 둔 로그인입니다.', no_device: '연결된 컴퓨터가 없어 입력하지 못했습니다.' };
@@ -199,8 +199,8 @@ function computerName(st: VState, it: Item): string {
 async function afterLocalSave(st: VState, r: LocalSaveResult, verb: string): Promise<boolean> {
   if (r.outcome === 'saved' && r.meta && r.sig) {
     try { await registerLocalMeta(r.meta, r.sig); }
-    catch (e) { toast(`이 컴퓨터에는 ${verb}지만 목록에 올리지 못했습니다. 다음에 이 화면을 열면 다시 올립니다. (${errMsg(e)})`, true); }
-    toast(r.where ? `${verb} — ${r.where}` : verb);
+    catch (e) { toast(`이 컴퓨터에는 ${verb}만 목록에 올리지 못했습니다. 다음에 이 화면을 열면 다시 올립니다. (${errMsg(e)})`, true); }
+    toast(verb);   // 저장한 곳은 앱의 저장 창이 이미 보였다
     ui.view = 'items'; ui.mode = 'view'; ui.sel = r.meta.id; ui.q = ''; ui.filter = '';
     if (!inScope({ owner: ownerKey(st), fields: r.meta.fields, ai_policy: r.meta.ai_policy } as unknown as Item, st, ui.scope)) ui.scope = 'all';
     reload();
@@ -213,13 +213,13 @@ async function afterLocalSave(st: VState, r: LocalSaveResult, verb: string): Pro
 async function saveOnThisComputer(st: VState, prefill: { title?: string; hosts?: string[] } = {}): Promise<boolean> {
   const v = localVault();
   if (!v?.save) return false;
-  try { return await afterLocalSave(st, await v.save({ member: st.me, title: prefill.title, ...(prefill.hosts ? { hosts: prefill.hosts } : {}) }), '저장했습니다'); }
+  try { return await afterLocalSave(st, await v.save({ member: st.me, title: prefill.title, ...(prefill.hosts ? { hosts: prefill.hosts, icon: iconNow(iconHost(prefill.hosts))?.src } : {}) }), '저장했습니다'); }
   catch (e) { toast(errMsg(e), true); return false; }
 }
 async function editOnThisComputer(st: VState, it: Item): Promise<void> {
   const v = localVault();
   if (!v?.edit) return;
-  try { await afterLocalSave(st, await v.edit({ item: it.id, member: st.me }), '고쳤습니다'); }
+  try { await afterLocalSave(st, await v.edit({ item: it.id, member: st.me, icon: iconNow(iconHost(it.hosts))?.src }), '고쳤습니다'); }
   catch (e) { toast(errMsg(e), true); }
 }
 /** 옛 개인 로그인 — 2026-12-06 전에 라이블리 서버에 저장한 내 로그인. 새 값은 넣지 못하고(서버가 거절) 옮기거나 지운다. */
@@ -1029,7 +1029,7 @@ function policyCard(st: VState, it: Item): HTMLElement {
       el('dt', { text: '쓰는 AI' }), el('dd', { text: it.owner === ownerKey(st) ? '내 세션의 AI' : it.owner.startsWith('group:') ? '이 그룹 사람들의 세션 AI(각자 자기 컴퓨터에서)' : '이 팀 사람들의 세션 AI(각자 자기 컴퓨터에서)' }))));
 }
 
-/** 권한이 바뀌면 왼쪽 숫자와 목록 모음(«AI 바로 넣기» 등)만 다시 그린다 — 상세는 그대로. */
+/** 권한이 바뀌면 왼쪽 숫자와 목록 모음(«AI 바로 입력» 등)만 다시 그린다 — 상세는 그대로. */
 function paintListQuiet(): void {
   if (!ctx) return;
   const nav = ctx.app.querySelector('.pw-nav');
@@ -1261,7 +1261,7 @@ async function renderUses(main: HTMLElement, st: VState): Promise<void> {
   catch (e) { replaceKids(body, el('p', { class: 'pw-muted', text: errMsg(e) })); return; }
   const paintUses = (): void => {
     const counts = { all: uses.length, ok: uses.filter((u) => u.outcome === 'filled').length, bad: uses.filter((u) => OUTCOME_TONE[u.outcome] === 'bad').length };
-    replaceKids(chips, ...([['all', '전체'], ['ok', '넣음'], ['bad', '막힘 · 거절 · 실패']] as Array<[typeof ui.usesFilter, string]>).map(([k, label]) =>
+    replaceKids(chips, ...([['all', '전체'], ['ok', '입력함'], ['bad', '막힘 · 거절 · 실패']] as Array<[typeof ui.usesFilter, string]>).map(([k, label]) =>
       el('button', { type: 'button', role: 'tab', 'aria-selected': String(ui.usesFilter === k), class: 'pw-chipbtn' + (ui.usesFilter === k ? ' on' : ''), onclick: () => { ui.usesFilter = k; paintUses(); } },
         el('span', { text: label }), el('span', { class: 'pw-nav-n', text: String(counts[k]) }))));
     const shown = uses.filter((u) => ui.usesFilter === 'all' || (ui.usesFilter === 'ok' ? u.outcome === 'filled' : OUTCOME_TONE[u.outcome] === 'bad'));
@@ -1431,7 +1431,7 @@ function renderHelp(main: HTMLElement, st: VState): void {
       el('div', { class: 'pw-chat' },
         el('div', { class: 'pw-bub me', text: '깃허브에 로그인해서 새 저장소 하나 만들어 줘' }),
         el('div', { class: 'pw-bub ai', text: '로그인 화면입니다. 저장된 GitHub 로그인으로 입력해 달라고 하겠습니다.' }),
-        el('div', { class: 'pw-bub sys' }, icon('lock', 'pw-ic-xs'), el('span', { text: '데스크톱 앱: GitHub 비밀번호를 github.com에 넣을까요?   [넣기]' })),
+        el('div', { class: 'pw-bub sys' }, icon('lock', 'pw-ic-xs'), el('span', { text: '데스크톱 앱: GitHub 비밀번호를 github.com에 입력할까요?   [입력]' })),
         el('div', { class: 'pw-bub ai', text: '로그인됐습니다. 저장소를 만들겠습니다.' }))),
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '자주 묻는 것' }),
@@ -1440,7 +1440,7 @@ function renderHelp(main: HTMLElement, st: VState): void {
       qa('AI가 "로그인을 저장할까요?"라고 물으면?', '데스크톱 앱이 저장 창을 띄웁니다. 웹사이트 주소(AI가 연 탭의 실제 주소)를 확인하고 아이디 · 비밀번호를 입력한 뒤 [저장]을 누르세요. 원하지 않으면 [저장 안 함]. 저장하면 창과 AI가 어디에 저장됐는지 알려 줍니다.'),
       qa('엉뚱한 사이트에 입력하지는 않나요?', '저장한 웹사이트 주소의 https 로그인 화면에서만 입력합니다. 입력하기 직전에 주소를 다시 확인하고, 그사이 페이지가 바뀌면 입력하지 않습니다.'),
       qa('다른 사람과 함께 쓰려면?', `왼쪽의 [공유 그룹 만들기]로 함께 쓸 사람을 골라 그룹을 만들고, 그 그룹을 연 채 [새 로그인]을 누르세요. 그룹 사람 모두가 보고, 각자의 AI도 자기 컴퓨터에서 쓸 수 있습니다. 그룹 이름과 사람은 그룹 사람 누구나 [그룹 관리]에서 바꿉니다.${st.groups.length ? '' : ' (아직 든 공유 그룹이 없습니다.)'}`),
-      qa('[바로 넣기], [매번 묻기], [쓰지 않음]은 무엇이 다른가요?', '[매번 묻기]는 입력하기 전에 데스크톱 앱이 물어보고, [넣기]를 눌러야 입력합니다. [바로 넣기]은 묻지 않고 입력합니다. [쓰지 않음]은 AI가 쓸 수 없고 사람이 직접 입력합니다.'),
+      qa('[바로 입력], [매번 묻기], [쓰지 않음]은 무엇이 다른가요?', '[매번 묻기]는 입력하기 전에 데스크톱 앱이 물어보고, [입력]을 눌러야 입력합니다. [바로 입력]은 묻지 않고 입력합니다. [쓰지 않음]은 AI가 쓸 수 없고 사람이 직접 입력합니다.'),
       qa('누가 언제 썼는지 볼 수 있나요?', '왼쪽 [AI 사용 기록]에 AI가 입력하려고 한 때, 로그인, 사이트, 결과가 남습니다. 로그인 상세 화면 아래에도 최근 기록이 있습니다.'),
       qa('웹 화면에서도 AI가 입력하나요?', '값은 라이블리 데스크톱 앱이 깔린 컴퓨터에서만 입력합니다. 웹 화면에서는 목록, 권한, 기록을 보고, 공유 그룹 로그인을 저장하고 수정합니다. 개인 로그인은 데스크톱 앱에서 저장합니다.'))));
 }
