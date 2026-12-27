@@ -15,6 +15,7 @@ import { bindCtx } from './ctx-registry.js';
 import { wikiDocMenu } from '../wiki-doc-menu.js';   // #6565 — 문서 메뉴 한 벌(클래식 목록 · 문서 화면과 같은 것)
 import { openInAside } from './aside-slot.js';
 import { embedUrl } from './apps.js';
+import { PHONE_MQ } from '../lib/phone-layout.js';
 import { WIKI_GROUP_BYS, WIKI_TYPE_LABEL, groupWikiDocs, peekBody, pickNewDocs, pinGuest, visibleDocs, weekNewCount, wikiScopeOf,
   type WikiDocLike, type WikiGroupBy, type WikiScope } from '../lib/wiki-list.js';
 
@@ -308,7 +309,7 @@ function renderPeek(d: WkDoc, ui: View, order: string[], repaint: () => void): H
       ib(pathIcon(IC_UP, 'v2-sa-ic'), '이전 문서 (↑)', () => step(-1), i <= 0),
       ib(pathIcon(IC_DOWN, 'v2-sa-ic'), '다음 문서 (↓)', () => step(1), i < 0 || i >= order.length - 1),
       canEdit ? el('a', { class: 'ibt', href: docHref(d.name), title: '문서 화면에서 바로 고칩니다' }, icon('pen', 'v2-sa-ic sm'), el('span', { text: '편집' })) : null,
-      el('button', { class: 'ibt', type: 'button', title: '다른 화면으로 가도 오른쪽에 계속 띄워 둡니다', onclick: () => pinDoc(k, ui, repaint) },
+      window.matchMedia(PHONE_MQ).matches ? null : el('button', { class: 'ibt', type: 'button', title: '다른 화면으로 가도 오른쪽에 계속 띄워 둡니다', onclick: () => pinDoc(k, ui, repaint) },
         icon('pin', 'v2-sa-ic sm'), el('span', { text: '우측 사이드바에 고정' })),
       el('a', { class: 'ib', href: docHref(d.name), title: '크게 보기 (문서 화면)', 'aria-label': '크게 보기' }, icon('open', 'v2-sa-ic')),
       ib(icon('x', 'v2-sa-ic'), '닫기 (Esc)', () => { ui.peek = ''; repaint(); })),
