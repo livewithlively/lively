@@ -1001,13 +1001,14 @@ export function teamSlackFirst(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'
  *  · 로그인 칸 하나가 끝났으면 남은 로그인 칸은 건너뛴다(다른 AI 에 또 로그인하라고 하지 않는다).
  *  · 로그인 칸이 전부 건너뛰어졌으면(구독이 없다) AI 팀원 칸도 건너뛴다 — AI 없이 그 칸을 맡길 수 없다. 이때 blocked 가 참이다.
  *  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 아무것도 건너뛰지 않는다.
+ *  keep — 연결한 AI 가 있는데도 사람이 다시 고른 로그인 칸. 그 칸은 건너뛰지 않는다(누른 로그인 화면이 저절로 닫히지 않게).
  */
-export function teamLandingSkips(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>, done: ReadonlySet<string>, skipped: ReadonlySet<string>): { skip: string[]; blocked: boolean } {
+export function teamLandingSkips(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>, done: ReadonlySet<string>, skipped: ReadonlySet<string>, keep = ''): { skip: string[]; blocked: boolean } {
   const agent = plan.find((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
   const logins = plan.filter((x) => x.kind === 'login' && !teamToolItem(plan, x.key));
   if (!agent || !logins.length) return { skip: [], blocked: false };
   const open = (k: string): boolean => !done.has(k) && !skipped.has(k);
-  if (logins.some((l) => done.has(l.key))) return { skip: logins.filter((l) => open(l.key)).map((l) => l.key), blocked: false };
+  if (logins.some((l) => done.has(l.key))) return { skip: logins.filter((l) => open(l.key) && l.key !== keep).map((l) => l.key), blocked: false };
   if (logins.every((l) => skipped.has(l.key)) && open(agent.key)) {
     return { skip: [agent.key], blocked: true };
   }

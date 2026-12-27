@@ -1811,6 +1811,8 @@
 .cnh-sg[hidden], .cnh-sg [hidden] { display: none !important; }
 .cnh .cnh-sheet[data-team="true"][data-slackout="true"] > .cnh-sh-b { grid-template-columns: 360px minmax(0, 1fr); }
 .cnh-sheet[data-slackout="true"] > .cnh-sh-b > .cnh-web-frame { display: none; }
+/* 슬랙 차례의 [이전] 으로 연 계정 고르기 — 슬랙 안내가 물러난 자리에 빈 브라우저 칸이 서지 않게. */
+.cnh .cnh-sheet[data-team="true"][data-pick="true"] > .cnh-sh-b > .cnh-web-frame { display: none; }
 .cnh-sg { display: flex; flex-direction: column; align-items: center; margin: 4px 18px 18px 16px; padding: 24px 28px; border: 1px solid var(--d3-line); border-radius: var(--d3-r4); background: var(--d3-surface); box-shadow: var(--d3-shadow-2); overflow-y: auto; text-align: center; word-break: keep-all; }
 .cnh-sg > * { flex: none; }
 .cnh-sg > .cnh-tlh-do { margin: auto 0 20px; font-size: 24px; }

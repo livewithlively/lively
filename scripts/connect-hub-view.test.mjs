@@ -1741,6 +1741,10 @@ t("TL5 ★ 로그인은 하나면 된다 — 끝나면 남은 로그인을, 전�
   assert.deepEqual(S([], ["login:claude", "login:codex"]), { skip: ["agent:slack"], blocked: true }, "★ AI 로그인이 없는데 AI 팀원 칸을 맡긴다");
   assert.deepEqual(S([], ["login:claude", "login:codex", "agent:slack"]), { skip: [], blocked: false }, "이미 건너뛴 칸을 다시 알리지 않는다");
   assert.deepEqual(S(["login:claude", "agent:slack"], ["login:codex"]), { skip: [], blocked: false });
+  //  슬랙 차례에서 [이전] 으로 고르기를 다시 열어 다른 AI 를 눌렀다 — 그 로그인 화면이 저절로 닫히면 안 된다.
+  const K = (done, skipped, keep) => TV().teamLandingSkips(plan, new Set(done), new Set(skipped), keep);
+  assert.deepEqual(K(["login:claude"], [], "login:codex"), { skip: [], blocked: false }, "★ 다시 고른 로그인을 건너뛴다");
+  assert.deepEqual(K(["login:claude"], [], ""), { skip: ["login:codex"], blocked: false }, "다시 고르지 않았으면 종전대로 건너뛴다");
   //  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 종전 차례의 로그인 둘을 건드리지 않는다.
   const old = [{ key: "app:slack", kind: "app" }, { key: "login:claude", kind: "login" }, { key: "login:codex", kind: "login" }, { key: "app:google", kind: "app" }];
   assert.deepEqual(TV().teamLandingSkips(old, new Set(["login:claude"]), new Set()), { skip: [], blocked: false }, "★ 종전 차례의 로그인 칸을 건너뛰었다");

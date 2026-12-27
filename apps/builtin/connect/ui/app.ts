@@ -2577,6 +2577,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   };
   /** 슬랙 차례에서 [이전] 을 눌러 AI 계정 고르기를 다시 본다(#6911). 연결한 계정을 누르면 슬랙으로 돌아가고, 다른 계정을 누르면 그 로그인부터 한다. */
   let teamReview = false;
+  /** 이미 연결한 AI 가 있는데 고르기를 다시 열어 다른 AI 를 눌렀다 — 그 로그인 칸. 하나가 끝났다고 남은 칸을 건너뛰는 규칙(teamLandingSkips)에서 이 칸만 뺀다. */
+  let teamRedo = '';
   /** 리브가 쓸 AI 계정의 로그인 칸 전부 — 끝난 것 · 건너뛴 것도. */
   const teamLogins = (): PlanItem[] => RUN.plan.filter((x) => x.kind === 'login' && !teamTool(x));
   function teamReviewPick(l: PlanItem): void {
@@ -2586,6 +2588,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     RUN.direct = null; RUN.sent = null; RUN.loginRun = ''; teamPicked = true;
     for (const x of teamLogins()) if (x !== l && !RUN.done.has(x.key)) { RUN.skipped.add(x.key); RUN.told.add(x.key); }
     RUN.skipped.delete(l.key); RUN.told.delete(l.key); RUN.later.delete(l.key); RUN.why.delete(l.key);
+    teamRedo = l.key;
     paint();
   }
   /** 그 AI 계정을 골랐다 — 차례에서 그 앞에 선 로그인 칸은 건너뛴다(하나면 된다). 뒤에 선 칸은 그대로 둔다(이 로그인을 건너뛰면 그 칸이 선다). */
@@ -2607,6 +2610,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    */
   function teamRepick(): void {
     if (gone || !teamRun()) return;
+    if (teamRedo) {
+      //  다른 계정은 이미 연결돼 있다 — 이 로그인을 거두고 슬랙 차례에서 연 고르기로 돌아간다(그 고르기의 [이전] · 연결한 계정이 슬랙으로 잇는다).
+      RUN.skipped.add(teamRedo); RUN.told.add(teamRedo); teamRedo = '';
+      RUN.loginRun = ''; RUN.sent = null;
+      void advance('app:slack');
+      teamReview = true; paint();
+      return;
+    }
     teamPicked = false;
     RUN.loginRun = '';
     for (const l of RUN.plan) if (l.kind === 'login' && !teamTool(l) && RUN.skipped.has(l.key)) { RUN.skipped.delete(l.key); RUN.told.delete(l.key); RUN.later.delete(l.key); RUN.why.delete(l.key); }
@@ -2649,7 +2660,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   function paintTeamLoginHead(it: PlanItem | null): void {
     teamLoginHead.hidden = !it;
     const other = teamOther(it);
-    teamBackBtn.hidden = !other;
+    teamBackBtn.hidden = !other && it?.key !== teamRedo;
     if (!it) { teamDemo?.stop(); teamDemo = null; teamLoginHead.replaceChildren(); teamHeadFor = ''; teamDemoPhase = () => {}; delete loginBox.dataset.demo; delete loginBox.dataset.shape; return; }
     if (teamHeadFor === it.key) return;   // 그릴 때마다 갈아 끼우지 않는다(그림이 깜빡인다)
     teamHeadFor = it.key;
@@ -4149,7 +4160,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    *  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 아무것도 하지 않는다 — 판정은 hub-model.ts teamLandingSkips.
    */
   function syncTeamLanding(): void {
-    const r = teamLandingSkips(RUN.plan, RUN.done, RUN.skipped);
+    if (RUN.done.has(teamRedo) || RUN.skipped.has(teamRedo)) teamRedo = '';
+    const r = teamLandingSkips(RUN.plan, RUN.done, RUN.skipped, teamRedo);
     if (!r.skip.length) return;
     for (const k of r.skip) RUN.skipped.add(k);
     if (r.blocked) toast(HUB_COPY.teamNoAi);
