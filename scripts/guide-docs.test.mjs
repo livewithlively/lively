@@ -22,6 +22,7 @@
 //   W3 원고에 옛 앱 이름을 글자로 적지 않는다(CTX_OLD_NAMES 를 읽는다)
 //   W4 설명하는 문장이 명사로 끝나지 않는다: lead 와 묶음 설명(hint)은 «다.» 로 끝난다
 //   W5 단추 표기 [ ] 안이 비어 있지 않다(공백뿐인 칩이 없다). 기호 단추([＋] · [■])는 실제 단추라 허용한다
+//   W6 줄마다 굵은 말로 시작하는 목록은 «**이름**: 설명» 꼴이다(화면이 이름 칸과 설명 칸으로 세우므로, 쌍점 없이 조사로 이으면 설명이 조사로 시작한다)
 //   C1 걸음: 묶음(TRACKS)의 걸음이 전부 있고, 걸음은 전부 묶음 하나에만 든다. 주소가 겹치지 않는다
 //   C2 윗층 원고의 링크(더 읽기 · 직접 해 보기 · 하고 싶은 일 · 앱 카드)가 전부 있는 문서 · 절 · 걸음 · 원리를 가리킨다
 //   C3 윗층 원고가 부르는 아이콘 · 도식이 전부 있다
@@ -215,6 +216,19 @@ const FIG_NAMES = [...figTable.matchAll(/^\s+'?([a-z0-9-]+)'?: fig/gm)].map((m) 
   const emptyChip = [];
   for (const p of DOC_PAGES) for (const m of p.md.matchAll(/\[([^\]\n]{0,40})\](?!\()/g)) if (!m[1].trim()) emptyChip.push(`  ${p.slug}: [${m[1]}]`);
   ok(emptyChip.length === 0, "W5 빈 단추 표기가 없다", emptyChip.join("\n"));
+  //  render.ts 는 «모든 줄이 굵은 말로 시작하는 목록» 을 이름 칸과 설명 칸으로 세운다. 그 목록의 줄은 굵은 말 바로 뒤가 쌍점이어야 한다.
+  const badDefs = [];
+  for (const p of DOC_PAGES) {
+    const lines = p.md.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].startsWith("- ") || (i > 0 && lines[i - 1].startsWith("- "))) continue;
+      let j = i; while (j < lines.length && lines[j].startsWith("- ")) j++;
+      const items = lines.slice(i, j);
+      if (!items.every((l) => l.startsWith("- **"))) continue;
+      for (const l of items) if (!/^- \*\*[^*]+\*\*: \S/.test(l)) badDefs.push(`  ${p.slug}: ${l.slice(0, 40)}`);
+    }
+  }
+  ok(badDefs.length === 0, "W6 굵은 말로 시작하는 목록은 «**이름**: 설명» 꼴이다", badDefs.join("\n"));
 }
 
 // ── C. 윗층 원고(걸음 · 원리 · 앱 · 하고 싶은 일) ─────────────────────────────

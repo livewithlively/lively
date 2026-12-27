@@ -181,7 +181,7 @@ function figBins(): HTMLElement {
   return figure('bins', '위 글자는 치우는 동작이고, 아래 글자는 되돌리는 동작입니다. 휴지통에서 완전히 지우기 전까지는 되돌릴 수 있습니다.',
     el('div', { class: 'gd-bins' },
       binStep('home', '홈 목록'),
-      binLink('목록에서 치우기', '홈 목록으로'),
+      binLink('목록에서 숨기기', '홈 목록으로'),
       binStep('archive', '지난 세션'),
       binLink('휴지통으로', '되돌리기'),
       binStep('trash', '휴지통'),

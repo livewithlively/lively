@@ -69,7 +69,7 @@ export const TRACKS: Track[] = [
 export const LESSONS: Lesson[] = [
   { id: 'look', title: '화면을 익힙니다', minutes: 2,
     goal: '화면의 다섯 구역이 어디에 있고 무엇을 하는지 압니다.',
-    clip: { name: 'look', label: '화면의 다섯 구역', seconds: 24 },
+    clip: { name: 'look', label: '화면의 다섯 구역', seconds: 22 },
     md: `어느 화면에서든 같은 자리에 같은 것이 있습니다. 위에서 아래로, 왼쪽에서 오른쪽으로 차례로 봅니다.
 
 :::steps
@@ -99,7 +99,7 @@ export const LESSONS: Lesson[] = [
 
   { id: 'ask', title: '첫 지시를 보냅니다', minutes: 3,
     goal: 'AI에게 일을 시키고, 그 일을 맡은 세션이 열리는 것을 봅니다.',
-    clip: { name: 'ask', label: '홈에서 지시 보내기', seconds: 28 },
+    clip: { name: 'ask', label: '홈에서 지시 보내기', seconds: 30 },
     md: `:::steps
 :::step 레일에서 「홈」을 누릅니다
 가운데에 입력창이 있는 화면이 열립니다.
@@ -133,7 +133,7 @@ Enter 를 눌러도 보내집니다. 줄을 바꾸려면 Shift+Enter 를 누릅�
 
   { id: 'follow', title: '진행을 보고 답합니다', minutes: 3,
     goal: '세션이 지금 무엇을 하는지 읽고, AI가 물으면 답합니다.',
-    clip: { name: 'follow', label: '세션 상태와 확인 요청', seconds: 26 },
+    clip: { name: 'follow', label: '세션 상태와 확인 요청', seconds: 22 },
     md: `지시를 보내면 세션 화면으로 바뀝니다. 사이드바의 세션 줄에는 상태가 표시됩니다.
 
 {{fig:dots}}
@@ -159,7 +159,7 @@ AI가 하던 일을 그 자리에서 멈춥니다.
 
   { id: 'result', title: '결과를 찾습니다', minutes: 2,
     goal: '세션이 만든 파일과 기록이 어디에 남는지 압니다.',
-    clip: { name: 'result', label: '결과가 남는 세 곳', seconds: 24 },
+    clip: { name: 'result', label: '결과가 남는 세 곳', seconds: 21 },
     md: `세션이 한 일은 세 곳에 남습니다. 앞의 둘은 세션 화면의 우측 사이드바에 있습니다.
 
 | 결과 | 보는 곳 |
@@ -185,7 +185,7 @@ AI가 하던 일을 그 자리에서 멈춥니다.
 
   { id: 'project', title: '프로젝트로 일을 묶습니다', minutes: 3,
     goal: '하나의 일에 필요한 세션과 기록을 프로젝트 한 곳에서 봅니다.',
-    clip: { name: 'project', label: '프로젝트와 태스크', seconds: 30 },
+    clip: { name: 'project', label: '프로젝트와 태스크', seconds: 19 },
     md: `프로젝트는 하려는 일 하나와 그 기록입니다. 본문, 태스크, 세션, 연결된 지식, 파일이 프로젝트에 모입니다. 홈에서 지시만 보내도 프로젝트가 자동으로 생기고 「초안」 표시가 붙습니다.
 
 :::steps
@@ -209,7 +209,7 @@ AI가 하던 일을 그 자리에서 멈춥니다.
 
   { id: 'bring', title: '쓰던 앱과 파일을 가져옵니다', minutes: 3,
     goal: '팀이 이미 쓰는 앱의 대화와 문서를 라이블리가 읽게 합니다.',
-    clip: { name: 'bring', label: '가져오기 화면', seconds: 28 },
+    clip: { name: 'bring', label: '가져오기 화면', seconds: 20 },
     md: `AI가 우리 팀의 사정을 알려면 팀의 자료가 라이블리에 있어야 합니다. 「가져오기」 화면 한 곳에서 합니다.
 
 :::steps
@@ -258,7 +258,7 @@ AI가 하던 일을 그 자리에서 멈춥니다.
 
   { id: 'find', title: '무엇이든 찾습니다', minutes: 1,
     goal: '세션, 프로젝트, 지식, 화면을 한 칸에서 찾습니다.',
-    clip: { name: 'find', label: '검색', seconds: 18 },
+    clip: { name: 'find', label: '검색', seconds: 17 },
     md: `:::steps
 :::step 검색을 엽니다
 맨 윗줄의 {{ic:search}} 검색을 누릅니다. 단축키는 Mac 에서 ⌘K, Windows 에서 Alt+K 입니다.
