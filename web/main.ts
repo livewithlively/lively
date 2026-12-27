@@ -331,7 +331,7 @@ async function boot() {
     state.me = await api('/api/ui/me');
   } catch (e) {
     if (e.status === 401) return; // 위에 배선한 401 처리기가 이미 게이트를 띄웠다
-    showGate('서버에 연결하지 못했습니다. ' + e.message);
+    gateOrRelayLanding('서버에 연결하지 못했습니다. ' + e.message);   // [허용] 을 누르고 온 탭이면 결과를 보인다 — 허용은 이미 끝났다
     return;
   }
   if (!state.me || !state.me.userId) { gateOrRelayLanding(); return; }

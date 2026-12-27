@@ -9,6 +9,7 @@
 //   F3 환경에 박힌 계정 서버 주소가 없거나 허브 주소와 다르면 → 꺼짐 · **그 주소에 묻지 않는다**(관리자가 허브 주소를 자기 서버로 바꿔 켜지 못한다)
 //   F4 계정 서버에 못 물음(오류) → 꺼짐 · 몇 초만 기억한다(그동안 다시 두드리지 않는다 · 정확히 지나면 다시 묻는다) · 옛 계정 서버(404)는 보통의 거짓처럼
 //   F9 같은 워크스페이스의 물음이 겹치면 한 번만 묻는다 · 다른 워크스페이스의 물음과는 섞이지 않는다 · 물음의 상한이 플랜 문과 같다(세션 시작이 오래 기다리지 않는다)
+//   F10 화면이 읽는 표시(mark) — 못 물었으면 null · 전에 받은 답이 있으면 그 답 · 셀프호스트와 옛 계정 서버는 false(null 이면 화면이 헛되이 다시 묻는다)
 //   F5 답을 워크스페이스마다 따로 기억한다 — 켜진 워크스페이스의 답이 다른 워크스페이스에 새지 않는다
 //   F6 기억 시간의 경계 — 참은 길게 · 거짓은 짧게 · 정확히 끝나는 때부터 다시 묻는다
 //   F7 박힌 주소 읽기 — 출처만 · 주소 꼴이 아니면 null
@@ -113,6 +114,22 @@ test("F9 겹친 물음은 한 번만 — 물음의 상한은 플랜 문과 같�
   release({});
   assert.equal(await o, false, "★ F9 다른 워크스페이스가 앞 워크스페이스의 답을 받았다");
   assert.ok(TEAM_ONBOARDING_TIMEOUT_MS <= PLAN_TIMEOUT_MS, "★ F9 물음의 상한이 플랜 문보다 길다(세션 시작이 더 오래 기다린다)");
+});
+
+test("F10 못 물은 것은 «대상 아님» 이 아니다 — 화면에는 null, 받은 적 있는 답은 그대로", async () => {
+  const h = harness({ answer: new Error("ETIMEDOUT") });
+  assert.equal(await h.f.mark(), null, "★ F10 못 물은 것을 «대상 아님» 으로 알렸다(팀 가입자가 가져오기 화면으로 빠진다)");
+  assert.equal(await h.f.on(), false, "★ F10 못 물었는데 문이 열렸다");
+  h.tick(TEAM_ONBOARDING_FAIL_TTL_MS); h.setAnswer({ team_onboarding: true });
+  assert.equal(await h.f.mark(), true);
+  h.tick(TEAM_ONBOARDING_ON_TTL_MS); h.setAnswer(new Error("ETIMEDOUT"));
+  assert.equal(await h.f.mark(), true, "★ F10 온보딩 도중에 한 번 못 물었다고 대상에서 빠졌다");
+  assert.equal(await h.f.on(), true);
+  const off = harness({ answer: {} });
+  assert.equal(await off.f.mark(), false); off.tick(TEAM_ONBOARDING_OFF_TTL_MS); off.setAnswer(new Error("x"));
+  assert.equal(await off.f.mark(), false, "F10 대상이 아니라는 답도 그대로다");
+  assert.equal(await harness({ slug: "" }).f.mark(), false, "F10 셀프호스트");
+  assert.equal(await harness({ answer: Object.assign(new Error("404"), { status: 404 }) }).f.mark(), false, "F10 옛 계정 서버");
 });
 
 test("F5 워크스페이스마다 따로 기억한다", async () => {

@@ -86,6 +86,15 @@ export function gatePlan(f: GateFacts): GatePlan {
   return { mode: 'none' };
 }
 
+/**
+ * 팀 온보딩(lvly.io/team)으로 워크스페이스를 만든 본인이 앱을 열기 전에 브라우저로 왔을 때 보낼 곳 — 계정 서버의 앱 받기 창(슬랙 위에 뜬 창). 아니면 null.
+ *  같은 단계가 가입 직후엔 그 창, 여기서는 «동료 초대 → 흰 전체 화면» 으로 달라 보였다(원준 2026-12-25).
+ *  ⚠ 주소에 워크스페이스(ws=)가 없으면 보내지 않는다 — 계정 서버가 누구의 무엇인지 몰라 일반 받기 화면을 그린다.
+ */
+export function teamGateAway(g: { state: GateState; team?: boolean; can_invite: boolean; open_url: string | null }): string | null {
+  return g.state === 'pending' && g.team === true && g.can_invite && !!g.open_url && /[?&]ws=[^&]+/.test(g.open_url) ? g.open_url : null;
+}
+
 /** 다음 장면 — 웹 모달에서 한 걸음. 끝(handoff)에서는 그대로다. */
 export function nextGateStep(cur: GateStep): GateStep {
   const i = GATE_STEPS.indexOf(cur);

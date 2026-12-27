@@ -72,8 +72,8 @@ export function aiLoginCodeRow(): { row: HTMLElement; set(c: string): void } {
   const copy = () => {
     void navigator.clipboard?.writeText(code.textContent || '').then(() => {
       btn.textContent = '복사됨 ✓'; clearTimeout(t); t = setTimeout(() => { btn.textContent = '복사'; }, 1800);
-      toast('코드를 복사했습니다. 열린 창에 붙여넣으세요');
-    }, () => toast('복사하지 못했습니다. 코드를 직접 입력해 주세요', true));
+      toast('코드를 복사했습니다. 브라우저에 붙여넣으세요.');
+    }, () => toast('코드를 복사하지 못했습니다. 브라우저에 직접 입력하세요.', true));
   };
   code.onclick = copy; btn.onclick = copy;
   const row = el('div', { class: 'aiacct-coderow', hidden: true }, code, btn);
@@ -218,6 +218,10 @@ function installBar(alive: () => boolean, onPct: (pct: number) => void): { node:
 export type AiLoginPhase = 'prep' | 'install' | 'login' | 'done' | 'failed' | 'cancelled' | 'code';
 export interface AiLoginPhaseDetail { key: string; brand: string; phase: AiLoginPhase; pct: number | null; index: number; total: number }
 export const AI_LOGIN_PHASE = 'ai-login-phase';
+
+/** 붙여넣은 코드를 확인하는 동안의 말 · 이만큼 답이 없으면 코드 칸으로 돌려준다(#6911). */
+const CHECKING_TEXT = '로그인을 확인하고 있습니다';
+const CHECK_LATE_MS = 25_000;
 
 /**
  * 한 AI 의 로그인 칸을 만든다. reload — 끝났거나 사람이 [상태 새로고침]을 눌렀을 때 부른다(부른 쪽이 상태를 다시 읽는다).
@@ -371,7 +375,9 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   //   역할 분할)가 거기서 하네스 4종을 걷어냈다 — 그래서 «grok 없음» 이 난다(실측 2026-09-01).
   //   반면 터미널 경로는 **세션 컨테이너**를 만들고 그쪽엔 하네스가 있다. 그러니 사람을 막다른 곳에
   //   세우지 말고 되는 길로 옮긴다. (근본 수정은 카드도 세션 경계에서 돌리는 것 — 별건.)
+  let uncheck = (): void => {};   // (#6911) 확인하던 코드 칸을 되돌린다 — 번호 안내가 세운다
   const cardFailed = (m: string) => {
+    uncheck();
     if (/없음|not found|127/.test(String(m)) && !fellBack) {
       fellBack = true; handle?.stop();
       note('');
@@ -379,15 +385,15 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       return;
     }
     if (waitEl) waitEl.hidden = true;
-    note(/다시 시도/.test(m) ? m : m + ' [다시 시도]를 눌러 보세요.');   // 서버의 글이 이미 그렇게 말하면 되풀이하지 않는다
+    note(/다시 시도/.test(m) ? m : String(m).replace(/[.\s]*$/, '') + '. [다시 시도]를 누르세요.');   // 서버의 글이 이미 그렇게 말하면 되풀이하지 않는다
   };
-  const cardStalled = () => note('로그인 주소를 아직 받지 못했습니다. 조금 더 기다리거나 [다시 시도]를 눌러 보세요.');
+  const cardStalled = () => note('로그인 주소를 아직 받지 못했습니다. 계속 기다리거나 [다시 시도]를 누르세요.');
 
   /**
    * (#5965) 번호 붙은 안내 — 처음 설정의 줄 아래(opts.guide). 주고받는 것(startInlineAiLogin 의 콜백)과 탈출로는 종전 카드와 같고,
    *  보이는 모양만 다르다: 사람이 할 일을 차례대로 적고, 할 일이 있는 걸음에 그 자리의 단추를 둔다.
    *  · 1 브라우저에서 로그인 — 서버가 띄우면 브라우저가 저절로 열린다. 안 열렸을 때를 위해 주소가 오면 [브라우저 열기].
-   *  · (code) 보여 준 코드 + [복사] · (paste) 받아 온 코드를 넣는 칸 + [붙여넣기](사람이 누를 때만 클립보드를 읽는다) + [넣기].
+   *  · (code) 보여 준 코드 + [복사] · (paste) 받아 온 코드를 넣는 칸 + [넣기]. 칸에 붙여넣으면 [넣기]를 누르지 않아도 바로 확인한다.
    *  붙여넣을 칸은 claude 면 처음부터 보인다 — 사람이 코드를 들고 돌아왔을 때 찾을 자리가 이미 있어야 한다(종전엔 서버가 묻기 전엔 숨었다).
    */
   const paintGuide = () => {
@@ -404,34 +410,33 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       list.append(li);
       return li;
     };
-    const wait = el('span', { class: 'ob-gs-wait', text: '준비하는 중…' });
+    const wait = el('span', { class: 'ob-gs-wait', text: '로그인 주소를 받는 중…' });
     const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener', text: '브라우저 열기 ↗', hidden: true });
     const code = aiLoginCodeRow();
-    const inp = el('input', { class: 'input ob-gs-in', type: 'text', placeholder: '인증 코드', 'aria-label': '인증 코드', spellcheck: 'false' }) as HTMLInputElement;
-    const clip = el('button', { type: 'button', class: 'btn btn-ghost btn-sm ob-gs-clip', text: '붙여넣기' }) as HTMLButtonElement;
-    const put = el('button', { type: 'button', class: 'btn btn-primary btn-sm ob-gs-put', text: '넣기' }) as HTMLButtonElement;
-    const pasteRow = el('div', { class: 'ob-gs-paste' }, inp, clip, put);
-    //  [붙여넣기] — 누른 그 순간에만 읽는다. 못 읽으면(권한 · 빈 클립보드) 말없이 칸에 손을 옮기고 단축키를 칸 안에 적는다.
-    clip.onclick = async () => {
-      try {
-        const t = String(await navigator.clipboard.readText()).trim();
-        if (!t) throw new Error('빈 클립보드');
-        inp.value = t;
-        put.focus();
-      } catch (_) {
-        inp.placeholder = (/Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? '⌘V' : 'Ctrl+V') + '로 붙여넣어 주세요';
-        inp.focus();
-      }
+    const inp = el('input', { class: 'input ob-gs-in', type: 'text', placeholder: '복사한 코드를 여기에 붙여넣으세요', 'aria-label': '인증 코드', spellcheck: 'false' }) as HTMLInputElement;
+    const put = el('button', { type: 'button', class: 'btn btn-primary btn-sm ob-gs-put', text: '확인' }) as HTMLButtonElement;
+    const pasteRow = el('div', { class: 'ob-gs-paste' }, inp, put);
+    //  (#6911) 넣은 코드를 확인하는 동안 — 누른 그 순간 칸이 «확인하고 있어요» 로 바뀐다(팀 온보딩의 창만 크게 보인다 — connect.css .ob-gs-check).
+    //   틀린 코드 · 끊김 · CHECK_LATE_MS 동안 답이 없으면 코드 칸으로 돌아온다.
+    const checking = el('div', { class: 'ob-gs-check', role: 'status', hidden: true }, el('i', { 'aria-hidden': 'true' }), el('b', { text: CHECKING_TEXT })) as HTMLElement;
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const check = (on: boolean): void => {
+      clearTimeout(late); checking.hidden = !on;
+      if (on) panel.dataset.check = 'true'; else delete panel.dataset.check;
+      put.disabled = on; put.textContent = on ? '확인 중…' : '확인';
+      if (on) late = setTimeout(() => { if (!panel.contains(checking)) return; check(false); note('로그인을 확인하지 못했습니다. 브라우저에서 코드를 다시 복사해 붙여넣으세요.'); }, CHECK_LATE_MS);
     };
+    uncheck = () => check(false);
     const submit = async () => {
       const v = inp.value.trim();
       if (!v) { inp.focus(); return; }
-      if (!handle) return;
-      put.disabled = true; put.textContent = '확인 중…';
-      try { await handle.paste(v); note(''); }
-      catch (e: any) { put.disabled = false; put.textContent = '넣기'; note('코드를 입력하지 못했습니다. ' + ((e && e.message) || e)); }
+      if (!handle || panel.dataset.check) return;
+      note(''); check(true);
+      try { await handle.paste(v); }
+      catch (e: any) { check(false); note('코드를 보내지 못했습니다. ' + ((e && e.message) || e)); }
     };
     put.onclick = () => { void submit(); };
+    inp.addEventListener('paste', () => { setTimeout(() => { void submit(); }, 0); });   // 붙여넣은 값이 칸에 들어간 뒤
     inp.onkeydown = (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); void submit(); } };
     let pasteShown = false;
     const showPaste = () => { if (pasteShown) return; pasteShown = true; step(AI_GUIDE_STEPS.paste[2]!, pasteRow); };
@@ -441,13 +446,14 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     if (shape === 'paste') { pasteShown = true; step(steps[2]!, pasteRow); }
     else if (steps[2]) step(steps[2]);
     noteEl = el('span', { class: 'aiacct-note' }); waitEl = wait;
-    panel.replaceChildren(list,
+    delete panel.dataset.check;
+    panel.replaceChildren(list, checking,
       el('div', { class: 'aiacct-foot' },
         el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', onclick: () => { handle?.stop(); run(true); } }),
         noteEl,
         el('button', { type: 'button', class: 'ob-linkbtn aiacct-dev', text: '터미널에서 직접 로그인 (개발자용) ↗', onclick: () => openWindow() })));
     return {
-      url: (u: string) => { open.setAttribute('href', u); open.hidden = false; wait.hidden = true; },
+      url: (u: string) => { note(''); open.setAttribute('href', u); open.hidden = false; wait.hidden = true; },
       code: (c: string) => code.set(c),
       needsPaste: () => { showPaste(); setTimeout(() => inp.focus(), 100); },
       done: () => finish('✓ 연결됐습니다'),

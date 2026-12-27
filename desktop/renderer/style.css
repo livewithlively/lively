@@ -1,71 +1,131 @@
-/* 라이블리 데스크톱 — 로그인 창(#5965 2026-12-07 «창은 하나»). 작은 한 칸: 로고 · 지금 할 일 한 가지.
-   종전의 가로 두 칸(단계 · 계정 / 설정 · 진행 · 완료)은 없앴다 — 그 화면들은 워크스페이스 화면의 «이 컴퓨터 설정» 으로 갔다.
-   색은 웹 디자인 토큰(public/styles/01-base.css)과 같은 축이다. 다크는 웹 다크 팔레트(90-dark.css)를 따른다. */
+/* 라이블리 데스크톱 — 로그인 창(#5965 «창은 하나»). 모양은 팀 온보딩 창과 같다(#6914 원준 2026-12-27):
+   카드의 자리 = connect.css .cnh[data-cover] > .cnh-sheet · 제목과 단추 = .cnh-tintro-h · .cnh-tintro-go · 색 = 39-ds3.css. 한쪽을 고치면 다른 쪽도 고친다.
+   온보딩과 달리 창을 끌 자리는 이 파일이 정한다(웹의 preload 가 없다). */
 :root {
-  --mint: #16C79A; --blue: #2263EF; --blue-fill: #2D6BF0;
-  --ink: #15233B; --muted: #576889; --muted-3: #5D77A5;
-  --line: #E6ECF5; --line-row: #EDF1F8; --line-net: #DCE6F5; --line-note: #CFE0F7;
-  --bg: #FFFFFF; --sel: #F4F8FF;
-  --bad-ink: #B3261E;
+  --surface: #FFFFFF; --fill: #F1F4F9; --line: #C9D2E0;
+  --ink: #15233B; --ink-2: #3B4658; --ink-3: #5F6B7E;
+  --primary: #15233B; --primary-hover: #26395D; --on-primary: #FFFFFF;
+  --mint: #16C79A; --mint-tint: #E3F8F3; --bad: #B3261E;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --ink: #EAF0FA; --muted: #A5B3CC; --muted-3: #8D9CB8;
-    --line: #273349; --line-row: #222D41; --line-net: #2F3C55; --line-note: #36507A;
-    --bg: #111726; --sel: #18253D;
-    --blue: #6E9AF8; --bad-ink: #F07E7E;
+    --surface: #151B28; --fill: #222A3A; --line: #333C4F;
+    --ink: #EEF1F6; --ink-2: #C4CBD8; --ink-3: #9BA5B6;
+    --primary: #EEF1F6; --primary-hover: #FFFFFF; --on-primary: #131C2E;
+    --mint: #2BD3A5; --mint-tint: #1C3A3C; --bad: #F07E7E;
   }
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
-  margin: 0; background: var(--bg); color: var(--ink); overflow: hidden;
-  font: 14px/1.55 Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, "Segoe UI", system-ui, sans-serif;
+  margin: 0; background: #360D37; color: var(--ink); overflow: hidden;
+  font: 15px/1.5 "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", -apple-system, "Segoe UI", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   word-break: keep-all; overflow-wrap: anywhere;   /* 한글을 낱말 중간에서 끊지 않는다(«닫힙 ⏎ 니다» — 2026-12-11 윈도우 실기) */
+  -webkit-app-region: drag;   /* 카드 바깥(배경) 어디를 잡아도 창이 끌린다 */
 }
 .hidden { display: none !important; }
 
-/* 창을 끌 자리 — 창이 frameless 라(web-shell.frameOptions) 맨 윗줄을 비워 둔다. macOS 는 신호등 자리만큼 더. */
-.drag { position: absolute; top: 0; left: 0; right: 0; height: 28px; -webkit-app-region: drag; }
-body.mac .drag { height: 34px; }
+/* 카드 — 위 70px 은 창 단추 자리(36px)와 온보딩 창의 위 여백(34px)을 더한 값이다 */
+.card {
+  position: fixed; inset: 70px 64px 30px; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 0 24px; border-radius: 20px; background: var(--surface); text-align: center; overflow: hidden; -webkit-app-region: no-drag;
+}
+@media (max-width: 1100px) { .card { inset: 52px 16px 16px; } }
 
-.signin { height: 100vh; display: flex; flex-direction: column; padding: 42px 36px 14px; }
-.brand { flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 20px; font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
-.screen { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.mhead { flex: none; margin-bottom: 20px; text-align: center; }
-h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
-.p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; white-space: pre-line; }
-.mbody { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
-.mbody > * { flex-shrink: 0; }
-.mfoot { flex: none; display: flex; align-items: center; gap: 10px; padding: 14px 0 6px; border-top: 1px solid var(--line-row); }
-.grow { flex: 1; }
-.hint { margin: 0; color: var(--muted); font-size: 12.5px; }
-.err { margin: 0; color: var(--bad-ink); font-size: 12.5px; white-space: pre-wrap; }
-.err:empty { display: none; }
-.ver { flex: none; text-align: center; font-size: 11.5px; color: var(--muted-3); min-height: 18px; }
+/* 리브 — 창이 낮으면 줄어든다. 손은 세 번만 흔들고 멈춘다(기다리는 화면에서 계속 움직이면 거슬린다 — 2026-12-11 원준) */
+.liv { position: relative; flex: none; width: min(260px, 31vh); aspect-ratio: 1; border-radius: 50%; background: var(--mint-tint); overflow: hidden; }
+.liv.sm { width: min(150px, 17vh); }
+.liv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; user-select: none; -webkit-user-drag: none; }
+.liv-hand { transform-origin: 16.2% 75.2%; animation: liv-wave 2.4s ease-in-out 3; }
+.liv-sad, .liv.sad .liv-body, .liv.sad .liv-hand { display: none; }
+.liv.sad .liv-sad { display: block; }
+@keyframes liv-wave { 0%, 56%, 100% { transform: rotate(0); } 8%, 24%, 40% { transform: rotate(14deg); } 16%, 32%, 48% { transform: rotate(-7deg); } }
 
-.btn { height: 40px; padding: 0 20px; border-radius: 10px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; border: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; -webkit-app-region: no-drag; }
-.btn.pri { background: var(--blue-fill); color: #fff; }
-.btn.sec { background: var(--bg); border: 1px solid var(--line-net); color: var(--ink); font-weight: 500; }
-.btn.gh { background: transparent; color: var(--muted); font-weight: 400; font-size: 13px; padding: 0 6px; }
-.btn.wide { width: 100%; height: 46px; font-size: 15px; }
-.btn:disabled { opacity: .45; cursor: default; }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--blue-fill); outline-offset: 1px; }
-.input { height: 44px; width: 100%; padding: 0 14px; border: 1.5px solid var(--line-net); border-radius: 10px; font: inherit; font-size: 15px; color: var(--ink); background: var(--bg); }
-.input:focus { border-color: var(--blue-fill); outline: none; box-shadow: 0 0 0 3px rgba(45,107,240,.12); }
-.lbl { font-size: 13px; font-weight: 600; }
-#scr-start .hint { text-align: center; margin-top: 6px; }
-/* 자체 서버 입구 — 흔한 길이 아니라 단추가 아닌 맨 아래 작은 글로 둔다. */
-.alt { flex: none; margin: 0 0 10px; text-align: center; font-size: 12.5px; color: var(--muted-3); }
-.lnk { padding: 0; border: 0; background: none; font: inherit; color: var(--blue); cursor: pointer; -webkit-app-region: no-drag; }
-.lnk:hover { text-decoration: underline; }
-.lnk:disabled { opacity: .45; cursor: default; }
+.screen { flex: none; display: flex; flex-direction: column; align-items: center; width: 100%; }
+.screen > * { flex: none; }
+h1 { margin: min(30px, 3.6vh) 0 0; font-size: 32px; line-height: 1.3; font-weight: 700; letter-spacing: -.025em; }
+.p { margin: 12px 0 0; max-width: 760px; font-size: 18px; color: var(--ink-2); white-space: pre-line; }
+.p:empty, .note:empty { display: none; }
+.note { margin: 12px 0 0; max-width: 760px; color: var(--ink-3); }
+.note.err { color: var(--bad); }
+.note.err:not(:empty) + .note { display: none; }   /* 틀린 까닭이 있으면 안내 대신 그것만 보인다 */
 
-/* 로그인 대기 — 도는 표시를 두지 않는다(2026-12-11 원준 «거슬린다»). 단추는 글 바로 아래, 코드 칸은 가운데. */
-#scr-wait .mbody { flex: none; }
-#scr-wait .hint { text-align: center; }
-#wait-cancel { align-self: center; margin-top: 6px; font-size: 13px; color: var(--muted); }
-.codechip { align-self: center; text-align: center; padding: 16px 28px; border: 1px solid var(--line-note); background: var(--sel); border-radius: 14px; }
-.codechip .k { font-size: 12px; color: var(--muted); }
-.codechip .c { font: 700 28px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; }
+.btn { width: min(320px, 100%); height: 56px; margin-top: min(30px, 3.6vh); border: 0; border-radius: 28px; background: var(--primary); color: var(--on-primary); font: inherit; font-size: 17px; font-weight: 700; cursor: pointer; }
+.btn:hover { background: var(--primary-hover); }
+.lnk { margin-top: 18px; padding: 0; border: 0; background: none; font: inherit; color: var(--ink-3); cursor: pointer; }
+.lnk:hover { text-decoration: underline; text-underline-offset: 3px; }
+.lnk.foot { position: absolute; bottom: 26px; margin: 0; }
+.btn:disabled, .lnk:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+
+.input { width: min(420px, 100%); height: 56px; margin-top: min(28px, 3.4vh); padding: 0 18px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); font: inherit; font-size: 17px; text-align: left; }
+.input::placeholder { color: var(--ink-3); }
+.input:focus { border-color: var(--primary); outline: none; }
+
+.code { margin: 8px 0 0; padding: 16px 34px; border-radius: 14px; background: var(--fill); font: 700 38px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .1em; user-select: text; -webkit-user-select: text; }
+#wait-k { margin-top: min(24px, 2.9vh); }
+
+/* 여는 중에만 돈다 — 몇 초면 끝나거나 다른 화면으로 바뀐다 */
+.spin { width: 30px; height: 30px; margin-top: 28px; border: 3px solid #E3F5F0; border-top-color: #16C79A; border-radius: 50%; animation: spin .9s linear infinite; }
+@media (prefers-color-scheme: dark) { .spin { border-color: #1C3A3C; border-top-color: #2BD3A5; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .liv-hand { animation: none; } .spin { animation-duration: 2.4s; } }
+
+/* 판 번호 — 운영에서는 눈에 보이지 않는다. 시험용 번들은 카드 왼쪽 아래 배경(어두운 자리)에 «QA 버전 …» 을 적는다(두 앱을 가려 보게) */
+.meta { position: fixed; left: 72px; bottom: 0; z-index: 2; margin: 0; overflow: hidden; height: 1px; clip-path: inset(50%); font-size: 12px; line-height: 30px; color: rgba(255, 255, 255, .85); pointer-events: none; }
+.meta.qa { height: 30px; clip-path: none; }
+.meta b { margin-right: 6px; }
+@media (max-width: 1100px) { .meta.qa { height: 16px; line-height: 16px; font-size: 11px; } }
+
+/* ── 뒤의 슬랙 그림 — connect.css 의 .cnh-bk* 와 같은 규칙이다 ── */
+.cnh-bk{position:fixed;inset:0;z-index:0;display:grid;place-items:center;overflow:hidden;background:#3F0E40;pointer-events:none;user-select:none;-webkit-user-select:none}
+.cnh-bk::after{content:"";position:absolute;inset:0;background:rgba(29,12,31,.24)}
+.cnh-bk-win{display:grid;grid-template:66px minmax(0,1fr)/70px 250px minmax(0,1fr);width:100%;height:100%;background:#3F0E40;color:#1D1C1D;font-family:Lato,"Pretendard Variable",Pretendard,"Apple SD Gothic Neo",sans-serif;filter:blur(2.4px);transform:scale(1.015)}
+.cnh-bk-top{grid-column:1/-1;display:grid;place-items:center}
+.cnh-bk-search{width:min(560px,46%);padding:5px 12px;border-radius:7px;background:rgba(255,255,255,.2);font-size:13px;color:rgba(255,255,255,.85)}
+.cnh-bk-rail{display:flex;flex-direction:column;align-items:center;gap:16px;padding-top:6px}
+.cnh-bk-rail>b{display:grid;place-items:center;width:38px;height:38px;border-radius:9px;background:#fff;font-size:17px;color:#3F0E40}
+.cnh-bk-rl{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:700;color:rgba(255,255,255,.85)}
+.cnh-bk-rl i{display:grid;place-items:center;width:36px;height:36px;border-radius:9px}
+.cnh-bk-rl.on i{background:rgba(255,255,255,.24);color:#fff}
+.cnh-bk-rl svg{width:20px;height:20px}
+.cnh-bk-side{display:flex;flex-direction:column;gap:1px;padding:14px 10px;border-radius:9px 0 0 0;background:#5B2C5D;color:rgba(255,255,255,.78);font-size:15px}
+.cnh-bk-side>b{margin:0 10px 10px;font-size:18px;font-weight:900;color:#fff}
+.cnh-bk-side em{margin:14px 10px 4px;font-style:normal;font-size:14px;color:rgba(255,255,255,.72)}
+.cnh-bk-side i{display:flex;align-items:center;gap:9px;padding:5px 12px;border-radius:7px;font-style:normal}
+.cnh-bk-side i.on{background:#F9EDFF;color:#39063A;font-weight:700}
+.cnh-bk-side i.new{font-weight:800;color:#fff}
+.cnh-bk-side i.dm::before,.cnh-bk-side i.liv::before{content:"";width:20px;height:20px;border-radius:5px;background:#E8A33D}
+.cnh-bk-side i.dm.b::before{background:#4F8FD9}
+.cnh-bk-side i.liv::before{background:#16C79A}
+.cnh-bk-main{display:flex;flex-direction:column;gap:20px;min-width:0;padding:0 24px 22px;background:#fff}
+.cnh-bk-head{margin:0 -24px;padding:14px 24px 4px;font-size:18px;font-weight:900}
+.cnh-bk-tabs{display:flex;gap:20px;margin:-16px -24px 0;padding:0 24px;border-bottom:1px solid #DDDDDD;font-size:13.5px;font-weight:700;color:#616061}
+.cnh-bk-tabs span{padding:8px 0}
+.cnh-bk-tabs .on{color:#1D1C1D;box-shadow:inset 0 -2px #611F69}
+.cnh-bk-day{display:grid;place-items:center;margin:-2px -24px 0;background:linear-gradient(#DDDDDD,#DDDDDD) center/100% 1px no-repeat}
+.cnh-bk-day span{padding:4px 16px;border:1px solid #DDDDDD;border-radius:999px;background:#fff;font-size:13px;font-weight:700}
+.cnh-bk-msg{display:grid;grid-template-columns:38px minmax(0,1fr);gap:10px;font-size:15px;line-height:1.47}
+.cnh-bk-msg p{margin:1px 0 0}
+.cnh-bk-who{display:flex;align-items:baseline;gap:7px}
+.cnh-bk-who b{font-size:15px;font-weight:900}
+.cnh-bk-who u{padding:1px 4px;border-radius:3px;background:#DDDDDD;font-size:10.5px;font-weight:700;text-decoration:none;color:#616061}
+.cnh-bk-who time{font-size:12px;color:#616061}
+.cnh-bk-at{padding:0 3px 1px;border-radius:3px;background:rgba(29,155,209,.12);font-style:normal;color:#1264A3}
+.cnh-bk-av{width:38px;height:38px;border-radius:8px;background:#E8A33D;overflow:hidden}
+.cnh-bk-av.b{background:#4F8FD9}
+.cnh-bk-av.liv{background:#E0F5EE}
+.cnh-bk-av svg{display:block;width:100%;height:100%;fill:rgba(255,255,255,.92)}
+.cnh-bk-av img{display:block;width:100%;height:100%;object-fit:cover}
+.cnh-bk-table{display:grid;grid-template-columns:minmax(0,1fr) auto;max-width:360px;margin:8px 0 0;border:1px solid #DDDDDD;border-radius:8px;overflow:hidden;font-size:14px}
+.cnh-bk-table span{padding:8px 14px;border-bottom:1px solid #DDDDDD}
+.cnh-bk-table span:nth-last-child(-n+2){border-bottom:0}
+.cnh-bk-table span:nth-child(even){font-weight:700;text-align:right}
+.cnh-bk-msg .cnh-bk-thread{margin-top:6px;font-size:13px;font-weight:700;color:#1264A3}
+.cnh-bk-input{margin-top:auto;border:1px solid #868686;border-radius:9px;font-size:15px;color:#868686}
+.cnh-bk-input p{margin:0;padding:8px 14px}
+.cnh-bk-fmt{display:flex;gap:16px;padding:7px 14px;border-radius:9px 9px 0 0;background:#F8F8F8;font-size:14px}
+.cnh-bk-send{display:flex;align-items:center;gap:16px;padding:4px 10px 8px 14px}
+.cnh-bk-send i{width:30px;height:28px;margin-left:auto;border-radius:5px;background:#007A5A}
+@media (max-width:720px){.cnh-bk-win{grid-template:66px minmax(0,1fr)/minmax(0,1fr)}.cnh-bk-rail,.cnh-bk-side,.cnh-bk-search{display:none}}
