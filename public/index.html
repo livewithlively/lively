@@ -36,6 +36,8 @@
   /*  visibility 로 감춘다 — opacity 만 0 이면 보이지 않는데도 접근성 트리에는 남아, 정상 부팅 중인 스크린리더 사용자가 «새로고침» 을 듣는다. */
   .boot-hint { opacity: 0; visibility: hidden; animation: boot-hint-in 300ms ease 10s forwards; }
   @keyframes boot-hint-in { to { opacity: 1; visibility: visible; } }
+  /* 화면이 섰으면 단추도 걷는다 — 자식의 visible 이 부모의 hidden 을 이겨, 보이지 않는데 Tab 으로 닿는 단추가 남는다. */
+  #gate:not([hidden]) ~ #boot-splash .boot-hint, #app:not([hidden]) ~ #boot-splash .boot-hint { animation: none; }
   @media (prefers-reduced-motion: reduce) { #boot-splash, #gate:not([hidden]) ~ #boot-splash, #app:not([hidden]) ~ #boot-splash { transition: none; } }
 </style>
 <script>(function(){var r=document.documentElement,f=function(){r.toggleAttribute('data-away',document.hidden)};document.addEventListener('visibilitychange',f);f()})();</script>
