@@ -4,44 +4,25 @@
 //   다시 뜬다(평판은 파일의 해시에 붙는다 — installer-helper/README). 앱은 도우미가 받아 까는 파일이라 고쳐도 그 창과 무관하다.
 //   맥에서는 설치 프로그램(installer-mac)이 스스로 알린다. 앱이 다운로드 폴더를 읽으면 폴더 접근을 묻는 창이 뜨므로 맥에서는 하지 않는다.
 //
-//  어느 화면인가: 받은 주소(…/dl/desktop/win?pid=<번호>)를 브라우저가 파일의 Zone.Identifier 에 적어 둔다. 그 번호로 알린다.
-//   이름이 설치 파일과 같고 방금(한 시간 안에) 받은 것만 읽는다. 번호가 없거나 우리 서버의 주소가 아니면 아무것도 하지 않는다.
-//   보내는 것은 그 번호와 «끝났다» 뿐이다 — 번호는 그 화면이 스스로 만든 일회용이고, 서버는 모르는 번호를 버린다(lvly-cloud appdl.ts).
-import { readdirSync, readFileSync, statSync } from "node:fs";
+//  어느 화면인가: 서버가 받는 사람마다 파일 이름 끝에 여덟 글자를 붙여 준다(Lively-Setup-ab12cd34.exe — lvly-cloud control/src/appdl.ts codedName).
+//   ⚠ 받은 주소(Zone.Identifier 의 HostUrl)로 찾지 않는다 — 윈도우는 파일을 여는 순간 그 기록을 지운다(2026-12-27 윈도우 서버 2025 · 엣지 · 파이어폭스 실측).
+//   방금(한 시간 안에) 받은 것만 본다. 이름에 글자가 없으면 아무것도 하지 않는다. 보내는 것은 그 여덟 글자와 «끝났다» 뿐이다.
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const FRESH_MS = 60 * 60 * 1000;
-/** Lively-Setup.exe · Lively-QA-Setup.exe — 같은 이름이 있으면 브라우저가 « (1)» 을 붙인다. */
-const SETUP = /^Lively(-QA)?-Setup(?: ?\(\d{1,3}\))?\.exe$/i;
-
-/** Zone.Identifier 의 글 → 알릴 곳 { origin, pid } 또는 null. 계정 서버(cloudUrl)와 그 사람용 주소(app. 을 뗀 것)만 받는다. **순수**. */
-export function reportTarget(zone, cloudUrl) {
-  let base; try { base = new URL(cloudUrl); } catch { return null; }
-  const hosts = new Set([base.host, base.host.replace(/^app\./, "")]);
-  for (const m of String(zone ?? "").matchAll(/^(?:HostUrl|ReferrerUrl)=(\S+)\s*$/gim)) {
-    let u; try { u = new URL(m[1]); } catch { continue; }
-    const pid = u.searchParams.get("pid") ?? "";
-    if (u.protocol === base.protocol && hosts.has(u.host) && u.pathname === "/dl/desktop/win" && /^[A-Za-z0-9_-]{16,64}$/.test(pid)) return { origin: u.origin, pid };
-  }
-  return null;
-}
+/** 같은 이름이 있으면 브라우저가 « (1)» 이나 «(1)» 을 붙인다. */
+const SETUP = /^Lively(?:-QA)?-Setup-([A-Za-z0-9]{8})(?: ?\(\d{1,3}\))?\.exe$/;
 
 /** 방금 받은 설치 파일을 찾아 «끝났다» 를 한 번 보낸다. 알렸으면 true. 실패는 조용하다 — 못 알려도 그 화면은 «설치가 끝나면 앱을 열어 주세요» 로 간다. */
-export async function reportInstalled({ platform, downloads, cloudUrl, now = Date.now(), post = fetch, readdir = readdirSync, stat = statSync, read = (f) => readFileSync(f, "utf8") }) {
+export async function reportInstalled({ platform, downloads, cloudUrl, now = Date.now(), post = fetch, readdir = readdirSync, stat = statSync }) {
   if (platform !== "win32") return false;
-  let files = [];
   try {
-    files = readdir(downloads).filter((n) => SETUP.test(n)).map((n) => {
-      try { const f = join(downloads, n), s = stat(f); return { f, at: Math.max(s.mtimeMs, s.birthtimeMs || 0) }; } catch { return null; }
-    }).filter((x) => x && now - x.at < FRESH_MS).sort((a, b) => b.at - a.at).slice(0, 3);
+    const mine = readdir(downloads).map((n) => SETUP.exec(n)).filter(Boolean).map((m) => {
+      try { const s = stat(join(downloads, m[0])); return { code: m[1], at: Math.max(s.mtimeMs, s.birthtimeMs || 0) }; } catch { return null; }
+    }).filter((x) => x && now - x.at < FRESH_MS).sort((a, b) => b.at - a.at)[0];
+    if (!mine) return false;
+    const r = await post(`${String(cloudUrl).replace(/\/+$/, "")}/dl/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: mine.code, phase: "done" }), signal: AbortSignal.timeout(8000) });
+    return r.ok;
   } catch { return false; }
-  for (const { f } of files) {
-    let to = null; try { to = reportTarget(read(`${f}:Zone.Identifier`), cloudUrl); } catch { /* 주소를 적지 않는 브라우저 · 지워진 표시 */ }
-    if (!to) continue;
-    try {
-      const r = await post(`${to.origin}/dl/install`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pid: to.pid, phase: "done", pct: 100 }), signal: AbortSignal.timeout(8000) });
-      return r.ok;
-    } catch { return false; }
-  }
-  return false;
 }
