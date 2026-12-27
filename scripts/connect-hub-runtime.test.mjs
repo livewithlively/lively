@@ -406,6 +406,7 @@ async function PAGE_MAIN() {
     }
     //  srv.teamDown · srv.aiDown 이 남은 수만큼 실패한다(서버가 잠깐 멈췄다 — QA 실측 2026-12-25).
     if (p === "/api/ui/me/team-onboarding") srv.teamAsks = (srv.teamAsks || 0) + 1;
+    if (p === "/api/ui/me/team-onboarding" && srv.teamUnknown > 0) { srv.teamUnknown--; return J({ on: false, unknown: true }); }
     if (p === "/api/ui/me/team-onboarding" && srv.teamDown > 0) { srv.teamDown--; return J({ error: "Gateway Timeout" }, 504); }
     if (p === "/api/ui/me/team-onboarding") return srv.team === "404" ? J({ error: "없는 주소" }, 404) : J(srv.team || { on: false });
     //  느린 서버 — 처음 설정 진행 · 자료 정리 자리가 오래 걸린다(실측 3초 · 1초). 풀어 줄 때까지 답하지 않는다.
@@ -451,7 +452,7 @@ async function PAGE_MAIN() {
     if (HUB.resetHubUpload && !o.keepUp) HUB.resetHubUpload();
     try { if (o.first || mode === "onboarding") localStorage.removeItem("lively_ob_done"); else localStorage.setItem("lively_ob_done", "1"); if (o.demo) localStorage.removeItem("lively_team_demo"); else localStorage.setItem("lively_team_demo", "claude slack"); } catch (_) { /* */ }
     document.getElementById("toasts").replaceChildren();
-    me(!!o.admin); HUB.state.me.welcome_pending = !!(o.first || mode === "onboarding"); if (o.userId) HUB.state.me.userId = o.userId; if (o.teamFirst) HUB.state.me.team_first_run = true; window.livelyDesktop = o.desk || undefined; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
+    me(!!o.admin); if (o.org) HUB.state.me.org_name = o.org; HUB.state.me.welcome_pending = !!(o.first || mode === "onboarding"); if (o.userId) HUB.state.me.userId = o.userId; if (o.teamFirst || o.teamFirst === null) HUB.state.me.team_first_run = o.teamFirst; window.livelyDesktop = o.desk || undefined; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
     host = document.createElement("div"); document.getElementById("root").append(host);
     const log = { done: 0 };
     cur = HUB.renderConnectHub(host, { mode, noticeSid: o.noticeSid, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login ?? o.central ?? null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
@@ -4194,17 +4195,36 @@ async function PAGE_MAIN() {
     localStorage.removeItem("lively_team_slack_ack"); srv = base();
     return { reopened, set, noLogin, fail, again, saved, afterSkip, last };
   });
+  //  tl3w — (원준 QA 2026-12-28 «기본 창 사이즈에서는 잘려» · «이 화면도 조금 스크롤돼») 앱은 창 위 36px 를 창 끌기 줄로 쓴다. 그만큼 낮은 창에서도 끝 흐름의 장은 스크롤되지 않는다.
+  await step("tl3w", async () => {
+    const who = String(location.host) + ":" + String(HUB.state.me.userId || ""); const out = []; const low = document.createElement("style"); document.head.append(low);
+    try {
+      for (const stage of ["card", "tools", "survey", "slack"]) {
+        srv = base(); srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a));
+        srv.team = { ...TEAM_ON, slack_app: { installed: true, unified: true } }; srv.teamRunAns = { done: true };
+        localStorage.setItem("lively_team_slack_ack", who); localStorage.setItem("lively_team_end", JSON.stringify({ who, stage, channels: null, tools: [] }));
+        for (const h of [740, 640, 600]) {
+          low.textContent = `.cnh .cnh-sheet { bottom: auto !important; height: ${h}px !important; }`;
+          await mount("onboarding", { drive: mkDriveP(), admin: true, org: "lively.agent.1의 워크스페이스" });
+          for (let i = 0; i < 200 && !q(".cnh-tend"); i++) await sleep(25);
+          await sleep(600); const b = q(".cnh-sh-left"); out.push([stage, h, q(".cnh-tend")?.dataset.stage === stage, Math.max(0, b.scrollHeight - b.clientHeight)]);
+        }
+      }
+      return out;
+    } finally { low.remove(); localStorage.removeItem("lively_team_end"); localStorage.removeItem("lively_team_slack_ack"); srv = base(); me(true); }
+  });
   //  tl0r — (#6783 · 원준 2026-12-25 «온보딩 도중에 새로고침하니까 여전히 가져오기로 빠지는데») 켜질 때 서버가 잠깐 실패해도 온보딩 창이 선다.
   await step("tl0r", async () => {
     const until = async (f, n = 240) => { for (let i = 0; i < n && !f(); i++) await sleep(25); await sleep(120); };
     const one = async (o, team = true) => {
       const D = mkDriveP(); srv = base(); srv.claude = false; srv.codex = false; srv.team = TEAM_ON; Object.assign(srv, o);
       localStorage.removeItem("lively_team_end");
-      await mount("onboarding", { drive: D, admin: true, teamFirst: team }); await until(() => vis(".cnh-sheet"), team && srv.team !== "404" ? 240 : 60);
+      await mount("onboarding", { drive: D, admin: true, teamFirst: team }); await until(() => vis(".cnh-sheet"), team !== false && srv.team !== "404" && srv.team.on ? 240 : 60);
       return { sheet: vis(".cnh-sheet"), plan: HUB.hubRunSnapshot ? null : qa(".cnh-tp[data-key], .cnh-plan-i[data-key]").map((x) => x.dataset.key), asks: srv.teamAsks || 0 };
     };
     try {
-      return { fine: await one({}), team: await one({ teamDown: 2 }), status: await one({ aiDown: 1 }), old: await one({ team: "404" }), other: await one({ teamDown: 2 }, false) };
+      return { fine: await one({}), team: await one({ teamDown: 2 }), status: await one({ aiDown: 1 }), old: await one({ team: "404" }), other: await one({ teamDown: 2 }, false),
+        unknown: await one({ teamUnknown: 2 }, null), unknownMe: await one({}, null), notTeam: await one({ team: { on: false } }, null) };
     } finally { srv = base(); me(true); }
   });
   //  tl3e — (#6783 · 원준 2026-12-25 «중간에 새로고침을 하든 이상하게 나가지든 그 다음 플로우도 문제 없게») 끝 흐름 어느 장에서 화면이 새로 서도 같은 장 · 같은 선택이다.
@@ -4524,6 +4544,13 @@ t("TL0R ★ 켜질 때 서버가 잠깐 실패해도 팀 온보딩 창이 선다
   assert.deepEqual([r.status.sheet, r.status.plan], [true, r.fine.plan], "★ AI 계정을 못 읽은 채 로그인 칸이 빠진 차례를 세웠다");
   assert.deepEqual([r.old.sheet, r.old.asks], [false, 1], "옛 서버에 되풀이해 묻는다");
   assert.deepEqual([r.other.sheet, r.other.asks], [false, 1], "팀 온보딩이 아닌 사람에게 되풀이해 묻는다");
+  assert.deepEqual([r.unknown.sheet, r.unknown.plan], [true, r.fine.plan], "★ 서버가 아직 모른다고 답했는데 가져오기 화면에 남았다(원준 QA 2026-12-28)");
+  assert.deepEqual([r.unknownMe.sheet, r.unknownMe.plan], [true, r.fine.plan], "★ 내 정보에 표시를 못 받았다고 온보딩이 서지 않았다");
+  assert.deepEqual([r.notTeam.sheet, r.notTeam.asks], [false, 1], "대상이 아니라는 답을 받고도 되풀이해 묻는다");
+});
+t("TL3W ★ 앱의 기본 창 높이에서도 사원증 · 도구 · 설문 · 슬랙 장이 스크롤되지 않는다", () => {
+  const r = got("tl3w"); assert.equal(r.length, 12);
+  for (const [stage, h, on, over] of r) { assert.ok(on, `${stage} 장이 서지 않았다`); assert.equal(over, 0, `★ ${stage} 장이 높이 ${h}px 창에서 ${over}px 넘친다`); }
 });
 t("TL3E ★ 끝 흐름의 어느 장에서 새로고침해도 같은 장이 같은 선택으로 선다 · 남의 자리와 깨진 글은 버린다 · 끝내면 지운다", () => {
   const r = got("tl3e"); const f = (stage, ch = [], tl = [], rows = false) => ({ stage, ch, tl, rows });

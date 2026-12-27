@@ -19,7 +19,7 @@ import { parseTickSkip, tickStepRunner } from "./ops/housekeeping-tick.js"; // #
 import path from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
 // 자산 세대 계산의 정본 — 서빙(여기)과 굽기(scripts/stamp-assets.mjs)가 같은 것을 쓴다(#2643).
-import { listLocalAssets, assetFingerprint, computeAssetVersion, entryPage } from "./web-assets.js";
+import { listLocalAssets, assetFingerprint, computeAssetVersion, entryPage, relayAlone, RELAY_CODE_MARK, RELAY_PAGE } from "./web-assets.js";
 import { stateDir } from "./ops/state-dir.js";
 import { fileURLToPath } from "node:url";
 import type { BearerVerifier } from "./auth/bearer.js";
@@ -614,9 +614,19 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
     res.setHeader("Cache-Control", "no-store"); // HTML 진입점은 항상 최신 — 버전 스탬프가 언제나 최신이도록
     res.type("html").send(stampHtml(readFileSync(full, "utf8"), assetVersion()));
   };
+  //  결과 한 장(relayAlone) — 그리는 코드까지 문서 하나에 넣어 보낸다(더 받을 것은 그림 하나다). 빌드가 덜 된 자리면 false — 전체 화면이 같은 것을 그린다.
+  const sendRelay = (res: express.Response): boolean => {
+    try {
+      const page = readFileSync(path.join(publicDir, RELAY_PAGE), "utf8"), code = readFileSync(path.join(publicDir, "app/lib/relay-return.js"), "utf8");
+      if (!page.includes(RELAY_CODE_MARK) || /<\/script|^\s*import\b/im.test(code)) return false;
+      res.setHeader("Cache-Control", "no-store");
+      res.type("html").send(page.replace(RELAY_CODE_MARK, () => code)); return true;
+    } catch { return false; }
+  };
   const serveStatic: express.RequestHandler = (req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") { next(); return; }
     let rel = decodeURIComponent(req.path).replace(/^\/+/, "");
+    if (rel === "" && relayAlone(req.query, req.headers.cookie) && sendRelay(res)) return;
     if (rel === "") rel = entryPage(req.query.share, (p) => existsSync(path.join(publicDir, p))); // /ui · /ui/ → index.html(공유 창은 제 묶음)
     const full = safeAsset(rel);
     if (!full) { res.status(400).end(); return; }

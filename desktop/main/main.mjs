@@ -937,6 +937,8 @@ function cpOrigins() {
 }
 
 /** #5701 다른 워크스페이스 입장 실패를 사람에게 — 사유를 보이고, 브라우저로 갈 길이 있으면 단추로 준다. */
+/** 싣던 것이 새 싣기에 밀렸나(ERR_ABORTED, -3) — 실패가 아니다. */
+const loadReplaced = (e) => !!e && (e.code === "ERR_ABORTED" || e.errno === -3);
 async function enterFailed(err, browserUrl) {
   const msg = String((err && err.message) || err || "");
   //  싣기가 다른 싣기에 밀린 것(ERR_ABORTED, -3)은 실패가 아니다 — 뒤의 싣기가 이어 간다(did-fail-load 와 같은 규약). 입장이 뒤의 입장에 밀린 것도 같다.
@@ -1052,7 +1054,15 @@ async function enterWorkspaceInApp(workspaceId, hash = null) {
       if (!r.ok) throw enterError("network", r.error || "앱 창을 열지 못했습니다.");
     }
     rememberWorkspace(String(workspaceId).toLowerCase(), target.gatewayUrl);
-    await appWin.loadURL(exchange.href);
+    try {
+      await appWin.loadURL(exchange.href);
+    } catch (e) {
+      //  워크스페이스 화면은 받다 끊긴 파일이 있으면 스스로 새로고침한다(public/index.html 자가복구). 첫 싣기가 끝나기 전이면 Electron 은 그것을
+      //   ERR_ABORTED 로 알린다. 들어간 것은 맞고 새 싣기가 이어 가므로 실패로 보지 않는다 — 종전에는 계정 홈으로 되돌아가며
+      //   「라이블리 화면을 열지 못했습니다」 창이 떴다(#6894 재현 · 원준 QA 2026-12-28).
+      if (!loadReplaced(e)) throw e;
+      if (superseded() || !appWin || appWin.isDestroyed()) throw enterError("superseded", "다른 화면을 여는 중입니다.");
+    }
     resetNotifyBinding();
     appWin.show(); appWin.focus();
     //  앱에서 시작한 로그인의 첫 입장이면 그곳을 적는다(묻지 않는 곳) — 아니면 지운다(그 뒤의 입장은 묻는다 · #6066).

@@ -17,6 +17,8 @@
      처음 화면이 좀 오래 하얀 화면"). 물러나는 것은 CSS 만으로: #gate·#app 둘 중 하나가 드러나면(hidden 이 풀리면) 뒤 형제인 이 판이 사라진다 —
      부팅 코드 어느 갈래(로그인 문·새 셸·클래식·액자)도 이 판을 알 필요가 없다. 색은 토큰(01-base.css) — 첫 그리기는 어차피 그 CSS 뒤다. -->
 <style>
+  /* 01-base.css 에도 있는 규칙이다. 그 파일을 받다 끊기면 숨겨 둔 로그인 칸(#gate)이 드러나서(원준 QA 2026-12-28) 문서에도 적는다. */
+  [hidden] { display: none !important; }
   #boot-splash { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
     background: var(--bg); color: var(--ink-sub); text-align: center; padding: 24px;
     /* 150ms 를 기다렸다가 선다 — 그 안에 부팅이 끝나면 한 번도 보이지 않는다(Emil 안 15). transition 이라 도중에 끝나도 그 값에서 되돌아 나간다.
@@ -246,7 +248,12 @@
       sessionStorage.setItem(KEY, String(n + 1));
     } catch (_) { return; } // 스토리지가 막힌 브라우저에선 무한 리로드 위험이 있어 복구를 포기한다
     console.warn('[assets] 자산을 받다 끊겼거나 세대가 섞였다 — 다시 연다:', why);
-    setTimeout(function () { location.reload(); }, WAIT[n]);
+    var again = function () { if (again.done) return; again.done = true; setTimeout(function () { location.reload(); }, WAIT[n]); };
+    //  데스크톱 앱은 첫 화면이 다 실리기 전에 새로고침하면 못 들어간 것으로 읽고 오류 창을 띄운다(이미 나간 앱 — 원준 QA 2026-12-28). 앱에서는 다 실린 뒤에 연다.
+    //   끊긴 파일이 서버의 제한(30초)까지 붙들릴 수 있어 8초까지만 기다린다.
+    if (!window.livelyDesktop || document.readyState === 'complete') { again(); return; }
+    window.addEventListener('load', function () { setTimeout(again, 300); });
+    setTimeout(again, 8000);
   }
   // 모듈 실패는 두 경로로 온다 — 태그의 error 이벤트(네트워크·파싱)와 window 의 error(평가 중 예외).
   window.addEventListener('error', function (e) {

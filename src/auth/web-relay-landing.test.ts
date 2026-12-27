@@ -12,6 +12,7 @@
 //  R4 좁은 예외 — `slack=okay` · `slack=` · 모르는 앱 · `embed=1` · 원형 이름(`__proto__=ok`) 은 표지가 아니다
 //  R5 실패 사유는 글자로만(textContent) · 120자에서 자른다 — 주소의 값이 HTML 이 되지 않는다
 //  R7 휴대폰 공유 창(#6565, `?share=1`) + 로그인 없음 → 앱에서 로그인하라는 한 장. 게이트도 중계 결과도 아니다(표지가 함께 있어도)
+//  R9 팀 온보딩에서 온 로그인 없는 탭에는 문서 한 장(public/relay.html)만 준다 — 앱 파일이 끊겨 로그인 칸이 비치거나 1분씩 걸리지 않는다(원준 QA 2026-12-28)
 //  R6 배선 — 401 처리기와 boot 의 «로그인 없음» 두 자리가 모두 이 갈림을 지난다 · core.ts 게이트의 CP 이동은 그대로
 //
 // 웹 모듈은 src 테스트가 import 할 수 없어(별도 tsconfig·번들) 소스를 그 자리에서 transpile 해 data: URL 로 import 한다.
@@ -19,6 +20,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { RELAY_CODE_MARK, RELAY_PAGE, relayAlone } from "../web-assets.js";
 
 const webPath = (rel: string): string => new URL(`../../web/${rel}`, import.meta.url).pathname.replace("/dist/", "/src/").replace("/src/web/", "/web/");
 const readWeb = (rel: string): string => readFileSync(webPath(rel), "utf8");
@@ -187,6 +189,24 @@ test("R5 실패 사유는 글자로만 · 120자", async () => {
   assert.ok(errNode && errNode.textContent === r.err, "사유는 textContent 로");
   for (const n of nodes) assert.ok(!n.innerHTML.includes("onerror"), "🔴 주소의 값이 HTML 로 들어갔다");
   assert.equal(texts(doc.byId["v2-root"]!)[0], "노션 연결을 마치지 못했어요");
+});
+
+test("R9 ★ 결과 한 장만 주는 자리 — 팀 온보딩 · 로그인 없음 · 결과 표지, 셋이 다 있을 때만", () => {
+  for (const q of [{ slack: "ok" }, { slack_error: "access_denied" }, { slack_agent: "ok" }, { notion_error: "" }]) assert.equal(relayAlone({ ...q, relay_team: "1" }, undefined), true, JSON.stringify(q));
+  assert.equal(relayAlone({ slack: "ok", relay_team: "1" }, "a=1; theme=dark"), true, "다른 쿠키는 로그인이 아니다");
+  for (const c of ["lively_sess=x", "a=1; lively_sess=x"]) assert.equal(relayAlone({ slack: "ok", relay_team: "1" }, c), false, "로그인된 탭은 종전 화면이다");
+  for (const q of [{}, { slack: "ok" }, { relay_team: "1" }, { relay_team: "1", slack: "okay" }, { relay_team: "0", slack: "ok" }, { relay_team: ["1"], slack: "ok" }, { relay_team: "1", slack: ["ok"] }]) assert.equal(relayAlone(q, undefined), false, JSON.stringify(q));
+  const page = readFileSync(webPath("../public/" + RELAY_PAGE), "utf8"), code = transpile(readWeb("lib/relay-return.ts"));
+  assert.equal(page.split(RELAY_CODE_MARK).length, 2, "🔴 코드가 들어갈 자리가 하나가 아니다");
+  assert.ok(!/<\/script/i.test(code) && !/^\s*import\b/m.test(code), "🔴 문서에 넣을 수 없는 코드다 — 서버가 전체 화면으로 물러난다");
+  assert.ok(!/<link|<script[^>]+src=/.test(page), "🔴 받을 파일이 늘었다 — 하나라도 멈추면 결과가 늦는다");
+  for (const cls of ["v2-relay-page", "v2-relay-card", "v2-relay-face", "v2-relay-title", "v2-relay-sub", "v2-relay-err", "v2-relay-close"]) assert.ok(page.includes("." + cls + " {"), `${cls} 의 모양이 없다`);
+});
+
+test("R10 ★ 스타일 파일을 못 받아도 숨긴 로그인 칸이 드러나지 않는다 · 서버에 못 물어도 결과를 보인다", () => {
+  const html = readFileSync(webPath("../public/index.html"), "utf8");
+  assert.match(html.slice(0, html.indexOf("</style>")), /\[hidden\] \{ display: none !important; \}/, "🔴 문서에 숨김 규칙이 없다 — 01-base.css 가 끊기면 #gate 가 보인다");
+  const boot = readWeb("main.ts"); assert.match(boot.slice(boot.indexOf("async function boot()")).slice(0, 500), /gateOrRelayLanding\('서버에 연결하지 못했습니다/);
 });
 
 test("R6 배선 — 두 자리 모두 갈림을 지나고, 게이트의 CP 이동은 그대로", () => {

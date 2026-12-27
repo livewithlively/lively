@@ -645,6 +645,9 @@ test("V1 한눈 보기 — 표시 없음이면 on:false 뿐", async () => {
   let x = world({ flag: false });
   assert.deepEqual(await teamOnboardingView(ADMIN, x.d), { on: false });
   assert.equal(x.w.calls.readState, 0, "V1 표시가 없으면 진행 기록을 읽지 않는다");
+  assert.deepEqual(await teamOnboardingView(ADMIN, { ...x.d, flagMark: async () => null }), { on: false, unknown: true }, "★ V1 계정 서버에 못 물은 것을 «대상 아님» 으로 답했다");
+  assert.deepEqual(await teamOnboardingView(ADMIN, { ...x.d, flagMark: async () => { throw new Error("x"); } }), { on: false, unknown: true });
+  assert.deepEqual(await teamOnboardingView(ADMIN, { ...x.d, flagMark: async () => false }), { on: false });
   x = world();
   const a = await teamOnboardingView(ADMIN, x.d);
   //  (#6584 · 원준 2026-12-21) 슬랙에 만드는 앱의 이름이 팀원의 이름이다 — 만들기 화면의 매니페스트가 그 이름 · 소켓 모드 · 다리와 같은 권한을 싣는다.

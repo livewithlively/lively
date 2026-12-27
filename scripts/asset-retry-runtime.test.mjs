@@ -2,6 +2,7 @@
 //  QA 실측 2026-12-25: 파일 600여 개 중 9~13개가 504 로 끊겼다. 스크립트가 하나라도 끊기면 «불러오는 중» 에서 넘어가지 않고, 스타일이 끊기면 모양이 깨진 채 뜬다.
 //   R1 다 받으면 다시 열지 않는다 · R2 ★ 스크립트가 세 번까지 끊겨도 열린다 · R3 ★ 계속 끊기면 세 번에서 멈춘다(무한 새로고침 금지)
 //   R4 ★ 스타일이 끊기면 그 장만 같은 자리에 다시 받는다(순서가 곧 계약이다 · 페이지는 다시 열지 않는다) · R5 스타일도 세 번에서 멈춘다 · R6 스타일 지킴이는 <link> 보다 먼저 선다
+//   R7 ★ 데스크톱 앱에서는 첫 화면이 다 실린 뒤에 다시 연다 — 먼저 열면 앱이 «화면을 열지 못했습니다» 창을 띄운다(원준 QA 2026-12-28)
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -17,14 +18,15 @@ assert.ok(css && css.at < HTML.indexOf('<link rel="stylesheet"'), "R6 ★ 스타
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정)"); process.exit(0); }
 //  장면마다 몇 번 끊을지 — 끊는 횟수를 다 쓰면 준다.
-const CASES = { ok: { js: 0, css: 0 }, js3: { js: 3, css: 0 }, jsAlways: { js: 99, css: 0 }, css2: { js: 0, css: 2 }, cssAlways: { js: 0, css: 99 } };
+const CASES = { ok: { js: 0, css: 0 }, js3: { js: 3, css: 0 }, jsAlways: { js: 99, css: 0 }, css2: { js: 0, css: 2 }, cssAlways: { js: 0, css: 99 }, desk: { js: 1, css: 0 } };
 const seen = Object.fromEntries(Object.keys(CASES).map((k) => [k, { page: 0, js: 0, css: 0 }]));
 const answer = (q, r) => {
   const [, k, f] = new URL(q.url, "http://x").pathname.split("/"), c = CASES[k], n = seen[k];
   const send = (code, type, body) => { r.writeHead(code, { "content-type": type, "cache-control": "no-store" }); r.end(body); };
   if (k === "hold") { setTimeout(() => { r.writeHead(200, { "access-control-allow-origin": "*", "cache-control": "no-store" }); r.end("ok"); }, 100); return; }
   if (!c) return send(404, "text/plain", "");
-  if (f === "") { n.page++; return send(200, "text/html", `<!doctype html><script>${css.js}</script><link rel="stylesheet" href="a.css"><link rel="stylesheet" href="b.css"><p id="p">x</p><script>${mod.js}</script><script type="module" src="m.js"></script>`); }
+  if (f === "slow.png") { setTimeout(() => { n.slow ??= Date.now(); send(404, "text/plain", ""); }, 1200); return; }
+  if (f === "") { n.page++; if (n.page === 2) n.again = Date.now(); return send(200, "text/html", `<!doctype html>${k === "desk" ? '<script>window.livelyDesktop={}</script><img src="slow.png">' : ""}<script>${css.js}</script><link rel="stylesheet" href="a.css"><link rel="stylesheet" href="b.css"><p id="p">x</p><script>${mod.js}</script><script type="module" src="m.js"></script>`); }
   if (f === "a.css") { n.css++; return n.css <= c.css ? send(504, "text/plain", "Gateway Timeout") : send(200, "text/css", "p{color:rgb(1,1,1);width:77px}"); }
   if (f === "b.css") return send(200, "text/css", "p{color:rgb(2,2,2)}");
   if (f === "m.js") return send(200, "text/javascript", "import './n.js';");
@@ -47,4 +49,6 @@ assert.deepEqual([R.js3, seen.js3.page], [fine("js3"), 4], "R2 ★ 스크립트�
 assert.deepEqual([R.jsAlways, seen.jsAlways.page], [undefined, 4], "R3 ★ 계속 끊기는데 멈추지 않는다");
 assert.deepEqual([R.css2, seen.css2.page, seen.css2.css], [fine("css2"), 1, 3], "R4 ★ 끊긴 스타일을 다시 받지 않거나 순서가 바뀌었다");
 assert.deepEqual([R.cssAlways?.width === "77px", seen.cssAlways.page, seen.cssAlways.css], [false, 1, 4], "R5 스타일을 끝없이 다시 받는다");
-console.log("asset-retry-runtime: R1~R6 통과");
+assert.deepEqual([R.desk, seen.desk.page], [fine("desk"), 2], "R7 앱에서 다시 열리지 않는다");
+assert.ok(seen.desk.again >= seen.desk.slow, "R7 ★ 앱에서 첫 화면이 다 실리기 전에 새로고침했다");
+console.log("asset-retry-runtime: R1~R7 통과");

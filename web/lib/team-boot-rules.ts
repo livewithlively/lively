@@ -18,10 +18,13 @@ export interface TeamBootFacts {
   me: { first_run?: unknown; team_first_run?: unknown } | null | undefined;
 }
 
-/** main.ts 가 처음 설정으로 보내는 판정과 같은 조건 + 그 처음 설정이 팀 온보딩일 때만. 주소에 갈 화면이 있으면 덮지 않는다. */
+/** 이 사람의 처음 설정이 팀 온보딩일 수 있나 — 맞다(true) · 서버가 아직 모른다(null). 옛 서버(칸 없음)와 false 는 아니다. */
+export const teamMaybe = (me: { team_first_run?: unknown } | null | undefined): boolean => me?.team_first_run === true || me?.team_first_run === null;
+
+/** main.ts 가 처음 설정으로 보내는 판정과 같은 조건 + 그 처음 설정이 팀 온보딩일 때만(아직 모르면 덮고 기다린다). 주소에 갈 화면이 있으면 덮지 않는다. */
 export function teamBootNow(f: TeamBootFacts): boolean {
   const at = f.hash.replace(/^#\/?/, '').split('?')[0];
-  return f.desktop && !f.done && !f.switched && (at === '' || at === 'welcome') && f.me?.first_run === true && f.me.team_first_run === true;
+  return f.desktop && !f.done && !f.switched && (at === '' || at === 'welcome') && f.me?.first_run === true && teamMaybe(f.me);
 }
 
 /**

@@ -3,6 +3,7 @@
 import { api, state } from '../core.js';
 import { readComputerState, type ComputerState } from '../lib/computer-rules.js';
 import { teamLandingOn } from '../lib/connect-shared.js';
+import { teamMaybe } from '../lib/team-boot-rules.js';
 import { openWelcomeFilm, WELCOME_FILM } from './welcome-film.js';
 import { onboardingDone } from './welcome-state.js';
 import { filmDue, needsSetupFilm, prepNote, prepReady, prepText, prepView, readFailShown, readPrepProgress, FILM_CLOSED_KEY, PREP_CHECK_MAX_MS, PREP_LONG_MS, PREP_STALL_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
@@ -185,7 +186,7 @@ export function openSetupFilm(): boolean { return openWithPrep(watchPrep(), fals
 function teamEnding(team: unknown): boolean {
   const me = state.me as { welcome_done?: unknown; first_run?: unknown; team_first_run?: unknown } | null | undefined;
   if (onboardingDone() || me?.welcome_done === true) return false;
-  if (team === null) return me?.first_run === true && me.team_first_run === true;
+  if (team === null) return me?.first_run === true && teamMaybe(me);
   return (team as { mine?: unknown }).mine === true;
 }
 

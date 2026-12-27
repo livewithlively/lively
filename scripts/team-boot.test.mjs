@@ -24,6 +24,7 @@ const base = { desktop: true, done: false, switched: false, hash: "", me: { firs
 
 t("B1 ★ 앱에서 팀 온보딩의 처음 설정이면 덮는다", () => {
   for (const hash of ["", "#", "#/", "#/welcome", "#/welcome?resume=1"]) assert.equal(teamBootNow({ ...base, hash }), true, hash);
+  assert.equal(teamBootNow({ ...base, me: { first_run: true, team_first_run: null } }), true, "★ 서버가 아직 모르는데(null) 덮지 않아 가져오기 화면이 드러났다(원준 QA 2026-12-28)");
 });
 t("B2 ★ 그 밖에는 덮지 않는다", () => {
   const no = { 브라우저: { desktop: false }, 끝냄: { done: true }, 전환: { switched: true }, 세션주소: { hash: "#/s/box-1" }, 가져오기주소: { hash: "#/connect/slack" },
@@ -47,7 +48,7 @@ t("B4 ★ 걷는 길 넷이 다 있다", () => {
   assert.ok(css.includes(`body.${TEAM_BOOT_CLASS}::before`) && css.includes(`body.${TEAM_BOOT_CLASS}::after`));
 });
 t("B5 처음 설정을 볼 사람에게만 묻는다", () => {
-  assert.match(read("src/capabilities/whoami.ts"), /const teamFirst = !!\(welcome as \{ firstRun\?: boolean \}\)\.firstRun && await teamOnboardingOn\(\);/);
+  assert.match(read("src/capabilities/whoami.ts"), /const teamFirst = \(welcome as \{ firstRun\?: boolean \}\)\.firstRun \? await teamOnboardingMark\(\) : false;/);
 });
 t("B6 ★ 덮개의 창은 온보딩 창과 같은 자리다 — 맨 윗줄 높이만 다른 이름으로 받는다", () => {
   const css = read("public/styles/41-onboarding.css"), hub = read("apps/builtin/connect/ui/connect.css");

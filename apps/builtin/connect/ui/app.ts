@@ -3206,8 +3206,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         survey: (id) => { void api('/api/ui/me/team-onboarding/survey', { method: 'POST', body: JSON.stringify({ choice: id }) }).catch(() => null); } });
       if (teamLinking) { teamLinking = null; teamEndKeep({ stage: teamEnd.stage(), channels: null, tools: [] }); }   // 도구 연결이 끝났다 — 이제부터는 선 장 그대로 적는다
       teamToolErr = '';
-      teamEnd.refresh();
       if (planHost.firstElementChild !== teamEnd.node || planHost.childElementCount !== 1) planHost.replaceChildren(teamEnd.node);
+      teamEnd.refresh();   // 붙인 뒤에 — 창에 맞추려면 자리의 높이를 재야 한다
       return;
     }
     if (teamRun()) { paintTeamPlan(b, end); return; }
@@ -4160,13 +4160,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     let view: unknown = null;
     //  (#6783 · 원준 2026-12-25 «온보딩 도중에 새로고침하니까 여전히 가져오기로 빠지는데») 서버가 잠깐 늦거나 실패한 것과 «대상이 아님» 은 다르다 — 팀 온보딩으로 온 사람이면 읽힐 때까지
     //   다시 묻는다. AI 계정이나 앱을 못 읽은 채 차례를 세우면 그 칸이 빠지므로 그것도 다시 읽는다. 옛 서버(404)와 그 밖의 사람은 종전 화면 그대로다.
-    const mine = (state.me as { team_first_run?: unknown } | null | undefined)?.team_first_run === true;
+    //  (원준 QA 2026-12-28 «갑자기 뜬금없이 이 화면 나와») 서버도 계정 서버에 물어서 안다. 그 답을 못 받았으면 null · unknown 으로 오고, 그때도 읽힐 때까지 다시 묻는다.
+    const mark = (state.me as { team_first_run?: unknown } | null | undefined)?.team_first_run; const mine = mark === true || mark === null;
     for (let n = 0; ; n++) {
-      let read = false;
-      try { view = await api('/api/ui/me/team-onboarding'); read = true; } catch (e) { if ((e as { status?: unknown } | null)?.status === 404) return; }
+      let read = false; let unsure = false;
+      try { view = await api('/api/ui/me/team-onboarding'); unsure = (view as { unknown?: unknown } | null)?.unknown === true; read = !unsure; } catch (e) { if ((e as { status?: unknown } | null)?.status === 404) return; }
       if (gone || !groups || planLive() || modalOpen) return;
       if (read && (!mine || [...groups.ai, ...groups.apps].every((t) => t.key !== 'ai:_' && t.key !== 'app:_'))) break;
-      if (!mine || n >= TEAM_ASK_WAITS.length) return;
+      if (!(mine || unsure) || n >= TEAM_ASK_WAITS.length) return;
       await new Promise((r) => setTimeout(r, TEAM_ASK_WAITS[n]));
       if (gone) return;
       if (read) await reloadTiles();

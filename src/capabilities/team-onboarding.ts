@@ -26,7 +26,7 @@ import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { isAdmin } from "./principal.js";
 import { logger } from "../log.js";
-import { teamOnboardingOn } from "../org/team-onboarding/flag.js";
+import { teamOnboardingMark, teamOnboardingOn } from "../org/team-onboarding/flag.js";
 import { isInstalledLiv, managedSlack, signupInstall } from "../org/team-onboarding/slack.js";
 import { agentBridgeId, greetSlackInstaller, slackUnified } from "../messenger/slack/install.js";
 import {
@@ -58,6 +58,8 @@ export interface TeamOnboardingDeps {
   managedSlack: typeof managedSlack;
   signupInstall: typeof signupInstall;
   flagOn: () => Promise<boolean>;
+  /** 화면에 주는 표시 — 계정 서버에 못 물었으면 null. 문은 flagOn 으로 연다. */
+  flagMark?: () => Promise<boolean | null>;
   readState: () => Promise<TeamOnboardingState>;
   patchState: typeof patchTeamOnboarding;
   markStep: typeof markTeamOnboardingStep;
@@ -106,7 +108,7 @@ async function agentView(key: string): Promise<OnboardingAgent | null> {
 
 const LIVE: TeamOnboardingDeps = {
   managedSlack, signupInstall,
-  flagOn: teamOnboardingOn,
+  flagOn: teamOnboardingOn, flagMark: teamOnboardingMark,
   readState: readTeamOnboarding,
   patchState: patchTeamOnboarding,
   markStep: markTeamOnboardingStep,
@@ -459,7 +461,8 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
 }
 
 /** 화면 · 연결 상태에 주는 온보딩 한눈 보기. 표시가 없는 워크스페이스에서는 { on:false } 뿐이다(진행 기록을 읽지도 않는다). */
-export type TeamOnboardingView = { on: false } | {
+/** unknown — 계정 서버에 못 물어 아직 모른다. «대상이 아니다» 가 아니므로 화면이 다시 묻는다. */
+export type TeamOnboardingView = { on: false; unknown?: true } | {
   on: true;
   /** 이 사람이 온보딩 도구를 부를 수 있나(관리자 · 아직 끝나지 않음). */
   can_run: boolean;
@@ -485,9 +488,10 @@ export function teamSlackApp(): { name: string; create_url: string | null } {
   return { name: TEAM_SLACK_APP_NAME, create_url: slackManifestProblems(manifest).length ? null : slackAppCreateUrl(manifest) };
 }
 
-export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardingDeps, "flagOn" | "readState" | "managedSlack" | "signupInstall" | "getBridge"> = LIVE): Promise<TeamOnboardingView> {
+export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardingDeps, "flagOn" | "flagMark" | "readState" | "managedSlack" | "signupInstall" | "getBridge"> = LIVE): Promise<TeamOnboardingView> {
   if (!user?.userId || user.appId || user.appServer || user.toolCeiling != null) return { on: false };
-  if (!(await d.flagOn().catch(() => false))) return { on: false };
+  const mark = await (d.flagMark ?? d.flagOn)().catch(() => null);
+  if (mark !== true) return mark === null ? { on: false, unknown: true } : { on: false };
   const st = await d.readState();
   const liv = isAdmin(user) && !st.done_at ? await livInstall(d, st, user.userId) : null;
   const signup = !!liv?.bridge && await d.signupInstall(liv.bridge.id, user.userId).catch(() => false);
@@ -512,7 +516,7 @@ export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardin
 const meTeamOnboarding: Capability = {
   name: "me_team_onboarding",
   title: "팀 랜딩 온보딩 상태",
-  description: "이 워크스페이스가 팀 랜딩 온보딩 대상인지와 어디까지 했는지를 준다. on:false 면 대상이 아니다(셀프호스트 · 그 랜딩으로 만들지 않은 워크스페이스 · 계정 서버에 못 물음). "
+  description: "이 워크스페이스가 팀 랜딩 온보딩 대상인지와 어디까지 했는지를 준다. on:false 면 대상이 아니다(셀프호스트 · 그 랜딩으로 만들지 않은 워크스페이스). 계정 서버에 못 물어 아직 모르면 on:false 에 unknown:true 가 함께 온다. "
     + "on:true 면 can_run(이 사람이 온보딩 도구를 부를 수 있나) · done · mine(끝낸 사람이 나인가) · steps_done · agent · bridge · greeting 이 온다. 화면의 가져오기 창이 읽는다.",
   scope: null,
   input: {},

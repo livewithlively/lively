@@ -376,7 +376,8 @@ export function teamEndFlow(o: {
     node.replaceChildren(c);
     sync();
   }
-  function paint(): void {
+  function paint(): void { draw(); fit(); }
+  function draw(): void {
     node.dataset.stage = stage;
     if (stage === 'card') {
       //  (#6911 · 원준 2026-12-27 «사원증은 이전처럼 중앙») 사원증은 가운데, 축하 글은 바로 아래에 붙인다.
@@ -415,8 +416,34 @@ export function teamEndFlow(o: {
         dots()));
     }
   }
+  /**
+   * 장이 창보다 크면 넘치는 만큼만 줄인다 — 이 흐름의 장은 잘리거나 스크롤되지 않는다(원준 2026-12-28 «기본 창 사이즈에서는 잘려» · «이 화면도 조금 스크롤돼»).
+   *  connect.css 의 크기는 창 높이로 정한다. 데스크톱 앱은 그 위 36px 를 창 끌기 줄로 쓰고, 회사 이름이 길면 제목이 두 줄이 된다. 그 몫은 창 높이만 보고 알 수 없어 그린 뒤에 잰다.
+   *  사원증 장은 카드만 줄이고 글과 단추는 그대로 둔다. 다른 장은 전체를 줄인다. 목록이 안에서 넘어가는 장(채널 · 작은 창의 도구)은 목록 높이가 이미 정해져 있어 그대로 따른다.
+   */
+  function fit(): void {
+    const box = node.closest<HTMLElement>('.cnh-sh-left');
+    const part = stage === 'card' ? node.querySelector<HTMLElement>('.cnh-tend-stage') : node.firstElementChild as HTMLElement | null;
+    if (!box?.clientHeight || !part) return;
+    if (watched !== box) { if (watched) sizer?.unobserve(watched); watched = box; sizer?.observe(box); }
+    const pad = getComputedStyle(box), room = box.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom);
+    const least = stage === 'card' ? .4 : .75;
+    part.style.removeProperty('zoom');
+    let z = parseFloat(getComputedStyle(part).zoom) || 1;
+    //  줄이면 글의 줄 수가 바뀔 수 있어 다시 잰다. 높이는 움직임(transform)에 흔들리지 않는 offsetHeight 로 읽는다.
+    for (let i = 0; i < 6; i++) {
+      const over = node.offsetHeight - room;
+      if (over <= 0 || z <= least) return;
+      const h = part.getBoundingClientRect().height || part.offsetHeight;
+      z = Math.max(least, Math.floor(z * (h - over) / h * 200) / 200);
+      part.style.setProperty('zoom', String(z));
+    }
+  }
+  let watched: HTMLElement | null = null;
+  const sizer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fit()) : null;
+  sizer?.observe(node);
   function go(s: TeamEndStage): void { stage = s; far = Math.max(far, END_STAGES.indexOf(s)); paint(); moved(); }
-  function refresh(): void { if (stage === 'tools' && !node.querySelector('.cnh-ttl-c')) paint(); }
+  function refresh(): void { if (stage === 'tools' && !node.querySelector('.cnh-ttl-c')) paint(); else fit(); }
   function retools(keys: ReadonlyArray<string>, why: string): void { toolErr = why; tools.clear(); for (const k of keys) tools.add(k); go('tools'); }
   readChannels();   // 사원증을 보는 동안 미리 읽는다
   paint();

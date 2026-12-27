@@ -407,6 +407,15 @@ test("D1 워크스페이스 화면을 실은 뒤에 설치를 권한다 — 입�
   assert.ok(load > 0 && kick > load, "화면을 싣기 전에 걸거나 걸지 않는다");
   assert.ok(!/await\s+kickAutoTool\(\)/.test(fn), "입장이 설치가 끝나길 기다린다");
 });
+test("D1b ★ 화면이 스스로 새로고침해 첫 싣기가 밀린 것(ERR_ABORTED)은 입장 실패가 아니다 — 계정 홈으로 되돌리지 않고 이어 간다", () => {
+  const fn = fnOf("async function enterWorkspaceInApp(");
+  const at = fn.indexOf("await appWin.loadURL(exchange.href);"), caught = fn.slice(at, fn.indexOf("resetNotifyBinding();", at));
+  assert.match(caught, /catch \(e\) \{[\s\S]*if \(!loadReplaced\(e\)\) throw e;/, "밀린 싣기를 실패로 던진다 — 「라이블리 화면을 열지 못했습니다」 창이 뜬다");
+  assert.match(caught, /if \(superseded\(\) \|\| !appWin \|\| appWin\.isDestroyed\(\)\) throw enterError\("superseded"/, "닫힌 창이나 뒤의 입장을 이어 만진다");
+  const src = main.slice(main.indexOf("const loadReplaced = ")); const loadReplaced = new Function(src.slice(0, src.indexOf("\n")) + " return loadReplaced;")();
+  assert.equal(loadReplaced(Object.assign(new Error("ERR_ABORTED (-3) loading 'https://x/'"), { code: "ERR_ABORTED", errno: -3 })), true);
+  for (const e of [Object.assign(new Error("ERR_FAILED (-2)"), { code: "ERR_FAILED", errno: -2 }), Object.assign(new Error("x"), { code: "ERR_CONNECTION_REFUSED", errno: -102 }), new Error("x"), null]) assert.equal(loadReplaced(e), false);
+});
 test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이다 — 사실은 그때 다시 재고, 깔 때는 도구 목록이 비고 줄은 firstRunRows 다", () => {
   const at = main.indexOf("const autoTool = createAutoTool({");
   assert.ok(at > 0, "권하는 자리가 없다");
