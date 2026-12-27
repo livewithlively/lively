@@ -1159,7 +1159,8 @@
   .pn-tabtail > .pn-blank-new { height: 32px; align-self: center; }
   /* 화면이 끊긴 세션은 글이 떠 있는 머리줄 뒤에서 시작했다. */
   .sc-wrap:not(.sc-mode-term) > .sc-head--big ~ .sc-chat .livc-list { padding-top: 60px; }
-  .sc-wrap:not(.sc-mode-term) > .sc-head--big:has(> .sc-pair:not([hidden])) ~ .sc-chat .livc-list { padding-top: 114px; }
+  .sc-wrap:not(.sc-mode-term) > .sc-head--big:is([data-term="wait"], [data-term="err"], [data-term="end"]):has(> .sc-pair:not([hidden])) ~ .sc-chat .livc-list { padding-top: 114px; }   /* [화면 복구] 줄이 보일 때만(위 .sc-pair 규칙과 같은 조건) */
+  .sc-wrap:not(.sc-mode-term) > .sc-head--big ~ :is(.sc-ask, .sc-wait):not([hidden]) ~ .sc-chat .livc-list { padding-top: 0; }   /* 안내 줄이 이미 머리줄 아래로 내려와 있다 */
   .v2set-row { flex-wrap: wrap; row-gap: 4px; }
   .v2set-row > .v2set-t { flex: 1 0 auto; max-width: 100%; }
   .pjv-table-mode .pjv-trow { height: auto; }
