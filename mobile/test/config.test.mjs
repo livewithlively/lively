@@ -179,7 +179,7 @@ test("F11 켤 때의 화면(#6916) — 네이티브의 한도는 셸의 한도�
 test("F12 시작 화면(#6916) — 로고만 보이는 모습으로 서고, 로그인 화면은 셸이 정한 뒤에만 보인다", () => {
   const start = read("www/index.html");
   assert.match(start, /<html lang="ko" data-view="opening">/);
-  assert.match(start, /html\[data-view="opening"\] #panel \{ display: none; \}/);
+  assert.match(start, /html\[data-view="opening"\] #panel, [^{]*\{ display: none; \}/);
   for (const id of ["opening", "login", "retry", "status"]) assert.match(start, new RegExp(`id="${id}"`));
 });
 

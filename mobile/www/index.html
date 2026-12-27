@@ -48,7 +48,8 @@
   @media (prefers-reduced-motion: reduce) { html[data-view="opening"] .r1, html[data-view="opening"] .r2 { animation: none; } }
   #panel { flex: 1 0 auto; width: 100%; max-width: 440px; padding: 43px 24px calc(env(safe-area-inset-bottom) + 20px); display: flex; flex-direction: column; text-align: center; }
   html[data-view="opening"] .top { flex-basis: 50%; }
-  html[data-view="opening"] #panel { display: none; }
+  html[data-view="opening"] #panel, html:not([data-view="opening"]) .wait { display: none; }
+  .wait { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }   /* 화면을 읽어 주는 기능만 읽는다 */
   html:not([data-view="stuck"]) #retry, html[data-view="stuck"] .lead { display: none; }
   .lead, #status { margin: 0 auto; max-width: 320px; font-size: 16px; line-height: 1.55; word-break: keep-all; text-wrap: balance; }
   .lead { color: var(--slate); }
@@ -73,6 +74,7 @@
       <circle class="r2" cx="50" cy="50" r="32.8"/><circle class="r1" cx="50" cy="50" r="25.07"/><circle cx="50" cy="50" r="13.5"/>
     </g>
   </svg></div>
+  <p class="wait">라이블리를 여는 중입니다.</p>
   <div id="panel">
     <p class="lead">팀의 AI 작업을 휴대폰에서 이어서 봅니다. AI가 확인을 기다리거나 일을 마치면 알림으로 알려 드립니다.</p>
     <p id="status" role="status" aria-live="polite"></p>

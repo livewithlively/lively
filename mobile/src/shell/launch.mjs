@@ -60,7 +60,7 @@ export function launchSeat(doc) {
     const { x, y, width, height } = el.getBoundingClientRect();
     if (width < 8 || height < 8) continue;
     const top = doc.elementFromPoint(x + width / 2, y + height / 2);
-    if (top && (el.contains(top) || top.contains(el))) return { el, at: { kind: "dot", x, y, width, height } };
+    if (top && (el.contains(top) || top === el.closest("button"))) return { el, at: { kind: "dot", x, y, width, height } };
   }
   return null;
 }

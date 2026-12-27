@@ -450,7 +450,8 @@ test("S32 뒤로 밀어 되살아난 시작 화면은 처음부터 다시 정한
 /** 홈의 보내기 단추에 있는 점 — inside 는 그 자리를 짚었을 때 나오는 요소. */
 function pulse(box) {
   const inside = {};
-  return { inside, el: { style: {}, contains: (x) => x === inside, getBoundingClientRect: () => box } };
+  const button = {};
+  return { inside, button, el: { style: {}, contains: (x) => x === inside, closest: () => button, getBoundingClientRect: () => box } };
 }
 
 test("S33 홈 — 로고의 점이 앉을 자리를 알리고, 앉을 때까지 웹의 점을 숨긴다", async () => {
@@ -474,7 +475,7 @@ test("S34 앉았다는 답이 오지 않아도 1.5초면 웹의 점을 다시 �
 
 test("S35 점이 다른 것에 가렸거나 화면에 없으면 자리를 주지 않는다", async () => {
   const dot = pulse({ x: 339, y: 361, width: 29, height: 29 });
-  for (const top of [null, { contains: () => false }]) {
+  for (const top of [null, { contains: () => true }]) {        // 화면 밖 · 점을 품은 바탕(점이 눌리지 않는 자리다)
     const s = await runShell({ href: HOME, page: { app: { hidden: false } }, seats: [dot.el], top, fast: 10 });
     assert.deepEqual({ ...s.fake.calls.find((c) => c[0] === "LivelyLaunch.hide")[1] }, {});
     assert.equal(dot.el.style.visibility, undefined);

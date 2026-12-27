@@ -122,7 +122,8 @@ final class LivelyLaunchView: UIView {
             disc.path = CGPath(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2), transform: nil)
             mark.addSublayer(disc)
         }
-        mark.transform = CATransform3DMakeScale(Self.unit, Self.unit, 1)
+        //  세 축을 같은 배율로 — «transform.scale» 을 읽으면 세 축의 평균이 나온다. z 만 1 이면 날아가기 시작할 때 점이 커진다.
+        mark.transform = CATransform3DMakeScale(Self.unit, Self.unit, Self.unit)
         layer.addSublayer(mark)
         recolor()
         isAccessibilityElement = true
