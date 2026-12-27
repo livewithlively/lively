@@ -99,9 +99,12 @@ final class LivelyPhoneContentController: UIViewController {
     override var preferredStatusBarStyle: UIStatusBarStyle { statusStyle }
     override var childForStatusBarHidden: UIViewController? { bridge }
 
+    /// The page background (web --bg) until a page reports its own: the plain system black showed as a band above it.
+    static let canvas = UIColor(named: "LaunchBackground") ?? .systemBackground
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = Self.canvas
         addChild(bridge)
         bridge.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bridge.view)
@@ -413,9 +416,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         setDim(nil, animated: false)
         if !searchDismissing { navigation?.setNavigationBarHidden(true, animated: false) }
         content?.setTerminal(false, headerVisible: false)
-        content?.view.backgroundColor = .systemBackground
-        navigation?.view.backgroundColor = .systemBackground
-        navigation?.parent?.view.backgroundColor = .systemBackground
+        for view in [content?.view, navigation?.view, navigation?.parent?.view] { view?.backgroundColor = LivelyPhoneContentController.canvas }
         lastHeader = nil
     }
 
