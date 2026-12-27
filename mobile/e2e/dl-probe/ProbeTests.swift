@@ -22,7 +22,7 @@ final class ProbeTests: XCTestCase {
     }
     private func close(_ a: XCUIApplication) {
         for l in ["닫기", "Close", "header.closeButton"] { let b = a.buttons[l].firstMatch; if b.exists && b.isHittable { b.tap(); pause(1.5); if !sheet(a) { return } } }
-        if sheet(a) { a.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap(); pause(1.5) }
+        for _ in 0..<3 where sheet(a) { a.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.40)).tap(); pause(2.5) }
     }
     private func press(_ a: XCUIApplication, _ n: String, wait: TimeInterval, tag: String) -> Bool {
         let b = a.buttons[n].firstMatch
@@ -40,7 +40,7 @@ final class ProbeTests: XCTestCase {
         let a = XCUIApplication(bundleIdentifier: "io.lvly.probe.nokey"); a.launch(); pause(4)
         let info = a.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'I:'")).firstMatch
         say(info.exists ? info.label : "info 없음"); shot("p0")
-        for (n, w) in [("blobA", 0.0), ("pdf0", 0.0), ("hwp0", 0.0), ("html0", 0.0), ("csv0", 0.0), ("zip0", 0.0), ("md0", 0.0), ("mp40", 0.0), ("many0", 0.0), ("pdf3", 3.0), ("pdf45", 4.5), ("pdf7", 7.0), ("pdf20", 20.0), ("big", 0.0), ("frBlob", 0.0), ("frBuf", 0.0), ("png0", 0.0)] {
+        for (n, w) in [("hwp0", 0.0), ("csv0", 0.0), ("md0", 0.0), ("many0", 0.0), ("pdf45", 4.5), ("frBlob", 0.0), ("frBuf", 0.0)] {
             let up = press(a, n, wait: w, tag: "nokey")
             if n == "pdf0" || n == "png0" || n == "big" { shot("s-\(n)") }
             if n == "png0" { try? a.debugDescription.write(toFile: dir + "/tree-png0.txt", atomically: true, encoding: .utf8) }

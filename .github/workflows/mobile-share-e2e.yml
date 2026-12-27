@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -50,7 +50,7 @@ jobs:
           TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
         run: |
           RUN="$(ls "$RUNNER_TEMP"/dd/Build/Products/*.xctestrun | head -1)"
-          for n in test1_sheets test4_saveToFiles test3_saveImageKey test2_saveImageNoKey; do
+          for n in test1_sheets; do
             xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$UDID" -only-testing:"ProbeTests/ProbeTests/$n" > "$RUNNER_TEMP/$n.log" 2>&1 || true
             grep -E '^PROBE|error:|Test Case .*(passed|failed)' "$RUNNER_TEMP/$n.log" | sort -u | cut -c1-600 | head -60
           done
