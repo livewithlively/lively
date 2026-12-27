@@ -234,7 +234,7 @@ AI가 하던 일을 바로 멈춥니다.
 
   { id: 'wiki', title: '지식을 찾고 고칩니다', minutes: 3,
     goal: 'AI가 읽는 지식이 어디에 있는지 알고, 틀린 내용을 고칩니다.',
-    clip: { name: 'wiki', label: 'WIKI에서 문서 보기', seconds: 26 },
+    clip: { name: 'wiki', label: 'WIKI에서 문서 보기', seconds: 27 },
     md: `지식은 위키에 저장된 문서 한 건입니다. 오래 두고 쓸 사실, 결정, 절차가 적혀 있고, AI는 일할 때 이 문서를 찾아 읽습니다.
 
 :::steps
