@@ -131,6 +131,7 @@ html.v2-fold .v2-def-box > .ov-head, html.v2-fold .v2-def-acts { flex: none; }
 html.v2-fold .v2-def-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 html.v2-fold .v2-wspop { left: auto !important; right: 12px; top: 12px !important; }   /* 워크스페이스 단추가 오른쪽 열에 있다 */
 html.v2-fold .v2-pad-more:not(:focus-visible) { opacity: 0; pointer-events: none; }      /* 휴대폰처럼 길게 눌러 연다 */
+html.v2-fold .sc-chat .livc-wrap .livc-compose { padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)); }   /* 끊긴 세션의 입력칸이 홈 표시줄 자리까지 내려갔다 */
 html.v2-fold .v2-tx-lane { grid-template-columns: minmax(0, 1fr); }
 /* 액자 화면의 제목을 안쪽 본문의 왼쪽 시작선과 맞춘다. */
 html.v2-fold .v2-app > .v2-frame-h { padding-inline: 16px; }
