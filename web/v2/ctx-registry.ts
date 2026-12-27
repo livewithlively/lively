@@ -88,8 +88,8 @@ const EDIT_SEL = 'input, textarea, select, [contenteditable=""], [contenteditabl
 /** data-* 읽기 — SVGElement 도 dataset 을 갖지만 Element 타입엔 없다(아이콘 위 우클릭, #3784). */
 const dset = (n: Element): DOMStringMap | undefined => (n as HTMLElement | SVGElement).dataset;
 const FRAME_SEL = 'iframe, webview';
-/** 우리 메뉴 자신 — 그 위에서 우클릭하면 **아무것도 안 띄운다**(네이티브도 아니다). */
-const OWN_MENU_SEL = '.pn-ctx, .tctx';
+/** 우리 메뉴 자신과 그 막 — 그 위에서 우클릭하거나 길게 누르면 **아무것도 안 띄운다**(네이티브도 아니다). */
+const OWN_MENU_SEL = '.pn-ctx, .pn-ctx-scrim, .tctx';
 
 function norm(r: CtxRow[] | CtxResult | null | undefined | void): CtxResult | null {
   if (!r) return null;
@@ -216,7 +216,7 @@ export function mountCtxMenus(root: HTMLElement, opts: { longPress?: boolean; me
     eat = null;
     if (!opts.longPress || e.pointerType !== 'touch') return;
     const t = e.target as Element | null;
-    if (!t || typeof t.closest !== 'function' || t.closest(EDIT_SEL) || t.closest(FRAME_SEL)) return;
+    if (!t || typeof t.closest !== 'function' || t.closest(EDIT_SEL) || t.closest(FRAME_SEL) || t.closest(OWN_MENU_SEL)) return;
     lpCancel(); lpX = e.clientX; lpY = e.clientY; lpT = t;
     lp = window.setTimeout(() => {
       lp = 0;
@@ -235,7 +235,7 @@ export function mountCtxMenus(root: HTMLElement, opts: { longPress?: boolean; me
   root.addEventListener('pointermove', onMove, true);
   const onUp = (): void => { lpCancel(); const held = eat; if (held) window.setTimeout(() => { if (eat === held) eat = null; }, 400); };
   root.addEventListener('pointerup', onUp, true);
-  root.addEventListener('pointercancel', lpCancel, true);
+  root.addEventListener('pointercancel', onUp, true);
   return () => {
     root.removeEventListener('contextmenu', onCtx);
     root.removeEventListener('keydown', onKey);
@@ -244,6 +244,6 @@ export function mountCtxMenus(root: HTMLElement, opts: { longPress?: boolean; me
     root.removeEventListener('pointerdown', onDown, true);
     root.removeEventListener('pointermove', onMove, true);
     root.removeEventListener('pointerup', onUp, true);
-    root.removeEventListener('pointercancel', lpCancel, true);
+    root.removeEventListener('pointercancel', onUp, true);
   };
 }

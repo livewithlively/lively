@@ -16,13 +16,21 @@
 //  M4  폴더를 고른다                    → 그 폴더로 옮기기 요청 1건
 //  M5  갈 폴더가 하나도 없다             → 빈 판이 아니라 까닭을 적은 줄(누를 수 없음)
 //  M6  [‹]                             → 앞 단으로 돌아온다
+//  M7  폴더 목록이 아직 안 왔다           → «불러오는 중» 한 줄만(줄이 밀려 다른 폴더를 누르지 않게) · 오면 그 자리에서 목록이 된다
+//  M8  폴더 목록을 못 받았다              → 까닭과 «다시 불러오기» · 누르면 다시 받아 목록이 된다
+//  M9  방금 파일을 바꿨다(8초 안)          → 폴더 목록을 새로 받는다(지운 폴더 · 옛 이름이 남지 않는다)
 //  T1  도구 줄의 [⋯]                    → 접힌 것이 없어도 선다 · 붙여넣기 · 정렬 · 보기 · 아이콘 크기가 있다
 //  C1  막에서 시작하지 않은 클릭(길게 누른 그 손가락이 떨어짐) → 열린 채
 //  C2  막을 누르는 순간                  → 아직 열린 채(밑의 화면이 그 클릭을 받지 않게) · 떨어질 때 닫힌다
 //  C3  자판이 접혀 높이만 바뀐다(resize)  → 열린 채 · 폭이 바뀌면 닫힌다
 //  C4  Escape · 손잡이                  → 닫힌다 · 닫힌 뒤 막도 <html> 표시도 남지 않는다
+//  C5  막을 길게 누르거나 우클릭한다        → 그 메뉴 그대로(셸 메뉴로 갈아 끼우지 않는다) · 항목을 길게 눌렀다 떼도 그 일을 한다
+//  C6  화면이 바뀐다(뒤로 가기)            → 닫힌다
+//  C7  판을 끈다                         → 조금은 제자리 · 끄는 중 둘째 손가락이 닿으면 제자리 · 많이 끌면 닫힌다
 //  L1  파일을 길게 누른다(iOS 는 contextmenu 를 안 낸다) → 그 파일의 메뉴 · 손을 떼도 파일이 열리지 않는다
 //  L2  길게 누른 뒤 다른 자리의 클릭       → 버리지 않는다
+//  L3  길게 누른 손가락이 떨어진 자리에 판의 항목이 있다 → 그 항목은 안 눌린다 · 새로 누르면 눌린다
+//  B1  태블릿(손가락 · 넓은 폭)에서 폴더 120개 → 하위 메뉴가 화면 안에 있고 안에서 굴러간다
 //  D1  넓은 화면(마우스)                 → 종전 그대로 — 누른 자리에 뜨고 단축키 글이 있고 잘라내기 · 붙여넣기가 있다
 //  W1  페이지 오류 0
 //
@@ -39,7 +47,7 @@ const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정) — 폰 메뉴 런타임 검증 미실행"); process.exit(0); }
 const CSS = ["01-base.css", "42-v2-panes.css", "49-v2-ctx.css", "50-mobile.css"].map((f) => path.join(SRC_ROOT, "public/styles", f));
 const bundle = buildSync({
-  stdin: { contents: "export { filesPart } from './web/v2/panes-files.ts'; export { mountCtxMenus } from './web/v2/ctx-registry.ts'; export { showCtxMenu, closeCtxMenu } from './web/v2/ctx-menu.ts';", resolveDir: SRC_ROOT, loader: "ts" },
+  stdin: { contents: "export { filesPart } from './web/v2/panes-files.ts'; export { mountCtxMenus, registerCtxSurface } from './web/v2/ctx-registry.ts'; export { showCtxMenu, closeCtxMenu } from './web/v2/ctx-menu.ts';", resolveDir: SRC_ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "PF", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -51,14 +59,14 @@ async function PAGE_MAIN() {
   const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
   //  화면 갱신이 돌지 않는 헤드리스라 올라오는 움직임은 끈다(PAGE 의 transition: none) — 다 올라온 자리만 잰다.
   //  헤드리스 창은 폰 폭으로 못 줄인다(하한 500) — 문턱의 답만 바꾼다. 판의 자리는 창 크기와 무관하게 잰다.
-  let PHONE = true;
+  let PHONE = true, COARSE = true;
   const mm = window.matchMedia.bind(window);
-  window.matchMedia = (q) => (/^\(max-width: 640px\)$|hover: none/.test(q) ? { get matches() { return PHONE; }, media: q, addEventListener() {}, removeEventListener() {} } : mm(q));
+  window.matchMedia = (q) => (/^\(max-width: 640px\)$|hover: none/.test(q) ? { get matches() { return /hover/.test(q) ? COARSE : PHONE; }, media: q, addEventListener() {}, removeEventListener() {} } : mm(q));
   let W = 402; Object.defineProperty(window, "innerWidth", { configurable: true, get: () => W });
   localStorage.setItem("lively_ui_token", "t"); localStorage.setItem("lively_pn_files_note", "0");
   localStorage.setItem("lively_pn_files_sort", "name:asc"); localStorage.setItem("lively_pn_files_view", "icon");
   // ── 가짜 서버 ──
-  const log = []; let DIRS, FILES;
+  const log = []; let DIRS, FILES, slow = 0, broken = false;
   const seed = () => { DIRS = ["가", "가/나", "다"]; FILES = ["보고서.txt", "사진.txt", "가/안.txt"]; };
   seed();
   const up = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
@@ -67,10 +75,11 @@ async function PAGE_MAIN() {
     const u = new URL(url, "http://x/"), r = u.pathname.replace(/^.*\/projects\/\d+/, ""), q = u.searchParams.get("path") || "";
     if (o.method && o.method !== "GET") log.push(r + " " + (o.body || ""));
     if (r === "/files") return J({ items: [...DIRS.map((p) => [p, "dir"]), ...FILES.map((p) => [p, "file"])].filter(([p]) => up(p) === q).map(([p, type]) => ({ name: p.split("/").pop(), type, size: 5, mtime: 1000 })) });
-    if (r === "/shared/manifest") return J({ files: FILES.map((p) => ({ path: p, size: 5, mtime: 1000 })), directories: DIRS });
+    if (r === "/shared/manifest") { const d = [...DIRS], f = [...FILES]; if (slow) await sleep(slow); return broken ? new Response("{}", { status: 500 }) : J({ files: f.map((p) => ({ path: p, size: 5, mtime: 1000 })), directories: d }); }
     if (r === "/move") { const b = JSON.parse(o.body); return J({ ok: true, moved: b.paths.map((p) => (b.to ? b.to + "/" : "") + p.split("/").pop()), failed: [] }); }
     return r === "/file" ? new Response("본문", { status: 200 }) : J({ ok: true });
   };
+  document.body.dataset.ctxSurface = "shell"; PF.registerCtxSurface("shell", () => [{ label: "새 작업", run() {} }]);
   PF.mountCtxMenus(document.body, { longPress: true, menuKey: true });
   const opened = []; let part = null, host = null, dead = null;
   const mount = async (startDir) => {
@@ -87,9 +96,11 @@ async function PAGE_MAIN() {
   const row = (t) => $$(".pn-ctx:not(.pop-out) .pn-ctx-i").find((b) => b.querySelector(".pn-ctx-l").textContent.startsWith(t));
   const P = (n, type, x = 5, y = 5) => n.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, clientX: x, clientY: y }));
   const click = (n) => n.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  const finger = (n) => n.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));   // 손가락이 만든 클릭(음성 안내 · 자판의 것은 detail 0)
+  const touch = (n, type, ys) => n.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: ys.map((y, i) => new Touch({ identifier: i, target: n, clientX: 50, clientY: y })) }));
   const press = (n) => { P(n, "pointerdown"); P(n, "pointerup"); click(n); };
   const more = async (fp) => { press($(`#host [data-fp="${CSS.escape(fp)}"] .pn-fmore`)); await sleep(30); };
-  const shut = async () => { PF.closeCtxMenu(); await sleep(330); };
+  const shut = async () => { PF.closeCtxMenu(); $("#host .pn-frename")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await sleep(330); };   // 열어 둔 이름칸도 거둔다
   const step = async (name, fn) => { try { R[name] = await fn(); } catch (e) { R[name] = { err: String(e && e.message || e) }; } await shut(); };
 
   await mount("");
@@ -154,13 +165,57 @@ async function PAGE_MAIN() {
     const inner = $('#host [data-fp="사진.txt"] .pn-fname'); P(inner, "pointerdown", 40, 40); await sleep(620); P(inner, "pointerup", 40, 40);
     click(row("이름 바꾸기")); await sleep(60); return { editor: !!$("#host .pn-frename") };   // 음성 안내 · 키보드의 누름에는 pointerdown 이 없다
   });
+  await step("l3", async () => {
+    const inner = $('#host [data-fp="사진.txt"] .pn-fname'); P(inner, "pointerdown", 40, 40); await sleep(620); P(inner, "pointerup", 40, 40);
+    finger(row("이름 바꾸기")); await sleep(60); const ran = !!$("#host .pn-frename"), stays = live().length === 1;
+    const b = row("이름 바꾸기"); if (b) { P(b, "pointerdown"); P(b, "pointerup"); finger(b); } await sleep(60);
+    return { ran, stays, then: !!$("#host .pn-frename") };
+  });
+  await step("c5", async () => {
+    await more("보고서.txt"); await sleep(20); const s = $(".pn-ctx-scrim");
+    P(s, "pointerdown", 40, 40); await sleep(620); const held = labels(); P(s, "pointerup", 40, 40);
+    s.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 })); await sleep(20); const right = labels();
+    const b = row("이름 바꾸기"); if (b) { P(b, "pointerdown", 40, 40); await sleep(620); P(b, "pointerup", 40, 40); finger(b); } await sleep(60);
+    return { held, right, ran: !!$("#host .pn-frename") };
+  });
+  await step("c6", async () => { await more("보고서.txt"); await sleep(20); window.dispatchEvent(new Event("hashchange")); await sleep(20); return live().length; });
+  await step("c7", async () => {
+    await more("보고서.txt"); await sleep(20); const m = live()[0], h = m.querySelector(".pn-ctx-sh-head");
+    const pull = (d) => { touch(h, "touchstart", [100]); touch(h, "touchmove", [110]); touch(h, "touchmove", [100 + d]); };
+    pull(40); const moved = m.style.transform; await sleep(400); touch(h, "touchend", []); const back = m.style.transform === "" && live().length === 1;
+    pull(40); touch(h, "touchstart", [140, 200]); const second = m.style.transform === "" && live().length === 1;
+    pull(140); touch(h, "touchend", []); await sleep(20); return { moved, back, second, closed: live().length === 0 };
+  });
+  await step("m9", async () => {
+    await more("보고서.txt"); await sleep(120); press(row("옮기기")); await sleep(30); press(row("다")); await sleep(120);
+    DIRS = ["가", "라"]; part.tick(); await sleep(60); await more("보고서.txt"); await sleep(120); press(row("옮기기")); await sleep(60); const l = labels(); seed(); return l;
+  });
+  slow = 400; await mount(""); await sleep(60);
+  await step("m7", async () => {
+    await more("보고서.txt"); press(row("옮기기")); await sleep(30); const wait = labels(), off = !!row("폴더를")?.disabled; await sleep(500);
+    return { wait, off, then: labels(), n: live().length };
+  });
+  slow = 0; broken = true; await mount(""); await sleep(60);
+  await step("m8", async () => {
+    await more("보고서.txt"); await sleep(120); press(row("옮기기")); await sleep(60); const l = labels(), heads = $$(".pn-ctx-head").map((n) => n.textContent);
+    broken = false; press(row("다시 불러오기")); await sleep(120); return { l, heads, then: labels() };
+  });
+  broken = false;
   await mount("가");
   await step("m2", async () => { await more("가/안.txt"); await sleep(120); press(row("옮기기")); await sleep(30); return { labels: labels(), heads: $$(".pn-ctx-head").map((n) => n.textContent) }; });
   DIRS = []; FILES = ["홀로.txt"]; await mount(""); await sleep(60);
   for (let i = 0; i < 40 && !$('#host [data-fp="홀로.txt"]'); i++) { part.tick(); await sleep(30); }
   await step("m5", async () => { await more("홀로.txt"); await sleep(120); press(row("옮기기")); await sleep(30); return { labels: labels(), off: !!row("옮길 폴더")?.disabled }; });
+  // 태블릿 — 손가락이지만 넓다: 떠 있는 메뉴다
+  PHONE = false; W = 1024; DIRS = Array.from({ length: 120 }, (_, i) => "폴더" + String(i).padStart(3, "0")); FILES = ["보고서.txt"]; await mount(""); await sleep(60);
+  for (let i = 0; i < 40 && !$('#host [data-fp="폴더119"]'); i++) { part.tick(); await sleep(30); }
+  await step("b1", async () => {
+    await more("보고서.txt"); await sleep(120); press(row("옮기기")); await sleep(60);
+    const m = $(".pn-ctx-sub"), b = m.getBoundingClientRect(), last = [...m.querySelectorAll(".pn-ctx-i")].pop(); last.scrollIntoView({ block: "nearest" }); const l = last.getBoundingClientRect();
+    return { sheet: $$(".pn-ctx-scrim").length, rows: m.querySelectorAll(".pn-ctx-i").length, inside: b.top >= 0 && b.bottom <= innerHeight, last: l.bottom <= innerHeight && l.top >= 0 };
+  });
   // 넓은 화면
-  PHONE = false; W = 1280; seed(); await mount(""); await sleep(60);
+  COARSE = false; W = 1280; seed(); await mount(""); await sleep(60);
   for (let i = 0; i < 40 && !$('#host [data-fp="보고서.txt"]'); i++) { part.tick(); await sleep(30); }
   await step("d1", async () => {
     $('#host [data-fp="보고서.txt"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 40 })); await sleep(30);
@@ -194,13 +249,21 @@ check(R.m2?.heads?.[0] === "위 폴더" && /맨 위 폴더/.test(R.m2.labels[0])
 check(same(R.m3, ["다"]), "M3 폴더는 자기 자신과 제 안쪽으로 못 옮긴다", R.m3);
 check(same(R.m4?.reqs, ['/move {"paths":["보고서.txt"],"to":"가/나"}']) && R.m4.open === 0, "M4 고른 폴더로 옮기기 요청 1건", R.m4);
 check(R.m5?.labels?.length === 1 && R.m5.off, "M5 갈 폴더가 없으면 까닭을 적는다", R.m5);
+check(same(R.m7?.wait, ["폴더를 불러오는 중이에요"]) && R.m7.off && same(R.m7.then, ["가", "다", "나"]) && R.m7.n === 1, "M7 받는 중이면 그렇게 적고, 오면 그 자리에서 목록이 된다", R.m7);
+check(same(R.m8?.l, ["가", "다", "다시 불러오기"]) && R.m8.heads.some((h) => /불러오지 못했어요/.test(h)) && same(R.m8.then, ["가", "다", "나"]), "M8 못 받으면 까닭과 다시 불러오기", R.m8);
+check(same(R.m9, ["가", "라"]), "M9 파일을 바꾼 뒤에는 폴더 목록을 새로 받는다", R.m9);
 check(R.t1?.shown && R.t1.folded === 0 && ["붙여넣기", "아이콘 크기"].every((t) => R.t1.labels.includes(t)), "T1 도구 줄 [⋯] 는 접힌 것이 없어도 서고 폴더에 하는 일을 갖는다", R.t1);
 check(R.c1?.strayKeeps, "C1 막에서 시작하지 않은 클릭은 못 닫는다", R.c1);
 check(R.c1?.downKeeps && R.c1.upCloses, "C2 막은 손을 뗄 때 닫힌다", R.c1);
 check(R.c3?.sameWidth && R.c3.turned, "C3 높이만 바뀌면 열린 채 · 폭이 바뀌면 닫힌다", R.c3);
 check(R.c4?.esc && R.c4.grab && R.c4.left === 0 && R.c1?.left === 0 && !R.c1.mark, "C4 Esc · 손잡이로 닫히고 막과 표시가 남지 않는다", [R.c4, R.c1]);
+check(same(R.c5?.held, FILE) && same(R.c5.right, FILE) && R.c5.ran, "C5 막을 길게 누르거나 우클릭해도 그 메뉴 · 길게 누른 항목도 눌린다", R.c5);
+check(R.c6 === 0, "C6 화면이 바뀌면 닫힌다", R.c6);
+check(R.c7?.moved === "translateY(40px)" && R.c7.back && R.c7.second && R.c7.closed, "C7 끌기 — 조금은 제자리 · 둘째 손가락도 제자리 · 많이 끌면 닫힌다", R.c7);
 check(same(R.l1?.got, FILE) && R.l1.title === "사진.txt" && same(R.l1.opened, []) && R.l1.stays, "L1 길게 누르면 그 파일의 메뉴 · 손을 떼도 안 열린다", R.l1);
 check(R.l2?.editor, "L2 길게 누른 뒤 메뉴 항목의 클릭은 버리지 않는다", R.l2);
+check(R.l3 && !R.l3.ran && R.l3.stays && R.l3.then, "L3 길게 누른 손가락은 판의 항목을 누르지 않는다 · 새로 누르면 눌린다", R.l3);
+check(R.b1?.sheet === 0 && R.b1.rows === 120 && R.b1.inside && R.b1.last, "B1 태블릿의 긴 하위 메뉴가 화면 안에서 굴러간다", R.b1);
 check(R.d1?.left === 60 && R.d1.scrim === 0 && R.d1.hints > 0 && ["열기", "잘라내기", "붙여넣기", "새 폴더"].every((t) => R.d1.labels.includes(t)), "D1 넓은 화면은 종전 그대로", R.d1);
 check(same(R.errors, []), "W1 페이지 오류 0", R.errors);
 console.log(`\n${pass} 통과 · ${fail} 실패`);

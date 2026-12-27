@@ -78,6 +78,7 @@ export function filesPart(ctx: FilesCtx): Part {
   let dirError = false;
   let loadSeq = 0;
   let shownDir: string | null = null;
+  let allStale = false;                         //  마지막으로 받기 시작한 뒤에 파일을 바꿨다 — 「옮기기」 의 폴더 목록은 새로 받는다
   let allAt = 0;                                //  매니페스트를 받은 시각 — 찾는 중이 아니면 틱마다 부르지 않는다(아래 load)
   //  화면에 실제로 그려진 순서. ⇧클릭 범위·⌘A 는 **눈에 보이는 순서**를 따라야 하므로 items 가 아니라 이걸 본다.
   //  ⚠ 정렬은 render 가 한다(load 가 아니라) — load 에서만 정렬하면 정렬을 바꿔도 다음 폴링(8초)까지 그대로다(실측).
@@ -103,7 +104,7 @@ export function filesPart(ctx: FilesCtx): Part {
   //   ② ⌘D 를 빠르게 두 번 누르면 둘 다 옛 목록을 보고 같은 «복사본» 이름을 골라 뒤엣것이 앞엣것을 덮었다.
   //  ⚠ 줄에 서는 것은 사람이 부르는 입구(키·메뉴·끌어 놓기·이름 확정)뿐이다 — 그 안에서 부르는 moveMany·copyInto 를 또 세우면 제 뒤를 기다려 멈춘다.
   let opChain: Promise<unknown> = Promise.resolve();
-  const op = <T>(fn: () => Promise<T>): Promise<T> => { const p2 = opChain.then(fn, fn); opChain = p2.catch(() => undefined); return p2; };
+  const op = <T>(fn: () => Promise<T>): Promise<T> => { const p2 = opChain.then(fn, fn).finally(() => { allStale = true; }); opChain = p2.catch(() => undefined); return p2; };
 
   // ── 찾기 (#762, 원준 2026-09-04 "자료 위젯에서 검색 기능도 필요할 거 같음") ─────────────────
   //  잣대는 사이드바·타임라인과 **같은 것**(lib/find.ts) — 띄어쓰기 무시 · 낱말 순서 무관 · 초성.
@@ -135,7 +136,8 @@ export function filesPart(ctx: FilesCtx): Part {
   //  손으로 쓰는 자리(폰 폭 · 손가락 기기) — 우클릭도 단축키도 없다. 여기서는 일이 두 [⋯] 로 갈린다(#6565, 원준 2026-12-27 «정리좀 해야하지 않겠냐»):
   //   파일의 [⋯] = **그 파일에 하는 일**(fileRows) · 도구 줄의 [⋯] = **이 폴더에 하는 일**(붙여넣기 · 정렬 · 보기 …). 종전엔 파일의 [⋯] 하나에 열넷이 다 있었다.
   const phone = window.matchMedia(PHONE_MQ);
-  const handy = (): boolean => coarse.matches || phone.matches;
+  //  액자(iframe) 안은 폭으로 보지 않는다 — 좁은 액자를 마우스로 쓰는 자리는 종전 메뉴다(ctx-menu.ts 의 아래 판도 액자 안에선 안 선다).
+  const handy = (): boolean => coarse.matches || (phone.matches && window.top === window);
   const selItems = (): FileItem[] => ordered.filter((f) => sel.has(f.path));
   const dirOf = (p2: string): string => (p2.includes('/') ? p2.slice(0, p2.lastIndexOf('/')) : '');
   const baseOf = (p2: string): string => p2.slice(p2.lastIndexOf('/') + 1);
@@ -177,7 +179,7 @@ export function filesPart(ctx: FilesCtx): Part {
   const sizeIn = el('input', { type: 'range', class: 'pn-fsize', min: '0', max: String(ICON_STEPS.length - 1), step: '1', title: '아이콘 크기', 'aria-label': '아이콘 크기' }) as HTMLInputElement;
   const sortBtn = el('button', { class: 'pn-fbtn wide', type: 'button', title: '정렬 순서', 'aria-haspopup': 'menu' }) as HTMLButtonElement;
   //  칸이 좁아 접힌 도구를 모아 여는 자리 — 접힌 것이 있을 때만 선다(파인더 도구막대의 » 와 같다).
-  const moreBtn = el('button', { class: 'pn-fbtn pn-fmore-tools', type: 'button', title: '도구 더 보기', 'aria-label': '도구 더 보기', 'aria-haspopup': 'menu', hidden: true },
+  const moreBtn = el('button', { class: 'pn-fbtn pn-fmore-tools', type: 'button', title: '도구 더 보기', 'aria-label': '도구 더 보기', 'aria-haspopup': 'menu', hidden: !handy() },
     pnIcon('more', 'pn-i sm')) as HTMLButtonElement;
   const tools = el('div', { class: 'pn-ftools' }, upGrp, mkBtn, el('span', { class: 'pn-fsp' }), findIn, viewBtn, sizeIn, sortBtn, moreBtn) as HTMLElement;
   //  #4882 — 곁칸의 이 칸은 **자료 앱의 위젯**이다. 맨 위 경로의 첫 칸이 자료 앱의 얼굴을 달고(crumbBar), 줄 끝의 문이 자료 앱 화면을 연다.
@@ -291,7 +293,7 @@ export function filesPart(ctx: FilesCtx): Part {
     if (ctx.dead()) return;
     upToast(r);
     //  올린 것은 되돌리기로 지우지 않는다 — 지우는 것은 사람이 삭제로 한다(확인창이 무엇이 사라지는지 말한다).
-    pushUndo('올리기', undefined, handy() ? '올린 파일은 되돌리기로 지우지 않아요. 지우려면 파일의 ⋯ 에서 삭제를 고르세요.' : '올린 파일은 되돌리기로 지우지 않아요 — 지우려면 골라서 ' + keyHint('delete', MAC) + ' 를 누르세요.');
+    pushUndo('올리기', undefined, handy() ? '올린 파일은 되돌리기로 지우지 않아요. 지우려면 파일 메뉴에서 삭제를 고르세요.' : '올린 파일은 되돌리기로 지우지 않아요 — 지우려면 골라서 ' + keyHint('delete', MAC) + ' 를 누르세요.');
     //  올린 것 중 이 폴더에 바로 든 것들을 골라 둔다(파인더가 붙여넣은 것을 골라 두는 것과 같다).
     selectAfter = [...new Set(list.map((u) => (dirOf(u.rel) === cwd ? u.rel : (cwd ? cwd + '/' : '') + u.rel.slice(cwd ? cwd.length + 1 : 0).split('/')[0])))];
     sig = ''; void load();
@@ -436,7 +438,7 @@ export function filesPart(ctx: FilesCtx): Part {
   function pasteClip(move: boolean): Promise<void> { return op(() => pasteClipNow(move)); }
   async function pasteClipNow(move: boolean): Promise<void> {
     const clip = FILE_CLIP;
-    if (!clip || !clip.items.length) { toast(handy() ? '붙여넣을 자료가 없어요. 파일의 ⋯ 에서 먼저 복사하세요.' : '붙여넣을 자료가 없어요 — 먼저 ' + keyHint('copy', MAC) + ' 로 복사하세요.', true); return; }
+    if (!clip || !clip.items.length) { toast(handy() ? '붙여넣을 자료가 없어요. 파일 메뉴에서 먼저 복사하세요.' : '붙여넣을 자료가 없어요 — 먼저 ' + keyHint('copy', MAC) + ' 로 복사하세요.', true); return; }
     if (!(ctx.id > 0)) return;
     if ((move || clip.mode === 'cut') && clip.pid === ctx.id) {
       //  잘라내기 → 붙여넣기 = 옮기기(탐색기). 같은 폴더에 붙이면 아무 일도 없다.
@@ -459,7 +461,7 @@ export function filesPart(ctx: FilesCtx): Part {
     const clip = FILE_CLIP;
     //  운영체제 클립보드에도 이름을 적는다 — ⌘V 가 «아직 이것» 인지 가르는 표식이고, 세션 입력칸에 붙이면 이름이 들어간다.
     try { void navigator.clipboard?.writeText(marker).then(() => { clip.osOk = true; }, () => { /* 권한 없음 — 이 페이지 것만 쓴다 */ }); } catch (_) { /* noop */ }
-    if (handy()) toast(`${list.length}개를 복사했어요. 붙일 폴더에서 찾기 칸 옆 ⋯ 를 눌러 붙여넣으세요.`);
+    if (handy()) toast(mode === 'cut' ? `${list.length}개를 잘라냈어요. 옮길 폴더에서 찾기 칸 옆 ⋯ 를 눌러 붙여넣으세요.` : `${list.length}개를 복사했어요. 붙일 폴더에서 찾기 칸 옆 ⋯ 를 눌러 붙여넣으세요.`);
     else toast(mode === 'cut' ? `${list.length}개를 잘라냈어요 — 옮길 폴더에서 ${keyHint('paste', MAC)}` : `${list.length}개를 복사했어요 — 붙일 폴더에서 ${keyHint('paste', MAC)}`);
     paintSel();
   }
@@ -573,7 +575,7 @@ export function filesPart(ctx: FilesCtx): Part {
   /** 찾기용 전체 목록 — 매니페스트 한 번(평평하고, 화면과 같은 규칙으로 잡동사니를 뺀다). */
   function loadAll(): Promise<void> {
     if (allFlight) return allFlight;
-    allError = false;
+    allError = allStale = false;
     allFlight = (async () => {
       const m: any = await api(pUrl('/shared/manifest?directories=1')).catch(() => null);
       if (ctx.dead()) return;
@@ -868,12 +870,12 @@ export function filesPart(ctx: FilesCtx): Part {
     if (ctx.extraRows) { try { rows.push(...ctx.extraRows(f, many).map((r) => (r.icon || r.sep || r.head ? r : { ...r, icon: 'link' }))); } catch (_) { /* 덧붙는 행이 없어도 메뉴는 선다 */ } }
     rows.push({ sep: true, label: '' });
     if (one) rows.push({ label: '이름 바꾸기', icon: 'pencil', run: () => startRename(f) });
-    rows.push({ label: '옮기기', icon: 'moveto', sub: () => moveRows(paths) });
+    rows.push({ label: '옮기기', icon: 'moveto', sub: (again) => moveRows(paths, again) });
     rows.push({ label: '복사', icon: 'copy', run: () => setClip('copy') });
     rows.push({ label: '복제', icon: 'layers', run: () => void duplicate() });
     rows.push({ sep: true, label: '' });
     rows.push({ label: one ? '삭제' : `${many.length}개 삭제`, icon: 'trash', danger: true, run: () => void removeMany(many) });
-    if (Date.now() - allAt > 8000) void loadAll();   // 「옮기기」 가 보여 줄 폴더 — 메뉴를 읽는 사이에 받는다
+    if (allStale || Date.now() - allAt > 8000) void loadAll();   // 「옮기기」 가 보여 줄 폴더 — 메뉴를 읽는 사이에 받는다
     const kind = f.type === 'dir' ? '폴더' : `${kindOf(f.path).type} · ${fmtSize(f.size || 0)}`;
     ctxMenu(e.clientX, e.clientY, rows, one ? { title: f.name, sub: kind, lead: leadOf(f) } : { title: `${many.length}개를 골랐어요` });
   }
@@ -886,8 +888,11 @@ export function filesPart(ctx: FilesCtx): Part {
     return im;
   }
   /** 「옮기기」 — 갈 폴더를 고른다. 가까운 곳부터: 위 폴더 · 이 폴더 안 · 그 밖(전체 목록에서). 지금 있는 폴더와 제 안쪽은 뺀다. */
-  const MOVE_MAX = 100;
-  function moveRows(paths: string[]): CtxRow[] {
+  const MOVE_MAX = 500;
+  function moveRows(paths: string[], again: () => void): CtxRow[] {
+    //  다 받은 뒤에 한 번에 보인다 — 먼저 온 것부터 보이면 나머지가 붙을 때 줄이 밀려, 누르려던 것과 다른 폴더로 옮겨진다.
+    if (!allFlight && !allError && (!allAt || allStale)) void loadAll();
+    if (allFlight) { void allFlight.then(() => { if (!ctx.dead()) again(); }); return [{ label: '폴더를 불러오는 중이에요', off: true }]; }
     const from = dirOf(paths[0]), top = ctx.rootLabel || '자료', seen = new Set<string>();
     const can = (d: string): boolean => !seen.has(d) && !paths.every((p2) => dirOf(p2) === d) && !paths.some((p2) => d === p2 || d.startsWith(p2 + '/'));
     const row = (d: string, where: boolean): CtxRow => {
@@ -900,9 +905,10 @@ export function filesPart(ctx: FilesCtx): Part {
     for (let d = from; d;) { d = dirOf(d); ups.push(d); }
     part('위 폴더', ups, false);
     part('같은 폴더 안', items.filter((x) => x.type === 'dir' && dirOf(x.path) === from).map((x) => x.path), false);
-    const rest = allFiles.filter((x) => x.type === 'dir').map((x) => x.path).filter(can).sort((a, b) => a.localeCompare(b, 'ko'));
+    if (allError) rows.push({ head: true, label: '다른 폴더를 불러오지 못했어요.' }, { label: '다시 불러오기', keep: true, run: () => { void loadAll(); again(); } });
+    const rest = allError ? [] : allFiles.filter((x) => x.type === 'dir').map((x) => x.path).filter(can).sort((a, b) => a.localeCompare(b, 'ko'));
     part('다른 폴더', rest.slice(0, MOVE_MAX), true);
-    if (rest.length > MOVE_MAX) rows.push({ head: true, label: `폴더가 많아 ${MOVE_MAX}개만 보여요. 나머지는 복사한 뒤 그 폴더에서 붙여넣으세요.` });
+    if (rest.length > MOVE_MAX) rows.push({ head: true, label: `폴더가 많아 ${MOVE_MAX}개까지만 보여요.` });
     return rows.length ? rows : [{ label: '옮길 폴더가 없어요', hint: '새 폴더를 먼저 만들어 주세요.', off: true }];
   }
   root.addEventListener('contextmenu', (e: MouseEvent) => {

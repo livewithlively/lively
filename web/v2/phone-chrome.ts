@@ -115,7 +115,10 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     if (d?.documentId !== phoneDocumentId || !phone.matches) return;
     // The bar stays above sheets and dialogs. A tap there puts a sheet away, as tapping its backdrop does; a dialog keeps its own close button.
     if ([...document.querySelectorAll<HTMLElement>(DIALOGS)].some(onScreen)) return;
-    if (ctxSheetScrim()) { closeCtxMenu(); return; }   // 막이 얹힌 상단 바를 누른 것 = 막을 누른 것
+    if (ctxSheetScrim()) {   // 막이 얹힌 상단 바의 단추를 누른 것 = 막을 누른 것. 시스템 메뉴에서 고른 것은 메뉴를 닫고 이어서 한다.
+      closeCtxMenu();
+      if (['workspace', 'profile', 'menu', 'apps', 'aside', 'dismiss'].includes(d.action)) return;
+    }
     if (document.documentElement.classList.contains('v2-wspop-open') || root.classList.contains('m-me')) {
       overlays?.closeSheets();
       if (d.action === 'workspace' || d.action === 'profile') return;   // the same button again — an entry picked from a system menu still runs

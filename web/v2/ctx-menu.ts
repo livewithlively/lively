@@ -35,8 +35,8 @@ export interface CtxRow {
   hint?: string;
   /** 체크 표시(토글 항목). */
   checked?: boolean;
-  /** 하위 메뉴 — 있으면 run 은 무시된다. 함수면 펼치는 순간에 부른다(메뉴를 띄운 뒤에 받은 목록을 쓸 때). */
-  sub?: CtxRow[] | (() => CtxRow[]);
+  /** 하위 메뉴 — 있으면 run 은 무시된다. 함수면 펼치는 순간에 부르고, 받은 again 을 부르면 펼쳐진 채로 다시 만든다(받는 중이던 목록이 왔을 때). */
+  sub?: CtxRow[] | ((again: () => void) => CtxRow[]);
   /** 구획 머리글(누를 수 없는 작은 글). */
   head?: boolean;
   /** 누른 뒤 메뉴를 닫지 않는다(토글을 연달아 누를 때). */
@@ -74,7 +74,7 @@ export function tidyRows(rows: CtxRow[]): CtxRow[] {
   return out;
 }
 
-const subRows = (r: CtxRow): CtxRow[] => tidyRows((typeof r.sub === 'function' ? r.sub() : r.sub) || []);
+const subRows = (r: CtxRow, again: () => void): CtxRow[] => tidyRows((typeof r.sub === 'function' ? r.sub(again) : r.sub) || []);
 const iconCol = (rows: CtxRow[]): boolean => rows.some((r) => !!r.icon || r.checked !== undefined);
 
 /** 행 단추 하나의 그림 — 떠 있는 메뉴와 폰의 아래 판이 같은 붓을 쓴다. 눌렀을 때의 일은 부르는 쪽이 단다. */
@@ -98,6 +98,18 @@ function rowButton(r: CtxRow, hasIcon: boolean, hint: string | undefined): HTMLB
   return b;
 }
 
+/** 메뉴를 띄운 그 손가락(길게 누르기)이 떨어지며 만드는 클릭은 항목을 누르지 않는다 — 메뉴가 손가락 밑에 서므로, 안 막으면 떼는 순간 「삭제」가 눌린다.
+ *  잡는 것은 메뉴가 선 직후의, 메뉴 안에서 시작하지 않은 손가락 클릭뿐이다. 키보드 · 음성 안내의 누름(detail 0)은 건드리지 않는다. */
+const STRAY_MS = 800;
+function ignoreStrayClick(root: HTMLElement): void {
+  const born = performance.now();
+  let began = false;
+  root.addEventListener('pointerdown', () => { began = true; }, true);
+  root.addEventListener('click', (e: MouseEvent) => {
+    if (!began && e.detail > 0 && performance.now() - born < STRAY_MS) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+}
+
 // ── 폰의 아래 판 ─────────────────────────────────────────────────────────────
 //  아이폰 앱들이 [⋯] 를 여는 방식이다: 배경을 어둡게 깔고 아래에서 올라오고, 무엇에 대한 메뉴인지 맨 위에 적고, 묶음을 카드로 나눈다.
 //  · 하위 메뉴는 옆에 띄울 자리가 없다 — 같은 판의 내용이 바뀌고 [‹] 로 돌아온다.
@@ -119,8 +131,10 @@ function showSheet(first: CtxRow[], opts: CtxOpts): () => void {
   const scrim = el('div', { class: 'pn-ctx-scrim', 'aria-hidden': 'true' }) as HTMLElement;
   const grab = el('button', { class: 'pn-ctx-grab', type: 'button', tabindex: '-1', 'aria-label': '메뉴 닫기' }) as HTMLButtonElement;
   const head = el('div', { class: 'pn-ctx-sh-head' }) as HTMLElement;
-  const list = el('div', { class: 'pn-ctx-sh-list' }) as HTMLElement;
-  const root = el('div', { class: MENU_CLS + ' pn-ctx-sheet', role: 'menu', tabindex: '-1' }, grab, head, list) as HTMLElement;
+  const list = el('div', { class: 'pn-ctx-sh-list', role: 'menu' }) as HTMLElement;
+  //  화면을 막는 창이다 — 화면 읽기 도구가 막 뒤의 화면으로 넘어가지 않게 aria-modal 을 단다.
+  const root = el('div', { class: MENU_CLS + ' pn-ctx-sheet', role: 'dialog', 'aria-modal': 'true', tabindex: '-1' }, grab, head, list) as HTMLElement;
+  ignoreStrayClick(root);
   const levels: Array<{ rows: CtxRow[]; title?: string }> = [{ rows: first }];
 
   const close = (): void => {
@@ -133,6 +147,7 @@ function showSheet(first: CtxRow[], opts: CtxOpts): () => void {
     document.removeEventListener('keydown', onKey, true);
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('resize', onResize);
+    window.removeEventListener('hashchange', close);
     //  포커스를 돌려준다. 글 칸으로는 돌려주지 않는다 — 폰에서는 그 순간 자판이 다시 올라온다.
     const a = document.activeElement;
     if (prevFocus?.isConnected && prevFocus !== document.body && (a === document.body || root.contains(a))
@@ -174,7 +189,7 @@ function showSheet(first: CtxRow[], opts: CtxOpts): () => void {
       if (r.head) { group = null; kids.push(el('div', { class: 'pn-ctx-head', text: r.label }) as HTMLElement); continue; }
       if (!group) { group = el('div', { class: 'pn-ctx-grp', role: 'group' }) as HTMLElement; kids.push(group); }
       const b = rowButton(r, hasIcon, r.hint && !KEY_HINT.test(r.hint) ? r.hint : undefined);
-      if (r.sub) b.onclick = () => { const next = subRows(r); if (next.length) { levels.push({ rows: next, title: r.label }); swap(); } };
+      if (r.sub) b.onclick = () => into(r);
       else b.onclick = () => { if (!r.keep) close(); r.run?.(); };
       group.append(b);
     }
@@ -191,6 +206,16 @@ function showSheet(first: CtxRow[], opts: CtxOpts): () => void {
     }
     root.focus({ preventScroll: true });
   };
+  /** 하위 메뉴로 — 같은 판의 내용이 바뀐다. */
+  const into = (r: CtxRow): void => {
+    const level = { rows: [] as CtxRow[], title: r.label };
+    const again = (): void => {
+      if (openRoot !== root || levels[levels.length - 1] !== level) return;   // 그새 닫았거나 [‹] 로 나왔다
+      level.rows = subRows(r, again); swap();
+    };
+    level.rows = subRows(r, again);
+    if (level.rows.length) { levels.push(level); swap(); }
+  };
   function back(): void { if (levels.length > 1) { levels.pop(); swap(); } }
 
   // ── 키보드(폰에 붙인 자판 · 좁힌 창) ──
@@ -203,6 +228,8 @@ function showSheet(first: CtxRow[], opts: CtxOpts): () => void {
       case 'Escape': close(); break;
       case 'ArrowDown': go(i < 0 ? 0 : i + 1); break;
       case 'ArrowUp': go(i < 0 ? live.length - 1 : i - 1); break;
+      case 'Home': go(0); break;
+      case 'End': go(live.length - 1); break;
       case 'ArrowRight': if (live[i]?.classList.contains('has-sub')) live[i].click(); break;
       case 'ArrowLeft': back(); break;
       case 'Enter': case ' ': if (i < 0) return; live[i].click(); break;
@@ -214,7 +241,9 @@ function showSheet(first: CtxRow[], opts: CtxOpts): () => void {
 
   // ── 아래로 끌어 닫기 — 목록이 맨 위에 있을 때(또는 머리를 잡았을 때)만. 짧게 놓으면 제자리로 돌아온다. ──
   let y0 = 0, dy = 0, t0 = 0, drag = false;
+  const rest = (): void => { root.style.transition = root.style.transform = ''; };
   root.addEventListener('touchstart', (e: TouchEvent) => {
+    if (drag && dy) rest();   // 끄는 중에 둘째 손가락이 닿았다 — 끌기를 그만두고 제자리로
     drag = e.touches.length === 1 && (!list.contains(e.target as Node) || list.scrollTop <= 0);
     y0 = e.touches[0].clientY; dy = 0; t0 = e.timeStamp;
   }, { passive: true });
@@ -229,7 +258,7 @@ function showSheet(first: CtxRow[], opts: CtxOpts): () => void {
   const drop = (e: TouchEvent): void => {
     if (!drag || !dy) { drag = false; return; }
     drag = false;
-    root.style.transition = root.style.transform = '';
+    rest();
     if (e.type === 'touchend' && (dy > 96 || (dy > 24 && dy / Math.max(1, e.timeStamp - t0) > .5))) close();
   };
   root.addEventListener('touchend', drop);
@@ -246,6 +275,7 @@ function showSheet(first: CtxRow[], opts: CtxOpts): () => void {
     document.addEventListener('keydown', onKey, true);
     window.addEventListener('blur', onBlur);
     window.addEventListener('resize', onResize);
+    window.addEventListener('hashchange', close);   // 화면이 바뀌었다(뒤로 가기 · 알림) — 앞 화면의 메뉴가 새 화면을 막지 않게
   }, 0);
   return close;
 }
@@ -258,6 +288,7 @@ export function showCtxMenu(x: number, y: number, rows: CtxRow[], opts: CtxOpts 
   if (asSheet()) return showSheet(list, opts);
   const prevFocus = document.activeElement as HTMLElement | null;
   const root = el('div', { class: MENU_CLS, role: 'menu', tabindex: '-1' }) as HTMLElement;
+  ignoreStrayClick(root);
   if (opts.minWidth) root.style.minWidth = opts.minWidth + 'px';
   if (opts.title) {
     root.append(el('div', { class: 'pn-ctx-title' },
@@ -300,9 +331,9 @@ export function showCtxMenu(x: number, y: number, rows: CtxRow[], opts: CtxOpts 
       if (r.off) { /* 누를 수 없는 행 — 손을 얹어도 아무 일 없다 */ }
       else if (r.sub) {
         let t = 0;
-        b.addEventListener('pointerenter', () => { window.clearTimeout(t); t = window.setTimeout(() => openSub(b, subRows(r), depth + 1), 140); });
+        b.addEventListener('pointerenter', () => { window.clearTimeout(t); t = window.setTimeout(() => openSub(b, r, depth + 1), 140); });
         b.addEventListener('pointerleave', () => window.clearTimeout(t));
-        b.onclick = () => openSub(b, subRows(r), depth + 1, true);
+        b.onclick = () => openSub(b, r, depth + 1, true);
       } else {
         b.addEventListener('pointerenter', () => { closeSubsFrom(depth); b.focus({ preventScroll: true }); });
         b.onclick = () => { if (!r.keep) close(); r.run?.(); };
@@ -313,9 +344,10 @@ export function showCtxMenu(x: number, y: number, rows: CtxRow[], opts: CtxOpts 
     return btns;
   };
 
-  const openSub = (anchor: HTMLButtonElement, items: CtxRow[], depth: number, focusFirst = false): void => {
-    closeSubsFrom(depth - 1);
+  const openSub = (anchor: HTMLButtonElement, r: CtxRow, depth: number, focusFirst = false): void => {
     const menu = el('div', { class: MENU_CLS + ' pn-ctx-sub', role: 'menu', tabindex: '-1' }) as HTMLElement;
+    const items = subRows(r, () => { if (openRoot === root && subs[depth - 1] === menu) openSub(anchor, r, depth, menu.contains(document.activeElement)); });
+    closeSubsFrom(depth - 1);
     const btns = paintList(menu, items, depth);
     document.body.append(menu);
     subs.push(menu);
