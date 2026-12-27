@@ -1493,6 +1493,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       view.setNote('세션을 이어서 여는 중…');
       void resumeSession(null, { canRestore: true });
     }
+    if (m !== mode && computerOff(target)) seenOn = '';   // #6909 — 끊긴 동안 화면이 바뀌었으면 까닭을 곧바로 말한다(offSettled)
     mode = m;
     //  #4707 tui — 확인 대기 배너는 대화를 볼 때 **입력칸 바로 위**(Claude Code 가 승인 창을 그리는 자리)에 선다.
     //   터미널을 볼 때는 종전 자리(머리줄 아래)로 돌아간다 — 그때 대화창은 숨어 있다.
