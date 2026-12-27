@@ -108,7 +108,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
     listEl.replaceChildren(el('p', { class: 'v2-empty', text: '불러오는 중…' }));
     let data: any;
     try { data = await api(sUrl('/ls?path=' + encodeURIComponent(curDir))); }
-    catch (e: any) { if (mine === seq) listEl.replaceChildren(el('p', { class: 'v2-empty', text: '폴더를 읽지 못했어요 — ' + (e?.message || e) })); return; }
+    catch (e: any) { if (mine === seq) listEl.replaceChildren(el('p', { class: 'v2-empty', text: '폴더를 읽지 못했어요. ' + (e?.message || e) })); return; }
     if (destroyed || mine !== seq) return;
     shareRoot = data.shareRoot || null;
     sharePath = data.sharePath || '';
@@ -122,7 +122,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
       const isDir = it.type === 'dir';
       const shareRel = shareRoot ? (sharePath ? sharePath + '/' + it.name : it.name) : null;
       // 링크는 목적지까지 툴팁으로 말한다 — 폴더 링크를 누르면 **그 경로로 들어간다**(#1744: 종전엔 '파일'로 나와 못 들어갔다).
-      const tip = it.link ? `${it.name} → ${it.linkTarget || '(목적지를 읽지 못했어요)'}` : it.name;
+      const tip = it.link ? `${it.name} (가리키는 위치: ${it.linkTarget || '(목적지를 읽지 못했어요)'})` : it.name;
       rows.push(el('div', { class: 'fx-row' + (it.link ? ' is-link' : '') },
         el('button', { class: 'fx-open', type: 'button', title: tip,
           onclick: () => {

@@ -42,7 +42,7 @@ async function pjvOpenTaskSession(projectId, t, reload, anchor?, picked?: string
   if (node === null) return;                         // 창에서 그만뒀다
   const made = await spawnSession('', { projectId: Number(projectId), taskId: Number(t.id), ...(typeof node === 'string' ? { node } : {}) });
   if (!made) return;                                 // 이유는 spawnSession 이 toast 로 이미 말했다
-  toast('이 태스크를 맡은 세션을 열었어요.');
+  toast('이 태스크를 맡은 세션을 열었습니다.');
   pjvReloadKeepScroll(reload);
   pjvOpenSessionRoute(made.id);
 }
@@ -71,7 +71,7 @@ function pjvShowInlineSubtask(projectId, parentTask, subBox, reload) {
     const name = input.value.trim(); if (!name || busy) return;
     busy = true; input.disabled = true;
     try { await api('/api/ui/v6/projects/' + projectId + '/tasks', { method: 'POST', body: JSON.stringify({ name, parent_task_id: parentTask.id }) }); pjvReloadKeepScroll(reload); /* 하위 추가 후 스크롤 보존(#459) */ }
-    catch (err) { toast('추가 실패 — ' + err.message, true); input.disabled = false; busy = false; }
+    catch (err) { toast('추가하지 못했습니다. ' + err.message, true); input.disabled = false; busy = false; }
   });
 }
 
@@ -118,14 +118,14 @@ function pjvDeleteTask(t, reload) {
   //  #3778 — «복원할 수 있습니다» 만으로는 거짓에 가깝다: 돌아오는 것은 **이름과 본문뿐**이다(체크리스트·댓글·시간 기록·태그·연결은
   //   지울 때 함께 사라지고 스냅샷이 없다). 무엇이 돌아오고 무엇이 안 돌아오는지를 그대로 말한다(#1582 — 잃는 것을 말한다).
   const msg = "'" + nm + "' 태스크를 삭제할까요?" + (nSub ? '\n\n하위 ' + nSub + '개도 함께 삭제됩니다.' : '')
-    + '\n\n[휴지통] ▸ [프로젝트] 탭에서 이름과 본문은 되살릴 수 있어요.\n체크리스트·댓글·시간 기록·태그·연결은 함께 지워지고 돌아오지 않습니다.';
+    + '\n\n[휴지통]의 [프로젝트] 탭에서 이름과 본문은 되살릴 수 있습니다.\n체크리스트, 댓글, 시간 기록, 태그, 연결은 함께 지워지고 되살릴 수 없습니다.';
   if (!confirm(msg)) return;
   (async () => {
     try {
       await api('/api/ui/v6/tasks/' + t.id + '/delete', { method: 'POST', body: JSON.stringify({}) });
-      toast('삭제했습니다 — 휴지통에서 이름·본문을 되살릴 수 있어요');
+      toast('삭제했습니다. 휴지통에서 이름과 본문을 되살릴 수 있습니다');
       pjvReloadKeepScroll(reload);  // 태스크 삭제 후 위로 튀지 않게 스크롤 보존(#459)
-    } catch (e) { toast('삭제 실패 — ' + e.message, true); }
+    } catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
   })();
 }
 
@@ -151,7 +151,7 @@ function pjvAddTask(projectId, parentTaskId, reload) {
       back.remove();
       toast(parentTaskId ? '하위 태스크를 추가했습니다' : '태스크를 추가했습니다');
       pjvReloadKeepScroll(reload);  // 태스크 추가 후 스크롤 보존(#459)
-    } catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('실패했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });

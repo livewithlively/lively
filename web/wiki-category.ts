@@ -41,7 +41,7 @@ function openFolderForm(cat: any, parentFolder: string, done: () => void) {
       toast('폴더를 만들었습니다');
       back.remove();
       done();
-    } catch (e) { toast('실패 — ' + e.message, true); makeBtn.disabled = false; }
+    } catch (e) { toast('실패했습니다. ' + e.message, true); makeBtn.disabled = false; }
   };
   makeBtn.onclick = go;
   nameIn.addEventListener('keydown', (e: any) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) go(); });   // IME 조합 확정 Enter 가드(#505)
@@ -106,7 +106,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
       const name = await ensureHome();
       const r = await api('/api/ui/knowledge/' + encodeURIComponent(name) + '/props-ui', { method: 'POST', body: JSON.stringify(patch) });
       home.props_ui = (r && r.props_ui) || Object.assign({}, home.props_ui || {}, patch);
-    } catch (e) { toast('저장 실패 — ' + e.message, true); }
+    } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); }
     paintDecor();
   }
 
@@ -168,7 +168,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
         cat.name = t;
         toast('카테고리 이름을 바꿨습니다');
         if (ctx.onCatChanged) ctx.onCatChanged();
-      } catch (e) { toast('이름 변경 실패 — ' + e.message, true); titleEl.textContent = cat.name || cat.key; }
+      } catch (e) { toast('이름을 바꾸지 못했습니다. ' + e.message, true); titleEl.textContent = cat.name || cat.key; }
     });
     descEl.addEventListener('blur', async () => {
       const t = (descEl.textContent || '').trim();
@@ -251,7 +251,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
           toast(n + '건을 삭제했습니다 — 휴지통에서 복원 가능');
           sel.mode = false; sel.names.clear();
           refresh();
-        } catch (e) { toast('삭제 실패 — ' + e.message, true); }
+        } catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
       } }) : null;
     const exitBtn = el('button', { class: 'btn btn-ghost btn-sm', text: '취소', onclick: () => { sel.mode = false; sel.names.clear(); paintLibrary(); } });
     if (linkBtn) (linkBtn as any).disabled = !n;
@@ -282,7 +282,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
       });
       const kids = rows.filter((r) => r.parent_name === f.folder && !isCategoryHomeDoc(r.name)).slice().sort(knFolderFirstSort);
       const sec = wkSection('폴더 항목', { count: kids.length });
-      if (!kids.length) sec.body.append(wkEmpty('폴더가 비어 있어요 — 문서의 ⋯ 메뉴 ▸ 이동으로 담을 수 있습니다.'));
+      if (!kids.length) sec.body.append(wkEmpty('폴더가 비어 있습니다. 문서의 ⋯ 메뉴에서 [이동]을 눌러 문서를 옮길 수 있습니다.'));
       else {
         for (const r of kids) sec.body.append(wkRow(r, { open: openDoc, select: sel.mode && !r.is_folder ? { names: sel.names, onToggle: repaintBulk } : null }));
         setWikiPeekList(kids.filter((r) => !r.is_folder).map((r) => r.name));
@@ -293,7 +293,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
 
     // 빈 카테고리 — 섹션 나열 금지, 초대 한 줄.
     if (!allDocs.length && !topFolders.length) {
-      library.append(wkEmpty('아직 문서가 없어요. 첫 페이지로 이 카테고리를 시작해 보세요.',
+      library.append(wkEmpty('아직 문서가 없습니다. 첫 페이지로 이 카테고리를 시작해 보세요.',
         canDoc ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge/new?category=' + encodeURIComponent(cat.key), text: '＋ 첫 페이지' }) : null));
       return;
     }
@@ -343,7 +343,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
       el('span', { class: 'wk-sec-title', text: '문서' }), el('span', { class: 'wk-sec-count', text: String(list.length) }),
       el('span', { class: 'wk-sec-sp' }), ...secActions);
     const docBox = el('div', { class: 'card pjv-listboard wk-board wk-board-inline' });
-    if (!list.length) docBox.append(wkEmpty(topicFilter ? '이 주제의 문서가 없어요.' : f.type ? '이 유형의 문서가 없어요.' : '문서가 없어요.'));
+    if (!list.length) docBox.append(wkEmpty(topicFilter ? '이 주제의 문서가 없습니다.' : f.type ? '이 유형의 문서가 없습니다.' : '문서가 없습니다.'));
     else {
       const cols = wkDocCols({ category: false });
       const tbody = el('div', { class: 'pjv-tgroup-body wk-tbody' }, wkColHead(cols));
@@ -458,7 +458,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
   }
   const blkTitle = (b: any) => (b.cfg && b.cfg.title) || (b.type === 'stat' ? '이 카테고리의 구성' : (SRC_LABEL[b.cfg.src] || '문서'));
   const cfgLabel = (c: any) => (SRC_LABEL[c.src] || '최신') + ' · ' + (c.limit || 5) + '건';
-  const emptyBlk = () => el('div', { class: 'wk-bld-empty', text: editing ? '이 조건에 맞는 문서가 아직 없어요 — ⚙로 조건을 바꿔 보세요.' : '아직 문서가 없어요.' });
+  const emptyBlk = () => el('div', { class: 'wk-bld-empty', text: editing ? '이 조건에 맞는 문서가 아직 없습니다. ⚙로 조건을 바꿔 보세요.' : '아직 문서가 없습니다.' });
 
   // 목록 부제 — 산문 발췌(wkDeck)가 없으면 헤딩을 건너뛴 첫 내용 줄로 폴백. 모든 행이 부제를 갖게 해
   //  '있는 행/없는 행 높이가 달라 들쭉날쭉'을 없앤다(발췌 있음/없음 무관 균일).
@@ -558,9 +558,9 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
   function renderCanvas() {
     canvas.replaceChildren();
     if (!blocks.length && !(editing && canDoc)) {
-      if (!allDocs.length) canvas.append(wkEmpty('이 카테고리엔 아직 문서가 없어요. 첫 페이지로 시작해 보세요.',
+      if (!allDocs.length) canvas.append(wkEmpty('이 카테고리엔 아직 문서가 없습니다. 첫 페이지로 시작해 보세요.',
         canDoc ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge/new?category=' + encodeURIComponent(cat.key), text: '＋ 첫 페이지' }) : null));
-      else canvas.append(wkEmpty('대문이 비어 있어요.', canDoc ? addBtnEl('＋ 블록 추가') : null));
+      else canvas.append(wkEmpty('대문이 비어 있습니다.', canDoc ? addBtnEl('＋ 블록 추가') : null));
       return;
     }
     blocks.forEach((b, i) => canvas.append(blockEl(b, i)));
@@ -614,7 +614,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
   function openPalette() {
     const grid = el('div', { class: 'wk-pal-grid' });
     const back = overlayBox('블록 추가',
-      el('p', { class: 'wk-pal-note', text: '모든 블록은 이 카테고리의 지식에서 나옵니다. 조건은 나중에 ⚙로 바꿀 수 있어요.' }),
+      el('p', { class: 'wk-pal-note', text: '모든 블록은 이 카테고리의 지식에서 나옵니다. 조건은 나중에 ⚙로 바꿀 수 있습니다.' }),
       grid);
     PALETTE.forEach((p) => {
       const card = el('button', { class: 'wk-pal-card', type: 'button' },
@@ -708,7 +708,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
     if (!editing) {
       // 편집 진입 — 손수 쓴 글로 작성된 대문이면 1회 확인(블록 저장이 원문 서식을 대체).
       if (!mdConvertConfirmed) {
-        if (!confirm('이 대문은 기존 서식(글)으로 작성돼 있어요.\n블록으로 편집해 저장하면 원래 서식이 블록 구조로 대체됩니다. 계속할까요?')) return;
+        if (!confirm('이 대문은 기존 서식(글)으로 작성돼 있습니다.\n블록으로 편집해 저장하면 원래 서식이 블록 구조로 대체됩니다. 계속할까요?')) return;
         mdConvertConfirmed = true;
       }
       editing = true;

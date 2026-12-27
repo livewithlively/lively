@@ -162,7 +162,7 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
     const on = ui.sort && ui.sort.key === key ? ui.sort : null;
     return el('button', { class: 'hc' + (on ? ' on' : ''), type: 'button',
       'aria-sort': on ? (on.dir === 'asc' ? 'ascending' : 'descending') : 'none',
-      title: on ? (on.dir === 'asc' ? `${label} 오름차순 — 다시 누르면 내림차순` : `${label} 내림차순 — 다시 누르면 기본 순서로`) : `${label} 순으로 묶음 안 줄을 정렬합니다`,
+      title: on ? (on.dir === 'asc' ? `${label} 오름차순. 다시 누르면 내림차순` : `${label} 내림차순. 다시 누르면 기본 순서로`) : `${label} 순으로 묶음 안 줄을 정렬합니다`,
       onclick: () => { ui.sort = nextSessSort(ui.sort, key); ui.shown = SESS_TABLE_PAGE; o.repaint(); } },
       el('span', { text: label }),
       on ? svgI(on.dir === 'asc' ? IC_UP : IC_CHEV, 'v2-sa-ic sm') : null);

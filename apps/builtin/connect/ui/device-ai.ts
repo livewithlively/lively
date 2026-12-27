@@ -57,8 +57,8 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
   };
   const manage = (): void => openMeModal({ tab: 'computer' });
   const add = (): void => {
-    const box = el('div', { class: 'cnh-device-menu', role: 'dialog', 'aria-label': '다른 컴퓨터 더하기' },
-      el('b', { text: '다른 컴퓨터 더하기' }),
+    const box = el('div', { class: 'cnh-device-menu', role: 'dialog', 'aria-label': '다른 컴퓨터 추가' },
+      el('b', { text: '다른 컴퓨터 추가' }),
       el('p', { text: '그 컴퓨터에 Lively 앱을 설치하고 같은 계정으로 로그인하면 여기에 나타나요.' }),
       el('a', { class: 'btn btn-sm', href: 'https://app.lvly.io/download', target: '_blank', rel: 'noopener', text: '앱 받기' }),
       el('button', { type: 'button', class: 'btn btn-sm', text: '설치 링크 복사', onclick: () => { void navigator.clipboard.writeText('https://app.lvly.io/download'); } }),
@@ -284,7 +284,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       nextFocus?.focus({ preventScroll: true });
     }
     more.textContent = hidden.length ? `+${hidden.length}대 더` : '+';
-    more.setAttribute('aria-label', hidden.length ? `다른 기기 ${hidden.length}대 보기` : '다른 컴퓨터 더하기');
+    more.setAttribute('aria-label', hidden.length ? `다른 기기 ${hidden.length}대 보기` : '다른 컴퓨터 추가');
     more.onclick = () => {
       if (menu) { closeMenu(true); return; }
       if (!hidden.length) { add(); return; }

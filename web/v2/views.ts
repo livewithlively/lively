@@ -296,7 +296,7 @@ async function paintNotifications(host: HTMLElement): Promise<void> {
   if (!feed.notifications.length) {
     host.replaceChildren(el('div', { class: 'v2-inbox-empty' },
       el('p', { class: 'h', text: '받은 알림이 없어요.' }),
-      el('p', { class: 'sub', text: '댓글·언급, 리브의 답, 앱이 보낸 알림이 오면 여기에 쌓여요. 세션이 답을 기다리는 건 사이드바의 상태점과 배너가 알려 줘요.' }),
+      el('p', { class: 'sub', text: '댓글이나 언급, 리브의 답, 앱이 보낸 알림이 오면 여기에 보여요. 답을 기다리는 세션은 사이드바의 상태점과 배너로 알려 줘요.' }),
       permBtn));
     return;
   }

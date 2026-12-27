@@ -20,14 +20,14 @@ function projectKnowledgeSection(id, p, reload) {
   // 연결 액션 — 섹션 우상단이 아니라 **필요 지식 칼럼 머리**에 둔다(#1133 피드백: 버튼이 연결 대상(필요지식 박스)과
   //  떨어져 있어 눈에 안 들어옴). 관계(필요/산출)는 여전히 픽커 라디오에서 고른다(#317 단일 픽커 유지).
   const knAddBtn = el('button', { class: 'btn btn-ghost btn-sm pjk-add-btn', type: 'button', text: '＋ 지식 연결', 'data-tour': 'pd-link-kn',   // #853 '프로젝트 체험' 투어 앵커
-    title: '관련 지식을 추천받고 검색해 연결 — 필요/산출은 픽커에서 선택(없으면 직접 작성)',
+    title: '관련 지식을 추천받거나 검색해 연결합니다. 필요한 지식인지 만든 지식인지는 고를 때 정합니다. 없으면 직접 작성할 수 있습니다',
     onclick: () => openKnowledgePicker(id, 'required',
       { required: cur.required.map(knName), produced: cur.produced.map(knName) }, refresh) });  // 관계별 연결 상태(#1133)
   card.append(el('div', { class: 'card-head' },
     el('div', { class: 'pjk-head-titles', style: 'display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; min-width:0;' },
       el('h3', { text: '연결된 지식' }),
       el('span', { class: 'pjk-head-hint' },
-        '필요 지식을 연결하면 AI가 그 문서를 미리 읽은 상태로 시작해요 — ',
+        '필요 지식을 연결하면 AI가 그 문서를 미리 읽고 시작합니다. ',
         // 가이드도 새 탭(#804) — 지식 링크와 같은 이유(모달 뒤 라우트 변경 = 죽은 클릭) + 읽던 프로젝트를 잃지 않는다.
         //  목적지는 문서 사이트의 WIKI 페이지(#780) — 필요지식 카드가 그리로 이사했다.
         el('a', { href: '#/learn/docs/wiki?focus=required', target: '_blank', rel: 'noopener', title: '새 탭에서 사용 가이드 열기',
@@ -57,7 +57,7 @@ function projectKnowledgeSection(id, p, reload) {
     addBtn.onclick = async () => { addBtn.disabled = true;
       try { await api('/api/ui/v6/projects/' + id + '/knowledge', { method: 'POST', body: JSON.stringify({ name, relation: 'required' }) });
         toast('연결했습니다'); refresh(); }
-      catch (e) { addBtn.disabled = false; toast('연결 실패 — ' + e.message, true); } };
+      catch (e) { addBtn.disabled = false; toast('연결하지 못했습니다. ' + e.message, true); } };
     return el('div', { class: 'pjk-rec-row' },
       el('a', { class: 'pjk-rec-title', href: '#/k/' + encodeURIComponent(name), ...KN_NEW_TAB, text: m.title || name }),
       m.shares_category ? el('span', { class: 'kn-chip', title: '프로젝트와 같은 분류', text: '📁' }) : null,
@@ -91,7 +91,7 @@ function projectKnowledgeSection(id, p, reload) {
       children.push(el('div', { class: 'pjk-rec' }, ...show.map(recRow)));
     } else if (!cur.required.length) {
       children.push(el('div', { class: 'pjk-empty' },
-        '아직 연결된 필요지식이 없어요. ', el('b', { text: '[＋ 지식 연결]' }), ' 로 시작하세요 — 찾는 게 없으면 거기서 직접 작성도 됩니다.'));
+        '아직 연결된 필요지식이 없습니다. ', el('b', { text: '[＋ 지식 연결]' }), '로 시작하세요. 찾는 지식이 없으면 거기서 직접 작성할 수 있습니다.'));
     }
     boxEl.replaceChildren(...children);
     if (remeasure) requestAnimationFrame(remeasure);  // 내용이 바뀌었으니 접기 재측정.
@@ -112,7 +112,7 @@ function projectKnowledgeSection(id, p, reload) {
     const x = el('button', { class: 'pjk-row-x', type: 'button', title: '연결 해제', text: '✕' });
     x.onclick = async (ev) => { ev.preventDefault();
       try { await api('/api/ui/v6/projects/' + id + '/knowledge', { method: 'POST', body: JSON.stringify({ name, relation, unlink: true }) }); toast('연결을 해제했습니다'); refresh(); }
-      catch (e) { toast('해제 실패 — ' + e.message, true); } };
+      catch (e) { toast('연결을 해제하지 못했습니다. ' + e.message, true); } };
     r.append(x);
     return r;
   }
@@ -124,7 +124,7 @@ function projectKnowledgeSection(id, p, reload) {
     reqCount.textContent = String(cur.required.length);
     prodCount.textContent = String(cur.produced.length);
     paintRequired(reqList);  // 연결된 항목 + 남은 추천을 함께(#138).
-    paint(prodList, cur.produced, 'produced', '작업이 진행되면 여기에 쌓입니다 — 지금 비워둬도 괜찮아요.');
+    paint(prodList, cur.produced, 'produced', '작업이 진행되면 여기에 기록됩니다. 지금은 비워 두어도 됩니다.');
     if (remeasure) requestAnimationFrame(remeasure);  // 내용이 바뀌면 접기 필요 여부 재판정.
   }
   async function refresh() {

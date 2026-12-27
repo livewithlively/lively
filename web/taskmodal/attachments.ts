@@ -42,10 +42,10 @@ function pjvtmAttachments(d, t, refresh) {
           onclick: () => authDownload(base + pid + '/file?download=1&path=' + encodeURIComponent(rel), f.name) }),
         el('button', { class: 'pjv-tm-att-act danger', type: 'button', title: '삭제', text: '✕',
           onclick: async () => {
-            if (!confirm('첨부 ‘' + f.name + '’을(를) 삭제할까요?\n\n자료로 등록된 파일이면 [휴지통] ▸ [자료] 탭에서 되살릴 수 있어요.')) return;
+            if (!confirm('첨부 ‘' + f.name + '’을(를) 삭제할까요?\n\n자료로 등록된 파일이면 [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.')) return;
             try {
               const r: any = await api(base + pid + '/file?path=' + encodeURIComponent(rel), { method: 'DELETE' });
-              if (Number(r && r.trashed) > 0) toast('휴지통으로 보냈어요 — [휴지통] ▸ [자료] 탭에서 되살릴 수 있어요');
+              if (Number(r && r.trashed) > 0) toast('휴지통으로 보냈어요. [휴지통]의 [자료] 탭에서 되살릴 수 있어요');
               refresh();
             }
             catch (e) { toast('삭제 실패 — ' + e.message, true); } } })));
@@ -104,7 +104,7 @@ function pjvtmAttachments(d, t, refresh) {
           // 원본을 브라우저로 내려받아 첨부 폴더로 다시 올린다(서버 내부 복사가 아니라 왕복) — 큰 파일이면 오래 걸리므로
           //  다운로드·업로드 **양쪽 다** 같은 signal 로 끊는다(#807).
           const ac = new AbortController();
-          const bar = upProgress(1, () => ac.abort(), { label: '원본을 읽는 중… — ' + it.name });
+          const bar = upProgress(1, () => ac.abort(), { label: '원본을 읽는 중… ' + it.name });
           progBox.append(bar.row);
           addBtn.disabled = true;
           try {
@@ -122,7 +122,7 @@ function pjvtmAttachments(d, t, refresh) {
           } catch (e2) {
             bar.row.remove(); addBtn.disabled = false;
             if (upIsAbort(e2)) { toast('첨부를 취소했습니다'); return; }   // 원본을 읽는 중에 끊은 경우
-            toast('첨부 실패 — ' + e2.message, true);
+            toast('첨부하지 못했습니다. ' + e2.message, true);
           }
         } }, fileIconSvg(it.name, false), el('span', { class: 'pjv-files-name', text: it.name }), el('span', { class: 'pjv-files-size', text: fmtSize(it.size) })));
       }
@@ -166,7 +166,7 @@ function pjvtmDbAttachments(atts) {
     if (isImg(a)) {
       // 이미지 카드 — 썸네일(thumbnail 우선, 없으면 원본) + 캡션. 클릭=원본 새 탭.
       const linkAttrs = url ? { href: url, target: '_blank', rel: 'noopener' } : {};
-      const card = el(url ? 'a' : 'span', { class: 'pjv-tm-attdb-card', title: name + (url ? ' — 원본 열기(새 탭)' : ''), ...linkAttrs });
+      const card = el(url ? 'a' : 'span', { class: 'pjv-tm-attdb-card', title: name + (url ? ' 원본 열기(새 탭)' : ''), ...linkAttrs });
       const thumb = pjvtmSafeUrl(a.thumbnail) || url;
       const fallback = () => el('span', { class: 'pjv-tm-attdb-fallback' }, fileIconSvg(name, false));
       if (thumb) {
@@ -195,7 +195,7 @@ function pjvtmDbAttachments(atts) {
 function pjvtmPasteImage(blob, ctx, mount) {
   const url = URL.createObjectURL(blob);
   const ext = ((blob.type || 'image/png').split('/')[1] || 'png').toLowerCase().replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '') || 'png';
-  const nameIn = el('input', { type: 'text', class: 'pjv-tm-paste-name', placeholder: '이름·주석 (선택) — 예: 디자인 시안 v2', maxlength: '80' });
+  const nameIn = el('input', { type: 'text', class: 'pjv-tm-paste-name', placeholder: '이름이나 설명 (선택, 예: 디자인 시안 v2)', maxlength: '80' });
   const err = el('div', { class: 'pjv-tm-paste-err', hidden: true });
   const cancelBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '취소' });
   const okBtn = el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '첨부' });
@@ -230,7 +230,7 @@ function pjvtmPasteImage(blob, ctx, mount) {
     } catch (e2) {
       cancelBtn.onclick = cleanup;   // 취소 버튼을 원래 동작(닫기)으로 되돌린다
       if (upIsAbort(e2)) { cleanup(); toast('첨부를 취소했습니다'); return; }
-      err.textContent = '첨부 실패 — ' + e2.message; err.hidden = false;
+      err.textContent = '첨부하지 못했습니다. ' + e2.message; err.hidden = false;
       okBtn.disabled = false; okBtn.textContent = '첨부';
     }
   };

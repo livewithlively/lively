@@ -43,15 +43,15 @@ interface Use { id: number; item_id: string; item_title: string | null; member_i
 const POLICIES: Policy[] = ['always', 'ask', 'never'];
 const POLICY_LABEL: Record<Policy, string> = { always: '바로 넣기', ask: '매번 묻기', never: '쓰지 않음' };
 const POLICY_HELP: Record<Policy, string> = {
-  always: 'AI 가 부탁하면 묻지 않고 넣습니다. 저장한 웹사이트의 로그인 화면에서만 넣습니다.',
-  ask: '넣기 전에 데스크톱 앱이 물어봅니다. [넣기]를 눌러야 넣습니다.',
+  always: 'AI가 부탁하면 묻지 않고 입력합니다. 저장한 웹사이트의 로그인 화면에서만 입력합니다.',
+  ask: '입력하기 전에 데스크톱 앱이 물어봅니다. [입력]을 눌러야 입력합니다.',
   never: 'AI 는 이 로그인을 쓸 수 없습니다. 부탁이 오면 사람이 직접 입력하도록 넘깁니다.',
 };
 const FIELD_LABEL: Record<Field, string> = { username: '아이디', password: '비밀번호', otp: '2단계 인증 번호' };
 const OUTCOME_LABEL: Record<string, string> = { sent: '보냄', filled: '넣음', declined: '거절함', refused: '막힘', failed: '실패' };
 const OUTCOME_TONE: Record<string, string> = { sent: 'wait', filled: 'ok', declined: 'bad', refused: 'bad', failed: 'bad' };
 /** 서버가 기록에 남기는 이유 코드(apps/builtin/passwords/server/tools.ts) — 데스크톱 앱이 남기는 이유는 이미 문장이다. */
-const REASON_LABEL: Record<string, string> = { policy_never: '«쓰지 않음» 으로 막아 둔 로그인입니다.', no_device: '연결된 컴퓨터가 없어 넣지 못했습니다.' };
+const REASON_LABEL: Record<string, string> = { policy_never: '[쓰지 않음]으로 막아 둔 로그인입니다.', no_device: '연결된 컴퓨터가 없어 넣지 못했습니다.' };
 
 /** 이 화면이 라이블리 데스크톱 앱 안인가 — 다리 객체가 있으면 앱이다(판이 낡아 browserVault 가 없어도). */
 const inDesktopApp = (): boolean => !!(window as unknown as { livelyDesktop?: unknown }).livelyDesktop;
@@ -69,9 +69,9 @@ function updateAction(side: boolean): HTMLElement {
     if (s?.ready) {
       const b = el('button', { type: 'button', class: side ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm', text: '다시 시작하여 업데이트', disabled: s.busy || null,
         onclick: () => { b.disabled = true; void applyDesktopUpdate(); } }) as HTMLButtonElement;
-      replaceKids(wrap, b, el('span', { class: 'pw-muted', text: s.busy ? '지금 도는 작업이 끝나면 바꿀 수 있습니다.' : `새 버전${s.version ? '(' + s.version + ')' : ''}을 받아 두었습니다.` }));
+      replaceKids(wrap, b, el('span', { class: 'pw-muted', text: s.busy ? '지금 실행 중인 작업이 끝나면 바꿀 수 있습니다.' : `새 버전${s.version ? '(' + s.version + ')' : ''}을 받아 두었습니다.` }));
     } else {
-      replaceKids(wrap, el('span', { class: 'pw-muted', text: '앱은 켤 때와 6시간마다 새 버전을 스스로 받습니다. 받으면 여기에 [다시 시작] 버튼이 생깁니다 — 바로 받으려면 앱을 껐다 켜세요.' }));
+      replaceKids(wrap, el('span', { class: 'pw-muted', text: '앱은 켤 때와 6시간마다 새 버전을 자동으로 받습니다. 받으면 여기에 [다시 시작] 버튼이 생깁니다. 바로 받으려면 앱을 껐다 켜세요.' }));
     }
   });
   return wrap;
@@ -97,19 +97,19 @@ const heldHereCount = (st: VState): number => st.items.filter((i) => i.store ===
 
 function stepText(r: NonNullable<typeof pairRun>): [string, string] {
   switch (r.step?.kind) {
-    case 'wait_old': return ['원래 쓰던 컴퓨터에서 승인하세요', '원래 쓰던 컴퓨터에서 라이블리 데스크톱 앱 ▸ 암호 관리를 여세요. «새 컴퓨터에서 내 로그인을 가져오려고 합니다» 가 뜨면 [네, 저예요]를 누르세요. 10분 안에 끝내야 합니다.'];
-    case 'enter': return ['번호를 넣으세요', '이 컴퓨터에 뜬 창에, 원래 컴퓨터의 창에 보이는 번호 6자리를 넣으세요.'];
+    case 'wait_old': return ['원래 쓰던 컴퓨터에서 승인하세요', '원래 쓰던 컴퓨터에서 라이블리 데스크톱 앱의 [암호 관리]를 여세요. "새 컴퓨터에서 내 로그인을 가져오려고 합니다"가 뜨면 [네, 저예요]를 누르세요. 10분 안에 끝내야 합니다.'];
+    case 'enter': return ['번호를 입력하세요', '이 컴퓨터에 뜬 창에, 원래 컴퓨터의 창에 보이는 번호 6자리를 입력하세요.'];
     case 'wait_bundle': return ['원래 컴퓨터가 번호를 확인하는 중', '번호가 맞으면 내 로그인이 잠겨서 옵니다.'];
-    case 'show': return ['번호 창을 띄웠습니다', `«${r.label}» 의 라이블리 앱 창에, 이 컴퓨터의 창에 보이는 번호 6자리를 넣으세요.`];
+    case 'show': return ['번호 창을 띄웠습니다', `${r.label}의 라이블리 앱 창에, 이 컴퓨터의 창에 보이는 번호 6자리를 입력하세요.`];
     case 'sending': return ['번호가 맞았습니다', '내 로그인을 잠가 보내는 중입니다.'];
     default: return ['준비하는 중', ''];
   }
 }
 function pairToast(r: PairResult, kind: 'new' | 'old', label: string): void {
-  if (r.ok) { toast(kind === 'new' ? `내 로그인 ${r.count}개를 이 컴퓨터로 가져왔습니다` : `«${label}» 로 내 로그인 ${r.count}개를 잠가 보냈습니다`); return; }
+  if (r.ok) { toast(kind === 'new' ? `내 로그인 ${r.count}개를 이 컴퓨터로 가져왔습니다` : `${label}로 내 로그인 ${r.count}개를 암호화해 보냈습니다`); return; }
   const msg: Record<string, string> = {
-    wrong: '번호가 맞지 않아 멈췄습니다 — 새 컴퓨터에서 처음부터 다시 하세요',
-    expired: '10분이 지나 멈췄습니다 — 새 컴퓨터에서 처음부터 다시 하세요',
+    wrong: '번호가 맞지 않아 멈췄습니다. 새 컴퓨터에서 처음부터 다시 하세요',
+    expired: '10분이 지나 멈췄습니다. 새 컴퓨터에서 처음부터 다시 하세요',
     aborted: kind === 'new' ? '원래 컴퓨터에서 승인을 멈췄습니다' : '새 컴퓨터에서 승인을 멈췄습니다',
     declined: '승인을 그만두었습니다',
   };
@@ -151,7 +151,7 @@ function pairPanel(st: VState): HTMLElement | null {
     if (!st.mail_behind || !canImport(st)) return null;
     return el('div', { class: 'pw-callout pw-pair', role: 'status' },
       el('div', {}, el('b', { text: '다른 컴퓨터에서 바뀐 로그인 일부를 받지 못했습니다' }),
-        el('p', { class: 'pw-muted', text: '이 컴퓨터가 오래 꺼져 있던 사이에 다른 컴퓨터에서 고친 것이 다 오지 않았습니다. 원래 쓰던 컴퓨터에서 한 번 더 승인받으면 빠진 것을 채웁니다.' })),
+        el('p', { class: 'pw-muted', text: '이 컴퓨터가 오래 꺼져 있어서 다른 컴퓨터에서 고친 로그인 일부를 받지 못했습니다. 원래 쓰던 컴퓨터에서 다시 승인받으면 나머지를 받습니다.' })),
       importButton(st, 'btn btn-primary btn-sm', '다른 컴퓨터에서 다시 가져오기'));
   }
   const label = w.new_device?.label || '새 컴퓨터';
@@ -160,12 +160,12 @@ function pairPanel(st: VState): HTMLElement | null {
   const no = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '아니요', onclick: async () => {
     declined.add(w.id); paint();
     await declinePair(w.id);
-    toast('승인하지 않았습니다 — 모르는 컴퓨터라면 [연결된 컴퓨터]에서 연결을 끊으세요');
+    toast('승인하지 않았습니다. 모르는 컴퓨터라면 [연결된 컴퓨터]에서 연결을 끊으세요');
   } });
   return el('div', { class: 'pw-callout pw-pair pw-pair-ask', role: 'alert' },
-    el('div', {}, el('b', { text: `«${label}» 에서 내 로그인을 가져오려고 합니다` }),
+    el('div', {}, el('b', { text: `${label}에서 내 로그인을 가져오려고 합니다` }),
       el('p', { class: 'pw-muted', text: canPair()
-        ? `지금 그 컴퓨터에서 직접 [다른 컴퓨터에서 가져오기]를 눌렀다면 [네, 저예요]를 누르세요. 이 컴퓨터에 번호 창이 뜨고, 그 번호를 새 컴퓨터에 넣으면 이 컴퓨터의 내 로그인 ${n}개가 잠겨서 갑니다. 내가 한 것이 아니면 [아니요].`
+        ? `지금 그 컴퓨터에서 직접 [다른 컴퓨터에서 가져오기]를 눌렀다면 [네, 저예요]를 누르세요. 이 컴퓨터에 나온 번호를 새 컴퓨터에 입력하면 이 컴퓨터의 내 로그인 ${n}개를 암호화해 보냅니다. 내가 한 것이 아니면 [아니요]를 누르세요.`
         : '이 데스크톱 앱은 다른 컴퓨터 승인이 들어가기 전 판입니다. 새 버전으로 다시 시작한 뒤 승인하세요.' })),
     canPair() ? el('div', { class: 'pw-pair-btns' }, yes, no) : updateAction(false));
 }
@@ -189,7 +189,7 @@ function computerName(st: VState, it: Item): string {
 async function afterLocalSave(st: VState, r: LocalSaveResult, verb: string): Promise<boolean> {
   if (r.outcome === 'saved' && r.meta && r.sig) {
     try { await registerLocalMeta(r.meta, r.sig); }
-    catch (e) { toast(`이 컴퓨터에는 ${verb}지만 목록에 올리지 못했습니다 — 다음에 이 화면을 열면 다시 올립니다. (${errMsg(e)})`, true); }
+    catch (e) { toast(`이 컴퓨터에는 ${verb}지만 목록에 올리지 못했습니다. 다음에 이 화면을 열면 다시 올립니다. (${errMsg(e)})`, true); }
     toast(r.where ? `${verb} — ${r.where}` : verb);
     ui.view = 'items'; ui.mode = 'view'; ui.sel = r.meta.id; ui.q = '';
     if (!inScope({ owner: ownerKey(st), fields: r.meta.fields, ai_policy: r.meta.ai_policy } as unknown as Item, st, ui.scope)) ui.scope = 'all';
@@ -218,11 +218,11 @@ const legacyPersonal = (st: VState, it: Item): boolean => it.store !== 'device' 
  *  옛 개인 로그인(서버 보관)은 서버에서 지운다. */
 async function removeDeviceItem(st: VState, it: Item): Promise<void> {
   if (legacyPersonal(st, it)) {
-    if (!(await confirmDialog({ title: `«${it.title}» 로그인을 지울까요?`, message: '라이블리 서버에 저장된 값을 지웁니다. 되돌릴 수 없습니다. AI 사용 기록은 남습니다.', confirmText: '지우기', danger: true }))) return;
+    if (!(await confirmDialog({ title: `${it.title} 로그인을 지울까요?`, message: '라이블리 서버에 저장된 값을 지웁니다. 되돌릴 수 없습니다. AI 사용 기록은 남습니다.', confirmText: '지우기', danger: true }))) return;
   } else if (onThisComputer(st, it)) {
     const r = await localVault()!.remove!({ item: it.id, member: st.me }).catch((e: unknown) => ({ ok: false, error: errMsg(e) } as { ok: boolean; declined?: boolean; error?: string }));
     if (!r.ok) { if (!r.declined) toast(r.error || '지우지 못했습니다', true); return; }
-  } else if (!(await confirmDialog({ title: `«${it.title}» 로그인을 지울까요?`, message: `값은 ${computerName(st, it)}에만 있습니다. 그 컴퓨터에서 암호 관리를 열면 그 컴퓨터에서도 지울지 묻습니다.`, confirmText: '지우기', danger: true }))) return;
+  } else if (!(await confirmDialog({ title: `${it.title} 로그인을 지울까요?`, message: `값은 ${computerName(st, it)}에만 있습니다. 그 컴퓨터에서 암호 관리를 열면 그 컴퓨터에서도 지울지 묻습니다.`, confirmText: '지우기', danger: true }))) return;
   try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/delete`, 'POST', {}); toast('지웠습니다'); ui.sel = null; ui.mode = 'view'; reload(); }
   catch (e) { toast(errMsg(e), true); }
 }
@@ -248,8 +248,8 @@ async function syncLocal(st: VState): Promise<void> {
   //   (자동 묻기로 저장한 것). 컴퓨터를 연결하고 올린다(sync.ts). 로그인이 없으면 아무것도 하지 않는다(연결은 사람이 단추로).
   if (!st.this_device) {
     const r = await syncThisComputer(st.me, st).catch((e) => ({ local: 0, uploaded: 0, connectedNow: false, connected: false, failed: 1, error: errMsg(e) }));
-    if (r.connectedNow) toast(`이 컴퓨터를 연결했습니다${r.uploaded ? ` — 이 컴퓨터에 저장해 둔 로그인 ${r.uploaded}개를 목록에 올렸습니다` : ''}`);
-    else if (r.error && r.local > 0) toast(`이 컴퓨터에 저장한 로그인 ${r.local}개가 아직 목록에 없습니다 — ${r.error}`, true);
+    if (r.connectedNow) toast(`이 컴퓨터를 연결했습니다${r.uploaded ? ` 이 컴퓨터에 저장해 둔 로그인 ${r.uploaded}개를 목록에 올렸습니다` : ''}`);
+    else if (r.error && r.local > 0) toast(`이 컴퓨터에 저장한 로그인 ${r.local}개가 아직 목록에 없습니다. ${r.error}`, true);
     if ((r.connectedNow || r.uploaded) && ctx?.st === st) reload();
     return;
   }
@@ -290,7 +290,7 @@ export async function renderPasswords(host: HTMLElement): Promise<void> {
     ctx = null;
     replaceKids(host, el('div', { class: 'pw-app pw-app-msg' }, el('div', { class: 'pw-locked' },
       el('span', { class: 'pw-locked-ic' }, icon('lock', 'pw-ic-lg')),
-      el('h2', { text: '이 워크스페이스에는 암호 관리가 켜져 있지 않아요' }),
+      el('h2', { text: '이 워크스페이스에는 암호 관리가 켜져 있지 않습니다' }),
       el('p', { text: '암호 관리가 필요하면 워크스페이스 관리자에게 문의하세요.' }),
       el('a', { class: 'btn btn-primary btn-sm', href: '#/' }, '홈으로'))));
     return;
@@ -311,7 +311,7 @@ export async function renderPasswords(host: HTMLElement): Promise<void> {
       el('span', { class: 'pw-locked-ic' }, icon('lock', 'pw-ic-lg')),
       el('h2', { text: '암호 관리를 열 수 없습니다' }),
       el('p', { text: said }),
-      tokenOnly ? null : el('p', { class: 'pw-muted', text: '암호 관리는 사람만 엽니다 — 웹에 로그인한 화면이나, 연결한 컴퓨터의 데스크톱 앱에서 여세요.' }),
+      tokenOnly ? null : el('p', { class: 'pw-muted', text: '암호 관리는 사람만 열 수 있습니다. 웹에 로그인한 화면이나, 연결한 컴퓨터의 데스크톱 앱에서 여세요.' }),
       tokenOnly && bridge ? upgradeLoginButton(bridge) : null,
       vaultBridge() && !tokenOnly ? registerButton(null, () => void renderPasswords(host), '이 컴퓨터 연결하기') : null)));
     return;
@@ -457,9 +457,9 @@ function registerButton(me: string | null, again: () => void, label = '이 컴�
     b.disabled = true;
     try {
       const id = await v.identity();
-      if (!id?.ok) throw new Error(id?.error || '이 컴퓨터의 열쇠를 만들지 못했습니다');
+      if (!id?.ok) throw new Error(id?.error || '이 컴퓨터의 암호화 키를 만들지 못했습니다');
       const member = me || (await api('/api/ui/me/whoami').catch(() => null))?.member_id || '';
-      if (!member) throw new Error('내 계정을 알지 못했습니다 — 다시 로그인해 주세요');
+      if (!member) throw new Error('내 계정을 확인하지 못했습니다. 다시 로그인해 주세요');
       const ts = Date.now();
       const s = await v.sign({ kind: 'register', member, ts });
       if (!s?.ok || !s.sig) throw new Error(s?.error || '서명하지 못했습니다');
@@ -507,7 +507,7 @@ function paintList(): void {
       return;
     }
     if (!items.length) {
-      replaceKids(rows, el('div', { class: 'pw-list-empty' }, el('p', { text: ui.q ? `«${ui.q}» 와 맞는 로그인이 없습니다.` : '이 모음에는 로그인이 없습니다.' })));
+      replaceKids(rows, el('div', { class: 'pw-list-empty' }, el('p', { text: ui.q ? `"${ui.q}"에 맞는 로그인이 없습니다.` : '이 모음에는 로그인이 없습니다.' })));
       return;
     }
     replaceKids(rows, ...items.map((it) => itemRow(it, st)));
@@ -555,7 +555,7 @@ function shareHead(st: VState): HTMLElement | null {
   const t = ui.scope.startsWith('team:') ? (st.legacy_teams || []).find((x) => `team:${x.id}` === ui.scope) : null;
   if (t) {
     return el('div', { class: 'pw-callout pw-legacy' },
-      el('div', {}, el('b', { text: `예전에 조직 팀 «${t.name}» 으로 함께 쓰던 로그인입니다` }),
+      el('div', {}, el('b', { text: `예전에 조직 팀 ${t.name}에서 함께 쓰던 로그인입니다` }),
         el('p', { class: 'pw-muted', text: '이제는 함께 쓸 사람을 직접 고른 공유 그룹을 씁니다. 공유 그룹으로 옮기면 팀 구성이 바뀌어도 그룹에 고른 사람만 봅니다.' })),
       el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: '공유 그룹으로 옮기기', onclick: () => go({ view: 'group', gid: null, moveTeam: t.id }) }));
   }
@@ -684,13 +684,13 @@ function itemView(st: VState, it: Item): HTMLElement {
     ? el('section', { class: 'pw-card' },
       fieldRow('저장한 값', el('span', { class: 'pw-fr-v pw-fieldchips' }, ...(['username', 'password', 'otp'] as Field[]).filter((f) => it.fields.includes(f))
         .map((f) => el('span', { class: 'pw-chip', text: f === 'otp' ? '2단계 인증 키' : FIELD_LABEL[f] })))),
-      fieldRow('보관 위치', el('span', { class: 'pw-fr-v pw-fr-text' }, el('span', {}, el('b', { text: computerName(st, it) }), el('span', { class: 'pw-fr-note', text: '의 키체인 — 라이블리 서버와 AI 에게는 값이 없습니다' })))),
+      fieldRow('보관 위치', el('span', { class: 'pw-fr-v pw-fr-text' }, el('span', {}, el('b', { text: computerName(st, it) }), el('span', { class: 'pw-fr-note', text: '의 키체인에 저장되어 있습니다. 라이블리 서버와 AI는 값을 볼 수 없습니다' })))),
       fieldRow('웹사이트', sites),
       el('div', { class: 'pw-card-foot' }, here
         ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => void editOnThisComputer(st, it) }, icon('eye', 'pw-ic'), el('span', { text: '보기 · 고치기' }))
         : el('p', { class: 'pw-muted', text: heldHere(st, it) && !localVault()
           ? '데스크톱 앱을 새 버전으로 바꾸면 여기서 보고 고칠 수 있습니다.'
-          : `값은 ${computerName(st, it)}에만 있습니다 — 그 컴퓨터의 라이블리 데스크톱 앱 [암호 관리]에서 보고 고칩니다.` }),
+          : `값은 ${computerName(st, it)}에만 있습니다. 그 컴퓨터의 라이블리 데스크톱 앱 [암호 관리]에서 보고 고칠 수 있습니다.` }),
         !here && !heldHere(st, it) && it.owner === ownerKey(st) && canImport(st) ? importButton(st, 'btn btn-ghost btn-sm', '이 컴퓨터로도 가져오기') : null))
     : el('section', { class: 'pw-card' },
       it.fields.includes('username') ? fieldRow('아이디', el('span', { class: 'pw-fr-v', text: it.username || '' }), iconBtn('copy', '아이디 복사', () => void copyField(it, 'username'))) : null,
@@ -705,7 +705,7 @@ function itemView(st: VState, it: Item): HTMLElement {
       localVault() && st.this_device
         ? el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: '이 컴퓨터에 다시 저장', onclick: async () => {
           if (!(await saveOnThisComputer(st, { title: it.title, hosts: it.hosts }))) return;
-          if (await confirmDialog({ title: `서버에 있던 «${it.title}» 를 지울까요?`, message: '이 컴퓨터에 새로 저장했습니다. 서버에 남은 옛 로그인은 지우는 것이 안전합니다.', confirmText: '지우기', danger: true })) {
+          if (await confirmDialog({ title: `서버에 있던 ${it.title} 로그인을 지울까요?`, message: '이 컴퓨터에 새로 저장했습니다. 서버에 남은 옛 로그인은 지우는 것이 안전합니다.', confirmText: '지우기', danger: true })) {
             try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/delete`, 'POST', {}); toast('서버의 옛 로그인을 지웠습니다'); reload(); } catch (e) { toast(errMsg(e), true); }
           }
         } })
@@ -750,12 +750,12 @@ function policyCard(st: VState, it: Item): HTMLElement {
       const r = await localVault()!.policy!({ item: it.id, member: st.me, ai_policy: p }).catch((e: unknown): LocalSaveResult => ({ outcome: 'failed', reason: errMsg(e) }));
       if (r.outcome !== 'saved' || !r.meta || !r.sig) { if (r.outcome !== 'declined') toast(r.reason || '바꾸지 못했습니다', true); return; }
       try { await registerLocalMeta(r.meta, r.sig); } catch (e) { toast(errMsg(e), true); }
-      it.ai_policy = p; paintSeg(); toast(`AI 사용 권한을 «${POLICY_LABEL[p]}»(으)로 바꿨습니다`); paintListQuiet();
+      it.ai_policy = p; paintSeg(); toast(`AI 사용 권한을 ${POLICY_LABEL[p]}(으)로 바꿨습니다`); paintListQuiet();
       return;
     }
     const before = it.ai_policy;
     it.ai_policy = p; paintSeg();
-    try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}`, 'POST', { ai_policy: p }); toast(`AI 사용 권한을 «${POLICY_LABEL[p]}»(으)로 바꿨습니다`); paintListQuiet(); }
+    try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}`, 'POST', { ai_policy: p }); toast(`AI 사용 권한을 ${POLICY_LABEL[p]}(으)로 바꿨습니다`); paintListQuiet(); }
     catch (e) { it.ai_policy = before; paintSeg(); toast(errMsg(e), true); }
   };
   paintSeg();
@@ -828,9 +828,9 @@ function editor(st: VState, it: Item | null): HTMLElement {
   const user = el('input', { class: 'pw-in', value: it?.username || '', autocomplete: 'off', spellcheck: 'false', placeholder: '아이디 또는 이메일', 'aria-label': '아이디' }) as HTMLInputElement;
   const hasPass = !!it?.fields.includes('password');
   const hasOtp = !!it?.fields.includes('otp');
-  const pass = secretInput({ class: 'pw-in', placeholder: hasPass ? '바꿀 때만 입력 — 비워 두면 그대로' : '비밀번호', 'aria-label': '비밀번호' });
-  const otp = secretInput({ class: 'pw-in', placeholder: hasOtp ? '바꿀 때만 입력 — 비워 두면 그대로' : '선택 — 예: JBSWY3DPEHPK3PXP', 'aria-label': '2단계 인증 키' });
-  const note = el('textarea', { class: 'pw-in', rows: '3', placeholder: '선택 — 그룹 사람만 봅니다. AI 에게는 보이지 않습니다.', 'aria-label': '메모' }) as HTMLTextAreaElement;
+  const pass = secretInput({ class: 'pw-in', placeholder: hasPass ? '바꿀 때만 입력하세요. 비우면 그대로 둡니다' : '비밀번호', 'aria-label': '비밀번호' });
+  const otp = secretInput({ class: 'pw-in', placeholder: hasOtp ? '바꿀 때만 입력하세요. 비우면 그대로 둡니다' : '선택 (예: JBSWY3DPEHPK3PXP)', 'aria-label': '2단계 인증 키' });
+  const note = el('textarea', { class: 'pw-in', rows: '3', placeholder: '선택. 그룹 사람만 볼 수 있고 AI에게는 보이지 않습니다.', 'aria-label': '메모' }) as HTMLTextAreaElement;
   note.value = it?.note || '';
   const clearBox = (label: string): HTMLLabelElement => el('label', { class: 'pw-clear' }, el('input', { type: 'checkbox' }), el('span', { text: label })) as HTMLLabelElement;
   const clearPass = hasPass ? clearBox('비밀번호 지우기') : null;
@@ -862,7 +862,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
       return el('button', {
         type: 'button', class: 'pw-opt' + (k === scope ? ' on' : ''), role: 'radio', 'aria-checked': String(k === scope), onclick: () => { scope = k; paintScopes(); },
       }, el('span', { class: 'pw-opt-t' }, icon('people', 'pw-ic'), el('b', { text: g.name })),
-      el('span', { class: 'pw-opt-d', text: `${g.members.map((m) => personDisplayName(m) || m).slice(0, 4).join(', ')}${g.members.length > 4 ? ` 외 ${g.members.length - 4}명` : ''} — 모두 보고, 각자의 AI 도 씁니다.` }));
+      el('span', { class: 'pw-opt-d', text: `${g.members.map((m) => personDisplayName(m) || m).slice(0, 4).join(', ')}${g.members.length > 4 ? ` 외 ${g.members.length - 4}명` : ''} 모두 보고, 각자의 AI도 씁니다.` }));
     }));
   };
   paintScopes();
@@ -878,7 +878,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
   cancel.addEventListener('click', close);
   const del = it ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-danger' }, icon('trash', 'pw-ic'), el('span', { text: '이 로그인 지우기' })) : null;
   del?.addEventListener('click', async () => {
-    if (!it || !(await confirmDialog({ title: `«${it.title}» 로그인을 지울까요?`, message: '저장한 값은 되돌릴 수 없습니다. AI 사용 기록은 남습니다.', confirmText: '지우기', danger: true }))) return;
+    if (!it || !(await confirmDialog({ title: `${it.title} 로그인을 지울까요?`, message: '저장한 값은 되돌릴 수 없습니다. AI 사용 기록은 남습니다.', confirmText: '지우기', danger: true }))) return;
     try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/delete`, 'POST', {}); toast('지웠습니다'); ui.sel = null; ui.mode = 'view'; reload(); }
     catch (e) { toast(errMsg(e), true); }
   });
@@ -888,7 +888,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
     if (otp.value) b.otp = otp.value; else if (clearOtp && (clearOtp.querySelector('input') as HTMLInputElement).checked) b.otp = null;
     if (!it) b.scope = scope;
     if (!title.value.trim()) { err.hidden = false; err.textContent = '이름을 적어 주세요.'; title.focus(); return; }
-    if (!hosts.value.trim()) { err.hidden = false; err.textContent = '웹사이트 주소를 적어 주세요 — AI 는 이 주소의 로그인 화면에서만 넣습니다.'; hosts.focus(); return; }
+    if (!hosts.value.trim()) { err.hidden = false; err.textContent = '웹사이트 주소를 적어 주세요. AI는 이 주소의 로그인 화면에서만 입력합니다.'; hosts.focus(); return; }
     save.disabled = true; err.hidden = true;
     try {
       const r = it ? await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}`, 'POST', b) : await vapi('/api/ui/vault/items', 'POST', b);
@@ -910,13 +910,13 @@ function editor(st: VState, it: Item | null): HTMLElement {
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '사이트' }),
       fld('이름', title, 'AI 가 이 이름으로 부탁합니다. 알아보기 쉽게 적으세요.'),
-      fld('웹사이트 주소', hosts, '이 주소의 로그인 화면(https)에서만 넣습니다. 여럿이면 쉼표로 나눕니다. 앞에 점을 붙이면 하위 주소까지 넣습니다(.google.com → accounts.google.com). 누구나 글을 올리는 하위 주소가 있는 사이트는 점 없이 로그인 주소를 정확히 적으세요.')),
+      fld('웹사이트 주소', hosts, '이 주소의 로그인 화면(https)에서만 입력합니다. 여러 개면 쉼표로 나눕니다. 앞에 점을 붙이면 하위 주소에서도 입력합니다(예: .google.com은 accounts.google.com도 포함). 누구나 글을 올리는 하위 주소가 있는 사이트는 점 없이 로그인 주소를 정확히 적으세요.')),
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '로그인 정보' }),
       fld('아이디', user),
       fld('비밀번호', el('div', { class: 'pw-in-row' }, pass, showBtn(pass)), null, el('span', { class: 'pw-f-side' }, gen, clearPass)),
       fld('2단계 인증 키', el('div', { class: 'pw-in-row' }, otp, showBtn(otp)),
-        '사이트의 2단계 인증(OTP) 설정 화면에서 «QR 코드를 스캔할 수 없나요?» 를 누르면 나오는 글자나 otpauth:// 주소를 붙여 넣으세요. 넣어 두면 AI 가 인증 번호까지 넣습니다.', clearOtp ? el('span', { class: 'pw-f-side' }, clearOtp) : null)),
+        '사이트의 2단계 인증(OTP) 설정 화면에서 "QR 코드를 스캔할 수 없나요?"를 누르면 나오는 글자나 otpauth:// 주소를 붙여 넣으세요. 저장하면 AI가 인증 번호도 입력합니다.', clearOtp ? el('span', { class: 'pw-f-side' }, clearOtp) : null)),
     it ? null : el('section', { class: 'pw-card pw-card-pad' }, el('h3', { class: 'pw-card-h', text: '함께 쓸 그룹' }), scopes),
     el('section', { class: 'pw-card pw-card-pad' },
       el('div', { class: 'pw-card-hrow' }, el('h3', { class: 'pw-card-h', text: 'AI 사용 권한' }), el('span', { class: 'pw-card-hint', text: '상세 화면에서 언제든 바꿀 수 있습니다' })),
@@ -937,7 +937,7 @@ function welcome(st?: VState): HTMLElement {
   return el('div', { class: 'pw-welcome' },
     el('span', { class: 'pw-locked-ic' }, icon('lock', 'pw-ic-lg')),
     el('h2', { text: 'AI 가 대신 로그인하게 하세요' }),
-    el('p', { class: 'pw-muted', text: '로그인 정보를 저장해 두면, AI 가 로그인 화면에서 이름으로 넣어 달라고 부탁합니다. 개인 로그인은 이 컴퓨터의 키체인에만 저장되고, 라이블리 서버와 AI 는 값을 보지 못합니다.' }),
+    el('p', { class: 'pw-muted', text: '로그인 정보를 저장해 두면 AI가 로그인 화면에서 저장한 이름으로 입력을 부탁합니다. 개인 로그인은 이 컴퓨터의 키체인에만 저장되고, 라이블리 서버와 AI는 값을 볼 수 없습니다.' }),
     steps(),
     el('div', { class: 'pw-welcome-btns' },
       el('button', { type: 'button', class: 'btn btn-primary', text: '첫 로그인 저장하기', onclick: () => startNew() }),
@@ -950,18 +950,18 @@ function personalNew(st: VState): HTMLElement {
   const why = !inDesktopApp()
     ? '지금은 웹 브라우저로 보고 있습니다. 개인 로그인은 값이 라이블리 서버에 가지 않도록, 라이블리 데스크톱 앱이 그 컴퓨터의 키체인에만 저장합니다. 데스크톱 앱에서 [새 로그인]을 누르세요.'
     : !localVault()
-      ? '지금 데스크톱 앱은 «이 컴퓨터에 저장» 이 들어가기 전 판입니다. 새 버전으로 다시 시작하면 [새 로그인]이 저장 창을 띄웁니다.'
+      ? '지금 데스크톱 앱은 [이 컴퓨터에 저장]을 지원하지 않는 이전 버전입니다. 새 버전으로 다시 시작하면 [새 로그인]에서 저장할 수 있습니다.'
       : '먼저 이 컴퓨터를 연결하세요. 연결하면 [새 로그인]이 저장 창을 띄우고, 값은 이 컴퓨터의 키체인에만 저장됩니다.';
   return el('div', { class: 'pw-det pw-form' },
     backBtn(),
     el('header', { class: 'pw-det-head' },
       el('span', { class: 'pw-tile pw-tile-lg pw-tile-new', 'aria-hidden': 'true' }, icon('plus', 'pw-ic')),
-      el('div', { class: 'pw-det-ttl' }, el('h2', { text: '새 로그인' }), el('div', { class: 'pw-det-sub', text: '내 로그인 — 저장한 컴퓨터에만 둡니다' }))),
+      el('div', { class: 'pw-det-ttl' }, el('h2', { text: '새 로그인' }), el('div', { class: 'pw-det-sub', text: '내 로그인. 저장한 컴퓨터에만 보관합니다' }))),
     el('section', { class: 'pw-callout' }, el('div', {}, el('b', { text: '개인 로그인은 데스크톱 앱에서 저장합니다' }), el('p', { class: 'pw-muted', text: why })),
       connectActionEl(st, c.action)),
     el('section', { class: 'pw-card pw-card-pad' }, el('h3', { class: 'pw-card-h', text: '다른 사람과 같이 쓰는 로그인이면' }),
       el('p', { class: 'pw-muted', text: '공유 그룹에 저장합니다. 그룹의 값은 그룹 사람끼리 나눠 써야 해서 라이블리 서버에 잠가 두고, 그룹 사람 각자의 컴퓨터로 보냅니다.' }),
-      el('div', { class: 'pw-chips' }, ...st.groups.map((g) => el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: `«${g.name}» 에 저장`,
+      el('div', { class: 'pw-chips' }, ...st.groups.map((g) => el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: `${g.name}에 저장`,
         onclick: () => go({ view: 'items', scope: `group:${g.id}`, mode: 'new', sel: null }) })),
       el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => go({ view: 'group', gid: null, moveTeam: null }) }, icon('plus', 'pw-ic'), el('span', { text: '공유 그룹 만들기' })))));
 }
@@ -973,7 +973,7 @@ function steps(): HTMLElement {
   return el('ol', { class: 'pw-steps' },
     s('1', 'window', '컴퓨터 연결', '라이블리 데스크톱 앱에서 [이 컴퓨터 연결하기]를 한 번 누릅니다.'),
     s('2', 'plus', '로그인 저장', '[새 로그인]을 누르면 데스크톱 앱이 저장 창을 띄웁니다. 값은 이 컴퓨터의 키체인에만 저장되고 서버에는 가지 않습니다.'),
-    s('3', 'chat', 'AI 에게 부탁', '«깃허브에 로그인해 줘» 라고 하면 AI 가 이름으로 넣어 달라고 합니다. 저장된 게 없으면 AI 가 저장할지 먼저 묻습니다.'));
+    s('3', 'chat', 'AI 에게 부탁', '"깃허브에 로그인해 줘"라고 하면 AI가 저장한 로그인을 이름으로 찾아 입력을 부탁합니다. 저장한 것이 없으면 저장할지 먼저 묻습니다.'));
 }
 
 // ── AI 사용 기록 ───────────────────────────────────────────────────────────────────
@@ -991,7 +991,7 @@ async function renderUses(main: HTMLElement, st: VState): Promise<void> {
   const chips = el('div', { class: 'pw-chips', role: 'tablist', 'aria-label': '결과로 거르기' });
   replaceKids(main, el('div', { class: 'pw-wide' },
     el('header', { class: 'pw-wide-head' }, el('h2', { text: 'AI 사용 기록' }),
-      el('p', { class: 'pw-muted', text: 'AI 가 로그인 값을 넣으려 한 때마다 남습니다. 값은 남기지 않습니다. 90일이 지난 기록은 지웁니다.' })),
+      el('p', { class: 'pw-muted', text: 'AI가 로그인 값을 입력하려고 한 때마다 남습니다. 값은 남기지 않습니다. 90일이 지난 기록은 지웁니다.' })),
     chips, body));
   let uses: Use[] = [];
   try { uses = (await vapi('/api/ui/vault/uses?limit=300')).uses || []; }
@@ -1023,7 +1023,7 @@ function renderDevices(main: HTMLElement, st: VState): void {
     const mine = st.this_device === d.key_id;
     const cut = d.revoked_at ? null : el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-danger', text: '연결 끊기' });
     cut?.addEventListener('click', async () => {
-      if (!(await confirmDialog({ title: `«${d.label}» 연결을 끊을까요?`, message: '그 컴퓨터로는 더 이상 로그인 값을 보내지 않습니다. 다시 쓰려면 그 컴퓨터에서 다시 연결합니다.', confirmText: '연결 끊기', danger: true }))) return;
+      if (!(await confirmDialog({ title: `${d.label} 연결을 끊을까요?`, message: '그 컴퓨터로는 더 이상 로그인 값을 보내지 않습니다. 다시 쓰려면 그 컴퓨터에서 다시 연결합니다.', confirmText: '연결 끊기', danger: true }))) return;
       try { await vapi(`/api/ui/vault/devices/${encodeURIComponent(d.id)}/revoke`, 'POST', {}); toast('연결을 끊었습니다'); reload(); }
       catch (e) { toast(errMsg(e), true); }
     });
@@ -1041,7 +1041,7 @@ function renderDevices(main: HTMLElement, st: VState): void {
     : null;
   replaceKids(main, el('div', { class: 'pw-wide' },
     el('header', { class: 'pw-wide-head' }, el('h2', { text: '연결된 컴퓨터' }),
-      el('p', { class: 'pw-muted', text: 'AI 가 로그인 값을 넣는 곳은 라이블리 데스크톱 앱이 깔린 컴퓨터입니다. 값은 여기 있는 컴퓨터 앞으로만 잠가 보내고, 열쇠는 각 컴퓨터의 키체인에 있습니다. 모르는 컴퓨터가 보이면 바로 끊으세요.' })),
+      el('p', { class: 'pw-muted', text: 'AI가 로그인 값을 입력하는 곳은 라이블리 데스크톱 앱이 깔린 컴퓨터입니다. 값은 여기 있는 컴퓨터에만 암호화해 보내고, 암호를 푸는 키는 각 컴퓨터의 키체인에 있습니다. 모르는 컴퓨터가 보이면 바로 연결을 끊으세요.' })),
     connect,
     pairPanel(st),
     canImport(st) && !pairRun && !st.mail_behind ? el('section', { class: 'pw-card pw-card-pad pw-import' },   // 놓친 바뀜이 있으면 위 알림의 [다시 가져오기] 하나만
@@ -1097,7 +1097,7 @@ async function renderGroupForm(main: HTMLElement, st: VState): Promise<void> {
       box.addEventListener('change', () => { if (box.checked) chosen.add(p.id); else chosen.delete(p.id); paintPeople(); });
       return el('label', { class: 'pw-person' + (chosen.has(p.id) ? ' on' : '') }, box, personFace(p.id, 'pava pw-face', p.name),
         el('span', { class: 'pw-person-n', text: p.name }), me ? el('span', { class: 'pw-chip', text: '나' }) : null);
-    }), rows.length ? null : el('p', { class: 'pw-muted', text: q ? `«${find.value}» 와 맞는 사람이 없습니다.` : '고를 사람이 없습니다.' }));
+    }), rows.length ? null : el('p', { class: 'pw-muted', text: q ? `"${find.value}"에 맞는 사람이 없습니다.` : '고를 사람이 없습니다.' }));
   };
   find.addEventListener('input', paintPeople);
 
@@ -1114,27 +1114,27 @@ async function renderGroupForm(main: HTMLElement, st: VState): Promise<void> {
         : team ? await vapi(`/api/ui/vault/teams/${team.id}/move`, 'POST', body)
           : await vapi('/api/ui/vault/groups', 'POST', body);
       const id = String(r?.group?.id || g?.id || '');
-      toast(g ? '그룹을 고쳤습니다' : team ? `${r?.moved ?? teamCount}개를 «${name.value.trim()}» 로 옮겼습니다` : `«${name.value.trim()}» 그룹을 만들었습니다`);
+      toast(g ? '그룹을 고쳤습니다' : team ? `${r?.moved ?? teamCount}개를 ${name.value.trim()} 그룹으로 옮겼습니다` : `${name.value.trim()} 그룹을 만들었습니다`);
       Object.assign(ui, { view: 'items', scope: id ? `group:${id}` : 'all', gid: null, moveTeam: null, sel: null, mode: 'view', q: '' });
       reload();
     } catch (e) { fail(errMsg(e)); save.disabled = false; }
   });
   const leave = g ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '이 그룹에서 나가기' }) as HTMLButtonElement : null;
   leave?.addEventListener('click', async () => {
-    if (!g || !(await confirmDialog({ title: `«${g.name}» 에서 나갈까요?`, message: '이 그룹의 로그인을 더는 보지 못하고, 내 AI 도 쓰지 못합니다. 다시 들어가려면 그룹 사람이 넣어 줘야 합니다.', confirmText: '나가기', danger: true }))) return;
+    if (!g || !(await confirmDialog({ title: `${g.name} 그룹에서 나갈까요?`, message: '이 그룹의 로그인을 더는 볼 수 없고, 내 AI도 쓸 수 없습니다. 다시 들어가려면 그룹 사람이 추가해 줘야 합니다.', confirmText: '나가기', danger: true }))) return;
     try { await vapi(`/api/ui/vault/groups/${encodeURIComponent(g.id)}`, 'POST', { leave: true }); toast('그룹에서 나왔습니다'); Object.assign(ui, { view: 'items', scope: 'all', gid: null }); reload(); }
     catch (e) { toast(errMsg(e), true); }
   });
   const del = g ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-danger', disabled: count > 0 || null, title: count > 0 ? `로그인 ${count}개를 먼저 지워야 합니다` : '' }, icon('trash', 'pw-ic'), el('span', { text: '그룹 지우기' })) as HTMLButtonElement : null;
   del?.addEventListener('click', async () => {
-    if (!g || !(await confirmDialog({ title: `«${g.name}» 그룹을 지울까요?`, message: '그룹에 로그인이 없을 때만 지웁니다. 되돌릴 수 없습니다.', confirmText: '지우기', danger: true }))) return;
+    if (!g || !(await confirmDialog({ title: `${g.name} 그룹을 지울까요?`, message: '그룹에 로그인이 없을 때만 지웁니다. 되돌릴 수 없습니다.', confirmText: '지우기', danger: true }))) return;
     try { await vapi(`/api/ui/vault/groups/${encodeURIComponent(g.id)}/delete`, 'POST', {}); toast('그룹을 지웠습니다'); Object.assign(ui, { view: 'items', scope: 'all', gid: null }); reload(); }
     catch (e) { toast(errMsg(e), true); }
   });
 
-  const title = g ? `«${g.name}» 관리` : team ? '공유 그룹으로 옮기기' : '공유 그룹 만들기';
+  const title = g ? `${g.name} 관리` : team ? '공유 그룹으로 옮기기' : '공유 그룹 만들기';
   const lead = team
-    ? `예전에 조직 팀 «${team.name}» 으로 함께 쓰던 로그인 ${teamCount}개를 새 공유 그룹으로 옮깁니다. 지금 그 팀 사람을 미리 골라 두었습니다 — 함께 쓸 사람만 남기세요. 옮긴 뒤에는 팀 구성이 바뀌어도 그룹에 고른 사람만 봅니다.`
+    ? `예전에 조직 팀 ${team.name}에서 함께 쓰던 로그인 ${teamCount}개를 새 공유 그룹으로 옮깁니다. 지금 그 팀 사람을 미리 골라 두었습니다. 함께 쓸 사람만 남기세요. 옮긴 뒤에는 팀 구성이 바뀌어도 그룹에 고른 사람만 봅니다.`
     : '여럿이 같이 쓰는 로그인(회사 SNS · 공용 계정 등)을 둘 그룹입니다. 그룹 사람 모두가 이 그룹의 로그인을 보고, 각자의 AI 도 자기 컴퓨터에서 씁니다. 그룹의 값은 사람끼리 나눠 써야 해서 라이블리 서버에 잠가 둡니다(내 로그인은 서버에 두지 않습니다).';
   replaceKids(main, el('div', { class: 'pw-wide pw-form' },
     el('header', { class: 'pw-wide-head' }, el('h2', { text: title }), el('p', { class: 'pw-muted', text: lead })),
@@ -1149,7 +1149,7 @@ async function renderGroupForm(main: HTMLElement, st: VState): Promise<void> {
     el('div', { class: 'pw-form-foot' }, del, leave, el('span', { class: 'pw-grow' }), cancel, save)));
   if (!g) setTimeout(() => name.focus(), 0);
   try { all = await groupCandidates(); }
-  catch (e) { replaceKids(people, el('p', { class: 'pw-form-err', text: `사람 목록을 불러오지 못했습니다 — ${errMsg(e)}` })); return; }
+  catch (e) { replaceKids(people, el('p', { class: 'pw-form-err', text: `사람 목록을 불러오지 못했습니다. ${errMsg(e)}` })); return; }
   //  목록에 없는 사람(이미 그룹에 있지만 비활성이 된 사람 등)도 고른 채로 보인다 — 저장하면 서버가 거절하니 빼게 한다.
   for (const id of chosen) if (!all.some((p) => p.id === id)) all.push({ id, name: personDisplayName(id) || id });
   paintPeople();
@@ -1161,23 +1161,23 @@ function renderHelp(main: HTMLElement, st: VState): void {
   const qa = (q: string, a: string): HTMLElement => el('details', { class: 'pw-qa' }, el('summary', { text: q }), el('p', { text: a }));
   replaceKids(main, el('div', { class: 'pw-wide' },
     el('header', { class: 'pw-wide-head' }, el('h2', { text: '사용 방법' }),
-      el('p', { class: 'pw-muted', text: 'AI 가 사이트에 로그인해야 할 때, 비밀번호를 대화에 붙여 넣지 않고 맡기는 곳입니다.' })),
+      el('p', { class: 'pw-muted', text: 'AI가 사이트에 로그인해야 할 때 쓸 비밀번호를 저장하는 곳입니다. 비밀번호를 대화에 붙여 넣지 않아도 됩니다.' })),
     steps(),
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '세션에서는 이렇게 됩니다' }),
       el('div', { class: 'pw-chat' },
         el('div', { class: 'pw-bub me', text: '깃허브에 로그인해서 새 저장소 하나 만들어 줘' }),
-        el('div', { class: 'pw-bub ai', text: '로그인 화면입니다. 저장된 «GitHub» 로그인으로 넣어 달라고 하겠습니다.' }),
-        el('div', { class: 'pw-bub sys' }, icon('lock', 'pw-ic-xs'), el('span', { text: '데스크톱 앱 — «GitHub» 비밀번호를 github.com 에 넣을까요?   [넣기]' })),
+        el('div', { class: 'pw-bub ai', text: '로그인 화면입니다. 저장된 GitHub 로그인으로 입력해 달라고 하겠습니다.' }),
+        el('div', { class: 'pw-bub sys' }, icon('lock', 'pw-ic-xs'), el('span', { text: '데스크톱 앱: GitHub 비밀번호를 github.com에 입력할까요?   [입력]' })),
         el('div', { class: 'pw-bub ai', text: '로그인됐습니다. 저장소를 만들겠습니다.' }))),
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '자주 묻는 것' }),
-      qa('AI 가 내 비밀번호를 볼 수 있나요?', '아니요. AI 는 로그인 이름(예: «GitHub»)만 봅니다. 개인 로그인의 값은 저장한 컴퓨터의 키체인에만 있고, 그 컴퓨터의 데스크톱 앱이 화면의 입력칸에 직접 넣습니다. 넣는 동안에는 AI 의 화면 캡처도 막습니다.'),
-      qa('내 비밀번호가 라이블리 서버에 저장되나요?', '내 로그인은 아니요. 데스크톱 앱이 직접 띄우는 창에서 넣고, 그 컴퓨터의 키체인에만 저장합니다. 서버는 이름 · 사이트 · AI 사용 권한 · 어느 컴퓨터인지만 압니다. 그래서 다른 컴퓨터에서는 넣을 수 없습니다 — 그 컴퓨터에도 저장하세요. 공유 그룹의 로그인은 그룹 사람끼리 나눠 쓰도록 서버에 잠가 둡니다.'),
-      qa('AI 가 «로그인을 저장할까요?» 라고 물으면?', '데스크톱 앱이 저장 창을 띄웁니다. 웹사이트 주소(AI 가 연 탭의 실제 주소)를 확인하고 아이디 · 비밀번호를 넣은 뒤 [저장]을 누르세요. 원하지 않으면 [저장 안 함]. 저장하면 창과 AI 가 어디에 저장됐는지 알려 줍니다.'),
-      qa('엉뚱한 사이트에 넣지는 않나요?', '저장한 웹사이트 주소의 https 로그인 화면에서만 넣습니다. 넣기 직전에 주소를 다시 확인하고, 그사이 페이지가 바뀌면 넣지 않습니다.'),
+      qa('AI 가 내 비밀번호를 볼 수 있나요?', '아니요. AI는 로그인 이름(예: GitHub)만 봅니다. 개인 로그인의 값은 저장한 컴퓨터의 키체인에만 있고, 그 컴퓨터의 데스크톱 앱이 화면의 입력칸에 직접 입력합니다. 입력하는 동안에는 AI의 화면 캡처도 막습니다.'),
+      qa('내 비밀번호가 라이블리 서버에 저장되나요?', '내 로그인은 아니요. 데스크톱 앱이 직접 띄우는 창에서 입력하고, 그 컴퓨터의 키체인에만 저장합니다. 서버에는 이름, 사이트, AI 사용 권한, 저장한 컴퓨터만 기록합니다. 다른 컴퓨터에서도 쓰려면 그 컴퓨터에도 저장하세요. 공유 그룹의 로그인은 그룹 사람끼리 나눠 쓰도록 서버에 암호화해 저장합니다.'),
+      qa('AI가 "로그인을 저장할까요?"라고 물으면?', '데스크톱 앱이 저장 창을 띄웁니다. 웹사이트 주소(AI 가 연 탭의 실제 주소)를 확인하고 아이디 · 비밀번호를 넣은 뒤 [저장]을 누르세요. 원하지 않으면 [저장 안 함]. 저장하면 창과 AI 가 어디에 저장됐는지 알려 줍니다.'),
+      qa('엉뚱한 사이트에 넣지는 않나요?', '저장한 웹사이트 주소의 https 로그인 화면에서만 입력합니다. 입력하기 직전에 주소를 다시 확인하고, 그사이 페이지가 바뀌면 입력하지 않습니다.'),
       qa('다른 사람과 함께 쓰려면?', `왼쪽의 [공유 그룹 만들기]로 함께 쓸 사람을 골라 그룹을 만들고, 그 그룹을 연 채 [새 로그인]을 누르세요. 그룹 사람 모두가 보고, 각자의 AI 도 자기 컴퓨터에서 쓸 수 있습니다. 그룹 이름과 사람은 그룹 사람 누구나 [그룹 관리]에서 바꿉니다.${st.groups.length ? '' : ' (아직 든 공유 그룹이 없습니다.)'}`),
-      qa('«바로 넣기» · «매번 묻기» · «쓰지 않음» 은 무엇이 다른가요?', '«매번 묻기» 는 넣기 전에 데스크톱 앱이 물어보고 [넣기]를 눌러야 넣습니다. «바로 넣기» 는 묻지 않고 넣습니다. «쓰지 않음» 은 AI 가 쓸 수 없고 사람이 직접 입력합니다.'),
-      qa('누가 언제 썼는지 볼 수 있나요?', '왼쪽 [AI 사용 기록]에 AI 가 넣으려 한 때 · 로그인 · 사이트 · 결과가 남습니다. 로그인 상세 화면 아래에도 최근 기록이 있습니다.'),
-      qa('웹 화면에서도 AI 가 넣나요?', '값을 넣는 일은 라이블리 데스크톱 앱이 깔린 컴퓨터에서만 합니다. 웹 화면에서는 목록 · 권한 · 기록을 보고, 공유 그룹 로그인을 저장 · 수정합니다. 개인 로그인 저장은 데스크톱 앱에서 합니다.'))));
+      qa('[바로 입력], [매번 묻기], [쓰지 않음]은 무엇이 다른가요?', '[매번 묻기]는 입력하기 전에 데스크톱 앱이 물어보고, [입력]을 눌러야 입력합니다. [바로 입력]은 묻지 않고 입력합니다. [쓰지 않음]은 AI가 쓸 수 없고 사람이 직접 입력합니다.'),
+      qa('누가 언제 썼는지 볼 수 있나요?', '왼쪽 [AI 사용 기록]에 AI가 입력하려고 한 때, 로그인, 사이트, 결과가 남습니다. 로그인 상세 화면 아래에도 최근 기록이 있습니다.'),
+      qa('웹 화면에서도 AI 가 넣나요?', '값은 라이블리 데스크톱 앱이 깔린 컴퓨터에서만 입력합니다. 웹 화면에서는 목록, 권한, 기록을 보고, 공유 그룹 로그인을 저장하고 수정합니다. 개인 로그인은 데스크톱 앱에서 저장합니다.'))));
 }

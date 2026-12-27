@@ -152,7 +152,7 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
   try { const r = await api('/api/ui/cron?view=all'); jobs = (r && r.jobs) || []; }
   catch {
     // 못 읽었다 — 조용히 비우면 '없음'으로 오독되므로 사정을 말한다(cron 은 #3872 로 구성원 scope=memory — 권한 탓이 아니다).
-    line.textContent = `${spec.stage} 자동 실행 상태를 불러오지 못했습니다 — 잠시 뒤 다시 열어 보세요.`;
+    line.textContent = `${spec.stage} 자동 실행 상태를 불러오지 못했습니다. 잠시 뒤 다시 열어 보세요.`;
     return card;
   }
 
@@ -174,7 +174,7 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
     if (spec.usesAi) note([el('span', { text: '켜면 정한 주기마다 AI가 실제로 돌아 비용이 듭니다. 켠 뒤에 주기를 늦추거나 언제든 끌 수 있습니다.' })]);
     return card;
   }
-  tile.setAttribute('title', '자동 실행 id — ' + (found.length === 1 ? String(job.id)
+  tile.setAttribute('title', '자동 실행 ID: ' + (found.length === 1 ? String(job.id)
     : `${found.length}개: ` + found.slice(0, 3).map((j) => j.id).join(', ') + (found.length > 3 ? ' …' : '')));
 
   // ── 읽기 전용(수집) — 잡의 주인이 따로 있다. 여러 개가 각자 돌므로 합쳐서 한 문장으로 말한다. ──
@@ -199,7 +199,7 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
     const sw = el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '지금 방식으로 자동 실행 켜기' }) as HTMLButtonElement;
     sw.addEventListener('click', () => { void turnOn(sw, c); });
     acts.append(sw);
-    note([el('span', { text: '지금 등록된 옛 방식은 꺼진 채로 둡니다 — 나중에 늘 켜 둔 AI 세션을 붙여 쓰고 싶으면 그때 켜세요.' })]);
+    note([el('span', { text: '지금 등록된 옛 방식은 꺼진 채로 둡니다. 나중에 늘 켜 둔 AI 세션을 연결해 쓰고 싶으면 그때 켜세요.' })]);
     return card;
   }
 
@@ -231,11 +231,11 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
       if (body === null) { run.disabled = false; run.textContent = '지금 한 번 실행'; return; }
       const r = await api(`/api/ui/cron/${encodeURIComponent(job.id)}/run`, { method: 'POST', body: JSON.stringify(body) });
       const st = (r && (r.status || r.last_status)) || 'ok';
-      toast(st === 'error' ? '실행했지만 오류가 났습니다 — 마지막 실행 상태를 보세요'
-        : st === 'skipped' ? '다른 실행이 끝나지 않아 이번에는 돌지 않았습니다 — 잠시 뒤 다시 눌러 주세요'
+      toast(st === 'error' ? '실행했지만 오류가 났습니다. 마지막 실행 상태를 보세요'
+        : st === 'skipped' ? '다른 실행이 끝나지 않아 이번에는 실행하지 않았습니다. 그 실행이 끝난 뒤 다시 눌러 주세요'
         : `${spec.stage}를 한 번 실행했습니다`, st === 'error');
       rerender();
-    } catch (e) { toast('실행 실패 — ' + (e as Error).message, true); run.disabled = false; run.textContent = '지금 한 번 실행'; }
+    } catch (e) { toast('실행하지 못했습니다. ' + (e as Error).message, true); run.disabled = false; run.textContent = '지금 한 번 실행'; }
   });
 
   const sw = el('input', { type: 'checkbox', class: 'cxc-sw', role: 'switch', 'aria-label': `${spec.stage} 자동 실행 켜기` }) as HTMLInputElement;
@@ -259,7 +259,7 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
   acts.append(sel, run, sw);
 
   if (job.enabled && job.last_status && !['ok', 'running', 'canceled'].includes(String(job.last_status))) {
-    note([el('span', { text: '마지막 실행이 실패했습니다 — [지금 한 번 실행]으로 다시 확인해 보세요.' })], true);
+    note([el('span', { text: '마지막 실행이 실패했습니다. [지금 한 번 실행]을 눌러 확인해 보세요.' })], true);
   }
 
   // ── 실행 계정 — 헤드리스 단계의 숨은 전제. 없으면 매 주기 HEADLESS_REQUESTER_MISSING 으로 죽는다.
@@ -303,9 +303,9 @@ async function runnerNote(stage: string, job: any, rerender: () => void): Promis
   //  빈 칸의 글 — 비웠을 때 **실제로** 누구로 도는지. 그 계정이 명부에 없으면(매니지드 운영 계정 admin 등) 이름 대신
   //   «돌 계정이 없다» 고 말한다 — «비워 두면 … admin» 은 그 계정으로 멀쩡히 돈다고 읽힌다(프리뷰 실측).
   const emptyText = !fallback ? '누구의 계정으로 돌릴지 고르세요'
-    : !known(fallback) ? '비워 두면 돌릴 사람 계정이 없습니다 — 고르세요'
-    : wsId ? `비워 두면 워크스페이스 기본 — ${nameOf(wsId)}`
-    : `비워 두면 자동 실행을 켠 사람 — ${nameOf(creator)}`;
+    : !known(fallback) ? '비워 두면 실행할 계정이 없습니다. 골라 주세요'
+    : wsId ? `비워 두면 워크스페이스 기본: ${nameOf(wsId)}`
+    : `비워 두면 자동 실행을 켠 사람: ${nameOf(creator)}`;
   const pick = personSelect({
     value: explicit,
     label: `${stage} 실행 계정`,
@@ -316,7 +316,7 @@ async function runnerNote(stage: string, job: any, rerender: () => void): Promis
       try {
         await patch(job.id, { params });
         toast(id ? `실행 계정을 ${nameOf(id)} 님으로 정했습니다`
-          : fallback && known(fallback) ? `이 자동 실행의 실행 계정을 비웠습니다 — ${nameOf(fallback)} 님의 권한으로 돕니다`
+          : fallback && known(fallback) ? `이 자동 실행의 실행 계정을 비웠습니다. ${nameOf(fallback)} 님의 권한으로 실행합니다`
           : '실행 계정을 비웠습니다');
         rerender();
       } catch (e) { toast((e as Error).message, true); pick.set(explicit); }
@@ -329,7 +329,7 @@ async function runnerNote(stage: string, job: any, rerender: () => void): Promis
     text = '실행할 AI 계정이 정해지지 않아 돌지 않습니다. 누구의 계정으로 돌릴지 골라 주세요.';
     warn = true;
   } else if (!known(effective)) {
-    text = `AI가 구성원 목록에 없는 계정(${effective})으로 돌게 되어 있습니다 — 그 계정에 AI 자격이 없으면 돌지 않습니다. 사람을 골라 주세요.`;
+    text = `구성원 목록에 없는 계정(${effective})으로 실행하게 되어 있습니다. 그 계정에 AI 로그인이 없으면 실행되지 않습니다. 사람을 골라 주세요.`;
     warn = true;
   } else {
     text = `AI는 ${nameOf(effective)} 님의 권한으로 자료를 읽고, 에이전트에 할당된 계정과 워크스페이스 계정, ${nameOf(effective)} 님의 계정을 씁니다.`;

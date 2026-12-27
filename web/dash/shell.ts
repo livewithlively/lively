@@ -46,13 +46,13 @@ const DASH_WIDGETS = [
   //   라이블리 로그(#1570 시안 D → #1715 기본 승격): 기본 배치 3열 상단 — 사용자 결정(2026-08-15).
   //    같은 기록(mcp_call_log)을 두 위젯이 다르게 읽는다 — 무엇을 언제 했는지 **시간순 그대로**가 기본이고,
   //    기간 브리핑(lvlog)은 원하는 사람만 꺼낸다(2026-08-07 결정의 반대 방향 — 그때는 브리핑이 기본이었다).
-  { key: 'lvlogd', title: '라이블리 로그', desc: '라이블리가 한 일 시간순 — 감사 기록을 쉬운 말로', col: 3, row: 5 },
+  { key: 'lvlogd', title: '라이블리 로그', desc: '라이블리가 한 일을 시간순으로, 쉬운 말로 보여 줍니다', col: 3, row: 5 },
   // ↓ 기본 숨김 — 조직이 그 기능을 실제로 쓸 때만 값이 찬다(안 쓰면 빈 칸). 편집에서 [표시]로 꺼내 쓴다.
   //   검토 대기: 검토 게이트를 켠 조직에서만 / 내 할 일: 태스크에 담당자·마감을 쓰는 팀에서만.
   //   내 라이블리 사용 내역(#1570 시안 A): 위 라이블리 로그와 같은 기록의 기간 브리핑 — 원하는 사람만 꺼낸다.
-  { key: 'lvlog', title: '내 라이블리 사용 내역', desc: '주간 브리핑 — 근거로 쓴 지식·활동 구성', col: 3, row: 5, off: true },
+  { key: 'lvlog', title: '내 라이블리 사용 내역', desc: '주간 브리핑. 근거로 쓴 지식과 활동', col: 3, row: 5, off: true },
   { key: 'review', title: '검토 대기 지식', desc: '승인해야 검색·세션주입에 반영돼요', col: 3, row: 4, off: true },
-  { key: 'task', title: '내 할 일', desc: '내가 담당인 태스크 — 마감 임박순', col: 5, row: 4, off: true },
+  { key: 'task', title: '내 할 일', desc: '내가 담당인 태스크. 마감이 가까운 순', col: 5, row: 4, off: true },
   //   미리보기: 화면을 고치는 사람만 값이 찬다 — 기본 숨김, '대시보드 편집'에서 꺼내 쓴다.
   { key: 'prev', title: '미리보기', desc: '띄워 둔 화면을 우측 사이드바에서 바로 봐요', col: 4, row: 4, off: true },
 ];
@@ -209,7 +209,7 @@ async function renderMyDashboard(view) {
 }
 // 인사 스트립의 [⚙ 대시보드 편집] — 위젯 헤더 ⚙(dashCtl)와 같은 프리미티브(dash-wh-btn + dashGearIcon).
 function dashLayoutBtn(view) {
-  const b = el('button', { class: 'dash-wh-btn dash-wh-btn-gear', type: 'button', title: '대시보드 편집 — 위젯 표시·배치', 'aria-label': '대시보드 편집' }, dashGearIcon());
+  const b = el('button', { class: 'dash-wh-btn dash-wh-btn-gear', type: 'button', title: '대시보드 편집(위젯 표시, 배치)', 'aria-label': '대시보드 편집' }, dashGearIcon());
   b.onclick = () => openDashLayoutModal(() => renderMyDashboard(view));
   return b;
 }
@@ -237,7 +237,7 @@ async function fillOnboarding(slot) {
     const me = await api('/api/ui/me/onboarding').catch(() => null);
     if (me && me.status && !me.status.complete) {
       const s = me.status;
-      slot.replaceChildren(el('a', { class: 'dash-ob', href: '#/start', title: '시작하기 — 준비 상황 보기' },
+      slot.replaceChildren(el('a', { class: 'dash-ob', href: '#/start', title: '시작하기(준비 상황 보기)' },
         el('span', { text: `시작하기 ${s.done}/${s.total}` }),
         el('span', { class: 'dash-ob-bar' }, el('span', { class: 'dash-ob-fill', style: 'width:' + (s.pct || 0) + '%' }))));
       return;
@@ -293,7 +293,7 @@ function dashInitColResize(zonesEl, colKeys: string[][]) {
     frMode = true;
   };
   const mkHandle = (idx) => {
-    const h = el('div', { class: 'dash-col-handle', role: 'separator', 'aria-orientation': 'vertical', title: '열 폭 조절 (더블클릭=기본, ←/→ 미세조절)', tabindex: '0' }, el('span', { class: 'dash-col-grip' }));
+    const h = el('div', { class: 'dash-col-handle', role: 'separator', 'aria-orientation': 'vertical', title: '열 폭 조절(두 번 누르면 기본값, 좌우 방향키로 조금씩)', tabindex: '0' }, el('span', { class: 'dash-col-grip' }));
     let startX = 0, w0 = 0, w1 = 0, dragging = false;
     const onMove = (e) => {
       if (!dragging) return;
@@ -353,7 +353,7 @@ function openDashLayoutModal(onApply) {
     const c = el('div', { class: 'dash-lay-card' + (ci < 0 ? ' off' : ''), draggable: 'true', tabindex: '0', 'data-wkey': k,
       'aria-label': w.title + ' — ' + (ci < 0 ? '숨김' : DASH_COL_LABELS[ci] + ' ' + (i + 1) + '번째'),
       'aria-keyshortcuts': ci < 0 ? 'Enter' : 'ArrowLeft ArrowRight ArrowUp ArrowDown Delete',
-      title: ci < 0 ? '표시하려면 Enter 또는 [표시]' : '방향키로 옮겨요 — ←→ 열 이동 · ↑↓ 순서 · Delete 숨김' });
+      title: ci < 0 ? '표시하려면 Enter 또는 [표시]' : '방향키로 옮겨요. 좌우는 열 이동, 위아래는 순서, Delete는 숨김' });
     c.append(el('div', { class: 'dash-lay-top' }, dashGripIcon(),
       el('span', { class: 'dash-lay-txt' },
         el('span', { class: 'dash-lay-name', text: w.title }),
@@ -439,7 +439,7 @@ function openDashLayoutModal(onApply) {
     const reset = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '기본 배치로 되돌리기' });
     reset.onclick = () => { dashResetLayout(); lay = dashDefaultLayout(); draw(); scheduleApply(); };
     body.replaceChildren(
-      el('p', { class: 'dash-lay-hint', text: '화면에 보일 위젯과 자리를 정합니다. 카드를 끌어 옮기거나, 카드를 고른 뒤 버튼·방향키(←→ 열 이동 · ↑↓ 순서)를 쓰세요. 열 폭과 높이는 대시보드에서 위젯 사이 경계를 끌어 조절합니다.' }),
+      el('p', { class: 'dash-lay-hint', text: '화면에 보일 위젯과 위치를 정합니다. 카드를 끌어 옮기거나, 카드를 고른 뒤 버튼이나 방향키(좌우는 열 이동, 위아래는 순서)를 쓰세요. 열 폭과 높이는 대시보드에서 위젯 사이 경계를 끌어 조절합니다.' }),
       cols,
       el('div', { class: 'dash-lay-th', text: '숨긴 위젯' }),
       tray,

@@ -106,7 +106,7 @@ async function pjvSavedViewMenu(anchor, rerender) {
       const mapped = sf ? pjvMapClickUpSortField(String(sf.field)) : null;
       pjvSavedView.sort = mapped ? { field: mapped, dir: Number(sf && sf.dir) === -1 ? -1 : 1 } : null;
       close(); rerender();
-      toast('뷰 적용: ' + v.name + (fc ? ' — 필터 조건은 보존만 되고 아직 적용되지 않아요' : ''));
+      toast('뷰 적용: ' + v.name + (fc ? '. 필터 조건은 저장되지만 아직 적용되지 않습니다' : ''));
     };
     menu.append(row);
   }
@@ -232,7 +232,7 @@ function pjvViewTabsRow(ctx?) {
     row.append(b);
   }
   const add = el('button', { class: 'pjv-vtab pjv-vtab-add', type: 'button', title: '뷰 추가' }, pjvTbIcon('plus', 'sm'), el('span', { class: 'pjv-vtab-label', text: '뷰' }));
-  add.onclick = (e) => { e.stopPropagation(); toast('뷰 추가는 준비 중이에요'); };
+  add.onclick = (e) => { e.stopPropagation(); toast('뷰 추가는 준비 중입니다'); };
   row.append(el('span', { class: 'pjv-vtab-sep' }), add);
   syncs.forEach((s) => s());
   // render() 가 뷰를 바꿔도 탭이 따라오게 — 헤더는 한 번만 만들어지므로 sync 를 걸어둔다.

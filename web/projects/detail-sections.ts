@@ -53,7 +53,7 @@ function openProjectSettings(id, p, reload, meId, base) {
       inheritedCat
         ? el('span', { class: 'ps-cat-chip', text: (inheritedCat.name || inheritedCat.key) })
         : el('span', { class: 'ps-cat-none', text: '미분류' }),
-      el('span', { class: 'ps-cat-inherit-hint', text: '소속 리스트에서 상속 — 리스트 설정에서 변경' })));
+      el('span', { class: 'ps-cat-inherit-hint', text: '소속 리스트의 카테고리를 그대로 씁니다. 리스트 설정에서 바꿀 수 있습니다' })));
   const repoField = autoField('관련 레포',
     (onChange) => repoPicker((p.repos) || [], { onChange }),
     { emptyText: '선택 안 함' },
@@ -74,7 +74,7 @@ function openProjectSettings(id, p, reload, meId, base) {
   back.querySelector('.proj-settings').append(
     el('section', { class: 'ps-block' },
       el('h3', { class: 'ps-block-title', text: '분류 · 연결' }),
-      el('p', { class: 'ps-block-hint', text: '바꾸면 바로 저장돼요. (이름·설명은 프로젝트 화면에서 제목/본문을 눌러 바로 고칠 수 있어요.)' }),
+      el('p', { class: 'ps-block-hint', text: '바꾸면 바로 저장됩니다. (이름·설명은 프로젝트 화면에서 제목/본문을 눌러 바로 고칠 수 있습니다.)' }),
       el('div', { class: 'ps-meta' }, catRow, repoField.row, memberField.row)),
     projectRulesBlock(id),
     // (필요/산출 지식 블록은 본문 아래 '지식 흐름' 섹션 projectKnowledgeSection 으로 이관 — #245.)
@@ -99,7 +99,7 @@ function projectDangerBlock(id, p, meId, back) {
   };
   return el('section', { class: 'ps-block' },
     el('h3', { class: 'ps-block-title', text: '프로젝트 삭제' }),
-    el('p', { class: 'ps-block-hint', text: '프로젝트와 그 안의 내 세션이 함께 휴지통으로 갑니다. 휴지통에서 [복원]하면 태스크·팀원·연결까지 그대로 돌아오고, 완전히 지우는 건 휴지통 안에서만 할 수 있어요.' }),
+    el('p', { class: 'ps-block-hint', text: '프로젝트와 그 안의 내 세션이 함께 휴지통으로 갑니다. 휴지통에서 [복원]하면 태스크, 팀원, 연결까지 그대로 돌아오고, 완전히 지우는 일은 휴지통 안에서만 할 수 있습니다.' }),
     el('div', { class: 'ps-rules-actions' }, delBtn));
 }
 
@@ -125,12 +125,12 @@ function projectRulesBlock(id) {
       await api(url, { method: 'POST', body: JSON.stringify({ rules: ta.value }) });
       status.textContent = '저장됨 · 다음 세션부터 적용'; toast('프로젝트 규칙을 저장했습니다');
     }
-    catch (e) { status.textContent = ''; toast('저장 실패 — ' + e.message, true); }
+    catch (e) { status.textContent = ''; toast('저장하지 못했습니다. ' + e.message, true); }
     saveBtn.disabled = false;
   };
   return el('section', { class: 'ps-block' },
     el('h3', { class: 'ps-block-title', text: '프로젝트 규칙' }),
-    el('p', { class: 'ps-block-hint', text: '이 프로젝트에서 터미널 세션을 열면, 여기 적은 규칙이 그 AI에게 자동으로 주입됩니다. (프로젝트 폴더의 AGENTS.md 규칙 영역으로 저장)' }),
+    el('p', { class: 'ps-block-hint', text: '이 프로젝트에서 세션을 열면 AI가 여기 적은 규칙을 읽고 따릅니다.' }),
     ta,
     el('div', { class: 'ps-rules-actions' }, saveBtn, status));
 }
@@ -209,7 +209,7 @@ function projectTimelineSection(id, members, base) {
     el('p', { class: 'proj-tl-note' },
       el('span', { class: 'proj-tl-note-ic', text: 'ⓘ' }),
       el('span', {}, '여기엔 ', el('b', { text: '이 프로젝트에 연결된 작업' }),
-        '이 모여요 — 이 프로젝트의 터미널 세션에서 AI와 함께 진행했거나, 이 프로젝트로 직접 기록된 작업입니다(다른 프로젝트의 작업은 섞이지 않아요). ',
+        '이 여기에 표시됩니다. 이 프로젝트의 터미널 세션에서 AI와 함께 진행했거나, 이 프로젝트로 직접 기록한 작업입니다. 다른 프로젝트의 작업은 나오지 않습니다. ',
         el('b', { text: '확실하게 진행이 된 일을 위주로' }),
         ' 프로젝트 진행의 큰 맥락을 확인하는 용도로 사용해주세요.')),
     chipsBar, body);

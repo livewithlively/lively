@@ -524,7 +524,7 @@ function ListEditor(o?: any) {
     if (tail.dataset.c !== want) {
       tail.dataset.c = want; tail.textContent = '';
       if (it.c) tail.appendChild(h('span', { class: 'carry-badge', title: md(it.c) + '에 처음 계획해 넘겨 온 일입니다.', html: ICON.carry + '<span>' + md(it.c) + '</span>' }));
-      if (pin) tail.appendChild(h('span', { class: 'pi-badge', title: '계획 항목 «' + pin + '» 의 일입니다.' }, pin));
+      if (pin) tail.appendChild(h('span', { class: 'pi-badge', title: '계획 항목 "' + pin + '"의 일입니다.' }, pin));
     }
     phFor(i);
     autosize(ta);
@@ -991,8 +991,8 @@ function raiseToBacklog(text: string, from: string): void {
   var statement = String(text || '').replace(/\s+/g, ' ').trim();
   if (!statement) return;
   post('/api/ui/record/plan/items', { statement: statement, owner: { none: true }, detail_md: from }).then(function () {
-    toast('백로그에 올렸어요', '백로그에서 보기', function () { navTab('backlog'); });
-  }, function (e: any) { toast('백로그에 올리지 못했어요. ' + ((e && e.message) || '')); });
+    toast('백로그에 올렸습니다', '백로그에서 보기', function () { navTab('backlog'); });
+  }, function (e: any) { toast('백로그에 올리지 못했습니다. ' + ((e && e.message) || '')); });
 }
 function itemMenu(m?: any, day?: any, sec?: any, n?: any) {
   var r = scrumOf(m, day), it = parseItems(r && r[sec])[n]; if (!it) return null;
@@ -1057,7 +1057,7 @@ function buildCompose(day?: any) {
       cur ? null : h('button', { type: 'button', class: 'chip', onclick: function () { editDay(null); } }, dow(t) < 5 ? '오늘로 돌아가기' : '다음 영업일로'),
       ctx.slack.mount('head', copyButton('copy-head')))));
   // 내 한 주 — 날을 누르면 그날 것을 고친다
-  ctx.weekEl = h('div', { class: 'wds', role: 'group', 'aria-label': '내 한 주 — 날을 누르면 그날 스크럼을 고칩니다' });
+  ctx.weekEl = h('div', { class: 'wds', role: 'group', 'aria-label': '내 한 주입니다. 날짜를 누르면 그날 스크럼을 고칩니다' });
   ctx.el.appendChild(ctx.weekEl);
 
   // ① 직전 영업일 한 일 — 줄마다 끝냄 표시 · «오늘로» 이어 쓰기
@@ -1697,7 +1697,7 @@ var PH: any = {
   problem: ['아쉬웠거나 막혔던 것', '비난이나 자책 대신 사실과 원인 중심으로 불편했던 지점을 적습니다.', '요구사항 변경을 늦게 공유해 재작업 시간이 길어졌다.'],
   tries: ['다음번에 시도할 액션', 'Problem을 해결할 구체적이고 실행 가능한 행동 1~2가지를 정합니다.', '변경 사항이 생기면 당일 채널에 바로 공유하고 영향 범위를 함께 적는다.']
 };
-var TIPS: any = [['사실 기반', '추상적인 감상보다 구체적인 상황과 결과를 적습니다.'], ['실행 중심', '개선할 점은 «더 열심히 하기»보다 «어떻게 행동을 바꿀지»로 적습니다.'], ['우선순위 제한', '개선 항목은 한 번에 너무 많이 잡지 않고 핵심만 골라 다음 주기에 적용합니다.']];
+var TIPS: any = [['사실 기반', '추상적인 감상보다 구체적인 상황과 결과를 적습니다.'], ['실행 중심', '개선할 점은 \'더 열심히 하기\'보다 \'어떻게 행동을 바꿀지\'로 적습니다.'], ['우선순위 제한', '개선 항목은 한 번에 너무 많이 잡지 않고 핵심만 골라 다음 주기에 적용합니다.']];
 function tipsBox() {
   var box = h('details', { class: 'tips' }, h('summary', null, '작성 팁과 예시'));
   var ul = h('ul');
@@ -2136,8 +2136,8 @@ function retroItemMenu(m: string, key: string, sec: string, n: number): any {
   var own = isMe(m), cur = rkey(), older = key !== cur, out: any[] = [];
   if (own && sec === 'tries' && older) out.push({ label: it.d ? '지킴 취소' : '지켰음 표시', run: function () { toggleRetroItem(m, key, sec, n); } });
   if (own && older && retroEd && retroEd.week === cur) {
-    out.push({ label: '이번 회고 Try로 이어 가기', run: function () { retroEd.eds.tries.append([{ t: it.t, l: 0, c: it.c || (S.prev && S.prev.cycle ? S.prev.cycle.period[0] : null), cf: it.id || null }]); updateTryBtn(retroEd); toast('이번 회고 Try에 넣었습니다.', '되돌리기', retroEd.eds.tries.undo); } });
-    out.push({ label: '이번 회고 Problem에 옮겨 적기', run: function () { retroEd.eds.problem.append([{ t: it.t, l: 0 }]); toast('이번 회고 Problem에 넣었습니다.', '되돌리기', retroEd.eds.problem.undo); } });
+    out.push({ label: '이번 회고 Try로 이어 가기', run: function () { retroEd.eds.tries.append([{ t: it.t, l: 0, c: it.c || (S.prev && S.prev.cycle ? S.prev.cycle.period[0] : null), cf: it.id || null }]); updateTryBtn(retroEd); toast('이번 회고 Try에 추가했습니다.', '되돌리기', retroEd.eds.tries.undo); } });
+    out.push({ label: '이번 회고 Problem에 옮겨 적기', run: function () { retroEd.eds.problem.append([{ t: it.t, l: 0 }]); toast('이번 회고 Problem에 추가했습니다.', '되돌리기', retroEd.eds.problem.undo); } });
   }
   out.push({ label: '글 복사', run: function () { copyText(it.t); } });
   if (sec === 'problem' || sec === 'tries') out.push({ label: '백로그에 올리기', run: function () {
@@ -2370,7 +2370,7 @@ function renderSlack(): void {
     if (pl.skipped.length) notes.push('이미 적힌 ' + pl.skipped.length + '개 날은 그대로 둡니다.');
     if (pl.unknown) notes.push('구성원과 이어지지 않은 슬랙 사람 ' + pl.unknown + '명의 글은 뺐습니다.');
     if (pl.truncated) notes.push('글이 많아 앞부분만 읽었습니다.');
-    if (pl.rows.length) notes.push('끝냄은 다음 영업일 글의 «직전 영업일 한 일» 로 맞춥니다.');
+    if (pl.rows.length) notes.push('끝냄은 다음 영업일 글의 [직전 영업일 한 일]로 맞춥니다.');
     if (notes.length) card.appendChild(h('p', { class: 'slk-note' }, notes.join(' ')));
   }
   var n = pl && !s.busy && !s.err ? pl.rows.length : 0;

@@ -371,7 +371,7 @@ function openKnPropsSettings(foot, gear, k, hidden: string[], onChanged) {
       await saveKnPropsUi(k, { show, hide });
       toast('이 문서의 속성 표시를 저장했습니다');
       onChanged();
-    } catch (e) { toast('저장 실패 — ' + e.message, true); setBusy(false); }
+    } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); setBusy(false); }
   };
   allBtn.onclick = async () => {
     setBusy(true);
@@ -390,7 +390,7 @@ function openKnPropsSettings(foot, gear, k, hidden: string[], onChanged) {
       knViewConfigCache = Promise.resolve(hidden_props);   // 캐시 즉시 갱신(재fetch 없이 반영)
       toast('전체 기본 속성 표시를 저장했습니다');
       onChanged();
-    } catch (e) { toast('저장 실패 — ' + e.message, true); setBusy(false); }
+    } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); setBusy(false); }
   };
   const pop = el('div', { class: 'kn-props-pop' },
     el('div', { class: 'kn-props-pop-head' }, el('span', { text: '속성 표시' }), recBtn),
@@ -413,7 +413,7 @@ function openKnMetaPicker(anchor: HTMLElement, field: string, k: any, save: (f: 
   const opt = (label: string, value: string, on: boolean) => {
     const b = el('button', { class: 'kn-metapop-item' + (on ? ' on' : ''), type: 'button' },
       el('span', { text: label }), on ? el('span', { class: 'kn-metapop-check', 'aria-hidden': 'true', text: '✓' }) : null);
-    b.onclick = async () => { close(); if (!on) { try { await save(field, value); } catch (e) { toast('저장 실패 — ' + e.message, true); } } };
+    b.onclick = async () => { close(); if (!on) { try { await save(field, value); } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); } } };
     return b;
   };
   if (field === 'type') {
@@ -544,7 +544,7 @@ function knLinkRow(e, k, reload, incoming) {
       try {
         await api('/api/ui/knowledge/' + encodeURIComponent(from) + '/link', { method: 'POST', body: JSON.stringify({ to, relation: e.relation, unlink: true }) });
         toast('연결을 해제했습니다'); reload();
-      } catch (err) { toast('해제 실패 — ' + err.message, true); }
+      } catch (err) { toast('연결을 해제하지 못했습니다. ' + err.message, true); }
     };
     row.append(x);
   }
@@ -563,7 +563,7 @@ function knLinksPanel(k, reload) {
     el('span', { class: 'kn-linkdir-head', text: label }),
     el('div', { class: 'kn-linkrows' }, ...arr.map((e) => knLinkRow(e, k, reload, incoming))));
   if (!out.length && !inc.length) {
-    bodyEl.append(el('div', { class: 'kn-cat-empty', text: '아직 연결된 지식이 없어요. ＋지식 연결로 관련된 지식을 이어보세요.' }));
+    bodyEl.append(el('div', { class: 'kn-cat-empty', text: '아직 연결된 지식이 없습니다. ＋지식 연결로 관련된 지식을 이어보세요.' }));
   } else {
     if (out.length) bodyEl.append(dirGroup('이 지식에서 연결한 글  →', out, false));
     if (inc.length) bodyEl.append(dirGroup('←  이 지식을 연결한 글 (백링크)', inc, true));
@@ -607,7 +607,7 @@ function openKnowledgeLinkPicker(k, reload) {
             await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/link',
               { method: 'POST', body: JSON.stringify({ to: e.name, relation: relSel.value }) });
             toast('링크를 추가했습니다'); back.remove(); reload();
-          } catch (err) { toast('실패 — ' + err.message, true); }
+          } catch (err) { toast('실패했습니다. ' + err.message, true); }
         } }, el('div', { class: 'row-title', text: e.title || e.name }), el('div', { class: 'row-meta' }, el('span', { class: 'mono', text: e.name }),
           e.searchable === false ? el('span', { text: ' · 검색 제외' }) : null))));
     } catch (err) { results.replaceChildren(errorNote(err, '검색 실패')); }
@@ -669,7 +669,7 @@ function openProjectChooser(opts) {
           const ok = await opts.onPick(p, relation);
           if (ok === false) { (btn as any).disabled = false; return; }
           picked.add(p.id + ':' + relation); btn.textContent = opts.doneLabel || '연결됨';
-        } catch (e) { (btn as any).disabled = false; toast('실패 — ' + e.message, true); }
+        } catch (e) { (btn as any).disabled = false; toast('실패했습니다. ' + e.message, true); }
       };
       return el('div', { class: 'ps-kn-pick-row' },
         el('div', { class: 'ps-kn-pick-main' },
@@ -695,7 +695,7 @@ function knProjectLinks(knowledgeName) {
     x.onclick = async (ev) => { ev.preventDefault();
       try { await api('/api/ui/v6/projects/' + p.project_id + '/knowledge', { method: 'POST', body: JSON.stringify({ name: knowledgeName, relation: p.relation, unlink: true }) });
         toast('연결을 해제했습니다'); refresh(); }
-      catch (e) { toast('해제 실패 — ' + e.message, true); } };
+      catch (e) { toast('연결을 해제하지 못했습니다. ' + e.message, true); } };
     return el('span', { class: 'kn-chip kn-projchip' }, link, canEdit ? x : null);
   }
   function paint() {
@@ -749,7 +749,7 @@ async function knDelete(name, after?) {
     toast('삭제했습니다 — 휴지통에서 복원할 수 있습니다');
     if (after) after(); else location.hash = '#/knowledge';
   } catch (e) {
-    toast('삭제 실패 — ' + e.message, true);
+    toast('삭제하지 못했습니다. ' + e.message, true);
   }
 }
 
@@ -770,7 +770,7 @@ function openKnowledgeMoveTo(k, reload) {
         toast("'" + label + "'(으)로 이동했습니다");
         back.remove();
         reload();
-      } catch (e) { toast('이동 실패 — ' + e.message, true); }
+      } catch (e) { toast('옮기지 못했습니다. ' + e.message, true); }
     } },
     el('div', { class: 'row-title', text: (parentName ? '📁 ' : '⌂ ') + label }));
   (async () => {
@@ -805,7 +805,7 @@ function knCommentsSection(name: string) {
       const d = await api('/api/ui/knowledge-comments/' + c.id + '/reactions', { method: 'POST', body: JSON.stringify({ emoji }) });
       c.reactions = (d && d.reactions) || [];
       paint();
-    } catch (e) { toast('반응 실패 — ' + e.message, true); }
+    } catch (e) { toast('반응을 남기지 못했습니다. ' + e.message, true); }
   };
 
   // 반응 줄 — 👍 좋아요 + 그 외 이모지 칩 + [☺] 미니 팝오버.
@@ -889,7 +889,7 @@ function knCommentsSection(name: string) {
     head.textContent = '댓글' + (topLevel().length ? ' ' + topLevel().length : '');
     feedBox.replaceChildren();
     const tops = topLevel().slice().sort((a, b) => new Date(a.ts).getTime() - new Date(b.ts).getTime());
-    if (!tops.length) { feedBox.append(el('div', { class: 'kn-cmt-empty', text: '아직 댓글이 없어요.' })); return; }
+    if (!tops.length) { feedBox.append(el('div', { class: 'kn-cmt-empty', text: '아직 댓글이 없습니다.' })); return; }
     for (const c of tops) {
       feedBox.append(card(c, false));
       if (openThreads.has(c.id)) {
@@ -913,7 +913,7 @@ function knCommentsSection(name: string) {
         const d = await api('/api/ui/knowledge/' + encodeURIComponent(name) + '/comments',
           { method: 'POST', body: JSON.stringify({ text }) });
         feed = (d && d.feed) || []; ta.value = ''; grow(); paint();
-      } catch (e) { toast('전송 실패 — ' + e.message, true); }
+      } catch (e) { toast('보내지 못했습니다. ' + e.message, true); }
       send.disabled = false; ta.disabled = false; ta.focus();
     };
     ta.addEventListener('keydown', (e) => {

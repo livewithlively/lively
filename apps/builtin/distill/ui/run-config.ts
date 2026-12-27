@@ -66,7 +66,7 @@ export function runConfig(cur: Partial<RunConfigValue> | null, style: string): R
     const hKey = harnessSel.value;
     const auto = hKey && AUTO_LABEL[hKey] ? autoOf(AUTO_LABEL[hKey]) : '';
     const choices = hKey ? optionsOf(hKey, flag) : [];
-    sel.replaceChildren(el('option', { value: '', text: auto ? `자동 — ${auto}` : '자동' }));
+    sel.replaceChildren(el('option', { value: '', text: auto ? `자동: ${auto}` : '자동' }));
     for (const v of choices) sel.append(el('option', { value: v, text: v }));
     // 고른 제공자가 모르는 값이면 되살리지 않는다 — 그 조합은 실행 시점에 어차피 버려진다.
     sel.value = choices.includes(keep) ? keep : '';
@@ -81,13 +81,13 @@ export function runConfig(cur: Partial<RunConfigValue> | null, style: string): R
     hint.textContent = harnessSel.value
       ? `비워 두면 ${h?.label || harnessSel.value} 의 자동화 기본값으로 돕니다` +
         (AUTO_LABEL[harnessSel.value] ? ` — ${AUTO_LABEL[harnessSel.value].model} · ${AUTO_LABEL[harnessSel.value].effort}.` : '.')
-      : '제공자가 «자동» 이면 쓸 수 있는 AI 계정에 맞춰 고릅니다. 모델·추론강도도 그 AI 의 자동화 기본값으로 정해집니다.';
+      : '제공자가 [자동]이면 쓸 수 있는 AI 계정에 맞춰 고릅니다. 모델과 추론 강도도 그 AI의 자동화 기본값으로 정해집니다.';
   };
 
   // 제공자 칸 — 카탈로그가 오기 전에도 현재 값은 서 있어야 한다(비동기 사이에 사람이 저장할 수 있다).
   const fillHarness = (): void => {
     const keep = harnessSel.value || want.harness;
-    harnessSel.replaceChildren(el('option', { value: '', text: '자동 — 로그인한 AI 중에서' }));
+    harnessSel.replaceChildren(el('option', { value: '', text: '자동. 로그인한 AI 중에서 고릅니다' }));
     for (const h of cat) harnessSel.append(el('option', { value: h.key, text: `${h.provider?.label || h.key} (${h.label || h.key})` }));
     // 카탈로그에 없는 값(예: 이 배포가 모르는 하네스)이라도 저장된 설정은 보여 준다 — 조용히 «자동» 으로
     //  바꿔 버리면 사람이 설정을 잃고도 모른다.

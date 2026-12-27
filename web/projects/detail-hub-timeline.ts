@@ -50,7 +50,7 @@ export const fillTimeline: Fill = (ctx, f, body, foot, sub) => {
     const lastTxt = last ? '마지막 ' + relTime(new Date(actWhen(last)).toISOString()) : '';
     sub.textContent = lastTxt;
     if (!sorted.length) {
-      body.append(emptyNote('아직 이 프로젝트의 작업 기록이 없습니다 — 세션이 일을 마치면 누가 무엇을 했는지 여기에 쌓입니다.'));
+      body.append(emptyNote('아직 이 프로젝트의 작업 기록이 없습니다. 세션이 일을 마치면 누가 무엇을 했는지 여기에 기록됩니다.'));
       foot.append(footText('이 프로젝트와 태스크의 작업'));
       if (!modal) foot.append(btn('전체 보기', 'btn-ghost', open));
       return;
@@ -94,7 +94,7 @@ export const fillTimeline: Fill = (ctx, f, body, foot, sub) => {
         //  얼굴이 앞에 서면 종류 점이 설 자리가 없다 — 작은 글 앞에 점을 세운다.
         put(el('span', { class: 'pjh-wk-k' }, wo.face ? el('i', { class: 'pjh-ev-dot sm ' + String(a.type || ''), 'aria-hidden': 'true' }) : null, sp.kind || ty || '작업'));
         if (task) {
-          const chip = el('button', { class: 'pjh-tb', type: 'button', title: '태스크: ' + task.name + ' — 누르면 태스크 열기' }, hubIcon('tasks', 11), el('span', { text: task.name }));
+          const chip = el('button', { class: 'pjh-tb', type: 'button', title: '태스크: ' + task.name + '. 누르면 태스크를 엽니다' }, hubIcon('tasks', 11), el('span', { text: task.name }));
           chip.onclick = (e) => { e.stopPropagation(); openTask(task); };
           put(chip);
         }
@@ -122,7 +122,7 @@ export const fillTimeline: Fill = (ctx, f, body, foot, sub) => {
           el('span', { class: 'pjh-bd-faces' }, ...c.ids.slice(0, 3).map((id) => personFace(id, 'pjv-ava', memberName(id)))),
           el('span', { class: 'pjh-bd-pn', text: '그 밖 ' + c.ids.length + '명' }), when ? el('small', { text: when }) : null) as HTMLElement;
       }
-      return el('div', { class: 'pjh-bd-p', title: memberName(c.key) + (when ? ' — 마지막 작업 ' + when : '') },
+      return el('div', { class: 'pjh-bd-p', title: memberName(c.key) + (when ? ' · 마지막 작업 ' + when : '') },
         personFace(c.key, 'pjv-ava', memberName(c.key)), el('span', { class: 'pjh-bd-pn', text: memberName(c.key) }), when ? el('small', { text: when }) : null) as HTMLElement;
     };
 
@@ -270,13 +270,13 @@ export const fillTimeline: Fill = (ctx, f, body, foot, sub) => {
     //  판의 폭 — 모달 안쪽 폭에서 옆 칸과 사이를 뺀 것(옆 칸 폭은 CSS 와 같은 셈: clamp(320, 36%, 440)).
     const inner = Math.min(1320, Math.round(window.innerWidth * 0.96)) - 48;
     const sideW = Math.max(320, Math.min(440, Math.round(inner * 0.36)));
-    const main = !items.length ? el('div', { class: 'pjh-stat', text: '이 조건에 맞는 작업이 없습니다 — 거르기를 풀어 보세요.' })
+    const main = !items.length ? el('div', { class: 'pjh-stat', text: '이 조건에 맞는 작업이 없습니다. 필터를 해제해 보세요.' })
       : view === 'feed' ? feed(items, pickInPlace(wrap, side))
         : board(items, boardMaxCols(inner - sideW - 22), pickInPlace(wrap, side));
     wrap.append(el('div', { class: 'pjh-mmain' }, main), side);
     body.append(toolsRow, wrap);
     paintSide(side, sel);
     foot.append(footText(phone ? (filtered ? '거른 작업 ' + items.length + '건 / 전체 ' + sorted.length + '건' : '작업 ' + sorted.length + '건')
-      : (filtered ? '거른 작업 ' + items.length + '건 / 전체 ' + sorted.length + '건' : '작업 ' + sorted.length + '건') + ' · 이 프로젝트와 그 태스크의 작업 — 줄을 누르면 오른쪽에 속이 섭니다'));
+      : (filtered ? '거른 작업 ' + items.length + '건 / 전체 ' + sorted.length + '건' : '작업 ' + sorted.length + '건') + ' · 이 프로젝트와 그 태스크의 작업입니다. 줄을 누르면 오른쪽에 내용이 열립니다'));
   });
 };

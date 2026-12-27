@@ -337,9 +337,9 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     fold('a', '치운 분류', archived);
     return el('div', { class: 'v2-tx-lane-r' },
       full.length ? el('div', { class: 'v2-tx-rgrid', style: `grid-template-columns:repeat(${cols},minmax(0,1fr))` }, ...colEls)
-        : el('p', { class: 'v2-tx-note v2-tx-lane-none', text: '지식이나 프로젝트가 붙은 분류가 아직 없습니다.' }),
+        : el('p', { class: 'v2-tx-note v2-tx-lane-none', text: '지식이나 프로젝트가 들어 있는 분류가 아직 없습니다.' }),
       full.length > cap ? el('button', { class: 'v2-tx-moreln', type: 'button',
-        onclick: () => { if (open) map.open.delete(key); else map.open.add(key); repaint(); } }, open ? '접기' : `${full.length - cap}개 더 보기 ›`) : null,
+        onclick: () => { if (open) map.open.delete(key); else map.open.add(key); repaint(); } }, open ? '접기' : `${full.length - cap}개 더 보기`) : null,
       chips.length ? el('div', { class: 'v2-tx-extras' }, ...chips) : null);
   };
 
@@ -406,7 +406,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     const nameIn = el('input', { id: 'txd-nm', type: 'text', maxlength: '200', value: c ? c.name : '', placeholder: '분류 이름' }) as HTMLInputElement;
     const keyIn = isNew ? el('input', { id: 'txd-key', type: 'text', maxlength: '64', placeholder: '비우면 자동(소문자 영문 · 숫자 · -)' }) as HTMLInputElement : null;
     const grpSel = el('select', { id: 'txd-gp' },
-      ...(groupsSorted.some((g) => g.key === groupKey) ? [] : [el('option', { value: '', text: '— 묶음 없음 —' })]),
+      ...(groupsSorted.some((g) => g.key === groupKey) ? [] : [el('option', { value: '', text: '묶음 없음' })]),
       ...groupsSorted.map((g) => el('option', { value: g.key, text: g.name }))) as HTMLSelectElement;
     grpSel.value = groupsSorted.some((g) => g.key === groupKey) ? groupKey : '';
     const shouldIn = el('textarea', { id: 'txd-sh', rows: '6', maxlength: '8000', placeholder: '이 분류가 무엇을 담고, 무엇은 옆 분류로 가는지' }) as HTMLTextAreaElement;
@@ -443,7 +443,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
         if (cid && (picked.length !== linked.size || picked.some((r) => !linked.has(r)))) await post('/api/ui/categories/' + cid + '/repos', { repos: picked });
         if (side?.canPolicy && reviewIn.checked !== !!rule) {
           if (reviewIn.checked) await post('/api/ui/org/ingest-policy', { match_category: ckey, match_actor_kind: 'ai', action: 'confirm', action_update: 'auto', enabled: true,
-            note: '분류 편집 — 이 분류는 AI 가 만든 지식을 사람이 확인한 뒤 반영' });
+            note: '분류 편집. 이 분류는 AI가 만든 지식을 사람이 확인한 뒤 반영합니다' });
           else if (rule) await post('/api/ui/org/ingest-policy/remove', { id: Number(rule.id) });
           loadSide(true, repaint);
         }
@@ -533,7 +533,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
        el('span', { class: 'sp' }), modeBtn, newBtn]),
     el('div', { class: 'v2-tx-body' },
       !d.cats.length ? el('div', { class: 'v2-tx-empty' },
-        el('b', { text: '아직 분류가 없어요' }),
+        el('b', { text: '아직 분류가 없습니다' }),
         el('p', { text: '분류는 지식과 프로젝트가 붙는 칸입니다. 분류마다 정의를 적어 두면 자료를 증류할 때 그 기준으로 지식을 나눕니다.' })) : null,
       edit ? el('p', { class: 'v2-tx-edit-hint', text: '구조 편집 중 · 묶음 이름과 뜻은 왼쪽 칸에서 바로 고치고, 분류는 끌어서 다른 묶음에 놓거나 눌러서 설정을 엽니다.' }) : null,
       el('div', { class: 'v2-tx-lanes' }, ...laneEls),
@@ -576,7 +576,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
   const c = d.cats.find((x) => catId(x) === id);
   if (!c) {
     replaceKids(host, el('div', { class: 'v2-tx' }, ...head([...rootCrumbs(), { t: '찾을 수 없음' }], '', []),
-      el('div', { class: 'v2-tx-empty' }, el('b', { text: '이 분류를 찾지 못했어요' }),
+      el('div', { class: 'v2-tx-empty' }, el('b', { text: '이 분류를 찾지 못했습니다' }),
         el('p', { text: '지워졌거나 주소가 바뀌었습니다.' }), el('a', { class: 'btn-text', href: '#/taxonomy', text: '전체 지도로' }))));
     return;
   }
@@ -609,7 +609,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
       const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
       showCtxMenu(r.right - 220, r.bottom + 4, [
         archived
-          ? { label: '되살리기', hint: '분류 후보에 다시 넣습니다', run: () => void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ state: 'active' }) }), '되살렸습니다') }
+          ? { label: '되살리기', hint: '분류 후보에 다시 추가합니다', run: () => void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ state: 'active' }) }), '되살렸습니다') }
           : { label: '치우기', hint: '분류 후보에서 뺍니다', run: () => void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ state: 'deprecated' }) }), '치웠습니다. 분류 후보에서 빠집니다') },
         { sep: true, label: '' },
         deletable
@@ -636,7 +636,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
       should ? el('button', { class: 'lnk', type: 'button', text: dOpen ? '접기' : '펼치기', onclick: () => { if (dOpen) defOpen.delete(id); else defOpen.add(id); repaint(); } }) : null),
     //  여백은 바깥 칸이, 세 줄 자르기는 안쪽 글이 맡는다(한 칸이 둘 다 하면 넷째 줄이 여백 자리에 반쯤 보인다).
     should ? el('div', { class: 'txt' }, el('p', { class: dOpen ? '' : 'clamp', text: should }))
-      : el('div', { class: 'txt none' }, el('p', { text: '정의가 없어요. 자료를 증류할 때 이 분류로 보낼 기준이 없습니다.' })));
+      : el('div', { class: 'txt none' }, el('p', { text: '정의가 없습니다. 자료를 증류할 때 이 분류로 보낼 기준이 없습니다.' })));
 
   // 연결 그림
   const tcs = kn && kn.rows ? typeCounts(kn.rows) : null;
@@ -651,13 +651,13 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
       el('a', { class: 'lnk', href: '#/knowledge?category=' + id, text: '위키에서 모두 보기' })),
     ...(!kn || kn.rows === null ? [el('p', { class: 'v2-tx-note', text: '불러오는 중…' })]
       : kn.err ? [el('p', { class: 'v2-tx-note', text: '지식을 불러오지 못했습니다. ' + kn.err })]
-      : !kn.rows.length ? [el('p', { class: 'v2-tx-note', text: '이 분류에 붙은 지식이 없어요.' })]
+      : !kn.rows.length ? [el('p', { class: 'v2-tx-note', text: '이 분류에 들어 있는 지식이 없습니다.' })]
       : kn.rows.slice(0, 8).map((k) => el('a', { class: 'v2-tx-krow', href: '#/k/' + encodeURIComponent(k.name) },
           el('span', { class: 't', text: k.title || k.name }),
           el('span', { class: 'm', text: `${DOC_TYPE[String(k.type || '')] || String(k.type || '')} · ${k.updated_at ? relTime(k.updated_at) : ''}` })))));
   const pList = el('section', { class: 'v2-tx-list' },
     el('div', { class: 'v2-tx-sech' }, el('b', { text: '프로젝트' }), el('span', { class: 'c', text: `목록 ${n.lists} · 프로젝트 ${fmt(n.projects)}` })),
-    ...(!myLists.length ? [el('p', { class: 'v2-tx-note', text: '이 분류를 단 프로젝트 목록이 없어요. 프로젝트 탭에서 목록의 분류를 정하면 여기 섭니다.' })]
+    ...(!myLists.length ? [el('p', { class: 'v2-tx-note', text: '이 분류를 단 프로젝트 목록이 없습니다. 프로젝트 탭에서 목록의 분류를 정하면 여기에 표시됩니다.' })]
       : myLists.map((l) => {
         const ps = listProjs(Number(l.id));
         return el('div', { class: 'v2-tx-lcard' },

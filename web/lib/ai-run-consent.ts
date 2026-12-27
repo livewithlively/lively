@@ -22,7 +22,7 @@ export interface AiAccountSnapshot {
 
 const LEAD = '이 앱이 AI에게 일을 시킬 수 있어요.';
 const TAIL = '실행 기록은 이 앱의 AI 실행 목록에 남아요.';
-const MINE_ONLY = '내가 이 앱에 물은 요청만 내 이름으로 돌아요';
+const MINE_ONLY = '내가 이 앱에 부탁한 일만 내 이름으로 실행돼요';
 
 function isAccount(v: unknown): v is AiRunAccount {
   if (!v || typeof v !== 'object') return false;
@@ -60,13 +60,13 @@ function sentence(k: Kind, member: string): string {
   switch (k) {
     case 'order': return `내가 부탁한 일은 ${ORDER}`;
     case 'order_key': return '내가 부탁한 일은 내 Claude 구독부터 쓰고, 없거나 한도가 차면 워크스페이스 계정과 API 키를 차례로 써요. 짧은 호출은 API 키를 먼저 써요.';
-    case 'api_key': return '워크스페이스 API 키로 돌아요(워크스페이스가 비용을 내요). 내 Claude 구독은 쓰지 않아요.';
+    case 'api_key': return '워크스페이스 API 키로 실행돼요(워크스페이스가 비용을 내요). 내 Claude 구독은 쓰지 않아요.';
     case 'api_key_missing': return `이 앱의 실행 계정은 워크스페이스 API 키인데 등록된 키가 없어요. 관리자가 키를 등록할 때까지 ${ORDER}`;
-    case 'mine': return `내 Claude 구독으로 돌아요(${MINE_ONLY}).`;
-    case 'mine_seat': return '내 Claude 구독으로 돌아요. 이 구독은 워크스페이스 공용 계정으로 지정돼 있어 구성원 누구의 요청이든 이 구독으로 돌아요.';
-    case 'seat': return `워크스페이스 공용 계정(${member})의 Claude 구독으로 돌아요. 내 Claude 구독은 쓰지 않아요.`;
-    case 'seat_off': return `공용 계정 지정이 아직 켜지지 않아, ${member}님 본인이나 그분 세션에 초대받은 사람이 부탁한 일만 ${member}님의 Claude 구독으로 돌아요. 그 밖에 내가 부탁한 일은 ${ORDER}`;
-    case 'other': return `${member}님 본인이나 그분 세션에 초대받은 사람이 부탁한 일은 ${member}님의 Claude 구독으로 돌아요. 그 밖에 내가 부탁한 일은 ${ORDER}`;
+    case 'mine': return `내 Claude 구독으로 실행돼요(${MINE_ONLY}).`;
+    case 'mine_seat': return '내 Claude 구독으로 실행돼요. 이 구독은 워크스페이스 공용 계정으로 지정되어 있어 구성원 누구의 부탁이든 이 구독으로 실행돼요.';
+    case 'seat': return `워크스페이스 공용 계정(${member})의 Claude 구독으로 실행돼요. 내 Claude 구독은 쓰지 않아요.`;
+    case 'seat_off': return `공용 계정 지정이 아직 켜지지 않아, ${member}님 본인이나 그분 세션에 초대받은 사람이 부탁한 일만 ${member}님의 Claude 구독으로 실행돼요. 그 밖에 내가 부탁한 일은 ${ORDER}`;
+    case 'other': return `${member}님 본인이나 그분 세션에 초대받은 사람이 부탁한 일은 ${member}님의 Claude 구독으로 실행돼요. 그 밖에 내가 부탁한 일은 ${ORDER}`;
   }
 }
 
@@ -103,5 +103,5 @@ export function aiRunConsentText(snap: AiAccountSnapshot | null | undefined, app
   }
   const list = [...seen.values()];
   if (list.length === 1) return `${LEAD} ${sentence(list[0]!.k, list[0]!.member)} ${TAIL}`;
-  return `${LEAD} 작업마다 실행 계정이 달라요 — ${list.map((x) => label(x.k, x.member)).join(' · ')}. ${TAIL}`;
+  return `${LEAD} 작업마다 실행 계정이 달라요. ${list.map((x) => label(x.k, x.member)).join(' · ')}. ${TAIL}`;
 }

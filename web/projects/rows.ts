@@ -257,7 +257,7 @@ async function pjvSetProjStatus(id, status, reload) {
       : status === 'todo' ? '할 일로 옮겼습니다'
       : '진행 중으로 옮겼습니다');
     pjvReloadKeepScroll(reload);  // 상태 아이콘 변경 후 위로 튀지 않게 스크롤 보존(#358)
-  } catch (e) { toast('실패 — ' + e.message, true); }
+  } catch (e) { toast('실패했습니다. ' + e.message, true); }
 }
 
 // 상태 동그라미(클릭→상태 메뉴) — 태스크 pjvStatusControl 과 같은 결. 소속 리스트가 커스텀 상태면 그 상태들을 제시(#475).
@@ -316,7 +316,7 @@ function pjvProjTeamControl(currentMembers, applyIds, lead?: string, proj?: any)
     if (lead) {
       const stack = projPeopleStack({ ...(proj || {}), created_by: lead, members: members.map((m) => ({ member_id: m.id, display_name: m.name })) }, { max: 3, size: 's' });
       btn.replaceChildren(...(stack ? [stack] : []));
-      btn.title = '리드와 함께하는 사람 — 눌러서 함께할 사람을 넣고 뺍니다';
+      btn.title = '리드와 함께하는 사람. 눌러서 추가하거나 뺍니다';
     } else if (members.length) {
       const faces = el('span', { class: 'pjv-asg-faces' });
       for (const m of members.slice(0, 3)) faces.append(personFace(m.id, 'pjv-ava', m.name));
@@ -343,7 +343,7 @@ function pjvProjTeamControl(currentMembers, applyIds, lead?: string, proj?: any)
       const selIds = new Set(members.map((m) => m.id));
       const q = search.value.trim().toLowerCase();
       const cand = all.filter((m) => !q || (m.display_name || m.id).toLowerCase().includes(q));
-      if (!cand.length) { listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: q ? '일치하는 사람이 없어요.' : '구성원이 없습니다.' })); return; }
+      if (!cand.length) { listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: q ? '일치하는 사람이 없습니다.' : '구성원이 없습니다.' })); return; }
       listBox.replaceChildren(...cand.map((m) => {
         const on = selIds.has(m.id);
         const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
@@ -354,7 +354,7 @@ function pjvProjTeamControl(currentMembers, applyIds, lead?: string, proj?: any)
         return item;
       }));
     }
-    pjvMemberDirectory().then((dir) => { all = dir; rebuild(); }).catch(() => listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '구성원을 불러오지 못했어요.' })));
+    pjvMemberDirectory().then((dir) => { all = dir; rebuild(); }).catch(() => listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '구성원을 불러오지 못했습니다.' })));
     search.addEventListener('input', rebuild);
     setTimeout(() => search.focus(), 0);
   };
@@ -363,7 +363,7 @@ function pjvProjTeamControl(currentMembers, applyIds, lead?: string, proj?: any)
 }
 async function projPatch(id, patch, reload) {
   try { await api('/api/ui/v6/projects/' + id, { method: 'POST', body: JSON.stringify(patch) }); pjvReloadKeepScroll(reload); }
-  catch (e) { toast('수정 실패 — ' + e.message, true); }
+  catch (e) { toast('수정하지 못했습니다. ' + e.message, true); }
 }
 // 행 끝 ⋯ 메뉴 — 이름 변경 · 상태 토글 · 삭제(작성자만, 서버 403 재검증).
 function pjvProjMore(p, reload, canDelete) {
@@ -388,7 +388,7 @@ function pjvProjRename(anchor, p, reload) {
     e.preventDefault(); const v = input.value.trim(); close();
     if (v && v !== p.name) {
       try { await api('/api/ui/v6/projects/' + p.id, { method: 'POST', body: JSON.stringify({ name: v }) }); reload(); }
-      catch (err) { toast('수정 실패 — ' + err.message, true); }
+      catch (err) { toast('수정하지 못했습니다. ' + err.message, true); }
     }
   };
   setTimeout(() => { input.focus(); input.select(); }, 0);
@@ -405,7 +405,7 @@ function pjvProjSessionCell(p, reload) {
   const nSess = Number(p.my_session_count || 0);
   const active = nSess > 0;
   const btn = el('button', { class: 'pjv-cell-btn' + (active ? ' pjv-sess-active' : ' empty'), type: 'button',
-    title: active ? ('내 세션 ' + nSess + '개 — 클릭해 입장/추가') : '내 세션 없음 — 클릭해 만들기' },
+    title: active ? ('내 세션 ' + nSess + '개. 눌러서 입장하거나 추가합니다') : '내 세션이 없습니다. 눌러서 만드세요' },
     el('span', { class: 'pjv-sess-ico-wrap' }, pjvIcon('session'), active ? el('span', { class: 'pjv-sess-dot', 'aria-hidden': 'true' }) : null));
   // 그 자리에서 바로 '새 터미널 세션' 폼을 띄운다 — 프로젝트 안으로 들어가지 않음. 이름은 프로젝트명으로 프리필.
   const openCreate = () => openProjectSessionForm(p.id, reload, '/api/ui/v6/projects/', p.name, p.repos);
@@ -443,7 +443,7 @@ function pjvProjSessionCell(p, reload) {
         }
         menu.append(addItem);
       })
-      .catch((err) => { menu.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '불러오기 실패 — ' + err.message })); });
+      .catch((err) => { menu.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '불러오지 못했습니다. ' + err.message })); });
   };
   return btn;
 }
@@ -505,7 +505,7 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
   // 프로젝트 태그 칩(클릭업식) — task_tag_link 를 project.id 로 사용. 칩 호버 시 × 로 제거(pjvRowTagsEl). 최대 2 + "+N".
   const ptagsEl = pjvRowTagsEl(p, reload);
   // 하위 태스크 아이콘(이름 옆 배지) — 클릭하면 캐럿과 동일하게 펼침/접힘(클릭업식). canExpand 일 때만 표시·클릭.
-  const subcountEl = canExpand ? el('span', { class: 'pjv-trow-subcount pjv-subcount-ico clickable', role: 'button', tabindex: '0', title: nTasks + '개 태스크 — 클릭하여 펼치기' },
+  const subcountEl = canExpand ? el('span', { class: 'pjv-trow-subcount pjv-subcount-ico clickable', role: 'button', tabindex: '0', title: nTasks + '개의 태스크 펼치기' },
     pjvSubtaskIcon(), el('span', { text: String(nTasks) })) : null;
   //  #5522 초안 표시 — 묶지 않는 표 · 상태 아닌 묶음에서도 초안이 한눈에 갈리게. 「초안」 묶음 안에서는 머리가 이미 말하므로 숨긴다(CSS).
   const draftTag = pjvIsDraft(p) ? el('span', { class: 'pj-draft-tag', title: draftTipFor(p), text: DRAFT_LABEL }) : null;
@@ -563,7 +563,7 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
         if (!tasks.length) subBox.append(el('div', { class: 'pjv-proj-subnote', text: pjvMeMode.tasks && all.length ? '내가 담당인 태스크가 없습니다.' : '태스크가 없습니다.' }));
         else for (const t of tasks) subBox.append(pjvProjTaskRow(p.id, t, d.members, localReload, 1, fields));
         loaded = true;
-      } catch (e) { subBox.replaceChildren(el('div', { class: 'pjv-proj-subnote', text: '태스크를 불러오지 못했습니다 — ' + e.message })); }
+      } catch (e) { subBox.replaceChildren(el('div', { class: 'pjv-proj-subnote', text: '태스크를 불러오지 못했습니다. ' + e.message })); }
       loading = false;
     };
     const setOpen = (o) => {
@@ -596,7 +596,7 @@ function pjvProjTaskRow(projectId, t, members, reload, depth, boardFields) {
     : el('span', { class: 'pjv-trow-caret empty', 'aria-hidden': 'true' });
 
   const tagsEl = pjvRowTagsEl(t, reload);
-  const subcountEl = subs.length ? el('span', { class: 'pjv-trow-subcount pjv-subcount-ico clickable', role: 'button', tabindex: '0', title: subs.length + '개 하위 — 클릭하여 펼치기' },
+  const subcountEl = subs.length ? el('span', { class: 'pjv-trow-subcount pjv-subcount-ico clickable', role: 'button', tabindex: '0', title: subs.length + '개의 하위 태스크 펼치기' },
     pjvSubtaskIcon(), el('span', { text: String(subs.length) })) : null;
   const titleCell = el('div', { class: 'pjv-trow-title-cell' },
     pjvRowGrip('task', t, { reload }), // 좌측 드래그 핸들(#366) — 잡고 끌어 순서 변경
@@ -761,7 +761,7 @@ function pjvProjAddRow(statusKey, reload, body, countEl, fields, select, canDele
     const old = row.querySelector('.pjv-trow-title-cell');
     if (old) old.replaceWith(buildTitleCell());
     input.placeholder = indentParent
-      ? ('“' + (indentParent.name || '위 프로젝트') + '” 의 태스크 — 이름 입력 후 Enter (Shift+Tab 해제)')
+      ? ('“' + (indentParent.name || '위 프로젝트') + '”의 태스크. 이름을 적고 Enter (Shift+Tab으로 해제)')
       : '프로젝트 이름 입력 후 Enter (Esc 취소)';
     input.focus();
   };
@@ -804,7 +804,7 @@ function pjvProjAddRow(statusKey, reload, body, countEl, fields, select, canDele
       if (taskCtx && taskCtx.invalidate) taskCtx.invalidate(indentParent.id);
       toast('“' + (indentParent.name || '위 프로젝트') + '” 에 태스크를 추가했습니다');
       pjvReloadKeepScroll(reload);
-    } catch (err) { toast('태스크 추가 실패 — ' + err.message, true); input.disabled = false; busyTask = false; input.focus(); }   // focus 는 실패 후 blur 자동커밋 재진입을 막는다(아래 commit 의 catch 주석)
+    } catch (err) { toast('태스크를 추가하지 못했습니다. ' + err.message, true); input.disabled = false; busyTask = false; input.focus(); }   // focus 는 실패 후 blur 자동커밋 재진입을 막는다(아래 commit 의 catch 주석)
   };
   // Enter / 바깥클릭(blur) → **설정 팝업 없이 바로 생성**(#1067). 프리필(이름 + 그룹 상태 + 인라인 드래프트[팀원·마감·우선순위])
   //  대로 만들고, 태스크 추가행(pjvAddRow)과 똑같이 새 행을 그 자리에 끼운 뒤 입력을 열어 둬(keepOpen) 다음 프로젝트를
@@ -842,7 +842,7 @@ function pjvProjAddRow(statusKey, reload, body, countEl, fields, select, canDele
           name, members: memberIds.length ? memberIds : undefined,
           list_id: listId != null ? listId : undefined,
         }) }).then((d) => (d && d.project) || d);
-        if (!np || !np.id) throw new Error('생성 응답에 프로젝트가 없어요');
+        if (!np || !np.id) throw new Error('생성 응답에 프로젝트가 없습니다');
         if (statusDef || nativeStatus !== 'in_progress') {
           await api('/api/ui/v6/projects/' + np.id + '/status', { method: 'POST', body: JSON.stringify({ status: nativeStatus, status_raw: statusDef ? statusDef.key : null }) }).catch(() => {});
         }
@@ -859,7 +859,7 @@ function pjvProjAddRow(statusKey, reload, body, countEl, fields, select, canDele
       } catch (err: any) {
         pending.remove();
         if (countEl) countEl.textContent = String(Math.max(0, (parseInt(countEl.textContent, 10) || 1) - 1));
-        toast('프로젝트 생성 실패 — ' + (err.message || err), true);
+        toast('프로젝트를 만들지 못했습니다. ' + (err.message || err), true);
         // 친 이름을 잃지 않게 되돌린다 — 입력칸이 비어 있을 때만(그 사이 다음 이름을 치고 있으면 건드리지 않는다).
         if (!input.value.trim()) { if (!row.classList.contains('editing')) expand(); input.value = name; input.focus(); }
       }

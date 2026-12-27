@@ -67,7 +67,7 @@ function renderProjectDemo(view) {
   const head = el('div', { class: 'page-head' }, backLink);
   const titleEl = el('h1', { class: 'proj-detail-title', text: P.name });
   const settingsBtn = el('button', { class: 'btn btn-sm btn-ghost', text: '⚙ 프로젝트 세부 설정',
-    onclick: () => toast('둘러보기 예시라 여기선 생략돼요 — 실제 프로젝트에서 열 수 있어요.') });
+    onclick: () => toast('둘러보기 예시라서 열 수 없습니다. 실제 프로젝트에서는 열 수 있습니다.') });
   head.append(el('div', { class: 'proj-detail-titlebar' },
     el('div', { class: 'proj-detail-titlebox' }, titleEl),
     el('div', { class: 'proj-detail-actions' }, settingsBtn)));
@@ -300,7 +300,7 @@ async function renderProjectV2Detail(view, idStr) {
           //  프레임 밖(단독 페이지)이면 parent === window 라 아무 데도 안 간다 — 해가 없다.
           try { window.parent?.postMessage({ type: 'lively:project-renamed', id: Number(id), name: nv }, location.origin); } catch (_) { /* 부모가 닫혔다 */ }
         }
-        catch (e) { toast('이름 수정 실패 — ' + e.message, true); }
+        catch (e) { toast('이름을 바꾸지 못했습니다. ' + e.message, true); }
       }
     };
     // 한글(IME) 조합 중 Enter 는 조합 확정용 — 조합이 끝난 진짜 Enter 에서만 저장(#293 패턴). Enter=저장(줄바꿈 X), Esc=취소.

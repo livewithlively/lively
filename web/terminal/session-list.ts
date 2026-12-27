@@ -118,7 +118,7 @@ function buildSessProjFilter(opts: {
     if (view === 'recent') {
       // 최신순 — 폴더·리스트를 무시한 평면 목록. 어느 리스트인지는 회색 메타로.
       const flat = rows.filter(hit).sort((a, b) => tsOf(b) - tsOf(a));
-      if (!flat.length) nodes.push(el('div', { class: 'tsess-projfilter-none', text: '일치하는 프로젝트가 없어요' }));
+      if (!flat.length) nodes.push(el('div', { class: 'tsess-projfilter-none', text: '일치하는 프로젝트가 없습니다' }));
       for (const p of flat) nodes.push(projBtn(p, 0, (listById.get(String(p.list_id)) || {}).name || ''));
       listBox.replaceChildren(...nodes);
       return;
@@ -157,7 +157,7 @@ function buildSessProjFilter(opts: {
     walk(tree, 0);
     const orphans = orphanProjects.filter(hit).sort((a, b) => tsOf(b) - tsOf(a));
     for (const p of orphans) { nodes.push(projBtn(p, 0)); shown++; }
-    if (!shown) nodes.push(el('div', { class: 'tsess-projfilter-none', text: ql ? '일치하는 프로젝트가 없어요' : '고를 프로젝트가 없어요' }));
+    if (!shown) nodes.push(el('div', { class: 'tsess-projfilter-none', text: ql ? '일치하는 프로젝트가 없습니다' : '고를 프로젝트가 없습니다' }));
     listBox.replaceChildren(...nodes);
   };
 
@@ -233,7 +233,7 @@ function tsessRow(s, ctx) {
       if (r && r.already) { doOpen(); toast('세션이 이미 살아있어 그대로 엽니다'); reRender(); return; }
       const ns = r && r.session;
       if (ns && ns.id) window.open(termUrl(ns.id, ns.label || s.label, ns.node && ns.node.id), '_blank');
-      toast('열었어요 — 새 터미널에서 대화를 이어받아요(정확한 대화를 못 찾으면 목록에서 고르세요).'); reRender();
+      toast('열었습니다. 새 터미널에서 대화를 이어서 합니다(정확한 대화를 못 찾으면 목록에서 고르세요).'); reRender();
     } catch (e: any) {
       btn.disabled = false; btn.textContent = keep;
       //  #3870 — 서버가 «모름이라 멈췄다(force 로 풀린다)» 고 하면 그 선택지를 여기서 준다(종전엔 «화면의
@@ -242,7 +242,7 @@ function tsessRow(s, ctx) {
         if (await confirmForceRestore({ name: s.label })) await doRestore(btn, true);
         return;
       }
-      toast('열지 못했어요 — ' + (e && e.message || e), true);
+      toast('열지 못했습니다. ' + (e && e.message || e), true);
     }
   };
   const doEnd = async () => {
@@ -253,8 +253,8 @@ function tsessRow(s, ctx) {
       ? await confirmSessionTrash({ title: '「' + nm + '」' + eulReul(nm) + ' 휴지통으로 보낼까요?' })
       : await tsessConfirmEnd('‘' + nm + '’ 세션을 종료할까요?', [], [s]);
     if (!ok) return;
-    try { const how = await retireSession(s); toast(how === 'trashed' ? '휴지통으로 보냈어요 — 휴지통에서 되돌릴 수 있어요' : await endedToast(1, [s])); reRender(); }
-    catch (e) { toast('실패 — ' + e.message, true); }
+    try { const how = await retireSession(s); toast(how === 'trashed' ? '휴지통으로 보냈습니다. 휴지통에서 되돌릴 수 있습니다' : await endedToast(1, [s])); reRender(); }
+    catch (e) { toast('실패했습니다. ' + e.message, true); }
   };
 
   // ── 제목 셀: [체크] 상태점 · 이름 · 지금 하는 일 · 사실 칩 · (hover) 액션 ──
@@ -283,7 +283,7 @@ function tsessRow(s, ctx) {
     check.checked = sel.ids.has(s.id);
   }
   const titleCell = el('div', { class: 'pjv-trow-title-cell' },
-    check ? el('label', { class: 'tsess-checkwrap', title: '선택 — 누른 채 위아래로 끌면 여러 개가 한 번에 선택돼요 (Shift+클릭도 범위 선택)' }, check) : el('span', { class: 'pjv-row-check-spacer', 'aria-hidden': 'true' }),
+    check ? el('label', { class: 'tsess-checkwrap', title: '선택. 누른 채 위아래로 끌면 여러 개가 한 번에 선택됩니다 (Shift+클릭도 범위 선택)' }, check) : el('span', { class: 'pjv-row-check-spacer', 'aria-hidden': 'true' }),
     lead, title, work, ...chips, acts);
   // 제목 셀 전체가 클릭 영역(프로젝트 행과 동일) — 컨트롤은 제외.
   titleCell.addEventListener('click', (e) => {
@@ -313,7 +313,7 @@ function tsessRow(s, ctx) {
   // ── 마지막 칸: [열기 / 이어서 열기 / 다시 열기] + ⋯ ──
   const addCell = el('div', { class: 'pjv-tcell pjv-tcell-add tsess-actcell' });
   if (s.restorable && !s.owned) {
-    addCell.append(el('span', { class: 'tsess-muted', title: '이 세션을 만든 사람만 다시 열 수 있어요', text: '소유자만' }));
+    addCell.append(el('span', { class: 'tsess-muted', title: '이 세션을 만든 사람만 다시 열 수 있습니다', text: '소유자만' }));
   } else if (s.restorable) {
     const rb = el('button', { class: 'btn btn-ghost btn-sm tsess-open', type: 'button', text: restoreVerb, title: exitedByUser ? '내가 종료한 세션 — 저장된 대화를 이어서 엽니다 (같은 폴더·설정)' : '재부팅·자동회수로 중단된 세션을 다시 엽니다 (같은 폴더·설정 + 대화 이어받기)' }) as HTMLButtonElement;
     rb.onclick = (e) => { e.stopPropagation(); doRestore(rb); };
@@ -431,7 +431,7 @@ export async function openSessPrompts(s) {
     const prompts = (d && d.prompts) || [];
     const total = (d && d.total) || prompts.length;
     if (!prompts.length) {
-      body.replaceChildren(el('div', { class: 'empty', text: (d && d.found) ? '이 세션에서 보낸 질문이 아직 없어요.' : '이 세션의 대화 기록을 찾지 못했어요.' }));
+      body.replaceChildren(el('div', { class: 'empty', text: (d && d.found) ? '이 세션에서 보낸 질문이 아직 없습니다.' : '이 세션의 대화 기록을 찾지 못했습니다.' }));
       return;
     }
     // 작성자가 2명 이상이면 이름 맵을 만들어 배지를 단다(1명이면 null → 배지 없음).
@@ -468,7 +468,7 @@ export async function openSessPrompts(s) {
       const pool = isPartial ? scored : strict;
       pool.sort((a, b) => b.score - a.score || (b.chrono - a.chrono));  // 관련도 → 최신
       cap.textContent = pool.length ? (pool.length + ' / ' + total + '개 일치 · 관련도순' + (isPartial ? ' (일부 단어)' : '')) : '';
-      if (!pool.length) { list.append(el('div', { class: 'empty', text: '일치하는 질문이 없어요.' })); return; }
+      if (!pool.length) { list.append(el('div', { class: 'empty', text: '일치하는 질문이 없습니다.' })); return; }
       pool.forEach(({ p, chrono }) => {
         const txt = qHighlight(p.text, terms);
         const item = el('div', { class: 'tsess-qitem' },
@@ -483,15 +483,15 @@ export async function openSessPrompts(s) {
     body.replaceChildren(search, cap, list);
     draw();
   } catch (e) {
-    body.replaceChildren(el('div', { class: 'empty', text: '질문을 불러오지 못했어요 — ' + (e && e.message || e) }));
+    body.replaceChildren(el('div', { class: 'empty', text: '질문을 불러오지 못했습니다. ' + (e && e.message || e) }));
   }
 }
 // 전체 세션 통합 '질문 검색' 팝아웃(#745) — 여러 터미널에서 보낸 질문을 한 번에 검색하고, 각 결과가 '어느 세션'인지 보여준다.
 //  결과 클릭 = 그 세션 터미널 열기. 서버가 접근 가능한 세션만 검색(개인 소유/초대 + 내 프로젝트 세션).
 function openGlobalPromptSearch(ctx) {
   const { projName, myProjIds } = ctx;
-  const input = el('input', { class: 'tsess-gsearch', type: 'search', placeholder: '모든 세션에서 내 질문 검색 — 뜻이 비슷한 것도 찾아요' });
-  const status = el('div', { class: 'caption tsess-qcap', text: '내가 여러 세션에서 클로드에게 보낸 질문을 한 번에 검색해요 (의미 기반).' });
+  const input = el('input', { class: 'tsess-gsearch', type: 'search', placeholder: '모든 세션에서 내 질문 검색. 뜻이 비슷한 것도 찾습니다' });
+  const status = el('div', { class: 'caption tsess-qcap', text: '내가 여러 세션에서 클로드에게 보낸 질문을 한 번에 검색합니다 (의미 기반).' });
   const results = el('div', { class: 'tsess-qlist tsess-gresults' });
   overlay('질문 검색 · 모든 세션', el('div', { class: 'tsess-qbody tsess-gbody' }, input, status, results));
   let timer: any = null, lastQ: any = null;
@@ -505,7 +505,7 @@ function openGlobalPromptSearch(ctx) {
       if (input.value.trim() !== q) return; // 늦게 온 응답 무시
       const rows = (d && d.results) || [];
       const mode = d.semantic ? '의미 검색' : '관련도순';
-      status.textContent = rows.length ? (rows.length + '개 · ' + mode + (d.partial ? ' (일부 단어만 일치)' : '') + (d.truncated ? ' · 많아서 일부만' : '')) : '일치하는 질문이 없어요.';
+      status.textContent = rows.length ? (rows.length + '개 · ' + mode + (d.partial ? ' (일부 단어만 일치)' : '') + (d.truncated ? ' · 많아서 일부만' : '')) : '일치하는 질문이 없습니다.';
       results.replaceChildren();
       const ql = qTerms(q);
       rows.forEach((r) => {

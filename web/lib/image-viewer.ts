@@ -16,7 +16,7 @@ export function openViewer(list: ViewItem[], start: number, opener: HTMLElement 
   const btn = (cls: string, text: string, label: string, fn: () => void): HTMLButtonElement =>
     el('button', { type: 'button', class: 'imgv-btn ' + cls, 'aria-label': label, title: label, text, onclick: fn }) as HTMLButtonElement;
   const closeBtn = btn('imgv-close', '✕', '닫기 (Esc)', () => close());
-  const nav = many ? [btn('imgv-prev', '‹', '이전 첨부 (←)', () => go(-1)), btn('imgv-next', '›', '다음 첨부 (→)', () => go(1))] : [];
+  const nav = many ? [btn('imgv-prev', '‹', '이전 첨부 (←)', () => go(-1)), btn('imgv-next', '›', '다음 첨부 (오른쪽 방향키)', () => go(1))] : [];
   const tools = el('span', { class: 'imgv-tools' });
   const stage = el('div', { class: 'imgv-stage' });
   const root = el('div', { class: 'imgv', role: 'dialog', 'aria-modal': 'true', 'aria-label': '첨부 크게 보기' },
@@ -41,11 +41,11 @@ export function openViewer(list: ViewItem[], start: number, opener: HTMLElement 
         mkBtn: (text, onClick) => el('button', { type: 'button', class: 'imgv-tool', text, onclick: onClick }),
       });
       body = out.body; extra = out.tools;
-    } catch { body = msg('이 파일을 열지 못했어요 — 원래 자리에서 옮겼거나 지웠을 수 있어요.'); }
+    } catch { body = msg('이 파일을 열지 못했습니다. 다른 곳으로 옮겼거나 지웠을 수 있습니다.'); }
     const box = el('div', {}, body);
     if (mine !== turn) { release(box); return; }
     //  이름만 그림인 파일 — 깨진 그림 표시 대신 말로 알린다.
-    if (body instanceof HTMLImageElement) body.addEventListener('error', () => { if (mine === turn) doc.replaceChildren(msg('이 이미지는 열 수 없어요 — 파일이 깨졌거나 형식이 달라요.')); }, { once: true });
+    if (body instanceof HTMLImageElement) body.addEventListener('error', () => { if (mine === turn) doc.replaceChildren(msg('이 이미지는 열 수 없습니다. 파일이 깨졌거나 형식이 다릅니다.')); }, { once: true });
     doc.classList.toggle('full', !!box.querySelector('iframe'));   // PDF · 웹 문서는 제 높이가 없어 판을 채운다
     doc.replaceChildren(body);
     tools.replaceChildren(...extra);

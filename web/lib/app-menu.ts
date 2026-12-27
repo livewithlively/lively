@@ -50,7 +50,7 @@ export function sessAppMenuRows(app: { title: string; hasPrefs: boolean; overrid
     { label: '', sep: true },
     { label: '크게 보기', icon: 'expand', hint: '새 탭 · 화면 가득', run: h.big },
     ...(h.tab ? [{ label: '새 탭에서 열기', icon: 'ext', hint: '앱 주소 · 폰 홈 화면', run: h.tab }] : []),
-    { label: '이 세션에서 떼기', icon: 'x', danger: true, hint: '데이터는 남음', run: h.detach },
+    { label: '이 세션에서 빼기', icon: 'x', danger: true, hint: '데이터는 남음', run: h.detach },
   ];
 }
 

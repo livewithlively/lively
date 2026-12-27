@@ -253,7 +253,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       put.disabled = true;
       api(ACCOUNTS + '/login/token', { method: 'POST', body: JSON.stringify({ id: at.id, token: token.value.trim() }) }).then(() => { closeOpen(); toast(AI_BRAND[key] + '에 로그인했습니다.'); done(); }, (e) => { put.disabled = false; toast(errText(e), true); });
     }, 'btn-primary');
-    const how = claude ? ['터미널에서 ', el('code', { text: 'claude setup-token' }), '을 실행해 나온 토큰을 넣어 주세요.'] : ['터미널에서 ', el('code', { text: 'codex login' }), '을 마친 뒤 ', el('code', { text: '~/.codex/auth.json' }), '의 내용을 넣어 주세요.'];
+    const how = claude ? ['터미널에서 ', el('code', { text: 'claude setup-token' }), '을 실행해 나온 토큰을 넣어 주세요.'] : ['터미널에서 ', el('code', { text: 'codex login' }), '을 마친 뒤 ', el('code', { text: '~/.codex/auth.json' }), '의 내용을 붙여넣어 주세요.'];
     openAs(box, el('div', { class: 'v2ac-sub' }, el('p', {}, ...how), el('div', { class: 'v2ac-fl' }, token, put, cancel(focus))));
   }
   const addLogin = (key: PaneAi, box: string): void => { if (ownCentral(key) && !view?.mine.some((x) => x.primary && aiOf(x.provider) === key && x.state !== 'none')) centralLogin(key, box); else extraLogin(key, box, box); };
@@ -474,7 +474,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
         return;
       }
       //  관리 권한이 없는 로그인(데스크톱 앱)은 빈 자리를 채우는 것까지만 된다.
-      ask('duty', 'duty', '자료 정리를 내가 맡을까요?', takeNote(mine), '내가 맡기', () => api('/api/ui/me/headless/runner' + (w.can_change_runner ? '/replace' : ''), { method: 'POST', body: '{}' }), false);
+      ask('duty', 'duty', '자료 정리에 내 계정을 쓸까요?', takeNote(mine), '내가 맡기', () => api('/api/ui/me/headless/runner' + (w.can_change_runner ? '/replace' : ''), { method: 'POST', body: '{}' }), false);
     };
     const line = (t: TeamAccount, act: HTMLElement | null, id: string): HTMLElement => {
       const bad = view || viewErr ? dutyTrouble(t, view?.workspace ?? null) : null;

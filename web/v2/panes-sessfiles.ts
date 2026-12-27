@@ -15,8 +15,8 @@ export function sessFilesPart(ctx: PartCtx): Part {
   let cur: { sid: string; node: string | null; h: FilesHandle } | null = null;
   const empty = el('div', { class: 'pn-empty' },
     pnIcon('sessfiles', 'pn-i big'),
-    el('b', { text: '아직 보고 있는 세션이 없어요.' }),
-    el('p', { class: 'pn-fine', text: '세션을 하나 열면 그 세션의 작업 폴더가 여기 보여요.' }));
+    el('b', { text: '아직 보고 있는 세션이 없습니다.' }),
+    el('p', { class: 'pn-fine', text: '세션을 하나 열면 그 세션의 작업 폴더가 여기 보입니다.' }));
   //  노드 세션은 `node=` 를 실어야 그 노드의 파일이다(files.ts nodeQ) — 목록 행의 node 는 이미 id 문자열이다(views.ts mergeSessions).
   const nodeOf = (sid: string): string | null => {
     const r = findSessIn(ctx.data().sessions, sid);   // #6123 — 대화 uuid 로 열린 창도 그 세션의 노드

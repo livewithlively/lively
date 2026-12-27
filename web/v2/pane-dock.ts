@@ -365,15 +365,15 @@ export function mountDock(host: DockHost): DockHandle {
   //   마우스를 올리면 진해지고 길어지며, 끄는 동안 민트. 누르면 독 끌기(선반이 받는다).
   //   앱 단추가 아니라 탭 순서엔 안 낀다 — 키보드는 우클릭(메뉴 키) › 독 › 위치로 옮긴다.
   const handleEl = (h: DockHome): HTMLElement => el('span', { class: 'pn-dock-handle', 'aria-hidden': 'true',
-    title: (h === 'seam' ? '끌어서 옮겨요 — 경계선을 따라 위아래로, 사이드바 안쪽으로 깊이 끌면 사이드바 아래로' : '끌어서 옮겨요 — 사이드바 아래를 따라 좌우로, 세션과 사이드바 사이 경계선 가까이 놓으면 경계선 위로')
-      + ' · 두 번 누르면 접혀요' },
+    title: (h === 'seam' ? '끌어서 옮깁니다. 경계선을 따라 위아래로 옮기거나, 사이드바 안쪽으로 깊이 끌면 사이드바 아래로 옮겨집니다' : '끌어서 옮깁니다. 사이드바 아래를 따라 좌우로 옮기거나, 세션과 사이드바 사이 경계선 가까이 놓으면 경계선 위로 옮겨집니다')
+      + ' · 두 번 누르면 접힙니다' },
     el('i')) as HTMLElement;
   /** 접힌 독의 손잡이 — 단추다(키보드 · 보조기기로 펼친다). 마우스 · 손가락 누름은 선반의 누름 길이 받아 «움직이지 않고 뗐으면 펼치기» 로
    *  끝낸다(tapHandle · 손가락은 선반 pointerdown). 그 뒤에 오는 click 은 tapHandled 로 거른다 — 키보드(Enter · Space)와 보조기기의
    *  누르기(VoiceOver 는 detail 1 로 올 수 있다)는 포인터 길을 안 지나므로 여기서 펼친다. */
   function minHandleEl(): HTMLElement {
     const b = el('button', { class: 'pn-dock-handle', type: 'button', 'data-type': '·handle', 'aria-label': '독 펼치기', 'aria-expanded': 'false',
-      title: '눌러서 독을 펼쳐요 · 끌어서 옮겨요' }, el('i')) as HTMLElement;
+      title: '눌러서 독을 펼칩니다 · 끌어서 옮깁니다' }, el('i')) as HTMLElement;
     b.addEventListener('click', () => { if (tapHandled) { tapHandled = false; return; } setMin(false, { focus: true }); });
     return b;
   }
@@ -405,7 +405,7 @@ export function mountDock(host: DockHost): DockHandle {
     const b = el('button', {
       class: 'pn-dock-it' + (it.active ? ' on' : '') + (n ? ' run' : '') + (it.pinned ? ' pin' : ''),
       type: 'button', 'data-type': it.type, style: `--ac: var(--gi-c-${color})`,
-      'aria-label': name + (n > 1 ? ` — 열린 창 ${n}개` : n ? ' — 열려 있음' : ''),
+      'aria-label': name + (n > 1 ? `. 열린 창 ${n}개` : n ? '. 열려 있음' : ''),
       'aria-pressed': String(it.active),
     },
     el('span', { class: 'pn-dock-ic' }, tile(face ? appGlyphName(face) : app.glyph, color)),
@@ -592,10 +592,10 @@ export function mountDock(host: DockHost): DockHandle {
     const seamOk = !!seamEl();
     return [
       { label: '위치', icon: 'moveto', sub: [
-        { label: '이음매', hint: seamOk ? '세션과 사이드바 사이 — 세로를 안 써요' : '지금 화면엔 이음매가 없어요', checked: p.home === 'seam', off: !seamOk, run: () => set({ home: 'seam' }) },
-        { label: '사이드바 아래', hint: '사이드바 폭을 따라 커져요', checked: p.home === 'float', run: () => set({ home: 'float' }) },
+        { label: '이음매', hint: seamOk ? '세션과 사이드바 사이. 세로 공간을 쓰지 않습니다' : '지금 화면엔 이음매가 없습니다', checked: p.home === 'seam', off: !seamOk, run: () => set({ home: 'seam' }) },
+        { label: '사이드바 아래', hint: '사이드바 폭을 따라 커집니다', checked: p.home === 'float', run: () => set({ home: 'float' }) },
       ] },
-      { label: '크기', icon: 'sliders', hint: '구분선을 끌어도 돼요', sub: SCALE_PRESETS.map((o) => ({ label: o.label, checked: Math.abs(p.sc - o.sc) < 0.005, run: () => set({ sc: o.sc }) })) },
+      { label: '크기', icon: 'sliders', hint: '구분선을 끌어도 됩니다', sub: SCALE_PRESETS.map((o) => ({ label: o.label, checked: Math.abs(p.sc - o.sc) < 0.005, run: () => set({ sc: o.sc }) })) },
       { label: '확대', checked: p.mag, run: () => set({ mag: !p.mag }) },
       //  접기 · 펼치기 — 손잡이 두 번 누르기 · 접힌 알약 누르기와 같은 일(키보드 · 손가락으로도 닿는 길).
       minNow ? { label: '독 펼치기', icon: 'open', run: () => setMin(false, { focus: true }) } : { label: '독 접기', icon: 'x', hint: '손잡이 두 번 누르기', run: () => setMin(true, { focus: true }) },
@@ -603,11 +603,11 @@ export function mountDock(host: DockHost): DockHandle {
       //  고정 목록은 «적은 적 없음» 으로 되돌린다 — 오늘의 기본 다섯을 목록으로 박아 두면 나중에 기본값이 바뀌어도 이 사람에겐 안 간다.
       //  곁칸 아래에서 좌우로 옮겨 둔 독 — 가운데로 되돌리는 길(키보드로도 닿는다). 가운데에 있거나 이음매에 서 있으면 줄이 없다.
       ...(home === 'float' && p.fx !== DOCK_DEFAULTS.fx ? [{ label: '사이드바 아래 가운데로', icon: 'moveto', run: () => set({ fx: DOCK_DEFAULTS.fx }) }] : []),
-      { label: '독 되돌리기', icon: 'undo', hint: '자리 · 크기 · 고정한 앱', run: () => { resetPins(); savePrefs({ ...DOCK_DEFAULTS }); } },
+      { label: '독 되돌리기', icon: 'undo', hint: '위치, 크기, 고정한 앱', run: () => { resetPins(); savePrefs({ ...DOCK_DEFAULTS }); } },
     ];
   }
-  const MOVE_SUB = '손잡이를 끌면 옮겨지고 두 번 누르면 접혀요 · 구분선을 끌면 크기가 바뀌어요';
-  const TOP_SUB = '아이콘을 끌면 순서가 바뀌고, 독 밖으로 끌어내면 고정이 풀려요';
+  const MOVE_SUB = '손잡이를 끌면 옮겨지고 두 번 누르면 접힙니다 · 구분선을 끌면 크기가 바뀌습니다';
+  const TOP_SUB = '아이콘을 끌면 순서가 바뀌고, 독 밖으로 끌어내면 고정이 풀립니다';
   const settingsSub = (): string => (home === 'top' ? TOP_SUB : MOVE_SUB);
   /** 독의 빈 자리 · [더보기] 단추의 메뉴 = 독 설정. 좁은 폭(서랍)엔 설정이 없다 — 빈 메뉴로 «여기엔 메뉴가 없다»(곁칸 빈 자리 메뉴도 안 뜬다). */
   const settingsResult = (): CtxResult => (host.narrow() ? { rows: [], title: '독', only: true } : menu(settingsRows(), '독', settingsSub()));
@@ -632,15 +632,15 @@ export function mountDock(host: DockHost): DockHandle {
     const shut = it.type === 'sessapp' ? keys : keys.filter((k) => host.closable?.(k) ?? true);
     if (shut.length) {
       rows.push(it.type === 'sessapp'
-        ? { label: '이 세션에서 떼기', icon: 'x', hint: '앱의 데이터는 그대로', run: () => host.close('sessapp') }
+        ? { label: '이 세션에서 빼기', icon: 'x', hint: '앱의 데이터는 그대로', run: () => host.close('sessapp') }
         : { label: shut.length > 1 ? `모두 닫기 · ${shut.length}개` : '닫기', icon: 'x', run: () => host.closeAll(it.type) });
     }
     if (known(it.type)) {
       rows.push({ sep: true, label: '' });
-      rows.push({ label: it.pinned ? '독에서 빼기' : '독에 고정', icon: 'pin', hint: it.pinned ? '끌어내도 빠져요' : '', run: () => savePins(togglePin(pinSet().base, it.type)) });
+      rows.push({ label: it.pinned ? '독에서 빼기' : '독에 고정', icon: 'pin', hint: it.pinned ? '끌어내도 빠집니다' : '', run: () => savePins(togglePin(pinSet().base, it.type)) });
     }
     if (!host.narrow()) rows.push({ sep: true, label: '' }, { label: '독', icon: 'sliders', sub: settingsRows() });
-    return menu(rows, name, keys.length > 1 ? `열린 창 ${keys.length}개` : keys.length ? '열려 있어요' : app.hint);
+    return menu(rows, name, keys.length > 1 ? `열린 창 ${keys.length}개` : keys.length ? '열려 있습니다' : app.hint);
   }
   //  독의 빈 자리(끝 여백 · 구분선) 우클릭 = 독 설정. 아이콘 위는 아이콘 단추가 먼저 받는다(엔진은 가까운 것부터 찾는다).
   bindCtx(shelf, () => settingsResult());
@@ -1000,7 +1000,7 @@ export function mountDock(host: DockHost): DockHandle {
       const byQ = <T extends { title: string; desc: string }>(xs: T[]): T[] => (q ? xs.filter((x) => appMatches(x, q)).sort((a, b) => appRank(a, q) - appRank(b, q)) : xs);
       //  ① 곁칸 앱 — 누르면 곁칸에 열린다. 우클릭: 독에 고정/빼기 · 새로 열기.
       const side = byQ([...cat.values()].filter((a) => known(a.type)).map((a) => ({ ...a, title: a.name, desc: a.hint })));
-      const secSide = side.length ? section('사이드바 앱', '누르면 사이드바에 열려요 · 우클릭으로 독에 고정', side.map((a) => tileBtn({
+      const secSide = side.length ? section('사이드바 앱', '누르면 사이드바에 열립니다 · 우클릭으로 독에 고정', side.map((a) => tileBtn({
         ic: tile(a.glyph, appColor(a.type)), name: a.name, hint: a.hint, pin: pins.includes(a.type), run: run.get(a.type) || 0,
         onClick: () => openSide(a.type),
         menu: () => menu([
@@ -1015,15 +1015,15 @@ export function mountDock(host: DockHost): DockHandle {
       const att = (sApps ?? []).filter((a) => a.id !== 'ai-session' && !a.system && (hasAppScreen(a) || a.tables.length > 0));
       const attQ = byQ(att.map((a) => ({ ...a, desc: a.id })));
       const secAtt = !host.attach ? null : sApps === null ? section('이 세션에 붙이기', '불러오는 중…', [])
-        : attQ.length ? section('이 세션에 붙이기', sid ? 'AI 도 같이 써요 · 누르면 사이드바에 붙어요' : '세션을 열면 붙일 수 있어요', attQ.map((a) => tileBtn({
+        : attQ.length ? section('이 세션에 붙이기', sid ? 'AI도 함께 씁니다. 누르면 사이드바에 추가됩니다' : '세션을 열면 붙일 수 있습니다', attQ.map((a) => tileBtn({
           ic: appGlassIcon(installedAppFace({ id: a.id, hasUi: hasAppScreen(a), icon: a.icon })), name: a.title, off: !sid,
-          hint: sid ? `「${a.title}」을(를) 이 세션에 붙여요` : '세션을 열면 붙일 수 있어요',
+          hint: sid ? `「${a.title}」을(를) 이 세션에 붙입니다` : '세션을 열면 붙일 수 있습니다',
           onClick: () => { close(); void host.attach?.({ id: a.id, title: a.title }); },
         }))) : null;
       //  «새 탭으로 여는 앱»(런치패드 표)은 걷었다 — 여기서 여는 것은 모두 사이드바에 선다(원준 10-05 «그게 왜 필요하겠어»).
       //   위쪽 탭 앱은 발치의 [전체 앱 화면](런치패드)이 맡는다.
       body.replaceChildren(...[secSide, secAtt].filter(Boolean) as HTMLElement[]);
-      if (!body.querySelector('.pn-dock-tile')) body.append(el('p', { class: 'pn-fine pn-dock-more-none', text: q ? `「${q}」에 맞는 앱이 없어요.` : '열 수 있는 앱이 없어요.' }));
+      if (!body.querySelector('.pn-dock-tile')) body.append(el('p', { class: 'pn-fine pn-dock-more-none', text: q ? `「${q}」에 맞는 앱이 없습니다.` : '열 수 있는 앱이 없습니다.' }));
     };
 
     input.addEventListener('input', draw);

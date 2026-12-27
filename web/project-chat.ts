@@ -69,12 +69,12 @@ export function mountProjectChat(host: HTMLElement, opts: ProjectChatOpts): Proj
     view.setNote('멈추는 중…');
     const r = await api(`${base}/turn/${encodeURIComponent(running)}/stop`, { method: 'POST', body: '{}' })
       .catch((e) => ({ stopped: false, reason: (e as Error).message })) as { stopped?: boolean; reason?: string };
-    if (!r?.stopped) { view.setNote(r?.reason || '멈추지 못했습니다 — 리브가 계속 일하고 있습니다.'); stopping = false; }
+    if (!r?.stopped) { view.setNote(r?.reason || '멈추지 못했습니다. 리브가 계속 일하고 있습니다.'); stopping = false; }
   }
 
   view = createChatView(host, {
     who: { me: '나', ai: '리브' },
-    placeholder: '리브에게 이 프로젝트 시키기 — 본문 정리 · 태스크 · 상태 · 다음 할 일',
+    placeholder: '리브에게 이 프로젝트 시키기(본문 정리, 태스크, 상태, 다음 할 일)',
     busyPlaceholder: '리브가 하는 중…',
     toolLabel,
     thinking: 'hide',
@@ -126,7 +126,7 @@ export function mountProjectChat(host: HTMLElement, opts: ProjectChatOpts): Proj
       }
       if (Date.now() - grewAt > STALL_MS) {
         view.settle(t);
-        view.error(t, '이 요청은 끝나지 못했습니다(진행이 멈췄어요). 다시 말씀해 주시면 이어서 해 보겠습니다.');
+        view.error(t, '이 요청은 끝나지 못했습니다(진행이 멈췄습니다). 다시 말씀해 주시면 이어서 해 보겠습니다.');
         return;
       }
       if (tail.done) continue;   // 끝났으면 남은 조각만 바로 받아 닫는다 — 기다릴 이유가 없다
@@ -181,7 +181,7 @@ export function mountProjectChat(host: HTMLElement, opts: ProjectChatOpts): Proj
       if (tail.done) for (const line of flushJsonlCarry(carry)) show(line);
       if (!tail.done && ageMs > 30 * 60_000) {
         view.settle(t);
-        view.error(t, '이 요청은 끝나지 못했습니다(그때 진행이 멈췄어요). 다시 말씀해 주시면 이어서 해 보겠습니다.');
+        view.error(t, '이 요청은 끝나지 못했습니다(그때 진행이 멈췄습니다). 다시 말씀해 주시면 이어서 해 보겠습니다.');
       } else if (!tail.done) {
         running = tt.id; stopping = false;
         view.running(t); view.busy(true);
@@ -222,7 +222,7 @@ export function mountProjectChat(host: HTMLElement, opts: ProjectChatOpts): Proj
     },
     restart(): void {
       restartNext = true;
-      view.divider('새 대화 — 다음 말부터 리브가 이전 대화를 잊고 시작합니다');
+      view.divider('새 대화. 다음 말부터 리브가 이전 대화를 참고하지 않습니다');
       view.scrollToBottom();
       view.input.focus();
     },

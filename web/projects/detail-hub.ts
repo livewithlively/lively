@@ -218,7 +218,7 @@ export function mountProjectHub(host: HTMLElement, o: HubOpts): void {
     return grip;
   }
   function decorateEdit(card: HTMLElement, tool: HubTool, w: number, h: number): void {
-    const sizeBtn = el('button', { class: 'pjh-szbtn', type: 'button', title: '크기 고르기 — 가로 × 세로 칸', 'aria-haspopup': 'dialog', text: w + '×' + h,
+    const sizeBtn = el('button', { class: 'pjh-szbtn', type: 'button', title: '크기 고르기(가로, 세로 칸 수)', 'aria-haspopup': 'dialog', text: w + '×' + h,
       onclick: (e: Event) => { e.stopPropagation(); openSizePicker(sizeBtn, tool, w, h); } });
     const hide = el('button', { class: 'pjh-hide', type: 'button', title: '숨기기', 'aria-label': HUB_TOOL_LABEL[tool] + ' 숨기기', onclick: (e: Event) => { e.stopPropagation(); commit(hideHubItem(layout, tool)); } }, hubIcon('x', 13));
     card.prepend(el('div', { class: 'pjh-edtools' }, el('span', { class: 'pjh-grip', title: '끌어서 순서 바꾸기' }), el('span', { class: 'pjh-edtools-sp' }), hide, sizeBtn));
@@ -251,14 +251,14 @@ export function mountProjectHub(host: HTMLElement, o: HubOpts): void {
       onclick: () => { const r = setHubScope(pid, scope === 'project' ? 'global' : 'project', layout); layout = r.layout; scope = r.scope; render(); } },
       el('i'), '이 프로젝트에서만');
     return el('div', { class: 'pjh-edbar' }, hubIcon('grid', 15),
-      el('span', {}, el('b', { text: '배치 편집' }), ' — 손잡이(⋮⋮)를 끌어 순서를 바꾸고, 오른쪽 아래 모서리를 끌거나 [가로×세로] 를 눌러 크기를 고르면 그 자리에서 뷰가 바뀝니다. 격자는 빈틈 없이 다시 채워집니다.'),
+      el('span', {}, el('b', { text: '배치 편집' }), '. 손잡이(⋮⋮)를 끌어 순서를 바꾸고, 오른쪽 아래 모서리를 끌거나 크기 단추를 눌러 크기를 고르세요. 빈칸은 자동으로 채워집니다.'),
       el('span', { class: 'pjh-edbar-r' }, presetBtn, sw,
         btn('기본으로', 'btn-ghost', () => { layout = resetHubLayout(pid, scope); renderGrid(); }),
         btn('완료', 'btn-primary', () => { editing = false; render(); })));
   }
   function slot(): HTMLElement {
     const s = el('div', { class: 'pjh-slot' });
-    if (!layout.hidden.length) s.append(el('span', { text: '숨긴 도구 없음 — 카드의 × 로 숨기면 여기서 되살립니다' }));
+    if (!layout.hidden.length) s.append(el('span', { text: '숨긴 위젯이 없습니다. 카드의 닫기 표시로 숨기면 여기서 다시 보이게 할 수 있습니다' }));
     else {
       s.append(hubIcon('plus', 15), el('span', { text: '위젯 추가' }));
       for (const t of layout.hidden) s.append(btn(HUB_TOOL_LABEL[t], 'btn-ghost', () => commit(showHubItem(layout, t))));
@@ -274,7 +274,7 @@ export function mountProjectHub(host: HTMLElement, o: HubOpts): void {
   const grid = el('div', { class: 'pjh-grid' });
   const top = el('div', {});
   //  #5630 — 아이콘만(이름은 올렸을 때). 오른쪽 위에 글자 단추 넷이 나란히 서던 것을 [공유][＋ 세션] 둘과 아이콘 둘로.
-  const editBtn = el('button', { class: 'btn btn-sm btn-ghost pjh-edit-btn pjh-icon-btn', type: 'button', title: '배치 편집 — 위젯 순서 · 크기 · 숨김', 'aria-label': '배치 편집', onclick: () => { editing = !editing; render(); } }, hubIcon('grid', 15)) as HTMLButtonElement;
+  const editBtn = el('button', { class: 'btn btn-sm btn-ghost pjh-edit-btn pjh-icon-btn', type: 'button', title: '배치 편집(위젯 순서, 크기, 숨김)', 'aria-label': '배치 편집', onclick: () => { editing = !editing; render(); } }, hubIcon('grid', 15)) as HTMLButtonElement;
   function renderGrid(): void {
     grid.classList.toggle('edit', editing);
     grid.replaceChildren(...layout.items.map((it) => widget(it.tool, it.w, it.h)));
@@ -285,7 +285,7 @@ export function mountProjectHub(host: HTMLElement, o: HubOpts): void {
     if (focus) {
       const tool = focus;
       host.append(el('div', { class: 'pjh-focus-bar' }, btn('허브', 'btn-ghost', () => leaveFocus()), el('b', { text: HUB_TOOL_LABEL[tool] }),
-        el('span', { class: 'muted', style: 'font-size:12.5px;color:var(--muted-2)', text: '전폭 보기 — 가장 큰 위젯의 확장' })));
+        el('span', { class: 'muted', style: 'font-size:12.5px;color:var(--muted-2)', text: '가장 큰 위젯을 전체 폭으로 보기' })));
       host.append(el('div', { class: 'pjh-focus' }, o.sections[tool]()));
       if (o.actionsHost) o.actionsHost.replaceChildren();
       if (o.nowHost) o.nowHost.replaceChildren();

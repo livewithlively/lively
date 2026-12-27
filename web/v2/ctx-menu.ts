@@ -425,7 +425,7 @@ export function showCtxMenu(x: number, y: number, rows: CtxRow[], opts: CtxOpts 
 export async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; }
   catch (_) {
-    try { window.prompt('복사할 글이에요 — ⌘C(Ctrl+C)로 복사하세요:', text); } catch (__) { /* noop */ }
+    try { window.prompt('복사할 글이에요. ⌘C(Ctrl+C)로 복사하세요:', text); } catch (__) { /* noop */ }
     return false;
   }
 }

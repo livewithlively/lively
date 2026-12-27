@@ -321,7 +321,7 @@ export const HUB_COPY = {
   sAi: 'AI',
   aiPd: '기기를 고르면 그 기기의 AI 연결 상태를 볼 수 있어요.',
   //  (#6324) 팝업이 로그인을 아직 받는 동안 [홈으로] — 따로 창을 띄우지 않고 그 팝업을 다시 편다.
-  loginLeft: '로그인이 한 걸음 남았어요. 열린 칸에서 마저 하면 끝나요. 그냥 끝내려면 한 번 더 눌러 주세요.',
+  loginLeft: '로그인 단계가 하나 남았어요. 열린 창에서 로그인을 마치면 끝나요. 지금 그만하려면 한 번 더 눌러 주세요.',
   loginThenGo: '열린 칸에서 로그인을 마치면 이어서 시작해요.',
   loginNotYet: '로그인이 끝나지 않아 시작하지 않았어요. 다시 눌러 주세요.',
   //  처음 설정 — AI 칸만 밝히는 안내(2026-12-11 원준 «첫 온보딩 때는 AI 부분에만 스포트라이트 · 튜토리얼처럼 · AI 먼저 연결»)
@@ -356,9 +356,9 @@ export const HUB_COPY = {
   //  쓰던 앱
   //  (#6539 · 원준 2026-12-17) 코드 저장소와 데이터베이스는 묶음을 나눈다 — 묶음마다 끝의 «다른 …» 줄이 그 묶음의 나머지를 받는다.
   //   데이터베이스 묶음은 관리자에게만 보이므로 이름표에서 그 범위를 한 번 말한다.
-  sApps: '쓰던 앱', appsHint: '여러 개 골라 한 번에', sCode: '코드 저장소', sDb: '데이터베이스 · 관리자만',
+  sApps: '쓰던 앱', appsHint: '여러 개를 골라 한 번에 가져올 수 있어요', sCode: '코드 저장소', sDb: '데이터베이스 · 관리자만',
   fAll: '전체', fWork: '협업 · 문서', fCode: '코드', fDb: '데이터베이스',
-  find: '앱 찾기 — 없으면 AI에게', findNone: '목록에 없어요. AI에게 이름을 말하면 찾아서 가져와요.',
+  find: '앱 찾기. 없으면 AI에게 부탁할 수 있어요', findNone: '목록에 없어요. AI에게 이름을 말하면 찾아서 가져와요.',
   teamTag: '팀',
   noApps: '가져올 앱이 없습니다.',
   otherApps: '목록에 없는 앱은 AI에게 이름을 말하면 됩니다.', askAi: 'AI에게 부탁하기',
@@ -388,7 +388,7 @@ export const HUB_COPY = {
   seatLater: (l: string): string => `${l} 자료 정리는 나중에 허용해도 돼요`,
   flowName: ' 로그인', flowList: '이번에 할 일', flowDone: '다 됐어요', flowDoneS: (l: string): string => `${l} 로그인이 준비돼 있어요. 더 할 일이 없어요.`, flowBack: '원래 화면으로',
   //  (#6584) 팀 랜딩 온보딩 — AI 로그인이 하나도 없어 «슬랙 AI 팀원» 칸을 세울 수 없을 때 · 그 칸이 끝났을 때.
-  teamNoAi: 'Claude 나 ChatGPT 구독으로 로그인해야 리브가 슬랙에 들어올 수 있어요. 로그인한 뒤 가져오기에서 슬랙을 다시 고르면 이어서 해요.',
+  teamNoAi: 'Claude나 ChatGPT 구독으로 로그인해야 리브를 슬랙에 추가할 수 있어요. 로그인한 뒤 가져오기에서 슬랙을 다시 고르면 계속할 수 있어요.',
   teamAgentDone: '슬랙에 리브가 들어왔어요',
   teamAgentNow: '리브가 슬랙에 들어오는 중', teamAgentNowS: '리브가 슬랙에 들어올 준비를 하고 있어요. 로그인과 [허용]처럼 직접 할 일이 생기면 알려 드릴게요.', teamAgentWait: '조금만 기다려 주세요.',
   teamToolNow: ' 연결하는 중', teamToolNowS: '로그인이 필요하면 알려 드릴게요.', teamToolDirectS: '오른쪽 화면에서 로그인하고 허용을 눌러 주세요.',
@@ -432,12 +432,12 @@ export const HUB_COPY = {
   //  (#6173 윈도우 피드백 2026-12-13) 말 걸기 칸은 걷었다(«없어도 될 듯») · 이름은 «도우미» 대신 지금 상태를 알려 주는 알리미.
   //   답이 필요하면 맨 아래 [AI에게 물어보기](대화)로 한다.
   noteHead: '알리미 · 지금 상태',
-  nowWait: ' — 확인이 필요해요', nowWaitS: '아래 알리미를 확인해 주세요. 답할 게 있으면 맨 아래 AI에게 물어보기에서 말해 주세요.',
+  nowWait: ': 확인이 필요해요', nowWaitS: '아래 알리미를 확인해 주세요. 답할 게 있으면 맨 아래 AI에게 물어보기에서 말해 주세요.',
   //  (#6509) [못 해요] 를 누른 뒤 — AI 가 고른 까닭으로 다른 길을 찾는 동안 · «다음에 할게요» 로 건너뛰는 동안. 길이 없으면 화면이 다음 앱으로 넘어간다.
-  declHelp: ' — 다른 방법을 찾고 있어요',
-  declHelpS: (why: string) => why ? `고르신 까닭(${why})을 AI에게 전했어요. 방법이 없으면 이 앱은 건너뛰고 다음으로 넘어가요.` : 'AI가 무엇이 막혔는지 확인하고 있어요. 방법이 없으면 이 앱은 건너뛰고 다음으로 넘어가요.',
-  declSkip: ' — 건너뛰는 중이에요', declSkipS: '이 앱은 다음에 하기로 했어요. AI가 정리하면 바로 다음으로 넘어가요.',
-  coverDecl: (label: string) => `${label} — 다른 방법을 찾고 있어요`, coverSkip: '다음으로 넘어가는 중이에요',
+  declHelp: ': 다른 방법을 찾고 있어요',
+  declHelpS: (why: string) => why ? `고르신 이유(${why})를 AI에게 전했어요. 해결할 수 없으면 이 앱을 건너뛰고 다음 앱을 연결해요.` : 'AI가 무엇이 막혔는지 확인하고 있어요. 방법이 없으면 이 앱은 건너뛰고 다음으로 넘어가요.',
+  declSkip: ': 건너뛰는 중이에요', declSkipS: '이 앱은 다음에 하기로 했어요. AI가 정리하면 바로 다음으로 넘어가요.',
+  coverDecl: (label: string) => `${label}: 다른 방법을 찾고 있어요`, coverSkip: '다음으로 넘어가는 중이에요',
   declRow: '못 해요', skipNext: '건너뛰고 다음으로',
   nowMe: '에 로그인해 주세요', nowMeS: '오른쪽 브라우저에서 직접 로그인해 주세요. 나머지는 AI가 합니다.',
   //  윈도우 암호 키(패스키) 창 안내는 두지 않는다(#6496 상민 2026-12-17 «패스키 뜨지도 않았는데 경고문구») — 저절로 뜨던 창은
@@ -453,15 +453,15 @@ export const HUB_COPY = {
   //  차례 없는 연결은 다 하고 쉬는 것일 수도 있다(화면은 끝을 모른다) — «멈췄다» 고 하지 않는다.
   restK: '잠시 멈춤', restKTalk: '여기까지 했어요', restT: '도우미가 쉬고 있어요',
   restWhat: (w: string): string => `하던 일 · ${w}`,
-  restSPlan: (l: string): string => `${l} 연결이 아직 끝나지 않았어요. 이어서 하기를 누르면 하던 곳부터 다시 해요.`,
+  restSPlan: (l: string): string => `${l} 연결이 아직 끝나지 않았어요. [이어서 하기]를 누르면 멈춘 단계부터 다시 해요.`,
   restSTalk: '더 할 일이 남았으면 이어서 하기를 눌러 주세요. 다 됐으면 닫아도 돼요.',
   restGo: '이어서 하기', restGoing: '도우미를 다시 부르는 중이에요',
-  restFail: (m: string): string => `다시 시작하지 못했어요 — ${m}`,
+  restFail: (m: string): string => `다시 시작하지 못했어요. ${m}`,
   restNote: '도우미가 마지막으로 한 말', restShort: '도우미가 쉬고 있어요',
   //  하던 일을 사람에게 부르는 이름(차례 없이 맡긴 일).
   whatVia: (l: string): string => `${l} · ChatGPT 로 연결`, whatScope: (l: string): string => `${l} 범위 바꾸기`, whatFind: (q: string): string => `${q} 연결`, whatHelp: 'AI에게 부탁한 일',
   //  AI 가 묻는 것(고르기 등) — 대화창이 아니라 이 창의 브라우저 아래에 뜬다(원준 2026-12-11 «AI 창을 볼 일이 없게»).
-  nowAsk: ' — 골라 주세요', nowAskS: '브라우저 아래에서 골라 주세요. 고르면 AI가 이어서 합니다.', askHead: 'AI가 묻고 있어요',
+  nowAsk: ': 골라 주세요', nowAskS: '브라우저 아래에서 골라 주세요. 고르면 AI가 이어서 합니다.', askHead: 'AI가 묻고 있어요',
   //  브라우저를 덮는 판 — 다음 앱으로 넘어갔는데 앞 앱의 끝 화면이 남아 있거나 빈 탭일 때(원준 2026-12-11 «노션 시작했는데 슬랙 끝 화면»).
   coverOpen: (l: string): string => `${l} 여는 중이에요`, coverCheck: (l: string): string => `${l} 연결을 확인하고 있어요`, coverS: 'AI가 다음 화면을 준비하고 있어요',
   //  (#6173) 창은 누르자마자 뜬다 — 세션이 서기 전(보통 몇 초)에는 브라우저 자리에 이 말.
@@ -493,7 +493,7 @@ export const HUB_COPY = {
   askViaNone: (l: string): string => `${l}은 지금 연결할 수 있는 계정이 없어서 건너뛰었어요.`,
   coverAskVia: (l: string): string => `${l} 연결 계정을 고르고 있어요`, coverAskViaS: '왼쪽에서 계정을 고르면 이어서 연결해요.',
   nowDirectOpen: ' 여는 중', nowDirectOpenS: '허용 화면을 열고 있어요.',
-  nowDirectBack: ' 연결 확인 중', nowDirectBackS: '허용을 확인하고 있어요. 잠시만요.',
+  nowDirectBack: ' 연결 확인 중', nowDirectBackS: '허용했는지 확인하고 있어요.',
   nowDirectErr: ' 연결을 열지 못했어요', directSkipHint: '[건너뛰기]로 다음 앱으로 넘어갈 수 있어요.',
   directRetry: '다시 열기', needAiRest: 'AI 없이 되는 앱부터 연결할게요. 나머지는 AI 계정을 연결하면 이어서 해요.',
   qNextUp: '다음', connected: ' 연결됨',
@@ -3405,7 +3405,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (gone) return;
       booting = false;
       if (helperSeat(it) && curItem() === it) { approveDirectly(it); return; }
-      toast(`${HUB_COPY.openFail} — ${(e && e.message) || '알 수 없는 오류'}`, true);
+      toast(`${HUB_COPY.openFail} ${(e && e.message) || '알 수 없는 오류'}`, true);
       if (first) { resetPlan(); sheet = null; paint(); } else RUN.sent = was;
     } finally {
       sending = false; booting = false;
@@ -3876,7 +3876,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       RUN.restErr = ''; quietAt = 0;
       openSheet();
     } catch (e: any) {
-      if (!gone) toast(`${HUB_COPY.openFail} — ${(e && e.message) || '알 수 없는 오류'}`, true);
+      if (!gone) toast(`${HUB_COPY.openFail} ${(e && e.message) || '알 수 없는 오류'}`, true);
     } finally {
       starting.delete(key); helpBtn.disabled = false;
       trackQuiet();   // 맡긴 때부터 조용함을 잰다(다음 살핌을 기다리지 않는다)
@@ -4049,7 +4049,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       ownAi.hidden = false;
       try { ownAi.scrollIntoView({ block: 'nearest' }); } catch (_) { /* 비치명 */ }
     } catch (e: any) {
-      if (!gone) toast(`${HUB_COPY.openFail} — ${(e && e.message) || '알 수 없는 오류'}`, true);
+      if (!gone) toast(`${HUB_COPY.openFail} ${(e && e.message) || '알 수 없는 오류'}`, true);
     } finally { helpBtn.disabled = false; }
   };
   helpBtn.onclick = () => { askFind(); };

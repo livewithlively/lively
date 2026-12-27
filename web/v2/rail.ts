@@ -939,7 +939,7 @@ function finish(d: Drag, x: number, y: number): void {
   }
   swallowClick();
   if (d.kind === 'pin' && d.out) {
-    puff(d, () => endDrag(d, () => { saveOrder(order.filter((k) => k !== d.key)); toast('독에서 뺐어요 — 최근에 열면 다시 아래에 떠요'); }));
+    puff(d, () => endDrag(d, () => { saveOrder(order.filter((k) => k !== d.key)); toast('고정을 해제했어요. 최근에 열면 다시 아래에 보여요'); }));
     return;
   }
   if (d.kind === 'recent' && !d.inMain) { land(d, () => endDrag(d)); return; }   // 제자리로 — 최근 칸의 순서는 자동이다
@@ -1045,7 +1045,7 @@ export function drawRail(): void {
   //   저게 저렇게 한 줄을 통채로 차지할 이유가 없다»). 접힌 동안은 검색이 레일 맨 위(워크스페이스 아래) 칸으로 온다. 늘 그려 두고 CSS 가
   //   사이드바가 접혔을 때만 세운다(47-v2-rail.css) — 접고 펼 때마다 레일을 다시 그리지 않게. 사이드바가 펴져 있으면 검색칸은 사이드바 맨 위다.
   const search = el('button', {
-    class: 'v2-rail-it v2-rail-search', type: 'button', 'data-key': 'search', title: '통합검색 — ' + omniKeyHint(/mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '')),
+    class: 'v2-rail-it v2-rail-search', type: 'button', 'data-key': 'search', title: '통합검색: ' + omniKeyHint(/mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '')),
     'aria-label': '통합검색 열기', onclick: () => hooks.onSearch?.(),
   }, icon('search', 'v2-rail-ic'), el('span', { class: 'v2-rail-t', text: '검색' }));
   const top = el('div', { class: 'v2-rail-top' }, el('div', { class: 'v2-rail-ws' }, stackTile()), search);
@@ -1069,7 +1069,7 @@ export function drawRail(): void {
     it.classList.add(kind === 'pin' ? 'pinned' : 'recent');
     it.dataset.app = a.key; it.dataset.kind = kind;
     if (a.key === CTX_PIN_KEY) paintImportBadge(it);
-    it.title = a.title + (kind === 'pin' ? ' — 독에 고정됨 · 꾹 눌러 끌면 순서, 레일 밖으로 끌어내면 빼기' : ' — 최근에 연 앱 · 꾹 눌러 위로 끌어 올리면 고정');
+    it.title = a.title + (kind === 'pin' ? '. 고정됨. 길게 눌러 끌면 순서를 바꾸고, 밖으로 끌면 빠져요' : '. 최근에 연 앱. 길게 눌러 위로 끌면 고정돼요');
     it.addEventListener('contextmenu', (e) => { e.preventDefault(); if (drag?.lifted) return; dockMenu(e.clientX, e.clientY, a, kind === 'pin'); });
     wireDrag(it, a.key, kind);   // #5011 설치한 앱(팀 채널 …)도 끌어 고정 · 순서 · 빼기가 된다
     return it;
@@ -1091,7 +1091,7 @@ export function drawRail(): void {
     wireDrag(it, m.key, 'sec');
     return it;
   });
-  const mainZone = el('div', { class: 'v2-rail-main', 'aria-label': '메인 — 꾹 눌러 끌면 순서를 바꿀 수 있어요' }, ...mainEls);
+  const mainZone = el('div', { class: 'v2-rail-main', 'aria-label': '메인. 길게 눌러 끌면 순서를 바꿀 수 있어요' }, ...mainEls);
 
   // ② 최근 연 앱 — 헤어라인 아래, 자동(맥 독의 최근 구간). 위로 끌어 올리면 메인에 고정된다.
   const recentZone = el('div', { class: 'v2-rail-recent', 'aria-label': '최근 연 앱' }, ...recentForRail(RECENT_N).map((a) => appItem(a, 'recent')));

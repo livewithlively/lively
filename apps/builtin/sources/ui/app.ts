@@ -58,7 +58,7 @@ function readState(f: Record<string, any>): { text: string; why: string; tone: '
     return { text: '못 읽음', why: '본문을 뽑다가 실패했습니다(' + String(f.local_reason) + '). PDF 로 저장해 다시 올리면 읽습니다.', tone: 'no' };
   }
   if (f.extracted === false) return { text: '아직', why: '아직 글자를 뽑지 않았습니다.', tone: 'later' };
-  return { text: '읽음', why: '글자를 뽑아 두었습니다 — 검색과 지식 만들기에 쓰입니다.', tone: '' };
+  return { text: '읽음', why: '글자를 뽑아 두었습니다. 검색과 지식 만들기에 씁니다.', tone: '' };
 }
 
 const authorOf = (r: SrcRow): string => String((r.fields || {}).author_name || '');
@@ -404,10 +404,10 @@ async function uploadFiles(files: File[]): Promise<void> {
       // 순차 업로드(compose-attach 와 같은 이유) — 병렬로 쏘면 큰 파일 여럿이 회선을 나눠 서로 오래 걸린다.
       await authUploadProgress(apiUrl('/api/ui/terminal/browse/file?root=personal&path=' + encodeURIComponent('uploads/' + (f.name || '파일'))), f, () => { /* 조용히 */ });
       ok++;
-    } catch (e: any) { toast(`${f.name || '파일'} — 올리지 못했습니다: ${(e && e.message) || e}`, true); }
+    } catch (e: any) { toast(`${f.name || '파일'}을 올리지 못했습니다. ${(e && e.message) || e}`, true); }
   }
   if (!ok) return;
-  toast(`${ok}개를 올렸습니다 — 올린 순간부터 AI 가 읽을 수 있어요.`);
+  toast(`${ok}개를 올렸습니다. 이제 AI가 읽을 수 있습니다.`);
   void fetchTree().then(() => sideRedraw?.()).catch(() => { /* 다음 그리기에 온다 */ });
   if (view && mounted && ownsHost(mounted)) { const k = view.key; view = null; drawFor(mounted, location.hash || '#/sources' + (k ? '?' + k : '')); }
 }
@@ -539,7 +539,7 @@ async function loadList(v: View, reset: boolean, offset = 0): Promise<void> {
       btn.addEventListener('click', () => { btn.remove(); void loadList(v, false, shown); });
       v.moreBox.replaceChildren(btn);
     } else {
-      v.moreBox.replaceChildren(el('span', { class: 'v2-src-count', text: `${total}건을 다 보고 있습니다.` }));
+      v.moreBox.replaceChildren(el('span', { class: 'v2-src-count', text: `${total}건을 모두 표시했습니다.` }));
     }
     if (reset) {
       if (v.selId) setSelected(v.selId);
@@ -562,7 +562,7 @@ function paintNoiseLine(v: View): void {
     paintNoiseLine(v);
   } });
   v.noiseBtn = btn;
-  btn.textContent = v.noiseOpen ? `사소한 것 ${v.noiseN}건을 함께 보는 중 — 접기` : `사소한 것 ${v.noiseN}건 — 봇 알림·한 줄짜리`;
+  btn.textContent = v.noiseOpen ? `사소한 자료 ${v.noiseN}건 접기` : `사소한 자료 ${v.noiseN}건 보기(봇 알림, 한 줄짜리)`;
   v.listBox.append(btn);   // 늘 목록 맨 끝(새 행이 뒤에 붙어도 줄이 그 아래로 내려온다)
 }
 
@@ -716,7 +716,7 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
     acts.append(el('a', { class: 'btn btn-sm v2-src-primary', href: safeHref(String(s.external_url)) || '#',
       target: '_blank', rel: 'noopener' }, treeIcon('ext'), el('span', { text: sysLabel(sys) + '에서 열기' })));
   }
-  if (derived.length) acts.append(el('span', { class: 'v2-srd-kchip', text: `지식 ${derived.length}건이 여기서 나왔어요` }));
+  if (derived.length) acts.append(el('span', { class: 'v2-srd-kchip', text: `지식 ${derived.length}건이 여기서 나왔습니다` }));
 
   //  휴지통으로(#3778) — 어느 문으로 지우나는 trashDoorOf(plan.ts)가 정한다.
   const extId = String(s.external_id || '');
@@ -724,13 +724,13 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
   const door = trashDoorOf(s, co, (state.me || {}) as { userId?: string; email?: string });
   if (door) {
     const toTrash = el('button', { class: 'btn-text v2-srd-trash', type: 'button', text: '휴지통으로',
-      title: '이 자료를 휴지통으로 보냅니다 — [휴지통] ▸ [자료] 탭에서 되살릴 수 있어요' }) as HTMLButtonElement;
+      title: '이 자료를 휴지통으로 보냅니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다' }) as HTMLButtonElement;
     toTrash.onclick = () => { void (async () => {
       if (!await confirmDialog({
         title: `「${String(s.title || s.name || '이 자료')}」를 휴지통으로 보낼까요?`,
-        message: '자료 목록과 AI 검색에서 빠집니다. [휴지통] ▸ [자료] 탭에서 되살릴 수 있어요.',
-        lines: [door !== 'source' ? (door === 'project' ? '프로젝트 폴더' : co && co.root === 'personal' ? '내 폴더' : '공유 폴더') + '의 파일도 함께 빠지고, 되살리면 원래 자리로 돌아옵니다.'
-          : (derived.length ? `이 자료에서 나온 지식 ${derived.length}건은 그대로 남지만, 출처 표시는 되살려도 돌아오지 않아요.` : '적어 둔 본문은 되살리면 그대로 돌아옵니다.')],
+        message: '자료 목록과 AI 검색에서 빠집니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.',
+        lines: [door !== 'source' ? (door === 'project' ? '프로젝트 폴더' : co && co.root === 'personal' ? '내 폴더' : '공유 폴더') + '의 파일도 함께 빠지고, 되살리면 원래 위치로 돌아옵니다.'
+          : (derived.length ? `이 자료에서 나온 지식 ${derived.length}건은 그대로 남지만, 출처 표시는 되살려도 돌아오지 않습니다.` : '적어 둔 본문은 되살리면 그대로 돌아옵니다.')],
         confirmText: '휴지통으로',
       })) return;
       toTrash.disabled = true;
@@ -738,10 +738,10 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
         if (door === 'project' && projFile) await api('/api/ui/v6/projects/' + projFile.projectId + '/file?path=' + encodeURIComponent(projFile.path), { method: 'DELETE' });
         else if (door === 'browse' && co) await api('/api/ui/terminal/browse?root=' + encodeURIComponent(co.root) + '&path=' + encodeURIComponent(co.path), { method: 'DELETE' });
         else await api('/api/ui/sources/' + encodeURIComponent(String(s.id)) + '/delete', { method: 'POST' });
-        toast('휴지통으로 보냈어요 — [휴지통] ▸ [자료] 탭에서 되살릴 수 있어요.');
-        toTrash.closest('.v2-srd-sheet')?.replaceChildren(el('p', { class: 'v2-src-empty', text: '휴지통으로 보낸 자료예요.' }));
+        toast('휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.');
+        toTrash.closest('.v2-srd-sheet')?.replaceChildren(el('p', { class: 'v2-src-empty', text: '휴지통으로 보낸 자료입니다.' }));
         if (view) void loadList(view, true);
-      } catch (e: any) { toTrash.disabled = false; toast('휴지통으로 보내지 못했어요 — ' + (e?.message || e), true); }
+      } catch (e: any) { toTrash.disabled = false; toast('휴지통으로 보내지 못했습니다. ' + (e?.message || e), true); }
     })(); };
     acts.append(toTrash);
   }

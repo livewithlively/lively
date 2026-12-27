@@ -189,8 +189,8 @@ async function putInCycle(xs: ReadonlyArray<Pick<PlanItem, 'id' | 'status'>>, c:
   let n = 0;
   try {
     for (const x of xs) { await post('/api/ui/record/plan/items', { id: x.id, cycle_id: c.id, ...(x.status === 'proposed' ? {} : { status: 'planned' }) }); bl.picked.delete(x.id); n++; }
-    toast(`${n}개를 «${c.title}» 에 넣었어요`, { ms: 8000, action: { label: '계획에서 보기', run: () => go(`#/agile?c=${c.id}`) } });
-  } catch (e) { toast(n ? `${n}개만 넣었어요. ${errText(e)}` : errText(e), true); }
+    toast(`${n}개를 ${c.title} 주기에 추가했어요`, { ms: 8000, action: { label: '계획에서 보기', run: () => go(`#/agile?c=${c.id}`) } });
+  } catch (e) { toast(n ? `${n}개만 추가했어요. ${errText(e)}` : errText(e), true); }
   after();
   return n;
 }
@@ -202,7 +202,7 @@ function boardView(items: PlanItem[], cycle: Cycle): HTMLElement {
     const col = el('section', { class: `aj-pl-col aj-c-${g.key}`, 'aria-label': g.label },
       el('div', { class: 'aj-pl-colh' }, el('b', {}, g.label), el('span', {}, `${g.items.length}개`),
         //  [자세히 적기](#6639) — 그 칸의 상태와 지금 주기를 미리 채운 빈 항목 모달. 한 줄 더하기는 그대로 둔다.
-        open && (g.key === 'planned' || g.key === 'active') ? el('button', { type: 'button', class: 'aj-mini aj-pl-colnew', title: `«${g.label}» 칸에 새 항목을 자세히 적어요`, onclick: () => openNewItem({ st: g.key }) }, icon('plus'), '자세히 적기') : null),
+        open && (g.key === 'planned' || g.key === 'active') ? el('button', { type: 'button', class: 'aj-mini aj-pl-colnew', title: `${g.label} 칸에 추가할 항목을 자세히 적어요`, onclick: () => openNewItem({ st: g.key }) }, icon('plus'), '자세히 적기') : null),
       el('div', { class: 'aj-pl-list' }, g.items.map((x) => itemCard(x, open)),
         !g.items.length ? el('p', { class: 'aj-empty aj-pl-colempty' }, g.drop && open ? '여기로 끌어다 놓아요' : '없어요') : null,
         g.key === 'planned' && open ? quickAdd(cycle.id, '이번 주기에 끝낼 일을 적고 Enter', {}, '', (statement) => openNewItem({ st: 'planned', statement })) : null)) as HTMLElement;
@@ -269,7 +269,7 @@ function unlinkedSection(cycle: Cycle): HTMLElement {
     } catch (e) { replaceKids(body, empty(errText(e))); }
   };
   return el('details', { class: 'aj-card aj-pl-fold', ontoggle: (e: Event) => { if ((e.target as HTMLDetailsElement).open && !body.childElementCount) void load(); } },
-    el('summary', {}, el('b', {}, '계획에 이어지지 않은 실행'), el('span', { class: 'aj-sec-s' }, '이 주기에 생긴 프로젝트 · 태스크 가운데 어느 계획 항목에도 안 붙은 것')), body);
+    el('summary', {}, el('b', {}, '계획에 없는 프로젝트와 태스크'), el('span', { class: 'aj-sec-s' }, '이 주기에 생긴 프로젝트와 태스크 가운데 어느 계획 항목에도 연결하지 않은 것')), body);
 }
 /** 모달이 열려 있는 동안 Tab 을 그 안에 가둔다 — 끝에서 처음으로, 처음에서 끝으로 돈다. */
 function trapTab(panel: HTMLElement, e: KeyboardEvent): void {
@@ -575,8 +575,8 @@ function mountEd(e: Ed): void {
     //  백로그는 맡기는 자리가 아니라 쌓아 두는 자리다(#6639 고친 안) — 맡은 사람 대신 쌓은 사람을 보인다.
     const by = stackerOf(x ? x.created_by : String((state.me as { userId?: string } | null)?.userId ?? ''), people, x ? [x as PlanItem] : []);
     const on = stackedDay(x?.created_at);
-    ownerCell = cell('쌓은 사람', el('div', { class: 'aj-bl-by' }, el('span', { class: 'aj-who aj-pl-who' }, stackerFace(by), by.name), on ? el('span', { class: 'aj-bl-age' }, `${mmdd(on)} 에 쌓음`) : null),
-      el('small', {}, '맡을 사람은 주기에 넣은 뒤 계획 탭에서 정해요.'));
+    ownerCell = cell('쌓은 사람', el('div', { class: 'aj-bl-by' }, el('span', { class: 'aj-who aj-pl-who' }, stackerFace(by), by.name), on ? el('span', { class: 'aj-bl-age' }, `${mmdd(on)}에 적음`) : null),
+      el('small', {}, '맡을 사람은 주기에 추가한 뒤 계획 탭에서 정해요.'));
   } else {
     const ownerSel = select([{ value: '', label: '맡은 사람 없음' }, ...people.map(personOpt), ...strayOwner], e.now.owner, (v) => {
       e.now.owner = v;
@@ -617,7 +617,7 @@ function mountEd(e: Ed): void {
     field('우선순위', pick('priority', [{ value: '', label: '정하지 않음' }, ...Object.entries(PRIORITY_LABEL).map(([value, label]) => ({ value, label }))], '우선순위')),
     statusCell,
     dueCell,
-    field('주기', pick('cycle', [{ value: '', label: '백로그(주기에 넣지 않음)' }, ...cycles.filter((c) => c.status !== 'closed' || String(c.id) === e.orig.cycle).map((c) => ({ value: String(c.id), label: c.title }))], '주기')),
+    field('주기', pick('cycle', [{ value: '', label: '백로그(주기에 추가하지 않음)' }, ...cycles.filter((c) => c.status !== 'closed' || String(c.id) === e.orig.cycle).map((c) => ({ value: String(c.id), label: c.title }))], '주기')),
     field('구분', pick('track', [{ value: 'sprint', label: TRACK_LABEL.sprint }, { value: 'fundamental', label: TRACK_LABEL.fundamental }], '구분')));
   (props.querySelector('[aria-label="구분"]') as HTMLElement | null)?.setAttribute('title', '스프린트는 이 주기의 목표에 걸린 일, 펀더멘탈은 계속 해야 하는 일이에요.');
 
@@ -655,7 +655,7 @@ function mountEd(e: Ed): void {
         : el('div', { class: 'aj-pl-row' }, el('span', { class: 'aj-pl-gi' }, icon(p.level === 'project' ? 'proj' : 'task')),
           el('a', { class: 'aj-pl-rt', href: `#/projects2/${p.level === 'project' ? 'p' : 't'}/${p.id}` }, p.name, el('small', {}, [p.parent_name, VIA[p.linked_via] ?? '', p.status_category === 'done' ? '끝남' : ''].filter(Boolean).join(' · '))),
           el('button', { type: 'button', class: 'aj-more', 'aria-label': '이 실행을 떼기', title: '떼기', onclick: () => link({ remove_project_ids: [p.id] }, '뗐어요') }, icon('x'))))))
-        : empty('붙은 실행이 없어요. 세션 없이 하는 일이면 없는 것이 맞아요.'),
+        : empty('연결된 프로젝트나 태스크가 없어요. AI 세션 없이 하는 일이면 그대로 두세요.'),
       search, found,
       ['proposed', 'planned', 'active'].includes(x.status) ? el('div', { class: 'aj-pl-sess' },
         chipBtn('이 항목으로 세션 열기', (ev) => {
@@ -705,7 +705,7 @@ function mountEd(e: Ed): void {
     if (!x || (edChanges(e).length && !(await sendDraft(e)))) return;
     try { await post(ITEM_URL, { id: x.id, status: 'carried_over', carry_to: c.id }); }
     catch (err) { e.err = `넘기지 못했어요. ${errText(err)}`; e.paint(); return; }
-    toast(`«${c.title}» 로 넘겼어요`);
+    toast(`${c.title} 주기로 넘겼어요`);
     await reloadEd(e);
     redraw();
   };
@@ -721,7 +721,7 @@ function mountEd(e: Ed): void {
   };
   //  [⋯] 에는 «다음 주기로 넘기기» 만 남는다 — 넘길 주기가 없으면 [⋯] 를 그리지 않는다.
   const menu = canCarry ? el('div', { class: 'aj-md-menu', role: 'menu' },
-    later.map((c) => el('button', { type: 'button', class: 'aj-md-mi', role: 'menuitem', onclick: () => { void carry(c); } }, icon('moveto'), `«${c.title}» 로 넘기기`))) as HTMLElement : null;
+    later.map((c) => el('button', { type: 'button', class: 'aj-md-mi', role: 'menuitem', onclick: () => { void carry(c); } }, icon('moveto'), `${c.title} 주기로 넘기기`))) as HTMLElement : null;
   if (menu) menu.hidden = true;
   /** 열린 메뉴를 닫는다 — 닫았으면 true(Esc 한 번은 메뉴만 닫는다). */
   const closeMenu = (): boolean => { if (!menu || menu.hidden) return false; menu.hidden = true; return true; };
@@ -741,7 +741,7 @@ function mountEd(e: Ed): void {
   const create = async (again: boolean): Promise<void> => {
     const kept = { owner: e.now.owner, status: e.now.status, cycle: e.now.cycle, track: e.now.track };
     if (!(await sendDraft(e))) return;
-    toast(again ? '적었어요. 이어서 하나 더 적어요.' : '적었어요');
+    toast(again ? '적었어요. 하나 더 적을 수 있어요.' : '적었어요');
     if (!again) { leave(); return; }
     e.orig = blankDraft(kept);
     e.now = { ...e.orig, with: [] };
@@ -753,7 +753,7 @@ function mountEd(e: Ed): void {
   const putIn = async (c: Cycle): Promise<void> => {
     if (!x || !(await sendDraft(e, (base) => putInBody(e.orig, base, c.id)))) return;
     bl.picked.delete(x.id);
-    toast(`«${c.title}» 에 넣었어요`, { ms: 8000, action: { label: '계획에서 보기', run: () => go(`#/agile?c=${c.id}`) } });
+    toast(`${c.title} 주기에 추가했어요`, { ms: 8000, action: { label: '계획에서 보기', run: () => go(`#/agile?c=${c.id}`) } });
     leave();
   };
   const saveB = chipBtn('저장', () => { void save(); }, 'aj-primary') as HTMLButtonElement;
@@ -761,7 +761,7 @@ function mountEd(e: Ed): void {
   const live = !!x && ['proposed', 'planned', 'active'].includes(e.orig.status);
   const target = e.ctx.target;
   const putB = x && inBacklog && live
-    ? (target ? chipBtn(`«${target.title}» 에 넣기`, () => { void putIn(target); }, '', 'plus') : chipBtn('새 주기 만들기', () => tryClose('#/agile?new=cycle'), '', 'plus'))
+    ? (target ? chipBtn(`${target.title} 주기에 추가`, () => { void putIn(target); }, '', 'plus') : chipBtn('새 주기 만들기', () => tryClose('#/agile?new=cycle'), '', 'plus'))
     : null;
   const againB = x ? null : chipBtn('저장 후 추가', () => { void create(true); });
   const foot = el('div', { class: 'aj-md-foot' }, delB, menuBtn ? el('span', { class: 'aj-md-menuw' }, menuBtn, menu) : null,
@@ -886,9 +886,9 @@ async function copyModal(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): Prom
   return modal('지난 계획 복사', close, [
     el('div', { class: 'aj-md-s' }, field('어느 주기에서', select(earlier.map((c) => ({ value: String(c.id), label: `${c.title} · ${CYCLE_STATUS_LABEL[c.status] ?? c.status}` })), String(from.id),
       (v) => go(href({ from: v })), '복사해 올 주기')),
-      el('p', { class: 'aj-pl-hint' }, `고른 항목을 «${cycle.title}» 에 같은 내용(맡은 쪽 · 함께 하는 쪽 · 우선순위 · 목적 · 자세한 내용)으로 적어요. 원래 항목은 그대로 두고, 앞 주기를 닫을 때 복사해 온 일은 또 넘기지 않아요.`)),
+      el('p', { class: 'aj-pl-hint' }, `고른 항목을 ${cycle.title} 주기에 같은 내용(맡은 쪽, 함께 하는 쪽, 우선순위, 목적, 자세한 내용)으로 적어요. 원래 항목은 그대로 두고, 앞 주기를 닫을 때 복사해 온 일은 다시 넘기지 않아요.`)),
     el('div', { class: 'aj-md-s' }, el('div', { class: 'aj-sub-l' }, '항목', el('span', { class: 'aj-sec-s' }, `${rows.length}개`)), list),
-    noteBox ? el('div', { class: 'aj-md-s' }, el('label', { class: 'aj-pl-copynote' }, noteBox, el('span', {}, '«이 주기에 집중할 것» 도 복사'), el('small', {}, from.note_md ?? ''))) : null,
+    noteBox ? el('div', { class: 'aj-md-s' }, el('label', { class: 'aj-pl-copynote' }, noteBox, el('span', {}, '[이 주기에 집중할 것]도 복사'), el('small', {}, from.note_md ?? ''))) : null,
   ], { small: true, sub: el('span', { class: 'aj-md-sub' }, '계획'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('취소', close), go2) });
 }
 /** 이 주기의 지표 판 — 스크럼의 «지난주와 견주면» 과 같은 꼴. */
@@ -923,7 +923,7 @@ function closeModal(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): HTMLEleme
     onclick: () => { carry = on; for (const [v, bt] of opts) bt.setAttribute('aria-checked', String(v === carry)); hint.textContent = hintText(); } }, label) as HTMLButtonElement;
   // 고른 쪽에 따라 무슨 일이 생기는지 — 넘기면 다음 주기에 사본이 생기고, 두면 이 주기에 그대로 남는다
   const hintText = (): string => carry
-    ? `넘기면 여기 항목은 «넘김» 으로 닫히고, ${target}에 같은 일이 «계획» 으로 새로 생겨요. 닫은 뒤에도 [주기 다시 열기] 로 되돌릴 수 있어요.`
+    ? `넘기면 여기 항목은 '넘김'으로 닫히고, ${target}에 같은 일이 '계획'으로 새로 생겨요. 닫은 뒤에도 [주기 다시 열기]로 되돌릴 수 있어요.`
     : '두면 못 끝낸 일은 이 주기에 그대로 남고 다음 주기로는 가지 않아요. 나중에 [주기 다시 열기] 로 이어 갈 수 있어요.';
   const hint = el('small', {}, '');
   const opts: Array<[boolean, HTMLButtonElement]> = [[true, opt(true, `${target} 로 넘기기`)], [false, opt(false, '이 주기에 두기')]];
@@ -936,7 +936,7 @@ function closeModal(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): HTMLEleme
     post('/api/ui/record/plan/cycles', { id: cycle.id, status: 'closed', carry_unfinished: carry && live.length > 0 }).then((r: J) => {
       go(href({ close: null }));
       const n = (r?.carried_item_ids ?? []).length;
-      toast(n ? `주기를 닫고 못 끝낸 ${n}개를 «${r.carried_to?.title ?? '다음 주기'}» 로 넘겼어요` : '주기를 닫았어요', {
+      toast(n ? `주기를 닫고 못 끝낸 ${n}개를 ${r.carried_to?.title ?? '다음 주기'}로 넘겼어요` : '주기를 닫았어요', {
         ms: 15000,
         action: { label: '되돌리기', run: () => {
           reopenCycle(cycle.id, prev).then((o) => { toast(o.back ? `주기를 다시 열고 ${o.back}개를 되가져왔어요` : '주기를 다시 열었어요'); redraw(); }, (err) => { toast(errText(err), true); redraw(); });
@@ -1015,13 +1015,13 @@ async function renderPlan(host: HTMLElement, params: URLSearchParams, quiet = fa
     const total = s.total ?? items.length, done = s.done ?? items.filter((x) => x.status === 'done').length;
     const active = items.filter((x) => x.status === 'active').length;
     kids.push(el('section', { class: 'aj-card aj-scard aj-pl-sum', 'aria-label': '이 주기 요약' },
-      el('h3', {}, '이 주기 한눈에', el('span', {}, `${periodLabel(cycle)} · ${CYCLE_STATUS_LABEL[cycle.status] ?? cycle.status}`)),
+      el('h3', {}, '이 주기 요약', el('span', {}, `${periodLabel(cycle)} · ${CYCLE_STATUS_LABEL[cycle.status] ?? cycle.status}`)),
       el('div', { class: 'aj-kpis aj-pl-kpis' },
       kpi(`${total}개`, '이번 주기 계획', cycleProgress(total, done)),
       kpi(total ? `${Math.round(done / total * 100)}%` : '–', '끝낸 비율', `${done}개 끝냄 · ${active}개 진행 중`),
-      kpi(`${s.proposed ?? 0}개`, '받을 제안', s.proposed ? '보드의 «제안» 칸에서 받아요' : null, s.proposed ? 'watch' : ''),
-      kpi(`${s.no_goal ?? 0}개`, '목적에 안 이어진 일', null),
-      kpi(`${s.unlinked ?? 0}개`, '실행이 안 붙은 일', null))));
+      kpi(`${s.proposed ?? 0}개`, '받을 제안', s.proposed ? '보드의 [제안] 칸에서 받아요' : null, s.proposed ? 'watch' : ''),
+      kpi(`${s.no_goal ?? 0}개`, '목적을 정하지 않은 일', null),
+      kpi(`${s.unlinked ?? 0}개`, '연결된 프로젝트나 태스크가 없는 일', null))));
     kids.push(el('div', { class: 'aj-pl-viewbar' }, seg(VIEWS, view, (k) => { localStorage.setItem(VIEW_KEY, k); go(href({ v: k })); }, '계획 보기 방식', 'aj-modes')));
     kids.push(view === 'table' ? tableView(items) : view === 'people' ? groupedView(peopleGroups(items), true, cycle.status !== 'closed') : view === 'goals' ? groupedView(goalGroups(items), false) : boardView(items, cycle));
     if (view !== 'board' && cycle.status !== 'closed') kids.push(el('div', { class: 'aj-card aj-pl-addcard' }, quickAdd(cycle.id, '이번 주기에 끝낼 일을 적고 Enter', {}, '', (statement) => openNewItem({ st: 'planned', statement }))));
@@ -1129,7 +1129,7 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
   const moreNew = (statement: string): void => openNewItem({ backlog: true, statement });
   if (!items.length) {
     kids.push(el('div', { class: 'aj-card aj-emptybox aj-bl-empty' }, el('h2', {}, '백로그가 비어 있어요'),
-      el('p', {}, '나중에 할 일, 회의에서 나온 일을 여기에 적어 두고 계획 회의에서 주기에 넣어요.'), quickAdd(null, '나중에 할 일을 백로그에 적고 Enter', STACK_ONLY, '', moreNew)));
+      el('p', {}, '나중에 할 일, 회의에서 나온 일을 여기에 적어 두고 계획 회의에서 주기에 추가해요.'), quickAdd(null, '나중에 할 일을 백로그에 적고 Enter', STACK_ONLY, '', moreNew)));
   } else {
     const meId = String((state.me as { userId?: string } | null)?.userId ?? '');
     //  칸들이 서는 판 — 다시 그릴 때마다 통째로 바꿔 끼운다(칸 ↔ 사람별 줄).
@@ -1144,8 +1144,8 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
       const veiled = [...bl.picked].filter((id) => !shownIds.has(id)).length;
       strip.hidden = !n;
       replaceKids(strip, n ? [el('b', {}, `${n}개 고름`), veiled ? el('span', { class: 'aj-bl-say' }, `거르기에 가려진 ${veiled}개도 들어 있어요`) : null,
-        target ? chipBtn(`«${target.title}» 에 넣기`, (e) => { putIn(items.filter((x) => bl.picked.has(x.id)), e.currentTarget as HTMLButtonElement); }, 'aj-primary', 'plus')
-          : el('span', { class: 'aj-bl-say' }, '넣을 열린 주기가 없어요'),
+        target ? chipBtn(`${target.title} 주기에 추가`, (e) => { putIn(items.filter((x) => bl.picked.has(x.id)), e.currentTarget as HTMLButtonElement); }, 'aj-primary', 'plus')
+          : el('span', { class: 'aj-bl-say' }, '추가할 수 있는 열린 주기가 없어요'),
         chipBtn('고르기 풀기', () => { bl.picked.clear(); paintCols(); })] : []);
     };
     /** 카드 — 고르기 칸 · 결과 한 줄(누르면 항목 모달) · 곁말(우선순위 · 구분 · 제안 · 기한 · 쌓은 날) · [넣기]. 맡은 사람은 그리지 않는다. */
@@ -1161,8 +1161,8 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
           x.track === 'fundamental' ? pill(TRACK_LABEL.fundamental, 'violet') : null,
           x.status === 'proposed' ? pill(ITEM_STATUS_LABEL.proposed, 'watch') : null,
           x.due_on ? el('span', { class: 'aj-pl-due' }, `${mmdd(x.due_on)} 까지`) : null,
-          age ? el('span', { class: `aj-bl-age${age.old ? ' aj-old' : ''}`, title: `${mmdd(age.day)} 에 쌓음` }, age.label) : null,
-          target ? el('button', { type: 'button', class: 'aj-mini aj-bl-put', title: `«${target.title}» 에 넣기`, onclick: (e: MouseEvent) => { putIn([x], e.currentTarget as HTMLButtonElement); } }, icon('plus'), '넣기') : null))) as HTMLElement;
+          age ? el('span', { class: `aj-bl-age${age.old ? ' aj-old' : ''}`, title: `${mmdd(age.day)}에 적음` }, age.label) : null,
+          target ? el('button', { type: 'button', class: 'aj-mini aj-bl-put', title: `${target.title} 주기에 추가`, onclick: (e: MouseEvent) => { putIn([x], e.currentTarget as HTMLButtonElement); } }, icon('plus'), '넣기') : null))) as HTMLElement;
       box.addEventListener('change', () => { if (box.checked) bl.picked.add(x.id); else bl.picked.delete(x.id); r.classList.toggle('aj-bl-on', box.checked); paintStrip(); });
       return r;
     };

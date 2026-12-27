@@ -355,7 +355,7 @@ function ringNode(bar: boolean): { node: HTMLElement; set(face: DlFace): void } 
 /** 받는 동안 넘겨 보는 리브 소개 — 한 장에 한 문장과 그림 하나(원준 2026-12-22). 글은 우리 것이고, 둘째 장(혼자 쓰는 AI 와 견줌)만 짜임을 Viktor 에게서 빌렸다. */
 //  t = [앞, 힘준 말, 뒤] — 힘준 말만 민트로 선다.
 const TOUR: ReadonlyArray<{ key: string; t: readonly [string, string, string]; s: string }> = [
-  { key: 'slack', t: ['리브는 슬랙에서 일하는 ', 'AI 팀원', '이에요'], s: '채널에서 @리브를 부르면 그 자리에서 답해요.' },
+  { key: 'slack', t: ['리브는 슬랙에서 일하는 ', 'AI 팀원', '이에요'], s: '채널에서 @리브를 부르면 그 채널에서 답해요.' },
   { key: 'multi', t: ['다른 AI는 혼자 쓰고, 리브는 ', '팀이 함께', ' 써요'], s: '리브 하나를 팀 모두가 불러요. 답은 채널에 남아요.' },
   { key: 'memory', t: ['우리 팀이 나눈 대화를 ', '다 알아', '요'], s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
   { key: 'sub', t: ['쓰던 ', 'Claude나 ChatGPT', '로 생각해요'], s: '이미 있는 구독 계정으로 한 번만 로그인하면 돼요.' },
@@ -645,7 +645,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
           const mailed = r?.invite?.delivery === 'email';
           if (!mailed) allMailed = false;
           //  메일이 못 나갔으면 링크를 그대로 보여 준다 — «보냈다» 고 말하지 않는다(우리가 안 보냈다).
-          sent.appendChild(el('li', {}, el('b', { text: email }), el('span', { text: mailed ? ' — 초대 메일을 보냈습니다' : ' — 메일을 보내지 못했습니다. 아래 링크를 직접 전달하세요.' }),
+          sent.appendChild(el('li', {}, el('b', { text: email }), el('span', { text: mailed ? ': 초대 메일을 보냈습니다' : ': 메일을 보내지 못했습니다. 아래 링크를 직접 전달하세요.' }),
             !mailed && r?.invite?.url ? el('code', { class: 'apg-link', text: String(r.invite.url) }) : null));
           sentAny = true;
         } catch (e: any) { failed.push(`${email} — ${e?.message || e}`); }

@@ -78,7 +78,7 @@ export const TERM_PREFS_EVENT = 'lively:term-prefs';
  *  («…살펴보고 있습니다») 이 그 턴의 결론처럼 보이면 사람은 «최신 답이 아니라 예전 답이 보인다» 고 읽는다(원준 2026-11-19, GovTech 세션:
  *  14:45 의 진행 문장 뒤로 질문·답·삭제를 다 하고 15:01 명령을 돌리다 끊겼다). 끊겼다는 사실과 그 뒤 작업의 결과가 보고되지 않았다는 것만 말한다.
  */
-export const CUT_TURN_TEXT = 'AI 가 일하던 중에 세션이 끊겼어요. 위의 마지막 말 뒤에 한 작업은 결과를 알리지 못했어요.';
+export const CUT_TURN_TEXT = 'AI가 일하던 중에 세션이 끊겼습니다. 위의 마지막 말 뒤에 한 작업은 결과를 알리지 못했습니다.';
 
 export interface ChatViewOpts {
   who: { me: string; ai: string };                 // 이름표(위치가 아니라 이름으로 화자를 밝힌다)
@@ -371,8 +371,8 @@ function said(text: string, render: (s: string) => HTMLElement = renderMarkdown)
     return {
       title: 'AI 의 답', sub: text.length > 60 ? text.slice(0, 60).replace(/\s+/g, ' ') + '…' : text,
       rows: [
-        ...(code ? [{ label: '코드 복사', icon: 'code', run: () => void copyText(code).then((ok) => { if (ok) toast('코드를 복사했어요'); }) }] : []),
-        { label: '답 복사', icon: 'copy', hint: '원문(마크다운)', run: () => void copyText(text).then((ok) => { if (ok) toast('복사했어요'); }) },
+        ...(code ? [{ label: '코드 복사', icon: 'code', run: () => void copyText(code).then((ok) => { if (ok) toast('코드를 복사했습니다'); }) }] : []),
+        { label: '답 복사', icon: 'copy', hint: '원문(마크다운)', run: () => void copyText(text).then((ok) => { if (ok) toast('복사했습니다'); }) },
         { label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, ev.selection || text) },
       ],
     };
@@ -382,7 +382,7 @@ function said(text: string, render: (s: string) => HTMLElement = renderMarkdown)
 /** 대화창 입력칸에 인용(> …)을 담는다 — 보내지는 않는다. 같은 대화창(livc-wrap)의 입력칸을 찾는다. */
 function quoteInto(from: HTMLElement, text: string): void {
   const ta = from.closest('.livc-wrap')?.querySelector('.livc-input') as HTMLTextAreaElement | null;
-  if (!ta) { void copyText(text).then((ok) => { if (ok) toast('입력칸이 없어 복사만 했어요'); }); return; }
+  if (!ta) { void copyText(text).then((ok) => { if (ok) toast('입력칸이 없어 복사만 했습니다'); }); return; }
   const q = text.trim().split('\n').slice(0, 12).map((l) => '> ' + l).join('\n') + '\n\n';
   ta.value = (ta.value ? ta.value.replace(/\s+$/, '') + '\n\n' : '') + q;
   ta.focus();
@@ -408,7 +408,7 @@ function copyBtn(text: string, cls: string, aria: string): HTMLElement {
     class: cls, type: 'button', text: '복사', 'aria-label': aria,
     onclick: async () => {
       try { await navigator.clipboard.writeText(text); btn.textContent = '복사됨'; setTimeout(() => { btn.textContent = '복사'; }, 1200); }
-      catch { toast('복사하지 못했습니다 — 직접 선택해 복사해 주세요.'); }
+      catch { toast('복사하지 못했습니다. 직접 선택해 복사해 주세요.'); }
     },
   });
   return btn;
@@ -795,7 +795,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     ...[
       ['/ for commands', '이 세션에 슬래시 명령을 보냅니다'],
       ['shift + ⏎ for newline', '보내지 않고 줄을 바꿉니다'],
-      ['esc to interrupt', '도는 턴을 멈춥니다'],
+      ['esc to interrupt', '답변을 멈춥니다'],
       [codex ? 'ctrl + t for transcript' : 'ctrl + o for verbose output', '도구 결과·생각을 전부 펼칩니다'],
       ['ctrl + v to paste files', '파일·그림을 붙여 넣어 함께 보냅니다'],
     ].map(([k, d]) => el('span', { class: 'tui-help-k', text: k, title: d })));
@@ -830,7 +830,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (m) {
       modeEl.className = 'tui-mode tui-mode-' + m.tone;
       modeEl.textContent = `${m.glyph}${VS15} ${m.text}`;
-      modeEl.title = '이 세션의 권한 모드예요 — 터미널에서 shift+tab 으로 바꿉니다.';
+      modeEl.title = '이 세션의 권한 모드입니다. 터미널에서 Shift+Tab으로 바꿉니다.';
       modeEl.hidden = false;
     } else {
       //  기본 모드 — 쉬는 동안 `? for shortcuts`, 도는 동안엔 그 자리를 `esc to interrupt` 가 차지한다.
@@ -1246,7 +1246,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       bindCtx(ask, (hit, ev) => ({
         title: '내 말', sub: ut.length > 60 ? ut.slice(0, 60).replace(/\s+/g, ' ') + '…' : ut,
         rows: [
-          { label: '복사', icon: 'copy', run: () => void copyText(ut).then((ok) => { if (ok) toast('복사했어요'); }) },
+          { label: '복사', icon: 'copy', run: () => void copyText(ut).then((ok) => { if (ok) toast('복사했습니다'); }) },
           { label: '입력칸에 다시 담기', icon: 'pen', hint: '고쳐서 다시 묻기', run: () => {
             const ta = hit.el.closest('.livc-wrap')?.querySelector('.livc-input') as HTMLTextAreaElement | null;
             if (!ta) return; ta.value = ut; ta.focus(); ta.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1596,7 +1596,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       //  Claude Code 의 그 문장들 — 끊긴 턴은 빨간 `⎿`, 턴의 끝엔 `✻ Churned for 3m 51s · done 6:43 PM`(동사·시각은 그 기록에서 —
       //   터미널과 같은 낱말이 선다) 또는 백그라운드 에이전트가 아직 돌면 `✻ Waiting for 1 background agent to finish`. 한 턴에 한 번만.
       if (o?.interrupted && !t.work.querySelector(':scope > .tui-interrupted')) appendWork(t, el('div', { class: 'tui-res tui-err tui-interrupted' }, rl('Interrupted · What should Claude do instead?')));
-      if (o?.exit != null && o.exit !== 0) appendWork(t, el('div', { class: 'livc-err tui-res tui-err' }, rl('이번 요청은 끝까지 가지 못했습니다. 다시 말씀해 주시면 이어서 해 보겠습니다.')));
+      if (o?.exit != null && o.exit !== 0) appendWork(t, el('div', { class: 'livc-err tui-res tui-err' }, rl('이번 요청을 끝까지 처리하지 못했습니다. 다시 말씀해 주시면 계속하겠습니다.')));
       if (o?.cut && !t.work.querySelector(':scope > .livc-cut')) appendWork(t, el('div', { class: 'livc-err livc-cut tui-res tui-err' }, rl(CUT_TURN_TEXT)));
       if (o?.turnEnd && !t.work.querySelector(':scope > .tui-done')) {
         const node = el('div', { class: 'tui-done' }) as HTMLElement;
@@ -1613,7 +1613,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       return;
     }
     if (o?.interrupted) appendWork(t, el('div', { class: 'livc-mark', text: '중단함' }));
-    if (o?.exit != null && o.exit !== 0) appendWork(t, el('div', { class: 'livc-err', text: '이번 요청은 끝까지 가지 못했습니다. 다시 말씀해 주시면 이어서 해 보겠습니다.' }));
+    if (o?.exit != null && o.exit !== 0) appendWork(t, el('div', { class: 'livc-err', text: '이번 요청을 끝까지 처리하지 못했습니다. 다시 말씀해 주시면 계속하겠습니다.' }));
     if (o?.cut && !t.work.querySelector(':scope > .livc-cut')) appendWork(t, el('div', { class: 'livc-err livc-cut', text: CUT_TURN_TEXT }));
     if (o?.durationMs && o.durationMs > 3000) {
       const w = t.work.querySelector(':scope > .livc-who');

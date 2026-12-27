@@ -246,7 +246,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     if (!d.project || t.level === 'subtask') return null;
     const sess = Array.isArray(t.sessions) ? t.sessions : [];
     const b = el('button', { class: 'btn btn-sm btn-primary pjv-tm-ws', type: 'button',
-      title: sess.length ? '맡은 세션으로 가기' + (sess[0].label ? ` («${sess[0].label}»)` : '') : '이 태스크를 맡을 세션을 새로 엽니다 — 첫 지시는 이 본문',
+      title: sess.length ? '맡은 세션으로 가기' + (sess[0].label ? ` («${sess[0].label}»)` : '') : '이 태스크를 맡을 세션을 새로 엽니다. 이 본문을 첫 지시로 보냅니다',
       text: (sess.length ? '세션으로 가기' : '세션 열기') + ' →' });
     b.onclick = async () => {
       //  #6023 — 새로 열 거면 컴퓨터를 **창을 닫기 전에** 묻는다(닫고 물으면 그만둘 때 모달만 사라진다). null = 그만두기.

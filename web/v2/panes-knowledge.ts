@@ -39,7 +39,7 @@ function askDocTab(ctx: PartCtx, k: KnRow): void {
 export function knowledgePart(ctx: PartCtx): Part {
   const root = el('div', { class: 'pn-part pn-kn' });
   const note = pnNote('lively_pn_kn_note',
-    '지식은 세션들이 일하면서 계속 쓰고 고치는 글이고, 이 워크스페이스의 모든 세션이 함께 봐요. 문서를 누르면 탭으로 열려요.');
+    '지식은 세션들이 일하면서 계속 쓰고 고치는 글이고, 이 워크스페이스의 모든 세션이 함께 봅니다. 문서를 누르면 탭으로 열립니다.');
   const list = el('div', { class: 'pn-knlist' }) as HTMLElement;
   const search = el('input', { class: 'pn-ffind', type: 'search', placeholder: '연결된 지식 찾기', 'aria-label': '연결된 지식 찾기' }) as HTMLInputElement;
   const tools = el('div', { class: 'pn-ftools' }, search);
@@ -68,15 +68,15 @@ export function knowledgePart(ctx: PartCtx): Part {
     if (!all.length) {
       replaceKids(list, el('div', { class: 'pn-empty' },
         pnIcon('doc', 'pn-i big'),
-        el('b', { text: '연결된 지식이 아직 없어요.' }),
-        el('p', { class: 'pn-fine', text: '세션이 만든 결론을 지식으로 남기면 여기 모입니다.' })));
+        el('b', { text: '연결된 지식이 아직 없습니다.' }),
+        el('p', { class: 'pn-fine', text: '세션이 만든 결론을 지식으로 남기면 여기에 보입니다.' })));
       return;
     }
     const match = findMatcher(q);
     const matches = q ? all.filter((k) => match(k.title, k.name)) : all;
     if (!matches.length) {
       replaceKids(list, el('div', { class: 'pn-empty', role: 'status' }, pnIcon('search', 'pn-i big'),
-        el('b', { text: '찾는 지식이 없어요.' }), el('p', { class: 'pn-fine', text: '제목이나 이름 일부로 다시 찾아보세요. 초성으로도 찾을 수 있어요.' })));
+        el('b', { text: '찾는 지식이 없습니다.' }), el('p', { class: 'pn-fine', text: '제목이나 이름 일부로 다시 찾아보세요. 초성으로도 찾을 수 있습니다.' })));
       return;
     }
     replaceKids(list, matches.map((k) => {
@@ -96,9 +96,9 @@ export function knowledgePart(ctx: PartCtx): Part {
           { label: '위키에서 열기', icon: 'wiki', run: () => requestOpenRoute(href) },
           { label: '새 탭에서 열기', icon: 'columns', run: () => requestOpenRoute(href, true) },
           { sep: true, label: '' },
-          { label: '제목 복사', icon: 'copy', run: () => void copyText(k.title || k.name).then((ok) => { if (ok) toast('복사했어요'); }) },
-          { label: '지식 이름 복사', icon: 'copy', hint: k.name.length > 18 ? k.name.slice(0, 18) + '…' : k.name, run: () => void copyText(k.name).then((ok) => { if (ok) toast('복사했어요'); }) },
-          { label: '링크 복사', icon: 'link', run: () => void copyText(new URL(href, location.href).toString()).then((ok) => { if (ok) toast('링크를 복사했어요'); }) },
+          { label: '제목 복사', icon: 'copy', run: () => void copyText(k.title || k.name).then((ok) => { if (ok) toast('복사했습니다'); }) },
+          { label: '지식 이름 복사', icon: 'copy', hint: k.name.length > 18 ? k.name.slice(0, 18) + '…' : k.name, run: () => void copyText(k.name).then((ok) => { if (ok) toast('복사했습니다'); }) },
+          { label: '링크 복사', icon: 'link', run: () => void copyText(new URL(href, location.href).toString()).then((ok) => { if (ok) toast('링크를 복사했습니다'); }) },
         ],
       }));
       return row;
@@ -166,7 +166,7 @@ export function knDocPart(ctx: PartCtx): Part {
   async function show(o: { focusBack?: boolean; keepFocus?: boolean } = {}): Promise<void> {
     const cur = trail[trail.length - 1];
     if (!cur) {
-      replaceKids(reader, el('div', { class: 'pn-empty' }, pnIcon('doc', 'pn-i big'), el('b', { text: '펼 문서를 모르는 탭이에요.' }),
+      replaceKids(reader, el('div', { class: 'pn-empty' }, pnIcon('doc', 'pn-i big'), el('b', { text: '이 탭의 문서를 찾을 수 없습니다.' }),
         el('p', { class: 'pn-fine', text: '[지식] 탭의 목록에서 문서를 눌러 다시 여세요.' })));
       return;
     }
@@ -176,7 +176,7 @@ export function knDocPart(ctx: PartCtx): Part {
     const backBtn = depth > 1 ? el('button', {
       class: 'pn-knr-back', type: 'button', onclick: () => back(), title: '앞 문서로 돌아갑니다',
     }, pnIcon('chevL', 'pn-i sm'), el('span', { text: '뒤로' })) as HTMLElement : null;
-    const wiki = el('a', { class: 'pn-knr-open', href: knHref(k.name), title: '위키에서 열기 — 처음부터 정독하거나 고칠 때' },
+    const wiki = el('a', { class: 'pn-knr-open', href: knHref(k.name), title: '위키에서 열기. 전체를 읽거나 고칠 때 씁니다' },
       pnIcon('wiki', 'pn-i sm'), el('span', { text: '위키에서 열기' })) as HTMLElement;
     //  본문 링크로 따라온 문서는 줄의 제목이 없다 — 받기 전까지 머리를 비워 둔다(슬러그를 제목처럼 세우지 않는다).
     const titleEl = el('h2', { class: 'pn-knr-t', text: k.title ? knTitle(k.title, k.name) : '' });
@@ -196,7 +196,7 @@ export function knDocPart(ctx: PartCtx): Part {
     }
     if (!kd) {
       replaceKids(body, el('div', { class: 'pn-knr-err', role: 'status' },
-        el('p', { text: '내용을 불러오지 못했어요.' }),
+        el('p', { text: '내용을 불러오지 못했습니다.' }),
         el('a', { class: 'btn btn-sm', href: knHref(k.name) }, el('span', { text: '위키에서 열기' }))));
       if (!k.title) note(k.name, '');
       return;
@@ -228,11 +228,11 @@ export function knDocPart(ctx: PartCtx): Part {
     mdEl?.querySelectorAll<HTMLAnchorElement>('a[href^="http://"], a[href^="https://"]').forEach((a) => { a.target = '_blank'; a.rel = 'noopener noreferrer nofollow'; });
     replaceKids(body,
       kd.summary ? el('p', { class: 'pn-knr-sum', text: String(kd.summary) }) : null,
-      mdEl || el('p', { class: 'pn-fine', text: '본문이 비어 있어요.' }),
+      mdEl || el('p', { class: 'pn-fine', text: '본문이 비어 있습니다.' }),
       el('footer', { class: 'pn-knr-foot' },
         el('span', { class: 'pn-knr-name', title: '지식 이름', text: k.name }),
         el('button', { class: 'btn-text', type: 'button', title: '이 문서의 링크를 복사합니다',
-          onclick: () => void copyText(new URL(knHref(k.name), location.href).toString()).then((ok) => { if (ok) toast('링크를 복사했어요'); }) },
+          onclick: () => void copyText(new URL(knHref(k.name), location.href).toString()).then((ok) => { if (ok) toast('링크를 복사했습니다'); }) },
         pnIcon('link', 'pn-i sm'), el('span', { text: '링크 복사' }))));
     scroll.scrollTop = cur.top || 0;
   }

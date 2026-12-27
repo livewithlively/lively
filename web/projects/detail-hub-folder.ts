@@ -95,7 +95,7 @@ function previewStage(pid: number, B: string, f: Picked): { node: HTMLElement; s
       node.classList.add('k-' + k.kind);
       node.replaceChildren(...(out.tools.length ? [el('div', { class: 'pjh-fprev-tools' }, ...out.tools)] : []), el('div', { class: 'pjh-fprev-body' }, out.body));
     } catch (_) {
-      if (node.isConnected) node.replaceChildren(msg('미리보기를 불러오지 못했습니다 — 「열기」 로 확인하세요.'));
+      if (node.isConnected) node.replaceChildren(msg('미리보기를 불러오지 못했습니다. [열기]를 눌러 확인하세요.'));
     }
   };
   const start = (): void => {
@@ -252,7 +252,7 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
           const total = (v.files as any[]).reduce((a, x) => a + (Number(x.size) || 0), 0);
           const here = st.cwd ? '«' + (st.cwd.split('/').pop() || '') + '»' : '맨 위';
           footTxt.textContent = ctx.narrow ? here + ' · 파일 ' + v.files.length + ' · 폴더 ' + v.dirs.length
-            : here + ' · 파일 ' + v.files.length + ' · 폴더 ' + v.dirs.length + ' · ' + fmtSize(total) + (st.selected.length ? ' — ' + st.selected.length + '개 고름' : ' — 한 번 누르면 고르고, 두 번 누르면 엽니다');
+            : here + ' · 파일 ' + v.files.length + ' · 폴더 ' + v.dirs.length + ' · ' + fmtSize(total) + (st.selected.length ? ' — ' + st.selected.length + '개 고름' : '. 한 번 누르면 고르고, 두 번 누르면 엽니다');
         },
         extraRows: (x, many) => [
           o.shareBase && many.length === 1 ? { label: '공유 링크 복사', run: () => shareLink(x.path, x.type === 'dir') } : null,
@@ -323,7 +323,7 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
   const dropBox = (wide = false): HTMLElement => el('div', { class: 'pjh-drop' + (wide ? ' wide' : '') }, hubIcon('up', 14), el('span', { text: wide ? '파일을 여기에 끌어다 놓기' : '끌어다 놓기' }));
   const makeFolder = async (name: string): Promise<boolean> => {
     try { await api(B + pid + '/folder?path=' + enc(relOf(name)), { method: 'POST' }); toast('폴더를 만들었습니다'); return true; }
-    catch (err: any) { toast('폴더 만들기 실패 — ' + (err && err.message || err), true); return false; }
+    catch (err: any) { toast('폴더를 만들지 못했습니다. ' + (err && err.message || err), true); return false; }
   };
   const mkdirBtn = (): HTMLElement => {
     const b = btn('＋ 폴더', 'btn-ghost');
@@ -357,7 +357,7 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
     //  #5630 — 격자 위젯은 바닥 줄이 없다. 올리기 · 새 폴더는 머리의 아이콘 둘(어느 크기든 같은 자리). 끌어다 놓기는 카드 전체가 받는다.
     if (!f.modal) {
       const mk = mkdirBtn(); mk.className = 'pjh-hbtn'; mk.title = '새 폴더'; mk.setAttribute('aria-label', '새 폴더'); mk.replaceChildren(hubIcon('folderPlus', 15));
-      const upIc = el('button', { class: 'pjh-hbtn', type: 'button', title: '파일 올리기 — 카드에 끌어다 놓아도 돼요', 'aria-label': '파일 올리기', onclick: (e: Event) => { e.stopPropagation(); up.btn.click(); } }, hubIcon('up', 15));
+      const upIc = el('button', { class: 'pjh-hbtn', type: 'button', title: '파일 올리기. 카드에 끌어다 놓아도 됩니다', 'aria-label': '파일 올리기', onclick: (e: Event) => { e.stopPropagation(); up.btn.click(); } }, hubIcon('up', 15));
       acts.querySelectorAll('.pjh-hbtn').forEach((n) => n.remove());   // 폴더를 옮겨 다시 그릴 때 겹치지 않게
       acts.prepend(mk, upIc);
     }
@@ -417,7 +417,7 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
     };
 
     if (!rootItems.length && !nav.path) {
-      body.append(emptyNote('아직 올린 파일이 없습니다 — 여기에 끌어다 놓거나 업로드하세요.'), dropBox(true), progBox);
+      body.append(emptyNote('아직 올린 파일이 없습니다. 여기에 끌어다 놓거나 업로드하세요.'), dropBox(true), progBox);
       foot.append(footText('맨 위'), up.btn, up.fileIn, up.dirIn, btn('폴더 열기', 'btn-ghost', open));
       return;
     }

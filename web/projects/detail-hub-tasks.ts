@@ -64,7 +64,7 @@ export const fillTasks: Fill = (ctx, f, body, foot, sub, acts) => {
 
   // 「⚙ 보기」 — 1칸 폭에만(글자가 많아 산만하다는 5판 코멘트). 묶기 · 필터 · 오른쪽 열.
   if (w <= 1 && !modal) {
-    const cfg = el('button', { class: 'pjh-hbtn', type: 'button', title: '보기 설정 — 묶기 · 필터 · 오른쪽 열', 'aria-label': '보기 설정' }, hubIcon('sliders', 15));   // #5630 — 글자 «보기» 대신 아이콘
+    const cfg = el('button', { class: 'pjh-hbtn', type: 'button', title: '보기 설정(묶기, 필터, 오른쪽 열)', 'aria-label': '보기 설정' }, hubIcon('sliders', 15));   // #5630 — 글자 «보기» 대신 아이콘
     cfg.onclick = (e) => {
       e.stopPropagation();
       const menu = el('div', { class: 'pjv-menu pjh-pop' });
@@ -156,7 +156,7 @@ export const fillTasks: Fill = (ctx, f, body, foot, sub, acts) => {
     scroller.setAttribute('data-mscroll', 'tasks');
     listEl = sec;
   } else {
-    listEl = el('div', { class: 'pjh-stat', text: '태스크 목록을 그릴 수 없습니다(공장 없음).' });
+    listEl = el('div', { class: 'pjh-stat', text: '태스크 목록을 표시할 수 없습니다.' });
   }
 
   if (!modal) {
@@ -192,5 +192,5 @@ export const fillTasks: Fill = (ctx, f, body, foot, sub, acts) => {
       sumChip(el('span', { class: 'pjh-rail-who' }, hubIcon('term', 12), '붙은 태스크'), withSess.length, tools.sess, () => { tools.sess = !tools.sess; ctx.refreshGrid(); }))));
   body.append(strip, el('div', { class: 'pjh-mmain' }, listEl));
   foot.append(footText(phone ? '보이는 줄 ' + shown + ' · 열림 ' + openList.length + ' · 완료 ' + done + (tools.done ? '' : ' 접힘')
-    : '보이는 줄 ' + shown + ' · 열림 ' + openList.length + ' · 마감 지남 ' + over + ' · 완료 ' + done + (tools.done ? '' : ' 는 접힘') + ' — 줄을 누르면 태스크가 열립니다'));
+    : '보이는 줄 ' + shown + ' · 열림 ' + openList.length + ' · 마감 지남 ' + over + ' · 완료 ' + done + (tools.done ? '' : ' 는 접힘') + '. 줄을 누르면 태스크가 열립니다'));
 };

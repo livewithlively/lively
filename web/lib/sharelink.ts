@@ -59,7 +59,7 @@ function shareFallbackBox(url: string): void {
   const back = el('div', { class: 'sharelink-back', onclick: (e: any) => { if (e.target === back) back.remove(); } },
     el('div', { class: 'sharelink-box', role: 'dialog', 'aria-label': '공유 링크' },
       el('div', { class: 'sharelink-title', text: '공유 링크' }),
-      el('p', { class: 'sharelink-hint', text: '브라우저가 자동 복사를 막았어요 — 아래 주소를 복사해 보내세요.' }),
+      el('p', { class: 'sharelink-hint', text: '브라우저가 자동 복사를 막았습니다. 아래 주소를 복사해 보내세요.' }),
       input,
       el('div', { class: 'sharelink-acts' },
         el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '전체 선택', onclick: () => { input.focus(); input.select(); } }),
@@ -77,14 +77,14 @@ async function copyFileLink(root: string, rel: string, kind?: 'file' | 'dir'): P
   const what = kind === 'dir' ? '폴더' : '파일';
   // 개인 폴더는 멤버별로 갈린 자리라 남이 열면 자기 폴더를 본다 — 링크를 건네도 내 파일은 안 보인다(위 헤더 주석).
   const who = root === 'personal'
-    ? '개인 폴더라 이 링크는 나만 열 수 있어요'
+    ? '개인 폴더라 이 링크는 나만 열 수 있습니다'
     : root === 'apps'
-      ? '이 앱에 동의한 팀원이 열 수 있어요'
-      : '볼 권한이 있는 팀원이 열 수 있어요';
+      ? '이 앱에 동의한 팀원이 열 수 있습니다'
+      : '볼 권한이 있는 팀원이 열 수 있습니다';
   try {
     if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error('no clipboard');
     await navigator.clipboard.writeText(url);
-    toast(what + ' 링크를 복사했어요 — ' + who);
+    toast(what + ' 링크를 복사했습니다. ' + who);
   } catch (_) {
     shareFallbackBox(url);
   }

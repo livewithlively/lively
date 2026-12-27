@@ -27,7 +27,7 @@ export function runPlace(ref: string): HTMLElement {
     if (!v) return;
     const rowsOf = (x: SessionPlace): ReturnType<typeof placeRows> => placeRows(x, '지금 도는 자리'), rows = rowsOf(v);
     const to = await openNodePick(b, { title: '컴퓨터 바꾸기', name: '이 실행', label: '어느 컴퓨터에서 이어서 할까요', go: '바꾸기', rows, pick: rows.find((r) => !r.off)?.v ?? null,
-      note: () => (rows.some((r) => !r.off) ? '대화와 에이전트의 작업 폴더가 함께 가요. 하던 도구가 끝나면 옮겨서 이어서 해요.' : '지금 바꿀 수 있는 컴퓨터가 없어요.'),
+      note: () => (rows.some((r) => !r.off) ? '대화와 에이전트의 작업 폴더를 함께 옮겨요. 실행 중인 도구가 끝나면 옮긴 컴퓨터에서 계속해요.' : '지금 바꿀 수 있는 컴퓨터가 없어요.'),
       live: (again) => { live = () => { if (v) again(rowsOf(v)); }; void ask(); return () => { live = null; }; } });
     if (to !== null) await tell({ to: to || 'central' });
   };

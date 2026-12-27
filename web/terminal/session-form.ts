@@ -167,7 +167,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   //  이름이 프로젝트명 그대로**가 됐다(dev 실측 2026-08-20). 한 프로젝트 아래 세션 예닐곱이 전부 같은 이름이라
   //  목록에서 서로 구분이 안 된다 — 이름이 '어디에 속하나'를 말하면 정보가 0이다(그건 트리·칩이 이미 말한다).
   //  비워 두면 서버가 **처음 시킨 말**로 이름을 짓는다(src/terminal/session-name.ts · session-autoname.ts).
-  const labelI = el('input', { class: 'term-input', type: 'text', placeholder: '비워 두면 처음 시킨 말로 지어져요 (예: 랜딩 카피 수정)' });
+  const labelI = el('input', { class: 'term-input', type: 'text', placeholder: '비워 두면 처음 시킨 말로 지어집니다 (예: 랜딩 카피 수정)' });
   // #853 작업 위치 = 공유/개인 2택 → 드롭다운 대신 세그먼트 토글(둘 중 하나를 명확히 고르게). 아래 '폴더'는 이 안의 하위 폴더.
   let rootKey = (roots[0] && roots[0].key) || 'personal';
   const rootBtns: Record<string, any> = {};
@@ -260,7 +260,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   const autoCb = el('input', { type: 'checkbox' });
   autoCb.checked = prefs.autoApprove === true;
   const autoWrap = el('label', { class: 'term-auto' }, autoCb,
-    el('span', { text: ' 자동 승인 — 확인 없이 바로 실행해 빨라요. 공유 폴더에선 꺼 두는 걸 권해요.' }));
+    el('span', { text: ' 자동 승인. 확인 없이 바로 실행해 빠릅니다. 공유 폴더에선 꺼 두는 걸 권합니다.' }));
   // 설정 기억(#1145) — 켜고 생성하면 이 폼에서 고른 값을 **전부** 저장해, 다음에 새 AI 세션을 열 때 그대로 채운다.
   //  종전에도 하네스·모델·추론강도·자동 승인은 늘 기억했지만(#673/#782), 실행 위치·폴더·모드·기록 범위는 매번 처음부터였다.
   //  체크를 끄고 생성하면 저장해 둔 값을 지운다 — '기억하지 않기'가 곧 '지금까지 기억한 것도 잊기'가 되도록.
@@ -529,11 +529,11 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
         class: 'btn btn-ghost btn-sm', type: 'button', text: '명령 복사',
         onclick: () => {
           const t = localCmd();
-          try { navigator.clipboard.writeText(t).then(() => toast('명령을 복사했어요')).catch(() => toast('복사 실패 — 직접 드래그해 복사하세요', true)); }
+          try { navigator.clipboard.writeText(t).then(() => toast('명령을 복사했습니다')).catch(() => toast('복사 실패 — 직접 드래그해 복사하세요', true)); }
           catch (_) { toast('복사 실패 — 직접 드래그해 복사하세요', true); }
         },
       }),
-      el('span', { class: 'caption', text: "'lively: command not found' 가 나오면 아직 설치 전이에요 — [사용 가이드 ▸ 내 컴퓨터 연결] 을 먼저 따라 하세요." })));
+      el('span', { class: 'caption', text: "'lively: command not found' 가 나오면 아직 설치 전입니다. 사용 가이드의 [내 컴퓨터 연결]을 먼저 따라 하세요." })));
 
   // 고급 설정 안(#1145) — 기본 화면엔 '이름·어디서·초대'만 두고, 나머지는 이 블록에 접어 둔다.
   //  실행 위치·라이블리 모드·기록 범위·실행(AI)/모델/추론강도·자동 승인이 여기 들어간다.
@@ -717,7 +717,7 @@ function openNodeManager(view) {
   async function del(n) {
     if (!confirm('노드 "' + (n.name || n.id) + '" 를 삭제할까요?\n접속 열쇠가 해제되고 그 머신의 노드 연결이 끊깁니다(다시 붙이려면 lively node --daemon 재실행).')) return;
     try { await api('/api/ui/nodes/' + encodeURIComponent(n.id), { method: 'DELETE' }); toast('노드 삭제됨'); load(); renderTerminal(view); }
-    catch (e) { toast('삭제 실패 — ' + e.message, true); }
+    catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
   }
   async function toggle(n) {
     try { await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/enable', { method: 'POST', body: JSON.stringify({ enabled: n.enabled === false }) }); toast(n.enabled === false ? '활성화됨' : '비활성화됨'); load(); }
@@ -770,7 +770,7 @@ function openTermEdit(s, cfg, view) {
       el('button', { class: 'btn btn-primary', text: '저장', onclick: async (ev) => {
         ev.currentTarget.disabled = true;
         try { await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id), { method: 'POST', body: JSON.stringify({ label: labelI.value, invites: inviteBox.selected(), node: (s.node && s.node.id) || undefined }) }); back.remove(); toast('수정됨'); renderTerminal(view); }
-        catch (e) { ev.currentTarget.disabled = false; toast('수정 실패 — ' + e.message, true); }
+        catch (e) { ev.currentTarget.disabled = false; toast('수정하지 못했습니다. ' + e.message, true); }
       } })));
 }
 
@@ -814,7 +814,7 @@ function buildInvitePicker(cfg, current, opts?: { priority?: Set<string>; priori
   function openMenu() {
     const q = searchIn.value.trim().toLowerCase();
     const hit = others.filter((m) => !selected.has(m.id) && (!q || (m.name || m.id).toLowerCase().includes(q)));
-    if (!hit.length) { menu.replaceChildren(el('div', { class: 'proj-mp-empty', text: others.length ? '일치하는 사람이 없어요.' : '초대할 구성원이 없어요.' })); menu.hidden = false; return; }
+    if (!hit.length) { menu.replaceChildren(el('div', { class: 'proj-mp-empty', text: others.length ? '일치하는 사람이 없습니다.' : '초대할 구성원이 없습니다.' })); menu.hidden = false; return; }
     // 우선 후보(프로젝트 팀원)를 위로. 8명 상한은 **두 무리를 합쳐서** 센다 — 팀원이 많다고 메뉴가 길어지지 않는다.
     const p = prio();
     const top = hit.filter((m) => p.has(m.id));

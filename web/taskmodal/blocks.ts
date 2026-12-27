@@ -65,7 +65,7 @@ function pjvtmChecklists(d, t, members, refresh) {
         const nv = inp.value.trim();
         if (save && nv && nv !== cl.name) {
           try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'rename', checklist_id: cl.id, name: nv }) }); cl.name = nv; nameEl.textContent = nv; }
-          catch (e) { toast('제목 수정 실패 — ' + e.message, true); }
+          catch (e) { toast('제목을 수정하지 못했습니다. ' + e.message, true); }
         }
         inp.replaceWith(nameEl);
       };

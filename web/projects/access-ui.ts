@@ -98,7 +98,7 @@ export function projAccessChip(p: any, members: any[], reload: () => void): HTML
   if (!cfg.enforced) return null;
   const row = { ...p, members };
   const b = projAccessBadge(row, meIdOf(), nameFinder(row));
-  const tipOf = (): string => projAccessBadge(row, meIdOf(), nameFinder(row)).tip + ' 누르면 공유 창이 열려요.';
+  const tipOf = (): string => projAccessBadge(row, meIdOf(), nameFinder(row)).tip + ' 누르면 공유 창이 열립니다.';
   const btn = el('button', { class: 'pjh-acc-btn pj-acc-' + b.kind, type: 'button', title: tipOf(),
     'aria-haspopup': 'dialog' }, glyph(b.locked ? 'lock' : 'web'), el('span', { text: b.label })) as HTMLButtonElement;
   freshTip(btn, tipOf);
@@ -147,10 +147,10 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
       if (Array.isArray(r?.member_ids)) { invited = r.member_ids.map(String).filter((id: string) => id !== ownerId); chosen.clear(); for (const id of invited) chosen.add(id); }
       p.members = invited.map((id) => ({ member_id: id, display_name: memberName(id) }));
       priv = isPrivateProj(p); pending = isPendingOpen(p);
-      toast(access === 'open' ? `전체 공개로 바꿨어요 — ${everyone}가 봐요.`
-        : (invited.length ? `초대한 사람만 보게 바꿨어요 — 나와 ${invited.length}명만 봐요.` : '초대한 사람만 보게 바꿨어요 — 이제 나만 봐요.'));
+      toast(access === 'open' ? `전체 공개로 바꿨습니다. ${everyone}가 볼 수 있습니다.`
+        : (invited.length ? `초대한 사람만 볼 수 있게 바꿨습니다. 나와 ${invited.length}명만 볼 수 있습니다.` : '초대한 사람만 볼 수 있게 바꿨습니다. 이제 나만 볼 수 있습니다.'));
       done(); paint();
-    } catch (e: any) { btn.disabled = false; toast('바꾸지 못했어요 — ' + (e?.message || '알 수 없는 오류'), true); }
+    } catch (e: any) { btn.disabled = false; toast('바꾸지 못했습니다. ' + (e?.message || '알 수 없는 오류'), true); }
   }
 
   function accessSwitch(): HTMLElement | null {
@@ -164,9 +164,9 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
       go.onclick = () => { void setAccess(to, go); };
       host.replaceChildren(
         el('p', { class: 'pj-share-warn', text: to === 'open'
-          ? `${everyone}가 이 프로젝트의 본문 · 태스크 · 파일을 보게 돼요. 프로젝트의 세션은 그대로 초대한 사람만 봐요.`
+          ? `${everyone}가 이 프로젝트의 본문 · 태스크 · 파일을 보게 됩니다. 프로젝트의 세션은 그대로 초대한 사람만 봅니다.`
           //  닫을 때 서버가 «이미 일하던 사람»(세션에 초대한 사람 · 태스크 담당자)을 팀원으로 함께 넣는다(project-store.setProjectAccess).
-          : '지금부터 나와 팀원만 봐요 — 이 프로젝트에서 세션을 돌리거나 세션에 초대된 사람, 프로젝트 · 태스크 담당자는 팀원으로 함께 남아요. 그 밖의 구성원의 목록과 검색에서는 사라져요.' }),
+          : '지금부터 나와 팀원만 볼 수 있습니다. 이 프로젝트에서 세션을 실행하거나 세션에 초대받은 사람, 프로젝트와 태스크 담당자는 팀원으로 남습니다. 그 밖의 구성원의 목록과 검색에는 나오지 않습니다.' }),
         el('div', { class: 'pn-share-act' },
           el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '취소', onclick: () => host.replaceChildren(link()) }), go));
     };
@@ -187,16 +187,16 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
     if (!priv) {
       //  잠긴 리스트 안이면 «모두가 봐요» 가 아니다 — 그 리스트를 볼 수 있는 사람만 본다(리스트 공개범위는 리스트 설정이 맡는다).
       return el('div', { class: 'pn-share-block' }, sec('공개 범위'),
-        listLocked ? line('lock', '이 리스트를 볼 수 있는 사람만 봐요') : line('web', '워크스페이스 구성원 모두가 봐요'),
-        listLocked ? fine('리스트의 공개범위가 걸려 있어요 — 누가 보는지는 리스트 설정에서 바꿉니다.') : null,
-        fine('프로젝트의 세션은 세션마다 초대한 사람만 봐요.'), accessSwitch());
+        listLocked ? line('lock', '이 리스트를 볼 수 있는 사람만 봅니다') : line('web', '워크스페이스 구성원 모두가 봅니다'),
+        listLocked ? fine('리스트의 공개 범위를 따릅니다. 누가 볼 수 있는지는 리스트 설정에서 바꿉니다.') : null,
+        fine('프로젝트의 세션은 세션마다 초대한 사람만 봅니다.'), accessSwitch());
     }
     return el('div', { class: 'pn-share-block' }, sec('공개 범위'),
       //  말하는 사람의 자리에서 적는다 — 만든 사람에게는 «나와 초대한 N명», 초대받은 사람에게는 «○○님과 초대받은 N명».
       line('lock', isOwner
-        ? (invited.length ? `나와 초대한 ${invited.length}명만 봐요` : '나만 봐요')
-        : (ownerId ? `${memberName(ownerId)}님과 초대받은 ${invited.length}명만 봐요` : `초대받은 ${invited.length}명만 봐요`)),
-      pending ? fine('초안인 동안만 닫혀 있어요 — 작업을 남기거나 제목 · 본문을 정리하면 전체 공개돼요.', 'pj-share-pending') : null,
+        ? (invited.length ? `나와 초대한 ${invited.length}명만 봅니다` : '나만 봅니다')
+        : (ownerId ? `${memberName(ownerId)}님과 초대받은 ${invited.length}명만 봅니다` : `초대받은 ${invited.length}명만 봅니다`)),
+      pending ? fine('초안인 동안만 비공개입니다. 작업을 남기거나 제목과 본문을 정리하면 전체 공개로 바뀝니다.', 'pj-share-pending') : null,
       accessSwitch());
   }
 
@@ -217,7 +217,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
         ...(toSave ? [el('span', { class: 'pn-share-kbd pn-share-kbd--btn', 'aria-hidden': 'true', text: '↵' })] : []));   // replaceChildren 은 null 을 글자 «null» 로 붙인다 — 없는 조각은 넘기지 않는다
       save.disabled = saving || !dirty();
       hint.textContent = toSave
-        ? (inviteAdded(invited, chosen).length ? '↵ 한 번 더 누르면 초대해요 · 더 부르려면 이름을 이어서 치세요.' : '↵ 를 누르면 저장해요.')
+        ? (inviteAdded(invited, chosen).length ? 'Enter를 한 번 더 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.' : '↵ 를 누르면 저장합니다.')
         : '';
       hint.hidden = !toSave;
     };
@@ -234,7 +234,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
                     onclick: () => { chosen.delete(id); drawChips(); drawList(); q.focus(); } }, el('span', { text: '×' }))
                 : null);
           })
-        : [el('span', { class: 'pn-share-fine', text: '아직 아무도 없어요 — 나만 보는 프로젝트예요.' })]));
+        : [el('span', { class: 'pn-share-fine', text: '아직 아무도 없습니다. 나만 볼 수 있는 프로젝트입니다.' })]));
     };
     const pick = (m: MemberRow): void => { chosen.add(m.id); q.value = ''; drawChips(); drawList(); q.focus(); };
     const drawList = (): void => {
@@ -248,7 +248,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
         ? shown.map((m, i) => el('button', { class: 'pn-share-row' + (i === 0 && pickMark ? ' on' : ''), type: 'button', onclick: () => pick(m) },
             personFace(m.id, 'pn-share-face', nameOf(m)), el('span', { text: nameOf(m) }),
             i === 0 && pickMark ? el('span', { class: 'pn-share-kbd', text: '↵' }) : null))
-        : [el('p', { class: 'pn-share-fine', text: kw ? '그런 사람이 없어요.' : '부를 사람이 더 없어요.' })]));
+        : [el('p', { class: 'pn-share-fine', text: kw ? '그런 사람이 없습니다.' : '부를 사람이 더 없습니다.' })]));
       paintAct();
     };
     q.addEventListener('input', drawList);
@@ -272,10 +272,10 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
         const names = added.map(memberName);
         const sent = Number(r && r.notified) > 0;
         toast(added.length
-          ? `${names.length > 2 ? names.slice(0, 2).join(', ') + ` 외 ${names.length - 2}명` : names.join(', ')}님을 초대했어요` + (sent ? ' — 알림을 보냈어요.' : '.')
-          : invited.length ? `${invited.length}명이 이 프로젝트를 함께 봐요.` : '이제 나만 보는 프로젝트예요.');
+          ? `${names.length > 2 ? names.slice(0, 2).join(', ') + ` 외 ${names.length - 2}명` : names.join(', ')}님을 초대했습니다` + (sent ? '. 알림을 보냈습니다.' : '.')
+          : invited.length ? `${invited.length}명이 이 프로젝트를 함께 봅니다.` : '이제 나만 보는 프로젝트입니다.');
         close(); done();
-      } catch (e: any) { saving = false; paintAct(); toast('초대 실패 — ' + (e?.message || '알 수 없는 오류'), true); }
+      } catch (e: any) { saving = false; paintAct(); toast('초대하지 못했습니다. ' + (e?.message || '알 수 없는 오류'), true); }
     };
     drawChips(); drawList();
     setTimeout(() => { if (q.isConnected) q.focus(); }, 0);
@@ -288,13 +288,13 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
         go.disabled = true;
         try {
           await api('/api/ui/v6/projects/' + p.id + '/members', { method: 'POST', body: JSON.stringify({ members: invited.filter((id) => id !== meId) }) });
-          toast('프로젝트에서 나갔어요 — 다시 보려면 만든 사람이 다시 초대해야 해요.');
+          toast('프로젝트에서 나갔습니다. 다시 보려면 만든 사람이 다시 초대해야 합니다.');
           close();
           location.hash = '#/projects2';
-        } catch (e: any) { go.disabled = false; toast('나가지 못했어요 — ' + (e?.message || '알 수 없는 오류'), true); }
+        } catch (e: any) { go.disabled = false; toast('나가지 못했습니다. ' + (e?.message || '알 수 없는 오류'), true); }
       };
       leaveHost.replaceChildren(
-        el('p', { class: 'pj-share-warn', text: '나가면 이 프로젝트가 내 목록과 검색에서 사라지고, 이 프로젝트의 세션도 더는 열 수 없어요.' }),
+        el('p', { class: 'pj-share-warn', text: '나가면 이 프로젝트가 내 목록과 검색에서 사라지고, 이 프로젝트의 세션도 더는 열 수 없습니다.' }),
         el('div', { class: 'pn-share-act' },
           el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '취소', onclick: () => leaveHost.replaceChildren(leaveLink()) }), go));
     } });
@@ -306,7 +306,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
           personFace(ownerId, 'pn-share-face', memberName(ownerId)),
           el('span', { text: memberName(ownerId) + (ownerId === meId ? ' (나)' : '') + ' · 만든 사람' }))) : null,
         chips, q, list, hint),
-      fine('고른 사람만 이 프로젝트를 볼 수 있어요. 프로젝트의 세션은 세션마다 따로 초대해야 열려요.'),
+      fine('고른 사람만 이 프로젝트를 볼 수 있습니다. 프로젝트의 세션은 세션마다 따로 초대해야 열립니다.'),
       el('div', { class: 'pn-share-act' },
         el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '닫기', onclick: () => close() }), save),
       canLeave ? leaveHost : null);

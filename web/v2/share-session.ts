@@ -95,7 +95,7 @@ export function openSharePopover(anchor: HTMLElement, s: ShareSess, onSaved?: (i
               personFace(id, 'pn-share-face', nm),
               el('span', { text: nm + (id === s.owner ? ' · 소유자' : '') }));
           }))),
-      fine(`초대는 소유자만 바꿀 수 있어요 — ${ownerNm}님께 이 세션에 초대해 달라고 요청하세요.`),
+      fine(`초대는 소유자만 바꿀 수 있습니다. ${ownerNm}님에게 이 세션에 초대해 달라고 요청하세요.`),
       //  #3870 — 초대받은 사람만 나간다(만든 사람은 이 창이 편집기라 여기 안 온다 · 서버도 거절한다).
       //   명단에 내가 없으면(관리자가 보는 남의 세션 등) 나갈 자리가 없으니 단추도 없다.
       meId && meId !== s.owner && s.invites.includes(meId)
@@ -124,7 +124,7 @@ export function openSharePopover(anchor: HTMLElement, s: ShareSess, onSaved?: (i
         ...(toSave ? [el('span', { class: 'pn-share-kbd pn-share-kbd--btn', 'aria-hidden': 'true', text: '↵' })] : []));   // replaceChildren 은 null 을 글자 «null» 로 붙인다 — 없는 조각은 넘기지 않는다
       save.disabled = saving || !dirty();   // 저장 중엔 꺼 둔다 — 그 사이 타이핑이 단추를 다시 켜 두 번째 요청이 나가지 않게(격리 리뷰)
       hint.textContent = toSave
-        ? (inviteAdded(s.invites, chosen).length ? '↵ 한 번 더 누르면 초대해요 · 더 부르려면 이름을 이어서 치세요.' : '↵ 를 누르면 저장해요.')
+        ? (inviteAdded(s.invites, chosen).length ? 'Enter를 한 번 더 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.' : 'Enter를 누르면 저장합니다.')
         : '';
       hint.hidden = !toSave;
     };
@@ -138,7 +138,7 @@ export function openSharePopover(anchor: HTMLElement, s: ShareSess, onSaved?: (i
               el('button', { class: 'pn-share-x', type: 'button', title: nm + ' 빼기', 'aria-label': nm + ' 빼기',
                 onclick: () => { chosen.delete(id); drawChips(); drawList(); q.focus(); } }, el('span', { text: '×' })));
           })
-        : [el('span', { class: 'pn-share-fine', text: '아직 아무도 없어요 — 나만 보는 비공개 세션이에요.' })]));
+        : [el('span', { class: 'pn-share-fine', text: '아직 아무도 없습니다. 나만 볼 수 있는 비공개 세션입니다.' })]));
     };
     // 지금 목록 맨 위에 있는 사람 — Enter 가 고르는 대상이다(아래 keydown). drawList 가 매번 갱신한다.
     let top: MemberRow | null = null;
@@ -158,7 +158,7 @@ export function openSharePopover(anchor: HTMLElement, s: ShareSess, onSaved?: (i
             onclick: () => pick(m) },
             personFace(m.id, 'pn-share-face', nameOf(m)), el('span', { text: nameOf(m) }),
             i === 0 && pickMark ? el('span', { class: 'pn-share-kbd', text: '↵' }) : null))
-        : [el('p', { class: 'pn-share-fine', text: kw ? '그런 사람이 없어요.' : '부를 사람이 더 없어요.' })]));
+        : [el('p', { class: 'pn-share-fine', text: kw ? '그런 사람이 없습니다.' : '부를 사람이 더 없습니다.' })]));
       paintAct();
     };
     q.addEventListener('input', drawList);
@@ -188,17 +188,17 @@ export function openSharePopover(anchor: HTMLElement, s: ShareSess, onSaved?: (i
         const names = added.map((id) => nameOf(members.find((m) => m.id === id) || { id }));
         const sent = Number(r && r.notified) > 0;
         toast(added.length
-          ? `${names.length > 2 ? names.slice(0, 2).join(', ') + ` 외 ${names.length - 2}명` : names.join(', ')}님을 초대했어요` + (sent ? ' — 알림을 보냈어요.' : '.')
+          ? `${names.length > 2 ? names.slice(0, 2).join(', ') + ` 외 ${names.length - 2}명` : names.join(', ')}님을 초대했습니다` + (sent ? '. 알림을 보냈습니다.' : '.')
             + sessionInviteProjectToast(proj, projCfg)   // #5598 — 닫힌 프로젝트면 «프로젝트 «…»도 함께 볼 수 있어요.»
-          : invites.length ? `${invites.length}명이 이 세션을 볼 수 있어요.` : '비공개로 바꿨어요 — 이제 나만 봅니다.');
+          : invites.length ? `${invites.length}명이 이 세션을 볼 수 있습니다.` : '비공개로 바꿨습니다. 이제 나만 볼 수 있습니다.');
         close();
-      } catch (e: any) { saving = false; paintAct(); toast('공유 실패 — ' + (e?.message || '알 수 없는 오류'), true); }
+      } catch (e: any) { saving = false; paintAct(); toast('공유하지 못했습니다. ' + (e?.message || '알 수 없는 오류'), true); }
     };
 
     body.replaceChildren(...[
       viewersBlock(s.id, meId),
       el('div', { class: 'pn-share-block' }, sec('함께 볼 사람'), chips, q, list, hint),
-      fine('고른 사람만 이 세션을 보고 열 수 있어요.'),
+      fine('고른 사람만 이 세션을 보고 열 수 있습니다.'),
       projNote(),
       el('div', { class: 'pn-share-act' },
         el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '취소', onclick: () => close() }), save),

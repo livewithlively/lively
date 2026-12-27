@@ -398,7 +398,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
             //  멈춘 세션 — 서버가 표식을 붙인 글(draft_text)을 그 세션 화면의 입력칸에 넣어 둔다(sess-input 잎 모듈 — 화면이 떠 있어야 넣힌다).
             const draft = String(e.body.draft_text || text);
             const put = putIntoSession([sid], draft);
-            toast(put ? '세션이 멈춰 있어 입력칸에 넣어 두었어요. 보내면 세션이 깨어나요.' : '세션이 멈춰 있어요. 세션 화면을 열고 다시 보내 주세요.');
+            toast(put ? '세션이 멈춰 있어 입력칸에 적어 두었습니다. 보내면 세션이 다시 실행됩니다.' : '세션이 멈춰 있어요. 세션 화면을 열고 다시 보내 주세요.');
             reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { sent: false, session: sid, draft: put } });
             return;
           }
@@ -596,7 +596,7 @@ export async function openAppUi(appId: string, opts?: { page?: string; title?: s
           el('span', { class: 'v2-appui-badge', text: '앱 UI' }),
           el('span', { class: 'v2-appui-spacer' }),
           //  #4482 맨 앱 주소를 새 탭으로(라이블리 밖 · 폰 홈 화면) — 앱 주소가 켜진 워크스페이스에서만.
-          ...(f.addressUrl() ? [el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: '앱 주소를 새 탭에서 열어요. 라이블리 밖에서도 표, 설정, 앱 폴더가 그대로 돌아요.',
+          ...(f.addressUrl() ? [el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: '앱 주소를 새 탭에서 열어요. 라이블리 밖에서도 표, 설정, 앱 폴더를 그대로 쓸 수 있어요.',
             onclick: () => { const u = f.addressUrl(); if (u) window.open(u, '_blank', 'noopener'); } }, el('span', { text: '새 탭에서 열기' }))] : []),
           //  «(Esc)» 안내는 걷었다(2026-10-16 상민님) — 앱 화면을 한 번 누르면 Esc 는 앱 문서로 가서 셸이 못 받는다. 키(uiKey)는 셸에 초점이
           //   있을 때만 먹으니 남기되 늘 되는 것처럼 적지 않는다.

@@ -92,7 +92,7 @@ function projRow(ctx: ProjCtx, p) {
   // 하위태스크 아이콘 = 클릭 시 그 프로젝트의 태스크 목록 팝오버(#req). 표시 방식(진행중만/전체/완료·전체)은 ⚙ 개인화(#req).
   const chip = dashTaskChip(p);
   if (chip) {
-    const tb = el('span', { class: 'pjv-trow-subcount pjv-subcount-ico dash-rowchip', role: 'button', tabindex: '0', title: chip.title + ' — 눌러서 보기' },
+    const tb = el('span', { class: 'pjv-trow-subcount pjv-subcount-ico dash-rowchip', role: 'button', tabindex: '0', title: chip.title + '. 눌러서 보기' },
       dashSubtaskIcon(), el('span', { text: chip.text }));
     const openT = (e: any) => { e.preventDefault(); e.stopPropagation(); openProjTasksPopover(tb, p, ctx.reloadAll); };
     tb.addEventListener('click', openT);
@@ -101,7 +101,7 @@ function projRow(ctx: ProjCtx, p) {
   }
   // 세션 배지 = 클릭 시 들어갈 세션 선택(#req) — 1개면 바로 열기, 여러 개면 팝아웃 선택.
   if (p.my_session_count) {
-    const sb = el('span', { class: 'dash-badge dash-rowchip', role: 'button', tabindex: '0', title: '내 세션 ' + p.my_session_count + '개 — 들어갈 세션 선택', text: '세션 ' + p.my_session_count });
+    const sb = el('span', { class: 'dash-badge dash-rowchip', role: 'button', tabindex: '0', title: '내 세션 ' + p.my_session_count + '개. 들어갈 세션 고르기', text: '세션 ' + p.my_session_count });
     const openS = (e: any) => { e.preventDefault(); e.stopPropagation(); openProjSessionsPicker(sb, p); };
     sb.addEventListener('click', openS);
     sb.addEventListener('keydown', (e: any) => { if (e.key === 'Enter' || e.key === ' ') openS(e); });

@@ -156,7 +156,7 @@ function pjvListSettingsMenu(menu, close, list, reload, favCtx?: { isFav: boolea
     if (favCtx) { favCtx.onToggle(!isFav); return; }
     pjvSetFavorite('project_list', Number(list.id), !isFav)
       .then(() => { if (isFav) pjvFavListCache.delete(Number(list.id)); else pjvFavListCache.add(Number(list.id)); if (reload) reload(); })
-      .catch((e: any) => toast('즐겨찾기 저장 실패 — ' + (e && e.message || e), true));
+      .catch((e: any) => toast('즐겨찾기를 저장하지 못했습니다. ' + (e && e.message || e), true));
   }));
   menu.append(mk('리스트 설정', () => openListForm(reload, list)));
   menu.append(mk('상태 체계 관리', () => pjvListStatusEditor(list, reload)));
@@ -183,7 +183,7 @@ function pjvListFolderSubmenu(menu, close, list, reload) {
         e.stopPropagation(); close();
         if (cur) return;
         try { await api('/api/ui/v6/project-lists/' + list.id + '/folder', { method: 'POST', body: JSON.stringify({ folder_id: folderId }) }); toast(folderId == null ? '폴더에서 뺐습니다' : '폴더로 옮겼습니다'); if (reload) reload(); }
-        catch (err) { toast('이동 실패 — ' + err.message, true); }
+        catch (err) { toast('옮기지 못했습니다. ' + err.message, true); }
       };
       return item;
     };
@@ -192,7 +192,7 @@ function pjvListFolderSubmenu(menu, close, list, reload) {
     const addNew = el('button', { class: 'pjv-menu-item pjv-sess-add', type: 'button' }, el('span', { class: 'pjv-sess-add-ico', text: '＋' }), el('span', { text: '새 폴더…' }));
     addNew.onclick = (e) => { e.stopPropagation(); close(); openFolderForm(reload); };
     menu.append(el('div', { class: 'pjv-bulk-sep-h' }), addNew);
-  }).catch((err) => menu.replaceChildren(back, el('div', { class: 'pjv-menu-empty', text: '폴더를 불러오지 못했어요 — ' + err.message })));
+  }).catch((err) => menu.replaceChildren(back, el('div', { class: 'pjv-menu-empty', text: '폴더를 불러오지 못했습니다. ' + err.message })));
 }
 
 // 인라인 리스트 그룹 헤더의 ⋯ — 리스트 설정 팝아웃.
@@ -227,12 +227,12 @@ function pjvVisLock(row: any) {
   if (row.locked) {
     return el('span', {
       class: 'pjv-side-lock pjv-side-lock-hidden',
-      title: '내용 비공개 — 관리자도 내용은 볼 수 없어요. 필요하면 긴급 열람을 사유와 함께 여세요.',
+      title: '내용 비공개. 관리자도 볼 수 없습니다. 꼭 봐야 하면 이유를 적고 긴급 열람을 여세요.',
       'aria-label': '내용 비공개', text: '🔒',
     });
   }
   if (row.visibility !== 'members') return null;
-  return el('span', { class: 'pjv-side-lock', title: '공개범위 제한 — 지정한 사람에게만 보여요', 'aria-label': '공개범위 제한', text: '🔒' });
+  return el('span', { class: 'pjv-side-lock', title: '공개 범위 제한. 지정한 사람만 볼 수 있습니다', 'aria-label': '공개범위 제한', text: '🔒' });
 }
 
 function pjvListGlyph(list) {
@@ -256,8 +256,8 @@ function pjvManageFolderProjects(list, reload) {
   const move = async (p, listId) => {
     try {
       await api('/api/ui/v6/projects/' + p.id + '/list', { method: 'POST', body: JSON.stringify({ list_id: listId }) });
-      p.list_id = listId; toast(listId == null ? '리스트에서 뺐습니다' : '이 리스트에 넣었습니다'); paint(); if (reload) reload();
-    } catch (e) { toast('이동 실패 — ' + e.message, true); }
+      p.list_id = listId; toast(listId == null ? '리스트에서 뺐습니다' : '이 리스트에 추가했습니다'); paint(); if (reload) reload();
+    } catch (e) { toast('옮기지 못했습니다. ' + e.message, true); }
   };
   const paint = () => {
     const inFolder = all.filter((p) => String(p.list_id) === String(list.id));
@@ -266,7 +266,7 @@ function pjvManageFolderProjects(list, reload) {
       ? inFolder.map((p) => el('div', { class: 'pjv-foldman-row' },
           el('span', { class: 'pjv-foldman-name' + (p.status === 'done' ? ' done' : ''), text: p.name }),
           el('button', { class: 'pjv-foldman-btn', type: 'button', text: '빼기', onclick: () => move(p, null) })))
-      : [el('div', { class: 'pjv-menu-empty', text: '이 리스트에 든 프로젝트가 없어요. 아래에서 추가하세요.' })]));
+      : [el('div', { class: 'pjv-menu-empty', text: '이 리스트에 든 프로젝트가 없습니다. 아래에서 추가하세요.' })]));
     const q = searchIn.value.trim().toLowerCase();
     const others = all.filter((p) => String(p.list_id) !== String(list.id) && (!q || (p.name || '').toLowerCase().includes(q)));
     otherList.replaceChildren(...(others.length
@@ -274,17 +274,17 @@ function pjvManageFolderProjects(list, reload) {
           el('span', { class: 'pjv-foldman-name' + (p.status === 'done' ? ' done' : ''), text: p.name }),
           p.list_id != null ? el('span', { class: 'pjv-foldman-cur', text: '다른 리스트' }) : null,
           el('button', { class: 'pjv-foldman-btn add', type: 'button', text: '＋ 추가', onclick: () => move(p, list.id) })))
-      : [el('div', { class: 'pjv-menu-empty', text: q ? '일치하는 프로젝트가 없어요.' : '추가할 프로젝트가 없어요.' })]));
+      : [el('div', { class: 'pjv-menu-empty', text: q ? '일치하는 프로젝트가 없습니다.' : '추가할 프로젝트가 없습니다.' })]));
   };
   searchIn.addEventListener('input', paint);
   const box = el('div', { class: 'pjv-foldman' },
     inHead, inList,
     el('div', { class: 'pjv-foldman-sec-h', style: 'margin-top:16px', text: '리스트에 추가' }), searchIn, otherList);
-  const back = overlayBox('‘' + list.name + '’ 리스트 — 프로젝트 넣고 빼기', box,
+  const back = overlayBox('‘' + list.name + '’ 리스트에 프로젝트 추가하고 빼기', box,
     el('div', { class: 'ov-actions' }, el('button', { class: 'btn btn-ghost', text: '닫기', onclick: () => back.remove() })));
   inList.append(el('div', { class: 'pjv-menu-empty', text: '불러오는 중…' }));
   api('/api/ui/v6/projects').then((d) => { all = (d && d.projects) || []; paint(); setTimeout(() => searchIn.focus(), 0); })
-    .catch((e) => inList.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '프로젝트를 불러오지 못했어요 — ' + e.message })));
+    .catch((e) => inList.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '프로젝트를 불러오지 못했습니다. ' + e.message })));
   return back;
 }
 
@@ -302,7 +302,7 @@ function pjvFolderDropTarget(elm, targetListId, reload) {
     const pid = pjvFolderDrag.id; pjvFolderDrag.id = null;
     api('/api/ui/v6/projects/' + pid + '/list', { method: 'POST', body: JSON.stringify({ list_id: targetListId }) })
       .then(() => { toast(targetListId == null ? '미분류로 옮겼습니다' : '리스트로 옮겼습니다'); if (reload) reload(); })
-      .catch((e) => toast('이동 실패 — ' + e.message, true));
+      .catch((e) => toast('옮기지 못했습니다. ' + e.message, true));
   });
 }
 
@@ -345,14 +345,14 @@ function pjvTrashDropTarget(elm, lists, folderList, reload) {
 //  리스트 이동: POST project-lists/:id/folder {folder_id} · 폴더 재정렬: POST project-folders/:id {sort} 일괄.
 function pjvMoveListToFolder(listId, folderId, reload) {
   api('/api/ui/v6/project-lists/' + listId + '/folder', { method: 'POST', body: JSON.stringify({ folder_id: folderId }) })
-    .then(() => { toast(folderId == null ? '폴더에서 뺐어요' : '폴더로 옮겼어요'); if (reload) reload(); })
-    .catch((e) => toast('이동 실패 — ' + e.message, true));
+    .then(() => { toast(folderId == null ? '폴더에서 뺐습니다' : '폴더로 옮겼습니다'); if (reload) reload(); })
+    .catch((e) => toast('옮기지 못했습니다. ' + e.message, true));
 }
 // 주어진 순서(id 배열)대로 폴더 sort 를 일괄 저장(#541 — 배치 엔드포인트, 서버가 1..n 재부여) 후 재렌더.
 function pjvReorderFolders(orderedIds, reload) {
   api('/api/ui/v6/project-folders-reorder', { method: 'POST', body: JSON.stringify({ ids: orderedIds }) })
     .then(() => { if (reload) reload(); })
-    .catch((e) => toast('폴더 순서 저장 실패 — ' + e.message, true));
+    .catch((e) => toast('폴더 순서를 저장하지 못했습니다. ' + e.message, true));
 }
 // 사이드바 들여쓰기 격자(#1067) — 스페이스·폴더·리스트·검색결과가 **한 격자**를 쓴다(예전엔 폴더 14px 계단 +
 //  리스트 .sub 30px 특례로 단이 어긋나 위계 세로선이 격자처럼 어색했다). 깊이 d → 왼쪽 여백 PJV_SIDE_PAD + d*PJV_SIDE_STEP.
@@ -440,14 +440,14 @@ function pjvArchiveDropTarget(elm, ctx) {
     if (!canDrop()) return;
     ev.preventDefault(); ev.stopPropagation();
     const done = (msg) => { toast(msg); if (ctx.reload) ctx.reload(); };
-    const fail = (e) => toast('아카이브로 옮기지 못했어요 — ' + (e && e.message || e), true);
+    const fail = (e) => toast('아카이브로 옮기지 못했습니다. ' + (e && e.message || e), true);
     // 프로젝트 — 아카이브 안 '지난 프로젝트' 리스트로. 리스트가 없으면 폴더·리스트를 그 자리에서 만든다.
     if (pjvFolderDrag.id != null) {
       const pid = pjvFolderDrag.id; pjvFolderDrag.id = null; pjvFolderDrag.name = null;
       pjvEnsureArchiveFolder(ctx.archive())
         .then((a) => pjvEnsureArchiveList(a))
         .then((l) => api('/api/ui/v6/projects/' + pid + '/list', { method: 'POST', body: JSON.stringify({ list_id: l.id }) }))
-        .then(() => done('아카이브로 옮겼어요'))
+        .then(() => done('아카이브로 옮겼습니다'))
         .catch(fail);
       return;
     }
@@ -456,13 +456,13 @@ function pjvArchiveDropTarget(elm, ctx) {
     if (kind === 'list') {
       pjvEnsureArchiveFolder(ctx.archive())
         .then((a) => api('/api/ui/v6/project-lists/' + id + '/folder', { method: 'POST', body: JSON.stringify({ folder_id: a.id }) }))
-        .then(() => done('아카이브로 옮겼어요')).catch(fail);
+        .then(() => done('아카이브로 옮겼습니다')).catch(fail);
     } else if (kind === 'folder') {
       const cur = ctx.archive();
-      if (cur && String(cur.id) === String(id)) { toast('아카이브 폴더 자신은 옮길 수 없어요', true); return; }
+      if (cur && String(cur.id) === String(id)) { toast('아카이브 폴더 자신은 옮길 수 없습니다', true); return; }
       pjvEnsureArchiveFolder(cur)
         .then((a) => api('/api/ui/v6/project-folders/' + id, { method: 'POST', body: JSON.stringify({ parent_id: a.id }) }))
-        .then(() => done('아카이브로 옮겼어요')).catch(fail);
+        .then(() => done('아카이브로 옮겼습니다')).catch(fail);
     }
   });
 }
@@ -470,14 +470,14 @@ function pjvArchiveDropTarget(elm, ctx) {
 // 폴더를 스페이스/폴더 하위로 이동(parentId=null 이면 최상위로) — parent_id 패치. #766
 function pjvMoveFolderToParent(folderId, parentId, reload) {
   api('/api/ui/v6/project-folders/' + folderId, { method: 'POST', body: JSON.stringify({ parent_id: parentId }) })
-    .then(() => { toast(parentId == null ? '최상위로 옮겼어요' : '스페이스로 옮겼어요'); if (reload) reload(); })
-    .catch((e) => toast('이동 실패 — ' + e.message, true));
+    .then(() => { toast(parentId == null ? '최상위로 옮겼습니다' : '스페이스로 옮겼습니다'); if (reload) reload(); })
+    .catch((e) => toast('옮기지 못했습니다. ' + e.message, true));
 }
 // 리스트 사이드바 순서 저장(#541) — 같은 폴더 형제의 새 순서(id 배열)를 배치 저장(sort=1..n).
 function pjvReorderLists(orderedIds, reload) {
   api('/api/ui/v6/project-lists-reorder', { method: 'POST', body: JSON.stringify({ ids: orderedIds }) })
     .then(() => { if (reload) reload(); })
-    .catch((e) => toast('리스트 순서 저장 실패 — ' + e.message, true));
+    .catch((e) => toast('리스트 순서를 저장하지 못했습니다. ' + e.message, true));
 }
 // movingId 를 targetId '앞(after=false)/뒤(after=true)'에 옮긴 새 순서 배열.
 function pjvMoveNear(ids, movingId, targetId, after) {
@@ -571,10 +571,10 @@ function pjvDeleteList(list, reload) {
   const hint = el('div', { class: 'pjv-dellist-note' });
   const paintHint = () => {
     hint.textContent = count === 0
-      ? '이 리스트에는 프로젝트가 없어요. 리스트만 삭제합니다.'
+      ? '이 리스트에는 프로젝트가 없습니다. 리스트만 삭제합니다.'
       : (cascade
-          ? '리스트를 삭제하고, 그 안의 프로젝트 ' + count + '개는 휴지통으로 보내요. 휴지통에서 [복원]하면 태스크·세션까지 그대로 돌아옵니다(리스트는 돌아오지 않아 ‘기타(미분류)’로).'
-          : '리스트만 삭제하고, 프로젝트 ' + count + '개는 ‘기타(미분류)’로 옮겨 보존해요.');
+          ? '리스트를 삭제하고, 그 안의 프로젝트 ' + count + '개는 휴지통으로 보냅니다. 휴지통에서 [복원]하면 태스크·세션까지 그대로 돌아옵니다(리스트는 돌아오지 않아 ‘기타(미분류)’로).'
+          : '리스트만 삭제하고, 프로젝트 ' + count + '개는 ‘기타(미분류)’로 옮겨 보존합니다.');
   };
 
   // '함께 삭제' 스위치 카드 — openListForm 공개범위 토글과 동일한 pjv-visrow/pjv-switch 결(우리 디자인).
@@ -582,7 +582,7 @@ function pjvDeleteList(list, reload) {
   const toggleRow = el('div', { class: 'pjv-visrow', role: 'switch', tabindex: '0', 'aria-checked': 'false' },
     el('span', { class: 'pjv-visrow-txt' },
       el('span', { class: 'pjv-visrow-title', text: '리스트 안의 프로젝트도 함께 휴지통으로' }),
-      el('span', { class: 'pjv-visrow-hint', text: '끄면 프로젝트는 ‘기타(미분류)’로 옮겨져 보존돼요.' })),
+      el('span', { class: 'pjv-visrow-hint', text: '끄면 프로젝트는 ‘기타(미분류)’로 옮겨져 보존됩니다.' })),
     sw);
   const delBtn = el('button', { class: 'btn btn-danger' });
   const updateBtn = () => { delBtn.textContent = (cascade && count > 0) ? '리스트 삭제 · 프로젝트는 휴지통으로' : '리스트 삭제'; };
@@ -611,12 +611,12 @@ function pjvDeleteList(list, reload) {
       //  서버가 실제로 보낸 수와 건너뛴 수를 그대로 말한다(#3778) — 남의 도는 세션이 있는 프로젝트는 못 보내고 ‘기타(미분류)’에 남는다.
       const sent = Number(res && res.trashed_projects) || 0; const skipped = Array.isArray(res && res.skipped_projects) ? res.skipped_projects.length : 0;
       //  이유는 서버가 말한 그대로 — 화면이 짐작해 적지 않는다(건너뛰는 것은 서버가 409 로 거절한 것뿐이다).
-      const skipWhy = String((skipped && res.skipped_projects[0] && res.skipped_projects[0].why) || '다른 사람의 세션이 돌고 있어요');
+      const skipWhy = String((skipped && res.skipped_projects[0] && res.skipped_projects[0].why) || '다른 사람의 세션이 실행 중입니다');
       toast((cascade && count > 0)
-        ? '리스트를 삭제하고 프로젝트 ' + sent + '개를 휴지통으로 보냈습니다' + (skipped ? ' — ' + skipped + '개는 ‘기타(미분류)’에 남았어요(' + skipWhy + ')' : '')
+        ? '리스트를 삭제하고 프로젝트 ' + sent + '개를 휴지통으로 보냈습니다' + (skipped ? ' — ' + skipped + '개는 ‘기타(미분류)’에 남았습니다(' + skipWhy + ')' : '')
         : '리스트를 삭제했습니다', skipped > 0);
       if (reload) reload();
-    } catch (e) { toast('삭제 실패 — ' + e.message, true); busy = false; delBtn.disabled = false; cancelBtn.disabled = false; }
+    } catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); busy = false; delBtn.disabled = false; cancelBtn.disabled = false; }
   };
   delBtn.onclick = go;
 
@@ -647,7 +647,7 @@ function pjvDeleteFolder(folder, reload) {
   if (!confirm('폴더 ‘' + folder.name + '’을(를) 삭제할까요?\n\n폴더만 사라지고, 속한 리스트는 보존됩니다(그 뒤 원하는 스페이스·폴더로 옮겨 주세요).')) return;
   (async () => {
     try { await api('/api/ui/v6/project-folders/' + folder.id + '/delete', { method: 'POST' }); toast('폴더를 삭제했습니다'); reload(); }
-    catch (e) { toast('삭제 실패 — ' + e.message, true); }
+    catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
   })();
 }
 

@@ -109,7 +109,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
       } else {
         const isNew = next.kind === 'new';
         slot.replaceChildren(el('span', { class: 'v2-dest-chip' + (isNew ? ' new' : ''),
-          title: isNew ? `새 프로젝트를 «${next.name}» 이름으로 만듭니다` : (o.allowNew ? `${next.name} · #${next.id} 안에 세션을 엽니다` : `새 프로젝트가 ${next.name} · #${next.id} 을(를) 뒤따릅니다`) },
+          title: isNew ? `새 프로젝트를 "${next.name}" 이름으로 만듭니다` : (o.allowNew ? `${next.name} · #${next.id} 안에 세션을 엽니다` : `새 프로젝트가 ${next.name} · #${next.id} 을(를) 뒤따릅니다`) },
           el('span', { class: 't', text: isNew ? '＋ 새 프로젝트 · ' + next.name : next.name }),
           el('button', { class: 'x', type: 'button', 'aria-label': o.label + ' 지우기', title: o.label + ' 지우기', text: '✕',
             onclick: () => { set({ kind: 'none' }); input.focus(); } })));

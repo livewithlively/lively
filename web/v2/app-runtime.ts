@@ -28,23 +28,23 @@ const REASON_TEXT: Record<string, string> = {
   member_deactivated: '구성원 계정이 꺼졌어요.',
   idle_timeout: '오랫동안 쓰지 않아 멈췄어요.',
   memory_budget: '쓸 수 있는 메모리를 넘어 멈췄어요.',
-  protocol_error: '앱의 뒤에서 도는 코드가 약속된 방식으로 답하지 않아 멈췄어요.',
+  protocol_error: '앱의 프로그램이 올바르게 응답하지 않아 멈췄어요.',
   ready_timeout: '정해진 시간 안에 준비되지 않았어요.',
-  process_exit: '앱의 뒤에서 도는 코드가 끝났어요.',
+  process_exit: '앱의 프로그램이 끝났어요.',
   host_shutdown: '실행하던 컴퓨터가 꺼졌어요.',
 };
 
 function locationText(instance: AppInstanceRecord): string {
   return instance.execution_host_kind === 'remote'
-    ? `원격 노드 · ${instance.execution_host_id || '알 수 없음'}`
-    : '이 게이트웨이';
+    ? `다른 컴퓨터 · ${instance.execution_host_id || '알 수 없음'}`
+    : '라이블리 서버';
 }
 
 function detailText(worker: AppWorkerRun | null): string {
-  if (!worker) return '앱의 뒤에서 도는 코드의 실행 기록을 아직 받지 못했어요.';
+  if (!worker) return '앱의 프로그램 실행 기록을 아직 받지 못했어요.';
   const reason = worker.reason ? (REASON_TEXT[worker.reason] || `종료 사유: ${worker.reason}`) : '';
   const exit = worker.exit_code == null ? '' : ` 끝난 번호는 ${worker.exit_code}예요.`;
-  return reason ? reason + exit : '앱의 뒤에서 도는 코드가 따로 떨어진 환경에서 실행돼요.';
+  return reason ? reason + exit : '앱의 프로그램은 분리된 공간에서 실행돼요.';
 }
 
 /** 앱 iframe 위에 신뢰 가능한 실행 위치·상태를 표시하고 terminal 상태를 가볍게 갱신한다. */
@@ -85,7 +85,7 @@ export function mountAppRuntimeView(initial: AppInstanceRecord, frame: AppUiFram
     restarting = true;
     paint();
     try { current = await restartAppInstance(current.id); paint(); }
-    catch (error: any) { toast('앱의 뒤에서 도는 코드를 다시 실행하지 못했어요. ' + (error?.message || error), true); }
+    catch (error: any) { toast('앱을 실행하는 데 필요한 프로그램을 다시 시작하지 못했어요. ' + (error?.message || error), true); }
     finally { restarting = false; paint(); }
   };
   paint();

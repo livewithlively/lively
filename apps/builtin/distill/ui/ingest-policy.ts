@@ -8,16 +8,16 @@ const GATE_PRESET = 'agent-knowledge';
 
 // 신규 저장 시 동작 — 「제목 — 뜻」. 고르기 카드·규칙 줄·규칙 폼이 같은 표를 쓴다(#3830: 사람 말로).
 const CREATE_ACTS: [string, string][] = [
-  ['confirm', '확인한 뒤에 쓰기 — 확인 전에는 검색·AI 세션·목록에 나오지 않습니다'],
-  ['auto', '바로 쓰기 — 확인 없이 곧바로 지식이 됩니다'],
-  ['drop', '막기 — AI가 새 지식을 만들 수 없습니다'],
+  ['confirm', '확인한 뒤에 쓰기. 확인하기 전에는 검색, AI 세션, 목록에 나오지 않습니다'],
+  ['auto', '바로 쓰기. 확인 없이 곧바로 지식이 됩니다'],
+  ['drop', '막기. AI가 새 지식을 만들 수 없습니다'],
 ];
 // 기존 지식 수정 시 동작.
 const UPDATE_ACTS: [string, string][] = [
-  ['review', '고친 대로 쓰고 나중에 확인 — 바로 반영하고, 무엇이 바뀌었는지 확인 목록에 쌓입니다'],
-  ['stage', '확인한 뒤에 바꾸기 — 확인 전까지는 예전 내용이 쓰입니다'],
-  ['auto', '바로 바꾸기 — 확인 없이 덮어씁니다'],
-  ['drop', '막기 — AI가 기존 지식을 고칠 수 없습니다'],
+  ['review', '고친 대로 쓰고 나중에 확인. 바로 반영하고, 바뀐 내용을 확인 목록에 남깁니다'],
+  ['stage', '확인한 뒤에 바꾸기. 확인하기 전까지는 예전 내용을 씁니다'],
+  ['auto', '바로 바꾸기. 확인 없이 덮어씁니다'],
+  ['drop', '막기. AI가 기존 지식을 고칠 수 없습니다'],
 ];
 /** 「제목 — 뜻」 한 줄을 둘로. */
 function actParts(list: [string, string][], v: string): [string, string] {
@@ -90,7 +90,7 @@ function gateOne(preset: any, reload: () => void, canEdit: boolean) {
     const sw = el('input', { type: 'checkbox', class: 'cxc-sw', role: 'switch', 'aria-label': '사람이 확인한 뒤에 쓰기' }) as HTMLInputElement;
     sw.addEventListener('change', () => {
       sw.disabled = true;
-      void gateSave({ enabled: true, action: createAct, action_update: updateAct }, reload, '켰습니다 — AI가 쓴 지식은 확인한 뒤에 쓰입니다',
+      void gateSave({ enabled: true, action: createAct, action_update: updateAct }, reload, '켰습니다. AI가 쓴 지식은 확인한 뒤에 쓰입니다',
         () => { sw.checked = false; sw.disabled = false; });
     });
     row.append(el('span', { class: 'rvp-one-sp' }), sw);
@@ -128,7 +128,7 @@ function gateCard(preset: any, obs: any, reload: () => void, canEdit: boolean) {
       const next = sw.checked;
       sw.disabled = true;
       void gateSave({ enabled: next, action: createAct, action_update: updateAct }, reload,
-        next ? '켰습니다 — AI가 쓴 지식은 확인한 뒤에 쓰입니다' : '껐습니다 — AI가 쓴 지식이 곧바로 쓰입니다',
+        next ? '켰습니다. AI가 쓴 지식은 확인한 뒤에 쓰입니다' : '껐습니다. AI가 쓴 지식이 곧바로 쓰입니다',
         () => { sw.checked = !next; sw.disabled = false; });
     });
     headRow.append(el('div', { class: 'cxc-acts' }, sw));
@@ -139,7 +139,7 @@ function gateCard(preset: any, obs: any, reload: () => void, canEdit: boolean) {
   if (waiting > 0) {
     card.append(el('div', { class: 'rvp-wait' },
       el('span', {}, el('b', { class: 'num', text: `${waiting.toLocaleString()}건` }), '이 사람의 확인을 기다리고 있습니다'),
-      el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge/review', text: '확인하러 가기 →' })));
+      el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge/review', text: '확인하러 가기' })));
   }
   if (obs && Number(obs.agent_auto || 0) > 0 && !on) {
     card.append(el('p', { class: 'rvp-note', text: `최근 30일 동안 AI가 확인 없이 곧바로 쓴 새 지식이 ${Number(obs.agent_auto).toLocaleString()}건입니다.` }));
@@ -181,7 +181,7 @@ async function gateSave(patch: any, reload: () => void, msg: string, onFail?: ()
         action: patch.action,
         action_update: patch.action_update,
         priority: 0,
-        note: '관리탭 스위치 — 에이전트가 기록한 지식',
+        note: '관리 화면의 스위치: 에이전트가 기록한 지식',
       }),
     });
     toast(msg);
@@ -195,13 +195,13 @@ function rulesSection(rules: any[], reload: () => void, canEdit: boolean, catNam
     el('summary', {},
       el('span', { class: 'dsl-adv-t', text: '고급 설정' }),
       el('span', { class: 'dsl-adv-d', text: rules.length
-        ? `세부 규칙 ${rules.length}개 — 카테고리·AI 도구·출처마다 다르게 확인합니다`
+        ? `세부 규칙 ${rules.length}개. 카테고리, AI 도구, 출처마다 다르게 확인합니다`
         : '카테고리·AI 도구·출처마다 다르게 확인하고 싶을 때만 씁니다' })));
   const body = el('div', { class: 'dsl-adv-body' },
-    el('p', { class: 'dst-intro', text: '위 설정은 AI가 쓴 지식 전부에 한 번에 걸립니다. 카테고리·AI 도구·출처·지식 종류마다 다르게 하고 싶을 때만 규칙을 더하세요. 여러 규칙에 걸리면 가장 조심스러운 쪽이 적용됩니다(막기 → 확인한 뒤에 → 바로 순서). 「예외」로 만든 규칙만 겹쳐도 그 규칙대로 곧바로 정해집니다 — 「전부 확인하되 이 카테고리만 바로 쓰기」 같은 완화는 예외로만 할 수 있습니다.' }));
+    el('p', { class: 'dst-intro', text: '위 설정은 AI가 쓴 지식 전부에 적용됩니다. 카테고리, AI 도구, 출처, 지식 종류마다 다르게 하고 싶을 때만 규칙을 추가하세요. 여러 규칙에 해당하면 가장 엄격한 규칙을 적용합니다(막기, 확인한 뒤에, 바로 순서). 「예외」로 만든 규칙은 다른 규칙과 겹쳐도 그 규칙대로 정합니다. 「전부 확인하되 이 카테고리만 바로 쓰기」처럼 확인을 줄이려면 예외로 만드세요.' }));
   if (canEdit) body.append(el('div', {}, el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '+ 규칙 더하기', onclick: () => openIngestPolicyForm(null, reload) })));
   const list = el('div', { class: 'cxc-list' });
-  if (!rules.length) list.append(el('div', { class: 'cxc-empty' }, el('p', { class: 'cxc-empty-d', text: '세부 규칙이 없습니다 — 위 스위치 하나로 충분한 경우가 대부분입니다.' })));
+  if (!rules.length) list.append(el('div', { class: 'cxc-empty' }, el('p', { class: 'cxc-empty-d', text: '세부 규칙이 없습니다. 대부분 위 스위치 하나로 충분합니다.' })));
   for (const p of rules) list.append(ruleRow(p, reload, canEdit, catName));
   body.append(list);
   det.append(body);
@@ -227,9 +227,9 @@ function ruleRow(p: any, reload: () => void, canEdit: boolean, catName: Map<stri
         el('span', { class: 'cxc-state' + (p.enabled ? ' is-on' : '') },
           el('span', { class: 'cxc-state-dot', 'aria-hidden': 'true' }), el('span', { text: p.enabled ? '켜짐' : '꺼짐' }))),
       el('div', { class: 'cxc-m' },
-        el('span', { text: '새 지식 — ' + actParts(CREATE_ACTS, p.action)[0] }),
+        el('span', { text: '새 지식: ' + actParts(CREATE_ACTS, p.action)[0] }),
         el('span', { class: 'cxc-sep', 'aria-hidden': 'true', text: '·' }),
-        el('span', { text: '고칠 때 — ' + actParts(UPDATE_ACTS, p.action_update || 'auto')[0] }))));
+        el('span', { text: '고칠 때: ' + actParts(UPDATE_ACTS, p.action_update || 'auto')[0] }))));
   if (!canEdit) return row;
   const sw = el('input', { type: 'checkbox', class: 'cxc-sw', role: 'switch', 'aria-label': '이 규칙 켜기' }) as HTMLInputElement;
   sw.checked = !!p.enabled;
@@ -290,7 +290,7 @@ async function openIngestPolicyForm(pol: any, reload: () => void): Promise<void>
   const typeSel = sel([['', '모든 종류'], ...PAGE_TYPES.map((t) => [t, TYPE_LABEL[t] || t] as [string, string])], (pol && pol.match_type) || '');
   const provSel = sel([['', '모두'], ['authored', '직접 쓴 것 (AI·사람)'], ['observed', '외부 앱에서 가져온 자료']], (pol && pol.match_provenance) || '');
   const sysSel = sel([['', '모든 앱'], ...['slack', 'notion', 'clickup', 'gmail', 'outlook', 'gdrive', 'discord'].map((s) => [s, s] as [string, string])], (pol && pol.match_system) || '');
-  const chanInp = el('input', { type: 'text', class: 'rvp-sel', value: (pol && pol.match_channel) || '', placeholder: '특정 슬랙 채널·노션 폴더 id — 비우면 그 앱 전체' }) as HTMLInputElement;
+  const chanInp = el('input', { type: 'text', class: 'rvp-sel', value: (pol && pol.match_channel) || '', placeholder: '특정 슬랙 채널이나 노션 폴더의 ID. 비우면 그 앱 전체' }) as HTMLInputElement;
   const sensSel = sel([['', '가리지 않음'], ['cooking', '아직 무르익는 중'], ['planning', '기획 단계'], ['unfinished', '끝나지 않은 이야기']], (pol && pol.match_sensitive) || '');
   const prioInp = el('input', { type: 'number', class: 'rvp-sel', value: String((pol && pol.priority) || 0) }) as HTMLInputElement;
   const excChk = el('input', { type: 'checkbox', ...((pol && pol.is_exception) ? { checked: true } : {}) }) as HTMLInputElement;
@@ -300,7 +300,7 @@ async function openIngestPolicyForm(pol: any, reload: () => void): Promise<void>
   const form = el('div', { class: 'proj-settings' },
     block('AI가 새 지식을 쓸 때', '이 규칙에 걸리는 새 지식을 어떻게 다룰지 고릅니다.', actSel),
     block('AI가 기존 지식을 고칠 때', '이미 있는 지식을 고칠 때입니다. AI가 쓰는 것의 상당수가 「고치기」입니다.', updSel),
-    block('누가 썼나', '접속 경로로 서버가 판단합니다 — AI 도구로 연결해 쓴 것은 AI, 웹에서 쓴 것은 사람입니다.', whoSel),
+    block('누가 썼나', '접속한 방법으로 서버가 구분합니다. AI 도구로 연결해 쓴 것은 AI, 웹에서 쓴 것은 사람입니다.', whoSel),
     block('어느 AI 도구 (선택)', '특정 AI 도구(claude-code·codex 등)로 쓴 것만. 비우면 모든 도구.', agentSel),
     block('어느 카테고리 (선택)', '이 카테고리의 지식에만 적용합니다. 비우면 모든 카테고리.', catSel),
     block('지식 종류 (선택)', '예: 방법·절차 문서만 사람이 확인. 비우면 모든 종류.', typeSel),
@@ -308,7 +308,7 @@ async function openIngestPolicyForm(pol: any, reload: () => void): Promise<void>
     block('어느 외부 앱 (선택)', '외부 앱에서 가져온 자료의 출처. 비우면 모든 앱.', sysSel),
     block('채널·폴더 (선택)', '특정 슬랙 채널·노션 폴더 등의 id.', chanInp),
     block('민감도 (선택)', 'AI가 내용을 읽고 붙인 표시입니다.', sensSel),
-    block('예외 규칙', '켜면 다른 규칙과 겹쳐도 이 규칙대로 곧바로 정해집니다 — 「전부 확인하되 여기만 바로 쓰기」 같은 때에 씁니다.',
+    block('예외 규칙', '켜면 다른 규칙과 겹쳐도 이 규칙대로 정합니다. 「전부 확인하되 여기만 바로 쓰기」 같은 때에 씁니다.',
       el('label', { class: 'inline' }, excChk, el('span', { text: ' 이 규칙을 예외로' }))),
     block('우선순위', '예외 규칙이 여럿 걸릴 때 숫자가 큰 쪽이 이깁니다.', prioInp),
     block('켜기', '', el('label', { class: 'inline' }, enChk, el('span', { text: ' 이 규칙 켜기' }))),

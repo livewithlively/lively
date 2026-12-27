@@ -160,11 +160,11 @@ function paint(host: HTMLElement, route: string): void {
         ...WIKI_GROUP_BYS.filter((b) => b.key === 'none').map(row)], { title: '묶기', sub: '묶음 안은 최근에 고친 순' });
     } }, icon('layers', 'v2-sa-ic'), el('span', { text: byLabel }), pathIcon(IC_DOWN, 'v2-sa-ic sm'));
   const setType = (t: string): void => { ui.type = t; fetchList(host, sc, ui); repaint(); };
-  const filterBtn = el('button', { class: 'v2-sa-tb ic' + (ui.type ? ' on' : ''), type: 'button', 'aria-haspopup': 'menu', 'aria-label': '거르개', title: '유형으로 거릅니다',
+  const filterBtn = el('button', { class: 'v2-sa-tb ic' + (ui.type ? ' on' : ''), type: 'button', 'aria-haspopup': 'menu', 'aria-label': '필터', title: '유형으로 거릅니다',
     onclick: (ev: MouseEvent) => {
       const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
       showCtxMenu(r.left, r.bottom + 4, [{ label: '모든 유형', checked: !ui.type, run: () => setType('') }, { label: '', sep: true },
-        ...Object.keys(WIKI_TYPE_LABEL).map((t): CtxRow => ({ label: WIKI_TYPE_LABEL[t], checked: ui.type === t, run: () => setType(t) }))], { title: '거르개', sub: '유형' });
+        ...Object.keys(WIKI_TYPE_LABEL).map((t): CtxRow => ({ label: WIKI_TYPE_LABEL[t], checked: ui.type === t, run: () => setType(t) }))], { title: '필터', sub: '유형' });
     } }, icon('sliders', 'v2-sa-ic'));
   const typeChip = ui.type ? el('button', { class: 'v2-sa-chip blue on', type: 'button', title: '거르기를 풉니다', onclick: () => setType('') },
     el('span', { text: `유형 ${typeLabel(ui.type)} ×` })) : null;
@@ -240,12 +240,12 @@ function paint(host: HTMLElement, route: string): void {
     if (!closed) g.rows.forEach((d) => list.append(rowOf(d)));
   }
   const filtered = !!(ui.q.trim() || ui.type);
-  const empty = unknownCat ? '이 분류를 찾지 못했어요. 지워졌거나 주소가 바뀌었을 수 있어요.'
+  const empty = unknownCat ? '이 분류를 찾지 못했습니다. 지워졌거나 주소가 바뀌었을 수 있습니다.'
     : !ld || (ld.loading && !ld.at) ? '불러오는 중…'
-    : ld.err && !rows.length ? '목록을 불러오지 못했어요. ' + ld.err
+    : ld.err && !rows.length ? '목록을 불러오지 못했습니다. ' + ld.err
     : rows.length ? ''
-    : filtered ? '이 조건에 맞는 문서가 없어요. 찾는 말이나 유형을 바꿔 보세요.'
-    : sc.kind === 'index' ? '인덱스에 꽂힌 문서가 없어요.' : sc.kind === 'cat' ? '이 분류에 든 문서가 없어요.' : '아직 문서가 없어요. ＋ 새 문서로 첫 문서를 써 보세요.';
+    : filtered ? '이 조건에 맞는 문서가 없습니다. 찾는 말이나 유형을 바꿔 보세요.'
+    : sc.kind === 'index' ? '인덱스에 꽂힌 문서가 없습니다.' : sc.kind === 'cat' ? '이 분류에 든 문서가 없습니다.' : '아직 문서가 없습니다. ＋ 새 문서로 첫 문서를 써 보세요.';
   const left = ld && ld.hasMore ? Math.max(0, ld.total - rows.length) : 0;
 
   // ── 사이드 피크 ──
@@ -297,8 +297,8 @@ function renderPeek(d: WkDoc, ui: View, order: string[], repaint: () => void): H
   const b = peekBody(cur && cur.k ? cur.k.body_md : '', title);
   const who = String(k.updated_by || '');
   const body = !cur || (!cur.k && !cur.err) ? el('p', { class: 'v2-sa-note', text: '문서를 불러오는 중…' })
-    : cur.err ? el('p', { class: 'v2-sa-note', text: '문서를 불러오지 못했어요. [크게]로 문서 화면에서 열어 보세요.' })
-    : b.empty ? el('p', { class: 'v2-sa-note', text: '본문이 없는 문서예요.' })
+    : cur.err ? el('p', { class: 'v2-sa-note', text: '문서를 불러오지 못했습니다. [크게]로 문서 화면에서 열어 보세요.' })
+    : b.empty ? el('p', { class: 'v2-sa-note', text: '본문이 없는 문서입니다.' })
     : el('div', { class: 'md-rendered v2-wk-md' }, renderMarkdown(b.md.length > 60000 ? b.md.slice(0, 60000) : b.md));
   return el('aside', { class: 'v2-sa-peek v2-wk-peek', 'aria-label': `${title} 미리보기`, 'data-doc': d.name },
     el('div', { class: 'v2-sa-ph' },
@@ -319,7 +319,7 @@ function renderPeek(d: WkDoc, ui: View, order: string[], repaint: () => void): H
         el('span', { class: 'pill', text: [who ? whoName(who) + ' 고침' : '', k.version ? 'v' + k.version : '', relTime(k.updated_at)].filter(Boolean).join(' · ') })),
       k.summary ? el('p', { class: 'v2-wk-sum', text: String(k.summary) }) : null,
       body,
-      b.md.length > 60000 ? el('p', { class: 'v2-sa-note', text: '여기까지만 보여요. 나머지는 [크게]에서 볼 수 있어요.' }) : null),
+      b.md.length > 60000 ? el('p', { class: 'v2-sa-note', text: '여기까지만 보입니다. 나머지는 [크게]에서 볼 수 있습니다.' }) : null),
     el('div', { class: 'v2-wk-foot' },
       el('span', { class: 'v2-wk-kbd', text: '↑' }), el('span', { class: 'v2-wk-kbd', text: '↓' }), el('span', { text: '옆 문서' }),
       el('span', { class: 'sl', text: '·' }), el('span', { class: 'v2-wk-kbd', text: 'Esc' }), el('span', { text: '닫기' })));

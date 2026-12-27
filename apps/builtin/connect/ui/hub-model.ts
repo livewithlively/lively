@@ -639,7 +639,7 @@ export function loginReason(label: string, o: { why?: string | null; ends?: stri
   if (o.connectionOnly || !aiCollects(o.ai)) {
     switch (o.why) {
       case 'soon': return `${label} 로그인이 ${day ? day + '에' : '곧'} 끝나요. 지금 다시 로그인해 두면 끊기지 않고 쓸 수 있어요.`;
-      case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}끝났어요. 다시 로그인하면 이어서 쓸 수 있어요.`;
+      case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}만료됐어요. 다시 로그인하면 계속 쓸 수 있어요.`;
       case 'app': return o.pc
         ? `내 컴퓨터에는 이미 로그인돼 있지만, ${label}에 연결해 둔 앱을 라이블리가 확인하려면 여기서도 한 번 로그인해야 해요.`
         : `${label}에 연결해 둔 앱을 라이블리가 확인하려면 한 번 로그인해야 해요.`;
@@ -648,7 +648,7 @@ export function loginReason(label: string, o: { why?: string | null; ends?: stri
   }
   switch (o.why) {
     case 'soon': return `${label} 로그인이 ${day ? day + '에' : '곧'} 끝나요. 지금 다시 로그인해 두면 자료 모으기가 끊기지 않아요.`;
-    case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}끝나서 자료 모으기가 멈췄어요. 다시 로그인하면 이어서 모아요.`;
+    case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}만료되어 자료 가져오기가 멈췄어요. 다시 로그인하면 계속 가져와요.`;
     case 'distill': return `모은 자료를 ${label}가 정리하려면 로그인이 필요해요.`;
     case 'again': return `${label}에 새로 로그인해 주세요. 지금 로그인을 새 로그인으로 바꿔요.`;
     case 'pc': return `내 컴퓨터에는 이미 로그인돼 있지만, 라이블리에는 아직이에요. 여기서도 한 번 로그인해 주세요.`;
