@@ -132,6 +132,9 @@ html.v2-fold .v2-def-body { min-height: 0; overflow-y: auto; overscroll-behavior
 html.v2-fold .v2-wspop { left: auto !important; right: 12px; top: 12px !important; }   /* 워크스페이스 단추가 오른쪽 열에 있다 */
 html.v2-fold .v2-pad-more:not(:focus-visible) { opacity: 0; pointer-events: none; }      /* 휴대폰처럼 길게 눌러 연다 */
 html.v2-fold .v2-tx-lane { grid-template-columns: minmax(0, 1fr); }
+/* 액자 화면의 제목을 안쪽 본문의 왼쪽 시작선과 맞춘다. */
+html.v2-fold .v2-app > .v2-frame-h { padding-inline: 16px; }
+html.v2-fold .v2-app:has(> .v2-frame[data-app-key="system"]) > .v2-frame-h { padding-inline: 24px; }
 html.v2-phone-app .cxm-st { min-width: 0; }
 html.v2-phone-app .cxm-kn-row { grid-template-columns: minmax(0, 1fr); }
 html.v2-phone-app .cxm-kn-m { display: none; }   /* 100폭 칸에서 시각이 지식 제목을 11px 로 눌렀다 */

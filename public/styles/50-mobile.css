@@ -195,7 +195,11 @@
   #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden])::after {
     content: ''; flex: 0 0 var(--phone-dock-space); pointer-events: none;
   }
+  /* 탭 막대 자리를 이미 비운 대화 화면은 홈 표시줄 여백을 한 번 더 두지 않는다(#6915). */
+  #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]) .sc-wrap:not(.sc-mode-term) .sc-chat .livc-wrap .livc-compose { padding-bottom: 6px; }
   #v2-root.phone-has-dock.m-side .v2-side { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--phone-dock-space)); }
+  /* 탭 막대가 비운 자리도 목록과 같은 색으로 잇는다 — 목록만 회색이고 그 아래가 흰 띠로 끊겨 보였다(#6915). */
+  #v2-root.phone-has-dock.m-side .v2-side:not(.ws-personal):has(.stu-panel) { background: var(--gray-bg-2); }
   #v2-root.phone-has-dock:is(.ob-ghost,.ob-import,:has(.v2-main > .v2-tabpane:not([hidden]) .sc-mode-term:not(.v2-try *))) {
     --phone-dock-space: 0px;
     & .v2-phone-dock { display: none; }
@@ -1148,6 +1152,10 @@
   .v2set-row { flex-wrap: wrap; row-gap: 4px; }
   .v2set-row > .v2set-t { flex: 1 0 auto; max-width: 100%; }
   .pjv-table-mode .pjv-trow { height: auto; }
+  /* 표 보기의 줄 번호는 왼쪽 여백에 세운다 — 번호가 둘째 줄의 들여쓰기 자리를 차지해 마감 · 우선순위가 제목보다 왼쪽에서 시작했다(#6915). */
+  .pjv-proj-card .pjv-table-mode .pjv-flat-body > .pjv-proj-wrap > .pjv-proj-row { position: relative; padding-left: 30px; }
+  .pjv-proj-card .pjv-table-mode .pjv-flat-body > .pjv-proj-wrap > .pjv-proj-row::before { position: absolute; left: 0; top: 8px; width: 24px; height: 23px; border-right: 0; }
+  .v2-app:has(> .v2-frame[data-app-key="system"]) > .v2-frame-h { padding-left: 8px; }   /* 액자 안 본문의 왼쪽 시작선과 맞춘다 */
   .ov-box.v2-def-box { display: flex; flex-direction: column; overflow: hidden; }
   .v2-def-box > .ov-head, .v2-def-acts { flex: none; }
   .v2-def-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }

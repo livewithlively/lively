@@ -75,6 +75,7 @@ import { watchShown } from './lib/shown.js';   // #5398 — 이 화면이 지금
 import { askOpen, askSaid, noteAsk, settleAsk } from './ask-answered.js';   // #6787 답을 고른 순간 «확인 필요» 를 끈다
 import { onViewers, viewersOf, viewersFresh, noteActivity, SESSION_VIEW_EVENT, type Viewer } from './v2/presence.js';
 import { PHONE_MQ } from './lib/phone-layout.js';
+import { touchOnly } from './lib/touch-only.js';
 import { openSharePopover, shareSessOf } from './v2/share-session.js';
 import { headGrip } from './v2/head-grip.js';   // #5319 — 큰 머리 아랫선 손잡이(곁칸 머리 줄과 같은 높이를 민다)
 
@@ -1519,7 +1520,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     termStatusEl.hidden = !t || !termStatusEl.textContent;             // 연결 상태도 마찬가지(#1744)
     fixPair.hidden = fixBtn.hidden && termStatusEl.hidden;
     paintRunHead();                                                   // 모델·추론강도도 마찬가지 — 터미널을 볼 때만 머리줄에 선다
-    if (m === 'chat') { view.scrollToBottom(); view.input.focus(); pokePoll(); }   // 가려진 동안 느슨했던 폴을 그 자리에서 따라잡는다
+    if (m === 'chat') { view.scrollToBottom(); if (!touchOnly()) view.input.focus(); pokePoll(); }   // 가려진 동안 느슨했던 폴을 그 자리에서 따라잡는다
     //  #4794 — 숨어서 붙은 액자는 붙을 때 제 터미널에 초점을 안 줬다(terminal.ts frameHiddenNow). 보이게 되는 지금 준다 —
     //   처음부터 터미널로 연 화면과 같게(그때는 액자가 붙자마자 스스로 잡는다).
     if (m === 'term' && wasWarm) focusTermIfHere();

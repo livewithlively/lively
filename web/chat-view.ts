@@ -31,6 +31,7 @@ import { addToGroup, asyncAgentId, bashPopsOut, dispWidth, fmtElapsed, fmtTokens
 import { caretShape, ccWheelRows, isWheelNotch, newCcWheel, newWheelTickAcc, parseTermPrefs, TERM_PREFS_KEY, termFace, termWheelTicks, type TermPrefs } from './lib/term-prefs.js';
 import { routeKey, type FocusSpot } from './lib/chat-keys.js';   // #4797 터미널처럼 — 이 화면이 보이면 글쇠가 입력칸으로
 import { escUsed, inSight, watchEsc } from './lib/esc-used.js';
+import { touchOnly } from './lib/touch-only.js';
 import { isDark } from './theme.js';
 import { PANE_LINK_EVENT, uiPaneLink, webPaneLink } from './lib/ui-link.js';   // #5583 자료 링크는 곁칸에서(셸 탭을 하나 더 열지 않게)
 import { fileNameOf, linkifyChat, pathLinkOf } from './lib/chat-links.js';   // #5650 답 글의 파일 경로·지식 이름도 링크로(터미널과 같은 판정)
@@ -1794,7 +1795,8 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     focusInput();
   };
   //  ② 다시 보이면 — 탭을 옮겨 오거나 터미널 보기에서 돌아왔을 때. 초점이 비었거나 숨은 자리에 남아 있을 때만 가져온다.
-  const visObs = tui && typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((ents) => {
+  //    손가락 기기는 빼 둔다(#6197 과 같은 규칙) — 저절로 간 커서가 «키보드가 열렸다» 로 읽혀 입력칸 아래 안전 여백이 사라졌다(#6915).
+  const visObs = tui && !touchOnly() && typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((ents) => {
     if (!ents.some((x) => x.isIntersecting) || !canTake() || otherChatInUse()) return;
     const a = document.activeElement as HTMLElement | null;
     if (!a || a === document.body || a === document.documentElement || !a.getClientRects().length) focusInput();
