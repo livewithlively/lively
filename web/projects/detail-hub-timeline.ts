@@ -17,7 +17,7 @@
 //  종류(기능·수정·문서…)는 점의 색으로만. 사람 순서는 **가장 최근에 일한 사람부터**(많이 한 순이 아니다).
 import { el, personFace, relTime } from '../core.js';
 import { pjvPopover } from './popover.js';
-import { type CtxRow, type Fill, SEP, btn, copyRow, emptyNote, footText, hubCtx, hubIcon, openRouteRow, openSessionRoute } from './detail-hub-kit.js';
+import { type CtxRow, type Fill, SEP, btn, copyRow, emptyNote, footText, hubCtx, hubIcon, openSessionRoute } from './detail-hub-kit.js';
 import { type BoardCol, actWhen, boardCols, boardDays, boardMaxCols, dayKey, dayParts, feedDayHead, peopleByRecency, recentByCol, splitSummary, taskIndex, whenShort } from './detail-hub-model.js';
 
 const TYPE_LABEL: Record<string, string> = { feature: '기능', fix: '수정', decision: '결정', docs: '문서', research: '리서치', review: '검토', chore: '운영', other: '기타' };
@@ -61,16 +61,14 @@ export const fillTimeline: Fill = (ctx, f, body, foot, sub) => {
     const actRows = (a: any): Array<CtxRow | null> => {
       const t = taskOf(a);
       return [
-        { label: '자세히 보기', icon: 'open', run: () => pickInModal(a) },
+        { label: '상세 열기', icon: 'open', run: () => pickInModal(a) },
         t ? { label: '태스크 열기', icon: 'doc', hint: String(t.name || '').slice(0, 18), run: () => openTask(t) } : null,
-        a.session_id ? openRouteRow('이 작업을 한 세션 열기', '#/s/' + encodeURIComponent(String(a.session_id)), 'term') : null,
+        a.session_id ? { label: '세션 열기', icon: 'term', run: () => openSessionRoute(String(a.session_id)) } : null,
         a.external_url ? { label: '바깥 링크 열기', icon: 'open', run: () => { window.open(String(a.external_url), '_blank', 'noopener'); } } : null,
         SEP,
         copyRow('요약 복사', String(a.summary || a.title || '')),
-        a.title && a.title !== a.summary ? copyRow('제목 복사', String(a.title)) : null,
         a.body ? copyRow('설명 복사', String(a.body)) : null,
         a.commit_sha ? copyRow('커밋 복사', String(a.commit_sha)) : null,
-        a.session_id ? copyRow('세션 id 복사', String(a.session_id)) : null,
       ];
     };
 

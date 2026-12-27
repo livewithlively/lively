@@ -31,8 +31,8 @@ function applyAsideWidth(px: number) {
 function ensureAside(): HTMLElement {
   if (asideEl) return asideEl;
   asideTitle = el('b', { class: 'dash-aside-t', text: '미리보기' });
-  asideOpenBtn = el('a', { class: 'dash-aside-btn', target: '_blank', rel: 'noopener', title: '새 탭에서 열기', text: '새 탭' }) as HTMLAnchorElement;
-  const reload = el('button', { class: 'dash-aside-btn', type: 'button', title: '다시 불러오기', text: '새로고침' });
+  asideOpenBtn = el('a', { class: 'dash-aside-btn', target: '_blank', rel: 'noopener', title: '새 창에서 열기', text: '새 창' }) as HTMLAnchorElement;
+  const reload = el('button', { class: 'dash-aside-btn', type: 'button', title: '새로고침', text: '새로고침' });
   const close = el('button', { class: 'dash-aside-btn dash-aside-x', type: 'button', title: '닫기 (Esc)', 'aria-label': '우측 사이드바 닫기', text: '✕' });
   const grip = el('div', { class: 'dash-aside-grip', title: '드래그해서 폭 조절' });
   asideFrame = el('iframe', { class: 'dash-aside-frame', title: '미리보기 화면' }) as HTMLIFrameElement;

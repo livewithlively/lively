@@ -10,16 +10,19 @@
 //   pjvContainerCmp)는 R33 이 projects/rows.ts 로 가져갔으므로 **직결**로 받는다(배럴 경유 금지).
 //   드래그 싱글턴(pjvSideDrag·pjvFolderDrag)은 #1404 에서 projects/state.ts 로 내려갔다 — 여기·board·rows·
 //   selection 넷이 함께 읽는 **보기 상태**라 리프가 원래 집이고, 그 덕에 이 모듈의 배럴 되짚기가 사라졌다.
-import { api, busy, el, sv, toast, visAxisOn } from '../core.js';
+import { api, el, sv, toast, visAxisOn } from '../core.js';
 import { overlayBox } from '../learn.js';
 import { pjvApplyToolbarFilters } from './filters.js';
-import { pjvBundleIcon } from './icons.js';
 import { ICONS } from '../lib/icon-paths.js';   // #4233 — 리스트 = 점과 줄 셋(새 화면과 한 벌)
 import { listFavMsg } from '../lib/list-fav.js';   // #3870 — 셸 ↔ 액자 즐겨찾기 알림 한 줄
 import { PJV_LIST_COLORS, openFolderForm, openListForm, pjvFolderIsArchive, pjvFolderIsSpace, pjvHarmonizeColor, pjvListStatusEditor, pjvSaveListMembers } from './list-forms.js';
-import { pjvPopover } from './popover.js';
+import { confirmDialog, promptDialog } from '../ui-primitives.js';
+import { showRowMenu, type CtxRow } from '../v2/ctx-menu.js';
+import { bindCtx, copyLinkRow, windowRow } from '../v2/ctx-registry.js';
 import { pjvContainerCmp, pjvProjAddRow, pjvProjDelete, pjvProjRow, pjvProjTeamControl, pjvRenderStatusGroups } from './rows.js';
 import { pjvBoardMineOnly, pjvFolderDrag, pjvListOpen, pjvProjClosedView, pjvSideDrag } from './state.js';
+
+const MENU_SEP: CtxRow = { label: '', sep: true };
 
 // 그룹 빌드 — 내 리스트(펼침) → 그 외 리스트(접힘) → 미분류('기타'). '내 할당만' 이면 내 프로젝트만 남기고 빈 그룹은 숨김.
 function pjvBuildListGroups(projects, lists, mineIds, meId) {
@@ -115,14 +118,17 @@ function pjvListGroup(g, reload, canDelete, fields, anchorId, meId, taskCtx, nes
 
   // 실제 리스트만 멤버 페이스파일(클릭→멤버 관리, 조용히 저장) + ⋯(리스트 설정). 미분류는 액션 없음.
   const actions = el('div', { class: 'pjv-list-head-actions' });
+  let listMoreBtn: HTMLElement | null = null;
   if (!isUn) {
     const memberCell = pjvProjTeamControl(members, (ids) => pjvSaveListMembers(list.id, ids));
     memberCell.classList.add('pjv-list-members');
     memberCell.title = '리스트 참여 멤버 (참여하면 이 리스트가 기본으로 펼쳐집니다)';
-    actions.append(memberCell, pjvListMore(list, reload));
+    listMoreBtn = pjvListMore(list, reload);
+    actions.append(memberCell, listMoreBtn);
   }
 
   const headEl = el('div', { class: 'pjv-tgroup-head pjv-list-head' + (isUn ? ' pjv-list-head-un' : '') }, main, actions);
+  if (listMoreBtn) { const more = listMoreBtn; bindCtx(headEl, () => ({ rows: [], more })); }   // 머리를 우클릭해도 ⋯ 와 같은 메뉴
   headEl.addEventListener('click', (e) => {
     if ((e.target as Element).closest('button, .pjv-cell-btn, .pjv-menu, input')) return;
     setOpen(!open);
@@ -138,72 +144,67 @@ function pjvListGroup(g, reload, canDelete, fields, anchorId, meId, taskCtx, nes
   return groupEl;
 }
 
-// 리스트 설정 팝아웃(클릭업 List settings 의 필요 부분집합, #475) — 사이드바 리스트 ⋯ · 인라인 리스트 헤더 ⋯ 공용.
-//  리스트 설정(이름·색·아이콘·멤버·공개범위) / 상태 체계 관리 / 폴더로 이동 / 프로젝트 관리 / 삭제. 라벨 간결화(#500).
-function pjvListSettingsMenu(menu, close, list, reload, favCtx?: { isFav: boolean, onToggle: (next: boolean) => void }) {
-  const mk = (label, fn, danger?, sub?) => {
-    const b = el('button', { class: 'pjv-menu-item' + (danger ? ' danger' : ''), type: 'button' }, el('span', { text: label }), sub ? el('span', { class: 'pjv-menu-caret', text: '›' }) : null);
-    b.onclick = (e) => { e.stopPropagation(); if (sub) { fn(); } else { close(); fn(); } };
-    return b;
-  };
-  menu.append(el('div', { class: 'pjv-menu-head', text: list.name }));
-  // ⭐ 즐겨찾기(#1115) — 사이드바 행 호버 별을 대체해 메뉴 맨 위로. 사이드바 호출부(favCtx)는 낙관적 트리 갱신(리로드 없음),
-  //  그 외(인라인 그룹 헤더·브레드크럼 ⋯)는 모듈 캐시(pjvFavListCache)로 상태를 읽고 저장 후 리로드.
-  //  라벨은 텍스트만 — 이 메뉴의 다른 항목이 전부 아이콘 없는 텍스트라, 여기만 ★/☆ 문자를 붙이면 좌측 정렬이 어긋나고
-  //  이모지·문자 아이콘 혼용이 된다(디자인 시스템 금지). 별 표식은 사이드바 섹션 헤더·브레드크럼의 SVG 별이 담당한다.
+/** 리스트 하나의 메뉴(#6565) — 왼쪽 목록 줄 · 묶음 머리 · 위쪽 경로 줄이 ⋯ 와 우클릭에서 같은 행을 쓴다.
+ *  즐겨찾기(#1115): 왼쪽 목록(favCtx)은 트리만 바로 고치고, 그 밖은 모듈 캐시(pjvFavListCache)로 상태를 읽고 저장한 뒤 다시 그린다. */
+function pjvListMenuRows(list, reload, favCtx?: { isFav: boolean, onToggle: (next: boolean) => void }): CtxRow[] {
   const isFav = favCtx ? favCtx.isFav : pjvFavListCache.has(Number(list.id));
-  menu.append(mk(isFav ? '즐겨찾기 해제' : '즐겨찾기에 추가', () => {
-    if (favCtx) { favCtx.onToggle(!isFav); return; }
-    pjvSetFavorite('project_list', Number(list.id), !isFav)
-      .then(() => { if (isFav) pjvFavListCache.delete(Number(list.id)); else pjvFavListCache.add(Number(list.id)); if (reload) reload(); })
-      .catch((e: any) => toast('즐겨찾기 저장 실패 — ' + (e && e.message || e), true));
-  }));
-  menu.append(mk('리스트 설정', () => openListForm(reload, list)));
-  menu.append(mk('상태 체계 관리', () => pjvListStatusEditor(list, reload)));
-  menu.append(mk('폴더로 이동', () => pjvListFolderSubmenu(menu, close, list, reload), false, true));
-  menu.append(mk('프로젝트 관리', () => pjvManageFolderProjects(list, reload)));
-  menu.append(el('div', { class: 'pjv-bulk-sep-h' }));
-  menu.append(mk('리스트 삭제', () => pjvDeleteList(list, reload), true));
+  const name = String(list.name || '');
+  return [
+    { label: '새 프로젝트', icon: 'projNew', run: () => {   // 만드는 창은 누를 때 부른다 — 정적으로 물면 이 파일과 순환한다(check-imports)
+      void import('./project-form.js').then((m) => { m.openProjectV2Form(reload, { listId: Number(list.id) }); }).catch(() => toast('새 프로젝트 창을 열지 못했습니다.', true));
+    } },
+    ...windowRow('#/projects2/l/' + list.id), MENU_SEP,
+    { label: '이름 바꾸기', icon: 'pen', run: () => { void promptDialog({ title: '리스트 이름', value: name }).then(async (v) => {
+      if (!v || v === name) return;
+      try { await api('/api/ui/v6/project-lists/' + list.id, { method: 'POST', body: JSON.stringify({ name: v }) }); if (reload) reload(); }
+      catch (e: any) { toast('이름을 바꾸지 못했습니다. ' + ((e && e.message) || e), true); }
+    }); } },
+    { label: isFav ? '즐겨찾기에서 빼기' : '즐겨찾기에 추가', icon: 'star', run: () => {
+      if (favCtx) { favCtx.onToggle(!isFav); return; }
+      pjvSetFavorite('project_list', Number(list.id), !isFav)
+        .then(() => { if (isFav) pjvFavListCache.delete(Number(list.id)); else pjvFavListCache.add(Number(list.id)); if (reload) reload(); })
+        .catch((e: any) => toast('즐겨찾기를 저장하지 못했습니다. ' + ((e && e.message) || e), true));
+    } },
+    pjvListFolderRow(list, reload),
+    { label: '리스트 설정', icon: 'gear', run: () => { openListForm(reload, list); } },
+    { label: '상태 설정', icon: 'sliders', run: () => { pjvListStatusEditor(list, reload); } },
+    { label: '프로젝트 추가와 빼기', icon: 'proj', run: () => { pjvManageFolderProjects(list, reload); } },
+    copyLinkRow('#/projects2/l/' + list.id),
+    MENU_SEP,
+    { label: '리스트 삭제', icon: 'trash', danger: true, run: () => { pjvDeleteList(list, reload); } },
+  ];
 }
 
-// '폴더로 이동' 하위 — 같은 팝오버 안에서 폴더 목록으로 교체(뒤로가기 포함). 폴더를 그 자리에서 fetch.
-function pjvListFolderSubmenu(menu, close, list, reload) {
-  const back = el('button', { class: 'pjv-menu-item pjv-menu-back', type: 'button' }, el('span', { class: 'pjv-menu-caret', text: '‹' }), el('span', { text: '뒤로' }));
-  back.onclick = (e) => { e.stopPropagation(); menu.replaceChildren(); pjvListSettingsMenu(menu, close, list, reload); };
-  busy(menu, back, el('div', { class: 'pjv-menu-head', text: '폴더로 이동' }), el('div', { class: 'pjv-menu-empty', text: '불러오는 중…' }));
-  api('/api/ui/v6/project-folders').then((d) => {
-    const folders = (d && d.folders) || [];
-    menu.replaceChildren(back, el('div', { class: 'pjv-menu-head', text: '폴더로 이동' }));
-    const mkItem = (label, folderId, color) => {
-      const cur = (list.folder_id == null ? folderId == null : String(list.folder_id) === String(folderId));
-      const item = el('button', { class: 'pjv-menu-item' + (cur ? ' sel' : ''), type: 'button' },
-        color !== undefined ? pjvBundleIcon(color, folderId == null ? 'none' : undefined) : null,
-        el('span', { class: 'pjv-asg-mname', text: label }), el('span', { class: 'pjv-asg-check', text: cur ? '✓' : '' }));
-      item.onclick = async (e) => {
-        e.stopPropagation(); close();
-        if (cur) return;
-        try { await api('/api/ui/v6/project-lists/' + list.id + '/folder', { method: 'POST', body: JSON.stringify({ folder_id: folderId }) }); toast(folderId == null ? '폴더에서 뺐습니다' : '폴더로 옮겼습니다'); if (reload) reload(); }
-        catch (err) { toast('이동 실패 — ' + err.message, true); }
-      };
-      return item;
-    };
-    // '폴더 없음(최상위)' 선택지 폐지(#1067) — 리스트는 항상 어느 스페이스·폴더 안에 있어야 한다.
-    for (const f of folders) if (!pjvFolderIsArchive(f)) menu.append(mkItem(f.name, f.id, f.color || 'var(--muted-2)'));
-    const addNew = el('button', { class: 'pjv-menu-item pjv-sess-add', type: 'button' }, el('span', { class: 'pjv-sess-add-ico', text: '＋' }), el('span', { text: '새 폴더…' }));
-    addNew.onclick = (e) => { e.stopPropagation(); close(); openFolderForm(reload); };
-    menu.append(el('div', { class: 'pjv-bulk-sep-h' }), addNew);
-  }).catch((err) => menu.replaceChildren(back, el('div', { class: 'pjv-menu-empty', text: '폴더를 불러오지 못했어요 — ' + err.message })));
+/** 폴더 옮기기 ▸ — 폴더 목록은 펼칠 때 받는다. «폴더 없음» 은 없다(#1067): 리스트는 항상 어느 스페이스나 폴더 안에 있다. */
+function pjvListFolderRow(list, reload): CtxRow {
+  let got: any[] | null = null, err = '', asked = false;
+  return { label: '폴더 옮기기', icon: 'folder', sub: (again) => {
+    if (!asked) {
+      asked = true;
+      void api('/api/ui/v6/project-folders').then((d) => { got = ((d && d.folders) || []).filter((f) => !pjvFolderIsArchive(f)); })
+        .catch((e: any) => { err = (e && e.message) || String(e); }).finally(again);
+    }
+    if (!got) return [{ label: err ? '폴더를 불러오지 못했습니다' : '불러오는 중…', off: true, hint: err || undefined }];
+    return [...got.map((f): CtxRow => {
+      const cur = list.folder_id != null && String(list.folder_id) === String(f.id);
+      return { label: String(f.name), checked: cur, run: () => { if (cur) return; void (async () => {
+        try { await api('/api/ui/v6/project-lists/' + list.id + '/folder', { method: 'POST', body: JSON.stringify({ folder_id: f.id }) }); toast('리스트를 옮겼습니다.'); if (reload) reload(); }
+        catch (e: any) { toast('리스트를 옮기지 못했습니다. ' + ((e && e.message) || e), true); }
+      })(); } };
+    }), MENU_SEP, { label: '새 폴더', icon: 'plus', run: () => { openFolderForm(reload); } }];
+  } };
 }
 
-// 인라인 리스트 그룹 헤더의 ⋯ — 리스트 설정 팝아웃.
+/** ⋯ 단추를 메뉴에 잇는다 — host(그 줄)를 우클릭해도 이 단추를 대신 눌러 같은 메뉴가 뜬다. */
+function pjvWireMore(btn: HTMLElement, host: HTMLElement | null, title: string, sub: string, rows: () => CtxRow[]): void {
+  btn.addEventListener('click', (e) => { e.stopPropagation(); showRowMenu(btn, rows(), { title, sub }); });
+  if (host) bindCtx(host, () => ({ rows: [], more: btn }));
+}
+
+// 인라인 리스트 그룹 헤더의 ⋯ — 왼쪽 목록의 리스트 메뉴와 같다.
 function pjvListMore(list, reload) {
-  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '리스트 설정', 'aria-label': '리스트 설정', text: '⋯' });
-  btn.onclick = (e) => {
-    e.stopPropagation();
-    const menu = el('div', { class: 'pjv-menu pjv-listset-menu' });
-    const close = pjvPopover(btn, menu);
-    pjvListSettingsMenu(menu, close, list, reload);
-  };
+  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '리스트 메뉴', 'aria-label': '리스트 메뉴', text: '⋯' });
+  pjvWireMore(btn, null, String(list.name || ''), '리스트', () => pjvListMenuRows(list, reload));
   return btn;
 }
 
@@ -499,7 +500,7 @@ function pjvSetFavorite(kind: string, id: number, on: boolean) {
   });
 }
 // 즐겨찾기 리스트 id 캐시(#1115) — renderArea 가 로드마다 채우고, 사이드바 밖 ⋯ 메뉴 호출부(인라인 그룹 헤더·브레드크럼)가
-//  현재 즐겨찾기 상태를 읽는다. (구 pjvFavStar 행 호버 별은 #1115 로 제거 — 토글은 pjvListSettingsMenu 항목으로.)
+//  현재 즐겨찾기 상태를 읽는다. (구 pjvFavStar 행 호버 별은 #1115 로 제거 — 토글은 pjvListMenuRows 항목으로.)
 let pjvFavListCache = new Set<number>();
 // 통째 교체의 유일한 창구(#1313 R31) — 캐시를 세우는 쪽은 보드 렌더다. 세터를 거치게 해 두면 보드가 별도 모듈로
 //  떨어져도(ESM import 바인딩은 재할당 불가) 호출부를 그대로 둘 수 있다.
@@ -628,27 +629,33 @@ function pjvDeleteList(list, reload) {
 }
 
 // ── 폴더(project_folder) CRUD·메뉴(#475) — 폴더는 정리용(멤버·권한 없음). 리스트를 담아 사이드바에서 폴더›리스트로. ──
-function pjvFolderTreeMenu(menu, close, folder, reload) {
-  const mk = (label, fn, danger?) => { const b = el('button', { class: 'pjv-menu-item' + (danger ? ' danger' : ''), type: 'button' }, el('span', { text: label })); b.onclick = (e) => { e.stopPropagation(); close(); fn(); }; return b; };
+function pjvFolderMenuRows(folder, reload): CtxRow[] {
   const isSpace = pjvFolderIsSpace(folder);      // #766 스페이스면 메뉴 문구·항목이 달라진다
   const kindLabel = isSpace ? '스페이스' : '폴더';
-  menu.append(el('div', { class: 'pjv-menu-head', text: folder.name }));
-  menu.append(mk(kindLabel + ' 설정 (이름·색)', () => openFolderForm(reload, folder)));
-  if (isSpace) menu.append(mk('이 스페이스에 새 폴더', () => openFolderForm(reload, undefined, { parentId: folder.id })));  // #766 스페이스 하위 폴더 생성
-  menu.append(mk('이 ' + kindLabel + '에 새 리스트', () => openListForm(reload, undefined, { folderId: folder.id })));
-  // '최상위로 빼기' 는 **스페이스에만** 남긴다(#1067) — 아카이브에 치워둔 스페이스를 꺼내는 유일한 경로라 없애면 갇힌다.
-  //  일반 폴더는 최상위로 나가면 '스페이스 미지정' 이 되므로 이 경로를 막았다(옮기려면 폴더 설정에서 상위 스페이스를 바꾼다).
-  if (folder.parent_id != null && isSpace) menu.append(mk('최상위로 빼기', () => pjvMoveFolderToParent(folder.id, null, reload)));
-  menu.append(el('div', { class: 'pjv-bulk-sep-h' }));
-  menu.append(mk(kindLabel + ' 삭제', () => pjvDeleteFolder(folder, reload), true));
+  return [
+    { label: '새 리스트', icon: 'list', run: () => { openListForm(reload, undefined, { folderId: folder.id }); } },
+    ...(isSpace ? [{ label: '새 폴더', icon: 'folder', run: () => { openFolderForm(reload, undefined, { parentId: folder.id }); } }] : []),  // #766 스페이스 하위 폴더 생성
+    MENU_SEP,
+    ...windowRow('#/projects2/f/' + folder.id),
+    { label: kindLabel + ' 설정', icon: 'gear', run: () => { openFolderForm(reload, folder); } },
+    // '최상위로 옮기기' 는 **스페이스에만** 남긴다(#1067) — 아카이브에 치워둔 스페이스를 꺼내는 유일한 경로라 없애면 갇힌다.
+    //  일반 폴더는 최상위로 나가면 '스페이스 미지정' 이 되므로 이 경로를 막았다(옮기려면 폴더 설정에서 상위 스페이스를 바꾼다).
+    ...(folder.parent_id != null && isSpace ? [{ label: '최상위로 옮기기', icon: 'up', run: () => pjvMoveFolderToParent(folder.id, null, reload) }] : []),
+    copyLinkRow('#/projects2/f/' + folder.id),
+    MENU_SEP,
+    { label: kindLabel + ' 삭제', icon: 'trash', danger: true, run: () => { void pjvDeleteFolder(folder, reload); } },
+  ];
 }
 
-function pjvDeleteFolder(folder, reload) {
-  if (!confirm('폴더 ‘' + folder.name + '’을(를) 삭제할까요?\n\n폴더만 사라지고, 속한 리스트는 보존됩니다(그 뒤 원하는 스페이스·폴더로 옮겨 주세요).')) return;
-  (async () => {
-    try { await api('/api/ui/v6/project-folders/' + folder.id + '/delete', { method: 'POST' }); toast('폴더를 삭제했습니다'); reload(); }
-    catch (e) { toast('삭제 실패 — ' + e.message, true); }
-  })();
+async function pjvDeleteFolder(folder, reload) {
+  const kind = pjvFolderIsSpace(folder) ? '스페이스' : '폴더';
+  if (!await confirmDialog({
+    title: '「' + folder.name + '」 ' + (kind === '폴더' ? '폴더를' : '스페이스를') + ' 삭제할까요?', danger: true, confirmText: '삭제',
+    message: kind + '만 삭제하고, 안에 있는 리스트는 지우지 않습니다.',
+    lines: ['남은 리스트는 다른 스페이스나 폴더로 옮겨 주세요.'],
+  })) return;
+  try { await api('/api/ui/v6/project-folders/' + folder.id + '/delete', { method: 'POST' }); toast(kind + '를 삭제했습니다.'); reload(); }
+  catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
 }
 
 export {
@@ -656,14 +663,17 @@ export {
   pjvArchiveDropTarget,
   pjvArchiveFolderIds,
   pjvBuildListGroups,
+  pjvDeleteFolder,
+  pjvDeleteList,
   pjvFavListCacheSet,
   pjvFavSecOpen,
   pjvFindArchiveFolder,
   pjvFolderDropTarget,
-  pjvFolderTreeMenu,
+  pjvFolderMenuRows,
+  pjvListFolderRow,
   pjvListGlyph,
   pjvListGroup,
-  pjvListSettingsMenu,
+  pjvListMenuRows,
   pjvMoveFolderToParent,
   pjvMoveListToFolder,
   pjvMoveNear,
@@ -675,5 +685,6 @@ export {
   pjvSideNavDrop,
   pjvTrashDropTarget,
   pjvVisLock,
+  pjvWireMore,
   setFavListCache,
 };

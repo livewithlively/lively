@@ -6,7 +6,8 @@
 //   모달 위: 필요 → 산출 두 단(카드 · 요약 끝까지 · 넘치면 단 안에서 스크롤) / 아래 전폭: 찾기 + 추천(제목이 길어 전폭 줄이라야 한두 줄에 선다)
 //  연결/해제는 프로젝트 지식 API(POST /v6/projects/:id/knowledge {name, relation[, unlink]}) — 섹션(detail-knowledge)과 같은 문.
 import { api, el, lifecycleDot, relTime, toast } from '../core.js';
-import { type CtxRow, type Fill, SEP, absUrl, btn, copyRow, footText, hubCtx, hubIcon, openRouteRow } from './detail-hub-kit.js';
+import { wikiDocMenu } from '../wiki-doc-menu.js';
+import { type CtxRow, type Fill, btn, footText, hubCtx, hubIcon } from './detail-hub-kit.js';
 import { searchSnippet } from './detail-hub-model.js';
 
 const knName = (k: any): string => String(k.name || k.knowledge_name || '');
@@ -31,22 +32,17 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
     try { await api(o.base + pid + '/knowledge', { method: 'POST', body: JSON.stringify({ name, relation, unlink: true }) }); toast('연결을 해제했습니다'); o.reload(); }
     catch (e: any) { toast('해제 실패 — ' + (e && e.message || e), true); }
   };
-  //  우클릭 — 연결된 것(필요·산출)은 «연결 해제», 추천·검색 결과는 «필요로 연결». 열기·살짝 보기·복사는 위키 목록의 메뉴와 같은 말.
-  const knRows = (k: any, state: 'required' | 'produced' | 'rec', host: HTMLElement): Array<CtxRow | null> => {
-    const name = knName(k); const title = String(k.title || name);
-    const href = '#/k/' + encodeURIComponent(name);
-    return [
-      openRouteRow('새 탭에서 열기', href),
-      { label: '살짝 보기', icon: 'eye', hint: '이 화면 위에', run: () => { void import('../wiki-doc.js').then((m: any) => m.openWikiPeek(name, { originEl: host })).catch(() => toast('살짝 보기를 열지 못했습니다', true)); } },
-      SEP,
-      state === 'rec' ? { label: '필요 지식으로 연결', icon: 'link', run: () => { void link(name, null, 'required'); } } : null,
-      state === 'rec' ? { label: '산출 지식으로 연결', icon: 'link', run: () => { void link(name, null, 'produced'); } } : null,
-      state !== 'rec' ? { label: '연결 해제', icon: 'x', danger: true, run: () => { void unlink(name, state); } } : null,
-      SEP,
-      copyRow('제목 복사', title),
-      copyRow('지식 이름 복사', name),
-      copyRow('링크 복사', absUrl(href), '링크를 복사했어요', 'link'),
-    ];
+  //  우클릭 — 연결된 것(필요·산출)은 «연결 해제», 추천·검색 결과는 «필요·산출로 연결». 나머지 행은 위키 문서 메뉴 한 벌(wiki-doc-menu.ts)이다.
+  const knRows = (k: any, state: 'required' | 'produced' | 'rec', host: HTMLElement): CtxRow[] => {
+    const name = knName(k);
+    return wikiDocMenu({ ...k, name }, {
+      peek: () => { void import('../wiki-doc.js').then((m: any) => m.openWikiPeek(name, { originEl: host })).catch(() => toast('미리보기를 열지 못했습니다.', true)); },
+      after: () => o.reload(),
+      extra: state === 'rec' ? [
+        { label: '필요 지식으로 연결', icon: 'link', run: () => { void link(name, null, 'required'); } },
+        { label: '산출 지식으로 연결', icon: 'link', run: () => { void link(name, null, 'produced'); } },
+      ] : [{ label: '연결 해제', icon: 'x', run: () => { void unlink(name, state); } }],
+    }).rows;
   };
   const withMenu = <T extends HTMLElement>(node: T, k: any, state: 'required' | 'produced' | 'rec'): T =>
     hubCtx(node, String(k.title || knName(k)), state === 'required' ? '필요 지식' : state === 'produced' ? '산출 지식' : '지식', () => knRows(k, linked.has(knName(k)) && state === 'rec' ? 'required' : state, node));

@@ -36,7 +36,7 @@ async function drawPreviews(detail: HTMLElement, view: View): Promise<void> {
       sub: at === 'running' && p.last_error ? p.last_error : where,   // 떠 있어도 빠진 작업이 있으면 말한다
       right: at === 'running' ? (p.status === 'preparing' ? [status('준비 중'), menu([{ label: '끄기', run: () => previewStop(p, again) }], '', name)]
         : [el('span', { class: 'st-x-auto-hm' }, p.last_error ? status('일부 문제', 'warn') : status('실행 중', 'ok')), button('열기', () => previewOpen(p)),
-          menu([{ label: '새 창으로 열기', run: () => { window.open(hrefOf(p), '_blank', 'noopener'); } }, { label: '다시 만들기', run: () => previewEnsure(p, again) }, { label: '끄기', run: () => previewStop(p, again) }], '', name)])
+          menu([{ label: '새 창에서 열기', run: () => { window.open(hrefOf(p), '_blank', 'noopener'); } }, { label: '다시 만들기', run: () => previewEnsure(p, again) }, { label: '끄기', run: () => previewStop(p, again) }], '', name)])
         : at === 'error' ? [status(/^빌드/.test(p.last_error || '') ? '빌드 실패' : '오류', 'bad'), run('다시 띄우기')] : run('띄우기') });
   };
   const list = (host: HTMLElement, key: string): void => {

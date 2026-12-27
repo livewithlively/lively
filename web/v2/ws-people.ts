@@ -187,8 +187,13 @@ export async function inviteSection(host: HTMLElement, slug: string): Promise<vo
   const changed = (): Promise<void> => { tellChanged(); return again(); };
   const mailed = d.invite_delivery === 'email';   // 다시 보내기는 계정 서버가 메일로 보내는 곳(매니지드)에서만 뜻이 있다
   paint(host, group('보낸 초대', null, d.pending.map((p) => row(p.email, { sub: [p.role === 'owner' ? '공동 관리자로 초대' : '', p.expires_at ? '링크는 ' + untilLabel(p.expires_at) + ' 쓸 수 있습니다' : ''].filter(Boolean).join(', ') }, value(ago(p.created_at) + ' 보냄', 'mut'),
-    d.can_invite ? menu([mailed ? { label: '다시 보내기', run: async () => { showInvite(await resendInvite(slug, p.email)); await changed(); } } : null,
-      { label: '초대 취소', danger: true, run: async () => { if (await revokeInvite(slug, p.id)) { toast('초대를 취소했습니다.'); await changed(); } } }], '', p.email) : null))));
+    d.can_invite ? inviteActs(p) : null))));
+  /** 할 일이 하나뿐이면 메뉴를 두지 않고 그 단추를 바로 세운다(#6565). */
+  function inviteActs(p: PeopleData['pending'][number]): HTMLElement | null {
+    const cancel = async (): Promise<void> => { if (await revokeInvite(slug, p.id)) { toast('초대를 취소했습니다.'); await changed(); } };
+    if (!mailed) return button('초대 취소', cancel, 'danger', { label: `${p.email} 초대 취소` });
+    return menu([{ label: '다시 보내기', run: async () => { showInvite(await resendInvite(slug, p.email)); await changed(); } }, { label: '초대 취소', danger: true, run: cancel }], '', p.email);
+  }
   const invite = button('초대', () => openInvite(d, slug, changed));
   invite.classList.add('st-x-a-inv');
   actions(host, d.can_invite ? invite : null);
@@ -698,7 +703,7 @@ function personRow(v: View, p: Person, slug: string, primary: boolean, meId: str
     }
   }
   const more = rows.length ? el('button', { class: 'v2mem-more', type: 'button', 'aria-label': `${p.name} 님 조작 메뉴`, title: '권한 · 내보내기',
-    onclick: (e: Event) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); ctxMenu(r.right, r.bottom + 4, rows); } },
+    onclick: (e: Event) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); ctxMenu(r.right, r.bottom + 4, rows, { title: p.name }); } },
     svg(['M5 12h.01', 'M12 12h.01', 'M19 12h.01'], 'v2mem-more-ic')) : null;
   return el('div', { class: 'v2mem-row' },
     profileAvatar(p.avatar ?? null, p.name, p.id, 'v2mem-face', { char: p.avatar_char, color: p.avatar_color }),

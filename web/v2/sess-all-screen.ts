@@ -6,6 +6,7 @@ import { isMineSess, projName, type Sess, type V2Data } from './views.js';
 import type { PastPeriod } from '../lib/past-sess.js';
 import { mainGroupBy, ownerCounts, selectAllSess, SESS_GROUP_BYS, type SessSort } from '../lib/sess-all.js';   // #4158 — [AI 세션] 전체 목록의 잣대(순수) · #4233 묶기 · 열 머리 정렬
 import { sessGroupName, sessScope } from './sess-scope.js';   // #4233 2안 — 묶기 기준 · 고른 카드는 사이드바가 쥐고 여기선 읽기만
+import { sessionMenuRows } from './ctx-shell.js';   // #6565 — ⋯ 는 사이드바 세션 줄과 같은 메뉴
 import { sessFilterPicks, sessTable, svgI, IC_SEARCH, IC_PLUS } from './sess-table.js';   // #4865 — 세션 표 한 벌(프로젝트 보드 「리스트」 뷰와 같이 쓴다)
 import { verdictStands, type SessRowVerdict } from './sess-visibility.js';   // #4158 — 홈 목록에서의 자리(판정은 셸이 홈과 같은 재료로 넘긴다)
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
@@ -116,8 +117,8 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
   const { list, more } = sessTable({
     vis, by: mby, ui, now, cols: sc.proj === null, meId, open,
     projName: (pid) => projName(data, pid ?? null), ownerName, groupLabel: (key) => sessGroupName(mby, key, data, ownerName),
-    //  치우기는 **홈 목록에 서 있는 내 세션**에만 — 안 서 있는 줄에서 «목록에서 치우기» 는 뜻이 없다(홈의 × 도 선 줄에만 있다).
-    menuRows: (it) => { const s = it.s; const v = hooks.verdict(s); return v && verdictStands(v) ? [{ label: '홈에서 치우기', hint: '세션은 그대로 돌아요', run: () => hooks.onDismiss(s) }] : []; },
+    //  숨기기는 **홈 목록에 서 있는 내 세션**에만 — 안 서 있는 줄에서 «목록에서 숨기기» 는 뜻이 없다(홈의 × 도 선 줄에만 있다).
+    menuRows: (it, btn) => { const v = hooks.verdict(it.s); return sessionMenuRows(it.s, btn, v && verdictStands(v) ? () => hooks.onDismiss(it.s) : undefined); },
     rowClass: (it) => (hooks.verdict(it.s) === 'dismissed' ? ' dism' : ''),
     //  #5579 — AI · 예약 작업이 연 세션은 이름 옆에 «왜 열렸나» 한 줄(원준 «그리고 그 세션이 왜 열렸는지»). 치운 꼬리표보다 앞선다 — 이 칩을
     //   켠 사람이 줄마다 알고 싶은 것은 그 세션이 무슨 일로 섰나다.

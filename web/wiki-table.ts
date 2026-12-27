@@ -8,6 +8,8 @@ import { KN_TYPE_LABEL } from './wiki-data.js';
 import { wkTick } from './wiki-ui.js';
 import { pjvTabIcon, pjvTbIcon } from './projects/icons.js';
 import { pjvPopover } from './projects/popover.js';
+import { showRowMenu, type CtxRow } from './v2/ctx-menu.js';
+import { wikiDocMenu } from './wiki-doc-menu.js';
 
 // ── 열 정의 — 제목 칸은 고정, 나머지는 호출부가 고른다. 트랙은 한 곳에서 계산한다(헤더·행 동일). ──
 export interface WkCol { key: string; label: string; width: string; render: (e: any) => any; align?: 'left' | 'center' }
@@ -56,7 +58,8 @@ export interface WkRowOpts {
   open?: (e: any, rowEl: HTMLElement) => void;          // 제목 클릭(없으면 #/k/<name> 이동)
   deck?: string;                                         // 제목 옆 발췌(본문 첫 줄·검색 스니펫)
   select?: { names: Set<string>; onToggle: () => void } | null;   // 선택 모드 — 행 앞 체크박스
-  menu?: (e: any) => Array<{ label: string; fn: () => void; danger?: boolean }>;   // ⋯ 메뉴 항목(없으면 열기·새 탭만)
+  menu?: (e: any) => CtxRow[];   // ⋯ 메뉴를 통째로 바꾼다(없으면 문서 메뉴 한 벌 · 빈 목록이면 ⋯ 없음)
+  after?: () => void;            // 메뉴에서 옮기거나 지운 뒤 — 목록을 다시 그린다
 }
 // 한 행 — 프로젝트 행(.pjv-trow.pjv-proj-row)과 같은 높이·hover·제목 셀 문법. 제목 셀 = [체크] 틱 · 아이콘 · 제목 · 발췌.
 export function wkTableRow(e: any, opts: WkRowOpts) {
@@ -83,15 +86,12 @@ export function wkTableRow(e: any, opts: WkRowOpts) {
     go();
   });
   const cells = opts.cols.map((c) => el('div', { class: 'pjv-tcell wk-tcell' + (c.align === 'left' ? ' wk-col-left' : ''), 'data-col': c.key }, c.render(e)));
-  const more = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '문서 작업', text: '⋯' });
-  more.onclick = (ev) => {
+  //  ⋯ 와 우클릭은 문서 메뉴 한 벌(wiki-doc-menu.ts, #6565)이다. 제 행을 준 표(검토할 것)는 그것만, 빈 목록을 준 표(휴지통)는 ⋯ 를 안 세운다.
+  const own = opts.menu ? opts.menu(e) : null;
+  const more = own && !own.length ? null : el('button', { class: 'pjv-trow-more', type: 'button', title: '더 보기', 'aria-label': '더 보기', text: '⋯' });
+  if (more) more.onclick = (ev) => {
     ev.stopPropagation();
-    const menu = el('div', { class: 'pjv-menu' });
-    const close = pjvPopover(more, menu, { align: 'right' });
-    const mk = (label, fn, danger?) => { const b = el('button', { class: 'pjv-menu-item' + (danger ? ' danger' : ''), type: 'button' }, el('span', { text: label })); b.onclick = () => { close(); fn(); }; return b; };
-    menu.append(mk('열기', () => go()));
-    if (!isFolder) menu.append(mk('새 탭에서 열기', () => window.open(location.pathname + '?ui=classic#/k/' + encodeURIComponent(e.name), '_blank')));
-    for (const it of (opts.menu ? opts.menu(e) : [])) menu.append(mk(it.label, it.fn, it.danger));
+    showRowMenu(more, own || wikiDocMenu(e, { peek: opts.open && !isFolder ? () => opts.open!(e, row) : null, after: opts.after }).rows, { title: e.title || e.name });
   };
   const row = el('div', { class: 'pjv-trow pjv-proj-row wk-trow' + (isFolder ? ' folder' : '') + (e.lifecycle === 'archived' ? ' archived' : '') + (check && check.checked ? ' sel' : ''), 'data-author': e.confidence || '', 'data-prov': e.provenance || '' },
     titleCell, ...cells, el('div', { class: 'pjv-tcell pjv-tcell-add' }, more));
@@ -104,8 +104,8 @@ export function wkTableRow(e: any, opts: WkRowOpts) {
     });
     check.parentElement.addEventListener('click', (ev) => ev.stopPropagation());
   }
-  // #3784 우클릭 메뉴 표 — 클래식 배선(web/classic-ctx.ts)이 읽는다. 폴더 행은 열기만.
-  return el('div', { class: 'pjv-trow-wrap wk-trow-wrap', 'data-name': e.name, 'data-ctx': isFolder ? 'wikifolder' : 'wikidoc', 'data-title': e.title || e.name }, row);
+  // #3784 우클릭 메뉴 표 — 클래식 배선(web/classic-ctx.ts)이 읽고 이 줄의 ⋯ 를 대신 누른다. 제 행을 준 표는 문서 메뉴가 아니라 표를 안 단다.
+  return el('div', { class: 'pjv-trow-wrap wk-trow-wrap', 'data-name': e.name, 'data-ctx': own ? null : isFolder ? 'wikifolder' : 'wikidoc', 'data-title': e.title || e.name }, row);
 }
 
 // 그룹 하나(프로젝트 표의 .pjv-tgroup) — 머리(캐럿·라벨·건수) + 컬럼 헤더 + 행들. 라벨이 없으면 머리 없이 표만.

@@ -14,7 +14,10 @@ import { api, busy, el, personFace, toast } from '../core.js';
 import { projPeopleStack } from './people-ui.js';   // #5630 사람 한 벌
 import { DRAFT_LABEL, isDraftProj } from '../lib/proj-draft.js';
 import { draftTipFor } from '../lib/proj-access.js';   // #5598 초대제인 초안은 «공개됩니다» 라고 말하지 않는다
-import { trashProjectFlow } from '../session-actions.js';   // #3778 — 프로젝트 삭제 = 휴지통으로(어느 화면이든 같은 길)
+import { promptDialog } from '../ui-primitives.js';
+import { showRowMenu, type CtxRow } from '../v2/ctx-menu.js';
+import { projectMenuRows, projHref } from './proj-menu.js';
+import { archiveProjectFlow, trashProjectFlow } from '../session-actions.js';   // #3778 — 프로젝트 삭제 = 휴지통으로(어느 화면이든 같은 길)
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
 import {
   openProjectSessionForm, pjvAddTask, pjvOpenTaskModal,
@@ -27,8 +30,7 @@ import { pjvPopover } from './popover.js';
 import { pjvApplyColOrder, pjvNameResizeHandle, pjvProjGridTemplate, pjvStdColHead, pjvWireColReorder } from './columns.js';
 import { pjvAddColumnButton, pjvColumnHead, pjvFieldControl } from './fields.js';
 import { pjvMeMode, pjvTaskIsMine } from './filters.js';
-// #1313 R34 — '리스트 이동' 팝오버는 projects/list-forms.ts 소유가 됐다(같은 이유로 직결).
-import { pjvMoveProjectList } from './list-forms.js';
+import { openListForm } from './list-forms.js';
 import { pjvGroupCheck, pjvGroupReorderTarget, pjvRowActions, pjvRowCheck, pjvRowGrip, pjvRowTagsEl, pjvTagPopover } from './selection.js';
 import { pjvFolderDrag, pjvLocalSortOverride, pjvProjClosedView, pjvReloadKeepScroll } from './state.js';
 import { PJV_STATUS_CATS, pjvCatMeta, pjvCustomStatusDot, pjvFmtDate, pjvListIsCustomStatus, pjvListStatusDefs, pjvNativeStatusColor, pjvNativeStatusOf, pjvProjStatusMeta, pjvRegisterProjList, pjvResolveProjStatus, pjvStatusIcon, pjvStatusIconBtn, pjvStatusIconStd, pjvStatusReg } from './status.js';
@@ -365,19 +367,23 @@ async function projPatch(id, patch, reload) {
   try { await api('/api/ui/v6/projects/' + id, { method: 'POST', body: JSON.stringify(patch) }); pjvReloadKeepScroll(reload); }
   catch (e) { toast('수정 실패 — ' + e.message, true); }
 }
-// 행 끝 ⋯ 메뉴 — 이름 변경 · 상태 토글 · 삭제(작성자만, 서버 403 재검증).
+/** 보드에서 프로젝트 하나의 메뉴(#6565) — 줄의 ⋯ · 우클릭 · 칸반 카드 · 타임라인 · 리스트 표 · 검색 결과가 모두 이 행을 쓴다. 셸 사이드바도 같은 벌이다(proj-menu.ts). */
+function pjvProjMenuRows(p, reload, canDelete, lists?): CtxRow[] {
+  const id = Number(p.id), name = String(p.name || '');
+  return projectMenuRows(p, {
+    lists, newList: () => { openListForm(reload); }, after: () => pjvReloadKeepScroll(reload),
+    newSession: () => { openProjectSessionForm(p.id, reload, '/api/ui/v6/projects/', p.name, p.repos); },
+    open: () => { location.hash = projHref(p.id); },
+    rename: () => { void promptDialog({ title: '프로젝트 이름', value: name }).then((v) => { if (v && v !== name) void projPatch(p.id, { name: v }, reload); }); },
+    archived: !!p.archived_at,
+    archive: (on) => { void archiveProjectFlow({ id, name }, on).then((ok) => { if (ok) reload(); }); },
+    trash: canDelete(p) ? () => pjvProjDelete(p, reload) : null,
+  });
+}
+// 행 끝 ⋯ — 우클릭도 이 단추를 대신 누른다(classic-ctx 의 pboard).
 function pjvProjMore(p, reload, canDelete) {
-  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '프로젝트 작업', text: '⋯' });
-  btn.onclick = (e) => {
-    e.stopPropagation();
-    const menu = el('div', { class: 'pjv-menu' });
-    const close = pjvPopover(btn, menu);
-    const mk = (label, fn, danger) => { const b = el('button', { class: 'pjv-menu-item' + (danger ? ' danger' : ''), type: 'button' }, el('span', { text: label })); b.onclick = () => { close(); fn(); }; return b; };
-    menu.append(mk('이름 변경', () => pjvProjRename(btn, p, reload), false));
-    menu.append(mk(p.status === 'done' ? '진행 중으로' : '완료된 프로젝트로', () => pjvSetProjStatus(p.id, p.status === 'done' ? 'in_progress' : 'done', reload), false));
-    menu.append(mk('리스트 이동', () => pjvMoveProjectList(btn, p, reload), false));
-    if (canDelete(p)) menu.append(mk('삭제', () => pjvProjDelete(p, reload), true));
-  };
+  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '프로젝트 메뉴', text: '⋯' });
+  btn.onclick = (e) => { e.stopPropagation(); showRowMenu(btn, pjvProjMenuRows(p, reload, canDelete), { title: String(p.name || ''), sub: '프로젝트' }); };
   return btn;
 }
 function pjvProjRename(anchor, p, reload) {
@@ -520,7 +526,7 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
     select ? null : pjvRowActions([
       { title: '태스크 추가', icon: 'add', fn: () => pjvAddTask(p.id, null, reload) },
       { title: '태그 편집', icon: 'tag', fn: (b) => pjvTagPopover(b, p, reload) },
-      { title: '이름 변경', icon: 'rename', fn: (b) => pjvProjRename(b, p, reload) },
+      { title: '이름 바꾸기', icon: 'rename', fn: (b) => pjvProjRename(b, p, reload) },
       // #1236 행 호버에서 바로 새 세션 — 오른쪽 '내 세션' 컬럼까지 안 가고 제목 옆에서 세션 생성 모달을 연다.
       { title: '새 세션 만들기', icon: 'session', fn: () => openProjectSessionForm(p.id, reload, '/api/ui/v6/projects/', p.name, p.repos) },
     ]));
@@ -631,7 +637,7 @@ function pjvProjTaskRow(projectId, t, members, reload, depth, boardFields) {
   // 하위 추가 가능 여부는 '레벨'로 판단(시각 indent용 depth 와 분리) — 프로젝트 직속 태스크(level=task)는 depth 1 로 그려도 하위 추가 가능.
   const isTopTask = t.level !== 'subtask';
   const onAddSub = isTopTask ? (() => pjvAddTask(projectId, t.id, reload)) : null;
-  const moreBtn = pjvRowMore(projectId, t, isTopTask ? 0 : 1, reload, onAddSub);
+  const moreBtn = pjvRowMore(projectId, t, isTopTask ? 0 : 1, reload, onAddSub, () => pjvOpenTaskModal(t.id, reload));
 
   const rowEl = el('div', { class: 'pjv-trow pjv-proj-taskrow' },
     titleCell,
@@ -919,6 +925,7 @@ export {
   pjvProjAddRow,
   pjvProjDelete,
   pjvProjGroup,
+  pjvProjMenuRows,
   pjvProjMore,
   pjvProjRename,
   pjvProjRow,

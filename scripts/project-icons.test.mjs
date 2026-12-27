@@ -16,7 +16,7 @@
 //      glyphAt(이름, px) 가 13px 이하 자리에서 projMini 로 바꾼다: 탭 머리(14) · 탭 목록(13) · 칸에 넣기(15) ·
 //      칸 머리와 크게 보기 머리(13) · 빈 화면(26). 독 타일 · ＋ 앱 서랍(#4443)은 부품 표의 이름 그대로(큰 타일 = proj). 옛 projtask 는 표에도 부르는 곳에도 없다
 //   Q4b 앱 = 각진 사각 넷(apps): 독 [모든 앱] · 앱 칸의 줄. 둥근 사각(grid)은 자료의 「아이콘으로 보기」에만 남는다
-//   Q5 보드로 열기 · 보드에서 보기 · [보드] = board
+//   Q5 [보드] = board
 //   Q6 진척시킨 프로젝트 = 과녁, 진척시킨 태스크 = 원 안의 체크 그대로(값으로 읽는다)
 //   Q7 홈 사이드바 「프로젝트로 묶기」 토글 = projGroup
 //   Q8 사이드바 새 프로젝트 줄 = projNew(새 폴더는 폴더, 새 리스트는 리스트)
@@ -196,8 +196,6 @@ let pjv = null, dash = null;
 
 // ── Q5 보드 ──
 {
-  ok(/\{ label: '보드로 열기', icon: 'board'/.test(cut(CTX, "function projectMenu(", "\n}\n")), "Q5 우클릭 「보드로 열기」 = board");
-  ok(/label: '보드에서 보기', icon: 'board'/.test(PTASK), "Q5 우측 사이드바 「보드에서 보기」 = board");
   ok(/pnIcon\('board', 'pn-i sm'\), el\('span', \{ text: '보드' \}\)/.test(PTASK), "Q5 우측 사이드바 [보드] 단추 = board");
   ok(!/icon: 'proj'|pnIcon\('proj', 'pn-i sm'\)/.test(PTASK + cut(CTX, "function projectMenu(", "\n}\n")), "Q5 보드로 가는 줄이 프로젝트 그림을 쓰지 않는다");
 }
@@ -220,7 +218,7 @@ let pjv = null, dash = null;
 
 // ── Q9 옮기기 ──
 {
-  ok(/label: s\.projectId \? '프로젝트 바꾸기·떼기' : '프로젝트 연결', icon: 'sessMove'/.test(cut(CTX, "function sessionMenu(", "\n}\n")), "Q9 우클릭 「프로젝트 바꾸기·떼기 · 프로젝트 연결」 = sessMove");
+  ok(/label: s\.projectId \? '프로젝트 바꾸기' : '프로젝트 연결', icon: 'sessMove'/.test(cut(CTX, "function sessionMenu(", "\n}\n")), "Q9 우클릭 「프로젝트 바꾸기 · 프로젝트 연결」 = sessMove");
   //  #5319 — [세션 옮기기] 는 프로젝트 문패에서 세션 머리줄로 내려왔다(session-chat.ts moveBtn · 이름은 셸 main.ts 가 준다).
   ok(/class: 'btn-text sc-act sc-act-move'[\s\S]{0,600}?d: ICONS\.sessMove/.test(read("web/session-chat.ts"))
     && /moveLabel: projectId === 0 \? '프로젝트에 붙이기' : '옮기기'/.test(read("web/v2/main.ts")), "Q9 세션 머리줄 [옮기기 · 프로젝트에 붙이기] = sessMove");
@@ -241,8 +239,7 @@ let pjv = null, dash = null;
   { const s = cut(SIDE, "function newSessBtn(", "\n}\n");
     try { if (s) newSessBtn = new Function("el", "sv", "iconPath", "hooks", transpile(s) + "\nreturn newSessBtn;")(mk, mk, (k) => ICONS[k] || "", {}); } catch { /* 빨간불 */ } }
   ok(typeof newSessBtn === "function" && dOf(newSessBtn(7).kids[0]) === ICONS.sessNew, "Q10 홈 · 트리의 프로젝트 줄 [새 세션] = sessNew(값으로 불러 본다)");
-  ok(/label: '같은 프로젝트에 새 세션', icon: 'sessNew'/.test(cut(SIDE, "export function sessionCtxRows(", "\n}\n")), "Q10 세션 우클릭 「같은 프로젝트에 새 세션」 = sessNew");
-  ok(/\{ label: '새 세션', icon: 'sessNew'/.test(cut(SIDE, "export function projectCtxRows(", "\n}\n")), "Q10 프로젝트 우클릭 「새 세션」 = sessNew");
+  ok(/\{ label: '새 세션', icon: 'sessNew'/.test(cut(read("web/projects/proj-menu.ts"), "export function projectMenuRows(", "\n}\n")) && /return projectMenuRows\(p, \{/.test(cut(SIDE, "export function projectCtxRows(", "\n}\n")), "Q10 프로젝트 우클릭 「새 세션」 = sessNew(메뉴 한 벌 proj-menu.ts)");
   ok(/kind === 'new' \? \[ICONS\.sessNew\]/.test(TABS), "Q10 새 세션 탭 = sessNew");
   ok(/pnIcon\('sessNew', 'pn-i sm'\), el\('span', \{ text: '새 세션' \}\)/.test(PANES), "Q10 프로젝트 문패의 [새 세션] = sessNew");   // #5319 [세션] → [새 세션]
   dash = await loadWithStubs("web/dash/icons.ts");

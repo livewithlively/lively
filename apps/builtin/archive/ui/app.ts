@@ -389,7 +389,7 @@ function archivedProjects(tblWrap: HTMLElement, barEl: HTMLElement, countEl: HTM
         el('th', { class: 'c-cb' }, master), el('th', { text: '이름' }), el('th', { text: '세션' }),
         el('th', { text: '보관한 때' }), el('th', {}))),
       body),
-    ...(!vis.length ? [el('p', { class: 'v2-bin-empty', text: '보관한 프로젝트가 없어요. 사이드바 프로젝트 행을 오른쪽 클릭 ▸ [보관하기]로 치워 두면 사이드바가 가벼워져요.' })] : []));
+    ...(!vis.length ? [el('p', { class: 'v2-bin-empty', text: '보관한 프로젝트가 없어요. 사이드바에서 프로젝트의 메뉴를 열고 [보관]을 고르면 여기에서 볼 수 있어요.' })] : []));
 
   const picked = vis.filter((p) => ui.sel.has(p.id));
   barEl.replaceChildren(...(picked.length ? [
