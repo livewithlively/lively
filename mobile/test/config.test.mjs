@@ -200,3 +200,16 @@ test("F14 점이 앉을 자리(#6916) — 셸이 찾는 이름이 홈의 보내�
   assert.match(composer, new RegExp(`class: '${name}', viewBox: '17\\.2 17\\.2 65\\.6 65\\.6'`));
   assert.match(read("ios/App/App/LivelyLaunchCover.swift"), /seatUnits: CGFloat = 65\.6\b/);
 });
+
+test("F15 (#6915) 아이폰 앱은 정식 Xcode 27.1 이상으로 짓는다 — 배포와 시뮬레이터 시험이 같은 맥 · 같은 고르기를 쓴다", () => {
+  for (const name of ["release-mobile", "mobile-share-e2e"]) {
+    const flow = read(`../.github/workflows/${name}.yml`);
+    assert.match(flow, /runs-on: xcode-27\b/, name);
+    assert.match(flow, /bash mobile\/scripts\/pick-xcode\.sh/, name);
+    assert.doesNotMatch(flow, /Xcode_\d|macos-\d/, name);
+  }
+  const [, src] = /grep -E '([^']+)'/.exec(read("scripts/pick-xcode.sh"));
+  const picks = ["27", "27.1", "27.2", "27.2.1", "27.10", "27.0", "27.3_Release_Candidate", "27.4_beta", "27.4_beta_2", "26.6"].filter((v) => new RegExp(src).test(`/Applications/Xcode_${v}.app`));
+  assert.deepEqual(picks, ["27.1", "27.2", "27.2.1", "27.10"]);
+  assert.match(read("scripts/prepare-ios-export.py"), />= \(27, 1\)/);
+});
