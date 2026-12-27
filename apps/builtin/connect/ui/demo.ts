@@ -10,9 +10,11 @@ import { el, svcTile } from '@lively/ui';
 import { livFace } from './liv-face.js';
 
 /** 한 박자 — 어느 화면의(scene) 어디를(at) 비추고, 누르는지(click), 누른 뒤 화면이 어떻게 되는지(set = data-st). */
-export interface DemoBeat { step: number; scene: string; at: string; say: string; sub?: string; click?: boolean; set?: string; hold?: number }
+/** zone 을 주면 밝게 남길 자리는 zone, 커서가 설 자리는 at 이다. */
+export interface DemoBeat { step: number; scene: string; at: string; zone?: string; say: string; sub?: string; click?: boolean; set?: string; hold?: number }
 interface DemoScene { app?: boolean; tab: string; host: string; logo: () => HTMLElement; page: () => HTMLElement }
-export interface DemoPlan { w: number; h: number; steps: number; scenes: Record<string, DemoScene>; beats: readonly DemoBeat[] }
+/** light — 볼 곳만 밝게 두고 나머지 화면은 어둡게 한다. */
+export interface DemoPlan { w: number; h: number; steps: number; light?: boolean; scenes: Record<string, DemoScene>; beats: readonly DemoBeat[] }
 export interface DemoStage { node: HTMLElement; play(): void; stop(): void }
 /** 사람이 하는 차례 — 이제 하기 · 브라우저를 연 뒤. 안내 그림은 둘 다에서 그대로 돈다. */
 export type DemoPhase = 'do' | 'out';
@@ -40,8 +42,8 @@ const sampleCode = 'x7KpR2mVb9TqLw4nZs8D#9fQ2hYc5JtXe';
 // ── Claude ──
 const claudeLogin = (logo: () => HTMLElement): HTMLElement => el('div', { class: 'dm-p dm-cl' },
   el('div', { class: 'dm-cl-brand' }, logo(), el('b', { text: 'Claude' })), el('strong', { text: '로그인' }), el('span', { class: 'dm-cl-s', text: '계속하려면 Claude 계정을 사용하세요' }),
-  el('div', { class: 'dm-cl-card' }, el('i', { class: 'dm-cl-b' }, art('dm-ic', G), 'Google로 계속하기'), el('i', { class: 'dm-cl-b' }, art('dm-ic', APPLE), 'Apple로 계속하기'), el('em', { text: '또는' }),
-    el('i', { class: 'dm-cl-in', text: '이메일을 입력하세요' }), el('i', { class: 'dm-cl-go', 'data-at': 'mail', text: '이메일로 계속하기' }))) as HTMLElement;
+  el('div', { class: 'dm-cl-card', 'data-at': 'ways' }, el('i', { class: 'dm-cl-b' }, art('dm-ic', G), 'Google로 계속하기'), el('i', { class: 'dm-cl-b' }, art('dm-ic', APPLE), 'Apple로 계속하기'), el('em', { text: '또는' }),
+    el('i', { class: 'dm-cl-in', text: '이메일을 입력하세요' }), el('i', { class: 'dm-cl-go', text: '이메일로 계속하기' }))) as HTMLElement;
 const USES = ['Anthropic 프로필 정보에 접근', 'Claude 구독 사용량에 기여', 'Claude Code 세션 액세스', '커넥터 사용 및 관리', '사용자를 대신하여 파일을 업로드합니다', '플러그인 액세스 및 관리', '코딩 세션에 개인정보 보호 설정 적용'];
 const claudeAsk = (): HTMLElement => el('div', { class: 'dm-p dm-ask' },
   el('div', { class: 'dm-ask-card' }, el('b', { text: 'Claude Code 앱이 Claude 채팅 계정에 연결하려고 합니다' }),
@@ -66,19 +68,49 @@ export function claudeDemo(logo: () => HTMLElement): DemoPlan {
       back: { app: true, tab: '슬랙에 리브 초대하기', host: '', logo: () => livFace(), page: pasteBack },
     },
     beats: [
-      { step: 1, scene: 'login', at: 'mail', say: 'Claude에 로그인하세요', click: true },
+      { step: 1, scene: 'login', at: 'ways', say: 'Google, Apple, 이메일 중 쓰던 방법으로 로그인하세요', hold: 1700 },
       { step: 2, scene: 'ask', at: 'ok', say: '[승인]을 누르세요', click: true },
       { step: 3, scene: 'code', at: 'copy', say: '[코드 복사]를 누르세요', click: true },
       { step: 4, scene: 'back', at: 'paste', say: '라이블리로 돌아와 아래 칸에 코드를 붙여넣으세요', click: true, set: 'done', hold: 1900 },
     ] };
 }
 
+// ── ChatGPT ── 로그인 · 계정 고르기는 실제 화면(2026-12-24 캡처)을 옮겼다. 코드를 넣는 화면은 실제 계정으로만 볼 수 있어 단추와 칸만 그린다.
+const MS = '<svg viewBox="0 0 18 18"><path fill="#f25022" d="M1 1h7.500v7.500H1z"/><path fill="#7fba00" d="M9.500 1H17v7.500H9.500z"/><path fill="#00a4ef" d="M1 9.500h7.500V17H1z"/><path fill="#ffb900" d="M9.500 9.500H17V17H9.500z"/></svg>';
+const TEL = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linejoin="round"><path d="M3 2.500h2.500l1.200 3-1.500 1.200a8 8 0 0 0 4.100 4.100l1.200-1.500 3 1.200V13a1 1 0 0 1-1 1A10.500 10.500 0 0 1 2 3.500a1 1 0 0 1 1-1z"/></svg>';
+const gptSign = (): HTMLElement => el('div', { class: 'dm-p dm-gp' }, el('strong', { text: '다시 오신 걸 환영합니다' }),
+  el('div', { class: 'dm-gp-ways', 'data-at': 'ways' }, el('i', { class: 'dm-gp-in', text: '이메일 주소' }), el('i', { class: 'dm-gp-go', text: '계속' }), el('em', { text: '또는' }),
+    el('i', {}, art('dm-ic', G), 'Google 계정으로 계속하기'), el('i', {}, art('dm-ic', APPLE), 'Apple 계정으로 계속하기'), el('i', {}, art('dm-ic', MS), 'Microsoft 계정으로 계속하기'), el('i', {}, art('dm-ic', TEL), '휴대 전화 번호로 계속하기'))) as HTMLElement;
+const gptPick = (): HTMLElement => el('div', { class: 'dm-p dm-gp' }, el('strong', { text: '다시 오신 걸 환영합니다' }), el('span', { text: 'Codex에서 계속하려면 계정을 선택하세요' }),
+  el('div', { class: 'dm-gp-ways' }, el('i', { class: 'dm-gp-me', 'data-at': 'me' }, el('u', { text: '나' }), el('p', {}, el('b', { text: '내 계정' }), el('span', { text: 'name@work-email.com' }))), el('em', { text: '또는' }), el('i', { text: '다른 계정 사용' }))) as HTMLElement;
+const gptCode = (logo: () => HTMLElement): HTMLElement => el('div', { class: 'dm-p dm-gp dm-gp-code' }, logo(), el('strong', { text: '코드 입력' }),
+  el('div', { class: 'dm-gp-cells', 'data-at': 'cells' }, ...Array.from('K7QD-93LM', (c) => el(c === '-' ? 'em' : 'i', {}, el('s', { text: c })))),
+  el('div', { class: 'dm-gp-btns' }, el('i', { text: '취소' }), el('i', { class: 'dm-gp-go', 'data-at': 'ok', text: '허용' }))) as HTMLElement;
+
+/** ChatGPT 로그인 — 로그인(또는 계정 고르기) → 라이블리에 보이는 코드 입력 → 허용. */
+export function chatgptDemo(logo: () => HTMLElement): DemoPlan {
+  return { w: 700, h: 500, steps: 3,
+    scenes: {
+      sign: { tab: 'ChatGPT', host: 'auth.openai.com', logo, page: gptSign },
+      pick: { tab: 'ChatGPT', host: 'auth.openai.com', logo, page: gptPick },
+      code: { tab: 'ChatGPT', host: 'auth.openai.com', logo, page: () => gptCode(logo) },
+    },
+    beats: [
+      { step: 1, scene: 'sign', at: 'ways', say: '이메일, Google, Apple 등 쓰던 방법으로 로그인하세요', hold: 1700 },
+      { step: 1, scene: 'pick', at: 'me', say: '이미 로그인했으면 내 계정을 누르세요', click: true },
+      { step: 2, scene: 'code', at: 'cells', say: '아래에 보이는 코드를 복사해 입력하세요', click: true, set: 'typed', hold: 1500 },
+      { step: 3, scene: 'code', at: 'ok', say: '[허용]을 누르세요', click: true, hold: 1200 },
+    ] };
+}
+
 // ── 슬랙 ──
+/** 로그인 화면의 두 갈래에 붙이는 이름표 — 둘 다 늘 보이고 지금 설명하는 쪽이 민트다(원준 2026-12-27). */
+const slackCase = (zone: string, t: string): HTMLElement => el('span', { class: 'dm-case', 'data-zone': zone, text: t }) as HTMLElement;
 const slackSign = (): HTMLElement => el('div', { class: 'dm-p dm-sl' }, slackWord(), el('strong', { text: '로그인하려면 이메일 주소를 입력하세요' }), el('span', { class: 'dm-sl-s', text: '또는 다른 방식을 선택해서 로그인하세요.' }),
-  el('div', { class: 'dm-sl-form', 'data-at': 'form' }, el('i', { class: 'dm-sl-in', text: 'name@work-email.com' }), el('i', { class: 'dm-sl-go', text: '이메일로 로그인하기' }),
+  el('div', { class: 'dm-sl-form', 'data-at': 'form' }, slackCase('form', '로그인하지 않았을 때'), el('i', { class: 'dm-sl-in', text: 'name@work-email.com' }), el('i', { class: 'dm-sl-go', text: '이메일로 로그인하기' }),
     el('em', { text: '또는 다음으로 로그인' }), el('div', { class: 'dm-sl-two' }, el('i', {}, art('dm-ic', G), 'Google'), el('i', {}, art('dm-ic', APPLE), 'Apple'))),
-  el('b', { class: 'dm-sl-had', text: '이미 로그인하셨네요!' }),
-  el('div', { class: 'dm-sl-ws' }, el('u', { text: '우' }), el('p', {}, el('b', { text: '우리 팀' }), el('span', { text: 'our-team.slack.com' })), el('i', { 'data-at': 'open', text: '열기' }))) as HTMLElement;
+  el('div', { class: 'dm-sl-mine', 'data-at': 'mine' }, slackCase('mine', '이미 로그인했을 때'), el('b', { class: 'dm-sl-had', text: '이미 로그인하셨네요!' }),
+    el('div', { class: 'dm-sl-ws' }, el('u', { text: '우' }), el('p', {}, el('b', { text: '우리 팀' }), el('span', { text: 'our-team.slack.com' })), el('i', { 'data-at': 'open', text: '열기' })))) as HTMLElement;
 const slackRow = (icon: string, t: string): HTMLElement => el('p', {}, art('dm-ic', ICON[icon]), t, el('s')) as HTMLElement;
 const slackAllow = (): HTMLElement => el('div', { class: 'dm-p dm-al' }, el('header', {}, slackWord()),
   el('section', {},
@@ -93,15 +125,15 @@ const slackDone = (): HTMLElement => el('div', { class: 'dm-p dm-done' }, livFac
 
 /** 슬랙에 Lively 추가 — 로그인(두 갈래를 같은 무게로) → 허용 → 앱으로 돌아가기. */
 export function slackDemo(): DemoPlan {
-  return { w: 960, h: 560, steps: 3,
+  return { w: 960, h: 560, steps: 3, light: true,
     scenes: {
       sign: { tab: '로그인 | Slack', host: 'slack.com', logo: slackMark, page: slackSign },
       allow: { tab: 'Slack', host: 'slack.com', logo: slackMark, page: slackAllow },
       done: { tab: 'Lively', host: 'lvly.io', logo: () => livFace(), page: slackDone },
     },
     beats: [
-      { step: 1, scene: 'sign', at: 'form', say: '슬랙에서 쓰는 이메일로 로그인하세요', hold: 1500 },
-      { step: 1, scene: 'sign', at: 'open', say: '이미 로그인했으면 [열기]를 누르세요', click: true },
+      { step: 1, scene: 'sign', at: 'form', say: '로그인하지 않았으면 위쪽에서 로그인하세요', hold: 2000 },
+      { step: 1, scene: 'sign', at: 'open', zone: 'mine', say: '이미 로그인했으면 아래쪽 우리 팀의 [열기]를 누르세요', click: true, hold: 1900 },
       { step: 2, scene: 'allow', at: 'team', say: '우리 팀 슬랙이 맞는지 확인하세요', hold: 700 },
       { step: 2, scene: 'allow', at: 'ok', say: '[허용]을 누르세요', click: true },
       { step: 3, scene: 'done', at: 'app', say: '[앱으로 돌아가기]를 누르세요', click: true, hold: 1300 },
@@ -121,7 +153,7 @@ export function demoStage(plan: DemoPlan): DemoStage {
   const chrome = el('div', { class: 'dm-chrome' }, el('div', { class: 'dm-bar' }, el('i'), el('i'), el('i'), tab), el('div', { class: 'dm-addr' }, art('dm-ic', LOCK), host)) as HTMLElement;
   const page = el('div', { class: 'dm-page' }) as HTMLElement, spot = el('span', { class: 'dm-spot' }) as HTMLElement, cur = art('dm-cur', CURSOR);
   const cam = el('div', { class: 'dm-cam' }, chrome, page, spot, cur) as HTMLElement;
-  const box = el('div', { class: 'dm-box', 'data-app': 'false', style: `width:${plan.w}px;height:${plan.h}px` }, cam) as HTMLElement;
+  const box = el('div', { class: 'dm-box', 'data-app': 'false', 'data-light': plan.light ? 'true' : 'false', style: `width:${plan.w}px;height:${plan.h}px` }, cam) as HTMLElement;
   const dots = el('div', { class: 'dm-dots' }, ...Array.from({ length: plan.steps }, (_, n) => el('button', { type: 'button', 'aria-label': `${n + 1}단계 안내 보기`, onclick: () => jump(n + 1) }))) as HTMLElement;
   const fit = el('div', { class: 'dm-fit', style: `aspect-ratio:${plan.w} / ${plan.h}` }, box) as HTMLElement;
   const say = el('p', { class: 'dm-say' }) as HTMLElement;
@@ -129,21 +161,27 @@ export function demoStage(plan: DemoPlan): DemoStage {
   const node = el('div', { class: 'dm' }, el('ol', { class: 'sr-only' }, ...plan.beats.map((b) => el('li', { text: b.sub ? `${b.say}. ${b.sub}` : b.say }))), art0) as HTMLElement;
   let run = 0, shown = '', timer: ReturnType<typeof setTimeout> | undefined;
   const scale = (): void => { const w = fit.clientWidth, h = fit.clientHeight; if (w && h) box.style.setProperty('--dm-k', String(Math.min(w / plan.w, h / plan.h, 1.3))); };
+  //  창 크기뿐 아니라 아래 칸(코드 · 오류 글)이 늦게 서도 자리가 바뀐다 — 그림의 자리를 직접 본다.
+  const seen = typeof ResizeObserver === 'function' ? new ResizeObserver(() => scale()) : null;
   const show = (name: string): void => {
     if (shown === name) return;
     const s = plan.scenes[name]; shown = name;
     box.dataset.app = s.app ? 'true' : 'false';
     tab.replaceChildren(s.logo(), el('span', { text: s.tab })); host.textContent = s.host;
-    delete page.dataset.st; page.replaceChildren(s.page());
+    delete page.dataset.st; delete page.dataset.zone; page.replaceChildren(s.page());
     spot.style.transition = 'none'; spot.dataset.on = 'false';   // 앞 화면에서 비추던 자리가 새 화면 위에 남지 않게
   };
   /** 비출 곳의 자리 — 줄인 배율을 되돌려 무대 좌표로 읽는다. */
-  const aim = (at: string): void => {
-    const t = page.querySelector<HTMLElement>(`[data-at="${at}"]`); if (!t) return;
-    const b = cam.getBoundingClientRect(), r = t.getBoundingClientRect(), k = b.width / plan.w || 1, pad = 7;
-    const x = (r.left - b.left) / k, y = (r.top - b.top) / k, w = r.width / k, h = r.height / k;
-    Object.assign(spot.style, { left: `${x - pad}px`, top: `${y - pad}px`, width: `${w + pad * 2}px`, height: `${h + pad * 2}px` });
-    cur.style.transform = `translate(${x + w * 0.62}px, ${y + h * 0.58}px)`;
+  const seat = (at: string): { x: number; y: number; w: number; h: number } | null => {
+    const t = page.querySelector<HTMLElement>(`[data-at="${at}"]`); if (!t) return null;
+    const b = cam.getBoundingClientRect(), r = t.getBoundingClientRect(), k = b.width / plan.w || 1;
+    return { x: (r.left - b.left) / k, y: (r.top - b.top) / k, w: r.width / k, h: r.height / k };
+  };
+  const aim = (b: DemoBeat): void => {
+    const z = seat(b.zone ?? b.at), c = seat(b.at), pad = 7; if (!z || !c) return;
+    page.dataset.zone = b.zone ?? b.at;
+    Object.assign(spot.style, { left: `${z.x - pad}px`, top: `${z.y - pad}px`, width: `${z.w + pad * 2}px`, height: `${z.h + pad * 2}px` });
+    cur.style.transform = `translate(${c.x + c.w * 0.62}px, ${c.y + c.h * 0.58}px)`;
   };
   const step = (i: number, my: number): void => {
     const wait = (ms: number, f: () => void): void => { timer = setTimeout(() => { if (my !== run) return; if (!node.isConnected) { stop(); return; } f(); }, ms); };
@@ -152,8 +190,9 @@ export function demoStage(plan: DemoPlan): DemoStage {
     say.replaceChildren(el('i', { text: String(b.step) }), el('b', { text: b.say }), el('span', { text: b.sub ?? '' }));
     node.dataset.beat = String(i);
     Array.from(dots.children).forEach((d, n) => { (d as HTMLElement).dataset.st = n + 1 < b.step ? 'done' : n + 1 === b.step ? 'now' : ''; });
-    spot.dataset.on = 'false'; delete cur.dataset.press;
-    wait(FIRST_MS, () => { scale(); cur.dataset.on = 'true'; spot.style.transition = ''; spot.dataset.on = 'true'; aim(b.at); wait(MOVE_MS, () => {
+    if (!plan.light) spot.dataset.on = 'false';   // 같은 화면 안에서는 밝은 자리가 옮겨 갈 뿐 꺼졌다 켜지지 않는다
+    delete cur.dataset.press;
+    wait(FIRST_MS, () => { scale(); cur.dataset.on = 'true'; spot.style.transition = ''; spot.dataset.on = 'true'; aim(b); wait(MOVE_MS, () => {
       const after = (): void => { delete cur.dataset.press; if (b.set) page.dataset.st = b.set; wait(b.hold ?? HOLD_MS, () => step(i + 1, my)); };
       if (!b.click) { after(); return; }
       cur.dataset.press = 'true'; wait(PRESS_MS, after);
@@ -161,7 +200,7 @@ export function demoStage(plan: DemoPlan): DemoStage {
   };
   /** 진행 막대를 누르면 그 단계의 처음부터 다시 보여 준다. */
   function jump(n: number): void { clearTimeout(timer); run += 1; shown = ''; cur.dataset.on = 'false'; step(plan.beats.findIndex((b) => b.step === n), run); }
-  function stop(): void { run += 1; clearTimeout(timer); window.removeEventListener('resize', scale); }
+  function stop(): void { run += 1; clearTimeout(timer); seen?.disconnect(); window.removeEventListener('resize', scale); }
   return { node, stop,
-    play() { stop(); shown = ''; window.addEventListener('resize', scale); step(0, run); } };
+    play() { stop(); shown = ''; seen?.observe(fit); window.addEventListener('resize', scale); step(0, run); } };
 }

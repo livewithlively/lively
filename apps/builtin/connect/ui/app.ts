@@ -45,7 +45,7 @@ import { HUB_RUN_TOUCH_MS, type HubRunView, packHubRun, unpackHubRun } from './r
 import { openConnectSession } from './run.js';
 import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan, teamPercentStart, teamToolSpan } from './team-progress.js';
 import { teamBackdrop } from './team-backdrop.js';
-import { claudeDemo, type DemoPhase, type DemoStage, demoStage } from './demo.js';
+import { chatgptDemo, claudeDemo, type DemoPhase, type DemoStage, demoStage } from './demo.js';
 import { livFace, livWave, TEAM_UI_COPY, packTeamEnd, type TeamChannelsSeen, teamEndFlow, type TeamEndSpot, unpackTeamEnd, teamNoticeCard, teamSlackGuide, type TeamToolGroup, teamWaitPanel } from './team.js';
 import { openUploadFiles } from './upload-files.js';
 
@@ -414,7 +414,7 @@ export const HUB_COPY = {
   teamBrowserT: (l: string, code: boolean): string => code ? `${l} 계정으로 로그인하고 코드를 입력해요` : `${l} 계정으로 로그인하고 허용을 눌러요`,
   teamBrowserNo: '취소', teamBrowserOk: '허용',
   //  (#6911) Claude 는 움직이는 안내(demo.ts)를 먼저 보여 준다 — 보는 중 · 이제 하기 · 다녀온 뒤의 큰 한 줄.
-  teamDemoDo: '브라우저를 열어 Claude에 로그인하세요', teamDemoOut: '복사한 코드를 아래에 붙여넣으세요', teamPrep: '로그인 주소를 받는 중…',
+  teamDemoDoCode: '브라우저를 열어 ChatGPT에 로그인하세요', teamDemoOutCode: '아래 코드를 브라우저에 입력하세요', teamDemoDo: '브라우저를 열어 Claude에 로그인하세요', teamDemoOut: '복사한 코드를 아래에 붙여넣으세요', teamPrep: '로그인 주소를 받는 중…',
   teamBrowserS: { paste: (l: string): string => `${l}에서 [승인]을 누르고, 나온 코드를 복사해 아래에 붙여넣으세요.`,
     code: (): string => '브라우저에 아래 코드를 입력하고 [허용]을 누르세요',
     browser: (): string => '브라우저에서 [허용]을 누르세요' } as Record<string, (l: string) => string>,
@@ -2643,24 +2643,27 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     teamLoginHead.hidden = !it;
     const other = teamOther(it);
     teamBackBtn.hidden = !other;
-    if (!it) { teamDemo?.stop(); teamDemo = null; teamLoginHead.replaceChildren(); teamHeadFor = ''; teamDemoPhase = () => {}; delete loginBox.dataset.demo; return; }
+    if (!it) { teamDemo?.stop(); teamDemo = null; teamLoginHead.replaceChildren(); teamHeadFor = ''; teamDemoPhase = () => {}; delete loginBox.dataset.demo; delete loginBox.dataset.shape; return; }
     if (teamHeadFor === it.key) return;   // 그릴 때마다 갈아 끼우지 않는다(그림이 깜빡인다)
     teamHeadFor = it.key;
-    teamDemo?.stop(); teamDemo = null; teamDemoPhase = () => {}; delete loginBox.dataset.demo;
+    teamDemo?.stop(); teamDemo = null; teamDemoPhase = () => {}; delete loginBox.dataset.demo; delete loginBox.dataset.shape;
     const shape = aiLoginShape(it.icon);
     const codeRow = shape === 'code' ? el('span', { class: 'cnh-tbw-code' }, ...[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => el(i === 4 ? 'b' : 'i'))) : null;
     const lock = svgNode('cnh-tbw-lock', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>');
     //  (#6911 · 원준 2026-12-27) Claude 는 코드를 복사해 와야 해서 할 일이 밖에 있다 — 브라우저를 열기 **전에** 로그인 → 승인 → 코드 복사 → 붙여넣기를 움직이는 그림으로 보여 준다.
     //   종전에는 [브라우저 열기] 를 누르고 돌아온 뒤에야 그림이 «코드 복사» 로 바뀌어, 안내가 보이는 때에는 이미 복사를 끝낸 뒤였다.
-    if (it.icon === 'claude' && shape === 'paste') {
+    //   (원준 2026-12-27 «챗지피티도 보여줘») ChatGPT 도 같은 꼴이다. 코드는 라이블리에 보이는 것을 브라우저에 넣는다.
+    const gpt = it.icon === 'codex' && shape === 'code';
+    if (gpt || (it.icon === 'claude' && shape === 'paste')) {
       const line = el('p', { class: 'cnh-tlh-do', role: 'status' }) as HTMLElement;
       //  (원준 2026-12-27 «위에 모션, 아래에는 계속 있던 창에 붙여넣게») 그림은 위에서 되풀이되고 [브라우저 열기]와 코드 칸은 처음부터 끝까지 그 아래에 있다. 화면을 갈아 끼우지 않는다.
-      const demo = demoStage(claudeDemo(() => aiTile('claude')));
+      const demo = demoStage(gpt ? chatgptDemo(() => aiTile('codex')) : claudeDemo(() => aiTile('claude')));
+      loginBox.dataset.shape = shape;
       teamDemo = demo;
       teamDemoPhase = (p: DemoPhase): void => {
         if (loginBox.dataset.demo === p) return;
         loginBox.dataset.demo = p;
-        line.textContent = p === 'out' ? HUB_COPY.teamDemoOut : HUB_COPY.teamDemoDo;
+        line.textContent = gpt ? (p === 'out' ? HUB_COPY.teamDemoOutCode : HUB_COPY.teamDemoDoCode) : p === 'out' ? HUB_COPY.teamDemoOut : HUB_COPY.teamDemoDo;
         const opener = loginBox.querySelector('.ob-gs-open');
         if (opener) opener.textContent = p === 'out' ? '브라우저 다시 열기' : '브라우저 열기';
       };

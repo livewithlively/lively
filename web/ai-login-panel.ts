@@ -71,8 +71,8 @@ export function aiLoginCodeRow(): { row: HTMLElement; set(c: string): void } {
   const copy = () => {
     void navigator.clipboard?.writeText(code.textContent || '').then(() => {
       btn.textContent = '복사됨 ✓'; clearTimeout(t); t = setTimeout(() => { btn.textContent = '복사'; }, 1800);
-      toast('코드를 복사했어요 — 열린 창에 붙여넣으세요');
-    }, () => toast('복사하지 못했어요 — 코드를 직접 입력해 주세요', true));
+      toast('코드를 복사했습니다. 브라우저에 붙여넣으세요.');
+    }, () => toast('코드를 복사하지 못했습니다. 브라우저에 직접 입력하세요.', true));
   };
   code.onclick = copy; btn.onclick = copy;
   const row = el('div', { class: 'aiacct-coderow', hidden: true }, code, btn);
