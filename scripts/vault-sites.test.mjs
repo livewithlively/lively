@@ -9,6 +9,7 @@
 //   K5 표에 더 깊은 주소로 적힌 곳(console.aws.amazon.com)             → aws.amazon.com(아마존 쇼핑과 다른 사이트)
 //   K6 객체의 기본 이름과 같은 도메인(constructor · __proto__)          → 표에 없는 사이트로 읽는다
 //   K7 www. 만 앞에 붙은 곳(www.gov.kr · www.wordpress.com)           → 뗀 주소와 같은 사이트
+//   K8 한 서비스의 여러 도메인(notion.so · notion.com, x.com · twitter.com)  → 한 사이트다(같은 이름이 두 줄로 서지 않는다)
 //   G1 구글 5 · 네이버 2 · 깃허브 1                                   → 묶음 3 · 하나도 잃지 않는다
 //   G2 주소가 없는 옛 로그인 둘                                        → 뭉치지 않고 따로
 //   T1 저절로 채워진 이름(주소 · 사이트 이름)                            → 지은 이름이 아니다(null) · T2 사람이 지은 이름은 그대로
@@ -44,6 +45,13 @@ eq(["", undefined, "localhost"].map((h) => S.siteOf(h).logo), [null, null, null]
 eq([S.siteOf("console.aws.amazon.com").key, S.siteOf("www.amazon.com").key], ["aws.amazon.com", "amazon.com"], "K5 아마존 웹 서비스와 아마존은 다른 사이트다");
 eq(["constructor", "x.constructor"].map((h) => { const s = S.siteOf(h); return [s.name, s.logo]; }), [["Constructor", null], ["X", null]], "K6 객체의 기본 이름과 같은 도메인을 표에 있는 것으로 읽지 않는다");
 eq([S.siteOf("www.gov.kr").name, S.siteOf("www.wordpress.com").name], ["정부24", "워드프레스"], "K7 www. 만 붙은 곳은 뗀 주소와 같다");
+
+eq([["www.notion.so", "notion.com"], ["x.com", "twitter.com"], ["login.live.com", "login.microsoftonline.com"], ["claude.ai", "claude.com"]].map(([a, b]) => S.siteOf(a).key === S.siteOf(b).key), [true, true, true, true], "K8 한 서비스의 여러 도메인은 한 사이트다");
+{
+  const by = new Map();
+  for (const d of Object.keys(SITE_NAMES)) { const s = S.siteOf(d); by.set(s.name, (by.get(s.name) || new Set()).add(s.key)); }
+  eq([...by].filter(([, k]) => k.size > 1).map(([n]) => n), [], "K8 표 전체에서 같은 이름이 두 사이트로 나뉘지 않는다");
+}
 
 // ── 묶기 ──
 {

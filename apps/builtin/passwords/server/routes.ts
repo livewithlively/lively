@@ -160,7 +160,7 @@ post("/items/:id/people", async (req) => {
   const added = people.filter((p) => p.startsWith("member:") && !it.people.includes(p)).map((p) => p.slice("member:".length));
   const known = new Set(added.length ? await humanMemberIdsAmong(added) : []);
   if (added.some((id) => !known.has(id))) throw lively.error(400, "붙일 수 없는 사람이 있습니다. 목록에서 다시 골라 주세요");
-  const item = await setItemPeople(it.id, people, h.member);
+  const item = await setItemPeople(it.id, people);
   if (!item) throw lively.error(404, "그런 칸이 없습니다");
   return { item };
 });

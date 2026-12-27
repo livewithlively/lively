@@ -36,7 +36,7 @@ type Field = 'username' | 'password' | 'otp';
 type Policy = 'always' | 'ask' | 'never';
 interface Item {
   id: string; owner: string; title: string; hosts: string[]; ai_policy: Policy; note: string | null; fields: Field[];
-  username: string | null; updated_at: string | null; last_used_at: string | null; updated_by: string | null;
+  username: string | null; created_at?: string | null; updated_at: string | null; last_used_at: string | null; updated_by: string | null;
   //  store = device — 값은 device_key 컴퓨터에만(서버 · 이 화면에는 값이 없다). server — 공유 그룹 · 옛 팀 공유 · 옛 개인 로그인.
   store?: 'server' | 'device'; device_key?: string | null; device_label?: string | null; holders?: string[];
   /** 이 계정에 붙인 사람 — member:<id>(구성원) · name:<글자>(그 밖). 옛 서버는 없다. */
@@ -563,6 +563,11 @@ function namesText(it: Item): string {
  * 계정을 부르는 말 — 사람이 지은 이름 → 붙인 사람 → 아이디 순. 모두 없으면 «이름 없는 계정» 과 마지막으로 쓴 때.
  *  내 로그인은 아이디가 서버에 없다(값과 함께 그 컴퓨터에만 있다). 그래서 이름을 붙이기 전에는 때로만 가를 수 있다.
  */
+/** 이름 없는 계정은 언제 저장했고 언제 썼는지로 가른다 — 처음에는 모든 계정이 이름 없이 서 있다. */
+function whenText(it: Item): string {
+  const d = it.created_at ? new Date(it.created_at) : null;
+  return [d && !Number.isNaN(d.getTime()) ? `${d.getMonth() + 1}월 ${d.getDate()}일 저장` : '', it.last_used_at ? `${relTime(it.last_used_at)} AI가 사용` : ''].filter(Boolean).join('\n');
+}
 function accountLabel(it: Item): { main: string; sub: string; blank: boolean } {
   const own = ownTitle(it); const names = namesText(it);
   const when = it.last_used_at ? `${relTime(it.last_used_at)} AI가 사용` : it.updated_at ? `${relTime(it.updated_at)} 저장` : '';
@@ -586,6 +591,9 @@ function openPeoplePicker(anchor: HTMLElement, st: VState, it: Item, after: () =
   const list = el('div', { class: 'pw-pop-list', role: 'group', 'aria-label': '사람' });
   const box = el('div', { class: 'pw-pop', role: 'dialog', 'aria-label': '이 계정을 쓰는 사람' },
     el('div', { class: 'pw-pop-h' }, el('b', { text: '이 계정을 쓰는 사람' }), el('button', { type: 'button', class: 'pw-ibtn', 'aria-label': '닫기', onclick: () => closePicker?.() }, icon('x', 'pw-ic'))),
+    //  누구의 계정인지 모를 때 — 아이디는 서버에도 이 화면에도 없다. 데스크톱 앱이 제 창에서 보여 준다.
+    it.store === 'device' && it.fields.includes('username') && onThisComputer(st, it)
+      ? el('button', { type: 'button', class: 'pw-pop-id', onclick: () => void editOnThisComputer(st, it) }, icon('eye', 'pw-ic-xs'), el('span', { text: '아이디 보기' })) : null,
     input, list);
   let members: Person[] = [];
   let saved = [...peopleOf(it)];
@@ -822,7 +830,7 @@ function siteView(st: VState, g: Grouped<Item>): HTMLElement {
         el('button', { type: 'button', class: 'pw-acc-main', onclick: () => openAccount(it.id) },
           el('span', { class: 'pw-acc-face' }, people.length ? faceStack(people, 2, 'lg') : noFace('lg')),
           el('span', { class: 'pw-acc-t', text: l.main }),
-          el('span', { class: 'pw-acc-s', text: l.sub })),
+          el('span', { class: 'pw-acc-s', text: (l.blank && whenText(it)) || l.sub })),
         name || el('span', { class: `pw-acc-pol pw-pol-${it.ai_policy}` }, el('span', { class: 'pw-dot' }), el('span', { text: `AI ${POLICY_LABEL[it.ai_policy]}` })));
     }));
   };
@@ -1083,9 +1091,9 @@ function editor(st: VState, it: Item | null): HTMLElement {
   const user = el('input', { class: 'pw-in', value: it?.username || '', autocomplete: 'off', spellcheck: 'false', placeholder: '아이디 또는 이메일', 'aria-label': '아이디' }) as HTMLInputElement;
   const hasPass = !!it?.fields.includes('password');
   const hasOtp = !!it?.fields.includes('otp');
-  const pass = secretInput({ class: 'pw-in', placeholder: hasPass ? '바꿀 때만 입력하세요' : '비밀번호', 'aria-label': '비밀번호' });
-  const otp = secretInput({ class: 'pw-in', placeholder: hasOtp ? '바꿀 때만 입력하세요' : '예: JBSWY3DPEHPK3PXP', 'aria-label': '2단계 인증 키' });
-  const note = el('textarea', { class: 'pw-in', rows: '3', placeholder: '그룹 사람만 봅니다. AI에게는 보이지 않습니다.', 'aria-label': '메모' }) as HTMLTextAreaElement;
+  const pass = secretInput({ class: 'pw-in', placeholder: hasPass ? '바꿀 때만 입력하세요. 비워 두면 그대로입니다.' : '비밀번호', 'aria-label': '비밀번호' });
+  const otp = secretInput({ class: 'pw-in', placeholder: hasOtp ? '바꿀 때만 입력하세요. 비워 두면 그대로입니다.' : '선택 사항입니다. 예: JBSWY3DPEHPK3PXP', 'aria-label': '2단계 인증 키' });
+  const note = el('textarea', { class: 'pw-in', rows: '3', placeholder: '선택 사항입니다. 그룹 사람만 봅니다. AI에게는 보이지 않습니다.', 'aria-label': '메모' }) as HTMLTextAreaElement;
   note.value = it?.note || '';
   const clearBox = (label: string): HTMLLabelElement => el('label', { class: 'pw-clear' }, el('input', { type: 'checkbox' }), el('span', { text: label })) as HTMLLabelElement;
   const clearPass = hasPass ? clearBox('비밀번호 지우기') : null;

@@ -165,6 +165,7 @@ try {
   ok(JSON.stringify(shared.people) === "[]", "G10 새 로그인에는 붙인 사람이 없다", shared);
   const p1 = await call(`/api/ui/vault/items/${shared.id}/people`, { people: ["member:carol", "name:회사 공용"] }, "bob");
   ok(p1.status === 200 && JSON.stringify(p1.j?.item?.people) === '["member:carol","name:회사 공용"]', "G10 그룹 사람 누구나 이름을 붙인다", p1);
+  ok(p1.j?.item?.updated_by === shared.updated_by && p1.j?.item?.updated_at === shared.updated_at, "G10 이름을 붙여도 «누가 언제 고침» 은 그대로다(값을 고친 것이 아니다)", { before: shared, after: p1.j?.item });
   ok(!(await itemsSeen("carol")).includes(shared.id), "G10 이름을 붙여도 그 사람(carol)이 로그인을 볼 수 있게 되지는 않는다");
   ok((await call(`/api/ui/vault/items/${shared.id}/people`, { people: [] }, "carol")).status === 404, "G10 볼 수 없는 사람은 이름도 고치지 못한다(404)");
   const pd = await call(`/api/ui/vault/items/${meta.id}/people`, { people: ["member:bob"] });

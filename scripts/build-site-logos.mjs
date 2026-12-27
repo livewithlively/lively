@@ -19,7 +19,7 @@ const si = req("simple-icons");
 const logos = req("@iconify-json/logos/icons.json");
 const siBySlug = new Map(Object.values(si).filter((x) => x?.slug).map((x) => [x.slug, x]));
 
-//  로고 | 화면 이름 | 도메인(여럿이면 쉼표). 로고: l:이름 = SVG Logos, 그 밖은 simple-icons 의 slug. 뒤에 @바탕색@마크색 을 붙이면 그 색을 쓴다.
+//  로고 | 화면 이름 | 도메인(여럿이면 쉼표 — 한 사이트로 묶이고 첫 도메인이 그 열쇠다). 로고: l:이름 = SVG Logos, 그 밖은 simple-icons 의 slug. 뒤에 @바탕색@마크색 을 붙이면 그 색을 쓴다.
 //   !바탕색 = 마크가 이미 네모를 꽉 채운 그림이다(Y Combinator · 트렐로). 줄여 넣으면 네모가 겹치니 브랜드색 그대로 꽉 채운다.
 const SITES = `
 l:google-icon|구글|google.com
@@ -53,7 +53,7 @@ apple|애플|apple.com
 icloud|아이클라우드|icloud.com
 l:microsoft-icon|마이크로소프트|microsoft.com,live.com,microsoftonline.com,office.com
 l:microsoft-azure|애저|azure.com
-l:aws|아마존 웹 서비스|amazonaws.com,aws.amazon.com
+l:aws|아마존 웹 서비스|aws.amazon.com,amazonaws.com
 netflix@#141414@#E50914|넷플릭스|netflix.com
 spotify|스포티파이|spotify.com
 twitch|트위치|twitch.tv
@@ -298,7 +298,7 @@ for (const s of SITES) {
   const svg = tile(s.logo);
   const file = svg ? s.logo.split(/[@!]/)[0].replace(/^l:/, "").replace(/-icon$/, "").replace(/[^a-z0-9-]/g, "") : "";
   if (svg) writeFileSync(path.join(out, `${file}.svg`), svg + "\n"); else missing.push(s.logo);
-  for (const d of s.domains) rows.push([d, s.name, file]);
+  for (const d of s.domains) rows.push([d, s.name, file, d === s.domains[0] ? null : s.domains[0]]);
 }
 for (const [d, n] of Object.entries(NAME_ONLY)) rows.push([d, n, ""]);
 const dup = rows.map((r) => r[0]).filter((d, i, a) => a.indexOf(d) !== i);
@@ -310,9 +310,9 @@ writeFileSync(path.join(out, "README.md"), `# 사이트 로고
 - 출처: SVG Logos(@iconify-json/logos ${JSON.parse(readFileSync(req.resolve("@iconify-json/logos/package.json"), "utf8")).version}), simple-icons(${JSON.parse(readFileSync(path.join(path.resolve(from), "node_modules/simple-icons/package.json"), "utf8")).version}). 둘 다 CC0-1.0 입니다.
 - 로고의 상표권은 각 회사에 있습니다. 여기서는 그 서비스를 가리키는 데만 씁니다.
 `);
-writeFileSync(path.join(ROOT, "apps/builtin/passwords/ui/site-names.ts"), `// scripts/build-site-logos.mjs 가 만든 파일 — 손으로 고치지 않는다. 도메인 → [화면 이름, 로고 파일(public/site-logos/<이름>.svg · 빈 글자면 파비콘)].
-export const SITE_NAMES: Readonly<Record<string, readonly [string, string]>> = {
-${rows.map(([d, n, f]) => `  ${JSON.stringify(d)}: [${JSON.stringify(n)}, ${JSON.stringify(f)}],`).join("\n")}
+writeFileSync(path.join(ROOT, "apps/builtin/passwords/ui/site-names.ts"), `// scripts/build-site-logos.mjs 가 만든 파일 — 손으로 고치지 않는다. 도메인 → [화면 이름, 로고 파일(public/site-logos/<이름>.svg · 빈 글자면 파비콘), 같은 서비스의 대표 도메인(있을 때만)].
+export const SITE_NAMES: Readonly<Record<string, readonly [string, string, string?]>> = {
+${rows.map(([d, n, f, k]) => `  ${JSON.stringify(d)}: [${[n, f, ...(k ? [k] : [])].map((x) => JSON.stringify(x)).join(", ")}],`).join("\n")}
 };
 `);
 console.log(`로고 ${new Set(rows.map((r) => r[2]).filter(Boolean)).size}개 · 도메인 ${rows.length}개 · 모음에 없음(파비콘): ${missing.join(", ") || "없음"}`);

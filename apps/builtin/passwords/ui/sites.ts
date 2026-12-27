@@ -34,7 +34,7 @@ export function siteOf(host: string): Site {
   //  표에 더 깊은 주소로 적힌 곳은 그 주소가 한 사이트다 — aws.amazon.com 의 계정은 amazon.com 의 계정이 아니다.
   for (let h = String(host || '').trim().toLowerCase().replace(/^\.+/, ''); h.length > key.length; h = h.slice(h.indexOf('.') + 1)) if (Object.hasOwn(SITE_NAMES, h)) { key = h; break; }
   const known = Object.hasOwn(SITE_NAMES, key) ? SITE_NAMES[key] : null;
-  if (known) return { key, name: known[0], logo: known[1] || null };
+  if (known) return { key: known[2] || key, name: known[0], logo: known[1] || null };   // notion.com 과 notion.so 는 한 서비스다
   const first = key.split('.')[0] || key;
   const shared = SHARED_SUFFIXES.some((x) => key.endsWith(`.${x}`));   // 공용 접미사 아래는 이름 첫 칸만으로는 무엇인지 모른다 — 주소 그대로
   return { key, name: shared ? key : first.charAt(0).toUpperCase() + first.slice(1), logo: null };

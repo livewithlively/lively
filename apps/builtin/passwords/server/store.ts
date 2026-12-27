@@ -207,9 +207,9 @@ export async function putDeviceItem(owner: string, m: { id: string; key_id: stri
   return { item: (await getItem(m.id)) as VaultItem, created: false, ...((up.rowCount ?? 0) === 0 ? { stale: true } : {}) };
 }
 
-/** 계정에 붙인 사람을 바꾼다 — 서버 칸 · 컴퓨터 칸 모두. updated_at 은 그대로 둔다(로그인 값이 바뀐 때를 말하는 칸이다). */
-export async function setItemPeople(id: string, people: readonly string[], by: string): Promise<VaultItem | null> {
-  await lively.db.query(`UPDATE vault_item SET people=$2::text[], updated_by=$3 WHERE id=$1 AND deleted_at IS NULL`, [id, [...people], by]);
+/** 계정에 붙인 사람을 바꾼다 — 서버 칸 · 컴퓨터 칸 모두. updated_at · updated_by 는 그대로 둔다(화면의 «누가 언제 고침» 은 로그인 값 이야기다). */
+export async function setItemPeople(id: string, people: readonly string[]): Promise<VaultItem | null> {
+  await lively.db.query(`UPDATE vault_item SET people=$2::text[] WHERE id=$1 AND deleted_at IS NULL`, [id, [...people]]);
   return getItem(id);
 }
 
