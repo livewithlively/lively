@@ -4080,8 +4080,6 @@ else {
     try { if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME); } catch { /* 비치명 — 앱에서 [브라우저에서 로그인] 으로도 들어올 수 있다 */ }
     started = true;
     if (link0) openLink(link0);
-    //  방금 깔린 앱이면 받기 화면에 «끝났다» 를 알린다(#6783 — 윈도우만. 까닭은 install-report.mjs).
-    try { if (app.isPackaged) void reportInstalled({ platform: process.platform, downloads: app.getPath("downloads"), cloudUrl: cloudUrl() }); } catch { /* 비치명 — 개발용 주소 덮어쓰기가 틀렸을 때 */ }
     // 노드는 앱 밖에서도 죽고 살아난다(OS 데몬·사용자의 `lively node stop`). 주기적으로 되읽지 않으면
     //  트레이가 옛 상태를 계속 보여준다. 30초 — 사람이 느끼기엔 실시간이고 `status` 호출은 가볍다.
     const poll = setInterval(() => { if (!running && !computerBusy) void refreshState({ deep: true }); syncFolderWatchers(); void guest?.sync(); }, 30_000);
@@ -4090,6 +4088,8 @@ else {
     void startUpdateCheckLoop();
     // Windows: 다른 자리에 옛 설치본이 남아 있나 — 있으면 트레이에 정리 항목이 뜬다(옛 바로가기가 옛 버전을 여는 것의 뿌리).
     void detectStaleInstall({ force: true });
+    //  방금 깔린 앱이면 받기 화면에 «끝났다» 를 알린다(#6783 — 윈도우만. 까닭은 install-report.mjs).
+    try { if (app.isPackaged) void reportInstalled({ platform: process.platform, downloads: app.getPath("downloads"), cloudUrl: cloudUrl() }); } catch { /* 비치명 — 개발용 주소 덮어쓰기가 틀렸을 때 */ }
     // 앱 알림(#1842) — 첫 폴은 기준선만 잡는다(콜드스타트). 이후 30초마다 '지금 사람을 불러야 할 사건'만 배너로.
     void pollNotifications();
     const ntf = setInterval(() => void pollNotifications(), NOTIFY_POLL_MS);
