@@ -68,7 +68,7 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
   ]);
   let d: any = null;
   try { d = await pipeP; } catch (e) {
-    box.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '현황을 불러오지 못했습니다 — ' + (e as Error).message })));
+    box.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '현황을 불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const [colD, treeD, knowD, secD, sessD, aiD] = await decoP;
@@ -152,7 +152,7 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
         })
       : [el('span', { class: 'cxm-empty', text: '아직 들어온 자료가 없습니다' })]));
   const stRaw = station({ href: '#/sources', go: { route: '#/sources' }, icon: 'src', name: '자료', v: fmt(st.collect?.output), unit: '건', def: '가져온 원문 그대로 둡니다. AI 는 자료를 직접 쓰지 않습니다', x: rawX,
-    foot: (st.collect?.recent_24h ? '오늘 +' + fmt(st.collect.recent_24h) : '오늘 새 자료 없음') + (backlog ? ' · 증류 대기 ' + fmt(backlog) + '건' : ' · 밀린 자료 없음') });
+    foot: (st.collect?.recent_24h ? '오늘 +' + fmt(st.collect.recent_24h) : '오늘 새 자료 없음') + (backlog ? ' · 증류 대기 ' + fmt(backlog) + '건' : ' · 처리할 자료 없음') });
 
   const knowX = el('span', { class: 'cxm-kns' },
     ...(recent.length
@@ -163,7 +163,7 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
   //  발치 첫 칸 — 미분류 지식이 있으면 그 수(검색에 안 잡히는 것)를, 없으면 조용히 «모두 칸에 들어 있음».
   const fillFoot = fillN ? '미분류 지식 ' + fmt(fillN) + '건' : '모두 카테고리에 들어 있음';
   const stKnow = station({ href: '#/knowledge', go: { section: 'wiki', route: '#/knowledge' }, icon: 'wiki', name: '지식', v: fmt(st.distill?.output), unit: '건',
-    def: '증류를 통과해 남은 것입니다. 카테고리 ' + fmt(d?.taxonomy?.categories ?? st.classify?.categories) + '칸에 정리됩니다', x: knowX,
+    def: '자료에서 정리한 지식입니다. 카테고리 ' + fmt(d?.taxonomy?.categories ?? st.classify?.categories) + '개로 나눕니다', x: knowX,
     foot: fillFoot, lv: lv.distill });
 
   //  #5147(원준 2026-10-30) — 실물은 **이 계정에 연결된 AI 의 로고**다(외부 앱 역이 연결된 앱 로고를 보이는 것과 같은 모양).
@@ -192,7 +192,7 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
   //   AI 주입기은 거를 기록이 없어 종전처럼 그 탭으로 간다.
   const machine = (o: { href: string; name: string; s: string; pill: string; k: 'ok' | 'warn' | 'dn'; live: boolean; sched: string; extra?: HTMLElement | null; filter?: 'c' | 'd' }) =>
     el(o.filter ? 'button' : 'a', o.filter
-      ? { type: 'button', class: 'cxm-mc is-' + o.filter, 'aria-pressed': 'false', title: o.name + ' 기록을 아래에서 보기 — 한 번 더 누르면 전체 · 두 번 빠르게 누르면 ' + o.name + ' 설정으로 갑니다' }
+      ? { type: 'button', class: 'cxm-mc is-' + o.filter, 'aria-pressed': 'false', title: o.name + ' 기록을 아래에서 보기. 한 번 더 누르면 전체, 두 번 빠르게 누르면 ' + o.name + ' 설정으로 갑니다' }
       : { class: 'cxm-mc', href: o.href },
       el('span', { class: 'cxm-mc-n' }, lineIcon('gear', 'cxm-mc-ic'), el('span', { text: o.name })),
       el('span', { class: 'cxm-mc-s', text: o.s }),
@@ -212,10 +212,10 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
     filter: 'd' });
   //  사각지대 배지는 다 읽히면 제자리(안내 문구 앞)에 선다 — 그 수를 세는 데 시간이 걸려도 지도는 먼저 선다(#5147).
   void blind?.then((b) => {
-    if (b && held) b.title = '맡은 증류 업무가 없는 자료입니다 — 담당 에이전트가 다시 일하면 기본 기준으로 지식이 됩니다';
+    if (b && held) b.title = '맡은 증류 업무가 없는 자료입니다. 담당 에이전트가 다시 일하면 기본 기준으로 지식이 됩니다';
     if (b && mcDistill.isConnected) mcDistill.insertBefore(b, mcDistill.querySelector('.cxm-mc-hint'));
   });
-  const mcInject = machine({ href: '#/context/deliver', name: 'AI 주입기', s: (startDocs !== null ? '시작 문서 ' + fmt(startDocs) + ' · ' : '') + '검색', pill: '켜짐', k: 'ok', live: true, sched: '세션 시작마다' });
+  const mcInject = machine({ href: '#/context/deliver', name: 'AI에게 전달', s: (startDocs !== null ? '시작 문서 ' + fmt(startDocs) + ' · ' : '') + '검색', pill: '켜짐', k: 'ok', live: true, sched: '세션 시작마다' });
 
   // ── 관(선로) — 기계가 도는 구간만 흐른다 ──
   const duct = (mc: HTMLElement, flowing: boolean) =>
@@ -262,8 +262,8 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
   if (fillWarn) panel.root.querySelector('.cxr-sched')?.append(fillWarn);
 
   root.append(
-    el('p', { class: 'cxm-cap' }, el('b', { text: '흐름 지도' }),
-      el('span', { text: '자료가 지식이 되어 AI 에 닿기까지 — 흰 카드는 장소, 어두운 칩은 그 사이에서 도는 기계입니다. 선이 흐르면 그 기계가 돌고 있는 것이고, 기계를 누르면 아래에 그 기계의 기록이 나오고, 두 번 누르면 그 기계의 설정으로 갑니다' })),
+    el('p', { class: 'cxm-cap' }, el('b', { text: '자료 처리 순서' }),
+      el('span', { text: '자료가 지식으로 정리되어 AI에게 전달되는 순서입니다. 흰 카드는 저장되는 곳이고, 어두운 칸은 자동으로 하는 작업입니다. 선이 움직이면 그 작업이 실행 중입니다. 작업을 누르면 아래에 기록이 나오고, 두 번 누르면 설정이 열립니다.' })),
     lane,
     panel.root);
   box.replaceChildren(root);
@@ -277,7 +277,7 @@ async function loadBlindspot(): Promise<HTMLElement | null> {
     const r: any = await api('/api/ui/org/distillers');
     const n = Number(r?.coverage?.uncovered || 0);
     //  (#5235) 종전 설명은 «이대로 두면 영영 지식이 되지 않습니다» 였는데 #1631 뒤로 사실이 아니다 — 기본 기준으로 나간다.
-    return n > 0 ? el('span', { class: 'cxm-mc-x', title: '맡은 증류 업무가 없는 자료입니다 — 자동 실행이 돌 때마다 업무에 적힌 기준이 아니라 기본 기준으로 지식이 됩니다', text: '사각지대 ' + fmtNum(n) }) : null;
+    return n > 0 ? el('span', { class: 'cxm-mc-x', title: '맡은 증류 업무가 없는 자료입니다. 자동 실행을 할 때마다 기본 기준으로 지식이 됩니다', text: '담당 업무 없는 자료 ' + fmtNum(n) }) : null;
   } catch { return null; }
 }
 // 셸은 이 이름 하나만 부른다.
@@ -314,9 +314,9 @@ export function runNowButtons(collectors: any[], jobs: any[], after: () => void,
       const fail = runs.filter((x) => x.error).length, already = runs.filter((x) => x.already_running).length, started = runs.length - fail - already;
       const then = nd ? (nc ? ' 수집이 모두 끝나면 증류가 이어서 돕니다' : ' 증류를 시작했습니다') : '';
       toast((nc ? (started ? '수집기 ' + started + '개가 수집을 시작했습니다.' : '') + (already ? ' ' + already + '개는 이미 수집 중이라 그것이 끝나기를 기다립니다.' : '') : '')
-        + then + (fail ? ' · ' + fail + '개는 시작하지 못했습니다' : '') + ' — 끝나는 대로 아래 기록에 나옵니다', fail > 0 && !started && !already);
+        + then + (fail ? ' · ' + fail + '개는 시작하지 못했습니다' : '') + '. 끝나는 대로 아래 기록에 나옵니다', fail > 0 && !started && !already);
     } catch (e) {
-      toast('시작하지 못했습니다 — ' + (e as Error).message, true);
+      toast('시작하지 못했습니다. ' + (e as Error).message, true);
     } finally {
       b.disabled = false; b.textContent = label;
     }
@@ -332,7 +332,7 @@ export function runNowButtons(collectors: any[], jobs: any[], after: () => void,
  */
 function distillFillWarn(fillJob: any, fillN: number): HTMLElement | null {
   if (!(fillN > 0 && (!fillJob || !fillJob.any_enabled))) return null;
-  return el('span', { class: 'cxh-job-x', title: '미분류 지식 ' + fmtNum(fillN) + '건 — 카테고리 붙이기 자동 실행이 ' + (!fillJob ? '없습니다' : '꺼져 있습니다'),
+  return el('span', { class: 'cxh-job-x', title: '미분류 지식 ' + fmtNum(fillN) + '건. 카테고리 붙이기 자동 실행이 ' + (!fillJob ? '없습니다' : '꺼져 있습니다'),
     text: '카테고리 붙이기 ' + (!fillJob ? '미등록' : '꺼짐') });
 }
 function intervalText(sec: any): string {
@@ -360,7 +360,7 @@ export async function renderContextInbox(box: HTMLElement): Promise<void> {
       el('a', { class: 'btn btn-sm ' + (level === 'warn' ? 'btn-primary' : 'btn-ghost'), href, text: goLabel }));
 
   const tops: HTMLElement[] = [];
-  if (pending) tops.push(card('warn', '증류로 만든 지식 ' + fmtNum(pending) + '건 — 승인 대기',
+  if (pending) tops.push(card('warn', '증류로 만든 지식 ' + fmtNum(pending) + '건 승인 대기',
     'AI 가 쓴 지식이 승인 전이라 검색·세션 전달에서 빠져 있습니다. 승인해야 팀 전체 AI 가 씁니다.', '#/knowledge/review', '승인하기'));
   if (proposed) tops.push(card('note', '카테고리 제안 ' + fmtNum(proposed) + '건',
     'AI 가 카테고리를 제안했지만 확신이 낮아 사람 확인을 기다립니다.', '#/knowledge/classifications', '확인하기'));

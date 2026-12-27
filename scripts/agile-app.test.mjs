@@ -595,7 +595,7 @@ if (M) {
     "BL8 다른 사람 칸 위에서는 놓기를 받지 않는다(dragover 를 막지 않아 브라우저가 놓을 수 없음을 보인다)");
   ok(/cur\?\.tab === 'backlog' && bl\.drag != null/.test(PL), "BL8 끌기 상태는 백로그 탭의 다시 읽기만 멈춘다(계획 탭은 그대로)");
   ok(/'aria-label': '백로그' \},\s*el\('h3', \{\}, '백로그'/.test(rp) && /href: '#\/agile\/backlog' \}, '백로그에서 보기'/.test(rp) && !/'후보'/.test(PL), "BL9 계획 탭의 «후보» 칸은 «백로그» · 머리에 [백로그에서 보기]");
-  ok(/label: '백로그\(주기에 넣지 않음\)'/.test(PL) && /el\('span', \{\}, cy \? cy\.title : '백로그'\)/.test(PL), "BL9 항목 모달의 주기 첫 칸과 머리의 주기 자리도 «백로그»");
+  ok(/label: '백로그\(주기에 추가하지 않음\)'/.test(PL) && /el\('span', \{\}, cy \? cy\.title : '백로그'\)/.test(PL), "BL9 항목 모달의 주기 첫 칸과 머리의 주기 자리도 «백로그»");
   //  스크럼 · 회고는 메뉴에 한 줄 더하기만 — 있던 항목과 그 차례는 그대로다.
   const labels = (src) => [...src.matchAll(/label: ([^,]+?), (?:kbd|danger|disabled|run)/g)].map((m) => m[1].trim());
   eq(labels(fnOf(SR, "itemMenu")), ["it.d ? '끝냄 취소' : '끝냄 표시'", "'오늘 할 일로 넘기기'", "'내 오늘 할 일에 넣기'", "'글 복사'", "'백로그에 올리기'", "write ? '이 날 스크럼 고치기' : '내 스크럼에서 고치기'", "'이 줄 지우기'"],
@@ -604,7 +604,7 @@ if (M) {
     "BL10 회고 줄 메뉴 — 있던 항목과 차례는 그대로, 끝에 «백로그에 올리기» 한 줄");
   ok(/if \(sec === 'problem' \|\| sec === 'tries'\) out\.push\(\{ label: '백로그에 올리기'/.test(fnOf(SR, "retroItemMenu")), "BL10 회고는 Problem · Try 줄에만");
   const up = fnOf(SR, "raiseToBacklog");
-  ok(/post\('\/api\/ui\/record\/plan\/items', \{ statement: statement, owner: \{ none: true \}, detail_md: from \}\)/.test(up) && !/cycle_id/.test(up) && !/S\.me/.test(up) && /toast\('백로그에 올렸어요', '백로그에서 보기', function \(\) \{ navTab\('backlog'\); \}\)/.test(up),
+  ok(/post\('\/api\/ui\/record\/plan\/items', \{ statement: statement, owner: \{ none: true \}, detail_md: from \}\)/.test(up) && !/cycle_id/.test(up) && !/S\.me/.test(up) && /toast\('백로그에 올렸습니다', '백로그에서 보기', function \(\) \{ navTab\('backlog'\); \}\)/.test(up),
     "BL11 «백로그에 올리기» 는 주기 없는 계획 항목을 맡은 쪽 없이 적고(쌓은 사람 = 누른 사람 · 서버가 적는다) 알림에 [백로그에서 보기]", up.slice(0, 240));
   const blCss = read("apps/builtin/agile/ui/agile.css");
   ok(/\.aj-page #aj-backlogView \{/.test(blCss) && /\.aj-bl-pickbar/.test(blCss) && /\.aj-bl-card/.test(blCss) && /\.aj-bl-lane \{/.test(blCss) && /\.aj-bl-lanel > \.aj-bl-card \{ flex: 0 0 262px; width: 262px;/.test(blCss) && /\.aj-bl-lane \{ display: grid; grid-template-columns: 228px minmax\(0, 1fr\);/.test(blCss),
@@ -621,9 +621,9 @@ if (M) {
     "BL15 한눈에 판의 다섯 수 — «맡은 쪽 없는 일» 대신 «2주 넘게 쌓인 일»");
   ok(/class: 'aj-card aj-pl-boardc aj-bl-board'/.test(rb) && /class: 'aj-pl-board', style: `--n:\$\{cols\.length\}`/.test(rb) && /class: 'aj-pl-col aj-bl-col'/.test(rb) && /head\(c, 'aj-pl-colh aj-bl-colh'\)/.test(rb) && /class: 'aj-pl-list aj-bl-list'/.test(rb) && /class: `aj-pl-card aj-bl-card aj-s-\$\{x\.status\}/.test(rb),
     "BL16 칸은 계획 보드의 부품(aj-pl-board · aj-pl-col · aj-pl-colh · aj-pl-list · aj-pl-card)을 그대로 쓴다");
-  ok(/class: 'aj-card aj-bl-lanes'/.test(rb) && /class: 'aj-bl-lane', role: 'group'/.test(rb) && /head\(c, 'aj-bl-laneh'\)/.test(rb) && /class: 'aj-bl-lanel' \}, c\.me \? quickAdd\(null, '적고 Enter', STACK_ONLY, 'aj-bl-addme', moreNew\) : null, c\.items\.map\(card\)\)/.test(rb) && /lanesNow \? lanes\(cols\) : board\(cols\)/.test(rb),
+  ok(/class: 'aj-card aj-bl-lanes'/.test(rb) && /class: 'aj-bl-lane', role: 'group'/.test(rb) && /head\(c, 'aj-bl-laneh'\)/.test(rb) && /class: 'aj-bl-lanel' \}, c\.me \? quickAdd\(null, touchText\('적고 \[완료\]를 누르세요', '적고 Enter를 누르세요'\), STACK_ONLY, 'aj-bl-addme', moreNew\) : null, c\.items\.map\(card\)\)/.test(rb) && /lanesNow \? lanes\(cols\) : board\(cols\)/.test(rb),
     "BL17 사람이 많으면 사람마다 한 줄(aj-bl-lanes · lane · laneh · lanel) — 내 줄 맨 앞에 한 줄 더하기");
-  ok(/c\.items\.map\(card\), c\.me \? quickAdd\(null, '백로그에 적고 Enter', STACK_ONLY, 'aj-bl-addme', moreNew\) : null\)/.test(rb) && /const STACK_ONLY[^\n]*= \{ owner: \{ none: true \} \};/.test(PL), "BL18 한 줄 더하기는 내 칸 맨 아래에만 — 맡은 쪽 · 우선순위 없이 주기 없는 항목으로 적는다");
+  ok(/c\.items\.map\(card\), c\.me \? quickAdd\(null, touchText\('백로그에 추가할 일을 적고 \[완료\]를 누르세요', '백로그에 추가할 일을 적고 Enter를 누르세요'\), STACK_ONLY, 'aj-bl-addme', moreNew\) : null\)/.test(rb) && /const STACK_ONLY[^\n]*= \{ owner: \{ none: true \} \};/.test(PL), "BL18 한 줄 더하기는 내 칸 맨 아래에만 — 맡은 쪽 · 우선순위 없이 주기 없는 항목으로 적는다");
   ok(/c\.me \? el\('em', \{ class: 'aj-bl-me' \}, '나'\) : c\.who\.agent \? el\('em', \{ class: 'aj-bl-me aj-bl-agent' \}, '에이전트'\) : null/.test(rb) && /class: 'aj-bl-n' \}, `\$\{c\.items\.length\}개`/.test(rb) && /stackerFace\(c\.who\), el\('b', \{\}, c\.who\.name\)/.test(rb),
     "BL19 칸 머리: 얼굴 · 이름 · «나» 또는 «에이전트» 꼬리표 · 개수");
   const cardSrc = rb.slice(rb.indexOf("const card = "), rb.indexOf("const head = "));
@@ -633,10 +633,10 @@ if (M) {
   const dr = fnOf(PL, "mountEd");
   ok(/const inBacklog = e\.orig\.cycle === '';/.test(dr) && /if \(inBacklog\) \{[\s\S]{0,700}ownerCell = cell\('쌓은 사람'/.test(dr) && /\} else \{\s*const ownerSel = select\(/.test(dr) && /ownerCell = cell\('맡은 사람', ownerSel/.test(dr),
     "BL21 항목 모달 — 주기가 없는 항목일 때만 «맡은 사람» · «함께 하는 사람» 대신 «쌓은 사람»");
-  ok(/`\$\{mmdd\(on\)\} 에 쌓음`/.test(dr) && /'맡을 사람은 주기에 넣은 뒤 계획 탭에서 정해요\.'/.test(dr) && /stackerOf\(x \? x\.created_by :/.test(dr), "BL21 «쌓은 사람» 칸: 얼굴 · 이름 · «MM/DD 에 쌓음» · 도움말");
-  ok(/const putB = x && inBacklog && live\s*\? \(target \? chipBtn\(`«\$\{target\.title\}» 에 넣기`, \(\) => \{ void putIn\(target\); \}/.test(dr) && /class: 'aj-md-fr' \}, note, chipBtn\('취소', \(\) => tryClose\(\)\), putB, againB, saveB\)/.test(dr),
-    "BL22 백로그 항목 모달의 아래 줄 — [취소] [«주기» 에 넣기] [저장]([넣기] 는 그대로 [저장] 곁의 둘째 단추)");
-  ok(/sendDraft\(e, \(base\) => putInBody\(e\.orig, base, c\.id\)\)/.test(dr), "BL22 [«주기» 에 넣기] 는 고친 것이 있으면 함께 보낸다(셈 putInBody · 쓰기 한 번)");
+  ok(/`\$\{mmdd\(on\)\}에 적음`/.test(dr) && /'맡을 사람은 주기에 추가한 뒤 계획 탭에서 정해요\.'/.test(dr) && /stackerOf\(x \? x\.created_by :/.test(dr), "BL21 «쌓은 사람» 칸: 얼굴 · 이름 · «MM/DD에 적음» · 도움말");
+  ok(/const putB = x && inBacklog && live\s*\? \(target \? chipBtn\(`\$\{target\.title\} 주기에 추가`, \(\) => \{ void putIn\(target\); \}/.test(dr) && /class: 'aj-md-fr' \}, note, chipBtn\('취소', \(\) => tryClose\(\)\), putB, againB, saveB\)/.test(dr),
+    "BL22 백로그 항목 모달의 아래 줄 — [취소] [«주기»에 추가] [저장]([넣기] 는 그대로 [저장] 곁의 둘째 단추)");
+  ok(/sendDraft\(e, \(base\) => putInBody\(e\.orig, base, c\.id\)\)/.test(dr), "BL22 [«주기»에 추가] 는 고친 것이 있으면 함께 보낸다(셈 putInBody · 쓰기 한 번)");
   ok(/if \(mine !== blSeq\) return;\n\s*lastBlSig = sig;/.test(rb) && (rb.match(/lastBlSig = sig;/g) || []).length === 1, "BL25 읽은 서명은 그린 판만 남긴다(뒤 판에 밀려 못 그린 판이 남기면 조용한 다시 읽기가 건너뛴다)");
   ok(/if \(tab !== 'backlog'\) \{ blWatch\?\.disconnect\(\); blWatch = null; \}/.test(app) && /blWatch\?\.disconnect\(\);\s*blWatch = null;\s*if \(onResize\)/.test(rb), "BL26 폭 지켜보기(ResizeObserver)는 다시 그릴 때와 백로그를 떠날 때 놓는다");
   // ───────── #6639 항목 모달 — 서랍 → 가운데 모달 · 고치고 저장(배선) ─────────
@@ -718,12 +718,12 @@ if (M) {
     "MD15 [앞 항목] [다음 항목] 은 지금 화면에 보이는 차례(보기 방식 · 거르기 포함)로 넘긴다(셈 stepItems · planOrder)");
   ok(/const delB = canRemove \? chipBtn\('삭제', \(\) => \{ closeMenu\(\); e\.ask = \{ kind: 'remove', then: null, away: false \}; e\.paint\(\); \}, 'aj-md-del'\) : null;/.test(dr) && /class: 'aj-md-foot' \}, delB, menuBtn \? el\('span', \{ class: 'aj-md-menuw' \}, menuBtn, menu\) : null,/.test(dr) && /\.aj-chip\.aj-md-del \{[^}]*border-color: transparent; background: transparent; color: var\(--red\); \}/.test(mdCss),
     "MD16 [삭제] 는 [⋯] 밖 아래 줄 왼쪽에(조용한 빨간 글씨) · 누르면 확인 창으로 한 번 더 묻는다");
-  ok((dr.match(/지우기/g) || []).length === (dr.match(/기한 지우기/g) || []).length && !/지웠어요|지우지 못했어요|지울까요|aj-md-mi aj-danger/.test(PL) && !/\.aj-md-mi\.aj-danger|\.aj-md-band\.aj-t-watch|aj-md-quiet/.test(mdCss), "MD16 «지우기» 라는 말과 [⋯] 안의 그 줄 · 묻는 띠의 규칙은 없앴다(«기한 지우기» 는 칸을 비우는 것이라 그대로)");
+  ok((dr.match(/지우기/g) || []).length === (dr.match(/기한 지우기/g) || []).length && !/지웠어요|지우지 못했습니다|지울까요|aj-md-mi aj-danger/.test(PL) && !/\.aj-md-mi\.aj-danger|\.aj-md-band\.aj-t-watch|aj-md-quiet/.test(mdCss), "MD16 «지우기» 라는 말과 [⋯] 안의 그 줄 · 묻는 띠의 규칙은 없앴다(«기한 지우기» 는 칸을 비우는 것이라 그대로)");
   ok(/try \{ await post\(ITEM_URL, removeItemBody\(id\)\); \}/.test(dr) && /const canRemove = !!x && e\.orig\.status !== 'carried_over';/.test(dr) && /const back = x && canRemove \? restoreItemBody\(x as PlanItem, closedCycle\) : null;/.test(dr) && /if \(!x \|\| id == null \|\| removing\) return;\s*removing = true; e\.paint\(\);/.test(dr) && /toast\('삭제했어요', back \? \{ ms: 10000, action: \{ label: '되돌리기', run: \(\) => \{ void post\(ITEM_URL, back\)/.test(dr) && /e\.err = `삭제하지 못했어요\. \$\{errText\(err\)\}`/.test(dr),
     "MD16 삭제는 셈(removeItemBody)대로 보내고 알림 «삭제했어요 [되돌리기]» 로 제자리에(넘긴 항목은 삭제를 내지 않는다 · 되돌릴 길이 없으면 [되돌리기] 도 없다)");
-  ok(/const menu = canCarry \? el\('div', \{ class: 'aj-md-menu', role: 'menu' \},\s*later\.map\(\(c\) => el\('button', \{[^\n]*onclick: \(\) => \{ void carry\(c\); \} \}, icon\('moveto'\), `«\$\{c\.title\}» 로 넘기기`\)\)\) as HTMLElement : null;/.test(dr) && /const menuBtn = menu \? el\('button', \{ type: 'button', class: 'aj-chip aj-md-menub'/.test(dr) && /if \(!x \|\| \(edChanges\(e\)\.length && !\(await sendDraft\(e\)\)\)\) return;\s*try \{ await post\(ITEM_URL, \{ id: x\.id, status: 'carried_over', carry_to: c\.id \}\); \}/.test(dr),
+  ok(/const menu = canCarry \? el\('div', \{ class: 'aj-md-menu', role: 'menu' \},\s*later\.map\(\(c\) => el\('button', \{[^\n]*onclick: \(\) => \{ void carry\(c\); \} \}, icon\('moveto'\), `\$\{c\.title\} 주기로 넘기기`\)\)\) as HTMLElement : null;/.test(dr) && /const menuBtn = menu \? el\('button', \{ type: 'button', class: 'aj-chip aj-md-menub'/.test(dr) && /if \(!x \|\| \(edChanges\(e\)\.length && !\(await sendDraft\(e\)\)\)\) return;\s*try \{ await post\(ITEM_URL, \{ id: x\.id, status: 'carried_over', carry_to: c\.id \}\); \}/.test(dr),
     "MD16 [⋯] 에는 «다음 주기로 넘기기» 만 남는다(지금 동작 그대로 · 고친 것이 있으면 먼저 저장하고 넘긴다) · 넘길 주기가 없으면 [⋯] 를 그리지 않는다");
-  ok(/open && \(g\.key === 'planned' \|\| g\.key === 'active'\) \? el\('button', \{ type: 'button', class: 'aj-mini aj-pl-colnew'[^\n]*onclick: \(\) => openNewItem\(\{ st: g\.key \}\) \}, icon\('plus'\), '자세히 적기'\)/.test(fnOf(PL, "boardView")) && /quickAdd\(cycle\.id, '이번 주기에 끝낼 일을 적고 Enter', \{\}, '', \(statement\) => openNewItem\(\{ st: 'planned', statement \}\)\)/.test(fnOf(PL, "boardView")),
+  ok(/open && \(g\.key === 'planned' \|\| g\.key === 'active'\) \? el\('button', \{ type: 'button', class: 'aj-mini aj-pl-colnew'[^\n]*onclick: \(\) => openNewItem\(\{ st: g\.key \}\) \}, icon\('plus'\), '자세히 적기'\)/.test(fnOf(PL, "boardView")) && /quickAdd\(cycle\.id, touchText\('이번 주기에 끝낼 일을 적고 \[완료\]를 누르세요', '이번 주기에 끝낼 일을 적고 Enter를 누르세요'\), \{\}, '', \(statement\) => openNewItem\(\{ st: 'planned', statement \}\)\)/.test(fnOf(PL, "boardView")),
     "MD17 보드의 한 줄 더하기는 그대로 · 칸 머리와 그 곁에 [자세히 적기](그 칸의 상태를 미리 채운 만들기 모달)");
   ok(/orig = blankDraft\(\{ status: \['planned', 'active', 'done', 'dropped'\]\.includes\(st\) \? st : 'planned', cycle: backlog \|\| !ctx\.cycle \? '' : String\(ctx\.cycle\.id\),\s*owner: backlog \? '' : params\.get\('o'\) \?\? String\(\(state\.me as \{ userId\?: string \} \| null\)\?\.userId \?\? ''\) \}\);/.test(imf),
     "MD17 만들기 — 그 칸의 상태 · 맡은 사람(없으면 나)과 지금 주기를 미리 채운다 · 백로그는 맡은 사람 없이");

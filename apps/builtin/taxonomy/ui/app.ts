@@ -21,7 +21,7 @@
 //  합치기는 아직 API 가 없어 이 앱에 없다(자리만 잡은 단추도 두지 않는다).
 //  잣대(세기 · 늘어놓기 · 손볼 이유 · 지울 수 있나)는 map.ts(순수. scripts/taxonomy-app.test.mjs).
 import { api, hasScope, navOn, openCategoryForm, type Proj } from '@lively/shell';
-import { confirmDialog, el, icon, relTime, replaceKids, showCtxMenu, sv, toast } from '@lively/ui';
+import { confirmDialog, el, icon, relTime, replaceKids, showCtxMenu, sv, toast, touchText } from '@lively/ui';
 import { createCachedLoader } from './loader.js';
 import {
   FIX_REASONS, NO_GROUP, barPct, canDeleteCat, catId, countsByCategory, fixList, groupKeyOf, isArchived, isEmptyCat, knowledgeOf, planTaxMap, typeCounts,
@@ -337,9 +337,9 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     fold('a', '치운 분류', archived);
     return el('div', { class: 'v2-tx-lane-r' },
       full.length ? el('div', { class: 'v2-tx-rgrid', style: `grid-template-columns:repeat(${cols},minmax(0,1fr))` }, ...colEls)
-        : el('p', { class: 'v2-tx-note v2-tx-lane-none', text: '지식이나 프로젝트가 붙은 분류가 아직 없습니다.' }),
+        : el('p', { class: 'v2-tx-note v2-tx-lane-none', text: '지식이나 프로젝트가 들어 있는 분류가 아직 없습니다.' }),
       full.length > cap ? el('button', { class: 'v2-tx-moreln', type: 'button',
-        onclick: () => { if (open) map.open.delete(key); else map.open.add(key); repaint(); } }, open ? '접기' : `${full.length - cap}개 더 보기 ›`) : null,
+        onclick: () => { if (open) map.open.delete(key); else map.open.add(key); repaint(); } }, open ? '접기' : `${full.length - cap}개 더 보기`) : null,
       chips.length ? el('div', { class: 'v2-tx-extras' }, ...chips) : null);
   };
 
@@ -406,7 +406,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     const nameIn = el('input', { id: 'txd-nm', type: 'text', maxlength: '200', value: c ? c.name : '', placeholder: '분류 이름' }) as HTMLInputElement;
     const keyIn = isNew ? el('input', { id: 'txd-key', type: 'text', maxlength: '64', placeholder: '비우면 자동(소문자 영문 · 숫자 · -)' }) as HTMLInputElement : null;
     const grpSel = el('select', { id: 'txd-gp' },
-      ...(groupsSorted.some((g) => g.key === groupKey) ? [] : [el('option', { value: '', text: '— 묶음 없음 —' })]),
+      ...(groupsSorted.some((g) => g.key === groupKey) ? [] : [el('option', { value: '', text: '묶음 없음' })]),
       ...groupsSorted.map((g) => el('option', { value: g.key, text: g.name }))) as HTMLSelectElement;
     grpSel.value = groupsSorted.some((g) => g.key === groupKey) ? groupKey : '';
     const shouldIn = el('textarea', { id: 'txd-sh', rows: '6', maxlength: '8000', placeholder: '이 분류가 무엇을 담고, 무엇은 옆 분류로 가는지' }) as HTMLTextAreaElement;
@@ -443,7 +443,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
         if (cid && (picked.length !== linked.size || picked.some((r) => !linked.has(r)))) await post('/api/ui/categories/' + cid + '/repos', { repos: picked });
         if (side?.canPolicy && reviewIn.checked !== !!rule) {
           if (reviewIn.checked) await post('/api/ui/org/ingest-policy', { match_category: ckey, match_actor_kind: 'ai', action: 'confirm', action_update: 'auto', enabled: true,
-            note: '분류 편집 — 이 분류는 AI 가 만든 지식을 사람이 확인한 뒤 반영' });
+            note: '분류 편집. 이 분류는 AI가 만든 지식을 사람이 확인한 뒤 반영합니다' });
           else if (rule) await post('/api/ui/org/ingest-policy/remove', { id: Number(rule.id) });
           loadSide(true, repaint);
         }
@@ -533,9 +533,9 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
        el('span', { class: 'sp' }), modeBtn, newBtn]),
     el('div', { class: 'v2-tx-body' },
       !d.cats.length ? el('div', { class: 'v2-tx-empty' },
-        el('b', { text: '아직 분류가 없어요' }),
+        el('b', { text: '아직 분류가 없습니다' }),
         el('p', { text: '분류는 지식과 프로젝트가 붙는 칸입니다. 분류마다 정의를 적어 두면 자료를 증류할 때 그 기준으로 지식을 나눕니다.' })) : null,
-      edit ? el('p', { class: 'v2-tx-edit-hint', text: '구조 편집 중 · 묶음 이름과 뜻은 왼쪽 칸에서 바로 고치고, 분류는 끌어서 다른 묶음에 놓거나 눌러서 설정을 엽니다.' }) : null,
+      edit ? el('p', { class: 'v2-tx-edit-hint', text: touchText('구조를 편집하고 있습니다. 묶음 이름과 뜻은 바로 고치고, 분류는 눌러서 설정을 엽니다.', '구조를 편집하고 있습니다. 묶음 이름과 뜻은 왼쪽 칸에서 바로 고치고, 분류는 끌어서 다른 묶음에 놓거나 눌러서 설정을 엽니다.') }) : null,
       el('div', { class: 'v2-tx-lanes' }, ...laneEls),
       edit ? el('div', { class: 'v2-tx-addg' }, el('button', { class: 'v2-tx-btn', type: 'button', text: '＋ 묶음 추가', onclick: addGroup })) : null)));
 }
@@ -576,7 +576,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
   const c = d.cats.find((x) => catId(x) === id);
   if (!c) {
     replaceKids(host, el('div', { class: 'v2-tx' }, ...head([...rootCrumbs(), { t: '찾을 수 없음' }], '', []),
-      el('div', { class: 'v2-tx-empty' }, el('b', { text: '이 분류를 찾지 못했어요' }),
+      el('div', { class: 'v2-tx-empty' }, el('b', { text: '이 분류를 찾지 못했습니다' }),
         el('p', { text: '지워졌거나 주소가 바뀌었습니다.' }), el('a', { class: 'btn-text', href: '#/taxonomy', text: '전체 지도로' }))));
     return;
   }
@@ -594,7 +594,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
 
   // 도구줄
   const edit = canEdit();
-  const moveBtn = edit ? toolBtn('묶음 옮기기', 'layers', (ev) => {
+  const moveBtn = edit && d.groups.length ? toolBtn('묶음 옮기기', 'layers', (ev) => {
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
     showCtxMenu(r.left, r.bottom + 4, d.groups.map((g) => ({ label: g.name, checked: g.key === gk,
       run: () => { if (g.key !== gk) void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ group: g.key }) }), `「${g.name}」 묶음으로 옮겼습니다`); } })),
@@ -604,19 +604,18 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
     try { await fn(); toast(ok); reload(); } catch (e: any) { toast((e && e.message) || '실패했습니다', true); }
   };
   const deletable = canDeleteCat(c, d.counts);
-  const moreBtn = edit ? el('button', { class: 'v2-tx-tb ic', type: 'button', 'aria-label': '더 보기', title: '치우기 · 지우기',
-    onclick: (ev: MouseEvent) => {
-      const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-      showCtxMenu(r.right - 220, r.bottom + 4, [
-        archived
-          ? { label: '되살리기', hint: '분류 후보에 다시 넣습니다', run: () => void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ state: 'active' }) }), '되살렸습니다') }
-          : { label: '치우기', hint: '분류 후보에서 뺍니다', run: () => void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ state: 'deprecated' }) }), '치웠습니다. 분류 후보에서 빠집니다') },
-        { sep: true, label: '' },
-        deletable
-          ? { label: '지우기', danger: true, run: () => void del() }
-          : { label: '지우기', off: true, hint: '지식과 프로젝트 목록이 없을 때만' },
-      ], { title: c.name });
-    } }, icon('more', 'v2-tx-ic')) : null;
+  const setState = (): void => void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ state: archived ? 'active' : 'deprecated' }) }), archived ? '되살렸습니다' : '치웠습니다. 분류 후보에서 빠집니다');
+  //  지울 수 있는 분류(지식 · 프로젝트 목록이 없음)만 ⋯ 메뉴다. 할 일이 하나뿐이면 그 일을 하는 단추로 바로 보여 준다(#6565).
+  const moreBtn = !edit ? null : !deletable ? toolBtn(archived ? '되살리기' : '치우기', null, setState)
+    : el('button', { class: 'v2-tx-tb ic', type: 'button', 'aria-label': '더보기', title: '더보기',
+      onclick: (ev: MouseEvent) => {
+        const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+        showCtxMenu(r.right - 220, r.bottom + 4, [
+          { label: archived ? '되살리기' : '치우기', run: setState },
+          { sep: true, label: '' },
+          { label: '지우기', danger: true, run: () => void del() },
+        ], { title: c.name });
+      } }, icon('more', 'v2-tx-ic'));
   const del = async (): Promise<void> => {
     if (!await confirmDialog({ title: `「${c.name}」 분류를 지울까요?`, lines: ['이 분류와 분류 사이 연결이 함께 지워집니다. 되돌릴 수 없습니다.'], confirmText: '지우기', danger: true })) return;
     try { await api('/api/ui/categories/' + id + '/delete', { method: 'POST' }); toast('지웠습니다'); location.hash = '#/taxonomy'; reload(); }
@@ -636,7 +635,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
       should ? el('button', { class: 'lnk', type: 'button', text: dOpen ? '접기' : '펼치기', onclick: () => { if (dOpen) defOpen.delete(id); else defOpen.add(id); repaint(); } }) : null),
     //  여백은 바깥 칸이, 세 줄 자르기는 안쪽 글이 맡는다(한 칸이 둘 다 하면 넷째 줄이 여백 자리에 반쯤 보인다).
     should ? el('div', { class: 'txt' }, el('p', { class: dOpen ? '' : 'clamp', text: should }))
-      : el('div', { class: 'txt none' }, el('p', { text: '정의가 없어요. 자료를 증류할 때 이 분류로 보낼 기준이 없습니다.' })));
+      : el('div', { class: 'txt none' }, el('p', { text: '정의가 없습니다. 자료를 증류할 때 이 분류로 보낼 기준이 없습니다.' })));
 
   // 연결 그림
   const tcs = kn && kn.rows ? typeCounts(kn.rows) : null;
@@ -651,13 +650,13 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
       el('a', { class: 'lnk', href: '#/knowledge?category=' + id, text: '위키에서 모두 보기' })),
     ...(!kn || kn.rows === null ? [el('p', { class: 'v2-tx-note', text: '불러오는 중…' })]
       : kn.err ? [el('p', { class: 'v2-tx-note', text: '지식을 불러오지 못했습니다. ' + kn.err })]
-      : !kn.rows.length ? [el('p', { class: 'v2-tx-note', text: '이 분류에 붙은 지식이 없어요.' })]
+      : !kn.rows.length ? [el('p', { class: 'v2-tx-note', text: '이 분류에 들어 있는 지식이 없습니다.' })]
       : kn.rows.slice(0, 8).map((k) => el('a', { class: 'v2-tx-krow', href: '#/k/' + encodeURIComponent(k.name) },
           el('span', { class: 't', text: k.title || k.name }),
           el('span', { class: 'm', text: `${DOC_TYPE[String(k.type || '')] || String(k.type || '')} · ${k.updated_at ? relTime(k.updated_at) : ''}` })))));
   const pList = el('section', { class: 'v2-tx-list' },
     el('div', { class: 'v2-tx-sech' }, el('b', { text: '프로젝트' }), el('span', { class: 'c', text: `목록 ${n.lists} · 프로젝트 ${fmt(n.projects)}` })),
-    ...(!myLists.length ? [el('p', { class: 'v2-tx-note', text: '이 분류를 단 프로젝트 목록이 없어요. 프로젝트 탭에서 목록의 분류를 정하면 여기 섭니다.' })]
+    ...(!myLists.length ? [el('p', { class: 'v2-tx-note', text: '이 분류를 단 프로젝트 목록이 없습니다. 프로젝트 탭에서 목록의 분류를 정하면 여기에 표시됩니다.' })]
       : myLists.map((l) => {
         const ps = listProjs(Number(l.id));
         return el('div', { class: 'v2-tx-lcard' },

@@ -100,7 +100,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
 
   function fileCard(a: Att): HTMLElement {
     const ext = (/\.([^.]{1,8})$/.exec(a.name) || [])[1];
-    const card: HTMLElement = el('button', { class: 'att-file', type: 'button', 'aria-label': '미리보기 — ' + a.name, onclick: () => view(a, card) },
+    const card: HTMLElement = el('button', { class: 'att-file', type: 'button', 'aria-label': '미리보기: ' + a.name, onclick: () => view(a, card) },
       el('span', { class: 'att-ic' }, pnIcon('doc', 'pn-i')),
       el('span', { class: 'att-tx' },
         el('span', { class: 'att-n', text: a.name }),
@@ -131,7 +131,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
     };
     if (a.url) {
       const img = el('img', { class: 'att-img', alt: '', draggable: 'false' }) as HTMLImageElement;
-      const open = el('button', { class: 'att-open', type: 'button', 'aria-label': '크게 보기 — ' + name, onclick: () => view(a, open) }, img);
+      const open = el('button', { class: 'att-open', type: 'button', 'aria-label': '크게 보기: ' + name, onclick: () => view(a, open) }, img);
       //  못 그리는 파일(깨졌다 · 형식이 다르다)이면 파일 카드로 바꾼다 — 깨진 그림을 두지 않는다.
       img.onerror = () => {
         if (items.indexOf(a) < 0) return;
@@ -164,7 +164,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
     // 먼저 전부 세운다 — 붙여넣거나 놓은 그 순간 모두 보인다. 올리기는 하나씩.
     const batch: Array<[Att, File]> = [];
     for (const f of files) {
-      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} — 파일이 너무 커요(상한 1GB). 나눠서 올려주세요.`, true); continue; }
+      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} 파일이 너무 커요. 한 번에 1GB까지 올릴 수 있어요. 나눠서 올려 주세요.`, true); continue; }
       batch.push([add(f, attachName(f, items.map((a) => a.name))), f]);
     }
     for (const [a, f] of batch) {
@@ -185,14 +185,14 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
         opts.onChanged?.();                   // 프로젝트 자료 칸이 같은 화면에 있으면 바로 보이게
       } catch (e: any) {
         drop(a);
-        if (!upIsAbort(e)) toast(nm + ' 올리기 실패 — ' + (e && e.message ? e.message : e), true);
+        if (!upIsAbort(e)) toast(nm + ' 파일을 올리지 못했어요. ' + (e && e.message ? e.message : e), true);
       }
     }
     if (ok && !opts.dead?.()) {
       // 자료가 된 파일은 그 사실을 말한다(#1881) — 라이블리가 읽고 정리해 두는 대상임을 올린 순간 알린다.
       const n = srcCount; srcCount = 0;
-      toast(n > 0 ? `올렸어요 — 자료함에 ${n}건 담았고, 라이블리가 읽어 둡니다. 이 세션에 시킬 때도 함께 넘어갑니다.`
-        : (opts.projectId() > 0 ? '자료에 올렸어요 — 이 세션에 시킬 때 함께 넘어갑니다.' : '올렸어요 — 이 세션에 시킬 때 함께 넘어갑니다.'));
+      toast(n > 0 ? `${n}건을 자료함에 저장했어요. 이 세션에 시키는 일에도 함께 전달돼요.`
+        : (opts.projectId() > 0 ? '자료에 올렸어요. 이 세션에 시킬 때 함께 전달돼요.' : '올렸어요. 이 세션에 시킬 때 함께 전달돼요.'));
     }
   }
 
@@ -231,7 +231,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
     clear() { for (const a of [...items]) { a.ctl?.abort(); drop(a); } },
     external(f, io) {
       if (btn.inert) return null;
-      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} — 파일이 너무 커요(상한 1GB). 나눠서 올려주세요.`, true); return null; }
+      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} 파일이 너무 커요. 한 번에 1GB까지 올릴 수 있어요. 나눠서 올려 주세요.`, true); return null; }
       const a = add(f, attachName({ name: f.name, type: f.type || '' }, items.map((x) => x.name)));
       a.ctl?.signal.addEventListener('abort', () => io.cancel(), { once: true });
       a.at = urlFor(a.name);
@@ -250,7 +250,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
         fail(msg) {
           if (!live()) return;
           drop(a);
-          toast(a.name + ' 올리기 실패 — ' + msg, true);
+          toast(a.name + ' 파일을 올리지 못했어요. ' + msg, true);
         },
       };
     },

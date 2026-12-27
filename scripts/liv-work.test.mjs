@@ -68,8 +68,8 @@ if (L && P && F) {
   ok(isMachineOpened({ kind: 'auxiliary' }), '#6408 auxiliary is machine-opened without a delegate record');
   for (const kind of ['human', 'task', 'managed', 'collect', 'app', 'login', undefined, '']) ok(!isMachineOpened({ kind }), `#6408 ${kind} retains its existing policy`);
   ok(isLooseLivWork({ kind: 'auxiliary', projectId: 0 }), '#6408 auxiliary shell belongs to machine work when explicitly opened');
-  eq(livWorkWhy({ ...full, ask: "로그를 정리해 줘" }), "«결제 백오프» 세션의 AI가 맡긴 일이에요 · 로그를 정리해 줘", "M2 시킨 세션 이름 · 맡긴 일(첫 줄)");
-  eq(livWorkWhy(full), "«결제 백오프» 세션의 AI가 맡긴 일이에요", "M3 맡긴 일을 모르면(남의 워커 · 옛 서버) 시킨 세션만");
+  eq(livWorkWhy({ ...full, ask: "로그를 정리해 줘" }), "결제 백오프 세션의 AI가 맡긴 일이에요 · 로그를 정리해 줘", "M2 시킨 세션 이름 · 맡긴 일(첫 줄)");
+  eq(livWorkWhy(full), "결제 백오프 세션의 AI가 맡긴 일이에요", "M3 맡긴 일을 모르면(남의 워커 · 옛 서버) 시킨 세션만");
   eq(livWorkWhy({ ...full, originLabel: null }), "다른 세션의 AI가 맡긴 일이에요", "M4 시킨 세션 이름도 모르면(남의 세션) 이름 없이");
   eq([livWorkWhy({ ...full, cron: "distill", cronLabel: "자료 증류" }), livWorkWhy({ ...full, cron: "distill" })],
     ["예약 작업이 연 세션이에요 · 자료 증류", "예약 작업이 연 세션이에요 · distill"], "M5 예약 작업은 잡 이름(없으면 잡 id)");

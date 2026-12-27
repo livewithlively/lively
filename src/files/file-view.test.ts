@@ -166,7 +166,7 @@ test("F3 화면 흐름 — 정보 → (403 동의 안내) → 없으면 옛 링�
   before(paint, "if (env.replaceRoute) env.replaceRoute(fileLinkHash(root, to));", "else location.replace(fileLinkHash(root, to));", "셸이 준 넘기기를 안 쓴다");
   assert.match(paint, /const current = env\.isCurrent \?\? \(\(\): boolean => location\.hash === startHash\);/, "셸이 준 «아직 이 자리인가» 를 안 쓴다");
   assert.doesNotMatch(paint, /location\.hash !== startHash/, "주소 비교가 남아 있다 — 새 셸의 탭은 주소로 재면 굳는다");
-  before(paint, "await sameNameNear(root, rel)", "이 링크의 대상을 찾을 수 없어요", "후보 없이 안내만 그린다");
+  before(paint, "await sameNameNear(root, rel)", "이 링크의 대상을 찾을 수 없습니다", "후보 없이 안내만 그린다");
   assert.match(fp, /api\('\/api\/ui\/terminal\/browse\/similar\?' \+ browseQs\(root, rel\)\)/, "같은 이름 후보를 서버에 묻지 않는다");
 });
 

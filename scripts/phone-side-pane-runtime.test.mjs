@@ -333,9 +333,9 @@ check(Js(p.d2) === Js({ title: "앱 2개", count: 2, icon: "svg" }), "D2 하나 
 check(p.d3 === "null", "D3 다 떼면 null", p.d3);
 check(!!p.before && !p.before.mAside && p.before.act === "files" && !!p.after && p.after.mAside && p.after.opens > p.before.opens && p.after.act === "sessapp", "D1b appDoor.open() → 서랍이 열리고 붙은 앱 탭이 켜진다", { before: p.before, after: p.after });
 check(!!hp.h0 && hp.h0.exists && hp.h0.hidden && hp.h0.disp === "none", "H0 실제 세션 머리줄에 [붙은 앱] 단추가 있고 처음엔 숨었다", hp.h0);
-check(!!hp.h1 && hp.h1.disp === "none" && hp.h1.label === "붙은 앱 장표 수정 열기" && hp.h1.text === "장표 수정" && hp.h1.svg, "H1 watch 가 앱을 주면 이름표 · 글자 · 아이콘을 받는다 · 폰에는 서지 않는다(#6761)", hp.h1);
+check(!!hp.h1 && hp.h1.disp === "none" && hp.h1.label === "추가한 앱 장표 수정 열기" && hp.h1.text === "장표 수정" && hp.h1.svg, "H1 watch 가 앱을 주면 이름표 · 글자 · 아이콘을 받는다 · 폰에는 서지 않는다(#6761)", hp.h1);
 check(hp.h2 === 1, "H2 누르면 appDoor.open()", hp.h2);
-check(!!hp.h3 && hp.h3.label === "붙은 앱 2개 열기" && hp.h3.text === "앱 2개", "H3 앱 2개면 이름표 «붙은 앱 2개 열기»(«붙은 앱 앱 2개» 로 겹치지 않는다)", hp.h3);
+check(!!hp.h3 && hp.h3.label === "추가한 앱 2개 열기" && hp.h3.text === "앱 2개", "H3 앱 2개면 이름표 «붙은 앱 2개 열기»(«붙은 앱 앱 2개» 로 겹치지 않는다)", hp.h3);
 const shows = (r) => !!r.q && !!r.q.head && r.q.head.wide !== "none";
 check(shows(F) && shows(T), "H4 눕힌 폰 · 태블릿 머리줄에는 [붙은 앱] 이 선다", { flat: F.q && F.q.head && F.q.head.wide, tablet: T.q && T.q.head && T.q.head.wide });
 const two = (a) => !!a && Js(a.labels) === Js(["세션 자료 열기", "더 보기"]) && !a.spill.length && a.inside && a.apart && a.vw && !a.err;

@@ -102,7 +102,7 @@ async function PAGE_MAIN() {
     const text = () => el.innerText;
     return { id, h, el, text, n: (s) => text().split(s).length - 1, empty: () => (el.querySelector(".sc-empty") || {}).textContent || "", hits: () => ({ ...(hits[id] || {}) }) };
   };
-  const LAG = "진행을 따라가지 못하고 있어요";
+  const LAG = "진행 상황을 받지 못하고";
   try {
     const a = mount("a", 504, OLD, true), a3 = mount("a3", 504, OLD, false), b = mount("b", 504, 403, true), c1 = mount("c1", 404, 403, true), c2 = mount("c2", 504, 403, true);
     const d1 = mount("d1", 409, (node) => (node === "" ? OLD : 403), true), d2 = mount("d2", 409, OLD, true);
@@ -117,7 +117,7 @@ async function PAGE_MAIN() {
     const d4 = mount("d4", { why: "이 하네스의 대화는 여기서 보여 주지 못해요." }, 403, true);
     const d3 = ["d3", "d3b", "d3c"].map((id) => mount(id, 409, named, false, id === "d3c" ? noId : { ...pc(id, false), owned: id !== "d3b" }));
     const g = mount("g", OLD, 403, true), g3 = mount("g3", OLD, 403, true), g4 = mount("g4", OLD, 403, true, { owned: false });
-    const STOPPED = "아래에 말을 걸면 이어서 열려요", foot = (m) => ({ form: !m.el.querySelector("form").hidden, again: [...m.el.querySelectorAll(".sc-bar button")].some((b) => b.textContent === "이어서 대화하기") });
+    const STOPPED = "아래에 글을 보내면 다시 열립니다", foot = (m) => ({ form: !m.el.querySelector("form").hidden, again: [...m.el.querySelectorAll(".sc-bar button")].some((b) => b.textContent === "이어서 대화하기") });
     await settle(1200);
     R.g0 = { note: g.text().includes(STOPPED), g4: foot(g4) };
     R.a1 = { old: a.n("앞서 한 답입니다"), empty: a.empty() };
@@ -167,7 +167,7 @@ async function PAGE_MAIN() {
     //  읽던 세션이 이어서 실패한다
     BOX.e = 504; BOX.e3 = 504;
     await settle(1500);
-    R.c1b = { more: c1.n("마지막까지 한 일입니다"), old: c1.n("앞서 한 답입니다"), empty: c1.empty(), text: c1.text().includes("터미널로 보세요") };
+    R.c1b = { more: c1.n("마지막까지 한 일입니다"), old: c1.n("앞서 한 답입니다"), empty: c1.empty(), text: c1.text().includes("터미널에서 볼 수 있습니다") };
     R.c3 = { read: c1.text().includes(STOPPED), waiting: c2.text().includes(STOPPED), mounted: f2.text().includes(STOPPED) };
     R.i3 = { old: i1.n("앞서 한 답입니다"), empty: i1.empty() };
     R.d1b = { old: d1.n("앞서 한 답입니다"), empty: d1.empty(), nodes: d1.hits().nodes };
@@ -175,11 +175,11 @@ async function PAGE_MAIN() {
     R.d3b = d3.map((m) => ({ old: m.n("앞서 한 답입니다"), empty: m.empty() }));
     BOX.c2 = OLD + MORE;
     R.g1a = { note: g.text().includes(STOPPED), g4: foot(g4) };
-    g3.el.querySelector(".livc-note").textContent = "멈춤을 보냈어요.";
+    g3.el.querySelector(".livc-note").textContent = "멈추라고 보냈습니다.";
     //  그 컴퓨터에서 같은 번호로 다시 열렸다. 이으라는 말이 기록에 오르기 전이다
     g.h.update(row("g", true)); g3.h.update(row("g3", true)); g4.h.update(row("g4", true, { owned: false }));
     await settle(400);
-    R.g1b = { note: g.text().includes(STOPPED), kept: g3.text().includes("멈춤을 보냈어요."), g4: foot(g4) };
+    R.g1b = { note: g.text().includes(STOPPED), kept: g3.text().includes("멈추라고 보냈습니다."), g4: foot(g4) };
     BOX.g = OLD + said("다시 열려 이어서 한 일입니다");
     await settle(14000);
     R.g1c = { read: g.n("다시 열려 이어서 한 일입니다"), old: g.n("앞서 한 답입니다") };
@@ -190,11 +190,11 @@ async function PAGE_MAIN() {
     R.c2 = { more: c2.n("마지막까지 한 일입니다"), empty: c2.empty() };
     R.d2b = { old: d2.n("앞서 한 답입니다") };
     R.e1 = { lag: e.text().includes(LAG), lag3: e3.text().includes(LAG) };
-    e3.el.querySelector(".livc-note").textContent = "멈춤을 보냈어요.";   // 그새 다른 일이 제 안내를 세웠다
+    e3.el.querySelector(".livc-note").textContent = "멈추라고 보냈습니다.";   // 그새 다른 일이 제 안내를 세웠다
     BOX.e = OLD + MORE; BOX.e3 = OLD + said("더한 답입니다");   // 새 사람 말이 오면 어떤 안내든 걷는 것은 원래 동작이다. 여기서는 답만 는다
     await settle(8000);
     R.e2 = { lag: e.text().includes(LAG), more: e.n("마지막까지 한 일입니다") };
-    R.e3 = { kept: e3.text().includes("멈춤을 보냈어요."), read: e3.n("더한 답입니다") };
+    R.e3 = { kept: e3.text().includes("멈추라고 보냈습니다."), read: e3.n("더한 답입니다") };
     //  목록은 4초마다 온다. 그 사이 안내가 사라진 적이 있는지도 본다
     let blank = 0; const eye = new MutationObserver(() => { if (!h1.empty()) blank++; }); eye.observe(h1.el, { childList: true, subtree: true });
     const h1n = h1.hits().box;
@@ -239,7 +239,7 @@ check(is(R.a2, { more: 1, old: 1 }), "A2 ★ 그 컴퓨터가 다시 답하면 �
 check(R.a3 && R.a3.old === 1 && R.a3.box > 5 && R.a3.box <= 21 && R.a3.boxAfter === 0 && R.a3.logAfter === 0, "A3 ★ 꺼진 세션이면 그 컴퓨터를 스무 번까지만 다시 물어보고 멈춘다", R.a3);
 check(R.b1 && /답하지 않/.test(R.b1.empty) && !/중앙 기록이 없/.test(R.b1.empty), "B1 읽지 못한 것을 «기록이 없다»고 하지 않는다", R.b1);
 check(is(R.b2, { more: 1, old: 1, empty: "" }), "B2 ★ 다시 답하면 누르지 않아도 대화가 보인다", R.b2);
-check(R.c1a && /터미널로 보세요/.test(R.c1a.empty), "C1 (배선) 살아 있는 동안에는 터미널로 보라고 한다", R.c1a);
+check(R.c1a && /터미널에서 볼 수 있습니다/.test(R.c1a.empty), "C1 (배선) 살아 있는 동안에는 터미널로 보라고 한다", R.c1a);
 check(is(R.c1b, { more: 1, old: 1, empty: "", text: false }), "C1 ★ 꺼진 것을 알면 다시 읽어 대화를 보이고 «터미널로 보세요»를 걷는다", R.c1b);
 check(is(R.c2, { more: 1, empty: "" }), "C2 꺼진 뒤에 잠깐 못 읽어도 답하는 대로 보인다", R.c2);
 check(is(R.c3, { read: true, waiting: true, mounted: true }), "C3 ★ 말을 걸면 이어서 열린다는 안내는 다시 읽어도 남는다", R.c3);
@@ -252,23 +252,23 @@ check(R.d4 && R.d4.empty && R.d4.again === 0, "D4 대화를 읽을 수 없는 �
 check(is(R.e1, { lag: true, lag3: true }), "E1 세 번 이어 실패하면 다시 붙는 중이라고 알린다", R.e1);
 check(is(R.e2, { lag: false, more: 1 }), "E2 ★ 다시 읽히면 그 안내를 걷는다", R.e2);
 check(is(R.e3, { kept: true, read: 1 }), "E3 그새 선 다른 안내는 걷지 않는다", R.e3);
-check(R.f1 && /아직 중앙 기록이 없어요/.test(R.f1.empty), "F1 정말 기록이 없는 세션의 안내는 전과 같다", R.f1);
-check(R.f2 && /아직 불러오지 못했어요/.test(R.f2.empty) && is(R.f2b, { more: 0 }), "F2 꺼졌고 어디에도 없으면 되묻지 않는다", { a: R.f2, b: R.f2b });
-check(R.f3 && R.f3.minute <= 8 && R.f3.ten <= 20 && R.f3.after >= 1 && R.f3.after <= 2 && /다시 불러오고 있어요/.test(R.f3.empty), "F3 꺼졌고 계속 답이 없으면 되묻기가 드물어지고, 가장 긴 간격으로 이어 간다", R.f3);
+check(R.f1 && /아직 대화 기록이 없습니다/.test(R.f1.empty), "F1 정말 기록이 없는 세션의 안내는 전과 같다", R.f1);
+check(R.f2 && /아직 불러오지 못했습니다/.test(R.f2.empty) && is(R.f2b, { more: 0 }), "F2 꺼졌고 어디에도 없으면 되묻지 않는다", { a: R.f2, b: R.f2b });
+check(R.f3 && R.f3.minute <= 8 && R.f3.ten <= 20 && R.f3.after >= 1 && R.f3.after <= 2 && /다시 불러오고 있습니다/.test(R.f3.empty), "F3 꺼졌고 계속 답이 없으면 되묻기가 드물어지고, 가장 긴 간격으로 이어 간다", R.f3);
 check(is(R.g0, { note: false }) && is(R.g1a, { note: true }) && R.g1a.g4.again, "G1 (배선) 꺼지면 말을 걸라고 한다", { a: R.g0, b: R.g1a });
 check(is(R.g1b, { note: false }), "G1 ★ 같은 번호로 다시 열리면 꺼졌다는 안내를 걷는다", R.g1b);
 check(is(R.g1c, { read: 1, old: 1 }), "G1 다시 열린 다음의 답을 이어서 읽는다", R.g1c);
 check(is(R.g2, { note: true }), "G2 ★ 또 꺼지면 다시 알린다", R.g2);
 check(is(R.g1b, { kept: true }), "G3 그새 선 다른 안내는 걷지 않는다", R.g1b);
 check(R.g0 && R.g1b && JSON.stringify(R.g1b.g4) === JSON.stringify(R.g0.g4), "G4 ★ 남의 세션도 다시 열리면 입력칸 자리가 처음으로 돌아온다", { a: R.g0, b: R.g1b });
-check(R.i1 && /시험 맥 \(격리\)에만 저장/.test(R.i1.empty) && /켜지면/.test(R.i1.empty) && !/첫 턴이 끝나면/.test(R.i1.empty), "I1 ★ 그 컴퓨터에만 있는 꺼진 세션의 대화는 어디에 있고 언제 보이는지 말한다", R.i1);
+check(R.i1 && /시험 맥 \(격리\)에만 저장/.test(R.i1.empty) && /켜지면/.test(R.i1.empty) && !/첫 답이 끝나면/.test(R.i1.empty), "I1 ★ 그 컴퓨터에만 있는 꺼진 세션의 대화는 어디에 있고 언제 보이는지 말한다", R.i1);
 check(R.i1 && R.i1.again === 0, "I1 컴퓨터가 꺼져 있는 동안에는 목록이 와도 되묻지 않는다", R.i1);
 check(R.i1 && R.i1.live && !/에만 저장/.test(R.i1.live), "I2 살아 있는 세션의 안내는 전과 같다", R.i1);
 check(is(R.i3, { old: 1, empty: "" }), "I3 ★ 그 컴퓨터가 켜지면 누르지 않아도 대화가 보인다", R.i3);
-check(R.h1 && R.h1.asked >= 1 && R.h1.asked <= 6 && R.h1.blank === 0 && /다시 불러오고 있어요/.test(R.h1.empty), "H1 ★ 목록이 올 때마다 다시 읽지 않고, 안내가 깜빡이지 않는다", R.h1);
+check(R.h1 && R.h1.asked >= 1 && R.h1.asked <= 6 && R.h1.blank === 0 && /다시 불러오고 있습니다/.test(R.h1.empty), "H1 ★ 목록이 올 때마다 다시 읽지 않고, 안내가 깜빡이지 않는다", R.h1);
 check(is(R.h2, { before: 0, old: 1 }), "H2 목록이 기록의 자리를 새로 알려 주면 곧바로 읽는다", R.h2);
 check(is(R.h3, { before: 0, after: 1 }), "H3 답을 기다리던 세션이 다시 열리면 곧바로 읽는다", R.h3);
-const CUT = /시험 맥 \(격리\) 연결이 끊겼어요\. 다시 연결되면 그대로 이어져요\./;
+const CUT = /시험 맥 \(격리\) 연결이 끊겼습니다\. 다시 연결되면 그대로 이어집니다\./;
 check(is(R.j1, { term: false, frames: 0, old: 1, empty: "" }) && CUT.test(R.j1.line), "J1 ★ 컴퓨터가 꺼진 세션을 열면 직전 대화가 보이고, 연결이 끊겼다고 말한다", R.j1);
 check(is(R.j1b, { term: false, old: 1 }) && CUT.test(R.j1b.line), "J1 남의 세션이어도 같다", R.j1b);
 check(is(R.j2, { term: true, frames: 1, line: "" }), "J2 ★ 그 컴퓨터가 돌아오면 누르지 않아도 터미널로 가고 그 줄은 걷힌다", R.j2);

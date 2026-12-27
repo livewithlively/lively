@@ -64,7 +64,7 @@ export function composerMention(): ComposerMention {
 
   function paintChips(): void {
     chips.hidden = !chosen.length;
-    chips.replaceChildren(...chosen.map((m) => el('span', { class: 'pn-att-c ppl', title: `${m.name} 을(를) 이 세션에 초대해요 — 열리면 함께 봅니다. ${sessionInviteGenericNote(accessConfig())}`.trim() },
+    chips.replaceChildren(...chosen.map((m) => el('span', { class: 'pn-att-c ppl', title: `${m.name} 님을 이 세션에 초대해요. 세션이 열리면 함께 봐요. ${sessionInviteGenericNote(accessConfig())}`.trim() },
       personFace(m.id, 'v2-ppl-ava', m.name),
       el('span', { class: 'n', text: m.name + (m.kind === 'agent' ? ' (AI)' : '') }),
       el('button', { class: 'pn-att-x', type: 'button', title: '초대 빼기', 'aria-label': '초대 빼기', text: '✕',

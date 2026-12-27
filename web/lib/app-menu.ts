@@ -21,36 +21,36 @@ export interface AppVersion {
 }
 
 /** 메뉴 한 줄 — ctx-menu.ts 의 CtxRow 와 같은 모양(잎이라 import 하지 않는다). */
-export interface MenuRow { label: string; run?: () => void; danger?: boolean; sep?: boolean; off?: boolean; icon?: string; hint?: string }
+export interface MenuRow { label: string; run?: () => void; danger?: boolean; sep?: boolean; off?: boolean; icon?: string; hint?: string; sub?: MenuRow[] }
 
 export interface MenuHandlers {
-  edit(): void;          // 「AI에게 고치기…」 — 세션 입력칸을 채운다(보내지 않는다)
+  edit(): void;          // 「AI에게 고치기」 — 세션 입력칸을 채운다(보내지 않는다)
   prefs(): void;         // 「표시 설정」 — 앱에 prefs-open 알림
-  versions(): void;      // 「판 이력…」
+  versions(): void;      // 「버전 이력」
   original(): void;      // 「원본으로 되돌리기」
-  big(): void;           // 「크게 보기」
-  detach(): void;        // 「이 세션에서 떼기」
-  /** #4482 「새 탭에서 열기」 — 맨 앱 주소(라이블리 밖 · 폰 홈 화면). 앱 주소가 꺼진 워크스페이스면 없다(줄을 그리지 않는다). */
-  tab?(): void;
+  big(): void;           // 「새 창에서 열기」(손가락만 있는 기기는 「크게 보기」 — 새 창이 없어 그 자리에서 커진다)
+  detach(): void;        // 「이 세션에서 빼기」
 }
 
 /**
- * ⋯ 메뉴의 줄. 순서가 곧 뜻이다 — 고치는 길(AI·설정·판) → 보는 길(크게) → 떼기(위험색, 맨 아래 관례).
+ * ⋯ 메뉴의 줄. 순서가 곧 뜻이다 — 고치는 길(AI·설정·판) → 여는 길 → 떼기(위험색, 맨 아래 관례).
+ *  지금 못 하는 일은 적지 않는다(#6565) — 종전엔 흐린 줄 둘(표시 설정 · 원본으로 되돌리기)이 거의 늘 서 있었다.
+ *  맨 앱 주소(라이블리 밖에서 여는 주소, #4482)로 여는 단추는 앱 화면에 있다(v2/app-ui.ts). 여기 두면 «새 창» 이 둘이 된다.
  *  @param app.hasPrefs 앱 화면이 떠 있고 **표시 설정을 받겠다고 구독**했나(SDK lively.ui.onPrefsOpen → ui/subscribe {topic:'prefs-open'}).
- *                      안 했으면 보내 봐야 받을 곳이 없다 — 흐리게 두고 까닭을 힌트로(격리 리뷰).
  *  @param app.overridesBuiltin 워크스페이스 판이 원본을 덮고 있나(아니면 「원본으로」는 할 일이 없다)
  *  @param app.versionNo 지금 판 번호(모르면 null — 힌트를 비운다 · 옛 게이트웨이는 안 준다)
+ *  @param app.inPlace 새 창이 없는 기기인가
  */
-export function sessAppMenuRows(app: { title: string; hasPrefs: boolean; overridesBuiltin: boolean; versionNo: number | null }, h: MenuHandlers): MenuRow[] {
+export function sessAppMenuRows(app: { title: string; hasPrefs: boolean; overridesBuiltin: boolean; versionNo: number | null; inPlace?: boolean }, h: MenuHandlers): MenuRow[] {
   return [
-    { label: 'AI에게 고치기…', icon: 'pencil', hint: '세션에 말하기', run: h.edit },
-    { label: '표시 설정', icon: 'sliders', off: !app.hasPrefs, hint: app.hasPrefs ? '나에게만' : '이 앱은 표시 설정이 없어요', run: h.prefs },
-    { label: '버전 이력…', icon: 'clock', hint: app.versionNo ? verName(app.versionNo) : undefined, run: h.versions },
-    { label: '원본으로 되돌리기', icon: 'undo', off: !app.overridesBuiltin, hint: app.overridesBuiltin ? '릴리스 버전으로' : '지금이 원본', run: h.original },
+    { label: 'AI에게 고치기', icon: 'pencil', run: h.edit },
+    ...(app.hasPrefs ? [{ label: '표시 설정', icon: 'sliders', run: h.prefs }] : []),
+    { label: '버전 이력', icon: 'clock', hint: app.versionNo ? verName(app.versionNo) : undefined, run: h.versions },
+    ...(app.overridesBuiltin ? [{ label: '원본으로 되돌리기', icon: 'undo', run: h.original }] : []),
     { label: '', sep: true },
-    { label: '크게 보기', icon: 'expand', hint: '새 탭 · 화면 가득', run: h.big },
-    ...(h.tab ? [{ label: '새 탭에서 열기', icon: 'ext', hint: '앱 주소 · 폰 홈 화면', run: h.tab }] : []),
-    { label: '이 세션에서 떼기', icon: 'x', danger: true, hint: '데이터는 남음', run: h.detach },
+    app.inPlace ? { label: '크게 보기', icon: 'expand', run: h.big } : { label: '새 창에서 열기', icon: 'window', run: h.big },
+    { label: '', sep: true },
+    { label: '이 세션에서 빼기', icon: 'x', danger: true, run: h.detach },
   ];
 }
 
@@ -87,6 +87,8 @@ export function originVersionNo(versions: readonly AppVersion[]): number | null 
   return o ? o.version_no : null;
 }
 
+/** 이력 메뉴가 한 번에 보이는 버전 수 — 나머지는 「이전 버전」 안에 접는다. */
+export const VERSIONS_SHOWN = 10;
 /** 판 이력 메뉴의 줄 — 지금 판은 누를 수 없고(「지금」), 나머지는 누르면 그 판으로 되돌린다. */
 export function versionRows(versions: readonly AppVersion[], revert: (versionNo: number) => void): MenuRow[] {
   const when = (iso: string): string => {
@@ -95,7 +97,7 @@ export function versionRows(versions: readonly AppVersion[], revert: (versionNo:
     const p = (n: number) => String(n).padStart(2, '0');
     return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
   };
-  return [...versions].sort((a, b) => b.version_no - a.version_no).map((v) => {
+  const rows = [...versions].sort((a, b) => b.version_no - a.version_no).map((v): MenuRow => {
     const who = v.origin === 'builtin' ? '원본 · 릴리스 ' + v.version : [v.saved_by, when(v.saved_at)].filter(Boolean).join(' · ');
     const note = versionNote(v.note);   // 서버 글 머리의 «n판:» · «—» 를 화면 말로(점검 6-13 후속)
     return {
@@ -106,4 +108,6 @@ export function versionRows(versions: readonly AppVersion[], revert: (versionNo:
       run: v.is_current ? undefined : () => revert(v.version_no),
     };
   });
+  const older = rows.slice(VERSIONS_SHOWN);
+  return older.length ? [...rows.slice(0, VERSIONS_SHOWN), { label: '', sep: true }, { label: '이전 버전', icon: 'clock', hint: `${older.length}개`, sub: older }] : rows;
 }

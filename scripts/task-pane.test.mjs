@@ -209,8 +209,8 @@ const read = (p) => readFileSync(path.join(root, p), "utf8");
     "K3 담은 목록의 울타리는 곁칸 한 벌의 뿌리 — 다른 세션 탭의 글칸으로 새지 않는다");
   eq(/sessions\/\$\{encodeURIComponent\(sid\)\}\/tasks`, \{ method: 'PUT', body: JSON\.stringify\(\{ taskIds: ids \}\) \}/.test(tk), true, "K4 순서 바꾸기·넣기·빼기는 모두 PUT 한 길(목록을 통째로)");
   eq(/putIntoSession\(myIds\(\), text\)/.test(tk) && /registerSessionInput\(/.test(read("web/session-chat.ts")) && /m\.cmd === 'paste' && typeof m\.text === 'string'\) \{ pasteText\(m\.text\)/.test(read("web/standalone/terminal.ts")), true,
-    "K5 [본문 넣기] → 세션 화면의 입력칸(터미널이면 붙여넣기) — 보내지 않는다");
-  eq(/else if \(o\) act = textAct\('세션으로 →'/.test(tk) && /else act = textAct\('이 세션에 넣기 \+'/.test(tk), true, "K6 세션이 있으면(멈춤 포함) [세션으로], 없을 때만 [이 세션에 넣기]");
+    "K5 [입력칸에 추가] → 세션 화면의 입력칸(터미널이면 붙여넣기) — 보내지 않는다");
+  eq(/else if \(o\) act = textAct\('세션으로'/.test(tk) && /else act = textAct\('이 세션에 추가'/.test(tk), true, "K6 세션이 있으면(멈춤 포함) [세션으로], 없을 때만 [이 세션에 추가]");
   eq([/pn-tk-st/.test(ct.slice(ct.indexOf("function paint()"), ct.indexOf("function dropIndex"))), /TASK_DRAG_TYPE/.test(tk)], [false, true],
     "K7 글칸 배지엔 상태 아이콘이 없다(원준 2026-09-27) · 곁칸 줄을 끌어 글칸 배지 줄에 놓을 수 있다");
   eq([/root\.append\(head, top, list\);/.test(tk), /replaceKids\(topDyn, \.\.\.tops\);/.test(tk), /tops\.push\(sec\);/.test(tk), /tops\.push\(groupHead\('외부 태스크'/.test(tk)], [true, true, true, true],
@@ -223,10 +223,10 @@ const read = (p) => readFileSync(path.join(root, p), "utf8");
       /pinFirst\(ext\.open, justAdded\)/.test(tk)],
     [false, true, true, true, true, true],
     "K12 새 태스크: 맨 아래 칸 없음 · 목록 머리(.pj-top) 바로 밑 · 제목+본문을 한 번에 보낸다 · 그 칸에서 치는 동안에도 목록은 그린다 · 한글 조합 중 Enter 는 보내지 않는다 · 방금 더한 것은 맨 위");
-  eq([/textAct\('입력칸에 넣기'/.test(tk), /'## 태스크 본문'/.test(tk)], [true, true], "K13 목록엔 제목만 · AI 입력칸에 넣을 땐 본문까지 함께(taskPromptText)");
+  eq([/textAct\('입력칸에 추가'/.test(tk), /'## 태스크 본문'/.test(tk)], [true, true], "K13 목록엔 제목만 · AI 입력칸에 넣을 땐 본문까지 함께(taskPromptText)");
   //  #5581 고치기 — 이미 더한 태스크도 제목·본문을 한 칸에서 · 칸 밖 누름은 저장 · 같은 저장을 두 번 보내지 않는다 · 안내 문구는 짧게(원준 2026-11-17)
   eq([/JSON\.stringify\(\{ name, description: description \|\| null \}\)/.test(tk), /if \(editSaving\) return editSaving;/.test(tk),
-      /if \(edits\.has\(tid\)\) void saveEdit\(t\); else closeEdit\(tid, false\);/.test(tk), /label: '고치기', icon: 'pencil'/.test(tk),
+      /if \(edits\.has\(tid\)\) void saveEdit\(t\); else closeEdit\(tid, false\);/.test(tk), /label: '제목과 본문 고치기', icon: 'pencil'/.test(tk),
       /placeholder: '제목' \}/.test(tk), /placeholder: '본문 \(선택\)' \}/.test(tk), /rowSaver/.test(tk)],
     [true, true, true, true, true, true, false],
     "K14 고치기: 제목·본문을 한 번에 저장 · 도는 저장은 하나 · 칸 밖을 누르면 고친 것 저장 · ⋯ 메뉴에 고치기 · 짧은 자리표시 글 · 옛 본문 자동저장 없음");

@@ -43,7 +43,7 @@ export function routesAppFor(status: ConnectStatus | null, key: string, label: s
   if (status) return status.apps.find((a) => a.app === key) ?? null;
   return {
     app: key, label, app_ready: null, routes: null, recommended: null, blocked_before: null,
-    can_register: false, connect_url: null, skill: '', note: null, error: '연결 상태를 불러오지 못했어요',
+    can_register: false, connect_url: null, skill: '', note: null, error: '연결 상태를 불러오지 못했습니다',
   };
 }
 
@@ -55,11 +55,11 @@ export async function loadConnectStatus(): Promise<ConnectStatus> {
 // ══ 목록 ═══════════════════════════════════════════════════════════════════════════
 
 const GROUPS: Array<{ b: RowBucket[]; title: string; note: string }> = [
-  { b: ['half'], title: '하나만 더 하면 돼요', note: '수집 상태나 로그인을 확인해 주세요.' },
-  { b: ['off'], title: '바로 연결할 수 있어요', note: '눌러서 안내대로 하면 돼요' },
-  { b: ['on'], title: '연결돼 있어요', note: '모으고 있거나, Claude 커넥터로 이어 두었어요' },
-  { b: ['soon'], title: '먼저 준비가 필요해요', note: '관리자나 라이블리가 먼저 할 일이 있어요' },
-  { b: ['err'], title: '상태를 불러오지 못했어요', note: '앱을 누르면 그 앱만 다시 불러와요' },
+  { b: ['half'], title: '하나만 더 하면 됩니다', note: '수집 상태나 로그인을 확인해 주세요.' },
+  { b: ['off'], title: '바로 연결할 수 있습니다', note: '눌러서 안내대로 하면 됩니다' },
+  { b: ['on'], title: '연결돼 있습니다', note: '모으고 있거나, Claude 커넥터로 연결해 두었습니다' },
+  { b: ['soon'], title: '먼저 준비가 필요합니다', note: '관리자나 라이블리가 먼저 할 일이 있습니다' },
+  { b: ['err'], title: '상태를 불러오지 못했습니다', note: '앱을 누르면 그 앱만 다시 불러옵니다' },
 ];
 
 /** 앱 한 줄 — 이름 · «어떻게 연결돼 있나» · 막힌 앞 길 한 줄 · 다음 걸음 단추. 줄 전체가 그 앱 상세로 간다(걸음은 상세가 이끈다). */
@@ -77,7 +77,7 @@ function appRow(a: ConnectAppStatus): HTMLElement {
 
 /** 목록 — 묶음 넷(정할 것 · 바로 연결 · 모으는 중 · 준비 필요)과 요약. 못 읽으면 그 사실만 말한다(거짓 «연결 전» 을 만들지 않는다). */
 export function appRows(status: ConnectStatus | null, q = ''): HTMLElement {
-  if (!status) return el('p', { class: 'v2-desc', style: 'color:var(--warn-text)', text: '앱 연결 상태를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.' });
+  if (!status) return el('p', { class: 'v2-desc', style: 'color:var(--warn-text)', text: '앱 연결 상태를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.' });
   const hit = status.apps.filter((a) => !q || a.label.toLowerCase().includes(q) || a.app.includes(q));
   const n = rowSummary(status.apps);
   const sum = el('div', { class: 'cn-sum' },
@@ -93,11 +93,11 @@ export function appRows(status: ConnectStatus | null, q = ''): HTMLElement {
       el('div', { class: 'cn-list cn-rt-list' }, ...items.map(appRow)));
   }).filter(Boolean) as HTMLElement[];
   const warn = status.prereq.vault_ready === false
-    ? el('p', { class: 'cn-arrived off' }, el('b', { text: '연결 정보를 저장할 수 없는 상태예요. ' }),
-      el('span', { text: '라이블리를 설치·운영하는 분께 «자격 금고 키(CONNECTOR_SECRET_KEY) 설정» 을 부탁해 주세요. 그 전에는 어떤 앱도 연결되지 않아요.' }))
+    ? el('p', { class: 'cn-arrived off' }, el('b', { text: '연결 정보를 저장할 수 없는 상태입니다. ' }),
+      el('span', { text: '라이블리를 설치하고 운영하는 분에게 인증 정보 저장용 키(CONNECTOR_SECRET_KEY)를 설정해 달라고 부탁해 주세요. 설정하기 전에는 어떤 앱도 연결할 수 없습니다.' }))
     : null;
   return el('div', { class: 'cn-rt-list-wrap' }, ...(warn ? [warn] : []), sum,
-    ...(groups.length ? groups : [el('p', { class: 'v2-empty', text: q ? `'${q}' 와(과) 맞는 앱이 없어요.` : '연결할 수 있는 앱이 없어요.' })]));
+    ...(groups.length ? groups : [el('p', { class: 'v2-empty', text: q ? `'${q}' 와(과) 맞는 앱이 없습니다.` : '연결할 수 있는 앱이 없습니다.' })]));
 }
 
 /** 내 연결 표(me-logins SvcView)의 줄 — 길 목록 밖의 줄을 그리는 데 쓰는 칸만. */
@@ -126,11 +126,11 @@ export function otherRows(view: { all: OtherAppIn[]; connected: OtherAppIn[] } |
   const known = new Set((status?.apps ?? []).map((a) => a.app));
   if (!status) {
     const base = view.all.filter((s) => !s.dynamic && hit(s));
-    if (base.length) out.push(group('앱', '앱을 누르면 그 앱의 연결을 볼 수 있어요', base.map((s) => row(s, isOn(s) ? '내 계정으로 연결됨' : '앱을 눌러 연결 상태를 봐 주세요'))));
+    if (base.length) out.push(group('앱', '앱을 누르면 그 앱의 연결을 볼 수 있습니다', base.map((s) => row(s, isOn(s) ? '내 계정으로 연결됨' : '앱을 눌러 연결 상태를 봐 주세요'))));
   }
   const dyn = view.all.filter((s) => s.dynamic && !known.has(s.key) && hit(s));
-  if (dyn.length) out.push(group('그 밖에 연결할 수 있는 앱', '관리자가 등록한 앱이에요 — AI 가 내 계정으로 직접 써요(자료를 모으지는 않아요)',
-    dyn.map((s) => row(s, isOn(s) ? '내 계정으로 연결됨' : '아직 연결 전 — 계정으로 한 번 허용하면 돼요'))));
+  if (dyn.length) out.push(group('그 밖에 연결할 수 있는 앱', '관리자가 등록한 앱입니다. AI가 내 계정으로 직접 쓰고, 자료로 저장하지는 않습니다',
+    dyn.map((s) => row(s, isOn(s) ? '내 계정으로 연결됨' : '아직 연결하지 않았습니다. 계정으로 한 번 허용하면 됩니다'))));
   return out;
 }
 
@@ -167,13 +167,13 @@ export interface RoutesCtx {
 
 /** 상세 맨 위 «연결 길» 칸 — 권하는 길 펼침 + «다른 길». */
 export function routesSection(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement {
-  const head = el('div', { class: 'cn-gh' }, el('b', { role: 'heading', 'aria-level': '2', text: '연결하는 길' }), el('span', { class: 'h', text: '위에서부터 권하는 순서예요' }));
+  const head = el('div', { class: 'cn-gh' }, el('b', { role: 'heading', 'aria-level': '2', text: '연결하는 길' }), el('span', { class: 'h', text: '위에 있을수록 권장하는 방법입니다' }));
   if (a.error || !Array.isArray(a.routes)) {
     //  못 읽었으면 막다른 칸으로 두지 않는다 — 다시 불러오기 단추와, 그래도 안 되면 할 수 있는 일(아래 칸 · [연결 도와줘]).
     return el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, head,
       el('div', { class: 'cn-rt-card' },
-        el('p', { class: 'cn-rt-st', style: 'color:var(--warn-text)', text: `${a.label} 연결 상태를 불러오지 못했어요.` }),
-        el('p', { class: 'cn-rt-bl', text: '잠시 뒤 다시 불러와 보세요. 그동안은 아래 칸에서 직접 켜거나, 목록 위 [연결 도와줘]로 AI 에게 맡길 수 있어요.' }),
+        el('p', { class: 'cn-rt-st', style: 'color:var(--warn-text)', text: `${a.label} 연결 상태를 불러오지 못했습니다.` }),
+        el('p', { class: 'cn-rt-bl', text: '잠시 뒤 다시 불러와 주세요. 그동안은 아래 칸에서 직접 켜거나, 목록 위 [연결 도와줘]로 AI에게 맡길 수 있습니다.' }),
         el('div', { class: 'cn-rt-body' }, el('div', { class: 'cn-rt-acts' }, btn('다시 불러오기', ctx.reload, true)))));
   }
   const { first, rest } = routeOrder(a);
@@ -192,7 +192,7 @@ export function routesSection(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement 
     more.addEventListener('toggle', () => { if (more.open && !loaded) { loaded = true; for (const c of cards) c.load?.(); } });
     kids.push(more);
   }
-  if (!kids.length) kids.push(el('p', { class: 'v2-desc', text: `${a.label}에는 지금 연결할 수 있는 길이 없어요.` }));
+  if (!kids.length) kids.push(el('p', { class: 'v2-desc', text: `지금은 ${a.label} 앱을 연결할 수 있는 방법이 없습니다.` }));
   const choice = routeChoiceRow(a, ctx);
   if (choice) kids.push(choice);
   return el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, head, ...kids);
@@ -212,17 +212,17 @@ function routeChoiceRow(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement | null
     sel.disabled = true;
     try {
       await api('/api/ui/org/connect/route', { method: 'POST', body: JSON.stringify({ app: a.app, route: sel.value }) });
-      toast('연결 방식을 바꿨어요');
+      toast('연결 방식을 바꿨습니다');
       ctx.reload();
     } catch (e) {
-      toast(`바꾸지 못했어요 — ${(e as Error)?.message || e}`, true);
+      toast(`바꾸지 못했습니다. ${(e as Error)?.message || e}`, true);
       sel.value = v.value; sel.disabled = false;
     }
   });
   return el('details', { class: 'cn-rt-more' },
     el('summary', { text: '연결 방식 정하기(관리자)' }),
     el('div', { class: 'cn-rt-card' },
-      el('p', { class: 'cn-rt-bl', text: `구성원에게는 ${a.label} 연결 길이 하나만 보여요. 어느 길로 연결하게 할지 여기서 정해요. 이미 다른 길로 연결해 모으고 있는 사람의 연결은 그대로 둬요.` }),
+      el('p', { class: 'cn-rt-bl', text: `구성원에게는 ${a.label} 연결 방법이 하나만 보입니다. 어떤 방법을 보여 줄지 여기서 정합니다. 이미 다른 방법으로 연결해 자료를 가져오고 있는 사람의 연결은 그대로 둡니다.` }),
       el('div', { class: 'cn-rt-body' }, sel)));
 }
 
@@ -243,7 +243,7 @@ export function routeParts(a: ConnectAppStatus, ctx: RoutesCtx): {
   if (a.error || !Array.isArray(a.routes)) {
     return {
       connect: el('div', { class: 'cn-rt-card' },
-        el('p', { class: 'cn-rt-st', style: 'color:var(--warn-text)', text: `${a.label} 연결 상태를 불러오지 못했어요.` }),
+        el('p', { class: 'cn-rt-st', style: 'color:var(--warn-text)', text: `${a.label} 연결 상태를 불러오지 못했습니다.` }),
         el('div', { class: 'cn-rt-body' }, el('div', { class: 'cn-rt-acts' }, btn('다시 불러오기', ctx.reload, true)))),
       claude: null, chatgpt: null, admin: null, linked: false,
     };
@@ -275,7 +275,7 @@ function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boo
     //  (#5999) ChatGPT 길은 제 말을 쓴다 — 그 칸의 단추는 [연결] 이 아니라 [ChatGPT 로 연결] 이고, 로그인할 곳도 그 앱이 아니라 ChatGPT 다.
     //  (#5999) 내가 꺼 둔 길 — 길의 절차 대신 «다시 켜면 어떻게 되나» 한 줄(켜는 단추가 바로 아래 선다).
     plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', text: r.connection_only
-      ? (memberOffRoute(r) ? '라이블리에서 이 연결을 다시 사용할 수 있어요.' : routeBlurb(r, a.label, a.app))
+      ? (memberOffRoute(r) ? '라이블리에서 이 연결을 다시 사용할 수 있습니다.' : routeBlurb(r, a.label, a.app))
       : memberOffRoute(r) ? MEMBER_OFF_BLURB : isChatgptRoute(r)
       ? (ctx.aiVia && !r.needs && (r.state === 'connect' || r.state === 'reconnect') ? aiViaBlurb(r) : routeBlurb(r, a.label, a.app))
       : ctx.aiConnect && (r.state === 'connect' || (r.state === 'register' && !!a.registration))
@@ -288,18 +288,18 @@ function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boo
 
 /** (#5999) 맡길 때의 한 줄 — 사람 몫이 무엇인지만 말한다. */
 function aiConnectBlurb(label: string, state: string): string {
-  if (state === 'register') return `${label} 쪽 앱 준비부터 AI가 옆 브라우저에서 대신 해요. 로그인만 해 주시면 돼요.`;
-  return `[연결]을 누르면 AI가 옆 브라우저에서 대신 연결해요. ${label} 로그인만 해 주시면 돼요.`;
+  if (state === 'register') return `${label} 쪽 앱 준비부터 AI가 옆 브라우저에서 대신 합니다. 로그인만 해 주시면 됩니다.`;
+  return `[연결]을 누르면 AI가 옆 브라우저에서 대신 연결합니다. ${label} 로그인만 해 주시면 됩니다.`;
 }
 
 /** (#5999) ChatGPT 길을 맡길 때의 한 줄 — 누가 무엇을 하고 사람 몫이 무엇인지. */
 function aiViaBlurb(r: RouteIn): string {
   const ai = aiBrand(r);
-  return `[${ai} 로 ${r.state === 'reconnect' ? '다시 ' : ''}연결]을 누르면 AI가 옆 브라우저에서 ${ai} 에 대신 연결해요. 로그인이나 권한 확인이 필요할 때 알려 드려요.`;
+  return `[${ai}로 ${r.state === 'reconnect' ? '다시 ' : ''}연결]을 누르면 AI가 옆 브라우저에서 ${ai}에 대신 연결합니다. 로그인이나 권한 확인이 필요할 때 알려 드립니다.`;
 }
 
 /** (#5999) 내가 꺼 둔 길의 한 줄 — 다시 켜면 무엇이 일어나고 무엇이 그대로인지. */
-const MEMBER_OFF_BLURB = '다시 켜면 그때부터 이어서 모아요. 이미 모은 자료는 그대로 있어요.';
+const MEMBER_OFF_BLURB = '다시 켜면 그때부터 계속 모읍니다. 이미 모은 자료는 그대로 있습니다.';
 
 /**
  * (#5999 · 2026-12-14) 이 앱의 그 `ai` 길을 나에게만 켜고 끈다(서버 me_connect_route_set). 성공하면 true — 알림은 여기서 낸다.
@@ -316,7 +316,7 @@ export async function setAiRoutes(a: Pick<ConnectAppIn, 'app' | 'label'>, routes
     return true;
   } catch (e: any) {
     //  두 길을 차례로 바꾸다 둘째에서 실패하면 첫째는 이미 바뀌었다 — 그렇게 말하고 true 를 돌려 부른 쪽이 화면을 다시 읽게 한다.
-    toast(`${done ? '일부만 ' : ''}${on ? '다시 켜지' : '끄지'} 못했어요 — ${(e && e.message) || e}`, true);
+    toast(`${done ? '일부만 ' : ''}${on ? '다시 켜지' : '끄지'} 못했습니다. ${(e && e.message) || e}`, true);
     return done > 0;
   }
 }
@@ -346,18 +346,18 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
       return null;
     }
     if (r.state === 'ask_admin' && a.app_ready === false) {
-      body.appendChild(adminAsk(a, '라이블리 관리자에게 이 화면 주소를 보내 «앱 등록» 을 부탁해 주세요.'));
+      body.appendChild(adminAsk(a, '라이블리 관리자에게 이 화면 주소를 보내 앱 등록을 부탁해 주세요.'));
       if (a.registration) body.appendChild(el('details', { class: 'cn-rt-more' }, el('summary', { text: '관리자가 할 일 보기' }), registrationPanel(a, a.registration, ctx, false)));
       return null;
     }
     if (r.state === 'connect') {
       if (ctx.aiConnect) acts.append(btn('연결', ctx.aiConnect, true), btn('직접 연결', ctx.startAppConnect || ctx.toCollect));
-      else acts.appendChild(ctx.startAppConnect ? btn('연결', ctx.startAppConnect, true) : btn('아래 «자료 가져오기» 에서 켜기 ↓', ctx.toCollect, true));
+      else acts.appendChild(ctx.startAppConnect ? btn('연결', ctx.startAppConnect, true) : btn('아래 [자료 가져오기]에서 켜기', ctx.toCollect, true));
     }
     if (r.state === 'set_scope') acts.appendChild(btn('수집 설정', ctx.toCollect, true));
     if (r.state === 'collecting' && r.stalled) body.appendChild(stallPanel(a, ctx));
     if (r.state === 'collecting' && !plain) acts.appendChild(btn('모으는 범위 보기 ↓', ctx.toCollect));   // «연결» 칸(plain)에서는 바로 아래 줄이 범위다
-    if (r.state === 'ask_admin') body.appendChild(adminAsk(a, '수집을 켜는 건 관리자가 해요. 관리자에게 이 화면 주소를 보내 주세요.'));
+    if (r.state === 'ask_admin') body.appendChild(adminAsk(a, '수집을 켜는 건 관리자가 합니다. 관리자에게 이 화면 주소를 보내 주세요.'));
     if (a.can_edit_registration) {
       //  등록한 뒤의 칸은 접어 둔다 — 늘 쓰는 일이 아니고, 펼 때 불러온다(구성원 연결 수를 세는 조회를 아무도 안 보는 칸 때문에 매번 부르지 않게).
       if (acts.childNodes.length) body.appendChild(acts);
@@ -397,18 +397,18 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
       if (r.state === 'connect' || r.state === 'reconnect') {
         const again = r.state === 'reconnect';
         //  데스크톱 도우미는 ChatGPT 웹에서 연결하고 로그인과 권한 동의를 넘긴다. 직접 여는 링크는 서버가 준 https 주소만 쓴다.
-        if (ctx.aiVia) acts.appendChild(btn(again ? `${ai} 로 다시 연결` : `${ai} 로 연결`, () => ctx.aiVia!('chatgpt'), true));
+        if (ctx.aiVia) acts.appendChild(btn(again ? `${ai}로 다시 연결` : `${ai}로 연결`, () => ctx.aiVia!('chatgpt'), true));
         const url = httpsUrl(r.ai_connect_url);
         if (url) {
           acts.appendChild(el('a', { class: 'btn btn-sm ' + (ctx.aiVia ? 'btn-ghost' : 'btn-primary'), href: url, target: '_blank', rel: 'noopener noreferrer',
-            text: ctx.aiVia ? `${ai} 에서 직접 열기 ↗` : again ? `${ai} 에서 다시 연결 ↗` : `${ai} 에서 연결 ↗`,
-            title: `${ai} 웹의 앱 화면을 엽니다. 라이블리에 로그인해 둔 그 ${ai} 계정이어야 해요.` }));
+            text: ctx.aiVia ? `${ai}에서 직접 열기 ↗` : again ? `${ai}에서 다시 연결 ↗` : `${ai}에서 연결 ↗`,
+            title: `${ai} 웹의 앱 화면을 엽니다. 라이블리에 로그인해 둔 그 ${ai} 계정이어야 합니다.` }));
         }
       }
       if (r.state === 'connected' && routeCollects(r)) {
         const what = chatgptWhat(r, a.label);
         if (ctx.aiVia) acts.appendChild(btn(`${what} 모으기 시작`, () => ctx.aiVia!('chatgpt'), true));
-        else body.append(el('p', { class: 'cn-rt-bl', text: `데스크톱 앱의 가져오기에서 ${what} 수집을 켤 수 있어요.` }));
+        else body.append(el('p', { class: 'cn-rt-bl', text: `데스크톱 앱의 가져오기에서 ${what} 수집을 켤 수 있습니다.` }));
       }
       acts.appendChild(refreshBtn(ctx.reload, 'chatgpt'));
     }
@@ -425,8 +425,8 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     if (r.state === 'off') return null;
     if (r.needs === 'claude_login') acts.appendChild(btn('Claude 로그인하기', ctx.loginFirst?.('claude') ?? (() => openMeModal({ tab: 'aiacct' })), true));
     else if (r.state === 'connect' || r.state === 'reconnect') {
-      acts.appendChild(el('a', { class: 'btn btn-sm btn-primary', href: CLAUDE_CONNECTORS_URL, target: '_blank', rel: 'noopener', text: r.state === 'reconnect' ? 'Claude 에서 다시 연결 ↗' : 'Claude 에서 연결 ↗',
-        title: 'Claude 웹의 커넥터 설정을 엽니다. 라이블리에 로그인해 둔 그 Claude 계정이어야 해요.' }));
+      acts.appendChild(el('a', { class: 'btn btn-sm btn-primary', href: CLAUDE_CONNECTORS_URL, target: '_blank', rel: 'noopener', text: r.state === 'reconnect' ? 'Claude에서 다시 연결 ↗' : 'Claude에서 연결 ↗',
+        title: 'Claude 웹의 커넥터 설정을 엽니다. 라이블리에 로그인해 둔 그 Claude 계정이어야 합니다.' }));
     }
     //  «로그인부터» 에도 [다시 확인] 을 둔다(ChatGPT 칸과 같은 까닭) — 이 말은 마지막 확인의 사유라, 로그인한 뒤 다시 재지 않으면 카드가 또 로그인을 청한다.
     acts.appendChild(refreshBtn(ctx.reload));
@@ -444,7 +444,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     if (r.state === 'set_scope') acts.appendChild(btn('수집 설정', ctx.toCollect, true));
     if (r.state === 'collecting' && r.stalled) body.appendChild(stallPanel(a, ctx));
     if (r.state === 'collecting' && !plain) acts.appendChild(btn('모으는 범위 보기 ↓', ctx.toCollect));   // «연결» 칸(plain)에서는 바로 아래 줄이 범위다
-    if (r.state === 'ask_admin') body.appendChild(adminAsk(a, '수집을 켜는 건 관리자가 해요. 관리자에게 이 화면 주소를 보내 주세요.'));
+    if (r.state === 'ask_admin') body.appendChild(adminAsk(a, '수집을 켜는 건 관리자가 합니다. 관리자에게 이 화면 주소를 보내 주세요.'));
   }
   if (acts.childNodes.length) body.appendChild(acts);
   return null;
@@ -464,13 +464,13 @@ function stallPanel(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement {
       b.disabled = true; b.textContent = '켜는 중…';
       try {
         for (const s of list) await api('/api/ui/org/collectors', { method: 'POST', body: JSON.stringify({ id: s.id, enabled: true }) });
-        toast('자동 수집을 다시 켰어요. 다음 주기에 이어서 모아요.');
-      } catch (e: any) { toast(`다시 켜지 못했어요 — ${(e && e.message) || e}`, true); }
+        toast('자동 수집을 다시 켰습니다. 다음 주기부터 계속 모읍니다.');
+      } catch (e: any) { toast(`다시 켜지 못했습니다. ${(e && e.message) || e}`, true); }
       ctx.reload();
     }, true);
     box.appendChild(el('div', { class: 'cn-rt-acts' }, b));
   } else if (list.length) {
-    box.appendChild(el('p', { class: 'cn-rt-bl', text: '다시 켜는 건 관리자가 해요. 관리자에게 이 화면 주소를 보내 주세요.' }));
+    box.appendChild(el('p', { class: 'cn-rt-bl', text: '다시 켜는 건 관리자가 합니다. 관리자에게 이 화면 주소를 보내 주세요.' }));
   }
   return box;
 }
@@ -493,13 +493,13 @@ function refreshBtn(reload: () => void, provider?: 'chatgpt'): HTMLButtonElement
         const skip = chatgptSkipText(r?.skipped);
         if (skip) toast(skip);
         else if (r?.record?.scan && !r.record.scan.ok) toast(chatgptScanErrorText(r.record.scan.error));
-        else toast('새로 확인했어요.');
+        else toast('새로 확인했습니다.');
       }
-      else if (r?.skipped === 'policy-off') toast('이 워크스페이스는 구성원 Claude 커넥터를 쓰지 않아요(관리자 설정).');
-      else if (r?.skipped === 'recent') toast('방금 확인한 값이에요. 잠시 뒤 다시 눌러 주세요.');
+      else if (r?.skipped === 'policy-off') toast('이 워크스페이스는 구성원 Claude 커넥터를 쓰지 않습니다(관리자 설정).');
+      else if (r?.skipped === 'recent') toast('방금 확인한 값입니다. 잠시 뒤 다시 눌러 주세요.');
       else if (r?.record?.scan && !r.record.scan.ok) toast(scanErrorText(r.record.scan.error));
-      else toast('새로 확인했어요.');
-    } catch (e: any) { toast(`확인하지 못했어요 — ${(e && e.message) || e}`, true); }
+      else toast('새로 확인했습니다.');
+    } catch (e: any) { toast(`확인하지 못했습니다. ${(e && e.message) || e}`, true); }
     reload();
   });
   return b;
@@ -510,12 +510,12 @@ function adminAsk(a: ConnectAppStatus, say: string): HTMLElement {
   const url = a.connect_url || location.href;
   return el('div', { class: 'cn-rt-ask' },
     el('span', { text: say }),
-    btn('주소 복사', () => { void copyText(url, '이 화면 주소를 복사했어요 — 관리자에게 보내 주세요.'); }));
+    btn('주소 복사', () => { void copyText(url, '이 화면 주소를 복사했습니다. 관리자에게 보내 주세요.'); }));
 }
 
 async function copyText(text: string, done: string): Promise<void> {
   try { await navigator.clipboard.writeText(text); toast(done); }
-  catch (_) { toast('복사하지 못했어요 — 직접 선택해서 복사해 주세요.', true); }
+  catch (_) { toast('복사하지 못했습니다. 직접 선택해서 복사해 주세요.', true); }
 }
 
 // ══ 앱 등록 칸 ═══════════════════════════════════════════════════════════════════════
@@ -538,12 +538,12 @@ function registrationPanel(a: ConnectAppStatus, reg: RegistrationIn, ctx: Routes
     if (s.copy) {
       li.appendChild(s.copy.value
         ? el('div', { class: 'cn-reg-copy' }, el('code', { text: s.copy.value }), copyBtn(s.copy.what, s.copy.value))
-        : el('div', { class: 'cn-reg-copy none', text: '공개 주소를 넣으면 여기에 붙여 넣을 값이 보여요.' }));
+        : el('div', { class: 'cn-reg-copy none', text: '공개 주소를 입력하면 여기에 붙여 넣을 값이 보입니다.' }));
     }
     ol.appendChild(el('li', {}, li));
   }
   wrap.appendChild(mode === 'replace'
-    ? el('details', { class: 'cn-rt-more' }, el('summary', { text: `새 앱을 만드는 걸음 보기 — ${reg.who} · 약 ${reg.minutes}분` }), ol)
+    ? el('details', { class: 'cn-rt-more' }, el('summary', { text: `새 앱을 만드는 방법 보기 (${reg.who}, 약 ${reg.minutes}분)` }), ol)
     : ol);
   if (editable) wrap.appendChild(regForm(a, reg, ctx, mode));
   if (reg.notes.length) wrap.appendChild(el('div', { class: 'cn-reg-notes' }, el('b', { text: '알아 둘 것' }), el('ul', {}, ...reg.notes.map((n) => el('li', { text: n })))));
@@ -553,7 +553,7 @@ function registrationPanel(a: ConnectAppStatus, reg: RegistrationIn, ctx: Routes
 /** [복사] — 같은 화면에 여럿이라 무엇을 복사하는지 이름으로 말한다(화면 읽기). */
 function copyBtn(what: string, value: string): HTMLButtonElement {
   const name = what === 'callback_url' ? '돌아올 주소' : what === 'gateway_url' ? '라이블리 주소' : '값';
-  const b = btn('복사', () => { void copyText(value, `${name}${name === '값' ? '을' : '를'} 복사했어요.`); });
+  const b = btn('복사', () => { void copyText(value, `${name}${name === '값' ? '을' : '를'} 복사했습니다.`); });
   b.setAttribute('aria-label', `${name} 복사`);
   return b;
 }
@@ -565,9 +565,9 @@ function stepLink(link: NonNullable<RegistrationIn['steps'][number]['link']>): H
     b.disabled = true;
     try {
       const r: any = await api('/api/ui/org/slack/app-manifest');
-      if (!r?.create_url) throw new Error('앱 만들기 링크를 받지 못했어요');
+      if (!r?.create_url) throw new Error('앱 만들기 링크를 받지 못했습니다');
       window.open(r.create_url, '_blank', 'noopener');
-    } catch (e: any) { toast((e && e.message) || '앱 만들기 링크를 받지 못했어요', true); }
+    } catch (e: any) { toast((e && e.message) || '앱 만들기 링크를 받지 못했습니다', true); }
     b.disabled = false;
   }, true);
   return b;
@@ -576,12 +576,12 @@ function stepLink(link: NonNullable<RegistrationIn['steps'][number]['link']>): H
 /** 공개 주소가 없으면 돌아올 주소를 만들 수 없다 — 관리 권한이 있으면 이 자리에서 넣는다(지금 브라우저 주소가 기본값). */
 function addressFirst(ctx: RoutesCtx): HTMLElement {
   if (!ctx.canManage) {
-    return el('div', { class: 'cn-rt-ask' }, el('span', { text: '먼저 이 워크스페이스의 공개 주소가 필요해요. 워크스페이스 관리자에게 «공개 주소 넣기» 를 부탁해 주세요.' }));
+    return el('div', { class: 'cn-rt-ask' }, el('span', { text: '먼저 이 워크스페이스의 공개 주소가 필요합니다. 워크스페이스 관리자에게 공개 주소를 입력해 달라고 부탁해 주세요.' }));
   }
   const inp = el('input', { type: 'url', class: 'cn-scope-in', value: location.origin, 'aria-label': '이 워크스페이스의 공개 주소', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
   //  지금 주소가 «이 컴퓨터 자신» 이면 그대로 저장하지 않게 먼저 말한다 — 다른 사람의 브라우저는 그 주소로 못 돌아온다.
   const warn = el('p', { class: 'cn-reg-t', style: 'color:var(--warn-text)' });
-  const check = (): void => { warn.textContent = looksLoopbackAddress(inp.value.trim()) ? '이 주소는 이 컴퓨터에서만 열려요 — 다른 사람이 라이블리를 여는 주소(예: https://lively.회사.com)를 넣어 주세요.' : ''; };
+  const check = (): void => { warn.textContent = looksLoopbackAddress(inp.value.trim()) ? '이 주소는 이 컴퓨터에서만 열립니다. 다른 사람이 라이블리를 여는 주소(예: https://lively.회사.com)를 입력해 주세요.' : ''; };
   inp.addEventListener('input', check);
   check();
   const save = btn('주소 저장', async () => {
@@ -590,12 +590,12 @@ function addressFirst(ctx: RoutesCtx): HTMLElement {
     save.disabled = true;
     try {
       await api('/api/ui/org/profile', { method: 'POST', body: JSON.stringify({ gateway_url: v }) });
-      toast('공개 주소를 저장했어요.');
+      toast('공개 주소를 저장했습니다.');
       ctx.reload();
-    } catch (e: any) { toast((e && e.message) || '저장하지 못했어요', true); save.disabled = false; }
+    } catch (e: any) { toast((e && e.message) || '저장하지 못했습니다', true); save.disabled = false; }
   }, true);
   return el('div', { class: 'cn-reg-addr' },
-    el('p', { class: 'cn-reg-t', text: '먼저 이 워크스페이스의 공개 주소를 넣어요 — 외부 앱이 연결을 마치고 돌아올 주소가 여기서 만들어져요. 보통은 지금 브라우저 주소창의 앞부분이에요.' }),
+    el('p', { class: 'cn-reg-t', text: '먼저 이 워크스페이스의 공개 주소를 입력하세요. 외부 앱이 연결을 마치고 돌아올 주소를 만드는 데 씁니다. 보통은 지금 브라우저 주소창에 보이는 주소의 앞부분입니다.' }),
     el('div', { class: 'cn-scope-row' }, inp, save), warn);
 }
 
@@ -613,9 +613,9 @@ function regForm(a: ConnectAppStatus, reg: RegistrationIn, ctx: RoutesCtx, mode:
         vals[f.key] = '';
         if (!file) { name.textContent = ''; return; }
         const text = await file.text().catch(() => '');
-        if (!looksLikePrivateKey(text)) { name.textContent = `${file.name} — 키 파일이 아니에요`; toast('Private key 파일(.pem)을 골라 주세요 — [Generate a private key] 로 받은 파일이에요.', true); inp.value = ''; return; }
+        if (!looksLikePrivateKey(text)) { name.textContent = `${file.name} 파일은 키 파일이 아닙니다`; toast('Private key 파일(.pem)을 골라 주세요. [Generate a private key]를 눌러 받은 파일입니다.', true); inp.value = ''; return; }
         vals[f.key] = text;
-        name.textContent = `${file.name} — 골랐어요`;
+        name.textContent = `${file.name} 파일을 골랐습니다`;
       };
       return el('label', { class: 'cn-reg-f' }, el('span', { class: 'k', text: f.label }), el('span', { class: 'cn-reg-file' }, inp, name));
     }
@@ -627,21 +627,21 @@ function regForm(a: ConnectAppStatus, reg: RegistrationIn, ctx: RoutesCtx, mode:
   });
   const go = btn(verb, async () => {
     const v = regValues(reg.fields, vals);
-    if (!v.ok) { toast(`«${v.missing}» 칸을 채워 주세요`, true); return; }
+    if (!v.ok) { toast(`[${v.missing}] 칸을 채워 주세요`, true); return; }
     go.disabled = true; go.textContent = mode === 'replace' ? '바꾸는 중…' : '등록하는 중…';
     try {
       await api('/api/ui/org/connect/register', { method: 'POST', body: JSON.stringify({ app: a.app, values: v.values }) });
       for (const k of Object.keys(vals)) vals[k] = '';
-      toast(mode === 'replace' ? `${a.label} 앱 등록 값을 바꿨어요.` : `${a.label} 앱을 등록했어요 — 위 «연결» 의 다음 단추를 누르면 돼요.`);
+      toast(mode === 'replace' ? `${a.label} 앱 등록 값을 바꿨습니다.` : `${a.label} 앱을 등록했습니다. 위 [연결]의 다음 단추를 누르세요.`);
       ctx.reload();
     } catch (e: any) {
-      toast((e && e.message) || (mode === 'replace' ? '바꾸지 못했어요' : '등록하지 못했어요'), true);
+      toast((e && e.message) || (mode === 'replace' ? '바꾸지 못했습니다' : '등록하지 못했습니다'), true);
       go.disabled = false; go.textContent = verb;
     }
   }, true);
   return el('div', { class: 'cn-reg-form' },
     el('b', { text: '라이블리에 넣기' }),
-    el('span', { class: 'cn-reg-t', text: '여기 넣은 값은 금고로 바로 저장되고 다시 보이지 않아요. 대화에 붙여 넣지 마세요.' }),
+    el('span', { class: 'cn-reg-t', text: '여기에 입력한 값은 암호화해 저장하고 다시 보여 주지 않습니다. 대화에 붙여 넣지 마세요.' }),
     ...rows, el('div', { class: 'cn-rt-acts' }, go));
 }
 
@@ -660,12 +660,12 @@ function registrationManage(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement {
   const det = el('details', { class: 'cn-rt-more cn-reg-mgr' }, el('summary', { text: '앱 등록 보기 · 바꾸기 · 지우기' }), box) as HTMLDetailsElement;
   let loaded = false;
   const paint = async (): Promise<void> => {
-    box.replaceChildren(el('p', { class: 'cn-reg-t', text: '앱 등록을 불러오는 중이에요…' }));
+    box.replaceChildren(el('p', { class: 'cn-reg-t', text: '앱 등록을 불러오는 중입니다…' }));
     let g: RegistrationInfo;
     try { g = await api('/api/ui/org/connect/registration?app=' + encodeURIComponent(a.app)); }
     catch (e: any) {
       box.replaceChildren(
-        el('p', { class: 'cn-reg-t', style: 'color:var(--warn-text)', text: `앱 등록을 불러오지 못했어요 — ${(e && e.message) || e}` }),
+        el('p', { class: 'cn-reg-t', style: 'color:var(--warn-text)', text: `앱 등록을 불러오지 못했습니다. ${(e && e.message) || e}` }),
         el('div', { class: 'cn-rt-acts' }, btn('다시 불러오기', () => { void paint(); })));
       return;
     }
@@ -677,14 +677,14 @@ function registrationManage(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement {
 
 /** 지금 등록 — 무엇이 등록돼 있는지 이름표와 값으로(Client ID 는 연결 화면 주소에 늘 실리는 공개 값이다). 비밀 값은 오지 않는다. */
 function currentBlock(c: RegistrationInfo['current']): HTMLElement {
-  if (c.source === 'relay') return el('p', { class: 'cn-reg-cur', text: '이 앱은 라이블리 클라우드로 연결해요 — 이 서버에는 바꾸거나 지울 앱 등록이 없어요.' });
-  if (c.source === 'env') return el('p', { class: 'cn-reg-cur', text: '지금은 서버 설정(환경 변수)에 있는 앱으로 연결해요. 여기서 값을 넣으면 그 값이 먼저 쓰여요.' });
-  if (c.source !== 'vault') return el('p', { class: 'cn-reg-cur', text: '등록된 앱 값을 찾지 못했어요.' });
+  if (c.source === 'relay') return el('p', { class: 'cn-reg-cur', text: '이 앱은 라이블리 클라우드로 연결합니다. 이 서버에는 바꾸거나 지울 앱 등록이 없습니다.' });
+  if (c.source === 'env') return el('p', { class: 'cn-reg-cur', text: '지금은 서버 설정(환경 변수)에 있는 앱으로 연결합니다. 여기에 값을 입력하면 그 값을 먼저 씁니다.' });
+  if (c.source !== 'vault') return el('p', { class: 'cn-reg-cur', text: '등록된 앱 값을 찾지 못했습니다.' });
   const rows: Array<[string, string]> = [];
   if (c.app_id) rows.push(['App ID', c.app_id]);
-  rows.push(['Client ID', c.client_id || '읽지 못했어요']);
+  rows.push(['Client ID', c.client_id || '읽지 못했습니다']);
   if (c.app_slug) rows.push(['앱 주소 이름', c.app_slug]);
-  if (c.private_key !== undefined) rows.push(['키 파일', c.private_key ? '들어 있어요' : '아직 없어요']);
+  if (c.private_key !== undefined) rows.push(['키 파일', c.private_key ? '값이 저장되어 있습니다' : '아직 없습니다']);
   const when = c.updated_at ? new Date(c.updated_at) : null;
   if (when && !isNaN(when.getTime())) rows.push(['넣은 날', when.toLocaleDateString('ko-KR')]);
   return el('div', { class: 'cn-reg-cur' }, el('b', { text: '지금 등록된 앱' }),
@@ -704,7 +704,7 @@ function manageBody(a: ConnectAppStatus, g: RegistrationInfo, ctx: RoutesCtx): H
       if (!filled) {
         filled = true;
         swap.append(
-          el('p', { class: 'cn-reg-t', text: '같은 앱의 값만 새로 받은 거라면(Client ID 가 같으면) 이미 된 연결은 그대로예요. 다른 앱으로 바꾸면 이렇게 돼요.' }),
+          el('p', { class: 'cn-reg-t', text: '같은 앱의 값만 새로 받았다면(Client ID가 같으면) 이미 만든 연결은 그대로입니다. 다른 앱으로 바꾸면 이렇게 됩니다.' }),
           el('ul', { class: 'cn-reg-impact' }, ...g.impact.replace.map((t) => el('li', { text: t }))),
           registrationPanel(a, reg, ctx, true, 'replace'));
       }
@@ -729,18 +729,18 @@ function manageBody(a: ConnectAppStatus, g: RegistrationInfo, ctx: RoutesCtx): H
 async function removeRegistration(a: ConnectAppStatus, loaded: RegistrationInfo, ctx: RoutesCtx): Promise<void> {
   let g = loaded;
   try { g = await api('/api/ui/org/connect/registration?app=' + encodeURIComponent(a.app)); } catch (_) { g = loaded; }
-  if (g.current.source !== 'vault') { toast('지울 앱 등록이 이미 없어요 — 화면을 다시 그릴게요.'); ctx.reload(); return; }
+  if (g.current.source !== 'vault') { toast('지울 앱 등록이 이미 없습니다. 화면을 새로 고칩니다.'); ctx.reload(); return; }
   const yes = await confirmDialog({
     title: `${a.label} 앱 등록을 지울까요?`, danger: true, confirmText: '등록 지우기',
-    message: '라이블리에 넣어 둔 이 앱의 등록 값을 지워요. 이미 된 연결과 모은 자료는 지우지 않아요.',
+    message: '라이블리에 저장한 이 앱의 등록 값을 지웁니다. 이미 만든 연결과 모은 자료는 지우지 않습니다.',
     lines: g.impact.remove,
   });
   if (!yes) return;
   try {
     const r: any = await api('/api/ui/org/connect/unregister', { method: 'POST', body: JSON.stringify({ app: a.app }) });
-    if (!r?.deleted) toast('지울 앱 등록이 없었어요.');
-    else if (r.app_ready) toast(`${a.label} 앱 등록을 지웠어요 — 서버 설정(환경 변수)의 앱으로 계속 연결해요.`);
-    else toast(`${a.label} 앱 등록을 지웠어요 — 위 «연결» 에서 다시 등록할 수 있어요.`);
-  } catch (e: any) { toast((e && e.message) || '지우지 못했어요', true); }
+    if (!r?.deleted) toast('지울 앱 등록이 없었습니다.');
+    else if (r.app_ready) toast(`${a.label} 앱 등록을 지웠습니다. 서버 설정(환경 변수)의 앱으로 계속 연결합니다.`);
+    else toast(`${a.label} 앱 등록을 지웠습니다. 위 [연결]에서 다시 등록할 수 있습니다.`);
+  } catch (e: any) { toast((e && e.message) || '지우지 못했습니다', true); }
   ctx.reload();
 }

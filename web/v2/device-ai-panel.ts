@@ -111,7 +111,7 @@ export function devicePanel(d: ImportDevice, ai: string, install: boolean, close
     put.onclick = submit;
     inp.onkeydown = (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); submit(); } };
     header(d.name + '에서 ' + label + ' 로그인하기',
-      paste ? `내 ${label} 계정으로 ${d.name}에 로그인해요. 로그인은 지금 쓰는 이 컴퓨터의 브라우저에서 하고, 마지막에 받은 코드를 아래 칸에 넣으면 ${d.name}에 전달돼요.`
+      paste ? `내 ${label} 계정으로 ${d.name}에 로그인해요. 로그인은 지금 쓰는 이 컴퓨터의 브라우저에서 하고, 마지막에 받은 코드를 아래 칸에 입력하면 ${d.name}에 전달돼요.`
         : `내 ${label} 계정으로 ${d.name}에 로그인해요. 로그인은 지금 쓰는 이 컴퓨터의 브라우저에서 하고, 아래에 나오는 코드를 브라우저에 입력하면 ${d.name}에 연결돼요.`);
     const s = AI_GUIDE_STEPS[paste ? 'paste' : 'code'];
     step(list, s[0]!, el('div', { class: 'ob-gs-row' }, wait, open));

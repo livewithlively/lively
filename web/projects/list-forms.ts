@@ -1,7 +1,7 @@
 // projects/list-forms.ts — #1313 R34: web/projects.ts 분해 ⑤.
 //  리스트·폴더의 **폼 계열**(생성/수정 모달)과 그 폼이 쓰는 도메인 프리미티브 —
 //   위치(스페이스 › 폴더) 선택 필드 · 폴더/스페이스 폼 · 색·아이콘 팔레트 · 리스트 폼(카테고리·공개범위·멤버) ·
-//   리스트 상태 체계 편집기 + 상태 템플릿 저장 · 프로젝트를 다른 리스트로 옮기는 팝오버.
+//   리스트 상태 체계 편집기 + 상태 템플릿 저장. (프로젝트를 다른 리스트로 옮기는 일은 프로젝트 메뉴의 하위 메뉴다 — proj-menu.ts)
 //  ⚠ 경계 방향은 **sidebar.ts → list-forms.ts 단방향**이다(순환 금지). 그래서 사이드바와 폼이 함께 쓰는
 //   폴더 종류 판정(pjvFolderIsSpace·pjvFolderIsArchive)과 리스트 멤버 저장(pjvSaveListMembers)은
 //   '아래'인 이 파일이 소유한다 — 사이드바 메뉴가 폼을 여는(위→아래) 호출 방향과 반대가 되지 않게.
@@ -10,15 +10,15 @@ import { api, el, hasScope, toast, visAxisOn } from '../core.js';
 import { openTaxonomyApp } from '../taxonomy-link.js';   // #6689 프로젝트 쪽에서 분류 편집으로 가는 문
 import { confirmDialog } from '../ui-primitives.js';
 import { overlayBox } from '../learn.js';
-import { avatarColor, memberPicker, pjvTeamPicker } from './files.js';
-import { compactPicker, pjvPopover } from './popover.js';
+import { memberPicker, pjvTeamPicker } from './files.js';
+import { compactPicker } from './popover.js';
 import { pjvLoadStatusTemplates, pjvNormStatusDefs, pjvStatusTemplatesCache } from './status.js';
 import { PJV_LIST_COLORS, PJV_LIST_ICONS, pjvLocationField } from './list-forms-folder.js';
 
 // 리스트 멤버 저장(조용히 — 팝오버 안에서 연속 토글, reload 없음). 멤버십 변화는 다음 렌더에 펼침/접힘으로 반영.
 function pjvSaveListMembers(id, ids) {
   return api('/api/ui/v6/project-lists/' + id + '/members', { method: 'POST', body: JSON.stringify({ members: ids }) })
-    .catch((e) => toast('리스트 멤버 저장 실패 — ' + e.message, true));
+    .catch((e) => toast('리스트 멤버를 저장하지 못했습니다. ' + e.message, true));
 }
 
 // 리스트 카테고리 단일 선택 필드(#541 후속) — 카테고리는 리스트 소유, 소속 프로젝트가 상속.
@@ -34,7 +34,7 @@ function pjvListCategoryField(currentId) {
     let cats: any[] = [];
     //  #1631: 리스트에 걸 축도 활성만.
     try { cats = await api('/api/ui/categories').then((d) => ((d && d.categories) || []).filter((c: any) => (c.state ?? 'active') === 'active')); } catch (_) { /* 실패 시 loaded=false 유지 → 저장이 현재값 보존 */ return; }
-    selectEl.replaceChildren(el('option', { value: '', text: cats.length ? '카테고리를 선택하세요' : '고를 수 있는 카테고리가 없어요' }));
+    selectEl.replaceChildren(el('option', { value: '', text: cats.length ? '카테고리를 선택하세요' : '고를 수 있는 카테고리가 없습니다' }));
     //  #1631: 종전엔 space(사업/제품/시스템) optgroup 으로 묶었다. 그 축이 없어져 평면 목록이다.
     for (const c of cats) {
       const o: any = el('option', { value: String(c.id), text: c.name || c.key });
@@ -55,7 +55,7 @@ function pjvListCategoryField(currentId) {
       el('label', { class: 'field-label', text: '카테고리' }),
       el('button', { class: 'btn-text', type: 'button', text: hasScope('context') ? '분류 고치기' : '분류 보기', onclick: () => void toTaxonomy() })),
     selectEl,
-    el('div', { class: 'field-hint', text: '이 리스트의 프로젝트가 이 카테고리를 물려받아요. 하나는 반드시 골라야 해요.' }));
+    el('div', { class: 'field-hint', text: '이 리스트의 프로젝트가 이 카테고리를 물려받습니다. 하나는 반드시 골라야 합니다.' }));
   // getSelected: 옵션 로드 전/실패면 undefined → 저장 body 에서 category_id 를 아예 빼 현재값 보존(오클리어 방지 F5).
   //  로드 후엔 선택값(빈 문자열 = 아직 안 고름 = null). 호출부는 undefined·null 둘 다 '저장 불가'로 막는다.
   return {
@@ -104,7 +104,7 @@ function openListForm(reload, list?, opts?) {
     'aria-checked': visibility === 'members' ? 'true' : 'false' },
     el('span', { class: 'pjv-visrow-txt' },
       el('span', { class: 'pjv-visrow-title', text: '공개범위를 멤버로 제한' }),
-      el('span', { class: 'pjv-visrow-hint', text: '켜면 멤버가 아닌 사람에겐 이 리스트와 프로젝트가 보이지 않아요.' })),
+      el('span', { class: 'pjv-visrow-hint', text: '켜면 멤버가 아닌 사람에겐 이 리스트와 프로젝트가 보이지 않습니다.' })),
     visSw);
   const toggleVis = () => {
     visibility = visibility === 'members' ? 'open' : 'members';
@@ -146,7 +146,7 @@ function openListForm(reload, list?, opts?) {
     if (!pjvStatusTemplatesCache.length) pjvLoadStatusTemplates().then(paintTmplOpts).catch(() => {});
     statusTmplField = el('div', { class: 'field', style: 'margin-top:12px' },
       el('label', { class: 'field-label', text: '상태 체계' }), statusTmplSelect,
-      el('div', { class: 'field-hint', text: '기본은 스페이스 기본 상태를 물려받아요(리스트마다 다시 만들 필요 없음). 저장된 템플릿으로 시작할 수도 있어요.' }));
+      el('div', { class: 'field-hint', text: '스페이스의 기본 상태를 그대로 씁니다. 리스트마다 다시 만들 필요가 없습니다. 저장된 템플릿으로 시작할 수도 있습니다.' }));
   }
   const saveBtn = el('button', { class: 'btn btn-primary', text: editing ? '저장' : '만들기' });
   const cancelBtn = el('button', { class: 'btn btn-ghost', text: '취소', onclick: () => back.remove() });
@@ -172,12 +172,12 @@ function openListForm(reload, list?, opts?) {
     const nm = nameIn.value.trim();
     if (!nm) { nameIn.focus(); toast('이름을 입력하세요', true); return; }
     // 스페이스 미지정 금지(#1067) — 위치를 못 고른 채로는 만들지 않는다.
-    if (locField && locField.getSelected() == null) { toast(locField.ready() ? '이 리스트를 둘 스페이스·폴더를 골라 주세요' : '위치를 불러오는 중이에요 — 잠시 후 다시 눌러 주세요', true); locField.select.focus(); return; }
+    if (locField && locField.getSelected() == null) { toast(locField.ready() ? '이 리스트를 둘 스페이스·폴더를 골라 주세요' : '위치를 불러오고 있습니다. 잠시 후 다시 눌러 주세요', true); locField.select.focus(); return; }
     // 카테고리 미지정 금지(#1128) — 미분류 리스트는 만들지 않는다(소속 프로젝트가 물려받을 카테고리가 없어진다).
     //  getSelected(): undefined=아직 로딩/로드실패 · null=안 고름 — 둘 다 저장 불가.
     if (catField.getSelected() == null) {
-      toast(catField.empty() ? '고를 수 있는 카테고리가 없어요 — 카테고리 칸의 「분류 고치기」에서 먼저 만들어 주세요'
-        : catField.ready() ? '이 리스트의 카테고리를 골라 주세요' : '카테고리를 불러오는 중이에요 — 잠시 후 다시 눌러 주세요', true);
+      toast(catField.empty() ? '고를 수 있는 카테고리가 없습니다. 카테고리 칸의 [분류 고치기]에서 먼저 만들어 주세요'
+        : catField.ready() ? '이 리스트의 카테고리를 골라 주세요' : '카테고리를 불러오고 있습니다. 잠시 후 다시 눌러 주세요', true);
       catField.select.focus(); return;
     }
     busy = true; saveBtn.disabled = true;
@@ -207,49 +207,15 @@ function openListForm(reload, list?, opts?) {
         if (opts.onCreated) opts.onCreated(created);
       }
       back.remove(); toast(editing ? '리스트를 수정했습니다' : '리스트를 만들었습니다'); if (reload) reload();
-    } catch (e) { toast('실패 — ' + e.message, true); busy = false; saveBtn.disabled = false; }
+    } catch (e) { toast('실패했습니다. ' + e.message, true); busy = false; saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
   return back;
 }
 
-// 프로젝트를 다른 리스트로 이동(또는 미분류로) — 행 ⋯ 메뉴에서 호출. 리스트 목록을 그 자리에서 fetch.
-function pjvMoveProjectList(anchor, p, reload) {
-  const menu = el('div', { class: 'pjv-menu pjv-listmove-pop' });
-  const close = pjvPopover(anchor, menu);
-  const head = el('div', { class: 'pjv-menu-head', text: '리스트로 이동' });
-  menu.append(head, el('div', { class: 'pjv-menu-empty', text: '불러오는 중…' }));
-  api('/api/ui/v6/project-lists').then((d) => {
-    const lists = (d && d.lists) || [];
-    menu.replaceChildren(head);
-    const mkItem = (label, listId, color) => {
-      const cur = (p.list_id == null ? listId == null : String(p.list_id) === String(listId));
-      const item = el('button', { class: 'pjv-menu-item' + (cur ? ' sel' : ''), type: 'button' },
-        el('span', { class: 'pjv-list-dot sm', style: 'background:' + (color || 'var(--line)') }),
-        el('span', { class: 'pjv-asg-mname', text: label }),
-        el('span', { class: 'pjv-asg-check', text: cur ? '✓' : '' }));
-      item.onclick = async (e) => {
-        e.stopPropagation(); close();
-        if (cur) return;
-        try { await api('/api/ui/v6/projects/' + p.id + '/list', { method: 'POST', body: JSON.stringify({ list_id: listId }) }); toast(listId == null ? '미분류로 옮겼습니다' : '리스트로 옮겼습니다'); if (reload) reload(); }
-        catch (err) { toast('이동 실패 — ' + err.message, true); }
-      };
-      return item;
-    };
-    menu.append(mkItem('기타 (미분류)', null, null));
-    for (const l of lists) menu.append(mkItem(l.name, l.id, l.color || avatarColor('list' + l.id)));
-    const addNew = el('button', { class: 'pjv-menu-item pjv-sess-add', type: 'button' },
-      el('span', { class: 'pjv-sess-add-ico', text: '＋' }), el('span', { text: '새 리스트…' }));
-    addNew.onclick = (e) => { e.stopPropagation(); close(); openListForm(reload); };
-    menu.append(el('div', { class: 'pjv-bulk-sep-h' }), addNew);
-  }).catch((err) => menu.replaceChildren(head, el('div', { class: 'pjv-menu-empty', text: '리스트를 불러오지 못했어요 — ' + err.message })));
-}
-
-
 export {
   openListForm,
-  pjvMoveProjectList,
   pjvSaveListMembers,
 };
 export { PJV_LIST_COLORS, openFolderForm, pjvFolderIsArchive, pjvFolderIsSpace, pjvHarmonizeColor } from './list-forms-folder.js';

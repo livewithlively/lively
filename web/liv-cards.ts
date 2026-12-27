@@ -134,7 +134,7 @@ function livPara(f: LivFinding, i: number, total: number, hooks: LivHooks, host:
   if (f.prompt) {
     acts.append(el('button', {
       class: 'btn btn-sm btn-primary', type: 'button', text: '제가 해 드릴게요',
-      title: '이 일을 제가 대신 합니다 — 무엇을 했는지 대화에 그대로 남습니다.',
+      title: '이 일을 제가 대신 합니다. 무엇을 했는지 대화에 그대로 남습니다.',
       onclick: (ev: Event) => livDelegate(ev.currentTarget as HTMLButtonElement, f, hooks),
     }));
   }
@@ -156,11 +156,11 @@ function livPara(f: LivFinding, i: number, total: number, hooks: LivHooks, host:
       acts));
   // #3784 우클릭 — 문단의 단추 셋과 같은 일 + 복사 · 리브에게 이 건 묻기
   bindCtx(para, () => ({
-    title: f.title, sub: f.severity ? '리브의 제안 · ' + f.severity : '리브의 제안',
+    title: f.title, sub: '리브의 제안',
     rows: [
-      ...(f.prompt ? [{ label: '제가 해 드릴게요', icon: 'bolt', run: () => { (acts.querySelector('.btn-primary') as HTMLButtonElement | null)?.click(); } }] : []),
+      ...(f.prompt ? [{ label: '리브에게 맡기기', icon: 'bolt', run: () => { (acts.querySelector('.btn-primary') as HTMLButtonElement | null)?.click(); } }] : []),
       ...(f.href ? [{ label: f.prompt ? '직접 볼게요' : '보러 가기', icon: 'open', run: () => { location.hash = f.href!; } }] : []),
-      { label: '리브에게 이 건 묻기', icon: 'ask', run: () => fill(`「${f.title}」 — 이건 어떻게 하면 좋을까요?`) },
+      { label: '리브에게 이 건 묻기', icon: 'ask', run: () => fill(`「${f.title}」 이건 어떻게 하면 좋을까요?`) },
       { sep: true, label: '' },
       { label: '내용 복사', icon: 'copy', run: () => void copyText([f.title, f.detail || ''].filter(Boolean).join('\n')).then((ok) => { if (ok) livToast('복사했어요'); }) },
       { sep: true, label: '' },
@@ -182,8 +182,8 @@ function livQuiet(hooks: LivHooks): HTMLElement {
     class: 'liv-can-row', type: 'button', onclick: () => (hooks.fill ? hooks.fill(t) : hooks.say(t)),
   }, el('span', { class: 'liv-can-mark', 'aria-hidden': 'true', text: '·' }), el('span', { text: t }));
   return el('div', { class: 'liv-letter-quiet' },
-    el('p', { class: 'liv-quiet-say', text: '오늘은 드릴 말씀이 없습니다.' }),
-    el('p', { class: 'liv-quiet-sub', text: '새로 눈에 띄는 게 생기면 제가 먼저 말씀드릴게요. 그동안 무엇이든 시키셔도 됩니다.' }),
+    el('p', { class: 'liv-quiet-say', text: '지금은 손볼 것이 없습니다.' }),
+    el('p', { class: 'liv-quiet-sub', text: '손볼 것이 생기면 먼저 알려 드리겠습니다.' }),
     el('div', { class: 'liv-can' },
       el('div', { class: 'liv-can-h', text: '이런 것도 부탁하실 수 있어요' }),
       say('쓰던 노션이랑 연결해 주세요'),

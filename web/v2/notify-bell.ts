@@ -59,7 +59,7 @@ function openPopover(anchor: HTMLButtonElement): void {
   const list = el('div', { class: 'v2-noti-pop-b', role: 'list' }, el('p', { class: 'v2-noti-pop-empty', text: '불러오는 중…' }));
   const panel = el('div', { class: 'v2-noti-pop', role: 'dialog', 'aria-label': '확인할 것: 받은 알림' },
     head, list,
-    el('div', { class: 'v2-noti-pop-f' }, el('a', { href: '#/inbox', text: '전체 보기 →' })));
+    el('div', { class: 'v2-noti-pop-f' }, el('a', { href: '#/inbox', text: '전체 보기' })));
   const close = anchoredPopover(anchor, panel);
   //  종은 머리줄 **오른쪽 끝**에 선다 — 판의 왼쪽을 종에 맞추면 화면 밖으로 밀려 붙잡힌다. 오른쪽을 종의 오른쪽에 맞춘다.
   const r = anchor.getBoundingClientRect();

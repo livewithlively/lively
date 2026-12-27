@@ -37,7 +37,7 @@ export const AGILE_TOOL_SPECS: readonly RecordToolSpec[] = [
   },
   {
     name: "plan_unlinked", tool: "plan_unlinked", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/plan/unlinked" },
-    title: "계획에 이어지지 않은 실행",
+    title: "계획에 없는 프로젝트와 태스크",
     description: "그 기간에 생긴 프로젝트 · 태스크 가운데 어느 계획 항목에도 붙지 않은 것(자기도 · 윗 프로젝트도)과, 이을 후보인 그 주기의 계획 항목(candidates)을 돌려준다. 연결을 점검할 때 읽고, 맞는 항목이 있으면 plan_item_link 로 잇는다. 맞는 항목이 없는 실행은 계획 밖에 한 일이다 — 억지로 잇지 않는다.",
     input: {
       cycle_id: int("주기 id — 그 주기의 기간(생략하고 from · to 도 없으면 오늘을 품은 주기, 없으면 이번 주)"),

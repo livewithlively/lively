@@ -19,7 +19,7 @@ export const askHash = (id?: string | null): string => (id ? '#/ask/' + encodeUR
 
 const STATUS_NOTE: Record<string, string> = {
   done: '이 요청은 이미 끝났어요.',
-  dismissed: '이 요청은 «나중에» 로 접어 두었어요. 필요하면 AI 에게 다시 요청해 달라고 말해 주세요.',
+  dismissed: '이 요청은 [나중에]로 미뤄 두었어요. 필요하면 AI에게 다시 요청해 달라고 말해 주세요.',
   canceled: '이 요청은 AI 가 내렸어요(더는 필요 없거나 새 요청으로 바뀌었습니다).',
 };
 
@@ -66,7 +66,7 @@ export function renderAskPage(host: HTMLElement, askId: string | null, o: { sess
       const a = ordered.find((x) => x.id === c.dataset.askId);
       const href = a?.session_id && o.sessionHref ? o.sessionHref(a.session_id) : null;
       let link = c.querySelector(':scope > .ask-page-sess') as HTMLAnchorElement | null;
-      if (href && !link) { link = el('a', { class: 'ask-page-sess', text: '이 요청을 건 세션 보기 →' }) as HTMLAnchorElement; c.append(link); }
+      if (href && !link) { link = el('a', { class: 'ask-page-sess', text: '요청한 세션 보기' }) as HTMLAnchorElement; c.append(link); }
       if (link) { if (href) link.href = href; else link.remove(); }
     }
     if (askId && !flashed) {
@@ -91,7 +91,7 @@ export function renderAskPage(host: HTMLElement, askId: string | null, o: { sess
     if (dead) return;
     note.textContent = a
       ? (STATUS_NOTE[a.status] ?? '')
-      : '이 요청을 찾을 수 없어요 — 이미 정리됐거나, 요청을 받은 계정과 다른 계정으로 로그인한 것일 수 있어요.';
+      : '이 요청을 찾을 수 없어요. 이미 끝났거나, 요청을 받은 계정과 다른 계정으로 로그인했을 수 있어요.';
     note.hidden = !note.textContent;
   }
 

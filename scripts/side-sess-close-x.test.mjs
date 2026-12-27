@@ -29,7 +29,7 @@ const CSS = read("public/styles/40-v2.css");
 const SCREEN = read("web/v2/sess-all-screen.ts");
 const all = SCREEN.slice(SCREEN.indexOf("export function renderSessAll("));
 ok(SCREEN.indexOf("export function renderSessAll(") > 0, "① [AI 세션] 전체 목록(renderSessAll)을 찾는다");
-ok(/hooks\.onDismiss\(s\)/.test(all),
+ok(/menuRows: \(it, btn\) => [^\n]*sessionMenuRows\(it\.s, btn, [^\n]*hooks\.onDismiss\(it\.s\)/.test(all),
   "① ★[AI 세션] 목록에서 내 세션 줄을 치울 수 있다 — 끄면 몇백 줄 명부에서 한 줄도 못 접는다(#3568)");
 ok(/v && verdictStands\(v\)/.test(all),
   "① 치우기는 홈 목록에 서 있는 내 줄에만 선다 — 남의 줄은 verdict 가 null 이라 없다(서버도 주인만 허용한다)");

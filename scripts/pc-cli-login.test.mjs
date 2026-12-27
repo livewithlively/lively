@@ -112,7 +112,7 @@ t("W3 안내 줄이 여럿이면 한 번만 · 다른 줄은 그대로", () => {
 });
 t("W4 점검의 고치는 법 줄 → 들여쓰기 그대로", () => {
   const r = web.appFacingText("✗ 토큰 — 없음\n    → lively login");
-  assert.ok(r.startsWith("✗ 토큰 — 없음\n    → "), r);
+  assert.ok(r.startsWith("✗ 토큰 — 없음\n    앱을"), r);
   assert.ok(!TERMINAL.test(r), r);
 });
 t("W5 ★ actionResult — error · text 칸 모두 바뀌고 ok · cancelled 는 그대로", () => {

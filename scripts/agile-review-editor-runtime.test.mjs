@@ -18,7 +18,7 @@ const bundle = await build({
   plugins: [{ name: 'fixture-server', setup(b) {
     b.onResolve({ filter: /^@lively\// }, (a) => ({ path: a.path, namespace: 'fixture' }));
     b.onLoad({ filter: /./, namespace: 'fixture' }, ({ path: p }) => ({ contents: p === '@lively/ui'
-      ? 'export const toast=()=>{};'
+      ? 'export const toast=()=>{}, touchOnly=()=>false, touchText=(_phone,pc)=>pc;'
       : `export const api=(...a)=>window.fixtureApi(...a), loadPeopleAvatars=async()=>{}, onPeopleChanged=()=>{},
           personDisplayName=()=> '검토자', personFace=()=>document.createElement('span'),
           state={me:{userId:'reviewer'}}, deviceStore=(b)=>b;` }));

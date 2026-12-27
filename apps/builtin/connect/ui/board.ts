@@ -78,13 +78,13 @@ export async function renderAppClaude(host: HTMLElement, aiApp: string, opts: { 
     let d: BoardData;
     try { d = await loadBoard(); }
     catch (e) {
-      host.replaceChildren(el('p', { class: 'cn-bd-note', style: 'color:var(--warn-text)', text: `구성원 연결을 불러오지 못했어요 — ${(e as Error)?.message || e}` }));
+      host.replaceChildren(el('p', { class: 'cn-bd-note', style: 'color:var(--warn-text)', text: `구성원 연결을 불러오지 못했습니다. ${(e as Error)?.message || e}` }));
       return;
     }
     const nameOf = (id: string): string => d.names.get(id) || id;
     const notes: HTMLElement[] = [];
-    if (!d.enforced) notes.push(el('p', { class: 'cn-bd-note', text: '이 워크스페이스는 자료 공개범위를 쓰지 않아서, 무엇을 골라도 모은 자료가 모두에게 보여요.' }));
-    if (d.errors.length) notes.push(el('p', { class: 'cn-bd-note', style: 'color:var(--warn-text)', text: `${d.errors.join(' · ')} 상태를 불러오지 못했어요 — 아래는 지금 정확하지 않을 수 있어요.` }));
+    if (!d.enforced) notes.push(el('p', { class: 'cn-bd-note', text: '이 워크스페이스는 자료 공개범위를 쓰지 않아서, 무엇을 골라도 모은 자료가 모두에게 보입니다.' }));
+    if (d.errors.length) notes.push(el('p', { class: 'cn-bd-note', style: 'color:var(--warn-text)', text: `${d.errors.join(' · ')} 상태를 불러오지 못했습니다. 아래 내용이 지금 상태와 다를 수 있습니다.` }));
     if (d.myScan && !d.myScan.ok) notes.push(el('p', { class: 'cn-bd-note', text: `내 Claude 앱 마지막 확인: ${scanErrorText(d.myScan.error)}` }));
     const a = d.board.apps.find((x) => x.key === aiApp);
     const people = a ? a.cells.filter((c) => LINKED_CELLS.has(c.state)) : [];
@@ -94,10 +94,10 @@ export async function renderAppClaude(host: HTMLElement, aiApp: string, opts: { 
     const unitSum = units.length ? [count('active') ? `모으는 중 ${count('active')}` : '', count('candidate') ? `후보 ${count('candidate')}` : '', count('excluded') ? `뺌 ${count('excluded')}` : ''].filter(Boolean).join(' · ') : '';
     host.replaceChildren(
       el('div', { class: 'cn-rt-sub' },
-        el('b', { text: 'Claude 로 이어 둔 구성원' }),
+        el('b', { text: 'Claude로 연결한 구성원' }),
         people.length
           ? el('div', { class: 'cn-rt-people' }, ...people.map((c) => personNode(c, c.member === d.me ? `${nameOf(c.member)}(나)` : nameOf(c.member))))
-          : el('span', { class: 'cn-bd-note', text: '아직 없어요. Claude 에서 이 앱을 연결하면 여기 보여요.' })),
+          : el('span', { class: 'cn-bd-note', text: '아직 없습니다. Claude에서 이 앱을 연결하면 여기에 보입니다.' })),
       el('div', { class: 'cn-rt-sub' },
         el('b', { text: '이 길로 모으는 곳' }),
         unitSum ? el('span', { class: 'cn-bd-note', text: unitSum }) : null,
@@ -107,12 +107,12 @@ export async function renderAppClaude(host: HTMLElement, aiApp: string, opts: { 
             ? el('details', { class: 'cn-rt-more' }, el('summary', { text: `모으는 곳 ${units.length}곳 보기 · 공개범위와 모을지 정하기` }),
               el('div', { class: 'cn-bd-unitlist' }, ...units.map((u) => unitNode(u, d, nameOf, paint, opts.onChanged))))
             : el('div', { class: 'cn-bd-unitlist' }, ...units.map((u) => unitNode(u, d, nameOf, paint, opts.onChanged))))
-          : el('span', { class: 'cn-bd-note', text: '아직 없어요. 연결한 뒤 [연결 도와줘]로 AI 에게 맡기면 모을 곳을 찾아 제안해요.' })),
+          : el('span', { class: 'cn-bd-note', text: '아직 없습니다. 연결한 뒤 [연결 도와줘]를 누르면 AI가 수집할 곳을 찾아 제안합니다.' })),
       //  ⚠ replaceChildren 에 null 을 직접 넘기면 글자 «null» 이 찍힌다(lib/dom.ts replaceKids 머리말) — 있을 때만 펼친다.
-      ...(d.hidden ? [el('p', { class: 'cn-bd-note', text: `다른 구성원만 볼 수 있는 곳 ${d.hidden}곳은 이름을 보여 드리지 않아요.` })] : []),
+      ...(d.hidden ? [el('p', { class: 'cn-bd-note', text: `다른 구성원만 볼 수 있는 곳 ${d.hidden}곳은 이름을 보여 드리지 않습니다.` })] : []),
       ...notes);
   };
-  host.replaceChildren(el('p', { class: 'cn-bd-note', text: '구성원 연결을 불러오는 중이에요…' }));
+  host.replaceChildren(el('p', { class: 'cn-bd-note', text: '구성원 연결을 불러오는 중입니다…' }));
   await paint();
 }
 
@@ -128,13 +128,13 @@ export async function renderChatgptUnits(host: HTMLElement, app: keyof typeof CH
       host.replaceChildren(el('div', { class: 'cn-rt-sub' }, el('b', { text: `모으는 ${what}` }),
         units.length && res.visibility_enforced === true
           ? el('div', { class: 'cn-bd-unitlist' }, ...units.map((u) => unitNode(u, { me, isAdmin: hasScope('admin') }, (id) => id, paint, onChanged)))
-          : el('p', { class: 'cn-bd-note', text: `현재 이 계정으로 모으는 ${obj} 없어요.` })));
+          : el('p', { class: 'cn-bd-note', text: `현재 이 계정으로 모으는 ${obj} 없습니다.` })));
     } catch {
-      host.replaceChildren(el('p', { class: 'cn-bd-note', text: `${what} 설정을 불러오지 못했어요.` }),
+      host.replaceChildren(el('p', { class: 'cn-bd-note', text: `${what} 설정을 불러오지 못했습니다.` }),
         el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '다시 불러오기', onclick: () => void paint() }));
     }
   };
-  host.replaceChildren(el('p', { class: 'cn-bd-note', text: `${what} 설정을 불러오는 중이에요…` }));
+  host.replaceChildren(el('p', { class: 'cn-bd-note', text: `${what} 설정을 불러오는 중입니다…` }));
   await paint();
 }
 
@@ -182,18 +182,18 @@ async function setVisibility(u: UnitIn, next: Visibility, repaint: () => Promise
       if (e?.status !== 409 || !widens(u.visibility, next)) throw e;
       const n = Number(/자료 (\d+)건/.exec(String(e.message || ''))?.[1] || 0);
       const ok = await confirmDialog({
-        title: '이미 모은 자료가 더 넓게 열려요',
-        message: `«${unitDisplayName(u)}» 에서 이미 모은 자료${n ? ` ${n}건` : ''}이 «${VIS_LABEL[next]}» 에게 보이게 됩니다.`,
-        note: '되돌리려면 공개범위를 다시 좁히면 돼요. 다만 이미 정리된 지식은 따라 좁혀지지 않아요.',
+        title: '이미 모은 자료를 더 많은 사람이 볼 수 있습니다',
+        message: `${unitDisplayName(u)}에서 이미 모은 자료${n ? ` ${n}건` : ''}도 ${VIS_LABEL[next]}에게 보입니다.`,
+        note: '되돌리려면 공개 범위를 다시 좁히면 됩니다. 이미 정리된 지식의 공개 범위는 함께 좁혀지지 않습니다.',
         confirmText: '넓히기',
       });
       if (!ok) { await repaint(); return; }
       await send(true);
     }
-    toast(`공개범위를 «${VIS_LABEL[next]}» 으로 바꿨어요.${widens(next, u.visibility) ? ' 이미 정리된 지식은 따라 좁혀지지 않아요.' : ''}`);
+    toast(`공개 범위를 ${VIS_LABEL[next]}(으)로 바꿨습니다.${widens(next, u.visibility) ? ' 이미 정리된 지식의 공개 범위는 함께 좁혀지지 않습니다.' : ''}`);
     onChanged?.();
   } catch (e) {
-    toast(`바꾸지 못했어요 — ${(e as Error)?.message || e}`);
+    toast(`바꾸지 못했습니다. ${(e as Error)?.message || e}`);
   }
   await repaint();
 }
@@ -201,10 +201,10 @@ async function setVisibility(u: UnitIn, next: Visibility, repaint: () => Promise
 async function setState(u: UnitIn, next: 'active' | 'excluded', repaint: () => Promise<void>, onChanged?: () => void): Promise<void> {
   try {
     await api(`/api/ui/collect/units/${u.id}`, { method: 'POST', body: JSON.stringify({ state: next }) });
-    toast(next === 'active' ? '모으기로 했어요. 다음 수집에서 읽어요.' : '이곳은 이제 모으지 않아요.');
+    toast(next === 'active' ? '모으기로 했습니다. 다음 수집부터 가져옵니다.' : '이곳은 이제 모으지 않습니다.');
     onChanged?.();
   } catch (e) {
-    toast(`바꾸지 못했어요 — ${(e as Error)?.message || e}`);
+    toast(`바꾸지 못했습니다. ${(e as Error)?.message || e}`);
   }
   await repaint();
 }

@@ -95,7 +95,7 @@ function progressive(total: number, step: number, render: (from: number, to: num
   const mk = (t: string, fn: () => void): any => { const b = el('button', { type: 'button', class: 'fp-more-btn', text: t }); b.onclick = fn; return b; };
   const paint = (): void => {
     if (shown >= total) { bar.remove(); return; }
-    label.textContent = '… ' + unit(total - shown) + ' 더 있어요 ';
+    label.textContent = '… ' + unit(total - shown) + ' 더 있습니다 ';
   };
   const moreBtn = mk('더 보기', () => { const to = Math.min(total, shown + step); render(shown, to); shown = to; paint(); });
   const allBtn = mk('전부 보기', () => { render(shown, total); shown = total; paint(); });
@@ -107,7 +107,7 @@ function progressive(total: number, step: number, render: (from: number, to: num
 function tablePreview(text: string, delim: string, cls?: string): any {
   const wrap = el('div', { class: 'fp-tablewrap' + (cls ? ' ' + cls : '') });
   const rows = parseDelimited(text, delim);
-  if (!rows.length) { wrap.append(el('div', { class: 'fp-msg' }, '빈 파일이에요.')); return wrap; }
+  if (!rows.length) { wrap.append(el('div', { class: 'fp-msg' }, '빈 파일입니다.')); return wrap; }
   //  열은 머리줄과 본문 중 가장 넓은 줄까지 — 머리줄이 짧은 CSV 도 뒷칸이 안 사라지게(앞 1천 줄로 잰다).
   let ncol = rows[0].length;
   for (let i = 1; i < Math.min(rows.length, 1000); i++) if (rows[i].length > ncol) ncol = rows[i].length;
@@ -261,7 +261,7 @@ function officeBody(doc: OfficeDoc, cls: string | undefined, urls: string[]): an
   };
   const more = progressive(blocks.length, 2000, paintBlocks, (n) => '문단 ' + n.toLocaleString() + '개가');
   const out = more ? el('div', { class: 'fp-wrap' }, wrap, more) : wrap;
-  if (doc.truncated) out.append(el('div', { class: 'fp-tablemore' }, '… 문서가 아주 길어 앞부분만 보여 드려요 — 전체는 내려받아 확인하세요.'));
+  if (doc.truncated) out.append(el('div', { class: 'fp-tablemore' }, '… 문서가 아주 길어 앞부분만 보여 드립니다. 전체는 내려받아 확인하세요.'));
   return out;
 }
 
@@ -271,7 +271,7 @@ function sheetBody(doc: SheetDoc, cls: string | undefined, mkBtn: PreviewHost['m
   const paint = (i: number): void => {
     const s = doc.sheets[i];
     const wrap = el('div', { class: 'fp-tablewrap' + (cls ? ' ' + cls : '') });
-    if (!s.rows.length) wrap.append(el('div', { class: 'fp-msg' }, '빈 시트예요.'));
+    if (!s.rows.length) wrap.append(el('div', { class: 'fp-msg' }, '빈 시트입니다.'));
     else {
       const t = el('table', { class: 'fp-table' });
       const head = s.rows[0];
@@ -291,7 +291,7 @@ function sheetBody(doc: SheetDoc, cls: string | undefined, mkBtn: PreviewHost['m
       }, (n) => n.toLocaleString() + '개 행이');
       if (more) wrap.append(more);
     }
-    if (doc.truncated) wrap.append(el('div', { class: 'fp-tablemore' }, '… 시트가 커서 앞부분만 보여 드려요 — 전체는 내려받아 확인하세요.'));
+    if (doc.truncated) wrap.append(el('div', { class: 'fp-tablemore' }, '… 시트가 커서 앞부분만 보여 드립니다. 전체는 내려받아 확인하세요.'));
     host.replaceChildren(wrap);
     for (const [j, b] of tabs.entries()) b.classList.toggle('on', j === i);
   };
@@ -340,7 +340,7 @@ function hexBody(bytes: Uint8Array, cls: string | undefined): any {
   const pre = el('pre', { class: 'fp-code is-code' + (cls ? ' ' + cls : '') });
   pre.textContent = lines.join('\n') + (bytes.length > N ? '\n… 이하 생략(' + bytesShort(bytes.length) + ')' : '');
   return el('div', { class: 'fp-wrap' },
-    el('div', { class: 'fp-docsep', text: '알려진 형식이 아니에요 — 파일의 실제 바이트를 보여 드립니다.' }), pre);
+    el('div', { class: 'fp-docsep', text: '알 수 없는 형식의 파일입니다. 파일에 저장된 값을 그대로 보여 드립니다.' }), pre);
 }
 
 /** 글자로 읽을 만한 바이트인가 — 확장자가 거짓이거나 없을 때 마지막으로 묻는다. */
@@ -463,15 +463,15 @@ async function buildFilePreview(host: PreviewHost): Promise<PreviewOut> {
   const readable = async (fetcher: () => Promise<Response>, what: string): Promise<Response | { fail: PreviewOut }> => {
     let res: Response;
     try { res = await fetcher(); }
-    catch (e: any) { return { fail: msg('파일을 불러오지 못했어요 — ' + ((e && e.message) || e)) }; }
+    catch (e: any) { return { fail: msg('파일을 불러오지 못했습니다. ' + ((e && e.message) || e)) }; }
     if (res.ok) return res;
     //  404 는 «형식을 모른다» 가 아니라 **파일이 그 자리에 없다** 는 사실이다 — 자료 목록은 남았는데
     //   폴더에서 지워졌거나 다른 컴퓨터(노드)에 있는 경우다. 사연이 다르면 안내도 달라야 한다(#3778 실측).
     return { fail: msg(res.status === 413
-      ? what + '이(가) 커서 미리보기할 수 없어요 — 다운로드해 확인하세요.'
+      ? what + '이(가) 커서 미리 볼 수 없습니다. 내려받아 확인하세요.'
       : res.status === 404
-        ? '이 파일이 폴더에 없어요 — 지워졌거나 다른 컴퓨터에 있습니다.'
-        : '미리보기를 불러오지 못했어요 (' + res.status + ')') };
+        ? '이 파일이 폴더에 없습니다. 지워졌거나 다른 컴퓨터에 있습니다.'
+        : '미리보기를 불러오지 못했습니다 (' + res.status + ')') };
   };
   const failed = (r: any): r is { fail: PreviewOut } => !!r && !!r.fail;
   const urls: string[] = [];   // 문서 안 그림들의 blob 주소(수명은 이 미리보기와 같다)
@@ -485,7 +485,7 @@ async function buildFilePreview(host: PreviewHost): Promise<PreviewOut> {
     if (RISKY_IMG.has(ext)) {
       const box = el('div', { class: 'fp-wrap' }, img);
       img.addEventListener('error', () => box.replaceChildren(el('div', { class: 'fp-msg' + (cls.msg ? ' ' + cls.msg : '') },
-        '.' + ext + ' 그림은 이 브라우저가 펴지 못해요 — 내려받아 확인하거나 PNG·JPG 로 저장해 다시 올리세요.')), { once: true });
+        '.' + ext + ' 그림은 이 브라우저에서 열 수 없습니다. 내려받아 확인하거나 PNG나 JPG로 저장해 다시 올리세요.')), { once: true });
       return { body: box, tools: [], wide: false };
     }
     return { body: img, tools: [], wide: false };
@@ -521,7 +521,7 @@ async function buildFilePreview(host: PreviewHost): Promise<PreviewOut> {
     //  크기가 아니라 **코덱** 때문에 못 트는 경우(mkv·HEVC 를 크롬에서)는 그렇다고 말한다 — 검은 상자만 남기지 않는다.
     const box = el('div', { class: 'fp-wrap' }, media);
     media.addEventListener('error', () => box.replaceChildren(el('div', { class: 'fp-msg' + (cls.msg ? ' ' + cls.msg : '') },
-      '이 브라우저가 이 ' + (isVid ? '영상' : '소리') + '의 형식(코덱)을 재생하지 못해요 — 내려받아 재생하거나 MP4(H.264)·MP3 로 바꿔 다시 올리세요.')), { once: true });
+      '이 브라우저가 이 ' + (isVid ? '영상' : '소리') + '의 형식(코덱)은 재생할 수 없습니다. 내려받아 재생하거나 MP4(H.264)나 MP3로 바꿔 다시 올리세요.')), { once: true });
     return { body: box, tools: [], wide: isVid };
   }
 
@@ -613,23 +613,23 @@ async function buildFilePreview(host: PreviewHost): Promise<PreviewOut> {
           box.append(el('img', { class: 'fp-img' + (cls.img ? ' ' + cls.img : ''), alt: name, src: u }));
         }
         if (pv.text) {
-          box.append(el('div', { class: 'fp-docsep', text: pv.image ? '문서 앞부분' : '문서 앞부분(첫 쪽 그림이 없는 파일이에요)' }));
+          box.append(el('div', { class: 'fp-docsep', text: pv.image ? '문서 앞부분' : '문서 앞부분(첫 쪽 그림이 없는 파일입니다)' }));
           box.append(codeBlock(pv.text, '', cls.code));
         }
-        box.append(el('div', { class: 'fp-tablemore' }, '한글 문서는 파일 안에 든 미리보기만 보여 드려요 — 전체는 내려받아 한글에서 여세요.'));
+        box.append(el('div', { class: 'fp-tablemore' }, '한글 문서는 파일 안에 저장된 미리보기만 보여 드립니다. 전체는 내려받아 한글에서 여세요.'));
         return { body: box, tools: [], wide: false };
       }
-      return msg('옛 오피스 형식(.' + (ext || 'doc') + ')이라 브라우저가 펴지 못해요 — 내려받아 원래 앱에서 열거나, PDF·최신 형식으로 저장해 다시 올리면 여기서 바로 보입니다.');
+      return msg('옛 오피스 형식(.' + (ext || 'doc') + ')이라 브라우저에서 열 수 없습니다. 내려받아 원래 앱에서 열거나, PDF나 최신 형식으로 저장해 다시 올리면 여기서 볼 수 있습니다.');
     }
 
     //  ⓓ 바이트가 글자면 글자로 — 확장자가 없거나 우리 표에 없을 뿐인 텍스트가 대부분이다.
     const sniffed = looksText(bytes);
     if (sniffed !== null) {
-      if (!sniffed) return msg('빈 파일이에요.');
+      if (!sniffed) return msg('빈 파일입니다.');
       //  .rtf 는 zip 도 CFB 도 아닌 **글자**다 — 제어어를 걷어 본문만 남긴다.
       const shown = ext === 'rtf' ? (await officeMod()).rtfToText(sniffed) : sniffed;
       const code = codeBlock(shown, ext === 'rtf' ? '' : ext, cls.code);
-      return { body: headOnly ? el('div', { class: 'fp-wrap' }, code, el('div', { class: 'fp-tablemore' }, '… 파일이 아주 커서(' + bytesShort(host.size || 0) + ') 앞 4MB 를 보여 드려요 — 전체는 내려받아 확인하세요.')) : code, tools: [], wide: false };
+      return { body: headOnly ? el('div', { class: 'fp-wrap' }, code, el('div', { class: 'fp-tablemore' }, '… 파일이 아주 커서(' + bytesShort(host.size || 0) + ') 앞 4MB만 보여 드립니다. 전체는 내려받아 확인하세요.')) : code, tools: [], wide: false };
     }
     //  ⓔ 마지막 겹 — 그래도 바이트는 보여 준다.
     return { body: hexBody(bytes, cls.code), tools: [], wide: false };

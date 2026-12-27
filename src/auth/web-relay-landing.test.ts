@@ -117,7 +117,7 @@ test("R8 팀 온보딩 표지가 있을 때만 팀용 한 장", async () => {
   assert.equal(relayReturnOf("?relay_team=1"), null, "🔴 결과 표지 없이 결과 화면을 띄운다");
   //  로그인된 탭의 결과 화면(v2/main.ts)도 같은 표지로 가르고, 읽은 뒤 주소에서 지운다.
   const v2 = readWeb("v2/main.ts"), at = v2.indexOf("function renderRelayLanding("), fn = v2.slice(at, v2.indexOf("\n}\n", at));
-  assert.ok(fn.includes("team ? 'v2-relay-card v2-relay-liv' : 'v2-relay-card'") && fn.includes("team && !liv ? appOpenLink(document) : null") && fn.includes("라이블리를 보던 원래 탭이 «연결됨» 으로 저절로 바뀌었어요"), "🔴 로그인된 탭이 일반과 팀을 가르지 않는다");
+  assert.ok(fn.includes("team ? 'v2-relay-card v2-relay-liv' : 'v2-relay-card'") && fn.includes("team && !liv ? appOpenLink(document) : null") && fn.includes("라이블리를 보던 원래 탭이 자동으로 \\'연결됨\\'으로 바뀌었어요"), "🔴 로그인된 탭이 일반과 팀을 가르지 않는다");
   assert.ok(/const team = relayTeamOf\(q\);/.test(v2) && v2.includes("q.delete(RELAY_TEAM_PARAM)") && v2.includes("renderRelayLanding(root, landing, team)"));
 });
 

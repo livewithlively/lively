@@ -11,6 +11,7 @@ import { pjvtmTagsField } from './tags.js';
 import { PJV_LINK_TYPE, pjvtmChecklists, pjvtmLinkPop } from './blocks.js';
 import { pjvtmAttachments, pjvtmPasteImage } from './attachments.js';
 import { pjvtmSide } from './activity.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 본문(좌) ↔ Activity(우) 경계 드래그로 폭 조절(#496) — box(.pjv-tm)의 --pjv-side-w(우측 폭)를 조절하고 localStorage 저장.
 //  더블클릭 = 기본값 리셋. box 는 재렌더(refresh)해도 유지되므로 변수/복원을 box 에 건다.
@@ -204,7 +205,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
   async function load() {
     let d: any;
     try { d = await api('/api/ui/v6/tasks/' + taskId + '/detail'); }
-    catch (e) { box.replaceChildren(el('div', { class: 'pjv-tm-loading' }, errorNote ? errorNote(e, '태스크를 불러오지 못했습니다') : ('실패 — ' + e.message),
+    catch (e) { box.replaceChildren(el('div', { class: 'pjv-tm-loading' }, errorNote ? errorNote(e, '태스크를 불러오지 못했습니다') : ('태스크를 불러오지 못했습니다. ' + e.message),
       el('button', { class: 'btn btn-ghost btn-sm', text: '닫기', onclick: () => closeModal() }))); return; } // 참조로 넘기면 MouseEvent 가 mode 인자로 샌다(#810)
     render(d);
   }
@@ -246,7 +247,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     if (!d.project || t.level === 'subtask') return null;
     const sess = Array.isArray(t.sessions) ? t.sessions : [];
     const b = el('button', { class: 'btn btn-sm btn-primary pjv-tm-ws', type: 'button',
-      title: sess.length ? '맡은 세션으로 가기' + (sess[0].label ? ` («${sess[0].label}»)` : '') : '이 태스크를 맡을 세션을 새로 엽니다 — 첫 지시는 이 본문',
+      title: sess.length ? '맡은 세션으로 가기' + (sess[0].label ? ` («${sess[0].label}»)` : '') : '이 태스크를 맡을 세션을 새로 엽니다. 이 본문을 첫 지시로 보냅니다',
       text: (sess.length ? '세션으로 가기' : '세션 열기') + ' →' });
     b.onclick = async () => {
       //  #6023 — 새로 열 거면 컴퓨터를 **창을 닫기 전에** 묻는다(닫고 물으면 그만둘 때 모달만 사라진다). null = 그만두기.
@@ -363,7 +364,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     const pid = (pasteCtx && pasteCtx.pid != null) ? pasteCtx.pid : t.id;
     bodyEditor = mountBodyEditor({
       initial: t.description || '',
-      placeholder: '본문을 입력하세요.  ‘/’ 로 블록 삽입 · 이미지 붙여넣기/드롭',
+      placeholder: touchText('본문을 입력하세요', "본문을 입력하세요. '/'를 입력하면 블록을 추가할 수 있습니다"),
       uploadFile: (file) => uploadBodyFile(pid, '_attachments/task-' + t.id, file),
       save: async (md) => {
         t.description = md; dirty = true;
@@ -416,14 +417,14 @@ function pjvOpenTaskModal(taskId, pageReload) {
     sec.append(list);
 
     // 인라인 추가
-    const addInput = el('input', { type: 'text', class: 'pjv-tm-sub-add', placeholder: '＋ 하위 태스크 추가 후 Enter', maxlength: '200' });
+    const addInput = el('input', { type: 'text', class: 'pjv-tm-sub-add', enterkeyhint: 'done', placeholder: touchText('＋ 하위 태스크 추가', '＋ 하위 태스크를 적고 Enter'), maxlength: '200' });
     let subBusy = false;
     const subCommit = async () => {
       const name = addInput.value.trim();
       if (!name || subBusy) return;
       subBusy = true; addInput.disabled = true;
       try { await api('/api/ui/v6/projects/' + d.project.id + '/tasks', { method: 'POST', body: JSON.stringify({ name, parent_task_id: t.id }) }); refresh(); }
-      catch (err) { toast('실패 — ' + err.message, true); addInput.disabled = false; subBusy = false; }
+      catch (err) { toast('하위 태스크를 추가하지 못했습니다. ' + err.message, true); addInput.disabled = false; subBusy = false; }
     };
     addInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); subCommit(); } });
     addInput.addEventListener('blur', () => { subCommit(); });
@@ -454,7 +455,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
             el('button', { class: 'pjv-tm-link-x', type: 'button', title: '연결 해제', text: '✕',
               onclick: async () => {
                 try { await api('/api/ui/v6/tasks/' + t.id + '/links', { method: 'POST', body: JSON.stringify({ to_task: l.id, type, remove: true }) }); refresh(); }
-                catch (e) { toast('실패 — ' + e.message, true); } } })));
+                catch (e) { toast('연결을 해제하지 못했습니다. ' + e.message, true); } } })));
         }
       }
     }

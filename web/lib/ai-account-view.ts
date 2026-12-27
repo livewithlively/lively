@@ -25,8 +25,8 @@ export function showAiLogout(a: AiAccountIn | null | undefined): boolean {
 export function aiLogoutConfirm(a: Pick<AiAccountIn, 'label'>, live = 0): { title: string; message: string; note: string; confirmText: string } {
   return {
     title: `${a.label} 에서 로그아웃할까요?`,
-    message: '이 계정으로 새 AI 세션을 열 수 없고, 이 로그인으로 하던 자료 가져오기 · 자료 정리가 멈춰요.',
-    note: (live > 0 ? `지금 이 AI 로 도는 내 세션 ${live}개는 바로 끊기지 않을 수 있어요. ` : '') + '내 로그인 정보만 지워요 — 다시 로그인하면 이어져요.',
+    message: '이 계정으로 새 AI 세션을 열 수 없고, 이 로그인으로 하던 자료 가져오기 · 자료 정리가 멈춥니다.',
+    note: (live > 0 ? `지금 이 AI로 실행 중인 내 세션 ${live}개는 바로 끊기지 않을 수 있습니다. ` : '') + '내 로그인 정보만 지웁니다. 다시 로그인하면 계속 쓸 수 있습니다.',
     confirmText: '로그아웃',
   };
 }

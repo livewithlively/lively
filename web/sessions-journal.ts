@@ -12,6 +12,7 @@ import {
   type JRow, type JournalMode, type JournalPreset,
 } from './session-history.js';
 import { whenLabel } from './lib/omni-order.js';
+import { bindCtx, copyLinkRow, requestOpenRoute } from './v2/ctx-registry.js';
 import { NO_PROJECT_NAME } from './lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 import { histBridgeOn, histLoadFailed, histScope, histScopePending, loadHistRows, PENDING_TEXT, scopedConvs, scopedRows } from './sessions-scope.js';
 import { histGroupLabel, histScopeOn, histScopeSpan } from './lib/hist-scope.js';
@@ -73,7 +74,7 @@ export function mountJournal(host: HTMLElement): TabHandle {
     if (!rows.length) { toast('이 기간에 복사할 세션이 없습니다.'); return; }
     const text = journalCopyText(rows, label, Date.now());
     try { await navigator.clipboard.writeText(text); toast('요약을 복사했습니다.'); }
-    catch { toast('복사하지 못했습니다 — 브라우저가 클립보드 접근을 막았습니다.'); }
+    catch { toast('복사하지 못했습니다. 브라우저가 클립보드 사용을 막았습니다.'); }
   });
 
   function tile(n: number, name: string, iconName: string, tone: string): HTMLElement {
@@ -85,6 +86,10 @@ export function mountJournal(host: HTMLElement): TabHandle {
     const name = String(r.name || r.title || '이름 없는 세션');
     const isOpen = st.open.has(key);
     const more = el('div', { class: 'shx-jmore', hidden: !isOpen });
+    const readTranscript = (): void => { openTranscriptWindow({ sid: r.session_id, node: r.node_id }, {
+      name, boxId: r.box_id, sub: [r.project_name || NO_PROJECT_NAME, whenLabel(Date.parse(r.last_seen), Date.now())].filter(Boolean).join(' · '),
+      onTrashed: () => { cache.clear(); void load(true); },
+    }); };
     const fillMore = (): void => {
       if (more.childElementCount) return;
       const acts = r.activities.length ? r.activities.map(activityLine)
@@ -99,10 +104,7 @@ export function mountJournal(host: HTMLElement): TabHandle {
       transcript.addEventListener('click', (e: MouseEvent) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) { try { sessionStorage.setItem('sessReturn', location.hash || '#/sessions'); } catch { /* */ } return; }
         e.preventDefault();
-        openTranscriptWindow({ sid: r.session_id, node: r.node_id }, {
-          name, boxId: r.box_id, sub: [r.project_name || NO_PROJECT_NAME, whenLabel(Date.parse(r.last_seen), Date.now())].filter(Boolean).join(' · '),
-          onTrashed: () => { cache.clear(); void load(true); },
-        });
+        readTranscript();
       });
       //  ⚠ 노드의 append 는 null 을 글자 «null» 로 넣는다 — el() 의 자식 규칙이 아니다. 없는 칸은 미리 걷는다.
       const first = r.title ? el('div', { class: 'shx-first' }, el('span', { class: 'shx-first-k', text: '첫 지시' }), el('span', { class: 'shx-first-t', text: r.title })) : null;
@@ -129,6 +131,13 @@ export function mountJournal(host: HTMLElement): TabHandle {
     const rowBox = el('div', { class: 'shx-jrow' + (isOpen ? ' open' : '') + (head.source === 'activity' ? '' : ' quiet') },
       el('div', { class: 'shx-jtime', text: rowTime(r.last_seen, st.mode), title: whenLabel(Date.parse(r.last_seen), now) }),
       el('div', { class: 'shx-jcard' }, headBtn, leftChips(r), more)) as HTMLElement;
+    //  우클릭 — 펼치면 나오는 단추 둘(세션 열기 또는 이어 질문하기 · 대화록)과 같은 일(#6565)
+    bindCtx(rowBox, () => ({ title: name, sub: r.project_name || NO_PROJECT_NAME, rows: [
+      r.box_id ? { label: '열기', icon: 'open', run: () => requestOpenRoute('#/s/' + encodeURIComponent(String(r.box_id)), true) }
+        : { label: '이어 질문하기', icon: 'chat', run: () => { if (!st.open.has(key)) headBtn.click(); void resumeSessionRecord(r.session_id, r.node_id, more.querySelector('.shx-jacts button') as HTMLButtonElement); } },
+      { label: '대화록 열기', icon: 'doc', run: readTranscript },
+      copyLinkRow(r.box_id ? '#/s/' + encodeURIComponent(String(r.box_id)) : transcriptHref(r.session_id, r.node_id)),
+    ] }));
     headBtn.addEventListener('click', () => {
       const on = !st.open.has(key);
       if (on) { st.open.add(key); fillMore(); } else st.open.delete(key);
@@ -186,7 +195,7 @@ export function mountJournal(host: HTMLElement): TabHandle {
     const projs = journalProjects(rows);
     const pmax = Math.max(1, ...projs.map((p) => p.sessions));
     const projBox = railList('프로젝트', projs, (p) => {
-      const b = el('button', { class: 'shx-rail-r proj', type: 'button', 'data-key': p.key, title: `${p.name} — 세션 ${p.sessions}개 · 기록 ${p.activities}건` },
+      const b = el('button', { class: 'shx-rail-r proj', type: 'button', 'data-key': p.key, title: `${p.name}: 세션 ${p.sessions}개 · 기록 ${p.activities}건` },
         el('span', { class: 'shx-rail-k' }, ico(p.id == null ? 'projNone' : 'projMini'), el('span', { class: 'shx-rail-tn', text: p.name })),
         el('b', { text: String(p.sessions) }),
         el('span', { class: 'shx-rail-bar', style: '--v:' + Math.round((p.sessions / pmax) * 100) + '%' }));
@@ -194,10 +203,10 @@ export function mountJournal(host: HTMLElement): TabHandle {
       return b as HTMLElement;
     }, '');
     const kn = journalKnowledgeList(rows);
-    const knBox = railList('만든 지식', kn, (k) => routeLink('#/k/' + encodeURIComponent(k.name), { class: 'shx-rail-r link', title: '지식 열기 — ' + (k.title || k.name) },
+    const knBox = railList('만든 지식', kn, (k) => routeLink('#/k/' + encodeURIComponent(k.name), { class: 'shx-rail-r link', title: '지식 열기: ' + (k.title || k.name) },
       el('span', { class: 'shx-rail-k' }, ico('wiki'), el('span', { class: 'shx-rail-tn', text: k.title || k.name }))), '이 기간에 만든 지식이 없습니다.');
     const tk = journalTaskList(rows);
-    const tkBox = railList('태스크', tk, (t) => routeLink('#/projects2/t/' + t.id, { class: 'shx-rail-r link' + (t.status === 'done' ? ' done' : ''), title: '태스크 열기 — ' + (t.status === 'done' ? '완료' : '진행 중') },
+    const tkBox = railList('태스크', tk, (t) => routeLink('#/projects2/t/' + t.id, { class: 'shx-rail-r link' + (t.status === 'done' ? ' done' : ''), title: '태스크 열기: ' + (t.status === 'done' ? '완료' : '진행 중') },
       el('span', { class: 'shx-rail-k' }, ico(t.status === 'done' ? 'check' : 'task'), el('span', { class: 'shx-rail-tn', text: `#${t.id} ${t.name}` }))), '이 기간에 맡은 태스크가 없습니다.');
     rail.replaceChildren(
       el('div', { class: 'shx-rail-sec' }, el('div', { class: 'shx-rail-h', text: '하루하루' }), bars),

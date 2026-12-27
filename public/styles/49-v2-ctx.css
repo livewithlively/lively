@@ -4,6 +4,12 @@
 /* z-index 1600 = 모달(.pjv-tm-back·.pjv-pm-back·.pjh-mback 210 · .ov-back 1450)과 팝오버(1500) 위 · 토스트(2000) 아래.
    종전 120 은 모달 뒤였다 — 모달 안에서 우클릭하면 메뉴가 떴는데도 안 보였다(브라우저 메뉴는 이미 막은 뒤라 «아무 일도 없는» 것으로 읽혔다, #4135 2026-09-27). */
 .pn-ctx { min-width: 188px; max-width: 320px; padding: 5px; gap: 1px; outline: 0; z-index: 1600; user-select: none; -webkit-user-select: none; }
+/* 낮은 화면에서 행이 눌려 글자가 잘리지 않게 — 줄어드는 대신 메뉴가 굴러간다(높이 상한은 42-v2-panes.css .pn-ctx). */
+.pn-ctx > * { flex: none; }
+/* 콘솔의 지시 문장 메뉴 — 짧은 이름 아래에 들어갈 문장을 흐리게, 길면 줄을 바꾼다(바탕 모양은 49-v2-console.css). */
+.pn-con-menu .pn-con-mi { flex-direction: column; align-items: stretch; gap: 1px; }
+.pn-con-menu .pn-con-mi-t { flex: none; font-weight: 600; }
+.pn-con-menu .pn-con-mi small { white-space: normal; }
 .pn-ctx.pn-ctx-sub { z-index: 1601; }
 /* 등장 · 퇴장(lib/pop-motion.ts, #5869 안 05) — 메뉴 · 워크스페이스 메뉴 · 프로젝트 고르기 목록이 한 줄을 같이 쓴다. 하위 메뉴(손 얹어 열림)는 뺀다.
    ⚠ 항목(.pn-ctx-i · .v2-wspop-row · .v2-dest-row)에는 transition 을 달지 않는다 — 손 얹음은 전환 없이. */

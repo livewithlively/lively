@@ -72,7 +72,7 @@ export function pairAsNew(member: string, onStep: (s: PairStep) => void): { canc
     if (id) { void abort(id, '새 컴퓨터에서 그만둠'); void v?.pair?.({ op: 'cancel', pair_id: id }); }
   };
   const done = (async (): Promise<PairResult> => {
-    if (!v?.pair) return { ok: false, why: 'error', error: '이 데스크톱 앱은 다른 컴퓨터 승인이 들어가기 전 판입니다. 새 버전으로 다시 시작하세요.' };
+    if (!v?.pair) return { ok: false, why: 'error', error: '이 데스크톱 앱은 다른 컴퓨터를 승인할 수 없는 이전 버전입니다. 새 버전으로 다시 시작하세요.' };
     try {
       const { pair } = (await vapi('/api/ui/vault/pair/start', 'POST', {})) as { pair: PairView };
       id = pair.id;
@@ -115,7 +115,7 @@ export function pairAsNew(member: string, onStep: (s: PairStep) => void): { canc
 /** A(원래 컴퓨터) — 사람이 [네, 저예요]. 앱 창에 번호를 띄우고, 새 컴퓨터가 넣으면 확인해서 꾸러미를 보낸다. */
 export async function approveAsOld(member: string, pair: PairView, onStep: (s: PairStep) => void): Promise<PairResult> {
   const v = localVault();
-  if (!v?.pair) return { ok: false, why: 'error', error: '이 데스크톱 앱은 다른 컴퓨터 승인이 들어가기 전 판입니다. 새 버전으로 다시 시작하세요.' };
+  if (!v?.pair) return { ok: false, why: 'error', error: '이 데스크톱 앱은 다른 컴퓨터를 승인할 수 없는 이전 버전입니다. 새 버전으로 다시 시작하세요.' };
   if (!pair.new_device) return { ok: false, why: 'error', error: '새 컴퓨터의 연결이 끊겼습니다. 새 컴퓨터에서 처음부터 다시 하세요.' };
   let opened = false;
   try {

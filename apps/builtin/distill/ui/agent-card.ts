@@ -40,7 +40,7 @@ export function agentCard(agent: InCharge | null | undefined, rerender: () => vo
 async function changeAgent(now: InCharge, rerender: () => void): Promise<void> {
   let agents: Array<{ key: string; name: string; stage: string; charter_md?: string | null }>;
   try { agents = ((await api('/api/ui/record/agents')).agents || []).filter((a) => a.stage !== 'retired'); }
-  catch (e) { toast('에이전트를 불러오지 못했습니다 — ' + (e as Error).message, true); return; }
+  catch (e) { toast('에이전트를 불러오지 못했습니다. ' + (e as Error).message, true); return; }
   let picked = now.key;
   const list = el('div', { class: 'dsl-ag-list', role: 'radiogroup', 'aria-label': '증류를 맡을 에이전트' }, ...agents.map((a) => el('label', { class: 'dsl-ag-opt' + (a.stage === 'paused' ? ' is-off' : '') },
     el('input', { type: 'radio', name: 'dsl-agent', value: a.key, ...(a.key === now.key ? { checked: true } : {}), ...(a.stage === 'paused' && a.key !== now.key ? { disabled: true } : {}), onchange: () => { picked = a.key; } }),

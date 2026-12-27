@@ -191,7 +191,7 @@ export function calendarPop(anchor: HTMLElement, opt: { range: boolean; sel: [nu
       el('div', { class: 'cxr-cal' },
         el('div', { class: 'cxr-cal-h' }, nav(-1), el('b', { text: y + '년 ' + (mo + 1) + '월' }), nav(1)),
         grid,
-        el('div', { class: 'cxr-cal-f' }, el('span', { text: opt.range ? (picking ? '끝 날짜를 누르세요' : '시작일 → 끝일 순으로') : '누르면 그날로 가요' }), el('span', { class: 'r', text: '최근 30일' }))));
+        el('div', { class: 'cxr-cal-f' }, el('span', { text: opt.range ? (picking ? '끝 날짜를 누르세요' : '시작일, 끝일 순으로') : '누르면 그날로 갑니다' }), el('span', { class: 'r', text: '최근 30일' }))));
   };
   render();
   close = placePop(pop, anchor);
@@ -332,7 +332,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
     seg.append(b);
   }
   const sub: HTMLElement = el('span', { class: 'cxr-sub' });
-  const more: HTMLAnchorElement = el('a', { class: 'cxr-more-link', text: '자세히 보기 →' });
+  const more: HTMLAnchorElement = el('a', { class: 'cxr-more-link', text: '자세히 보기' });
   root.append(el('div', { class: 'cxr-head' }, el('b', { class: 'cxr-h', text: '자동 실행' }), el('div', { class: 'cxr-stepper' }, prev, lbl, next), seg, sub, more));
   const body: HTMLElement = el('div', { class: 'cxr-body' });
   const stc = (pipeline && pipeline.stages) || {};
@@ -374,7 +374,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
     next.disabled = st.end >= t0;
     prev.disabled = addDays(s, -1) < addDays(t0, -(KEEP_DAYS - 1));
     more.href = runsHref({ from: s, to: st.end, kind: st.f });
-    hint.textContent = st.period === 'day' ? '점이 클수록 많이 바뀌었어요 · 점을 누르면 아래에 그 내용' : '날마다 점 하나 — 누르면 그날 하루로';
+    hint.textContent = st.period === 'day' ? '점이 클수록 많이 바뀌었습니다 · 점을 누르면 아래에 그 내용' : '날마다 점이 하나씩 있습니다. 누르면 그날 기록을 봅니다';
   }
   function paintSeg(): void {
     const b = seg.querySelector('button.is-on') as HTMLElement | null, ind = seg.querySelector('.cxr-seg-ind') as HTMLElement | null;
@@ -404,7 +404,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       el('span', { class: 'cxr-t num', text: o.last == null ? '—' : st.period === 'day' ? hhmm(o.last) : sd(o.last) }),
       runTile({ svc: null, glyph: k === 'c' ? 'src' : 'wiki' }),
       el('span', { class: 'cxr-n' }, el('i', { class: 'cxr-dot' + (k === 'd' ? ' is-d' : ''), 'aria-hidden': 'true' }),
-        el('b', { text: (k === 'c' ? '수집기' : '증류 업무') + (o.machines ? ' ' + o.machines + '개' : '') + ' — 자동 실행 요약' })),
+        el('b', { text: (k === 'c' ? '수집기' : '증류 업무') + (o.machines ? ' ' + o.machines + '개' : '') + ' 자동 실행 요약' })),
       el('span', { class: 'cxr-s' }, el('span', { text: '실행 ' + o.runs.toLocaleString() + '회 · ' + o.text })),
       el('span', { class: 'cxr-chev', 'aria-hidden': 'true', text: '›' }));
   type Item = { key: string; t: number; kind: RunKind; make: () => HTMLElement };
@@ -440,7 +440,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
         const last = Math.max(...mine.map((r) => r.t));
         return { key: 'sum:' + k, t: last, kind: k, make: () => sumRow(k, { runs: mine.length, machines: new Set(mine.map((r) => r.machineId)).size, last, text: '바뀐 것 없음', from: s, to: st.end }) };
       });
-      keyed(feed, items, items.length ? null : (dayRuns.length ? '이날은 자동 실행이 돌았지만 바뀐 것이 없어요.' : '이날은 자동 실행 기록이 없어요.'));
+      keyed(feed, items, items.length ? null : (dayRuns.length ? '이날은 자동 실행이 돌았지만 바뀐 것이 없습니다.' : '이날은 자동 실행 기록이 없습니다.'));
     } else {
       const ds = daily?.days || [];
       const sum = (k: RunKind, f: 'runs' | 'inserted'): number => ds.reduce((a, d) => a + d[k][f], 0);
@@ -457,7 +457,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
         const text = ins + upd ? (k === 'c' ? `새 자료 ${ins} · 바뀐 자료 ${upd}` : `새 지식 ${ins} · 고친 지식 ${upd}`) : '바뀐 것 없음';
         return { key: 'sum:' + k + '@d', t: lastDay ?? 0, kind: k, make: () => sumRow(k, { runs: runsK, machines: (daily?.machines || []).filter((m) => m.kind === k).length, last: lastDay, text, from: s, to: st.end }) };
       });
-      keyed(feed, items, items.length ? null : '이 기간엔 바뀐 실행이 없어요.');
+      keyed(feed, items, items.length ? null : '이 기간엔 바뀐 실행이 없습니다.');
     }
   }
   // ── 실행 하나 펼쳐 보기 — 다른 화면으로 가지 않는다(원준 2026-10-31) ──
@@ -476,10 +476,10 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       fill0(d); done?.();
     };
     const fill0 = (d: RunDetail | Error): void => {
-      if (d instanceof Error) { list.replaceChildren(el('li', { class: 'is-empty', text: '내용을 불러오지 못했습니다 — ' + d.message })); return; }
+      if (d instanceof Error) { list.replaceChildren(el('li', { class: 'is-empty', text: '내용을 불러오지 못했습니다. ' + d.message })); return; }
       if (!r.ok) { list.replaceChildren(el('li', { class: 'cxr-pk-err', text: String(r.err || '실패') })); fhint.textContent = ''; return; }
       const its = cat ? d.items.filter((i) => i.tag === 'mod') : d.items;
-      if (!its.length) { list.replaceChildren(el('li', { class: 'is-empty', text: '이 실행에서 바뀐 것이 없어요.' })); return; }
+      if (!its.length) { list.replaceChildren(el('li', { class: 'is-empty', text: '이 실행에서 바뀐 것이 없습니다.' })); return; }
       const li = (i: RunDetail['items'][number]): HTMLElement => el('li', {},
         el('span', { class: 'cxrp-tg' + (i.tag === 'mod' ? ' is-mod' : ''), text: i.tag === 'new' ? '새' : k === 'c' ? '바뀜' : cat ? '칸' : '고침' }),
         i.where ? el('span', { class: 'cxrp-wh', text: i.where }) : null,
@@ -491,7 +491,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       const moreLi: HTMLElement = el('li', { class: 'is-more' });
       while (shown > 1 && list.scrollHeight > list.clientHeight + 1) {
         nodes[--shown].remove();
-        moreLi.replaceChildren(el('a', { href: detailHref, text: `외 ${its.length - shown}건 — 자세히 보기에서` }));
+        moreLi.replaceChildren(el('a', { href: detailHref, text: `외 ${its.length - shown}건은 [자세히 보기]에서 볼 수 있습니다` }));
         if (!moreLi.isConnected) list.append(moreLi);
       }
       fhint.textContent = k === 'c' ? '제목을 누르면 그 자료로 갑니다' : '제목을 누르면 그 지식으로 갑니다';
@@ -556,7 +556,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
     const list: HTMLElement = el('ul', { class: 'cxrp-il cxr-pk-il' }, el('li', { class: 'is-empty', text: '불러오는 중…' }));
     const fhint: HTMLElement = el('span', { class: 'cxr-pk-hint' });
     const inner: HTMLElement = el('div', { class: 'cxr-x-in', style: `height:${cap}px` }, list,
-      el('div', { class: 'cxr-pk-f' }, fhint, el('a', { class: 'cxr-more-link', href: detailHref, text: '자세히 보기 →' })));
+      el('div', { class: 'cxr-pk-f' }, fhint, el('a', { class: 'cxr-more-link', href: detailHref, text: '자세히 보기' })));
     x.replaceChildren(inner);
     openIt = it; openRun = r;
     it.classList.add('is-open'); a.setAttribute('aria-expanded', 'true'); markDot(r.key);
@@ -599,7 +599,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       el('div', { class: 'cxr-pk-h' }, el('span', { class: 'cxr-t num', text: hhmm(r.t) }), runTile(r),
         el('span', { class: 'cxr-n' }, el('b', { text: r.name, title: r.name }), kindTag(r.kind)), runSummary(r), close),
       list,
-      el('div', { class: 'cxr-pk-f' }, fhint, el('a', { class: 'cxr-more-link', href: detailHref, text: '자세히 보기 →' }))));
+      el('div', { class: 'cxr-pk-f' }, fhint, el('a', { class: 'cxr-more-link', href: detailHref, text: '자세히 보기' }))));
     fillDetail(r, list, fhint, detailHref, () => peekKey === r.key);
   }
   document.addEventListener('keydown', (e) => {
@@ -627,7 +627,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       paintBody();
     } catch (e) {
       if (my !== st.seq) return;
-      body.replaceChildren(el('p', { class: 'cxr-empty', text: '자동 실행 기록을 불러오지 못했습니다 — ' + (e as Error).message }));
+      body.replaceChildren(el('p', { class: 'cxr-empty', text: '자동 실행 기록을 불러오지 못했습니다. ' + (e as Error).message }));
     } finally { if (my === st.seq) root.classList.remove('is-loading'); }
   }
   function setFilter(f: RunFilter): void {

@@ -21,7 +21,7 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
   let curRel = relation === 'produced' ? 'produced' : 'required';  // 라디오로 변경 가능.
   const linked = () => linkedBy[curRel];
 
-  const searchIn = el('input', { type: 'search', class: 'proj-file-search', placeholder: '무엇이든 검색해 더 찾기 — 의미로 찾습니다…' });
+  const searchIn = el('input', { type: 'search', class: 'proj-file-search', placeholder: '뜻이 비슷한 지식 더 찾기…' });
   const recHead = el('div', { class: 'ps-kn-sec', text: '추천 · 이 프로젝트와 관련도순' });
   const results = el('div', { class: 'ps-kn-pick-results' });
 
@@ -51,7 +51,7 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
       addBtn.disabled = true;
       try { await api('/api/ui/v6/projects/' + id + '/knowledge', { method: 'POST', body: JSON.stringify({ name: m.name, relation: curRel }) });
         linkedBy[curRel].add(m.name); addBtn.textContent = '연결됨'; toast('연결했습니다'); if (onLinked) onLinked(); }
-      catch (e) { addBtn.disabled = false; toast('연결 실패 — ' + e.message, true); }
+      catch (e) { addBtn.disabled = false; toast('연결하지 못했습니다. ' + e.message, true); }
     };
     const tags = isRec ? el('span', { style: 'flex:none; display:inline-flex; gap:6px; align-items:baseline;' },
       m.shares_category ? el('span', { class: 'kn-chip', title: '프로젝트와 같은 분류', text: '📁 같은 분류' }) : null,
@@ -74,7 +74,7 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
     const cand = recs.filter((m) => !linked().has(m.name));
     if (!cand.length) {
       recHead.style.display = 'none';
-      results.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '아직 추천할 지식이 없어요 — 위에서 제목·내용으로 검색하거나, 직접 작성해 보세요.' }));
+      results.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '아직 추천할 지식이 없습니다. 위에서 제목이나 내용으로 검색하거나 직접 작성해 보세요.' }));
       return;
     }
     results.replaceChildren(...cand.map((m) => pickRow(m, true)));
@@ -90,7 +90,7 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
     try { matches = await api('/api/ui/knowledge-screen/search?semantic=1&q=' + encodeURIComponent(q) + '&limit=20').then((d) => (d && d.entries) || []); }
     catch (e) { results.replaceChildren(errorNote(e, '검색하지 못했습니다')); return; }
     const cand = matches.filter((m) => !linked().has(m.name));
-    if (!cand.length) { results.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '결과가 없거나 모두 이미 연결됨.' })); return; }
+    if (!cand.length) { results.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '결과가 없거나 모두 이미 연결되어 있습니다.' })); return; }
     results.replaceChildren(...cand.map((m) => pickRow(m, false)));
   }, 300);
   const rerender = () => { if (searchIn.value.trim()) runSearch(); else loadRecs(); };  // 관계 전환 시 현재 화면 기준 재필터(#1133)

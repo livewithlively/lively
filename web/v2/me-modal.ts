@@ -505,7 +505,7 @@ function notifyPane(): HTMLElement {
 
   const paintPrefs = (prefs: Record<string, boolean>): void => paint(list, group('알림 받을 때', null,
     NOTIFY_ROWS.map((r) => row(r.label, null, toggle(prefs[r.key] !== false, (on) => save({ [r.key]: on }))))));
-  const paintApps = (apps: SessionApp[], mutes: Record<string, unknown>): void => paint(appList, group('앱', { help: '끄면 그 앱의 알림이 어디에도 쌓이지 않습니다. 채널마다 받을지, 나를 언급할 때만 받을지는 그 앱 안에서 정합니다.' },
+  const paintApps = (apps: SessionApp[], mutes: Record<string, unknown>): void => paint(appList, group('앱', { help: '끄면 그 앱의 알림이 남지 않습니다. 채널마다 받을지, 나를 언급할 때만 받을지는 그 앱 안에서 정합니다.' },
     //  꺼진 앱만 적혀 있다 — 없으면 켜짐
     apps.filter((a) => a.notifications).map((a) => row(a.title, null, toggle(mutes[a.id] !== false, (on) => api('/api/ui/me/notify-prefs', { method: 'POST', body: JSON.stringify({ apps: { [a.id]: on } }) }))))));
 

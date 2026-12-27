@@ -391,7 +391,7 @@ same([P.p9SessionLink, P.p9ListDock], ["#/app/sessions", "sessions"], "P9 세션
 same([P.p9ChatDock, P.p9TermDock, P.p9SourceDock, P.p9BackToChatDock], [true, false, "sources", true], "P9 대화와 자료엔 독을 표시하고 활성 터미널에서만 숨긴다");
 same(P.p9hub, [], "P9 앱 목록에서 중복 탐색 바로가기와 내 아바타를 제거한다");
 same(P.p9wide, 0, "P9 #5820 넓은 폭 앱 찾기엔 「바로가기」 가 없다(경계)");
-same(P.p9wideMenu, { rightMenu: ["목록에서 빼기"], buttonMenu: ["목록에서 빼기"] }, "P9 데스크톱 앱 타일의 우클릭과 단추는 같은 메뉴를 연다");
+same(P.p9wideMenu, { rightMenu: ["열기", "새 창에서 열기", "독에 고정", "링크 복사", "앱 찾기에서 숨기기"], buttonMenu: ["열기", "새 창에서 열기", "독에 고정", "링크 복사", "앱 찾기에서 숨기기"] }, "P9 데스크톱 앱 타일의 우클릭과 단추는 같은 메뉴를 연다");
 same(P.p10, { clean: true, opens: true, scrollKeepsMenuClosed: true, holdOpensMenu: true, holdDoesNotLaunch: true, dismissStarts: true, reopens: true },
   "P10 모바일 앱 찾기 — 메뉴 표시 억제, 터치 전환, 스크롤과 길게 누르기 구분, 닫는 도중 다시 열기");
 same(P.p11, {home:"1", oldEventIgnored:true, sourceNavigation:"#/sources", sources:"1", webFallback:true},

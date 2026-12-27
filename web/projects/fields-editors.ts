@@ -16,12 +16,12 @@ function pjvFieldControl(t, field, reload) {
   const persist = (v) => {
     // ClickUp 리스트 컬럼(#541): 정의가 프로젝트별 복제라 POST 는 행별 내부 field id(cuIds 맵)로 해소.
     const postId = field.cuIds ? field.cuIds[t.id] : field.id;
-    if (field.cuIds && !postId) { toast('이 행에는 ClickUp 필드 정의가 아직 없어요 — 다음 싱크 후 편집 가능해요', true); return; }
+    if (field.cuIds && !postId) { toast('이 항목의 ClickUp 필드 정보를 아직 받지 못했습니다. 다음 동기화가 끝나면 고칠 수 있습니다', true); return; }
     const prev = value; value = v;
     render();
     api('/api/ui/v6/tasks/' + t.id + '/fields/' + postId, { method: 'POST', body: JSON.stringify({ value: v }) })
       .then(() => { (t.field_values || (t.field_values = {}))[field.id] = v; })
-      .catch((e) => { value = prev; render(); toast('수정 실패 — ' + e.message, true); });
+      .catch((e) => { value = prev; render(); toast('수정하지 못했습니다. ' + e.message, true); });
   };
   function render() { cell.replaceChildren(pjvFieldInner(t, field, value, persist, reload)); }
   render();
@@ -51,7 +51,7 @@ function pjvFieldInner(t, field, value, persist, reload) {
   }
   if (type === 'progress_auto') {
     const pct = pjvAutoProgress(t);
-    if (pct === null) return el('span', { class: 'pjv-cell-btn empty', title: '하위 태스크가 없어요(자동 진행률)', style: 'cursor:default' }, el('span', { class: 'pjv-cell-ph', text: '—' }));
+    if (pct === null) return el('span', { class: 'pjv-cell-btn empty', title: '하위 태스크가 없습니다(자동 진행률)', style: 'cursor:default' }, el('span', { class: 'pjv-cell-ph', text: '—' }));
     return el('span', { class: 'pjv-fprog', title: '하위 태스크 ' + pct + '% 완료(자동)' },
       el('span', { class: 'pjv-fprog-track' }, el('span', { class: 'pjv-fprog-fill', style: 'width:' + pct + '%' })),
       el('span', { class: 'pjv-fprog-num', text: pct + '%' }));
@@ -187,7 +187,7 @@ function pjvFieldFilesEditor(anchor, t, field, value, persist) {
   const refreshRows = () => {
     rowsBox.replaceChildren();
     const items = (curData && curData.items) || [];
-    if (!items.length) { rowsBox.append(el('div', { class: 'pjv-files-empty', text: '빈 폴더예요' })); return; }
+    if (!items.length) { rowsBox.append(el('div', { class: 'pjv-files-empty', text: '빈 폴더입니다' })); return; }
     for (const it of items) {
       const childPath = curPath ? curPath + '/' + it.name : it.name;
       if (it.type === 'dir') {
@@ -218,7 +218,7 @@ function pjvFieldFilesEditor(anchor, t, field, value, persist) {
   const load = async () => {
     busy(rowsBox, el('div', { class: 'pjv-files-empty', text: '불러오는 중…' }));
     try { curData = await api(B + '/files?path=' + encodeURIComponent(curPath)); }
-    catch (e) { curData = { items: [] }; renderCrumb(); rowsBox.replaceChildren(el('div', { class: 'pjv-files-empty', text: '공유 폴더를 불러오지 못했어요' })); return; }
+    catch (e) { curData = { items: [] }; renderCrumb(); rowsBox.replaceChildren(el('div', { class: 'pjv-files-empty', text: '공유 폴더를 불러오지 못했습니다' })); return; }
     renderCrumb(); refreshRows();
   };
   wrap.append(el('div', { class: 'pjv-files-head2', text: '공유 폴더에서 파일 선택' }), chips, crumb, rowsBox);
@@ -235,7 +235,7 @@ function pjvFieldRelEditor(anchor, t, field, value, persist) {
   let timer: any = null;
   const renderChips = () => {
     chips.replaceChildren();
-    if (!linked.length) { chips.append(el('span', { class: 'pjv-files-empty', text: '연결된 태스크가 없어요' })); return; }
+    if (!linked.length) { chips.append(el('span', { class: 'pjv-files-empty', text: '연결된 태스크가 없습니다' })); return; }
     for (const r of linked) {
       chips.append(el('span', { class: 'pjv-rel-chip removable' }, el('span', { text: r.name || ('#' + r.id) }),
         el('button', { class: 'pjv-rel-x', type: 'button', title: '연결 해제', text: '✕', onclick: () => { linked = linked.filter((x) => x.id !== r.id); persist(linked.length ? linked.slice() : null); renderChips(); doSearch(); } })));
@@ -247,7 +247,7 @@ function pjvFieldRelEditor(anchor, t, field, value, persist) {
     catch (e) { results.replaceChildren(el('div', { class: 'pjv-files-empty', text: '검색 실패' })); return; }
     const avail = targets.filter((x) => !linked.some((l) => l.id === x.id));
     results.replaceChildren();
-    if (!avail.length) { results.append(el('div', { class: 'pjv-files-empty', text: '결과가 없어요' })); return; }
+    if (!avail.length) { results.append(el('div', { class: 'pjv-files-empty', text: '결과가 없습니다' })); return; }
     for (const x of avail) {
       const row = el('button', { class: 'pjv-rel-result', type: 'button' },
         el('span', { class: 'pjv-rel-result-name', text: x.name }), el('span', { class: 'pjv-rel-add', text: '＋ 연결' }));
@@ -316,7 +316,7 @@ function pjvAddOptionRow(field, onAdded) {
     const label = inp.value.trim(); if (!label) return;
     inp.disabled = true;
     try { onAdded(await pjvAddFieldOption(field, label)); }
-    catch (err) { toast('옵션 추가 실패 — ' + err.message, true); inp.disabled = false; }
+    catch (err) { toast('옵션을 추가하지 못했습니다. ' + err.message, true); inp.disabled = false; }
   });
   return row;
 }

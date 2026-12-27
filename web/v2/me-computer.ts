@@ -83,7 +83,7 @@ const iconBtn = (svg: string, label: string, onclick: (e: Event) => void, extra:
 export function computerPane(pane: (title: string, hint: string, ...kids: unknown[]) => HTMLElement): { node: HTMLElement; init: () => void } {
   const body = el('div', { class: 'v2mc' }) as HTMLElement;
   //  제목 옆 ? 의 글(#6702) — 켜 두어야 하는 까닭과, 이 목록에서 바꿀 수 없는 것이 어디 있는지. 웹에서는 이 PC 설정이 서지 않아 두 번째 문장이 그 안내다.
-  const node = pane('내 컴퓨터', '다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 두세요. AI 도구 연결과 자동 시작은 그 컴퓨터의 라이블리 앱에서 바꿉니다.', body);
+  const node = pane('내 컴퓨터', '다른 기기에서 접속하려면 컴퓨터가 절전 상태가 되지 않게 해 두세요. AI 도구 연결과 자동 시작은 그 컴퓨터의 라이블리 앱에서 바꿉니다.', body);
   const bridge = computerBridge();
   const guest = guestSection(() => paint());   // #6707 이 컴퓨터에서 격리 실행 — 상태를 스스로 읽고 그린다. 여기서는 자리만 준다
   let cur: ComputerState | null = null;

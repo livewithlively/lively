@@ -189,13 +189,13 @@ async function watch(t, { refuse, urlAfterMs = Infinity, forMs }) {
 
 test("★ #6870 시작하지 못한 까닭을 «주소가 늦네요» 로 덮지 않는다", async (t) => {
   const { said, asked } = await watch(t, { refuse: FULL, forMs: 90_000 });
-  assert.deepEqual(said, [`실패: 여기서 바로 시작하지 못했어요 — ${FULL}`]);
+  assert.deepEqual(said, [`실패: 여기서 바로 시작하지 못했습니다. ${FULL}`]);
   assert.ok(asked > 20, `조회를 멈췄다(${asked}번) — 서버가 시작해 있었으면 주소를 놓친다`);
 });
 
 test("시작 요청이 실패로 돌아왔어도 주소가 오면 보여 준다", async (t) => {
   const { said } = await watch(t, { refuse: "잠깐 끊겼습니다", urlAfterMs: 40_000, forMs: 60_000 });
-  assert.deepEqual(said, ["실패: 여기서 바로 시작하지 못했어요 — 잠깐 끊겼습니다", "주소: https://login.example.test/"]);
+  assert.deepEqual(said, ["실패: 여기서 바로 시작하지 못했습니다. 잠깐 끊겼습니다", "주소: https://login.example.test/"]);
 });
 
 test("30초가 되기 전에는 늦다고 하지 않는다", async (t) => {

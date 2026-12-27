@@ -11,3 +11,7 @@ type MatchMedia = (query: string) => { matches: boolean };
 export function touchOnly(mm: MatchMedia | null = typeof matchMedia === 'function' ? matchMedia : null): boolean {
   try { return !!mm && mm('(hover: none) and (pointer: coarse)').matches; } catch { return false; }
 }
+
+/** 휴대폰에서 할 수 있는 동작과 컴퓨터에서 할 수 있는 동작이 다른 안내 글(#6915). 손가락 기기면 앞의 글, 그 밖이면 뒤의 글.
+ *  휴대폰 글에는 ⌘V · Enter · 끌어다 놓기 · 우클릭처럼 휴대폰에서 할 수 없는 동작을 적지 않는다. */
+export const touchText = (phone: string, pc: string): string => (touchOnly() ? phone : pc);

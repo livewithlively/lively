@@ -16,6 +16,7 @@ import { pjvCustomColsSection, pjvDefaultColsSection } from './columns.js';
 import { pjvApplyView, pjvBoardMineOnly, pjvBoardView, pjvClosedView, pjvDefaultView, pjvExitAreaMode, pjvKeepScopeOnCollapse, pjvOwnSideAllowed, pjvPersistSideOpen, pjvProjClosedView, pjvSavedView, pjvScopeIsFolder, pjvSidebarSel } from './state.js';
 import { pjvTlClearTasks } from './timeline.js';   // #1313 R33 — 타임라인 캐시는 timeline.ts 소유(적출 완료). 배럴 우회 = 역방향 엣지 아님
 import { pjvMeMode } from './filters-state.js';
+import { touchText } from '../lib/touch-only.js';
 
 // ── 'Me mode' 팝오버(#1067) — 내 아바타를 누르면 뜬다. ClickUp 은 Comments/Subtasks/Checklists 지만
 //  우리 보드의 단위는 프로젝트와 태스크라 그 둘로 옮겼다(없는 개념을 흉내내면 눌러도 아무 일이 안 생긴다).
@@ -106,7 +107,7 @@ async function pjvSavedViewMenu(anchor, rerender) {
       const mapped = sf ? pjvMapClickUpSortField(String(sf.field)) : null;
       pjvSavedView.sort = mapped ? { field: mapped, dir: Number(sf && sf.dir) === -1 ? -1 : 1 } : null;
       close(); rerender();
-      toast('뷰 적용: ' + v.name + (fc ? ' — 필터 조건은 보존만 되고 아직 적용되지 않아요' : ''));
+      toast('뷰 적용: ' + v.name + (fc ? '. 필터 조건은 저장되지만 아직 적용되지 않습니다' : ''));
     };
     menu.append(row);
   }
@@ -154,7 +155,7 @@ function pjvBoardSettingsPopover(anchor, ctx) {
   };
   mkMode('status', '그룹으로 나누기', '툴바의 그룹 기준(기본: 상태)으로');
   mkMode('list', '리스트로 나누기', '리스트마다 박스 하나로');
-  mkMode('kanban', '칸반 보드', '상태별 컬럼에 카드로 (드래그로 상태 변경)');
+  mkMode('kanban', '칸반 보드', touchText('상태마다 카드로 나눠 보기', '상태마다 카드로 나눠 보기(카드를 끌어 상태 변경)'));
   // 개요 — 폴더/스페이스에서 하위 폴더·리스트를 요약 카드로. 예전 폴더 기본 뷰(#1067 에서 기본 자리는 리스트 박스에 내줌).
   if (pjvScopeIsFolder(pjvSidebarSel.key)) mkMode('overview', '개요', '하위 폴더·리스트를 요약 카드로');
   syncs.forEach((s) => s());
@@ -232,7 +233,7 @@ function pjvViewTabsRow(ctx?) {
     row.append(b);
   }
   const add = el('button', { class: 'pjv-vtab pjv-vtab-add', type: 'button', title: '뷰 추가' }, pjvTbIcon('plus', 'sm'), el('span', { class: 'pjv-vtab-label', text: '뷰' }));
-  add.onclick = (e) => { e.stopPropagation(); toast('뷰 추가는 준비 중이에요'); };
+  add.onclick = (e) => { e.stopPropagation(); toast('뷰 추가는 준비 중입니다'); };
   row.append(el('span', { class: 'pjv-vtab-sep' }), add);
   syncs.forEach((s) => s());
   // render() 가 뷰를 바꿔도 탭이 따라오게 — 헤더는 한 번만 만들어지므로 sync 를 걸어둔다.

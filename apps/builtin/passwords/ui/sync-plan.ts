@@ -72,7 +72,7 @@ export async function syncWith<T extends { meta: MetaLike; sig: string }>(
     out.connectedNow = true;
     try { st = await deps.state(); } catch (e) { out.error = msgOf(e); return out; }
     out.connected = !!st.this_device;
-    if (!out.connected) { out.error = '컴퓨터를 연결했지만 서버가 이 컴퓨터의 서명을 아직 알아보지 못했습니다. 화면을 새로 고쳐 보세요'; return out; }
+    if (!out.connected) { out.error = '컴퓨터를 연결했지만 서버가 이 컴퓨터를 아직 확인하지 못했습니다. 화면을 새로 고쳐 보세요'; return out; }
   }
   for (const { meta, sig } of toUpload(mine.items, st.items, st.tombstones || [], deps.kept)) {
     try { await deps.upload(meta, sig); out.uploaded++; }

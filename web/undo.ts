@@ -37,12 +37,12 @@ async function doUndo() {
     if (r && r.undone) {
       undoneIds.push(r.undone.id);
       redoIds.push(r.undone.id);
-      toast('↩︎ 실행 취소 — ' + r.undone.label);
+      toast('↩︎ 실행 취소: ' + r.undone.label);
       rerenderRoute();
     }
   } catch (e: any) {
     if (e.status === 404) toast('되돌릴 내 작업이 없습니다');
-    else if (e.status !== 401) toast('실행 취소 실패 — ' + e.message, true);
+    else if (e.status !== 401) toast('실행을 취소하지 못했습니다. ' + e.message, true);
   }
 }
 
@@ -54,9 +54,9 @@ async function doRedo() {
     redoIds.pop();
     const i = undoneIds.indexOf(id);
     if (i >= 0) undoneIds.splice(i, 1); // 다시 실행됐으니 이후 Z 가 이 작업을 다시 취소할 수 있게
-    if (r && r.redone) { toast('↪︎ 다시 실행 — ' + r.redone.label); rerenderRoute(); }
+    if (r && r.redone) { toast('↪︎ 다시 실행: ' + r.redone.label); rerenderRoute(); }
   } catch (e: any) {
-    if (e.status !== 401) toast('다시 실행 실패 — ' + e.message, true);
+    if (e.status !== 401) toast('다시 실행하지 못했습니다. ' + e.message, true);
   }
 }
 

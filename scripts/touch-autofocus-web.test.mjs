@@ -27,7 +27,7 @@ test("T2 배선 — 홈의 시키는 칸 · 프로젝트의 새 세션 칸이 �
   const views = readFileSync(join(root, "web/v2/views.ts"), "utf8");
   const parts = readFileSync(join(root, "web/v2/panes-parts.ts"), "utf8");
   for (const [name, src] of [["launch-composer.ts", comp], ["panes-parts.ts", parts]]) {
-    assert.match(src, /import \{ touchOnly \} from '\.\.\/lib\/touch-only\.js';/, `${name}: 판정을 들여오지 않는다`);
+    assert.match(src, /import \{ [^}]*\btouchOnly\b[^}]*\} from '\.\.\/lib\/touch-only\.js';/, `${name}: 판정을 들여오지 않는다`);
   }
   //  홈 — 화면이 뜬 직후의 커서. 칸의 settle() 하나가 커서를 두고, 홈은 그것만 부른다.
   assert.match(comp, /settle\(\) \{\s*grow\(\);\s*if \(!touchOnly\(\)\) ta\.focus\(\);/, "launch-composer.ts: 홈의 자동 커서가 손가락 기기에서도 돈다");

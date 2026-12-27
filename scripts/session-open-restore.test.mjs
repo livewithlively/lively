@@ -260,7 +260,7 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   ok(/function movedHopAllowed\(/.test(chat), "⑦-a 이동 연쇄 상한 판정이 있다");
   const i = chat.indexOf("lively-term-gone");
   const blk = chat.slice(i, i + 1200);
-  ok(blk.indexOf("movedHopAllowed()") > 0 && blk.indexOf("movedHopAllowed()") < blk.indexOf("이어진 세션으로 옮겼습니다"),
+  ok(blk.indexOf("movedHopAllowed()") > 0 && blk.indexOf("movedHopAllowed()") < blk.indexOf("그 세션으로 옮겼습니다"),
     "⑦-b 프레임발 자동 이동이 옮기기 **전에** 상한을 묻는다");
 }
 

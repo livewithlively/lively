@@ -35,17 +35,17 @@ export function setupLine(s: SetupStatus | null, uploadingHere: boolean): BgSetu
   switch (s.phase) {
     case 'uploading':
       return uploadingHere ? null
-        : { text: '올리던 파일이 아직 다 오지 않았어요. 같은 폴더를 [자료]에서 다시 올리면 이어서 올라가요 — 그대로 두면 1시간 반 뒤 올라온 것만으로 정리를 시작해요.', keep: true };
+        : { text: '올리던 파일이 아직 다 오지 않았어요. 같은 폴더를 [자료]에서 다시 올리면 이어서 올라가요. 그대로 두면 1시간 반 뒤 올라온 것만으로 정리를 시작해요.', keep: true };
     case 'waiting': return { text: '다 올렸어요. 리브가 곧 올린 파일을 읽고 카테고리와 정리 규칙을 세워요(보통 1분 안).', keep: true };
     case 'connecting': return { text: '앱 연결 대화를 마치면 리브가 올린 파일 정리를 시작해요.', keep: true, ...liv };
     case 'working': return { text: '리브가 올린 파일을 읽고 카테고리와 정리 규칙을 세우고 있어요(보통 10분 안).', keep: true, ...rules };
     case 'organizing':
       return { text: `올린 파일을 지식으로 정리하는 중 · 남은 자료 ${(s.backlog ?? 0).toLocaleString('ko-KR')}개 (10분마다 조금씩 정리돼요)`, keep: true, ...rules };
     case 'needs-ai':
-      return { text: '정리가 멈췄어요 — 자리에 없을 때도 정리하려면 AI 승인이 한 번 더 필요해요.', keep: true, href: '#/connect/_ai?login=auto&why=distill', label: '승인하기' };   // #5999 — 가져오기의 로그인 흐름(어느 AI 인지는 그 화면이 고른다 · central-login.ts)
+      return { text: '정리가 멈췄어요. 내가 접속하지 않았을 때도 정리하려면 AI 승인이 한 번 더 필요해요.', keep: true, href: '#/connect/_ai?login=auto&why=distill', label: '승인하기' };   // #5999 — 가져오기의 로그인 흐름(어느 AI 인지는 그 화면이 고른다 · central-login.ts)
     case 'done': return { text: '올린 파일을 지식으로 정리했어요.', keep: false, ...rules };
     case 'stopped':
-      return { text: '리브가 정리를 시작하지 못했어요. 리브에게 «올린 파일 정리해 줘» 라고 말해 주세요.', keep: false, ...liv };
+      return { text: '리브가 정리를 시작하지 못했어요. 리브에게 "올린 파일 정리해 줘"라고 말해 주세요.', keep: false, ...liv };
     default: return null;
   }
 }

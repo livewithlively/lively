@@ -88,7 +88,7 @@ async function dashSetProjStatus(p, patch, redraw) {
     if ('status_raw' in patch) p.status_raw = patch.status_raw;
     toast(patch.status === 'done' ? '완료로 옮겼습니다' : '상태를 변경했습니다');
     redraw();
-  } catch (e: any) { toast('실패 — ' + (e && e.message || e), true); }
+  } catch (e: any) { toast('상태를 바꾸지 못했어요. ' + (e && e.message || e), true); }
 }
 
 // ── ③ AI 세션 상태 — 판정·라벨·정렬·죽음 여부는 전부 공용 web/session-status.ts 위임(대시보드 전용 래퍼). ──
@@ -169,7 +169,7 @@ function dashTaskStatusControl(t, onChanged) {
     for (const st of DASH_TASK_STATUS) {
       const isCur = cur === st.key;
       const item = el('button', { class: 'pjv-menu-item' + (isCur ? ' sel' : ''), type: 'button' }, st.mk(), el('span', { text: st.label }));
-      item.onclick = async () => { close(); if (isCur) return; try { await api('/api/ui/v6/tasks/' + t.id, { method: 'POST', body: JSON.stringify({ status: st.key }) }); toast('상태를 변경했어요'); onChanged && onChanged(); } catch (e2: any) { toast('실패 — ' + (e2 && e2.message || e2), true); } };
+      item.onclick = async () => { close(); if (isCur) return; try { await api('/api/ui/v6/tasks/' + t.id, { method: 'POST', body: JSON.stringify({ status: st.key }) }); toast('상태를 변경했어요'); onChanged && onChanged(); } catch (e2: any) { toast('상태를 바꾸지 못했어요. ' + (e2 && e2.message || e2), true); } };
       menu.append(item);
     }
   });

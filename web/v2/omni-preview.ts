@@ -338,7 +338,7 @@ export function createPreview(deps: PvDeps): Preview {
     const feed: any[] = ((d && d.feed) || []).slice(-3).reverse();
     const feedText = (f: any): string => {
       if (f.field === 'created') return '만듦';
-      if (f.field === 'status') return `상태 ${f.from || ''} → ${f.to || ''}`.trim();
+      if (f.field === 'status') return `상태가 ${f.from || ''}에서 ${f.to || ''}(으)로 바뀜`.trim();
       if (f.kind === 'comment') return '댓글: ' + short(f.body || f.text || '', 60);
       return String(f.label || f.field || '고침');
     };
@@ -394,7 +394,7 @@ export function createPreview(deps: PvDeps): Preview {
     const lead = leadLines(def, 6, 260);
     const mis = ((d && d.mismatches) || []).length;
     frame(h, [
-      facts(fact(IC.tag, String((c.group && c.group.name) || c.group_key || '')), fact(IC.clock, iso(c.updated_at) ? deps.when(iso(c.updated_at)) + ' 고침' : ''), fact(IC.flag, mis ? `자리가 어긋난 지식 ${mis}` : '')),
+      facts(fact(IC.tag, String((c.group && c.group.name) || c.group_key || '')), fact(IC.clock, iso(c.updated_at) ? deps.when(iso(c.updated_at)) + ' 고침' : ''), fact(IC.flag, mis ? `분류가 맞지 않는 지식 ${mis}` : '')),
       lead.length ? sec('이 분류에 들어가는 것') : null,
       lead.length ? el('div', { class: 'v2-opv-blocks' }, el('div', { class: 'v2-opv-block' }, ...lead.map((t) => para('v2-opv-line', t)))) : el('p', { class: 'v2-opv-empty', text: '정의가 아직 없는 분류입니다.' }),
     ]);

@@ -19,7 +19,7 @@ export function sourcesSide(redraw: () => void): AppSide {
     el('button', {
       class: 'v2-findbtn' + (findOn ? ' on' : ''), type: 'button',
       'aria-label': findOn ? '자료에서 찾기 닫기' : '자료에서 찾기', 'aria-expanded': String(findOn),
-      title: findOn ? '닫기 (Esc)' : '자료에서 찾기 — 제목·원문을 검색합니다',
+      title: findOn ? '닫기 (Esc)' : '제목과 원문으로 자료 찾기',
       onclick: () => { toggleSourcesFind(); redraw(); } },
       sv('svg', { viewBox: '0 0 24 24', class: 'v2-findbtn-ic', 'aria-hidden': 'true' },
         sv('circle', { cx: '11', cy: '11', r: '6.5' }), sv('path', { d: 'M16 16l4.5 4.5' }))));
@@ -67,7 +67,7 @@ export function sourcesSide(redraw: () => void): AppSide {
   const order = Object.keys(sizes).filter((k) => !srcMore.has(k));
 
   const build = (alloc: Record<string, number>): HTMLElement[] => {
-    if (!p) return [el('p', { class: 'v2-empty', text: d.error ? '자료를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.' : '불러오는 중…' })];
+    if (!p) return [el('p', { class: 'v2-empty', text: d.error ? '자료를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.' : '불러오는 중…' })];
     //  ① 올린 자료: 사람 줄. 올린 사람이 기록되지 않은 파일은 누를 수 없는 끝 줄(「기록 없음」, 거르개가 빈 값을 못 받는다).
     const upFull = srcMore.has('up');
     const upShown = upFull ? people : people.slice(0, alloc.up ?? people.length);
@@ -79,7 +79,7 @@ export function sourcesSide(redraw: () => void): AppSide {
     if (upMore) upKids.push(upMore);
     else if (p.uploaded.unnamed) upKids.push(el('span', { class: 'v2-wcat v2-ptl v2-kcat v2-ss-none', title: '올린 사람이 기록되지 않은 파일: 「올린 자료」에서 함께 보입니다' },
       icon('person', 'v2-ptl-ic'), el('span', { class: 'n', text: '기록 없음' }), cnt(p.uploaded.unnamed)));
-    if (!p.uploaded.n) upKids.push(el('p', { class: 'v2-ksp-empty', text: '아직 올린 파일이 없어요. 머리의 ＋ 로 올리면 여기 모입니다.' }));
+    if (!p.uploaded.n) upKids.push(el('p', { class: 'v2-ksp-empty', text: '아직 올린 파일이 없습니다. 위쪽 [＋]로 올리면 여기에 보입니다.' }));
 
     //  ② 수집한 자료: 앱 줄, 그 아래 자리 줄(채널 · 저장소).
     const colKids: HTMLElement[] = [];
@@ -95,7 +95,7 @@ export function sourcesSide(redraw: () => void): AppSide {
       const more = moreRow(key, a.containers.length - shown.length, full, sysLabel(a.system) + '의 자리');
       if (more) { more.classList.add('v2-ss-kidmore'); colKids.push(more); }
     }
-    if (!apps.length) colKids.push(el('p', { class: 'v2-ksp-empty', text: '연결한 앱에서 가져온 자료가 아직 없어요.' }));
+    if (!apps.length) colKids.push(el('p', { class: 'v2-ksp-empty', text: '연결한 앱에서 가져온 자료가 아직 없습니다.' }));
 
     //  ③ 라이블리에서 만든 자료: 두 줄.
     const madeKids = [
@@ -114,10 +114,10 @@ export function sourcesSide(redraw: () => void): AppSide {
     ...(allOn ? { 'aria-current': 'page' } : {}) },
     icon('src', 'v2-ptl-ic'), el('span', { class: 'n', text: '모든 자료' }), p ? cnt(p.total) : null);
   return {
-    count: sourcesSideCount(), label: '자료 갈래', order, sizes, forced, build,
+    count: sourcesSideCount(), label: '자료 종류', order, sizes, forced, build,
     acts: [
       el('button', { class: 'v2-app-new', type: 'button', 'aria-label': '파일 올리기',
-        title: '파일 올리기 — 올린 순간부터 AI 가 읽을 수 있어요', onclick: () => sourcesUploadPick() },
+        title: '파일 올리기. 올리면 바로 AI가 읽을 수 있습니다', onclick: () => sourcesUploadPick() },
         sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' }))),
       findBtnEl],
     top: [
