@@ -261,6 +261,47 @@ export const APP_RUNTIME_JS = `
     e.stopPropagation();
     parent.postMessage({ jsonrpc: '2.0', method: 'ui/omniOpen', params: {} }, '*');
   }, true);
+  // #6565 아이폰 앱의 웹뷰는 <a download> 를 받아 주지 않는다 — 앱이 만든 파일을 호스트에 넘기면 셸이 iOS 공유 창으로 저장한다(ui/saveFile).
+  //  앱이 할 일은 없다(평소대로 a.download 를 누르면 된다). 문서에 붙이지 않고 누르는 것(a.click() · dispatchEvent — 파일 저장 라이브러리들)은
+  //  click 이 문서에 오지 않아 그 함수에서 받는다. 이 화면의 CSP 로는 blob 주소를 fetch 할 수 없어 만든 파일을 주소로 기억해 둔다(거두면 잊는다).
+  //  판정은 web/lib/phone-save.ts isIosApp 과 같다. 다른 브라우저에서는 아무 함수도 바꾸지 않는다.
+  var UA = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
+  if (!alone && /LivelyMobile[/]/.test(UA) && !/Android/.test(UA)) {
+    var made = {}, mkUrl = URL.createObjectURL, rmUrl = URL.revokeObjectURL, A = HTMLAnchorElement.prototype, aClick = A.click, aSend = A.dispatchEvent;
+    URL.createObjectURL = function (o) { var u = mkUrl.call(URL, o); if (o instanceof Blob) made[u] = o; return u; };
+    URL.revokeObjectURL = function (u) { delete made[u]; return rmUrl.call(URL, u); };
+    var give = function (name, blob) { parent.postMessage({ jsonrpc: '2.0', method: 'ui/saveFile', params: { name: name, blob: blob } }, '*'); };
+    var dataBlob = function (u) {
+      var i = u.indexOf(','), head = u.slice(5, i), raw = decodeURIComponent(u.slice(i + 1)), b64 = /;base64$/i.test(head);
+      if (!b64) return new Blob([raw], { type: head });
+      var bin = atob(raw), b = new Uint8Array(bin.length);
+      for (var n = 0; n < bin.length; n++) b[n] = bin.charCodeAt(n);
+      return new Blob([b], { type: head.slice(0, -7) });
+    };
+    var saveLink = function (a) {
+      var u = String(a.href || ''), name = a.download;
+      if (made[u]) { give(name, made[u]); return true; }
+      if (/^data:/i.test(u)) { try { give(name, dataBlob(u)); return true; } catch (_) { return false; } }
+      if (!/^https?:/i.test(u)) return false;
+      //  서버 주소(앱 폴더의 서명 주소 · 앱 서버) — 받아서 넘긴다. 못 받으면(CSP · 다른 출처) 사파리로 열어 거기서 받게 한다.
+      //  이름을 안 적었으면 서버가 준 이름, 그것도 없으면 주소의 끝 이름.
+      fetch(u).then(function (r) {
+        if (!r.ok) throw new Error(String(r.status));
+        var m = /filename[*]=UTF-8''([^;]+)/i.exec(r.headers.get('Content-Disposition') || '');
+        name = name || decodeURIComponent(m ? m[1] : u.split(/[?#]/)[0].split('/').pop());
+        return r.blob();
+      })
+        .then(function (b) { give(name, b); }, function () { post('ui/openExternal', { url: u })['catch'](function () {}); });
+      return true;
+    };
+    document.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest ? e.target.closest('a[download]') : null;
+      if (a && saveLink(a)) e.preventDefault();
+    }, true);
+    var loose = function (a) { return !a.isConnected && a.hasAttribute('download'); };
+    A.click = function () { if (!(loose(this) && saveLink(this))) aClick.call(this); };
+    A.dispatchEvent = function (e) { return e && e.type === 'click' && loose(this) && saveLink(this) ? false : aSend.call(this, e); };
+  }
   // #4443 글 상자에 초점이 들고 나는 것을 호스트에 알린다(ui/typing { on }). 폰에서 쓰는 동안 셸이 아래 탭 바를 걷고 서랍을 자판 위까지 편다.
   //  바뀔 때만 보낸다. 글 상자에서 글 상자로 옮길 때는 focusout 과 focusin 사이에 초점이 body 에 있는 틈이 있어 한 박자 뒤에 판정한다.
   //  체크 상자 · 라디오 · 단추 · 범위 · 파일 · 읽기 전용 · 꺼진 칸 · 고르기 상자는 글 상자가 아니다(눌러도 자판이 안 뜬다. 고르기 상자는

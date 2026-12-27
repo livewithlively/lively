@@ -26,6 +26,7 @@ import { putIntoSession } from './sess-input.js';   // #4594 멈춘 세션에 �
 //   앱 화면 묶음이 커지고, 창이 없는 곳에서 이 모듈을 실으면 그 묶음이 터진다(scripts/session-app-pane.test.mjs 가 잡았다).
 //   대신 셸이 듣는 같은 오리진 신호(OMNI_MSG, 가벼운 lib/omni-chord.ts 에 한 벌)를 이 창에 보낸다 — 셸의 bindOmniKey 가 받아 연다.
 import { OMNI_MSG } from '../lib/omni-chord.js';
+import { isIosApp, savePhoneFile } from '../lib/phone-save.js';   // #6565 아이폰 앱 — 앱 화면의 내려받기를 셸이 공유 창으로 저장한다
 import { faceFor, loadPeopleAvatars, onPeopleChanged, peopleFaces } from '../lib/avatar.js';   // #5918 앱에 주는 얼굴 = 워크스페이스 얼굴(lively.people)
 let lastOmniAsk = 0;   // 앱이 보낸 «통합검색 열기» 의 마지막 때(1초에 한 번)
 
@@ -332,6 +333,12 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
     if (msg.method === 'ui/typing') {
       // 알림(id 없음)이라 답하지 않는다. 앱 화면 안 글 상자에 초점이 들고 났다(#4443 폰: 쓰는 동안 셸이 아래 탭 바를 걷는다).
       opts?.onTyping?.((msg.params as { on?: unknown } | undefined)?.on === true);
+      return;
+    }
+    if (msg.method === 'ui/saveFile') {
+      // 알림(id 없음)이라 답하지 않는다. 아이폰 앱 — 앱 화면이 내려보낸 파일을 셸이 대신 저장한다(#6565). 다른 브라우저의 SDK 는 보내지 않고, 보내도 버린다.
+      const p = (msg.params ?? {}) as { name?: unknown; blob?: unknown };
+      if (isIosApp() && p.blob instanceof Blob) savePhoneFile(String(p.name ?? ''), p.blob);
       return;
     }
     if (msg.method === 'ui/omniOpen') {
