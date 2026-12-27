@@ -147,9 +147,14 @@ test("F10 켤 때의 화면(#6916) — 시스템 첫 화면 · 덮개 · 시작 
   const hex = (c) => "#" + ["red", "green", "blue"].map((k) => c.color.components[k].slice(2)).join("");
   assert.deepEqual(set.colors.map(hex), ["#FFFFFF", "#111726"]);
   assert.deepEqual([...start.matchAll(/--bg: (#[0-9A-F]{6})/g)].map((m) => m[1]), ["#FFFFFF", "#111726"]);
-  for (const [file, mint] of [["LaunchMark.svg", "#16C79A"], ["LaunchMark-dark.svg", "#36E0A8"]]) {
-    assert.equal((read(`ios/App/App/Assets.xcassets/LaunchMark.imageset/${file}`).match(new RegExp(`fill="${mint}"`, "g")) || []).length, 3);
-    assert.ok(start.includes(`--mint: ${mint}`));
+  assert.deepEqual([...start.matchAll(/--mint: (#[0-9A-F]{6})/g)].map((m) => m[1]), ["#16C79A", "#36E0A8"]);
+  //  로고 그림 — 크기와 색 공간. 색 공간이 새겨지지 않으면 넘어가는 순간 민트가 튄다(scripts/gen-launch-mark.swift 머리말).
+  const mark = JSON.parse(read("ios/App/App/Assets.xcassets/LaunchMark.imageset/Contents.json"));
+  assert.equal(mark.images.length, 6);
+  for (const { filename, scale } of mark.images) {
+    const png = readFileSync(new URL(`../ios/App/App/Assets.xcassets/LaunchMark.imageset/${filename}`, import.meta.url));
+    assert.equal(png.readUInt32BE(16), 132 * parseInt(scale, 10), filename);
+    assert.ok(png.includes("sRGB") || png.includes("iCCP"), `${filename}: 색 공간이 없다`);
   }
 });
 
