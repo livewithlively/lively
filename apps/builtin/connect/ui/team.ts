@@ -54,17 +54,17 @@ export const TEAM_UI_COPY = {
   slackT: ['이제 슬랙에서 ', '@Lively', '를 불러 보세요'] as const,
   slackS: '채널에서 부르거나 DM을 보내면 리브가 답해요.',
   slackCh: 'Lively · DM', slackHi: '안녕하세요, 오늘부터 함께 일하게 된 리브예요. 필요한 일이 있으면 언제든 불러 주세요.',
-  slackAskT: '슬랙에 Lively를 추가해 주세요', slackWaitT: '브라우저에서 허용을 눌러 주세요',
+  slackAskT: '슬랙에 Lively를 추가해 주세요', slackWaitT: '브라우저에서 [허용]을 누르세요',
   //  (#6911 · 원준 2026-12-27) 브라우저를 열기 전에 움직이는 그림으로 먼저 보여 준다(demo.ts).
   prev: '이전',
-  slackAdd: '슬랙에 추가하기', slackOpening: '브라우저를 여는 중이에요', slackAgain: '브라우저 다시 열기', slackRetry: '다시 시도하기',
+  slackAdd: '슬랙에 추가하기', slackOpening: '브라우저를 여는 중입니다', slackAgain: '브라우저 다시 열기', slackRetry: '다시 시도하기',
   slackHere: '여기를 눌러요',
-  slackNextSeparate: '팀이 나눈 대화를 라이블리로 가져와요. 다음 단계에서 대화용 리브를 초대해요.',
+  slackNextSeparate: '다음 단계에서 리브를 슬랙에 초대합니다.',
   //  (원준 2026-12-23 «우리 채널 고르기 걸음 있어 · 도구 고르기도 만들어 놨잖아») 사원증 다음의 두 장.
   chT: '리브가 읽을 슬랙 채널을 골라 주세요', chS: '비공개 채널은 리브를 초대하기 전까지 그대로 비공개예요.',
   chFind: '채널 검색', chNone: '찾는 채널이 없어요.', chAll: '모두', chCount: (n: number): string => `${n}개 선택`, chGo: '계속', chSaving: '저장하는 중이에요',
-  chLoading: '채널 목록을 불러오는 중이에요', chFail: '채널 목록을 불러오지 못했어요.', chRetry: '다시 불러오기', chSaveFail: '고른 채널을 저장하지 못했어요. 다시 눌러 주세요.', chSkip: '건너뛰기',
-  tlT: '리브가 쓸 도구를 골라 주세요', tlS: '고른 도구를 이 창에서 바로 연결해요.', tlFind: '도구 검색', tlNone: '찾는 도구가 없어요.', tlGo: '연결하기', tlSkip: '건너뛰기', tlFail: '연결을 시작하지 못했어요. 다시 누르거나 건너뛰어 주세요.', tlNoAi: '리브가 쓸 AI 계정을 확인하지 못했어요. 다시 누르거나 건너뛰어 주세요.',
+  chLoading: '채널 목록을 불러오는 중이에요', chFail: '채널 목록을 불러오지 못했습니다.', chRetry: '다시 불러오기', chSaveFail: '고른 채널을 저장하지 못했습니다. [계속]을 다시 누르세요.', chSkip: '건너뛰기',
+  tlT: '리브가 쓸 도구를 골라 주세요', tlS: '고른 도구를 이 창에서 바로 연결해요.', tlFind: '도구 검색', tlNone: '찾는 도구가 없어요.', tlGo: '연결하기', tlSkip: '건너뛰기', tlFail: '도구 연결을 시작하지 못했습니다. [연결하기]를 다시 누르거나 [건너뛰기]를 누르세요.', tlNoAi: '리브가 쓸 AI 계정을 확인하지 못했습니다. [연결하기]를 다시 누르거나 [건너뛰기]를 누르세요.',
   slackAsk: '이번 주 회의에서 정한 것 정리해 줘', slackGo: '슬랙 열기', slackHome: '라이블리로 가기',
   tlMore: '더 보기', tlLess: '접기', tlSoon: '준비 중', dot: { card: '사원증', channels: '채널 고르기', tools: '도구 고르기', survey: '설문', slack: '슬랙에서 부르기' } as Record<string, string>,
 };
@@ -198,8 +198,8 @@ export interface TeamChannel { id: string; label: string; hint?: string }
 export type TeamChannelsSeen = { list: ReadonlyArray<TeamChannel> } | 'skip' | 'fail';
 /** 도구 한 칸 — pick: 고를 수 있다 · on: 이미 연결됐다 · off: 지금은 못 고른다. */
 export interface TeamTool { key: string; label: string; sub: string; state: 'pick' | 'on' | 'off'; icon: HTMLElement; /** 이름 아래 붙일 한마디(연결됨 · 다시 로그인 · 준비 중). 없으면 이름만이다. */ say?: string; /** 앞에 보일 차례 — 작을수록 먼저. */ rank?: number }
-/** 도구 고르기의 첫 화면에 보일 앱 수. */
-const TOOLS_FRONT = 8;
+/** 작은 창에서 갈래마다 먼저 보일 도구 수 — 한 줄이다. */
+const TOOLS_FRONT = 4;
 export interface TeamToolGroup { title: string; items: TeamTool[] }
 /** 끝 흐름에서 지금 선 자리 — 장 · 고른 채널(null = 아직 목록을 못 읽었다) · 고른 도구. 새로고침해도 같은 자리에 서게 화면이 이 기기에 적는다. */
 export interface TeamEndSpot { stage: TeamEndStage; channels: string[] | null; tools: string[] }
@@ -333,34 +333,43 @@ export function teamEndFlow(o: {
     const n = el('p', { class: 'cnh-ttl-n', 'aria-live': 'polite' }) as HTMLElement;
     const names = new Map<string, string>();
     const sync = (): void => { go1.disabled = tools.size === 0; n.dataset.bad = String(!!toolErr); n.textContent = toolErr || (tools.size ? `${C.chCount(tools.size)} · ${[...tools].map((k) => names.get(k) ?? '').filter(Boolean).join(' · ')}` : ''); };
-    //  (#6911 · 원준 2026-12-27 «작은 노트북 모니터에서 보니까 너무 글이 많고 답답하자나») 자주 쓰는 앱 몇 개만 로고와 이름으로 보인다. 나머지 · 이미 연결된 것 · 준비 중인 것은
-    //   [더 보기] 와 검색에 있다. 칸마다 설명은 두지 않는다 — 고칠 것(다시 로그인)과 상태(연결됨 · 준비 중)만 한마디로 붙인다.
-    const all = groups().flatMap((g) => g.items);
-    const ready = all.filter((t) => t.state === 'pick').sort((x, y) => (x.rank ?? 99) - (y.rank ?? 99));
-    const list = [...ready, ...all.filter((t) => t.state === 'on'), ...all.filter((t) => t.state === 'off')];
-    const front = new Set(ready.slice(0, TOOLS_FRONT).map((t) => t.key));
-    const items = list.map((t) => {
+    //  (원준 2026-12-27 «깃이랑 데이터베이스랑 생산성 툴이랑 나누어져 있는데 그런 것도 다 사라짐») 도구는 늘 갈래별로 나눠 보인다. 칸의 높이는 한마디(연결됨 · 다시 로그인)가 있든 없든 같다.
+    //   갈래 안에서는 고를 수 있는 것이 먼저다. 작은 창에서는 갈래마다 한 줄만 보이고 나머지는 [더 보기] 와 검색에 있다.
+    const seat = { pick: 0, on: 1, off: 2 };
+    const front = new Set<string>();
+    const cell = (t: TeamTool): HTMLButtonElement => {
       names.set(t.key, t.label);
       const pick = t.state === 'pick';
       if (t.state === 'on') tools.delete(t.key);   // 연결하다 새로고침했다 — 그사이 연결된 것은 고른 것에서 뺀다
-      const b = el('button', { class: 'cnh-ttl-c', type: 'button', role: pick ? 'checkbox' : null, 'data-key': t.key, 'data-state': t.state, disabled: pick ? null : true, 'data-find': `${t.label} ${t.sub}`.toLowerCase(),
-        'aria-checked': pick ? String(tools.has(t.key)) : null }, t.icon, el('b', { text: t.label }), t.say ? el('span', { text: t.say }) : null, pick ? box() : null) as HTMLButtonElement;
+      const b = el('button', { class: 'cnh-ttl-c', type: 'button', role: pick ? 'checkbox' : null, 'data-key': t.key, 'data-state': t.state, disabled: pick ? null : true, 'data-find': `${t.label} ${t.sub}`.toLowerCase(), title: t.label,
+        'aria-checked': pick ? String(tools.has(t.key)) : null }, t.icon, el('span', { class: 'cnh-ttl-x' }, el('b', { text: t.label }), t.say ? el('small', { text: t.say }) : null), pick ? box() : null) as HTMLButtonElement;
       if (pick) b.onclick = () => { toolErr = ''; if (tools.has(t.key)) tools.delete(t.key); else tools.add(t.key); b.setAttribute('aria-checked', String(tools.has(t.key))); sync(); moved(); };
       return b;
+    };
+    const secs = groups().filter((g) => g.items.length).map((g) => {
+      const list = [...g.items].sort((x, y) => seat[x.state] - seat[y.state] || (x.rank ?? 99) - (y.rank ?? 99));
+      for (const t of list.slice(0, TOOLS_FRONT)) front.add(t.key);
+      const cells = list.map(cell);
+      return { cells, node: el('section', { class: 'cnh-ttl-g', role: 'group', 'aria-label': g.title }, el('p', { class: 'cnh-ttl-t', text: g.title }), el('div', { class: 'cnh-ttl' }, ...cells)) as HTMLElement };
     });
+    const items = secs.flatMap((g) => g.cells);
     let more = [...tools].some((k) => !front.has(k));   // 고른 것이 접힌 쪽에 있으면 펴 둔다
     const moreBtn = el('button', { class: 'cnh-ttl-more', type: 'button', onclick: () => { more = !more; show(); } }) as HTMLButtonElement;
+    //  (원준 2026-12-27 «공간 여백 저렇게 많은데 더보기로 숨겨») 다 들어가는 창에서는 모두 보인다. [더 보기] 는 작은 창에서만 둔다.
+    const roomy = matchMedia('(min-width: 1100px) and (min-height: 680px)');
     const show = (): void => {
       const typed = !!q.value.trim();
       filterRows(items, q.value, none);
-      if (!typed) for (const i of items) i.hidden = !more && !front.has(i.dataset.key!);
-      moreBtn.hidden = typed || items.length <= front.size;
+      if (!typed) for (const i of items) i.hidden = !roomy.matches && !more && !front.has(i.dataset.key!);
+      for (const g of secs) g.node.hidden = g.cells.every((i) => i.hidden);
+      moreBtn.hidden = roomy.matches || typed || items.length <= front.size;
       moreBtn.textContent = more ? C.tlLess : `${C.tlMore} ${items.length - front.size}`;
       moreBtn.setAttribute('aria-expanded', String(more));
     };
     const q = find(C.tlFind);
     q.oninput = show;
-    const c = col(el('h3', { class: 'cnh-tend-t', text: C.tlT }), el('p', { class: 'cnh-tend-s', text: C.tlS }), q, el('div', { class: 'cnh-ttl', role: 'group', 'aria-label': C.tlT }, ...items), none, moreBtn,
+    roomy.onchange = show;
+    const c = col(el('h3', { class: 'cnh-tend-t', text: C.tlT }), el('p', { class: 'cnh-tend-s', text: C.tlS }), q, el('div', { class: 'cnh-ttls' }, ...secs.map((g) => g.node), none), moreBtn,
       el('div', { class: 'cnh-ttl-f' }, n, el('button', { class: 'cnh-tend-skip', type: 'button', 'data-act': 'skip', text: C.tlSkip, onclick: () => { tools.clear(); go(after('tools')); } }), go1), dots());
     show();
     c.dataset.wide = 'true';
