@@ -397,11 +397,13 @@ final class ShareFlowTests: XCTestCase {
         pause(5)
         shot("h1-session-files")
         dump("h1-session-files", app)
-        //  iOS 는 길게 눌러도 메뉴가 뜨지 않는다 — 파일마다 붙은 [⋯](«이름 더 보기»)로 연다.
-        let more = app.buttons.matching(NSPredicate(format: "label MATCHES[c] %@ AND label ENDSWITH '더 보기'", fileName)).firstMatch
-        waitFor(30, "자료 칸의 파일과 [⋯]") { more.exists && more.isHittable }
-        more.tap()
-        pause(1)
+        //  iOS 는 길게 눌러도 메뉴가 뜨지 않는다 — 파일 칸의 오른쪽 위에 붙은 [⋯](«이름 더 보기»)로 연다.
+        //  파일 칸은 안의 글과 단추가 한 덩어리로 읽혀 [⋯] 가 «버튼» 으로 따로 잡히지 않는다(실행 52111883191) — 덩어리 안의 자리를 누른다.
+        let tile = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES[c] %@ AND label ENDSWITH '더 보기'", ".*\\.(png|jpe?g|heic).*")).firstMatch
+        waitFor(30, "자료 칸의 파일과 [⋯]") { tile.exists && tile.isHittable }
+        tile.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.13)).tap()
+        pause(1.5)
+        dump("h2-menu", app)
         download("h")
     }
 
