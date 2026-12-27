@@ -15,6 +15,8 @@ export const SHOWN_MS = 10000;
 export const SETTLE_MS = 1200;
 /** 지나가는 주소(계정 서버의 입장 · 교환)가 다음 문서로 넘어갈 때까지 봐주는 시간. */
 export const PASSING_MS = 1500;
+/** 앉았다는 답이 오지 않아도 이만큼 지나면 웹의 그림을 다시 보인다(네이티브가 옮기는 시간은 0.62초). */
+export const LAND_MS = 1500;
 const STEP_MS = 40;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -47,4 +49,25 @@ export async function workspaceDrawn(doc, bar) {
   const shell = () => doc.documentElement.dataset.shell;
   if (shell()) await wait(() => shell() === "ready");
   await wait(() => shell() === "ready" && bar(), SETTLE_MS);
+}
+
+/**
+ * 홈의 보내기 단추에 있는 점(web/v2/launch-composer.ts) — 켤 때의 로고에서 떨어져 나온 점이 앉을 자리다. 두 점은 같은 브랜드 그림이다.
+ *  화면에 없거나, 숨어 있거나, 다른 것(열린 창 · 스크롤)에 가렸으면 null — 그때는 덮개가 로고째로 옅어진다.
+ */
+export function launchSeat(doc) {
+  for (const el of doc.querySelectorAll(".v2-phone-home-pulse")) {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    if (width < 8 || height < 8) continue;
+    const top = doc.elementFromPoint(x + width / 2, y + height / 2);
+    if (top && (el.contains(top) || top.contains(el))) return { el, at: { kind: "dot", x, y, width, height } };
+  }
+  return null;
+}
+
+/** 시작 화면(www/index.html)의 로고 — 덮개의 로고가 그 자리로 옮겨 간다. 웹 화면은 시계 줄 아래에서 시작해 두 로고의 자리가 다르다. */
+export function logoSeat(doc) {
+  const el = doc.getElementById("opening");
+  const { x, y, width, height } = el.getBoundingClientRect();
+  return width && height ? { el, at: { kind: "logo", x, y, width, height } } : null;
 }

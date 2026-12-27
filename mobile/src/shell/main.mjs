@@ -27,7 +27,7 @@ import {
 } from "../../../kit/client-core/account.mjs";
 import { pushTapUrl } from "../../../kit/client-core/push.mjs";
 import { pageKind, workspaceHome, startTarget, startNotice, pendingAlive, localNotificationId } from "./pages.mjs";
-import { until, workspaceDrawn, STUCK_MS, PASSING_MS } from "./launch.mjs";
+import { until, workspaceDrawn, launchSeat, logoSeat, STUCK_MS, PASSING_MS, LAND_MS } from "./launch.mjs";
 import { newLoginKeys, newInstallationSecret, uuidv4 } from "./crypto.mjs";
 
 /* global __LIVELY_ENV__ */
@@ -97,10 +97,18 @@ async function syncShare(home) {
 
 // ── ⑥ 켤 때의 화면 (#6916) ─────────────────────────────────────────────────────────
 
-/** 덮개를 걷는다 — 이미 걷었으면 네이티브가 아무 일도 하지 않는다. 덮개를 모르는 옛 앱에서는 부름이 실패하고 끝난다. */
-async function hideCover() {
+/**
+ * 덮개를 걷는다 — 이미 걷었으면 네이티브가 아무 일도 하지 않는다. 덮개를 모르는 옛 앱에서는 부름이 실패하고 끝난다.
+ *  seat(launchSeat · logoSeat)를 주면 덮개의 점이나 로고가 그 자리로 옮겨 간다. 앉을 때까지 웹의 것은 숨겨 둔다 — 둘로 보이지 않게.
+ */
+async function hideCover(seat = null) {
   if (platform() !== "ios") return;
-  try { await LivelyLaunch.hide(); } catch { /* 네이티브의 한도가 걷는다 */ }
+  try {
+    if (seat && !(await LivelyLaunch.status()).covered) return;
+    if (seat) seat.el.style.visibility = "hidden";
+    await Promise.race([LivelyLaunch.hide(seat ? seat.at : {}), new Promise((r) => setTimeout(r, LAND_MS))]);
+  } catch { /* 네이티브의 한도가 걷는다 */ }
+  if (seat) seat.el.style.visibility = "";
 }
 
 /** 워크스페이스 문서 — 첫 화면이 다 그려지면 걷는다. 상단 바가 섰다는 알림은 문서 시작 때부터 들어야 놓치지 않는다. */
@@ -110,7 +118,7 @@ async function hideCoverWhenDrawn() {
   window.addEventListener("lively:native-phone-ready", (e) => { if (e.detail && (e.detail.headerVisible || e.detail.terminal)) bar = true; });
   await workspaceDrawn(document, () => bar);
   await painted();
-  await hideCover();
+  await hideCover(launchSeat(document));
 }
 
 /** 방금 바뀐 화면이 실제로 칠해질 때까지 — 앱이 뒤로 가 있으면 그리기가 멈추므로 오래 기다리지 않는다. */
@@ -125,7 +133,7 @@ async function showStart(view, text) {
   if (text !== undefined) say(text);
   if (view === "opening") return;
   await painted();
-  await hideCover();
+  await hideCover(logoSeat(document));
 }
 
 /** 계정 서버가 이 기기를 알아볼 이름 — 사람이 «내 기기» 목록에서 알아볼 만큼만(모델명까지 캐지 않는다). */

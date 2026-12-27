@@ -2,36 +2,69 @@ import SwiftUI
 import UIKit
 import Capacitor
 
-/// 앱을 켤 때의 화면 (#6916) — 시스템 첫 화면(LaunchScreen)의 로고를 같은 자리에서 이어받아 움직이다가, 워크스페이스가 다 그려지면 열린다.
+/// 앱을 켤 때의 화면 (#6916) — 시스템 첫 화면(LaunchScreen)의 글자 로고를 같은 자리에서 이어받는다. 로고 끝의 점이 숨 쉬다가,
+/// 워크스페이스가 다 그려지면 그 점이 홈의 보내기 단추로 날아가 앉으며 화면이 드러난다. 로그인 화면으로 열릴 때는 로고가 그 화면의 로고 자리로 옮겨 간다.
 ///
 /// 종전엔 이미 로그인한 사람에게도 앱 자체의 로그인 화면(www/index.html)이 먼저 보이고, 그 아래에 «여는 중» 한 줄이 붙었다.
 /// 이 덮개는 그 화면 · 문서 넘어가기 · 웹의 부팅을 모두 가린다.
 ///
-/// 언제 걷을지는 여기서 정하지 않는다 — 셸(lively-shell.js)이 `LivelyLaunch.hide` 로 알린다(워크스페이스가 그려졌다 · 로그인이 필요하다 · 열지 못했다).
+/// 언제 걷을지, 무엇이 어디로 갈지는 여기서 정하지 않는다 — 셸(lively-shell.js)이 `LivelyLaunch.hide` 로 알린다(워크스페이스가 그려졌다 · 로그인이 필요하다 · 열지 못했다).
 /// 셸이 끝내 알리지 못할 때(웹뷰가 죽었다)만 `limit` 뒤에 스스로 걷는다. 셸이 기다리는 한도(main.mjs STUCK_MS + SHOWN_MS)보다 길다.
 final class LivelyLaunch: ObservableObject {
     enum Stage { case waiting, opening, done }
     static let shared = LivelyLaunch()
     static let limit: TimeInterval = 25
     @Published private(set) var stage = Stage.waiting
+    /// 아래 화면에 있는 같은 그림의 자리(창 좌표). 점이나 로고가 그리로 옮겨 간다. 없으면 제자리에서 옅어진다.
+    enum Seat { case dot(CGRect), logo(CGRect) }
+    private(set) var seat: Seat?
+    private var landed = false, waiters: [() -> Void] = []
 
     private init() {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.limit) { [weak self] in self?.hide() }
     }
 
-    func hide() { if stage == .waiting { stage = .opening } }
+    /// `then` 은 자리에 앉은 순간(자리가 없으면 옅어지기 시작할 때) 부른다 — 웹이 가려 둔 제 그림을 그때 다시 보인다.
+    func hide(seat: Seat? = nil, then: @escaping () -> Void = {}) {
+        if landed { then(); return }
+        waiters.append(then)
+        if stage == .waiting { self.seat = seat; stage = .opening }
+    }
+    func land() {
+        landed = true
+        let all = waiters
+        waiters = []
+        all.forEach { $0() }
+    }
     func finish() { stage = .done }
 }
 
-/// 셸이 부르는 다리 — `LivelyLaunch.hide()`. 이미 걷었으면 아무 일도 없다.
+/// 셸이 부르는 다리 — `LivelyLaunch.hide({ kind: "dot" | "logo", x, y, width, height })`. 자리는 웹 화면의 좌표이고 생략할 수 있다. 이미 걷었으면 아무 일도 없다.
 @objc(LivelyLaunchPlugin)
 public class LivelyLaunchPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "LivelyLaunchPlugin"
     public let jsName = "LivelyLaunch"
-    public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise)]
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise),
+    ]
+
+    /// 아직 덮고 있나 — 이미 걷힌 뒤라면 셸이 제 그림을 숨기지 않는다(숨겼다 보이면 깜박인다).
+    @objc func status(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { call.resolve(["covered": LivelyLaunch.shared.stage == .waiting]) }
+    }
 
     @objc func hide(_ call: CAPPluginCall) {
-        DispatchQueue.main.async { LivelyLaunch.shared.hide(); call.resolve() }
+        DispatchQueue.main.async { LivelyLaunch.shared.hide(seat: self.seat(call)) { call.resolve() } }
+    }
+
+    private func seat(_ call: CAPPluginCall) -> LivelyLaunch.Seat? {
+        guard let web = bridge?.webView, web.window != nil,
+              let x = call.getDouble("x"), let y = call.getDouble("y"),
+              let width = call.getDouble("width"), let height = call.getDouble("height"), width > 0, height > 0 else { return nil }
+        let inset = web.scrollView.adjustedContentInset        // 웹의 (0, 0) 은 이만큼 안쪽에서 시작한다
+        let place = web.convert(CGRect(x: x + inset.left, y: y + inset.top, width: width, height: height), to: nil)
+        return call.getString("kind") == "logo" ? .logo(place) : .dot(place)
     }
 }
 
@@ -53,37 +86,44 @@ private struct LivelyLaunchSurface: UIViewRepresentable {
 
     func makeUIView(context: Context) -> LivelyLaunchView { LivelyLaunchView() }
     func updateUIView(_ view: LivelyLaunchView, context: Context) {
-        if opening { view.open { LivelyLaunch.shared.finish() } }
+        guard opening else { return }
+        let launch = LivelyLaunch.shared
+        view.open(seat: launch.seat, landed: { launch.land() }, completion: { launch.finish() })
     }
 }
 
-/// 로고(후광)의 움직임. 수치의 정본은 브랜드 키트 v1(#4526) — 100칸 기준 점 13.5 · 안쪽 후광 25.07 · 바깥 후광 32.8, 숨은 안쪽이 1.14배.
+/// 글자 로고와 그 끝의 점(후광). 모양의 정본은 브랜드 키트 v1(#4526)의 가로 로고다 — 그림은 scripts/gen-launch-mark.swift 가 짓고 점만 여기서 그린다.
 ///
-/// 기다리는 동안: 후광 두 겹이 숨 쉬고, 숨의 끝에서 옅은 원 하나가 바깥으로 퍼진다.
-/// 열릴 때: 후광이 점으로 모였다가, 점이 창이 되어 화면 끝까지 넓어지며 아래 화면이 드러난다. 후광은 그 가장자리를 앞서간다.
+/// 기다리는 동안: 후광 두 겹이 숨 쉰다. 글자와 점은 서 있다.
+/// 홈으로 걷을 때: 글자와 바탕이 옅어지고, 점은 보내기 단추의 점 자리로 옮겨 가 그 크기가 된다. 앉으면 후광이 한 번 번지고 웹의 점이 이어받는다.
+/// 로그인 화면으로 걷을 때: 바탕이 옅어지며 글과 단추가 나타나고, 로고는 그 화면(www/index.html)의 로고 자리로 옮겨 간다.
+/// 자리가 없으면(세션 화면 등) 통째로 옅어진다.
 /// 움직임은 전부 Core Animation 이 그린다 — 웹 화면이 뜨느라 앱이 바빠도 끊기지 않는다.
 final class LivelyLaunchView: UIView {
-    static let markSize: CGFloat = 132                          // LaunchScreen.storyboard 의 로고 크기와 같다
-    private static let unit = markSize / 65.6
-    private static let dotR = 13.5 * unit, innerR = 25.07 * unit, outerR = 32.8 * unit
-    private static let breath: CFTimeInterval = 1.8             // 들이쉬고 내쉬는 한 번
-    private static let gather: CFTimeInterval = 0.15, spread: CFTimeInterval = 0.62
+    static let logoSize = CGSize(width: 168, height: 46)        // LaunchScreen.storyboard · www/index.html 의 로고 크기와 같다
+    private static let unit: CGFloat = 26.5185 * 168 / 7807.9    // 점은 100칸 그림이고, 로고 그림 안에서 이 배율로 놓인다
+    private static let seatUnits: CGFloat = 65.6                 // 웹의 점 그림(viewBox 17.2 17.2 65.6 65.6)의 폭
+    private static let dotOffset = CGPoint(x: 63.99, y: -2.85)   // 로고 한가운데에서 점의 중심까지
+    private static let breath: CFTimeInterval = 2.0             // 들이쉬고 내쉬는 한 번
+    private static let flight: CFTimeInterval = 0.62, settle: CFTimeInterval = 0.42
 
-    private let back = CALayer()
-    private let wave = CAShapeLayer(), outer = CAShapeLayer(), inner = CAShapeLayer(), dot = CAShapeLayer()
-    private let hole = CAShapeLayer()
+    private let back = UIView()
+    private let letters = UIImageView(image: UIImage(named: "LaunchLetters"))
+    private let mark = CALayer()
+    private let outer = CAShapeLayer(), inner = CAShapeLayer(), dot = CAShapeLayer()
     private var opening = false
-    private var strength: (inner: Float, outer: Float) = (0.2, 0.1)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        layer.addSublayer(back)
-        for (disc, r) in [(wave, Self.outerR), (outer, Self.outerR), (inner, Self.innerR), (dot, Self.dotR)] {
-            disc.path = Self.circle(r)
-            layer.addSublayer(disc)
+        letters.contentMode = .center
+        addSubview(back)
+        addSubview(letters)
+        for (disc, r) in [(outer, 32.8), (inner, 25.07), (dot, 13.5)] as [(CAShapeLayer, CGFloat)] {
+            disc.path = CGPath(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2), transform: nil)
+            mark.addSublayer(disc)
         }
-        wave.opacity = 0
-        hole.fillRule = .evenOdd
+        mark.transform = CATransform3DMakeScale(Self.unit, Self.unit, 1)
+        layer.addSublayer(mark)
         recolor()
         isAccessibilityElement = true
         accessibilityLabel = "라이블리를 여는 중입니다."
@@ -92,27 +132,20 @@ final class LivelyLaunchView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// 원은 모두 자기 층의 원점이 중심이다 — 화면이 돌아가면 층의 자리만 옮기면 된다.
-    private static func circle(_ r: CGFloat) -> CGPath { CGPath(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2), transform: nil) }
-    private static func window(_ r: CGFloat) -> CGPath {
-        let path = CGMutablePath()
-        path.addRect(CGRect(x: -4000, y: -4000, width: 8000, height: 8000))
-        path.addEllipse(in: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
-        return path
-    }
-
     override func layoutSubviews() {
         super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         back.frame = bounds
-        for item in [wave, outer, inner, dot, hole] { item.position = CGPoint(x: bounds.midX, y: bounds.midY) }
-        CATransaction.commit()
+        letters.bounds = CGRect(origin: .zero, size: Self.logoSize)
+        guard !opening else { return }                          // 옮겨 가는 중에는 갈 자리가 정해져 있다
+        letters.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        still { mark.position = CGPoint(x: bounds.midX + Self.dotOffset.x, y: bounds.midY + Self.dotOffset.y) }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, !opening { breathe() }
+        guard window != nil else { return }
+        for disc in [outer, inner, dot] { disc.contentsScale = traitCollection.displayScale }
+        if !opening { breathe() }
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -120,96 +153,108 @@ final class LivelyLaunchView: UIView {
         if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { recolor() }
     }
 
-    /// 어두운 바탕에서는 밝은 민트와 조금 진한 후광(브랜드 키트 lively-symbol-dark.svg).
+    private func still(_ change: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        change()
+        CATransaction.commit()
+    }
+
+    /// 어두운 바탕에서는 밝은 민트와 조금 진한 후광(assets/launch-logo-dark.svg).
     private func recolor() {
         let dark = traitCollection.userInterfaceStyle == .dark
         let mint = dark ? UIColor(red: 54 / 255, green: 224 / 255, blue: 168 / 255, alpha: 1) : UIColor(red: 22 / 255, green: 199 / 255, blue: 154 / 255, alpha: 1)
-        strength = dark ? (0.23, 0.11) : (0.2, 0.1)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        back.backgroundColor = (UIColor(named: "LaunchBackground") ?? .systemBackground).resolvedColor(with: traitCollection).cgColor
-        for disc in [wave, outer, inner, dot] { disc.fillColor = mint.cgColor }
-        if !opening { inner.opacity = strength.inner; outer.opacity = strength.outer }
-        CATransaction.commit()
+        back.backgroundColor = UIColor(named: "LaunchBackground") ?? .systemBackground
+        still {
+            for disc in [outer, inner, dot] { disc.fillColor = mint.cgColor }
+            inner.opacity = dark ? 0.23 : 0.2
+            outer.opacity = dark ? 0.11 : 0.1
+        }
     }
 
     private func breathe() {
         guard !UIAccessibility.isReduceMotionEnabled else { return }
-        let now = CACurrentMediaTime()
-        let inOut = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.55, 1)
-        func breath(_ disc: CAShapeLayer, _ r: CGFloat, _ grow: CGFloat, _ fade: Float, _ delay: CFTimeInterval) {
-            let size = CABasicAnimation(keyPath: "path")
-            size.toValue = Self.circle(r * grow)
-            let alpha = CABasicAnimation(keyPath: "opacity")
-            alpha.toValue = disc.opacity * fade
-            for a in [size, alpha] {
-                a.duration = Self.breath / 2
-                a.autoreverses = true
-                a.repeatCount = .infinity
-                a.timingFunction = inOut
-                a.beginTime = disc.convertTime(now, from: nil) + delay
-                a.isRemovedOnCompletion = false
-                disc.add(a, forKey: "breath-\(a.keyPath ?? "")")
-            }
-        }
-        breath(inner, Self.innerR, 1.14, 0.85, 0)
-        breath(outer, Self.outerR, 1.2, 0.8, Self.breath * 0.1)
-
-        let size = CAKeyframeAnimation(keyPath: "path")
-        size.values = [Self.circle(Self.outerR * 1.18), Self.circle(Self.outerR * 1.18), Self.circle(Self.outerR * 2.6)]
-        size.keyTimes = [0, 0.42, 1]
-        size.timingFunctions = [CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)]
-        let alpha = CAKeyframeAnimation(keyPath: "opacity")
-        alpha.values = [0, 0, strength.outer * 0.8, 0]
-        alpha.keyTimes = [0, 0.419, 0.42, 1]
-        alpha.timingFunctions = [CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(controlPoints: 0.33, 1, 0.68, 1)]
-        for a in [size, alpha] {
-            a.duration = Self.breath
-            a.repeatCount = .infinity
-            a.isRemovedOnCompletion = false
-            wave.add(a, forKey: "wave-\(a.keyPath ?? "")")
+        for (disc, grow, late) in [(inner, 1.16, 0), (outer, 1.34, 0.1)] as [(CAShapeLayer, CGFloat, Double)] {
+            let size = CABasicAnimation(keyPath: "transform.scale")
+            size.fromValue = 1
+            size.toValue = grow
+            size.duration = Self.breath / 2
+            size.autoreverses = true
+            size.repeatCount = .infinity
+            size.timingFunction = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.55, 1)
+            size.beginTime = disc.convertTime(CACurrentMediaTime(), from: nil) + late * Self.breath
+            size.isRemovedOnCompletion = false
+            disc.add(size, forKey: "breath")
         }
     }
 
+    /// 지금 보이는 값에서 to 까지 — 시작을 늦춰도 그동안 제 모습을 지킨다.
+    private func move(_ item: CALayer, _ key: String, to: CGFloat, over duration: CFTimeInterval, after delay: CFTimeInterval = 0, _ curve: CAMediaTimingFunction) {
+        let a = CABasicAnimation(keyPath: key)
+        a.fromValue = (item.presentation() ?? item).value(forKeyPath: key)
+        a.toValue = to
+        a.duration = duration
+        a.beginTime = item.convertTime(CACurrentMediaTime(), from: nil) + delay
+        a.fillMode = .backwards
+        a.timingFunction = curve
+        item.setValue(to, forKeyPath: key)
+        item.add(a, forKey: "open-\(key)")
+    }
+
     /// 걷는다 — 지금 보이는 크기에서 이어 간다(숨 쉬던 도중이어도 튀지 않는다).
-    func open(completion: @escaping () -> Void) {
+    func open(seat: LivelyLaunch.Seat?, landed: @escaping () -> Void, completion: @escaping () -> Void) {
         guard !opening else { return }
         opening = true
         accessibilityViewIsModal = false
-        guard !UIAccessibility.isReduceMotionEnabled, window != nil, bounds.width > 0 else {
-            UIView.animate(withDuration: 0.2, animations: { self.alpha = 0 }, completion: { _ in completion() })
+        guard let seat, window != nil, !UIAccessibility.isReduceMotionEnabled else {
+            landed()
+            UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseInOut, animations: { self.alpha = 0 }, completion: { _ in completion() })
             return
         }
-        let far = hypot(bounds.width, bounds.height) / 2 + 4    // 창이 네 귀퉁이를 모두 벗어나는 반지름
-        let total = Self.gather + Self.spread, split = Self.gather / total
-        let inOut = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.55, 1), out = CAMediaTimingFunction(controlPoints: 0.5, 0, 0.2, 1)
+        let out = CAMediaTimingFunction(controlPoints: 0.33, 1, 0.68, 1), inOut = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.55, 1)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            landed()
+            guard let self else { completion(); return }
+            if case .dot = seat { self.touchDown(completion) } else {
+                UIView.animate(withDuration: 0.12, animations: { self.alpha = 0 }, completion: { _ in completion() })
+            }
+        }
+        move(back.layer, "opacity", to: 0, over: 0.32, after: 0.08, inOut)
+        for disc in [inner, outer] {
+            move(disc, "transform.scale", to: 1, over: 0.25, out)
+            disc.removeAnimation(forKey: "breath")
+        }
+        let up = CAMediaTimingFunction(controlPoints: 0.35, 0, 0.1, 1)
+        switch seat {
+        case .dot(let place):
+            let end = convert(place, from: nil)
+            move(letters.layer, "opacity", to: 0, over: 0.18, out)
+            //  가로보다 세로가 먼저 움직여 곧은 선이 아니라 살짝 휜 길로 간다.
+            let across = CAMediaTimingFunction(controlPoints: 0.55, 0, 0.1, 1)
+            move(mark, "position.y", to: end.midY, over: Self.flight, up)
+            move(mark, "position.x", to: end.midX, over: Self.flight, across)
+            move(mark, "transform.scale", to: end.width / Self.seatUnits, over: Self.flight, across)
+        case .logo(let place):
+            let end = convert(place, from: nil)
+            for (item, dx, dy) in [(letters.layer, 0, 0), (mark, Self.dotOffset.x, Self.dotOffset.y)] as [(CALayer, CGFloat, CGFloat)] {
+                move(item, "position.x", to: end.midX + dx, over: Self.flight, up)
+                move(item, "position.y", to: end.midY + dy, over: Self.flight, up)
+            }
+        }
+        CATransaction.commit()
+    }
 
+    /// 앉은 뒤 — 후광이 한 번 번지며 사라지고, 그 아래에서 웹의 점이 이어받는다.
+    private func touchDown(_ completion: @escaping () -> Void) {
+        let out = CAMediaTimingFunction(controlPoints: 0.33, 1, 0.68, 1)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock(completion)
-        func travel(_ disc: CAShapeLayer, gathered: CGPath, end: CGPath, alphas: [Float], times: [Double]) {
-            let shown = disc.presentation()
-            let size = CAKeyframeAnimation(keyPath: "path")
-            size.values = [shown?.path ?? disc.path ?? gathered, gathered, end]
-            size.keyTimes = [0, NSNumber(value: split), 1]
-            size.timingFunctions = [inOut, out]
-            let alpha = CAKeyframeAnimation(keyPath: "opacity")
-            alpha.values = [shown?.opacity ?? disc.opacity] + alphas
-            alpha.keyTimes = ([0] + times).map { NSNumber(value: $0) }
-            disc.removeAllAnimations()
-            disc.path = end
-            disc.opacity = alphas.last ?? 0
-            for a in [size, alpha] { a.duration = total; disc.add(a, forKey: a.keyPath) }
-        }
-        let r = Self.dotR
-        travel(dot, gathered: Self.circle(r * 0.88), end: Self.circle(far * 1.1), alphas: [1, 0, 0], times: [split + (1 - split) * 0.3, split + (1 - split) * 0.75, 1])
-        travel(inner, gathered: Self.circle(r * 1.25), end: Self.circle(far * 1.45), alphas: [strength.inner * 1.3, strength.inner * 1.3], times: [split, 1])
-        travel(outer, gathered: Self.circle(r * 1.55), end: Self.circle(far * 1.9), alphas: [strength.outer * 1.2, strength.outer * 1.2], times: [split, 1])
-        let last = wave.presentation()?.path ?? Self.circle(Self.outerR)
-        travel(wave, gathered: last, end: last, alphas: [0, 0], times: [split, 1])
-        hole.path = Self.window(0.01)
-        layer.mask = hole
-        travel(hole, gathered: Self.window(0.01), end: Self.window(far), alphas: [1], times: [1])
+        move(outer, "transform.scale", to: 1.7, over: Self.settle, out)
+        move(inner, "transform.scale", to: 1.35, over: Self.settle, out)
+        move(mark, "opacity", to: 0, over: Self.settle, CAMediaTimingFunction(name: .easeIn))
         CATransaction.commit()
     }
 }
