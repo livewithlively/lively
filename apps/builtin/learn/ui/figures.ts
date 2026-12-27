@@ -1,4 +1,4 @@
-// 사용 가이드의 도식(#4179). 원고의 `{{fig:이름}}` 줄이 여기 그림 하나로 바뀐다.
+// 사용 가이드의 도식(#4179 · #6917 에서 모양을 새로 입혔다). 원고의 `{{fig:이름}}` 줄이 여기 그림 하나로 바뀐다.
 //  흐름을 그린 세 장(loop · runtime · pipeline)은 서비스 소개서(2026-09, 3쪽 · 5쪽)의 도식을 화면 크기에 맞게 다시 그린 것이다.
 //  색은 전부 토큰(guide.css)이라 다크 테마를 따라간다. 글자는 원고와 같은 화면 이름을 쓴다.
 //  ⚠ 도식 라벨은 명사 한두 어절로 적고, 화살표에는 무엇이 넘어가는지를 적는다.
@@ -189,7 +189,25 @@ function figBins(): HTMLElement {
       binStep('x', '삭제됨', 'is-end')));
 }
 
+// ── 8. 세션 상태 점 ──────────────────────────────────────────────────────────
+//  색과 모양은 사이드바의 세션 줄과 같다(40-v2.css 의 .v2-dot). 클래식 화면에는 그 스타일이 없어 가이드가 같은 값으로 따로 그린다.
+function dotRow(kind: string, name: string, mean: string): HTMLElement {
+  return el('div', { class: 'gd-dots-row' },
+    el('span', { class: 'gd-dots-mark' }, el('i', { class: 'gd-dot is-' + kind, 'aria-hidden': 'true' })),
+    el('b', { text: name }),
+    el('span', { text: mean }));
+}
+function figDots(): HTMLElement {
+  return figure('dots', '사이드바의 세션 이름 앞에 서는 점입니다.',
+    el('div', { class: 'gd-dots' },
+      dotRow('wait', '확인 필요', '내 승인이나 선택을 기다립니다.'),
+      dotRow('busy', '작업 중', 'AI가 지금 일하고 있습니다.'),
+      dotRow('done', '작업 완료', '시킨 일이 끝났고 아직 열어 보지 않았습니다.'),
+      dotRow('err', '오류', '일이 중간에 멈췄습니다. 세션을 열어 까닭을 확인합니다.')));
+}
+
 const FIGS: Record<string, () => HTMLElement> = {
+  dots: figDots,
   loop: figLoop,
   layout: figLayout,
   entities: figEntities,

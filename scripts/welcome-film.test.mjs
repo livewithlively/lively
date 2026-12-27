@@ -29,10 +29,10 @@ const t = (name, fn) => {
 };
 
 // ── 정적 ──
-const FILM_FILES = [["welcome-film", 12], ["welcome-guide", 20], ["welcome-intro", 12]];   // [이름, 상한 MB] — 동작원리 영상은 길이가 두 배라 상한도 넉넉히
+const FILM_FILES = [["welcome-film", 12], ["welcome-guide", 12], ["welcome-intro", 12]];   // [이름, 상한 MB]
 for (const [name, capMB] of FILM_FILES) t(`S1 자산 ${name} — mp4 · 포스터가 있고, 영상은 moov 가 mdat 앞(받는 대로 재생) · ${capMB}MB 아래`, () => {
   const mp4 = path.join(ROOT, `public/media/${name}.mp4`), poster = path.join(ROOT, `public/media/${name}-poster.jpg`);
-  assert.ok(existsSync(mp4), `public/media/${name}.mp4 가 없다 — node scripts/welcome-film/render.mjs`);
+  assert.ok(existsSync(mp4), `public/media/${name}.mp4 가 없다 — node scripts/guide-shots/film.mjs intro tour guide`);
   assert.ok(existsSync(poster), "포스터가 없다");
   const size = statSync(mp4).size;
   assert.ok(size > 200_000, `영상이 너무 작다(${size}바이트) — 굽다 만 파일`);
@@ -44,8 +44,11 @@ for (const [name, capMB] of FILM_FILES) t(`S1 자산 ${name} — mp4 · 포스�
   assert.equal(readFileSync(poster).subarray(0, 2).toString("hex"), "ffd8", "포스터가 JPEG 가 아니다");
 });
 t("S2 다시 보는 문 셋 · 프리뷰의 영상 타입 · 원본 도구", () => {
-  const guide = read("apps/builtin/learn/ui/app.ts");
-  assert.match(guide, /films\.list\.map\(\(f\) =>\s*el\('button', \{ class: 'gd-film'[^\n]*onclick: \(\) => films\.open\(f\)/, "★ 사용 가이드 첫 화면이 영상마다 문을 세우지 않는다");
+  //  #6917 가이드를 다시 지으며 문이 parts.ts(filmCard)와 home.ts(영상으로 보기)로 옮겨 갔다. 눌러서 여는 동작은 guide-docs.test.mjs 의 G0 이 실제로 눌러 본다.
+  assert.match(read("apps/builtin/learn/ui/parts.ts"), /el\('button', \{ class: 'gd-film[^\n]*onclick: \(\) => films\?\.open\(f\)/, "★ 사용 가이드의 영상 문이 영상 창을 열지 않는다");
+  const home = read("apps/builtin/learn/ui/home.ts");
+  assert.match(home, /const filmList = \[intro, tour, guide\]/, "★ 사용 가이드 첫 화면이 영상 셋을 늘어놓지 않는다");
+  assert.match(home, /filmList\.map\(\(f\) => filmCard\(env, f\)\)/, "★ 사용 가이드 첫 화면이 영상마다 문을 세우지 않는다");
   assert.match(read("src/preview/routes.ts"), /"\.mp4": "video\/mp4"/, "프리뷰가 mp4 를 영상 타입으로 주지 않는다 — 미리 보기에서 영상이 안 뜬다");
   const wf = read("web/v2/welcome-film.ts");
   assert.match(wf, /src: 'media\/welcome-film\.mp4'/, "영상 주소가 문서 기준 상대경로가 아니다 — 프리뷰(/preview/<id>/ui/)에서 깨진다");
@@ -56,7 +59,9 @@ t("S2 다시 보는 문 셋 · 프리뷰의 영상 타입 · 원본 도구", () 
   assert.match(wf, /label: '라이블리 둘러보기'/, "둘러보기 영상 제목");
   assert.match(wf, /FILMS: readonly FilmSpec\[\] = \[INTRO_FILM, WELCOME_FILM, GUIDE_FILM\]/, "첫 화면에 늘어놓는 영상이 셋(개념 → 화면 → 원리)이 아니다");
   assert.ok(!/from '\.\/(apps|rail|shell-prefs|side)\.js'/.test(wf), "재생기가 셸을 문다 — 사용 가이드(클래식 번들)가 셸 전부를 끌고 온다");
-  for (const f of ["film.html", "film.css", "film.js", "engine.js", "render.mjs", "gen-assets.mjs", "tour.html", "tour.js", "gen-tour.mjs", "guide.html", "guide.js", "guide.css", "gen-guide.mjs", "gen-common.mjs", "intro.html", "intro.css", "intro.js", "gen-intro.mjs", "share.css"]) assert.ok(existsSync(path.join(ROOT, "scripts/welcome-film", f)), `원본 도구가 없다: ${f}`);
+  //  #6917 영상은 실제 화면을 예시 데이터로 띄워 찍는다(scripts/guide-shots). 옛 모션 그래픽 도구(scripts/welcome-film)는 걷었다.
+  for (const f of ["film.mjs", "stage.html", "mock-gateway.mjs", "world.mjs", "shapes.mjs", "lib.mjs", "README.md", "scenes/intro.mjs", "scenes/tour.mjs", "scenes/guide.mjs", "fixtures/00-shell.mjs"]) assert.ok(existsSync(path.join(ROOT, "scripts/guide-shots", f)), `원본 도구가 없다: ${f}`);
+  for (const [scene, file] of [["intro", "welcome-intro"], ["tour", "welcome-film"], ["guide", "welcome-guide"]]) assert.match(read(`scripts/guide-shots/scenes/${scene}.mjs`), new RegExp(`file: '${file}', posterFile: '${file}-poster', dest: 'public/media'`), `★ 장면 ${scene} 이 ${file}.mp4 로 굽지 않는다`);
 });
 
 // ── 런타임 ──
