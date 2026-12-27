@@ -2,7 +2,7 @@
 //
 //  «앱을 실행하면 세션 오른쪽에 붙고, X 로 떼면 다시 세션만 남는다.» 곁칸이 곧 세션 오른쪽이다. 그래서 앱은 따로 칸을 만들지
 //   않고 곁칸에 **앱 이름의 탭**으로 선다:
-//   · 붙이면 그 탭이 생겨 켜진다(곁칸이 접혀 있으면 펴고, 폰이면 서랍을 연다) · 탭의 × = 이 세션에서 떼기
+//   · 붙이면 그 탭이 생겨 켜진다(곁칸이 접혀 있으면 펴고, 폰이면 서랍을 연다) · 탭의 × = 이 세션에서 빼기
 //   · 세션을 바꾸면 그 세션에 붙은 앱으로 바뀐다 — 붙은 게 없으면 탭이 없다.
 //  ⚠ 이 탭은 **배치에 저장하지 않는다**(panes.ts DERIVED_TABS). 곁칸 배치는 프로젝트 한 벌을 그 프로젝트의 세션들이 같이
 //   쓰는데, 붙은 앱은 세션 것이다 — 저장하면 앱이 안 붙은 세션을 열 때 빈 탭이 한 번 떴다 사라진다.
@@ -17,6 +17,7 @@ import { mountAppUiFrame, type AppUiFrame, openAppBig } from './app-ui.js';
 import { ensureAppGrant } from './app-session.js';
 import { onAppEvent, type LiveAppEvent } from './live-sync.js';
 import { ctxMenu, pnIcon } from './panes-kit.js';
+import { touchOnly } from '../lib/touch-only.js';
 import { PANE_ACT_KEY, paneSyncTouch } from './pane-sync.js';   // #6256 켠 탭 기억의 정본은 서버
 import type { Part, PartCtx } from './panes-parts.js';
 import { openVersionsMenu, revertToOrigin, revertToPrevious } from './app-versions.js';
@@ -309,14 +310,12 @@ export function sessAppPart(ctx: PartCtx): Part {
     const frame = mounted && mounted.appId === cur.app_id ? mounted.frame : null;
     //  표시 설정은 앱이 **받겠다고 구독**했을 때만(SDK lively.ui.onPrefsOpen → ui/subscribe {topic:'prefs-open'}). 안 했으면 보내 봐야 받을 곳이 없다.
     const hasPrefs = !!frame && frame.subscribed('prefs-open');
-    const rows = sessAppMenuRows({ title: cur.title, hasPrefs, overridesBuiltin: !!cur.overrides_builtin, versionNo: cur.version_no ?? null }, {
+    const rows = sessAppMenuRows({ title: cur.title, hasPrefs, overridesBuiltin: !!cur.overrides_builtin, versionNo: cur.version_no ?? null, inPlace: touchOnly() }, {
       edit: () => { composeDraft(s, draftTextFor(cur.title)); toast('세션 입력칸에 적어 두었습니다. 어떻게 고칠지 이어서 적고 보내세요.'); },
       prefs: () => { frame?.notify('ui/notifications/prefs-open', {}); },
       versions: () => { void openVersionsMenu(x, y, { id: cur.app_id, title: cur.title }, afterRevert); },
       original: () => { void revertToOrigin(cur.app_id, cur.title).then((v) => { if (v != null) afterRevert(v); }); },
       big: () => { openAppBig(cur.app_id, { title: cur.title, sessionId: s, page: cur.pages[0]?.key }); },   // 새 탭에서 화면 가득(폰은 그 자리에서)
-      //  #4482 맨 앱 주소를 새 탭으로 — 감싸는 라이블리 화면이 없어 세션 기능(chat.send · ui.*)은 빠지고, 표 · 설정 · 앱 폴더는 /_lively/* 로 돈다.
-      ...(frame?.addressUrl() ? { tab: () => { const u = frame.addressUrl(); if (u) window.open(u, '_blank', 'noopener'); } } : {}),
       detach: () => { void detachAppFromSession(s, cur.app_id).then((ok) => { if (ok) toast(`「${cur.title}」을(를) 이 세션에서 뺐습니다. 앱의 데이터는 그대로 남습니다.`); }); },
     });
     //  앱이 연 메뉴면 앱의 항목이 맨 위에 선다 — 고르면 그 id 를 앱에 돌려주고(일은 앱이 한다), 그 밖은 null.
@@ -330,7 +329,7 @@ export function sessAppPart(ctx: PartCtx): Part {
   function paintHead(cur: AttachedApp | null): void {
     head.hidden = !cur || headless;
     if (!cur) { head.replaceChildren(); return; }
-    const more = el('button', { class: 'pn-sessapp-more', type: 'button', title: '이 앱 메뉴(고치기 · 버전 이력 · 크게 보기)', 'aria-label': `「${cur.title}」 메뉴`,
+    const more = el('button', { class: 'pn-sessapp-more', type: 'button', title: '앱 메뉴', 'aria-label': `「${cur.title}」 메뉴`,
       onclick: (e: MouseEvent) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); openMenu(cur, r.right, r.bottom + 4); } }, pnIcon('more', 'pn-i sm'));
     head.replaceChildren(
       faceIcon(cur, 'pn-i sm'),

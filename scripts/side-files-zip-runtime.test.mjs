@@ -4,7 +4,7 @@
 // 엣지 표(사양 U):
 //  U1  폴더 우클릭            → «폴더 내려받기 (zip)» → GET …/zip?path=docs&tz=<분> → <a download="docs.zip"> 한 번
 //  U2  파일 하나 우클릭        → zip 행 없음(종전 «내려받기»만)
-//  U3  둘 고르고 우클릭        → «2개 zip 으로 내려받기» → path 둘 · «내려받기»(파일마다)도 남는다
+//  U3  둘 고르고 우클릭        → «2개 내려받기 (zip)» → path 둘 · 파일마다 받는 줄은 없다(#6565)
 //  U4  빈 자리 우클릭(맨 위)   → «자료 전체 내려받기 (zip)» → path= (빈 값 = 전체)
 //  U4b 빈 자리 우클릭(하위)    → «이 폴더 전체 내려받기 (zip)» → path=docs
 //  U5  서버 413               → 토스트에 서버 문장 · 저장(a 클릭) 0
@@ -134,7 +134,7 @@ async function PAGE_MAIN() {
     ctxOn(item("notes.txt")); await sleep(80);
     R.u3labels = menuLabels();
     const z0 = zips().length, s0 = saved.length;
-    R.u3picked = pick(/^2개 zip 으로 내려받기$/);
+    R.u3picked = pick(/^2개 내려받기 \(zip\)$/);
     await waitFor(() => saved.length > s0);
     R.u3 = { zips: zips().slice(z0), saved: saved.slice(s0) };
 
@@ -216,7 +216,7 @@ check(R.u1labels?.includes("폴더 내려받기 (zip)") && !R.u1labels.includes(
 check(R.u1?.zips.length === 1 && /^GET \/api\/ui\/v6\/projects\/7\/zip\?path=docs&tz=-?\d+$/.test(R.u1.zips[0]), "U1 → GET …/zip?path=docs&tz=…", J(R.u1));
 check(R.u1?.saved.length === 1 && R.u1.saved[0].name === "docs.zip" && R.u1.saved[0].blob, "U1 → <a download=\"docs.zip\"> (blob)", J(R.u1?.saved));
 check(Array.isArray(R.u2labels) && R.u2labels.includes("내려받기") && !R.u2labels.some((s) => /zip/.test(s)), "U2 파일 하나 — zip 행 없음 · 종전 «내려받기»", J(R.u2labels));
-check(R.u3labels?.includes("2개 zip 으로 내려받기") && R.u3labels.includes("내려받기"), "U3 둘 — «2개 zip 으로 내려받기» + 파일마다 «내려받기»", J(R.u3labels));
+check(R.u3labels?.includes("2개 내려받기 (zip)") && !R.u3labels.includes("내려받기"), "U3 둘 — «2개 내려받기 (zip)» 하나", J(R.u3labels));
 check(R.u3?.zips.length === 1 && /path=readme\.md/.test(R.u3.zips[0]) && /path=notes\.txt/.test(R.u3.zips[0]) && tzRe.test(R.u3.zips[0]), "U3 → path 둘", J(R.u3));
 check(R.u4labels?.includes("자료 전체 내려받기 (zip)"), "U4 빈 자리(맨 위) — «자료 전체 내려받기 (zip)»", J(R.u4labels));
 check(R.u4?.zips.length === 1 && /\/zip\?path=&tz=/.test(R.u4.zips[0]) && R.u4.saved.length === 1, "U4 → path= (전체)", J(R.u4));

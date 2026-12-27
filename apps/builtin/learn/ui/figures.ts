@@ -183,7 +183,7 @@ function figBins(): HTMLElement {
       binStep('home', '홈 목록'),
       binLink('목록에서 치우기', '홈 목록으로'),
       binStep('archive', '지난 세션'),
-      binLink('휴지통으로 보내기', '되돌리기'),
+      binLink('휴지통으로', '되돌리기'),
       binStep('trash', '휴지통'),
       binLink('완전 삭제', ''),
       binStep('x', '삭제됨', 'is-end')));

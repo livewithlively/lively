@@ -17,8 +17,9 @@
 //   (description_base)을 함께 보내고, 서버가 그 뒤에 붙은 꼬리를 살려 합친다. 꼬리가 아닌 곳이 바뀌었으면 409 — 덮지 않고 묻는다.
 import { api, el, renderMarkdown, replaceKids, toast } from '../core.js';
 import { lsGet, lsSet, pnIcon, seedSessName } from './panes-kit.js';
-import { bindCtx, requestOpenRoute } from './ctx-registry.js';
+import { bindCtx, copyLinkRow, requestOpenRoute, windowRow } from './ctx-registry.js';
 import { copyText, showCtxMenu, type CtxRow } from './ctx-menu.js';
+import { confirmDialog } from '../ui-primitives.js';
 import { spawnSession } from './quick-session.js';
 import { pickRunNode } from './node-pick.js';
 import { runPrefs } from './run-prefs.js';
@@ -510,10 +511,10 @@ export function tasksPart(ctx: PartCtx): Part {
   /** 이 세션의 입력칸에 태스크 이름·본문을 넣는다(보내지 않는다). 세션 화면이 안 떠 있으면 복사로 물러난다. */
   function putPrompt(t: any): void {
     const text = taskPromptText(t);
-    if (putIntoSession(myIds(), text)) { toast('입력칸에 적어 두었습니다. 읽어 보고 보내세요.'); return; }
+    if (putIntoSession(myIds(), text)) { toast('입력칸에 추가했습니다. 읽어 보고 보내세요.'); return; }
     void copyText(text).then((ok) => toast(ok ? '세션 입력칸을 찾지 못해 복사했습니다. 붙여 넣으세요.' : '추가하지 못했습니다.', !ok));
   }
-  /** [이 세션에 넣기] — 이 세션의 다음 번호로 붙이고, 이름·본문을 입력칸에 넣는다. */
+  /** [이 세션에 추가] — 이 세션의 다음 번호로 붙이고, 이름·본문을 입력칸에 넣는다. */
   async function takeIntoThis(t: any): Promise<void> {
     const tid = Number(t.id);
     const ids = myOrder();
@@ -534,25 +535,58 @@ export function tasksPart(ctx: PartCtx): Part {
     //  data-card-keep — 세션이 카드로 떠 있어도 이 누름으로 카드를 접지 않는다(넣은 글이 접힌 카드 속에 숨는다, side-card.ts).
     if (kind === 'take') return el('button', { class: 'pn-tk-chip pj-act take', type: 'button', 'data-card-keep': '',
       title: '이 세션의 다음 번호로 추가하고, 태스크 이름과 본문을 입력칸에 적습니다. 보내지는 않습니다',
-      onclick: (e: Event) => { e.stopPropagation(); void takeIntoThis(t); } }, pnIcon('insert', 'pn-i sm'), el('span', { text: '이 세션에 넣기' }));
+      onclick: (e: Event) => { e.stopPropagation(); void takeIntoThis(t); } }, pnIcon('insert', 'pn-i sm'), el('span', { text: '이 세션에 추가' }));
     if (kind === 'put') return el('button', { class: 'pn-tk-chip pj-act put', type: 'button', 'data-card-keep': '',
       title: '태스크 이름과 본문을 지금 세션의 입력칸에 적습니다. 보내지는 않습니다',
-      onclick: (e: Event) => { e.stopPropagation(); putPrompt(t); } }, pnIcon('insert', 'pn-i sm'), el('span', { text: '본문 넣기' }));
+      onclick: (e: Event) => { e.stopPropagation(); putPrompt(t); } }, pnIcon('insert', 'pn-i sm'), el('span', { text: '입력칸에 추가' }));
     if (kind === 'picked') return el('button', { class: 'pn-tk-chip pj-act picked', type: 'button',
-      title: '골랐습니다. 누르면 뺍니다. 순서는 입력칸의 번호로 바꿉니다',
-      onclick: (e: Event) => { e.stopPropagation(); toggleTaskPick(picksRoot(), tid); } }, pnIcon('check', 'pn-i sm'), el('span', { text: `담김 ${extra?.n || ''}`.trim() }));
+      title: '새 세션에서 뺍니다. 순서는 입력칸의 번호로 바꿉니다',
+      onclick: (e: Event) => { e.stopPropagation(); toggleTaskPick(picksRoot(), tid); } }, pnIcon('check', 'pn-i sm'), el('span', { text: `추가함 ${extra?.n || ''}`.trim() }));
     return el('button', { class: 'pn-tk-chip pj-act take', type: 'button',
-      title: '새 세션이 맡을 태스크로 고릅니다. 입력칸에 번호로 표시되고, 여러 개를 고르면 그 순서대로 진행합니다',
-      onclick: (e: Event) => { e.stopPropagation(); toggleTaskPick(picksRoot(), tid); } }, pnIcon('plus', 'pn-i sm'), el('span', { text: '담기' }));
+      title: '새 세션이 맡을 태스크로 추가합니다. 입력칸에 번호로 표시되고, 여러 개를 추가하면 그 순서대로 진행합니다',
+      onclick: (e: Event) => { e.stopPropagation(); toggleTaskPick(picksRoot(), tid); } }, pnIcon('plus', 'pn-i sm'), el('span', { text: '새 세션에 추가' }));
   }
 
   const moreBtn = (rows: () => CtxRow[], title: string): HTMLElement => el('button', {
     class: 'pj-ib', type: 'button', title: '더 보기', 'aria-label': '더 보기',
     onclick: (e: Event) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); showCtxMenu(r.left, r.bottom + 4, rows(), { title }); },
   }, pnIcon('more', 'pn-i sm'));
-  const copyName = (t: any): CtxRow => ({ label: '이름 복사', icon: 'copy', run: () => void copyText(String(t.name || '')).then((ok) => { if (ok) toast('복사했습니다'); }) });
   const copyTaskBody = (t: any): void => { void copyText(taskPromptText(t)).then((ok) => { if (ok) toast('태스크 이름과 본문을 복사했습니다.'); }); };
-  const boardRow: CtxRow = { label: '보드에서 보기', icon: 'board', run: () => requestOpenRoute('#/projects2/p/' + ctx.id) };
+
+  // ── 태스크의 메뉴(#6565) — 이 칸의 세 줄(이 세션 · 외부 · 새 세션 자리)이 ⋯ 와 우클릭에서 같은 행을 쓴다 ──
+  const SEP: CtxRow = { sep: true, label: '' };
+  const taskHref = (t: any): string => '#/projects2/t/' + Number(t.id);
+  const openRows = (t: any): CtxRow[] => [{ label: '상세 열기', icon: 'open', run: () => requestOpenRoute(taskHref(t)) }, ...windowRow(taskHref(t))];
+  const editRows = (t: any): CtxRow[] => {
+    const now = nativeOf(t);
+    return [
+      { label: '제목과 본문 고치기', icon: 'pencil', run: () => startEdit(t, 'title') },
+      { label: '상태', icon: 'check', hint: statusText(t), sub: PJV_STATUS_ORDER.map((key: string): CtxRow => ({
+        label: (PJV_TASK_STATUS as any)[key].label, checked: key === now, run: () => { if (key !== now) setStatus(t, key as any); } })) },
+    ];
+  };
+  const copyRows = (t: any): CtxRow[] => [{ label: '본문 복사', icon: 'copy', run: () => copyTaskBody(t) }, copyLinkRow(taskHref(t))];
+  /** 순서 바꾸기 — 움직일 수 있는 쪽만. 태스크가 하나면 행이 없다. */
+  const orderRows = (ids: number[], i: number, n: number): CtxRow[] => {
+    const to = (label: string, icon: string, j: number): CtxRow => ({ label, icon, run: () => void putOrder(moveInOrder(ids, i, j)) });
+    const sub = [...(i > 0 ? [to('위로', 'up', i - 1)] : []), ...(i < n - 1 ? [to('아래로', 'chevD', i + 1)] : []), ...(i > 1 ? [to('맨 위로', 'up', 0)] : [])];
+    return sub.length ? [{ label: '순서 바꾸기', icon: 'rows', sub }] : [];
+  };
+  //  보드의 태스크 삭제(projects/detail-task-actions.ts pjvDeleteTask)와 같은 물음 — 무엇이 되살아나고 무엇이 안 되살아나는지 말한다(#3778).
+  async function deleteTask(t: any): Promise<void> {
+    const subs = Array.isArray(t.subtasks) ? t.subtasks.length : 0;
+    if (!await confirmDialog({
+      title: `「${String(t.name || '이 태스크')}」 태스크를 삭제할까요?`, danger: true, confirmText: '삭제',
+      message: '체크리스트, 댓글, 시간 기록, 태그, 연결이 함께 지워지고 되살릴 수 없습니다.' + (subs ? ` 하위 태스크 ${subs}개도 함께 삭제됩니다.` : ''),
+      lines: ['이름과 본문은 휴지통의 [프로젝트] 탭에서 되살릴 수 있습니다.'],
+    })) return;
+    try {
+      await api('/api/ui/v6/tasks/' + Number(t.id) + '/delete', { method: 'POST', body: JSON.stringify({}) });
+      toast('태스크를 삭제했습니다. 이름과 본문은 휴지통에서 되살릴 수 있습니다.');
+      changed();
+    } catch (e: any) { toast('태스크를 삭제하지 못했습니다. ' + (e?.message || e), true); }
+  }
+  const deleteRow = (t: any): CtxRow => ({ label: '삭제', icon: 'trash', danger: true, run: () => void deleteTask(t) });
 
   // ── 고치기 — 제목·본문을 한 칸에서(원준 2026-11-17 «이미 써서 엔터 쳐 둔 태스크도 제목·본문 둘 다 고칠 수 있어야») ──────────
   //  새 태스크 칸과 같은 모양. Enter(제목)·⌘/Ctrl+Enter(본문)·[저장] = 저장 · Esc·[취소] = 버리기 · 칸 밖을 누르면 고친 것을 저장하고 닫는다.
@@ -674,7 +708,7 @@ export function tasksPart(ctx: PartCtx): Part {
       ...subs.map((s) => el('div', { class: 'pn-tk-row sub' + (isDone(s) ? ' done' : '') }, glyph(s), el('span', { class: 'pn-tk-sub-n ell', title: s.name, text: s.name || '이름 없는 할 일' })))) : null;
     const acts = editTask === tid ? null : el('div', { class: 'pj-dacts' },
       primary,
-      el('button', { class: 'btn-text pj-dact', type: 'button', title: '제목·본문 고치기', onclick: () => startEdit(t, 'title') }, pnIcon('pencil', 'pn-i sm'), el('span', { text: '고치기' })),
+      el('button', { class: 'btn-text pj-dact', type: 'button', title: '제목과 본문 고치기', onclick: () => startEdit(t, 'title') }, pnIcon('pencil', 'pn-i sm'), el('span', { text: '고치기' })),
       el('button', { class: 'btn-text pj-dact', type: 'button', onclick: () => copyTaskBody(t) }, pnIcon('copy', 'pn-i sm'), el('span', { text: '본문 복사' })),
       el('span', { class: 'grow' }),
       el('button', { class: 'btn-text pj-dact', type: 'button', title: '체크리스트·댓글·연결은 보드에서 봅니다', onclick: () => requestOpenRoute('#/projects2/p/' + ctx.id) }, pnIcon('board', 'pn-i sm'), el('span', { text: '보드' })));
@@ -693,7 +727,7 @@ export function tasksPart(ctx: PartCtx): Part {
 
   // ── 줄 모양(2안, 원준 2026-09-27 «목록이 두 줄이라 답답하다» → 3안 중 2안) ──────────────────────────────
   //  첫 줄은 **이름만**(오른쪽 알약 단추를 빼서 폭을 다 쓴다 → 한 줄에 든다). 둘째 줄 왼쪽에 세션·상태·#번호, 오른쪽 끝에
-  //  동작을 **파란 글자**로(«세션으로 →» · «이 세션에 넣기 +» · «입력칸에 넣기»). ⋯ 는 마우스를 올린 줄에만.
+  //  동작을 **파란 글자**로(«세션으로 →» · «이 세션에 추가» · «입력칸에 추가»). ⋯ 는 마우스를 올린 줄에만.
   const textAct = (text: string, title: string, run: () => void, strong?: boolean): HTMLElement =>
     el('button', { class: 'pp-act' + (strong ? ' on' : ''), type: 'button', title, onclick: (e: Event) => { e.stopPropagation(); run(); } }, el('span', { text }));
   const l1 = (t: any, open: boolean, more: HTMLElement): HTMLElement => {
@@ -719,34 +753,29 @@ export function tasksPart(ctx: PartCtx): Part {
     const ids = myOrder();
     const firstOpen = ids.map(byId).find((x) => x && !isDone(x));
     const now = !!firstOpen && Number(firstOpen.id) === tid;
-    const more = moreBtn(() => [
-      { label: '위로', icon: 'up', off: i === 0, run: () => void putOrder(moveInOrder(ids, i, i - 1)) },
-      { label: '아래로', icon: 'chevD', off: i >= n - 1, run: () => void putOrder(moveInOrder(ids, i, i + 1)) },
-      { label: '1번으로', icon: 'up', off: i === 0, run: () => void putOrder(moveInOrder(ids, i, 0)) },
-      { sep: true, label: '' },
-      { label: '입력칸에 넣기', icon: 'insert', hint: '보내지 않음', run: () => putPrompt(t) },
-      { label: '고치기', icon: 'pencil', hint: '제목·본문', run: () => startEdit(t, 'title') },
-      { label: '본문 복사', icon: 'copy', run: () => copyTaskBody(t) },
-      boardRow,
-      copyName(t),
-      { sep: true, label: '' },
-      { label: '이 세션에서 빼기', icon: 'x', danger: true, run: () => void putOrder(ids.filter((x) => x !== tid), '이 세션에서 뺐습니다. 태스크는 그대로 있습니다.') },
-    ], String(t.name || '태스크'));
+    const rows = (): CtxRow[] => [
+      ...openRows(t), SEP,
+      { label: '입력칸에 추가', icon: 'insert', run: () => putPrompt(t) },
+      { label: '새 세션 열기', icon: 'sessNew', run: () => void openTaskSession(t, row) }, SEP,
+      ...editRows(t), ...orderRows(ids, i, n), ...copyRows(t), SEP,
+      { label: '이 세션에서 빼기', icon: 'x', run: () => void putOrder(ids.filter((x) => x !== tid), '이 세션에서 뺐습니다. 태스크는 그대로 있습니다.') }, SEP,
+      deleteRow(t),
+    ];
+    const more = moreBtn(rows, String(t.name || '태스크'));
     const row = el('div', { class: 'pp-row pj-ts' + (now ? ' now' : '') + (isDone(t) ? ' done' : '') + (open ? ' open' : ''), draggable: 'true', 'data-i': String(i) },
-      el('span', { class: 'pp-num', text: String(i + 1), title: '끌어서 순서 바꾸기 · ⋯ 에서 위로·아래로' }),
+      el('span', { class: 'pp-num', text: String(i + 1), title: '끌어서 순서를 바꿉니다. ⋯ 메뉴에서도 바꿀 수 있습니다' }),
       el('div', { class: 'pp-main' }, l1(t, open, more),
         el('div', { class: 'pp-meta' },
           el('span', { class: now ? 'pp-now' : 'pp-mute', text: now ? '지금 하는 일' : isDone(t) ? '끝냄' : '다음 차례' }),
           el('span', { class: 'pp-id', text: '#' + tid }), el('span', { class: 'grow' }),
-          textAct('입력칸에 넣기', '태스크 이름과 본문을 지금 세션의 입력칸에 적습니다. 보내지는 않습니다', () => putPrompt(t)))));
+          textAct('입력칸에 추가', '태스크 이름과 본문을 지금 세션의 입력칸에 적습니다. 보내지는 않습니다', () => putPrompt(t)))));
     row.addEventListener('dragstart', (e: DragEvent) => {
       dragFrom = i; row.classList.add('pj-lift');
       e.dataTransfer?.setData(TASK_DRAG_TYPE, String(tid));
       if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
     });
     row.addEventListener('dragend', () => { dragFrom = -1; row.classList.remove('pj-lift'); insline.remove(); });
-    bindCtx(row, () => ({ title: String(t.name || '태스크'), sub: `이 세션 ${i + 1}번 · ${statusText(t)}`,
-      rows: [{ label: '입력칸에 넣기', icon: 'insert', run: () => putPrompt(t) }, { label: '본문 복사', icon: 'copy', run: () => copyTaskBody(t) }, boardRow, copyName(t)] }));
+    bindCtx(row, () => ({ title: String(t.name || '태스크'), sub: `이 세션 ${i + 1}번 · ${statusText(t)}`, rows: rows() }));
     return open ? [row, detailOf(t, actChip('put', t))] : [row];
   }
 
@@ -823,21 +852,19 @@ export function tasksPart(ctx: PartCtx): Part {
     const o = otherSessOf(t);
     let act: HTMLElement;
     if (opening === tid) act = el('span', { class: 'pp-act', text: '여는 중…' });
-    else if (mode === 'new' && pickN) act = textAct(`✓ 담김 ${pickN}`, '골랐습니다. 누르면 뺍니다. 순서는 입력칸의 번호로 바꿉니다', () => toggleTaskPick(picksRoot(), tid), true);
+    else if (mode === 'new' && pickN) act = textAct(`추가함 ${pickN}`, '새 세션에서 뺍니다. 순서는 입력칸의 번호로 바꿉니다', () => toggleTaskPick(picksRoot(), tid), true);
     else if (o) act = textAct('세션으로', `이 태스크를 맡은 세션 ${josa(`"${o.s.label}"`, '으로')} 갑니다. ${o.s.stateLabel}`, () => goSession(o.s.id));
-    else if (mode === 'new') act = textAct('담기 +', '새 세션이 맡을 태스크로 고릅니다. 입력칸에 번호로 표시되고, 여러 개를 고르면 그 순서대로 진행합니다', () => toggleTaskPick(picksRoot(), tid));
-    else act = textAct('이 세션에 넣기 +', '이 세션의 다음 번호로 추가하고, 태스크 이름과 본문을 입력칸에 적습니다. 보내지는 않습니다', () => void takeIntoThis(t));
+    else if (mode === 'new') act = textAct('새 세션에 추가', '새 세션이 맡을 태스크로 추가합니다. 입력칸에 번호로 표시되고, 여러 개를 추가하면 그 순서대로 진행합니다', () => toggleTaskPick(picksRoot(), tid));
+    else act = textAct('이 세션에 추가', '이 세션의 다음 번호로 추가하고, 태스크 이름과 본문을 입력칸에 적습니다. 보내지는 않습니다', () => void takeIntoThis(t));
     const rows = (): CtxRow[] => [
-      ...(o ? [{ label: '맡은 세션으로 가기', icon: 'chat', run: () => goSession(o.s.id) }] : []),
-      ...(mode === 'new'
-        ? [{ label: pickN ? '담은 것에서 빼기' : '새 세션에 담기', icon: pickN ? 'x' : 'plus', run: () => toggleTaskPick(picksRoot(), tid) }]
-        : [{ label: '이 세션에 넣기', icon: 'insert', hint: '다음 번호로', run: () => void takeIntoThis(t) }]),
-      { label: refsOf(t).length ? '새 세션으로 이어 하기' : '새 세션 열기', icon: 'plus', run: () => void openTaskSession(t, row) },
-      { sep: true, label: '' },
-      { label: '고치기', icon: 'pencil', hint: '제목·본문', run: () => startEdit(t, 'title') },
-      { label: '본문 복사', icon: 'copy', run: () => copyTaskBody(t) },
-      boardRow,
-      copyName(t),
+      ...openRows(t), SEP,
+      ...(o ? [{ label: '맡은 세션 열기', icon: 'term', run: () => goSession(o.s.id) }] : []),
+      mode === 'new'
+        ? { label: pickN ? '새 세션에서 빼기' : '새 세션에 추가', icon: pickN ? 'x' : 'plus', run: () => toggleTaskPick(picksRoot(), tid) }
+        : { label: '이 세션에 추가', icon: 'insert', run: () => void takeIntoThis(t) },
+      { label: '새 세션 열기', icon: 'sessNew', run: () => void openTaskSession(t, row) }, SEP,
+      ...editRows(t), ...copyRows(t), SEP,
+      deleteRow(t),
     ];
     const isFresh = flashId === tid;
     if (isFresh) flashed = true;

@@ -10,7 +10,9 @@
 //  편집 · 크게는 종전 문서 화면(#/k/<name>)으로 간다 — 문서 화면이 곧 에디터다(#764).
 import { absTime, api, el, hasScope, personDisplayName, personFace, relTime, renderMarkdown, replaceKids, state, sv } from '../core.js';
 import { icon } from './icons.js';
-import { showCtxMenu, type CtxRow } from './ctx-menu.js';
+import { showCtxMenu, showRowMenu, type CtxRow } from './ctx-menu.js';
+import { bindCtx } from './ctx-registry.js';
+import { wikiDocMenu } from '../wiki-doc-menu.js';   // #6565 — 문서 메뉴 한 벌(클래식 목록 · 문서 화면과 같은 것)
 import { openInAside } from './aside-slot.js';
 import { embedUrl } from './apps.js';
 import { WIKI_GROUP_BYS, WIKI_TYPE_LABEL, groupWikiDocs, peekBody, pickNewDocs, pinGuest, visibleDocs, weekNewCount, wikiScopeOf,
@@ -185,14 +187,17 @@ function paint(host: HTMLElement, route: string): void {
       icon('plus', 'v2-sa-ic'), el('span', { text: '새 문서' })));
 
   // ── 「새로 들어온 지식」 카드 ──
+  const menuOf = (d: WkDoc) => wikiDocMenu(d, { peek: ui.peek === d.name ? null : () => openPeek(d.name), pin: () => pinDoc(d, ui, repaint),
+    after: () => { fetchList(host, sc, ui); repaint(); }, deleted: () => { if (ui.peek === d.name) ui.peek = ''; fetchList(host, sc, ui); repaint(); } });
+  const withMenu = (d: WkDoc, node: HTMLElement): HTMLElement => { bindCtx(node, () => menuOf(d)); return node; };
   const cards = pickNewDocs(rows, 4);
   const newSec = cards.length ? el('section', { class: 'v2-sa-now', 'aria-label': '새로 들어온 지식' },
     el('div', { class: 'v2-sa-now-h' }, el('b', { text: '새로 들어온 지식' }), week ? el('span', { class: 'c', text: `이번 주 ${fmt(week)}` }) : null),
-    el('div', { class: 'v2-sa-cards' }, ...cards.map((d) => el('button', { class: 'v2-sa-card v2-wk-card' + (ui.peek === d.name ? ' on' : ''), type: 'button', 'data-doc': d.name,
+    el('div', { class: 'v2-sa-cards' }, ...cards.map((d) => withMenu(d, el('button', { class: 'v2-sa-card v2-wk-card' + (ui.peek === d.name ? ' on' : ''), type: 'button', 'data-doc': d.name,
       onclick: () => openPeek(d.name), ondblclick: () => go(d.name) },
       el('div', { class: 'k' }, el('i', { class: 'dot', 'aria-hidden': 'true' }), el('span', { class: 'cn', text: d.category_name || '분류 없음' })),
       el('div', { class: 't', text: d.title || d.name }),
-      el('div', { class: 'p', text: [typeLabel(d.type), relTime(d.created_at) + ' 들어옴'].filter(Boolean).join(' · ') }))))) : null;
+      el('div', { class: 'p', text: [typeLabel(d.type), relTime(d.created_at) + ' 들어옴'].filter(Boolean).join(' · ') })))))) : null;
 
   // ── 묶음별 목록 ──
   const order: string[] = [];
@@ -203,15 +208,11 @@ function paint(host: HTMLElement, route: string): void {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;   // ⌘ · Ctrl · Shift 클릭은 브라우저 몫(새 탭 · 새 창)
       ev.preventDefault(); ev.stopPropagation(); openPeek(d.name);
     };
-    const more = el('button', { class: 'v2-sa-more', type: 'button', 'aria-label': '더 보기', title: '미리보기 · 우측 사이드바에 고정 · 문서 화면',
+    const more = el('button', { class: 'v2-sa-more', type: 'button', 'aria-label': '더 보기', title: '더 보기',
       onclick: (ev: MouseEvent) => {
         ev.stopPropagation();
-        const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-        showCtxMenu(r.right - 200, r.bottom + 4, [
-          { label: '미리보기', icon: 'eye', run: () => openPeek(d.name) },
-          { label: '우측 사이드바에 고정', icon: 'pin', run: () => pinDoc(d, ui, repaint) },
-          { label: '문서 화면으로 열기', icon: 'open', run: () => go(d.name) },
-        ], { title: d.title || d.name });
+        const m = menuOf(d);
+        showRowMenu(ev.currentTarget as HTMLElement, m.rows, { title: m.title });
       } }, icon('more', 'v2-sa-ic'));
     const who = String(d.updated_by || '');
     const row = el('div', { class: 'v2-sa-row v2-wk-row' + (ui.peek === d.name ? ' on' : ''), role: 'button', tabindex: '0', 'data-doc': d.name },

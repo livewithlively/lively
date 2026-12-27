@@ -23,8 +23,12 @@ import { toolGroupSummary } from './chat-tool-group.js';
 import { codexActivity, codexAgent, codexCall, codexGroup, codexResult, openCodexGroup } from './chat-codex.js';
 import { scanDiff, type DiffScan } from './chat-diff.js';
 import { CHAT_FONT_KEY, fontScale, parseFontStep } from './chat-font.js';
-import { bindCtx, registerCtx } from './v2/ctx-registry.js';   // #3784 대화 덩이 우클릭(답·질문·코드)
-import { copyText } from './v2/ctx-menu.js';
+import { bindCtx, copyLinkRow, copyRow, registerCtx } from './v2/ctx-registry.js';   // #3784 대화 덩이 우클릭(답·질문·코드)
+import { copyText, type CtxRow } from './v2/ctx-menu.js';
+import { apiUrl } from './lib/net.js';
+import { confirmDialog } from './ui-primitives.js';
+import { authDownload } from './projects/files-upload.js';
+import { wikiDocMenu } from './wiki-doc-menu.js';   // #6565 지식 링크 = 위키 목록 · 사이드바의 지식 줄과 같은 메뉴
 import { prependKeepingView } from './lib/older-autoload.js';   // #3778 위로 붙이는 동안 보던 자리 지키기 — 헤드리스 테스트가 같은 함수를 잰다
 // #4707 tui 문법 — 글자 규칙(chat-tui.ts)과 웹 터미널 설정(lib/term-prefs.ts)은 DOM 없는 모듈이 쥔다. 여기는 칠하기만 한다.
 import { addToGroup, asyncAgentId, bashPopsOut, dispWidth, fmtElapsed, fmtTokens, groupSegs, groupVisible, idleHintPlan, idleHintSegs, isAsyncAgent, mdPlain, newGroup, pickVerb, seedOf, TUI_DIFF_ROWS, TUI_SPIN_FRAMES, tuiCollapse, tuiHighlight, tuiMode, tuiTableLayout, tuiToolHead, tuiToolResult, turnEndSegs, wrapWords, type TuiAlign, type TuiDiffRow, type TuiCollapse, type TuiGroup, type TuiResult, type TuiSeg } from './chat-tui.js';
@@ -38,23 +42,30 @@ import { fileNameOf, linkifyChat, pathLinkOf } from './lib/chat-links.js';   // 
 
 //  #5650 답 글 속 링크 우클릭(원준 2026-11-24 «호버하고 우클릭하면 그부분 복사나 붙여넣기가 편하게 · 우클릭하면 링크 뜨고»).
 //   보이는 글은 파일 이름·지식 이름뿐이라 실제 경로·주소는 여기서 꺼내 준다. 열기는 맨클릭과 같은 길(a.click()).
-const copied = (what: string) => (ok: boolean): void => { if (ok) toast(what + ' 복사했습니다'); };
-const shortHint = (s: string): string => (s.length > 26 ? '…' + s.slice(-25) : s);
+/** 자료 보기 주소(#/f?root=…&path=…)를 가진 파일 링크의 내려받기 주소. 폴더와 세션 안 경로는 받을 주소가 없어 null. */
+function linkDownload(href: string): string | null {
+  try {
+    const q = new URLSearchParams((new URL(href).hash.split('?')[1]) || '');
+    const root = q.get('root') || '', path = q.get('path') || '';
+    if (!root || !/\.[A-Za-z0-9]{1,10}$/.test(path)) return null;
+    return apiUrl('/api/ui/terminal/browse/file?download=1&root=' + encodeURIComponent(root) + '&path=' + encodeURIComponent(path));
+  } catch (_) { return null; }
+}
 registerCtx('chat-link', (hit) => {
   const a = hit.el as HTMLAnchorElement;
   const path = a.getAttribute('data-path') || '';
   const kn = a.getAttribute('data-kn') || '';
   const href = a.getAttribute('href') ? a.href : '';
-  const rows: Array<{ label: string; icon?: string; hint?: string; run: () => void }> = [
-    { label: '열기', icon: 'eye', hint: path ? '뷰어 탭' : kn ? '지식 탭' : '', run: () => a.click() },
+  if (kn) return { ...wikiDocMenu({ name: kn, title: (a.textContent || '').trim() || kn }, { peek: () => a.click(), deleted: () => { /* 보던 대화에 그대로 있는다 */ } }), sub: '지식' };
+  const file = path && href ? linkDownload(href) : null;
+  const rows: CtxRow[] = [
+    { label: '열기', icon: 'open', run: () => a.click() },
+    ...(file ? [{ label: '내려받기', icon: 'download', run: () => void authDownload(file, fileNameOf(path)) }] : []),
+    { sep: true, label: '' },
+    ...(path ? [copyRow('경로 복사', path, '경로를 복사했습니다')] : []),
+    ...(href ? [copyLinkRow(href)] : []),
   ];
-  if (path) {
-    rows.push({ label: '경로 복사', icon: 'copy', hint: shortHint(path), run: () => void copyText(path).then(copied('경로를')) });
-    rows.push({ label: '파일 이름 복사', icon: 'copy', hint: fileNameOf(path), run: () => void copyText(fileNameOf(path)).then(copied('파일 이름을')) });
-  }
-  if (kn) rows.push({ label: '지식 이름 복사', icon: 'copy', hint: shortHint(kn), run: () => void copyText(kn).then(copied('지식 이름을')) });
-  if (href) rows.push({ label: '링크 복사', icon: 'link', hint: shortHint(href.replace(/^https?:\/\//, '')), run: () => void copyText(href).then(copied('링크를')) });
-  return { title: path ? fileNameOf(path) : kn || (a.textContent || '').trim().slice(0, 40), sub: path || (kn ? '지식' : href), rows };
+  return { title: path ? fileNameOf(path) : (a.textContent || '').trim().slice(0, 40), sub: path || href, rows };
 });
 
 /** 도구 이름 → 사람 말. label 은 필수, detail 은 한 줄 요약(경로·명령 — Claude Code 의 `Read(src/x.ts)` 자리). */
@@ -369,19 +380,29 @@ function said(text: string, render: (s: string) => HTMLElement = renderMarkdown)
     const pre = ev.target.closest('pre');
     const code = pre ? String(pre.textContent || '') : '';
     return {
-      title: 'AI 의 답', sub: text.length > 60 ? text.slice(0, 60).replace(/\s+/g, ' ') + '…' : text,
+      title: 'AI의 답', sub: text.length > 60 ? text.slice(0, 60).replace(/\s+/g, ' ') + '…' : text,
       rows: [
-        ...(code ? [{ label: '코드 복사', icon: 'code', run: () => void copyText(code).then((ok) => { if (ok) toast('코드를 복사했습니다'); }) }] : []),
-        { label: '답 복사', icon: 'copy', hint: '원문(마크다운)', run: () => void copyText(text).then((ok) => { if (ok) toast('복사했습니다'); }) },
-        { label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, ev.selection || text) },
+        ...(code ? [copyRow('코드 복사', code, '코드를 복사했습니다', 'code')] : []),
+        copyRow('답 복사', text),
+        { label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, text) },
       ],
+      //  글을 골라 두었으면 «고른 글» 의 메뉴다(#6565). 답 전체를 복사하는 행이 섞이면 고른 글만 가져가려다 전체를 가져간다.
+      picked: [{ label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, ev.selection) }],
     };
   });
   return box;
 }
+const inputNear = (from: HTMLElement): HTMLTextAreaElement | null => (from.closest('.livc-wrap')?.querySelector('.livc-input') as HTMLTextAreaElement | null) || null;
+/** 내 말을 입력칸에 다시 놓는다. 보내지는 않는다. 쓰던 글이 있으면 덮어쓰기 전에 묻는다(#6565). */
+async function askAgain(from: HTMLElement, text: string): Promise<void> {
+  const ta = inputNear(from);
+  if (!ta) return;
+  if (ta.value.trim() && ta.value !== text && !await confirmDialog({ title: '입력칸에 쓰던 글을 바꿀까요?', message: '쓰던 글이 지워지고 이 질문이 들어갑니다.', confirmText: '바꾸기' })) return;
+  ta.value = text; ta.focus(); ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
 /** 대화창 입력칸에 인용(> …)을 담는다 — 보내지는 않는다. 같은 대화창(livc-wrap)의 입력칸을 찾는다. */
 function quoteInto(from: HTMLElement, text: string): void {
-  const ta = from.closest('.livc-wrap')?.querySelector('.livc-input') as HTMLTextAreaElement | null;
+  const ta = inputNear(from);
   if (!ta) { void copyText(text).then((ok) => { if (ok) toast('입력칸이 없어 복사만 했습니다'); }); return; }
   const q = text.trim().split('\n').slice(0, 12).map((l) => '> ' + l).join('\n') + '\n\n';
   ta.value = (ta.value ? ta.value.replace(/\s+$/, '') + '\n\n' : '') + q;
@@ -1246,13 +1267,11 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       bindCtx(ask, (hit, ev) => ({
         title: '내 말', sub: ut.length > 60 ? ut.slice(0, 60).replace(/\s+/g, ' ') + '…' : ut,
         rows: [
-          { label: '복사', icon: 'copy', run: () => void copyText(ut).then((ok) => { if (ok) toast('복사했습니다'); }) },
-          { label: '입력칸에 다시 담기', icon: 'pen', hint: '고쳐서 다시 묻기', run: () => {
-            const ta = hit.el.closest('.livc-wrap')?.querySelector('.livc-input') as HTMLTextAreaElement | null;
-            if (!ta) return; ta.value = ut; ta.focus(); ta.dispatchEvent(new Event('input', { bubbles: true }));
-          } },
-          { label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, ev.selection || ut) },
+          copyRow('복사', ut),
+          ...(inputNear(hit.el) ? [{ label: '고쳐서 다시 묻기', icon: 'pencil', run: () => void askAgain(hit.el, ut) }] : []),
+          { label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, ut) },
         ],
+        picked: [{ label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, ev.selection) }],
       }));
     }
     // 경과 시간의 기준 — 사람 말의 시각이 있으면 그것(화면을 나중에 열어도 '이 턴이 얼마나 됐나'가 맞다), 없으면 지금.

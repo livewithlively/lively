@@ -136,7 +136,7 @@ export async function renderRecentSurface(box: HTMLElement, ctx: any) {
   } else {
     const byDay: Array<[string, any[]]> = [];
     for (const e of shown) { const day = wkDayLabel(e.updated_at); const last = byDay[byDay.length - 1]; if (last && last[0] === day) last[1].push(e); else byDay.push([day, [e]]); }
-    for (const [day, list] of byDay) body.append(wkTableGroup(day, list, { cols, open, titleLabel: '문서' }));
+    for (const [day, list] of byDay) body.append(wkTableGroup(day, list, { cols, open, after: ctx.repaint, titleLabel: '문서' }));
   }
   box.replaceChildren(el('div', { class: 'wk-home wk-board-pad' }, el('div', { class: 'card pjv-listboard wk-board' }, header, body)));
   void paintReviewLane(reviewBox, cats, ctx);   // 뒤따라 채운다 — 검토 조회가 첫 화면을 붙잡지 않게
@@ -192,7 +192,7 @@ async function paintReviewLane(host: HTMLElement, cats: any[], ctx: any) {
     body.append(wkTableRow({ ...it.e, __acts: acts }, {
       cols, deck: it.why,
       open: (x, rowEl) => openWikiPeek(x.name, { onRefresh: ctx.repaint, originEl: rowEl }),
-      menu: () => [{ label: '검토 대기에서 자세히', fn: () => { location.hash = '#/knowledge/review'; } }],
+      menu: () => [{ label: '검토 대기 화면 열기', icon: 'open', run: () => { location.hash = '#/knowledge/review'; } }],
     }));
   }
   const head = el('div', { class: 'pjv-tgroup-head wk-tgroup-head wk-rv-head' },

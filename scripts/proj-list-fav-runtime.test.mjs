@@ -110,7 +110,7 @@ else {
 const strip = (f) => (existsSync(f) ? readFileSync(f, "utf8").replace(/^[ \t]*\/\/.*$/gm, "") : "");
 const MAIN = strip(path.join(WEB, "v2/main.ts")), CTX = strip(path.join(WEB, "v2/ctx-shell.ts"));
 check(/const fav = readListFavMsg\(m\);\s*if \(fav\) \{ applyFavList\(fav\.id, fav\.on, ev\.source\); return; \}/.test(MAIN)
-  && /registerCtx\('plist'[\s\S]{0,260}listFavCtxRow\(Number\(hit\.data\.lid\)\)[\s\S]{0,200}\.\.\.\(fav \? \[fav\] : \[\]\)/.test(CTX),
+  && /registerCtx\('plist'[\s\S]{0,260}listCtxRows\(id\)/.test(CTX) && /export function listCtxRows\([\s\S]{0,200}listFavCtxRow\(id\)[\s\S]{0,900}\.\.\.\(fav \? \[fav\] : \[\]\)/.test(strip(path.join(WEB, "v2/side.ts"))),
   "W1 셸이 액자의 알림을 applyFavList 로 넘기고(보낸 창과 함께) · 우클릭 메뉴가 즐겨찾기 행을 싣는다");
 
 // ───────────────────────── 런타임

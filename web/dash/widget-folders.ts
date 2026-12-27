@@ -6,6 +6,7 @@
 //  '누가 보나'를 **같은 컨트롤**로 물어봐야 사용자가 규칙을 한 번만 배운다.
 import { api, apiUrl, busy, el, errorNote, toast, TOKEN_KEY, visAxisOn } from '../core.js';
 import { skeleton } from '../learn.js';
+import { confirmDialog, promptDialog } from '../ui-primitives.js';
 import { overlay } from '../admin.js';            // 공개범위 폼 등 — 다른 모달과 같은 프리미티브(#853)
 import { UP_CONFIRM, authDownload, compactPicker, fileSortApply, fileSortBtn, fileSortLoad, fileSortSave, fmtFileDateFull, fmtSize, memberPicker, upControl, upDropZone, upPrecheckOverwrite, upProgress, upSend, upToast, type UpItem } from '../projects.js';
 import { dashFoldView, dashSaveFoldView } from './prefs.js';
@@ -233,7 +234,7 @@ function dashFolderBrowser(root, startPath) {
     setBusy(false); // 새 상태 렌더 완료 → 진행중 표시 해제(성공 경로에서도 반드시 — 안 그러면 pointer-events:none 이 남아 잠김).
   };
   const newFolder = async () => {
-    const name = (prompt('새 폴더 이름') || '').trim();
+    const name = await promptDialog({ title: '새 폴더 이름', confirmText: '만들기' });
     if (!name) return;
     setBusy(true);
     try { await api('/api/ui/terminal/browse/mkdir?' + qp(relOf(name)), { method: 'POST' }); await load(); }
@@ -285,7 +286,7 @@ function dashFolderBrowser(root, startPath) {
     return true;
   };
   const renameItem = async (name) => {
-    const to = (prompt('새 이름', name) || '').trim();
+    const to = await promptDialog({ title: '이름 바꾸기', value: name });
     if (!to || to === name) return;
     setBusy(true);
     try { await api('/api/ui/terminal/browse/rename?' + qp(relOf(name)) + '&to=' + encodeURIComponent(to), { method: 'POST' }); await load(); }
@@ -294,8 +295,11 @@ function dashFolderBrowser(root, startPath) {
   const deleteItem = async (name, isDir) => {
     //  #3778 — 서버가 자료로 등록된 파일을 숨김 자리에 보관한다(휴지통 ▸ 자료 탭에서 되살린다). 그 밖(압축·영상·빈 폴더)은 종전대로
     //   바로 지워진다 — 어느 쪽이 될지는 지워 봐야 알므로(응답 trashed) 확인창은 둘 다 말하고, 결과는 토스트가 사실대로 말한다.
-    if (!confirm((isDir ? '폴더' : '파일') + ' ‘' + name + '’' + (isDir ? ' 및 그 안의 모든 내용' : '') + '을(를) 삭제할까요?\n\n'
-      + '자료로 등록된 파일은 [휴지통]의 [자료] 탭에서 되살릴 수 있어요. 그 밖의 파일과 빈 폴더는 되살릴 수 없어요.')) return;
+    if (!await confirmDialog({
+      title: '「' + name + '」 ' + (isDir ? '폴더를' : '파일을') + ' 삭제할까요?', danger: true, confirmText: '삭제',
+      message: isDir ? '폴더 안의 파일도 함께 삭제돼요.' : undefined,
+      lines: ['자료로 등록된 파일은 휴지통의 [자료] 탭에서 되살릴 수 있어요.', '그 밖의 파일과 빈 폴더는 되살릴 수 없어요.'],
+    })) return;
     setBusy(true);
     try {
       const r: any = await api('/api/ui/terminal/browse?' + qp(relOf(name)), { method: 'DELETE' });

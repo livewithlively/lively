@@ -89,7 +89,7 @@ function openProjectSettings(id, p, reload, meId, base) {
 function projectDangerBlock(id, p, meId, back) {
   // #3778 — 삭제 = 휴지통으로 보내기(새 셸 사이드바·프로젝트 정보 창과 같은 길). 태스크·팀원·연결은 그대로 남고 휴지통에서 통째로 복원된다.
   //  종전엔 `/delete`(하드 삭제)였고 문구는 «영구 삭제·되돌릴 수 없음» 이었다.
-  const delBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: '휴지통으로 보내기' });
+  const delBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: '휴지통으로' });
   delBtn.onclick = async () => {
     delBtn.disabled = true;
     const sent = await trashProjectFlow({ id: Number(id), name: String(p.name || '') });

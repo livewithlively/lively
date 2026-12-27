@@ -45,6 +45,7 @@ import { appColor } from '../lib/pane-dock.js';                              // 
 import { FILES_TO_EVT, KDOC_EVT, fileFace, kindOf, VIEWER_EVT, VIEWER_MOVED_EVT, VIEWER_TO_EVT, ctxMenu, filesPending, kdocOf, knTitle, noteViewerTabs, pnIconName, rememberKdoc, rememberViewerPath, rememberedViewerPath, slotStoreKey, viewerTabsOf } from './panes-kit.js';
 import { bindCtx, bindCtxSurface } from './ctx-registry.js';   // #3784 곁칸 빈 자리 우클릭
 import { type CtxRow } from './ctx-menu.js';
+import { touchOnly } from '../lib/touch-only.js';
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
 import { isTabKey, nextTabKey, tabBase, tabNum, type TabKey } from '../lib/tab-key.js';
 import { MUST_APPS, addedAppsFromLast } from '../lib/default-apps.js';   // #6256 후속 — 물려받기 없앰 · 더해 둔 앱은 기본 앱으로
@@ -312,7 +313,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   let dock: DockHandle | null = null;
   function isPinned(k: TabKey): boolean { return lay.pin.includes(k) || isDefaultApp(k); }   // #5319 기본 앱은 고정 탭처럼(× 없음 · 묶어 닫기에서 빠진다)
   function pinSet(): Set<TabKey> { return new Set(lay.pin); }
-  /** 한꺼번에 닫기에서 빠지는 탭 — 고정 탭 · 붙은 앱(닫기 = 이 세션에서 떼기라 다른 일이 생긴다). */
+  /** 한꺼번에 닫기에서 빠지는 탭 — 고정 탭 · 붙은 앱(닫기 = 이 세션에서 빼기라 다른 일이 생긴다). */
   function keepInBulk(k: TabKey): boolean { return isPinned(k) || DERIVED_TABS.has(tabBase(k)); }
   function isFileTab(k: TabKey): boolean { return tabBase(k) === 'editor'; }
   /** 지식 문서 탭(#5577 2026-12-11) — [지식] 목록에서 연 문서 하나. 뷰어가 자료 앱 몫이듯 지식 앱 몫이다. */
@@ -703,26 +704,24 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   host.replaceChildren(wrap);
   // #3784 — 문패 우클릭 = 이 프로젝트의 메뉴(사이드바 행과 같은 것). 프로젝트 없는 세션 화면(loose)엔 안 단다.
   if (!loose) { door.dataset.ctx = 'project'; door.dataset.pid = String(id); }
-  // #3784 — 곁칸 빈 자리 우클릭 = 이 화면의 배치 조작(＋ 칸에 넣기 · 새 세션 · 배치 되돌리기 · 프로젝트 설정).
+  // #3784 — 곁칸 빈 자리 우클릭 = 이 화면의 배치 조작(사이드바에 앱 추가 · 새 세션 · 배치 되돌리기). 프로젝트 설정은 문패의 [프로젝트 상세] 에 있다.
   //  탭마다 곁칸이 한 벌씩 살므로(#1819) 표면도 **이 wrap 에 묶는다**(전역 이름이 아니라 닫힌 값).
-  bindCtxSurface(wrap, (hit, ev) => {
+  bindCtxSurface(wrap, () => asideRows());
+  function asideRows(): CtxRow[] {
     //  어디서 불러도 곁칸에 넣는다 — 가운데 칸(세션)은 세션만, 아래 칸에는 새로 열지 않는다(#4443 원준 10-05 «아래칸에 여는거 우리 안하기로»).
     const zone: Zone = 'side';
     const adds: CtxRow[] = PART_DEFS.filter((d) => d.type !== 'sessions' && d.pickable !== false).map((d) => ({
       //  #4233: 탭 · [+] 고르기와 같은 그림(PART_DEFS.icon). 종전엔 여기서 따로 고르다 「프로젝트」만 묶음 그림(layers)으로 떨어졌다.
       label: d.name, icon: pnIconName(glyphAt(d.icon, 15)),
-      hint: d.hint, run: () => { openZone(zone); addPart(zone, d.type); },
+      run: () => { openZone(zone); addPart(zone, d.type); },
     }));
-    void hit;
-    const rows: CtxRow[] = [
-      { label: '칸에 넣기', icon: 'plus', sub: adds },
-      { label: '새 세션', icon: 'chat', run: () => newSession() },
+    return [
+      { label: '사이드바에 앱 추가', icon: 'plus', sub: adds },
+      { label: '새 세션', icon: 'sessNew', run: () => newSession() },
       { sep: true, label: '' },
       { label: '기본 배치로 되돌리기', icon: 'columns', run: () => resetLayout() },
     ];
-    if (!loose) rows.push({ label: '프로젝트 설정…', icon: 'gear', run: () => openSettings() });
-    return rows;
-  });
+  }
 
   // 칸 하나 = 탭 줄 + 본문. 부품은 탭을 옮겨도 **살아 있는 채로** 따라간다(대화·스크롤 보존).
   //
@@ -745,9 +744,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  탭 끌어 옮기기(같은 줄 안 · 다른 칸으로)는 v2/pane-tabdrag 가 맡는다 — 탭마다 pointerdown 에서 시작한다(tabEl).
     //  마우스로 닫은 뒤 얼려 둔 폭은 **줄에서 손을 떼면** 푼다(크롬·사파리) — 그때 비로소 남은 탭들이 폭을 다시 나눈다.
     bar.addEventListener('pointerleave', () => thaw(p));
-    //  줄의 빈 자리 우클릭 — 닫은 탭 다시 열기 · 파일 탭 모두 닫기가 먼저, 그 아래로 곁칸 빈 자리의 메뉴(칸에 넣기…)가 잇는다.
+    //  줄의 빈 자리 우클릭 — 닫은 탭 다시 열기 · 파일 탭 모두 닫기. 둘 다 할 게 없으면 곁칸 빈 자리의 메뉴(사이드바에 앱 추가…)가 뜬다.
     //   탭 위의 우클릭은 탭이 스스로 받는다(tabEl — 여기까지 오지 않는다).
-    bindCtx(bar, () => stripMenuRows(zone));
+    bindCtx(bar, () => { const rows = stripMenuRows(zone); return rows.length ? rows : null; });
     //  빈 자리를 두 번 누르면 [+](크롬·사파리의 «새 탭»). 탭 위의 두 번 누르기는 건드리지 않는다.
     tabs.addEventListener('dblclick', (e: MouseEvent) => {
       if (e.target !== tabs) return;
@@ -1615,7 +1614,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   · 켜진 탭을 닫으면 가장 최근에 보던 탭으로(자료에서 파일을 열어 보고 닫으면 자료로 돌아간다 — lib/pane-tabs).
   //   · 끌어서 같은 줄 안 순서를 바꾸고, 다른 칸 줄에 놓으면 그 자리에 끼운다(v2/pane-tabdrag).
   function removeTab(zone: Zone, key: TabKey): void {
-    //  #4225 — 부품이 × 의 뜻을 따로 가지면(붙은 앱 탭 = 이 세션에서 떼기) 그것만 한다. 탭은 떼기가 끝나 붙은 목록이
+    //  #4225 — 부품이 × 의 뜻을 따로 가지면(붙은 앱 탭 = 이 세션에서 빼기) 그것만 한다. 탭은 떼기가 끝나 붙은 목록이
     //   비었을 때 syncSessApps 가 걷는다 — 떼기가 실패하면 탭이 남아 있어야 하므로 여기서 먼저 빼지 않는다.
     for (const pane of panes.values()) { const p = pane.parts.get(key); if (p?.onTabClose) { p.onTabClose(); return; } }
     //  붙은 앱 탭인데 아직 한 번도 안 켰다 — 부품이 없으니 어느 앱을 뗄지 모른다. 걷기만 하면 syncSessApps 가 곧 되살린다
@@ -1862,7 +1861,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       //  우클릭 = 이 탭을 어떻게 할까(#762 · #3870) — 닫기 · 한꺼번에 닫기 · 고정 · 다른 칸으로 보내기 · 다시 열기.
       oncontextmenu: (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); tabMenu(e, zone, key); },
     }, lead, el('span', { class: 'pn-tab-t', text: nm })) as HTMLElement;
-    const detachX = tabBase(key) === SESSAPP_TAB;   // #4225 붙은 앱 탭의 × 는 «닫기» 가 아니라 «이 세션에서 떼기»
+    const detachX = tabBase(key) === SESSAPP_TAB;   // #4225 붙은 앱 탭의 × 는 «닫기» 가 아니라 «이 세션에서 빼기»
     //  × 는 아이콘 자리에 겹쳐 선다(CSS: 마우스를 올리면 아이콘이 × 로 바뀐다). 고정 탭은 × 가 없다(크롬) — 메뉴로 닫는다.
     //  tabindex -1: 키보드는 탭 위에서 Delete 로 닫는다(× 마다 초점이 서면 탭 사이를 옮겨 다니기가 두 배로 길어진다).
     //  붙은 앱 탭은 **켜졌을 때만** × — 떼기는 그 앱 화면이 서 있어야 어느 앱인지 안다(removeTab 머리의 같은 사정).
@@ -1880,6 +1879,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     b.setAttribute('style', ac);
     const w = el('span', { class: 'pn-tabwrap' + (on ? ' on' : '') + (pinned ? ' pinned' : ''), 'data-tab': key, style: ac, role: 'presentation' }, b, x) as HTMLElement;
     //  휠 클릭 = 닫기(크롬·사파리). 누를 때 브라우저의 자동 스크롤이 뜨지 않게 mousedown 도 막는다.
+    w.addEventListener('contextmenu', (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); tabMenu(e, zone, key); });   // × 위에서도 이 탭의 메뉴(#6565)
     w.addEventListener('mousedown', (e: MouseEvent) => { if (e.button === 1) e.preventDefault(); });
     w.addEventListener('auxclick', (e: MouseEvent) => {
       if (e.button !== 1) return;
@@ -1915,28 +1915,31 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const files = bulkTargets(list, null, 'files', o).length;
     const toZone: Record<Zone, string> = { main: '가운데 칸으로', side: sideLabels(isLeft()).sendTo, bottom: '아래 칸으로' };   // 받침마다 조사가 다르다
     const canGo = (z: Zone): boolean => !narrow() && z !== zone && !(type === 'sessions' && z !== 'main') && z !== 'main';   // 좁은 폭엔 칸이 하나뿐
-    ctxMenu(e.clientX, e.clientY, withSeps([
+    //  지금 할 수 없는 일은 적지 않는다(#6565) — 기본 앱은 닫히지 않으므로 「닫기」 가 없다.
+    const rows = withSeps([
       [
-        { label: derived ? '이 세션에서 빼기' : '닫기', icon: 'x', off: !derived && isDefaultApp(key), hint: derived ? '' : isMustApp(key) ? '이 앱의 기본 탭이라 늘 있습니다' : isDefaultApp(key) ? '기본 앱은 늘 열려 있습니다' : '휠 클릭', run: () => closeTab(zone, key) },
-        { label: '다른 탭 닫기', off: !others, hint: others ? `${others}개` : '', run: () => closeMany(zone, key, 'others') },
-        { label: '오른쪽 탭 닫기', off: !right, hint: right ? `${right}개` : '', run: () => closeMany(zone, key, 'right') },
+        ...(derived || !isDefaultApp(key) ? [{ label: derived ? '이 세션에서 빼기' : '닫기', icon: 'x', hint: derived || touchOnly() ? '' : '휠 클릭', run: () => closeTab(zone, key) }] : []),
+        ...(others ? [{ label: '다른 탭 닫기', hint: `${others}개`, run: () => closeMany(zone, key, 'others') }] : []),
+        ...(right ? [{ label: '오른쪽 탭 닫기', hint: `${right}개`, run: () => closeMany(zone, key, 'right') }] : []),
         ...(files ? [{ label: '파일 탭 모두 닫기', hint: `${files}개`, run: () => closeMany(zone, null, 'files') }] : []),
       ],
       [
         //  #5319 곁칸의 앱 탭(첫 탭)은 «기본 앱» 으로 — 사람마다 늘 열려 있는 앱 한 벌(콘솔은 못 뺀다). 파일 탭 · 다른 칸은 종전 «탭 고정».
         ...(derived ? [] : zone === 'side' && !isFileTab(key) && !isKdocTab(key) && tabBase(key) === key
-          ? [{ label: isDefaultApp(key) ? '기본 앱에서 빼기' : '기본 앱으로 두기', icon: 'pin', off: isMustApp(key),
-            hint: isMustApp(key) ? '이 앱은 늘 열려 있습니다' : isDefaultApp(key) ? '' : '늘 열려 있고 닫히지 않습니다', run: () => setDefaultApp(key, !isDefaultApp(key)) }]
-          : [{ label: pinned ? '고정 해제' : '탭 고정', icon: 'pin', hint: pinned ? '' : '아이콘만 남기고 맨 앞에', run: () => togglePin(zone, key) }]),
+          ? (isMustApp(key) ? [] : [{ label: isDefaultApp(key) ? '기본 앱에서 빼기' : '기본 앱으로 두기', icon: 'pin', run: () => setDefaultApp(key, !isDefaultApp(key)) }])
+          : [{ label: pinned ? '탭 고정 해제' : '탭 고정', icon: 'pin', run: () => togglePin(zone, key) }]),
         //  하나 더 — 아래 칸의 옛 탭에서 불러도 새 탭은 곁칸에 선다(landZone).
-        ...(d.multi && d.pickable !== false ? [{ label: `${d.name} 하나 더`, icon: 'plus', run: () => { addPart(landZone(zone), type); } }] : []),
+        ...(d.multi && d.pickable !== false ? [{ label: `새 ${d.name} 탭`, icon: 'plus', run: () => { addPart(landZone(zone), type); } }] : []),
         //  #4443(원준 10-05 «아래칸에 여는거 우리 안하기로 했잖음») — 아래 칸으로는 보내지 않는다. 아래 칸에 남은 옛 탭은 곁칸으로 보낼 수 있다.
         ...(['side'] as Zone[]).filter(canGo).map((z) => ({
           label: `${toZone[z]} 보내기`, icon: 'moveto', run: () => { openZone(z); moveTab(key, zone, z); },
         })),
       ],
-      [{ label: '닫은 탭 다시 열기', icon: 'undo', off: !closedStack.length, hint: closedHint(), run: () => reopenClosed() }],
-    ]), { title: tabName(key) });
+      closedStack.length ? [{ label: '닫은 탭 다시 열기', icon: 'undo', hint: closedHint(), run: () => reopenClosed() }] : [],
+    ]);
+    //  이 탭에 할 일이 없으면(늘 열려 있는 콘솔 하나뿐일 때) 탭 줄 빈 자리와 같은 메뉴를 띄운다.
+    if (rows.length) ctxMenu(e.clientX, e.clientY, rows, { title: tabName(key) });
+    else ctxMenu(e.clientX, e.clientY, withSeps([stripMenuRows(zone), asideRows()]));
   }
 
   /** [모두 보기] — 탭 이름이 줄었거나 접혔거나 넘쳤을 때 서는 목록(CSS: .pn-tabbar.shrunk · .compact · .has-more).
@@ -1978,7 +1981,6 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       };
       fill();
       close = anchoredPopover(b, el('div', { class: 'pn-pop' },
-        el('p', { class: 'pn-pop-h', text: only ? '이 줄에 열린 탭입니다. 누르면 그 탭이 열리고, 닫기 표시를 누르면 탭만 닫힙니다.' : '이 칸에 열린 탭입니다. 누르면 그 탭이 열리고, 닫기 표시를 누르면 탭만 닫힙니다.' }),
         listEl, foot));
     };
     return b;
@@ -1988,7 +1990,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   function stripMenuRows(zone: Zone): CtxRow[] {
     const files = bulkTargets(zoneTabs(zone), null, 'files', { keep: keepInBulk, isFile: isFileTab }).length;
     return [
-      { label: '닫은 탭 다시 열기', icon: 'undo', off: !closedStack.length, hint: closedHint(), run: () => reopenClosed() },
+      ...(closedStack.length ? [{ label: '닫은 탭 다시 열기', icon: 'undo', hint: closedHint(), run: () => reopenClosed() }] : []),
       ...(files ? [{ label: '파일 탭 모두 닫기', hint: `${files}개`, run: () => closeMany(zone, null, 'files') }] : []),
     ];
   }
@@ -2050,7 +2052,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       })),
     });
     const h = openAppDrawer(anchor, {
-      label: '사이드바에 열 앱', placeholder: '앱 찾기',
+      label: '사이드바에 앱 추가', placeholder: '앱 찾기',
       sections: [{ title: '사이드바 앱', note: '누르면 사이드바에 탭으로 열립니다', items: side }, attachSec(null)],
       // 문패의 [칸] 버튼을 빼면서(원준 2026-08-20) 배치 복구가 갈 곳이 없어졌다 — '화면에 무엇을 둘까'를 고르는 자리는 여기뿐이라
       //  되돌리기를 이 발치에 둔다. #4443 — «아래 칸 열기» 는 걷었다(아래 칸에는 새로 열지 않는다).

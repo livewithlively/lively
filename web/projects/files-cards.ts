@@ -3,6 +3,7 @@
 //  의존은 단방향: cards → {files-upload, files-icons, files-format}.
 import { TOKEN_KEY, api, apiUrl, el, toast } from '../core.js';
 import { overlayBox } from '../learn.js';
+import { confirmDialog } from '../ui-primitives.js';
 import { fmtFileDate, fmtFileDateFull, fmtSize } from './files-format.js';
 import { fileThumb } from './files-icons.js';
 import { authDownload, authUpload } from './files-upload.js';
@@ -131,12 +132,12 @@ function fileIconBtn(glyph, title, onclick, danger?) {
   return el('button', { class: 'proj-file-iconbtn' + (danger ? ' danger' : ''), title, type: 'button', onclick }, glyph);
 }
 
-// 파일/폴더 이름 변경(같은 폴더 안).
+// 파일/폴더 이름 바꾸기(같은 폴더 안).
 function renameEntry(id, rel, name, isDir, reload, base) {
   const B = base || '/api/ui/projects/';
   const nameIn = el('input', { type: 'text', value: name, maxlength: '120' });
   const saveBtn = el('button', { class: 'btn btn-primary', text: '저장' });
-  const back = overlayBox('이름 변경',
+  const back = overlayBox('이름 바꾸기',
     el('div', { class: 'field' }, el('label', { class: 'field-label', text: '새 이름' }), nameIn),
     el('div', { class: 'ov-actions' }, saveBtn, el('button', { class: 'btn btn-ghost', text: '취소', onclick: () => back.remove() })));
   setTimeout(() => {
@@ -161,8 +162,11 @@ function renameEntry(id, rel, name, isDir, reload, base) {
 async function deleteEntry(id, rel, name, isDir, reload, base) {
   const B = base || '/api/ui/projects/';
   //  #3778 파일 휴지통 — 자료로 등록된 파일은 서버가 지우지 않고 보관한다(휴지통 ▸ 자료 탭). «되돌릴 수 없음» 은 이제 절반만 참이다.
-  if (!confirm((isDir ? '폴더' : '파일') + ' ‘' + name + '’을(를) 삭제할까요?' + (isDir ? '\n\n폴더 안 내용도 함께 삭제됩니다.' : '')
-    + '\n\n자료로 등록된 파일은 [휴지통]의 [자료] 탭에서 되살릴 수 있습니다. 그 밖의 파일(압축, 영상 등)과 빈 폴더는 되살릴 수 없습니다.')) return;
+  if (!await confirmDialog({
+    title: '「' + name + '」 ' + (isDir ? '폴더를' : '파일을') + ' 삭제할까요?', danger: true, confirmText: '삭제',
+    message: isDir ? '폴더 안의 파일도 함께 삭제됩니다.' : undefined,
+    lines: ['자료로 등록된 파일은 휴지통의 [자료] 탭에서 되살릴 수 있습니다.', '압축 파일이나 영상처럼 자료로 등록되지 않은 파일과 빈 폴더는 되살릴 수 없습니다.'],
+  })) return;
   try {
     const r = await api(B + id + '/file?path=' + encodeURIComponent(rel), { method: 'DELETE' });
     toast(Number(r && r.trashed) > 0 ? '휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다' : '삭제했습니다'); reload();

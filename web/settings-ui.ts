@@ -72,7 +72,7 @@ export function item(o: ItemOpts): HTMLElement {
   const r = el('div', { class: 'st-rw st-li' + (o.open ? ' st-go' : '') + (o.cls ? ' ' + o.cls : '') },
     o.icon != null ? el('span', { class: 'st-ic', 'aria-hidden': 'true' }, o.icon) : null,
     el('div', { class: 'st-rl' }, el('div', { class: 'st-rn' }, o.name), o.sub != null && words(o.sub) ? el('div', { class: 'st-rd' + (o.one ? ' st-one' : '') }, o.sub) : null),
-    el('div', { class: 'st-rc' }, o.right, o.open ? el('button', { class: 'st-nx', type: 'button', 'aria-label': name + ' 열기', onclick: (e: Event) => { e.stopPropagation(); o.open?.(); } }, ico(P.next)) : null)) as HTMLElement;
+    el('div', { class: 'st-rc' }, o.right, o.open ? el('button', { class: 'st-nx', type: 'button', 'data-ctx-name': '열기', 'aria-label': name + ' 열기', onclick: (e: Event) => { e.stopPropagation(); o.open?.(); } }, ico(P.next)) : null)) as HTMLElement;
   if (o.open) r.addEventListener('click', (e) => {
     //  줄 안의 단추나 칸을 누른 것은 그 조작이다. 글자를 끌어 고르는 중에도 열지 않는다.
     if ((e.target as HTMLElement).closest('button, a, input, select, textarea, label, .st-help') || String(getSelection() || '')) return;
@@ -312,7 +312,7 @@ export interface Col<T> { name: string; num?: boolean; cell: (r: T) => Kid }
 export function table<T>(cols: ReadonlyArray<Col<T>>, rows: readonly T[], o: { open?: (r: T) => void; empty?: string; name?: (r: T) => string } = {}): HTMLElement {
   const tr = (r: T): HTMLElement => {
     const n = el('tr', { class: o.open ? 'st-go' : null }, ...cols.map((c) => el('td', { class: c.num ? 'n' : null, 'data-l': c.name || null }, c.cell(r))),
-      o.open ? el('td', { class: 'st-tgo' }, el('button', { class: 'st-nx', type: 'button', 'aria-label': (o.name?.(r) || words(cols[0].cell(r))) + ' 열기', onclick: (e: Event) => { e.stopPropagation(); o.open?.(r); } }, ico(P.next))) : null) as HTMLElement;
+      o.open ? el('td', { class: 'st-tgo' }, el('button', { class: 'st-nx', type: 'button', 'data-ctx-name': '열기', 'aria-label': (o.name?.(r) || words(cols[0].cell(r))) + ' 열기', onclick: (e: Event) => { e.stopPropagation(); o.open?.(r); } }, ico(P.next))) : null) as HTMLElement;
     if (o.open) n.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('button, a, input, select, label') && !String(getSelection() || '')) o.open?.(r); });
     return n;
   };

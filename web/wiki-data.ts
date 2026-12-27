@@ -4,6 +4,7 @@
 //  순환 import 금지: 이 모듈은 core/learn 과 잎(lib/wiki-list)만 import 한다(wiki-*.ts → wiki-data.ts 단방향).
 import { absTime, api, busy, el, errorNote, LIFECYCLE_LABEL, personFace, relTime, renderInline, renderMarkdown, safeHref, selectFilter, state, toast, withTip } from './core.js';
 import { overlayBox, skeletonRows } from './learn.js';
+import { confirmDialog } from './ui-primitives.js';
 import { WIKI_TYPE_LABEL } from './lib/wiki-list.js';   // #4233 유형 이름 사전은 한 벌 — 셸의 위키 목록(v2/wiki-main)과 같은 것
 import { touchText } from './lib/touch-only.js';
 
@@ -742,15 +743,19 @@ function knSimilarItem(e) {
 
 // 지식 삭제(휴지통) — 활성 목록·검색·주입에서 제거하되 감사 스냅샷으로 보존(#/trash 에서 복원). 연결은 cascade 정리.
 //  after(#592): 피크/인라인 모드의 후처리(패널 닫기+목록 새로고침) — 없으면 기존처럼 목록으로 이동.
-async function knDelete(name, after?) {
-  if (!confirm("'" + name + "' 지식을 삭제할까요?\n\n활성 목록·검색·주입에서 사라집니다. 연결된 카테고리·프로젝트·활동 링크는 함께 정리됩니다.\n휴지통(#/trash)에서 본체를 복원할 수 있습니다.")) return;
+async function knDelete(name, after?: () => void, title?: string) {
+  if (!(await confirmDialog({
+    title: `「${title || name}」 문서를 휴지통으로 보낼까요?`,
+    note: '목록과 검색에서 빠지고 AI도 읽지 않습니다. 휴지통에서 복원할 수 있습니다. 연결해 둔 분류와 프로젝트는 복원되지 않아 다시 연결해야 합니다.',
+    confirmText: '휴지통으로', danger: true,
+  }))) return;
   try {
     await api('/api/ui/knowledge/' + encodeURIComponent(name) + '/delete', { method: 'POST' });
     knInvalidateTreeCaches();   // 사이드바 트리/폴더 캐시에 죽은 행이 남지 않게(#592)
-    toast('삭제했습니다. 휴지통에서 복원할 수 있습니다');
+    toast('휴지통으로 보냈습니다.');
     if (after) after(); else location.hash = '#/knowledge';
   } catch (e) {
-    toast('삭제하지 못했습니다. ' + e.message, true);
+    toast('휴지통으로 보내지 못했습니다. ' + e.message, true);
   }
 }
 
@@ -760,15 +765,15 @@ function openKnowledgeMoveTo(k, reload) {
   const cats = (Array.isArray(k.categories) ? k.categories : []).filter((c) => c.state !== 'rejected');
   const catId = cats.length ? cats[0].category_id : null;
   const list = el('div', { class: 'list-box', style: 'max-height:320px; overflow:auto;' }, skeletonRows(2));
-  const back = overlayBox('이동 · ' + (k.title || k.name),
-    el('p', { class: 'admin-hint', text: '옮길 폴더를 고르세요. (최상위)는 폴더 밖(트리 루트)으로 꺼냅니다.' }), list);
+  const back = overlayBox('폴더 옮기기',
+    el('p', { class: 'admin-hint', text: `「${k.title || k.name}」 문서를 옮길 폴더를 고르세요.` }), list);
   const pick = (parentName, label) => el('div', { class: 'row', role: 'button', tabindex: '0', style: 'cursor:pointer',
     onclick: async () => {
       try {
         await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/move',
           { method: 'POST', body: JSON.stringify({ parent_name: parentName }) });
         knInvalidateTreeCaches();
-        toast("'" + label + "'(으)로 이동했습니다");
+        toast(`「${label}」 폴더로 옮겼습니다.`);
         back.remove();
         reload();
       } catch (e) { toast('옮기지 못했습니다. ' + e.message, true); }
@@ -781,7 +786,7 @@ function openKnowledgeMoveTo(k, reload) {
       catch (_) { /* 폴더 목록 실패 — (최상위)만 제공 */ }
     }
     folders.sort(knFolderFirstSort);
-    list.replaceChildren(pick(null, '(최상위)'), ...folders.map((fd) => pick(fd.name, fd.title || fd.name)));
+    list.replaceChildren(pick(null, '맨 위'), ...folders.map((fd) => pick(fd.name, fd.title || fd.name)));
   })();
 }
 

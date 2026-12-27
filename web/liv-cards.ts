@@ -156,9 +156,9 @@ function livPara(f: LivFinding, i: number, total: number, hooks: LivHooks, host:
       acts));
   // #3784 우클릭 — 문단의 단추 셋과 같은 일 + 복사 · 리브에게 이 건 묻기
   bindCtx(para, () => ({
-    title: f.title, sub: f.severity ? '리브의 제안 · ' + f.severity : '리브의 제안',
+    title: f.title, sub: '리브의 제안',
     rows: [
-      ...(f.prompt ? [{ label: '제가 해 드릴게요', icon: 'bolt', run: () => { (acts.querySelector('.btn-primary') as HTMLButtonElement | null)?.click(); } }] : []),
+      ...(f.prompt ? [{ label: '리브에게 맡기기', icon: 'bolt', run: () => { (acts.querySelector('.btn-primary') as HTMLButtonElement | null)?.click(); } }] : []),
       ...(f.href ? [{ label: f.prompt ? '직접 볼게요' : '보러 가기', icon: 'open', run: () => { location.hash = f.href!; } }] : []),
       { label: '리브에게 이 건 묻기', icon: 'ask', run: () => fill(`「${f.title}」 이건 어떻게 하면 좋을까요?`) },
       { sep: true, label: '' },

@@ -25,21 +25,20 @@ const pad = await import(join(root, "public/app/lib/pad-hidden.js"));
   const calls = [];
   const h = Object.fromEntries(["edit", "prefs", "versions", "original", "big", "detach"].map((k) => [k, () => calls.push(k)]));
   const rows = menu.sessAppMenuRows({ title: "장표 수정", hasPrefs: true, overridesBuiltin: true, versionNo: 3 }, h);
-  eq(rows.map((r) => (r.sep ? "—" : r.label)), ["AI에게 고치기…", "표시 설정", "버전 이력…", "원본으로 되돌리기", "—", "크게 보기", "이 세션에서 빼기"], "S6-1 여섯 항목 + 구분선, 고치는 길 → 보는 길 → 떼기 순서");
+  eq(rows.map((r) => (r.sep ? "—" : r.label)), ["AI에게 고치기", "표시 설정", "버전 이력", "원본으로 되돌리기", "—", "새 창에서 열기", "—", "이 세션에서 빼기"], "S6-1 여섯 항목 + 구분선, 고치는 길 → 여는 길 → 떼기 순서");
   rows.filter((r) => r.run).forEach((r) => r.run());
   eq(calls, ["edit", "prefs", "versions", "original", "big", "detach"], "S6-1 줄마다 제 손잡이를 부른다");
   ok(rows[rows.length - 1].danger === true && !rows[0].danger, "S6-1 떼기만 위험색(맨 아래 관례)");
   eq(rows[2].hint, "V3", "S6-1 버전 이력 줄의 힌트는 지금 버전 이름(#4632 — 판 대신 초안 · V2 …)");
   const bare = menu.sessAppMenuRows({ title: "x", hasPrefs: false, overridesBuiltin: false, versionNo: null }, h);
-  eq([bare[1].off, bare[3].off, bare[2].hint], [true, true, undefined], "S6-1 표시 설정을 구독 안 했으면 그 줄이, 원본 그대로면 「원본으로」가 흐려진다 · 판을 모르면(옛 게이트웨이) 힌트 없음");
-  ok(bare[1].hint === "이 앱은 표시 설정이 없어요" && /지금이 원본/.test(bare[3].hint), "S6-1 흐린 줄은 힌트가 까닭을 말한다(격리 리뷰 (1)·(3))");
-  //  #4482 「새 탭에서 열기」 — 앱 주소가 켜진 자리(손잡이 tab 이 있음)에서만, 「크게 보기」 다음 · 떼기 위에
-  const tabbed = [];
-  const withTab = menu.sessAppMenuRows({ title: "x", hasPrefs: true, overridesBuiltin: false, versionNo: 1 }, { ...h, tab: () => tabbed.push("tab") });
-  eq(withTab.map((r) => (r.sep ? "—" : r.label)), ["AI에게 고치기…", "표시 설정", "버전 이력…", "원본으로 되돌리기", "—", "크게 보기", "새 탭에서 열기", "이 세션에서 빼기"], "S6-1b 새 탭에서 열기는 크게 보기 다음");
-  withTab.find((r) => r.label === "새 탭에서 열기").run();
-  eq(tabbed, ["tab"], "S6-1b 그 줄이 tab 손잡이를 부른다");
-  ok(!rows.some((r) => r.label === "새 탭에서 열기"), "S6-1b 손잡이가 없으면(앱 주소 꺼짐) 줄도 없다");
+  eq(bare.map((r) => (r.sep ? "—" : r.label)), ["AI에게 고치기", "버전 이력", "—", "새 창에서 열기", "—", "이 세션에서 빼기"], "S6-1 표시 설정을 구독 안 했으면 그 줄이, 원본 그대로면 「원본으로」가 없다(#6565 못 쓰는 줄은 적지 않는다)");
+  eq(bare[1].hint, undefined, "S6-1 판을 모르면(옛 게이트웨이) 힌트 없음");
+  const phone = menu.sessAppMenuRows({ title: "x", hasPrefs: false, overridesBuiltin: false, versionNo: 1, inPlace: true }, h);
+  ok(phone.some((r) => r.label === "크게 보기") && !phone.some((r) => r.label === "새 창에서 열기"), "S6-1b 새 창이 없는 기기에선 「크게 보기」");
+  //  이력이 길면 최근 열 개만 펴 두고 나머지는 「이전 버전」 안에 접는다
+  const many = Array.from({ length: 13 }, (_, i) => ({ version_no: i + 1, is_current: i === 12, note: "", created_at: null }));
+  const vr = menu.versionRows(many, () => {});
+  eq([vr.length, vr[11].label, vr[11].hint, vr[11].sub.length], [12, "이전 버전", "3개", 3], "S6-1c 열세 개 = 열 개 + 구분선 + 이전 버전 3개");
 }
 
 // ══ S6-1c 제 손으로 쓴 것인가(#4482) — onChange 를 안 건 앱을 다시 불러오지 않는 출처 ══
@@ -154,12 +153,12 @@ const pad = await import(join(root, "public/app/lib/pad-hidden.js"));
   ok(/appPath\(appId, '\/versions'\)/.test(VER) && /appPath\(appId, '\/revert'\), \{ method: 'POST', body: JSON\.stringify\(\{ version_no: versionNo(?: \}|, \.\.\.\(opts && opts\.publish \? \{ publish: true \} : \{\}\) \})\) \}/.test(VER), "S6-4 판 이력 · 되돌리기는 SPEC §1-3 경로(GET /versions · POST /revert {version_no} · 배포 설정만 publish)");
   ok(/^export const PAD_HIDDEN_STORE = shellPrefStore\('lively_v2_pad_hidden', 'list'\);/m.test(APPS) && /^\s*shellPrefsPush\(\);\s*$/m.test((APPS.match(/export function togglePadHidden[\s\S]*?\n\}/) || [""])[0]), "S6-5 뺀 목록은 계정의 것(shell-prefs — 최근 앱과 같은 길)");
   ok(/padPlacement\(t\.tid, hidden, !!q\) !== 'hidden'/.test(APPS) && /padPlacement\(t\.tid, hidden, !!q\) === 'hidden'/.test(APPS), "S6-5 격자는 순수 판정(padPlacement)으로 가른다");
-  ok(/class: 'v2-pad-sec v2-pad-hid'/.test(APPS) && /text: `뺀 앱 \$\{gone\.length\}`/.test(APPS), "S6-5 뺀 칸은 격자 아래 접힌 「뺀 앱 N」 묶음");
+  ok(/class: 'v2-pad-sec v2-pad-hid'/.test(APPS) && /text: `숨긴 앱 \$\{gone\.length\}`/.test(APPS), "S6-5 숨긴 칸은 격자 아래 접힌 「숨긴 앱 N」 묶음");
   ok(/'\.v2-pad-item, \.v2-pad-top, \.v2-pad-sec-h, \.v2-pad-hid-note, \.pn-ctx'/.test(APPS), "S6-5 뺀 묶음의 머리·안내·메뉴를 눌러도 앱 찾기가 닫히지 않는다");
   // 메뉴 동작은 app-side-foot-phone.test.mjs 의 데스크톱·폰 런타임 검사에서 확인한다.
   ok(/bindPadTileMenu\(node, menu, phone\)/.test(APPS) && /class: 'v2-pad-more'/.test(APPS), "S6-5 앱 타일에 메뉴와 키보드용 단추를 연결한다");
   const DOCS = read("apps/builtin/learn/ui/docs-content.ts");
-  ok(/「목록에서 빼기」로 격자에서 치웁니다/.test(DOCS) && /「다시 넣기」로 언제든 돌려 둡니다/.test(DOCS), "사용 가이드 「앱」에 빼기·다시 넣기 한 줄");
+  ok(/「앱 찾기에서 숨기기」를 누르면/.test(DOCS) && /「앱 찾기에 다시 표시」를 누르면/.test(DOCS), "사용 가이드 「앱」에 숨기기 · 다시 표시 한 줄");
 }
 
 console.log(`\n${pass} passed`);

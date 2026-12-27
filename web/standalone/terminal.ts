@@ -6224,16 +6224,17 @@ function wireTermCtxMenu(host: HTMLElement): void {
       } },
       ...(plan.linkRow ? [{ label: '링크 복사', hint: shortLink(link), run: () => copyText(link, false, true) }] : []),
       ...(url ? [{ label: '링크 열기', hint: openHint, run: () => openLinkFromTerminal(url) }] : []),
-      { label: '붙여넣기', hint: '⌘V', off: !secure, run: () => {
+      { label: '붙여넣기', hint: IS_MAC ? '⌘V' : 'Ctrl+V', off: !secure, run: () => {
         navigator.clipboard.readText().then((t) => { if (t) pasteReplacingSel(t); }).catch(() => toast(IS_MOBILE ? '클립보드를 읽지 못했습니다. 입력칸을 길게 눌러 붙여넣어 주세요.' : `클립보드를 읽지 못했습니다. ${IS_MAC ? '⌘V' : 'Ctrl+V'}로 붙여넣어 주세요.`, true));
       } },
-      { label: '전체 선택', hint: '⌘A', run: () => { try { term.selectAll(); } catch (_) { /* noop */ } } },
+      //  맥 밖의 Ctrl+A 는 줄 맨 앞으로 가는 키라(line-edit.ts) 적지 않는다.
+      { label: '전체 선택', hint: IS_MAC ? '⌘A' : '', run: () => { try { term.selectAll(); } catch (_) { /* noop */ } } },
       { sep: true, label: '' },
-      { label: '화면 지우기', hint: '스크롤백만', run: () => { try { term.clear(); } catch (_) { /* noop */ } } },
-      { label: '글자 크게', hint: String(fs) + '→' + Math.min(30, fs + 1), off: fs >= 30, run: () => setFont(fs + 1) },
-      { label: '글자 작게', hint: String(fs) + '→' + Math.max(9, fs - 1), off: fs <= 9, run: () => setFont(fs - 1) },
+      { label: '지난 출력 지우기', run: () => { try { term.clear(); } catch (_) { /* noop */ } } },
+      ...(fs < 30 ? [{ label: '글자 크게', hint: `지금 ${fs}`, run: () => setFont(fs + 1) }] : []),
+      ...(fs > 9 ? [{ label: '글자 작게', hint: `지금 ${fs}`, run: () => setFont(fs - 1) }] : []),
       { sep: true, label: '' },
-      { label: '터미널 설정…', run: () => openSettings() },
+      { label: '터미널 설정', run: () => openSettings() },
     ], '터미널');
   }, true);
 }

@@ -254,7 +254,7 @@ export function notTrashed<T>(rows: T[]): T[] { return rows.filter((s) => !(s &&
 // ── 프로젝트 아카이브(#1851) — 삭제가 아니라 '평소 화면에서 치우기'. 도는 세션이 있으면 멈춘다는 사실만 위험으로 말한다. ──
 export async function confirmProjectArchive(opts: { name: string; liveN: number }): Promise<boolean> {
   return confirmDialog({
-    title: `「${opts.name}」${eulReul(opts.name)} 보관할까요?`, danger: opts.liveN > 0, confirmText: '보관하기', cancelText: '취소',
+    title: `「${opts.name}」${eulReul(opts.name)} 보관할까요?`, danger: opts.liveN > 0, confirmText: '보관', cancelText: '취소',
     message: opts.liveN > 0
       ? `지금 실행 중인 세션 ${opts.liveN}개는 바로 멈추고 지난 세션이 됩니다.`
       : '이 프로젝트와 그 아래 세션이 사이드바·보드에서 빠집니다.',
@@ -264,6 +264,23 @@ export async function confirmProjectArchive(opts: { name: string; liveN: number 
     ],
     note: '언제든 되돌릴 수 있습니다.',
   });
+}
+
+/** 보드에서 보관 · 보관 해제(#6565) — 셸 사이드바(v2/side.ts setArchived)와 같은 일이다. 내 도는 세션은 먼저 멈추고, 묻는 창의 수는 실제로 멈출
+ *  세션을 센 것이다. 돌려주는 값 = 실제로 바꿨나(취소 · 실패면 false). */
+export async function archiveProjectFlow(p: { id: number; name: string }, on: boolean): Promise<boolean> {
+  try {
+    if (on) {
+      const r: any = await api('/api/ui/v6/projects/' + p.id + '/sessions');
+      const live = ((r && r.sessions) || []).filter((s: any) => s && s.owned && !s.restorable);
+      if (!await confirmProjectArchive({ name: p.name, liveN: live.length })) return false;
+      const out = await retireSessions(live);
+      if (out.failed) toast(`세션 ${out.failed}개를 멈추지 못했습니다. (${out.why})`, true);
+    }
+    await api('/api/ui/v6/projects/' + p.id + '/archive', { method: 'POST', body: JSON.stringify({ archived: on }) });
+    toast(on ? '프로젝트를 보관했습니다.' : '보관을 해제했습니다.');
+    return true;
+  } catch (e: any) { toast((on ? '보관하지 못했습니다. ' : '보관을 해제하지 못했습니다. ') + ((e && e.message) || e), true); return false; }
 }
 
 // ── 프로젝트 휴지통(#1851, 원준 2026-08-24) — 프로젝트는 폴더다. 버리면 **그 아래 내 세션이 함께** 들어가고(도는 세션은 그 자리에서 멈춤),

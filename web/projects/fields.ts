@@ -13,6 +13,9 @@
 // ════════════════════════════════════════════════════════════════════════════
 import { api, busy, el, toast } from '../core.js';
 import { overlayBox } from '../learn.js';
+import { confirmDialog, promptDialog } from '../ui-primitives.js';
+import { showRowMenu, type CtxRow } from '../v2/ctx-menu.js';
+import { bindCtx } from '../v2/ctx-registry.js';
 import { pjvPopover } from './popover.js';
 import { pjvFieldIcon, pjvPlusIcon } from './icons.js';
 import { pjvCustomColsSection, pjvColResizeHandle, pjvDefaultColsSection, pjvHeadSortable, pjvSetStdColVisible } from './columns.js';
@@ -32,37 +35,31 @@ function pjvColumnHead(field, projectId, reload) {
     return cell;
   }
   const menuBtn = el('button', { class: 'pjv-thcol-menu', type: 'button', text: '⋯', 'aria-label': field.name + ' 컬럼 설정' });
-  menuBtn.onclick = (e) => { e.stopPropagation(); pjvColumnMenu(menuBtn, field, projectId, reload); };
+  menuBtn.onclick = (e) => { e.stopPropagation(); showRowMenu(menuBtn, pjvColumnMenuRows(menuBtn, field, reload), { title: field.name, sub: '컬럼' }); };
+  bindCtx(cell, () => ({ rows: [], more: menuBtn }));
   cell.append(menuBtn);
   cell.append(pjvColResizeHandle('f:' + field.id)); // 컬럼 폭 드래그(#666)
   return cell;
 }
 
-function pjvColumnMenu(anchor, field, projectId, reload) {
-  const menu = el('div', { class: 'pjv-menu' });
-  const close = pjvPopover(anchor, menu);
-  const mk = (label, fn, danger?) => { const b = el('button', { class: 'pjv-menu-item' + (danger ? ' danger' : ''), type: 'button' }, el('span', { text: label })); b.onclick = () => { close(); fn(); }; return b; };
-  menu.append(mk('이름 변경', () => pjvRenameColumn(anchor, field, reload)));
+function pjvColumnMenuRows(anchor, field, reload): CtxRow[] {
   const meta = PJV_FIELD_BY_KEY[field.field_type];
-  if (meta && meta.config === 'options') menu.append(mk('옵션 편집', () => pjvEditColumnOptions(field, reload)));
-  // #710 이 컬럼 숨기기 — 프로젝트 보드에서만(리스트 스코프면 그 리스트만·팀 공유, 아니면 보드 전역). 되살리기: 컬럼 추가(＋)→커스텀 필드.
-  const _card = anchor.closest('.pjv-tasks-card');
-  if (_card && _card.classList.contains('pjv-proj-card')) menu.append(mk('이 컬럼 숨기기', () => pjvSetStdColVisible('proj', 'f:' + field.id, false, _card)));
-  menu.append(mk('컬럼 삭제', () => pjvDeleteColumn(field, reload), true));
+  // #710 컬럼 숨기기 — 프로젝트 보드에서만(리스트 스코프면 그 리스트만·팀 공유, 아니면 보드 전역). 되살리기: 컬럼 추가(＋)→커스텀 필드.
+  const card = anchor.closest('.pjv-tasks-card');
+  return [
+    { label: '이름 바꾸기', icon: 'pen', run: () => { void pjvRenameColumn(field, reload); } },
+    ...(meta && meta.config === 'options' ? [{ label: '옵션 편집', icon: 'sliders', run: () => pjvEditColumnOptions(field, reload) }] : []),
+    ...(card && card.classList.contains('pjv-proj-card') ? [{ label: '이 컬럼 숨기기', icon: 'eye', run: () => pjvSetStdColVisible('proj', 'f:' + field.id, false, card) }] : []),
+    { label: '', sep: true },
+    { label: '컬럼 삭제', icon: 'trash', danger: true, run: () => { void pjvDeleteColumn(field, reload); } },
+  ];
 }
 
-function pjvRenameColumn(anchor, field, reload) {
-  const input = el('input', { type: 'text', class: 'pjv-rename-input', value: field.name, maxlength: '120' });
-  const close = pjvPopover(anchor, el('div', { class: 'pjv-menu pjv-rename-pop' }, input));
-  input.onkeydown = async (e) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault(); const v = input.value.trim(); close();
-    if (v && v !== field.name) {
-      try { await api('/api/ui/v6/fields/' + field.id, { method: 'POST', body: JSON.stringify({ name: v }) }); pjvReloadKeepScroll(reload); /* 컬럼 이름변경 후 스크롤 보존(#459) */ }
-      catch (err) { toast('수정하지 못했습니다. ' + err.message, true); }
-    }
-  };
-  setTimeout(() => { input.focus(); input.select(); }, 0);
+async function pjvRenameColumn(field, reload) {
+  const v = await promptDialog({ title: '컬럼 이름', value: field.name, maxLength: 120 });
+  if (!v || v === field.name) return;
+  try { await api('/api/ui/v6/fields/' + field.id, { method: 'POST', body: JSON.stringify({ name: v }) }); pjvReloadKeepScroll(reload); /* 이름을 바꾼 뒤 스크롤 보존(#459) */ }
+  catch (err) { toast('이름을 바꾸지 못했습니다. ' + err.message, true); }
 }
 
 function pjvEditColumnOptions(field, reload) {
@@ -81,12 +78,10 @@ function pjvEditColumnOptions(field, reload) {
   };
 }
 
-function pjvDeleteColumn(field, reload) {
-  if (!confirm("'" + field.name + "' 컬럼을 삭제할까요?\n\n이 컬럼의 모든 값이 함께 사라집니다.")) return;
-  (async () => {
-    try { await api('/api/ui/v6/fields/' + field.id + '/delete', { method: 'POST', body: JSON.stringify({}) }); toast('컬럼을 삭제했습니다'); pjvReloadKeepScroll(reload); /* 컬럼 삭제 후 스크롤 보존(#459) */ }
-    catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
-  })();
+async function pjvDeleteColumn(field, reload) {
+  if (!await confirmDialog({ title: '「' + field.name + '」 컬럼을 삭제할까요?', message: '이 컬럼에 적은 값이 모두 함께 삭제되고 되살릴 수 없습니다.', confirmText: '삭제', danger: true })) return;
+  try { await api('/api/ui/v6/fields/' + field.id + '/delete', { method: 'POST', body: JSON.stringify({}) }); toast('컬럼을 삭제했습니다.'); pjvReloadKeepScroll(reload); /* 컬럼 삭제 후 스크롤 보존(#459) */ }
+  catch (e) { toast('컬럼을 삭제하지 못했습니다. ' + e.message, true); }
 }
 
 // ── 옵션 빌더(생성/편집 공용) — 색 점(클릭=색 순환)·라벨·삭제 + 추가. 기존 id 보존(값 깨짐 방지). ──

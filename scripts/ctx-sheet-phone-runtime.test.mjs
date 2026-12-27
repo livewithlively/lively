@@ -31,7 +31,7 @@
 //  L2  길게 누른 뒤 다른 자리의 클릭       → 버리지 않는다
 //  L3  길게 누른 손가락이 떨어진 자리에 판의 항목이 있다 → 그 항목은 안 눌린다 · 새로 누르면 눌린다
 //  B1  태블릿(손가락 · 넓은 폭)에서 폴더 120개 → 하위 메뉴가 화면 안에 있고 안에서 굴러간다
-//  D1  넓은 화면(마우스)                 → 종전 그대로 — 누른 자리에 뜨고 단축키 글이 있고 잘라내기 · 붙여넣기가 있다
+//  D1  넓은 화면(마우스)                 → 누른 자리에 뜨고 단축키 글이 있고 잘라내기가 있다 · 붙여넣기와 새 폴더는 빈 자리 메뉴에만 있다(#6565)
 //  W1  페이지 오류 0
 //
 // fail-first: `SRC_ROOT=<변경 전 트리>` 로 물리면 S·M·T·C·L 이 빨갛고 D1 만 초록이다(2026-12-28 실측).
@@ -198,7 +198,7 @@ async function PAGE_MAIN() {
   slow = 0; broken = true; await mount(""); await sleep(60);
   await step("m8", async () => {
     await more("보고서.txt"); await sleep(120); press(row("옮기기")); await sleep(60); const l = labels(), heads = $$(".pn-ctx-head").map((n) => n.textContent);
-    broken = false; press(row("다시 불러오기")); await sleep(120); return { l, heads, then: labels() };
+    broken = false; press(row("새로고침")); await sleep(120); return { l, heads, then: labels() };
   });
   broken = false;
   await mount("가");
@@ -250,7 +250,7 @@ check(same(R.m3, ["다"]), "M3 폴더는 자기 자신과 제 안쪽으로 못 �
 check(same(R.m4?.reqs, ['/move {"paths":["보고서.txt"],"to":"가/나"}']) && R.m4.open === 0, "M4 고른 폴더로 옮기기 요청 1건", R.m4);
 check(R.m5?.labels?.length === 1 && R.m5.off, "M5 갈 폴더가 없으면 까닭을 적는다", R.m5);
 check(same(R.m7?.wait, ["폴더를 불러오는 중입니다"]) && R.m7.off && same(R.m7.then, ["가", "다", "나"]) && R.m7.n === 1, "M7 받는 중이면 그렇게 적고, 오면 그 자리에서 목록이 된다", R.m7);
-check(same(R.m8?.l, ["가", "다", "다시 불러오기"]) && R.m8.heads.some((h) => /불러오지 못했습니다/.test(h)) && same(R.m8.then, ["가", "다", "나"]), "M8 못 받으면 까닭과 다시 불러오기", R.m8);
+check(same(R.m8?.l, ["가", "다", "새로고침"]) && R.m8.heads.some((h) => /불러오지 못했습니다/.test(h)) && same(R.m8.then, ["가", "다", "나"]), "M8 못 받으면 까닭과 새로고침", R.m8);
 check(same(R.m9, ["가", "라"]), "M9 파일을 바꾼 뒤에는 폴더 목록을 새로 받는다", R.m9);
 check(R.t1?.shown && R.t1.folded === 0 && ["붙여넣기", "아이콘 크기"].every((t) => R.t1.labels.includes(t)), "T1 도구 줄 [⋯] 는 접힌 것이 없어도 서고 폴더에 하는 일을 갖는다", R.t1);
 check(R.c1?.strayKeeps, "C1 막에서 시작하지 않은 클릭은 못 닫는다", R.c1);
@@ -264,7 +264,7 @@ check(same(R.l1?.got, FILE) && R.l1.title === "사진.txt" && same(R.l1.opened, 
 check(R.l2?.editor, "L2 길게 누른 뒤 메뉴 항목의 클릭은 버리지 않는다", R.l2);
 check(R.l3 && !R.l3.ran && R.l3.stays && R.l3.then, "L3 길게 누른 손가락은 판의 항목을 누르지 않는다 · 새로 누르면 눌린다", R.l3);
 check(R.b1?.sheet === 0 && R.b1.rows === 120 && R.b1.inside && R.b1.last, "B1 태블릿의 긴 하위 메뉴가 화면 안에서 굴러간다", R.b1);
-check(R.d1?.left === 60 && R.d1.scrim === 0 && R.d1.hints > 0 && ["열기", "잘라내기", "붙여넣기", "새 폴더"].every((t) => R.d1.labels.includes(t)), "D1 넓은 화면은 종전 그대로", R.d1);
+check(R.d1?.left === 60 && R.d1.scrim === 0 && R.d1.hints > 0 && ["열기", "잘라내기", "경로 복사"].every((t) => R.d1.labels.includes(t)) && !["붙여넣기", "새 폴더"].some((t) => R.d1.labels.includes(t)), "D1 넓은 화면은 누른 자리에 뜬다 · 파일 메뉴에 폴더에 하는 일은 없다(#6565)", R.d1);
 check(same(R.errors, []), "W1 페이지 오류 0", R.errors);
 console.log(`\n${pass} 통과 · ${fail} 실패`);
 process.exit(fail ? 1 : 0);

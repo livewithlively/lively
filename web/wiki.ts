@@ -174,12 +174,12 @@ async function renderFilterList(box: HTMLElement, ctx: any) {
   if (!entries.length) {
     body.append(wkEmpty(f.q ? touchText('일치하는 문서가 없습니다. 위쪽 검색에서 비슷한 뜻으로 찾아보세요.', '일치하는 문서가 없습니다. ⌘K를 눌러 비슷한 뜻으로 찾아보세요.') : '문서가 없습니다.'));
   } else if (f.q) {
-    body.append(wkTableGroup('검색 결과', entries, { cols, open: openDoc, count: entries.length }));
+    body.append(wkTableGroup('검색 결과', entries, { cols, open: openDoc, after: ctx.repaint, count: entries.length }));
   } else {
     // 날짜 묶음 = 표의 그룹(프로젝트 표의 상태 그룹 자리). 접을 수 있고 건수는 남는다.
     const byDay: Array<[string, any[]]> = [];
     for (const e of entries) { const day = wkDayLabel(e.updated_at); const last = byDay[byDay.length - 1]; if (last && last[0] === day) last[1].push(e); else byDay.push([day, [e]]); }
-    for (const [day, list] of byDay) body.append(wkTableGroup(day, list, { cols, open: openDoc }));
+    for (const [day, list] of byDay) body.append(wkTableGroup(day, list, { cols, open: openDoc, after: ctx.repaint }));
   }
   box.replaceChildren(el('div', { class: 'wk-home wk-board-pad' }, el('div', { class: 'card pjv-listboard wk-board' }, header, body)));
 }

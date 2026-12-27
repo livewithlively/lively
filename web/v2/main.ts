@@ -3634,7 +3634,7 @@ function openAsideGuest(g: AsideGuest, forTab?: ShellTab): boolean {
         el('span', { class: 'v2-guest-t', text: g.title, title: g.title }),
         el('span', { class: 'v2-guest-acts' },
           hbtn('⟳', '새로고침', () => { try { frame.contentWindow!.location.reload(); } catch { frame.src = g.url; } }),
-          el('a', { class: 'fx-hbtn', href: g.url, target: '_blank', rel: 'noopener', text: '↗', title: '새 창으로 열기', 'aria-label': '새 창으로 열기' }),
+          el('a', { class: 'fx-hbtn', href: g.url, target: '_blank', rel: 'noopener', text: '↗', title: '새 창에서 열기', 'aria-label': '새 창에서 열기' }),
           hbtn('×', '닫기', () => closeGuest(r.slot)))),
       frame);
     guestRoots.set(r.slot, guest);

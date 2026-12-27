@@ -19,7 +19,7 @@ import { el } from '../lib/dom.js';
 import { icon as lineIcon } from './icons.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 단추로 연 메뉴만 누른 자리에서 자라난다
 import { PHONE_MQ } from '../lib/phone-layout.js';
-import { touchText } from '../lib/touch-only.js';
+import { toast } from '../lib/overlay.js';
 
 export interface CtxRow {
   label: string;
@@ -281,8 +281,23 @@ function showSheet(first: CtxRow[], opts: CtxOpts): () => void {
   return close;
 }
 
+//  우클릭이 줄의 [⋯] 를 대신 누를 때 — 그 단추는 제 자리 아래에 메뉴를 세우지만, 사람이 누른 곳은 다른 자리다.
+let placeAt: { x: number; y: number } | null = null;
+/** fn 이 그 안에서 띄우는 메뉴를 (x, y) 에 세운다. */
+export function withCtxAt(x: number, y: number, fn: () => void): void {
+  placeAt = { x, y };
+  try { fn(); } finally { placeAt = null; }
+}
+
+/** 줄의 [⋯] 가 여는 메뉴 — 단추 아래, 오른쪽 끝을 단추에 맞춘다. 우클릭이 대신 눌렀으면 누른 자리에 선다(withCtxAt). */
+export function showRowMenu(btn: Element, rows: CtxRow[], opts: CtxOpts = {}): () => void {
+  const r = btn.getBoundingClientRect();
+  return showCtxMenu(r.right - 200, r.bottom + 4, rows, opts);
+}
+
 /** 메뉴 하나를 띄운다. 돌려주는 함수로 닫을 수 있다. */
 export function showCtxMenu(x: number, y: number, rows: CtxRow[], opts: CtxOpts = {}): () => void {
+  if (placeAt) { x = placeAt.x; y = placeAt.y; }
   closeCtxMenu();
   const list = tidyRows(rows);
   if (!list.length) return () => { /* 띄울 것이 없다 */ };
@@ -422,11 +437,17 @@ export function showCtxMenu(x: number, y: number, rows: CtxRow[], opts: CtxOpts 
   return close;
 }
 
-/** 클립보드에 쓴다 — 못 쓰면(권한·http) 사람이 직접 복사할 수 있게 prompt 로 보여 준다. 결과를 돌려준다. */
+/** 클립보드에 쓴다. 결과를 돌려준다 — 실패는 여기서 이미 알렸다. */
 export async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; }
   catch (_) {
-    try { window.prompt(touchText('복사할 글이에요. 길게 눌러 복사하세요:', '복사할 글이에요. ⌘C(Ctrl+C)로 복사하세요:'), text); } catch (__) { /* noop */ }
-    return false;
+    //  권한이 없거나 http 주소다 — 보이지 않는 글칸에 담아 브라우저의 옛 복사 명령을 쓴다. 그것도 안 되면 그렇다고 말한다.
+    const ta = el('textarea', { readonly: 'true', style: 'position:fixed;left:-9999px;top:0', 'aria-hidden': 'true' }) as HTMLTextAreaElement;
+    ta.value = text; document.body.append(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (__) { ok = false; }
+    ta.remove();
+    if (!ok) toast('복사하지 못했습니다. 브라우저 설정에서 클립보드 권한을 허용해 주세요.', true);
+    return ok;
   }
 }

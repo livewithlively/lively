@@ -6,6 +6,7 @@
 //  메뉴는 body 에 떠서(fixed) 사이드바 20초 재렌더에 지워지지 않는다. 데이터(연결·승격)는 **열 때** 한 번만 당긴다.
 import { api, currentWorkspace, el, focusMovedIntoFrame, personFace, profileAvatar, setCurrentWorkspace, state, toast } from '../core.js';
 import { inboxSection, peopleSection, type InviteForMe } from './ws-people.js';   // #1875 구성원·초대
+import { confirmDialog, promptDialog } from '../ui-primitives.js';
 import { currentRowSlug } from '../lib/ws-status.js';
 import { personalTileName } from '../lib/person-name.js';
 
@@ -408,13 +409,13 @@ function mineRow(w: any, active: boolean, wrap: HTMLElement): HTMLElement {
     active ? el('span', { class: 'v2-ws-check', 'aria-hidden': 'true', text: '✓ 지금 여기' }) : null) as HTMLButtonElement;
   const acts: HTMLElement[] = [];
   if (w.role === 'owner' && !w.is_primary) {
-    acts.push(el('button', { class: 'v2-ws-auto', type: 'button', title: '이름 변경', text: '✎', onclick: async () => {
-      const name = prompt('워크스페이스 이름', String(w.name || ''));
-      if (!name || !name.trim()) return;
+    acts.push(el('button', { class: 'v2-ws-auto', type: 'button', title: '이름 바꾸기', 'aria-label': '이름 바꾸기', text: '✎', onclick: async () => {
+      const name = await promptDialog({ title: '워크스페이스 이름 바꾸기', value: String(w.name || ''), confirmText: '바꾸기' });
+      if (!name || !name.trim() || name.trim() === String(w.name || '')) return;
       try { await api('/api/ui/me/workspaces/update', { method: 'POST', body: JSON.stringify({ slug: w.slug, name: name.trim() }) }); await refreshMine(wrap); }
       catch (e: any) { toast('바꾸지 못했습니다. ' + (e?.message || e), true); } } }) as HTMLElement);
-    acts.push(el('button', { class: 'v2-ws-del', type: 'button', title: '보관(목록에서 숨기고 데이터는 남겨 둠)', text: '✕', onclick: async () => {
-      if (!confirm(`'${w.name || w.slug}' 워크스페이스를 보관할까요? 데이터는 지워지지 않습니다.`)) return;
+    acts.push(el('button', { class: 'v2-ws-del', type: 'button', title: '보관. 이 목록에서 숨기고 데이터는 남깁니다', 'aria-label': '보관', text: '✕', onclick: async () => {
+      if (!await confirmDialog({ title: `'${w.name || w.slug}' 워크스페이스를 보관할까요?`, message: '이 목록에서 사라집니다. 데이터는 지워지지 않습니다.', confirmText: '보관' })) return;
       try { await api('/api/ui/me/workspaces/delete', { method: 'POST', body: JSON.stringify({ slug: w.slug }) });
         if (active) { switchTo('primary'); return; }
         await refreshMine(wrap); }

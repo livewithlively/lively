@@ -91,8 +91,8 @@ export async function renderLiv(view: HTMLElement | null, opts: RenderLivOpts = 
         el('div', { class: 'liv-apps-h' }, el('b', { text: '가져오기' }), el('a', { class: 'liv-apps-more', href: '#/connect', text: '현황판 →' })),
         apps)));
   view.append(wrapEl);
-  // #3784 빈 자리 우클릭 — 다시 확인
-  bindCtxSurface(wrapEl, () => [{ label: '다시 확인하기', icon: 'refresh', run: () => pokeLivStatus() }]);
+  // #3784 빈 자리 우클릭 — 새로고침
+  bindCtxSurface(wrapEl, () => [{ label: '새로고침', icon: 'refresh', run: () => pokeLivStatus() }]);
 
   /**
    * 카드가 리브에게 건네는 한 마디 — 리브 세션이 있으면 그 세션에 넣는다. 없으면(로컬 AI 를 쓰는 사람) 그 AI 에 전할 말을 알려 준다.

@@ -22,6 +22,7 @@ import { copyFileLink, fileLinkUrl, shareLinkIcon } from '../lib/sharelink.js';
 import { authDownload } from '../projects/files-upload.js';
 import { fmtSize } from '../projects/files-format.js';
 import { touchText } from '../lib/touch-only.js';
+import { promptDialog } from '../ui-primitives.js';
 
 export interface FilesOpts {
   sessionId: string;
@@ -224,7 +225,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
   });
 
   async function newFolder(): Promise<void> {
-    const name = window.prompt('새 폴더 이름');
+    const name = await promptDialog({ title: '새 폴더', label: '폴더 이름', confirmText: '만들기' });
     if (!name || !name.trim()) return;
     const rel = (curDir ? curDir + '/' : '') + name.trim();
     try { await api(sUrl('/mkdir?path=' + encodeURIComponent(rel)), { method: 'POST', body: '{}' }); toast('폴더를 만들었어요: ' + name.trim()); void loadDir(curDir); }

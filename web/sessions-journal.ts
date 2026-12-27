@@ -12,6 +12,7 @@ import {
   type JRow, type JournalMode, type JournalPreset,
 } from './session-history.js';
 import { whenLabel } from './lib/omni-order.js';
+import { bindCtx, copyLinkRow, requestOpenRoute } from './v2/ctx-registry.js';
 import { NO_PROJECT_NAME } from './lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 import { histBridgeOn, histLoadFailed, histScope, histScopePending, loadHistRows, PENDING_TEXT, scopedConvs, scopedRows } from './sessions-scope.js';
 import { histGroupLabel, histScopeOn, histScopeSpan } from './lib/hist-scope.js';
@@ -85,6 +86,10 @@ export function mountJournal(host: HTMLElement): TabHandle {
     const name = String(r.name || r.title || '이름 없는 세션');
     const isOpen = st.open.has(key);
     const more = el('div', { class: 'shx-jmore', hidden: !isOpen });
+    const readTranscript = (): void => { openTranscriptWindow({ sid: r.session_id, node: r.node_id }, {
+      name, boxId: r.box_id, sub: [r.project_name || NO_PROJECT_NAME, whenLabel(Date.parse(r.last_seen), Date.now())].filter(Boolean).join(' · '),
+      onTrashed: () => { cache.clear(); void load(true); },
+    }); };
     const fillMore = (): void => {
       if (more.childElementCount) return;
       const acts = r.activities.length ? r.activities.map(activityLine)
@@ -99,10 +104,7 @@ export function mountJournal(host: HTMLElement): TabHandle {
       transcript.addEventListener('click', (e: MouseEvent) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) { try { sessionStorage.setItem('sessReturn', location.hash || '#/sessions'); } catch { /* */ } return; }
         e.preventDefault();
-        openTranscriptWindow({ sid: r.session_id, node: r.node_id }, {
-          name, boxId: r.box_id, sub: [r.project_name || NO_PROJECT_NAME, whenLabel(Date.parse(r.last_seen), Date.now())].filter(Boolean).join(' · '),
-          onTrashed: () => { cache.clear(); void load(true); },
-        });
+        readTranscript();
       });
       //  ⚠ 노드의 append 는 null 을 글자 «null» 로 넣는다 — el() 의 자식 규칙이 아니다. 없는 칸은 미리 걷는다.
       const first = r.title ? el('div', { class: 'shx-first' }, el('span', { class: 'shx-first-k', text: '첫 지시' }), el('span', { class: 'shx-first-t', text: r.title })) : null;
@@ -129,6 +131,13 @@ export function mountJournal(host: HTMLElement): TabHandle {
     const rowBox = el('div', { class: 'shx-jrow' + (isOpen ? ' open' : '') + (head.source === 'activity' ? '' : ' quiet') },
       el('div', { class: 'shx-jtime', text: rowTime(r.last_seen, st.mode), title: whenLabel(Date.parse(r.last_seen), now) }),
       el('div', { class: 'shx-jcard' }, headBtn, leftChips(r), more)) as HTMLElement;
+    //  우클릭 — 펼치면 나오는 단추 둘(세션 열기 또는 이어 질문하기 · 대화록)과 같은 일(#6565)
+    bindCtx(rowBox, () => ({ title: name, sub: r.project_name || NO_PROJECT_NAME, rows: [
+      r.box_id ? { label: '열기', icon: 'open', run: () => requestOpenRoute('#/s/' + encodeURIComponent(String(r.box_id)), true) }
+        : { label: '이어 질문하기', icon: 'chat', run: () => { if (!st.open.has(key)) headBtn.click(); void resumeSessionRecord(r.session_id, r.node_id, more.querySelector('.shx-jacts button') as HTMLButtonElement); } },
+      { label: '대화록 열기', icon: 'doc', run: readTranscript },
+      copyLinkRow(r.box_id ? '#/s/' + encodeURIComponent(String(r.box_id)) : transcriptHref(r.session_id, r.node_id)),
+    ] }));
     headBtn.addEventListener('click', () => {
       const on = !st.open.has(key);
       if (on) { st.open.add(key); fillMore(); } else st.open.delete(key);
