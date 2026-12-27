@@ -8,16 +8,10 @@
 //  차례 · 상태 판정은 app.ts 에 있다. 여기는 그림과 그 안의 걸음(끝 흐름의 세 장)만 안다.
 import { el, svcTile } from '@lively/ui';
 import { demoSeen, demoStage, markDemoSeen, slackDemo } from './demo.js';
+import { LIV_FACE_SRC, livFace } from './liv-face.js';
 
-/** 홈페이지(lvly.io/team)의 리브 — public/media/liv-mascot.webp. */
-export const LIV_FACE_SRC = 'media/liv-mascot.webp';
+export { LIV_FACE_SRC, livFace };
 
-/** 리브 얼굴. 그림이 안 뜨면(옛 정적 자산) 민트 동그라미가 그 자리에 남는다(.cnh-liv 의 바탕). */
-export function livFace(cls = ''): HTMLElement {
-  const img = el('img', { src: LIV_FACE_SRC, alt: '', width: '64', height: '64', decoding: 'async', draggable: 'false' }) as HTMLImageElement;
-  img.onerror = () => { img.remove(); };
-  return el('span', { class: ('cnh-liv ' + cls).trim(), 'aria-hidden': 'true' }, img) as HTMLElement;
-}
 /**
  * 손을 흔드는 리브(원준 2026-12-23) — 손이 없는 몸 그림 위에 손과 소매만 오려 낸 그림을 얹고, 손만 소매 끝을 축으로 움직인다(connect.css .cnh-wave).
  *  (원준 2026-12-24 «손 흔들 때 머리도 잘림 · 그냥 네모로 잘라서 회전시켜서») 한 그림을 네모로 나누지 않는다. 두 그림은 liv-mascot.webp 에서 따로 만들었고, 겹치면 원래 그림과 같다.

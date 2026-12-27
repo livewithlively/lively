@@ -7,7 +7,7 @@
 //   Claude 로그인, 슬랙 로그인, 슬랙 허용(QA 녹화 2026-12-25). 바뀌면 여기도 맞춘다.
 //  그림일 뿐이다 — 누르는 것이 아니다. 화면 읽기 프로그램에는 그림 대신 걸음의 글만 준다(.sr-only).
 import { el, svcTile } from '@lively/ui';
-import { livFace } from './team.js';
+import { livFace } from './liv-face.js';
 
 /** 한 박자 — 어느 화면의(scene) 어디를(at) 비추고, 누르는지(click), 누른 뒤 화면이 어떻게 되는지(set = data-st). */
 export interface DemoBeat { step: number; scene: string; at: string; say: string; sub?: string; click?: boolean; set?: string; hold?: number }
