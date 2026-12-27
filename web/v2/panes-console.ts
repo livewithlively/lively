@@ -67,7 +67,7 @@ export function consolePart(ctx: PartCtx): Part {
 
   // ── 파일 넣기 — 새 세션 글칸과 같은 첨부 부품. 올라가면 그 꼬리(좌표)를 글칸에 넣는다. ──
   const att = composerAttach({ projectId: () => ctx.id, onChanged: () => ctx.onChanged?.(), dead: () => destroyed });
-  const putBtn = el('button', { class: 'pn-con-put', type: 'button', text: '글칸에 넣기', hidden: true,
+  const putBtn = el('button', { class: 'pn-con-put', type: 'button', text: '입력칸에 추가', hidden: true,
     onclick: () => {
       if (att.busy()) { toast('파일을 올리는 중이에요 — 다 올라가면 넣어 주세요.'); return; }
       const tail = att.tail();

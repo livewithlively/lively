@@ -1400,7 +1400,7 @@ function viewerPart(ctx: PartCtx): Part {
     return {
       title: base(at), sub: at,
       rows: [
-        { label: '새로고침', icon: 'refresh', run: () => void open(at, true, true) },
+        ...(ed ? [] : [{ label: '새로고침', icon: 'refresh', run: () => void open(at, true, true) }]),   // 고치는 중에는 쓰던 글이 화면에서 사라진다
         ...(canEdit(at) && !ed ? [{ label: '고치기', icon: 'pencil', run: () => void beginEdit() }] : []),
         { label: '내려받기', icon: 'download', run: () => void authDownload(fileUrl(at) + '&download=1', base(at)) },
         { sep: true, label: '' },

@@ -657,11 +657,11 @@ function pjvCursorSpot(x, y) {
 //  선행 · 후행(#1308)은 connector 노드를 끄는 것과 같은 결과다. 먼 곳에 있거나 스크롤 밖에 있는 것은 끌어다 놓을 수 없다.
 function pjvGtScheduleRow(n, savePatch, dep, x: number, y: number): CtxRow | null {
   const rows: CtxRow[] = [];
-  if (n.own) rows.push({ label: '일정 지우기', icon: 'x', run: () => savePatch(n, { start_date: null, due_date: null }) });
   // 한쪽만 지우는 건 양쪽이 다 있을 때만 의미가 있다(하나뿐이면 '일정 지우기'와 같은 동작).
   if (n.row.start_date && n.row.due_date) {
     rows.push({ label: '시작일 지우기', run: () => savePatch(n, { start_date: null }) }, { label: '마감일 지우기', run: () => savePatch(n, { due_date: null }) });
   }
+  if (n.own) rows.push({ label: '일정 지우기', icon: 'x', run: () => savePatch(n, { start_date: null, due_date: null }) });
   rows.push({ label: '', sep: true },
     { label: '선행 지정', icon: 'link', run: () => { pjvGtDepPicker(pjvCursorSpot(x, y), n, dep, true); } },
     { label: '후행 지정', icon: 'link', run: () => { pjvGtDepPicker(pjvCursorSpot(x, y), n, dep, false); } });

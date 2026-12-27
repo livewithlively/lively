@@ -25,6 +25,9 @@
 //  T18 단추만 있는 줄이 목록으로 늘어선 것     → 줄이다(T16 의 경계). 단추로 메뉴를 만든다
 //  T19 제 메뉴가 있는 줄을 둘 이상 담은 카드     → 줄이 아니라 상자다. 빈 자리와 같다. 하나만 담은 카드는 줄이다(경계)
 //  T20 이름의 «—» 뒤 설명 · 끝의 ▾ 는 뗀다. 끌어서 하는 일(드래그)은 누르는 일이 아니라 행이 없다
+//  T21 켜고 끄는 스위치 · 줄 이름을 그대로 되풀이한 그림 단추 → 하는 일이 이름에 없으니 행이 없다
+//  T22 마우스를 올려야 보이는(visibility) 단추 → 행이 된다 · 감춘(hidden, display:none) 단추 → 행이 없다
+//  T23 한 줄짜리 목록을 담은 카드의 머리     → 그 줄의 [⋯] 를 대신 누르지 않는다. 카드 제 머리의 [⋯] 는 누른다(경계)
 //  W1  페이지 오류 0
 //
 // fail-first: `SRC_ROOT=<변경 전 트리>` 로 물리면 T1~T8 · T11~T13 · T15 가 빨갛다(2026-12-28 실측). T16 · T17 · T19 · T20 은 첫 판(단추가 있으면 다 줄로 친 것)에서 빨갰다. T9 · T10 · T14 는 종전에도 같았다(경계).
@@ -65,7 +68,7 @@ async function PAGE_MAIN() {
   REG.registerCtx("read", () => ({ rows: [{ label: "전체 복사", run() {} }], picked: [{ label: "입력칸에 추가", run() {} }] }));
   REG.registerCtx("readdots", (hit) => ({ rows: [], picked: [], more: hit.el.querySelector(".dots") }));
   const menuOn = (sel, label) => $(sel).addEventListener("click", (e) => { (MENU.showRowMenu || ((b, rows) => MENU.showCtxMenu(1, 1, rows)))(e.currentTarget, [{ label, run() {} }]); });
-  menuOn("#t2 .dots", "점 셋 메뉴"); menuOn("#t3 .dots", "줄 메뉴"); menuOn("#t13b .dots", "문서 메뉴");
+  menuOn("#t2 .dots", "점 셋 메뉴"); menuOn("#t3 .dots", "줄 메뉴"); menuOn("#t13b .dots", "문서 메뉴"); menuOn("#t23 .dots", "줄 메뉴"); menuOn("#t23b .dots", "카드 메뉴");
   document.body.dataset.ctxSurface = "page";
   REG.mountCtxMenus(document.body, {});
 
@@ -105,6 +108,10 @@ async function PAGE_MAIN() {
   R.t19 = await rclick("#t19 h4");
   R.t19b = await rclick("#t19b h4");
   R.t20 = await rclick("#t20 b");
+  R.t21 = await rclick("#t21 span");
+  R.t22 = await rclick("#t22 b");
+  R.t23 = await rclick("#t23 h4");
+  R.t23b = await rclick("#t23b p");
   R.t15 = REG.shareUrl ? REG.shareUrl("https://a.test/ui/?embed=1&ui=classic#/k/x") : null;
   R.errors = errors;
   document.getElementById("out").textContent = JSON.stringify(R) + "\nENDRESULT";
@@ -132,6 +139,10 @@ const PAGE = `<!doctype html><meta charset="utf-8"><style>
 <div class="card" id="t19"><h4>진행 중</h4><button>모두 고르기</button><div class="row" data-ctx="doc">하나</div><div class="row" data-ctx="doc">둘</div></div>
 <div class="card" id="t19b"><h4>한 줄</h4><button>모두 고르기</button><div class="row" data-ctx="doc">하나</div></div>
 <div class="row" id="t20"><b>이름 다듬기</b><button aria-label="범위 풀기 — 전체 보기"><svg width="9" height="9"></svg></button><button>정렬 ▾</button><button title="드래그해서 순서 바꾸기"><svg width="9" height="9"></svg></button></div>
+<div class="row" id="t21"><span>리니어 받아 오기</span><button role="switch" aria-label="리니어 켜기"></button><button aria-label="리니어 받아 오기"><svg width="9" height="9"></svg></button><button>지금 실행</button></div>
+<div class="row" id="t22"><b>버린 세션</b><button style="visibility:hidden" title="지난 세션으로 되돌립니다">되돌리기</button><button hidden>권한 바꾸기</button><button style="display:none">잠그기</button></div>
+<div class="card" id="t23"><h4>찾은 문서</h4><ul><li><b>하나</b><button class="dots" aria-label="더 보기" data-log="t23">⋯</button></li></ul></div>
+<div class="card" id="t23b"><div class="head"><h4>카드</h4><button class="dots" aria-label="더 보기" data-log="t23b">⋯</button></div><p>본문</p></div>
 <pre id="out">PENDING</pre>
 <script>${bundle}</script><script>(${PAGE_MAIN.toString()})();</script>`;
 
@@ -166,6 +177,10 @@ same(R.t18.rows, ["둘", "숨기기"], "T18 목록으로 늘어선 줄은 단추
 same(R.t19.rows, SURF, "T19 제 메뉴가 있는 줄을 여럿 담은 카드 — 빈 자리와 같다");
 same(R.t19b.rows, ["모두 고르기"], "T19 하나만 담은 카드는 줄이다(경계)");
 same(R.t20.rows, ["범위 풀기", "정렬"], "T20 이름의 설명과 ▾ 를 떼고, 끌어서 하는 일은 뺀다");
+same(R.t21.rows, ["지금 실행"], "T21 스위치와 줄 이름을 되풀이한 그림 단추는 행이 아니다");
+same(R.t22.rows, ["되돌리기"], "T22 마우스를 올려야 보이는 단추는 행이고, 감춘 단추는 행이 아니다");
+same([R.t23.rows, R.t23.clicks], [SURF, []], "T23 한 줄짜리 목록을 담은 카드의 머리 — 그 줄의 [⋯] 를 누르지 않는다");
+same([R.t23b.rows, R.t23b.clicks], [["카드 메뉴"], ["t23b"]], "T23 카드 제 머리의 [⋯] 는 대신 누른다(경계)");
 same(R.t15, "https://a.test/ui/?ui=classic#/k/x", "T15 액자 표식이 빠진 주소");
 same(R.errors, [], "W1 페이지 오류 없음");
 console.log(fails ? `\n${fails}건 실패` : `\n${pass}건 통과`);

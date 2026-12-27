@@ -133,7 +133,10 @@ export function mountCtxShell(h: CtxShellHooks): void {
     if (m || sidFromId) {
       const sid = m ? decodeURIComponent(m[1]) : sidFromId;
       //  줄이 제 «숨기기» 를 들고 온 목록(프로젝트 카드 안 · 지난 세션)은 그 뜻을 쓴다. 휴지통은 세션 메뉴에 이미 있다.
-      return sessionMenu(findSess(sid), sid, hit.el, { hide: inst.close && inst.close.kind !== 'trash' ? () => inst.close!.run() : undefined });
+      const s = findSess(sid), m2 = sessionMenu(s, sid, hit.el, { hide: inst.close && inst.close.kind !== 'trash' ? () => inst.close!.run() : undefined });
+      //  목록에서 못 찾은 세션(열어 둔 창으로만 선 줄)도 고정과 숨기기는 이 줄의 일이라 된다.
+      return s ? m2 : { ...m2, title: inst.title || m2.title, rows: [...m2.rows, SEP, { label: isInstancePinned(id) || inst.pinned ? '맨 위 고정 해제' : '맨 위에 고정', icon: 'pin', run: () => toggleInstancePin(id) },
+        { label: '목록에서 숨기기', icon: 'x', run: () => { if (inst.close) inst.close.run(); else h.closeInstance(id); } }] };
     }
     const on = isInstancePinned(id) || !!inst.pinned;
     const close = inst.close;

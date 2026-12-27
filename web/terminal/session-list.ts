@@ -2,7 +2,8 @@
 //  소비자: terminal/routes.ts + 대시보드 '내 AI 세션'(openSessPrompts — 배럴 terminal.ts 경유).
 //  import 방향: status-filter·select-bar·session-form(전부 아래층)만 본다 — routes.ts 는 보지 않는다.
 import { api, el, sv, toast } from '../core.js';
-import { pjvPopover } from '../projects/popover.js';   // #1841 행 ⋯ 메뉴 — 프로젝트 표와 같은 팝오버(리프 모듈, 순환 없음)
+import { showRowMenu } from '../v2/ctx-menu.js';   // 행 ⋯ 메뉴 — 다른 화면의 줄과 같은 메뉴(#6565)
+import { touchOnly } from '../lib/touch-only.js';
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
 import { overlay } from '../admin.js';
 // #1582 — 세션 종료·목록제거 확인창은 전 화면 공용 정의 하나만 쓴다.
@@ -324,13 +325,12 @@ function tsessRow(s, ctx) {
   const more = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '세션 작업', text: '⋯' });
   more.onclick = (e) => {
     e.stopPropagation();
-    const menu = el('div', { class: 'pjv-menu' });
-    const close = pjvPopover(more, menu, { align: 'right' });
-    const mk = (label, fn, danger?) => { const b = el('button', { class: 'pjv-menu-item' + (danger ? ' danger' : ''), type: 'button' }, el('span', { text: label })); b.onclick = () => { close(); fn(); }; return b; };
-    menu.append(mk('질문 모아보기', () => openSessPrompts(s)));
-    menu.append(mk('새 창에서 열기', () => doOpen()));
-    if (s.owned && !s.restorable) menu.append(mk('이름·초대 수정', () => openTermEdit(s, cfg, view)));
-    if (s.owned) menu.append(mk(s.restorable ? '휴지통으로' : '종료', () => doEnd(), true));
+    showRowMenu(more, [
+      ...(touchOnly() ? [] : [{ label: '새 창에서 열기', icon: 'window', run: () => doOpen() }]),
+      { label: '질문 목록', icon: 'chat', run: () => openSessPrompts(s) },
+      ...(s.owned && !s.restorable ? [{ label: '이름과 초대 바꾸기', icon: 'pen', run: () => openTermEdit(s, cfg, view) }] : []),
+      ...(s.owned ? [{ sep: true, label: '' }, { label: s.restorable ? '휴지통으로' : '종료', icon: s.restorable ? 'trash' : 'x', danger: true, run: () => doEnd() }] : []),
+    ], { title: s.label || '' });
   };
   addCell.append(more);
 

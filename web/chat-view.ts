@@ -55,7 +55,7 @@ registerCtx('chat-link', (hit) => {
   const path = a.getAttribute('data-path') || '';
   const kn = a.getAttribute('data-kn') || '';
   const href = a.getAttribute('href') ? a.href : '';
-  if (kn) return { ...wikiDocMenu({ name: kn, title: (a.textContent || '').trim() || kn }, { peek: () => a.click() }), sub: '지식' };
+  if (kn) return { ...wikiDocMenu({ name: kn, title: (a.textContent || '').trim() || kn }, { peek: () => a.click(), deleted: () => { /* 보던 대화에 그대로 있는다 */ } }), sub: '지식' };
   const file = path && href ? linkDownload(href) : null;
   const rows: CtxRow[] = [
     { label: '열기', icon: 'open', run: () => a.click() },

@@ -1867,8 +1867,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  #5713 요청 탭은 × 가 없다 — 닫는 탭이 아니라 요청을 다 하면(또는 «나중에» 로 접으면) 사라지는 탭이다.
     const x = pinned || tabBase(key) === SESSASK_TAB || (detachX && !on) ? null : el('button', {
       class: 'pn-tab-x', type: 'button', tabindex: '-1',
-      title: detachX ? `${nm} 을(를) 이 세션에서 뗍니다 — 앱의 데이터는 그대로 남아요` : `${nm} 탭 닫기`,
-      'aria-label': detachX ? `${nm} 떼기` : `${nm} 닫기`,
+      title: detachX ? `${nm} 을(를) 이 세션에서 뺍니다. 앱의 데이터는 그대로 남아요` : `${nm} 탭 닫기`,
+      'aria-label': detachX ? `${nm} 빼기` : `${nm} 닫기`,
       //  폭은 **마우스로** 닫을 때만 얼린다 — 손가락은 pointerleave 가 click 보다 먼저 와서 풀 기회가 없다(격리 리뷰 지적).
       onclick: (e: MouseEvent) => { e.stopPropagation(); const pt = (e as PointerEvent).pointerType; closeTab(zone, key, { pointer: pt ? pt === 'mouse' : e.detail > 0 && matchMedia('(pointer: fine)').matches }); },   // 사파리 click 엔 pointerType 이 없다
     }, pnIcon('x', 'pn-i xs'));
@@ -1878,6 +1878,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     b.setAttribute('style', ac);
     const w = el('span', { class: 'pn-tabwrap' + (on ? ' on' : '') + (pinned ? ' pinned' : ''), 'data-tab': key, style: ac, role: 'presentation' }, b, x) as HTMLElement;
     //  휠 클릭 = 닫기(크롬·사파리). 누를 때 브라우저의 자동 스크롤이 뜨지 않게 mousedown 도 막는다.
+    w.addEventListener('contextmenu', (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); tabMenu(e, zone, key); });   // × 위에서도 이 탭의 메뉴(#6565)
     w.addEventListener('mousedown', (e: MouseEvent) => { if (e.button === 1) e.preventDefault(); });
     w.addEventListener('auxclick', (e: MouseEvent) => {
       if (e.button !== 1) return;

@@ -594,7 +594,7 @@ export function mountDock(host: DockHost): DockHandle {
     const seamOk = !!seamEl();
     return [
       { label: '위치', icon: 'moveto', sub: [
-        { label: '이음매', hint: seamOk ? '세션과 사이드바 사이 — 세로를 안 써요' : '지금 화면엔 이음매가 없어요', checked: p.home === 'seam', off: !seamOk, run: () => set({ home: 'seam' }) },
+        ...(seamOk ? [{ label: '이음매', hint: '세션과 사이드바 사이', checked: p.home === 'seam', run: () => set({ home: 'seam' }) }] : []),
         { label: '사이드바 아래', hint: '사이드바 폭을 따라 커져요', checked: p.home === 'float', run: () => set({ home: 'float' }) },
       ] },
       { label: '크기', icon: 'sliders', hint: '구분선을 끌어도 돼요', sub: SCALE_PRESETS.map((o) => ({ label: o.label, checked: Math.abs(p.sc - o.sc) < 0.005, run: () => set({ sc: o.sc }) })) },

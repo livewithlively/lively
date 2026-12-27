@@ -127,18 +127,19 @@ function norm(r: CtxRow[] | CtxResult | null | undefined | void): CtxResult | nu
 //  화면마다 줄의 종류가 수백 가지라 표를 일일이 달면 새 화면이 늘 빠진다(2026-12-28 순회: 96화면 412종이 바탕 메뉴만 떴다).
 //  줄에는 이미 할 수 있는 일이 단추로 서 있으므로 그것을 읽는다 — 이름도 하는 일도 그 단추의 것이라 화면과 어긋나지 않는다.
 /** [⋯] — 그 줄의 메뉴를 여는 단추. */
-const MORE_SEL = '[data-ctx-more], [aria-label="더 보기"], [aria-label="더보기"], .pjv-trow-more, .v2-sa-more, .wk-more';
+const MORE_SEL = '[data-ctx-more], [aria-label="더 보기"], [aria-label="더보기"], [aria-haspopup="menu"][aria-label$=" 더 보기"], .pjv-trow-more, .v2-sa-more, .wk-more';
 /** 줄 · 카드로 치는 것. 화면을 통째로 싸는 상자(section · main · aside)는 아니다. */
 const ROW_SEL = 'a[href], button, summary, tr, li, article, [role="button"], [role="listitem"], [role="option"], [role="row"], [role="tab"], [data-ctx-row]';
 const ROW_CLS = /(?:^|[\s_-])(?:row|card|item|tile|li|line|chip)(?:$|[\s_-])/i;
 const NOT_ROW_SEL = 'body, main, aside, nav, header, section, form, dialog, [role="dialog"], [role="toolbar"], [role="tablist"], [role="list"], [data-ctx-surface]';
-const DANGER_WORD = /삭제|휴지통|지우기|끊기|내보내기|로그아웃|비활성/;
+const DANGER_WORD = /삭제|휴지통|지우기|제거|끊기|로그아웃|비활성/;
 const AUTO_MAX = 8;
 const clean = (s: string | null | undefined): string => String(s || '').replace(/\s+/g, ' ').trim();
 const shown = (n: Element): boolean => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 /** 단추의 이름 — 화면에 적힌 글이 먼저다. 그림만 있는 단추는 aria-label, 그다음 title 의 첫 마디. */
 export function actName(b: Element): string {
-  const seen = clean((b as HTMLElement).innerText ?? b.textContent).replace(/^[^\p{L}\p{N}[(「]+\s*/u, '').replace(/\s*[→↗›»✓✕×▾▸⌄]+$/u, '');   // 글 앞뒤의 그림 글자(✓ ✕ ＋ ↗)는 이름이 아니다
+  const seen = (clean((b as HTMLElement).innerText) || clean(b.textContent))   // 마우스를 올려야 보이는 단추는 innerText 가 비어 있다
+    .replace(/^[^\p{L}\p{N}[(「]+\s*/u, '').replace(/\s*[→↗›»✓✕×▾▸⌄]+$/u, '');   // 글 앞뒤의 그림 글자(✓ ✕ ＋ ↗)는 이름이 아니다
   const head = (k: string): string => clean(b.getAttribute(k)).split(/\s+[—–-]\s+|[.(]/)[0].trim();
   //  문장은 설명이지 이름이 아니다 · 끌어서 하는 일은 누르는 일이 아니다
   for (const t of [seen, head('aria-label'), head('title')]) if (t && t.length <= 24 && /[가-힣a-z]/i.test(t) && !/(니다|세요|어요|아요|해요)$|^(드래그|끌어)/.test(t)) return t;
@@ -173,6 +174,11 @@ function isBar(row: Element): boolean {
   const c = row.classList[0];
   return ![...(row.parentElement?.children || [])].some((x) => x !== row && x.tagName === row.tagName && (!c || x.classList[0] === c));
 }
+/** 이 단추가 상자(row) 안의 다른 줄에 딸렸나 — 한 건짜리 목록을 담은 카드의 머리에서 그 한 건의 [⋯] 를 누르지 않는다. */
+function innerRow(b: Element, row: Element): boolean {
+  for (let n = b.parentElement; n && n !== row; n = n.parentElement) if (bound.has(n) || dset(n)?.ctx || n.matches('tr, li, [role="row"], [role="listitem"]')) return true;
+  return false;
+}
 /** 제 메뉴가 있는 줄을 둘 이상 담은 상자(태스크 묶음 카드 …) — 안의 단추는 저마다 딴 줄의 것이라 한 메뉴로 섞지 않는다. */
 function holdsRows(row: Element): boolean {
   let n = 0;
@@ -186,16 +192,17 @@ export function autoItem(target: Element, root: Element): { more?: HTMLElement; 
   if (!row) return null;
   const more = row.matches(MORE_SEL + ', [aria-haspopup="menu"]') ? row : [...row.querySelectorAll(MORE_SEL)].filter((n) => !(n as HTMLButtonElement).disabled);
   const one = Array.isArray(more) ? (more.length === 1 ? more[0] : null) : more;
-  if (one) return { more: one as HTMLElement, rows: [] };
+  if (one && !innerRow(one, row)) return { more: one as HTMLElement, rows: [] };
   if (isBar(row) || holdsRows(row)) return null;
   const title = clean((row.querySelector('b, strong, h2, h3, h4, [class*="title"], [class*="name"], .t, .n') as HTMLElement | null)?.textContent).slice(0, 80) || undefined;
   const rows: CtxRow[] = [], names = new Set<string>();
   const acts = row.matches('button, summary, [role="button"]') && !row.querySelector('button, a[href], [role="button"]') ? [] : [...row.querySelectorAll('button, [role="button"], a[href]')];
   for (const b of acts) {
     if (rows.length >= AUTO_MAX) break;
-    if ((b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true' || b.matches(MORE_SEL + ', .hint-i') || b.closest(OWN_MENU_SEL)) continue;
+    if ((b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true' || b.matches(MORE_SEL + ', .hint-i, [role="switch"]') || b.closest(OWN_MENU_SEL) || !b.getClientRects().length) continue;   // 감춘 단추는 지금 못 하는 일이다
     const name = actName(b);
     if (!name || names.has(name) || name === title || (b.tagName === 'A' && !shown(b))) continue;
+    if (!clean(b.textContent) && clean(row.textContent).includes(name)) continue;   // 그림 단추가 줄 이름을 되풀이할 뿐이면 무엇을 하는지 알 수 없다
     names.add(name);
     rows.push({ label: name, danger: DANGER_WORD.test(name) || undefined, run: () => (b as HTMLElement).click() });
   }

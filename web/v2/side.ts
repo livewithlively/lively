@@ -2789,7 +2789,7 @@ async function tidyArchive(): Promise<void> {
   const names = rows.slice(0, 3).map((r) => r.proj!.name).join(' · ') + (rows.length > 3 ? ` 외 ${rows.length - 3}개` : '');
   if (!await confirmDialog({
     title: `프로젝트 ${rows.length}개를 보관할까요?`, danger: myLiveN > 0,
-    confirmText: '보관하기', cancelText: '취소',
+    confirmText: '보관', cancelText: '취소',
     message: myLiveN > 0
       ? `지금 돌고 있는 내 세션 ${myLiveN}개는 그 자리에서 멈추고 지난 세션이 됩니다.`
       : '고른 프로젝트와 그 아래 세션이 사이드바·보드에서 빠집니다.',
@@ -2830,7 +2830,7 @@ function tidyBar(): HTMLElement {
 function paintTidyBar(): void {
   if (!tidyBarEl) return;
   const n = tidySel.size;
-  const go = el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: n > 1 ? `${n}개를 보관` : '보관하기' }) as HTMLButtonElement;
+  const go = el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: n > 1 ? `${n}개를 보관` : '보관' }) as HTMLButtonElement;
   if (!n) go.disabled = true;
   go.onclick = () => void tidyArchive();
   tidyBarEl.replaceChildren(
@@ -3664,7 +3664,9 @@ export function listCtxRows(id: number): CtxRow[] {
   const fav = listFavCtxRow(id);   // #3870 — 그 줄에서 바로 즐겨찾기에 넣고 뺀다(모르면 행 없음)
   const l = (last?.data.lists || []).find((x) => Number(x.id) === id) || null;
   return [
-    ...windowRow(href),
+    { label: '새 프로젝트', icon: 'projNew', run: () => { void import('../projects/project-form.js').then((m) => { m.openProjectV2Form(boardReload, { listId: id }); })
+      .catch(() => toast('창을 열지 못했습니다. 화면을 새로고침한 뒤 다시 눌러 주세요.', true)); } },
+    ...windowRow(href), { sep: true, label: '' },
     ...(l ? [{ label: '이름 바꾸기', icon: 'pen', run: () => { void promptDialog({ title: '리스트 이름', value: String(l.name || '') }).then(async (v) => {
       if (!v || v === l.name) return;
       try { await api('/api/ui/v6/project-lists/' + id, { method: 'POST', body: JSON.stringify({ name: v }) }); boardReload(); }

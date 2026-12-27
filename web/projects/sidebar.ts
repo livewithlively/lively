@@ -18,7 +18,7 @@ import { listFavMsg } from '../lib/list-fav.js';   // #3870 — 셸 ↔ 액자 �
 import { PJV_LIST_COLORS, openFolderForm, openListForm, pjvFolderIsArchive, pjvFolderIsSpace, pjvHarmonizeColor, pjvListStatusEditor, pjvSaveListMembers } from './list-forms.js';
 import { confirmDialog, promptDialog } from '../ui-primitives.js';
 import { showRowMenu, type CtxRow } from '../v2/ctx-menu.js';
-import { bindCtx, copyLinkRow } from '../v2/ctx-registry.js';
+import { bindCtx, copyLinkRow, windowRow } from '../v2/ctx-registry.js';
 import { pjvContainerCmp, pjvProjAddRow, pjvProjDelete, pjvProjRow, pjvProjTeamControl, pjvRenderStatusGroups } from './rows.js';
 import { pjvBoardMineOnly, pjvFolderDrag, pjvListOpen, pjvProjClosedView, pjvSideDrag } from './state.js';
 
@@ -153,7 +153,7 @@ function pjvListMenuRows(list, reload, favCtx?: { isFav: boolean, onToggle: (nex
     { label: '새 프로젝트', icon: 'projNew', run: () => {   // 만드는 창은 누를 때 부른다 — 정적으로 물면 이 파일과 순환한다(check-imports)
       void import('./project-form.js').then((m) => { m.openProjectV2Form(reload, { listId: Number(list.id) }); }).catch(() => toast('새 프로젝트 창을 열지 못했습니다.', true));
     } },
-    MENU_SEP,
+    ...windowRow('#/projects2/l/' + list.id), MENU_SEP,
     { label: '이름 바꾸기', icon: 'pen', run: () => { void promptDialog({ title: '리스트 이름', value: name }).then(async (v) => {
       if (!v || v === name) return;
       try { await api('/api/ui/v6/project-lists/' + list.id, { method: 'POST', body: JSON.stringify({ name: v }) }); if (reload) reload(); }
@@ -636,6 +636,7 @@ function pjvFolderMenuRows(folder, reload): CtxRow[] {
     { label: '새 리스트', icon: 'list', run: () => { openListForm(reload, undefined, { folderId: folder.id }); } },
     ...(isSpace ? [{ label: '새 폴더', icon: 'folder', run: () => { openFolderForm(reload, undefined, { parentId: folder.id }); } }] : []),  // #766 스페이스 하위 폴더 생성
     MENU_SEP,
+    ...windowRow('#/projects2/f/' + folder.id),
     { label: kindLabel + ' 설정', icon: 'gear', run: () => { openFolderForm(reload, folder); } },
     // '최상위로 옮기기' 는 **스페이스에만** 남긴다(#1067) — 아카이브에 치워둔 스페이스를 꺼내는 유일한 경로라 없애면 갇힌다.
     //  일반 폴더는 최상위로 나가면 '스페이스 미지정' 이 되므로 이 경로를 막았다(옮기려면 폴더 설정에서 상위 스페이스를 바꾼다).

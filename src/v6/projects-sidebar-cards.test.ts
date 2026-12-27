@@ -206,8 +206,8 @@ test("N3 이름칸 자리 — 최상위 폴더면 이름표 아래, 하위 폴�
 });
 
 test("W2 배선: [정리]의 새 리스트 · 새 폴더가 그 폴더 id 를 넘기고, 만들기가 newItemPlan 과 폴더 옮기기를 쓰며, 이름칸은 그 자리에 선다", () => {
-  assert.match(SIDE, /run: \(\) => openNew\('list', g\.folderId\)/);
-  assert.match(SIDE, /run: \(\) => openNew\('folder', g\.folderId\)/);
+  assert.match(SIDE, /folderCtxRows\(Number\(g\.folderId\)\)/);   // [정리]와 우클릭이 같은 폴더 메뉴를 쓴다(#6565)
+  assert.match(SIDE, /export function folderCtxRows\(id: number\): CtxRow\[\] \{[\s\S]{0,700}?run: \(\) => openNew\('list', id\) \},\s*\{ label: '새 폴더', icon: 'folder', run: \(\) => openNew\('folder', id\)/);
   assert.match(SIDE, /function openNew\(kind: NewKind = 'proj', folderId: number \| null = null\): void \{ newKind = kind; newIn = folderId;/);
   assert.match(SIDE, /const plan = newItemPlan\(newKind, name, newIn\);\s*const made = await api\(plan\.path, \{ method: 'POST', body: JSON\.stringify\(plan\.body\) \}\)/);
   assert.match(SIDE, /if \(isList && plan\.moveTo != null\) \{\s*try \{\s*await api\('\/api\/ui\/v6\/project-lists\/' \+ made\.id \+ '\/folder', \{ method: 'POST', body: JSON\.stringify\(\{ folder_id: plan\.moveTo \}\) \}\);/);
