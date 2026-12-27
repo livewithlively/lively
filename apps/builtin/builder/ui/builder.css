@@ -846,3 +846,6 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-kcat .v2-bld-st { font-family: inherit; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .v2-kcat.on .v2-bld-st { color: var(--ink); }
 .v2-app-space[data-app="builder"] .v2-kcat .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* 펼친 접는 아이폰(#6915) — 높이 669 에 세 장이 다 들어오게 그림을 낮춘다. */
+html.v2-fold .v2-studio-intro-cards .pic { height: 60px; }
+html.v2-fold .v2-studio-intro-cards .pic > * { zoom: .72; }

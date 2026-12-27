@@ -282,7 +282,7 @@ export function bgSetupLine(line: BgSetupLine | null): void {
 }
 /** (순수) 올리기 줄의 문구 — 다 올렸는데 자료로 안 만든 것이 있으면 그 수와 이유를 붙인다(파일은 폴더에 그대로다). */
 export function uploadLineText(s: BgUploadState): string {
-  if (s.running) return `파일 올리는 중 · ${fmt(s.done)} / ${fmt(s.total)} — 이 창을 닫으면 멈춰요`;
+  if (s.running) return `파일 올리는 중 · ${fmt(s.done)} / ${fmt(s.total)}. 이 창을 닫으면 멈춰요`;
   const head = s.failed ? `${fmt(s.done)}개를 올렸고 ${fmt(s.failed)}개는 못 올렸어요` : `파일 ${fmt(s.done)}개를 다 올렸어요`;
   return s.notSource ? `${head} · ${fmt(s.notSource)}개는 음악·영상·압축 파일 같은 것이라 자료로 만들지 않았어요(파일은 그대로 있어요)` : head;
 }

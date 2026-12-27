@@ -282,7 +282,7 @@ function appConsent(app: SessionApp, aiRunText?: string): Promise<boolean> {
         //  로그인·파일) 돌고, 받는 길은 이 앱 화면에서 내가 보낸 것뿐이다(앱 서버 · 자동화 · 작업 안에서는 거절 — agent-jobs/service.ts).
         app.tools.includes('agent_job_run') ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '에이전트 작업' }),
           el('div', { class: 'v2-consent-chips' },
-            el('span', { class: 'v2-consent-chip', text: '이 앱 화면에서 내가 보낸 지시를 별도 작업 컨테이너에서 내 이름으로 돌려요. 내 Claude 구독을 쓰고 내 홈의 파일과 로그인에 닿아요. 앱 서버나 자동화가 혼자 보내지는 않아요.' }))) : null,
+            el('span', { class: 'v2-consent-chip', text: '이 앱 화면에서 내가 보낸 지시를 별도의 작업 공간에서 내 이름으로 실행해요. 내 Claude 구독을 쓰고, 내 홈 폴더의 파일과 로그인 정보를 쓸 수 있어요. 앱 서버나 자동화가 혼자 보내지는 않아요.' }))) : null,
         // AI 실행(#4488 앱 v2-9) — '앱이 AI 를 돌리나(누구 돈 · 누구 계정으로)'. 이 앱에 지정해 둔 계정이 있으면 그것이고, 없으면 내 구독부터 차례대로
         //  고른다(#6745 · src/ai-runs/service.ts accountFor). 그래서 고정 문구 대신 이 앱이 실제로 쓰는 계정을 말한다 —
         //  API 키 · 공용 시트(#5081) · 내 구독 · 남의 구독 · 차례대로(lib/ai-run-consent · ensureAppGrant 가 설정을 읽어 넘긴다).
@@ -305,7 +305,7 @@ function appConsent(app: SessionApp, aiRunText?: string): Promise<boolean> {
         //  동의한 구성원이 함께 보고(세션에 붙이면 .lively/apps/<앱>/ 로도 보인다), 다른 폴더 · 다른 앱 폴더에는 닿지 않는다.
         app.appFolder ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '앱 폴더' }),
           el('div', { class: 'v2-consent-chips' },
-            el('span', { class: 'v2-consent-chip', text: '이 앱 전용 폴더에 파일을 올리고 받을 수 있어요(내 이름으로 올려요). 이 앱에 동의한 구성원이 그 파일을 함께 봐요. 다른 폴더에는 닿지 않아요.' }))) : null,
+            el('span', { class: 'v2-consent-chip', text: '이 앱 전용 폴더에 파일을 올리고 받을 수 있어요(내 이름으로 올려요). 이 앱에 동의한 구성원이 그 파일을 함께 봐요. 다른 폴더는 볼 수 없어요.' }))) : null,
         // 선언된 사이트 — 앱이 화면에 싣거나 직접 연결하는 곳. 없으면 줄 자체를 안 그린다(없는 걸 설명하지 않는다).
         app.sites.length ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '사이트' }),
           el('div', { class: 'v2-consent-chips' }, ...chips(app.sites.map((d) => d === '*' ? '모든 사이트(화면에 싣기)' : d), ''))) : null,

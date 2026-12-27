@@ -21,7 +21,7 @@ import { sectionHead } from './admin-widgets.js';
 export async function sourceVisPolicyPanel(detail, opts: { bare?: boolean; onChange?: () => void } = {}): Promise<void> {
   const reload = () => { opts.onChange?.(); return sourceVisPolicyPanel(detail, opts); };
   const head = () => (opts.bare ? null : sectionHead('자료 공개범위',
-    '슬랙·지메일 같은 커넥터로 수집되는 자료를 누가 볼 수 있는지 정합니다. 채널별로 예외를 둘 수 있어요.'));
+    '슬랙·지메일 같은 커넥터로 수집되는 자료를 누가 볼 수 있는지 정합니다. 채널별로 예외를 둘 수 있습니다.'));
   const wrap = (...kids) => (opts.bare ? el('div', { class: 'svp-bare' }, ...kids) : el('div', { class: 'card' }, ...kids));
   busy(detail, el('div', {}, head(), wrap(skeleton('정책을 불러오는 중'))));
 
@@ -32,7 +32,7 @@ export async function sourceVisPolicyPanel(detail, opts: { bare?: boolean; onCha
     //  서버 장애·권한 문제와 구분하지 못하고 새로고침만 반복한다. 무엇이 없어서 안 되는지 그대로 말한다.
     const body = e?.body?.enterprise_required
       ? el('div', { class: 'svp-warn' },
-          el('b', { text: '이 배포에는 자료 공개범위 정책 기능이 없어요' }),
+          el('b', { text: '이 배포에는 자료 공개범위 정책 기능이 없습니다' }),
           el('span', { text: String(e.message ?? '') }))
       : errorNote(e, '정책을 불러오지 못했습니다');
     replaceKids(detail, el('div', {}, head(), wrap(body)));
@@ -44,7 +44,7 @@ export async function sourceVisPolicyPanel(detail, opts: { bare?: boolean; onCha
 
   // 축이 꺼져 있으면 여기서 정한 규칙이 강제되지 않는다 — 설정만 남고 안 걸리는 상태를 만들지 않게 먼저 말한다.
   const axisWarn = axisOn ? null : el('div', { class: 'svp-warn' },
-    el('b', { text: '자료 공개범위가 꺼져 있어요' }),
+    el('b', { text: '자료 공개범위가 꺼져 있습니다' }),
     el('span', { text: '여기서 규칙을 만들어도 지금은 강제되지 않습니다. [맥락 공개범위]에서 자료 축을 먼저 켜세요.' }));
 
   const addBtn = el('button', { class: 'btn btn-primary', type: 'button', text: '+ 규칙 추가' });
@@ -58,10 +58,10 @@ export async function sourceVisPolicyPanel(detail, opts: { bare?: boolean; onCha
     wrap(
       axisWarn,
       opts.bare ? null : el('p', { class: 'muted', text:
-        '규칙은 앞으로 수집되는 자료에 적용됩니다. 채널을 지정한 규칙이 커넥터 전체 규칙보다 우선해요. ' +
-        '이미 쌓인 자료에도 적용하려면 [기존 자료에 소급 적용]을 누르세요.' }),
+        '규칙은 앞으로 수집되는 자료에 적용됩니다. 채널을 지정한 규칙이 커넥터 전체 규칙보다 우선합니다. ' +
+        '이미 모은 자료에도 적용하려면 [기존 자료에 소급 적용]을 누르세요.' }),
       rules.length ? el('div', { class: 'svp-list' }, ...rules.map((r) => ruleRow(r, targets, reload)))
-                   : el('p', { class: 'admin-hint', text: '아직 규칙이 없어요 — 모든 수집 자료가 전원에게 공개됩니다.' }),
+                   : el('p', { class: 'admin-hint', text: '아직 규칙이 없습니다. 수집한 자료를 모두가 볼 수 있습니다.' }),
       el('div', { class: 'svp-actions' }, addBtn, backfillBtn)),
   ));
 }
@@ -81,14 +81,14 @@ function ruleRow(r, targets, reload) {
   del.onclick = async () => {
     if (!confirm(`이 규칙을 지울까요?\n\n이미 잠긴 자료의 공개범위는 그대로 남고, 앞으로 수집되는 것만 달라집니다.`)) return;
     try { await api('/api/ui/source-vis-policy/delete', { method: 'POST', body: JSON.stringify({ id: r.id }) }); reload(); }
-    catch (e: any) { toast('지우지 못했습니다 — ' + e.message, true); }
+    catch (e: any) { toast('지우지 못했습니다. ' + e.message, true); }
   };
 
   // 이 규칙이 지금 몇 건에 걸리나 — 0건이면 잠근 줄 알았는데 아무것도 안 잠긴 상태다(조용한 무효).
   const hits = typeof r.matches === 'number'
     ? (r.matches > 0
         ? el('span', { class: 'svp-hits', text: `자료 ${r.matches}건` })
-        : el('span', { class: 'svp-hits svp-zero', title: '이 조건에 맞는 자료가 없어요 — 채널명이 다르거나 아직 수집되지 않았을 수 있어요',
+        : el('span', { class: 'svp-hits svp-zero', title: '이 조건에 맞는 자료가 없습니다. 채널 이름이 다르거나 아직 수집하지 않았을 수 있습니다',
                        text: '⚠ 걸리는 자료 0건' }))
     : null;
 
@@ -108,7 +108,7 @@ function openRuleForm(r, targets, reload) {
 
   const paintSystems = () => {
     sysIn.replaceChildren(
-      el('option', { value: '', text: systems.length ? '— 커넥터 선택 —' : '수집된 자료가 없어요' }),
+      el('option', { value: '', text: systems.length ? '커넥터 선택' : '수집된 자료가 없습니다' }),
       ...systems.map((sv) => el('option', { value: sv.system, text: `${sv.system} (자료 ${sv.n}건)` })));
     if (r?.match_system) sysIn.value = r.match_system;
   };
@@ -136,19 +136,19 @@ function openRuleForm(r, targets, reload) {
     'aria-checked': vis === 'members' ? 'true' : 'false' },
     el('span', { class: 'pjv-visrow-txt' },
       el('span', { class: 'pjv-visrow-title', text: '공개범위를 지정한 사람으로 제한' }),
-      el('span', { class: 'pjv-visrow-hint', text: '켜면 이 규칙에 걸리는 자료와 거기서 증류된 지식이 대상 외에는 보이지 않아요.' })),
+      el('span', { class: 'pjv-visrow-hint', text: '켜면 이 규칙에 걸리는 자료와 거기서 증류된 지식이 대상 외에는 보이지 않습니다.' })),
     sw);
 
   // 대상 컨트롤은 리스트·스페이스·공유폴더와 **같은 것**을 쓴다 — 같은 개념이 화면마다 다르게 생기면 규칙을 두 번 배운다.
   const preselect = (r?.members || []).filter((m) => m.subject_kind !== 'team').map((m) => m.member_id);
   const picker = compactPicker('공개 대상',
     (onChange) => memberPicker(preselect, { includeMe: !editing, onChange }),
-    { emptyText: '대상 없음 — 저장할 수 없어요', avatars: true, maxChips: 6 });
+    { emptyText: '대상이 없어 저장할 수 없습니다', avatars: true, maxChips: 6 });
   const audField = el('div', { class: 'field', style: 'margin-top:12px' + (vis === 'members' ? '' : ';display:none') },
     el('label', { class: 'field-label', text: '공개 대상' }), picker.trigger,
     // 오해 방지 — 이 한 줄이 이 화면에서 가장 중요하다.
     el('div', { class: 'admin-hint', style: 'margin-top:6px',
-      text: '※ 채널은 “어느 자료에 이 규칙을 걸지” 고르는 조건일 뿐이에요. 슬랙 채널 멤버가 자동으로 대상이 되지는 않습니다 — 여기서 직접 고르세요.' }));
+      text: '※ 채널은 어느 자료에 이 규칙을 적용할지 고르는 조건입니다. 슬랙 채널 멤버가 자동으로 추가되지 않습니다. 볼 사람을 여기서 직접 고르세요.' }));
 
   const toggle = () => {
     vis = vis === 'members' ? 'open' : 'members';
@@ -164,7 +164,7 @@ function openRuleForm(r, targets, reload) {
   const cancel = el('button', { class: 'btn', type: 'button', text: '취소' });
   const back = overlayBox(editing ? '규칙 수정' : '새 규칙',
     el('div', { class: 'field' }, el('label', { class: 'field-label', text: '커넥터' }), sysIn),
-    el('div', { class: 'field', style: 'margin-top:12px' }, el('label', { class: 'field-label', text: '채널 (선택 — 비우면 커넥터 전체)' }), chIn),
+    el('div', { class: 'field', style: 'margin-top:12px' }, el('label', { class: 'field-label', text: '채널 (선택, 비우면 커넥터 전체)' }), chIn),
     el('div', { class: 'field', style: 'margin-top:12px' }, visRow),
     audField,
     el('div', { class: 'ov-actions' }, save, cancel));
@@ -183,7 +183,7 @@ function openRuleForm(r, targets, reload) {
       const res = await api('/api/ui/source-vis-policy', { method: 'POST', body: JSON.stringify(body) });
       back.remove(); reload();
       // 저장은 됐지만 걸리는 자료가 0건이면 조용히 넘어가지 않는다 — 잠근 줄 알고 끝내는 게 제일 위험하다.
-      if (res && res.matches === 0) toast('저장했지만 지금 이 조건에 맞는 자료가 0건이에요 — 채널 이름을 확인하세요', true);
+      if (res && res.matches === 0) toast('저장했지만 지금 이 조건에 맞는 자료가 0건입니다. 채널 이름을 확인하세요', true);
     }
     catch (e: any) { save.disabled = false; toast(e.message, true); }
   };
@@ -222,10 +222,10 @@ function openBackfill(reload) {
     try {
       const d = await api('/api/ui/source-vis-policy/backfill', { method: 'POST', body: JSON.stringify({ dry_run: false }) });
       // 일부만 적용된 판을 «다 됐다» 로 읽지 않게 — 건너뛴 것·못 본 것이 있으면 같은 토스트에서 말하고, 읽을 수 있게 더 오래 띄운다.
-      const partial = (d.lock_busy ? ` · 다른 작업이 쥐고 있어 ${d.lock_busy}건은 건너뛰었습니다 — 다시 누르면 맞춥니다` : '')
+      const partial = (d.lock_busy ? ` · 다른 작업이 쓰고 있어 ${d.lock_busy}건은 건너뛰었습니다. 다시 누르면 적용합니다` : '')
         + (d.truncated ? ' · 한도에 걸려 오래된 자료는 못 봤습니다' : '');
       toast(`${d.locked}건을 잠그고 ${d.resynced ?? 0}건의 대상을 바꿨습니다` + partial, !!partial, partial ? 9000 : undefined);
       back.remove(); reload();
-    } catch (e: any) { (go as any).disabled = false; toast('적용하지 못했습니다 — ' + e.message, true); }
+    } catch (e: any) { (go as any).disabled = false; toast('적용하지 못했습니다. ' + e.message, true); }
   };
 }

@@ -69,11 +69,11 @@ export function consolePart(ctx: PartCtx): Part {
   const att = composerAttach({ projectId: () => ctx.id, onChanged: () => ctx.onChanged?.(), dead: () => destroyed });
   const putBtn = el('button', { class: 'pn-con-put', type: 'button', text: '입력칸에 추가', hidden: true,
     onclick: () => {
-      if (att.busy()) { toast('파일을 올리는 중이에요 — 다 올라가면 넣어 주세요.'); return; }
+      if (att.busy()) { toast('파일을 올리고 있습니다. 다 올라가면 입력해 주세요.'); return; }
       const tail = att.tail();
       if (!tail) return;
-      if (putIntoSession(ids(), tail.trim())) { toast('입력칸에 추가했어요. 설명을 적고 보내세요.'); att.clear(); putBtn.hidden = true; }
-      else toast('이 세션의 입력칸을 찾지 못했어요 — 세션 화면이 떠 있어야 합니다.', true);
+      if (putIntoSession(ids(), tail.trim())) { toast('입력칸에 추가했습니다. 설명을 적고 보내세요.'); att.clear(); putBtn.hidden = true; }
+      else toast('이 세션의 입력칸을 찾지 못했습니다. 세션 화면이 열려 있어야 합니다.', true);
     } }) as HTMLButtonElement;
   const attRow = el('div', { class: 'pn-con-att' }, att.chips, putBtn, att.fileIn);
   const attObs = typeof MutationObserver !== 'undefined' ? new MutationObserver(() => { putBtn.hidden = att.chips.hidden; }) : null;
@@ -91,7 +91,7 @@ export function consolePart(ctx: PartCtx): Part {
       el('div', { class: 'pn-con-menu-h', text: '누르면 입력칸에 추가합니다. 보내지는 않습니다.' }),
       //  이름을 앞에, 들어갈 문장은 그 아래(#6565) — 긴 문장이 앞이면 무엇을 시키는 줄인지 다 읽어야 알았다.
       ...list.map((ph) => el('button', { class: 'pn-con-mi', type: 'button', role: 'menuitem',
-        onclick: () => { closeMenu(); if (putIntoSession(ids(), ph.text)) toast('입력칸에 추가했어요. 읽어 보고 보내세요.'); else toast('이 세션의 입력칸을 찾지 못했어요.', true); } },
+        onclick: () => { closeMenu(); if (putIntoSession(ids(), ph.text)) toast('입력칸에 추가했습니다. 읽어 보고 보내세요.'); else toast('이 세션의 입력칸을 찾지 못했습니다.', true); } },
         el('span', { class: 'pn-con-mi-t', text: ph.hint }), el('small', { text: ph.text }))));
     foot.append(m); menuEl = m;
     anchor.setAttribute('aria-expanded', 'true');
@@ -109,11 +109,11 @@ export function consolePart(ctx: PartCtx): Part {
   const stopBtn = el('button', { class: 'pn-con-fb warn', type: 'button', text: '멈추기', hidden: true,
     onclick: async () => {
       if (!sid) return;
-      try { await api(`/api/ui/terminal/sessions/${encodeURIComponent(sid)}/keys`, { method: 'POST', body: JSON.stringify({ action: 'interrupt', by: 'console' }) }); toast('멈추라고 보냈어요.'); }
-      catch (e: any) { toast('멈추지 못했어요 — ' + (e?.message || e), true); }
+      try { await api(`/api/ui/terminal/sessions/${encodeURIComponent(sid)}/keys`, { method: 'POST', body: JSON.stringify({ action: 'interrupt', by: 'console' }) }); toast('멈추라고 보냈습니다.'); }
+      catch (e: any) { toast('멈추지 못했습니다. ' + (e?.message || e), true); }
     } }) as HTMLButtonElement;
   //  첨부 부품의 제 단추(att.btn)는 글칸 줄 모양이라 여기 안 세운다 — 이 칸의 단추가 같은 피커(att.fileIn)를 연다.
-  const fileBtn = el('button', { class: 'pn-con-fb pri', type: 'button', text: '＋ 파일', title: '파일·그림을 올리고 그 경로를 입력칸에 넣습니다', onclick: () => (att.fileIn as HTMLInputElement).click() }) as HTMLButtonElement;
+  const fileBtn = el('button', { class: 'pn-con-fb pri', type: 'button', text: '＋ 파일', title: '파일이나 그림을 올리고 그 경로를 입력칸에 적습니다', onclick: () => (att.fileIn as HTMLInputElement).click() }) as HTMLButtonElement;
   foot.append(fileBtn, phraseBtn, stopBtn);
   let phaseNow: ConsolePhase = 'none';
 
@@ -154,20 +154,20 @@ export function consolePart(ctx: PartCtx): Part {
   async function linkPrior(to: number, unlink = false): Promise<void> {
     try {
       await api(`/api/ui/v6/projects/${ctx.id}/link`, { method: 'POST', body: JSON.stringify({ to, relation: 'follow_up', unlink }) });
-      toast(unlink ? '선행에서 뺐어요.' : '선행 프로젝트로 이었어요 — 다음 지시부터 세션이 압니다.');
+      toast(unlink ? '선행 프로젝트에서 뺐습니다.' : '선행 프로젝트로 연결했습니다. 다음 지시부터 AI가 그 내용을 압니다.');
       ctx.onChanged?.();
-    } catch (e: any) { toast('잇지 못했어요 — ' + (e?.message || e), true); }
+    } catch (e: any) { toast('연결하지 못했습니다. ' + (e?.message || e), true); }
   }
   async function linkKnowledge(): Promise<void> {
     const names = [...picked];
-    if (!names.length) { toast('넣을 지식을 하나 이상 고르세요.'); return; }
+    if (!names.length) { toast('추가할 지식을 하나 이상 고르세요.'); return; }
     let ok = 0;
     for (const name of names) {
       try { await api(`/api/ui/v6/projects/${ctx.id}/knowledge`, { method: 'POST', body: JSON.stringify({ name, relation: 'required' }) }); ok++; }
       catch { /* 하나 실패해도 나머지는 넣는다 */ }
     }
     picked = new Set(); knOpen = false; recsFor = 0; recs = null;
-    toast(ok ? `지식 ${ok}건을 넣었어요 — 다음 지시부터 세션이 압니다.` : '넣지 못했어요.', !ok);
+    toast(ok ? `지식 ${ok}건을 추가했습니다. 다음 지시부터 AI가 그 내용을 압니다.` : '추가하지 못했습니다.', !ok);
     ctx.onChanged?.();
     void loadRecs();
   }
@@ -193,7 +193,7 @@ export function consolePart(ctx: PartCtx): Part {
     const cands = (recs || []).filter((r) => !have.has(r.name));
     const box = el('div', { class: 'pn-con-cand' });
     if (recs === null) box.append(el('div', { class: 'pn-fine', text: '추천을 찾는 중…' }));
-    else if (!cands.length) box.append(el('div', { class: 'pn-fine', text: '추천할 지식이 없어요 — 지식 탭에서 직접 찾아 넣을 수 있어요.' }));
+    else if (!cands.length) box.append(el('div', { class: 'pn-fine', text: '추천할 지식이 없습니다. 지식 탭에서 직접 찾아 추가할 수 있습니다.' }));
     for (const c of cands) {
       const on = picked.has(c.name);
       box.append(el('label', { class: 'pn-con-cand-l' },
@@ -210,7 +210,7 @@ export function consolePart(ctx: PartCtx): Part {
     const curIds = new Set(cur.map((p) => p.id));
     const list = el('div', { class: 'pn-con-list' });
     if (projRows === null) list.append(el('div', { class: 'pn-fine', style: 'padding:8px 14px', text: '프로젝트를 불러오는 중…' }));
-    else if (!projRows.length) list.append(el('div', { class: 'pn-fine', style: 'padding:8px 14px', text: '고를 프로젝트가 없어요.' }));
+    else if (!projRows.length) list.append(el('div', { class: 'pn-fine', style: 'padding:8px 14px', text: '고를 프로젝트가 없습니다.' }));
     for (const p of (projRows || []).filter((p) => !curIds.has(p.id)).slice(0, 30)) {
       list.append(el('div', { class: 'pn-con-row' }, pnIcon('proj', 'pn-i sm'),
         el('div', { class: 'pn-con-row-b' }, el('div', { class: 'pn-con-row-q ell1', text: `#${p.id} ${p.name}` }), el('div', { class: 'pn-con-row-m', text: p.status || '' })),
@@ -219,11 +219,11 @@ export function consolePart(ctx: PartCtx): Part {
     return el('div', { class: 'pn-con-prior' },
       el('div', { class: 'pn-con-hd' },
         el('div', { class: 'pn-con-t' }, el('button', { class: 'pn-con-back', type: 'button', text: '‹ 알려 줄 것', onclick: () => { priorOpen = false; paint(); } }), el('span', { text: ' 선행 프로젝트' })),
-        el('div', { class: 'pn-con-s', text: '이 일이 이어받는 프로젝트를 고릅니다. 세션이 다음 지시부터 그 프로젝트와 남긴 지식을 압니다.' })),
+        el('div', { class: 'pn-con-s', text: '이 작업에 앞서 한 프로젝트를 고릅니다. 세션이 다음 지시부터 그 프로젝트와 거기서 만든 지식을 압니다.' })),
       el('div', { class: 'pn-con-sh' }, el('span', { text: '고른 것' }), el('span', { class: 'n', text: String(cur.length) })),
       ...(cur.length ? cur.map((p) => el('div', { class: 'pn-con-row' }, pnIcon('check', 'pn-i sm ok'),
         el('div', { class: 'pn-con-row-b' }, el('div', { class: 'pn-con-row-q ell1', text: `#${p.id} ${p.name}` })),
-        el('button', { class: 'pn-con-a', type: 'button', text: '빼기', onclick: () => void linkPrior(p.id, true) }))) : [el('div', { class: 'pn-fine', style: 'padding:4px 14px 8px', text: '아직 없어요.' })]),
+        el('button', { class: 'pn-con-a', type: 'button', text: '빼기', onclick: () => void linkPrior(p.id, true) }))) : [el('div', { class: 'pn-fine', style: 'padding:4px 14px 8px', text: '아직 없습니다.' })]),
       el('div', { class: 'pn-con-sh' }, el('span', { text: '내 프로젝트' })),
       list);
   }
@@ -244,7 +244,7 @@ export function consolePart(ctx: PartCtx): Part {
       run: '',
     });
     const todo = rows.filter((r) => r.st === 'todo').length;
-    const out: HTMLElement[] = [el('div', { class: 'pn-con-sh' }, el('span', { text: '알려 줄 것' }), el('span', { class: 'n' + (todo ? ' warn' : ''), text: todo ? `채울 것 ${todo}` : '다 채웠어요' }))];
+    const out: HTMLElement[] = [el('div', { class: 'pn-con-sh' }, el('span', { text: '알려 줄 것' }), el('span', { class: 'n' + (todo ? ' warn' : ''), text: todo ? `채울 것 ${todo}` : '모두 입력했습니다' }))];
     for (const r of rows) {
       out.push(checkRow(r));
       if (r.key === 'knowledge') { const c = candList(); if (c) out.push(c); }
@@ -256,7 +256,7 @@ export function consolePart(ctx: PartCtx): Part {
       : it.ck === 'file' ? pnIcon('doc', 'pn-i sm') : it.ck === 'knowledge' ? pnIcon('wiki', 'pn-i sm') : it.ck === 'ref' ? pnIcon('wiki', 'pn-i sm dim') : pnIcon('check', 'pn-i sm ok');
     const meta = [KIND_LABEL[it.ck] + (it.verb && it.ck !== 'ask' ? ' ' + it.verb : ''), it.ts ? relTime(it.ts) : ''].filter(Boolean).join(' · ');
     let act: HTMLElement | null = null;
-    if (it.ck === 'ask') act = el('button', { class: 'pn-con-a', type: 'button', text: '넣기', title: '이 글을 입력칸에 다시 넣습니다', onclick: () => { if (putIntoSession(ids(), it.full || it.label)) toast('입력칸에 넣었어요 — 고쳐서 보내세요.'); } });
+    if (it.ck === 'ask') act = el('button', { class: 'pn-con-a', type: 'button', text: '넣기', title: '이 글을 입력칸에 다시 적습니다', onclick: () => { if (putIntoSession(ids(), it.full || it.label)) toast('입력칸에 적어 두었습니다. 고쳐서 보내세요.'); } });
     else if (it.ck === 'file' && it.out?.path) { const path = it.out.path; const s = row(); act = el('button', { class: 'pn-con-a', type: 'button', text: '열기', onclick: () => openInViewerPart(ctx, path, { sid, node: s?.node ?? null }) }); }
     else if (it.ck === 'file' && it.out?.url) { const url = it.out.url; act = el('button', { class: 'pn-con-a', type: 'button', text: '열기', onclick: () => requestOpenRoute(url, true) }); }
     else if ((it.ck === 'knowledge' || it.ck === 'ref') && it.href) { const href = it.href; act = el('button', { class: 'pn-con-a', type: 'button', text: '읽기', onclick: () => requestOpenRoute(href) }); }
@@ -286,7 +286,7 @@ export function consolePart(ctx: PartCtx): Part {
     const list = el('div', { class: 'pn-con-list' });
     const paintList = (): void => {
       const rows = filterItems(items, kind, query);
-      replaceKids(list, rows.length ? rows.map(itemRow) : [el('div', { class: 'pn-fine', style: 'padding:8px 14px', text: items.length ? '맞는 것이 없어요.' : '아직 남긴 것이 없어요 — 세션이 무언가 하면 여기 쌓입니다.' })]);
+      replaceKids(list, rows.length ? rows.map(itemRow) : [el('div', { class: 'pn-fine', style: 'padding:8px 14px', text: items.length ? '맞는 것이 없습니다.' : '아직 기록이 없습니다. 세션이 일을 하면 여기에 보입니다.' })]);
     };
     paintList();
     return [el('div', { class: 'pn-con-sh' }, el('span', { text: '남긴 것' })), el('div', { class: 'pn-con-findw' }, find), chips, list];
@@ -304,8 +304,8 @@ export function consolePart(ctx: PartCtx): Part {
     stopBtn.hidden = !(alive() && working());
     foot.hidden = phase === 'none';
     if (phase === 'none') {
-      replaceKids(body, el('div', { class: 'pn-empty' }, pnIcon('console', 'pn-i big'), el('b', { text: '아직 보고 있는 세션이 없어요.' }),
-        el('p', { class: 'pn-fine', text: '세션을 하나 열면 그 세션에 알려 줄 것과 남긴 것이 여기 보여요.' })));
+      replaceKids(body, el('div', { class: 'pn-empty' }, pnIcon('console', 'pn-i big'), el('b', { text: '아직 보고 있는 세션이 없습니다.' }),
+        el('p', { class: 'pn-fine', text: '세션을 하나 열면 그 세션에 알려 줄 것과 남긴 것이 여기 보입니다.' })));
       return;
     }
     if (priorOpen) { replaceKids(body, priorScreen()); return; }
@@ -313,7 +313,7 @@ export function consolePart(ctx: PartCtx): Part {
     const state = !s ? '' : !s.alive ? '끝남' : s.stateKey === 'busy' ? '작업 중' : s.stateKey === 'waiting' ? '확인 필요' : s.stateKey === 'done' ? '작업 완료' : '쉬는 중';
     const kids: Array<HTMLElement | null> = [];
     if (phase === 'start') {
-      kids.push(headEl(name, [ctx.id ? `프로젝트 #${ctx.id}` : '프로젝트에 붙지 않음', asks.length ? '첫 답을 기다리는 중' : '첫 지시 전'].join(' · ')));
+      kids.push(headEl(name, [ctx.id ? `프로젝트 #${ctx.id}` : '프로젝트에 연결되지 않음', asks.length ? '첫 답을 기다리는 중' : '첫 지시 전'].join(' · ')));
       kids.push(el('div', { class: 'pn-con-lead', text: '여기서 채운 것을 세션이 다음 지시부터 압니다.' }));
       kids.push(...checklistEl());
       kids.push(attRow);

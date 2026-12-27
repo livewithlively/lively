@@ -32,7 +32,7 @@ function figLoop(): HTMLElement {
       nodeBox({ t: '흩어진 자료', icon: 'apps', chips: ['메신저 대화', '이메일', '문서와 파일', '회의록', '이슈와 할 일'] }),
       flowLink('모아서 정리합니다', 1),
       nodeBox({ t: '맥락 저장소', icon: 'wiki', tone: 'main', s: '워크스페이스 하나에 저장소가 하나 있습니다.', chips: ['지식', '프로젝트', '자료'] }),
-      flowLink('필요한 것만 넣습니다', 2),
+      flowLink('필요한 것만 전달합니다', 2),
       nodeBox({ t: 'AI 세션', icon: 'chat', s: '구성원 누구나 같은 맥락을 받고 시작합니다.' })),
     el('div', { class: 'gd-back' },
       el('span', { class: 'gd-back-line', 'aria-hidden': 'true' }),
@@ -105,7 +105,7 @@ function figEntities(): HTMLElement {
     // 프로젝트(태스크) → 세션
     arrow([[480, 268], [665, 268], [665, 116]]), label(600, 268, '태스크 하나에 세션 하나'),
     // 분류 → 지식, 프로젝트
-    arrow([[170, 250], [298, 250]], 'is-dash'), arrow([[95, 218], [95, 170], [320, 170], [320, 116]], 'is-dash'), label(190, 170, '분류가 붙습니다', 'is-plain'),
+    arrow([[170, 250], [298, 250]], 'is-dash'), arrow([[95, 218], [95, 170], [320, 170], [320, 116]], 'is-dash'), label(190, 170, '분류를 정합니다', 'is-plain'),
     box(20, 48, 150, 64, '자료', '외부 앱과 파일의 원문'),
     box(300, 48, 160, 64, '지식', '위키에 남는 문서', 'is-main'),
     box(590, 48, 150, 64, 'AI 세션', 'AI와 일하는 한 자리'),
@@ -121,7 +121,7 @@ function figEntities(): HTMLElement {
 
 // ── 4. 세션이 실행되는 컴퓨터 ────────────────────────────────────────────────
 function figRuntime(): HTMLElement {
-  return figure('runtime', '세션은 내 화면이 아니라 고른 컴퓨터에서 실행됩니다. 그래서 화면을 닫아도 세션이 멈추지 않습니다.',
+  return figure('runtime', '세션은 고른 컴퓨터에서 실행됩니다. 그래서 화면을 닫아도 세션이 멈추지 않습니다.',
     el('div', { class: 'gd-rt' },
       nodeBox({ t: '내 화면', icon: 'web', s: '브라우저, 데스크톱 앱, 폰 어디서든 같은 세션을 봅니다.' }),
       el('div', { class: 'gd-rt-links' }, flowLink('지시를 보냅니다'), el('div', { class: 'gd-link is-back' },
@@ -146,7 +146,7 @@ function figPipeline(): HTMLElement {
       place('src', '자료', '가져온 원문을 그대로 둡니다.'),
       machine('증류', '지식으로 만듭니다'),
       place('wiki', '지식', '분류에 맞춰 위키에 저장합니다.'),
-      machine('AI 주입기', '세션에 넣습니다'),
+      machine('AI에게 전달', '세션에 전달합니다'),
       place('chat', 'AI 세션', '시작할 때 읽고, 일하는 중에 검색합니다.')));
 }
 
@@ -159,7 +159,7 @@ function stRow(task: string, state: string, stateCls: string, sess: string, sess
     el('span', { class: 'gd-st-sess ' + sessCls }, guideIcon('chat', 'gd-st-ic'), el('span', { text: sess })));
 }
 function figSessionTask(): HTMLElement {
-  return figure('session-task', '예시입니다. 태스크마다 세션이 하나씩 붙고, 세션이 없는 태스크는 세션을 열 때 붙습니다.',
+  return figure('session-task', '예시입니다. 태스크마다 세션이 하나씩 연결됩니다. 세션이 없는 태스크는 세션을 열 때 연결됩니다.',
     el('div', { class: 'gd-st' },
       el('div', { class: 'gd-st-h' }, guideIcon('proj', 'gd-node-ic'), el('b', { text: '프로젝트: 가을 메뉴 출시' })),   // #4233 — 프로젝트 = 과녁(17px)
       el('div', { class: 'gd-st-cols' }, el('span', { text: '태스크' }), el('span', { text: '태스크 상태' }), el('span'), el('span', { text: '맡은 세션' })),

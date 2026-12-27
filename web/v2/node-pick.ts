@@ -30,7 +30,7 @@ export interface NodePickRow { v: string; name: string; tag: string; ok: boolean
 export function nodePickRows(nodes: RunNode[], o: { harness?: string; here?: string | null } = {}): NodePickRow[] {
   const here = o.here === undefined ? null : o.here;
   const tagOf = (n: RunNode): string => {
-    const who = n.id === here ? '지금 이 세션 자리' : isMine(n) ? '내 PC' : '공유 PC';
+    const who = n.id === here ? '지금 이 세션이 있는 컴퓨터' : isMine(n) ? '내 PC' : '공유 PC';
     if (!n.online) return who + ' · 꺼져 있음';
     if (!nodeUsable(n)) return who + ' · AI 를 못 찾음';
     if (!nodeRunsHarness(n, o.harness)) return who + ' · 이 AI 가 없음';
@@ -42,7 +42,7 @@ export function nodePickRows(nodes: RunNode[], o: { harness?: string; here?: str
   };
   const live = nodesInOrder(nodes).filter((n) => nodeRunsHarness(n, o.harness));
   const rank = (n: RunNode): number => (n.id === here ? 0 : isMine(n) ? 1 : 2);
-  const central: NodePickRow = { v: '', name: '중앙 컴퓨터', tag: here === '' ? '지금 이 세션 자리' : '서버', ok: true, off: false };
+  const central: NodePickRow = { v: '', name: '중앙 컴퓨터', tag: here === '' ? '지금 이 세션이 있는 컴퓨터' : '서버', ok: true, off: false };
   const rows = live.slice().sort((a, b) => rank(a) - rank(b)).map(row);
   //  원래 자리가 중앙이면 중앙이 맨 앞이다(«지금 이 세션 자리» 가 늘 첫 줄).
   const out = here === '' ? [central, ...rows] : [...rows, central];
@@ -179,7 +179,7 @@ export async function pickRunNode(anchor: HTMLElement | null, o: NodePickOpts): 
     rows: nodePickRows(nodes, { harness: o.harness, here: o.here }),
     pick: nodePickDefault(nodes, { pref: String(runPrefs().nodeDefault || ''), harness: o.harness, here: o.here }),
     note: (pick) => o.note || (here !== null && pick !== here
-      ? '원래 세션과 다른 컴퓨터예요. 그 컴퓨터에만 있던 파일은 새 세션에서 볼 수 없어요.'
-      : '기본값은 홈 입력창의 «실행 컴퓨터» 와 같은 규칙이에요(켜진 내 PC → 공유 PC → 중앙).' + (nodes.some((n) => n.guest) ? ' 격리 실행을 준비한 컴퓨터에서는 격리 실행이 먼저예요.' : '')),
+      ? '원래 세션과 다른 컴퓨터입니다. 그 컴퓨터에만 있던 파일은 새 세션에서 볼 수 없습니다.'
+      : '기본값은 홈 입력창의 [실행 컴퓨터]와 같은 규칙입니다(켜진 내 컴퓨터, 공유 컴퓨터, 중앙 컴퓨터 순서).' + (nodes.some((n) => n.guest) ? ' 분리된 공간을 준비한 컴퓨터가 있으면 그 공간을 먼저 씁니다.' : '')),
   });
 }

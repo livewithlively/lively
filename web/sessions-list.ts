@@ -127,7 +127,7 @@ export function mountList(host: HTMLElement): TabHandle {
     if (pending) tbody.replaceChildren(noteRow(pending === 'failed' ? errBox(PENDING_TEXT.failed) : emptyBox({ icon: 'timeline', title: PENDING_TEXT.wait })));
     else if (!vis.length) tbody.replaceChildren(noteRow(emptyBox(scoped && !inScope.length && rows.length
       ? { icon: 'search', title: '이 범위에 세션이 없습니다.', text: '사이드바에서 「전체」를 누르면 범위가 풀립니다.' }
-      : { icon: 'search', title: rows.length ? '조건에 맞는 세션이 없습니다.' : '세션이 없습니다.', text: rows.length ? '거르개를 풀거나 다른 이름으로 찾아 보세요.' : '' })));
+      : { icon: 'search', title: rows.length ? '조건에 맞는 세션이 없습니다.' : '세션이 없습니다.', text: rows.length ? '필터를 풀거나 다른 이름으로 찾아 보세요.' : '' })));
     const left = vis.length - st.shown;
     more.hidden = left <= 0;
     if (left > 0) { const b = btnOf(`더 보기 (${left}개 남음)`, { kind: 'ghost', cls: 'shx-more' }); b.addEventListener('click', () => { st.shown += STEP; draw(); }); more.replaceChildren(el('div', { role: 'cell' }, b)); }

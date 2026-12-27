@@ -49,14 +49,14 @@ test("H 혼자 연 창의 «방금 끝남» 배너 — 서버가 적은 사유�
   assert.match(c({ exitedByUser: true }).body, /직접 끝낸 세션/);
   assert.match(c({ endWhy: "stop" }).body, /직접 끝낸 세션/);
   assert.match(c({ endWhy: "harness_exit" }).body, /직접 끝낸 세션/);
-  assert.match(c({ endWhy: "harness_crash", endCode: 137 }).body, /오류로 끝났어요\(종료 코드 137\)/);
-  assert.match(c({ endWhy: "launch_fail" }).body, /뜨자마자/);
-  assert.match(c({ endWhy: "lost" }).body, /끝난 이유를 알 수 없어요/, "사라짐은 원인을 단정하지 않는다");
-  assert.match(c({ oomKilled: true }).body, /메모리가 모자라/);
-  assert.match(c({ stopWhy: "asking" }).body, /답을 기다리다 자동으로 껐어요/);
-  assert.match(c({ endWhy: "reclaim" }).body, /시스템이 자동으로 껐어요/, "회수만으로는 «작업이 끝나» 를 단정하지 않는다");
-  assert.match(c({ endWhy: "reclaim", stopWhy: "done" }).body, /작업이 끝나 자동으로 껐어요/);
-  assert.match(c({ stopWhy: "done" }).body, /작업이 끝나 자동으로 껐어요/);
+  assert.match(c({ endWhy: "harness_crash", endCode: 137 }).body, /오류로 끝났습니다\(종료 코드 137\)/);
+  assert.match(c({ endWhy: "launch_fail" }).body, /실행되자마자 끝났습니다/);
+  assert.match(c({ endWhy: "lost" }).body, /끝난 이유를 알 수 없습니다/, "사라짐은 원인을 단정하지 않는다");
+  assert.match(c({ oomKilled: true }).body, /메모리가 부족해 멈췄습니다/);
+  assert.match(c({ stopWhy: "asking" }).body, /오래 답을 받지 못해 자동으로/);
+  assert.match(c({ endWhy: "reclaim" }).body, /시스템이 자동으로 껐습니다/, "회수만으로는 «작업이 끝나» 를 단정하지 않는다");
+  assert.match(c({ endWhy: "reclaim", stopWhy: "done" }).body, /작업이 끝나 자동으로 껐습니다/);
+  assert.match(c({ stopWhy: "done" }).body, /작업이 끝나 자동으로 껐습니다/);
   for (const f of [{}, null, { endWhy: "nope" }]) {
     const x = c(f);
     assert.doesNotMatch(x.title + x.body, /직접|조작/, "🔴 모르면 «직접 종료» 를 단정하지 않는다 — " + JSON.stringify(f));
@@ -111,7 +111,7 @@ test("I5 혼자 연 창의 ask 배너는 사유로 고른 말 — «이 탭에�
 test("I6 혼자 연 창 — 서버가 «사람이 끝냈다» 고 적었으면 이 탭에서 안 쳤어도 저절로 되살리지 않는다(ask)", () => {
   //  #6909 — 까닭을 모르면 짐작하지 않는다.
 assert.deepEqual([{}, null, { endWhy: "lost" }, { endWhy: "reclaim" }, { stopWhy: "done" }, { endWhy: "harness_crash" }, { oomKilled: true }, { exitedByUser: true }].map(T.restoringWhy),
-  ["멈춰 있던 세션이에요.", "멈춰 있던 세션이에요.", "멈춰 있던 세션이에요.", "쓰지 않아 자동으로 꺼 둔 세션이에요.", "쓰지 않아 자동으로 꺼 둔 세션이에요.", "AI가 오류로 끝났던 세션이에요.", "메모리가 모자라 멈췄던 세션이에요.", "직접 종료했던 세션이에요."]);
+  ["멈춰 있던 세션입니다.", "멈춰 있던 세션입니다.", "멈춰 있던 세션입니다.", "쓰지 않아 자동으로 꺼 둔 세션입니다.", "쓰지 않아 자동으로 꺼 둔 세션입니다.", "AI가 오류로 끝났던 세션입니다.", "메모리가 부족해 멈췄던 세션입니다.", "직접 종료했던 세션입니다."]);
 assert.equal(T.userEndedFacts({ exitedByUser: true }), true);
   assert.equal(T.userEndedFacts({ endWhy: "stop" }), true);
   assert.equal(T.userEndedFacts({ endWhy: "harness_exit" }), true);

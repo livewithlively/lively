@@ -73,7 +73,7 @@ function pjvtmSide(d, t, refresh) {
     const text = ta.value.trim(); if (!text) return;
     sendBtn.disabled = true; ta.disabled = true;
     try { await api('/api/ui/v6/tasks/' + t.id + '/comments', { method: 'POST', body: JSON.stringify({ text }) }); ta.value = ''; refresh(); }
-    catch (e) { toast('실패 — ' + e.message, true); sendBtn.disabled = false; ta.disabled = false; }
+    catch (e) { toast('댓글을 등록하지 못했습니다. ' + e.message, true); sendBtn.disabled = false; ta.disabled = false; }
   };
   sendBtn.onclick = send;
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
@@ -94,7 +94,7 @@ function pjvtmComment(f, cctx) {
     drawFoot();
     api('/api/ui/v6/comments/' + f.id + '/reactions', { method: 'POST', body: JSON.stringify({ emoji }) })
       .then((res) => { if (res && res.reactions) { reactions = res.reactions; drawFoot(); } })
-      .catch((e) => toast('반응 실패 — ' + e.message, true));
+      .catch((e) => toast('반응을 남기지 못했습니다. ' + e.message, true));
   };
   const drawFoot = () => {
     footer.replaceChildren();

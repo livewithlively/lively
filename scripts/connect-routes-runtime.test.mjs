@@ -26,10 +26,10 @@
 //  G9 이 칸들에 «null»·«undefined» 가 없다.  G10 등록 전 칸은 종전대로 [등록](바꾸기 모드가 새지 않는다).
 //  G11 지운 결과마다 말이 다르다(지울 것 없음 · 서버 설정의 앱이 남음).  G12 확인 창 직전에 다시 읽어 그새 지워졌으면 묻지 않는다.
 //  (#5999 ChatGPT 길 — 사양 H1~H8 · 2026-12-14 상민 «구글 같은 애가 클로드 커넥터로 되는 것처럼 챗지피티도»)
-//  H1 ★ ChatGPT 길 칸 — 머리 «ChatGPT 앱» · 맡길 길이 있으면 [ChatGPT 로 연결](주) + [ChatGPT 에서 직접 열기 ↗](서버가 준 주소) + [다시 확인]
-//  H2 ★ [ChatGPT 로 연결] · [ChatGPT 로 다시 연결] 은 aiVia('chatgpt') 를 부른다 — 그 앱의 [연결](aiConnect)을 부르지 않는다
+//  H1 ★ ChatGPT 길 칸 — 머리 «ChatGPT 앱» · 맡길 길이 있으면 [ChatGPT로 연결](주) + [ChatGPT에서 직접 열기 ↗](서버가 준 주소) + [다시 확인]
+//  H2 ★ [ChatGPT로 연결] · [ChatGPT로 다시 연결] 은 aiVia('chatgpt') 를 부른다 — 그 앱의 [연결](aiConnect)을 부르지 않는다
 //  H3 ★ 연결됨 칸에 «ChatGPT 로 모으기는 준비 중 … 수집은 아직 시작되지 않아요» 한 줄 · 연결 전 칸은 «연결은 지금 해 둘 수 있어요» · 꺼진 칸은 줄 없음
-//  H4 로그인부터(needs chatgpt_login) → [ChatGPT 로그인하기] + [다시 확인](로그인 뒤 다시 재야 카드가 풀린다) · 꺼짐 → 단추 없음 · 웹(맡길 길 없음) → [ChatGPT 에서 연결 ↗] 가 주 단추
+//  H4 로그인부터(needs chatgpt_login) → [ChatGPT 로그인하기] + [다시 확인](로그인 뒤 다시 재야 카드가 풀린다) · 꺼짐 → 단추 없음 · 웹(맡길 길 없음) → [ChatGPT에서 연결 ↗] 가 주 단추
 //  H5 주소가 없으면 링크를 세우지 않는다 · https 가 아닌 주소(javascript:)도 세우지 않는다
 //  H6 ★ ChatGPT 칸의 [다시 확인] 은 {provider:"chatgpt"} 로 묻고 건너뜀을 사람 말로 · Claude 칸의 [다시 확인] 은 종전대로 빈 본문
 //  H7 ★ Claude 칸은 종전 그대로(머리 «Claude 커넥터» · 상태 말 · 단추 · «준비 중» 줄 없음) · ChatGPT 칸에는 Claude 의 구성원 표가 서지 않는다
@@ -40,7 +40,7 @@
 //  K2 ★ [다시 켜기] → POST /api/ui/me/connect/route {app, provider:"claude", enabled:true} · «다시 켰어요» · 다시 그린다
 //  K3 ★ 내가 꺼 둔 ChatGPT 길 칸도 [다시 켜기] 하나 · {provider:"chatgpt"} 로 보낸다 · «준비 중» 줄을 붙이지 않는다
 //  K4 ★ 관리자가 끈 길 · 못 읽은 길은 종전대로 단추가 없다(내가 켤 수 없는 길에 [다시 켜기] 를 내밀지 않는다) · «내가 꺼 둔» 이라 하지 않는다
-//  K5 서버가 거절하면 «다시 켜지 못했어요» + 서버 말 · 그래도 다시 그린다(단추가 «켜는 중…» 에 머물지 않는다)
+//  K5 서버가 거절하면 «다시 켜지 못했습니다» + 서버 말 · 그래도 다시 그린다(단추가 «켜는 중…» 에 머물지 않는다)
 //  K6 서버가 낼 수 있는 «내가 끈» 길을 넣은 전수에서도 «null» 이 없고, 그 칸에는 누를 것([다시 켜기])이 있다
 //
 // 왜 런타임인가: 결함은 DOM 쪽에서 나왔다(replaceChildren 에 null · li 를 flex 로 만들어 번호가 사라짐). 말 표 시험
@@ -161,10 +161,10 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
     window.__calls.push({ u, method, body: opts.body || null });
     if (u.indexOf('/api/ui/org/slack/app-manifest') >= 0) return json({ create_url: 'https://api.slack.com/apps?new_app=1&manifest_json=%7B%7D', redirect_url: 'x' });
     //  보기(GET)·지우기를 등록보다 먼저 가른다 — 주소가 모두 /api/ui/org/connect/ 로 시작한다.
-    if (u.indexOf('/api/ui/org/connect/registration') >= 0) return window.__regFail ? json({ error: '잠시 읽지 못했어요' }, 500) : json(window.__regInfo[window.__regSource]);
+    if (u.indexOf('/api/ui/org/connect/registration') >= 0) return window.__regFail ? json({ error: '잠시 읽지 못했습니다' }, 500) : json(window.__regInfo[window.__regSource]);
     if (u.indexOf('/api/ui/org/connect/unregister') >= 0) return json({ ok: true, app: JSON.parse(opts.body).app, ...(window.__unregResult || { deleted: 1, app_ready: false }) });
     if (u.indexOf('/api/ui/org/connect/register') >= 0) return json({ ok: true, app: JSON.parse(opts.body).app });
-    if (u.indexOf('/api/ui/me/connect/route') >= 0) return window.__routeFail ? json({ error: '잠시 저장하지 못했어요' }, 500) : json({ ok: true, changed: true });
+    if (u.indexOf('/api/ui/me/connect/route') >= 0) return window.__routeFail ? json({ error: '잠시 저장하지 못했습니다' }, 500) : json({ ok: true, changed: true });
     if (u.indexOf('/api/ui/me/ai-connectors/refresh') >= 0) return json(window.__refresh || { ok: true, probed: true, record: { scan: { ok: true, error: null }, connectors: [] } });
     if (u.indexOf('/api/ui/member-ai-connectors') >= 0) return json({ policy: { state: 'allowed' }, members: [{ member_id: 'me', scan: { ok: true, error: null }, connectors: [{ app: 'Slack', status: 'connected' }] }] });
     if (u === '/api/ui/collect/units?app=gmail&mine=1') return json({ visibility_enforced: true, units: [
@@ -268,20 +268,20 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
       const faces = { connect: face(pc.chatgpt.node), reconnect: face(pr.chatgpt.node), login: face(pl.chatgpt.node), linked: face(pd.chatgpt.node), off: face(po.chatgpt.node),
         web: face(pw.chatgpt.node), noUrl: face(pn.chatgpt.node), js: face(pj.chatgpt.node), claude: face(pc.claude.node), noNull: !bad(box.innerText) };
       const byText = (n, t) => Array.from(n.querySelectorAll('button')).find((b) => b.textContent === t);
-      const c1 = byText(pc.chatgpt.node, 'ChatGPT 로 연결'); if (c1) c1.click();
-      const c2 = byText(pr.chatgpt.node, 'ChatGPT 로 다시 연결'); if (c2) c2.click();
+      const c1 = byText(pc.chatgpt.node, 'ChatGPT로 연결'); if (c1) c1.click();
+      const c2 = byText(pr.chatgpt.node, 'ChatGPT로 다시 연결'); if (c2) c2.click();
       const refreshCalls = () => window.__calls.filter((c) => c.u.indexOf('/api/ui/me/ai-connectors/refresh') >= 0);
       const n0 = refreshCalls().length;
       window.__refresh = { ok: true, probed: false, skipped: 'switch-off', record: null };
       const rb = byText(pd.chatgpt.node, '다시 확인'); if (rb) rb.click();
       const call = await until(() => refreshCalls()[n0]);
       await until(() => reloadsOf('gpt') > 0);
-      const skipToast = toasts().indexOf('이 워크스페이스는 아직 ChatGPT 길을 쓰지 않아요.') >= 0;
+      const skipToast = toasts().indexOf('이 워크스페이스는 아직 ChatGPT 연결 방법을 쓰지 않습니다.') >= 0;
       window.__refresh = { ok: true, probed: true, record: { scan: { ok: false, error: 'not-logged-in' }, connectors: [] } };
       const n1 = refreshCalls().length, r1 = reloadsOf('gpt');
       const rb2 = byText(pc.chatgpt.node, '다시 확인'); if (rb2) rb2.click();
       await until(() => refreshCalls()[n1]); await until(() => reloadsOf('gpt') > r1);
-      const errToast = toasts().indexOf('ChatGPT 에 로그인돼 있지 않아요') >= 0;
+      const errToast = toasts().indexOf('ChatGPT에 로그인되어 있지 않습니다') >= 0;
       window.__refresh = null;
       const n2 = refreshCalls().length, r2 = reloadsOf('gpt');
       const cb = byText(pc.claude.node, '다시 확인'); if (cb) cb.click();
@@ -335,7 +335,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
       const b1 = byText(pm.claude.node, '다시 켜기'); if (b1) b1.click();
       const c1 = await until(() => routeCalls()[n0]);
       const re1 = !!(await until(() => reloadsOf('off') > 0));
-      const toast1 = toasts().indexOf('다시 켰어요 — 내 Claude 계정으로 구글 자료를 이어서 모아요.') >= 0;
+      const toast1 = toasts().indexOf('다시 켰습니다. 내 Claude 계정으로 구글 자료를 계속 모읍니다.') >= 0;
       //  K3 — ChatGPT 칸
       const n1 = routeCalls().length, r1 = reloadsOf('off');
       const b2 = byText(pm.chatgpt.node, '다시 켜기'); if (b2) b2.click();
@@ -347,7 +347,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
       const b3 = byText(pf.claude.node, '다시 켜기'); if (b3) b3.click();
       await until(() => routeCalls()[n2]);
       const re3 = !!(await until(() => reloadsOf('off-f') > 0));
-      const failToast = toasts().indexOf('다시 켜지 못했어요') >= 0 && toasts().indexOf('잠시 저장하지 못했어요') >= 0;
+      const failToast = toasts().indexOf('다시 켜지 못했습니다') >= 0 && toasts().indexOf('잠시 저장하지 못했습니다') >= 0;
       window.__routeFail = false;
       //  K6 — 서버가 낼 수 있는 «내가 끈» 길 전부(전수 장면에 본인 끔을 입힌 것)
       const KS = ${JSON.stringify(scenOff)};
@@ -358,7 +358,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
         all2.appendChild(sec);
         for (const card of sec.querySelectorAll('.cn-rt-card.s-off')) {
           const st = (card.querySelector('.cn-rt-st') || {}).textContent || '';
-          if (!/내가 꺼 둔 길이에요/.test(st) || !Array.from(card.querySelectorAll('button')).some((b) => b.textContent === '다시 켜기')) dead.push(st + ' ' + JSON.stringify(a.routes));
+          if (!/꺼 둔 연결 방법입니다/.test(st) || !Array.from(card.querySelectorAll('button')).some((b) => b.textContent === '다시 켜기')) dead.push(st + ' ' + JSON.stringify(a.routes));
         }
       }
       R.k = { ...faces, method1: c1 ? c1.method : null, body1: c1 ? c1.body : null, body2: c2 ? c2.body : null, re1, toast1, re3, failToast,
@@ -411,10 +411,10 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
       const dt = new DataTransfer(); dt.items.add(new File([text], name)); file.files = dt.files; file.dispatchEvent(new Event('change'));
       for (let i = 0; i < 50 && !want.test(gh.innerText); i++) await window.__breathe();
     };
-    await pick('cert.pem', '-----BEGIN CERTIFICATE-----\\nMII\\n-----END CERTIFICATE-----\\n', /키 파일이 아니에요/);
-    R.c5_rejects_cert = /키 파일이 아니에요/.test(gh.innerText);
-    await pick('lively.2026-10-23.private-key.pem', ${JSON.stringify(PEM)}, /골랐어요/);
-    R.c5_picked = /골랐어요/.test(gh.innerText);
+    await pick('cert.pem', '-----BEGIN CERTIFICATE-----\\nMII\\n-----END CERTIFICATE-----\\n', /키 파일이 아닙니다/);
+    R.c5_rejects_cert = /키 파일이 아닙니다/.test(gh.innerText);
+    await pick('lively.2026-10-23.private-key.pem', ${JSON.stringify(PEM)}, /골랐습니다/);
+    R.c5_picked = /골랐습니다/.test(gh.innerText);
     const gins = Array.from(gh.querySelectorAll('.cn-reg-form input')).filter((i) => i.type !== 'file');
     const vals = { app_id: '123456', client_id: 'Iv1.abc', client_secret: 'gh-sec', app_slug: 'lively-acme' };
     const order = ${JSON.stringify(GITHUB_REG.registration.fields.filter((f) => !f.file).map((f) => f.key))};
@@ -435,7 +435,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
     const li = document.getElementById('list');
     li.appendChild(CR.appRows(${JSON.stringify(STATUS)}, ''));
     const heads = Array.from(li.querySelectorAll('.cn-gh b')).map((b) => b.textContent);
-    R.c7_groups = heads.includes('바로 연결할 수 있어요') && heads.includes('상태를 불러오지 못했어요') && heads.includes('하나만 더 하면 돼요');
+    R.c7_groups = heads.includes('바로 연결할 수 있습니다') && heads.includes('상태를 불러오지 못했습니다') && heads.includes('하나만 더 하면 됩니다');
     R.c7_no_null = !bad(li.innerText);
     R.heads = heads;
     // C8 — 걸음 번호
@@ -560,10 +560,10 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
     mgr(m11).open = true;
     await until(() => /notion-client-abc/.test(m11.innerText));
     const sent0 = await delOnce(m11, { deleted: 0, app_ready: false });
-    const said0 = !!(await until(() => /지울 앱 등록이 없었어요/.test(document.body.innerText)));
+    const said0 = !!(await until(() => /지울 앱 등록이 없었습니다/.test(document.body.innerText)));
     const sentEnv = await delOnce(m11, { deleted: 1, app_ready: true });
     //  ⚠ 이 줄은 템플릿 문자열 안이라 정규식의 \( 가 ( 로 풀린다 — 괄호가 든 글은 includes 로 본다.
-    const saidEnv = !!(await until(() => document.body.innerText.includes('서버 설정(환경 변수)의 앱으로 계속 연결해요')));
+    const saidEnv = !!(await until(() => document.body.innerText.includes('서버 설정(환경 변수)의 앱으로 계속 연결합니다')));
     R.g11_toasts = sent0 && said0 && sentEnv && saidEnv;
     R.g11_parts = [sent0, said0, sentEnv, saidEnv];
     window.__unregResult = null;
@@ -609,19 +609,19 @@ check("a1_plain", "A1 맡길 길이 없으면 종전 그대로 · 이미 이어�
   const h = R.h || {};
   const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
   const f = (k) => h[k] || {};
-  const SOON_ON = "ChatGPT 로 모으기는 준비 중이에요 — 연결은 돼 있고, 수집은 아직 시작되지 않아요.";
-  const SOON_OFF = "ChatGPT 로 모으기는 준비 중이에요 — 연결은 지금 해 둘 수 있어요.";
-  R.h1_card = f("connect").head === "ChatGPT 앱" && same(f("connect").btns, ["ChatGPT 로 연결", "ChatGPT 에서 직접 열기 ↗", "다시 확인"]) && same(f("connect").primary, ["ChatGPT 로 연결"])
-    && same(f("connect").hrefs, [h.url]) && /^\[ChatGPT 로 연결\]을 누르면 AI가 옆 브라우저에서 ChatGPT 에 대신 연결해요\./.test(f("connect").bl || "")
-    && same(f("reconnect").btns, ["ChatGPT 로 다시 연결", "ChatGPT 에서 직접 열기 ↗", "다시 확인"]) && f("connect").st === "ChatGPT 에서 Gmail 앱을 연결하면 여기서 보여요.";
+  const SOON_ON = "ChatGPT로 자료를 모으는 기능은 준비 중입니다. 연결은 돼 있지만 수집은 아직 시작되지 않습니다.";
+  const SOON_OFF = "ChatGPT로 자료를 모으는 기능은 준비 중입니다. 연결은 지금 해 둘 수 있습니다.";
+  R.h1_card = f("connect").head === "ChatGPT 앱" && same(f("connect").btns, ["ChatGPT로 연결", "ChatGPT에서 직접 열기 ↗", "다시 확인"]) && same(f("connect").primary, ["ChatGPT로 연결"])
+    && same(f("connect").hrefs, [h.url]) && /^\[ChatGPT로 연결\]을 누르면 AI가 옆 브라우저에서 ChatGPT에 대신 연결합니다\./.test(f("connect").bl || "")
+    && same(f("reconnect").btns, ["ChatGPT로 다시 연결", "ChatGPT에서 직접 열기 ↗", "다시 확인"]) && f("connect").st === "ChatGPT에서 Gmail 앱을 연결하면 여기서 보입니다.";
   R.h2_via = same(h.via, ["chatgpt", "chatgpt"]) && h.claudeN === 0;
-  R.h3_soon = f("linked").soon === SOON_ON && f("linked").st === "ChatGPT 에 Gmail 앱이 연결돼 있어요." && f("connect").soon === SOON_OFF && f("reconnect").soon === SOON_OFF
+  R.h3_soon = f("linked").soon === SOON_ON && f("linked").st === "ChatGPT에 Gmail 앱이 연결돼 있습니다." && f("connect").soon === SOON_OFF && f("reconnect").soon === SOON_OFF
     && f("login").soon === SOON_OFF && f("off").soon === null && same(f("linked").btns, ["다시 확인"]);
-  R.h4_states = same(f("login").btns, ["ChatGPT 로그인하기", "다시 확인"]) && same(f("login").primary, ["ChatGPT 로그인하기"]) && same(f("off").btns, []) && same(f("web").btns, ["ChatGPT 에서 연결 ↗", "다시 확인"]) && same(f("web").primary, ["ChatGPT 에서 연결 ↗"])
-    && f("web").bl === "내 ChatGPT 계정에 Gmail 앱을 연결해 두는 길이에요. 내가 볼 수 있는 것만 읽어요.";
-  R.h5_url = same(f("noUrl").btns, ["ChatGPT 로 연결", "다시 확인"]) && same(f("noUrl").hrefs, []) && same(f("js").btns, ["다시 확인"]) && same(f("js").hrefs, []);
+  R.h4_states = same(f("login").btns, ["ChatGPT 로그인하기", "다시 확인"]) && same(f("login").primary, ["ChatGPT 로그인하기"]) && same(f("off").btns, []) && same(f("web").btns, ["ChatGPT에서 연결 ↗", "다시 확인"]) && same(f("web").primary, ["ChatGPT에서 연결 ↗"])
+    && f("web").bl === "내 ChatGPT 계정에 Gmail 앱을 연결하는 방법입니다. 내가 볼 수 있는 것만 읽습니다.";
+  R.h5_url = same(f("noUrl").btns, ["ChatGPT로 연결", "다시 확인"]) && same(f("noUrl").hrefs, []) && same(f("js").btns, ["다시 확인"]) && same(f("js").hrefs, []);
   R.h6_refresh = h.refreshBody === JSON.stringify({ provider: "chatgpt" }) && h.claudeRefreshBody === "{}" && h.skipToast === true && h.errToast === true;
-  R.h7_claude = f("claude").head === "Claude 커넥터" && f("claude").st === "Claude 에 Gmail 커넥터가 연결돼 있어요." && same(f("claude").btns, ["다시 확인"]) && f("claude").soon === null
+  R.h7_claude = f("claude").head === "Claude 커넥터" && f("claude").st === "Claude에 Gmail 커넥터가 연결돼 있습니다." && same(f("claude").btns, ["다시 확인"]) && f("claude").soon === null
     && f("claude").who === true && ["connect", "reconnect", "login", "linked", "web"].every((k) => f(k).who === false) && h.noNull === true;
   R.h8_parts = h.none === true && h.only === true;
   R.h10_collect = h.start === true && /내 지메일/.test(h.scope || '') && !/다른 경로 메일함/.test(h.scope || '');
@@ -632,14 +632,14 @@ check("a1_plain", "A1 맡길 길이 없으면 종전 그대로 · 이미 이어�
   const k = R.k || {};
   const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
   const f = (name) => k[name] || {};
-  const BL = "다시 켜면 그때부터 이어서 모아요. 이미 모은 자료는 그대로 있어요.";
-  R.k1_card = f("claude").head === "Claude 커넥터" && f("claude").st === "내가 꺼 둔 길이에요. 내 Claude 계정으로 Gmail 자료를 모으지 않아요." && f("claude").bl === BL
+  const BL = "다시 켜면 그때부터 계속 모읍니다. 이미 모은 자료는 그대로 있습니다.";
+  R.k1_card = f("claude").head === "Claude 커넥터" && f("claude").st === "꺼 둔 연결 방법입니다. 내 Claude 계정으로 Gmail 자료를 모으지 않습니다." && f("claude").bl === BL
     && same(f("claude").btns, ["다시 켜기"]) && same(f("claude").primary, ["다시 켜기"]) && f("claude").who === false && k.claudeLoad === true;
   R.k2_on = k.method1 === "POST" && k.body1 === JSON.stringify({ app: "google", provider: "claude", enabled: true }) && k.toast1 === true && k.re1 === true;
-  R.k3_gpt = f("gpt").head === "ChatGPT 앱" && f("gpt").st === "내가 꺼 둔 길이에요." && f("gpt").bl === BL && same(f("gpt").btns, ["다시 켜기"]) && f("gpt").soon === null
+  R.k3_gpt = f("gpt").head === "ChatGPT 앱" && f("gpt").st === "꺼 둔 연결 방법입니다." && f("gpt").bl === BL && same(f("gpt").btns, ["다시 켜기"]) && f("gpt").soon === null
     && k.body2 === JSON.stringify({ app: "google", provider: "chatgpt", enabled: true });
   R.k4_others = ["blocked", "blockedGpt", "unknown", "unknownGpt"].every((n) => same(f(n).btns, []) && !/내가 꺼/.test(f(n).st || "") && f(n).bl !== BL)
-    && f("blocked").st === "이 워크스페이스는 관리자 설정으로 이 길을 쓰지 않아요." && f("unknown").st === "이 길의 설정을 지금 확인하지 못했어요. 잠시 뒤 다시 열어 주세요.";
+    && f("blocked").st === "이 워크스페이스는 관리자 설정으로 이 연결 방법을 쓰지 않습니다." && f("unknown").st === "이 연결 방법의 설정을 확인하지 못했습니다. 잠시 뒤 다시 열어 주세요.";
   R.k5_fail = k.failToast === true && k.re3 === true && k.calls === 3;
   R.k6_all = k.ksN > 0 && k.ksCards >= k.ksN && same(k.ksDead, []) && k.ksNoNull === true && k.noNull === true;
 }
@@ -647,12 +647,12 @@ check("k1_card", `K1 ★ 내가 꺼 둔 Claude 길 칸 — «내가 꺼 둔 길�
 check("k2_on", `K2 ★ [다시 켜기] → POST /api/ui/me/connect/route {app, provider:"claude", enabled:true} · «다시 켰어요» · 다시 그린다 — ${JSON.stringify([R.k && R.k.method1, R.k && R.k.body1, R.k && R.k.toast1, R.k && R.k.re1])}`);
 check("k3_gpt", `K3 ★ 내가 꺼 둔 ChatGPT 길 칸도 [다시 켜기] 하나 · provider chatgpt · «준비 중» 줄 없음 — ${JSON.stringify([R.k && R.k.gpt, R.k && R.k.body2])}`);
 check("k4_others", `K4 ★ 관리자가 끈 길 · 못 읽은 길은 단추가 없고 «내가 꺼 둔» 이라 하지 않는다 — ${JSON.stringify([R.k && R.k.blocked, R.k && R.k.unknown])}`);
-check("k5_fail", `K5 서버가 거절하면 «다시 켜지 못했어요» + 서버 말 · 그래도 다시 그린다 — ${JSON.stringify([R.k && R.k.failToast, R.k && R.k.re3, R.k && R.k.calls])}`);
+check("k5_fail", `K5 서버가 거절하면 «다시 켜지 못했습니다» + 서버 말 · 그래도 다시 그린다 — ${JSON.stringify([R.k && R.k.failToast, R.k && R.k.re3, R.k && R.k.calls])}`);
 check("k6_all", `K6 서버가 낼 수 있는 «내가 끈» 길 전부 — «null» 없음 · 그 칸마다 [다시 켜기] — ${JSON.stringify([R.k && R.k.ksN, R.k && R.k.ksCards, R.k && R.k.ksDead])}`);
-check("h1_card", `H1 ★ ChatGPT 길 칸 — «ChatGPT 앱» · [ChatGPT 로 연결](주) · 서버가 준 주소의 직접 열기 · [다시 확인] — ${JSON.stringify(R.h && R.h.connect)}`);
-check("h2_via", `H2 ★ [ChatGPT 로 연결] 은 그 길을 맡기는 문(aiVia chatgpt)을 부르고, 그 앱의 [연결] 을 부르지 않는다 — ${JSON.stringify([R.h && R.h.via, R.h && R.h.claudeN])}`);
+check("h1_card", `H1 ★ ChatGPT 길 칸 — «ChatGPT 앱» · [ChatGPT로 연결](주) · 서버가 준 주소의 직접 열기 · [다시 확인] — ${JSON.stringify(R.h && R.h.connect)}`);
+check("h2_via", `H2 ★ [ChatGPT로 연결] 은 그 길을 맡기는 문(aiVia chatgpt)을 부르고, 그 앱의 [연결] 을 부르지 않는다 — ${JSON.stringify([R.h && R.h.via, R.h && R.h.claudeN])}`);
 check("h3_soon", `H3 ★ 연결됨이어도 «ChatGPT 로 모으기는 준비 중 · 수집은 아직 시작되지 않아요» · 연결 전은 «연결은 지금 해 둘 수 있어요» · 꺼진 칸은 줄 없음 — ${JSON.stringify(R.h && R.h.linked)}`);
-check("h4_states", `H4 로그인부터 → [ChatGPT 로그인하기] + [다시 확인] · 꺼짐 → 단추 없음 · 웹 → [ChatGPT 에서 연결 ↗] 가 주 단추 — ${JSON.stringify([R.h && R.h.login, R.h && R.h.web])}`);
+check("h4_states", `H4 로그인부터 → [ChatGPT 로그인하기] + [다시 확인] · 꺼짐 → 단추 없음 · 웹 → [ChatGPT에서 연결 ↗] 가 주 단추 — ${JSON.stringify([R.h && R.h.login, R.h && R.h.web])}`);
 check("h5_url", `H5 주소가 없거나 https 가 아니면 링크를 세우지 않는다 — ${JSON.stringify([R.h && R.h.noUrl && R.h.noUrl.btns, R.h && R.h.js && R.h.js.btns])}`);
 check("h6_refresh", `H6 ★ ChatGPT 칸의 [다시 확인] 은 {provider:"chatgpt"} · 건너뜀 · 사유를 사람 말로 / Claude 칸은 빈 본문 그대로 — ${JSON.stringify([R.h && R.h.refreshBody, R.h && R.h.claudeRefreshBody, R.h && R.h.skipToast, R.h && R.h.errToast])}`);
 check("h7_claude", `H7 ★ Claude 칸은 종전 그대로 · ChatGPT 칸에 Claude 의 구성원 표가 서지 않는다 · «null» 없음 — ${JSON.stringify(R.h && R.h.claude)}`);
@@ -669,7 +669,7 @@ check("c4_secret_masked", "C4 비밀 칸은 가린다(레포 도우미 secretInp
 check("c4_post", "C4 채우면 POST /api/ui/org/connect/register {app, values} — 앞뒤 공백은 뗀다");
 check("c4_reload", "C4 등록 뒤 다시 그린다");
 check("c5_rejects_cert", "C5 키가 아닌 파일(인증서)은 받지 않는다");
-check("c5_picked", "C5 키 파일을 고르면 «골랐어요»");
+check("c5_picked", "C5 키 파일을 고르면 «골랐습니다»");
 check("c5_post", "C5 키 파일 내용이 private_key 로 간다(다섯 값)");
 check("c6_reload", "C6 상태를 못 읽은 앱 — [다시 불러오기] 를 누르면 다시 그린다");
 check("c7_groups", "C7 목록 묶음(바로 연결 · 하나만 더 · 못 읽음)");

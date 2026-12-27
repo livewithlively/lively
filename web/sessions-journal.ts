@@ -74,7 +74,7 @@ export function mountJournal(host: HTMLElement): TabHandle {
     if (!rows.length) { toast('이 기간에 복사할 세션이 없습니다.'); return; }
     const text = journalCopyText(rows, label, Date.now());
     try { await navigator.clipboard.writeText(text); toast('요약을 복사했습니다.'); }
-    catch { toast('복사하지 못했습니다 — 브라우저가 클립보드 접근을 막았습니다.'); }
+    catch { toast('복사하지 못했습니다. 브라우저가 클립보드 사용을 막았습니다.'); }
   });
 
   function tile(n: number, name: string, iconName: string, tone: string): HTMLElement {
@@ -195,7 +195,7 @@ export function mountJournal(host: HTMLElement): TabHandle {
     const projs = journalProjects(rows);
     const pmax = Math.max(1, ...projs.map((p) => p.sessions));
     const projBox = railList('프로젝트', projs, (p) => {
-      const b = el('button', { class: 'shx-rail-r proj', type: 'button', 'data-key': p.key, title: `${p.name} — 세션 ${p.sessions}개 · 기록 ${p.activities}건` },
+      const b = el('button', { class: 'shx-rail-r proj', type: 'button', 'data-key': p.key, title: `${p.name}: 세션 ${p.sessions}개 · 기록 ${p.activities}건` },
         el('span', { class: 'shx-rail-k' }, ico(p.id == null ? 'projNone' : 'projMini'), el('span', { class: 'shx-rail-tn', text: p.name })),
         el('b', { text: String(p.sessions) }),
         el('span', { class: 'shx-rail-bar', style: '--v:' + Math.round((p.sessions / pmax) * 100) + '%' }));
@@ -203,10 +203,10 @@ export function mountJournal(host: HTMLElement): TabHandle {
       return b as HTMLElement;
     }, '');
     const kn = journalKnowledgeList(rows);
-    const knBox = railList('만든 지식', kn, (k) => routeLink('#/k/' + encodeURIComponent(k.name), { class: 'shx-rail-r link', title: '지식 열기 — ' + (k.title || k.name) },
+    const knBox = railList('만든 지식', kn, (k) => routeLink('#/k/' + encodeURIComponent(k.name), { class: 'shx-rail-r link', title: '지식 열기: ' + (k.title || k.name) },
       el('span', { class: 'shx-rail-k' }, ico('wiki'), el('span', { class: 'shx-rail-tn', text: k.title || k.name }))), '이 기간에 만든 지식이 없습니다.');
     const tk = journalTaskList(rows);
-    const tkBox = railList('태스크', tk, (t) => routeLink('#/projects2/t/' + t.id, { class: 'shx-rail-r link' + (t.status === 'done' ? ' done' : ''), title: '태스크 열기 — ' + (t.status === 'done' ? '완료' : '진행 중') },
+    const tkBox = railList('태스크', tk, (t) => routeLink('#/projects2/t/' + t.id, { class: 'shx-rail-r link' + (t.status === 'done' ? ' done' : ''), title: '태스크 열기: ' + (t.status === 'done' ? '완료' : '진행 중') },
       el('span', { class: 'shx-rail-k' }, ico(t.status === 'done' ? 'check' : 'task'), el('span', { class: 'shx-rail-tn', text: `#${t.id} ${t.name}` }))), '이 기간에 맡은 태스크가 없습니다.');
     rail.replaceChildren(
       el('div', { class: 'shx-rail-sec' }, el('div', { class: 'shx-rail-h', text: '하루하루' }), bars),

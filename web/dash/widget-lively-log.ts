@@ -99,7 +99,7 @@ async function fillLivelyLog(zone) {
           ? (() => {
               const pend = d.pendingReview;
               const b = el('button', { class: 'dash-lvl-pend', type: 'button', text: `검토 필요 ${n(pend.length)}`,
-                title: '승인해야 검색·세션주입에 반영돼요 — 눌러서 목록 보기' });
+                title: '승인해야 검색과 AI 세션에 반영돼요. 누르면 목록을 볼 수 있어요' });
               b.onclick = () => {
                 const panel = el('div', { class: 'dash-pop-panel' });
                 panel.append(el('div', { class: 'dash-pop-head' }, el('strong', { text: '검토가 필요한 지식' }),
@@ -108,7 +108,7 @@ async function fillLivelyLog(zone) {
                   panel.append(el('a', { class: 'dash-pop-opt dash-lvl-pop-row', href: '#/k/' + encodeURIComponent(it.name), title: it.name },
                     el('span', { class: 'dash-pop-name', text: it.title || it.name })));
                 }
-                panel.append(el('a', { class: 'dash-lvl-pop-go', href: '#/knowledge/review', text: '검토 큐에서 하나씩 검토하기 →' }));
+                panel.append(el('a', { class: 'dash-lvl-pop-go', href: '#/knowledge/review', text: '하나씩 검토하기' }));
                 dashPopover(b, panel);
               };
               return b;
@@ -169,7 +169,7 @@ const VERB: Record<string, string> = {
   project_update_v6: '프로젝트를 고쳤어요',
   project_set_status_v6: '프로젝트 상태를 바꿨어요',
   project_set_list_v6: '프로젝트를 분류했어요',
-  project_set_repos_v6: '프로젝트에 레포를 연결했어요',
+  project_set_repos_v6: '프로젝트에 코드 저장소를 연결했어요',
   project_link_knowledge_v6: '프로젝트에 지식을 연결했어요',
   project_list_v6: '프로젝트 목록을 봤어요',
   task_create_v6: '할 일을 만들었어요',

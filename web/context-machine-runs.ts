@@ -68,8 +68,8 @@ function runRow(r: AutoRun, kind: 'c' | 'd', onPick: (r: AutoRun) => void): HTML
   else if (!r.ok) what = el('span', { class: 'w', text: failCause(r.err) });
   else if (!isChanged(r)) what = el('span', { class: 'w' });
   else if (kind === 'c') what = el('span', { class: 'w' }, '새 자료 ', b(r.n), ' · 바뀐 자료 ', b(r.mo, 'is-u'));
-  else if (r.lane === 'category') what = el('span', { class: 'w' }, '읽은 지식 ' + (r.read ?? 0) + ' → 카테고리 붙임 ', b(r.mo, 'is-u'));
-  else what = el('span', { class: 'w' }, '읽은 자료 ' + (r.read ?? 0) + ' → 새 지식 ', b(r.n), ' · 고친 지식 ', b(r.mo, 'is-u'));
+  else if (r.lane === 'category') what = el('span', { class: 'w' }, '읽은 지식 ' + (r.read ?? 0) + '. 카테고리를 정한 지식 ', b(r.mo, 'is-u'));
+  else what = el('span', { class: 'w' }, '읽은 자료 ' + (r.read ?? 0) + '. 새 지식 ', b(r.n), ' · 고친 지식 ', b(r.mo, 'is-u'));
   const row = el('button', { class: 'cmr-row' + (r.running || (r.ok && !isChanged(r)) ? ' is-z' : ''), type: 'button', title: '자동 실행 기록에서 이 실행 보기' },
     el('span', { class: 't num', text: hhmm(r.t) }), res, what, el('span', { class: 'd num', text: dur }));
   row.addEventListener('click', () => onPick(r));
@@ -87,7 +87,7 @@ export function historyBox(kind: 'c' | 'd', machineId: string | number, runs: Au
   box.append(el('div', { class: 'cmr-h' },
     el('span', { text: '최근 실행 · 오늘 ' + t.runs + '회 · 변화 ' + t.changed + '회' + (t.failed ? ' · 실패 ' + t.failed + '회' : '') }),
     el('span', { class: 'sp' }),
-    el('a', { href, text: '자동 실행 기록에서 전체 보기 →' })));
+    el('a', { href, text: '자동 실행 기록에서 전체 보기' })));
   const list = el('div', { class: 'cmr-list', tabindex: '0', role: 'group', 'aria-label': '최근 실행 목록' });
   const only = el('input', { type: 'checkbox' }) as HTMLInputElement;
   const go = (r: AutoRun): void => { location.hash = href.slice(1) + '&run=' + encodeURIComponent(r.key); };
@@ -119,11 +119,11 @@ export function recentLine(machineId: string, runs: AutoRun[], category = false)
   for (const r of runs.slice(0, 4)) {
     const when = whenLabel(r.t, Date.now());
     if (!r.ok) line.append(el('span', { class: 'run bad' }, el('span', { class: 't num', text: when }), '실패 · ' + failCause(r.err)));
-    else if (category) line.append(el('span', { class: 'run' }, el('span', { class: 't num', text: when }), '읽음 ' + (r.read ?? 0) + ' → 붙임 ', b(r.mo, 'is-u')));
+    else if (category) line.append(el('span', { class: 'run' }, el('span', { class: 't num', text: when }), '읽음 ' + (r.read ?? 0) + '. 정한 지식 ', b(r.mo, 'is-u')));
     else line.append(el('span', { class: 'run' }, el('span', { class: 't num', text: when }), '읽음 ' + (r.read ?? 0) + ' → 새 ', b(r.n), ' · 고침 ', b(r.mo, 'is-u')));
   }
   if (y.runs) line.append(el('span', { class: 'z', text: '어제 ' + y.runs + '회 · ' + (category ? '붙임 ' + y.mo : '새 지식 ' + y.n + ' · 고침 ' + y.mo) }));
-  line.append(el('a', { href: machineRunsHref('d', machineId), text: '기록 전체 →' }));
+  line.append(el('a', { href: machineRunsHref('d', machineId), text: '기록 전체 보기' }));
   return line;
 }
 

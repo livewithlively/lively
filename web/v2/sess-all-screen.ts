@@ -105,7 +105,7 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
     : el('button', { class: 'v2-sa-tb ic', type: 'button', 'aria-label': '찾기', title: '세션 찾기', onclick: () => { ui.searching = true; repaint(); host.querySelector<HTMLElement>('[data-pick="q"]')?.focus(); } }, svgI(IC_SEARCH));
   const tools = el('div', { class: 'v2-sa-tools' }, ...picks,
     el('span', { class: 'sp' }), search,
-    hooks.onNew ? el('button', { class: 'v2-sa-new', type: 'button', title: '새 세션 — 홈에서 무엇이든 시키면 열려요', onclick: () => hooks.onNew?.() },
+    hooks.onNew ? el('button', { class: 'v2-sa-new', type: 'button', title: '새 세션. 홈에서 무엇이든 시키면 열립니다', onclick: () => hooks.onNew?.() },
       svgI(IC_PLUS), el('span', { text: '새 세션' })) : null,
     el('details', { class: 'v2-session-manage-menu' }, el('summary', { 'aria-label': '세션 메뉴', text: '···' }), el('a', { href: '#/terminal', text: '세션 관리' })));
 
@@ -123,13 +123,13 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
     //  #5579 — AI · 예약 작업이 연 세션은 이름 옆에 «왜 열렸나» 한 줄(원준 «그리고 그 세션이 왜 열렸는지»). 치운 꼬리표보다 앞선다 — 이 칩을
     //   켠 사람이 줄마다 알고 싶은 것은 그 세션이 무슨 일로 섰나다.
     rowTag: (it) => (it.machine ? el('span', { class: 'v2-sa-why', text: machineOpenedWhy(it.s), title: machineOpenedWhy(it.s) })
-      : hooks.verdict(it.s) === 'dismissed' ? el('span', { class: 'v2-bin-tag', text: '치움', title: '내가 홈 목록에서 치운 세션이에요. 열면 홈 목록에 돌아와요' }) : null),
+      : hooks.verdict(it.s) === 'dismissed' ? el('span', { class: 'v2-bin-tag', text: '치움', title: '내가 홈 목록에서 치운 세션입니다. 열면 홈 목록에 돌아옵니다' }) : null),
     repaint,
   });
-  const empty = ui.machine ? '이 조건에 맞는 AI가 연 세션이 없어요. 칩을 끄면 사람이 연 세션으로 돌아가요.'
+  const empty = ui.machine ? '이 조건에 맞는 AI가 연 세션이 없습니다. 칩을 끄면 사람이 연 세션으로 돌아갑니다.'
     : !inProj.length
-    ? (sc.group === null && sc.proj === null ? '아직 세션이 없어요. 홈에서 무엇이든 시켜 보세요.' : '고른 묶음에 세션이 없어요.')
-    : '이 조건에 맞는 세션이 없어요. 기간 · 사람 · 상태를 바꿔 보세요.';
+    ? (sc.group === null && sc.proj === null ? '아직 세션이 없습니다. 홈에서 무엇이든 시켜 보세요.' : '고른 묶음에 세션이 없습니다.')
+    : '이 조건에 맞는 세션이 없습니다. 기간 · 사람 · 상태를 바꿔 보세요.';
 
   const hadPick = document.activeElement instanceof HTMLElement && host.contains(document.activeElement) ? (document.activeElement.dataset.pick || '') : '';
   const act = document.activeElement;

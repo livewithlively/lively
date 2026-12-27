@@ -147,7 +147,7 @@ async function PAGE_MAIN() {
   const fixBtn = $$(".v2-studio-now button").find((b) => /수정하기/.test(b.textContent));
   if (fixBtn) fixBtn.click();
   await sleep(400);
-  R.u12 = { fixSent: sent() - p0, bar: bar(), next: nowBtns().includes("다음 →") };
+  R.u12 = { fixSent: sent() - p0, bar: bar(), next: nowBtns().includes("다음") };
   R.u12.toPlan = await tab(1);
   if (window.__sse) window.__sse({ type: "app", app_id: "notes", kind: "updated", note: "글자를 키웠어요" });
   await sleep(600);
@@ -273,11 +273,11 @@ same(R.u2, ["back", "back", "on", "ahead", "todo"], "U2 ③ 에서 단계 바 �
 same(R.u3 && [R.u3.clicked, R.u3.chks, R.u3.sent], [true, true, 0], "U3 ④ 다시 가기 — 같은 버전 · 같은 카드면 AI 에게 다시 묻지 않는다");
 check(R.u3 && /있어요: 정리, 찾기/.test(R.u3.first || ""), "U3 지난 대조 결과가 그대로 선다", R.u3 && R.u3.first);
 same(R.u4 && [R.u4.clicked, R.u4.sent], [true, 1], "U4 새 버전이 된 뒤 ④ — 대조를 다시 청한다(1건)");
-same(R.u5 && [R.u5.clicked, R.u5.h2, R.u5.now.includes("다음 →"), R.u5.bottom.includes("다음 단계로"), R.u5.go, R.u5.bar], [true, "앱의 이름과 기능을 정해주세요.", true, true, true, ["on", "ahead", "ahead", "ahead", "todo"]],
+same(R.u5 && [R.u5.clicked, R.u5.h2, R.u5.now.includes("다음"), R.u5.bottom.includes("다음 단계로"), R.u5.go, R.u5.bar], [true, "앱의 이름과 기능을 정해주세요.", true, true, true, ["on", "ahead", "ahead", "ahead", "todo"]],
   "U5 ① 돌아가기 — 「다음 →」 · 아래 「다음 단계로」 · 와 본 ②③④ 다시 가기 · 바꾼 게 없으면 「이 내용으로 다시 기획」 은 안 눌린다");
 same(R.u6 && [R.u6.go, R.u6.kept, R.u6.toThree, R.u6.hub, R.u6.back], [false, "회의록을 날짜별로 정리하고 검색", true, true, "회의록을 날짜별로 정리하고 검색"],
   "U6 ① 에서 고치면 「이 내용으로 다시 기획」 이 눌린다 · 고친 것은 기록에 남아 ③ 에 다녀와도 그대로(다시 기획 없이 ③ 으로 간다)");
-same(R.u7 && [R.u7.clicked, R.u7.card, R.u7.now.includes("다음 →"), R.u7.now.some((t) => /완료|다시 만들기/.test(t))], [true, true, true, false], "U7 ② 다시 가기 — 카드 그대로면 「다음 →」 만(다시 만들지 않는다)");
+same(R.u7 && [R.u7.clicked, R.u7.card, R.u7.now.includes("다음"), R.u7.now.some((t) => /완료|다시 만들기/.test(t))], [true, true, true, false], "U7 ② 다시 가기 — 카드 그대로면 「다음 →」 만(다시 만들지 않는다)");
 check(R.u7 && R.u7.after.includes("바꾼 기획대로 다시 만들기"), "U7 ② 에서 카드를 고치면 「바꾼 기획대로 다시 만들기」", JSON.stringify(R.u7 && R.u7.after));
 same(R.u8, { closed: 1, left: false }, "U8 머리줄 「앱빌더」 를 누르면 닫힌다(앱빌더 첫 화면으로 · onClose)");
 same(R.u9 && [R.u9.before, R.u9.after, R.u9.bar], ["새 앱", "주간 안건", ["on", "todo", "todo", "todo", "todo"]], "U9 새 앱 ① — 머리줄 「새 앱」 → 치는 이름 그대로 · 누를 칸 없음");

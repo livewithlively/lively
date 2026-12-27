@@ -238,7 +238,7 @@ function pjvTimelineView(projects, ctx) {
   for (const n of nodes) countRows(n);
   const taskLegend = el('span', { class: 'pjv-gt-legend' },
     el('span', { class: 'pjv-gt-key task' }),
-    el('span', { text: loadingTasks ? '하위 작업 불러오는 중…' : (pjvTlTasks.failed ? '하위 작업을 못 불러왔어요' : '하위 작업 ' + taskRowCount) }));
+    el('span', { text: loadingTasks ? '하위 작업 불러오는 중…' : (pjvTlTasks.failed ? '하위 작업을 못 불러왔습니다' : '하위 작업 ' + taskRowCount) }));
   wrap.append(el('div', { class: 'pjv-gt-toolbar' }, scaleWrap, depthWrap, actualBtn, reschedBtn,
     el('span', { class: 'pjv-gt-legend' },
       el('span', { class: 'pjv-gt-key plan' }), el('span', { text: '일정 ' + scheduled.length }),
@@ -301,7 +301,7 @@ function pjvTimelineView(projects, ctx) {
       // 프로젝트는 목록 reload 가 자기 날짜를 되가져온다. 재스케줄로 움직인 **태스크**는 캐시에 있으므로 함께 비운다.
       api('/api/ui/v6/projects/' + n.row.id, { method: 'POST', body: JSON.stringify(body) })
         .then((d) => { if (d && d.rescheduled && d.rescheduled.length) pjvTlClearTasks(); pjvReloadKeepScroll(reload); })
-        .catch((e) => toast('수정 실패 — ' + e.message, true));
+        .catch((e) => toast('수정하지 못했습니다. ' + e.message, true));
       return;
     }
     Object.assign(n.row, patch);
@@ -383,7 +383,7 @@ function pjvTimelineView(projects, ctx) {
     if (fromId === toId) { toast('자기 자신에는 의존을 걸 수 없습니다', true); return; }
     api('/api/ui/v6/projects/' + fromId + '/link', { method: 'POST', body: JSON.stringify({ to: toId, relation: 'depends_on', unlink: !!unlink }) })
       .then(() => { pjvTlClearTasks(); rerender(); })
-      .catch((e) => toast((unlink ? '의존 해제 실패 — ' : '의존 연결 실패 — ') + e.message, true));
+      .catch((e) => toast((unlink ? '의존 관계를 해제하지 못했습니다. ' : '의존 관계를 연결하지 못했습니다. ') + e.message, true));
   };
   // connector 노드 드래그 — 바 양 끝 바깥의 원을 잡아 다른 바에 놓으면 그 둘 사이에 의존이 걸린다.
   //  놓는 지점 판정은 elementFromPoint → 가장 가까운 바. 드래그 중엔 점선 고스트가 커서를 따라온다.
@@ -473,7 +473,7 @@ function pjvTimelineView(projects, ctx) {
       n.kind === 'project' ? projPeopleStack(row, { max: 2, size: 's' }) : null,
       n.children.length ? el('span', { class: 'pjv-gt-count', text: n.done + '/' + n.children.length }) : null,
       outOfRange ? el('span', { class: 'pjv-gt-warn', text: '⚠',
-        title: '하위 일정이 이 항목의 기간(' + pjvTlFmt(n.own.from) + ' – ' + pjvTlFmt(n.own.to) + ')을 벗어납니다 — 하위 전체는 '
+        title: '하위 일정이 이 항목의 기간(' + pjvTlFmt(n.own.from) + ' – ' + pjvTlFmt(n.own.to) + ')을 벗어납니다. 하위 전체는 '
           + pjvTlFmt(n.span.from) + ' – ' + pjvTlFmt(n.span.to) }) : null,
       rangeEl));
     // 트랙 — 자기 계획이 없으면 클릭해 그 자리에 잡을 수 있다(롤업이 보여도 '자기 일정'은 아직 없는 것).
@@ -525,7 +525,7 @@ function pjvTimelineView(projects, ctx) {
       //  클릭은 트랙으로 흘려보낸다(pointer-events:none) — 이 자리를 눌러 자기 일정을 잡을 수 있어야 하므로.
       const pct = n.children.length ? Math.round((n.done / n.children.length) * 100) : 0;
       const roll = el('div', { class: 'pjv-gt-roll node', style: 'left:' + xOf(n.span.from) + 'px;width:' + wOf(n.span.from, n.span.to) + 'px',
-        title: row.name + ' — 하위 일정 ' + pjvTlFmt(n.span.from) + ' – ' + pjvTlFmt(n.span.to) + ' · ' + pct + '% (' + n.done + '/' + n.children.length + ')' });
+        title: row.name + ' · 하위 일정 ' + pjvTlFmt(n.span.from) + ' – ' + pjvTlFmt(n.span.to) + ' · ' + pct + '% (' + n.done + '/' + n.children.length + ')' });
       roll.append(el('div', { class: 'pjv-gt-roll-fill', style: 'width:' + pct + '%' }));
       track.append(roll);
     }
@@ -578,13 +578,13 @@ function pjvTimelineView(projects, ctx) {
       el('span', { class: 'pjv-gt-name group', text: '일정 없음' }),
       el('span', { class: 'pjv-gt-count', text: String(unscheduled.length) })),
       el('div', { class: 'pjv-gt-track', style: 'width:' + trackW + 'px' },
-        el('div', { class: 'pjv-gt-unsched-hint', text: '오른쪽 빈 칸을 클릭하면 그 날짜로 일정이 잡힙니다' })));
+        el('div', { class: 'pjv-gt-unsched-hint', text: '오른쪽 빈칸을 누르면 그 날짜로 일정을 정합니다' })));
     bodyEl.append(hr);
     if (!collapsed) {
       // 여기 있는 것들은 자기도 하위도 일정이 없다 — 그래도 하위 작업은 펼쳐 볼 수 있다(그 자리에서 바로 계획).
       for (const n of unscheduled.slice(0, 200)) renderNode(n);
       if (unscheduled.length > 200) {
-        bodyEl.append(el('div', { class: 'pjv-gt-more', text: '외 ' + (unscheduled.length - 200) + '개 — 필터로 좁혀 보세요' }));
+        bodyEl.append(el('div', { class: 'pjv-gt-more', text: '외 ' + (unscheduled.length - 200) + '개. 필터로 좁혀 보세요' }));
       }
     }
   }

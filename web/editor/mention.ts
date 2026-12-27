@@ -102,7 +102,7 @@ export function createMention(ctx: EditorCtx) {
       s.removeAllRanges();
       s.addRange(nr);
       markDirty();
-    } catch (_) { toast('링크 삽입 실패 — 다시 시도해 주세요', true); }
+    } catch (_) { toast('링크를 추가하지 못했습니다. 다시 시도해 주세요', true); }
   }
 
   return { closeMention, paintMention, applyMention, syncMention };

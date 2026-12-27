@@ -28,7 +28,7 @@ function uploadCard(req: Ask, ctx: AskCtx): HTMLElement {
     try { await ctx.submit({ files: saved, failed: failedN, skipped: skippedN }); }
     catch (e) {
       input.disabled = false; retry.hidden = false;
-      msg.replaceChildren(el('span', { class: 'liv-ask-err', text: `파일 ${saved.length}개는 올라갔는데 AI 에게 알리지 못했어요 — ${(e as Error)?.message ?? e}` }));
+      msg.replaceChildren(el('span', { class: 'liv-ask-err', text: `파일 ${saved.length}개를 올렸지만 AI에게 알리지 못했습니다. ${(e as Error)?.message ?? e}` }));
     }
   };
   retry.onclick = () => void tell();
@@ -71,7 +71,7 @@ function uploadCard(req: Ask, ctx: AskCtx): HTMLElement {
     ask.why ? el('div', { class: 'liv-ask-why', text: ask.why }) : null,
     el('div', { class: 'liv-ask-row' }, input),
     el('div', { class: 'liv-ask-row liv-ask-acts' }, ctx.later(), retry),
-    el('div', { class: 'liv-ask-note', text: ask.accept_hint || '글자로 된 파일만 됩니다 — 메모·문서(.txt·.md)·표(.csv) 등. PDF·이미지는 아직 안 됩니다.' }),
+    el('div', { class: 'liv-ask-note', text: ask.accept_hint || '글자로 된 파일만 올릴 수 있습니다(.txt, .md, .csv 등). PDF와 이미지는 아직 올릴 수 없습니다.' }),
     msg);
 }
 

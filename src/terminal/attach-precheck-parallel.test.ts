@@ -49,5 +49,5 @@ test("★ ③ 세션 메타 GET 은 desired-state 가 있으면 라벨·프로�
 test("★ ④ 대화창이 가려져 있으면(터미널 모드) 박스 세션 폴링은 유휴 주기 밑으로 내려가지 않고, 다시 열면 그 자리에서 따라잡는다", () => {
   const src = read("web/session-chat.ts");
   assert.match(src, /if \(mode === 'term' && src\.kind === 'box'\) ms = Math\.max\(ms, POLL_IDLE_MS\);/, "가려진 대화창의 폴링 완화가 없다");
-  assert.match(src, /if \(m === 'chat'\) \{ view\.scrollToBottom\(\); view\.input\.focus\(\); pokePoll\(\); \}/, "대화창으로 돌아올 때 즉시 따라잡는 pokePoll 이 없다");
+  assert.match(src, /if \(m === 'chat'\) \{ view\.scrollToBottom\(\); if \(!touchOnly\(\)\) view\.input\.focus\(\); pokePoll\(\); \}/, "대화창으로 돌아올 때 즉시 따라잡는 pokePoll 이 없다");
 });

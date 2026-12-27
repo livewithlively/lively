@@ -160,7 +160,7 @@ export const isHiddenBrief = (t: string): boolean => isTrySessionTitle(t);
  *  AI 의 답은 그 아래에 선다. 통째로 숨기지는 않는다: 답만 덩그러니 서면 AI 가 왜 그 말을 했는지 알 수 없다.
  */
 export const AUTO_CHECK_RE = /^\s*\[라이블리 자동 확인\]/;
-export const AUTO_CHECK_LABEL = '라이블리 자동 확인 — 오래 안 본 세션의 백그라운드 작업';
+export const AUTO_CHECK_LABEL = '라이블리 자동 확인: 오래 보지 않은 세션에서 실행 중인 작업';
 /** 사람 말 자리에 왔지만 사람이 한 말로 세지 않는 글 — 끊김 표식 · 이어 가기 요약 · 주입(슬래시 명령·리마인더) · 시험 세션의 첫 지시 · 라이블리의 확인 글. */
 export const notHumanSay = (t: string): boolean => INTERRUPT_RE.test(t) || CONTINUED_RE.test(t) || INJECTED_RE.test(t) || AUTO_CHECK_RE.test(t) || isHiddenBrief(t);
 

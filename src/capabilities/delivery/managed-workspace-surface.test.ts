@@ -124,7 +124,7 @@ test("★ E8 처음 설정의 이름이 CP 로 간다 — 부수효과로(온보
 
 test("★ E9 매니지드의 전환은 **이동**이다(워크스페이스마다 주소가 다르다)", () => {
   assert.match(SWITCHER, /export function switchWorkspace\(slug: string, enterUrl\?[\s\S]{0,220}location\.assign\(enterUrl\)/,
-    "enter_url 로 이동하지 않는다 — 헤더만 바꾸면 그 워크스페이스가 이 게이트웨이에 없다");
+    "enter_url 로 이동하지 않는다 — 헤더만 바꾸면 그 워크스페이스가 라이블리 서버에 없다");
   assert.match(RAIL, /switchWorkspace\(w\.slug, \(w as any\)\.enter_url\)/,
     "목록 행이 enter_url 을 안 넘긴다");
 });
@@ -189,7 +189,7 @@ test("E11 초대는 **메일이 실제로 나갔을 때만** '보냈어요' — 
   //   화면의 «보냈어요» 는 발송 결과(delivery)에서만 나오고, 못 나갔으면 링크로 물러선다.
   const people = read("web/v2/ws-people.ts");
   assert.match(people, /delivery === 'email'/, "발송 결과(delivery)로 문구를 가르지 않는다");
-  assert.match(people, /초대 메일을 보냈어요/, "메일을 보낸 경우의 문구가 없다");
+  assert.match(people, /초대 메일을 보냈습니다/, "메일을 보낸 경우의 문구가 없다");
   assert.match(people, /inviteUrl/, "링크 폴백이 없다 — 메일이 못 나가면 사람에게 줄 것이 없다");
   assert.match(people, /invite\/resend/, "[다시 보내기] 가 없다 — 메일이 안 닿았을 때 사람이 할 수 있는 것이 없다");
   // 코어 서버는 CP 의 mail 이 sent 일 때만 email 로 접는다 — 옛 CP(메일 안 보내던 판)가 답해도 «보냈어요» 가 거짓이 되지 않게.

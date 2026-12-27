@@ -310,7 +310,7 @@ if (R.fatal || R.err) { fail++; console.error(`FAIL  페이지가 던졌다: ${S
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 check(R.u1Chip === true, "배선 — 붙여넣은 파일이 올리는 중인 첨부로 섰다", R.u1Chip);
 check(R.u1Prompt === 0 && R.u1Kept === "올리는 중에 보낸 글", "★ U1 올리는 중에 보내면 — 보내지 않고 입력칸의 글을 그대로 둔다", { prompt: R.u1Prompt, kept: R.u1Kept });
-check(/올리는 중/.test(R.u1Toast || ""), "U1 왜 안 갔는지 알린다", R.u1Toast);
+check(/파일을 올리고 있습니다/.test(R.u1Toast || ""), "U1 왜 안 갔는지 알린다", R.u1Toast);
 check(R.u2Prompt === 1 && R.u2Kept === "", "U2 올리는 중이 아니면 종전대로 보내고 입력칸을 비운다", { prompt: R.u2Prompt, kept: R.u2Kept });
 check(R.e1Drawn >= 1, "배선 — 보낸 말이 대기 말풍선으로 섰다", R.e1Drawn);
 check(R.e1Cancel && R.e1Cancel.length === 1 && Array.isArray(R.e1Cancel[0].ids) && R.e1Cancel[0].ids.length === 1 && !R.e1Cancel[0].typed_only && R.e1Queue === 0,

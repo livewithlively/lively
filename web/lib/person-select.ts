@@ -114,7 +114,7 @@ export function personSelect(o: PersonSelectOpts = {}): PersonSelect {
     input.placeholder = focused ? searchPh : (o.emptyText || searchPh);
     clear.hidden = !(clearable && cur && loaded !== 'fail');
     if (loaded === 'fail') {
-      note.textContent = '구성원 목록을 불러오지 못했습니다 — 구성원 id 를 직접 적어 주세요.';
+      note.textContent = '구성원 목록을 불러오지 못했습니다. 구성원 ID를 직접 적어 주세요.';
       note.hidden = false;
     } else if (lab && !lab.known && loaded === 'ok') {
       note.textContent = `구성원 목록에 없는 계정(${lab.id})입니다. 사람을 새로 고르거나 비워 두세요.`;
@@ -178,7 +178,7 @@ export function personSelect(o: PersonSelectOpts = {}): PersonSelect {
   function paintMenu(): void {
     const empty = (text: string): void => { rows = []; active = -1; menu.replaceChildren(el('div', { class: 'proj-mp-empty', text })); };
     if (loaded === 'wait') return empty('구성원 목록을 불러오는 중입니다…');
-    if (loaded === 'fail') return empty('구성원 목록을 불러오지 못했습니다 — 구성원 id 를 직접 적어 주세요.');
+    if (loaded === 'fail') return empty('구성원 목록을 불러오지 못했습니다. 구성원 ID를 직접 적어 주세요.');
     const all = pickMatches(people, query, meId());
     if (!all.length) return empty(people.length ? '이름이 맞는 사람이 없습니다.' : '고를 수 있는 구성원이 없습니다.');
     //  줄 수 상한 — 명부가 큰 조직에서 글자마다 전 명부를 다시 그리지 않는다. 넘치면 «더 치면 좁혀진다» 를 말한다.
@@ -202,7 +202,7 @@ export function personSelect(o: PersonSelectOpts = {}): PersonSelect {
       el('span', { class: 'proj-mp-name' }, p.name, p.id === me ? el('span', { class: 'psel-me', text: ' (나)' }) : null),
       p.sub ? el('span', { class: 'psel-sub', text: p.sub }) : null,
       el('span', { class: 'proj-mp-check' + (on ? ' on' : ''), 'aria-hidden': 'true', text: on ? '✓' : '' }));
-    }), more > 0 ? el('div', { class: 'proj-mp-empty psel-more', text: `${more}명 더 있습니다 — 이름을 더 치면 좁혀집니다.` }) : null);
+    }), more > 0 ? el('div', { class: 'proj-mp-empty psel-more', text: `${more}명 더 있습니다. 이름을 더 입력하세요.` }) : null);
     if (active >= 0) {
       input.setAttribute('aria-activedescendant', `${listId}-${active}`);
       //  고른 줄이 목록 안에서 보이게 — **목록만** 굴린다. scrollIntoView 는 조상(페이지)까지 굴려, 칸이 화면 밖으로

@@ -67,7 +67,7 @@ export function guestView(s: GuestState): GuestView {
     case 'preparing':
       return { pill: s.percent === null ? '준비 중' : `준비 중 ${s.percent}%`, tone: 'none', text: `${s.text || '준비하고 있습니다.'} ${CENTRAL}`, ...none, progress: s.percent };
     case 'ready':
-      return { pill: '켜짐', tone: 'ok', text: s.sessions ? `작업 ${s.sessions}개가 돌고 있습니다.` : '바로 쓸 수 있습니다. 작업이 없으면 10분 뒤에 꺼서 메모리를 돌려줍니다.', ...none };
+      return { pill: '켜짐', tone: 'ok', text: s.sessions ? `작업 ${s.sessions}개가 실행 중입니다.` : '바로 쓸 수 있습니다. 작업이 없으면 10분 뒤에 꺼서 메모리를 돌려줍니다.', ...none };
     case 'idle':
       return { pill: '쉬는 중', tone: 'ok', text: '작업을 시작하면 자동으로 켜집니다. 지금은 메모리를 쓰지 않습니다.', ...none };
     default: {
@@ -121,9 +121,9 @@ export const shouldPromptGuest = (o: PromptFacts): boolean => o.guest?.state ===
 /** 준비는 시작했고 Windows 기능의 관리자 승인만 남았다. 이 승인은 운영체제가 요구해서 묻지 않을 수 없다. */
 export const shouldPromptPlatform = (o: PromptFacts): boolean => o.guest?.state === 'needs-consent' && o.guest.enabled && o.guest.reason === 'platform-off' && !saidLater(o);
 /** 뒤에서 하는 일을 알리는 글의 끝 문장. 붙임 빈칸이라 좁은 알림에서도 이 문장이 통째로 한 줄에 선다. */
-export const KEEP_USING = '계속\u00a0쓰셔도\u00a0돼요.';
+export const KEEP_USING = '계속 쓰셔도 됩니다.';
 /** 묻지 않고 준비한 컴퓨터에서, 방금 연결한 AI 계정의 도구를 받는다고 알리는 글. 준비하기 창을 본 사람은 거기서 들었다. 받을 것이 없으면 빈 글. */
 export function followText(s: GuestState, ids: readonly string[]): string {
   const more = s.quiet ? s.tools.filter((t) => ids.includes(t.id) && !t.wanted) : [];
-  return more.map((t) => `${t.name} 프로그램을 ${t.vendor}에서 받아요. ${t.vendor}의 약관이 적용돼요.`).join(' ');
+  return more.map((t) => `${t.name} 프로그램을 ${t.vendor}에서 받습니다. ${t.vendor}의 약관이 적용됩니다.`).join(' ');
 }

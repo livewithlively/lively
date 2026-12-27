@@ -35,12 +35,12 @@
 
 /** 만들기 패널의 잔글씨(평문). 갈리지 않는 배포에서는 빈 문자열 — 화면이 줄 자체를 안 그린다. */
 export function aiLoginScopeHint(managed: boolean): string {
-  return managed ? "AI 로그인은 워크스페이스마다 따로예요 — 새 자리에서 한 번만 다시 이어 주시면 됩니다." : "";
+  return managed ? "AI 로그인은 워크스페이스마다 따로 해야 합니다. 새 워크스페이스에서 한 번만 다시 로그인해 주세요." : "";
 }
 
 /** 온보딩 «AI 연결» 로그인 화면의 안내(HTML 조각). 같은 규칙 — 아니면 빈 문자열. */
 export function aiLoginScopeNote(managed: boolean): string {
   return managed
-    ? '<p class="ob-note">AI 로그인은 <b>워크스페이스마다 따로</b>예요 — 여기서 한 번만 이어 두시면 계속 유지돼요.</p>'
+    ? '<p class="ob-note">AI 로그인은 <b>워크스페이스마다 따로</b>입니다. 여기서 한 번만 로그인하시면 계속 유지됩니다.</p>'
     : "";
 }

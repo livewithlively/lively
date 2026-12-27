@@ -157,7 +157,7 @@ globalThis.location = { origin: "http://x", pathname: "/ui/", search: "", hash: 
   const announce = (PANES.match(/function announceSession\(sid: string \| null\): void \{[\s\S]*?\n  \}/) || [""])[0];
   ok(/^\s*syncSessApps\(\);$/m.test(announce), "S10-3 세션이 바뀌면 붙은 목록을 다시 본다");
   ok(/^\s*syncSessApps\(\);\s+\/\/ #4225/m.test(PANES), "S10-3 첫 그림 뒤 붙은 목록을 본다");
-  ok(/\{ type: 'sessapp', name: '붙은 앱', icon: 'apps', pickable: false,/.test(PARTS) && /^\s*if \(type === 'sessapp'\) return sessAppPart\(ctx\);/m.test(PARTS), "S10-4 붙은 앱 탭은 [+] 에 없고(pickable:false) 부품으로 선다");
+  ok(/\{ type: 'sessapp', name: '추가한 앱', icon: 'apps', pickable: false,/.test(PARTS) && /^\s*if \(type === 'sessapp'\) return sessAppPart\(ctx\);/m.test(PARTS), "S10-4 붙은 앱 탭은 [+] 에 없고(pickable:false) 부품으로 선다");
   ok(!/createSessionAppDock|pn-appdock/.test(PARTS), "옛 «세션 옆 앱 칸» 은 세션 부품에서 걷혔다");
   //  #3870 — moveTab 은 끼울 자리(at)를 받고, dropTab 은 다시 그리기를 미룬다({ paint: false }). 뜻(닫기가 아니다)은 같다.
   const moveFn = (PANES.match(/function moveTab\(key: TabKey, from: Zone, to: Zone(?:, at\?: number)?\): void \{[\s\S]*?\n  \}/) || [""])[0];

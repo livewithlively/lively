@@ -36,8 +36,8 @@ for (const app of ["slack", "notion", "gmail", "gdrive", "outlook"]) {
 // C5
 eq([...web.CLAUDE_COLLECT_APP_KEYS].sort(), Object.keys(CLAUDE_COLLECT_APPS).sort(), "C5 모을 수 있는 앱이 서버와 같다");
 // C6
-eq(web.scanErrorText("weird-new-code"), "확인하지 못했어요.", "C6 모르는 사유");
-eq(web.scanErrorText("not-logged-in"), "Claude 에 로그인돼 있지 않아요.", "C6′ 아는 사유는 사람 말로");
+eq(web.scanErrorText("weird-new-code"), "확인하지 못했습니다.", "C6 모르는 사유");
+eq(web.scanErrorText("not-logged-in"), "Claude에 로그인돼 있지 않습니다.", "C6′ 아는 사유는 사람 말로");
 // 이름표 — 앱 키의 이름, 표 밖이면 받은 대체 이름
 eq(web.appLabel("gdrive"), "Google Drive", "L1");
 eq(web.appLabel("acme-crm", "Acme CRM"), "Acme CRM", "L2 표 밖은 대체 이름");

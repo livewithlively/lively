@@ -39,9 +39,9 @@ eq(read(pcHref.split("?")[1]), { ai: "claude", back: "#/p/7", pc: "desktop-h5vvt
 eq(read("login=claude&pc=%40central"), null, "X4c 잘못된 PC 주소가 중앙 로그인으로 이어지지 않는다");
 
 eq(C.centralLoginCopy("Claude", null), {
-  title: "중앙 컴퓨터에 Claude 로그인이 필요해요",
-  msg: "이 세션은 중앙 컴퓨터에서 열려요. 중앙 컴퓨터에서 Claude를 쓰려면 Claude 계정을 한 번 연결해야 해요.",
-  line: "내 컴퓨터의 로그인은 그대로예요. 로그인을 마치면 쓰던 글로 돌아와요.",
+  title: "중앙 컴퓨터에 Claude 로그인이 필요합니다",
+  msg: "이 세션은 중앙 컴퓨터에서 열립니다. 중앙 컴퓨터에서 Claude를 쓰려면 Claude 계정을 한 번 연결해야 합니다.",
+  line: "내 컴퓨터의 로그인은 그대로입니다. 로그인을 마치면 쓰던 글로 돌아옵니다.",
   login: "중앙 컴퓨터에 로그인",
   alt: null,
 }, "X5 창 글 — 왜 · 무엇이 그대로인가 · 고를 것");
@@ -50,19 +50,19 @@ eq(C.centralLoginCopy("ChatGPT", "mac").alt, "🖥 mac 에서 열기", "X5b 그 
 {
   //  #6707 — 내 컴퓨터의 격리 실행. 로그인은 라이블리에 한 번 하고(#6745), 이 컴퓨터에 해 둔 로그인으로 직접 실행하는 길도 내민다.
   const inside = C.centralLoginCopy("Claude", "이 컴퓨터에서 직접 실행", undefined, true);
-  eq([/격리 실행/.test(inside.msg), /함께 써요/.test(inside.msg), /그대로예요/.test(inside.line), inside.login, inside.alt], [true, true, true, "로그인", "이 컴퓨터에서 직접 실행"], "X5c ★ 격리 실행의 로그인 안내");
+  eq([/분리된 공간/.test(inside.msg), /함께 씁니다/.test(inside.msg), /그대로입니다/.test(inside.line), inside.login, inside.alt], [true, true, true, "로그인", "이 컴퓨터에서 직접 실행"], "X5c ★ 격리 실행의 로그인 안내");
   eq(C.centralLoginCopy("Claude", null, undefined, true).alt, null, "X5d 직접 실행할 수 없는 컴퓨터에서는 그 단추가 없다");
 }
 eq(C.centralLoginCopy("Claude", null, "사무실 모니터 PC"), {
-  title: "사무실 모니터 PC에서 Claude 로그인이 필요해요",
+  title: "사무실 모니터 PC에서 Claude 로그인이 필요합니다",
   msg: "사무실 모니터 PC에서 Claude에 로그인해주세요.",
-  line: "쓰던 글은 이 자리에 그대로 남아 있어요.",
+  line: "쓰던 글은 여기에 그대로 남아 있습니다.",
   login: "가져오기에서 로그인",
   alt: null,
 }, "X5c 그 컴퓨터의 로그인 창 글");
 //  (#6324) 다 마쳤다는 창 — 가는 곳을 말한다(원준 2026-12-18 «홈 화면으로 돌아갑니다. 이렇게 바꿔»). 홈이면 «홈 화면», 그 밖은 «원래 화면».
-eq(C.loginDoneCopy("Claude", { pc: "사무실 모니터 PC", back: "#/" }), { title: "사무실 모니터 PC에서 Claude 로그인을 마쳤어요", msg: "홈 화면으로 돌아갑니다.", ok: "확인" }, "X7 그 컴퓨터 · 홈");
-eq(C.loginDoneCopy("ChatGPT", { back: "#/" }).title, "중앙 컴퓨터에 ChatGPT 로그인을 마쳤어요", "X7b 중앙");
+eq(C.loginDoneCopy("Claude", { pc: "사무실 모니터 PC", back: "#/" }), { title: "사무실 모니터 PC에서 Claude 로그인을 마쳤습니다", msg: "홈 화면으로 돌아갑니다.", ok: "확인" }, "X7 그 컴퓨터 · 홈");
+eq(C.loginDoneCopy("ChatGPT", { back: "#/" }).title, "중앙 컴퓨터에 ChatGPT 로그인을 마쳤습니다", "X7b 중앙");
 eq(C.loginDoneCopy("Claude", { back: "#/p/7" }).msg, "원래 화면으로 돌아갑니다.", "X7c 프로젝트 · 설정 · 알림에서 온 로그인은 원래 화면");
 for (const b of ["#/", "#", "", "/", "#/?from=x"]) eq(C.backPlace(b), "홈 화면", "X7d 홈 주소 " + JSON.stringify(b));
 for (const b of ["#/p/7", "#/connect", "#/system/ai", null, undefined]) eq(C.backPlace(b), "원래 화면", "X7e 홈 아닌 주소 " + JSON.stringify(b));

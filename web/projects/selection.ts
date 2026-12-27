@@ -31,6 +31,7 @@ import { termAutoApprovePref } from '../terminal.js';
 import { effortKo, flagChoices, providerLabel, refreshNodes, runCatalog, type RunHarness } from '../v2/run-picker.js';
 import { nodePickDefault, nodePickNeeded, pickRunNode } from '../v2/node-pick.js';   // #6023 «클로드로 실행» 의 컴퓨터 칩
 import { runPrefs, type RunNode } from '../v2/run-prefs.js';   // #1758 — 제공자·모델·추론강도(홈 입력창과 같은 말·같은 표)
+import { touchText } from '../lib/touch-only.js';
 
 // ════════════════════════════════════════════════════════════════════════════
 // 클릭업식 다중선택 — 행 호버 시 좌측 체크박스 + 제목 우측 아이콘 3개(추가·태그·이름변경),
@@ -65,11 +66,11 @@ function pjvBulkNodeChip() {
   const id = pjvBulkNodeNow(harness);
   const n = id ? pjvBulkNodes.find((x) => x.id === id) : null;
   const name = id ? ((n && n.name) || id) : '중앙 컴퓨터';
-  return el('button', { class: 'pjv-bulk-cfg pjv-bulk-node', type: 'button', title: '어느 컴퓨터에서 실행할지 고릅니다 — 지금: ' + name,
+  return el('button', { class: 'pjv-bulk-cfg pjv-bulk-node', type: 'button', title: '실행할 컴퓨터를 고릅니다. 지금: ' + name,
     onclick: async (e) => {
       e.stopPropagation();
       const b = e.currentTarget as HTMLElement;
-      const got = await pickRunNode(b, { title: '클로드로 실행 — 어느 컴퓨터에서', name: pjvSel.ids.size + '개 태스크', go: '이 컴퓨터로', harness });
+      const got = await pickRunNode(b, { title: '클로드로 실행할 컴퓨터', name: pjvSel.ids.size + '개 태스크', go: '이 컴퓨터로', harness });
       if (typeof got === 'string') { pjvBulkNode = got; pjvSelRenderBar(); }
     } },
     el('span', { text: '🖥 ' + name + ' ▾' }));
@@ -142,7 +143,7 @@ function pjvSelRenderBar() {
       pjvBulkIcon('run'), el('span', { text: '클로드로 실행' })) : null,
     isTask ? pjvBulkNodeChip() : null,
     // '클로드로 실행' 오른쪽의 보조 버튼 — 원클릭 실행이 쓰는 기본값(레포·워크트리·실행기·모델·실행 위치)을 보고 수정. 실행 버튼보다 덜 강조.
-    isTask ? el('button', { class: 'pjv-bulk-cfg', type: 'button', title: '클로드로 실행 기본값 — 레포·워크트리·실행기·모델·실행 위치를 설정',
+    isTask ? el('button', { class: 'pjv-bulk-cfg', type: 'button', title: '클로드로 실행할 때의 기본값(저장소, AI, 모델, 컴퓨터)',
       onclick: (e) => { e.stopPropagation(); pjvBulkRunDefaultsModal(pjvSel.ctx); } },
       pjvBulkIcon('settings'), el('span', { text: '기본값' })) : null,
   ].filter(Boolean));
@@ -168,7 +169,7 @@ async function pjvBulkRunClaude(btn?) {
   if (pjvSel.kind !== 'task' || !pjvSel.ids.size) return;
   const ctx = pjvSel.ctx || {};
   const pid = ctx.projectId;
-  if (!pid) { toast('프로젝트를 찾을 수 없어요', true); return; }
+  if (!pid) { toast('프로젝트를 찾을 수 없습니다', true); return; }
   const ids = [...pjvSel.ids];
   const B = '/api/ui/v6/projects/' + pid;
   const meId = (state.me && (state.me.userId || state.me.email)) || '';
@@ -230,7 +231,7 @@ async function pjvBulkRunClaude(btn?) {
       + '아래 태스크들을 진행해줘. 각 태스크의 본문·체크리스트·댓글(주석)·첨부·하위태스크를 모두 반영하고, 첨부 이미지는 경로를 직접 열어 확인해. 각 태스크를 끝내면 무엇을 했는지 보고하고, 막히면 질문해줘.\n\n' + blocks.join('\n\n');
   } catch (e) {
     if (btn) btn.disabled = false; if (labelSpan) labelSpan.textContent = origLabel || '클로드로 실행';
-    toast('태스크 내용을 불러오지 못했어요 — ' + e.message, true); return;
+    toast('태스크 내용을 불러오지 못했습니다. ' + e.message, true); return;
   }
 
   // 이 프로젝트의 '클로드로 실행' 기본값(실행 위치·실행기·모델·자동승인·워크트리·레포). 설정 팝업(pjvBulkRunDefaultsModal)에서 바꾼다.
@@ -245,7 +246,7 @@ async function pjvBulkRunClaude(btn?) {
     if (btn) btn.disabled = false; if (labelSpan) labelSpan.textContent = origLabel || '클로드로 실행';
     openLocalWorkModal(pid, { id: pid, name: projName || (proj0 && proj0.name) || '', repos: chosenRepos },
       { harness: rd.harness, model: rd.model, autoApprove: rd.autoApprove, worktree: rd.worktree, branch: rd.branch, repos: chosenRepos });
-    toast('태스크 내용을 클립보드에 복사했어요 — 안내대로 내 PC에서 세션을 열고 붙여넣어 실행하세요');
+    toast('태스크 내용을 복사했습니다. 안내대로 내 컴퓨터에서 세션을 열고 붙여넣어 실행하세요');
     pjvSelReset();
     return;
   }
@@ -278,11 +279,11 @@ async function pjvBulkRunClaude(btn?) {
     if (!sid) throw new Error('세션 생성 실패');
     try { localStorage.setItem('lively:autosend:' + sid, prompt); } catch (_) { /* */ }
     window.open(sessionTermUrl(sid, { label: (r.session && r.session.label) || label, autosend: true }), '_blank');
-    toast(ids.length + '개 태스크(본문·하위·첨부 포함)를 클로드에게 맡겼어요 — 새 탭에서 실행됩니다');
+    toast(ids.length + '개 태스크를 클로드에게 맡겼습니다. 본문, 하위 태스크, 첨부 파일도 함께 전달했습니다. 새 탭에서 실행됩니다');
     pjvSelReset();
   } catch (e) {
     if (btn) btn.disabled = false; if (labelSpan) labelSpan.textContent = origLabel || '클로드로 실행';
-    toast('실패 — ' + e.message, true);
+    toast('실패했습니다. ' + e.message, true);
   }
 }
 // ── '클로드로 실행' 기본값(실행 위치·실행기·모델·자동승인·워크트리·레포) — 프로젝트별 localStorage. 플로팅바 원클릭(pjvBulkRunClaude)이 읽는다. ──
@@ -313,7 +314,7 @@ function pjvSaveRunDefaults(pid, d) {
 async function pjvBulkRunDefaultsModal(ctx) {
   ctx = ctx || pjvSel.ctx || {};
   const pid = ctx.projectId;
-  if (!pid) { toast('프로젝트를 찾을 수 없어요', true); return; }
+  if (!pid) { toast('프로젝트를 찾을 수 없습니다', true); return; }
   // 프로젝트 관련 레포 + 하네스 카탈로그(제공자·모델·추론강도·자동승인). 실패해도 아래 기본 카탈로그로 진행.
   let projectRepos: string[] = [];
   try { const pr = await api('/api/ui/v6/projects/' + pid).then((dd) => dd && (dd.project || dd)); projectRepos = ((pr && pr.repos) || []).filter(Boolean); } catch (_) { /* 레포 조회 실패 — 레포 선택 없이 */ }
@@ -364,7 +365,7 @@ async function pjvBulkRunDefaultsModal(ctx) {
   const modelSel = el('select', { class: 'term-input ig-sel' });
   const effortSel = el('select', { class: 'term-input ig-sel' });
   const autoCb = el('input', { type: 'checkbox' });
-  const autoRow = el('label', { class: 'term-auto' }, autoCb, el('span', { text: ' 자동 승인 — 권한 확인 없이 바로 실행해 빨라요. 신뢰하는 작업에만 켜세요.' }));
+  const autoRow = el('label', { class: 'term-auto' }, autoCb, el('span', { text: ' 자동 승인. 권한을 묻지 않고 바로 실행합니다. 믿을 수 있는 작업에만 켜세요.' }));
   const renderModels = () => {
     const hc = harnessCat[harnessSel.value] || { models: [''], efforts: [] };
     const curM = modelSel.value;
@@ -395,12 +396,12 @@ async function pjvBulkRunDefaultsModal(ctx) {
     modelSel,
     effortWrap,
     el('span', { class: 'ig-tail' }, document.createTextNode('를 씁니다.'),
-      infoPop('선택한 태스크를 맡길 **제공자(어느 회사 모델)와 모델·추론강도**입니다.\n\n제공자를 고르면 그에 맞는 AI 가 뜹니다 — 앤트로픽은 Claude Code, 오픈AI 는 Codex, 제미나이는 Antigravity, xAI 는 Grok Build, 그 밖은 OpenCode 입니다.\n\n「지난번 그대로」는 그 값을 **넘기지 않는다**는 뜻입니다 — 그 AI 가 자기 설정(마지막에 고른 값)으로 뜹니다.')));
+      infoPop('선택한 태스크를 맡길 **제공자(AI 회사), 모델, 추론 강도**입니다.\n\n제공자를 고르면 그 회사의 AI로 실행합니다. 앤트로픽은 Claude Code, 오픈AI는 Codex, 제미나이는 Antigravity, xAI는 Grok Build, 그 밖은 OpenCode입니다.\n\n[지난번 그대로]를 고르면 그 AI에서 마지막에 고른 값으로 실행합니다.')));
 
   // 워크트리 — 이 프로젝트 전용 작업 공간을 자동 준비(있으면 재사용). 브랜치명(project/<id>)은 자동 파생이라 안 묻는다(#514 후속).
   const wtChk = el('input', { type: 'checkbox' }); wtChk.checked = d.worktree !== false;
   const wtRow = el('label', { class: 'term-auto' }, wtChk,
-    el('span', { text: ' 이 프로젝트 전용 작업 공간에서 격리 실행 — 자동으로 준비되고(있으면 재사용) 다른 작업과 안 섞여요.' }));
+    el('span', { text: ' 이 프로젝트 전용 작업 공간에서 실행합니다. 자동으로 준비되고, 다른 작업과 섞이지 않습니다.' }));
 
   // 레포 선택 — 실행 전에 자동으로 가져올(provision) 레포. 기본은 관련 레포 전부.
   const repoChecks = projectRepos.map((n) => {
@@ -410,14 +411,14 @@ async function pjvBulkRunDefaultsModal(ctx) {
   });
   const repoBox = projectRepos.length
     ? el('div', { class: 'term-checks' }, ...repoChecks.map((r) => r.row))
-    : el('div', { class: 'caption', text: '이 프로젝트에 연결된 레포가 없어요 — 레포 없이 실행됩니다.' });
+    : el('div', { class: 'caption', text: '이 프로젝트에 연결된 저장소가 없습니다. 저장소 없이 실행합니다.' });
 
   // 코드 저장소 준비는 '내 PC' 실행 전용이다(#918) — work.mjs 한 줄(--worktree/--branch/레포)에만 실린다.
   //  웹(박스) 세션은 코드를 미리 받지 않고, 세션이 코드가 필요해진 시점에 lively_local_repo_worktree 로 스스로 뜬다.
   //  그래서 웹을 고른 상태에선 숨긴다 — 남겨두면 '준비해준다'는 거짓 약속이 된다(웹에선 아무 효과도 없다).
   //  세션 모달에서 레포·워크트리를 걷어낸 것과 같은 이유로 **기본 화면에서는 접어 둔다**(#1145).
   const repoBody = el('div', { class: 'term-adv-body', hidden: '' },
-    el('div', { class: 'caption', text: '내 PC에서 실행할 때 아래 레포를 준비합니다(있으면 재사용). 코드 작업이 아니면 그대로 두세요 — 세션이 필요해지면 스스로 가져옵니다.' }),
+    el('div', { class: 'caption', text: '내 컴퓨터에서 실행할 때 아래 저장소를 준비합니다. 이미 있으면 그대로 씁니다. 코드 작업이 아니면 그대로 두세요. 필요해지면 세션이 가져옵니다.' }),
     el('div', { class: 'term-checks' }, wtRow),
     repoBox);
   const repoCaret = el('span', { class: 'term-fold-caret', text: '▸' });
@@ -435,8 +436,8 @@ async function pjvBulkRunDefaultsModal(ctx) {
 
   const saveBtn = el('button', { class: 'btn btn-primary', text: '기본값 저장' });
   const cancelBtn = el('button', { class: 'btn btn-ghost', text: '취소', onclick: () => back.remove() });
-  const back = overlayBox('클로드로 실행 — 기본값',
-    el('p', { class: 'admin-hint', text: '‘클로드로 실행’(플로팅 바)을 누를 때 쓰는 기본값이에요. 여기서 바꾸면 다음 실행부터 이 값으로 준비됩니다. (이 프로젝트에만 적용)' }),
+  const back = overlayBox('클로드로 실행할 때의 기본값',
+    el('p', { class: 'admin-hint', text: '‘클로드로 실행’(플로팅 바)을 누를 때 쓰는 기본값입니다. 여기서 바꾸면 다음 실행부터 이 값으로 준비됩니다. (이 프로젝트에만 적용)' }),
     runGrid,
     el('div', { class: 'term-checks' }, autoRow),
     repoField,
@@ -458,7 +459,7 @@ async function pjvBulkRunDefaultsModal(ctx) {
       repos: (projectRepos.length && !allChosen) ? chosen : null,   // null=전부(미래 레포 자동 포함). 브랜치는 저장 안 함 — pjvRunDefaults 가 project/<id> 로 자동 고정.
     });
     back.remove();
-    toast('클로드로 실행 기본값을 저장했어요');
+    toast('클로드로 실행 기본값을 저장했습니다');
   };
 }
 // ── 일괄 액션들 ──
@@ -556,7 +557,7 @@ async function pjvBulkTags(anchor) {
     item.onclick = () => { close(); pjvBulkApply((id) => api('/api/ui/v6/tasks/' + id + '/tags', { method: 'POST', body: JSON.stringify({ tag_id: tg.id }) }), '태그 추가됨'); };
     menu.append(item);
   }
-  if (!all.length) menu.append(el('div', { class: 'pjv-menu-empty', text: '태그가 없습니다 — 행에서 ＋ 로 먼저 만드세요' }));
+  if (!all.length) menu.append(el('div', { class: 'pjv-menu-empty', text: '태그가 없습니다. 줄의 [＋]로 먼저 만드세요' }));
 }
 function pjvBulkDuplicate() {
   if (pjvSel.kind === 'task') {
@@ -611,7 +612,7 @@ async function pjvBulkList(anchor) {
   };
   menu.append(mkItem('기타 (미분류)', null, null));
   for (const l of lists) menu.append(mkItem(l.name, l.id, l.color || avatarColor('list' + l.id)));
-  if (!lists.length) menu.append(el('div', { class: 'pjv-menu-empty', text: '폴더가 없습니다 — 상단 ‘폴더’ 버튼을 켜면 왼쪽에서 ‘＋ 새 폴더’로 만들 수 있어요' }));
+  if (!lists.length) menu.append(el('div', { class: 'pjv-menu-empty', text: '폴더가 없습니다. 위쪽 [폴더]를 켜고 왼쪽에서 [＋ 새 폴더]를 누르세요' }));
 }
 
 // ── 다중선택 드래그/범위 (#366) — 좌측 체크박스를 눌러 아래로 쭉 끌면 지나온 행이 한 번에 선택된다.
@@ -774,7 +775,7 @@ function pjvGroupReorderTarget(body, _reload) {
       ids.forEach((id, i) => pjvLocalSortOverride.set(id, i + 1)); // 세션 오버라이드 — 재렌더 원복 방지(서버 재부여와 동일 1..n)
       api('/api/ui/v6/projects-reorder', { method: 'POST', body: JSON.stringify({ ids }) })
         .then(() => toast('순서를 저장했습니다'))
-        .catch((e) => toast('순서 저장 실패 — ' + e.message, true));
+        .catch((e) => toast('순서를 저장하지 못했습니다. ' + e.message, true));
     }
   });
 }
@@ -837,7 +838,7 @@ function pjvReorderEnd() {
   if (ids.length > 1) {
     api('/api/ui/v6/tasks-reorder', { method: 'POST', body: JSON.stringify({ ids }) })
       .then(() => toast('순서를 저장했습니다'))
-      .catch(() => toast('순서를 화면에만 반영했어요 (저장 미지원 — 새로고침 시 원복)', true));
+      .catch(() => toast('화면에서만 순서를 바꿨습니다. 저장되지 않으므로 새로 고치면 원래대로 돌아갑니다', true));
   }
 }
 function pjvReorderInit() {
@@ -905,11 +906,11 @@ async function pjvTagPopover(anchor, t, reload) {
           if (on) { t.tags = (t.tags || []).filter((x) => x.id !== tg.id); await api('/api/ui/v6/tasks/' + t.id + '/tags', { method: 'POST', body: JSON.stringify({ tag_id: tg.id, remove: true }) }); }
           else { t.tags = [...(t.tags || []), tg]; await api('/api/ui/v6/tasks/' + t.id + '/tags', { method: 'POST', body: JSON.stringify({ tag_id: tg.id }) }); }
           changed = true; draw(all);
-        } catch (err) { toast('태그 적용 실패 — ' + err.message, true); }
+        } catch (err) { toast('태그를 적용하지 못했습니다. ' + err.message, true); }
       };
       menu.append(item);
     }
-    const inp = el('input', { type: 'text', class: 'pjv-rowtag-input', placeholder: '새 태그 이름 후 Enter', maxlength: '40' });
+    const inp = el('input', { type: 'text', class: 'pjv-rowtag-input', enterkeyhint: 'done', placeholder: touchText('새 태그 이름', '새 태그 이름을 적고 Enter'), maxlength: '40' });
     inp.onkeydown = async (e) => {
       if (e.key === 'Enter') {
         e.preventDefault(); const name = (inp as any).value.trim(); if (!name) return;
@@ -917,7 +918,7 @@ async function pjvTagPopover(anchor, t, reload) {
           const tags = await api('/api/ui/v6/tasks/' + t.id + '/tags', { method: 'POST', body: JSON.stringify({ name }) }).then((r) => (r && r.tags) || []);
           t.tags = tags; changed = true;
           const all2 = ((await api('/api/ui/v6/tags')) || {}).tags || []; draw(all2);
-        } catch (err) { toast('태그 생성 실패 — ' + err.message, true); }
+        } catch (err) { toast('태그를 만들지 못했습니다. ' + err.message, true); }
       }
     };
     menu.append(el('div', { class: 'pjv-bulk-sep-h' }), inp);
@@ -937,7 +938,7 @@ function pjvRowTagsEl(row, reload) {
     row.tags = (row.tags || []).filter((x) => x.id !== tg.id);
     repaint();
     try { await api('/api/ui/v6/tasks/' + row.id + '/tags', { method: 'POST', body: JSON.stringify({ tag_id: tg.id, remove: true }) }); }
-    catch (e) { toast('태그 제거 실패 — ' + e.message, true); if (reload) reload(); }
+    catch (e) { toast('태그를 빼지 못했습니다. ' + e.message, true); if (reload) reload(); }
   };
   function repaint() {
     wrap.replaceChildren();

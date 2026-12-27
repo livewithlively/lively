@@ -205,16 +205,16 @@ export function mountSideSwap(h: SideSwapHost): SideSwapHandle {
     if (read(KEY_INTRO)) return;
     const again = el('input', { type: 'checkbox', class: 'sw-intro-cb', id: 'sw-intro-again' }) as HTMLInputElement;
     again.addEventListener('change', () => write(KEY_INTRO, again.checked));
-    const back = overlay('메인으로 보는 것을 가운데로 옮겼어요',
+    const back = overlay('메인으로 보는 것을 가운데로 옮겼습니다',
       el('div', { class: 'sw-intro' },
         el('div', { class: 'sw-intro-fig' }, figure()),
         el('p', { class: 'sw-intro-p' },
-          el('b', { text: '사이드바를 화면 절반보다 크게 키우셨어요.' }),
-          el('span', { text: ' 그건 보통 “이제 이걸 메인으로 본다”는 뜻입니다 — 장표나 자료를 펴 놓고, 그걸 보면서 옆에서 바로 고치는 식으로요.' })),
+          el('b', { text: '사이드바를 화면 절반보다 크게 키우셨습니다.' }),
+          el('span', { text: ' 장표나 자료를 크게 펴 놓고, 그걸 보면서 옆에서 바로 고칠 때 이렇게 씁니다.' })),
         el('p', { class: 'sw-intro-p' },
-          el('span', { text: '작업마다 메인으로 쓰는 화면이 다릅니다. 그래서 크게 키운 칸을 가운데로 옮기고 세션을 오른쪽으로 보냈어요. 왼쪽으로 옮긴 칸을 절반 아래로 줄이면 원래 자리(오른쪽)로 돌아갑니다.' })),
+          el('span', { text: '작업마다 주로 보는 화면이 다릅니다. 그래서 크게 키운 칸을 가운데로 옮기고 세션을 오른쪽으로 보냈습니다. 왼쪽으로 옮긴 칸을 절반 아래로 줄이면 원래 위치(오른쪽)로 돌아갑니다.' })),
         el('p', { class: 'sw-intro-p muted' },
-          el('span', { text: '자리가 바뀌는 게 불편하시면 고정해 두실 수 있어요. 화면 위쪽 프로젝트 이름 옆의 ' }),
+          el('span', { text: '위치가 바뀌는 것이 불편하면 고정할 수 있습니다. 화면 위쪽 프로젝트 이름 옆의 ' }),
           el('b', { text: '⇄' }),
           el('span', { text: ' 버튼으로 언제든 다시 켜집니다.' })),
         el('label', { class: 'sw-intro-again', for: 'sw-intro-again' }, again, el('span', { text: '다시 보지 않기' })),
@@ -222,7 +222,7 @@ export function mountSideSwap(h: SideSwapHost): SideSwapHandle {
           el('button', {
             class: 'btn btn-ghost', type: 'button',
             onclick: () => { setEnabled(false); back.remove(); },
-          }, el('span', { text: '자리 고정하기' })),
+          }, el('span', { text: '위치 고정하기' })),
           el('button', {
             class: 'btn btn-primary', type: 'button',
             onclick: () => back.remove(),
@@ -262,8 +262,8 @@ export function mountSideSwap(h: SideSwapHost): SideSwapHandle {
       el('div', { class: 'sw-pop-h' }, el('b', { text: c.popHead })),
       el('p', { class: 'sw-pop-sub', text: c.popSub }),
       el('div', { class: 'sw-pop-opts' },
-        opt('자리를 바꾼다', '지금 크게 본 것이 가운데에 옵니다. (기본)', on, () => { setEnabled(true); close(); }),
-        opt('자리를 고정한다', c.popFixedDesc, !on, () => { setEnabled(false); close(); })),
+        opt('위치를 바꿉니다', '지금 크게 본 것이 가운데에 옵니다. (기본)', on, () => { setEnabled(true); close(); }),
+        opt('위치를 고정합니다', c.popFixedDesc, !on, () => { setEnabled(false); close(); })),
       el('button', {
         class: 'btn-text sw-pop-help', type: 'button',
         onclick: () => { write(KEY_INTRO, false); close(); showIntroOnce(); },

@@ -15,7 +15,7 @@ async function authDownload(url: string, filename: string): Promise<void> {
   if (downloading.has(key.href)) return;
   const ctrl = new AbortController();
   const name = filename || 'download';
-  const status = el('span', { role: 'status', text: '다운로드를 준비하고 있어요.' });
+  const status = el('span', { role: 'status', text: '다운로드를 준비하고 있습니다.' });
   const bar = el('progress', { 'aria-label': name + ' 다운로드' }) as HTMLProgressElement;
   const row = el('div', { class: 'up-prog dl-row' },
     el('div', { class: 'up-prog-main' },
@@ -37,7 +37,7 @@ async function authDownload(url: string, filename: string): Promise<void> {
       (res.headers.has('Content-Encoding') ? 0 : Number(res.headers.get('Content-Length')));
     let received = 0;
     let last = -Infinity;
-    status.textContent = '파일을 받고 있어요.';
+    status.textContent = '파일을 받고 있습니다.';
     const stream = res.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, sink) {
         sink.enqueue(chunk);
@@ -51,7 +51,7 @@ async function authDownload(url: string, filename: string): Promise<void> {
           status.textContent = Math.floor(received / total * 100) + '% · ' + fmtSize(received) + ' / ' + fmtSize(total);
         } else {
           bar.removeAttribute('value');
-          status.textContent = fmtSize(received) + ' 받았어요.';
+          status.textContent = fmtSize(received) + ' 받았습니다.';
         }
       },
     }));
@@ -59,13 +59,13 @@ async function authDownload(url: string, filename: string): Promise<void> {
       ? await new Response(stream, { headers: { 'Content-Type': res.headers.get('Content-Type') || '' } }).blob()
       : await res.blob();
     if (ctrl.signal.aborted) return;
-    if (total > 0 && blob.size !== total) throw new Error('파일 크기가 달라졌어요. 다시 시도해 주세요.');
+    if (total > 0 && blob.size !== total) throw new Error('파일 크기가 달라졌습니다. 다시 시도해 주세요.');
     const href = URL.createObjectURL(blob);
     const a = el('a', { href, download: name });
     document.body.append(a);
     try { a.click(); } finally { a.remove(); setTimeout(() => URL.revokeObjectURL(href), 60_000); }
   } catch (e) {
-    if (!ctrl.signal.aborted) toast('다운로드에 실패했어요. ' + e.message, true);
+    if (!ctrl.signal.aborted) toast('다운로드에 실패했습니다. ' + e.message, true);
   } finally {
     downloading.delete(key.href);
     row.remove();
@@ -88,7 +88,7 @@ const upIsAbort = (e): boolean => !!e && (e.name === 'AbortError');
 const UP_NOT_OURS = [403, 407, 451];
 
 const upFailMsg = (status, bodyErr): string => bodyErr || ('업로드 실패 (' + status + ')'
-  + (UP_NOT_OURS.indexOf(status) >= 0 ? ' — 게이트웨이가 보낸 응답이 아닙니다(내 PC 보안프로그램(DLP)이나 사내 프록시가 막은 것으로 보입니다)' : ''));
+  + (UP_NOT_OURS.indexOf(status) >= 0 ? '. 라이블리 서버가 보낸 응답이 아닙니다. 내 컴퓨터의 보안 프로그램이나 회사 네트워크가 막은 것으로 보입니다' : ''));
 
 // 인증 fetch 업로드(PUT raw 스트림). 파일 본문 그대로.
 //  ⚠ Content-Type 은 **octet-stream 으로 박는다** — 비우면 브라우저가 File.type 으로 채우는데, .json 파일이면
@@ -165,7 +165,7 @@ function upPrecheckOverwrite(items: UpItem[], currentItems: any[]): { go: boolea
   const cap = (arr) => arr.slice(0, 10).map((n) => '  • ' + n).join('\n') + (arr.length > 10 ? ('\n  …외 ' + (arr.length - 10) + '개') : '');
   const parts: string[] = [];
   if (files.length) parts.push('이미 있는 파일 ' + files.length + '개를 덮어씁니다:\n' + cap(files));
-  if (dirs.length) parts.push('이미 있는 폴더 ' + dirs.length + '개 — 그 안의 같은 이름 파일만 덮어써집니다:\n' + cap(dirs));
+  if (dirs.length) parts.push('이미 있는 폴더 ' + dirs.length + '개. 폴더 안에서 이름이 같은 파일만 덮어씁니다:\n' + cap(dirs));
   if (conflicts.length) parts.push('이름이 겹쳐(파일↔폴더) 업로드가 거부될 수 있는 항목 ' + conflicts.length + '개:\n' + cap(conflicts));
   return { go: confirm(parts.join('\n\n') + '\n\n계속할까요?'), over };
 }
@@ -299,7 +299,7 @@ function upDropZone(zone, hi, onDrop: (items: UpItem[], emptyDirs: string[]) => 
     ev.preventDefault(); clear();
     upFromDrop(ev.dataTransfer)                       // 동기 시작(내부에서 entry 를 먼저 꺼낸다)
       .then(({ items, emptyDirs }) => onDrop(items, emptyDirs))
-      .catch((e) => toast('끌어온 항목을 읽지 못했습니다 — ' + (e && e.message ? e.message : e), true));
+      .catch((e) => toast('끌어온 항목을 읽지 못했습니다. ' + (e && e.message ? e.message : e), true));
   });
 }
 
@@ -334,7 +334,7 @@ async function upSend(o: {
     } catch (e) {
       if (upIsAbort(e)) return { ok, fail, made, over, canceled: true };   // 전송 중이던 파일이 끊김 = 취소
       fail += 1;
-      toast(u.rel + ' 실패 — ' + e.message, true);
+      toast(u.rel + ' 실패: ' + e.message, true);
     }
   }
   // 빈 폴더는 올릴 파일이 없으니 mkdir 로 만들어 준다(구조 보존).
@@ -373,7 +373,7 @@ function upProgress(total: number, onCancel: () => void, opts?: { label?: string
     // i = 0-based 현재 파일, pct = 그 파일의 진행률 → 바는 배치 전체 기준으로 채운다.
     set(i: number, rel: string, pct: number) {
       const nm = String(rel || '').split('/').pop() || rel;
-      label.textContent = '업로드 중 — ' + (total > 1 ? (Math.min(i + 1, total) + '/' + total + ' · ') : '') + nm;
+      label.textContent = '업로드 중: ' + (total > 1 ? (Math.min(i + 1, total) + '/' + total + ' · ') : '') + nm;
       fill.style.width = (total > 0 ? ((i + pct / 100) / total) * 100 : pct) + '%';
     },
   };

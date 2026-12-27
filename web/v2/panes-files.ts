@@ -60,7 +60,7 @@ const COPY_MAX_FILES = 500, COPY_MAX_BYTES = 300 * 1024 * 1024;
 const SIZE_LABEL = ['가장 작게', '작게', '보통', '크게', '가장 크게'];
 
 export function filesPart(ctx: FilesCtx): Part {
-  const root = el('div', { class: 'pn-part pn-files', tabindex: '0', 'aria-label': '자료 — 방향키로 고르고 ' + (MAC ? '⌘O' : 'Enter') + '로 엽니다' }) as HTMLElement;
+  const root = el('div', { class: 'pn-part pn-files', tabindex: '0', 'aria-label': '자료. 방향키로 고르고 ' + (MAC ? '⌘O' : 'Enter') + '로 엽니다' }) as HTMLElement;
   const body = el('div', { class: 'pn-fbody' });          // 격자 또는 목록이 사는 자리(스크롤 주체)
   const crumbs = el('div', { class: 'pn-fcrumbs' });
   const count = el('span', { class: 'pn-fine', text: '' });
@@ -149,7 +149,7 @@ export function filesPart(ctx: FilesCtx): Part {
   const noteEl = el('div', { class: 'pn-fnote' },
     pnIcon('spark', 'pn-i sm'),
     //  #6629 B1 — 한 줄로(원준 2026-12-20). 340px 곁칸에서 세 줄이 매번 목록 맨 위를 차지했다. 나머지 말은 툴팁에.
-    el('p', { text: '이 프로젝트의 모든 세션이 여기 자료를 참고해요', title: '여기 있는 자료는 이 프로젝트의 모든 세션이 자동으로 참고합니다. 관련 자료를 넉넉히 올려 둘수록 답이 좋아져요.' }),
+    el('p', { text: '이 프로젝트의 모든 세션이 여기 자료를 참고합니다', title: '여기 있는 자료는 이 프로젝트의 모든 세션이 자동으로 참고합니다. 관련 자료를 넉넉히 올려 둘수록 답이 좋아집니다.' }),
     el('button', { class: 'pn-fnote-x', type: 'button', title: '안내 접기', 'aria-label': '안내 접기', text: '✕', onclick: () => { lsSet(FV_NOTE, '0'); noteEl.hidden = true; } }));
   noteEl.hidden = !!ctx.noNote || lsGet(FV_NOTE, '1') === '0';
 
@@ -169,7 +169,7 @@ export function filesPart(ctx: FilesCtx): Part {
   //   «파일 / 폴더» 가 뜬다(구글 드라이브·원드라이브·깃허브의 같은 자리). 폴더 입력을 못 받치는 브라우저면 ⌄ 를 숨긴다.
 
   // ── 머리 — 경로 / 개수 / 도구 ──
-  const upBtn = el('button', { class: 'btn-text pn-up-main', type: 'button', text: '＋ 올리기', title: '컴퓨터에서 파일을 고릅니다. 폴더를 올리려면 옆 ⌄ 를 누르세요', onclick: () => upIn.click() });
+  const upBtn = el('button', { class: 'btn-text pn-up-main', type: 'button', text: '＋ 올리기', title: '컴퓨터에서 파일을 고릅니다. 폴더째 올리려면 옆의 [⌄]를 누르세요', onclick: () => upIn.click() });
   const upCar = el('button', { class: 'btn-text pn-up-car', type: 'button', title: '파일 또는 폴더 올리기', 'aria-label': '올리기 방법 고르기', 'aria-haspopup': 'menu' },
     pnIcon('chevD', 'pn-i xs')) as HTMLButtonElement;
   upCar.hidden = !upDirSupported();
@@ -184,10 +184,10 @@ export function filesPart(ctx: FilesCtx): Part {
   const tools = el('div', { class: 'pn-ftools' }, upGrp, mkBtn, el('span', { class: 'pn-fsp' }), findIn, viewBtn, sizeIn, sortBtn, moreBtn) as HTMLElement;
   //  #4882 — 곁칸의 이 칸은 **자료 앱의 위젯**이다. 맨 위 경로의 첫 칸이 자료 앱의 얼굴을 달고(crumbBar), 줄 끝의 문이 자료 앱 화면을 연다.
   //   곁칸 밖(프로젝트 화면의 공유 폴더 모달)에선 세우지 않는다 — 그 자리는 프로젝트 화면의 일부다.
-  const appDoor = hasPane(ctx) ? el('button', { class: 'pn-fapp', type: 'button', title: '자료 앱에서 열기 — 올린 자료 · 수집한 자료 · 라이블리에서 만든 자료를 한 화면에서 봅니다',
+  const appDoor = hasPane(ctx) ? el('button', { class: 'pn-fapp', type: 'button', title: '자료 앱에서 엽니다. 올린 자료, 수집한 자료, 라이블리에서 만든 자료를 한 화면에서 볼 수 있습니다',
     'aria-label': '자료 앱에서 열기', onclick: () => requestOpenRoute('#/sources') }, pnIcon('expand', 'pn-i sm')) : null;
   const head = el('div', { class: 'pn-fhead' }, el('div', { class: 'pn-frow1' }, crumbs, count, appDoor), tools);
-  const searchNote = el('p', { class: 'pn-fine', role: 'status', hidden: true, text: '자료가 많아 일부만 검색했어요. 검색 결과에 없는 자료는 폴더를 열어 확인해 주세요.' });
+  const searchNote = el('p', { class: 'pn-fine', role: 'status', hidden: true, text: '자료가 많아 일부만 검색했습니다. 검색 결과에 없는 자료는 폴더를 열어 확인해 주세요.' });
   root.append(upIn, upDirIn, noteEl, head, searchNote, body);
 
   // ── 메뉴 단추 — 다시 누르면 닫힌다(열린 메뉴는 밖을 누르는 순간 닫히므로, 방금 이 단추로 닫힌 것이면 다시 열지 않는다) ──
@@ -202,7 +202,7 @@ export function filesPart(ctx: FilesCtx): Part {
   const upRows = (): CtxRow[] => [
     { label: '파일 올리기', icon: 'upload', run: () => upIn.click() },
     ...(upDirSupported() ? [{ label: '폴더 올리기', icon: 'folderup', run: () => upDirIn.click() }] : []),
-    ...(handy() ? [] : [{ sep: true, label: '' }, { head: true, label: '파일·폴더를 이 칸에 끌어다 놓아도 올라갑니다.' }]),
+    ...(handy() ? [] : [{ sep: true, label: '' }, { head: true, label: '파일이나 폴더를 이 칸으로 끌어다 놓아도 됩니다.' }]),
   ];
   upCar.onclick = () => menuFrom(upGrp, upRows(), '올리기');
 
@@ -254,7 +254,7 @@ export function filesPart(ctx: FilesCtx): Part {
     sizeIn.hidden = view !== 'icon';
     sizeIn.value = String(Math.max(0, ICON_STEPS.indexOf(iconSz)));
     sortBtn.replaceChildren(el('span', { text: SORT_LABEL[sortKey] }), pnIcon('chevD', 'pn-i xs'));
-    sortBtn.title = '정렬 순서 — ' + SORT_LABEL[sortKey] + (sortAsc ? ' 오름차순' : ' 내림차순');
+    sortBtn.title = '정렬 순서: ' + SORT_LABEL[sortKey] + (sortAsc ? ' 오름차순' : ' 내림차순');
     fitTools();
   }
   // ── 도구줄은 **한 줄** — 좁아지면 덜 중요한 것부터 접는다(#3870, 원준 2026-09-30 «두 줄로 될게 아니라 덜중요한거부터 안보이게») ──
@@ -282,9 +282,9 @@ export function filesPart(ctx: FilesCtx): Part {
 
   async function upload(list: UpItem[], emptyDirs: string[] = []): Promise<void> {
     if (!list.length && !emptyDirs.length) return;
-    if (!(ctx.id > 0)) { toast('이 화면은 프로젝트 폴더가 없어 파일을 둘 곳이 없어요.', true); return; }
+    if (!(ctx.id > 0)) { toast('이 화면에는 프로젝트 폴더가 없어 파일을 저장할 수 없습니다.', true); return; }
     const ac = new AbortController();
-    toast(`${list.length}개를 올리는 중이에요…`);
+    toast(`${list.length}개를 올리는 중입니다…`);
     const r = await upSend({
       items: list, emptyDirs, signal: ac.signal,
       fileUrl: (p) => fileQ(p),
@@ -294,7 +294,7 @@ export function filesPart(ctx: FilesCtx): Part {
     if (ctx.dead()) return;
     upToast(r);
     //  올린 것은 되돌리기로 지우지 않는다 — 지우는 것은 사람이 삭제로 한다(확인창이 무엇이 사라지는지 말한다).
-    pushUndo('올리기', undefined, handy() ? '올린 파일은 되돌리기로 지우지 않아요. 지우려면 파일 메뉴에서 삭제를 고르세요.' : '올린 파일은 되돌리기로 지우지 않아요 — 지우려면 골라서 ' + keyHint('delete', MAC) + ' 를 누르세요.');
+    pushUndo('올리기', undefined, handy() ? '올린 파일은 되돌리기로 지우지 않습니다. 지우려면 파일 메뉴에서 삭제를 고르세요.' : '올린 파일은 되돌리기로 지우지 않습니다. 지우려면 파일을 고르고 ' + keyHint('delete', MAC) + ' 를 누르세요.');
     //  올린 것 중 이 폴더에 바로 든 것들을 골라 둔다(파인더가 붙여넣은 것을 골라 두는 것과 같다).
     selectAfter = [...new Set(list.map((u) => (dirOf(u.rel) === cwd ? u.rel : (cwd ? cwd + '/' : '') + u.rel.slice(cwd ? cwd.length + 1 : 0).split('/')[0])))];
     sig = ''; void load();
@@ -304,15 +304,15 @@ export function filesPart(ctx: FilesCtx): Part {
   //  이름을 안 정한 채로는 폴더를 못 만든다(정작 급한 건 '지금 이것들을 담을 자리'다).
   function newFolder(): Promise<void> { return op(newFolderNow); }
   async function newFolderNow(): Promise<void> {
-    if (!(ctx.id > 0)) { toast('이 화면은 프로젝트 폴더가 없어요.', true); return; }
+    if (!(ctx.id > 0)) { toast('이 화면에는 프로젝트 폴더가 없습니다.', true); return; }
     const nm = freeName(new Set(items.map((f) => f.name)), '새 폴더');
     const at = rel(nm);
     try { await api(pUrl('/folder?path=' + encodeURIComponent(at)), { method: 'POST' }); }
-    catch (e: any) { toast('폴더를 만들지 못했어요 — ' + errMsg(e), true); return; }
+    catch (e: any) { toast('폴더를 만들지 못했습니다. ' + errMsg(e), true); return; }
     pushUndo('새 폴더', async () => {
       //  비어 있을 때만 걷는다 — 그새 무엇이 들었으면(올리기·세션) 되돌리기가 그걸 같이 지우면 안 된다.
       const d: any = await api(pUrl('/files?path=' + encodeURIComponent(currentPath(at))));
-      if (Array.isArray(d?.items) && d.items.length) throw new Error('폴더가 비어 있지 않아 그대로 두었어요');
+      if (Array.isArray(d?.items) && d.items.length) throw new Error('폴더가 비어 있지 않아 그대로 두었습니다');
       await api(fileQ(currentPath(at)), { method: 'DELETE' });
     });
     sig = ''; await load();
@@ -333,7 +333,7 @@ export function filesPart(ctx: FilesCtx): Part {
       title: label + '를 삭제할까요?',
       message: hasDir ? '폴더는 안에 든 것까지 함께 지워집니다.' : '이 프로젝트의 세션들이 더는 이 자료를 참고하지 못하게 됩니다.',
       //  #3778 파일 휴지통 — 자료로 등록된 파일은 서버가 지우지 않고 보관한다. 그 밖의 것(빈 폴더·코드 폴더)은 종전대로 바로 지워진다.
-      lines: ['자료로 등록된 파일은 [휴지통] ▸ [자료] 탭에서 되살릴 수 있어요. 그 밖의 파일(압축·영상 등 자료가 아닌 것)과 빈 폴더는 되살릴 수 없어요.'],
+      lines: ['자료로 등록된 파일은 [휴지통]의 [자료] 탭에서 되살릴 수 있습니다. 그 밖의 파일(압축, 영상 등)과 빈 폴더는 되살릴 수 없습니다.'],
       confirmText: '삭제', danger: true,
     })) { root.focus({ preventScroll: true }); return; }
     let fail = 0, kept = 0;
@@ -342,8 +342,8 @@ export function filesPart(ctx: FilesCtx): Part {
       catch { fail++; }
     }
     const done = list.length - fail;
-    toast((kept ? `${done}개를 지웠어요 — 자료 ${kept}건은 휴지통에서 되살릴 수 있어요` : `${done}개를 삭제했어요`) + (fail ? ` · ${fail}개 실패` : ''), fail > 0);
-    pushUndo('삭제', undefined, '지운 자료는 [휴지통] ▸ [자료] 탭에서 되살릴 수 있어요.');
+    toast((kept ? `${done}개를 지웠습니다. 자료 ${kept}건은 휴지통에서 되살릴 수 있습니다` : `${done}개를 삭제했습니다`) + (fail ? ` · ${fail}개 실패` : ''), fail > 0);
+    pushUndo('삭제', undefined, '지운 자료는 [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.');
     //  지운 자리 다음 칸을 골라 둔다(탐색기와 같다) — 키보드로 연달아 정리할 수 있게.
     const idx = ordered.findIndex((x) => x.path === list[0].path);
     const gone = new Set(list.map((x) => x.path));
@@ -359,10 +359,10 @@ export function filesPart(ctx: FilesCtx): Part {
     if (!mine.length) return [];
     let r: any;
     try { r = await api(pUrl('/move'), { method: 'POST', body: JSON.stringify({ paths: mine, to }) }); }
-    catch (e: any) { toast('옮기지 못했어요 — ' + errMsg(e), true); return []; }
+    catch (e: any) { toast('옮기지 못했습니다. ' + errMsg(e), true); return []; }
     const moved: string[] = (r && r.moved) || [];
     const bad = (r && r.failed) || [];
-    toast(bad.length ? `${moved.length}개 이동 · ${bad.length}개 실패 (${bad[0].error})` : `${moved.length}개를 옮겼어요`, bad.length > 0);
+    toast(bad.length ? `${moved.length}개 이동 · ${bad.length}개 실패 (${bad[0].error})` : `${moved.length}개를 옮겼습니다`, bad.length > 0);
     if (opts.undo !== false && moved.length) {
       const back = new Map<string, string[]>();   // 원래 폴더 → 지금 경로들
       for (const np of moved) {
@@ -402,7 +402,7 @@ export function filesPart(ctx: FilesCtx): Part {
     let taken = new Set(items.map((f) => f.name));
     if (dest !== cwd) {
       const d: any = await api(pUrl('/files?path=' + encodeURIComponent(dest))).catch(() => null);
-      if (!d || !Array.isArray(d.items)) { toast('복사할 폴더를 읽지 못했어요.', true); return []; }
+      if (!d || !Array.isArray(d.items)) { toast('복사할 폴더를 읽지 못했습니다.', true); return []; }
       taken = new Set((d.items as any[]).map((x) => String(x.name)));
     }
     type Job = { from: string; to: string };
@@ -419,10 +419,10 @@ export function filesPart(ctx: FilesCtx): Part {
       for (const f of flat) if (f.path.startsWith(it.path + '/')) { jobs.push({ from: f.path, to: top + f.path.slice(it.path.length) }); bytes += f.size; }
     }
     if (jobs.length > COPY_MAX_FILES || bytes > COPY_MAX_BYTES) {
-      toast(`한 번에 복사하기엔 너무 커요 — 파일 ${jobs.length}개 · ${fmtSize(bytes)} (상한 ${COPY_MAX_FILES}개 · ${fmtSize(COPY_MAX_BYTES)}).`, true);
+      toast(`한 번에 복사하기에는 너무 큽니다. 파일 ${jobs.length}개, ${fmtSize(bytes)}입니다. 한 번에 ${COPY_MAX_FILES}개, ${fmtSize(COPY_MAX_BYTES)}까지 복사할 수 있습니다.`, true);
       return [];
     }
-    toast(`${src.length}개를 복사하는 중이에요…`);
+    toast(`${src.length}개를 복사하는 중입니다…`);
     for (const d of dirs) await api(pUrl('/folder?path=' + encodeURIComponent(d)), { method: 'POST' }).catch(() => null);
     const up: UpItem[] = [];
     let fail = 0;
@@ -433,13 +433,13 @@ export function filesPart(ctx: FilesCtx): Part {
     }
     const res = await upSend({ items: up, signal: new AbortController().signal, fileUrl: (p) => fileQ(p) });
     fail += res.fail;
-    toast(fail ? `${src.length}개 복사 · ${fail}개 파일 실패` : `${src.length}개를 복사했어요`, fail > 0);
+    toast(fail ? `${src.length}개 복사 · ${fail}개 파일 실패` : `${src.length}개를 복사했습니다`, fail > 0);
     return tops;
   }
   function pasteClip(move: boolean): Promise<void> { return op(() => pasteClipNow(move)); }
   async function pasteClipNow(move: boolean): Promise<void> {
     const clip = FILE_CLIP;
-    if (!clip || !clip.items.length) { toast(handy() ? '붙여넣을 자료가 없어요. 파일 메뉴에서 먼저 복사하세요.' : '붙여넣을 자료가 없어요 — 먼저 ' + keyHint('copy', MAC) + ' 로 복사하세요.', true); return; }
+    if (!clip || !clip.items.length) { toast(handy() ? '붙여넣을 자료가 없습니다. 파일 메뉴에서 먼저 복사하세요.' : '붙여넣을 자료가 없습니다. 먼저 ' + keyHint('copy', MAC) + ' 로 복사하세요.', true); return; }
     if (!(ctx.id > 0)) return;
     if ((move || clip.mode === 'cut') && clip.pid === ctx.id) {
       //  잘라내기 → 붙여넣기 = 옮기기(탐색기). 같은 폴더에 붙이면 아무 일도 없다.
@@ -462,8 +462,8 @@ export function filesPart(ctx: FilesCtx): Part {
     const clip = FILE_CLIP;
     //  운영체제 클립보드에도 이름을 적는다 — ⌘V 가 «아직 이것» 인지 가르는 표식이고, 세션 입력칸에 붙이면 이름이 들어간다.
     try { void navigator.clipboard?.writeText(marker).then(() => { clip.osOk = true; }, () => { /* 권한 없음 — 이 페이지 것만 쓴다 */ }); } catch (_) { /* noop */ }
-    if (handy()) toast(mode === 'cut' ? `${list.length}개를 잘라냈어요. 옮길 폴더에서 찾기 칸 옆 ⋯ 를 눌러 붙여넣으세요.` : `${list.length}개를 복사했어요. 붙일 폴더에서 찾기 칸 옆 ⋯ 를 눌러 붙여넣으세요.`);
-    else toast(mode === 'cut' ? `${list.length}개를 잘라냈어요 — 옮길 폴더에서 ${keyHint('paste', MAC)}` : `${list.length}개를 복사했어요 — 붙일 폴더에서 ${keyHint('paste', MAC)}`);
+    if (handy()) toast(mode === 'cut' ? `${list.length}개를 잘라냈습니다. 옮길 폴더에서 찾기 칸 옆 ⋯ 를 눌러 붙여넣으세요.` : `${list.length}개를 복사했습니다. 붙일 폴더에서 찾기 칸 옆 ⋯ 를 눌러 붙여넣으세요.`);
+    else toast(mode === 'cut' ? `${list.length}개를 잘라냈습니다. 옮길 폴더에서 ${keyHint('paste', MAC)}` : `${list.length}개를 복사했습니다. 붙여넣을 폴더에서 ${keyHint('paste', MAC)}`);
     paintSel();
   }
   function duplicate(): Promise<void> { return op(duplicateNow); }
@@ -483,10 +483,10 @@ export function filesPart(ctx: FilesCtx): Part {
   function undo(): Promise<void> { return op(undoNow); }
   async function undoNow(): Promise<void> {
     const u = undos.pop();
-    if (!u) { toast('되돌릴 것이 없어요.'); return; }
-    if (!u.run) { toast(u.why || '이 일은 되돌리지 않아요.'); return; }
-    try { await u.run(); toast(`되돌렸어요 — ${u.label}`); }
-    catch (e: any) { toast(`되돌리지 못했어요 — ${u.label}: ${errMsg(e)}`, true); }
+    if (!u) { toast('되돌릴 것이 없습니다.'); return; }
+    if (!u.run) { toast(u.why || '이 작업은 되돌릴 수 없습니다.'); return; }
+    try { await u.run(); toast(`되돌렸습니다: ${u.label}`); }
+    catch (e: any) { toast(`되돌리지 못했습니다. ${u.label}: ${errMsg(e)}`, true); }
     sig = ''; await load();
   }
 
@@ -506,14 +506,14 @@ export function filesPart(ctx: FilesCtx): Part {
       const nm = freeName(new Set(taken), `붙여넣은 글 ${stamp()}.txt`);
       list.push({ file: new File([text], nm, { type: 'text/plain' }), rel: rel(nm) });
     }
-    if (!list.length) { toast('클립보드에 올릴 것이 없어요.', true); return; }
+    if (!list.length) { toast('복사할 것이 없습니다.', true); return; }
     void upload(list);
   }
   async function pasteFromApi(): Promise<void> {
     const cb: any = navigator.clipboard;
     if (!cb || !cb.read) {
       if (FILE_CLIP) { void pasteClip(false); return; }
-      toast(handy() ? '이 화면에서는 클립보드를 읽을 수 없어요. [＋ 올리기]로 올려 주세요.' : '이 브라우저에선 메뉴로 붙여넣을 수 없어요 — ⌘V(Ctrl+V)를 눌러 주세요.', true); return;
+      toast(handy() ? '이 화면에서는 클립보드를 읽을 수 없습니다. [＋ 올리기]로 올려 주세요.' : '이 브라우저에서는 메뉴로 붙여넣을 수 없습니다. ⌘V(Ctrl+V)를 눌러 주세요.', true); return;
     }
     try {
       const files: File[] = [];
@@ -527,7 +527,7 @@ export function filesPart(ctx: FilesCtx): Part {
       pasteItems(files, text);
     } catch (e: any) {
       if (FILE_CLIP) { void pasteClip(false); return; }
-      toast(handy() ? '클립보드를 읽지 못했어요. 붙여넣기를 허용한 뒤 다시 눌러 주세요.' : '클립보드를 읽지 못했어요 — 브라우저가 막았거나 권한이 없어요. ⌘V(Ctrl+V)로 붙여넣어 보세요.', true);
+      toast(handy() ? '클립보드를 읽지 못했습니다. 붙여넣기를 허용한 뒤 다시 눌러 주세요.' : '클립보드를 읽지 못했습니다. 브라우저가 막았거나 권한이 없습니다. ⌘V(Ctrl+V)로 붙여넣어 보세요.', true);
     }
   }
   // 이 칸이 '붙여넣을 자리'일 때만 가로챈다 — 안에 포커스가 있거나 포인터가 올라와 있을 때.
@@ -619,7 +619,7 @@ export function filesPart(ctx: FilesCtx): Part {
     if (fromServer) selectAfter = null;   // 서버 목록에도 없으면 고를 것이 없다 — 기다리던 것을 놓는다(안 그러면 틱마다 다시 그린다)
   }
   async function load(): Promise<void> {
-    if (!(ctx.id > 0)) { body.replaceChildren(el('p', { class: 'pn-fine', style: 'padding:18px', text: '이 화면은 프로젝트 폴더가 없어 자료를 둘 수 없어요.' })); return; }
+    if (!(ctx.id > 0)) { body.replaceChildren(el('p', { class: 'pn-fine', style: 'padding:18px', text: '이 화면에는 프로젝트 폴더가 없어 자료를 저장할 수 없습니다.' })); return; }
     //  찾기 재료(매니페스트)는 **찾는 중일 때만** 틱마다 새로 받는다 — 종전엔 8초마다 늘 받았고, 그 요청은 서버에서
     //   AGENTS.md 를 다시 쓰느라 한 번에 1.2초가 들었다(2026-09-30 매니지드 실측). 찾기칸에 들어가는 순간 받는다(위 findIn).
     if (query.trim()) void loadAll();
@@ -721,8 +721,8 @@ export function filesPart(ctx: FilesCtx): Part {
   //   받기는 파일 내려받기와 같은 길(인증 fetch → blob) — <a download> 는 토큰 머리를 못 싣는다. 크기를 먼저 말하고(머리 X-Zip-*) 받는다.
   let zipping = false;
   async function downloadZip(paths: string[]): Promise<void> {
-    if (!(ctx.id > 0)) { toast('이 화면은 프로젝트 폴더가 없어요.', true); return; }
-    if (zipping) { toast('앞의 zip 을 아직 받는 중이에요 — 끝나면 다시 눌러 주세요.'); return; }
+    if (!(ctx.id > 0)) { toast('이 화면에는 프로젝트 폴더가 없습니다.', true); return; }
+    if (zipping) { toast('앞의 zip 파일을 아직 받고 있습니다. 끝나면 다시 눌러 주세요.'); return; }
     zipping = true;
     try {
       const qs = paths.map((p) => 'path=' + encodeURIComponent(p)).join('&') + '&tz=' + new Date().getTimezoneOffset();
@@ -730,12 +730,12 @@ export function filesPart(ctx: FilesCtx): Part {
       if (!res.ok) {
         let m = '';
         try { m = String((await res.json())?.error || ''); } catch (_) { /* 본문 없음 */ }
-        toast('내려받지 못했어요 — ' + (m || '서버 응답 ' + res.status), true);
+        toast('내려받지 못했습니다. ' + (m || '서버 응답 ' + res.status), true);
         return;
       }
       const n = Number(res.headers.get('X-Zip-Files')) || 0;
       const size = Number(res.headers.get('X-Zip-Bytes')) || 0;
-      toast(n ? `파일 ${n}개(${fmtSize(size)})를 zip 으로 묶어 받는 중이에요…` : '빈 폴더예요 — 빈 zip 을 받아요.');
+      toast(n ? `파일 ${n}개(${fmtSize(size)})를 zip으로 묶어 받는 중입니다…` : '빈 폴더라서 빈 zip 파일을 받습니다.');
       const blob = await res.blob();
       const cd = res.headers.get('Content-Disposition') || '';
       const mm = /filename\*=UTF-8''([^;]+)/i.exec(cd);
@@ -747,7 +747,7 @@ export function filesPart(ctx: FilesCtx): Part {
       //  큰 blob 은 내려받기가 다 읽기 전에 풀면 끊긴다 — 넉넉히 둔다.
       setTimeout(() => URL.revokeObjectURL(href), 60_000);
     } catch (e: any) {
-      toast('내려받지 못했어요 — ' + errMsg(e), true);
+      toast('내려받지 못했습니다. ' + errMsg(e), true);
     } finally { zipping = false; }
   }
   function startRename(f: FileItem | undefined): void {
@@ -868,14 +868,14 @@ export function filesPart(ctx: FilesCtx): Part {
       { label: '복제', icon: 'layers', hint: H('duplicate'), run: () => void duplicate() },
       { label: '잘라내기', hint: H('cut'), run: () => setClip('cut') },
       { label: '복사', icon: 'copy', hint: H('copy'), run: () => setClip('copy') },
-      ...(one && !extra.some((r) => r.label === '경로 복사') ? [copyRow('경로 복사', f.path, '경로를 복사했어요')] : []),
+      ...(one && !extra.some((r) => r.label === '경로 복사') ? [copyRow('경로 복사', f.path, '경로를 복사했습니다')] : []),
       ...extra,
       SEP,
       { label: one ? '삭제' : `${many.length}개 삭제`, icon: 'trash', hint: H('delete'), danger: true, run: () => void removeMany(many) },
     ];
     if (allStale || Date.now() - allAt > 8000) void loadAll();   // 「옮기기」 가 보여 줄 폴더 — 메뉴를 읽는 사이에 받는다
     const kind = f.type === 'dir' ? '폴더' : `${kindOf(f.path).type} · ${fmtSize(f.size || 0)}`;
-    ctxMenu(e.clientX, e.clientY, rows, one ? { title: f.name, sub: kind } : { title: `${many.length}개를 골랐어요` });
+    ctxMenu(e.clientX, e.clientY, rows, one ? { title: f.name, sub: kind } : { title: `${many.length}개를 골랐습니다` });
   }
   /** 손으로 쓰는 자리의 파일 메뉴 — 그 파일에 하는 일만, 세 묶음(꺼내기 · 다루기 · 지우기). 여는 것은 한 번 누르면 되므로 적지 않는다. */
   function fileMenu(f: FileItem, many: FileItem[], e: MouseEvent): void {
@@ -893,7 +893,7 @@ export function filesPart(ctx: FilesCtx): Part {
     rows.push({ label: one ? '삭제' : `${many.length}개 삭제`, icon: 'trash', danger: true, run: () => void removeMany(many) });
     if (allStale || Date.now() - allAt > 8000) void loadAll();   // 「옮기기」 가 보여 줄 폴더 — 메뉴를 읽는 사이에 받는다
     const kind = f.type === 'dir' ? '폴더' : `${kindOf(f.path).type} · ${fmtSize(f.size || 0)}`;
-    ctxMenu(e.clientX, e.clientY, rows, one ? { title: f.name, sub: kind, lead: leadOf(f) } : { title: `${many.length}개를 골랐어요` });
+    ctxMenu(e.clientX, e.clientY, rows, one ? { title: f.name, sub: kind, lead: leadOf(f) } : { title: `${many.length}개를 골랐습니다` });
   }
   /** 메뉴 머리의 그림 — 카드가 이미 그린 미리보기를 빌린다(다시 받지 않는다). 못 빌리면 종류 아이콘. */
   function leadOf(f: FileItem): HTMLElement {
@@ -908,7 +908,7 @@ export function filesPart(ctx: FilesCtx): Part {
   function moveRows(paths: string[], again: () => void): CtxRow[] {
     //  다 받은 뒤에 한 번에 보인다 — 먼저 온 것부터 보이면 나머지가 붙을 때 줄이 밀려, 누르려던 것과 다른 폴더로 옮겨진다.
     if (!allFlight && !allError && (!allAt || allStale)) void loadAll();
-    if (allFlight) { void allFlight.then(() => { if (!ctx.dead()) again(); }); return [{ label: '폴더를 불러오는 중이에요', off: true }]; }
+    if (allFlight) { void allFlight.then(() => { if (!ctx.dead()) again(); }); return [{ label: '폴더를 불러오는 중입니다', off: true }]; }
     const from = dirOf(paths[0]), top = ctx.rootLabel || '자료', seen = new Set<string>();
     const can = (d: string): boolean => !seen.has(d) && !paths.every((p2) => dirOf(p2) === d) && !paths.some((p2) => d === p2 || d.startsWith(p2 + '/'));
     const row = (d: string, where: boolean): CtxRow => {
@@ -921,11 +921,11 @@ export function filesPart(ctx: FilesCtx): Part {
     for (let d = from; d;) { d = dirOf(d); ups.push(d); }
     part('위 폴더', ups, false);
     part('같은 폴더 안', items.filter((x) => x.type === 'dir' && dirOf(x.path) === from).map((x) => x.path), false);
-    if (allError) rows.push({ head: true, label: '다른 폴더를 불러오지 못했어요.' }, { label: '새로고침', keep: true, run: () => { void loadAll(); again(); } });
+    if (allError) rows.push({ head: true, label: '다른 폴더를 불러오지 못했습니다.' }, { label: '새로고침', keep: true, run: () => { void loadAll(); again(); } });
     const rest = allError ? [] : allFiles.filter((x) => x.type === 'dir').map((x) => x.path).filter(can).sort((a, b) => a.localeCompare(b, 'ko'));
     part('다른 폴더', rest.slice(0, MOVE_MAX), true);
-    if (rest.length > MOVE_MAX) rows.push({ head: true, label: `폴더가 많아 ${MOVE_MAX}개까지만 보여요.` });
-    return rows.length ? rows : [{ label: '옮길 폴더가 없어요', hint: '새 폴더를 먼저 만들어 주세요.', off: true }];
+    if (rest.length > MOVE_MAX) rows.push({ head: true, label: `폴더가 많아 ${MOVE_MAX}개까지만 보입니다.` });
+    return rows.length ? rows : [{ label: '옮길 폴더가 없습니다', hint: '새 폴더를 먼저 만들어 주세요.', off: true }];
   }
   root.addEventListener('contextmenu', (e: MouseEvent) => {
     if ((e.target as HTMLElement)?.closest('[data-fp]')) return;   // 항목 위는 항목 쪽 핸들러가 맡는다
@@ -1069,14 +1069,14 @@ export function filesPart(ctx: FilesCtx): Part {
       const nm = inp.value.trim();
       const refocus = (): void => { if (byKey) root.focus({ preventScroll: true }); };
       if (!ok || !nm || nm === f.name) { render(); refocus(); return; }
-      if (/[/\\]/.test(nm) || nm.startsWith('.')) { toast('이름에 / \\ 는 쓸 수 없고 . 로 시작할 수 없어요.', true); render(); refocus(); return; }
+      if (/[/\\]/.test(nm) || nm.startsWith('.')) { toast('이름에 / \\ 는 쓸 수 없고 . 로 시작할 수 없습니다.', true); render(); refocus(); return; }
       await op(() => renameNow(nm, refocus));
     };
     const renameNow = async (nm: string, refocus: () => void): Promise<void> => {
       //  ⚠ 주소가 '/file/rename' 이다(#4114) — '/rename' 은 **프로젝트 이름짓기**의 자리라, 그리로 보내면
       //   파일이 아니라 프로젝트 이름을 고치려 든다(서버 project-routes.ts 의 같은 번호 주석).
       try { await api(pUrl('/file/rename'), { method: 'POST', body: JSON.stringify({ path: f.path, name: nm }) }); }
-      catch (e: any) { toast('이름을 바꾸지 못했어요 — ' + errMsg(e), true); render(); refocus(); return; }
+      catch (e: any) { toast('이름을 바꾸지 못했습니다. ' + errMsg(e), true); render(); refocus(); return; }
       const to = (dirOf(f.path) ? dirOf(f.path) + '/' : '') + nm;
       renamed.set(f.path, to);
       const oldName = f.name;
@@ -1188,7 +1188,7 @@ export function filesPart(ctx: FilesCtx): Part {
       ordered = []; cards.clear(); grid = null;
       body.replaceChildren(marquee, el('div', { class: 'pn-empty', role: 'status' },
         pnIcon(failed ? 'undo' : 'search', 'pn-i big'),
-        el('b', { text: failed ? (q ? '자료를 검색하지 못했어요.' : '자료를 불러오지 못했어요.') : '자료를 불러오는 중…' }),
+        el('b', { text: failed ? (q ? '자료를 검색하지 못했습니다.' : '자료를 불러오지 못했습니다.') : '자료를 불러오는 중…' }),
         failed ? el('button', { class: 'btn-text', type: 'button', text: '다시 시도', onclick: () => {
           if (query.trim()) { void loadAll(); render(); } else { dirError = false; render(); void load(); }
         } }) : null));
@@ -1208,8 +1208,8 @@ export function filesPart(ctx: FilesCtx): Part {
       cards.clear(); grid = null;
       body.replaceChildren(marquee, el('div', { class: 'pn-empty' },
         pnIcon(q ? 'search' : 'drop', 'pn-i big'),
-        el('b', { text: q ? '찾는 자료가 없어요.' : cwd ? '이 폴더는 비어 있어요.' : '아직 자료가 없어요.' }),
-        el('p', { class: 'pn-fine', text: q ? '이름 일부로 다시 찾아보세요 — 초성(ㅍㅌ)이나 띄어쓰기 없이도 찾습니다.' : '파일이나 폴더를 이 칸에 끌어다 놓거나, 그림을 복사해 ⌘V 로 붙여넣거나, [＋ 올리기]를 누르세요. 세션이 만든 결과물도 여기 쌓입니다.' })));
+        el('b', { text: q ? '찾는 자료가 없습니다.' : cwd ? '이 폴더는 비어 있습니다.' : '아직 자료가 없습니다.' }),
+        el('p', { class: 'pn-fine', text: q ? '이름의 일부로 다시 찾아보세요. 초성(ㅍㅌ)이나 띄어쓰기 없이도 찾을 수 있습니다.' : handy() ? '[＋ 올리기]를 눌러 파일을 올리세요. 세션이 만든 결과물도 여기에 저장됩니다.' : `파일이나 폴더를 이 칸으로 끌어다 놓거나, 복사한 그림을 ${MAC ? '⌘V' : 'Ctrl+V'}로 붙여넣거나, [＋ 올리기]를 누르세요. 세션이 만든 결과물도 여기에 저장됩니다.` })));
       pv.prune();
       paintSel();
       return;

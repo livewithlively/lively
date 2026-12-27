@@ -24,6 +24,7 @@ import { wikiDocMenu } from './wiki-doc-menu.js';
 import { openKnHistory } from './wiki-history.js';   // #1546 변경 이력 패널(속성 줄의 '갱신 …'에서 연다)
 import { isKKey } from './lib/omni-chord.js';   // #4530 ⌘K 판정 — 한글 자판에서도(글자가 'ㅏ' 로 와도 자리로 본다)
 import { omniFrameActive } from './v2/omni-frame.js';   // #4530 액자 안이면 셸 통합검색이 연다
+import { touchText } from './lib/touch-only.js';
 
 // 시딩 지식 편집 경고(#846) — 저장 응답에 seed_warning 이 오면(서버가 canonical 게이트웨이에서만 실어
 //  준다) 띄운다. 자동저장이 짧은 간격으로 반복 커밋하므로 name 당 한 번만(같은 문서 재편집은 60s 쿨다운)
@@ -59,8 +60,8 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
   } catch (e: any) {
     if (e && e.status === 404) {
       container.replaceChildren(el('div', { class: 'wk-doc-missing' },
-        el('div', { class: 'wk-doc-missing-title', text: '문서를 찾을 수 없어요' }),
-        el('div', { class: 'wk-doc-missing-sub', text: '삭제됐거나 파일명이 바뀌었을 수 있습니다. 휴지통에서 복원할 수 있어요.' }),
+        el('div', { class: 'wk-doc-missing-title', text: '문서를 찾을 수 없습니다' }),
+        el('div', { class: 'wk-doc-missing-sub', text: '삭제됐거나 파일명이 바뀌었을 수 있습니다. 휴지통에서 복원할 수 있습니다.' }),
         el('div', { class: 'wk-doc-missing-actions' },
           el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge', text: '← 위키 홈' }),
           el('a', { class: 'btn btn-ghost btn-sm', href: '#/trash', text: '🗑 휴지통' }))));
@@ -103,9 +104,9 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
   const actions = el('div', { class: 'wk-folio-actions' }, saveChip);
   if (canEdit) {
     const pinBtn = el('button', { class: 'wk-folio-btn wk-pin' + (k.is_wiki ? ' on' : ''), type: 'button',
-      title: k.is_wiki ? '인덱스에서 내립니다' : '인덱스에 핀 — 매 대화 첫머리에 제목이 항상 깔립니다',
-      text: k.is_wiki ? '핀됨' : '핀' });
-    const paintPin = (): void => pinBtn.replaceChildren(sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', style: 'width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round' }, sv('path', { d: ICONS.pin })), el('span', { text: k.is_wiki ? '핀됨' : '핀' }));
+      title: k.is_wiki ? '인덱스에서 내립니다' : '인덱스에 고정하기. AI가 모든 대화를 시작할 때 이 문서의 제목을 읽습니다',
+      text: k.is_wiki ? '고정됨' : '핀' });
+    const paintPin = (): void => pinBtn.replaceChildren(sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', style: 'width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round' }, sv('path', { d: ICONS.pin })), el('span', { text: k.is_wiki ? '고정됨' : '핀' }));
     paintPin();
     pinBtn.onclick = async () => {
       pinBtn.disabled = true;
@@ -113,11 +114,11 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/wiki', { method: 'POST', body: JSON.stringify({ is_wiki: !k.is_wiki }) });
         k.is_wiki = !k.is_wiki;
         toast(k.is_wiki ? '인덱스에 핀했습니다' : '핀을 해제했습니다');
-      } catch (e) { toast('실패 — ' + e.message, true); }
+      } catch (e) { toast('실패했습니다. ' + e.message, true); }
       pinBtn.disabled = false;
       pinBtn.classList.toggle('on', !!k.is_wiki);
       paintPin();
-      pinBtn.title = k.is_wiki ? '인덱스에서 내립니다' : '인덱스에 핀 — 매 대화 첫머리에 제목이 항상 깔립니다';
+      pinBtn.title = k.is_wiki ? '인덱스에서 내립니다' : '인덱스에 고정하기. AI가 모든 대화를 시작할 때 이 문서의 제목을 읽습니다';
     };
     actions.append(pinBtn);
   }
@@ -165,7 +166,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
     try {
       const r = await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/props-ui', { method: 'POST', body: JSON.stringify(patch) });
       k.props_ui = (r && r.props_ui) || Object.assign({}, k.props_ui || {}, patch);
-    } catch (e) { toast('저장 실패 — ' + e.message, true); }
+    } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); }
     paintDecor();
   }
   function paintDecor() {
@@ -222,7 +223,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         if (cur) cur.textContent = t;
         toast('제목을 저장했습니다');
         wkSeedWarn(r);   // #846 시딩 지식이면 seed 파일도 갱신하라고 안내
-      } catch (e) { toast('제목 저장 실패 — ' + e.message, true); titleEl.textContent = k.title || k.name; }
+      } catch (e) { toast('제목을 저장하지 못했습니다. ' + e.message, true); titleEl.textContent = k.title || k.name; }
     });
   }
 
@@ -252,14 +253,14 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
   }
   function paintPropline() {
     const parts: any[] = [wkTick(k)];
-    if (k.confidence === 'human') parts.push(proplineItem('사람 저작', { cls: 'human', title: '사람이 직접 작성한 지식' }));
+    if (k.confidence === 'human') parts.push(proplineItem('사람이 작성', { cls: 'human', title: '사람이 직접 작성한 지식' }));
     const curCat2 = (Array.isArray(k.categories) ? k.categories : []).filter((c) => c.state !== 'rejected')[0];
     parts.push(proplineItem(KN_TYPE_LABEL[k.type] || k.type || '유형 없음',
-      canMeta ? { title: '유형 — 클릭해서 변경', click: (a) => openKnMetaPicker(a, 'type', k, editMetaSave) } : {}));
+      canMeta ? { title: '유형 바꾸기', click: (a) => openKnMetaPicker(a, 'type', k, editMetaSave) } : {}));
     if (curCat2) parts.push(proplineItem(curCat2.name || curCat2.key,
-      canMeta ? { title: '카테고리 — 클릭해서 변경', click: (a) => openKnMetaPicker(a, 'category', k, editMetaSave) } : {}));
+      canMeta ? { title: '카테고리 바꾸기', click: (a) => openKnMetaPicker(a, 'category', k, editMetaSave) } : {}));
     if (always) parts.push(proplineItem('⚡ 항상 주입', { cls: 'warn', title: '모든 세션 첫머리에 항상 주입되는 문서' }));
-    if (k.lifecycle === 'archived') parts.push(proplineItem('📦 보관됨', { cls: 'dim' }));
+    if (k.lifecycle === 'archived') parts.push(proplineItem('보관됨', { cls: 'dim' }));
     // #783 승인 전 지식 — 검색·주입에서 빠져 있다는 사실이 문서 자체에서 보여야 한다.
     if (k.lifecycle === 'pending') parts.push(proplineItem('🔎 검토 대기', { cls: 'warn', title: '승인 전까지 검색·세션주입·목록에 노출되지 않습니다' }));
     // #5169 검색 제외 — 같은 까닭으로 문서 자체에서 보여야 한다(검색·자동 소환에 안 나온다). 되돌리기는 ⋯ 메뉴.
@@ -269,7 +270,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
     if (k.updated_at) {
       parts.push(proplineItem('갱신 ' + relTime(k.updated_at), {
         cls: 'time',
-        title: absTime(k.updated_at) + (k.updated_by ? ' · ' + k.updated_by : '') + ' — 클릭해서 변경 이력 보기',
+        title: absTime(k.updated_at) + (k.updated_by ? ' · ' + k.updated_by : '') + '. 누르면 변경 이력을 봅니다',
         click: () => openKnHistory(k.name, {
           canEdit: editableDoc, currentVersion: k.version,
           onReverted: reload,   // 되돌리면 본문이 바뀌었으니 문서를 다시 그린다
@@ -305,12 +306,12 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
   if (observed) {
     const safe = k.external_url ? safeHref(k.external_url) : null;
     banner = el('div', { class: 'wk-banner mirror' },
-      el('span', { class: 'wk-banner-txt', text: (k.external_system === 'notion' ? '노션' : '외부') + ' 미러 — 원본에서 편집됩니다' + (k.last_synced_at ? ' · 동기화 ' + relTime(k.last_synced_at) : '') }),
+      el('span', { class: 'wk-banner-txt', text: (k.external_system === 'notion' ? '노션' : '외부') + '에서 가져온 문서입니다. 원본에서 고칩니다' + (k.last_synced_at ? ' · 동기화 ' + relTime(k.last_synced_at) : '') }),
       safe ? el('a', { class: 'wk-banner-link', href: safe, target: '_blank', rel: 'noopener noreferrer', text: '원본 열기 ↗' }) : null);
   } else if (always) {
     banner = el('div', { class: 'wk-banner always' },
-      el('span', { class: 'wk-banner-txt', text: '항상 주입 문서 — 본문은 관리 탭 · 세션 주입에서 편집합니다' }),
-      el('a', { class: 'wk-banner-link', href: '#/system/injection-map', text: '세션 주입 열기 →' }));
+      el('span', { class: 'wk-banner-txt', text: 'AI가 항상 읽는 문서입니다. 본문은 관리 탭의 [세션 주입]에서 고칩니다' }),
+      el('a', { class: 'wk-banner-link', href: '#/system/injection-map', text: '세션 주입 열기' }));
   }
 
   // ── #783 검토 배너 — 이 문서가 '승인 전'이거나 '검토 대기 수정'을 안고 있으면 그 사실을 문서 위에서 알린다. ──
@@ -324,8 +325,8 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         onclick: async () => {
           try {
             await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/lifecycle', { method: 'POST', body: JSON.stringify({ lifecycle: 'active' }) });
-            toast('승인 — 지식으로 반영했습니다'); reload();
-          } catch (e: any) { toast('실패 — ' + e.message, true); }
+            toast('승인했습니다. 지식으로 반영했습니다'); reload();
+          } catch (e: any) { toast('실패했습니다. ' + e.message, true); }
         },
       }));
       acts.push(el('button', {
@@ -335,13 +336,13 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
           try {
             await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/delete', { method: 'POST' });
             toast('반려했습니다(휴지통)'); location.hash = '#/knowledge';
-          } catch (e: any) { toast('실패 — ' + e.message, true); }
+          } catch (e: any) { toast('실패했습니다. ' + e.message, true); }
         },
       }));
     }
-    acts.push(el('a', { class: 'wk-banner-link', href: '#/knowledge/review', text: '검토 대기 →' }));
+    acts.push(el('a', { class: 'wk-banner-link', href: '#/knowledge/review', text: '검토 대기' }));
     reviewBanner = el('div', { class: 'wk-banner always' },
-      el('span', { class: 'wk-banner-txt', text: '검토 대기 — 승인 전까지 검색·세션주입·목록에 노출되지 않습니다' + (k.confidence === 'ai' ? ' (에이전트가 작성)' : '') }),
+      el('span', { class: 'wk-banner-txt', text: '검토 대기 중입니다. 승인하기 전에는 검색, 목록, AI 세션에 나오지 않습니다' + (k.confidence === 'ai' ? ' (에이전트가 작성)' : '') }),
       ...acts);
   } else if (k.lifecycle === 'archived') {
     // 보관은 되돌릴 수 있어야 한다 — 보관된 지식은 검색·세션주입·목록에서 빠지므로,
@@ -358,25 +359,25 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         onclick: async () => {
           try {
             await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/lifecycle', { method: 'POST', body: JSON.stringify({ lifecycle: 'active' }) });
-            toast('복원 — 다시 지식으로 반영했습니다'); reload();
-          } catch (e: any) { toast('실패 — ' + e.message, true); }
+            toast('복원했습니다. 다시 지식으로 반영했습니다'); reload();
+          } catch (e: any) { toast('실패했습니다. ' + e.message, true); }
         },
       }));
     }
     // 보관된 채로 검토 대기 수정을 안고 있을 수 있다(제안 산출은 lifecycle 을 보지 않는다).
     // 복원이 검토의 전제라 배너는 이쪽이 이기되, 되돌린 뒤 할 일로 가는 길은 남긴다.
-    if (pendingRev) acts.push(el('a', { class: 'wk-banner-link', href: '#/knowledge/review', text: '검토 대기 →' }));
+    if (pendingRev) acts.push(el('a', { class: 'wk-banner-link', href: '#/knowledge/review', text: '검토 대기' }));
     reviewBanner = el('div', { class: 'wk-banner always' },
       el('span', { class: 'wk-banner-txt', text: observed
-        ? '보관됨 — 원본에서 복원하면 다음 동기화에 되살아납니다'
-        : '보관됨 — 검색·세션주입·목록에 나오지 않습니다' }),
+        ? '보관된 문서입니다. 원본에서 복원하면 다음 동기화 때 다시 나타납니다'
+        : '보관된 문서입니다. 검색, 목록, AI 세션에 나오지 않습니다' }),
       ...acts);
   } else if (pendingRev) {
     reviewBanner = el('div', { class: 'wk-banner always' },
       el('span', { class: 'wk-banner-txt', text: pendingRev.mode === 'staged'
-        ? '검토 대기 중인 수정 제안이 있습니다 — 아래 본문은 아직 옛 승인본입니다(승인하면 교체)'
-        : '최근 수정이 사람 검토 대기 중입니다 — 본문은 반영돼 있으나 되돌려질 수 있습니다' }),
-      el('a', { class: 'wk-banner-link', href: '#/knowledge/review', text: '검토 대기 →' }));
+        ? '검토를 기다리는 수정 제안이 있습니다. 아래 본문은 수정하기 전 내용입니다. 승인하면 바뀝니다'
+        : '최근 수정이 검토를 기다리고 있습니다. 본문에는 반영됐지만 되돌려질 수 있습니다' }),
+      el('a', { class: 'wk-banner-link', href: '#/knowledge/review', text: '검토 대기' }));
   }
 
   // ── 본문 — 폴더=자식 목록 / 편집 가능=블록 에디터(자동 저장) / 그 외=읽기 렌더. ──
@@ -406,13 +407,13 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
       setChip('저장됨');   // 상시 유지 — 빈 문자열로 사라져 '미저장'과 혼동되던 문제 제거
     } catch (e: any) {
       lastSaveFailed = true;
-      setChip('저장 안 됨 — 재시도 중…', true);   // 소거되지 않는 상태 — 성공 시에만 사라짐
+      setChip('저장하지 못했습니다. 다시 시도하는 중…', true);   // 소거되지 않는 상태 — 성공 시에만 사라짐
       if (!keepalive) {   // 지수 백오프 자동 재시도(첫 실패에만 토스트 1회) — online 이벤트가 별도로 재플러시
         const first = !retryDelay;
         retryDelay = Math.min(retryDelay ? retryDelay * 2 : 2000, 30000);
         clearTimeout(retryTimer);
         retryTimer = setTimeout(() => { if (editor && editor.el.isConnected && editor.isDirty()) doSave(true); }, retryDelay);
-        if (first) toast('저장이 지연되고 있어요 — 자동 재시도 중', true);
+        if (first) toast('저장이 늦어지고 있습니다. 자동으로 다시 시도하는 중…', true);
       }
     }
     saving = false;
@@ -517,7 +518,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         relatedBox.replaceChildren(
           el('div', { class: 'sec-label sec-label-row' },
             el('span', { text: '비슷한 지식' }),
-            el('span', { class: 'kn-sim-hint', title: '벡터 임베딩 코사인 유사도로 자동 추천 — 직접 맺은 ‘연결된 지식’과는 다릅니다', text: '자동 · 의미 유사도' })),
+            el('span', { class: 'kn-sim-hint', title: '뜻이 비슷한 문서를 자동으로 추천합니다. 직접 연결한 [연결된 지식]과는 다릅니다', text: '자동 · 의미 유사도' })),
           el('div', { class: 'kn-linkrows' }, ...rel.map(knSimilarItem)));
         relatedBox.hidden = false;
       } catch (_) { /* 임베딩 off 등 → 숨김 유지 */ }
@@ -691,9 +692,9 @@ function openWikiSearch() {
   let closed = false;
   let qkSeq = 0;   // 의미검색 응답 순서 역전 가드 — 늦게 온 이전 검색어 결과 폐기
   const input = el('input', { class: 'qk-input', type: 'search',
-    placeholder: '검색어 입력 — 자연어 의미검색', 'aria-label': '빠른 검색' }) as HTMLInputElement;
+    placeholder: '찾을 내용을 문장으로 입력하세요', 'aria-label': '빠른 검색' }) as HTMLInputElement;
   const list = el('div', { class: 'qk-results' },
-    el('div', { class: 'qk-hint', text: '전체 지식에서 의미로 찾습니다. ↑↓ 이동 · Enter 미리보기 · ⌘Enter 페이지로' }));
+    el('div', { class: 'qk-hint', text: touchText('전체 지식에서 뜻이 비슷한 글을 찾습니다. 누르면 미리 볼 수 있습니다.', '전체 지식에서 뜻이 비슷한 글을 찾습니다. ↑↓로 고르고, Enter로 미리 보고, ⌘Enter로 페이지를 엽니다.') }));
   const newRow = el('button', { class: 'qk-newrow', type: 'button', hidden: true });
   const panel = el('div', { class: 'qk-panel', role: 'dialog', 'aria-label': '빠른 검색' },
     el('div', { class: 'qk-inrow' }, el('span', { class: 'qk-glass', 'aria-hidden': 'true', text: '🔍' }), input,
@@ -729,7 +730,7 @@ function openWikiSearch() {
       el('span', { text: '"' + q + '" 제목으로 새 페이지' }));
     if (!entries.length) {
       list.replaceChildren(el('div', { class: 'qk-hint',
-        text: q ? '결과가 없습니다 — 다른 말로 시도해 보세요.' : '전체 지식에서 의미로 찾습니다. ↑↓ 이동 · Enter 미리보기 · ⌘Enter 페이지로' }));
+        text: q ? '결과가 없습니다. 다른 말로 찾아보세요.' : touchText('전체 지식에서 뜻이 비슷한 글을 찾습니다. 누르면 미리 볼 수 있습니다.', '전체 지식에서 뜻이 비슷한 글을 찾습니다. ↑↓로 고르고, Enter로 미리 보고, ⌘Enter로 페이지를 엽니다.') }));
       return;
     }
     list.replaceChildren(...entries.map((e, i) => {
@@ -904,10 +905,10 @@ async function renderWikiDraft(view, params) {
   const propline = el('div', { class: 'wk-propline wk-propline-draft' });
   function paintPropline() {
     const catBtn = el('button', { class: 'wk-prop-it clickable' + (catKey ? '' : ' need'), type: 'button',
-      title: '분류 — 이 페이지가 속할 카테고리', text: catName || (catKey ? catKey : '분류 선택…') });
+      title: '분류. 이 페이지가 들어갈 카테고리입니다', text: catName || (catKey ? catKey : '분류 선택…') });
     catBtn.onclick = () => openKnMetaPicker(catBtn, 'category', { categories: catKey ? [{ key: catKey, state: 'confirmed' }] : [] },
       async (_f, v) => { catKey = v; catName = ''; await resolveCatName(); paintPropline(); queue(); });
-    const typeBtn = el('button', { class: 'wk-prop-it clickable', type: 'button', title: '유형 — 언제든 바꿀 수 있어요',
+    const typeBtn = el('button', { class: 'wk-prop-it clickable', type: 'button', title: '유형. 언제든 바꿀 수 있습니다',
       text: typeVal ? (KN_TYPE_LABEL[typeVal] || typeVal) : '참조 (기본)' });
     typeBtn.onclick = () => openKnMetaPicker(typeBtn, 'type', { type: typeVal || 'reference' },
       async (_f, v) => { typeVal = v; paintPropline(); queue(); });
@@ -980,14 +981,14 @@ async function renderWikiDraft(view, params) {
             .then(() => toast('프로젝트에 연결했습니다')).catch(() => { /* 비치명 */ });
         }
         if (r && r.similar && r.similar.length) {
-          toast('비슷한 지식이 이미 있어요 — "' + (r.similar[0].title || r.similar[0].name) + '"');
+          toast('비슷한 지식이 이미 있습니다: "' + (r.similar[0].title || r.similar[0].name) + '"');
         }
         wkSeedWarn(r);   // #846 시딩 지식이면 seed 파일도 갱신하라고 안내
         wkRecordVisit(created);
         paintPropline();
       } catch (e) {
         setChip('저장 안 됨', true);   // 생성 전 본문은 localStorage 초안으로 보호됨
-        toast('페이지 생성 실패 — ' + e.message, true);
+        toast('페이지를 만들지 못했습니다. ' + e.message, true);
         saving = false;
         return;   // 실패 시 자동 재시도 금지 — 다음 입력(queue)에서만(1.2초 토스트 폭주 방지)
       }
@@ -1010,7 +1011,7 @@ async function renderWikiDraft(view, params) {
       wkSeedWarn(r);   // #846 시딩 지식이면 seed 파일도 갱신하라고 안내
     } catch (e) {
       setChip('저장 안 됨', true);
-      toast('저장 실패 — ' + e.message, true);
+      toast('저장하지 못했습니다. ' + e.message, true);
       saving = false;
       return;   // 실패 시 자동 재시도 금지 — 다음 입력/focusout 에서만
     }
@@ -1026,7 +1027,7 @@ async function renderWikiDraft(view, params) {
     if (savedDraft.body_md) editor.setMarkdown(savedDraft.body_md);
     if (savedDraft.catKey && !catKey) catKey = savedDraft.catKey;
     if (savedDraft.typeVal && !typeVal) typeVal = savedDraft.typeVal;
-    toast('이전에 작성 중이던 초안을 불러왔어요');
+    toast('이전에 작성 중이던 초안을 불러왔습니다');
     setTimeout(() => queue(), 0);   // 제목+분류가 서 있으면 곧 생성/저장
   }
 

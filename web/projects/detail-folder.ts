@@ -5,6 +5,7 @@ import { api, busy, el, errorNote, toast } from '../core.js';
 import { overlayBox, skeletonRows } from '../learn.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { UP_CONFIRM, UP_MANY, debounce, iconFor, openFolderGrid, openPasteDialog, projFileCardEl, projUpCardEl, upControl, upDropZone, upPrecheckOverwrite, upProgress, upSend, upToast, type UpItem } from './files.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 새 프로젝트 오버레이 폼 — 이름(필수)·설명(선택)·팀원. 생성 시 폴더 자동 생성 + 새 전용 페이지로 이동.
 // ── 상세 ① 공유 폴더 — 프로젝트 폴더 탐색 + 업로드/다운로드 + 검색. ──
@@ -91,7 +92,7 @@ function projectFolderSection(id, base, shareBase?) {
     const ok = results.filter((r) => r.status === 'fulfilled').length;
     const fail = results.length - ok;
     const kept = results.reduce((n, r) => n + (r.status === 'fulfilled' ? Number((r.value as any)?.trashed) || 0 : 0), 0);
-    toast((fail ? (ok + '개 삭제 · ' + fail + '개 실패') : (ok + '개 삭제했습니다')) + (kept ? ` — 자료 ${kept}건은 휴지통에서 되살릴 수 있어요` : ''), fail > 0);
+    toast((fail ? (ok + '개 삭제 · ' + fail + '개 실패') : (ok + '개 삭제했습니다')) + (kept ? `. 자료 ${kept}건은 휴지통에서 되살릴 수 있습니다` : ''), fail > 0);
     toggleSelMode(false);
     load();
   }
@@ -170,7 +171,7 @@ function projectFolderSection(id, base, shareBase?) {
       const target = (st.path ? st.path + '/' : '') + nm;
       saveBtn.disabled = true;
       try { await api(B + id + '/folder?path=' + encodeURIComponent(target), { method: 'POST' }); back.remove(); toast('폴더를 만들었습니다'); st.q = ''; searchIn.value = ''; load(); }
-      catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+      catch (e) { toast('실패했습니다. ' + e.message, true); saveBtn.disabled = false; }
     };
     saveBtn.onclick = go;
     nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
@@ -189,7 +190,7 @@ function projectFolderSection(id, base, shareBase?) {
     const frag: any[] = [];
     let pairs: any; // { it, rel }
     if (data.search !== undefined) {
-      frag.push(el('div', { class: 'proj-file-crumb', text: '“' + data.search + '” 검색 — ' + data.items.length + '건' }));
+      frag.push(el('div', { class: 'proj-file-crumb', text: '“' + data.search + '” 검색: ' + data.items.length + '건' }));
       pairs = data.items.map((it) => ({ it, rel: it.path }));
       if (!data.items.length) frag.push(el('div', { class: 'empty', text: '일치하는 파일이 없습니다.' }));
     } else {
@@ -198,7 +199,7 @@ function projectFolderSection(id, base, shareBase?) {
       if (data.path) crumb.append(el('span', { text: ' / ' + data.path }));
       frag.push(crumb);
       pairs = data.items.map((it) => ({ it, rel: join(st.path, it.name) }));
-      if (!data.items.length && !data.path) frag.push(el('div', { class: 'empty', text: '빈 폴더입니다. ‘＋ 업로드’를 누르거나, 파일·폴더를 끌어다 놓으세요.' }));
+      if (!data.items.length && !data.path) frag.push(el('div', { class: 'empty', text: touchText('빈 폴더입니다. [＋ 업로드]를 눌러 파일을 올리세요.', '빈 폴더입니다. [＋ 업로드]를 누르거나, 파일이나 폴더를 끌어다 놓으세요.') }));
     }
     const cards: any[] = [];
     for (const u of uploading) cards.push(uploadingCard(u)); // 업로드 중 카드 먼저(비활성 + 실시간 %)

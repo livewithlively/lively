@@ -43,11 +43,11 @@
 //   H5   ★ 닫은 뒤 새 차례 — 닫은 세션 id 를 그대로 주고, 서버가 새 세션을 주면 그 세션으로 대화 · 브라우저가 다시 선다 · 그 차례가 끝나면 새 세션을 닫는다
 //   H6   ★ 알리미(도우미의 말) — 닫힌 뒤(대화 기록을 못 읽어도) 마지막 말이 그대로 보인다(빈 칸 · 오류 아님) · 화면이 닫은 뒤엔 말 읽기를 멈추고 쥐고 있던 말을 지우지 않는다
 //  ChatGPT 길(#5999 · 2026-12-14 상민 «구글 같은 애가 클로드 커넥터로 되는 것처럼 챗지피티도 · 내가 그걸로 연결하게 하라»)
-//   G1   ★ 구글 상세(이미 Claude 로 이어진 앱) ▸ «내 ChatGPT 계정에 연결하기» ▸ [ChatGPT 로 연결] → 연결 도우미에게 «구글을 ChatGPT 로 연결해 줘» 가 간다
+//   G1   ★ 구글 상세(이미 Claude 로 이어진 앱) ▸ «내 ChatGPT 계정에 연결하기» ▸ [ChatGPT로 연결] → 연결 도우미에게 «구글을 ChatGPT 로 연결해 줘» 가 간다
 //        · 상세가 닫히고 창이 선다 · 차례 칸으로 올리지 않는다(이미 이어진 앱이라 올리면 곧바로 끝난 칸이 된다)
 //   G2   ★ 대조 — 연결 전 앱(클릭업 · AI 가 맡는 토큰 길) 상세의 [연결] 이 넘기는 말은 종전 그대로(ChatGPT 가 없다)
 //   G3   ★ ChatGPT 에만 연결된 구글 — 가져오기 칸이 «연결됨» 이 아니다(그 길은 아직 모으지 못한다) · 상세에 «모으기는 준비 중» 한 줄
-//   G4   웹(맡길 세션 없음) — [ChatGPT 로 연결] 대신 서버가 준 주소의 [ChatGPT 에서 연결 ↗] · 맡기기 0
+//   G4   웹(맡길 세션 없음) — [ChatGPT로 연결] 대신 서버가 준 주소의 [ChatGPT에서 연결 ↗] · 맡기기 0
 //  연결 전용 앱도 함께 골라 한 번에(#6531 · 2026-12-17 상민 «아웃룩은 다른 앱이랑 같이 선택해서 자동연결이 안 되고 연결 방법 선택이라 뜬다 · ux 개 안 좋아»)
 //   MS6531a ★ Claude 만 연결 — 아웃룩 칸은 체크칸 · 슬랙과 함께 [가져오기] · 아웃룩 차례에 묻지 않고 «아웃룩을 Claude 로» 를 맡긴다 · 상세로 안 간다
 //   MS6531b ★ 둘 다 연결 — 슬랙 차례엔 묻지 않는다 · 아웃룩 차례에 창이 묻는다(물음 · 까닭 · [Claude로 연결] [ChatGPT로 연결] · 사람 차례 · 맡기기 그대로 ·
@@ -63,7 +63,7 @@
 //   DB6546b ★ 상세(renderConnectApp) — «그런 앱이 없어요» 가 아니라 AI 계정 카드 둘(Dropbox 이름 · 설명 · 공식 로고) · 수집 · 도구 칸 없음 ·
 //            ChatGPT 칸에 설치 주소 링크 없음 · [ChatGPT로 연결] → 도우미에게 «드롭박스를 ChatGPT 로»
 //   G5   ChatGPT 길이 없는 응답(스위치 꺼짐) — 상세에 ChatGPT 칸이 없다
-//   G6   ★ 차례 칸 없이 맡긴 창([ChatGPT 로 연결] · [AI에게 부탁하기])은 화면을 새로 세워도 다시 선다(같은 세션 · 말을 다시 보내지 않는다)
+//   G6   ★ 차례 칸 없이 맡긴 창([ChatGPT로 연결] · [AI에게 부탁하기])은 화면을 새로 세워도 다시 선다(같은 세션 · 말을 다시 보내지 않는다)
 //        · 사람이 닫았으면 서지 않는다 · 세션이 사라졌으면 서지 않는다 · (대조) 연 적이 없으면 서지 않는다
 //  내가 끄는 AI 계정 길 · AI 계정 로그아웃(#5999 · 2026-12-14 상민 «이미 가져오기에선 클로드로 연결돼 있고 이거 해제 왜 못하냐 · 다시 로그인 눌러도 해제는 안 되네»)
 //   K1   ★ Claude 로만 이어진 구글의 서랍에 [연결 끊기] 가 선다(종전엔 숨어 있었다) · 누르면 확인 창이 잃는 것(앞으로 모으지 않는다)과 남는 것(모은 자료 · Claude 안의 연결)을 말한다
@@ -159,7 +159,7 @@
 //   LG10 AI 길이 아닌 앱(토큰 길)만 → 로그인 차례 없음
 //   LG11 ★ 자료 정리 승인이 함께 → 로그인이 먼저(로그인 → 승인 → 구글)
 //   LG12 ★ 상세 — Claude 칸의 [Claude 로그인하기] · ChatGPT 칸의 [ChatGPT 로그인하기] → 다른 창을 열지 않고 로그인 차례 → 그 연결로 이어진다.
-//        서버가 needs 를 안 줘도(확인한 적 없음 · 옛 서버) 같다 / 중앙에 있으면 종전 [ChatGPT 로 연결]
+//        서버가 needs 를 안 줘도(확인한 적 없음 · 옛 서버) 같다 / 중앙에 있으면 종전 [ChatGPT로 연결]
 //   LG13 ★ 처음 설정 · AI 0 → 종전 흐름(예약 · AI 칸)이 먼저 → 컴퓨터에 로그인하면 이어서 시작하되 로그인 차례가 앞선다
 //   LG14 웹 → 종전대로 앱으로 넘긴다(로그인 차례는 앱이 세운다)
 //  AI 로그인 흐름 — 필요할 때마다(#5999 · 2026-12-15 상민 «이 클로드 챗지피티 중앙(증류)로그인 플로우를 가져오기 앱 내에 구현해놓고 필요할때마다 그 플로우를 유저가 타게 해줘»)
@@ -1600,7 +1600,7 @@ async function PAGE_MAIN() {
   });
   await step("d2", async () => { await mount("normal", { drive: mkDrive(), pane: "_git" }); return snap(); });
 
-  /* ── ChatGPT 길(#5999) — 상세의 [ChatGPT 로 연결] 이 연결 도우미에게 넘어간다 ── */
+  /* ── ChatGPT 길(#5999) — 상세의 [ChatGPT로 연결] 이 연결 도우미에게 넘어간다 ── */
   {
     const GPT = (state, o) => Object.assign({ kind: "ai", provider: "chatgpt", state, ai_app: "gmail", ai_connect_url: "https://chatgpt.com/apps/gmail/connector_x" }, o || {});
     const google = (claude, gpt) => ({ app: "google", label: "구글", app_ready: false, recommended: 1, blocked_before: [0],
@@ -1792,12 +1792,12 @@ async function PAGE_MAIN() {
       const seen = { head: part()?.querySelector(".cn-more-h")?.textContent ?? null, name: part()?.querySelector(".cn-rt-hd b")?.textContent ?? null,
         soon: part()?.querySelector(".cn-rt-soon")?.textContent ?? null, btns: Array.from(part()?.querySelectorAll(".cn-rt-acts button, .cn-rt-acts a") || []).map((b) => b.textContent),
         claudeHead: Array.from(document.querySelectorAll(".cn-more-h")).map((h) => h.textContent) };
-      await press(btnOf(part(), "ChatGPT 로 연결"), 400);
+      await press(btnOf(part(), "ChatGPT로 연결"), 400);
       const r = { seen, start: D.start.map((x) => x.text), drawer: vis(".cnh-page"), sheet: vis(".cnh-sheet"), hash: location.hash, steps: qa(".cnh-step").length };
       srv = base(); return r;
     });
     await step("g1row", async () => {
-      //  (#6539) 구글은 세 줄이고 상세는 하나다 — 구글 캘린더 줄(모으지 않아 «연결됨»)을 눌러 연 상세에서 [ChatGPT 로 연결] 을 눌러도 지메일로 잇는다.
+      //  (#6539) 구글은 세 줄이고 상세는 하나다 — 구글 캘린더 줄(모으지 않아 «연결됨»)을 눌러 연 상세에서 [ChatGPT로 연결] 을 눌러도 지메일로 잇는다.
       const D = mkDrive();
       withGoogle({ app: "google", label: "구글", app_ready: true, recommended: 0, blocked_before: [],
         routes: [{ kind: "app", state: "collecting" }, { kind: "ai", state: "connected", ai_app: "gmail" }, GPT("connect")] });
@@ -1807,7 +1807,7 @@ async function PAGE_MAIN() {
       await press(tile("app:google-calendar"), 300);
       const hash = location.hash;
       await openMore();
-      await press(btnOf(part(), "ChatGPT 로 연결"), 400);
+      await press(btnOf(part(), "ChatGPT로 연결"), 400);
       const r = { cal, hash, start: D.start.map((x) => x.text) };
       srv = base(); return r;
     });
@@ -1815,7 +1815,7 @@ async function PAGE_MAIN() {
       //  (#5999 · 2026-12-15) 차례 칸 없이 맡긴 창 — 화면을 새로 세워도(다른 화면에 갔다 옴 · 화면이 덮였다 돌아옴) 다시 선다.
       const D = mkDrive(); withGoogle(google("connected", GPT("connect"))); srv.codex = true;
       await mount("normal", { drive: D, pane: "google", userId: "u-g6" }); await openMore();
-      await press(btnOf(part(), "ChatGPT 로 연결"), 400);
+      await press(btnOf(part(), "ChatGPT로 연결"), 400);
       const stood = () => ({ sheet: vis(".cnh-sheet"), term: q(".cnh-term .stub-term") ? q(".cnh-term .stub-term").dataset.sid : null, web: !!q(".cnh-web .stub-web") });
       const first = { ...stood(), starts: D.start.length };
       D.exists = true;   // 세션 목록에 그 세션이 있다
@@ -1829,7 +1829,7 @@ async function PAGE_MAIN() {
       //  세션이 사라졌다(목록에 없다) → 서지 않는다.
       withGoogle(google("connected", GPT("connect"))); srv.codex = true;
       await mount("normal", { drive: D, pane: "google", userId: "u-g6b" }); await openMore();
-      await press(btnOf(part(), "ChatGPT 로 연결"), 400);
+      await press(btnOf(part(), "ChatGPT로 연결"), 400);
       const again = stood();
       D.exists = false;
       await mount("normal", { drive: D, keepRun: true, userId: "u-g6b" }); await sleep(300);
@@ -1867,7 +1867,7 @@ async function PAGE_MAIN() {
     await step("g4", async () => {
       withGoogle(google("connected", GPT("connect"))); srv.codex = true;
       await mount("normal", { pane: "google", userId: "u-g4" }); await openMore();
-      const link = btnOf(part(), "ChatGPT 에서 연결 ↗");
+      const link = btnOf(part(), "ChatGPT에서 연결 ↗");
       const r = { btns: Array.from(part()?.querySelectorAll(".cn-rt-acts button, .cn-rt-acts a") || []).map((b) => b.textContent), href: link ? link.getAttribute("href") : null };
       srv = base(); return r;
     });
@@ -2397,7 +2397,7 @@ async function PAGE_MAIN() {
         claudeAlt: await one(CL, "Claude 로그인하기", { google: { ...AIR("google", "구글", { needs: "claude_login" }),
           app_ready: true, recommended: 0, blocked_before: [], routes: [{ kind: "app", state: "connect" }, { kind: "ai", state: "connect", ai_app: "gmail", needs: "claude_login" }] } }, "u-lg12e"),
         gpt: await one(GP, "ChatGPT 로그인하기", { claude: true, google: withGpt() }, "u-lg12c"),
-        gptOn: await one(GP, "ChatGPT 로 연결", { claude: true, codex: true, google: withGpt() }, "u-lg12d"),
+        gptOn: await one(GP, "ChatGPT로 연결", { claude: true, codex: true, google: withGpt() }, "u-lg12d"),
       };
     });
     await step("lg13", async () => {
@@ -4636,7 +4636,7 @@ t("S6 ★ 빈 탭 · 앞 앱의 끝 화면은 덮는다 · 새 주소면 걷는�
   assert.deepEqual(got("s6"), {
     blank: "슬랙 여는 중이에요", page: null, same: "슬랙 연결을 확인하고 있어요",
     next: { name: "노션", cover: "노션 여는 중이에요", stage: "true" }, gone: null,
-    ask: { dock: true, q: true, now: "me", nowT: "노션 — 골라 주세요", who: "me", term: false, cover: null },
+    ask: { dock: true, q: true, now: "me", nowT: "노션: 골라 주세요", who: "me", term: false, cover: null },
   });
 });
 t("S7 ★ 다음 칸은 이번 차례의 세션을 함께 준다 · 서버가 새 세션을 열어 주면 창의 대화 · 브라우저가 새 세션으로 다시 선다", () => {
@@ -4956,7 +4956,7 @@ t("S10 ★ 알리미(지금 상태) — 마지막 말 하나를 보이고 · 말
   assert.equal(r.shown.head, "알리미 · 지금 상태", "★ 칸 이름이 알리미가 아니다");
   assert.equal(r.shown.text, "슬랙 워크스페이스가 둘이에요. 어느 쪽을 연결할까요?", "★ AI 가 사람에게 한 말을 안 보인다");
   assert.equal(r.shown.now, "me", "★ AI 가 물어보고 기다리는데 «AI가 하는 중» 으로 보인다(처음 신고와 같은 모양)");
-  assert.equal(r.shown.nowT, "슬랙 — 확인이 필요해요");
+  assert.equal(r.shown.nowT, "슬랙: 확인이 필요해요");
   assert.match(r.shown.nowS || "", /AI에게 물어보기/, "답할 길(대화)을 말하지 않는다");
   assert.equal(r.shown.input, false, "★ 말 걸기 칸(도우미에게 말하기 · 보내기)이 남았다");
   assert.equal(r.shown.trouble, true, "대화로 가는 [AI에게 물어보기] 가 없다 — 답할 길이 사라졌다");
@@ -5017,7 +5017,7 @@ t("S31 ★ 창은 누르자마자 선다 — 세션이 서기 전엔 «슬랙 �
   assert.deepEqual(r.miniLate, { sheet: false, qbar: true }, "★ 접어 뒀는데 서버 답이 오자 창이 다시 펴졌다");
   assert.equal(r.failEarly, true, "실패 시험의 배선 — 창이 먼저 뜨지 않았다");
   assert.deepEqual({ sheet: r.failed.sheet, qbar: r.failed.qbar }, { sheet: false, qbar: false }, "★ 시작에 실패했는데 먼저 띄운 창이 남았다");
-  assert.match(r.failed.toast, /가져오기를 시작하지 못했어요 — 서버가 바빠요/);
+  assert.match(r.failed.toast, /가져오기를 시작하지 못했어요\. 서버가 바빠요/);
   assert.equal(r.failed.sel && r.failed.sel.n, "슬랙", "실패했는데 고른 칸을 잃었다(다시 누를 수 없다)");
 });
 t("S32 ★ AI가 없어 예약해도 로그인용 전체 화면 가림은 만들지 않는다", () => {
@@ -5179,13 +5179,13 @@ t("DB6546a ★ 드롭박스를 슬랙과 함께 골라 한 번에(Claude 만 연
 });
 t("DB6546b ★ 드롭박스 상세 — AI 계정 카드 둘(«그런 앱이 없어요» 아님 · 수집 · 도구 칸 없음) · Dropbox 이름과 설명 · 공식 로고 · [ChatGPT로 연결] → 도우미에게 맡긴다", () => {
   const r = got("dbx6546detail");
-  assert.doesNotMatch(r.seen.missing, /그런 앱이 없어요/, "★ 드롭박스 상세가 «그런 앱이 없어요» 로 떨어졌다");
+  assert.doesNotMatch(r.seen.missing, /그런 앱이 없습니다/, "★ 드롭박스 상세가 «그런 앱이 없어요» 로 떨어졌다");
   assert.equal(r.seen.title, "드롭박스");
-  assert.equal(r.seen.desc, "연결할 AI 계정을 선택하세요. 라이블리에서 자료를 자동으로 수집하지 않아요.", "★ AI 계정 전용 상세가 아니다");
+  assert.equal(r.seen.desc, "연결할 AI 계정을 선택하세요. 라이블리에서 자료를 자동으로 수집하지 않습니다.", "★ AI 계정 전용 상세가 아니다");
   assert.deepEqual(r.seen.heads, ["Claude 커넥터", "ChatGPT 앱"]);
-  assert.deepEqual(r.seen.blurbs, ["Claude 에 드롭박스를 연결해 두면 Claude 가 내 드롭박스 파일을 찾아 읽을 수 있어요.", "ChatGPT 의 Dropbox 앱으로 내 드롭박스 파일을 찾아 읽을 수 있어요."], "★ 드롭박스 설명이 아니다");
-  assert.match(r.seen.text, /Claude 에서 Dropbox 커넥터를 연결하면 여기서 보여요\./);
-  assert.match(r.seen.text, /ChatGPT 에서 Dropbox 앱을 연결하면 여기서 보여요\./);
+  assert.deepEqual(r.seen.blurbs, ["Claude에 드롭박스를 연결해 두면 Claude가 내 드롭박스 파일을 찾아 읽을 수 있습니다.", "ChatGPT의 Dropbox 앱으로 내 드롭박스 파일을 찾아 읽을 수 있습니다."], "★ 드롭박스 설명이 아니다");
+  assert.match(r.seen.text, /Claude에서 Dropbox 커넥터를 연결하면 여기서 보입니다\./);
+  assert.match(r.seen.text, /ChatGPT에서 Dropbox 앱을 연결하면 여기서 보입니다\./);
   assert.doesNotMatch(r.seen.text, /Microsoft|마이크로소프트|셰어포인트|원드라이브/, "★ 드롭박스 상세에 마이크로소프트 말이 섞였다");
   assert.deepEqual({ tools: r.seen.tools, collect: r.seen.collect }, { tools: false, collect: false }, "수집 · 도구 칸이 선다");
   assert.ok(r.seen.links.some((u) => u.startsWith("https://claude.ai/")), "Claude 커넥터 화면 링크가 없다");
@@ -5210,22 +5210,22 @@ t("MS6531e 다시 로그인이 필요한 아웃룩(Claude 길) — 손볼 칸을
 });
 //  (#6539) 구글은 지메일 · 구글 드라이브 · 구글 캘린더 세 줄이다. Claude · ChatGPT 길은 지메일만 잇는다(ai_app gmail) — 도우미에게도 «지메일» 로 말한다.
 const GOOGLE_VIA = "라이블리 liv-connect 스킬로 지메일을 ChatGPT 로 연결해 줘." + HOW;
-t("G1R ★ 구글 캘린더 줄로 연 구글 상세의 [ChatGPT 로 연결] 도 지메일로 잇는다(캘린더엔 AI 계정 길이 없다)", () => {
+t("G1R ★ 구글 캘린더 줄로 연 구글 상세의 [ChatGPT로 연결] 도 지메일로 잇는다(캘린더엔 AI 계정 길이 없다)", () => {
   const r = got("g1row");
   assert.deepEqual([r.cal.state, r.hash], ["ok", "#/connect/google"], "시험 전제 — 캘린더 줄이 «연결됨» 이고 누르면 구글 상세가 열린다");
   assert.deepEqual(r.start, [GOOGLE_VIA], "★ 누른 줄(구글 캘린더)로 ChatGPT 연결을 맡겼다");
 });
-t("G1 ★ 구글 상세의 [ChatGPT 로 연결] → 연결 도우미에게 «구글을 ChatGPT 로 연결해 줘» · 상세가 닫히고 창이 선다 · 차례 칸은 없다", () => {
+t("G1 ★ 구글 상세의 [ChatGPT로 연결] → 연결 도우미에게 «구글을 ChatGPT 로 연결해 줘» · 상세가 닫히고 창이 선다 · 차례 칸은 없다", () => {
   const r = got("g1");
   assert.equal(r.seen.head, "내 ChatGPT 계정에 연결하기", "상세의 «더 보기» 에 ChatGPT 칸이 없다");
   assert.equal(r.seen.name, "ChatGPT 앱");
-  assert.deepEqual(r.seen.btns, ["ChatGPT 로 연결", "ChatGPT 에서 직접 열기 ↗", "다시 확인"]);
-  assert.equal(r.seen.soon, "ChatGPT 로 모으기는 준비 중이에요 — 연결은 지금 해 둘 수 있어요.", "★ 연결해도 수집이 시작되지 않는다는 한 줄이 없다");
+  assert.deepEqual(r.seen.btns, ["ChatGPT로 연결", "ChatGPT에서 직접 열기 ↗", "다시 확인"]);
+  assert.equal(r.seen.soon, "ChatGPT로 자료를 모으는 기능은 준비 중입니다. 연결은 지금 해 둘 수 있습니다.", "★ 연결해도 수집이 시작되지 않는다는 한 줄이 없다");
   assert.ok(r.seen.claudeHead.includes("내 Claude 계정으로 모으기"), "Claude 칸이 사라졌다");
   assert.deepEqual(r.start, [GOOGLE_VIA], "★ 도우미에게 간 말에 ChatGPT 가 없다 — 도우미는 권하는 길(Claude)을 고른다");
   assert.deepEqual({ drawer: r.drawer, sheet: r.sheet, hash: r.hash, steps: r.steps }, { drawer: false, sheet: true, hash: "#/connect", steps: 0 }, "상세가 닫히고 창이 서야 한다 · 차례 칸으로 올리지 않는다");
 });
-t("G6 ★ 차례 칸 없이 맡긴 창([ChatGPT 로 연결])은 화면을 새로 세워도 다시 선다 — 같은 세션의 대화 · 브라우저 · 말을 다시 보내지 않는다 / 닫았거나 세션이 사라졌으면 서지 않는다", () => {
+t("G6 ★ 차례 칸 없이 맡긴 창([ChatGPT로 연결])은 화면을 새로 세워도 다시 선다 — 같은 세션의 대화 · 브라우저 · 말을 다시 보내지 않는다 / 닫았거나 세션이 사라졌으면 서지 않는다", () => {
   const r = got("g6");
   assert.deepEqual(r.first, { sheet: true, term: "box-1", web: true, starts: 1 }, "시험 전제 — 처음에 창 · 대화 · 브라우저가 서야 한다");
   assert.deepEqual({ sheet: r.back.sheet, term: r.back.term, web: r.back.web }, { sheet: true, term: "box-1", web: true },
@@ -5248,13 +5248,13 @@ t("G3 ★ ChatGPT 에만 연결된 구글 — 가져오기 칸은 «연결됨» 
   const r = got("g3");
   assert.ok(r.tileState && !r.tileState.startsWith("ok:"), `★ 모이는 것이 없는데 칸이 연결됨이다 — ${r.tileState}`);
   assert.ok(String(r.tileClaude).startsWith("ok:"), `대조가 무너졌다 — Claude 길이 연결됨인 구글 칸은 연결됨이어야 한다: ${r.tileClaude}`);
-  assert.equal(r.st, "ChatGPT 에 Gmail 앱이 연결돼 있어요.");
-  assert.equal(r.soon, "ChatGPT 로 모으기는 준비 중이에요 — 연결은 돼 있고, 수집은 아직 시작되지 않아요.");
+  assert.equal(r.st, "ChatGPT에 Gmail 앱이 연결돼 있습니다.");
+  assert.equal(r.soon, "ChatGPT로 자료를 모으는 기능은 준비 중입니다. 연결은 돼 있지만 수집은 아직 시작되지 않습니다.");
   assert.deepEqual(r.btns, ["다시 확인"]);
 });
-t("G4 웹(맡길 세션 없음) — 서버가 준 주소의 [ChatGPT 에서 연결 ↗] 이 선다", () => {
+t("G4 웹(맡길 세션 없음) — 서버가 준 주소의 [ChatGPT에서 연결 ↗] 이 선다", () => {
   const r = got("g4");
-  assert.deepEqual(r.btns, ["ChatGPT 에서 연결 ↗", "다시 확인"]);
+  assert.deepEqual(r.btns, ["ChatGPT에서 연결 ↗", "다시 확인"]);
   assert.equal(r.href, "https://chatgpt.com/apps/gmail/connector_x");
 });
 t("G5 ChatGPT 길이 없는 응답(스위치 꺼진 워크스페이스) — 상세에 ChatGPT 칸이 없다 · Claude 칸은 그대로", () => {
@@ -5269,9 +5269,9 @@ t("K1 ★ Claude 로만 이어진 구글의 서랍에 [연결 끊기] 가 서고
   const r = got("k1");
   assert.deepEqual(r.seen, { drawer: true, link: "연결 끊기" }, "★ ai 길로만 이어진 앱의 서랍에 [연결 끊기] 가 없다 — 해제할 길이 없다");
   assert.deepEqual(r.ask, {
-    title: "구글을 Claude 로 모으는 것을 끌까요?",
-    msg: "앞으로 내 Claude 계정으로 구글 자료를 모으지 않아요.",
-    note: "이미 모은 자료는 남아요. Claude 안의 구글 연결은 그대로예요 — 그것까지 끊으려면 Claude 설정에서 해제해 주세요.",
+    title: "구글을 Claude로 모으는 것을 끌까요?",
+    msg: "앞으로 내 Claude 계정으로 구글 자료를 모으지 않습니다.",
+    note: "이미 모은 자료는 남습니다. Claude 안의 구글 연결도 그대로입니다. 그 연결까지 끊으려면 Claude 설정에서 해제해 주세요.",
     btns: ["취소", "끄기"],
   });
   assert.deepEqual(r.stay, { calls: 0, drawer: true, confirm: false, link: true }, "[취소] 인데 보냈거나 서랍이 닫혔다");
@@ -5282,13 +5282,13 @@ t("K2 ★ 확인 → 그 길을 끄는 문으로 보낸다(app · provider · en
   assert.equal(r.disconnects, 0, "지울 로그인 정보가 없는 길인데 해제 문을 불렀다");
   assert.deepEqual({ drawer: r.drawer, hash: r.hash, start: r.start }, { drawer: false, hash: "#/connect", start: 0 }, "상세가 닫혀야 한다 · AI 에게 맡기지 않는다");
   assert.ok(r.tile && !r.tile.startsWith("ok:"), `★ 껐는데 칸이 아직 연결됨이다 — ${r.tile}`);
-  assert.match(r.toast, /껐어요 — 내 Claude 계정으로 구글 자료를 모으지 않아요\. 이미 모은 자료는 남아요\./);
+  assert.match(r.toast, /껐습니다\. 내 Claude 계정으로 구글 자료를 모으지 않습니다\. 이미 모은 자료는 남습니다\./);
 });
 t("K3 ★ 끈 뒤 그 앱 상세 — «더 보기» 가 펴져 «내가 꺼 둔 길이에요» + [다시 켜기] · 누르면 다시 켜지고 칸이 «연결됨» 으로 돌아온다", () => {
   const r = got("k1");
   assert.equal(r.offView.open, true, "★ «더 보기» 가 접혀 있다 — 꺼 둔 사실과 [다시 켜기] 가 숨는다");
-  assert.equal(r.offView.st, "내가 꺼 둔 길이에요. 내 Claude 계정으로 Gmail 자료를 모으지 않아요.");
-  assert.equal(r.offView.bl, "다시 켜면 그때부터 이어서 모아요. 이미 모은 자료는 그대로 있어요.");
+  assert.equal(r.offView.st, "꺼 둔 연결 방법입니다. 내 Claude 계정으로 Gmail 자료를 모으지 않습니다.");
+  assert.equal(r.offView.bl, "다시 켜면 그때부터 계속 모읍니다. 이미 모은 자료는 그대로 있습니다.");
   assert.deepEqual(r.offView.btns, ["다시 켜기"]);
   assert.deepEqual(r.back.calls, [{ app: "google", provider: "claude", enabled: false }, { app: "google", provider: "claude", enabled: true }]);
   assert.ok(String(r.back.tile).startsWith("ok:"), `다시 켰는데 칸이 연결됨이 아니다 — ${r.back.tile}`);
@@ -5296,7 +5296,7 @@ t("K3 ★ 끈 뒤 그 앱 상세 — «더 보기» 가 펴져 «내가 꺼 둔 
 t("K4 ★ 계정 연결(OAuth)과 ai 길이 둘 다 있으면 종전 해제가 먼저다 — 글도 종전 그대로 · ai 길을 끄는 문은 부르지 않는다", () => {
   const r = got("k4");
   assert.equal(r.link, "연결 끊기");
-  assert.deepEqual(r.ask, { title: "Google 연결을 해제할까요?", msg: "AI가 이 앱을 내 계정으로 쓰지 못하게 됩니다.", note: "저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.", btns: ["취소", "연결 해제"] });
+  assert.deepEqual(r.ask, { title: "Google 연결을 해제할까요?", msg: "AI가 이 앱을 내 계정으로 쓰지 못하게 됩니다.", note: "저장해 둔 로그인 정보가 지워집니다. 다시 쓰려면 처음부터 연결해야 합니다.", btns: ["취소", "연결 해제"] });
   assert.deepEqual(r.disconnects, [{ server: "google" }]);
   assert.equal(r.routeCalls, 0, "★ 종전 해제인데 ai 길을 끄는 문을 불렀다");
 });
@@ -5313,19 +5313,19 @@ t("K7 ★ 슬랙 — 내 로그인은 지웠는데 봇 수집이 남은 상태�
   const r = got("k7");
   assert.deepEqual({ drawer: r.drawer, link: r.link }, { drawer: true, link: "연결 끊기" }, "★ 끊을 길이 없다 — 슬랙이 «연결됨» 인 채로 갇힌다");
   assert.equal(r.ask.title, "슬랙 연결을 끊을까요?");
-  assert.ok(r.ask.lines.some((l) => /자료함에 남아요/.test(l)) && r.ask.lines.some((l) => /리브와 나누는 대화는 그대로/.test(l)), JSON.stringify(r.ask));
+  assert.ok(r.ask.lines.some((l) => /자료함에 남습니다/.test(l)) && r.ask.lines.some((l) => /리브와 나누는 대화는 그대로/.test(l)), JSON.stringify(r.ask));
   assert.deepEqual(r.tools, [{ app: "slack", enabled: true }], "★ 꺼 둔 «직접 사용» 이 남는다 — 다시 연결해도 AI 가 슬랙을 못 쓴다");
   assert.deepEqual(r.cuts, [{ scope: "team" }]); assert.equal(r.closed, true); assert.ok(!/연결됨/.test(JSON.stringify(r.tile)), JSON.stringify(r.tile));
 });
 t("K8 ★ 슬랙 — 관리할 수 없는 사람에게는 단추 대신 누가 끊을 수 있는지 말한다", () => {
   const r = got("k8");
-  assert.deepEqual({ link: r.link, note: r.note, cuts: r.cuts }, { link: null, note: "워크스페이스의 슬랙 수집이 켜져 있어요. 워크스페이스 관리자가 끊을 수 있어요.", cuts: [] });
+  assert.deepEqual({ link: r.link, note: r.note, cuts: r.cuts }, { link: null, note: "워크스페이스의 슬랙 수집이 켜져 있습니다. 워크스페이스 관리자가 끊을 수 있습니다.", cuts: [] });
 });
 t("K9 ★ 슬랙 — 다른 구성원이 연결해 두었으면 내 것만 끊고, 팀 수집이 남는다고 확인 창과 결과에서 말한다", () => {
   const r = got("k9");
   assert.ok(/다른 구성원 2명/.test(r.detail ?? "") && !/자료 가져오기도 함께 멈추고/.test(r.detail ?? ""), `★ 상세의 말이 범위와 다르다 — ${r.detail}`);
-  assert.equal(r.ask.title, "내 슬랙 연결을 끊을까요?"); assert.ok(r.ask.lines.some((l) => /다른 구성원 2명/.test(l) && /계속돼요/.test(l)), JSON.stringify(r.ask));
-  assert.deepEqual(r.cuts, [{ scope: "mine" }]); assert.equal(r.disconnects, 0); assert.ok(/계속돼요/.test(JSON.stringify(r.toast)), JSON.stringify(r.toast));
+  assert.equal(r.ask.title, "내 슬랙 연결을 끊을까요?"); assert.ok(r.ask.lines.some((l) => /다른 구성원 2명/.test(l) && /계속됩니다/.test(l)), JSON.stringify(r.ask));
+  assert.deepEqual(r.cuts, [{ scope: "mine" }]); assert.equal(r.disconnects, 0); assert.ok(/계속됩니다/.test(JSON.stringify(r.toast)), JSON.stringify(r.toast));
 });
 t("K10 슬랙 — 이 문이 없는 옛 서버에서는 종전 해제로 간다", () => {
   const r = got("k10");
@@ -5337,8 +5337,8 @@ t("L2 ★ AI 계정 화면 — 로그인된 계정 칸에만 [로그아웃] · �
   assert.deepEqual(r.before, [["Claude", ["다시 로그인", "로그아웃"]], ["ChatGPT", ["로그인"]]], "★ 로그인된 칸에 [로그아웃] 이 없거나, 로그인돼 있지 않은 칸에 섰다");
   assert.deepEqual(r.ask, {
     title: "Claude Code 에서 로그아웃할까요?",
-    msg: "이 계정으로 새 AI 세션을 열 수 없고, 이 로그인으로 하던 자료 가져오기 · 자료 정리가 멈춰요.",
-    note: "내 로그인 정보만 지워요 — 다시 로그인하면 이어져요.",
+    msg: "이 계정으로 새 AI 세션을 열 수 없고, 이 로그인으로 하던 자료 가져오기 · 자료 정리가 멈춥니다.",
+    note: "내 로그인 정보만 지웁니다. 다시 로그인하면 계속 쓸 수 있습니다.",
     btns: ["취소", "로그아웃"],
   });
   assert.deepEqual(r.stay, { logouts: 0, still: true }, "[취소] 인데 로그아웃을 보냈다");
@@ -5657,7 +5657,7 @@ t("PC2 시키기에서 중앙 Claude 로그인으로 이동하면 작은 팝업�
   assert.deepEqual(r.done.banner, { state: "done", head: "✓ 중앙 컴퓨터에 Claude 연결을 마쳤어요", back: false, backPrimary: false });
   assert.deepEqual([r.done.sheet, r.done.panel, r.done.stray, r.done.starts], [false, false, false, ["claude"]]);
   //  마치면 단추를 찾게 하지 않는다 — 창이 알리고 [확인] 이 쓰던 탭(#/p/7)으로 돌려보낸다.
-  assert.deepEqual(r.done.popup, { title: "✓ 중앙 컴퓨터에 Claude 로그인을 마쳤어요", msg: "원래 화면으로 돌아갑니다.", n: 1 });
+  assert.deepEqual(r.done.popup, { title: "✓ 중앙 컴퓨터에 Claude 로그인을 마쳤습니다", msg: "원래 화면으로 돌아갑니다.", n: 1 });
   assert.deepEqual([r.routes, r.sheet], [["#/p/7"], false], "★ [확인] 이 쓰던 탭(#/p/7)으로 데려가지 않는다");
   assert.equal(r.again, null, "★ 같은 로그인에 창이 또 섰다");
 });
@@ -5672,7 +5672,7 @@ t("PC3 이미 중앙에 로그인 → 칸을 펴지 않고 곧바로 «다 됐�
   assert.deepEqual([r.banner, r.end, r.back], [null, "다 됐어요", false]);
   assert.deepEqual(r.starts, [], "이미 된 로그인을 또 시작했다");
   //  (#6324) 이미 돼 있어도 같은 창 — [확인] 이 돌려보내고 흐름 창도 닫힌다.
-  assert.deepEqual(r.popup, { title: "✓ 중앙 컴퓨터에 Claude 로그인을 마쳤어요", msg: "홈 화면으로 돌아갑니다.", n: 1 });
+  assert.deepEqual(r.popup, { title: "✓ 중앙 컴퓨터에 Claude 로그인을 마쳤습니다", msg: "홈 화면으로 돌아갑니다.", n: 1 });
   assert.deepEqual([r.routes, r.sheet, r.after], [["#/"], false, null]);
 });
 t("PC4 이 서버에 없는 AI 로 왔다 → 띠가 그 사실과 할 일을 말한다", () => {
@@ -5693,11 +5693,11 @@ t("PC6 기기 로그인 안내는 현재 카드의 기기를 확인하고 원래
   //  (#6324) 그 PC 에서 마쳤을 때 가져오기가 숨어 있으면 창은 기다린다(지금 보는 탭을 덮지 않는다) — 다시 보이면 선다.
   assert.deepEqual([r.hidden.banner.state, r.hidden.popup], ["done", null], "★ 숨은 가져오기가 지금 보는 화면 위에 창을 띄웠다");
   assert.deepEqual(r.done, { banner: { state: "done", head: "✓ Office에서 Claude 로그인을 마쳤어요", back: false, backPrimary: false },
-    popup: { title: "✓ Office에서 Claude 로그인을 마쳤어요", msg: "홈 화면으로 돌아갑니다.", n: 1 } });
+    popup: { title: "✓ Office에서 Claude 로그인을 마쳤습니다", msg: "홈 화면으로 돌아갑니다.", n: 1 } });
   //  돌아가는 곳은 이 탭을 연 탭(쓰던 글)이다 — 주소로 찾지 않는다.
   assert.deepEqual([r.returns, r.routes, r.after], [1, [], null]);
   assert.deepEqual(r.relogout, { banner: { state: "wait", head: "Office에서 Claude 로그인이 필요해요", back: false, backPrimary: false }, popup: null });
-  assert.equal(r.second && r.second.title, "✓ Office에서 Claude 로그인을 마쳤어요", "★ 같은 탭에서 두 번째로 마친 로그인에 창이 서지 않았다(갇힌다)");
+  assert.equal(r.second && r.second.title, "✓ Office에서 Claude 로그인을 마쳤습니다", "★ 같은 탭에서 두 번째로 마친 로그인에 창이 서지 않았다(갇힌다)");
   assert.equal(r.returns2, 2);
   assert.deepEqual(r.off, { state: "stuck", head: "Office에서 Claude 로그인이 필요해요", back: true, backPrimary: false });
 });
@@ -5706,7 +5706,7 @@ t("PC6 ★ Claude · ChatGPT 가 아닌 AI 는 종전 띠 — 까닭 · 그 줄 
   assert.deepEqual(r.wait.banner, { state: "wait", head: "중앙 컴퓨터에서 Grok을 쓰려고 로그인해요", back: false, backPrimary: false });
   assert.deepEqual([r.wait.card && r.wait.card.panel, r.wait.starts, r.wait.sheet], [true, ["grok"], false]);
   assert.deepEqual(r.done, { banner: { state: "done", head: "✓ 중앙 컴퓨터에 Grok 연결을 마쳤어요", back: false, backPrimary: false }, sheet: false,
-    popup: { title: "✓ 중앙 컴퓨터에 Grok 로그인을 마쳤어요", msg: "원래 화면으로 돌아갑니다.", n: 1 } });
+    popup: { title: "✓ 중앙 컴퓨터에 Grok 로그인을 마쳤습니다", msg: "원래 화면으로 돌아갑니다.", n: 1 } });
   assert.deepEqual([r.routes, r.after], [["#/p/7"], null], "★ Esc 로 닫은 사람이 돌아가지 못했다");
 });
 t("PC5 일반 기기 직접 연결은 작은 인증 칸만 열고 초점 복귀·코드 제출에도 큰 창을 열지 않는다", () => {
@@ -5827,16 +5827,16 @@ t("LG11 ★ 자료 정리 승인과 함께면 로그인이 먼저", () => {
   assert.deepEqual(r.b, { plan: ["login:claude:done", "seat:claude:doing", "app:google:wait"], seat: false, starts: [APPROVE_CLAUDE] }, "로그인 뒤에 승인을 먼저 맡긴다");
   assert.deepEqual(r.c, { plan: ["login:claude:done", "seat:claude:done", "app:google:doing"], starts: [APPROVE_CLAUDE, GOOGLE] }, "승인 확인 뒤 구글로 넘어간다");
 });
-t("LG12 ★ 상세의 «로그인부터» 카드 — 다른 창 없이 로그인 차례 → 그 연결로 이어진다(서버가 needs 를 안 줘도) · 로그인돼 있으면 종전 [ChatGPT 로 연결]", () => {
+t("LG12 ★ 상세의 «로그인부터» 카드 — 다른 창 없이 로그인 차례 → 그 연결로 이어진다(서버가 needs 를 안 줘도) · 로그인돼 있으면 종전 [ChatGPT로 연결]", () => {
   const r = got("lg12");
   for (const k of ["claude", "claudeBlind", "claudeAlt"]) {
-    assert.deepEqual(r[k].btns, ["Claude 로그인하기", "다시 확인"], k + " — 로그인이 없는데 «Claude 에서 연결» 로 보낸다(또는 로그인 뒤 다시 확인할 길이 없다)");
+    assert.deepEqual(r[k].btns, ["Claude 로그인하기", "다시 확인"], k + " — 로그인이 없는데 «Claude에서 연결» 로 보낸다(또는 로그인 뒤 다시 확인할 길이 없다)");
     assert.deepEqual([r[k].at.plan, r[k].at.starts, lpick(r[k].at), r[k].at.page, r[k].at.meModal], [["login:claude:turn", "app:google:claude:wait"], [], LOGIN_PANE, false, false], k);
     assert.deepEqual(r[k].after, [GOOGLE_CLAUDE], k + " 로그인 뒤 선택한 연결로 이어진다");
   }
   assert.deepEqual([r.gpt.btns[0], r.gpt.at.plan, r.gpt.at.panels, r.gpt.at.starts], ["ChatGPT 로그인하기", ["login:codex:turn", "app:google:chatgpt:wait"], ["ai:codex"], []], "ChatGPT");
   assert.deepEqual([r.gpt.after, r.gpt.sheet, r.gpt.term], [[GOOGLE_VIA], true, true], "★ ChatGPT 로그인 뒤 그 연결의 창이 서지 않는다");
-  assert.deepEqual([r.gptOn.at.box, r.gptOn.at.starts, r.gptOn.after], [false, [GOOGLE_VIA], [GOOGLE_VIA]], "로그인돼 있는 사람의 [ChatGPT 로 연결] 이 바뀌었다");
+  assert.deepEqual([r.gptOn.at.box, r.gptOn.at.starts, r.gptOn.after], [false, [GOOGLE_VIA], [GOOGLE_VIA]], "로그인돼 있는 사람의 [ChatGPT로 연결] 이 바뀌었다");
 });
 //  (#6324 2026-12-20 원준 «코덱스랑 클코 로그인 눌렀는데 모달과 팝업이 겹쳐뜨는 경우 지난번에 없애라고 했는데 아직 남아있는 경로가 있잖아»)
 //   AI 카드 · 그 칸의 링크로 연 로그인은 큰 창 없이 팝업 하나 — Claude 만이 아니다(ChatGPT · 처음 설정 · [중앙 컴퓨터에 로그인]).
@@ -5854,7 +5854,7 @@ for (const k of ["ovagain", "ovsoon", "ovflow", "ovapp"]) {
 //   자료 정리 승인은 도우미가 받는다(FL3) — 창에는 차례 머리(.cnh-now)만 서고 로그인 칸이 없다. 겹칠 칸 자체가 없음을 본다(종전 그대로).
 t("OV3 ovdistill — 자료 정리 승인 창은 도우미가 받는다: 창의 차례 머리만 · 로그인 칸 · 떠 있는 칸 · 화살표 · ✕ 없음", () => { assert.deepEqual(got("ovdistill"), { ...IN_SHEET, inSheet: 0, now: true }, JSON.stringify(got("ovdistill"))); });
 //  (#6324) LN — 로그인 뒤 서버가 더 필요하다는 것은 같은 팝업이 잇는다(원준 2026-12-20 «왜 일을 여러번하게하는거야 그것도 사용자 앞에서 미숙해보이게»).
-const NEXT_CENTRAL = "✓ 이 컴퓨터에 로그인했어요라이블리 서버에도 한 번 로그인하면 끝나요. (2/2)", NEXT_SEAT = "✓ 로그인했어요자료 정리용으로 한 번만 더 허용하면 끝나요. (2/2)";
+const NEXT_CENTRAL = "✓ 이 컴퓨터에 로그인했습니다라이블리 서버에도 한 번 로그인하면 끝납니다. (2/2)", NEXT_SEAT = "✓ 로그인했습니다자료 정리용으로 한 번만 더 허용하면 끝납니다. (2/2)";
 t("LN1 ★ 이 PC 의 Claude 로그인 뒤 서버가 필요하면 — 시작할 때 «두 번» 을 알리고 · 같은 팝업에서 서버 로그인(2/2) · 끝나면 더 묻지 않는다(큰 창 0)", () => {
   const r = got("ln1");
   assert.deepEqual(r.a, { sheet: false, chain: null, head: null, ahead: true, held: false, modal: null, pc: 1, starts: [] }, JSON.stringify(r.a));
@@ -5893,7 +5893,7 @@ t("LN7 둘째 걸음을 팝업에 둔 채 닫고 [홈으로] — 따로 창으�
   assert.equal(r.b, "central");
   assert.deepEqual(r.closed, { held: true, shown: null }, JSON.stringify(r));
   assert.deepEqual([r.home.modal, r.home.shown], [null, "central"], "★ 닫아 둔 둘째 걸음을 알리지 않고 끝냈거나 창으로 다시 물었다: " + JSON.stringify(r.home));
-  assert.ok(r.home.toast.includes("로그인이 한 걸음 남았어요"), JSON.stringify(r.home));
+  assert.ok(r.home.toast.includes("로그인 단계가 하나 남았어요"), JSON.stringify(r.home));
   assert.deepEqual([r.home.hash !== "#/", r.home.celeb], [true, false], "첫 [홈으로] 에 끝내 버렸다: " + JSON.stringify(r.home));
   assert.deepEqual(r.home2, { modal: null, celeb: true, hash: "#/" }, "★ 두 번째 [홈으로] 가 끝내지 않았거나 승인 창을 띄웠다: " + JSON.stringify(r.home2));
 });
@@ -5907,7 +5907,7 @@ t("LN7H ★ 남은 걸음을 다른 기기 칸에 두고 [홈으로] — 그 기
   assert.equal(r.b, "central");
   assert.deepEqual([r.afterTab.chain, r.afterTab.held], [null, true], "시험이 헛돈다 — 다른 기기 칸으로 옮기지 못했다: " + JSON.stringify(r.afterTab));
   assert.deepEqual([r.home.modal, r.home.shown, r.home.celeb], [null, "central", false], JSON.stringify(r.home));
-  assert.ok(r.home.toast.includes("로그인이 한 걸음 남았어요"), JSON.stringify(r.home));
+  assert.ok(r.home.toast.includes("로그인 단계가 하나 남았어요"), JSON.stringify(r.home));
 });
 t("LN7C ★ [중앙 컴퓨터에 로그인] 으로 옮겨 버린 PC 칸 — 나중에 PC 줄이 «연결됨» 이 돼도 되살아나 서버 로그인을 또 시작하지 않는다", () => {
   const r = got("ln7c");
@@ -5917,7 +5917,7 @@ t("LN7C ★ [중앙 컴퓨터에 로그인] 으로 옮겨 버린 PC 칸 — 나�
 });
 t("LN8A [홈으로] 를 칸이 둘째 걸음을 묻는 사이에 눌러도 — 남은 것이 없으면 «한 걸음 남았어요» 라고 하지 않고 끝낸다", () => {
   const r = got("ln8a");
-  assert.ok(!r.home.toast.includes("한 걸음 남았어요"), "★ 남은 걸음이 없는데 남았다고 했다: " + JSON.stringify(r.home));
+  assert.ok(!r.home.toast.includes("하나 남았어요"), "★ 남은 걸음이 없는데 남았다고 했다: " + JSON.stringify(r.home));
   assert.deepEqual([r.home.before.chain, r.home.before.poll], [[], "waiting"], "시험이 헛돈다 — 칸이 이미 끝을 봤다: " + JSON.stringify(r.home));
   assert.deepEqual([r.home.modal, r.home.celeb], [null, true], JSON.stringify(r.home));
 });
@@ -5938,7 +5938,7 @@ t("LN8B ★ 이 화면이 먼저 ChatGPT «연결됨» 을 봤고 승인이 남�
   const r = got("ln8b");
   assert.deepEqual([r.before.chain, r.before.poll], [[], "waiting"], "시험이 헛돈다 — 칸이 이미 끝을 봤다: " + JSON.stringify(r));
   assert.deepEqual([r.modal, r.chain, r.celeb], [null, "seat", false], "★ 승인을 큰 창에서 따로 물었다: " + JSON.stringify(r));
-  assert.ok(r.toast.includes("로그인이 한 걸음 남았어요"), JSON.stringify(r));
+  assert.ok(r.toast.includes("로그인 단계가 하나 남았어요"), JSON.stringify(r));
 });
 t("LNH1 ★ 미룬 뒤 고른 것을 바꿔 [시키기] — 다시 미룬다(큰 창 없음) · 같은 것을 한 번 더 누르면 그대로 세운다(막다른 길 없음)", () => {
   const r = got("lnh1");
@@ -5971,9 +5971,9 @@ t("LN8 ★ 목록이 칸보다 먼저 로그인을 봐도 — 칸이 걷히지 �
 });
 t("LN9 ★ 세션 로그인을 빌려 쓰지 않는 워크스페이스 — 이 PC 로그인 → 서버 로그인(2/3) → 승인(3/3) 을 같은 팝업에서 · 시작할 때 «세 번»", () => {
   const r = got("ln9");
-  assert.equal(r.a.ahead, "로그인은 세 번이에요. 이 컴퓨터 로그인을 마치면 라이블리 서버 로그인과 자료 정리용 허용을 이 칸에서 이어서 열어 드려요.", JSON.stringify(r.a));
-  assert.deepEqual([r.b.chain, r.b.head], ["central", "✓ 이 컴퓨터에 로그인했어요라이블리 서버에도 한 번 로그인해 주세요. (2/3)"], JSON.stringify(r.b));
-  assert.deepEqual([r.c.sheet, r.c.chain, r.c.head, r.c.seat], [false, "seat", "✓ 라이블리 서버에 로그인했어요자료 정리용으로 한 번만 더 허용하면 끝나요. (3/3)", ["claude"]], "★ 서버 로그인 뒤 남은 승인을 잇지 않았다: " + JSON.stringify(r.c));
+  assert.equal(r.a.ahead, "로그인을 세 번 해야 합니다. 이 컴퓨터의 로그인을 마치면 라이블리 서버 로그인과 자료 정리용 허용 화면이 차례로 열립니다.", JSON.stringify(r.a));
+  assert.deepEqual([r.b.chain, r.b.head], ["central", "✓ 이 컴퓨터에 로그인했습니다라이블리 서버에도 한 번 로그인해 주세요. (2/3)"], JSON.stringify(r.b));
+  assert.deepEqual([r.c.sheet, r.c.chain, r.c.head, r.c.seat], [false, "seat", "✓ 라이블리 서버에 로그인했습니다자료 정리용으로 한 번만 더 허용하면 끝납니다. (3/3)", ["claude"]], "★ 서버 로그인 뒤 남은 승인을 잇지 않았다: " + JSON.stringify(r.c));
 });
 t("LG13 ★ 처음 설정 — AI 가 없으면 종전대로 예약 · AI 칸이 먼저 → 컴퓨터에 로그인하면 이어서 시작하되 로그인 차례가 앞선다 · 처음 설정은 끝나지 않는다", () => {
   const r = got("lg13");
@@ -6020,7 +6020,7 @@ t("FL5 ★ 곧 끝남 — 로그인돼 있어도 다시 로그인하게 하고, 
   assert.deepEqual([r.again.end, r.again.login], [["다 됐어요", "닫기"], 0], "같은 알림을 다시 눌렀더니 또 로그인을 시킨다");
   assert.deepEqual(r.next, { login: 1, sheet: true }, "다음 만료의 알림까지 걸렀다");
 });
-t("FL6 이미 끝나서 — 날짜와 «모으기가 멈췄어요»", () => assert.deepEqual(got("fl6"), FLOW({ login: true, t: LOGIN_T, s: "Claude 로그인이 12월 12일에 끝나서 자료 모으기가 멈췄어요. 다시 로그인하면 이어서 모아요." })));
+t("FL6 이미 끝나서 — 날짜와 «모으기가 멈췄어요»", () => assert.deepEqual(got("fl6"), FLOW({ login: true, t: LOGIN_T, s: "Claude 로그인이 12월 12일에 만료되어 자료 가져오기가 멈췄어요. 다시 로그인하면 계속 가져와요." })));
 t("FL7 ★ 까닭 없이 ChatGPT 로 — 같은 흐름", () => assert.deepEqual(got("fl7"), FLOW({ name: "ChatGPT 로그인", login: true, t: "ChatGPT에 로그인해 주세요", s: "라이블리에서 ChatGPT를 쓰려면 한 번 로그인해 주세요." })));
 t("FL8 ★ 주소에 지정한 앱은 로그인 뒤 상세를 연다", () => {
   const r = got("fl8");
@@ -6048,7 +6048,7 @@ t("FL20 다른 로그인 요청은 진행 중인 앱을 보존하고 닫은 뒤 
   assert.deepEqual(r.during, { plan: ["app:google:doing"], starts: [GOOGLE] });
   //  (#6324) 돌아갈 곳이 있는 로그인 흐름의 끝 — 칸에는 [닫기] 만, 돌려보내는 것은 «마쳤어요» 창이다.
   assert.deepEqual([r.after.end, r.starts], [["다 됐어요", "닫기"], [GOOGLE]]);
-  assert.deepEqual([r.popup && r.popup.title, r.routes], ["✓ 중앙 컴퓨터에 Claude 로그인을 마쳤어요", ["#/p/7"]]);
+  assert.deepEqual([r.popup && r.popup.title, r.routes], ["✓ 중앙 컴퓨터에 Claude 로그인을 마쳤습니다", ["#/p/7"]]);
 });
 t("FL11 ★ 웹에서도 같은 흐름 — 두 걸음 → 그 앱의 상세 · 상세의 [Claude 로그인하기] 도 이 창", () => {
   const r = got("fl11");
@@ -6085,7 +6085,7 @@ t("FL16 ★ 뒤로 가기로 방금 마친 로그인을 또 시키지 않는다 
   assert.deepEqual([r.back.login, r.back.end], [0, ["다 됐어요", "닫기"]], "★ 뒤로 가기에 멀쩡한 로그인을 또 시켰다");
   assert.deepEqual(r.press2, { login: 1, box: true }, "★ 사람이 [다시 로그인] 을 눌렀는데 시키지 않는다");
 });
-t("FL17 ★ ChatGPT — 아직 모으지 않으니 «모으기» 를 말하지 않는다", () => assert.equal(got("fl17").s, "ChatGPT 로그인이 12월 12일에 끝났어요. 다시 로그인하면 이어서 쓸 수 있어요."));
+t("FL17 ★ ChatGPT — 아직 모으지 않으니 «모으기» 를 말하지 않는다", () => assert.equal(got("fl17").s, "ChatGPT 로그인이 12월 12일에 만료됐어요. 다시 로그인하면 계속 쓸 수 있어요."));
 t("FL13 건너뛰기 — 로그인을 미루면 «다 됐어요» 라 하지 않고 닫힌다 · 승인만 미루면 나중에 해도 된다고 말한다", () => {
   const r = got("fl13");
   assert.deepEqual([r.a.sheet, r.a.toast, r.b.sheet, r.b.toast], [false, "Claude에 로그인하면 이어서 할 수 있어요", false, "Claude 자료 정리는 나중에 허용해도 돼요"]);
@@ -6184,7 +6184,7 @@ t("AP1 ★ 앞 일(RDS)의 물음을 건 도우미에 다른 앱을 맡기면 �
   assert.equal(r.blank, "노션 여는 중이에요", "걷어 낸 빈 브라우저 위에 «노션 여는 중이에요» 가 서지 않는다");
   assert.deepEqual(r.order, ["reset:box-9", "start:box-9"], "★ 맡기기 전에 도우미 브라우저(앞 일의 구글 로그인 화면)를 걷지 않았다");
   assert.deepEqual([r.clears, r.sinceOk], [[true], true], "★ 새 칸을 맡기면서 앞 일의 물음을 내려 달라고 하지 않았다(또는 걷는 기준 시각이 맡긴 뒤다)");
-  assert.deepEqual(r.fresh, { notion: true, rds: false, who: "me", nowT: "노션 — 골라 주세요" }, "★ 새 일(노션)의 물음까지 숨겼거나 앞 일의 물음이 되살아났다");
+  assert.deepEqual(r.fresh, { notion: true, rds: false, who: "me", nowT: "노션: 골라 주세요" }, "★ 새 일(노션)의 물음까지 숨겼거나 앞 일의 물음이 되살아났다");
 });
 t("AP2 ★ 한 차례 안에서 다음 칸으로(앞 칸을 물음이 걸린 채 건너뜀) — 같은 도우미에 맡기기 전에 걷고 앞 칸의 물음이 사라진다", () => {
   const r = got("ap2");
@@ -6205,7 +6205,7 @@ t("TK1 ★ 차례 없는 연결 — 대화 머리에 ✕ · 누르면 진행 화
   assert.deepEqual({ talk: r.closed.talk, term: r.closed.term, now: r.closed.now, help: r.closed.help, who: r.closed.who, nowT: r.closed.nowT, nowS: r.closed.nowS },
     { talk: false, term: false, now: true, help: true, who: "ai", nowT: "지라 연결", nowS: r.want.ai }, "★ ✕ 를 눌러도 진행 화면(지금 할 일)으로 바뀌지 않는다");
   assert.deepEqual({ talk: r.hand.talk, who: r.hand.who, nowT: r.hand.nowT, nowS: r.hand.nowS }, { talk: false, who: "me", nowT: "지라 연결", nowS: r.want.me }, "진행 화면에서 넘김이 내 차례로 보이지 않는다");
-  assert.deepEqual({ talk: r.asked.talk, who: r.asked.who, nowT: r.asked.nowT, ask: r.asked.ask }, { talk: false, who: "me", nowT: "지라 연결 — 골라 주세요", ask: true }, "진행 화면에서 물음이 «골라 주세요» 로 보이지 않는다");
+  assert.deepEqual({ talk: r.asked.talk, who: r.asked.who, nowT: r.asked.nowT, ask: r.asked.ask }, { talk: false, who: "me", nowT: "지라 연결: 골라 주세요", ask: true }, "진행 화면에서 물음이 «골라 주세요» 로 보이지 않는다");
   assert.deepEqual([r.reopened.talk, r.reopened.term, r.reopened.now], [true, true, false], "[AI에게 물어보기] 가 대화를 다시 열지 않는다");
   assert.deepEqual([r.remount.talk, r.remount.x], [true, true], "창을 새로 세웠을 때의 기본(대화가 먼저)이 바뀌었다");
   assert.deepEqual([r.adoptedOpen.talk, r.adoptedOpen.x], [true, true], "★ 이어받은 도우미의 창(신고한 그 창)에 ✕ 가 없다");
@@ -6229,7 +6229,7 @@ t("TK1 ★ 차례 없는 연결 — 대화 머리에 ✕ · 누르면 진행 화
 t("DH1 ★ [못 해요](계정 없음) 뒤 AI 가 한 줄로 끝내면 다음 앱으로 넘어간다 — 클릭업 실측 · 옛 말로는 넘어가지 않는다", () => {
   const r = got("dh1");
   assert.deepEqual([r.turn.plan, r.turn.who, r.turn.starts], [["app:slack:turn", "app:notion:wait"], "me", [SLACK]], "넘김 자리를 못 세웠다");
-  assert.deepEqual([r.asked.nowT, r.asked.who, r.asked.note, r.asked.plan, r.asked.starts], ["슬랙 — 다른 방법을 찾고 있어요", "ai", null, ["app:slack:doing", "app:notion:wait"], [SLACK]],
+  assert.deepEqual([r.asked.nowT, r.asked.who, r.asked.note, r.asked.plan, r.asked.starts], ["슬랙: 다른 방법을 찾고 있어요", "ai", null, ["app:slack:doing", "app:notion:wait"], [SLACK]],
     "★ [못 해요] 뒤에 사람 차례(확인이 필요해요)로 서거나 · 누르기 전의 옛 말을 그대로 보였다");
   assert.match(r.asked.nowS, /계정이 없어요/, "고른 까닭을 말하지 않는다");
   assert.deepEqual([r.stale.plan, r.stale.starts], [["app:slack:doing", "app:notion:wait"], [SLACK]], "★ 누르기 전의 옛 말(턴 끝)로 건너뛰었다");
@@ -6239,7 +6239,7 @@ t("DH1 ★ [못 해요](계정 없음) 뒤 AI 가 한 줄로 끝내면 다음 �
 });
 t("DH2 ★ «다음에 할게요» · 마지막 칸 → «건너뛰는 중» → 차례가 끝난다(멈추지 않는다)", () => {
   const r = got("dh2");
-  assert.deepEqual([r.asked.nowT, r.asked.who, r.asked.cover], ["슬랙 — 건너뛰는 중이에요", "ai", "다음으로 넘어가는 중이에요"], "★ «다음에 할게요» 뒤에 «여는 중» 이라고 하거나 사람 차례로 섰다");
+  assert.deepEqual([r.asked.nowT, r.asked.who, r.asked.cover], ["슬랙: 건너뛰는 중이에요", "ai", "다음으로 넘어가는 중이에요"], "★ «다음에 할게요» 뒤에 «여는 중» 이라고 하거나 사람 차례로 섰다");
   assert.deepEqual([r.end.plan, r.end.starts], [["app:slack:skip"], [SLACK]], "마지막 칸을 건너뛰지 못했다");
   assert.equal(r.end.fin, "가져오기를 마쳤어요", "★ 마지막 칸을 건너뛰었는데 차례의 끝 칸이 서지 않았다(멈춤)");
   assert.equal(r.end.sub, "못 해요 · 다음에 할게요");
@@ -6248,7 +6248,7 @@ t("DH3 ★ 다른 길로 다시 넘기면 사람 차례 · [완료] 뒤 AI 가 �
   const r = got("dh3");
   assert.match(r.asked.nowS, /비밀번호를 몰라요/);
   assert.deepEqual([r.again.plan, r.again.who, r.again.starts], [["app:slack:turn", "app:notion:wait"], "me", [SLACK]], "★ AI 가 다시 넘겼는데 건너뛰었다");
-  assert.deepEqual([r.stopped.plan, r.stopped.nowT, r.stopped.skip, r.stopped.starts], [["app:slack:turn", "app:notion:wait"], "슬랙 — 확인이 필요해요", "건너뛰고 다음으로", [SLACK]],
+  assert.deepEqual([r.stopped.plan, r.stopped.nowT, r.stopped.skip, r.stopped.starts], [["app:slack:turn", "app:notion:wait"], "슬랙: 확인이 필요해요", "건너뛰고 다음으로", [SLACK]],
     "★ [완료] 를 누른 뒤의 멈춤을 [못 해요] 처럼 건너뛰었거나 · 사람이 넘길 단추가 없다");
   assert.deepEqual([r.still.plan, r.still.starts], [["app:slack:turn", "app:notion:wait"], [SLACK]], "★ 지워진 [못 해요] 의 받침이 돌았다");
   assert.deepEqual([r.skipped.plan, r.skipped.starts.length, r.skipped.starts[0]], [["app:slack:skip", "app:notion:doing"], 2, SLACK], "[건너뛰고 다음으로] 가 다음 앱을 맡기지 않았다");
@@ -6278,7 +6278,7 @@ t("DH6 ★ 도우미가 닫혀 [못 해요] 를 전하지 못했다 — 다음�
   assert.deepEqual(r.forgot.sids, [null, "box-1"], "닫힌 세션 id 로 다시 부르지 않았다");
   assert.deepEqual(r.again, { starts: 2, rest: true, go: true }, "★ 다시 부른 도우미가 또 닫혔는데 같은 [못 해요] 로 거듭 불렀거나 · [이어서 하기] 가 없다");
   assert.ok(!/까닭:/.test(r.manual.last) && r.manual.starts.length === 3, "[이어서 하기] 의 말에 [못 해요] 를 다시 실었다: " + r.manual.last);
-  assert.deepEqual([r.manual.plan, r.manual.nowT], [["app:slack:turn", "app:notion:wait"], "슬랙 — 확인이 필요해요"], "★ 사람이 [이어서 하기] 를 눌렀는데 앞 [못 해요] 로 건너뛰었다");
+  assert.deepEqual([r.manual.plan, r.manual.nowT], [["app:slack:turn", "app:notion:wait"], "슬랙: 확인이 필요해요"], "★ 사람이 [이어서 하기] 를 눌렀는데 앞 [못 해요] 로 건너뛰었다");
 });
 //  리뷰(2026-12-17, 격리 리뷰어)가 짚은 자리 — DH7~DH11 · DHQ
 t("DH7 ★ [못 해요] 뒤 구독 오류로 멈춤 → 건너뛰지 않고 «연결이 멈췄어요» 창", () => {
@@ -6292,7 +6292,7 @@ t("DH8 ★ AI 가 새 말을 했어도 세션 목록이 «일하는 중» 이면
 });
 t("DH9 ★ [못 해요] 뒤 AI 가 말로 물었다 → 사람 차례(넘기지 않는다 · 물음이 보인다 · [건너뛰고 다음으로])", () => {
   const r = got("dh9");
-  assert.deepEqual([r.plan, r.starts, r.nowT, r.note, r.skip], [["app:slack:turn", "app:notion:wait"], [SLACK], "슬랙 — 확인이 필요해요", "회사 계정이면 [SSO 로 로그인]을 눌러 볼까요?", "건너뛰고 다음으로"],
+  assert.deepEqual([r.plan, r.starts, r.nowT, r.note, r.skip], [["app:slack:turn", "app:notion:wait"], [SLACK], "슬랙: 확인이 필요해요", "회사 계정이면 [SSO 로 로그인]을 눌러 볼까요?", "건너뛰고 다음으로"],
     "★ AI 가 사람에게 물었는데 묻는 말을 숨기고 건너뛰었다(«확인도 안 하고 끝낸다»)");
 });
 t("DH10 ★ 첫 읽기 전에 누른 [못 해요] — 첫 읽기의 옛 말로 건너뛰지 않는다 · AI 의 새 말로는 넘어간다", () => {

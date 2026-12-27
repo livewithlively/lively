@@ -24,7 +24,7 @@ const DASH_NOTIF_GROUPS = [
   ] },
   { title: '사소한 변경', items: [
     { key: 'chore', label: '운영·잡무 처리', desc: 'chore 유형 작업(빌드·정리 등)', on: false },
-    { key: 'status', label: '상태 변경', desc: '예: 할 일 → 완료', on: false },
+    { key: 'status', label: '상태 변경', desc: '예: 할 일에서 완료로', on: false },
     { key: 'edit', label: '이름·내용 수정', desc: '제목·설명 편집', on: false },
     { key: 'field', label: '기타 필드 변경', desc: '마감·우선순위·시작일 등', on: false },
   ] },

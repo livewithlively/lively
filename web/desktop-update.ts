@@ -110,7 +110,7 @@ function render(host: HTMLElement, variant: Variant): void {
   // 닫기 — 지금 재시작할 수 없는 사람에게 주는 유일한 출구다(#2203). 아이콘만 두므로 이름을 반드시 붙인다.
   const x = el('button', {
     class: 'deskup-x', type: 'button', 'aria-label': '나중에 하기',
-    title: '나중에 하기 — 트레이 메뉴에서 언제든 반영할 수 있습니다.',
+    title: '나중에 하기. 트레이 메뉴에서 언제든 업데이트할 수 있습니다.',
     onclick: () => dismiss(),
   }, '×') as HTMLButtonElement;
   // 작업 중(설치·노드 기동 등)엔 앱이 적용을 거절한다 — 누르고 나서 거절당하는 대신 미리 잠그고 이유를 적는다.
@@ -120,7 +120,7 @@ function render(host: HTMLElement, variant: Variant): void {
     class: 'btn btn-ghost btn-sm deskup-btn', type: 'button', disabled: applying || cur.busy || null,
     onclick: () => void apply(),
   }, applying ? '다시 시작하는 중입니다…' : '다시 시작하여 반영하기') as HTMLButtonElement;
-  const why = cur.busy ? '지금 도는 작업이 끝나면 반영할 수 있습니다.' : '';
+  const why = cur.busy ? '지금 실행 중인 작업이 끝나면 업데이트할 수 있습니다.' : '';
 
   if (variant === 'row') {
     // 사이드바 발치 — 폭이 좁아 두 줄로 쌓는다. 문장은 짧게 하되 어미는 남긴다.
@@ -155,6 +155,6 @@ async function apply(): Promise<void> {
     if (r && r.ok === false) { applying = false; paint(); toast(r.error || '업데이트를 적용하지 못했습니다.', true); }
   } catch (e: any) {
     applying = false; paint();
-    toast('업데이트를 적용하지 못했습니다 — ' + (e && e.message ? e.message : e), true);
+    toast('업데이트를 적용하지 못했습니다. ' + (e && e.message ? e.message : e), true);
   }
 }
