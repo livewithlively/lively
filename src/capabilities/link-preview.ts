@@ -11,8 +11,9 @@ import { HttpError } from "./rest-util.js";
 import { RateWindow } from "../apps/app-chat-send.js";
 import {
   LINK_PREVIEW_HTML_MAX, LINK_PREVIEW_ICON_MAX, LINK_PREVIEW_IMAGE_MAX, LINK_PREVIEW_REDIRECTS, LINK_PREVIEW_TIMEOUT_MS,
-  normalizePreviewUrl, parseLinkMeta,
+  normalizePreviewUrl, parseLinkMeta, siteIconCandidates,
 } from "../apps/link-preview.js";
+import { normalizeHost, SECOND_LEVEL, SHARED_SUFFIXES } from "../apps/app-credential/plan.js";
 import { fetchPublic, PublicFetchError } from "../net/public-fetch.js";
 import { perTenantState } from "../org/tenant-context.js";
 
@@ -140,4 +141,74 @@ const linkPreview: Capability = {
   },
 };
 
-export const linkPreviewCapabilities: Capability[] = [linkPreview];
+// ── 사이트 아이콘(#6567) ─────────────────────────────────────────────────────────────
+//  암호 관리의 목록이 사이트를 그림으로 보인다. 로고를 표로 담아 두면 사이트가 늘 때마다 손이 간다(원준 2026-12-28 «로고를 무한히 계속 추가하려고?
+//   파비콘 쓰는 게 안 나아?»). 바깥의 파비콘 서비스는 쓰지 않는다 — 어떤 사이트의 로그인을 저장했는지 그 회사가 알게 된다. 우리 서버가 그 사이트에 직접 묻는다.
+const SITE_ICON_PER_MINUTE = 120;
+const SITE_ICON_TIMEOUT_MS = 9000;
+const SITE_ICON_TRIES = 3;               // 한 화면에서 받아 보는 후보 수 — 큰 것이 없으면 작은 것
+const SITE_ICON_OK_MS = 24 * 3600_000;   // 화면(브라우저)이 더 오래 기억한다 — 여기는 여러 사람이 같은 사이트를 물을 때를 위한 것
+const SITE_ICON_MISS_MS = 3600_000;
+const SITE_ICON_CACHE_MAX = 200;
+const iconRate = perTenantState(() => new RateWindow(SITE_ICON_PER_MINUTE));
+const iconCaches = perTenantState(() => new Map<string, { at: number; icon: string | null }>());
+
+/** 아이콘을 찾아볼 호스트 — 로그인 주소에 없으면 그 위 도메인(nid.naver.com → naver.com). 공용 접미사 · 국가 도메인까지는 올라가지 않는다. */
+export function siteIconHosts(host: string): string[] {
+  const out: string[] = [];
+  for (let h = host.replace(/^\./, ""); h.split(".").length >= 2; h = h.slice(h.indexOf(".") + 1)) {
+    if (SECOND_LEVEL.test(h) || SHARED_SUFFIXES.has(h)) break;
+    out.push(h);
+  }
+  return out.slice(0, 3);
+}
+
+async function iconOfPage(host: string, signal: AbortSignal): Promise<string | null> {
+  const base = `https://${host}/`;
+  let urls: string[];
+  try {
+    const { res, url } = await fetchSafe(base, "text/html,application/xhtml+xml", signal);
+    const html = res.ok && /html|xml/.test(res.headers.get("content-type") || "") ? (await readCapped(res, LINK_PREVIEW_HTML_MAX)).toString("utf8") : "";
+    if (!html) await res.body?.cancel().catch(() => {});
+    urls = siteIconCandidates(html, url);
+  } catch { urls = [new URL("/favicon.ico", base).toString()]; }
+  //  맨 끝(/favicon.ico)은 늘 해 본다 — 앞의 후보가 막힌 사이트가 있다.
+  for (const u of [...new Set([...urls.slice(0, SITE_ICON_TRIES), ...urls.slice(-1)])]) {
+    const got = await fetchDataUrl(u, LINK_PREVIEW_ICON_MAX, signal);
+    if (got) return got;
+  }
+  return null;
+}
+
+export async function siteIcon(rawHost: unknown, now = Date.now()): Promise<{ host: string; icon: string | null }> {
+  const host = normalizeHost(rawHost).replace(/^\./, "");
+  const iconCache = iconCaches();
+  const hit = iconCache.get(host);
+  if (hit && now - hit.at < (hit.icon ? SITE_ICON_OK_MS : SITE_ICON_MISS_MS)) return { host, icon: hit.icon };
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), SITE_ICON_TIMEOUT_MS);
+  let icon: string | null = null;
+  try { for (const h of siteIconHosts(host)) { icon = await iconOfPage(h, ctl.signal); if (icon || ctl.signal.aborted) break; } }
+  finally { clearTimeout(timer); }
+  if (iconCache.size >= SITE_ICON_CACHE_MAX) { const first = iconCache.keys().next().value; if (first !== undefined) iconCache.delete(first); }
+  iconCache.set(host, { at: now, icon });
+  return { host, icon };
+}
+
+const iconInput = { host: z.string().min(1).max(260).describe("사이트의 호스트 이름(예 nid.naver.com)") };
+const siteIconCap: Capability = {
+  name: "site_icon",
+  title: "사이트 아이콘",
+  description: "사이트가 스스로 내놓는 아이콘을 서버가 대신 받아 data URL 로 준다. 없거나 못 받으면 icon: null. 사설망 · 로컬 주소로는 나가지 않는다. 화면 전용.",
+  scope: null,
+  mutates: false,
+  input: iconInput,
+  expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/site-icon"], parse: (req) => ({ host: typeof req.query.host === "string" ? req.query.host : "" }) }] },
+  handler: async (args: z.infer<z.ZodObject<typeof iconInput>>, user: LivelyUser) => {
+    if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+    if (!iconRate().take(user.userId, Date.now())) throw new HttpError(429, `사이트 아이콘을 너무 자주 청하고 있습니다(분당 ${SITE_ICON_PER_MINUTE}개)`);
+    return siteIcon(args.host);
+  },
+};
+
+export const linkPreviewCapabilities: Capability[] = [linkPreview, siteIconCap];

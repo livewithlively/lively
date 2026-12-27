@@ -70,13 +70,13 @@ const isForbiddenAppHeader = (lower: string): boolean => isForbiddenHeader(lower
  *  전부가 아니다(Public Suffix List 는 수천 줄) — 자주 쓰이는 것만. 그 아래 칸(.s3.amazonaws.com)도 앞 점으로는 받지 않는다(정확한 호스트는 된다).
  *  두 칸짜리 국가 도메인(co.kr · go.kr …)은 아래 규칙이 따로 잡는다.
  */
-const SHARED_SUFFIXES: ReadonlySet<string> = new Set([
+export const SHARED_SUFFIXES: ReadonlySet<string> = new Set([
   "github.io", "gitlab.io", "herokuapp.com", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "appspot.com", "web.app", "firebaseapp.com",
   "cloudfront.net", "amazonaws.com", "azurewebsites.net", "blob.core.windows.net", "onrender.com", "fly.dev", "glitch.me", "repl.co", "ngrok.io",
   "ngrok-free.app", "trycloudflare.com", "blogspot.com", "wordpress.com", "ondigitalocean.app", "railway.app", "deno.dev", "supabase.co",
 ]);
 /** 두 칸 국가 도메인의 둘째 칸(co.kr · or.jp · com.au …) — ".co.kr" 처럼 앞 점 칸으로 쓰면 그 나라의 아무 회사나다. */
-const SECOND_LEVEL = /^(co|or|go|ne|re|pe|ac|ed|gov|mil|com|net|org|edu)\.[a-z]{2}$/;
+export const SECOND_LEVEL = /^(co|or|go|ne|re|pe|ac|ed|gov|mil|com|net|org|edu)\.[a-z]{2}$/;
 
 const bad = (msg: string): HttpError => new HttpError(400, msg);
 const strOf = (v: unknown): string => (typeof v === "string" ? v.trim() : "");

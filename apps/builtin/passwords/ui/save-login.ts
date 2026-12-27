@@ -30,7 +30,7 @@ export const saveLogin: UiFunctions['saveLogin'] = async ({ id, member, title, m
     catch (e) {
       const why = errMsg(e);
       toast(`이 컴퓨터에 저장했지만 [암호 관리] 목록에는 올리지 못했습니다. ${why}`, true);
-      return { outcome: 'failed', reason: `사람이 이 컴퓨터에 저장했지만, 이 컴퓨터를 [암호 관리]에 연결하지 못해 목록에 올리지 못했습니다 — ${why} 사람에게 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해 달라고 하세요(연결하면 저장해 둔 로그인이 목록에 오릅니다). 그 전에는 browser_handoff.` };
+      return { outcome: 'failed', reason: `사람이 이 컴퓨터에 저장했지만, 이 컴퓨터를 [암호 관리]에 연결하지 못해 목록에 올리지 못했습니다. ${why} 사람에게 [암호 관리]의 [연결된 컴퓨터]에서 이 컴퓨터를 연결해 달라고 하세요(연결하면 저장해 둔 로그인이 목록에 오릅니다). 그 전에는 browser_handoff.` };
     }
   }
   try { await registerLocalMeta(r.meta, r.sig); } catch { /* 서버 도구가 다시 올린다 · 암호 관리 화면을 열면 다시 올린다 */ }
