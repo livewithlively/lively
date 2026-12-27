@@ -28,7 +28,7 @@ import { SESSION_ID_RE } from "../org/auth/agent-identity.js"; // #852 세션 id
 import { takeNativeSeat } from "./local-seats.js";   // #6705 — 옮겨 온 세션이 쓰는 자리 예약
 import { wrapAsMember, memberExecConfigured, SCOPE_WITHOUT_CAPS, type CgroupLimit } from "./terminal-isolation.js";
 import { sessionMaxFileEnvArgs } from "./session-file-limit.js";
-import { tmuxInSessionContainer, sessionEnsureArgv, sessionPaneArgv, ensureSessionContainerViaRelay } from "./session-tmux.js";   // #2545 — 새 세션은 자기 세션 컨테이너 안 tmux(3단계)
+import { tmuxInSessionContainer, sessionEnsureArgv, sessionPaneArgv, ensureSessionContainerViaRelay, seatFailure } from "./session-tmux.js";   // #2545 — 새 세션은 자기 세션 컨테이너 안 tmux(3단계)
 import { launchWithSecrets } from "./session-secret-launch.js";   // #6811
 import { collectPaneArgv, isCollectRunDir } from "./collect-run-pane.js";   // #4213 T11 — 수집 실행 세션(판 = 러너 하나 · 작은 크기)
 import { onNode } from "../exec-topology.js";   // #2599 T2 — 「노드 프로세스인가」의 단일 출처
@@ -1024,7 +1024,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       } catch (e) {
         await dropOwnRow();
         await dropCarried();
-        throw new HttpError(503, `세션 컨테이너를 확보하지 못해 세션 생성을 취소했습니다: ${(e as Error)?.message ?? e}`);
+        throw seatFailure(e, onNode());
       }
     }
     //  ③ 멤버 홈 준비 — **컨테이너가 선 뒤**다(#3668 T2, prepareMemberHome 머리말). 새 경로면 그 세션의 컨테이너 안에서,

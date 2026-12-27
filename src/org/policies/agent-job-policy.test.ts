@@ -5,8 +5,8 @@
 //   그리고 관리자가 어긋난 조합을 적었을 때 **조용히 접어 저장하면** 나중에 동시 상한을 올려도 그 값이 되살아나지 않는다(Q7).
 import assert from "node:assert/strict";
 import {
-  DEFAULT_AGENT_JOB_POLICY as D, AGENT_JOB_POLICY_RANGE as R, agentJobPolicyPatchError, agentJobPolicySource, normalizeAgentJobPolicy,
-  resolveAgentJobPolicy,
+  DEFAULT_AGENT_JOB_POLICY as D, AGENT_JOB_POLICY_RANGE as R, AGENT_JOB_SEAT_KEYS, AgentJobPolicyInputError, agentJobPolicyPatchError, agentJobPolicySource, nextAgentJobPolicyRow,
+  normalizeAgentJobPolicy, resolveAgentJobPolicy,
 } from "./agent-job-policy.js";
 import { DEFAULT_AI_RUN_POLICY } from "./ai-run-policy.js";
 
@@ -135,6 +135,27 @@ t("Q10 공용 시트 상한(#5081) — 기본 5(워크스페이스 동시와 같
   assert.equal(resolveAgentJobPolicy({ max_running: 1, max_running_per_member: 1 }).max_running_per_service_seat, 1, "읽을 때 동시 1 로 접는다");
   assert.match(agentJobPolicyPatchError({ max_running: 1, max_running_per_member: 1, max_running_per_service_seat: 2 }) ?? "", /max_running_per_service_seat\(2\)/, "적었으면 견준다");
   withEnv({ LIVELY_AGENT_JOB_MAX_RUNNING_PER_SERVICE_SEAT: "6", LIVELY_AGENT_JOB_MAX_RUNNING: "8" }, () => assert.equal(resolveAgentJobPolicy({}).max_running_per_service_seat, 6, "env 시드"));
+}));
+
+// ── 고치기(#6830) — 저장된 값 + 입력 → 저장할 값 ──
+const SEATS = { max_running: 8, max_running_per_member: 3, max_running_per_service_seat: 8 };
+t("Q12 준 칸만 바뀐다 · null 은 그 칸만 비운다 · 빈 입력은 아무것도 바꾸지 않는다 · 저장된 잡값은 옮기지 않는다", () => withEnv({}, () => {
+  assert.deepEqual(nextAgentJobPolicyRow({ max_queued: 7 }, { max_running: 9 }, false), { max_running: 9, max_queued: 7 });
+  assert.deepEqual(nextAgentJobPolicyRow({ ...SEATS, keep_days: 30 }, { max_running_per_member: null }, false), { max_running: 8, max_running_per_service_seat: 8, keep_days: 30 });
+  assert.deepEqual(nextAgentJobPolicyRow(SEATS, {}, false), SEATS); assert.deepEqual(nextAgentJobPolicyRow(SEATS, {}, true), SEATS);
+  assert.deepEqual(nextAgentJobPolicyRow({ max_queued: "7", zzz: 1 }, { keep_days: 0 }, false), { keep_days: 0 });
+}));
+t("Q13 ★ 되돌리기 — 스스로 정하는 곳은 모두 비우고, 라이블리가 정하는 곳은 동시 실행 수를 남긴다", () => withEnv({}, () => {
+  assert.deepEqual(nextAgentJobPolicyRow({ ...SEATS, keep_days: 30 }, { reset: true }, false), {});
+  assert.deepEqual(nextAgentJobPolicyRow({ ...SEATS, keep_days: 30 }, { reset: true, max_running: 20 }, true), SEATS, "함께 보낸 값은 보지 않는다");
+  assert.deepEqual([...AGENT_JOB_SEAT_KEYS].sort(), Object.keys(SEATS).sort(), "동시에 몇 개까지 도나를 정하는 칸은 이 셋이다");
+}));
+t("Q14 틀린 입력은 거절한다 — 범위 밖 · 소수 · 글자 · 비우고 나서 어긋난 관계. 경계는 받는다", () => withEnv({}, () => {
+  for (const v of [0, 21, 2.5, "5", "", NaN, true, {}]) assert.throws(() => nextAgentJobPolicyRow({}, { max_running: v }, false), AgentJobPolicyInputError, JSON.stringify(v));
+  assert.throws(() => nextAgentJobPolicyRow(SEATS, { max_running: null }, false), /max_running_per_member|max_running_per_service_seat/, "전체를 비우면 기본 5 인데 공용 시트 8 이 남는다");
+  assert.throws(() => nextAgentJobPolicyRow({}, { max_running: 1 }, false), AgentJobPolicyInputError, "계정당 기본 2 > 1");
+  assert.deepEqual(nextAgentJobPolicyRow({}, { max_running: 1, max_running_per_member: 1 }, false), { max_running: 1, max_running_per_member: 1 });
+  assert.deepEqual(nextAgentJobPolicyRow({}, { max_running: 20 }, false), { max_running: 20 });
 }));
 
 console.log(`# ${pass} pass`);

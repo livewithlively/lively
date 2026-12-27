@@ -20,6 +20,9 @@ assert.equal(iso(quotaHoldUntil("You've hit your weekly limit · resets Oct 30, 
 assert.equal(iso(quotaHoldUntil("You've hit your weekly limit · resets Oct 24, 6am (Asia/Seoul)", at("2026-10-22T09:35:00Z"))), "2026-10-23T21:00:00.000Z");
 //  5 분 · 세션 한도.
 assert.equal(iso(quotaHoldUntil("You've hit your session limit · resets 3:30pm (Asia/Seoul)", at("2026-10-30T01:00:00Z"))), "2026-10-30T06:30:00.000Z");
+//    org_task 31381 — 날짜와 시각 사이를 쉼표가 아니라 «at» 으로 잇는 글. 못 읽으면 이틀 뒤 풀리는 계정을 한 시간마다 다시 시험한다.
+assert.equal(iso(quotaHoldUntil("You've hit your weekly limit · resets Dec 26 at 6am (Asia/Seoul)", at("2026-12-24T06:00:00Z"))), "2026-12-25T21:00:00.000Z");
+assert.equal(iso(quotaHoldUntil("You've hit your weekly limit · resets Dec 26 at 6:30pm (UTC)", at("2026-12-24T06:00:00Z"))), "2026-12-26T18:30:00.000Z");
 //  6 12am = 자정, 12pm = 정오.
 assert.equal(iso(quotaHoldUntil("You've hit your limit · resets 12am (UTC)", at("2026-10-30T10:00:00Z"))), "2026-10-31T00:00:00.000Z");
 assert.equal(iso(quotaHoldUntil("You've hit your limit · resets 12pm (UTC)", at("2026-10-30T10:00:00Z"))), "2026-10-30T12:00:00.000Z");
@@ -70,5 +73,25 @@ assert.equal(activeQuotaHold({ status: "failed", text: "exit 1 (exit-code)", fin
 //  14 종결 시각이 없거나 깨졌다.
 assert.equal(activeQuotaHold({ ...limited, finishedAt: null }, at("2026-10-30T01:00:00Z")), null);
 assert.equal(activeQuotaHold({ ...limited, finishedAt: "not-a-date" }, at("2026-10-30T01:00:00Z")), null);
+
+// ── 15~19 Codex(ChatGPT) 문구 — 글에 시간대가 없다. 그 컴퓨터의 시간대를 아는 자리만 시각을 믿는다(#6830) ──
+const c0 = at("2026-12-24T05:29:57Z");
+//  15 org_task 31312 — 중앙 샌드박스(세계표준시). 못 읽으면 한 시간마다, 문구를 놓치면 5분마다 다시 죽는다(12-24 하루 87번).
+assert.equal(iso(quotaHoldUntil(CODEX, c0, "UTC")), "2026-12-27T05:26:00.000Z");
+//  16 org_task 31296 — 같은 때를 맥미니(서울)가 적은 글. 따옴표 모양도 다르다.
+assert.equal(iso(quotaHoldUntil("You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 27th, 2026 2:26 PM.", c0, "Asia/Seoul")), "2026-12-27T05:26:00.000Z");
+//  17 시간대를 모르면 시각을 믿지 않는다 — 서울의 2:26 PM 을 세계표준시로 읽으면 아홉 시간을 더 쉰다.
+assert.equal(quotaHoldUntil(CODEX, c0), c0 + FALLBACK_HOLD_MS, "시간대를 모르는데 시각을 믿었다");
+assert.equal(quotaHoldUntil(CODEX, c0, null), c0 + FALLBACK_HOLD_MS);
+//  18 날짜 없이 시각만 — 그날, 지났으면 다음 날.
+assert.equal(iso(quotaHoldUntil("You've hit your usage limit. Try again at 7:05 AM.", c0, "UTC")), "2026-12-24T07:05:00.000Z");
+assert.equal(iso(quotaHoldUntil("You've hit your usage limit. Try again at 1:00 AM.", c0, "UTC")), "2026-12-25T01:00:00.000Z");
+//  19 깨진 값 · 너무 먼 날 · 지난 날은 바닥만 쉰다.
+for (const x of ["Foo 27th, 2026 5:26 AM", "Dec 27th, 2026 13:26 AM", "Dec 27th, 2026 5:76 AM", "Mar 30th, 2027 5:26 AM", "Dec 20th, 2026 5:26 AM"]) {
+  assert.equal(quotaHoldUntil(`You've hit your usage limit. try again at ${x}.`, c0, "UTC"), c0 + FALLBACK_HOLD_MS, x);
+}
+//  쉴지 볼 때도 같은 시간대로 읽는다.
+assert.equal(activeQuotaHold({ status: "failed", text: CODEX, finishedAt: "2026-12-24T05:29:57Z", tz: "UTC" }, c0 + 2 * FALLBACK_HOLD_MS), at("2026-12-27T05:26:00Z"));
+assert.equal(activeQuotaHold({ status: "failed", text: CODEX, finishedAt: "2026-12-24T05:29:57Z" }, c0 + 2 * FALLBACK_HOLD_MS), null);
 
 console.log("quota-hold.test ok");

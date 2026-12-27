@@ -371,7 +371,7 @@ function aiPane(data: any, liv: any, edits: Draft<any>[], goTo: (hash: string) =
   return pane('AI 개인화', '내 AI 세션에만 적용되고 팀원에게는 공유되지 않습니다. 저장한 뒤 새로 여는 세션부터 적용됩니다.', host);
 }
 
-// ── ③ AI 계정 — 내 세션과 자동 실행 업무가 누구 계정으로 도나. 본체는 ai-account-pane.ts(#6657). ──
+// ── ③ AI 계정 — 내 계정과 워크스페이스 계정. 본체는 ai-account-pane.ts(#6657). ──
 function aiAccountPane(first?: AiAccountTab): { node: HTMLElement; init: () => void } {
   const host = el('div');
   const more = el('div');   // 자주 쓰지 않는 것 — 로그인 정보 직접 넣기 · 중앙 컴퓨터 로그인 빌려 쓰기 · Claude 에 연결한 앱(#6702 — 종전 [고급 설정])

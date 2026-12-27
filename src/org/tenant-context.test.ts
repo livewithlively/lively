@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import test, { afterEach } from "node:test";
-import { currentTenant, ownsTenant, requireTenant, resolveTenantFromHeaders, shardTenants, withTenant } from "./tenant-context.js";
+import { createHmac } from "node:crypto";
+import { calledByOperator, currentTenant, OPERATOR_HEADER, operatorProof, ownsTenant, requireTenant, resolveTenantFromHeaders, shardTenants, withTenant } from "./tenant-context.js";
 
 afterEach(() => { delete process.env.LIVELY_GATEWAY_SHARD_TENANTS; });
 
@@ -153,4 +154,20 @@ test("헤더가 배열로 와도(중복 전송) 첫 값을 쓴다", () => {
     "x-lvly-tenant-auth": [SECRET, "junk"], "x-lvly-tenant": ["acme"], "x-lvly-tenant-id": ["uuid-1"],
   }, envWith());
   assert.equal(r.ok, true);
+});
+
+// ── 계정 서버의 증명(#6830) — 이것이 틀리면 고객이 라이블리만 정하는 값(동시 실행 수)을 바꾼다. ──
+test("★ 계정 서버가 불렀다는 증명 — 그 워크스페이스의 것이어야 하고, 비밀이나 테넌트 헤더의 값으로는 통과하지 못한다", () => {
+  const ok = operatorProof(SECRET, "uuid-1"), by = (v: string | string[] | undefined, id: string | null = "uuid-1", env = envWith()): boolean => calledByOperator({ [OPERATOR_HEADER]: v }, id, env);
+  assert.equal(by(ok), true);
+  for (const [v, id] of [[undefined, "uuid-1"], ["", "uuid-1"], [SECRET, "uuid-1"], ["admin", "uuid-1"], [`${ok}x`, "uuid-1"], [ok, "uuid-2"], [ok, null], [ok, ""], [operatorProof("다른 비밀", "uuid-1"), "uuid-1"]] as const) assert.equal(by(v, id), false, `${v} ${id}`);
+  assert.equal(by([ok, ok]), false, "두 번 실어 보낸 것은 보지 않는다");
+  //  라우터는 인터넷에서 온 고객의 요청에도 테넌트 헤더를 붙인다 — 그것만으로는 계정 서버가 아니다.
+  assert.equal(calledByOperator(H({ "x-lvly-tenant-auth": SECRET, "x-lvly-tenant": "acme", "x-lvly-tenant-id": "uuid-1" }), "uuid-1", envWith()), false);
+  assert.equal(calledByOperator({ [OPERATOR_HEADER]: operatorProof("", "uuid-1") }, "uuid-1", {}), false, "비밀이 없는 자가호스팅에서는 누구도 계정 서버가 아니다");
+});
+test("★ 증명의 식은 계정 서버(lvly-cloud control/src/gwclient.ts)와 같다 — 한쪽만 바꾸면 운영이 보낸 값이 모두 거절된다", () => {
+  const key = createHmac("sha256", "s3cret").update("lvly-operator/v1").digest();
+  assert.equal(operatorProof("s3cret", "t-1"), createHmac("sha256", key).update("t-1").digest("base64url"));
+  assert.equal(operatorProof("s3cret", "t-1"), "vw9bnRX15HayuLxd2glS3AeCIBuTaEOnlzZPOxhj0hE");
 });

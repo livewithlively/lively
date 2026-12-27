@@ -109,8 +109,8 @@ export interface TransferHost {
   returned?(m:Transfer):Promise<boolean>;
   // 새 자리가 떠 있는 것을 확인했다. running으로 확정하기 전에 세션 행과 기록의 자리를 옮긴다. 던지면 확정하지 않고 다시 한다.
   settle?(m:Transfer):Promise<void>;
-  // 실행권을 거두기 전에 멈췄다. 재려고 세워 둔 원본을 다시 잇는다.
-  unseal?(m:Transfer):Promise<void>;
+  // 실행권을 거두기 전에 멈췄다. 재려고 세워 둔 원본을 다시 잇는다. open이면 곧 다시 해 볼 이동이어도 입력을 푼다.
+  unseal?(m:Transfer,open?:boolean):Promise<void>;
   /** 떠나지 못하고 접었다. 그만두라고 한 사람이 없으니 왜 그대로인지 알린다. unseal보다 먼저 부른다. */
   folded?(m:Transfer):Promise<void>;
   // 새 자리는 running으로 확정됐다는 답을 들어야 일을 시작하나. 그러면 확정하지 못한 자리를 버리고 다른 자리로 돌려도 안전하다.
@@ -257,8 +257,8 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
         if (latest==="unknown") return thaw("waiting");
         if (latest==="cancelled" || !await permitted(m)) return abort(latest!=="cancelled");
         if (!await change("fenced",checkpoint)) {
-          // 다른 작업자가 이미 거뒀으면 멈춘 채로 둔다. 그대로 예약 상태일 때만 원본을 잇는다.
-          return (await journal.load(m.id))?.stage==="reserved" ? thaw("conflict") : "conflict";
+          // 다른 작업자가 이미 거뒀으면 멈춘 채로 둔다. 그대로 예약 상태이거나 재는 사이 그만뒀으면 원본을 잇는다.
+          return ["reserved","aborted"].includes((await journal.load(m.id))?.stage ?? "") ? thaw("conflict") : "conflict";
         }
         continue;
       }

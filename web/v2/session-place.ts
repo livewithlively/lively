@@ -12,14 +12,16 @@ import type { NodePickRow } from './node-pick.js';
 
 export type PlaceRef = { kind: 'central' } | { kind: 'node'; id: string };
 export interface PlaceChoice { place: PlaceRef; name: string; here: boolean; fit: boolean; why: string | null; cpus: number; memMb: number; asleep?: boolean }
-export interface PlaceMove { id: string; stage: string; to: PlaceRef; toName: string; lost: boolean; held: { code: string; detail?: unknown } | null; beside?: boolean }
+/** up — 이어받는 중이지만(lost) 떠난 컴퓨터는 붙어 있다: 컴퓨터가 끊긴 것이 아니라 거기서 세션이 멈췄다(#6909).
+ *  sealed — 아직 떠나기 전이지만 지금 컴퓨터의 입력은 막혔다. 이제 보낸 말은 바꾼 뒤에 답한다. */
+export interface PlaceMove { id: string; stage: string; to: PlaceRef; toName: string; lost: boolean; up?: boolean; held: { code: string; detail?: unknown } | null; beside?: boolean; sealed?: boolean }
 export interface SessionPlace {
   place: PlaceRef; name: string;
   /** 이 판의 번호 — 다른 자리에서(또는 같은 자리에서 새로) 뜨면 바뀐다. */
   attempt: string;
   choices: PlaceChoice[];
   move: PlaceMove | null;
-  last: { from: PlaceRef; fromName: string; lost: boolean } | null;
+  last: { from: PlaceRef; fromName: string; lost: boolean; up?: boolean } | null;
   /** unsaved — 끝난 턴이 거듭 중앙에 저장되지 못했다. 그 까닭(없으면 저장되고 있다). */
   guard: { automatic: boolean; overdue: boolean; waiting: string | null; unsaved?: PlaceMove['held'] } | null;
   /** 마지막으로 고른 컴퓨터나 사양(respec)이 떠나지 못하고 접혔다. */
@@ -65,7 +67,7 @@ export function placeNote(v: SessionPlace, pick: string | null): string {
   const stuck = unsavedWhy(v);
   if (stuck && !v.guard?.overdue) return `${stuck} 최근에 한 일은 중앙 컴퓨터에 저장되지 않아서, 지금 컴퓨터가 끊기면 이어갈 수 없어요.`;
   if (v.guard?.overdue && pick === '') return '중앙 컴퓨터에 마지막으로 저장된 곳부터 이어가요. 그 뒤에 한 일은 들어 있지 않아요.';
-  return '대화와 프로젝트 폴더의 파일이 함께 가요. 다른 폴더의 파일은 지금 컴퓨터에 남아요. AI가 답하는 중이면 끝난 뒤에 바꿔요.';
+  return '대화와 프로젝트 폴더의 파일이 함께 가요. 두 컴퓨터에서 다르게 고친 파일은 덮어쓰지 않고 새 폴더에 따로 담아요. 다른 폴더의 파일은 지금 컴퓨터에 남아요. AI가 답하는 중이면 끝난 뒤에 바꿔요.';
 }
 
 // ── 머리줄 아래 한 줄 ─────────────────────────────────────────────────────────
@@ -114,13 +116,16 @@ function unsavedWhy(v: SessionPlace): string {
   return why.replace(/^그 컴퓨터/, '지금 컴퓨터');   // 고르는 창에서 «그 컴퓨터» 는 받을 컴퓨터로 읽힌다
 }
 
+/** AI가 켜 둔 작업 — 이름을 아는 것은 적는다. */
+const jobsText = (detail: unknown): string => { const jobs = jobsOf(detail); return `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이`; };
+
 /** 아직 떠나기 전 — 지금 컴퓨터에서 턴이 끝나고 저장되기를 기다린다. */
 function waitingText(m: PlaceMove, from: string, to: string): string {
-  const jobs = jobsOf(m.held?.detail);
   switch (m.held?.code) {
     case undefined: case 'changed': return `AI가 답을 마치면 ${to}에서 이어가요.`;
     case 'not-settled': return ((m.held?.detail as { code?: unknown } | null | undefined)?.code === 'effects' ? '끝났는지 확인하지 못한 작업이 있어요. AI가 답을 한 번 마치면' : 'AI가 답을 마치면') + ` ${to}에서 이어가요.`;
-    case 'jobs': return `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이 끝나면 ${to}에서 이어가요.`;
+    case 'jobs': return `${jobsText(m.held.detail)} 끝나면 ${to}에서 이어가요.`;
+    case 'booked': return `AI가 예약해 둔 일이 있어요. 그 일을 마치거나 예약을 없애면 ${to}에서 이어가요.`;
     case 'unreachable': return `지금은 ${from}에서 응답이 없어요.`;
     case 'too-long': return '대화가 너무 길어 컴퓨터를 바꿀 수 없어요.';
     case 'not-kept': return '기록을 남기지 않는 세션이라 컴퓨터를 바꿀 수 없어요.';
@@ -149,7 +154,7 @@ export function runPlaceLine(v: SessionPlace): { text: string; act: PlaceLine['a
   const from = nameOf(v.place, v.name), m = v.move;
   if (m) {
     const to = nameOf(m.to, m.toName);
-    if (m.lost) return { text: `${from} 연결이 끊겼어요. ${openingText(m, to)}`, act: null };
+    if (m.lost) return { text: `${lostHead(from, m.up)} ${openingText(m, to)}`, act: null };
     if (m.stage === 'reserved') return { text: m.held?.code === 'unsaved' ? `답을 받으면 ${to}에서 이어서 해요.` : `하던 도구가 끝나면 ${to}에서 이어서 해요.`, act: 'cancel' };
     return { text: openingText(m, to), act: null };
   }
@@ -157,9 +162,30 @@ export function runPlaceLine(v: SessionPlace): { text: string; act: PlaceLine['a
   return line ? { text: `${line.head} ${line.text}`, act: line.act } : { text: `도는 컴퓨터: ${from}${v.failed ? ` · ${tooMuch(v.failed.detail) || ((v.failed.detail as { code?: string } | null)?.code === 'expired' ? '' : '작업 폴더를 저장하지 못해 ') + '컴퓨터를 바꾸지 못했어요.'}` : ''}`, act: null };
 }
 
+/** 이어받는 까닭 — 컴퓨터가 끊겼거나, 컴퓨터는 붙어 있는데 세션이 멈췄다. */
+const lostHead = (from: string, up?: boolean): string => (up ? `${from}에서 세션이 멈췄어요.` : `${from} 연결이 끊겼어요.`);
 /** 세션이 있는 컴퓨터가 끊겼다. 중앙이 이어받을 세션이면 그 까닭과 단추가 있는 placeLine 의 줄이 앞선다. */
 export const offLine = (node: string, name: string): PlaceLine =>
   ({ head: `${computerLabel(node, name)} 연결이 끊겼어요.`, text: '다시 연결되면 그대로 이어져요.', act: null });
+
+/** 가는 곳이 지금 그 컴퓨터면 바꾸는 것이 아니라 같은 자리에서 새로 여는 것이다(사양을 바꿨다 · 고른 자리에서 못 열어 돌아온다). */
+const reopens = (v: SessionPlace, to: PlaceRef): boolean => placeId(to) === placeId(v.place);
+/** 바꾸는 중에 보낸 말은 어디서 답하나 — 이제 지금 컴퓨터로는 가지 않는다. */
+const sayThere = (again: boolean): string => (again ? ' 지금 보낸 말은 다시 연 뒤에 답해요.' : ' 지금 보낸 말도 거기서 답해요.');
+/** 바꾸는 중에 보낸 말풍선 아래의 글. */
+export const movingSaid = (v: SessionPlace | null): string => (v?.move && reopens(v, v.move.to) ? '세션을 다시 열고 있어요. 열리면 이 말을 전달해요.' : '컴퓨터를 바꾸고 있어요. 끝나면 이 말을 전달해요.');
+
+/** 붙어 있던 컴퓨터가 끊겨도 이만큼은 말하지 않는다. 서버를 새로 올리거나 와이파이가 바뀌면 몇 초 끊겼다 붙는데, 그때마다 안내가 떴다 사라졌다(#6909). */
+export const OFF_QUIET_MS = 20_000;
+/** 끊겼다고 말할 때인가. seenOn — 이 화면이 붙어 있는 것을 본 적이 있다. 처음부터 꺼져 있었으면 곧바로 말한다. */
+export const offSettled = (seenOn: boolean, offAt: number, now: number): boolean => !seenOn || now - offAt >= OFF_QUIET_MS;
+
+/** 막 끊겨 곧 다시 붙을 컴퓨터(서버의 node.settling) — 끊긴 탓에 화면이 바뀌었을 때만 까닭으로 세운다. */
+export const rejoinLine = (node: string, name: string): PlaceLine =>
+  ({ head: `${computerLabel(node, name)}에 다시 연결하고 있어요.`, text: '연결되면 그대로 이어져요.', act: null });
+
+/** 폰 머리줄의 짧은 연결 상태. 터미널이 말한 것만 줄인다 — 다시 붙기를 그만둔 뒤에도 «다시 연결 중» 이라고 했다(#6909). */
+export const phoneTermErr = (text: string): string => (/끊김|연결돼 있지 않/.test(text) ? '연결 끊김 · 다시 연결 중' : /재연결/.test(text) ? '다시 연결 중' : /^서버가 준비 중/.test(text) ? '서버 준비 중' : text);
 
 /**
  * 지금 알릴 것 한 줄 — 바꾸는 중이거나 그 컴퓨터가 끊겼을 때만. 없으면 null.
@@ -171,13 +197,12 @@ export function placeLine(v: SessionPlace | null, soon = false): PlaceLine | nul
   const off = offLine(placeId(v.place), v.name), cutOff = off.head;
   if (m) {
     const to = nameOf(m.to, m.toName);
-    if (m.lost) return { head: cutOff, text: openingText(m, to), act: null };
-    //  가는 곳이 지금 그 컴퓨터면 바꾸는 것이 아니라 같은 자리에서 새로 여는 것이다(사양을 바꿨다 · 고른 자리에서 못 열어 돌아온다).
-    const what = placeId(m.to) === placeId(v.place) ? '세션을 다시 열' : '컴퓨터를 바꾸';
+    if (m.lost) return { head: lostHead(from, m.up), text: openingText(m, to), act: null };
+    const again = reopens(v, m.to), what = again ? '세션을 다시 열' : '컴퓨터를 바꾸';
     const apart = m.held?.code === 'file-conflict' && !m.beside ? { beside: true as const } : {};
     const ask = apart.beside ? ` ${to}에 있는 것은 그대로 두고, 이 대화의 것은 새 폴더에 담아 갈 수 있어요.` : '';
-    if (m.stage === 'reserved') return { head: what + '려고 기다리고 있어요.', text: waitingText(m, from, to) + ask, act: 'cancel', ...apart };
-    return { head: what + '고 있어요.', text: openingText(m, to) + ask, act: null, ...apart };
+    if (m.stage === 'reserved' && !m.sealed) return { head: what + '려고 기다리고 있어요.', text: waitingText(m, from, to) + ask, act: 'cancel', ...apart };
+    return { head: what + '고 있어요.', text: openingText(m, to) + (m.held ? ask : sayThere(again)), act: m.stage === 'reserved' ? 'cancel' : null, ...apart };
   }
   if (v.place.kind !== 'node' || !(g?.overdue || soon)) return null;
   if (soon) return { head: cutOff, text: '잠시 뒤 중앙 컴퓨터에서 이어가요.', act: null };
@@ -200,16 +225,21 @@ export function wakeLine(v: SessionPlace | null, node: string): PlaceLine | null
   if (!to || !v!.choices.some((c) => c.asleep && (c.here || c === to))) return null;
   return { head: '컴퓨터를 켜고 있어요.', text: `켜지는 대로 ${nameOf(to.place, to.name)}에서 이어가요.`, act: null };
 }
+/** 쉬는 세션의 컴퓨터를 막 골랐다 — 서버의 답을 기다리는 동안의 줄. 서버는 고른 순간부터 지금 컴퓨터로 말을 보내지 않는다. */
+export function pickedLine(v: SessionPlace | null, node: string): PlaceLine | null {
+  const to = v?.choices.find((c) => placeId(c.place) === node);
+  return to ? { head: '컴퓨터를 바꾸고 있어요.', text: `곧 ${nameOf(to.place, to.name)}에서 이어가요.${sayThere(false)}`, act: null } : null;
+}
 /** 기다렸는데 끝내 못 바꿨다 — 알림은 기다리는 사이 지나가 버려 줄에 남긴다. */
 export const failLine = (why: string): PlaceLine => ({ head: '컴퓨터를 바꾸지 못했어요.', text: why, act: 'close' });
 /** 고른 것이 떠나지 못하고 접혔다 — 서버가 남긴 까닭. 지금은 원래 자리에서 그대로 돈다. */
 export function foldedLine(v: SessionPlace | null): PlaceLine | null {
   if (!v?.failed || v.move) return null;
-  const held = v.failed.detail as PlaceMove['held'], jobs = jobsOf(held?.detail);
+  const held = v.failed.detail as PlaceMove['held'];
   const head = v.failed.respec ? '사양을 바꾸지 못했어요.' : '컴퓨터를 바꾸지 못했어요.';
   if (held?.code === 'too-long') return { ...failLine('대화가 너무 길어 저장할 수 없어요.'), head };
   if (held?.code === 'not-kept') return { ...failLine('기록을 남기지 않는 세션이에요.'), head };
-  const why = held?.code === 'jobs' ? `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이 끝나지 않았어요.`
+  const why = held?.code === 'jobs' ? `${jobsText(held.detail)} 끝나지 않았어요.` : held?.code === 'booked' ? 'AI가 예약해 둔 일이 남아 있어요.'
     : conflictText(held) || (held?.code === 'files' ? tooMuch(held.detail) || '작업한 파일을 저장하지 못했어요.' : held?.code === 'unreachable' ? '컴퓨터에서 응답이 없었어요.' : '');
   return { ...failLine(`${why ? why + ' ' : ''}다시 고르면 새로 해 봐요.`), head };
 }
@@ -221,7 +251,7 @@ export const takeoverDue = (v: SessionPlace | null): boolean =>
 /** 바꾸기가 끝났을 때 알릴 말. asked = 사람이 고른 자리(처음 본 이동). 자리가 그대로면 '' — 알릴 것이 없다. */
 export function placeDone(v: SessionPlace, asked: PlaceMove | null): string {
   const now = nameOf(v.place, v.name);
-  if (v.last?.lost) return `${nameOf(v.last.from, v.last.fromName)} 연결이 끊겨 ${now}에서 이어가요.`;
+  if (v.last?.lost) return `${nameOf(v.last.from, v.last.fromName)}${v.last.up ? '에서 세션이 멈춰' : ' 연결이 끊겨'} ${now}에서 이어가요.`;
   if (asked && placeId(asked.to) !== placeId(v.place)) return `${nameOf(asked.to, asked.toName)}에서 열지 못해 ${now}에서 이어가요.`;
   return v.last && placeId(v.last.from) === placeId(v.place) ? '' : `${now}에서 이어가요.`;
 }

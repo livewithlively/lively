@@ -883,7 +883,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
     row2(
       F('실행 방식', '매번 새 세션에서 돌리면 이전 판단에 끌려가지 않습니다(권장).', modeSel),
       F('늘 켜 둔 세션 id', '「늘 켜 둔 AI 세션에 보내서」일 때만 필요합니다.', sessIn)),
-    F('AI 제공자', '이 증류 업무를 어느 AI 로 돌릴지. 「자동」이면 실행 계정이 로그인한 AI 중에서 고릅니다(클로드 우선).', harnessSel),
+    F('AI 제공자', '이 증류 업무를 어느 AI 로 돌릴지. 「자동」이면 쓸 수 있는 AI 계정에 맞춰 고릅니다.', harnessSel),
     row2(
       F('모델', '남길 기준이 까다로우면 더 좋은 모델을 권합니다. 정확해지는 만큼 비쌉니다.', modelSel),
       F('추론 강도', '높일수록 정확하고 비쌉니다.', effortSel)),
@@ -894,7 +894,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
     (promptNote as HTMLElement).hidden = !lively;
     (reflect.querySelector('.dsl-prompt') as HTMLElement).hidden = lively;   // 연결한 AI 계정에 보내는 지시문이라 여기서는 사실이 아니다
     (accountOnly as HTMLElement).hidden = lively;
-    reqField.querySelector('.admin-hint')!.textContent = lively ? '이 사람이 볼 수 있는 자료만 읽습니다. 비우면 모두에게 열린 자료만 읽습니다. 이 사람의 AI 계정은 쓰지 않습니다.' : '이 사람의 AI 계정으로 돌고, 비용도 그 계정에 붙습니다.';
+    reqField.querySelector('.admin-hint')!.textContent = lively ? '이 사람이 볼 수 있는 자료만 읽습니다. 비우면 모두에게 열린 자료만 읽습니다. 이 사람의 AI 계정은 쓰지 않습니다.' : '이 사람의 권한으로 자료를 읽습니다. AI 는 에이전트에 할당된 계정과 워크스페이스 계정, 이 사람의 계정을 씁니다.';
     (reqPick.el.querySelector('.psel-in') as HTMLInputElement).placeholder = emptyWho();
     lookField.querySelector('.admin-hint')!.textContent = lively ? '최근 며칠치만 읽습니다. 비우면 최근 90일치를 읽습니다.' : '최근 며칠치만 읽습니다. 비우면 과거 전체를 읽습니다.';
   };

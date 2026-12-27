@@ -8,7 +8,7 @@
 import { appFile } from "../core.test.js";
 import assert from "node:assert/strict";
 import { needsLlm, MANAGER_KIND_LABEL, type ManagerKind } from "../store/managers.js";
-import { repoEnqueueFailure, statusForManagerResults, type ManagerRunResult, type RepoEnqueue } from "./run-manager.js";
+import { enqueueResult, repoEnqueueFailure, statusForManagerResults, type ManagerRunResult, type RepoEnqueue } from "./run-manager.js";
 import { contradictionCandidateSql, CONTRADICTION_NEIGHBORS, CONTRADICTION_PLANNER_OFF } from "./detectors.js";
 import { isApplicableAction } from "./action-whitelist.js";
 
@@ -247,6 +247,16 @@ await t("모순 후보 쿼리는 체크아웃 동안 커넥션 오류를 받아 
     "반납 전에 리스너를 떼지 않는다 — 풀 커넥션이 재사용될 때마다 리스너가 쌓인다");
 });
 
+await t("위탁의 접수 결과 — 접수 · 쉬는 차례 · 실패를 가른다. 쉬는 차례를 «접수했다» 고 적으면 한도로 며칠을 쉬어도 돈 것처럼 보인다(#6830)", () => {
+  const base = { manager: "m1", kind: "contradiction" } as ManagerRunResult, of = (status: string, summary: unknown): ManagerRunResult => enqueueResult(base, 3, { status, summary });
+  assert.deepEqual(of("ok", { task_id: 7 }), { ...base, candidates: 3, enqueued: true, task_id: 7 });
+  assert.deepEqual(of("ok", { skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기", hold_until: "2026-12-27T05:26:00Z" }), { ...base, candidates: 3, skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기" });
+  assert.deepEqual(of("ok", { skipped: "이전 실행 아직 진행 중", task_id: 11, task_status: "running" }), { ...base, candidates: 3, skipped: "이전 실행 아직 진행 중", task_id: 11 }, "도는 중인 것의 번호는 남긴다 — 크론 감시가 그 결과로 판정한다");
+  //  태스크가 이미 만들어졌으면(배정 단계 실패) 번호도 싣는다 — 버리면 감시가 큐에 남은 위탁이 나중에 done 이 돼도 회차를 실패로 확정한다.
+  assert.deepEqual(of("error", { error: "배치 오류: x", task_id: 9 }), { ...base, candidates: 3, error: "배치 오류: x", task_id: 9 });
+  assert.deepEqual(of("error", { error: "위탁 태스크 생성 실패" }), { ...base, candidates: 3, error: "위탁 태스크 생성 실패" });
+});
+
 console.log(`\n${pass} passed`);
 
 // ── 배선 — HNSW 탐색 폭과 접수 실패 노출 (리뷰 반영) ──
@@ -259,10 +269,7 @@ console.log(`\n${pass} passed`);
   assert.deepEqual([...CONTRADICTION_PLANNER_OFF].sort(), ["enable_bitmapscan", "enable_seqscan", "enable_sort"],
     "seqscan·bitmapscan·sort 셋 다 꺼야 HNSW 를 고른다(seqscan 만 끄면 lifecycle 비트맵 스캔으로 간다)");
   assert.ok(!/client\.query\(`SET hnsw/.test(DET), "세션 SET 은 풀 커넥션에 새어 다른 쿼리의 실행계획을 바꾼다");
-  //  접수 실패는 error 로 싣되, 태스크가 이미 만들어졌으면(배정 단계 실패) id 도 싣는다 — 버리면 감시가 큐에 남은 위탁이
-  //   나중에 done 이 돼도 회차를 실패로 확정한다(cron-watch delegatedWork 의 task_id+error 규칙).
-  assert.match(RUN, /if \(r\.status === "error"\) return \{ \.\.\.base, candidates: cands\.length, error: errorOf\(r\.summary\), \.\.\.\(taskId \? \{ task_id: taskId \} : \{\}\) \};/,
-    "모순 관리기 접수 실패가 결과에 error·task_id 로 안 실린다(안 실리면 상태·감시가 ok 로 읽고, id 를 버리면 감시가 위탁 결과를 못 본다)");
+  assert.match(RUN, /return enqueueResult\(base, cands\.length, r\);/, "모순 관리기의 접수 실패가 결과에 안 실리면 상태·감시가 ok 로 읽는다(표는 enqueueResult 시험)");
   assert.match(RUN, /\.\.\.repoEnqueueFailure\(out\) \};/,
     "코드 비교 관리기의 레포 접수 실패가 결과에 안 실리면 상태·감시가 ok 로 읽는다(표는 repoEnqueueFailure 시험)");
   assert.ok(!/failed_repos/.test(RUN), "아무도 읽지 않는 칸에 실패를 실어 다시 묻는다");

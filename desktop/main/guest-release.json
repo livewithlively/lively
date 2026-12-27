@@ -1,9 +1,9 @@
 {
- "version": "2026.12.24-2",
- "base": "https://github.com/livewithlively/lively/releases/download/guest-2026.12.24-2/",
+ "version": "2026.12.26-1",
+ "base": "https://github.com/livewithlively/lively/releases/download/guest-2026.12.26-1/",
  "platforms": {
   "darwin-arm64": {
-   "session": "447a71b3",
+   "session": "2f5e413d",
    "files": [
     {
      "name": "vmlinuz",
@@ -14,20 +14,20 @@
     {
      "name": "initrd.img",
      "asset": "darwin-arm64-initrd.img",
-     "size": 10646853,
-     "sha256": "dbf936409e428a87f69bc5d17e159e5485df729af8b02a74bc451fb919fbbd74"
+     "size": 10646884,
+     "sha256": "6a70beaa9e6b80e5f2279484a5602568892a0ea78223df7db6efe3a79f90c887"
     },
     {
      "name": "system.squashfs",
      "asset": "darwin-arm64-system.squashfs",
      "size": 243056640,
-     "sha256": "39006a6de54d8f790d74499cc8f9dc4ea77c314a1a4cfc8deadf76c41e4090a0"
+     "sha256": "2966b98a9591965a55402cf30747a2031490e9b6b2911d1c82f14a104534336b"
     },
     {
      "name": "session.squashfs",
      "asset": "darwin-arm64-session.squashfs",
-     "size": 430829568,
-     "sha256": "cc6ffd8fe37ff1f004dc715c0a2b00cb88d7dbd28d309d546b64349d02d828d8"
+     "size": 442605568,
+     "sha256": "cfeebe873b2432643a01508ebbaec8a4d01b22f95f7d9adc448b67971d931c65"
     }
    ],
    "harnesses": [
@@ -36,12 +36,12 @@
      "name": "Claude Code",
      "vendor": "Anthropic",
      "terms": "https://www.anthropic.com/legal/commercial-terms",
-     "version": "2.1.357",
-     "bytes": 129614720,
+     "version": "2.1.358",
+     "bytes": 129634243,
      "files": [
       {
-       "url": "https://downloads.claude.ai/claude-code-releases/2.1.357/linux-arm64/claude.zst",
-       "sha256": "5f77998705cb1de090977fa74dfbe68451ff1edd99189f88cf3c6906de1cc6f0",
+       "url": "https://downloads.claude.ai/claude-code-releases/2.1.358/linux-arm64/claude.zst",
+       "sha256": "06b31a022bdd171be6f45e47456ef284a6f0219c697a7ca806373a8c97e5d3fa",
        "kind": "zst",
        "to": "bin/claude"
       }
@@ -83,7 +83,7 @@
    ]
   },
   "win32-x64": {
-   "session": "447a71b3",
+   "session": "2f5e413d",
    "files": [
     {
      "name": "vmlinuz",
@@ -94,20 +94,20 @@
     {
      "name": "initrd.img",
      "asset": "win32-x64-initrd.img",
-     "size": 11173575,
-     "sha256": "037828cdae73a1badc1b0a7d45db155a36fb14463a8185252adab75648997394"
+     "size": 11173651,
+     "sha256": "ea362e266af19063671bb60bf3581b5a0f98db3c0c5df9518a864bb577446087"
     },
     {
      "name": "system.squashfs",
      "asset": "win32-x64-system.squashfs",
      "size": 330276864,
-     "sha256": "5c6b5b022b7489972de5d22ab69f5cf96535bbb079e54606ac4790bcb6191540"
+     "sha256": "2b06805eb759eea9c24cc0050e10ac08919546bbb5078d399b34c927076d0f99"
     },
     {
      "name": "session.squashfs",
      "asset": "win32-x64-session.squashfs",
-     "size": 437784576,
-     "sha256": "f54558723eba2028c84a3c995cddfaf45a93165b2e3d9c9567228c3211bcf010"
+     "size": 450949120,
+     "sha256": "0dd31ab68d54808fa998546fecfe10a3de18a68c7d9f2a599632b679fcaf7b5a"
     },
     {
      "name": "qemu.tar.gz",
@@ -123,12 +123,12 @@
      "name": "Claude Code",
      "vendor": "Anthropic",
      "terms": "https://www.anthropic.com/legal/commercial-terms",
-     "version": "2.1.357",
-     "bytes": 130734397,
+     "version": "2.1.358",
+     "bytes": 130767065,
      "files": [
       {
-       "url": "https://downloads.claude.ai/claude-code-releases/2.1.357/linux-x64/claude.zst",
-       "sha256": "c81b613497998c45b2e87dfb0416a35aefbe0656a7401a05b98d4b108032d2df",
+       "url": "https://downloads.claude.ai/claude-code-releases/2.1.358/linux-x64/claude.zst",
+       "sha256": "b6c7bb2d1f4e027908d26d995486368c4e28b394a9f2534d3dadfbc1660b3612",
        "kind": "zst",
        "to": "bin/claude"
       }

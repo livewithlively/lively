@@ -88,8 +88,9 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
     "③-g «말을 걸면 되살아날 수 있나» 축이 있다");
   ok(/if \(canRevive\(\)\) \{\s*\n\s*view\.setFooter\(null\);/.test(chat),
     "③-h 되살릴 수 있는 세션은 footer 로 입력창을 덮지 않는다(setFooter 는 폼을 숨긴다)");
-  ok(/if \(!canType\(\) && canRevive\(\)\) \{ await reviveWithPrompt\(text\); return; \}/.test(chat),
-    "③-i 멈춘 세션에 보내면 되살리기 경로로 간다");
+  //  #6895 — 컴퓨터를 바꾸는 중이면 되살리지 않는다. 옛 자리에서 되살아나면 그 말이 거기서 돌고 그 턴이 끝날 때까지 옮기지 못한다.
+  ok(/if \(!canType\(\) && !moving\(\) && canRevive\(\)\) \{ await reviveWithPrompt\(text\); return; \}/.test(chat),
+    "③-i 멈춘 세션에 보내면 되살리기 경로로 간다(컴퓨터를 바꾸는 중이면 서버에 맡긴다)");
   //  ⚠ 순서가 계약이다 — 되살리기 → **말 전달** → 라우팅. 옮겨 간 뒤에 보내면 이 컴포넌트는 destroy 된
   //   뒤라 실패해도 아무도 모른다. beforeRoute 훅이 그 순서를 강제한다.
   //  #4996 — 같은 id 로 되살린 화면(stayIfSame)은 옮겨 가지 않는다 — 그때도 말 전달이 먼저고(beforeRoute(nextId, true)) 그 뒤엔 라우팅이 없다.
@@ -343,7 +344,8 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   //  훅 본문은 **resumeSession 호출이 끝나는 자리**(finally)까지로 자른다 — 첫 `});` 로 자르면 api 호출 줄에서 끊겨
   //   catch 안의 throw 를 못 본다(뮤테이션으로 확인한 공허).
   const hook = revive.slice(revive.indexOf("async (newId, stay) =>"), revive.indexOf("} finally { reviving = false; }"));
-  ok(/try \{\s*\n\s*(?:const r = )?await api\(`\/api\/ui\/terminal\/sessions\/\$\{encodeURIComponent\(newId\)\}\/prompt`/.test(hook)
+  //  #6895 — 이미 서버의 줄에 있는 말(inQueue: 컴퓨터를 바꾸는 동안 받아 둔 것)이면 다시 넣지 않는다. 그 갈래만 더한다.
+  ok(/try \{\s*\n\s*(?:const r = (?:inQueue \? null : )?)?await api\(`\/api\/ui\/terminal\/sessions\/\$\{encodeURIComponent\(newId\)\}\/prompt`/.test(hook)
     && /takeFirstPrompt\(newId\);/.test(hook) && /rememberUnsentDraft\(newId, text\);/.test(hook) && hook.length > 0 && !/\bthrow\b/.test(hook),
     "⑩-C3a ★ 말 전달 실패가 라우팅을 막지 않는다 — 제자리에 남으면 두 줄·갇힘이 그대로다(글은 새 화면 입력칸으로)");
   ok(/draft: takeUnsentDraft\(s\.id\)/.test(read("web/v2/views.ts")) && /if \(opts\.draft && !view\.input\.value\) \{\s*\n\s*view\.input\.value = opts\.draft;/.test(chat),
@@ -364,6 +366,13 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   const end = src.indexOf("\n  })));", i);
   assert.ok(end > i, "복원 라우트의 끝(restoreSerial.wrap 로 감싼 `})));`)을 찾지 못했습니다");
   const blk = src.slice(i, end);
+  // S0 — #6895 사람의 컴퓨터에서 다시 연 세션도 옛 번호의 줄을 넘겨받고, 그 컴퓨터로 전한다. 컴퓨터를 바꾸는 동안 받아 둔 말이 바꾸지 못하고
+  //  남았을 때의 길이다. 중앙의 배달자를 깨우면(기본값) 그 컴퓨터의 세션을 «없다» 로 읽는다.
+  {
+    const node = blk.slice(blk.indexOf("bindNodeSessionProjectOrKill("), blk.indexOf("resumed: resumedKind(nodePlan)"));
+    ok(node.length > 0 && /await carryOutbox\(id, session\.id, \(to\) => \{ void deliverQueued\(to, \{ kind: "node", id: nodeId \}\)/.test(node),
+      "⑩-S0 노드에서 다시 연 세션이 옛 번호의 줄을 넘겨받고 그 컴퓨터로 전한다");
+  }
   // S4 — 같은 세션의 복원은 한 줄로 돈다. 뒤 요청은 **줄 안에서** 행을 다시 읽는다(줄 밖에서 읽으면 낡은 판정으로 만든다).
   const head = src.slice(i, src.indexOf("\n", i));
   //  #6827 — 줄과 열쇠는 자동 다시 열기와 함께 쓰려고 제 모듈로 나갔다.

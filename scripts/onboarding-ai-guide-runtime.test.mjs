@@ -16,6 +16,8 @@
 //   A3  둘째 AI 를 이어도 같은 페이지
 //   A4  ★ 처음부터 연결돼 있던 AI 는 밀지 않는다(돌아온 사람을 튕기지 않는다)
 //   D1  Codex [연결] → 안내 3걸음 · 서버가 준 코드 + [복사] · 붙여넣는 칸 없음
+//   F1  ★ (#6870) 서버가 시작을 거절(중앙 컴퓨터에 자리 없음) → 까닭과 [다시 시도] · «준비하는 중» 은 걷힌다 · 30초가 지나도 «늦네요» 로 덮지 않는다
+//   F2  그 자리에서 [다시 시도] → 이번에는 열렸다 → 까닭이 걷히고 [브라우저 열기]가 선다
 //  fail-first: SRC_ROOT=<옛 트리>(web/ · public/styles 가 있는 곳)로 고치기 전 코드를 물린다. 크롬이 없는 면에서는 건너뛴다(종료코드 0).
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -45,7 +47,7 @@ async function PAGE_MAIN() {
   const sleep = (ms) => new Promise((z) => setTimeout(z, ms));
   const J = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { "content-type": "application/json" } });
   const CODE = "kx9Q2-claude-auth-code#st4te";
-  const srv = { claude: false, codex: false, pasted: [], starts: [], headless: 0, clipReads: 0, clipFail: false };
+  const srv = { claude: false, codex: false, pasted: [], starts: [], headless: 0, clipReads: 0, clipFail: false, refuse: null };
   window.fetch = async (url, init) => {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     let body = {}; if (post) { try { body = JSON.parse(String(init.body || "{}")); } catch (_) { /* 빈 몸 */ } }
@@ -54,9 +56,10 @@ async function PAGE_MAIN() {
       { key: "codex", label: "Codex", scope: "member", installed: true, loggedIn: srv.codex, how: "file" },
     ] });
     if (p === "/api/ui/me/ai-login/prepare") return J({ ok: true, state: "none" });
-    if (p === "/api/ui/me/ai-login/start") { srv.starts.push(String(body.harness || "")); return J({ ok: true }); }
+    if (p === "/api/ui/me/ai-login/start") { srv.starts.push(String(body.harness || "")); return srv.refuse ? J({ error: srv.refuse }, 503) : J({ ok: true }); }
     if (p === "/api/ui/me/ai-login/state") {
       const h = u.searchParams.get("harness");
+      if (srv.refuse) return J({ loggedIn: false, step: "starting" });
       if (h === "claude") return J(srv.claude ? { loggedIn: true, exited: true, url: "https://claude.ai/oauth/authorize?code=true" }
         : { loggedIn: false, url: "https://claude.ai/oauth/authorize?code=true", needsPaste: true, step: "paste-code" });
       if (h === "codex") return J({ loggedIn: srv.codex, url: "https://auth.openai.com/codex/device", code: "GTMY-691A5", step: "open-url" });
@@ -182,6 +185,23 @@ async function PAGE_MAIN() {
     return { ...guide(it), starts: srv.starts.slice() };
   });
 
+  /* F1 · F2 — 중앙 컴퓨터에 자리가 없어 로그인 자리를 못 연다(#6870) */
+  srv.starts = []; srv.refuse = "지금 중앙 컴퓨터에 세션을 열 자리가 없습니다. 몇 분 뒤 다시 시도해 주세요.";
+  await mount();
+  await step("f1", async () => {
+    const it = item(/Claude/); it.querySelector(".ob-ai-go").click();
+    await sleep(1000); const soon = guide(it).text;
+    await sleep(45000);
+    return { soon, later: guide(it).text, starts: srv.starts.length };
+  });
+  await step("f2", async () => {
+    const it = item(/Claude/);
+    srv.refuse = null;
+    Array.from(it.querySelectorAll(".ob-guide button")).find((b) => b.textContent.trim() === "다시 시도").click();
+    await sleep(3000);
+    return { ...guide(it), starts: srv.starts.length };
+  });
+
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 
@@ -271,5 +291,20 @@ t("D1 Codex [연결] → 안내 3걸음 · 서버가 준 코드 + [복사] · �
   assert.equal(d.clip, false);
 });
 t("화면 오류 0", () => { assert.deepEqual(R.errors, []); });
+t("F1 ★ 시작이 거절되면 까닭과 [다시 시도]를 말하고, «준비하는 중» · «늦네요» 로 덮지 않는다", () => {
+  const f = ok("f1");
+  assert.equal(f.starts, 1);
+  for (const [when, text] of [["곧바로", f.soon], ["45초 뒤", f.later]]) {
+    assert.match(text, /지금 중앙 컴퓨터에 세션을 열 자리가 없습니다\. 몇 분 뒤 다시 시도해 주세요\./, `${when}: 까닭이 없다 — ${text}`);
+    assert.equal(text.split("다시 시도").length - 1, 2, `${when}: [다시 시도] 단추 하나와 그 말 한 번이어야 한다 — ${text}`);
+    assert.doesNotMatch(text, /준비하는 중|늦네요/, `${when}: 시작하지도 못했는데 기다리라고 한다 — ${text}`);
+  }
+});
+t("F2 자리가 난 뒤 [다시 시도] → 까닭이 걷히고 [브라우저 열기]가 선다", () => {
+  const f = ok("f2");
+  assert.equal(f.starts, 2);
+  assert.ok(f.open && f.open.shown, "주소가 왔는데 [브라우저 열기]가 없다");
+  assert.doesNotMatch(f.text, /자리가 없습니다|준비하는 중/);
+});
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

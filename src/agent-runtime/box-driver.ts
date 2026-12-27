@@ -85,6 +85,9 @@ export const NO_FILES=sha256("lively:no-files");
 const CHUNK=512*1024, STAGE_PAGE=8*1024*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024, STOP_REACH=16*1024*1024, UNREAD_TAIL=2*1024*1024;
 /** 도구의 결과가 적히기를 기다리는 때와, 함께 부른 나머지가 끝나기를 기다리는 때. 한 번에 읽어 볼 만큼. */
 const RESULT_MS=3_000, REST_MS=1_000, AHEAD_MAX=32*1024*1024;
+/** 곧 다시 해 보면 될 까닭. 재는 사이 대화나 파일이 바뀌었거나, 줄에 선 말을 보내려던 참이었다. 한 이동에서 이만큼까지만 입력을 막아 둔 채 다시 해 본다. */
+const PASSING=new Set(["changed","file-changed","log-race","sending"]), SHUT_TRIES=4;
+const passing=(h?:Held|null)=>!h || PASSING.has(h.code==="not-settled" ? String((h.detail as {code?:string}|null|undefined)?.code) : h.code);
 const nodeKey=(p:Location)=>p.kind==="node" ? p.id : "";
 
 /** 옮길 수 있는 작업 폴더. 프로젝트 폴더만이다. 개인 폴더와 그 컴퓨터에서 고른 폴더는 그 자리에 남는다. */
@@ -101,7 +104,7 @@ class Hold extends Error { constructor(readonly code:string,readonly detail?:unk
 export function boxDriver(d:BoxDeps) {
   const talkMax=()=>d.talkMax ?? TALK_MAX;
   const sleep=d.sleep ?? ((ms:number)=>new Promise<void>(r=>setTimeout(r,ms)));
-  /** 왜 멈춰 있는지 이동 기록 곁에 적는다. 화면과 에이전트가 읽는다. 판정에는 쓰지 않는다. */
+  /** 왜 멈춰 있는지 이동 기록 곁에 적는다. 화면과 에이전트가 읽는다. 옮겨도 되는지는 이것으로 정하지 않는다. */
   const note=(move:string,patch:Record<string,unknown>)=>itemsPool.query(
     "UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||$2::jsonb WHERE move_id=$1",[move,JSON.stringify(patch)]).catch(()=>undefined);
   const ref=(a:Attempt)=>({session:a.run,run:a.run,attempt:a.attempt,owner:a.identity});
@@ -303,8 +306,10 @@ export function boxDriver(d:BoxDeps) {
     // 같은 자리에서 사양만 바꾸면 작업 폴더가 거기 그대로 있어 풀지 않는다. 컨테이너로 띄우는 컴퓨터는 앞 시도의 컨테이너가 있는 동안
     // 새 시도의 것을 열지 않으므로, 풀려고 하면 떠나지도 못한다.
     if (m.request.respec && samePlace(m.from.place,m.to.place)) return {project:row.project_id,digest:want.digest};
-    // 사람이 고른 이동이면 겹친 파일을 어떻게 할지 묻고 기다린다. 끊긴 자리를 이어받을 때는 기다릴 사람이 없다. 여기 것을 지키고 세션의 것은 따로 둔다.
-    const seat=d.seat(m.to.place), aside=m.lost || (await moveNote(m.id))?.beside ? asideFolder(m) : null;
+    // 겹친 파일이 있으면 여기 것을 그대로 두고 세션의 것은 새 폴더에 따로 둔다. 사람이 컴퓨터를 골랐으면 묻느라 멈추지 않는다. 멈춘 동안 보낸 말은 옛 자리에서
+    // 돌게 된다. 고른 자리가 받지 못해 다른 자리로 돌린 이동도 같다. 원본을 이미 멈춰서, 기다리는 동안 어디서도 돌지 않는다. AI가 스스로 청한 이동은 떠나기
+    // 전에 멈추고 사람이 정하기를 기다린다.
+    const seat=d.seat(m.to.place), aside=m.lost || m.redirected || m.request.chosen || (await moveNote(m.id))?.beside ? asideFolder(m) : null;
     const r=await files(seat,m.to.place,{action:"pull",...root,...ref(m.to),need:needOf(m.request),cwd:row.subpath,...(aside ? {aside} : {}),
       user:{userId:row.owner},repos:await d.repos(m.from.run,want.digest,row.owner,m.to.place)},await issueTicket(m.to,"pull",{files:want.id,folder:root.subpath}));
     if (r.ok!==true) throw new Hold(r.code==="conflict"?"file-conflict":r.code==="no-room"?"no-room":"files",
@@ -496,12 +501,15 @@ export function boxDriver(d:BoxDeps) {
       if (m.request.chosen) return void await note(m.id,{failed:held ?? {code:"expired"}});
       await tell(itemsPool,m.from.run,foldedText(m,held));
     },
-    // 확정에 실패했거나 이동을 그만뒀다. 멈춰 둔 원본을 다시 잇는다.
-    async unseal(m) {
+    // 확정에 실패했거나 이동을 그만뒀다. 멈춰 둔 원본을 다시 잇는다. 사람이 고른 것이고 곧 다시 해 보면 될 까닭이면 입력은 막아 둔다. 풀면 기다리던 말이
+    // 여기서 돌고, 그 턴이 끝날 때까지 떠나지 못한다. 되풀이되면 푼다.
+    async unseal(m,open=false) {
       await d.seat(m.from.place)("resume",ref(m.from)).catch(()=>undefined);
+      const now=await one(itemsPool,"SELECT stage,note FROM org_execution_transfer WHERE move_id=$1",[m.id]), again=now?.stage==="reserved", tries=Number(now?.note?.tries ?? 0)+1;
+      if (!open && again && m.request.chosen && tries<=SHUT_TRIES && passing(now?.note?.held)) return note(m.id,{tries}).then(()=>undefined);
       await note(m.id,{sealed:false});
       // 접은 이동이면 임대도 되돌린다. 잠시 뒤 다시 해 볼 이동이면 그때 다시 둔다.
-      if ((await one(itemsPool,"SELECT stage FROM org_execution_transfer WHERE move_id=$1",[m.id]))?.stage!=="reserved") await d.letGo(m.from);
+      if (!again) await d.letGo(m.from);
       d.deliver(m.from.run,m.from.place);
     },
     // 물어보지 못해도, 거둔 임대가 여유 시간까지 지났으면 저쪽은 더 쓰지 못한다.

@@ -299,6 +299,16 @@ export function selfUpdateBlockedForever(code: string | null | undefined): boole
 
 export type NodeToGwMsg = LeaseMsg | { t: "keepAwake"; status: KeepAwakeStatus } | HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | CapsUpdateMsg | HarnessesMsg | LoginsMsg;
 
+/**
+ * 빌린 Codex 로그인(위탁의 env 리스 CODEX_AUTH_JSON)을 그 판만의 폴더에 두고 돌릴 줄 안다(#6830 · tasks.ts). op 가 아니라 runTask 의 인자라 caps 로 따로 알린다 —
+ *  모르는 옛 번들은 그 로그인을 env 에만 올리고 그 컴퓨터의 로그인으로 돈다. 게이트웨이는 선언한 노드에만 싣는다(ai-accounts/delegate-live).
+ */
+export const CODEX_LEASE_CAP = "codexLease";
+/** (순수) 노드가 알리는 능력 — hello 와 capsUpdate 가 같은 식을 쓴다(한쪽만 고치면 10분 뒤 능력이 사라진다). 위탁을 받지 않는 게스트와, 판의 셸이 sh 가 아닌 윈도우는 빼고 알린다. */
+export function declaredCaps(ops: readonly string[], actions: readonly string[], platform: string): string[] {
+  return [...ops, ...actions, ...(ops.includes("runTask") && platform !== "win32" ? [CODEX_LEASE_CAP] : [])];
+}
+
 // ── 노드 작업 능력(#6097) — caps 의 `action:<key>@<계약버전>`. 게이트웨이가 아는 버전과 교집합이 있고 runAction 을 선언했을 때만 보낸다.
 //  계약 버전이 다르면 보내지 않는다 — 새 안전 인자가 옛 러너에서 조용히 무시되지 않게.
 export const NODE_ACTION_CONTRACT = 1;

@@ -76,12 +76,23 @@ export const BOOT_SOURCE = [
   `q.on("error",x=>{if(++n<30)return void setTimeout(go,500);fail("boot",0,x.message,3)});q.end("{}")};go();`,
 ].join("");
 
-/** 부트 응답 — 판 본체가 받는 job 객체(게이트웨이 service.ts 가 만든다). */
+/**
+ * (순수) ChatGPT 계정으로 도는 에이전트 실행의 codex 인자(#6696).
+ *  · `--dangerously-bypass-approvals-and-sandbox` — 사람이 승인할 자리가 없다(무인). Claude 계정의 실행(claudeJobArgv 의 `--dangerously-skip-permissions`) · 위탁의 codex(node/tasks.ts
+ *    HEADLESS)와 같은 범위다(#6830 — 상민 2026-12-24 «자율실행할때도 에이전트가 기본적으로 일반 사용자의 세션 설정 및 권한을 다 가지는게 맞다»).
+ *    종전의 `--sandbox workspace-write` 로는 일을 하지 못했다. 실측(2026-12-25, codex-cli 0.180.0 · 이 판과 가짜 모델 서버):
+ *     ① 중앙 컴퓨터(gVisor)에서는 샌드박스가 서지 않아 셸 명령이 하나도 돌지 않는다(`bwrap: loopback: Failed RTM_NEWADDR`).
+ *     ② 샌드박스와 상관없이, «읽기만» 표시(annotations.readOnlyHint)가 없는 도구는 «interactive approval is unavailable in exec mode» 로 거절된다 — 라이블리의 기본 도구에는 그 표시가 없다.
+ *     둘 다 실행은 성공으로 끝난다(모델이 그 답을 읽고 말을 맺는다). 이 인자로는 셸 · 커밋 · 네트워크 · 세 도구가 모두 됐다.
+ *  · 셸이 열려도 설정으로 모델 요청의 주소를 바꾸지는 못했다(같은 실측 — 작업 폴더의 .codex/config.toml 을 미리 둔 것, 도는 중에 설정 폴더의 config.toml 을 바꾼 것 둘 다). 셸은 설정 폴더의
+ *    로그인 파일을 읽을 수 있다 — 그래서 갱신 자격은 싣지 않고 곧 끝나는 접근 토큰만 둔다(job-bridge.ts codexScheduleEnv).
+ */
 export function codexScheduleArgv(model: string | null, effort: Effort | null): string[] {
-  return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "workspace-write", "--model", model ?? "gpt-6.2-sol",
+  return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--model", model ?? "gpt-6.2-sol",
     ...(effort ? ["-c", "model_reasoning_effort=" + JSON.stringify(effort)] : []), "-"];
 }
 
+/** 부트 응답 — 판 본체가 받는 job 객체(게이트웨이 service.ts 가 만든다). */
 export interface RunnerJob {
   codex?: boolean;
   id: number;

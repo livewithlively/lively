@@ -174,6 +174,14 @@ export function liveNodes(): NodePublic[] {
 export function nodeCodexVersion(id: string): string | undefined { return conns.get(keyOf(id))?.codexVersion; }
 
 export function nodeOnline(id: string): boolean { return conns.has(keyOf(id)); }
+/** 마지막으로 끊긴 때. 이 서버가 뜬 뒤 붙은 적이 없으면 없다. */
+const downAt = new Map<string, number>();
+export const NODE_SETTLE_MS = 45_000;
+/** 곧 다시 붙을 수 있는 동안인가(순수). down 이 없으면 서버가 뜬 때부터 센다 — 서버를 새로 올리면 모든 노드가 몇 초 끊겼다 붙는다(#6909). */
+export const settlingAt = (online: boolean, down: number | undefined, boot: number, now: number): boolean => !online && now - (down ?? boot) < NODE_SETTLE_MS;
+const bootAt = Date.now();
+/** 막 끊겼다. 아직 사람에게 «끊겼다» 고 말할 때가 아니다. 붙어 있는지 묻는 자리는 nodeOnline 을 쓴다. */
+export function nodeSettling(id: string): boolean { const k = keyOf(id); return settlingAt(conns.has(k), downAt.get(k), bootAt, Date.now()); }
 
 /**
  * 이 테넌트의 노드들을 «게이트웨이가 세션 목록의 소유를 놓아도 되나» 의 입력 모양으로 (#2600 T2 d4).
@@ -734,7 +742,7 @@ export async function nodeAgentStale(id: string): Promise<boolean> {
 //   같은 박스이므로 그 세션은 local(중앙 tmux) 목록에도 반드시 있고, 병합이 local 을 이기게 두면 화면은 종전대로
 //   한 장을 얻되 중앙 경로로 붙는다. 좌표만 떼는 이유는 행을 빼면 «remote 에만 보이던 행»이 사라질 여지가
 //   남기 때문이다(가시성 술어가 두 목록에서 다르다 — D2 원격 미적용 규칙).
-export interface NodeSessionInfo extends SessionInfo { node?: { id: string; name: string; online: boolean; platform?: string | null } }
+export interface NodeSessionInfo extends SessionInfo { node?: { id: string; name: string; online: boolean; settling?: true; platform?: string | null } }
 export function nodeSessionsFor(viewer: string): NodeSessionInfo[] {
   const out: NodeSessionInfo[] = [];
   for (const [id, st] of inScope(states)) {
@@ -744,7 +752,7 @@ export function nodeSessionsFor(viewer: string): NodeSessionInfo[] {
     for (const s of st.sessions) {
       if (!nodeSessionVisible(s, viewer)) continue;
       const row = projectNodeSession(s, online, viewer) as NodeSessionInfo;
-      out.push(self ? row : { ...row, node: { id, name: st.name, online, platform } });
+      out.push(self ? row : { ...row, node: { id, name: st.name, online, ...(nodeSettling(id) ? { settling: true as const } : {}), platform } });
     }
   }
   return out;
@@ -1120,7 +1128,7 @@ export function schedulableRemotes(): RemoteSchedulable[] {
   const out: RemoteSchedulable[] = [];
   for (const [id, c] of inScope(conns)) {
     // #2108 — 게이트웨이 자신인 노드는 후보에서 뺀다. CENTRAL 후보가 이미 그 박스를 대표하므로, 두면
-    //  같은 머신이 두 번 올라 용량(CAP_CENTRAL + CAP_MEMBER)이 이중계산되고 실행 경로만 원격으로 돌아간다.
+    //  같은 머신이 두 번 올라 용량(capCentral + CAP_MEMBER)이 이중계산되고 실행 경로만 원격으로 돌아간다.
     if (isSelfNode(id)) continue;
     const st = states.get(keyOf(id));
     out.push({ id, hasDocker: c.hasDocker, res: st?.res ?? null });
@@ -1309,6 +1317,7 @@ function onNodeDisconnected(c: NodeConn): void {
   const k = keyOf(c.node.id, c.tenant);
   if (conns.get(k) !== c) return; // 이미 새 연결로 교체됨(재연결 레이스) — 새 연결을 건드리지 않는다
   conns.delete(k);
+  downAt.set(k, Date.now());
   for (const p of c.pending.values()) { clearTimeout(p.timer); p.reject(Object.assign(new Error("node-offline"), { sent: true })); }   // 보낸 뒤 끊겼다 — 갔을 수 있다(#3773, nodeRpc 머리말)
   c.pending.clear();
   for (const { browser } of c.chans.values()) { try { browser.close(CLOSE_NODE_OFFLINE, "node-offline"); } catch { /* noop */ } }

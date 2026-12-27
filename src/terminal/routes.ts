@@ -677,13 +677,13 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   //  [내 AI 계정] «사람 없이 도는 작업» 행 — 연결 여부 · 연결 뒤에 난 실패 · 워크스페이스 실행 멤버.
   //  «정할 수 있나» 도 저장과 같은 판정이다 — 데스크톱의 관리자에게도 버튼·안내가 맞게 나온다.
   //  needed(#5167) — 이 서버의 자동 정리가 따로 받은 자격으로만 도나. 처음 설정 AI 연결 화면이 이 값이 참일 때만 그 자격을 함께 받는다.
-  //  detail=1(#6657) — [환경설정 ▸ AI 계정] 만 쓰는 더 자세한 한 벌(한도 · 지금 쓰는 AI · 팀 계정). 자주 묻는 다른 화면은 종전 것을 받는다.
+  //  detail=1(#6657) — [환경설정 ▸ AI 계정] 만 쓰는 더 자세한 한 벌(한도 · 지금 쓰는 AI · 자료 정리를 맡은 사람). 자주 묻는 다른 화면은 종전 것을 받는다.
   app.get("/api/ui/me/headless", auth, wrap(async (req, res) => {
     const user = userOf(req);
     res.setHeader("Cache-Control", "no-store");
     res.json(req.query.detail === "1" ? await headlessAccountOf(user) : await headlessStatusOf(user));
   }));
-  //  자동 실행 업무의 기본 AI · 한도 초과 시 다른 AI 쓰기(#6657) — 언제나 본인 것만 바꾼다.
+  //  자료 정리에서 한도 초과 시 다른 AI 쓰기(#6657) — 언제나 본인 것만 바꾼다. 기본 AI 는 «내 계정» 의 차례로 정한다(#6830).
   app.post("/api/ui/me/headless/prefs", auth, wrap(async (req, res) => {
     const me = headlessMemberOf(userOf(req));
     const { headlessPrefPatch, saveHeadlessPref } = await import("../org/credentials/headless-choice.js");
@@ -703,12 +703,12 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, runner: out.runner });   // 화면은 이 뒤에 칸을 다시 그린다(상태를 여기서 또 만들지 않는다)
   }));
-  //  이미 정해진 팀 계정을 내 것으로 바꾼다(#6657) — 위와 같이 대상은 본인뿐이고, 권한은 더 좁다(replaceRunnerFromScreen 머리말).
+  //  자료 정리를 맡은 사람이 이미 정해져 있을 때 내가 맡는다(#6657) — 위와 같이 대상은 본인뿐이고, 권한은 더 좁다(replaceRunnerFromScreen 머리말).
   app.post("/api/ui/me/headless/runner/replace", auth, wrap(async (req, res) => {
     const me = headlessMemberOf(userOf(req));
     const { headlessAdminBasis, replaceRunnerFromScreen } = await import("../org/credentials/headless-connect.js");
     const out = await replaceRunnerFromScreen({ memberId: me, actor: me, basis: headlessAdminBasis(userOf(req)) });
-    logger.info({ member: me, ok: out.ok, jobs: out.ok ? out.jobs : null }, "headless: 팀 계정 바꾸기");
+    logger.info({ member: me, ok: out.ok, jobs: out.ok ? out.jobs : null }, "headless: 자료 정리를 맡을 사람 바꾸기");
     if (!out.ok) throw new HttpError(out.status, out.error);
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, runner: out.runner });
@@ -720,10 +720,10 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     // The desktop uses a member bearer instead of a web cookie. Both must resolve to a member.
     if (!me || user.appId || user.oauthClientId || !["session", "db"].includes(user.tokenSource ?? "") || (await getMember(me))?.state !== "active")
       throw new HttpError(403, "라이블리에 로그인한 뒤 확인해 주세요.");
-    const { ai, node, memberProfile } = req.query;
+    const { ai, node, memberProfile, stored } = req.query;
     if (ai !== "claude" && ai !== "codex") throw new HttpError(400, "AI를 다시 선택해 주세요.");
     if (node === undefined) {
-      res.json({ identity: await centralAccountIdentity(user, ai) });
+      res.json({ identity: stored === "true" ? await (await import("../org/credentials/headless-connect.js")).storedAccountIdentity(me, ai) : await centralAccountIdentity(user, ai) });
       return;
     }
     if (typeof node !== "string" || !/^[a-z0-9][a-z0-9-]{1,63}$/.test(node)) throw new HttpError(400, "기기를 다시 선택해 주세요.");
@@ -1886,27 +1886,31 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       res.json({ ok: true }); return;
     }
     if (typeof node !== "string" || node.length > 64) throw new HttpError(400, "어느 컴퓨터에서 이어갈지 골라 주세요");
-    const now = await m.placeStatus(id, me);
-    if (!now) throw new HttpError(404, NO_PLACE);
-    //  쉬느라 꺼 둔 게스트의 세션이면 켜서 파일을 가져온다(#6707). 그 밖에 꺼진 컴퓨터는 켤 수 없다.
-    if (now.place.kind === "node") await (await import("../agent-runtime/box-live.js")).wake(now.place).catch(() => false);
-    //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 중앙이 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
-    if (!node && now.place.kind === "node" && !nodeOnline(now.place.id)) {
-      const got = await (await import("../agent-runtime/execution-watch.js")).promptForLost(id, true);   // 고르는 창이 «저장된 곳부터 이어간다» 고 알린 다음이다
-      if (got === "started" || got === "soon") { res.json({ ok: true, status: got === "soon" ? "recovering" : "reserved" }); return; }
-      throw new HttpError(409, got === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요."
-        : got === "login" ? CENTRAL_LOGIN
-        : got === "unavailable" ? "지금은 중앙 컴퓨터에서 이어갈 수 없어요. 잠시 뒤 다시 해 주세요."
-        : "이 세션의 파일은 그 컴퓨터에만 있어 중앙 컴퓨터에서 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요.", { body: { status: got } });
-    }
-    const pick = now.choices.find((c) => (c.place.kind === "node" ? c.place.id : "") === node);
-    if (!pick) throw new HttpError(404, "고른 컴퓨터를 찾지 못했어요");
-    if (!pick.fit) throw new HttpError(409, cannotPick(pick.why, !node), { body: { status: pick.why } });
-    const r = await m.requestTransfer(id, undefined, me, {
-      reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true, destination: pick.place,
-    });
-    if (!("plan" in r)) throw new HttpError(409, moveRefused(r.status), { body: { status: r.status } });
-    res.json({ ok: true, ...r });
+    //  #6895 — 고른 순간부터 옛 자리로는 말을 보내지 않는다. 자리를 잡는 몇 초(꺼 둔 컴퓨터를 켜면 1분) 사이에 보낸 말도 새 자리에서 시작한다.
+    const watch = await import("../agent-runtime/execution-watch.js");
+    res.json(await watch.whilePicking(id, me, async () => {
+      const now = await m.placeStatus(id, me);
+      if (!now) throw new HttpError(404, NO_PLACE);
+      //  쉬느라 꺼 둔 게스트의 세션이면 켜서 파일을 가져온다(#6707). 그 밖에 꺼진 컴퓨터는 켤 수 없다.
+      if (now.place.kind === "node") await (await import("../agent-runtime/box-live.js")).wake(now.place).catch(() => false);
+      //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 중앙이 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
+      if (!node && now.place.kind === "node" && !nodeOnline(now.place.id)) {
+        const got = await watch.promptForLost(id, true);   // 고르는 창이 «저장된 곳부터 이어간다» 고 알린 다음이다
+        if (got === "started" || got === "soon") return { ok: true, status: got === "soon" ? "recovering" : "reserved" };
+        throw new HttpError(409, got === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요."
+          : got === "login" ? CENTRAL_LOGIN
+          : got === "unavailable" ? "지금은 중앙 컴퓨터에서 이어갈 수 없어요. 잠시 뒤 다시 해 주세요."
+          : "이 세션의 파일은 그 컴퓨터에만 있어 중앙 컴퓨터에서 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요.", { body: { status: got } });
+      }
+      const pick = now.choices.find((c) => (c.place.kind === "node" ? c.place.id : "") === node);
+      if (!pick) throw new HttpError(404, "고른 컴퓨터를 찾지 못했어요");
+      if (!pick.fit) throw new HttpError(409, cannotPick(pick.why, !node), { body: { status: pick.why } });
+      const r = await m.requestTransfer(id, undefined, me, {
+        reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true, destination: pick.place,
+      });
+      if (!("plan" in r)) throw new HttpError(409, moveRefused(r.status), { body: { status: r.status } });
+      return { ok: true, ...r };
+    }));
   }));
   app.delete("/api/ui/terminal/sessions/:id/place", auth, wrap(async (req, res) => {
     const [{ cancelTransfer }, { TOO_LATE }] = await Promise.all([import("../agent-runtime/transfer-control.js"), import("../agent-runtime/transfer-texts.js")]);
@@ -2390,6 +2394,11 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  #6006 — 새 id 가 옛 세션의 태스크를 **지금** 잇는다(이정표 뒤). 안 하면 이름을 짓거나 session_task 를 부를 때까지 머리줄 `#번호` 가 빈다.
       if (carried) await inheritSessionTask(session.id, owner).catch((e) => logger.warn({ err: e, id, newId: session.id }, "restore(node): 태스크 잇기 실패(비치명)"));
       if (carried) await carryAsksToRestored(id, session.id);   // #5713 열린 요청도 새 id 로
+      //  컴퓨터를 바꾸는 동안 받아 둔 말이 바꾸지 못하고 옛 id 의 줄에 남아 있을 수 있다(box-live deliverQueued). 새 id 로 넘기고 그 컴퓨터로 전한다.
+      try {
+        const [{ carryOutbox }, { deliverQueued }] = await Promise.all([import("../sessions/session-outbox.js"), import("../agent-runtime/box-live.js")]);
+        await carryOutbox(id, session.id, (to) => { void deliverQueued(to, { kind: "node", id: nodeId }).catch((e) => logger.warn({ err: e, id: to }, "restore(node): 넘겨받은 지시를 전하지 못했다")); });
+      } catch (e) { logger.warn({ err: e, id, newId: session.id }, "restore(node): 미배달 지시 승계 실패(비치명 — 옛 행은 남는다)"); }
       const ln = liveNodes().find((n) => n.id === nodeId);
       //  #3870 — «이어받았나» 를 사실대로 싣는다. 새 대화로 열었으면 화면이 «이어받았어요» 라고 말하면 안 된다.
       if (modelPlan.remember) await rememberUsedModel(me, { ...st, harness: session.harness, flags: session.flags });

@@ -90,7 +90,8 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   if (at && (at === "moving" || !nodeOnline(at.node))) {
     const st = await getSessionState(sessionId);
     if (!st || (st.owner !== memberId && !(st.invites ?? []).includes(memberId))) throw new HttpError(404, SESSION_NOT_FOUND);
-    return (await queueTracked(sessionId, text))!;
+    const queued = await queueTracked(sessionId, text);
+    if (queued) return queued;   // 그사이 고르기가 그만됐으면 평소 길로 보낸다
   }
   let nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
   if (nodeId) {
