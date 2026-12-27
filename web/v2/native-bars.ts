@@ -17,7 +17,7 @@ export type NativeBars = 'top' | 'side';
 type Fold = { start: number; end: number };
 type BarsWindow = Window & { __livelyNativeBars?: unknown };
 
-/** 앱이 문서 시작 때 심은 값. 액자(iframe) 안이면 같은 출처의 바깥 창에서 읽는다. */
+/** 셸이 앱에게서 들은 막대 자리(applyNativeBars 가 적는다). 액자(iframe) 안이면 같은 출처의 바깥 창에서 읽는다. */
 function planted(): unknown {
   try { return (window as BarsWindow).__livelyNativeBars ?? (window.top as BarsWindow | null)?.__livelyNativeBars; } catch { return undefined; }
 }
@@ -49,15 +49,33 @@ function paint(): void {
   else { html.style.removeProperty('--v2-fold-a'); html.style.removeProperty('--v2-fold-b'); }
 }
 
-/** 앱의 답(lively:native-phone-ready)에 실린 막대 자리를 반영한다. 옛 앱은 이 값을 보내지 않으므로 그대로 둔다. */
+/** 앱의 답(lively:native-phone-ready)에 실린 막대 자리를 반영한다. 옛 앱은 이 값을 보낸 적이 없으므로 그대로 둔다. */
 export function applyNativeBars(detail: { bars?: unknown; fold?: unknown }): void {
-  if (detail.bars !== 'side' && detail.bars !== 'top') return;
+  const told = detail.bars === 'side' || detail.bars === 'top';
+  if (!told && !known) return;
+  //  한 번 알려 준 앱이 값을 빼면 막대가 위 · 아래로 돌아온 것이다 — 옆 배치에 멈춰 있지 않는다.
+  const to: NativeBars = detail.bars === 'side' ? 'side' : 'top';
   const next = parseFold(detail.fold, window.innerWidth);
-  const same = known && bars === detail.bars && next?.start === fold?.start && next?.end === fold?.end;
-  known = true; bars = detail.bars; fold = next;
+  const same = known && bars === to && next?.start === fold?.start && next?.end === fold?.end;
+  known = true; bars = to; fold = next;
+  (window as BarsWindow).__livelyNativeBars = to;
   if (same) return;
   paint();
   for (const fn of fns) fn();
+}
+
+//  액자 안 화면은 앱의 답을 직접 받지 못한다 — 답보다 먼저 뜬 액자는 바깥 창의 같은 답을 듣고 팔레트를 맞춘다.
+if (!known && window.top && window.top !== window) {
+  try {
+    const top = window.top as BarsWindow;
+    const learn = (): void => {
+      if (planted() !== 'side' && planted() !== 'top') return;
+      top.removeEventListener('lively:native-phone-ready', learn);
+      known = true; paint();
+    };
+    top.addEventListener('lively:native-phone-ready', learn);
+    window.addEventListener('pagehide', () => top.removeEventListener('lively:native-phone-ready', learn), { once: true });
+  } catch { /* 다른 출처의 바깥 창 */ }
 }
 
 phone.addEventListener('change', () => { paint(); for (const fn of fns) fn(); });

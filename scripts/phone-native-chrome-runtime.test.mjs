@@ -45,8 +45,10 @@ async function page(mode) {
     check(html.classList.contains('v2-fold-split') && html.style.getPropertyValue('--v2-fold-b') === '495.5px', 'a half-folded screen splits at the crease');
     emit('lively:native-phone-ready', { version: 1, documentId: id, headerVisible: true, bars: 'side', fold: { start: 20, end: 60 } }); await sleep(40);
     check(!html.classList.contains('v2-fold-split') && !html.style.getPropertyValue('--v2-fold-a'), 'a crease outside the usable range is ignored');
-    emit('lively:native-phone-ready', { version: 1, documentId: id, headerVisible: true }); await sleep(40);
-    check(html.classList.contains('v2-fold'), 'an answer without a bar report changes nothing');
+    check(window.__livelyNativeBars === 'side', 'framed pages can read where the bars are');
+    emit('lively:native-phone-ready', { version: 1, documentId: id, headerVisible: true }); await sleep(60);
+    check(!html.classList.contains('v2-bars-side') && html.classList.contains('v2-phone-app'), 'an app that stops naming the side has moved its bars back to the top');
+    emit('lively:native-phone-ready', { version: 1, documentId: id, headerVisible: true, bars: 'side' }); await sleep(60);
     emit('lively:native-phone-ready', { version: 1, documentId: id, headerVisible: false, bars: 'top' }); await sleep(60);
     check(!html.classList.contains('v2-fold') && !html.classList.contains('v2-bars-side') && last().headerVisible === false, 'turning the screen back to top bars restores the wide layout');
   } else if (mode === 'old') {
