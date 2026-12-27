@@ -633,6 +633,7 @@ export async function bootV2(): Promise<void> {
     //   설정·팀 수집·대화별 허용까지 다 펼쳐진 화면에서 사람은 «그래서 뭘 하지?» 가 된다. 이어서 할 사람에겐 링크 하나.
     if (landing) { renderRelayLanding(root, landing, team); return; }
   }
+  document.documentElement.dataset.shell = 'booting';   // #6916 — 아래 'ready' 까지 휴대폰 앱은 켤 때의 로고 화면을 걷지 않는다. 여기까지 온 부팅만 'ready' 에 닿는다(mobile/src/shell/launch.mjs)
   //  #6173 — 앱 문이 설 수 있는 부팅이면 셸을 그리기 **전에** 덮는다(문 상태는 아래 planAppGate 가 계정 서버에 묻는다 — 그동안 워크스페이스가 반짝 보였다).
   coverAppGate();
   // #1891 — 받은 알림 배너. 화면과 무관하게 돈다(「확인할 것」 안에서만 띄우면 보고 있어야 알림이 뜬다).
@@ -1040,6 +1041,7 @@ export async function bootV2(): Promise<void> {
   //   라우터가 탭 주소를 먼저 바꾸도록 한 박자 뒤에 본다.
   window.addEventListener('hashchange', () => { setTimeout(markViewedSessionSeen, 0); });
   shellUp();   // #6173 — 셸이 섰다(탭 · 라우터) — 문이 그 전에 풀렸으면 이제 갈 곳을 정한다
+  document.documentElement.dataset.shell = 'ready';   // #6916 — 첫 화면까지 그렸다
   //  창을 닫는다 — 떠남을 끝까지 보낸다(keepalive). 새로고침도 여기로 오지만, 다시 뜬 화면이 곧바로 도장을 찍는다.
   window.addEventListener('pagehide', () => { if (viewingSid) { leaveViewed(viewingSid, true); viewingSid = ''; } });
   //  #4996 — 세션 화면이 터미널 ↔ 대화로 보기를 바꿨다 → 곧바로 도장(그 값을 싣는다). 손길은 창 전체에서 센다(v2/presence.ts activeNow).
