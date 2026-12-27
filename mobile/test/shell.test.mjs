@@ -1,6 +1,6 @@
 // 셸(src/shell/main.mjs)을 실제로 묶어(esbuild) 가짜 웹뷰에서 돌린다 — Capacitor 플러그인은 기록하는 가짜로 갈아 끼운다.
 //  판정 함수의 표(pages.test)가 아니라 **배선**을 본다: 어느 문서에서 무엇을 부르고 어디로 가는가.
-import { test } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
@@ -28,9 +28,13 @@ export const Preferences = {
   remove: async ({ key }) => { delete F.store[key]; },
 };`;
 
+//  시험마다 하는 일은 시계를 기다리는 것뿐이고 문서도 저마다 따로다 — 모아서 맨 끝에서 함께 돌린다(한 줄로 세우면 32초가 든다).
+const cases = [];
+const test = (name, fn) => cases.push([name, fn]);
+
 let bundled = null;
-async function shellSource() {
-  if (bundled) return bundled;
+const shellSource = () => (bundled ||= bundle());
+async function bundle() {
   const out = await build({
     entryPoints: [fileURLToPath(new URL("../src/shell/main.mjs", import.meta.url))],   // .pathname 은 윈도우에서 /C:/… 가 되어 못 찾는다
     bundle: true, format: "iife", platform: "browser", write: false, logLevel: "silent",
@@ -43,8 +47,7 @@ async function shellSource() {
       },
     }],
   });
-  bundled = out.outputFiles[0].text;
-  return bundled;
+  return out.outputFiles[0].text;
 }
 
 /** 가짜 문서 하나에서 셸을 돌린다. */
@@ -81,7 +84,7 @@ async function runShell({ href, native = true, platform = "ios", store = {}, ans
     ...(bar ? { webkit: { messageHandlers: { livelyPhoneChrome: {} } } } : {}),
   };
   const navigator = { userAgent: "Mozilla/5.0 (iPhone) LivelyMobile/1.0.0", onLine: online };
-  //  fast 배로 빨리 가는 시계 — 8초 · 10초 한도를 실제로 기다리지 않고 본다. 남은 타이머가 시험 프로세스를 붙들지 않게 unref 한다.
+  //  fast 배로 빨리 가는 시계 — 12초 · 10초 한도를 실제로 기다리지 않고 본다. 남은 타이머가 시험 프로세스를 붙들지 않게 unref 한다.
   const born = Date.now();
   const now = () => born + (Date.now() - born) * fast;
   class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(now()); } static now() { return now(); } }
@@ -330,7 +333,7 @@ test("S20 워크스페이스를 열지 못하면 — 까닭을 말하고 덮개�
   assert.deepEqual(s.nav, [["replace", HOME], ["replace", HOME]]);
 });
 
-test("S21 인터넷이 끊겨 있으면 — 8초를 기다리지 않고 바로 그렇게 말한다", async () => {
+test("S21 인터넷이 끊겨 있으면 — 12초를 기다리지 않고 바로 그렇게 말한다", async () => {
   const s = await runShell({ href: "capacitor://localhost/", store: LAST, online: false });
   assert.equal(s.html.view, "stuck");
   assert.match(s.els.status.textContent, /^인터넷에 연결되어 있지 않습니다\./);
@@ -500,3 +503,5 @@ test("S37 덮개가 이미 걷혔으면 — 화면의 로고를 숨겼다 보이
   assert.ok(s.covered());                                     // hide 를 부르지 않았다
   assert.equal(s.els.opening.style.visibility, undefined);
 });
+
+describe("셸", { concurrency: 8 }, () => { for (const [name, fn] of cases) it(name, fn); });
