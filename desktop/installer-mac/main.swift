@@ -330,9 +330,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
   }
   /// 다 쓴 설치 디스크를 꺼낸다. 이 프로그램이 거기서 돌고 있으므로 끝난 뒤에 꺼내게 맡긴다.
+  /// 설치 디스크를 꺼낸다. Finder 가 그 디스크를 읽는 중이면 한 번에 꺼내지지 않는다(2026-12-28 네 번 중 한 번) — 스무 초 동안 다시 해 본다.
   func eject() {
     guard let m = image?.mount else { return }
-    let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", "sleep 2; /usr/bin/hdiutil detach \"$1\" >/dev/null 2>&1", "sh", m]; try? p.run()
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", "for i in 1 2 3 4 5 6 7 8 9 10; do sleep 2; /usr/bin/hdiutil detach \"$1\" >/dev/null 2>&1 && break; [ -d \"$1\" ] || break; done", "sh", m]; try? p.run()
   }
   @objc func byHand() { if let u = URL(string: Config.page) { NSWorkspace.shared.open(u) } }
   func windowShouldClose(_ w: NSWindow) -> Bool { NSApp.terminate(nil); return false }
