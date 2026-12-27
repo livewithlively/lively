@@ -12,7 +12,7 @@
 //  ④ **화면은 웹 UI 그대로다**(web-shell.mjs) — 로그인돼 있으면 창에 게이트웨이의 /ui/ 를 싣는다.
 //     앱에 화면 코드를 한 벌 더 두지 않는다(웹이 곧 앱).
 //  ⑤ **창은 하나다**(#5965 2026-12-07 결정) — 로그인된 사람은 워크스페이스 창만 본다. 종전의 설치 창(마법사)은 없앴다:
-//     · 로그인 안 된 사람만 작은 로그인 창(renderer/)을 본다 — 단추 하나(브라우저에서 로그인)와 맨 아래 작은 링크(서버 주소로 연결).
+//     · 로그인 안 된 사람만 로그인 창(renderer/)을 본다 — 온보딩 창과 같은 모양이고, 단추 하나([로그인하기])와 맨 아래 작은 링크([회사 서버 주소로 연결])가 있다.
 //     · 이 컴퓨터 설정(설치·노드·점검)은 워크스페이스 화면의 설정 칸이 `livelyDesktop.computer` 다리로 한다(computer-bridge.mjs).
 //     · 가입 · 초대 · 비밀번호는 브라우저의 웹이 한다. 앱은 그 로그인을 넘겨받는다(lively://open?…&code=… → app-first.exchangeCode).
 import { app, BrowserWindow, Tray, powerMonitor, powerSaveBlocker, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
@@ -42,7 +42,7 @@ import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploa
 import { AI_TOOL_ON_CONNECT, parseAiToolArg, ensureAiTool } from "./ai-login-local.mjs";   // #6220 가져오기의 [연결] 이 그 AI 도구를 깐다(Claude Code)
 import { AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, aiPcLoginFlow, runPcAiLogin, pcLoginStatus, signOutPcAi } from "./ai-login-local.mjs";
 import { gatewayAdvice } from "./gateway-input.mjs";
-import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
+import { appReady, signedInOf, windowSyncPlan, SIGNIN_TOP, SIGNIN_OPENING_MS, startupLogin, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
   computerStateOf, computerLinkView, nodeRegistrationParts, harnessWiredFrom, aiToolWireConfirmSpec, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine, kitUpdateConfirmSpec, nodeStartConfirmSpec,
   cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, repairSetupKit, doctorReport, kitUpdateReport, updateCheckStatus,
@@ -90,7 +90,7 @@ if (!isProdChannel()) {
 }
 const LIVELY_DIR = join(process.env.LIVELY_HOME || homedir(), ".lively");
 
-const APP_BOUNDS_FILE = join(LIVELY_DIR, "desktop-app-window.json");   // 워크스페이스 창의 크기·자리(로그인 창은 작고 고정이라 기억하지 않는다)
+const APP_BOUNDS_FILE = join(LIVELY_DIR, "desktop-app-window.json");   // 창의 크기·자리 — 워크스페이스 창과 로그인 창이 함께 쓴다(#6914 같은 자리에서 이어진다)
 const MAC_UPDATE_HANDOFF_FILE = join(LIVELY_DIR, "desktop-update-handoff.json");
 const WEB_PRELOAD = join(HERE, "..", "preload", "web.cjs");
 //  웹 칸 탭(남의 사이트)에 붙이는 **유일한** preload — 로그인 순간만 메인에 알린다(페이지에 아무것도 내놓지 않는다 · #5918).
@@ -125,14 +125,16 @@ let state = {                       // 트레이·창 선택·«이 컴퓨터 �
 };
 // ── 로그인 창(#5965 2026-12-07 «창은 하나») ── 로그인만 한다. 이 컴퓨터에 아무것도 깔지 않는다(그건 워크스페이스 화면의 설정 칸이 한다).
 //  ⚠ 계정 세션 · 토큰 · 승인 주소는 화면으로 보내지 않는다 — signinView 에는 화면 이름 · 사유 · 연결 코드(사람이 견줘 보는 값) · 브라우저가 넘긴 회사 서버 주소(gw)뿐이다.
-let signinView = { screen: "start", error: null, code: "", cloud: true, gw: "" };
+//   checking 브라우저에 된 로그인을 확인하는 중(screen "opening") · failedAt 어디서 실패했나("login" | "open" — 로그인은 됐는데 화면을 못 열었다)
+//   out 로그인이 풀려 이 창으로 왔다 · own 회사 서버를 쓰던 컴퓨터다.
+let signinView = { screen: "start", checking: false, error: null, failedAt: "login", out: false, code: "", cloud: true, gw: "", own: false };
 let signingIn = false;              // 로그인 흐름이 도는 중(시작 → 승인 대기 → 세션 심기 → 워크스페이스 열기) — 두 번 돌지 않게, 그 사이 창 맞춤이 따로 창을 열지 않게
 let loginAbort = null;              // 기다리는 승인 폴 루프의 AbortController
 let loginUrl = null;                // 승인 주소 — [브라우저 다시 열기] 가 이걸 연다(화면이 URL 을 넘기지 않는다)
 let linkBusy = false;               // 앱 주소(lively://open)를 처리하는 중 — 넘겨받기 코드는 한 번만 쓰이고, 그 사이 창 맞춤이 따로 창을 열지 않는다
 let accountEmail = null;            // 계정 세션의 이메일 — «이 컴퓨터 설정» 이 누구로 로그인했는지 보여 준다(계정 서버 /api/me · 넘겨받기 응답)
 let accountEmailFor = null;         // 그 이메일을 받아 온 세션 값 — 세션이 바뀌면 다시 묻는다
-//  지금 계정이 이 앱의 [계속하기](loginStart)로 로그인한 것인가 — 그때만 이 PC 설정 확인 창에 [취소] 가 없다(auto-tool.mjs ⚠).
+//  지금 계정이 이 앱의 [로그인하기](loginStart)로 로그인한 것인가 — 그때만 이 PC 설정 확인 창에 [취소] 가 없다(auto-tool.mjs ⚠).
 //   앱 주소(lively://open)가 계정을 들여왔거나 바꿨으면 false, 앱을 다시 켜서 모르면 false(기본).
 let accountByApp = false;
 //  그 로그인이 연 워크스페이스(#6066) — 이 PC 준비를 묻지 않는 곳은 여기 하나뿐이다(auto-tool asklessFor).
@@ -219,6 +221,7 @@ function syncWindows(wasSignedIn) {
   const plan = windowSyncPlan({ was: wasSignedIn, now, appVisible: appWinVisible(), signinVisible: signinVisible(), flowBusy: signingIn || linkBusy });
   // 로그인이 풀렸으면 실려 있던 화면은 **보이든 말든** 내린다 — 로그인 없는 화면을 숨긴 창에 살려 두지 않는다(그 화면도 다리를 부를 수 있다).
   if (wasSignedIn && !now) dropAppPage();
+  if (wasSignedIn && !now && !signingIn) setSignin({ screen: "start", error: null, code: "", gw: "", out: true, own: usesOwnServer() });   // 로그인 창이 «로그아웃되었습니다» 라고 말한다(#6914)
   if (wasSignedIn !== now) void guest?.sync();   // #6707 로그인이 풀리면 격리 실행도 바로 끈다
   if (plan === "to-signin") { showSignIn(); return; }
   if (plan === "to-app") { showMain(); hideSignIn(); }
@@ -337,16 +340,6 @@ function saveWebBg(bg) {
   try { mkdirSync(LIVELY_DIR, { recursive: true }); writeFileSync(WEBBG_FILE, JSON.stringify({ bg })); }
   catch { /* 저장 실패는 치명이 아니다 — 다음 실행이 OS 설정으로 시작할 뿐 */ }
 }
-// OS 테마가 바뀌면(라이트↔다크) 로그인 창의 Windows 창 버튼 색을 따라 바꾼다 — 그 창의 CSS 는 prefers-color-scheme 로
-//  이미 스스로 바뀌므로, 안 맞추면 버튼 자리만 옛 색으로 남는다. 웹 창은 페이지가 관찰·보고하므로 여기서 안 건드린다.
-try {
-  nativeTheme.on("updated", () => {
-    if (process.platform !== "win32") return;
-    const o = frameOptions("win32", osTheme()).titleBarOverlay;
-    try { if (win && !win.isDestroyed()) win.setTitleBarOverlay(o); } catch { /* 비치명 */ }
-  });
-} catch { /* 테스트 스텁 등 nativeTheme 없음 */ }
-
 // ── 창 배치 기억 ────────────────────────────────────────────────────────────
 // 판단(화면 밖 좌표 버리기·최소 크기)은 window-bounds.mjs 가 하고 여기선 읽고 쓰기만 한다(워크스페이스 창 — loadAppBounds).
 function workAreas() {
@@ -734,14 +727,19 @@ function isMacSigned() {
 }
 
 // ── 창 ──────────────────────────────────────────────────────────────────────
-// 로그인 창 — 로그인 안 된 사람이 보는 **유일한** 창이다(#5965 2026-12-07 «창은 하나»). 단추 하나(브라우저에서 로그인)와 작은 링크(서버 주소로 연결)뿐이라
-//  작고 크기를 바꾸지 않는다. 로그인된 사람에게는 띄우지 않는다 — 그 사람의 창은 워크스페이스 화면이다(showMain 이 고른다).
+// 로그인 창 — 로그인 안 된 사람이 보는 **유일한** 창이다(#5965 2026-12-07 «창은 하나»). 로그인된 사람에게는 띄우지 않는다 — 그 사람의 창은 워크스페이스 화면이다(showMain 이 고른다).
+//  크기와 자리는 워크스페이스 창과 같다(#6914 원준 2026-12-27 «온보딩이랑 같이 떠야 하는 창인데 너무 이질적») — 두 창이 같은 기록(APP_BOUNDS_FILE)을 쓰므로
+//   로그인이 끝나면 같은 자리에 온보딩이 서고, 로그아웃하면 보던 자리에 이 창이 선다. 맨 윗줄은 테마와 상관없이 뒤 그림의 색이다.
 function showSignIn() {
-  if (win && !win.isDestroyed()) { win.show(); win.focus(); return win; }
+  if (win && !win.isDestroyed()) {
+    if (!win.isVisible()) { try { const b = loadAppBounds(); if (Number.isFinite(b.x)) win.setBounds(b); } catch { /* 자리를 못 맞춰도 창은 연다 */ } }
+    win.show(); win.focus(); return win;
+  }
+  const frame = frameOptions(process.platform, osTheme());
   win = new BrowserWindow({
-    ...frameOptions(process.platform, osTheme()), width: SIGNIN_WINDOW.width, height: SIGNIN_WINDOW.height,
-    resizable: false, maximizable: false, fullscreenable: false, center: true, title: channelTitle("라이블리"), show: false,
-    backgroundColor: osThemeBg(),   // #1683 — 첫 그림 전 흰 번쩍임 방지(로그인 창은 OS 설정을 따른다)
+    ...loadAppBounds(), ...frame, ...(frame.titleBarOverlay ? { titleBarOverlay: { ...frame.titleBarOverlay, ...SIGNIN_TOP } } : {}),
+    minWidth: APP_WINDOW_MIN.width, minHeight: APP_WINDOW_MIN.height, fullscreenable: false, title: channelTitle("라이블리"), show: false,
+    backgroundColor: SIGNIN_TOP.color,   // #1683 — 첫 그림 전 흰 번쩍임 방지(뒤 그림의 색)
     autoHideMenuBar: true,   // frameless 에서 메뉴 막대가 남으면 그게 곧 '이상한 바' 다 — Alt 로는 나온다
     webPreferences: {
       preload: join(HERE, "..", "preload", "preload.cjs"),
@@ -755,14 +753,19 @@ function showSignIn() {
   win.on("hide", () => scheduleAutoApply());
   win.on("show", () => { if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; } });
   win.on("closed", () => { win = null; });
+  win.on("moved", () => saveBoundsOf(win));
+  win.on("resized", () => saveBoundsOf(win));
   win.loadFile(join(HERE, "..", "renderer", "index.html"));
   return win;
 }
 function hideSignIn() { if (win && !win.isDestroyed() && win.isVisible()) hideWindow(win); }
 const send = (ch, payload) => { try { win?.webContents.send(ch, payload); } catch { /* 창 없음 */ } };
+/** 이 컴퓨터가 회사 서버에 이어져 있었나(~/.lively/gateway-url) — 로그인이 풀려도 남는 기록이다. 그 사람은 회사 서버 주소로만 다시 들어온다. */
+const usesOwnServer = () => upgradeRoute({ gatewayUrl: state.gatewayUrl, cloudUrl: cloudOrNull() }) === "gateway";
 /** 로그인 창이 그릴 것 — 화면 이름 · 사유 · 연결 코드 · 버전뿐이다(세션 · 토큰 · 승인 주소는 싣지 않는다). */
 const signinPayload = () => ({ ...signinView, appVersion: safeAppVersion(), platform: process.platform, channel: CHANNEL.label || null });   // channel = 시험용 번들의 표시(#6074) — 운영은 null
-function setSignin(patch) { signinView = { ...signinView, ...patch }; send(IPC.SIGNIN, signinPayload()); }
+//  실패한 자리 · 로그아웃 표시 · 확인 중 표시는 그 화면 하나의 것이다 — 새 화면을 보낼 때 다시 주지 않으면 걷힌다.
+function setSignin(patch) { signinView = { ...signinView, checking: false, failedAt: "login", out: false, ...patch }; send(IPC.SIGNIN, signinPayload()); }
 
 // ── 웹 UI 창들에 밀기 (#1838) ───────────────────────────────────────────────
 // 로그인 창(send)과 달리 창이 여럿이다 — 라이블리 화면 + 거기서 연 자식 창(터미널 새 창 등). **게이트웨이 출처를
@@ -1533,10 +1536,12 @@ function loadAppBounds() {
   try { return normalizeBounds(JSON.parse(readFileSync(APP_BOUNDS_FILE, "utf8")), workAreas(), opts); }
   catch { return normalizeBounds(null, workAreas(), opts); }
 }
-function saveAppBounds() {
+function saveAppBounds() { saveBoundsOf(appWin); }
+/** 이 창의 크기·자리를 적는다 — 워크스페이스 창과 로그인 창이 같은 기록을 쓴다. */
+function saveBoundsOf(w) {
   try {
-    if (!appWin || appWin.isDestroyed() || appWin.isMinimized() || appWin.isFullScreen()) return;
-    const b = pickBounds(appWin.getNormalBounds ? appWin.getNormalBounds() : appWin.getBounds());
+    if (!w || w.isDestroyed() || w.isMinimized() || w.isFullScreen()) return;
+    const b = pickBounds(w.getNormalBounds ? w.getNormalBounds() : w.getBounds());
     if (!b) return;
     mkdirSync(LIVELY_DIR, { recursive: true });
     writeFileSync(APP_BOUNDS_FILE, JSON.stringify(b));
@@ -2143,7 +2148,7 @@ function bootstrapFailNote(src, cli) {
   if (src.cloud) {
     return `라이블리 클라우드에서 라이블리 CLI 를 받지 못했습니다: ${src.url}\n`
       + "네트워크(사내 프록시·방화벽)가 이 주소를 막고 있지 않은지 확인한 뒤 다시 시도하세요. "
-      + "회사가 자체 서버에 설치한 라이블리라면 로그아웃한 뒤 로그인 창 아래의 [서버 주소로 연결] 로 로그인하세요.";
+      + "회사가 자체 서버에 설치한 라이블리라면 로그아웃한 뒤 로그인 창 아래의 [회사 서버 주소로 연결] 로 로그인하세요.";
   }
   // ★ 여기서 "주소가 맞는지 확인하세요" 로 끝내면 사람은 **맞는 주소를 어디서 보는지**를 모른다(#2044).
   //  매니지드에서 가장 흔한 원인이 그것이라(로그인 주소를 넣음) 다음 행동을 같이 준다.
@@ -2193,9 +2198,10 @@ function detectNow() { return detectHarnesses({ exists: existsSync, env: process
 
 /**
  * 로그인 — 로그인 창의 두 단추.
- *  · cloud   [브라우저에서 로그인] — 브라우저에 이미 된 로그인을 넘겨받는다(#6004 browser-login.mjs). 탭이 하나 열렸다 닫히고
+ *  · cloud   [로그인하기] · 앱을 처음 열었을 때 저절로(startupLogin) — 브라우저에 이미 된 로그인을 넘겨받는다(#6004 browser-login.mjs). 탭이 하나 열렸다 닫히고
  *            계정 세션이 이 앱의 쿠키로 심긴다. 코드도 승인 단추도 없다. 이 컴퓨터에서 기다릴 수 없으면(포트를 못 연다) 종전 기기 코드 로그인으로 간다.
- *  · gateway [서버 주소로 연결] — 그 서버의 기기 코드 로그인(device-login.mjs)으로 토큰을 받아 이 컴퓨터에 저장한다.
+ *            창은 «여는 중» 이다가 SIGNIN_OPENING_MS 안에 로그인이 안 넘어오면 «브라우저에서 로그인하세요» 로 바뀐다(#6914).
+ *  · gateway [회사 서버 주소로 연결] — 그 서버의 기기 코드 로그인(device-login.mjs)으로 토큰을 받아 이 컴퓨터에 저장한다.
  *  끝은 언제나 워크스페이스 화면이다(openSignedIn) — 로그인 창은 내리고, 브라우저 뒤에 있던 앱 창을 앞으로 올린다.
  */
 async function loginStart({ mode, url } = {}) {
@@ -2205,7 +2211,12 @@ async function loginStart({ mode, url } = {}) {
   const cloud = mode !== "gateway";
   const back = cloud ? "start" : "server";
   //  실패는 그 단추가 있던 화면으로 되돌리고 사유를 적는다(취소는 사유 없이).
-  const fail = (error) => { setSignin({ screen: back, error: error || null, code: "" }); return { ok: false, error: error || null }; };
+  //  사유 없이 끝났는데 앱 주소를 처리하는 중이면 그 길이 로그인을 이어받은 것이다 — 시작 화면으로 되돌리지 않고 여는 중으로 둔다.
+  //  at "open" = 로그인은 됐는데 화면을 못 열었다(제목이 다르다).
+  const fail = (error, at = "login") => {
+    setSignin(!error && linkBusy ? { screen: "opening", error: null, code: "" } : { screen: back, error: error || null, failedAt: at, code: "", own: usesOwnServer() });
+    return { ok: false, error: error || null };
+  };
   signingIn = true;
   try {
     let base;
@@ -2217,22 +2228,24 @@ async function loginStart({ mode, url } = {}) {
       try { argvFor("login", { gateway: advice.url }); } catch (e) { return fail(e.message); }   // 형식 검사(한 자)
       base = advice.url;
     }
-    //  ★ [브라우저에서 로그인] — 브라우저의 로그인을 넘겨받는다(#6004). 창에는 코드 없이 «브라우저에서 로그인하세요» 만 보인다.
-    //   브라우저가 이미 로그인돼 있으면 탭이 곧바로 닫히고 아래에서 워크스페이스가 열린다.
+    //  ★ 브라우저의 로그인을 넘겨받는다(#6004). 브라우저가 이미 로그인돼 있으면 탭이 곧바로 닫히고 아래에서 워크스페이스가 열린다.
+    //   그래서 먼저 «여는 중» 을 보이고, 몇 초 안에 안 넘어올 때만 사람에게 로그인하라고 한다(#6914 — 가입을 마친 사람에게 로그인하라고 하지 않는다).
     let handed = null;
     if (cloud) {
-      setSignin({ screen: "wait", code: "", cloud, error: null, gw: "" });
+      setSignin({ screen: "opening", checking: true, code: "", cloud, error: null, gw: "" });
       showSignIn();
       const ctl = new AbortController();
       loginAbort = ctl;
+      const slow = setTimeout(() => setSignin({ screen: "wait" }), SIGNIN_OPENING_MS);
       try {
         handed = await browserLogin({
           base, createServer: createHttpServer, randomBytes, createHash, signal: ctl.signal,
           openUrl: (u) => shell.openExternal(u), onUrl: (u) => { loginUrl = u; },
-          exchange: ({ code, verifier }) => exchangeCode({ base, code, verifier, fetchImpl: fetch }),
+          //  로그인이 넘어왔다 — 기다리던 화면이었으면 여는 중으로 되돌린다.
+          exchange: ({ code, verifier }) => { clearTimeout(slow); setSignin({ screen: "opening" }); return exchangeCode({ base, code, verifier, fetchImpl: fetch }); },
           acceptServer: true,
         });
-      } finally { loginAbort = null; loginUrl = null; }
+      } finally { clearTimeout(slow); loginAbort = null; loginUrl = null; }
       //  회사 라이블리를 쓰는 사람이었다(#6719) — 계정 서버가 그 주소를 넘겼다. 주소 칸을 채운 화면까지만 간다. 연결은 사람이 주소를 보고 [다음] 을 누를 때 한다.
       if (handed.server) {
         setSignin({ screen: "server", error: null, code: "", gw: handed.server });
@@ -2248,8 +2261,11 @@ async function loginStart({ mode, url } = {}) {
     if (handed) r = { ok: true, accountSession: handed.session.value, handoff: handed };
     else {
       const s0 = await deviceStart({ base, label: deviceLabel(hostname()), purpose: cloud ? DESKTOP_ACCOUNT_PURPOSE : undefined, fetchImpl: fetch, randomBytes, createHash });
-      //  브라우저 로그인을 모르는 구 서버 — 종전엔 CLI 가 토큰을 받아 적는 설치 흐름으로 넘겼다. 이 창에는 그 화면이 없다: 무엇을 해야 하는지 말한다.
-      if (!s0.ok) return fail(s0.unsupported && !cloud ? `${s0.error}\n서버를 최신 버전으로 올려 달라고 관리자에게 요청하세요.` : s0.error);
+      //  브라우저 로그인을 모르는 구 서버 — 종전엔 CLI 가 토큰을 받아 적는 설치 흐름으로 넘겼다. 이 창에는 그 화면이 없다: 무엇을 해야 하는지 말한다(s0.error).
+      if (!s0.ok) {
+        logLine({ stream: "raw", line: `로그인 시작 실패 — ${s0.detail}` });
+        return fail(cloud && !s0.unsupported ? "서버에 연결하지 못했습니다. 네트워크를 확인하고 다시 시도하세요." : s0.error);   // 라이블리 클라우드에는 확인할 주소가 없다
+      }
       loginUrl = s0.start.verification_uri_complete || s0.start.verification_uri || null;
       setSignin({ screen: "wait", code: String(s0.start.user_code || ""), cloud, error: null });
       showSignIn();
@@ -2263,6 +2279,7 @@ async function loginStart({ mode, url } = {}) {
           signal: ctl.signal });
       } finally { loginAbort = null; loginUrl = null; }
       if (!r.ok) return fail(r.cancelled ? null : r.error);
+      setSignin({ screen: "opening", code: "" });
     }
     if (r.accountSession) {
       //  계정 세션은 **계정 서버에 청했을 때만** 받는다 — 회사 서버가 이 칸을 실어 보내면 그 값이 계정 서버 쿠키로 심겨
@@ -2282,7 +2299,7 @@ async function loginStart({ mode, url } = {}) {
     } else {
       // 워크스페이스 토큰 — 회사 서버, 또는 계정 로그인을 모르는 옛 계정 서버가 준 답. 이 컴퓨터에 저장하면 그 토큰으로 화면이 열린다.
       const gw = normGateway(cloud ? r.gateway : base);
-      if (!r.token || !gw) return fail("로그인은 됐지만 워크스페이스 주소를 받지 못했습니다. 다시 시도하세요.");
+      if (!r.token || !gw) return fail("로그인은 됐지만 워크스페이스 주소를 받지 못했습니다. 다시 시도하세요.", "open");
       const prof = await fetchProfile({ gateway: gw, token: r.token, fetchImpl: fetch });
       if (!prof.ok && prof.rejected) return fail(prof.error);
       const saved = saveGatewayLogin(gw, r.token);
@@ -2290,9 +2307,9 @@ async function loginStart({ mode, url } = {}) {
       await refreshState();
     }
     const opened = await openSignedIn(r.handoff ? { list: r.handoff.workspaces } : {});
-    if (!opened || opened.ok === false) return fail((opened && opened.error) || "라이블리 화면을 열지 못했습니다.");
+    if (!opened || opened.ok === false) return fail((opened && opened.error) || "로그인은 됐지만 화면을 불러오지 못했습니다. 네트워크를 확인하고 다시 시도하세요.", "open");
+    hideSignIn();   // 창을 먼저 내린다 — 아래 줄이 앞서면 로그인을 마친 사람에게 «로그인하세요» 가 한순간 비친다(#6914)
     setSignin({ screen: "start", error: null, code: "" });
-    hideSignIn();
     //  로그인은 브라우저에서 끝났다 — 앞에 있는 것은 브라우저다. 앱 창을 앞으로 올려 온보딩을 이어 가게 한다.
     bringAppFront();
     return { ok: true };
@@ -4075,10 +4092,15 @@ else {
     pendingLink = null;
     const linkDecides = !!(link0 && link0.kind === "open");
     if (!linkDecides) { if (first === "signin") showSignIn(); else if (first === "app" || reopen) showMain(); }
+    //  앱을 처음 연 사람은 방금 브라우저에서 가입했다 — 로그인을 저절로 받아 온다(#6914). 처음인지는 이 파일 하나로 안다(창 자리 기록이 있으면 이 판이 나오기 전부터 쓰던 앱이다).
+    const openedFile = join(LIVELY_DIR, "desktop-opened");
+    const autoLogin = !linkDecides && startupLogin({ first, openedBefore: existsSync(openedFile) || existsSync(APP_BOUNDS_FILE), startedHidden, own: usesOwnServer() });
+    if (!startedHidden) { try { mkdirSync(LIVELY_DIR, { recursive: true }); writeFileSync(openedFile, ""); } catch { /* 못 적으면 다음에도 처음으로 본다 */ } }
     // #5965 — 웹의 «앱에서 열기»(lively://)를 이 앱이 받는다. 개발 실행(electron .)은 등록하지 않는다(설치된 앱의 등록을 가로챈다).
     try { if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME); } catch { /* 비치명 — 앱에서 [브라우저에서 로그인] 으로도 들어올 수 있다 */ }
     started = true;
     if (link0) openLink(link0);
+    else if (autoLogin) void loginStart({ mode: "cloud" }).catch(() => { /* 사유는 로그인 창이 말한다 */ });
     // 노드는 앱 밖에서도 죽고 살아난다(OS 데몬·사용자의 `lively node stop`). 주기적으로 되읽지 않으면
     //  트레이가 옛 상태를 계속 보여준다. 30초 — 사람이 느끼기엔 실시간이고 `status` 호출은 가볍다.
     const poll = setInterval(() => { if (!running && !computerBusy) void refreshState({ deep: true }); syncFolderWatchers(); void guest?.sync(); }, 30_000);

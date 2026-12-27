@@ -87,7 +87,8 @@ async function launchOnce(bin, args, version) {
   const profile = join(box, "profile");
   // 프로필을 따로 두는 이유: 이 컴퓨터에 라이블리가 켜져 있으면 «두 번째 실행» 으로 보고 바로 꺼진다.
   // 포트는 앱이 고르게 하고 그 프로필의 파일에서 읽는다 — 정해 둔 포트를 다른 프로그램이 쓰면 남의 화면을 잰다.
-  const app = spawn(bin, [`--user-data-dir=${profile}`, "--remote-debugging-port=0", ...args], { env: { ...process.env, LIVELY_HOME: box }, stdio: ["ignore", "pipe", "pipe"] });
+  // --hidden: 새 홈이라 «처음 연 앱» 이 된다. 이 인자가 없으면 앱이 로그인을 저절로 시작해 이 컴퓨터의 브라우저를 연다(web-shell.startupLogin).
+  const app = spawn(bin, ["--hidden", `--user-data-dir=${profile}`, "--remote-debugging-port=0", ...args], { env: { ...process.env, LIVELY_HOME: box }, stdio: ["ignore", "pipe", "pipe"] });
   let log = "", ended = null;
   app.stdout.on("data", (d) => { log += d; });
   app.stderr.on("data", (d) => { log += d; });

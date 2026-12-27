@@ -314,8 +314,10 @@ t("W2 main — 스킴 · 앱 식별자 · 업데이트 · 옛 설치본 정리 �
   assert.match(main, /channel: CHANNEL\.label \|\| null/);
   assert.equal((main.match(/title: channelTitle\("라이블리"\)/g) || []).length, 3, "창을 만드는 세 자리(로그인 · 워크스페이스 · 자식 창)의 제목");
   assert.match(main, /if \(CHANNEL\.label\) \{\n  app\.on\("browser-window-created"/, "페이지가 제목을 바꾸면 표시가 사라진다");
-  assert.match(read("../renderer/app.js"), /view\.channel \? `라이블리 \$\{view\.channel\}` : "라이블리"/);
-  assert.match(read("../renderer/index.html"), /<span id="brand-name">라이블리<\/span>/);
+  //  로그인 창에는 로고가 없다(#6914 온보딩과 같은 모양) — 시험용 번들만 카드 아래에 «QA 버전 …» 을 보인다.
+  assert.match(read("../renderer/app.js"), /\$\("channel"\)\.textContent = view\.channel \|\| "";\n  \$\("meta"\)\.classList\.toggle\("qa", !!view\.channel\);/);
+  assert.match(read("../renderer/index.html"), /<p class="meta" id="meta"><b id="channel"><\/b><span id="ver"><\/span><\/p>/);
+  assert.match(read("../renderer/style.css"), /\n\.meta\.qa \{[^}]*clip-path: none;[^}]*\}/, "시험용 번들의 표시가 보이지 않는다");
 });
 
 // ── P. 패키지 안 package.json 을 읽는 길 — 임시 폴더에 번들과 같은 모양을 만들어 본다 ─────────────
@@ -422,11 +424,6 @@ t("Q1 ★ QA 빌드 설정 — 운영 설정을 물려받되 이름 · 식별자
   assert.notEqual(cfg.icon, base.icon);
   assert.equal(cfg.mac.icon, undefined); assert.equal(cfg.win.icon, undefined); assert.equal(cfg.nsis.installerIcon, undefined);
   assert.match(readFileSync(new URL("../tools-gen-icon.mjs", import.meta.url), "utf8"), /build\/icon-qa\.png/);
-  // 로그인 창의 로고도 그 앱의 아이콘과 같은 색이다(원준 2026-12-25 «여기 화면 아직도 앱 로고 바뀐거 반영 안됐는데»).
-  const hexOf = (name) => { const m = new RegExp(`const ${name} = \\[0x(..), 0x(..), 0x(..)\\]`).exec(readFileSync(new URL("../tools-gen-icon.mjs", import.meta.url), "utf8")); return "#" + m.slice(1, 4).join("").toUpperCase(); };
-  const paint = /\$\("brand-tile"\)\.setAttribute\("fill", view\.channel \? "(#\w{6})" : "(#\w{6})"\)/.exec(readFileSync(new URL("../renderer/app.js", import.meta.url), "utf8"));
-  assert.deepEqual([paint?.[1], paint?.[2]], [hexOf("QA"), hexOf("BRAND")]);
-  assert.match(readFileSync(new URL("../renderer/index.html", import.meta.url), "utf8"), /<rect id="brand-tile"/);
   assert.equal(cfg.mac.hardenedRuntime, base.mac.hardenedRuntime);
   assert.deepEqual(cfg.win.signtoolOptions, base.win.signtoolOptions);
   assert.equal(cfg.nsis.oneClick, base.nsis.oneClick);
