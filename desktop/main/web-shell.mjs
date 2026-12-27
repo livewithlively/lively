@@ -101,11 +101,13 @@ export function workspaceDriftFrom(navigatedUrl, gatewayUrl) {
  * 웹이 새 창을 열려 할 때(`window.open`·`target=_blank`) 어디에 열지.
  *  - "child"    같은 출처의 http(s) → 앱 안의 새 창(터미널 새 창·그래프 등 — 토큰이 같은 localStorage 라 그대로 로그인 상태)
  *  - "external" 다른 출처의 http(s) → 시스템 브라우저(노션 링크·IdP·문서 — 앱 안에 남의 사이트를 두지 않는다)
+ *  - "external" 슬랙 앱을 여는 주소 하나(`slack://open`) — 팀 온보딩의 [슬랙 열기]. 정확히 그 주소만이다: 값이 붙은 주소는 열지 않는다(#6911)
  *  - "deny"     그 외(javascript:·file:·data: 등) → 열지 않는다
  */
 export function openTargetFor(url, gatewayUrl) {
   let u;
   try { u = new URL(String(url || "")); } catch { return "deny"; }
+  if (u.href === "slack://open") return "external";
   if (u.protocol !== "http:" && u.protocol !== "https:") return "deny";
   const origin = webOrigin(gatewayUrl);
   return origin && u.origin === origin ? "child" : "external";

@@ -70,6 +70,8 @@ ipcRenderer.on("lively-web:open-settings", (_e, payload) => {
 contextBridge.exposeInMainWorld("livelyDesktop", {
   platform: boot.platform || null,
   appVersion: boot.appVersion || null,
+  // `slack://open` 을 열 줄 안다(web-shell openTargetFor · #6911). 옛 앱은 이 주소를 막으므로, 이 표시가 없으면 화면이 슬랙의 웹 주소로 연다.
+  opensSlack: true,
   // 커스텀 타이틀바 능력(#1541 → 2026-08-20 인수인계). **frameless 창일 때만** 값이 있다 —
   //  웹은 이게 있으면 창 맨 윗줄을 자기가 그리고(탭 줄), 없으면(브라우저·리눅스) 종전 배치를 유지한다.
   titlebar: boot.frameless ? { height: TITLEBAR_H } : null,

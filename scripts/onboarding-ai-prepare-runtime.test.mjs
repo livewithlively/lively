@@ -111,16 +111,16 @@ async function PAGE_MAIN() {
   const rowGo = (host, re) => { const w = [...host.querySelectorAll(".ob-ai-item")].find((x) => re.test(x.innerText || "")); return w ? w.querySelector(".ob-ai-go") : null; };
   const noteText = (host) => ((host.querySelector(".ob-ai-note") && !host.querySelector(".ob-ai-note").hidden) ? host.querySelector(".ob-ai-note").innerText : "").replace(/\s+/g, " ");
 
-  //  Q1~Q4 — 준비 중 → (4초 뒤) 준비 중 → 한 번 못 물음(500) → ready
+  //  Q1~Q4 — 준비 중 → (1.5초 뒤) 준비 중 → 한 번 못 물음(500) → ready
   PREP = ["preparing", "preparing", 500, "ready"];
   let host = mount();
   await sleep(500);
   R.q1 = { ...view(host), accounts: calls.accounts, firstRetry: calls.prepare[0] ? calls.prepare[0].retry : null, asks: n(), starts: starts() };
-  await sleep(4300);
+  await sleep(1700);
   R.q2 = { ...view(host), asks: n() };
-  await sleep(4300);
+  await sleep(1500);
   R.q3 = { ...view(host), asks: n() };
-  await sleep(4600);
+  await sleep(2000);
   R.q4 = { ...view(host), asks: n(), accounts: calls.accounts };
   await sleep(4500);
   R.q4.asksLater = n();
@@ -253,7 +253,7 @@ t("Q1 준비 중 → 안내만 · 목록·계정 목록 안 묻기 · «연결�
   assert.equal(R.q1.firstRetry, false, "첫 물음이 retry 다 — 실패 뒤 5분 막음을 사람 몰래 푼다");
   assert.equal(R.q1.starts, 0, "★ 장면을 열자마자 계정 만들기를 시작했다(start:true) — PC 길을 고를 사람도 치른다");
 });
-t("Q2 4초 뒤 다시 묻는다 · 아직 준비 중이면 그대로", () => {
+t("Q2 1.5초 뒤 다시 묻는다 · 아직 준비 중이면 그대로", () => {
   assert.ok(R.q2.asks >= 2, `다시 묻지 않았다(${R.q2.asks})`);
   assert.match(R.q2.text, PREPARING); assert.equal(R.q2.rows, 0);
 });

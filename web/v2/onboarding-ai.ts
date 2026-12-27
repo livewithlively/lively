@@ -223,7 +223,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   //  (#5031) 계정이 없는 줄의 [연결] — 서버 개인 계정을 만들고(그동안 안내 · 다른 [연결]은 막는다) 다 되면 목록을 다시 읽어 **누른 그 AI** 의
   //   로그인을 이어서 연다. 계정은 여기서만 만든다(사람이 서버 AI 를 고른 순간) — «PC에서 쓰는 AI로» 를 고를 사람은 아무것도 치르지 않는다.
   //   만들기는 20초 남짓이라 로그인 시작 요청 하나에 기다리게 두면 서버 상한(25초)에 걸려 «다시 눌러 주세요» 가 되기 쉽다 — 그래서 여기서 묻고 기다린다.
-  const PREP_POLL_MS = 4000;
+  const PREP_POLL_MS = 1500;   // 사람이 이 화면을 보며 기다린다(#6911 — 4초였다)
   let seating: Promise<void> | null = null;
   const setGoDisabled = (off: boolean): void => {
     for (const it of items.values()) { const go = it.act.querySelector<HTMLButtonElement>('.ob-ai-go'); if (go) go.disabled = off; }
@@ -231,7 +231,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   //  못 시작한 채 기다리지 않는다(격리 리뷰 — 첫 요청이 502 한 번이면 묻기만 되풀이하며 «만들고 있어요» 에 갇혔다): 서버가 «만드는 중» 이라고
   //   답할 때까지는 시작 요청을 다시 보내고, 그래도 연속 SEAT_MISS_MAX 번 못 시작하면(끊김 · absent) 실패처럼 «다시 해 보기» 를 보인다.
   //   첫 요청은 retry — 사람이 직접 누른 것이라 방금 실패 뒤의 5분 막음도 푼다(로그인 시작 awaitMemberSeat 와 같은 정책).
-  const SEAT_MISS_MAX = 5;
+  const SEAT_MISS_MAX = 13;
   const seatFail = (key: string, msg: string): void => {
     note.innerHTML = `${msg} 관리자에게 알려 주세요 — 그동안은 아래 «PC에서 쓰는 AI로» 를 쓰실 수 있어요. <button type="button" class="ob-linkbtn ob-ai-seat-retry">다시 해 보기</button>`;
     const again = note.querySelector<HTMLButtonElement>('.ob-ai-seat-retry')!;

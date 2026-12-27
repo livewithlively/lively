@@ -32,9 +32,9 @@
   #boot-splash .spin12 { color: var(--muted); }
   html[data-away] #boot-splash .spin12 * { animation-play-state: paused; }
   .boot-cap { margin: 0; font-size: 13.5px; }
-  /* 10초가 넘으면 그때 한 줄 — 모듈 로드가 죽어 이 판이 영영 서 있을 때 사람이 할 수 있는 일을 말한다. */
+  /* 10초가 넘으면 그때 단추 하나 — 모듈 로드가 죽어 이 판이 영영 서 있을 때 여기서 다시 부른다(글로 «새로고침해 주세요» 라고 시키지 않는다 · #6911). */
   /*  visibility 로 감춘다 — opacity 만 0 이면 보이지 않는데도 접근성 트리에는 남아, 정상 부팅 중인 스크린리더 사용자가 «새로고침» 을 듣는다. */
-  .boot-hint { margin: 0; font-size: 12.5px; color: var(--muted); opacity: 0; visibility: hidden; animation: boot-hint-in 300ms ease 10s forwards; }
+  .boot-hint { opacity: 0; visibility: hidden; animation: boot-hint-in 300ms ease 10s forwards; }
   @keyframes boot-hint-in { to { opacity: 1; visibility: visible; } }
   @media (prefers-reduced-motion: reduce) { #boot-splash, #gate:not([hidden]) ~ #boot-splash, #app:not([hidden]) ~ #boot-splash { transition: none; } }
 </style>
@@ -221,7 +221,7 @@
   <div class="wordmark boot-mark">Lively<span class="pulse-dot" aria-hidden="true"></span></div>
   <span class="spin12" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
   <p class="boot-cap">워크스페이스를 불러오는 중입니다.</p>
-  <p class="boot-hint">오래 걸리면 새로고침해 주세요.</p>
+  <button class="btn btn-ghost boot-hint" type="button" onclick="location.reload()">다시 불러오기</button>
 </div>
 
 <div id="toasts" aria-live="polite"></div>

@@ -104,7 +104,7 @@ test("★ 주소가 늦어도 화면을 덮지 않는다 — 상한은 «말하�
   assert.match(c, /Date\.now\(\) - startedAt > STALL_MS/, "상한을 실제로 잰다");
   assert.match(c, /saidStall = true; view\.stalled\(\)/, "상한을 넘기면 **알리기만** 한다");
   //  그리고 그 뒤로도 계속 폴링해야 한다 — 조회가 돌아오면 주소는 그때 채워진다.
-  assert.match(c, /view\.stalled\(\)[^]{0,200}setTimeout/, "알린 뒤에도 계속 기다린다");
+  assert.match(c, /view\.stalled\(\)[^]{0,200}again\(/, "알린 뒤에도 계속 기다린다");
 });
 
 test("★ 조회 실패를 화면 지우기로 옮기지 않는다", () => {

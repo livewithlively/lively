@@ -218,6 +218,10 @@ export type AiLoginPhase = 'prep' | 'install' | 'login' | 'done' | 'failed' | 'c
 export interface AiLoginPhaseDetail { key: string; brand: string; phase: AiLoginPhase; pct: number | null; index: number; total: number }
 export const AI_LOGIN_PHASE = 'ai-login-phase';
 
+/** 붙여넣은 코드를 확인하는 동안의 말 · 이만큼 답이 없으면 코드 칸으로 돌려준다(#6911). */
+const CHECKING_TEXT = '로그인을 확인하고 있어요';
+const CHECK_LATE_MS = 25_000;
+
 /**
  * 한 AI 의 로그인 칸을 만든다. reload — 끝났거나 사람이 [상태 새로고침]을 눌렀을 때 부른다(부른 쪽이 상태를 다시 읽는다).
  *   ⚠ 카드를 **지우는 경로를 두지 않는다.** 실측(2026-08-31): 조회가 30초 끊기자 탈출로가 카드를 덮어
@@ -369,7 +373,9 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   //   역할 분할)가 거기서 하네스 4종을 걷어냈다 — 그래서 «grok 없음» 이 난다(실측 2026-09-01).
   //   반면 터미널 경로는 **세션 컨테이너**를 만들고 그쪽엔 하네스가 있다. 그러니 사람을 막다른 곳에
   //   세우지 말고 되는 길로 옮긴다. (근본 수정은 카드도 세션 경계에서 돌리는 것 — 별건.)
+  let uncheck = (): void => {};   // (#6911) 확인하던 코드 칸을 되돌린다 — 번호 안내가 세운다
   const cardFailed = (m: string) => {
+    uncheck();
     if (/없음|not found|127/.test(String(m)) && !fellBack) {
       fellBack = true; handle?.stop();
       note('');
@@ -420,13 +426,24 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
         inp.focus();
       }
     };
+    //  (#6911) 넣은 코드를 확인하는 동안 — 누른 그 순간 칸이 «확인하고 있어요» 로 바뀐다(팀 온보딩의 창만 크게 보인다 — connect.css .ob-gs-check).
+    //   틀린 코드 · 끊김 · CHECK_LATE_MS 동안 답이 없으면 코드 칸으로 돌아온다.
+    const checking = el('div', { class: 'ob-gs-check', role: 'status', hidden: true }, el('i', { 'aria-hidden': 'true' }), el('b', { text: CHECKING_TEXT })) as HTMLElement;
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const check = (on: boolean): void => {
+      clearTimeout(late); checking.hidden = !on;
+      if (on) panel.dataset.check = 'true'; else delete panel.dataset.check;
+      put.disabled = on; put.textContent = on ? '확인 중…' : '넣기';
+      if (on) late = setTimeout(() => { if (!panel.contains(checking)) return; check(false); note('아직 확인되지 않았어요. 코드를 다시 복사해 붙여넣어 주세요.'); }, CHECK_LATE_MS);
+    };
+    uncheck = () => check(false);
     const submit = async () => {
       const v = inp.value.trim();
       if (!v) { inp.focus(); return; }
-      if (!handle) return;
-      put.disabled = true; put.textContent = '확인 중…';
-      try { await handle.paste(v); note(''); }
-      catch (e: any) { put.disabled = false; put.textContent = '넣기'; note('코드를 넣지 못했어요 — ' + ((e && e.message) || e)); }
+      if (!handle || panel.dataset.check) return;
+      note(''); check(true);
+      try { await handle.paste(v); }
+      catch (e: any) { check(false); note('코드를 넣지 못했어요 — ' + ((e && e.message) || e)); }
     };
     put.onclick = () => { void submit(); };
     inp.onkeydown = (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); void submit(); } };
@@ -438,7 +455,8 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     if (shape === 'paste') { pasteShown = true; step(steps[2]!, pasteRow); }
     else if (steps[2]) step(steps[2]);
     noteEl = el('span', { class: 'aiacct-note' });
-    panel.replaceChildren(list,
+    delete panel.dataset.check;
+    panel.replaceChildren(list, checking,
       el('div', { class: 'aiacct-foot' },
         el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', onclick: () => { handle?.stop(); run(true); } }),
         noteEl,
