@@ -134,22 +134,22 @@ jobs:
           TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
           TEST_RUNNER_QA_PASSWORD: ${{ secrets.MOBILE_E2E_QA_PASSWORD }}
         run: |
-          for i in 1 2 3 4; do for v in new main; do
-            [ $v = new ] && A="$APP" || A="$APP_MAIN"
-            export TEST_RUNNER_SHOT_DIR="$SHOTS/$v-$i"; mkdir -p "$TEST_RUNNER_SHOT_DIR"
-            xcrun simctl uninstall "$UDID" io.lvly.app || true; xcrun simctl install "$UDID" "$A"
+          RTID="$(xcrun simctl list devices -j | UDID="$UDID" node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")).devices;console.log(Object.keys(d).find((k)=>d[k].some((x)=>x.udid===process.env.UDID)))')"
+          xcrun simctl shutdown "$UDID"; n=0
+          for v in main new new main main new; do
+            n=$((n+1)); [ $v = new ] && A="$APP" || A="$APP_MAIN"
+            UDID="$(xcrun simctl create "round-$n" 'iPhone 16 Pro' "$RTID")"; export UDID
+            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b >/dev/null
+            xcrun simctl spawn "$UDID" defaults write -g AppleLanguages -array ko-KR; xcrun simctl spawn "$UDID" defaults write -g AppleLocale ko_KR
+            xcrun simctl shutdown "$UDID"; xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b >/dev/null
+            xcrun simctl install "$UDID" "$A"
+            xcrun simctl openurl "$UDID" https://example.com || true; sleep 25; xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
+            export TEST_RUNNER_SHOT_DIR="$SHOTS/$n-$v"; mkdir -p "$TEST_RUNNER_SHOT_DIR"
             rm -rf "$RUNNER_TEMP/test2_signInToTheApp.xcresult"; S=$(date +%s); RC=0
             bash mobile/e2e/ios-share/run-test.sh test2_signInToTheApp || RC=$?
-            echo "ROUND $v $i rc=$RC secs=$(( $(date +%s) - S )) reopens=$(cat "$TEST_RUNNER_SHOT_DIR/home-reopens.txt" 2>/dev/null) opens=$(cat "$TEST_RUNNER_SHOT_DIR/login-opens.txt" 2>/dev/null)" | tee -a "$SHOTS/rounds.txt"
-          done; done
-
-      - name: 켤 때의 화면 — 로그인한 사람
-        if: ${{ !cancelled() && env.UDID != '' }}
-        shell: bash
-        run: |
-          xcrun simctl uninstall "$UDID" io.lvly.app || true; xcrun simctl install "$UDID" "$APP"
-          xcrun simctl launch "$UDID" io.lvly.app; sleep 12
-          for L in light dark; do bash mobile/e2e/ios-share/record-launch.sh l0-signed-out "$L" 8; done
+            echo "ROUND $n $v rc=$RC at=$(date -u +%T) secs=$(( $(date +%s) - S )) reopens=$(cat "$TEST_RUNNER_SHOT_DIR/home-reopens.txt" 2>/dev/null) opens=$(cat "$TEST_RUNNER_SHOT_DIR/login-opens.txt" 2>/dev/null)" | tee -a "$SHOTS/rounds.txt"
+            xcrun simctl shutdown "$UDID"
+          done
 
       - name: 기록 (키체인 상태 번호 · 확장 충돌)
         if: ${{ !cancelled() && env.UDID != '' }}
