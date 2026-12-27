@@ -14,6 +14,7 @@
 //  ③ 워크스페이스에 닿으면 알림 권한을 묻고 푸시 열쇠(토큰)를 계정 서버에 알린다.
 //  ④ 알림을 누르면 그 화면으로 · 앱이 열려 있을 때 온 알림도 띄운다(안드로이드 — iOS 는 OS 가 한다).
 //  ⑤ 계정 서버 로그인 화면에 닿으면(로그인이 풀렸다) 이 휴대폰의 푸시를 끊고 시작 화면으로 돌아간다.
+//  ⑥ 켤 때의 화면(로고)을 언제 걷을지 정한다(launch.mjs) — 로그인한 사람에게 로그인 화면이 보이지 않게(#6916).
 import { Capacitor, CapacitorHttp, registerPlugin } from "@capacitor/core";
 import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
@@ -26,6 +27,7 @@ import {
 } from "../../../kit/client-core/account.mjs";
 import { pushTapUrl } from "../../../kit/client-core/push.mjs";
 import { pageKind, workspaceHome, startTarget, startNotice, pendingAlive, localNotificationId } from "./pages.mjs";
+import { until, workspaceDrawn, STUCK_MS, PASSING_MS } from "./launch.mjs";
 import { newLoginKeys, newInstallationSecret, uuidv4 } from "./crypto.mjs";
 
 /* global __LIVELY_ENV__ */
@@ -62,6 +64,8 @@ async function installation() {
 const LivelyShell = registerPlugin("LivelyShell");
 //  iOS 의 공유 창 준비 플러그인(LivelySharePlugin.swift, #6565) — 안드로이드엔 없다.
 const LivelyShare = registerPlugin("LivelyShare");
+//  iOS 의 켤 때 화면을 걷는 플러그인(LivelyLaunchCover.swift, #6916) — 안드로이드엔 없다.
+const LivelyLaunch = registerPlugin("LivelyLaunch");
 const platform = () => Capacitor.getPlatform();               // "ios" | "android"
 
 // ── 공유 창 준비 (#6565) ─────────────────────────────────────────────────────────
@@ -89,6 +93,39 @@ function sharePrefs() {
 async function syncShare(home) {
   if (platform() !== "ios") return;
   try { await LivelyShare.save({ url: home.url, prefs: sharePrefs() }); } catch { /* 공유 창만 못 쓸 뿐 — 앱은 그대로 */ }
+}
+
+// ── ⑥ 켤 때의 화면 (#6916) ─────────────────────────────────────────────────────────
+
+/** 덮개를 걷는다 — 이미 걷었으면 네이티브가 아무 일도 하지 않는다. 덮개를 모르는 옛 앱에서는 부름이 실패하고 끝난다. */
+async function hideCover() {
+  if (platform() !== "ios") return;
+  try { await LivelyLaunch.hide(); } catch { /* 네이티브의 한도가 걷는다 */ }
+}
+
+/** 워크스페이스 문서 — 첫 화면이 다 그려지면 걷는다. 상단 바가 섰다는 알림은 문서 시작 때부터 들어야 놓치지 않는다. */
+async function hideCoverWhenDrawn() {
+  if (platform() !== "ios") return;
+  let bar = !(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.livelyPhoneChrome);
+  window.addEventListener("lively:native-phone-ready", (e) => { if (e.detail && (e.detail.headerVisible || e.detail.terminal)) bar = true; });
+  await workspaceDrawn(document, () => bar);
+  await painted();
+  await hideCover();
+}
+
+/** 방금 바뀐 화면이 실제로 칠해질 때까지 — 앱이 뒤로 가 있으면 그리기가 멈추므로 오래 기다리지 않는다. */
+function painted() {
+  return new Promise((r) => { setTimeout(r, 200); requestAnimationFrame(() => requestAnimationFrame(() => r())); });
+}
+
+/** 시작 화면의 모습 — opening(로고만) · login(로그인) · stuck(워크스페이스를 열지 못했다). 로고만 보일 때가 아니면 덮개도 걷는다. */
+async function showStart(view, text) {
+  if (!document.getElementById("opening")) return;             // 시작 화면이 아닌 문서
+  document.documentElement.dataset.view = view;
+  if (text !== undefined) say(text);
+  if (view === "opening") return;
+  await painted();
+  await hideCover();
 }
 
 /** 계정 서버가 이 기기를 알아볼 이름 — 사람이 «내 기기» 목록에서 알아볼 만큼만(모델명까지 캐지 않는다). */
@@ -142,11 +179,12 @@ async function onAppLink(raw) {
   if (!pendingAlive(pending)) {                                // 너무 오래 걸렸다 — 그 판의 열쇠는 버린다
     await Preferences.remove({ key: KEY.login });
     await closeBrowser();
-    say("로그인 시간이 지났습니다. 다시 시도해 주세요.");
+    await showStart("login", "로그인 시간이 지났습니다. 다시 시도해 주세요.");
     return;
   }
   if (!sameText(pending.state, link.state)) return;            // 이 앱이 시작한 로그인이 아니다 — 아무것도 하지 않는다
   finishing = true;
+  void showStart("opening", "");                               // 돌아온 순간부터 워크스페이스가 설 때까지 로고만 보인다
   await Preferences.remove({ key: KEY.login });                // 한 번 쓴 열쇠는 버린다
   await closeBrowser();
   const inst = await installation();
@@ -162,6 +200,16 @@ async function onAppLink(raw) {
     device_name: deviceName(),
     ...(push && typeof push.token === "string" && push.token ? { push_token: push.token } : {}),
   });
+  void afterSubmit();
+}
+
+/** 로그인 폼을 보낸 뒤 — 시작 화면에서 보냈을 때만 지켜본다. */
+async function afterSubmit() {
+  if (!document.getElementById("opening")) return;
+  //  보낸 폼에 답이 오면 이 문서는 사라진다. 아직 여기 있으면 닿지 못한 것이다 — 한 번 쓴 코드는 다시 못 쓰므로 로그인부터 다시 한다.
+  await until(() => navigator.onLine === false, STUCK_MS);
+  finishing = false;
+  await showStart("login", navigator.onLine === false ? "인터넷에 연결되어 있지 않습니다. 연결을 확인하고 다시 로그인하세요." : "서버에 연결하지 못했습니다. 네트워크를 확인하고 다시 로그인하세요.");
 }
 
 async function closeBrowser() {
@@ -243,7 +291,8 @@ function openFromPush(data) {
   const url = pushTapUrl(data, CFG);
   if (!url) return;
   tapped = true;
-  location.assign(url);
+  if (document.getElementById("opening")) void goWorkspace(url);   // 시작 화면 — 못 열면 그 자리에서 말한다
+  else location.assign(url);
 }
 
 /** 안드로이드 — 앱이 열려 있으면 FCM 알림은 OS 가 띄우지 않는다. 같은 제목 · 본문으로 직접 띄운다(iOS 는 presentationOptions 가 한다). */
@@ -304,6 +353,19 @@ function domReady() {
   return new Promise((r) => document.addEventListener("DOMContentLoaded", () => r(), { once: true }));
 }
 
+/** 워크스페이스로 간다 — 넘어가면 이 문서는 사라진다. 남아 있으면 왜 못 여는지 말하고 다시 시도할 단추를 준다. */
+let going = 0;
+let target = "";
+async function goWorkspace(to) {
+  const turn = ++going;
+  target = to;
+  await showStart("opening", "");
+  location.replace(to);
+  await until(() => navigator.onLine === false || turn !== going, STUCK_MS);
+  if (turn !== going || finishing) return;                     // 다른 곳으로 가는 중이다
+  await showStart("stuck", navigator.onLine === false ? "인터넷에 연결되어 있지 않습니다. 연결을 확인하고 다시 시도하세요." : "워크스페이스를 아직 열지 못했습니다. 네트워크를 확인하고 다시 시도하세요.");
+}
+
 /** 앱 자체 화면(시작 화면) — 로그인 단추와, 켜자마자 갈 곳. */
 async function onStartPage() {
   await domReady();
@@ -316,13 +378,17 @@ async function onStartPage() {
       startLogin().catch(() => say("브라우저를 열지 못했습니다. 다시 시도해 주세요.")).finally(() => { button.disabled = false; });
     });
   }
+  const retry = document.getElementById("retry");
+  if (retry) retry.addEventListener("click", () => { if (target) void goWorkspace(target); });
+  //  밀어서 뒤로 와 멈춰 있던 이 화면이 되살아났다(로그인하고 넘어간 자리) — 처음 켠 것처럼 다시 정한다.
+  window.addEventListener("pageshow", (e) => { if (e.persisted) goStart(); });
   //  시작 화면의 바깥 문서(개인정보 처리방침 등)는 시스템 브라우저로 — 앱 웹뷰에는 뒤로 갈 단추가 없어 그 문서에 갇힌다.
   for (const a of document.querySelectorAll("a[data-external]")) {
     a.addEventListener("click", (ev) => { ev.preventDefault(); void Browser.open({ url: a.href }); });
   }
   //  사람이 로그인 브라우저를 그냥 닫았다 — 단추를 다시 누를 수 있게 한 줄로 알린다.
   Browser.addListener("browserFinished", () => { if (!finishing) say("로그인을 마치지 않았습니다. 다시 누르면 이어서 할 수 있습니다."); });
-  if (location.search) return;                                 // 로그아웃 · 실패로 돌아온 화면 — 사람이 단추를 누를 때까지 머문다
+  if (location.search) { await showStart("login"); return; }   // 로그아웃 · 실패로 돌아온 화면 — 사람이 단추를 누를 때까지 머문다
   //  차가운 시작 — 로그인 브라우저에서 돌아온 주소가 있으면 그것부터(그 경우 아래 «곧장 가기» 를 하지 않는다).
   try {
     const launch = await App.getLaunchUrl();
@@ -335,7 +401,7 @@ async function onStartPage() {
   await new Promise((r) => setTimeout(r, 300));
   if (tapped) return;
   const to = startTarget({ last: await readJson(KEY.last) }, CFG);
-  if (to) { say("워크스페이스를 여는 중입니다."); location.replace(to); }
+  if (to) await goWorkspace(to); else await showStart("login");
 }
 
 /** 계정 서버 로그인 화면에 닿았다 — 로그인이 풀렸다. 이 휴대폰의 푸시를 끊고 시작 화면으로. */
@@ -367,6 +433,7 @@ async function main() {
   if (kind === "app") { await onStartPage(); return; }
   if (kind === "login") { await onSignedOut(); return; }
   if (kind === "workspace") {
+    void hideCoverWhenDrawn();
     const home = workspaceHome(location.href, CFG);
     if (home) {
       await writeJson(KEY.last, { ...home, at: Date.now() });
@@ -378,6 +445,7 @@ async function main() {
     return;
   }
   //  cloud — 계정 서버가 로그인 실패 화면을 줬으면 시작 화면으로(lvly-cloud /app/v1/mobile-session 의 표식).
+  void domReady().then(() => setTimeout(() => { void hideCover(); }, PASSING_MS));
   const failed = () => document.querySelector('meta[name="lively-app-state"][content="login-failed"]');
   if (failed()) { goStart("login_failed"); return; }
   if (document.readyState === "loading") {

@@ -594,6 +594,7 @@ export async function bootV2(): Promise<void> {
   if (hasBrowserSurface()) installFrameFocus();
   //  #6565 휴대폰 공유 창(`?share=1`) — 셸(사이드바 · 탭 · 알림 배너 · 설치 영상)을 세우지 않고 시키는 칸 한 장만 그린다(v2/share-sheet.ts).
   if (SHARE_SHEET) { renderShareSheet(root); return; }
+  document.documentElement.dataset.shell = 'booting';   // #6916 — 아래 'ready' 까지 휴대폰 앱은 켤 때의 로고 화면을 걷지 않는다(mobile/src/shell/launch.mjs)
   // 전환 표식은 설치 영상과 나머지 부팅 경로가 함께 사용한다.
   const wsSwitched = (() => {
     try { const v = sessionStorage.getItem(WS_SWITCH_KEY) === '1'; if (v) sessionStorage.removeItem(WS_SWITCH_KEY); return v; }
@@ -1038,6 +1039,7 @@ export async function bootV2(): Promise<void> {
   //   라우터가 탭 주소를 먼저 바꾸도록 한 박자 뒤에 본다.
   window.addEventListener('hashchange', () => { setTimeout(markViewedSessionSeen, 0); });
   shellUp();   // #6173 — 셸이 섰다(탭 · 라우터) — 문이 그 전에 풀렸으면 이제 갈 곳을 정한다
+  document.documentElement.dataset.shell = 'ready';   // #6916 — 첫 화면까지 그렸다
   //  창을 닫는다 — 떠남을 끝까지 보낸다(keepalive). 새로고침도 여기로 오지만, 다시 뜬 화면이 곧바로 도장을 찍는다.
   window.addEventListener('pagehide', () => { if (viewingSid) { leaveViewed(viewingSid, true); viewingSid = ''; } });
   //  #4996 — 세션 화면이 터미널 ↔ 대화로 보기를 바꿨다 → 곧바로 도장(그 값을 싣는다). 손길은 창 전체에서 센다(v2/presence.ts activeNow).

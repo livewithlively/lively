@@ -14,7 +14,7 @@ struct CapacitorApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                Color(uiColor: .systemBackground).ignoresSafeArea()
+                Color("LaunchBackground").ignoresSafeArea()
                 CapacitorView()
                     .ignoresSafeArea(edges: webEdges)
                     .onOpenURL { url in
@@ -23,6 +23,7 @@ struct CapacitorApp: App {
                     .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                         SceneDelegateProxy.shared.handle(userActivity: activity)
                     }
+                LivelyLaunchCover()
             }
         }
     }

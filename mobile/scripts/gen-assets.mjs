@@ -19,6 +19,8 @@ run("npx", ["--yes", "@capacitor/assets@4.0.0", "generate",
 //  덤으로 짓는 웹앱(PWA) 아이콘 · 매니페스트는 이 앱이 쓰지 않는다.
 rmSync(new URL("../icons", import.meta.url), { recursive: true, force: true });
 rmSync(new URL("../www/manifest.json", import.meta.url), { force: true });
+//  아이폰의 첫 화면은 그림이 아니라 로고 벡터와 바탕색이다(LaunchMark · LaunchBackground, #6916) — 도구가 짓는 큰 그림은 쓰지 않는다.
+rmSync(new URL("../ios/App/App/Assets.xcassets/Splash.imageset", import.meta.url), { recursive: true, force: true });
 
 //  안드로이드 알림 작은 아이콘 24dp — 밀도별 픽셀.
 for (const [dpi, px] of [["mdpi", 24], ["hdpi", 36], ["xhdpi", 48], ["xxhdpi", 72], ["xxxhdpi", 96]]) {

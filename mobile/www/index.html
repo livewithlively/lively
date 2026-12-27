@@ -1,17 +1,24 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-view="opening">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>Lively</title>
 <!--
-  앱 자체의 시작 화면 — 로그인 전과 로그아웃 뒤에만 보인다. 로그인한 사람은 켜자마자 지난번 워크스페이스로 간다.
+  앱 자체의 시작 화면. 모습은 셋이고 <html data-view> 로 가른다(#6916):
+    opening — 로고만. 켜면 늘 이 모습으로 선다. 로그인한 사람은 이대로 지난번 워크스페이스로 넘어간다(로그인 화면을 보지 않는다).
+    login   — 로그인 전과 로그아웃 뒤.
+    stuck   — 워크스페이스를 열지 못했을 때. 다시 시도하거나 새로 로그인한다.
+  아이폰은 켜지는 동안 네이티브 덮개(LivelyLaunchCover.swift)가 이 화면까지 가린다. 로고의 크기와 자리, 바탕색이 덮개와 같다.
   이 화면은 글과 단추만 둔다. 무엇을 할지는 셸(lively-shell.js · 원본 mobile/src/shell/main.mjs)이 정한다 — 이 파일에 판단을 두지 않는다.
-  색은 브랜드 키트 v1(#4526): 민트 #16C79A(점·단추) · 잉크 #15233B(글자) · 슬레이트 #5A6B85.
+  색은 브랜드 키트 v1(#4526): 민트 #16C79A(점·단추) · 잉크 #15233B(글자) · 슬레이트 #5A6B85. 어두운 바탕은 웹 화면과 같은 #111726, 민트는 #36E0A8.
 -->
 <style>
-  :root { --ink: #15233B; --mint: #16C79A; --slate: #5A6B85; --line: #DCE6F5; }
+  :root { color-scheme: light dark; --bg: #FFFFFF; --ink: #15233B; --mint: #16C79A; --on-mint: #15233B; --slate: #5A6B85; --line: #DCE6F5; --ring-1: .2; --ring-2: .1; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111726; --ink: #E8EDF6; --mint: #36E0A8; --on-mint: #0F1B2E; --slate: #9AA8BF; --line: #2A3448; --ring-1: .23; --ring-2: .11; }
+  }
   /* 한글은 한글 글꼴로 — 시스템 글꼴(-apple-system)이 한글을 다른 글꼴로 넘겨 주지 못하는 판이 있다(iOS 26.3 시뮬레이터 실측:
      -apple-system · system-ui 로 지정한 한글이 네모로 나오고, «Apple SD Gothic Neo» 로 지정하면 나온다 — 사파리에서도 같다).
      한글 범위에만 이 이름을 걸어 두면 영문은 그대로 시스템 글꼴이다(iOS 가 스스로 섞는 모양과 같다). 웹 화면은 Pretendard 를 먼저 둬서 이 일이 없다.
@@ -21,15 +28,33 @@
   @font-face { font-family: "Lively Hangul"; src: local("AppleSDGothicNeo-Bold"), local("Apple SD Gothic Neo Bold");
     font-weight: 700 900; unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7AF, U+D7B0-D7FF; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #FFFFFF; color: var(--ink);
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
     font-family: "Lively Hangul", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", Roboto, sans-serif;
     -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
   main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
     padding: calc(env(safe-area-inset-top) + 32px) 28px calc(env(safe-area-inset-bottom) + 32px); text-align: center; gap: 0; }
   .mark { width: 104px; height: 104px; margin-bottom: 28px; }
+  .mark circle, #opening circle { fill: var(--mint); }
+  .r1 { fill-opacity: var(--ring-1); }
+  .r2 { fill-opacity: var(--ring-2); }
+  /* 로고만 있는 모습 — 후광 두 겹이 숨 쉰다. 점은 서 있다(브랜드 키트의 움직임 규칙). */
+  #opening { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); }
+  #opening svg { width: 132px; height: 132px; overflow: visible; }
+  #opening .r1, #opening .r2 { transform-origin: 50px 50px; animation: breathe 1.8s cubic-bezier(.45, 0, .55, 1) infinite; }
+  #opening .r1 { --grow: 1.14; }
+  #opening .r2 { --grow: 1.2; animation-delay: .18s; }
+  @keyframes breathe { 50% { transform: scale(var(--grow)); } }
+  @media (prefers-reduced-motion: reduce) { #opening .r1, #opening .r2 { animation: none; } }
+  html:not([data-view="opening"]) #opening { display: none; }
+  html[data-view="opening"] main { visibility: hidden; }
+  html:not([data-view="stuck"]) #retry, html[data-view="stuck"] .lead { display: none; }
+  html[data-view="stuck"] #status { order: 1; margin: 0 0 28px; font-size: 16px; }
+  html[data-view="stuck"] #retry { order: 2; }
+  html[data-view="stuck"] #login { order: 3; margin-top: 12px; background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+  html[data-view="stuck"] footer { order: 4; }
   h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.01em; margin: 0 0 10px; }
   p.lead { font-size: 16px; line-height: 1.6; color: var(--slate); margin: 0 0 36px; max-width: 320px; word-break: keep-all; }
-  button { appearance: none; border: 0; border-radius: 14px; background: var(--mint); color: var(--ink);
+  button { appearance: none; border: 0; border-radius: 14px; background: var(--mint); color: var(--on-mint);
     font: inherit; font-size: 17px; font-weight: 700; padding: 16px 20px; width: 100%; max-width: 320px; }
   button:active { opacity: .85; }
   button:disabled { opacity: .55; }
@@ -39,14 +64,22 @@
 </style>
 </head>
 <body>
+<div id="opening" role="img" aria-label="라이블리를 여는 중입니다.">
+  <svg viewBox="17.2 17.2 65.6 65.6" aria-hidden="true">
+    <circle class="r2" cx="50" cy="50" r="32.8"/>
+    <circle class="r1" cx="50" cy="50" r="25.07"/>
+    <circle cx="50" cy="50" r="13.5"/>
+  </svg>
+</div>
 <main>
   <svg class="mark" viewBox="17.2 17.2 65.6 65.6" role="img" aria-label="Lively">
-    <circle cx="50" cy="50" r="32.8" fill="#16C79A" fill-opacity="0.1"/>
-    <circle cx="50" cy="50" r="25.07" fill="#16C79A" fill-opacity="0.2"/>
-    <circle cx="50" cy="50" r="13.5" fill="#16C79A"/>
+    <circle class="r2" cx="50" cy="50" r="32.8"/>
+    <circle class="r1" cx="50" cy="50" r="25.07"/>
+    <circle cx="50" cy="50" r="13.5"/>
   </svg>
   <h1>Lively</h1>
   <p class="lead">팀의 AI 작업을 휴대폰에서 이어서 봅니다. AI 가 확인을 기다리거나 일을 마치면 알림으로 알려 드립니다.</p>
+  <button id="retry" type="button">다시 시도</button>
   <button id="login" type="button">라이블리에 로그인</button>
   <p id="status" role="status" aria-live="polite"></p>
   <footer><a href="https://lvly.io/privacy" data-external>개인정보 처리방침</a></footer>

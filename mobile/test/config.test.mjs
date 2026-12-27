@@ -128,3 +128,40 @@ test("F7 iOS — 푸시 열쇠를 플러그인에 넘기는 두 함수 · 푸시
   assert.match(read("ios/App/App/App.entitlements"), /aps-environment/);
   assert.match(read("ios/App/App/CapacitorView.swift"), /LivelyBridgeViewController\(\)/);
 });
+
+test("F10 켤 때의 화면(#6916) — 시스템 첫 화면 · 덮개 · 시작 화면이 같은 로고와 바탕으로 이어진다", () => {
+  const cover = read("ios/App/App/LivelyLaunchCover.swift"), story = read("ios/App/App/Base.lproj/LaunchScreen.storyboard"), start = read("www/index.html");
+  const project = read("ios/App/App.xcodeproj/project.pbxproj");
+  assert.match(project, /LivelyLaunchCover\.swift in Sources \*\/,/);
+  assert.match(read("ios/App/App/App.swift"), /LivelyLaunchCover\(\)/);
+  assert.match(read("ios/App/App/LivelyBridgeViewController.swift"), /registerPluginInstance\(LivelyLaunchPlugin\(\)\)/);
+  assert.match(cover, /jsName = "LivelyLaunch"/);
+  assert.match(read("src/shell/main.mjs"), /registerPlugin\("LivelyLaunch"\)/);
+  //  크기 — 한 곳만 바꾸면 넘어가는 순간 로고가 튄다.
+  assert.match(cover, /markSize: CGFloat = 132\b/);
+  assert.equal((story.match(/constant="132"/g) || []).length, 2);
+  assert.match(story, /image="LaunchMark"/);
+  assert.match(start, /#opening svg \{ width: 132px; height: 132px;/);
+  //  색 — 밝을 때와 어두울 때.
+  const set = JSON.parse(read("ios/App/App/Assets.xcassets/LaunchBackground.colorset/Contents.json"));
+  const hex = (c) => "#" + ["red", "green", "blue"].map((k) => c.color.components[k].slice(2)).join("");
+  assert.deepEqual(set.colors.map(hex), ["#FFFFFF", "#111726"]);
+  assert.deepEqual([...start.matchAll(/--bg: (#[0-9A-F]{6})/g)].map((m) => m[1]), ["#FFFFFF", "#111726"]);
+  for (const [file, mint] of [["LaunchMark.svg", "#16C79A"], ["LaunchMark-dark.svg", "#36E0A8"]]) {
+    assert.equal((read(`ios/App/App/Assets.xcassets/LaunchMark.imageset/${file}`).match(new RegExp(`fill="${mint}"`, "g")) || []).length, 3);
+    assert.ok(start.includes(`--mint: ${mint}`));
+  }
+});
+
+test("F11 켤 때의 화면(#6916) — 네이티브의 한도는 셸의 한도를 모두 더한 것보다 길다(셸이 말할 틈을 준다)", async () => {
+  const { STUCK_MS, SHOWN_MS } = await import("../src/shell/launch.mjs");
+  const limit = Number(/static let limit: TimeInterval = (\d+)/.exec(read("ios/App/App/LivelyLaunchCover.swift"))[1]) * 1000;
+  assert.ok(limit > STUCK_MS + SHOWN_MS, `${limit} > ${STUCK_MS} + ${SHOWN_MS}`);
+});
+
+test("F12 시작 화면(#6916) — 로고만 보이는 모습으로 서고, 로그인 화면은 셸이 정한 뒤에만 보인다", () => {
+  const start = read("www/index.html");
+  assert.match(start, /<html lang="ko" data-view="opening">/);
+  assert.match(start, /html\[data-view="opening"\] main \{ visibility: hidden; \}/);
+  for (const id of ["opening", "login", "retry", "status"]) assert.match(start, new RegExp(`id="${id}"`));
+});
