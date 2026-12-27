@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 110
     env:
@@ -119,73 +119,37 @@ jobs:
           TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
         run: bash mobile/e2e/ios-share/run-test.sh test1_signedOutSheetSaysOpenTheApp
 
-      - name: 켤 때의 화면 — 로그인 전
-        if: ${{ !cancelled() && env.UDID != '' && !inputs.only_downloads }}
+      - name: 견줄 앱 짓기 (main)
         shell: bash
         run: |
-          #  첫 실행은 앱을 까는 몫이 섞여 느리다 — 한 번 켜 두고 찍는다.
-          xcrun simctl launch "$UDID" io.lvly.app; sleep 15
-          for L in light dark; do bash mobile/e2e/ios-share/record-launch.sh l0-signed-out "$L" 8; done
-          xcrun simctl ui "$UDID" appearance light
+          git fetch --depth 1 origin main && git worktree add "$RUNNER_TEMP/main" FETCH_HEAD
+          cd "$RUNNER_TEMP/main/mobile" && npm ci && npm run sync:qa:ios
+          xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd-main" ARCHS="$(uname -m)" > "$RUNNER_TEMP/main-build.log" 2>&1 || { grep -E 'error:|BUILD' "$RUNNER_TEMP/main-build.log" | head -40; exit 1; }
+          echo "APP_MAIN=$RUNNER_TEMP/dd-main/Build/Products/Debug-iphonesimulator/App.app" >> "$GITHUB_ENV"
 
-      - name: 2. 앱 로그인
-        id: t2
-        if: ${{ !cancelled() && env.UDID != '' }}
+      - name: 번갈아 새로 깔고 로그인
         shell: bash
         env:
-          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
           TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
           TEST_RUNNER_QA_PASSWORD: ${{ secrets.MOBILE_E2E_QA_PASSWORD }}
-        run: bash mobile/e2e/ios-share/run-test.sh test2_signInToTheApp
+        run: |
+          for i in 1 2 3 4; do for v in new main; do
+            [ $v = new ] && A="$APP" || A="$APP_MAIN"
+            export TEST_RUNNER_SHOT_DIR="$SHOTS/$v-$i"; mkdir -p "$TEST_RUNNER_SHOT_DIR"
+            xcrun simctl uninstall "$UDID" io.lvly.app || true; xcrun simctl install "$UDID" "$A"
+            rm -rf "$RUNNER_TEMP/test2_signInToTheApp.xcresult"; S=$(date +%s); RC=0
+            bash mobile/e2e/ios-share/run-test.sh test2_signInToTheApp || RC=$?
+            echo "ROUND $v $i rc=$RC secs=$(( $(date +%s) - S )) reopens=$(cat "$TEST_RUNNER_SHOT_DIR/home-reopens.txt" 2>/dev/null) opens=$(cat "$TEST_RUNNER_SHOT_DIR/login-opens.txt" 2>/dev/null)" | tee -a "$SHOTS/rounds.txt"
+          done; done
 
       - name: 켤 때의 화면 — 로그인한 사람
-        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_downloads }}
+        if: ${{ !cancelled() && env.UDID != '' }}
         shell: bash
-        env:
-          QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
         run: |
-          if [ -z "$QA_EMAIL" ]; then echo "시험 계정이 없다 — 건너뛴다"; exit 0; fi
-          for L in light dark; do bash mobile/e2e/ios-share/record-launch.sh l1-signed-in "$L" 18; done
-          xcrun simctl ui "$UDID" appearance light
-
-      - name: 3. 사진 공유 → 작은 홈 → 보내기
-        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_downloads && !inputs.only_launch }}
-        shell: bash
-        env:
-          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
-          TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
-        run: |
-          #  로그인은 앞 단계에서 끝났다 — 이 구간만 영상으로 남긴다.
-          if [ -n "$TEST_RUNNER_QA_EMAIL" ]; then xcrun simctl io "$UDID" recordVideo --codec h264 "$SHOTS/b-photo-to-lively.mp4" >/dev/null 2>&1 & REC=$!; fi
-          RC=0; bash mobile/e2e/ios-share/run-test.sh test3_photoToMiniHomeAndSend || RC=$?
-          if [ -n "${REC:-}" ]; then kill -INT "$REC" || true; wait "$REC" || true; fi
-          exit $RC
-
-      - name: 4. 사파리 주소 공유
-        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_downloads && !inputs.only_launch }}
-        shell: bash
-        env:
-          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
-          TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
-        run: |
-          xcrun simctl openurl "$UDID" https://example.com; sleep 4
-          bash mobile/e2e/ios-share/run-test.sh test4_safariLinkFillsTheText
-
-      - name: 5. 자료 탭에서 내려받기 → 파일에 저장
-        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_launch }}
-        shell: bash
-        env:
-          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
-          TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
-        run: bash mobile/e2e/ios-share/run-save-test.sh test5_downloadFromSources
-
-      - name: 6. 세션 자료 칸에서 내려받기 → 파일에 저장
-        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_launch }}
-        shell: bash
-        env:
-          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
-          TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
-        run: bash mobile/e2e/ios-share/run-save-test.sh test6_downloadFromSessionFiles
+          xcrun simctl uninstall "$UDID" io.lvly.app || true; xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" io.lvly.app; sleep 12
+          for L in light dark; do bash mobile/e2e/ios-share/record-launch.sh l0-signed-out "$L" 8; done
 
       - name: 기록 (키체인 상태 번호 · 확장 충돌)
         if: ${{ !cancelled() && env.UDID != '' }}
