@@ -106,6 +106,7 @@ async function hideCover(seat = null) {
   try {
     if (seat && !(await LivelyLaunch.status()).covered) return;
     if (seat) seat.el.style.visibility = "hidden";
+    await painted();                                          // 숨긴 것과 바꾼 화면이 칠해지기 전에 걷으면 둘이 겹쳐 비친다
     await Promise.race([LivelyLaunch.hide(seat ? seat.at : {}), new Promise((r) => setTimeout(r, LAND_MS))]);
   } catch { /* 네이티브의 한도가 걷는다 */ }
   if (seat) seat.el.style.visibility = "";
@@ -117,13 +118,12 @@ async function hideCoverWhenDrawn() {
   let bar = !(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.livelyPhoneChrome);
   window.addEventListener("lively:native-phone-ready", (e) => { if (e.detail && (e.detail.headerVisible || e.detail.terminal)) bar = true; });
   await workspaceDrawn(document, () => bar);
-  await painted();
   await hideCover(launchSeat(document));
 }
 
-/** 방금 바뀐 화면이 실제로 칠해질 때까지 — 앱이 뒤로 가 있으면 그리기가 멈추므로 오래 기다리지 않는다. */
+/** 방금 바뀐 화면이 실제로 칠해질 때까지 — 앱이 뒤로 가 있으면 그리기가 멈추므로 1초 넘게 기다리지 않는다. */
 function painted() {
-  return new Promise((r) => { setTimeout(r, 200); requestAnimationFrame(() => requestAnimationFrame(() => r())); });
+  return new Promise((r) => { setTimeout(r, 1000); requestAnimationFrame(() => requestAnimationFrame(() => r())); });
 }
 
 /** 시작 화면의 모습 — opening(로고만) · login(로그인) · stuck(워크스페이스를 열지 못했다). 로고만 보일 때가 아니면 덮개도 걷는다. */
@@ -132,7 +132,6 @@ async function showStart(view, text) {
   document.documentElement.dataset.view = view;
   if (text !== undefined) say(text);
   if (view === "opening") return;
-  await painted();
   await hideCover(logoSeat(document));
 }
 

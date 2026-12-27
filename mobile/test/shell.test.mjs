@@ -447,11 +447,11 @@ test("S32 뒤로 밀어 되살아난 시작 화면은 처음부터 다시 정한
   assert.deepEqual(s.nav, [["replace", "capacitor://localhost/"]]);
 });
 
-/** 홈의 보내기 단추에 있는 점 — inside 는 그 자리를 짚었을 때 나오는 요소. */
+/** 홈의 보내기 단추에 있는 점 — inside 는 단추 안의 요소(점 위에 겹친 «보내는 중» 표시도 여기 든다). */
 function pulse(box) {
   const inside = {};
-  const button = {};
-  return { inside, button, el: { style: {}, contains: (x) => x === inside, closest: () => button, getBoundingClientRect: () => box } };
+  const button = { contains: (x) => x === inside };
+  return { inside, el: { style: {}, closest: () => button, getBoundingClientRect: () => box } };
 }
 
 test("S33 홈 — 로고의 점이 앉을 자리를 알리고, 앉을 때까지 웹의 점을 숨긴다", async () => {

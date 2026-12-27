@@ -8,7 +8,7 @@
 //  한도를 넘겨도 걷는다 — 덮개가 화면을 영영 가리는 일이 없어야 한다. 네이티브에도 따로 한도가 있다(LivelyLaunch.limit 25초).
 
 /** 워크스페이스로 넘어가지 못하고 시작 화면에 이만큼 머물면 «열지 못했다» 고 말한다. */
-export const STUCK_MS = 8000;
+export const STUCK_MS = 12000;
 /** 워크스페이스 문서가 이만큼 지나도 첫 화면을 못 그리면 걷는다 — 웹의 부팅 화면이 10초부터 새로고침을 권한다(public/index.html .boot-hint). */
 export const SHOWN_MS = 10000;
 /** 화면은 드러났는데 «다 그렸다» 는 표시가 안 올 때 더 기다리는 시간 — 표시를 모르는 옛 웹과 상단 바를 쓰지 않는 화면이 여기 걸린다. */
@@ -60,7 +60,8 @@ export function launchSeat(doc) {
     const { x, y, width, height } = el.getBoundingClientRect();
     if (width < 8 || height < 8) continue;
     const top = doc.elementFromPoint(x + width / 2, y + height / 2);
-    if (top && (el.contains(top) || top === el.closest("button"))) return { el, at: { kind: "dot", x, y, width, height } };
+    //  단추 안의 무엇이든 — 보이지 않는 «보내는 중» 표시(.spin12)가 점 위에 겹쳐 있다.
+    if (top && el.closest("button").contains(top)) return { el, at: { kind: "dot", x, y, width, height } };
   }
   return null;
 }
