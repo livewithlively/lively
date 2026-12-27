@@ -235,7 +235,10 @@ export async function decorateNodeRows(rows: SessionInfo[]): Promise<void> {
   for (const r of rows) if (r.node && isSelfNode(r.node.id)) delete r.node;
   //  #4065 — «시작 중» 행(restorable 은 아니지만 역시 DB 에서 온 자리표시자)도 채운다. 안 채우면 막 만든 노드 세션이
   //   프로젝트 화면·세션 목록에서 «끊김»(online:false) 으로 보인다.
-  const need = rows.filter((r) => r.node && (r.restorable || r.starting));
+  //  #6909 — 되살릴 수 없는 행(노드에서 발견한 끝난 작업 등)도 자리표시자를 그대로 내보내면 연결된 컴퓨터를 «끊김» 이라고 말한다.
+  //   라이브 행은 스냅샷이 이미 채웠으므로 자리표시자 모양인 것만 더한다.
+  const blank = (r: SessionInfo): boolean => r.node!.name === r.node!.id && !r.node!.online;
+  const need = rows.filter((r) => r.node && (r.restorable || r.starting || blank(r)));
   if (!need.length) return;
   const live = new Map(liveNodes().map((n) => [n.id, n]));
   let db: Map<string, { name: string; platform: string | null }> | null = null;
