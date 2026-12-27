@@ -492,7 +492,7 @@ function chipInput(candidates: PeopleData['candidates'], onSubmit: () => void) {
   const emails: string[] = [];
   const wrap = el('div', { class: 'v2mem-chips', role: 'group', 'aria-label': '초대할 이메일' }) as HTMLElement;
   const input = el('input', { class: 'v2mem-chip-in', type: 'text', autocomplete: 'off', spellcheck: 'false',
-    placeholder: '예: ellis@lvly.io, maria@lvly.io', 'aria-label': '이메일 주소. 여러 명이면 쉼표나 Enter로 나누세요' }) as HTMLInputElement;
+    placeholder: '예: ellis@lvly.io, maria@lvly.io', 'aria-label': '이메일 주소. 여러 명이면 쉼표로 나누세요' }) as HTMLInputElement;
   let list: HTMLElement | null = null;
   if (candidates.length) {
     list = el('datalist', { id: 'v2mem-cand' }, ...candidates.map((c) => el('option', { value: c.email, label: c.display_name || c.email }))) as HTMLElement;

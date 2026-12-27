@@ -183,7 +183,7 @@ function renderLocalWorkCommand(wrap, argStr, info) {
   // #1155 — 종전엔 레포 준비가 실패하면 이 명령으로는 세션을 아예 못 띄웠다. 이제 뜨고, 실패 사실이 세션에도 전달된다.
   if (info && info.repo) notes.push('※ 저장소를 가져오지 못해도 세션은 시작됩니다. 가져오지 못한 이유는 터미널과 AI 세션에 표시됩니다. 세션 안에서 `lively repo worktree <저장소>`로 다시 가져올 수 있습니다.');
   notes.push("※ 'lively: command not found'가 나오면 아직 라이블리를 설치하지 않은 것입니다. [사용 가이드]의 [내 컴퓨터 연결]을 먼저 따라 하세요.");
-  notes.push('복사가 안 되면(보안 컨텍스트 아님) 명령을 직접 드래그해 복사하세요.');
+  notes.push('복사가 안 되면 명령을 직접 선택해 복사하세요.');
   wrap.replaceChildren(
     el('div', { style: 'margin-top:14px;border-top:1px solid rgba(127,127,127,.18);padding-top:12px' },
       el('h3', { class: 'ps-block-title', text: '내 PC에서 실행' }),

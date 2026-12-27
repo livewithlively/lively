@@ -180,7 +180,7 @@ export const nodeUsable = (n: RunNode): boolean => !!n.online && nodeCanRunAi(n)
 /** 화면에 보일 이름. 한 컴퓨터에 두 자리가 있으면 어느 쪽인지까지 말한다. */
 export function nodeLabel(nodes: RunNode[], n: RunNode): string {
   const host = n.guest && hostOf(nodes, n);
-  return host ? `${host.name || host.id} (격리 실행)` : (n.name || n.id) + (guestIn(nodes, n) ? ' (직접 실행)' : '');
+  return host ? `${host.name || host.id} (분리된 공간에서 실행)` : (n.name || n.id) + (guestIn(nodes, n) ? ' (직접 실행)' : '');
 }
 const nodeName = (nodes: RunNode[], id: string): string => { const n = nodes.find((x) => x.id === id); return '🖥 ' + (n ? nodeLabel(nodes, n) : id); };
 /** 목록의 차례. 격리 실행은 그것이 들어 있는 컴퓨터 바로 앞에 둔다. */

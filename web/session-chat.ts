@@ -484,7 +484,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //  여럿이면 보이는 글자가 «앱 n개» 다. 이름표가 «붙은 앱 앱 n개» 로 겹치지 않게 수로 말한다(보이는 글자는 이름표 안에 그대로 든다).
     const one = d.count <= 1;
     appGoBtn.title = one ? `이 세션에 추가한 앱 「${d.title}」을(를) 사이드바에서 엽니다` : `이 세션에 추가한 앱 ${d.count}개를 사이드바에서 엽니다`;
-    appGoBtn.setAttribute('aria-label', one ? `붙은 앱 ${d.title} 열기` : `붙은 앱 ${d.count}개 열기`);
+    appGoBtn.setAttribute('aria-label', one ? `추가한 앱 ${d.title} 열기` : `추가한 앱 ${d.count}개 열기`);
     replaceKids(appGoBtn, d.icon, el('span', { class: 'sc-act-app-t', text: d.title }));
   };
   //  let — 그 자리에서 새 id 를 이어받으면(#6165 adoptRevivedId) 새 세션의 붙은 목록으로 다시 건다.

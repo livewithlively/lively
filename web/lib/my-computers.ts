@@ -169,7 +169,7 @@ function guestRowView(c: MyComputer, now: number): PcRowView {
   const [pill, tone]: [string, PcTone] = !c.enabled ? ['연결 끊음', 'cut'] : c.online ? ['온라인', 'ok'] : !fresh ? ['오프라인', 'off']
     : g.state === 'idle' || g.state === 'ready' ? ['쉬는 중', 'ok'] : g.state === 'preparing' ? ['준비 중', 'off'] : g.state === 'unsupported' ? ['쓸 수 없음', 'off'] : g.state === 'off' ? ['꺼짐', 'off'] : ['준비 필요', 'off'];
   const os = platformLabel(g.os), ago = pill === '오프라인' ? agoText(c.lastSeen, now) : null;
-  return { pill, tone, meta: [`${os ? `${os} 안의 ` : ''}격리 실행`, ago ? `마지막 연결 ${ago}` : null].filter(Boolean).join(' · '), isThis: false };
+  return { pill, tone, meta: [`${os ? `${os} 안의 ` : ''}분리된 공간`, ago ? `마지막 연결 ${ago}` : null].filter(Boolean).join(' · '), isThis: false };
 }
 
 /** 줄 순서 — 이 PC 가 맨 위, 그다음 연결된 것, 그다음 최근에 본 것. 같으면 이름 순. 격리 실행은 그것이 들어 있는 컴퓨터 바로 아래에 둔다. */

@@ -381,7 +381,7 @@ export function toolNeedsGrant(name: string, identity: { db_sources?: string[] |
   return null;
 }
 
-export const RUN_STATUS: Readonly<Record<string, string>> = { queued: '기다리는 중', running: '도는 중', waiting: '답을 기다리는 중', done: '끝남', failed: '실패', canceled: '취소함' };
+export const RUN_STATUS: Readonly<Record<string, string>> = { queued: '기다리는 중', running: '실행 중', waiting: '답을 기다리는 중', done: '끝남', failed: '실패', canceled: '취소함' };
 export const runTone = (status: string): 'live' | 'bad' | 'off' => (status === 'queued' || status === 'running' || status === 'waiting' ? 'live' : status === 'failed' ? 'bad' : 'off');
 /** 실행 한 줄의 뒤꼬리 — 쓴 토큰 · 비용(있는 것만). 실행 기록이 화면에 보이는 유일한 비용 표시다. */
 export function runCost(r: { tokens?: number | null; cost_usd?: number | null }): string {

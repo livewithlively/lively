@@ -2,6 +2,7 @@
 //  프로젝트 폴더 _attachments/task-<id> 목록·업로드(진행·취소) · 공유폴더에서 첨부 · ClickUp DB 첨부(읽기전용) ·
 //  클립보드 이미지 붙여넣기 다이얼로그.
 import { api, busy, el, toast, TOKEN_KEY } from '../core.js';
+import { touchOnly } from '../lib/touch-only.js';
 // 소유처 직결(#1313 R56) — 배럴 경유였다면 순환 가지가 늘어난다(composer.ts 주석과 같은 이유).
 import { pjvPopover } from '../projects/popover.js';
 import { authDownload, authUploadProgress, fileIconSvg, fmtSize, openFileViewer, upIsAbort, upProgress, upSend, upToast, type UpItem } from '../projects/files.js';
@@ -45,7 +46,7 @@ function pjvtmAttachments(d, t, refresh) {
             if (!confirm('첨부 ‘' + f.name + '’을(를) 삭제할까요?\n\n자료로 등록된 파일이면 [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.')) return;
             try {
               const r: any = await api(base + pid + '/file?path=' + encodeURIComponent(rel), { method: 'DELETE' });
-              if (Number(r && r.trashed) > 0) toast('휴지통으로 보냈어요. [휴지통]의 [자료] 탭에서 되살릴 수 있어요');
+              if (Number(r && r.trashed) > 0) toast('휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다');
               refresh();
             }
             catch (e) { toast('삭제 실패 — ' + e.message, true); } } })));
@@ -79,7 +80,7 @@ function pjvtmAttachments(d, t, refresh) {
   });
   // 공유 프로젝트 폴더에서 첨부 — 폴더 브라우저 팝오버에서 파일을 고르면 그 파일을 이 태스크 첨부폴더로 복사한다.
   const attachFromFolder = () => {
-    if (pid == null) { toast('프로젝트 폴더를 찾을 수 없어요', true); return; }
+    if (pid == null) { toast('프로젝트 폴더를 찾을 수 없습니다', true); return; }
     const crumb = el('div', { class: 'pjv-files-crumb' });
     const rowsBox = el('div', { class: 'pjv-files-browser' });
     const close = pjvPopover(addBtn, el('div', { class: 'pjv-field-editor pjv-files-editor' },
@@ -89,13 +90,13 @@ function pjvtmAttachments(d, t, refresh) {
       busy(rowsBox, el('div', { class: 'pjv-files-empty', text: '불러오는 중…' }));
       let data: any;
       try { data = await api(base + pid + '/files?path=' + encodeURIComponent(curPath)); }
-      catch (e) { rowsBox.replaceChildren(el('div', { class: 'pjv-files-empty', text: '폴더를 불러오지 못했어요' })); return; }
+      catch (e) { rowsBox.replaceChildren(el('div', { class: 'pjv-files-empty', text: '폴더를 불러오지 못했습니다' })); return; }
       crumb.replaceChildren(el('button', { class: 'pjv-files-crumb-btn', type: 'button', text: '루트', onclick: () => { curPath = ''; load(); } }));
       let acc = '';
       for (const p of (curPath ? curPath.split('/') : [])) { acc = acc ? acc + '/' + p : p; const tg = acc; crumb.append(el('span', { class: 'pjv-files-crumb-sep', text: '/' }), el('button', { class: 'pjv-files-crumb-btn', type: 'button', text: p, onclick: () => { curPath = tg; load(); } })); }
       rowsBox.replaceChildren();
       const items = data.items || [];
-      if (!items.length) { rowsBox.append(el('div', { class: 'pjv-files-empty', text: '빈 폴더예요' })); return; }
+      if (!items.length) { rowsBox.append(el('div', { class: 'pjv-files-empty', text: '빈 폴더입니다' })); return; }
       for (const it of items) {
         const childPath = curPath ? curPath + '/' + it.name : it.name;
         if (it.type === 'dir') { rowsBox.append(el('button', { class: 'pjv-files-row dir', type: 'button', onclick: () => { curPath = childPath; load(); } }, fileIconSvg(it.name, true), el('span', { class: 'pjv-files-name', text: it.name }), el('span', { class: 'pjv-files-chev', text: '›' }))); continue; }
@@ -139,9 +140,9 @@ function pjvtmAttachments(d, t, refresh) {
     menu.append(mk('공유 프로젝트 폴더에서 선택', attachFromFolder));
   };
   sec.append(progBox, fileInput, addBtn);   // 진행·취소 바는 목록과 '📎 파일 첨부' 사이
-  sec.append(el('div', { class: 'pjv-tm-att-hint' },
+  if (!touchOnly()) sec.append(el('div', { class: 'pjv-tm-att-hint' },
     el('span', { class: 'pjv-tm-att-hint-ic', 'aria-hidden': 'true', text: '📋' }),
-    el('span', {}, '이미지를 복사한 뒤 이 창에서 ', el('b', { text: 'Ctrl/⌘ + V' }), ' 로 바로 붙여넣을 수도 있어요.')));
+    el('span', {}, '이미지를 복사한 뒤 이 창에서 ', el('b', { text: 'Ctrl/⌘ + V' }), '로 바로 붙여넣을 수도 있습니다.')));
   return sec;
 }
 
@@ -226,7 +227,7 @@ function pjvtmPasteImage(blob, ctx, mount) {
         ac.signal);
       cleanup();
       ctx.refresh();
-      toast('이미지를 첨부했어요');
+      toast('이미지를 첨부했습니다');
     } catch (e2) {
       cancelBtn.onclick = cleanup;   // 취소 버튼을 원래 동작(닫기)으로 되돌린다
       if (upIsAbort(e2)) { cleanup(); toast('첨부를 취소했습니다'); return; }

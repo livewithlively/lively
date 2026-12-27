@@ -529,8 +529,8 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
         class: 'btn btn-ghost btn-sm', type: 'button', text: '명령 복사',
         onclick: () => {
           const t = localCmd();
-          try { navigator.clipboard.writeText(t).then(() => toast('명령을 복사했습니다')).catch(() => toast('복사 실패 — 직접 드래그해 복사하세요', true)); }
-          catch (_) { toast('복사 실패 — 직접 드래그해 복사하세요', true); }
+          try { navigator.clipboard.writeText(t).then(() => toast('명령을 복사했습니다')).catch(() => toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요', true)); }
+          catch (_) { toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요', true); }
         },
       }),
       el('span', { class: 'caption', text: "'lively: command not found' 가 나오면 아직 설치 전입니다. 사용 가이드의 [내 컴퓨터 연결]을 먼저 따라 하세요." })));
