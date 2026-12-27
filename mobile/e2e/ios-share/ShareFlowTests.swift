@@ -363,4 +363,80 @@ final class ShareFlowTests: XCTestCase {
         waitFor(10, "공유 창이 닫힘") { !title.exists }
         shot("c2-cancelled")
     }
+
+    // ── 5 · 6. 앱 안의 «내려받기» → iOS 공유 창 → 파일에 저장 ────────────────────
+
+    /// [자료] 탭에서 파일 하나를 골라 내려받는다.
+    func test5_downloadFromSources() throws {
+        try XCTSkipIf(env("QA_EMAIL").isEmpty, "시험 계정이 없다")
+        openApp()
+        hittable(app, ["자료"])?.tap()
+        let row = app.links.matching(NSPredicate(format: "label MATCHES[c] %@", ".*\\.(png|jpe?g|heic|pdf|md|txt|html|csv).*")).firstMatch
+        waitFor(40, "[자료] 의 파일 줄") { row.exists && row.isHittable }
+        shot("g1-sources")
+        row.tap()
+        download("g")
+    }
+
+    /// 사진을 붙여 보낸 세션의 자료 칸에서 그 사진을 내려받는다(3번 시험이 만든 세션).
+    func test6_downloadFromSessionFiles() throws {
+        try XCTSkipIf(env("QA_EMAIL").isEmpty, "시험 계정이 없다")
+        openApp()
+        hittable(app, ["홈"])?.tap()
+        let link = app.links.matching(NSPredicate(format: "label CONTAINS '공유 시험'")).firstMatch
+        waitFor(40, "홈의 최근 세션") { link.exists && link.isHittable }
+        link.tap()
+        waitFor(60, "세션 자료 단추") { hittable(app, ["세션 자료 열기"]) != nil }
+        pause(3)
+        hittable(app, ["세션 자료 열기"])?.tap()
+        pause(5)
+        shot("h1-session-files")
+        dump("h1-session-files", app)
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES[c] %@", ".*\\.(png|jpe?g|heic).*")).firstMatch
+        waitFor(20, "자료 칸의 사진") { file.exists && file.isHittable }
+        if hittable(app, ["내려받기"]) == nil { file.press(forDuration: 1.2); pause(1) }   // 길게 누르면 메뉴가 뜬다
+        download("h")
+    }
+
+    private func openApp() {
+        current = app
+        app.terminate()
+        app.launch()
+        waitFor(120, "앱의 탭 막대") {
+            if let b = hittable(springboard, ["허용", "Allow", "나중에", "지금 안 함", "Not Now"]) { b.tap(); return false }
+            return hittable(app, ["자료"]) != nil
+        }
+        pause(3)
+    }
+
+    /// 보이는 [내려받기] 를 누르고, 공유 창에서 «파일에 저장» 을 끝까지 한다.
+    private func download(_ tag: String) {
+        let any = app.descendants(matching: .any).matching(NSPredicate(format: "label == '내려받기' OR label == '다운로드'")).firstMatch
+        waitFor(30, "내려받기 단추") { any.exists && any.isHittable }
+        shot("\(tag)2-before")
+        any.tap()
+        let toFiles = app.cells.matching(NSPredicate(format: "label IN %@", ["파일에 저장", "Save to Files"])).firstMatch
+        let sheet = app.otherElements["ActivityListView"].firstMatch
+        waitFor(40, "공유 창") {
+            //  받는 데 오래 걸렸으면 [저장] 카드가 남는다 — 그것도 정상이다.
+            if !sheet.exists, let b = hittable(app, ["저장"]) { shot("\(tag)3-card"); b.tap(); return false }
+            return sheet.exists
+        }
+        pause(1.5)
+        shot("\(tag)3-share-sheet")
+        dump("\(tag)3-share-sheet", app)
+        for _ in 0..<3 where !(toFiles.exists && toFiles.isHittable) { app.swipeUp(); pause(1) }
+        waitFor(5, "공유 창의 «파일에 저장»") { toFiles.exists }
+        toFiles.tap()
+        pause(5)
+        shot("\(tag)4-files")
+        dump("\(tag)4-files", app)
+        waitFor(20, "파일 앱의 [저장]") { hittable(app, ["저장", "Save"]) != nil }
+        hittable(app, ["저장", "Save"])?.tap()
+        waitFor(20, "저장하고 닫힘") { !sheet.exists && hittable(app, ["저장", "Save"]) == nil }
+        pause(1)
+        shot("\(tag)5-saved")
+        XCTAssertEqual(app.state, .runningForeground, "저장한 뒤 앱이 꺼졌다")
+        XCTAssertFalse(text(app, contains: "못했어요").exists, "저장하지 못했다는 알림이 떴다")
+    }
 }

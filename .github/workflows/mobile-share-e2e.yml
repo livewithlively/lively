@@ -143,6 +143,21 @@ jobs:
           xcrun simctl openurl "$UDID" https://example.com; sleep 4
           bash mobile/e2e/ios-share/run-test.sh test4_safariLinkFillsTheText
 
+      - name: 5. 자료 탭에서 내려받기 → 파일에 저장
+        if: ${{ !cancelled() && steps.t2.outcome == 'success' }}
+        shell: bash
+        env:
+          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
+          TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
+        run: bash mobile/e2e/ios-share/run-save-test.sh test5_downloadFromSources
+
+      - name: 6. 세션 자료 칸에서 내려받기 → 파일에 저장
+        if: ${{ !cancelled() && steps.t2.outcome == 'success' }}
+        shell: bash
+        env:
+          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
+          TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
+        run: bash mobile/e2e/ios-share/run-save-test.sh test6_downloadFromSessionFiles
       - name: 기록 (키체인 상태 번호 · 확장 충돌)
         if: ${{ !cancelled() && env.UDID != '' }}
         shell: bash
