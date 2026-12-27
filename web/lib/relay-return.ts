@@ -74,10 +74,20 @@ export function relayMark(doc: Document, ok: boolean, team: boolean): HTMLElemen
   return box;
 }
 
-/** (#6748) 팀 온보딩에서 [허용] 한 사람이 앱으로 돌아가는 단추 — 고정 주소다(앱은 보던 화면 그대로 앞으로 온다). */
+/**
+ * (#6911) 이 화면을 준 서버의 데스크톱 앱 스킴 — QA 워크스페이스(`*.qa.lvly.io`)는 QA 앱(`lively-qa`), 그 밖은 운영 앱(`lively`).
+ *  로그인이 없는 탭에도 서는 화면이라 서버(app-gate 의 scheme)에 묻지 못한다. 주소의 쿼리로 받으면 남이 바꿀 수 있어 호스트로만 정한다.
+ */
+export function relayAppScheme(hostname: string): string {
+  const h = hostname.toLowerCase();
+  return h === 'qa.lvly.io' || h.endsWith('.qa.lvly.io') ? 'lively-qa' : 'lively';
+}
+
+/** (#6748) 팀 온보딩에서 [허용] 한 사람이 앱으로 돌아가는 단추 — 온보딩을 하던 그 앱을 연다(앱은 보던 화면 그대로 앞으로 온다). */
 export function appOpenLink(doc: Document): HTMLElement {
   const a = doc.createElement('a');
-  a.className = 'btn btn-primary v2-relay-close'; a.setAttribute('href', 'lively://open'); a.textContent = '앱으로 돌아가기';
+  a.className = 'btn btn-primary v2-relay-close';
+  a.setAttribute('href', `${relayAppScheme(doc.location?.hostname ?? '')}://open`); a.textContent = '앱으로 돌아가기';
   return a;
 }
 

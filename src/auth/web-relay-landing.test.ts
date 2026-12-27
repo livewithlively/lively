@@ -29,6 +29,7 @@ interface RelayMod {
   relayReturnOf: (search: string) => RelayReturn | null;
   relayLandingCopy: (r: RelayReturn) => { title: string; sub: string; err: string };
   renderPublicRelayLanding: (doc: unknown, r: RelayReturn) => void;
+  relayAppScheme: (hostname: string) => string;
 }
 const loadRelay = async (): Promise<RelayMod> =>
   (await import(`data:text/javascript;base64,${Buffer.from(transpile(readWeb("lib/relay-return.ts"))).toString("base64")}`)) as RelayMod;
@@ -93,6 +94,20 @@ test("R1 로그인 없음 + ?slack=ok → 결과 한 장(게이트 · CP 이동 
   assert.deepEqual(all(doc.byId["v2-root"]!).filter((e) => e.tag === "a" || e.tag === "img").length, 0, "🔴 팀 온보딩의 단추 · 리브 얼굴이 일반 워크스페이스에 섰다");
   assert.ok(all(doc.byId["v2-root"]!).some((e) => e.className === "v2-relay-card") && all(doc.byId["v2-root"]!).some((e) => e.className === "v2-relay-mark"), "일반 카드와 표식");
   assert.equal(doc.title, "슬랙 연결이 끝났어요");
+});
+
+test("R8b [앱으로 돌아가기] 는 온보딩을 하던 앱을 연다 — QA 는 QA 앱, 그 밖은 운영 앱 (#6911)", async () => {
+  const { relayReturnOf, renderPublicRelayLanding, relayAppScheme } = await loadRelay();
+  const cases: [string, string][] = [
+    ["acme-1.qa.lvly.io", "lively-qa"], ["QA.lvly.io", "lively-qa"],
+    ["acme-1.app.lvly.io", "lively"], ["lvly.io", "lively"], ["qa.lvly.io.evil.com", "lively"], ["notqa.lvly.io", "lively"], ["localhost", "lively"], ["", "lively"],
+  ];
+  for (const [host, scheme] of cases) {
+    assert.equal(relayAppScheme(host), scheme, `🔴 ${host}`);
+    const doc = { ...fakeDoc(), location: { hostname: host } };
+    renderPublicRelayLanding(doc, relayReturnOf("?slack=ok&relay_team=1")!);
+    assert.equal(all(doc.byId["v2-root"]!).find((e) => e.tag === "a")?.attrs.href, `${scheme}://open`, `🔴 ${host} 의 단추`);
+  }
 });
 
 test("R8 팀 온보딩 표지가 있을 때만 팀용 한 장", async () => {
