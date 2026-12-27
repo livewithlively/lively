@@ -148,7 +148,7 @@ ok(/try \{ showCtxMenu\(e\.clientX, e\.clientY, got\.rows, \{ title: got\.title,
 // E13. 뿌리는 body — 런치패드·[나] 창·통합검색·팝오버·모달이 전부 #v2-root 밖(body)에 붙는다.
 //  #v2-root 에 걸면 그 위에서 우클릭이 네이티브로 떨어진다(원준님 실측 2026-09-12).
 ok(/document\.body\.dataset\.ctxSurface = 'shell';\s*mountCtxMenus\(document\.body, \{ longPress: true, menuKey: true \}\)/.test(src["web/v2/main.ts"]), "E13a 셸 배선은 document.body 에 건다");
-ok(/const FRAME_SEL = 'iframe, webview';/.test(R) && /const OWN_MENU_SEL = '\.pn-ctx, \.tctx';/.test(R), "E13b 우리 메뉴는 프레임 가드가 아니라 제 가드로 가른다");
+ok(/const FRAME_SEL = 'iframe, webview';/.test(R) && /const OWN_MENU_SEL = '\.pn-ctx, \.pn-ctx-scrim, \.tctx';/.test(R), "E13b 우리 메뉴는 프레임 가드가 아니라 제 가드로 가른다");
 ok(/if \(t\.closest\(OWN_MENU_SEL\)\) \{ e\.preventDefault\(\); return; \}/.test(R), "E13c 메뉴 위 우클릭은 네이티브도 안 띄운다");
 
 console.log(`\n${pass} passed`);

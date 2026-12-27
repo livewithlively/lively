@@ -1,0 +1,138 @@
+// lib/phone-save.ts — 아이폰 앱에서 «내려받기» 를 iOS 공유 창(파일에 저장 · 이미지 저장)으로 잇는다 (#6565)
+//
+//  왜: 화면은 파일을 `<a download>` 를 눌러 내려보낸다. 아이폰 앱의 웹뷰(Capacitor)에는 그걸 받아 줄 코드가 없다 — blob 주소는
+//   열 수 없는 바깥 주소로 보고 버리고, 서버 주소는 화면이 통째로 그 파일로 넘어간다. 그래서 어느 자리의 내려받기든 눌러도
+//   아무 일이 없었다(원준 2026-12-27). 웹뷰가 파일을 밖으로 내보내는 길은 공유 창(navigator.share) 하나다.
+//
+//  자리마다 고치지 않고 **누르는 순간 한 곳에서** 받는다 — 내려받기 자리가 열 곳이 넘고 붙은 앱(남이 만든 화면)에도 있다.
+//   · 이 문서          document 의 click(캡처)에서 `a[download]` 를 받는다. 코드가 부른 a.click() 도 문서에 붙어 있으면 여기를 지난다.
+//   · 같은 출처 액자    프로젝트 보드(?embed=1)는 이 모듈이, 터미널은 사본(standalone/phone-save.ts)이 바깥 화면에 넘긴다(SAVE_MSG).
+//   · 붙은 앱 액자      SDK 런타임(v2/app-ui-runtime.ts)이 다리(ui/saveFile)로 넘긴다.
+//  보통 브라우저 · 데스크톱 앱 · 안드로이드 앱에서는 아무것도 하지 않는다.
+//
+//  공유 창은 사람이 누른 직후에만 열린다. 받는 데 오래 걸린 파일은 버리지 않고 [저장] 단추로 남긴다(누르면 바로 열린다).
+import { el } from './dom.js';
+import { toast } from './overlay.js';
+
+/** 액자 → 바깥 화면 «이 파일을 저장해 줘». standalone/phone-save.ts 와 같은 값이다(scripts/phone-save-runtime.test.mjs 가 본다). */
+export const SAVE_MSG = 'lively:save-file';
+
+/** 아이폰 · 아이패드 앱인가. 앱은 UA 꼬리에 LivelyMobile/<판> 을 단다(mobile/scripts/gen-config.mjs) — 액자 안에서도 보인다. 아이패드는 UA 가 Macintosh 다. */
+export function isIosApp(ua: string = navigator.userAgent): boolean {
+  return /LivelyMobile\//.test(ua) && !/Android/.test(ua);
+}
+
+const NAME_MAX = 60;   // 글자 하나가 많아야 4바이트다 — iOS 의 이름 한도(255바이트) 안에 든다
+
+/** 저장할 이름 — 경로 · 제어 문자 · 글자 방향을 뒤집는 문자를 지우고, 길면 줄이되 확장자는 지킨다(iOS 는 확장자로 형식을 안다). */
+export function phoneFileName(name: string): string {
+  const s = String(name || '').replace(/[\\/:\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g, '_').replace(/^[\s.]+|\s+$/g, '');
+  if (!s) return 'download';
+  const dot = s.lastIndexOf('.'), ext = dot > 0 && s.length - dot <= 12 ? s.slice(dot) : '';
+  return Array.from(s.slice(0, s.length - ext.length)).slice(0, NAME_MAX).join('') + ext;
+}
+
+/** 이름을 안 적은 내려받기 — 서버가 준 이름, 없으면 주소의 끝 이름. */
+function nameOf(res: Response, href: string): string {
+  const cd = res.headers.get('Content-Disposition') || '';
+  const m = /filename\*=UTF-8''([^;]+)/i.exec(cd), q = /filename="?([^";]+)"?/i.exec(cd);
+  try { if (m) return decodeURIComponent(m[1]); if (q) return q[1]; return decodeURIComponent(new URL(href).pathname.split('/').pop() || ''); } catch { return ''; }
+}
+
+const HOLD_MS = 1500;            // 함께 누른 파일을 기다리는 한도 — 공유 창은 누른 뒤 몇 초 안에만 열린다
+let ready: File[] = [];          // 다 받았고 아직 저장하지 않은 것
+let coming = 0;                  // 여기서 받는 중인 것
+let timer = 0, since = 0;
+let card: HTMLElement | null = null;
+
+/** 다 받은 파일을 사람에게 건넨다. */
+export function savePhoneFile(name: string, blob: Blob): void {
+  ready.push(new File([blob], phoneFileName(name), { type: blob.type || 'application/octet-stream' }));
+  if (!timer) { since = Date.now(); timer = window.setTimeout(auto, 0); }
+}
+
+/** 함께 누른 파일이 아직 오는 중이면 잠깐 기다렸다가 한 번에 건넨다(내려받기 진행 줄 = projects/files-upload.ts 의 .dl-row). 큰 파일 하나가 다 받은 것을 붙잡지는 않는다. */
+function auto(): void {
+  timer = 0;
+  if (!ready.length) return;
+  if (Date.now() - since < HOLD_MS && (coming || document.querySelector('.dl-row:not(.dl-ready)'))) { timer = window.setTimeout(auto, 100); return; }
+  void offer();
+}
+
+async function offer(): Promise<void> {
+  const files = ready.slice();
+  try { await navigator.share({ files }); }
+  catch (e: any) {
+    //  NotAllowedError = 누른 지 오래됐다 · InvalidStateError = 앞의 공유 창이 아직 떠 있다 → 단추로 남긴다.
+    //  AbortError = 사람이 공유 창을 닫았다 → 카드에서 열었으면 카드는 그대로 둔다(버리는 단추는 [닫기]다).
+    if (e?.name === 'NotAllowedError' || e?.name === 'InvalidStateError' || (e?.name === 'AbortError' && card)) { draw(true); return; }
+    if (e?.name !== 'AbortError') toast('파일을 저장하지 못했어요. ' + (e?.message || e), true);
+  }
+  ready = ready.filter((f) => !files.includes(f));
+  draw(!!card);
+}
+
+/** 저장을 기다리는 파일의 카드 — 내려받기 진행 줄과 같은 자리에 선다. */
+function draw(show: boolean): void {
+  const old = card;
+  card = null;
+  if (show && ready.length) {
+    const label = ready[0].name + (ready.length > 1 ? ` 외 ${ready.length - 1}개` : '');
+    card = el('div', { class: 'up-prog dl-row dl-ready' },
+      el('div', { class: 'up-prog-main' },
+        el('span', { class: 'up-prog-label', text: label, title: label }),
+        el('span', { role: 'status', text: '다 받았어요. 저장을 눌러 주세요.' })),
+      el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '닫기', onclick: () => { ready = []; draw(false); } }),
+      el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: '저장', onclick: () => void offer() })) as HTMLElement;
+    let list = document.querySelector('.dl-list');
+    if (!list) { list = el('div', { class: 'dl-list' }) as HTMLElement; document.body.append(list); }
+    list.prepend(card);
+  }
+  const box = old?.parentElement;
+  old?.remove();
+  if (box && !box.childElementCount) box.remove();
+}
+
+/** 저장은 맨 바깥 화면이 한다 — 액자 안에서는 부탁만 한다. */
+function hand(name: string, blob: Blob): void {
+  if (window.parent === window) savePhoneFile(name, blob);
+  else window.parent.postMessage({ type: SAVE_MSG, name, blob }, location.origin);
+}
+
+async function grab(href: string, name: string): Promise<void> {
+  const wait = /^https?:/.test(href) ? toast('파일을 받고 있어요.', { loading: true }) : null;
+  coming++;
+  try {
+    const res = await fetch(href);
+    if (!res.ok) throw new Error(`서버가 ${res.status}로 답했어요.`);
+    const blob = await res.blob();
+    wait?.dismiss();
+    hand(name || nameOf(res, href), blob);
+  } catch (e: any) {
+    const said = '파일을 받지 못했어요. ' + (e?.message || e);
+    if (wait) wait.fail(said); else toast(said, true);
+  } finally { coming--; }
+}
+
+/** 이 누름이 내려받기인가 — `a[download]` 와 지식 문서 속 첨부(노션 · 리니어에서 온 파일). 첨부 링크는 앱에서 사파리로 열리는데 거기에는 로그인이 없다. */
+function linkOf(t: EventTarget | null): HTMLAnchorElement | null {
+  const a = t instanceof Element ? t.closest('a') : null;
+  if (!a?.href) return null;
+  return a.hasAttribute('download') || (a.origin === location.origin && /\/api\/ui\/(notion|linear)-assets\//.test(a.pathname)) ? a : null;
+}
+
+/** 부팅 때 한 번. 아이폰 앱이 아니거나 공유 창이 없으면 아무것도 하지 않는다. */
+export function installPhoneSave(): void {
+  if (!isIosApp() || typeof navigator.share !== 'function') return;
+  document.addEventListener('click', (e) => {
+    const a = linkOf(e.target);
+    if (!a) return;
+    e.preventDefault();
+    void grab(a.href, a.download);   // 부른 쪽이 곧바로 blob 주소를 거둬도 된다 — fetch 는 부르는 순간 그 파일을 붙든다
+  }, true);
+  window.addEventListener('message', (ev) => {
+    const m = ev.data as { type?: unknown; name?: unknown; blob?: unknown } | null;
+    if (ev.origin !== location.origin || !m || m.type !== SAVE_MSG || !(m.blob instanceof Blob)) return;
+    hand(String(m.name || ''), m.blob);
+  });
+}

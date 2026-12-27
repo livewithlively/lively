@@ -5,7 +5,7 @@ import { buildSync } from 'esbuild';
 import { dumpDom, findChrome, readOut } from './headless-chrome.mjs';
 const chrome = findChrome();
 assert.ok(chrome, 'Chrome is required for the phone bridge check');
-const bundle = buildSync({ stdin: { contents: `export { mountPhoneChrome } from './web/v2/phone-chrome.ts'; export { phoneDock } from './web/v2/phone-dock.ts'; export * from './web/v2/phone-native.ts'; export { omniOpen,omniClose,omniIsOpen,setOmniHooks,bindOmniKey } from './web/v2/omni.ts';`, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, format: 'iife', globalName: 'PHONE', write: false, logLevel: 'silent' }).outputFiles[0].text;
+const bundle = buildSync({ stdin: { contents: `export { mountPhoneChrome } from './web/v2/phone-chrome.ts'; export { showCtxMenu, closeCtxMenu } from './web/v2/ctx-menu.ts'; export { phoneDock } from './web/v2/phone-dock.ts'; export * from './web/v2/phone-native.ts'; export { omniOpen,omniClose,omniIsOpen,setOmniHooks,bindOmniKey } from './web/v2/omni.ts';`, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, format: 'iife', globalName: 'PHONE', write: false, logLevel: 'silent' }).outputFiles[0].text;
 const css = ['01-base','43-v2-topbar-search','49-v2-ctx','50-mobile'].map((f) => readFileSync(`public/styles/${f}.css`, 'utf8')).join('\n');
 async function page(mode) {
   const out = { mode, checks: [] }, errors = [], requests = [], messages = [], selected = [];
@@ -115,6 +115,15 @@ async function page(mode) {
     check(workspaceClicks === 0 && document.contains(modal), 'header taps do nothing behind a dialog');
     modal.remove(); await sleep(40);
     check(last().dim === null, 'dim leaves with the dialog');
+    //  #6565 — [⋯] 메뉴의 아래 판: 시스템 독을 걷고 상단 바에 같은 막을 얹는다. 바의 단추를 누르면 닫기만 하고, 시스템 메뉴에서 고른 것은 이어서 한다.
+    const sheetUp = () => !!document.querySelector('.pn-ctx-scrim:not(.pop-out)');
+    P.showCtxMenu(5, 5, [{ label: '내려받기', run() {} }]); await sleep(500);
+    check(sheetUp() && last().dockVisible === false && last().headerVisible === true && last().dim?.alpha > 0, 'menu sheet hides the system dock and dims the header');
+    emit('lively:native-phone-action', { documentId: id, action: 'workspace' }); await sleep(500);
+    check(!sheetUp() && workspaceClicks === 0 && last().dim === null && last().dockVisible === true, 'a header tap only puts the menu sheet away');
+    picks = []; P.showCtxMenu(5, 5, [{ label: '내려받기', run() {} }]); await sleep(40);
+    emit('lively:native-phone-action', { documentId: id, action: 'settings' }); await sleep(20);
+    check(!sheetUp() && picks.join() === 'settings', 'a system menu pick closes the menu sheet and still runs');
     root.querySelector('.v2-tabpane').innerHTML = '<div class="sc-wrap sc-mode-term"></div>'; await sleep(20);
     emit('lively:native-phone-ready', { version: 1, documentId: id, headerVisible: false, terminal: true, safeAreaTop: 62 });
     root.querySelector('.v2-tabpane').innerHTML = ''; await sleep(20);
