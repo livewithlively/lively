@@ -10,6 +10,11 @@ name: mobile-share-e2e
 #  언제 도나: 손으로 돌릴 때만. 앱의 공유 창이나 웹의 시키는 칸(web/v2/share-*.ts)을 고쳤으면 QA 에 올린 뒤 한 번 돌린다.
 on:
   workflow_dispatch:
+    inputs:
+      only_downloads:
+        description: '앱 안의 내려받기(5 · 6번)만 본다. 자료는 앞서 돌린 3번 시험이 남긴 것을 쓴다.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -104,7 +109,7 @@ jobs:
 
       - name: 1. 로그인 전 — 공유 창이 앱을 먼저 열라고 말한다
         id: t1
-        if: ${{ !cancelled() && env.UDID != '' }}
+        if: ${{ !cancelled() && env.UDID != '' && !inputs.only_downloads }}
         shell: bash
         env:
           TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
@@ -121,7 +126,7 @@ jobs:
         run: bash mobile/e2e/ios-share/run-test.sh test2_signInToTheApp
 
       - name: 3. 사진 공유 → 작은 홈 → 보내기
-        if: ${{ !cancelled() && steps.t2.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_downloads }}
         shell: bash
         env:
           TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
@@ -134,7 +139,7 @@ jobs:
           exit $RC
 
       - name: 4. 사파리 주소 공유
-        if: ${{ !cancelled() && steps.t2.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_downloads }}
         shell: bash
         env:
           TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
@@ -158,6 +163,7 @@ jobs:
           TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
           TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
         run: bash mobile/e2e/ios-share/run-save-test.sh test6_downloadFromSessionFiles
+
       - name: 기록 (키체인 상태 번호 · 확장 충돌)
         if: ${{ !cancelled() && env.UDID != '' }}
         shell: bash

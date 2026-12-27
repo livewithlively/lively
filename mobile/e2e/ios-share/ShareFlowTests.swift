@@ -371,10 +371,15 @@ final class ShareFlowTests: XCTestCase {
         try XCTSkipIf(env("QA_EMAIL").isEmpty, "시험 계정이 없다")
         openApp()
         hittable(app, ["자료"])?.tap()
-        let row = app.links.matching(NSPredicate(format: "label MATCHES[c] %@", ".*\\.(png|jpe?g|heic|pdf|md|txt|html|csv).*")).firstMatch
-        waitFor(40, "[자료] 의 파일 줄") { row.exists && row.isHittable }
+        pause(8)
         shot("g1-sources")
+        dump("g1-sources", app)
+        //  줄은 role=listitem 인 링크라 «링크» 로 잡히지 않는다 — 줄 안의 파일 이름 글자를 누른다.
+        let row = app.staticTexts.matching(NSPredicate(format: "label MATCHES[c] %@", fileName)).firstMatch
+        waitFor(40, "[자료] 의 파일 줄") { row.exists && row.isHittable }
         row.tap()
+        pause(4)
+        dump("g2-source", app)
         download("g")
     }
 
@@ -392,18 +397,25 @@ final class ShareFlowTests: XCTestCase {
         pause(5)
         shot("h1-session-files")
         dump("h1-session-files", app)
-        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES[c] %@", ".*\\.(png|jpe?g|heic).*")).firstMatch
-        waitFor(20, "자료 칸의 사진") { file.exists && file.isHittable }
-        if hittable(app, ["내려받기"]) == nil { file.press(forDuration: 1.2); pause(1) }   // 길게 누르면 메뉴가 뜬다
+        //  iOS 는 길게 눌러도 메뉴가 뜨지 않는다 — 파일마다 붙은 [⋯](«이름 더 보기»)로 연다.
+        let more = app.buttons.matching(NSPredicate(format: "label MATCHES[c] %@ AND label ENDSWITH '더 보기'", fileName)).firstMatch
+        waitFor(30, "자료 칸의 파일과 [⋯]") { more.exists && more.isHittable }
+        more.tap()
+        pause(1)
         download("h")
     }
 
+    private let fileName = ".*\\.(png|jpe?g|heic|pdf|md|txt|html|csv).*"
+
+    /// 앱을 새로 켜 홈에 선다 — 앱은 마지막에 보던 자리에서 다시 열리고, 세션 화면에는 탭 막대가 없다(실행 52100454972).
     private func openApp() {
         current = app
         app.terminate()
         app.launch()
         waitFor(120, "앱의 탭 막대") {
             if let b = hittable(springboard, ["허용", "Allow", "나중에", "지금 안 함", "Not Now"]) { b.tap(); return false }
+            let home = app.links["홈으로"].firstMatch
+            if home.exists && home.isHittable { home.tap(); pause(2); return false }
             return hittable(app, ["자료"]) != nil
         }
         pause(3)
