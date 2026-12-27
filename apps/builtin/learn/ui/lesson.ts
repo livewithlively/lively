@@ -1,88 +1,113 @@
-// 시작하기의 걸음 하나(#6917).
-//  왼쪽에 걸음 목록, 가운데에 글(번호 단계), 오른쪽에 움직이는 화면. 좁은 화면에서는 화면이 글 위로 올라간다.
-//  끝에서 「이 걸음을 마쳤습니다」 를 누르면 표시를 남기고 다음 걸음으로 간다. 표시는 이 브라우저에만 남는다(progress.ts).
+// 시작하기의 단계 하나(#6917).
+//  짧은 영상 한 편을 장면마다 한 문장씩 넘겨 본다. 영상에는 자막이 없고, 지금 장면의 글이 영상 아래에 크게 선다(clip-slides.ts).
+//  끝까지 보면 본 단계로 남는다(이 브라우저에만, progress.ts). 끝 카드에서 실제 화면을 열거나 다음 단계로 간다.
+//  같은 내용을 글로 읽고 싶으면 아래의 「글로 보기」를 펼친다.
 import { el, replaceKids } from '@lively/ui';
+import { CLIP_SLIDES, type ClipSlide } from './clip-slides.js';
+import { deckOf } from './deck.js';
 import type { GuideEnv } from './env.js';
-import { TRACKS, lessonOf, lessonOrder, trackOf, type Lesson } from './guide-content.js';
+import { LESSONS, lessonOf, lessonOrder, type Lesson } from './guide-content.js';
 import { guideIcon } from './icon.js';
-import { clipFrame, clipPoster, clipSrc, type ClipSpec } from './media.js';
-import { moreLinks } from './parts.js';
+import { clipPoster, clipVideo, onRelease, pauseWhenHidden, reducedMotion } from './media.js';
+import { endCard, moreLinks, showPage, textFold } from './parts.js';
 import { isDone, setDone } from './progress.js';
 import { renderGuideDoc } from './render.js';
 import { guideHrefOf } from './route.js';
 
 const hrefOf = (id: string): string => guideHrefOf({ view: 'start', slug: id });
 
-function rail(cur: Lesson): HTMLElement {
-  return el('aside', { class: 'gl-rail', 'aria-label': '단계 목록' },
-    ...TRACKS.map((t) => el('div', { class: 'gl-track' },
-      el('h2', { text: t.title }),
-      el('ol', {}, ...t.lessons.map((id, i) => {
-        const l = lessonOf(id);
-        if (!l) return null;
-        const ok = isDone(id), on = id === cur.id;
-        return el('li', {}, el('a', { class: 'gl-step' + (on ? ' on' : '') + (ok ? ' is-done' : ''), href: hrefOf(id), 'aria-current': on ? 'page' : null },
-          el('span', { class: 'gl-step-n', 'aria-hidden': 'true' }, ok ? guideIcon('check', 'gh-step-ic') : String(i + 1)),
-          el('span', { class: 'gl-step-t', text: l.title })));
-      })))));
+/** 그 영상의 장면들. 시간표가 없으면 영상 전체를 한 장면으로 본다. */
+function slidesOf(lesson: Lesson): ClipSlide[] {
+  const list = CLIP_SLIDES[lesson.clip.name];
+  return list && list.length ? list : [{ t0: 0, t1: lesson.clip.seconds, say: lesson.goal }];
 }
 
-/** 짧은 영상을 셸의 영상 창에서 크게 연다. 영상 창이 없는 자리(클래식 화면)에서는 길이 없다. */
-function bigClip(env: GuideEnv, clip: ClipSpec): (() => void) | undefined {
-  const films = env.films;
-  if (!films) return undefined;
-  return () => films.open({ src: clipSrc(clip.name), poster: clipPoster(clip.name), label: clip.label, blurb: '', sound: false });
-}
-
-/** 걸음 한 장. go — 주소를 바꾼다(마친 뒤 다음 걸음으로 갈 때 쓴다). */
+/** 단계 한 장. go — 주소를 바꾼다(다음 단계로 갈 때 쓴다). */
 export function lessonView(env: GuideEnv, lesson: Lesson, go: (href: string) => void): HTMLElement {
   const order = lessonOrder();
   const at = order.indexOf(lesson.id);
-  const prev = at > 0 ? lessonOf(order[at - 1]) : null;
   const next = at < order.length - 1 ? lessonOf(order[at + 1]) : null;
-  const track = trackOf(lesson.id);
-  const nth = track ? track.lessons.indexOf(lesson.id) + 1 : 0;
-  const doc = renderGuideDoc(lesson.md, { shell: env.shell });
+  const slides = slidesOf(lesson);
+  const last = slides.length - 1;
+  const still = reducedMotion();
 
-  const doneBtn = el('button', { class: 'gd-btn is-primary gl-done', type: 'button' });
-  const paintDone = (): void => {
-    const ok = isDone(lesson.id);
-    doneBtn.classList.toggle('is-checked', ok);
-    replaceKids(doneBtn,
-      ok ? guideIcon('check', 'gd-btn-ic') : null,
-      el('span', { text: ok ? (next ? '마친 단계입니다. 다음 단계로' : '마친 단계입니다. 첫 화면으로') : (next ? '이 단계를 마쳤습니다' : '마지막 단계를 마쳤습니다') }),
-      !ok ? guideIcon('chevR', 'gd-btn-ic') : null);
-  };
-  doneBtn.addEventListener('click', () => {
-    setDone(lesson.id, true);
-    go(next ? hrefOf(next.id) : '#/learn');
+  const video = clipVideo(lesson.clip.name, lesson.clip.label, 'gl-video');
+  const stage = el('div', { class: 'gl-stage' }, video);
+  let broken = false;
+
+  const end = endCard({
+    nextKind: next ? '다음 단계' : LESSONS.length + '단계를 모두 봤습니다',
+    nextTitle: next ? next.title : '첫 화면으로',
+    pic: next ? el('img', { src: clipPoster(next.clip.name), alt: '', decoding: 'async' }) : null,
+    onNext: () => { setDone(lesson.id, true); go(next ? hrefOf(next.id) : '#/learn'); },
+    onAgain: () => pick(0),
+    acts: [lesson.tryIt && env.shell ? el('a', { class: 'gd-btn is-primary gl-try', href: lesson.tryIt.href }, guideIcon('open', 'gd-btn-ic'), el('span', { text: lesson.tryIt.label })) : null],
   });
-  paintDone();
-  const undo = el('button', { class: 'gd-linkbtn', type: 'button', text: '마친 표시 지우기', hidden: !isDone(lesson.id) });
-  undo.addEventListener('click', () => { setDone(lesson.id, false); undo.hidden = true; paintDone(); });
 
-  const text = el('div', { class: 'gl-text' },
-    doc.body,
-    lesson.tryIt && env.shell ? el('div', { class: 'gl-try' },
-      el('a', { class: 'gd-btn', href: lesson.tryIt.href }, guideIcon('open', 'gd-btn-ic'), el('span', { text: lesson.tryIt.label })),
-      el('span', { text: '실제 화면으로 이동합니다. 맨 윗줄의 뒤로 가기 단추를 누르면 이 단계로 돌아옵니다.' })) : null,
-    moreLinks('더 자세히', lesson.more));
+  const play = (): void => { void video.play().catch(() => { /* 브라우저가 막으면 단추로 튼다 */ }); };
+  const idxAt = (t: number): number => { for (let k = 0; k < slides.length; k++) if (t < slides[k].t1) return k; return last; };
+  /** 영상의 지금 시각에 맞춰 장면과 막대를 그린다. */
+  const paint = (): void => {
+    const t = video.currentTime || 0, k = idxAt(t), s = slides[k];
+    deck.show(k, (t - s.t0) / Math.max(0.01, s.t1 - s.t0));
+  };
+  let raf = 0;
+  const loop = (): void => {
+    paint();
+    if (video.paused === false && !video.ended && deck.root.isConnected) raf = requestAnimationFrame(loop);
+  };
+  const finish = (): void => {
+    video.pause();
+    deck.show(last, 1);
+    deck.finish(true);
+    setDone(lesson.id, true);
+    markDone();
+  };
+  const pick = (i: number): void => {
+    deck.finish(false);
+    if (broken) { deck.show(i, 1); return; }
+    if (still) { video.pause(); video.currentTime = Math.max(0, slides[i].t1 - 0.1); deck.show(i, 1); return; }
+    video.currentTime = slides[i].t0 + 0.02;
+    deck.show(i, 0);
+    play();
+  };
+  const toggle = (): void => {
+    if (broken) return;
+    if (video.ended) pick(0);
+    else if (video.paused) { deck.finish(false); play(); } else video.pause();
+  };
+  const deck = deckOf({ label: lesson.clip.label, says: slides.map((s) => s.say), stage, end, onPick: pick, onEnd: finish, onToggle: toggle });
 
-  return el('div', { class: 'gl' },
-    rail(lesson),
-    el('article', { class: 'gl-main' },
-      el('header', { class: 'gl-head' },
-        el('p', { class: 'gd-kicker' },
-          el('a', { href: '#/learn', text: '시작하기' }),
-          track ? el('span', { text: track.title }) : null,
-          track ? el('span', { text: track.lessons.length + '단계 가운데 ' + nth + '단계' }) : null,
-          el('span', { text: lesson.minutes + '분' })),
-        el('h1', { class: 'gd-h1', text: lesson.title }),
-        el('p', { class: 'gl-goal', text: lesson.goal })),
-      el('div', { class: 'gl-cols' + (lesson.clip ? '' : ' no-media') },
-        text,
-        lesson.clip ? el('div', { class: 'gl-media' }, clipFrame(lesson.clip, { onBig: bigClip(env, lesson.clip) })) : null),
-      el('footer', { class: 'gl-foot' },
-        prev ? el('a', { class: 'gd-btn is-quiet', href: hrefOf(prev.id) }, guideIcon('chevL', 'gd-btn-ic'), el('span', { text: prev.title })) : el('span'),
-        el('div', { class: 'gl-foot-r' }, undo, doneBtn))));
+  video.addEventListener('play', () => { deck.playing(true); cancelAnimationFrame(raf); loop(); });
+  video.addEventListener('pause', () => deck.playing(false));
+  video.addEventListener('seeked', () => { if (!still) paint(); });
+  video.addEventListener('ended', finish);
+  video.addEventListener('click', toggle);
+  video.addEventListener('error', () => {
+    //  영상을 받지 못했다. 사진을 세우고 글만 넘겨 본다.
+    broken = true;
+    replaceKids(stage, el('img', { class: 'gl-video', src: clipPoster(lesson.clip.name), alt: lesson.clip.label }));
+    deck.root.classList.add('is-still');
+    deck.playing(false);
+  });
+  onRelease(deck.root, () => cancelAnimationFrame(raf));
+  pauseWhenHidden(video);
+
+  const steps = order.map((id) => ({ href: hrefOf(id), label: lessonOf(id)?.title || id, on: id === lesson.id, done: isDone(id) }));
+  const doc = renderGuideDoc(lesson.md, { shell: env.shell });
+  const root = showPage({
+    no: (at + 1) + '단계', title: lesson.title, stepsLabel: '단계 ' + LESSONS.length + '개', steps, deck: deck.root,
+    text: textFold(doc.body, moreLinks(lesson.more)),
+  });
+  /** 차례 점에 본 표시를 단다. */
+  const markDone = (): void => {
+    const a = root.querySelectorAll('.gd-show-step')[at] as HTMLElement | undefined;
+    if (!a || a.classList.contains('is-done')) return;
+    a.classList.add('is-done');
+    replaceKids(a, guideIcon('check', 'gd-show-step-ic'));
+  };
+
+  deck.show(0, 0);
+  if (still) pick(0); else play();
+  return root;
 }

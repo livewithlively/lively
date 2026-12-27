@@ -1,6 +1,6 @@
 // 걸음 「지식을 찾고 고칩니다」의 짧은 영상.
 export default {
-  name: 'wiki', size: [1280, 800], poster: 12,
+  name: 'wiki', captions: false, size: [1280, 800], poster: 12,
   async run(s) {
     const K = s.app('knowledge');
     const ROW = '.v2-wk-row[data-doc="autumn-menu-pricing"] a.t';

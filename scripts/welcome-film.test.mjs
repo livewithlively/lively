@@ -47,7 +47,7 @@ t("S2 다시 보는 문 셋 · 프리뷰의 영상 타입 · 원본 도구", () 
   //  #6917 가이드를 다시 지으며 문이 parts.ts(filmCard)와 home.ts(영상으로 보기)로 옮겨 갔다. 눌러서 여는 동작은 guide-docs.test.mjs 의 G0 이 실제로 눌러 본다.
   assert.match(read("apps/builtin/learn/ui/parts.ts"), /el\('button', \{ class: 'gd-film[^\n]*onclick: \(\) => films\?\.open\(f\)/, "★ 사용 가이드의 영상 문이 영상 창을 열지 않는다");
   const home = read("apps/builtin/learn/ui/home.ts");
-  assert.match(home, /const filmList = \[intro, tour, guide\]/, "★ 사용 가이드 첫 화면이 영상 셋을 늘어놓지 않는다");
+  assert.match(home, /const filmList = \[filmOf\(env, 'intro'\), filmOf\(env, 'tour'\), filmOf\(env, 'guide'\)\]/, "★ 사용 가이드 첫 화면이 영상 셋을 늘어놓지 않는다");
   assert.match(home, /filmList\.map\(\(f\) => filmCard\(env, f\)\)/, "★ 사용 가이드 첫 화면이 영상마다 문을 세우지 않는다");
   assert.match(read("src/preview/routes.ts"), /"\.mp4": "video\/mp4"/, "프리뷰가 mp4 를 영상 타입으로 주지 않는다 — 미리 보기에서 영상이 안 뜬다");
   const wf = read("web/v2/welcome-film.ts");

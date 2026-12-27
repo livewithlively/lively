@@ -1,6 +1,6 @@
 // 걸음 「무엇이든 찾습니다」의 짧은 영상.
 export default {
-  name: 'find', size: [1280, 800], poster: 9,
+  name: 'find', captions: false, size: [1280, 800], poster: 9,
   async run(s) {
     await s.open('#/');
     await s.shot({ say: '찾을 것이 있으면 맨 윗줄의 검색을 누릅니다.', focus: '.v2-omnib', pad: 150, hold: 1.6 });

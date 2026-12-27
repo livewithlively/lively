@@ -1,7 +1,7 @@
 // 걸음 「프로젝트로 일을 묶습니다」의 짧은 영상.
 import { WORKING } from './_common.mjs';
 export default {
-  name: 'project', size: [1440, 900], out: [1280, 800], poster: 9,
+  name: 'project', captions: false, size: [1440, 900], out: [1280, 800], poster: 9,
   async run(s) {
     const F = s.app('projects2');
     await s.open('#/s/' + WORKING, 3400);

@@ -1,6 +1,6 @@
 // 걸음 「쓰던 앱과 파일을 가져옵니다」의 짧은 영상.
 export default {
-  name: 'bring', size: [1280, 800], poster: 4,
+  name: 'bring', captions: false, size: [1280, 800], poster: 4,
   async run(s) {
     await s.open('#/');
     await s.click('.v2-rail-it[data-key="connect"]', { say: '레일의 「가져오기」를 누릅니다.', focus: ['.v2-rail-it[data-key="home"]', '.v2-rail-it[data-key="projects2"]'], pad: 130, hold: .5, wait: 2200 });

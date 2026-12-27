@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import ffmpegPath from 'ffmpeg-static';
 import { go, here, openBrowser, startGateway } from './lib.mjs';
+import { slidesOf } from './slides.mjs';
 
 const root = path.resolve(here, '../..');
 const args = process.argv.slice(2);
@@ -152,6 +153,20 @@ async function capture(scene, dir) {
   return tl;
 }
 
+/** 장면 시간표(slides.mjs 의 slidesOf)를 가이드가 읽는 파일에 적는다. 영상 이름마다 한 칸이다. */
+const SLIDES_FILE = path.join(root, 'apps/builtin/learn/ui/clip-slides.ts');
+function writeSlides(name, slides) {
+  let all = {};
+  if (existsSync(SLIDES_FILE)) { const m = /CLIP_SLIDES: Record<string, ClipSlide\[\]> = (\{[\s\S]*\});\n/.exec(readFileSync(SLIDES_FILE, 'utf8')); if (m) all = JSON.parse(m[1]); }
+  all[name] = slides;
+  const sorted = Object.fromEntries(Object.keys(all).sort().map((k) => [k, all[k]]));
+  const body = '{\n' + Object.entries(sorted).map(([k, v]) => '  ' + JSON.stringify(k) + ': [\n' + v.map((s) => '    ' + JSON.stringify(s)).join(',\n') + '\n  ]').join(',\n') + '\n}';
+  writeFileSync(SLIDES_FILE, '// 단계 영상의 장면 시간표. scripts/guide-shots/film.mjs 가 구울 때 적는다. 손으로 고치지 않는다.\n'
+    + '//  한 장면은 자막 한 줄이다. 영상에는 자막을 굽지 않고, 가이드가 이 글을 영상 아래에 크게 적는다.\n'
+    + 'export interface ClipSlide { t0: number; t1: number; say: string }\n'
+    + 'export const CLIP_SLIDES: Record<string, ClipSlide[]> = ' + body + ';\n');
+}
+
 async function openStage(tl, dir) {
   const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--force-color-profile=srgb', '--font-render-hinting=none', '--disable-lcd-text', '--allow-file-access-from-files'] });
   const ctx = await browser.newContext({ viewport: { width: tl.w, height: tl.h }, deviceScaleFactor: 1 });
@@ -164,6 +179,7 @@ async function openStage(tl, dir) {
 }
 
 async function render(scene, tl, dir) {
+  tl.noCap = scene.captions === false;   // 자막을 굽지 않는 영상(가이드가 글로 적는다)
   const { browser, page, total } = await openStage(tl, dir);
   const outDir = path.join(root, scene.dest || 'public/media/guide'); mkdirSync(outDir, { recursive: true });
   const mp4 = path.join(outDir, (scene.file || scene.name) + '.mp4'), jpg = path.join(outDir, (scene.posterFile || scene.file || scene.name) + '.jpg');
@@ -191,6 +207,7 @@ async function render(scene, tl, dir) {
   await page.evaluate((x) => window.__seek(x), Math.min(scene.poster ?? 1.2, total - .1));
   await page.screenshot({ path: jpg, type: 'jpeg', quality: 86 });
   await browser.close();
+  if (scene.captions === false) writeSlides(scene.name, slidesOf(tl));
   console.log(`  구움 ${path.relative(root, mp4)}  ${total.toFixed(1)}초 · ${(statSync(mp4).size / 1048576).toFixed(2)}MB · 그림 ${shot}/${frames}장`);
 }
 

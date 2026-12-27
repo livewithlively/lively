@@ -63,6 +63,7 @@ window.__load = async (tl) => {
   TL.total = t;
   document.documentElement.style.setProperty('--cap-size', (tl.capSize || Math.round(tl.w / 46)) + 'px');
   document.documentElement.style.setProperty('--cap-bottom', Math.round(tl.h * .045) + 'px');
+  $('cap').style.display = tl.noCap ? 'none' : '';
   for (const id of ['imgA', 'imgB']) { $(id).style.width = tl.w + 'px'; $(id).style.height = tl.h + 'px'; }
   //  커서가 머무는 자리와 확대 자리를 장면마다 미리 정해 둔다(앞 장면에서 이어받는다).
   let cur = tl.cursorStart || [tl.w * .5, tl.h * .56], shown = false, cam = camOf(null);

@@ -2,7 +2,7 @@
 import { FLOW, NEW_SESSION, ROWBOX } from './_common.mjs';
 const TERM = { x: 250, y: 40, w: 832, h: 520 };   // 가운데 화면의 터미널 윗부분
 export default {
-  name: 'ask', size: [1280, 800], poster: 5.4,
+  name: 'ask', captions: false, size: [1280, 800], poster: 5.4,
   async run(s) {
     await s.open('#/');
     await s.shot({ say: '홈의 입력창에 시킬 일을 적습니다.', focus: '.v2-launch', pad: 60, hold: 1.4 });

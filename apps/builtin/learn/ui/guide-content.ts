@@ -1,5 +1,7 @@
 // 사용 가이드의 윗층 원고(#6917): 시작하기의 걸음, 원리, 앱 한눈에 보기, 하고 싶은 일.
-//  설명서(docs-content.ts)는 화면마다 전부 적은 문서이고, 이 파일은 처음 온 사람이 순서대로 읽는 짧은 글이다.
+//  설명서(docs-content.ts)는 화면마다 전부 적은 문서이고, 이 파일은 처음 온 사람이 순서대로 넘겨 보는 짧은 글이다.
+//  단계는 영상 한 편을 장면마다 한 문장으로 넘겨 본다(문장은 clip-slides.ts). 원리는 그림 한 장을 한 부분씩 짚으며 넘겨 본다(slides).
+//  md 는 「글로 보기」를 펼친 사람에게만 보인다.
 //  자세한 내용은 여기 다시 적지 않고 설명서의 절로 잇는다. 같은 사실을 두 곳에 적으면 한쪽이 낡는다.
 //  문법은 설명서와 같다([단추] · 「이름」 · :::steps · :::callout · :::prompt · {{fig:이름}} · {{ic:이름}}).
 //  ⚠ 화면의 이름과 단추 글자는 지금 제품의 것만 적는다. 화면이 바뀌면 이 파일과 설명서를 함께 고친다(scripts/guide-docs.test.mjs 가 링크를 잰다).
@@ -14,7 +16,7 @@ export interface Lesson {
   /** 이 걸음을 마치면 할 수 있는 것. 한 문장. */
   goal: string;
   minutes: number;
-  clip?: GuideClip;
+  clip: GuideClip;
   md: string;
   /** 실제 화면을 여는 단추. */
   tryIt?: GuideLink;
@@ -22,16 +24,19 @@ export interface Lesson {
 }
 export interface Track { id: string; title: string; lead: string; lessons: string[] }
 
+/** 원리 그림의 한 장면. on 은 그 장면에서 짚는 부분의 이름이다(scenes.ts 의 data-part). */
+export interface ConceptSlide { say: string; on: string[] }
+
 export interface Concept {
   id: string;
   title: string;
   /** 한 문장 정의. */
   one: string;
   icon: string;
+  /** 그림을 넘겨 보는 장면들. 그림은 scenes.ts 에서 id 로 찾는다. */
+  slides: ConceptSlide[];
   md: string;
-  /** 본문 위에 세우는 도식(figures.ts 의 이름). */
-  fig?: string;
-  /** 본문 위에 세우는 안내 영상(셸의 films 가운데 주소가 이 값으로 끝나는 것). */
+  /** 끝 장에 세우는 안내 영상(셸의 films 가운데 주소가 이 값으로 끝나는 것). */
   film?: string;
   more: GuideLink[];
 }
@@ -62,7 +67,7 @@ const doc = (slug: string, sec?: string): string => '#/learn/docs/' + slug + (se
 
 // ════════════════════════ 시작하기 ════════════════════════
 export const TRACKS: Track[] = [
-  { id: 'basics', title: '처음 15분', lead: '브라우저에서 바로 따라 합니다. 설치는 필요 없습니다.', lessons: ['look', 'ask', 'follow', 'result'] },
+  { id: 'basics', title: '처음 해 보기', lead: '브라우저에서 바로 따라 합니다. 설치는 필요 없습니다.', lessons: ['look', 'ask', 'follow', 'result'] },
   { id: 'team', title: '일을 이어 가기', lead: '일을 프로젝트로 묶고, 팀의 자료를 가져와 지식으로 정리합니다.', lessons: ['project', 'bring', 'wiki', 'find'] },
 ];
 
@@ -280,8 +285,15 @@ AI가 하던 일을 바로 멈춥니다.
 
 // ════════════════════════ 원리 ════════════════════════
 export const CONCEPTS: Concept[] = [
-  { id: 'context', title: '자료가 지식이 되어 AI에게 전달되는 과정', icon: 'ctx', fig: 'pipeline', film: 'guide',
+  { id: 'context', title: '자료가 지식이 되어 AI에게 전달되는 과정', icon: 'ctx', film: 'guide',
     one: '라이블리는 팀의 자료를 모아 지식으로 정리하고, AI가 일할 때 그 지식을 함께 전달합니다.',
+    slides: [
+      { say: 'AI는 우리 팀의 제품과 지난주의 결정을 모릅니다. 그대로 시키면 매번 배경을 설명해야 합니다.', on: ['sess'] },
+      { say: '라이블리는 팀이 쓰는 앱의 대화와 문서, 올린 파일을 자료로 가져옵니다.', on: ['src'] },
+      { say: '자료에서 사실과 결정을 골라 지식으로 정리합니다.', on: ['a1', 'wiki'] },
+      { say: 'AI는 일할 때 이 지식을 찾아 읽습니다.', on: ['wiki', 'a2', 'sess', 'reads'] },
+      { say: '세션이 일하면서 정한 것은 다시 지식으로 남습니다. 다음 세션이 이어서 읽습니다.', on: ['sess', 'reads', 'back', 'wiki'] },
+    ],
     md: `## 왜 필요한가요 {#why}
 
 AI 모델은 일반 지식은 알지만 우리 팀의 제품, 지난주의 결정, 지금 진행 중인 일은 모릅니다. 라이블리는 이런 정보를 「맥락」이라고 부릅니다.
@@ -311,8 +323,14 @@ AI 모델은 일반 지식은 알지만 우리 팀의 제품, 지난주의 결�
 `,
     more: [{ label: '수집 · 증류', href: doc('context') }, { label: '자료', href: doc('sources') }, { label: '분류', href: doc('taxonomy') }] },
 
-  { id: 'units', title: '세션, 프로젝트, 태스크', icon: 'proj', fig: 'session-task',
+  { id: 'units', title: '세션, 프로젝트, 태스크', icon: 'proj',
     one: '세션은 AI와 일하는 대화창 하나이고, 프로젝트는 하려는 일 하나와 그 기록입니다.',
+    slides: [
+      { say: '세션은 AI와 일하는 대화창 하나입니다.', on: ['s1'] },
+      { say: '프로젝트는 하려는 일 하나와 그 기록입니다. 본문과 태스크, 세션이 여기에 모입니다.', on: ['phead', 'body', 'tasks'] },
+      { say: '태스크는 프로젝트를 나눈 작은 일입니다. 세션 하나가 태스크 하나를 맡습니다.', on: ['tasks', 'links', 's1', 's2', 's3'] },
+      { say: '새 세션은 프로젝트의 본문을 읽고 시작합니다. 앞에서 정한 것을 다시 설명하지 않아도 됩니다.', on: ['body', 's3'] },
+    ],
     md: `## 세션 {#session}
 
 세션은 AI와 일하는 대화창 하나입니다. 지시를 보내면 세션이 열리고, 그 세션 안에서 이어서 지시합니다. 세션 이름은 처음 보낸 지시로 자동으로 정해지고, 직접 바꿀 수 있습니다.
@@ -331,8 +349,15 @@ AI 모델은 일반 지식은 알지만 우리 팀의 제품, 지난주의 결�
 `,
     more: [{ label: '세션과 태스크', href: doc('session-task') }, { label: '프로젝트', href: doc('projects') }, { label: '태스크', href: doc('tasks') }] },
 
-  { id: 'where', title: 'AI가 일하는 컴퓨터', icon: 'layers', fig: 'runtime',
+  { id: 'where', title: 'AI가 일하는 컴퓨터', icon: 'layers',
     one: '세션은 중앙 컴퓨터나 연결한 내 컴퓨터에서 실행됩니다.',
+    slides: [
+      { say: '세션은 고른 컴퓨터에서 실행되고, 내 화면은 그 진행 상황을 보여 줍니다.', on: ['screen', 'wire', 'central', 'mine'] },
+      { say: '그래서 브라우저를 닫아도 세션은 멈추지 않습니다.', on: ['central', 'mine'] },
+      { say: '중앙 컴퓨터는 라이블리가 운영합니다. 설치 없이 브라우저만 있으면 씁니다.', on: ['screen', 'wire', 'central'] },
+      { say: '내 컴퓨터는 데스크톱 앱을 설치해 연결한 내 PC입니다. 내 PC의 파일과 프로그램을 AI가 씁니다.', on: ['screen', 'wire', 'mine'] },
+      { say: '내 컴퓨터가 꺼지면, AI가 일하던 세션은 1분에서 2분 뒤에 중앙 컴퓨터가 이어서 실행합니다.', on: ['mine', 'move', 'central'] },
+    ],
     md: `## 화면을 닫아도 계속됩니다 {#keeps}
 
 세션은 고른 컴퓨터에서 실행되고, 내 화면은 그 진행 상황을 보여 줍니다. 그래서 브라우저를 닫아도 세션은 멈추지 않습니다. 다시 열면 그동안 진행된 내용이 보입니다.
@@ -358,6 +383,11 @@ AI 모델은 일반 지식은 알지만 우리 팀의 제품, 지난주의 결�
 
   { id: 'who', title: '누가 무엇을 보나', icon: 'people',
     one: '세션과 새 프로젝트는 만든 사람에게만 보이고, 초대하거나 공개해야 다른 사람이 봅니다.',
+    slides: [
+      { say: '세션은 만든 사람과 초대받은 사람만 봅니다.', on: ['r1'] },
+      { say: '새 프로젝트는 만든 사람만 봅니다. 초대하거나 전체 공개로 바꾸면 함께 봅니다.', on: ['r2'] },
+      { say: '지식과 자료는 워크스페이스 구성원이 함께 씁니다. 누가 볼지는 관리자가 정합니다.', on: ['r3'] },
+    ],
     md: `## 세션 {#session}
 
 세션은 만든 사람과 초대받은 사람만 봅니다. 프로젝트를 볼 수 있어도 그 안의 세션이 모두 보이는 것은 아닙니다.
@@ -378,6 +408,11 @@ AI 모델은 일반 지식은 알지만 우리 팀의 제품, 지난주의 결�
 
   { id: 'ai', title: 'AI는 세션마다 고릅니다', icon: 'spark',
     one: '맥락은 라이블리에 저장되므로, AI를 바꿔도 같은 맥락을 전달받습니다.',
+    slides: [
+      { say: '세션을 열 때 어떤 AI로 실행할지 고릅니다.', on: ['ais', 'sess'] },
+      { say: '지식, 프로젝트, 자료는 라이블리에 저장됩니다. AI를 바꿔도 같은 맥락을 받고 시작합니다.', on: ['sess', 'base'] },
+      { say: 'AI를 쓰려면 그 AI의 계정이 필요합니다. 「가져오기」의 「AI」 칸에서 로그인합니다.', on: ['ais', 'acct'] },
+    ],
     md: `## 고를 수 있는 AI {#list}
 
 세션을 열 때 어떤 AI로 실행할지 고릅니다. 고를 수 있는 AI는 Claude Code(Anthropic), Codex(OpenAI), Antigravity(Google), Cursor, Grok Build(xAI), OpenCode입니다.

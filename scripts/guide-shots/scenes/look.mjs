@@ -1,7 +1,7 @@
 // 걸음 「화면을 익힙니다」의 짧은 영상.
 import { ROW, WORKING } from './_common.mjs';
 export default {
-  name: 'look', size: [1280, 800], poster: 1,
+  name: 'look', captions: false, size: [1280, 800], poster: 1,
   async run(s) {
     await s.open('#/');
     await s.shot({ say: '화면은 어디서나 같은 다섯 구역으로 되어 있습니다.', focus: null, hold: 2.6 });

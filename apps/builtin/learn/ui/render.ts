@@ -16,6 +16,8 @@ export interface GuideDoc { body: HTMLElement; secs: GuideSec[] }
 export interface GuideRenderOpts {
   /** 새 셸 안인가. 아니면(클래식 화면) 새 셸에만 있는 화면으로 가는 링크를 글자로만 둔다. */
   shell: boolean;
+  /** 절을 접어 둔다(설명서 문서). 제목만 보이고 누르면 펼쳐진다. */
+  fold?: boolean;
 }
 
 const FIG_LINE = /^\{\{fig:([a-z0-9-]+)\}\}\s*$/;
@@ -67,6 +69,13 @@ export function renderGuideDoc(md: string, opts: GuideRenderOpts): GuideDoc {
     }
     const title = plainTitle(s.title);
     secs.push({ id: s.id, title });
+    if (opts.fold) {
+      //  절을 접어 둔다. 제목만 보이고 누르면 펼쳐진다. 주소의 ?h=<절> 이 가리키는 절은 앱이 펼친다(app.ts jumpTo).
+      body.append(el('details', { class: 'gd-sec is-fold', id: 'gd-' + s.id, 'data-sec': s.id },
+        el('summary', { class: 'gd-h2' }, el('span', {}, ...inlineOf(s.title)), guideIcon('chevD', 'gd-sec-ic')),
+        el('div', { class: 'gd-sec-b' }, ...chunks)));
+      continue;
+    }
     const h = el('h2', { class: 'gd-h2', id: 'gd-' + s.id }, ...inlineOf(s.title));
     body.append(el('section', { class: 'gd-sec', 'data-sec': s.id }, h, ...chunks));
   }

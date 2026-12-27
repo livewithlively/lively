@@ -1,14 +1,15 @@
 // 「사용 가이드」 앱의 틀(#6917, 2026-12-28 전면 재제작). 입구는 main.ts 다. 주소가 정본이다(route.ts).
-//  머리 줄(이름 · 네 갈래 · 찾기) 아래에 화면 하나가 선다.
-//   · 시작하기(home.ts · lesson.ts)   처음 온 사람이 차례로 따라 하는 걸음
-//   · 원리(pages.ts)                  화면 뒤에서 일어나는 일과 그것이 왜 중요한지
-//   · 앱(pages.ts)                    앱마다 무엇을 하고 언제 여는지
-//   · 설명서(manual.ts)               화면마다 전부 적은 문서. 찾기와 링크로 닿는다
-//  원고: guide-content.ts(윗층) · docs-content.ts(설명서). 본문 그리기는 render.ts, 도식은 figures.ts, 찾기는 search.ts.
+//  머리 줄(이름 · 네 갈래 · 찾기) 아래에 화면 하나가 선다. 글을 읽는 화면이 아니라 그림을 넘겨 보는 화면이다.
+//   · 시작하기(home.ts · lesson.ts)   짧은 영상을 장면마다 한 문장씩 넘겨 보는 단계 여덟 개
+//   · 원리(pages.ts · scenes.ts)      그림 한 장을 한 부분씩 짚으며 넘겨 보는 다섯 장
+//   · 앱(pages.ts)                    아이콘을 늘어놓고 고른 앱 하나만 설명한다
+//   · 설명서(manual.ts)               화면마다 전부 적은 문서. 찾기와 링크로 닿고, 절은 접혀 있다
+//  원고: guide-content.ts(윗층) · clip-slides.ts(영상의 장면 글) · docs-content.ts(설명서).
+//  넘겨 보는 판은 deck.ts, 본문 그리기는 render.ts, 도식은 figures.ts · scenes.ts, 찾기는 search.ts.
 //  클래식 화면(?ui=classic)도 같은 함수를 부른다. 그때는 env.shell=false 라 칸을 채우지 않고 문서 흐름대로 길게 그린다.
 import { el, replaceKids } from '@lively/ui';
 import type { GuideEnv } from './env.js';
-import { conceptOf, lessonOf } from './guide-content.js';
+import { TASK_GROUPS, conceptOf, lessonOf } from './guide-content.js';
 import { homeView } from './home.js';
 import { guideIcon } from './icon.js';
 import { lessonView } from './lesson.js';
@@ -39,7 +40,8 @@ interface Frame {
   tabs: Array<{ kind: GuideViewKind; a: HTMLElement }>;
   find: HTMLInputElement; panel: HTMLElement;
   where: GuideWhere | null;
-  stopSpy: (() => void) | null;
+  /** 앱 화면에서 고른 앱을 바꾼다. 앱 화면이 아니면 없다. */
+  pick: ((id: string) => void) | null;
   /** 이 틀이 문서 전체에 건 듣개를 걷는다. */
   off: AbortController | null;
 }
@@ -92,13 +94,15 @@ export function renderGuideApp(host: HTMLElement, where: GuideWhere, env: GuideE
     replaceKids(host, f.root);
   }
   const same = samePlace(f.where, where);
-  if (!same) paint(f, where);
+  //  다른 화면으로 가면 찾던 글자를 지운다(찾기 칸에 지난 글자가 남아 있지 않게).
+  if (!same) { f.find.value = ''; f.panel.hidden = true; paint(f, where); }
   for (const t of f.tabs) t.a.classList.toggle('on', t.kind === (where.view === 'home' ? 'start' : where.view));
-  if (where.anchor) jumpTo(f, where.anchor, same);
+  if (where.view === 'apps') { f.pick?.(where.anchor || ''); if (!same) scrollTop(f); }
+  else if (where.anchor) jumpTo(f, where.anchor, same);
   else if (!same) scrollTop(f);
 }
 
-function dropFrame(f: Frame): void { f.stopSpy?.(); f.stopSpy = null; releaseClips(f.view); f.off?.abort(); f.off = null; }
+function dropFrame(f: Frame): void { f.pick = null; releaseClips(f.view); f.off?.abort(); f.off = null; }
 
 const TABS: Array<{ kind: GuideViewKind; label: string; href: string }> = [
   { kind: 'start', label: '시작하기', href: '#/learn' },
@@ -119,7 +123,7 @@ function build(env: GuideEnv): Frame {
       el('span', { class: 'gd-sp' }),
       el('label', { class: 'gd-find' }, guideIcon('search', 'gd-find-ic'), find, panel)),
     view);
-  const f: Frame = { root, env, view, tabs, find, panel, where: null, stopSpy: null, off: typeof AbortController !== 'undefined' ? new AbortController() : null };
+  const f: Frame = { root, env, view, tabs, find, panel, where: null, pick: null, off: typeof AbortController !== 'undefined' ? new AbortController() : null };
   wireFind(f);
   return f;
 }
@@ -128,26 +132,25 @@ function build(env: GuideEnv): Frame {
 function go(href: string): void { location.hash = href; }
 
 function paint(f: Frame, where: GuideWhere): void {
-  f.stopSpy?.(); f.stopSpy = null;
   releaseClips(f.view);
   f.where = where;
+  f.pick = null;
   let body: HTMLElement;
-  let spy = false;
   if (where.view === 'start') {
     const l = lessonOf(where.slug);
     body = l ? lessonView(f.env, l, go) : homeView(f.env);
   } else if (where.view === 'how') {
     const c = conceptOf(where.slug);
-    body = c ? conceptView(f.env, c).root : conceptIndexView(f.env);
+    body = c ? conceptView(f.env, c, go) : conceptIndexView(f.env);
   } else if (where.view === 'apps') {
-    body = appsView(f.env);
+    const apps = appsView(f.env);
+    body = apps.root; f.pick = apps.pick;
   } else if (where.view === 'docs') {
     const p = docOf(where.slug);
-    if (p) { body = manualDocView(f.env, p).root; spy = true; } else body = manualIndexView(f.env);
+    body = p ? manualDocView(f.env, p) : manualIndexView(f.env);
   } else body = homeView(f.env);
   f.root.dataset.view = where.view;
   replaceKids(f.view, body);
-  if (spy) f.stopSpy = watchSections(f);
 }
 
 /** 화면이 구르는 칸. 셸 안에서는 가이드의 아래 칸이고, 클래식 화면에서는 문서 전체다. */
@@ -161,6 +164,7 @@ function scrollTop(f: Frame): void {
 function jumpTo(f: Frame, secId: string, smooth: boolean): void {
   const target = f.view.querySelector('#gd-' + secId) as HTMLElement | null;
   if (!target) { if (!smooth) scrollTop(f); return; }
+  if (target.tagName === 'DETAILS') (target as HTMLDetailsElement).open = true;   // 접어 둔 절이면 펼친다
   requestAnimationFrame(() => {
     target.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
     target.classList.add('is-target');
@@ -168,35 +172,24 @@ function jumpTo(f: Frame, secId: string, smooth: boolean): void {
   });
 }
 
-/** 지금 읽는 절을 오른쪽 목록에 표시한다. 돌려준 함수를 부르면 멈춘다. */
-function watchSections(f: Frame): () => void {
-  const links = Array.from(f.view.querySelectorAll('.gd-toc-a')) as HTMLElement[];
-  if (!links.length) return () => { /* 목록이 없는 문서 */ };
-  const heads = links.map((a) => f.view.querySelector('#gd-' + (a.dataset.sec || '')) as HTMLElement | null);
-  const host: HTMLElement | Window | null = scroller(f) ?? (typeof window !== 'undefined' ? window : null);
-  if (!host) return () => { /* 화면이 없다 */ };
-  let ticking = false;
-  const mark = (): void => {
-    ticking = false;
-    const top = f.env.shell ? f.view.getBoundingClientRect().top : 0;
-    let cur = 0;
-    heads.forEach((h, i) => { if (h && h.getBoundingClientRect().top - top <= 96) cur = i; });
-    links.forEach((a, i) => a.classList.toggle('on', i === cur));
-  };
-  const onScroll = (): void => { if (!ticking) { ticking = true; requestAnimationFrame(mark); } };
-  host.addEventListener('scroll', onScroll, { passive: true });
-  mark();
-  return () => host.removeEventListener('scroll', onScroll);
-}
-
 // ── 찾기 ────────────────────────────────────────────────────────────────────
 function wireFind(f: Frame): void {
   let hits: GuideFound[] = [];
   let cur = -1;
-  const close = (): void => { f.panel.hidden = true; cur = -1; };
+  const close = (): void => { f.panel.hidden = true; cur = -1; f.find.blur(); };
+  /** 빈 칸에서는 하고 싶은 일을 묶음별로 보여 준다. 누르면 그 방법이 적힌 곳으로 간다. */
+  const suggest = (): void => {
+    hits = []; cur = -1;
+    replaceKids(f.panel, el('div', { class: 'gd-ask' }, ...TASK_GROUPS.map((g) => el('div', { class: 'gd-ask-g' },
+      el('b', {}, guideIcon(g.icon, 'gd-ask-ic'), el('span', { text: g.title })),
+      ...g.links.map((l) => el('a', { class: 'gd-ask-a', href: l.href, onclick: close, text: l.label }))))));
+    f.panel.classList.add('is-ask');
+    f.panel.hidden = false;
+  };
   const draw = (): void => {
     const q = f.find.value.trim();
-    if (!q) { close(); return; }
+    if (!q) { suggest(); return; }
+    f.panel.classList.remove('is-ask');
     hits = guideFind(q, 12);
     cur = hits.length ? 0 : -1;
     replaceKids(f.panel, ...(hits.length
@@ -215,7 +208,7 @@ function wireFind(f: Frame): void {
     (f.panel.children[cur] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' });
   };
   f.find.addEventListener('input', draw);
-  f.find.addEventListener('focus', () => { if (f.find.value.trim()) draw(); });
+  f.find.addEventListener('focus', draw);
   f.find.addEventListener('keydown', (e) => {
     const k = (e as KeyboardEvent).key;
     if ((e as KeyboardEvent).isComposing) return;      // 한글 입력 중의 Enter 는 고르기가 아니다
@@ -223,7 +216,7 @@ function wireFind(f: Frame): void {
     else if (k === 'ArrowUp') { e.preventDefault(); move(-1); }
     else if (k === 'Enter') {
       const h = hits[cur];
-      if (h && !f.panel.hidden) { e.preventDefault(); f.find.value = ''; close(); f.find.blur(); go(h.href); }
+      if (h && !f.panel.hidden && hits.length) { e.preventDefault(); f.find.value = ''; close(); f.find.blur(); go(h.href); }
     } else if (k === 'Escape') { if (!f.panel.hidden) { e.stopPropagation(); close(); } else f.find.blur(); }
   });
   if (typeof document !== 'undefined') document.addEventListener('pointerdown', (e) => {

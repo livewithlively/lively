@@ -2,7 +2,7 @@
 import { DONE, NEEDS, ROW, ROWBOX } from './_common.mjs';
 const ROWS = [ROWBOX(NEEDS), ROWBOX(DONE)];
 export default {
-  name: 'follow', size: [1280, 800], poster: 8,
+  name: 'follow', captions: false, size: [1280, 800], poster: 8,
   async run(s) {
     await s.open('#/');
     await s.shot({ say: '사이드바의 세션 줄에는 점으로 상태가 보입니다.', focus: ROWS, pad: 46, hold: 2.4 });

@@ -3,7 +3,7 @@ import { WORKING } from './_common.mjs';
 const TAB = (t) => `.pn-dock-it[data-type="${t}"]`;
 const SIDE = { x: 836, y: 40, w: 444, h: 500 };   // 우측 사이드바 윗부분
 export default {
-  name: 'result', size: [1280, 800], poster: 6,
+  name: 'result', captions: false, size: [1280, 800], poster: 6,
   async run(s) {
     await s.open('#/s/' + WORKING, 3400);
     await s.shot({ say: '세션이 한 일은 우측 사이드바에서 찾습니다.', focus: null, spot: [TAB('console'), TAB('knowledge')], hold: 2.8 });
