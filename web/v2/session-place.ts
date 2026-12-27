@@ -180,6 +180,9 @@ export const OFF_QUIET_MS = 20_000;
 /** 끊겼다고 말할 때인가. seenOn — 이 화면이 붙어 있는 것을 본 적이 있다. 처음부터 꺼져 있었으면 곧바로 말한다. */
 export const offSettled = (seenOn: boolean, offAt: number, now: number): boolean => !seenOn || now - offAt >= OFF_QUIET_MS;
 
+/** 폰 머리줄의 짧은 연결 상태. 터미널이 말한 것만 줄인다 — 다시 붙기를 그만둔 뒤에도 «다시 연결 중» 이라고 했다(#6909). */
+export const phoneTermErr = (text: string): string => (/끊김|연결돼 있지 않/.test(text) ? '연결 끊김 · 다시 연결 중' : /재연결/.test(text) ? '다시 연결 중' : /^서버가 준비 중/.test(text) ? '서버 준비 중' : text);
+
 /**
  * 지금 알릴 것 한 줄 — 바꾸는 중이거나 그 컴퓨터가 끊겼을 때만. 없으면 null.
  *  soon: 방금 중앙에서 이어가기를 눌렀고 서버가 받았다(그 컴퓨터가 아직 쓰고 있을 수 있어 잠시 기다린다).

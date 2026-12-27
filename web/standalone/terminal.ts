@@ -6478,11 +6478,18 @@ async function onSessionGone() {
   if (handOffToShell(meta)) return;
   startRestore(meta);
 }
+/** 되살리는 배너의 까닭(순수, #6909). 서버가 적은 사실만 말한다 — 모르면 재부팅이나 자동 회수라고 짐작하지 않는다. */
+export function restoringWhy(f) {
+  const x = f || {};
+  if (userEndedFacts(x)) return '직접 종료했던 세션이에요.';
+  if (x.endWhy === 'harness_crash' || x.endWhy === 'launch_fail') return 'AI가 오류로 끝났던 세션이에요.';
+  if (x.oomKilled) return '메모리가 모자라 멈췄던 세션이에요.';
+  if (x.stopWhy || x.endWhy === 'reclaim') return '쓰지 않아 자동으로 꺼 둔 세션이에요.';
+  return '멈춰 있던 세션이에요.';
+}
 // 복원 중 배너 — 페이지가 뜰 때(선제)와 4410 뒤(사후)가 같은 말을 하도록 한 곳에 둔다.
 function showRestoringBanner(meta) {
-  const why = meta && meta.exitedByUser ? '직접 종료했던 세션이에요.'
-    : meta && meta.oomKilled ? '메모리가 모자라 멈췄던 세션이에요.'
-    : '재부팅이나 자동 회수로 멈춰 있던 세션이에요.';
+  const why = restoringWhy(endFactsOf(meta));
   showEndedBar({ info: true, icon: '↻', title: '세션을 이어서 여는 중…',
     body: why + ' 같은 폴더·설정으로 다시 열고 대화를 이어받습니다.' });
 }

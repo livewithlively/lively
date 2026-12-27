@@ -179,6 +179,8 @@ eq(line(lost({})), { head: CUT, text: "중앙 컴퓨터에서 이어받고 있�
 //  #6909 — 컴퓨터는 붙어 있는데 세션만 멈춰 중앙이 이어받는다. 연결이 끊겼다고 말하면 거짓이다.
 eq(line(lost({ up: true })).head, "맥북에서 세션이 멈췄어요.", "E2-1 붙어 있는 컴퓨터를 끊겼다고 하지 않는다");
 eq([[false, 0, 1], [true, 1000, 1000], [true, 1000, 1000 + P.OFF_QUIET_MS - 1], [true, 1000, 1000 + P.OFF_QUIET_MS]].map((a) => P.offSettled(...a)), [true, false, false, true], "E2-2 잠깐 끊긴 것은 말하지 않는다 · 처음부터 꺼져 있었으면 곧바로 말한다");
+eq(["연결할 수 없음", "연결 끊김 — 재연결 중… (3회째)", "재연결 중…", "연결 확인 중…", "서버가 준비 중입니다 — 잠시 후 자동으로 연결됩니다", "이 세션의 노드가 연결돼 있지 않습니다 — 재연결 중…"].map(P.phoneTermErr),
+  ["연결할 수 없음", "연결 끊김 · 다시 연결 중", "다시 연결 중", "연결 확인 중…", "서버 준비 중", "연결 끊김 · 다시 연결 중"], "E2-3 폰 머리줄은 그만둔 재연결을 하는 중이라고 하지 않는다");
 eq(line(lost({ stage: "starting", held: { code: "start-create" } })).text, "중앙 컴퓨터에서 세션을 열지 못해 다시 시도하고 있어요.", "E3 이어받다 막혔다 — 끊긴 컴퓨터로 돌아간다고 말하지 않는다");
 eq(line(at(MAC, "맥북", { guard: { automatic: true, overdue: false, waiting: null } }), true), { head: CUT, text: "잠시 뒤 중앙 컴퓨터에서 이어가요.", act: null }, "E4 중앙에서 이어가기를 눌렀고 그 컴퓨터가 손을 뗄 때까지 기다린다");
 eq(line(at(CENTRAL, "중앙 컴퓨터"), true), null, "E5 이미 중앙이면 기다린다는 줄도 없다");
