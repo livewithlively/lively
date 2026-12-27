@@ -131,6 +131,7 @@ html.v2-fold .sc-side:active { background: var(--bg-sel); }
 html.v2-fold .sc-side > .sc-side-ic { display: none; }
 html.v2-fold .sc-side > .sc-side-ic--fold { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 html.v2-fold #v2-root.m-aside .sc-side { display: none; }   /* 자료 칸이 목록 자리를 쓰는 동안 */
+@container schead (max-width: 440px) { html.v2-fold .sc-wrap .sc-head .sc-pair:has(> .sc-termstat.ok) { display: none; } }   /* 반쯤 접으면 머리줄이 368폭이라 세션 이름이 두 글자만 남았다. 연결이 끊기면 다시 보인다(휴대폰과 같다) */
 html.v2-fold .sc-wrap .sc-title-pen { display: none; }   /* 손을 얹어야 보이는 연필의 빈자리가 세션 이름을 줄였다. 이름을 누르면 바꾼다(휴대폰과 같다) */
 html.v2-fold #v2-root .sc-wrap .sc-head > .sc-run-top { display: none; }   /* 목록을 접은 867폭에서 화면 밖으로 3px 나갔다. 하네스 · 모델은 ⋯ 의 세션 정보에 있다(휴대폰과 같다) */
 
