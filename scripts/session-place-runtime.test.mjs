@@ -129,7 +129,7 @@ async function PAGE_MAIN() {
   const row = (id, o = {}) => {
     const at = o.at || "", alive = o.alive !== false;
     return { id, label: "세션", live: true, alive, node: at || null, owned: o.owned !== false, stateKey: o.busy ? "busy" : alive ? "idle" : "restorable", stateLabel: o.busy ? "작업 중" : alive ? "대기" : "중단됨", projectId: null, projectName: "",
-      raw: { harness: "claude", agentState: o.busy ? "busy" : "idle", claudeSessionId: "u-" + id, ...(alive ? {} : { restorable: true }), ...(at ? { node: { id: at, name: NAMES[at], online: o.online !== false } } : {}) } };
+      raw: { harness: "claude", agentState: o.busy ? "busy" : "idle", claudeSessionId: "u-" + id, ...(alive ? {} : { restorable: true }), ...(at ? { node: { id: at, name: NAMES[at], online: o.online !== false, ...(o.settling ? { settling: true } : {}) } } : {}) } };
   };
   const vis = (e) => !!e && !e.hidden && e.getClientRects().length > 0;
   const toasts = () => document.getElementById("toasts").textContent;
@@ -526,6 +526,14 @@ async function PAGE_MAIN() {
     await sleep(6000); r.off = v.strip();                            // 목록이 더 오지 않아도 말한다
     v.h.update(row("p28", { at: "n-mac" })); await sleep(500); r.on = v.strip(); v.done(); return r;
   });
+  await scene("p29", async () => {                                    // #6909 서버를 새로 올린 직후에 세션을 누른다
+    const cut = { at: "n-mac", online: false, settling: true };
+    server("p29", { at: MAC }); const v = mount("p29", row("p29", cut)), r = {};
+    await sleep(1500); r.open = v.strip();
+    v.h.update(row("p29", cut)); await sleep(1500); r.again = v.strip();
+    v.h.update(row("p29", { at: "n-mac", online: false })); await sleep(1500); r.chat = await menu(v, "대화로"); await sleep(300); r.off = v.strip();
+    v.h.update(row("p29", { at: "n-mac" })); await sleep(500); r.on = v.strip(); v.done(); return r;
+  });
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
@@ -552,7 +560,7 @@ const stopped = /멈춘|멈춰|중단된|말을 걸면/;
 const QUEUED = "컴퓨터를 바꾸고 있어요. 끝나면 이 말을 전달해요.";
 const NOW = "컴퓨터를 바꾸고 있어요. 곧 맥북에서 이어가요. 지금 보낸 말도 거기서 답해요.";
 if (R.fatal) check(false, "페이지가 끝까지 돌았다", R.fatal);
-const { p1 = {}, p2 = {}, p3 = {}, p4 = {}, p5 = {}, p6 = {}, p7 = {}, p8 = {}, p9 = {}, p10 = {}, p11 = {}, p12 = {}, p13 = {}, p14 = {}, p15 = {}, p16 = {}, p17 = {}, p18 = {}, p19 = {}, p20 = {}, p21 = {}, p22 = {}, p23 = {}, p24 = {}, p25 = {}, p26 = {}, p27 = {}, p28 = {} } = R;
+const { p1 = {}, p2 = {}, p3 = {}, p4 = {}, p5 = {}, p6 = {}, p7 = {}, p8 = {}, p9 = {}, p10 = {}, p11 = {}, p12 = {}, p13 = {}, p14 = {}, p15 = {}, p16 = {}, p17 = {}, p18 = {}, p19 = {}, p20 = {}, p21 = {}, p22 = {}, p23 = {}, p24 = {}, p25 = {}, p26 = {}, p27 = {}, p28 = {}, p29 = {} } = R;
 
 check(p1.strip === null && p1.gets === 1 && p1.term, "P1 바꿀 수 없는 세션(404) → 줄 없음 · 열 때 한 번만 묻는다", p1);
 check(p2.strip === null && p2.gets === 1 && p2.term, "P2 평소 세션 → 줄 없음 · 되묻지 않는다", p2);
@@ -606,6 +614,7 @@ check(p24.said && p24.said.restores === 1 && eq(p24.said.prompts, ["거절되면
 check(p25.at0 && p25.at0.term && p25.at0.strip === null && p25.waiting && p25.waiting.term && /기다리고 있어요/.test((p25.waiting.strip || {}).text) && line(p25.sealed, NOW, ["취소"]) && p25.sealed.term === false, "P25 답하는 중에 고르면 터미널을 그대로 쓰다가 입력이 막히면 대화창으로", p25);
 check(p26.before && p26.before.term === false && p26.term === true && p26.strip === null && p26.deletes === 1, "P26 입력이 막힌 뒤 [취소] → 쓰던 터미널로 돌아간다", p26);
 check(p28.chat && [p28.blip, p28.back, p28.wait, p28.on].every((x) => x === null) && p28.off && /맥북 연결이 끊겼어요/.test(p28.off.text), "P28 잠깐 끊긴 컴퓨터는 말하지 않는다 · 20초 이어지면 말하고 돌아오면 걷는다", p28);
+check([p29.open, p29.again].every((x) => !/끊겼/.test(x?.text || "")) && /맥북 연결이 끊겼어요/.test(p29.off?.text || "") && p29.on === null, "P29 서버가 다시 뜬 직후에 연 세션은 끊겼다고 하지 않는다 · 정말 안 돌아오면 말한다", p29);
 check(p27.strip && /기다리고 있어요/.test(p27.strip.text) && p27.restores === 1 && eq(p27.prompts, ["기다리는 예약에 한 말"]) && !p27.err && p27.left === "", "P27 안 막힌 예약이 기다리는 꺼진 세션은 말을 걸면 되살아난다", p27);
 check(!(R.pageErrors || []).length, "E 페이지 오류 없음", R.pageErrors);
 console.log(`\nsession-place-runtime: ${pass} 통과 · ${fail} 실패`);

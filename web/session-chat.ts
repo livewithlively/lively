@@ -30,7 +30,7 @@ import { remoteNodeOf } from './lib/node-coord.js';
 import { computerLabel } from './lib/node-platform.js';   // 돌아가는 컴퓨터는 id 가 아니라 컴퓨터 이름으로   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
 import { creditText, killedText, specChoices, specOutcome, usageText, type SpecReport } from './lib/session-spec.js';   // #6705 — «CPU와 메모리» 줄
 import { openNodePick, pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
-import { canChangePlace, failLine, moveInProgress, movingSaid, offLine, offSettled, OFF_QUIET_MS, phoneTermErr, pickedLine, placeDone, placeElsewhere, placeId, placeLine, foldedLine, placeNote, placeRows, takeoverDue, wakeLine, type PlaceLine, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
+import { canChangePlace, failLine, moveInProgress, movingSaid, offLine, offSettled, OFF_QUIET_MS, phoneTermErr, rejoinLine, pickedLine, placeDone, placeElsewhere, placeId, placeLine, foldedLine, placeNote, placeRows, takeoverDue, wakeLine, type PlaceLine, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
 import { bornLater, latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
 import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
 import { ccModelName, ctxFeed, ctxNew, ctxTokens, lineNotice, parseTaskNotification, taskNoticeSegs, turnEndOf, type TuiSeg } from './chat-tui.js';   // #4707 tui 환영 상자의 모델 이름 · 보조 에이전트 완료 알림 한 줄
@@ -679,6 +679,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   let placeView: (() => void) | null = null;   // 컴퓨터를 보여 주는 창이 떠 있다 — 그동안 되묻고 답마다 부른다
   let placeTimer = 0;
   let seenOn = '';                            // 이 화면이 붙어 있는 것을 본 컴퓨터(#6909 offSettled)
+  let offMoved = false;                        // 끊긴 동안 보는 화면이 바뀌었다
   let offAt = 0, offTimer = 0;                 // 그 컴퓨터가 끊긴 것을 처음 본 때
   let placeSeq = 0;
   let placeShown = '';
@@ -1493,7 +1494,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       view.setNote('세션을 이어서 여는 중…');
       void resumeSession(null, { canRestore: true });
     }
-    if (m !== mode && computerOff(target)) seenOn = '';   // #6909 — 끊긴 동안 화면이 바뀌었으면 까닭을 곧바로 말한다(offSettled)
+    if (m !== mode && computerOff(target)) offMoved = true;   // #6909 — 끊긴 동안 화면이 바뀌었으면 까닭을 곧바로 말한다
     mode = m;
     //  #4707 tui — 확인 대기 배너는 대화를 볼 때 **입력칸 바로 위**(Claude Code 가 승인 창을 그리는 자리)에 선다.
     //   터미널을 볼 때는 종전 자리(머리줄 아래)로 돌아간다 — 그때 대화창은 숨어 있다.
@@ -3703,9 +3704,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //   말하므로 세우지 않는다 — 줄이 서면 터미널이 줄어, 연결이 잠깐 끊길 때마다 하네스가 화면을 다시 그린다.
     //  #6909 — 잠깐 끊긴 것은 말하지 않는다. 그동안 목록이 안 와도 때가 되면 다시 그린다.
     const off = computerOff(target);
-    if (!off) { offAt = 0; window.clearTimeout(offTimer); if (remoteNode() && target.raw?.node?.online === true) seenOn = nodeAt(target); }
+    if (!off) { offAt = 0; offMoved = false; window.clearTimeout(offTimer); if (remoteNode() && target.raw?.node?.online === true) seenOn = nodeAt(target); }
     else if (!offAt) { offAt = Date.now(); window.clearTimeout(offTimer); offTimer = window.setTimeout(() => { if (!destroyed) paintPlace(); }, OFF_QUIET_MS); }
-    const cut = mode === 'chat' && off && !dead() && offSettled(seenOn === nodeAt(target), offAt, Date.now()) ? offLine(nodeAt(target), String(target.raw?.node?.name || '')) : null;
+    const tell = target.raw?.node?.settling ? (offMoved ? rejoinLine : null) : offMoved || offSettled(seenOn === nodeAt(target), offAt, Date.now()) ? offLine : null;
+    const cut = mode === 'chat' && off && !dead() && tell ? tell(nodeAt(target), String(target.raw?.node?.name || '')) : null;
     const said = placeLine(place, placeSoon && Date.now() < placeUntil) ?? placeSaid ?? (placePick && pickedLine(place, placePick.node)) ?? cut, folded = !said && place?.failed?.id !== foldedSeen ? place?.failed?.id : undefined;
     const l = said ?? (folded ? foldedLine(place) : null), now = JSON.stringify(l);
     if (now === placeShown) return;                       // 되물을 때마다 다시 그리면 누르려던 단추가 바뀐다

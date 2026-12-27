@@ -42,6 +42,8 @@ export interface TransferBackend extends TransferHost {
   resting?(p:Location):Promise<boolean>;
   /** 그 컴퓨터가 지금 붙어 있나. 쉬느라 끈 세션은 임대를 더 청하지 않으므로, 임대가 끝난 것만으로는 컴퓨터가 끊겼는지 모른다(#6909). */
   online?(p:Location):boolean;
+  /** 막 끊겨 곧 다시 붙을 수 있나. 서버를 새로 올린 직후도 그렇다. */
+  settling?(p:Location):boolean;
   /** 사람이 휴지통에 버린 실행인가. 끊겨도 스스로 이어받지 않는다. */
   discarded?(run:string):Promise<boolean>;
   /** 사람이 이 실행의 컴퓨터를 골랐다. */
@@ -288,7 +290,7 @@ export async function placeStatus(session:string,owner:string|null) {
       ...(open.stage==="reserved" && note?.sealed===true ? {sealed:true} : {})} : null,
     ...(await failedMove(a.run,name)),
     last:m?.stage==="running" ? {id:m.id,from:m.from.place,fromName:await name(m.from.place),lost:!!m.lost,...(m.lost ? up(m.from.place) : {}),at:m.created} : null,
-    guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired && !h.online?.(a.place) && !await h.resting?.(a.place),waiting:lease.state.waiting??null,
+    guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired && !h.online?.(a.place) && !h.settling?.(a.place) && !await h.resting?.(a.place),waiting:lease.state.waiting??null,
       unsaved:behind(lease) ? shortHeld(lease.state.confirmHeld) : null} : null};
 }
 

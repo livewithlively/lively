@@ -730,7 +730,8 @@ const lost={
     Object.assign(w.mac,{online:false,resting:true}); await w.lease(-60_000); await w.say("이어서 해줘","queued"); assert.equal(await takeOver(await leaseOf(w.id)),"idle"); assert.equal(await w.stage(),undefined); assert.equal((await placeStatus(w.id,w.owner)).guard.overdue,false);
     w.mac.resting=false; assert.equal((await placeStatus(w.id,w.owner)).guard.overdue,true,"컴퓨터를 끈 것이면 끊긴 것이다");
     // #6909 쉬느라 끈 세션은 임대를 더 청하지 않는다. 컴퓨터가 붙어 있으면 끊긴 것이 아니다.
-    w.backend.online=p=>p.id===w.mac.place.id; assert.equal((await placeStatus(w.id,w.owner)).guard.overdue,false,"붙어 있는 컴퓨터를 끊겼다고 했다"); delete w.backend.online; w.mac.resting=true; assert.equal(await takeOver(await leaseOf(w.id),true),"started"); assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id));
+    w.backend.online=p=>p.id===w.mac.place.id; assert.equal((await placeStatus(w.id,w.owner)).guard.overdue,false,"붙어 있는 컴퓨터를 끊겼다고 했다"); delete w.backend.online;
+    w.backend.settling=p=>p.id===w.mac.place.id; assert.equal((await placeStatus(w.id,w.owner)).guard.overdue,false,"막 끊긴 컴퓨터를 곧바로 끊겼다고 했다"); delete w.backend.settling; w.mac.resting=true; assert.equal(await takeOver(await leaseOf(w.id),true),"started"); assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id));
   },
   "쉬던 세션을 사람이 중앙에서 이으면 할 일이 없으므로 말을 걸지 않는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id);
