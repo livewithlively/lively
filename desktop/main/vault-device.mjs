@@ -26,7 +26,7 @@ export const SEAL_INFO = "lively-vault-fill-v1";
 //  믿는 컴퓨터끼리의 우편(desktop/main/vault-pair.mjs sealMail · mailMessage 와 같은 머리).
 export const MAIL_INFO = "lively-vault-mail-v1";
 export const VAULT_FIELDS = ["username", "password", "otp"];
-export const FIELD_LABEL = { username: "아이디", password: "비밀번호", otp: "일회용 번호" };
+export const FIELD_LABEL = { username: "아이디", password: "비밀번호", otp: "2단계 인증 번호" };
 
 const RAW_RE = /^[A-Za-z0-9_-]{43}$/;
 const unb64u = (s) => Buffer.from(String(s), "base64url");
@@ -52,12 +52,12 @@ export function createVaultKeys(io) {
   let k = null;
   function load() {
     if (k) return k;
-    if (!io.available()) throw new Error("이 컴퓨터의 키체인을 쓸 수 없어 암호 관리 열쇠를 만들 수 없습니다.");
+    if (!io.available()) throw new Error("이 컴퓨터의 키체인을 쓸 수 없어 암호 관리 키를 만들 수 없습니다.");
     const raw = io.read();
     if (raw) {
       let j;
       try { j = JSON.parse(raw); } catch { j = null; }
-      if (!j || j.v !== 1 || !RAW_RE.test(j.enc_pub || "") || !RAW_RE.test(j.sign_pub || "")) throw new Error("암호 관리 열쇠 파일이 깨졌습니다 — [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터 연결을 끊고 다시 연결하세요.");
+      if (!j || j.v !== 1 || !RAW_RE.test(j.enc_pub || "") || !RAW_RE.test(j.sign_pub || "")) throw new Error("암호 관리 키 파일이 손상되었습니다. [암호 관리]의 [연결된 컴퓨터]에서 이 컴퓨터의 연결을 끊고 다시 연결하세요.");
       //  ⚠ 못 열면 새로 만들지 않는다 — 키체인이 잠시 잠겼을 뿐인데 열쇠를 갈아엎으면 등록이 통째로 끊긴다.
       const encD = io.decrypt(Buffer.from(j.enc_priv, "base64"));
       const signD = io.decrypt(Buffer.from(j.sign_priv, "base64"));
@@ -133,7 +133,7 @@ export function createVaultKeys(io) {
       d.setAuthTag(tag);
       const p = JSON.parse(Buffer.concat([d.update(unb64u(box.ct)), d.final()]).toString("utf8"));
       if (!p || p.v !== 1 || typeof p.value !== "string" || !VAULT_FIELDS.includes(p.field) || !Array.isArray(p.hosts) || !p.hosts.length) throw new Error("잠긴 값의 내용이 맞지 않습니다.");
-      if (!(Number(p.exp) > now)) throw new Error("값의 유효 시간이 지났습니다 — 다시 부탁하세요.");
+      if (!(Number(p.exp) > now)) throw new Error("값의 유효 시간이 지났습니다. 다시 부탁하세요.");
       return p;
     },
   };
@@ -151,18 +151,18 @@ export function hostAllowed(host, hosts) {
 export function fillUrlDecision(url, hosts) {
   let u;
   try { u = new URL(String(url)); } catch { return { ok: false, reason: "탭 주소를 읽지 못했습니다." }; }
-  if (u.protocol !== "https:") return { ok: false, host: u.hostname, reason: `https 주소가 아닙니다(${u.protocol.replace(":", "")}) — 로그인 값은 https 사이트에만 넣습니다.` };
-  if (u.port !== "") return { ok: false, host: u.host, reason: `기본 포트가 아닙니다(${u.host}) — 같은 호스트의 다른 서비스일 수 있어 넣지 않습니다.` };
-  if (!hostAllowed(u.hostname, hosts)) return { ok: false, host: u.hostname, reason: `이 칸의 사이트가 아닙니다(${u.hostname}) — 칸에 적힌 사이트: ${hosts.join(", ")}` };
+  if (u.protocol !== "https:") return { ok: false, host: u.hostname, reason: `https 주소가 아닙니다(${u.protocol.replace(":", "")}). 로그인 값은 https 사이트에서만 입력합니다.` };
+  if (u.port !== "") return { ok: false, host: u.host, reason: `기본 포트가 아닙니다(${u.host}). 같은 주소의 다른 서비스일 수 있어 입력하지 않습니다.` };
+  if (!hostAllowed(u.hostname, hosts)) return { ok: false, host: u.hostname, reason: `저장한 웹사이트가 아닙니다(${u.hostname}). 저장한 웹사이트: ${hosts.join(", ")}` };
   return { ok: true, host: u.hostname };
 }
 
 /** 묻기 창의 글(사람이 읽는다). */
 export function askDialogSpec(p, host) {
   return {
-    type: "question", buttons: ["넣기", "거절"], defaultId: 1, cancelId: 1, noLink: true,
-    message: `AI 가 «${String(p.item).slice(0, 80)}» 의 ${FIELD_LABEL[p.field]}을(를) 넣으려 합니다`,
-    detail: `사이트: ${host}\n지금 보이는 이 탭의 입력칸에만 넣습니다. 값은 AI 에게 보이지 않습니다.\n(이 칸의 AI 규칙이 «매번 묻기» 입니다 — [암호 관리]에서 바꿀 수 있습니다.)`,
+    type: "question", buttons: ["입력", "거절"], defaultId: 1, cancelId: 1, noLink: true,
+    message: `AI가 ${String(p.item).slice(0, 80)} ${FIELD_LABEL[p.field]}를 입력하려고 합니다`,
+    detail: `웹사이트: ${host}\n지금 보이는 탭의 입력칸에만 입력합니다. AI는 값을 볼 수 없습니다.\nAI 사용 권한이 [매번 묻기]라서 묻습니다. 권한은 [암호 관리]에서 바꿀 수 있습니다.`,
   };
 }
 
@@ -179,7 +179,7 @@ export function elementCheckSource(field, phase) {
   const t = String(el.getAttribute("type") || "").toLowerCase();
   if (${JSON.stringify(phase)} === "after") return { ok: el.value.length > 0 };
   if (el.disabled || el.readOnly) return { ok: false, reason: "잠긴 입력칸입니다." };
-  if (!${JSON.stringify(allowed)}.includes(t)) return { ok: false, reason: "이 칸 종류(" + (t || "text") + ")에는 ${FIELD_LABEL[field]}을(를) 넣지 않습니다." };
+  if (!${JSON.stringify(allowed)}.includes(t)) return { ok: false, reason: "이 종류의 칸(" + (t || "text") + ")에는 ${FIELD_LABEL[field]}를 입력하지 않습니다." };
   const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
   if (r.width < 4 || r.height < 4 || cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) < 0.05) return { ok: false, reason: "보이지 않는 입력칸에는 넣지 않습니다." };
   try { el.select(); } catch (e) { /* number 칸 등 */ }

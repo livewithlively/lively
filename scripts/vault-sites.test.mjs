@@ -17,6 +17,10 @@
 //   N6 켜고 끄기 · N7 8명에서 더 붙지 않는다(경계 8) · N8 화면의 꼴 · 한도를 서버(plan.ts normalizePeople)가 그대로 받는다
 //   L1 표가 가리키는 로고 파일이 모두 있고 남는 파일이 없다 · L2 로고 200개 이상 · L3 로고에 스크립트 · 바깥 주소가 없다
 //   P1 공용 접미사 · 국가 도메인 표가 서버(src/apps/app-credential/plan.ts)와 같다
+//   D1 앱의 저장 창(desktop/main/vault-site.mjs)이 표의 모든 도메인과 표에 없는 주소를 웹과 같은 이름 · 로고 · 열쇠로 읽는다
+//   D2 이름을 비우고 저장하면 붙는 이름은 화면이 «저절로 채운 이름» 으로 읽는다 · D3 앱이 로고를 모두 그림으로 싣고, 폴더를 벗어나지 않는다
+//   D4 창에 넣는 그림은 그림 종류 · 크기만(경계 200,000바이트) · D5 탭의 아이콘은 https 만, 쿠키 없이, 앞의 것이 안 되면 다음 것 · D6 사이트마다 마지막 것 · 40곳까지
+//   D7 설치본에 로고와 이름표가 담긴다 · D8 AI 사용 권한의 이름이 웹 · 서버 · 앱 · 저장 창에서 같고, 글이 가리키는 단추가 실제 단추다
 //   W1 AI 도구 vault_list 는 붙인 사람을 내놓지 않는다
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -103,6 +107,53 @@ eq([P.togglePerson(["name:a"], "name:b"), P.togglePerson(["name:a", "name:b"], "
   const tools = read("apps/builtin/passwords/server/tools.ts");
   const out = tools.slice(tools.indexOf("items: items.map((i) => ({"), tools.indexOf("devices,", tools.indexOf("items: items.map((i) => ({")));
   ok(out.includes("i.title") && !/people|\.\.\.i\b/.test(out), "W1 vault_list 는 붙인 사람을 AI 에게 내놓지 않는다", out);
+}
+
+// ── 데스크톱 앱의 저장 창 — 웹과 같은 사이트로 보이나 ──
+{
+  const D = await import("../desktop/main/vault-site.mjs");
+  const hosts = [...Object.keys(SITE_NAMES).flatMap((d) => [d, `.${d}`, `www.${d}`, `login.${d}`]), "a.github.io", "x.b.co.jp", "haru.com", "constructor", "", "localhost", "WWW.Naver.com", "naver.com."];
+  const pickOf = ({ key, name, logo }) => ({ key, name, logo });
+  eq(hosts.filter((h) => !isDeepStrictEqual(pickOf(D.siteOf(h)), pickOf(S.siteOf(h)))), [], `D1 앱과 웹이 주소 ${hosts.length}개를 같은 사이트로 읽는다`);
+  const plain = ["accounts.google.com", "www.notion.so", "login.haru.com", "a.github.io", ...Object.keys(SITE_NAMES)];
+  eq(plain.filter((h) => S.ownTitle({ title: D.defaultTitle(h), hosts: [h] }) !== null), [], "D2 비워 두고 저장한 이름은 화면이 사람이 지은 이름으로 읽지 않는다");
+  eq([D.defaultTitle("accounts.google.com"), D.defaultTitle(".login.haru.com")], ["구글", "login.haru.com"], "D2 아는 사이트는 이름, 모르는 사이트는 주소");
+  const bad = Object.keys(SITE_NAMES).filter((d) => { const v = D.siteView(d); return SITE_NAMES[d][1] ? !/^data:image\/svg\+xml;base64,[\w+/=]{40,}$/.test(v.logo || "") : v.logo !== null; });
+  eq(bad, [], "D3 로고가 있는 사이트는 모두 그림이 실린다");
+  eq([D.siteView(""), D.siteView("../../secret")?.logo ?? null], [null, null], "D3 빈 주소 · 이상한 주소는 그림이 없다");
+
+  const png = (n) => `data:image/png;base64,${"A".repeat(n)}`;
+  eq([png(10), "data:image/svg+xml;charset=utf-8,%3Csvg/%3E", "data:text/html,<b>", "https://x.com/i.png", "data:image/png", null, png(280_001)].map((v) => !!D.safeIcon(v)), [true, true, false, false, false, false, false], "D4 그림 종류의 data 주소만, 너무 크면 버린다");
+
+  const calls = [];
+  const res = (type, size, status = 200) => ({ ok: status === 200, headers: new Headers({ "content-type": type }), arrayBuffer: async () => new ArrayBuffer(size) });
+  const table = { "https://a.com/404.png": () => res("image/png", 5, 404), "https://a.com/page": () => res("text/html", 5), "https://a.com/big.png": () => res("image/png", D.ICON_MAX_BYTES + 1), "https://a.com/max.png": () => res("image/png; charset=binary", D.ICON_MAX_BYTES), "https://a.com/err.png": () => { throw new Error("끊김"); } };
+  const fetchFn = async (url, init) => { calls.push([url, init.credentials]); return table[url](); };
+  const got = async (...urls) => { const v = await D.loadIcon(urls, fetchFn); return v && v.slice(0, 22); };
+  eq([await got("http://a.com/max.png"), await got("https://a.com/404.png"), await got("https://a.com/page"), await got("https://a.com/big.png"), await got("https://a.com/err.png", "https://a.com/max.png"), await got()], [null, null, null, null, "data:image/png;base64,", null], "D5 https · 그림 · 200,000바이트까지만 받고, 안 되면 다음 것을 본다");
+  ok(calls.length === 5 && calls.every(([u, c]) => u.startsWith("https://") && c === "omit"), "D5 http 는 부르지 않고 쿠키를 싣지 않는다", calls);
+  const alive = setTimeout(() => {}, 2000);   // AbortSignal.timeout 은 시험 프로세스를 붙들지 않는다
+  eq(await D.loadIcon(["https://a.com/slow"], (_u, o) => new Promise((_r, no) => o.signal.addEventListener("abort", () => no(o.signal.reason))), 30), null, "D5 오래 걸리면 그만둔다(창은 첫 글자로 남는다)");
+  clearTimeout(alive);
+
+  const book = D.createIconBook(2);
+  book.note("https://accounts.google.com/x", ["https://g/1"]); book.note("https://myaccount.google.com/", ["https://g/2"]);
+  book.note("http://plain.com/", ["https://p/1"]); book.note("about:blank", ["https://p/1"]); book.note("https://b.com/", []);
+  eq([book.of("accounts.google.com"), book.of("plain.com"), book.of("b.com")], [["https://g/2"], [], []], "D6 같은 사이트의 마지막 그림 · https 페이지만");
+  book.note("https://b.com/", ["https://b/1"]); book.note("https://c.com/", ["https://c/1"]);
+  eq([book.of("google.com"), book.of("c.com")], [[], ["https://c/1"]], "D6 넘치면 오래된 것부터 잊는다");
+
+  const packed = JSON.parse(read("desktop/package.json")).build.files.find((f) => f && f.from === "../public/site-logos");
+  const files = readdirSync(join(root, "public/site-logos"));
+  ok(packed?.to === "site-logos" && packed.filter.includes("*.svg") && packed.filter.includes("names.json") && files.includes("names.json"), "D7 설치본에 로고와 이름표가 담긴다", packed);
+
+  const L = await import("../desktop/main/vault-local.mjs"), V = await import("../desktop/main/vault-device.mjs");
+  const app = read("apps/builtin/passwords/ui/app.ts"), html = read("desktop/renderer/vault-save.html"), saveJs = read("desktop/renderer/vault-save.js");
+  const labelsIn = (src) => Object.fromEntries([...(/(?:POLICY_LABEL|AI_POLICY_LABEL)[^=]*= \{([^}]*)\}/.exec(src)?.[1] || "").matchAll(/(always|ask|never): ['"]([^'"]+)['"]/g)].map((m) => [m[1], m[2]]));
+  const inHtml = Object.fromEntries([...html.matchAll(/value="(always|ask|never)" \/><span><i class="vs-dot"><\/i>([^<]+)</g)].map((m) => [m[1], m[2]]));
+  eq([labelsIn(app), labelsIn(read("apps/builtin/passwords/server/plan.ts")), inHtml], Array(3).fill({ ...L.POLICY_LABEL }), "D8 권한 이름이 웹 · 서버 · 앱 · 저장 창에서 같다");
+  const yes = V.askDialogSpec({ item: "깃허브", field: "password" }, "github.com").buttons[0];
+  ok([app, saveJs, read("apps/builtin/passwords/server/tools.ts")].every((s) => s.includes(`[${yes}]`) && !s.includes("[넣기]")), "D8 글이 가리키는 단추 이름이 앱의 실제 단추와 같다", yes);
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

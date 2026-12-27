@@ -34,7 +34,7 @@ export const saveLogin: UiFunctions['saveLogin'] = async ({ id, member, title, m
     }
   }
   try { await registerLocalMeta(r.meta, r.sig); } catch { /* 서버 도구가 다시 올린다 · 암호 관리 화면을 열면 다시 올린다 */ }
-  toast(r.where ? `저장했습니다. ${r.where}` : '로그인을 저장했습니다');
+  toast('로그인을 저장했습니다');   // 저장한 곳은 앱의 저장 창이 이미 보였다
   //  값은 없다 — 메타 · 서명 · 그 컴퓨터 이름만 서버 도구로 돌려보낸다(도구가 서명을 다시 확인한다).
   return { outcome: 'saved', meta: r.meta, sig: r.sig, label: r.label || null };
 };

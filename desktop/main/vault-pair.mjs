@@ -88,8 +88,8 @@ const x25519Pub = (u32) => createPublicKey({ key: { kty: "OKP", crv: "X25519", x
 /** 비밀 스칼라 y 로 y·point(u 좌표). 결과가 0(저차 점)이면 던진다. */
 function mul(priv, u32) {
   let out;
-  try { out = diffieHellman({ privateKey: priv, publicKey: x25519Pub(u32) }); } catch { throw new PairError("받은 값이 맞지 않습니다 — 처음부터 다시 하세요."); }
-  if (out.length !== 32 || out.every((x) => x === 0)) throw new PairError("받은 값이 맞지 않습니다 — 처음부터 다시 하세요.");
+  try { out = diffieHellman({ privateKey: priv, publicKey: x25519Pub(u32) }); } catch { throw new PairError("받은 값이 올바르지 않습니다. 처음부터 다시 하세요."); }
+  if (out.length !== 32 || out.every((x) => x === 0)) throw new PairError("받은 값이 올바르지 않습니다. 처음부터 다시 하세요.");
   return out;
 }
 
@@ -107,7 +107,7 @@ export function cpace(role, code, ci, sid) {
     Y: b64u(Y),
     finish(otherYb64) {
       const other = unb64u(otherYb64);
-      if (other.length !== 32) throw new PairError("받은 값이 맞지 않습니다 — 처음부터 다시 하세요.");
+      if (other.length !== 32) throw new PairError("받은 값이 올바르지 않습니다. 처음부터 다시 하세요.");
       const K = mul(privateKey, other);
       const [Ya, Yb] = role === "A" ? [Y, other] : [other, Y];
       const isk = createHash("sha512").update(Buffer.concat([lv(`${PAIR_DSI}_ISK`, String(sid), K), lv(Ya, "A", Yb, "B")])).digest();
@@ -140,7 +140,7 @@ export function openBundle(key, sid, box) {
   d.setAAD(Buffer.from(`lively-vault-bundle-v1:${sid}`, "utf8"));
   d.setAuthTag(tag);
   try { return JSON.parse(Buffer.concat([d.update(unb64u(box.ct)), d.final()]).toString("utf8")); }
-  catch { throw new PairError("꾸러미를 열지 못했습니다 — 번호가 달랐거나 중간에 바뀌었습니다."); }
+  catch { throw new PairError("받은 로그인을 열지 못했습니다. 번호가 달랐거나 보내는 중에 내용이 바뀌었습니다."); }
 }
 
 // ── 우편(믿는 컴퓨터끼리 — 저장 · 고치기 · 지우기가 따라간다) ─────────────────────────────────
