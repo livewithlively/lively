@@ -517,6 +517,15 @@ async function PAGE_MAIN() {
     await sleep(3000);
     Object.assign(r, { restores: s.restores, prompts: s.prompts.map((x) => x.text), err: /보내지 못했/.test(v.chat()), left: v.input().value }); v.done(); return r;
   });
+  await scene("p28", async () => {                                    // #6909 잠깐 끊긴 것은 말하지 않는다
+    server("p28", { at: MAC }); const v = mount("p28", row("p28", { at: "n-mac" })), r = {};
+    await sleep(1500); r.chat = await menu(v, "대화로");
+    v.h.update(row("p28", { at: "n-mac", online: false })); await sleep(5000); r.blip = v.strip();
+    v.h.update(row("p28", { at: "n-mac" })); await sleep(20000); r.back = v.strip();
+    v.h.update(row("p28", { at: "n-mac", online: false })); await sleep(15000); r.wait = v.strip();
+    await sleep(6000); r.off = v.strip();                            // 목록이 더 오지 않아도 말한다
+    v.h.update(row("p28", { at: "n-mac" })); await sleep(500); r.on = v.strip(); v.done(); return r;
+  });
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
@@ -543,7 +552,7 @@ const stopped = /멈춘|멈춰|중단된|말을 걸면/;
 const QUEUED = "컴퓨터를 바꾸고 있어요. 끝나면 이 말을 전달해요.";
 const NOW = "컴퓨터를 바꾸고 있어요. 곧 맥북에서 이어가요. 지금 보낸 말도 거기서 답해요.";
 if (R.fatal) check(false, "페이지가 끝까지 돌았다", R.fatal);
-const { p1 = {}, p2 = {}, p3 = {}, p4 = {}, p5 = {}, p6 = {}, p7 = {}, p8 = {}, p9 = {}, p10 = {}, p11 = {}, p12 = {}, p13 = {}, p14 = {}, p15 = {}, p16 = {}, p17 = {}, p18 = {}, p19 = {}, p20 = {}, p21 = {}, p22 = {}, p23 = {}, p24 = {}, p25 = {}, p26 = {}, p27 = {} } = R;
+const { p1 = {}, p2 = {}, p3 = {}, p4 = {}, p5 = {}, p6 = {}, p7 = {}, p8 = {}, p9 = {}, p10 = {}, p11 = {}, p12 = {}, p13 = {}, p14 = {}, p15 = {}, p16 = {}, p17 = {}, p18 = {}, p19 = {}, p20 = {}, p21 = {}, p22 = {}, p23 = {}, p24 = {}, p25 = {}, p26 = {}, p27 = {}, p28 = {} } = R;
 
 check(p1.strip === null && p1.gets === 1 && p1.term, "P1 바꿀 수 없는 세션(404) → 줄 없음 · 열 때 한 번만 묻는다", p1);
 check(p2.strip === null && p2.gets === 1 && p2.term, "P2 평소 세션 → 줄 없음 · 되묻지 않는다", p2);
@@ -596,6 +605,7 @@ check(p24.quiet && p24.quiet.restores === 0 && p24.quiet.strip === null && stopp
 check(p24.said && p24.said.restores === 1 && eq(p24.said.prompts, ["거절되면 여기서 답할 말"]) && p24.said.left === "" && p24.said.shown === 1 && !p24.said.err, "P24 기다리던 말이 있으면 원래 자리에서 다시 열어 전한다 · 다시 맡기지 않는다", p24.said);
 check(p25.at0 && p25.at0.term && p25.at0.strip === null && p25.waiting && p25.waiting.term && /기다리고 있어요/.test((p25.waiting.strip || {}).text) && line(p25.sealed, NOW, ["취소"]) && p25.sealed.term === false, "P25 답하는 중에 고르면 터미널을 그대로 쓰다가 입력이 막히면 대화창으로", p25);
 check(p26.before && p26.before.term === false && p26.term === true && p26.strip === null && p26.deletes === 1, "P26 입력이 막힌 뒤 [취소] → 쓰던 터미널로 돌아간다", p26);
+check(p28.chat && [p28.blip, p28.back, p28.wait, p28.on].every((x) => x === null) && p28.off && /맥북 연결이 끊겼어요/.test(p28.off.text), "P28 잠깐 끊긴 컴퓨터는 말하지 않는다 · 20초 이어지면 말하고 돌아오면 걷는다", p28);
 check(p27.strip && /기다리고 있어요/.test(p27.strip.text) && p27.restores === 1 && eq(p27.prompts, ["기다리는 예약에 한 말"]) && !p27.err && p27.left === "", "P27 안 막힌 예약이 기다리는 꺼진 세션은 말을 걸면 되살아난다", p27);
 check(!(R.pageErrors || []).length, "E 페이지 오류 없음", R.pageErrors);
 console.log(`\nsession-place-runtime: ${pass} 통과 · ${fail} 실패`);

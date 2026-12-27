@@ -35,7 +35,7 @@ export function bindExecution():void {
       const go=()=>void run().catch(e=>logger.warn({err:(e as Error).message},"세션 이동을 정비로 미룬다"));
       setTimeout(()=>tenant ? withTenant(tenant,go) : go(),ms).unref();
     },
-    resting,discarded,picked,
+    resting,discarded,picked,online:p=>p.kind==="node" && nodeOnline(p.id),
     placeName:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id};
   bindTransferBackend(()=>backend);
   onNodeLease(answerLeases);

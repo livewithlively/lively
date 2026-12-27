@@ -194,6 +194,14 @@ test("[4065-B16] ★ 시작 중 노드 행도 노드 이름을 채운다 · 라�
   assert.deepEqual(liveRow.node, { id: "n-mac", name: "스냅샷 이름", online: true }, "라이브 행을 덮었다");
 });
 
+test("[6909] 되살릴 수 없는 노드 행도 자리표시자로 남기지 않는다", async () => {
+  rows = [row({ created: NOW_S - 3600, node_id: "n-mac", discovered: true, root_key: null })];
+  const [r] = await listRestorableSessions(user, new Set(), { startingGraceMs: SESSION_STARTING_GRACE_MS, nowMs: NOW });
+  assert.equal(!!r!.restorable, false, "전제: 되살릴 수 없는 행");
+  await decorateNodeRows([r!]);
+  assert.equal(r!.node?.name, "상민 맥북");
+});
+
 test("[4065-B15] ★ 배선 — 목록 두 곳은 켜고, 휴지통 묶음은 안 켠다", () => {
   const read = (p: string) => fs.readFileSync(new URL(`../../src/${p}`, import.meta.url), "utf8");
   const call = /listRestorableSessions\([^;]*?\{\s*startingGraceMs:\s*SESSION_STARTING_GRACE_MS\s*\}\)/;

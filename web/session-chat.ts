@@ -30,7 +30,7 @@ import { remoteNodeOf } from './lib/node-coord.js';
 import { computerLabel } from './lib/node-platform.js';   // 돌아가는 컴퓨터는 id 가 아니라 컴퓨터 이름으로   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
 import { creditText, killedText, specChoices, specOutcome, usageText, type SpecReport } from './lib/session-spec.js';   // #6705 — «CPU와 메모리» 줄
 import { openNodePick, pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
-import { canChangePlace, failLine, moveInProgress, movingSaid, offLine, pickedLine, placeDone, placeElsewhere, placeId, placeLine, foldedLine, placeNote, placeRows, takeoverDue, wakeLine, type PlaceLine, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
+import { canChangePlace, failLine, moveInProgress, movingSaid, offLine, offSettled, OFF_QUIET_MS, pickedLine, placeDone, placeElsewhere, placeId, placeLine, foldedLine, placeNote, placeRows, takeoverDue, wakeLine, type PlaceLine, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
 import { bornLater, latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
 import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
 import { ccModelName, ctxFeed, ctxNew, ctxTokens, lineNotice, parseTaskNotification, taskNoticeSegs, turnEndOf, type TuiSeg } from './chat-tui.js';   // #4707 tui 환영 상자의 모델 이름 · 보조 에이전트 완료 알림 한 줄
@@ -678,6 +678,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   let foldedSeen = '';                         // 떠나지 못하고 접힌 이동 가운데 [닫기] 로 치운 것
   let placeView: (() => void) | null = null;   // 컴퓨터를 보여 주는 창이 떠 있다 — 그동안 되묻고 답마다 부른다
   let placeTimer = 0;
+  let seenOn = '';                            // 이 화면이 붙어 있는 것을 본 컴퓨터(#6909 offSettled)
+  let offAt = 0, offTimer = 0;                 // 그 컴퓨터가 끊긴 것을 처음 본 때
   let placeSeq = 0;
   let placeShown = '';
   /** 방금 따라간 자리. 목록은 최대 8초 늦어 옛 컴퓨터를 실어 온다 — 그 행을 고쳐 받는다(atPlace). */
@@ -3698,7 +3700,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   function paintPlace(): void {
     //  #6827 — 서버가 이어받기를 말해 줄 것이 없는 세션(이어받지 않는 세션 · 남의 세션)도 컴퓨터가 끊겼으면 말한다. 터미널을 볼 때는 액자가 제 머리줄에
     //   말하므로 세우지 않는다 — 줄이 서면 터미널이 줄어, 연결이 잠깐 끊길 때마다 하네스가 화면을 다시 그린다.
-    const cut = mode === 'chat' && computerOff(target) && !dead() ? offLine(nodeAt(target), String(target.raw?.node?.name || '')) : null;
+    //  #6909 — 잠깐 끊긴 것은 말하지 않는다. 그동안 목록이 안 와도 때가 되면 다시 그린다.
+    const off = computerOff(target);
+    if (!off) { offAt = 0; window.clearTimeout(offTimer); if (remoteNode() && target.raw?.node?.online === true) seenOn = nodeAt(target); }
+    else if (!offAt) { offAt = Date.now(); window.clearTimeout(offTimer); offTimer = window.setTimeout(() => { if (!destroyed) paintPlace(); }, OFF_QUIET_MS); }
+    const cut = mode === 'chat' && off && !dead() && offSettled(seenOn === nodeAt(target), offAt, Date.now()) ? offLine(nodeAt(target), String(target.raw?.node?.name || '')) : null;
     const said = placeLine(place, placeSoon && Date.now() < placeUntil) ?? placeSaid ?? (placePick && pickedLine(place, placePick.node)) ?? cut, folded = !said && place?.failed?.id !== foldedSeen ? place?.failed?.id : undefined;
     const l = said ?? (folded ? foldedLine(place) : null), now = JSON.stringify(l);
     if (now === placeShown) return;                       // 되물을 때마다 다시 그리면 누르려던 단추가 바뀐다
@@ -3959,7 +3965,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     viewMode() { return viewNow(); },
     reshown() { reshown(); },
     revivedHere() { return !destroyed && revivedAt > 0 && Date.now() - revivedAt < REVIVE_TRUST_MS && !goneByFrame; },
-    destroy() { destroyed = true; if (reopenTimer) clearTimeout(reopenTimer); if (termFrame) noteAsk(target.id, null); window.clearTimeout(placeTimer); if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead);
+    destroy() { destroyed = true; if (reopenTimer) clearTimeout(reopenTimer); if (termFrame) noteAsk(target.id, null); window.clearTimeout(placeTimer); window.clearTimeout(offTimer); if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead);
     phoneHeadMq.removeEventListener('change', placeHead); duoClose?.(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
   };
 }
