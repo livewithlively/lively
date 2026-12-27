@@ -760,6 +760,12 @@
   .v2-app-inst--acts:hover .v2-app-inst-open, .v2-app-inst--acts:hover:has(.v2-app-inst-pin.on) .v2-app-inst-open { padding-right: 0; }
   .v2-app-inst--acts:hover .v2-app-inst-pin.on { position: static; margin-right: 5px; }
   .pn-fmore { display: inline-flex; }
+  /* 카드 위 [⋯] — 누르는 자리는 40px, 보이는 것은 미리보기 위에 뜬 작은 동그라미다. 종전엔 네모난 바탕이 미리보기 모서리를 파냈다(#6565). */
+  .pn-fcard .pn-fmore { top: 0; right: 0; width: 40px; height: 40px; background: none; }
+  .pn-fcard .pn-fmore > span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: var(--ink-sub);
+    background: color-mix(in srgb, var(--surface) 90%, transparent); box-shadow: 0 0 0 1px var(--line); }
+  .pn-fcard .pn-fmore:active > span { background: var(--bg-punch); }
+  .pn-fmore-tools .pn-i { width: 22px; height: 22px; }
   .fx-acts { opacity: 1; }
   .pn-arow-x { opacity: 1; }
 }

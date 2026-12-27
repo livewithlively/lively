@@ -1,6 +1,7 @@
 import { phoneDocumentId, phoneNative, phoneSearchState } from './phone-native.js';
 import type { icon } from './icons.js';
 import type { DockPage } from './phone-dock.js';
+import { closeCtxMenu, ctxSheetScrim } from './ctx-menu.js';
 
 type Controls = { workspace: HTMLElement; profile: HTMLElement; menu: HTMLElement; apps: HTMLElement; aside: HTMLElement };
 function hex(value: string, fallback: string): string {
@@ -51,7 +52,8 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     wantsHeader = headerVisible;
     root.classList.toggle('v2-native-header', nativeHeader && wantsHeader);
     const workspaceOpen = document.documentElement.classList.contains('v2-wspop-open');
-    const sheet = workspaceOpen;
+    const menuScrim = ctxSheetScrim();   // [⋯] 메뉴의 아래 판(ctx-menu.ts) — 화면 전체에 막을 까니 상단 바에도 같은 막을 얹는다
+    const sheet = workspaceOpen || !!menuScrim;
     const dialog = [...document.querySelectorAll<HTMLElement>(DIALOGS)].filter(onScreen).pop() || null;
     const r = dock.getBoundingClientRect();
     // A rising sheet does not cover the dock on its first frame, so hit-testing alone would miss it.
@@ -72,7 +74,7 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
       page: dock.querySelector<HTMLElement>('[aria-current="page"]')?.dataset.page || null,
       theme: document.documentElement.dataset.theme || (dark.matches ? 'dark' : 'light'),
       headerVisible, dockVisible, terminal, workspaceOpen,
-      dim: headerVisible ? dimOf(dialog) : null,
+      dim: headerVisible ? dimOf(dialog || menuScrim) : null,
       header: {
         background: hex(style.getPropertyValue('--v2-phone-header-bg'), dark.matches ? '#153D33' : '#D0F5EB'),
         workspace: { name: controls.workspace.querySelector('.v2-mws-name')?.textContent || '워크스페이스', face: face(controls.workspace.querySelector<HTMLElement>('.v2-mws-face')) },
@@ -113,6 +115,10 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     if (d?.documentId !== phoneDocumentId || !phone.matches) return;
     // The bar stays above sheets and dialogs. A tap there puts a sheet away, as tapping its backdrop does; a dialog keeps its own close button.
     if ([...document.querySelectorAll<HTMLElement>(DIALOGS)].some(onScreen)) return;
+    if (ctxSheetScrim()) {   // 막이 얹힌 상단 바의 단추를 누른 것 = 막을 누른 것. 시스템 메뉴에서 고른 것은 메뉴를 닫고 이어서 한다.
+      closeCtxMenu();
+      if (['workspace', 'profile', 'menu', 'apps', 'aside', 'dismiss'].includes(d.action)) return;
+    }
     if (document.documentElement.classList.contains('v2-wspop-open') || root.classList.contains('m-me')) {
       overlays?.closeSheets();
       if (d.action === 'workspace' || d.action === 'profile') return;   // the same button again — an entry picked from a system menu still runs

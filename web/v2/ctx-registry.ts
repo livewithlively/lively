@@ -88,8 +88,8 @@ const EDIT_SEL = 'input, textarea, select, [contenteditable=""], [contenteditabl
 /** data-* 읽기 — SVGElement 도 dataset 을 갖지만 Element 타입엔 없다(아이콘 위 우클릭, #3784). */
 const dset = (n: Element): DOMStringMap | undefined => (n as HTMLElement | SVGElement).dataset;
 const FRAME_SEL = 'iframe, webview';
-/** 우리 메뉴 자신 — 그 위에서 우클릭하면 **아무것도 안 띄운다**(네이티브도 아니다). */
-const OWN_MENU_SEL = '.pn-ctx, .tctx';
+/** 우리 메뉴 자신과 그 막 — 그 위에서 우클릭하거나 길게 누르면 **아무것도 안 띄운다**(네이티브도 아니다). */
+const OWN_MENU_SEL = '.pn-ctx, .pn-ctx-scrim, .tctx';
 
 function norm(r: CtxRow[] | CtxResult | null | undefined | void): CtxResult | null {
   if (!r) return null;
@@ -205,28 +205,45 @@ export function mountCtxMenus(root: HTMLElement, opts: { longPress?: boolean; me
   // 손가락으로 길게 누르기(터치) — 우클릭이 없는 자리. 550ms, 8px 넘게 움직이면 취소(레일 독과 같은 규칙).
   let lp = 0; let lpX = 0; let lpY = 0; let lpT: Element | null = null;
   const lpCancel = (): void => { if (lp) { window.clearTimeout(lp); lp = 0; } lpT = null; };
+  //  메뉴를 띄운 그 손가락이 떨어지며 만드는 클릭은 버린다 — 안 버리면 메뉴 밑에서 그 항목이 열린다(파일 · 세션 줄).
+  //   그 손가락의 것만이다: 누른 그 자리의 클릭이고, 손을 뗀 지 0.4초 안이다(뒤에 오는 키보드 · 음성 안내의 누름은 건드리지 않는다).
+  let eat: Element | null = null;
+  const onClick = (e: MouseEvent): void => {
+    const held = eat, t = e.target as Element | null; eat = null;
+    if (held && t && (held.contains(t) || t.contains(held))) { e.preventDefault(); e.stopPropagation(); }
+  };
   const onDown = (e: PointerEvent): void => {
+    eat = null;
     if (!opts.longPress || e.pointerType !== 'touch') return;
     const t = e.target as Element | null;
-    if (!t || typeof t.closest !== 'function' || t.closest(EDIT_SEL) || t.closest(FRAME_SEL)) return;
+    if (!t || typeof t.closest !== 'function' || t.closest(EDIT_SEL) || t.closest(FRAME_SEL) || t.closest(OWN_MENU_SEL)) return;
     lpCancel(); lpX = e.clientX; lpY = e.clientY; lpT = t;
     lp = window.setTimeout(() => {
       lp = 0;
       const tt = lpT; lpT = null;
-      if (tt && openCtxAt(tt, lpX, lpY, root)) { try { navigator.vibrate?.(8); } catch (_) { /* noop */ } }
+      if (!tt || !tt.isConnected) return;
+      //  아이폰은 길게 눌러도 contextmenu 를 안 낸다 — 대신 내 준다. 제 메뉴를 가진 자리(자료 칸의 파일)가 먼저 받고, 없으면 위 onCtx 가 모은다.
+      const ev = new MouseEvent('contextmenu', { clientX: lpX, clientY: lpY, bubbles: true, cancelable: true });
+      tt.dispatchEvent(ev);
+      if (ev.defaultPrevented) { eat = tt; try { navigator.vibrate?.(8); } catch (_) { /* noop */ } }
     }, 550);
   };
   const onMove = (e: PointerEvent): void => { if (lp && (Math.abs(e.clientX - lpX) > 8 || Math.abs(e.clientY - lpY) > 8)) lpCancel(); };
+  root.addEventListener('contextmenu', lpCancel, true);   // 안드로이드는 제 contextmenu 를 낸다 — 두 번 띄우지 않는다
+  root.addEventListener('click', onClick, true);
   root.addEventListener('pointerdown', onDown, true);
   root.addEventListener('pointermove', onMove, true);
-  root.addEventListener('pointerup', lpCancel, true);
-  root.addEventListener('pointercancel', lpCancel, true);
+  const onUp = (): void => { lpCancel(); const held = eat; if (held) window.setTimeout(() => { if (eat === held) eat = null; }, 400); };
+  root.addEventListener('pointerup', onUp, true);
+  root.addEventListener('pointercancel', onUp, true);
   return () => {
     root.removeEventListener('contextmenu', onCtx);
     root.removeEventListener('keydown', onKey);
+    root.removeEventListener('contextmenu', lpCancel, true);
+    root.removeEventListener('click', onClick, true);
     root.removeEventListener('pointerdown', onDown, true);
     root.removeEventListener('pointermove', onMove, true);
-    root.removeEventListener('pointerup', lpCancel, true);
-    root.removeEventListener('pointercancel', lpCancel, true);
+    root.removeEventListener('pointerup', onUp, true);
+    root.removeEventListener('pointercancel', onUp, true);
   };
 }
