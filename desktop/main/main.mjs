@@ -48,6 +48,7 @@ import {
   cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, repairSetupKit, doctorReport, kitUpdateReport, updateCheckStatus,
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
+import { reportInstalled } from "./install-report.mjs";
 import { asklessFor, createAutoTool, firstRunRows, quietGuestOk } from "./auto-tool.mjs";   // #6015 새 PC 에서 라이블리 도구 설치를 먼저 권한다(판단 · 순서는 거기)
 import { pcLinkLive, cliLoginPlan, runCliLoginSync, cliLoginNote, cliLoginTo } from "./cli-login.mjs";   // #6535 이 PC 의 라이블리 도구 로그인은 앱의 로그인을 따른다(판단 · 순서는 거기)
 import { AI_SURFACE_HEADER, surfaceMarkTarget, learnedHostOf, BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfaceTabRequest, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
@@ -4079,6 +4080,8 @@ else {
     try { if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME); } catch { /* 비치명 — 앱에서 [브라우저에서 로그인] 으로도 들어올 수 있다 */ }
     started = true;
     if (link0) openLink(link0);
+    //  방금 깔린 앱이면 받기 화면에 «끝났다» 를 알린다(#6783 — 윈도우만. 까닭은 install-report.mjs).
+    try { if (app.isPackaged) void reportInstalled({ platform: process.platform, downloads: app.getPath("downloads"), cloudUrl: cloudUrl() }); } catch { /* 비치명 — 개발용 주소 덮어쓰기가 틀렸을 때 */ }
     // 노드는 앱 밖에서도 죽고 살아난다(OS 데몬·사용자의 `lively node stop`). 주기적으로 되읽지 않으면
     //  트레이가 옛 상태를 계속 보여준다. 30초 — 사람이 느끼기엔 실시간이고 `status` 호출은 가볍다.
     const poll = setInterval(() => { if (!running && !computerBusy) void refreshState({ deep: true }); syncFolderWatchers(); void guest?.sync(); }, 30_000);

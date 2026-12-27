@@ -4,7 +4,7 @@ import Foundation
 enum Rules {
   /// 받기의 번호(계정 서버 control/src/appdl.ts PID_RE 와 같다).
   static func pid(from raw: String, site: String) -> String? {
-    guard let u = URLComponents(string: raw), let s = URLComponents(string: site), u.scheme == s.scheme, u.host != nil, u.host == s.host, u.port == s.port, u.path == "/dl/desktop/mac",
+    guard let u = URLComponents(string: raw), let s = URLComponents(string: site), u.scheme == s.scheme, u.host != nil, u.host == s.host, u.port == s.port, u.path == "/dl/desktop/mac-setup",
           let v = u.queryItems?.first(where: { $0.name == "pid" })?.value,
           v.range(of: "^[A-Za-z0-9_-]{16,64}$", options: .regularExpression) != nil else { return nil }
     return v

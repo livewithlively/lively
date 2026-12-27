@@ -6,15 +6,15 @@ import Foundation
   static func main() {
     let P = "abcdefghij0123456789wxyz", site = "https://qa.lvly.io"
     let pid = { (s: String) in Rules.pid(from: s, site: site) }
-    eq(pid("https://qa.lvly.io/dl/desktop/mac?pid=\(P)"), P, "받기 주소")
+    eq(pid("https://qa.lvly.io/dl/desktop/mac-setup?pid=\(P)"), P, "받기 주소")
     eq(pid("https://qa.lvly.io/dl/desktop/mac"), nil, "번호 없음")
-    eq(pid("http://qa.lvly.io/dl/desktop/mac?pid=\(P)"), nil, "https 가 아님")
-    eq(pid("https://evil.example/dl/desktop/mac?pid=\(P)"), nil, "다른 서버")
-    eq(pid("https://qa.lvly.io.evil.example/dl/desktop/mac?pid=\(P)"), nil, "비슷한 서버 이름")
-    eq(pid("https://qa.lvly.io:444/dl/desktop/mac?pid=\(P)"), nil, "다른 포트")
+    eq(pid("http://qa.lvly.io/dl/desktop/mac-setup?pid=\(P)"), nil, "https 가 아님")
+    eq(pid("https://evil.example/dl/desktop/mac-setup?pid=\(P)"), nil, "다른 서버")
+    eq(pid("https://qa.lvly.io.evil.example/dl/desktop/mac-setup?pid=\(P)"), nil, "비슷한 서버 이름")
+    eq(pid("https://qa.lvly.io:444/dl/desktop/mac-setup?pid=\(P)"), nil, "다른 포트")
     eq(pid("https://qa.lvly.io/dl/desktop/win?pid=\(P)"), nil, "다른 파일")
-    eq(pid("https://qa.lvly.io/dl/desktop/mac?pid=short"), nil, "짧은 번호")
-    eq(pid("https://qa.lvly.io/dl/desktop/mac?pid=\(P)%22%7D"), nil, "번호에 못 쓰는 글자")
+    eq(pid("https://qa.lvly.io/dl/desktop/mac-setup?pid=short"), nil, "짧은 번호")
+    eq(pid("https://qa.lvly.io/dl/desktop/mac-setup?pid=\(P)%22%7D"), nil, "번호에 못 쓰는 글자")
 
     let H = Data(repeating: 7, count: 64).base64EncodedString(), Z = Data(repeating: 9, count: 64).base64EncodedString()
     let yml = { (dmgSha: String, name: String) in "version: 1.2.3\nfiles:\n  - url: Lively-1.2.3-universal-mac.zip\n    sha512: \(Z)\n    size: 5\n  - url: \(name)\n    sha512: \(dmgSha)\n    size: 226557502\npath: Lively-1.2.3-universal-mac.zip\nsha512: \(Z)\nreleaseDate: '2026-12-26T03:07:15.970Z'\n" }
