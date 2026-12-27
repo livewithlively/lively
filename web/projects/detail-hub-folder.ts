@@ -137,14 +137,13 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
   const itemRows = (it: { name: string; type: string; size?: number }, rel: string, goDir: (rel: string) => void, after: () => void): Array<CtxRow | null> => {
     const isDir = it.type === 'dir';
     return [
-      { label: isDir ? '폴더 열기' : '열기', icon: isDir ? 'folder' : 'open', run: () => { if (isDir) goDir(rel); else openFile(rel, it.name); } },
+      { label: '열기', icon: isDir ? 'folder' : 'open', run: () => { if (isDir) goDir(rel); else openFile(rel, it.name); } },
       isDir ? null : { label: '내려받기', icon: 'download', run: () => download(rel, it.name) },
       SEP,
-      o.shareBase ? { label: '공유 링크 복사', icon: 'link', run: () => shareLink(rel, isDir) } : null,
-      copyRow('이름 복사', it.name),
+      { label: '이름 바꾸기', icon: 'pen', run: () => renameEntry(pid, rel, it.name, isDir, after, B) },
+      o.shareBase ? { label: '링크 복사', icon: 'link', run: () => shareLink(rel, isDir) } : null,
       copyRow('경로 복사', rel),
       SEP,
-      { label: '이름 바꾸기', icon: 'pen', run: () => renameEntry(pid, rel, it.name, isDir, after, B) },
       { label: '삭제', icon: 'trash', danger: true, run: () => { void deleteEntry(pid, rel, it.name, isDir, after, B); } },
     ];
   };
@@ -219,7 +218,7 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
           el('div', {}, el('b', { text: '두 번' }), ' 누르면 파일이 열리고 폴더로 들어갑니다'),
           el('div', {}, el('b', { text: '오른쪽 단추' }), ' 로 이름 바꾸기 · 옮기기 · 삭제 · 공유 링크')),
         acts(o.shareBase && st.cwd ? sbtn('이 폴더 공유 링크', 'link', () => shareLink(st.cwd, true)) : null));
-      hubCtx(side, name, '지금 폴더', () => [copyRow('경로 복사', st.cwd || '/'), o.shareBase && st.cwd ? { label: '공유 링크 복사', icon: 'link', run: () => shareLink(st.cwd, true) } : null]);
+      hubCtx(side, name, '지금 폴더', () => [o.shareBase && st.cwd ? { label: '링크 복사', icon: 'link', run: () => shareLink(st.cwd, true) } : null, copyRow('경로 복사', st.cwd || '/')]);
     }
     side.replaceChildren(...kids.filter(Boolean));
     if (starter) starter();
@@ -255,8 +254,8 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
             : here + ' · 파일 ' + v.files.length + ' · 폴더 ' + v.dirs.length + ' · ' + fmtSize(total) + (st.selected.length ? ' — ' + st.selected.length + '개 고름' : ' — 한 번 누르면 고르고, 두 번 누르면 엽니다');
         },
         extraRows: (x, many) => [
-          o.shareBase && many.length === 1 ? { label: '공유 링크 복사', run: () => shareLink(x.path, x.type === 'dir') } : null,
-          many.length === 1 ? { label: '경로 복사', run: copyRow('경로 복사', x.path).run } : null,
+          o.shareBase && many.length === 1 ? { label: '링크 복사', icon: 'link', run: () => shareLink(x.path, x.type === 'dir') } : null,
+          many.length === 1 ? copyRow('경로 복사', x.path) : null,
         ].filter(Boolean) as CtxRow[],
       });
       //  폴더로 들어가기 — 부품의 경로 줄·두 번 누르기와 같은 길을 밖에서 부른다: 그 폴더의 낱장을 두 번 누른 것과 같다.
@@ -368,12 +367,12 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
     //  빈 자리 우클릭 — 새 폴더 · 올리기 · 크게 열기. 새 폴더는 곁칸처럼 먼저 만들고 그 자리에서 이름을 묻는다.
     hubCtxSurface(card, () => [
       { label: '새 폴더', icon: 'folder', run: () => { const nm = freeName(new Set(items.map((x) => String(x.name))), '새 폴더'); void makeFolder(nm).then((ok) => { if (!ok) return; refresh(); renameEntry(pid, relOf(nm), nm, true, refresh, B); }); } },
-      { label: '파일 올리기…', icon: 'upload', run: () => (up.fileIn as HTMLInputElement).click() },
-      upDirSupported() ? { label: '폴더째 올리기…', icon: 'upload', run: () => (up.dirIn as HTMLInputElement).click() } : null,
+      { label: '파일 올리기', icon: 'upload', run: () => (up.fileIn as HTMLInputElement).click() },
+      upDirSupported() ? { label: '폴더 올리기', icon: 'upload', run: () => (up.dirIn as HTMLInputElement).click() } : null,
       nav.path ? { label: '위 폴더로', icon: 'chevL', run: () => goDir(dirOf(nav.path)) } : null,
       SEP,
       { label: '크게 열기', icon: 'window', run: open },
-      nav.path && o.shareBase ? { label: '이 폴더 공유 링크 복사', icon: 'link', run: () => shareLink(nav.path, true) } : null,
+      nav.path && o.shareBase ? { label: '링크 복사', icon: 'link', run: () => shareLink(nav.path, true) } : null,
     ], '공유 폴더 · ' + here);
 
     const frow = (it: Entry, short = false): HTMLElement => {

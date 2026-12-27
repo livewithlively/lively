@@ -185,7 +185,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
   //  도는 세션 수는 셸이 들고 있는 목록이 아니라 상세 응답엔 없으므로 여기선 묻지 않고(0), 사이드바 경로가 그 숫자를 안다.
   //  보내고 나면 창을 닫고 아카이브 화면으로 — 사라진 것이 어디로 갔는지 바로 보여 준다.
   const archived = !!p.archived_at;
-  const archBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: archived ? '보관 해제' : '보관하기',
+  const archBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: archived ? '보관 해제' : '보관',
     title: archived ? '원래 자리(사이드바·보드)로 되돌립니다' : '사이드바·보드에서 빼고 [지난 세션] ▸ 「보관한 프로젝트」에 둡니다' }) as HTMLButtonElement;
   archBtn.onclick = () => {
     void (async () => {
@@ -204,7 +204,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
 
   // ── 삭제 = 휴지통으로(#1851, 원준 2026-08-24) — 창 맨 아래 '위험 구역'(설정 창의 관례). 프로젝트와 그 아래 내 세션이 한 묶음으로
   //  휴지통에 간다(도는 세션은 멈춤). 함께 갈 세션 수·멈출 세션 수는 서버가 세어 준다(#3778 trash-preview) — 어느 입구든 같은 확인창.
-  const trashBtn = el('button', { class: 'btn btn-danger btn-sm', type: 'button', text: '휴지통으로 보내기',
+  const trashBtn = el('button', { class: 'btn btn-danger btn-sm', type: 'button', text: '휴지통으로',
     title: '프로젝트와 그 안의 내 세션을 함께 휴지통으로 보냅니다 — 휴지통에서 복원할 수 있어요' }) as HTMLButtonElement;
   trashBtn.onclick = () => {
     void (async () => {

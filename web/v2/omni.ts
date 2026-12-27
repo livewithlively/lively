@@ -402,7 +402,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     showCtxMenu(r.left, r.bottom + 4, (['recent', 'rel'] as OmniSort[]).map((m) => ({
       label: SORT_LABEL[m], checked: sortMode === m,
       run: () => { if (sortMode === m) return; sortMode = m; saveSort(m); paintSort(); run(true); },
-    })), { minWidth: 150, onClose: () => { sortBtn.setAttribute('aria-expanded', 'false'); if (box) focusInput(); } });
+    })), { minWidth: 150, title: isNarrow() ? '정렬' : undefined, onClose: () => { sortBtn.setAttribute('aria-expanded', 'false'); if (box) focusInput(); } });
   }
   const periodBtn = el('button', {
     type: 'button', class: 'v2-omni-opt v2-omni-period', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
@@ -420,7 +420,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     showCtxMenu(r.left, r.bottom + 4, PERIODS.map((p) => ({
       label: p.label, checked: period === p.key,
       run: () => { if (period === p.key) return; period = p.key; paintPeriod(); run(true); },
-    })), { minWidth: 150, onClose: () => { periodBtn.setAttribute('aria-expanded', 'false'); if (box) focusInput(); } });
+    })), { minWidth: 150, title: isNarrow() ? '기간' : undefined, onClose: () => { periodBtn.setAttribute('aria-expanded', 'false'); if (box) focusInput(); } });
   }
   const tools = el('span', { class: 'v2-omni-tools', role: 'group', 'aria-label': '기간과 정렬' }, periodBtn, sortBtn);
   const filters = el('div', { class: 'v2-omni-filters' }, tabs, tools);

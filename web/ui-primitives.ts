@@ -92,6 +92,39 @@ export function confirmDialog(opts: {
   });
 }
 
+/** 이름 하나를 받는 창 — 브라우저 prompt() 대신 쓴다(#6565). 확인 = 다듬은 글(빈 글이면 닫히지 않는다), 취소 · Esc · 바깥 누르기 = null. */
+export function promptDialog(opts: { title: string; value?: string; label?: string; confirmText?: string; maxLength?: number }): Promise<string | null> {
+  return new Promise((resolve) => {
+    let done = false;
+    const opener = document.activeElement as HTMLElement | null;
+    const finish = (v: string | null) => {
+      if (done) return; done = true;
+      closeOverlay(back); document.removeEventListener('keydown', onKey, true);
+      if (opener && document.contains(opener)) opener.focus();
+      resolve(v);
+    };
+    const input = el('input', { class: 'ov-prompt-in', type: 'text', value: opts.value || '', maxlength: String(opts.maxLength || 200), 'aria-label': opts.label || opts.title,
+      autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-1p-ignore': 'true', 'data-lpignore': 'true', 'data-bwignore': 'true' }) as HTMLInputElement;
+    const send = () => { const v = input.value.trim(); if (v) finish(v); else input.focus(); };
+    const box = el('div', { class: 'ov-box ov-confirm', role: 'dialog', 'aria-modal': 'true', 'aria-label': opts.title },
+      el('div', { class: 'ov-head' }, el('h3', { text: opts.title })),
+      el('div', { class: 'ov-confirm-body' }, input),
+      el('div', { class: 'ov-confirm-acts' },
+        el('button', { class: 'btn btn-ghost', type: 'button', text: '취소', onclick: () => finish(null) }),
+        el('button', { class: 'btn btn-primary', type: 'button', text: opts.confirmText || '저장', onclick: send })));
+    const back = el('div', { class: 'ov-back ov-confirm-back' }, box);
+    back.addEventListener('click', (e) => { if (e.target === back) finish(null); });
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(null); }
+      else if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229 && document.activeElement === input) { ev.preventDefault(); ev.stopPropagation(); send(); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    openOverlay(back);
+    document.body.append(back);
+    input.focus(); input.select();
+  });
+}
+
 // ── 로딩 스켈레톤 ──
 export function skeleton(caption) {
   return el('div', {}, el('p', { class: 'loading-caption', text: caption + '…' }),

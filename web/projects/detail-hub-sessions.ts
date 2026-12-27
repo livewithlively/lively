@@ -13,7 +13,7 @@
 //  «태스크에 붙이기» = POST /v6/projects/:id/sessions/:sid/task {taskId}(세션 = 태스크 #4084 의 잇기 규칙 그대로).
 import { api, el, personFace, relTime, toast } from '../core.js';
 import { pjvPopover } from './popover.js';
-import { type CtxRow, type Fill, type SessView, SEP, absUrl, btn, copyRow, emptyNote, footText, hubCtx, hubIcon, lastTurns, enterSession, openRouteRow, sessDot, sessView } from './detail-hub-kit.js';
+import { type CtxRow, type Fill, type SessView, SEP, btn, copyLinkRow, emptyNote, footText, hubCtx, hubIcon, lastTurns, enterSession, sessDot, windowRow, sessView } from './detail-hub-kit.js';
 import { type SessionGroupDef, nodeLabel, orderHubSessions, sessionGroupsFor, sessionIsPast, sessionLastActivity, sessionTaskIndex, sortSessions } from './detail-hub-model.js';
 
 // 2칸 이상 도구 줄의 필터·묶기 — 페이지 안에서만 산다(프로젝트별).
@@ -70,20 +70,17 @@ export const fillSessions: Fill = (ctx, f, body, foot, sub, acts) => {
     };
     //  우클릭 — 줄 · «지금» 카드 · 옆 칸이 같은 행을 쓴다. 「태스크에 붙이기」 는 하위 메뉴로 열린 태스크를 편다.
     const sessRows = (s: any): Array<CtxRow | null> => {
-      const v = V(s); const t = taskIdx.get(String(s.id));
+      const t = taskIdx.get(String(s.id));
       const href = '#/s/' + encodeURIComponent(String(s.id));
       return [
-        { label: v.live ? '입장' : '열기', icon: 'term', run: () => enterSession(s) },
-        openRouteRow('새 탭에서 열기', href),
+        { label: '열기', icon: 'term', run: () => enterSession(s) },
+        ...windowRow(href),
         SEP,
         t ? { label: '태스크 열기', icon: 'doc', hint: String(t.name || '').slice(0, 18), run: () => { if (o.openTask) o.openTask(Number(t.id)); else location.hash = '#/projects2/t/' + t.id; } } : null,
         !t && openTasks.length ? { label: '태스크에 붙이기', icon: 'link', sub: openTasks.slice(0, 14).map((x) => ({ label: String(x.name || ('#' + x.id)).slice(0, 44), run: () => { void attachTo(s, x); } })) } : null,
-        !t && !openTasks.length ? { label: '태스크에 붙이기', icon: 'link', off: true, hint: '열린 태스크 없음' } : null,
         { label: '세션 기록', icon: 'clock', run: () => { if (o.sessionLog) o.sessionLog(); else ctx.openTool('sessions'); } },
         SEP,
-        copyRow('세션 이름 복사', String(s.label || s.id)),
-        copyRow('세션 id 복사', String(s.id)),
-        copyRow('링크 복사', absUrl(href), '링크를 복사했어요', 'link'),
+        copyLinkRow(href),
       ];
     };
     const withMenu = <T extends HTMLElement>(node: T, s: any): T => hubCtx(node, String(s.label || s.id), '세션 · ' + V(s).label, () => sessRows(s));

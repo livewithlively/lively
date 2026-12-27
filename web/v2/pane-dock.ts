@@ -35,6 +35,8 @@ import { el } from '../core.js';
 import { shellPrefStore, shellPrefsPush } from './shell-prefs.js';
 import { ctxMenu, pnIcon, pnIconName } from './panes-kit.js';
 import { ctxIsOpen, type CtxRow } from './ctx-menu.js';
+import { isMacPlatform } from '../lib/finder-keys.js';
+import { touchOnly } from '../lib/touch-only.js';
 import { bindCtx, type CtxResult } from './ctx-registry.js';
 import { appGlyphName, iconPath } from '../lib/icon-paths.js';
 import { appMatches, appRank } from '../lib/app-match.js';
@@ -592,7 +594,7 @@ export function mountDock(host: DockHost): DockHandle {
     const seamOk = !!seamEl();
     return [
       { label: '위치', icon: 'moveto', sub: [
-        { label: '이음매', hint: seamOk ? '세션과 사이드바 사이 — 세로를 안 써요' : '지금 화면엔 이음매가 없어요', checked: p.home === 'seam', off: !seamOk, run: () => set({ home: 'seam' }) },
+        ...(seamOk ? [{ label: '이음매', hint: '세션과 사이드바 사이', checked: p.home === 'seam', run: () => set({ home: 'seam' }) }] : []),
         { label: '사이드바 아래', hint: '사이드바 폭을 따라 커져요', checked: p.home === 'float', run: () => set({ home: 'float' }) },
       ] },
       { label: '크기', icon: 'sliders', hint: '구분선을 끌어도 돼요', sub: SCALE_PRESETS.map((o) => ({ label: o.label, checked: Math.abs(p.sc - o.sc) < 0.005, run: () => set({ sc: o.sc }) })) },
@@ -610,11 +612,14 @@ export function mountDock(host: DockHost): DockHandle {
   const TOP_SUB = '아이콘을 끌면 순서가 바뀌고, 독 밖으로 끌어내면 고정이 풀려요';
   const settingsSub = (): string => (home === 'top' ? TOP_SUB : MOVE_SUB);
   /** 독의 빈 자리 · [더보기] 단추의 메뉴 = 독 설정. 좁은 폭(서랍)엔 설정이 없다 — 빈 메뉴로 «여기엔 메뉴가 없다»(곁칸 빈 자리 메뉴도 안 뜬다). */
-  const settingsResult = (): CtxResult => (host.narrow() ? { rows: [], title: '독', only: true } : menu(settingsRows(), '독', settingsSub()));
+  //  머리 줄 독(#5577)은 독처럼 생기지 않았다 — 빈 자리의 메뉴도 사이드바 것이 뜬다(null = 바깥으로 넘긴다, #6565). 고정 되돌리기는 [모든 앱] 안의 단추에 있다.
+  const settingsResult = (): CtxResult | null => (host.narrow() ? { rows: [], title: '독', only: true } : home === 'top' ? null : menu(settingsRows(), '독', settingsSub()));
   function settingsMenu(e: MouseEvent, anchor: HTMLElement): void {
     if (host.narrow()) return;
     openMenu(e, anchor, settingsRows(), '독', settingsSub());
   }
+  /** 고정의 이름 — 사이드바 머리 줄에 서 있으면 «사이드바», 따로 떠 있는 독이면 «독» 이라 부른다. */
+  const pinLabel = (pinned: boolean): string => (home === 'top' ? (pinned ? '사이드바에서 빼기' : '사이드바에 고정') : pinned ? '독에서 빼기' : '독에 고정');
   function itemMenu(it: DockItem, app: DockApp, name: string): CtxResult {
     const keys = it.keys;
     const act = host.act();
@@ -627,19 +632,19 @@ export function mountDock(host: DockHost): DockHandle {
       rows.push({ sep: true, label: '' });
     }
     if (!keys.length) rows.push({ label: '열기', icon: 'open', run: () => { pendingBounce = it.type; host.open(it.type); } });
-    else if (app.multi) rows.push({ label: '새로 열기', icon: 'plus', hint: '⌥ 클릭', run: () => { pendingBounce = it.type; host.open(it.type); } });
+    else if (app.multi) rows.push({ label: '새로 열기', icon: 'plus', hint: touchOnly() ? '' : isMacPlatform() ? '⌥클릭' : 'Alt+클릭', run: () => { pendingBounce = it.type; host.open(it.type); } });
     //  닫을 수 있는 것만 센다 — 기본 탭(#5577 콘솔 · 프로젝트 · 자료 · 지식)만 떠 있으면 «닫기» 줄이 없다.
     const shut = it.type === 'sessapp' ? keys : keys.filter((k) => host.closable?.(k) ?? true);
     if (shut.length) {
       rows.push(it.type === 'sessapp'
-        ? { label: '이 세션에서 떼기', icon: 'x', hint: '앱의 데이터는 그대로', run: () => host.close('sessapp') }
-        : { label: shut.length > 1 ? `모두 닫기 · ${shut.length}개` : '닫기', icon: 'x', run: () => host.closeAll(it.type) });
+        ? { label: '이 세션에서 빼기', icon: 'x', run: () => host.close('sessapp') }
+        : { label: shut.length > 1 ? '모두 닫기' : '닫기', icon: 'x', hint: shut.length > 1 ? `${shut.length}개` : '', run: () => host.closeAll(it.type) });
     }
     if (known(it.type)) {
       rows.push({ sep: true, label: '' });
-      rows.push({ label: it.pinned ? '독에서 빼기' : '독에 고정', icon: 'pin', hint: it.pinned ? '끌어내도 빠져요' : '', run: () => savePins(togglePin(pinSet().base, it.type)) });
+      rows.push({ label: pinLabel(it.pinned), icon: 'pin', run: () => savePins(togglePin(pinSet().base, it.type)) });
     }
-    if (!host.narrow()) rows.push({ sep: true, label: '' }, { label: '독', icon: 'sliders', sub: settingsRows() });
+    if (!host.narrow() && home !== 'top') rows.push({ sep: true, label: '' }, { label: '독', icon: 'sliders', sub: settingsRows() });
     return menu(rows, name, keys.length > 1 ? `열린 창 ${keys.length}개` : keys.length ? '열려 있어요' : app.hint);
   }
   //  독의 빈 자리(끝 여백 · 구분선) 우클릭 = 독 설정. 아이콘 위는 아이콘 단추가 먼저 받는다(엔진은 가까운 것부터 찾는다).
@@ -1000,14 +1005,14 @@ export function mountDock(host: DockHost): DockHandle {
       const byQ = <T extends { title: string; desc: string }>(xs: T[]): T[] => (q ? xs.filter((x) => appMatches(x, q)).sort((a, b) => appRank(a, q) - appRank(b, q)) : xs);
       //  ① 곁칸 앱 — 누르면 곁칸에 열린다. 우클릭: 독에 고정/빼기 · 새로 열기.
       const side = byQ([...cat.values()].filter((a) => known(a.type)).map((a) => ({ ...a, title: a.name, desc: a.hint })));
-      const secSide = side.length ? section('사이드바 앱', '누르면 사이드바에 열려요 · 우클릭으로 독에 고정', side.map((a) => tileBtn({
+      const secSide = side.length ? section('사이드바 앱', `누르면 사이드바에 열려요. ${touchOnly() ? '길게 눌러' : '오른쪽 클릭으로'} ${pinLabel(false)}`, side.map((a) => tileBtn({
         ic: tile(a.glyph, appColor(a.type)), name: a.name, hint: a.hint, pin: pins.includes(a.type), run: run.get(a.type) || 0,
         onClick: () => openSide(a.type),
         menu: () => menu([
           { label: '열기', icon: 'open', run: () => openSide(a.type) },
           ...(a.multi && (run.get(a.type) || 0) ? [{ label: '새로 열기', icon: 'plus', run: () => { close(); pendingBounce = a.type; host.open(a.type); } }] : []),
           { sep: true, label: '' },
-          { label: pins.includes(a.type) ? '독에서 빼기' : '독에 고정', icon: 'pin', run: () => { savePins(togglePin(pinSet().base, a.type)); draw(); } },
+          { label: pinLabel(pins.includes(a.type)), icon: 'pin', run: () => { savePins(togglePin(pinSet().base, a.type)); draw(); } },
         ], a.name, a.hint),
       }))) : null;
       //  ② 이 세션에 붙일 앱 — 화면이 있거나 AI 가 쓸 데이터가 있는 설치 앱(시스템 앱 제외). 붙으면 곁칸에 그 앱 탭이 선다.

@@ -14,8 +14,9 @@ import { findMatcher } from '../lib/find.js';
 import { api, el, relTime, renderMarkdown, replaceKids, toast } from '../core.js';
 import { dropTitleH1, knHref, knNameOfHref, plainMd, wikiLinksToMd } from '../lib/kn-links.js';
 import { KDOC_EVT, kdocOf, knTitle, pnIcon, pnNote, rememberKdoc } from './panes-kit.js';
-import { bindCtx, requestOpenRoute } from './ctx-registry.js';
+import { bindCtx } from './ctx-registry.js';
 import { copyText } from './ctx-menu.js';
+import { wikiDocMenu } from '../wiki-doc-menu.js';
 import type { Part, PartCtx } from './panes-parts.js';
 
 /** 목록의 한 줄 — rel(필요 · 산출)은 이 프로젝트와의 관계라, 본문 링크로 따라간 문서엔 없다. */
@@ -87,19 +88,10 @@ export function knowledgePart(ctx: PartCtx): Part {
       }, pnIcon('doc', 'pn-i sm'),
         el('span', { class: 'n ell1', text: knTitle(k.title, k.name) }),
         el('span', { class: 'pn-knrel' + (k.rel === '산출' ? ' prod' : ''), text: k.rel || '' }));
-      // #3784 우클릭 — 탭으로 열기 · 위키에서 열기 · 새 탭 · 제목/이름/링크 복사
-      const href = knHref(k.name);
+      // #3784 우클릭 — 위키 목록 · 대화의 지식 링크와 같은 문서 메뉴(#6565). 「미리보기」 는 줄을 누른 것과 같다(문서 탭).
       bindCtx(row, () => ({
-        title: knTitle(k.title, k.name), sub: `${k.rel} 지식` + (k.type ? ' · ' + k.type : ''),
-        rows: [
-          { label: '탭으로 열기', icon: 'eye', hint: '이 사이드바에서', run: () => askDocTab(ctx, k) },
-          { label: '위키에서 열기', icon: 'wiki', run: () => requestOpenRoute(href) },
-          { label: '새 탭에서 열기', icon: 'columns', run: () => requestOpenRoute(href, true) },
-          { sep: true, label: '' },
-          { label: '제목 복사', icon: 'copy', run: () => void copyText(k.title || k.name).then((ok) => { if (ok) toast('복사했어요'); }) },
-          { label: '지식 이름 복사', icon: 'copy', hint: k.name.length > 18 ? k.name.slice(0, 18) + '…' : k.name, run: () => void copyText(k.name).then((ok) => { if (ok) toast('복사했어요'); }) },
-          { label: '링크 복사', icon: 'link', run: () => void copyText(new URL(href, location.href).toString()).then((ok) => { if (ok) toast('링크를 복사했어요'); }) },
-        ],
+        ...wikiDocMenu({ name: k.name, title: knTitle(k.title, k.name) }, { peek: () => askDocTab(ctx, k), after: () => ctx.onChanged?.() }),
+        sub: `${k.rel} 지식` + (k.type ? ' · ' + k.type : ''),
       }));
       return row;
     }));

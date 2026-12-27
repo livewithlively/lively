@@ -13,11 +13,14 @@ import { createBlockEditor } from './block-editor.js';
 import { applyCoverBg, openCoverPicker, openEmojiPicker } from './page-decor.js';
 import {
   HOME_EMPTY, KN_TYPE_LABEL, buildKnPropsBlock, fetchKnHiddenProps, hasMemoryScope, isCategoryHomeDoc,
-  knChildrenPanel, knCommentsSection, knDelete, knFolderChildrenBlock, knInvalidateTreeCaches, knLinksPanel,
-  knNotionPropsPanel, knPageIcon, knProjectLinks, knSimilarItem, openKnMetaPicker, openKnowledgeMoveTo,
+  knChildrenPanel, knCommentsSection, knFolderChildrenBlock, knInvalidateTreeCaches, knLinksPanel,
+  knNotionPropsPanel, knPageIcon, knProjectLinks, knSimilarItem, openKnMetaPicker,
   wkTrackEditor,
 } from './wiki-data.js';
 import { wkMarkRead, wkRecordVisit, wkTick } from './wiki-ui.js';
+import { confirmDialog } from './ui-primitives.js';
+import { showRowMenu, type CtxRow } from './v2/ctx-menu.js';
+import { wikiDocMenu } from './wiki-doc-menu.js';
 import { openKnHistory } from './wiki-history.js';   // #1546 변경 이력 패널(속성 줄의 '갱신 …'에서 연다)
 import { isKKey } from './lib/omni-chord.js';   // #4530 ⌘K 판정 — 한글 자판에서도(글자가 'ㅏ' 로 와도 자리로 본다)
 import { omniFrameActive } from './v2/omni-frame.js';   // #4530 액자 안이면 셸 통합검색이 연다
@@ -118,59 +121,38 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
     };
     actions.append(pinBtn);
   }
-  const moreBtn = el('button', { class: 'wk-folio-btn wk-more', type: 'button', title: '문서 동작', 'aria-label': '문서 동작', text: '⋯' });
+  const moreBtn = el('button', { class: 'wk-folio-btn wk-more', type: 'button', title: '더 보기', 'aria-label': '더 보기', text: '⋯' });
   actions.append(moreBtn);
 
-  // ── ⋯ 메뉴 — 변경 이력 / 이동 / 원문(MD) / 전폭 / 삭제 ──
+  // ── ⋯ 메뉴 — 문서 메뉴 한 벌(wiki-doc-menu.ts, #6565)에 이 화면에만 있는 셋(AI 검색 · 원문 · 본문 폭)을 더한다. 우클릭도 이 단추를 누른다. ──
   let rawOpen = false;
   moreBtn.onclick = () => {
-    const old: any = document.querySelector('.wk-morepop');
-    if (old) { (old._close || (() => old.remove()))(); return; }   // 토글 닫기도 close 경유 — 리스너 잔존 방지
-    const pop: any = el('div', { class: 'wk-morepop', role: 'menu' });
-    const close = () => { pop.remove(); document.removeEventListener('mousedown', onDoc, true); };
-    pop._close = close;
-    const onDoc = (ev: any) => { if (!pop.contains(ev.target) && ev.target !== moreBtn) close(); };
-    const item = (label, fn, danger?) => {
-      const b = el('button', { class: 'wk-morepop-item' + (danger ? ' danger' : ''), type: 'button', text: label });
-      b.onclick = () => { close(); fn(); };
-      return b;
-    };
-    // #1546 변경 이력 — **문서 동작 메뉴가 정식 진입점**이다. 속성줄의 '갱신 …' 클릭은 지름길일 뿐:
-    //  거긴 유형·분류 피커와 똑같이 생긴 회색 잔글씨라 "누르면 이력이 열린다"는 신호가 없다(실사용자 피드백).
-    //  권한 게이트 없음 — 이력 조회는 읽기다(서버가 문서 가시성으로 판정하고, 되돌리기 버튼만 편집자에게 뜬다).
-    pop.append(item('↺ 변경 이력', () => openKnHistory(k.name, {
-      canEdit: editableDoc, currentVersion: k.version, onReverted: reload,
-    })));
-    if (canMeta) pop.append(item('⇥ 폴더로 이동', () => openKnowledgeMoveTo(k, reload)));
+    const extra: CtxRow[] = [];
     // #5169 검색 제외 토글 — 항상-주입 섹션(관리탭에서 다룬다)·폴더(본문이 없다)는 대상이 아니다. 외부 미러도 켤 수 있다(싱크가 이 칸을 안 덮는다).
     if (canEdit && !always && !k.is_folder) {
       const off = k.searchable === false;
-      pop.append(item(off ? '⊕ 검색에 다시 넣기' : '⊘ 검색에서 빼기', async () => {
+      extra.push({ label: off ? 'AI 검색에 다시 추가' : 'AI 검색에서 빼기', icon: 'search', run: async () => {
         try {
           await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/searchable', { method: 'POST', body: JSON.stringify({ searchable: off }) });
           k.searchable = off;
-          toast(off ? '다시 검색에 나옵니다' : 'AI 의 검색·자동 소환에서 뺐습니다 — 사람은 ⌘K·목록으로 찾습니다');
+          toast(off ? 'AI가 다시 이 문서를 검색합니다.' : 'AI가 이 문서를 검색하거나 자동으로 읽지 않습니다. 사람은 통합검색과 목록에서 찾을 수 있습니다.');
           knInvalidateTreeCaches();
           paintPropline();
-        } catch (e) { toast('실패 — ' + (e as any).message, true); }
-      }));
+        } catch (e) { toast('바꾸지 못했습니다. ' + (e as any).message, true); }
+      } });
     }
-    pop.append(item(rawOpen ? '¶ 서식 보기로' : 'MD 원문 ' + (editableDoc ? '편집' : '보기'), () => toggleRaw()));
+    extra.push({ label: rawOpen ? '서식으로 보기' : editableDoc ? '마크다운으로 편집' : '마크다운으로 보기', icon: 'pen', run: () => toggleRaw() });
     const fullOn = !!(k.props_ui && k.props_ui.full_width);
-    pop.append(item(fullOn ? '⇤ 본문 폭 되돌리기' : '⤢ 전체 폭으로', async () => {
+    extra.push({ label: fullOn ? '본문 폭 되돌리기' : '전체 폭으로 보기', icon: 'columns', run: async () => {
       const next = !fullOn;
       container.classList.toggle('full', next);
       if (canEdit) {
         try { await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/props-ui', { method: 'POST', body: JSON.stringify({ full_width: next }) });
           k.props_ui = Object.assign({}, k.props_ui || {}, { full_width: next }); } catch (_) { /* 화면만 */ }
       }
-    }));
-    if (canEdit) pop.append(item('✕ 삭제', () => knDelete(k.name, opts.onDeleted), true));
-    document.body.append(pop);
-    const r = moreBtn.getBoundingClientRect();
-    pop.style.top = (r.bottom + 6) + 'px';
-    pop.style.left = Math.max(8, r.right - 200) + 'px';
-    setTimeout(() => document.addEventListener('mousedown', onDoc, true), 0);
+    } });
+    const m = wikiDocMenu(k, { after: reload, deleted: opts.onDeleted || (() => { location.hash = '#/knowledge'; }), extra });
+    showRowMenu(moreBtn, m.rows, { title: m.title });
   };
 
   // ── 아이콘 / 커버 — 노션형 hover 어포던스. 장식(props_ui)은 미러에도 허용. ──
@@ -349,7 +331,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
       acts.push(el('button', {
         class: 'btn btn-ghost btn-sm', text: '✕ 반려',
         onclick: async () => {
-          if (!confirm('이 지식을 반려할까요? 휴지통으로 이동하며 복원할 수 있습니다.')) return;
+          if (!(await confirmDialog({ title: '이 지식을 반려할까요?', note: '반려하면 휴지통으로 갑니다. 휴지통에서 복원할 수 있습니다.', confirmText: '반려', danger: true }))) return;
           try {
             await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/delete', { method: 'POST' });
             toast('반려했습니다(휴지통)'); location.hash = '#/knowledge';

@@ -19,6 +19,7 @@
 //  ── 안 하는 것 ──
 //   대화 uuid 를 추측하지 않는다(서버 원칙) — 매핑이 없으면 '기록 아직 없음'으로 말하고 터미널을 권한다.
 import { anchoredPopover, api, apiUrl, el, personDisplayName, personFace, replaceKids, spin12, state, sv, toast, TOKEN_KEY } from './core.js';
+import { copyText } from './v2/ctx-menu.js';
 import { faceRoster } from './lib/face-roster.js';   // #3870 — 얼굴 줄 = 초대 명단(보는 사람은 진하게)
 import { ICONS, MOBILE_HOME_PATH } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { safeAreaBottomPx } from './lib/safe-area.js';   // #6197 — 액자 안 터미널에 아래 시스템 막대 높이를 넘긴다
@@ -1936,8 +1937,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       row('질문 목록', '', '열기', () => openIndex()),
       //  원준 2026-12-18 — 링크 복사는 이 세션의 주소라 세션 정보에 둔다(종전엔 공유 탭).
       row('링크 복사', '', '복사', async () => {
-        try { await navigator.clipboard.writeText(location.href); toast('링크를 복사했습니다.'); }
-        catch { window.prompt('이 링크를 복사하세요:', location.href); }
+        if (await copyText(location.href)) toast('링크를 복사했습니다.');   // 못 했으면 copyText 가 까닭을 알린다
       }),
     ] });
 
@@ -1948,7 +1948,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       hasTerm() ? (mode === 'term'
         ? row('대화로 보기 (베타)', '', '대화로', () => { modeChosen = true; setMode('chat'); })
         : row('터미널로 보기', '', '터미널로', () => { modeChosen = true; setMode('term'); })) : null,
-      opts.openHref ? row(opts.solo ? '전체 화면으로 열기' : '새 창으로 열기', '', '열기 ↗',
+      opts.openHref ? row(opts.solo ? '전체 화면으로 열기' : '새 창에서 열기', '', '열기',
         () => { window.open(hrefNow(opts.openHref!), '_blank', 'noopener'); }) : null,
       hasTerm() ? row('화면 복구', '', '복구', () => termAct('reconnect')) : null,
       //  폰은 터미널 쪽 창이 폰 전용 시트다(#4229 후속) — 입력 줄 같은 폰 전용 칸이 거기 있어 늘 세운다.
@@ -1971,7 +1971,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     // ── 사람 — 이 세션에 사람을 부르고(초대) 초대받은 사람은 나간다. 원준 2026-12-18 이름 «공유» → «사람». ──
     const sh = shareSessOf(target);
     secs.push({ key: 'ppl', label: '사람', icon: ['M12 12.2a4.1 4.1 0 1 0 0-8.2 4.1 4.1 0 0 0 0 8.2', 'M4.6 20.2a7.4 7.4 0 0 1 14.8 0'], kids: [
-      sh ? row(sh.owned ? '세션에 초대하기' : '함께 보는 사람', '', sh.owned ? '초대' : '보기',
+      sh ? row(sh.owned ? '공유' : '함께 보는 사람', '', sh.owned ? '초대' : '보기',
         () => { const s2 = shareSessOf(target); if (s2) openSharePopover(facesEl, s2); }) : null,
       //  #3870 — 초대받은 사람만 나간다(만든 사람에겐 이 줄이 없다 · 서버도 거절한다).
       opts.canLeave?.(target)
@@ -1985,9 +1985,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //   지난 세션 화면은 사이드바가 아니라 앱 찾기에서 연다(#5568).
     const tidy: (HTMLElement | null)[] = [
       opts.onArchive && target.owned && target.live && !target.raw?.restorable
-        ? row('세션 보관', '멈추고 지난 세션으로 옮깁니다. 앱 찾기의 지난 세션에서 다시 열 수 있습니다.', '보관', () => opts.onArchive!()) : null,
+        ? row('보관', '멈추고 지난 세션으로 옮깁니다. 앱 찾기의 지난 세션에서 다시 열 수 있습니다.', '보관', () => opts.onArchive!()) : null,
       //  도는 세션도 지운다 — 사이드바 우클릭과 같은 길(멈춘다는 것을 늘 묻고 stopLive 로 보낸다 · trashThis).
-      target.owned ? row('세션 삭제', '휴지통으로 옮깁니다. 휴지통에서 되돌릴 수 있습니다.', '삭제', () => void trashThis(), true) : null,
+      target.owned ? row('휴지통으로', '이 세션을 휴지통으로 옮깁니다. 휴지통에서 되돌릴 수 있습니다.', '옮기기', () => void trashThis(), true) : null,
     ];
     if (tidy.some(Boolean)) secs.push({ key: 'tidy', label: '정리', icon: [ICONS.trash], kids: tidy, danger: true });
 
