@@ -21,6 +21,7 @@
 //   D2 이름을 비우고 저장하면 붙는 이름은 화면이 «저절로 채운 이름» 으로 읽는다 · D3 앱이 로고를 모두 그림으로 싣고, 폴더를 벗어나지 않는다
 //   D4 창에 넣는 그림은 그림 종류 · 크기만(경계 200,000바이트) · D5 탭의 아이콘은 https 만, 쿠키 없이, 앞의 것이 안 되면 다음 것 · D6 사이트마다 마지막 것 · 40곳까지
 //   D7 설치본에 로고와 이름표가 담긴다 · D8 AI 사용 권한의 이름이 웹 · 서버 · 앱 · 저장 창에서 같고, 글이 가리키는 단추가 실제 단추다
+//   D9 저장 · 승인 창과 저장한 뒤의 문장에 문구 규칙(#6915)이 막은 기호 · 「넣다」 가 없다 · D10 화면이 낮아도 [저장]이 보인다(버튼 줄이 아래에 붙는다)
 //   W1 AI 도구 vault_list 는 붙인 사람을 내놓지 않는다
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -154,6 +155,16 @@ eq([P.togglePerson(["name:a"], "name:b"), P.togglePerson(["name:a", "name:b"], "
   eq([labelsIn(app), labelsIn(read("apps/builtin/passwords/server/plan.ts")), inHtml], Array(3).fill({ ...L.POLICY_LABEL }), "D8 권한 이름이 웹 · 서버 · 앱 · 저장 창에서 같다");
   const yes = V.askDialogSpec({ item: "깃허브", field: "password" }, "github.com").buttons[0];
   ok([app, saveJs, read("apps/builtin/passwords/server/tools.ts")].every((s) => s.includes(`[${yes}]`) && !s.includes("[넣기]")), "D8 글이 가리키는 단추 이름이 앱의 실제 단추와 같다", yes);
+
+  const noComment = (s) => s.replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/[^\n]*/g, "$1");
+  const said = (f) => { const s = noComment(read(f)); return f.endsWith(".html") ? [...s.matchAll(/>([^<]+)<|(?:placeholder|aria-label|title)="([^"]*)"/g)].map((m) => m[1] || m[2] || "") : [...s.matchAll(/"([^"\n]*)"|`([^`]*)`/g)].map((m) => m[1] || m[2] || ""); };
+  const words = ["desktop/renderer/vault-save.html", "desktop/renderer/vault-save.js", "desktop/renderer/vault-pair.html", "desktop/renderer/vault-pair.js", "desktop/main/vault-local.mjs", "desktop/main/vault-pair.mjs", "desktop/main/vault-pair-desk.mjs"]
+    .flatMap((f) => said(f).filter((t) => /[가-힣]/.test(t)));
+  const local = read("apps/builtin/passwords/server/local.ts"), from = local.indexOf("export function localMetaVerdict(");
+  words.push(L.whereText("하루의 컴퓨터"), ...[...local.slice(from, local.indexOf("\n}", local.indexOf("export function whereSentence("))).matchAll(/"([^"\n]*)"|`([^`]*)`/g)].map((m) => m[1] || m[2] || "").filter((t) => /[가-힣]/.test(t)));
+  ok(words.length > 60, "D9 훑은 문장이 충분하다(빈 검사가 아니다)", words.length);
+  eq(words.filter((t) => /[«»—→▸·]|넣/.test(t)), [], "D9 막은 기호 · 「넣다」 가 없다");
+  ok(/\.vs-save form > \.vs-btns \{[^}]*position: sticky; bottom: 0;/.test(read("desktop/renderer/vault-save.css")), "D10 버튼 줄이 창 아래에 붙는다");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

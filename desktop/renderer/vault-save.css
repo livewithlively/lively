@@ -17,7 +17,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-html { min-height: 100%; background: var(--bg); }
+html { min-height: 100%; background: var(--bg); scroll-padding-bottom: 72px; }   /* 아래에 붙은 버튼 줄이 입력 중인 칸을 가리지 않게 */
 body {
   color: var(--ink);
   font: 14px/1.5 Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", -apple-system, "Segoe UI", system-ui, sans-serif;
@@ -95,6 +95,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .vs-err { margin: 0; padding: 11px 14px; border-radius: 12px; background: var(--bad-bg); color: var(--bad-ink); font-size: 13px; word-break: keep-all; overflow-wrap: anywhere; user-select: text; }
 .vs-safe { margin: 0; text-align: center; font-size: 12.5px; line-height: 1.55; color: var(--muted); word-break: keep-all; }
 .vs-btns { display: flex; gap: 8px; }
+/* 화면이 낮은 노트북에서는 창이 내용보다 작다 — 그때도 [저장]이 늘 보이게 아래에 붙는다. 창이 내용만큼 크면 제자리다. */
+.vs-save form > .vs-btns { position: sticky; bottom: 0; z-index: 1; margin: -10px -20px -8px; padding: 10px 20px 8px; background: var(--bg); }
 .vs-btn { flex: 1; height: 44px; padding: 0 14px; border: 0; border-radius: 13px; background: var(--card); box-shadow: 0 0 0 1px var(--line); color: var(--ink); font: inherit; font-size: 14.5px; font-weight: 700; cursor: pointer; }
 .vs-btn:hover { background: var(--tint); }
 .vs-primary { background: var(--blue-fill); box-shadow: none; color: #fff; }

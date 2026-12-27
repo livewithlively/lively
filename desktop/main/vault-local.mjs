@@ -127,7 +127,7 @@ function textOf(v, label, max, { trim = true } = {}) {
   const s = trim ? v.trim() : v;
   if (!s) return null;
   if (s.length > max) throw bad(`${label} 칸에는 ${max}자까지 입력할 수 있습니다.`);
-  if (hasCtl(s)) throw bad(`${label} 칸에는 줄바꿈을 넣을 수 없습니다.`);
+  if (hasCtl(s)) throw bad(`${label} 칸에는 줄바꿈을 쓸 수 없습니다.`);
   return s;
 }
 

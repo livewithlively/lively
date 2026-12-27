@@ -181,7 +181,7 @@ export function elementCheckSource(field, phase) {
   if (el.disabled || el.readOnly) return { ok: false, reason: "잠긴 입력칸입니다." };
   if (!${JSON.stringify(allowed)}.includes(t)) return { ok: false, reason: "이 종류의 칸(" + (t || "text") + ")에는 ${FIELD_LABEL[field]}를 입력하지 않습니다." };
   const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
-  if (r.width < 4 || r.height < 4 || cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) < 0.05) return { ok: false, reason: "보이지 않는 입력칸에는 넣지 않습니다." };
+  if (r.width < 4 || r.height < 4 || cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) < 0.05) return { ok: false, reason: "보이지 않는 입력칸에는 입력하지 않습니다." };
   try { el.select(); } catch (e) { /* number 칸 등 */ }
   return { ok: true };
 })()`;
