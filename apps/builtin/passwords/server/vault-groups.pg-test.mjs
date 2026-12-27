@@ -11,6 +11,8 @@
 //      (이 시험은 단일 테넌트다 — (tenant_id, …) PK 함정은 vault.test D1 이 글로 막는다)
 //   G6 뺀 사람은 곧바로 못 본다(목록 · 값 · 고치기 · 지우기) · G7 나가기(마지막 사람은 못 나간다 · 둘이 동시에 나가도 한 사람은 남는다) · G8 지우기는 빈 그룹만
 //   G9 옛 팀 공유 칸 → 공유 그룹으로 옮기기(그 팀 사람만 · /state 의 legacy_teams · 옮길 것이 없으면 409 이고 그룹도 안 생긴다)
+//   G10 계정에 사람 이름 붙이기(#6567) — 볼 수 있는 사람만 · 컴퓨터에만 있는 로그인에도 · 없는 사람은 400 · 비활성이 된 사람이 있어도 나머지를 고친다 ·
+//       볼 수 있는 사람은 바뀌지 않는다 · 컴퓨터가 메타를 다시 올려도 남는다 · 지우면 비운다
 import pg from "pg";
 import express from "express";
 
@@ -154,6 +156,29 @@ try {
   ok((await itemsSeen("bob")).includes(old.id), "G9 옮긴 뒤에는 팀이 아니라 그룹으로 본다(팀에서 빠져도 그룹 사람이면 본다)");
   const { owners } = await S.ownerKeysOf("alice");
   ok(owners.includes(`group:${mv.j?.group?.id}`) && owners.includes(`team:${t}`) && owners[0] === "member:alice", "G9 주인 열쇠 — 나 · 든 그룹 · 속한 팀(옛 칸)", owners);
+
+  // ── G10 계정에 사람 이름 붙이기 ──
+  const mk = await call("/api/ui/vault/groups", { name: "이름표", members: ["bob"] });
+  const shared = (await call("/api/ui/vault/items", { scope: `group:${mk.j.group.id}`, title: "공용", hosts: ["github.com"], password: "pw" })).j.item;
+  const meta = { id: "vl_people_1", key_id: "k".repeat(24), ts: Date.now(), title: "accounts.google.com", hosts: ["accounts.google.com"], fields: ["password"], ai_policy: "ask" };
+  await S.putDeviceItem("member:alice", meta, "alice");
+  ok(JSON.stringify(shared.people) === "[]", "G10 새 로그인에는 붙인 사람이 없다", shared);
+  const p1 = await call(`/api/ui/vault/items/${shared.id}/people`, { people: ["member:carol", "name:회사 공용"] }, "bob");
+  ok(p1.status === 200 && JSON.stringify(p1.j?.item?.people) === '["member:carol","name:회사 공용"]', "G10 그룹 사람 누구나 이름을 붙인다", p1);
+  ok(!(await itemsSeen("carol")).includes(shared.id), "G10 이름을 붙여도 그 사람(carol)이 로그인을 볼 수 있게 되지는 않는다");
+  ok((await call(`/api/ui/vault/items/${shared.id}/people`, { people: [] }, "carol")).status === 404, "G10 볼 수 없는 사람은 이름도 고치지 못한다(404)");
+  const pd = await call(`/api/ui/vault/items/${meta.id}/people`, { people: ["member:bob"] });
+  ok(pd.status === 200 && pd.j?.item?.store === "device", "G10 컴퓨터에만 있는 로그인에도 붙는다", pd);
+  ok((await call(`/api/ui/vault/items/${meta.id}/people`, { people: [] }, "bob")).status === 404, "G10 이름이 붙은 사람(bob)도 남의 개인 로그인은 못 본다(404)");
+  await S.putDeviceItem("member:alice", { ...meta, ts: meta.ts + 1, title: "구글" }, "alice");
+  const again2 = await S.getItem(meta.id);
+  ok(again2.title === "구글" && JSON.stringify(again2.people) === '["member:bob"]', "G10 컴퓨터가 이름 · 사이트를 다시 올려도 붙인 사람은 남는다", again2);
+  for (const who of ["nobody", "bot1", "gone"]) ok((await call(`/api/ui/vault/items/${shared.id}/people`, { people: [`member:${who}`] })).status === 400, `G10 없는 사람 · AI · 비활성(${who})은 붙이지 못한다`);
+  await itemsPool.query(`UPDATE org_member SET state='inactive' WHERE id='carol'`);
+  const keep = await call(`/api/ui/vault/items/${shared.id}/people`, { people: ["member:carol", "member:dave"] });
+  ok(keep.status === 200 && keep.j?.item?.people?.length === 2, "G10 전에 붙인 사람이 비활성이 됐어도 다른 사람을 더할 수 있다", keep);
+  await S.tombstoneItem(meta.id, "alice");
+  ok((await itemsPool.query(`SELECT cardinality(people) AS n FROM vault_item WHERE id=$1`, [meta.id])).rows[0].n === 0, "G10 지운 개인 로그인에는 붙인 사람도 남지 않는다");
 } catch (e) {
   fail++;
   console.log("FAIL  (예외)", e?.stack || e);

@@ -21,8 +21,8 @@ export type { SyncResult };
  */
 export async function connectThisComputer(member: string): Promise<{ existed: boolean }> {
   const v = vaultBridge();
-  if (!v) throw new Error('이 화면은 라이블리 데스크톱 앱이 아닙니다 — 컴퓨터 연결은 데스크톱 앱에서 합니다');
-  if (!member) throw new Error('내 계정을 알지 못했습니다 — 화면을 새로 고친 뒤 다시 하세요');
+  if (!v) throw new Error('이 화면은 라이블리 데스크톱 앱이 아닙니다. 컴퓨터 연결은 데스크톱 앱에서 합니다');
+  if (!member) throw new Error('내 계정을 알지 못했습니다. 화면을 새로 고친 뒤 다시 하세요');
   const id = await v.identity();
   if (!id?.ok || !id.enc_pub || !id.sign_pub) throw new Error(id?.error || '이 컴퓨터의 열쇠를 만들지 못했습니다');
   const ts = Date.now();

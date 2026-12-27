@@ -32,6 +32,9 @@ export async function initVault(pool: pg.Pool): Promise<void> {
   await pool.query(`ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS device_fields TEXT[] NOT NULL DEFAULT '{}'::text[];`);
   await pool.query(`ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
 ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS device_ts BIGINT;`);
+  //  people = 이 계정에 붙인 사람(2026-12-28 원준 «사람이름 좀 붙일 수 있게») — member:<구성원 id> 또는 name:<적은 이름>. 화면의 얼굴 · 이름표일 뿐
+  //   누가 볼 수 있나(owner)와는 상관이 없다. 값이 아니라서 잠그지 않는다.
+  await pool.query(`ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS people TEXT[] NOT NULL DEFAULT '{}'::text[];`);
   //  vault_device — 구성원의 데스크톱 앱 하나. 공개 열쇠 둘(값 받기 X25519 · 서명 Ed25519)만 — 개인 열쇠는 그 기기의 키체인에만 있다.
   //   key_id = 서명 공개 열쇠 지문 앞 24자(기기도 같은 식으로 제 번호를 안다).
   await pool.query(`

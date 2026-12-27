@@ -24,6 +24,7 @@ export interface VaultItem {
   store: "server" | "device";    // 값이 있는 곳 — device = 그 컴퓨터에만(서버에는 값이 없다)
   device_key: string | null;     // store=device 일 때 값을 가진 컴퓨터(vault_device.key_id) — 처음 저장한 컴퓨터
   holders: string[];             // store=device 일 때 값을 가진 컴퓨터 전부(처음 컴퓨터 + 다른 컴퓨터 승인으로 받은 컴퓨터) — 값은 없다
+  people: string[];              // 이 계정에 붙인 사람 — member:<id> | name:<글>(plan.ts normalizePeople). 볼 수 있는 사람과는 상관없다
   created_by: string | null;
   updated_by: string | null;
   created_at: string | null;
@@ -31,7 +32,7 @@ export interface VaultItem {
   last_used_at: string | null;
 }
 
-const ITEM_COLS = `id, owner, title, hosts, ai_policy, note, created_by, updated_by, created_at, updated_at, last_used_at, store, device_key, device_fields, device_keys,
+const ITEM_COLS = `id, owner, title, hosts, ai_policy, note, created_by, updated_by, created_at, updated_at, last_used_at, store, device_key, device_fields, device_keys, people,
   (username_enc IS NOT NULL) AS has_username, (password_enc IS NOT NULL) AS has_password, (otp_enc IS NOT NULL) AS has_otp`;
 
 /** DB 행 → 칸(시험이 device 행의 칸 종류 규칙을 직접 본다). */
@@ -54,6 +55,7 @@ export function itemOf(r: Record<string, unknown>): VaultItem {
     note: (r.note as string | null) ?? null, fields,
     store: device ? "device" : "server", device_key: device ? ((r.device_key as string | null) ?? null) : null,
     holders: device ? [...new Set([r.device_key, ...(Array.isArray(r.device_keys) ? (r.device_keys as unknown[]) : [])].filter((x): x is string => typeof x === "string" && !!x))] : [],
+    people: Array.isArray(r.people) ? (r.people as unknown[]).map(String) : [],
     created_by: (r.created_by as string | null) ?? null, updated_by: (r.updated_by as string | null) ?? null,
     created_at: iso(r.created_at), updated_at: iso(r.updated_at), last_used_at: iso(r.last_used_at),
   };
@@ -205,11 +207,17 @@ export async function putDeviceItem(owner: string, m: { id: string; key_id: stri
   return { item: (await getItem(m.id)) as VaultItem, created: false, ...((up.rowCount ?? 0) === 0 ? { stale: true } : {}) };
 }
 
+/** 계정에 붙인 사람을 바꾼다 — 서버 칸 · 컴퓨터 칸 모두. updated_at 은 그대로 둔다(로그인 값이 바뀐 때를 말하는 칸이다). */
+export async function setItemPeople(id: string, people: readonly string[], by: string): Promise<VaultItem | null> {
+  await lively.db.query(`UPDATE vault_item SET people=$2::text[], updated_by=$3 WHERE id=$1 AND deleted_at IS NULL`, [id, [...people], by]);
+  return getItem(id);
+}
+
 /** 컴퓨터 보관 칸 지우기 = 무덤표(행은 남긴다 — 기록의 이름이 남고, 그 컴퓨터의 동기화가 되살리지 않게). 값은 원래 서버에 없다. */
 export async function tombstoneItem(id: string, by: string): Promise<boolean> {
   const r = await lively.db.query(
     //  사이트 · 칸 종류는 비운다(지운 개인 로그인의 «어느 사이트» 가 서버에 남지 않게 — 격리 리뷰 3번). 이름은 AI 사용 기록이 읽을 수 있게 남긴다.
-    `UPDATE vault_item SET deleted_at=now(), updated_by=$2, hosts='{}'::text[], device_fields='{}'::text[] WHERE id=$1 AND store='device' AND deleted_at IS NULL`, [id, by]);
+    `UPDATE vault_item SET deleted_at=now(), updated_by=$2, hosts='{}'::text[], device_fields='{}'::text[], people='{}'::text[] WHERE id=$1 AND store='device' AND deleted_at IS NULL`, [id, by]);
   return (r.rowCount ?? 0) > 0;
 }
 

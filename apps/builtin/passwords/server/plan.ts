@@ -119,6 +119,26 @@ export function normalizeGroupInput(raw: unknown, me: string, creating: boolean)
   return out;
 }
 
+/** 계정에 붙이는 사람 — member:<구성원 id> · name:<적은 이름>. 화면(ui/people.ts)과 같은 꼴 · 같은 한도(scripts/vault-sites.test.mjs 가 맞춰 본다). */
+export const MAX_PEOPLE = 8;
+export const MAX_PERSON_NAME = 40;
+export function normalizePeople(v: unknown): string[] {
+  if (!Array.isArray(v)) throw bad("people 은 사람 목록입니다");
+  const out: string[] = [];
+  for (const x of v) {
+    if (typeof x !== "string") throw bad("people 은 사람 목록입니다");
+    const m = /^(member|name):([\s\S]*)$/.exec(x);
+    const val = m ? m[2].trim() : "";
+    if (!m || !val) throw bad("사람을 읽지 못했습니다. 다시 골라 주세요");
+    if (m[1] === "member" && !/^[A-Za-z0-9._@-]{1,128}$/.test(val)) throw bad("구성원 id 모양이 맞지 않습니다");
+    if (m[1] === "name" && [...val].length > MAX_PERSON_NAME) throw bad(`이름은 ${MAX_PERSON_NAME}자까지입니다`);
+    if (/[\u0000-\u001f\u007f]/.test(val)) throw bad("이름에 줄바꿈은 넣을 수 없습니다");
+    if (!out.includes(`${m[1]}:${val}`)) out.push(`${m[1]}:${val}`);
+  }
+  if (out.length > MAX_PEOPLE) throw bad(`한 계정에는 ${MAX_PEOPLE}명까지 붙입니다`);
+  return out;
+}
+
 /** 탭 주소가 이 칸의 사이트인가 — https 만(로그인 값을 평문 주소로 보내지 않는다). */
 export function urlAllowed(url: string, hosts: readonly string[]): boolean {
   let u: URL;
