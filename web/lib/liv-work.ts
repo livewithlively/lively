@@ -68,7 +68,7 @@ export function machineOpenedWhy(s: { task?: TaskMark | null; kind?: string }): 
  */
 export function livWorkWhy(mark: TaskMark): string {
   if (mark.cron) return `예약 작업이 연 세션이에요 · ${mark.cronLabel || mark.cron}`;
-  const who = mark.originLabel ? `«${mark.originLabel}» 세션의 AI가 맡긴 일이에요` : '다른 세션의 AI가 맡긴 일이에요';
+  const who = mark.originLabel ? `${mark.originLabel} 세션의 AI가 맡긴 일이에요` : '다른 세션의 AI가 맡긴 일이에요';
   return mark.ask ? `${who} · ${mark.ask}` : who;
 }
 

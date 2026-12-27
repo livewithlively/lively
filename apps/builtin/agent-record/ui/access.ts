@@ -45,7 +45,7 @@ export function accessCard(x: J, redraw: () => void): HTMLElement {
   return el('article', { class: 'ag-judge ag-access' },
     cardHead(askHead(x), askFrom(x), x.askedAt),
     el('h3', {}, x.title),
-    x.detail ? el('p', {}, x.detail) : x.reason ? el('p', {}, `이유 — ${x.reason}`) : null,
+    x.detail ? el('p', {}, x.detail) : x.reason ? el('p', {}, `이유: ${x.reason}`) : null,
     el('p', { class: 'ag-mute' }, [x.audienceText, deadlineText(x.expiresAt, Date.now())].filter(Boolean).join('. ')),
     forSponsor(x) ? el('p', { class: 'ag-mute' }, '허용하면 에이전트의 이름으로 바로 해요.') : null,
     x.choices?.includes('always') ? el('p', { class: 'ag-mute' }, '계속 허용을 고르면 이 에이전트의 손발 설정에 더해져요.') : null,
@@ -56,7 +56,7 @@ export function accessCard(x: J, redraw: () => void): HTMLElement {
 export function grantList(grants: J[], redraw: () => void, showAgent: boolean): HTMLElement {
   return el('div', { class: 'ag-list' }, grants.map((g) => {
     const b = el('button', { class: 'ag-btn', type: 'button' }, '거두기') as HTMLButtonElement;
-    b.addEventListener('click', () => void send(b, '/api/ui/record/access/revoke', { grant_id: g.id }, '거뒀어요. 다음 도구 호출부터 막혀요', redraw));
+    b.addEventListener('click', () => void send(b, '/api/ui/record/access/revoke', { grant_id: g.id }, '허용을 취소했어요. 다음 도구 호출부터 쓸 수 없어요', redraw));
     return el('div', { class: 'ag-li ag-grant' }, dot('live'),
       el('span', {}, el('strong', {}, g.title), el('small', {}, [showAgent ? g.agent?.name : null, grantLine(g, Date.now())].filter(Boolean).join(' · ')), el('small', {}, g.audienceText)), b);
   }));
@@ -70,7 +70,7 @@ export function grantsTile(o: J): HTMLElement {
   };
   void draw();
   return tile('', head('잠시 열어 준 권한', 'lock', ''),
-    el('p', { class: 'ag-mute' }, '이번 일이나 한 대화에만 허용한 것이에요. 기한이 지나면 저절로 끝나고, 거두면 다음 도구 호출부터 막혀요.'), slot);
+    el('p', { class: 'ag-mute' }, '이번 일이나 한 대화에만 허용한 것이에요. 기한이 지나면 자동으로 끝나고, 취소하면 다음 도구 호출부터 쓸 수 없어요.'), slot);
 }
 
 // ── 실행 계정 ───────────────────────────────────────────────────────────────────────────────────
@@ -110,7 +110,7 @@ export function accountTile(o: J): HTMLElement {
     opener.disabled = true;
     try { v = await api(ACCOUNTS) as AccountsView; } catch (e) { toast(errText(e), true); return; } finally { opener.disabled = false; }
     const p = d.provider as Provider, has = new Set(((d.assigned ?? []) as J[]).filter((x) => x.state?.code !== 'changed').map((x) => x.id)), list = v.mine.filter((x) => x.provider === p && !has.has(x.id) && x.state !== 'none' && x.state !== 'login');
-    if (!list.length) { toast(v.mine.some((x) => has.has(x.id)) ? '내 계정은 이미 할당했어요' : `먼저 환경설정의 «AI 계정»에서 ${BRAND[p]}에 로그인해 주세요`, true); return; }
+    if (!list.length) { toast(v.mine.some((x) => has.has(x.id)) ? '내 계정은 이미 할당했어요' : `먼저 환경설정의 [AI 계정]에서 ${BRAND[p]}에 로그인해 주세요`, true); return; }
     const which = list.length > 1 ? sel(list.map((x) => ({ value: x.id, label: `내 ${x.name || BRAND[p]}` })), list[0]!.id, '할당할 내 계정') : null;
     const close = (): void => { replaceKids(box); opener.focus(); };
     const go = button('할당', (b) => void send(b, `${ACCOUNTS}/assign`, { id: which?.value ?? list[0]!.id, agent: key }, `내 ${BRAND[p]}를 할당했어요`, () => void draw()), 'primary');
@@ -129,7 +129,7 @@ export function personalUseTile(o: J): HTMLElement {
   box.addEventListener('change', async () => {
     const on = box.checked;
     box.disabled = true;
-    try { await post(agentPath(key, 'personal-use'), { on }); toast(on ? '켰어요. 1:1 대화에서 내가 볼 수 있는 자료를 읽어요' : '껐어요. 하던 일도 다음 도구 호출부터 막혀요'); }
+    try { await post(agentPath(key, 'personal-use'), { on }); toast(on ? '켰어요. 1:1 대화에서 내가 볼 수 있는 자료를 읽어요' : '껐어요. 하던 일도 다음 도구 호출부터 쓸 수 없어요'); }
     catch (e) { box.checked = !on; toast(errText(e), true); }
     finally { box.disabled = false; }
   });
@@ -163,8 +163,8 @@ export function assetsTile(o: J): HTMLElement {
     replaceKids(slot,
       groups.length ? groups.map((g) => el('details', { class: 'ag-asset-g', ...(g.on && g.rows.length <= 6 ? { open: '' } : {}) }, el('summary', {}, g.label, chip(`${g.on}개 받음`), g.idle ? el('small', { class: 'ag-mute' }, `배정했지만 실리지 않는 것 ${g.idle}개`) : null, g.rows.length > g.on + g.idle ? el('small', { class: 'ag-mute' }, `받지 않는 것 ${g.rows.length - g.on - g.idle}개`) : null),
         el('div', { class: 'ag-list' }, g.rows.map(row)))) : empty('배정할 수 있는 것이 없어요.'),
-      tools.forbid?.length ? el('p', { class: 'ag-mute' }, `금지한 도구 — ${tools.forbid.join(' · ')}`) : null,
-      tools.on?.length ? el('p', { class: 'ag-mute' }, `손발 설정과 별개로 배정한 도구 — ${tools.on.join(' · ')}`) : null);
+      tools.forbid?.length ? el('p', { class: 'ag-mute' }, `금지한 도구: ${tools.forbid.join(' · ')}`) : null,
+      tools.on?.length ? el('p', { class: 'ag-mute' }, `도구 설정과 별개로 배정한 도구: ${tools.on.join(' · ')}`) : null);
   };
   void draw();
   return tile('', head('받는 것', 'layers', ''),

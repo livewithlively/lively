@@ -21,8 +21,8 @@ export function connectState(i: ConnectInput): ConnectState {
   const active = Math.max(0, Math.floor(Number(i.active) || 0));
   if (i.bridge) {
     return i.thisDevice
-      ? { tone: 'ok', title: '이 컴퓨터 연결됨', sub: 'AI 가 이 컴퓨터의 브라우저에서 로그인 값을 넣을 수 있습니다.', action: null }
-      : { tone: 'warn', title: '이 컴퓨터는 연결 전', sub: '연결해야 AI 가 여기서 로그인 값을 넣습니다.', action: 'register' };
+      ? { tone: 'ok', title: '이 컴퓨터 연결됨', sub: 'AI가 이 컴퓨터의 브라우저에서 로그인 값을 입력할 수 있습니다.', action: null }
+      : { tone: 'warn', title: '이 컴퓨터는 연결 전', sub: '연결해야 AI가 이 컴퓨터에서 로그인 값을 입력할 수 있습니다.', action: 'register' };
   }
   if (i.inDesktop) {
     return {
@@ -32,10 +32,10 @@ export function connectState(i: ConnectInput): ConnectState {
       action: 'update',
     };
   }
-  if (active) return { tone: 'ok', title: `연결된 컴퓨터 ${active}대`, sub: 'AI 는 그 컴퓨터의 데스크톱 앱에서 값을 넣습니다.', action: null };
+  if (active) return { tone: 'ok', title: `연결된 컴퓨터 ${active}대`, sub: 'AI는 그 컴퓨터의 데스크톱 앱으로 값을 입력합니다.', action: null };
   return {
     tone: 'warn', title: '연결된 컴퓨터 없음',
-    sub: '지금은 웹 브라우저로 보고 있습니다. 컴퓨터 연결은 라이블리 데스크톱 앱에서 이 화면을 열고 [이 컴퓨터 연결하기]를 눌러서 합니다(열쇠가 그 컴퓨터 안에 있어야 합니다).',
+    sub: '지금은 웹 브라우저로 보고 있습니다. 컴퓨터를 연결하려면 라이블리 데스크톱 앱에서 이 화면을 열고 [이 컴퓨터 연결하기]를 누르세요.',
     action: 'download',
   };
 }

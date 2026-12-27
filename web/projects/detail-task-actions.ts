@@ -17,6 +17,7 @@ import { openRouteMsg } from '../lib/open-route.js';
 import { pickRunNode } from '../v2/node-pick.js';
 import { runPrefs } from '../v2/run-prefs.js';
 import { runAi } from '../v2/ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
+import { touchText } from '../lib/touch-only.js';
 
 // #4084 세션 = 태스크 — 세션 화면으로 간다. 보드는 새 셸 안의 액자로 떠 있으므로 주소는 **바깥 셸**이 연다
 //  (context-map.ts 와 같은 'lively:open-route' 규약). 액자가 아니면(구 셸 단독) 제 주소를 바꾼다.
@@ -47,7 +48,7 @@ async function pjvOpenTaskSession(projectId, t, reload, anchor?, picked?: string
   if (node === null) return;                         // 창에서 그만뒀다
   const made = await spawnSession('', { projectId: Number(projectId), taskId: Number(t.id), ...(typeof node === 'string' ? { node } : {}) });
   if (!made) return;                                 // 이유는 spawnSession 이 toast 로 이미 말했다
-  toast('이 태스크를 맡은 세션을 열었어요.');
+  toast('이 태스크를 맡은 세션을 열었습니다.');
   pjvReloadKeepScroll(reload);
   pjvOpenSessionRoute(made.id);
 }
@@ -64,7 +65,7 @@ function pjvGoTaskWorkspace(projectId, t, reload, anchor?, picked?: string) {
 function pjvShowInlineSubtask(projectId, parentTask, subBox, reload) {
   const existing = subBox.querySelector('.pjv-subadd');
   if (existing) { const i = existing.querySelector('input'); if (i) i.focus(); return; }
-  const input = el('input', { type: 'text', class: 'pjv-addrow-input', placeholder: '하위 태스크 이름 입력 후 Enter (Esc 취소)', maxlength: '200' });
+  const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('하위 태스크 이름', '하위 태스크 이름을 적고 Enter (취소는 Esc)'), maxlength: '200' });
   const row = el('div', { class: 'pjv-subadd' }, input);
   subBox.append(row);
   setTimeout(() => input.focus(), 0);
@@ -76,7 +77,7 @@ function pjvShowInlineSubtask(projectId, parentTask, subBox, reload) {
     const name = input.value.trim(); if (!name || busy) return;
     busy = true; input.disabled = true;
     try { await api('/api/ui/v6/projects/' + projectId + '/tasks', { method: 'POST', body: JSON.stringify({ name, parent_task_id: parentTask.id }) }); pjvReloadKeepScroll(reload); /* 하위 추가 후 스크롤 보존(#459) */ }
-    catch (err) { toast('추가 실패 — ' + err.message, true); input.disabled = false; busy = false; }
+    catch (err) { toast('추가하지 못했습니다. ' + err.message, true); input.disabled = false; busy = false; }
   });
 }
 
@@ -160,7 +161,7 @@ function pjvAddTask(projectId, parentTaskId, reload) {
       back.remove();
       toast(parentTaskId ? '하위 태스크를 추가했습니다' : '태스크를 추가했습니다');
       pjvReloadKeepScroll(reload);  // 태스크 추가 후 스크롤 보존(#459)
-    } catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('실패했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });

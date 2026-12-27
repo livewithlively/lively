@@ -26,12 +26,12 @@ export function livDeskPart(ctx: PartCtx): Part {
       el('div', { class: 'pn-livdesk-name' },
         el('b', { text: '리브' }),
         el('span', { class: 'pn-livdesk-role', text: '워크스페이스 담당자' }))),
-    el('p', { class: 'pn-livdesk-say', text: '이 워크스페이스를 대신 손보는 담당자예요. 대화에서 말씀하시면 제가 직접 합니다.' }),
+    el('p', { class: 'pn-livdesk-say', text: '이 워크스페이스를 관리하는 담당자입니다. 대화에서 말씀하시면 제가 직접 합니다.' }),
     letter,
     el('section', { class: 'pn-livdesk-sec' },
       el('div', { class: 'pn-livdesk-h' },
         el('b', { text: '가져오기' }),
-        el('a', { class: 'pn-livdesk-more', href: '#/connect', text: '현황판 →' })),
+        el('a', { class: 'pn-livdesk-more', href: '#/connect', text: '현황판' })),
       appsList));
 
   /** 지금의 리브 세션 — 셸이 아는 좌표가 먼저, 모르면 지금 보는 세션(이 칸은 리브 세션에만 선다). */
@@ -49,14 +49,14 @@ export function livDeskPart(ctx: PartCtx): Part {
       //  있는 리브 세션에만 — 세션이 사라진 사이 이 말이 새 리브 세션의 첫 지시가 되지 않게(격리 리뷰).
       const r = await openLiv({ text, onlyExisting: true });
       if (!r.ai) {
-        toast(r.reason === 'no-session' ? '리브 세션이 없어요 — 레일의 [리브]를 눌러 다시 시작해 주세요.' : '로그인된 AI 가 없어 리브에게 전하지 못했어요 — [AI 계정]에서 로그인해 주세요.', true);
+        toast(r.reason === 'no-session' ? '리브 세션이 없습니다. 왼쪽 아이콘 줄의 [리브]를 눌러 다시 시작해 주세요.' : '로그인한 AI가 없어 리브에게 전하지 못했습니다. [AI 계정]에서 로그인해 주세요.', true);
         return false;
       }
       //  못 넣었으면 openLiv 가 그 세션 입력칸에 담아 두었다(떠 있으면 지금 · 아니면 다음에 열 때).
-      if (!r.delivered) toast('리브 세션이 멈춰 있어 입력칸에 담아 뒀어요 — 보내면 이어집니다.');
+      if (!r.delivered) toast('리브 세션이 멈춰 있어 입력칸에 적어 두었습니다. 보내면 리브가 다시 시작합니다.');
       if (location.hash !== r.href) location.hash = r.href;
       return !!r.delivered;
-    } catch (e) { toast('리브에게 전하지 못했어요 — ' + ((e as Error)?.message ?? e), true); return false; }
+    } catch (e) { toast('리브에게 전하지 못했습니다. ' + ((e as Error)?.message ?? e), true); return false; }
   }
   const hooks: LivHooks = {
     say: (t) => { void say(t); },
@@ -74,7 +74,7 @@ export function livDeskPart(ctx: PartCtx): Part {
       const s = id ? ctx.data().sessions.find((x) => x.id === id) : null;
       return !!s && (s.stateKey === 'busy');
     },
-    workingSub: '끝나면 대화에서 이어서 말씀드릴게요.',
+    workingSub: '끝나면 대화에서 이어서 말씀드리겠습니다.',
   };
 
   const off = watchLivStatus((st) => {
@@ -92,7 +92,7 @@ export function livDeskPart(ctx: PartCtx): Part {
     //   상세 화면이 필요하면 머리의 [현황판 →] 이 그 문이다.
     await fillConnectApps(appsList, (p) => {
       const text = p.bucket === 'on' ? `${p.label} 연결 상태를 보고, 손볼 게 있으면 알려 주세요.` : `${p.label} 연결 도와주세요.`;
-      void say(text).then((ok) => { if (ok) toast(`리브에게 «${text}» 를 전했어요.`); });
+      void say(text).then((ok) => { if (ok) toast(`리브에게 "${text}"라고 전했습니다.`); });
     });
   }
   void loadApps(true);

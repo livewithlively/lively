@@ -27,7 +27,7 @@ export const choiceDone = (x: J, c: Choice): string => (forSponsor(x) ? (c === '
   : x?.confirm ? (c === 'deny' ? '취소했어요. 아무것도 바뀌지 않았어요' : '확인했어요. 에이전트가 이어서 해요') : CHOICE_DONE[c]);
 /** 카드 머리글 — 무엇을 정하는 것인가. */
 export const askHead = (x: J): string => (forSponsor(x) ? ACCESS_KIND_LABEL.sponsor : x?.confirm ? '본인 확인' : ACCESS_KIND_LABEL[x?.kind] ?? '권한 요청');
-const FROM_WORK: Readonly<Record<string, string>> = { schedule: '정해 둔 업무', event: '바깥에서 온 신호', manual: '지금 깨우기', app_call: '앱의 부탁' };
+const FROM_WORK: Readonly<Record<string, string>> = { schedule: '정해 둔 업무', event: '바깥에서 온 신호', manual: '지금 실행', app_call: '앱의 부탁' };
 /** 어느 일에서 나왔나 — 사람의 부탁이면 그 사람, 정해 둔 업무처럼 앞에 사람이 없던 일이면 무엇으로 시작했는지. */
 export const askFrom = (x: J): string => {
   const what = FROM_WORK[x?.trigger] ?? '', asker = x?.requester ? `${x.requester} 님의 부탁` : '';
@@ -89,9 +89,9 @@ export function accountSteps(d: J): AccountStep[] {
 export const MEMBER_TOOLS_TEXT = {
   what: '새로 들어온 구성원의 AI 세션이 기본으로 쓰는 도구를 똑같이 써요. 워크스페이스에 새 도구가 켜지거나 바깥 앱이 연결되면 함께 따라와요.',
   who: '구성원이 맡긴 일과 정해 둔 업무에서 써요. 맡긴 사람의 권한이 더 좁으면 그만큼만 써요. 가입하지 않은 사람이 맡긴 일이나 다른 조직 사람이 보는 대화에서는 더 적게 써요.',
-  ask: '지우기, 누가 보는지 바꾸기처럼 되돌리기 어려운 일이에요. 1:1 대화에서는 부탁한 사람이 확인 단추를 누르면 해요. 정해 둔 업무에서는 책임자의 판정함에 14일 동안 남기고, 허용하면 그때 해요. 채널에서는 하지 않아요.',
+  ask: '지우기, 누가 보는지 바꾸기처럼 되돌리기 어려운 일이에요. 1:1 대화에서는 부탁한 사람이 확인 단추를 누르면 해요. 정해 둔 업무에서는 책임자의 승인 요청에 14일 동안 남기고, 허용하면 그때 해요. 채널에서는 하지 않아요.',
   not: '계정을 잇고 끊기, 워크스페이스를 만들거나 지우기, 관리자만 하는 일, 열어 둔 브라우저나 작업 세션이 필요한 일은 하지 않아요. 기록하는 도구와 사람에게 묻는 도구는 늘 켜져 있어서 목록에 없어요.',
-  apps: '워크스페이스 공용 계정이나 이 에이전트의 계정이 있는 앱의 도구예요. 계정은 아래 «바깥 앱 계정»에서 연결해요.',
+  apps: '워크스페이스 공용 계정이나 이 에이전트의 계정이 있는 앱의 도구예요. 계정은 아래 [바깥 앱 계정]에서 연결해요.',
   more: '구성원의 AI 세션이 기본으로 쓰지 않는 도구예요. 고르면 더해져요. 워크스페이스가 꺼 둔 도구는 골라도 쓰지 못해요.',
   gone: '예전에 골랐지만 지금은 고를 수 없어 쓰지 않는 도구예요. 체크를 풀면 목록에서 사라져요.',
   picked: '고른 도구와 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 지우기처럼 확인을 받고 하는 일과 바깥 앱의 도구는 위의 스위치를 켜야 써요.',
@@ -152,7 +152,7 @@ export function setHands(picked: readonly HandRow[], on: boolean, now: Picked): 
 /** 따로 고를 수 있는 도구의 수 — 서버 agent-spec 의 AGENT_TOOLS_MAX 와 같다. */
 export const HANDS_MAX = 60;
 /** 너무 많이 골랐을 때의 말 — 아니면 null. 이대로는 저장이 거절된다. */
-export const handsOver = (now: Picked): string | null => ((now.tools?.length ?? 0) > HANDS_MAX ? `따로 고르는 도구는 ${HANDS_MAX}개까지예요. 지금 ${now.tools!.length}개를 골라 저장할 수 없어요.${now.like_member === true ? '' : ' 많이 쓰게 하려면 «구성원과 같은 기본 도구 쓰기»를 켜고 쓰지 않을 것을 빼세요.'}` : null);
+export const handsOver = (now: Picked): string | null => ((now.tools?.length ?? 0) > HANDS_MAX ? `따로 고르는 도구는 ${HANDS_MAX}개까지예요. 지금 ${now.tools!.length}개를 골라 저장할 수 없어요.${now.like_member === true ? '' : ' 여러 도구를 쓰게 하려면 [구성원과 같은 기본 도구 쓰기]를 켜고, 쓰지 않을 도구를 끄세요.'}` : null);
 /** 칸 머리의 수 — 스위치가 켜져 있으면 구성원과 무엇이 다른지, 꺼져 있으면 쓰는 수. */
 export function handsCount(groups: readonly HandGroup[], now: Picked): string {
   const rows = groups.flatMap((g) => g.rows), used = rows.filter((r) => handUsed(r, now)).length;
@@ -163,7 +163,7 @@ export function handsCount(groups: readonly HandGroup[], now: Picked): string {
 
 // ── 배정 규칙 ───────────────────────────────────────────────────────────────────────────────────
 export const ASSET_KIND_LABEL: Readonly<Record<string, string>> = { opening: '시작 문구', skill: '스킬', subagent: '서브에이전트', command: '커맨드', hook: '훅', tool: '도구' };
-export const WITH_COMPUTER_NOTE = '훅 · 서브에이전트 · 커맨드는 구성원이 부탁한 일과 정해 둔 업무에서 돌아요. 다른 조직 사람이 보는 자리나 가입하지 않은 사람의 부탁에서는 돌지 않아요. ChatGPT 계정으로 도는 실행에는 모두가 받는 훅이 실리지 않아요. 하면 안 되는 일은 도구를 금지해서 막아요.';
+export const WITH_COMPUTER_NOTE = '훅 · 서브에이전트 · 커맨드는 구성원이 부탁한 일과 정해 둔 업무에서 실행돼요. 다른 조직 사람이 보는 대화나 가입하지 않은 사람의 부탁에서는 실행되지 않아요. ChatGPT 계정으로 실행하면 모두가 받는 훅은 적용되지 않아요. 하면 안 되는 일은 도구를 금지해서 막아요.';
 const NOT_CARRIED: Readonly<Record<string, string>> = {
   paired_hook: '함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요', person_only: '사람만 부르는 것이라 싣지 않아요', session_hook: '사람의 작업 세션에 붙는 훅이라 싣지 않아요. 이 에이전트에게 따로 배정하면 돌아요',
   other_harness: '다른 AI 도구 전용이라 싣지 않아요', empty: '본문이 비어 있어 싣지 않아요', unread_tools: '적어 둔 도구를 읽지 못해 싣지 않아요. 도구 이름만 적으면 실려요',

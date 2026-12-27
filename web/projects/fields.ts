@@ -74,7 +74,7 @@ function pjvEditColumnOptions(field, reload) {
     saveBtn.disabled = true;
     const config = Object.assign({}, field.config, { options });
     try { await api('/api/ui/v6/fields/' + field.id, { method: 'POST', body: JSON.stringify({ config }) }); back.remove(); pjvReloadKeepScroll(reload); /* 옵션 편집 후 스크롤 보존(#459) */ }
-    catch (e) { toast('저장 실패 — ' + e.message, true); saveBtn.disabled = false; }
+    catch (e) { toast('저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
 }
 
@@ -143,7 +143,7 @@ function pjvOpenFieldsPanel(anchor, projectId, reload, listId?) {
       const qs = search.value.trim().toLowerCase();
       const matches = PJV_FIELD_TYPES.filter((f) => !qs || f.label.toLowerCase().includes(qs) || f.desc.toLowerCase().includes(qs) || f.key.includes(qs));
       list.replaceChildren();
-      if (!matches.length) { list.append(el('div', { class: 'pjv-fields-empty', text: '일치하는 형식이 없어요' })); return; }
+      if (!matches.length) { list.append(el('div', { class: 'pjv-fields-empty', text: '일치하는 형식이 없습니다' })); return; }
       list.append(el('div', { class: 'pjv-fields-sec', text: '필드 형식' }));
       for (const f of matches) {
         const row = el('button', { class: 'pjv-field-opt', type: 'button' },
@@ -159,7 +159,7 @@ function pjvOpenFieldsPanel(anchor, projectId, reload, listId?) {
       const qs = search.value.trim().toLowerCase();
       const matches = catalog.filter((c) => !qs || String(c.name).toLowerCase().includes(qs));
       list.replaceChildren();
-      if (!matches.length) { list.append(el('div', { class: 'pjv-fields-empty', text: '다른 프로젝트에 만든 필드가 없어요' })); return; }
+      if (!matches.length) { list.append(el('div', { class: 'pjv-fields-empty', text: '다른 프로젝트에 만든 필드가 없습니다' })); return; }
       for (const c of matches) {
         const meta = PJV_FIELD_BY_KEY[c.field_type];
         const row = el('button', { class: 'pjv-field-opt', type: 'button' },
@@ -216,8 +216,8 @@ function pjvFieldConfigForm(projectId, f, reload, close, back, listId?) {
 }
 
 async function pjvCreateField(projectId, payload, reload, close) {
-  try { await api('/api/ui/v6/projects/' + projectId + '/fields', { method: 'POST', body: JSON.stringify(payload) }); if (close) close(); toast('컬럼을 추가했어요'); pjvReloadKeepScroll(reload); /* 컬럼 추가 후 스크롤 보존(#459) */ }
-  catch (e) { toast('컬럼 추가 실패 — ' + e.message, true); }
+  try { await api('/api/ui/v6/projects/' + projectId + '/fields', { method: 'POST', body: JSON.stringify(payload) }); if (close) close(); toast('컬럼을 추가했습니다'); pjvReloadKeepScroll(reload); /* 컬럼 추가 후 스크롤 보존(#459) */ }
+  catch (e) { toast('컬럼을 추가하지 못했습니다. ' + e.message, true); }
 }
 
 

@@ -119,7 +119,7 @@ async function fillNotifications(zone, projectsP) {
     if (!dueShown.length && !feedItems.length && !revShown) {
       zone.body.replaceChildren(dashEmpty(items.length || due.length || (review && Number(review.total) > 0)
         ? '표시할 알림이 없어요. ⚙에서 유형을 켜 보세요.'
-        : '새 알림이 없어요. 내 프로젝트에 활동·댓글·멘션이 생기면 여기 모여요.'));
+        : '새 알림이 없어요. 내 프로젝트에 활동, 댓글, 멘션이 생기면 여기에 보여요.'));
       return;
     }
     const frag: any[] = [];
@@ -174,7 +174,7 @@ function dashDueRow(p, n) {
 function dashReviewRow(r) {
   const total = Number(r.total) || 0;
   const primary = total;
-  const sub = `신규 ${Number(r.new) || 0} · 수정 ${Number(r.edit) || 0} · 승인해야 검색·주입에 반영돼요`;
+  const sub = `신규 ${Number(r.new) || 0} · 수정 ${Number(r.edit) || 0} · 승인해야 검색과 AI 세션에 반영돼요`;
   return el('a', { class: 'dash-ntf dash-ntf--due', href: '#/knowledge/review' },
     el('span', { class: 'dash-ntf-tile t-amber' }, dashReviewIcon()),
     el('span', { class: 'dash-ntf-main' },
@@ -226,7 +226,7 @@ function eventLabel(f) {
   if (f.field === 'name') return '이름을 바꿨어요';
   if (f.field === 'description') return '내용을 수정했어요';
   if (f.field === 'assignee') return '담당자를 바꿨어요';
-  if (f.to) return `${lbl} 변경 → ${f.to}`;
+  if (f.to) return `${lbl}이(가) ${f.to}(으)로 바뀜`;
   return `${lbl} 변경`;
 }
 // 마감 알림의 라벨. ⚠ 할 일 위젯의 dashDueLabel 과 **문구가 다르다**(여기 '3일 뒤' / 저기 '3일 남음', '내일' 없음) —

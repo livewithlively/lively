@@ -184,7 +184,7 @@ async function PAGE_MAIN() {
       await sleep(30);
       b.remove();
     }
-    R.u6busy = /아직 받는 중/.test(toasts());
+    R.u6busy = /아직 받고 있습니다/.test(toasts());
     await sleep(800);
     R.u6 = zips().slice(z4);
   } catch (e) { R.err = String(e && e.stack || e); }

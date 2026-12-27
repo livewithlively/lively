@@ -6,6 +6,7 @@ import { ICONS } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 // 소유처 직결(#1313 R56) — 배럴 경유였다면 순환 가지가 늘어난다(composer.ts 주석과 같은 이유).
 import { pjvPopover } from '../projects/popover.js';
 import { pjvCheckMini } from '../projects/icons.js';
+import { touchText } from '../lib/touch-only.js';
 
 // ── 태그 색 팔레트(클릭업식) + 태그 편집 아이콘(기어/휴지통/없음/뒤로). ──
 const PJV_TAG_COLORS = ['#8b7fd6', '#6b8fff', '#4aa3e0', '#2bb3a3', '#56b877', '#e0b341', '#e8853a', '#e98aa8', '#d96bb0', '#b07fd6', '#a98e7d', '#cfd6e0', '#98a3b5'];
@@ -46,7 +47,7 @@ function pjvtmTagsField(d, t, refresh) {
   const removeTag = async (tagId) => {
     d.tags = (d.tags || []).filter((x) => x.id !== tagId); render();
     try { await api('/api/ui/v6/tasks/' + t.id + '/tags', { method: 'POST', body: JSON.stringify({ tag_id: tagId, remove: true }) }); }
-    catch (e) { toast('실패 — ' + e.message, true); }
+    catch (e) { toast('태그를 빼지 못했습니다. ' + e.message, true); }
   };
   render();
   return wrap;
@@ -84,12 +85,12 @@ async function pjvtmTagPop(anchor, d, t, renderField) {
     const persistAdd = async (x) => {
       if (!selIds().has(x.id)) { d.tags = [...(d.tags || []), x]; renderField(); renderChips(); renderList(); }
       try { await api('/api/ui/v6/tasks/' + t.id + '/tags', { method: 'POST', body: JSON.stringify({ tag_id: x.id }) }); }
-      catch (e) { toast('실패 — ' + e.message, true); }
+      catch (e) { toast('태그를 붙이지 못했습니다. ' + e.message, true); }
     };
     const persistRemove = async (tagId) => {
       d.tags = (d.tags || []).filter((x) => x.id !== tagId); renderField(); renderChips(); renderList();
       try { await api('/api/ui/v6/tasks/' + t.id + '/tags', { method: 'POST', body: JSON.stringify({ tag_id: tagId, remove: true }) }); }
-      catch (e) { toast('실패 — ' + e.message, true); }
+      catch (e) { toast('태그를 빼지 못했습니다. ' + e.message, true); }
     };
     const renderList = () => {
       const qq = input.value.trim();
@@ -109,7 +110,7 @@ async function pjvtmTagPop(anchor, d, t, renderField) {
         list.append(row);
       }
       // 새 태그 생성은 '모든 태그 관리' 안에서만 — 검색창에선 만들지 않는다(검색·토글 전용).
-      if (!list.children.length) list.append(el('div', { class: 'pjv-menu-empty', text: qq ? '검색 결과가 없습니다 — 새 태그는 아래 ‘모든 태그 관리’에서 만드세요.' : '태그가 없습니다 — ‘모든 태그 관리’에서 만드세요.' }));
+      if (!list.children.length) list.append(el('div', { class: 'pjv-menu-empty', text: qq ? '검색 결과가 없습니다. 새 태그는 아래 ‘모든 태그 관리’에서 만드세요.' : '태그가 없습니다. ‘모든 태그 관리’에서 만드세요.' }));
     };
     input.addEventListener('input', renderList);
     input.addEventListener('keydown', (e) => {
@@ -146,18 +147,18 @@ async function pjvtmTagPop(anchor, d, t, renderField) {
     const applyColor = async (c) => {
       tag.color = c; renderGrid(); syncLocal(); renderField();
       try { await api('/api/ui/v6/tags/' + tag.id, { method: 'POST', body: JSON.stringify({ color: c }) }); }
-      catch (e) { toast('실패 — ' + e.message, true); }
+      catch (e) { toast('태그 색을 바꾸지 못했습니다. ' + e.message, true); }
     };
     const rename = async () => {
       const v = nameIn.value.trim(); if (!v || v === tag.name) return;
       try { const r = await api('/api/ui/v6/tags/' + tag.id, { method: 'POST', body: JSON.stringify({ name: v }) }).then((x) => x.tag); tag.name = r.name; syncLocal(); renderField(); }
-      catch (e) { toast('이름 변경 실패 — ' + e.message, true); nameIn.value = tag.name; }
+      catch (e) { toast('이름을 바꾸지 못했습니다. ' + e.message, true); nameIn.value = tag.name; }
     };
     const del = el('button', { class: 'pjv-tm-tagdelete', type: 'button' }, pjvtmTrashIcon(), el('span', { text: 'Delete' }));
     del.onclick = async () => {
       if (!confirm("'" + tag.name + "' 태그를 삭제할까요?\n모든 태스크에서 제거됩니다.")) return;
       try { await api('/api/ui/v6/tags/' + tag.id + '/delete', { method: 'POST', body: JSON.stringify({}) }); d.tags = (d.tags || []).filter((x) => x.id !== tag.id); await loadAll(); renderField(); goBack(); }
-      catch (e) { toast('삭제 실패 — ' + e.message, true); }
+      catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
     };
     nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rename(); } });
     nameIn.addEventListener('blur', rename);
@@ -176,7 +177,7 @@ async function pjvtmTagPop(anchor, d, t, renderField) {
     back.onclick = () => showList('');
     const list = el('div', { class: 'pjv-tm-tagresults' });
     // 새 태그 생성은 '모든 태그 관리' 안에서만. 정의만 만들고 현재 항목엔 적용하지 않는다(생성 직후 링크 해제).
-    const createIn = el('input', { type: 'text', class: 'pjv-tm-taginput', placeholder: '＋ 새 태그 이름 입력 후 Enter', maxlength: '40' });
+    const createIn = el('input', { type: 'text', class: 'pjv-tm-taginput', enterkeyhint: 'done', placeholder: touchText('＋ 새 태그 이름', '＋ 새 태그 이름을 적고 Enter'), maxlength: '40' });
     const doCreate = async () => {
       const v = createIn.value.trim(); if (!v) return;
       if (all.some((x) => x.name.toLowerCase() === v.toLowerCase())) { toast('이미 있는 태그입니다', true); return; }
@@ -187,7 +188,7 @@ async function pjvtmTagPop(anchor, d, t, renderField) {
         const created = (tags || []).find((x) => x.name.toLowerCase() === v.toLowerCase());
         if (created) await api('/api/ui/v6/tasks/' + t.id + '/tags', { method: 'POST', body: JSON.stringify({ tag_id: created.id, remove: true }) }).catch(() => {});
         await loadAll(); renderField(); showManageAll();
-      } catch (e) { toast('태그 생성 실패 — ' + e.message, true); createIn.disabled = false; }
+      } catch (e) { toast('태그를 만들지 못했습니다. ' + e.message, true); createIn.disabled = false; }
     };
     createIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doCreate(); } });
     pop.replaceChildren(
@@ -196,7 +197,7 @@ async function pjvtmTagPop(anchor, d, t, renderField) {
       el('div', { class: 'pjv-tm-tagpop-head' }, el('span', { text: all.length + '개 · 클릭해 이름·색상·삭제 (모든 태스크 반영)' })),
       list);
     setTimeout(() => createIn.focus(), 0);
-    if (!all.length) { list.append(el('div', { class: 'pjv-menu-empty', text: '아직 태그가 없습니다 — 위 칸에서 만들어보세요.' })); return; }
+    if (!all.length) { list.append(el('div', { class: 'pjv-menu-empty', text: '아직 태그가 없습니다. 위 칸에서 만들어보세요.' })); return; }
     for (const x of all) {
       const row = el('button', { class: 'pjv-tm-tagrow', type: 'button' },
         el('span', { class: 'pjv-tm-tagdot', style: 'background:' + (x.color || PJV_TAG_NONE) }),

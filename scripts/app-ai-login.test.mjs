@@ -188,7 +188,7 @@ await t("F5 넘겨받지 않는 서버 → unsupported", async () => {
 });
 
 await t("F6 ★ 자료 정리용이 저장에서만 실패 → login 은 그대로, done(headless: failed)", async () => {
-  const w = fake({ replies: { headless: { ok: false, reason: "upload", error: "자격을 저장하지 못했어요" } } });
+  const w = fake({ replies: { headless: { ok: false, reason: "upload", error: "자격을 저장하지 못했습니다" } } });
   assert.deepEqual(await w.run(), { state: "done", headless: "failed" });
   assert.deepEqual(purposes(w), ["headless", "login"]);
 });
@@ -700,7 +700,7 @@ if (!chrome) {
       const g = gpt().querySelector(".aiacct-login");
       const tw = g.querySelector(".ob-gs-twice");
       const waitingAt = { coach: coach(), view: view(gpt()), aboveBtn: !!tw && tw.nextElementSibling && tw.nextElementSibling.classList.contains("ob-gs-row"), size: tw ? getComputedStyle(tw).fontSize : null,
-        said: (g.innerText.match(/한 번 더 로그인해 주세요/g) || []).length };
+        said: (g.innerText.match(/다시 로그인해 주세요/g) || []).length };
       window.dispatchEvent(new Event("focus")); await sleep(150);
       const back = lspot();
       document.querySelector(".cnh-hd").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await sleep(60);
@@ -821,7 +821,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.code, null, "코드 칸이 보인다");
     assert.equal(d.toCode, true, "[코드로 로그인] 이 없다");
     //  (#6173) «첫 로그인을 마치면 저희가 한 번 더 띄워 드린다» 가 느껴지게.
-    assert.equal(d.twice && d.twice.text, "로그인은 두 번이에요. 첫 로그인을 마치면 저희가 브라우저에 로그인 창을 한 번 더 띄워 드려요.", `로그인을 두 번 한다는 말이 다르다: ${JSON.stringify(d.twice)}`);
+    assert.equal(d.twice && d.twice.text, "로그인을 두 번 해야 합니다. 첫 로그인을 마치면 브라우저에 로그인 창이 하나 더 열립니다.", `로그인을 두 번 한다는 말이 다르다: ${JSON.stringify(d.twice)}`);
     notRedLine(d.twice, "로그인 두 번 안내(1/2)");
     assert.equal(d.twice.bg, "rgba(0, 0, 0, 0)", `1/2 안내가 상자로 섰다: ${d.twice.bg}`);
     assert.doesNotMatch(d.text, GUILLEMET, `안내에 겹화살괄호: ${d.text}`);
@@ -835,7 +835,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.stage, "ai", "★ 둘째 허용 전에 다음 단계로 넘어갔다");
     assert.equal(d.panel, true);
     //  (#6173) 둘째 탭은 이미 브라우저에 열려 있다 — «거기로 돌아가 한 번 더» · 검은 같은 말은 걷는다(위 검정 · 아래 빨강 두 줄이었다).
-    assert.equal(d.twice && d.twice.text, "브라우저에 로그인 창을 하나 더 열어 두었어요. 브라우저로 돌아가 같은 ChatGPT 계정으로 한 번 더 로그인해 주세요.", `둘째 로그인의 말이 다르다: ${JSON.stringify(d.twice)}`);
+    assert.equal(d.twice && d.twice.text, "브라우저에 로그인 창을 하나 더 열었습니다. 브라우저로 돌아가 같은 ChatGPT 계정으로 다시 로그인해 주세요.", `둘째 로그인의 말이 다르다: ${JSON.stringify(d.twice)}`);
     notRedLine(d.twice, "둘째 로그인(2/2)");
     assert.equal(d.loginWait, null, `둘째 로그인에 검은 기다리는 말이 남았다: ${d.loginWait}`);
     assert.deepEqual(d.steps, ["이 컴퓨터에 설치", "브라우저에서 ChatGPT 로그인 (2/2)", "권한 허용"]);
@@ -869,7 +869,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
   await t("D5 취소 → 칸 유지 · «취소했어요.» 한 줄 · 알림 없음", () => {
     const d = ok("d5");
     assert.equal(d.fail, null, "취소를 오류로 말한다");
-    assert.equal(d.panel, true); assert.equal(d.note, "취소했어요.", `멈춘 칸에 아무 말이 없거나 오류로 말한다: ${d.note}`);
+    assert.equal(d.panel, true); assert.equal(d.note, "취소했습니다.", `멈춘 칸에 아무 말이 없거나 오류로 말한다: ${d.note}`);
     assert.equal(d.wait, null, "멈췄는데 기다리는 글이 남았다"); assert.equal(d.reopen, false);
     assert.equal(d.toast, ""); assert.deepEqual(d.calls, [HL]);
     assert.deepEqual(d.starts, [], "취소했는데 기기 코드 로그인으로 넘어갔다");
@@ -940,7 +940,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
   await t("CL3 ★ [취소] — 서버 로그인 0 · «취소했어요.» · 오류 줄 없음 · [다시 시도] 는 도구를 다시 청한다", () => {
     const d = ok("w3");
     assert.deepEqual(d.cancelled.starts, [], "취소했는데 서버 로그인을 시작했다");
-    assert.equal(d.cancelled.note, "취소했어요.");
+    assert.equal(d.cancelled.note, "취소했습니다.");
     assert.equal(d.cancelled.fail, null, "취소를 오류로 보인다");
     assert.equal(d.cancelled.skip, true, "[설치 없이 로그인] 이 없다(막다른 칸)");
     assert.equal(d.cancelled.retry, true, "끝났는데 [다시 시도] 가 없다");
@@ -968,7 +968,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     const d = ok("w9");
     assert.deepEqual(d.late.toolCalls, [CT, CT, CT], JSON.stringify(d.late.toolCalls));
     assert.deepEqual(d.late.starts, [], `밀린 앞 답이 서버 로그인을 먼저 열었다: ${JSON.stringify(d.late.starts)}`);
-    assert.notEqual(d.late.note, "취소했어요.", "밀린 앞 답의 «취소» 를 지금 칸에 적었다");
+    assert.notEqual(d.late.note, "취소했습니다.", "밀린 앞 답의 «취소» 를 지금 칸에 적었다");
     assert.deepEqual(d.late.steps, ["이 컴퓨터에 설치"], "지금 칸이 아직 도구를 기다리는데 다른 화면으로 바뀌었다");
     assert.deepEqual(d.after.starts, ["claude"]);
   });
@@ -1048,7 +1048,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
   });
   await t("O7 ★ 둘째 로그인(2/2) — 안내 판 하나가 단추 위에 하나만(빨간 띠 아님) · 걸음 제목 크기 · 말풍선은 «돌아가 한 번 더»", () => {
     const d = ok("o5").waitingAt;
-    assert.equal(d.said, 1, `★ «한 번 더 로그인해 주세요» 가 ${d.said}번 보인다(위 검정 · 아래 빨강)`);
+    assert.equal(d.said, 1, `★ «다시 로그인해 주세요» 가 ${d.said}번 보인다(위 검정 · 아래 빨강)`);
     assert.equal(d.view.loginWait, null, `검은 기다리는 말이 남았다: ${d.view.loginWait}`);
     assert.ok(d.view.twice, "둘째 로그인 안내가 없다"); notRedLine(d.view.twice, "둘째 로그인(2/2)");
     assert.notEqual(d.view.twice.bg, "rgba(0, 0, 0, 0)", "둘째 로그인 안내가 판으로 서지 않았다");
@@ -1076,7 +1076,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.deepEqual([d.asked.toolCalls, d.asked.calls, d.asked.starts], [[], [], []], "★ 이 PC 로그인 말고 다른 길(도구 다리 · 올리는 로그인 · 서버 로그인)도 탔다");
     assert.deepEqual(d.asked.steps.slice(0, 1), ["이 컴퓨터에 설치"]);
     assert.equal(d.asked.codeLink, "중앙 컴퓨터에 로그인", "이 PC 로그인 칸의 다른 길이 «코드로 로그인» 이다");
-    assert.equal(d.done.next, "✓ 이 컴퓨터에 로그인했어요라이블리 서버에도 한 번 로그인하면 끝나요. (2/2)", JSON.stringify(d.done));
+    assert.equal(d.done.next, "✓ 이 컴퓨터에 로그인했습니다라이블리 서버에도 한 번 로그인하면 끝납니다. (2/2)", JSON.stringify(d.done));
     assert.deepEqual([d.done.calls, d.done.starts], [[], ["claude"]], "★ 둘째 걸음이 이 PC 로그인을 서버로 올렸거나 서버 로그인을 시작하지 않았다");
     assert.equal(d.after.connected, true, "노드가 알린 뒤에도 줄이 «연결됨» 이 아니다(다시 읽지 않았다)");
   });
@@ -1086,19 +1086,19 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.deepEqual([d.second.calls, d.second.pcCalls], [[HL], [PCX]], "자료 정리용 다음에 이 PC 로그인으로 가지 않았다");
     assert.ok(!d.done.calls.some((c) => c.purpose === "login"), "★ 내 세션용 로그인을 서버로 올렸다");
     assert.deepEqual(d.done.starts, []);
-    assert.equal(d.done.ok, "✓ 이 컴퓨터에 연결됐어요");
+    assert.equal(d.done.ok, "✓ 이 컴퓨터에 연결됐습니다");
     //  (#6324) 이 칸이 자료 정리용을 이미 올렸다 — 서버 판정이 아직 «필요» 여도 같은 승인을 둘째 걸음으로 다시 묻지 않는다.
     assert.equal(d.done.next, null, `★ 방금 올린 자료 정리용을 또 물었다: ${JSON.stringify(d.done)}`);
   });
   await t("PC2F ★ 앱의 자료 정리용 올리기가 실패했다 — 이 PC 로그인 뒤 같은 칸에서 승인(2/2)을 잇는다(올리려 했다는 것만으로 «했다» 고 보지 않는다)", () => {
     const d = ok("pc2f");
-    assert.equal(d.done.next, "✓ 로그인했어요자료 정리용으로 한 번만 더 허용하면 끝나요. (2/2)", JSON.stringify(d.done));
+    assert.equal(d.done.next, "✓ 로그인했습니다자료 정리용으로 한 번만 더 허용하면 끝납니다. (2/2)", JSON.stringify(d.done));
   });
   await t("PC3 ★ 앱(aiPcLogin) · ChatGPT · 이 서버가 넘겨받지 않음 — 올리는 로그인 없이 이 PC 로그인만 · 중앙(코드 로그인)으로 밀려나지 않는다", () => {
     const d = ok("pc3");
     assert.deepEqual([d.asked.calls, d.asked.pcCalls, d.asked.starts], [[], [PCX], []]);
     //  (#6324) 자료 정리용을 앱이 올리지 못하는 서버 — 그 승인은 같은 칸에서 둘째 걸음으로 받는다(처음 설정 끝의 창이 다시 묻지 않게).
-    assert.equal(d.done.next, "✓ 로그인했어요자료 정리용으로 한 번만 더 허용하면 끝나요. (2/2)", JSON.stringify(d.done));
+    assert.equal(d.done.next, "✓ 로그인했습니다자료 정리용으로 한 번만 더 허용하면 끝납니다. (2/2)", JSON.stringify(d.done));
     assert.deepEqual(d.done.starts, [], "중앙 로그인으로 밀려났다");
   });
   await t("PC4 [중앙 컴퓨터에 로그인] — PC 로그인을 멈추고 기기를 중앙으로 바꿔 서버 로그인만 시작한다", () => {

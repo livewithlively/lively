@@ -133,7 +133,7 @@ function sessOpenPrefs(ctx: SessCtx, a) {
   const cbOnline: any = el('input', { type: 'checkbox' }); cbOnline.checked = ctx.onlineOnly;
   cbOnline.onchange = () => setOnlineOnly(cbOnline.checked);
   panel.append(el('label', { class: 'dash-pop-row' }, cbOnline,
-    sessPopTxt('온라인 세션만', '작업 중·확인 필요·대기 중만 표시 — 오프라인·종료됨·복원 가능 숨김')));
+    sessPopTxt('온라인 세션만', '작업 중, 확인 필요, 대기 중만 표시. 오프라인, 종료됨, 복원 가능은 숨김')));
   // #req 카드 정렬 선택.
   panel.append(el('div', { class: 'dash-pop-gh', text: '카드 정렬' }));
   // 이름이 곧 기준이라 설명을 달지 않는다 — 읽으면 아는 항목에 (i) 를 붙이면 팝오버만 시끄러워진다(상민님).
@@ -190,7 +190,7 @@ function openSessRename(s, onChange) {
       await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id), { method: 'POST', body: JSON.stringify({ label: to }) });
       toast('이름을 바꿨어요'); close(); onChange && onChange();
     } catch (e: any) {
-      err.textContent = '이름 변경 실패 — ' + ((e && e.message) || e); err.hidden = false;
+      err.textContent = '이름을 바꾸지 못했어요. ' + ((e && e.message) || e); err.hidden = false;
       save.disabled = false; save.textContent = '저장';
     }
   };
@@ -216,7 +216,7 @@ function openSessMenu(anchor, s, onChange) {
   // #3778 — 어느 쪽도 그 자리에서 영영 지우지 않는다: 이미 꺼진 세션은 휴지통으로(되돌릴 수 있다), 도는 세션은 터미널만 내려
   //  [복원]으로 남는다. 종전엔 둘 다 되살리기 좌표까지 바로 지웠다(휴지통을 안 거쳤다). 좌표(?node=, #2636)는 retireSession 이 싣는다.
   if (s.owned) item(s.restorable ? '휴지통으로' : '종료',
-    s.restorable ? '휴지통에서 되돌릴 수 있어요 — 완전히 지우는 건 거기서만 합니다' : '이 세션을 끝냅니다(목록에 남아 [복원]으로 다시 열 수 있어요)', true, async () => {
+    s.restorable ? '휴지통에서 되돌릴 수 있어요. 완전히 지우는 일은 거기서만 해요' : '이 세션을 끝냅니다(목록에 남아 [복원]으로 다시 열 수 있어요)', true, async () => {
     const nm = s.label || '(이름 없음)';
     const ok = s.restorable
       ? await confirmSessionTrash({ title: '「' + nm + '」' + eulReul(nm) + ' 휴지통으로 보낼까요?' })
@@ -224,9 +224,9 @@ function openSessMenu(anchor, s, onChange) {
     if (!ok) return;
     try {
       const how = await retireSession(s);
-      toast(how === 'trashed' ? '휴지통으로 보냈어요 — 휴지통에서 되돌릴 수 있어요' : await endedToast(1, [s]));
+      toast(how === 'trashed' ? '휴지통으로 보냈어요. 휴지통에서 되돌릴 수 있어요' : await endedToast(1, [s]));
       onChange && onChange();
-    } catch (e: any) { toast((s.restorable ? '휴지통으로 보내기' : '종료') + ' 실패 — ' + (e && e.message || e), true); }
+    } catch (e: any) { toast((s.restorable ? '휴지통으로 보내지 못했어요. ' : '세션을 끝내지 못했어요. ') + (e && e.message || e), true); }
   });
   close = dashPopover(anchor, panel);
 }

@@ -505,7 +505,7 @@ async function PAGE_MAIN() {
     //  K0 연결된 지식이 없으면 안내 — 첫 그림부터(빈 서명이 첫 그림을 막던 옛 결함)
     fresh(); window.__kn = { required: [], produced: [] }; await mount();
     await clk(tabBtn("side", "지식")); await sleep(60);
-    kn.K0 = !!listPart() && !!$(".pn-empty", listPart()) && /연결된 지식이 아직 없어요/.test(listPart().textContent);
+    kn.K0 = !!listPart() && !!$(".pn-empty", listPart()) && /연결된 지식이 아직 없습니다/.test(listPart().textContent);
     fresh();
     const longTail = "가".repeat(6200) + " 끝 문장 표식";
     window.__kn = {
@@ -903,13 +903,13 @@ const s1 = (d.secs || [])[0] || { tiles: [] }, s2 = (d.secs || [])[1] || { tiles
 check(J((d.secs || []).map((x) => x.t)) === J(["사이드바 앱", "이 세션에 붙이기"]) && J(s1.tiles.map((x) => x.n)) === J(WANT) && s1.tiles.every((x) => x.gi && !x.off)
   && s1.tiles.filter((x) => x.plus).map((x) => x.n).join() === "자료" && s1.tiles[0].sel && s1.tiles.filter((x) => x.sel).length === 1 && /^콘솔/.test(d.desc0 || ""),
   "AD2 묶음 둘 — «사이드바 앱» 열(열린 단일 앱도 검색된다 · 독과 같은 타일 · 이미 열린 자료엔 ＋ · 첫 타일이 Enter 의 과녁 · 설명 한 줄)", { secs: d.secs && d.secs.map((x) => [x.t, x.tiles.map((y) => y.n + (y.plus ? "+" : "") + (y.sel ? "*" : "") + (y.off ? "~" : ""))]), desc: d.desc0 });
-check(J(s2.tiles.map((x) => x.n)) === J(["메모", "보고서 점검표"]) && s2.tiles.every((x) => x.off && !x.sel) && s2.note === "세션을 열면 붙일 수 있어요",
+check(J(s2.tiles.map((x) => x.n)) === J(["메모", "보고서 점검표"]) && s2.tiles.every((x) => x.off && !x.sel) && s2.note === "세션을 열면 추가할 수 있습니다",
   "AD2b «이 세션에 붙이기» — 화면 · 데이터가 있는 설치 앱만(시스템 · ai-session · 도구만 · 꺼짐 제외) · 세션이 없으면 흐리고 고를 수 없다", s2);
 check(d.noNewTab === true, "AD3 «새 탭으로 여는 앱» 도, «앱» 칸도 없다 — 여기서 여는 것은 모두 사이드바에 선다");
 check(!!d.typed && J(d.typed.tiles) === J(["타임라인*"]) && /^타임라인/.test(d.typed.desc || "") && !!d.entered && d.entered.closed && d.entered.tabs.includes("타임라인") && d.entered.act === "타임라인",
   "AD4 치면 거르고 Enter 로 연다 — 그 칸에 탭 · 서랍 닫힘", { typed: d.typed, entered: d.entered });
 check(d.imeKept === true, "AD5 한글 조합 중의 Enter 는 열지 않는다(글자 확정)");
-check(!!d.none && d.none.tiles === 0 && d.none.desc === "「zzz」에 맞는 앱이 없어요.", "AD6 없는 이름 — 타일 없이 안내 한 줄", d.none);
+check(!!d.none && d.none.tiles === 0 && d.none.desc === "「zzz」에 맞는 앱이 없습니다.", "AD6 없는 이름 — 타일 없이 안내 한 줄", d.none);
 check(!!d.arrows && d.arrows.first === "콘솔" && d.arrows.now === "자료" && /^자료/.test(d.arrows.desc || "") && d.backToInput === true, "AD7 ↓ 로 타일에 들어가 → 로 옮기면 설명이 따라간다 · 첫 줄에서 ↑ 면 검색칸", { arrows: d.arrows, back: d.backToInput });
 check(/^웹/.test(d.hover || "") && !!d.more && d.more.closed && d.more.tabs.includes("자료 2"), "AD8 올리면 그 앱의 설명 · 이미 열린 자료를 누르면 «자료 2» 가 선다", { hover: d.hover, more: d.more });
 check(R.newTabs?.filesButton && R.newTabs.files, "NT1 자료 줄의 새 탭은 앱 선택 없이 자료 탭 추가", R.newTabs);
@@ -919,7 +919,7 @@ check(R.newTabs?.appButton, "NT4 앱 추가 입구도 별도 유지", R.newTabsE
 check(d.esc === true, "AD9 Esc 로 닫힌다");
 check(R.listBackPresent && R.listBack, "AD11 파일에서 자료 목록으로 돌아갈 때 폴더와 열린 파일을 유지한다", {present:R.listBackPresent,back:R.listBack,error:R.listBackError});
 check(d.existingFound && d.existingOpened, "AD10 열린 단일 앱을 검색해 누르면 중복 생성 없이 그 앱으로 이동한다", {found:d.existingFound,opened:d.existingOpened});
-check(t.enabled === true && t.note === "AI 도 같이 써요 · 누르면 사이드바에 붙어요" && /^메모/.test(t.desc || "") && t.closed === true && J(t.calls) === J([{ sid: "s1", body: { app_id: "memo" } }]),
+check(t.enabled === true && t.note === "AI도 함께 씁니다. 누르면 사이드바에 추가됩니다" && /^메모/.test(t.desc || "") && t.closed === true && J(t.calls) === J([{ sid: "s1", body: { app_id: "memo" } }]),
   "T1 세션이 있으면 «이 세션에 붙이기» 를 고른다 — 누르면 그 세션에 붙이기 요청이 나가고 서랍이 닫힌다", t);
 check(kn.K0 === true, "K0 연결된 지식이 없으면 첫 그림부터 안내가 선다", kn.K0);
 check(!!kn.K1 && kn.K1.act === "문서 A" && kn.K1.doc && kn.K1.title === "문서 A" && kn.K1.kdocs.length === 1 && kn.K1.tabs.includes("지식") && kn.K1.listStill && !kn.K1.modal && kn.K1.dock === "knowledge",
@@ -938,7 +938,7 @@ check(!!kn.K7 && kn.K7.act === "지식" && kn.listTop0 > 0 && kn.K7.top === kn.l
 check(kn.K8list === 0 && kn.K8doc === 0, "K8 켜진 탭 다시 누르기 — [지식] 은 목록 맨 위로 · 문서 탭은 문서 처음으로", { list: kn.K8list, doc: kn.K8doc });
 check(!!kn.E11 && kn.E11.kdocs === 1 && kn.E11.act === "문서 A", "E11 이미 탭으로 연 문서를 또 누르면 그 탭이 켜진다 — 새 탭 없음", kn.E11);
 check(kn.K9pre === "뒤로" && !!kn.K9 && kn.K9.title === "문서 A", "K9 마우스 뒤로 단추 — 따라온 문서에서 한 칸 뒤로", { pre: kn.K9pre, k9: kn.K9 });
-check(!!kn.K10 && /불러오지 못했어요/.test(kn.K10.err || "") && kn.K10.href === "#/k/kn-err" && kn.K10.kdocs === 2, "K10 불러오기 실패 — 그 문서의 탭에 안내와 위키에서 열기", kn.K10);
+check(!!kn.K10 && /불러오지 못했습니다/.test(kn.K10.err || "") && kn.K10.href === "#/k/kn-err" && kn.K10.kdocs === 2, "K10 불러오기 실패 — 그 문서의 탭에 안내와 위키에서 열기", kn.K10);
 check(!!kn.E5a && kn.E5a.act === "문서 A" && kn.E5a.kdocs === 1, "E5a 문서 탭을 닫으면 남은 다른 문서 탭으로(이웃 앱이 아니라)", kn.E5a);
 check(kn.K11open === "느린 문서" && !!kn.K11 && kn.K11.coll === 0 && kn.K11.tabs === false && kn.K11.kdocs === 1,
   "K11 느린 문서 탭을 열자마자 닫으면 — 늦게 온 응답은 아무것도 그리지 않는다(본문의 모음 조회 0건) · 탭이 되살아나지 않는다", { open: kn.K11open, k11: kn.K11 });
@@ -959,7 +959,7 @@ check(!!kn.E5last && kn.E5last.left === 0 && kn.E5last.act === "지식" && kn.E5
 const w = R.w || {};
 check(Array.isArray(w.E6x) && w.E6x.length === 4 && w.E6x.every(([, has, x]) => has && !x), "E6 기본 탭 넷(콘솔 · 프로젝트 · 자료 · 지식)엔 × 가 없다", w.E6x);
 check(!!w.start && w.start.act === "web#2" && !!w.E2 && w.E2.act === "web" && w.E2.blank === null && w.E2.dock === "web", "E2 웹 탭이 둘이면 켜진 것을 닫을 때 다른 웹 탭으로(바로 옆의 뷰어가 아니라)", { start: w.start, E2: w.E2 });
-check(!!w.E1 && w.E1.act === null && w.E1.blank === "web" && w.E1.dock === "web" && !w.E1.keys.some((k) => /^web/.test(k)) && w.E1.newBtn && w.E1.input && w.E1.title === "열린 웹 탭이 없어요",
+check(!!w.E1 && w.E1.act === null && w.E1.blank === "web" && w.E1.dock === "web" && !w.E1.keys.some((k) => /^web/.test(k)) && w.E1.newBtn && w.E1.input && w.E1.title === "열린 웹 탭이 없습니다",
   "E1 마지막 웹 탭을 닫으면 웹의 빈 화면 — 다른 앱(프로젝트)으로 안 넘어간다 · 독은 [웹] 그대로 · 주소칸 · 아래 줄 [＋ 새 탭]", w.E1);
 check(!!w.E1keep && w.E1keep.blank === "web" && w.E1keep.act === null && w.E1keep.typed === "http://127.0.0.1:9/x", "E1b 곁칸을 접었다 펴도 빈 화면 그대로 · 치던 주소도 남는다", w.E1keep);
 check(!!w.E8ime && w.E8ime.blank === "web" && w.E8ime.act === null, "E8b 한글 조합 중의 Enter 는 열지 않는다", w.E8ime);

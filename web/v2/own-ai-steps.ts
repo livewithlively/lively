@@ -3,6 +3,7 @@
 import { toast } from '../core.js';
 import { desktopDownloader, desktopOs } from './desktop-download.js';
 import { managedWorkspaces } from './switcher.js';   // 매니지드면 데스크톱 앱의 로그인 문이 다르다(클라우드 로그인 vs 주소 입력)
+import { touchText } from '../lib/touch-only.js';
 
 /** 쓰는 AI 에 그대로 말할 한 마디 — 스킬 이름을 넣어 자동 호출이 빗나가도 사람과 AI 가 알아본다. */
 export const SAY_IN_AI = '라이블리 liv-connect 스킬로 외부 앱 연결 도와줘';
@@ -66,7 +67,7 @@ export function wireOwnAiSteps(root: ParentNode): void {
       //  클립보드가 막힌 자리(비 HTTPS·권한 거부) — 글자를 선택해 준다(조용히 실패하지 않는다).
       const code = b.parentElement && b.parentElement.querySelector('code');
       if (code) { const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); if (sel) { sel.removeAllRanges(); sel.addRange(r); } }
-      toast('복사가 막혀 있어요. 파랗게 선택해 뒀으니 ⌘/Ctrl + C 로 복사해 주세요.');
+      toast(touchText('복사하지 못했어요. 선택된 글을 길게 눌러 복사해 주세요.', '복사하지 못했어요. 선택된 글을 ⌘C(윈도우는 Ctrl+C)로 복사해 주세요.'));
     }
   });
   const doGet = desktopDownloader();

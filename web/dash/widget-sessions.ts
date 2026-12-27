@@ -110,7 +110,7 @@ async function sessKillSelected(ctx: SessCtx) {
   const items = ids.map((id) => ctx.sessions.find((s) => s.id === id)).filter(Boolean) as any[];
   // 이미 꺼진(restorable) 세션은 끊을 작업이 없다 — 섞여 있으면 '종료'라는 말이 그 카드엔 안 맞으므로 알려준다.
   const dead = items.filter((s) => s.restorable).length;
-  const lines = dead ? [dead + '개는 이미 꺼진 세션이라 휴지통으로 갑니다 — 휴지통에서 되돌릴 수 있어요.'] : [];
+  const lines = dead ? [dead + '개는 이미 꺼진 세션이라 휴지통으로 갑니다. 휴지통에서 되돌릴 수 있어요.'] : [];
   if (!await confirmSessionEnd({ title: ids.length + '개 세션을 종료할까요?', lines, sessions: items })) return;
   // #2636 — **노드 세션은 좌표(?node=)를 실어 보낸다.** 이 목록엔 노드 세션이 병합돼 오는데(터미널 세션 API),
   //  종전엔 id 만 보내 게이트웨이가 자기 tmux 로 생사를 판정했다 — 그 세션을 본 적 없는 tmux 라 언제나 「없다」가
@@ -130,7 +130,7 @@ async function sessRestoreSelected(ctx: SessCtx) {
   const items = sessRestorableSelected(ctx); if (!items.length) return;
   if (!await confirmDialog({
     title: items.length + '개 세션을 이어서 열까요?', confirmText: '복원', cancelText: '취소',
-    message: '저장된 폴더·설정 그대로 다시 열리고, 대화도 이어받습니다.',
+    message: '저장된 폴더와 설정으로 다시 열고, 대화도 이어서 합니다.',
   })) return;
   let ok = 0, failed = 0, unknown = 0;
   for (const s of items) { // 순차 — 세션 생성은 tmux 를 띄우는 일이라 한꺼번에 몰지 않는다.
@@ -140,8 +140,8 @@ async function sessRestoreSelected(ctx: SessCtx) {
   }
   toast(failed || unknown
     ? [ok + '개 복원', unknown ? unknown + '개 상태 확인 못함' : '', failed ? failed + '건 실패' : ''].filter(Boolean).join(' · ')
-      + (unknown ? ' — 확인 못한 건 그 카드의 [복원]을 다시 눌러 주세요' : '')
-    : (ok + '개 세션을 복원했어요 — 대화를 이어받았습니다'), !!(failed || unknown));
+      + (unknown ? '. 확인하지 못한 세션은 그 카드의 [복원]을 다시 눌러 주세요' : '')
+    : (ok + '개 세션을 복원했어요. 대화를 계속할 수 있어요'), !!(failed || unknown));
   ctx.selected.clear(); await ctx.reloadSessions();
 }
 // #870/#1146 열기 — 1개면 단독 탭, 여러 개면 방식 선택 팝업(각각 새 탭 / 한 탭 그리드. 터미널 탭과 동일 openGridPicker 재사용 — 두 벌 만들지 않는다).
@@ -170,13 +170,13 @@ function sessRenderBar(ctx: SessCtx) {
   gridBtn.disabled = n === 0;
   // #1582 '삭제' → '종료' — AI 세션 탭과 같은 이름. 세션은 지워 없애는 게 아니라 끝내는 것이고, 대화록·파일은 남는다.
   const delBtn: any = el('button', { class: 'dash-bulkbar-btn danger', type: 'button',
-    title: '고른 세션을 끝냅니다 — 작업 폴더·파일은 그대로, 대화록은 세션 기록에 남습니다',
+    title: '고른 세션을 끝냅니다. 작업 폴더와 파일은 그대로 두고, 대화는 세션 기록에 남습니다',
     text: '종료' + (n ? ' (' + n + ')' : ''), onclick: () => sessKillSelected(ctx) });
   delBtn.disabled = n === 0;
   // #1141 복원 — 고른 것 중 '복원 가능'한 세션 수만 센다(라이브 세션은 복원 대상이 아니다). 0개면 비활성.
   const nr = sessRestorableSelected(ctx).length;
   const restoreBtn: any = el('button', { class: 'dash-bulkbar-btn', type: 'button',
-    title: nr ? '고른 세션 중 복원 가능한 ' + nr + '개를 저장된 폴더·설정으로 다시 열고 대화를 이어받습니다' : '복원 가능(종료됨·중단됨) 세션을 골라야 복원할 수 있어요',
+    title: nr ? '고른 세션 중 복원 가능한 ' + nr + '개를 저장된 폴더와 설정으로 다시 열고 대화를 이어서 합니다' : '복원 가능(종료됨·중단됨) 세션을 골라야 복원할 수 있어요',
     text: '복원' + (nr ? ' (' + nr + ')' : ''), onclick: () => sessRestoreSelected(ctx) });
   restoreBtn.disabled = nr === 0;
   // #1150 조건으로 선택 — AI 세션 탭과 같은 팝오버(상태·시간·범위).
@@ -224,9 +224,9 @@ function sessDraw(ctx: SessCtx) {
   sessPaintFilterChip(ctx);
   if (!shown.length) {
     zone.body.replaceChildren(
-      (ctx.fSrc.size || ctx.fState.size) ? dashEmpty('고른 조건에 맞는 세션이 없어요 — 필터에서 ‘초기화’를 눌러 보세요.')
-      : ctx.onlineOnly ? dashEmpty('지금 도는 세션이 없어요 — ⚙ 설정에서 ‘온라인 세션만’을 끄면 오프라인 세션도 보여요.')
-      : (!ctx.showClosed && hiddenClosed > 0) ? dashEmpty('완료·보관 프로젝트의 종료된 세션 ' + hiddenClosed + '개만 있어요 — ⚙ 설정에서 ‘완료·보관 프로젝트 세션 표시’를 켜면 보여요.')
+      (ctx.fSrc.size || ctx.fState.size) ? dashEmpty('고른 조건에 맞는 세션이 없어요. 필터에서 [초기화]를 눌러 보세요.')
+      : ctx.onlineOnly ? dashEmpty('지금 실행 중인 세션이 없어요. ⚙ 설정에서 [온라인 세션만]을 끄면 오프라인 세션도 보여요.')
+      : (!ctx.showClosed && hiddenClosed > 0) ? dashEmpty('완료·보관 프로젝트의 종료된 세션 ' + hiddenClosed + '개만 있어요. ⚙ 설정에서 [완료·보관 프로젝트 세션 표시]를 켜면 보여요.')
       : dashSessionEmpty(ctx.cfg, ctx.reloadSessions)); // #req 세션 0개 첫 사용자 — 설명 + 따라하기/새 세션(대시보드서 바로)
     return;
   }
@@ -254,7 +254,7 @@ function sessDraw(ctx: SessCtx) {
     else if ((s.invites || []).length) chips.append(el('span', { class: 'dash-scard-tag', text: '초대 ' + s.invites.length }));
     // 우측 고정 시각열 — '마지막 작업'(클로드가 마지막으로 턴을 돌린/끝낸 때). 내가 열어본 시각과 무관(#853).
     const worked = Number(s.lastActive) || 0;
-    const when = el('div', { class: 'dash-scard-when' + (worked ? '' : ' none'), title: worked ? '마지막 작업 — 클로드가 마지막으로 작업한 시각' : '아직 작업 기록이 없어요 (만든 시각)' },
+    const when = el('div', { class: 'dash-scard-when' + (worked ? '' : ' none'), title: worked ? '마지막 작업. AI가 마지막으로 작업한 시각' : '아직 작업 기록이 없어요 (만든 시각)' },
       ctx.density === 'compact' ? null : el('span', { class: 'dash-scard-when-lbl', text: worked ? '마지막 작업' : '만든 시각' }),
       el('span', { class: 'dash-scard-when-t', text: sessTime(worked || s.created) }));
     // #1059 — 사용자 정상 종료(/exit)로 생긴 복원카드는 '이어보기'로 구분(재부팅·회수 중단은 '복원').
@@ -264,7 +264,7 @@ function sessDraw(ctx: SessCtx) {
     const openBtn = el('button', { class: 'dash-scard-open', type: 'button', text: s.restorable ? dRestoreVerb : '열기' }) as HTMLButtonElement;
     if (s.restorable) {
       // #1059 E — 복원: 재부팅·회수로 꺼진 세션을 저장된 desired-state 로 재생성(claude 는 대화 이어받기). 새 세션이 뜨면 그걸 연다.
-      openBtn.title = dExitedByUser ? '내가 종료한 세션 — 저장된 대화를 이어서 엽니다 (같은 폴더·설정)' : '재부팅·자동회수로 중단된 세션을 다시 엽니다 (같은 폴더·설정 + 대화 이어받기)';
+      openBtn.title = dExitedByUser ? '내가 종료한 세션 — 저장된 대화를 이어서 엽니다 (같은 폴더·설정)' : '컴퓨터가 다시 시작되거나 자동으로 꺼져 중단된 세션을 다시 엽니다(같은 폴더와 설정, 대화도 이어서)';
       const doRestore = async (force?: boolean) => {
         openBtn.disabled = true; openBtn.textContent = '여는 중…';
         try {
@@ -274,7 +274,7 @@ function sessDraw(ctx: SessCtx) {
           const ns = r && r.session;
           // #1791 — 노드에서 복원된 세션은 그 노드로 붙는다(서버가 session.node 를 준다).
           if (ns && ns.id) dashOpenSessionTab(ns.id, ns.label || s.label || '', ns.node && ns.node.id);
-          toast('열었어요 — 새 터미널에서 대화를 이어받아요(정확한 대화를 못 찾으면 목록에서 고르세요).'); ctx.reloadSessions && ctx.reloadSessions();
+          toast('열었어요. 새 터미널에서 대화를 이어받아요(정확한 대화를 못 찾으면 목록에서 고르세요).'); ctx.reloadSessions && ctx.reloadSessions();
         } catch (e: any) {
           openBtn.disabled = false; openBtn.textContent = dRestoreVerb;
           //  #3870 — 서버가 «모름이라 멈췄다(force 로 풀린다)» 고 하면 그 선택지를 여기서 준다(종전엔 «화면의
@@ -283,7 +283,7 @@ function sessDraw(ctx: SessCtx) {
             if (await confirmForceRestore({ name: s.label })) await doRestore(true);
             return;
           }
-          toast(dRestoreVerb + ' 실패 — ' + (e && e.message || e), true);
+          toast('세션을 열지 못했어요. ' + (e && e.message || e), true);
         }
       };
       openBtn.onclick = () => { void doRestore(); };
@@ -459,7 +459,7 @@ function dashTourStep1() {
   return {
     target: '[data-tour="new-session"]',
     title: '① 새 세션 만들기',
-    body: [el('p', { class: 'tour-p' }, '바로 옆 ', el('b', { text: '[+ 새 세션]' }), ' 을 눌러 주세요 — 세션 만들기 창이 이 대시보드 위에 바로 열려요.')],
+    body: [el('p', { class: 'tour-p' }, '바로 옆 ', el('b', { text: '[+ 새 세션]' }), ' 을 눌러 주세요. 세션 만들기 창이 바로 열려요.')],
     // scrollIntoView: 세션이 여러 개면 [+ 새 세션]이 목록 아래(뷰포트 밖)로 밀린다 — 그럼 스포트라이트 구멍이
     //  화면 밖이 돼(hole 높이 0) 딤이 통째로 덮고 버튼 클릭이 막힌다(#1000 버그). 진입 시 버튼을 화면 안으로 스크롤.
     placement: 'bottom', advanceOn: 'click', scrollIntoView: true,

@@ -17,6 +17,7 @@ const STUBS = {
     personDisplayName=()=>'검토자', personFace=()=>document.createElement('span'), state={me:{userId:'reviewer'}}, featureOn=()=>true,
     spawnSession=async()=>null, pickRunNode=async()=>null, runPrefs=()=>({}), runAi=()=>null, deviceStore=(b)=>b;`,
   '@lively/ui': () => `export const toast=(m)=>{(window.toasts||(window.toasts=[])).push(String(m))}, icon=()=>document.createElement('i');
+    export { touchOnly, touchText } from './lib/touch-only.js';
     export { el, replaceKids } from './lib/dom.js';`,
 };
 async function bundle(apiName, globalName) {

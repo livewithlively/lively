@@ -61,5 +61,5 @@ test("★★ 화면 — 킥오프 세션의 첫 지시(서버가 넣은 것)는 
   assert.match(CHAT, /if \(livKickoff\(\) && !kickoffOpened\) \{/, "★ 킥오프 첫 지시를 숨기는 가드가 없다(지시문이 사람 말풍선으로 뜬다)");
   assert.match(CHAT, /cur\.t\.work\.append\(el\('div', \{ class: 'sc-liv-boot'/, "«맞추는 중» 로딩을 안 그린다");
   assert.match(CHAT, /cur\.t\.work\.querySelector\('\.sc-liv-boot'\)\?\.remove\(\);/, "첫 답이 와도 로딩을 안 걷는다");
-  assert.match(CHAT, /livKickoff\(\) && notYet \? \(canType\(\) \? '리브가 워크스페이스를 맞추고 있어요/, "빈 트랜스크립트일 때 킥오프 로딩 문구가 없다(죽은 세션은 «멈췄어요»로 가른다)");
+  assert.match(CHAT, /livKickoff\(\) && notYet \? \(canType\(\) \? '리브가 워크스페이스를 맞추고 있습니다/, "빈 트랜스크립트일 때 킥오프 로딩 문구가 없다(죽은 세션은 «멈췄어요»로 가른다)");
 });

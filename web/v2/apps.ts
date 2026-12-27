@@ -82,7 +82,7 @@ export const APPS: AppDef[] = [
   //   함께 붙는 축이라, 위키 · 프로젝트 · 맥락 관리 어느 한 화면 안에 두지 않는다. 자료처럼 셸이 직접 그리는 native 앱이다.
   //  에이전트(#5827). 사업 목표를 맡은 에이전트의 목적 · 결정 · 성장을 보고 판정하는 자리. 셸 안에 바로 그리는 기본 앱(apps/builtin/agent-record/ui).
   //   에이전트 기록이 켜진 워크스페이스에서만 선다(needs — 기본 꺼짐). 빌트인 패키지의 id 는 agent-record 다(같은 id 의 워크스페이스 앱과 겹치지 않게 — 앱 찾기는 정본 주소로 같은 문임을 안다).
-  { key: 'agents', title: '에이전트', desc: '목표를 맡은 에이전트 · 무엇을 정했고 무엇이 나왔나 · 판정함', route: 'agents', tab: null, icon: 'agent', kind: 'native', needs: 'agent_record', aka: ['에이전트 기록', '판정함', '목표', 'KPI'] },
+  { key: 'agents', title: '에이전트', desc: '목표를 맡은 에이전트, 정한 것과 결과, 승인 요청', route: 'agents', tab: null, icon: 'agent', kind: 'native', needs: 'agent_record', aka: ['에이전트 기록', '승인 요청', '목표', 'KPI'] },
   //  애자일(#5975, 상민 2026-12-07 «목표와 계획은 코어에, 실행은 프로젝트 · 태스크에»). 주기의 계획 항목 · 스크럼 · 회고. 화면은 apps/builtin/agile/ui.
   //   제 스위치가 따로 있다(needs — 기본 켜짐). 목표가 에이전트 기록에 있어 에이전트를 끈 워크스페이스에서는 함께 꺼진다.
   { key: 'agile', title: '애자일', desc: '이번 주기에 끝내기로 한 일 · 날마다의 스크럼 · 주기 끝의 회고', route: 'agile', tab: null, icon: 'agile', kind: 'native', needs: 'agile', aka: ['스크럼', '회고', '스프린트', '계획', 'OKR', '주간 계획'] },
@@ -90,7 +90,7 @@ export const APPS: AppDef[] = [
   //   위키 사이드바의 [편집] 이 이미 이리로 온다. 이제 위키의 한 화면이고(레일은 위키가 켜진다 — lib/side-owner DOOR), 프로젝트 쪽 문은
   //   리스트 설정의 「분류 고치기」 다(projects/list-forms). 코드는 앱 폴더(apps/builtin/taxonomy)에, 주소는 #/taxonomy 에 그대로 있다.
   //   ⚠ 줄을 지우지 않는다 — 지우면 같은 문의 빌트인 패키지가 가려지지 않아(shadowedByNative) 앱 찾기에 도로 선다.
-  { key: 'taxonomy', title: '분류 편집', desc: '분류와 묶음 · 분류마다 붙은 지식과 프로젝트 · 정의 고치기', route: 'taxonomy', tab: null, icon: 'tags', kind: 'native', hidden: true },
+  { key: 'taxonomy', title: '분류 편집', desc: '분류와 묶음, 분류별 지식과 프로젝트, 정의 고치기', route: 'taxonomy', tab: null, icon: 'tags', kind: 'native', hidden: true },
   //  #4233(원준 2026-09-27). 이름을 「맥락 관리」에서 바꿨다. 옛 이름은 검색어(aka)로만 남아 앱 찾기 · 통합검색이 옛 이름으로도 찾는다.
   { key: 'context', title: CTX_APP_NAME, desc: '여러 원천에서 맥락이 수집되고 증류되는 것을 실시간으로 보고 설정해요', route: 'context', tab: 'context', icon: 'ctx', aka: CTX_OLD_NAMES },
   //  세션 이력(#4553, 원준 2026-10-04). 한 장짜리 목록이던 것을 가로탭 셋으로 갈랐다(web/sessions-app.ts).
@@ -112,9 +112,9 @@ export const APPS: AppDef[] = [
   { key: 'trash', title: '휴지통', desc: '버린 세션 · 프로젝트 · 자료 · 지식을 되돌리거나 완전히 지우기', route: 'trash', tab: null, icon: 'trash', kind: 'native', aka: ['삭제한 것', '지운 것'] },
   //  암호 관리(#5918, 원준 2026-12-04 «만들어 앱 이름은 암호 관리») — Aside Vault 처럼 AI 가 이름으로만 로그인 값을 넣게. 화면은 앱 폴더에 있다(apps/builtin/passwords/ui).
   //   기본 앱으로 표시한다. 관리자가 스위치를 끈 워크스페이스에서는 숨긴다(needs · vault/enabled.ts).
-  { key: 'passwords', title: '암호 관리', desc: '사이트 로그인(아이디 · 비밀번호 · 2단계 인증)을 저장해 두고 AI 가 값을 보지 않고 넣게', route: 'passwords', tab: null, icon: 'lock', kind: 'native', needs: 'vault', aka: ['비밀번호', '패스워드', '금고', '로그인 정보', 'vault'] },
+  { key: 'passwords', title: '암호 관리', desc: '사이트 로그인(아이디, 비밀번호, 2단계 인증)을 저장해 두면 AI가 값을 보지 않고 입력', route: 'passwords', tab: null, icon: 'lock', kind: 'native', needs: 'vault', aka: ['비밀번호', '패스워드', '금고', '로그인 정보', 'vault'] },
   //  자동화 · 미리보기(#6702, 원준 2026-12-23) — [고급 설정] 안에 있던 두 화면. 한 번 정해 두는 값이 아니라 만들고 돌리고 결과를 보는 자리라 앱으로 꺼냈다.
-  { key: 'automation', title: '자동화', desc: '정해진 시각이나 간격에 맞춰 저절로 실행되는 작업', route: 'automation', tab: null, icon: 'clock', kind: 'native', aka: ['예약', '스케줄', '예약 실행', '크론', '항상 켜 두는 AI', '상시 에이전트', '상시 세션'] },
+  { key: 'automation', title: '자동화', desc: '정해진 시각이나 간격에 맞춰 자동으로 실행되는 작업', route: 'automation', tab: null, icon: 'clock', kind: 'native', aka: ['예약', '스케줄', '예약 실행', '크론', '항상 켜 두는 AI', '상시 에이전트', '상시 세션'] },
   { key: 'previews', title: '미리보기', desc: '아직 반영하지 않은 화면을 시험용으로 띄워 보기', route: 'previews', tab: null, icon: 'preview', kind: 'native', aka: ['미리보기 환경', '프리뷰', '스테이지'], allow: () => (hasScope('code') || hasScope('admin')) && (state.me as { ui_profile?: string } | null)?.ui_profile !== 'personal' },
   //  대시보드(#4554, 원준 2026-10-04). 이름을 「홈(클래식)」에서 바꿨다. 그때 「워크스페이스 앱」 묶음에 두었다가 기본 앱으로 되돌렸다(#6805, 상민 2026-12-24) —
   //   모든 워크스페이스에 처음부터 있는 제품의 화면이라, 묶음이 출처와 어긋나 있었다.
@@ -471,7 +471,7 @@ export function openLaunchpad(): void {
       //   배지가 거짓말을 한다(그 앱을 열어도 AI 세션은 안 뜬다). 셋을 가르는 축은 pages 가 아니라 '무엇으로 뜨나'다.
       const isScreen = !!a.system?.route || hasUi;
       const node = el('button', { class: 'v2-pad-item v2-pad-item--app', role: 'listitem', type: 'button',
-        title: isScreen ? '앱이에요. 열면 이 앱의 화면이 창으로 떠요.' : '세션 앱이에요. 열면 이 앱 전용 AI 세션이 떠요.',
+        title: isScreen ? '앱이에요. 열면 이 앱의 화면이 창으로 열려요.' : '세션 앱이에요. 열면 이 앱 전용 AI 세션이 열려요.',
         onclick: () => { closeLaunchpad(); void openAppEntry(a); } },
         el('span', { class: 'v2-pad-ico' }, (() => { const own = registerAppIcon(a.id, a.icon); return own ? appGlassIcon(own) : appGlassIcon(builtinAppIcon(a.id, hasUi)); })()),   // #4769 선언한 그림이 있으면 그것
         el('b', { text: a.title }),

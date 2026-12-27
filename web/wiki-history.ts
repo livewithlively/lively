@@ -108,7 +108,7 @@ function diffViewMd(before: string, after: string): HTMLElement {
       const tail = idx === runs.length - 1 ? [] : r.lines.slice(-CTX);
       const mid = r.lines.slice(head.length, r.lines.length - tail.length);
       if (head.length) box.append(mdChunk(' ', head.join('\n')));
-      const bar = el('button', { class: 'kh-mdskip', type: 'button', text: `⋯ 변화 없는 ${mid.length}줄 — 펼치기` });
+      const bar = el('button', { class: 'kh-mdskip', type: 'button', text: `바뀌지 않은 ${mid.length}줄 펼치기` });
       bar.onclick = () => bar.replaceWith(mdChunk(' ', mid.join('\n')));
       box.append(bar);
       if (tail.length) box.append(mdChunk(' ', tail.join('\n')));
@@ -248,7 +248,7 @@ export function openKnHistory(
   function expandedView(r: HistoryRow, d: any, exp: HTMLElement): any[] {
     const out: any[] = [];
     if (r.title_changed) {
-      out.push(el('p', { class: 'kh-exp-note', text: `제목: ${r.title_before || '(없음)'} → ${r.title_after || '(없음)'}` }));
+      out.push(el('p', { class: 'kh-exp-note', text: `제목: ${r.title_before || '(없음)'}에서 ${r.title_after || '(없음)'}(으)로 바뀜` }));
     }
     // ── 경계 판정은 **본문 스냅샷의 유무**로 한다(스냅샷 객체의 유무가 아니라). ──
     //  link_category 같은 메타 op 은 after 가 `{category_id, state}` 라 객체는 있는데 body_md 가 없다.
@@ -260,7 +260,7 @@ export function openKnHistory(
       // 분류 변경이면 목록 칩과 같은 정보를 문장으로 한 번 더 — 펼친 사람이 여기서 답을 얻게.
       if (r.category_before || r.category_after) {
         out.push(el('p', { class: 'kh-exp-note',
-          text: `분류: ${r.category_before || '(없음)'} → ${r.category_after || '(해제)'}` }));
+          text: `분류: ${r.category_before || '(없음)'}에서 ${r.category_after || '(해제)'}(으)로 바뀜` }));
       }
       out.push(el('p', { class: 'kh-exp-note', text: '이 변경에는 본문 스냅샷이 없습니다(분류·표시 설정 등).' }));
       return out;
@@ -293,7 +293,7 @@ export function openKnHistory(
           const ok = await confirmDialog({
             title: '이 버전으로 되돌릴까요?',
             message: `${relTime(r.at)}의 내용(${r.version_after != null ? 'v' + r.version_after : '해당 시점'})을 현재 문서에 다시 적용합니다.`,
-            lines: ['지금 본문은 사라지지 않습니다 — 되돌린 결과가 새 버전으로 쌓이고, 이력은 그대로 남습니다.'],
+            lines: ['지금 본문은 사라지지 않습니다. 되돌린 결과가 새 버전으로 저장되고, 이력은 그대로 남습니다.'],
             confirmText: '되돌리기',
           });
           if (!ok) return;
@@ -301,7 +301,7 @@ export function openKnHistory(
           try {
             await api('/api/ui/knowledge/' + encodeURIComponent(name) + '/revert',
               { method: 'POST', body: JSON.stringify({ audit_id: r.audit_id, to: 'after' }) });
-            toast('되돌렸습니다 — 새 버전으로 저장됐습니다');
+            toast('되돌렸습니다. 새 버전으로 저장했습니다');
             back.remove();
             if (opts.onReverted) opts.onReverted();
           } catch (e: any) {

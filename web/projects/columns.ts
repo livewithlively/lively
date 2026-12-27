@@ -279,7 +279,7 @@ function pjvPersistListColSet(list, key, arr) {
   list.settings = list.settings || {};
   list.settings[key] = arr;
   api('/api/ui/v6/project-lists/' + list.id + '/settings', { method: 'POST', body: JSON.stringify({ settings: { [key]: arr } }) })
-    .catch((e) => toast('컬럼 표시 설정 저장 실패 — ' + (e && e.message || e), true));
+    .catch((e) => toast('표시할 열을 저장하지 못했습니다. ' + (e && e.message || e), true));
 }
 function pjvGetHiddenCols(surface, listId?) {
   const l = pjvListOf(listId);
@@ -446,7 +446,7 @@ function pjvHeadSortable(labelEl, colKey) {
   const cur = ctx.colSort;
   if (cur && cur.key === colKey) labelEl.append(el('span', { class: 'pjv-sort-ind', text: cur.dir === -1 ? '↓' : '↑', 'aria-hidden': 'true' }));
   labelEl.classList.add('pjv-sortable'); // 커서/호버 어포던스는 실제 리스너가 붙은 헤더만(#541 리뷰 — 거짓 어포던스 방지)
-  labelEl.title = '클릭해서 정렬 (오름 → 내림 → 해제)';
+  labelEl.title = '클릭해서 정렬 (오름차순, 내림차순, 해제 순서)';
   labelEl.addEventListener('click', (e) => {
     e.stopPropagation();
     const now = ctx.colSort;

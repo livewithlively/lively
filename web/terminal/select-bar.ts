@@ -43,7 +43,7 @@ export function openSessionSelectPicker(anchor, opts) {
     { title: null, items: [{ label: '보이는 것 전부', hint: '지금 화면(필터 결과)에 있는 내 세션 전부', match: (s) => shownIds.has(s.id) }] },
     { title: '상태', items: [
       { label: '확인 필요', hint: '내 승인·선택을 기다리는 세션', match: (s) => st(s) === 'waiting' },
-      { label: '작업 중', hint: '지금 돌고 있는 세션', match: (s) => st(s) === 'busy' },
+      { label: '작업 중', hint: '지금 실행 중인 세션', match: (s) => st(s) === 'busy' },
       { label: '대기 중', hint: '살아 있고 안 바쁜 세션', match: (s) => st(s) === 'idle' },
       ...(kinds(['busy', 'waiting', 'idle']) > 1 ? [{ label: '도는 세션 전부', hint: '작업 중 · 확인 필요 · 대기 중', match: online }] : []),
       { label: '중단됨·종료됨', hint: '끊겼거나 내가 종료한 세션 — 열면 대화를 이어받는다', match: (s) => !!s.restorable },

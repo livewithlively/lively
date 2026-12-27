@@ -26,6 +26,7 @@ import { pjvClosedView, pjvReloadKeepScroll, pjvSubtaskMode } from './state.js';
 import { PJV_TASK_STATUS, pjvStatusIconStd, pjvStatusMeta } from './status.js';
 import { pjvAssigneeControl, pjvDueControl, pjvPatchTask, pjvPriorityControl, pjvSaveTask, pjvStatusControl } from './task-controls.js';
 import { pjvGoTaskWorkspace, pjvRenameTask, pjvRowMore, pjvShowInlineSubtask } from './detail-task-actions.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 태스크 섹션 — [태스크 N개][Closed 토글] 헤더 + 컬럼헤더 + 상태 그룹(할 일/진행 중/Closed). 클릭업식 리스트뷰.
 //  할 일·진행 중은 비어도 항상 표시(인라인 추가행). Closed(완료) 그룹은 기본 숨김 — 헤더의 Closed 토글로만 노출.
@@ -61,9 +62,9 @@ function pjvTasksSection(projectId, tasks, members, reload, fields, opts?: PjvTa
     body.replaceChildren();
     if (!tasks.length) {
       body.append(el('div', { class: 'pjv-empty-hint' },
-        el('b', { text: '아직 태스크가 없어요.' }),
+        el('b', { text: '아직 태스크가 없습니다.' }),
         ' 아래 ', el('span', { class: 'pjv-empty-chip', text: '＋ 태스크' }),
-        ' 를 눌러 이름을 적고 Enter — 첫 할 일을 추가하세요.'));
+        '를 누르고 이름을 적은 뒤 ' + touchText('[완료]를', 'Enter를') + ' 누르면 첫 할 일이 추가됩니다.'));
     }
     // 별도 컬럼헤더 행 없음 — 컬럼 라벨은 첫(맨 위) 그룹 헤더에 합친다(withCols).
     if (opts.groups) {   // 호출자가 정한 묶음(허브 위젯) — 상태 버킷·Closed 토글과 무관하게 그대로 그린다
@@ -178,7 +179,7 @@ function pjvAddRow(projectId, status, members, reload, body, countEl, fields) {
   let indentParent: any = null; // Tab 들여쓰기 — 바로 위 상위태스크의 하위로 만들 때 그 부모 {id,name}. Shift+Tab 으로 해제.
   const trigger = el('button', { class: 'pjv-addrow-trigger', type: 'button', 'data-tour': 'pd-add-task' },   // #853 '프로젝트 체험' 투어 앵커
     el('span', { class: 'pjv-addrow-plus', text: '＋' }), el('span', { text: '태스크' }));
-  const input = el('input', { type: 'text', class: 'pjv-addrow-input', placeholder: '태스크 이름 입력 후 Enter (Esc 취소)', maxlength: '200' });
+  const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('태스크 이름', '태스크 이름을 적고 Enter (취소는 Esc)'), maxlength: '200' });
   // 생성 전 드래프트 — 담당자·마감·우선순위를 미리 지정해 생성 직후 한 번에 적용(클릭업식). 셀은 행과 동일.
   const draft = { assignee: null, due_date: null, priority: null };
   const cAssignee = el('div', { class: 'pjv-tcell' });
@@ -223,8 +224,8 @@ function pjvAddRow(projectId, status, members, reload, body, countEl, fields) {
     const old = row.querySelector('.pjv-trow-title-cell');
     if (old) old.replaceWith(buildTitleCell()); // 캐럿+동그라미+들여쓰기까지 하위태스크 행과 동일하게 다시 그림
     input.placeholder = indentParent
-      ? ('“' + (indentParent.name || '상위 태스크') + '” 의 하위 — 이름 입력 후 Enter (Shift+Tab 해제)')
-      : '태스크 이름 입력 후 Enter (Esc 취소)';
+      ? ('“' + (indentParent.name || '상위 태스크') + touchText('”의 하위 태스크 이름', '”의 하위 태스크. 이름을 적고 Enter (Shift+Tab으로 해제)'))
+      : touchText('태스크 이름', '태스크 이름을 적고 Enter (취소는 Esc)');
     input.focus();
   };
   let busy = false;
@@ -237,7 +238,7 @@ function pjvAddRow(projectId, status, members, reload, body, countEl, fields) {
     if (indentParent) {
       // Tab 들여쓰기 — 위 상위태스크의 하위로 생성. 생성 후 reload 로 중첩 반영(부모 caret·하위수 갱신).
       try { await api('/api/ui/v6/projects/' + projectId + '/tasks', { method: 'POST', body: JSON.stringify({ name, parent_task_id: indentParent.id }) }); pjvReloadKeepScroll(reload); /* 들여쓰기 하위 추가 후 스크롤 보존(#459) */ }
-      catch (err) { toast('하위 추가 실패 — ' + err.message, true); input.disabled = false; busy = false; }
+      catch (err) { toast('하위 태스크를 추가하지 못했습니다. ' + err.message, true); input.disabled = false; busy = false; }
       return;
     }
     try {
@@ -261,7 +262,7 @@ function pjvAddRow(projectId, status, members, reload, body, countEl, fields) {
       input.value = ''; input.disabled = false; busy = false;
       draft.assignee = draft.due_date = draft.priority = null; paintCells();
       if (keepOpen) input.focus(); else collapse();
-    } catch (err) { toast('추가 실패 — ' + err.message, true); input.disabled = false; busy = false; }
+    } catch (err) { toast('추가하지 못했습니다. ' + err.message, true); input.disabled = false; busy = false; }
   };
   // 바깥클릭(=커밋) 가드 — 셀 팝오버 편집 중이거나 행 내부 포커스면 보류(드래프트 설정 중 조기 생성 방지).
   input.addEventListener('blur', () => {
@@ -310,7 +311,7 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
   // el() 로 구성 — null 자식을 건너뛴다(네이티브 .append(null) 은 "null" 텍스트를 삽입하므로 금지).
   // 태그 칩(클릭업식) — 이름 옆에 최대 2개 + 나머지는 "+N". 색은 태그 색.
   const tagsEl = pjvRowTagsEl(t, reload);
-  const subcountEl = subs.length ? el('span', { class: 'pjv-trow-subcount pjv-subcount-ico clickable', role: 'button', tabindex: '0', title: subs.length + '개 하위 — 클릭하여 펼치기' },
+  const subcountEl = subs.length ? el('span', { class: 'pjv-trow-subcount pjv-subcount-ico clickable', role: 'button', tabindex: '0', title: subs.length + '개의 하위 태스크 펼치기' },
     pjvSubtaskIcon(), el('span', { text: String(subs.length) })) : null;
   const titleCell = el('div', { class: 'pjv-trow-title-cell' },
     pjvRowGrip('task', t, { reload }), // 좌측 드래그 핸들(#366) — 잡고 끌어 순서 변경
@@ -345,7 +346,7 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
     subBox.hidden = false; open = true;
     if (caret.tagName === 'BUTTON') { caret.textContent = '▾'; caret.setAttribute('aria-expanded', 'true'); }
     if (!subAddRow) {
-      const input = el('input', { type: 'text', class: 'pjv-addrow-input', placeholder: '하위 태스크 이름 입력 후 Enter (Esc 취소)', maxlength: '200' });
+      const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('하위 태스크 이름', '하위 태스크 이름을 적고 Enter (취소는 Esc)'), maxlength: '200' });
       const tcell = el('div', { class: 'pjv-trow-title-cell' }, input);
       tcell.style.paddingLeft = ((depth + 1) * 22) + 'px';
       subAddRow = el('div', { class: 'pjv-addrow editing pjv-subaddrow' }, tcell,
@@ -362,7 +363,7 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
         try {
           await api('/api/ui/v6/projects/' + projectId + '/tasks', { method: 'POST', body: JSON.stringify({ name, parent_task_id: t.id }) });
           pjvReloadKeepScroll(reload);  // 하위 태스크 추가 후 스크롤 보존(#459)
-        } catch (err) { toast('하위 추가 실패 — ' + err.message, true); input.disabled = false; busy = false; }
+        } catch (err) { toast('하위 태스크를 추가하지 못했습니다. ' + err.message, true); input.disabled = false; busy = false; }
       };
       input.addEventListener('blur', commit);
       input.addEventListener('keydown', (e) => {

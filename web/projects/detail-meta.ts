@@ -22,6 +22,7 @@ import { draftTipFor } from '../lib/proj-access.js';   // #5598 초안 설명 �
 import { pjvReloadKeepScroll } from './state.js';
 import { pjvFmtDate, pjvIsOverdue, pjvProjStatusMeta, pjvStatusIconStd } from './status.js';
 import { pjvPriorityControl, pjvSaveProjMembers } from './task-controls.js';
+import { touchText } from '../lib/touch-only.js';
 
 // ── 프로젝트 클릭업식 메타데이터 패널 (상세 헤더, 이름 아래) — 태스크 모달의 pjv-tm-fields 동형 ──
 //  상태·담당자·기간·우선순위는 /api/ui/v6/projects/:id(updateProject) 로, 태그·시간추적은 /tasks/:id/(tags|time) 를
@@ -77,7 +78,7 @@ function pjvProjTagsField(p, reload) {
   const wrap = el('div', { class: 'pjv-tm-tags' });
   const save = async (body) => {
     try { const d = await api('/api/ui/v6/tasks/' + p.id + '/tags', { method: 'POST', body: JSON.stringify(body) }); p.tags = d.tags || []; return true; }
-    catch (e) { toast('태그 저장 실패 — ' + e.message, true); return false; }
+    catch (e) { toast('태그를 저장하지 못했습니다. ' + e.message, true); return false; }
   };
   const tagChip = (tg, onRemove) => {
     const chip = el('span', { class: 'pjv-tm-tag', style: '--tag:' + (tg.color || PJV_TAG_NONE) }, el('span', { class: 'pjv-tm-tag-name', text: tg.name }));
@@ -131,7 +132,7 @@ function pjvProjTagsField(p, reload) {
           list.append(row);
         }
         // 새 태그 생성은 '모든 태그 관리'에서만 — 검색창은 검색·토글 전용(Create 행 없음).
-        if (!list.children.length) list.append(el('div', { class: 'pjv-menu-empty', text: qq ? '검색 결과가 없습니다 — 새 태그는 아래 ‘모든 태그 관리’에서 만드세요.' : '태그가 없습니다 — ‘모든 태그 관리’에서 만드세요.' }));
+        if (!list.children.length) list.append(el('div', { class: 'pjv-menu-empty', text: qq ? '검색 결과가 없습니다. 새 태그는 아래 [모든 태그 관리]에서 만드세요.' : '태그가 없습니다. [모든 태그 관리]에서 만드세요.' }));
       };
       input.addEventListener('input', renderList);
       input.addEventListener('keydown', (e) => {
@@ -168,18 +169,18 @@ function pjvProjTagsField(p, reload) {
       const applyColor = async (c) => {
         tag.color = c; renderGrid(); syncLocal(); render();
         try { await api('/api/ui/v6/tags/' + tag.id, { method: 'POST', body: JSON.stringify({ color: c }) }); }
-        catch (e) { toast('실패 — ' + e.message, true); }
+        catch (e) { toast('실패했습니다. ' + e.message, true); }
       };
       const rename = async () => {
         const v = nameIn.value.trim(); if (!v || v === tag.name) return;
         try { const r = await api('/api/ui/v6/tags/' + tag.id, { method: 'POST', body: JSON.stringify({ name: v }) }).then((x) => x.tag); tag.name = r.name; syncLocal(); render(); }
-        catch (e) { toast('이름 변경 실패 — ' + e.message, true); nameIn.value = tag.name; }
+        catch (e) { toast('이름을 바꾸지 못했습니다. ' + e.message, true); nameIn.value = tag.name; }
       };
       const del = el('button', { class: 'pjv-tm-tagdelete', type: 'button' }, pjvTagTrashIcon(), el('span', { text: 'Delete' }));
       del.onclick = async () => {
         if (!confirm("'" + tag.name + "' 태그를 삭제할까요?\n모든 항목에서 제거됩니다.")) return;
         try { await api('/api/ui/v6/tags/' + tag.id + '/delete', { method: 'POST', body: JSON.stringify({}) }); p.tags = (p.tags || []).filter((x) => x.id !== tag.id); await loadAll(); render(); goBack(); }
-        catch (e) { toast('삭제 실패 — ' + e.message, true); }
+        catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
       };
       nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rename(); } });
       nameIn.addEventListener('blur', rename);
@@ -197,7 +198,7 @@ function pjvProjTagsField(p, reload) {
       back.onclick = () => showList('');
       const list = el('div', { class: 'pjv-tm-tagresults' });
       // 새 태그 생성은 여기('모든 태그 관리')에서만. 정의만 만들고 이 프로젝트엔 적용하지 않는다(생성 직후 링크 해제).
-      const createIn = el('input', { type: 'text', class: 'pjv-tm-taginput', placeholder: '＋ 새 태그 이름 입력 후 Enter', maxlength: '40' });
+      const createIn = el('input', { type: 'text', class: 'pjv-tm-taginput', enterkeyhint: 'done', placeholder: touchText('＋ 새 태그 이름', '＋ 새 태그 이름을 적고 Enter'), maxlength: '40' });
       const doCreate = async () => {
         const v = createIn.value.trim(); if (!v) return;
         if (all.some((x) => x.name.toLowerCase() === v.toLowerCase())) { toast('이미 있는 태그입니다', true); return; }
@@ -216,7 +217,7 @@ function pjvProjTagsField(p, reload) {
         el('div', { class: 'pjv-tm-tagpop-head' }, el('span', { text: all.length + '개 · 클릭해 이름·색상·삭제 (모든 항목 반영)' })),
         list);
       setTimeout(() => createIn.focus(), 0);
-      if (!all.length) { list.append(el('div', { class: 'pjv-menu-empty', text: '아직 태그가 없습니다 — 위 칸에서 만들어보세요.' })); return; }
+      if (!all.length) { list.append(el('div', { class: 'pjv-menu-empty', text: '아직 태그가 없습니다. 위 칸에서 만들어 보세요.' })); return; }
       for (const x of all) {
         const row = el('button', { class: 'pjv-tm-tagrow', type: 'button' },
           el('span', { class: 'pjv-tm-tagdot', style: 'background:' + (x.color || PJV_TAG_NONE) }),
@@ -241,7 +242,7 @@ function pjvProjListField(p, reload) {
     if (cur) btn.replaceChildren(
       el('span', { class: 'pjv-list-dot sm', style: 'background:' + (cur.color || avatarColor('list' + cur.id)) }),
       el('span', { class: 'pjv-asg-mname', text: cur.name }));
-    else btn.replaceChildren(el('span', { class: 'pjv-cell-ph', text: '미분류 — 리스트 지정' }));
+    else btn.replaceChildren(el('span', { class: 'pjv-cell-ph', text: '미분류. 리스트를 정하세요' }));
   };
   paint();
   btn.onclick = (e) => {
@@ -263,7 +264,7 @@ function pjvProjListField(p, reload) {
           ev.stopPropagation(); close();
           if (isCur) return;
           try { await api('/api/ui/v6/projects/' + p.id + '/list', { method: 'POST', body: JSON.stringify({ list_id: listId }) }); toast(listId == null ? '미분류로 옮겼습니다' : '리스트로 옮겼습니다'); if (reload) reload(); }
-          catch (err) { toast('이동 실패 — ' + err.message, true); }
+          catch (err) { toast('옮기지 못했습니다. ' + err.message, true); }
         };
         return item;
       };
@@ -273,7 +274,7 @@ function pjvProjListField(p, reload) {
         el('span', { class: 'pjv-sess-add-ico', text: '＋' }), el('span', { text: '새 리스트…' }));
       addNew.onclick = (ev) => { ev.stopPropagation(); close(); openListForm(reload); };
       menu.append(el('div', { class: 'pjv-bulk-sep-h' }), addNew);
-    }).catch((err) => menu.replaceChildren(headEl, el('div', { class: 'pjv-menu-empty', text: '리스트를 불러오지 못했어요 — ' + err.message })));
+    }).catch((err) => menu.replaceChildren(headEl, el('div', { class: 'pjv-menu-empty', text: '리스트를 불러오지 못했습니다. ' + err.message })));
   };
   return btn;
 }
@@ -341,7 +342,7 @@ function pjvProjEdgesField(p, reload, dir) {
       try {
         await api('/api/ui/v6/projects/' + fromId + '/link', { method: 'POST', body: JSON.stringify({ to: toId, relation: e.relation || 'follow_up', unlink: true }) });
         toast('관계를 해제했습니다'); pjvReloadKeepScroll(reload);
-      } catch (err) { toast('해제 실패 — ' + err.message, true); }
+      } catch (err) { toast('연결을 해제하지 못했습니다. ' + err.message, true); }
     };
     chip.append(x);
     wrap.append(chip);
@@ -391,10 +392,10 @@ function pjvProjEdgePicker(anchor, p, dir, reload) {
         try {
           await api('/api/ui/v6/projects/' + fromId + '/link', { method: 'POST', body: JSON.stringify({ to: toId, relation: 'follow_up' }) });
           toast('연결했습니다'); close(); pjvReloadKeepScroll(reload);
-        } catch (e) { b.disabled = false; toast('연결 실패 — ' + e.message, true); }
+        } catch (e) { b.disabled = false; toast('연결하지 못했습니다. ' + e.message, true); }
       };
       return b;
-    }) : [el('div', { class: 'pjv-menu-empty', text: q ? '결과 없음' : '연결할 다른 프로젝트가 없어요' })]));
+    }) : [el('div', { class: 'pjv-menu-empty', text: q ? '결과 없음' : '연결할 다른 프로젝트가 없습니다' })]));
   };
   search.addEventListener('input', paint);
   busy(results, el('div', { class: 'pjv-menu-empty', text: '불러오는 중…' }));
@@ -442,7 +443,7 @@ function pjvProjFactsStrip(p, members, reload) {
     ? el('div', { class: 'pjh-fact pjh-fact-draft', title: draftTipFor(p) },   // 목록의 초안 뱃지와 같은 말(lib/proj-access)
       el('span', { class: 'pjh-draft-k', text: '초안' }),
       el('button', { class: 'pjh-draft-up', type: 'button', text: inviteOnly ? '초안 풀기' : '공개하기',
-        title: inviteOnly ? '초안 표시만 뗍니다. 공개 범위는 바뀌지 않아요 — 계속 초대한 사람만 봅니다.' : '초안은 나와 초대한 사람만 봅니다. 누르면 모두에게 보이는 목록에 올라갑니다.',
+        title: inviteOnly ? '초안 표시만 지웁니다. 공개 범위는 바뀌지 않고, 계속 초대한 사람만 볼 수 있습니다.' : '초안은 나와 초대한 사람만 봅니다. 누르면 모두에게 보이는 목록에 올라갑니다.',
         onclick: (e) => { (e.currentTarget as HTMLButtonElement).disabled = true; projPatch(p.id, { draft: false }, reload); } }))
     : null;
   //  #5630(원준 2026-11-22 «팀원을 격상») — «누가 보나» 칩과 팀원 칩은 이 띠에서 빠졌다. 사람은 제목 바로 밑 사람 줄

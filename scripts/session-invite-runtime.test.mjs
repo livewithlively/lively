@@ -246,10 +246,10 @@ const SHARE_PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8
   const s1 = R.s1;
   check(j(s1.a.chips) === '["CAROL"]' && s1.a.topOn === true && s1.a.saveKbd === false, "S1a 이름을 치면 ↵ 표식은 맨 위 줄에", j(s1.a));
   check(j(s1.b.chips) === '["CAROL","ALICE"]' && s1.b.q === "" && s1.b.posts === 0 && s1.b.saveKbd === true && s1.b.topOn === false
-    && s1.b.saveText === "초대" && s1.b.hint.includes("↵"), "S1b ↵ — 담고 칸을 비운다 · 요청 0 · 표식이 «초대» 단추로 · 안내", j(s1.b));
+    && s1.b.saveText === "초대" && /^Enter를 한 번 더 누르면 초대합니다/.test(s1.b.hint), "S1b ↵ — 담고 칸을 비운다 · 요청 0 · 표식이 «초대» 단추로 · 안내", j(s1.b));
   check(s1.c.posts === 1 && s1.post && s1.post.url === "/api/ui/terminal/sessions/box-1" && j(s1.post.body.invites) === '["carol","alice"]' && s1.c.open === false,
     "S1c 한 번 더 ↵ — 저장 요청 1건(명단) · 창이 닫힌다", j([s1.c, s1.post]));
-  check(s1.toast.some((t) => t.includes("ALICE") && t.includes("알림을 보냈어요")), "S1d 토스트 — 누구를 초대했고 알림을 보냈다", j(s1.toast));
+  check(s1.toast.some((t) => t.includes("ALICE") && t.includes("알림을 보냈습니다")), "S1d 토스트 — 누구를 초대했고 알림을 보냈다", j(s1.toast));
   check(j(R.s2.a.chips) === '["ALICE","BOB"]' && R.s2.a.posts === 0 && R.s2.posts.length === 1 && j(R.s2.posts[0].body.invites) === '["alice","bob"]',
     "S2 여러 명 — 이름 ↵ 이름 ↵ ↵ = 요청 1건에 둘", j(R.s2));
   check(j(R.s3.chips) === "[]" && R.s3.posts === 0 && R.s3.q === "ali", "S3 조합 중 ↵ — 담지 않는다", j(R.s3));
@@ -258,7 +258,7 @@ const SHARE_PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8
   check(R.s5.none === 0 && R.s5.posts.length === 1 && j(R.s5.posts[0].body.invites) === '["bob"]', "S5 ⌘↵ — 안 바뀌면 요청 0 · 글자가 있어도 바뀌었으면 저장", j(R.s5));
   check(R.s6.a.saveText === "저장" && R.s6.a.saveKbd === true && R.s6.posts.length === 1 && j(R.s6.posts[0].body.invites) === '["bob"]',
     "S6 빼기만 — «저장» · 빈 칸 ↵ 로 저장", j(R.s6));
-  check(R.s7.a.saveOff === true && R.s7.toast.length > 0 && R.s7.toast.every((t) => !t.includes("알림을 보냈어요")), "S7 알림 0건이면 «알림을 보냈어요» 를 말하지 않는다", j(R.s7));
+  check(R.s7.a.saveOff === true && R.s7.toast.length > 0 && R.s7.toast.every((t) => !t.includes("알림을 보냈습니다")), "S7 알림 0건이면 «알림을 보냈어요» 를 말하지 않는다", j(R.s7));
   const l1 = R.l1;
   check(l1.has && !l1.editor && l1.dlg && l1.popClosed, "L1a 초대받은 사람 — 읽기 전용 창에 [이 세션에서 나가기] · 누르면 확인 창", j(l1));
   check(l1.afterCancel.posts === 0 && l1.afterCancel.left.length === 0, "L1b 취소 — 요청 0 · 신호 0", j(l1.afterCancel));

@@ -186,13 +186,13 @@ export function upPercent(loaded: number, total: number): number {
 export function upStatusText(job: UpJob): string {
   const note = job.note ? ' ' + job.note : '';
   switch (job.state) {
-    case 'wait': return '차례를 기다리고 있어요.' + note;
+    case 'wait': return '차례를 기다리고 있습니다.' + note;
     case 'send':
       return (job.size > 0 && job.loaded >= job.size
-        ? '다 보냈어요. 저장을 마치는 중이에요.'
-        : fmtBytes(job.size) + ' 중 ' + fmtBytes(job.loaded) + '를 올렸어요.') + note;
-    case 'done': return '다 올렸어요.' + note;
-    case 'fail': return '올리지 못했어요.' + (job.error ? ' ' + job.error : '') + note;
-    default: return '올리기를 멈췄어요.';
+        ? '다 보냈습니다. 저장을 마치는 중입니다.'
+        : fmtBytes(job.size) + ' 중 ' + fmtBytes(job.loaded) + '를 올렸습니다.') + note;
+    case 'done': return '다 올렸습니다.' + note;
+    case 'fail': return '올리지 못했습니다.' + (job.error ? ' ' + job.error.replace(/[.\s]*$/, '.') : '') + note;
+    default: return '올리기를 멈췄습니다.';
   }
 }

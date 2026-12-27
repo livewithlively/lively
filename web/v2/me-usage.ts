@@ -87,7 +87,7 @@ const lines = (...text: Array<string | null | false>): HTMLElement[] => text.fil
 /** 플랜이 있는 워크스페이스 — 계정 합계 대신 이 워크스페이스의 크레딧과 저장 공간을 그린다(#6266). */
 function planHelp(u: UsageView, p: PlanView): HTMLElement[] {
   return lines('이 워크스페이스의 사용량입니다. 한도는 워크스페이스 사람들이 함께 씁니다.',
-    p.ai && '요청을 보낼 때마다 컴퍼니 브레인이 관련 지식을 골라 넣습니다. 이때 라이블리 AI가 고르면 AI 크레딧 1을 씁니다.',
+    p.ai && '요청을 보낼 때마다 컴퍼니 브레인이 관련 지식을 골라 AI에게 전달합니다. 이때 라이블리 AI가 고르면 AI 크레딧 1을 씁니다.',
     p.ai && u.distill && '증류를 라이블리 AI로 실행하면 읽은 양과 쓴 글만큼 AI 크레딧을 씁니다. 증류의 몫을 다 쓰면 다시 채워질 때까지 증류만 멈추고, 모은 자료는 기다립니다.',
     u.distill && !u.distill.priced && '증류가 쓴 크레딧은 아직 측정만 하고 빼지 않습니다.',
     p.ai && 'AI 크레딧을 다 쓰면 다시 채워질 때까지 AI 없이 고릅니다. 연결한 AI 키나 구독으로 실행하는 기능은 크레딧을 쓰지 않습니다.',

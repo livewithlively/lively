@@ -359,7 +359,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     void openSessionDefaults({ caps: { hasAutoApprove: !!cur()?.hasAutoApprove, hasAutoMode: !!cur()?.hasAutoMode, hasAskMode: !!cur()?.hasAskMode } })
       .then((saved) => { if (saved) { paint(); opts?.onChange?.(pick()); } });
   });
-  const paintGear = (): void => { gear.title = '새 세션 기본값 — ' + defaultsSummary(sessionDefaults()); };
+  const paintGear = (): void => { gear.title = '새 세션 기본값: ' + defaultsSummary(sessionDefaults()); };
 
   //  #5962 — 고른 컴퓨터의 AI 가 실제로 고를 수 있는 모델을 입힌다(노드 = 그 PC 의 보고 · 중앙 = 내 홈의 codex 캐시 · 없으면 카탈로그).
   //   컴퓨터를 바꾸면 paint() 가 다시 부르므로 모델 칸도 그 컴퓨터의 목록으로 바뀐다.
@@ -436,7 +436,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       return op;
     }));
     nodeSel.value = choices.some((o) => o.v === pref) ? pref : '';
-    nodeSel.title = '어느 컴퓨터에서 열까요 — 「자동」은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 열어요.' + (nodes.some((n) => n.guest) ? ' 격리 실행을 준비한 컴퓨터에서는 격리 실행으로 열어요.' : '') + '\n지금 이 설정이면: ' + nodeWhere(nodes, nodePref(), want());
+    nodeSel.title = '실행할 컴퓨터를 고릅니다. [자동]은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 엽니다.' + (nodes.some((n) => n.guest) ? ' 분리된 공간을 준비한 컴퓨터에서는 그 공간에서 엽니다.' : '') + '\n지금 이 설정이면: ' + nodeWhere(nodes, nodePref(), want());
   }
   function paint(): void {
     paintGear();
@@ -452,9 +452,9 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       //  PC 가 기본으로 잡혔을 때 "왜 못 고르지"가 화면에서 답을 못 얻었다 — 윤상민 2026-08-28 신고).
       //  ⚠ "없어요"라고 **단정하지 않는다**(#2172 실측) — PATH 를 못 물려받은 노드 에이전트는 깔린 AI 도 못 찾는다.
       provSel.title = harnesses.length
-        ? '이 컴퓨터의 노드 에이전트가 claude·codex 같은 AI 명령을 찾지 못했어요. 그 컴퓨터에서 `claude --version` 이 되는지, 노드를 다시 시작하면 잡히는지 확인해 보세요.'
+        ? '이 컴퓨터에서 Claude나 Codex 같은 AI 프로그램을 찾지 못했습니다. 그 컴퓨터의 터미널에서 `claude --version`이 되는지 확인하고, 라이블리 앱을 다시 시작해 보세요.'
         : '어느 AI 가 있는지 아직 못 받아서, 지난번 설정 그대로 엽니다.';
-      provSel.replaceChildren(el('option', { value: '' }, harnesses.length ? 'AI 를 못 찾았어요' : '지난번 설정 그대로'));
+      provSel.replaceChildren(el('option', { value: '' }, harnesses.length ? 'AI 프로그램을 찾지 못했습니다' : '지난번 설정 그대로'));
       modelSel.hidden = true; effortSel.hidden = true; fit(); return;
     }
     //  연결한 AI 를 아직 모른다(고른 적 없는 사람) — 칸을 세우지 않고 기다린다. 답이 오면(늦어도 4초) 다시 그린다.
@@ -584,7 +584,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     }
     if (ch.fellBack) {
       const to = ch.id ? labelOf(ch.id) : '중앙 컴퓨터';
-      toast(`«${ch.fellBack.name}»${fellBackText(ch.fellBack)} «${to}» 에서 엽니다.`);
+      toast(`${ch.fellBack.name}${fellBackText(ch.fellBack)} ${to}에서 엽니다.`);
     }
     //  (#6543) 중앙에서 열리는데 내 컴퓨터가 없다 — 크레딧 · 앱 설치 안내 창. [앱 받기] · 닫기면 보내지 않는다(쓰던 글은 남는다).
     if (!ch.id && !(await centralNoticeGate('', nodes))) return null;
@@ -617,7 +617,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       return null;
     }
     //  (#6707) 쉬던 격리 실행은 켜고 나서 연다. 단추만 돌고 있으면 왜 기다리는지 알 수 없다.
-    if (nodes.find((n) => n.id === ch.id)?.guest?.asleep) toast('쉬던 격리 실행을 켜고 있어요. 켜지면 바로 시작해요.');
+    if (nodes.find((n) => n.id === ch.id)?.guest?.asleep) toast('세션을 실행할 준비를 하고 있습니다. 끝나면 바로 시작합니다.');
     return { ...pick(), node: ch.id };
   };
 

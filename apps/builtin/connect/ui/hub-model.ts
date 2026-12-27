@@ -639,7 +639,7 @@ export function loginReason(label: string, o: { why?: string | null; ends?: stri
   if (o.connectionOnly || !aiCollects(o.ai)) {
     switch (o.why) {
       case 'soon': return `${label} 로그인이 ${day ? day + '에' : '곧'} 끝나요. 지금 다시 로그인해 두면 끊기지 않고 쓸 수 있어요.`;
-      case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}끝났어요. 다시 로그인하면 이어서 쓸 수 있어요.`;
+      case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}만료됐어요. 다시 로그인하면 계속 쓸 수 있어요.`;
       case 'app': return o.pc
         ? `내 컴퓨터에는 이미 로그인돼 있지만, ${label}에 연결해 둔 앱을 라이블리가 확인하려면 여기서도 한 번 로그인해야 해요.`
         : `${label}에 연결해 둔 앱을 라이블리가 확인하려면 한 번 로그인해야 해요.`;
@@ -648,7 +648,7 @@ export function loginReason(label: string, o: { why?: string | null; ends?: stri
   }
   switch (o.why) {
     case 'soon': return `${label} 로그인이 ${day ? day + '에' : '곧'} 끝나요. 지금 다시 로그인해 두면 자료 모으기가 끊기지 않아요.`;
-    case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}끝나서 자료 모으기가 멈췄어요. 다시 로그인하면 이어서 모아요.`;
+    case 'ended': return `${label} 로그인이 ${day ? day + '에 ' : ''}만료되어 자료 가져오기가 멈췄어요. 다시 로그인하면 계속 가져와요.`;
     case 'distill': return `모은 자료를 ${label}가 정리하려면 로그인이 필요해요.`;
     case 'again': return `${label}에 새로 로그인해 주세요. 지금 로그인을 새 로그인으로 바꿔요.`;
     case 'pc': return `내 컴퓨터에는 이미 로그인돼 있지만, 라이블리에는 아직이에요. 여기서도 한 번 로그인해 주세요.`;
@@ -1298,12 +1298,12 @@ export function fixWord(word: string): string {
   return w;
 }
 /**
- * 연결 전 · 준비 필요 칸의 아랫줄 — 칸 안에 한 줄로 들어가게 짧게. 지금은 «내가 꺼 둔 길»(#5999 — connect-routes-view rowView)만 줄인다:
+ * 연결 전 · 준비 필요 칸의 아랫줄 — 칸 안에 한 줄로 들어가게 짧게. 지금은 «꺼 둔 연결 방법»(#5999 — connect-routes-view rowView)만 줄인다:
  *  끈 사람이 칸만 보고도 자기가 끈 것임을 알아야 한다(다시 켜기는 칸을 누르면 열리는 상세에 있다). 모르는 말은 그대로.
  */
 export function restWord(word: string): string {
   const w = String(word ?? '');
-  return /^내가 꺼 둔 길/.test(w) ? '내가 꺼 두었어요' : w;
+  return /^꺼 둔 연결 방법/.test(w) ? '내가 꺼 두었어요' : w;
 }
 /** 손볼 것인가 — 앱 줄인데 한 걸음이 남았다(다시 로그인 · 꺼진 수집 · 멈춘 수집). 페이지 맨 위 알림 줄과 레일 배지가 센다. */
 export function needsFix(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'collectionOff'>): boolean {

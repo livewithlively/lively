@@ -178,8 +178,8 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
       if (view) view.hidden = !url;
       if (!url) note.replaceChildren(el('p', { class: 'v2-bs-fb-h', text: '주소나 검색어를 입력하세요.' }));
       else if (!view) note.replaceChildren(
-        el('p', { class: 'v2-bs-fb-h', text: '라이블리 데스크톱 앱에서 이 페이지를 볼 수 있어요.' }),
-        el('p', { class: 'v2-bs-fb-p', text: '이 브라우저에서는 사이트가 다른 화면 안에 표시되는 것을 막을 수 있어요.' }),
+        el('p', { class: 'v2-bs-fb-h', text: '라이블리 데스크톱 앱에서 이 페이지를 볼 수 있습니다.' }),
+        el('p', { class: 'v2-bs-fb-p', text: '이 브라우저에서는 사이트가 다른 화면 안에 표시되는 것을 막을 수 있습니다.' }),
         el('a', { class: 'btn btn-primary btn-sm', href: url, target: '_blank', rel: 'noopener noreferrer',
           text: new URL(url).host + ' 새 탭에서 열기 ↗' }));
     }

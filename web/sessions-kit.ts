@@ -146,10 +146,10 @@ export const actTypePill = (t: string): HTMLElement => el('span', { class: 'shx-
 
 export function leftChips(r: Pick<JRow, 'knowledge' | 'tasks' | 'activities' | 'edits'>): HTMLElement {
   const box = el('div', { class: 'shx-chips' });
-  for (const k of r.knowledge) box.append(routeLink('#/k/' + encodeURIComponent(k.name), { class: 'shx-chip k', title: '지식 열기 — ' + (k.title || k.name) }, ico('wiki'), el('span', { text: k.title || k.name })));
+  for (const k of r.knowledge) box.append(routeLink('#/k/' + encodeURIComponent(k.name), { class: 'shx-chip k', title: '지식 열기: ' + (k.title || k.name) }, ico('wiki'), el('span', { text: k.title || k.name })));
   for (const t of r.tasks) {
     const done = t.status === 'done';
-    box.append(routeLink('#/projects2/t/' + t.id, { class: 'shx-chip t' + (done ? ' done' : ''), title: '태스크 열기 — ' + (done ? '완료' : '진행 중') },
+    box.append(routeLink('#/projects2/t/' + t.id, { class: 'shx-chip t' + (done ? ' done' : ''), title: '태스크 열기: ' + (done ? '완료' : '진행 중') },
       ico(done ? 'check' : 'task'), el('span', { text: `#${t.id} ${t.name}` })));
   }
   const commits = r.activities.filter((a) => a.commit).length;

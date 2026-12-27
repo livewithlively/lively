@@ -14,7 +14,7 @@ type J = any;
 
 export function handsTile(spec: J, now: SpecLike, dirty: () => void): HTMLElement {
   const count = el('span', {}) as HTMLElement, note = el('p', { class: 'ag-mute' }) as HTMLElement, list = el('div', {}) as HTMLElement, open = new Set<string>();
-  const find = el('input', { class: 'ag-in', placeholder: '도구 찾기 — 이름 · 설명', 'aria-label': '도구 찾기' }) as HTMLInputElement, none = el('p', { class: 'ag-empty', hidden: 'true' }, '맞는 도구가 없어요.') as HTMLElement;
+  const find = el('input', { class: 'ag-in', placeholder: '도구 이름이나 설명으로 찾기', 'aria-label': '도구 찾기' }) as HTMLInputElement, none = el('p', { class: 'ag-empty', hidden: 'true' }, '맞는 도구가 없어요.') as HTMLElement;
   const over = el('p', { class: 'ag-warn', role: 'status', hidden: 'true' }) as HTMLElement, switchable = typeof spec.like_member === 'boolean';
   let groups: HandGroup[] = [], refresh: Array<() => void> = [];
   const paint = (): void => { for (const f of refresh) f(); count.textContent = handsCount(groups, now); over.textContent = handsOver(now) ?? ''; over.hidden = !over.textContent; };
@@ -53,9 +53,9 @@ export function handsTile(spec: J, now: SpecLike, dirty: () => void): HTMLElemen
     replaceKids(list, groups.length ? groups.map(section) : empty('고를 수 있는 도구가 없어요.'));
     refresh.push(() => { none.hidden = !groups.length || !find.value.trim() || Array.from(list.children).some((x) => !(x as HTMLElement).hidden); });
     find.hidden = groups.reduce((n, g) => n + g.rows.length, 0) < 9; about.hidden = !like;
-    note.textContent = like ? (spec.member_tools ? '빼려면 체크를 푸세요. 이 에이전트에서만 빠져요. 바꾼 것은 책임자가 판정해요.' : '지금 함께 쓰는 도구를 세지 못했어요. 잠시 뒤에 다시 열어 주세요. 쓰는 데는 문제가 없어요.')
+    note.textContent = like ? (spec.member_tools ? '빼려면 체크를 푸세요. 이 에이전트에서만 빠져요. 바꾼 것은 책임자가 판정해요.' : '함께 쓰는 도구의 개수를 세지 못했어요. 도구는 그대로 쓸 수 있어요. 잠시 뒤에 다시 열어 주세요.')
       : now.tools == null ? '아직 고르지 않았어요. 지금은 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 앱이 부를 때는 그 앱이 작업마다 정해 둔 도구도 써요.'
-        : `${MEMBER_TOOLS_TEXT.picked} 넓히는 것은 책임자가 판정해요. 쓸 수 있는지는 아래 «권한» 이 정해요.`;
+        : `${MEMBER_TOOLS_TEXT.picked} 늘리려면 책임자가 승인해야 해요. 쓸 수 있는지는 아래 [권한]에서 정해요.`;
     paint();
   };
   let sw: HTMLElement | null = null;

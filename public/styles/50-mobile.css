@@ -195,7 +195,11 @@
   #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden])::after {
     content: ''; flex: 0 0 var(--phone-dock-space); pointer-events: none;
   }
+  /* 탭 막대 자리를 이미 비운 대화 화면은 홈 표시줄 여백을 한 번 더 두지 않는다(#6915). */
+  #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]) .sc-wrap:not(.sc-mode-term) .sc-chat .livc-wrap .livc-compose { padding-bottom: 6px; }
   #v2-root.phone-has-dock.m-side .v2-side { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--phone-dock-space)); }
+  /* 탭 막대가 비운 자리도 목록과 같은 색으로 잇는다 — 목록만 회색이고 그 아래가 흰 띠로 끊겨 보였다(#6915). */
+  #v2-root.phone-has-dock.m-side .v2-side:not(.ws-personal):has(.stu-panel) { background: var(--gray-bg-2); }
   #v2-root.phone-has-dock:is(.ob-ghost,.ob-import,:has(.v2-main > .v2-tabpane:not([hidden]) .sc-mode-term:not(.v2-try *))) {
     --phone-dock-space: 0px;
     & .v2-phone-dock { display: none; }
@@ -1143,6 +1147,27 @@
 @media (max-width: 640px) {
   .ov-back { box-sizing: border-box; padding-top: calc(12px + var(--v2-phone-overlay-top, 0px)); padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)); }
   .ov-back > .ov-box { box-sizing: border-box; max-height: calc(100dvh - 24px - var(--v2-phone-overlay-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; }
+  /* 세션 목록의 도구 줄 — 거르개는 옆으로 굴리고 [찾기] [새 세션] [⋯] 은 오른쪽 끝에 늘 보인다(#6915 — 화면 밖으로 잘렸다). */
+  .v2-sa:not(.v2-wk) > .v2-sa-tools .sp { display: none; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > :is(.v2-sa-tb.ic, .v2-sa-q, .v2-sa-new, .v2-sa-new ~ *) { position: sticky; z-index: 1; flex: none; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-tb.ic { right: 88px; background: var(--bg); margin-left: auto; box-shadow: 0 0 0 5px var(--bg); }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-q { right: 88px; width: 156px; background: var(--bg); margin-left: auto; box-shadow: 0 0 0 5px var(--bg); }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-new { z-index: 2; right: 46px; padding: 0 10px; box-shadow: 0 0 0 7px var(--bg); }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-new span { display: none; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-new ~ * { right: 0; background: var(--bg); }
+  /* 곁칸의 [새 탭] 은 줄보다 키가 커서 위로 밀려 잘렸다. */
+  .pn-tabtail > .pn-blank-new { height: 32px; align-self: center; }
+  /* 화면이 끊긴 세션은 글이 떠 있는 머리줄 뒤에서 시작했다. */
+  .sc-wrap:not(.sc-mode-term) > .sc-head--big ~ .sc-chat .livc-list { padding-top: 60px; }
+  .sc-wrap:not(.sc-mode-term) > .sc-head--big:is([data-term="wait"], [data-term="err"], [data-term="end"]):has(> .sc-pair:not([hidden])) ~ .sc-chat .livc-list { padding-top: 114px; }   /* [화면 복구] 줄이 보일 때만(위 .sc-pair 규칙과 같은 조건) */
+  .sc-wrap:not(.sc-mode-term) > .sc-head--big ~ :is(.sc-ask, .sc-wait):not([hidden]) ~ .sc-chat .livc-list { padding-top: 0; }   /* 안내 줄이 이미 머리줄 아래로 내려와 있다 */
+  .v2set-row { flex-wrap: wrap; row-gap: 4px; }
+  .v2set-row > .v2set-t { flex: 1 0 auto; max-width: 100%; }
+  .pjv-table-mode .pjv-trow { height: auto; }
+  /* 표 보기의 줄 번호는 왼쪽 여백에 세운다 — 번호가 둘째 줄의 들여쓰기 자리를 차지해 마감 · 우선순위가 제목보다 왼쪽에서 시작했다(#6915). */
+  .pjv-proj-card .pjv-table-mode .pjv-flat-body > .pjv-proj-wrap > .pjv-proj-row { position: relative; padding-left: 30px; }
+  .pjv-proj-card .pjv-table-mode .pjv-flat-body > .pjv-proj-wrap > .pjv-proj-row::before { position: absolute; left: 0; top: 8px; width: 24px; height: 23px; border-right: 0; }
+  .v2-app:has(> .v2-frame[data-app-key="system"]) > .v2-frame-h { padding-left: 8px; }   /* 액자 안 본문의 왼쪽 시작선과 맞춘다 */
   .ov-box.v2-def-box { display: flex; flex-direction: column; overflow: hidden; }
   .v2-def-box > .ov-head, .v2-def-acts { flex: none; }
   .v2-def-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -1171,3 +1196,5 @@
 .v2-share-sp { flex: none; width: 64px; }
 .v2-share .v2-dest-grid { margin-top: 8px; }
 .v2-share-notice { min-height: 100vh; min-height: 100dvh; }
+/* 프로젝트 보기 도구 줄 — 아이폰 듀오 안쪽(내용 567폭)에서 맨 끝 톱니가 9px 잘렸다(#6915). 높이 44 는 지키고 폭만 줄인다. */
+@media (min-width: 541px) and (max-width: 640px) { .pjv-board-toolbar .pjv-tb-btn:not(.pjv-tb-pill, .pjv-draft-toggle) { min-width: 38px; width: 38px; } }

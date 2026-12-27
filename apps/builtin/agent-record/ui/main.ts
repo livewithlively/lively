@@ -9,7 +9,7 @@ function parse(route: string): { segs: string[]; params: URLSearchParams } {
   return { segs: path.split('/').filter(Boolean), params: new URLSearchParams(q.join('?')) };
 }
 
-export const titleOf: AppUi['titleOf'] = (route) => (parse(route).segs[1] === 'inbox' ? '판정함' : '에이전트');
+export const titleOf: AppUi['titleOf'] = (route) => (parse(route).segs[1] === 'inbox' ? '승인 요청' : '에이전트');
 
 export const mount: MountApp = (root, { shell }) => {
   const draw = (): void => { const { segs, params } = parse(shell?.route() ?? '#/agents'); void renderAgentsApp(root, segs, params); };

@@ -26,6 +26,7 @@ import { dashInitRowResize } from './resize.js';
 import { dashChips, dashCtl, dashEmpty, dashPopover } from './chrome.js';
 import { projListAddCard, projOpenListFilter, projOpenOvPrefs } from './widget-projects-popovers.js';
 import { dashOpenSessionTab } from './widget-sessions.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 위젯 한 벌의 지역 상태 — 종전 fillProjects 클로저의 let/const 를 그대로 옮겨 담은 것(이름·의미 무변경).
 type ProjCtx = {
@@ -96,7 +97,7 @@ function projRow(ctx: ProjCtx, p) {
   // 하위태스크 아이콘 = 클릭 시 그 프로젝트의 태스크 목록 팝오버(#req). 표시 방식(진행중만/전체/완료·전체)은 ⚙ 개인화(#req).
   const chip = dashTaskChip(p);
   if (chip) {
-    const tb = el('span', { class: 'pjv-trow-subcount pjv-subcount-ico dash-rowchip', role: 'button', tabindex: '0', title: chip.title + ' — 눌러서 보기' },
+    const tb = el('span', { class: 'pjv-trow-subcount pjv-subcount-ico dash-rowchip', role: 'button', tabindex: '0', title: chip.title + '. 눌러서 보기' },
       dashSubtaskIcon(), el('span', { text: chip.text }));
     const openT = (e: any) => { e.preventDefault(); e.stopPropagation(); openProjTasksPopover(tb, p, ctx.reloadAll); };
     tb.addEventListener('click', openT);
@@ -105,7 +106,7 @@ function projRow(ctx: ProjCtx, p) {
   }
   // 세션 배지 = 클릭 시 들어갈 세션 선택(#req) — 1개면 바로 열기, 여러 개면 팝아웃 선택.
   if (p.my_session_count) {
-    const sb = el('span', { class: 'dash-badge dash-rowchip', role: 'button', tabindex: '0', title: '내 세션 ' + p.my_session_count + '개 — 들어갈 세션 선택', text: '세션 ' + p.my_session_count });
+    const sb = el('span', { class: 'dash-badge dash-rowchip', role: 'button', tabindex: '0', title: '내 세션 ' + p.my_session_count + '개. 들어갈 세션 고르기', text: '세션 ' + p.my_session_count });
     const openS = (e: any) => { e.preventDefault(); e.stopPropagation(); openProjSessionsPicker(sb, p); };
     sb.addEventListener('click', openS);
     sb.addEventListener('keydown', (e: any) => { if (e.key === 'Enter' || e.key === ' ') openS(e); });
@@ -138,7 +139,7 @@ function projInlineAdd(ctx: ProjCtx, listId, countEl?) {
   // 대시보드 프로젝트 행(projRow)은 상태아이콘이 셀 맨앞(체크박스·캐럿 자리 없음) — 추가행도 동일하게 spacer/caret 없이 맞춰 ＋가 상태점과 같은 들여쓰기에 오게(#670).
   const trigger = el('button', { class: 'pjv-addrow-trigger', type: 'button' },
     el('span', { class: 'pjv-addrow-plus', text: '＋' }), el('span', { text: '프로젝트' }));
-  const input = el('input', { type: 'text', class: 'pjv-addrow-input', placeholder: '프로젝트 이름 입력 후 Enter (Esc 취소)', maxlength: '200', spellcheck: 'false', autocomplete: 'off' });
+  const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('프로젝트 이름', '프로젝트 이름을 적고 Enter (취소는 Esc)'), maxlength: '200', spellcheck: 'false', autocomplete: 'off' });
   const collapse = () => { row.classList.remove('editing'); row.replaceChildren(trigger); };
   // Enter / 바깥클릭 → **설정 팝업 없이 바로 생성**(#1130). 프로젝트 탭 추가행(pjvProjAddRow, #1067)과 동일 —
   //  이름만으로 POST /v6/projects 즉시 생성하고, 새 행을 그 자리에 인라인 삽입한 뒤 입력을 열어 둬(keepOpen) 연속 추가한다.
@@ -180,7 +181,7 @@ function projInlineAdd(ctx: ProjCtx, listId, countEl?) {
       } catch (err: any) {
         pending.remove();
         if (countEl) countEl.textContent = String(Math.max(0, (parseInt(countEl.textContent, 10) || 1) - 1));
-        toast('프로젝트 생성 실패 — ' + (err && err.message || err), true);
+        toast('프로젝트를 만들지 못했어요. ' + (err && err.message || err), true);
         // 친 이름을 잃지 않게 되돌린다 — 입력칸이 비어 있을 때만(그 사이 다음 이름을 치고 있으면 건드리지 않는다).
         if (!(input.value || '').trim()) { if (!row.classList.contains('editing')) expand(); input.value = name; input.focus(); }
       }

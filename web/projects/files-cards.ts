@@ -53,7 +53,7 @@ async function openFileViewer(id, rel, name, reload, base, shareBase?) {
       onSaved: () => { toast('저장했습니다'); if (reload) reload(); },
       onError: (m) => toast(m, true),
     });
-  } catch (e: any) { toast('파일을 열지 못했습니다 — ' + ((e && e.message) || e), true); return; }
+  } catch (e: any) { toast('파일을 열지 못했습니다. ' + ((e && e.message) || e), true); return; }
 
   const back = overlayBox(name, out.body);
   const box = back.querySelector('.ov-box');
@@ -61,7 +61,7 @@ async function openFileViewer(id, rel, name, reload, base, shareBase?) {
   box.append(el('div', { class: 'ov-actions' },
     ...out.tools,
     // ↗ 자료 보기 — 같은 파일을 자료 보기 화면(#/f, #4672 — 미리보기 · 정보 · 내려받기)으로 새 탭에 연다. 좌표를 모르면 버튼 없음(죽은 링크 금지).
-    shareRel ? el('a', { class: 'btn btn-ghost', href: fileLinkUrl('shared', shareRel), target: '_blank', rel: 'noopener', title: '자료 보기(새 탭) — 미리보기 · 정보 · 내려받기', text: '↗ 자료 보기' }) : null,
+    shareRel ? el('a', { class: 'btn btn-ghost', href: fileLinkUrl('shared', shareRel), target: '_blank', rel: 'noopener', title: '새 탭에서 자료 보기(미리보기, 정보, 내려받기)', text: '↗ 자료 보기' }) : null,
     shareRel ? el('button', { class: 'btn btn-ghost', type: 'button', text: '🔗 링크 복사', onclick: () => copyFileLink('shared', shareRel, 'file') }) : null,
     el('button', { class: 'btn btn-ghost', type: 'button', text: '다운로드', onclick: () => authDownload(url + '&download=1', name) }),
     el('button', { class: 'btn btn-ghost', type: 'button', text: '닫기', onclick: () => back.remove() })));
@@ -152,7 +152,7 @@ function renameEntry(id, rel, name, isDir, reload, base) {
     if (!nm || nm === name) { back.remove(); return; }
     saveBtn.disabled = true;
     try { await api(B + id + '/file/rename', { method: 'POST', body: JSON.stringify({ path: rel, name: nm }) }); back.remove(); toast('이름을 변경했습니다'); reload(); }
-    catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+    catch (e) { toast('실패했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
@@ -169,9 +169,9 @@ async function deleteEntry(id, rel, name, isDir, reload, base) {
   })) return;
   try {
     const r = await api(B + id + '/file?path=' + encodeURIComponent(rel), { method: 'DELETE' });
-    toast(Number(r && r.trashed) > 0 ? '휴지통으로 보냈어요 — 휴지통 ▸ 자료 탭에서 되살릴 수 있어요' : '삭제했습니다'); reload();
+    toast(Number(r && r.trashed) > 0 ? '휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다' : '삭제했습니다'); reload();
   }
-  catch (e) { toast('실패 — ' + e.message, true); }
+  catch (e) { toast('실패했습니다. ' + e.message, true); }
 }
 
 export { deleteEntry, openFileViewer, projFileCardEl, projFileRowEl, projUpCardEl, renameEntry };

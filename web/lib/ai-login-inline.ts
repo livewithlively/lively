@@ -155,7 +155,7 @@ export function startInlineAiLogin(
       return;
     }
     if (st && (st.step === 'failed' || (purpose === 'login' && wasLoggedIn === true && st.exited === true && !exitOk))) {
-      view.failed(String(st.error || '로그인이 실패했어요'));
+      view.failed(String(st.error || '로그인이 실패했습니다'));
       //  폴링은 **멈추지 않는다** — 사람이 브라우저에서 되살릴 수도 있고, [다시 시도]가 새로 띄울 수도 있다.
       //  다만 간격을 늘려 헛도는 조회를 줄인다.
       setTimeout(() => { void tick(); }, TICK_MS * 2);
@@ -179,7 +179,7 @@ export function startInlineAiLogin(
     } catch (e) {
       //  [다시 시도] 로 그만둔 요청이 늦게 거절됐다 — 새로 띄운 카드에 옛 실패를 적지 않는다.
       if (!alive()) return;
-      view.failed(`여기서 바로 시작하지 못했어요 — ${(e as Error)?.message || e}`);
+      view.failed(`여기서 바로 시작하지 못했습니다. ${(e as Error)?.message || e}`);
       //  헤드리스(#4051)는 시작이 실패하면 조회하지 않는다 — 띄운 것이 없으니 조회는 «시작 중»·«늦네요» 로 방금 보인
       //   구체적 사유(암호화 키 없음 · tmux 없음 · 중계 실패)를 덮을 뿐이다. [다시 시도]가 새로 띄운다.
       if (purpose === 'headless') { stopped = true; return; }
@@ -220,7 +220,7 @@ export async function ensureLoginTerminal(
     ...loginSession,
   }) }) as { session?: { id?: string; label?: string } };
   const id = r && r.session && r.session.id;
-  if (!id) throw new Error('세션을 받지 못했어요');
+  if (!id) throw new Error('세션을 받지 못했습니다');
   return { id, label: (r.session && r.session.label) || label };
 }
 
