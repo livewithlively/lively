@@ -61,9 +61,11 @@ codesign --verify --strict --verbose=1 "$B"
 if [ ${#NOTARY[@]} -gt 0 ]; then ditto -c -k --keepParent "$B" out/tmp/app.zip; notarize out/tmp/app.zip; xcrun stapler staple "$B"; fi
 
 # 디스크 창(배경 · 아이콘 자리)은 앱을 묶는 도구와 같은 것으로 만든다.
+#  디스크 이름은 영문이어야 한다 — 한글이면 dmgbuild 가 마운트된 경로를 못 맞춰(NFC · NFD) 배경 자리를 적다가 죽는다(macOS 15 · 26 러너, 2026-12-27).
+VOL="$APP Setup"
 cat > out/tmp/dmg.json <<J
 { "appId": "$ID.setup", "productName": "$NAME", "mac": { "icon": "out/tmp/i.icns" }, "directories": { "output": "out/tmp/dmg", "buildResources": "out/tmp" }, "publish": null,
-  "dmg": { "title": "$NAME", "background": "out/tmp/background.png", "iconSize": 128, "iconTextSize": 13, "window": { "width": 540, "height": 372 }, "contents": [{ "x": 270, "y": 190 }], "artifactName": "$OUT.\${ext}", "writeUpdateInfo": false, "sign": false } }
+  "dmg": { "title": "$VOL", "background": "out/tmp/background.png", "iconSize": 128, "iconTextSize": 13, "window": { "width": 540, "height": 372 }, "contents": [{ "x": 270, "y": 190 }], "artifactName": "$OUT.\${ext}", "writeUpdateInfo": false, "sign": false } }
 J
 node -e 'const fs=require("fs"),p=require("path"),f="out/tmp/dmg.json",j=JSON.parse(fs.readFileSync(f));const a=(x)=>p.resolve(x);j.directories.output=a(j.directories.output);j.directories.buildResources=a(j.directories.buildResources);j.dmg.background=a(j.dmg.background);j.mac.icon=a(j.mac.icon);fs.writeFileSync(f,JSON.stringify(j))'
 HERE="$PWD"; (cd .. && CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dmg --universal --publish never --config "$HERE/out/tmp/dmg.json" --prepackaged "$HERE/$B")
