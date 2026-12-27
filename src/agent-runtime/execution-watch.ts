@@ -2,7 +2,7 @@
 import { itemsPool, one, q } from "../db/client.js";
 import { logger } from "../log.js";
 import { getNode } from "../node/store.js";
-import { isGuestNode, listCentralSessions, nodeOnline, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports, onNodeLease, onStopKey } from "../node/registry.js";
+import { isGuestNode, listCentralSessions, nodeOnline, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSettling, nodeSupports, onNodeLease, onStopKey } from "../node/registry.js";
 import { redactString } from "../org/ingest/redact.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
 import { CAPTURE_HOOK } from "../sessions/session-log-gate.js";
@@ -35,7 +35,7 @@ export function bindExecution():void {
       const go=()=>void run().catch(e=>logger.warn({err:(e as Error).message},"세션 이동을 정비로 미룬다"));
       setTimeout(()=>tenant ? withTenant(tenant,go) : go(),ms).unref();
     },
-    resting,discarded,picked,online:p=>p.kind==="node" && nodeOnline(p.id),
+    resting,discarded,picked,online:p=>p.kind==="node" && nodeOnline(p.id),settling:p=>p.kind==="node" && nodeSettling(p.id),
     placeName:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id};
   bindTransferBackend(()=>backend);
   onNodeLease(answerLeases);

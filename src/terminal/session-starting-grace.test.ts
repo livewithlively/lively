@@ -202,6 +202,17 @@ test("[6909] 되살릴 수 없는 노드 행도 자리표시자로 남기지 않
   assert.equal(r!.node?.name, "상민 맥북");
 });
 
+test("[6909] 막 끊긴 컴퓨터는 곧 붙을 수 있는 동안이라고 한다", async () => {
+  const { settlingAt, NODE_SETTLE_MS: S } = await import("../node/registry.js");
+  assert.deepEqual([
+    settlingAt(false, undefined, 1000, 1000 + S - 1),   // 서버가 막 떴고 아직 안 붙었다
+    settlingAt(false, undefined, 1000, 1000 + S),
+    settlingAt(false, 90_000, 0, 90_000 + S - 1),       // 붙어 있다가 막 끊겼다
+    settlingAt(false, 90_000, 0, 90_000 + S),
+    settlingAt(true, 90_000, 0, 90_001),                // 붙어 있다
+  ], [true, false, true, false, false]);
+});
+
 test("[4065-B15] ★ 배선 — 목록 두 곳은 켜고, 휴지통 묶음은 안 켠다", () => {
   const read = (p: string) => fs.readFileSync(new URL(`../../src/${p}`, import.meta.url), "utf8");
   const call = /listRestorableSessions\([^;]*?\{\s*startingGraceMs:\s*SESSION_STARTING_GRACE_MS\s*\}\)/;

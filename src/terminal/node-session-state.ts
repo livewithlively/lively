@@ -242,18 +242,19 @@ export async function decorateNodeRows(rows: SessionInfo[]): Promise<void> {
   if (!need.length) return;
   const live = new Map(liveNodes().map((n) => [n.id, n]));
   let db: Map<string, { name: string; platform: string | null }> | null = null;
-  const { rememberNodePlatform } = await import("../node/registry.js");
+  const { rememberNodePlatform, nodeSettling } = await import("../node/registry.js");
   for (const r of need) {
     const id = r.node!.id;
+    const settling = nodeSettling(id) ? { settling: true as const } : {};
     const l = live.get(id);
     if (!db) db = new Map((await listNodes().catch(() => [])).map((n) => [n.id, { name: n.name, platform: n.platform }]));
     const platform = db.get(id)?.platform ?? null;
     if (platform) rememberNodePlatform(id, platform);
     if (l) {
       // liveNodes 는 platform 을 안 들고, DB 행이 실행 OS 정본이다.
-      r.node = { id, name: l.name || id, online: l.online, platform };
+      r.node = { id, name: l.name || id, online: l.online, ...settling, platform };
       continue;
     }
-    r.node = { id, name: db.get(id)?.name || id, online: false, platform };
+    r.node = { id, name: db.get(id)?.name || id, online: false, ...settling, platform };
   }
 }

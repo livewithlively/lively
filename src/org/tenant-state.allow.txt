@@ -360,6 +360,7 @@ src/node/guest.ts waking
 src/node/registry.ts beatReplayAt
 src/node/registry.ts conns
 src/node/registry.ts departed
+src/node/registry.ts downAt
 src/node/registry.ts persisted
 src/node/registry.ts platforms
 src/node/registry.ts selfNodeCleaned
