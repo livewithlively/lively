@@ -48,7 +48,7 @@ async function shellSource() {
 }
 
 /** 가짜 문서 하나에서 셸을 돌린다. */
-async function runShell({ href, native = true, platform = "ios", store = {}, answers = {}, meta = false, local = null, page = null, fast = 1, online = true, bar = false }) {
+async function runShell({ href, native = true, platform = "ios", store = {}, answers = {}, meta = false, local = null, page = null, fast = 1, online = true, bar = false, seats = [], top = null }) {
   const u = new URL(href);
   const nav = [];
   const forms = [];
@@ -65,7 +65,8 @@ async function runShell({ href, native = true, platform = "ios", store = {}, ans
     readyState: "complete",
     visibilityState: "visible",
     getElementById: (id) => els[id] || null,
-    querySelectorAll: () => [],
+    querySelectorAll: (sel) => (sel === ".v2-phone-home-pulse" ? seats : []),
+    elementFromPoint: () => top,
     querySelector: (sel) => (meta && sel.includes("login-failed") ? {} : null),
     addEventListener(ev, cb) { (docListeners[ev] ||= []).push(cb); },
     createElement: (tag) => ({ tag, style: {}, children: [], appendChild(c) { this.children.push(c); }, submit() { forms.push(this); } }),
@@ -444,4 +445,38 @@ test("S32 뒤로 밀어 되살아난 시작 화면은 처음부터 다시 정한
   assert.deepEqual(s.nav, []);
   await s.emit("pageshow", { persisted: true });
   assert.deepEqual(s.nav, [["replace", "capacitor://localhost/"]]);
+});
+
+/** 홈의 보내기 단추에 있는 점 — inside 는 그 자리를 짚었을 때 나오는 요소. */
+function pulse(box) {
+  const inside = {};
+  return { inside, el: { style: {}, contains: (x) => x === inside, getBoundingClientRect: () => box } };
+}
+
+test("S33 홈 — 로고의 점이 앉을 자리를 알리고, 앉을 때까지 웹의 점을 숨긴다", async () => {
+  const hidden = pulse({ x: 0, y: 0, width: 0, height: 0 }), at = { x: 339, y: 361, width: 29, height: 29 }, dot = pulse(at);
+  let land;
+  const s = await runShell({ href: HOME, page: { app: { hidden: false } }, seats: [hidden.el, dot.el], top: dot.inside, fast: 4, answers: { "LivelyLaunch.hide": () => new Promise((r) => { land = r; }) } });
+  assert.deepEqual({ ...s.fake.calls.find((c) => c[0] === "LivelyLaunch.hide")[1] }, at);
+  assert.equal(dot.el.style.visibility, "hidden");
+  land();
+  await s.wait(20);
+  assert.equal(dot.el.style.visibility, "");
+});
+
+test("S34 앉았다는 답이 오지 않아도 1.5초면 웹의 점을 다시 보인다", async () => {
+  const dot = pulse({ x: 339, y: 361, width: 29, height: 29 });
+  const s = await runShell({ href: HOME, page: { app: { hidden: false } }, seats: [dot.el], top: dot.inside, fast: 10, answers: { "LivelyLaunch.hide": () => new Promise(() => {}) } });
+  await s.wait(150);
+  assert.ok(!s.covered());
+  assert.equal(dot.el.style.visibility, "");
+});
+
+test("S35 점이 다른 것에 가렸거나 화면에 없으면 자리를 주지 않는다", async () => {
+  const dot = pulse({ x: 339, y: 361, width: 29, height: 29 });
+  for (const top of [null, { contains: () => false }]) {
+    const s = await runShell({ href: HOME, page: { app: { hidden: false } }, seats: [dot.el], top, fast: 10 });
+    assert.deepEqual({ ...s.fake.calls.find((c) => c[0] === "LivelyLaunch.hide")[1] }, {});
+    assert.equal(dot.el.style.visibility, undefined);
+  }
 });

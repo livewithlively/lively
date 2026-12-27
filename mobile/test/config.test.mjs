@@ -138,10 +138,20 @@ test("F10 켤 때의 화면(#6916) — 시스템 첫 화면 · 덮개 · 시작 
   assert.match(cover, /jsName = "LivelyLaunch"/);
   assert.match(read("src/shell/main.mjs"), /registerPlugin\("LivelyLaunch"\)/);
   //  크기 — 한 곳만 바꾸면 넘어가는 순간 로고가 튄다.
-  assert.match(cover, /markSize: CGFloat = 132\b/);
-  assert.equal((story.match(/constant="132"/g) || []).length, 2);
+  assert.match(cover, /logoSize = CGSize\(width: 168, height: 46\)/);
+  assert.match(story, /firstAttribute="width" constant="168"/);
+  assert.match(story, /firstAttribute="height" constant="46"/);
   assert.match(story, /image="LaunchMark"/);
-  assert.match(start, /#opening svg \{ width: 132px; height: 132px;/);
+  assert.match(start, /\.logo \{ [^}]*width: 168px; height: 46px;/);
+  //  모양 — 시작 화면의 로고와 그림의 원본이 같다. 덮개가 그리는 점의 자리도 그 원본에서 나온다.
+  const logo = read("assets/launch-logo.svg"), glyphs = /<g fill="#15233B">(.*?)<\/g>/.exec(logo)[1];
+  assert.ok(start.includes(glyphs) && read("assets/launch-logo-dark.svg").includes(glyphs));
+  const [, vx, vy, vw, vh] = /viewBox="(\S+) (\S+) (\S+) (\S+)"/.exec(logo).map(Number);
+  const [, dx, dy, ds] = /translate\((\S+) (\S+)\) scale\((\S+)\)/.exec(logo).map(Number);
+  assert.ok(start.includes(`viewBox="${vx} ${vy} ${vw} ${vh}"`) && start.includes(`translate(${dx} ${dy}) scale(${ds})`));
+  const k = 168 / vw, [, ox, oy] = /dotOffset = CGPoint\(x: (\S+), y: (\S+)\)/.exec(cover).map(Number);
+  assert.ok(Math.abs((dx + 50 * ds - vx - vw / 2) * k - ox) < 0.02 && Math.abs((dy + 50 * ds - vy - vh / 2) * k - oy) < 0.02, "점의 자리");
+  assert.ok(cover.includes(`unit: CGFloat = ${ds} * 168 / ${vw}`));
   //  색 — 밝을 때와 어두울 때.
   const set = JSON.parse(read("ios/App/App/Assets.xcassets/LaunchBackground.colorset/Contents.json"));
   const hex = (c) => "#" + ["red", "green", "blue"].map((k) => c.color.components[k].slice(2)).join("");
@@ -149,12 +159,14 @@ test("F10 켤 때의 화면(#6916) — 시스템 첫 화면 · 덮개 · 시작 
   assert.deepEqual([...start.matchAll(/--bg: (#[0-9A-F]{6})/g)].map((m) => m[1]), ["#FFFFFF", "#111726"]);
   assert.deepEqual([...start.matchAll(/--mint: (#[0-9A-F]{6})/g)].map((m) => m[1]), ["#16C79A", "#36E0A8"]);
   //  로고 그림 — 크기와 색 공간. 색 공간이 새겨지지 않으면 넘어가는 순간 민트가 튄다(scripts/gen-launch-mark.swift 머리말).
-  const mark = JSON.parse(read("ios/App/App/Assets.xcassets/LaunchMark.imageset/Contents.json"));
-  assert.equal(mark.images.length, 6);
-  for (const { filename, scale } of mark.images) {
-    const png = readFileSync(new URL(`../ios/App/App/Assets.xcassets/LaunchMark.imageset/${filename}`, import.meta.url));
-    assert.equal(png.readUInt32BE(16), 132 * parseInt(scale, 10), filename);
-    assert.ok(png.includes("sRGB") || png.includes("iCCP"), `${filename}: 색 공간이 없다`);
+  for (const set of ["LaunchMark", "LaunchLetters"]) {
+    const { images } = JSON.parse(read(`ios/App/App/Assets.xcassets/${set}.imageset/Contents.json`));
+    assert.equal(images.length, 6);
+    for (const { filename, scale } of images) {
+      const png = readFileSync(new URL(`../ios/App/App/Assets.xcassets/${set}.imageset/${filename}`, import.meta.url)), n = parseInt(scale, 10);
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [168 * n, 46 * n], filename);
+      assert.ok(png.includes("sRGB") || png.includes("iCCP"), `${filename}: 색 공간이 없다`);
+    }
   }
 });
 
@@ -167,7 +179,7 @@ test("F11 켤 때의 화면(#6916) — 네이티브의 한도는 셸의 한도�
 test("F12 시작 화면(#6916) — 로고만 보이는 모습으로 서고, 로그인 화면은 셸이 정한 뒤에만 보인다", () => {
   const start = read("www/index.html");
   assert.match(start, /<html lang="ko" data-view="opening">/);
-  assert.match(start, /html\[data-view="opening"\] main \{ visibility: hidden; \}/);
+  assert.match(start, /html\[data-view="opening"\] #panel \{ display: none; \}/);
   for (const id of ["opening", "login", "retry", "status"]) assert.match(start, new RegExp(`id="${id}"`));
 });
 
@@ -180,4 +192,11 @@ test("F13 웹의 신호(#6916) — 셸을 세우지 않고 끝나는 부팅(공�
     const at = web.indexOf(early);
     assert.ok(at > 0 && at < booting, early);
   }
+});
+
+test("F14 점이 앉을 자리(#6916) — 셸이 찾는 이름이 홈의 보내기 단추에 있고, 그 그림의 폭으로 크기를 맞춘다", () => {
+  //  웹에서 이름을 바꾸면 점이 날아가지 않고 로고가 옅어지기만 한다 — 조용히 빠지므로 여기서 잡는다.
+  const composer = read("../web/v2/launch-composer.ts"), name = /querySelectorAll\("\.([\w-]+)"\)/.exec(read("src/shell/launch.mjs"))[1];
+  assert.match(composer, new RegExp(`class: '${name}', viewBox: '17\\.2 17\\.2 65\\.6 65\\.6'`));
+  assert.match(read("ios/App/App/LivelyLaunchCover.swift"), /seatUnits: CGFloat = 65\.6\b/);
 });
