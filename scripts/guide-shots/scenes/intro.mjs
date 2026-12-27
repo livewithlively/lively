@@ -10,7 +10,7 @@ export default {
     s.card({ kicker: '라이블리 둘러보기', title: '팀이 AI와 함께 일하는 곳', sub: '세션, 프로젝트, 자료, 지식. 이 넷이 어떻게 이어지는지 봅니다.', hold: 3.6 });
 
     await s.open('#/s/' + WORKING, 3800);
-    await s.shot({ say: '세션은 AI에게 일 하나를 맡기는 자리입니다.', focus: null, hold: 3.2, cur: false });
+    await s.shot({ say: '세션은 AI에게 일 하나를 시키는 대화창입니다.', focus: null, hold: 3.2, cur: false });
     await s.shot({ say: 'AI는 답하기 전에 팀의 지식을 찾아 읽습니다. 배경을 길게 설명하지 않아도 됩니다.', focus: TERM, hold: 4.2, cur: false });
     await s.shot({ say: '세션은 중앙 컴퓨터나 연결한 내 컴퓨터에서 실행됩니다. 화면을 닫아도 일은 계속됩니다.', focus: null, hold: 4.2, cur: false });
 
@@ -31,8 +31,8 @@ export default {
     await s.shot({ hold: 3.4 });
 
     await s.open('#/app/context', 3600);
-    await s.shot({ say: '이 넷은 한 줄로 이어집니다. 외부 앱에서 자료를 모으고, 자료를 지식으로 정리하고, AI 세션이 그 지식을 읽습니다.', focus: C.locator('.cxm-lane').first(), pad: 30, hold: 6, cur: false });
+    await s.shot({ say: '이 넷은 차례로 이어집니다. 외부 앱에서 자료를 모으고, 자료를 지식으로 정리하고, AI 세션이 그 지식을 읽습니다.', focus: C.locator('.cxm-lane').first(), pad: 30, hold: 6, cur: false });
     s.card({ kicker: '누가 보나', title: '지식과 자료는 워크스페이스가 함께 씁니다', sub: '누가 볼지는 관리자가 「수집 · 증류」의 「공개범위」에서 정합니다.', hold: 4.4 });
-    s.card({ kicker: '다음', title: '「시작하기」에서 직접 해 봅니다', sub: '사용 가이드가 한 걸음씩 안내합니다.', hold: 3.4 });
+    s.card({ kicker: '다음', title: '「시작하기」에서 직접 해 봅니다', sub: '사용 가이드가 단계별로 안내합니다.', hold: 3.4 });
   },
 };

@@ -18,8 +18,8 @@ export function conceptIndexView(env: GuideEnv): HTMLElement {
   return el('div', { class: 'gc gc-index' },
     el('header', { class: 'gc-head' },
       el('p', { class: 'gd-kicker' }, el('a', { href: '#/learn', text: '사용 가이드' })),
-      el('h1', { class: 'gd-h1', text: '라이블리가 돌아가는 원리' }),
-      el('p', { class: 'gc-one', text: '화면 뒤에서 무슨 일이 일어나는지를 다섯 가지로 나눠 설명합니다. 첫 번째부터 읽는 것을 권합니다.' })),
+      el('h1', { class: 'gd-h1', text: '라이블리의 동작 원리' }),
+      el('p', { class: 'gc-one', text: '라이블리가 자료를 정리하는 방법과 AI를 실행하는 방법을 다섯 가지로 나눠 설명합니다. 첫 번째부터 읽는 것을 권합니다.' })),
     el('div', { class: 'gc-index-cols' },
       el('ol', { class: 'gc-list' }, ...CONCEPTS.map((c, i) =>
         el('li', {}, el('a', { class: 'gc-row', href: conceptHref(c.id) },

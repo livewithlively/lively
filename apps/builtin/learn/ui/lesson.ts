@@ -14,7 +14,7 @@ import { guideHrefOf } from './route.js';
 const hrefOf = (id: string): string => guideHrefOf({ view: 'start', slug: id });
 
 function rail(cur: Lesson): HTMLElement {
-  return el('aside', { class: 'gl-rail', 'aria-label': '걸음 목록' },
+  return el('aside', { class: 'gl-rail', 'aria-label': '단계 목록' },
     ...TRACKS.map((t) => el('div', { class: 'gl-track' },
       el('h2', { text: t.title }),
       el('ol', {}, ...t.lessons.map((id, i) => {
@@ -50,7 +50,7 @@ export function lessonView(env: GuideEnv, lesson: Lesson, go: (href: string) => 
     doneBtn.classList.toggle('is-checked', ok);
     replaceKids(doneBtn,
       ok ? guideIcon('check', 'gd-btn-ic') : null,
-      el('span', { text: ok ? (next ? '마친 걸음입니다. 다음 걸음으로' : '마친 걸음입니다. 첫 화면으로') : (next ? '이 걸음을 마쳤습니다' : '마지막 걸음을 마쳤습니다') }),
+      el('span', { text: ok ? (next ? '마친 단계입니다. 다음 단계로' : '마친 단계입니다. 첫 화면으로') : (next ? '이 단계를 마쳤습니다' : '마지막 단계를 마쳤습니다') }),
       !ok ? guideIcon('chevR', 'gd-btn-ic') : null);
   };
   doneBtn.addEventListener('click', () => {
@@ -65,7 +65,7 @@ export function lessonView(env: GuideEnv, lesson: Lesson, go: (href: string) => 
     doc.body,
     lesson.tryIt && env.shell ? el('div', { class: 'gl-try' },
       el('a', { class: 'gd-btn', href: lesson.tryIt.href }, guideIcon('open', 'gd-btn-ic'), el('span', { text: lesson.tryIt.label })),
-      el('span', { text: '실제 화면으로 이동합니다. 맨 윗줄의 뒤로 가기 단추를 누르면 이 걸음으로 돌아옵니다.' })) : null,
+      el('span', { text: '실제 화면으로 이동합니다. 맨 윗줄의 뒤로 가기 단추를 누르면 이 단계로 돌아옵니다.' })) : null,
     moreLinks('더 자세히', lesson.more));
 
   return el('div', { class: 'gl' },
@@ -75,7 +75,7 @@ export function lessonView(env: GuideEnv, lesson: Lesson, go: (href: string) => 
         el('p', { class: 'gd-kicker' },
           el('a', { href: '#/learn', text: '시작하기' }),
           track ? el('span', { text: track.title }) : null,
-          track ? el('span', { text: track.lessons.length + '걸음 가운데 ' + nth + '번째' }) : null,
+          track ? el('span', { text: track.lessons.length + '단계 가운데 ' + nth + '단계' }) : null,
           el('span', { text: lesson.minutes + '분' })),
         el('h1', { class: 'gd-h1', text: lesson.title }),
         el('p', { class: 'gl-goal', text: lesson.goal })),

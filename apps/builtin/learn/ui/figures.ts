@@ -108,7 +108,7 @@ function figEntities(): HTMLElement {
     arrow([[170, 250], [298, 250]], 'is-dash'), arrow([[95, 218], [95, 170], [320, 170], [320, 116]], 'is-dash'), label(190, 170, '분류를 정합니다', 'is-plain'),
     box(20, 48, 150, 64, '자료', '외부 앱과 파일의 원문'),
     box(300, 48, 160, 64, '지식', '위키에 남는 문서', 'is-main'),
-    box(590, 48, 150, 64, 'AI 세션', 'AI와 일하는 한 자리'),
+    box(590, 48, 150, 64, 'AI 세션', 'AI와 일하는 대화창'),
     sv('g', { class: 'gd-s-box is-proj' }, sv('rect', { x: 300, y: 220, width: 180, height: 96, rx: 12 })),
     sv('text', { x: 390, y: 246, class: 'gd-s-t', 'text-anchor': 'middle' }, '프로젝트'),
     sv('g', { class: 'gd-s-chip' },
@@ -139,7 +139,7 @@ function place(icon: string, title: string, sub: string): HTMLElement {
   return el('div', { class: 'gd-pl-p' }, el('div', { class: 'gd-node-h' }, guideIcon(icon, 'gd-node-ic'), el('b', { text: title })), el('p', { class: 'gd-node-s', text: sub }));
 }
 function figPipeline(): HTMLElement {
-  return figure('pipeline', '흰 칸은 맥락이 머무는 곳이고, 어두운 칸은 그 사이에서 자동으로 실행되는 기능입니다.',
+  return figure('pipeline', '흰 칸은 저장되는 곳이고, 어두운 칸은 자동으로 하는 작업입니다.',
     el('div', { class: 'gd-pl' },
       place('apps', '외부 앱', '슬랙, 노션, 메일처럼 자료가 생기는 곳입니다.'),
       machine('수집기', '원문을 가져옵니다'),
@@ -178,7 +178,7 @@ function binLink(go: string, back: string): HTMLElement {
     back ? el('span', { class: 'gd-binlink-back' }, el('span', { class: 'gd-link-line', 'aria-hidden': 'true' }), el('span', { text: back })) : null);
 }
 function figBins(): HTMLElement {
-  return figure('bins', '위 글자는 치우는 동작이고, 아래 글자는 되돌리는 동작입니다. 휴지통에서 완전히 지우기 전까지는 되돌릴 수 있습니다.',
+  return figure('bins', '위 글자는 숨기거나 지우는 동작이고, 아래 글자는 되돌리는 동작입니다. 휴지통에서 완전히 지우기 전까지는 되돌릴 수 있습니다.',
     el('div', { class: 'gd-bins' },
       binStep('home', '홈 목록'),
       binLink('목록에서 숨기기', '홈 목록으로'),
@@ -198,12 +198,12 @@ function dotRow(kind: string, name: string, mean: string): HTMLElement {
     el('span', { text: mean }));
 }
 function figDots(): HTMLElement {
-  return figure('dots', '사이드바의 세션 이름 앞에 서는 점입니다.',
+  return figure('dots', '사이드바의 세션 이름 앞에 보이는 점입니다.',
     el('div', { class: 'gd-dots' },
       dotRow('wait', '확인 필요', '내 승인이나 선택을 기다립니다.'),
       dotRow('busy', '작업 중', 'AI가 지금 일하고 있습니다.'),
       dotRow('done', '작업 완료', '시킨 일이 끝났고 아직 열어 보지 않았습니다.'),
-      dotRow('err', '오류', '일이 중간에 멈췄습니다. 세션을 열어 까닭을 확인합니다.')));
+      dotRow('err', '오류', '일이 중간에 멈췄습니다. 세션을 열어 이유를 확인합니다.')));
 }
 
 const FIGS: Record<string, () => HTMLElement> = {

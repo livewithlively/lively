@@ -74,13 +74,13 @@ export function guideSearch(q: string, max = 10): GuideHit[] {
 }
 
 /** 찾기 결과 한 줄. kind 는 줄 머리의 이름표다. */
-export interface GuideFound { kind: '걸음' | '원리' | '앱' | '하는 법' | '설명서'; title: string; sub: string; href: string; snippet: string }
+export interface GuideFound { kind: '단계' | '원리' | '앱' | '하는 법' | '설명서'; title: string; sub: string; href: string; snippet: string }
 
 interface Short { kind: GuideFound['kind']; title: string; href: string; text: string; lead: string }
 let shorts: Short[] | null = null;
 function buildShorts(): Short[] {
   const out: Short[] = [];
-  for (const l of LESSONS) out.push({ kind: '걸음', title: l.title, href: guideHrefOf({ view: 'start', slug: l.id }), lead: l.goal, text: plainOf(l.md) });
+  for (const l of LESSONS) out.push({ kind: '단계', title: l.title, href: guideHrefOf({ view: 'start', slug: l.id }), lead: l.goal, text: plainOf(l.md) });
   for (const c of CONCEPTS) out.push({ kind: '원리', title: c.title, href: guideHrefOf({ view: 'how', slug: c.id }), lead: c.one, text: plainOf(c.md) });
   for (const a of APP_CARDS) out.push({ kind: '앱', title: a.title, href: guideHrefOf({ view: 'apps', slug: '', anchor: a.id }), lead: a.what, text: a.when });
   for (const g of TASK_GROUPS) for (const t of g.links) out.push({ kind: '하는 법', title: t.label, href: t.href, lead: g.title, text: '' });

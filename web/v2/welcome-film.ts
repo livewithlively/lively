@@ -47,7 +47,7 @@ export const GUIDE_FILM: FilmSpec = {
   src: 'media/welcome-guide.mp4',
   poster: 'media/welcome-guide-poster.jpg',
   label: '사용 가이드(라이블리 동작원리)',
-  blurb: '자료를 모아 지식으로 정리하고 AI에게 건네는 원리를, 실제 화면에서 어디서 보이는지와 함께 1분 10초 남짓 영상으로 설명합니다. 소리는 없습니다.',
+  blurb: '자료를 모아 지식으로 정리하고 AI에게 전달하는 원리를 실제 화면과 함께 1분 10초 남짓 영상으로 설명합니다. 소리는 없습니다.',
   sound: false,
 };
 /** 라이블리 둘러보기(#5598) — AI 세션 · 프로젝트 · 자료 · 지식이 무엇이고 어떻게 이어지며 누구에게 보이는지. 안내 카드 5장과 같은 이야기의 영상판.

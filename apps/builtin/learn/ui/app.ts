@@ -115,7 +115,7 @@ function build(env: GuideEnv): Frame {
   const root = el('div', { class: 'gd ds3' + (env.shell ? '' : ' gd-flowmode') },
     el('header', { class: 'gd-top' },
       el('a', { class: 'gd-brand', href: '#/learn' }, guideIcon('learn', 'gd-crumb-ic'), el('span', { text: GUIDE_TITLE })),
-      el('nav', { class: 'gd-tabs', 'aria-label': '가이드의 갈래' }, ...tabs.map((t) => t.a)),
+      el('nav', { class: 'gd-tabs', 'aria-label': '가이드 메뉴' }, ...tabs.map((t) => t.a)),
       el('span', { class: 'gd-sp' }),
       el('label', { class: 'gd-find' }, guideIcon('search', 'gd-find-ic'), find, panel)),
     view);

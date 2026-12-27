@@ -11,7 +11,7 @@ export default {
     await s.open('#/');
     await s.shot({ say: '화면은 어디서나 같은 구역으로 되어 있습니다.', focus: null, hold: 3, cur: false });
     await s.shot({ say: '왼쪽 끝은 레일입니다. 맨 위가 워크스페이스이고, 그 아래에서 갈 곳을 고릅니다.', focus: ['.v2-rail-stack', '.v2-rail-it[data-key="learn"]'], pad: 130, spot: ['.v2-rail-stack', '.v2-rail-it[data-key="learn"]'], hold: 4, cur: false });
-    await s.shot({ say: '「홈」과 「가져오기」는 늘 있고, 그 아래에는 최근에 연 앱이 놓입니다.', hold: 3.6, cur: false });
+    await s.shot({ say: '「홈」과 「가져오기」는 늘 있고, 그 아래에는 최근에 연 앱이 보입니다.', hold: 3.6, cur: false });
     await s.point('.v2-rail-me', { say: '맨 아래의 내 프로필에서 AI 계정과 내 컴퓨터를 관리합니다.', focus: ['.v2-rail-it[data-key="apps"]', '.v2-rail-me'], pad: 170, hold: 3.4 });
     await s.shot({ say: '레일 옆의 사이드바에는 세션이 프로젝트별로 보입니다. 점의 색이 지금 상태입니다.', focus: [ROWBOX(NEEDS), ROWBOX(DONE)], pad: 60, hold: 4.2, cur: false });
     await s.shot({ say: '가운데는 홈입니다. 시킬 일을 적어 보내는 곳입니다.', focus: '.v2-launch', pad: 90, hold: 2.6, cur: false });
@@ -29,8 +29,8 @@ export default {
     await s.click('.v2-rail-it[data-key="apps"]', { say: '다른 앱은 레일의 [앱]에서 찾습니다.', focus: null, hold: .5, wait: 1300 });
     await s.shot({ say: 'WIKI, 자료, 자동화, 휴지통 같은 앱이 모두 여기에 있습니다.', hold: 3.6, cur: false });
     await s.page.keyboard.press('Escape'); await s.wait(600);
-    await s.click('.v2-omnib', { say: '찾을 것이 있으면 맨 윗줄의 검색을 누릅니다. Mac 에서는 ⌘K, Windows 에서는 Alt+K 입니다.', hold: .5, wait: 900 });
+    await s.click('.v2-omnib', { say: '찾을 것이 있으면 맨 윗줄의 검색을 누릅니다. Mac에서는 ⌘K, Windows에서는 Alt+K입니다.', hold: .5, wait: 900 });
     await s.shot({ hold: 3.4, cur: false });
-    s.card({ kicker: '다음', title: '홈에서 첫 지시를 보내 보세요', sub: '사용 가이드의 「시작하기」가 한 걸음씩 안내합니다.', hold: 3.4 });
+    s.card({ kicker: '다음', title: '홈에서 첫 지시를 보내 보세요', sub: '사용 가이드의 「시작하기」가 단계별로 안내합니다.', hold: 3.4 });
   },
 };

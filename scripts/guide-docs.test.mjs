@@ -380,7 +380,7 @@ const FIG_NAMES = [...figTable.matchAll(/^\s+'?([a-z0-9-]+)'?: fig/gm)].map((m) 
   const f = (s, n) => search.guideFind(s, n);
   const l0 = LESSONS[1];
   const f1 = f(l0.title);
-  ok(f1.length > 0 && f1[0].kind === "걸음" && f1[0].href === "#/learn/start/" + l0.id, "R8 걸음 제목으로 찾으면 그 걸음이 맨 앞에 온다", JSON.stringify(f1.slice(0, 3).map((h) => [h.kind, h.title])));
+  ok(f1.length > 0 && f1[0].kind === "단계" && f1[0].href === "#/learn/start/" + l0.id, "R8 걸음 제목으로 찾으면 그 걸음이 맨 앞에 온다", JSON.stringify(f1.slice(0, 3).map((h) => [h.kind, h.title])));
   const f2 = f("휴지통", 30);
   ok(f2.some((h) => h.kind === "앱") && f2.some((h) => h.kind === "설명서") && f2.findIndex((h) => h.kind === "앱") < f2.findIndex((h) => h.kind === "설명서"), "R8 짧은 글(앱 카드)이 설명서보다 앞에 온다", JSON.stringify(f2.slice(0, 5).map((h) => [h.kind, h.title])));
   const all = ["세션", "프로젝트", "가져오기", "맥락", "컴퓨터", "AI"].flatMap((w) => f(w, 30));

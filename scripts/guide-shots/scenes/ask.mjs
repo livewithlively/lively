@@ -11,7 +11,7 @@ export default {
     await s.click('.v2-dest-in', { say: '위 칸에서 프로젝트를 고릅니다. 비워 두면 새 프로젝트가 만들어집니다.', hold: .5, wait: 900 });
     await s.click(s.page.locator('.v2-dest-row', { hasText: '가을 메뉴 출시' }).first(), { hold: .6, wait: 700 });
     await s.point('.v2-run-prov', { say: '아래 줄에서 컴퓨터와 AI, 모델을 고릅니다. 처음에는 그대로 둡니다.', hold: 2.4 });
-    await s.click('.v2-launch-send', { say: '[시키기]를 누르거나 Enter 를 누릅니다.', hold: .5, wait: 3400 });
+    await s.click('.v2-launch-send', { say: '[시키기]를 누르거나 Enter를 누릅니다.', hold: .5, wait: 3400 });
     await s.shot({ say: '이 일을 맡은 세션이 열립니다.', focus: null, hold: 2.2, cur: false });
     await s.flow((FLOW[NEW_SESSION] || []).map((t) => () => s.term(NEW_SESSION, t)), { say: 'AI가 팀의 지식을 찾아 읽고 답을 씁니다.', focus: TERM, per: .95, hold: 2.6, settle: 350 });
     await s.post('/__runtime', { flowDone: true });

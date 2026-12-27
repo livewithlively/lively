@@ -23,12 +23,12 @@ function trackCard(t: Track): HTMLElement {
         el('span', { class: 'gh-step-n', 'aria-hidden': 'true' }, ok ? guideIcon('check', 'gh-step-ic') : String(i + 1)),
         el('span', { class: 'gh-step-t' }, el('b', { text: l.title }), el('span', { text: l.goal })),
         el('span', { class: 'gh-step-m', text: l.minutes + '분' }),
-        ok ? el('span', { class: 'gd-sr', text: '마친 걸음' }) : null));
+        ok ? el('span', { class: 'gd-sr', text: '마친 단계' }) : null));
   });
   return el('section', { class: 'gh-track' },
     el('header', { class: 'gh-track-h' },
       el('div', {}, el('h3', { text: t.title }), el('p', { text: t.lead })),
-      el('span', { class: 'gh-track-n', text: t.lessons.length + '걸음 가운데 ' + done + '걸음' })),
+      el('span', { class: 'gh-track-n', text: t.lessons.length + '단계 가운데 ' + done + '단계 마침' })),
     el('div', { class: 'gh-meter', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(t.lessons.length), 'aria-valuenow': String(done), 'aria-label': t.title + ' 진행' },
       el('i', { style: 'width:' + Math.round((done / t.lessons.length) * 100) + '%' })),
     el('ol', { class: 'gh-steps' }, ...steps));
@@ -49,26 +49,26 @@ export function homeView(env: GuideEnv): HTMLElement {
 
   const cta = nextLesson
     ? el('a', { class: 'gd-btn is-primary', href: lessonHref(nextLesson.id) },
-      el('span', { text: done ? '이어서 하기' : '첫 걸음 시작하기' }), guideIcon('chevR', 'gd-btn-ic'))
+      el('span', { text: done ? '이어서 하기' : '1단계 시작하기' }), guideIcon('chevR', 'gd-btn-ic'))
     : el('a', { class: 'gd-btn', href: lessonHref(order[0]) }, el('span', { text: '처음부터 다시 보기' }));
   const status = done
-    ? (nextLesson ? '다음 걸음은 「' + nextLesson.title + '」입니다. ' + order.length + '걸음 가운데 ' + done + '걸음을 마쳤습니다.' : order.length + '걸음을 모두 마쳤습니다. 더 알고 싶은 것은 아래에서 찾습니다.')
+    ? (nextLesson ? '다음 단계는 「' + nextLesson.title + '」입니다. ' + order.length + '단계 가운데 ' + done + '단계를 마쳤습니다.' : order.length + '단계를 모두 마쳤습니다. 더 알고 싶은 것은 아래에서 찾습니다.')
     : '';
 
   const hero = el('section', { class: 'gh-hero' },
     el('div', { class: 'gh-hero-t' },
       el('h1', { class: 'gd-h1', text: '사용 가이드' }),
-      el('p', { class: 'gh-lead', text: '처음이라면 아래 걸음을 차례로 따라 해 보세요. 한 걸음은 2분에서 3분이면 끝납니다.' }),
+      el('p', { class: 'gh-lead', text: '처음이라면 아래 단계를 차례로 따라 해 보세요. 한 단계는 1분에서 3분이면 끝납니다.' }),
       el('div', { class: 'gh-cta' }, cta, el('a', { class: 'gd-btn is-quiet', href: guideHrefOf({ view: 'how', slug: 'context' }) }, el('span', { text: '원리부터 보기' }))),
       status ? el('p', { class: 'gh-status', text: status }) : null),
     intro ? filmCard(env, intro, 'gh-hero-film') : null);
 
   const start = el('section', { class: 'gh-sec', 'aria-label': '시작하기' },
-    secHead('시작하기', '위에서부터 차례로 따라 합니다. 마친 걸음에는 표시가 남습니다.'),
+    secHead('시작하기', '위에서부터 차례로 따라 합니다. 마친 단계에는 표시가 남습니다.'),
     el('div', { class: 'gh-tracks' }, ...TRACKS.map(trackCard)));
 
   const how = el('section', { class: 'gh-sec', 'aria-label': '원리' },
-    secHead('라이블리가 돌아가는 원리', '화면 뒤에서 무슨 일이 일어나는지 알면 쓰기가 쉬워집니다.', { label: '모두 보기', href: guideHrefOf({ view: 'how', slug: '' }) }),
+    secHead('라이블리의 동작 원리', '라이블리가 자료를 어떻게 정리하고 AI를 어디에서 실행하는지 알면 쓰기가 쉬워집니다.', { label: '모두 보기', href: guideHrefOf({ view: 'how', slug: '' }) }),
     el('div', { class: 'gh-concepts' }, ...CONCEPTS.map((c) =>
       el('a', { class: 'gh-concept', href: guideHrefOf({ view: 'how', slug: c.id }) },
         tile(c.icon), el('b', { text: c.title }), el('span', { text: c.one })))));
@@ -94,7 +94,7 @@ export function homeView(env: GuideEnv): HTMLElement {
   const manual = el('section', { class: 'gh-manual', 'aria-label': '설명서' },
     el('div', { class: 'gh-manual-t' },
       el('h2', { text: '설명서' }),
-      el('p', { text: '모든 화면과 기능을 자세히 적은 문서 ' + DOC_PAGES.length + '장입니다. 위쪽 찾기 칸에 낱말을 넣으면 바로 그 대목으로 갑니다.' }),
+      el('p', { text: '모든 화면과 기능을 자세히 적은 문서 ' + DOC_PAGES.length + '장입니다. 위쪽 찾기 칸에 낱말을 입력하면 그 내용이 있는 곳으로 이동합니다.' }),
       el('a', { class: 'gd-btn', href: guideHrefOf({ view: 'docs', slug: '' }) }, el('span', { text: '설명서 열기' }), guideIcon('chevR', 'gd-btn-ic'))),
     el('ul', { class: 'gh-manual-g' }, ...DOC_GROUPS.map((g) =>
       el('li', {}, el('a', { href: guideHrefOf({ view: 'docs', slug: '', anchor: g.key }) }, guideIcon(g.icon, 'gh-task-ic'), el('span', { text: g.title }), el('i', { text: String(g.slugs.length) }))))));
