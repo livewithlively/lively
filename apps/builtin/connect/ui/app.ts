@@ -3043,6 +3043,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       : lg ? [it.label + HUB_COPY.nowMe, RUN.flow ? loginReason(it.label, { why: RUN.flow.why ?? null, ends: RUN.flow.ends ?? null, pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })
         : `${loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })} ${HUB_COPY.loginNext}`]
       : codeNow ? [it.label + HUB_COPY.codePickT, HUB_COPY.codePickS]
+      : pick && teamReview ? [HUB_COPY.teamPickT, HUB_COPY.teamPickS]   // 슬랙 차례에서 연 고르기 — 왼쪽도 같은 일을 말한다
       : slackOut && !dnow!.err ? (dnow!.external ? [TEAM_UI_COPY.slackWaitT, HUB_COPY.slackOutWaitS] : [TEAM_UI_COPY.slackAskT, HUB_COPY.slackOutS])
       : dir ? (dnow && dnow.err ? [it.label + HUB_COPY.nowDirectErr, team && !teamTool(it) ? dnow.err : `${dnow.err} ${HUB_COPY.directSkipHint}`]
         : dnow?.external ? [it.label + ' 연결을 기다리고 있어요', '브라우저에서 로그인하고 [허용]을 누르면 다음 단계로 넘어갑니다.']
