@@ -276,6 +276,11 @@ test("M2 같은 팀의 대화용 앱이 있으면 기존 봇 하나로 고른 �
   const r = await run();
   assert.ok(r.done);
   assert.deepEqual([r.bridge?.id, w.state.bridge_id, w.calls.save, w.calls.post], ["liv-t12345", "liv-t12345", [], 1]);
+  const after = await teamOnboardingView(ADMIN, d);
+  assert.deepEqual([v.chat_url, after.on && after.chat_url], [null, "https://slack.com/app_redirect?app=A12345&team=T12345"], "★ M2 끝난 뒤 리브와의 대화 주소를 주지 않는다");
+  d.getBridge = async () => { throw new Error("db"); };
+  const down = await teamOnboardingView(ADMIN, d);
+  assert.equal(down.on && down.chat_url, null, "M2 주소를 못 읽어도 상태는 답한다");
   await rejects(run(), 409);
   assert.equal(w.calls.post, 1);
 });

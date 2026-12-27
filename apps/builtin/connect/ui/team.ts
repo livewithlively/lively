@@ -240,8 +240,8 @@ export function teamEndFlow(o: {
   ws: string; date?: Date; survey(id: string, label: string): void; close(): void; connect?(picks: string[]): Promise<boolean>; toolErr?: string; spot?: TeamEndSpot | null; moved?(s: TeamEndSpot): void;
   channels?: { load(): Promise<TeamChannelsSeen>; save(ids: string[] | null): Promise<void> };
   tools?(): TeamToolGroup[];
-  /** [슬랙 열기] 의 주소 — 슬랙 앱을 못 여는 옛 데스크톱 앱에는 슬랙의 웹 주소를 준다. */
-  slackUrl?: string;
+  /** [슬랙 열기] 의 주소 — 그 장을 그릴 때 읽는다(리브와의 대화 주소는 늦게 온다). */
+  slackUrl: () => string;
 }): TeamEndFlow {
   const C = TEAM_UI_COPY;
   let stage: TeamEndStage = o.spot?.stage ?? 'card';
@@ -411,7 +411,7 @@ export function teamEndFlow(o: {
           el('div', { class: 'cnh-tart-in' }, el('em', { text: C.slackT[1] }), el('span', { text: ' ' + C.slackAsk }), el('i', {})))),
         head(C.slackT, C.slackS),
         //  (#6911 · 원준 2026-12-27) [슬랙 열기] 는 슬랙만 연다 — 종전에는 슬랙은 안 열리고 이 화면이 홈으로 넘어갔다. 처음 설정은 [라이블리로 가기] 가 끝낸다.
-        el('a', { class: 'cnh-tend-go cnh-slack-open', href: o.slackUrl ?? 'slack://open', target: '_blank', rel: 'noopener', 'data-act': 'slack', text: C.slackGo }),
+        el('a', { class: 'cnh-tend-go cnh-slack-open', href: o.slackUrl(), target: '_blank', rel: 'noopener', 'data-act': 'slack', text: C.slackGo }),
         el('button', { class: 'cnh-tend-skip cnh-plan-fin', type: 'button', 'data-act': 'home', text: C.slackHome, onclick: () => o.close() }),
         dots()));
     }

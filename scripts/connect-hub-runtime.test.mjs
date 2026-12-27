@@ -408,7 +408,7 @@ async function PAGE_MAIN() {
     if (p === "/api/ui/me/team-onboarding") srv.teamAsks = (srv.teamAsks || 0) + 1;
     if (p === "/api/ui/me/team-onboarding" && srv.teamUnknown > 0) { srv.teamUnknown--; return J({ on: false, unknown: true }); }
     if (p === "/api/ui/me/team-onboarding" && srv.teamDown > 0) { srv.teamDown--; return J({ error: "Gateway Timeout" }, 504); }
-    if (p === "/api/ui/me/team-onboarding") return srv.team === "404" ? J({ error: "없는 주소" }, 404) : J(srv.team || { on: false });
+    if (p === "/api/ui/me/team-onboarding") return srv.team === "404" ? J({ error: "없는 주소" }, 404) : J(srv.team ? { ...srv.team, chat_url: "https://slack.com/app_redirect?app=A1&team=T1" } : { on: false });
     //  느린 서버 — 처음 설정 진행 · 자료 정리 자리가 오래 걸린다(실측 3초 · 1초). 풀어 줄 때까지 답하지 않는다.
     if (srv.hang && (p === "/api/ui/me/headless" || (p === W && !post))) await srv.hang;
     if (p === "/api/ui/me/headless") return srv.hlFail ? J({ error: "x" }, 500) : J(srv.hl);
@@ -4517,7 +4517,7 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
   assert.deepEqual([r.done.end.spotRun, r.done.end.spotDone], [["tools", ["app:notion"]], ["survey", []]], "★ 도구를 연결하다 새로고침하면 고른 도구가 사라지거나, 다 끝난 뒤에도 도구 고르기로 되돌아간다");
   assert.deepEqual(r.done.end.toasts, [], "★ 온보딩 창이 펴져 있는데 «연결됨» 알림이 떠 단추를 덮는다");
   assert.deepEqual(r.done.end.lastBtns, ["슬랙 열기", "라이블리로 가기"], "★ 마지막 장의 단추");
-  assert.deepEqual(r.done.end.slackOnly, { stage: "slack", hash: "#/context", posts: 0, href: "slack://open", target: "_blank" }, "★ [슬랙 열기] 를 눌렀는데 슬랙 대신 이 화면이 넘어갔다");
+  assert.deepEqual(r.done.end.slackOnly, { stage: "slack", hash: "#/context", posts: 0, href: "https://slack.com/app_redirect?app=A1&team=T1", target: "_blank" }, "★ [슬랙 열기] 를 눌렀는데 슬랙 대신 이 화면이 넘어갔다");
   assert.deepEqual(r.done.end.home, { hash: "#/", posts: 1, party: false, bare: false }, "★ [라이블리로 가기] 뒤에 축하 창이나 가져오기 화면을 거친다");
   assert.equal(r.done.end.survey.stage, "survey"); assert.equal(r.done.end.survey.opts.length, 12); assert.deepEqual(r.done.end.before, [], "고르기 전에는 보내지 않는다");
   assert.deepEqual(r.done.end.sent, ["linkedin"], "★ 고른 유입 경로를 한 번 보낸다");
