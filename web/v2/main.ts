@@ -594,7 +594,6 @@ export async function bootV2(): Promise<void> {
   if (hasBrowserSurface()) installFrameFocus();
   //  #6565 휴대폰 공유 창(`?share=1`) — 셸(사이드바 · 탭 · 알림 배너 · 설치 영상)을 세우지 않고 시키는 칸 한 장만 그린다(v2/share-sheet.ts).
   if (SHARE_SHEET) { renderShareSheet(root); return; }
-  document.documentElement.dataset.shell = 'booting';   // #6916 — 아래 'ready' 까지 휴대폰 앱은 켤 때의 로고 화면을 걷지 않는다(mobile/src/shell/launch.mjs)
   // 전환 표식은 설치 영상과 나머지 부팅 경로가 함께 사용한다.
   const wsSwitched = (() => {
     try { const v = sessionStorage.getItem(WS_SWITCH_KEY) === '1'; if (v) sessionStorage.removeItem(WS_SWITCH_KEY); return v; }
@@ -632,6 +631,7 @@ export async function bootV2(): Promise<void> {
     //   설정·팀 수집·대화별 허용까지 다 펼쳐진 화면에서 사람은 «그래서 뭘 하지?» 가 된다. 이어서 할 사람에겐 링크 하나.
     if (landing) { renderRelayLanding(root, landing, team); return; }
   }
+  document.documentElement.dataset.shell = 'booting';   // #6916 — 아래 'ready' 까지 휴대폰 앱은 켤 때의 로고 화면을 걷지 않는다. 여기까지 온 부팅만 'ready' 에 닿는다(mobile/src/shell/launch.mjs)
   //  #6173 — 앱 문이 설 수 있는 부팅이면 셸을 그리기 **전에** 덮는다(문 상태는 아래 planAppGate 가 계정 서버에 묻는다 — 그동안 워크스페이스가 반짝 보였다).
   coverAppGate();
   // #1891 — 받은 알림 배너. 화면과 무관하게 돈다(「확인할 것」 안에서만 띄우면 보고 있어야 알림이 뜬다).

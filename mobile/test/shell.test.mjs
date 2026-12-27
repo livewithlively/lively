@@ -408,7 +408,7 @@ test("S28 로그인에서 돌아오면 로고만 보이고, 서버에 닿지 못
   await lost.fire("App.appUrlOpen", back);
   await lost.wait(300);
   assert.equal(lost.html.view, "login");
-  assert.match(lost.els.status.textContent, /^서버에 연결하지 못했습니다\./);
+  assert.match(lost.els.status.textContent, /^로그인을 아직 마치지 못했습니다\./);
 });
 
 test("S29 로그인 주소가 앱을 깨웠다 — 폼을 보낸 뒤 지난번 워크스페이스로 새지 않는다", async () => {

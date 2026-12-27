@@ -206,10 +206,10 @@ async function onAppLink(raw) {
 /** 로그인 폼을 보낸 뒤 — 시작 화면에서 보냈을 때만 지켜본다. */
 async function afterSubmit() {
   if (!document.getElementById("opening")) return;
-  //  보낸 폼에 답이 오면 이 문서는 사라진다. 아직 여기 있으면 닿지 못한 것이다 — 한 번 쓴 코드는 다시 못 쓰므로 로그인부터 다시 한다.
+  //  보낸 폼에 답이 오면 이 문서는 사라진다. 아직 여기 있으면 느리거나 닿지 못한 것이다(늦게라도 답이 오면 그대로 넘어간다) — 한 번 쓴 코드는 다시 못 쓰므로 로그인부터 다시 할 수 있게 한다.
   await until(() => navigator.onLine === false, STUCK_MS);
   finishing = false;
-  await showStart("login", navigator.onLine === false ? "인터넷에 연결되어 있지 않습니다. 연결을 확인하고 다시 로그인하세요." : "서버에 연결하지 못했습니다. 네트워크를 확인하고 다시 로그인하세요.");
+  await showStart("login", navigator.onLine === false ? "인터넷에 연결되어 있지 않습니다. 연결을 확인하고 다시 로그인하세요." : "로그인을 아직 마치지 못했습니다. 네트워크를 확인하고 다시 로그인하세요.");
 }
 
 async function closeBrowser() {

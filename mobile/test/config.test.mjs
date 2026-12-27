@@ -165,3 +165,14 @@ test("F12 시작 화면(#6916) — 로고만 보이는 모습으로 서고, 로�
   assert.match(start, /html\[data-view="opening"\] main \{ visibility: hidden; \}/);
   for (const id of ["opening", "login", "retry", "status"]) assert.match(start, new RegExp(`id="${id}"`));
 });
+
+test("F13 웹의 신호(#6916) — 셸을 세우지 않고 끝나는 부팅(공유 창 · 연결 복귀 화면)은 booting 을 찍기 전에 갈린다", () => {
+  //  찍고 나서 갈리면 ready 가 오지 않아, 다 그린 화면을 덮개가 10초 동안 가린다.
+  const web = read("../web/v2/main.ts");
+  const booting = web.indexOf("dataset.shell = 'booting'"), ready = web.indexOf("dataset.shell = 'ready'");
+  assert.ok(booting > 0 && ready > booting);
+  for (const early of ["renderShareSheet(root); return;", "renderRelayLanding(root, landing, team); return;"]) {
+    const at = web.indexOf(early);
+    assert.ok(at > 0 && at < booting, early);
+  }
+});
