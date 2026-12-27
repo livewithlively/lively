@@ -131,7 +131,7 @@ export function createGuestApp(o) {
       if (!s.available || s.state === "unsupported") return no(s.text || "이 컴퓨터에서는 쓸 수 없습니다.");
       if (!guest.account()) return no("워크스페이스에 로그인한 뒤 다시 시도해 주세요.");
       const asked = Date.now();
-      if (!(await o.confirm(enableSpec({ state: s, harnesses, accounts, platform: o.platform, autolaunch: o.autolaunch() !== false, direct: !!o.hostNode?.() })))) {
+      if (!(await o.confirm(enableSpec({ state: s, harnesses })))) {
         if (Date.now() - asked >= GLANCE_MS) guest.later();
         return cancelled();
       }
@@ -149,7 +149,7 @@ export function createGuestApp(o) {
       return cancelled();
     },
     async tool(arg) { const ids = parseHarnesses(arg, state().harnesses.map((h) => h.id)); if (ids?.length !== 1) return no("요청을 읽지 못했습니다."); return await install(ids[0]) ? yes() : cancelled(); },
-    /** 화면이 알려 온, 사람이 연결한 AI 계정. 준비한 뒤에 연결한 계정의 도구를 받는다. 받는다는 말은 준비하기 창에서 했다. 묻지 않고 준비한 컴퓨터에서는 화면이 그때 알린다. */
+    /** 화면이 알려 온, 사람이 연결한 AI 계정. 준비한 뒤에 연결한 계정의 도구를 받는다. 무엇을 받는지는 설정의 AI 도구 칸이 보인다. 묻지 않고 준비한 컴퓨터에서는 화면이 그때 알린다. */
     async accounts(arg) { const s = state(); if (s.enabled) guest.follow(parseAccounts(arg, s.harnesses.map((h) => h.id)) ?? []); return yes(); },
     async disable() { await guest.disable(); return yes(); },
     async resume() { if (!state().prepared) return no("먼저 준비해 주세요."); later(guest.enable(), "켜기"); return yes(); },
