@@ -35,14 +35,16 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         }
 
         func send(_ seq: Int, id: String = "doc-a", terminal: Bool = false, search: Bool = false, theme: String = "light",
-                  dock: Bool = true, workspaceOpen: Bool? = nil, dim: [String: Any]? = nil, menu: [String: Any]? = nil, workspace: String = "Lively") {
+                  dock: Bool = true, workspaceOpen: Bool? = nil, dim: [String: Any]? = nil, menu: [String: Any]? = nil, workspace: String = "Lively", sideOpen: Bool? = nil) {
             let face: [String: Any] = ["text": "L", "background": "#153D33", "foreground": "#FFFFFF"]
             var profile: [String: Any] = ["name": "내 프로필", "face": face]
             profile["menu"] = menu
+            var header: [String: Any] = ["background": "#D0F5EB", "workspace": ["name": workspace, "face": face], "profile": profile, "canSide": true, "canAside": true]
+            header["sideOpen"] = sideOpen
             var state: [String: Any] = [
                 "version": 1, "type": "state", "documentId": id, "seq": seq,
                 "theme": theme, "headerVisible": true, "dockVisible": dock, "terminal": terminal, "page": "home",
-                "header": ["background": "#D0F5EB", "workspace": ["name": workspace, "face": face], "profile": profile, "canSide": true, "canAside": true],
+                "header": header,
                 "search": ["open": search, "query": "", "placeholder": "검색", "focusSeq": seq, "editSeq": 0],
             ]
             state["workspaceOpen"] = workspaceOpen
@@ -312,5 +314,16 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         XCTAssertTrue(dim.point(inside: CGPoint(x: 424, y: 300), with: nil))
         dim.hole = nil
         XCTAssertTrue(dim.point(inside: CGPoint(x: 100, y: 300), with: nil))
+    }
+
+    func testMenuOffersToPutTheStandingListAway() {
+        let f = Fixture()
+        let first = { f.content.navigationItem.rightBarButtonItems?.last?.menu?.children.first?.title }
+        f.send(1); f.replies[0].1(true)
+        XCTAssertEqual(first(), "탐색 열기")
+        f.send(2, sideOpen: true); f.replies[1].1(true)
+        XCTAssertEqual(first(), "사이드바 접기")
+        f.send(3, sideOpen: false); f.replies[2].1(true)
+        XCTAssertEqual(first(), "탐색 열기")
     }
 }

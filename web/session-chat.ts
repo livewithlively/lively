@@ -239,6 +239,8 @@ export interface SessionChatOpts {
   appDoor?: SessAppDoor;
   /** 폰 머리줄의 ≡(#4229 후속) — 셸의 사이드바 서랍을 연다. 폰 세션 화면은 맨 윗줄(☰)을 걷으므로 이게 그 입구다. 없으면 단추도 없다. */
   onOpenSidebar?: () => void;
+  /** 늘 서 있는 사이드바(펼친 접는 아이폰 #6915)의 접힘을 듣는다 — 펴짐 true · 접힘 false · 서랍이면 null. */
+  watchSidebar?: (fn: (open: boolean | null) => void) => () => void;
   /** 팝아웃 창(?solo=1)이면 true — [새 창] 대신 [전체 화면으로]를 둔다(#1744). */
   solo?: boolean;
   /**
@@ -501,7 +503,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //   (셸의 ☰ 과 같은 서랍 — 셸이 준 onOpenSidebar). 사이드바가 없는 화면(팝아웃·클래식)엔 단추가 없다. 데스크톱에선 CSS 가 숨긴다.
   const openSidebar = opts.onOpenSidebar;
   const sideBtn = openSidebar ? el('button', { class: 'sc-side', type: 'button', 'aria-label': '사이드바 열기', title: '사이드바 열기', onclick: () => openSidebar() },
-    sv('svg', { viewBox: '0 0 24 24', class: 'sc-side-ic', 'aria-hidden': 'true' }, sv('path', { d: 'M4 7h16M4 12h16M4 17h16' }))) as HTMLButtonElement : null;
+    sv('svg', { viewBox: '0 0 24 24', class: 'sc-side-ic', 'aria-hidden': 'true' }, sv('path', { d: 'M4 7h16M4 12h16M4 17h16' })),
+    sv('svg', { viewBox: '0 0 24 24', class: 'sc-side-ic sc-side-ic--fold', 'aria-hidden': 'true' }, sv('path', { d: ICONS.panel }))) as HTMLButtonElement : null;
+  //  펼친 접는 아이폰(#6915)에서는 사이드바가 늘 서 있다 — 같은 단추가 그 칸을 접고 펴며, 그림은 데스크톱의 사이드바 단추와 같다(52-fold.css).
+  const offSidebar = sideBtn ? opts.watchSidebar?.((open) => {
+    const label = open === null ? '사이드바 열기' : open ? '사이드바 접기' : '사이드바 펴기';
+    sideBtn.setAttribute('aria-label', label); sideBtn.title = label;
+    if (open === null) sideBtn.removeAttribute('aria-expanded'); else sideBtn.setAttribute('aria-expanded', String(open));
+  }) : undefined;
   const phoneHome = openSidebar ? el('a', { class: 'sc-phone-home', href: '#/', 'aria-label': '홈으로' },
     sv('svg', { viewBox: '0 0 24 24', class: 'sc-phone-home-ic', 'aria-hidden': 'true' },
       sv('path', { d: MOBILE_HOME_PATH }))) : null;
@@ -3969,7 +3978,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     viewMode() { return viewNow(); },
     reshown() { reshown(); },
     revivedHere() { return !destroyed && revivedAt > 0 && Date.now() - revivedAt < REVIVE_TRUST_MS && !goneByFrame; },
-    destroy() { destroyed = true; if (reopenTimer) clearTimeout(reopenTimer); if (termFrame) noteAsk(target.id, null); window.clearTimeout(placeTimer); window.clearTimeout(offTimer); if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead);
+    destroy() { destroyed = true; if (reopenTimer) clearTimeout(reopenTimer); if (termFrame) noteAsk(target.id, null); window.clearTimeout(placeTimer); window.clearTimeout(offTimer); if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offSidebar?.(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead);
     phoneHeadMq.removeEventListener('change', placeHead); duoClose?.(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
   };
 }

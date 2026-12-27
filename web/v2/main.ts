@@ -511,6 +511,7 @@ async function mountProjectShell(tab: ShellTab, projectId: number, sessionId: st
         appDoor: o && o.appDoor ? o.appDoor : undefined,
         //  폰은 세션 화면에서 맨 윗줄(☰)을 걷는다 — 머리줄의 ≡ 가 사이드바 서랍을 연다(#4229 후속).
         onOpenSidebar: () => mobile?.openSide(),
+        watchSidebar: (fn) => (mobile ? mobile.watchSide(fn) : () => { /* 셸이 없다 */ }),
         onPickProject: (anchor) => openProjectPicker(anchor, now(), tab),
         onRename: (label) => renameSession(now(), label, tab),
         onArchive: () => void archiveSession(now()),

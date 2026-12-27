@@ -83,6 +83,7 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
         profile: { name: controls.profile.getAttribute('aria-label') || '내 프로필', face: face(controls.profile.querySelector<HTMLElement>('.pava')),
           ...(menu ? { menu: { title: menu.title, subtitle: menu.subtitle, items: menu.items.map(({ action, title, symbol }) => ({ action, title, symbol })) } } : {}) },
         canSide: !controls.menu.classList.contains('no-side'), canAside: !controls.aside.hidden,
+        ...(foldWide() ? { sideOpen: controls.menu.getAttribute('aria-expanded') === 'true' } : {}),   // 늘 서 있는 사이드바 — 앱 메뉴의 이름이 «접기» 로 바뀐다
       },
       search: { ...phoneSearchState },
     };

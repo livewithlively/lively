@@ -462,7 +462,10 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         workspace.tintColor = tint
         navigation.navigationBar.tintColor = tint
         var actions: [UIMenuElement] = []
-        if header.canSide { actions.append(menuAction("탐색 열기", symbol: "line.3.horizontal", action: "menu")) }
+        if header.canSide {
+            // An unfolded iPhone keeps the list on screen, so the same entry puts it away.
+            actions.append(menuAction(header.sideOpen ? "사이드바 접기" : "탐색 열기", symbol: header.sideOpen ? "sidebar.left" : "line.3.horizontal", action: "menu"))
+        }
         actions.append(menuAction("모든 앱 찾기", symbol: "square.grid.2x2", action: "apps"))
         if header.canAside { actions.append(menuAction("곁칸 열기", symbol: "sidebar.right", action: "aside")) }
         menuItem?.menu = UIMenu(children: actions)
@@ -854,12 +857,14 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         let profile: Identity
         let canSide: Bool
         let canAside: Bool
+        let sideOpen: Bool
         init?(_ raw: Any?) {
             guard let d = raw as? [String: Any], let background = d["background"] as? String, color(background) != nil,
                   let workspace = Identity(d["workspace"]), let profile = Identity(d["profile"]),
                   let canSide = d["canSide"] as? Bool, let canAside = d["canAside"] as? Bool else { return nil }
             self.background = background; self.workspace = workspace; self.profile = profile
             self.canSide = canSide; self.canAside = canAside
+            self.sideOpen = d["sideOpen"] as? Bool ?? false
         }
     }
     private struct Dim: Equatable {

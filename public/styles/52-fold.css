@@ -123,6 +123,17 @@ html.v2-fold-split #v2-root .pn-door.in-sess { display: none; }
 html.v2-fold-split #v2-root .sc-head--big .sc-sub { flex: none; }
 html.v2-fold-split #v2-root .sc-head--big :is(.sc-files-label, .sc-faces) { display: none; }   /* 371폭 — [화면 복구]와 이름이 먼저다. [자료]는 그림만 남는다 */
 
+/* ── 5-1. 세션 머리줄 맨 앞의 사이드바 단추 — 늘 서 있는 목록을 접고 편다. 그림은 데스크톱의 사이드바 단추(패널)와 같다 ── */
+.sc-side-ic--fold { display: none; }
+html.v2-fold .sc-side { display: inline-flex; align-items: center; justify-content: center; position: relative; flex: none; width: 36px; height: 36px; margin: -4px 2px -4px -10px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--ink-sub); }
+html.v2-fold .sc-side::after { content: ""; position: absolute; inset: -4px; }   /* 손가락이 누르는 자리는 44px */
+html.v2-fold .sc-side:active { background: var(--bg-sel); }
+html.v2-fold .sc-side > .sc-side-ic { display: none; }
+html.v2-fold .sc-side > .sc-side-ic--fold { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+html.v2-fold #v2-root.m-aside .sc-side { display: none; }   /* 자료 칸이 목록 자리를 쓰는 동안 */
+html.v2-fold .sc-wrap .sc-title-pen { display: none; }   /* 손을 얹어야 보이는 연필의 빈자리가 세션 이름을 줄였다. 이름을 누르면 바꾼다(휴대폰과 같다) */
+html.v2-fold #v2-root .sc-wrap .sc-head > .sc-run-top { display: none; }   /* 목록을 접은 867폭에서 화면 밖으로 3px 나갔다. 하네스 · 모델은 ⋯ 의 세션 정보에 있다(휴대폰과 같다) */
+
 /* ── 6. 넓은 화면용 모양이 이 폭에 맞지 않던 자리 ── */
 html.v2-fold .ov-back { box-sizing: border-box; padding: 16px 16px max(16px, env(safe-area-inset-bottom, 0px)); }
 html.v2-fold .ov-back > .ov-box { box-sizing: border-box; max-height: calc(100dvh - 32px - env(safe-area-inset-bottom, 0px)); overflow-y: auto; }

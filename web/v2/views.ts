@@ -337,6 +337,8 @@ export interface SessionViewOpts {
   onOpenFiles?: () => void;
   /** 폰 머리줄의 ≡(#4229 후속) — 셸의 사이드바 서랍을 연다. 사이드바가 없는 화면(팝아웃·클래식)엔 없다 → 단추도 없다. */
   onOpenSidebar?: () => void;
+  /** 늘 서 있는 사이드바(펼친 접는 아이폰 #6915)의 접힘을 듣는다 — 그 단추의 이름이 따라 바뀐다. */
+  watchSidebar?: (fn: (open: boolean | null) => void) => () => void;
   /** [자료] 단추의 글자 — 프로젝트 없는 세션은 '세션 파일'. */
   filesLabel?: string;
   /** #4443 머리줄 [붙은 앱]. 칸 셸이 세션마다 준다(session-chat.ts SessAppDoor). */
@@ -399,6 +401,7 @@ export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts
     onToggleFiles: vopts.onToggleFiles,   // 상단바 [파일] → 우패널 파일 탐색기(#1744)
     onOpenFiles: vopts.onOpenFiles,       // 머리줄 [자료] → 곁칸 자료 칸(#4088 후속)
     onOpenSidebar: vopts.onOpenSidebar,   // 폰 머리줄 ≡ → 셸의 사이드바 서랍(#4229 후속)
+    watchSidebar: vopts.watchSidebar,
     filesLabel: vopts.filesLabel,
     appDoor: vopts.appDoor,               // #4443 머리줄 [붙은 앱] → 곁칸의 그 앱 탭(폰: 서랍)
     solo: vopts.solo,
