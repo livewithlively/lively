@@ -24,7 +24,7 @@ function face(node: HTMLElement | null): { image?: string; text: string; backgro
 //  화면 위에 뜨는 것 — 아이폰 앱의 상단 바는 이것들이 떠도 **그 자리에 그대로** 있다(#6761).
 //   종전엔 하나라도 뜨면 상단 바를 숨겼다. 그러면 웹뷰가 62pt 위로 튀고, 그 자리에 웹 상단 줄이 잠깐 대신 그려져
 //   워크스페이스를 누를 때마다 상단 바가 두 모양 사이를 오갔다. 이제는 창(모달)일 때 바에도 같은 막만 얹는다. 아래 판은 웹 상단 줄과 같이 바를 덮지 않는다 — 같은 단추로 다시 닫는다.
-const DIALOGS = '.ov-back,.v2-def-back,.v2set-back,.v2me-back';
+const DIALOGS = '.ov-back,.v2-def-back,.v2set-back,.v2me-back,.v2fs';
 const onScreen = (n: HTMLElement): boolean => n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden';
 /** 막의 색과 짙기 — 웹 막의 계산된 색을 그대로 보낸다(라이트 · 다크가 저절로 맞는다). */
 function dimOf(node: HTMLElement | null): { color: string; alpha: number } | null {

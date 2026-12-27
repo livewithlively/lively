@@ -89,7 +89,7 @@ const pwOffBlk = pwOff >= 0 && firstLoad > pwOff ? render.slice(pwOff, firstLoad
 ok(pwOff > 0 && firstLoad > pwOff && /return;/.test(pwOffBlk) && /켜져 있지 않아요/.test(pwOffBlk) && !/api\(|vapi\(/.test(pwOffBlk), "W3 꺼진 채 들어오면 칸을 부르기 전에 «켜져 있지 않다» 를 보이고 끝낸다", [pwOff, firstLoad]);
 
 // W4
-ok(/if \(featureOn\('vault'\)\) kids\.push\([^\n]*\n\s*moreLink\('#\/passwords'/.test(ME) && (ME.match(/moreLink\('#\/passwords'/g) || []).length === 1, "W4 [나] 창의 사이트 로그인 줄은 켜졌을 때만 선다");
+ok(/if \(featureOn\('vault'\)\) kids\.push\([^\n]*name: '사이트 로그인'[^\n]*goTo\('#\/passwords'\)/.test(ME) && (ME.match(/#\/passwords/g) || []).length === 1, "W4 [나] 창의 사이트 로그인 줄은 켜졌을 때만 선다");
 
 // W5
 const AS = code(read("apps/builtin/passwords/ui/autosave.ts"));

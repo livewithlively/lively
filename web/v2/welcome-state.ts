@@ -1,4 +1,4 @@
-// v2/welcome-state.ts — 처음 설정(#/welcome)의 표식. 화면은 [가져오기] 페이지의 처음 설정 모드(connect-hub.ts)다(#6065·#6207).
+// v2/welcome-state.ts — 처음 설정(#/welcome)의 표식. 화면은 [가져오기] 페이지의 처음 설정 모드(apps/builtin/connect/ui/app.ts)다(#6065·#6207).
 //  «끝냈다»의 정본은 서버(whoami 의 welcome_done)다. 아래 localStorage 값은 방금 이 브라우저에서 끝낸 것을 서버보다 먼저 아는 빠른 표식이다.
 import { api } from '../core.js';
 

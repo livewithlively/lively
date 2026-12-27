@@ -31,14 +31,13 @@ t("parseGrep: 빈 문자열 → 토큰 ['']", () => {
 });
 
 // ── grepWhere — cols 불가지론(project 는 [p.name,p.description]). 토큰마다 (cols OR) 를 AND. ──
-t("grepWhere: 토큰 AND — 각 토큰이 (cols OR), params 는 %tok%", () => {
+t("grepWhere: 토큰 AND — 각 토큰이 (cols OR), params 는 소문자 낱말 그대로", () => {
   const params: unknown[] = [];
-  const where = grepWhere(["p.name", "p.description"], { mode: "tokens", tokens: ["a", "b"] }, params);
-  assert.ok(where.includes("p.name ILIKE $1"));
-  assert.ok(where.includes("p.description ILIKE $1"));
-  assert.ok(where.includes("$2"));
-  assert.ok(where.includes(" AND "));
-  assert.deepEqual(params, ["%a%", "%b%"]);
+  const where = grepWhere(["p.name", "p.description"], { mode: "tokens", tokens: ["markUsed", "연결"] }, params);
+  assert.equal(where,
+    `(strpos(lower(p.name COLLATE "C"), $1) > 0 OR strpos(lower(p.description COLLATE "C"), $1) > 0)`
+    + ` AND (strpos(lower(p.name COLLATE "C"), $2) > 0 OR strpos(lower(p.description COLLATE "C"), $2) > 0)`);
+  assert.deepEqual(params, ["markused", "연결"]);
 });
 t("grepWhere: 정규식 — ~* 로 단일 파라미터", () => {
   const params: unknown[] = [];
@@ -47,10 +46,27 @@ t("grepWhere: 정규식 — ~* 로 단일 파라미터", () => {
   assert.ok(where.includes("p.description ~* $1"));
   assert.deepEqual(params, ["a|b"]);
 });
-t("grepWhere: LIKE 와일드카드(%,_)는 리터럴 이스케이프", () => {
+t("grepWhere: % · _ · \\ 는 글자 그대로", () => {
   const params: unknown[] = [];
-  grepWhere(["p.name"], { mode: "tokens", tokens: ["a_b%c"] }, params);
-  assert.equal(params[0], "%a\\_b\\%c%");  // _ 와 % 앞에 백슬래시
+  grepWhere(["p.name"], { mode: "tokens", tokens: ["a_b%c\\d"] }, params);
+  assert.equal(params[0], "a_b%c\\d");  // strpos 는 와일드카드를 모른다 — 감쌀 것이 없다
+});
+//  #6820 — 글 전체를 언어 규칙으로 소문자로 바꾸는 ILIKE 가 글자 찾기 시간의 대부분이라, 대소문자 글자가 영문뿐인 낱말은 영문만 바꿔 댄다.
+t("grepWhere: 대소문자 글자가 영문뿐인 낱말(한글 · 한자 · 기호 · 숫자)은 ILIKE 를 쓰지 않는다", () => {
+  for (const w of ["DB연결", "⌘K", "[[knowledge-Key]]", "#6820", "日本語", "カナ", "«말»·—", "😀", "ㄱㄱ", "src/v6/A.ts", ""]) {
+    const params: unknown[] = [];
+    const sql = grepWhere(["k.body_md"], { mode: "tokens", tokens: [w] }, params);
+    assert.equal(sql, `(strpos(lower(k.body_md COLLATE "C"), $1) > 0)`, w);
+    assert.deepEqual(params, [w.toLowerCase()], w);
+  }
+});
+t("grepWhere: 영문 밖의 대소문자 글자가 든 낱말은 종전대로 ILIKE — \"C\" 규칙은 É 와 é 를 다른 글자로 본다", () => {
+  for (const [w, like] of [["Éclair", "%Éclair%"], ["дом_1", "%дом\\_1%"], ["ẞ%", "%ẞ\\%%"], ["ＡＢ", "%ＡＢ%"], ["ⓐ", "%ⓐ%"], ["İ", "%İ%"]]) {
+    const params: unknown[] = [];
+    const sql = grepWhere(["k.body_md"], { mode: "tokens", tokens: [w] }, params);
+    assert.equal(sql, `(k.body_md ILIKE $1 ESCAPE '\\')`, w);
+    assert.deepEqual(params, [like], w);
+  }
 });
 
 // ── grepSnippet — 매치 줄만 L<n>:, 매치 0줄이면 앞부분 미리보기, 오버플로 footer(getHint), context ±N. ──
@@ -87,10 +103,10 @@ t("grepExec: regex 실패 → 토큰모드 1회 재시도(에러 누출 안 함)
 
 // ── plain(#4530) — 화면 검색(⌘K)이 사람이 친 글을 글자 그대로 찾는다. 엣지 표(P1~P9) ──────────────────────────────
 //  P1 괄호·물음표·$ 는 정규식이 아니라 글자 — plain 계획은 regex 모드가 되지 않는다(종전 parseGrep 은 regex 로 읽어 0건)
-//  P2 % · _ · \ 는 LIKE 글자 그대로(ESCAPE)
-//  P3 조사를 뗀 꼴도 같이 찾는다(«검색을» → «검색») · 남는 것이 두 글자 미만이면 안 뗀다
+//  P2 % · _ · \ 는 글자 그대로
+//  P3 조사를 뗀 꼴로 찾는다(«검색을» → «검색» — 뗀 꼴이 든 글은 «검색을» 이 든 글을 모두 품는다) · 남는 것이 두 글자 미만이면 안 뗀다
 //  P4 "구절" 은 통째로 한 낱말 · 조사를 떼지 않는다
-//  P5 낱말끼리는 AND · 한 낱말 안의 꼴(그대로/조사 뗀 꼴)끼리는 OR · 컬럼끼리 OR
+//  P5 낱말끼리는 AND · 컬럼끼리 OR
 //  P6 공백뿐이면 원문 덩어리 하나
 //  P7 titleFirst — 계획의 매처 그대로 제목만 · NULL 은 빈 글(COALESCE)
 //  P8 grepExec plain — 정규식 폴백 없이 한 번
@@ -102,28 +118,33 @@ t("P1 plain: «통합검색(⌘K)» 는 regex 가 아니다(종전 parseGrep 은
   const params: unknown[] = [];
   const sql = grepWhere(["k.title"], p, params);
   assert.ok(!sql.includes("~*"), sql);
-  assert.deepEqual(params, ["%통합검색(⌘k)%"]);
+  assert.deepEqual(params, ["통합검색(⌘k)"]);
 });
 t("P2 plain: % _ \\ 는 글자 그대로", () => {
   const params: unknown[] = [];
   grepWhere(["s.title"], parsePlainGrep("100% a_b c\\d"), params);
-  assert.deepEqual(params, ["%100\\%%", "%a\\_b%", "%c\\\\d%"]);
+  assert.deepEqual(params, ["100%", "a_b", "c\\d"]);
 });
-t("P3 plain: 조사를 뗀 꼴도 찾는다 · 두 글자 미만이면 안 뗀다", () => {
+t("P3 plain: 조사를 뗀 꼴로 찾는다 · 두 글자 미만이면 안 뗀다", () => {
   const params: unknown[] = [];
   const sql = grepWhere(["k.title", "k.body_md"], parsePlainGrep("검색을 세션이 이가"), params);
-  assert.deepEqual(params, ["%검색을%", "%검색%", "%세션이%", "%세션%", "%이가%"]);
+  assert.deepEqual(params, ["검색", "세션", "이가"]);
   assert.equal((sql.match(/ AND /g) || []).length, 2, sql);   // 낱말 셋 → AND 둘
+});
+t("P3 plain: 뗀 꼴은 언제나 친 말의 앞부분이다 — grepWhere 가 뗀 꼴 하나만 대는 전제", () => {
+  const p = parsePlainGrep("검색을 세션에서는 게이트웨이로부터 markUsed를 이가");
+  assert.equal(p.mode, "plain");
+  if (p.mode === "plain") for (const x of p.terms) assert.ok(x.t.startsWith(x.stem), `${x.t} → ${x.stem}`);
 });
 t("P4 plain: \"구절\" 은 통째로 · 조사 안 뗌", () => {
   const p = parsePlainGrep('"배포 가이드를" 정리');
   assert.equal(p.mode, "plain");
   if (p.mode === "plain") assert.deepEqual(p.terms.map((x) => [x.t, x.stem, x.quoted]), [["배포 가이드를", "배포 가이드를", true], ["정리", "정리", false]]);
 });
-t("P5 plain: 낱말 AND · 꼴 OR · 컬럼 OR", () => {
+t("P5 plain: 낱말 AND · 컬럼 OR", () => {
   const params: unknown[] = [];
   const sql = grepWhere(["a.x", "a.y"], parsePlainGrep("검색을 회의"), params);
-  assert.equal(sql, "((a.x ILIKE $1 ESCAPE '\\' OR a.y ILIKE $1 ESCAPE '\\') OR (a.x ILIKE $2 ESCAPE '\\' OR a.y ILIKE $2 ESCAPE '\\')) AND ((a.x ILIKE $3 ESCAPE '\\' OR a.y ILIKE $3 ESCAPE '\\'))");
+  assert.equal(sql, `(strpos(lower(a.x COLLATE "C"), $1) > 0 OR strpos(lower(a.y COLLATE "C"), $1) > 0) AND (strpos(lower(a.x COLLATE "C"), $2) > 0 OR strpos(lower(a.y COLLATE "C"), $2) > 0)`);
 });
 t("P6 plain: 공백뿐이면 원문 덩어리 하나", () => {
   const p = parsePlainGrep("   ");
@@ -132,12 +153,12 @@ t("P6 plain: 공백뿐이면 원문 덩어리 하나", () => {
 });
 t("P7 titleFirst: 계획의 매처로 제목만 · COALESCE · 콤마 꼬리", () => {
   const a: unknown[] = ["x"];
-  assert.equal(titleFirst("k.title", parsePlainGrep("배포를"), a), "((COALESCE(k.title, '') ILIKE $2 ESCAPE '\\' OR COALESCE(k.title, '') ILIKE $3 ESCAPE '\\')) DESC, ");
-  assert.deepEqual(a, ["x", "%배포를%", "%배포%"]);
+  assert.equal(titleFirst("k.title", parsePlainGrep("배포를"), a), `((strpos(lower(COALESCE(k.title, '') COLLATE "C"), $2) > 0)) DESC, `);
+  assert.deepEqual(a, ["x", "배포"]);
   const b: unknown[] = [];
-  assert.equal(titleFirst("p.name", parseGrep("벡터|vector"), b), "(COALESCE(p.name, '') ~* $1) DESC, ");
+  assert.equal(titleFirst("p.name", parseGrep("벡터|vector"), b), "((COALESCE(p.name, '') ~* $1)) DESC, ");
   const c: unknown[] = [];
-  assert.equal(titleFirst("p.name", parseGrep("a b"), c), "(COALESCE(p.name, '') ILIKE $1 ESCAPE '\\' AND COALESCE(p.name, '') ILIKE $2 ESCAPE '\\') DESC, ");
+  assert.equal(titleFirst("p.name", parseGrep("a b"), c), `((strpos(lower(COALESCE(p.name, '') COLLATE "C"), $1) > 0) AND (strpos(lower(COALESCE(p.name, '') COLLATE "C"), $2) > 0)) DESC, `);
 });
 const plainCalls: string[] = [];
 await grepExec("a|b(", async (p: GrepPlan) => { plainCalls.push(p.mode); return 1; }, { plain: true });

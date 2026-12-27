@@ -44,6 +44,8 @@ export type CronActionRun = (params: Record<string, unknown>, job: CronJob) => P
 
 /** 증류 잡의 액션 — «지금 돌리면 무엇이 나가나»(cron_run_plan)를 물을 수 있는 것. */
 export const DISTILL_ACTIONS: ReadonlySet<string> = new Set(["distill_sources", "distill_sources_headless"]);
+/** «지금 수집한 뒤 증류»(org_pipeline_run_now)가 이어서 돌리는 잡의 액션 — 자료 → 지식, 카테고리 붙이기. 그 길은 cron_run_now 의 검사를 지나지 않으므로 다른 잡은 받지 않는다. */
+export const PIPELINE_ACTIONS: ReadonlySet<string> = new Set([...DISTILL_ACTIONS, "classify_knowledge", "classify_knowledge_headless"]);
 
 // 헤드리스 실행 하네스(#1884) — 비우면 자동: 의뢰자가 로그인한 하네스 ∩ 헤드리스 가능(둘 이상이면 claude 우선) → claude.
 //  종전엔 이 축이 없어 모든 헤드리스 잡이 claude 고정이었고, codex 로만 로그인한 매니지드 테넌트의 파이프라인이 통째로 죽었다.

@@ -358,7 +358,7 @@ export const HARNESS = {
     autoApprove: { kind: "toml-approval", key: (_s, tool) => tool },
     contextEnvelope: "json",               // SessionStart 는 JSON 봉투 필수(raw 는 무시된다)
     // 러너 상한 — user-install CODEX_RUNNER_EVENTS 의 timeout 과 같은 값이다(그쪽을 바꾸면 여기도, #5034).
-    runnerCapMs: { UserPromptSubmit: 15000, SessionStart: 10000 },
+    runnerCapMs: { UserPromptSubmit: 15000, SessionStart: 10000, PreToolUse: 15000 },
     // 우리가 같은 세션에 «다시 읽어라» 신호를 주지 않는다는 뜻이다. ⚠ 0.172 codex 는 스스로 스킬 폴더를 감시해 재시작 없이 반영한다
     //  (app-server SkillsWatcher — 10초 스로틀 뒤 캐시 비우고 다음 턴에 스킬 목록을 다시 싣는다. TUI·exec 도 같은 in-process app-server, #6302
     //  소스 확인). 그래서 «재시작해야 반영»은 0.172 기준으로 틀린 말이다. 그래도 false 로 둔다 — true 면 session-preload·sync 가

@@ -100,7 +100,7 @@ t("워크스페이스 키는 uuid 앞 8자 — 짧고 사람이 읽을 수 있�
 });
 
 // ── 모은 페이지 수(#1968) — 첫 수집이 끝난 뒤에만 수를 말한다. 표 S1~S9(행마다 하나). ──
-//  화면은 first_sync_done 이 true 이고 pages 가 수일 때만 «노션 페이지 N개를 모았어요»를 말한다(web/v2/notion-pick.ts).
+//  화면은 first_sync_done 이 true 이고 pages 가 수일 때만 «노션 페이지 N개를 모았어요»를 말한다(apps/builtin/connect/ui/notion-pick.ts).
 const { collectedView, mirrorInstance } = __notionCollectTestables;
 const counts = (o: Record<string, number>): Map<string, number> => new Map(Object.entries(o));
 const ws1 = (): CollectorView => col({ config: { token_source: "org:ws-1", instance: "ws-1" } });

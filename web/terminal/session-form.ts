@@ -10,6 +10,7 @@ import { loadAccessConfig } from '../projects/access-ui.js';   // #5598 — 축�
 import { field, overlay } from '../admin.js';
 import { isTourActive } from '../tour.js';
 import { termUrl } from './select-bar.js';
+import { openWithRoom } from '../v2/computer-full.js';   // #6824 고른 컴퓨터가 꽉 찼으면 고르게 한다
 
 // ── 목록 재렌더 훅 — 폼·다이얼로그가 끝난 뒤 세션 목록을 다시 그리는 통로 ──
 //  renderTerminal(terminal/routes.ts)을 여기서 import 하면 routes→session-form→routes 순환이 된다(게이트가 막는다).
@@ -623,7 +624,10 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
         try {
           // 프로젝트 세션은 그 프로젝트 엔드포인트로 만든다 — 서버가 폴더·가시성·맥락 주입을 그쪽에서 붙인다.
           const url = project ? ((project.base || '/api/ui/v6/projects/') + project.id + '/sessions') : '/api/ui/terminal/sessions';
-          const out = await api(url, { method: 'POST', body: JSON.stringify(payload) });
+          let at = nodeId;
+          //  중앙에서 다시 열 때는 그 컴퓨터의 폴더 경로를 싣지 않는다. 중앙에는 없는 폴더다.
+          const out = await openWithRoom((again) => { if (again === '') at = ''; return api(url, { method: 'POST', body: JSON.stringify(again === '' ? { ...payload, node: undefined, ...(project ? {} : { subpath: '' }) } : payload) }); });
+          if (!out) { btn.disabled = false; return; }
           // 하네스·모델·추론강도·자동 승인은 종전대로 늘 기억한다(#673/#782).
           //  '이 설정을 기억하기'를 켰으면 나머지(실행 위치·폴더·모드·기록 범위)까지 스냅샷으로 함께 남긴다(#1145).
           saveTermCreatePrefs({
@@ -635,7 +639,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
           });
           back.remove();
           toast('세션 생성됨');
-          if (out && out.session) window.open(termUrl(out.session.id, out.session.label, nodeId, { welcome: !!fromTour }), '_blank');
+          if (out && out.session) window.open(termUrl(out.session.id, out.session.label, at, { welcome: !!fromTour }), '_blank');
           if (onCreated) onCreated(out); else renderTerminal(view);
         } catch (e) { btn.disabled = false; toast('생성 실패 — ' + e.message, true); }
       } })));

@@ -1,172 +1,153 @@
-// admin-teams.ts — #1405 W3: admin-members.ts 분할 ①.
-//  관리탭 '팀(부서)' 패널 — 목록·보기·편집. 구성원 패널과 데이터도 화면도 겹치지 않는 독립 덩어리다.
-import { api, busy, cardHead, el, errorNote, state, toast, uiText } from './core.js';
-import { field, skeleton } from './ui-primitives.js';
+// admin-teams.ts: 팀 목록과 팀 하나의 옆 창(#1405 W3 에서 admin-members.ts 와 갈라짐 · 새 모양 #6702).
+//  팀 정보 · 팀원과 역할 · 팀이 주는 권한을 고친다. 편집은 context 스코프(canContext), 팀이 주는 권한만 관리자(canEdit)다.
+//  ⚠ #4233(원준 2026-09-25): 팀이 카테고리를 «소유»하던 개념(소유/이해관계 카테고리)은 폐기했다.
+import { api, el, state, toast } from './core.js';
 import { sectionHead } from './admin-widgets.js';
+import { actions, area, ask, button, check, dialog, draft, failed, group, input, item, loading, none, paint, row, select, tag, value } from './settings-ui.js';
+import type { Kid, Opt } from './settings-ui.js';
 import { PERMISSION_INFO, PERMISSION_KEYS, ROLE_INFO, levelText, teamAccessText, teamLevelChoices } from './lib/permissions.js';   // #5799 팀이 주는 권한
 
-// ── 팀 — 구성원을 팀(스쿼드)으로 묶는다. 여기선 팀 CRUD + 팀원(역할). 편집은 context 스코프(canContext).
-//  ⚠ #4233(원준 2026-09-25): 팀이 카테고리를 «소유»하던 개념(소유/이해관계 카테고리)은 폐기했다.
-const TEAM_ROLE_OPTS = [
-  ['lead', '리드'], ['pm', 'PO/PM'], ['dev', '개발'], ['design', '디자인'], ['member', '멤버'],
-];
+const TEAM_ROLE_OPTS: Opt[] = [['member', '멤버'], ['lead', '리드'], ['pm', 'PO/PM'], ['dev', '개발'], ['design', '디자인']];
+const TEAM_ACCESS_ROLES = ['member', 'admin', 'owner'];
 
-const TEAM_ROLE_LABEL = Object.fromEntries(TEAM_ROLE_OPTS);
+/** 권한 이름 아래에 붙는 짧은 말. 구성원 옆 창(admin-members.ts)과 같은 글을 쓴다. */
+/** 좁은 화면에서도 고르는 칸을 이름 옆에 두는 줄(권한 · 팀원처럼 짧은 줄이 여럿인 곳). */
+export const slim = (r: HTMLElement): HTMLElement => { r.classList.add('st-x-a-in'); return r; };
+
+export const PERM_SUB: Record<string, string> = {
+  content: '지식, 프로젝트, 태스크', pipeline: '수집기, 증류기, 예약, 경보', external: '내 이름으로 메시지와 이슈 보내기', code: '저장소',
+  session: 'AI 세션과 브라우저 도구', run: '작업 맡기기와 미리보기', db: '지정된 데이터베이스', admin: '구성원, 팀, 공개범위, 데이터베이스',
+  secrets: '서비스 로그인과 접속 토큰', harness: '모든 구성원의 훅, 도구, 스킬',
+};
+
+const teamName = (t): string => t.name || t.key;
+const personName = (data, id): string => { const m = (data.members || []).find((x) => x.id === id); return m ? (m.display_name || m.id) : id; };
 
 async function teamsPanel(detail, data, opts: any = {}) {
-  const canEdit = state.admin.canContext;
-  busy(detail, el('div', { class: 'card' }, skeleton('팀을 불러오는 중')));
+  //  합친 화면(구성원 · 팀)의 가로탭 안에서는 제목을 다시 그리지 않는다(#1085). 새 전체 설정에서는 화면 머리가 이미 이름을 말한다.
+  const head = opts.embedded ? null : sectionHead('팀', '');
+  const reload = (): Promise<void> => teamsPanel(detail, data, opts);
+  if (!detail.childNodes.length) paint(detail, head, loading());
   let teams;
   try { teams = ((await api('/api/ui/teams')) || {}).teams || []; }
-  catch (e) { detail.replaceChildren(el('div', { class: 'card' }, errorNote(e, '팀을 불러오지 못했습니다'))); return; }
-
-  // 처음 들어오면 **맨 위 팀이 골라져 있다** — 빈 오른쪽 패널에 '왼쪽에서 고르세요'를 띄우던 걸 대체(사용자 요구).
-  const sel = state.admin.teamSel ?? (teams.length ? teams[0].id : null);
-  const listCol = el('div', { class: 'admin-sublist' });
-  const newTeamBtn = canEdit ? el('button', { class: 'btn btn-ghost btn-sm', text: '+ 새 팀',
-    onclick: () => { state.admin.teamSel = '__new__'; state.admin.teamEditing = true; teamsPanel(detail, data); } }) : null;
-  for (const t of teams) {
-    listCol.append(el('div', { class: 'mini-row' + (String(t.id) === String(sel) ? ' sel' : ''),
-      onclick: () => { state.admin.teamSel = t.id; state.admin.teamEditing = false; teamsPanel(detail, data, opts); } },
-      el('div', { class: 'mini-title', text: (t.name || t.key) }),
-      el('div', { class: 'mini-meta', text: (t.member_count || 0) + '명' })));
-  }
-  if (!teams.length) listCol.append(el('div', { class: 'mini-meta' }, ...uiText('아직 팀이 없습니다.')));
-
-  const right = el('div', {});
-  // 팀이 하나도 없으면(첫 사용) 바로 생성 폼을 연다 — 빈 패널에서 '구성원이 안 보인다'는 혼선 제거(팀원 picker 가 폼 안에 있으므로).
-  const wantCreate = sel === '__new__' || (sel == null && teams.length === 0 && canEdit);
-  if (wantCreate && canEdit) {
-    teamForm(right, { key: '', name: '', description: '', body_md: '', lead_member_id: '', members: [] }, data, detail, true);
-  } else if (sel != null && sel !== '__new__') {
-    right.append(skeleton('팀 정보를 불러오는 중'));
-    api('/api/ui/teams/' + sel).then((r) => {
-      const team = r && r.team;
-      if (!team) { right.replaceChildren(el('p', { class: 'admin-hint' }, ...uiText('팀을 찾을 수 없습니다.'))); return; }
-      if (state.admin.teamEditing && canEdit) teamForm(right, team, data, detail, false);
-      else teamView(right, team, data, detail);
-    }).catch((e) => right.replaceChildren(errorNote(e, '팀 정보를 불러오지 못했습니다')));
-  } else {
-    right.classList.add('admin-col-center');
-    right.append(el('p', { class: 'admin-hint' }, ...uiText(canEdit ? '왼쪽에서 팀을 고르거나 [+ 새 팀]을 누르세요.' : '읽기 전용 — 편집은 context 권한이 필요합니다.')));
-  }
-
-  // 제목은 다른 탭과 같게 카드 밖 sectionHead 로(카드 안 sectionTitle 은 .card h2=17px 라 제목이 작아 보였다, #req).
-  // ⚠ replaceChildren 에 null 을 그대로 넘기면 DOM 이 **"null" 글자**로 렌더한다(el 과 달리 안 걸러진다 —
-  //  wikiCategoriesPanel 에 같은 함정이 주석으로 남아 있다). 배열로 모아 filter(Boolean) 한다.
-  detail.replaceChildren(...[
-    // 합친 화면(구성원·팀)의 가로탭 안에서는 제목을 다시 그리지 않는다 — 페이지 제목이 이미 위에 있다(#1085).
-    opts.embedded ? null : sectionHead('팀', '구성원을 팀으로 묶습니다.', { key: 'team' }),
-    el('div', { class: 'card' },
-      cardHead('팀 목록', '팀과 팀원(역할)을 관리합니다.', null, newTeamBtn),
-      el('div', { class: 'admin-two admin-two-cols' }, listCol, right)),
-  ].filter(Boolean));
+  catch (e) { paint(detail, head, failed(e, '팀을 불러오지 못했습니다', reload)); return; }
+  const gives = (t): string => teamAccessText({ role: t.access_role, grants: t.access_grants });
+  paint(detail, head, group('', null, teams.length ? teams.map((t) => item({
+    name: teamName(t), sub: t.description, one: true,
+    right: [t.kind === 'group' ? tag('권한 그룹') : null, t.state === 'archived' ? tag('보관됨') : null,
+      el('span', { class: 'st-tg st-x-a-hm', title: gives(t) || null, text: t.access_role ? (ROLE_INFO[t.access_role]?.label || t.access_role) + ' 역할' : gives(t) ? '권한 직접 정함' : '주는 권한 없음' }),
+      value((t.member_count || 0) + '명', 'num')],
+    open: () => { openTeam(t.id, teams, data, reload).catch((e) => toast(e.message, true)); },
+  })) : none('아직 팀이 없습니다')));
+  actions(detail, state.admin.canContext ? button('팀 추가', () => addTeam(teams, data, reload), 'primary') : null);
 }
 
-// 팀 보기(수정 전 읽기 요약).
-function teamView(root, team, data, detail) {
-  const canEdit = state.admin.canContext;
-  const roRow = (label, value) => field(label, el('div', { class: 'admin-ro', text: value || '—' }));
-  const memberName = (id) => { const m = (data.members || []).find((x) => x.id === id); return m ? (m.display_name || m.id) : id; };
-  const kids: any[] = [
-    el('div', { class: 'member-read-head' }, el('h3', { text: team.name || team.key }),
-      team.state === 'archived' ? el('span', { class: 'pill', text: '보관됨' }) : null),
-    roRow('키(슬러그)', team.key),
-    roRow('종류', team.kind === 'group' ? '권한 그룹 (접근을 묶으려고 만든 것 · 프로필의 소속에 보이지 않습니다)' : '소속 팀'),
-    roRow('팀이 주는 권한', teamAccessText({ role: team.access_role, grants: team.access_grants }) || '없음'),
-    roRow('설명', team.description),
-    roRow('리드', team.lead_member_id ? memberName(team.lead_member_id) : ''),
-    field('팀원', el('div', { class: 'admin-ro admin-ro-pre', text:
-      (team.members && team.members.length) ? team.members.map((m) => (m.display_name || m.member_id) + ' (' + (TEAM_ROLE_LABEL[m.role] || m.role) + ')').join('\n') : '—' })),
-  ];
-  if (team.body_md && team.body_md.trim()) kids.push(field('팀 charter (AI 세션 주입)', el('div', { class: 'admin-ro admin-ro-pre', text: team.body_md.trim() })));
-  if (canEdit) kids.push(el('div', { class: 'admin-actions' },
-    el('button', { class: 'btn btn-primary', text: '수정', onclick: () => { state.admin.teamEditing = true; teamsPanel(detail, data); } })));
-  root.replaceChildren(...kids);
+/** 이름만으로 만들 때의 영문 이름. 서버는 영문 이름 없이 만들지 않는다. 영문자가 없는 이름이면 team-2 처럼 비어 있는 번호를 쓴다. */
+function autoKey(name: string, teams: any[]): string {
+  const used = new Set(teams.map((t) => t.key));
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50);
+  if (base && !used.has(base)) return base;
+  for (let n = base ? 2 : teams.length + 1; ; n++) { const k = (base || 'team') + '-' + n; if (!used.has(k)) return k; }
 }
 
-// 팀 수정/생성 폼.
-function teamForm(root, team, data, detail, isNew) {
-  const keyIn = el('input', { type: 'text', value: team.key || '', placeholder: '키(영문 슬러그, 예: product-core)' });
-  const nameIn = el('input', { type: 'text', value: team.name || '', placeholder: '팀 이름(예: 프로덕트 코어)' });
-  const descIn = el('input', { type: 'text', value: team.description || '', placeholder: '한 줄 설명(선택)' });
-  const bodyTa = el('textarea', { rows: '4', placeholder: '팀 charter — 이 팀 AI 세션 첫머리에 주입될 팀 규칙/컨벤션(선택)' });
-  bodyTa.value = team.body_md || '';
-  // 종류(#5799) — 소속 팀(조직도 · 프로필에 보인다) / 권한 그룹(접근을 묶으려고 만든 것). 접근 판정은 둘이 같고 보이는 자리만 다르다.
-  const kindSel = el('select', { 'aria-label': '종류' },
-    el('option', { value: 'team', text: '소속 팀' }),
-    el('option', { value: 'group', text: '권한 그룹 (DB 조회 대상처럼 접근을 묶을 때)' })) as HTMLSelectElement;
-  kindSel.value = team.kind === 'group' ? 'group' : 'team';
-  // 팀이 주는 권한(#5799) — 이 팀의 구성원이 함께 받는 역할과 개별 권한. 관리자만 바꾼다(그 팀 전원에게 권한을 주는 것이다).
-  //  역할을 받은 구성원에게만 더해진다 — 옛 방식 구성원은 팀에 들어 있어도 종전 그대로다.
-  const canAccess = !!state.admin.canEdit;
-  const accessRoleSel = el('select', { 'aria-label': '팀이 주는 역할', disabled: canAccess ? undefined : '' },
-    el('option', { value: '', text: '없음' }),
-    ...['member', 'admin', 'owner'].map((rk) => el('option', { value: rk, text: ROLE_INFO[rk].label })));
-  accessRoleSel.value = ['member', 'admin', 'owner'].includes(team.access_role) ? team.access_role : '';
-  const accessGrants = { ...(team.access_grants || {}) };
-  const accessTable = el('table', { class: 'perm-table' }, el('tbody', {}, ...PERMISSION_KEYS.map((pk) => {
-    const sel = el('select', { 'aria-label': PERMISSION_INFO[pk].label + ' 팀 권한', disabled: canAccess ? undefined : '' },
-      el('option', { value: '', text: '없음' }),
-      ...teamLevelChoices(pk).map((lv) => el('option', { value: lv, text: levelText(pk, lv) })));
-    sel.value = accessGrants[pk] || '';
-    sel.addEventListener('change', () => { if (sel.value) accessGrants[pk] = sel.value; else delete accessGrants[pk]; });
-    return el('tr', {}, el('td', { class: 'perm-name', text: PERMISSION_INFO[pk].label, title: PERMISSION_INFO[pk].definition }), el('td', { class: 'perm-extra' }, sel));
-  })));
-  const accessBox = el('div', {},
-    el('p', { class: 'admin-hint', text: '이 팀의 구성원 전원이 함께 받습니다. 역할을 받은 구성원에게만 더해집니다(옛 방식 구성원에게는 효과가 없습니다).' + (canAccess ? '' : ' 관리자만 바꿀 수 있습니다.') }),
-    field('역할', accessRoleSel), accessTable);
-  // 팀원 — 멤버별 체크 + 역할 select(역할에 '리드' 포함 → 별도 리드 필드 불필요, 역할에서 파생). 기존 멤버는 체크/역할 프리필.
-  const existing: any = {}; (team.members || []).forEach((m) => { existing[m.member_id] = m.role || 'member'; });
-  const memberRows: any[] = [];
-  const membersWrap = el('div', { class: 'team-members-wrap' });
-  for (const m of (data.members || [])) {
-    if ((m.kind || 'human') !== 'human') continue;
-    const chk = el('input', { type: 'checkbox' });
-    chk.checked = existing[m.id] != null;
-    const roleSel = el('select', { class: 'team-role-sel' }, ...TEAM_ROLE_OPTS.map(([rk, rl]) => el('option', { value: rk, text: rl })));
-    roleSel.value = existing[m.id] || 'member';
-    memberRows.push({ id: m.id, chk, roleSel });
-    membersWrap.append(el('label', { class: 'team-member-opt' }, chk, el('span', { class: 'team-member-name', text: ' ' + (m.display_name || m.id) }), roleSel));
-  }
+function addTeam(teams: any[], data, reload: () => Promise<void>): void {
+  let name = '', key = '';
+  const save = async (): Promise<void> => {
+    if (!name.trim()) throw new Error('팀 이름을 적어 주세요.');
+    const r = await api('/api/ui/teams', { method: 'POST', body: JSON.stringify({ key: key.trim().toLowerCase() || autoKey(name.trim(), teams), name: name.trim(), kind: 'team' }) });
+    w.close(); toast('팀을 추가했습니다.');
+    await reload();
+    if (r?.team?.id) await openTeam(r.team.id, teams, data, reload, 'members');
+  };
+  const go = button('추가', save, 'primary');
+  const w = dialog({ title: '팀 추가', kind: 'small', body: group('', null,
+    row('이름', null, input('', (v) => { name = v; }, { placeholder: '예: 고객지원팀', enter: () => go.click() })),
+    row('영문 이름', null, input('', (v) => { key = v; }, { placeholder: '비우면 자동으로 정함', mono: true, enter: () => go.click() }))), foot: (close) => [button('취소', close), go] });
+  w.root.querySelector('input')?.focus();
+}
 
-  const saveBtn = el('button', { class: 'btn btn-primary', text: isNew ? '만들기' : '저장' });
-  saveBtn.addEventListener('click', async () => {
-    const key = keyIn.value.trim().toLowerCase();
-    if (!key) { toast('키(슬러그)를 입력하세요', true); return; }
-    saveBtn.disabled = true;
-    try {
-      let teamId = team.id;
-      const members = memberRows.filter((r) => r.chk.checked).map((r) => ({ member_id: r.id, role: r.roleSel.value }));
-      // 리드 = 역할이 '리드'인 팀원에서 파생(별도 필드 없음). 여럿이면 첫 번째.
-      const leadM = members.find((m) => m.role === 'lead');
-      const payload = { key, name: nameIn.value.trim(), description: descIn.value.trim(), body_md: bodyTa.value, lead_member_id: leadM ? leadM.member_id : null, kind: kindSel.value,
-        //  권한은 관리자만 보낸다 — 관리자가 아닌 사람의 저장이 팀 권한을 건드리지 않게(서버도 거절한다).
-        ...(canAccess ? { access_role: accessRoleSel.value || null, access_grants: { ...accessGrants } } : {}) };
-      if (isNew) { const r = await api('/api/ui/teams', { method: 'POST', body: JSON.stringify(payload) }); teamId = r && r.team && r.team.id; }
-      else await api('/api/ui/teams/' + team.id, { method: 'POST', body: JSON.stringify(payload) });
-      if (teamId) await api('/api/ui/teams/' + teamId + '/members', { method: 'POST', body: JSON.stringify({ members }) });
-      toast('저장됨');
-      state.admin.teamSel = teamId; state.admin.teamEditing = false;
-      teamsPanel(detail, data);
-    } catch (e) { toast(e.message, true); saveBtn.disabled = false; }
-  });
+/** 팀 하나를 고친다. 탭마다 저장이 따로다. 보내지 않은 칸은 서버가 그대로 둔다. */
+async function openTeam(id, teams: any[], data, reload: () => Promise<void>, tab?: string): Promise<void> {
+  let team = (await api('/api/ui/teams/' + id))?.team;
+  if (!team) { toast('팀을 찾을 수 없습니다.', true); return; }
+  const canEdit = !!state.admin.canContext;
+  const title = el('span', { text: teamName(team) });
+  const send = (payload): Promise<any> => api('/api/ui/teams/' + team.id, { method: 'POST', body: JSON.stringify(payload) });
+  const saved = async (): Promise<void> => { team = (await api('/api/ui/teams/' + id))?.team || team; title.textContent = teamName(team); await reload(); };
+  const mk = (draw: (host: HTMLElement) => void) => (): Kid => { const host = el('div') as HTMLElement; draw(host); return host; };
 
-  const actions = el('div', { class: 'admin-actions' }, saveBtn,
-    el('button', { class: 'btn btn-ghost', text: '취소', onclick: () => { state.admin.teamEditing = false; if (isNew) state.admin.teamSel = null; teamsPanel(detail, data); } }));
-  if (!isNew) actions.append(el('button', { class: 'btn-text', text: '삭제',
-    onclick: async () => {
-      if (!confirm("팀 '" + (team.name || team.key) + "'을(를) 삭제할까요? 팀원 연결이 함께 해제됩니다.")) return;
-      try { await api('/api/ui/teams/' + team.id + '/delete', { method: 'POST' }); toast('삭제됨'); state.admin.teamSel = null; state.admin.teamEditing = false; teamsPanel(detail, data); }
-      catch (e) { toast(e.message, true); }
-    } }));
+  const info = (host: HTMLElement): void => {
+    if (!canEdit) {
+      paint(host, group('', null, row('영문 이름', null, value(team.key)), row('종류', null, value(team.kind === 'group' ? '권한 그룹' : '소속 팀')),
+        row('리드', null, value(team.lead_member_id ? personName(data, team.lead_member_id) : '없음')), row('하는 일', null, value(team.description || '없음')),
+        team.body_md?.trim() ? row('팀의 AI가 읽을 지침', { wide: true }, el('div', { class: 'st-x-a-pre', text: team.body_md.trim() })) : null));
+      return;
+    }
+    const d = draft(host, { name: team.name || '', key: team.key || '', kind: team.kind === 'group' ? 'group' : 'team', description: team.description || '', body_md: team.body_md || '' }, {
+      check: (c) => (c.key.trim() ? null : '영문 이름을 적어 주세요.'),
+      save: async (_p, c) => { await send({ key: c.key.trim().toLowerCase(), name: c.name.trim(), description: c.description.trim(), body_md: c.body_md, kind: c.kind }); await saved(); },
+      redraw: () => draw(),
+    });
+    const draw = (): void => paint(host, group('', null,
+      row('이름', null, input(d.cur.name, (v) => d.set({ name: v }))),
+      row('영문 이름', { help: '영문 소문자와 숫자, 줄표를 쓸 수 있습니다. 예: product-core' }, input(d.cur.key, (v) => d.set({ key: v }), { mono: true })),
+      row('종류', { help: '권한 그룹은 데이터베이스 조회처럼 접근을 묶으려고 만든 팀입니다. 구성원의 프로필에는 소속으로 보이지 않습니다.' }, select([['team', '소속 팀'], ['group', '권한 그룹']], d.cur.kind, (v) => d.set({ kind: v }), { width: 260 })),
+      row('하는 일', null, input(d.cur.description, (v) => d.set({ description: v }), { placeholder: '한 줄 설명' })),
+      row('팀의 AI가 읽을 지침', { wide: true }, area(d.cur.body_md, (v) => d.set({ body_md: v }), { rows: 5, placeholder: '이 팀의 AI 세션이 시작될 때마다 읽습니다' }))),
+    group('', null, row('팀 삭제', null, button('삭제', remove, 'danger'))));
+    draw();
+  };
+  const remove = async (): Promise<void> => {
+    if (!await ask({ title: '팀을 삭제할까요?', body: '팀이 주던 권한도 없어집니다. 팀원의 계정과 자료는 남습니다.', yes: '삭제', danger: true })) return;
+    await api('/api/ui/teams/' + team.id + '/delete', { method: 'POST' });
+    w.close(); toast('팀을 삭제했습니다.'); await reload();
+  };
 
-  root.replaceChildren(
-    field('키 (슬러그 · 영문)', keyIn), field('팀 이름', nameIn), field('종류', kindSel), field('설명', descIn),
-    field('팀이 주는 권한', accessBox),
-    el('div', { class: 'field' }, el('label', { class: 'field-label', text: '팀원 (체크 + 역할 · 리드는 역할에서 지정)' }), membersWrap),
-    field('팀 charter (AI 세션 주입 · 선택)', bodyTa),
-    actions);
+  const members = (host: HTMLElement): void => {
+    //  고른 사람과 역할. 리드는 따로 고르지 않고 역할이 «리드» 인 첫 팀원이 된다.
+    const from: Record<string, string> = Object.fromEntries((team.members || []).map((m) => [m.member_id, m.role || 'member']));
+    if (!canEdit) {
+      paint(host, group('', null, Object.keys(from).length ? (team.members || []).map((m) => row(m.display_name || m.member_id, null, value((TEAM_ROLE_OPTS.find(([k]) => k === m.role) || ['', m.role || '멤버'])[1]))) : none('팀원 없음')));
+      return;
+    }
+    const people = (data.members || []).filter((m) => (m.kind || 'human') === 'human');
+    const d = draft(host, { pick: from }, {
+      save: async (_p, c) => {
+        //  서버는 받은 명단으로 통째로 바꾼다. 이 목록에 보이지 않는 팀원(AI 구성원)도 함께 보내야 빠지지 않는다.
+        const picked = Object.entries(c.pick).map(([member_id, role]) => ({ member_id, role }));
+        const leadM = picked.find((m) => m.role === 'lead');
+        await send({ lead_member_id: leadM ? leadM.member_id : null });
+        await api('/api/ui/teams/' + team.id + '/members', { method: 'POST', body: JSON.stringify({ members: picked }) });
+        await saved();
+      },
+      redraw: () => draw(),
+    });
+    const put = (mid: string, role: string | null): void => { const pick = { ...d.cur.pick }; if (role) pick[mid] = role; else delete pick[mid]; d.set({ pick }); };
+    const draw = (): void => paint(host, group('', null, people.length ? people.map((m) => {
+      const nm = m.display_name || m.id, on = !!d.cur.pick[m.id];
+      return slim(row(check(nm, on, (v) => { put(m.id, v ? 'member' : null); draw(); }), null, (m.state || 'active') === 'active' ? null : tag('비활성'), select(TEAM_ROLE_OPTS, d.cur.pick[m.id] || 'member', (v) => put(m.id, v), { label: nm + '의 역할', width: 120, disabled: !on })));
+    }) : none('구성원이 없습니다')));
+    draw();
+  };
+
+  const access = (host: HTMLElement): void => {
+    //  이 팀의 구성원 전원이 함께 받는 권한이다. 관리자가 아닌 사람의 저장이 건드리지 않게 관리자만 보낸다(서버도 거절한다).
+    const canAccess = !!state.admin.canEdit;
+    const d = draft(host, { role: TEAM_ACCESS_ROLES.includes(team.access_role) ? String(team.access_role) : '', grants: { ...(team.access_grants || {}) } as Record<string, string> }, {
+      save: async (_p, c) => { await send({ ...(canAccess ? { access_role: c.role || null, access_grants: { ...c.grants } } : {}) }); await saved(); },
+      redraw: () => draw(),
+    });
+    const put = (pk: string, lv: string): void => { const grants = { ...d.cur.grants }; if (lv) grants[pk] = lv; else delete grants[pk]; d.set({ grants }); };
+    const draw = (): void => paint(host,
+      group('', null, row('역할', { help: '이 팀의 구성원 전원이 함께 받습니다. 역할이 있는 구성원에게만 더해지고, 옛 권한을 쓰는 구성원에게는 효과가 없습니다.' + (canAccess ? '' : ' 관리자만 바꿀 수 있습니다.') },
+        select([['', '없음'], ...TEAM_ACCESS_ROLES.map((rk): Opt => [rk, ROLE_INFO[rk].label])], d.cur.role, (v) => d.set({ role: v }), { label: '팀이 주는 역할', width: 120, disabled: !canAccess }))),
+      group('권한', null, PERMISSION_KEYS.map((pk) => slim(row(PERMISSION_INFO[pk].label, { sub: PERM_SUB[pk] },
+        select([['', '없음'], ...teamLevelChoices(pk).map((lv): Opt => [lv, levelText(pk, lv)])], d.cur.grants[pk] || '', (v) => put(pk, v), { label: PERMISSION_INFO[pk].label + ' 팀 권한', width: 120, disabled: !canAccess }))))));
+    draw();
+  };
+
+  const w = dialog({ title, kind: 'side', tab, tabs: [
+    { key: 'info', label: '정보', body: mk(info) }, { key: 'members', label: '팀원', body: mk(members) }, { key: 'access', label: '팀이 주는 권한', body: mk(access) }] });
 }
 
 export { teamsPanel };

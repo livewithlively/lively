@@ -1,6 +1,6 @@
 // lib/icon-paths.ts: 선 아이콘 그림의 **한 벌**(#4233, 원준 2026-09-27 「아이콘 · 이름 고르기」에서 고른 것).
 //  **잎 모듈**(import 0). 그림을 쓰는 곳은 전부 이 표를 읽는다: v2/icons.ts icon() · v2/panes-kit.ts pnIcon() ·
-//  v2/glass-icon.ts appGlassIcon() · v2/apps.ts appIcon() · v2/side.ts glyph() · v2/connect.ts.
+//  v2/glass-icon.ts appGlassIcon() · v2/apps.ts appIcon() · v2/side.ts glyph() · apps/builtin/connect/ui/detail.ts.
 //  표가 넷이던 때에는 같은 뜻이 두 모양으로 갈렸다(우측 사이드바의 리브는 반짝임, 레일의 리브는 고리). 이제 뜻 하나에 그림 하나다.
 //  24 뷰박스 · 획은 CSS 토큰 --ic-stroke(1.7) · 둥근 끝 · 채움 없음. 고른 그림은 각진 모서리(직선 도형)이고,
 //  「지금」을 고른 것(말풍선 · 리브 · 톱니 · 폴더 · 지구본 · 눈 · 묶음 · 압정 · 반짝임 · 연필)은 종전 모양이다.

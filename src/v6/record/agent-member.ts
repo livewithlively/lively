@@ -142,8 +142,9 @@ export async function identitySummary(memberId: string): Promise<{ member_id: st
   const m = (await itemsPool.query(`SELECT state, to_jsonb(m)->>'role' AS role FROM org_member m WHERE m.id = $1`, [memberId])).rows[0] as { state?: string; role?: string | null } | undefined;
   const teams = (await itemsPool.query(
     `SELECT t.id::text AS id, COALESCE(t.name, t.key) AS name FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived' ORDER BY t.sort, t.name`, [memberId])).rows as Array<{ id: string; name: string }>;
-  const [{ listSourceConfigs }, { memberHasDbSource }] = await Promise.all([import("../../db/sources.js"), import("../../org/store/db-source-grants.js")]);
+  const [{ listSourceConfigs, refreshSources }, { memberHasDbSource }] = await Promise.all([import("../../db/sources.js"), import("../../org/store/db-source-grants.js")]);
   const dbs: string[] = [];
+  await refreshSources();
   for (const s of listSourceConfigs()) if (await memberHasDbSource(memberId, s.name)) dbs.push(s.name);
   return { member_id: memberId, state: m?.state ?? null, role: m?.role ?? null, teams, db_sources: dbs };
 }
@@ -158,6 +159,19 @@ export async function memberOfAgentKey(key: string | null | undefined): Promise<
     if (isUndefinedColumn(e) || (e as { code?: string })?.code === "42P01") return null;
     throw e;
   }
+}
+
+/**
+ * 이 구성원이 물러난 에이전트의 것이면 바깥 앱 계정을 지우고 true(#6818) — 로그인 창을 열어 둔 사이에 물러나면 물러날 때 지운 뒤에 토큰이 들어온다(oauth-broker 의 state 는 10분 산다).
+ *  물러나는 트랜잭션이 그 줄을 쥐고 있으면 끝날 때까지 기다렸다가 본다(FOR SHARE). 사람이거나 일하는 에이전트면 아무것도 하지 않는다.
+ */
+export async function dropAccountsIfRetired(memberId: string): Promise<boolean> {
+  let stage: string | undefined;
+  try { stage = ((await itemsPool.query(`SELECT stage FROM agent WHERE member_id = $1 FOR SHARE`, [memberId])).rows[0] as { stage?: string } | undefined)?.stage; }
+  catch (e) { if (isUndefinedColumn(e) || (e as { code?: string })?.code === "42P01") return false; throw e; }
+  if (stage !== "retired") return false;
+  await itemsPool.query(`DELETE FROM member_secret WHERE owner = $1`, [`member:${memberId}`]);
+  return true;
 }
 
 /**

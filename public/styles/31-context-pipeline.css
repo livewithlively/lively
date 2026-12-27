@@ -897,6 +897,8 @@ a.cxr-row .cxr-chev { transition: transform .25s cubic-bezier(.2,.8,.2,1); }
   font: 12px/1.55 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
 .cxrp-said { margin: 0; padding: 10px 12px; border-left: 3px solid var(--run-d); border-radius: 0 10px 10px 0; background: var(--bg-tint);
   font-size: 13.5px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; word-break: keep-all; }
+.cxrp-notes { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.cxrp-notes li { padding: 8px 12px; border-radius: 10px; background: var(--bg-tint); font-size: 13px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
 .cxrp-pk-f { flex: none; display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line-row); }
 @media (prefers-reduced-motion: reduce) {
   .cxr-enter, .cxr-tl .t-pulse { animation: none; }

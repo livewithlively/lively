@@ -27,7 +27,7 @@
  *  컨테이너라, AI 가 기다리다 떠난 뒤 사람이 로그인하지 않는 도우미를 한 시간 붙잡지 않는다. 연결 도우미의 조용함 시계
  *  (connect-helper-close.ts HELPER_QUIET_MIN)와 같은 크기다.
  *  상한이 지나 도우미가 닫힌 뒤에 사람이 돌아와도 막다른 화면이 아니다 — 가져오기 창이 «도우미가 쉬고 있어요» 와 [이어서 하기] 를 보이고,
- *  사람이 [완료] 를 누르면 화면이 도우미를 다시 불러 같은 연결을 이어 간다(web/v2/connect-hub.ts resume · takeUnheard).
+ *  사람이 [완료] 를 누르면 화면이 도우미를 다시 불러 같은 연결을 이어 간다(apps/builtin/connect/ui/app.ts resume · takeUnheard).
  */
 export const HANDOFF_WAIT_MAX_MS = 10 * 60_000;
 

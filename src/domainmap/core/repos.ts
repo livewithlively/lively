@@ -17,6 +17,12 @@ export async function getRepo(name: string): Promise<any> {
   return r;
 }
 
+/** 등록된 레포들의 git 주소(빈 것은 뺀다) — 어떤 자리(scheme://host:port)가 우리가 쓰는 git 서버인지 가를 때 읽는다(#6807). */
+export async function repoGitUrls(): Promise<string[]> {
+  const r = await itemsPool.query("SELECT git_url FROM repo WHERE git_url IS NOT NULL AND git_url <> ''");
+  return r.rows.map((x: { git_url: string }) => x.git_url);
+}
+
 // Webhook repo matcher: a push event carries candidate names (e.g. github
 // repository.full_name 'org/app' and the short repository.name 'app'). Stored repo
 // rows may use either form, so try each candidate in order and return the first

@@ -448,14 +448,22 @@ try {
       } catch { return false; }          // fail-open — 게이트웨이 다운이 툴 사용을 막지 않는다
       finally { clearTimeout(to); }
     };
+    const jobs = [];
     if (token && !existsSync(mappedFlag)) {
       // ⚠ 완료 플래그는 **성공했을 때만** 쓴다. 종전엔 성공·실패 무관하게 먼저 써서, 세션 시작 순간 게이트웨이가
       //  잠깐 다운이면 **그 세션이 영구 무매핑**이 됐다(복원이 늘 후보 picker 로 떨어진다). 실패는 60초 쿨다운
       //  플래그로만 남겨 다음 툴 사용에 다시 시도한다 — 스톨 방지와 재시도를 둘 다 만족한다.
-      const tryFlag = `${mappedFlag}.try`;
-      if (!cooling(tryFlag, 60_000)) {
-        mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
-        writeFileSync(tryFlag, "");
+      //  #6827 — 사람이 말을 보낼 때는 그 1분을 기다리지 않는다. 다른 컴퓨터의 세션은 서버가 행을 적기 전에 떠서 첫 보고가 404 를 받는데, 첫 턴에 꺼지면
+      //   서버는 어느 대화였는지 몰라 다시 열지 못했다. 사람이 기다리는 길이라 아래 보고들과 나란히 보내고, 도구 뒤의 재시도를 미루지 않게 표식은 두고 간다.
+      const tryFlag = `${mappedFlag}.try`, asked = event === "UserPromptSubmit", due = !cooling(tryFlag, 60_000);
+      if (due || asked) {
+        //  먼 서버는 1.2초 안에 연결하지 못한다(아래 턴 끝 보고와 같다). 한 번 놓친 뒤에는 더 기다려 전한다 — 짧게 끊으면 그만큼 버리기만 하고 끝내 전하지 못한다.
+        //   말을 보낼 때도 같다. 그때 나란히 도는 run-custom 도 대개 서버를 이만큼 기다린다(FETCH_MS).
+        const ms = existsSync(tryFlag) ? 3000 : undefined;
+        if (due) {
+          mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
+          writeFileSync(tryFlag, "");
+        }
         // #1746 — 대화 파일 경로도 함께 보고한다(payload 의 transcript_path: claude 원조 · grok/antigravity 어댑터가 transcriptPath 를
         //  이 이름으로 번역). 세션 안에서 보고하므로 어느 홈(공유·프로필·격리)에 있는지 서버가 짐작하지 않아도 된다 — 대화창이 하네스
         //  무관하게 그 파일을 읽는 근거(harness-io/locate.ts). 없으면 안 싣는다(서버가 규약으로 폴백).
@@ -467,7 +475,8 @@ try {
         let continues = null;
         if (HARNESS === "claude") { try { continues = claudeContinuationOf(input); } catch { continues = null; } }
         const body = { uuid: sid, ...(tpath ? { transcript_path: tpath } : {}), harness: HARNESS, ...(continues ? { continues } : {}) };
-        if (await post("/claude-uuid", body)) writeFileSync(mappedFlag, "");
+        const map = async () => { if (await post("/claude-uuid", body, ms)) writeFileSync(mappedFlag, ""); };
+        if (asked) jobs.push(map()); else await map();   // 턴 끝 보고는 대화 번호가 적힌 다음이라야 서버가 그 턴을 확정한다
       }
     }
     // #1059/#1221 — **상태 보고**: 이 세션이 지금 어느 단계인지(busy·waiting·idle)와 활동 시각을 알린다.
@@ -487,7 +496,8 @@ try {
     const observedTurn = HARNESS === "codex" ? parentTurn() : "";
     if (!phase && event === "SubagentStop" && HARNESS === "codex"
         && (observedTurn.startsWith("idle:") || (!observedTurn && codexTurnClosed(input?.transcript_path) === true))) phase = "idle";
-    const jobs = [];
+    //  읽기전용 · 인코그니토인가(env 와 세션 안에서 바꾼 표식). 아래의 단계 보고와 친 말 보고가 함께 본다.
+    const quiet = sessionModeNow({ env: process.env, input, lively: livelyDirOf() }).mode !== "normal";
     if (token && phase) {
       //  #4588 — idle 보고(턴 끝 Stop · 입력창이 오래 논다는 Notification idle_prompt)엔 **이 대화가 띄우고 아직 안 끝난
       //   백그라운드 작업 수**를 함께 싣는다(bg-jobs.mjs 머리말). 화면의 «… · 1 shell still running» 은 AI 가 기다리는 작업과
@@ -509,12 +519,13 @@ try {
       //  #6706 — 남은 것이 전부터 띄워 둔 셸(개발 서버 따위)뿐이면 «기다리지 않는다»를 함께 싣는다. 싣지 않으면 서버는 기다리는 것으로 본다.
       const kept = bg !== null && bg > 0 && work?.waits === false && !!sched && !sched.wake && !sched.cron;
       //  #6123 — harness: 박스 안에서 띄운 다른 하네스의 턴 시작·끝은 박스의 단계가 아니다 — 게이트웨이가 박스 하네스와 대 보고 거른다.
-      const report = { state: phase, harness: HARNESS, ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}), ...(kept ? { waits: false } : {}) };
+      //  #6706 — 읽기전용으로 바꾼 세션은 이 컴퓨터만 안다. 단계와 함께 알려, 끊기면 이어받으려고 대화를 중앙에 두지 않게 한다.
+      const report = { state: phase, harness: HARNESS, ...(quiet ? { quiet: true } : {}), ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}), ...(kept ? { waits: false } : {}) };
       //  같은 보고의 반복만 스로틀한다 — 작업 수·예약이 바뀐 idle 은 새 보고다.
       //  #6123 — 스로틀 자에 **하네스**를 넣는다. 이 파일은 박스당 하나라, 박스 안에서 띄운 다른 하네스(Claude 박스 안의 `codex exec`)의
       //   보고가 같은 자리에 «보냈다» 를 적는다 — 게이트웨이는 그 보고를 버리는데(nested-harness.ts), 하네스를 안 가르면 그 뒤 60초 안에 온
       //   박스 하네스의 같은 단계(예: 턴 끝 idle)가 «이미 보냈다» 로 삼켜져 박스가 «작업 중» 에 남는다(격리 리뷰 지적).
-      const key = [HARNESS, phase, ...(bg === null ? [] : [`bg=${bg}`]), ...(sched ? [`wake=${sched.wake}`, `cron=${sched.cron}`] : []), ...(kept ? ["kept"] : [])].join(" ");
+      const key = [HARNESS, phase, ...(bg === null ? [] : [`bg=${bg}`]), ...(sched ? [`wake=${sched.wake}`, `cron=${sched.cron}`] : []), ...(kept ? ["kept"] : []), ...(quiet ? ["quiet"] : [])].join(" ");
       const stateFile = join(FLAG_DIR, `${boxId}.state`);
       let last = ""; try { last = readFileSync(stateFile, "utf8").trim(); } catch { /* 첫 보고 */ }
       //  #5964 — 다른 훅이 막아 이어 간 턴의 끝(Stop · stop_hook_active)은 스로틀을 뚫는다. 막힌 첫 Stop 이 이미 같은 idle 을 보냈고
@@ -546,7 +557,6 @@ try {
     //  #5048 — 읽기전용·인코그니토는 보내지 않는다. 이 줄은 org_session_state.last_prompt 에 **저장**된다(지시 앞 300자) —
     //   «읽기전용은 기록하지 않음» 의 대상이다. /active(단계·시각)는 내용이 없어 그대로 보낸다. 서버도 그 세션의 모드로 거부한다.
     //   세션 안에서 읽기전용으로 바꾼 세션(record-scope.mjs «세션 모드» — 표식)도 같다. 서버는 그 세션의 모드를 모르므로 여기가 유일한 문이다.
-    const quiet = sessionModeNow({ env: process.env, input, lively: livelyDirOf() }).mode !== "normal";
     if (token && event === "UserPromptSubmit" && !quiet) {
       const p = String(input?.prompt ?? input?.prompt_text ?? "").replace(/\s+/g, " ").trim();
       if (p) jobs.push(post("/last-prompt", { prompt: Array.from(p).slice(0, 600).join(""), harness: HARNESS }));   // #6123 — 다른 하네스에게 준 지시는 박스의 마지막 말이 아니다

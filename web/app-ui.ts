@@ -22,10 +22,16 @@ export interface ShellHost {
     data(): V2Data;
     /** 새 판이 올 때마다 부른다. asked — 새 판이 아니라 셸이 이 앱을 같은 창에서 다시 연 것(목록을 새로 읽을 때다). 돌려준 함수를 부르면 멈춘다. */
     onData(f: (asked: boolean) => void): () => void;
-    /** 세션이나 프로젝트를 바꾼 뒤 부른다. 셸이 서버를 다시 읽어 사이드바와 이 화면에 새 판을 준다. */
-    refresh(): void;
+    /** 세션이나 프로젝트를 바꾼 뒤 부른다. 셸이 서버를 다시 읽어 사이드바와 이 화면에 새 판을 준다. sessions — 프로젝트 목록은 오래됐을 때만 다시 읽는다. */
+    refresh(only?: 'sessions'): Promise<void>;
     /** 앱이 주소를 hashchange 없이(history.replaceState) 바꿨을 때 부른다. 창의 주소와 셸의 모양(사이드바 열)을 맞춘다. */
     setRoute(route: string): void;
+    /** 이 창 말고 다른 곳(레일 · 탭 · 맨윗줄)을 누르지 못하게 한다. 이 창이 앞에 있는 동안만이다. */
+    lock(on: boolean): void;
+    /** 이 창을 연 창으로 돌아간다. 그 창이 없으면 false. */
+    back(): boolean;
+    /** AI 와 사람이 함께 쓰는 브라우저 칸을 세울 수 있나(데스크톱 앱의 본 창). */
+    helperBrowser: boolean;
     aside: HTMLElement;
   };
 }
@@ -73,12 +79,16 @@ export interface UiFunctions {
   saveLogin(a: { id: number; member: string; title: string; message: string; connected: boolean }): Promise<{ outcome: string; reason?: string | null; meta?: unknown; sig?: string; label?: string | null }>;
   /** 증류를 손으로 돌리기 직전의 확인(#5235). 실행 요청에 얹을 값을 주고, 사람이 멈췄으면 null. 무엇이 나갈지 읽지 못하면 던진다. */
   confirmDistillRun(jobId: string): Promise<{ lanes_only?: true } | null>;
+  /** 처음 설정의 세 걸음(SETUP_STEPS)이 지금 어디까지 왔나. 못 읽었으면 null. */
+  setupSteps(): Promise<Array<'done' | 'cur' | ''> | null>;
+  /** 처음 설정을 마친 것으로 남긴다. 남기지 못하면 던진다. */
+  finishSetup(): Promise<void>;
 }
 /** 그 물음에 답하는 앱. */
-const ANSWERS: Record<keyof UiFunctions, string> = { vaultComputer: 'passwords', saveLogin: 'passwords', confirmDistillRun: 'distill' };
+const ANSWERS: Record<keyof UiFunctions, string> = { vaultComputer: 'passwords', saveLogin: 'passwords', confirmDistillRun: 'distill', setupSteps: 'connect', finishSetup: 'connect' };
 
 /** 화면이 있는 기본 앱. */
-const SCREENS = ['learn', 'passwords', 'distill', 'agile', 'archive', 'trash', 'sources', 'taxonomy', 'builder', 'agent-record'];
+const SCREENS = ['connect', 'learn', 'passwords', 'distill', 'agile', 'archive', 'trash', 'sources', 'taxonomy', 'builder', 'agent-record', 'automation', 'previews'];
 /** 지은 앱 파일의 주소. 이 파일과 같은 ?v= 를 단다. 경로를 import 안에 글자로 적지 않는다 — 셸 코드만 묶어 돌리는 시험에는 지은 앱이 없어 묶기가 멈춘다. */
 const builtFile = (id: string, name: string): string => new URL(`./apps/${id}/ui/${name}${new URL(import.meta.url).search}`, import.meta.url).href;
 
@@ -173,19 +183,19 @@ export function leaveAppScreen(root: HTMLElement, next?: string): void {
 }
 
 /** 그 앱이 root 에 지금 서 있나. 다른 화면이 그 칸을 썼으면 앱의 자리(box)가 빠져 있다. */
-const isUp = (root: HTMLElement, id: string): boolean => { const at = standing.get(root); return at?.id === id && at.box === root.firstChild; };
+export const appScreenUp = (root: HTMLElement, id: string): boolean => { const at = standing.get(root); return at?.id === id && at.box === root.firstChild; };
 
 /** 세션 · 프로젝트의 새 판이 왔다고 root 에 선 앱에 알린다. */
 export function tellAppScreen(root: HTMLElement, asked = false): void { for (const f of standing.get(root)?.onData ?? []) f(asked); }
 
 /** root 에 앱을 연다. mine — 받는 사이 그 칸이 다른 화면의 것이 되지 않았나. 이미 그 앱이 서 있으면 다시 세우지 않고 다시 열었다고 알린다. */
 export async function openAppScreen(root: HTMLElement, id: string, shell: ShellGives, mine: () => boolean): Promise<void> {
-  if (isUp(root, id)) { tellAppScreen(root, true); return; }
+  if (appScreenUp(root, id)) { tellAppScreen(root, true); return; }
   leaveAppScreen(root);
   root.replaceChildren();
   try {
     const ui = await load(id);
-    if (!mine() || isUp(root, id)) return;   // 받는 사이 같은 앱을 또 열었으면 먼저 온 쪽이 이미 그렸다
+    if (!mine() || appScreenUp(root, id)) return;   // 받는 사이 같은 앱을 또 열었으면 먼저 온 쪽이 이미 그렸다
     const box = document.createElement('div');
     box.style.display = 'contents';   // 모양은 앱이 칸에 바로 선 것과 같다. 앱이 제 화면을 통째로 갈아 그려도 자리는 남는다
     root.replaceChildren(box);

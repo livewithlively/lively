@@ -277,7 +277,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     conversation: {
       saves: runSaves,
       is: async (id) => (await store.agentJobRunSegment(id)) !== null,
-      kit: async (id) => (await import("../agent-runtime/job-bridge.js")).conversationKit(id),
+      kit: async (id, can) => (await import("../agent-runtime/job-bridge.js")).conversationKit(id, can),
       tick: async (id, t) => { const [{ tickConversation }, live] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]); return tickConversation(id, t, await live.agentRuntime()); },
     },
     listeningSince: () => LISTENING_SINCE,

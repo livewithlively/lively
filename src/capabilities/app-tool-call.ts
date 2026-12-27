@@ -37,7 +37,7 @@ const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 
 // 방어심화: grant 에 있어도 UI 브리지가 절대 호출하지 않는 도구(신원·자격·grant·앱관리 mutator). 관리자 도구는
 //  이미 scope 게이트로 막히므로(앱은 admin/runtime 불가), 여기선 scope-null 이면서 보안상태를 바꾸는 것들을 겨냥한다.
-const BRIDGE_DENY = /^(me_app_|me_credential|me_git_credential|me_oauth_|org_app_tool_call$)/;
+const BRIDGE_DENY = /^(me_app_|me_credential|me_git_credential|me_session_secret|me_oauth_|org_app_tool_call$)/;
 
 const appToolCall: Capability = {
   name: "org_app_tool_call",

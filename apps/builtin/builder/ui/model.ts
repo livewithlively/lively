@@ -48,7 +48,7 @@ async function fetchApps(): Promise<BApp[] | null> {
       hasUi: ((((a.manifest && a.manifest.ui) || {}).pages || []).length > 0) || declaresServer(a.manifest), canEdit: a.can_edit === true,   // #4485 후속 — 서버가 화면을 만드는 앱도
       builtin: !!(a.source && a.source.kind === 'builtin'), versionNo: Number(a.current_version_no) || 0,
       hasInstructions: !!(a.manifest && a.manifest.agent && a.manifest.agent.instructions),
-      icon: appIconSpecOf(a.manifest),   // #4769
+      icon: appIconSpecOf(a.icon),   // #4769
       studio: a.manifest && a.manifest.studio && typeof a.manifest.studio === 'object' ? a.manifest.studio : null,
       ...appStateOf(a), empty: a.empty === true, publishedNo: Number(a.published_version_no) || 0,
       folder: folderView(a.folder),

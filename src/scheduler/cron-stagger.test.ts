@@ -1,6 +1,6 @@
 // 시각형 잡 고정 지연 — 사양 표 S(오프셋 함수)·W(최소 간격)·E(설정값).
 //  틀렸을 때: 오프셋이 재기동마다 바뀌면 잡 시각이 매번 흔들리고, 상한이 없으면 짧은 주기 잡이 회차를 건너뛴다.
-//  판정과 엮인 «건너뛰지도 두 번 돌지도 않는다» 는 cron-due.test.ts 표 G 가 지킨다.
+//  판정과 엮인 «건너뛰지도 두 번 돌지도 않는다» 는 cron-due.test.ts · cron-due-late-tick.test.ts 의 표 G 가 지킨다.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {

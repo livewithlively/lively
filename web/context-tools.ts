@@ -18,9 +18,11 @@ import { harnessRulesField } from './admin-harness-rules.js';
 export type ToolPage = 'builtin' | 'api' | 'mcp';
 
 // 관리 ▸ AI 도구의 해당 서브탭으로 — 등록·자격·allowlist 는 거기 산다.
+//  #6702 — 주소도 그 탭의 키로 적는다(새 셸은 주소만 보고 [전체 설정]의 그 탭을 편다. 클래식은 합친 화면으로 접힌다 — admin-shell SECTION_REMAP).
+const TOOL_HREF: Record<string, string> = { proxy: '#/system/tools-proxy', builtin: '#/system/tools-builtin', mcp: '#/system/mcp' };
 const toAdmin = (label: string, tab: string, onBefore?: () => void) => el('button', {
   class: 'btn btn-ghost btn-sm', type: 'button', text: label,
-  onclick: () => { onBefore?.(); state.admin.tab = state.admin.tab || {}; state.admin.tab.tools = tab; location.hash = '#/system/tools'; },
+  onclick: () => { onBefore?.(); state.admin.tab = state.admin.tab || {}; state.admin.tab.tools = tab; location.hash = TOOL_HREF[tab] || '#/system/tools'; },
 });
 
 // ── 사용 횟수(최근 30일) — 감사의 MCP 호출 통계(mcp_call_log)를 그대로 읽는다. 새 집계를 만들지 않는다. ──

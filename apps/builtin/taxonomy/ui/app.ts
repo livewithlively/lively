@@ -1,5 +1,8 @@
-// 「분류체계」 앱의 화면(#4233). 맥락 관리의 카테고리 탭을 앱으로 뺐다(원준 2026-09-26
+// 분류 편집 화면(#4233 「분류체계」 앱). 맥락 관리의 카테고리 탭을 앱으로 뺐다(원준 2026-09-26
 //  «이거 맥락 관리에 탭으로 있잖아, 그거 없애버리고 앱으로 따로 빼버리자. 우리 앱 화면에도 띄워야지»).
+//
+//  ★ #6689(원준 2026-12-22 «그냥 위키 앱으로 편입시켜버리면 어때») — 앱 목록에서 빠져 **위키의 한 화면**이 됐다. 코드 자리와 주소는 그대로다.
+//   아래 «왜 앱인가» 는 #4233 때의 까닭이다. 프로젝트 쪽 사람의 문은 리스트 설정의 「분류 고치기」(web/projects/list-forms.ts)가 맡는다.
 //
 //  왜 앱인가: 분류는 위키만의 것이 아니다. 지식은 knowledge_category 로, 프로젝트는 «그 분류를 단 프로젝트 목록»
 //   (project_list.category_id, #541)으로 붙는다. 위키 · 프로젝트 · 맥락 관리 어느 한 화면 안에 두면 나머지 쪽 사람은
@@ -17,7 +20,7 @@
 //   묶음 옮기기 = 같은 경로 {group}, 치우기·되살리기 = {state}, 지우기 = /delete(비었을 때만 연다), 묶음 = /api/ui/category-groups.
 //  합치기는 아직 API 가 없어 이 앱에 없다(자리만 잡은 단추도 두지 않는다).
 //  잣대(세기 · 늘어놓기 · 손볼 이유 · 지울 수 있나)는 map.ts(순수. scripts/taxonomy-app.test.mjs).
-import { api, hasScope, openCategoryForm, type Proj } from '@lively/shell';
+import { api, hasScope, navOn, openCategoryForm, type Proj } from '@lively/shell';
 import { confirmDialog, el, icon, relTime, replaceKids, showCtxMenu, sv, toast } from '@lively/ui';
 import { createCachedLoader } from './loader.js';
 import {
@@ -74,6 +77,8 @@ const catHref = (c: { id: number | string }): string => '#/taxonomy/' + encodeUR
 const canEdit = (): boolean => hasScope('context');
 
 // ── 공용: 머리 두 줄(빵부스러기 · 도구줄) ──
+/** 빵부스러기의 뿌리 — 위키 / 분류 편집. 위키를 끈 워크스페이스에선 갈 데가 없는 «위키» 를 뺀다. */
+const rootCrumbs = (): Array<{ t: string; href: string }> => [...(navOn('knowledge') !== false ? [{ t: '위키', href: '#/knowledge' }] : []), { t: '분류 편집', href: '#/taxonomy' }];
 function head(crumbs: Array<{ t: string; href?: string }>, desc: string, tools: Array<HTMLElement | null>): HTMLElement[] {
   const cr: HTMLElement[] = [];
   crumbs.forEach((c, i) => {
@@ -118,6 +123,14 @@ const hashChanged = (): void => {
 /** 사이드바를 다시 그린다. 셸이 사이드바를 그릴 때마다 새 손잡이를 준다. */
 let redrawSide = (): void => { /* 사이드바가 아직 서지 않았다 */ };
 export function onSide(redraw: () => void): void { redrawSide = redraw; }
+
+/** 사이드바에서 고쳤다([새 분류] · [정리]) — 재료를 새로 받아 가운데 화면과 사이드바를 함께 다시 그린다. 사이드바만 그리면 지도가 옛것으로 남는다(#6689). */
+export function reloadTaxonomy(): void {
+  loadTaxonomy(() => {
+    if (mounted && ownsHost(mounted.host) && /^#\/taxonomy(\/|\?|$)/.test(location.hash)) drawFor(location.hash);
+    redrawSide();
+  }, true);
+}
 
 /** 칸에 분류체계를 세운다. route — 이 칸의 주소 · projects — 셸이 들고 있는 프로젝트(상세의 프로젝트 목록 · 상태 수). */
 export function openTaxonomy(host: HTMLElement, route: () => string, projects: () => Proj[]): { again(asked: boolean): void; close(): void } {
@@ -168,8 +181,8 @@ function drawFor(h: string): void {
     const d = store.data();
     if (!d) {
       const err = store.error();
-      replaceKids(host, el('div', { class: 'v2-tx' }, ...head([{ t: '분류체계' }], '', []),
-        el('p', { class: 'v2-tx-note', text: err ? '분류체계를 불러오지 못했습니다. ' + err : '불러오는 중…' })));
+      replaceKids(host, el('div', { class: 'v2-tx' }, ...head(rootCrumbs(), '', []),
+        el('p', { class: 'v2-tx-note', text: err ? '분류를 불러오지 못했습니다. ' + err : '불러오는 중…' })));
       return;
     }
     host.dataset.txView = sub ? 'detail' : params.get('view') === 'fix' ? 'fix' : 'map';
@@ -430,7 +443,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
         if (cid && (picked.length !== linked.size || picked.some((r) => !linked.has(r)))) await post('/api/ui/categories/' + cid + '/repos', { repos: picked });
         if (side?.canPolicy && reviewIn.checked !== !!rule) {
           if (reviewIn.checked) await post('/api/ui/org/ingest-policy', { match_category: ckey, match_actor_kind: 'ai', action: 'confirm', action_update: 'auto', enabled: true,
-            note: '분류체계 앱 — 이 분류는 AI 가 만든 지식을 사람이 확인한 뒤 반영' });
+            note: '분류 편집 — 이 분류는 AI 가 만든 지식을 사람이 확인한 뒤 반영' });
           else if (rule) await post('/api/ui/org/ingest-policy/remove', { id: Number(rule.id) });
           loadSide(true, repaint);
         }
@@ -512,7 +525,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     icon('plus', 'v2-tx-ic'), el('span', { text: '새 분류' })) : null;
 
   replaceKids(host, el('div', { class: 'v2-tx' + (edit ? ' editing' : '') },
-    ...head([{ t: '분류체계', href: '#/taxonomy' }, { t: '전체 지도' }],
+    ...head([...rootCrumbs(), { t: '전체 지도' }],
       `분류 ${active.length} · 지식 ${fmt(totalK)} · 프로젝트 ${fmt(totalP)}`,
       [el('span', { class: 'v2-tx-legend' },
         el('span', {}, el('i', { class: 'k' }), el('span', { text: '지식' })),
@@ -549,7 +562,7 @@ function renderFix(host: HTMLElement, d: TaxonomyData, reload: () => void): void
       }));
   }).filter(Boolean) as HTMLElement[];
   replaceKids(host, el('div', { class: 'v2-tx' },
-    ...head([{ t: '분류체계', href: '#/taxonomy' }, { t: '손볼 것' }], `분류 ${items.length}개`, [
+    ...head([...rootCrumbs(), { t: '손볼 것' }], `분류 ${items.length}개`, [
       el('span', { class: 'v2-tx-tip', text: '정의 없음 · 빈 분류 · 제안 대기인 분류입니다. 누르면 그 분류를 엽니다.' }),
       el('span', { class: 'sp' }), newCatBtn(reload)]),
     el('div', { class: 'v2-tx-body' },
@@ -562,7 +575,7 @@ const defOpen = new Set<number>();
 function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: () => Proj[], reload: () => void, live: () => boolean): void {
   const c = d.cats.find((x) => catId(x) === id);
   if (!c) {
-    replaceKids(host, el('div', { class: 'v2-tx' }, ...head([{ t: '분류체계', href: '#/taxonomy' }, { t: '찾을 수 없음' }], '', []),
+    replaceKids(host, el('div', { class: 'v2-tx' }, ...head([...rootCrumbs(), { t: '찾을 수 없음' }], '', []),
       el('div', { class: 'v2-tx-empty' }, el('b', { text: '이 분류를 찾지 못했어요' }),
         el('p', { text: '지워졌거나 주소가 바뀌었습니다.' }), el('a', { class: 'btn-text', href: '#/taxonomy', text: '전체 지도로' }))));
     return;
@@ -657,7 +670,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
       })));
 
   replaceKids(host, el('div', { class: 'v2-tx' },
-    ...head([{ t: '분류체계', href: '#/taxonomy' }, { t: groupName(d, gk), href: '#/taxonomy' }, { t: c.name }],
+    ...head([...rootCrumbs(), { t: groupName(d, gk), href: '#/taxonomy' }, { t: c.name }],
       `지식 ${fmt(knowledgeOf(c))} · 프로젝트 목록 ${n.lists} · 프로젝트 ${fmt(n.projects)}`, tools),
     el('div', { class: 'v2-tx-body' },
       el('div', { class: 'v2-tx-dhead' },

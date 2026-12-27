@@ -56,7 +56,7 @@ type KnowledgeLinkCategoryInput = z.infer<z.ZodObject<typeof knowledgeLinkCatego
 export const knowledgeLinkCategory: Capability = {
   name: "knowledge_link_category",
   title: "지식↔카테고리",
-  description: "지식을 카테고리에 연결(또는 unlink=true 로 해제).",
+  description: "지식을 카테고리에 연결(또는 unlink=true 로 해제). 지식의 카테고리는 하나뿐이라 새로 연결하면 앞의 연결을 **대체한다**(추가가 아니다) — 다른 주제와의 관계는 knowledge_link 로 잇는다.",
   scope: "memory",
   input: knowledgeLinkCategoryInput,
   expose: {

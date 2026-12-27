@@ -1214,8 +1214,10 @@ t("FI3 지식이 된 스레드가 0 이면 유실률은 잴 수 없다(null) —
   assert.ok(!head({ id: 8, body_md: 'z', fields: { kind: 'issue', number: 'A-2', labels: [] } }).includes('라벨'));
   assert.ok(!head({ id: 8, body_md: 'z', fields: { kind: 'issue', number: 'A-2', labels: 'bug' } }).includes('라벨'));
   // 9 슬랙 자료(이슈 칸 없음)는 머리줄이 종전과 글자 그대로
-  const slack = head({ id: 4, title: 't', body_md: 'm', occurred_at: '2026-10-01T00:00:00Z', fields: { container_name: 'general', author_name: 'a', ts: '1.2' } });
-  assert.equal(slack, '--- id=4 · t · 2026-10-01 00:00:00 · @a · #general · thread=1.2');
+  const slack = head({ id: 4, title: 't', body_md: 'm', when: '2026-10-01 09:00 (Asia/Seoul)', fields: { container_name: 'general', author_name: 'a', ts: '1.2' } });
+  assert.equal(slack, '--- id=4 · t · 2026-10-01 09:00 (Asia/Seoul) · @a · #general · thread=1.2');
+  // 10 시각이 없는 자료는 시각 칸이 통째로 없다
+  assert.equal(head({ id: 4, title: 't', body_md: 'm', when: '', fields: { container_name: 'general', author_name: 'a', ts: '1.2' } }), '--- id=4 · t · @a · #general · thread=1.2');
   console.log('ok  #5012 digest: 이슈 키·프로젝트·상태·라벨');
 }
 

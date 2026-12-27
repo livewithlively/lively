@@ -25,6 +25,8 @@ export const SCOPE_ROOT = "/lively.slice/lively-sessions.slice/";
 export interface ResourceRequest {
   action: "inspect" | "resize" | "release";
   version?: string; cpus?: number; memMb?: number;
+  /** 지금 쓰는 양보다 작은 메모리면 거절하지 않고 쓰는 양이 줄 때 적용한다. 세션 컨테이너의 브로커만 안다. 모르는 쪽은 지금처럼 거절한다. */
+  whenFree?: true;
   /** 중앙에서 이 워크스페이스에 허용한 최대치. 고객의 컴퓨터에는 걸지 않는다. heldMb는 다른 세션들이 이미 더 쥔 몫이다. */
   limits?: { memMb?: number; extraMb?: number; heldMb?: number };
   /** 상한을 걸고 띄운 정책(세션 또는 작업). 반환하면 이 값으로 돌아간다. 0은 상한 없음이다. */
@@ -40,7 +42,7 @@ export async function brokerResources(argv: string[], sessionId: string, q: Reso
   try {
     reply = await relay(argv, {
       sessionId, osUser: "", cwd: "", memMb: 0, memRequestMb: 0, tmux: "inside", noCreate: true,
-      resources: { action: q.action, version: q.version, cpus: q.cpus, memMb: q.memMb, ...(q.limits ? { limits: q.limits } : {}) },
+      resources: { action: q.action, version: q.version, cpus: q.cpus, memMb: q.memMb, ...(q.whenFree ? { whenFree: true } : {}), ...(q.limits ? { limits: q.limits } : {}) },
     }, { timeoutMs: 30_000 });
   } catch (e) {
     // 이 세션의 컨테이너가 없다는 확답이다. 새로 만들지 않는다.

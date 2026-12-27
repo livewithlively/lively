@@ -5,7 +5,8 @@ import type { LeanResult } from "./run.js";
 export type TrialStatus = "queued" | "running" | "done" | "failed";
 export interface TrialRow {
   id: number; status: TrialStatus; requester: string;
-  input: Record<string, unknown>; result: LeanResult | null; error: string | null;
+  /** by=lively 로 돌린 시험의 결과는 모양이 다르다(lively-ai/trial.ts). */
+  input: Record<string, unknown>; result: LeanResult | Record<string, unknown> | null; error: string | null;
   created_at: string; started_at: string | null; ended_at: string | null;
 }
 
@@ -21,7 +22,7 @@ export async function markTrialRunning(id: number): Promise<void> {
 }
 
 /** 끝맺는다 — 이미 끝난 행은 건드리지 않는다(같은 실행이 두 번 끝나도 처음 결과가 남는다). */
-export async function finishTrial(id: number, o: { result?: LeanResult; error?: string }): Promise<void> {
+export async function finishTrial(id: number, o: { result?: LeanResult | Record<string, unknown>; error?: string }): Promise<void> {
   await q(itemsPool,
     `UPDATE org_distill_trial SET status=$2, result=$3::jsonb, error=$4, ended_at=now() WHERE id=$1 AND status IN ('queued','running')`,
     [id, o.error ? "failed" : "done", o.result ? JSON.stringify(o.result) : null, o.error ? o.error.slice(0, 2000) : null]);

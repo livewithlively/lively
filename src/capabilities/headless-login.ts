@@ -80,11 +80,11 @@ export function seatView(
   const notNeeded = !stored && !pending && saved?.needed === false;
   const who = saved?.runner_name ? `(${saved.runner_name})` : "";
   const next = notNeeded && saved?.need_reason === "session_login"
-      ? "이 사람의 승인은 필요 없습니다 — 자료 정리는 이 사람의 Claude 로그인으로 돕니다. 그렇게 한 줄로 알리고 끝냅니다(start 하지 않습니다)."
+      ? `이 사람의 승인은 필요 없습니다 — 자료 정리는 이 사람이 중앙 컴퓨터에 해 둔 ${HEADLESS_LABEL[h]} 로그인으로 돕니다. 그렇게 한 줄로 알리고 끝냅니다(start 하지 않습니다).`
     : notNeeded && saved?.need_reason === "runner_covers"
       ? `이 사람의 승인은 필요 없습니다 — 자료 정리는 워크스페이스 실행 계정${who}으로 돕니다. 그렇게 한 줄로 알리고 끝냅니다(start 하지 않습니다).`
     : notNeeded
-      ? `이 사람의 승인으로는 풀리지 않습니다 — 자료 정리는 워크스페이스 실행 계정${who}으로 도는데 그 계정의 승인이 없거나 실패하고 있습니다. 그 사람(또는 관리자)에게 [내 설정 ▸ AI 계정]에서 승인하라고 전하게 하고 끝냅니다(start 하지 않습니다).`
+      ? `이 사람의 승인으로는 풀리지 않습니다 — 자료 정리는 워크스페이스 실행 계정${who}으로 도는데 그 계정의 승인이 없거나 실패하고 있습니다. 그 사람에게 [환경설정 ▸ AI 계정]에서 로그인하라고 전하게 하고 끝냅니다(start 하지 않습니다).`
     : stored && !pending && !failure ? "승인이 끝나 있습니다 — 사람에게 한 줄로 알리고 끝냅니다."
     : stored && failure ? "저장된 승인이 실패하고 있습니다 — action:start, restart:true 로 다시 받습니다."
     : needsPaste ? "승인 화면 끝의 인증 코드를 action:paste 로 넣습니다(대화에 쓰지 않습니다)."
@@ -122,7 +122,7 @@ export function makeHeadlessLoginCapability(deps: HeadlessLoginDeps = REAL_DEPS)
     name: "me_headless_login",
     title: "자료 정리 승인(사람이 없을 때 도는 AI 작업)",
     description:
-      "사람이 자리에 없을 때 자료 정리를 하는 AI 의 승인(Claude · ChatGPT)을 이 사람 대신 받는다 — [내 AI 계정]의 «사람 없이 도는 작업» 연결과 같은 일. " +
+      "사람이 자리에 없을 때 자료 정리를 하는 AI 의 승인(Claude · ChatGPT)을 이 사람 대신 받는다 — [환경설정 ▸ AI 계정]에서 자료 정리용으로 따로 로그인하는 것과 같은 일. " +
       "state: 저장됐나(stored) · 걸려 있나(pending) · 승인 주소(url) · 이 사람의 승인이 필요한가(needed — false 면 자료 정리가 워크스페이스 실행 계정으로 돌아 묻지 않는다 · need_reason). " +
       "start: 승인 주소를 받는다(몇 초 기다려 url 과 함께 돌아온다). " +
       "paste: claude 승인 결과 화면의 인증 코드를 넣는다 — 코드는 결과에 되돌아오지 않는다. 순서는 liv-connect 스킬의 «자료 정리 승인».",

@@ -11,7 +11,7 @@ const NUL = String.fromCharCode(0);
 const FILES = [
   "src/capabilities/delivery/welcome.ts",
   "src/org/store/members.ts",
-  "web/v2/connect-hub.ts",
+  "apps/builtin/connect/ui/app.ts",
   "src/capabilities/delivery/workspace-registry.ts",
   "src/auth/sessions.ts",
   "src/auth/local-accounts.ts",

@@ -37,5 +37,5 @@ node render.mjs --sheet 2 --scale 1           # 2초마다 한 장씩 모은 판
 
 - **화면이 바뀌면**(레일 칸 · 앱 이름 · 아이콘) `film.html` 의 그 장면을 고치고 다시 굽는다. 아이콘 · 로고는 표에서 읽으므로 굽기만 다시 하면 따라온다.
 - 영상은 재생기 안에서 절반쯤으로 줄어 보인다 — 본문 글자는 26px 아래로 내리지 않는다.
-- 문장(자막)은 `film.html` 에 있다. 제품의 말과 어긋나지 않게 처음 설정의 문구(`web/v2/connect-hub.ts` HUB_COPY)와 함께 본다.
+- 문장(자막)은 `film.html` 에 있다. 제품의 말과 어긋나지 않게 처음 설정의 문구(`apps/builtin/connect/ui/app.ts` HUB_COPY)와 함께 본다.
 - 구운 뒤 `node scripts/welcome-film.test.mjs` — 자산 크기 상한(12MB) · faststart · 인사 장면 배선을 잰다.

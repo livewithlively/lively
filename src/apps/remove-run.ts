@@ -89,7 +89,11 @@ export async function removeInstalledApp(app: NonNullable<Awaited<ReturnType<typ
   //  #4667 물리 표 전부 — 공개 앱에 초안이 걸려 있으면 초안이 뺀(공개 판이 아직 쓰는) 표도 지운다(고아로 남지 않게 · 격리 리뷰 NB-7).
   const dataTables = await liveTableNames(app);
   //  스키마는 설치 때와 같은 규칙(#4223) — 워크스페이스가 설치한 앱이면 그 워크스페이스 스키마의 테이블만 지운다.
-  try { await dropAppTables(id, dataTables, appSchemaFor(isBuiltinSource(app.source))); } catch { /* best-effort */ }
+  //  #6805 기본 앱의 표는 지우지 않는다 — 여러 워크스페이스가 표 하나를 나눠 쓴다(store-ddl.appSchemaName). 한 곳에서 거두며 DROP 하면
+  //   그 앱을 쓰는 다른 워크스페이스의 데이터까지 사라지고, 기본 앱은 떠 두기도 건너뛰므로(app-snapshot) 되돌릴 길이 없다.
+  if (!isBuiltinSource(app.source)) {
+    try { await dropAppTables(id, dataTables, appSchemaFor(false)); } catch { /* best-effort */ }
+  }
   //  #4733 그 앱의 보관 표도 — 지우기 직전 백업(위와 같은 묶음)에 담고 지운다. 못 담으면 지우지 않고 남긴다(제거는 막지 않는다 —
   //   명시로 요청한 제거다). 기본 앱(시더의 은퇴 회수)은 보관 자리가 여러 워크스페이스의 것이라 건드리지 않는다.
   let archives: RemoveAppOutcome["archives"];

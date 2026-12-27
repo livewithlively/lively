@@ -4,6 +4,7 @@
 //  하는 일: 프로젝트 세션이면 공유폴더를 게이트웨이에서 pull(단방향). 마커 없으면 no-op(비프로젝트 세션).
 //  불변식: 절대 세션을 막지 않는다(무조건 exit 0). stdout 은 «뒤에서 받는 중» 안내 한 단락뿐(아래 「세션 시작을 막지 않는다」).
 //  ⚠ 이 훅은 **찾은 폴더에 서버 파일을 덮어쓴다** — 그래서 '어느 폴더에 써도 되는가' 게이트가 생명이다(아래 syncMode).
+// lively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated — 저장소가 같은 중앙 세션에선 받을 것이 없어 러너가 띄우지 않는다(#6822)
 // ───────────────────────────────────────────────────────────────────────────
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -108,15 +109,28 @@ function writeMarker(projDir, patch) {
   } catch { /* 캐시 실패는 무해 — 다음 턴에 서버가 다시 답한다 */ }
 }
 
+/** 같은 지시의 앞 훅(project-auto-bind)이 방금 받은 답(#6793) — 있으면 같은 것을 다시 묻지 않는다. 이 세션 · 이 노드의 답만 쓴다. */
+function turnContext(execId, nodeId) {
+  const file = String(process.env.LIVELY_HOOK_TURN_FILE || "").trim();
+  if (!file) return null;
+  try {
+    const t = JSON.parse(fs.readFileSync(file, "utf8"));
+    return t && t.exec === execId && t.node === String(nodeId || "") && t.body && typeof t.body === "object" ? t.body : null;
+  } catch { return null; }
+}
+
 /** 서버에 "이 노드에서 이 프로젝트 폴더는 어디고 모드는 뭔가" 를 묻는다. 실패 → null(호출자가 캐시로 폴백). */
 async function askServer(jfetch, execId, nodeId) {
   if (!execId) return null;
   try {
     // content=0 — 동기화 훅은 AGENTS.md 본문이 필요 없다(최대 128KB). 폴더·모드만 받는다.
-    const r = await jfetch(`/api/ui/execution-sessions/${encodeURIComponent(execId)}/project-context`
-      + `?content=0&knownRevision=-1&node=${encodeURIComponent(nodeId || "")}`);
-    if (!r.ok) return null;
-    const j = await r.json();
+    let j = turnContext(execId, nodeId);
+    if (!j) {
+      const r = await jfetch(`/api/ui/execution-sessions/${encodeURIComponent(execId)}/project-context`
+        + `?content=0&knownRevision=-1&node=${encodeURIComponent(nodeId || "")}`);
+      if (!r.ok) return null;
+      j = await r.json();
+    }
     if (!j || j.found !== true) return null;
     const pid = Number(j.project_id || 0);
     // 소속 없음 = 동기화 대상 아님. **캐시 폴백도 하지 않는다** — 서버가 "뗐다"고 말한 것이라 확실한 음답이다.
@@ -465,6 +479,7 @@ function bgNotice(projDir, left) {
   //  ⚠ **`colocated` 라고 명시했을 때만** 건너뛴다. 미설정·오타·모르는 값은 종전대로 동기화한다 —
   //   잘못 건너뛰면 **파일이 영영 안 오고**(조용한 데이터 부재), 잘못 동기화하면 낭비일 뿐이다.
   //   값을 넣는 쪽은 세션을 만드는 자리다(control/src/sessionbroker.ts storageLocality).
+  //  러너가 머리말의 lively-hook-idle-env 로 먼저 보고 띄우지 않는다 — 여기는 그 표시를 모르는 옛 러너와 직접 실행을 위한 같은 판정이다.
   if (String(process.env.LVLY_STORAGE_LOCALITY || "").trim().toLowerCase() === "colocated") return;
   const startedAt = Date.now();
   // 뒤에서 받는 판인가(위 「세션 시작을 막지 않는다」) — 그 판은 하네스·run-custom 과 무관한 분리 프로세스다.

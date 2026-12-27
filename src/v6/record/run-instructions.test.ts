@@ -33,6 +33,12 @@ test("★ O0 맡은 업무로 도는 실행은 제 기록을 읽고 시작한다
   for (const o of [{}, { mode: "personal", identity: "member" }] as Array<Partial<RunInstructionsInput>>) assert.doesNotMatch(composeInstructions(input(o)), /agent_brief/, JSON.stringify(o));
 });
 
+test("컴퓨터를 쓰는 실행에는 메모리가 모자랄 때 늘리는 법을 한 번 알린다. 컴퓨터가 없으면 싣지 않는다", () => {
+  const times = (s: string) => s.split("session_resources").length - 1;
+  for (const computer of ["own", "conversation", "fresh"] as const) assert.equal(times(composeInstructions(input({ computer }))), 1, computer);
+  assert.equal(times(composeInstructions(input({ computer: null }))), 0);
+});
+
 test("수습 중에만 제안과 결정의 주체를 구분한다", () => {
   const at = (stage: string) => composeInstructions(input({ agent: { ...input().agent, stage } }));
   assert.match(at("probation"), /수습[^\n]*제안만 하고 사람이 정한다/);

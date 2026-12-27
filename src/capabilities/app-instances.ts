@@ -7,8 +7,9 @@ import type { Capability, CapabilityCtx } from "./types.js";
 import { HttpError } from "./rest-util.js";
 import { canSeeProjectRow } from "../v6/visibility.js";
 import { listSessions } from "../terminal/terminal-sessions.js";
-import { getSessionState, getSessionStates } from "../sessions/session-state.js";
-import { parseAppManifest, appIconSpecOf, type LivelyAppManifest } from "../apps/manifest.js";
+import { getSessionState, sessionListRowsFor, type SessionListRow } from "../sessions/session-state.js";
+import { parseAppManifest, type LivelyAppManifest } from "../apps/manifest.js";
+import { appIconOf } from "../apps/builtin-decl.js";
 import { serverDeclOf } from "../apps/app-server-config.js";
 import { appViewFor, canSeeApp } from "../apps/visibility.js";
 import { asPublished, viewAppFor } from "../apps/app-view.js";
@@ -90,7 +91,7 @@ function publicAppMeta(app: apps.OrgApp, manifest: LivelyAppManifest): Record<st
     ui: { pages: manifest.ui.pages.map((p) => ({ key: p.key, title: p.title, display: p.display })) },
     //  #4485 후속 — 서버가 화면을 만드는 앱(web.server): 화면 파일(ui.pages)이 없어도 화면 앱이다.
     server: serverDeclOf(manifest) !== null,
-    icon: appIconSpecOf(manifest),   // #4769 — 사이드바의 설치한 앱 줄이 그 앱의 그림을 그린다
+    icon: appIconOf(app),   // #4769 — 사이드바의 설치한 앱 줄이 그 앱의 그림을 그린다
   };
 }
 
@@ -157,7 +158,7 @@ function requestedExecution(value: unknown): { kind: "central" | "remote"; node_
 //
 //  ⚠ 여기서 **tmux 를 훑지 않는다.** 이 목록은 화면 폴링마다 불리는데(20초), 같은 폴링이 이미
 //   /api/ui/terminal/sessions 로 tmux 를 한 번 훑는다 — 두 번째 스캔을 여기에 얹을 이유가 없다.
-//   재료는 둘 다 싸다: desired-state 는 한 번의 ANY() 조회, 노드 세션은 게이트웨이 메모리 스냅샷.
+//   재료는 둘 다 싸다: desired-state 는 세션 목록과 함께 쓰는 행(바뀐 줄만 다시 받는다, #6887), 노드 세션은 게이트웨이 메모리 스냅샷.
 //  ⚠ 건별 조회를 만들지 않는다 — 인스턴스 수만큼 왕복하면 목록 한 번이 수십 쿼리가 된다.
 //  ⚠ 노출 범위는 세션 목록과 같다 — 내 세션이거나 프로젝트 세션(#452 로 로그인 전원 공개)일 때만 이름을 싣는다.
 async function sessionSubjects(
@@ -169,7 +170,7 @@ async function sessionSubjects(
   if (!sessionRows.length) return out;
   const owner = actorOf(user);
   const ids = sessionRows.map((r) => String(r.subject_ref));
-  const states = await getSessionStates(ids).catch(() => new Map<string, Awaited<ReturnType<typeof getSessionState>>>());
+  const states = await sessionListRowsFor(ids).catch(() => new Map<string, SessionListRow>());
   const nodeSeen = new Map(nodeSessionsFor(owner).map((s) => [s.id, s]));
   for (const r of sessionRows) {
     const id = String(r.subject_ref);

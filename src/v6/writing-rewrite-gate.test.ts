@@ -198,6 +198,21 @@ t("linkPairs: 두 링크의 대상을 맞바꾸면 탈락이다(대상 집합은
   assert.ok(!hasKind(r, "invariant:urls"), kinds(r).join(","));
   assert.ok(hasKind(r, "invariant:linkPairs"), kinds(r).join(","));
 });
+t("닫히기 전에 또 열린 괄호는 링크가 아니다 — 뒤의 온전한 링크를 센다(#6788)", () => {
+  assert.deepEqual(bag(inv(CLEAN_TITLE, "[[alpha-doc 를 쓰다 만 줄에 [[beta-doc]]").wikilinks), ["beta-doc"]);
+  const r = inv(CLEAN_TITLE, "[가](docs/a.md[나](docs/b.md)");
+  assert.deepEqual(bag(r.urls), ["docs/b.md"]);
+  assert.deepEqual(bag(r.linkPairs), ["나 → docs/b.md"]);
+});
+t("닫히지 않은 괄호로 본문 상한(20만 자)을 채워도 판정이 멈추지 않는다(#6788)", () => {
+  for (const seed of ["[[", "[[a", "[[a|", "](", "[a](", "[a](b"]) {
+    const body = seed.repeat(200_000 / seed.length);
+    const from = process.cpuUsage();      // 벽시계가 아니라 CPU 시간 — 함께 도는 시험에 흔들리지 않는다
+    inv(CLEAN_TITLE, body);
+    const used = process.cpuUsage(from), ms = (used.user + used.system) / 1000;
+    assert.ok(ms < 1000, `«${seed}» 가 이어진 ${body.length}자에 ${Math.round(ms)}ms`);
+  }
+});
 t("linkPairs: 라벨의 볼드·그림 문자만 걷은 재작성은 보존이다", () => {
   const a = "자세한 건 [**설치 안내** 🔧](docs/install.md) 에 있다.";
   const b = "자세한 건 [설치 안내](docs/install.md) 에 있다.";

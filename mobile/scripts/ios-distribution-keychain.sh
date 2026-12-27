@@ -28,12 +28,14 @@ fi
 : "${IOS_DISTRIBUTION_P12:?Missing IOS_DISTRIBUTION_P12}"
 : "${IOS_DISTRIBUTION_P12_PASSWORD:?Missing IOS_DISTRIBUTION_P12_PASSWORD}"
 : "${IOS_DISTRIBUTION_PROFILE:?Missing IOS_DISTRIBUTION_PROFILE}"
+: "${IOS_SHARE_DISTRIBUTION_PROFILE:?Missing IOS_SHARE_DISTRIBUTION_PROFILE}"
 python3 - <<'PY'
 import base64, os
 from pathlib import Path
 root = Path(os.environ['RUNNER_TEMP'])
 for key, name in [('IOS_DISTRIBUTION_P12', 'ios-distribution.p12'),
-                  ('IOS_DISTRIBUTION_PROFILE', 'ios-distribution.mobileprovision')]:
+                  ('IOS_DISTRIBUTION_PROFILE', 'ios-distribution.mobileprovision'),
+                  ('IOS_SHARE_DISTRIBUTION_PROFILE', 'ios-share-distribution.mobileprovision')]:
     (root / name).write_bytes(base64.b64decode(os.environ[key], validate=True))
 PY
 security list-keychains -d user > "$original"
@@ -55,29 +57,35 @@ rm -f "$RUNNER_TEMP/ios-distribution-private.pem"
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
 load_original
 security list-keychains -d user -s "$keychain" "${keychains[@]}"
-security cms -D -i "$RUNNER_TEMP/ios-distribution.mobileprovision" > "$RUNNER_TEMP/ios-profile.plist"
+for name in ios-distribution ios-share-distribution; do
+  security cms -D -i "$RUNNER_TEMP/$name.mobileprovision" > "$RUNNER_TEMP/$name-profile.plist"
+done
 python3 - <<'PY'
 import os, plistlib, re, shutil
 from pathlib import Path
 root = Path(os.environ['RUNNER_TEMP'])
-profile = plistlib.loads((root / 'ios-profile.plist').read_bytes())
 team = os.environ.get('APPLE_TEAM_ID') or 'L5WYS6HJC3'
-entitlements = profile['Entitlements']
-if (entitlements.get('application-identifier') != team + '.io.lvly.app'
-        or entitlements.get('aps-environment') != 'production'
-        or entitlements.get('get-task-allow', False)
-        or profile.get('ProvisionedDevices') or profile.get('ProvisionsAllDevices')):
-    raise RuntimeError('Expected an App Store profile with production push for io.lvly.app')
-uuid = profile['UUID']
-if not re.fullmatch(r'[A-Fa-f0-9-]{36}', uuid):
-    raise RuntimeError('Invalid profile UUID')
-for relative in ['Library/MobileDevice/Provisioning Profiles',
-                 'Library/Developer/Xcode/UserData/Provisioning Profiles']:
-    destination = Path.home() / relative
-    destination.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(root / 'ios-distribution.mobileprovision', destination / (uuid + '.mobileprovision'))
-with open(os.environ['GITHUB_ENV'], 'a') as output:
-    output.write('LIVELY_IOS_PROFILE_UUID=' + uuid + '\n')
+# The app and its share extension (#6565) each need a profile. Only the app receives push.
+for name, identifier, push, variable in [
+        ('ios-distribution', 'io.lvly.app', True, 'LIVELY_IOS_PROFILE_UUID'),
+        ('ios-share-distribution', 'io.lvly.app.share', False, 'LIVELY_IOS_SHARE_PROFILE_UUID')]:
+    profile = plistlib.loads((root / (name + '-profile.plist')).read_bytes())
+    entitlements = profile['Entitlements']
+    if (entitlements.get('application-identifier') != team + '.' + identifier
+            or (push and entitlements.get('aps-environment') != 'production')
+            or entitlements.get('get-task-allow', False)
+            or profile.get('ProvisionedDevices') or profile.get('ProvisionsAllDevices')):
+        raise RuntimeError('Expected an App Store profile for ' + identifier + (' with production push' if push else ''))
+    uuid = profile['UUID']
+    if not re.fullmatch(r'[A-Fa-f0-9-]{36}', uuid):
+        raise RuntimeError('Invalid profile UUID')
+    for relative in ['Library/MobileDevice/Provisioning Profiles',
+                     'Library/Developer/Xcode/UserData/Provisioning Profiles']:
+        destination = Path.home() / relative
+        destination.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / (name + '.mobileprovision'), destination / (uuid + '.mobileprovision'))
+    with open(os.environ['GITHUB_ENV'], 'a') as output:
+        output.write(variable + '=' + uuid + '\n')
 PY
 fingerprint=$(security find-identity -v -p codesigning "$keychain" | python3 -c '
 import re,sys
@@ -85,4 +93,4 @@ matches=re.findall(r"\b([A-Fa-f0-9]{40})\s+\"(?:Apple|iPhone) Distribution:",sys
 if len(matches)!=1:raise SystemExit("Expected one valid distribution signing identity")
 print(matches[0])')
 printf 'LIVELY_IOS_CERT_SHA1=%s\n' "$fingerprint" >> "$GITHUB_ENV"
-echo 'Distribution signing identity and production push profile installed for this job'
+echo 'Distribution signing identity and App Store profiles (app, share extension) installed for this job'

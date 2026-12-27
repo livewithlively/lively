@@ -1,6 +1,5 @@
 // v2/desktop-download.ts — 데스크톱 앱 받기(어느 OS 인가 · 받을 주소 · 누른 그 자리에서 받기). 의존이 core 의 toast 하나뿐인 잎 모듈이다.
-//  connect-own-ai.ts 에 있던 것을 그대로 옮겼다(#6543) — 앱 문(app-gate) · 중앙 컴퓨터 안내 창(central-notice)이 connect-own-ai 를
-//  import 하면 connect-own-ai → quick-session → run-picker → central-notice 로 순환이 생긴다. connect-own-ai 는 같은 이름으로 다시 내보낸다.
+//  앱 문(app-gate) · 중앙 컴퓨터 안내 창(central-notice)도 쓴다. 연결을 시작하는 코드에 두면 quick-session → run-picker → central-notice 로 순환이 생겨 따로 뒀다(#6543).
 import { toast } from '../core.js';
 
 /* ── 데스크톱 앱 내려받기 (#1813 · #4970) ──────────────────────────────────────

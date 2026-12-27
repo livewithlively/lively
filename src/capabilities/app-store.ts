@@ -5,6 +5,7 @@
 //   · 앱 세션/UI(appUser.appId 있음) — 그 앱뿐. app_id 를 다른 값으로 주면 403(클라가 앱을 못 고른다).
 //   · #4225 **앱이 붙은 일반 세션** — 요청이 말한 세션(x-lively-session)의 주인 × 지금 붙어 있음 × 그 사람의 동의 범위를
 //     매 호출 다시 본다(apps/session-apps.ts requireAttachedApp). 떼는 순간 막힌다. 그 밖(세션 밖·안 붙음)은 거절.
+//   · #6818 **에이전트의 실행** — 앱을 붙일 세션이 없으므로 app_id 로 고른다(runStoreApp). 그 앱이 보이고 그 도구를 선언했을 때만이고, 기본 앱은 열지 않는다.
 //  테이블은 매니페스트 data.tables 선언분만(오타·미생성 차단).
 //  값은 전부 파라미터화, 컬럼/테이블명은 charset 검증(store-ddl). LIMIT 는 클램프된 정수만 인터폴레이션.
 //  쓰기가 성공하면 그 사람의 스트림으로 «데이터가 바뀌었다»를 민다 — 세션 오른쪽 앱 화면이 AI 가 쓴 것을 곧바로 그린다.
@@ -15,11 +16,12 @@ import type { LivelyUser } from "../context.js";
 import { itemsPool } from "../db/client.js";
 import { getApp, type OrgApp } from "../org/store/apps.js";
 import { liveManifests, viewAppFor } from "../apps/app-view.js";
-import type { Viewer } from "../apps/visibility.js";
+import { canSeeApp, viewerOfUser, type Viewer } from "../apps/visibility.js";
+import { grantableOf, toolAllowed } from "../apps/grant.js";
 import { qualifiedAppTable, assertIdent, isBuiltinSource, assertMatchIdent, assertMatchId } from "../apps/store-ddl.js";
 import { appSchemaFor, ensureAppTables, tableSpecsOf, type AppTableSpec, type ProtectColumns } from "../apps/store-schema.js";
 import { logger } from "../log.js";
-import { requireAttachedApp, publishAppEventToSession } from "../apps/session-apps.js";
+import { requireAttachedApp, requireUsableApp, publishAppEventToSession } from "../apps/session-apps.js";
 import { planAppSql, APP_SQL_MAX_LEN, APP_SQL_MAX_PARAMS, type AppSqlPlan } from "../apps/app-sql.js";
 import { runAppSql, runAppSqlBatch, takeAppCall, assertAppDataQuota, appSqlTenantId, recordPlanMicros, appSqlStats, currentAppSqlLimits, type AppSqlResult, type AppSqlWireResult } from "../apps/app-sql-exec.js";
 import { ensureAppSqlRole } from "../apps/store-schema.js";
@@ -35,7 +37,22 @@ const callGate = (user: LivelyUser | undefined, appId: string, n = 1): void =>
 const matchValue = (key: string, value: unknown): unknown => (key === "id" ? assertMatchId(value) : value);
 const qi = (n: string): string => { if (!/^[A-Za-z_][A-Za-z0-9_$]*$/.test(n)) throw new HttpError(400, `안전하지 않은 식별자: ${n}`); return `"${n}"`; };
 
-/** 이 호출이 어느 앱의 데이터로 들어가나 — 머리말의 두 길. 판정은 매 호출(캐시 없음). */
+/**
+ * 에이전트의 실행이 쓰는 앱(#6818). 앱의 동의(grant)는 «이 앱이 내 이름으로 일해도 된다» 라서 에이전트에게는 묻지 않는다 — 에이전트가 제 권한으로 앱의 표를 쓴다.
+ *  기본 앱의 표는 여러 화면이 저마다 가려서 보이는 자료라(볼 사람이 줄마다 다르다) 여기서 열지 않는다.
+ */
+async function runStoreApp(user: LivelyUser, want: string, tool: string): Promise<string> {
+  if (!want) throw new HttpError(400, "app_id 가 필요합니다 — 어느 앱의 표인지 적으세요(앱은 org_apps 로 찾습니다)");
+  const app = await getApp(want);
+  if (!app || !canSeeApp(app, viewerOf(user))) throw new HttpError(404, `앱 없음: ${want}`);
+  requireUsableApp(app, want);
+  if (isBuiltinSource(app.source)) throw new HttpError(403, `「${app.title || want}」 은(는) 라이블리가 함께 싣는 기본 앱이라 표를 직접 다루지 않습니다 — 그 앱의 도구를 쓰세요`);
+  const declared = grantableOf((await viewAppFor(app, viewerOf(user))).app.manifest);
+  if (!declared || !toolAllowed(declared.tools, tool)) throw new HttpError(403, `앱 '${want}' 의 매니페스트가 '${tool}' 을 선언하지 않았습니다`);
+  return app.id;
+}
+
+/** 이 호출이 어느 앱의 데이터로 들어가나 — 머리말의 세 길. 판정은 매 호출(캐시 없음). */
 async function resolveStoreApp(user: LivelyUser | undefined, input: Record<string, unknown>, ctx: CapabilityCtx | undefined, tool: string): Promise<string> {
   const want = String(input.app_id ?? "").trim();
   if (user?.appId) {
@@ -43,6 +60,7 @@ async function resolveStoreApp(user: LivelyUser | undefined, input: Record<strin
     return user.appId;
   }
   if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+  if (user.run || user.confirmed) return runStoreApp(user, want, tool);
   const sessionId = String(ctx?.session ?? "").trim();
   if (!sessionId) throw new HttpError(400, "store_* 는 앱 화면·앱 세션, 또는 앱이 붙은 세션에서만 쓸 수 있습니다 — 세션 오른쪽에 앱을 붙이세요");
   return requireAttachedApp({ sessionId, member: user.userId, appId: want || null, tool, scopes: user.scopes });
@@ -50,7 +68,7 @@ async function resolveStoreApp(user: LivelyUser | undefined, input: Record<strin
 
 /** 쓰기 뒤 — 그 사람의 스트림에 «이 앱의 이 테이블이 바뀌었다». 비치명(publishAppEvent 가 삼킨다). */
 function announce(user: LivelyUser | undefined, appId: string, table: string, op: "insert" | "update" | "delete", ctx: CapabilityCtx | undefined): void {
-  const member = user?.userId;
+  const member = user?.entrustedBy ?? user?.userId;   // 에이전트가 쓴 것은 맡긴 사람의 앱 화면에 곧바로 보인다
   if (!member) return;
   publishAppEventToSession(member, ctx?.session, { kind: "data", app_id: appId, table, op, session: ctx?.session ?? null, source: ctx?.source });   // 그 세션에 같이 있는 사람의 화면에도
 }
@@ -77,7 +95,7 @@ async function liveSpecs(app: OrgApp): Promise<{ specs: AppTableSpec[]; protect:
   return { specs: unionSpecs(await liveManifests(app)), protect: "existing" };
 }
 //  #4482 앱 주소(/_lively/*)로 들어온 호출은 그 주소의 판이 선언한 표 — 공개 주소의 화면은 초안을 고친 사람에게도 공개 판이다(Viewer.address).
-const viewerOf = (user: LivelyUser | undefined): Viewer => ({ userId: String(user?.userId ?? ""), scopes: user?.scopes ?? [], ...(user?.appAddress ? { address: user.appAddress } : {}) });
+const viewerOf = (user: LivelyUser | undefined): Viewer => ({ ...viewerOfUser(user), ...(user?.appAddress ? { address: user.appAddress } : {}) });
 /** #4667 이 사람이 쓰는 판의 표 명세 — 공개 판을 보는 사람은 공개 판이 선언한 표, 초안을 만든 사람은 초안의 표(격리 리뷰 B3). */
 async function viewSpecs(app: OrgApp, who: Viewer): Promise<AppTableSpec[]> {
   return tableSpecsOf((await viewAppFor(app, who)).app.manifest);
@@ -139,6 +157,7 @@ const storeQuery: Capability = {
   title: "앱 데이터 조회",
   description: "앱 자기 데이터 테이블 조회(app.<appId>__<table>). 앱 화면·앱 세션, 또는 그 앱이 붙은 세션(app_id)에서. match 는 컬럼=값 등가필터(파라미터화), limit(1~1000, 기본 100), 최신 id 순. table 은 선언분만.",
   scope: null,
+  mutates: false,
   input: { table: z.string(), match: z.record(z.unknown()).optional(), limit: z.number().optional(), app_id: APP_ID },
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/store/:table/query"], parse: (req) => { const b = (req.body ?? {}) as Record<string, unknown>; return { table: (req.params as Record<string, string>)?.table, match: b.match, limit: b.limit, app_id: appIdOf(b) }; } }] },
   handler: async (input: Record<string, unknown>, user, ctx) => {
@@ -184,6 +203,29 @@ const storeUpdate: Capability = {
   },
 };
 
+/** 지울 줄을 고르는 조건 — 지우기와 그 확인 카드의 셈(storeRowsToGo)이 같은 것을 쓴다. */
+function rowsToDelete(input: Record<string, unknown>): { where: string; params: unknown[] } {
+  const match = (input.match ?? {}) as Record<string, unknown>;
+  const keys = Object.keys(match).map((k) => assertMatchIdent(k));
+  if (!keys.length) throw new HttpError(400, "match 가 필요합니다(전량 삭제 방지)");
+  return { where: keys.map((k, i) => `${qi(k)}=$${i + 1}`).join(" AND "), params: keys.map((k) => matchValue(k, match[k])) };
+}
+/**
+ * store_delete 가 지울 줄(#6818 확인 카드) — 몇 줄인지와, 어느 줄들인지의 지문(번호를 모은 것). 그 도구와 같은 판정을 지난다. 할 수 없는 일이면 그 까닭(글).
+ *  지문이 있어야 하는 까닭: 조건이 같아도 사람이 허용하기까지 며칠 사이에 걸리는 줄이 바뀐다 — 수만 같은 다른 줄을 지우지 않게 한다.
+ */
+export async function storeRowsToGo(user: LivelyUser, input: Record<string, unknown>): Promise<{ n: number; mark: string } | string> {
+  try {
+    const appId = await resolveStoreApp(user, input, undefined, "store_delete"), { where, params } = rowsToDelete(input);
+    const target = await resolveDeclaredTable(appId, String(input.table ?? ""), viewerOf(user));
+    const r = await withTableRepair(appId, target, () => itemsPool.query(`SELECT count(*)::int AS n, md5(COALESCE(string_agg(id::text, ',' ORDER BY id), '')) AS mark FROM ${target.rel} WHERE ${where}`, params));
+    return { n: Number(r.rows[0]?.n ?? 0), mark: String(r.rows[0]?.mark ?? "") };
+  } catch (e) {
+    if (e instanceof HttpError && e.status < 500) return e.message;
+    throw e;
+  }
+}
+
 const storeDelete: Capability = {
   name: "store_delete",
   title: "앱 데이터 삭제",
@@ -196,11 +238,8 @@ const storeDelete: Capability = {
     const table = String(input.table ?? "");
     const target = await resolveDeclaredTable(appId, table, viewerOf(user));
     if (!target.builtin) callGate(user, appId);
-    const match = (input.match ?? {}) as Record<string, unknown>;
-    const keys = Object.keys(match).map((k) => assertMatchIdent(k));
-    if (!keys.length) throw new HttpError(400, "match 가 필요합니다(전량 삭제 방지)");
-    const where = keys.map((k, i) => `${qi(k)}=$${i + 1}`).join(" AND ");
-    const r = await withTableRepair(appId, target, () => itemsPool.query(`DELETE FROM ${target.rel} WHERE ${where}`, keys.map((k) => matchValue(k, match[k]))));
+    const { where, params } = rowsToDelete(input);
+    const r = await withTableRepair(appId, target, () => itemsPool.query(`DELETE FROM ${target.rel} WHERE ${where}`, params));
     if (r.rowCount) announce(user, appId, table, "delete", ctx);
     return { deleted: r.rowCount ?? 0 };
   },
@@ -281,6 +320,8 @@ type SqlOut = { kind: string } & (AppSqlResult | AppSqlWireResult);
 /** 게이트(용량 · 역할) → 실행 → 쓰기 알림. 빈도는 호출부가 해석 **전에** 건다(callGate) — 거부·문법 오류 문장도 몫을 쓰게
  *  (격리 리뷰: 60KB 문장 해석 약 70ms — 빈도가 해석 뒤면 거절되는 문장을 무한히 보내 공유 게이트웨이의 이벤트 루프를 채울 수 있었다). */
 async function runPlanned(t: SqlTarget, items: Array<{ plan: AppSqlPlan; params: unknown[] }>, input: Record<string, unknown>, user: LivelyUser | undefined, ctx: CapabilityCtx | undefined, batch: boolean): Promise<{ results: SqlOut[]; ms: number }> {
+  //  #6818 에이전트의 줄 지우기는 확인을 받고 한다 — 몇 줄이 지워지는지 미리 셀 수 있는 store_delete 한 길로만.
+  if (user?.run && items.some((it) => it.plan.kind === "delete")) throw new HttpError(403, "줄을 지우는 문장은 여기서 실행하지 않습니다 — store_delete 로 지우면 몇 줄인지 보이고 확인을 받습니다");
   if (items.some((it) => it.plan.kind === "insert" || it.plan.kind === "update")) await assertAppDataQuota(t.schema, false);
   const role = await sqlRoleFor(t.appId, t.app, t.roleSpecs, t.schema, t.protect);
   const base = { role, appId: t.appId, schema: t.schema, physicalPrefix: `${physicalAppPrefix(t.appId)}__`, format: input.format === "wire" ? "wire" as const : "objects" as const, strict: input.strict === true };

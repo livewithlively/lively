@@ -9,7 +9,7 @@
 //  (구 activity_ku_ref/activity_task→knowledge_unit FK 는 2026-06-24 v6 드랍됨.)
 import { initItemSchema } from "../items/store.js";
 import { initOrgSchema } from "../org/schema.js";
-import { migrateAgentRecordDefault, migrateVaultDefault } from "../org/schema/runtime-config.js";
+import { migrateAgentRecordDefault, migrateAgileDefault, migrateVaultDefault } from "../org/schema/runtime-config.js";
 import { init as initDomainmapSchema } from "../domainmap/core/schema.js";
 import { initActivitySchema } from "../activity/schema.js";
 import { initV6Schema } from "../v6/schema.js";
@@ -62,6 +62,7 @@ export async function initAllSchemas(opts?: { quiet?: boolean }): Promise<void> 
   if (tc.ddl) note(`tenant column ready (테이블 ${tc.tables} · DDL ${tc.ddl})`);
   await migrateVaultDefault(itemsPool);
   await migrateAgentRecordDefault(itemsPool);
+  await migrateAgileDefault(itemsPool);
   //  ensureTenantColumn 은 컬럼이 **없는** 표에만 손대므로, 기본값 식을 고쳐도 이미 컬럼이 붙은 표는
   //  옛 식을 그대로 물고 있다. 여기서 따라잡는다(멱등 — 이미 맞는 표는 건드리지 않는다).
   //  pin 과의 순서는 무관하다 — 신원 전역 표는 상수 기본값이라 이 조회(current_setting 기반만)에 안 잡힌다.

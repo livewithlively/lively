@@ -305,7 +305,7 @@ async function readVis(appId: string): Promise<StudioVis | null> {
     const me0 = await me();
     return { visibility: a.visibility === 'me' ? 'me' : 'all', publishedNo: Number(a.published_version_no) || 0,
       draftMine: !!(a.draft && a.draft.by && a.draft.by === me0.id), canPublish: !!a.can_publish, canUnpublish: !!a.can_unpublish, empty: !!a.empty,
-      title: String(a.title || ''), card: a.manifest && a.manifest.studio ? a.manifest.studio.card : null, icon: iconSpec(a.manifest && a.manifest.icon),
+      title: String(a.title || ''), card: a.manifest && a.manifest.studio ? a.manifest.studio.card : null, icon: iconSpec(a.icon),
       place: placeOf(a.manifest && a.manifest.studio && a.manifest.studio.place), put: !!(a.manifest && a.manifest.studio && a.manifest.studio.put),
       madeBy: String(a.made_by || a.installed_by || ''), isOwner: !!a.is_owner, buildSession: String(a.build_session || '') };
   } catch (_) { return null; }

@@ -381,6 +381,10 @@ a.tabguide-card:hover .tabguide-go-arrow { transform: translateX(3px); }
 /* ★ #2477 — 로그인이 이 행 아래에서 끝난다(새 탭 금지). 행이 세로로 늘어나므로 .aiacct 를 감싸는 자리로 쓴다. */
 .aiacct { display: flex; align-items: center; gap: 14px; padding: 13px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .aiacct-login { flex: 0 0 100%; margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--bg-tint); }
+/* (#6324) 로그인 뒤 같은 칸에서 잇는 둘째 걸음 — 첫 걸음을 마쳤다는 줄과 이 걸음이 마지막이라는 줄. 안에 붙는 승인 칸은 테두리를 겹치지 않는다. */
+.aiacct-next { display: grid; gap: 2px; margin: 12px 14px 4px; padding: 10px 12px; border-radius: 10px; background: var(--ok-bg); color: var(--ink); font-size: 13px; line-height: 1.45; }
+.aiacct-next b { color: var(--ok-ink); font-weight: 650; }
+.aiacct-login .aiacct-inner { margin: 0; border: 0; border-radius: 0; background: none; }
 .aiacct-addrrow { display: flex; gap: 8px; align-items: center; min-width: 0; padding: 11px 12px; }
 .aiacct-addr { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--line-row); border-radius: 8px; padding: 9px 11px; font-size: 11.5px; color: var(--ink-sub); font-family: ui-monospace, Menlo, monospace; }
 /* #5058 코드 + [복사] — 코드를 누르면 복사된다는 걸 사람이 예측 못 해, 이름 붙은 버튼을 곁에 둔다 */

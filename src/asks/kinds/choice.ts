@@ -32,7 +32,7 @@ export function choiceAskPayload(input: Record<string, unknown>): ChoiceAskPaylo
   if (key && !SLUG.test(key)) throw new HttpError(400, "key 는 소문자·숫자·_.- 만 씁니다(통계 축이라 안정적이어야 합니다)");
   if (!question) throw new HttpError(400, "question 이 필요합니다");
   const raw = Array.isArray(input.options) ? input.options : [];
-  //  (#6584) 슬랙 채널 고르기는 채널이 아주 많은 회사가 있다 — 그 물음만 목록 · 검색으로 그리므로(connect-hub 팀 차례) 넉넉히 싣는다.
+  //  (#6584) 슬랙 채널 고르기는 채널이 아주 많은 회사가 있다 — 그 물음만 목록 · 검색으로 그리므로(apps/builtin/connect/ui/app.ts 팀 차례) 넉넉히 싣는다.
   const options = raw.slice(0, key === "team_slack_channels" ? 400 : 12).map((o) => {
     const r = (o ?? {}) as Record<string, unknown>;
     const id = String(r.id ?? "").trim().slice(0, 40);

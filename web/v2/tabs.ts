@@ -37,6 +37,7 @@ export interface ShellTab {
   appId: string | null;
   appView: { destroy(): void } | null; // generic 앱 iframe 등 탭별 정리 핸들
   seq: number;                 // 이 탭의 렌더 순번(늦게 온 비동기 렌더 무시)
+  setupLock?: boolean;         // 가져오기의 처음 설정이 서 있다 — 이 탭이 앞에 있는 동안 셸의 다른 곳을 잠근다(main.ts setObImport)
   //  아직 안 보낸 지시(#2037) — 홈([새 작업])의 입력칸에 쳐 두고 아직 [시키기]를 안 누른 글.
   //  DOM 이 곧 상태라는 이 모듈의 원칙에는 구멍이 하나 있다: **그 탭이 다른 화면으로 바뀌면 DOM 째로 사라진다**
   //  (홈 탭은 '거쳐 가는 빈 탭'이라 그 위에 다른 화면이 덮인다 — main.ts onHash ⓪). 그래서 이 한 값만은
@@ -96,6 +97,7 @@ export function routeKey(route: string): string {
   if (p === 'learn') return 'learn';
   //  앱빌더(#4632)도 한 창 안에서 목록 · 새 앱 · 이어서 · 고치기를 오간다 — 만들 때마다 창이 새로 서지 않게 접는다.
   if (p === 'builder') return 'builder';
+  if (p === 'automation') return 'automation';   // #6702 #/automation/sessions 도 같은 창
   return 'raw:' + h;
 }
 
@@ -118,7 +120,8 @@ export function routeSticky(route: string): boolean {
   const k = routeKey(route);
   //  messenger-link — #6668 메신저 본인 확인(한 번 쓰는 주소)
   //  ask — #5713 요청 주소(그 세션 화면으로 넘기는 경유지 · 요청이 끝나면 빈 화면이다 — 되살릴 까닭이 없다)
-  return k !== 'raw:welcome' && !/^raw:(app-open|app-grant|full|open|ask|messenger-link)(\/|\?|$)/.test(k);   // open — #4769 설치한 앱의 문(인스턴스로 넘긴다)
+  //  system — #6702 설정은 창이다(v2/settings.ts). 옛 저장본에 남은 설정 탭은 되살리지 않는다
+  return k !== 'raw:welcome' && !/^raw:(app-open|app-grant|full|open|ask|messenger-link|system)(\/|\?|$)/.test(k);   // open — #4769 설치한 앱의 문(인스턴스로 넘긴다)
 }
 
 export interface TabsApi {

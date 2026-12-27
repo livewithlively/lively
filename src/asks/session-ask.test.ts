@@ -262,7 +262,7 @@ t("[C8] 답 — 같은 id 두 번은 한 번으로(집계가 부풀지 않는다
 });
 
 await ta("[C9] 같은 key(없으면 같은 질문)를 다시 물으면 slot 이 같다 — 앞 요청을 갈아 끼운다 · 다른 질문은 다르다", async () => {
-  const who = { userId: "u1", user, session: "box-a" };
+  const who = { userId: "u1", user, session: "box-a", onScreen: async () => true };
   const k1 = await choiceAskKind.open({ key: "context_sources", question: "어디에 쌓아 두셨어요?", options: two }, who);
   const k2 = await choiceAskKind.open({ key: "context_sources", question: "문구를 다듬은 같은 질문", options: two }, who);
   assert.equal(k1.slot, k2.slot);
@@ -277,7 +277,7 @@ await ta("[C9] 같은 key(없으면 같은 질문)를 다시 물으면 slot 이 
 });
 
 await ta("[C10] 답의 say — 무엇을 물었고 무엇을 골랐는지(AI 가 그것만 보고 이어 간다) · key 없는 질문은 저장소 없이 끝난다", async () => {
-  const who = { userId: "u1", user, session: "box-a" };
+  const who = { userId: "u1", user, session: "box-a", onScreen: async () => true };
   const row = { id: "ask_x", member_id: "u1", session_id: "box-a", kind: "choice", slot: "", status: "open", result: null, created_at: "", resolved_at: null,
     payload: multi as unknown as Record<string, unknown> } as AskRow;
   const out = await choiceAskKind.submit(row, { choices: ["a"], other: "카카오톡" }, who);
@@ -287,7 +287,7 @@ await ta("[C10] 답의 say — 무엇을 물었고 무엇을 골랐는지(AI 가
 });
 
 await ta("[C11] 통계 축(key)이 있는 질문 — 답을 집계에 한 번 쌓는다(by:self) · 집계 쓰기가 실패해도 답은 받는다 · key 없으면 안 쌓는다", async () => {
-  const who = { userId: "u1", user, session: "box-a" };
+  const who = { userId: "u1", user, session: "box-a", onScreen: async () => true };
   const keyed = choiceAskPayload({ key: "context_sources", question: "어디에 쌓아 두셨어요?", multi: true, allow_other: true, options: single.options });
   const row = (payload: unknown) => ({ id: "ask_k", member_id: "u1", session_id: "box-a", kind: "choice", slot: "", status: "open", result: null, created_at: "", resolved_at: null,
     payload: payload as Record<string, unknown> } as AskRow);
@@ -331,7 +331,7 @@ t("[U2] 경계 — 50개 그대로 · 51개는 50개로 · 이름 200자 · sour
 });
 
 await ta("[U3] 올리기의 say · result — 개수 · 이름(자료 id) · 10개는 그대로 · 11개부터 줄임표", async () => {
-  const who = { userId: "u1", user, session: null };
+  const who = { userId: "u1", user, session: null, onScreen: async () => true };
   const row = { id: "ask_u", member_id: "u1", session_id: null, kind: "upload", slot: "", status: "open", result: null, created_at: "", resolved_at: null, payload: {} } as AskRow;
   const out = await uploadAskKind.submit(row, { files: [{ name: "회의록.md", source_id: 12 }, { name: "메모.txt" }] }, who);
   assert.equal(out.say, "파일 2개 올렸어요: 회의록.md(자료 12), 메모.txt");

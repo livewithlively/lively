@@ -16,6 +16,8 @@ export interface ExecRecord {
   /** 임대를 모르는 옛 서버에 붙어 있어 임대를 내려놓았다. 아는 서버에 다시 붙으면 먼저 묻는다. */
   parked?:true;
   retired:string[];
+  /** 이 세션의 대화가 있는 자리. 사람이 도중에 기록을 끄면 갱신할 때 알아본다. */
+  talk?:{owner:string;file:string;conversation:string};
   /** 스스로 끝난 시도. 같은 시도로 다시 띄우지 않는 것은 폐기와 같지만, 원문과 파일이 여기 있어 다른 컴퓨터로 옮길 때 잴 수 있다. */
   ended?:string[];
 }

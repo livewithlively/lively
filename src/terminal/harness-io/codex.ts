@@ -393,6 +393,11 @@ export const codexIo: HarnessSessionAdapter = {
   term: {
     appMouse: false, choiceNeedsEnter: true, pastePlaceholder: true,
     copyBridge: false, copySelectionKey: "ctrl-insert", pasteBurst: true, permModes: false,
+    //  #6787 — 묻는 창이면 번호 메뉴나 그 꼬리 문구가, 아니면 번호 없는 컴포저(`› `)가 맨 아래에 선다(근거 = 위 screen 의 실측 화면들).
+    ask: {
+      open: /^\s*›\s*\d+[.)]\s|press (enter|t) to (continue|confirm|review|trust)|esc to (cancel|close|go back)|enter continue|Would you like to run|Trust this folder|Hooks need review/im,
+      none: /^\s*›(?!\s*\d+[.)])/im,
+    },
     //  판마다 문구가 바뀌므로(0.153.4 → 0.157.0 에서 신뢰 창이 통째로 다시 쓰였다) **번호 메뉴**를 첫 줄에 둔다.
     startDialogRe: /›\s*\d+[.)]\s|Do you trust the contents|Trust this folder|Folder access|Hooks need review|Update available|Press enter to (continue|confirm)|enter continue/i,
   },

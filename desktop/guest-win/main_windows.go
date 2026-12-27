@@ -44,6 +44,8 @@ func main() {
 			emit(readiness())
 		case "folder":
 			emit(checkFolder(os.Stdin))
+		case "warm":
+			emit(warm(os.Stdin))
 		case "enable-platform":
 			os.Exit(enablePlatform())
 		case "request-platform":
@@ -73,6 +75,33 @@ func checkFolder(in io.Reader) map[string]any {
 		out["reason"] = st.Reason
 	}
 	return out
+}
+
+// childEnv 는 가상 머신 프로그램에 줄 환경이다. 앱의 환경을 그대로 넘기지 않는다. SystemDrive 가 없으면 Windows 가 «%SystemDrive%» 라는 이름의 폴더를 만든다.
+func childEnv() (env []string) {
+	for _, k := range []string{"SystemRoot", "SystemDrive", "ProgramData", "TEMP", "TMP"} {
+		env = append(env, k+"="+os.Getenv(k))
+	}
+	return
+}
+
+// warm 은 방금 받은 프로그램을 한 번 불러 둔다. 백신은 처음 여는 파일을 검사한다. 미리 해 두지 않으면 세션을 열려고 켤 때 그 시간을 기다린다(느린 컴퓨터에서 30초를 넘긴다).
+func warm(in io.Reader) map[string]any {
+	var ask struct {
+		Dir     string `json:"dir"`
+		Sandbox string `json:"sandbox"`
+	}
+	line, _ := bufio.NewReader(in).ReadBytes('\n')
+	if json.Unmarshal(line, &ask) != nil || !filepath.IsAbs(ask.Dir) {
+		return map[string]any{"event": "warm", "ok": false, "reason": "bad-path"}
+	}
+	_ = tieChildren() // 앱이 도중에 멈추면(끄기, 지우기) 부른 프로그램도 함께 끝난다. 남으면 그 폴더를 지우지 못한다
+	c := exec.Command(sandboxIn(ask.Dir, ask.Sandbox), "--version")
+	c.Dir, c.Env, c.SysProcAttr = ask.Dir, childEnv(), &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	if err := c.Run(); err != nil {
+		return map[string]any{"event": "warm", "ok": false, "reason": err.Error()}
+	}
+	return map[string]any{"event": "warm", "ok": true, "program": filepath.Base(c.Path)}
 }
 
 // 이 실행기가 어떤 이유로 끝나도 QEMU 가 남지 않게 한다. 자식은 같은 작업 묶음에 자동으로 들어간다.
@@ -131,12 +160,8 @@ func run() {
 	}
 	ctlListener, filesListener := listen(controlSocket), listen(filesSocket)
 
-	qemu := exec.Command(filepath.Join(spec.Root, filepath.FromSlash(spec.Qemu), "qemu-system-x86_64.exe"), spec.args()...)
-	qemu.Dir = spec.Root
-	//  앱의 환경을 그대로 넘기지 않는다. SystemDrive 가 없으면 Windows 가 «%SystemDrive%» 라는 이름의 폴더를 만든다.
-	for _, k := range []string{"SystemRoot", "SystemDrive", "ProgramData", "TEMP", "TMP"} {
-		qemu.Env = append(qemu.Env, k+"="+os.Getenv(k))
-	}
+	qemu := exec.Command(sandboxIn(filepath.Join(spec.Root, filepath.FromSlash(spec.Qemu)), spec.Sandbox), spec.args()...)
+	qemu.Dir, qemu.Env = spec.Root, childEnv()
 	qemu.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW | windows.BELOW_NORMAL_PRIORITY_CLASS}
 	tail := &lastLines{}
 	qemu.Stderr = tail

@@ -7,7 +7,7 @@ import { overlay, overlayBox, skeleton } from './ui-primitives.js';
 import { embeddedHost, psBlock, psInputStyle, sectionHead } from './admin-widgets.js';
 import { openRepoChoices } from './repository-picker.js';
 import { openGitCredentialManager } from './admin-credentials.js';
-import { CODE_HOSTS, reposAt } from './lib/connect-hub-view.js';
+import { CODE_HOSTS, reposAt } from './lib/connect-shared.js';
 
 // ── 레포(git) 관리 — repo 테이블(=실제 git 레포)을 등록·git 연결·폐기·삭제. ──
 //  레거시('repo 통제어휘 CRUD' = repo>domain vocab 계층, 웹 미와이어)를 폐기하고 git 레포 관리로 대체.

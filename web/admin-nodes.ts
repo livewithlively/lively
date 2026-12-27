@@ -1,464 +1,317 @@
-// admin-nodes.ts — 컴퓨터(노드) 관리 패널 **두 개**. 축이 다른 두 일을 한 화면에 두지 않는다:
+// admin-nodes.ts: 컴퓨터(노드) 화면 **두 개**(#6702 새 모양). 축이 다른 두 일을 한 화면에 두지 않는다.
 //
-//   ① [내 설정 ▸ 내 컴퓨터] (myNodesPanel)  — 전 구성원. "내가 연결한 컴퓨터를 내가 관리한다."
-//   ② [운영·감사 ▸ 컴퓨터(노드)] (orgNodesPanel) — 관리자. "조직의 컴퓨터를 보고, 무엇을 함께 쓸지 정한다."
+//   ① [내 컴퓨터] (myNodesPanel): 전 구성원. 내가 연결한 컴퓨터를 내가 관리한다. 팀에 열지 말지도 주인이 정한다(#4004).
+//   ② [컴퓨터] (orgNodesPanel): 관리자. 팀이 함께 쓰는 컴퓨터만 다룬다. 구성원 개인 컴퓨터는 보이지 않는다(#1558).
 //
-//  왜 갈랐나: 처음엔 한 섹션이었는데, 거기서 하는 일이 **개인 행위**(내 노트북 붙이기·끊기)와 **조직 정책**
-//  (#1540 공유 지정 — 남의 컴퓨터를 전체에 여는 것)으로 갈린다. 둘을 한 화면에 두면 개인이 자기 컴퓨터를
-//  관리하러 왔다가 관리자 기능을 보고, 관리자는 조직 현황을 보러 왔다가 개인 설정을 지난다. 사이드바 그룹이
-//  이미 그 축을 갖고 있으므로(내 설정 / 운영·감사) 거기에 각각 얹는다.
-//
-//  ⚠ '노드가 무엇인가'·'연결하는 법'은 여기 두지 않는다 — 사용가이드(#/learn/docs/nodes)가 원고의 집이다.
-//   설정 화면은 **지금 상태를 보고 바꾸는 곳**이고, 배우는 곳은 문서다. 두 곳에 같은 설명을 두면 갈라진다.
-import { api, busy, el, errorNote, state, toast } from './core.js';
-import { confirmDialog, copyText, field, overlay, skeleton } from './ui-primitives.js';
-import { psInputStyle, sectionHead } from './admin-widgets.js';
-import { openNodeStorage } from './admin-node-storage.js';   // #6097 — 저장 공간(자동 정리 · 미리 보기 · 보고)
+//  두 화면 모두 한 대가 한 줄이고, 누르면 옆 창에서 상태 · 라이블리 사용 · 자동 종료 · 저장 공간을 본다.
+//  라이블리 사용(설치 기록)은 me-assets.ts, 저장 공간은 admin-node-storage.ts 가 그린다.
+//  서버가 값을 주지 않으면 모른다고 적는다. 모르는 것을 정상이라고 말하지 않는다(#1713 · #1849 · #2127).
+//  남의 컴퓨터를 공유로 올리는 길은 없다(서버가 400). 관리자는 아직 연결하지 않은 공용 서버의 자리를 미리 등록한다.
+import { api, el, state as app, toast } from './core.js';
+import { sectionHead } from './admin-widgets.js';
+import { installCmd } from './admin-install.js';
+import { nodeStorageTab } from './admin-node-storage.js';   // #6097
+import { nodeStopPanel } from './admin-storage.js';   // 자동 종료 기본값(#5043). 저장하는 자리가 서버 설정이라 [서버] 화면과 한 코드를 쓴다
+import { machineLinkEditor, myMachineLinks, type MachineLink } from './me-assets.js';
+import { computerKind } from './lib/computer-kind.js';
+import { agoText, awakeHelp, awakeOptions, awakeSetting, pcRowView, platformLabel, readMyComputers, sortMyComputers, type AwakeMode, type MyComputer } from './lib/my-computers.js';
+import { desktopDownloader, desktopOs } from './v2/desktop-download.js';
+import { SETTINGS_ICONS } from './v2/settings-icons.js';
+import {
+  actions, ask, button, copy, dialog, draft, failed, group, ico, input, isDirty, item, loading, menu, mono, none, notice, num, paint, row, segment, select, status, tabs, tag, toggle, value,
+  type Dialog, type Kid, type Opt,
+} from './settings-ui.js';
 
-const GUIDE = '#/learn/docs/nodes';   // 사용가이드 '컴퓨터 연결(노드)' — 설명·연결 명령의 단일 출처
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const GUIDE = '#/learn/docs/nodes';   // 사용 가이드 «내 컴퓨터 연결». 자세한 설명은 문서가 갖는다.
+const DAEMON = 'lively node --daemon';
+const meId = (): string => String((app.me && (app.me.userId || app.me.email)) || '');
+const nameOf = (n: any): string => n.name || n.id;
+const post = (n: any, path: string, body: unknown): Promise<any> => api('/api/ui/nodes/' + encodeURIComponent(n.id) + path, { method: 'POST', body: JSON.stringify(body) });
+/** 서버가 만든 안내 문장을 화면의 글로 옮긴다(줄표 · 코드 따옴표 · 꺾쇠를 뺀다). */
+const plain = (s: unknown): string => String(s || '').replace(/\s*—\s*/g, '. ').replace(/`/g, '').replace(/«/g, '“').replace(/»/g, '”');
 
-const meId = (): string => String((state.me && (state.me.userId || state.me.email)) || '');
+// ── 한 대를 읽는 법 ──
+const pcOf = (n: any): MyComputer => readMyComputers({ nodes: [n] })[0];
+const viewOf = (n: any) => pcRowView(pcOf(n), { thisId: null, now: Date.now() });
+const stateOf = (n: any): HTMLElement => { const v = viewOf(n); return status(v.pill, v.tone === 'ok' ? 'ok' : v.tone === 'cut' ? 'warn' : ''); };
+const iconOf = (n: any): SVGElement => ico(SETTINGS_ICONS[computerKind(awakeSetting(n.keep_awake)?.battery, nameOf(n) + ' ' + n.id) === 'desktop' ? 'nodes' : 'pc']);
+const AI: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', cursor: 'Cursor', grok: 'Grok', opencode: 'OpenCode', antigravity: 'Antigravity' };
+const aiOf = (n: any): string => (n.harnesses || []).filter((h: string) => h && h !== 'shell').map((h: string) => AI[h] || h).join(', ');
+/** 목록에서 한마디로 알릴 문제. 가장 먼저 손볼 것 하나만 말한다. */
+const trouble = (n: any): string | null => (n.self ? '라이블리 서버와 같은 컴퓨터' : n.stale_note ? '연결 프로그램 응답 없음' : n.online && n.agent_latest === false ? '연결 프로그램 업데이트 필요'
+  : n.link_note ? (n.link_diag?.suspected === 'sleep' ? '최근 잠자기로 끊김' : '최근 연결이 자주 끊김') : null);
+const dots = (...parts: Array<string | null | undefined | false>): string => parts.filter(Boolean).join(' · ');
+/** 최근 끊김 진단(#1849). 잰 수치와 서버가 준 할 일을 함께 적는다. */
+const linkNote = (n: any): string | null => (n.link_note ? plain([String(n.link_note_short || '').split(' — ')[0], n.link_note].filter(Boolean).join('. ')) : null);
 
-// 연결 상태 배지 — 세 상태를 한 어휘로 고정한다. '연결 차단됨'은 사람이 끈 것이고 '꺼져 있음'은 그 컴퓨터가
-//  안 켜져 있는 것 — 원인이 달라 사람이 할 일도 다르므로 문구를 나눈다.
-function statusBadge(n) {
-  if (n.enabled === false) return el('span', { class: 'tsess-badge danger', text: '연결 차단됨' });
-  if (n.online) return el('span', { class: 'tsess-badge live', text: '연결됨' + (n.sessions ? ' · 세션 ' + n.sessions : '') });
-  return el('span', { class: 'tsess-badge', text: '꺼져 있음' });
+// ── 켜짐 상태 유지 ──
+const AWAKE = (battery: boolean | null): Opt[] => (battery === false ? [['ac', '사용'], ['off', '사용 안 함']] : [['ac', '충전 중일 때만'], ['always', '항상'], ['off', '사용 안 함']]);
+const awakeName = (n: any): string => { const a = awakeSetting(n.keep_awake); return a ? AWAKE(a.battery).find(([k]) => k === awakeOptions(a).selected)?.[1] || '' : ''; };
+/** 컴퓨터가 켜져 있고, 연결 프로그램이 이 설정을 알 때만 고를 수 있다(서버도 같은 조건으로 막는다). */
+const awakeReady = (n: any): boolean => n.enabled !== false && !!n.online && (n.platform === 'darwin' || n.platform === 'win32') && !!awakeSetting(n.keep_awake);
+async function setAwake(n: any, mode: AwakeMode): Promise<boolean> {
+  if (mode === 'always' && !await ask({ title: '배터리를 쓸 때도 켜 둘까요?', body: '배터리가 더 빨리 닳습니다. 덮개를 닫거나 직접 잠자기를 선택하면 연결이 끊길 수 있습니다.', yes: '항상 켜 두기' })) return false;
+  const got = (await post(n, '/keep-awake', { mode }))?.keep_awake, s = awakeSetting(got);
+  if (!s || s.mode !== mode) throw new Error('바뀐 설정을 확인하지 못했습니다. 잠시 뒤 다시 확인해 주세요.');
+  n.keep_awake = { ...got, hardware: got.hardware ?? n.keep_awake?.hardware };   // 하드웨어를 다시 재는 중이면 앞서 알던 값을 둔다
+  toast(s.failed ? '저장했지만 켜짐 상태를 유지하지 못하고 있습니다. 다시 시도해 주세요.' : '저장했습니다.', s.failed);
+  return true;
+}
+const awakeSelect = (n: any, done: () => unknown, small = false): HTMLElement => {
+  const a = awakeSetting(n.keep_awake)!;
+  return select(AWAKE(a.battery), awakeOptions(a).selected, async (v) => { if (!await setAwake(n, v as AwakeMode)) return false; await done(); return true; }, { plain: small, label: nameOf(n) + ' 켜짐 상태 유지' });
+};
+function awakeHints(n: any): Kid {
+  const a = awakeSetting(n.keep_awake) || { mode: 'off' as AwakeMode, battery: null, lid: null, standby: null }, h = awakeHelp(a, n.platform || null), names = new Map(AWAKE(a.battery));
+  return [el('p', { text: '다른 기기에서 접속하려면 컴퓨터가 켜져 있어야 합니다.' }), h.items.map((i) => el('p', {}, el('b', { text: names.get(i.value) || i.title }), ' ' + i.text)), h.notes.map((t) => el('p', { text: plain(t) }))];
+}
+/** 켜 두기로 했는데 걸리지 않은 까닭(서버의 판정 값). */
+const awakeFail = (n: any): string => (n.keep_awake?.reason === 'unsupported-platform' ? '이 운영체제는 지원하지 않습니다' : n.keep_awake?.reason === 'tool-missing' ? '필요한 시스템 도구를 찾지 못했습니다' : '시작하지 못했습니다');
+
+// ── 안 쓰는 AI 자동 종료 ──
+const MINUTES = [
+  ['done', 'done_minutes', 'doneMin', '작업이 끝난 뒤', null],
+  ['asking', 'asking_minutes', 'askingMin', '답을 기다린 뒤', null],
+  ['unknown', 'unknown_minutes', 'unknownMin', '상태를 모를 때', 'AI가 작업을 마쳤는지 알리지 않은 세션에 적용합니다.'],
+  ['stale', 'stale_minutes', 'staleMin', '오래 남은 세션 확인', '뒤에서 도는 작업이 있다고 알렸거나 대화 기록이 연결되지 않은 세션에 적용합니다. 도는 작업이 없으면 끄고, 있으면 AI에게 아직 필요한지 묻습니다. AI가 한 번 답하므로 사용량이 듭니다.'],
+] as const;
+type MinKey = typeof MINUTES[number][0];
+const minHelp = (...more: string[]): Kid => ['아무도 보지 않는 세션의 AI를 시간이 지나면 끕니다. 대화는 남고, 말을 걸면 이어집니다. 0이면 끄지 않습니다.',
+  '누군가 보고 있거나 작업 중인 세션, 다시 깨우기나 사용량 한도가 풀리기를 기다리는 세션은 끄지 않습니다.', ...more].map((text) => el('p', { text }));
+const minOf = (v: string): number | null => (v.trim() === '' ? null : Number(v));
+const minCheck = (c: Record<MinKey, string>): string | null => (MINUTES.every(([k]) => { const m = minOf(c[k]); return m === null || (Number.isInteger(m) && m >= 0 && m <= 43200); }) ? null : '분은 0에서 43,200 사이의 정수로 적어 주세요.');
+const minRows = (cur: Record<MinKey, string>, set: (p: Partial<Record<MinKey, string>>) => void, base: Record<string, unknown>): Kid =>
+  MINUTES.map(([k, , b, name, help]) => row(name, { help }, num(cur[k], (v) => set({ [k]: v }), { unit: '분', max: 43200, placeholder: typeof base[b] === 'number' ? String(base[b]) : '-' })));
+const minText = (v: unknown): string => (typeof v === 'number' ? String(v) : '');
+/** 이 컴퓨터에 실제로 적용되는 상태(#5043). 켰어도 판정하지 않는 컴퓨터(윈도우 · 옛 연결 프로그램 · 중앙 자리)는 켜졌다고 하지 않는다. */
+const stopText = (n: any): string => { const e = n.stop_rule_effective; return !e ? '' : !e.enabled ? '꺼짐' : n.stop_rule_note ? '적용 안 됨' : '켜짐'; };
+
+/** 옆 창이 다루는 한 대. again 은 목록을 다시 읽고, 그 사이 바뀐 값을 n 에 담는다. 목록에서 빠졌으면 창을 닫는다. */
+interface Pane { n: any; own: boolean; who: (id: string) => string; links: () => MachineLink[]; again: () => Promise<void>; close: () => void }
+
+function stopTab(c: Pane): HTMLElement {
+  const host = el('div', {}) as HTMLElement;
+  const build = (): void => {
+    const n = c.n, own = n.stop_rule || {}, ws = n.stop_rule_workspace || {}, now = stopText(n);
+    const d = draft(host, { use: own.enabled === true ? 'on' : own.enabled === false ? 'off' : '', done: minText(own.done_minutes), asking: minText(own.asking_minutes), unknown: minText(own.unknown_minutes), stale: minText(own.stale_minutes) }, {
+      check: minCheck, redraw: build,
+      save: async (_p, cur) => {
+        const r = await post(n, '/stop-rule', { enabled: cur.use === '' ? null : cur.use === 'on', done_minutes: minOf(cur.done), asking_minutes: minOf(cur.asking), unknown_minutes: minOf(cur.unknown), stale_minutes: minOf(cur.stale) });
+        for (const k of ['stop_rule', 'stop_rule_effective', 'stop_rule_workspace', 'stop_rule_note']) if (r && k in r) c.n[k] = r[k];
+        void c.again();
+      },
+    });
+    const note = n.stop_rule_note ? plain(n.stop_rule_note) : n.platform === 'win32' ? 'Windows 컴퓨터는 아직 지원하지 않습니다.' : null;
+    paint(host, group('안 쓰는 AI 자동 종료', { help: minHelp('칸을 비우면 팀 기본값을 따릅니다.') },
+      row('사용', { sub: note }, now ? value('지금 ' + now, 'mut') : null,
+        select([['', '팀 기본값' + (typeof ws.enabled === 'boolean' ? ` (${ws.enabled ? '켜짐' : '꺼짐'})` : '')], ['on', '켜기'], ['off', '끄기']], d.cur.use, (use) => d.set({ use }))),
+      minRows(d.cur, (p) => d.set(p), ws)));
+  };
+  build();
+  return host;
 }
 
-// 프로그램 최신 여부(#1713) — 서버는 이미 3상으로 판정해 보내고 있었는데(agent_latest) 화면이 안 보여줬다.
-//  그 사이 노드들은 **옛 프로그램으로 계속 돌았고**, 새로 추가된 AI 를 그 컴퓨터에서만 못 골랐다(실측 4대 전부).
-//  ⚠ null(판정 불가 — 옛 프로그램이라 버전을 안 보냄)을 '구버전'으로 뭉개지 않는다. 대신 그 사실 그대로 적는다.
-function versionBadge(n) {
-  if (!n.online) return null;                     // 꺼져 있으면 버전 이야기는 소음이다
-  if (n.agent_latest === true) return null;       // 최신이면 조용한 게 맞다
-  return el('span', { class: 'tsess-badge warn', title: '그 컴퓨터에서 lively node 를 다시 켜면 최신으로 받습니다.',
-    text: n.agent_latest === false ? '프로그램 구버전' : '프로그램 버전 확인 불가' });
-}
-
-// 잠자기 진단(#1849) — 서버가 최근 24시간 연결 이력으로 판정한 결과를 **그대로** 보여준다(문구도 서버가 만든다).
-//  왜 화면에 두나: 종전엔 "꺼져 있음" 배지가 끝이었다. 그런데 사용자의 PC 는 **켜져 있었고**, 자고 있었을 뿐이다
-//  (실측 2026-08-23). 사람은 "전원도 인터넷도 멀쩡한데 왜?" 에서 막혔다 — 그 답을 여기서 한다.
-function sleepBadge(n) {
-  if (n.link_note) return el('span', { class: 'tsess-badge warn', title: n.link_note, text: '잠자기로 끊김' });
-  // 정상 억제 중은 **배지 한 칸**으로 족하다 — 상세(못 막는 구멍)는 툴팁에.
-  if (n.online && n.keep_awake && n.keep_awake.active) {
-    return el('span', { class: 'tsess-badge', title: n.keep_awake_note || '', text: '잠자기 막는 중' });
+// ── 상태 ──
+function statTab(c: Pane): HTMLElement {
+  const host = el('div', {}) as HTMLElement;
+  const d = draft(host, { name: nameOf(c.n) }, {
+    check: (x) => (x.name.trim() ? null : '이름을 적어 주세요.'), redraw: () => draw(),
+    save: async (_p, x) => { const r = await post(c.n, '/name', { name: x.name.trim() }); c.n.name = typeof r?.name === 'string' ? r.name : x.name.trim(); await c.again(); },
+  });
+  /** 바꾸고 나서 목록과 이 화면을 다시 그린다. */
+  const did = async (text: string): Promise<void> => { toast(text); await c.again(); draw(); };
+  async function share(on: boolean): Promise<boolean> {
+    const n = c.n, ok = on
+      ? await ask({ title: nameOf(n) + ' 컴퓨터를 팀에 공유할까요?', body: '팀원 누구나 이 컴퓨터에서 세션을 열고 파일과 도구를 쓸 수 있게 됩니다. 개인 자료가 있는 컴퓨터는 공유하지 않는 것이 좋습니다.', yes: '공유' })
+      : await ask({ title: nameOf(n) + ' 컴퓨터의 공유를 끝낼까요?', body: '연결한 사람만 쓸 수 있게 됩니다. 이미 열린 팀원의 세션은 끝날 때까지 남습니다.', yes: '공유 끝내기' });
+    if (!ok) return false;
+    const r = await post(n, '/share', { shared: on });
+    n.shared = on;
+    await did(on ? '팀에 공유했습니다.' : '공유를 끝냈습니다.' + (r?.disabled_jobs?.length ? ` 이 컴퓨터에서 돌던 팀의 자동 실행 ${r.disabled_jobs.length}개를 껐습니다.` : ''));
+    return true;
   }
-  return null;
+  async function rotate(): Promise<void> {
+    if (!await ask({ title: '접속 열쇠를 다시 발급할까요?', body: '지금 열쇠는 바로 못 쓰게 됩니다. 그 컴퓨터에서 연결 명령을 다시 실행해야 다시 연결됩니다.', yes: '다시 발급' })) return;
+    await post(c.n, '/rotate', {});
+    //  새 열쇠는 화면에 띄우지 않는다. 아래 명령이 그 컴퓨터의 로그인으로 직접 받아 간다.
+    command('접속 열쇠를 다시 발급했습니다', '그 컴퓨터의 터미널에서 실행하면 다시 연결됩니다.', DAEMON + ' --id ' + c.n.id);
+    await c.again(); draw();
+  }
+  async function remove(): Promise<void> {
+    if (!await ask({ title: nameOf(c.n) + ' 컴퓨터를 지울까요?', body: '연결을 끊고 목록에서 뺍니다. 컴퓨터의 파일은 남습니다. 다시 연결하려면 그 컴퓨터에서 연결 명령을 실행하세요.', yes: '지우기', danger: true })) return;
+    await api('/api/ui/nodes/' + encodeURIComponent(c.n.id), { method: 'DELETE' });
+    toast('컴퓨터를 지웠습니다.'); c.close(); await c.again();
+  }
+  function draw(): void {
+    const n = c.n, cut = n.enabled === false, on = !!n.online, pc = pcOf(n), v = viewOf(n), a = awakeSetting(n.keep_awake), sleepy = n.link_diag?.suspected === 'sleep', seen = agoText(pc.lastSeen, Date.now());
+    const old = on && !n.stale_note && n.agent_latest !== true;
+    const awake: Kid = !on || cut ? value('확인할 수 없음', 'mut')
+      : !a ? value(n.platform === 'linux' ? '지원하지 않음' : '연결 프로그램을 업데이트하면 정할 수 있음', 'mut')
+        : [a.failed ? value(awakeFail(n), 'warn') : null, a.failed && c.own && awakeReady(n) ? button('다시 시도', async () => { if (await setAwake(n, awakeOptions(a).selected)) draw(); }) : null, c.own && awakeReady(n) ? awakeSelect(n, () => { draw(); void c.again(); }) : value(awakeName(n))];
+    paint(host,
+      group('', null,
+        c.own ? row('이름', null, input(d.cur.name, (name) => d.set({ name }), { max: 40, width: 240 })) : null,
+        row('연결', { sub: sleepy ? null : linkNote(n) }, value(dots(pc.guest ? v.meta.split(' · ')[0] : platformLabel(pc.platform), on ? `세션 ${n.sessions || 0}개` : seen ? '마지막 연결 ' + seen : '연결한 적 없음'), 'mut'), stateOf(n)),
+        row('연결 프로그램', { sub: n.stale_note ? ['이 컴퓨터의 AI를 찾지 못해 세션 목록에서 빠질 수 있습니다. 그 컴퓨터에서 ', mono(DAEMON), ' 명령을 다시 실행해 주세요.'] : old ? ['그 컴퓨터에서 ', mono(DAEMON), ' 명령을 다시 실행하면 최신 버전을 받습니다.'] : null },
+          value(!on ? '연결되지 않아 확인할 수 없음' : n.agent_latest === true ? '최신 버전' : n.agent_latest === false ? '옛 버전' : '버전을 확인할 수 없음', on && n.agent_latest != null ? '' : 'mut'),
+          !on ? null : n.stale_note ? status('응답 없음', 'bad') : old ? status('업데이트 필요', 'warn') : status('정상', 'ok')),
+        row('켜짐 상태 유지', { help: awakeHints(n), sub: sleepy ? linkNote(n) : null }, awake),
+        row('쓸 수 있는 AI', null, value(aiOf(n) || '없음', aiOf(n) ? '' : 'mut')),
+        row('연결한 사람', null, value(c.who(n.owner_member))),
+        row('라이블리 서버와 같은 컴퓨터', { sub: n.self ? '이 컴퓨터는 따로 연결할 필요가 없어 연결을 받지 않습니다. 세션은 중앙 컴퓨터에서 열어 주세요.' : null }, n.self ? status('맞음', 'warn') : value('아님'))),
+      group('', null,
+        row('팀에 공유', { help: '팀원이 이 컴퓨터에서 세션을 열고 파일과 도구를 쓸 수 있게 됩니다. 바꿔도 열려 있던 세션은 끊기지 않습니다.' }, toggle(!!n.shared, share)),
+        row('새 작업 받기', { help: '끄면 이 컴퓨터의 연결을 막습니다. 등록은 그대로 남고, 언제든 다시 켤 수 있습니다.' }, toggle(!cut, (next) => setEnabled(n, next, did))),
+        row('접속 열쇠', { help: '열쇠가 유출됐을 때 다시 발급합니다.' }, button('다시 발급', rotate, '', { label: '접속 열쇠 다시 발급' }))),
+      group('', null, row('컴퓨터 지우기', null, button('지우기', remove, 'danger', { label: '컴퓨터 지우기' }))));
+  }
+  draw();
+  return host;
 }
-// 억제 상태 한 줄 — **말할 게 있을 때만** 쓴다.
-//  ⚠ 화면 실측(프리뷰, 2026-08-23): 모든 노드에 "…보고하지 않습니다" 를 깔았더니 6대 전부에 같은 문장이
-//   잘린 채 반복돼 읽히지도, 구분되지도 않았다. 구 번들이 흔한 동안엔 그게 기본 상태라 정보가 아니라 소음이다.
-//   그래서 ① 모름(구 번들)은 말하지 않고 ② 정상은 배지로만 ③ **못 걸렸을 때만** 문장으로 말한다.
-//   (versionBadge 가 "최신이면 조용한 게 맞다" 고 한 것과 같은 규율.)
-function keepAwakeLine(n) {
-  if (!n.keep_awake || n.keep_awake.active) return null;
-  return el('span', { class: 'wikicat-should' },
-    el('span', { class: 'wikicat-should-label', text: '잠자기' }), n.keep_awake_note || '');
-}
-
-// 이 노드에서 열 수 있는 AI(#1713) — 노드가 스스로 보고한 목록(그 PC 에 실제로 깔린 것). 세션 만들기 폼이
-//  같은 값으로 선택지를 거르므로, 여기 보이는 것과 거기 고를 수 있는 것이 항상 같다.
-function harnessLine(n) {
-  const hs = (n.harnesses || []).filter((h) => h && h !== 'shell');
-  if (!hs.length) return null;
-  return el('span', { class: 'wikicat-should' },
-    el('span', { class: 'wikicat-should-label', text: '쓸 수 있는 AI' }), hs.join(' · '));
-}
-
-// 게이트웨이 자신(#2108) — `lively node --daemon` 을 **게이트웨이가 도는 그 컴퓨터에서** 돌린 경우.
-//  숨기지 않는다: 데몬이 돌고 있다는 사실 자체를 보여줘야 내릴지 말지 사람이 정할 수 있다. 대신 세션 만들기
-//  선택지에서는 빠지고(같은 박스라 '중앙 컴퓨터(기본)'가 이미 그 자리다), 여기서 왜 그런지·무엇을 하면 되는지 말한다.
-function selfBadge(n) {
-  if (!n.self) return null;
-  return el('span', { class: 'tsess-badge warn', title: n.self_note || '', text: '게이트웨이 자신' });
-}
-// #2127·#2128 — 낡은 인스턴스. 온라인인데 잠자기 억제 보고가 한 번도 없으면 그 PC 의 노드 프로그램이 굳은 것이다.
-//  버전 축(versionBadge)으로는 절대 안 잡힌다 — 실측에서 agent_ver 은 최신이었다. 그래서 별도 배지가 필요하다.
-function staleBadge(n) {
-  if (!n.stale_note) return null;
-  return el('span', { class: 'tsess-badge warn', title: n.stale_note, text: '프로그램 굳음' });
-}
-function staleLine(n) {
-  if (!n.stale_note) return null;
-  return el('span', { class: 'wikicat-should', title: n.stale_note },
-    el('span', { class: 'wikicat-should-label', text: '노드 프로그램' }),
-    '낡은 채로 굳어 있을 수 있습니다 — 그 PC 에서 `lively node --daemon` 을 다시 실행하세요.');
-}
-
-function selfLine(n) {
-  if (!n.self) return null;
-  return el('span', { class: 'wikicat-should', title: n.self_note || '' },
-    el('span', { class: 'wikicat-should-label', text: '이 컴퓨터' }),
-    "게이트웨이가 도는 바로 그 컴퓨터입니다 — 세션은 '중앙 컴퓨터(기본)'로 여세요.");
+async function setEnabled(n: any, on: boolean, did: (text: string) => Promise<void>): Promise<boolean> {
+  if (!on && !await ask({ title: nameOf(n) + ' 컴퓨터의 연결을 끊을까요?', body: '다른 기기에서 이 컴퓨터의 AI를 쓸 수 없게 됩니다. 등록은 남아 언제든 다시 연결할 수 있습니다.', yes: '연결 끊기', danger: true })) return false;
+  await post(n, '/enable', { enabled: on });
+  n.enabled = on;
+  await did(on ? '다시 연결할 수 있습니다.' : '연결을 끊었습니다.');
+  return true;
 }
 
-// #5043 — 분을 사람이 읽는 말로(0 = 그 상태는 끄지 않음 · 60의 배수는 시간).
-const fmtStopMin = (m) => (m === 0 ? '끄지 않음' : m % 60 === 0 ? (m / 60) + '시간' : m + '분');
-
-// #5043 — 이 컴퓨터의 하네스 자동 종료(실제로 적용되는 값). 서버가 값을 안 주면(옛 서버·정책을 못 읽음) 줄을 안 그린다 — 모르는 것을 말하지 않는다.
-function stopRuleLine(n) {
-  const e = n.stop_rule_effective;
-  if (!e) return null;
-  //  켰어도 이 컴퓨터를 판정하지 않으면(윈도우 · 옛 연결 프로그램 · 중앙 자리) «켬» 이라 하지 않고 그 까닭을 말한다 — 서버가 준 말 그대로.
-  const text = !e.enabled ? '꺼짐'
-    : n.stop_rule_note ? '켰지만 이 컴퓨터엔 적용 안 됨 — ' + n.stop_rule_note
-    : '켬 · 끝난 뒤 ' + fmtStopMin(e.doneMin) + ' · 답 대기 ' + fmtStopMin(e.askingMin) + ' · 상태 모름 ' + fmtStopMin(e.unknownMin)
-      + (typeof e.staleMin === 'number' ? ' · 오래 남은 세션 확인 ' + fmtStopMin(e.staleMin) : '');
-  const allWorkspace = e.source && Object.values(e.source).every((s) => s === 'workspace');
-  return el('span', { class: 'wikicat-should', title: '아무도 보지 않는 세션의 AI 를 이 시간이 지나면 끕니다. 대화는 남아 다시 열면 이어집니다.' },
-    el('span', { class: 'wikicat-should-label', text: '자동 종료' }), text + (allWorkspace ? ' (워크스페이스 기본값)' : ''));
-}
-
-// #5043 — 이 컴퓨터의 하네스 자동 종료 설정 창. 칸을 비우면 워크스페이스 기본값을 따른다(자리표시에 그 값을 보여 준다).
-//  주인과 관리자만 바꿀 수 있다(서버가 같은 문으로 막는다 — «연결 차단» 과 같다).
-function openStopRuleForm(n, reload) {
-  const ws = n.stop_rule_workspace || {};
-  const own = n.stop_rule || {};
-  const onSel = el('select', { style: psInputStyle });
-  for (const [v, label] of [
-    ['', '워크스페이스 기본값 따름 (지금: ' + (ws.enabled ? '켬' : '꺼짐') + ')'],
-    ['on', '켜기'],
-    ['off', '끄기'],
-  ]) onSel.append(el('option', { value: v, text: label }));
-  onSel.value = own.enabled === true ? 'on' : own.enabled === false ? 'off' : '';
-  const minIn = (val, base) => {
-    const i = el('input', { type: 'number', min: '0', max: '43200', step: '1', style: psInputStyle,
-      placeholder: base === undefined ? '' : '비우면 ' + base + ' (' + fmtStopMin(base) + ')' });
-    i.value = typeof val === 'number' ? String(val) : '';
-    return i;
+// ── 라이블리 사용(설치 기록) ──
+//  컴퓨터와 설치 기록을 잇는 번호가 없어, 두 쪽이 보고한 컴퓨터 이름(호스트)이 같은 것으로 짝짓는다.
+const hostKey = (h: unknown): string => String(h || '').toLowerCase().replace(/\.local$/, '');
+const linksOf = (n: any, links: MachineLink[]): MachineLink[] => (hostKey(n.host) ? links.filter((m) => hostKey(m.host) === hostKey(n.host)) : []);
+function linkTab(c: Pane): HTMLElement {
+  const host = el('div', {}) as HTMLElement, mine = linksOf(c.n, c.links());
+  const one = (m: MachineLink): HTMLElement => {
+    const h = el('div', {}) as HTMLElement;
+    machineLinkEditor(h, m, () => { void c.again().then(() => { if (!c.links().some((x) => x.id === m.id)) h.replaceChildren(group('', null, none('설치 기록 없음')) as Node); }); });
+    return h;
   };
-  const doneIn = minIn(own.done_minutes, ws.doneMin);
-  const askingIn = minIn(own.asking_minutes, ws.askingMin);
-  const unknownIn = minIn(own.unknown_minutes, ws.unknownMin);
-  const staleIn = minIn(own.stale_minutes, ws.staleMin);   // #5623
-  const msg = el('p', { class: 'admin-hint' });
-  const save = el('button', { class: 'btn btn-primary', text: '저장' });
-  const body = el('div', {},
-    el('p', { class: 'admin-hint' },
-      '이 컴퓨터에서 아무도 보지 않는 세션의 AI(하네스)를 시간이 지나면 끕니다. 대화는 남아, 그 세션을 열거나 말을 걸면 이어집니다. '
-      + '웹에서 보고 있거나 이 컴퓨터의 터미널에서 직접 붙어 있는 세션, 작업 중이거나 다시 깨우기·사용량 한도 자동 이어감을 기다리는 세션은 끄지 않습니다.'),
-    n.stop_rule_note ? el('p', { class: 'admin-hint storage-warn', text: '⚠ ' + n.stop_rule_note }) : null,
-    field('사용', onSel),
-    field('작업이 끝난 뒤 끄기 (분)', doneIn),
-    field('답을 기다린 뒤 끄기 (분)', askingIn),
-    field('상태를 모를 때 끄기 (분)', unknownIn),
-    field('오래 남은 세션 확인 (분)', staleIn),
-    el('p', { class: 'admin-hint', style: 'margin:-8px 0 12px' },
-      '칸을 비우면 워크스페이스 기본값을 따릅니다. 0 이면 그 상태의 세션은 끄지 않습니다. “상태를 모를 때”는 AI 가 작업을 마쳤는지 알리지 않은 세션에 걸리는 안전망입니다. '
-      + '“오래 남은 세션 확인”은 백그라운드 작업이 있다고 알린 채 남은 세션과 대화 기록이 연결되지 않은 세션에 걸립니다. 아무도 안 본 지 이 시간이 지나면, 실제로 도는 작업이 없는 세션은 끄고, 도는 작업이 있거나 대화 기록이 연결되지 않은 세션에는 «아직 필요한지 확인해 달라» 는 글을 자동으로 보냅니다(그 세션에서 AI 가 한 번 답합니다).'),
-    msg,
-    el('div', { class: 'admin-actions' }, save));
-  const back = overlay('하네스 자동 종료 — ' + (n.name || n.id), body);
-  const minOf = (i) => {
-    const raw = i.value.trim();
-    if (raw === '') return null;
-    const v = Number(raw);
-    return Number.isInteger(v) && v >= 0 && v <= 43200 ? v : NaN;
-  };
-  save.onclick = async () => {
-    const mins = { done_minutes: minOf(doneIn), asking_minutes: minOf(askingIn), unknown_minutes: minOf(unknownIn), stale_minutes: minOf(staleIn) };
-    if (Object.values(mins).some((v) => Number.isNaN(v))) { msg.textContent = '분은 0~43200 사이의 정수로 적거나 비워 두세요.'; return; }
-    save.disabled = true;
-    try {
-      const r = await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/stop-rule', { method: 'POST', body: JSON.stringify({
-        enabled: onSel.value === '' ? null : onSel.value === 'on', ...mins,
-      }) });
-      back.remove();
-      toast(r && r.stop_rule_note ? '저장했습니다 — 단, ' + r.stop_rule_note : '저장했습니다 — 1분 안에 적용됩니다');
-      reload();
-    } catch (e) { save.disabled = false; msg.textContent = '저장 실패 — ' + e.message; }
-  };
-  return back;
+  host.append(...(!mine.length ? [group('', null, none('설치 기록 없음')) as Node] : mine.length === 1 ? [one(mine[0])] : [tabs(mine.map((m) => ({ key: m.id, label: dots(m.name, m.seen && agoText(m.seen, Date.now()) + ' 확인'), render: (h: HTMLElement) => { h.append(one(m)); } })), mine[0].id)]));
+  return host;
+}
+function openLink(m: MachineLink, links: () => MachineLink[], again: () => Promise<void>): void {
+  const h = el('div', {}) as HTMLElement;
+  const w = dialog({ title: m.name, kind: 'side', body: h });
+  machineLinkEditor(h, m, () => { retitle(w, m.name); void again().then(() => { if (!links().some((x) => x.id === m.id)) w.close(); }); });
 }
 
-// 노드 한 행. acts 는 호출부가 정한다 — 같은 노드라도 '내 화면'과 '관리자 화면'에서 할 수 있는 일이 다르다.
-function nodeRow(n, ownerLabel, acts) {
-  const main = el('div', { class: 'wikicat-row-main' },
-    el('span', { class: 'wikicat-name', text: n.name || n.id }),
-    el('span', { class: 'wikicat-key mono', text: n.id }),
-    n.shared ? el('span', { class: 'dm-tag', text: '공유' }) : null,
-    ownerLabel ? el('span', { class: 'wikicat-should' },
-      el('span', { class: 'wikicat-should-label', text: '연결한 사람' }), ownerLabel) : null,
-    harnessLine(n),
-    selfLine(n),
-    staleLine(n),
-    keepAwakeLine(n),
-    stopRuleLine(n),
-    // #1849 — 좁은 열이라 **한 줄 요약**만 싣는다(전문은 배지 툴팁). 실측: 전문을 넣었더니 세로로 흘렀다.
-    n.link_note_short ? el('span', { class: 'wikicat-should', title: n.link_note || '' },
-      el('span', { class: 'wikicat-should-label', text: '잠자기' }), n.link_note_short) : null,
-  );
-  return el('div', { class: 'wikicat-row' }, main, selfBadge(n), staleBadge(n), sleepBadge(n), versionBadge(n), statusBadge(n), acts || null);
+// ── 연결 안내 ──
+const cmdBox = (text: string): HTMLElement => el('pre', { class: 'st-x-d-cmd' }, mono(text)) as HTMLElement;
+/** 명령 하나를 보여 주는 작은 창. */
+function command(title: string, note: string, text: string, closed?: () => void): void {
+  dialog({ title, kind: 'small', closed, body: [el('p', { class: 'st-x-d-p', text: note }), cmdBox(text)],
+    foot: (close) => [button('연결 방법', () => howTo(), 'link'), el('span', { class: 'st-x-d-gap' }), copy(text, '명령 복사'), button('닫기', close, 'primary')] });
+}
+/** 컴퓨터 연결 방법. [나] 창의 내 컴퓨터도 같은 창을 연다. */
+export function howTo(): void {
+  let os = desktopOs() === 'win' ? 'windows' : 'mac';
+  const host = el('div', {}) as HTMLElement, get = desktopDownloader(), lines = (): string => installCmd(location.origin, os) + '\n' + DAEMON;
+  const draw = (): void => paint(host,
+    group('데스크톱 앱', null, row('연결할 컴퓨터에 앱을 설치하고 로그인하세요', null, button('앱 받기', get))),
+    group('터미널 명령', { right: segment([['mac', 'Mac, Linux'], ['windows', 'Windows']], os, (v) => { os = v; draw(); }, { label: '운영체제' }) },
+      el('div', { class: 'st-x-d-in' }, cmdBox(lines()), el('p', { class: 'st-x-d-p', text: '첫 줄을 실행하면 브라우저에서 승인을 받습니다. 둘째 줄은 새 터미널을 열고 실행하세요.' }))));
+  draw();
+  dialog({ title: '컴퓨터 연결 방법', body: host, foot: (close) => [el('a', { class: 'st-lk', href: GUIDE, text: '사용 가이드', onclick: close }), el('span', { class: 'st-x-d-gap' }), button('명령 복사', async (b) => { await navigator.clipboard.writeText(lines()); b.textContent = '복사함'; setTimeout(() => { b.textContent = '명령 복사'; }, 1400); })] });
+}
+/** 공유 컴퓨터 등록. 아직 연결하지 않은 공용 서버의 자리를 먼저 만들고, 그 컴퓨터에서 연결 명령을 실행하면 이어진다. */
+function addShared(reload: () => Promise<void>): void {
+  let name = '', id = '';
+  const go: HTMLButtonElement = button('등록', async () => {
+    const key = id.trim();
+    if (!key) throw new Error('영문 이름을 적어 주세요.');
+    const r = await api('/api/ui/nodes', { method: 'POST', body: JSON.stringify({ id: key, name: name.trim() || key, shared: true }) });
+    w.close(); toast('공유 컴퓨터를 등록했습니다.'); void reload();
+    //  등록은 자리를 만든 것뿐이라 다음 할 일을 바로 준다. 접속 열쇠는 띄우지 않는다. 아래 명령이 관리자 로그인으로 받아 간다.
+    command('연결 명령', '공유할 컴퓨터의 터미널에서 관리자 계정으로 실행하세요. 연결되면 목록에 온라인으로 나타납니다.', 'lively login\n' + DAEMON + ' --id ' + (r?.node ? r.node.id : key));
+  }, 'primary');
+  const w = dialog({ title: '공유 컴퓨터 등록', kind: 'small', help: '여럿이 함께 쓸 컴퓨터를 등록합니다. 팀원 누구나 쓸 수 있게 되니 개인 노트북이 아닌 공용 서버에만 쓰세요. 이미 연결한 내 컴퓨터는 내 컴퓨터 화면에서 공유할 수 있습니다.',
+    body: group('', null,
+      row('이름', null, input('', (v) => { name = v; }, { placeholder: '예: 빌드 서버 1호', max: 40, enter: () => go.click() })),
+      row('영문 이름', { help: '영문 소문자, 숫자, 하이픈을 쓸 수 있습니다. 연결 명령에 그대로 들어갑니다.' }, input('', (v) => { id = v; }, { placeholder: 'build-server-1', mono: true, max: 64, enter: () => go.click() }))),
+    foot: (close) => [button('설치 방법', () => howTo(), 'link'), el('span', { class: 'st-x-d-gap' }), button('취소', close), go] });
 }
 
-// 그룹(제목·개수·한 줄 설명 + 행들). 빈 그룹도 '사실 + 다음에 할 일'로 말한다.
-function nodeGroup(title, hint, nodes, rowFn, empty) {
-  const rows = el('div', { class: 'wikicat-rows' });
-  if (!nodes.length) rows.append(el('div', { class: 'wikicat-empty' }, empty));
-  else for (const n of nodes) rows.append(rowFn(n));
-  return el('div', { class: 'wikicat-group' },
-    el('div', { class: 'wikicat-grouphead' },
-      el('span', { class: 'wikicat-grouptitle', text: title }),
-      el('span', { class: 'wikicat-groupcount', text: String(nodes.length) + '대' })),
-    hint ? el('p', { class: 'admin-hint', style: 'margin:-4px 0 8px' }, hint) : null,
-    rows);
+// ── 목록 ──
+const retitle = (w: Dialog, name: string): void => { const h = w.root.querySelector('.st-dh h3'); if (h) h.textContent = name; };
+/** 한 대의 옆 창. find 는 다시 읽은 목록에서 그 한 대를 찾는다(목록에서 빠졌으면 undefined). */
+function openNode(n0: any, o: { own: boolean; who: (id: string) => string; links: () => MachineLink[]; load: () => Promise<boolean>; find: (id: string) => any }): void {
+  const c: Pane = { n: n0, own: o.own, who: o.who, links: o.links, close: () => w.close(),
+    again: async () => { if (!await o.load()) return; const f = o.find(n0.id); if (f) { c.n = f; retitle(w, nameOf(f)); } else w.close(); } };
+  const w = dialog({ title: nameOf(n0), kind: 'side', tabs: [
+    { key: 'stat', label: '상태', body: () => statTab(c) },
+    o.own ? { key: 'link', label: '라이블리 사용', body: () => linkTab(c) } : null,
+    { key: 'stop', label: '자동 종료', body: () => stopTab(c) },
+    { key: 'disk', label: '저장 공간', body: () => nodeStorageTab(c.n, () => { void c.again(); }) },
+  ] });
 }
-
-// 노드 목록 — 두 API 를 합친다. 기본 목록은 '내가 관리하는 것'(admin 이면 전체), usable=1 은 '내가 쓸 수 있는 것'
-//  (내 것 ∪ 공유). 기본만 쓰면 비관리자에게 공유 컴퓨터가 안 보이고, usable 만 쓰면 내가 **차단해 둔 내 컴퓨터가
-//  사라져** 다시 켤 방법이 없어진다(usable 은 enabled 만 준다).
-async function loadNodes() {
+/** 두 목록을 합친다. 기본 목록은 내가 관리하는 것(관리자면 전체), usable=1 은 내가 쓸 수 있는 것(내 것과 공유).
+ *  기본만 쓰면 구성원에게 공유 컴퓨터가 안 보이고, usable 만 쓰면 내가 막아 둔 내 컴퓨터가 사라져 다시 켤 방법이 없어진다. */
+async function loadNodes(): Promise<any[]> {
   const [own, usable] = await Promise.all([api('/api/ui/nodes'), api('/api/ui/nodes?usable=1')]);
-  const byId = new Map();
-  for (const n of [...((own && own.nodes) || []), ...((usable && usable.nodes) || [])]) byId.set(n.id, n);
+  const byId = new Map<string, any>();
+  for (const n of [...(own?.nodes || []), ...(usable?.nodes || [])]) byId.set(n.id, n);
   return [...byId.values()];
 }
+const sorted = (l: any[]): any[] => { const by = new Map(l.map((n) => [n.id, n])); return sortMyComputers(readMyComputers({ nodes: l }), null).map((p) => by.get(p.id)); };
+const whoIn = (data: any) => (id: string): string => { const m = (data?.members || []).find((x: any) => x.id === id); return (m && (m.display_name || m.id)) || id || '알 수 없음'; };
 
-// 노드에 거는 동작들 — 두 패널이 같은 것을 쓴다(문구·확인 규칙이 화면마다 달라지면 사용자가 헷갈린다).
-//  확인(confirmDialog)은 **넓히는 방향·되돌리기 어려운 것에만** 받는다: 공유 켜기·열쇠 재발급·지우기.
-//  공유 해제·연결 차단은 좁히는 방향이라 즉시 적용한다.
-function nodeActions(reload) {
-  return {
-    // 공유 **켜기**(#4004) — 내 컴퓨터를 조직 전체에 여는 일이다. 넓히는 방향이라 확인을 받는다.
-    //  서버는 주인 본인에게만 허용한다(남의 노드는 관리자라도 400) — 그래서 이 동작은 [내 컴퓨터] 목록에만 붙는다.
-    async share(n) {
-      const okd = await confirmDialog({
-        title: '이 컴퓨터를 공유 컴퓨터로 전환할까요?',
-        message: (n.name || n.id) + ' 를 구성원 누구나 쓸 수 있게 됩니다.',
-        lines: [
-          '구성원이 이 컴퓨터에 AI 세션을 열고 오래 걸리는 작업을 맡길 수 있습니다.',
-          '그 사람들이 이 컴퓨터의 파일과 도구를 그대로 쓰게 되니, 개인 자료가 있는 노트북에는 권하지 않습니다.',
-        ],
-        note: '언제든 [공유 해제]로 되돌릴 수 있습니다. 아이디가 그대로라 열려 있던 세션은 끊기지 않습니다.',
-        confirmText: '공유로 전환',
-      });
-      if (!okd) return;
-      try {
-        await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/share', { method: 'POST', body: JSON.stringify({ shared: true }) });
-        toast('공유 컴퓨터로 전환했습니다 — 이제 구성원 누구나 씁니다');
-        reload();
-      } catch (e) { toast('변경 실패 — ' + e.message, true); }
-    },
-    // 해제는 좁히는 방향이라 확인 없이 즉시. 주인 본인 또는 관리자가 누른다.
-    async unshare(n) {
-      try {
-        await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/share', { method: 'POST', body: JSON.stringify({ shared: false }) });
-        toast('공유를 해제했습니다 — 이제 등록한 사람만 씁니다');
-        reload();
-      } catch (e) { toast('변경 실패 — ' + e.message, true); }
-    },
-    // #5043 — 하네스 자동 종료 설정 창(주인·관리자). 저장하면 목록을 다시 그린다.
-    stopRule(n) { return openStopRuleForm(n, reload); },
-    // #6097 — 저장 공간 창(자동 정리 · 미리 보기 · 보고). 권한은 서버가 가르고 창은 서버가 준 can 으로 버튼을 가린다.
-    storage(n) { return openNodeStorage(n, reload); },
-    async setEnabled(n, on) {
-      try {
-        await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/enable', { method: 'POST', body: JSON.stringify({ enabled: on }) });
-        toast(on ? '연결을 다시 허용했습니다' : '연결을 차단했습니다');
-        reload();
-      } catch (e) { toast('변경 실패 — ' + e.message, true); }
-    },
-    async rotate(n) {
-      const ok = await confirmDialog({
-        title: '접속 열쇠를 다시 발급할까요?',
-        message: (n.name || n.id) + ' 의 현재 열쇠가 즉시 무효가 됩니다.',
-        lines: ['그 컴퓨터에서 lively node --daemon 을 다시 실행해야 연결이 돌아옵니다.'],
-        note: '열쇠가 유출됐을 때 쓰는 기능입니다.',
-        confirmText: '다시 발급',
-      });
-      if (!ok) return;
-      try {
-        await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/rotate', { method: 'POST', body: '{}' });
-        toast('접속 열쇠를 다시 발급했습니다 — 그 컴퓨터에서 lively node --daemon 을 다시 실행하세요');
-        reload();
-      } catch (e) { toast('재발급 실패 — ' + e.message, true); }
-    },
-    async remove(n) {
-      const ok = await confirmDialog({
-        title: '이 컴퓨터를 목록에서 지울까요?',
-        message: (n.name || n.id) + ' 의 연결을 끊고 등록을 지웁니다.',
-        lines: ['그 컴퓨터의 파일은 아무것도 지우지 않습니다 — 라이블리와의 연결만 끊깁니다.'],
-        note: '다시 붙이려면 그 컴퓨터에서 lively node --daemon 을 실행하면 됩니다.',
-        confirmText: '지우기', danger: true,
-      });
-      if (!ok) return;
-      try { await api('/api/ui/nodes/' + encodeURIComponent(n.id), { method: 'DELETE' }); toast('목록에서 지웠습니다'); reload(); }
-      catch (e) { toast('삭제 실패 — ' + e.message, true); }
-    },
+/** [내 컴퓨터]. */
+export async function myNodesPanel(detail: HTMLElement, data: any): Promise<void> {
+  const me = meId(), who = whoIn(data), body = el('div', {}, loading()) as HTMLElement;
+  let nodes: any[] = [], links: MachineLink[] = [], linkErr: unknown = null;
+  detail.replaceChildren(sectionHead('내 컴퓨터', ''), body);
+  const mine = (): any[] => nodes.filter((n) => n.owner_member === me);
+  /** 다시 읽고 그린다. 못 읽었으면 보던 목록을 두고 false. */
+  const load = async (first = false): Promise<boolean> => {
+    const [a, b] = await Promise.allSettled([loadNodes(), myMachineLinks()]);
+    if (a.status === 'rejected') { if (first) paint(body, failed(a.reason, '연결한 컴퓨터를 불러오지 못했습니다.', () => { void load(true); })); else toast('목록을 다시 불러오지 못했습니다.', true); return false; }
+    nodes = a.value; linkErr = b.status === 'rejected' ? b.reason || true : null;
+    if (b.status === 'fulfilled') links = b.value;
+    draw(); return true;
   };
+  const open = (n: any): void => openNode(n, { own: true, who, links: () => links, load, find: (id) => mine().find((x) => x.id === id) });
+  const did = async (text: string): Promise<void> => { toast(text); await load(); };
+  const line = (n: any): HTMLElement => {
+    const cut = n.enabled === false, v = viewOf(n);
+    return item({ icon: iconOf(n), name: nameOf(n), open: () => open(n),
+      sub: [dots(v.meta, n.shared && '팀에 공유 중', cut && '새 작업을 받지 않음', trouble(n)), awakeReady(n) ? [' · 켜짐 상태 유지 ', awakeSelect(n, draw, true)] : null],
+      right: [stateOf(n), menu([{ label: '자세히', run: () => open(n) }, cut ? { label: '다시 연결 허용', run: () => setEnabled(n, true, did) } : { label: '연결 끊기', danger: true, run: () => setEnabled(n, false, did) }], '', nameOf(n))] });
+  };
+  const draw = (): void => {
+    const own = sorted(mine()), team = sorted(nodes.filter((n) => n.owner_member !== me && n.shared)), used = new Set(own.flatMap((n) => linksOf(n, links)).map((m) => m.id)), lone = links.filter((m) => !used.has(m.id));
+    paint(body,
+      group('', null, own.length ? own.map(line) : none('연결한 컴퓨터 없음')),
+      group('팀이 공유한 컴퓨터', null, team.length ? team.map((n) => item({ icon: iconOf(n), name: nameOf(n), sub: dots(who(n.owner_member), n.online && `세션 ${n.sessions || 0}개`, aiOf(n), trouble(n)), right: stateOf(n) })) : none()),
+      linkErr ? notice('warn', '설치 기록을 불러오지 못했습니다. ', button('다시 불러오기', () => load(), 'link')) : group('스킬만 설치된 컴퓨터', { help: '스킬과 훅을 설치한 기록은 있지만 내가 라이블리에 연결하지 않은 컴퓨터입니다.' },
+        lone.length ? lone.map((m) => item({ icon: ico(SETTINGS_ICONS.pc), name: m.name, sub: dots(m.name !== m.host && m.host, m.seen ? '마지막 확인 ' + agoText(m.seen, Date.now()) : '확인 기록 없음'), open: () => openLink(m, () => links, async () => { await load(); }) })) : none()));
+    actions(body, button('컴퓨터 연결 방법', () => howTo()));
+  };
+  await load(true);
 }
 
-// 소유자 액션 — 내 컴퓨터에 내가 하는 일 전부. 공유 토글도 여기 있다(#4004): 내 컴퓨터를 조직에 열지 말지는
-//  그 컴퓨터 주인이 정한다(관리자가 아니어도 된다). 남의 컴퓨터엔 이 줄이 뜨지 않는다.
-const ownerActs = (act, n) => el('div', { class: 'wikicat-row-acts' },
-  el('button', { class: 'btn btn-ghost btn-sm', text: n.enabled === false ? '연결 허용' : '연결 차단',
-    title: n.enabled === false ? '이 컴퓨터가 다시 연결되도록 허용합니다.' : '이 컴퓨터의 연결을 막습니다(작업은 못 들어오고, 등록은 남습니다).',
-    onclick: () => act.setEnabled(n, n.enabled === false) }),
-  el('button', { class: 'btn btn-ghost btn-sm', text: n.shared ? '공유 해제' : '공유 컴퓨터로 전환',
-    title: n.shared
-      ? '공유를 거두고 나만 쓰도록 되돌립니다.'
-      : '구성원 누구나 이 컴퓨터를 쓸 수 있게 합니다. 아이디가 그대로라 열려 있던 세션은 끊기지 않습니다.',
-    onclick: () => (n.shared ? act.unshare(n) : act.share(n)) }),
-  el('button', { class: 'btn btn-ghost btn-sm', text: '하네스 자동 종료',
-    title: '아무도 보지 않는 세션의 AI 를 이 컴퓨터에서 언제 끌지 정합니다.',
-    onclick: () => act.stopRule(n) }),
-  el('button', { class: 'btn btn-ghost btn-sm', text: '저장 공간',
-    title: '쉬는 프로젝트의 다시 만들 수 있는 파일(node_modules · 빌드 결과물)을 자동으로 정리합니다. 미리 보고 직접 정리할 수도 있습니다.',
-    onclick: () => act.storage(n) }),
-  el('button', { class: 'btn btn-ghost btn-sm', text: '접속 열쇠 재발급', onclick: () => act.rotate(n) }),
-  el('button', { class: 'btn btn-ghost btn-sm', text: '지우기', onclick: () => act.remove(n) }));
-
-// 사용가이드로 보내는 한 줄 — 설명은 문서가 갖고, 화면은 링크만 준다.
-const guideLine = (text) => el('p', { class: 'admin-hint' },
-  document.createTextNode(text + ' '),
-  el('a', { href: GUIDE, text: '사용가이드에서 연결하는 법 보기 →' }));
-
-// ─────────────────────────────────────────────────────────────────────────────
-// ① [내 설정 ▸ 내 컴퓨터] — 전 구성원. 관리자 전용이 아니다: 자기 컴퓨터를 연결하고 관리하는 건 누구나 하는 일이다.
-//   공유 토글도 여기 있다(#4004) — 내 컴퓨터를 조직에 열지 말지는 그 컴퓨터 주인이 정한다(관리자가 아니어도 된다).
-//   남의 컴퓨터를 공유로 올리는 경로는 여전히 없다(서버가 400).
-// ─────────────────────────────────────────────────────────────────────────────
-export async function myNodesPanel(detail, data) {
-  const me = meId();
-  const reload = () => myNodesPanel(detail, data);
-  const act = nodeActions(reload);
-  busy(detail, el('div', { class: 'card' }, skeleton('연결된 컴퓨터를 불러오는 중')));
-
-  let nodes;
-  try { nodes = await loadNodes(); }
-  catch (e) { detail.replaceChildren(el('div', { class: 'card' }, errorNote(e, '연결된 컴퓨터를 불러오지 못했습니다'))); return; }
-
-  const mine = nodes.filter((n) => n.owner_member === me);
-  const sharedOthers = nodes.filter((n) => n.owner_member !== me && n.shared);
-  const sharedMine = mine.filter((n) => n.shared).length;
-
-  detail.replaceChildren(...[
-    sectionHead('내 컴퓨터 · ' + mine.length + '대',
-      '내 노트북이나 서버를 라이블리에 연결하면, 웹에서 그 컴퓨터의 AI 세션을 열고 오래 걸리는 작업을 맡길 수 있습니다.'),
-    el('div', { class: 'card' }, ...[
-      el('div', { class: 'wikicat' }, ...[
-        nodeGroup('내가 연결한 컴퓨터', '기본적으로 나만 쓸 수 있습니다.',
-          mine, (n) => nodeRow(n, null, ownerActs(act, n)),
-          el('span', {}, document.createTextNode('아직 연결한 컴퓨터가 없습니다 — '),
-            el('a', { href: GUIDE, text: '연결하는 법을 보세요' }), document.createTextNode('.'))),
-        nodeGroup('함께 쓸 수 있는 공유 컴퓨터', '관리자가 조직 전체에 열어 둔 컴퓨터입니다. 여기에도 작업을 맡길 수 있습니다.',
-          sharedOthers, (n) => nodeRow(n, null, null),
-          '아직 공유로 지정된 컴퓨터가 없습니다.'),
-      ]),
-      // 내 목록에 공유 컴퓨터가 섞여 있으면 반드시 알린다 — 내 이름으로 등록돼 있지만 남의 작업이 도는 기계다.
-      sharedMine ? el('p', { class: 'admin-hint' },
-        document.createTextNode('내 목록 중 ' + sharedMine
-          + '대가 공유 컴퓨터입니다 — 구성원 누구나 그 컴퓨터를 씁니다. 되돌리려면 그 줄의 [공유 해제]를 누르세요.')) : null,
-      guideLine('컴퓨터를 새로 연결하려면 그 컴퓨터에서 명령 세 줄을 실행하면 됩니다.'),
-    ].filter(Boolean)),
-  ].filter(Boolean));
-}
-
-// 공유 컴퓨터 등록 폼 — **아직 연결되지 않은 공용 서버의 자리를 미리 만드는** 경로(관리자). 순서가 뒤집혀
-//  있는 게 요점이다: **먼저 여기서 등록해 자리를 만들고**, 그 자리에 그 컴퓨터를 연결한다.
-//  이미 연결된 **자기** 컴퓨터를 공유로 바꾸는 것은 [내 설정 ▸ 내 컴퓨터]의 [공유 컴퓨터로 전환](#4004) —
-//  아이디가 그대로라 열려 있던 세션이 끊기지 않는다. 남의 컴퓨터는 어느 경로로도 올릴 수 없다.
-function openSharedNodeForm(reload) {
-  const idInp = el('input', { type: 'text', style: psInputStyle, placeholder: 'build-server-1' });
-  const nameInp = el('input', { type: 'text', style: psInputStyle, placeholder: '빌드 서버 1호' });
-  const msg = el('p', { class: 'admin-hint' });
-  const save = el('button', { class: 'btn btn-primary', text: '공유 컴퓨터로 등록' });
-  // ⚠ 저장 버튼도 **body 안에** 둔다 — overlay 의 별도 인자로 넘기면 성공 후 body 를 갈아끼워도 버튼이 남아
-  //  다시 눌리고(409 "이미 존재하는 노드"), 다 끝난 화면에 primary 버튼이 떠 있어 무엇을 할 차례인지 흐려진다.
-  const body = el('div', {},
-    el('p', { class: 'admin-hint' },
-      '여럿이 함께 쓸 컴퓨터의 자리를 먼저 만듭니다. 등록한 뒤 그 컴퓨터에서 연결 명령을 실행하면 목록에 나타납니다. '
-      + '구성원 누구나 여기에 AI 세션을 열고 작업을 맡길 수 있게 되니, 개인 노트북이 아니라 공용 서버에만 쓰세요.'),
-    field('아이디', idInp),
-    el('p', { class: 'admin-hint', style: 'margin:-8px 0 12px' }, '영문 소문자·숫자·하이픈. 연결 명령에 그대로 들어갑니다.'),
-    field('이름 (선택)', nameInp),
-    msg,
-    el('div', { class: 'admin-actions' }, save));
-  const back = overlay('공유 컴퓨터 등록', body);
-
-  save.onclick = async () => {
-    const id = idInp.value.trim();
-    if (!id) { msg.textContent = '아이디를 입력하세요.'; return; }
-    save.disabled = true;
-    try {
-      const r = await api('/api/ui/nodes', { method: 'POST', body: JSON.stringify({ id, name: nameInp.value.trim() || id, shared: true }) });
-      // 등록은 '자리'를 만든 것뿐 — 실제 연결은 그 컴퓨터에서 해야 한다. 그래서 폼을 닫지 않고 다음 할 일을 준다.
-      //  접속 열쇠는 화면에 띄우지 않는다: 아래 명령이 관리자 로그인으로 자기 열쇠를 받아 간다(비밀을 눈에 안 띄우는 게 낫다).
-      const cmd = 'lively login\nlively node --daemon --id ' + (r && r.node ? r.node.id : id);
-      body.replaceChildren(
-        el('p', { class: 'install-ok', text: '✓ 자리를 만들었습니다. 이제 그 컴퓨터에서 연결하세요.' }),
-        el('p', { class: 'admin-hint' }, '공유할 컴퓨터에서 관리자 계정으로 로그인한 뒤 아래를 실행합니다.'),
-        el('pre', { class: 'admin-preview', text: cmd }),
-        el('div', { class: 'admin-actions' },
-          el('button', { class: 'btn btn-primary', text: '명령 복사',
-            onclick: async () => { const ok = await copyText(cmd); toast(ok ? '복사했습니다' : '복사 실패 — 직접 선택해 복사하세요', !ok); } }),
-          // 닫기는 overlay 자체에도 있지만, 이건 **목록을 다시 그리는** 마무리 동작이라 이름을 달리 준다.
-          el('button', { class: 'btn btn-ghost', text: '완료 — 목록으로', onclick: () => { back.remove(); reload(); } })),
-        el('p', { class: 'admin-hint' },
-          document.createTextNode('라이블리 CLI 가 그 컴퓨터에 아직 없다면 '),
-          el('a', { href: '#/start', text: '시작하기' }),
-          document.createTextNode('의 한 줄 설치를 먼저 실행하세요. 연결되면 이 목록에 나타납니다.')));
-      toast('공유 컴퓨터로 등록했습니다');
-    } catch (e) { save.disabled = false; msg.textContent = '등록 실패 — ' + e.message; }
+/** [컴퓨터]. 팀이 함께 쓰는 컴퓨터와, 구성원이 연결한 모든 컴퓨터가 따르는 자동 종료 기본값. */
+export async function orgNodesPanel(detail: HTMLElement, data: any): Promise<void> {
+  const who = whoIn(data), body = el('div', { class: 'st-x-d-pt' }, loading()) as HTMLElement, base = el('div', { class: 'st-x-d-pt' }, loading()) as HTMLElement;
+  let nodes: any[] = [];
+  detail.replaceChildren(sectionHead('컴퓨터', ''), body, base);
+  const shared = (): any[] => nodes.filter((n) => n.shared);
+  const load = async (first = false): Promise<boolean> => {
+    try { nodes = (await api('/api/ui/nodes'))?.nodes || []; }
+    catch (e) { if (first) paint(body, failed(e, '공유 컴퓨터를 불러오지 못했습니다.', () => { void load(true); })); else toast('목록을 다시 불러오지 못했습니다.', true); return false; }
+    draw(); return true;
   };
-  return back;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// ② [운영·감사 ▸ 컴퓨터(노드)] — 관리자. **조직이 함께 쓰는 컴퓨터**만 다룬다.
-//   ⚠ 구성원 개인 컴퓨터는 **여기 안 보인다.** 관리자가 볼 이유가 없기 때문이다 — 남의 것을 공유로 올리는
-//    동작이 없으므로(#1558·#4004: 자기 것은 주인이 [내 컴퓨터]에서 직접 켠다) 늘어놓을 목적이 사라졌다.
-//    각자의 컴퓨터는 각자 [내 설정 ▸ 내 컴퓨터]에서 관리한다. ADMIN_ONLY 인 이유는 공유 컴퓨터를 만들고 없애는 화면이라서다.
-// ─────────────────────────────────────────────────────────────────────────────
-export async function orgNodesPanel(detail, data) {
-  const reload = () => orgNodesPanel(detail, data);
-  const act = nodeActions(reload);
-  busy(detail, el('div', { class: 'card' }, skeleton('공유 컴퓨터를 불러오는 중')));
-
-  let nodes;
-  try { const r = await api('/api/ui/nodes'); nodes = (r && r.nodes) || []; }
-  catch (e) { detail.replaceChildren(el('div', { class: 'card' }, errorNote(e, '공유 컴퓨터를 불러오지 못했습니다'))); return; }
-
-  const memberName = (id) => {
-    const m = ((data && data.members) || []).find((x) => x.id === id);
-    return (m && (m.display_name || m.id)) || id || '알 수 없음';
+  const draw = (): void => {
+    const l = sorted(shared());
+    paint(body, group('공유 컴퓨터', null, l.length ? l.map((n) => item({ icon: iconOf(n), name: nameOf(n), sub: dots(who(n.owner_member), n.online && `세션 ${n.sessions || 0}개`, trouble(n)),
+      right: [stopText(n) ? el('span', { class: 'st-x-d-hm' }, tag('자동 종료 ' + stopText(n))) : null, stateOf(n)],
+      open: () => openNode(n, { own: false, who, links: () => [], load, find: (id) => shared().find((x) => x.id === id) }) })) : none('공유 컴퓨터 없음')));
+    actions(body, button('공유 컴퓨터 등록', () => addShared(async () => { await load(); }), 'primary'));
   };
-  const shared = nodes.filter((n) => n.shared);
-
-  const adminActs = (n) => el('div', { class: 'wikicat-row-acts' },
-    el('button', { class: 'btn btn-ghost btn-sm', text: n.enabled === false ? '연결 허용' : '연결 차단',
-      title: n.enabled === false ? '이 컴퓨터가 다시 연결되도록 허용합니다.' : '이 컴퓨터의 연결을 막습니다(작업은 못 들어오고, 등록은 남습니다).',
-      onclick: () => act.setEnabled(n, n.enabled === false) }),
-    el('button', { class: 'btn btn-ghost btn-sm', text: '하네스 자동 종료',
-      title: '아무도 보지 않는 세션의 AI 를 이 컴퓨터에서 언제 끌지 정합니다.',
-      onclick: () => act.stopRule(n) }),
-    el('button', { class: 'btn btn-ghost btn-sm', text: '저장 공간',
-      title: '이 공유 컴퓨터의 자동 정리 · 미리 보기 · 저장 공간 보기.',
-      onclick: () => act.storage(n) }),
-    el('button', { class: 'btn btn-ghost btn-sm', text: '접속 열쇠 재발급', onclick: () => act.rotate(n) }),
-    el('button', { class: 'btn btn-ghost btn-sm', text: '공유 해제',
-      title: '공유를 거두고 등록한 사람 전용으로 되돌립니다. 그 사람이 [내 설정 ▸ 내 컴퓨터]에서 다시 켤 수 있습니다.',
-      onclick: () => act.unshare(n) }),
-    el('button', { class: 'btn btn-ghost btn-sm', text: '지우기', onclick: () => act.remove(n) }));
-
-  detail.replaceChildren(...[
-    sectionHead('컴퓨터(노드) · 공유 ' + shared.length + '대',
-      '조직이 함께 쓰는 컴퓨터입니다. 구성원 누구나 여기에 AI 세션을 열고 오래 걸리는 작업을 맡길 수 있습니다.'),
-    el('div', { class: 'admin-actions', style: 'margin:0 0 14px' },
-      el('button', { class: 'btn btn-primary', text: '+ 공유 컴퓨터 등록', onclick: () => openSharedNodeForm(reload) })),
-    el('div', { class: 'card' }, ...[
-      el('div', { class: 'wikicat' },
-        nodeGroup('공유 컴퓨터', null,
-          shared, (n) => nodeRow(n, memberName(n.owner_member), adminActs(n)),
-          '아직 공유 컴퓨터가 없습니다 — [+ 공유 컴퓨터 등록]으로 공용 서버의 자리를 먼저 만드세요.')),
-      // 이 화면이 '조직 전체 컴퓨터 목록'이 아니라는 걸 분명히 한다 — 안 보이는 게 결함이 아니라 설계다.
-      el('p', { class: 'admin-hint' },
-        '구성원이 각자 연결한 개인 컴퓨터는 여기 보이지 않습니다. 그 컴퓨터들은 연결한 본인만 쓰고, 각자 [내 설정 ▸ 내 컴퓨터]에서 관리합니다. '
-        + '남의 컴퓨터를 공유로 올릴 수는 없습니다 — 각자 자기 컴퓨터를 [내 컴퓨터]에서 공유로 전환하고, 아직 연결되지 않은 공용 서버는 위에서 새로 등록합니다.'),
-      guideLine('구성원은 각자 자기 컴퓨터를 연결합니다.'),
-    ].filter(Boolean)),
-  ].filter(Boolean));
+  nodeStopPanel(base, data);
+  //  기본값을 저장하면 그 값을 따르는 컴퓨터의 자동 종료 표시도 달라진다. 저장 줄이 사라질 때 한 번 다시 읽는다.
+  let was = false;
+  base.addEventListener('st-dirty', () => { const d = isDirty(base); if (was && !d) void load(); was = d; });
+  await load(true);
 }

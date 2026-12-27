@@ -116,7 +116,7 @@ function spies(o: { stopResult?: boolean; stopThrows?: boolean; alertThrows?: bo
   assert.equal(a.severity, "critical", "자격 폐기는 critical 이다 — warn 이면 min_severity=critical 인 조직에 안 간다");
   assert.ok(a.title.includes("lively1"), "누구의 자격인지가 제목에 없다");
   assert.ok(a.text.includes("distill-sources-headless"), "어느 크론이 멈췄는지가 본문에 없다");
-  assert.ok(a.text.includes("setup-token"), "무엇을 해야 하는지(재발급)가 본문에 없다");
+  assert.ok(/환경설정 ▸ AI 계정 .*다시 로그인/.test(a.text), "무엇을 해야 하는지(어디서 다시 로그인하는지)가 본문에 없다");
   assert.ok(a.text.includes(AUTH.evidence), "판정 근거가 없다 — 오탐을 뒤집을 수 없다");
   assert.equal(a.detail.task_id, 2809);
   assert.equal(a.detail.cron_job, "distill-sources-headless");

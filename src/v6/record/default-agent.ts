@@ -20,7 +20,7 @@ import { DEFAULT_AGENT_KEYS, ONBOARDING_AGENT_KEY, PRODUCT_CHARTERS, PRODUCT_INS
 import { TEAM_AGENT_CHARTER, TEAM_AGENT_INSTRUCTIONS } from "../../org/team-onboarding/plan.js";
 import { callInternal, fail, review, ONBOARDING_CREATE_NOTE, type Q, type RecordCtx, type Row } from "./service.js";
 
-export interface DefaultAgent { id: number; key: string; name: string; stage: string; sponsor: string; source: "created" | "onboarding"; /** 일반 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓰나(member-tools.ts). 기본은 켬 — 끄면 손발에서 고른 것만 쓴다. */ likeMember: boolean; /** 누군가 정한 역할(제품의 기본 글이면 null). */ role: string | null }
+export interface DefaultAgent { id: number; key: string; name: string; stage: string; sponsor: string; source: "created" | "onboarding"; /** 누군가 정한 역할(제품의 기본 글이면 null). */ role: string | null }
 export type EnsureDefaultAgent =
   | { agent: DefaultAgent; done: "kept" | "adopted" | "created" }
   /** off = 에이전트 기록이 꺼졌다 · not_installed = 표가 아직 없는 롤 창 · no_sponsor = 책임질 관리자가 아직 없다(다음 정비가 다시 본다) */
@@ -30,9 +30,8 @@ export type EnsureDefaultAgent =
 export const DEFAULT_AGENT_REVIEWER = "policy:default-agent";
 
 const absent = (e: unknown): boolean => ["42P01", "42703"].includes(String((e as { code?: string })?.code));
-//  like_member 칸이 아직 없는 롤 창에는 켜진 것으로 본다(그 칸의 기본값).
-const SELECT_DEFAULT = `SELECT a.id, a.key, a.name, a.stage, a.sponsor_member, a.charter_md, d.source, COALESCE((to_jsonb(d)->>'like_member')::boolean, true) AS like_member FROM agent_default d JOIN agent a ON a.id = d.agent_id WHERE d.id = 1`;
-const viewOf = (r: Row): DefaultAgent => ({ id: Number(r.id), key: String(r.key), name: String(r.name), stage: String(r.stage), sponsor: String(r.sponsor_member), source: r.source === "onboarding" ? "onboarding" : "created", likeMember: r.like_member !== false, role: chosenTexts(r).charter ? String(r.charter_md).trim() : null });
+const SELECT_DEFAULT = `SELECT a.id, a.key, a.name, a.stage, a.sponsor_member, a.charter_md, d.source FROM agent_default d JOIN agent a ON a.id = d.agent_id WHERE d.id = 1`;
+const viewOf = (r: Row): DefaultAgent => ({ id: Number(r.id), key: String(r.key), name: String(r.name), stage: String(r.stage), sponsor: String(r.sponsor_member), source: r.source === "onboarding" ? "onboarding" : "created", role: chosenTexts(r).charter ? String(r.charter_md).trim() : null });
 
 const chosen = (v: unknown, product: readonly string[]): boolean => { const t = String(v ?? "").trim(); return t !== "" && !product.includes(t); };
 /**

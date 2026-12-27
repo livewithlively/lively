@@ -1,17 +1,19 @@
 // 크론 액션: 자료 distill(distill_sources·distill_sources_headless, #541/#1289) — R16 원문 이동.
 //  미증류 source(slack/gmail 등 raw)를 LLM 이 지식으로 자동증류 — 증류기(#1289) 스코프·기준·형식 + 배치 선정 로직 포함.
 import { countUndistilledSources, currentTenant, derivedEnforced, enqueueHeadlessTask, explicitRunner, getWritingFormat, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, listIngestPolicies, listLivSecondTurnCandidates, listUndistilledSources, lively, resolveJobRunner, resolveSessionTmux, setupHoldsDistill } from "../core.js";
-import { filledMailOwners, HELD_BY_AGENT, isHeld, pausedAgent } from "../agent/in-charge.js";
+import { agentInCharge, agentKeyInCharge, filledMailOwners, HELD_BY_AGENT, isHeld, pausedAgent } from "../agent/in-charge.js";
 import { BINARY_TRIAGE_RULE } from "../distill/binary-triage.js";
 import { DISTILL_RULES } from "../distill/distill-tools.js";
 import type { DistillerRow } from "../distill/distiller.js";
 import type { LaneError } from "../distill/lanes.js";
+import { start } from "../lively-ai/batch.js";
+import { turnOf } from "../lively-ai/pick.js";
 
 // 자료 distill 주입(#541) — map_unmapped 의 자료판. 미증류 source 가 있을 때만 상시세션에 distill 프롬프트 주입.
 //  fire-and-forget(주입까지가 잡 책임 — 증류는 세션이 수 분에 걸쳐 knowledge_save+source_link_knowledge 로 수행).
 //  멱등: 지식화된 자료는 knowledge_source 링크가 생겨 다음 배치의 source_undistilled 에서 빠진다(수렴).
-export async function runDistillInject(params: Record<string, unknown>): Promise<{ status: string; summary: unknown }> {
-  return oneDispatchAtATime(() => injectBatch(params));
+export async function runDistillInject(params: Record<string, unknown>, jobId = "", createdBy: string | null = null): Promise<{ status: string; summary: unknown }> {
+  return oneDispatchAtATime(() => injectBatch(params, jobId, createdBy));
 }
 
 // #5235 — 증류 잡은 한 번에 하나만 배치를 낸다. 앞 잡이 판정을 기록한 뒤에 다음 잡이 고른다(왜 = org/distill/dispatch-lock.ts).
@@ -21,17 +23,18 @@ export async function oneDispatchAtATime(run: () => Promise<{ status: string; su
   return (await withDistillDispatch(run, opts)) ?? { status: "deferred", summary: { skipped: "다른 증류 잡이 배치를 내는 중이라 이번에는 돌지 않았습니다" } };
 }
 
-async function injectBatch(params: Record<string, unknown>): Promise<{ status: string; summary: unknown }> {
+async function injectBatch(params: Record<string, unknown>, jobId: string, createdBy: string | null): Promise<{ status: string; summary: unknown }> {
   const sessionRef = params.session ? String(params.session) : "";
   if (!sessionRef) return { status: "error", summary: { error: "타깃 상시 세션 미설정 — 관리탭 스케줄러에서 상시 세션을 선택하세요." } };
 
   // #1289 증류기 해소. 세션은 한 번에 한 작업이라 **매 틱 하나만** 주입한다(N개 동시 주입은 세션에 쌓이기만 한다).
   const pick = await pickDistillerBatch(params, { one: true, record: true });
   if (pick.error) return { status: "error", summary: { error: pick.error } };
-  const laneErrors = pick.laneErrors?.length ? { lane_errors: pick.laneErrors } : {};
+  const laneErrors = { ...(pick.laneErrors?.length ? { lane_errors: pick.laneErrors } : {}), ...(pick.waiting ? { lively_waiting: pick.waiting } : {}) };
   if (pick.skipped) return { status: "ok", summary: { skipped: pick.skipped, session: sessionRef, ...laneErrors } };
   if (!pick.batches.length) return idleSummary(pick.considered, { session: sessionRef, ...laneErrors });
   const b = pick.batches[0];
+  if (b.by === "lively") return { status: "ok", summary: { ...(await openLively(b, params, jobId, createdBy, await distillJobIdsSafe())), distiller: b.key, ...laneErrors } };
 
   let tmuxSession: string;
   try { tmuxSession = await resolveSessionTmux(sessionRef); }
@@ -65,13 +68,24 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
   const inherited = await resolveJobRunner(params.requester, createdBy);
   const pick = await pickDistillerBatch(params, { one: false, inherited, record: true });
   if (pick.error) return { status: "error", summary: { error: pick.error } };
-  const laneErrors = pick.laneErrors?.length ? { lane_errors: pick.laneErrors } : {};
+  const laneErrors = { ...(pick.laneErrors?.length ? { lane_errors: pick.laneErrors } : {}), ...(pick.waiting ? { lively_waiting: pick.waiting } : {}) };
   if (pick.skipped) return { status: "ok", summary: { skipped: pick.skipped, ...laneErrors } };
   if (!pick.batches.length) return idleSummary(pick.considered, laneErrors);
   const { laneMarker } = await import("../distill/lanes.js");
   const jobs = await distillJobIdsSafe();
+  const agentKey = await agentKeyInCharge();
   const out: unknown[] = [];
   for (const b of pick.batches) {
+    if (b.by === "lively") {
+      //  하나를 열지 못해도 나머지 업무의 배치는 나간다.
+      try { out.push({ distiller: b.key, status: "ok", ...(await openLively(b, params, jobId, createdBy, jobs)) }); }
+      catch (e) {
+        const error = (e as Error)?.message ?? String(e);
+        if (b.distillerId) await recordDistillerRunSafe(b.distillerId, "error", { error });
+        out.push({ distiller: b.key, status: "error", by: "lively", error });
+      }
+      continue;
+    }
     const { requester, ...run } = await runOf(b, params, createdBy);
     if (!requester) { out.push({ distiller: b.key, ...HEADLESS_REQUESTER_MISSING.summary }); continue; }
     const r = await enqueueHeadlessTask({
@@ -87,6 +101,7 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
       extra: { distiller: b.key, undistilled: b.ids.length, backlog: b.backlog },
       execProfile: "context",   // #4012 T3 — 기본 제공 맥락 잡: 매니지드에선 중앙 샌드박스로만 간다
       runRules: DISTILL_RULES,
+      agentKey,
     });
     if (b.distillerId) await recordDistillerRunSafe(b.distillerId, r.status, r.summary);
     // 배치에 낸 자료를 '판정함'으로 기록 — 안 하면 skip 한 것이 다음 배치에 그대로 다시 올라온다(실측 64% 재독).
@@ -109,6 +124,18 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
   return { status: "ok", summary: { batches: out, ...laneErrors, ...(params.lanes_only === true ? { lanes_only: true } : {}) } };
 }
 
+/** 라이블리 AI로 도는 배치를 연다(#6128). 노드도 AI 계정도 쓰지 않으므로 실행 계정이 없어도 된다 — 글쓴이는 담당 에이전트, 없으면 이 업무를 돌리던 계정이다. */
+async function openLively(b: DistillBatch, params: Record<string, unknown>, jobId: string, createdBy: string | null, jobs: readonly string[]): Promise<Record<string, unknown>> {
+  const { laneMarker } = await import("../distill/lanes.js");
+  const marker = (id: string): string => (b.key ? laneMarker(id, b.key) : "cron:" + id);
+  const member = (await agentInCharge())?.member ?? (await resolveJobRunner(explicitRunner(b.requester, params.requester), createdBy)) ?? "system";
+  const r = await start({ duty: b.duty, ids: b.ids, member, marker: marker(jobId), busyMarkers: jobs.map(marker) });
+  const summary = "task" in r ? { enqueued: true, by: "lively", task_id: r.task, undistilled: r.ids.length, backlog: b.backlog }
+    : { by: "lively", skipped: "busy" in r ? "이전 배치가 아직 돌고 있습니다" : "고른 자료가 그 사이 지워졌습니다", ...("busy" in r ? { task_id: r.busy } : {}) };
+  if (b.distillerId) await recordDistillerRunSafe(b.distillerId, "ok", summary);
+  return summary;
+}
+
 /** 이 배치를 누가 무엇으로 돌리나. */
 async function runOf(b: DistillBatch, params: Record<string, unknown>, createdBy: string | null):
   Promise<{ prompt: string; requester: string; harness: string | null; model: string | null; effort: string | null }> {
@@ -128,7 +155,7 @@ export async function nextDistillBatches(action: string, params: Record<string, 
   const pick = await pickDistillerBatch(params, { one: action === "distill_sources", inherited, record: false });
   if (pick.error) throw new Error(pick.error);
   if (pick.laneErrors?.length) throw new Error(pick.laneErrors.map((x) => `${x.distiller}: ${x.error}`).join(" · "));
-  return Promise.all(pick.batches.map(async (b) => ({ lane: b.key, ids: b.ids, ...(await runOf(b, params, createdBy)) })));
+  return Promise.all(pick.batches.map(async (b) => ({ lane: b.key, ids: b.ids, ...(b.by === "lively" ? { by: b.by, requester: b.requester } : await runOf(b, params, createdBy)) })));
 }
 
 /** 이번 실행이 낼 것 — 맡은 레인이 없는 자료(unassigned)를 따로 말한다. 없으면 null. */
@@ -165,6 +192,7 @@ export async function planDistillRun(action: string, params: Record<string, unkn
     unassigned = { sources: fallback.ids.length, total };
     notice = `맡은 증류 업무가 없는 자료 ${unassigned.sources}건(앞으로 나갈 전체 ${unassigned.total}건)이 기본 기준으로 나갑니다 — 증류 업무 몫만 돌리려면 lanes_only=true 로 실행하세요.`;
   }
+  if (pick.waiting) notice = [notice, `라이블리 AI가 맡은 업무는 지금 쉽니다: ${pick.waiting}`].filter(Boolean).join(" ");
   return { lanes, unassigned, notice, skipped: pick.skipped ?? null, error: pick.error ?? null, lane_errors: pick.laneErrors ?? [] };
 }
 
@@ -172,6 +200,8 @@ interface DistillBatch {
   distillerId: number | null; key: string | null;
   ids: number[]; backlog: number; prompt: string; targeting: string | null;
   requester: string | null; harness: string | null; model: string | null; effort: string | null;
+  /** 라이블리 AI가 증류하는 배치(#6128) — 자료만 고른 것이다. duty = 그 업무(맡은 업무가 없는 자료면 null). */
+  by?: "lively"; duty: DistillerRow | null;
 }
 
 // 잡의 프롬프트 오버라이드 적용 — 합성 규칙(대상 지정부 보존)은 org/distill/distiller.ts 의 composeDistillPrompt 가 단일 출처.
@@ -210,7 +240,7 @@ export function mailLaneForRun(d: DistillerRow, inherited?: string): DistillerRo
 //  · 미지정 → enabled 증류기 전부(배정 순서). one=true 면 그중 잔량 있는 첫 하나만.
 //  · 증류기가 하나도 등록 안 됐으면 **구 전역 동작으로 폴백**(기존 잡 무중단 + 증류기 설정 전에도 바로 쓸 수 있게).
 async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: boolean; inherited?: string; record: boolean }):
-  Promise<{ batches: DistillBatch[]; considered: number; error?: string; skipped?: string; claiming?: DistillerRow[]; laneErrors?: LaneError[] }> {
+  Promise<{ batches: DistillBatch[]; considered: number; error?: string; skipped?: string; claiming?: DistillerRow[]; laneErrors?: LaneError[]; waiting?: string }> {
   //  (#5167) 처음 설정을 막 끝낸 사람이 있고 리브가 아직 정리 지시를 안 받았으면 쉰다 — 기본 증류가 올린 파일을 카테고리 없이 먼저
   //   집으면 리브가 세울 레인이 빈손이 된다(org/liv/setup-status.ts 머리말). 리브가 지시를 받거나(distill_at) 하루가 지나면 풀린다.
   //   레인을 이름으로 부른 잡(params.distiller)은 쉬지 않는다 — 그런 잡은 사람이나 리브가 그 레인을 골라 세운 것이다.
@@ -227,6 +257,13 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   try { all = await listDistillers(); }
   catch (e) { return { batches: [], considered: 0, error: (e as Error)?.message ?? String(e) }; }
 
+  //  (#6128) 라이블리 AI가 증류하는 업무는 자료만 고른다. 쓸 수 없으면 그 업무는 쉰다 — AI 계정으로 넘기지 않는다. 고른 곳이 없으면 아무것도 묻지 않는다.
+  const cloud = await turnOf(opt.record);
+  const livelyBatch = async (d: DistillerRow | null, lanes: DistillerRow[]): Promise<DistillBatch | null> => {
+    const p = await cloud.pick(d, lanes);
+    return p && { distillerId: d?.id ?? null, key: d?.key ?? null, ids: p.ids, backlog: p.backlog, prompt: "", targeting: null, requester: d?.requester ?? null, harness: null, model: null, effort: null, by: "lively", duty: d };
+  };
+
   //  정비가 채운 메일 업무의 맡긴 사람(#6744)은 상시 세션에 넣는 실행(one)에서는 비워 둔 것으로 읽는다 — 채우기 전처럼 열린 자료만 그 세션으로 간다.
   const filled = opt.one ? await filledMailOwners() : null;
   const laneForRun = (d: DistillerRow): DistillerRow => (filled && d.requester && filled.get(Number(d.id)) === d.requester ? { ...d, requester: null } : mailLaneForRun(d, opt.inherited));
@@ -241,6 +278,11 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
     //   전용 잡까지 꺼 버리고, 사람이 레인만 다시 켜면 잡은 꺼진 채 남는다.
     if (isAutoDisabledLane(d)) return { batches: [], considered: 1, skipped: `업무 '${ref}' 이 실행 계정의 자격 실패로 자동 정지됨 — 계정을 다시 연결한 뒤 관리탭에서 업무를 켜세요` };
     if (!d.enabled) return { batches: [], considered: all.length, error: `증류 업무 '${ref}' 가 꺼져 있습니다.` };
+    if (cloud.does(d.id)) {
+      if (cloud.waiting) return { batches: [], considered: 1, skipped: `업무 '${ref}': ${cloud.waiting}` };
+      const b = await livelyBatch(rule, all);
+      return { batches: b ? [b] : [], considered: 1 };
+    }
     //  #4824 — 한 배치 = 볼 수 있는 사람이 같은 자료(oneAudienceGroup 머리말). 나머지는 다음 배치로.
     const inbox = oneAudienceGroup(await listDistillerInbox(d, all));
     // 이 스레드에 이미 있는 지식(#1289) — 답글만 혼자 온 배치가 부모 지식을 못 찾아 파편을 만드는 걸 막는다.
@@ -251,7 +293,7 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
       distillerId: d.id, key: d.key, ids, backlog: await countDistillerBacklog(d, all),
       prompt: buildDistillerPrompt({ distiller: d, rows: inbox, policySummary, threadKnowledge: threadKn, writingFormat, lockEnforced }),
       targeting: buildDistillerTargeting(d, inbox, threadKn, lockEnforced),
-      requester: d.requester, harness: d.harness, model: d.model, effort: d.effort,
+      requester: d.requester, harness: d.harness, model: d.model, effort: d.effort, duty: d,
     }], considered: 1 };
   }
 
@@ -266,6 +308,11 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   if (!claiming.length) {
     if (lanesOnly) return { batches: [], considered: 0, skipped: "켜진 증류 업무가 없어 낼 자료가 없습니다 — 증류 업무 몫만 돌리는 실행이라 기본 기준으로도 내지 않았습니다" };
     if (resting) return { batches: [], considered: 0, skipped: restingNote(resting) };
+    if (cloud.does(null)) {
+      if (cloud.waiting) return { batches: [], considered: 0, skipped: cloud.waiting };
+      try { const b = await livelyBatch(null, claiming); return { batches: b ? [b] : [], considered: 0, claiming }; }
+      catch (e) { return { batches: [], considered: 0, error: (e as Error)?.message ?? String(e) }; }
+    }
     // 폴백 — 증류기 미등록/전부 꺼짐: 구 전역 인박스 + 기본 프롬프트(종전 동작 그대로).
     let inbox: Record<string, unknown>[];
     try { inbox = oneAudienceGroup(await listUndistilledSources(50, undefined, true)); }   // #4824 같은 대상끼리
@@ -274,7 +321,7 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
     return { batches: [{
       distillerId: null, key: null, ids: inbox.map((s) => Number(s.id)), backlog: inbox.length,
       prompt: buildDistillPrompt(inbox.length, policySummary, false, lockEnforced), targeting: null,
-      requester: null, harness: null, model: null, effort: null,
+      requester: null, harness: null, model: null, effort: null, duty: null,
     }], considered: 0, claiming };
   }
 
@@ -286,6 +333,7 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   const serve = servedDistillers(enabled, await dedicatedDistillersSafe());
   const { collectLaneBatches } = await import("../distill/lanes.js");
   const { batches, laneErrors, allFailed } = await collectLaneBatches<DistillerRow, DistillBatch>(serve, (d) => d.key, async (rule) => {
+    if (cloud.does(rule.id)) return cloud.waiting ? null : livelyBatch(rule, all);
     const d = laneForRun(rule);
     const inbox = oneAudienceGroup(await listDistillerInbox(d, all));   // #4824 같은 대상끼리
     // 이 스레드에 이미 있는 지식(#1289) — 답글만 혼자 온 배치가 부모 지식을 못 찾아 파편을 만드는 걸 막는다.
@@ -296,7 +344,7 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
       distillerId: d.id, key: d.key, ids, backlog: await countDistillerBacklog(d, all),
       prompt: buildDistillerPrompt({ distiller: d, rows: inbox, policySummary, threadKnowledge: threadKn, writingFormat, lockEnforced }),
       targeting: buildDistillerTargeting(d, inbox, threadKn, lockEnforced),
-      requester: d.requester, harness: d.harness, model: d.model, effort: d.effort,
+      requester: d.requester, harness: d.harness, model: d.model, effort: d.effort, duty: d,
     };
   }, {
     one: opt.one,   // 세션 주입판 — 매 틱 하나만.
@@ -315,7 +363,12 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   //   실측: 자료 12건이 방치된 채 잡은 매번 «정상» 이었다(원준님 매니지드 워크스페이스).
   //  ⚠ «인박스가 비었다» 가 아니라 «어느 켜진 레인의 **스코프에도** 안 든다» 로 재야 한다.
   //   인박스는 이미 판정(seen)한 것을 빼므로, 처리 중인 자료까지 방치로 세면 **두 번 증류**하게 된다.
-  if (!lanesOnly && !resting && (!batches.length || !opt.one)) {
+  if (cloud.does(null)) {
+    if (!lanesOnly && !resting && !cloud.waiting && (!batches.length || !opt.one)) {
+      try { const b = await livelyBatch(null, claiming); if (b) batches.push(b); }
+      catch (e) { laneErrors.push({ distiller: "맡은 업무가 없는 자료", error: (e as Error)?.message ?? String(e) }); }
+    }
+  } else if (!lanesOnly && !resting && (!batches.length || !opt.one)) {
     //  #4824 — 한 배치 = 볼 수 있는 사람이 같은 자료(oneAudienceGroup · 나머지는 다음 배치로). 기록·대상 지정이 같은 집합을 쓴다.
     const stranded = await listStrandedSources(claiming, 50, null).then(oneAudienceGroup).catch(() => [] as Record<string, unknown>[]);
     if (stranded.length) {
@@ -333,12 +386,12 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
         distillerId: null, key: null, ids: stranded.map((s2) => Number(s2.id)), backlog: stranded.length,
         prompt: strandedTargeting + "\n\n" + buildDistillPrompt(stranded.length, policySummary, true, lockEnforced),
         targeting: strandedTargeting,
-        requester: null, harness: null, model: null, effort: null,
+        requester: null, harness: null, model: null, effort: null, duty: null,
       });
     }
   }
   //  (#5235) 여기서 idleSummary 로 넘기면 «stranded: 0» 이라고 말하게 된다 — 뺀 것이지 없는 것이 아니다.
-  const failed = laneErrors.length ? { laneErrors } : {};
+  const failed = { ...(laneErrors.length ? { laneErrors } : {}), ...(cloud.waiting ? { waiting: cloud.waiting } : {}) };
   if (lanesOnly && !batches.length) return { batches, considered: enabled.length, skipped: laneErrors.length ? `업무 ${laneErrors.length}개 배치 준비 실패 — 나머지 업무 몫에 새로 낼 자료가 없습니다(맡은 증류 업무가 없는 자료는 이번 실행에서 뺐습니다)` : "켜진 증류 업무 몫에 새로 낼 자료가 없습니다 — 맡은 증류 업무가 없는 자료는 이번 실행에서 뺐습니다", ...failed };
   if (resting && !batches.length && !laneErrors.length) return { batches, considered: enabled.length, claiming, skipped: restingNote(resting) };
   return { batches, considered: enabled.length, claiming, ...failed };
@@ -351,21 +404,23 @@ const restingNote = (a: { name: string }): string => `증류를 맡은 에이전
 //   자료 12건이 방치된 채 초록불이 켜져 있었다(실측). 0 이 «없다» 인지 «못 봤다» 인지 구분되지 않으면
 //   그건 상태 표시가 아니다.
 async function idleSummary(considered: number, extra: Record<string, unknown>): Promise<{ status: string; summary: unknown }> {
-  let undistilled = 0;
+  let undistilled = 0, settling = 0;
   try { const { countUndistilled } = await import("../distill/distiller.js"); undistilled = await countUndistilled(null); }
   catch { /* 못 세면 아래에서 -1 로 «못 셌다» 를 말한다 */ undistilled = -1; }
   if (undistilled === 0) return { status: "ok", summary: { skipped: "미증류 자료 없음", undistilled: 0, distillers: considered, ...extra } };
   if (undistilled < 0) {
     return { status: "error", summary: { error: "미증류 자료 수를 세지 못했습니다 — «없음» 인지 «못 봄» 인지 구분할 수 없어 정상으로 보고하지 않습니다.", distillers: considered, ...extra } };
   }
+  settling = await (await import("../distill/distiller.js")).countSettling(null).catch(() => 0);   // 못 세면 까닭을 덜 말할 뿐이다
   //  남아 있는데 배치가 안 나왔다 = 켜진 레인들이 이미 판정했고 처리 중이라는 뜻이다(방치는 위에서 폴백이 가져간다).
   //  «없음» 이라고 말하지 않는다 — 몇 건이 어디에 있는지 그대로 적는다.
   const failed = Array.isArray(extra.lane_errors) ? extra.lane_errors.length : 0;
   return { status: "ok", summary: {
     skipped: failed
       ? `업무 ${failed}개 배치 준비 실패 — 나머지 업무는 새로 낼 배치 없음`
-      : "켜진 증류 업무가 이미 판정함(처리 중) — 새로 낼 배치 없음",
-    undistilled, stranded: 0, distillers: considered, ...extra } };
+      : typeof extra.lively_waiting === "string" ? `라이블리 AI가 맡은 업무는 쉬는 중 — ${extra.lively_waiting.replace(/\.$/, "")}. 다른 업무는 새로 낼 배치 없음`   // 판정한 것이 아니라 기다리는 것이다(#6128)
+      : `켜진 증류 업무가 이미 판정함(처리 중) — 새로 낼 배치 없음${settling ? `. 고친 지 한 시간이 안 된 파일 ${settling}건은 아직 고르지 않음` : ""}`,   // #6131
+    undistilled, ...(settling ? { settling } : {}), stranded: 0, distillers: considered, ...extra } };
 }
 
 // 증류 잡 id 전부(꺼진 잡 포함 — 꺼도 이미 나간 배치는 돈다). 못 읽으면 빈 목록 — 자기 표식만 보는 종전 가드로 돌아간다.
@@ -405,6 +460,14 @@ async function recordDistillerRunSafe(id: number, status: string, summary: unkno
   catch { /* 관측 실패는 삼킨다 */ }
 }
 
+/** 켜진 인입 허용선 규칙. 읽지 못하면 규칙이 없는 것으로 본다. */
+async function ingestRules(): Promise<Array<Record<string, unknown>>> {
+  try { return ((await listIngestPolicies()) as unknown as Array<Record<string, unknown>>).filter((p) => p.enabled !== false); }
+  catch { return []; }
+}
+/** 사람이 확인한 뒤에 쓰는 곳인가. 아니면 pending 으로 저장한 글을 볼 사람이 없고 검색에도 나오지 않는다 — 라이블리 AI 가 pending 을 내도 되는지 여기로 안다. */
+export const reviewOn = async (): Promise<boolean> => (await ingestRules()).some((p) => p.action === "confirm");
+
 // #638 인입 허용선 정책을 distill 프롬프트용 요약으로 — LLM 이 각 지식을 규칙에 대입해 lifecycle 자기판정. 규칙 0이면 기본 auto 안내.
 //  ⚠ 규칙 0개 분기는 오래 "'쿠킹중·기획단계·미확정·미완결' 이면 규칙이 없어도 pending 으로 저장해" 라고 지시했다(#638 설계, 어니스트 CTO 요구).
 //   그 한 문장이 제품의 기본값을 뒤집었다 — 관리탭 「사람이 확인한 뒤에 쓰기」가 **꺼짐**인데도 증류 산출이 검토 큐에 갇혔고
@@ -413,10 +476,7 @@ async function recordDistillerRunSafe(id: number, status: string, summary: unkno
 //   ⇒ 규칙 0개 = 게이트 없음(ingest-policy.ts DEFAULT_DECISION)을 프롬프트도 그대로 말한다. 검토가 필요한 조직은 스위치를 켠다.
 //  export — 가벼운 증류 시험(#6126)이 같은 허용선 문장을 쓴다.
 export async function buildDistillPolicySummary(): Promise<string> {
-  let rows: Array<Record<string, unknown>> = [];
-  try { rows = (await listIngestPolicies()) as unknown as Array<Record<string, unknown>>; }
-  catch { rows = []; }
-  const active = rows.filter((p) => p.enabled !== false);
+  const active = await ingestRules();
   if (!active.length) {
     return "설정된 허용선 정책 규칙이 없다 — 전부 active(즉시 지식화)다. lifecycle 을 **지정하지 마**(pending 금지) — 네가 '쿠킹중·기획단계·미확정' 이라고 판단해도 마찬가지다. 그 판단은 조직이 관리탭에서 「사람이 확인한 뒤에 쓰기」를 켜서 하는 것이지 네가 하는 것이 아니다.";
   }

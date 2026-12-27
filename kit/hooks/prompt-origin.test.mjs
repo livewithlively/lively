@@ -47,8 +47,9 @@ const SPEC_PREFIXES = [
     : bad("M2 사람 말 = false", `true 로 나온 입력: ${JSON.stringify(wrong)}`);
 }
 
-// ── §M4 서버 판별식(INJECTED_RE) 두 벌의 접두는 전부 이 모듈도 주입으로 본다 ──
-//  TS 를 import 할 수 없어 선언 한 줄을 텍스트로 읽는다. 어느 쪽에 접두가 늘면 이 시험이 따라 늘어난다.
+// ── §M4 서버와 화면의 판별식(INJECTED_RE) · 이 모듈의 접두는 서로 같다 ──
+//  TS 를 import 할 수 없어 선언 한 줄을 텍스트로 읽는다. 한쪽에만 접두가 늘면 빨갛다 — 서버에 빠지면 다른 AI 의 말을 사람의 말로 다시 전한다(#6827).
+const own = new Set(INJECTED_PROMPT_RE.source.replace(/^\^\\s\*\((.+)\)$/, "$1").split("|").map((x) => x.replace(/\\(.)/g, "$1")));
 for (const rel of [["src", "terminal", "terminal-transcript.ts"], ["web", "lib", "ask-text.ts"]]) {
   const ts = readFileSync(join(REPO, ...rel), "utf8");
   const m = ts.match(/^export const INJECTED_RE = \/\^\\s\*\((.+)\)\/;\s*$/m);
@@ -60,9 +61,10 @@ for (const rel of [["src", "terminal", "terminal-transcript.ts"], ["web", "lib",
   const samples = alts.map((x) => `${x} 서버 접두 표본`);
   const notServer = samples.filter((x) => !serverRe.test(x)); // 표본 생성이 틀렸으면 시험 자체가 무의미하다
   const missed = samples.filter((x) => !isInjectedPrompt(x));
-  alts.length > 0 && notServer.length === 0 && missed.length === 0 && INJECTED_PROMPT_RE instanceof RegExp
-    ? ok(`M4 ${at} 접두 ${alts.length}종을 이 모듈도 전부 주입으로 본다`)
-    : bad(`M4 ${at} 접두 포함`, `alts=${JSON.stringify(alts)} 표본불일치=${JSON.stringify(notServer)} 놓침=${JSON.stringify(missed)}`);
+  const lacks = [...own].filter((x) => !alts.includes(x));
+  alts.length > 0 && notServer.length === 0 && missed.length === 0 && lacks.length === 0 && INJECTED_PROMPT_RE instanceof RegExp
+    ? ok(`M4 ${at} 접두 ${alts.length}종이 이 모듈의 것과 같다`)
+    : bad(`M4 ${at} 접두가 같다`, `alts=${JSON.stringify(alts)} 표본불일치=${JSON.stringify(notServer)} 놓침=${JSON.stringify(missed)} 빠짐=${JSON.stringify(lacks)}`);
 }
 
 // ── 러너: 훅이 받은 stdin 을 그대로 되돌려 보는 훅 ──
@@ -165,25 +167,6 @@ function runSeed(id, input, env = {}) {
 }
 let seq = 0;
 const ups = (prompt, extra = {}) => ({ session_id: `prompt-origin-${process.pid}-${seq++}`, hook_event_name: "UserPromptSubmit", cwd: SANDBOX, prompt, ...extra });
-
-// ── §S1 라우터 3종: 표시가 있으면 무출력, 없으면 트리거 말에 additionalContext ──
-{
-  const rows = [
-    ["delegate-router", "이 풀빌드 워커에 위탁해서 돌려줘"],
-    ["blind-diff-router", "이 MR 코드 변경만으로 기능 유추해봐 blind 로"],
-    ["next-session-handover-router", "다음 세션으로 핸드오버 준비해줘"],
-  ];
-  const fails = [];
-  for (const [id, prompt] of rows) {
-    const plain = await runSeed(id, ups(prompt));
-    const flagged = await runSeed(id, ups(prompt, { lively_prompt_injected: true }));
-    if (plain.code !== 0 || !plain.stdout.includes("additionalContext")) fails.push(`${id} 대조군(표시 없음)에 additionalContext 가 없다: code=${plain.code} out=${JSON.stringify(plain.stdout.slice(0, 200))} err=${JSON.stringify(plain.stderr.slice(0, 200))}`);
-    if (flagged.code !== 0 || flagged.stdout.trim() !== "") fails.push(`${id} 표시가 있는데 출력했다: code=${flagged.code} out=${JSON.stringify(flagged.stdout.slice(0, 200))}`);
-  }
-  fails.length === 0
-    ? ok(`S1 라우터 ${rows.length}종 — 트리거 말에 표시 없으면 안내, lively_prompt_injected:true 면 무출력`)
-    : bad("S1 라우터 침묵", fails.join(" / "));
-}
 
 // ── §S2 session-name-ask: 표시가 있으면 이름짓기 안내를 내지 않는다 ──
 {

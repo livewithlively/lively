@@ -144,4 +144,13 @@ const req = (headers: Record<string, string> = {}) => ({ method: "GET", path: "/
   ok("D1 암호 관리 SQL 에 tenant_id 없는 ON CONFLICT 대상이 없다(검사기 자신도 잡고 · 통과시키는지 확인)");
 }
 
+// ── R 지난 기록 치우기 ──
+{
+  const l = await livelyFor("passwords"), swept: string[] = [];
+  useLively({ ...l, db: { ...l.db, query: async (sql: string) => { if (/^DELETE/.test(sql)) swept.push(l.currentTenant()!.slug); return { rows: [{ id: 1 }], rowCount: 1 }; } } } as unknown as typeof l);
+  const { logUse } = await import("./store.js"), use = { item_id: "i", member_id: "m", session_id: null, field: "password", outcome: "sent" } as const;
+  try { for (const slug of ["a", "b", "a"]) await l.withTenant({ id: `ws-${slug}`, slug }, () => logUse(use)); } finally { useLively(l); }
+  assert.deepEqual(swept, ["a", "b"]); ok("R1 90일 지난 기록은 워크스페이스마다 한 시간에 한 번 치운다");
+}
+
 console.log(`\nvault: ${pass} 단언 통과`);

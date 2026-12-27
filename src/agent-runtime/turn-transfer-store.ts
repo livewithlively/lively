@@ -36,8 +36,24 @@ export async function movedRuns(runs:readonly string[]):Promise<string[]> {
   if (!runs.length) return [];
   return (await q(itemsPool,"SELECT DISTINCT run_ref FROM org_execution_transfer WHERE run_ref=ANY($1::text[])",[runs])).map(r=>String(r.run_ref));
 }
-/** 원본의 입력을 막았거나 자리를 바꾸는 사이인가. 이때 넣은 글은 사라진다. */
-export const inputClosed=async(run:string)=>!!await one(itemsPool,`SELECT 1 FROM (SELECT stage,note FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1) m
+// 사람이 컴퓨터를 고른 순간부터 그 자리를 잡아 장부에 적기까지. 꺼 둔 컴퓨터를 켜면 1분까지 걸린다. 그동안은 이 프로세스만 안다.
+const picks=new Map<string,number>(), pickKey=(run:string)=>currentWorkspaceId()+"\0"+run;
+export const picking=(run:string)=>picks.has(pickKey(run));
+/** 고르는 동안 원본의 입력을 막는다. 돌려준 함수가 푼다. 처음 부를 때만 참이다. */
+export function holdPick(run:string):()=>boolean {
+  const key=pickKey(run);
+  let held=true;
+  picks.set(key,(picks.get(key) ?? 0)+1);
+  return ()=>{
+    if (!held) return false;
+    held=false;
+    const left=picks.get(key)!-1;
+    if (left) picks.set(key,left); else picks.delete(key);
+    return true;
+  };
+}
+/** 원본의 입력을 막았거나 자리를 바꾸는 사이인가. 이때 온 말은 줄에 세워 두었다가 도착한 자리에 전한다. 멈춘 판에 넣은 글은 사라진다. */
+export const inputClosed=async(run:string)=>picking(run) || !!await one(itemsPool,`SELECT 1 FROM (SELECT stage,note FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1) m
   WHERE stage IN ('fenced','stopped','starting') OR stage='reserved' AND COALESCE(note->>'sealed','false')='true'`,[run]);
 /** 그 실행의 지금 자리를 정하는 마지막 인계. 확정 전에 그만둔 것은 세지 않는다. */
 export const lastTransfer=async (run:string,db:Db=itemsPool):Promise<Transfer|null>=>extracted(await one(db,`SELECT payload FROM org_execution_transfer
@@ -182,8 +198,9 @@ export type EffectAnswer = {go:true; ask?:{at:number}} | {go:false; moved:true} 
  * checked는 부른 쪽이 그 사이 다른 도구로 결과를 확인했다는 뜻이다. 그때 그 표시를 거두고 새 동작으로 받는다.
  * 문구나 옵션이 달라졌으면 같은 일인지 여기서는 알 수 없다. 같은 도구(kinds)로 시작한 것이 남아 있으면 처음 한 번 세우고 그것을 보여 준다. 한꺼번에
  * 부른 호출은 함께 세우고(3초), 답을 받지 못해 다시 물은 같은 호출에는 같은 답을 한다(10초).
+ * label이 null이면 기록을 남기지 않는 세션이다. 견주기만 하고 새로 적지 않는다.
  */
-export async function beginSessionEffect(a:Attempt,e:{call:string;digest:string;label:string;kinds?:string[];checked:boolean}):Promise<EffectAnswer> {
+export async function beginSessionEffect(a:Attempt,e:{call:string;digest:string;label:string|null;kinds?:string[];checked:boolean}):Promise<EffectAnswer> {
   if (!scoped(a)) return {go:false,moved:true};
   return withTx(async c => {
     await lock(c,a);
@@ -192,18 +209,18 @@ export async function beginSessionEffect(a:Attempt,e:{call:string;digest:string;
       WHERE run_ref=$1 AND intent_hash=$2 AND replay_of IS NOT NULL AND settled_at IS NULL ORDER BY op LIMIT 1`,[a.run,e.digest]);
     // 승인 창에서 멈춰 있던 동작은 실행된 적이 없거나 그 컴퓨터에서 사람이 막 승인한 것이다. 사람이 다시 정한다.
     const ask=!!old && !e.checked && old.asked && !old.done;
-    if (old && !e.checked && !ask) return {go:false,done:!!old.done,label:old.label??null,at:Math.round(Number(old.at))};
+    if (old && !e.checked && !ask) return {go:false,done:!!old.done,label:old.label||null,at:Math.round(Number(old.at))};
     if (old) await c.query("UPDATE org_execution_effect SET settled_at=now() WHERE id=$1",[old.id]);
     else if (e.kinds?.length) {
       const alike=await q(c,`UPDATE org_execution_effect SET warned_at=COALESCE(warned_at,now()),warned_call=COALESCE(warned_call,$3) WHERE id IN (
           SELECT id FROM org_execution_effect WHERE run_ref=$1 AND kinds && $2::text[] AND replay_of IS NOT NULL AND settled_at IS NULL
             AND (asked_at IS NULL OR done_at IS NOT NULL) AND started_at>now()-interval '1 day'
             AND (warned_at IS NULL OR warned_at>now()-interval '3 seconds' OR warned_call=$3 AND warned_at>now()-interval '10 seconds') ORDER BY op LIMIT 20)
-        RETURNING op,COALESCE(label,'이름 없는 동작') AS label,done_at IS NOT NULL AS done,extract(epoch FROM started_at)::float8*1000 AS at`,[a.run,e.kinds,e.call]);
+        RETURNING op,COALESCE(NULLIF(label,''),'이름 없는 동작') AS label,done_at IS NOT NULL AS done,extract(epoch FROM started_at)::float8*1000 AS at`,[a.run,e.kinds,e.call]);
       if (alike.length) return {go:false,alike:alike.sort((x,y)=>Number(x.op)-Number(y.op)).map(r=>({label:String(r.label),done:!!r.done,at:Math.round(Number(r.at))}))};
     }
     // 중앙에서 도는 시도는 끊기지 않는다. 되풀이만 막고 새 번호는 적지 않는다.
-    if (a.place.kind==="node" && !await one(c,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND attempt=$2 AND call_id=$3",[a.run,a.attempt,e.call]))
+    if (e.label!==null && a.place.kind==="node" && !await one(c,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND attempt=$2 AND call_id=$3",[a.run,a.attempt,e.call]))
       await c.query(`INSERT INTO org_execution_effect(run_ref,op,attempt,intent_hash,call_id,label,kinds)
         SELECT $1,COALESCE(MAX(op),0)+1,$2,$3,$4,$5,$6 FROM org_execution_effect WHERE run_ref=$1`,[a.run,a.attempt,e.digest,e.call,e.label,e.kinds ?? null]);
     return ask ? {go:true,ask:{at:Math.round(Number(old!.at))}} : {go:true};
@@ -219,9 +236,12 @@ export const askedSessionEffect=(a:Attempt)=>itemsPool.query(`UPDATE org_executi
 /** 턴이 끝났다. 하네스가 모든 호출의 결과를 받았으므로, 끝을 적지 못한 호출도 결과를 모르는 것이 아니다. */
 export const closeTurnEffects=(a:Attempt)=>itemsPool.query(
   "UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL AND done_at IS NULL",[a.run,a.attempt]).then(()=>undefined);
+/** 사람이 턴을 멈출 때 함께 멈춘 호출이다. 하네스는 그 끝을 훅으로 알리지 않는다. 백그라운드에서 아직 도는 것은 여기에 들지 않는다. */
+export const closeCutEffects=(a:Attempt,calls:readonly string[])=>itemsPool.query(
+  "UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id=ANY($3::text[]) AND done_at IS NULL",[a.run,a.attempt,calls]).then(()=>undefined);
 /** 이어받으며 되감은 동작. 이어 가는 AI와 사람에게 무엇을 확인해야 하는지 알린다. */
 export const replayedEffects=async (move:string,limit=20):Promise<{label:string;done:boolean;asked:boolean}[]>=>(await q(itemsPool,
-  `SELECT COALESCE(label,'이름 없는 동작') AS label,done_at IS NOT NULL AS done,asked_at IS NOT NULL AS asked FROM org_execution_effect WHERE replay_of=$1 AND settled_at IS NULL ORDER BY op LIMIT $2`,[move,limit]))
+  `SELECT COALESCE(NULLIF(label,''),'이름 없는 동작') AS label,done_at IS NOT NULL AS done,asked_at IS NOT NULL AS asked FROM org_execution_effect WHERE replay_of=$1 AND settled_at IS NULL ORDER BY op LIMIT $2`,[move,limit]))
   .map(r=>({label:String(r.label),done:!!r.done,asked:!!r.asked}));
 
 async function revokeAttempt(c: Tx, a: Attempt) {

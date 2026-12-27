@@ -189,7 +189,7 @@ test("★★ 표 E10 — 서버가 연 리브 세션은 신뢰 대화상자를 �
     "★ 리브 세션의 첫 말이 신뢰 대화상자 앞에서 멈춘다");
   assert.match(SESSION, /kind: "task",\s*label: o\.label,\s*rootKey: "personal", subpath: LIV_SUBPATH,/, "리브 세션이 task 종류로 개인 루트의 리브 폴더에서 안 열린다");
   //  판정은 루트 키와 종류를 받아야 한다 — 공유 루트의 liv, 사람이 고른 liv 와 가른다. 세션 생성의 두 호출부가 모두 넘겨야 한다.
-  assert.match(SESSIONS_TS, /autoTrustWorkspace\(\{ projectId: input\.projectId, subpath: subpathUsed, rootKey: rootKeyUsed, kind: input\.kind \}\)/,
+  assert.match(SESSIONS_TS, /autoTrustWorkspace\(\{ projectId: input\.projectId, subpath: subpathUsed, rootKey: rootKeyUsed, kind: input\.kind, moved: !!input\.trackEffects \}\)/,
     "★ 로컬·매니지드 세션 생성이 신뢰 판정에 루트 키·종류를 안 넘긴다");
   assert.match(LAUNCH_TS, /firstPromptTrustOk: autoTrustWorkspace\(\{ projectId: input\.projectId, subpath: input\.subpath, rootKey: input\.rootKey, kind: input\.kind \}\)/,
     "노드 세션 생성이 신뢰 판정에 루트 키·종류를 안 넘긴다");
@@ -254,7 +254,7 @@ test("★★ 리브 세션 하네스 배선 — openLivSession 이 claude 기본
   assert.match(sweep, /remembered: c\.welcome\.harnesses \?\? null/, "★ 2턴 스윕이 기억해 둔 AI 를 안 넘긴다");
   //  #6080 — 2턴은 증류 등급: 새로 여는 자리는 distill 로 열고, 떠 있는 세션은 넣기 직전에 올린다(배달보다 먼저).
   assert.match(sweep, /remembered: c\.welcome\.harnesses \?\? null, tier: "distill"/, "★ 2턴으로 새로 여는 리브가 대화 등급으로 뜬다");
-  const raiseAt = sweep.indexOf("raiseLivForDistill(sid, c.id)"), deliverAt = sweep.indexOf("deliverPrompt(sid, prompt, { owner: c.id })");
+  const raiseAt = sweep.indexOf("raiseLivForDistill(sid, c.id)"), deliverAt = sweep.indexOf("deliverPrompt(sid, prompt)");
   assert.ok(raiseAt > 0 && deliverAt > raiseAt, "★ 떠 있는 리브 세션을 올리지 않고(또는 넣은 뒤에) 2턴을 넣는다");
   //  #6302 — codex 도 올린다(0.166 부터 떠 있는 채로 바뀐다). 다만 **판 문**을 지난 뒤에만 친다 — 옛 판(0.157.1)은 그 줄을 AI 에게
   //   말로 보낸다(#5332). 판을 모르거나 낮으면 종전대로 올리지 않고 2턴을 넣는다. 노드 세션은 입력칸이 빈 것을 확인하고 친다.

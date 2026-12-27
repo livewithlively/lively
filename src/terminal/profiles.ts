@@ -587,6 +587,16 @@ async function memberHomeExists(osUser: string): Promise<boolean> {
   catch { return false; }
 }
 
+/**
+ * 게이트웨이가 지금 손댈 수 있는 그 멤버의 격리 홈(OS 이름). 없으면 null.
+ *  매니지드에는 멤버 OS 계정이 없어(memberOsStatus 의 ★) 계정이 아니라 홈이 있는지를 중계로 본다.
+ */
+export async function reachableMemberHome(memberId: string): Promise<string | null> {
+  const osUser = osUsername(userSlug({ userId: memberId } as LivelyUser));
+  const there = memberExecConfigured() ? await memberHomeExists(osUser) : isolationInfraReady() && await osUserExists(osUser);
+  return there ? osUser : null;
+}
+
 // OS 격리 상태(#524) — UI 표시용 + 컨트롤플레인의 '이 멤버가 로그인했나' 판정 입력.
 //  ready=인프라 준비(활성+Linux+box-spawn) · provisioned=이 멤버 box_<slug> 존재 · loggedIn=box_ 홈에
 //  **어느 하네스든**(claude·codex·grok — HARNESS_CRED) 자격증명 있음(drop-priv 확인, #1884) · orphanHome=홈은 남았는데 OS 유저가 없음(아래).

@@ -12,7 +12,7 @@
 //        ④ 윈도우는 세 걸음 · 걸음마다 그림: 1 다운로드 목록의 Lively-Setup · 2 설치 도우미 창(앱 약 100MB 를 더 받는다) · 3 끝나면 열린다.
 //        받는 동안 이 화면 위에는 아무것도 띄우지 않는다(원준 2026-12-14 — 소개 카드를 걷었다. 영상은 앱에서 설치를 기다리며 본다 · setup-film.ts).
 //        2026-12-10(원준 «앱 받는 파이차트 뜨는 거에 동시에 굳이 파일 올리는 거 있을 필요 없을 것 같음») — 여기 있던 파일 올리기는
-//        앱의 처음 설정 첫 단계로 옮겼다(connect-hub.ts · hub-upload.ts). 이 화면은 이미 남은 올린 수를 지우지 않을 뿐, 올리지 않는다.
+//        앱의 처음 설정 첫 단계로 옮겼다(apps/builtin/connect/ui/app.ts · hub-upload.ts). 이 화면은 이미 남은 올린 수를 지우지 않을 뿐, 올리지 않는다.
 //        ★ 종전 «다 받아도 저절로 넘어가지 않는다»(2026-12-09 원준)는 여기서 파일을 올리던 때의 규칙이다(올리던 사람이 끊겼다).
 //         올리기가 앱으로 간 뒤로 이 화면에는 할 일이 없어, 다 받은 사람을 붙들면 «완료됐다는 느낌이 안 든다»(2026-12-12 원준).
 //        끝을 모르면(맥) 고리를 돌리지 않는다 — 끝을 모르는 채 «받는 중» 으로 도는 것이 그 느낌의 다른 반쪽이었다.
@@ -67,6 +67,8 @@ export interface AppGate {
   download: { base: string; progress: string } | null;
   workspace: { id: string; name: string } | null;
   can_invite: boolean;
+  /** 팀 온보딩(lvly.io/team)이 세운 워크스페이스 — 받기 · 받는 중 얼굴이 팀용(리브 소개)이다. 없거나 거짓이면 일반 얼굴. */
+  team?: boolean;
 }
 const NO_GATE: AppGate = { state: null, open_url: null, launch_url: null, download: null, workspace: null, can_invite: false };
 
@@ -152,6 +154,7 @@ async function readAppGate(): Promise<{ gate: AppGate; answered: boolean }> {
       download: d && typeof d.base === 'string' && d.base && typeof d.progress === 'string' && d.progress ? { base: d.base, progress: d.progress } : null,
       workspace: r.workspace && typeof r.workspace.id === 'string' ? { id: r.workspace.id, name: String(r.workspace.name ?? '') } : null,
       can_invite: r.can_invite === true,
+      ...(r.team === true ? { team: true } : {}),
     } };
   } catch (_) { return { gate: NO_GATE, answered: false }; }
 }
@@ -318,23 +321,30 @@ const DL_SLOW_ASK_MS = 3000;
  *  ★ 끝을 모를 때(blind — 맥 · 브라우저가 받는다)는 **돌지 않는다**: 빈 고리에 받기 그림만 둔다. 끝을 모르는 채 돌면
  *   다 받은 뒤에도 «받는 중» 으로 보인다(2026-12-12 원준 «10초면 받는데 계속 내려받는 중이라고 떠 있고 완료됐다는 느낌이 안 든다»).
  */
-/** 받은 양 — 화면 아래 직선 막대 하나(원준 2026-12-22 «하단에 직선형 프로그레스바»). 이름(apg-ring*)은 종전 고리의 것을 그대로 쓴다. */
-function ringNode(): { node: HTMLElement; set(face: DlFace): void } {
+const RING_R = 52;
+const RING_C = 2 * Math.PI * RING_R;
+/** bar — 팀 온보딩은 고리 대신 화면 아래 직선 막대다(원준 2026-12-22 «하단에 직선형 프로그레스바»). 이름(apg-ring*)은 둘이 함께 쓴다. */
+function ringNode(bar: boolean): { node: HTMLElement; set(face: DlFace): void } {
   const fill = el('i', { class: 'apg-bar-fill' }) as HTMLElement;
+  const arc = sv('circle', { class: 'apg-ring-arc', cx: '60', cy: '60', r: String(RING_R), 'stroke-dasharray': String(RING_C), 'stroke-dashoffset': String(RING_C) }) as SVGElement;
   const big = el('b', { class: 'apg-ring-pct' }) as HTMLElement;
   const sub = el('span', { class: 'apg-ring-sub' }) as HTMLElement;
   //  받기 그림(아래 화살표 + 받침) — 받은 양을 모를 때만 보인다(56-app-gate.css).
   const ico = sv('svg', { class: 'apg-ring-ico', viewBox: '0 0 24 24', 'aria-hidden': 'true' },
     sv('path', { d: 'M12 4.5v10.5M7.5 10.5 12 15l4.5-4.5M5.5 19.5h13' })) as SVGElement;
-  const node = el('div', { class: 'apg-ring apg-bar', role: 'progressbar', 'aria-label': '앱 내려받기', 'aria-valuemin': '0', 'aria-valuemax': '100' },
-    el('div', { class: 'apg-bar-row' }, ico, big, sub), el('div', { class: 'apg-bar-track' }, fill)) as HTMLElement;
+  const node = el('div', { class: bar ? 'apg-ring apg-bar' : 'apg-ring', role: 'progressbar', 'aria-label': '앱 내려받기', 'aria-valuemin': '0', 'aria-valuemax': '100' },
+    ...(bar
+      ? [el('div', { class: 'apg-bar-row' }, ico, big, sub), el('div', { class: 'apg-bar-track' }, fill)]
+      : [sv('svg', { class: 'apg-ring-svg', viewBox: '0 0 120 120', 'aria-hidden': 'true' }, sv('circle', { class: 'apg-ring-bg', cx: '60', cy: '60', r: String(RING_R) }), arc),
+        el('div', { class: 'apg-ring-mid' }, big, sub, ico)])) as HTMLElement;
   return {
     node,
     set(face: DlFace): void {
       node.dataset.face = face.kind;
       const pct = face.kind === 'done' ? 100 : face.kind === 'progress' ? face.pct : null;
       node.classList.toggle('apg-spin', face.kind === 'waiting' || face.kind === 'counting');
-      fill.style.width = face.kind === 'blind' ? '0%' : pct == null ? '28%' : pct + '%';
+      if (bar) fill.style.width = face.kind === 'blind' ? '0%' : pct == null ? '28%' : pct + '%';
+      else arc.setAttribute('stroke-dashoffset', String(face.kind === 'blind' ? RING_C : pct == null ? RING_C * 0.72 : RING_C * (1 - pct / 100)));
       if (pct == null) node.removeAttribute('aria-valuenow'); else node.setAttribute('aria-valuenow', String(pct));
       big.textContent = pct == null ? (face.kind === 'stopped' ? AG_COPY.recvStopped : face.kind === 'counting' ? fmtBytes(face.sent) : '') : pct + '%';
       sub.textContent = face.kind === 'progress' ? `${fmtBytes(face.sent)} / ${fmtBytes(face.total)}` : face.kind === 'done' ? AG_COPY.recvDone : '';
@@ -349,11 +359,13 @@ const TOUR: ReadonlyArray<{ key: string; t: readonly [string, string, string]; s
   { key: 'multi', t: ['다른 AI는 혼자 쓰고, 리브는 ', '팀이 함께', ' 써요'], s: '리브 하나를 팀 모두가 불러요. 답은 채널에 남아요.' },
   { key: 'memory', t: ['우리 팀이 나눈 대화를 ', '다 알아', '요'], s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
   { key: 'sub', t: ['쓰던 ', 'Claude나 ChatGPT', '로 생각해요'], s: '이미 있는 구독 계정으로 한 번만 로그인하면 돼요.' },
-  { key: 'setup', t: ['슬랙에 ', 'Lively 앱을 추가', '하면 시작해요'], s: '추가하면 리브가 DM으로 먼저 인사해요.' },
+  { key: 'setup', t: ['슬랙에 ', 'Lively 앱을 추가', '하면 시작해요'], s: '' },
 ];
 const TOUR_EVERY_MS = 6000;
 const TOUR_COPY = { go: '계속', again: '처음부터 보기' };
 const tourFace = (cls: string): HTMLElement => el('img', { class: cls, src: 'media/liv-mascot.webp', alt: '', draggable: 'false' }) as HTMLElement;
+/** 사진이 있는 사람 — 첫 장의 김민지(원준 2026-12-23 «얼굴 좀 넣자»). 팀 페이지가 쓰는 가상 인물 얼굴이다. 계정 서버의 같은 그림(lvly-cloud getapptour.ts photo)과 맞춘다. */
+const tourPhoto = (): HTMLElement => el('img', { class: 'apg-tv-av', src: 'media/minji-face.jpg', alt: '', draggable: 'false' }) as HTMLElement;
 /** 사람 아바타 — 성씨 한 글자 대신 사람 그림(원준 2026-12-22 «아바타가 김 이 박 최가 실화냐»). */
 const tourPerson = (tone: string): HTMLElement => el('i', { class: 'apg-tv-av apg-tv-person', 'data-tone': tone },
   sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('circle', { cx: '12', cy: '9.2', r: '4.1' }), sv('path', { d: 'M3.6 23c.5-5 4-7.6 8.4-7.6s7.9 2.6 8.4 7.6z' }))) as HTMLElement;
@@ -378,7 +390,7 @@ function tourScene(key: string): HTMLElement {
       el('span', { class: 'apg-tv-dm' }, tourFace('apg-tv-av apg-tv-liv'), '리브')),
     el('div', { class: 'apg-tv-main' },
       el('p', { class: 'apg-tv-ch' }, el('b', { text: '# 마케팅' }), tourSlack('apg-tv-slogo')),
-      tourStep(tourMsg(tourPerson('a'), '김민지', '오전 10:12', false, el('p', {}, tourAt(), ' 이번 주 캠페인 성과 정리해 줘')), '05'),
+      tourStep(tourMsg(tourPhoto(), '김민지', '오전 10:12', false, el('p', {}, tourAt(), ' 이번 주 캠페인 성과 정리해 줘')), '05'),
       el('div', { class: 'apg-tv-reply' },
         el('div', { class: 'apg-tv-typing' }, tourFace('apg-tv-av apg-tv-liv'), el('span', {}, el('i', {}), el('i', {}), el('i', {})), el('em', { text: '리브가 쓰는 중' })),
         tourStep(tourMsg(tourFace('apg-tv-av apg-tv-liv'), '리브', '오전 10:12', true,
@@ -433,7 +445,7 @@ function tourNode(alive: () => boolean, everyMs: number): HTMLElement {
     at = i;
     Array.from(stage.children).forEach((c, k) => { (c as HTMLElement).classList.toggle('apg-on', k === i); });
     const [a, b, c] = TOUR[i].t;
-    t.replaceChildren(a, el('em', { text: b }), c); s.textContent = TOUR[i].s;
+    t.replaceChildren(a, el('em', { text: b }), c); s.textContent = TOUR[i].s; s.hidden = !TOUR[i].s;
     dots.forEach((d, k) => { d.classList.toggle('apg-on', k === i); d.classList.toggle('apg-seen', k < i); });
     count.textContent = `${i + 1} / ${TOUR.length}`;
     go.textContent = i === TOUR.length - 1 ? TOUR_COPY.again : TOUR_COPY.go;
@@ -450,7 +462,9 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   if (o.plan.mode === 'none') { dropAppGateCover(); return null; }
   const goTo = o.go ?? ((u: string): void => { location.href = u; });
   const back = el('div', { class: 'apg-back', 'data-in': 'web', role: 'dialog', 'aria-modal': 'true' }) as HTMLElement;
-  const card = el('div', { class: 'apg-card' }) as HTMLElement;
+  /** 팀 온보딩의 워크스페이스인가 — 받기 · 받는 중의 얼굴만 가른다(걸음 · 받는 길 · 저장은 같다). */
+  const team = o.gate.team === true;
+  const card = el('div', { class: 'apg-card', ...(team ? { 'data-team': 'true' } : {}) }) as HTMLElement;
   back.appendChild(card);
   document.body.appendChild(back);
   o.shell.lock(true);
@@ -657,12 +671,13 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     const say = can ? line('apg-body', el('b', { text: AG_COPY.getGo }), AG_COPY.getTail) : line('apg-body', AG_COPY.getNoDevice);
     //  이미 설치한 사람은 받지 않고 곧장 연다 · 앱을 못 쓰는 자리에서는 브라우저로 — 여는 주소가 없으면 그 링크는 없다.
     const web = link(AG_COPY.getWeb, 'web', useWeb);
-    //  (원준 2026-12-22 «브라우저에서 사용 저거 있어도 돼?») 앱을 열 길이 있으면 이 얼굴에 브라우저 링크를 두지 않는다 — 처음 설정은 앱에서만 이어진다.
-    //   눌러도 앱이 열리지 않은 사람(launchMiss)에게만 그 링크가 다시 선다 — 앱을 끝내 못 쓰는 사람이 갇히지 않게.
+    //  (원준 2026-12-22 «브라우저에서 사용 저거 있어도 돼?») 팀 온보딩은 앱을 열 길이 있으면 이 얼굴에 브라우저 링크를 두지 않는다 — 처음 설정은 앱에서만 이어진다.
+    //   눌러도 앱이 열리지 않은 사람(launchMiss)에게만 그 링크가 다시 선다 — 앱을 끝내 못 쓰는 사람이 갇히지 않게. 일반 워크스페이스는 늘 둔다.
     const alt = canLaunch()
-      ? line('apg-sub', AG_COPY.getHave, link(AG_COPY.getOpen, 'open', () => launch()), ...(launchMiss ? [' · ', web] : []))
+      ? line('apg-sub', AG_COPY.getHave, link(AG_COPY.getOpen, 'open', () => launch()), ...(!team || launchMiss ? [' · ', web] : []))
       : line('apg-sub', AG_COPY.getCant, web);
-    //  (#6584) 워크스페이스 이름 타일 + «○○ 시작» 대신 리브 얼굴과 앱을 받아야 하는 까닭 세 가지를 보인다. 받을 수 없는 기기에서는 종전 한 줄(getNoDevice)을 그대로 둔다.
+    if (!team) return [tile(), title(gateTitle(o.gate.workspace?.name)), say, el('div', { class: 'apg-acts' }, get) as HTMLElement, alt, missLine()].filter(Boolean) as HTMLElement[];
+    //  (#6584) 팀 온보딩 — 워크스페이스 이름 타일 + «○○ 시작» 대신 리브 얼굴과 앱을 받아야 하는 까닭 세 가지를 보인다. 받을 수 없는 기기에서는 종전 한 줄(getNoDevice)을 그대로 둔다.
     const face = el('img', { class: 'apg-liv', src: 'media/liv-mascot.webp', alt: '', width: '96', height: '96', draggable: 'false' }) as HTMLImageElement;
     face.onerror = () => { face.replaceWith(tile()); };
     const logo = (k: string): HTMLElement => { const n = el('span', { class: 'apg-why-lg' }) as HTMLElement; if (k === 'slack') n.append(svcLogo('slack') as Node); else n.innerHTML = AI_LOGO[k] ?? ''; return n; };
@@ -674,7 +689,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   /* ── 받는 중 ── */
   function paintRecv(): HTMLElement[] {
     const os = desktopOs();
-    const ring = ringNode();
+    const ring = ringNode(team);
     const head = title(AG_COPY.recvTitle);
     const say = el('p', { class: 'apg-note apg-dl-say', 'aria-live': 'polite' }) as HTMLElement;
     const again = el('button', { class: 'btn btn-ghost', type: 'button', text: AG_COPY.recvAgain, 'data-act': 'again' }) as HTMLButtonElement;
@@ -730,7 +745,11 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     };
     again.onclick = () => { startDownload(); watch(); };
     watch();
-    //  (원준 2026-12-22) 받는 동안 리브 소개를 한 장씩 넘겨 보이고, 받은 양은 맨 아래 직선 막대 하나로 둔다.
+    if (!team) {
+      const dlBox = el('section', { class: 'apg-dl', 'aria-label': '내려받기' }, ring.node, say) as HTMLElement;
+      return [head, dlBox, el('div', { class: 'apg-acts' }, again, next) as HTMLElement, noticeBack()].filter(Boolean) as HTMLElement[];
+    }
+    //  (원준 2026-12-22) 팀 온보딩 — 받는 동안 리브 소개를 한 장씩 넘겨 보이고, 받은 양은 맨 아래 직선 막대 하나로 둔다.
     const tour = tourNode(() => !gone && step === 'recv' && gen === recvGen, o.tourEveryMs ?? TOUR_EVERY_MS);
     const left = el('section', { class: 'apg-dl', 'aria-label': '내려받기' }, head, ring.node, say) as HTMLElement;
     return [tour, left, el('div', { class: 'apg-acts' }, again, next) as HTMLElement, noticeBack()].filter(Boolean) as HTMLElement[];

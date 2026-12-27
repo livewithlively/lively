@@ -154,6 +154,10 @@ function userLevelHooksBlock() {
       //  ⚠ 기존 엔트리의 matcher 를 넓히지 않고 **새 엔트리**로 둔다 — matcher 를 바꾸면 구항목이 회수되지 않고 두 벌이 된다
       //   (safeMergeUserSettings 주석). 새 (정체성, matcher) 쌍은 그냥 더해진다.
       { matcher: "Agent|Task", hooks: [{ type: "command", command: hookCmd("work-flag.mjs") }] },
+      // #6787 사람에게 묻는 나머지 도구 — 윈도의 셸(PowerShell) · 질문 창 · 계획 승인 · 웹 읽기. 이 도구들이 끝나도 보고가 없어, 사람이
+      //  답한 뒤에도 «확인 필요» 보고가 남았다(원준 2026-12-23 — 윈도에서 PowerShell 을 승인한 세션). 윈도 세션은 셸만 써도 «작업 중» 이
+      //  만료되던 것(위 Bash 와 같은 이유)도 함께 풀린다. 새 엔트리로 두는 이유는 바로 위와 같다.
+      { matcher: "PowerShell|AskUserQuestion|ExitPlanMode|WebFetch", hooks: [{ type: "command", command: hookCmd("work-flag.mjs") }] },
     ],
     // #4217 — 자식이 끝나면 그 자식의 기록 fork 표시를 걷는다(payload.agent_id). 기록 없이 끝났으면 다음 Stop 에서 게이트가 1회 넛지.
     SubagentStop: [
@@ -445,7 +449,10 @@ function installCli() {
   // 서브커맨드 모듈(#1313 R52) — lively.mjs 가 `node`·`delegate`·`resume/backfill/share` 에서 dynamic import 한다.
   //  ⚠ 이게 빠지면 그 서브커맨드만 ERR_MODULE_NOT_FOUND 로 못 뜬다(다른 명령은 정상 — 부트스트랩 경로가
   //   lively.mjs 단독이라 설치 이전 표면은 애초에 이 파일들을 안 쓴다). 구버전 번들엔 없으면 조용히 스킵.
-  for (const f of ["cmd-node.mjs", "cmd-delegate.mjs", "cmd-session.mjs"]) {
+  //  lively-credential.mjs(#6807)는 샌드박스의 git 설정과 gh 껍데기가 절대경로로 부른다. 빠지면 샌드박스에서 https 자격을 받지 못한다.
+  //  lively-env.mjs(#6811)는 샌드박스 세션의 껍데기가 절대경로로 부른다. 빠지면 비밀값 없이 세션이 뜬다.
+  //  AWS 자격 도우미(#6813)는 샌드박스의 AWS 프로필이 이 폴더의 절대경로로 부른다.
+  for (const f of ["cmd-node.mjs", "cmd-delegate.mjs", "cmd-session.mjs", "cmd-credential.mjs", "lively-credential.mjs", "aws-credential-process.mjs", "lively-env.mjs"]) {
     const src2 = cloneAbs(join("cli", f));
     if (existsSync(src2)) { copyFileSync(src2, join(lib, f)); chmodSync(join(lib, f), 0o755); }
   }
@@ -660,7 +667,7 @@ const cdxHook = (event, command, timeout, matcher) => [
 //  그래서 여기 9개 = 'codex 가 지원' ∩ '조직 훅으로 등록 가능' 의 전부다. 특히 **PreToolUse 가 핵심** —
 //  이게 없던 동안 코덱스엔 조직 거버넌스(쓰기게이트·승인차단)가 통째로 없었다(claude 만 적용, 불변식 ② 위반).
 //  실측 장치: kit/setup/codex-e2e.test.mjs(실 codex 바이너리 + 로컬 스텁 모델 — 계정 불요).
-// ⚠ SessionStart·UserPromptSubmit 의 timeout 은 harness-registry codex.runnerCapMs 와 같아야 한다 — 러너의 맥락 이벤트 예산이
+// ⚠ SessionStart·UserPromptSubmit·PreToolUse 의 timeout 은 harness-registry codex.runnerCapMs 와 같아야 한다 — 러너의 맥락 이벤트 예산이
 //  그 값보다 앞서 끝내도록 잡히기 때문이다(#5034). 바꾸면 함께 바꾼다.
 // #6302 — codex 자체설치 MCP 인입 엔트리의 고정 matcher: `mcp__` 로 시작하되 `mcp__lively__` 로 시작하지 않는 이름(아래 codexManagedBlock 끝 주석).
 export const CODEX_EXT_PULL_MATCHER = "^mcp__(?:[^l]|l[^i]|li[^v]|liv[^e]|live[^l]|livel[^y]|lively[^_]|lively_[^_])";

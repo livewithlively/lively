@@ -332,7 +332,9 @@ export interface RunSkill { id: string; description: string; body: string }
  * 컴퓨터를 쓰는 실행(setup.builtin)에 더 까는 것 — 그 신원에 배정된 서브에이전트 · 커맨드 · 훅.
  *  files 의 path 는 이 구간만의 빈 설정 폴더 기준이다(agents/<id>.md · commands/<id>.md · hooks/<이름>). hooks 는 하네스 설정의 hooks 칸 그대로이고, 명령은 "$CLAUDE_CONFIG_DIR/hooks/…" 로 적는다.
  */
-export interface RunKit { files: Array<{ path: string; text: string }>; hooks: Record<string, unknown> | null }
+export interface RunKit { files: Array<{ path: string; text: string }>; hooks: Record<string, unknown> | null; /** 이 실행이 도는 AI 도구가 부르지 못해 뺀 훅의 이름(기록용). 없으면 뺀 것이 없다. */ left?: string[] }
+/** 이 실행이 도는 AI 도구가 할 수 있는 것. hooks 가 거짓이면 훅을 부르지 못한다(코덱스). */
+export interface KitAbility { hooks: boolean }
 
 /** 정해 둔 업무(리듬) · 깨우기의 할 일 — 실행에 넣을 첫 말(이번에 처음 전하는 피드백 포함). */
 export interface WorkBrief { title: string; text: string; timeoutMin: number | null; feedbackIds: number[] }
@@ -393,9 +395,12 @@ export interface PolicyPort {
   /** 정책이 정한 신원과 도구 상한으로 그 실행만의 토큰을 굽는다. grantId 를 주면 그 허용 한 가지만 되는 좁은 토큰이다(격리해서 돌릴 단계). */
   mintRunToken(input: { runId: string; ttlSec: number; grantId?: string; execution?: ExecutionBinding }): Promise<{ token: string; tokenHash: string }>;
   /** 그 실행의 신원에 배정된 스킬 — 판이 뜰 때마다 다시 묻는다. 금지된 것과 이 환경에서 통제할 수 없는 것은 오지 않는다. */
-  runSkills(runId: string): Promise<RunSkill[]>;
-  /** 서브에이전트 · 커맨드 · 훅 — 컴퓨터를 쓰는 실행의 판이 뜰 때마다 묻는다. 없으면 깔지 않는다. */
-  runKit?(runId: string): Promise<RunKit>;
+  runSkills(runId: string, can?: KitAbility): Promise<RunSkill[]>;
+  /**
+   * 서브에이전트 · 커맨드 · 훅 — 컴퓨터를 쓰는 실행의 판이 뜰 때마다 묻는다. 없으면 깔지 않는다.
+   *  훅을 부르지 못하는 AI 도구면(can.hooks 거짓) 모두의 기본값으로 온 훅은 빼고 left 에 적는다. 꼭 돌아야 하는 훅(그 에이전트에게 정해 준 것 · 필수)은 그대로 온다 — 받는 쪽이 그것을 보고 실행을 멈춘다.
+   */
+  runKit?(runId: string, can?: KitAbility): Promise<RunKit>;
   /**
    * 그 에이전트가 이번에 할 일 — routine 이 있으면 설정에 적힌 그 업무, 없으면 trigger 에 맞는 말(깨우기면 «밀린 것부터», asked 면 «부탁한 말대로»). 에이전트가 없거나 멈췄거나 그런 업무가 없으면 까닭.
    *  아무것도 바꾸지 않는다. 그 할 일로 실행이 뜨면 workTaken 으로 알린다.

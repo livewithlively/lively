@@ -18,7 +18,7 @@ import { SELF_SOURCE } from "../db/self-source.js";
 import { SELF_RLS_ROLE, plantScope, clearScope, selfRlsReady } from "../db/self-rls.js";
 import { viewerOf } from "../capabilities/principal.js";
 import { suggestSimilarNames, filterTableNames } from "../db/schema-hint.js";
-import { execReadQuery, enrichSchemaError, requireSelfSourceAllowed, unknownTableMessage, type DbQueryResult } from "../db/query-exec.js";
+import { runPgReadQuery, enrichSchemaError, requireSelfSourceAllowed, unknownTableMessage } from "../db/query-exec.js";
 
 /**
  * 앱 도구 게이트로만 다니는 주체(context.confinedToAppTools — #4891 앱 서버 급 주체 · 도구 상한이 실린 앱 AI 작업 토큰)는 DB 도구도 그 게이트
@@ -90,22 +90,10 @@ export async function runReadQuery(user: LivelyUser, sql: string, source: string
       if (policy.hasMasks || unmask.keys.size > 0) attrStyles = getMaskStyleMap(src, unmask.keys);
     } else {
       const pool = await getPool(src);
-      const client = await pool.connect();
-      let r: DbQueryResult;
-      // #1291 v3 — self 는 행 단위로 거른다. 뷰어에게 안 보이는 것들의 id 를 이 커넥션에 심고(트랜잭션 **밖**:
-      //  읽기전용 안에선 INSERT 가 막힌다) 비특권 롤로 내려가 실행한다. 판정은 전부 술어 SoT 가 했다.
-      const selfRls = src === SELF_SOURCE && selfRlsReady();
-      const runCfg = selfRls ? { ...cfg, asRole: SELF_RLS_ROLE } : cfg;
-      try {
-        if (selfRls) await plantScope(client, viewerOf(user));
-        r = await execReadQuery(client, runCfg, user.userId, sql);
-      } catch (e) {
-        await client.query("ROLLBACK").catch(() => { /* 이미 실패 — 정리 시도만 */ });
-        throw e;
-      } finally {
-        if (selfRls) await clearScope(client);
-        client.release();
-      }
+      const scope = src === SELF_SOURCE && selfRlsReady()
+        ? { role: SELF_RLS_ROLE, plant: (c: Parameters<typeof plantScope>[0]) => plantScope(c, viewerOf(user)), clear: clearScope }
+        : null;
+      const r = await runPgReadQuery(pool, cfg, user.userId, sql, scope);
       out = {
         ...r,
         rows: r.rows as unknown[][],

@@ -80,6 +80,10 @@ test("세운 다음 사람이 다시 말하면 확인한 것으로 본다. 같�
   assert.match(r.deny, /같은 도구로 시작한 동작이 있습니다\.\n- send \(.*끝났는지 모름\)\n- send \(.*끝남\)/); assert.deepEqual(k.sent[0].kinds, ["curl"]); assert.equal(existsSync(join(k.lively, "exec", ID + ".held")), false, "다시 부르면 지나간다");
 });
 
+test("하네스가 훅을 끊기 전에 답한다. 남은 때가 모자라면 덜 되풀이하고 막는다(#6706)", async (t) => {
+  for (const [left, tries] of [[60_000, 3], [4_000, 2], [100, 1]]) { const w = world(t, () => null), r = await before(w.bash("git push"), { ...w.o, by: Date.now() + left }); assert.match(r.deny, /보류했습니다/); assert.equal(w.sent.length, tries, left + "ms"); }
+});
+
 test("승인 창에서 멈춰 있던 동작은 막지 않고 까닭을 붙여 사람에게 다시 묻는다", async (t) => {
   const w = world(t, () => ({ go: true, ask: { at: Date.now() } })), r = await before(w.bash("git push"), w.o);
   assert.equal(r.deny, undefined); assert.match(r.ask, /승인을 기다리던 동작/); assert.equal(existsSync(join(w.lively, "exec", ID + ".held")), false);
@@ -99,6 +103,8 @@ test("설치된 러너로 끝까지: 부르기 전에 세션 자격으로 적고
   const push = { tool_name: "Bash", tool_input: { command: "git push" }, tool_use_id: "u1" };
   assert.equal(await run("PreToolUse", push), ""); assert.deepEqual(seen.map((x) => [x.url, x.auth, x.session, x.body.phase, x.body.call]), [[`/api/ui/terminal/sessions/${ID}/effect`, "Bearer tok-1", ID, "begin", "u1"]]);
   await run("PostToolUse", push); assert.equal(seen.at(-1).body.phase, "end"); await run("PreToolUse", { ...push, tool_input: { command: "ls" } }); assert.equal(seen.length, 2);
+  // 읽기전용 세션은 명령의 글을 싣지 않고 그렇다고 알린다. 중앙은 적지 않되, 이어받은 뒤라면 끊기기 전에 한 일의 되풀이는 막는다.
+  for (const env of [{ LIVELY_MODE: "readonly" }, { LIVELY_READONLY: "1" }]) { seen.length = 0; await run("PreToolUse", push, env); await run("PostToolUse", push, env); const [b, e] = seen.map((x) => x.body); assert.deepEqual([b.phase, b.quiet, b.label, /^[0-9a-f]{64}$/.test(b.digest), e.phase], ["begin", true, "", true, "end"]); assert.ok(!JSON.stringify([b.label, e]).includes("git"), "명령의 글이 나갔다"); }
   answer = { go: false, done: false, label: "git push", at: Date.now() };
   const d = JSON.parse(await run("PreToolUse", push)).hookSpecificOutput; assert.equal(d.permissionDecision, "deny"); assert.match(d.permissionDecisionReason, /알 수 없습니다/);
   answer = { go: true, ask: { at: Date.now() } };

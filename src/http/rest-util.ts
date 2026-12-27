@@ -56,7 +56,7 @@ export function wrap(fn: AsyncHandler, opts: WrapOptions = {}): express.RequestH
       if ((err as NodeJS.ErrnoException)?.code === "ENOSPC" || (err as NodeJS.ErrnoException)?.code === "EDQUOT"
           || /ENOSPC|no space left on device|quota exceeded/i.test(msg)) {
         logger.error({ err, path: where }, "디스크 부족으로 실패");
-        res.status(507).json({ error: "디스크 공간이 부족합니다 — 관리 ▸ 저장소·로그 에서 워크스페이스를 정리하거나 디스크를 늘리세요." });
+        res.status(507).json({ error: "디스크 공간이 부족합니다 — 전체 설정 ▸ 서버 ▸ 저장 공간 에서 워크스페이스를 정리하거나 디스크를 늘리세요." });
         return;
       }
       // 공유 저장소 연결 끊김(#2548) — 호스트 FUSE(JuiceFS)가 다시 마운트되면 그 전부터 떠 있던 컨테이너의 bind 는

@@ -61,6 +61,14 @@ export function listLocalAssets(publicDir: string): string[] {
   return out.sort();
 }
 
+/** 휴대폰 공유 창 묶음의 문서(#6565, scripts/build-share-sheet.mjs 가 낸다). */
+export const SHARE_PAGE = "app/share/index.html";
+
+/** `/ui/` 가 줄 문서 — 공유 창(`?share=1`)이면 가벼운 묶음. 묶음이 없는 판(빌드가 덜 된 자리)은 전체 화면이 같은 공유 창을 그린다. */
+export function entryPage(share: unknown, has: (rel: string) => boolean): string {
+  return share === "1" && has(SHARE_PAGE) ? SHARE_PAGE : "index.html";
+}
+
 /** 재계산이 필요한지만 판단하는 값싼 지문(size+mtime). **정답성 근거가 아니다** — 최적화다. */
 export function assetFingerprint(publicDir: string, files: string[]): string {
   let fp = "";

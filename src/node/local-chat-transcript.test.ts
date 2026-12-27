@@ -1,4 +1,6 @@
 // 노드가 session id로 확인한 실제 하네스 메타만 사용해 로컬 대화 파일을 읽는 계약 (#3870).
+import fsp from "node:fs/promises";
+import { memberHomes } from "./member-ai.js";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -77,4 +79,20 @@ test("Codex 세션은 기존 rollout 제한 읽기에 그대로 위임한다", a
   );
   assert.equal(called, 1);
   assert.equal(got.found, true);
+});
+
+test("★여러 사람이 쓰는 컴퓨터 — 그 세션 주인의 Codex 폴더에서도 찾는다(#6520)", async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "codex-homes-")), keep = { p: process.env.LIVELY_PROFILES_ROOT, c: process.env.CODEX_HOME };
+  process.env.LIVELY_PROFILES_ROOT = path.join(root, "profiles"); process.env.CODEX_HOME = path.join(root, "computer-owner");
+  try {
+    const id = "01a0a3f3-8e21-7b41-a203-8b58dfbca1c6", dir = path.join(memberHomes("member-a").codexHome, "sessions", "2026", "12", "24");
+    await fsp.mkdir(dir, { recursive: true });
+    await fsp.writeFile(path.join(dir, `rollout-2026-12-24T01-00-00-${id}.jsonl`), "{}\n");
+    const ask = (owner: string) => readLocalSessionTranscriptChunk({ harness: "codex", dir: "/w", owner }, id, 0, 0);
+    assert.equal((await ask("member-a")).found, true);
+    assert.equal((await ask("member-b")).found, false, "남의 폴더는 보지 않는다");
+  } finally {
+    for (const [k, v] of [["LIVELY_PROFILES_ROOT", keep.p], ["CODEX_HOME", keep.c]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    await fsp.rm(root, { recursive: true, force: true });
+  }
 });

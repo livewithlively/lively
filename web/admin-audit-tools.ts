@@ -1,281 +1,114 @@
-// admin-audit-tools.ts — #1405 W3: admin-audit.ts 분할 ②.
-//  '툴 사용량' 패널 — 집계 표·기간 창·전용 스타일.
-import { api, busy, cardHead, el, errorNote, relTime, toast, uiText } from './core.js';
-import { skeleton } from './ui-primitives.js';
-import { AUD_CUSTOM, audDayEnd, audDayStart, audExportBtn, audExportCsv, audField, audPageSize, audPageSizeField, audPager, audPeriodField, audSelect } from './admin-audit-common.js';
+// admin-audit-tools.ts: 사용 기록의 AI 도구 호출(#318 · #6702). 어떤 도구를 누가 얼마나 불렀나.
+//  서버는 /api/ui/tool-usage(src/capabilities/tool-usage.ts, mcp_call_log 집계). 읽기 전용이고 기록 보관 기간만 여기서 정한다(#1082).
+import { api, el, relTime } from './core.js';
+import { fmtBytes } from './admin-widgets.js';
+import { check, dialog, draft, group, mono, none, notice, num, paint, row, select, status, table, tag, value, when, button, type Kid } from './settings-ui.js';
+import { AUD_CUSTOM, audDayEnd, audDayStart, audExportCsv, auditView, audPeriod } from './admin-audit-common.js';
 
-// ════════ MCP 호출 통계(#318) — 하네스가 어떤 MCP 툴을 어떤 인자로 어느 빈도로 호출했는지 ════════
-//  읽기 전용 대시보드(admin). 백엔드=/api/ui/tool-usage(src/capabilities/tool-usage.ts → mcp_call_log 집계).
-//  "직접/LLM 쿼리"는 db_query 로 mcp_call_log 를 SELECT(이 화면=사람용 집계 편의 표면). 새 서브탭일 뿐 기존 도구 화면 불변.
-//  from/to(#1309) = 「직접 지정」 기간의 시작·종료 날짜(YYYY-MM-DD, 보는 사람 시간대). window==='custom' 일 때만 쓴다.
-const TOOL_USAGE_STATE = { window: '7d', from: '', to: '', harness: '', tool: '', errorsOnly: false, page: 1, allTools: false };
+//  from · to(#1309)는 「날짜 고르기」의 시작과 끝(YYYY-MM-DD, 보는 사람 시간대). window 가 custom 일 때만 쓴다. at 은 최근 호출의 몇 번째 줄부터인지.
+const ST = { window: '7d', from: '', to: '', harness: '', tool: '', errorsOnly: false, at: 0, allTools: false };
+const WINDOWS: Record<string, string> = { '1h': '최근 1시간', '24h': '최근 24시간', '7d': '최근 7일', '30d': '최근 30일', '90d': '최근 90일', all: '전체 기간' };
+const TOP = 10;   // 도구별 표의 첫 줄 수. 앞의 몇 개가 대부분을 차지하고, 서버는 최대 200종을 준다
+const nf = (v: unknown): string => (Number(v) || 0).toLocaleString('ko-KR');
+const short = (n: number): string => (n >= 10000 ? (n / 10000).toFixed(1) + '만' : nf(n));
+const program = (h: unknown): string => (!h || h === '(미상)' ? '알 수 없음' : String(h));
+/** 걸린 시간. 큰 값은 초와 분으로 바꿔 한눈에 크기를 읽게 한다(#853). */
+const took = (ms: unknown): string => { const n = Number(ms); return ms == null || !Number.isFinite(n) ? '' : n < 1000 ? Math.round(n) + 'ms' : n < 60000 ? (n / 1000).toFixed(1) + '초' : (n / 60000).toFixed(1) + '분'; };
+const pre = (text: string): HTMLElement => el('pre', { class: 'st-mono st-x-e-p', text }) as HTMLElement;
 
-const TU_WINDOW_LABELS = { '1h': '최근 1시간', '24h': '최근 24시간', '7d': '최근 7일', '30d': '최근 30일', '90d': '최근 90일', 'all': '전체 기간' };
-
-// 스타일 1회 주입(테마 토큰 사용). innerHTML 없음 — textContent 로만 CSS 삽입(보안 불변식 준수).
-//  ⚠ 필터바·페이저는 여기 없다 — 3탭 공용 .aud-* (styles.css, #1085). 여긴 이 탭 고유의 스탯·차트·표만.
-function tuEnsureStyles() {
-  if (document.getElementById('tu-styles')) return;
-  document.head.appendChild(el('style', { id: 'tu-styles', text: `
-.tu-stats{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px}
-.tu-stat{flex:1 1 120px;min-width:104px;padding:12px 14px;border:1px solid var(--line);border-radius:11px;background:var(--bg-tint)}
-.tu-stat b{display:block;font-size:23px;font-weight:800;line-height:1.15;color:var(--ink);font-variant-numeric:tabular-nums}
-.tu-stat span{font-size:11.5px;color:var(--ink-sub)}
-.tu-stat.tu-bad b{color:var(--coral)}
-.tu-sub{font-weight:800;font-size:13px;color:var(--ink);margin:22px 0 9px}
-.tu-days{display:flex;gap:4px;height:72px;padding:6px 2px 0;border-bottom:1px solid var(--line)}
-.tu-day{flex:1 1 0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-width:6px}
-.tu-day i{width:100%;max-width:28px;background:var(--blue);border-radius:3px 3px 0 0;min-height:2px;display:block}
-.tu-day i.tu-allerr{background:var(--coral)}
-.tu-daylabels{display:flex;gap:4px;margin-top:5px}
-.tu-daylabels span{flex:1 1 0;text-align:center;font-size:9.5px;color:var(--muted);min-width:6px;overflow:hidden}
-.tu-table{width:100%;border-collapse:collapse;font-size:13px}
-.tu-table th{text-align:left;padding:6px 9px;font-size:11px;font-weight:700;color:var(--muted);border-bottom:1px solid var(--line)}
-.tu-table th.tu-num{text-align:right}
-.tu-table td{padding:6px 9px;border-bottom:1px solid var(--line);color:var(--ink)}
-.tu-table td.tu-num{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-sub);white-space:nowrap}
-.tu-table tr:hover td{background:var(--bg-tint)}
-.tu-namecell{position:relative;min-width:170px}
-.tu-bar{position:absolute;left:0;top:4px;bottom:4px;background:var(--bg-tint-2);border-radius:4px;z-index:0}
-.tu-namecell .tu-name{position:relative;z-index:1}
-.tu-harness{display:flex;gap:8px;flex-wrap:wrap}
-.tu-chip{display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;font-size:12px;color:var(--ink);background:var(--bg-tint)}
-.tu-chip b{font-variant-numeric:tabular-nums}
-.tu-chip em{color:var(--coral);font-style:normal;font-size:11px}
-.tu-calls{margin-top:4px}
-.tu-call{border-bottom:1px solid var(--line);padding:7px 4px}
-.tu-call>summary{display:flex;gap:11px;align-items:center;cursor:pointer;list-style:none}
-.tu-call>summary::-webkit-details-marker{display:none}
-.tu-call>summary:hover{background:var(--bg-tint)}
-.tu-ctime{color:var(--muted);font-size:11.5px;min-width:64px}
-.tu-cactor{color:var(--ink-sub);font-size:12px;margin-left:auto}
-.tu-cdur{color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
-.tu-cbad{color:var(--coral);font-size:11px;font-weight:700}
-.tu-args{background:var(--bg-tint);border:1px solid var(--line);padding:9px 11px;border-radius:7px;font-size:12px;line-height:1.5;color:var(--ink);overflow:auto;max-height:340px;white-space:pre-wrap;word-break:break-word;margin:7px 0 2px}
-.tu-empty{color:var(--muted);font-size:13px;padding:18px 4px}
-` }));
+function qs(): URLSearchParams {
+  const q = new URLSearchParams();
+  if (ST.window === AUD_CUSTOM) {
+    const s = audDayStart(ST.from), u = audDayEnd(ST.to);
+    if (s) q.set('since', s);
+    if (u) q.set('until', u);
+    if (!s && !u) q.set('window', 'all');   // 날짜를 아직 안 골랐다
+  } else q.set('window', ST.window);
+  if (ST.harness) q.set('harness', ST.harness);
+  if (ST.tool) q.set('tool', ST.tool);
+  if (ST.errorsOnly) q.set('errors', '1');
+  return q;
 }
 
-function tuPretty(v) {
-  if (v == null) return '{}';
-  // #1082 — 외부로 나가는 도구는 인자 값을 저장하지 않는다. 저장된 요약(__omitted)을 날 JSON 으로 보여주면
-  //  "왜 값이 없지 / 버그인가" 로 읽히므로, 무엇이 왜 없는지 사람 말로 풀어 준다.
+/** 보낸 값. 외부로 나가는 도구는 값을 저장하지 않는다(#1082). 빈 칸으로 두면 고장으로 읽혀 무엇이 왜 없는지 말한다. */
+function sentArgs(v: any): Kid {
   if (v && typeof v === 'object' && v.__omitted === 'external_tool_args') {
     const keys = Array.isArray(v.keys) ? v.keys : null;
-    const parts = ['보낸 내용은 기록하지 않았습니다 — 외부 서비스로 나가는 도구입니다.'];
-    if (keys) parts.push('전달한 항목: ' + (keys.length ? keys.join(', ') : '없음'));
-    else if (typeof v.items === 'number') parts.push('전달한 항목: ' + v.items + '개');
-    if (typeof v.bytes === 'number') parts.push('크기: ' + v.bytes.toLocaleString() + ' bytes');
-    parts.push('내용이 필요하면 그 서비스(슬랙·노션 등)에서 확인하세요. 이 서버의 인자 기록은 [AI 도구 ▸ 외부 도구 서버]에서 그 서버를 열어 켤 수 있습니다.');
-    return parts.join('\n');
+    return [notice('', '외부 서비스로 나가는 도구라 보낸 값을 저장하지 않았습니다. 내용은 그 서비스에서 확인해 주세요. AI 도구의 외부 도구 서버에서 서버마다 저장을 켤 수 있습니다.'),
+      keys ? row('보낸 항목', null, value(keys.length ? keys.join(', ') : '없음')) : typeof v.items === 'number' ? row('보낸 항목', null, value(nf(v.items) + '개')) : null,
+      typeof v.bytes === 'number' ? row('크기', null, value(fmtBytes(v.bytes))) : null];
   }
-  try { return JSON.stringify(v, null, 2); } catch { return String(v); }
+  if (v == null || (typeof v === 'object' && !Object.keys(v).length)) return none('보낸 값 없음');
+  try { return pre(JSON.stringify(v, null, 2)); } catch { return pre(String(v)); }
+}
+const result = (c: any): HTMLElement => (c.ok ? status('성공', 'ok') : status('실패', 'bad'));
+function openCall(c: any): void {
+  dialog({ kind: 'side', title: mono(String(c.tool)), body: [
+    group('', null, row('결과', null, result(c)), row('시각', null, value(new Date(c.called_at).toLocaleString('ko-KR'))), row('누구', null, value(c.actor || '알 수 없음')),
+      row('프로그램', null, value(program(c.harness))), row('걸린 시간', null, value(took(c.duration_ms) || '기록 없음'))),
+    c.error ? group('실패한 이유', null, pre(String(c.error))) : null, group('보낸 값', null, sentArgs(c.args))] });
 }
 
-// 소요시간 표기 — 큰 밀리초 값은 초/분으로 변환해 한눈에 크기를 읽게 한다(#853 UI 감사 114).
-function tuFmtDur(ms) {
-  if (ms == null) return '';
-  if (ms < 1000) return ms + 'ms';
-  if (ms < 60000) return (ms / 1000).toFixed(1) + 's';
-  return (ms / 60000).toFixed(1) + '분';
+/** 날짜별 막대. 서버는 최신부터 최대 30일을 준다. 날이 많으면 날짜를 드문드문 적는다. */
+function days(list: any[]): HTMLElement | null {
+  const l = [...list].reverse(), top = Math.max(1, ...l.map((d) => d.calls)), many = l.length > 14, every = Math.ceil(l.length / 10);
+  if (!l.length) return null;
+  return group('날짜별 호출', { note: '조직 시간대 기준', help: '하루 단위로 최근 30일까지 보입니다.' }, el('div', { class: 'st-x-e-y' + (many ? ' many' : '') }, ...l.map((d, i) => {
+    const [, m, dd] = String(d.day).split('-');
+    return el('div', { title: `${d.day}, ${nf(d.calls)}회${d.errors ? `, 오류 ${nf(d.errors)}회` : ''}` }, many ? null : el('b', { text: short(d.calls) }),
+      el('i', { class: !ST.errorsOnly && d.calls > 0 && d.errors >= d.calls ? 'bad' : null, style: 'height:' + Math.max(2, Math.round((d.calls / top) * 110)) + 'px' }),
+      el('span', { text: many && (l.length - 1 - i) % every ? '' : `${Number(m)}/${Number(dd)}` }));
+  })));
 }
+const count = (n: unknown, bad = false): HTMLElement => value(nf(n), bad && Number(n) > 0 ? 'bad' : '');
 
-async function toolUsagePanel(detail) {
-  tuEnsureStyles();
-  const reload = () => toolUsagePanel(detail);
-  const PAGE_SIZE = audPageSize('tools');   // 개인이 고르는 값 — 기본 10줄(#1085)
-  // 현재 필터 → 쿼리스트링(+추가 파라미터). 페이지 이동·CSV·재조회가 공유.
-  const filterQs = (extra?) => {
-    const q = new URLSearchParams();
-    // 기간 — 「직접 지정」이면 날짜 범위(since/until), 아니면 상대 window. 서버는 둘 다 알고, 절대범위가 우선한다(#1309).
-    if (TOOL_USAGE_STATE.window === AUD_CUSTOM) {
-      const s = audDayStart(TOOL_USAGE_STATE.from); if (s) q.set('since', s);
-      const u = audDayEnd(TOOL_USAGE_STATE.to); if (u) q.set('until', u);
-      if (!s && !u) q.set('window', 'all'); // 날짜를 아직 안 골랐다 → 전체 기간
-    } else q.set('window', TOOL_USAGE_STATE.window);
-    if (TOOL_USAGE_STATE.harness) q.set('harness', TOOL_USAGE_STATE.harness);
-    if (TOOL_USAGE_STATE.tool) q.set('tool', TOOL_USAGE_STATE.tool);
-    if (TOOL_USAGE_STATE.errorsOnly) q.set('errors', '1');
-    for (const k in (extra || {})) q.set(k, String(extra[k]));
-    return q.toString();
-  };
-  busy(detail, el('div', { class: 'card' }, skeleton('호출 통계를 불러오는 중')));
-
-  const page = Math.max(1, TOOL_USAGE_STATE.page || 1);
-  let r;
-  try { r = await api('/api/ui/tool-usage?' + filterQs({ offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE })); }
-  catch (e) { detail.replaceChildren(el('div', { class: 'card' }, errorNote(e, '호출 통계를 불러오지 못했습니다'))); return; }
-
-  const sum = r.summary || {};
-  const byTool = r.byTool || [];
-  const byHarness = r.byHarness || [];
-  const byDay = (r.byDay || []).slice().reverse(); // 서버는 최신→과거 정렬 → 그래프는 과거→최신으로
-  const recent = r.recent || [];
-  const total = sum.total || 0;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-
-  // ── 컨트롤(기간·하네스·도구·결과 필터) — 필터 변경 시 page=1 리셋 ──
-  //  기간은 3탭 공용 컨트롤(#1309) — 상대 window + 「직접 지정」(날짜·날짜 범위).
-  const winField = audPeriodField(
-    (r.windows || Object.keys(TU_WINDOW_LABELS)).map((w) => [w, TU_WINDOW_LABELS[w] || w] as [string, string]),
-    TOOL_USAGE_STATE, 'window',
-    () => { TOOL_USAGE_STATE.page = 1; reload(); });
-
-  const harnessVals = byHarness.map((h) => h.harness).filter((h) => h && h !== '(미상)');
-  const harnessSel = audSelect(
-    [['', '모든 하네스'] as [string, string], ...harnessVals.map((h) => [h, h] as [string, string])],
-    TOOL_USAGE_STATE.harness,
-    (v) => { TOOL_USAGE_STATE.harness = v; TOOL_USAGE_STATE.page = 1; reload(); });
-
-  // 도구 필터 = 드롭다운(현재 기간+하네스 내 실제 도구 목록 + 호출수). 이름 타이핑 대신 선택.
-  const toolOpts = r.toolOptions || [];
-  const toolSel = audSelect(
-    [['', '모든 도구'] as [string, string], ...toolOpts.map((t) => [t.tool, t.tool + ' · ' + (t.calls || 0).toLocaleString() + '회'] as [string, string])],
-    TOOL_USAGE_STATE.tool,
-    (v) => { TOOL_USAGE_STATE.tool = v; TOOL_USAGE_STATE.page = 1; reload(); });
-
-  // 결과 필터(전체/오류만)
-  const errSel = audSelect([['', '전체'], ['1', '오류만']], TOOL_USAGE_STATE.errorsOnly ? '1' : '',
-    (v) => { TOOL_USAGE_STATE.errorsOnly = v === '1'; TOOL_USAGE_STATE.page = 1; reload(); });
-
-  // CSV(엑셀) 다운로드 — 현재 필터 그대로, 행수 상한 없이 서버가 흘려보낸다(#1309). 페이징 인자는 뺀다.
-  const exportCsv = () => audExportCsv('tools', new URLSearchParams(filterQs()));
-
-  const controls = el('div', { class: 'aud-filters' },
-    winField,
-    audField('하네스', harnessSel),
-    audField('도구', toolSel),
-    audField('결과', errSel),
-    audPageSizeField('tools', () => { TOOL_USAGE_STATE.page = 1; reload(); }),
-    el('div', { class: 'aud-right' },
-      (TOOL_USAGE_STATE.harness || TOOL_USAGE_STATE.tool || TOOL_USAGE_STATE.errorsOnly)
-        ? el('button', { class: 'btn btn-ghost btn-sm', text: '필터 해제', onclick: () => { TOOL_USAGE_STATE.harness = ''; TOOL_USAGE_STATE.tool = ''; TOOL_USAGE_STATE.errorsOnly = false; TOOL_USAGE_STATE.page = 1; reload(); } })
-        : null,
-      audExportBtn(exportCsv),
-      el('button', { class: 'btn btn-ghost btn-sm', text: '새로고침', onclick: reload })));
-
-  // ── 요약 스탯 ──
-  const stat = (label, value, bad?) => el('div', { class: 'tu-stat' + (bad ? ' tu-bad' : '') }, el('b', { text: String(value) }), el('span', { text: label }));
-  const stats = el('div', { class: 'tu-stats' },
-    stat('총 호출', (sum.total || 0).toLocaleString()),
-    stat('도구 종류', sum.tools || 0),
-    stat('하네스', sum.harnesses || 0),
-    stat('오류', (sum.errors || 0).toLocaleString(), (sum.errors || 0) > 0),
-    stat('마지막 호출', sum.last_at ? relTime(sum.last_at) : '—'));
-
-  // ── 일별 막대(KST) ──
-  let daysEl: any = null;
-  if (byDay.length) {
-    const maxCalls = Math.max(...byDay.map((d) => d.calls), 1);
-    const bars = el('div', { class: 'tu-days' });
-    const labels = el('div', { class: 'tu-daylabels' });
-    for (const d of byDay) {
-      const h = Math.max(2, Math.round((d.calls / maxCalls) * 100));
-      const allErr = d.calls > 0 && d.errors >= d.calls;
-      bars.append(el('div', { class: 'tu-day' },
-        el('i', { class: allErr ? 'tu-allerr' : '', style: 'height:' + h + '%', title: d.day + ' · ' + d.calls + '회' + (d.errors ? ' (오류 ' + d.errors + ')' : '') })));
-      labels.append(el('span', { text: String(d.day).slice(5) }));
-    }
-    daysEl = el('div', {}, el('div', { class: 'tu-sub', text: '일별 호출 · KST 기준' }), bars, labels);
-  }
-
-  // ── 도구별 표 ── 서버가 최대 200종을 주므로 그대로 그리면 이 표 하나가 화면 몇 개 길이가 된다(#1085).
-  //  기본은 [표시 줄 수]만큼만 보여주고 나머지는 접는다 — 상위 몇 개가 대부분을 차지하는 분포라 그것으로 충분하다.
-  const maxToolCalls = Math.max(...byTool.map((t) => t.calls), 1);
-  const toolShown = TOOL_USAGE_STATE.allTools ? byTool : byTool.slice(0, PAGE_SIZE);
-  const toolBody = el('tbody');
-  for (const t of toolShown) {
-    const frac = Math.round((t.calls / maxToolCalls) * 100);
-    toolBody.append(el('tr', {},
-      el('td', { class: 'tu-namecell' },
-        el('span', { class: 'tu-bar', style: 'width:' + frac + '%' }),
-        el('span', { class: 'tu-name mono', text: t.tool })),
-      el('td', { class: 'tu-num', text: (t.calls || 0).toLocaleString() }),
-      el('td', { class: 'tu-num', text: t.errors ? String(t.errors) : '–' }),
-      el('td', { class: 'tu-num', text: t.avg_ms != null ? tuFmtDur(t.avg_ms) : '–' }),
-      el('td', { class: 'tu-num', text: t.max_ms != null ? tuFmtDur(t.max_ms) : '–' }),
-      el('td', { class: 'tu-num', text: t.last_at ? relTime(t.last_at) : '–' })));
-  }
-  const toolTable = byTool.length
-    ? el('table', { class: 'tu-table' },
-        el('thead', {}, el('tr', {},
-          el('th', { text: '도구' }),
-          el('th', { class: 'tu-num', text: '호출' }),
-          el('th', { class: 'tu-num', text: '오류' }),
-          el('th', { class: 'tu-num', text: '평균' }),
-          el('th', { class: 'tu-num', text: '최대' }),
-          el('th', { class: 'tu-num', text: '마지막' }))),
-        toolBody)
-    : el('div', { class: 'tu-empty', text: '이 조건에 기록된 호출이 없습니다.' });
-  const toolMore = byTool.length > PAGE_SIZE
-    ? el('div', { class: 'aud-pager' }, el('button', { class: 'btn btn-ghost btn-sm',
-        text: TOOL_USAGE_STATE.allTools ? '상위 ' + PAGE_SIZE + '개만 보기' : '나머지 ' + (byTool.length - PAGE_SIZE) + '개 도구 더 보기',
-        onclick: () => { TOOL_USAGE_STATE.allTools = !TOOL_USAGE_STATE.allTools; reload(); } }))
-    : null;
-
-  // ── 하네스별 칩 ──
-  const harnessChips = el('div', { class: 'tu-harness' });
-  for (const h of byHarness) harnessChips.append(el('span', { class: 'tu-chip' },
-    el('span', { text: h.harness }),
-    el('b', { text: (h.calls || 0).toLocaleString() }),
-    h.errors ? el('em', { text: '오류 ' + h.errors }) : null));
-
-  // ── 최근 호출(인자 펼침) + 번호 페이지네이션 ──
-  const calls = el('div', { class: 'tu-calls' });
-  const renderCall = (c) => el('details', { class: 'tu-call' },
-    el('summary', {},
-      el('span', { class: 'tu-ctime', text: relTime(c.called_at) }),
-      el('span', { class: 'tu-ctool mono', text: c.tool }),
-      el('span', { class: 'dm-tag', text: c.harness || '미상' }),
-      c.ok ? null : el('span', { class: 'tu-cbad', text: '✗ 오류' }),
-      el('span', { class: 'tu-cdur', text: c.duration_ms != null ? tuFmtDur(c.duration_ms) : '' }),
-      el('span', { class: 'tu-cactor', text: c.actor || '' })),
-    el('pre', { class: 'tu-args mono', text: tuPretty(c.args) }),
-    c.error ? el('pre', { class: 'tu-args mono', text: '⚠ ' + c.error }) : null);
-  if (!recent.length) calls.append(el('div', { class: 'tu-empty', text: TOOL_USAGE_STATE.errorsOnly ? '이 조건의 오류 호출이 없습니다.' : '최근 호출이 없습니다.' }));
-  for (const c of recent) calls.append(renderCall(c));
-
-  // 번호 페이지네이션 — 페이지 클릭 시 page 갱신 후 reload(필터·집계 유지). ‹ 1 … 4 5 6 … 20 ›
-  const pagerBox = audPager(page, totalPages, (n) => { TOOL_USAGE_STATE.page = n; reload(); });
-
-  // ── 보관 기간(#1082) — 이 화면이 곧 이 데이터의 설정 창구다. 0 = 무기한(권장하지 않음).
-  const retDays = (r.retention && typeof r.retention.retention_days === 'number') ? r.retention.retention_days : 90;
-  const retIn = el('input', { type: 'number', min: '0', max: '3650', step: '1', class: 'aud-inp', style: 'width:90px;min-width:0', value: String(retDays) });
-  const retSave = el('button', { class: 'btn btn-ghost btn-sm', text: '저장' });
-  const retStatus = el('span', { class: 'admin-status' });
-  const RET_SRC: any = { db: '관리탭에서 설정한 값', env: '설치 시 .env 값', default: '기본값' };
-  retSave.addEventListener('click', async () => {
-    const n = Number(retIn.value);
-    if (!Number.isFinite(n) || n < 0 || n > 3650) { toast('0~3650 사이 숫자여야 합니다', true); return; }
-    retSave.disabled = true;
-    try {
-      await api('/api/ui/org/runtime-config', { method: 'POST', body: JSON.stringify({ call_log_policy: { retention_days: Math.floor(n) } }) });
-      toast(n === 0 ? '무기한 보관으로 저장됨' : `${Math.floor(n)}일 보관으로 저장됨`);
-      reload();
-    } catch (e) { toast(e.message, true); retSave.disabled = false; }
+function keepFor(host: HTMLElement, r: any): void {
+  let from = r.retention_source;
+  const d = draft(host, { days: String(r.retention?.retention_days ?? 90) }, {
+    check: (v) => (Number(v.days || 0) > 3650 ? '보관 기간은 3,650일까지입니다.' : null),
+    save: async (_p, v) => { await api('/api/ui/org/runtime-config', { method: 'POST', body: JSON.stringify({ call_log_policy: { retention_days: Math.floor(Number(v.days) || 0) } }) }); from = 'db'; },
+    redraw: () => draw(),
   });
-  const retBox = el('div', { class: 'admin-subcard', style: 'margin-top:22px' },
-    el('div', { class: 'admin-subhead', text: '기록 보관 기간' }),
-    el('div', { class: 'admin-hint' }, ...uiText('이 기간이 지난 호출 기록은 자동으로 지워집니다. 누가 언제 무엇을 했는지가 사람 단위로 남는 기록이라, 필요한 기간만 두는 편이 안전합니다. 0 을 넣으면 영구 보관하는데, 권장하지 않습니다.')),
-    el('div', { class: 'admin-actions' }, retIn, el('span', { class: 'caption' }, ...uiText('일')), retSave, retStatus,
-      el('span', { class: 'caption', text: '현재: ' + (RET_SRC[r.retention_source] || r.retention_source || '기본값') })));
+  const draw = (): void => paint(host, group('', null, row('기록 보관 기간', { help: '0이면 계속 보관합니다. 사람 단위로 남는 기록이라 필요한 기간만 두세요. 기간이 지난 기록은 자동으로 지웁니다.' },
+    from === 'db' ? null : tag(from === 'env' ? '설치할 때 정한 값' : '기본값'), num(d.cur.days, (v) => d.set({ days: v }), { unit: '일', max: 3650 }))));
+  draw();
+}
 
-  const shown = recent.length
-    ? `${total.toLocaleString()}건 중 ${((Math.min(page, totalPages) - 1) * PAGE_SIZE + 1).toLocaleString()}–${((Math.min(page, totalPages) - 1) * PAGE_SIZE + recent.length).toLocaleString()}번째`
-    : '';
-  const card = el('div', { class: 'card' },
-    cardHead('AI 도구 호출 기록', 'Claude·Codex 같은 하네스가 어떤 MCP 도구를 얼마나 자주 호출했는지 보여줍니다. 모든 호출이 기록되며 시크릿 값은 마스킹하고 큰 값은 잘라 보관합니다. AI에게 물어보거나 db_query 로 mcp_call_log 를 직접 조회할 수도 있습니다. 슬랙·메일·노션처럼 외부 서비스로 나가는 도구는 보낸 내용을 남기지 않고 호출 사실만 기록합니다. 이 기록은 [AI 도구 ▸ 외부 도구 서버]에서 서버마다 켤 수 있습니다.'),
-    controls,
-    stats,
-    daysEl,
-    el('div', { class: 'tu-sub', text: '도구별 호출' }), toolTable, toolMore,
-    byHarness.length ? el('div', { class: 'tu-sub', text: '하네스별' }) : null,
-    byHarness.length ? harnessChips : null,
-    el('div', { class: 'tu-sub', text: '최근 호출' }),
-    shown ? el('div', { class: 'aud-count', text: shown }) : null,
-    calls, pagerBox,
-    retBox);
-  detail.replaceChildren(card);
+function toolUsagePanel(detail: HTMLElement): void {
+  const keep = el('div') as HTMLElement;
+  let kept = false;
+  auditView(detail, {
+    key: 'tools', what: 'AI 도구 호출', state: ST, path: '/api/ui/tool-usage', qs, csv: () => audExportCsv('tools', qs()),
+    bar: (r, change) => {
+      const has = (l: Array<readonly [string, string]>, v: string): Array<readonly [string, string]> => (v && !l.some(([x]) => x === v) ? [...l, [v, v] as const] : l);   // 고른 값이 이 기간의 목록에 없어도 선택을 잃지 않는다
+      const names = (r?.byHarness || []).map((h: any) => h.harness).filter((h: string) => h && h !== '(미상)');
+      return [...audPeriod(ST, change, 'window', (r?.windows || Object.keys(WINDOWS)).map((w: string) => [w, WINDOWS[w] || w] as const)),
+        select(has([['', '모든 프로그램'], ...names.map((h: string) => [h, h] as const)], ST.harness), ST.harness, (v) => { ST.harness = v; change(); }, { label: '프로그램' }),
+        select(has([['', '모든 도구'], ...(r?.toolOptions || []).map((t: any) => [t.tool, `${t.tool} (${nf(t.calls)})`] as const)], ST.tool), ST.tool, (v) => { ST.tool = v; change(); }, { label: '도구', width: 200 }),
+        check('오류만', ST.errorsOnly, (v) => { ST.errorsOnly = v; change(); }),
+        ST.harness || ST.tool || ST.errorsOnly ? button('조건 지우기', () => { ST.harness = ''; ST.tool = ''; ST.errorsOnly = false; change(); }, 'link') : null];
+    },
+    body: (r, page, again) => {
+      if (!kept) { kept = true; keepFor(keep, r); }
+      const s = r.summary || {}, tools: any[] = r.byTool || [], programs: any[] = r.byHarness || [];
+      const stat = (name: string, v: Kid): HTMLElement => el('div', {}, el('span', { text: name }), el('b', {}, v)) as HTMLElement;
+      const empty = '이 조건에 맞는 호출이 없습니다';
+      return [
+        el('div', { class: 'st-x-e-n' }, stat('호출', nf(s.total)), stat('오류', nf(s.errors)), stat('도구', nf(s.tools)), stat('프로그램', nf(s.harnesses)), stat('마지막 호출', s.last_at ? relTime(s.last_at) : '없음')),
+        days(r.byDay || []),
+        group('도구별', null, table([
+          { name: '도구', cell: (t: any) => mono(t.tool) }, { name: '호출', num: true, cell: (t: any) => count(t.calls) }, { name: '오류', num: true, cell: (t: any) => count(t.errors, true) },
+          { name: '평균', num: true, cell: (t: any) => took(t.avg_ms) }, { name: '최대', num: true, cell: (t: any) => took(t.max_ms) }, { name: '마지막', cell: (t: any) => when(t.last_at) },
+        ], ST.allTools ? tools : tools.slice(0, TOP), { empty }),
+        tools.length > TOP ? el('button', { type: 'button', class: 'st-rst', text: ST.allTools ? `처음 ${TOP}개만 보기` : `나머지 ${nf(tools.length - TOP)}개 보기`, onclick: () => { ST.allTools = !ST.allTools; void again(); } }) as HTMLElement : null),
+        programs.length ? group('프로그램별', null, table([{ name: '프로그램', cell: (h: any) => program(h.harness) }, { name: '호출', num: true, cell: (h: any) => count(h.calls) }, { name: '오류', num: true, cell: (h: any) => count(h.errors, true) }], programs)) : null,
+        group('최근 호출', null, table([
+          { name: '시각', cell: (c: any) => when(c.called_at) }, { name: '도구', cell: (c: any) => mono(c.tool) }, { name: '프로그램', cell: (c: any) => program(c.harness) },
+          { name: '누구', cell: (c: any) => c.actor || '알 수 없음' }, { name: '걸린 시간', num: true, cell: (c: any) => took(c.duration_ms) }, { name: '결과', cell: result },
+        ], r.recent || [], { open: openCall, name: (c: any) => c.tool, empty }), page(Number(s.total) || 0)),
+      ];
+    },
+  }, keep);
 }
 
 export { toolUsagePanel };

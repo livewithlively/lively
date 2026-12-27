@@ -16,7 +16,7 @@ const mk = (o: Partial<DistillerRow> = {}): DistillerRow => ({
   harness: null, model: null, effort: null, requester: null, last_run_at: null, last_status: null, last_summary: null, note: null, updated_at: null, ...o,
 } as DistillerRow);
 const row = (id: number, o: Record<string, unknown> = {}): Record<string, unknown> => ({
-  id, title: `자료 ${id}`, body_md: `자료 ${id} 본문`, occurred_at: "2026-12-11T05:00:00Z", visibility: "open",
+  id, title: `자료 ${id}`, body_md: `자료 ${id} 본문`, when: "2026-12-11 14:00 (Asia/Seoul)", visibility: "open",
   fields: { author_name: "원준", container_name: "제품", thread_ts: "111.1" }, ...o,
 });
 const POLICY = "허용선 문장 — drop>confirm>auto";
@@ -27,8 +27,8 @@ test("P1 — 1단계: 헤드리스 판과 같은 재료(도입 · 자료 머리�
   const p = buildStage1Prompt({ ...base, rows: [row(1), row(2)] });
   const head = buildDistillerPrompt({ distiller: mk(), rows: [row(1), row(2)], policySummary: POLICY });
   assert.ok(p.includes("'시험 레인' 증류기 배치야"), "도입");
-  assert.ok(p.includes("--- id=1 · 자료 1 · 2026-12-11 05:00:00 · @원준 · #제품 · thread=111.1"), "자료 머리줄은 헤드리스 판과 글자까지 같다");
-  assert.ok(head.includes("--- id=1 · 자료 1 · 2026-12-11 05:00:00 · @원준 · #제품 · thread=111.1"));
+  assert.ok(p.includes("--- id=1 · 자료 1 · 2026-12-11 14:00 (Asia/Seoul) · @원준 · #제품 · thread=111.1"), "자료 머리줄은 헤드리스 판과 글자까지 같다");
+  assert.ok(head.includes("--- id=1 · 자료 1 · 2026-12-11 14:00 (Asia/Seoul) · @원준 · #제품 · thread=111.1"));
   for (const s of ["[무엇을 지식화하나 — 이 증류기의 기준]", "레인 기준 문장", "[결과 문서를 어떤 형식으로]", "레인 형식 문장", "[스레드는 한 덩어리로]", POLICY]) {
     assert.ok(p.includes(s), `1단계에 «${s}» 가 있어야 한다`);
     assert.ok(head.includes(s), `헤드리스 판에도 «${s}» 가 있다(같은 조각)`);

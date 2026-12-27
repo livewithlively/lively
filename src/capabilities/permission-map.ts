@@ -75,11 +75,11 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "metric_define", "metric_point_record", "review_record", "goal_propose", "metric_propose", "belief_propose", "principle_propose", "right_propose",
     "boundary_propose", "agent_define", "change_withdraw", "change_review", "record_inbox", "agent_overview", "agent_exposure", "review_confirm", "assessment_add",
     "question_answer", "metric_def_audit", "feedback_add", "record_goals", "agent_run_now",
-    //  계획(#5975) — 주기 · 계획 항목 · 실행 매핑 · 스크럼 · 회고. 팀이 쌓는 내용이다(누가 무엇을 고치는지는 핸들러가 본다 — v6/record/tools-plan.ts).
+    //  계획(#5975) — 주기 · 계획 항목 · 실행 매핑 · 스크럼 · 회고. 팀이 쌓는 내용이다(누가 무엇을 고치는지는 핸들러가 본다 — apps/builtin/agile/server/plan.ts).
     "plan_board", "plan_item_get", "plan_unlinked", "scrum_get", "retro_get", "plan_cycle_set", "plan_item_set", "plan_item_link", "scrum_write", "retro_write", "plan_import",
     //  #5918 스크럼 «슬랙에서 가져오기» — 부른 사람의 슬랙 연결로 채널 글을 읽기만 한다(적기는 plan_import).
     "scrum_slack_read",
-    //  #6081 슬랙 맞추기 — 수집된 슬랙 스크럼 글로 스크럼을 적는다(관리자 · 에이전트의 실행만 — 핸들러가 본다 · v6/record/tools-slack-sync.ts).
+    //  #6081 슬랙 맞추기 — 수집된 슬랙 스크럼 글로 스크럼을 적는다(관리자 · 에이전트의 실행만 — 핸들러가 본다 · apps/builtin/agile/server/slack-sync.ts).
     "scrum_slack_sync",
     //  #5827 2단계 — 에이전트의 바깥 앱 쓰기(핸들러가 에이전트 작업 토큰 · 쓰기 범위만 받는다) · 쓰기 범위를 고를 채널 목록(관리자 · 그 에이전트의 책임자).
     "bridge_post", "bridge_places",
@@ -88,6 +88,8 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     //  #6666 — 에이전트의 권한 요청(도는 실행만) · 판정과 거두기(사람 — 누가 정할 수 있는지는 요청마다 핸들러가 본다) · 내 권한 쓰게 하기(본인) · 실행 계정(책임자 · 관리자 · 계정 주인).
     "access_request", "agent_access", "agent_access_decide", "agent_access_revoke", "agent_personal_use", "agent_personal_use_set", "agent_assets",
     "agent_account", "agent_account_keys", "ai_accounts", "ai_account_order", "ai_account_rename", "ai_account_share", "ai_account_unshare", "ai_account_assign", "ai_account_unassign", "ai_account_login_start", "ai_account_login_state", "ai_account_login_paste", "ai_account_login_cancel", "ai_account_login_token", "ai_account_remove", "agent_git_credentials", "agent_git_credential_set", "agent_git_credential_delete",
+    //  #6818 — 에이전트의 바깥 앱 계정(책임자 · 관리자가 화면에서만 — 핸들러가 본다).
+    "agent_accounts", "agent_account_connect", "agent_account_key_set", "agent_account_key_verify", "agent_account_disconnect",
     //  #6667 — 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만 — 핸들러가 본다).
     "conversation_ask",
     "conversation_agent",
@@ -101,7 +103,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_connector_upsert", "org_connector_sync_run", "org_connector_runs", "org_connector_run_log", "org_connector_run_cancel",
     "org_connector_discover", "org_connector_remove", "org_collector_upsert", "org_collector_sync_run", "org_pipeline_run_now",
     "org_collector_discover", "org_collector_preset_upsert", "org_collector_preset_remove", "org_collector_preview", "org_collector_remove",
-    "org_wiki_repo_ensure", "org_ingest_policy_upsert", "org_ingest_policy_remove", "org_ingest_observability", "org_distill_duty_list",
+    "org_wiki_repo_ensure", "org_ingest_policy_upsert", "org_ingest_policy_remove", "org_ingest_observability", "org_distill_duty_list", "org_distill_by_get",
     "org_distill_duty_upsert", "org_distill_duty_remove", "org_distill_duty_requeue", "org_distill_duty_preview", "org_distill_duty_tune",
     "org_distill_duty_local_ensure", "org_distill_duty_figma_ensure", "org_distill_duty_zotero_ensure", "org_source_channels", "org_distill_duty_category_list",
     "org_distill_duty_category_upsert", "org_distill_duty_category_preview", "org_distill_duty_category_remove", "org_classifier_list", "org_manager_list",
@@ -148,6 +150,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   admin: [
     //  #6126 가벼운 증류 시험 — 워크스페이스 API 키로 모델을 부른다(조직 돈이 나간다). 증류기 설정(pipeline)과 달리 관리자만.
     "org_distill_trial_start", "org_distill_trial_get", "org_distill_agent_set",
+    "org_distill_by_set",   // #6128 누가 증류하나 — 워크스페이스의 AI 크레딧을 쓰기 시작하는 자리라 관리자만
     "org_update_section", "org_delete_section", "org_reorder_sections",   // 세션 주입 문구 — 관리자만 바꾼다(#5801)
     "org_db_source_access", "org_db_source_access_set",                  // DB 소스를 조회할 수 있는 사람 · 팀(대상 지정)
     "org_member_role_plan", "org_member_role_apply",                     // 옛 방식 구성원을 역할로 옮기기(미리보기 · 적용)

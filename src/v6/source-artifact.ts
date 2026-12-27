@@ -7,8 +7,12 @@ import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promi
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import path from "node:path";
+import { logger } from "../log.js";
 import { getSource } from "./source-store.js";
 import { connectors } from "../connectors/index.js";
+import { NotConnected, resetConnectorConfigCache, withCollector } from "../connectors/config.js";
+import type { Connector } from "../connectors/types.js";
+import { itemsPool } from "../db/client.js";
 import { stateDir } from "../ops/state-dir.js";
 import { HEIC_READ_MAX_EDGE, PREVIEW_MAX_EDGE, imageFormatOf, renderImage } from "../ingest/image-transform.js";
 
@@ -121,6 +125,31 @@ export async function readableArtifact(
   }
 }
 
+type FetchArtifact = NonNullable<Connector["fetchArtifact"]>;
+/**
+ * 원본을 받는다. 연결(토큰)은 수집기마다 따로 적혀 있는데 자료에는 어느 수집기가 넣었는지가 없다 — 이 출처의 켜진 수집기를 차례로, 마지막에 기본 설정으로 해 본다.
+ *  사람이 끈 수집기의 연결은 쓰지 않는다. null(사라졌다)은 물어본 곳이 모두 모른다고 답했을 때뿐이다. 까닭을 댄 곳이 있으면 그 까닭을, 물어볼 연결이 없으면 연결이 없다고 던진다.
+ */
+async function fetchOriginal(system: string, externalId: string, fetchArtifact: FetchArtifact): ReturnType<FetchArtifact> {
+  const { rows } = await itemsPool.query<{ id: number; preset_key: string; instance_key: string }>(
+    `SELECT id, preset_key, instance_key FROM org_collector WHERE preset_key = $1 AND enabled ORDER BY sort, id`, [system]);
+  resetConnectorConfigCache();   // 그 사이 다시 연결한 토큰을 쓴다
+  let answered = false, failed: unknown, absent: unknown;
+  for (const c of [...rows, null]) {
+    try {
+      const art = await withCollector(c && { id: Number(c.id), presetKey: c.preset_key, instanceKey: c.instance_key }, () => fetchArtifact(externalId));
+      if (art) return art;
+      answered = true;
+    } catch (e) {
+      if (e instanceof NotConnected) absent ??= e;
+      else if (c || !answered) failed ??= e;   // 기본 설정에는 옛 토큰이 남아 있을 수 있다 — 답한 수집기가 있으면 세지 않는다
+    }
+  }
+  if (failed) throw failed;
+  if (!answered) throw absent;
+  return null;
+}
+
 // source_id → 커넥터에서 원본 on-demand 페치 → 임시경로 저장 → {path, mime, bytes, expires_at}.
 //  unavailable(삭제/이동/미지원)·과대는 throw(도구가 에러 반환 → distill 이 그 자료 skip).
 export async function materializeSourceArtifact(sourceId: number, opts: { preview?: boolean } = {}): Promise<MaterializedArtifact> {
@@ -136,7 +165,7 @@ export async function materializeSourceArtifact(sourceId: number, opts: { previe
     throw new Error(`커넥터 '${system}' 는 on-demand 아티팩트(fetchArtifact)를 지원하지 않습니다`);
   }
 
-  const art = await conn.fetchArtifact(extId);
+  const art = await fetchOriginal(system, extId, conn.fetchArtifact);
   if (!art) {
     throw new Error(`아티팩트 unavailable — 원본 삭제/이동/권한상실 (source #${sourceId}, ${system}:${extId})`);
   }
@@ -156,4 +185,20 @@ export async function materializeSourceArtifact(sourceId: number, opts: { previe
   const bytes = await writeCapped(art.stream, outPath, MAX_ARTIFACT_BYTES);
 
   return readableArtifact({ path: outPath, mime: art.mime, bytes, expires_at: new Date(Date.now() + TTL_MS).toISOString() }, opts);
+}
+
+/**
+ * 자료의 원본을 바이트로 읽는다(#6128) — 모델에 그대로 실어 보낼 때. HEIC 와 max.image 를 넘는 사진은 읽을 수 있는 크기의 JPEG 로 바꾼다.
+ *  원본이 사라졌거나 받을 수 없거나 max.bytes 를 넘으면 null 이다. 볼 수 있는 자료인지는 부르는 쪽이 확인한다.
+ */
+export async function readSourceFile(sourceId: number, max: { bytes: number; image: number }): Promise<{ mime: string; data: Buffer } | null> {
+  try {
+    const a = await materializeSourceArtifact(sourceId), raw = await readFile(a.path), format = imageFormatOf(a.mime);
+    const out = format && raw.length > max.image
+      ? { mime: "image/jpeg", data: Buffer.from((await renderImage(raw, format, HEIC_READ_MAX_EDGE)).bytes) } : { mime: a.mime.toLowerCase().split(";")[0].trim(), data: raw };
+    return out.data.length <= max.bytes ? out : null;
+  } catch (e) {
+    logger.warn({ source: sourceId, err: (e as Error)?.message }, "자료의 원본을 읽지 못했다");
+    return null;
+  }
 }

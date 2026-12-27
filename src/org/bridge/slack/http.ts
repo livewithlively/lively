@@ -11,9 +11,10 @@ import { logger } from "../../../log.js";
 import { shortError, type BridgeRow } from "../plan.js";
 import * as store from "../store.js";
 import { claimKeys, countReceived, enqueue, filtered, queueHasRoom, receiverOf, rejected, scheduleFlush, setError, type Receiver, type WorkItem } from "../core.js";
-import { ensureSlackHttp, slackIdentityOf, type SlackBridgeDeps } from "./transport.js";
+import { ensureSlackHttp, slackIdentityOf, unfurlLinks, type SlackBridgeDeps } from "./transport.js";
 import { installationEnded, readSlackBody, RELAY_HEADER, relaySecret, sameInstallation, verifyRelay, verifySlackSignature } from "./http-plan.js";
 import { envelopeVerdict, toInbound } from "./plan.js";
+import { answersLinks, isLinkShared } from "./unfurl-plan.js";
 
 export interface SlackHttpOut { status: number; body: Record<string, unknown> | string | null; /** 확인하지 못한 요청인가 — 입구의 실패 상한에 센다 */ unverified?: boolean }
 const OK: SlackHttpOut = { status: 200, body: null };
@@ -53,6 +54,7 @@ export async function acceptSlackHttp(row: BridgeRow, inp: { rawBody: Buffer; he
     setError(r, ended);
     return OK;
   }
+  if (answersLinks(row) && isLinkShared(b.env)) { void unfurlLinks(r, b.env); return OK; }
 
   try {
     const bot = slackIdentityOf(r);

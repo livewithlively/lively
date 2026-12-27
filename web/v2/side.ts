@@ -71,6 +71,7 @@ import { omniKeyHint } from '../lib/omni-chord.js';   // #4530 단축키 이름 
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';
 import { sessionLivelyMode, unassignedSessionCopy, type SessionLivelyMode } from '../lib/session-project-copy.js';
 import { DRAFT_HINT, DRAFT_LABEL, DRAFTS_SHOWN_KEY, draftsShown, isDraftProj } from '../lib/proj-draft.js';
+import { compareProjRows, freshMs } from '../lib/proj-order.js';
 import { projRelation } from '../lib/proj-relation.js';   // #5630 「초대받은」 · 「내가 만든」 줄 — 보드 스코프와 같은 잣대   // #5522 초안 — 「초안」 줄 · 「초안 보기」 토글이 보드와 같은 잣대로 센다
 import { screenLangOn, setScreenLang } from '../lib/screen-lang.js';   // #5141 화면 영어 보기 — «EN» 알약은 #5319 에서 걷었다(켜 둔 채 남은 것만 끈다)
 import { LIV_BUCKET_NAME, isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
@@ -240,15 +241,7 @@ interface Row { key: string; proj: Proj | null; live: Sess[]; past: Sess[]; last
 //  「전체 프로젝트」 접힌 묶음 뒤로 사라져 화면에서 찾을 수가 없었다(신고자는 검색으로 찾아야 했다).
 //  생성 시각을 그 자리에 **잠깐** 세워 둔다: 정렬 앞 + 「진행 중」에 노출. 시간이 지나면 스스로 가라앉는다
 //  (★고정은 사람이 거는 것이므로 자동으로 건드리지 않는다 — 자동 고정은 목록을 영구히 늘린다).
-const FRESH_MS = 2 * 60 * 60 * 1000;
-/** 생성 후 FRESH_MS 안이면 그 생성 시각(ms), 아니면 0. */
-function freshMs(p: Proj | null): number {
-  if (!p || !p.created_at) return 0;
-  const t = Date.parse(String(p.created_at));
-  if (!(t > 0)) return 0;
-  return Date.now() - t < FRESH_MS ? t : 0;
-}
-
+//  규칙은 lib/proj-order.ts 한 벌이다(freshMs · compareProjRows) — 휴대폰 공유 창의 프로젝트 칸도 같은 순서로 세운다.
 function buildRows(data: V2Data): Row[] {
   const me = String((state.me && state.me.userId) || '');
   const byProj = new Map<number, Sess[]>();
@@ -277,9 +270,8 @@ function buildRows(data: V2Data): Row[] {
 // ── 사이드바 정렬을 밖에서도(#1749 상단바 프로젝트 연결 드롭다운) — 트리와 **같은 순서**(마지막 작업 시각 ↓ → updated_at ↓).
 //  완료 프로젝트는 뒤로 보낸다(트리는 기본 숨김이라 "보이는 순서"가 곧 미완료 순서 — 드롭다운은 숨기는 대신 가라앉힌다).
 export function projectOrder(data: V2Data): Array<{ proj: Proj; done: boolean; mine: boolean; lastWork: number }> {
-  const byWork = (a: Row, b: Row) => b.lastWork - a.lastWork || String((b.proj && b.proj.updated_at) || '').localeCompare(String((a.proj && a.proj.updated_at) || ''));
   return buildRows(data).filter((r) => r.proj && !r.archived && !r.trashed)   // 보관·버린 프로젝트는 연결 후보가 아니다(#1851)
-    .sort((a, b) => Number(a.done) - Number(b.done) || byWork(a, b))
+    .sort(compareProjRows)
     .map((r) => ({ proj: r.proj as Proj, done: r.done, mine: r.mine, lastWork: r.lastWork }));
 }
 
@@ -335,7 +327,7 @@ export interface SideInstance {
   id: string;
   title: string;
   active: boolean;
-  icon: 'home' | 'chat' | 'inbox' | 'link' | 'import' | 'archive' | 'trash' | 'liv' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'web' | 'sess' | 'term' | 'src' | 'tags' | 'app' | 'builder' | 'buildsess' | 'agent' | 'lock' | 'agile';
+  icon: 'home' | 'chat' | 'inbox' | 'link' | 'import' | 'archive' | 'trash' | 'liv' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'web' | 'sess' | 'term' | 'src' | 'tags' | 'app' | 'builder' | 'buildsess' | 'agent' | 'lock' | 'agile' | 'clock' | 'preview';
   state?: string;
   meta?: string;
   /** 소속 프로젝트 — 이름 하나만. 스페이스 › 리스트 계층은 좁은 줄에서 읽히지 않아 걷었다(#1954). self=이 화면이 그 프로젝트다. */
@@ -1123,7 +1115,7 @@ function projGrpCard(g: ProjGrp, o: RowOpts, searching = false, standingSess?: R
   const extra = !g.fold ? { rows: [], total: 0 }
     //  프로젝트에 안 붙은 세션은 둘로 갈린다 — 위탁 워커는 「리브가 한 일」 카드가, 나머지는 「기타 (미분류)」 카드가 든다.
     //  #5579 — 끝난 AI · 예약 작업 세션은 「지난 세션」 접힘에도 안 든다(홈 사이드바는 그 세션을 스스로 세우지 않는다 — main.ts ① 머리말).
-    //   사람이 한 번 연 워커는 ① 줄(«목록에 둠»)로 이 카드에 그대로 선다(리브가 한 일 카드 · 시킨 프로젝트 카드).
+    //   카드에 서는 워커는 사람이 고정한 것뿐이다(#6832 — main.ts sideInstances put).
     : projectPastRows(last?.data.sessions?.filter((s) => !isMachineOpened(s)) as Array<Sess & PastRowLike> | undefined, g.id, standing, MAX_SESS, g.id ? undefined : (s) => isLooseLivWork(s) === g.liv && (g.liv || sessionLivelyMode(s.raw) === g.looseMode));
   const extraRows = extra.rows.map((s) => sessAsInst(s as unknown as Sess, true, ''));
   const folded = [...fold.folded, ...extraRows];
@@ -1440,8 +1432,6 @@ function render(): void {
   //   그때 여기 그리는 구역 목록은 어디에도 안 보인다. 폰 아래 탭 바로 구역을 고르면 셸이 주인을 «구역» 으로 넘겨 그 구역의 목록으로 다시 그린다.
   const own = ownerNow();
   if (own === 'sources') { sideRoot?.setAttribute('data-sec', 'sources'); renderAppSection('sources', '자료'); return; }
-  //  #4233 분류체계 앱도 앱 소유 사이드바다(자료와 같은 판정 · 같은 틀).
-  if (own === 'taxonomy') { sideRoot?.setAttribute('data-sec', 'taxonomy'); renderAppSection('taxonomy', '분류체계'); return; }
   //  #4553 안 A — 세션 이력 앱도 앱 소유 사이드바다. 종전엔 제 것이 없어 직전 구역(홈 등)의 목록이 그대로 남았다.
   //   ⚠ 목록만 다시 그리는 붓(listPaint)을 여기서 비운다 — 직전 구역(홈)의 붓이 남아 있으면 늦게 온 답이 이 목록 자리에 홈의 줄을 그린다.
   if (own === 'sessions') { sideRoot?.setAttribute('data-sec', 'sessions'); listPaint = null; renderHistorySection(); return; }
@@ -1454,6 +1444,8 @@ function render(): void {
   listPaint = null;
   if (sec === 'sess') { renderSessions(); return; }
   if (sec === 'proj') { renderProjects(); return; }
+  //  #6689 분류 편집(#/taxonomy)은 위키의 한 화면이다 — 구역은 위키 그대로고(레일도 위키가 켜진다), 줄은 앱 폴더(apps/builtin/taxonomy)가 준다.
+  if (sec === 'wiki' && last.activeKey() === 'taxonomy') { wikiEdited = true; renderAppSection('taxonomy', '분류 편집'); return; }
   if (sec === 'wiki') { renderWiki(); return; }
   renderHomeApps();
 }
@@ -1475,7 +1467,7 @@ function wsHead(): HTMLElement {
   const sec = hooks.section?.() || 'home';
   const ak = last ? last.activeKey() : '';
   //  구역 아닌 화면의 특례 — 리브('갈 곳')와 자료(앱, #2423). 여기 있는데 머리가 «홈»이면 거짓말이다.
-  const cur = ak === 'liv' ? { label: '리브', icon: 'liv' } : ak === 'sources' ? { label: '자료', icon: 'src' } : ak === 'taxonomy' ? { label: '분류체계', icon: 'tags' } : ak === 'app:sessions' ? { label: '세션 이력', icon: 'sess' } : ak === 'builder' ? { label: '앱빌더', icon: 'builder' } : sectionDef(sec);
+  const cur = ak === 'liv' ? { label: '리브', icon: 'liv' } : ak === 'sources' ? { label: '자료', icon: 'src' } : ak === 'app:sessions' ? { label: '세션 이력', icon: 'sess' } : ak === 'builder' ? { label: '앱빌더', icon: 'builder' } : sectionDef(sec);
   return el('div', { class: 'v2-side-wshd' },
     stackTile({ small: true, label: true }),
     el('button', { class: 'v2-secdd', type: 'button', 'aria-haspopup': 'menu', title: '구역 바꾸기 — 홈 · 세션 목록 · 프로젝트 · 위키 · 리브',
@@ -1532,7 +1524,9 @@ function renderAppSection(id: 'sources' | 'taxonomy' | 'builder', name: string):
   appListEl = listEl;
   host.replaceChildren(
     ...topBits(navEl, navHost),
-    el('section', { class: 'v2-app-space', 'data-app': id, 'aria-label': name }, secHead(name, s.count, ...s.acts), ...s.top, listEl),
+    el('section', { class: 'v2-app-space', 'data-app': id, 'aria-label': name }, secHead(name, s.count, ...s.acts,
+      //  #6689 위키로 돌아가는 문 — 위키의 [편집] 과 짝이다. 위키를 끈 워크스페이스엔 갈 데가 없어 두지 않는다.
+      id === 'taxonomy' && navOn('knowledge') !== false ? el('a', { class: 'v2-kedit', href: '#/knowledge', title: '위키로 돌아갑니다' }, el('span', { text: '완료' })) : null), ...s.top, listEl),
     //  레일을 숨겼으면 레일 발치의 [앱] · [나] 가 내려온다(appFoot → footRow) — 그 [앱] 이 같은 앱 찾기라 이 줄은 그때 두지 않는다.
     appFoot(!s.findApps || railIsHidden() ? null : el('button', { class: 'v2-nav v2-foot-link', type: 'button', title: s.findApps, onclick: () => openLaunchpad() },
       icon('apps', 'v2-nav-ic'), el('span', { class: 'n', text: '앱 찾기' }))));
@@ -2405,7 +2399,7 @@ function renderProjects(): void {
 //   묶음 카드 = 홈 프로젝트 카드(.v2-pg)와 같은 모양(접히면 한 줄, 펴면 흰 카드) · 분류 행 = 프로젝트 트리 리스트 행 ·
 //   「N개 더」 = 홈 카드의 「지난 세션」 줄(.v2-pg-past). 원준: "지금 디자인 시스템과 벗어나면 안 돼."
 //  ⚠ 이모지는 쓰지 않는다 — 아이콘은 icons.ts 한 벌(#2043 원준 지시). 「담당」은 알약 대신 이름 뒤 사람 아이콘(person).
-//  분류 편집(#4233): 「분류」 소제목의 [편집] · 묶음 머리 호버 ✎ 는 분류체계 앱(#/taxonomy)으로, 분류 줄에 올리면 뜨는 ✎ 는
+//  분류 편집(#4233 · #6689): 「분류」 소제목의 [편집] · 묶음 머리 호버 ✎ 는 위키의 분류 편집 화면(#/taxonomy)으로, 분류 줄에 올리면 뜨는 ✎ 는
 //   그 분류(#/taxonomy/<id>)로 간다. 맥락 관리의 카테고리 탭(#/categories)은 걷었다.
 interface WikiCat { id: number; name: string; key: string; description?: string | null; knowledge_count?: number; group?: string | null; state?: string | null }
 let wikiCats: WikiCat[] | null = null;
@@ -2425,8 +2419,10 @@ function wikiActiveCat(): number {
   return m ? Number(m[1]) : 0;
 }
 
-function loadWikiCats(): void {
-  if (wikiCats || wikiLoading) return;
+/** 분류 편집을 다녀왔다(#6689) — 다음에 위키를 그릴 때 분류 · 묶음을 새로 받는다. 받는 동안은 있던 줄이 서 있다. */
+let wikiEdited = false;
+function loadWikiCats(force = false): void {
+  if ((wikiCats && !force) || wikiLoading) return;
   wikiLoading = true;
   void api('/api/ui/categories').then((d: any) => {
     wikiCats = ((d && d.categories) || []) as WikiCat[];
@@ -2434,7 +2430,7 @@ function loadWikiCats(): void {
     if (last && (hooks.section?.() || 'home') === 'wiki') redraw();
   }).catch(() => {
     wikiLoading = false;
-    wikiCats = [];
+    wikiCats = wikiCats || [];
     if (last && (hooks.section?.() || 'home') === 'wiki') redraw();
   });
 }
@@ -2444,8 +2440,8 @@ function loadWikiCats(): void {
 interface WikiGroup { key: string; name: string; hint?: string | null; sort?: number }
 let wikiGroups: WikiGroup[] | null = null;
 let wikiGroupsLoading = false;
-function loadWikiGroups(): void {
-  if (wikiGroups || wikiGroupsLoading) return;
+function loadWikiGroups(force = false): void {
+  if ((wikiGroups && !force) || wikiGroupsLoading) return;
   wikiGroupsLoading = true;
   void api('/api/ui/category-groups').then((d: any) => {
     wikiGroups = ((d && d.groups) || []) as WikiGroup[];
@@ -2454,7 +2450,7 @@ function loadWikiGroups(): void {
   }).catch(() => {
     //  못 받으면 종전 한 카드로 선다(무회귀) — 묶음은 화면 층이라 분류·검색은 그대로다.
     wikiGroupsLoading = false;
-    wikiGroups = [];
+    wikiGroups = wikiGroups || [];
     if (last && (hooks.section?.() || 'home') === 'wiki') redraw();
   });
 }
@@ -2516,6 +2512,7 @@ function renderWiki(): void {
   const navEl = navRow();
   const navHost = hooks.navHost?.() || null;
   if (navHost) { navHost.querySelector('.v2-side-nav')?.remove(); navHost.prepend(navEl); }
+  if (wikiEdited) { wikiEdited = false; loadWikiCats(true); loadWikiGroups(true); }
   loadWikiCats();
   loadWikiPins();
   loadWikiGroups();
@@ -2540,7 +2537,7 @@ function renderWiki(): void {
       el('span', { class: 'n', text: c.name }),
       el('span', { class: 'v2-cnt', text: fmtN(n) }),
       //  #4233. 줄에 올리면 ✎: 분류체계 앱에서 이 분류를 연다. 줄 자체가 링크라 안에 링크를 또 두지 않고 누름만 받는다.
-      el('span', { class: 'v2-kcat-edit', role: 'button', tabindex: '0', 'aria-label': c.name + ' 분류 고치기', title: '분류체계 앱에서 이 분류를 엽니다',
+      el('span', { class: 'v2-kcat-edit', role: 'button', tabindex: '0', 'aria-label': c.name + ' 분류 고치기', title: '이 분류를 고칩니다',
         onclick: (ev: MouseEvent) => { ev.preventDefault(); ev.stopPropagation(); location.hash = '#/taxonomy/' + encodeURIComponent(String(c.id)); },
         onkeydown: (ev: KeyboardEvent) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); location.hash = '#/taxonomy/' + encodeURIComponent(String(c.id)); } } },
         icon('pen', 'v2-kedit-ic')));
@@ -2589,15 +2586,18 @@ function renderWiki(): void {
           icon('layers', 'v2-ksp-ic'),
           el('span', { class: 'n', text: head.name })),
         el('span', { class: 'v2-cnt', text: fmtN(sum) }),
-        el('a', { class: 'v2-ksp-edit', href: '#/taxonomy', 'aria-label': head.name + ' 묶음 편집', title: '분류체계 앱에서 이 묶음의 분류를 고칩니다' }, icon('pen', 'v2-kedit-ic'))),
+        el('a', { class: 'v2-ksp-edit', href: '#/taxonomy', 'aria-label': head.name + ' 묶음 편집', title: '이 묶음의 분류를 고칩니다' }, icon('pen', 'v2-kedit-ic'))),
       p.open ? el('div', { class: 'v2-ksp-b' }, ...kids) : null);
   };
   const build = (alloc: Record<string, number>): HTMLElement[] => {
-    if (!plans.length) return [el('p', { class: 'v2-empty', text: wikiCats ? '아직 분류가 없어요.' : '불러오는 중…' })];
+    if (!plans.length && !wikiCats) return [el('p', { class: 'v2-empty', text: '불러오는 중…' })];
+    const headRow = el('div', { class: 'v2-app-group v2-kgroup', role: 'presentation' },
+      el('span', { class: 'n', text: '분류' }),
+      el('a', { class: 'v2-kedit', href: '#/taxonomy', title: '묶음과 분류를 고칩니다' }, icon('pen', 'v2-kedit-ic'), el('span', { text: '편집' })));
+    //  분류가 하나도 없어도 [편집]은 선다(#6689) — 앱 목록에 분류체계가 없어서 여기가 첫 분류를 만들러 가는 입구다(새 워크스페이스).
+    if (!plans.length) return [headRow, el('p', { class: 'v2-empty', text: '아직 분류가 없어요.' })];
     return [
-      el('div', { class: 'v2-app-group v2-kgroup', role: 'presentation' },
-        el('span', { class: 'n', text: '분류' }),
-        el('a', { class: 'v2-kedit', href: '#/taxonomy', title: '분류체계 앱에서 묶음과 분류를 고칩니다' }, icon('pen', 'v2-kedit-ic'), el('span', { text: '편집' }))),
+      headRow,
       ...parts.map((x) => card(x, alloc[x.p.key] ?? x.rows.length)),
     ];
   };

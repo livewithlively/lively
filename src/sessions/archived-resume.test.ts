@@ -36,6 +36,12 @@ test("S3 — 중앙 기록 · 공유 루트 아래면 종전 그대로 중앙에
   assert.deepEqual(start(), { kind: "central" });
 });
 
+test("S3b #6706 — 끝난 격리 실행의 기록은 공유 루트 아래면 중앙에서 잇는다. 아니면 거기에 묻는다", () => {
+  assert.deepEqual(start({ nodeId: "guest-1", guestOff: true }), { kind: "central" });
+  assert.deepEqual(start({ nodeId: "guest-1", guestOff: true, underShared: false, cwd: "/work/linked/a" }), { kind: "probe", scope: "origin" });
+  assert.deepEqual(start({ nodeId: "guest-1", guestOff: false }), { kind: "probe", scope: "origin" });
+  assert.deepEqual(start({ nodeId: "mac" }), { kind: "probe", scope: "origin" });
+});
 test("S4 · S5 — 중앙 기록인데 공유 루트 밖이면 내 노드들에, 노드 기록이면 그 노드에 묻는다", () => {
   assert.deepEqual(start({ cwd: "/Users/lively/workspace/project/5954", underShared: false }), { kind: "probe", scope: "mine" }, "S4");
   //  S5 — 노드 기록은 폴더 글자가 중앙 공유 루트와 겹쳐 보여도 중앙에서 열지 않는다(그 대화 파일은 그 노드에 있다)
@@ -58,6 +64,14 @@ test("D14 ★#6123 — 그 대화가 그 컴퓨터의 라이블리 세션 안에
   assert.equal(p.sessionId, "box-sangmin-yoon-370e8bc3");
   assert.equal(p.fallback.status, 409, "그 세션이 이 사람 것이 아니면 라우트가 던질 종전 거절");
   assert.match(p.fallback.message, /열려 있어요\(프로세스 71183\)/);
+});
+
+test("D15 #6827 — 격리 실행의 세션은 프로세스 번호를 모른다. 그 세션을 열고, 거절하는 말에 번호를 지어내지 않는다", () => {
+  const p = decide([node({ probe: { ...ok, coord: null, running: { pid: 0, box: "box-a-1" } } })]);
+  assert.equal(p.kind, "open");
+  if (p.kind !== "open") return;
+  assert.equal(p.sessionId, "box-a-1");
+  assert.match(p.fallback.message, /에서 열려 있어요\. 같은 대화를/);
 });
 
 test("O1 · O2 · O3 · O4 ★#6123 — 그 세션은 이 사람의 것일 때만 연다(남의 세션 · 행 없음 · 신원 없음은 종전 거절)", () => {

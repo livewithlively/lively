@@ -42,7 +42,7 @@ function world(share = null) {
   };
   w.rt = createRuntime({
     policy: () => w.policy, messenger: (s) => (s === "slack" || s === "lively" ? w.messenger : null), executor: w.exec, account: async (q) => { w.asked.push(q); const a = typeof w.account === "function" ? w.account(q) : w.account; return { use: a.account, ...a }; },
-    isManager: async (_db, m) => m === "boss", stopped: (x) => { w.stops.push(x); }, later: (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); }, now: () => w.now ?? Date.now(),
+    isManager: async (_db, m) => m === "boss", get places() { return w.places; }, stopped: (x) => { w.stops.push(x); }, later: (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); }, now: () => w.now ?? Date.now(),
   });
   w.drain = async () => { while (w.quick.length) await w.quick.shift()(); };
   w.send = async (kind, payload, o = {}) => {
@@ -538,6 +538,7 @@ const T = {
   async "K1 받고 곧바로 죽어도 정비가 띄운다"() { const w = world(); const r = await w.say("해 줘", { hold: true }); w.quick.length = 0; const v = world(w); await v.rt.sweep(); await v.drain(); return [w.exec.of(r.runId).length === 1 && w.kinds(r.runId)[0] === "accepted", w.kinds(r.runId)]; },
   async "K2 끝났다는 알림을 놓쳐도 정비가 맞춘다 — 한 번만"() { const { w, id } = await running(); w.exec.end(w.ref(id), { status: "done", text: "답" }); const v = world(w); await v.rt.sweep(); await v.drain(); await v.rt.sweep(); await v.drain(); return [w.kinds(id).filter((k) => k === "completed").length === 1 && w.last(id).payload.text === "답" && w.policy.closed.includes(id), w.kinds(id)]; },
   async "K3 실행하던 곳이 사라졌으면 다시 띄우지 않고 알린다"() { const { w, id } = await running(); w.exec.lose(w.ref(id)); await w.rt.sweep(); await w.drain(); const e = w.last(id); return [e.kind === "failed" && e.payload.code === "executor_lost" && w.exec.of(id).length === 1, e]; },
+  async "K3-1 사라진 실행을 여기서 잇지 못했어도, 그사이 다른 쪽이 옮기고 있으면 실패로 끝내지 않는다"() { const { w, id } = await running(); let seen = 0; w.places = { next: async () => null, leaving: async () => ++seen > 1, strand: async () => false }; w.exec.lose(w.ref(id)); await w.rt.segmentEnded(w.ref(id)); await w.drain(); const r = await w.run(id); return [seen === 2 && !r.ended_at && !w.kinds(id).includes("failed"), [seen, r.state, w.kinds(id)]]; },
   async "K4 답을 저장하고 보내기 전에 죽어도 답은 나간다"() { const { w, id } = await running(); w.exec.end(w.ref(id), { status: "done", text: "답" }); await w.rt.segmentEnded(w.ref(id)); w.quick.length = 0; const v = world(w); await v.rt.sweep(); await v.drain(); return [w.last(id).kind === "completed" && w.policy.closed.includes(id), w.kinds(id)]; },
   async "K5 답을 고른 뒤 죽어도 이어 간다"() { const { w, id, waitId } = await waiting(); await w.send("choice", { waitId, optionIds: ["a"] }, { hold: true }); w.quick.length = 0; const v = world(w); await v.rt.sweep(); await v.drain(); return [w.exec.of(id).length === 2, w.exec.of(id).length]; },
   async "K6 중단을 받고 죽어도 정비가 실행기에 다시 멈추라고 한다"() { const { w, id } = await running(); await w.send("cancel", {}, { hold: true }); w.quick.length = 0; const v = world(w); await v.rt.sweep(); await v.drain(); return [w.exec.cancelled.includes(w.ref(id)), w.exec.cancelled]; },

@@ -339,5 +339,22 @@ await t("[F13s] «처음» 제목 헤더 꼴 — 200 글자 · 서로게이트 �
   assert.equal(decodeURIComponent(headTitleHeader("처음 지시")!), "처음 지시");
 });
 
+await t("[#6520] AI 를 바꾼 세션 — 다른 AI 의 앞 대화도 그 AI 의 형식으로 읽어 잇는다", async () => {
+  const sw = path.join(tmp, "switched"), home = path.join(sw, "sessions", "2026", "12", "24"); fs.mkdirSync(home, { recursive: true });
+  const old = "01a0a3f3-8e21-7b41-a203-8b58dfbca1c5", file = path.join(home, `rollout-2026-12-24T01-00-00-${old}.jsonl`);
+  const say = (role: string, type: string, text: string): string => JSON.stringify({ timestamp: "2026-12-24T01:00:00.000Z", type: "response_item", payload: { type: "message", role, content: [{ type, text }] } });
+  fs.writeFileSync(file, [say("user", "input_text", "코덱스에게 물은 것"), say("assistant", "output_text", "네")].join("\n") + "\n");
+  fs.utimesSync(file, 500, 500);
+  const cur = conv(sw, u(7), ["클로드에게 물은 것"], { mtime: 4000 });
+  const convs = [{ conv_uuid: old, transcript_path: file }], root = [path.join(sw, "sessions")];
+  assert.equal(knownConvFiles(claudeIo, convs, root).size, 0, "클로드 규약으로는 못 믿는다");
+  const foreignFiles = new Map([...knownConvFiles(codexIo, convs, root)].map(([c, f]) => [c, { file: f, io: codexIo }] as const));
+  const o = { curFile: cur, curUuid: u(7), curSize: sizeOf(cur), budget: 8 * MB, exclusive: false, known: [old] };
+  const without = await resolveConvChain(claudeIo, localTranscriptFs, o);
+  assert.deepEqual(without.map((c) => c.uuid), [u(7)], "알려 주지 않으면 종전대로 빠진다");
+  const chain = await resolveConvChain(claudeIo, localTranscriptFs, { ...o, foreignFiles });
+  assert.deepEqual(saysOf((await readThinChain(claudeIo, localTranscriptFs, chain, 8 * MB, "sw")).ndjson), ["코덱스에게 물은 것", "클로드에게 물은 것"]);
+});
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`harness-io/conv-chain: ${pass} passed`);

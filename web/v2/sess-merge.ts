@@ -17,6 +17,8 @@ export interface Sess {
   createdAt?: number;
   // 중앙 기록 좌표(대화 uuid) — 라이브 행에 접힌 기록(mergeSessions). 기록만 있는 행은 id 자체가 uuid 라 비어 있다.
   logId?: string | null; logNode?: string | null;
+  /** 접힌 기록이 말하는 마지막 활동(ms). lastSeen 은 박스가 도는 동안 «지금» 으로 밀리는데 이 값은 안 밀린다(기록은 턴 끝에만 올라온다) — v2/recent-sess. */
+  logAt?: number;
   // 접힌 기록의 **대화 제목**(= 그 세션에 처음 시킨 말). 멈춘 세션은 pane 제목(raw.title)이 비어 있어 이름 자리가
   //  프로젝트명 되풀이로 떨어지는데(dev 실측: 한 프로젝트의 지난 세션 7건 중 5건이 같은 이름), 이 값이 그 자리를 받는다.
   logTitle?: string | null;
@@ -231,6 +233,7 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
       //   기록의 last_seen 은 대화 기록이 말하는 마지막 활동 시각이다(session-log-store #2050).
       const lastMs = r.last_seen ? new Date(r.last_seen).getTime() : 0;
       if (Number.isFinite(lastMs) && lastMs > owner.lastSeen) owner.lastSeen = lastMs;
+      if (lastMs > (owner.logAt || 0)) owner.logAt = lastMs;
       if (r.title) { owner.logTitle = String(r.title); titleAt.set(owner, firstMsOf(r)); }   // 이름 자리의 폴백(위 logTitle 주석)
       if (!owner.projectId && r.project_id != null) owner.projectId = Number(r.project_id);
       if (!owner.trashedAt && r.trashed_at) { owner.trashedAt = String(r.trashed_at); owner.trashedWith = r.trashed_with != null ? Number(r.trashed_with) : null; }   // 두 이름 중 한쪽에만 표식이 있어도 그 세션은 휴지통
@@ -270,6 +273,7 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     if (firstMs && (!target.createdAt || firstMs < target.createdAt)) target.createdAt = firstMs;
     const lastMs = r.last_seen ? new Date(r.last_seen).getTime() : 0;
     if (Number.isFinite(lastMs) && lastMs > target.lastSeen) target.lastSeen = lastMs;
+    if (lastMs > (target.logAt || 0)) target.logAt = lastMs;
     if (!target.projectId && r.project_id != null) target.projectId = Number(r.project_id);
     //  #6254 — 사슬의 **가장 오래된 대화**가 이 세션의 «처음» 이다. 옮겨 간 새 대화의 제목은 옮기기 직전 대화의 꼬리에서 나온다
     //   (실측: 새 대화 4f2fcdfc 의 제목이 «안녕» — 압축 뒤 옮겨 담긴 꼬리의 첫 말). 이름 자리의 폴백과 콘솔의 «처음 시킨 것»
@@ -302,6 +306,7 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     win.altIds = [...(win.altIds || []), ...(lose.altIds || []), lose.id];
     if (!win.projectId && lose.projectId) win.projectId = lose.projectId;
     if (lose.lastSeen > win.lastSeen) win.lastSeen = lose.lastSeen;   // #5577 같은 대화다 — 마지막으로 일한 때는 둘 중 늦은 쪽(대화 기록은 먼저 선 박스에 접힌다)
+    if ((lose.logAt || 0) > (win.logAt || 0)) win.logAt = lose.logAt;
     if (!win.trashedAt && lose.trashedAt) { win.trashedAt = lose.trashedAt; win.trashedWith = lose.trashedWith ?? null; }
     //  #6254 — 옛 대화를 쥔 박스가 지면 그 대화가 이 세션의 «처음» 이다 — 시작 시각(이른 쪽)과 대화 제목(더 오래된 대화의 것)을 넘긴다.
     if (lose.createdAt && (!win.createdAt || lose.createdAt < win.createdAt)) win.createdAt = lose.createdAt;

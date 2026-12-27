@@ -63,7 +63,7 @@ async function PAGE_MAIN() {
   localStorage.setItem("lively_ui_token", "t");
   const SC = (new Function(document.getElementById("src").textContent + "\n;return SC;"))();
   const live = (id) => ({ id, label: "「회의록」 앱 시험", live: true, alive: true, node: null, owned: true, stateKey: "idle", stateLabel: "쉬는 중",
-    projectId: null, projectName: "", raw: { harness: "claude", chatMode: "tmux", runtimeMode: "terminal", chat: { read: true, answer: true },
+    projectId: null, projectName: "", raw: { harness: "claude", chat: { read: true, answer: true },
       claudeSessionId: "uuid-" + id, agentState: "idle", lastActive: Math.floor(Date.now() / 1000) - 60 } });
   const mount = (id, opts, tryWrap) => {
     const box = document.createElement("div");

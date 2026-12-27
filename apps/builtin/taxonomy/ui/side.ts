@@ -5,7 +5,7 @@
 import type { AppSide } from '../../../../web/app-ui.js';
 import { hasScope } from '@lively/shell';
 import { el, icon, sv } from '@lively/ui';
-import { loadTaxonomy, onSide, openForm, openGroupManager, taxonomyData } from './app.js';
+import { loadTaxonomy, onSide, openForm, openGroupManager, reloadTaxonomy, taxonomyData } from './app.js';
 import { catId, fixList, groupKeyOf, isArchived, isEmptyCat, knowledgeOf } from './map.js';
 
 const taxClosed = new Set<string>();
@@ -28,7 +28,6 @@ export function taxonomySide(redraw: () => void): AppSide {
   const fmtN = (n: number): string => Number(n).toLocaleString('en-US');
   const active = d ? d.cats.filter((c) => !isArchived(c)) : [];
   const fixN = d ? fixList(d.cats, d.counts).length : null;
-  const reload = (): void => { loadTaxonomy(redraw, true); };
 
   //  묶음(sort 순) + 모르는 묶음 · 묶음 없음은 맨 끝 한 카드(그런 분류가 있을 때만). 전체 지도(planTaxMap)와 같은 규칙.
   const groups = d ? [...d.groups].sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0)) : [];
@@ -85,7 +84,7 @@ export function taxonomySide(redraw: () => void): AppSide {
     return [
       el('div', { class: 'v2-app-group v2-kgroup', role: 'presentation' },
         el('span', { class: 'n', text: '묶음' }),
-        edit ? el('button', { class: 'v2-kedit', type: 'button', title: '묶음 이름 · 순서 · 새 묶음 · 지우기', onclick: () => openGroupManager(reload) },
+        edit ? el('button', { class: 'v2-kedit', type: 'button', title: '묶음 이름 · 순서 · 새 묶음 · 지우기', onclick: () => openGroupManager(reloadTaxonomy) },
           icon('pen', 'v2-kedit-ic'), el('span', { text: '정리' })) : null),
       ...parts.map((x) => card(x, alloc[x.g.key] ?? x.rows.length)),
     ];
@@ -96,7 +95,7 @@ export function taxonomySide(redraw: () => void): AppSide {
   return {
     count: d ? active.length : null, label: '묶음', order, sizes, forced, build,
     acts: [edit ? el('button', { class: 'v2-app-new', type: 'button', 'aria-label': '새 분류', title: '새 분류를 만듭니다',
-      onclick: () => void openForm(null, reload) },
+      onclick: () => void openForm(null, reloadTaxonomy) },
       sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' }))) : null],
     top: [el('nav', { class: 'v2-kviews', 'aria-label': '분류 모아 보기' },
       fixRow('#/taxonomy', 'chart', '전체 지도', d ? active.length : null, at.view === 'map', '전체 지도: 묶음마다 분류와 지식 수 · 프로젝트 수'),

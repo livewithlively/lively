@@ -19,6 +19,7 @@
 .apg-tile { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; margin: 0 auto 22px; border-radius: 14px;
   background: var(--ink-sub); color: var(--surface); font-size: 26px; line-height: 1; font-weight: 800; }
 .apg-title { margin: 0; font-size: 28px; line-height: 1.3; font-weight: 800; color: var(--ink); letter-spacing: -.02em; overflow-wrap: anywhere; text-wrap: balance; }
+.apg-card[data-team="true"] .apg-title { word-break: keep-all; }
 .apg-body { margin: 12px 0 0; font-size: 15.5px; line-height: 1.6; color: var(--ink-sub); }
 .apg-body b { font-weight: 700; color: var(--ink); }
 .apg-sub { margin: 16px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--muted); text-wrap: balance; }
@@ -127,8 +128,30 @@
   .apg-acts .btn { flex: 1 1 auto; }
 }
 
-/* ── 받는 중 — 위에는 넘겨 보는 리브 소개, 아래에는 받은 양 직선 막대 하나(원준 2026-12-22). ── */
-.apg-card[data-step="recv"] { width: min(540px, 100%); padding-top: 24px; }
+/* ── 받는 중 — 받은 양 고리 하나(2026-12-10: 곁에 있던 파일 올리기는 앱의 처음 설정으로 갔다). 팀 온보딩(data-team)은 아래 막대(.apg-bar)를 쓴다. ── */
+.apg-dl { display: flex; flex-direction: column; align-items: center; text-align: center; margin-top: 28px; }
+.apg-ring:not(.apg-bar) { position: relative; width: 168px; height: 168px; }
+.apg-ring-svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.apg-ring-bg { fill: none; stroke: var(--bg-tint-2); stroke-width: 10; }
+.apg-ring-arc { fill: none; stroke: var(--apg-accent); stroke-width: 10; stroke-linecap: round; transition: stroke-dashoffset .5s ease; }
+.apg-ring.apg-spin .apg-ring-svg { animation: apg-spin 1.4s linear infinite; }
+.apg-ring[data-face="stopped"] .apg-ring-arc { stroke: var(--muted); }
+/* 숫자가 고리 한가운데 선다 — 아랫줄(받은 양 · 완료)은 그 밑에 매달려 숫자를 밀어 올리지 않는다. */
+.apg-ring-mid { position: absolute; inset: 0; display: grid; place-items: center; }
+.apg-ring-mid .apg-ring-pct { font-size: 30px; line-height: 1.1; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.apg-ring[data-face="counting"] .apg-ring-mid .apg-ring-pct, .apg-ring[data-face="stopped"] .apg-ring-mid .apg-ring-pct { font-size: 20px; }
+/* 받은 양을 모를 때(blind) — 돌지 않는 빈 고리 한가운데 받기 그림 하나. 그 밖의 얼굴에서는 숨긴다. */
+.apg-ring-ico { display: none; width: 44px; height: 44px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.apg-ring[data-face="blind"] .apg-ring-ico { display: block; grid-area: 1 / 1; }
+.apg-ring[data-face="blind"] .apg-ring-pct { display: none; }
+.apg-ring-mid .apg-ring-sub { position: absolute; left: 0; right: 0; top: calc(50% + 20px); text-align: center; font-size: 12.5px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; }
+.apg-ring[data-face="counting"] .apg-ring-mid .apg-ring-sub { top: calc(50% + 14px); }
+.apg-dl-say { margin-top: 12px; text-align: center; }
+@keyframes apg-spin { to { transform: rotate(270deg); } }
+@media (prefers-reduced-motion: reduce) { .apg-ring.apg-spin .apg-ring-svg { animation: none; } .apg-ring-arc { transition: none; } }
+
+/* ── 받는 중(팀 온보딩) — 위에는 넘겨 보는 리브 소개, 아래에는 받은 양 직선 막대 하나(원준 2026-12-22). ── */
+.apg-card[data-team="true"][data-step="recv"] { width: min(540px, 100%); padding-top: 24px; }
 .apg-tour { text-align: left; --tv-ink: #15233b; --tv-line: rgba(18, 24, 38, .07); --tv-shadow: 0 22px 44px -24px rgba(16, 40, 60, .45), 0 2px 6px -2px rgba(16, 40, 60, .08), 0 0 0 1px rgba(18, 24, 38, .05); --tv-accent-ink: color-mix(in srgb, var(--apg-accent) 62%, #06281f); }
 .apg-tour-stage { position: relative; height: 340px; border-radius: 28px; overflow: hidden; isolation: isolate;
   background:
@@ -155,7 +178,7 @@
 .apg-tv-av { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; font-style: normal; font-size: 13px; font-weight: 700; color: #fff; background: linear-gradient(140deg, #5b8cff, #3558e0); object-fit: cover; }
 .apg-tv-av[data-tone="b"] { background: linear-gradient(140deg, #ffa45e, #ee6a3a); } .apg-tv-av[data-tone="c"] { background: linear-gradient(140deg, #9a7bff, #6a46e8); }
 .apg-tv-av[data-tone="d"] { background: linear-gradient(140deg, #ff7fa6, #e0457a); } .apg-tv-av[data-tone="x"] { background: #a3a9b5; }
-.apg-tv-liv { border-radius: 9px; background: color-mix(in srgb, var(--apg-accent) 32%, #fff); }
+.apg-tv-av.apg-tv-liv { border-radius: 9px; background: #e0f5ee; }   /* 사람 아바타의 바탕색(파랑)이 리브 뒤로 비치지 않게 한 단 세게 적는다(원준 2026-12-23) */
 .apg-tv-win { width: 100%; border-radius: 16px; background: #fff; box-shadow: var(--tv-shadow); overflow: hidden; text-align: left; }
 .apg-tv-msg { display: flex; gap: 9px; align-items: flex-start; }
 .apg-tv-msg + .apg-tv-msg { margin-top: 12px; }
@@ -265,7 +288,7 @@
 .apg-tv-sub[data-ai="claude"] { left: 15%; } .apg-tv-sub[data-ai="codex"] { right: 15%; }
 .apg-tv-logo { display: grid; width: 34px; height: 34px; color: #111; } .apg-tv-logo svg { width: 100%; height: 100%; }
 .apg-tv-sub b { margin-top: 4px; font-size: 13.5px; font-weight: 800; }
-.apg-tv-sub span { padding: 1px 7px; border-radius: 7px; font-size: 10.5px; font-weight: 650; color: #6b7280; background: #f0f1f4; }
+.apg-tv-sub > span:last-child { padding: 1px 7px; border-radius: 7px; font-size: 10.5px; font-weight: 650; color: #6b7280; background: #f0f1f4; }
 .apg-tv-subs .apg-tv-core-lg { left: 50%; top: 168px; width: 84px; height: 84px; margin: -42px 0 0 -42px; border-radius: 26px; }
 .apg-tv-subs .apg-tv-chip { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); white-space: nowrap; }
 .apg-tv.apg-on .apg-tv-sub { animation: apg-s-05 var(--tv-loop) infinite both; } .apg-tv.apg-on .apg-tv-sub[data-ai="codex"] { animation-name: apg-s-15; }
@@ -320,28 +343,24 @@
 @keyframes apg-tv-chk2 { 0%, 54% { background: transparent; box-shadow: inset 0 0 0 1.5px #d5d9e0; } 58%, 100% { } }
 @keyframes apg-tv-chk3 { 0%, 66% { background: transparent; box-shadow: inset 0 0 0 1.5px #d5d9e0; } 70%, 100% { } }
 @keyframes apg-tv-move { 0%, 6% { left: 78%; top: 18%; opacity: 0; } 10% { left: 78%; top: 18%; opacity: 1; } 30%, 93% { left: 21%; top: 71%; opacity: 1; } 100% { left: 21%; top: 71%; opacity: 0; } }
-/* 받은 양 — 맨 아래 직선 막대 */
-.apg-dl { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--bg-tint-2); text-align: left; }
-.apg-card[data-step="recv"] .apg-dl .apg-title { margin: 0; font-size: 13.5px; font-weight: 650; letter-spacing: 0; color: var(--muted); }
-.apg-ring { display: block; }
+/* 받은 양(팀 온보딩) — 맨 아래 직선 막대 */
+.apg-card[data-team="true"] .apg-dl { display: block; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--bg-tint-2); text-align: left; }
+.apg-card[data-team="true"][data-step="recv"] .apg-dl .apg-title { margin: 0; font-size: 13.5px; font-weight: 650; letter-spacing: 0; color: var(--muted); }
 .apg-bar { position: relative; margin-top: -19px; }
 .apg-bar-row { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; min-height: 20px; }
-.apg-ring-pct { font-size: 15px; line-height: 20px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
-.apg-ring-sub { order: -1; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.apg-bar .apg-ring-pct { font-size: 15px; line-height: 20px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.apg-bar .apg-ring-sub { order: -1; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .apg-bar-track { position: relative; height: 8px; margin-top: 10px; border-radius: 4px; overflow: hidden; background: var(--bg-tint-2); }
 .apg-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 4px; background: var(--apg-accent); transition: width .5s ease; }
 .apg-bar.apg-spin .apg-bar-fill { animation: apg-slide 1.3s ease-in-out infinite; }
 .apg-bar[data-face="stopped"] .apg-bar-fill { background: var(--muted); }
 /* 받은 양을 모를 때(blind) — 빈 막대 곁에 받기 그림 하나. 그 밖의 얼굴에서는 숨긴다. */
-.apg-ring-ico { display: none; align-self: center; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.apg-bar[data-face="blind"] .apg-ring-ico { display: block; }
-.apg-bar[data-face="blind"] .apg-ring-pct { display: none; }
-.apg-dl-say { margin-top: 10px; text-align: left; }
-.apg-dl-say:empty { display: none; }
-.apg-card[data-step="recv"] .apg-acts { justify-content: flex-end; margin-top: 16px; }
-.apg-card[data-step="recv"] .apg-acts .btn { min-height: 36px; padding-inline: 16px; font-size: 13.5px; }
+.apg-bar .apg-ring-ico { align-self: center; width: 18px; height: 18px; }
+.apg-card[data-team="true"] .apg-dl-say { margin-top: 10px; text-align: left; }
+.apg-card[data-team="true"] .apg-dl-say:empty { display: none; }
+.apg-card[data-team="true"][data-step="recv"] .apg-acts { justify-content: flex-end; margin-top: 16px; }
+.apg-card[data-team="true"][data-step="recv"] .apg-acts .btn { min-height: 36px; padding-inline: 16px; font-size: 13.5px; }
 @keyframes apg-slide { 0% { left: -28%; } 100% { left: 100%; } }
-@keyframes apg-spin { to { transform: rotate(270deg); } }
 @media (prefers-reduced-motion: reduce) { .apg-bar.apg-spin .apg-bar-fill { animation: none; } .apg-bar-fill, .apg-tv { transition: none; } .apg-tv.apg-on * { animation: none !important; } }
 @media (max-width: 560px) { .apg-tour-stage { height: 320px; border-radius: 22px; } .apg-tour-t { font-size: 23px; } .apg-tv { padding: 14px; } .apg-tv[data-scene="multi"] { padding: 12px 14px; } .apg-tv-slack { grid-template-columns: 92px minmax(0, 1fr); } .apg-tv-rec { width: 150px; } .apg-tv-page { grid-template-columns: minmax(0, 1fr); } .apg-tv-todo { display: none; } }
 
@@ -350,13 +369,10 @@
 /* 열린 뒤 «N초 뒤에 이 탭을 닫아요» — 숫자가 바뀌어도 줄이 흔들리지 않게(2026-12-09 원준 · 카운트다운). */
 .apg-count { font-variant-numeric: tabular-nums; }
 
-/* (#6584 원준 2026-12-21) 받기 얼굴 — 리브 얼굴 + 앱을 받아야 하는 까닭 세 가지. */
+/* (#6584 원준 2026-12-21) 받기 얼굴(팀 온보딩) — 리브 얼굴 + 앱을 받아야 하는 까닭 세 가지. */
 .apg-liv { display: block; width: 88px; height: 88px; margin: 0 auto 18px; border-radius: 50%; background: color-mix(in srgb, var(--apg-accent) 16%, transparent); object-fit: cover; user-select: none; }
-.apg-why { display: flex; flex-direction: column; gap: 0; margin: 24px 0 0; padding: 4px 20px; list-style: none; border-radius: 18px; background: var(--surface, #fff); box-shadow: 0 0 0 1px var(--bg-tint-2), 0 14px 30px -22px rgba(16, 40, 60, .45); text-align: left; }
-.apg-why li { display: flex; align-items: center; gap: 14px; padding: 15px 0; } .apg-why li + li { border-top: 1px solid var(--bg-tint-2); }
-.apg-why li b { font-size: 16px; line-height: 1.4; font-weight: 750; letter-spacing: -.01em; color: var(--ink); }
-.apg-card[data-step="get"] .apg-body { word-break: keep-all; text-wrap: balance; }
-.apg-card[data-step="get"] { width: min(540px, 100%); }
+.apg-card[data-team="true"][data-step="get"] .apg-body { word-break: keep-all; text-wrap: balance; }
+.apg-card[data-team="true"][data-step="get"] { width: min(540px, 100%); }
 
 /* ── unslop 손질안 (원준 2026-12-23 «Unslop 스킬 써서 온보딩 화면 수정 · 전후 비교해 고를게») — 원준이 전후 비교를 보고 골랐다.
    기준: unslop(Damir Sokolovsky @heydamir, github.com/heydamir/unslop, CC BY 4.0)의 징후 목록과 한글 규칙(cjk.md). 손질 수준은 «가벼움»: 색 · 글꼴 · 배치는 그대로 두고 감사에서 걸린 것만 고친다.
@@ -368,14 +384,14 @@
 .apg-tv.apg-on .apg-tv-core { animation: none; }
 .apg-tour-t { font-weight: 700; letter-spacing: -.02em; }
 .apg-tour-t em { color: inherit; }
-.apg-why { padding: 4px 20px; border-radius: 16px; box-shadow: 0 0 0 1px var(--bg-tint-2); }
-.apg-why li { gap: 12px; padding: 16px 0; }
-.apg-why li b { font-weight: 700; letter-spacing: 0; }
 .apg-tv-cur em { padding-left: 9px; }
-/* (원준 2026-12-23) 앱 받기 — «앱에서 할 일» 두 줄. 줄 앞은 그 서비스의 로고다. */
-.apg-whyb { margin: 24px 0 0; } .apg-whyb .apg-why { margin: 0; }
-.apg-why-t { margin: 0 0 8px 4px; font-size: 13.5px; font-weight: 700; color: var(--ink); text-align: left; }
-.apg-why-ics { flex: none; display: flex; justify-content: flex-end; width: 60px; font-style: normal; }
-.apg-why-lg { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: #fff; color: #0d0d0d; box-shadow: 0 0 0 1px var(--bg-tint-2), 0 2px 6px -2px rgba(16, 40, 60, .2); }
-.apg-why-lg + .apg-why-lg { margin-left: -8px; }
-.apg-why-lg svg { display: block; width: 19px; height: 19px; }
+/* (원준 2026-12-23 «로고 가로 세로 안 맞아 · 둥근 카드 두 줄이 별로다») 앱 받기 — «앱에서 할 일» 두 칸. 로고를 크게, 글은 그 아래.
+   계정 서버의 앱 받기 화면(lvly-cloud getapptour.ts .ga-todo)과 같은 모양이다. 로고 칸은 정사각형이고 로고는 그 한가운데 선다. */
+.apg-whyb { margin: 24px 0 0; }
+.apg-why-t { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--muted); text-align: center; }
+.apg-why { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin: 14px 0 0; padding: 0; list-style: none; }
+.apg-why li { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 0 8px; } .apg-why li + li { border-left: 1px solid var(--bg-tint-2); }
+.apg-why li b { max-width: 8.2em; font-size: 15.5px; line-height: 1.45; font-weight: 700; letter-spacing: -.02em; color: var(--ink); text-align: center; word-break: keep-all; text-wrap: balance; }
+.apg-why-ics { display: flex; justify-content: center; gap: 8px; font-style: normal; }
+.apg-why-lg { display: grid; place-items: center; flex: none; width: 54px; height: 54px; border-radius: 16px; background: #fff; color: #0d0d0d; box-shadow: 0 0 0 1px rgba(21, 35, 59, .07), 0 8px 20px -8px rgba(21, 35, 59, .28); }
+.apg-why-lg svg { display: block; width: 30px; height: 30px; }

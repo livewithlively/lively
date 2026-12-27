@@ -35,6 +35,7 @@ function fake(on: (id: string) => Promise<boolean>, installed: Record<string, un
     persistRuntimeAsset: async () => { calls.push("persistRuntime"); },
     withAppInstallLock: async (_id, fn) => fn(),
     removeInstalledApp: async (app) => { calls.push(`remove:${(app as { id: string }).id}`); return { components: 0, snapshot: null, app_folder: { archived: null } }; },
+    appInUse: async () => false,
   } as SeedDeps & { calls: string[] };
 }
 

@@ -27,6 +27,11 @@ export async function ownerOf(a: Account): Promise<string | null> {
 }
 /** 방금 로그인했다 — 앞에 난 막힘을 지우고, 기억해 둔 로그인의 사실을 버린다. */
 export async function loggedInAgain(a: Account): Promise<void> { logins.forget(a.id); await store.setBlock(a, null); }
+/** 자격 저장소의 로그인을 사람이 새로 넣거나 지웠다(#6830). 그 사람의 계정이 다른 로그인으로 바뀌었으니 앞에 난 막힘은 지난 일이다. AI 로그인이 아니면 아무 일도 하지 않는다. */
+export async function storedLoginChanged(memberId: string, kind: unknown, scopeKey: unknown): Promise<void> {
+  const k = String(kind ?? "").trim().toLowerCase(), provider = k === "claude_setup_token" ? "anthropic" : k === "codex_auth_json" ? "openai" : null;
+  if (provider && !String(scopeKey ?? "").trim()) await loggedInAgain({ kind: "login", provider, id: memberId });
+}
 /** 워크스페이스 API 키 — 있나 · 언제 등록했나(ms). */
 export async function workspaceKey(): Promise<{ has: boolean; since: number | null }> {
   const { workspaceApiKey, ANTHROPIC_KEY_KIND } = await import("../ai-runs/live.js");

@@ -106,7 +106,7 @@ async function PAGE_MAIN() {
   const row = (id, alive, extra) => ({ id, label: "거두기 시험", live: true, alive, node: null, owned: true, stateKey: alive ? "idle" : "restorable",
     stateLabel: alive ? "쉬는 중" : "중단됨", projectId: null, projectName: "",
     ...(extra || {}),
-    raw: { harness: "claude", chatMode: "tmux", runtimeMode: "terminal", chat: { read: true, answer: true }, claudeSessionId: "uuid-" + id,
+    raw: { harness: "claude", chat: { read: true, answer: true }, claudeSessionId: "uuid-" + id,
       agentState: alive ? "idle" : "offline", working: false, lastActive: now - 30, restorable: !alive, ...(alive ? {} : { endNote: { why: "stop", at: now - 5 } }), ...((extra && extra.raw) || {}) } });
   const mount = (id, alive, opts) => {
     const box = document.createElement("div");
@@ -175,7 +175,7 @@ async function PAGE_MAIN() {
     await say(e2.box, "거둘 말 E2");
     await esc();
     R.e2Cancel = of("box-e2", "outbox/cancel").length;
-    R.e2Keys = of("box-e2", "keys").map((p) => p[2]);
+    R.e2Keys = of("box-e2", "keys").map((p) => p[2].action);
     R.e2Bubbles = bubbles(e2.box, "거둘 말 E2");
     R.e2Back = input(e2.box).value;
     unmount(e2);
@@ -202,7 +202,7 @@ async function PAGE_MAIN() {
     await say(e4.box, "이미 들어간 말 E4", 900);
     await esc();
     R.e4Cancel = of("box-e4", "outbox/cancel").length;
-    R.e4Keys = of("box-e4", "keys").map((p) => p[2]);
+    R.e4Keys = of("box-e4", "keys").map((p) => p[2].action);
     unmount(e4);
 
     //  E5 — 거둘 때 입력칸에 그새 쓰던 글이 있다.
@@ -317,12 +317,12 @@ check(R.e1Cancel && R.e1Cancel.length === 1 && Array.isArray(R.e1Cancel[0].ids) 
   "★ E1 대화창 Esc — 대기 중인 그 말을 큐에서 거둔다(typed_only 없음)", { cancel: R.e1Cancel, queue: R.e1Queue });
 check(R.e1Bubbles === 0 && R.e1Back === "거둘 말 E1", "E1 말풍선을 걷고 글을 입력칸에 돌려준다", { bubbles: R.e1Bubbles, back: R.e1Back });
 check(R.e1Keys === 0, "E1 아직 안 친 말엔 Escape 키를 보내지 않는다(뜨는 중인 하네스의 창이 닫힌다)", R.e1Keys);
-check(R.e2Cancel === 1 && eq(R.e2Keys, [{ action: "interrupt" }]), "★ E2 이미 AI 입력칸에 닿은 말 — 거두고 Escape 도 보낸다", { cancel: R.e2Cancel, keys: R.e2Keys });
+check(R.e2Cancel === 1 && eq(R.e2Keys, ["interrupt"]), "★ E2 이미 AI 입력칸에 닿은 말 — 거두고 Escape 도 보낸다", { cancel: R.e2Cancel, keys: R.e2Keys });
 check(R.e2Bubbles === 0 && R.e2Back === "", "E2 말풍선을 걷고, 글은 돌려주지 않는다(터미널 입력칸에 있다)", { bubbles: R.e2Bubbles, back: R.e2Back });
 check(R.e3Restore === 1, "배선 — 멈춘 세션에 말을 걸어 되살리는 중이다", R.e3Restore);
 check(R.e3Back === "거둘 말 E3" && R.e3Bubbles === 0, "★ E3 되살리는 중 Esc — 말풍선을 걷고 글을 곧바로 입력칸에 돌려준다", { back: R.e3Back, bubbles: R.e3Bubbles });
 check(R.e3Prompt === 0 && R.e3BackAfter === "거둘 말 E3", "★ E3 되살아난 뒤에도 그 말은 넣지 않는다", { prompt: R.e3Prompt, back: R.e3BackAfter });
-check(R.e4Cancel === 0 && eq(R.e4Keys, [{ action: "interrupt" }]), "E4 거둘 말이 없으면 종전대로 Escape 키(멈춤)만 보낸다", { cancel: R.e4Cancel, keys: R.e4Keys });
+check(R.e4Cancel === 0 && eq(R.e4Keys, ["interrupt"]), "E4 거둘 말이 없으면 종전대로 Escape 키(멈춤)만 보낸다", { cancel: R.e4Cancel, keys: R.e4Keys });
 check(R.e6Cancel === 1 && R.e6Back === "거둘 말 E6", "★ E6 화면이 «도는 중» 이 아니어도(오래 조용하던 세션) Esc 는 대기 중인 말을 거둔다", { cancel: R.e6Cancel, back: R.e6Back, busy: R.e6Busy });
 check(R.e7Cancel === 1, "E7 그 판에서 대화창 밖의 칸에서 누른 Esc 는 보낸 말을 거두지 않는다", R.e7Cancel);
 check(R.e8Cancel >= 1 && R.e8Keys === 0 && R.e8Back === "거둘 말 E8", "★ E8 Esc 를 연달아 눌러도 — 안 친 말엔 Escape 키가 가지 않고 글은 한 번만 돌아온다", { cancel: R.e8Cancel, keys: R.e8Keys, back: R.e8Back });

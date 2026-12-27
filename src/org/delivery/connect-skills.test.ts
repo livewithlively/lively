@@ -441,7 +441,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.match(rule, /«라이블리 liv-connect 스킬로 …» 로 시작했으면 가져오기 화면이 맡긴 연결/, "★ S14 일반 세션(사이드바 [웹]이 맞다)과 가르는 조건이 없다");
   assert.match(rule, /`visible_to_human: false`/, "S14 사람이 아직 안 볼 때의 말이 없다");
   //  화면이 실제로 그 말로 시작하나 — 맡기는 말이 바뀌면 위 조건이 조용히 죽는다.
-  const view = fs.readFileSync(path.join(SRC_DIR, "../../../../web/lib/connect-hub-view.ts"), "utf8");
+  const view = fs.readFileSync(path.join(SRC_DIR, "../../../../apps/builtin/connect/ui/hub-model.ts"), "utf8");
   assert.match(view, /라이블리 liv-connect 스킬로/, "★ S14 가져오기가 맡기는 말이 «라이블리 liv-connect 스킬로» 로 시작하지 않는다");
   assert.match(common.slice(common.indexOf("### 하지 말 것")), /«이 세션을 열고» · «오른쪽 사이드바의 \[웹\]을» 이라고 안내하는 것/, "★ S14 «하지 말 것» 에 없다");
   ok("S14 가져오기가 맡긴 연결은 «가져오기를 열면» 이라고 안내한다(세션 · 사이드바를 말하지 않는다)");

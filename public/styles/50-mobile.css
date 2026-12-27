@@ -399,10 +399,6 @@
   .v2-noti-row .v2-noti-dot { margin-top: 6px; }
   /* 외부 앱 연결 — 통계 셋은 한 줄로 흐르고, 찾기 칸은 그 아래 전폭. */
   .cn-top { flex-direction: column; align-items: stretch; gap: 10px; }
-  .cn-sum { flex-wrap: wrap; gap: 8px 16px; }
-  .cn-sum-i { white-space: nowrap; }
-  .cn-find { width: 100%; }
-  .cn-head { align-items: flex-start; gap: 10px; }
   /* 지난 세션·휴지통 — 표 줄은 이름이 꺾이고 부제는 아래로. */
   .v2-bin-row { flex-wrap: wrap; row-gap: 2px; }
   .v2-bin-row .tw { flex: 1 1 200px; flex-wrap: wrap; }
@@ -723,7 +719,9 @@
   .sc-wrap > .sc-head > .sc-head-r { flex: none; gap: 2px; padding: 1px 3px; }
   /* 떠 있는 단추가 가리는 자리 — 이어서 여는 중 같은 안내 줄은 그 아래로 내린다. */
   .sc-wrap > .sc-wait { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
-  .sc-wrap > .sc-wait:not([hidden]) ~ .sc-wait { margin-top: 0; }  /* 줄이 둘이면 위의 것만 머리줄을 비켜난다 */
+  .sc-wrap > .sc-ask { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
+  .sc-wrap > .sc-ask:not([hidden]) ~ .sc-wait { margin-top: 0; }  /* 줄이 둘이면 위의 것만 머리줄을 비켜난다 */
+  .livc-tui .sc-ask .btn { padding: 12px 0; }  /* 손가락으로 누를 높이 */
   /* #4940 — 터미널을 볼 때 머리줄 아래로 옮긴 리브 물음 카드도 같은 이유로 내린다(바로 위 안내 줄이 보이면 그 줄이 이미 내려 준다). */
   .sc-wrap > .sc-wait[hidden] + .sc-liv-askdock:not(:empty) { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
   .sc-wrap .sc-titlebox { min-width: 0; flex: 0 1 auto; }
@@ -896,9 +894,14 @@
   .v2-phone-home-recents { margin-top: 16px; }
   .v2-phone-home-section-head, .v2-home-apps-head { min-height: 44px; gap: 12px; }
   .v2-phone-home-section-head h2, .v2-home-apps-k { font-size: 17px; line-height: 22px; font-weight: 650; }
+  .v2-phone-home-section-head h2 { flex: none; white-space: nowrap; }
   .v2-phone-home-section-head h2 a { display: inline-flex; align-items: center; min-height: 44px; }
   .v2-phone-home-status { gap: 6px; font-size: 15px; line-height: 20px; }
   .v2-phone-home-statuses { flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }
+  .v2-phone-home-section-head > .v2-phone-home-statuses { margin-right: auto; justify-content: flex-start; }
+  /* 최근 세션 [더 보기] — 바로 아래 「모든 앱」 단추(.v2-home-apps-all)를 그대로 쓴다. 펼친 뒤 목록 끝의 것(.next)은 줄 전체가 과녁이다. */
+  .v2-phone-home-more { flex: none; white-space: nowrap; }
+  .v2-phone-home-more.next { width: 100%; justify-content: center; }
   .v2-phone-home-session { min-height: 44px; gap: 12px; }
   .v2-phone-home-session:nth-of-type(n+2) { display: flex; }
   .v2-phone-home-session-title { font-size: 17px; line-height: 24px; font-weight: 550; }
@@ -990,8 +993,10 @@
   .sc-mode-term::before { content: ''; position: absolute; z-index: 5; top: 0; left: 0; right: 0; height: max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px)); pointer-events: none;
     background: color-mix(in srgb, var(--bg) 84%, transparent); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
     -webkit-mask-image: linear-gradient(#000 72%, transparent); mask-image: linear-gradient(#000 72%, transparent); }
+  .sc-mode-term > .sc-ask,
   .sc-mode-term > .sc-wait,
   .sc-mode-term > .sc-wait[hidden] + .sc-liv-askdock:not(:empty) { margin-top: calc(56px + max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px))); }
+  .sc-wrap > .sc-ask:not([hidden]) ~ .sc-wait, .sc-wrap > .sc-ask:not([hidden]) ~ .sc-liv-askdock:not(:empty) { margin-top: 0; }  /* #6787 — 위 줄이 이미 머리줄을 비켜났다 */
 
   /* 세션 자료 서랍의＋가 탭에 밀려 사라지지 않게 한다. */
   .pn-wrap { --pn-head-h: 52px; }
@@ -1143,3 +1148,20 @@
   .v2-inbox .v2-now-h > .v2-k { font-family: inherit; font-size: 15px; line-height: 21px; letter-spacing: 0; text-transform: none; }
   .hlayer-head > .hint-i { width: 44px; height: 44px; }
 }
+/* ── #6565 휴대폰 공유 창(/ui/?share=1 · web/v2/share-sheet.ts) ─────────────────────────────────────────────
+   아이폰 공유 확장 · 안드로이드 공유 받기가 띄우는 한 장 — 홈의 시키는 칸만 담는다. 셸 그리드(레일 · 사이드바 · 곁칸)를 쓰지 않는다.
+   칸의 모양(프로젝트 · 선행 두 칸 · 카드 · 펄스 점)은 폰 홈 규칙(.v2-home-launch)을 그대로 받고, 여기서는 자리만 잡는다:
+   위에 [취소] · 제목 한 줄, 그 아래 칸이 **위에서부터** 선다(홈은 화면 가운데 — 공유 창은 키보드가 아래를 덮는다). */
+#v2-root.v2-share-root { display: block; grid-template-columns: none; height: auto; min-height: 100vh; min-height: 100dvh; background: var(--bg); color: var(--ink); }
+.v2-share { display: flex; flex-direction: column; box-sizing: border-box; min-height: 100vh; min-height: 100dvh; max-width: 560px; margin: 0 auto;
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
+.v2-share .v2-share-body { flex: 0 0 auto; justify-content: flex-start; padding-top: 4px; }
+.v2-share-head { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.v2-share-cancel { flex: none; width: 64px; height: 38px; padding: 0 4px; border: 0; border-radius: 10px; background: none; color: var(--ink-sub);
+  font: inherit; font-size: 15px; font-weight: 600; text-align: left; cursor: pointer; }
+.v2-share-cancel:active { background: var(--bg-tint); }
+.v2-share-t { flex: 1; min-width: 0; margin: 0; text-align: center; font-size: 16px; font-weight: 750; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-share-sp { flex: none; width: 64px; }
+.v2-share .v2-dest-grid { margin-top: 8px; }
+.v2-share-notice { min-height: 100vh; min-height: 100dvh; }

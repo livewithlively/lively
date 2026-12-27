@@ -85,7 +85,7 @@ const me: Capability = {
       ui_mode: ui?.ui_mode ?? "v2",           // #1719 — 기본 화면 셸(v2|classic). main.ts boot 가 셸 선택 전에 읽는다
       // #5827 — 에이전트가 이 워크스페이스에서 켜져 있나(기본 켜짐). 화면은 true 일 때만 「에이전트」 앱을 세운다(web/lib/state.ts featureOn).
       agent_record: agentRecord === true,
-      // #5975 — 「애자일」 앱을 쓰나(기본 꺼짐). 화면은 true 일 때만 그 앱을 세운다(featureOn).
+      // #5975 — 「애자일」 앱을 쓰나(기본 켜짐). 화면은 true 일 때만 그 앱을 세운다(featureOn).
       agile: agileOn === true,
       // #5918, #6283 — 암호 관리가 이 워크스페이스에서 켜져 있나(기본 켜짐). 화면은 true 일 때만 앱 · [나] 창의 줄을 세운다(featureOn).
       vault: vaultOn === true,

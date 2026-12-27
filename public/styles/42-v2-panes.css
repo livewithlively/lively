@@ -49,8 +49,10 @@
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-duo-t, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-files > span { display: none; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-files { width: 36px; padding: 0; justify-content: center; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-head-r .sc-termstat:not([hidden]) { max-width: 6.5em; }
-  @container schead (max-width: 1040px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top > .sc-ax-me:nth-child(n+5) { display: none; } }   /* 추론강도 */
-  @container schead (max-width: 860px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top .sc-ax-me:not([hidden]) { display: none; } }   /* 모델도 — [⋯ ▸ 이 세션 설정] 에 있다 */
+  /* 문턱은 AI 선택기(#6520)가 선 폭이다 */
+  @container schead (max-width: 1150px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top > .sc-ax-me:nth-child(n+5) { display: none; } }   /* 추론강도 */
+  @container schead (max-width: 950px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-title-no { display: none; } }   /* #번호 — 표시뿐이라 고르는 칸보다 먼저 접는다(세션 목록 · [⋯] 에 있다) */
+  @container schead (max-width: 860px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top :is(.sc-ax-h, .sc-ax-me):not([hidden]) { display: none; } }   /* AI · 모델도 — [⋯ ▸ 이 세션 설정] 에 있다 */
   @container schead (max-width: 720px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-faces { display: none; } }
   @container schead (max-width: 620px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-acts, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-sep { display: none; } }
 }
@@ -303,6 +305,7 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .nkp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nkp-tag { margin-left: auto; flex: none; font-size: 11.5px; color: var(--muted-2); white-space: nowrap; }
 .nkp-tag.ok { color: var(--ok, #34d399); }
+.cf-opts { max-height: 240px; margin: 5px 0; overflow-y: auto; }  /* #6824 종료할 세션 고르기 */
 .nkp-pop .fk-note { margin-top: 10px; }
 .pn-title { margin: 0; min-width: 0; font-size: 25px; font-weight: 800; letter-spacing: -.022em; line-height: 1.22; }
 /* 제목이 다시 왼쪽 끝이다(원준 2026-09-03, 순서 = 이름 › 번호 › 상태) — 링크 판의 좌측 패딩 8px 만큼
@@ -463,7 +466,9 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .att-open:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .att-img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .att-open:hover .att-img { filter: brightness(.93); }
-.att-file { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 220px; max-width: 100%; height: 100%; padding: 0 30px 0 10px; }
+.att-file { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 220px; max-width: 100%; height: 100%; padding: 0 30px 0 10px; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.att-file:hover { background: var(--bg-tint-2); }
+.att-file:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .att-ic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; background: var(--bg-punch); color: var(--muted); }
 .att-tx { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .att-n { font-size: 13px; font-weight: 600; line-height: 1.35; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -488,6 +493,17 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .imgv-name { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .imgv-stage { flex: 1; min-height: 0; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 6px 64px 32px; }
 .imgv-img { max-width: 100%; max-height: 100%; border-radius: 6px; object-fit: contain; }
+/* 이미지가 아닌 첨부 — 어두운 바탕 위의 종이 한 장. 안은 공용 미리보기(.fp-*, 32-file-share.css)가 그린다 */
+.imgv-doc { box-sizing: border-box; width: min(960px, 100%); max-height: 100%; overflow: auto; padding: 20px; border-radius: 10px; background: var(--bg); color: var(--ink); }
+.imgv-doc:focus { outline: none; }
+.imgv-doc.full { display: flex; height: 100%; padding: 0; overflow: hidden; }
+.imgv-doc.full > .fp-wrap { height: 100%; overflow: auto; }
+.imgv-doc.full iframe { height: 100%; box-sizing: border-box; border: 0; border-radius: 0; }
+.imgv-doc .fp-video { max-height: calc(100vh - 170px); }
+.imgv-tools { flex: none; display: flex; gap: 6px; max-width: 55%; overflow-x: auto; }
+.imgv-tool { flex: none; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .14); color: #fff; font: inherit; font-size: 12.5px; cursor: pointer; }
+.imgv-tool:hover, .imgv-tool.on { background: rgba(255, 255, 255, .3); }
+.imgv-tool:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 .imgv-btn { flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .14); color: #fff; font-size: 15px; line-height: 1; cursor: pointer; }
 .imgv-btn:hover { background: rgba(255, 255, 255, .26); }
 .imgv-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -934,7 +950,9 @@ body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt
 .pn-web-ai.paused { border-color: color-mix(in srgb, var(--red, #E5484D) 45%, var(--line)); background: color-mix(in srgb, var(--red, #E5484D) 9%, var(--bg)); color: var(--red, #C8333A); }
 @keyframes pn-web-ai-pulse { 50% { opacity: .25; } }
 /* 사람에게 넘기기 — AI 가 부탁한 일(로그인·인증)과 [완료]. 주소줄 바로 아래(무대를 덮지 않게 무대를 밀어낸다). */
-/*  (원준 2026-12-11 «AI 의 부탁 부분 구림 · 확 눈에 띄게») 옅은 보라 줄 → 채운 빨강 띠(2026-12-12 파랑 → 빨강, 색 값은 57-connect-hub.css 의 --turn). 이름표는 «내 차례», 글은 흰 글씨, [완료] 는 흰 단추. */
+/*  (원준 2026-12-11 «AI 의 부탁 부분 구림 · 확 눈에 띄게») 옅은 보라 줄 → 채운 빨강 띠(2026-12-12 파랑 → 빨강, 색 값은 apps/builtin/connect/ui/connect.css 의 --turn). 이름표는 «내 차례», 글은 흰 글씨, [완료] 는 흰 단추. */
+/* 내 차례 빨강 — 가져오기 앱(connect.css)과 같은 값 */
+.pn-web-handoff { --turn: #D0433E; --turn-deep: #B23630; --turn-rgb: 208, 67, 62; --turn-ink: #C23A35; }
 .pn-web-handoff { flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 0;
   background: var(--turn); font-size: 13.5px; font-weight: 600; line-height: 1.5; color: var(--on-fill); }
 .pn-web-handoff[hidden] { display: none; }

@@ -1,6 +1,6 @@
 // 실행: node dist/connectors/domain-wiki-md.test.js  (package.json test 체인)
 import assert from "node:assert/strict";
-import { wikiSlug, notionIdFromUrl, relTargetSlug, parseFrontmatter, normalizeWikiLinks } from "./domain-wiki-md.js";
+import { wikiSlug, notionIdFromUrl, relTargetSlug, parseFrontmatter, normalizeWikiLinks, normalizeWikiLinksByPath, buildPathLinkTargets, firstHeading } from "./domain-wiki-md.js";
 
 function testSlug() {
   assert.equal(wikiSlug("savings-bank-operations"), "savings-bank-operations");
@@ -70,12 +70,35 @@ function testNormalize() {
     "인라인 `[x](../domain/baas/savings-bank-operations.md)` 코드");
 }
 
+// 닫히지 않은 괄호(#6788) — 뒤의 온전한 링크를 삼키지 않고, 그런 파일을 미러하는 동안 게이트웨이를 멈추지 않는다.
+function testUnclosed() {
+  const targets = new Set<string>(["deployment-flow"]);
+  assert.equal(normalizeWikiLinks("[[쓰다 만 [[deployment-flow]]", targets), "[[쓰다 만 [deployment-flow](#/k/deployment-flow)");
+  assert.equal(normalizeWikiLinks("[가](a.md[배포](../x/deployment-flow.md)", targets), "[가](a.md[배포](#/k/deployment-flow)");
+  assert.equal(normalizeWikiLinks("![그림 [배포](../x/deployment-flow.md)", targets), "![그림 [배포](#/k/deployment-flow)");
+
+  const paths = buildPathLinkTargets([], (rel) => rel, new Set());
+  const fns: Record<string, (s: string) => unknown> = {
+    normalizeWikiLinks: (s) => normalizeWikiLinks(s, targets),
+    normalizeWikiLinksByPath: (s) => normalizeWikiLinksByPath(s, "a/b.md", paths),
+    firstHeading: (s) => firstHeading(`# ${s}`),
+  };
+  for (const [name, fn] of Object.entries(fns)) for (const seed of ["[[", "[[a|", "[", "![", "[a]("]) {
+    const body = seed.repeat(200_000 / seed.length);
+    const from = process.cpuUsage();      // 벽시계가 아니라 CPU 시간 — 함께 도는 시험에 흔들리지 않는다
+    fn(body);
+    const used = process.cpuUsage(from), ms = (used.user + used.system) / 1000;
+    assert.ok(ms < 1000, `${name}: «${seed}» 가 이어진 ${body.length}자에 ${Math.round(ms)}ms`);
+  }
+}
+
 function main() {
   testSlug();
   testNotionId();
   testRelTarget();
   testFrontmatter();
   testNormalize();
+  testUnclosed();
   console.log("domain-wiki-md.test: OK");
 }
 main();

@@ -20,7 +20,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import {
-  HEADLESS, SUMMARY_CAP, codexDeveloperInstructions, extractResult, harnessFlagArgs, localTaskFs,
+  HEADLESS, SUMMARY_CAP, codexDeveloperInstructions, extractFailure, extractResult, harnessFlagArgs, localTaskFs,
   type RunTaskInput, type RunTaskResult, type TaskOutcome,
 } from "./tasks.js";
 import { sessionPrefix } from "../terminal/terminal-sessions.js";
@@ -494,7 +494,7 @@ export async function checkSandboxTask(
   const metrics = tryRunMetrics(stream, w.harness ?? undefined);
   if (v.ok) return { taskId: w.taskId, ok: true, exit: v.exit, summary, metrics };
   const stderr = rest.stderr ? rest.stderr.buf.toString("utf8").trim().slice(-2048) : "";
-  return { taskId: w.taskId, ok: false, exit: v.exit, summary, error: [v.reason, stderr].filter(Boolean).join(" — "), metrics };
+  return { taskId: w.taskId, ok: false, exit: v.exit, summary, error: [v.reason, stderr].filter(Boolean).join(" — "), metrics, failure: extractFailure(stream, w.harness ?? undefined) || undefined };
 }
 
 /** 판을 멈춘다(비대기). `gone` 은 «멈추라고 전했다». 못 닿았으면 false — 회수기가 다시 본다. */

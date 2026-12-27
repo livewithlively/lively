@@ -3,8 +3,7 @@
 //  ── 왜 ──
 //  상민님 지시(2026-10-14): «세션 대화창 ui를 클로드코드 tui랑 최대한 똑같이 바꿔». 세션 화면은 같은 세션을 [터미널]과
 //  [대화] 두 겹으로 보여 주는데, 터미널 쪽은 Claude Code 가 직접 그린 화면이고 대화 쪽은 우리가 그린 말풍선이라 두 화면을
-//  오가면 같은 세션이 다른 물건처럼 보였다. 대화 런타임 세션(runtimeMode='chat')은 pane 에 TUI 가 없어 이 대화창이 곧
-//  Claude Code 의 얼굴이다. 그래서 대화창이 터미널과 **같은 줄 문법**을 쓴다:
+//  오가면 같은 세션이 다른 물건처럼 보였다. 그래서 대화창이 터미널과 **같은 줄 문법**을 쓴다:
 //   · 도구 머리   `⏺ Bash(npm test)` · `⏺ Update(web/x.ts)` · `⏺ lively - knowledge_get (MCP)(name: "…")`
 //   · 도구 결과   `⎿  Read 120 lines` · `⎿  Found 3 files` · `⎿  Updated web/x.ts with 2 additions and 1 removal` · 앞 3줄 + `… +N lines`
 //   · 스피너      `✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)`

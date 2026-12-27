@@ -8,7 +8,7 @@
 //   ② 창은 왜 필요한지 · 내 컴퓨터 로그인은 그대로라는 것 · 쓰던 글은 남는다는 것을 말한다. 고를 것은 셋이다 —
 //      [중앙 컴퓨터에 로그인](주) · [🖥 그 AI 가 로그인된 내 컴퓨터에서 열기](있을 때만) · [취소].
 //   ③ 로그인은 **새 탭**의 가져오기에서 한다(#/connect/_ai?login=<AI>&back=<지금 주소>) — 지금 탭(쓰던 글 · 고른 칸)은 그대로 둔다.
-//      그 자리는 까닭을 말하고 그 AI 의 로그인을 곧바로 펼친다. 끝나면 «로그인을 마쳤어요» 창의 [확인] 이 이 탭으로 데려온다(connect-hub.ts).
+//      그 자리는 까닭을 말하고 그 AI 의 로그인을 곧바로 펼친다. 끝나면 «로그인을 마쳤어요» 창의 [확인] 이 이 탭으로 데려온다(apps/builtin/connect/ui/app.ts).
 //   (#6324 · 원준 2026-12-18) 돌아가는 단추를 로그인 **전** 에는 두지 않는다 — 쓰던 글로 돌아가 [시키기] 를 누르면 같은 안내로 다시 온다.
 //      마치면 단추를 찾게 하지 않고 창 하나로 알린 뒤 돌려보낸다. 돌아가는 곳은 **그 글을 쓰던 탭**이다(같은 주소의 첫 홈 탭이 아니다 — 홈 탭이 여럿일 수 있다).
 //  (#5999 · 2026-12-15) Claude · ChatGPT 는 가져오기의 «AI 로그인» 창 하나로 선다 — 로그인 → (서버가 필요하다고 할 때만) 자료 정리 승인. 알림 ·
@@ -16,7 +16,7 @@
 import { closeOverlay, el, openOverlay } from '../core.js';
 import { requestOpenRoute } from './ctx-registry.js';
 import { josa } from '../lib/studio-flow.js';
-import { TAKE_KEY } from '../lib/connect-hub-view.js';
+import { TAKE_KEY } from '../lib/connect-shared.js';
 
 /** 로그인 자리가 서는 가져오기 칸(주소의 둘째 마디) — AI 칸. */
 export const CENTRAL_LOGIN_PANE = '_ai';
@@ -74,7 +74,7 @@ export function readCentralLogin(params: URLSearchParams): CentralLogin | null {
 /**
  * (#5999) **사람이 방금 이 화면에서 누른** 이동의 표시 — 주소만 보고는 단추로 온 것과 링크 · 알림 · 뒤로 가기로 온 것을 가를 수 없다.
  *  openCentralLogin(단추)만 남기고, 가져오기가 한 번 꺼내 쓴다(takeLoginPress). 이 페이지의 메모리에만 있어 바깥에서 온 주소에는 절대 없다.
- *  표시가 없으면: 이미 로그인된 사람의 연결을 저절로 시작하지 않고, 방금 마친 다시 로그인을 또 시키지 않는다(connect-hub openFlow).
+ *  표시가 없으면: 이미 로그인된 사람의 연결을 저절로 시작하지 않고, 방금 마친 다시 로그인을 또 시키지 않는다(apps/builtin/connect/ui/app.ts openFlow).
  */
 let pressed: { key: string; at: number } | null = null;
 const PRESS_MS = 30_000;

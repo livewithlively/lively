@@ -147,4 +147,5 @@ node bin/deck-export.mjs --doc <문서이름> --ver <판> --plain --push <받을
 - `node scripts/deck-edit-pick-runtime.test.mjs` — 고르기(크롬): 누름을 통과시킨 그림 층 안의 도형 · 묶음 · 상자, 투명한 덮개 아래, 겹친 것의 위, 빈 자리, 연결선 층 · 투명 포장 아래의 상자(2.2.4), 고른 뒤 문서가 그대로인지.
 - `node scripts/deck-edit-peek-runtime.test.mjs` — 견주기 칸의 대리 스크립트(크롬).
 - `node scripts/builtin-app-ui-sandbox.test.mjs` — 폼 태그 0(빌트인 전부 자동 대상).
-- `node scripts/icon-table.test.mjs` — 아이콘 `deck` 과 색 토큰 `--gi-c-deck`(대비 3:1).
+- `node scripts/icon-table.test.mjs` — 장표 파일(PPTX 등)의 그림 `deck` 과 색 토큰 `--gi-c-deck`(대비 3:1). 앱 아이콘은 매니페스트의 `icon` 이고 지금은 같은 그림 · 같은 색이다.
+- `node scripts/app-ui-overlay-chrome-runtime.test.mjs` — 크게 보기에서 라이블리의 머리줄을 접고 편다(크롬). 매니페스트의 `web.own_header` 가 그 자격이다.

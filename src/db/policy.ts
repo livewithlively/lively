@@ -12,28 +12,30 @@ import type { SourcePolicy } from "./firewall.js";
 import type { MaskStyle } from "./mask.js";
 import { SELF_SOURCE, selfBaseTableMode } from "./self-source.js";
 import { ee, assertEnterpriseForCompliance, type Queryable } from "../enterprise/registry.js";
+import { HttpError } from "../http-error.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 interface PolicySnap {
   tableMode: Map<string, "allow" | "deny">; // lower(table) -> mode
 }
 
-let _snap: Map<string, PolicySnap> | null = null;
-let _loadedAt = 0;
+const state = perTenantState(() => ({ snap: null as Map<string, PolicySnap> | null, loadedAt: 0 }));
 const TTL_MS = 5000;
 
 // org_db_table_policy 를 TTL 만료 시 재쿼리해 스냅샷 교체. 로드 실패 시 직전 스냅샷 유지(비클로버).
 //  EE 가 있으면 이어서 마스킹·감사대상 스냅샷도 갱신한다. 없으면 '집행할 주체 없이 남은 컴플라이언스 설정'을
 //  확인해 fail-closed 로 막는다(설정이 없으면 무료판 정상 동작 — 아무 일도 하지 않는다).
 export async function refreshPolicy(force = false): Promise<void> {
-  const now = Date.now();
-  if (!force && _snap && now - _loadedAt < TTL_MS) return;
-  if (!process.env.ITEMS_DATABASE_URL) { _snap = _snap ?? new Map(); _loadedAt = now; return; }
+  const own = state(), now = Date.now();
+  if (!force && own.snap && now - own.loadedAt < TTL_MS) return;
+  if (!process.env.ITEMS_DATABASE_URL) { own.snap ??= new Map(); own.loadedAt = now; return; }
   let policies: Awaited<ReturnType<typeof listTablePolicies>>;
   try {
     policies = await listTablePolicies();
-  } catch {
-    if (!_snap) _snap = new Map();
-    return; // 직전 스냅샷 유지(있으면)
+  } catch (e) {
+    //  한 번도 못 읽었으면 멈춘다 — «정책이 없다» 로 보고 열어 주지 않는다
+    if (!own.snap) throw new HttpError(503, "표 정책을 읽지 못해 조회를 멈췄습니다. 잠시 뒤 다시 시도하세요", { cause: e });
+    return; // 직전 스냅샷 유지
   }
   const m = new Map<string, PolicySnap>();
   const of = (src: string): PolicySnap => {
@@ -42,12 +44,11 @@ export async function refreshPolicy(force = false): Promise<void> {
     return s;
   };
   for (const p of policies) of(p.source).tableMode.set(p.table_name.toLowerCase(), p.mode);
-  _snap = m;
-  _loadedAt = now;
-
+  //  가림 정책까지 확인한 뒤에 적는다. 먼저 적으면, 가림 정책을 읽지 못했거나 아직 읽는 동안 온 요청이 가리지 않은 채 지나간다.
   const h = ee().dbMaskPolicy;
-  if (h) { await h.refreshMaskPolicy(force); return; }
-  await assertNoOrphanCompliancePolicy();
+  if (h) await h.refreshMaskPolicy(force); else await assertNoOrphanCompliancePolicy();
+  own.snap = m;
+  own.loadedAt = now;
 }
 
 // EE 미탑재인데 마스킹/감사대상 설정이 DB 에 남아 있으면 거부 — 조용히 raw 를 흘리는 것보다 멈추는 편이 안전하다.
@@ -65,7 +66,7 @@ async function assertNoOrphanCompliancePolicy(): Promise<void> {
 }
 
 function snapOf(source: string): PolicySnap {
-  return _snap?.get(source) ?? { tableMode: new Map() };
+  return state().snap?.get(source) ?? { tableMode: new Map() };
 }
 
 // db 접근 감사(P5, #746) — 이 소스의 '조회 대상 식별자' 컬럼 집합(`table.col` lower). EE 기능.
@@ -133,7 +134,6 @@ export async function resolveSubjectAttrs(source: string, q: Queryable): Promise
 
 // 테스트/즉시반영 — 캐시 무효화.
 export function _resetPolicyCacheForTest(): void {
-  _snap = null;
-  _loadedAt = 0;
+  Object.assign(state(), { snap: null, loadedAt: 0 });
   ee().dbMaskPolicy?.resetCacheForTest();
 }

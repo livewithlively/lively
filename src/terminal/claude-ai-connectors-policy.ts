@@ -1,5 +1,5 @@
-// 구성원 AI 계정 커넥터를 막나 (#4213 T6 #4427 · codex #6302) — 라이블리가 하네스를 띄우는 자리(판 createSession · 대화 런타임
-//  deliverPrompt)가 **같은 판정**을 쓴다. 판정을 자리마다 적으면 한쪽만 고쳐지고, 고장 나도 조용하다(막는다는 정책이 그 자리에서만 사라진다).
+// 구성원 AI 계정 커넥터를 막나 (#4213 T6 #4427 · codex #6302) — 라이블리가 하네스를 띄우는 자리(판 createSession)가
+//  이 판정을 쓴다. 판정을 자리마다 적으면 한쪽만 고쳐지고, 고장 나도 조용하다(막는다는 정책이 그 자리에서만 사라진다).
 //
 //  · 게이트웨이: 정책 능력(memberAiConnectorsPolicy)이 «allowed» 일 때만 싣는다. «blocked» 는 물론이고 «unknown»(못 읽음)·
 //    능력이 던짐도 **막음**이다 — CONTRIBUTING «보안 관련 기본값은 fail-closed».
@@ -25,10 +25,4 @@ export async function memberAiConnectorsBlocked(harnessKey: string): Promise<boo
     console.error(`[member-ai-connectors] 정책 판정이 던졌다 — 막음으로 본다(fail-closed, #4427): ${(err as Error)?.message ?? err}`);
     return true;
   }
-}
-
-/** claude.ai 커넥터를 막나 — claude 대화 런타임(deliver-prompt → claude-chat-runtime)이 쓰는 이름. claude 가 아니면 언제나 false. */
-export async function claudeAiConnectorsBlocked(harnessKey: string): Promise<boolean> {
-  if (String(harnessKey || "") !== "claude") return false;
-  return memberAiConnectorsBlocked("claude");
 }

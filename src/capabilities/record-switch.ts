@@ -41,7 +41,7 @@ export async function switchAgentRecord(enabled: boolean, actor: string, source:
 const agentRecordSet: Capability = {
   name: "org_agent_record_set",
   title: "에이전트 켜기/끄기",
-  description: "이 워크스페이스에서 에이전트(기본 에이전트 리브, 목적 · 결정 · 믿음의 기록과 도구, 「에이전트」 앱)를 켜거나 끈다. 기본은 켜짐. agile 을 주면 「애자일」 앱(계획 · 스크럼 · 회고)을 쓸지도 정한다(기본은 꺼짐). 켜면 세션의 도구 목록에 기록 도구가 실리고(새로 붙는 세션부터) "
+  description: "이 워크스페이스에서 에이전트(기본 에이전트 리브, 목적 · 결정 · 믿음의 기록과 도구, 「에이전트」 앱)를 켜거나 끈다. 기본은 켜짐. agile 을 주면 「애자일」 앱(계획 · 스크럼 · 회고)을 쓸지도 정한다(기본은 켜짐). 켜면 세션의 도구 목록에 기록 도구가 실리고(새로 붙는 세션부터) "
     + "/api/ui/record/* 가 열리고 앱 찾기에 「에이전트」 가 선다(화면을 새로 고친 뒤). 끄면 기록은 그대로 남고 길만 닫힌다 — 끈 동안에는 결정권의 강제(금지 도구 빼기)도 멈춘다. "
     + "관리자만 · 앱의 자격으로는 못 바꾼다. 지금 값은 GET /api/ui/me 의 agent_record.",
   scope: "admin",

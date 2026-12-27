@@ -55,6 +55,7 @@ export async function withOwnerConn<T>(fn: (db: Q) => Promise<T>): Promise<T> {
   const same = !ddlDsn || ddlDsn === (process.env.ITEMS_DATABASE_URL || "").trim();
   if (same) return fn(itemsPool);
   const client = new pg.Client({ connectionString: ddlDsn });
+  client.on("error", (err) => logger.warn({ err }, "앱 표 DDL 연결 오류"));   // 받을 곳이 없으면 연결 하나가 끊길 때 프로세스가 죽는다
   await client.connect();
   try {
     //  #4483 — DDL 이 다른 트랜잭션의 잠금을 끝없이 기다리면 그 뒤로 앱 읽기까지 줄을 선다(ACCESS EXCLUSIVE 요청이 앞을 막는다).

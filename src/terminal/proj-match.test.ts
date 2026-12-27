@@ -109,7 +109,7 @@ test("Q1 projQueryId", async () => {
   assert.equal(m.projQueryId(""), null);
 });
 test("W1 두 화면이 같은 규칙을 쓴다 — 옛 완전일치가 남아 있지 않다", () => {
-  for (const rel of ["v2/views.ts", "v2/proj-pick.ts"]) {
+  for (const rel of ["v2/launch-composer.ts", "v2/proj-pick.ts"]) {
     const c = code(readWeb(rel));
     assert.match(c, /projMatches\(/, rel + ": projMatches 를 쓰지 않는다");
     assert.doesNotMatch(c, /String\(r\.proj\.id\) === q/, rel + ": 옛 번호 완전일치가 남아 있다");

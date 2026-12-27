@@ -24,6 +24,7 @@
 //   V16 나중 전달 훅 — 시드는 꺼짐 · on 이 되면 켜지고(시드 전이면 시드 정의로 만든다) · shadow · off 로 가면 꺼진다 · 상태가 말한다
 //   V17 그림자 · auto 는 구성원 구독을 안 쓴다(API 키가 없으면 읽는 모델 없이) · on · auto 는 본인 구독까지
 //   V18 on 인데 전달 훅이 꺼졌거나 대상에서 빠지면 지금 소환 + 기록 · 상태가 경고한다
+//   V2b 낱말 채널은 임베딩과 함께 뜬다(#6793)
 //   V19 낱말 채널 실패는 벡터만으로 가되 stage1_note 에 남긴다
 //   V20 뒤의 일이 어디서 던져도 줄은 failed 로 닫힌다
 //   V13+ on 의 즉시 넣기 문턱 — 후보 점수가 고르면 즉시 0건 · 거른 것은 나중 전달로
@@ -175,6 +176,15 @@ try {
   chk("V1 조각으로만 맞는 문서 — 벡터 점수 1 · 위 셋 안", s1 && Math.abs(c("v-piece")?.vec - 1) < 1e-6 && at("v-piece") >= 0 && at("v-piece") < 3, JSON.stringify(s1?.cands.slice(0, 4)));
   chk("V1 요청 조각 수 · 임베딩에 원문 앞 1,000자 + 조각이 갔다", s1?.pieces === 3 && embedded.some((t) => t.startsWith("질의5")), JSON.stringify([s1?.pieces, embedded.length]));
   chk("V2 드문 낱말로만 맞는 문서 — BM25 점수 · 위 셋 안", c("v-lex")?.bm25 > 0 && at("v-lex") < 3, JSON.stringify(c("v-lex")));
+  {
+    //  #6793 — 낱말 채널은 임베딩을 기다리지 않는다. 임베딩이 «낱말 채널이 떴다» 를 기다리게 해, 차례로 돌면 3초 뒤 임베딩 없음(null)이 된다.
+    let up; const started = new Promise((res) => { up = res; });
+    const both = await v2.recallStage1(REQ, "pgt-stranger", {
+      embed: async (texts) => (await Promise.race([started.then(() => true), sleep(3000).then(() => false)])) ? liveEmbedOnly(noReader.reader).embed(texts) : null,
+      lex: async () => { up(); return new Map(); },
+    });
+    chk("V2b 낱말 채널은 임베딩과 함께 뜬다(차례로 기다리지 않는다)", both !== null && both.cands.length > 0, JSON.stringify(both && both.cands.length));
+  }
   chk("V3 숨은 문서는 남에게 안 나온다", at("v-hid") === -1);
   const s1priv = await v2.recallStage1(REQ, null);
   chk("V3 특권 신원에게는 나온다", s1priv?.cands.some((x) => x.name === "v-hid"));
@@ -266,6 +276,8 @@ process.stdin.on("end", () => {
   const rctx = { source: "web", session: "box-pgt-amy-00000002", viewer: AMY };
   const recall = (input, u = user) => cap("knowledge_recall").handler(input, u, rctx);
   const rows = async () => Number((await q(`SELECT count(*)::int AS n FROM knowledge_recall_log`))[0].n);
+  //  답을 준 뒤에 남기는 기록이다. 정한 시간만 쉬고 세면 느린 컴퓨터에서 아직 없다.
+  const logged = async (n) => { for (let i = 0; i < 100 && (await rows()) < n; i++) await sleep(50); };
   const admin = { userId: "pgt-admin", scopes: ["admin"] };
   const set = (input, u = admin) => cap("org_recall_v2_set").handler(input, u, { source: "web" });
 
@@ -276,7 +288,7 @@ process.stdin.on("end", () => {
   await set({ mode: "shadow", reader: "none" });
   n0 = await rows();
   const sh = await recall({ text: REQ, defer: true });
-  await sleep(50);
+  await logged(n0 + 1);
   const shRow = (await q(`SELECT * FROM knowledge_recall_log ORDER BY id DESC LIMIT 1`))[0];
   chk("V13 shadow — 지금 소환을 주고 기록 한 줄(지금 소환이 넣은 것 포함)", sh.pending === undefined && sh.v2 === "shadow" && (await rows()) === n0 + 1 && shRow.mode === "shadow" && JSON.stringify(shRow.v1_names) === JSON.stringify(sh.entries.map((e) => e.name)), JSON.stringify([sh, shRow?.mode]));
   chk("V13 shadow — 뒤의 일이 끝난다", (await untilDone(Number(shRow.id))) === "done");
@@ -315,7 +327,7 @@ process.stdin.on("end", () => {
   chk("V13 문턱을 되돌리면 다시 깐깐하다", g1.config.immediate_gap === 0.025 && (await recall({ text: "희귀낱말다라 를 꼭 반영해 줘 그리고 나머지도 정리해 줘", defer: true })).entries.length === 0);
   n0 = await rows();
   const onNoDefer = await recall({ text: REQ });
-  await sleep(50);
+  await logged(n0 + 1);
   chk("V13 on 인데 defer 가 없으면 지금 소환 + 기록(shadow)", onNoDefer.pending === undefined && (await rows()) === n0 + 1 && (await q(`SELECT mode FROM knowledge_recall_log ORDER BY id DESC LIMIT 1`))[0].mode === "shadow");
   n0 = await rows();
   const app = await recall({ text: REQ, defer: true }, { userId: AMY, appId: "some-app", scopes: ["memory"] });
@@ -401,7 +413,7 @@ process.stdin.on("end", () => {
   fresh();
   n0 = await rows();
   const fb = await recall({ text: REQ, defer: true });
-  await sleep(50);
+  await logged(n0 + 1);
   chk("V18 전달 훅이 꺼진 on — pending 대신 지금 소환 + 기록(shadow) · 표시 shadow", fb.pending === undefined && Array.isArray(fb.entries) && fb.v2 === "shadow" && (await rows()) === n0 + 1, JSON.stringify(fb));
   const st18 = await cap("org_recall_v2").handler({}, admin, { source: "web" });
   chk("V18 상태가 경고한다", st18.deliver_hook === false && /전달 훅/.test(st18.warning ?? ""), JSON.stringify(st18.warning));

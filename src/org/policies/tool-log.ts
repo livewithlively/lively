@@ -11,6 +11,7 @@ import { itemsPool } from "../../db/client.js";
 import { redactDeep, redactString } from "../ingest/redact.js";
 import { scrubSqlLiterals } from "../../db/sql-scrub.js";
 import { logger } from "../../log.js";
+import { perTenantState } from "../tenant-context.js";
 
 // ── 외부 통신 툴 레지스트리(#1082) ──────────────────────────────────────────────────────────
 //  문제: 프록시 툴 인자에는 **조직 밖으로 나가는 본문**이 실린다(슬랙 DM 메시지, 메일 본문, 노션 페이지 내용).
@@ -29,16 +30,17 @@ export const EXT_PREFIX = "ext__"; // 프록시 툴 네임스페이스(SoT) — 
 /** #5050 앱이 선언한 MCP 도구의 정의 _meta 에 다는 앱 표지 — server.ts 의 계측(instrument)이 그 호출을 그 앱에 귀속한다(mcp_call_log.app · org_app_activity). */
 export const TOOL_APP_META_KEY = "lively/app";
 
-const EXTERNAL_TOOLS = new Map<string, boolean>(); // 툴 이름 → logArgs(인자 값 저장 허용 여부)
+//  툴 이름 → logArgs(인자 값 저장 허용 여부). 서버와 툴의 이름은 워크스페이스마다 겹친다.
+const externalTools = perTenantState(() => new Map<string, boolean>());
 
 /** 외부 통신 툴로 등록 — logArgs=false(기본)면 인자 값을 저장하지 않는다. 등록 경로가 서버/툴 설정을 그대로 넘긴다. */
 export function markExternalTool(tool: string, logArgs: boolean): void {
-  EXTERNAL_TOOLS.set(tool, logArgs);
+  externalTools().set(tool, logArgs);
 }
 
 /** 테스트 전용 — 레지스트리 초기화. */
 export function resetExternalTools(): void {
-  EXTERNAL_TOOLS.clear();
+  externalTools().clear();
 }
 
 /**
@@ -47,7 +49,7 @@ export function resetExternalTools(): void {
  *  (ext__ 접두는 상류가 아니라 우리가 붙이는 값이라, 이 백스톱은 외부 의존이 아니다.)
  */
 export function externalArgsPolicy(tool: string): "log" | "omit" | null {
-  const known = EXTERNAL_TOOLS.get(tool);
+  const known = externalTools().get(tool);
   if (known !== undefined) return known ? "log" : "omit";
   return tool.startsWith(EXT_PREFIX) ? "omit" : null;
 }

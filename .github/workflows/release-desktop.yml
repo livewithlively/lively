@@ -226,7 +226,13 @@ jobs:
         working-directory: desktop
         env:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-        run: node win-signing.mjs verify
+          WIN_SIGN_PUBLISHER: "CN=라이블리, O=라이블리"
+        shell: bash
+        run: |
+          node win-signing.mjs verify
+          #  격리 실행의 두 프로그램(#6707). 서명이 빠지면 은행 보안 프로그램이 처음 보는 프로그램으로 여겨 인터넷 접속을 막을 수 있다.
+          if [ -z "${AZURE_CLIENT_ID:-}" ]; then echo "win: 서명 자격 없음 — 격리 실행 프로그램의 서명 검증을 건너뛴다"; exit 0; fi
+          node win-signing.mjs verify-files release/win-unpacked/resources/guest/lively-guest-win.exe release/win-unpacked/resources/guest/LivelySandbox.exe
 
       - name: 빌드 (linux)
         if: matrix.name == 'linux'

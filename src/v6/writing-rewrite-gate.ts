@@ -110,8 +110,9 @@ export const normalizeKoDates = (s: string): string => s
   .replace(/(\d{4})년\s*(\d{1,2})월(?!\s*\d)/g, (_, y, m) => `${y}-${m.padStart(2, "0")}`);
 const URL_RE = /https?:\/\/[^\s<>()[\]{}"'`]+/g;
 // 마크다운 링크의 대상(상대 경로·앵커 포함) — http 가 아닌 링크도 가리키는 곳이 바뀌면 뜻이 바뀐다.
-const MD_LINK_TARGET_RE = /\]\(([^)\s]+)\)/g;
-const WIKILINK_RE = /!?\[\[([^\]\n]+?)\]\]/g;
+//  링크 식 셋의 앞보기: 닫히기 전에 또 열리면 앞의 것은 링크가 아니다. 없으면 닫히지 않은 괄호마다 뒤를 다시 훑는다(wikilink.ts RE_WIKI 와 같다).
+const MD_LINK_TARGET_RE = /\]\((?![^)\s]*?\]\()([^)\s]+)\)/g;
+const WIKILINK_RE = /!?\[\[(?![^\]\n]*?\[\[)([^\]\n]+?)\]\]/g;
 const REF_MRPR_RE = /\b(MR|PR)\s*[!#]?\s*(\d+)\b/gi;
 const REF_BANG_RE = /(?<![\w!])!(\d+)\b/g;
 const REF_HASH_RE = /(?<![\w&#])#(\d{3,})\b/g;
@@ -121,7 +122,7 @@ const TABLE_SEP_RE = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/;
 const TEMPLATE_VAR_RE = /\$\{[a-z_]+\}/g;
 // 마크다운 링크의 (라벨 → 대상) 쌍 — 대상 집합(urls)만 보면 두 링크의 대상을 맞바꿔도 같아 보인다.
 //  라벨의 볼드·그림 문자는 형식이라 걷고 비교한다(헤딩 기호 정리가 라벨 속 이모지를 지울 수 있다).
-const MD_LINK_PAIR_RE = /\[([^[\]\n]*)\]\(([^)\s]+)\)/g;
+const MD_LINK_PAIR_RE = /\[([^[\]\n]*)\]\((?![^)\s]*?\]\()([^)\s]+)\)/g;
 const linkLabel = (s: string): string => s.replace(/\*\*/g, "").replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D]/gu, "").replace(/\s+/g, " ").trim();
 
 const sortedMulti = (xs: string[]): string[] => [...xs].sort();

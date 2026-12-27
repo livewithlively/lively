@@ -1,8 +1,8 @@
-// 자동 실행 업무(위탁 · 증류 · 분류 · 관리)를 **어느 AI 로 돌릴지** 사람이 고른 것과, 한도에 닿은 AI 를 읽는 자리 (#6657).
+// 사람 없이 도는 일(증류 · 분류 · 관리)이 한 사람의 AI 가운데 **어느 것부터 쓰는지** 와, 한도에 닿은 AI 를 읽는 자리 (#6657).
 //
 //  종전엔 자격이 둘 다 있으면 언제나 Claude 였다(headless-harness.pickHeadlessHarness) — 사람이 바꿀 길이 없었고,
 //   Claude 한도가 다 되면 ChatGPT 가 연결돼 있어도 풀릴 때까지 멈췄다. 이제:
-//    · 기본 AI — 사람이 고른다. 고르지 않았으면 종전대로 Claude 먼저.
+//    · 기본 AI — «내 계정» 의 차례에서 앞선 것이다(#6830 — 따로 고르던 칸을 없앴다). 차례를 정한 적이 없으면 예전에 고른 것, 그것도 없으면 Claude 먼저.
 //    · 한도 초과 — 연결된 다른 AI 로 넘어간다(기본 켬 · 사람이 끌 수 있다).
 //  고른 값은 member_shell_pref 의 서버 전용 칸에 둔다(terminal/last-used-model.ts 와 같은 관례) — 브라우저 개인화 허용목록에
 //   없어, 오래된 탭의 설정 동기가 이 값을 덮지 못한다.
@@ -14,7 +14,7 @@ import { HEADLESS_LOGIN_HARNESSES, HEADLESS_SECRET_KIND, isHeadlessLoginHarness,
 const KEY = "~headless";
 
 export interface HeadlessPref {
-  /** 사람이 고른 기본 AI. null = 고르지 않음(Claude 먼저). */
+  /** 먼저 쓸 AI. null = 정하지 않음(Claude 먼저). */
   default: HeadlessLoginHarness | null;
   /** 한도에 닿으면 연결된 다른 AI 로 이어 가나. */
   fallback: boolean;
@@ -27,20 +27,10 @@ export function headlessPrefOf(raw: unknown): HeadlessPref {
   return { default: isHeadlessLoginHarness(d) ? d : null, fallback: v.fallback !== false };
 }
 
-/** (순수) 화면이 보낸 바꿀 값 — 아는 칸만 받는다. 바꿀 것이 없거나 값이 틀리면 null. */
-export function headlessPrefPatch(raw: unknown): Partial<HeadlessPref> | null {
+/** (순수) 화면이 보낸 바꿀 값 — 한도 초과 시 다른 AI 를 쓸지만 받는다(기본 AI 는 «내 계정» 의 차례로 정한다). 없거나 값이 틀리면 null. */
+export function headlessPrefPatch(raw: unknown): Pick<HeadlessPref, "fallback"> | null {
   const v = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-  const out: Partial<HeadlessPref> = {};
-  if (v.default !== undefined) {
-    const d = String(v.default ?? "");
-    if (!isHeadlessLoginHarness(d)) return null;
-    out.default = d;
-  }
-  if (v.fallback !== undefined) {
-    if (typeof v.fallback !== "boolean") return null;
-    out.fallback = v.fallback;
-  }
-  return Object.keys(out).length ? out : null;
+  return typeof v.fallback === "boolean" ? { fallback: v.fallback } : null;
 }
 
 async function readCell(memberId: string): Promise<Record<string, unknown>> {
@@ -49,8 +39,16 @@ async function readCell(memberId: string): Promise<Record<string, unknown>> {
   return c && typeof c === "object" && !Array.isArray(c) ? c as Record<string, unknown> : {};
 }
 
+/** «내 계정» 의 차례를 정해 두었으면 기본 로그인(Claude · ChatGPT) 가운데 앞선 것. 나중에 더한 계정은 보지 않는다 — 할당하거나 승격해야 이 일에 쓰인다(ai-accounts/duty). */
+async function firstOfMine(memberId: string): Promise<HeadlessLoginHarness | null> {
+  const { ownedRows } = await import("../../ai-accounts/store.js");
+  const first = (await ownedRows(memberId)).find((r) => r.kind === "login" && r.id === memberId && r.mineSort !== null);
+  return !first ? null : first.provider === "openai" ? "codex" : "claude";
+}
 export async function getHeadlessPref(memberId: string): Promise<HeadlessPref> {
-  return headlessPrefOf(memberId ? await readCell(memberId) : null);
+  if (!memberId) return headlessPrefOf(null);
+  const [cell, first] = await Promise.all([readCell(memberId), firstOfMine(memberId)]), pref = headlessPrefOf(cell);
+  return first ? { ...pref, default: first } : pref;
 }
 
 /** 준 칸만 바꾼다(한 문장 — 다른 칸 · 다른 화면의 설정은 그대로). */
@@ -67,7 +65,7 @@ async function mergeCell(memberId: string, patch: Record<string, unknown>): Prom
     [memberId, KEY, JSON.stringify(patch)]);
 }
 
-export async function saveHeadlessPref(memberId: string, patch: Partial<HeadlessPref>): Promise<HeadlessPref> {
+export async function saveHeadlessPref(memberId: string, patch: Pick<HeadlessPref, "fallback">): Promise<HeadlessPref> {
   await mergeCell(memberId, patch);
   return getHeadlessPref(memberId);
 }
@@ -122,7 +120,7 @@ export interface AiLimit {
 /** 쉬는 동안에도 이만큼 지나면 한 번 내 본다 — 계정을 바꿨는데 우리가 모르는 길(터미널)로 바꾼 사람이 풀림 시각까지 며칠을 기다리지 않게. */
 export const HOLD_RETRY_MS = 6 * 60 * 60_000;
 
-export interface LastRun { status: string; text: string | null; finished_at: Date | string | null }
+export interface LastRun { status: string; text: string | null; finished_at: Date | string | null; /** 돌린 컴퓨터의 시간대 — 아는 자리만 적는다(quota-hold 의 localTz). */ tz?: string | null }
 
 /**
  * (순수) 마지막 실행 → 지금 한도에 걸려 있나.
@@ -130,7 +128,7 @@ export interface LastRun { status: string; text: string | null; finished_at: Dat
  */
 export function limitOf(last: LastRun | null | undefined, changedAt: number | null, now: number): AiLimit | null {
   if (!last) return null;
-  const until = activeQuotaHold({ status: last.status, text: last.text, finishedAt: last.finished_at }, now);
+  const until = activeQuotaHold({ status: last.status, text: last.text, finishedAt: last.finished_at, tz: last.tz ?? null }, now);
   if (until == null) return null;
   const failedAt = new Date(last.finished_at as string | Date).getTime();
   if (changedAt != null && changedAt > failedAt) return null;
@@ -158,18 +156,21 @@ export interface LimitState {
 export async function readLimits(memberId: string, context: boolean | null, now = Date.now()): Promise<Record<HeadlessLoginHarness, LimitState>> {
   const out = Object.fromEntries(HEADLESS_LOGIN_HARNESSES.map((h) => [h, { limit: null, hold: false, okAt: null }])) as Record<HeadlessLoginHarness, LimitState>;
   if (!memberId) return out;
-  const { listMemberSecretsPublic } = await import("./member-secret-store.js");
+  const [{ listMemberSecretsPublic }, { isSandboxTaskDir }] = await Promise.all([import("./member-secret-store.js"), import("../../node/sandbox-task.js")]);
   const [runs, secrets, cell] = await Promise.all([
-    q(itemsPool, `SELECT DISTINCT ON (harness) harness, status, concat_ws(E'\\n', result->>'summary', error) AS text, finished_at
+    q(itemsPool, `SELECT DISTINCT ON (harness) harness, status, concat_ws(E'\\n', result->>'summary', error) AS text, finished_at, task_dir
        FROM org_task
       WHERE requester = $1 AND harness = ANY($2::text[]) AND status IN ('done','failed') AND finished_at > now() - interval '8 days'
         AND ($3::boolean IS NULL OR (COALESCE(exec_profile,'') = 'context') = $3)
+        AND (ai_account IS NULL OR ai_account = ANY(ARRAY['login:anthropic:' || requester, 'login:openai:' || requester]))
       ORDER BY harness, finished_at DESC`, [memberId, HEADLESS_LOGIN_HARNESSES, context]),
     listMemberSecretsPublic(`member:${memberId}`).catch(() => []),
     readCell(memberId).catch(() => ({} as Record<string, unknown>)),
   ]);
   for (const h of HEADLESS_LOGIN_HARNESSES) {
-    const last = (runs as Array<LastRun & { harness: string }>).find((r) => r.harness === h);
+    const row = (runs as Array<LastRun & { harness: string; task_dir: string | null }>).find((r) => r.harness === h);
+    //  중앙 샌드박스의 시계는 세계표준시다. 그 밖의 컴퓨터는 시간대를 모른다.
+    const last = row && { ...row, tz: isSandboxTaskDir(row.task_dir) ? "UTC" : null };
     const sec = secrets.find((s) => s.kind === HEADLESS_SECRET_KIND[h] && (s.scope_key ?? "") === "");
     const limit = limitOf(last, changedAtOf(h, sec, cell), now);
     out[h] = { limit, hold: holdsRun(limit, last, now), okAt: last?.status === "done" && last.finished_at ? new Date(last.finished_at).toISOString() : null };

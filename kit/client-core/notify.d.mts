@@ -44,7 +44,7 @@ export interface NotifyEvent {
 
 export interface Banner { title: string; subtitle?: string; body: string }
 
-export interface SessionSnapshot { id: string; name: string; awaiting: boolean; working: boolean; helper?: boolean }
+export interface SessionSnapshot { id: string; name: string; awaiting: boolean; working: boolean; helper?: boolean; machine?: boolean }
 
 /** 실시간 스트림이 싣는 세션 전이(서버 notify-bus 의 NotifySessionEvent 와 같은 모양). */
 export interface StreamSessionInput {

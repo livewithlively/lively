@@ -44,7 +44,7 @@ export function gitTile(key: string, run?: Parameters<typeof nodeGitNote>[0]): H
   const draw = async (): Promise<void> => {
     let d: { credentials?: GitCred[]; encryption_ready?: boolean };
     try { d = await api(base); }
-    catch (e) { if ([403, 404].includes(Number((e as { status?: number } | null)?.status))) box.hidden = true; else replaceKids(slot, el('p', { class: 'ag-mute' }, errText(e))); return; }
+    catch (e) { if ([403, 404].includes(Number((e as { status?: number } | null)?.status))) box.hidden = true; else { box.hidden = false; replaceKids(slot, el('p', { class: 'ag-mute' }, errText(e))); } return; }
     const creds = d.credentials ?? []; box.hidden = false;
     replaceKids(slot, ...(creds.length ? creds.map(row) : [empty('넣은 자격이 없어요. 공개 레포는 자격 없이도 받을 수 있어요.')]), adder(creds, d.encryption_ready !== false));
   };

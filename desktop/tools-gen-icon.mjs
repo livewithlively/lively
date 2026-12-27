@@ -62,8 +62,9 @@ function ring(size, scale) {
  * ⚠ 이건 **디자이너 자산의 자리표시자**다 — 정식 로고가 나오면 이 함수 대신 그 PNG 를 넣으면 된다.
  */
 const BRAND = [0x16, 0xc7, 0x9a];               // 제품 초록 — public/index.html 파비콘과 같은 값
-const appIcon = (S) => png(S, S, appIconRgba(S));
-function appIconRgba(S) {
+const QA = [0xa7, 0x8b, 0xfa];                  // 시험용 앱(Lively QA) 연보라 — 슬랙 앱 «Liv QA» 와 같은 값(#6846). 모양은 운영과 같고 색만 다르다
+const appIcon = (S, color) => png(S, S, appIconRgba(S, color));
+function appIconRgba(S, color = BRAND) {
   const buf = Buffer.alloc(S * S * 4);
   const pad = S * 0.08;                          // 캔버스 여백(독·시작메뉴 관례)
   const half = S / 2 - pad;                      // 타일 반폭
@@ -81,7 +82,7 @@ function appIconRgba(S) {
       const d = Math.hypot(x - cx, y - cy);
       const ringA = Math.min(aa(rOut - d), aa(d - rIn));     // 흰 링(바탕 위에 합성)
       const i = (y * S + x) * 4;
-      for (let c = 0; c < 3; c++) buf[i + c] = Math.round(BRAND[c] * (1 - ringA) + 255 * ringA);
+      for (let c = 0; c < 3; c++) buf[i + c] = Math.round(color[c] * (1 - ringA) + 255 * ringA);
       buf[i + 3] = Math.round(255 * tile);
     }
   }
@@ -95,6 +96,7 @@ import { mkdirSync } from "node:fs";
 import { dibImage, icoFile } from "./ico.mjs";
 mkdirSync(new URL("./build/", import.meta.url), { recursive: true });
 writeFileSync(new URL("./build/icon.png", import.meta.url), appIcon(512));
+writeFileSync(new URL("./build/icon-qa.png", import.meta.url), appIcon(512, QA));   // electron-builder.qa.cjs 가 쓴다
 // 설치 도우미(installer-helper) 아이콘 — electron-builder 밖에서 빌드하므로 .ico 를 직접 만든다(#4066).
 writeFileSync(new URL("./build/installer-helper.ico", import.meta.url), icoFile([
   ...[16, 24, 32, 48].map((size) => ({ size, data: dibImage(size, appIconRgba(size)) })),

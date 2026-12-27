@@ -10,6 +10,7 @@ import { overDailyBudget, parseAccountSettings } from "./plan.js";
 import { livePicker } from "../ai-accounts/live.js";
 import { blockFrom } from "../agent-runtime/account-plan.js";
 import { STEPS_MAX } from "../agent-jobs/plan.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 /** 워크스페이스 Anthropic API 키의 자격 금고 kind(org_credential_set kind=anthropic_api_key · owner=gateway). */
 export const ANTHROPIC_KEY_KIND = "anthropic_api_key";
@@ -204,7 +205,7 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
       }
       return out;
     },
-    subscriptionLoggedIn: async (member) => loginCache.get(member, async () => {
+    subscriptionLoggedIn: async (member) => loginCache().get(member, async () => {
       const { aiLoginCheck } = await import("../terminal/profiles.js");
       const { getMember } = await import("../org/store/members.js");
       const m = await getMember(member);
@@ -310,4 +311,4 @@ class LoginCache {
     return v;
   }
 }
-const loginCache = new LoginCache(60_000);
+const loginCache = perTenantState(() => new LoginCache(60_000));   // 구성원 id 는 워크스페이스마다 겹친다

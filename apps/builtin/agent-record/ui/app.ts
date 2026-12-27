@@ -20,6 +20,7 @@ import { handsTile } from './hands.js';
 import { runTile } from './run.js';
 import { runPlace } from './place.js';
 import { gitTile } from './git.js';
+import { appAccountsTile } from './app-accounts.js';
 import { accessCard, accountTile, assetsTile, grantList, grantsTile, loadAccess, personalUseTile } from './access.js';
 import {
   AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, CRON_PRESETS, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
@@ -603,7 +604,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const routinesOf = (rs: J[]): Routine[] => (rs ?? []).map((r) => ({ key: r.key, title: r.title, cron: r.cron, task_md: r.task_md, enabled: r.enabled !== false,
     ...(typeof r.timeout_min === 'number' ? { timeout_min: r.timeout_min } : {}), ...(typeof r.asked_by === 'string' ? { asked_by: r.asked_by } : {}) }));
   //  요청 관계 — 정하기 전(옛 에이전트)이면 서버가 «모두 + 돌리던 앱» 으로 펼쳐 준다. 그것을 «전» 으로 두어, 고치지 않으면 보내지 않는다.
-  const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, ...(typeof spec.like_member === 'boolean' ? { like_member: spec.like_member } : {}), routines: routinesOf(spec.routines),
+  const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, ...(typeof spec.like_member === 'boolean' ? { like_member: spec.like_member, tools_off: spec.tools_off ?? [] } : {}), routines: routinesOf(spec.routines),
     ...(spec.run ? { model: spec.run.model ?? '', effort: spec.run.effort ?? '', node: spec.run.node ?? '' } : {}), stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[], writes: (spec.writes ?? []) as SpecLike['writes'] };
   const now: SpecLike = { ...before, tools: spec.tools == null ? null : [...spec.tools], routines: routinesOf(spec.routines), requesters: [...(before.requesters ?? [])],
     writes: (before.writes ?? []).map((w) => ({ bridge: w.bridge, places: [...w.places] })) };
@@ -677,12 +678,14 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     accountTile(o),
     runTile(spec, now, dirty),
     gitTile(String(a.key), spec.run),
+    appAccountsTile(String(a.key), String(a.name)),
     assetsTile(o),
     outsideTile(o, now, () => { dirty(); exp.recount(now.requesters ?? null, now.writes ?? null); }),
     chatTile(o),
     tile('', head('리듬', 'clock', '', (now.routines ?? []).length ? `${(now.routines ?? []).length}개` : null),
       list,
-      (now.routines ?? []).length ? null : el('p', { class: 'ag-mute' }, '정해 둔 때가 없으면 «지금 깨우기» 나 앱이 부를 때만 돌아요.'),
+      el('p', { class: 'ag-mute' }, (now.routines ?? []).length ? '에이전트가 스스로 때를 바꾸거나 켜고 끌 수 있어요. 한 시간에 한 번, 모두 합쳐 하루 24번까지예요. 사람이 끈 리듬은 스스로 켜지 못해요.'
+        : '정해 둔 때가 없으면 «지금 깨우기» 나 앱이 부를 때만 돌아요.'),
       el('div', {}, add)),
     el('div', { class: 'ag-save' }, reason, changed, save));
 }

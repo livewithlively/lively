@@ -1,20 +1,24 @@
 // #6704. 사람 세션 이동을 실제 게이트웨이에 잇는다: 세션 행, 노드 연결, 접근 권한, 토큰, 입력함.
 import type { LivelyUser } from "../context.js";
-import { itemsPool, one, q } from "../db/client.js";
+import { itemsPool, one, q, type Db } from "../db/client.js";
 import { logger } from "../log.js";
-import { listNodes, getNode } from "../node/store.js";
+import { listNodes, getNode, type OrgNode } from "../node/store.js";
 import { guestOf, guestWakeable, wakeGuest } from "../node/guest.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
-import { nodeHarnesses } from "../node/protocol.js";
-import { arriveNodeSession, departNodeSession, isSelfNode, isSessionHostNode, liveNodes, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionRow, nodeSupports } from "../node/registry.js";
+import { nodeHarnesses, type NodeOp } from "../node/protocol.js";
+import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, memberNode, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports } from "../node/registry.js";
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
 import { getSessionState, nodeSessionMapFor, setNodeSessionMap } from "../sessions/session-state.js";
+import { trashMarkedIds, untrashSessions } from "../sessions/session-trash.js";
 import { normalizeSessionKind } from "../sessions/session-kind.js";
+import { mayKeepLog } from "../sessions/session-log-gate.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
-import { aiAccountStatus, mintSessionHookToken, mintSessionMcpToken } from "../terminal/profiles.js";
+import { preissuedFor } from "../terminal/node-session-preissue.js";
+import { aiAccountStatus } from "../terminal/profiles.js";
 import { inspectSeat } from "../capabilities/session-resources.js";
+import type { ResourceReport } from "../terminal/local-resources.js";
 import { assertCloudCompute } from "../capabilities/delivery/plan-gate.js";
 import { forgetMintedTokens } from "../terminal/node-session-token-backfill.js";
 import { getProjectRow } from "../v6/project-store.js";
@@ -42,6 +46,17 @@ export async function resting(place:Location):Promise<boolean> {
   const g=guestOf((await getNode(place.id))?.guest);
   return g?.state==="idle" && guestWakeable(g);
 }
+/** 사람이 휴지통에 버린 세션인가. 버릴 때 그 컴퓨터를 멈추지 못했거나 버린 뒤 다시 연 것이면 아직 돈다. 표시는 세션의 번호나 대화의 번호에 붙는다. */
+export async function discarded(run:string):Promise<boolean> {
+  const r=run.startsWith("box-") ? await boxRow(run) : null;
+  return !!r && (await trashMarkedIds(r.owner,names(r))).length>0;
+}
+/** 사람이 이 세션의 컴퓨터를 골랐다. 버린 것이면 다시 쓰려는 것이니 휴지통에서 꺼낸다. 표시가 남으면 도는데도 목록에 보이지 않는다. */
+export async function picked(run:string):Promise<void> {
+  const r=run.startsWith("box-") ? await boxRow(run) : null;
+  if (r) await untrashSessions(r.owner,names(r));
+}
+const names=(r:Pick<BoxRow,"id"|"conversation">)=>[r.id,r.conversation ?? ""];
 /** 켜고, 무엇을 할 수 있는지 알려 올 때까지 기다린다. 막 붙은 노드는 아직 아무 연산도 받지 못한다. */
 export async function wake(place:Location):Promise<boolean> {
   if (place.kind==="central" || nodeReady(place.id)) return true;
@@ -84,29 +99,33 @@ export async function centralLogin(owner:string,harness:string):Promise<boolean|
 }
 /** 매니지드에서 이번 주 컴퓨팅 크레딧을 다 썼나. 다 썼으면 새 컨테이너가 거절된다. 도는 세션을 끈 다음에 알면 다시 열 수 없다. */
 export const computeSpent=()=>contained() ? assertCloudCompute().then(()=>false,e=>(e as {status?:number}).status===402) : Promise.resolve(false);
-/** 지금 기본보다 늘려 쓰는 사양. 상한이 없는 자리와 답하지 못한 자리는 null이다. */
-export async function grownSpec(a:{run:string;place:Location;identity:string}):Promise<{cpus?:number;memMb?:number}|null> {
-  const r=await inspectSeat({session:a.run,node:a.place.kind==="node" ? a.place.id : null,run:null},{userId:a.identity} as LivelyUser);
+/** 기본보다 늘려 쓰는 사양. 줄이기로 했지만 아직 쓰는 중이라 미뤄 둔 메모리는 줄일 크기로 본다. 옮기면 그 메모리를 쓰던 것도 끝난다(#6705). */
+export function grownOf(r:ResourceReport):{cpus?:number;memMb?:number}|null {
   const base=r.base as {cpus?:number;memMb?:number}|undefined, more=(now:unknown,was:number|undefined)=>typeof now==="number" && was!==undefined && now>was ? now : undefined;
-  const cpus=more(r.cpus,base?.cpus), memMb=more(r.memMb,base?.memMb);
+  const cpus=more(r.cpus,base?.cpus), memMb=more(r.status==="releasing" && typeof r.targetMemMb==="number" ? r.targetMemMb : r.memMb,base?.memMb);
   return cpus || memMb ? {...(cpus?{cpus}:{}),...(memMb?{memMb}:{})} : null;
 }
+/** 지금 늘려 쓰는 사양. 상한이 없는 자리와 답하지 못한 자리는 null이다. */
+export const grownSpec=async(a:{run:string;place:Location;identity:string})=>
+  grownOf(await inspectSeat({session:a.run,node:a.place.kind==="node" ? a.place.id : null,run:null},{userId:a.identity} as LivelyUser));
 
+/** 사람이 끝낸 행이다. 하네스 안에서 끝냈거나 화면에서 끝냈다. 혼자 꺼진 것은 아니다. */
+const ENDED="exited_at IS NOT NULL OR COALESCE(end_note->>'why','')='stop'";
 export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);
   if (!s) return null;
   // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
   const map=s.claude_session_id ? null : (await nodeSessionMapFor([id])).get(id);
-  const more=await one(itemsPool,"SELECT exited_at IS NOT NULL OR end_note->>'why'='stop' AS exited, superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1",[id]);
-  return {id,owner:s.owner,harness:s.harness,node_id:s.node_id && !isSelfNode(s.node_id) && !isSessionHostNode(s.node_id) ? s.node_id : null,
+  const more=await one(itemsPool,`SELECT ${ENDED} AS exited, superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1`,[id]);
+  return {id,owner:s.owner,harness:s.harness,node_id:memberNode(s.node_id) || null,
     conversation:s.claude_session_id ?? map?.conv_uuid ?? null,transcript_path:s.transcript_path ?? null,
     project_id:s.project_id==null?null:Number(s.project_id),root_key:s.root_key,subpath:s.subpath,dir:s.dir,kind:s.kind ?? null,
     folder:await projectIdForSessionCoord(s.root_key,s.subpath,s.owner) ? projectFolderOfCoord(s.root_key,s.subpath) : null,
-    incognito:s.incognito,exited:!!more?.exited,superseded:!!more?.superseded};
+    incognito:s.incognito,read_only:s.read_only,exited:!!more?.exited,superseded:!!more?.superseded};
 }
 
 // 새 자리에서 열 때 복원(restore)과 같은 값을 쓴다. 모델·이름·권한은 지금 행의 값이다.
-async function launch(r:BoxRow,to:{place:Location},conversation:string) {
+export async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   const s=(await getSessionState(r.id))!;
   const project=await restoreProjectRef(s,async pid=>!!await getProjectRow(pid));
   const user={userId:r.owner} as LivelyUser;
@@ -119,24 +138,26 @@ async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   if (to.place.kind==="central") return {user,input:{...input,invites:s.invites,carryConv:{convId:conversation,transcriptPath:null}} as CreateInput,invites:[]};
   const hostProfile=await isHostProfile(to.place.id,r.owner);
   // 같은 번호로 구우면 앞서 구운 토큰이 먼저 죽는다. 옛 자리의 훅과 도구는 이 순간부터 거절된다.
-  const [hookToken,mcpToken]=[await mintSessionHookToken(r.owner,r.id).catch(()=>null),await mintSessionMcpToken(r.owner,r.id).catch(()=>null)];
-  return {user,invites:Array.isArray(s.invites)?s.invites:[],hostProfile,
-    input:{...input,invites:[],hostProfile,preissued:{id:r.id,hookToken,mcpToken}} as CreateInput};
+  return {user,invites:Array.isArray(s.invites)?s.invites:[],hostProfile,input:{...input,invites:[],hostProfile,preissued:await preissuedFor(r.owner,r.id)} as CreateInput};
 }
 const isHostProfile=(node:string,owner:string)=>getNode(node).then(n=>!!n && nodeHostProfile(n,owner),()=>false);
 
 /** 게스트를 지금 켤 수 없는 까닭 가운데 화면이 따로 말하는 것. 나머지(끔, 앱이 꺼짐)는 꺼진 컴퓨터와 같다. */
 const GUEST_SHUT:ReadonlySet<string>=new Set(["preparing","needs-consent","needs-reboot"]);
+/** 그 컴퓨터가 지금 이 AI의 일을 받을 수 있나. needs는 그 컴퓨터가 알아야 하는 연산이다. 꺼 둔 게스트는 마지막으로 알린 것으로 본다. */
+export function nodeFit(n:OrgNode,online:boolean,harness:string,needs:readonly NodeOp[]) {
+  const guest=guestOf(n.guest), asleep=!online && guestWakeable(guest), list=(asleep ? nodeHarnesses(n.agent_harnesses) : nodeHarnessList(n.id))??[];
+  const why=!online && !asleep ? guest && GUEST_SHUT.has(guest.state) ? guest.state : "offline" : online && !nodeReady(n.id) ? "connecting" :
+    !needs.every(op=>asleep ? n.agent_caps?.includes(op) : nodeSupports(n.id,op)) ? "update" : !list.includes(harness) ? "harness" : undefined;
+  return {guest,asleep,list,why};
+}
 async function candidates(a:{identity:string;harness:string;workspace:string}):Promise<Candidate[]> {
   const movable=MOVABLE_HARNESSES.includes(a.harness);
   const base={workspace:a.workspace,tools:[] as string[]}, live=new Map(liveNodes().map(n=>[n.id,n]));
   const nodes=(await listNodes()).filter(n=>n.enabled && nodeOpenTo(n,a.identity) && !isSelfNode(n.id) && !n.session_host && guestOf(n.guest)?.state!=="unsupported");
   const [login,broke,here,...there]=await Promise.all([movable ? centralLogin(a.identity,a.harness) : null,computeSpent(),capsOf({kind:"central"}),...nodes.map(async (n):Promise<Candidate>=>{
-    const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, guest=guestOf(n.guest), asleep=!online && guestWakeable(guest);
-    // 꺼 둔 게스트는 마지막으로 알린 것으로 본다.
-    const list=(asleep ? nodeHarnesses(n.agent_harnesses) : nodeHarnessList(n.id))??[], can=asleep ? n.agent_caps?.includes("exec") : nodeSupports(n.id,"exec"), login=asleep ? guest!.logins?.[a.harness] : nodeLoginOf(n.id,a.harness);
-    const shut=!movable ? "harness-unsupported" : !online && !asleep ? guest && GUEST_SHUT.has(guest.state) ? guest.state : "offline" : online && !nodeReady(n.id) ? "connecting" : !can ? "update" :
-      !list.includes(a.harness) ? "harness" : login===false ? "login" : undefined;
+    const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, {guest,asleep,list,why}=nodeFit(n,online,a.harness,["exec"]);
+    const login=asleep ? guest!.logins?.[a.harness] : nodeLoginOf(n.id,a.harness), shut=!movable ? "harness-unsupported" : why ?? (login===false ? "login" : undefined);
     const c=shut || asleep ? null : await capsOf(place), blocked=shut ?? (full(c) ? "memory" : undefined);
     return {...base,...room(c),place,os:n.platform??"linux",harnesses:list,online:online || asleep,isolated:!!guest || (c?.isolated ?? false),...(asleep?{asleep:true as const}:{}),...(blocked?{blocked}:{})};
   })]);
@@ -145,8 +166,31 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
     ...(blocked?{blocked}:{})},...there];
 }
 
+/** 이 세션이 지금 이 자리에서 돈다고 적는다. node가 null이면 중앙이다. unended면 그사이 끝났거나 다른 세션으로 이어진 행은 고치지 않는다. 적었으면 참이다. */
+export async function noteSeat(db:Db,r:BoxRow,node:string|null,dir:string|null|undefined,unended=false):Promise<boolean> {
+  // 중앙은 createSession이 행을 이미 새로 썼다. 노드에는 DB가 없으므로 여기서 자리와 폴더를 적는다.
+  return !!await one(db,`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
+    claude_session_id=COALESCE(claude_session_id,$4),end_note=NULL,stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5
+    AND ($6::boolean=false OR superseded_by IS NULL AND NOT (${ENDED})) RETURNING id`,[r.id,node,dir,r.conversation,r.owner,unended]);
+}
+/** 그 컴퓨터의 목록에 오르기를 기다린다. 제때 오르지 않으면 false다. */
+export async function listedAt(node:string,id:string,ms:number):Promise<boolean> {
+  for (const until=Date.now()+ms;!nodeSessionRow(node,id) && Date.now()<until;) await new Promise(f=>setTimeout(f,150));
+  return !!nodeSessionRow(node,id);
+}
+/** 그 컴퓨터에 자리를 잡았다. 화면과 말 배달은 노드가 올린 목록에서 자리를 찾는다. 목록에 오른 다음에 도착으로 친다. 오래 걸리면 기다리지 않는다. */
+export async function settledAt(r:BoxRow,node:string):Promise<void> {
+  if (r.conversation) await setNodeSessionMap(r.id,node,r.conversation,r.owner).catch(()=>false);
+  await listedAt(node,r.id,15_000);
+}
+
+/**
+ * 훅이 읽기전용이라고 알린 세션. 그 컴퓨터에서 하네스를 읽기전용으로 다시 연 것이면 표식도 없어 이 말뿐이다. 단계를 알릴 때마다 다시 듣는다.
+ */
+export const quieted=new Set<string>();
 const deps:BoxDeps={
   now:Date.now,row:boxRow,candidates,launch,wake,
+  keeps:async r=>!quieted.has(r.id) && await mayKeepLog({nodeId:r.node_id??"",conversation:r.conversation??"",harness:r.harness,owner:r.owner,read_only:r.read_only,incognito:r.incognito}),
   seat:seatAt,
   online:place=>place.kind==="central" || nodeOnline(place.id),
   hostProfile:async (r,place)=>place.kind==="node" ? isHostProfile(place.id,r.owner) : undefined,
@@ -162,13 +206,8 @@ const deps:BoxDeps={
   },
   async arrived(m,r,dir) {
     const node=m.to.place.kind==="node" ? m.to.place.id : null;
-    // 중앙은 createSession이 행을 이미 새로 썼다. 노드에는 DB가 없으므로 여기서 자리와 폴더를 적는다.
-    await itemsPool.query(`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
-      claude_session_id=COALESCE(claude_session_id,$4),end_note=NULL,stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5`,[r.id,node,dir,r.conversation,r.owner]);
-    if (!node) return;
-    if (r.conversation) await setNodeSessionMap(r.id,node,r.conversation,r.owner).catch(()=>false);
-    // 화면과 말 배달은 노드가 올린 목록에서 자리를 찾는다. 목록에 오른 다음에 도착으로 친다. 오래 걸리면 기다리지 않는다.
-    for (const until=Date.now()+15_000;!nodeSessionRow(node,r.id) && Date.now()<until;) await new Promise(f=>setTimeout(f,150));
+    await noteSeat(itemsPool,r,node,dir);
+    if (node) await settledAt(r,node);
   },
   arriving(place,session) { if (place.kind==="node") arriveNodeSession(place.id,session); },
   departed(place,session) {
@@ -200,11 +239,11 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
   }
   const running=delivering.get(session);
   if (running) return running;
-  const back=(id:unknown)=>itemsPool.query("UPDATE org_session_outbox SET status='queued',updated_at=now() WHERE id=$1 AND status='sending'",[id]);
+  const back=(id:unknown,why:string|null=null)=>itemsPool.query("UPDATE org_session_outbox SET status='queued',last_error=COALESCE($2,last_error),updated_at=now() WHERE id=$1 AND status='sending'",[id,why]);
   const job=(async()=>{
     const {sendToNode}=await import("../terminal/deliver-prompt.js");
     // 모델·생각 깊이 바꾸기는 중앙 화면에 치는 명령이다. 다른 컴퓨터에서는 말로 전해진다.
-    await itemsPool.query("UPDATE org_session_outbox SET status='failed',last_error='컴퓨터를 바꾸는 동안 온 설정 변경은 적용하지 못했어요. 다시 골라 주세요',updated_at=now() WHERE session_id=$1 AND status='queued' AND kind<>'prompt'",[session]);
+    await itemsPool.query("UPDATE org_session_outbox SET status='failed',last_error='세션을 옮기거나 다시 여는 동안 온 설정 변경은 적용하지 못했어요. 다시 골라 주세요',updated_at=now() WHERE session_id=$1 AND status='queued' AND kind<>'prompt'",[session]);
     const {settling}=await import("./execution-watch.js");
     for (;;) {
       await settling(session).catch(()=>undefined);
@@ -213,6 +252,8 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
         AND NOT EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status='sending') RETURNING id,text`,[session]);
       if (!next) return;
       if (await inputClosed(session)) { await back(next.id); return; } // 옮기려고 멈춘 판이다. 도착하거나 그만두면 다시 깨운다.
+      // 거기서 꺼진 세션이다. 보내면 갔는지 모르는 말로 남아 다시 전하지 않는다. 줄에 두었다가 다시 열 때 전한다(routes.ts 되살리기).
+      if (await nodeSessionGone(place.id,session)) { await back(next.id,"session-gone-restorable"); return; }
       // 보냈는지 모르면 다시 보내지 않는다. 보내기 전에 막힌 것만 줄에 되돌린다.
       const sent=await sendToNode(place.id,session,String(next.text)).then(()=>true as const,(e:Error & {sent?:boolean})=>e);
       const unsent=sent!==true && sent.sent===false;

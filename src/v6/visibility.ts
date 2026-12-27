@@ -22,6 +22,7 @@ import { axisOn } from "./visibility-axes.js";
 import { q } from "../db/client.js";
 import { readScopeFor, knowledgeInCategoriesSql } from "./read-scope.js";   // #5100 앱 맥락 범위
 import { ensureInviteOnlyColumn, inviteOnlySql, onInviteOnlyColumnAppeared } from "./project-invite-column.js";   // #5598 롤 창 — 칸이 아직 없는 DB
+import { perTenantState } from "../org/tenant-context.js";
 
 // viewer 규약: 문자열=그 멤버로 판정 / null=특권(내부 시스템 경로·긴급열람, 필터 없음).
 //  ⚠ undefined 를 특권으로 쓰지 않는다 — '깜빡하고 안 넘김'과 '의도적 특권'이 구분돼야 한다(호출부에서 명시).
@@ -43,11 +44,11 @@ export const PUBLIC_VIEWER: Viewer = "";
 //  공개 지식으로 되뱉을 수 있다. 사람 한 명이 보는 것보다 이쪽이 위험해서, admin 도 평소엔 같은 술어를 탄다.
 //  대신 사유를 적고 여는 문을 둔다 — 열람을 막는 게 아니라 **흔적 없는 열람**을 막는 것이다.
 const BG_TTL_MS = 5_000;   // 요청마다 도는 판정이라 짧게 캐시(연 직후 반영은 5초 내).
-const bgCache = new Map<string, { until: number; scopes: Array<{ kind: string | null; id: string | null }> }>();
+const breakGlass = perTenantState(() => new Map<string, { until: number; scopes: Array<{ kind: string | null; id: string | null }> }>());   // 구성원 id 는 워크스페이스마다 겹친다
 
 /** 이 멤버에게 지금 열려 있는 긴급열람 스코프(없으면 빈 배열). */
 export async function activeBreakGlass(member: string): Promise<Array<{ kind: string | null; id: string | null }>> {
-  const now = Date.now();
+  const now = Date.now(), bgCache = breakGlass();
   const hit = bgCache.get(member);
   if (hit && hit.until > now) return hit.scopes;
   let scopes: Array<{ kind: string | null; id: string | null }> = [];
@@ -62,7 +63,7 @@ export async function activeBreakGlass(member: string): Promise<Array<{ kind: st
 }
 
 /** 긴급열람을 시작·종료했으면 캐시를 버린다(즉시 반영). */
-export function invalidateBreakGlass(): void { bgCache.clear(); }
+export function invalidateBreakGlass(): void { breakGlass().clear(); }
 
 /**
  * 이 요청의 **유효 뷰어** — 전체 스코프 긴급열람이 열려 있으면 특권(null)으로 승격한다.
@@ -107,6 +108,13 @@ export async function visibleListIds(viewer: Viewer): Promise<Set<number> | null
   const bg = await activeBreakGlass(viewer);
   if (bg.some((b) => !b.kind)) return null;
   const bgListIds = bg.filter((b) => b.kind === "project_list" && b.id).map((b) => Number(b.id));
+  const ids = await unlockedListIds(viewer);
+  for (const id of bgListIds) if (Number.isFinite(id)) ids.add(id);   // 스코프 긴급열람으로 연 리스트
+  return ids;
+}
+
+/** 잠금(리스트 · 조상 폴더의 members)만 본 리스트 집합 — 축이 켜졌는지는 부르는 쪽이 정한다. */
+async function unlockedListIds(viewer: string): Promise<Set<number>> {
   const rows = await q(itemsPool, `
     ${BLOCKED_FOLDERS_CTE},
     chain AS (
@@ -123,9 +131,7 @@ export async function visibleListIds(viewer: Viewer): Promise<Set<number> | null
      WHERE (pl.visibility IS DISTINCT FROM 'members' OR ${LIST_GRANT_SQL})
        AND NOT EXISTS(SELECT 1 FROM chain c WHERE c.list_id = pl.id AND c.folder_id IN (SELECT id FROM blocked))`,
     [viewer]);
-  const ids = new Set(rows.map((r) => Number(r.id)));
-  for (const id of bgListIds) if (Number.isFinite(id)) ids.add(id);   // 스코프 긴급열람으로 연 리스트
-  return ids;
+  return new Set(rows.map((r) => Number(r.id)));
 }
 
 /** 이 뷰어에게 보이는 폴더 id 집합(자기 자신 또는 조상이 닫혀 있으면 제외). 특권이면 null. */
@@ -207,6 +213,15 @@ export async function projectVisFor(viewer: Viewer): Promise<ProjectVis> {
   return { lists: await visibleListIds(viewer), privateViewer: viewer };
 }
 
+/**
+ * 화면 **밖으로** 내보내는 자리(슬랙 카드)의 판정 재료 — 프로젝트 축을 꺼도 잠금 · 초안 · 초대제를 지킨다.
+ *  축을 끄는 것은 «라이블리 구성원에게 다 보인다» 는 뜻이지 구성원이 아닌 사람에게 보여도 된다는 뜻이 아니다.
+ */
+export async function projectVisOutside(): Promise<ProjectVis> {
+  await ensureInviteOnlyColumn();
+  return { lists: await unlockedListIds(""), privateViewer: "" };
+}
+
 /** «이 뿌리 프로젝트가 비공개(초안 · 초대제)면 viewer 가 만든 사람이거나 팀원이다» — rootIdCol 은 **뿌리 프로젝트 id** 를 가리키는 SQL 식.
  *  viewer 는 글자로 넣는다(다행 쿼리마다 자리표시자 번호가 달라 술어를 조립할 수 없다) — pg.escapeLiteral 이 따옴표 · 역슬래시를 겹친다. */
 export function privateVisibleSql(rootIdCol: string, viewer: string): string {
@@ -277,7 +292,7 @@ export async function projectRowListId(id: number): Promise<number | null | unde
 //  한 번 뽑아 메모리에서 대조한다. 아무도 잠그지 않은 조직에선 이 집합이 **빈 셋**이라 사실상 비용이 0이다.
 const HIDDEN_TTL_MS = 15_000;      // 폴링 주기(5초)의 3배 — 회수 반영 지연 상한
 const HIDDEN_GRACE_MS = 300_000;   // DB 가 흔들릴 때 마지막 성공값을 재사용할 수 있는 한도
-const hiddenCache = new Map<string, { v: HiddenProjects; at: number; ok: number }>();
+const hiddenByViewer = perTenantState(() => new Map<string, { v: HiddenProjects; at: number; ok: number }>());   // PUBLIC_VIEWER 는 모든 워크스페이스에서 같은 글자다
 /** 가려진 프로젝트 — id 와 폴더 경로 두 축. 세션은 둘 중 하나로만 자기 프로젝트를 알 수 있어 둘 다 필요하다. */
 export interface HiddenProjects { ids: Set<number>; folders: Set<string> }
 const EMPTY_HIDDEN: HiddenProjects = { ids: new Set(), folders: new Set() };
@@ -291,7 +306,7 @@ const EMPTY_HIDDEN: HiddenProjects = { ids: new Set(), folders: new Set() };
  */
 export async function hiddenProjects(viewer: Viewer): Promise<HiddenProjects> {
   if (viewer === null) return EMPTY_HIDDEN;
-  const now = Date.now();
+  const now = Date.now(), hiddenCache = hiddenByViewer();
   const hit = hiddenCache.get(viewer);
   if (hit && now - hit.at < HIDDEN_TTL_MS) return hit.v;
   try {
@@ -340,9 +355,9 @@ export async function inviteOnlyProjectIds(): Promise<Set<number>> {
 }
 
 /** grant·공개범위가 바뀌면 즉시 반영되도록 캐시를 버린다(설정 변경 경로에서 호출). */
-export function invalidateVisibilityCache(): void { hiddenCache.clear(); }
+export function invalidateVisibilityCache(): void { hiddenByViewer().clear(); }
 //  #5598 롤 창 — 초대제 칸이 «없다 → 있다» 로 바뀌면 그동안 뽑아 둔 «숨은 프로젝트» 집합(초대제가 빠져 있다)을 버린다.
-onInviteOnlyColumnAppeared(invalidateVisibilityCache);
+onInviteOnlyColumnAppeared(hiddenByViewer.forgetAll);
 
 /** 지식 1건이 이 뷰어에게 보이나 — 직접 grant 또는 컨테이너(리스트) 참조 grant. 앱 토큰 요청이면 그 앱의 맥락 범위 안이어야 한다(#5100). */
 export async function canSeeKnowledge(name: string, viewer: Viewer): Promise<boolean> {

@@ -6,10 +6,12 @@
 //
 // 사양·엣지 표(spec-failfirst):
 //  R1 로그인 없음 + `?slack=ok` → 결과 한 장(«슬랙 연결이 끝났어요» · «라이블리 앱으로 돌아가세요»), 게이트 · CP 이동 없음
+//  R8 팀 온보딩 표지(`relay_team=1`)가 함께 있을 때만 팀용 한 장(리브 얼굴 · [앱으로 돌아가기]) — 없으면 · 다른 값이면 일반 한 장. 표지만으로는 결과가 아니다
 //  R2 로그인 없음 + 표지 없음 → 종전 게이트(showGate — CP 로그인으로 가는 길) 그대로, 같은 문구로
 //  R3 여섯 앱(slack · notion · outlook · google · github · linear) 의 `=ok` 와 `_error=` 를 읽는다
 //  R4 좁은 예외 — `slack=okay` · `slack=` · 모르는 앱 · `embed=1` · 원형 이름(`__proto__=ok`) 은 표지가 아니다
 //  R5 실패 사유는 글자로만(textContent) · 120자에서 자른다 — 주소의 값이 HTML 이 되지 않는다
+//  R7 휴대폰 공유 창(#6565, `?share=1`) + 로그인 없음 → 앱에서 로그인하라는 한 장. 게이트도 중계 결과도 아니다(표지가 함께 있어도)
 //  R6 배선 — 401 처리기와 boot 의 «로그인 없음» 두 자리가 모두 이 갈림을 지난다 · core.ts 게이트의 CP 이동은 그대로
 //
 // 웹 모듈은 src 테스트가 import 할 수 없어(별도 tsconfig·번들) 소스를 그 자리에서 transpile 해 data: URL 로 import 한다.
@@ -22,7 +24,7 @@ const webPath = (rel: string): string => new URL(`../../web/${rel}`, import.meta
 const readWeb = (rel: string): string => readFileSync(webPath(rel), "utf8");
 const transpile = (src: string): string => ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
 
-interface RelayReturn { app: string; label: string; ok: boolean; err: string }
+interface RelayReturn { app: string; label: string; ok: boolean; err: string; team?: true }
 interface RelayMod {
   relayReturnOf: (search: string) => RelayReturn | null;
   relayLandingCopy: (r: RelayReturn) => { title: string; sub: string; err: string };
@@ -55,16 +57,18 @@ function mainBranch(): string {
   const end = main.indexOf("\n}\n", at);
   return transpile(main.slice(at, end + 2));
 }
-async function runBranch(search: string, message?: string) {
+async function runBranch(search: string, message?: string, shareSheet = false) {
   const relay = await loadRelay();
-  const calls = { gate: [] as Array<string | undefined>, landing: [] as RelayReturn[] };
-  const fn = new Function("relayReturnOf", "renderPublicRelayLanding", "showGate", "location", "document",
+  const calls = { gate: [] as Array<string | undefined>, landing: [] as RelayReturn[], share: 0 };
+  const fn = new Function("relayReturnOf", "renderPublicRelayLanding", "showGate", "location", "document", "SHARE_SHEET", "renderShareSignedOut",
     `${mainBranch()}\nreturn gateOrRelayLanding;`)(
     relay.relayReturnOf,
     (_d: unknown, r: RelayReturn) => { calls.landing.push(r); },
     (m?: string) => { calls.gate.push(m); },
     { search },
     {},
+    shareSheet,
+    () => { calls.share += 1; },
   ) as (m?: string) => void;
   fn(message);
   return calls;
@@ -75,6 +79,7 @@ test("R1 로그인 없음 + ?slack=ok → 결과 한 장(게이트 · CP 이동 
   assert.deepEqual(calls.gate, [], "🔴 표지가 있는데 게이트를 띄웠다 — 매니지드면 CP 로그인으로 튕긴다");
   assert.equal(calls.landing.length, 1);
   assert.equal(calls.landing[0]!.app, "slack");
+  assert.equal(calls.share, 0, "공유 창이 아니면 앱 안내를 띄우지 않는다");
 
   const { relayReturnOf, renderPublicRelayLanding } = await loadRelay();
   const doc = fakeDoc();
@@ -84,9 +89,36 @@ test("R1 로그인 없음 + ?slack=ok → 결과 한 장(게이트 · CP 이동 
   assert.equal(doc.byId["v2-root"]!.hidden, false);
   assert.equal(doc.byId["v2-root"]!.className, "v2-relay-landing");
   assert.equal(doc.body.dataset.ui, "v2", "클래식 상단바를 걷는 스위치");
-  assert.deepEqual(texts(doc.byId["v2-root"]!), ["슬랙 연결이 끝났어요", "라이블리 앱으로 돌아가세요", "라이블리 앱 열기"]);
-  assert.equal(all(doc.byId["v2-root"]!).find((e) => e.tag === "a")?.attrs.href, "lively://open", "앱으로 돌아가는 단추(#6748)");
+  assert.deepEqual(texts(doc.byId["v2-root"]!), ["슬랙 연결이 끝났어요", "라이블리 앱으로 돌아가세요"]);
+  assert.deepEqual(all(doc.byId["v2-root"]!).filter((e) => e.tag === "a" || e.tag === "img").length, 0, "🔴 팀 온보딩의 단추 · 리브 얼굴이 일반 워크스페이스에 섰다");
+  assert.ok(all(doc.byId["v2-root"]!).some((e) => e.className === "v2-relay-card") && all(doc.byId["v2-root"]!).some((e) => e.className === "v2-relay-mark"), "일반 카드와 표식");
   assert.equal(doc.title, "슬랙 연결이 끝났어요");
+});
+
+test("R8 팀 온보딩 표지가 있을 때만 팀용 한 장", async () => {
+  const { relayReturnOf, renderPublicRelayLanding, relayLandingCopy } = await loadRelay();
+  const team = relayReturnOf("?slack=ok&relay_team=1")!;
+  assert.deepEqual(team, { app: "slack", label: "슬랙", ok: true, err: "", team: true });
+  const doc = fakeDoc();
+  renderPublicRelayLanding(doc, team);
+  const root = doc.byId["v2-root"]!;
+  assert.deepEqual(texts(root), ["슬랙 연결을 마쳤어요", "앱으로 돌아가면 다음 단계로 이어져요.", "앱으로 돌아가기"]);
+  assert.equal(all(root).find((e) => e.tag === "a")?.attrs.href, "lively://open", "앱으로 돌아가는 단추(#6748)");
+  assert.ok(all(root).some((e) => e.className === "v2-relay-card v2-relay-liv") && all(root).some((e) => e.className === "v2-relay-face"));
+  assert.deepEqual(relayLandingCopy(relayReturnOf("?slack_error=access_denied&relay_team=1")!), { title: "슬랙 연결을 마치지 못했어요", sub: "앱으로 돌아가 다시 시도해 주세요.", err: "access_denied" });
+  //  되지 않았으면 웃는 리브가 서지 않는다(원준 2026-12-25 «실패했는데 왜 좋아하면서 웃고 있어»). 표정이 말하므로 표식을 덧붙이지 않는다.
+  const liv = (search: string): { src?: string; mark: boolean } => {
+    const d = fakeDoc(); renderPublicRelayLanding(d, relayReturnOf(search)!); const els = all(d.byId["v2-root"]!), at = els.findIndex((e) => e.className.startsWith("v2-relay-face"));
+    return { src: els.find((e) => e.tag === "img")?.attrs.src, mark: all(els[at]!).some((e) => e.tag === "span") };
+  };
+  assert.deepEqual(liv("?slack=ok&relay_team=1"), { src: "media/liv-mascot.webp", mark: true });
+  assert.deepEqual(liv("?slack_error=access_denied&relay_team=1"), { src: "media/liv-sad.webp", mark: false }, "🔴 실패했는데 웃는 리브가 섰다");
+  for (const v of ["", "0", "true", "11"]) assert.deepEqual(relayReturnOf(`?slack=ok&relay_team=${v}`), { app: "slack", label: "슬랙", ok: true, err: "" }, `🔴 relay_team=${v} 를 팀 표지로 읽었다`);
+  assert.equal(relayReturnOf("?relay_team=1"), null, "🔴 결과 표지 없이 결과 화면을 띄운다");
+  //  로그인된 탭의 결과 화면(v2/main.ts)도 같은 표지로 가르고, 읽은 뒤 주소에서 지운다.
+  const v2 = readWeb("v2/main.ts"), at = v2.indexOf("function renderRelayLanding("), fn = v2.slice(at, v2.indexOf("\n}\n", at));
+  assert.ok(fn.includes("team ? 'v2-relay-card v2-relay-liv' : 'v2-relay-card'") && fn.includes("team && !liv ? appOpenLink(document) : null") && fn.includes("라이블리를 보던 원래 탭이 «연결됨» 으로 저절로 바뀌었어요"), "🔴 로그인된 탭이 일반과 팀을 가르지 않는다");
+  assert.ok(/const team = relayTeamOf\(q\);/.test(v2) && v2.includes("q.delete(RELAY_TEAM_PARAM)") && v2.includes("renderRelayLanding(root, landing, team)"));
 });
 
 test("R2 로그인 없음 + 표지 없음 → 종전 게이트(같은 문구)", async () => {
@@ -97,6 +129,15 @@ test("R2 로그인 없음 + 표지 없음 → 종전 게이트(같은 문구)", 
   }
   const bare = await runBranch("");
   assert.deepEqual(bare.gate, [undefined], "boot 의 «로그인 없음» 자리는 문구 없이 게이트");
+});
+
+test("R7 공유 창 + 로그인 없음 → 앱에서 로그인하라는 한 장(게이트 · 중계 결과 없음)", async () => {
+  for (const search of ["?share=1", "?share=1&slack=ok"]) {
+    const calls = await runBranch(search, "세션이 만료되었습니다. 다시 로그인하세요.", true);
+    assert.equal(calls.share, 1, "앱에서 로그인하라는 한 장");
+    assert.deepEqual(calls.gate, [], "🔴 공유 창에서 게이트를 띄웠다 — 창 안에서는 로그인을 마칠 수 없다");
+    assert.deepEqual(calls.landing, [], "중계 결과 화면도 아니다");
+  }
 });
 
 test("R3 여섯 앱의 성공 · 실패 표지", async () => {

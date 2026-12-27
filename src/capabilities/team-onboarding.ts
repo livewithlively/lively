@@ -501,7 +501,7 @@ export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardin
 }
 
 /**
- * 화면이 묻는 창구 — 가져오기 창이 처음 설정에서 한 번 읽어 «팀 랜딩 온보딩» 차례로 열지 정한다(web/v2/connect-hub.ts).
+ * 화면이 묻는 창구 — 가져오기 창이 처음 설정에서 한 번 읽어 «팀 랜딩 온보딩» 차례로 열지 정한다(apps/builtin/connect/ui/app.ts).
  *  GET /api/ui/me 에 싣지 않는 까닭: 표시는 계정 서버에 묻는 값이라, 모든 화면 부팅이 그 물음을 기다리게 하지 않는다.
  */
 const meTeamOnboarding: Capability = {
@@ -518,7 +518,7 @@ const meTeamOnboarding: Capability = {
   },
 };
 
-/** 유입 설문의 선택지 — 화면(web/v2/team-onboarding-ui.ts TEAM_UI_COPY.surveyOpts)과 한 벌이다. */
+/** 유입 설문의 선택지 — 화면(apps/builtin/connect/ui/team.ts TEAM_UI_COPY.surveyOpts)과 한 벌이다. */
 export const TEAM_SURVEY_KEY = "team_heard_from";
 export const TEAM_SURVEY_QUESTION = "리브를 어디서 알게 되셨나요?";
 export const TEAM_SURVEY_CHOICES = ["friend", "linkedin", "x", "threads", "youtube", "instagram", "search", "ai", "community", "newsletter", "event", "other"] as const;

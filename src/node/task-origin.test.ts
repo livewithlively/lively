@@ -29,9 +29,11 @@
 //   G4 ★ 폴더 번호가 맞아도 위탁을 낸 사람이 그 세션의 주인이 아니면 안 찍는다 / G5 행의 주인을 모르면 안 찍는다
 //   G6 워커 폴더가 아니고 session_id 도 안 맞으면 안 찍는다(사람 세션)
 //   G7 한 세션에 위탁이 둘이면 번호가 큰(나중) 것 / G8 폴더 번호의 위탁이 조회 결과에 없으면 안 찍는다
+//   N1~N6 AI · 예약 작업이 연 세션인가(#6832 — 완료 알림을 거르는 술어): 위탁 기록이 있음 → 예 / 보조 작업 → 예(조회 없이) /
+//      사람 세션 → 아니오 / ★ kind=task 인데 위탁 기록이 없음(리브 대화 · 프로젝트 대화) → 아니오 / 종류를 모름 → 기록으로만 / 조회 실패는 던진다
 //   X1 missingOrigins — 목록에 없는 시킨 세션만, 겹치지 않게. 크론 · 목록에 있는 것은 안 나온다
 import assert from "node:assert/strict";
-import { ASK_HEAD_MAX, applyTaskMarks, askHeadOf, missingOrigins, originSessionOf, originsForRows, taskIdFromDir, taskOriginOf, visibleOriginStates, type OriginRowLike, type TaskOrigin } from "./task-origin.js";
+import { ASK_HEAD_MAX, applyTaskMarks, askHeadOf, isMachineOpenedSession, missingOrigins, originSessionOf, originsForRows, taskIdFromDir, taskOriginOf, visibleOriginStates, type OriginRowLike, type TaskOrigin } from "./task-origin.js";
 
 const SID = "box-wonjoon-jang-8923ed5b";
 
@@ -209,3 +211,21 @@ for (const d of ["/work/shared/project/3516", "/x/delegated/task-abc", "/x/deleg
 }
 
 console.log("task-origin: ok");
+
+// ── N. AI · 예약 작업이 연 세션인가 (#6832) ──
+{
+  const asked: unknown[] = [];
+  const marked = async (rows: readonly { id: string; dir?: string | null; owner?: string | null }[]) => {
+    asked.push(...rows);
+    return originsForRows(rows, [{ id: 30190, session_id: "box-w-1", requester: "won", requester_session: SID }, { id: 30200, session_id: null, requester: "won", requester_session: "cron:distill" }]);
+  };
+  assert.equal(await isMachineOpenedSession({ id: "box-w-1", owner: "won", kind: null }, marked), true, "N1 위탁 기록이 있는 워커");
+  assert.equal(await isMachineOpenedSession({ id: "box-w-2", owner: "won", dir: "/x/delegated/task-30200", kind: "task" }, marked), true, "N1 세션 id 가 비어도 작업 폴더의 번호로 찾는다");
+  asked.length = 0;
+  assert.equal(await isMachineOpenedSession({ id: "box-a-1", owner: "won", kind: "auxiliary" }, marked), true, "N2 보조 작업");
+  assert.equal(asked.length, 0, "N2 보조 작업은 조회하지 않는다");
+  assert.equal(await isMachineOpenedSession({ id: "box-h-1", owner: "won", kind: "human" }, marked), false, "N3 사람 세션");
+  assert.equal(await isMachineOpenedSession({ id: "box-liv", owner: "won", dir: "/x/liv", kind: "task" }, marked), false, "N4 ★ 리브 대화는 kind 가 task 여도 위탁이 아니다");
+  assert.equal(await isMachineOpenedSession({ id: "box-h-2", owner: "won" }, marked), false, "N5 종류를 모르고 기록도 없으면 사람 세션으로 본다");
+  await assert.rejects(isMachineOpenedSession({ id: "box-h-1", owner: "won" }, async () => { throw new Error("db"); }), /db/, "N6 조회 실패는 부르는 쪽이 정한다");
+}

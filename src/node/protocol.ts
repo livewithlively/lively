@@ -105,7 +105,9 @@ export interface StateMsg { t: "state"; sessions: SessionInfo[]; res?: NodeResou
  */
 export interface BeatMsg { t: "beat" }
 /** #6704 — 이 PC 가 맡은 시도의 임대 갱신을 청한다. at = 청을 보낸 이 PC 의 시각. 답이 오면 그 시각부터 센다 — 잠든 사이 쌓인 답이 새 임대를 주지 못하게. */
-export interface LeaseMsg { t: "lease"; at: number; seats: Array<{ run: string; attempt: string }> }
+export interface LeaseMsg { t: "lease"; at: number; seats: LeaseSeat[] }
+/** off — 사람이 도중에 이 대화의 기록을 껐다. blind — 대화의 자리를 몰라 껐는지 볼 수 없다. 지금 대화를 알려 달라(#6706). */
+export interface LeaseSeat { run: string; attempt: string; off?: true; blind?: true }
 /** #6704 — ok = 이어졌다 · gone = 다른 자리가 맡았다(끝낸다) · free = 중앙이 이어받을 세션이 아니다(임대를 풀고 그대로 둔다) · hold = 옮기는 중이다(재려고 멈춘 것을 풀지 않는다). 어디에도 없으면 판정하지 못한 것이다. */
 export interface LeasedMsg { t: "leased"; at: number; ok: string[]; gone: string[]; free?: string[]; hold?: string[] }
 export interface ResMsg { t: "res"; id: number; ok: boolean; data?: unknown; error?: string }
@@ -127,15 +129,6 @@ export interface HarnessesMsg { t: "harnesses"; harnesses: string[] }
 export interface LoginsMsg { t: "logins"; logins: Record<string, boolean> }
 export interface TaskDoneMsg { t: "taskdone"; taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string; metrics?: unknown; sessionId?: string }
 export interface WorkerStateMsg { t: "workerState"; snapshot: WorkerRunSnapshot }
-/**
- * 노드에서 도는 **대화 런타임의 사건**을 게이트웨이로 올린다 (#2439).
- *
- *  ⚠ 요청/응답(ResMsg)이 아니라 **단방향 push** 다 — 사건은 턴 도중 아무 때나 나고, 그때마다
- *   게이트웨이가 물어볼 수는 없다(작업 시작·승인 물음·사용량이 그 모양이다).
- *  ⚠ 실린 것은 **우리 어휘**(harness-io/session-event.ts)다 — 하네스 낱말이 아니다. 그래서
- *   게이트웨이는 그대로 버스에 흘리면 되고, 화면·SSE 는 한 줄도 안 바뀐다(★1·★3).
- */
-export interface ChatEventMsg { t: "chatEvent"; session: string; ev: unknown }
 // 게이트웨이 → 노드
 export interface ReqMsg { t: "req"; id: number; op: NodeOp; args?: Record<string, unknown> }
 export interface OpenMsg { t: "open"; chan: number; session: string }
@@ -176,12 +169,6 @@ const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask
 //  markSeen = 사람이 **그 세션 화면을 보고 있다**는 도장(#1954 3차, @box_last_seen). markActive 와 같은 이유로 릴레이가
 //   필요하다 — 노드 세션의 tmux 는 그 PC 에 있어 게이트웨이가 직접 못 쓴다. 이 op 를 모르는 구 노드에서는
 //   그 세션만 종전 동작(attach 시각만으로 판정)으로 남는다 — 안 보내면 그만이라 무회귀다.
-//  chatSend = 그 세션의 **대화 런타임**에 말을 건다(#2439). 여태 대화 런타임은 게이트웨이가
-//   프로세스를 띄울 수 있는 세션에서만 돌았다 — 노드 세션의 tmux 는 그 PC 에 있어 배달이
-//   노드 릴레이로 갔고, 그래서 승인·선택지·작업 목록이 **웹에 올 길이 없었다**(실측 2026-09-01).
-//   이 op 로 노드가 자기 자리에서 런타임을 돌리고, 그 사건을 chatEvent 로 게이트웨이에 올린다.
-//  chatAnswer = 그 런타임에 걸린 물음(승인·선택지)에 사람의 답을 돌려준다. chatSend 의 짝이다.
-//   ⚠ 둘이 갈리면 «카드는 뜨는데 눌러도 아무 데도 안 가는» 상태가 된다 — 같이 선언한다.
 //  outboxStep = 아웃박스(첫 지시·대화 입력 배달)의 **한 걸음** — 보기(peek)·누르기(keys)·치기(type) (#2600 T2 d6 · #3773).
 //   준비 판정은 게이트웨이가 이 걸음이 돌려준 화면으로 하고, 그 세션의 호스트는 실행만 한다(terminal/outbox-host-step 머리말).
 //   sendKeys 와 달리 실패도 **값으로** 답한다 — «한 글자도 안 쳤다» 가 오류 문자열로 뭉개지면 게이트웨이가 다시 쳐도 되는지 모른다.
@@ -213,7 +200,7 @@ const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask
 //  lendLogin(#6745) = 중앙의 AI 로그인에서 빌린 접근 토큰을 그 사람의 홈에 둔다(node/guest-login). 격리 실행 환경(게스트)만 선언한다 — 보통 노드는 그 컴퓨터의 로그인을 쓴다.
 //  resources(#6705) = 그 세션의 CPU·메모리를 조회하고 바꾼다(terminal/local-resources). 선언하지 않은 옛 번들엔 보내지 않는다 —
 //   게이트웨이가 «그 컴퓨터의 라이블리를 갱신해야 한다» 고 답한다.
-const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "runJob", "stopJob", "pcAi", "pcAiMember", "setKeepAwake", "resources", "exec", "lendLogin"] as const;
+const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "runJob", "stopJob", "pcAi", "pcAiMember", "setKeepAwake", "resources", "exec", "lendLogin"] as const;
 
 // 이 빌드가 아는 op 전량. **타입이 이 배열에서 파생**되므로 목록과 타입이 어긋날 수 없다.
 export const NODE_OPS = [...NODE_OPS_V1, ...NODE_OPS_NEW] as const;
@@ -310,7 +297,17 @@ export function selfUpdateBlockedForever(code: string | null | undefined): boole
   return code === "EACCES" || code === "EPERM" || code === "EROFS";
 }
 
-export type NodeToGwMsg = LeaseMsg | { t: "keepAwake"; status: KeepAwakeStatus } | HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg | CapsUpdateMsg | HarnessesMsg | LoginsMsg;
+export type NodeToGwMsg = LeaseMsg | { t: "keepAwake"; status: KeepAwakeStatus } | HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | CapsUpdateMsg | HarnessesMsg | LoginsMsg;
+
+/**
+ * 빌린 Codex 로그인(위탁의 env 리스 CODEX_AUTH_JSON)을 그 판만의 폴더에 두고 돌릴 줄 안다(#6830 · tasks.ts). op 가 아니라 runTask 의 인자라 caps 로 따로 알린다 —
+ *  모르는 옛 번들은 그 로그인을 env 에만 올리고 그 컴퓨터의 로그인으로 돈다. 게이트웨이는 선언한 노드에만 싣는다(ai-accounts/delegate-live).
+ */
+export const CODEX_LEASE_CAP = "codexLease";
+/** (순수) 노드가 알리는 능력 — hello 와 capsUpdate 가 같은 식을 쓴다(한쪽만 고치면 10분 뒤 능력이 사라진다). 위탁을 받지 않는 게스트와, 판의 셸이 sh 가 아닌 윈도우는 빼고 알린다. */
+export function declaredCaps(ops: readonly string[], actions: readonly string[], platform: string): string[] {
+  return [...ops, ...actions, ...(ops.includes("runTask") && platform !== "win32" ? [CODEX_LEASE_CAP] : [])];
+}
 
 // ── 노드 작업 능력(#6097) — caps 의 `action:<key>@<계약버전>`. 게이트웨이가 아는 버전과 교집합이 있고 runAction 을 선언했을 때만 보낸다.
 //  계약 버전이 다르면 보내지 않는다 — 새 안전 인자가 옛 러너에서 조용히 무시되지 않게.

@@ -4,6 +4,8 @@
 //  B. 긴 입력 거절의 실제 응답 본문을 픽스처로 쓴다 — llama.cpp 서버는 500, Ollama 는 자기 재시도까지 실패했을 때만 413·400 을 낸다.
 //     길이 초과 400 을 «dimensions 거부» 로 읽으면 뒤의 벡터 차원이 달라져 저장이 깨진다.
 //  C. 질의는 embedQuery 를 지난다(#4530) — `.env` 박스의 1초가 사라지면 이 길을 벗어난 호출은 백필 뒤에서 몇 분을 기다린다.
+//  D. 검색 문장의 표시(#6820) — 매니지드의 임베딩 프록시는 이 헤더가 있는 요청만 두 곳에 함께 보낸다. 색인에 붙으면 예비 서버가 밀리고,
+//     셀프호스트에 붙으면 남의 임베딩 서버로 모르는 헤더가 나간다.
 import { strict as assert } from "node:assert";
 import http from "node:http";
 import { readFileSync, readdirSync } from "node:fs";
@@ -19,6 +21,7 @@ import {
   normalizeEmbeddingConfig,
   resolveEmbeddingProvider,
 } from "./embedding-provider.js";
+import { __resetQueryEmbedCache, embedQuery } from "./search-util.js";
 
 const ENV_KEYS = ["EMBEDDINGS_PROVIDER", "EMBEDDINGS_BASE_URL", "EMBEDDINGS_MODEL", "EMBEDDINGS_DIMENSIONS", "EMBEDDINGS_BATCH_SIZE", "EMBEDDINGS_TIMEOUT_MS", "EMBEDDINGS_BACKFILL_MIN_MB", "EMBEDDINGS_AUTH_ENV", "EMBEDDINGS_SEND_DIMENSIONS"];
 /** deploy/enable-embeddings.sh 가 `.env` 에 쓰는 값 그대로 — 숫자 설정은 없다. */
@@ -261,4 +264,45 @@ test("★ C1 `.embed(` 를 직접 부르는 자리는 provider 자신 · 백필 
   };
   walk(srcRoot);
   assert.deepEqual(found.sort(), ["terminal/terminal-transcript.ts", "v6/embedding-backfill.ts", "v6/embedding-provider.ts", "v6/recall-v2.ts", "v6/search-util.ts"]);
+});
+
+// ── D. 검색 문장의 표시 (#6820) ──
+async function purposes(managed: boolean, run: () => Promise<unknown>, reject: (input: string[]) => Rejection | null = () => null): Promise<Array<string | undefined>> {
+  const prev = process.env.LIVELY_TENANT_HEADER_SECRET;
+  if (managed) process.env.LIVELY_TENANT_HEADER_SECRET = "test"; else delete process.env.LIVELY_TENANT_HEADER_SECRET;
+  const f = stubFetch(reject);
+  const inner = globalThis.fetch;
+  const seen: Array<string | undefined> = [];
+  globalThis.fetch = ((url: string, init: { headers: Record<string, string>; body: string }) => {
+    seen.push(init.headers["x-lively-embed-purpose"]);
+    return (inner as unknown as (u: string, i: unknown) => Promise<unknown>)(url, init);
+  }) as unknown as typeof globalThis.fetch;
+  try { await run(); return seen; }
+  finally {
+    f.restore();
+    if (prev === undefined) delete process.env.LIVELY_TENANT_HEADER_SECRET; else process.env.LIVELY_TENANT_HEADER_SECRET = prev;
+  }
+}
+
+test("D1 매니지드에서 검색 문장이라고 하면 표시가 붙는다", async () => {
+  assert.deepEqual(await purposes(true, () => provider().embed(["찾기"], { purpose: "query" })), ["query"]);
+});
+
+test("D2 색인에는 붙지 않는다", async () => {
+  assert.deepEqual(await purposes(true, () => provider().embed(["문서"])), [undefined]);
+});
+
+test("D3 셀프호스트에서는 붙지 않는다", async () => {
+  assert.deepEqual(await purposes(false, () => provider().embed(["찾기"], { purpose: "query" })), [undefined]);
+});
+
+test("D4 나눠 보내거나 다시 보내도 표시가 남는다 — 글 9개 · 긴 글 줄이기", async () => {
+  assert.deepEqual(await purposes(true, () => provider().embed(Array.from({ length: 9 }, (_, i) => `글 ${i}`), { purpose: "query" })), ["query", "query"]);
+  const cut = await purposes(true, () => provider().embed([LONG, "짧은 글"], { purpose: "query" }), tooLong(LLAMA_TOO_LARGE));
+  assert.ok(cut.length >= 4 && cut.every((x) => x === "query"), cut.join());
+});
+
+test("D5 embedQuery 는 검색 문장으로 보낸다", async () => {
+  __resetQueryEmbedCache();
+  assert.deepEqual(await purposes(true, () => embedQuery("찾기", { source: async () => ({ provider: provider(), key: "D5" }) })), ["query"]);
 });

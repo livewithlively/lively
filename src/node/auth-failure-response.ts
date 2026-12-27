@@ -20,6 +20,7 @@
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { sendBoxAlert } from "../ops/alerts.js";
+import { perTenantState } from "../org/tenant-context.js";
 import type { AuthFailure } from "./task-failure.js";
 
 /**
@@ -29,11 +30,11 @@ import type { AuthFailure } from "./task-failure.js";
  */
 const ALERT_COOLDOWN_MS = Math.max(60_000, Number(process.env.LIVELY_AUTH_ALERT_COOLDOWN_MS ?? 30 * 60_000));
 
-/** requester → 마지막 알림 시각. 프로세스 메모리(재시작하면 초기화 = 다시 알린다 — 안전한 쪽). */
-const lastAlertAt = new Map<string, number>();
+/** requester → 마지막 알림 시각. 프로세스 메모리(재시작하면 초기화 = 다시 알린다 — 안전한 쪽). 구성원 id 는 워크스페이스마다 겹친다. */
+const alerted = perTenantState(() => new Map<string, number>());
 
 /** 테스트·운영 리셋용. */
-export function resetAuthAlertCooldown(): void { lastAlertAt.clear(); }
+export function resetAuthAlertCooldown(): void { alerted.forgetAll(); }
 
 /**
  * 쿨다운 판정(순수) — 지금 알려야 하나.
@@ -59,6 +60,8 @@ export async function lastAuthFailureFor(requester: string): Promise<LastAuthFai
       `SELECT id, finished_at, result->'auth_failure'->>'label' AS label
          FROM org_task
         WHERE requester = $1 AND result -> 'auth_failure' IS NOT NULL
+          -- (#6830) 다른 계정으로 돈 판의 거절은 이 사람의 로그인 문제가 아니다.
+          AND (ai_account IS NULL OR ai_account = ANY(ARRAY['login:anthropic:' || requester, 'login:openai:' || requester]))
           -- ⚠ 기간을 자른다(#1675 리뷰). 두 가지를 동시에 막는다:
           --  ① org_task 는 지우는 경로가 없어 계속 자란다 — 이 조회는 '내 로그인' 화면을 열 때마다 돈다.
           --  ② 노드 **로컬** 자격으로 돌던 위탁의 실패도 여기 잡히는데, 그건 member_secret 을 다시 등록해도
@@ -354,6 +357,7 @@ export async function handleAuthFailure(
   //   여럿이 죽는다)를 접는 장치다. 그런데 계정 하나가 죽으면 증류·카테고리 붙이기·관리 레인이 테이블마다 따로 꺼지고,
   //   둘째부터 접으면 그 레인들은 아무 말 없이 꺼진 채 몫을 붙잡고 남는다 — 사람은 첫 알림에 적힌 레인만 다시 켠다.
   const freshLanes = out.lanesStopped.length > 0;
+  const lastAlertAt = alerted();
   if (freshLanes || shouldAlertNow(lastAlertAt.get(ctx.requester), now)) {
     const noun = laneNoun(table);
     const reenable = scope === "lanes" ? `꺼진 ${noun}` : "그 크론";
@@ -372,9 +376,8 @@ export async function handleAuthFailure(
         title: `헤드리스 자격 실패 — ${ctx.requester}`,
         text:
           `위탁 #${ctx.taskId} 이(가) **${ctx.auth.label}** 로 실패했습니다. ${what}\n`
-          + `조치: ${ctx.requester} 님이 내 프로필 ▸ AI 계정 ▸ «자동 실행 업무» 에서 [다시 연결]을 누르게 한 뒤`
-          + `(화면에서 setup-token 을 새로 발급해 저장한다 — #4051), 관리탭에서 ${reenable}${particle(reenable, "을", "를")} 다시 켜세요.`
-          + ` 다시 연결하기 전까지는 재시도해도 같은 결과입니다.\n`
+          + `조치: ${ctx.requester} 님이 환경설정 ▸ AI 계정 ▸ «내 계정» 에서 다시 로그인하게 한 뒤, 관리탭에서 ${reenable}${particle(reenable, "을", "를")} 다시 켜세요.`
+          + ` 다시 로그인하기 전까지는 재시도해도 같은 결과입니다.\n`
           + `판정 근거: ${ctx.auth.evidence}`,
         detail: {
           task_id: ctx.taskId, requester: ctx.requester, cron_job: ctx.cronJobId, lane,

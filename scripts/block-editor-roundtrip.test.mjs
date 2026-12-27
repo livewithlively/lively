@@ -211,6 +211,8 @@ assert.equal(inl(txt("[["), txt("partner-alphacut]]")), "[[partner-alphacut]]");
 ok("⑥ 편집으로 텍스트 노드가 쪼개져도('[[' | 'name]]') 한 덩어리로 보고 보존");
 assert.equal(inl(txt("닫히지 않은 [[partner-alphacut")), "닫히지 않은 \\[\\[partner-alphacut");
 ok("⑥ 닫히지 않은 [[ 는 링크가 아니다 → 이스케이프");
+assert.equal(inl(txt("[[쓰다 만 줄에 [[partner-alphacut]]")), "\\[\\[쓰다 만 줄에 [[partner-alphacut]]");
+ok("⑥ 닫히지 않은 [[ 뒤의 온전한 링크는 보존한다 — 앞의 것만 이스케이프(#6788)");
 assert.equal(inl(txt("[[]] · [[|표시만]]")), "\\[\\[]] · \\[\\[|표시만]]");
 ok("⑥ 빈 대상 [[]] · [[|x]] 는 문법상 링크가 아니다 → 이스케이프(경계)");
 assert.equal(inl(txt("[[a]]")), "[[a]]");

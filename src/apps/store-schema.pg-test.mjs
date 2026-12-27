@@ -13,6 +13,7 @@
 //  S4 한 워크스페이스의 제거가 다른 워크스페이스 테이블·행을 안 지운다
 //  S5 DDL 자격이 없으면(종전 매니지드) strict 는 원인을 담아 던지고, 비-strict 는 종전처럼 조용하다(fail-first 근거)
 //  S6 기본 앱은 공유 app 스키마 + 행 격리
+//      (S6b #6805 «이 워크스페이스가 쌓은 데이터가 있나» 도 자기 행만 센다 — 기본에서 뺀 앱을 거둘지 가르는 물음)
 //  S7 전제 확인 — 런타임 role 은 스키마를 못 만든다(이 시험이 매니지드를 흉내 내고 있다는 증거)
 //  ── #4224 (세션이 만든 앱 설치) ──
 //  S8 매니페스트에 칸이 늘면 ADD COLUMN — 기존 행 보존 · 런타임 role 이 새 칸에 쓴다 · 타입이 다르면 바꾸지 않고 알린다
@@ -73,8 +74,9 @@ const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 const { ensureAppTables, dropAppTables, cleanupDroppedTables, checkAppTableFuse, emptyTableReport } = await import(`${DIST}/apps/store-schema.js`);
 const { appSchemaName } = await import(`${DIST}/apps/store-ddl.js`);
 const { listAppArchives, clearAppArchives } = await import(`${DIST}/apps/app-archive.js`);
-const { withTenant } = await import(`${DIST}/org/tenant-context.js`);
-const { itemsPool } = await import(`${DIST}/db/client.js`);
+const { withTenant, currentTenant } = await import(`${DIST}/org/tenant-context.js`);
+const { appHasRows } = await import(`${DIST}/apps/app-in-use.js`);
+const { itemsPool, installTenantResolver, clearTenantResolver } = await import(`${DIST}/db/client.js`);
 
 let pass = 0, fail = 0;
 const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${why}`); } };
@@ -165,6 +167,18 @@ try {
     const a = (await asTenant(TA, `SELECT url FROM app."pgtbuiltin__marks"`)).rows.map((r) => r.url);
     const b = (await asTenant(TB, `SELECT url FROM app."pgtbuiltin__marks"`)).rows.map((r) => r.url);
     chk("S6 기본 앱은 공유 app 스키마 한 테이블, 테넌트마다 자기 행만", shared === "app" && a.join() === "https://a" && b.join() === "https://b", JSON.stringify({ shared, a, b }));
+    //  S6b — 런타임 풀(itemsPool)로 묻는다: 남의 행이 있어도 내 행이 없으면 «없다» 여야 거둘 수 있고, 내 행이 있으면 «있다» 여야 지켜진다.
+    const app = (tables) => ({ id: "pgtbuiltin", source: { kind: "builtin" }, visibility: "me", manifest: { data: { tables: tables.map((name) => ({ name, columns: [] })) } } });
+    const has = (tenant, tables) => withTenant({ id: tenant, slug: "pgt-" + tenant.slice(0, 4) }, () => appHasRows(app(tables)));
+    const TC = "6f477586-9fdd-4e75-9432-37aafcff3a42";   // 이 앱에 아무것도 쌓지 않은 셋째 워크스페이스
+    installTenantResolver(() => currentTenant()?.id ?? null);   // 매니지드 게이트웨이의 부팅과 같은 바인딩 — 이 물음에만
+    const got = [await has(TA, ["marks"]), await has(TC, ["marks"]), await has(TA, ["never_made"]), await has(TA, ["never_made", "marks"])];
+    chk("S6b 데이터가 있나 — 내 행이 있으면 참 · 남의 행만 있으면 거짓 · 표가 아직 없으면 거짓", JSON.stringify(got) === "[true,false,false,true]", JSON.stringify(got));
+    await su.query(`CREATE TABLE app."pgtbuiltin__locked"(id int)`);   // 런타임 role 에 권한이 없는 표
+    const denied = await has(TC, ["locked"]).then(() => null, (e) => e.code);
+    await su.query(`DROP TABLE app."pgtbuiltin__locked"`);
+    chk("S6c 표를 읽지 못하면(권한) «없다» 가 아니라 던진다", denied === "42501", String(denied));
+    clearTenantResolver();
   }
 
   // ── S8 칸 추가 반영(#4224) ──

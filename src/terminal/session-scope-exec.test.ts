@@ -55,7 +55,7 @@ const reset = (): void => { fs.rmSync(MEMBER_LOG, { force: true }); fs.rmSync(SE
 
 const { installTenantSlugResolver } = await import("./catalog.js");
 const { execAtArgv, memberSh } = await import("./terminal-member-fs.js");
-const { ensureGitSafeDirectory } = await import("../org/credentials/git-credential-materialize.js");
+const { ensureGitHome, GIT_STORE_CONFIG_SH, GIT_STORE_WRITE_SH } = await import("../org/credentials/git-credential-materialize.js");
 
 let pass = 0;
 const t = async (name: string, fn: () => Promise<void> | void): Promise<void> => { await fn(); pass++; console.log(`ok  ${name}`); };
@@ -142,21 +142,22 @@ await t("[B8] 멤버 경계 + stdin 은 종전대로 흐른다 — 시크릿은 
 // C. git — `git config` 는 프로그램 실행이다
 // ─────────────────────────────────────────────────────────────────────────────
 
-await t("[G1] ★ ensureGitSafeDirectory 는 세션 자리를 받으면 **세션 컨테이너**에서 git 을 부른다", async () => {
+await t("[G1] ★ ensureGitHome 은 세션 자리를 받으면 **세션 컨테이너**에서 git 을 부른다", async () => {
   managed();
   reset();
-  await ensureGitSafeDirectory({ osUser: OS_USER, sessionId: SID });
+  await ensureGitHome({ osUser: OS_USER, sessionId: SID });
   const s = read(SESSION_LOG);
   assert.equal(s.length, 1, "★ 배선 — 세션 중계가 한 번 불려야 한다");
   assert.equal(s[0]!.argv[0], SID, "세션 중계 계약: <sid> -- <argv…>");
-  assert.ok(s[0]!.argv.join(" ").includes("safe.directory"), "그 명령이 safe.directory 설정이어야 한다");
+  const cmd = s[0]!.argv.join(" ");
+  assert.ok(cmd.includes("safe.directory") && cmd.includes("credential.helper"), "그 명령이 safe.directory 와 자격 도우미 설정이어야 한다");
   assert.equal(read(MEMBER_LOG).length, 0, "git 은 파일 op 자리로 가면 안 된다(T3 가 거기서 gVisor 를 걷는다)");
 });
 
-await t("[G2] ensureGitSafeDirectory(문자열) — 세션이 없는 호출은 종전 멤버 경계", async () => {
+await t("[G2] ensureGitHome(문자열) — 세션이 없는 호출은 종전 멤버 경계", async () => {
   managed();
   reset();
-  await ensureGitSafeDirectory(OS_USER);
+  await ensureGitHome(OS_USER);
   assert.equal(read(SESSION_LOG).length, 0);
   const m = read(MEMBER_LOG);
   assert.equal(m.length, 1, "★ 배선 — 멤버 중계가 불렸나");
@@ -197,11 +198,11 @@ await t("[O3] ★ createSession 은 세션 컨테이너 경로에서만 세션 i
 
 await t("[G3] git 자격 ④ — 시크릿 쓰기(stdin)와 `git config` 가 **다른 자리**로 갈라져 있다", () => {
   // 한 sh -c 에 둘이 붙어 있으면 세션 경계로 보낼 수 없다(stdin) → git 이 파일 op 자리에 남는다.
-  const credWrite = GIT_GATEWAY_TS.indexOf('cat > "$HOME/.lively/git-credentials"');
-  const gitConfig = GIT_GATEWAY_TS.indexOf("git config --global credential.helper");
-  assert.ok(credWrite > 0 && gitConfig > 0, "★ 배선 — ④ 의 두 조각을 못 찾았다(이 시험이 헛돈다)");
-  assert.match(GIT_GATEWAY_TS, /await memberSh\(at, 'git config --global credential\.helper/,
-    "git config 는 실행 자리(at)로 가야 한다 — 문자열 osUser 로 남으면 T3 에서 gVisor 밖에서 돈다");
+  const credWrite = GIT_GATEWAY_TS.indexOf("await memberSh(osUser, GIT_STORE_WRITE_SH, lines)");
+  const gitConfig = GIT_GATEWAY_TS.indexOf("await memberSh(at, GIT_STORE_CONFIG_SH)");
+  assert.ok(credWrite > 0 && gitConfig > 0,
+    "★ 배선 — ④ 의 두 조각을 못 찾았다. git config 는 실행 자리(at)로 가야 한다 — 문자열 osUser 로 남으면 T3 에서 gVisor 밖에서 돈다");
+  assert.ok(!/\bgit\b (?:config|-c)/.test(GIT_STORE_WRITE_SH) && /git config --global/.test(GIT_STORE_CONFIG_SH), "파일을 쓰는 조각이 git 을 부른다");
   assert.ok(credWrite < gitConfig, "helper 가 가리키는 파일을 먼저 써야 한다(없는 파일을 가리키는 창 금지)");
 });
 

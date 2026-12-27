@@ -6,7 +6,9 @@
 //   폴더 종류 판정(pjvFolderIsSpace·pjvFolderIsArchive)과 리스트 멤버 저장(pjvSaveListMembers)은
 //   '아래'인 이 파일이 소유한다 — 사이드바 메뉴가 폼을 여는(위→아래) 호출 방향과 반대가 되지 않게.
 //  소비자 import 는 web/projects.ts 배럴 재수출로 무변경(openListForm 은 dashboard-home 도 쓴다).
-import { api, el, toast, visAxisOn } from '../core.js';
+import { api, el, hasScope, toast, visAxisOn } from '../core.js';
+import { openTaxonomyApp } from '../taxonomy-link.js';   // #6689 프로젝트 쪽에서 분류 편집으로 가는 문
+import { confirmDialog } from '../ui-primitives.js';
 import { overlayBox } from '../learn.js';
 import { avatarColor, memberPicker, pjvTeamPicker } from './files.js';
 import { compactPicker, pjvPopover } from './popover.js';
@@ -43,10 +45,17 @@ function pjvListCategoryField(currentId) {
     selectEl.disabled = false;
     loaded = true;
   })();
+  //  #6689 — 분류체계가 앱 목록에서 빠져 위키의 화면이 됐다. 프로젝트만 쓰는 사람의 문은 여기다(위키를 끈 워크스페이스에선 이 문이 남는다).
+  //   화면을 옮기면 이 폼은 사라지므로 먼저 묻는다.
+  const toTaxonomy = async () => {
+    if (await confirmDialog({ title: '분류 편집으로 갈까요?', lines: ['이 창에서 저장하지 않은 내용은 사라집니다.'], confirmText: '분류 편집으로' })) openTaxonomyApp(selectEl.value || null);
+  };
   const row = el('div', { class: 'field', style: 'margin-top:12px' },
-    el('label', { class: 'field-label', text: '카테고리' }),
+    el('div', { style: 'display:flex;align-items:center;justify-content:space-between' },
+      el('label', { class: 'field-label', text: '카테고리' }),
+      el('button', { class: 'btn-text', type: 'button', text: hasScope('context') ? '분류 고치기' : '분류 보기', onclick: () => void toTaxonomy() })),
     selectEl,
-    el('div', { class: 'field-hint', text: '이 리스트의 프로젝트가 이 카테고리를 물려받아요. 하나는 반드시 골라야 해요 — 카테고리는 관리탭 ▸ 분류 체계에서 만들어요.' }));
+    el('div', { class: 'field-hint', text: '이 리스트의 프로젝트가 이 카테고리를 물려받아요. 하나는 반드시 골라야 해요.' }));
   // getSelected: 옵션 로드 전/실패면 undefined → 저장 body 에서 category_id 를 아예 빼 현재값 보존(오클리어 방지 F5).
   //  로드 후엔 선택값(빈 문자열 = 아직 안 고름 = null). 호출부는 undefined·null 둘 다 '저장 불가'로 막는다.
   return {
@@ -167,7 +176,7 @@ function openListForm(reload, list?, opts?) {
     // 카테고리 미지정 금지(#1128) — 미분류 리스트는 만들지 않는다(소속 프로젝트가 물려받을 카테고리가 없어진다).
     //  getSelected(): undefined=아직 로딩/로드실패 · null=안 고름 — 둘 다 저장 불가.
     if (catField.getSelected() == null) {
-      toast(catField.empty() ? '고를 수 있는 카테고리가 없어요 — 관리탭 ▸ 분류 체계에서 먼저 만들어 주세요'
+      toast(catField.empty() ? '고를 수 있는 카테고리가 없어요 — 카테고리 칸의 「분류 고치기」에서 먼저 만들어 주세요'
         : catField.ready() ? '이 리스트의 카테고리를 골라 주세요' : '카테고리를 불러오는 중이에요 — 잠시 후 다시 눌러 주세요', true);
       catField.select.focus(); return;
     }

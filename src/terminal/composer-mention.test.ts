@@ -97,7 +97,7 @@ test("P1 프로젝트 세션 입구가 body.invites 를 관문에 싣는다", ()
   assert.match(code(readSrc("project/project-routes.ts")), /invites:\s*b\.invites/);
 });
 test("P2 두 컴포저 모두 사람 단추 없이 설정·＋·시키기", () => {
-  for (const rel of ["v2/views.ts", "v2/panes-parts.ts"]) {
+  for (const rel of ["v2/launch-composer.ts", "v2/panes-parts.ts"]) {
     const c = code(readWeb(rel));
     assert.match(c, /v2-launch-act'\s*\},\s*runPicker(\?|!)?\.gear,\s*att\.btn,\s*send/, rel + ": [⚙][＋][시키기] 순서");
     assert.doesNotMatch(c, /v2-launch-ppl-btn|초대 단추/, rel + ": 사람 단추가 남아 있다");

@@ -42,7 +42,7 @@ function paxHeaderBlobs(tar: Buffer): string[] {
 
 const box = mkdtempSync(join(tmpdir(), "lively-bundletar-"));
 try {
-  // 번들에 실제로 들어 있는 한글 파일명(kit/setup/사용가이드.md)을 그대로 쓴다.
+  // 사고 때 번들에 들어 있던 이름이다. 지금 번들의 이름은 모두 ASCII 다(#6879 · kit-bundle-names.test.mjs) — 여기서는 형식의 계약만 본다.
   const KOREAN = "사용가이드.md";
   mkdirSync(join(box, "stage", "setup"), { recursive: true });
   writeFileSync(join(box, "stage", "setup", KOREAN), "hi\n");

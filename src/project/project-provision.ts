@@ -17,6 +17,7 @@ import { getRepo } from "../domainmap/core/repos.js";
 import { sanitizeCloneUrl } from "../domainmap/core/url-util.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
+import { findGit } from "../util/find-git.js";
 import { hostOf, isAuthError, prepareGitAuth, describeGitError } from "../org/credentials/git-auth-prepare.js";   // #2165 잎 모듈 — 노드도 쓰는 순수/fs 헬퍼
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #2165 — DB 를 타는 자격 해소는 게이트웨이 능력이다
 //  ⚠ 위 둘은 DB(itemsPool)와 GitHub App 자격을 탄다. 노드는 이 경로를 **부르지 않지만**(아래 주입 경로 #905 C4)
@@ -91,7 +92,12 @@ function git(args: string[], cwd?: string, extraEnv?: Record<string, string>, ti
     // umask 0002 — git 이 만드는 파일을 group-writable 로(게이트웨이-소유 공유 클론/워크트리를 멤버[lively-shared 그룹]가
     //  fetch/commit/편집, #522 B). 셸 경유하되 git args 는 "$@" 위치인자로만 전달(스크립트=고정 리터럴) → 인젝션 없음.
     //  exec 로 git 이 프로세스 대체(PID 유지 → kill·stdio·종료코드 정상).
-    const p = spawn("sh", ["-c", 'umask 0002; exec "$@"', "sh", "git", ...args], { cwd, stdio: ["ignore", "pipe", "pipe"], env });
+    //  윈도우에는 umask 도 sh 도 없다(깃을 기본값으로 깔면 sh 는 PATH 에 없다) — git 을 곧바로 띄운다. 따라온 자격 관리자(GCM)는 창으로 묻고
+    //  낡은 자격을 먼저 낼 수 있어, 묻지 못하게 하고 자격을 실어 보냈으면 뺀다(kit/cli/repo-worktree-core.mjs 의 gitAuthEnv 와 같은 뜻).
+    const win = process.platform === "win32", exe = findGit();
+    if (!exe) { resolve({ ok: false, out: "", err: "이 컴퓨터에 git 이 없습니다" }); return; }
+    const p = win ? spawn(exe, [...(extraEnv ? ["-c", "credential.helper="] : []), ...args], { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...env, GCM_INTERACTIVE: "never" }, windowsHide: true })
+      : spawn("sh", ["-c", 'umask 0002; exec "$@"', "sh", "git", ...args], { cwd, stdio: ["ignore", "pipe", "pipe"], env });
     let out = "", err = "", done = false;
     const finish = (r: { ok: boolean; out: string; err: string }) => { if (!done) { done = true; resolve(r); } };
     const timer = setTimeout(() => { try { p.kill("SIGKILL"); } catch { /* */ } finish({ ok: false, out: out.trim(), err: `git 타임아웃(${timeoutMs}ms)` }); }, timeoutMs);

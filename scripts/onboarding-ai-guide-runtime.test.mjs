@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// #5965 처음 설정 1단계(AI 계정) — 실제 브라우저에서 눌러 본다(web/v2/connect-hub.ts 의 onboarding 모드 · 줄은 web/v2/onboarding-ai.ts ·
+// #5965 처음 설정 1단계(AI 계정) — 실제 브라우저에서 눌러 본다(apps/builtin/connect/ui/app.ts 의 onboarding 모드 · 줄은 web/v2/onboarding-ai.ts ·
 //  로그인 칸은 web/ai-login-panel.ts 의 guide). 2026-12-09 원준:
 //   «[연결]을 누르면 줄글 말고 번호 붙은 안내 · 코드 넣는 칸과 [붙여넣기]는 그 자리에» · «자리에 없을 때 승인 칸은 이 단계에서 뺀다» ·
 //   «AI 하나 연결되면 잠깐 연결됨을 보이고 다음 단계로».
@@ -16,11 +16,14 @@
 //   A3  둘째 AI 를 이어도 같은 페이지
 //   A4  ★ 처음부터 연결돼 있던 AI 는 밀지 않는다(돌아온 사람을 튕기지 않는다)
 //   D1  Codex [연결] → 안내 3걸음 · 서버가 준 코드 + [복사] · 붙여넣는 칸 없음
+//   F1  ★ (#6870) 서버가 시작을 거절(중앙 컴퓨터에 자리 없음) → 까닭과 [다시 시도] · «준비하는 중» 은 걷힌다 · 30초가 지나도 «늦네요» 로 덮지 않는다
+//   F2  그 자리에서 [다시 시도] → 이번에는 열렸다 → 까닭이 걷히고 [브라우저 열기]가 선다
 //  fail-first: SRC_ROOT=<옛 트리>(web/ · public/styles 가 있는 곳)로 고치기 전 코드를 물린다. 크롬이 없는 면에서는 건너뛴다(종료코드 0).
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { buildSync } from "esbuild";
+import { CONNECT_CSS, livelyNames } from "./app-ui-load.mjs";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 let pass = 0, fail = 0;
@@ -31,10 +34,10 @@ const t = (name, fn) => {
 const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정) — 처음 설정 AI 단계 안내 런타임 검증 미실행"); process.exit(0); }
-const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", "57-connect-hub.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
+const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", CONNECT_CSS].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
 const bundle = buildSync({
-  stdin: { contents: "import * as H from './web/v2/connect-hub.ts'; export const renderConnectHub = H.renderConnectHub, resetHubRun = H.resetHubRun; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
-  bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
+  stdin: { contents: "import * as H from './apps/builtin/connect/ui/app.ts'; export const renderConnectHub = H.renderConnectHub, resetHubRun = H.resetHubRun; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
+  bundle: true, format: "iife", globalName: "HUB", alias: livelyNames(ROOT), write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
 async function PAGE_MAIN() {
@@ -44,7 +47,7 @@ async function PAGE_MAIN() {
   const sleep = (ms) => new Promise((z) => setTimeout(z, ms));
   const J = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { "content-type": "application/json" } });
   const CODE = "kx9Q2-claude-auth-code#st4te";
-  const srv = { claude: false, codex: false, pasted: [], starts: [], headless: 0, clipReads: 0, clipFail: false };
+  const srv = { claude: false, codex: false, pasted: [], starts: [], headless: 0, clipReads: 0, clipFail: false, refuse: null };
   window.fetch = async (url, init) => {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     let body = {}; if (post) { try { body = JSON.parse(String(init.body || "{}")); } catch (_) { /* 빈 몸 */ } }
@@ -53,9 +56,10 @@ async function PAGE_MAIN() {
       { key: "codex", label: "Codex", scope: "member", installed: true, loggedIn: srv.codex, how: "file" },
     ] });
     if (p === "/api/ui/me/ai-login/prepare") return J({ ok: true, state: "none" });
-    if (p === "/api/ui/me/ai-login/start") { srv.starts.push(String(body.harness || "")); return J({ ok: true }); }
+    if (p === "/api/ui/me/ai-login/start") { srv.starts.push(String(body.harness || "")); return srv.refuse ? J({ error: srv.refuse }, 503) : J({ ok: true }); }
     if (p === "/api/ui/me/ai-login/state") {
       const h = u.searchParams.get("harness");
+      if (srv.refuse) return J({ loggedIn: false, step: "starting" });
       if (h === "claude") return J(srv.claude ? { loggedIn: true, exited: true, url: "https://claude.ai/oauth/authorize?code=true" }
         : { loggedIn: false, url: "https://claude.ai/oauth/authorize?code=true", needsPaste: true, step: "paste-code" });
       if (h === "codex") return J({ loggedIn: srv.codex, url: "https://auth.openai.com/codex/device", code: "GTMY-691A5", step: "open-url" });
@@ -181,6 +185,23 @@ async function PAGE_MAIN() {
     return { ...guide(it), starts: srv.starts.slice() };
   });
 
+  /* F1 · F2 — 중앙 컴퓨터에 자리가 없어 로그인 자리를 못 연다(#6870) */
+  srv.starts = []; srv.refuse = "지금 중앙 컴퓨터에 세션을 열 자리가 없습니다. 몇 분 뒤 다시 시도해 주세요.";
+  await mount();
+  await step("f1", async () => {
+    const it = item(/Claude/); it.querySelector(".ob-ai-go").click();
+    await sleep(1000); const soon = guide(it).text;
+    await sleep(45000);
+    return { soon, later: guide(it).text, starts: srv.starts.length };
+  });
+  await step("f2", async () => {
+    const it = item(/Claude/);
+    srv.refuse = null;
+    Array.from(it.querySelectorAll(".ob-guide button")).find((b) => b.textContent.trim() === "다시 시도").click();
+    await sleep(3000);
+    return { ...guide(it), starts: srv.starts.length };
+  });
+
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 
@@ -203,7 +224,7 @@ t("G1 ★ [연결] → 번호 안내 3걸음 · 코드 칸 + [붙여넣기] + [�
   assert.deepEqual(g.starts, ["claude"], `로그인을 시작하지 않았다: ${JSON.stringify(g.starts)}`);
   assert.equal(g.goHidden, true, "[연결]이 남아 있다");
   assert.deepEqual(g.nums, ["1", "2", "3"], `★ 번호 붙은 안내가 없다(줄글 카드): ${JSON.stringify(g)}`);
-  assert.deepEqual(g.steps, ["브라우저에서 로그인", "권한 허용 (Authorize)", "코드를 복사해 여기에 붙여넣기"]);
+  assert.deepEqual(g.steps, ["브라우저에서 로그인", "권한 승인 (Authorize)", "코드를 복사해 여기에 붙여넣기"]);
   assert.equal(g.input, true, "★ 코드 넣는 칸이 처음부터 보이지 않는다");
   assert.equal(g.clip, true, "★ [붙여넣기] 가 없다");
   assert.equal(g.clipText, "붙여넣기");
@@ -241,7 +262,7 @@ t("A1 ★ 로그인 끝 → ✓ 연결됨 · 승인 칸 없음 · 자동 정리 
   assert.equal(a.guide, false, "연결됐는데 안내가 남았다");
   assert.equal(a.hl, false, "★ 승인 칸(.ob-ai-hl)을 그렸다");
   assert.doesNotMatch(a.text, /자리에 없을 때|승인하기|토큰을 직접/, `★ 자리에 없을 때 승인 안내가 남았다: ${a.text}`);
-  //  자동 정리 자격 현황은 2단계 외부 앱 화면(connect-hub)이 «자료 정리 승인» 줄을 세울지 정하려고 읽는다 — 1단계 AI 줄은 그 칸을 그리지 않는다(hl).
+  //  자동 정리 자격 현황은 2단계 외부 앱 화면(apps/builtin/connect/ui/app.ts)이 «자료 정리 승인» 줄을 세울지 정하려고 읽는다 — 1단계 AI 줄은 그 칸을 그리지 않는다(hl).
   assert.equal(a.just, true, "막 연결한 줄을 표시하지 않았다");
   assert.equal(a.stage, "ai", "★ «연결됨» 을 보이기도 전에 넘어갔다");
 });
@@ -270,5 +291,20 @@ t("D1 Codex [연결] → 안내 3걸음 · 서버가 준 코드 + [복사] · �
   assert.equal(d.clip, false);
 });
 t("화면 오류 0", () => { assert.deepEqual(R.errors, []); });
+t("F1 ★ 시작이 거절되면 까닭과 [다시 시도]를 말하고, «준비하는 중» · «늦네요» 로 덮지 않는다", () => {
+  const f = ok("f1");
+  assert.equal(f.starts, 1);
+  for (const [when, text] of [["곧바로", f.soon], ["45초 뒤", f.later]]) {
+    assert.match(text, /지금 중앙 컴퓨터에 세션을 열 자리가 없습니다\. 몇 분 뒤 다시 시도해 주세요\./, `${when}: 까닭이 없다 — ${text}`);
+    assert.equal(text.split("다시 시도").length - 1, 2, `${when}: [다시 시도] 단추 하나와 그 말 한 번이어야 한다 — ${text}`);
+    assert.doesNotMatch(text, /준비하는 중|늦네요/, `${when}: 시작하지도 못했는데 기다리라고 한다 — ${text}`);
+  }
+});
+t("F2 자리가 난 뒤 [다시 시도] → 까닭이 걷히고 [브라우저 열기]가 선다", () => {
+  const f = ok("f2");
+  assert.equal(f.starts, 2);
+  assert.ok(f.open && f.open.shown, "주소가 왔는데 [브라우저 열기]가 없다");
+  assert.doesNotMatch(f.text, /자리가 없습니다|준비하는 중/);
+});
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

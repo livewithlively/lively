@@ -1,5 +1,7 @@
 // #6704. 중앙 컴퓨터의 실행 자리. 노드의 exec-seat와 같은 연산에 답한다.
 // 여기서는 임대를 쓰지 않는다. 중앙이 곧 실행권을 정하는 쪽이라 스스로를 끊긴 것으로 볼 일이 없다.
+import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { LivelyUser } from "../context.js";
 import type { CreateInput } from "../terminal/catalog.js";
@@ -13,18 +15,17 @@ import { getRuntimeConfig } from "../org/store/runtime-config.js";
 import { effectiveSessionMemoryPolicy } from "../sessions/session-memory-policy.js";
 import { liveJobVerdicts } from "../sessions/session-reaper.js";
 import { killSessionProcs, procRef, sessionProcs } from "../node/proc-control.js";
-import { seatFiles, sideDigest, sideDir, transcriptAt, transcriptHome, type Placing } from "../node/seat-files.js";
+import { mutedHere, partAt, seatFiles, sideDigest, transcriptAt, transcriptHome, type Placing } from "../node/seat-files.js";
+import { dropOld, seatStage } from "../node/seat-stage.js";
 import { ownFiles, runPack } from "../node/workspace-jobs.js";
-import { sha256 } from "./transfer-artifacts.js";
 import { seatCall, type SeatCall } from "./execution-target.js";
 
 const str=(v:unknown)=>typeof v==="string"?v:"";
-const CHUNK=512*1024, STAGE_TTL_MS=30*60_000, HOLD_BEAT_MS=60_000;
+const CHUNK=512*1024, HOLD_BEAT_MS=60_000, STAGE="lively-move-";
 type Args=Record<string,any>;
 const sessionMemory=()=>effectiveSessionMemoryPolicy(()=>getRuntimeConfig().then(c=>c.session_memory_policy));
 
 export function centralSeat():SeatCall {
-  const stages=new Map<string,{parts:Buffer[];size:number;at:number}>();
   const osUserOf=(owner:string)=>ensureMemberOsUser({userId:owner} as LivelyUser);
 
   async function find(a:Args) {
@@ -71,6 +72,8 @@ export function centralSeat():SeatCall {
     if (!rest && (await liveJobVerdicts(new Set([session]))).jobs.has(session)) return {ok:false,code:"busy",reason:"jobs",jobs:[],at};
     const hit=await find(a);
     if (!hit) return {ok:false,code:"unmeasurable",reason:"no-transcript",at};
+    const off=await mutedHere(hit.hand,hit.file,str(a.conversation)).catch(()=>null);
+    if (off!==false) return {ok:false,code:"unmeasurable",reason:off ? "not-kept" : "marks",at};
     // 사람이 터미널에 치는 글이 재는 사이 새 턴을 열지 못하게 입력을 막는다.
     // 컨테이너로 떴으면 돌던 것까지 통째로 멈춘다.
     const attempt=str(a.attempt), seal=!rest && a.peek!==true;
@@ -89,9 +92,8 @@ export function centralSeat():SeatCall {
   async function read(a:Args) {
     const hit=await find(a);
     if (!hit) throw Error("대화 원문을 찾지 못했습니다");
-    const side=sideDir(hit.file), part=str(a.part);
-    const file=part==="transcript" ? hit.file : part.startsWith("side/") ? path.join(side,part.slice(5)) : "";
-    if (!file || (file!==hit.file && !file.startsWith(side+path.sep))) throw Error("읽을 수 없는 자리입니다");
+    const file=partAt(hit.file,str(a.part));
+    if (!file) throw Error("읽을 수 없는 자리입니다");
     const got=await hit.hand.read(file,Number(a.offset),Math.min(CHUNK,Number(a.len)||0));
     return {size:got.size,data:got.data.toString("base64")};
   }
@@ -113,28 +115,17 @@ export function centralSeat():SeatCall {
     const user=a.user as LivelyUser, osUser=await ensureMemberOsUser(user), file=await transcriptHome(user,a as unknown as Placing,osUser);
     return file ? {file,hand:seatFiles(osUser)} : null;
   }
-  const key=(a:Args)=>[a.session,a.attempt,a.part].join("\0");
-  async function put(a:Args) {
-    for (const [k,s] of stages) if (Date.now()-s.at>STAGE_TTL_MS) stages.delete(k);
-    const data=Buffer.from(str(a.data),"base64"), s=a.offset===0 ? {parts:[],size:0,at:0} : stages.get(key(a));
-    if (!s || s.size!==a.offset) throw Error("조각의 순서가 어긋났습니다");
-    s.parts.push(data); s.size+=data.length; s.at=Date.now();
-    stages.set(key(a),s);
-    return {size:s.size};
-  }
-  async function commit(a:Args) {
-    const s=stages.get(key(a)), data=s && Buffer.concat(s.parts);
-    if (!data || data.length!==a.bytes || sha256(data)!==a.sha256) return {ok:false,code:"corrupt"};
-    if (await absent(str(a.session))!==true) return {ok:false,code:"conflict"};
-    const to=await destination(a);
-    if (!to) return {ok:false,code:"no-place"};
-    const side=sideDir(to.file);
-    const file=a.part==="transcript" ? to.file : path.join(side,str(a.part).slice(5));
-    if (file!==to.file && !file.startsWith(side+path.sep)) return {ok:false,code:"no-place"};
-    await to.hand.place(file,{size:data.length,read:async (x,y)=>data.subarray(x,y)},file===to.file);
-    stages.delete(key(a));
-    return {ok:true,file};
-  }
+  // 임시 폴더는 여러 계정이 함께 쓴다. 쉬는 사이 청소되었거나 남이 그 이름을 차지했으면 새 이름으로 만든다. 이 계정만 볼 수 있는 폴더에만 대화를 받는다.
+  // 옮겨 오는 도중 이 서버가 다시 뜨면 앞의 폴더가 남으므로, 새로 만들 때 오래된 것을 지운다.
+  let staging:Promise<string>|undefined;
+  const fresh=async()=>{ await dropOld(os.tmpdir(),STAGE); return fsp.mkdtemp(path.join(os.tmpdir(),STAGE)); };
+  const stage=seatStage({gone:s=>absent(s),target:(_user,a)=>destination(a),
+    dir:async()=>{
+      const known=staging, at=await known?.catch(()=>null);
+      if (at && await fsp.lstat(at).then(s=>s.isDirectory() && s.uid===process.getuid?.() && !(s.mode&0o077),()=>false)) return at;
+      if (staging===known) staging=fresh();
+      return staging!;
+    }});
   // 열어 둔 컨테이너에 하네스를 아직 띄우지 않았으면 그 안에 tmux 서버가 없다. 그것은 «모른다»가 아니라 «없다»다.
   async function absent(session:string):Promise<boolean|null> {
     const gone=await sessionGoneVerdict(session);
@@ -174,8 +165,8 @@ export function centralSeat():SeatCall {
       case "resume": return release(str(a.session),str(a.attempt));
       case "read": return read(a);
       case "stop": return stop(a);
-      case "put": return put(a);
-      case "commit": return commit(a);
+      case "put": return stage.put(a);
+      case "commit": return stage.commit(a,a.user as LivelyUser);
       case "start": return start(a);
       case "observe": return observe(a);
       case "files": case "filesStatus": return runPack(op,a,files);

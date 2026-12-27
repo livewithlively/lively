@@ -35,6 +35,22 @@ export function appliedModelUse(lines: string, harness: string, since: number): 
   return out;
 }
 
+/**
+ * #6782 — 옮긴 클로드 대화를 이어 열 모델. 마지막으로 답한 모델의 정확한 이름이고, 그 뒤에 사람이 모델을 바꿨으면 바꾼 별칭이다.
+ * 세션의 flags 로는 알 수 없다. 거기엔 처음 연 별칭만 있고, 클로드는 도중에 바꿔도 갱신하지 않는다.
+ * 원문은 수십 MB 일 수 있어 끝에서부터 한 줄씩 본다. 못 찾으면 없다(flags 대로 뜬다).
+ */
+export function carriedClaudeModel(transcript: Buffer): string | undefined {
+  for (let end = transcript.length, start: number; end > 0; end = start - 1) {
+    start = transcript.lastIndexOf(10, end - 1) + 1;
+    const line = transcript.subarray(start, end);
+    if (!line.includes('"assistant"') && !line.includes("Set model to")) continue;
+    const { model } = appliedModelUse(line.toString("utf8"), "claude", 0);
+    if (model) return /^claude-[a-z0-9-]+$/.test(model) ? model : /^(?:fable|opus|sonnet|haiku)\b/i.exec(model)?.[0].toLowerCase();
+  }
+  return undefined;
+}
+
 const modelMatches = (actual: string | undefined, want: string): boolean => {
   if (!actual) return false;
   if (actual === want) return true;

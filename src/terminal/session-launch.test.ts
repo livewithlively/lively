@@ -54,7 +54,7 @@ test("themeOf: 헤더가 정본, 바디는 폴백, 모르는 값은 미지정 (D
 test("sessionInputFromBody: 공통 필드를 한 표로 읽는다 — 테마 헤더 포함 (E1)", () => {
   const input = sessionInputFromBody({ "x-lively-theme": "dark" }, {
     harness: "claude", flags: { "--model": "opus" }, autoApprove: true, initialPrompt: "pwd 만 알려줘",
-    readOnly: true, incognito: true, writeVis: "audience", runtime: "chat", label: "이름", appId: "  browser ",
+    readOnly: true, incognito: true, writeVis: "audience", label: "이름", appId: "  browser ",
     rootKey: "personal", subpath: "x/y",
   });
   assert.equal(input.harness, "claude");
@@ -64,7 +64,6 @@ test("sessionInputFromBody: 공통 필드를 한 표로 읽는다 — 테마 헤
   assert.equal(input.incognito, true);
   assert.equal(input.writeVis, "audience");   // normalizeCap 이 아는 값(open·audience·private)만 통과한다
   assert.equal(input.theme, "dark");
-  assert.equal(input.runtime, "chat");
   assert.equal(input.initialPrompt, "pwd 만 알려줘");
   assert.equal(input.appId, "browser");            // 앞뒤 공백은 걷는다(E9)
   assert.equal(input.kind, "app");                 // appId 가 있으면 앱 세션(E2)
@@ -87,7 +86,6 @@ test("sessionInputFromBody: 아무것도 안 주면 — 하네스는 비어 있�
   assert.equal(input.rootKey, "");
   assert.equal(input.subpath, "");
   assert.equal(input.theme, undefined);
-  assert.equal(input.runtime, undefined);
   assert.equal(input.writeVis, undefined);
   assert.equal(input.initialPrompt, undefined);
   assert.equal(input.appId, undefined);
@@ -97,20 +95,13 @@ test("sessionInputFromBody: 아무것도 안 주면 — 하네스는 비어 있�
   assert.deepEqual(input.flags, {});
 });
 
-test("sessionInputFromBody: 모르는 값은 조용히 기본으로 — runtime·writeVis·flags·빈 첫 지시·공백뿐인 appId (E6·E9)", () => {
-  const input = sessionInputFromBody({}, { runtime: "weird", writeVis: "nope", flags: "x", initialPrompt: "   ", appId: "   " });
-  assert.equal(input.runtime, undefined);
+test("sessionInputFromBody: 모르는 값은 조용히 기본으로 — writeVis·flags·빈 첫 지시·공백뿐인 appId (E6·E9)", () => {
+  const input = sessionInputFromBody({}, { writeVis: "nope", flags: "x", initialPrompt: "   ", appId: "   " });
   assert.equal(input.writeVis, undefined);
   assert.deepEqual(input.flags, {});
   assert.equal(input.initialPrompt, undefined);
   assert.equal(input.appId, undefined);
   assert.equal(input.kind, "human");               // 공백뿐인 appId 는 앱 세션이 아니다
-});
-
-test("sessionInputFromBody: runtime 은 chat·terminal 둘만 (E6·E10)", () => {
-  assert.equal(sessionInputFromBody({}, { runtime: "terminal" }).runtime, "terminal");
-  assert.equal(sessionInputFromBody({}, { runtime: "chat" }).runtime, "chat");
-  assert.equal(sessionInputFromBody({}, { runtime: true }).runtime, undefined);
 });
 
 test("sessionInputFromBody: 첫 지시는 20_000자에서 자르고, 앞뒤 공백은 그대로 둔다 (E7·E8)", () => {

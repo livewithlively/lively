@@ -169,7 +169,7 @@ delete process.env.LIVELY_TOKEN;
 delete process.env.LIVELY_MCP_TOKEN;
 delete process.env.LIVELY_MCP_CONNECTION;   // E37~E39 가 연결 방식의 우선순위를 잰다
 
-const { serveMcpGateway, callTimeoutFor, sessionHeaderValue, nestedRunNow } = await import("./lively-mcp-gateway.mjs");
+const { serveMcpGateway, callTimeoutFor, sessionHeaderValue, sessionInstructions, nestedRunNow } = await import("./lively-mcp-gateway.mjs");
 
 try {
   setTok("tok-file");
@@ -178,12 +178,18 @@ try {
   {
     const up = await startUpstream({ tools: T(["a"]) });
     setGw(up.url);
+    const was = process.env.LIVELY_SESSION_ID; process.env.LIVELY_SESSION_ID = "box-1";
     const p = startProxy(serveMcpGateway);
     p.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     const r = await p.waitFor(1);
+    if (was === undefined) delete process.env.LIVELY_SESSION_ID; else process.env.LIVELY_SESSION_ID = was;
     check("E1 initialize — 즉답 · listChanged=true · 상류 호출 0건",
       !!r && r.result?.capabilities?.tools?.listChanged === true && up.seen.length === 0,
       `r=${JSON.stringify(r)} upstream=${up.seen.length}`);
+    //  #6705 안내문 — 라이블리가 띄운 세션에만. 읽기전용 · 인코그니토 세션에는 그 도구들이 없다.
+    check("E1 안내문 — 세션이면 initialize 가 싣는다", /`session_resources`.*`session_move`/.test(r?.result?.instructions || ""), JSON.stringify(r?.result?.instructions));
+    check("E1 안내문 — 세션이 아니거나 읽기전용 · 인코그니토면 싣지 않는다",
+      [{}, { LIVELY_SESSION_ID: "" }, { LIVELY_SESSION_ID: "box-1", LIVELY_MODE: "readonly" }, { LIVELY_SESSION_ID: "box-1", LIVELY_MODE: "incognito" }].every((e) => sessionInstructions(e) === undefined));
     await p.end(); await up.close();
   }
 

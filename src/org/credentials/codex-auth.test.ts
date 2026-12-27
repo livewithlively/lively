@@ -3,7 +3,7 @@
 //  왜 표로 재나: 이 판정이 틀리면 조용하다 — 남의 계정 토큰이 저장본을 갈아 끼우거나(자료가 남의 계정으로 샌다),
 //   멀쩡한 갱신본을 버려 다음 판부터 전부 401 이 되거나, 깨진 파일이 «등록 성공» 으로 남는다.
 import { strict as assert } from "node:assert";
-import { CODEX_AUTH_KIND, CREDENTIAL_SECRET_MAX, codexReturnVerdict, describeCodexAuth, jwtPayload, parseCodexAuth } from "./codex-auth.js";
+import { accessOnlyCodexAuth, CODEX_AUTH_KIND, CREDENTIAL_SECRET_MAX, codexReturnVerdict, describeCodexAuth, jwtPayload, parseCodexAuth } from "./codex-auth.js";
 import { verifierExists, verifyCredential } from "./credential-verify.js";
 
 const b64 = (o: unknown): string => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -73,6 +73,14 @@ const auth = (o: { acct?: string; idAcct?: string | null; acAcct?: string | null
   assert.deepEqual(codexReturnVerdict(stored, auth({ lastRefresh: "2026-09-01T00:00:00.001Z" })), { accept: true }, "V7 1ms 더 새것");
   //  저장본에 시각이 없으면(옛 파일) 새 시각이 있는 같은 계정 파일은 받는다.
   assert.deepEqual(codexReturnVerdict(auth({ lastRefresh: null }), newer), { accept: true }, "V7 저장본 시각 없음");
+  //  V8(#6830) 접근 토큰만 준 판이 돌려준 파일 — 새것이어도 갱신 토큰이 비어 있어, 저장하면 그 사람의 로그인이 다음 갱신에서 끊긴다.
+  for (const rt of ["", "  "]) assert.equal(codexReturnVerdict(stored, auth({ lastRefresh: "2026-09-10T00:00:00Z", rt })).accept, false, `V8 갱신 토큰 없음(${JSON.stringify(rt)})`);
+
+  // ── 접근 토큰만 남기기(#6830) — 갱신 토큰은 어떤 글로도 나가지 않고, Codex 가 읽는 칸은 남는다 ──
+  const only = accessOnlyCodexAuth(auth({ lastRefresh: "2026-09-10T00:00:00Z", rt: "rt-secret" }))!, back = parseCodexAuth(only);
+  assert.ok(!only.includes("rt-secret"), "★ N1 갱신 토큰이 없다"); assert.equal(back?.mode, "chatgpt", "N1 Codex 로그인으로 읽힌다");
+  assert.equal(back?.accountId, parseCodexAuth(stored)?.accountId, "N1 같은 계정"); assert.equal((JSON.parse(only) as { tokens: { refresh_token: unknown } }).tokens.refresh_token, "", "N1 칸은 빈 글로 둔다(#6745 에서 실제로 돌려 본 꼴)");
+  for (const bad of [null, undefined, "", "{broken", JSON.stringify({ OPENAI_API_KEY: "sk" }), auth({ access: null })]) assert.equal(accessOnlyCodexAuth(bad), null, `N2 ${String(bad).slice(0, 20)}`);
 }
 
 // ── C: 확인 문장(네트워크 없음) ────────────────────────────────────────────

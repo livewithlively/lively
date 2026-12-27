@@ -218,6 +218,9 @@
 .ov-confirm-extra .btn-text { color: var(--blue); text-decoration: none; }
 .ov-confirm-extra .btn-text:hover { text-decoration: underline; }
 .ov-confirm-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+/* 취소를 권하는 확인 창 */
+.ov-confirm[data-primary="cancel"] .btn-primary { background: var(--brand-mint); border-color: var(--brand-mint); color: var(--on-mint-fill); }
+.ov-confirm[data-primary="cancel"] .btn-primary:hover { background: var(--mint-deep); border-color: var(--mint-deep); }
 /* (#6237) 중앙 컴퓨터 로그인 창 — 단추가 셋([취소] · [그 PC 에서 열기] · [중앙 컴퓨터에 로그인])이라 넓히고, 컴퓨터 이름이 길면 줄을 바꾼다. */
 .ov-box.ov-confirm.cl-box { max-width: 540px; }
 /* (#6324 원준 2026-12-18 «모달 가로 크기도 그거 맞춰서 적절히») 로그인 창 · 마침 창은 글 길이만큼 — 짧은 글에 넓은 빈 창을 띄우지 않는다.

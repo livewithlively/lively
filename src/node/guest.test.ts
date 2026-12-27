@@ -1,7 +1,7 @@
 // #6707 — 고객 기기의 격리 실행 환경: 상태 보고 읽기 · 깨울 수 있나 · 기기와 사람마다 다른 노드
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GUEST_FRESH_MS, GUEST_STATES, guestNodeId, guestOf, guestStarting, jobSeatOf, guestUnavailableText, guestWakeable, parseGuestReport, type GuestInfo } from "./guest.js";
+import { GUEST_FRESH_MS, GUEST_STATES, guestNodeId, guestOf, guestStarting, jobSeatOf, runSeatOffered, guestUnavailableText, guestWakeable, parseGuestReport, type GuestInfo } from "./guest.js";
 import type { OrgNode } from "./store.js";
 
 const NOW = Date.parse("2026-12-22T05:00:00Z");
@@ -27,6 +27,15 @@ test("★ 에이전트의 작업이 도는 자리 — 격리 실행을 준비한
   assert.equal(at([mac]), "mac"); assert.equal(at([mac, box({ last_seen: null })]), "mac", "처음 준비하는 중"); assert.equal(at([mac, box({}, { state: "off", reason: "disabled" })]), "mac", "사람이 꺼 두었다");
   assert.equal(at([mac, box({ enabled: false })]), "mac"); assert.equal(at([mac, box({ agent_caps: ["create"] })]), "mac", "작업을 받을 줄 모르는 판"); assert.equal(at([mac, box({ agent_caps: null })]), "mac");
   assert.equal(at([node({ shared: true }), box()], "mac", "lee"), "mac", "함께 쓰는 컴퓨터를 고른 남의 에이전트를 주인의 격리 실행에 들인다"); assert.equal(at([mac, box({ owner_member: "lee" })]), "mac"); assert.equal(at([mac, box()], "mac", null), "mac"); assert.equal(at([], "gone"), "gone");
+});
+
+test("★ 에이전트의 실행을 옮길 때 보이는 자리 — 책임자 자신의 격리 실행 · 정해 둔 컴퓨터 · 지금 도는 곳과 떠나온 곳뿐이다(#6706)", () => {
+  const node = (o: Record<string, unknown>): OrgNode => ({ id: "mac", owner_member: "kim", enabled: true, session_host: false, shared: false, guest: null, ...o }) as unknown as OrgNode;
+  const seen = (n: OrgNode, o: Partial<Parameters<typeof runSeatOffered>[1]> = {}) => runSeatOffered(n, { sponsor: "kim", home: null, at: [null, null], ...o }), box = (o: Record<string, unknown> = {}, info: Partial<GuestInfo> = {}) => node({ id: "guest-1", guest: g(info), ...o });
+  assert.deepEqual([seen(box()), seen(box({}, { state: "off", reason: "quit" })), seen(box({}, { state: "unsupported" }))], [true, true, false], "꺼져 있어도 보이고 못 고르는 까닭을 말한다");
+  assert.deepEqual([seen(box({ owner_member: "lee" })), seen(box({ owner_member: "lee", shared: true })), seen(box(), { sponsor: null })], [false, false, false], "남의 격리 실행은 함께 쓰라고 열었어도 보이지 않는다");
+  assert.deepEqual([seen(node({})), seen(node({ shared: true })), seen(node({}), { home: "mac" }), seen(node({}), { at: ["mac", null] }), seen(node({}), { at: ["guest-1", "mac"] })], [false, false, true, true, true]);
+  assert.deepEqual([seen(box({ enabled: false })), seen(node({ session_host: true }), { home: "mac" })], [false, false]);
 });
 test("앱이 두 번 넘게 소식이 없으면 깨울 수 없다", () => {
   assert.equal(guestWakeable(g({ at: new Date(NOW - GUEST_FRESH_MS + 1).toISOString() }), NOW), true);

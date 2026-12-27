@@ -63,7 +63,7 @@ window.fetch = async (u, init) => {
   if (m) return j({ server_declared: false });
   m = /^\\/api\\/ui\\/apps\\/(\\w+)(\\?|$)/.exec(p);
   if (m && m[1] === "flaky") return new Response("{}", { status: 500 });
-  if (m && window.__apps[m[1]]) return j({ app: window.__apps[m[1]] });
+  if (m && window.__apps[m[1]]) return j({ app: { ...window.__apps[m[1]], icon: window.__apps[m[1]].manifest.icon || null } });   // 서버가 고른 그림(builtin-decl.ts appIconOf)
   if (p.startsWith("/api/ui/me/whoami")) return j({ member_id: "wonjoon-jang", display_name: "원준" });
   if (p.startsWith("/api/ui/apps")) return j({ apps: [] });
   if (p.includes("sessions")) return j({ sessions: [] });

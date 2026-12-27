@@ -84,7 +84,7 @@ const ANA = { member: "ana", teams: ["7"] }, LIV = { agent: "liv" };
   ok("배정: 금지 > 필수 > 더 좁게 적은 기본값");
 }
 {
-  //  기본 에이전트 — 사람에게 기본으로 적용되는 것을 따른다. 이게 틀리면 워크스페이스가 사람 모두에게 새로 켠 것을 리브만 못 받거나, 사람에게만 막은 것이 리브에게도 풀 수 없게 막힌다.
+  //  에이전트(likePeople) — 사람에게 기본으로 적용되는 것을 따른다. 이게 틀리면 워크스페이스가 사람 모두에게 새로 켠 것을 에이전트만 못 받거나, 사람에게만 막은 것이 에이전트에게도 풀 수 없게 막힌다.
   const LIKE = { agent: "liv", likePeople: true };
   assert.equal(resolveRule([r("people", "on")], LIKE), "on"); assert.equal(resolveRule([r("people", "off")], LIKE), "off");
   assert.equal(resolveRule([r("people", "require")], LIKE), "on", "사람에게 필수여도 에이전트에게는 기본 켬이다"); assert.equal(resolveRule([r("people", "forbid")], LIKE), "off", "사람에게 금지여도 에이전트에게는 기본 끔이다");
@@ -92,8 +92,8 @@ const ANA = { member: "ana", teams: ["7"] }, LIV = { agent: "liv" };
   assert.equal(resolveRule([r("people", "on"), r("agents", "off")], LIKE), "off", "★ 에이전트에게 따로 적은 것이 이긴다"); assert.equal(resolveRule([r("people", "forbid"), r("agent", "on", "liv")], LIKE), "on", "★ 사람만 막고 이 에이전트에게는 맡길 수 있다");
   assert.equal(resolveRule([r("people", "on"), r("all", "forbid")], LIKE), "forbid"); assert.equal(resolveRule([r("people", "off"), r("agents", "require")], LIKE), "require");
   assert.equal(resolveRule([r("team", "on", "7"), r("member", "on", "ana")], LIKE), null, "★ 한 팀 · 한 사람에게 켠 것은 사람의 기본이 아니다"); assert.equal(resolveRule([r("all", "on")], LIKE), "on"); assert.equal(resolveRule([], LIKE), null);
-  assert.equal(resolveRule([r("people", "off")], { agent: "raon" }), null, "★ 다른 에이전트는 사람의 규칙을 따르지 않는다");
-  ok("배정: 기본 에이전트는 사람 전체의 기본값을 따르고, 따로 적으면 그것이 이긴다");
+  assert.equal(resolveRule([r("people", "off")], { agent: "raon" }), null, "구성원의 기본을 쓰지 않는 에이전트(도구)는 사람의 규칙을 따르지 않는다");
+  ok("배정: 에이전트는 사람 전체의 기본값을 따르고, 따로 적으면 그것이 이긴다");
 }
 {
   const v = (rule: HarnessRule | null, override: boolean | null, target: string[] | null = null, enabled = true) => effectiveVisible({ enabled, targetMembers: target, memberId: "ana", override, rule });
@@ -106,13 +106,14 @@ const ANA = { member: "ana", teams: ["7"] }, LIV = { agent: "liv" };
   ok("배정: 금지 · 필수는 본인이 못 바꾸고 · 기본값은 바꾸고 · 규칙이 없으면 종전 그대로");
 }
 {
-  const a = (o: Partial<Parameters<typeof agentVisible>[0]>) => agentVisible({ enabled: true, targetMembers: null, owner: null, agent: "liv", isDefault: true, rule: null, ...o });
-  assert.equal(a({}), true, "기본 에이전트는 조직 하네스 그대로"); assert.equal(a({ isDefault: false }), false, "★ 다른 에이전트에 조직 자산이 저절로 실렸다(종전엔 없었다)");
+  const a = (o: Partial<Parameters<typeof agentVisible>[0]>) => agentVisible({ enabled: true, targetMembers: null, owner: null, agent: "liv", rule: null, ...o });
+  assert.equal(a({}), true, "★ 구성원 모두가 받는 자산을 에이전트가 받지 못했다(#6818)"); assert.equal(a({ agent: "raon" }), true, "기본 에이전트가 아니어도 같다"); assert.equal(a({ targetMembers: [] }), true, "빈 대상은 «모두» 다");
   assert.equal(a({ targetMembers: ["ana"] }), false, "★ 몇 사람만 받는 자산이 여럿이 쓰는 에이전트에 실렸다");
-  assert.equal(a({ owner: "liv", isDefault: false }), true); assert.equal(a({ owner: "other" }), false, "★ 남의 에이전트의 자산이 실렸다");
+  assert.equal(a({ likePeople: false }), false, "★ 바깥의 일에 워크스페이스의 절차 글이 실렸다"); assert.equal(a({ likePeople: false, owner: "liv" }), true); assert.equal(a({ likePeople: false, rule: "on" }), true, "배정한 것은 어디서나 실린다");
+  assert.equal(a({ owner: "liv" }), true); assert.equal(a({ owner: "liv", targetMembers: ["ana"] }), true, "주인인 자산은 대상 목록을 보지 않는다"); assert.equal(a({ owner: "other" }), false, "★ 남의 에이전트의 자산이 실렸다");
   for (const rule of ["on", "require"] as const) assert.equal(a({ owner: "other", rule }), false, "★ 넓게 켠 배정으로 남의 에이전트의 자산이 실렸다");
-  assert.equal(a({ isDefault: false, rule: "on" }), true); assert.equal(a({ rule: "off" }), false); assert.equal(a({ owner: "liv", rule: "forbid" }), false); assert.equal(a({ enabled: false, rule: "require" }), false);
-  ok("에이전트에 실리나: 주인 · 기본 에이전트 · 배정");
+  assert.equal(a({ targetMembers: ["ana"], rule: "on" }), true, "에이전트에게 배정하면 실린다"); assert.equal(a({ rule: "off" }), false); assert.equal(a({ owner: "liv", rule: "forbid" }), false); assert.equal(a({ enabled: false, rule: "require" }), false);
+  ok("에이전트에 실리나: 주인 · 구성원 모두에게 가는 것 · 배정");
 }
 {
   const on = { on: true, rule: null }, off = { on: false, rule: null }, no = { on: false, rule: "forbid" as const };

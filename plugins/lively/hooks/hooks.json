@@ -15,6 +15,7 @@
       {"matcher":"mcp__lively__.*","hooks":[{"type":"command","command":"node \"${CLAUDE_PLUGIN_ROOT}/hooks/work-flag.mjs\""}]},
       {"matcher":"Edit|Write|MultiEdit|NotebookEdit|Bash","hooks":[{"type":"command","command":"node \"${CLAUDE_PLUGIN_ROOT}/hooks/work-flag.mjs\""}]},
       {"matcher":"Agent|Task","hooks":[{"type":"command","command":"node \"${CLAUDE_PLUGIN_ROOT}/hooks/work-flag.mjs\""}]},
+      {"matcher":"PowerShell|AskUserQuestion|ExitPlanMode|WebFetch","hooks":[{"type":"command","command":"node \"${CLAUDE_PLUGIN_ROOT}/hooks/work-flag.mjs\""}]},
       {"matcher":".*","hooks":[{"type":"command","command":"node \"${CLAUDE_PLUGIN_ROOT}/hooks/run-custom.mjs\" PostToolUse"}]}
     ],
     "SubagentStop": [

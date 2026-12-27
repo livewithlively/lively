@@ -592,8 +592,10 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const seg = await st.getSegment(itemsPool, segmentId);
     const before = seg ? await st.getRun(itemsPool, seg.run_id) : null;
     if (!seg || !before || seg.state === "ended") return;
-    if (!before.cancel_requested_at && (await d.places?.leaving(seg))) return;   // 옮기는 쪽이 이 구간을 닫고 새 자리에서 잇는다(#6704)
-    if (outcome.status === "failed" && (outcome.code === "executor_lost" || outcome.code === "executor_off") && await stranded(seg)) return;
+    const moving = async (): Promise<boolean> => !before.cancel_requested_at && !!(await d.places?.leaving(seg));   // 옮기는 쪽이 이 구간을 닫고 새 자리에서 잇는다(#6704)
+    if (await moving()) return;
+    //  끝났다는 알림과 정비가 같은 끊김을 함께 볼 수 있다 — 여기서 잇지 못했어도 그사이 다른 쪽이 잇기 시작했으면 실패로 끝내지 않는다.
+    if (outcome.status === "failed" && (outcome.code === "executor_lost" || outcome.code === "executor_off") && (await stranded(seg) || await moving())) return;
     if (!seg.exec_ref) await d.executor.abandon(segmentKey(seg));
     //  답을 내기 직전의 정책으로 볼 수 있는 범위를 다시 정한다 — 그 사이 권한이 거둬졌으면 답을 내지 않는다.
     const pr = outcome.status === "done" && !before.ended_at && !before.cancel_requested_at ? await d.policy().resolvePolicy(policyInput(before)) : null;

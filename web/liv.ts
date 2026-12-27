@@ -16,7 +16,7 @@ import { fillConnectApps, livLetterBox, livToast, pokeLivStatus, watchLivStatus,
 import { openLiv } from './v2/liv-open.js';
 import { rememberUnsentDraft } from './v2/quick-session.js';
 import { putIntoSession } from './v2/sess-input.js';
-import { ownAiStepsHtml, wireOwnAiSteps } from './v2/connect-own-ai.js';
+import { ownAiStepsHtml, wireOwnAiSteps } from './v2/own-ai-steps.js';
 
 export type { LivFinding, LivMode, LivStatus } from './liv-cards.js';
 

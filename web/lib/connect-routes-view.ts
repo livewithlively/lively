@@ -470,7 +470,7 @@ export function routeOrder(a: Pick<ConnectAppIn, 'routes' | 'recommended'>): { f
 
 /**
  * (#5999 · 2026-12-12 상민 «유저가 로그인해야 하면 해야 하는 앱을 프론트에 보여주고 로그인받고») AI 없이 허용 화면을 바로 열 수 있는 앱.
- *  서버가 허용 화면 주소를 주는 문이 있고(connect-hub-view DIRECT_START), 허용이 저장되면 수집도 저절로 켜진다
+ *  서버가 허용 화면 주소를 주는 문이 있고(apps/builtin/connect/ui/hub-model.ts DIRECT_START), 허용이 저장되면 수집도 저절로 켜진다
  *  (src/capabilities/connect-autostart.ts) — 사람은 로그인하고 [허용]만 누르면 끝난다. 깃허브는 가져오기 화면에서 «코드 저장소» 줄이라 여기 없다.
  */
 export const DIRECT_APPS: ReadonlySet<string> = new Set(['slack', 'notion', 'linear', 'google', 'google-drive', 'google-calendar', 'outlook', 'github']);

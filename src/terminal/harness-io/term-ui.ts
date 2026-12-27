@@ -31,6 +31,8 @@
  *                    한 줄짜리 붙여넣기·폰 보내기도 괄호 표지(\e[200~…\e[201~)로 감싼다(감싼 글 + CR 은 곧바로 제출된다).
  * · permModes        상태 줄의 권한 모드를 Shift+Tab 으로 돌리는 화면인가(클로드). 폰의 «모드» 단추가 그 목록을 보여 준다 —
  *                    거짓이면 단추를 감춘다(codex 엔 그 모드가 없다).
+ * · ask              «사람에게 묻는 창이 떠 있나» 를 화면 맨 아래에서 가르는 두 규칙(#6787 — askOnScreen 이 읽는다). null = 미실측 —
+ *                    그러면 아무도 «답했다» 고 말하지 않고 훅 보고가 풀릴 때까지 종전대로 «확인 필요» 다.
  * ⚠ 값은 **실측만** 적는다. 모르면 사고가 나지 않는 쪽(«아무 일도 안 일어난다»)으로 두고 미실측이라고 적는다 —
  *  추측한 true 는 엉뚱한 키를 흘려 다음 화면을 건드린다.
  */
@@ -43,13 +45,31 @@ export interface TermUi {
   copySelectionKey?: "ctrl-insert";
   pasteBurst: boolean;
   permModes: boolean;
+  ask: AskRule | null;
+}
+
+/**
+ * #6787 — 묻는 창이 떠 있나를 가르는 규칙. 정규식은 **im** 플래그로 읽는다(서버 · 웹 같은 플래그 — 웹에는 source 만 간다).
+ *  · open 묻는 창의 맨 아래 안내(«esc to cancel» …). none 입력칸이 살아 있을 때만 보이는 맨 아래 줄(«auto mode on» …).
+ */
+export interface AskRule { open: RegExp; none: RegExp }
+/** 맨 아래 몇 줄만 본다 — 그 위는 대화 글이라 같은 문구를 인용할 수 있다(#853 과 같은 함정). */
+export const ASK_TAIL_LINES = 6;
+/**
+ * 화면 맨 아래가 말하는 것(순수): open = 묻는 창이 떠 있다 · none = 입력칸이 돌아왔다(답했거나 취소했다) · null = 이 화면으론 모른다.
+ *  둘 다 맞으면 open 이다 — 답을 기다리는 세션의 표시를 끄는 쪽이 더 나쁜 실수다.
+ */
+export function askOnScreen(lines: readonly string[], rule: AskRule | null | undefined): "open" | "none" | null {
+  if (!rule) return null;
+  const tail = lines.map((l) => String(l ?? "").trimEnd()).filter((l) => l.trim() !== "").slice(-ASK_TAIL_LINES).join("\n");
+  return rule.open.test(tail) ? "open" : rule.none.test(tail) ? "none" : null;
 }
 
 /** 미실측 하네스의 화면 사실 — 전부 «사고가 안 나는 쪽». 실측이 생기면 그 어댑터에서 값을 덮어쓴다.
  *  copyBridge=false — 모르는 앱에 ^C 를 «복사» 라고 보내지 않는다(끄는 키일 수 있다). 드래그는 Shift/⌥ 로 웹이 직접 고른다. */
 export const TERM_UI_UNKNOWN: TermUi = {
   appMouse: false, choiceNeedsEnter: false, pastePlaceholder: false, startDialogRe: null,
-  copyBridge: false, pasteBurst: false, permModes: false,
+  copyBridge: false, pasteBurst: false, permModes: false, ask: null,
 };
 
 /**
@@ -66,6 +86,8 @@ export interface TermUiWire {
   copySelectionKey?: TermUi["copySelectionKey"];
   pasteBurst: boolean;
   permModes: boolean;
+  /** #6787 — 정규식 source 둘(플래그는 받는 쪽도 im). 없으면 화면은 묻는 창을 스스로 판정하지 않는다. */
+  ask: { open: string; none: string } | null;
 }
 
 export function termUiWire(t: TermUi): TermUiWire {
@@ -78,5 +100,6 @@ export function termUiWire(t: TermUi): TermUiWire {
     copySelectionKey: t.copySelectionKey,
     pasteBurst: t.pasteBurst,
     permModes: t.permModes,
+    ask: t.ask ? { open: t.ask.open.source, none: t.ask.none.source } : null,
   };
 }

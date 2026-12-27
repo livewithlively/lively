@@ -129,6 +129,8 @@
   --gi-c-link: #2DC5D1;  --gi-c-archive: #D0A862;  --gi-c-trash: #F08A5D;
   --gi-c-import: #2DC5D1;
   --gi-c-lock: #8F98F5;
+  --gi-c-clock: #F0A860;
+  --gi-c-preview: #6CC3DC;
   --gi-c-agile: #5FD3A6;
   --v2-pad-field: rgba(26, 36, 54, .62);
   --v2-pad-field-line: rgba(234, 240, 250, .15);
@@ -260,6 +262,8 @@
   --gi-c-link: #2DC5D1;  --gi-c-archive: #D0A862;  --gi-c-trash: #F08A5D;
   --gi-c-import: #2DC5D1;
   --gi-c-lock: #8F98F5;
+  --gi-c-clock: #F0A860;
+  --gi-c-preview: #6CC3DC;
   --gi-c-agile: #5FD3A6;
   --v2-pad-field: rgba(26, 36, 54, .62);
   --v2-pad-field-line: rgba(234, 240, 250, .15);

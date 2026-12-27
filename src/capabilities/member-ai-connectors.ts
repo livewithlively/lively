@@ -157,18 +157,17 @@ const memberAiConnectorsPolicySet: Capability = {
 };
 
 const sessionLoginInput = {
-  allowed: z.boolean().describe("true = Claude 세션 로그인으로 자료 정리까지 돌린다(기본) · false = 자료 정리 승인이 있어야 돈다(종전)"),
+  allowed: z.boolean().describe("true = 중앙 컴퓨터의 로그인(Claude · ChatGPT)으로 자료 정리까지 돌린다(기본) · false = 따로 연결한 로그인으로만 돈다"),
 };
 type SessionLoginInput = z.infer<z.ZodObject<typeof sessionLoginInput>>;
 
 const contextJobSessionLoginSet: Capability = {
   name: "org_context_job_session_login_set",
-  title: "자료 정리를 Claude 세션 로그인으로 돌리기(관리자)",
+  title: "자료 정리를 중앙 컴퓨터의 로그인으로 돌리기(관리자)",
   description:
-    "사람 없이 도는 작업(증류·분류·관리)을 실행 계정의 Claude **세션 로그인**으로 돌려도 되나. " +
-    "allowed:true(기본) — 자료 정리 승인(사람 없이 도는 작업 연결)이 없어도 그 사람이 Claude 에 로그인해 두었으면 그 로그인에서 몇 시간짜리 접근 토큰만 빌려 돈다" +
-    "(갱신 토큰은 옮기지 않는다 · 승인이 있으면 늘 그것이 먼저다). 구성원은 AI 로그인을 한 번만 하면 된다. " +
-    "allowed:false — 종전대로 자료 정리 승인이 있어야 돈다. 바꾼 값은 다음 실행부터 적용된다. 관리자. " +
+    "사람 없이 도는 작업(증류·분류·관리)을 구성원이 중앙 컴퓨터에 해 둔 **세션 로그인**(Claude · ChatGPT)으로 돌려도 되나. " +
+    "allowed:true(기본) — 그 로그인에서 짧은 접근 토큰만 빌려 돈다(갱신 토큰은 옮기지 않는다). 구성원은 AI 로그인을 한 번만 하면 된다. " +
+    "allowed:false — 이 일에 쓰려고 따로 연결한 로그인으로만 돈다. 바꾼 값은 다음 실행부터 적용된다. 관리자. " +
     "REST 등가: POST /api/ui/org/context-job/session-login {allowed}.",
   scope: "admin",
   input: sessionLoginInput,

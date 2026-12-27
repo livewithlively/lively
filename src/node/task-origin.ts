@@ -11,6 +11,7 @@
 import { itemsPool } from "../db/client.js";
 import { cronJobIdOf } from "../scheduler/cron-task-feedback.js";
 import { EXECUTION_SESSION_ID_RE } from "../org/auth/agent-identity.js";
+import { normalizeSessionKind } from "../sessions/session-kind.js";
 
 /** 위탁 한 건의 출처. */
 export interface TaskOrigin {
@@ -122,6 +123,19 @@ export async function taskOriginsForRows(rows: readonly WorkerRowLike[]): Promis
     } catch { /* 이름 없이 — 잡 id 로 말한다 */ }
   }
   return out;
+}
+
+/**
+ * AI · 예약 작업이 연 세션인가 (#6832) — 위탁 기록이 있는 워커이거나 보조 작업(auxiliary)이다. 이 세션의 «작업을 마쳤어요» 는 알리지 않는다.
+ *  원준 2026-12-24: 사이드바에서 뺀 위탁 작업의 완료 알림도 «꺼줘».
+ *  ★ 화면의 isMachineOpened(web/lib/liv-work)와 같은 규칙이다 — 사이드바에 없는 세션만 조용하다.
+ *  ⚠ kind="task" 로 가르지 않는다 — 리브와의 대화 · 프로젝트 대화도 kind 는 task 지만 위탁 기록이 없고, 사람이 그 답을 기다린다.
+ */
+export async function isMachineOpenedSession(
+  s: WorkerRowLike & { kind?: string | null }, origins: typeof taskOriginsForRows = taskOriginsForRows,
+): Promise<boolean> {
+  if (normalizeSessionKind(s.kind) === "auxiliary") return true;
+  return (await origins([{ id: s.id, dir: s.dir, owner: s.owner }])).has(s.id);
 }
 
 /** 목록의 한 행이 이 붙이기에 내놓는 것. */

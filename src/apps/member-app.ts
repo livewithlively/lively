@@ -53,7 +53,7 @@ export function memberAppViolations(m: LivelyAppManifest): string[] {
   return out;
 }
 
-export interface Editor { userId: string; scopes?: readonly string[] }
+export interface Editor { userId: string; scopes?: readonly string[]; /** 에이전트의 실행이면 맡긴 사람(visibility.Viewer) */ entrustedBy?: string }
 
 /**
  * 이 사람이 이 앱의 **설치된 판** 서버를 올릴 수 있나(app_server_deploy). 순수 — null = 된다 · 문자열 = 안 되는 이유.
@@ -91,6 +91,6 @@ export function editDenial(app: OrgApp, who: Editor, currentManifest: LivelyAppM
   if (app.edit_mode === "all") return null;
   if (admin) return null;
   if (isAppOwner(app, who)) return null;   // #4667 책임자는 고치기 설정과 무관하게 자기 앱을 고친다
-  if (app.edit_members.includes(who.userId)) return null;
+  if (app.edit_members.includes(who.userId) || (who.entrustedBy && app.edit_members.includes(who.entrustedBy))) return null;
   return `「${app.title || app.id}」 은(는) 지정한 사람만 고칠 수 있습니다 — 워크스페이스 관리자에게 부탁하세요`;
 }

@@ -20,6 +20,6 @@ const WITH_COMPUTER = new Set(['hook', 'subagent', 'command']);
 export function ruleHint(kind: string, rule: string, subject = ''): string {
   const hint = (kind === 'tool' ? TOOL_RULE_HINT : kind === 'opening' ? OPENING_RULE_HINT : RULE_HINT)[rule] ?? '';
   const toAgents = /^(all|agents|agent)(:|$)/.test(subject);
-  if (/^people(:|$)/.test(subject) && hint) return `${hint} ${kind === 'tool' ? '기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다.' : '기본 에이전트도 이 배정을 기본값으로 따릅니다. 다르게 하려면 그 에이전트에 따로 배정합니다.'}`;
+  if (/^people(:|$)/.test(subject) && hint) return `${hint} ${kind === 'tool' ? '에이전트도 이 도구를 기본으로는 쓰지 않습니다.' : '에이전트도 이 배정을 기본값으로 따릅니다. 다르게 하려면 그 에이전트에 따로 배정합니다.'}`;
   return toAgents && WITH_COMPUTER.has(kind) && rule !== 'forbid' && rule !== 'off' ? `${hint} 에이전트는 구성원이 부탁한 일과 정해 둔 업무에서만 이것을 싣습니다. 하면 안 되는 일은 도구를 금지해서 막습니다.` : hint;
 }

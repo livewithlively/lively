@@ -8,7 +8,7 @@
 //  실행: node kit/hooks/work-flag-lifecycle.test.mjs  (npm test 체인에 포함)
 //  오프라인: 게이트웨이는 127.0.0.1 인프로세스 스텁. 실제 ~/.lively·/tmp 무접촉(샌드박스 HOME/TMPDIR).
 //  ⚠ 인프로세스 스텁이 응답하려면 이벤트루프가 돌아야 하므로 훅은 **비동기 spawn**으로 띄운다(execFileSync 는 루프를 막아 못 받음).
-import { mkdtempSync, rmSync, mkdirSync, existsSync, writeFileSync, appendFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, existsSync, writeFileSync, appendFileSync, readdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -33,6 +33,7 @@ let nextStatus = 200;   // 다음 응답 상태코드(실패 재시도 검증용
 let nextMappingReply;
 let holdBackgroundReport;
 let slowMs = 0;         // 답이 이만큼 늦는다(먼 서버)
+let slowMapping = 0;    // 대화 번호 보고의 답만 늦는다
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => { body += c; });
@@ -45,8 +46,9 @@ const server = http.createServer((req, res) => {
       holdBackgroundReport = null;
       hold(() => res.end("{}"));
     } else if (req.url.endsWith("/claude-uuid")) {
-      res.end(JSON.stringify(nextMappingReply ?? { ok: true }));
+      const reply = JSON.stringify(nextMappingReply ?? { ok: true });
       nextMappingReply = undefined;
+      setTimeout(() => res.end(reply), slowMapping);
     } else if (slowMs) { const x = reqs.at(-1); setTimeout(() => { x.heard = !res.destroyed; res.end("{}"); }, slowMs); }
     else res.end("{}");
   });
@@ -224,6 +226,37 @@ function runHook(input, env = {}, resetRequests = true) {
   } else bad("E12 재시도", `실패후완료=${doneAfterFail} 1차=${tried(r1)} 2차=${tried(r2)} 최종완료=${existsSync(join(flagDir, mapped))}`);
 }
 
+// ── E12d(#6827): 뜰 때의 보고를 놓친 세션은 첫 말에서 다시 알린다 ────────────────────────
+// 격리 실행의 세션은 서버가 행을 적기 전에 떠서 첫 보고가 404를 받는다. 종전엔 1분 동안 다시 알리지 않아, 그 사이 꺼진 세션은 어느 대화였는지 몰라
+//  다시 열지 못했다. 도구를 쓸 때마다 묻지는 않는다. 다시 알릴 때는 더 기다린다 — 먼 서버는 1.2초 안에 연결하지 못해, 1분마다 1.2초씩 버리기만 했다.
+{
+  rmSync(join(TMP, "lively-hooks"), { recursive: true, force: true });
+  const sid = `first${++n}`, flag = join(TMP, "lively-hooks", `${BOX}.${sid}.claude.mapped`);
+  const uuids = async (event, extra = {}) => (await runHook({ session_id: sid, hook_event_name: event, ...extra })).filter((x) => x.path.endsWith("/claude-uuid")).length;
+  nextStatus = 404;
+  const born = await uuids("SessionStart", { source: "startup" }), tool = await uuids("PostToolUse", { tool_name: "Bash", tool_input: {} });
+  const said = await uuids("UserPromptSubmit", { prompt: "해 줘" }), known = existsSync(flag), more = await uuids("UserPromptSubmit", { prompt: "하나 더" });
+  JSON.stringify([born, tool, said, known, more]) === "[1,0,1,true,0]"
+    ? ok("E12d ★ 뜰 때의 보고를 놓치면 첫 말에서 다시 알리고, 알렸으면 그만둔다") : bad("E12d 첫 말의 재보고", JSON.stringify({ born, tool, said, known, more }));
+
+  const far = `far${++n}`, farFlag = join(TMP, "lively-hooks", `${BOX}.${far}.claude.mapped`);
+  slowMapping = 1_600;
+  await runHook({ session_id: far, hook_event_name: "SessionStart", source: "startup" });
+  const missed = !existsSync(farFlag), old = new Date(Date.now() - 61_000);
+  utimesSync(`${farFlag}.try`, old, old);              // 1분이 지났다
+  await runHook({ session_id: far, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {} });
+  slowMapping = 0;
+  missed && existsSync(farFlag) ? ok("E12e ★ 먼 서버에는 다시 알릴 때 더 기다려 전한다") : bad("E12e 먼 서버", JSON.stringify({ missed, mapped: existsSync(farFlag) }));
+
+  const word = `word${++n}`, wordFlag = join(TMP, "lively-hooks", `${BOX}.${word}.claude.mapped`);
+  slowMapping = 1_600;
+  await runHook({ session_id: word, hook_event_name: "SessionStart", source: "startup" });
+  const none = !existsSync(wordFlag);
+  await runHook({ session_id: word, hook_event_name: "UserPromptSubmit", prompt: "해 줘" });
+  slowMapping = 0;
+  none && existsSync(wordFlag) ? ok("E12f ★ 먼 서버에도 첫 말에서 전한다 — 첫 턴에 꺼져도 어느 대화였는지 안다") : bad("E12f 먼 서버의 첫 말", JSON.stringify({ none, mapped: existsSync(wordFlag) }));
+}
+
 // ══ #1221 실행 단계 보고 — 화면 스크래핑을 대체하는 주신호. 훅이 '무엇을' 보내는지가 계약의 전부다 ══════
 const fresh = () => rmSync(join(TMP, "lively-hooks"), { recursive: true, force: true });   // 상태·스로틀 플래그 초기화
 const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/${BOX}/active`)
@@ -299,6 +332,10 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
     states(r).length === 1 ? ok(`E13b ${JSON.stringify(env)} → /active 는 그대로`) : bad("E13b readonly active", `${JSON.stringify(env)} 실제=${JSON.stringify(states(r))}`);
   }
   fresh();
+  //  #6706 — 그 단계 보고에 quiet 를 싣는다. 세션 안에서 바꾼 읽기전용은 이 컴퓨터만 알아, 싣지 않으면 중앙이 이어받으려고 대화를 둔다. 도중에 바꾸면 같은 단계라도 다시 알린다.
+  const quietOf = (r) => r.filter((x) => x.path.endsWith("/active")).map((x) => JSON.parse(x.body).quiet), qs = `ph${++n}`, ask = (more) => runHook({ session_id: qs, hook_event_name: "UserPromptSubmit", prompt: "x" }, more);
+  const q = [quietOf(await ask({})), quietOf(await ask({ LIVELY_MODE: "readonly" })), quietOf(await ask({ LIVELY_MODE: "readonly" })), quietOf(await ask({}))];
+  JSON.stringify(q) === JSON.stringify([[null], [true], [], [null]].map((x) => x.map((v) => v ?? undefined))) ? ok("E13b 읽기전용이면 단계 보고에 quiet 를 싣고, 바뀌면 바로 알린다") : bad("E13b quiet", JSON.stringify(q));
   const r5 = await runHook({ session_id: `ph${++n}`, hook_event_name: "UserPromptSubmit", prompt: "평소 지시" }, { LIVELY_MODE: "normal" });
   lp(r5)[0] === "평소 지시" ? ok("E13b 대조 — LIVELY_MODE=normal 은 종전대로 보낸다") : bad("E13b normal", `실제=${JSON.stringify(lp(r5))}`);
 }

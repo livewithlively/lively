@@ -206,6 +206,7 @@ if (M) {
   {
     const name = (id) => ({ "m-growth": "그로스" }[id] ?? id);
     eq([M.actorLabel("agent:conversion", name), M.actorLabel("role:admin", name), M.actorLabel("right:7", name), M.actorLabel("system", name)], ["에이전트 conversion", "관리자", "결정권에 따라", "시스템"], "L1 에이전트 · 관리자 · 결정권 · 시스템");
+    eq([M.actorLabel("policy:own-schedule", name), M.actorLabel("policy:app-agent", name)], ["에이전트가 스스로", "정해 둔 규칙에 따라"], "L1 사람이 판정하지 않은 확정 — 규칙 이름을 그대로 보이지 않는다(#6802)");
     eq(M.actorLabel("m-growth", name), "그로스", "L1 구성원은 이름으로");
     eq(M.actorLabel("m-growth"), "m-growth", "L1 이름 함수가 없으면 id 그대로");
     eq([M.actorLabel(null, name), M.actorLabel(undefined), M.actorLabel("")], ["", "", ""], "L1 없으면 빈 글");
@@ -249,7 +250,7 @@ if (M) {
   ok(/ensureSingletonAppInstance\('agent-record'/.test(branch) && /openAppScreen\(tab\.center, 'agent-record', shellFor\(tab\)/.test(branch) && /markActive\('agents'\)/.test(branch), "S5 라우터 — #/agents 갈래가 인스턴스를 확보하고 화면을 그린다", branch.slice(0, 80));
   ok(/'agent-record': '#\/agents'/.test(MAIN), "S5 앱 인스턴스의 정본 주소가 #/agents");
   ok(/s0 === 'agents'/.test(code(read("web/lib/side-owner.ts"))), "S6 사이드바의 주인 판정이 #/agents 를 안다");
-  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page\)/.test(MAIN), "S7 같은 앱 안의 이동에서는 화면을 치우지 않는다(주소의 이름과 앱 id 가 다르다)");
+  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page === 'welcome' \? 'connect' : page\)/.test(MAIN), "S7 같은 앱 안의 이동에서는 화면을 치우지 않는다(주소의 이름과 앱 id 가 다르다)");
   const CSS = read("apps/builtin/agent-record/ui/agents.css");
   ok(CSS.length > 2000 && !/#[0-9a-fA-F]{6}\b/.test(CSS.replace(/\/\*[\s\S]*?\*\//g, "")), "S7 화면 스타일은 색을 직접 적지 않고 토큰만 쓴다", (CSS.replace(/\/\*[\s\S]*?\*\//g, "").match(/#[0-9a-fA-F]{6}\b/g) || []).slice(0, 5));
 
@@ -401,7 +402,7 @@ if (M) {
   ok(e3.lines.includes("비공개 프로젝트 4개") && e3.lines.some((l) => /요청할 수 있는 사람.*좁히면 줄고/.test(l)), "X3 비공개 프로젝트 줄 · 무엇이 수를 줄이는지 한 줄", e3.lines);
   eq([M.toolNeedsGrant("db_query", { db_sources: [] }), M.toolNeedsGrant("db_query", { db_sources: ["crm"] }), M.toolNeedsGrant("db_query", null), M.toolNeedsGrant("knowledge_search", { db_sources: [] })],
     ["관리자가 «권한» 에서 데이터소스를 줘야 써요", null, null, null], "X4 데이터 도구는 신원에 데이터소스가 없을 때만 표시");
-  ok(/x\.kind === 'agent_change'/.test(UI) && /\/api\/ui\/record\/changes\/\$\{encodeURIComponent/.test(UI) && /node\.hidden = false/.test(UI) && /toolNeedsGrant\(String\(c\.name\), spec\.identity\)/.test(UI),
+  ok(/x\.kind === 'agent_change'/.test(UI) && /\/api\/ui\/record\/changes\/\$\{encodeURIComponent/.test(UI) && /node\.hidden = false/.test(UI) && /toolNeedsGrant\(r\.name, spec\.identity\)/.test(UI),
     "X5 화면 배선 — 판정 카드의 노출 · 노출 칸 숨김 풀기 · 손발 표시");
   //  X7(#5827 2단계 R2) — 쓰기 범위가 바뀌는 변경안 카드도 노출을 읽는다 · 화면 저장이 리듬의 시간 상한을 지운다면 안 된다 · 타일은 «관리자가 판정»
   ok(/Array\.isArray\(dt\.patch\?\.writes\)/.test(UI) && /timeout_min: r\.timeout_min/.test(UI) && /바꾸면 관리자가 판정해요/.test(UI) && !/바꾸면 책임자가 판정해요/.test(UI),

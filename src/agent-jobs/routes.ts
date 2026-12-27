@@ -73,15 +73,18 @@ export function registerAgentJobRoutes(app: express.Express, o: { transcriptBody
       });
     };
   const gzip = express.raw({ type: () => true, limit: TRANSCRIPT_GZ_MAX });
+  //  판이 대화를 올릴 때의 머리. 고객 컴퓨터의 격리 실행은 `x-lvly-` 로 시작하는 머리를 모두 뗀다(lvly-cloud guest 의 relay.mjs) — 그 이름으로 보내던 동안 거기서 돈 작업의 대화와 저장 지점이 하나도 남지 않았다(#6706).
+  //   앞 이름은 이 판 전에 뜬 작업의 것이다.
+  const sent = (req: express.Request, name: "conversation" | "point") => req.headers[`x-lively-${name}`] ?? req.headers[`x-lvly-${name}`];
   app.post("/api/agent-jobs/:id/transcript", gated(false), gzip, wrap(async (req, res) => {
     const { onTranscript } = await import("./service.js");
     res.setHeader("Cache-Control", "no-store");
-    res.json(await onTranscript(idOf(req), bearer(req), req.body, req.headers["x-lvly-conversation"], await deps()));
+    res.json(await onTranscript(idOf(req), bearer(req), req.body, sent(req, "conversation"), await deps()));
   }));
   app.post("/api/agent-jobs/:id/point", gated(true), gzip, wrap(async (req, res) => {
     const { onPoint } = await import("./service.js");
     res.setHeader("Cache-Control", "no-store");
-    res.json(await onPoint(idOf(req), bearer(req), req.body, req.headers["x-lvly-conversation"], req.headers["x-lvly-point"], await deps()));
+    res.json(await onPoint(idOf(req), bearer(req), req.body, sent(req, "conversation"), sent(req, "point"), await deps()));
   }));
   for (const kind of ["save", "effect"] as const) app.post(`/api/agent-jobs/:id/${kind}`, wrap(async (req, res) => {
     const { onSaveCall } = await import("./service.js");

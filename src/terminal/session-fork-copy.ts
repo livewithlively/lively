@@ -18,6 +18,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { LivelyUser } from "../context.js";
+import { sameVolume } from "../agent-runtime/file-digest.js";
 import { memberHomes } from "../node/member-ai.js";
 import { onNode } from "../exec-topology.js";
 import { ownerId, MEMBER_HOME_BASE, ensureMemberOsUser, profileConfigDir, resolveRootPath } from "./profiles.js";
@@ -84,15 +85,15 @@ const isInside = (file: string, root: string): boolean => {
 export async function openLocalForkSource(file: string, roots: readonly string[]): Promise<{ src: ForkSource; close(): Promise<void> }> {
   const fh = await fsp.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   try {
-    const st = await fh.stat();
+    const st = await fh.stat({ bigint: true });   // 파일 번호가 2^53 을 넘으면 number 는 낮은 자리를 잃는다
     if (!st.isFile()) throw new Error("대화 기록이 일반 파일이 아닙니다");
     const real = await fsp.realpath(file);
     const realRoots = (await Promise.all(roots.map((r) => fsp.realpath(r).catch(() => null)))).filter((r): r is string => !!r);
     if (!realRoots.some((r) => isInside(real, r))) throw new Error("대화 기록이 그 사람의 자리 밖을 가리킵니다");
-    const at = await fsp.stat(real);
-    if (at.dev !== st.dev || at.ino !== st.ino) throw new Error("대화 기록이 읽는 사이 바뀌었습니다");
+    const at = await fsp.stat(real, { bigint: true });
+    if (!sameVolume(at, st) || at.ino !== st.ino) throw new Error("대화 기록이 읽는 사이 바뀌었습니다");
     const r = fileReader(fh);
-    return { src: { size: st.size, read: (a, z) => r.read(a, z) }, close: () => fh.close() };
+    return { src: { size: Number(st.size), read: (a, z) => r.read(a, z) }, close: () => fh.close() };
   } catch (e) {
     await fh.close().catch(() => undefined);
     throw e;
@@ -495,5 +496,30 @@ export async function waitForkPlaced(ask: () => Promise<ForkStageReply | null | 
     if (!r || r.state !== "running") throw new Error("그 컴퓨터가 기록을 두다 멈췄습니다(다시 켜졌을 수 있습니다)");
     if (now() > until) throw new Error("그 컴퓨터가 기록을 두는 데 너무 오래 걸립니다");
     await sleep(o.everyMs ?? 400);
+  }
+}
+
+/**
+ * 기록을 그 컴퓨터(노드)의 하네스 자리에 둔다 — 덩어리로 보내고, 다 두었다는 답을 받을 때까지 기다린다(복제 #5925 · AI 전환 #6520).
+ *  경로는 보내지 않는다(meta 의 좌표로 그 컴퓨터가 셈한다). 실패하면 받던 조각을 치우고 던진다. abort 는 **이번에 새로 만든 것만** 치운다.
+ */
+export async function stageOnNode(
+  rpc: (args: Record<string, unknown>) => Promise<unknown>, meta: Record<string, unknown>, src: ForkSource, o: { gone?: () => boolean } = {},
+): Promise<{ file: string; abort: () => Promise<void> }> {
+  const m = { ...meta, stage: crypto.randomBytes(12).toString("hex") };
+  try {
+    let offset = 0;
+    for await (const chunk of forkSourceChunks(src, FORK_STAGE_CHUNK)) {
+      await rpc({ ...m, offset, data: chunk.toString("base64") });
+      offset += chunk.length;
+    }
+    //  두기는 그 PC 에서 비동기로 돈다 — 큰 기록이 RPC 시간을 넘겨도 «실패» 라 말해 놓고 사본이 남지 않게, 끝까지 기다린다(runForkStage 머리말).
+    await rpc({ ...m, commit: true, total: src.size });
+    const placed = await waitForkPlaced(() => rpc({ ...m, status: true }) as Promise<ForkStageReply>, { gone: o.gone ?? (() => false) });
+    return { file: placed.file, abort: () => rpc({ ...m, abort: true }).then(() => undefined) };
+  } catch (e) {
+    //  받던 조각 · 이미 새로 둔 기록을 치운다. 그 PC 에 닿지 못하면 조각은 다음 받기의 청소가 치운다(sweepStages).
+    await rpc({ ...m, abort: true }).catch(() => undefined);
+    throw e;
   }
 }

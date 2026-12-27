@@ -10,13 +10,14 @@
 //  W6 어느 경우든 «null»·«undefined» 없음
 //
 // 왜 런타임인가: 서버 쪽 끊기는 유닛(notion-connect F1~F8)과 실제 DB(connect-unregister.pg-test R6~R8)가 본다. 이 칸은 화면 접착부
-//  (줄 · 단추 · 확인 창 · 전송 · 다시 그리기)라 실제 화면 모듈(web/v2/connect.ts renderConnectApp)을 묶어 진짜 DOM 에서 돌린다.
+//  (줄 · 단추 · 확인 창 · 전송 · 다시 그리기)라 실제 화면 모듈(apps/builtin/connect/ui/detail.ts renderConnectApp)을 묶어 진짜 DOM 에서 돌린다.
 //  서버 자리(fetch)만 정해진 응답으로 바꾸고, 권한은 화면 상태(state.me.scopes)로 준다. 크롬이 없는 면에서는 조용히 건너뛴다.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BREATHE_URL, dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
+import { livelyAlias } from "./app-ui-load.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const chrome = findChrome();
@@ -28,9 +29,9 @@ const ESBUILD = path.join(ROOT, "node_modules/.bin/esbuild");
 if (!existsSync(ESBUILD)) { console.error("FAIL  esbuild 가 없다(node_modules/.bin/esbuild)"); process.exit(1); }
 //  화면 상태(권한)와 상세 화면을 한 묶음에서 꺼낸다 — 같은 state 인스턴스여야 hasScope 가 시험이 준 권한을 본다.
 const bundle = execFileSync(ESBUILD, [
-  "--bundle", "--format=iife", "--global-name=CN", "--platform=browser", "--log-level=error", "--loader=ts", "--sourcefile=entry.ts",
+  "--bundle", "--format=iife", "--global-name=CN", "--platform=browser", "--log-level=error", ...livelyAlias(ROOT), "--loader=ts", "--sourcefile=entry.ts",
 ], {
-  input: "export { state } from './web/lib/state.ts';\nexport { renderConnectApp } from './web/v2/connect.ts';\n",
+  input: "export { state } from './web/lib/state.ts';\nexport { renderConnectApp } from './apps/builtin/connect/ui/detail.ts';\n",
   cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 27,
 });
 

@@ -4405,7 +4405,7 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.equal(main.split("applySetup(").length - 1, 4, "applySetup 을 확인 없이 부르는 자리가 있다(선언 + 설정 + AI 도구 설치의 공용 걸음(aiToolSteps) + 앱이 권한 도구 설치여야 한다)");
     const at = main.indexOf("const autoTool = createAutoTool({"); assert.ok(at > 0);
     const auto = main.slice(at, main.indexOf("\n});\n", at));
-    order(auto, "confirm: () => dialog.showMessageBox(appWin, autoToolConfirmSpec(", "apply: (target) => applySetup(", "앱이 권한 설치가 확인 창 없이 깐다");
+    order(auto, "confirm: () => dialog.showMessageBox(appWin, autoToolConfirmSpec(", "await applySetup(", "앱이 권한 설치가 확인 창 없이 깐다");
     assert.equal(main.split('start("update"').length - 1, 2, "키트 업데이트를 부르는 자리가 확인된 설치 복구와 다리 말고도 있다");
     const setup = main.slice(main.indexOf("async function applySetup("), main.indexOf("async function computerSetupApply("));
     assert.ok(setup.includes('await start("update", {}, { internal: true })'), "설치 복구는 확인을 받은 설정 안에서만 실행한다");

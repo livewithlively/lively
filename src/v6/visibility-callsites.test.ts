@@ -19,6 +19,8 @@ const LIST_ONLY_CALLERS = new Set([
   "src/db/self/self-rls.ts",     // 숨길 리스트 · 폴더 id(project_list · project_folder) — 프로젝트 행은 projectVisPredicate
 ]);
 
+/** 서버가 도는 소스 전부 — 코어와 기본 앱. */
+const server = (): string[] => [...walk("src"), ...walk("apps/builtin").filter((p) => /[\\/]server[\\/]/.test(p))];
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
@@ -29,7 +31,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 test("★ listIdPredicate 를 부르는 파일은 리스트 · 폴더 · 보기 표를 거르는 자리뿐이다", () => {
-  const callers = walk("src").filter((p) => /\blistIdPredicate\(/.test(readFileSync(p, "utf8"))).map((p) => p.replace(/\\/g, "/")).sort();
+  const callers = server().filter((p) => /\blistIdPredicate\(/.test(readFileSync(p, "utf8"))).map((p) => p.replace(/\\/g, "/")).sort();
   assert.deepEqual(callers, [...LIST_ONLY_CALLERS].sort(),
     "프로젝트 행을 거르는 자리는 projectVisPredicate 를 써야 비공개 프로젝트(#5522 초안 · #5598 초대제)가 함께 걸러진다");
 });
@@ -50,7 +52,7 @@ test("★ privateVisibleSql 은 별칭 없는 뿌리 id 를 거절한다", () =>
 });
 
 test("소스 어디에도 projectVisPredicate 에 맨 컬럼 이름을 넘기는 자리가 없다", () => {
-  const bad = walk("src").filter((p) => /projectVisPredicate\(\s*"[a-z_]+"\s*,|projectVisPredicate\([^,]+,\s*"[a-z_]+"\s*,/.test(readFileSync(p, "utf8")));
+  const bad = server().filter((p) => /projectVisPredicate\((\s*["'][a-z_]+["']\s*,|[^,]+,\s*["'][a-z_]+["']\s*,)/.test(readFileSync(p, "utf8")));
   assert.deepEqual(bad, []);
 });
 
@@ -119,7 +121,7 @@ const INVITE_ONLY_FILES = new Set([
   "src/v6/record/confirm-tools.ts",      // 행을 통째로 JSON 으로 읽는다(to_jsonb(p)->>'…') — 칸이 없으면 null 이라 롤 창에서도 깨지지 않는다
 ]);
 test("★ invite_only 라는 글자가 나오는 파일은 못 박은 목록뿐이다(주석 포함)", () => {
-  const found = walk("src").filter((p) => /\binvite_only\b/.test(readFileSync(p, "utf8"))).map((p) => p.replace(/\\/g, "/"))
+  const found = server().filter((p) => /\binvite_only\b/.test(readFileSync(p, "utf8"))).map((p) => p.replace(/\\/g, "/"))
     .filter((p) => !p.endsWith(".pg-test.mjs")).sort();
   const extra = found.filter((p) => !INVITE_ONLY_FILES.has(p));
   assert.deepEqual(extra, [], "새 파일이 project.invite_only 를 읽으면 롤 창(칸이 아직 없는 DB)에서 실패할 수 있다 — inviteOnlySql · ensureInviteOnlyColumn 을 쓰고 목록에 더한다");
@@ -139,7 +141,7 @@ test("★ invite_only 를 SQL 에 글자로 적는 자리는 가드를 지난 �
     "src/v6/project-access-backfill.ts": [/const OPEN_ROW = `p\.level = 'project' AND NOT p\.invite_only/, /UPDATE project SET invite_only = true WHERE id = ANY/],
   };
   const bad: string[] = [];
-  for (const f of walk("src")) {
+  for (const f of server()) {
     const rel = f.replace(/\\/g, "/");
     readFileSync(f, "utf8").split("\n").forEach((line, i) => {
       const code = line.replace(/\/\/.*$/, "").replace(/^\s*\*.*$/, "").replace(/^\s*--.*$/, "");   // 주석(JS · SQL)은 본다지 않는다

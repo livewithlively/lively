@@ -233,7 +233,7 @@ function buildKnowledgeNav(nav, allCats: any[], selected, myIds: Set<string>, op
       //   여긴 매일 훑는 자리라 수선 거리가 늘 맨 위를 차지하면 정작 볼 것이 밀린다.
       if (loose.length) {
         section('묶음을 정해 주세요', loose,
-          { key: '*none', fix: true, title: '아직 묶음이 없는 분류입니다 — 분류체계 탭에서 정할 수 있습니다.' });
+          { key: '*none', fix: true, title: '아직 묶음이 없는 분류입니다 — 분류 편집에서 정할 수 있습니다.' });
       }
     } else if (cats.length) {
       //  종전 평면 — 묶음이 없거나 못 받았을 때. 이 경로가 무회귀의 보증이다.

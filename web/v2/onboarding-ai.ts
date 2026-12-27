@@ -1,6 +1,6 @@
 // v2/onboarding-ai.ts — 처음 설정 «AI 연결» 장면의 목록 (#4970 PR4 · 상민님 2026-10-23 «AI 연결 유도를 앱 연결 전에»).
 //
-//  화면 틀은 connect-hub.ts(가져오기 화면)가 그리고, 여기는 **줄과 로그인 칸**만 다룬다.
+//  화면 틀은 apps/builtin/connect/ui/app.ts(가져오기 화면)가 그리고, 여기는 **줄과 로그인 칸**만 다룬다.
 //  · 목록은 서버가 정한다(/api/ui/me/ai-accounts: 로그인 여부 + 이 서버에서 띄울 수 있나 installed). installed 가 false 인 AI 는 안 보인다.
 //  · 줄은 한 번 만들고 **그 자리에서** 고친다 — 다시 읽을 때마다 줄을 갈아 끼우면 로그인 칸이 옮겨지면서 터미널 액자(제미나이)가 새로 뜨고,
 //    읽기가 한 번 실패하면 받은 주소·치던 코드까지 지워진다(격리 리뷰 2026-10-23 실측). 칸은 처음 붙인 줄에 그대로 둔다.
@@ -76,7 +76,7 @@ export interface AiListHooks {
   onOpen?(key: string): void;
   /**
    * (#5999) 사람이 그 AI 의 로그인 단추를 눌렀다([연결] · [중앙 컴퓨터에도 연결] — central). true 를 돌려주면 이 목록은 칸을 펴지 않는다 —
-   *  화면이 제 로그인 창으로 받는다(가져오기 — connect-hub openFlow).
+   *  화면이 제 로그인 창으로 받는다(가져오기 — apps/builtin/connect/ui/app.ts openFlow).
    *  direct는 기기 목록의 [연결]이다. 없으면 명시적으로 청한 공통 흐름이다.
    */
   onLogin?(key: string, central: boolean, direct?: boolean): boolean;

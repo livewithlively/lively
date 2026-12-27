@@ -11,6 +11,7 @@ name: release-mobile
 # 필요한 시크릿 — 없는 것은 그 단계만 건너뛴다:
 #   iOS    APPLE_API_KEY(.p8 내용) · APPLE_API_KEY_ID · APPLE_API_ISSUER(UUID) — App Store Connect 업로드 키.
 #          IOS_DISTRIBUTION_P12(base64) · IOS_DISTRIBUTION_P12_PASSWORD · IOS_DISTRIBUTION_PROFILE(base64) — 앱스토어 배포 자격.
+#          IOS_SHARE_DISTRIBUTION_PROFILE(base64) — 공유 시트의 «Lively»(io.lvly.app.share, #6565)의 앱스토어 프로파일. 앱 것과 따로다.
 #          배포 인증서·프로파일은 작업별 임시 키체인에 설치하고 서명·운영 푸시 권한을 검증한 IPA만 업로드한다.
 #          권한이 모자라면 아카이브 단계가 «Cloud signing permission» 류로 실패하고, 아래 «실패 까닭» 스텝이 그 사실을 적는다.
 #          APPLE_TEAM_ID(없으면 L5WYS6HJC3 — 데스크톱 서명 «Developer ID Application: SANGMIN YOON (L5WYS6HJC3)» 의 팀).
@@ -155,6 +156,7 @@ jobs:
           IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
           IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
           IOS_DISTRIBUTION_PROFILE: ${{ secrets.IOS_DISTRIBUTION_PROFILE }}
+          IOS_SHARE_DISTRIBUTION_PROFILE: ${{ secrets.IOS_SHARE_DISTRIBUTION_PROFILE }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: bash scripts/ios-distribution-keychain.sh install
 

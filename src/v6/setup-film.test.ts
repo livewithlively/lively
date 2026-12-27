@@ -14,7 +14,7 @@
 //   V1 브라우저(다리 없음) → none    V2 앱 · 한가함 · 걸음 없음 → none    V3 busy=tool-install · 걸음 없음 → run 1/3
 //   V4 도는 걸음이 있으면 그 번호(busy 를 못 받아도)    V5 ★ 늦게 듣기 시작해 앞 걸음을 놓쳤다 — 마지막으로 끝난 걸음의 다음 / 도는 걸음 그대로
 //   V6 실패 → fail    V7 다른 작업(ai-login) → none    V8 끝남 → done(명령어 또는 마지막 걸음 완료) · 글에 겹화살괄호 없음
-//  G. 닫기 막기(filmCloseGate)
+//  G. 진행 줄의 둘째 줄(prepNote) — 닫기를 막지 않는다
 //   G1 ★ run → 막는다(wait) · «몇 분 걸려요» · «끝나면 영상을 닫을 수 있어요»
 //   G2 실제 완료만 ready   G3 실패 시 재확인 또는 닫기
 //   G5 ★ (원준 2026-12-20 «강제 시간이 너무 짧아 … n분 단위로») 30초 · 4분 59초에도 막는다 — 한 걸음에 5분 머물면(stalledMs) 연다 ·
@@ -97,30 +97,27 @@ test("V3 · V4 · V5 · V6 · V8 진행 · 끝 · 실패", async () => {
   for (const t of texts) { assert.ok(t.length > 0); assert.ok(!/[«»]/.test(t), `겹화살괄호: ${t}`); }
 });
 
-test("G1 ~ G6 닫기 막기", async () => {
-  const { filmCloseGate, prepView, PREP_GATE_MAX_MS, PREP_CHECK_MAX_MS, PREP_STALL_MS } = await load();
+test("G 진행 줄의 둘째 줄 — 기다리게 하지 않는다", async () => {
+  const { prepNote, prepView, PREP_LONG_MS, PREP_STALL_MS } = await load();
   const run = prepView(V({}, "tool-install"));
-  const g = filmCloseGate(run);
-  assert.deepEqual([g.enabled, g.kind], [false, "wait"]); assert.match(g.aside, /몇 분 걸려요/); assert.match(g.aside, /끝나면 영상을 닫을 수 있어요/);
+  const g = prepNote(run);
+  assert.equal(g.kind, "wait"); assert.match(g.aside, /몇 분 걸려요/); assert.match(g.aside, /지금 닫아도 설치는 뒤에서 계속돼요/);
+  assert.ok(!/끝나면|기다려/.test(g.aside), `기다리라고 한다: ${g.aside}`);
   assert.equal(PREP_STALL_MS, 5 * 60_000, "한 걸음에 5분");
-  assert.equal(PREP_GATE_MAX_MS, 10 * 60_000, "전체 10분");
-  assert.equal(filmCloseGate(run, { waitedMs: 30_000 }).enabled, false, "★ 30초에 풀면 멀쩡한 설치가 고장처럼 보인다");
-  assert.equal(filmCloseGate(run, { waitedMs: PREP_STALL_MS - 1 }).enabled, false);
-  assert.equal(filmCloseGate(run, { waitedMs: PREP_STALL_MS }).kind, "late", "stalledMs 를 모르면 연 뒤로 잰다");
-  assert.equal(filmCloseGate(run, { waitedMs: PREP_STALL_MS + 60_000, stalledMs: 60_000 }).enabled, false, "걸음이 넘어가는 동안은 5분이 지나도 막는다");
-  assert.equal(filmCloseGate(run, { waitedMs: PREP_GATE_MAX_MS - 1, stalledMs: 1 }).enabled, false);
-  assert.equal(filmCloseGate(run, { waitedMs: PREP_GATE_MAX_MS, stalledMs: 1 }).kind, "late", "전체 상한 — 무기한 잠그지 않는다(#6450)");
-  assert.equal(filmCloseGate(run, { waitedMs: 60_000, stalledMs: PREP_STALL_MS }).kind, "late", "한 걸음에 5분");
-  const late = filmCloseGate(run, { waitedMs: PREP_GATE_MAX_MS });
-  assert.match(late.aside, /닫아도 설치는 멈추지 않아요/); assert.ok(!/실패|오류|못 했|마치지 못/.test(late.aside), `풀릴 때 글이 고장이라고 한다: ${late.aside}`);
-  assert.equal(filmCloseGate(run, { waitedMs: NaN }).enabled, false);
-  assert.deepEqual([filmCloseGate({ kind: "done" }).enabled, filmCloseGate({ kind: "done" }).kind], [true, "ready"]);
-  const f = filmCloseGate({ kind: "fail", label: "작업 폴더 등록" });
-  assert.equal(f.enabled, true); assert.equal(f.kind, "failed"); assert.match(f.aside, /다시 시도/);
-  const none = { kind: "none" } as const;
-  assert.deepEqual([filmCloseGate(none).enabled, filmCloseGate(none).kind], [true, "check"]);
-  assert.equal(filmCloseGate(none, { waitedMs: PREP_CHECK_MAX_MS }).enabled, true);
-  assert.equal(filmCloseGate(run, { waitedMs: PREP_GATE_MAX_MS }).enabled, true);
+  assert.equal(PREP_LONG_MS, 10 * 60_000, "전체 10분");
+  assert.equal(prepNote(run, { waitedMs: 30_000 }).kind, "wait", "★ 30초에 «오래 걸린다» 고 하면 멀쩡한 설치가 고장처럼 보인다");
+  assert.equal(prepNote(run, { waitedMs: PREP_STALL_MS - 1 }).kind, "wait");
+  assert.equal(prepNote(run, { waitedMs: PREP_STALL_MS }).kind, "late", "stalledMs 를 모르면 연 뒤로 잰다");
+  assert.equal(prepNote(run, { waitedMs: PREP_STALL_MS + 60_000, stalledMs: 60_000 }).kind, "wait", "걸음이 넘어가는 동안은 늦었다고 하지 않는다");
+  assert.equal(prepNote(run, { waitedMs: PREP_LONG_MS, stalledMs: 1 }).kind, "late");
+  assert.equal(prepNote(run, { waitedMs: 60_000, stalledMs: PREP_STALL_MS }).kind, "late");
+  const late = prepNote(run, { waitedMs: PREP_LONG_MS });
+  assert.match(late.aside, /닫아도 설치는 멈추지 않아요/); assert.ok(!/실패|오류|못 했|마치지 못/.test(late.aside), `늦을 때 글이 고장이라고 한다: ${late.aside}`);
+  assert.equal(prepNote(run, { waitedMs: NaN }).kind, "wait");
+  assert.equal(prepNote({ kind: "done" }).kind, "ready"); assert.ok(!/닫/.test(prepNote({ kind: "done" }).aside), "끝나야 닫을 수 있던 때의 말이 남았다");
+  const f = prepNote({ kind: "fail", label: "작업 폴더 등록" });
+  assert.equal(f.kind, "failed"); assert.match(f.aside, /다시 시도/);
+  assert.equal(prepNote({ kind: "none" }).kind, "check");
 });
 
 test("R 상태 조회 실패를 실패로 말할까", async () => {
@@ -132,12 +129,6 @@ test("R 상태 조회 실패를 실패로 말할까", async () => {
   assert.equal(readFailShown({ bridge: true, installing: true, failingMs: PREP_READ_FAIL_MS }), true);
   assert.equal(readFailShown({ bridge: true, installing: true, failingMs: NaN }), false);
   assert.equal(readFailShown({ bridge: true, installing: false, failingMs: 0 }), true, "설치가 끝난 뒤의 확인은 지금 상태를 본다");
-});
-
-test("G7 설치 중 안내 글", async () => {
-  const { FILM_WAIT } = await load();
-  for (const t of [FILM_WAIT.title, FILM_WAIT.body, FILM_WAIT.ok]) { assert.ok(t.length > 0); assert.ok(!/[«»]/.test(t)); }
-  assert.match(FILM_WAIT.title, /설치 중/); assert.match(FILM_WAIT.body, /몇 분/);
 });
 
 test('실제 연결만 완료로 인정하며 AI 설치는 완료 조건이 아니다', async () => {
@@ -185,7 +176,7 @@ test("W2 · W3 화면 배선", () => {
   const film = readFileSync("web/v2/setup-film.ts", "utf8");
   assert.ok(/livelyDesktop\) return;/.test(film), "브라우저에서도 띄운다");
   assert.ok(/welcome_film_seen: true/.test(film), "닫아도 표식을 남기지 않는다 — 다음에 또 뜬다");
-  const hub = readFileSync("web/v2/connect-hub.ts", "utf8");
+  const hub = readFileSync("apps/builtin/connect/ui/app.ts", "utf8");
   assert.ok(!/openWelcomeFilm|WELCOME_FILM|welcome-film\.js/.test(hub), "★ 처음 설정을 마칠 때 영상을 띄운다");
   assert.ok(!/introFinish|introPhase/.test(readFileSync("web/v2/app-gate.ts", "utf8")), "웹의 앱 받기 화면에 소개 카드 배선이 남았다");
   for (const f of ["web/v2/intro-tour.ts", "web/v2/intro-tour-markup.ts", "web/lib/intro-tour-rules.ts", "public/styles/58-intro-tour.css", "public/styles/59-intro-prep.css"]) assert.ok(!existsSync(f), `남은 파일: ${f}`);

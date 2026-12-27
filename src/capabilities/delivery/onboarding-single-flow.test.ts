@@ -44,11 +44,11 @@ await t("E14 반영은 리브 세션을 열지 않는다 · 갈래는 welcomeFlo
 });
 
 // ── C. 처음 설정 화면 — 가져오기 화면의 처음 설정 모드(#6065·#6207). 옛 장면 화면(web/v2/onboarding.ts)은 걷었다. ─────
-const HUB = code(readFileSync(new URL("../../../web/v2/connect-hub.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
+const HUB = code(readFileSync(new URL("../../../apps/builtin/connect/ui/app.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
 
 await t("E17 [연결할게요] 의 연결 문 — 가져오기 문(me_connect_open)에 맡기고 리브 세션에 맡기지 않는다", () => {
   //  (#5999 · 2026-12-12 상민 «리브는 제품에서 사라졌다») 연결은 리브가 아니라 가져오기 세션에 맡긴다(me_connect_open).
-  const OWN = code(readFileSync(new URL("../../../web/v2/connect-own-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
+  const OWN = code(readFileSync(new URL("../../../apps/builtin/connect/ui/run.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
   assert.match(OWN, /const r = await openConnectRun\(\{ fromWelcome: !!o\.fromWelcome \}\);/, "★ [연결할게요]가 가져오기 문으로 맡기지 않는다");
   assert.match(OWN, /api\('\/api\/ui\/me\/connect\/open', \{ method: 'POST'/, "가져오기에 일 맡기기 문(POST /api/ui/me/connect/open)을 안 부른다");
   assert.doesNotMatch(OWN, /openLiv\(|\/api\/ui\/me\/liv\/open/, "★ 연결 문이 아직 리브 세션에 맡긴다");
@@ -79,7 +79,7 @@ const OAI = code(OAI_RAW);
 
 await t("F3 계정 목록은 설치 여부로 거르고, 가져오기는 기기별 부품 안에서 다섯 카드를 유지한다", () => {
   assert.ok(OAI.length > 2000, "mountAiList 를 못 찾았다 — 검사가 헛돈다");
-  const deviceAi = code(readFileSync(new URL("../../../web/v2/import-device-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
+  const deviceAi = code(readFileSync(new URL("../../../apps/builtin/connect/ui/device-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
   assert.match(HUB, /mountDeviceAiList\(/, "가져오기가 기기별 AI 부품을 안 붙인다");
   assert.match(deviceAi, /mountAiList\(/, "기기별 부품이 기존 로그인 목록을 재사용하지 않는다");
   assert.match(deviceAi, /fixedCards: true/, "기기별 화면은 다섯 카드 자리를 유지한다");

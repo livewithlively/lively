@@ -28,7 +28,7 @@ const clientRow = (o: Partial<McpServerInput> = {}): McpServerRow => row({
   name: "cl", transport: "http", url: "https://client.example.invalid/mcp", mode: "client", auth_env: "ACME_TOKEN", ...o,
 });
 
-/** v2 외부 앱 연결(connect-admin.ts openForOrg)이 프리셋을 열 때 보내는 저장. */
+/** v2 외부 앱 연결(apps/builtin/connect/ui/admin.ts openForOrg)이 프리셋을 열 때 보내는 저장. */
 const v2Shape = (p: (typeof MCP_SERVER_PRESETS)[number]): McpServerInput => {
   const lanC = p.mode === "client";
   return {

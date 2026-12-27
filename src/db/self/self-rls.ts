@@ -232,8 +232,8 @@ export async function plantScope(client: Pick<pg.PoolClient, "query">, viewer: V
   await client.query(`INSERT INTO ${SCOPE_TABLE}(pid, kind, key) VALUES (pg_backend_pid(), 'ready', '1')`);
 }
 
-/** 커넥션을 풀에 돌려주기 전에 스코프를 지운다. 실패해도 다음 사용의 plantScope 가 DELETE 로 덮는다. */
-export async function clearScope(client: Pick<pg.PoolClient, "query">): Promise<void> {
-  await client.query(`DELETE FROM ${SCOPE_TABLE} WHERE pid = pg_backend_pid()`)
+/** 백엔드 pid 에 심긴 스코프를 지운다 — 버린 커넥션의 것은 다른 커넥션으로. 실패해도 다음 사용의 plantScope 가 DELETE 로 덮는다. */
+export async function clearScope(db: Pick<pg.Pool, "query">, pid: number): Promise<void> {
+  await db.query(`DELETE FROM ${SCOPE_TABLE} WHERE pid = $1`, [pid])
     .catch(() => { /* 다음 plantScope 가 정리한다 */ });
 }

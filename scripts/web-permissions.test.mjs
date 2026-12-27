@@ -21,12 +21,12 @@
 //   W17 gainText · lossText — «하네스 설정 보기» · «코드 고치기 → 보기» · 다 잃으면 «→ 없음» · DB 는 «조회» · 세션은 «있음»
 //   W18 migrationSummary — 0 인 것은 빼고 소유자 → 관리자 → 구성원 → 직접 고른 권한 → 옮기지 않음 순서 · 빈 값은 빈 줄
 //   W19 legacyCount — 역할 없고 권한이 있는 구성원 수 · 권한 없는 구성원(시스템 계정)은 세지 않는다 · 빈 목록 0
-//   W20 배선 — 명부는 옛 방식 구성원이 있을 때만 안내를 보이고 · 이관 창은 계획을 읽어 고른 id 만 보낸다 · 두 번 눌러야 옮긴다
+//   W20 배선 — 명부는 옛 방식 구성원이 있을 때만 안내를 보이고 · 이관 창은 계획을 읽어 고른 id 만 보낸다 · 한 번 더 묻고 옮긴다
 //   W21 effectiveGrants — 서버 memberGrants 와 같은 값(역할 4 × 개별 권한 × 팀 조합) · 옛 방식(역할 없음)은 빈 것 · 팀은 올리기만
 //   W22 sourceTexts — 지금 수준을 주는 출처만 · «구성원 역할» · «개별 권한» · «팀 이름»(이름 없으면 #id) · 권한이 없으면 빈 배열 — 서버 grantSources 와 같은 출처 수
 //   W23 teamAccessText — «관리자 역할 · 코드 고치기 · DB 조회» · 주는 것이 없으면 빈 줄 · 모르는 역할 · 수준은 뺀다
 //   W24 teamLevelChoices — 보기/고치기 · DB 는 조회뿐 · 세션 · 원격 실행은 있음뿐
-//   W25 배선 — 구성원 읽기 화면은 출처가 붙은 표를 쓴다 · 팀 폼은 관리자일 때만 권한을 보낸다 · 팀 읽기 화면이 팀이 주는 권한을 보인다
+//   W25 배선 — 구성원 옆 창의 권한 줄은 출처를 함께 보인다 · 팀 창은 관리자일 때만 권한을 보낸다 · 관리자가 아니어도 팀이 주는 권한이 보인다
 //   W26 배선 — DB 소스 화면이 «모든 소스» 지정 칸을 관리자에게 보인다 · 화면의 '*' 가 서버 값과 같다
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -138,10 +138,13 @@ t("W8 suggestRole — 지금 권한과 가장 가까운 역할", () => {
 
 t("W9 배선 — 폼과 새 셸 메뉴가 역할로 저장한다", () => {
   const form = code("web/admin-members.ts");
-  assert.match(form, /\.\.\.\(accessPayload\(roleSel\.value, extras\) \?\? \{/, "역할 방식이면 role · grants 만, 옛 방식일 때만 scopes");
-  assert.match(form, /for \(const ck of accessChoices\(m, isNew\)\)/, "고를 수 있는 방식은 accessChoices 가 정한다(새 구성원에게 옛 방식 없음)");
-  assert.match(form, /roleSel\.value = isNew && !m\.role \? MEMBER_DEFAULT_ROLE : accessChoiceOf\(m\);/, "새 구성원은 기본 역할이 골라져 있다");
-  assert.match(form, /scopeWrap\.hidden = !!rk;/, "역할 방식이면 옛 체크박스를 감춘다");
+  assert.match(form, /=> accessPayload\(v\.choice, v\.extras\) \?\? \{\s*scopes: \[/, "역할 방식이면 role · grants 만, 옛 방식일 때만 scopes");
+  assert.match(form, /\.\.\.\(m\.scopes \|\| \[\]\)\.filter\(\(sk\) => !\(sk in SCOPE_LABEL\)\)/, "목록에 없는 옛 권한도 되돌려 보낸다");
+  assert.match(form, /accessChoices\(m, isNew\)\.map\(/, "고를 수 있는 방식은 accessChoices 가 정한다(새 구성원에게 옛 방식 없음)");
+  assert.match(form, /const choice = isNew && !m\.role \? MEMBER_DEFAULT_ROLE : accessChoiceOf\(m\);/, "새 구성원은 기본 역할이 골라져 있다");
+  assert.match(form, /if \(!rk\) \{[\s\S]*?group\('옛 권한'[\s\S]*?\n  \}/, "옛 체크박스는 역할 방식이 아닐 때만 그린다");
+  assert.equal(form.split("group('옛 권한'").length, 2, "옛 체크박스를 그리는 자리는 하나다");
+  assert.doesNotMatch(form, /body_md\s*:/, "개인 레이어는 보내지 않는다(서버가 보존한다)");
   const people = code("web/v2/ws-people.ts");
   assert.match(people, /p\.newRole \? \{ id: p\.id, role: isAdmin \? 'member' : 'admin' \} : \{ id: p\.id, scopes \}/, "역할 구성원은 역할로 올리고 내린다");
 });
@@ -200,8 +203,9 @@ t("W10 배선 — DB 소스의 조회 대상 · 팀 종류를 화면에서 정�
   assert.match(db, /api\('\/api\/ui\/org\/db-source\/access', \{ method: 'POST', body: JSON\.stringify\(\{ name: source, members: \[\.\.\.chosen\], teams: teamChks\.filter\(\(x\) => x\.chk\.checked\)\.map\(\(x\) => x\.id\) \}\) \}\)/, "구성원 · 팀을 통째로 보낸다");
   assert.match(db, /api\('\/api\/ui\/org\/db-source\/access\?name=' \+ encodeURIComponent\(source\)\)/, "그 소스의 지정을 읽는다");
   const teams = code("web/admin-teams.ts");
-  assert.match(teams, /lead_member_id: leadM \? leadM\.member_id : null, kind: kindSel\.value,/, "팀 저장이 종류를 보낸다");
-  assert.match(teams, /field\('종류', kindSel\)/, "팀 폼에 종류 칸이 있다");
+  assert.match(teams, /send\(\{ key: [^\n]*body_md: c\.body_md, kind: c\.kind \}\)/, "팀 저장이 종류를 보낸다");
+  assert.match(teams, /row\('종류', [^\n]*\[\['team', '소속 팀'\], \['group', '권한 그룹'\]\]/, "팀 옆 창에 종류 칸이 있다");
+  assert.match(teams, /lead_member_id: leadM \? leadM\.member_id : null/, "팀원 저장이 리드를 함께 정한다");
 });
 
 
@@ -246,10 +250,10 @@ t("W20 배선 — 명부의 안내와 이관 창", () => {
   assert.match(form, /const legacy = canEdit \? legacyCount\(members\) : 0;/, "관리자에게만, 옛 방식 구성원 수로");
   assert.match(form, /const legacyNote = legacy \? /, "0명이면 안내가 없다");
   assert.match(form, /api\('\/api\/ui\/org\/members\/role-plan\?keep=' \+ \(keep \? '1' : '0'\)\)/, "계획은 서버에서 읽는다");
-  assert.match(form, /body: JSON\.stringify\(\{ ids: \[\.\.\.picked\], keep \}\)/, "고른 id 만 보낸다(all 을 쓰지 않는다)");
-  assert.match(form, /if \(!armed\) \{ armed = true; syncBtn\(\); return; \}/, "두 번 눌러야 옮긴다");
-  assert.match(form, /chk\.disabled = !r\.role;/, "옮기지 않을 구성원은 고를 수 없다");
-  assert.match(form, /el\('div', \{ class: 'admin-actions' \}, goBtn\)\]\.filter\(Boolean\)\);/, "없는 조각(null)을 그리지 않는다");
+  assert.match(form, /post\('\/api\/ui\/org\/members\/role-apply', \{ ids, keep \}\)/, "고른 id 만 보낸다(all 을 쓰지 않는다)");
+  assert.deepEqual([...form.matchAll(/move\((\[[^\]]*\])\)/g)].map((m) => m[1]).sort(), ["[...picked]", "[r.id]"], "옮기는 것은 고른 사람들이거나 그 줄의 한 사람이다");
+  assert.match(form, /if \(!await ask\(\{ title: ids\.length \+ '명의 권한을 전환할까요\?'[^\n]*\)\) return;\s*const res = await post\('\/api\/ui\/org\/members\/role-apply'/, "한 번 더 물은 다음에만 옮긴다");
+  assert.match(form, /check\(nameOf\(r\), picked\.has\(r\.id\), [^\n]*\{ disabled: !r\.role \}\)/, "옮기지 않을 구성원은 고를 수 없다");
 });
 
 
@@ -295,12 +299,12 @@ t("W24 teamLevelChoices — 권한 종류대로", () => {
 
 t("W25 배선 — 출처 표 · 팀 권한 폼", () => {
   const form = code("web/admin-members.ts");
-  assert.match(form, /effectiveTable\(m\)\)\)/, "읽기 화면은 출처가 붙은 표");
-  assert.match(form, /text: sourceTexts\(m, pk\)\.join\(', '\) \|\| '—'/, "권한마다 어디서 왔나");
+  assert.match(form, /const mine = effectiveGrants\(own\), eff = effectiveGrants\(all\);/, "본인 권한과 팀까지 더한 권한을 견준다");
+  assert.match(form, /eff\[pk\] !== mine\[pk\] \? tag\(sourceTexts\(all, pk\)\.join\(', '\) \+ ': ' \+ levelText\(pk, eff\[pk\]\)\) : v\.extras\[pk\] \? tag\('개인 권한'\) : null/, "권한마다 어디서 왔나");
   const teams = code("web/admin-teams.ts");
   assert.match(teams, /const canAccess = !!state\.admin\.canEdit;/, "팀 권한은 관리자만 바꾼다");
-  assert.match(teams, /\.\.\.\(canAccess \? \{ access_role: accessRoleSel\.value \|\| null, access_grants: \{ \.\.\.accessGrants \} \} : \{\}\)/, "관리자가 아니면 권한 칸을 보내지 않는다");
-  assert.match(teams, /roRow\('팀이 주는 권한', teamAccessText\(\{ role: team\.access_role, grants: team\.access_grants \}\) \|\| '없음'\)/, "읽기 화면이 팀이 주는 권한을 보인다");
+  assert.match(teams, /\.\.\.\(canAccess \? \{ access_role: c\.role \|\| null, access_grants: \{ \.\.\.c\.grants \} \} : \{\}\)/, "관리자가 아니면 권한 칸을 보내지 않는다");
+  assert.equal(teams.split("disabled: !canAccess }").length, 3, "관리자가 아니면 역할과 권한 칸이 잠긴 채 팀이 주는 권한을 보인다");
 });
 
 t("W26 배선 — 모든 DB 소스 지정", () => {

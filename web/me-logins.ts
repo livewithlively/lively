@@ -17,7 +17,7 @@ import { confirmDialog, overlay, skeleton } from './ui-primitives.js';
 import { sectionHead } from './admin-widgets.js';
 import { openGitCredentialManager, svcTokenForm } from './admin-credentials.js';
 import { svcTile } from './svc-icons.js';
-import { catalogSoon } from './lib/connect-axes.js';
+import { catalogSoon } from './lib/connect-shared.js';
 
 // ── 지원 서비스 표 ──
 //  blurb — '무엇을 허용하는 것인지'를 그대로 말한다(#1085). '나로서 …해요' 는 무슨 일이 벌어지는지 모호했다.
@@ -232,7 +232,7 @@ function connectedRow(svc: any, v: SvcView, reload: () => void) {
   //  (me-ai.ts headlessAuthWarn). 옮긴 게 아니라 **되살린 것**이다: 배지는 이 함수가 그리는 «연결된
   //  서비스» 행에 붙어 있었는데, #2243 이 claude-headless 를 LOGIN_SERVICES.hidden 으로 내렸고 아래
   //  partition 이 hidden 을 네 버킷 전부에서 건너뛴다 → 행이 안 만들어지니 **배지도 아무 데도 안 떴다**
-  //  (주소로 여는 v2/connect.ts 상세에도 없었다). 죽은 코드를 남겨 두면 다음 사람이 «있다» 고 읽는다.
+  //  (주소로 여는 apps/builtin/connect/ui/detail.ts 상세에도 없었다). 죽은 코드를 남겨 두면 다음 사람이 «있다» 고 읽는다.
   //  ⚠ 그래서 이 파일에 그 배지를 되돌리지 마라 — 앱 목록에서 내린 앱은 여기서 그릴 자리가 없다.
   //   신호(me/credentials 의 headless_auth_failure)는 그대로 한 곳이고, 그리는 자리만 저쪽이다.
 
@@ -447,7 +447,7 @@ export {
   LOGIN_SERVICES,
   channelRuleExplainer,
   myLoginsSection,
-  partition,          // #1719 새 셸 [외부 앱 연결](v2/connect.ts)이 **같은 판정**을 쓴다 — 표도 술어도 두 벌이 되면 어긋난다
+  partition,          // #1719 새 셸 [외부 앱 연결](apps/builtin/connect/ui/detail.ts)이 **같은 판정**을 쓴다 — 표도 술어도 두 벌이 되면 어긋난다
   renderServices,     // 클래식 셸 [외부 서비스 관리]의 본체. 새 셸은 #/connect 가 그 자리다(2026-09-03 내 프로필 창 탭 제거)
   slackChannelPolicyCard,
 };

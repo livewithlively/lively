@@ -299,6 +299,10 @@
                 ]
               },
               "maxItems": 4
+            },
+            "own_header": {
+              "type": "boolean",
+              "description": "기본 앱만 — 제 머리줄이 있어 크게 보기에서 라이블리의 머리줄을 접을 수 있다. 구성원이 만든 앱에 적으면 무시한다"
             }
           },
           "additionalProperties": true
@@ -346,7 +350,9 @@
                 "trash",
                 "agents",
                 "passwords",
-                "agile"
+                "agile",
+                "automation",
+                "previews"
               ]
             },
             "route": {

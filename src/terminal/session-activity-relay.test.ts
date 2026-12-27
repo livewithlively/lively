@@ -8,6 +8,7 @@
 //  엣지 표는 스크래치패드 `d6/spec-active-relay.md` 의 B1~B8.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { relayedChange, reportSessionActivity, type ActivityReportDeps } from "./session-activity-relay.js";
 
 const HOST = "sesshost-acme-i-0abc";
@@ -151,4 +152,10 @@ test("B11 ★ 예약(sched)은 호스트에도 · 폴백 직접 새기기에도 
   const h4 = harness({ rpc: async () => ({ ok: true, change: null }) });
   await reportSessionActivity("box-a", "idle", h4.deps, 0);
   assert.deepEqual(h4.calls.filter((c) => c[0] === "rpc"), [["rpc", HOST, { id: "box-a", state: "idle", bg: 0 }]], "모르는 예약을 실었다");
+});
+
+test("B9 (#6706) 훅이 단계와 함께 알린 읽기전용(quiet)을 두 갈래(중앙 · 노드) 모두 실행 쪽에 넘긴다 — 빠지면 이어받으려고 대화를 중앙에 둔다", () => {
+  const src = readFileSync(new URL("../../src/terminal/routes.ts", import.meta.url), "utf8");
+  assert.equal(src.match(/execPhase\(res, String\(id\), [^;\n]*, body\.quiet\);/g)?.length, 2);
+  assert.match(src, /m\.onPhase\(id, \{[^\n]*\.\.\.\(quiet === true \? \{ quiet \} : \{\}\)/);
 });

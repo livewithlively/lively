@@ -111,6 +111,7 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
     addFolder: () => ipcRenderer.invoke("lively-web:guest:folder-add"),
     removeFolder: (id) => ipcRenderer.invoke("lively-web:guest:folder-remove", { id: String(id || "") }),
     setLan: (on) => ipcRenderer.invoke("lively-web:guest:lan", { on: typeof on === "boolean" ? on : null }),
+    setMemory: (gb, restart) => ipcRenderer.invoke("lively-web:guest:memory", { gb: typeof gb === "number" ? gb : null, restart: restart === true }),
     onChange: (cb) => subscribe("lively-web:guest:change", cb),
   },
   computer: {

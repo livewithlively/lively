@@ -11,13 +11,13 @@ import { servedAgentVersion } from "./agent-bundle.js";   // #1713 — 노드에
 import type { SessionInfo } from "../terminal/terminal-sessions.js";
 import {
   NODE_WS_PATH, PROTO_VER, CLOSE_SELF_NODE, decodeChanFrame, parseMsg, nodeSessionVisible, projectNodeSession, nodeCaps, nodeHarnesses, harnessesFromUpdate, nodeLogins, NODE_BASELINE_OPS, NODE_BASELINE_HARNESSES,
-  type NodeToGwMsg, type GwToNodeMsg, type NodeOp, type NodeResources, type TaskDoneMsg,
+  type NodeToGwMsg, type GwToNodeMsg, type NodeOp, type NodeResources, type TaskDoneMsg, type LeaseSeat,
 } from "./protocol.js";
 import { authNodeTokenDetailed, getNode, touchNode, appendNodeLinkEvent, type OrgNode } from "./store.js";
 import { denialMessage, denialKey, shouldLogDenial, type NodeAuthOutcome } from "./auth-denial.js";   // #2161
 import { clearNodeSessions, loadNodeStates, saveNodeState, sessionsDigest, shouldPersist } from "./node-state-store.js";
 import { beatRefreshes } from "./state-freshness.js";   // #2600 T2 d6 — 박동은 스냅샷이 있을 때만 나이를 되돌린다
-import { sharesGatewayTmux, hasSelfProbeCandidate, shouldMarkSelfNode, declaredSessionHost, nodeSnapshotSessions, nodeSnapshotVerdict, sessionHostVerdict, hostOwnedSnapshot, remoteNodeCoordinate, sessionHostTarget, selfNodeMessage, SELF_NODE_REASON, type SessionHostTargetWhy } from "./self-node.js";
+import { sharesGatewayTmux, hasSelfProbeCandidate, shouldMarkSelfNode, declaredSessionHost, nodeSnapshotSessions, nodeSnapshotVerdict, sessionHostVerdict, hostOwnedSnapshot, relayNodeId, remoteNodeCoordinate, sessionHostTarget, selfNodeMessage, SELF_NODE_REASON, type SessionHostTargetWhy } from "./self-node.js";
 import { makeTmuxCallCensus, censusSite } from "../terminal/tmux-call-census.js";   // #2600 T2 d6 — 판정 계수(같은 세 칸: 슬러그·축·호출부)
 import { selfNodePossible } from "../exec-topology.js";   // #2599 T2 — 「이 판정이 성립하는 배포인가」의 선결 조건
 import { currentTenant, withTenant, type TenantContext } from "../org/tenant-context.js";
@@ -53,6 +53,9 @@ interface NodeConn {
   // 이 노드가 실제로 할 수 있는 op(#905 C4). hello 전에는 **기준선으로 시작한다** — hello 는 연결 직후 오지만
   //  그 사이 도착한 req 를 "미지원"으로 오판해 떨구면 안 되기 때문(구 노드도 기준선은 전부 한다).
   caps: Set<string>;
+  //  #6827 — 이 연결이 마지막으로 올린 목록. 다음 목록과 견주어 혼자 사라진 세션을 찾는다. 연결 수명만 든다: 다시 붙은 뒤의 첫 목록은
+  //   끊긴 사이의 일을 담고 있어 견줄 것이 없다(그 사이 끝난 것은 임대가 다룬다 — execution-watch).
+  listed?: SessionInfo[];
   hello?: true;          // #6704 — hello 를 받았다. 그 전의 caps·하네스는 기준선이라 «못 한다» 는 근거로 쓰지 않는다.
   harnesses: string[];   // #1713 — 이 노드가 실제로 띄울 수 있는 하네스(hello 보고 · 미보고면 기준선)
   //  #5962 — 이 노드의 AI 가 실제로 고를 수 있는 모델(hello · models 보고). null = 모른다(구 번들 · 못 읽음) → 화면·검사는 카탈로그.
@@ -171,6 +174,14 @@ export function liveNodes(): NodePublic[] {
 export function nodeCodexVersion(id: string): string | undefined { return conns.get(keyOf(id))?.codexVersion; }
 
 export function nodeOnline(id: string): boolean { return conns.has(keyOf(id)); }
+/** 마지막으로 끊긴 때. 이 서버가 뜬 뒤 붙은 적이 없으면 없다. */
+const downAt = new Map<string, number>();
+export const NODE_SETTLE_MS = 45_000;
+/** 곧 다시 붙을 수 있는 동안인가(순수). down 이 없으면 서버가 뜬 때부터 센다 — 서버를 새로 올리면 모든 노드가 몇 초 끊겼다 붙는다(#6909). */
+export const settlingAt = (online: boolean, down: number | undefined, boot: number, now: number): boolean => !online && now - (down ?? boot) < NODE_SETTLE_MS;
+const bootAt = Date.now();
+/** 막 끊겼다. 아직 사람에게 «끊겼다» 고 말할 때가 아니다. 붙어 있는지 묻는 자리는 nodeOnline 을 쓴다. */
+export function nodeSettling(id: string): boolean { const k = keyOf(id); return settlingAt(conns.has(k), downAt.get(k), bootAt, Date.now()); }
 
 /**
  * 이 테넌트의 노드들을 «게이트웨이가 세션 목록의 소유를 놓아도 되나» 의 입력 모양으로 (#2600 T2 d4).
@@ -247,6 +258,8 @@ export function rpcTimeoutMs(op: NodeOp, nodeId = ""): number {
   if (GUEST_NODE_RE.test(nodeId) && GUEST_SLOW_OPS.has(op)) return 90_000;
   return op === "runAction" ? 45_000 : RPC_TIMEOUT_MS;
 }
+/** 사람의 컴퓨터 안에서 도는 격리 실행(#6707)의 번호인가. 등록이 지워진 것도 번호로 안다. */
+export const isGuestNode = (nodeId: string): boolean => GUEST_NODE_RE.test(nodeId);
 const GUEST_NODE_RE = /^guest-[0-9a-f]{16}$/, GUEST_SLOW_OPS: ReadonlySet<NodeOp> = new Set<NodeOp>(["create", "createAppSession", "forkSession"]);
 
 /**
@@ -698,6 +711,14 @@ export async function looksLikeGatewayBox(nodeSessionIds: readonly string[]): Pr
 }
 /** 이 노드가 **게이트웨이 자신이 도는 박스**인가(#2108). 확답으로 관측됐을 때만 true. */
 export function isSelfNode(id: string): boolean { return selfNodes.has(keyOf(id)); }
+/**
+ * 세션 행의 자리가 구성원의 컴퓨터면 그 이름, 아니면 빈 문자열. 게이트웨이 자신과 세션 호스트에서 도는 세션은 중앙의 세션이다.
+ *  대화 기록이 남는 이름과 옮기기가 기록을 찾는 이름이 이 함수 하나를 쓴다. 갈리면 기록이 있는데도 «아직 저장된 대화가 없다»가 된다(#6820).
+ */
+export function memberNode(nodeId: string | null | undefined): string {
+  const id = relayNodeId(nodeId, isSelfNode);
+  return id && !isSessionHostNode(id) ? id : "";
+}
 /** 테스트·부팅용 — 판정 캐시를 비운다(다음 스냅샷에서 다시 도출된다). */
 export function resetSelfNodes(): void { selfNodes.clear(); selfProbeAt = 0; }
 
@@ -721,7 +742,7 @@ export async function nodeAgentStale(id: string): Promise<boolean> {
 //   같은 박스이므로 그 세션은 local(중앙 tmux) 목록에도 반드시 있고, 병합이 local 을 이기게 두면 화면은 종전대로
 //   한 장을 얻되 중앙 경로로 붙는다. 좌표만 떼는 이유는 행을 빼면 «remote 에만 보이던 행»이 사라질 여지가
 //   남기 때문이다(가시성 술어가 두 목록에서 다르다 — D2 원격 미적용 규칙).
-export interface NodeSessionInfo extends SessionInfo { node?: { id: string; name: string; online: boolean; platform?: string | null } }
+export interface NodeSessionInfo extends SessionInfo { node?: { id: string; name: string; online: boolean; settling?: true; platform?: string | null } }
 export function nodeSessionsFor(viewer: string): NodeSessionInfo[] {
   const out: NodeSessionInfo[] = [];
   for (const [id, st] of inScope(states)) {
@@ -731,7 +752,7 @@ export function nodeSessionsFor(viewer: string): NodeSessionInfo[] {
     for (const s of st.sessions) {
       if (!nodeSessionVisible(s, viewer)) continue;
       const row = projectNodeSession(s, online, viewer) as NodeSessionInfo;
-      out.push(self ? row : { ...row, node: { id, name: st.name, online, platform } });
+      out.push(self ? row : { ...row, node: { id, name: st.name, online, ...(nodeSettling(id) ? { settling: true as const } : {}), platform } });
     }
   }
   return out;
@@ -759,17 +780,11 @@ export function nodeSessionHarness(nodeId: string, sessionId: string): string {
   return states.get(keyOf(nodeId))?.sessions.find((s) => s.id === sessionId)?.harness || "";
 }
 
-// 노드 세션이 **어느 모드로 떴나**(스냅샷의 @box_runtime 원시값) — 모르면 undefined (#4135).
-//  왜 필요한가: codex 는 세션마다 모드가 다르다(app-server 면 pane 이 셸, tmux 면 TUI). 그 표식은 **그 노드의
-//  tmux** 에 있고 게이트웨이엔 없다. 배달이 배포 기본값으로 추측하면, 기본을 뒤집는 순간 이미 떠 있는 노드
-//  세션의 판정까지 뒤집혀 app-server 세션(pane=셸)에 PTY 입력이 들어간다 — 사람의 말이 셸 명령이 된다(#3982).
-//  ⚠ 옛 번들 노드의 행엔 이 값이 없다 → undefined. 그 노드가 만드는 세션도 app-server 라 그 답이 맞는다.
-export function nodeSessionRuntime(nodeId: string, sessionId: string): string | undefined {
-  const v = (states.get(keyOf(nodeId))?.sessions.find((s) => s.id === sessionId) as { runtimeRaw?: unknown } | undefined)?.runtimeRaw;
-  return typeof v === "string" && v ? v : undefined;
-}
-
-/** #5332 — 그 행이 스냅샷에 **있나**까지 함께 — «행 없음»(아직 안 올라옴)과 «표식 없음»(옛 번들)을 가른다(deliver-prompt nodeSessionStamp). */
+/**
+ * 노드 세션의 표식(스냅샷의 @box_runtime 원시값) — 없앤 대화 모드로 열린 채 남은 세션을 가른다(terminal/legacy-chat-session.ts).
+ *  그 표식은 **그 노드의 tmux** 에 있고 게이트웨이엔 없다. 그 행이 스냅샷에 **있나**까지 함께 준다(#5332) — «행 없음»(아직 안 올라옴)과
+ *  «표식 없음» 은 다르다(deliver-prompt nodeSessionStamp).
+ */
 export function nodeSessionRuntimeRow(nodeId: string, sessionId: string): { row: boolean; stamp?: string } {
   const row = states.get(keyOf(nodeId))?.sessions.find((s) => s.id === sessionId) as { runtimeRaw?: unknown } | undefined;
   if (!row) return { row: false };
@@ -819,11 +834,61 @@ export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Re
   if (!c.caps.has(op)) throw Object.assign(new Error(`node-unsupported-op:${op}`), { sent: false });
   const id = c.nextReq++;
   const msg: GwToNodeMsg = { t: "req", id, op, args };
+  const ends = endedByUs(op, args);
+  if (ends) noteStopAsked(nodeId, ends);
+  else if (op === "exec" && args?.op === "start") stopAsked.delete(stopKey(nodeId, String(args.session)));   // 사양을 바꿔 같은 번호로 다시 연다. 앞서 끄라고 한 것은 지난 판의 일이다.
   return await new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => { c.pending.delete(id); reject(Object.assign(new Error("node-rpc-timeout"), { sent: true })); }, timeoutMs);
     c.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
     try { c.ws.send(JSON.stringify(msg)); } catch (e) { clearTimeout(timer); c.pending.delete(id); reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { sent: false })); }
   });
+}
+
+// ── #6827 혼자 사라진 세션 ──
+//  노드의 목록에서 세션이 빠지는 까닭은 둘이다: 라이블리가 끄라고 했거나, 그 컴퓨터에서 스스로 끝났거나. 끈 자리는 노드의 답을 받은 **뒤에**
+//  행을 고치므로(routes DELETE), 목록이 먼저 오면 행만 보고는 둘을 가를 수 없다. 그래서 끄라는 말이 나가는 이 관문에서 적어 둔다.
+//  끄는 길이 몇이든(종료 · 보관 · 회수 · 이동) 여기를 지난다. 실패로 끝난 것도 지우지 않는다 — 끄려던 세션을 되살리느니 두는 쪽이 낫다.
+const STOP_ASKED_MS = 10 * 60_000;
+/** used는 그 말대로 사라진 것을 이미 보았다는 표시다. 같은 번호로 다시 왔다가 사라지면 그 까닭으로 치지 않는다. */
+const stopAsked = new Map<string, { at: number; used?: true }>();
+const stopKey = (nodeId: string, sessionId: string): string => `${keyOf(nodeId)}\0${sessionId}`;
+/** 이 요청이 세션을 끝내는 것이면 그 세션 번호. */
+function endedByUs(op: NodeOp, args?: Record<string, unknown>): string | null {
+  const id = op === "kill" ? args?.id : op === "exec" && args?.op === "stop" ? args.session : null;
+  return typeof id === "string" && id ? id : null;
+}
+/** 이 세션을 끝내기로 했다. 그 노드가 이미 «없다»고 답해 끄라는 말을 보내지 않는 자리도 알린다(routes DELETE). */
+export function noteStopAsked(nodeId: string, sessionId: string): void {
+  const now = Date.now();
+  for (const [k, v] of stopAsked) if (now - v.at > STOP_ASKED_MS) stopAsked.delete(k);
+  stopAsked.set(stopKey(nodeId, sessionId), { at: now });
+}
+/** 그때(since)부터 지금까지 이 세션을 끝내기로 한 적이 있나. */
+export function stopWasAsked(nodeId: string, sessionId: string, since: number): boolean {
+  return (stopAsked.get(stopKey(nodeId, sessionId))?.at ?? -Infinity) >= since;
+}
+let vanishedHandler: ((nodeId: string, gone: SessionInfo[]) => void) | null = null;
+/**
+ * 방금까지 이 연결의 목록에 있던 세션이 새 목록에서 빠졌고, 라이블리가 끄라고 한 적도 옮긴 적도 없을 때 부른다(그 연결의 테넌트 안에서, 바로).
+ *  ⚠ 끝났다는 확답이 아니다. 노드가 자기 세션을 잠깐 못 보면 빈 목록이 온다 — 받는 쪽이 그 노드에 물어 확인한다(nodeSessionGone).
+ */
+export function onNodeVanished(cb: (nodeId: string, gone: SessionInfo[]) => void): void { vanishedHandler = cb; }
+function tellVanished(c: NodeConn, now: SessionInfo[]): void {
+  const before = c.listed;
+  c.listed = now;
+  if (!before) return;
+  const here = new Set(now.map((s) => s.id));
+  const away = departed.get(keyOf(c.node.id, c.tenant));
+  const gone = before.filter((s) => {
+    if (here.has(s.id) || away?.has(s.id)) return false;
+    const asked = stopAsked.get(stopKey(c.node.id, s.id));
+    if (!asked || asked.used || Date.now() - asked.at > STOP_ASKED_MS) return true;
+    asked.used = true;
+    return false;
+  });
+  if (!gone.length || !vanishedHandler) return;
+  try { vanishedHandler(c.node.id, gone); }
+  catch (err) { logger.warn({ err, node: c.node.id }, "사라진 세션 알리기 실패(비치명)"); }
 }
 
 /**
@@ -1023,7 +1088,7 @@ export function onTaskDone(cb: (nodeId: string, m: TaskDoneMsg) => void): void {
 //  running 위탁에 watchTask 를 다시 보낸다 — 에이전트가 tick 안에 재접속하면(자가갱신 등) 오프라인 판정이 없어
 //  재장전이 안 일어나고, 노드의 추적 목록이 비어 taskdone 이 안 와서 timeout 까지 멈췄다.
 //  onNodeReady(worker 복구 전용 · worker caps 최신 번들만)와 따로 둔다 — 단일 슬롯이라 섞으면 한쪽이 덮인다.
-type LeaseHandler = (nodeId: string, seats: Array<{ run: string; attempt: string }>) => Promise<{ ok: string[]; gone: string[]; free: string[] } | null>;
+type LeaseHandler = (nodeId: string, seats: LeaseSeat[]) => Promise<{ ok: string[]; gone: string[]; free: string[] } | null>;
 let nodeLeaseHandler: LeaseHandler | null = null;
 /** #6704 — 임대 판정을 맡을 쪽을 건다(execution-watch). */
 export function onNodeLease(cb: LeaseHandler): void { nodeLeaseHandler = cb; }
@@ -1063,7 +1128,7 @@ export function schedulableRemotes(): RemoteSchedulable[] {
   const out: RemoteSchedulable[] = [];
   for (const [id, c] of inScope(conns)) {
     // #2108 — 게이트웨이 자신인 노드는 후보에서 뺀다. CENTRAL 후보가 이미 그 박스를 대표하므로, 두면
-    //  같은 머신이 두 번 올라 용량(CAP_CENTRAL + CAP_MEMBER)이 이중계산되고 실행 경로만 원격으로 돌아간다.
+    //  같은 머신이 두 번 올라 용량(capCentral + CAP_MEMBER)이 이중계산되고 실행 경로만 원격으로 돌아간다.
     if (isSelfNode(id)) continue;
     const st = states.get(keyOf(id));
     out.push({ id, hasDocker: c.hasDocker, res: st?.res ?? null });
@@ -1101,7 +1166,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
   }
   if (m.t === "state") {
     c.codexVersion = m.res?.codex_version;
-    applyState(c, Array.isArray(m.sessions) ? m.sessions : [], m.res ?? null);
+    tellVanished(c, applyState(c, Array.isArray(m.sessions) ? m.sessions : [], m.res ?? null).sessions);
     const now = Date.now();
     if (now - c.lastTouch > TOUCH_MIN_MS) { c.lastTouch = now; void touchNode(c.node.id).catch(() => { /* 비치명 */ }); }
     return;
@@ -1124,7 +1189,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     const at = Number(m.at);
     const seats = (Array.isArray(m.seats) ? m.seats : []).slice(0, 256)
       .filter((x) => typeof x?.run === "string" && typeof x?.attempt === "string" && x.run.length <= 128 && x.attempt.length <= 128)
-      .map((x) => ({ run: x.run, attempt: x.attempt }));
+      .map((x) => ({ run: x.run, attempt: x.attempt, ...(x.off === true ? { off: true as const } : {}), ...(x.blind === true ? { blind: true as const } : {}) }));
     if (!nodeLeaseHandler || !Number.isSafeInteger(at) || !seats.length) return;
     void Promise.resolve(nodeLeaseHandler(c.node.id, seats)).then((v) => {
       if (v) c.ws.send(JSON.stringify({ t: "leased", at, ...v } satisfies GwToNodeMsg));
@@ -1229,20 +1294,6 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
       logger.warn({ err, node: c.node.id }, "원격 worker 상태 저장 실패(다음 push/조회에서 재시도)"));
     return;
   }
-  //  ★ #2439 — 노드에서 도는 대화 런타임의 사건을 **게이트웨이 버스에 그대로 흘린다.**
-  //   실린 것은 이미 우리 어휘(harness-io/session-event.ts)라 번역이 필요 없고, 화면·SSE 는
-  //   한 줄도 안 바뀐다. 그래서 노드 세션도 게이트웨이 세션과 **같은 화면**을 얻는다.
-  //  ⚠ 세션 id 는 노드가 보낸 것을 쓰되 **형식을 확인한다** — 남의 세션 버스에 사건을 흘리지 않게.
-  //   (그 노드가 그 세션의 주인인지는 registry 가 이미 붙일 때 검증한다.)
-  if (m.t === "chatEvent") {
-    const sid = String(m.session ?? "");
-    if (/^[A-Za-z0-9._-]{1,128}$/.test(sid) && m.ev && typeof m.ev === "object") {
-      void import("../terminal/harness-io/runtime-bus.js")
-        .then(({ emitSessionEvent }) => emitSessionEvent(sid, m.ev as never))
-        .catch((err) => logger.warn({ err, node: c.node.id }, "노드 대화 사건을 버스에 못 흘렸다"));
-    }
-    return;
-  }
   if (m.t === "opened") {
     const pair = c.chans.get(m.chan);
     if (pair) pair.opened = true;
@@ -1266,6 +1317,7 @@ function onNodeDisconnected(c: NodeConn): void {
   const k = keyOf(c.node.id, c.tenant);
   if (conns.get(k) !== c) return; // 이미 새 연결로 교체됨(재연결 레이스) — 새 연결을 건드리지 않는다
   conns.delete(k);
+  downAt.set(k, Date.now());
   for (const p of c.pending.values()) { clearTimeout(p.timer); p.reject(Object.assign(new Error("node-offline"), { sent: true })); }   // 보낸 뒤 끊겼다 — 갔을 수 있다(#3773, nodeRpc 머리말)
   c.pending.clear();
   for (const { browser } of c.chans.values()) { try { browser.close(CLOSE_NODE_OFFLINE, "node-offline"); } catch { /* noop */ } }

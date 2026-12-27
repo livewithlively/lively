@@ -132,7 +132,7 @@ async function PAGE_MAIN() {
   const SC = (new Function(document.getElementById("src").textContent + "\n;return SC;"))();
   //  회수된 세션의 목록 행(하네스 꺼짐 · 되살릴 수 있음) — 대화창이 뜨는 그 모양.
   const reclaimed = (id) => ({ id, label: "세션", live: true, alive: false, node: null, owned: true, stateKey: "restorable", stateLabel: "중단됨",
-    projectId: null, projectName: "", raw: { harness: "claude", chatMode: "tmux", restorable: true } });
+    projectId: null, projectName: "", raw: { harness: "claude", restorable: true } });
   const mount = (id) => {
     const box = document.createElement("div");
     box.style.cssText = "position:fixed;left:0;top:0;width:1000px;height:700px;display:flex;flex-direction:column;background:#fff";

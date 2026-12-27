@@ -352,7 +352,7 @@ check(/if \(home !== 'top'\) \{\s+if \(items\.length\) kids\.push\(sepEl\(\)\);\
     "W16h 큰 머리 칸 셋 — 첫 줄 이름 [1~2] · 단추 [3], 둘째 줄 연결 상태 [1] · 선택기 [2~3]");
   check(/\.sc-head--big \.sc-sub \.sc-termstat:not\(\[hidden\]\) \{ display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis;/.test(CHAT_CSS)
     && /\.sc-head--big \.sc-title-t \{ min-width: 3em; \}/.test(CHAT_CSS)
-    && /@container schead \(max-width: 520px\) \{ \.pn-body:not\(\.cm\) \.sc-head--big > \.sc-run-top \.sc-ax-me:not\(\[hidden\]\) \{ display: none; \} \}/.test(CHAT_CSS)
+    && /@container schead \(max-width: 520px\) \{ \.pn-body:not\(\.cm\) \.sc-head--big > \.sc-run-top :is\(\.sc-ax-h, \.sc-ax-me\):not\(\[hidden\]\) \{ display: none; \} \}/.test(CHAT_CSS)
     && /@container schead \(max-width: 460px\) \{ \.pn-body:not\(\.cm\) \.sc-head--big \.sc-faces \{ display: none; \} \}/.test(CHAT_CSS),
     "W16i 좁은 칸 — 연결 상태는 …로 줄고(잘려 나가지 않는다) · 이름은 세 글자 바닥 · 접는 차례 680 복제·옮기기 → 520 선택기 → 480 자료 → 460 얼굴");
   const SC = read(path.join(root, "web/session-chat.ts"));

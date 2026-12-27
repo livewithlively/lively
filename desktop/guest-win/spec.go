@@ -18,6 +18,7 @@ import (
 type Spec struct {
 	Root     string `json:"root"`
 	Qemu     string `json:"qemu"`
+	Sandbox  string `json:"sandbox"` // 앱에 든 서명된 가상 머신 프로그램. 이것만 절대 경로다
 	Kernel   string `json:"kernel"`
 	Initrd   string `json:"initrd"`
 	System   string `json:"system"`
@@ -52,6 +53,9 @@ func (s Spec) check() error {
 		if !filepath.IsLocal(filepath.FromSlash(p)) || strings.Trim(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/") != "" {
 			return fmt.Errorf("bad-spec: %s", name)
 		}
+	}
+	if s.Sandbox != "" && (!filepath.IsAbs(s.Sandbox) || filepath.Base(s.Sandbox) != sandboxName) {
+		return errors.New("bad-spec: sandbox")
 	}
 	if s.CPUs < 1 || s.CPUs > 255 || s.MemoryMB < 1024 {
 		return errors.New("bad-spec: size")

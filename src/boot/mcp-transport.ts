@@ -16,6 +16,8 @@ import { gatedOffToolNames, withToolsOff } from "../mcp/mcp-surface.js";
 import { useCurrentNames } from "../mcp/tool-names.js";
 import { forbiddenToolsFor } from "../org/store/harness-rules.js";
 import { APP_ONLY_TOOLS, RUN_ONLY_TOOLS } from "../agent-runtime/contract.js";
+import { JOB_SHELL_HEADER } from "../agent-jobs/plan.js";
+import { jobNote } from "../org/delivery/computer-note.js";
 import { OFF_UNTIL_CONFIRMED } from "../v6/record/confirm-tools.js";
 import { ceilingAlwaysLoad, mergeCeilings, taskToolCeiling } from "../node/task-rules.js";   // #6114 도구 목록이 적힌 위탁의 판은 그 도구만(#6110 후속 — 상시 로드)
 
@@ -61,7 +63,8 @@ async function buildRegisteredServer(req: express.Request): Promise<McpServer> {
   const taskCeiling = await taskToolCeiling(req.headers["x-lively-task"], user?.userId).catch(() => null);
   //  #6110 후속 — 그런 판이면 그 도구들을 상시 로드로 싣는다(불러오기 왕복 없이 바로 쓰게 — ceilingAlwaysLoad 의 근거). 하네스별 표시 규칙은 그대로다.
   if (taskCeiling) alwaysLoad = ceilingAlwaysLoad(alwaysLoad, taskCeiling);
-  const server = buildServer(overrides, alwaysLoad, harness, readOnly, incognito, appId, mergeCeilings(user?.toolCeiling ?? null, taskCeiling));
+  const note = jobNote({ shell: req.headers[JOB_SHELL_HEADER] === "1", off: overrides?.get("session_resources") === false, ceiling: user?.toolCeiling ?? null });
+  const server = buildServer(overrides, alwaysLoad, harness, readOnly, incognito, appId, mergeCeilings(user?.toolCeiling ?? null, taskCeiling), note);
   // 인코그니토면 외부 프록시·동적 툴도 노출하지 않는다(ext__*·http_proxy 도 lively 게이트웨이 표면 — 클린룸이면 전부 차단).
   if (!incognito) {
     try { await registerDynamicTools(server); } catch (err) { logger.warn({ err }, "동적 툴 등록 실패(무시)"); }

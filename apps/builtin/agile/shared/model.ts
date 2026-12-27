@@ -1,6 +1,6 @@
 // 「애자일」 앱(#5975)의 셈과 말. 화면 없이 잰다(scripts/agile-app.test.mjs).
 //  계획 항목을 보기 방식(보드 · 표 · 사람별 · 목적별)에 맞게 묶는 것, 날짜 셈(주 · 영업일), 스크럼 줄과 글 사이의 변환이 여기 있다.
-//  재료의 꼴은 서버(v6/record/tools-plan)가 정한다 — 여기서는 화면이 읽는 칸만 적는다.
+//  재료의 꼴은 서버(server/plan.ts)가 정한다 — 여기서는 화면이 읽는 칸만 적는다.
 
 export interface Owner { kind: 'agent' | 'member'; id: string; key?: string; name: string; member_id?: string | null }
 export interface LinkedProject { id: number; hidden?: boolean; level?: string; name?: string; status_category?: string | null; parent_id?: number | null; parent_name?: string | null; linked_by?: string; linked_via?: string; note?: string | null }

@@ -318,6 +318,8 @@ export type AppVersionOrigin = "builtin" | "member";
 export interface AppVersionMeta {
   app_id: string; version_no: number; origin: AppVersionOrigin; version: string; content_hash: string | null;
   note: string | null; saved_by: string | null; saved_at: string;
+  /** #6818 부탁받은 에이전트가 저장했으면 맡긴 사람 — 그 판은 그 사람의 초안이다. 스스로 저장했으면 null. */
+  saved_for: string | null;
 }
 export interface AppVersionRow extends AppVersionMeta {
   manifest: unknown;
@@ -335,6 +337,7 @@ function rowToVersionMeta(x: Record<string, unknown>): AppVersionMeta {
     app_id: String(x.app_id), version_no: Number(x.version_no), origin: x.origin === "builtin" ? "builtin" : "member",
     version: String(x.version ?? "0.0.0"), content_hash: x.content_hash == null ? null : String(x.content_hash),
     note: x.note == null ? null : String(x.note), saved_by: x.saved_by == null ? null : String(x.saved_by),
+    saved_for: x.saved_for == null ? null : String(x.saved_for),
     saved_at: x.saved_at instanceof Date ? x.saved_at.toISOString() : String(x.saved_at),   // ms 까지(공개 시각과 견준다 · #4667)
   };
 }
@@ -345,16 +348,16 @@ function rowToVersionMeta(x: Record<string, unknown>): AppVersionMeta {
  */
 export async function insertAppVersion(
   appId: string,
-  v: { origin: AppVersionOrigin; version: string; manifest: unknown; files: unknown[]; content_hash: string | null; note: string | null; saved_by: string | null } & Partial<AppVersionBundleWrite>,
+  v: { origin: AppVersionOrigin; version: string; manifest: unknown; files: unknown[]; content_hash: string | null; note: string | null; saved_by: string | null; saved_for?: string | null } & Partial<AppVersionBundleWrite>,
 ): Promise<number> {
   //  #4481 — bundle 을 주면 파일 목록이 정본이고 files 는 옛 코어 호환 사본이다(apps/app-version-files.ts recordVersion 만 이 길로 쓴다).
   const r = await itemsPool.query(
-    `INSERT INTO org_app_version(app_id, version_no, origin, version, manifest, files, content_hash, note, saved_by, saved_at, bundle, bundle_store, bundle_bytes, bundle_at)
-       SELECT $1, COALESCE(MAX(version_no), 0) + 1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, now(), $9::jsonb, $10, $11, CASE WHEN $9::jsonb IS NULL THEN NULL ELSE now() END
+    `INSERT INTO org_app_version(app_id, version_no, origin, version, manifest, files, content_hash, note, saved_by, saved_at, bundle, bundle_store, bundle_bytes, bundle_at, saved_for)
+       SELECT $1, COALESCE(MAX(version_no), 0) + 1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, now(), $9::jsonb, $10, $11, CASE WHEN $9::jsonb IS NULL THEN NULL ELSE now() END, $12
          FROM org_app_version WHERE app_id = $1
      RETURNING version_no`,
     [appId, v.origin, v.version, JSON.stringify(v.manifest ?? {}), JSON.stringify(v.files ?? []), v.content_hash, v.note, v.saved_by,
-     v.bundle == null ? null : JSON.stringify(v.bundle), v.bundle == null ? null : (v.bundle_store ?? null), v.bundle == null ? null : (v.bundle_bytes ?? null)],
+     v.bundle == null ? null : JSON.stringify(v.bundle), v.bundle == null ? null : (v.bundle_store ?? null), v.bundle == null ? null : (v.bundle_bytes ?? null), v.saved_for ?? null],
   );
   return Number(r.rows[0].version_no);
 }
@@ -382,7 +385,7 @@ export async function refreshOriginVersion(
 /** 판 목록(파일 제외) — 최신 먼저. */
 export async function listAppVersions(appId: string): Promise<AppVersionMeta[]> {
   const r = await itemsPool.query(
-    `SELECT app_id, version_no, origin, version, content_hash, note, saved_by, saved_at FROM org_app_version WHERE app_id=$1 ORDER BY version_no DESC`, [appId]);
+    `SELECT app_id, version_no, origin, version, content_hash, note, saved_by, saved_for, saved_at FROM org_app_version WHERE app_id=$1 ORDER BY version_no DESC`, [appId]);
   return r.rows.map(rowToVersionMeta);
 }
 
@@ -401,7 +404,7 @@ export async function getAppVersion(appId: string, versionNo: number): Promise<A
 export interface AppVersionBundleHead extends AppVersionHead { bundle: unknown | null; bundle_store: string | null; bundle_bytes: number | null }
 export async function getAppVersionBundle(appId: string, versionNo: number): Promise<AppVersionBundleHead | null> {
   const r = await itemsPool.query(
-    `SELECT app_id, version_no, origin, version, content_hash, note, saved_by, saved_at, manifest, bundle, bundle_store, bundle_bytes
+    `SELECT app_id, version_no, origin, version, content_hash, note, saved_by, saved_for, saved_at, manifest, bundle, bundle_store, bundle_bytes
        FROM org_app_version WHERE app_id=$1 AND version_no=$2`, [appId, versionNo]);
   const x = r.rows[0];
   return x ? {
@@ -495,7 +498,7 @@ export async function setAppCurrentVersion(appId: string, versionNo: number | nu
 export interface AppVersionHead extends AppVersionMeta { manifest: unknown }
 export async function getAppVersionHead(appId: string, versionNo: number): Promise<AppVersionHead | null> {
   const r = await itemsPool.query(
-    `SELECT app_id, version_no, origin, version, content_hash, note, saved_by, saved_at, manifest FROM org_app_version WHERE app_id=$1 AND version_no=$2`,
+    `SELECT app_id, version_no, origin, version, content_hash, note, saved_by, saved_for, saved_at, manifest FROM org_app_version WHERE app_id=$1 AND version_no=$2`,
     [appId, versionNo]);
   const x = r.rows[0];
   return x ? { ...rowToVersionMeta(x), manifest: x.manifest ?? {} } : null;
@@ -513,7 +516,7 @@ export async function listPublishedHeads(appIds: readonly string[]): Promise<Map
   const out = new Map<string, AppVersionHead>();
   if (!appIds.length) return out;
   const r = await itemsPool.query(
-    `SELECT v.app_id, v.version_no, v.origin, v.version, v.content_hash, v.note, v.saved_by, v.saved_at, v.manifest
+    `SELECT v.app_id, v.version_no, v.origin, v.version, v.content_hash, v.note, v.saved_by, v.saved_for, v.saved_at, v.manifest
        FROM org_app a JOIN org_app_version v ON v.app_id = a.id AND v.version_no = a.published_version_no
       WHERE a.id = ANY($1::text[])`, [[...appIds]]);
   for (const x of r.rows) out.set(String(x.app_id), { ...rowToVersionMeta(x), manifest: x.manifest ?? {} });
@@ -530,7 +533,7 @@ export async function listPublishedHeads(appIds: readonly string[]): Promise<Map
  *  content_hash NULL = 아직 첫 판 전 — 목록·붙이기에 서지 않는다(visibility.isEmptyDraftApp).
  */
 export async function reserveDraftApp(
-  a: { id: string; title: string; made_by: string; build_session: string | null; origin_app_id: string | null },
+  a: { id: string; title: string; made_by: string; /** 책임자 — 비우면 만든 사람. 에이전트가 만든 앱은 맡긴 사람이다(#6818) */ owner_member?: string; build_session: string | null; origin_app_id: string | null },
   ctx: WriteCtx = {},
 ): Promise<boolean> {
   const manifest = { id: a.id, title: a.title, version: "0.0.0" };
@@ -538,10 +541,10 @@ export async function reserveDraftApp(
     `INSERT INTO org_app(id, title, version, manifest, source, content_hash, status, enabled, installed_by, installed_at, updated_at, updated_by,
                          visibility, made_by, owner_member, build_session, origin_app_id)
        VALUES($1, $2, '0.0.0', $3::jsonb, '{"kind":"inline"}'::jsonb, NULL, 'active', true, $4, now(), now(), $4,
-              'me', $4, $4, $5, $6)
+              'me', $4, $7, $5, $6)
      ON CONFLICT (tenant_id, id) DO NOTHING
      RETURNING *`,
-    [a.id, a.title, JSON.stringify(manifest), a.made_by, a.build_session, a.origin_app_id]);
+    [a.id, a.title, JSON.stringify(manifest), a.made_by, a.build_session, a.origin_app_id, a.owner_member ?? a.made_by]);
   if (!r.rows[0]) return false;
   await audit("org_app", a.id, "insert", null, rowToApp(r.rows[0]), ctx.actor, ctx.source);
   return true;
@@ -580,10 +583,10 @@ export async function setAppBuildSession(appId: string, sessionId: string | null
 }
 
 /** 관리자 설치(org_app_install)로 새로 생긴 앱 — 만든 사람·책임자가 비었으면 설치한 사람으로(빈 칸만 채운다). */
-export async function stampAppCreatorIfMissing(appId: string, member: string): Promise<void> {
+export async function stampAppCreatorIfMissing(appId: string, member: string, owner = member): Promise<void> {
   await itemsPool.query(
-    `UPDATE org_app SET made_by=COALESCE(made_by,$2), owner_member=CASE WHEN made_by IS NULL THEN $2 ELSE owner_member END WHERE id=$1`,
-    [appId, member]);
+    `UPDATE org_app SET made_by=COALESCE(made_by,$2), owner_member=CASE WHEN made_by IS NULL THEN $3 ELSE owner_member END WHERE id=$1`,
+    [appId, member, owner]);
 }
 
 /** 초안 표식 — 설치된 상태가 공개 판과 다를 때 그 초안을 만든 사람(null = 초안 없음). */

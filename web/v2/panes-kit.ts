@@ -149,7 +149,7 @@ export function ctxMenu(x: number, y: number, rows: CtxRow[], opts?: CtxOpts): v
  *  ⚠ 확장자는 **이름을 갈아끼울 때만** MIME 에서 만든다. 원래 이름의 확장자 유무로 판단하면 'image.png' 처럼
  *   확장자는 있는데 이름을 버리는 경우에 확장자까지 같이 사라진다(실측: '붙여넣은 그림 20260820-194421' 로
  *   저장돼 그림으로 인식되지 않아 미리보기가 안 떴다). */
-export function attachName(f: File, taken: string[]): string {
+export function attachName(f: Pick<File, 'name' | 'type'>, taken: string[]): string {
   const raw = String(f.name || '').split(/[/\\]/).pop() || '';
   const keep = !!raw && raw !== 'image.png' && raw !== 'blob';
   if (keep) return freeName(new Set(taken), raw);

@@ -8,6 +8,7 @@
 import { api, apiUrl, el, errorNote, logout, markShellSwitch, personName, profileAvatar, replaceKids, setPersonAvatar, setUiModeOverride, state, toast, uiMode, uiText, usernameAnchor } from './core.js';
 import { THEME_ORDER, applyToOpenTabs, harnessThemeSync, setApplyToOpenTabs, setHarnessThemeSync, setThemePref, themePref, type ThemePref } from './theme.js'; // #1683 화면 테마 · AI 세션 동기화
 import { field, skeleton } from './ui-primitives.js';
+import { ask, button, dialog, group, notice, row, value } from './settings-ui.js';   // #6702 비밀번호 창 · 회사 계정 줄
 
 // 우측 상단 '내 프로필' — 인증된 구성원이 자기 표시 이름·개인 레이어를 직접 편집(셀프 서비스, 선택형).
 //  관리자 경로(관리▸구성원) 없이 본인이 채운다. 권한·이메일·상태·계정연결·내부 아이디는 admin 전용(여기 없음).
@@ -67,9 +68,9 @@ function parseMyProfile(md) {
 // 업로드 이미지 → 128px 정사각(center-crop) JPEG data URL. 작게 만들어 org_member.avatar 에 인라인 저장.
 function fileToAvatarDataUrl(file): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (!file || !/^image\//.test(file.type)) { reject(new Error('이미지 파일만 올릴 수 있어요')); return; }
+    if (!file || !/^image\//.test(file.type)) { reject(new Error('이미지 파일만 올릴 수 있습니다.')); return; }
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('파일을 읽지 못했습니다'));
+    reader.onerror = () => reject(new Error('파일을 읽지 못했습니다.'));
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
@@ -77,83 +78,73 @@ function fileToAvatarDataUrl(file): Promise<string> {
         const canvas = document.createElement('canvas');
         canvas.width = size; canvas.height = size;
         const ctx = canvas.getContext('2d');
-        if (!ctx) { reject(new Error('이미지를 처리하지 못했습니다')); return; }
+        if (!ctx) { reject(new Error('이미지를 처리하지 못했습니다.')); return; }
         const s = Math.min(img.width, img.height); // 짧은 변 기준 정사각 center-crop
         ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
         resolve(canvas.toDataURL('image/jpeg', 0.85));
       };
-      img.onerror = () => reject(new Error('이미지를 불러오지 못했습니다'));
+      img.onerror = () => reject(new Error('이미지를 불러오지 못했습니다.'));
       img.src = String(reader.result);
     };
     reader.readAsDataURL(file);
   });
 }
 
-// ── 비밀번호 변경 모달 (#444) ──
+// ── 비밀번호 변경 창 (#444, 모양 #6702) ──
 // 두 진입: (a) 임시 비번(must_change) 로그인 직후 강제 변경(forced=닫기 불가, 현재 비번은 방금 임시 비번 자동),
-//  (b) '내 프로필' 모달의 [비밀번호 변경](상시, 취소 가능). 백엔드 POST /api/ui/password(현재→새, 8자+).
-//  보안: el()/textContent 만(innerHTML 금지). 모달 셸은 .ov-* 재사용.
-const PW_INPUT_STYLE = 'width:100%; box-sizing:border-box; padding:9px 11px; border:1px solid var(--line); border-radius:9px; font-size:14px; background:var(--bg); color:var(--ink);';
-function pwFieldRow(label, input) {
-  return el('label', { style: 'display:flex; flex-direction:column; gap:5px; margin-bottom:12px;' },
-    el('span', { style: 'font-size:12.5px; font-weight:600; color:var(--ink-sub);', text: label }), input);
-}
+//  (b) [나] 창 · [내 정보] 의 비밀번호 [변경](상시, 취소 가능). 백엔드 POST /api/ui/password(현재→새, 8자+).
+//  칸은 부품 input() 이 아니라 여기서 만든다. 진짜 자격증명 칸이라 autocomplete 를 명시해야 한다(lib/dom.ts #1250).
 function changePasswordModal(o?: { forced?: boolean; currentPrefill?: string | null }): void {
   const forced = !!(o && o.forced);
   const presetCurrent = (o && o.currentPrefill) || '';
+  const title = forced ? '새 비밀번호 설정' : '비밀번호 변경';
 
-  const head = el('div', { class: 'ov-head' }, el('h3', { text: forced ? '새 비밀번호 설정' : '비밀번호 변경' }));
-  const box = el('div', { class: 'ov-box', style: 'max-width:440px' }, head);
-  const back = el('div', { class: 'ov-back' }, box);
-  const close = () => back.remove();
-  if (!forced) { // 강제(forced) 모드는 닫기 불가 — 새 비번을 설정해야만 진행.
-    head.append(el('button', { class: 'btn btn-ghost btn-sm', text: '닫기', onclick: close }));
-    back.addEventListener('click', (e: any) => { if (e.target === back) close(); });
-    document.addEventListener('keydown', function esc(ev: any) { if (ev.key === 'Escape') { close(); document.removeEventListener('keydown', esc); } });
-  }
+  const pwInput = (ac: string, ph?: string): HTMLInputElement => el('input', { type: 'password', class: 'st-ip', autocomplete: ac, placeholder: ph, oninput: () => sync() }) as HTMLInputElement;
+  const curIn = pwInput('current-password');
+  const nextIn = pwInput('new-password', '8자 이상');
+  const confIn = pwInput('new-password');
+  const err = el('p', { class: 'st-tx bad', role: 'alert', style: 'margin:0' }) as HTMLElement;
+  const submit = el('button', { class: 'btn btn-primary btn-sm', type: 'submit', form: 'pw-form', text: forced ? '설정하고 계속' : '변경' }) as HTMLButtonElement;
+  const wrong = (): string => {
+    const next = nextIn.value, conf = confIn.value;
+    if (!next) return '';
+    if (next.length < 8) return '새 비밀번호는 8자 이상이어야 합니다.';
+    if (next === (forced ? presetCurrent : curIn.value)) return '현재 비밀번호와 다른 비밀번호를 설정하세요.';
+    return conf && next !== conf ? '새 비밀번호가 서로 다릅니다.' : '';
+  };
+  const ready = (): boolean => !!((forced || curIn.value) && nextIn.value && confIn.value && !wrong());
+  const sync = (): void => { err.textContent = wrong(); submit.disabled = !ready(); };
 
-  const pwInput = (ph, ac) => el('input', { type: 'password', placeholder: ph, autocomplete: ac, style: PW_INPUT_STYLE });
-  const curIn = pwInput('현재 비밀번호', 'current-password');
-  const nextIn = pwInput('새 비밀번호 (8자 이상)', 'new-password');
-  const confIn = pwInput('새 비밀번호 확인', 'new-password');
-  const err = el('p', { class: 'gate-error', hidden: true, style: 'margin:2px 0 10px;' });
-  const showErr = (m) => { err.textContent = m; (err as any).hidden = false; };
-
-  const rows: any[] = [];
-  if (forced) rows.push(el('p', { class: 'admin-hint' }, ...uiText('임시 비밀번호로 로그인했습니다. 계속하려면 새 비밀번호를 설정하세요.')));
-  else rows.push(pwFieldRow('현재 비밀번호', curIn));
-  rows.push(pwFieldRow('새 비밀번호', nextIn), pwFieldRow('새 비밀번호 확인', confIn));
-
-  const submit = el('button', { class: 'btn btn-primary', type: 'submit', text: forced ? '설정하고 계속' : '변경' });
-  const secondary = forced
-    ? el('button', { type: 'button', class: 'btn btn-ghost', text: '로그아웃', onclick: () => { close(); logout(); } })
-    : el('button', { type: 'button', class: 'btn btn-ghost', text: '취소', onclick: close });
-  const actions = el('div', { style: 'display:flex; gap:8px; justify-content:flex-end; margin-top:16px;' }, secondary, submit);
-
-  // 아이디칸을 명시해 크롬이 '누구의 비번인지' 알게 한다 — 없으면 근처 텍스트칸을 아이디로 오인한다(#1250).
-  const form = el('form', { style: 'margin:0;position:relative' }, usernameAnchor(), ...rows, err, actions);
-  form.addEventListener('submit', async (ev: any) => {
+  // 아이디칸을 명시해 크롬이 '누구의 비번인지' 알게 한다. 없으면 근처 텍스트칸을 아이디로 오인한다(#1250).
+  const form = el('form', { id: 'pw-form', style: 'margin:0;position:relative' }, usernameAnchor(),
+    forced ? notice('', '임시 비밀번호로 로그인했습니다. 계속하려면 새 비밀번호를 설정하세요.') : null,
+    group('', null, forced ? null : row('현재 비밀번호', null, curIn), row('새 비밀번호', null, nextIn), row('새 비밀번호 확인', null, confIn)), err) as HTMLFormElement;
+  form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const current = forced ? presetCurrent : curIn.value;
-    const next = nextIn.value;
-    const conf = confIn.value;
-    if (!forced && !current) { showErr('현재 비밀번호를 입력하세요.'); return; }
-    if (next.length < 8) { showErr('새 비밀번호는 8자 이상이어야 합니다.'); return; }
-    if (next !== conf) { showErr('새 비밀번호가 일치하지 않습니다.'); return; }
-    if (next === current) { showErr('현재 비밀번호와 다른 비밀번호를 설정하세요.'); return; }
-    (submit as any).disabled = true;
+    if (submit.disabled || !ready()) { sync(); return; }
+    submit.disabled = true;
     try {
-      await api('/api/ui/password', { method: 'POST', body: JSON.stringify({ current, next }) });
+      await api('/api/ui/password', { method: 'POST', body: JSON.stringify({ current: forced ? presetCurrent : curIn.value, next: nextIn.value }) });
       close();
-      toast('비밀번호가 변경되었습니다.');
+      toast('비밀번호를 변경했습니다.');
     } catch (e: any) {
-      (submit as any).disabled = false;
-      showErr((e && e.message) || '비밀번호 변경에 실패했습니다.');
+      submit.disabled = false;
+      err.textContent = (e && e.message) || '비밀번호를 변경하지 못했습니다.';
     }
   });
-  box.append(form);
-  document.body.append(back);
-  setTimeout(() => (forced ? nextIn : curIn).focus(), 0);
+  sync();
+
+  let close: () => void;
+  if (forced) {   // 닫을 수 없는 창이라 dialog() 를 쓰지 않는다(그 창은 × · Esc · 바깥 누르기로 닫힌다)
+    const back = el('div', { class: 'st-back st-small' }, el('div', { class: 'st-dbx', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      el('div', { class: 'st-dh' }, el('div', { class: 'st-dt' }, el('h3', { text: title }))), el('div', { class: 'st-dbd' }, form),
+      el('div', { class: 'st-dft' }, button('로그아웃', () => { close(); void logout(); }), submit))) as HTMLElement;
+    close = () => back.remove();
+    document.body.append(back);
+  } else {
+    close = dialog({ title, kind: 'small', body: form, foot: (shut) => [button('취소', shut), submit] }).close;
+  }
+  (forced ? nextIn : curIn).focus();
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -163,8 +154,10 @@ function changePasswordModal(o?: { forced?: boolean; currentPrefill?: string | n
 //  → 모달 = 빠른 편집(프사·표시이름), 관리탭 [내 설정] = 전체. 저장 경로는 그대로다(서버가 부분 갱신).
 // ════════════════════════════════════════════════════════════════════
 
-// 아바타 편집기 — 사진 업로드 / 커스텀 글자·색 / 기본(이니셜+해시색). 모달과 [내 정보]가 공유한다.
+// 아바타 편집기 — 사진 업로드 / 커스텀 글자·색 / 기본(이니셜+해시색). 클래식의 [내 정보] 팝업이 쓴다([나] 창은 같은 색과 같은 사진 처리를 새 부품으로 그린다).
 //  payload(): undefined 인 필드는 안 보낸다 = 서버가 보존(me_profile_update 는 patch).
+const AVA_COLORS: ReadonlyArray<readonly [string, string]> = [['#6c8cff', '파랑'], ['#22c55e', '초록'], ['#f59e0b', '노랑'], ['#ef4444', '빨강'], ['#a855f7', '보라'], ['#06b6d4', '청록'],
+  ['#ec4899', '분홍'], ['#64748b', '회색'], ['#0ea5e9', '하늘'], ['#14b8a6', '민트'], ['#f97316', '주황'], ['#8b5cf6', '남보라']];
 function avatarEditor(data, nameInput) {
   let avatarState: string | null | undefined;                 // undefined=변경없음 · null=기본으로 · string=새 이미지
   let charState = (data.avatar_char || '');
@@ -189,12 +182,11 @@ function avatarEditor(data, nameInput) {
   if (nameInput) nameInput.addEventListener('input', render);   // 이름을 바꾸면 폴백 이니셜도 갱신
   const charIn = el('input', { type: 'text', maxlength: '3', value: charState, placeholder: '글자', style: 'width:70px; text-align:center; font-weight:700;' });
   charIn.addEventListener('input', () => { charState = charIn.value; render(); });
-  const AVA_COLORS = ['#6c8cff', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4', '#ec4899', '#64748b', '#0ea5e9', '#14b8a6', '#f97316', '#8b5cf6'];
   const colorRow = el('div', { class: 'pjv-color-swatches' });
   const paintColors = () => {
     const auto = el('button', { type: 'button', class: 'pjv-sw pjv-sw-none' + (colorState ? '' : ' on'), title: '자동(이름 해시색)', text: 'A' });
     auto.onclick = () => { colorState = ''; paintColors(); render(); };
-    colorRow.replaceChildren(auto, ...AVA_COLORS.map((c) => {
+    colorRow.replaceChildren(auto, ...AVA_COLORS.map(([c]) => {
       const sw = el('button', { type: 'button', class: 'pjv-sw' + (colorState === c ? ' on' : ''), style: 'background:' + c, title: c });
       sw.onclick = () => { colorState = c; paintColors(); render(); };
       return sw;
@@ -287,50 +279,37 @@ export async function openMyProfileModal(): Promise<void> {
 
 // 회사 계정(외부 IdP) 연결 — 붙이면 그 계정 버튼 한 번으로 들어오고, 떼면 비밀번호로만 들어온다(#1520 A).
 //  '연결'은 IdP 왕복이 필요해 페이지 이동으로 시작하고, '해제'는 그 자리에서 끝난다.
+//  비밀번호가 없으면 해제를 잠근다(로그인 수단이 0이 된다). 까닭은 단추 옆에 적는다.
 function companyLoginRow(logins: any): any {
-  const row = el('div', { style: 'display:flex; align-items:center; gap:10px; flex-wrap:wrap;' });
-  const label = String(logins.oidcLabel || '회사 계정');
-  const render = (st: any) => {
-    const kids: any[] = [];
-    if (st.linked) {
-      kids.push(el('span', { class: 'admin-ro', text: st.email || '연결됨' }));
-      const off = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '연결 해제' });
-      off.addEventListener('click', async () => {
-        off.disabled = true;
-        try {
-          await api('/api/ui/me/oidc/unlink', { method: 'POST' });
-          toast('연결을 해제했습니다.');
-          render({ ...st, linked: false, email: null });
-        } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); off.disabled = false; }
-      });
-      kids.push(off);
-      // 비밀번호가 없으면 해제 자체가 막힌다(로그인 수단이 0이 된다) — 누르기 전에 이유를 알려준다.
-      kids.push(el('span', { class: 'admin-hint', style: 'margin:0' }, ...uiText(st.hasPassword
-        ? '해제하면 이메일과 비밀번호로만 로그인합니다.'
-        : '해제하려면 먼저 비밀번호를 설정하세요. 지금 해제하면 로그인할 방법이 없어집니다.')));
-    } else {
-      const acct = /계정$/.test(label) ? label : label + ' 계정';
-      const on = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: acct + ' 연결' });
-      on.addEventListener('click', () => {
+  const box = el('div', { class: 'st-bar', style: 'margin:0' });
+  const label = String(logins.oidcLabel || '회사 계정'), acct = /계정$/.test(label) ? label : label + ' 계정';
+  const render = (st: any): void => {
+    if (!st.linked) {
+      box.replaceChildren(button(acct + ' 연결', () => {
         location.href = apiUrl('/api/ui/auth/oidc/start') + '?link=1&to=' + encodeURIComponent('/ui/' + (location.hash || ''));
-      });
-      kids.push(on, el('span', { class: 'admin-hint', style: 'margin:0' },
-        ...uiText('연결하면 다음 로그인부터 ' + acct + '으로 로그인할 수 있습니다. ' + acct + ' 이메일이 라이블리 이메일과 달라도 연결할 수 있습니다.')));
+      }));
+      return;
     }
-    row.replaceChildren(...kids);
+    box.replaceChildren(value(st.email || '연결됨'), ...(st.hasPassword ? [] : [value('비밀번호를 먼저 설정해야 해제할 수 있습니다.', 'mut')]), button('연결 해제', async () => {
+      if (!await ask({ title: acct + ' 연결을 해제할까요?', body: '이메일과 비밀번호로만 로그인하게 됩니다.', yes: '연결 해제', danger: true })) return;
+      await api('/api/ui/me/oidc/unlink', { method: 'POST' });
+      toast('연결을 해제했습니다.');
+      render({ ...st, linked: false, email: null });
+    }, 'danger', { disabled: !st.hasPassword }));
   };
   render(logins);
-  return row;
+  return box;
 }
-
 export {
+  AVA_COLORS,
   PROF_DEV,
   PROF_LANG,
   PROF_TONE,
   applyMyProfileSaved,
   avatarEditor,
   changePasswordModal,
-  companyLoginRow,   // 새 셸의 [내 프로필 · 환경설정] 창(v2/me-modal.ts)이 같은 줄을 쓴다 — 연결/해제 규칙이 두 벌이 되지 않게
+  companyLoginRow,   // [나] 창(v2/me-modal.ts)이 같은 것을 쓴다. 연결/해제 규칙이 두 벌이 되지 않게
+  fileToAvatarDataUrl,
   parseMyProfile,
   profChips,
 };

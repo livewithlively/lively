@@ -83,6 +83,13 @@ export const claudeIo: HarnessSessionAdapter = {
     //  #5332 — 종전 동작 그대로를 이름 붙였다: ⌘C→^C 다리(#972·#1117 — 관측한 앱 드래그 선택이 있을 때만) · 맨 글 붙여넣기 ·
     //   Shift+Tab 권한 모드(폰 «모드» 단추).
     copyBridge: true, pasteBurst: false, permModes: true,
+    //  #6787 실측 2026-12-23(Claude Code 2.1.357, 격리 tmux) — 묻는 창의 맨 아래 줄은 «tab to amend · … · esc to cancel»(승인) ·
+    //   «↑/↓ to navigate · enter to select · esc to cancel»(질문) · «enter to confirm · esc to cancel»(폴더 신뢰)이고, 답을 고르면 1초 안에
+    //   입력칸과 «⏸ manual mode on · esc to interrupt» 줄이 돌아온다(글을 쳐 두어도 «⏸ manual mode on» 은 남는다).
+    ask: {
+      open: /enter to (select|confirm)|↑\/↓ to navigate|esc to (cancel|exit)/im,
+      none: /\b(auto|manual|plan) mode on\b|\b(accept edits|bypass permissions)( mode)? on\b|\? for shortcuts|shift\+tab to cycle/im,
+    },
     startDialogRe: /trust (this|the) (folder|files)|Do you trust|Enter to confirm|❯\s*1\.\s|\bNo, exit\b|Bypass Permissions mode|accept the risk/i,
   },
   //  #6302 — 대화 파일 폴더 = 작업 폴더의 칸(`<cwd 인코딩>/`)이고 파일 이름이 곧 대화 id 다(종전 사슬이 이름에서 확장자를 떼던 그 규칙).

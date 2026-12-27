@@ -109,7 +109,10 @@ test("I5 혼자 연 창의 ask 배너는 사유로 고른 말 — «이 탭에�
 });
 
 test("I6 혼자 연 창 — 서버가 «사람이 끝냈다» 고 적었으면 이 탭에서 안 쳤어도 저절로 되살리지 않는다(ask)", () => {
-  assert.equal(T.userEndedFacts({ exitedByUser: true }), true);
+  //  #6909 — 까닭을 모르면 짐작하지 않는다.
+assert.deepEqual([{}, null, { endWhy: "lost" }, { endWhy: "reclaim" }, { stopWhy: "done" }, { endWhy: "harness_crash" }, { oomKilled: true }, { exitedByUser: true }].map(T.restoringWhy),
+  ["멈춰 있던 세션이에요.", "멈춰 있던 세션이에요.", "멈춰 있던 세션이에요.", "쓰지 않아 자동으로 꺼 둔 세션이에요.", "쓰지 않아 자동으로 꺼 둔 세션이에요.", "AI가 오류로 끝났던 세션이에요.", "메모리가 모자라 멈췄던 세션이에요.", "직접 종료했던 세션이에요."]);
+assert.equal(T.userEndedFacts({ exitedByUser: true }), true);
   assert.equal(T.userEndedFacts({ endWhy: "stop" }), true);
   assert.equal(T.userEndedFacts({ endWhy: "harness_exit" }), true);
   for (const f of [{ endWhy: "reclaim" }, { endWhy: "lost" }, { endWhy: "harness_crash" }, {}, null]) assert.equal(T.userEndedFacts(f), false, JSON.stringify(f));

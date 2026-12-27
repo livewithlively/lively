@@ -2,7 +2,7 @@
 //
 //  노션 동의 화면의 선택기는 최근·즐겨찾기 몇 개와 검색창뿐이고 «전체 선택»이 없다. 원준이 처음 설정에서 목록이 다 뜰 줄 알고
 //  들어갔다가 페이지를 하나씩 검색해 골랐다. 이 파일은 세 결정을 잠근다.
-//   ① 두 화면(처음 설정·외부 앱 연결)이 **같은 안내 문장**(notion-pick.ts 한 벌)을 쓴다.
+//   ① 두 화면(처음 설정·외부 앱 연결)이 **같은 안내 문장**(apps/builtin/connect/ui/notion-pick.ts 한 벌)을 쓴다.
 //   ② 처음 설정의 목업이 체크박스 목록이 아니라 실제 화면(추가 줄·검색창·Recents)을 그린다.
 //   ③ 모은 페이지 수는 켜졌고·첫 수집이 끝났고·수를 아는 워크스페이스만 더한다(끝나기 전의 0 을 «0개»로 말하지 않는다).
 //  ①② 는 소스 계약(주석은 계약이 아니라 줄 단위로 걷어내고 본다), ③ 은 빌드된 모듈을 실제로 불러 행위로 본다.
@@ -10,14 +10,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const code = (rel) => readFileSync(path.join(ROOT, rel), "utf8")
   .split("\n").filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*")).join("\n");
-const PICK = code("web/v2/notion-pick.ts");
-const CON = code("web/v2/connect.ts");
-const M = await import(pathToFileURL(path.join(ROOT, "public/app/v2/notion-pick.js")).href);
+const PICK = code("apps/builtin/connect/ui/notion-pick.ts");
+const CON = code("apps/builtin/connect/ui/detail.ts");
+const M = await loadAppModule("apps/builtin/connect/ui/notion-pick.ts");
 
 test("배선 · 소스 두 벌과 빌드된 모듈을 실제로 읽었다(vacuous 방지)", () => {
   //  (#4970) 처음 설정의 «앱 연결» 장면(노션 고르기 목업)은 걷혔다 — 노션 안내는 이제 [외부 앱 연결] 한 화면이 쓴다.
@@ -26,7 +27,7 @@ test("배선 · 소스 두 벌과 빌드된 모듈을 실제로 읽었다(vacuou
   assert.equal(typeof M.notionCollectedLine, "function");
 });
 
-test("① 안내 문장은 한 벌이다 — 화면이 notion-pick.ts 의 NOTION_PICK_TIP 을 가져다 쓴다", () => {
+test("① 안내 문장은 한 벌이다 — 화면이 apps/builtin/connect/ui/notion-pick.ts 의 NOTION_PICK_TIP 을 가져다 쓴다", () => {
   assert.equal(M.NOTION_PICK_TIP, "노션 화면엔 «전체 선택»이 없어요. 사이드바 맨 위 페이지만 검색해서 고르면 그 아래 페이지는 전부 함께 들어옵니다.",
     "승인된 안내 문장이 바뀌었다");
   for (const [name, src] of [["connect.ts", CON]]) {

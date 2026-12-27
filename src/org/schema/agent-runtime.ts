@@ -61,7 +61,7 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_execution_lease_due_idx ON org_execution_lease(lease_until) WHERE revoked_at IS NULL`);
 
-  // #6704. 턴이 끝날 때마다 중앙 원본과 대조해 확정한 지점. 대화·파일 원문은 담지 않고 판의 지문과 위치만 둔다.
+  // #6704. 턴이 끝날 때마다, 긴 턴이면 도는 도중에도 중앙 원본과 대조해 확정한 지점. 대화·파일 원문은 담지 않고 판의 지문과 위치만 둔다.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_execution_confirm (
       id BIGSERIAL PRIMARY KEY,
@@ -333,6 +333,8 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
       login_failed_at TIMESTAMPTZ,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
   `);
+  //  #6830 — 거절된 뒤 다시 해 봤는데 또 거절됐다. 정리 업무가 적고 읽는다(ai-accounts/duty.ts).
+  await pool.query(`ALTER TABLE org_model_account_state ADD COLUMN IF NOT EXISTS login_failed_again BOOLEAN NOT NULL DEFAULT false`);
 
   // ── AI 계정 보관소(#6745 · 상민 2026-12-22) — 개인 계정과 워크스페이스 계정의 목록과 차례. 규칙은 ai-accounts/choose, 읽고 쓰는 것은 ai-accounts/store.
   //  (kind, provider, id) 가 계정 하나다. login 의 id 는 구성원 id(그 사람이 중앙에 해 둔 로그인)이거나 따로 등록한 로그인의 이름표다. 자격 자체는 여기 두지 않는다(member_secret · 그 사람의 홈).
