@@ -28,6 +28,10 @@ on:
         type: choice
         options: [qa, prod]
         default: qa
+      runner:
+        description: "mac 만 — 짓는 컴퓨터. arm64 자리가 없어 15분 동안 못 잡으면 GitHub 이 취소한다. 그때 macos-15-intel 로 돌린다(결과는 같은 universal)"
+        type: string
+        default: macos-latest
       site:
         description: "mac 시험용 — 진행을 알릴 서버 주소를 바꾼다. 바꾼 판은 올리지 않는다"
         type: string
@@ -206,7 +210,7 @@ jobs:
   # ── 맥 설치 프로그램 (#6783) — 받으면서 퍼센트를 자기 창과 브라우저 화면에 보인다. 올라가는 자리는 사전 릴리스 `mac-installer` 다.
   mac:
     if: inputs.os == 'mac'
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner }}
     env:
       CHANNEL: ${{ inputs.channel }}
       SITE: ${{ inputs.site }}
