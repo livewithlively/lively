@@ -27,6 +27,7 @@
 //  T20 이름의 «—» 뒤 설명 · 끝의 ▾ 는 뗀다. 끌어서 하는 일(드래그)은 누르는 일이 아니라 행이 없다
 //  T21 켜고 끄는 스위치 · 줄 이름을 그대로 되풀이한 그림 단추 → 하는 일이 이름에 없으니 행이 없다
 //  T22 마우스를 올려야 보이는(visibility) 단추 → 행이 된다 · 감춘(hidden, display:none) 단추 → 행이 없다
+//  T24 이름이 긴 줄의 화살표 단추(data-ctx-name)  → 단추가 정한 짧은 이름이 행이 된다
 //  T23 한 줄짜리 목록을 담은 카드의 머리     → 그 줄의 [⋯] 를 대신 누르지 않는다. 카드 제 머리의 [⋯] 는 누른다(경계)
 //  W1  페이지 오류 0
 //
@@ -110,6 +111,7 @@ async function PAGE_MAIN() {
   R.t20 = await rclick("#t20 b");
   R.t21 = await rclick("#t21 span");
   R.t22 = await rclick("#t22 b");
+  R.t24 = await rclick("#t24 span");
   R.t23 = await rclick("#t23 h4");
   R.t23b = await rclick("#t23b p");
   R.t15 = REG.shareUrl ? REG.shareUrl("https://a.test/ui/?embed=1&ui=classic#/k/x") : null;
@@ -141,6 +143,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><style>
 <div class="row" id="t20"><b>이름 다듬기</b><button aria-label="범위 풀기 — 전체 보기"><svg width="9" height="9"></svg></button><button>정렬 ▾</button><button title="드래그해서 순서 바꾸기"><svg width="9" height="9"></svg></button></div>
 <div class="row" id="t21"><span>리니어 받아 오기</span><button role="switch" aria-label="리니어 켜기"></button><button aria-label="리니어 받아 오기"><svg width="9" height="9"></svg></button><button>지금 실행</button></div>
 <div class="row" id="t22"><b>버린 세션</b><button style="visibility:hidden" title="지난 세션으로 되돌립니다">되돌리기</button><button hidden>권한 바꾸기</button><button style="display:none">잠그기</button></div>
+<div class="st-rw st-li" id="t24"><div><span>워크스페이스 이슈와 문서를 자동으로 가져오는 작업</span></div><button data-ctx-name="열기" aria-label="워크스페이스 이슈와 문서를 자동으로 가져오는 작업 열기"><svg width="8" height="8"></svg></button></div>
 <div class="card" id="t23"><h4>찾은 문서</h4><ul><li><b>하나</b><button class="dots" aria-label="더 보기" data-log="t23">⋯</button></li></ul></div>
 <div class="card" id="t23b"><div class="head"><h4>카드</h4><button class="dots" aria-label="더 보기" data-log="t23b">⋯</button></div><p>본문</p></div>
 <pre id="out">PENDING</pre>
@@ -179,6 +182,7 @@ same(R.t19b.rows, ["모두 고르기"], "T19 하나만 담은 카드는 줄이�
 same(R.t20.rows, ["범위 풀기", "정렬"], "T20 이름의 설명과 ▾ 를 떼고, 끌어서 하는 일은 뺀다");
 same(R.t21.rows, ["지금 실행"], "T21 스위치와 줄 이름을 되풀이한 그림 단추는 행이 아니다");
 same(R.t22.rows, ["되돌리기"], "T22 마우스를 올려야 보이는 단추는 행이고, 감춘 단추는 행이 아니다");
+same(R.t24.rows, ["열기"], "T24 이름이 긴 줄의 화살표 단추는 단추가 정한 이름으로 선다");
 same([R.t23.rows, R.t23.clicks], [SURF, []], "T23 한 줄짜리 목록을 담은 카드의 머리 — 그 줄의 [⋯] 를 누르지 않는다");
 same([R.t23b.rows, R.t23b.clicks], [["카드 메뉴"], ["t23b"]], "T23 카드 제 머리의 [⋯] 는 대신 누른다(경계)");
 same(R.t15, "https://a.test/ui/?ui=classic#/k/x", "T15 액자 표식이 빠진 주소");

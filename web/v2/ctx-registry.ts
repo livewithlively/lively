@@ -136,8 +136,10 @@ const DANGER_WORD = /삭제|휴지통|지우기|제거|끊기|로그아웃|비�
 const AUTO_MAX = 8;
 const clean = (s: string | null | undefined): string => String(s || '').replace(/\s+/g, ' ').trim();
 const shown = (n: Element): boolean => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-/** 단추의 이름 — 화면에 적힌 글이 먼저다. 그림만 있는 단추는 aria-label, 그다음 title 의 첫 마디. */
+/** 단추의 이름 — 단추가 정해 둔 이름(data-ctx-name)이 있으면 그것, 없으면 화면에 적힌 글이 먼저다. 그림만 있는 단추는 aria-label, 그다음 title 의 첫 마디. */
 export function actName(b: Element): string {
+  const own = clean(b.getAttribute('data-ctx-name'));
+  if (own) return own;
   const seen = (clean((b as HTMLElement).innerText) || clean(b.textContent))   // 마우스를 올려야 보이는 단추는 innerText 가 비어 있다
     .replace(/^[^\p{L}\p{N}[(「]+\s*/u, '').replace(/\s*[→↗›»✓✕×▾▸⌄]+$/u, '');   // 글 앞뒤의 그림 글자(✓ ✕ ＋ ↗)는 이름이 아니다
   const head = (k: string): string => clean(b.getAttribute(k)).split(/\s+[—–-]\s+|[.(]/)[0].trim();
@@ -202,7 +204,7 @@ export function autoItem(target: Element, root: Element): { more?: HTMLElement; 
     if ((b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true' || b.matches(MORE_SEL + ', .hint-i, [role="switch"]') || b.closest(OWN_MENU_SEL) || !b.getClientRects().length) continue;   // 감춘 단추는 지금 못 하는 일이다
     const name = actName(b);
     if (!name || names.has(name) || name === title || (b.tagName === 'A' && !shown(b))) continue;
-    if (!clean(b.textContent) && clean(row.textContent).includes(name)) continue;   // 그림 단추가 줄 이름을 되풀이할 뿐이면 무엇을 하는지 알 수 없다
+    if (!b.hasAttribute('data-ctx-name') && !clean(b.textContent) && clean(row.textContent).includes(name)) continue;   // 그림 단추가 줄 이름을 되풀이할 뿐이면 무엇을 하는지 알 수 없다
     names.add(name);
     rows.push({ label: name, danger: DANGER_WORD.test(name) || undefined, run: () => (b as HTMLElement).click() });
   }
