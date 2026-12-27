@@ -2411,8 +2411,6 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.equal(openTargetFor("http://dev.lvly.io/ui/", GW), "external", "스킴이 다르면 다른 출처다");
     assert.equal(openTargetFor("https://dev.lvly.io:444/ui/", GW), "external", "포트가 다르면 다른 출처다");
     for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "about:blank", "", null]) assert.equal(openTargetFor(bad, GW), "deny", String(bad));
-    assert.equal(openTargetFor("slack://open", GW), "external", "팀 온보딩의 [슬랙 열기] 가 아무 일도 하지 않는다");
-    for (const bad of ["slack://open?team=T1", "slack://channel?id=C1", "slack://open/x", "slackx://open", "lively://open"]) assert.equal(openTargetFor(bad, GW), "deny", bad);
     assert.equal(openTargetFor("https://dev.lvly.io/ui/", null), "external", "게이트웨이를 모르면 아무것도 앱 안에 열지 않는다");
     // 배선: 모든 웹 컨텐츠에 같은 규칙 — window.open(child/external/deny) + 최상위 이동(will-navigate)
     const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");

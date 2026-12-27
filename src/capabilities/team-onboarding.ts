@@ -28,6 +28,7 @@ import { isAdmin } from "./principal.js";
 import { logger } from "../log.js";
 import { teamOnboardingOn } from "../org/team-onboarding/flag.js";
 import { isInstalledLiv, managedSlack, signupInstall } from "../org/team-onboarding/slack.js";
+import { slackChatUrl } from "../messenger/slack/chat-url.js";
 import { agentBridgeId, greetSlackInstaller, slackUnified } from "../messenger/slack/install.js";
 import {
   readTeamOnboarding, patchTeamOnboarding, markTeamOnboardingStep, claimGreeting, releaseGreeting, setGreetingTs,
@@ -476,6 +477,8 @@ export type TeamOnboardingView = { on: false } | {
    *  signup — 이 사람이 가입하면서 이미 추가했다(#6783). 화면은 앱 추가 단계를 세우지 않고, 리브 칸을 서버가 바로 마무리하게 한다. */
   slack_app: { name: string; create_url: string | null; unified?: boolean; installed?: boolean; signup?: boolean; install_tool?: string | null; team_name?: string | null };
   greeting: { channel: string; posted: boolean } | null;
+  /** 끝난 뒤 [슬랙 열기] 가 여는 리브와의 1:1 대화 주소 — 끝나기 전이거나 앱 · 팀을 모르면 null(#6911). */
+  chat_url: string | null;
   external_notice: string;
 };
 
@@ -490,6 +493,7 @@ export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardin
   if (!(await d.flagOn().catch(() => false))) return { on: false };
   const st = await d.readState();
   const liv = isAdmin(user) && !st.done_at ? await livInstall(d, st, user.userId) : null;
+  const slack = st.done_at && st.bridge_id ? (await d.getBridge(st.bridge_id).catch(() => null))?.slack_app : null;
   const signup = !!liv?.bridge && await d.signupInstall(liv.bridge.id, user.userId).catch(() => false);
   return {
     on: true, can_run: isAdmin(user) && !st.done_at, done: !!st.done_at, done_at: st.done_at, mine: !!st.done_at && st.done_by === user.userId,
@@ -501,6 +505,7 @@ export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardin
       ...(slackUnified() && liv.canInstall ? { unified: true } : {}), installed: !!liv.bridge, ...(signup ? { signup: true } : {}), team_name: liv.teamName,
       install_tool: liv.canInstall ? "org_messenger_install" : null } : teamSlackApp(),
     greeting: st.greeting ? { channel: st.greeting.channel, posted: !!st.greeting.ts } : null,
+    chat_url: slackChatUrl(slack?.app_id, slack?.team_id),
     external_notice: EXTERNAL_NOTICE,
   };
 }

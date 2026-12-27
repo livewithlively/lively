@@ -2444,10 +2444,17 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     };
     return [{ title: HUB_COPY.sApps, items: groups.apps.map(item) }, { title: HUB_COPY.sCode, items: groups.code.map(item) }, { title: HUB_COPY.sDb, items: groups.db.map(item) }];
   }
-  /** 슬랙 앱을 여는 주소 — `slack://open` 을 막던 옛 데스크톱 앱(opensSlack 표시가 없다)에서는 슬랙의 웹 주소로 연다(그 앱은 http 주소만 밖으로 보낸다). */
-  function teamSlackUrl(): string {
-    const d = (window as unknown as { livelyDesktop?: { opensSlack?: unknown } }).livelyDesktop;
-    return d && d.opensSlack !== true ? 'https://app.slack.com/client' : 'slack://open';
+  /**
+   * [슬랙 열기] 의 주소 — 리브와의 대화. 브라우저로 열고, 슬랙 앱으로 갈지 브라우저로 볼지는 슬랙의 화면에 맡긴다(원준 2026-12-28).
+   *  종전 `slack://open` 은 슬랙 앱이 없는 컴퓨터에서 아무 일도 하지 않았다. 대화 주소를 모르면 웹 슬랙의 첫 화면이다.
+   */
+  let teamChat = 'https://app.slack.com/client';
+  function teamChatLoad(): void {
+    void api('/api/ui/me/team-onboarding').then((v: any) => {
+      if (gone || !v || typeof v.chat_url !== 'string' || !v.chat_url.startsWith('https://slack.com/')) return;
+      teamChat = v.chat_url;
+      planHost.querySelector('.cnh-slack-open')?.setAttribute('href', teamChat);
+    }).catch(() => { /* 비치명 — 웹 슬랙을 연다 */ });
   }
   /** 끝 흐름에서 선 자리 — 이 기기 · 이 사람. 새로고침 · 앱을 껐다 켜기 뒤에도 같은 장이 같은 선택으로 선다. 도구를 연결하는 동안은 고른 도구가 켜진 도구 장으로 적는다(teamLinking) — 연결하다 새로고침해도 고른 것이 사라지지 않는다. */
   const TEAM_END_STORE = 'lively_team_end';
@@ -3201,8 +3208,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       //  도구를 연결하다 새로고침한 차례가 이제 끝났다 — 적어 둔 도구 장이 아니라 그다음(설문)이다.
       const spot: TeamEndSpot | null = !teamEnd && at?.stage === 'tools' && RUN.plan.some((x) => teamTool(x)) ? { stage: 'survey', channels: null, tools: [] } : at;
       if (!teamEnd && spot && spot !== at) { teamLinking = null; teamEndKeep(spot); }
+      if (!teamEnd) teamChatLoad();
       if (!teamEnd) teamEnd = teamEndFlow({ ws: wsName(), spot, moved: teamEndKeep, close: closeFinished, connect: (keys) => teamConnect(keys), toolErr: teamToolErr,
-        channels: { load: teamChannelsLoad, save: teamChannelsSave }, tools: teamToolGroups, slackUrl: teamSlackUrl(),
+        channels: { load: teamChannelsLoad, save: teamChannelsSave }, tools: teamToolGroups, slackUrl: () => teamChat,
         survey: (id) => { void api('/api/ui/me/team-onboarding/survey', { method: 'POST', body: JSON.stringify({ choice: id }) }).catch(() => null); } });
       if (teamLinking) { teamLinking = null; teamEndKeep({ stage: teamEnd.stage(), channels: null, tools: [] }); }   // 도구 연결이 끝났다 — 이제부터는 선 장 그대로 적는다
       teamToolErr = '';
