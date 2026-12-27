@@ -6,11 +6,11 @@
 <meta name="color-scheme" content="light dark">
 <title>Lively</title>
 <!--
-  앱 자체의 시작 화면. 글자 로고는 늘 화면 한가운데에 서 있고, 나머지는 <html data-view> 로 가른다(#6916):
+  앱 자체의 시작 화면. 글자 로고는 늘 있고, 나머지는 <html data-view> 로 가른다(#6916):
     opening — 로고만. 켜면 늘 이 모습으로 선다. 로그인한 사람은 이대로 지난번 워크스페이스로 넘어간다(로그인 화면을 보지 않는다).
     login   — 로그인 전과 로그아웃 뒤. 로고 아래에 소개 글이, 맨 아래에 단추가 나타난다.
     stuck   — 워크스페이스를 열지 못했을 때. 다시 시도하거나 새로 로그인한다.
-  아이폰은 켜지는 동안 네이티브 덮개(LivelyLaunchCover.swift)가 이 화면까지 가린다. 로고의 크기와 자리, 바탕색이 덮개와 같아서 덮개가 걷혀도 로고는 그대로 있다.
+  아이폰은 켜지는 동안 네이티브 덮개(LivelyLaunchCover.swift)가 이 화면까지 가린다. 로고의 크기와 바탕색이 덮개와 같다. 덮개는 걷힐 때 제 로고를 이 화면의 로고 자리로 옮긴다(셸이 자리를 알린다).
   이 화면은 글과 단추만 둔다. 무엇을 할지는 셸(lively-shell.js · 원본 mobile/src/shell/main.mjs)이 정한다 — 이 파일에 판단을 두지 않는다.
   색은 브랜드 키트 v1(#4526): 민트 #16C79A 는 로고의 점에만 쓴다 · 잉크 #15233B(글자 · 단추) · 슬레이트 #5A6B85. 어두운 바탕은 웹 화면과 같은 #111726, 민트는 #36E0A8.
   로고 그림은 assets/launch-logo.svg 와 같다.
@@ -32,9 +32,9 @@
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
     font-family: "Lively Hangul", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", Roboto, sans-serif;
     -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
-  /* 위아래 절반으로 나누고 로고를 그 경계에 건다 — 화면 한가운데다. 화면이 낮아 아래 절반이 모자라면 위가 줄어 로고가 올라간다. */
+  /* 위아래로 나누고 로고를 그 경계에 건다 — 로고만 있을 때는 한가운데, 글과 단추가 있을 때는 조금 위다. 화면이 낮아 아래가 모자라면 위가 줄어 로고가 더 올라간다. */
   main { height: 100%; display: flex; flex-direction: column; align-items: center; }
-  .top { flex: 0 1 50%; min-height: calc(env(safe-area-inset-top) + 44px); display: flex; align-items: flex-end; }
+  .top { flex: 0 1 38%; min-height: calc(env(safe-area-inset-top) + 44px); display: flex; align-items: flex-end; }
   .logo { width: 168px; height: 46px; transform: translateY(50%); overflow: visible; }
   .letters { fill: var(--logo); }
   .dot circle { fill: var(--mint); }
@@ -47,6 +47,7 @@
   @keyframes breathe { 50% { transform: scale(var(--grow)); } }
   @media (prefers-reduced-motion: reduce) { html[data-view="opening"] .r1, html[data-view="opening"] .r2 { animation: none; } }
   #panel { flex: 1 0 auto; width: 100%; max-width: 440px; padding: 43px 24px calc(env(safe-area-inset-bottom) + 20px); display: flex; flex-direction: column; text-align: center; }
+  html[data-view="opening"] .top { flex-basis: 50%; }
   html[data-view="opening"] #panel { display: none; }
   html:not([data-view="stuck"]) #retry, html[data-view="stuck"] .lead { display: none; }
   .lead, #status { margin: 0 auto; max-width: 320px; font-size: 16px; line-height: 1.55; word-break: keep-all; text-wrap: balance; }

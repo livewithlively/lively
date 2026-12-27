@@ -56,10 +56,10 @@ async function runShell({ href, native = true, platform = "ios", store = {}, ans
     status: { textContent: "" },
     login: { disabled: false, handlers: [], addEventListener(ev, cb) { this.handlers.push(cb); } },
     retry: { handlers: [], addEventListener(ev, cb) { this.handlers.push(cb); } },
-    ...(/^(capacitor|https):\/\/localhost/.test(href) ? { opening: {} } : {}),   // 앱 자체 화면에만 있다
+    ...(/^(capacitor|https):\/\/localhost/.test(href) ? { opening: { style: {}, getBoundingClientRect: () => ({ x: 117, y: 285, width: 168, height: 46 }) } } : {}),   // 앱 자체 화면에만 있다
     ...(page || {}),                                          // 워크스페이스 문서의 #app · #gate
   };
-  const fake = { calls: [], listeners: {}, store: { ...store }, answers, native, platform };
+  const fake = { calls: [], listeners: {}, store: { ...store }, answers: { "LivelyLaunch.status": () => ({ covered: true }), ...answers }, native, platform };
   const docListeners = {};
   const document = {
     readyState: "complete",
@@ -457,7 +457,7 @@ test("S33 홈 — 로고의 점이 앉을 자리를 알리고, 앉을 때까지 
   const hidden = pulse({ x: 0, y: 0, width: 0, height: 0 }), at = { x: 339, y: 361, width: 29, height: 29 }, dot = pulse(at);
   let land;
   const s = await runShell({ href: HOME, page: { app: { hidden: false } }, seats: [hidden.el, dot.el], top: dot.inside, fast: 4, answers: { "LivelyLaunch.hide": () => new Promise((r) => { land = r; }) } });
-  assert.deepEqual({ ...s.fake.calls.find((c) => c[0] === "LivelyLaunch.hide")[1] }, at);
+  assert.deepEqual({ ...s.fake.calls.find((c) => c[0] === "LivelyLaunch.hide")[1] }, { kind: "dot", ...at });
   assert.equal(dot.el.style.visibility, "hidden");
   land();
   await s.wait(20);
@@ -479,4 +479,23 @@ test("S35 점이 다른 것에 가렸거나 화면에 없으면 자리를 주지
     assert.deepEqual({ ...s.fake.calls.find((c) => c[0] === "LivelyLaunch.hide")[1] }, {});
     assert.equal(dot.el.style.visibility, undefined);
   }
+});
+
+test("S36 로그인 화면으로 열릴 때 — 덮개의 로고가 옮겨 갈 자리를 알리고, 그동안 화면의 로고를 숨긴다", async () => {
+  let land;
+  const s = await runShell({ href: "capacitor://localhost/", answers: { "LivelyLaunch.hide": () => new Promise((r) => { land = r; }) } });
+  await s.wait(150);
+  assert.equal(s.html.view, "login");
+  assert.deepEqual({ ...s.fake.calls.find((c) => c[0] === "LivelyLaunch.hide")[1] }, { kind: "logo", x: 117, y: 285, width: 168, height: 46 });
+  assert.equal(s.els.opening.style.visibility, "hidden");
+  land();
+  await s.wait(20);
+  assert.equal(s.els.opening.style.visibility, "");
+});
+
+test("S37 덮개가 이미 걷혔으면 — 화면의 로고를 숨겼다 보이지 않는다", async () => {
+  const s = await runShell({ href: "capacitor://localhost/?signed_out=1", answers: { "LivelyLaunch.status": () => ({ covered: false }) } });
+  assert.equal(s.html.view, "login");
+  assert.ok(s.covered());                                     // hide 를 부르지 않았다
+  assert.equal(s.els.opening.style.visibility, undefined);
 });

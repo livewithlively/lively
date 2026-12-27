@@ -15,7 +15,7 @@ export const SHOWN_MS = 10000;
 export const SETTLE_MS = 1200;
 /** 지나가는 주소(계정 서버의 입장 · 교환)가 다음 문서로 넘어갈 때까지 봐주는 시간. */
 export const PASSING_MS = 1500;
-/** 점이 앉았다는 답이 오지 않아도 이만큼 지나면 웹의 점을 다시 보인다(네이티브의 비행은 0.62초). */
+/** 앉았다는 답이 오지 않아도 이만큼 지나면 웹의 그림을 다시 보인다(네이티브가 옮기는 시간은 0.62초). */
 export const LAND_MS = 1500;
 const STEP_MS = 40;
 
@@ -60,7 +60,14 @@ export function launchSeat(doc) {
     const { x, y, width, height } = el.getBoundingClientRect();
     if (width < 8 || height < 8) continue;
     const top = doc.elementFromPoint(x + width / 2, y + height / 2);
-    if (top && (el.contains(top) || top.contains(el))) return { el, at: { x, y, width, height } };
+    if (top && (el.contains(top) || top.contains(el))) return { el, at: { kind: "dot", x, y, width, height } };
   }
   return null;
+}
+
+/** 시작 화면(www/index.html)의 로고 — 덮개의 로고가 그 자리로 옮겨 간다. 웹 화면은 시계 줄 아래에서 시작해 두 로고의 자리가 다르다. */
+export function logoSeat(doc) {
+  const el = doc.getElementById("opening");
+  const { x, y, width, height } = el.getBoundingClientRect();
+  return width && height ? { el, at: { kind: "logo", x, y, width, height } } : null;
 }

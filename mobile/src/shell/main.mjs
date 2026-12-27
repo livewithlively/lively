@@ -27,7 +27,7 @@ import {
 } from "../../../kit/client-core/account.mjs";
 import { pushTapUrl } from "../../../kit/client-core/push.mjs";
 import { pageKind, workspaceHome, startTarget, startNotice, pendingAlive, localNotificationId } from "./pages.mjs";
-import { until, workspaceDrawn, launchSeat, STUCK_MS, PASSING_MS, LAND_MS } from "./launch.mjs";
+import { until, workspaceDrawn, launchSeat, logoSeat, STUCK_MS, PASSING_MS, LAND_MS } from "./launch.mjs";
 import { newLoginKeys, newInstallationSecret, uuidv4 } from "./crypto.mjs";
 
 /* global __LIVELY_ENV__ */
@@ -99,12 +99,15 @@ async function syncShare(home) {
 
 /**
  * 덮개를 걷는다 — 이미 걷었으면 네이티브가 아무 일도 하지 않는다. 덮개를 모르는 옛 앱에서는 부름이 실패하고 끝난다.
- *  seat(launchSeat)를 주면 로고의 점이 그 자리로 날아가 앉는다. 앉을 때까지 웹의 점은 숨겨 둔다 — 점이 둘로 보이지 않게.
+ *  seat(launchSeat · logoSeat)를 주면 덮개의 점이나 로고가 그 자리로 옮겨 간다. 앉을 때까지 웹의 것은 숨겨 둔다 — 둘로 보이지 않게.
  */
 async function hideCover(seat = null) {
   if (platform() !== "ios") return;
-  if (seat) seat.el.style.visibility = "hidden";
-  try { await Promise.race([LivelyLaunch.hide(seat ? seat.at : {}), new Promise((r) => setTimeout(r, LAND_MS))]); } catch { /* 네이티브의 한도가 걷는다 */ }
+  try {
+    if (seat && !(await LivelyLaunch.status()).covered) return;
+    if (seat) seat.el.style.visibility = "hidden";
+    await Promise.race([LivelyLaunch.hide(seat ? seat.at : {}), new Promise((r) => setTimeout(r, LAND_MS))]);
+  } catch { /* 네이티브의 한도가 걷는다 */ }
   if (seat) seat.el.style.visibility = "";
 }
 
@@ -130,7 +133,7 @@ async function showStart(view, text) {
   if (text !== undefined) say(text);
   if (view === "opening") return;
   await painted();
-  await hideCover();
+  await hideCover(logoSeat(document));
 }
 
 /** 계정 서버가 이 기기를 알아볼 이름 — 사람이 «내 기기» 목록에서 알아볼 만큼만(모델명까지 캐지 않는다). */

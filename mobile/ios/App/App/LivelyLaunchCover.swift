@@ -3,28 +3,29 @@ import UIKit
 import Capacitor
 
 /// 앱을 켤 때의 화면 (#6916) — 시스템 첫 화면(LaunchScreen)의 글자 로고를 같은 자리에서 이어받는다. 로고 끝의 점이 숨 쉬다가,
-/// 워크스페이스가 다 그려지면 그 점이 홈의 보내기 단추로 날아가 앉으며 화면이 드러난다.
+/// 워크스페이스가 다 그려지면 그 점이 홈의 보내기 단추로 날아가 앉으며 화면이 드러난다. 로그인 화면으로 열릴 때는 로고가 그 화면의 로고 자리로 옮겨 간다.
 ///
 /// 종전엔 이미 로그인한 사람에게도 앱 자체의 로그인 화면(www/index.html)이 먼저 보이고, 그 아래에 «여는 중» 한 줄이 붙었다.
 /// 이 덮개는 그 화면 · 문서 넘어가기 · 웹의 부팅을 모두 가린다.
 ///
-/// 언제 걷을지, 점이 어디에 앉을지는 여기서 정하지 않는다 — 셸(lively-shell.js)이 `LivelyLaunch.hide` 로 알린다(워크스페이스가 그려졌다 · 로그인이 필요하다 · 열지 못했다).
+/// 언제 걷을지, 무엇이 어디로 갈지는 여기서 정하지 않는다 — 셸(lively-shell.js)이 `LivelyLaunch.hide` 로 알린다(워크스페이스가 그려졌다 · 로그인이 필요하다 · 열지 못했다).
 /// 셸이 끝내 알리지 못할 때(웹뷰가 죽었다)만 `limit` 뒤에 스스로 걷는다. 셸이 기다리는 한도(main.mjs STUCK_MS + SHOWN_MS)보다 길다.
 final class LivelyLaunch: ObservableObject {
     enum Stage { case waiting, opening, done }
     static let shared = LivelyLaunch()
     static let limit: TimeInterval = 25
     @Published private(set) var stage = Stage.waiting
-    /// 점이 앉을 자리(창 좌표). 없으면 로고째로 옅어지며 걷힌다.
-    private(set) var seat: CGRect?
+    /// 아래 화면에 있는 같은 그림의 자리(창 좌표). 점이나 로고가 그리로 옮겨 간다. 없으면 제자리에서 옅어진다.
+    enum Seat { case dot(CGRect), logo(CGRect) }
+    private(set) var seat: Seat?
     private var landed = false, waiters: [() -> Void] = []
 
     private init() {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.limit) { [weak self] in self?.hide() }
     }
 
-    /// `then` 은 점이 자리에 앉은 순간(앉을 자리가 없으면 옅어지기 시작할 때) 부른다 — 웹이 가려 둔 제 점을 그때 다시 보인다.
-    func hide(seat: CGRect? = nil, then: @escaping () -> Void = {}) {
+    /// `then` 은 자리에 앉은 순간(자리가 없으면 옅어지기 시작할 때) 부른다 — 웹이 가려 둔 제 그림을 그때 다시 보인다.
+    func hide(seat: Seat? = nil, then: @escaping () -> Void = {}) {
         if landed { then(); return }
         waiters.append(then)
         if stage == .waiting { self.seat = seat; stage = .opening }
@@ -38,23 +39,32 @@ final class LivelyLaunch: ObservableObject {
     func finish() { stage = .done }
 }
 
-/// 셸이 부르는 다리 — `LivelyLaunch.hide({ x, y, width, height })`. 자리는 웹 화면의 좌표이고 생략할 수 있다. 이미 걷었으면 아무 일도 없다.
+/// 셸이 부르는 다리 — `LivelyLaunch.hide({ kind: "dot" | "logo", x, y, width, height })`. 자리는 웹 화면의 좌표이고 생략할 수 있다. 이미 걷었으면 아무 일도 없다.
 @objc(LivelyLaunchPlugin)
 public class LivelyLaunchPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "LivelyLaunchPlugin"
     public let jsName = "LivelyLaunch"
-    public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise)]
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise),
+    ]
+
+    /// 아직 덮고 있나 — 이미 걷힌 뒤라면 셸이 제 그림을 숨기지 않는다(숨겼다 보이면 깜박인다).
+    @objc func status(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { call.resolve(["covered": LivelyLaunch.shared.stage == .waiting]) }
+    }
 
     @objc func hide(_ call: CAPPluginCall) {
         DispatchQueue.main.async { LivelyLaunch.shared.hide(seat: self.seat(call)) { call.resolve() } }
     }
 
-    private func seat(_ call: CAPPluginCall) -> CGRect? {
+    private func seat(_ call: CAPPluginCall) -> LivelyLaunch.Seat? {
         guard let web = bridge?.webView, web.window != nil,
               let x = call.getDouble("x"), let y = call.getDouble("y"),
               let width = call.getDouble("width"), let height = call.getDouble("height"), width > 0, height > 0 else { return nil }
         let inset = web.scrollView.adjustedContentInset        // 웹의 (0, 0) 은 이만큼 안쪽에서 시작한다
-        return web.convert(CGRect(x: x + inset.left, y: y + inset.top, width: width, height: height), to: nil)
+        let place = web.convert(CGRect(x: x + inset.left, y: y + inset.top, width: width, height: height), to: nil)
+        return call.getString("kind") == "logo" ? .logo(place) : .dot(place)
     }
 }
 
@@ -85,8 +95,9 @@ private struct LivelyLaunchSurface: UIViewRepresentable {
 /// 글자 로고와 그 끝의 점(후광). 모양의 정본은 브랜드 키트 v1(#4526)의 가로 로고다 — 그림은 scripts/gen-launch-mark.swift 가 짓고 점만 여기서 그린다.
 ///
 /// 기다리는 동안: 후광 두 겹이 숨 쉰다. 글자와 점은 서 있다.
-/// 걷을 때: 글자와 바탕이 옅어지고, 점은 보내기 단추의 점 자리로 옮겨 가 그 크기가 된다. 앉으면 후광이 한 번 번지고 웹의 점이 이어받는다.
-///         앉을 자리가 없으면 통째로 옅어진다 — 로그인 화면(www/index.html)은 같은 자리에 같은 로고가 있어 글과 단추만 나타난다.
+/// 홈으로 걷을 때: 글자와 바탕이 옅어지고, 점은 보내기 단추의 점 자리로 옮겨 가 그 크기가 된다. 앉으면 후광이 한 번 번지고 웹의 점이 이어받는다.
+/// 로그인 화면으로 걷을 때: 바탕이 옅어지며 글과 단추가 나타나고, 로고는 그 화면(www/index.html)의 로고 자리로 옮겨 간다.
+/// 자리가 없으면(세션 화면 등) 통째로 옅어진다.
 /// 움직임은 전부 Core Animation 이 그린다 — 웹 화면이 뜨느라 앱이 바빠도 끊기지 않는다.
 final class LivelyLaunchView: UIView {
     static let logoSize = CGSize(width: 168, height: 46)        // LaunchScreen.storyboard · www/index.html 의 로고 크기와 같다
@@ -125,8 +136,8 @@ final class LivelyLaunchView: UIView {
         super.layoutSubviews()
         back.frame = bounds
         letters.bounds = CGRect(origin: .zero, size: Self.logoSize)
+        guard !opening else { return }                          // 옮겨 가는 중에는 갈 자리가 정해져 있다
         letters.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        guard !opening else { return }                          // 날아가는 중에는 앉을 자리가 정해져 있다
         still { mark.position = CGPoint(x: bounds.midX + Self.dotOffset.x, y: bounds.midY + Self.dotOffset.y) }
     }
 
@@ -191,7 +202,7 @@ final class LivelyLaunchView: UIView {
     }
 
     /// 걷는다 — 지금 보이는 크기에서 이어 간다(숨 쉬던 도중이어도 튀지 않는다).
-    func open(seat: CGRect?, landed: @escaping () -> Void, completion: @escaping () -> Void) {
+    func open(seat: LivelyLaunch.Seat?, landed: @escaping () -> Void, completion: @escaping () -> Void) {
         guard !opening else { return }
         opening = true
         accessibilityViewIsModal = false
@@ -200,26 +211,38 @@ final class LivelyLaunchView: UIView {
             UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseInOut, animations: { self.alpha = 0 }, completion: { _ in completion() })
             return
         }
-        let end = convert(seat, from: nil)
         let out = CAMediaTimingFunction(controlPoints: 0.33, 1, 0.68, 1), inOut = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.55, 1)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in
             landed()
             guard let self else { completion(); return }
-            self.touchDown(completion)
+            if case .dot = seat { self.touchDown(completion) } else {
+                UIView.animate(withDuration: 0.12, animations: { self.alpha = 0 }, completion: { _ in completion() })
+            }
         }
-        move(letters.layer, "opacity", to: 0, over: 0.18, out)
         move(back.layer, "opacity", to: 0, over: 0.32, after: 0.08, inOut)
         for disc in [inner, outer] {
             move(disc, "transform.scale", to: 1, over: 0.25, out)
             disc.removeAnimation(forKey: "breath")
         }
-        //  가로보다 세로가 먼저 움직여 곧은 선이 아니라 살짝 휜 길로 간다.
-        let across = CAMediaTimingFunction(controlPoints: 0.55, 0, 0.1, 1)
-        move(mark, "position.y", to: end.midY, over: Self.flight, CAMediaTimingFunction(controlPoints: 0.35, 0, 0.1, 1))
-        move(mark, "position.x", to: end.midX, over: Self.flight, across)
-        move(mark, "transform.scale", to: end.width / Self.seatUnits, over: Self.flight, across)
+        let up = CAMediaTimingFunction(controlPoints: 0.35, 0, 0.1, 1)
+        switch seat {
+        case .dot(let place):
+            let end = convert(place, from: nil)
+            move(letters.layer, "opacity", to: 0, over: 0.18, out)
+            //  가로보다 세로가 먼저 움직여 곧은 선이 아니라 살짝 휜 길로 간다.
+            let across = CAMediaTimingFunction(controlPoints: 0.55, 0, 0.1, 1)
+            move(mark, "position.y", to: end.midY, over: Self.flight, up)
+            move(mark, "position.x", to: end.midX, over: Self.flight, across)
+            move(mark, "transform.scale", to: end.width / Self.seatUnits, over: Self.flight, across)
+        case .logo(let place):
+            let end = convert(place, from: nil)
+            for (item, dx, dy) in [(letters.layer, 0, 0), (mark, Self.dotOffset.x, Self.dotOffset.y)] as [(CALayer, CGFloat, CGFloat)] {
+                move(item, "position.x", to: end.midX + dx, over: Self.flight, up)
+                move(item, "position.y", to: end.midY + dy, over: Self.flight, up)
+            }
+        }
         CATransaction.commit()
     }
 
