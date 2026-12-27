@@ -20,6 +20,7 @@ import { copyName, finderKey, isMacPlatform, keyHint, navIndex, typeChar, typeSe
 import { createPreviewKit } from './file-preview.js';
 import { placeChildren, reuseKeyed, type KeyedCard } from './keyed-cards.js';   // #4135 — 제자리 되그리기(바뀐 카드만 새로)
 import { closeCtxMenu, showCtxMenu, type CtxRow } from './ctx-menu.js';
+import { PHONE_MQ } from '../lib/phone-layout.js';
 import type { Part, PartCtx } from './panes-parts.js';
 import { requestOpenRoute } from './ctx-registry.js';
 
@@ -131,6 +132,10 @@ export function filesPart(ctx: FilesCtx): Part {
   const rel = (name: string): string => (cwd ? cwd + '/' + name : name);
   //  손가락 기기(hover 없음 · coarse) — 판정은 **포인터**로, 폭으로 하지 않는다(iPad+트랙패드·미리보기 프레임은 마우스다).
   const coarse = window.matchMedia('(hover: none) and (pointer: coarse)');
+  //  손으로 쓰는 자리(폰 폭 · 손가락 기기) — 우클릭도 단축키도 없다. 여기서는 일이 두 [⋯] 로 갈린다(#6565, 원준 2026-12-27 «정리좀 해야하지 않겠냐»):
+  //   파일의 [⋯] = **그 파일에 하는 일**(fileRows) · 도구 줄의 [⋯] = **이 폴더에 하는 일**(붙여넣기 · 정렬 · 보기 …). 종전엔 파일의 [⋯] 하나에 열넷이 다 있었다.
+  const phone = window.matchMedia(PHONE_MQ);
+  const handy = (): boolean => coarse.matches || phone.matches;
   const selItems = (): FileItem[] => ordered.filter((f) => sel.has(f.path));
   const dirOf = (p2: string): string => (p2.includes('/') ? p2.slice(0, p2.lastIndexOf('/')) : '');
   const baseOf = (p2: string): string => p2.slice(p2.lastIndexOf('/') + 1);
@@ -185,20 +190,19 @@ export function filesPart(ctx: FilesCtx): Part {
 
   // ── 메뉴 단추 — 다시 누르면 닫힌다(열린 메뉴는 밖을 누르는 순간 닫히므로, 방금 이 단추로 닫힌 것이면 다시 열지 않는다) ──
   let menuBy: HTMLElement | null = null, menuClosedAt = 0;
-  function menuFrom(btn: HTMLElement, rows: CtxRow[]): void {
+  function menuFrom(btn: HTMLElement, rows: CtxRow[], title?: string, sub?: string): void {
     if (menuBy === btn && performance.now() - menuClosedAt < 350) { menuBy = null; return; }
     const r = btn.getBoundingClientRect();
     btn.setAttribute('aria-expanded', 'true');
     menuBy = btn;
-    showCtxMenu(r.left, r.bottom + 4, rows, { onClose: () => { btn.setAttribute('aria-expanded', 'false'); menuClosedAt = performance.now(); } });
+    showCtxMenu(r.left, r.bottom + 4, rows, { ...(handy() ? { title, sub } : {}), onClose: () => { btn.setAttribute('aria-expanded', 'false'); menuClosedAt = performance.now(); } });
   }
   const upRows = (): CtxRow[] => [
     { label: '파일 올리기…', icon: 'upload', run: () => upIn.click() },
     ...(upDirSupported() ? [{ label: '폴더 올리기…', icon: 'folderup', run: () => upDirIn.click() }] : []),
-    { sep: true, label: '' },
-    { head: true, label: '파일·폴더를 이 칸에 끌어다 놓아도 올라갑니다.' },
+    ...(handy() ? [] : [{ sep: true, label: '' }, { head: true, label: '파일·폴더를 이 칸에 끌어다 놓아도 올라갑니다.' }]),
   ];
-  upCar.onclick = () => menuFrom(upGrp, upRows());
+  upCar.onclick = () => menuFrom(upGrp, upRows(), '올리기');
 
   const setView = (v: 'icon' | 'list'): void => { if (view === v) return; view = v; lsSet(FV_VIEW, view); paintTools(); render(); };
   const setSize = (px: number): void => { iconSz = px; lsSet(FV_SIZE, String(iconSz)); sizeIn.value = String(Math.max(0, ICON_STEPS.indexOf(iconSz))); body.style.setProperty('--pn-fsz', iconSz + 'px'); };
@@ -222,15 +226,24 @@ export function filesPart(ctx: FilesCtx): Part {
     { label: '아이콘', checked: view === 'icon', run: () => setView('icon') },
     { label: '목록', checked: view === 'list', run: () => setView('list') },
   ];
-  const sizeRows = (): CtxRow[] => ICON_STEPS.map((px, i) => ({ label: SIZE_LABEL[i] || String(px), checked: px === iconSz, keep: true, run: () => setSize(px) }));
-  sortBtn.onclick = () => menuFrom(sortBtn, sortRows());
+  const sizeRows = (): CtxRow[] => ICON_STEPS.map((px, i) => ({ label: SIZE_LABEL[i] || String(px), checked: px === iconSz, keep: !handy(), run: () => setSize(px) }));
+  sortBtn.onclick = () => menuFrom(sortBtn, sortRows(), '정렬 기준');
   moreBtn.onclick = () => {
     const rows: CtxRow[] = [];
-    if (mkBtn.classList.contains('pn-fold')) rows.push({ label: '새 폴더', hint: keyHint('newFolder', MAC), run: () => void newFolder() });
-    if (sortBtn.classList.contains('pn-fold')) rows.push({ label: '정렬 기준', sub: sortRows() });
-    if (viewBtn.classList.contains('pn-fold')) rows.push({ label: '보기', sub: viewRows() });
-    if (sizeIn.classList.contains('pn-fold') && view === 'icon') rows.push({ label: '아이콘 크기', sub: sizeRows() });
-    menuFrom(moreBtn, rows);
+    const h = handy(), folded = (n: HTMLElement): boolean => n.classList.contains('pn-fold');
+    const ic = (name: string): string | undefined => (h ? name : undefined);
+    if (folded(mkBtn)) rows.push({ label: '새 폴더', icon: ic('folder'), hint: keyHint('newFolder', MAC), run: () => void newFolder() });
+    if (h) {
+      rows.push({ label: FILE_CLIP ? `붙여넣기 (${FILE_CLIP.items.length}개)` : '붙여넣기', icon: 'insert', run: () => void pasteFromApi() });
+      rows.push({ label: cwd ? '이 폴더 전체 내려받기 (zip)' : '자료 전체 내려받기 (zip)', icon: 'download', run: () => void downloadZip([cwd]) });
+      rows.push({ sep: true, label: '' });
+    }
+    if (folded(sortBtn)) rows.push({ label: '정렬 기준', icon: ic('sliders'), hint: h ? SORT_LABEL[sortKey] : undefined, sub: sortRows() });
+    if (folded(viewBtn)) rows.push({ label: '보기', icon: ic(view === 'icon' ? 'grid' : 'rows'), hint: h ? (view === 'icon' ? '아이콘' : '목록') : undefined, sub: viewRows() });
+    //  크기 막대는 손가락 기기에서 숨겨져 있다(50-mobile.css .pn-fsize) — 접혔는지를 묻지 않고 늘 여기 둔다.
+    if ((h || folded(sizeIn)) && view === 'icon') rows.push({ label: '아이콘 크기', icon: ic('expand'), hint: h ? SIZE_LABEL[ICON_STEPS.indexOf(iconSz)] : undefined, sub: sizeRows() });
+    if (h && undos.length) rows.push({ sep: true, label: '' }, { label: '되돌리기', icon: 'undo', hint: undos[undos.length - 1].label, run: () => void undo() });
+    menuFrom(moreBtn, rows, cwd ? baseOf(cwd) : (ctx.rootLabel || '자료'), `${items.length}개`);
   };
   function paintTools(): void {
     viewBtn.replaceChildren(pnIcon(view === 'icon' ? 'rows' : 'grid', 'pn-i sm'));
@@ -250,7 +263,7 @@ export function filesPart(ctx: FilesCtx): Part {
   function fitTools(): void {
     if (!tools.isConnected) return;
     for (const n of FOLD) n.classList.remove('pn-fold');
-    moreBtn.hidden = true;
+    moreBtn.hidden = !handy();   // 손으로 쓰는 자리에선 폴더에 하는 일이 사는 자리라 늘 선다
     const over = (): boolean => tools.scrollWidth > tools.clientWidth + 1;
     if (!over()) return;
     moreBtn.hidden = false;
@@ -278,7 +291,7 @@ export function filesPart(ctx: FilesCtx): Part {
     if (ctx.dead()) return;
     upToast(r);
     //  올린 것은 되돌리기로 지우지 않는다 — 지우는 것은 사람이 삭제로 한다(확인창이 무엇이 사라지는지 말한다).
-    pushUndo('올리기', undefined, '올린 파일은 되돌리기로 지우지 않아요 — 지우려면 골라서 ' + keyHint('delete', MAC) + ' 를 누르세요.');
+    pushUndo('올리기', undefined, handy() ? '올린 파일은 되돌리기로 지우지 않아요. 지우려면 파일의 ⋯ 에서 삭제를 고르세요.' : '올린 파일은 되돌리기로 지우지 않아요 — 지우려면 골라서 ' + keyHint('delete', MAC) + ' 를 누르세요.');
     //  올린 것 중 이 폴더에 바로 든 것들을 골라 둔다(파인더가 붙여넣은 것을 골라 두는 것과 같다).
     selectAfter = [...new Set(list.map((u) => (dirOf(u.rel) === cwd ? u.rel : (cwd ? cwd + '/' : '') + u.rel.slice(cwd ? cwd.length + 1 : 0).split('/')[0])))];
     sig = ''; void load();
@@ -423,7 +436,7 @@ export function filesPart(ctx: FilesCtx): Part {
   function pasteClip(move: boolean): Promise<void> { return op(() => pasteClipNow(move)); }
   async function pasteClipNow(move: boolean): Promise<void> {
     const clip = FILE_CLIP;
-    if (!clip || !clip.items.length) { toast('붙여넣을 자료가 없어요 — 먼저 ' + keyHint('copy', MAC) + ' 로 복사하세요.', true); return; }
+    if (!clip || !clip.items.length) { toast(handy() ? '붙여넣을 자료가 없어요. 파일의 ⋯ 에서 먼저 복사하세요.' : '붙여넣을 자료가 없어요 — 먼저 ' + keyHint('copy', MAC) + ' 로 복사하세요.', true); return; }
     if (!(ctx.id > 0)) return;
     if ((move || clip.mode === 'cut') && clip.pid === ctx.id) {
       //  잘라내기 → 붙여넣기 = 옮기기(탐색기). 같은 폴더에 붙이면 아무 일도 없다.
@@ -446,7 +459,8 @@ export function filesPart(ctx: FilesCtx): Part {
     const clip = FILE_CLIP;
     //  운영체제 클립보드에도 이름을 적는다 — ⌘V 가 «아직 이것» 인지 가르는 표식이고, 세션 입력칸에 붙이면 이름이 들어간다.
     try { void navigator.clipboard?.writeText(marker).then(() => { clip.osOk = true; }, () => { /* 권한 없음 — 이 페이지 것만 쓴다 */ }); } catch (_) { /* noop */ }
-    toast(mode === 'cut' ? `${list.length}개를 잘라냈어요 — 옮길 폴더에서 ${keyHint('paste', MAC)}` : `${list.length}개를 복사했어요 — 붙일 폴더에서 ${keyHint('paste', MAC)}`);
+    if (handy()) toast(`${list.length}개를 복사했어요. 붙일 폴더에서 찾기 칸 옆 ⋯ 를 눌러 붙여넣으세요.`);
+    else toast(mode === 'cut' ? `${list.length}개를 잘라냈어요 — 옮길 폴더에서 ${keyHint('paste', MAC)}` : `${list.length}개를 복사했어요 — 붙일 폴더에서 ${keyHint('paste', MAC)}`);
     paintSel();
   }
   function duplicate(): Promise<void> { return op(duplicateNow); }
@@ -496,7 +510,7 @@ export function filesPart(ctx: FilesCtx): Part {
     const cb: any = navigator.clipboard;
     if (!cb || !cb.read) {
       if (FILE_CLIP) { void pasteClip(false); return; }
-      toast('이 브라우저에선 메뉴로 붙여넣을 수 없어요 — ⌘V(Ctrl+V)를 눌러 주세요.', true); return;
+      toast(handy() ? '이 화면에서는 클립보드를 읽을 수 없어요. [＋ 올리기]로 올려 주세요.' : '이 브라우저에선 메뉴로 붙여넣을 수 없어요 — ⌘V(Ctrl+V)를 눌러 주세요.', true); return;
     }
     try {
       const files: File[] = [];
@@ -510,7 +524,7 @@ export function filesPart(ctx: FilesCtx): Part {
       pasteItems(files, text);
     } catch (e: any) {
       if (FILE_CLIP) { void pasteClip(false); return; }
-      toast('클립보드를 읽지 못했어요 — 브라우저가 막았거나 권한이 없어요. ⌘V(Ctrl+V)로 붙여넣어 보세요.', true);
+      toast(handy() ? '클립보드를 읽지 못했어요. 붙여넣기를 허용한 뒤 다시 눌러 주세요.' : '클립보드를 읽지 못했어요 — 브라우저가 막았거나 권한이 없어요. ⌘V(Ctrl+V)로 붙여넣어 보세요.', true);
     }
   }
   // 이 칸이 '붙여넣을 자리'일 때만 가로챈다 — 안에 포커스가 있거나 포인터가 올라와 있을 때.
@@ -809,8 +823,10 @@ export function filesPart(ctx: FilesCtx): Part {
   //  단축키는 오른쪽에 흐리게 적는다 — 메뉴에서 배우고 다음부터는 키로 한다(파인더·탐색기 메뉴와 같다).
   function menuFor(f: FileItem | null, e: MouseEvent): void {
     e.preventDefault(); e.stopPropagation();
-    if (f && !sel.has(f.path)) selectOnly(f.path);
+    //  폰에서는 여럿을 고를 길이 없다 — 방금 올린 것들이 골라져 있을 뿐이라, [⋯] 를 누른 그 파일 하나만 본다(안 그러면 «3개 삭제» 가 뜬다).
+    if (f && (!sel.has(f.path) || (coarse.matches && phone.matches))) selectOnly(f.path);
     const many = selItems();
+    if (f && handy()) { fileMenu(f, many, e); return; }
     const rows: CtxRow[] = [];
     const H = (a: FinderAction): string => keyHint(a, MAC);
     if (f) {
@@ -842,6 +858,52 @@ export function filesPart(ctx: FilesCtx): Part {
     if (view === 'icon') rows.push({ label: '아이콘 크기', sub: sizeRows() });
     if (undos.length) rows.push({ sep: true, label: '' }, { label: '되돌리기 — ' + undos[undos.length - 1].label, hint: H('undo'), run: () => void undo() });
     ctxMenu(e.clientX, e.clientY, rows);
+  }
+  /** 손으로 쓰는 자리의 파일 메뉴 — 그 파일에 하는 일만, 세 묶음(꺼내기 · 다루기 · 지우기). 여는 것은 한 번 누르면 되므로 적지 않는다. */
+  function fileMenu(f: FileItem, many: FileItem[], e: MouseEvent): void {
+    const one = many.length === 1, paths = many.map((x) => x.path);
+    const rows: CtxRow[] = [];
+    if (one && f.type !== 'dir') rows.push({ label: '내려받기', icon: 'download', run: () => download(f) });
+    else rows.push({ label: one ? '폴더 내려받기 (zip)' : `${many.length}개 내려받기 (zip)`, icon: 'download', run: () => void downloadZip(paths) });
+    if (ctx.extraRows) { try { rows.push(...ctx.extraRows(f, many).map((r) => (r.icon || r.sep || r.head ? r : { ...r, icon: 'link' }))); } catch (_) { /* 덧붙는 행이 없어도 메뉴는 선다 */ } }
+    rows.push({ sep: true, label: '' });
+    if (one) rows.push({ label: '이름 바꾸기', icon: 'pencil', run: () => startRename(f) });
+    rows.push({ label: '옮기기', icon: 'moveto', sub: () => moveRows(paths) });
+    rows.push({ label: '복사', icon: 'copy', run: () => setClip('copy') });
+    rows.push({ label: '복제', icon: 'layers', run: () => void duplicate() });
+    rows.push({ sep: true, label: '' });
+    rows.push({ label: one ? '삭제' : `${many.length}개 삭제`, icon: 'trash', danger: true, run: () => void removeMany(many) });
+    if (Date.now() - allAt > 8000) void loadAll();   // 「옮기기」 가 보여 줄 폴더 — 메뉴를 읽는 사이에 받는다
+    const kind = f.type === 'dir' ? '폴더' : `${kindOf(f.path).type} · ${fmtSize(f.size || 0)}`;
+    ctxMenu(e.clientX, e.clientY, rows, one ? { title: f.name, sub: kind, lead: leadOf(f) } : { title: `${many.length}개를 골랐어요` });
+  }
+  /** 메뉴 머리의 그림 — 카드가 이미 그린 미리보기를 빌린다(다시 받지 않는다). 못 빌리면 종류 아이콘. */
+  function leadOf(f: FileItem): HTMLElement {
+    const src = nodeOf(f.path)?.querySelector<HTMLImageElement>('.pn-fic img')?.src;
+    if (!src) return thumb(f, true);
+    const im = el('img', { alt: '', src }) as HTMLImageElement;
+    im.addEventListener('error', () => im.replaceWith(thumb(f, true)));
+    return im;
+  }
+  /** 「옮기기」 — 갈 폴더를 고른다. 가까운 곳부터: 위 폴더 · 이 폴더 안 · 그 밖(전체 목록에서). 지금 있는 폴더와 제 안쪽은 뺀다. */
+  const MOVE_MAX = 100;
+  function moveRows(paths: string[]): CtxRow[] {
+    const from = dirOf(paths[0]), top = ctx.rootLabel || '자료', seen = new Set<string>();
+    const can = (d: string): boolean => !seen.has(d) && !paths.every((p2) => dirOf(p2) === d) && !paths.some((p2) => d === p2 || d.startsWith(p2 + '/'));
+    const row = (d: string, where: boolean): CtxRow => {
+      seen.add(d);
+      return { label: d ? baseOf(d) : top + ' (맨 위 폴더)', icon: 'folder', hint: where ? dirOf(d) || top : undefined, run: () => void op(() => moveMany(paths, d)) };
+    };
+    const rows: CtxRow[] = [];
+    const part = (head: string, dirs: string[], where: boolean): void => { const l = dirs.filter(can); if (l.length) rows.push({ head: true, label: head }, ...l.map((d) => row(d, where))); };
+    const ups: string[] = [];
+    for (let d = from; d;) { d = dirOf(d); ups.push(d); }
+    part('위 폴더', ups, false);
+    part('같은 폴더 안', items.filter((x) => x.type === 'dir' && dirOf(x.path) === from).map((x) => x.path), false);
+    const rest = allFiles.filter((x) => x.type === 'dir').map((x) => x.path).filter(can).sort((a, b) => a.localeCompare(b, 'ko'));
+    part('다른 폴더', rest.slice(0, MOVE_MAX), true);
+    if (rest.length > MOVE_MAX) rows.push({ head: true, label: `폴더가 많아 ${MOVE_MAX}개만 보여요. 나머지는 복사한 뒤 그 폴더에서 붙여넣으세요.` });
+    return rows.length ? rows : [{ label: '옮길 폴더가 없어요', hint: '새 폴더를 먼저 만들어 주세요.', off: true }];
   }
   root.addEventListener('contextmenu', (e: MouseEvent) => {
     if ((e.target as HTMLElement)?.closest('[data-fp]')) return;   // 항목 위는 항목 쪽 핸들러가 맡는다
@@ -1066,8 +1128,8 @@ export function filesPart(ctx: FilesCtx): Part {
     //  두 번 누르기 = 열기. 파일마다 뷰어가 하나라(#4135) 보조키로 «새 탭»을 고를 일이 없다.
     n.addEventListener('dblclick', (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); cancelSlowRename(); open(f); });
     n.addEventListener('contextmenu', (e: MouseEvent) => { cancelSlowRename(); menuFor(f, e); });
-    wireDrag(n, f);
-    //  [⋯] — 우클릭 메뉴의 손가락 입구(iOS 는 길게 눌러도 contextmenu 를 안 낸다). hover 가 있는 기기에선 CSS 가 숨긴다(50-mobile.css).
+    if (!(coarse.matches && phone.matches)) wireDrag(n, f);   // 폰에서 길게 누르는 것은 메뉴다 — 끌기가 그 손가락을 가져가면 메뉴가 안 뜬다
+    //  [⋯] — 우클릭 메뉴의 손가락 입구(길게 눌러도 같은 메뉴가 뜬다 — ctx-registry.ts). hover 가 있는 기기에선 CSS 가 숨긴다(50-mobile.css).
     n.append(el('button', { class: 'pn-fmore', type: 'button', title: '더 보기', 'aria-label': f.name + ' 더 보기',
       onclick: (e: MouseEvent) => { e.stopPropagation(); menuFor(f, e); } }, el('span', { 'aria-hidden': 'true', text: '⋯' })));
     return n;
