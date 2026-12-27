@@ -56,7 +56,7 @@ function openProjectPreviewModal(id, projectName, repos0) {
         env.status === 'running' ? el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '화면 열기',
           title: '우측 사이드바에서 봅니다. 끌어서 넓힐 수 있어요.', onclick: () => openHere(env, href) }) : null,
         env.status === 'running' ? el('a', { class: 'btn btn-ghost btn-sm', href, target: '_blank', rel: 'noopener', text: '↗',
-          title: '새 창으로 열기', 'aria-label': '새 창으로 열기' }) : null,
+          title: '새 창에서 열기', 'aria-label': '새 창에서 열기' }) : null,
         env.status !== 'preparing' ? el('button', { class: 'btn btn-ghost btn-sm', text: env.status === 'running' ? '새로 만들기' : '띄우기', onclick: (e) => act(e.target, '/ensure', env.id) }) : null,
         (env.status === 'running' || env.status === 'preparing') ? el('button', { class: 'btn btn-ghost btn-sm', text: '끄기', onclick: (e) => act(e.target, '/stop', env.id) }) : null,
       ].filter(Boolean);

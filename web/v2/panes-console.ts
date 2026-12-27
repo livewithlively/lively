@@ -72,14 +72,15 @@ export function consolePart(ctx: PartCtx): Part {
       if (att.busy()) { toast('파일을 올리는 중이에요 — 다 올라가면 넣어 주세요.'); return; }
       const tail = att.tail();
       if (!tail) return;
-      if (putIntoSession(ids(), tail.trim())) { toast('입력칸에 넣었어요 — 설명을 적고 보내세요.'); att.clear(); putBtn.hidden = true; }
+      if (putIntoSession(ids(), tail.trim())) { toast('입력칸에 추가했어요. 설명을 적고 보내세요.'); att.clear(); putBtn.hidden = true; }
       else toast('이 세션의 입력칸을 찾지 못했어요 — 세션 화면이 떠 있어야 합니다.', true);
     } }) as HTMLButtonElement;
   const attRow = el('div', { class: 'pn-con-att' }, att.chips, putBtn, att.fileIn);
   const attObs = typeof MutationObserver !== 'undefined' ? new MutationObserver(() => { putBtn.hidden = att.chips.hidden; }) : null;
   attObs?.observe(att.chips, { attributes: true, attributeFilter: ['hidden'] });
 
-  function closeMenu(): void { if (menuEl) { menuEl.remove(); menuEl = null; } }
+  let menuOff: () => void = () => {};
+  function closeMenu(): void { if (menuEl) { menuEl.remove(); menuEl = null; } menuOff(); menuOff = () => {}; }
   function openMenu(anchor: HTMLElement, phase: ConsolePhase): void {
     if (menuEl) { closeMenu(); return; }
     const p = proj();
@@ -87,15 +88,21 @@ export function consolePart(ctx: PartCtx): Part {
     const mine = sessionTaskOrder(tasks as any[], ids())[0] as any;
     const list = phrasesFor(phase, { prior: priorOf(), tasks: tasks.length, task: mine ? { id: Number(mine.id) } : null });
     const m = el('div', { class: 'pn-con-menu', role: 'menu' },
-      el('div', { class: 'pn-con-menu-h', text: '지시 문장 · 넣기만 하고 보내지 않습니다' }),
+      el('div', { class: 'pn-con-menu-h', text: '누르면 입력칸에 추가합니다. 보내지는 않습니다.' }),
+      //  이름을 앞에, 들어갈 문장은 그 아래(#6565) — 긴 문장이 앞이면 무엇을 시키는 줄인지 다 읽어야 알았다.
       ...list.map((ph) => el('button', { class: 'pn-con-mi', type: 'button', role: 'menuitem',
-        onclick: () => { closeMenu(); if (putIntoSession(ids(), ph.text)) toast('입력칸에 넣었어요 — 읽어 보고 보내세요.'); else toast('이 세션의 입력칸을 찾지 못했어요.', true); } },
-        el('span', { class: 'pn-con-mi-t', text: ph.text }), el('small', { text: ph.hint }))));
+        onclick: () => { closeMenu(); if (putIntoSession(ids(), ph.text)) toast('입력칸에 추가했어요. 읽어 보고 보내세요.'); else toast('이 세션의 입력칸을 찾지 못했어요.', true); } },
+        el('span', { class: 'pn-con-mi-t', text: ph.hint }), el('small', { text: ph.text }))));
     foot.append(m); menuEl = m;
     anchor.setAttribute('aria-expanded', 'true');
-    //  바깥을 누르면 닫는다 — 이 칸 안에서만 듣는다(document 금지 #1819).
-    const off = (ev: Event): void => { if (menuEl && !menuEl.contains(ev.target as Node) && ev.target !== anchor) { closeMenu(); anchor.removeAttribute('aria-expanded'); root.removeEventListener('pointerdown', off, true); } };
-    root.addEventListener('pointerdown', off, true);
+    //  바깥 누르기 · Esc 로 닫는다. 칸 밖(세션 · 사이드바)을 눌러도 닫히게 창에서 듣되, **메뉴가 떠 있는 동안만** 듣고 closeMenu 가 걷는다
+    //   (칸마다 늘 걸어 두면 안 보이는 세션 탭의 칸까지 같은 신호를 받는다 #1819).
+    const win = root.ownerDocument.defaultView || window;
+    const out = (ev: Event): void => { if (!m.contains(ev.target as Node) && !anchor.contains(ev.target as Node)) closeMenu(); };
+    const esc = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenu(); anchor.focus(); } };
+    win.addEventListener('pointerdown', out, true);
+    win.addEventListener('keydown', esc, true);
+    menuOff = () => { win.removeEventListener('pointerdown', out, true); win.removeEventListener('keydown', esc, true); anchor.removeAttribute('aria-expanded'); };
   }
 
   const phraseBtn = el('button', { class: 'pn-con-fb', type: 'button', text: '지시 문장 ▾', onclick: () => openMenu(phraseBtn, phaseNow) }) as HTMLButtonElement;

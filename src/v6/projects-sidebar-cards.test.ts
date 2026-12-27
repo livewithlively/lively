@@ -456,7 +456,7 @@ test("D7 배선(보드): 묶음 · 스코프 재료가 토글을 따르고(「�
   assert.match(BOARD, /const base = withDraftToggle<any>\(baseAll, draftsShown\(\)\);/);
   assert.match(BOARD, /pjvBuildListGroups\(withDraftToggle<any>\(boardProjects\(\), draftsShown\(\)\), boardLists\(\), mineIds, meId\)/);
   //  「리스트」 뷰에 숨긴 수를 넘긴다
-  assert.match(BOARD, /pjvSessionListView\(\{ projects: scopeRaw, scopeKey: sel, query: pjvBoardSearch\.q, lists, hiddenDrafts \}\)/);
+  assert.match(BOARD, /pjvSessionListView\(\{ projects: scopeRaw, scopeKey: sel, query: pjvBoardSearch\.q, lists, hiddenDrafts, projMenu:/);
   assert.match(BOARD, /hiddenDrafts: baseAll\.length - base\.length/);
   //  비어도 다른 스코프로 옮기지 않는다 — 해소 규칙에 __drafts__ 가 없다
   const res = BOARD.slice(BOARD.indexOf("if (sel === '__all__') sel = defaultSel();"), BOARD.indexOf("pjvSidebarSel.key = sel;"));

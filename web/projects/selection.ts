@@ -12,6 +12,7 @@ import { api, el, infoPop, personFace, state, sv, toast } from '../core.js';
 import { trashProjectsFlow } from '../session-actions.js';   // #3778 — 프로젝트 일괄 삭제 = 휴지통으로
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
 import { overlayBox } from '../learn.js';
+import { confirmDialog } from '../ui-primitives.js';
 //  ⚠ 배럴(../projects.js) 경유 — copyText·openLocalWorkModal 의 소유는 projects/detail-sections.ts(R35) 지만
 //   그쪽은 detail.ts 를 되짚는 상세 서브트리라, 직결하면 selection→detail-sections→detail→selection 순환이
 //   새로 생긴다. 그래서 이 둘만은 배럴을 거친다(scripts/check-imports.mjs 실측 참조).
@@ -523,7 +524,9 @@ async function pjvBulkAssignee(anchor) {
       menu.append(item);
     }
     if (!members.length) menu.append(el('div', { class: 'pjv-menu-empty', text: '팀원이 없습니다' }));
-    const apply = el('button', { class: 'pjv-menu-item pjv-bulk-apply', type: 'button' }, el('span', { text: '선택 ' + (pjvSel.kind === 'task' ? '담당자' : '팀원') + '로 지정 (' + picked.size + ')' }));
+    //  고른 사람이 없으면 누를 수 없다 — 종전엔 «(0)» 인 채로 눌려 담당자를 전부 비웠다.
+    const apply = el('button', { class: 'pjv-menu-item pjv-bulk-apply', type: 'button', disabled: picked.size ? null : '', style: picked.size ? null : 'opacity:.45;cursor:default' },
+      el('span', { text: (picked.size ? picked.size + '명을 ' + (pjvSel.kind === 'task' ? '담당자로' : '팀원으로') : pjvSel.kind === 'task' ? '담당자' : '팀원') + ' 지정' }));
     apply.onclick = () => {
       close(); const ids = [...picked];
       if (pjvSel.kind === 'task') pjvBulkApply((id) => api('/api/ui/v6/tasks/' + id, { method: 'POST', body: JSON.stringify({ assignee: pjvAssigneeWrite(ids) }) }), '담당자 적용됨');
@@ -574,11 +577,14 @@ function pjvBulkDuplicate() {
     }, '복제됨');
   }
 }
-function pjvBulkDelete() {
+async function pjvBulkDelete() {
   const n = pjvSel.ids.size;
   if (pjvSel.kind === 'task') {
     //  태스크엔 아직 휴지통이 없다 — 지우면 [휴지통] ▸ [프로젝트] 탭 아래 «이름과 본문만 되살릴 수 있는 것» 에 선다. 그 사실을 그대로 말한다.
-    if (!confirm(n + '개 태스크를 삭제할까요?\n\n하위 태스크·체크리스트·댓글이 함께 사라집니다. 휴지통에서는 이름과 본문만 되살릴 수 있어요.')) return;
+    if (!await confirmDialog({
+      title: '고른 태스크 ' + n + '개를 삭제할까요?', danger: true, confirmText: '삭제', message: '하위 태스크, 체크리스트, 댓글이 함께 삭제됩니다.',
+      lines: ['휴지통에서는 이름과 본문만 되살릴 수 있습니다.'],
+    })) return;
     pjvBulkApply((id) => api('/api/ui/v6/tasks/' + id + '/delete', { method: 'POST', body: JSON.stringify({}) }), '삭제됨');
     return;
   }
@@ -586,12 +592,12 @@ function pjvBulkDelete() {
   const list = pjvSelIds().map((id) => ({ id: Number(id) }));
   void trashProjectsFlow(list).then((done) => { if (done) pjvSelReloadAfter(); });
 }
-// 일괄 '리스트로 이동'(프로젝트 전용) — 선택한 프로젝트들을 한 리스트(또는 미분류)로. 기존 49개 정리·대량 분류용.
+// 일괄 '리스트 옮기기'(프로젝트 전용) — 선택한 프로젝트들을 한 리스트(또는 미분류)로. 기존 49개 정리·대량 분류용.
 async function pjvBulkList(anchor) {
   if (pjvSel.kind === 'task') return; // 태스크는 리스트 개념 없음(프로젝트 전용)
   const menu = el('div', { class: 'pjv-menu pjv-listmove-pop' });
   const close = pjvPopover(anchor, menu);
-  const headEl = el('div', { class: 'pjv-menu-head', text: '선택 프로젝트를 리스트로 이동' });
+  const headEl = el('div', { class: 'pjv-menu-head', text: '리스트 옮기기' });
   menu.append(headEl, el('div', { class: 'pjv-menu-empty', text: '불러오는 중…' }));
   let lists: any[] = [];
   try { lists = ((await api('/api/ui/v6/project-lists')) || {}).lists || []; } catch (_) { /* graceful */ }

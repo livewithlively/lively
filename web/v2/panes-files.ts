@@ -22,7 +22,7 @@ import { placeChildren, reuseKeyed, type KeyedCard } from './keyed-cards.js';   
 import { closeCtxMenu, showCtxMenu, type CtxRow } from './ctx-menu.js';
 import { PHONE_MQ } from '../lib/phone-layout.js';
 import type { Part, PartCtx } from './panes-parts.js';
-import { requestOpenRoute } from './ctx-registry.js';
+import { copyRow, requestOpenRoute } from './ctx-registry.js';
 
 /** 곁칸 밖에서 이 부품을 쓰는 자리(프로젝트 화면의 공유 폴더 모달, #4135)가 거는 고리 — 전부 선택 사항이라 곁칸(PartCtx)은 그대로 들어온다.
  *  같은 폴더를 보여 주는 화면이 둘이면 그림도 몸짓도 같아야 한다(원준 2026-09-27: «곁칸이랑 같은 디자인으로») — 그래서 베끼지 않고 이 부품을 그대로 세운다. */
@@ -169,7 +169,7 @@ export function filesPart(ctx: FilesCtx): Part {
   //   «파일 / 폴더» 가 뜬다(구글 드라이브·원드라이브·깃허브의 같은 자리). 폴더 입력을 못 받치는 브라우저면 ⌄ 를 숨긴다.
 
   // ── 머리 — 경로 / 개수 / 도구 ──
-  const upBtn = el('button', { class: 'btn-text pn-up-main', type: 'button', text: '＋ 올리기', title: '컴퓨터에서 파일을 고릅니다 — 폴더째 올리려면 옆 ⌄ 를 누르세요', onclick: () => upIn.click() });
+  const upBtn = el('button', { class: 'btn-text pn-up-main', type: 'button', text: '＋ 올리기', title: '컴퓨터에서 파일을 고릅니다. 폴더를 올리려면 옆 ⌄ 를 누르세요', onclick: () => upIn.click() });
   const upCar = el('button', { class: 'btn-text pn-up-car', type: 'button', title: '파일 또는 폴더 올리기', 'aria-label': '올리기 방법 고르기', 'aria-haspopup': 'menu' },
     pnIcon('chevD', 'pn-i xs')) as HTMLButtonElement;
   upCar.hidden = !upDirSupported();
@@ -200,8 +200,8 @@ export function filesPart(ctx: FilesCtx): Part {
     showCtxMenu(r.left, r.bottom + 4, rows, { ...(handy() ? { title, sub } : {}), onClose: () => { btn.setAttribute('aria-expanded', 'false'); menuClosedAt = performance.now(); } });
   }
   const upRows = (): CtxRow[] => [
-    { label: '파일 올리기…', icon: 'upload', run: () => upIn.click() },
-    ...(upDirSupported() ? [{ label: '폴더 올리기…', icon: 'folderup', run: () => upDirIn.click() }] : []),
+    { label: '파일 올리기', icon: 'upload', run: () => upIn.click() },
+    ...(upDirSupported() ? [{ label: '폴더 올리기', icon: 'folderup', run: () => upDirIn.click() }] : []),
     ...(handy() ? [] : [{ sep: true, label: '' }, { head: true, label: '파일·폴더를 이 칸에 끌어다 놓아도 올라갑니다.' }]),
   ];
   upCar.onclick = () => menuFrom(upGrp, upRows(), '올리기');
@@ -290,6 +290,7 @@ export function filesPart(ctx: FilesCtx): Part {
       fileUrl: (p) => fileQ(p),
       dirUrl: (d) => pUrl('/folder?path=' + encodeURIComponent(d)),
     });
+    allStale = true;   // 올린 폴더가 「옮기기」 목록 · 찾기에 바로 나오게(#6565) — 종전엔 8초 동안 올리기 전 목록을 보였다
     if (ctx.dead()) return;
     upToast(r);
     //  올린 것은 되돌리기로 지우지 않는다 — 지우는 것은 사람이 삭제로 한다(확인창이 무엇이 사라지는지 말한다).
@@ -829,37 +830,52 @@ export function filesPart(ctx: FilesCtx): Part {
     if (f && (!sel.has(f.path) || (coarse.matches && phone.matches))) selectOnly(f.path);
     const many = selItems();
     if (f && handy()) { fileMenu(f, many, e); return; }
-    const rows: CtxRow[] = [];
     const H = (a: FinderAction): string => keyHint(a, MAC);
-    if (f) {
-      //  「열기」 = 두 번 누르기와 같은 일 — 파일은 제 뷰어로(이미 떠 있으면 그 뷰어), 폴더는 들어간다.
-      rows.push({ label: many.length > 1 ? `${many.length}개 나란히 열기` : (f.type === 'dir' ? '폴더 열기' : '열기'), hint: H('open'), run: () => openMany(many.slice(0, 8)) });
-      if (f.type !== 'dir') rows.push({ label: '내려받기', run: () => { for (const x of many) if (x.type !== 'dir') download(x); } });
-      //  #6005 — 폴더 · 여럿은 zip 하나로. 파일만 여럿이면 위 «내려받기»(파일마다)도 그대로 둔다.
-      if (many.length > 1) rows.push({ label: `${many.length}개 zip 으로 내려받기`, run: () => void downloadZip(many.map((x) => x.path)) });
-      else if (f.type === 'dir') rows.push({ label: '폴더 내려받기 (zip)', run: () => void downloadZip([f.path]) });
-      if (ctx.extraRows) { try { rows.push(...ctx.extraRows(f, many)); } catch (_) { /* 덧붙는 행이 없어도 메뉴는 선다 */ } }
-      rows.push({ sep: true, label: '' });
-      rows.push({ label: '이름 바꾸기', hint: H('rename'), off: many.length !== 1, run: () => startRename(f) });
-      rows.push({ label: '복사', hint: H('copy'), run: () => setClip('copy') });
-      rows.push({ label: '잘라내기', hint: H('cut'), run: () => setClip('cut') });
-      rows.push({ label: '복제', hint: H('duplicate'), run: () => void duplicate() });
-      if (cwd) rows.push({ label: '상위 폴더로 옮기기', run: () => void op(() => moveMany(many.map((x) => x.path), dirOf(cwd))) });
-      rows.push({ sep: true, label: '' });
-      rows.push({ label: many.length > 1 ? `${many.length}개 삭제` : '삭제', hint: H('delete'), danger: true, run: () => void removeMany(many) });
-      rows.push({ sep: true, label: '' });
-    }
-    rows.push({ label: FILE_CLIP ? `붙여넣기 (${FILE_CLIP.items.length}개)` : '붙여넣기', hint: H('paste'), run: () => void pasteFromApi() });
-    rows.push({ label: '새 폴더', hint: H('newFolder'), run: () => void newFolder() });
-    rows.push({ label: '파일 올리기…', run: () => upIn.click() });
-    if (upDirSupported()) rows.push({ label: '폴더 올리기…', run: () => upDirIn.click() });
-    if (!f) rows.push({ label: cwd ? '이 폴더 전체 내려받기 (zip)' : '자료 전체 내려받기 (zip)', run: () => void downloadZip([cwd]) });   // #6005
-    rows.push({ sep: true, label: '' });
-    rows.push({ label: '정렬 기준', sub: sortRows() });
-    rows.push({ label: '보기', sub: viewRows() });
-    if (view === 'icon') rows.push({ label: '아이콘 크기', sub: sizeRows() });
-    if (undos.length) rows.push({ sep: true, label: '' }, { label: '되돌리기 — ' + undos[undos.length - 1].label, hint: H('undo'), run: () => void undo() });
+    if (f) { deskFileMenu(f, many, e); return; }
+    //  빈 자리 — 이 폴더에 하는 일. 파일 위에서는 뜨지 않는다(#6565 — 종전엔 파일 메뉴 밑에 이 행이 모두 이어져 17줄이었다).
+    const canPaste = !!FILE_CLIP || typeof (navigator.clipboard as any)?.read === 'function';   // 밖에서 복사한 그림도 붙는다
+    const rows: CtxRow[] = [
+      { label: '새 폴더', icon: 'folder', hint: H('newFolder'), run: () => void newFolder() },
+      { label: '파일 올리기', icon: 'upload', run: () => upIn.click() },
+      ...(upDirSupported() ? [{ label: '폴더 올리기', icon: 'folderup', run: () => upDirIn.click() }] : []),
+      { label: FILE_CLIP ? `붙여넣기 (${FILE_CLIP.items.length}개)` : '붙여넣기', icon: 'insert', hint: H('paste'), off: !canPaste, run: () => void pasteFromApi() },
+      { sep: true, label: '' },
+      { label: '정렬 기준', icon: 'sliders', sub: sortRows() },
+      { label: '보기', icon: view === 'icon' ? 'grid' : 'rows', sub: viewRows() },
+      ...(view === 'icon' ? [{ label: '아이콘 크기', icon: 'expand', sub: sizeRows() }] : []),
+      { sep: true, label: '' },
+      { label: cwd ? '이 폴더 전체 내려받기 (zip)' : '자료 전체 내려받기 (zip)', icon: 'download', run: () => void downloadZip([cwd]) },   // #6005
+      ...(undos.length ? [{ label: '되돌리기', icon: 'undo', hint: undos[undos.length - 1].label, run: () => void undo() }] : []),
+    ];
     ctxMenu(e.clientX, e.clientY, rows);
+  }
+  /** 마우스로 쓰는 자리의 파일 메뉴 — 여는 일 · 고치고 옮기는 일 · 지우는 일. 단축키는 오른쪽에 적는다. */
+  function deskFileMenu(f: FileItem, many: FileItem[], e: MouseEvent): void {
+    const one = many.length === 1, paths = many.map((x) => x.path);
+    const H = (a: FinderAction): string => keyHint(a, MAC);
+    const SEP: CtxRow = { sep: true, label: '' };
+    let extra: CtxRow[] = [];
+    if (ctx.extraRows) { try { extra = ctx.extraRows(f, many); } catch (_) { /* 덧붙는 행이 없어도 메뉴는 선다 */ } }
+    const rows: CtxRow[] = [
+      //  「열기」 = 두 번 누르기와 같은 일 — 파일은 제 뷰어로(이미 떠 있으면 그 뷰어), 폴더는 들어간다.
+      { label: one ? '열기' : `${Math.min(many.length, 8)}개 열기`, icon: 'open', hint: H('open'), run: () => openMany(many.slice(0, 8)) },
+      //  #6005 — 폴더 · 여럿은 zip 하나로.
+      one && f.type !== 'dir' ? { label: '내려받기', icon: 'download', run: () => download(f) }
+        : { label: one ? '폴더 내려받기 (zip)' : `${many.length}개 내려받기 (zip)`, icon: 'download', run: () => void downloadZip(paths) },
+      SEP,
+      ...(one ? [{ label: '이름 바꾸기', icon: 'pencil', hint: H('rename'), run: () => startRename(f) }] : []),
+      { label: '옮기기', icon: 'moveto', sub: (again) => moveRows(paths, again) },
+      { label: '복제', icon: 'layers', hint: H('duplicate'), run: () => void duplicate() },
+      { label: '잘라내기', hint: H('cut'), run: () => setClip('cut') },
+      { label: '복사', icon: 'copy', hint: H('copy'), run: () => setClip('copy') },
+      ...(one && !extra.some((r) => r.label === '경로 복사') ? [copyRow('경로 복사', f.path, '경로를 복사했어요')] : []),
+      ...extra,
+      SEP,
+      { label: one ? '삭제' : `${many.length}개 삭제`, icon: 'trash', hint: H('delete'), danger: true, run: () => void removeMany(many) },
+    ];
+    if (allStale || Date.now() - allAt > 8000) void loadAll();   // 「옮기기」 가 보여 줄 폴더 — 메뉴를 읽는 사이에 받는다
+    const kind = f.type === 'dir' ? '폴더' : `${kindOf(f.path).type} · ${fmtSize(f.size || 0)}`;
+    ctxMenu(e.clientX, e.clientY, rows, one ? { title: f.name, sub: kind } : { title: `${many.length}개를 골랐어요` });
   }
   /** 손으로 쓰는 자리의 파일 메뉴 — 그 파일에 하는 일만, 세 묶음(꺼내기 · 다루기 · 지우기). 여는 것은 한 번 누르면 되므로 적지 않는다. */
   function fileMenu(f: FileItem, many: FileItem[], e: MouseEvent): void {
@@ -905,7 +921,7 @@ export function filesPart(ctx: FilesCtx): Part {
     for (let d = from; d;) { d = dirOf(d); ups.push(d); }
     part('위 폴더', ups, false);
     part('같은 폴더 안', items.filter((x) => x.type === 'dir' && dirOf(x.path) === from).map((x) => x.path), false);
-    if (allError) rows.push({ head: true, label: '다른 폴더를 불러오지 못했어요.' }, { label: '다시 불러오기', keep: true, run: () => { void loadAll(); again(); } });
+    if (allError) rows.push({ head: true, label: '다른 폴더를 불러오지 못했어요.' }, { label: '새로고침', keep: true, run: () => { void loadAll(); again(); } });
     const rest = allError ? [] : allFiles.filter((x) => x.type === 'dir').map((x) => x.path).filter(can).sort((a, b) => a.localeCompare(b, 'ko'));
     part('다른 폴더', rest.slice(0, MOVE_MAX), true);
     if (rest.length > MOVE_MAX) rows.push({ head: true, label: `폴더가 많아 ${MOVE_MAX}개까지만 보여요.` });

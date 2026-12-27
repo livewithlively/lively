@@ -12,7 +12,11 @@
 //    외부 폼(openProjectSessionForm·pjvOpenProjectModal·openListForm)에 콜백으로 넘어가므로 매번 새로 만들지 않는다.
 //  · 리스트별 필터는 **그룹 body 만** 다시 그린다(paint) — 위젯 전체 draw() 는 팝오버 앵커를 죽인다(#1236).
 import { api, el, errorNote, toast } from '../core.js';
-import { trashProjectFlow } from '../session-actions.js';   // #3778 — 프로젝트 삭제 = 휴지통으로
+import { archiveProjectFlow, trashProjectFlow } from '../session-actions.js';   // #3778 — 프로젝트 삭제 = 휴지통으로
+import { projectMenuRows } from '../projects/proj-menu.js';   // #6565 — 프로젝트 메뉴 한 벌(보드 · 셸 사이드바와 같다)
+import { showRowMenu } from '../v2/ctx-menu.js';
+import { bindCtx } from '../v2/ctx-registry.js';
+import { promptDialog } from '../ui-primitives.js';
 import { skeleton } from '../learn.js';
 import { openProjectSessionForm, pjvOpenProjectModal } from '../projects.js';
 import { dashApplyListOrder, dashListFilter, dashListFilterOn, dashListFilterPreds, dashOvHidden, dashOvPinned, dashPrefsSync, dashProjFilterDefault, dashReorderList, dashSaveOvHidden, dashSaveOvPinned, dashTaskChip, dashTaskCountMode } from './prefs.js';
@@ -112,12 +116,13 @@ function projRow(ctx: ProjCtx, p) {
   //  이건 '만들기'로 곧장 — 프로젝트 탭과 같은 세션 생성 모달(openProjectSessionForm)을 그 자리에서 연다.
   const sess = el('button', { class: 'dash-projrow-more dash-projrow-sess', type: 'button', title: '새 세션 만들기', 'aria-label': '새 세션 만들기' }, dashSessAddIcon());
   sess.addEventListener('click', (e: any) => { e.preventDefault(); e.stopPropagation(); openProjectSessionForm(p.id, ctx.reloadAll, '/api/ui/v6/projects/', p.name); });
-  // #req 행 맨 뒤 '⋯' — 호버 시 노출, 삭제 등 관리 메뉴. 행 링크로 전파 안 되게 격리.
-  const more = el('button', { class: 'dash-projrow-more', type: 'button', title: '프로젝트 관리', 'aria-label': '프로젝트 관리', text: '⋯' });
-  more.addEventListener('click', (e: any) => { e.preventDefault(); e.stopPropagation(); openProjRowMenu(more, p, ctx.reloadAll); });
+  // #req 행 맨 뒤 '⋯' — 호버 시 노출. 행 링크로 전파 안 되게 격리. 우클릭도 이 단추를 대신 누른다.
+  const more = el('button', { class: 'dash-projrow-more', type: 'button', title: '프로젝트 메뉴', 'aria-label': '프로젝트 메뉴', text: '⋯' });
+  more.addEventListener('click', (e: any) => { e.preventDefault(); e.stopPropagation(); openProjRowMenu(more, p, ctx); });
   // 행 클릭 = 페이지 이동 대신 **상세 팝업**(내용 그대로·모달 내부 스크롤). href 는 남겨둬서 ⌘/Ctrl/중클릭·새 탭은 기존대로 전체 페이지로.
   //  행 안의 상태점·태스크칩·세션배지·⋯ 는 이미 각자 preventDefault/stopPropagation 하므로 여기까지 오지 않는다.
   const row = el('a', { class: 'dash-projrow2', href: '#/projects2/p/' + p.id }, cell, sess, more);
+  bindCtx(row, () => ({ rows: [], more }));
   row.addEventListener('click', (e: any) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
@@ -433,18 +438,24 @@ function dashRowTags(p) {
   return wrap;
 }
 
-// #req 프로젝트 행 '⋯' 관리 메뉴 — 삭제 = 휴지통으로(POST /projects/:id/trash, #3778). onChanged=위젯 새로고침.
-function openProjRowMenu(anchor, p, onChanged) {
-  const panel = el('div', { class: 'dash-pop-panel' });
-  let close = () => { /* 대체됨 */ };
-  const del = el('button', { class: 'dash-pop-opt danger', type: 'button' }, el('span', { class: 'dash-pop-name', text: '휴지통으로' }));
-  del.onclick = async () => {
-    close();
-    //  #3778 — 삭제 = 휴지통으로(어느 화면이든 같은 길). 종전엔 하드 삭제 + «되돌릴 수 없어요».
-    if (await trashProjectFlow({ id: Number(p.id), name: String(p.name || '') })) onChanged && onChanged();
-  };
-  panel.append(del);
-  close = dashPopover(anchor, panel);
+// #req 프로젝트 행 '⋯' 메뉴 — 보드 · 셸 사이드바와 같은 한 벌(projects/proj-menu.ts, #6565). 종전엔 「휴지통으로」 하나뿐이었다.
+//  삭제 = 휴지통으로(POST /projects/:id/trash, #3778). 상세는 이 화면의 줄처럼 팝업으로 연다.
+function openProjRowMenu(anchor, p, ctx: ProjCtx) {
+  const it = { id: Number(p.id), name: String(p.name || '') };
+  const after = () => { ctx.reloadAll(); };
+  showRowMenu(anchor, projectMenuRows(p, {
+    lists: ctx.lists, after,
+    newSession: () => { openProjectSessionForm(p.id, ctx.reloadAll, '/api/ui/v6/projects/', p.name); },
+    open: () => { pjvOpenProjectModal(p.id, ctx.reloadAll); },
+    rename: () => { void promptDialog({ title: '프로젝트 이름', value: it.name }).then(async (v) => {
+      if (!v || v === it.name) return;
+      try { await api('/api/ui/v6/projects/' + p.id, { method: 'POST', body: JSON.stringify({ name: v }) }); after(); }
+      catch (e: any) { toast('이름을 바꾸지 못했습니다. ' + ((e && e.message) || e), true); }
+    }); },
+    archived: !!p.archived_at,
+    archive: (on) => { void archiveProjectFlow(it, on).then((ok) => { if (ok) after(); }); },
+    trash: () => { void trashProjectFlow(it).then((ok) => { if (ok) after(); }); },
+  }), { title: it.name, sub: '프로젝트' });
 }
 
 // 하위태스크 아이콘 클릭 → 그 프로젝트의 태스크 목록 팝오버(#req). 클릭 시 프로젝트 상세로.

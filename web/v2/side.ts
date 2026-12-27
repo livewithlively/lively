@@ -37,7 +37,9 @@ import { HIST_GROUP_BYS, hiddenHistCardsLabel, histByLabel, histCards, histGroup
 import { askHistFind, bindHistSide, histSideFailed, histSideKinds, histSideKindsFailed, histSidePartial, histSideRows, histSideScope, setHistSideScope } from './hist-side.js';   // #4553 — 액자 안 앱이 보낸 줄 · 고른 것
 import { splitFolderRows, foldCardRows, projectPastRows, projCardRows, cardOpenVerdict, type PastRowLike } from '../lib/sess-fold.js';   // #762 — 폴더에 그대로 설 것 / 「지난 세션」 뒤로 접힐 것 · #3778 — 홈 카드 안에서 같은 물음 · #3870 — 카드에 자기 화면 줄을 안 넣는다
 import { deviceStore, shellPrefStore, shellPrefsPush, shellPrefsTouch } from './shell-prefs.js';   // #2460 — 사람이 고른 것의 정본은 서버다(선언 한 줄이 그걸 말한다)
-import { confirmDialog } from '../ui-primitives.js';
+import { confirmDialog, promptDialog } from '../ui-primitives.js';
+import { projectMenuRows } from '../projects/proj-menu.js';   // #6565 — 프로젝트 메뉴 한 벌(보드의 [⋯] 와 같은 것)
+import { copyLinkRow, windowRow } from './ctx-registry.js';
 import { SESS_STATES, isDotState, rowDotCls } from '../session-status.js';   // #3778 2판 — 목록 줄의 점은 «나를 기다리는 것» 셋만
 import { lastAsk, watchLastAsk } from './last-ask.js';   // #2016 6차 — 세션 행 둘째 줄 '내 마지막 말'
 import { appIcon, openLaunchpad, visibleApps } from './apps.js';
@@ -618,8 +620,8 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
       : null,
     //  압정 — 고른 것만 맨 위로(#1954). 호버·고정 상태에서만 보인다(늘 보이면 행마다 단추 둘이 늘어선다).
     !canPin ? null : el('button', { class: 'v2-app-inst-pin' + (inst.pinned ? ' on' : ''), type: 'button', 'aria-pressed': String(!!inst.pinned),
-      'aria-label': inst.pinned ? `「${inst.title}」 고정 해제` : `「${inst.title}」 위에 고정`,
-      title: inst.pinned ? '고정 해제' : '위에 고정 — 맨 위로 올려 둡니다',
+      'aria-label': inst.pinned ? `「${inst.title}」 맨 위 고정 해제` : `「${inst.title}」 맨 위에 고정`,
+      title: inst.pinned ? '맨 위 고정 해제' : '맨 위에 고정',
       onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); toggleAppPin(inst.id, e); } },   // 사건을 넘긴다 — 포인터인지 키보드인지 가르려고(Emil 안 04)
       sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: PIN_NEEDLE }), sv('path', { d: PIN_BODY }))),
     //  × 는 **이 목록 안에서는** 어느 행에나 있고 뜻도 하나다 — 목록에서 치우기(#1954).
@@ -635,12 +637,12 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
       sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS.trash }))),
     pinnedMenu ? null : acts ? el('button', { class: 'v2-app-inst-close v2-app-inst-close--done', type: 'button',
       'aria-label': `「${inst.title}」 완료`,
-      title: '완료 — 목록에서 내리고 태스크를 끝냅니다. 세션은 그대로 두고, 「지난 세션」 에서 다시 열 수 있어요',
+      title: '완료. 목록에서 숨기고 태스크를 끝냅니다. 세션은 그대로 두고, 「지난 세션」에서 다시 열 수 있습니다.',
       onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); doDone(acts); } },
       sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS.check })))
     : !canClose ? null : el('button', { class: 'v2-app-inst-close' + (act && act.kind === 'trash' ? ' v2-app-inst-close--trash' : ''), type: 'button',
-      'aria-label': act ? act.label : `「${inst.title}」 목록에서 치우기`,
-      title: act ? act.title : inst.status ? '목록에서 치우기 — 하던 일은 계속되고, 상태가 바뀌면 다시 올라와요.' : '목록에서 치우기',
+      'aria-label': act ? act.label : `「${inst.title}」 목록에서 숨기기`,
+      title: act ? act.title : inst.status ? '목록에서 숨기기. 하던 일은 계속되고, 상태가 바뀌면 다시 보입니다.' : '목록에서 숨기기',
       onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); if (act) act.run(); else hooks.onCloseInstance?.(inst.id); } },
       act && act.kind === 'trash'
         ? sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' },
@@ -660,7 +662,7 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
           onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); void doTrash(acts); } },
           sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: ICONS.trash })), el('span', { text: '휴지통으로' }))
           : el('button', { class: act?.kind === 'trash' ? 'danger' : '', type: 'button',
-              text: act ? act.label : '목록에서 치우기',
+              text: act ? act.label : '목록에서 숨기기',
               onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); if (act) act.run(); else hooks.onCloseInstance?.(inst.id); } }))) : null,
     //  ⚠ 한 줄 모드(#2033)에서는 둘째 줄을 **만들지 않는다** — 숨기기(display:none)로 두면 빈 그리드 행이 남아
     //   행 높이가 두 축에서 어긋난다. 소속은 머리글이, 시각·상태어는 툴팁이 말한다.
@@ -900,7 +902,7 @@ function projGrpHead(g: ProjGrp, rail = false): HTMLElement {
   //  머리 툴팁의 세션 수 — 줄이 하나도 안 선 카드(#3778 5판)는 `rows` 가 비어 있으므로 접힘 안 것을 센다(안 그러면 «세션 0»).
   //   #5522 부터 이 수는 툴팁에만 있다(머리 끝의 수 칩 · 상태 점 옆 숫자를 걷었다).
   const headN = g.rows.length || g.past;
-  const head = el('div', { class: 'v2-pg-row' + (g.active && !g.open ? ' act' : '') + (g.pinned ? ' pinned' : '') + (allPast ? ' past' : '') },
+  const head = el('div', { class: 'v2-pg-row' + (g.active && !g.open ? ' act' : '') + (g.pinned ? ' pinned' : '') + (allPast ? ' past' : ''), ...(g.id ? { 'data-ctx': 'project', 'data-pid': String(g.id) } : {}) },
     el('button', { class: 'v2-pg-t', type: 'button', 'aria-expanded': String(g.open),
       title: g.name + (g.id ? `\n#${g.id} · 세션 ${headN}` : g.liv ? `\n리브가 대신 처리한 작업 ${headN} — 예약 작업이거나, 넘긴 세션에 프로젝트가 없는 것` : `\n프로젝트에 붙지 않은 세션과 화면 ${headN}`),
       //  ⚠ **두 번째 클릭은 삼킨다** — 더블클릭은 «이름 고치기»(아래 dblclick)라, 접기가 두 번 일어나면 사람이 고른
@@ -917,7 +919,7 @@ function projGrpHead(g: ProjGrp, rail = false): HTMLElement {
       //  #5522(상민 2026-11-16 «오른쪽에 세션 숫자 표시도 빼») — 머리 끝의 세션 수 칩을 걷었다. 수는 머리 툴팁(«세션 N»)에만 남는다.
       //   (종전 #3778 5판 원준 2026-09-12 «개수로라도 보여야» — 줄이 하나도 안 선 카드의 접힘 안 개수 — 도 같이 걷혔다.)
     //  ★고정(#3778) — 카드째 맨 위로. 「프로젝트 없음」 묶음은 고정할 프로젝트가 없으므로 압정도 없다(트리와 같은 규율).
-    g.id ? pinBtn(g.pkey, '위에 고정 — 이 프로젝트와 그 안의 세션을 통째로 맨 위로 올려 둡니다') : null,
+    g.id ? pinBtn(g.pkey, '맨 위에 고정. 이 프로젝트와 그 안의 세션이 함께 올라갑니다.') : null,
     g.id ? newSessBtn(g.id) : null,
     //  ★프로젝트 상세로 가는 문(#3778, 원준 2026-09-09) — 종전엔 머리줄에 **이름이 눈앞에 있는데 거기로 가는 길이
     //   없었다**(눌러도 접기/펴기뿐). 그렇다고 이름 클릭을 항해로 바꾸지는 않는다: 이 줄은 습관적으로 누르는 자리라
@@ -1637,7 +1639,7 @@ function sessAsInst(s: Sess, pastRow: boolean, group: string): SideInstance {
         ? { kind: 'trash' as const, label: `「${t.main}」 휴지통으로`,
             title: '휴지통으로 보내기 — 목록에서 빠지고, 휴지통에서 되돌리거나 완전히 지울 수 있어요',
             run: () => { void doTrash(s); } }
-        : { kind: 'x' as const, label: `「${t.main}」 목록에서 치우기`,
+        : { kind: 'x' as const, label: `「${t.main}」 목록에서 숨기기`,
             title: DISMISS_TIP,
             run: () => { hooks.onCloseInstance?.('sess:' + s.id); } },
   };
@@ -2340,11 +2342,7 @@ function renderProjects(): void {
         onclick: (ev: MouseEvent) => {
           ev.preventDefault();
           const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-          ctxMenu(r.left, r.bottom + 4, [
-            { label: '폴더 보기', run: () => { location.hash = '#/projects2/f/' + g.folderId; } },
-            { label: '이 폴더에 새 리스트', run: () => openNew('list', g.folderId) },
-            { label: '이 폴더에 새 폴더', run: () => openNew('folder', g.folderId) },
-          ]);
+          ctxMenu(r.left, r.bottom + 4, folderCtxRows(Number(g.folderId)), { title: g.name });
         } }, icon('pen', 'v2-kedit-ic'), el('span', { text: '정리' })) : null);
   };
   //  이름칸 자리 — [정리]에서 연 것은 그 폴더 이름표 바로 아래(하위 폴더면 그 카드 안 맨 위), 구역 ＋ 는 종전대로 맨 위.
@@ -3419,10 +3417,10 @@ function toggleAppPin(key: string, ev?: Event): void {
   else redraw();
 }
 
-function pinBtn(pk: string, offTip = '위에 고정 — 맨 위로 올려 둡니다'): HTMLElement {
+function pinBtn(pk: string, offTip = '맨 위에 고정'): HTMLElement {
   const on = isPinned(pk);
   return el('button', { class: 'v2-pinb' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on),
-    'aria-label': on ? '고정 해제' : '위에 고정', title: on ? '고정 해제' : offTip,
+    'aria-label': on ? '맨 위 고정 해제' : '맨 위에 고정', title: on ? '맨 위 고정 해제' : offTip,
     onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); togglePin(pk); } },
     sv('svg', { viewBox: '0 0 24 24', class: 'v2-pinb-ic', 'aria-hidden': 'true' },
       sv('path', { d: PIN_NEEDLE }), sv('path', { d: PIN_BODY })));
@@ -3537,10 +3535,10 @@ function beginRenameProject(pk: string, p: Proj): void {
 //  종전 이 자리는 «보관(지난 세션으로)» = DELETE …?reclaim=1 로 박스를 실제로 내렸다. 실행 축은 이제 정책만 다룬다
 //  (회수 idle 정책 · /exit) — 사람이 누르는 × 는 보임 축이고, 세션은 그대로 돈다. 치운 세션은 [지난 세션] 화면에서
 //  되돌리거나, 다시 열면 목록에 돌아온다. 실체는 셸(main.ts closeSideRow → dismissSessionRow)이 한다.
-const DISMISS_TIP = '목록에서 치우기 — 세션은 그대로 돌고, [지난 세션] 화면에서 다시 열거나 되돌릴 수 있어요';
+const DISMISS_TIP = '목록에서 숨기기. 세션은 그대로 실행되고, 「지난 세션」에서 다시 열 수 있습니다.';
 function dismissBtn(s: Sess): HTMLElement {
   const btn = el('button', {
-    class: 'v2-ss-x', type: 'button', 'aria-label': s.label + ' 목록에서 치우기', title: DISMISS_TIP,
+    class: 'v2-ss-x', type: 'button', 'aria-label': s.label + ' 목록에서 숨기기', title: DISMISS_TIP,
   }, sv('svg', { viewBox: '0 0 24 24', class: 'v2-ss-x-ic', 'aria-hidden': 'true' }, sv('path', { d: 'M6 6l12 12M18 6L6 18' })));
   btn.addEventListener('click', (e: MouseEvent) => {
     e.preventDefault(); e.stopPropagation();
@@ -3597,50 +3595,85 @@ async function doTrash(s: Sess): Promise<void> {
 // ── 우클릭 메뉴 행(#3784) — 사이드바 밖(홈·확인할 것·문패·곁칸 세션 목록)에서도 **같은 메뉴**가 뜨도록 한 벌로 export ──
 //  여기 두는 이유: 치움·휴지통·고정·이름 편집의 실체(hooks.onCloseInstance·doTrash·togglePin·inlineRename)가 이 파일에 산다.
 //  항해(열기·새 탭)는 셸(ctx-shell.ts)이 앞에 붙인다 — 이 함수는 **그 세션·프로젝트에 대한 조작**만 만든다.
-/** 세션 하나의 조작 행. nameEl 이 있으면(사이드바 행) 그 자리에서 이름을 고치고, 없으면 작은 입력창으로 묻는다. */
-export function sessionCtxRows(s: Sess, o: { nameEl?: HTMLElement | null; projectName?: string } = {}): CtxRow[] {
+/** 세션 하나의 조작 행. nameEl 이 있으면(사이드바 행) 그 자리에서 이름을 고치고, 없으면 이름 창으로 받는다.
+ *  mid = 셸만 아는 고치는 일(프로젝트 · 복제 · 공유 · 링크), hide = 그 줄이 제 «숨기기» 를 들고 온 경우. */
+export function sessionCtxRows(s: Sess, o: { nameEl?: HTMLElement | null; projectName?: string; mid?: CtxRow[]; hide?: () => void } = {}): CtxRow[] {
   const rows: CtxRow[] = [];
   const mine = isMine(s);
-  const live = isLive(s);
-  const pk = 's:' + s.id;
-  const name = sessText(s, o.projectName || '').main || s.label || s.id;
-  if (mine) rows.push({ label: '이름 바꾸기', icon: 'pen', hint: '더블클릭', run: () => {
+  //  고정과 숨기기는 사이드바 목록에 서 있는 줄에만 뜻이 있다. 목록 줄의 열쇠는 'sess:<id>' 다 — 종전엔 다른 열쇠('s:')에 적어
+  //   [위에 고정] 을 눌러도 아무 일이 없었다(#6565).
+  const key = 'sess:' + s.id;
+  const listed = !!sideInstanceById(key);
+  if (mine) rows.push({ label: '이름 바꾸기', icon: 'pen', run: () => {
     if (o.nameEl && o.nameEl.isConnected) { beginRename(o.nameEl, s); return; }
-    const next = window.prompt('세션 이름', s.label || '');
-    if (next != null && next.trim() && next.trim() !== s.label) void hooks.onRenameSession?.(s.id, next.trim());
+    void promptDialog({ title: '세션 이름', value: s.label || '' }).then((next) => { if (next && next !== s.label) void hooks.onRenameSession?.(s.id, next); });
   } });
-  rows.push({ label: isPinned(pk) ? '고정 해제' : '위에 고정', icon: 'pin', checked: isPinned(pk) || undefined, run: () => togglePin(pk) });
-  if (s.projectId && Number(s.projectId) > 0) rows.push({ label: '같은 프로젝트에 새 세션', icon: 'sessNew', run: () => hooks.onNewSession?.(Number(s.projectId)) });
+  if (listed) rows.push({ label: isInstancePinned(key) ? '맨 위 고정 해제' : '맨 위에 고정', icon: 'pin', run: () => toggleInstancePin(key) });
+  rows.push(...(o.mid || []));
   //  #3857 — 사람이 고르는 동사는 보임 축뿐이다: 치움(어느 세션이든) · 휴지통(지난 세션). «지난 세션으로 보내기»(회수)는 걷었다.
   //  #3870(원준 2026-10-05) — 그 치움이 «완료» 가 됐다(목록에서 내리고 태스크를 끝낸다 — doDone). 휴지통은 도는 세션에도 연다:
   //   잘못 만든 세션을 완료를 거치지 않고 버릴 길이 있어야 한다(멈춘다는 것은 doTrash 가 묻는다).
-  if (mine && !isTrashedSess(s)) rows.push({ sep: true, label: '' }, { label: '완료 — 목록에서 내리기', icon: 'check', hint: '태스크도 완료', run: () => doDone(s) });
-  if (mine && !isTrashedSess(s)) rows.push({ label: live ? '멈추고 휴지통으로 보내기' : '휴지통으로 보내기', icon: 'trash', danger: true, run: () => void doTrash(s) });
-  void name;
+  rows.push({ sep: true, label: '' });
+  if (mine && !isTrashedSess(s) && (listed || isLive(s))) rows.push({ label: '완료', icon: 'check', run: () => doDone(s) });
+  if (listed || o.hide) rows.push({ label: '목록에서 숨기기', icon: 'x', run: () => { if (o.hide) o.hide(); else hooks.onCloseInstance?.(key); } });
+  if (mine && !isTrashedSess(s)) rows.push({ sep: true, label: '' }, { label: '휴지통으로', icon: 'trash', danger: true, run: () => void doTrash(s) });
   return rows;
 }
-/** 프로젝트 하나의 조작 행 — 사이드바 행의 우클릭 메뉴가 종전에 인라인으로 만들던 그 목록. */
-export function projectCtxRows(p: Proj): CtxRow[] {
+/** 프로젝트 하나의 메뉴 — 행은 projects/proj-menu.ts 한 벌이고, 여기는 사이드바가 아는 일(이 자리에서 이름 고치기 · 고정 · 멈추고 보관)을 잇는다. */
+export function projectCtxRows(p: Proj, open?: () => void): CtxRow[] {
   const pk = 'p:' + p.id;
   const all = last ? last.data.sessions.filter((x) => Number(x.projectId) === p.id && !isTrashedSess(x)) : [];
   const liveMine = all.filter((x) => isLive(x) && isMine(x)).length;
-  const archived = isArchivedProj(p);
-  return [
-    { label: '새 세션', icon: 'sessNew', run: () => hooks.onNewSession?.(p.id) },
-    { label: '이름 바꾸기', icon: 'pen', hint: '더블클릭', run: () => {
+  return projectMenuRows(p, {
+    lists: last?.data.lists, after: () => { hooks.onArchived?.(); }, open,
+    newSession: () => hooks.onNewSession?.(p.id),
+    rename: () => {
       const nameEl = document.querySelector<HTMLElement>('.v2-pj-row[data-nav="' + pk + '"] .n');
       if (nameEl) { beginRenameProject(pk, p); return; }
-      const next = window.prompt('프로젝트 이름', p.name || '');
-      if (next != null && next.trim() && next.trim() !== p.name) void hooks.onRenameProject?.(p.id, next.trim());
-    } },
-    { label: isPinned(pk) ? '고정 해제' : '위에 고정', icon: 'pin', checked: isPinned(pk) || undefined, run: () => togglePin(pk) },
+      void promptDialog({ title: '프로젝트 이름', value: p.name || '' }).then((next) => { if (next && next !== p.name) void hooks.onRenameProject?.(p.id, next); });
+    },
+    pin: { label: isPinned(pk) ? '맨 위 고정 해제' : '맨 위에 고정', icon: 'pin', run: () => togglePin(pk) },
+    archived: isArchivedProj(p), archive: (on) => void setArchived(p, on, on ? liveMine : 0),
+    trash: () => void trashProject(p),
+  });
+}
+//  리스트와 폴더의 창(설정 · 삭제)은 보드의 것을 그대로 쓴다 — 누를 때 부른다(보드 묶음을 셸이 처음부터 물지 않게).
+const boardReload = (): void => { hooks.onArchived?.(); };
+const openBoardForm = (fn: (m: typeof import('../projects/list-forms.js')) => void): void => {
+  void import('../projects/list-forms.js').then(fn).catch(() => toast('창을 열지 못했습니다. 화면을 새로고침한 뒤 다시 눌러 주세요.', true)); };
+const openBoardDelete = (fn: (m: typeof import('../projects/sidebar.js')) => void): void => {
+  void import('../projects/sidebar.js').then(fn).catch(() => toast('창을 열지 못했습니다. 화면을 새로고침한 뒤 다시 눌러 주세요.', true)); };
+/** 폴더 하나의 메뉴 — 이름표의 [정리] 단추와 우클릭이 같이 쓴다. */
+export function folderCtxRows(id: number): CtxRow[] {
+  const href = '#/projects2/f/' + id;
+  const f = (last?.data.folders || []).find((x) => Number(x.id) === id) || null;
+  const kind = f && (String(f.external_id || '').startsWith('space:') || (f.settings && f.settings.kind === 'space')) ? '스페이스' : '폴더';   // 보드의 pjvFolderIsSpace 와 같은 판정
+  return [
+    { label: '새 리스트', icon: 'plus', run: () => openNew('list', id) },
+    { label: '새 폴더', icon: 'folder', run: () => openNew('folder', id) },
     { sep: true, label: '' },
-    archived
-      ? { label: '보관 해제 — 원래 자리로', icon: 'archive', run: () => void setArchived(p, false, 0) }
-      : { label: '보관하기', icon: 'archive', run: () => void setArchived(p, true, liveMine) },
-    // 삭제 = 휴지통으로(#1851 원준 2026-08-24). 메뉴의 맨 아래·위험색 — 파일 탐색기·노션과 같은 자리.
-    { sep: true, label: '' },
-    { label: '휴지통으로 보내기', icon: 'trash', danger: true, run: () => void trashProject(p) },
+    ...windowRow(href),
+    ...(f ? [{ label: kind + ' 설정', icon: 'gear', run: () => openBoardForm((m) => { m.openFolderForm(boardReload, f); }) }] : []),
+    copyLinkRow(href),
+    ...(f ? [{ sep: true, label: '' }, { label: kind + ' 삭제', icon: 'trash', danger: true, run: () => openBoardDelete((m) => { void m.pjvDeleteFolder(f, boardReload); }) }] : []),
+  ];
+}
+/** 리스트 하나의 메뉴 — 사이드바 줄. 보드 왼쪽 목록의 메뉴(projects/sidebar.ts)와 같은 이름 · 같은 차례다. */
+export function listCtxRows(id: number): CtxRow[] {
+  const href = '#/projects2/l/' + id;
+  const fav = listFavCtxRow(id);   // #3870 — 그 줄에서 바로 즐겨찾기에 넣고 뺀다(모르면 행 없음)
+  const l = (last?.data.lists || []).find((x) => Number(x.id) === id) || null;
+  return [
+    ...windowRow(href),
+    ...(l ? [{ label: '이름 바꾸기', icon: 'pen', run: () => { void promptDialog({ title: '리스트 이름', value: String(l.name || '') }).then(async (v) => {
+      if (!v || v === l.name) return;
+      try { await api('/api/ui/v6/project-lists/' + id, { method: 'POST', body: JSON.stringify({ name: v }) }); boardReload(); }
+      catch (e: any) { toast('이름을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
+    }); } }] : []),
+    ...(fav ? [fav] : []),
+    ...(l ? [{ label: '리스트 설정', icon: 'gear', run: () => openBoardForm((m) => { m.openListForm(boardReload, l); }) }] : []),
+    copyLinkRow(href),
+    ...(l ? [{ sep: true, label: '' }, { label: '리스트 삭제', icon: 'trash', danger: true, run: () => openBoardDelete((m) => { m.pjvDeleteList(l, boardReload); }) }] : []),
   ];
 }
 /** 사이드바 목록의 행 하나(앱 인스턴스)를 id 로 — 우클릭 메뉴가 그 행의 뜻(닫기·고정)을 그대로 쓰기 위해. */

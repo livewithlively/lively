@@ -594,7 +594,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
 
   // 도구줄
   const edit = canEdit();
-  const moveBtn = edit ? toolBtn('묶음 옮기기', 'layers', (ev) => {
+  const moveBtn = edit && d.groups.length ? toolBtn('묶음 옮기기', 'layers', (ev) => {
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
     showCtxMenu(r.left, r.bottom + 4, d.groups.map((g) => ({ label: g.name, checked: g.key === gk,
       run: () => { if (g.key !== gk) void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ group: g.key }) }), `「${g.name}」 묶음으로 옮겼습니다`); } })),
@@ -604,19 +604,18 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
     try { await fn(); toast(ok); reload(); } catch (e: any) { toast((e && e.message) || '실패했습니다', true); }
   };
   const deletable = canDeleteCat(c, d.counts);
-  const moreBtn = edit ? el('button', { class: 'v2-tx-tb ic', type: 'button', 'aria-label': '더 보기', title: '치우기 · 지우기',
-    onclick: (ev: MouseEvent) => {
-      const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-      showCtxMenu(r.right - 220, r.bottom + 4, [
-        archived
-          ? { label: '되살리기', hint: '분류 후보에 다시 넣습니다', run: () => void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ state: 'active' }) }), '되살렸습니다') }
-          : { label: '치우기', hint: '분류 후보에서 뺍니다', run: () => void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ state: 'deprecated' }) }), '치웠습니다. 분류 후보에서 빠집니다') },
-        { sep: true, label: '' },
-        deletable
-          ? { label: '지우기', danger: true, run: () => void del() }
-          : { label: '지우기', off: true, hint: '지식과 프로젝트 목록이 없을 때만' },
-      ], { title: c.name });
-    } }, icon('more', 'v2-tx-ic')) : null;
+  const setState = (): void => void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ state: archived ? 'active' : 'deprecated' }) }), archived ? '되살렸습니다' : '치웠습니다. 분류 후보에서 빠집니다');
+  //  지울 수 있는 분류(지식 · 프로젝트 목록이 없음)만 ⋯ 메뉴다. 할 일이 하나뿐이면 그 일을 하는 단추로 바로 보여 준다(#6565).
+  const moreBtn = !edit ? null : !deletable ? toolBtn(archived ? '되살리기' : '치우기', null, setState)
+    : el('button', { class: 'v2-tx-tb ic', type: 'button', 'aria-label': '더보기', title: '더보기',
+      onclick: (ev: MouseEvent) => {
+        const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+        showCtxMenu(r.right - 220, r.bottom + 4, [
+          { label: archived ? '되살리기' : '치우기', run: setState },
+          { sep: true, label: '' },
+          { label: '지우기', danger: true, run: () => void del() },
+        ], { title: c.name });
+      } }, icon('more', 'v2-tx-ic'));
   const del = async (): Promise<void> => {
     if (!await confirmDialog({ title: `「${c.name}」 분류를 지울까요?`, lines: ['이 분류와 분류 사이 연결이 함께 지워집니다. 되돌릴 수 없습니다.'], confirmText: '지우기', danger: true })) return;
     try { await api('/api/ui/categories/' + id + '/delete', { method: 'POST' }); toast('지웠습니다'); location.hash = '#/taxonomy'; reload(); }

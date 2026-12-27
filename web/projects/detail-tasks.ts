@@ -374,17 +374,17 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
     const inp = subAddRow.querySelector('input'); if (inp) inp.focus();
   };
 
-  const moreBtn = pjvRowMore(projectId, t, depth, reload, (depth === 0 && t.level !== 'subtask') ? startAddSub : null);
+  const moreBtn = pjvRowMore(projectId, t, depth, reload, (depth === 0 && t.level !== 'subtask') ? startAddSub : null, () => pjvOpenTaskModal(t.id, reload));
 
   // 제목 우측 호버 아이콘(클릭업식) — 작업 공간(상위만, #4165)·하위 추가(상위만)·태그 편집·이름 변경. startAddSub 정의 후 붙인다.
   //  제목을 누르면 태스크 모달(본문이 먼저)이고, 세션으로 곧장 가는 길은 이 단추다 — 맡은 세션이 있으면 그리로, 없으면 새로.
   const sessOf = Array.isArray(t.sessions) ? t.sessions : [];
   titleCell.append(pjvRowActions([
-    (depth === 0 && t.level !== 'subtask') ? { title: sessOf.length ? '맡은 세션으로 가기' + (sessOf[0].label ? ` («${sessOf[0].label}»)` : '') : '이 태스크로 세션 열기',
+    (depth === 0 && t.level !== 'subtask') ? { title: sessOf.length ? '맡은 세션 열기' + (sessOf[0].label ? ` (${sessOf[0].label})` : '') : '새 세션 열기',
       icon: sessOf.length ? 'goto' : 'session', fn: (b) => pjvGoTaskWorkspace(projectId, t, reload, b) } : null,
     (t.level !== 'subtask') ? { title: '하위 태스크 추가', icon: 'add', fn: () => startAddSub() } : null,
     { title: '태그 편집', icon: 'tag', fn: (b) => pjvTagPopover(b, t, reload) },
-    { title: '이름 변경', icon: 'rename', fn: (b) => pjvRenameTask(b, t, reload) },
+    { title: '이름 바꾸기', icon: 'rename', fn: (b) => pjvRenameTask(b, t, reload) },
   ]));
 
   const rowEl = el('div', { class: 'pjv-trow' },

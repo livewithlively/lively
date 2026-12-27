@@ -51,9 +51,10 @@ import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서�
 import { openInstalledApp } from './app-instance.js';
 import { attachAppToSession, openEditPolicyDialog, sessAppPart, SHOW_SESSAPP_EVT } from './session-app-pane.js';   // #4225 곁칸의 붙은 앱 탭 · 고치기 설정
 import { type Sess, type V2Data } from './views.js';
-import { bindCtx } from './ctx-registry.js';
+import { bindCtx, copyLinkRow, copyRow, type CtxResult } from './ctx-registry.js';
+import { isMacPlatform } from '../lib/finder-keys.js';
 import { hasScope } from '../lib/state.js';   // #3784 곁칸 부품 우클릭 메뉴
-import { copyText } from './ctx-menu.js';
+
 
 // 아이콘은 곁칸 곳곳(panes.ts · proj-settings.ts)이 여기서 받아 왔다 — 잎으로 옮긴 뒤에도 그 자리를 유지한다.
 export { pnIcon } from './panes-kit.js';
@@ -139,7 +140,7 @@ export interface Part {
   /** 세션 부품만(#6165) — 보고 있는 세션이 **같은 화면 그대로** 새 id 가 됐다(되살리기가 새 박스를 만들었고 세션 화면이 그 자리에서 이어 간다).
    *  selectSession 과 달리 화면을 다시 붙이지 않는다 — 이름표만 바꾼다. 그 세션을 보고 있지 않으면 아무것도 하지 않고 false. */
   rekeySession?: (oldId: string, newId: string) => boolean;
-  /** 탭의 × 를 눌렀다 — 있으면 셸은 탭을 빼지 않고 이것만 부른다(#4225 붙은 앱 탭: × = 이 세션에서 떼기.
+  /** 탭의 × 를 눌렀다 — 있으면 셸은 탭을 빼지 않고 이것만 부른다(#4225 붙은 앱 탭: × = 이 세션에서 빼기.
    *  떼면 붙은 목록이 비고, 셸이 그걸 보고 탭을 걷는다). */
   onTabClose?: () => void;
   /** 이미 켜진 탭을 또 눌렀다 — «처음으로»(iOS 탭 막대 · #4443 원준 10-01). 자료 = 맨 위 폴더. 없으면 셸은 종전대로 켠다. */
@@ -750,6 +751,22 @@ function makeZoom(o: ZoomOpts): Zoom {
   };
 }
 
+/** 웹 칸(프레임 · 원격 화면)의 메뉴 — 지금 되는 것만. 주소가 없으면 할 일이 없어 사이드바 빈 자리의 메뉴가 뜬다(#6565). */
+function webMenu(u: string, o: { back: HTMLButtonElement; fwd: HTMLButtonElement; reload: () => void }): CtxResult | null {
+  if (!u || u === 'about:blank') return null;
+  return {
+    title: u.length > 40 ? u.slice(0, 40) + '…' : u, sub: '웹',
+    rows: [
+      ...(o.back.disabled ? [] : [{ label: '뒤로', icon: 'chevL', run: () => o.back.click() }]),
+      ...(o.fwd.disabled ? [] : [{ label: '앞으로', icon: 'chevR', run: () => o.fwd.click() }]),
+      { label: '새로고침', icon: 'refresh', hint: touchOnly() ? '' : isMacPlatform() ? '⌘R' : 'Ctrl+R', run: o.reload },
+      { sep: true, label: '' },
+      { label: '새 창에서 열기', icon: 'window', run: () => window.open(u, '_blank', 'noopener') },
+      copyLinkRow(u),
+    ],
+  };
+}
+
 function webPart(ctx: PartCtx, frameOnly = false): Part {
   //  데스크톱 앱(#1829 브라우저 서피스)이면 AI 와 같이 쓰는 탭으로 그린다(#4993) — webview 는 칸 안이 아니라 브라우저 층에 산다.
   //   끼워 넣은 판(미리보기 안 라이블리)은 제외한다 — 거기엔 서피스가 없고(preload 가 없다) 탭 대장도 바깥 것이 아니다.
@@ -866,22 +883,8 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
   const fwdBtn = el('button', { class: 'pn-web-btn ic', type: 'button', 'aria-label': '앞으로',
     title: live ? '뒤로 오기 전 화면으로 갑니다.' : '뒤로 오기 전에 보던 주소로 다시 갑니다.',
     onclick: () => step(1) }, pnIcon('chev', 'pn-i sm')) as HTMLButtonElement;
-  // #3784 우클릭(칸 어디서나 — 프레임 안은 남의 문서라 안 온다) — 뒤로·앞으로·새로고침·주소 복사·새 창
-  bindCtx(root, () => {
-    const u = frame.getAttribute('src') || input.value || '';
-    return {
-      title: u ? (u.length > 40 ? u.slice(0, 40) + '…' : u) : '웹 칸', sub: '웹',
-      rows: [
-        { label: '뒤로', icon: 'chevL', off: backBtn.disabled, run: () => backBtn.click() },
-        { label: '앞으로', icon: 'chevR', off: fwdBtn.disabled, run: () => fwdBtn.click() },
-        { label: '다시 불러오기', icon: 'refresh', hint: '⌘R', off: !u, run: () => reload() },
-        { sep: true, label: '' },
-        { label: '새 창에서 열기', icon: 'open', off: !u, run: () => window.open(u, '_blank', 'noopener') },
-        { label: '주소 복사', icon: 'copy', off: !u, run: () => void copyText(u).then((ok) => { if (ok) toast('주소를 복사했어요'); }) },
-        { label: '주소 입력', icon: 'pen', run: () => { input.focus(); input.select(); } },
-      ],
-    };
-  });
+  // #3784 우클릭(칸 어디서나 — 프레임 안은 남의 문서라 안 온다)
+  bindCtx(root, () => webMenu(frame.getAttribute('src') || input.value || '', { back: backBtn, fwd: fwdBtn, reload }));
   //  ⚠ [열기] 단추는 뺐다(원준 2026-08-21 재배치) — 주소칸에서 Enter 가 같은 일을 하고, 좁은 곁칸에서 그 자리는
   //   주소가 보이는 폭이 더 값지다. 밖으로 내보내는 [↗]는 그대로 둔다(그건 Enter 로 못 하는 일이다).
   //  배율 단추도 주소줄에서 뺐다(#762) — 무대 오른쪽 아래 알약으로 간다. 여기 있던 28px 짜리 셋은 옆
@@ -1158,21 +1161,7 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   const empty = el('div', { class: 'pn-web-empty' },
     el('p', { class: 'pn-web-empty-h', text: '주소를 넣으면 이 칸에서 열립니다.' }),
     el('p', { class: 'pn-web-empty-p', text: options?.temporary ? '메일에서 인증을 마친 뒤 연결 화면 탭으로 돌아가세요.' : '이 세션의 AI 도 이 탭을 같이 씁니다. 사이트에 로그인해 두면 AI 가 그 로그인으로 일해요.' }));
-  bindCtx(root, () => {
-    const u = tab().url || input.value || '';
-    return {
-      title: u ? (u.length > 40 ? u.slice(0, 40) + '…' : u) : '웹 칸', sub: '웹',
-      rows: [
-        { label: '뒤로', icon: 'chevL', off: backBtn.disabled, run: () => backBtn.click() },
-        { label: '앞으로', icon: 'chevR', off: fwdBtn.disabled, run: () => fwdBtn.click() },
-        { label: '다시 불러오기', icon: 'refresh', hint: '⌘R', off: !u, run: () => reload() },
-        { sep: true, label: '' },
-        { label: '새 창에서 열기', icon: 'open', off: !u, run: () => window.open(u, '_blank', 'noopener') },
-        { label: '주소 복사', icon: 'copy', off: !u, run: () => void copyText(u).then((ok) => { if (ok) toast('주소를 복사했어요'); }) },
-        { label: '주소 입력', icon: 'pen', run: () => { input.focus(); input.select(); } },
-      ],
-    };
-  });
+  bindCtx(root, () => webMenu(tab().url || input.value || '', { back: backBtn, fwd: fwdBtn, reload }));
   root.append(
     el('div', { class: 'pn-web-bar' },
       el('span', { class: 'pn-web-navs' }, backBtn, fwdBtn,
@@ -1401,14 +1390,22 @@ function viewerPart(ctx: PartCtx): Part {
   };
   let list: FlatFile[] = [];
   let path = '';
-  // #3784 우클릭 — 경로/이름 복사(펴 놓은 것이 있을 때). «새 뷰어 탭»은 뺐다 — 파일마다 뷰어가 하나다(#4135).
+  // #3784 우클릭 — 막대의 단추(고치기 · 내려받기)와 같은 일에 복사를 더한다. 펴 놓은 것이 없으면 사이드바 빈 자리의 메뉴가 뜬다(#6565).
   bindCtx(root, () => {
-    const name = path ? path.split('/').pop() || path : '';
+    if (!path) return null;
+    const at = path;
+    //  자료 보기 주소(#/f) — 세션 안 파일은 그런 주소가 없어 링크 행이 없다.
+    const link = src ? (src.root ? '#/f?root=' + encodeURIComponent(src.root) + '&path=' + encodeURIComponent(at) : '')
+      : ctx.id > 0 ? '#/f?root=shared&path=' + encodeURIComponent('project/' + ctx.id + '/' + at) : '';
     return {
-      title: name || '뷰어', sub: path ? path : '펴 놓은 파일 없음',
+      title: base(at), sub: at,
       rows: [
-        { label: '경로 복사', icon: 'copy', off: !path, run: () => void copyText(path).then((ok) => { if (ok) toast('경로를 복사했어요'); }) },
-        { label: '파일 이름 복사', icon: 'copy', off: !path, run: () => void copyText(name).then((ok) => { if (ok) toast('복사했어요'); }) },
+        { label: '새로고침', icon: 'refresh', run: () => void open(at, true, true) },
+        ...(canEdit(at) && !ed ? [{ label: '고치기', icon: 'pencil', run: () => void beginEdit() }] : []),
+        { label: '내려받기', icon: 'download', run: () => void authDownload(fileUrl(at) + '&download=1', base(at)) },
+        { sep: true, label: '' },
+        copyRow('경로 복사', at, '경로를 복사했어요'),
+        ...(link ? [copyLinkRow(link)] : []),
       ],
     };
   });
@@ -2091,17 +2088,15 @@ function appsPart(ctx: PartCtx): Part {
         el('span', { class: 'pn-app-ic' }, pnIcon(hasUi ? 'apps' : 'chat', 'pn-i')),   // #4233 앱 = 레일의 앱과 같은 각진 사각 넷
         el('b', { text: a.title }),
         el('span', { class: 'pn-fine', text: attachable ? '세션에 붙이기' : hasUi ? '앱 탭' : '앱 세션 탭' }));
-      // #3784 우클릭 — 붙이기 · 열기(앱 화면 / 앱 세션) · 이름 복사
+      // #3784 우클릭 — 붙이기 · 열기(앱 화면 / 앱 세션) · 고칠 수 있는 사람
       bindCtx(tile, () => ({
         title: a.title, sub: hasUi ? '앱 화면' : '세션 목록',
         rows: [
           ...(attachable && ctx.curSession() ? [{ label: '이 세션에 붙이기', icon: 'plus', run: () => void attach(a) }] : []),
-          hasUi ? { label: '앱 화면 열기(새 탭)', icon: 'open', run: () => void openInstalledApp(a, projectId) } : { label: '앱 세션 열기', icon: 'chat', run: () => void openAppSession(a.id, { title: a.title, projectId, anchor: tile }) },
+          hasUi ? { label: '앱 열기', icon: 'open', run: () => void openInstalledApp(a, projectId) } : { label: '앱 열기', icon: 'open', run: () => void openAppSession(a.id, { title: a.title, projectId, anchor: tile }) },
           //  #4225 — 누가 이 앱을 고칠 수 있나(기본 전원 · 앱마다 지정한 사람만). 관리자만, 기본 앱(빌트인)은 고칠 수 없어 없다.
-          ...(hasScope('admin') && a.source.kind !== 'builtin' ? [{ label: a.editMode === 'members' ? `고칠 수 있는 사람 — 지정한 ${a.editMembers.length}명` : '고칠 수 있는 사람 — 전원', icon: 'pen',
+          ...(hasScope('admin') && a.source.kind !== 'builtin' ? [{ sep: true, label: '' }, { label: '고칠 수 있는 사람', icon: 'people', hint: a.editMode === 'members' ? `${a.editMembers.length}명` : '전원',
             run: () => void openEditPolicyDialog({ id: a.id, title: a.title, editMode: a.editMode, editMembers: a.editMembers }, () => void list()) }] : []),
-          { sep: true, label: '' },
-          { label: '앱 이름 복사', icon: 'copy', run: () => void copyText(a.title).then((ok) => { if (ok) toast('복사했어요'); }) },
         ],
       }));
       return tile;
@@ -2150,16 +2145,16 @@ function previewPart(ctx: PartCtx): Part {
           el('span', { class: 'pn-prev-t', text: name }),
           el('span', { class: 'pn-prev-m', text: meta })),
         pnIcon('ext', 'pn-i sm pn-prev-go')) as HTMLElement;
-      // #3784 우클릭 — 웹 칸 · 새 창 · 주소 복사
-      bindCtx(row, () => ({
+      // #3784 우클릭 — 열기(줄을 누른 것과 같다) · 새 창 · 링크 복사. 주소가 아직 없으면 할 일이 없다.
+      bindCtx(row, () => (p.url ? {
         title: name, sub: meta || undefined,
         rows: [
-          { label: '웹 칸에서 열기', icon: 'web', off: !p.url, run: () => row.click() },
-          { label: '새 창에서 열기', icon: 'open', off: !p.url, run: () => window.open(String(p.url), '_blank', 'noopener') },
+          { label: '열기', icon: 'web', run: () => row.click() },
+          { label: '새 창에서 열기', icon: 'window', run: () => window.open(String(p.url), '_blank', 'noopener') },
           { sep: true, label: '' },
-          { label: '주소 복사', icon: 'copy', off: !p.url, run: () => void copyText(String(p.url)).then((ok) => { if (ok) toast('주소를 복사했어요'); }) },
+          copyLinkRow(String(p.url)),
         ],
-      }));
+      } : null));
       return row;
     }));
   };

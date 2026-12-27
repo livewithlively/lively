@@ -328,7 +328,7 @@ function tsessRow(s, ctx) {
     const close = pjvPopover(more, menu, { align: 'right' });
     const mk = (label, fn, danger?) => { const b = el('button', { class: 'pjv-menu-item' + (danger ? ' danger' : ''), type: 'button' }, el('span', { text: label })); b.onclick = () => { close(); fn(); }; return b; };
     menu.append(mk('질문 모아보기', () => openSessPrompts(s)));
-    menu.append(mk('새 탭에서 열기', () => doOpen()));
+    menu.append(mk('새 창에서 열기', () => doOpen()));
     if (s.owned && !s.restorable) menu.append(mk('이름·초대 수정', () => openTermEdit(s, cfg, view)));
     if (s.owned) menu.append(mk(s.restorable ? '휴지통으로' : '종료', () => doEnd(), true));
   };

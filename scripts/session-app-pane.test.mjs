@@ -153,7 +153,7 @@ globalThis.location = { origin: "http://x", pathname: "/ui/", search: "", hash: 
   ok(/^const DERIVED_TABS: ReadonlySet<string> = new Set\(\[SESSAPP_TAB, SESSASK_TAB\]\);/m.test(PANES), "S10-1 붙은 앱 탭은 배치에 저장하지 않는 탭이다");
   ok(/^\s*lay = stripDerived\(lay\);/m.test(PANES) && /^\s*const saved = stripDerived\(lay\);/m.test(PANES), "S10-1 배치를 읽을 때도 쓸 때도 걷는다");
   ok(/^\s*for \(const pane of panes\.values\(\)\) \{ const p = pane\.parts\.get\(key\); if \(p\?\.onTabClose\) \{ p\.onTabClose\(\); return; \} \}/m.test(PANES), "S10-2 탭의 × 는 부품의 뜻(떼기)을 먼저 따른다");
-  ok(/onTabClose: \(\) => \{/.test(PANE) && /detachAppFromSession\(s, cur\.app_id\)/.test(PANE), "S10-2 붙은 앱 탭의 × = 이 세션에서 떼기");
+  ok(/onTabClose: \(\) => \{/.test(PANE) && /detachAppFromSession\(s, cur\.app_id\)/.test(PANE), "S10-2 붙은 앱 탭의 × = 이 세션에서 빼기");
   const announce = (PANES.match(/function announceSession\(sid: string \| null\): void \{[\s\S]*?\n  \}/) || [""])[0];
   ok(/^\s*syncSessApps\(\);$/m.test(announce), "S10-3 세션이 바뀌면 붙은 목록을 다시 본다");
   ok(/^\s*syncSessApps\(\);\s+\/\/ #4225/m.test(PANES), "S10-3 첫 그림 뒤 붙은 목록을 본다");

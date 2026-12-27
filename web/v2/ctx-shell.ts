@@ -2,10 +2,12 @@
 //  프로젝트 리스트/폴더 · 홈/확인할 것/셸 표면 · 어디서나 붙는 공통 행(선택한 글·링크·그림·이 화면 주소).
 //  화면(views·side·panes)은 표(data-ctx)만 달고, 여기가 그 표를 읽어 행을 만든다. 조작의 실체는 각자 사는 곳에 둔다 —
 //  세션·프로젝트 조작은 side.ts(sessionCtxRows·projectCtxRows), 항해는 main.ts 가 hooks 로 준다.
-import { state, toast } from '../core.js';
-import { copyText, type CtxRow } from './ctx-menu.js';
-import { registerCtx, registerCtxCommon, registerCtxSurface, type CtxEvent, type CtxHit } from './ctx-registry.js';
-import { isInstancePinned, listFavCtxRow, projectCtxRows, sessText, sessionCtxRows, sideInstanceById, toggleInstancePin } from './side.js';
+import { state } from '../core.js';
+import { type CtxRow } from './ctx-menu.js';
+import { copyLinkRow, copyRow, registerCtx, registerCtxCommon, registerCtxSurface, windowRow, type CtxEvent, type CtxPlace } from './ctx-registry.js';
+import { folderCtxRows, isInstancePinned, listCtxRows, projectCtxRows, sessText, sessionCtxRows, sideInstanceById, toggleInstancePin } from './side.js';
+import { appDockRows } from './rail.js';
+import { touchOnly } from '../lib/touch-only.js';
 import { leaveInvitedSession } from '../session-actions.js';   // #3870 — 초대받은 사람의 나가기
 import { canMoveSess, findSessIn, isInvitedSess, isLiveSess, isMineSess, projName, type Proj, type Sess, type V2Data } from './views.js';
 import { forkableHarness } from './session-fork.js';
@@ -27,7 +29,7 @@ function openSearch(seed?: string): void {
   else forwardOmniToShell(seed);
 }
 /** 메뉴에 적는 단축키 이름 — 사이드바 검색 단추와 같은 이름(맥 ⌘K · 그 밖 Alt K). 종전엔 윈도우에서도 «⌘K» 였다. */
-const omniHint = (): string => omniKeyHint(isMacPlatform());
+const omniHint = (): string | undefined => (touchOnly() ? undefined : omniKeyHint(isMacPlatform()));
 
 export interface CtxShellHooks {
   data(): V2Data;
@@ -46,17 +48,9 @@ export interface CtxShellHooks {
 }
 
 let hooks: CtxShellHooks | null = null;
-const absUrl = (href: string): string => { try { return new URL(href, location.href).toString(); } catch (_) { return href; } };
-const copyRow = (label: string, text: string, done = '복사했어요'): CtxRow => ({ label, icon: 'copy', run: () => { void copyText(text).then((ok) => { if (ok) toast(done); }); } });
 const sameRoute = (href: string): boolean => { const cur = hooks?.currentRoute() || ''; return cur === href || cur.split('?')[0] === href.split('?')[0]; };
 
-/** 「열기 / 새 탭에서 열기」 한 쌍 — 어느 항목이든 앞머리에 서는 항해 행. 지금 보고 있는 화면이면 「열기」는 뺀다. */
-function openRows(href: string, o: { label?: string } = {}): CtxRow[] {
-  const rows: CtxRow[] = [];
-  if (!sameRoute(href)) rows.push({ label: o.label || '열기', icon: 'open', run: () => hooks?.openRoute(href) });
-  rows.push({ label: '새 탭에서 열기', icon: 'columns', hint: '⌥클릭', run: () => hooks?.openRoute(href, true) });
-  return rows;
-}
+const SEP: CtxRow = { sep: true, label: '' };
 
 /**
  * 이 세션을 복제할 수 있나(#4135) — 문패 단추와 우클릭 메뉴가 **같은 이 판정**을 쓴다.
@@ -79,38 +73,43 @@ export function canForkSess(s: Sess): boolean {
 }
 
 // ── 세션 ───────────────────────────────────────────────────────────────────
-function sessionMenu(s: Sess | undefined, sid: string, hit: CtxHit): { rows: CtxRow[]; title?: string; sub?: string } {
+/** 세션 하나의 메뉴 — 사이드바 줄 · 세션 목록의 [⋯] · 세션 화면 머리줄 · 보관한 세션 줄이 모두 이것을 띄운다. at 은 창이 옆에 설 자리. */
+export function sessionMenu(s: Sess | undefined, sid: string, at: HTMLElement, o: { hide?: () => void } = {}): { rows: CtxRow[]; title?: string; sub?: string } {
   const href = '#/s/' + encodeURIComponent(sid);
-  if (!s) return { rows: [...openRows(href), { sep: true, label: '' }, copyRow('링크 복사', absUrl(href), '링크를 복사했어요')], title: '세션', sub: sid };
+  if (!s) return { rows: [...windowRow(soloSessionUrl(sid)), copyLinkRow(href)], title: '세션' };
   const data = hooks?.data();
   const pn = data ? projName(data, s.projectId) : '';
   const text = sessText(s, pn);
   const st = SESS_STATES[s.stateKey];
-  const rows: CtxRow[] = [
-    ...openRows(href),
-    { label: '새 창으로 열기', icon: 'window', hint: '이 세션만', run: () => { window.open(soloSessionUrl(s.id), '_blank', 'noopener'); } },
-    { sep: true, label: '' },
-    ...sessionCtxRows(s, { nameEl: hit.el.classList.contains('v2-ss-row') ? hit.el.querySelector<HTMLElement>('.t') : null, projectName: pn }),
-  ];
-  if (canForkSess(s)) rows.push({ label: '세션 복제', icon: 'copy', hint: '대화를 아는 새 세션', run: () => hooks?.forkSession(hit.el, s.id) });
-  if (canMoveSess(s)) rows.push({ label: s.projectId ? '프로젝트 바꾸기·떼기' : '프로젝트 연결', icon: 'sessMove', hint: s.projectId ? pn : undefined, run: () => hooks?.pickProject(hit.el, s.id) });
   const share = shareSessOf(s);
-  if (share) rows.push({ label: '공유…', icon: 'share', run: () => openSharePopover(hit.el, share) });
-  rows.push({ sep: true, label: '' }, copyRow('링크 복사', absUrl(href), '링크를 복사했어요'));
+  const mid: CtxRow[] = [
+    ...(canMoveSess(s) ? [{ label: s.projectId ? '프로젝트 바꾸기' : '프로젝트 연결', icon: 'sessMove', hint: s.projectId ? pn : undefined, run: () => hooks?.pickProject(at, s.id) }] : []),
+    ...(canForkSess(s) ? [{ label: '세션 복제', icon: 'copy', run: () => hooks?.forkSession(at, s.id) }] : []),
+    ...(share ? [{ label: '공유', icon: 'share', run: () => { openSharePopover(at, share); } }] : []),
+    copyLinkRow(href),
+  ];
+  const rows: CtxRow[] = [
+    ...windowRow(soloSessionUrl(s.id)), SEP,
+    ...sessionCtxRows(s, { nameEl: at.classList.contains('v2-ss-row') ? at.querySelector<HTMLElement>('.t') : null, projectName: pn, mid, hide: o.hide }),
+  ];
   //  #3870 — 초대받은 사람만 나간다(만든 사람 · 관리자로 보는 남의 세션엔 없다). 되돌리기가 내 손에 없어 맨 아래 따로.
-  if (isInvitedSess(s)) rows.push({ sep: true, label: '' }, { label: '이 세션에서 나가기', icon: 'leave', danger: true, run: () => { void leaveInvitedSession({ id: s.id, label: s.label }); } });
+  if (isInvitedSess(s)) rows.push(SEP, { label: '이 세션에서 나가기', icon: 'leave', danger: true, run: () => { void leaveInvitedSession({ id: s.id, label: s.label }); } });
   return { rows, title: text.main || s.label || s.id, sub: [st ? st.label : s.stateLabel, s.projectId ? pn : NO_PROJECT_NAME, isLiveSess(s) ? '' : '지난 세션'].filter(Boolean).join(' · ') };
 }
 
 // ── 프로젝트 ────────────────────────────────────────────────────────────────
 function projectMenu(p: Proj | undefined, pid: number): { rows: CtxRow[]; title?: string; sub?: string } {
-  const href = '#/p/' + pid;
   const board = '#/projects2/p/' + pid;
-  const rows: CtxRow[] = [...openRows(href), { label: '보드로 열기', icon: 'board', hint: '할 일·상세', run: () => hooks?.openRoute(board) }];
-  if (p) rows.push({ sep: true, label: '' }, ...projectCtxRows(p));
-  rows.push({ sep: true, label: '' }, copyRow('링크 복사', absUrl(href), '링크를 복사했어요'));
-  return { rows, title: p ? p.name : '프로젝트 #' + pid, sub: p ? (p.status_category === 'done' ? '끝남' : p.status_category === 'unstarted' ? '시작 전' : '진행 중') : undefined };
+  const open = sameRoute(board) ? undefined : (): void => hooks?.openRoute(board);
+  const rows: CtxRow[] = p ? projectCtxRows(p, open)
+    : [...(open ? [{ label: '상세 열기', icon: 'open', run: open }] : []), ...windowRow(board), copyLinkRow(board)];
+  return { rows, title: p ? p.name : '프로젝트 #' + pid };
 }
+
+const allReadRow = (h: CtxShellHooks): CtxRow => ({ label: '모두 읽음으로 표시', icon: 'check', run: () => { void markNotificationsRead().then(() => h.refresh()); } });
+
+/** 세션 목록(표)의 [⋯] — 사이드바의 세션 줄과 같은 메뉴. */
+export function sessionMenuRows(s: Sess, at: HTMLElement, hide?: () => void): CtxRow[] { return sessionMenu(s, s.id, at, { hide }).rows; }
 
 export function mountCtxShell(h: CtxShellHooks): void {
   hooks = h;
@@ -118,7 +117,7 @@ export function mountCtxShell(h: CtxShellHooks): void {
   const findSess = (id: string): Sess | undefined => findSessIn(data().sessions, id);
   const findProj = (id: number): Proj | undefined => data().projects.find((x) => Number(x.id) === id);
 
-  registerCtx('session', (hit) => { const sid = String(hit.data.sid || ''); if (!sid) return null; return sessionMenu(findSess(sid), sid, hit); });
+  registerCtx('session', (hit) => { const sid = String(hit.data.sid || ''); if (!sid) return null; return sessionMenu(findSess(sid), sid, hit.el); });
   registerCtx('project', (hit) => { const pid = Number(hit.data.pid || 0); if (!(pid > 0)) return null; return projectMenu(findProj(pid), pid); });
 
   // 열린 앱 행(사이드바 홈·AI 세션·확인할 것 세 구역이 한 붓) — 세션 행이면 세션 메뉴 + 이 행의 뜻(고정·닫기).
@@ -133,31 +132,26 @@ export function mountCtxShell(h: CtxShellHooks): void {
     const sidFromId = id.startsWith('sess:') ? id.slice(5) : '';
     if (m || sidFromId) {
       const sid = m ? decodeURIComponent(m[1]) : sidFromId;
-      const sm = sessionMenu(findSess(sid), sid, hit);
-      return { ...sm, rows: [...sm.rows, { sep: true, label: '' }, instRows(inst.id, inst)] .flat() };
+      //  줄이 제 «숨기기» 를 들고 온 목록(프로젝트 카드 안 · 지난 세션)은 그 뜻을 쓴다. 휴지통은 세션 메뉴에 이미 있다.
+      return sessionMenu(findSess(sid), sid, hit.el, { hide: inst.close && inst.close.kind !== 'trash' ? () => inst.close!.run() : undefined });
     }
-    const rows: CtxRow[] = [];
-    if (route) rows.push(...openRows(route));
-    else rows.push({ label: '열기', icon: 'open', run: () => h.activateInstance(inst.id, inst.route) });
-    rows.push(...instRows(inst.id, inst));
-    if (route) rows.push({ sep: true, label: '' }, copyRow('링크 복사', absUrl(route), '링크를 복사했어요'));
-    return { rows, title: inst.title, sub: inst.meta || undefined };
-  });
-  const instRows = (id: string, inst: { pinned?: boolean; close?: { kind: string; label: string; run: () => void } | null }): CtxRow[] => {
-    const rows: CtxRow[] = [];
     const on = isInstancePinned(id) || !!inst.pinned;
-    rows.push({ label: on ? '맨 위 고정 해제' : '맨 위에 고정', icon: 'pin', checked: on || undefined, run: () => toggleInstancePin(id) });
-    if (inst.close) rows.push({ label: inst.close.label, icon: inst.close.kind === 'trash' ? 'trash' : 'x', danger: inst.close.kind === 'trash', run: () => inst.close!.run() });
-    else rows.push({ label: '목록에서 닫기', icon: 'x', run: () => h.closeInstance(id) });
-    return rows;
-  };
+    const close = inst.close;
+    return { title: inst.title, rows: [
+      ...(route ? windowRow(route) : [{ label: '열기', icon: 'open', run: () => h.activateInstance(inst.id, inst.route) }]), SEP,
+      { label: on ? '맨 위 고정 해제' : '맨 위에 고정', icon: 'pin', run: () => toggleInstancePin(id) },
+      ...(route ? [copyLinkRow(route)] : []), SEP,
+      close && close.kind === 'trash' ? { label: '휴지통으로', icon: 'trash', danger: true, run: () => close.run() }
+        : { label: '목록에서 숨기기', icon: 'x', run: () => { if (close) close.run(); else h.closeInstance(id); } },
+    ] };
+  });
 
   // 앱(홈 「최근에 연 앱」 · 런치패드 타일)
   registerCtx('app', (hit) => {
     const a = appByKey(String(hit.data.app || ''));
     if (!a) return null;
     const href = appHref(a);
-    return { rows: [...openRows(href), { sep: true, label: '' }, { label: '모든 앱', icon: 'apps', run: () => openLaunchpad() }, copyRow('링크 복사', absUrl(href), '링크를 복사했어요')], title: a.title, sub: a.desc };
+    return { rows: [{ label: '열기', icon: 'open', run: () => h.openRoute(href) }, ...windowRow(href), SEP, ...appDockRows(a.key), copyLinkRow(href)], title: a.title };
   });
 
   // 알림 행(확인할 것)
@@ -166,11 +160,12 @@ export function mountCtxShell(h: CtxShellHooks): void {
     const href = (hit.el as HTMLAnchorElement).getAttribute?.('href') || '';
     const unread = hit.el.classList.contains('unread');
     const rows: CtxRow[] = [];
-    if (href) rows.push(...openRows(href));
-    if (id) rows.push({ label: '읽음으로 표시', icon: 'mailopen', off: !unread, hint: unread ? undefined : '이미 읽음', run: () => {
+    if (href) rows.push({ label: '열기', icon: 'open', run: () => hit.el.click() }, ...windowRow(href), SEP);
+    if (id && unread) rows.push({ label: '읽음으로 표시', icon: 'mailopen', run: () => {
       void markNotificationsRead([id]).then(() => { hit.el.classList.remove('unread'); hit.el.querySelector('.v2-noti-dot')?.classList.remove('on'); h.refresh(); });
     } });
-    rows.push({ label: '모두 읽음으로', icon: 'check', run: () => { void markNotificationsRead().then(() => h.refresh()); } });
+    rows.push(allReadRow(h));
+    if (href) rows.push(copyLinkRow(href));
     return { rows, title: hit.el.querySelector('.t')?.textContent || '알림' };
   });
 
@@ -178,62 +173,52 @@ export function mountCtxShell(h: CtxShellHooks): void {
   registerCtx('wikicat', (hit) => {
     const id = String(hit.data.cat || '');
     const href = '#/knowledge?category=' + encodeURIComponent(id);
-    return { rows: [...openRows(href), { label: '이 분류에 새 문서', icon: 'plus', run: () => h.openRoute('#/knowledge/new?category=' + encodeURIComponent(id)) },
-      { label: '분류 고치기', icon: 'tags', run: () => h.openRoute('#/taxonomy/' + encodeURIComponent(id)) }, { sep: true, label: '' }, copyRow('링크 복사', absUrl(href), '링크를 복사했어요')], title: String(hit.data.name || '분류') };
+    return { rows: [{ label: '새 문서', icon: 'plus', run: () => h.openRoute('#/knowledge/new?category=' + encodeURIComponent(id)) }, ...windowRow(href), SEP,
+      { label: '분류 고치기', icon: 'tags', run: () => h.openRoute('#/taxonomy/' + encodeURIComponent(id)) }, copyLinkRow(href)], title: String(hit.data.name || '분류') };
   });
   registerCtx('plist', (hit) => {
-    const href = '#/projects2/l/' + String(hit.data.lid || '');
-    const fav = listFavCtxRow(Number(hit.data.lid));   // #3870 — 그 줄에서 바로 즐겨찾기에 넣고 뺀다(모르면 행 없음)
-    return { rows: [...openRows(href), ...(fav ? [fav] : []), { sep: true, label: '' }, copyRow('링크 복사', absUrl(href), '링크를 복사했어요')], title: String(hit.data.name || '리스트'), sub: '리스트' };
+    const id = Number(hit.data.lid);
+    return { rows: listCtxRows(id), title: String(hit.data.name || '리스트') };
   });
   registerCtx('pfolder', (hit) => {
-    const href = '#/projects2/f/' + String(hit.data.fid || '');
-    return { rows: [...openRows(href), { sep: true, label: '' }, copyRow('링크 복사', absUrl(href), '링크를 복사했어요')], title: String(hit.data.name || '폴더'), sub: '폴더' };
+    const id = Number(hit.data.fid);
+    return { rows: folderCtxRows(id), title: String(hit.data.name || '폴더') };
   });
 
   // ── 표면 — 빈 자리 ─────────────────────────────────────────────────────
   registerCtxSurface('home', () => [
-    { label: '새 작업', icon: 'plus', hint: '새 탭', run: () => h.newTask() },
+    { label: '새 작업', icon: 'plus', run: () => h.newTask() },
     { label: '모든 앱', icon: 'apps', run: () => openLaunchpad() },
     { label: '통합검색', icon: 'search', hint: omniHint(), run: () => openSearch() },
   ]);
   registerCtxSurface('inbox', () => [
-    { label: '모두 읽음으로', icon: 'check', run: () => { void markNotificationsRead().then(() => h.refresh()); } },
+    allReadRow(h),
     { label: '새로고침', icon: 'refresh', run: () => h.refresh() },
   ]);
   registerCtxSurface('shell', () => [
-    { label: '새 작업', icon: 'plus', hint: '새 탭', run: () => h.newTask() },
+    { label: '새 작업', icon: 'plus', run: () => h.newTask() },
     { label: '통합검색', icon: 'search', hint: omniHint(), run: () => openSearch() },
     { label: '새로고침', icon: 'refresh', run: () => h.refresh() },
   ]);
 
   // ── 공통 — 어디서나 맨 아래 ────────────────────────────────────────────
-  registerCtxCommon((ev: CtxEvent) => commonRows(ev, h));
+  registerCtxCommon((ev, at) => commonRows(ev, at, h));
 }
 
-/** 선택한 글 · 링크 · 그림 · 이 화면 주소. 클래식 판(iframe 안)도 같은 함수를 쓴다(open 만 다르게). */
-export function commonRows(ev: CtxEvent, o: { openRoute(href: string, newTab?: boolean): void; newTask?(seed?: string): void }): CtxRow[] {
-  const rows: CtxRow[] = [];
-  const sel = ev.selection;
-  if (sel) {
+/** 고른 글(text) · 표 없는 링크와 그림(link) · 빈 자리(blank). 클래식 판(iframe 안)도 같은 함수를 쓴다. */
+export function commonRows(ev: CtxEvent, at: CtxPlace, o: { newTask?(seed?: string): void } = {}): CtxRow[] {
+  if (at === 'text') {
+    const sel = ev.selection;
     const short = sel.length > 24 ? sel.slice(0, 24) + '…' : sel;
-    rows.push(copyRow('복사', sel, '복사했어요'));
-    rows.push({ label: `「${short}」 검색`, icon: 'search', run: () => openSearch(sel) });
-    if (o.newTask) rows.push({ label: '이 글로 새 작업', icon: 'bolt', hint: '홈 입력칸에', run: () => o.newTask!(sel) });
+    return [copyRow('복사', sel), { label: `「${short}」 검색`, icon: 'search', run: () => openSearch(sel) },
+      ...(o.newTask ? [{ label: '이 글로 새 작업', icon: 'plus', run: () => o.newTask!(sel) }] : [])];
   }
-  const a = ev.link;
-  if (a) {
-    const href = a.getAttribute('href') || '';
-    if (href.startsWith('#/')) rows.push({ label: '새 탭에서 열기', icon: 'columns', hint: '⌥클릭', run: () => o.openRoute(href, true) });
-    else if (/^https?:/i.test(href) || href.startsWith('/')) rows.push({ label: '새 창에서 열기', icon: 'open', run: () => window.open(href, '_blank', 'noopener') });
-    if (href && !href.startsWith('javascript:')) rows.push(copyRow('링크 주소 복사', absUrl(href), '링크를 복사했어요'));
-  }
-  const img = ev.img;
-  if (img && img.currentSrc && !img.currentSrc.startsWith('data:')) {
-    rows.push({ label: '그림 새 창에서 열기', icon: 'open', run: () => window.open(img.currentSrc, '_blank', 'noopener') });
-    rows.push(copyRow('그림 주소 복사', img.currentSrc, '주소를 복사했어요'));
-  }
-  if (rows.length) rows.push({ sep: true, label: '' });
-  rows.push(copyRow('이 화면 주소 복사', location.href, '주소를 복사했어요'));
+  if (at === 'blank') return [{ sep: true, label: '' }, copyLinkRow(location.href, '이 화면 링크 복사')];
+  const rows: CtxRow[] = [];
+  const href = ev.link?.getAttribute('href') || '';
+  if (href.startsWith('#/') || href.startsWith('/') || /^https?:/i.test(href)) rows.push(...windowRow(href), copyLinkRow(href));
+  else if (/^mailto:/i.test(href)) rows.push(copyRow('메일 주소 복사', decodeURIComponent(href.slice(7).split('?')[0])));
+  const src = ev.img?.currentSrc || '';
+  if (src && !src.startsWith('data:') && !src.startsWith('blob:')) rows.push(...windowRow(src, '그림을 새 창에서 열기'), copyLinkRow(src, '그림 링크 복사'));
   return rows;
 }
