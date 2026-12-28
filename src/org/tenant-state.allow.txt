@@ -458,6 +458,7 @@ src/terminal/session-presence.ts lastLeaveAt
 src/terminal/session-presence.ts lastStampAt
 src/terminal/session-presence.ts pushed
 src/terminal/session-presence.ts stamps
+src/terminal/tmux-exec.ts recentLists 명령이 갈 곳을 정하는 것과 같은 값(tenantSlug)이 열쇠다
 src/v6/agents-md.ts ensured
 src/v6/agents-md.ts lines
 src/v6/conv-index-store.ts scheduled
