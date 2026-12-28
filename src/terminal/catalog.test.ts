@@ -282,6 +282,14 @@ test("harnessSettingsArgv: 옮겨 온 자동 승인 세션만 «Bypass Permissio
   assert.deepEqual([harnessSettingsArgv("claude", { accepted: false }), harnessSettingsArgv("codex", { accepted: true })], [[], []]);
 });
 
+test("harnessSettingsArgv: 그대로 이어 여는 세션은 오래된 대화를 줄일지 묻지 않는다. 다른 값과 함께여도 플래그는 하나다 (#6706)", () => {
+  const env = { CLAUDE_CODE_RESUME_THRESHOLD_MINUTES: "100000000" };
+  assert.deepEqual(harnessSettingsArgv("claude", { asIs: true }), ["--settings", JSON.stringify({ env })]);
+  const all = harnessSettingsArgv("claude", { theme: "dark", accepted: true, blockMemberAiConnectors: true, asIs: true });
+  assert.deepEqual([all.length, JSON.parse(all[1])], [2, { theme: "dark", env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false", ...env }, skipDangerousModePermissionPrompt: true }]);
+  assert.deepEqual([harnessSettingsArgv("claude", { asIs: false }), harnessSettingsArgv("codex", { asIs: true })], [[], []]);
+});
+
 test("harnessSettingsArgv: claude managed-only → statusLine 만 든 단일 --settings", () => {
   const argv = harnessSettingsArgv("claude", { managed: true });
   assert.equal(argv[0], "--settings");

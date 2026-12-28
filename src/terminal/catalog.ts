@@ -840,6 +840,9 @@ export interface CreateInput {
   carryConv?: { convId: string; transcriptPath?: string | null };
   /** #6704 — 옮겨 온 세션이다. 바깥에 쓰는 동작을 중앙에 적고 부른다(kit/hooks/effect-gate.mjs). 이동 드라이버만 싣는다. */
   trackEffects?: boolean;
+  /** #6706 — 오래된 대화를 줄여서 열지 묻지 않고 그대로 이어 연다(RESUME_AS_IS_ENV). 라이블리가 넣은 말로 하던 일을 잇는 세션만 싣는다. 그 자리에는 고를 사람이
+   *  없다. 이 칸을 모르는 옛 노드는 종전대로 묻는다. */
+  resumeAsIs?: boolean;
   // #6053 — **복원 전용**: 이어받는(resume) codex 대화의 기록 파일 경로(그 세션 행의 transcript_path — 훅이 보고한 값).
   //  여럿이 쓰는 컴퓨터가 세션을 구성원별 CODEX_HOME 으로 띄우게 된 뒤(#6355), 그 전에 만든 대화의 기록은 그 컴퓨터의 기본
   //  codex 홈(~/.codex)에 남아 `codex resume <id>` 가 못 찾았다. 노드가 이 경로를 근거로 그 기록을 구성원 홈에 **복사**해 둔다
@@ -1344,6 +1347,11 @@ function managedStatusLineSpec(): { type: string; command: string } {
   return { type: "command", command: `N="${bundled}"; [ -x "$N" ] || N=node; exec "$N" "${script}"` };
 }
 
+// 마지막 답이 70분을 넘긴 긴 대화를 이어 열면 Claude Code는 «Resume from summary / Resume full session as-is» 창에서 기다린다. 미리 만들어 둔 요약
+//  (<대화>/precompact.json)이 있을 때만 뜬다. 고를 때까지는 넣은 말도 들어가지 않는다. 이 값이면 묻지 않고 그대로 연다(실측 2026-12-28, claude 2.1.358).
+//  공개 문서에 없는 변수다. 사라지면 창이 다시 뜬다.
+const RESUME_AS_IS_ENV = { CLAUDE_CODE_RESUME_THRESHOLD_MINUTES: "100000000" };
+
 /**
  * 하네스 스폰 argv 에 얹을 설정 인자.
  *  · claude — `--settings` 하나에 theme·statusLine·(막을 때) env 를 **한 객체로 합쳐 한 번만** 준다.
@@ -1352,7 +1360,7 @@ function managedStatusLineSpec(): { type: string; command: string } {
  *  · 그 밖 — statusLine 주입 경로도 끌 커넥터 값도 없어 종전 테마 argv 그대로(무회귀).
  *  blockMemberAiConnectors — 구성원 AI 계정 커넥터를 막은 워크스페이스인가(판정: claude-ai-connectors-policy.memberAiConnectorsBlocked).
  */
-export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean; accepted?: boolean }): string[] {
+export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean; accepted?: boolean; asIs?: boolean }): string[] {
   const key = String(harnessKey || "");
   if (key !== "claude") {
     const theme = harnessThemeArgv(key, opts.theme);
@@ -1365,7 +1373,7 @@ export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown;
   // psmux 직접 실행 경계가 보존하므로 Windows에서도 안전하다(#3982).
   if (opts.managed && opts.platform !== "win32") s.statusLine = managedStatusLineSpec();
   //  #4427 — 구성원 AI 계정 커넥터를 막은 워크스페이스: claude.ai 커넥터를 싣지 않는다(claude-ai-connectors-off.ts 머리말 — 실측·경계).
-  if (opts.blockMemberAiConnectors) s.env = { ...CLAUDE_AI_CONNECTORS_OFF_ENV };
+  if (opts.blockMemberAiConnectors || opts.asIs) s.env = { ...(opts.blockMemberAiConnectors ? CLAUDE_AI_CONNECTORS_OFF_ENV : {}), ...(opts.asIs ? RESUME_AS_IS_ENV : {}) };
   //  #6704 — 옮겨 온 대화다. 앞 컴퓨터에서 이미 자동 승인으로 돌고 있었으므로 이 홈에서 처음이라고 «Bypass Permissions mode» 확인을 다시 받지 않는다.
   //   받는 동안 이어받은 일이 멈춘다. 이 실행에만 듣고 사람의 설정 파일은 바뀌지 않는다(실측 2026-12-23, claude 2.1.357).
   if (opts.accepted) s.skipDangerousModePermissionPrompt = true;
