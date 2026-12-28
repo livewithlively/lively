@@ -17,7 +17,7 @@ function asideText(a:Aside,to:string):string {
   return `\n\n${to}에서도 고친 ${a.count}개는 그곳의 것을 그대로 두고, 이 대화에서 고친 것을 따로 두었습니다. 견주어 합친 다음 따로 둔 것을 지우고 사용자에게 알려 주세요. `+
     `남아 있으면 아직 합치지 않은 것으로 봅니다.\n`+a.files.map(item).join("\n")+(a.count>a.files.length ? "\n- …" : "")+
     (!repos.length ? "" : `\n저장소의 커밋하지 않은 수정과 새 파일은 따로 둔 폴더에만 있습니다. 가지를 병합해도 오지 않으니 \`git status\`로 확인해 함께 옮기세요. `+
-      `지울 때는 \`git worktree remove <폴더>\`를 쓰세요. 남은 수정이 있으면 지워지지 않습니다.${repos.every(branch) ? "" : " 가지가 적혀 있지 않은 저장소는 이 명령으로 지울 수 없으니, 남은 것이 없는지 확인하고 폴더를 지우세요."}`);
+      `지울 때는 \`git worktree remove <폴더>\`를 쓰세요. 잠겨 있다고 나오면 \`git worktree unlock <폴더>\`를 먼저 하세요. 남은 수정이 있으면 지워지지 않습니다.${repos.every(branch) ? "" : " 가지가 적혀 있지 않은 저장소는 이 명령으로 지울 수 없으니, 남은 것이 없는지 확인하고 폴더를 지우세요."}`);
 }
 
 interface Some { count:number; paths:string[] }

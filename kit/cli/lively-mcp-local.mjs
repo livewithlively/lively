@@ -247,7 +247,7 @@ registerTool({
       path: { type: "string", description: "워크트리를 만들 경로(절대 또는 cwd 상대). **보통 주지 마라 — 기본값(canonical 슬롯)이 맞다.** 기본: 프로젝트면 "
         + "<프로젝트 폴더>/<repo>, 밖이면 cwd/<repo>. ⚠ 스크래치패드/임시경로 금지(휘발성 → 작업 유실, 비-canonical → project/<id> provision 충돌 #932). "
         + "여길 벗어나면 브랜치 기본값도 project/<id> 가 아니라 wt/<repo> 계열이 된다(같은 브랜치를 두 자리에 걸 수 없으므로)" },
-      branch: { type: "string", description: "워크트리 브랜치. 기본: 기본 경로(프로젝트 슬롯)면 project/<id>, 그 외엔 wt/<repo>[-n]" },
+      branch: { type: "string", description: "워크트리 브랜치. 기본: 기본 경로(프로젝트 슬롯)면 project/<id>, 그 외엔 wt/<repo>[-n]. git 등록이 지워진 워크트리를 되살릴 때는 path 에 그 폴더를, 여기에 거기서 쓰던 브랜치를 준다" },
       ref: { type: "string", description: "이 ref(origin/<ref>)에서 분기. 기본: 레포에 등록한 기본 브랜치의 최신(등록값이 원격에 없으면 origin 기본 브랜치 — 그땐 note 에 사유)" },
     },
     required: ["repo"],
