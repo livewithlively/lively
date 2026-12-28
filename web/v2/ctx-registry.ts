@@ -136,10 +136,9 @@ const DANGER_WORD = /삭제|휴지통|지우기|제거|끊기|로그아웃|비�
 const AUTO_MAX = 8;
 const clean = (s: string | null | undefined): string => String(s || '').replace(/\s+/g, ' ').trim();
 const shown = (n: Element): boolean => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-/** 단추의 이름 — 단추가 정해 둔 이름(data-ctx-name)이 있으면 그것, 없으면 화면에 적힌 글이 먼저다. 그림만 있는 단추는 aria-label, 그다음 title 의 첫 마디. */
+/** 단추의 이름 — 단추가 정해 둔 이름(data-ctx-name)이 있으면 그것(비워 두었으면 메뉴에 세우지 않는다), 없으면 화면에 적힌 글이 먼저다. 그림만 있는 단추는 aria-label, 그다음 title 의 첫 마디. */
 export function actName(b: Element): string {
-  const own = clean(b.getAttribute('data-ctx-name'));
-  if (own) return own;
+  if (b.hasAttribute('data-ctx-name')) return clean(b.getAttribute('data-ctx-name'));
   const seen = (clean((b as HTMLElement).innerText) || clean(b.textContent))   // 마우스를 올려야 보이는 단추는 innerText 가 비어 있다
     .replace(/^[^\p{L}\p{N}[(「]+\s*/u, '').replace(/\s*[→↗›»✓✕×▾▸⌄]+$/u, '');   // 글 앞뒤의 그림 글자(✓ ✕ ＋ ↗)는 이름이 아니다
   const head = (k: string): string => clean(b.getAttribute(k)).split(/\s+[—–-]\s+|[.(]/)[0].trim();
