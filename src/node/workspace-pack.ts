@@ -275,8 +275,9 @@ async function openRepo(scratch:string,dir:string,label:string):Promise<Repo> {
   const count=3+2+copied.length, born=found.length===count+3;
   if (!born && found.length!==count+1) {
     if (at===dot && !await stat(dot)) fail("changed-while-reading",label);
-    // 저장소의 뼈대가 없거나, 다시 물어도 git이 저장소로 보지 않는다고 말할 때만 열 수 없는 것이다. 같은 번호(128)로 끝나는 다른 실패는 다음에는 될 수 있다.
-    const shut=at===dot && await hollow(dir) || /not a git repository|unknown repository extension|git repo version/.test(await user(["rev-parse","--git-dir"]).then(()=>"",(e:Error)=>e.message));
+    // 다시 물어도 git이 저장소로 보지 않는다고 말하거나, 저장소의 뼈대가 없을 때만 열 수 없는 것이다. 같은 번호(128)로 끝나는 다른 실패는 다음에는 될 수 있다.
+    const why=await user(["rev-parse","--git-dir"]).then(()=>"",(e:Error)=>e.message);
+    const shut=/not a git repository|gitfile does not point to a valid repository|unknown repository extension|git repo version/.test(why) || why!=="" && at===dot && await hollow(dir);
     fail(shut ? "unreadable-repo" : "git-failed",label+": 저장소를 읽을 수 없습니다");
   }
   const format=found[0], [gitDir,common,index,objects,...extras]=found.slice(1,count).map(p=>resolve(dir,p));
@@ -323,11 +324,13 @@ async function openRepo(scratch:string,dir:string,label:string):Promise<Repo> {
     origin:url ? publicUrl(url) : null,filters,user,mine};
 }
 
-// .git이 가리키는 곳에 git이 저장소로 볼 것이 없다. git이 하는 말은 판마다 달라(2.56에서 바뀌었다) 파일로 본다.
+// .git이 가리키는 곳에 git이 저장소로 볼 것이 없거나 읽을 권한이 없다. git이 하는 말은 판마다 달라(2.56에서 바뀌었다) 파일로도 본다.
 async function hollow(dir:string):Promise<boolean> {
-  const at=await gitDirOf(dir), up=await readFile(join(at,"commondir"),"utf8").catch((e:unknown)=>{ if (absent(e)) return ""; throw e; }), common=up ? resolve(at,up.trim()) : at;
-  for (const p of [join(at,"HEAD"),join(common,"objects"),join(common,"refs")]) if (!await stat(p)) return true;
-  return false;
+  try {
+    const at=await gitDirOf(dir), text=(f:string)=>readFile(join(at,f),"utf8").catch((e:unknown)=>{ if (absent(e)) return ""; throw e; });
+    const up=await text("commondir"), common=up ? resolve(at,up.trim()) : at;
+    return !/^(?:ref:\s*refs\/|[0-9a-f]{40})/.test(await text("HEAD")) || !await stat(join(common,"objects")) || !await stat(join(common,"refs"));
+  } catch (e) { if (["EACCES","EPERM","EISDIR"].includes(String(codeOf(e)))) return true; throw e; }
 }
 
 // .git은 작업 폴더 안에 있어 에이전트가 고칠 수 있다. 남의 저장소를 가리키게 해 두면 그쪽 커밋이 딸려 나가고 되살릴 때 그쪽 가지를 옮긴다.
