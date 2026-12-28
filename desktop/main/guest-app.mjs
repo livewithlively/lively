@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { dirname, join } from "node:path";
 import { createGuest } from "./guest.mjs";
 import { readRelease, SANDBOX_EXE } from "./guest-policy.mjs";
-import { enableSpec, folderErrorText, folderSpec, lanSpec, parseFolderId, parseAccounts, parseHarnesses, parseMemory, parseOn, platformSpec, quitSpec, removeSpec, toolSpec, trayLine } from "./guest-bridge.mjs";
+import { enableSpec, folderErrorText, folderSpec, lanSpec, parseFolderId, parseAccounts, parseHarnesses, parseMemory, parseOn, platformSpec, removeSpec, restartSpec, toolSpec, trayLine } from "./guest-bridge.mjs";
 
 /** 앱에 든 서명된 가상 머신 프로그램(guest-build.mjs). 켤 때 실행기가 이미지의 폴더에 놓고 쓴다. 앱 폴더의 것을 바로 켜면 도는 동안 앱을 업데이트할 수 없다. */
 const sandboxOf = ({ platform, source }) => { const f = join(dirname(source), SANDBOX_EXE); return platform === "win32" && existsSync(f) ? f : null; };
@@ -190,7 +190,7 @@ export function createGuestApp(o) {
     async handOver() {
       if (guest.leave()) return true;
       const n = guest.sessions();
-      if (n && (await o.ask(quitSpec(n))) !== 1) return false;
+      if (n && (await o.ask(restartSpec(n))) !== 1) return false;
       await guest.setAccount(null, { force: true }); return true;
     },
     suspend: guest.suspend, resume: guest.resume, tick: guest.tick, trayLine: () => trayLine(state()), sessions: guest.sessions, running: guest.running,

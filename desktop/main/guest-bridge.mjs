@@ -53,8 +53,9 @@ export const lanSpec = () => spec("허용", "격리 실행에서 사내 네트�
 /** 폴더 연결. 고른 경로는 사람이 방금 운영체제의 창에서 고른 것이라 그대로 보여 준다. 읽기 전용이 앞이다. */
 export const folderSpec = (path) => ({ title, type: "question", buttons: ["읽기만 허용", "읽기와 쓰기 허용", "취소"], defaultId: 0, cancelId: 2, noLink: true,
   message: "이 폴더를 AI에게 어떻게 열어 줄까요?", detail: `${path}\n\n하위 폴더도 포함됩니다. 쓰기를 허용하면 AI가 파일을 고치거나 지울 수 있습니다. 이 컴퓨터의 격리 실행에서 도는 내 작업에만 보입니다.` });
-export const quitSpec = (n) => ({ title, type: "question", buttons: ["계속 실행", "앱 종료"], defaultId: 0, cancelId: 0, noLink: true,
-  message: `이 컴퓨터에서 AI 작업 ${n}개가 돌고 있습니다`, detail: "앱을 종료하면 이 작업들이 멈춥니다. 앱을 다시 켜면 이어서 열 수 있습니다." });
+/** 업데이트를 적용하려는데 작업을 켜 둔 채 다시 시작할 수 없는 때에만 묻는다(guest-app handOver). */
+export const restartSpec = (n) => ({ title, type: "question", buttons: ["계속 실행", "다시 시작"], defaultId: 0, cancelId: 0, noLink: true,
+  message: `이 컴퓨터에서 AI 작업 ${n}개가 돌고 있습니다`, detail: "앱을 다시 시작하면 이 작업들이 멈춥니다. 다시 시작한 뒤에 이어서 열 수 있습니다." });
 
 const FOLDER_ERROR = {
   "folder-too-wide": "홈 폴더나 드라이브 전체는 연결할 수 없습니다. 작업에 필요한 폴더 하나를 골라 주세요.",
