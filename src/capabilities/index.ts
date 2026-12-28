@@ -94,6 +94,7 @@ import { connectStatusCapabilities } from "./connect-status.js";
 import { connectRegisterCapabilities } from "./connect-register.js";
 import { memberCollectAppCapabilities } from "./member-collect-apps.js";
 import "./connect-autostart-wire.js";   // #5999 — 연결을 허용하면 기본 범위로 수집을 켠다(자격 계층의 onAppConnected 고리에 건다 · 기능 목록은 없다)
+import "./connect-mcp-tools.js";   // #6921 — 외부 도구 서버에 로그인하면 비어 있는 도구 목록을 받는다(onServerConsented 고리 · 기능 목록은 없다)
 import { orgAppTools, orgAppToolsSetWrite } from "./app-tools.js";
 import { appInstanceCapabilities } from "./app-instances.js";
 import { appNotificationCapabilities } from "./app-notifications.js";

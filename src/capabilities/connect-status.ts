@@ -39,6 +39,7 @@ import { listMemberSecretsPublic, memberOwner } from "../org/credentials/member-
 import { GITHUB_TOKEN_KIND, isGithubAppToken, pickGithubSlot } from "../org/credentials/github-token-source.js";
 import { secretsEnabled } from "../org/credentials/secret-box.js";
 import { getOrgProfile } from "../org/store.js";
+import { directUseOf, type DirectUse } from "./connect-mcp-tools.js";
 import { collectorStallNote, listCollectors, type CollectorView } from "../org/store/collectors.js";
 
 interface Probe {
@@ -71,6 +72,8 @@ interface AppSpec {
    *    수집 단위에 맞추는 쪽(담당 판정 · 수집 실행)이 같은 표를 읽는다: 두 벌이면 화면은 «꺼 둠» 인데 그 사람 메일함은 계속 모인다.
    */
   routes: { connectionOnly?: true; app?: true; aiApp?: string; token?: true; chatgptApp?: string };
+  /** (#6921) AI 가 직접 쓰는 데 쓰는 외부 도구 서버 이름 — 수집의 허용과 로그인이 다른 앱만(노션 · 리니어). 응답의 direct_use 가 된다. */
+  useServer?: string;
 }
 
 /** (#5999) 그 앱의 `ai` 길 칸(aiApp · chatgptApp) — 앱 키 대응 표(AI_ROUTE_APPS) 한 곳에서. */
@@ -142,14 +145,14 @@ export const CONNECT_APPS: readonly AppSpec[] = [
     },
   },
   {
-    app: "notion", label: "노션", needsApp: true, registerBy: "admin", routes: { app: true, ...aiRoutes("notion") },
+    app: "notion", label: "노션", needsApp: true, registerBy: "admin", routes: { app: true, ...aiRoutes("notion") }, useServer: "notion",
     probe: async () => {
       const s = await notionCollectState();
       // 노션 연결은 사람이 아니라 **노션 워크스페이스** 단위다(동의 화면에서 고른 페이지가 곧 범위) — 연결된 워크스페이스가 있으면 연결됨.
       return { app_ready: s.ready, me_connected: s.workspaces.length > 0, collecting: s.enabled };
     },
   },
-  { app: "linear", label: "리니어", needsApp: true, registerBy: "admin", routes: { app: true }, probe: memberCollectProbe(linearCollectCapabilities, "linear") },
+  { app: "linear", label: "리니어", needsApp: true, registerBy: "admin", routes: { app: true }, useServer: "linear", probe: memberCollectProbe(linearCollectCapabilities, "linear") },
   {
     app: "github", label: "깃허브", needsApp: false, registerBy: "manage", routes: { app: true, token: true },
     probe: async (user) => {
@@ -234,6 +237,12 @@ export interface ConnectAppStatus {
    *  바꾸기는 me_connect_tools_set. 설정을 못 읽었으면 true(막지 않는 쪽 — 집행과 같은 판정).
    */
   tools_on?: boolean;
+  /**
+   * (#6921) AI 가 내 계정으로 직접 쓰는 데 **허용이 한 번 더** 필요한 앱(노션 · 리니어)만 — 수집의 허용과 다른 로그인을 쓴다.
+   *  connected = 이 사람이 그 허용을 마쳤나 · tools = 지금 AI 에게 보이는 도구 수. 허용 화면은 me_oauth_connect { server }.
+   *  칸이 없으면 따로 허용할 것이 없는 앱이고, null 이면 이 워크스페이스에서 지금 켤 수 없다(서버 없음 · 꺼짐 · 조회 실패).
+   */
+  direct_use?: DirectUse | null;
   /** 라이블리 앱 길이 «앱 등록»·«관리자에게 요청»(앱 미준비)일 때만 — 등록 안내(화면 앱 등록 칸 · 스킬 앱 등록 절과 같은 데이터). */
   registration?: RegistrationView | null;
   /**
@@ -392,7 +401,8 @@ const orgConnectStatus: Capability = {
     "recommended(권하는 길의 자리) · blocked_before(그 앞의 막힌 길) · registration(앱 등록 안내 — 라이블리 앱 길이 register·ask_admin 일 때만) · " +
     "can_edit_registration(셀프호스트에서 등록한 앱을 이 사람이 보고 바꾸고 지울 수 있나 — org_connect_registration · org_connect_unregister) · " +
     "route_choice{kinds·pref·can_set}(구성원 토큰 길이 둘 이상인 앱만 — 워크스페이스가 정한 길 · 바꾸기는 org_connect_route_set) · " +
-    "tools_on(이 사람이 AI 가 내 계정으로 이 앱을 직접 쓰게 해 두었나 — 바꾸기는 me_connect_tools_set)}. " +
+    "tools_on(이 사람이 AI 가 내 계정으로 이 앱을 직접 쓰게 해 두었나 — 바꾸기는 me_connect_tools_set) · " +
+    "direct_use(노션 · 리니어만 — AI 가 직접 쓰려면 수집과 별도로 허용이 한 번 더 필요하다: {server, connected, tools(보이는 도구 수)}. connected=false 면 me_oauth_connect {server} · null 이면 지금 켤 수 없다)}. " +
     "옛 칸(variant·next·app_ready·me_connected·collecting·can_register)도 함께 온다. 앱 하나의 조회가 실패해도 나머지는 돌려준다(그 앱만 error · routes=null).",
   scope: "memory", input: {},
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/connect-status"], parse: () => ({}) }] },
@@ -448,6 +458,7 @@ const orgConnectStatus: Capability = {
       const common = {
         app: a.app, label: a.label, skill: `liv-connect-${a.app}`, can_register: canRegister, tools_on: !toolsOff.has(a.app),
         connect_url: base ? `${base.replace(/\/+$/, "")}/ui/#/connect/${a.app}` : null,
+        ...(a.useServer ? { direct_use: await directUseOf(a.useServer, user.userId!).catch(() => null) } : {}),
       };
       try {
         const p = await a.probe(user);

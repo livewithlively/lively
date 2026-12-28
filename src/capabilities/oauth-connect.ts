@@ -10,6 +10,7 @@ import { deleteMemberSecret, memberOwner, listMemberSecretsPublic } from "../org
 import { startConsent, googleReady, microsoftReady } from "../org/credentials/oauth-broker.js";
 import { GOOGLE_KIND, GOOGLE_SERVER, GOOGLE_LEGACY_KINDS, isGoogleServer } from "../org/credentials/google-oauth.js";
 import { MICROSOFT_KIND, MICROSOFT_SERVER, isMicrosoftServer } from "../org/credentials/microsoft-oauth.js";
+import { ensureServerToolsSoon } from "./connect-mcp-tools.js";
 import { logger } from "../log.js";
 
 function s(v: unknown, max = 200): string {
@@ -41,7 +42,11 @@ const meOauthConnect: Capability = {
     if (!name) throw new HttpError(400, "server 는 필수입니다");
     await requireOAuthServer(name);
     const r = await startConsent(user.userId, name, user.userId);
-    if (r.authorized) return { authorized: true, message: "이미 연결되어 있습니다" };
+    if (r.authorized) {
+      //  (#6921) 로그인은 돼 있는데 도구 목록이 빈 서버 — 다시 허용받을 것이 없어 콜백이 오지 않는다. 여기서 채운다.
+      await ensureServerToolsSoon(name, user.userId);
+      return { authorized: true, message: "이미 연결되어 있습니다" };
+    }
     return { authorized: false, authorization_url: r.authorizationUrl, message: "이 URL 을 브라우저에서 열어 인가하세요 — 완료되면 자동으로 연결됩니다." };
   },
 };

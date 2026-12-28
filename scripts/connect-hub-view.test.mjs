@@ -989,6 +989,48 @@ t("DR3 ★ 허용 화면 주소를 받는 문 — 다섯 앱 · 바로 연결 �
   for (const k of ["app:figma", "app:constructor", "app:__proto__", "app:toString", "app:google-docs", "db:postgres", "db:other", "seat:claude", "slack"]) assert.equal(f({ key: k, way: "direct" }), null, `모르는 칸에 문을 준다: ${k}`);
   assert.deepEqual(Object.keys(need().DIRECT_START).sort(), ["google", "google-calendar", "google-drive", "linear", "notion", "outlook", "slack"]);
 });
+// ── (#6921) 수집의 허용 바로 뒤에 AI 직접 사용의 허용 ─────────────────────────────────────
+const USE_ROW = (app, o = {}) => need().hubAppIn({ app, label: app, app_ready: true, routes: [{ kind: "app", state: "connect" }], recommended: 0, blocked_before: [], tools_on: true,
+  direct_use: { server: app, connected: false, tools: 0 }, ...o }, true);
+const USE_TILES = (...rows) => need().hubTiles(IN({ apps: rows })).apps;
+t("DU1 ★ 차례 — 노션 · 리니어는 그 앱 바로 뒤에 직접 사용 칸이 선다 · 허용할 것이 없는 앱은 종전 그대로", () => {
+  const plan = need().runPlan(null, USE_TILES(USE_ROW("notion"), USE_ROW("slack", { direct_use: undefined }), USE_ROW("linear")));
+  assert.deepEqual(plan.map((x) => [x.key, x.way]).sort(), [["app:linear", "direct"], ["app:notion", "direct"], ["app:slack", "direct"], ["use:linear", "direct"], ["use:notion", "direct"]]);
+  for (const a of ["notion", "linear"]) assert.equal(plan.findIndex((x) => x.key === "use:" + a), plan.findIndex((x) => x.key === "app:" + a) + 1, "★ 방금 로그인한 앱의 허용이 다른 앱 뒤로 밀렸다");
+  assert.equal(need().planNeedsAi(plan), false, "사람이 허용만 하는 칸에 AI 를 요구한다");
+});
+t("DU2 ★ 칸을 세우지 않는 때 — 이미 끝났다 · 꺼 두었다 · 켤 수 없다 · 문을 모르는 앱 · AI 가 맡는 앱", () => {
+  const none = (r) => assert.deepEqual(need().runPlan(null, USE_TILES(r)).map((x) => x.key).filter((k) => k.startsWith("use:")), []);
+  none(USE_ROW("notion", { direct_use: { server: "notion", connected: true, tools: 28 } }));
+  none(USE_ROW("notion", { tools_on: false }));
+  none(USE_ROW("notion", { direct_use: null }));
+  none(USE_ROW("outlook"));
+  none({ ...USE_ROW("notion"), direct: false });
+  assert.equal(need().runPlan(null, USE_TILES(USE_ROW("notion", { direct_use: { server: "notion", connected: true, tools: 0 } }))).length, 2, "★ 로그인은 했는데 도구가 0개인 것을 끝났다고 한다");
+});
+t("DU3 ★ 끝 — 수집이 연결된 것으로는 끝나지 않고, 허용과 도구가 모두 있어야 끝난다", () => {
+  const it = need().runPlan(null, USE_TILES(USE_ROW("notion")))[1];
+  const on = { routes: [{ kind: "app", state: "collecting" }] };
+  const done = (o) => need().planItemDone(it, USE_TILES(USE_ROW("notion", { ...on, ...o })), null, true);
+  assert.equal(done({}), false, "★ 자료 모으기만 켜졌는데 직접 사용까지 끝났다고 한다");
+  assert.equal(done({ direct_use: { server: "notion", connected: true, tools: 0 } }), false);
+  assert.equal(done({ direct_use: null }), false, "상태를 못 읽었는데 끝났다고 한다");
+  assert.equal(done({ direct_use: { server: "notion", connected: true, tools: 28 } }), true);
+});
+t("DU4 ★ 문과 허용 화면 — 내 계정 연결 문 · 그 서비스의 승인 주소만 평소 브라우저로 보낸다", () => {
+  const f = need().directStartOf, b = need().browserAuthorization;
+  assert.deepEqual(f({ key: "use:notion", way: "direct" }), { app: "notion", path: "/api/ui/me/oauth/connect", body: { server: "notion" } });
+  for (const k of ["use:slack", "use:constructor", "use:", "use:__proto__"]) assert.equal(f({ key: k, way: "direct" }), null, k);
+  assert.equal(b("notion", "https://mcp.notion.com/authorize?state=s"), true);
+  assert.equal(b("linear", "https://mcp.linear.app/authorize?state=s"), true);
+  for (const bad of ["https://mcp.linear.app/authorize?state=s", "https://mcp.notion.com/token?state=s", "https://mcp.notion.com/authorize", "https://mcp.notion.com/authorize?state=s&code=c", "https://mcp.notion.com.evil.invalid/authorize?state=s"]) assert.equal(b("notion", bad), false, bad);
+});
+t("DU5 앱을 건너뛰면 그 앱의 직접 사용만 함께 건너뛴다", () => {
+  const plan = need().runPlan(null, USE_TILES(USE_ROW("notion"), USE_ROW("linear")));
+  const at = (k) => plan.find((x) => x.key === k);
+  assert.deepEqual(need().directUseSkips(plan, at("app:notion")), ["use:notion"]);
+  assert.deepEqual(need().directUseSkips(plan, at("use:notion")), []);
+});
 t("DR4 ★ 문의 답 풀이 — https 주소만 연다 · 이미 연결됨 · 그 밖은 null", () => {
   const f = need().directAnswer;
   assert.deepEqual(f({ ok: true, authorization_url: "https://slack.com/oauth/v2/authorize?x=1" }), { url: "https://slack.com/oauth/v2/authorize?x=1" });
