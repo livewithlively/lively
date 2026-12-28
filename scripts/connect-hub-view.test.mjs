@@ -1733,24 +1733,24 @@ t("TL4 로그인 · 슬랙 칸이 서지 않는 때", () => {
 t("TL5 ★ 로그인은 하나면 된다 — 끝나면 남은 로그인을, 전부 건너뛰면 AI 팀원 칸을 건너뛴다", () => {
   const plan = TV().teamLandingPlan(TL_ON, TL_AI(), TL_SLACK(), { directOk: true });
   const S = (done, skipped) => TV().teamLandingSkips(plan, new Set(done), new Set(skipped));
-  assert.deepEqual(S([], []), { skip: [], blocked: false }, "아직 아무것도 하지 않았다");
-  assert.deepEqual(S(["login:claude"], []), { skip: ["login:codex"], blocked: false }, "★ Claude 로 로그인했는데 ChatGPT 로그인을 또 시킨다");
-  assert.deepEqual(S(["login:codex"], ["login:claude"]), { skip: [], blocked: false }, "Claude 를 건너뛰고 ChatGPT 로 로그인했다");
-  assert.deepEqual(S(["login:codex"], []), { skip: ["login:claude"], blocked: false });
-  assert.deepEqual(S([], ["login:claude"]), { skip: [], blocked: false }, "하나만 건너뛰었다 — 다음 로그인이 남았다");
-  assert.deepEqual(S([], ["login:claude", "login:codex"]), { skip: ["agent:slack"], blocked: true }, "★ AI 로그인이 없는데 AI 팀원 칸을 맡긴다");
-  assert.deepEqual(S([], ["login:claude", "login:codex", "agent:slack"]), { skip: [], blocked: false }, "이미 건너뛴 칸을 다시 알리지 않는다");
-  assert.deepEqual(S(["login:claude", "agent:slack"], ["login:codex"]), { skip: [], blocked: false });
+  assert.deepEqual(S([], []), { skip: [] }, "아직 아무것도 하지 않았다");
+  assert.deepEqual(S(["login:claude"], []), { skip: ["login:codex"] }, "★ Claude 로 로그인했는데 ChatGPT 로그인을 또 시킨다");
+  assert.deepEqual(S(["login:codex"], ["login:claude"]), { skip: [] }, "Claude 를 건너뛰고 ChatGPT 로 로그인했다");
+  assert.deepEqual(S(["login:codex"], []), { skip: ["login:claude"] });
+  assert.deepEqual(S([], ["login:claude"]), { skip: [] }, "하나만 건너뛰었다 — 다음 로그인이 남았다");
+  assert.deepEqual(S([], ["login:claude", "login:codex"]), { skip: ["agent:slack"] }, "★ AI 로그인이 없는데 AI 팀원 칸을 맡긴다");
+  assert.deepEqual(S([], ["login:claude", "login:codex", "agent:slack"]), { skip: [] }, "이미 건너뛴 칸을 다시 건너뛴다");
+  assert.deepEqual(S(["login:claude", "agent:slack"], ["login:codex"]), { skip: [] });
   //  슬랙 차례에서 [이전] 으로 고르기를 다시 열어 다른 AI 를 눌렀다 — 그 로그인 화면이 저절로 닫히면 안 된다.
   const K = (done, skipped, keep) => TV().teamLandingSkips(plan, new Set(done), new Set(skipped), keep);
-  assert.deepEqual(K(["login:claude"], [], "login:codex"), { skip: [], blocked: false }, "★ 다시 고른 로그인을 건너뛴다");
-  assert.deepEqual(K(["login:claude"], [], ""), { skip: ["login:codex"], blocked: false }, "다시 고르지 않았으면 종전대로 건너뛴다");
+  assert.deepEqual(K(["login:claude"], [], "login:codex"), { skip: [] }, "★ 다시 고른 로그인을 건너뛴다");
+  assert.deepEqual(K(["login:claude"], [], ""), { skip: ["login:codex"] }, "다시 고르지 않았으면 종전대로 건너뛴다");
   //  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 종전 차례의 로그인 둘을 건드리지 않는다.
   const old = [{ key: "app:slack", kind: "app" }, { key: "login:claude", kind: "login" }, { key: "login:codex", kind: "login" }, { key: "app:google", kind: "app" }];
-  assert.deepEqual(TV().teamLandingSkips(old, new Set(["login:claude"]), new Set()), { skip: [], blocked: false }, "★ 종전 차례의 로그인 칸을 건너뛰었다");
-  assert.deepEqual(TV().teamLandingSkips(old, new Set(), new Set(["login:claude", "login:codex"])), { skip: [], blocked: false });
+  assert.deepEqual(TV().teamLandingSkips(old, new Set(["login:claude"]), new Set()), { skip: [] }, "★ 종전 차례의 로그인 칸을 건너뛰었다");
+  assert.deepEqual(TV().teamLandingSkips(old, new Set(), new Set(["login:claude", "login:codex"])), { skip: [] });
   //  로그인 칸이 없는 팀 랜딩 차례(AI 가 이미 로그인됨)
-  assert.deepEqual(TV().teamLandingSkips([{ key: "agent:slack", kind: "agent" }], new Set(), new Set()), { skip: [], blocked: false });
+  assert.deepEqual(TV().teamLandingSkips([{ key: "agent:slack", kind: "agent" }], new Set(), new Set()), { skip: [] });
 });
 //  ── (#6783) 가입하며 슬랙에 앱을 먼저 추가한 사람 — 서버가 slack_app.signup 으로 알린다 ──
 //   줄(목록)이 아직 옛 값이어도 슬랙 칸이 없다 / signup 이라는 말만 있고 설치 전이면 종전 칸 / 순서 판정은 차례에서 읽는다(저장된 차례도 같다)
@@ -1809,7 +1809,7 @@ t("TV ★ 리브 칸 뒤에 덧붙은 칸만 도구의 칸이다 — 그 앞의 
   assert.equal(f(plan, "app:gone"), false, "차례에 없는 칸");
   assert.equal(f(plan.filter((x) => x.kind !== "agent"), "app:notion"), false, "★ 리브 칸이 없는 평소 가져오기의 칸을 도구 단계로 봤다");
   const late = [{ key: "agent:slack", kind: "agent" }, { key: "login:codex", kind: "login" }, { key: "app:notion", kind: "app" }];
-  assert.deepEqual(TV().teamLandingSkips(late, new Set(["agent:slack"]), new Set(["login:codex"])), { skip: [], blocked: false }, "★ 도구 단계의 로그인을 건너뛰었다고 팀 차례가 막혔다고 본다");
+  assert.deepEqual(TV().teamLandingSkips(late, new Set(["agent:slack"]), new Set(["login:codex"])), { skip: [] }, "★ 도구 단계의 로그인을 건너뛰었다고 AI 팀원 칸을 건너뛴다");
 });
 t("TL9 ★ 끝 판정 — Claude 에만 이어진 슬랙은 Lively 앱 추가의 끝이 아니다", () => {
   const app = (a, c) => TV().hubAppIn({ app: "slack", label: "슬랙", app_ready: true, recommended: c === "connected" ? 1 : 0, blocked_before: [], routes: [{ kind: "app", state: a }, { kind: "ai", state: c, ai_app: "slack" }] }, true);
