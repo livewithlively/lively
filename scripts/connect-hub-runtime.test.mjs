@@ -209,7 +209,7 @@ let pass = 0, fail = 0;
 //   TL 여섯 장면이 기본 몫 시간의 절반 남짓이다. TL0 은 p2 장면(처음 설정 화면)을 기준으로 견주므로 team 몫은 p2 장면도 돌린다(P2 행은 기본 몫 그대로 — SHARED_STEPS).
 //   도우미 닫기 장면(H · h…)은 helper 몫이다 — 닫기 재시도(HELPER_CLOSE_RETRY_MS)를 여러 번 기다리는 장면이라 기본 몫 가상 시간의 5분의 4였고,
 //   그동안 화면의 폴링이 계속 돌아 CPU 가 모자란 러너에서 기본 몫 실제 시간의 5분의 1 남짓이었다(2026-12-21).
-const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh[6-8]$/.test(key) ? "decline-edge" : /^dh/.test(key) ? "decline-late" : /^(r[abcs]|h)\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : /^tl\d/.test(key) ? "team" : "main");
+const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh[6-8]$/.test(key) ? "decline-edge" : /^dh/.test(key) ? "decline-late" : /^(r[abcs]|h|fp)\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : /^tl\d/.test(key) ? "team" : "main");
 //  [못 해요] 뒤쪽 장면(DH9~DH11 · DHQ)은 decline-late 몫(connect-hub-decline-late-runtime.test.mjs)이다 — decline-edge 몫이 CI 43~49초로 예산을 넘나들었다(2026-12-21).
 const HUB_PART = ["decline", "decline-edge", "decline-late", "helper", "login", "flow", "team"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
 //  다른 몫의 행이 기준으로 읽는 장면 — 그 몫에서도 돈다(행은 제 몫에서만 단언한다).
@@ -910,6 +910,27 @@ async function PAGE_MAIN() {
   const linked = (app) => { srv.apps = srv.apps.map((a) => a.app === app ? { ...a, routes: [{ kind: "app", state: "collecting" }] } : a); };
   const look = async () => { window.dispatchEvent(new Event("focus")); await sleep(500); };
   const RETRY = HUB.HELPER_CLOSE_RETRY_MS || 20000;
+  //  FP7 (#6584 · 원준 2026-12-28 «하나 수정하면 모든 다른 앱들도 다 수정해야지») 칸을 골라 시작하면 — 도우미가 맡는 칸은 첫 화면이 먼저 열리고, 바로 연결 칸은 허용 화면이 열린다.
+  await step("fp7", async () => {
+    const TOK = (app, label) => ({ app, label, app_ready: true, recommended: 0, blocked_before: [], routes: [{ kind: "token", state: "connect" }] });
+    const G = "https://chatgpt.com/apps/x/connector_1";
+    const AIS = (app, label) => ({ app, label, app_ready: false, recommended: 0, blocked_before: [], routes: [{ kind: "ai", state: "connect", ai_app: app, connection_only: true },
+      { kind: "ai", provider: "chatgpt", state: "connect", ai_app: app, ai_connect_url: G, connection_only: true }] });
+    const GOOGLE = { app: "google", label: "구글", app_ready: false, recommended: 1, blocked_before: [0], routes: [{ kind: "app", state: "preparing" }, { kind: "ai", state: "connect", ai_app: "gmail" }] };
+    const out = {}; let n = 0;
+    for (const [key, rows, ai] of [["app:figma", [TOK("figma", "피그마")]], ["app:clickup", [TOK("clickup", "클릭업")]], ["app:zotero", [TOK("zotero", "조테로")]], ["code:github", [TOK("github", "깃허브")]], ["code:gitlab", [TOK("gitlab", "깃랩")]],
+      ["app:google", [GOOGLE]], ["app:onedrive", [AIS("onedrive", "원드라이브")]], ["app:dropbox", [AIS("dropbox", "드롭박스")], "codex"], ["app:outlook", [AIS("outlook", "아웃룩")]],
+      ["db:supabase", []], ["db:neon", []], ["db:gcloud", []], ["db:other", []], ["app:slack", [APP("slack", "슬랙", "connect")]], ["app:notion", [APP("notion", "노션", "connect")]], ["app:linear", [APP("linear", "리니어", "connect")]]]) {
+      const D = mkDrive(), primed = []; D.api.prime = (sid, url) => { primed.push(sid + " " + url); return true; }; D.api.page = (h, url) => { primed.push("허용 화면"); h.replaceChildren(); return { destroy() {} }; };
+      srv = { ...base(), apps: rows, repos: [], dbs: [], claude: ai !== "codex", codex: ai === "codex" };
+      await mount("normal", { drive: D, admin: true, userId: "u-fp7-" + (n++) });
+      await press(tile(key)); await press(q(".cnh-sel-go"), 120); const m = modal(); if (m) await press(m.go, 260);
+      const web = primed[0]?.startsWith("box-1 ") && D.nav; let say = null;
+      if (web && key === "code:gitlab") { D.nav("https://gitlab.com/users/sign_in"); await sleep(60); say = q(".cnh-now").textContent; }
+      out[key] = { primed, asked: D.start.length, ...(say ? { say } : {}) };
+    }
+    srv = base(); return out;
+  });
   await step("h1", async () => {
     const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
     await pickGo(["slack"]);
@@ -5028,6 +5049,17 @@ t("S22 ★ 윈도우의 바로 연결 — 여는 중 · 허용 화면 · 돌아�
   assert.equal(r.open.key, null, "★ 윈도우에서 바로 연결로 로그인하는 동안 암호 키 창 안내를 보였다");
   assert.equal(r.back.key, false, "허용을 마치고 돌아왔는데 안내가 남았다");
   assert.equal(got("s11").a.passkey, false, "윈도우가 아닌데 암호 키 창 안내가 떴다");
+});
+t("FP7 ★ 가져오기의 앱마다 — 도우미가 맡는 칸은 첫 화면이 먼저 열리고 · 바로 연결 칸은 허용 화면이 열린다", () => {
+  const f = R.fp7; assert.ok(f && !f.threw, JSON.stringify(f));
+  const want = { "app:figma": "https://www.figma.com/settings", "app:clickup": "https://app.clickup.com/settings/apps", "app:zotero": "https://www.zotero.org/settings/keys/new",
+    "code:github": "https://github.com/settings/tokens/new?scopes=repo&description=Lively", "code:gitlab": "https://gitlab.com/-/user_settings/personal_access_tokens?name=Lively&scopes=read_api",
+    "app:google": "https://claude.ai/customize/connectors", "app:onedrive": "https://claude.ai/customize/connectors", "app:outlook": "https://claude.ai/customize/connectors", "app:dropbox": "https://chatgpt.com/apps/x/connector_1",
+    "db:supabase": "https://supabase.com/dashboard/projects", "db:neon": "https://console.neon.tech", "db:gcloud": "https://console.cloud.google.com/sql/instances" };
+  for (const [k, url] of Object.entries(want)) assert.deepEqual([k, f[k].primed, f[k].asked], [k, ["box-1 " + url], 1], "★ 첫 화면이 먼저 열리지 않았다");
+  assert.deepEqual([f["db:other"].primed, f["db:other"].asked], [[], 1], "주소를 모르는 칸에서 화면을 열었다");
+  for (const k of ["app:slack", "app:notion", "app:linear"]) assert.deepEqual([k, f[k].primed[0], f[k].asked], [k, "허용 화면", 0], "★ 바로 연결 칸이 허용 화면을 열지 않았다");
+  assert.match(f["code:gitlab"].say, /회사 깃랩/);
 });
 t("S19 주소를 기다리는 사이 건너뛰면 답이 오는 대로 다음 앱을 시작한다", () => {
   const r = got("s19");
