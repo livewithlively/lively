@@ -313,7 +313,7 @@ export function runNowButtons(collectors: any[], jobs: any[], after: () => void,
       const runs: any[] = (r && r.runs) || [];
       const fail = runs.filter((x) => x.error).length, already = runs.filter((x) => x.already_running).length, started = runs.length - fail - already;
       const then = nd ? (nc ? ' 수집이 모두 끝나면 증류를 시작합니다.' : ' 증류를 시작했습니다.') : '';
-      toast([started ? `수집기 ${started}개가 수집을 시작했습니다.` : '', already ? `${already}개는 이미 수집 중입니다.` : '', then.trim(), fail ? `${fail}개는 시작하지 못했습니다.` : '', '결과는 아래 기록에 나옵니다.'].filter(Boolean).join(' '), fail > 0 && !started && !already);
+      toast([nc && started ? `수집기 ${started}개가 수집을 시작했습니다.` : '', nc && already ? `수집기 ${already}개는 이미 수집 중입니다.` : '', then.trim(), fail ? `${fail}개는 시작하지 못했습니다.` : '', '결과는 아래 기록에 나옵니다.'].filter(Boolean).join(' '), fail > 0 && !started && !already);
     } catch (e) {
       toast('시작하지 못했습니다. ' + (e as Error).message, true);
     } finally {
