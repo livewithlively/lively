@@ -29,7 +29,7 @@ function profileEditor(detail, data) {
   const draw = () => paint(detail, sectionHead('조직 정보', ''), group('', { cls: 'st-x-gen-a' },
     row('조직 표시명', { help: '화면과 알림, AI에 전달되는 글에 쓰는 조직 이름입니다. 비우면 워크스페이스 이름을 씁니다.' }, input(d.cur.display_name, (v) => d.set({ display_name: v }), { disabled })),
     row('시간대', { help: '예약 작업과 통계, 새로 여는 세션의 시각이 이 시간대를 따릅니다.' }, select(timezones(d.cur.timezone), d.cur.timezone, (v) => d.set({ timezone: v }), { width: 260, disabled })),
-    row('접속 주소', { help: '바꾸면 모든 구성원이 새 주소로 들어와야 합니다. 구성원 컴퓨터는 라이블리를 다시 설치한 뒤부터 새 주소를 씁니다.' }, input(d.cur.gateway_url, (v) => d.set({ gateway_url: v }), { placeholder: 'https://', width: 300, disabled }))));
+    row('접속 주소', { help: '바꾸면 모든 구성원이 새 주소로 들어와야 합니다. 구성원 컴퓨터는 라이블리를 다시 설치한 뒤부터 새 주소를 씁니다.' }, input(d.cur.gateway_url, (v) => d.set({ gateway_url: v }), { placeholder: 'https://', disabled }))));
   draw();
 }
 

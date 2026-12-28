@@ -132,7 +132,7 @@ async function openPreview(p0: any, again: () => void): Promise<void> {
       group('', null,
         row('이름', null, input(c.label, (v) => box.set({ label: v }), { placeholder: '비우면 자동으로 정함', max: 200 })),
         row('프로젝트', { help: '작업 폴더가 없으면 자동으로 만듭니다.' }, input(findProject, (v) => { findProject = v; options(); }, { placeholder: '찾기', width: 110, label: '프로젝트 찾기' }), pick),
-        row('코드 저장소', null, select([['', '고르기'], ...(c.repo && !names.includes(c.repo) ? [c.repo, ...names] : names).map((n) => [n, n] as const)], c.repo, (v) => { box.set({ repo: v }); loadBranches(); }, { width: 220 })),
+        row('코드 저장소', null, select([['', '고르기'], ...(c.repo && !names.includes(c.repo) ? [c.repo, ...names] : names).map((n) => [n, n] as const)], c.repo, (v) => { box.set({ repo: v }); loadBranches(); }, { width: 260 })),
         row('담당자', null, el('div', { class: 'st-x-auto-who' }, personSelect({ value: c.owner, label: '담당자', emptyText: '정하지 않음', placeholder: '이름으로 찾기', onChange: (v) => box.set({ owner: v }) }).el)),
         row('주소', { help: '이 주소를 보내면 팀원도 볼 수 있습니다.' }, p ? mono('/preview/' + p.id + '/') : value('저장하면 정해짐', 'mut')),
         row('메모', { wide: true }, area(c.note, (v) => box.set({ note: v }), { rows: 2 })),

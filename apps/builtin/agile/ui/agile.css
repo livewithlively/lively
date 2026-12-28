@@ -361,7 +361,7 @@
 .aj-page .aj-tl-dh span{font-size:12px;font-variant-numeric:tabular-nums}
 .aj-page .aj-tl-dh em{font-style:normal;font-size:12px;font-weight:700;color:var(--mint2);background:var(--mint-bg);border-radius:5px;padding:0 5px;line-height:18px;margin-top:2px}
 .aj-page .aj-tl-dh:hover{background:var(--hover)}
-.aj-page .aj-tl-dh.aj-sel{background:color-mix(in srgb,var(--mint) 10%,transparent);box-shadow:inset 0 -2px 0 var(--mint)}
+.aj-page .aj-tl-dh.aj-sel{background:color-mix(in srgb,var(--mint) 10%,transparent);box-shadow:inset 0 -2px 0 var(--mint);border-radius:8px 8px 0 0}
 .aj-page .aj-tl-c{position:relative;min-width:0}
 .aj-page .aj-tl-c.aj-sel{background:color-mix(in srgb,var(--mint) 5%,transparent)}
 .aj-page .aj-tl-p{border-top:1px solid var(--line);margin-top:12px}
@@ -469,7 +469,7 @@
 .aj-page .aj-wk-c .aj-chip{margin-top:10px}
 @media (hover:hover) and (pointer:fine){.aj-page .aj-wk-c .aj-more{opacity:0;transition:opacity .12s}.aj-page .aj-wk-c:hover .aj-more,.aj-page .aj-wk-c:focus-within .aj-more,.aj-page .aj-wk-c.aj-menu-on .aj-more,.aj-page .aj-wk-c .aj-more:focus-visible{opacity:1}}
 .aj-page .aj-wk-c.aj-menu-on{box-shadow:inset 0 0 0 1.5px var(--mint)}
-@container aj (max-width:1099px){
+@container aj (max-width:899px){
   .aj-page .aj-wk-scroll{overflow-x:auto;scroll-snap-type:x proximity;overscroll-behavior-x:contain}
   .aj-page .aj-wk{grid-template-columns:repeat(var(--n,5),minmax(232px,1fr))}
   .aj-page .aj-wk-dh{position:static}
@@ -488,6 +488,7 @@
   .aj-page .aj-wk-pin .aj-av{width:24px;height:24px;font-size:12px}
   .aj-page .aj-wk-ps{font-size:12.5px}
   .aj-page .aj-wk-dh{position:sticky;top:0;padding:11px 16px 9px;border-bottom:0;border-top:1px solid var(--line);background:var(--tint)}
+  .aj-page .aj-wk-dh:first-child{border-top:0}   /* 카드 테두리와 두 겹이었다 */
   .aj-page .aj-wk-dh + .aj-wk-dh{box-shadow:none}
   .aj-page .aj-wk-dh.aj-today{background:color-mix(in srgb,var(--mint) 9%,var(--card))}
   .aj-page .aj-wk-dh.aj-later,.aj-page .aj-wk-c.aj-later{display:none}
