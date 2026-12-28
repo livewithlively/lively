@@ -53,12 +53,16 @@ export const awayText=(node:string)=>`[라이블리] 이 일을 하기로 정해
 /** 등록 실행을 옮긴 뒤의 첫 말. 사람이 고른 것이어도 하던 일을 멈추고 옮겼으므로 이어서 하라고 말한다. */
 export const movedRunText=(m:Transfer,p:{from:string;to:string;left?:Left|null})=>movedText({...m,request:{...m.request,chosen:undefined}},p)!;
 
-/** 계획한 이동. 사람이 쉬는 세션을 옮긴 것이면 할 일이 없으므로 말을 넣지 않는다. 겹친 파일을 따로 두었으면 합칠 일이 있고, 담지 못한 저장소가 있으면 알아야 한다. */
+/** 계획한 이동. 사람이 쉬는 세션을 옮긴 것이면 할 일이 없으므로 말을 넣지 않는다. 겹친 파일을 따로 두었으면 합칠 일이 있고, 담지 못한 저장소가 있으면 알아야 한다.
+ *  고른 대로 열지 못했으면 사람에게 알리게 한다. 화면을 닫아 두었거나 사양만 바꾸려던 것이면 이 글 말고는 알 길이 없다. 쉬던 세션이므로 일을 시키지는 않는다. */
 export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null;left?:Left|null}):string|null {
   const more=(p.aside ? asideText(p.aside,p.to) : "")+brokenText(p.left,p.from);
+  const same=samePlace(m.from.place,m.to.place);
+  if (m.request.chosen && m.redirected) return `[라이블리] 사용자가 고른 컴퓨터나 사양으로 열지 못해 ${p.to}에서 ${same ? "원래 사양으로 " : ""}다시 열었습니다. 같은 대화입니다. ${SHELL} `+
+    `사용자에게 이 사실을 알려 주세요. 하던 일이 없었으면 새로 시작하지 마세요.${more}`;
   if (m.request.chosen) return more ? `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화입니다.${more}` : null;
   if (m.request.respec) return `[라이블리] 요청한 사양으로 ${p.to}에서 다시 열었습니다. 같은 대화입니다. ${SHELL} 이어서 할 일: ${m.request.remaining}`;
-  if (samePlace(m.from.place,m.to.place)) return `[라이블리] ${m.redirected ? "요청한 자리나 사양으로 열지 못해 " : ""}${p.to}에서 원래 사양으로 다시 열었습니다. 같은 대화입니다. ${SHELL} 이어서 할 일: ${m.request.remaining}`;
+  if (same) return `[라이블리] ${m.redirected ? "요청한 자리나 사양으로 열지 못해 " : ""}${p.to}에서 원래 사양으로 다시 열었습니다. 같은 대화입니다. ${SHELL} 이어서 할 일: ${m.request.remaining}`;
   return `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화이고 작업 폴더의 확정한 변경도 함께 왔습니다.${leftText(p.left)} `+
     `${SHELL} 앞 컴퓨터의 절대 경로는 이 컴퓨터에 없을 수 있습니다. 무시 파일(node_modules, .env 등)은 옮기지 않았습니다.${more}\n\n이어서 할 일: ${m.request.remaining}`;
 }

@@ -510,21 +510,20 @@ const cases={
     const w=await world({at:"mac"}); knows(w); w.mac.skipped=[gone("app/api")]; await grantLease(itemsPool,await w.driver.resolve(w.id)); assert.equal(await w.driver.confirm(w.id),"confirmed"); w.mac.online=false; await w.lease(-60_000);
     await w.go(w.pc); await w.until(async()=>(await w.inbox()).length,"알림"); assert.match((await w.inbox())[0][1],/^\[라이블리\] mac의 연결이 끊겨 pc에서 이어갑니다\.[^]*저장소가 있습니다\(app\/api\)\. mac에 그대로 있고/);
   },
-  "옮기지 못하고 원래 컴퓨터로 돌아가면 AI가 청한 것일 때만 하던 일을 이으라고 알린다. 사람이 고른 쉬는 세션이면 말을 걸지 않는다":async()=>{
-    const refuse=()=>({state:"refused",code:"create"}), broken=w=>w.until(async()=>["starting","stopped"].includes(await w.stage()),"기동 실패"), told=async w=>{ await w.until(async()=>(await moveNote((await lastTransfer(w.id)).id)).told,"도착"); return (await w.inbox()).map(([,t])=>t); };
-    const back=/^\[라이블리\] 요청한 자리나 사양으로 열지 못해 mac에서 원래 사양으로 다시 열었습니다\.[^]*이어서 할 일: /;
+  "고른 자리나 사양으로 열지 못해 돌리면 AI가 청한 것은 하던 일을 이으라고, 사람이 고른 것은 사용자에게 알리라고 말한다":async()=>{
+    const refuse=()=>({state:"refused",code:"create"}), broken=w=>w.until(async()=>["starting","stopped"].includes(await w.stage()),"기동 실패"), told=async w=>{ await w.until(async()=>(await moveNote((await lastTransfer(w.id)).id)).told,"도착"); const [first,...more]=(await w.inbox()).map(([,t])=>t); assert.deepEqual(more,[]); return first; };
+    const says=(text,chosen,to,rest="이어서")=>assert.match(text,chosen ? new RegExp(`^\\[라이블리\\] 사용자가 고른 컴퓨터나 사양으로 열지 못해 ${to}[^]*사용자에게 이 사실을 알려 주세요\\. 하던 일이 없었으면 새로 시작하지 마세요\\.$`) : new RegExp(`${to}[^]*이어서 할 일: ${rest}$`));
     for (const chosen of [undefined,true]) {
       // 중앙이 받지 못해 떠나온 맥으로 돌아간다. 맥은 격리하지 않은 컴퓨터라 AI가 고를 수는 없지만 돌아갈 수는 있다.
       const w=await world({at:"mac"}); await grantLease(itemsPool,await w.driver.resolve(w.id)); w.central.fail.start=refuse; await w.go(w.central,{chosen}); await broken(w); await giveUp(w,"맥으로 돌아감");
-      const m=await lastTransfer(w.id), said=await told(w); assert.deepEqual([w.where(),!!m.request.chosen,m.to.place.id],[["mac"],!!chosen,"pgt-mac"]);
-      if (chosen) assert.deepEqual(said,[],"사람이 고른 것이다"); else { assert.equal(said.length,1); assert.match(said[0],back); assert.match(said[0],/이어서$/); }
+      const m=await lastTransfer(w.id); assert.deepEqual([w.where(),!!m.request.chosen,m.to.place.id,w.mac.alive(w.id).asIs],[["mac"],!!chosen,"pgt-mac",true]); says(await told(w),chosen,"mac에서 원래 사양으로 다시 열었습니다");
       // 고른 PC가 받지 못해 중앙으로 돌린 것도 같다.
-      const v=await world({at:"mac"}); v.pc.isolated=true; await grantLease(itemsPool,await v.driver.resolve(v.id)); v.pc.fail.start=refuse; await v.go(v.pc,{chosen}); await broken(v); await giveUp(v,"중앙에서 재개"); const heard=await told(v); assert.deepEqual(v.where(),["central"]);
-      if (chosen) assert.deepEqual(heard,[]); else assert.match(heard[0],/^\[라이블리\] 실행하는 컴퓨터를 옮겼습니다\(mac → central\)[^]*이어서 할 일: 이어서$/);
+      const v=await world({at:"mac"}); v.pc.isolated=true; await grantLease(itemsPool,await v.driver.resolve(v.id)); v.pc.fail.start=refuse; await v.go(v.pc,{chosen}); await broken(v); await giveUp(v,"중앙에서 재개"); assert.deepEqual([v.where(),v.central.alive(v.id).asIs],[["central"],true]);
+      says(await told(v),chosen,chosen ? "central에서 다시 열었습니다" : "옮겼습니다\\(mac → central\\)");
+      // 노드와 중앙에서 사양을 바꾸려다 안 된 것. 자리가 그대로라 화면은 말하지 않는다.
+      for (const at of ["mac","central"]) { const r=await world({at}), c=r[at]; c.isolated=true; if (at==="mac") await grantLease(itemsPool,await r.driver.resolve(r.id)); c.fail.reserve=async a=>{ c.want=a.need.memMb; }; c.fail.start=async(a,run)=>c.want ? refuse() : run();
+        assert.equal((await requestRespec(r.id,undefined,r.owner,{memMb:2304,reason:"memory-in-use",...(chosen ? {chosen} : {})})).status,"reserved"); await broken(r); await giveUp(r,"원래 사양"); assert.deepEqual(r.where(),[at]); says(await told(r),chosen,at+"에서 원래 사양으로 다시 열었습니다","사양을 바꾼 뒤 이어서 진행한다"); }
     }
-    // 노드에서 사양을 바꾸려다 안 된 것.
-    const r=await world({at:"mac"}); r.mac.isolated=true; await grantLease(itemsPool,await r.driver.resolve(r.id)); r.mac.fail.reserve=async a=>{ r.mac.want=a.need.memMb; }; r.mac.fail.start=async(a,run)=>r.mac.want ? refuse() : run();
-    assert.equal((await requestRespec(r.id,undefined,r.owner,{memMb:2304,reason:"memory-in-use"})).status,"reserved"); await broken(r); await giveUp(r,"원래 사양"); const [box,...more]=await told(r); assert.deepEqual([r.where(),more],[["mac"],[]]); assert.match(box,back);
   },
   "하던 일을 이으라는 말을 넣는 이동이면 오래된 대화를 줄일지 묻지 않고 연다. 사람이 고른 이동이면 종전대로 묻는다":async()=>{
     const arrived=async(w,c)=>{ await w.until(async()=>await w.stage()==="running","도착"); return c.alive(w.id).asIs; };

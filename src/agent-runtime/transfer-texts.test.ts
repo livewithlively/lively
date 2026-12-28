@@ -24,6 +24,14 @@ test("git 정보가 망가져 두고 온 저장소가 있으면 어디에 남았
   assert.match(movedText(move(false), { ...who, left })!, new RegExp(kept.source + "[^]*이어서 할 일: 보고서 마무리$")); assert.match(movedRunText(move(true), { ...who, left }), kept);
   assert.match(recoveredText({ ...who, at: 0, replay: 0, effects: [], left }), kept); assert.doesNotMatch(recoveredText({ ...who, at: 0, replay: 0, effects: [], left: others }), /망가져/);
 });
+test("고른 자리나 사양으로 열지 못해 돌렸으면 사람이 고른 것이어도 말한다. 쉬던 세션에 일을 시키지는 않는다(#6706)", () => {
+  const mac = { kind: "node", id: "mac" }, central = { kind: "central" }, who = { from: "맥", to: "맥" };
+  const say = (to: object, chosen: boolean, redirected = true) => movedText({ from: { place: mac }, to: { place: to }, ...(redirected ? { redirected: "앞" } : {}), request: { remaining: "보고서 마무리", ...(chosen ? { chosen } : {}) } } as unknown as Transfer, { ...who, to: to === mac ? "맥" : "중앙 컴퓨터" });
+  const told = /사용자에게 이 사실을 알려 주세요\. 하던 일이 없었으면 새로 시작하지 마세요\.$/, go = /이어서 할 일: 보고서 마무리$/;
+  assert.match(say(mac, true)!, /^\[라이블리\] 사용자가 고른 컴퓨터나 사양으로 열지 못해 맥에서 원래 사양으로 다시 열었습니다\./); assert.match(say(central, true)!, /열지 못해 중앙 컴퓨터에서 다시 열었습니다\./);
+  for (const to of [mac, central]) { assert.match(say(to, true)!, told); assert.doesNotMatch(say(to, true)!, /이어서 할 일/); assert.match(say(to, false)!, go); }
+  assert.equal(say(central, true, false), null, "고른 대로 옮겼다");
+});
 test("떠나지 못한 까닭은 어느 저장소인지까지 말한다(#6895)", () => {
   const m = { request: { reason: "x", remaining: "보고서 마무리", tools: [] } } as never;
   assert.match(foldedText(m, { code: "files", detail: { code: "broken-repo", path: "app/api" } }), /옮기지 못했습니다\(지금 일하는 저장소의 git 정보가 망가져 있습니다: app\/api\)\./);
