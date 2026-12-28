@@ -132,6 +132,7 @@
 
 .v2-src-reader { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .v2-src-back, .v2-src-phone-tools, .v2-srl-row .t2 > .o { display: none; }
+.v2-srl-row .t2 > .m:not(:last-child)::after { content: ' · '; }
 .v2-srl-head { flex: none; }
 /* #6213 phone: a full list, followed by a separate document screen.
    머리 두 줄(갈래 이름 + 거르기 · 찾는 칸), 목록 한 칸은 그림 하나와 글 두 줄이다(#6920). 왼쪽 시작선은 어디서나 16. */
@@ -159,8 +160,15 @@
   .v2-src .v2-srl-row > .v2-srl-ic svg { width: 22px; height: 22px; }
   .v2-src .v2-srl-row .t1 { font-size: 16px; line-height: 22px; }
   .v2-src .v2-srl-row .t2 { margin-top: 1px; font-size: 14px; line-height: 20px; color: var(--muted); }
-  .v2-src .v2-srl-row .t2 > .o { display: inline; }
-  .v2-src .v2-srl-row .t2 > .o::after { content: ' · '; }
+  /* 좁은 줄에서는 원천 이름이 줄고 시각은 늘 남는다. 파일 크기와 읽음 표시는 열면 보이니 뺀다. */
+  .v2-src .v2-srl-row .t2 { display: flex; white-space: pre; }
+  .v2-src .v2-srl-row .t2 > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .v2-src .v2-srl-row .t2 > .o { display: block; }
+  .v2-src .v2-srl-row .t2 > .m { flex: 0 1000 auto; }
+  .v2-src .v2-srl-row .t2 > .m.f { display: none; }
+  .v2-src .v2-srl-row .t2 > .m::after { content: none; }
+  .v2-src .v2-srl-row .t2 > :is(.m, .w)::before { content: ' · '; }
+  .v2-src .v2-srl-row .t2 > .w { flex: none; }
   .v2-src .v2-srl-src { display: none; }
   .v2-src .v2-srl-more { padding: 14px 16px 18px; }
   .v2-src .v2-src-count { font-size: 13px; }
