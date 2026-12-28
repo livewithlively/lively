@@ -482,11 +482,12 @@ export const HARNESS = {
       command: { root: (h) => j(h, "config", "workflows"), dir: false, ext: ".md", compose: "antigravity-workflow" },
     },
     tools: {
-      // 실측(#1689): 신규 파일 생성 = write_to_file. replace_file_content 는 바이너리 강정황(발화 미실측).
+      // 실측(#1689 · 1.1.13): 신규 파일 생성 = write_to_file. replace_file_content 는 바이너리 강정황(발화 미실측).
       //  ⚠ 스텝타입 유도 목록(propose_code 등)에 없는 이름이었다 — 툴 이름은 실측만 믿는다.
-      edit: ["write_to_file", "replace_file_content"],
+      //  1.4.12 부터 write_file · edit_file · read_file 로 바뀌었다(#6950 실측). 멤버마다 판이 달라 옛 이름도 함께 둔다.
+      edit: ["write_to_file", "replace_file_content", "write_file", "edit_file"],
       shell: ["run_command"],
-      read: ["view_file", "grep_search", "list_dir"],
+      read: ["view_file", "read_file", "grep_search", "list_dir"],
       skill: [],                           // 전용 Skill 툴 없음 — 스킬 본문은 view_file(IsSkillFile) 로 읽는다
       fork: [],                            // invoke_subagent 는 설정 상속이지 대화 상속이 아니다(#4201 §2-4) → 기록 fork 대상 아님
       // ⚠ antigravity 의 MCP 호출은 이름이 전부 `call_mcp_tool` 이고 서버·툴은 args(ServerName/ToolName)에 온다

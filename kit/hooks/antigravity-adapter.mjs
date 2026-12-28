@@ -9,15 +9,17 @@
 // 설치: user-install 이 hooks.json(플러그인 ~/.gemini/config/plugins/lively/)에 이 파일을 가리키는 command 를
 //  등록한다. 파일 자체는 ~/.lively/hooks/ 에 살므로(HOOK_SCRIPTS) 자동 업데이트가 러너와 함께 갱신한다.
 //
-// ⚠⚠ **유효한 decision 출력이 최우선 불변식이다(#1689 실측).** antigravity 는 PreToolUse 훅 출력이 invalid 면
+// ⚠⚠ **유효한 decision 출력이 최우선 불변식이다(#1689 실측).** antigravity 1.5.29 이하는 PreToolUse 훅 출력이 invalid 면
 //   (예: `{}` — decision 누락) 그 세션의 **모든 툴 호출을 fail-closed deny** 한다 — 에러 문구에 훅 언급도 없어
 //   ("invalid tool call error (invalid_args) tool call denied with reason: ") 원인 추적이 안 된다. 그래서 이
 //   어댑터는 어떤 실패 경로에서도 stdout 에 **정확히 한 번, 유효한 JSON** 을 쓴다. 러너가 아예 없어도 통과한다.
 //
-// ⚠ **중립값은 `ask` 다(실측).** permissions.allow 에 있는 툴은 훅이 ask 를 줘도 프롬프트 없이 실행되고
-//   (Always-Allow 캐시 존중), 없는 툴은 기본 흐름(대화형=프롬프트·헤드리스=auto-deny)을 그대로 탄다 — 즉 ask 는
-//   사용자의 기존 승인 상태를 완화도 강화도 하지 않는다. `allow` 를 상시 반환하면 사용자 동의 UI 를 소리 없이
-//   건너뛰게 되므로(과권한 — opencode 판의 "강제력 과장 금지"와 대칭) org 훅이 명시로 낸 결정만 전파한다.
+// ⚠ **중립값(«우리는 의견이 없다»)은 판마다 다르다(#6950 실측 2026-12-28).** 중립이면 승인 여부가 훅이 없을 때와 같아야 한다.
+//   · 1.5.4 이상은 `allow` 다. 이름과 달리 승인이 아니라 «통과» 라서 사용자의 승인 정책이 그대로 판정한다(1.5.4~1.6.4 실측,
+//     벤더 문서 "a pass-through, not auto-approval"). 승인을 건너뛰는 값은 `auto_approve` 이고 여기서는 내지 않는다.
+//     이 판들에서 `ask` 는 중립이 아니다. 1.5.27 부터 승인이 필요 없던 앱 내부 도구(update_focus 등)까지 매번 승인 창을 띄운다.
+//   · 그 아래는 `ask` 다. 1.1.13 에서는 `allow` 가 사용자 동의 UI 를 건너뛰었고, `ask` 는 사용자의 승인 상태를 바꾸지 않았다(#1689).
+//   입력에 판 번호가 없어, 1.5.4 가 더한 칸(hookEventName · toolCall.id)이 있으면 새 판으로 본다.
 //
 // ⚠ 이 파일은 ~/.lively/hooks/ 안에서 러너들과 같은 디렉터리에 살지만, opencode-plugin.js 와 같은 이유로
 //   **자립(상대 import 0)** 을 유지한다 — 툴 이름 상수는 인라인이고, harness-registry 의 antigravity.tools 와의
@@ -48,7 +50,7 @@ const NODE = process.execPath;
 // work-flag(세션 상태·기록 인정)를 부를 툴 — claude 의 PostToolUse matcher 두 개와 **같은 범위**:
 //  ① 우리 MCP 툴(어댑터 정규화 후 mcp__lively__* — 아래 normalizeTool) ② 파일 편집 툴(antigravity 실측 이름).
 //  ⚠ harness-registry.mjs 의 antigravity.tools({mcpMatcher, edit}) 와 일치해야 한다(테스트가 고정).
-const WORK_FLAG_TOOLS = /^(?:mcp__lively__.*|write_to_file|replace_file_content)$/;
+const WORK_FLAG_TOOLS = /^(?:mcp__lively__.*|write_to_file|replace_file_content|write_file|edit_file)$/;
 
 // antigravity 의 MCP 호출은 이름이 전부 `call_mcp_tool` 이고 서버·툴은 args 에 온다(#1689 실측) —
 //  이름 접두어 파싱이 불가하므로 여기서 claude 형(`mcp__<server>__<tool>`)으로 정규화해 러너에 넘긴다.
@@ -118,6 +120,9 @@ function decisionOf(out) {
   } catch { return null; }
 }
 
+// 중립값 — 판정 기준은 머리말 «중립값은 판마다 다르다». 입력을 못 읽었으면 판을 모르므로 옛 판으로 본다.
+const neutral = (input) => ({ decision: input?.hookEventName || input?.toolCall?.id ? "allow" : "ask" });
+
 // 이벤트별 처리 → antigravity 가 요구하는 출력 객체를 반환한다(stdout 쓰기는 main 이 한 번만).
 function handle(input) {
   if (EVENT === "PreInvocation") {
@@ -137,7 +142,7 @@ function handle(input) {
 
   if (EVENT === "PreToolUse") {
     // ── 조직 거버넌스가 실제로 걸리는 자리 ──
-    //  claude 의 permissionDecision 중 deny 만 antigravity decision 으로 전파하고, 그 외엔 중립값 ask.
+    //  claude 의 permissionDecision 중 deny 와 ask(defer 도 «사람이 정한다» 라 같다)를 전파하고, 그 외엔 중립값이다.
     //  (run-custom 의 relay 기본값이 deny·ask·defer 라 allow 는 애초에 안 온다 — 와도 중립으로 둔다:
     //   관리자 훅이 멤버의 동의 UI 를 소리 없이 건너뛰게 하지 않는다는 원칙은 하네스가 바뀌어도 같다.)
     const { tool_name, tool_input } = normalizeTool(input?.toolCall?.name, input?.toolCall?.args);
@@ -145,7 +150,10 @@ function handle(input) {
     if (d?.permissionDecision === "deny") {
       return { decision: "deny", reason: `Lively 정책으로 차단됨: ${d.permissionDecisionReason || "관리자 훅이 이 도구 호출을 거부했습니다."}` };
     }
-    return { decision: "ask" };
+    if (d?.permissionDecision === "ask" || d?.permissionDecision === "defer") {
+      return { decision: "ask", reason: `Lively 정책으로 확인이 필요함: ${d.permissionDecisionReason || "관리자 훅이 이 도구 호출을 사람에게 묻도록 했습니다."}` };
+    }
+    return neutral(input);
   }
 
   if (EVENT === "PostToolUse") {
@@ -186,13 +194,13 @@ function emitOnce(obj) {
 const DEADLINE_MS = 20 * 1000;
 
 async function main() {
-  const fallback = EVENT === "PreToolUse" ? { decision: "ask" } : {};   // 실패 시에도 이 값이 나간다(fail-open)
-  const watchdog = setTimeout(() => { emitOnce(fallback); process.exit(0); }, DEADLINE_MS);
+  let out = EVENT === "PreToolUse" ? neutral() : {};   // 실패 시에도 이 값이 나간다(fail-open)
+  const watchdog = setTimeout(() => { emitOnce(out); process.exit(0); }, DEADLINE_MS);
   if (typeof watchdog.unref === "function") watchdog.unref();
-  let out = fallback;
   try {
     let input = {};
     try { input = JSON.parse((await readStdin()) || "{}"); } catch { /* 비JSON — 빈 입력으로 진행 */ }
+    if (EVENT === "PreToolUse") out = neutral(input);
     SESSION_DIR = (Array.isArray(input?.workspacePaths) && typeof input.workspacePaths[0] === "string" && input.workspacePaths[0]) || "";
     out = handle(input) || out;
   } catch { /* 어떤 실패도 아래 유효 출력 한 번으로 수렴 */ }
@@ -202,6 +210,6 @@ async function main() {
 
 main().then(() => process.exit(0)).catch(() => {
   // 최후 방어 — main 자체가 죽어도 유효 JSON 을 내고 끝낸다(fail-closed deny 방지, 상단 ⚠⚠ 참조).
-  emitOnce(EVENT === "PreToolUse" ? { decision: "ask" } : {});
+  emitOnce(EVENT === "PreToolUse" ? neutral() : {});
   process.exit(0);
 });
