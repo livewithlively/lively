@@ -85,9 +85,12 @@ export const NO_FILES=sha256("lively:no-files");
 const CHUNK=512*1024, STAGE_PAGE=8*1024*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024, STOP_REACH=16*1024*1024, UNREAD_TAIL=2*1024*1024;
 /** 도구의 결과가 적히기를 기다리는 때와, 함께 부른 나머지가 끝나기를 기다리는 때. 한 번에 읽어 볼 만큼. */
 const RESULT_MS=3_000, REST_MS=1_000, AHEAD_MAX=32*1024*1024;
-/** 곧 다시 해 보면 될 까닭. 재는 사이 대화나 파일이 바뀌었거나, 줄에 선 말을 보내려던 참이었다. 한 이동에서 이만큼까지만 입력을 막아 둔 채 다시 해 본다. */
-const PASSING=new Set(["changed","file-changed","log-race","sending"]), SHUT_TRIES=4;
-const passing=(h?:Held|null)=>!h || PASSING.has(h.code==="not-settled" ? String((h.detail as {code?:string}|null|undefined)?.code) : h.code);
+/** 곧 다시 해 보면 될 까닭. 재는 사이 대화나 파일이 바뀌었거나, 줄에 선 말을 보내려던 참이었거나, 연결이 잠깐 끊겼다. 한 이동에서 이만큼까지만 입력을 막아 둔 채 다시 해 본다. */
+const PASSING=new Set(["changed","file-changed","log-race","sending","changed-while-reading","network","http"]), SHUT_TRIES=4;
+const whyHeld=(h:Held)=>h.code==="not-settled" || h.code==="files" ? String((h.detail as {code?:string}|null|undefined)?.code) : h.code;
+const passing=(h?:Held|null)=>!h || PASSING.has(whyHeld(h));
+/** 기다려도 풀리지 않는 까닭. 사람이 폴더나 설정을 고쳐야 한다. */
+const DEAD_ENDS=new Set(["too-large","too-many-files","unsafe-path","root-repo","broken-repo","no-git","too-long","not-kept"]);
 const nodeKey=(p:Location)=>p.kind==="node" ? p.id : "";
 
 /** 옮길 수 있는 작업 폴더. 프로젝트 폴더만이다. 개인 폴더와 그 컴퓨터에서 고른 폴더는 그 자리에 남는다. */
@@ -486,7 +489,7 @@ export function boxDriver(d:BoxDeps) {
       catch (e) {
         const h=e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"destination",detail:(e as Error).message.slice(0,200)};
         if ((h.detail as {code?:string}|undefined)?.code==="seat-gone") lapsed.add(m.to.attempt);
-        await note(m.id,{held:h});
+        await note(m.id,{held:{...h,there:true}}); // 받는 쪽에서 막혔다
         logger.warn({move:m.id,session:m.from.run,...h},"세션 이동: 새 자리에 작업 폴더를 놓지 못했다");
         return null;
       }
@@ -501,12 +504,17 @@ export function boxDriver(d:BoxDeps) {
       if (m.request.chosen) return void await note(m.id,{failed:held ?? {code:"expired"}});
       await tell(itemsPool,m.from.run,foldedText(m,held));
     },
+    async hopeless(m) {
+      const held=(await moveNote(m.id))?.held as Held|null|undefined;
+      return !!held && DEAD_ENDS.has(whyHeld(held));
+    },
     // 확정에 실패했거나 이동을 그만뒀다. 멈춰 둔 원본을 다시 잇는다. 사람이 고른 것이고 곧 다시 해 보면 될 까닭이면 입력은 막아 둔다. 풀면 기다리던 말이
     // 여기서 돌고, 그 턴이 끝날 때까지 떠나지 못한다. 되풀이되면 푼다.
     async unseal(m,open=false) {
       await d.seat(m.from.place)("resume",ref(m.from)).catch(()=>undefined);
       const now=await one(itemsPool,"SELECT stage,note FROM org_execution_transfer WHERE move_id=$1",[m.id]), again=now?.stage==="reserved", tries=Number(now?.note?.tries ?? 0)+1;
-      if (!open && again && m.request.chosen && tries<=SHUT_TRIES && passing(now?.note?.held)) return note(m.id,{tries}).then(()=>undefined);
+      // 끊긴 컴퓨터에는 풀어도 전할 수 없다. 돌아오거나 다른 자리에서 이을 때까지 막아 둔다.
+      if (!open && again && m.request.chosen && (!d.online(m.from.place) || tries<=SHUT_TRIES && passing(now?.note?.held))) return note(m.id,{tries}).then(()=>undefined);
       await note(m.id,{sealed:false});
       // 접은 이동이면 임대도 되돌린다. 잠시 뒤 다시 해 볼 이동이면 그때 다시 둔다.
       if (!again) await d.letGo(m.from);

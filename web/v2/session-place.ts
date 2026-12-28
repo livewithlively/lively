@@ -13,8 +13,9 @@ import type { NodePickRow } from './node-pick.js';
 export type PlaceRef = { kind: 'central' } | { kind: 'node'; id: string };
 export interface PlaceChoice { place: PlaceRef; name: string; here: boolean; fit: boolean; why: string | null; cpus: number; memMb: number; asleep?: boolean }
 /** up — 이어받는 중이지만(lost) 떠난 컴퓨터는 붙어 있다: 컴퓨터가 끊긴 것이 아니라 거기서 세션이 멈췄다(#6909).
- *  sealed — 아직 떠나기 전이지만 지금 컴퓨터의 입력은 막혔다. 이제 보낸 말은 바꾼 뒤에 답한다. */
-export interface PlaceMove { id: string; stage: string; to: PlaceRef; toName: string; lost: boolean; up?: boolean; held: { code: string; detail?: unknown } | null; beside?: boolean; sealed?: boolean }
+ *  sealed — 아직 떠나기 전이지만 지금 컴퓨터의 입력은 막혔다. 이제 보낸 말은 바꾼 뒤에 답한다.
+ *  held — 멈춘 까닭. there 는 받는 컴퓨터에서 막혔다는 뜻이고, 없으면 떠나는 컴퓨터의 일이다. */
+export interface PlaceMove { id: string; stage: string; to: PlaceRef; toName: string; lost: boolean; up?: boolean; held: { code: string; detail?: unknown; there?: boolean } | null; beside?: boolean; sealed?: boolean }
 export interface SessionPlace {
   place: PlaceRef; name: string;
   /** 이 판의 번호 — 다른 자리에서(또는 같은 자리에서 새로) 뜨면 바뀐다. */
@@ -62,11 +63,11 @@ export function placeRows(v: SessionPlace, now = '지금 이 세션이 있는 �
 export const canChangePlace = (v: SessionPlace | null): boolean => !!v && !v.move && v.choices.some((c) => !c.here);
 
 /** 고르는 창 아래 글 — 바꾸면 무엇이 함께 가고 무엇이 남나. */
-export function placeNote(v: SessionPlace, pick: string | null): string {
+export function placeNote(v: SessionPlace): string {
   if (!v.choices.some((c) => c.fit && !c.here)) return '지금 바꿀 수 있는 컴퓨터가 없습니다.';
   const stuck = unsavedWhy(v);
   if (stuck && !v.guard?.overdue) return `${stuck} 최근에 한 일은 중앙 컴퓨터에 저장되지 않아서, 지금 컴퓨터가 끊기면 이어갈 수 없습니다.`;
-  if (v.guard?.overdue && pick === '') return '중앙 컴퓨터에 마지막으로 저장된 곳부터 이어 갑니다. 그 뒤에 한 일은 포함되지 않습니다.';
+  if (v.guard?.overdue) return '중앙 컴퓨터에 마지막으로 저장된 곳부터 이어 갑니다. 그 뒤에 한 일은 포함되지 않습니다.';
   return '대화와 프로젝트 폴더의 파일을 함께 옮깁니다. 두 컴퓨터에서 다르게 고친 파일은 덮어쓰지 않고 새 폴더에 따로 저장합니다. 다른 폴더의 파일은 지금 컴퓨터에 남습니다. AI가 답하는 중이면 끝난 뒤에 바꿉니다.';
 }
 
@@ -92,16 +93,20 @@ function conflictText(held: PlaceMove['held']): string {
   return '두 컴퓨터에서 다르게 바뀐 파일이 있습니다' + (files.length ? `: ${some(files)}.` : '.');
 }
 
-/** 기다려도 풀리지 않는 것 — 무엇을 줄이거나 끝내야 하는지 말한다. */
-function tooMuch(detail: unknown): string {
+/** 폴더를 보내거나 받지 못한 까닭 — 무엇을 줄이거나 고치거나 끝내야 하는지 말한다. at 은 그 일이 난 컴퓨터, over 는 더 해 보지 않는다는 뜻이다. 모르는 까닭이면 빈 글이다. */
+function filesWhy(detail: unknown, at = '지금 컴퓨터', over = false): string {
   const d = (detail && typeof detail === 'object' ? detail : {}) as { code?: unknown; path?: unknown };
-  const repo = typeof d.path === 'string' && d.path ? cut(d.path, 60) : '';
+  const repo = typeof d.path === 'string' && d.path ? cut(d.path, 60) : '', again = over ? '했습니다.' : '해 다시 시도하고 있습니다.';
   switch (d.code) {
     case 'too-large': return repo ? `${repo} 저장소가 너무 커서 컴퓨터를 바꿀 수 없습니다.` : '프로젝트 폴더가 너무 커서 컴퓨터를 바꿀 수 없습니다.';
     case 'too-many-files': return '프로젝트 폴더에 파일이 너무 많아 컴퓨터를 바꿀 수 없습니다.';
-    case 'git-operation': return '병합이나 리베이스를 하던 저장소가 있습니다. 그 일을 끝내면 이어 갑니다.';
+    case 'git-operation': return (repo ? `${repo} 저장소에서 병합이나 리베이스를 하던 중입니다.` : '병합이나 리베이스를 하던 저장소가 있습니다.') + (over ? '' : ' 그 일을 끝내면 이어 갑니다.');
     case 'root-repo': return '작업 폴더 자체가 git 저장소라 컴퓨터를 바꿀 수 없습니다.';
-    case 'no-git': return '그 컴퓨터에 git이 없어 저장소를 옮길 수 없습니다. git을 설치하거나 분리된 공간에서 세션을 열어 주세요.';
+    case 'broken-repo': return `${repo || '지금 일하는'} 저장소의 git 정보가 망가져 컴퓨터를 바꿀 수 없습니다. AI에게 이 저장소를 고쳐 달라고 해 주세요.`;
+    case 'git-failed': return `${repo ? repo + ' 저장소를' : '프로젝트 폴더에 있는 저장소를'} git으로 읽지 못${again}`;
+    case 'unsafe-path': return `다른 컴퓨터에서 만들 수 없는 이름의 파일이 있습니다${repo && `: ${repo}`}. 이름을 바꿔 주세요.`;
+    case 'changed-while-reading': return `파일을 읽는 사이 내용이 바뀌어 보내지 못${again}`;
+    case 'no-git': return `${at}에 git이 없어 저장소를 옮길 수 없습니다. git을 설치하거나 분리된 공간에서 세션을 열어 주세요.`;
     case 'repo-access': return `${repo || '저장소'}를 받을 git 권한이 없습니다. 프로필에서 git 계정을 연결해 주세요.`;
     default: return '';
   }
@@ -112,15 +117,29 @@ function unsavedWhy(v: SessionPlace): string {
   const u = v.guard?.unsaved;
   if (u?.code === 'too-long') return '대화가 너무 길어 컴퓨터를 바꿀 수 없습니다.';
   if (u?.code === 'side-files-too-large') return '대화에 첨부한 파일이 너무 커서 컴퓨터를 바꿀 수 없습니다.';
-  const why = u?.code === 'files' ? tooMuch(u.detail) : '';
-  return why.replace(/^그 컴퓨터/, '지금 컴퓨터');   // 고르는 창에서 «그 컴퓨터» 는 받을 컴퓨터로 읽힌다
+  return u?.code === 'files' ? filesWhy(u.detail) : '';
 }
 
 /** AI가 켜 둔 작업 — 이름을 아는 것은 적는다. */
 const jobsText = (detail: unknown): string => { const jobs = jobsOf(detail); return `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이`; };
 
+/** 떠날 컴퓨터가 끊겼다. 그 컴퓨터가 더 쓰지 못하게 되는 때(1분 남짓)까지 돌아오지 않으면 중앙에 저장된 곳부터 고른 컴퓨터에서 잇는다. */
+function cutText(v: SessionPlace, from: string, to: string): string {
+  const w = v.guard?.waiting, back = `다시 연결되면 ${to}에서 이어 갑니다.`;
+  return `${from} 연결이 끊겼습니다. ` + (w === 'unconfirmed' ? '중앙 컴퓨터에 저장된 내용이 없어서, ' + back : w === 'behind' ? '최근에 한 일이 중앙 컴퓨터에 저장되지 않아서, ' + back
+    : v.guard?.automatic ? `잠시 뒤에도 연결되지 않으면 마지막으로 저장된 곳부터 ${to}에서 이어 갑니다.${sayThere(false)}` : back);
+}
+/** 받는 컴퓨터에서 막힌 까닭. 모르는 것이면 빈 글이다. */
+function thereText(held: PlaceMove['held'], to: string): string {
+  const code = held?.code ?? '';
+  return conflictText(held) || (code === 'files' ? filesWhy(held?.detail, to) || `${to}에서 파일을 받지 못해 다시 시도하고 있습니다.`
+    : code === 'unreachable' ? `${to}에서 응답이 없어 다시 시도하고 있습니다.`
+    : code === 'no-room' ? `${to}에 메모리가 부족해 기다리고 있습니다.`
+    : /^(start-|harness-exited$|place-transcript$)/.test(code) ? `${to}에서 세션을 열지 못해 다시 시도하고 있습니다.` : '');
+}
 /** 아직 떠나기 전 — 지금 컴퓨터에서 턴이 끝나고 저장되기를 기다린다. */
 function waitingText(m: PlaceMove, from: string, to: string): string {
+  if (m.held?.there) return thereText(m.held, to) || `준비가 끝나면 ${to}에서 이어 갑니다.`;
   switch (m.held?.code) {
     case undefined: case 'changed': return `AI가 답을 마치면 ${to}에서 이어 갑니다.`;
     case 'not-settled': return ((m.held?.detail as { code?: unknown } | null | undefined)?.code === 'effects' ? '끝났는지 확인하지 못한 작업이 있습니다. AI가 답을 한 번 마치면' : 'AI가 답을 마치면') + ` ${to}에서 이어 갑니다.`;
@@ -131,18 +150,13 @@ function waitingText(m: PlaceMove, from: string, to: string): string {
     case 'not-kept': return '기록을 남기지 않는 세션이라 컴퓨터를 바꿀 수 없습니다.';
     case 'unrecorded': return `아직 저장된 대화가 없습니다. AI가 답을 한 번 마치면 ${to}에서 이어 갑니다.`;
     case 'old-node': return `${from}의 라이블리가 새 버전으로 바뀌면 ${to}에서 이어 갑니다.`;
-    case 'files': return conflictText(m.held) || tooMuch(m.held?.detail) || '작업한 파일을 저장하지 못해 다시 시도하고 있습니다.';
+    case 'files': return conflictText(m.held) || filesWhy(m.held?.detail) || '프로젝트 폴더의 파일을 보내지 못해 다시 시도하고 있습니다.';
     default: return conflictText(m.held) || `준비가 끝나면 ${to}에서 이어 갑니다.`;
   }
 }
 /** 이미 떠났다 — 새 자리에서 여는 중이거나 막혔다. */
 function openingText(m: PlaceMove, to: string): string {
-  const code = m.held?.code ?? '';
-  const stuck = conflictText(m.held) || (code === 'files' ? tooMuch(m.held?.detail) : '')
-    || (code === 'files' ? `${to}에서 파일을 받지 못해 다시 시도하고 있습니다.`
-      : code === 'unreachable' ? `${to}에서 응답이 없어 다시 시도하고 있습니다.`
-      : code === 'no-room' ? `${to}에 메모리가 부족해 기다리고 있습니다.`
-      : /^(start-|harness-exited$|place-transcript$)/.test(code) ? `${to}에서 세션을 열지 못해 다시 시도하고 있습니다.` : '');
+  const stuck = thereText(m.held, to);
   //  서버는 1분쯤 해 보고 다른 자리에서 연다 — 중앙, 중앙이 안 되면 원래 컴퓨터. 끊긴 컴퓨터로는 돌아갈 수 없다.
   if (stuck) return stuck + (m.lost ? '' : ` 계속 안 되면 ${m.to.kind === 'node' ? '중앙' : '원래'} 컴퓨터에서 이어 갑니다.`);
   if (m.held) return `조금 더 걸리고 있습니다. 끝나면 ${to}에서 이어 갑니다.`;
@@ -155,11 +169,11 @@ export function runPlaceLine(v: SessionPlace): { text: string; act: PlaceLine['a
   if (m) {
     const to = nameOf(m.to, m.toName);
     if (m.lost) return { text: `${lostHead(from, m.up)} ${openingText(m, to)}`, act: null };
-    if (m.stage === 'reserved') return { text: m.held?.code === 'unsaved' ? `답을 받으면 ${to}에서 계속합니다.` : `실행 중인 도구가 끝나면 ${to}에서 계속합니다.`, act: 'cancel' };
+    if (m.stage === 'reserved') return { text: m.held?.code === 'cut-off' ? cutText(v, from, to) : m.held?.code === 'unsaved' ? `답을 받으면 ${to}에서 계속합니다.` : `실행 중인 도구가 끝나면 ${to}에서 계속합니다.`, act: 'cancel' };
     return { text: openingText(m, to), act: null };
   }
   const line = placeLine(v);
-  return line ? { text: `${line.head} ${line.text}`, act: line.act } : { text: `실행 중인 컴퓨터: ${from}${v.failed ? ` · ${tooMuch(v.failed.detail) || ((v.failed.detail as { code?: string } | null)?.code === 'expired' ? '' : '작업 폴더를 저장하지 못해 ') + '컴퓨터를 바꾸지 못했습니다.'}` : ''}`, act: null };
+  return line ? { text: `${line.head} ${line.text}`, act: line.act } : { text: `실행 중인 컴퓨터: ${from}${v.failed ? ` · ${filesWhy(v.failed.detail, undefined, true) || ((v.failed.detail as { code?: string } | null)?.code === 'expired' ? '' : '작업 폴더의 파일을 보내지 못해 ') + '컴퓨터를 바꾸지 못했습니다.'}` : ''}`, act: null };
 }
 
 /** 이어받는 까닭 — 컴퓨터가 끊겼거나, 컴퓨터는 붙어 있는데 세션이 멈췄다. */
@@ -187,11 +201,8 @@ export const rejoinLine = (node: string, name: string): PlaceLine =>
 /** 폰 머리줄의 짧은 연결 상태. 터미널이 말한 것만 줄인다 — 다시 붙기를 그만둔 뒤에도 «다시 연결 중» 이라고 했다(#6909). */
 export const phoneTermErr = (text: string): string => (/끊김|끊겼|연결되지 않/.test(text) ? '연결 끊김 · 다시 연결 중' : /재연결|다시 연결하는 중/.test(text) ? '다시 연결 중' : /^서버가 준비 중/.test(text) ? '서버 준비 중' : text);
 
-/**
- * 지금 알릴 것 한 줄 — 바꾸는 중이거나 그 컴퓨터가 끊겼을 때만. 없으면 null.
- *  soon: 방금 중앙에서 이어가기를 눌렀고 서버가 받았다(그 컴퓨터가 아직 쓰고 있을 수 있어 잠시 기다린다).
- */
-export function placeLine(v: SessionPlace | null, soon = false): PlaceLine | null {
+/** 지금 알릴 것 한 줄 — 바꾸는 중이거나 그 컴퓨터가 끊겼을 때만. 없으면 null. */
+export function placeLine(v: SessionPlace | null): PlaceLine | null {
   if (!v) return null;
   const from = nameOf(v.place, v.name), m = v.move, g = v.guard;
   const off = offLine(placeId(v.place), v.name), cutOff = off.head;
@@ -201,12 +212,14 @@ export function placeLine(v: SessionPlace | null, soon = false): PlaceLine | nul
     const again = reopens(v, m.to), what = again ? '세션을 다시 열' : '컴퓨터를 바꾸';
     const apart = m.held?.code === 'file-conflict' && !m.beside ? { beside: true as const } : {};
     const ask = apart.beside ? ` ${to}에 있는 것은 그대로 두고, 이 대화의 파일은 새 폴더에 저장할 수 있습니다.` : '';
-    if (m.stage === 'reserved' && !m.sealed) return { head: what + '려고 기다리고 있습니다.', text: waitingText(m, from, to) + ask, act: 'cancel', ...apart };
-    return { head: what + '고 있습니다.', text: openingText(m, to) + (m.held ? ask : sayThere(again)), act: m.stage === 'reserved' ? 'cancel' : null, ...apart };
+    const wait = what + '려고 기다리고 있습니다.', busy = what + '고 있습니다.';
+    if (m.stage !== 'reserved') return { head: busy, text: openingText(m, to) + (m.held ? ask : sayThere(again)), act: null, ...apart };
+    //  입력을 막아 둔 채 다시 해 보는 동안이다. 대화가 바뀌었다거나 보내던 말이 있었다는 까닭은 곧 풀린다.
+    const passing = m.sealed && !/^(files|file-conflict|cut-off|unreachable)$/.test(m.held?.code ?? '') && !m.held?.there;
+    return { head: m.sealed ? busy : wait, text: m.held?.code === 'cut-off' ? cutText(v, from, to) : passing ? openingText(m, to) + (m.held ? '' : sayThere(again)) : waitingText(m, from, to) + ask, act: 'cancel', ...apart };
   }
-  if (v.place.kind !== 'node' || !(g?.overdue || soon)) return null;
-  if (soon) return { head: cutOff, text: '잠시 뒤 중앙 컴퓨터에서 이어 갑니다.', act: null };
-  switch (g?.waiting) {
+  if (v.place.kind !== 'node' || !g?.overdue) return null;
+  switch (g.waiting) {
     case 'idle': return { ...off, act: 'central' };
     case 'unconfirmed': return { head: cutOff, text: '중앙 컴퓨터에 저장된 내용이 없어서, 다시 연결돼야 이어갈 수 있습니다.', act: null };
     case 'behind': return { head: cutOff, text: '최근에 한 일은 중앙 컴퓨터에 저장되지 않았습니다. 다시 연결되면 그대로 이어집니다. 지금 이어 가면 저장된 곳부터 다시 합니다.', act: 'central' };
@@ -239,8 +252,10 @@ export function foldedLine(v: SessionPlace | null): PlaceLine | null {
   const head = v.failed.respec ? '사양을 바꾸지 못했습니다.' : '컴퓨터를 바꾸지 못했습니다.';
   if (held?.code === 'too-long') return { ...failLine('대화가 너무 길어 저장할 수 없습니다.'), head };
   if (held?.code === 'not-kept') return { ...failLine('기록을 남기지 않는 세션입니다.'), head };
+  const at = held?.there ? nameOf(v.failed.to, v.failed.toName) : nameOf(v.place, v.name);
   const why = held?.code === 'jobs' ? `${jobsText(held.detail)} 끝나지 않았습니다.` : held?.code === 'booked' ? 'AI가 예약해 둔 일이 남아 있습니다.'
-    : conflictText(held) || (held?.code === 'files' ? tooMuch(held.detail) || '작업한 파일을 저장하지 못했습니다.' : held?.code === 'unreachable' ? '컴퓨터에서 응답이 없었습니다.' : '');
+    : conflictText(held) || (held?.code === 'files' ? filesWhy(held.detail, at, true) || (held.there ? `${at}에서 파일을 받지 못했습니다.` : '프로젝트 폴더의 파일을 보내지 못했습니다.')
+      : held?.code === 'unreachable' ? `${at}에서 응답이 없었습니다.` : held?.code === 'no-room' ? `${at}에 메모리가 부족했습니다.` : '');
   return { ...failLine(`${why ? why + ' ' : ''}다시 고르면 처음부터 다시 옮깁니다.`), head };
 }
 

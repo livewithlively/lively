@@ -5,10 +5,12 @@ import cp from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { manifestDigest, packWorkspace, plainOrigin, type HashCache, type PackedRepo, type WorkspaceManifest } from "./workspace-pack.js";
+import { manifestDigest, packWorkspace, plainOrigin, type HashCache, type PackedRepo, type WorkspaceManifest, type WorkspacePackError } from "./workspace-pack.js";
 import { runPackJob, sessionRepos } from "./workspace-pack-job.js";
 import { GENERATED_BANNER, RULES_MARK } from "../v6/agents-md-rules.js";
-import { type ApplyOptions, chmod, code, commit, type Files, git, listing, lstat, type Machine, messy, mkdir, type Packed, put, read, readdir, readFile, readlink, realpath, reasons, rev, rm, SEED, sha, symlink, tapped, traces, unlink, utimes, view, world, writeFile } from "./__fixtures__/pack-world.js";
+import { type ApplyOptions, chmod, code, commit, type Files, git, listing, lstat, type Machine, messy, mkdir, type Packed, put, read, readdir, readFile, readlink, realpath, reasons, rename, rev, rm, SEED, sha, symlink, tapped, traces, unlink, utimes, view, world, writeFile } from "./__fixtures__/pack-world.js";
+
+const about=(want:string,path:string)=>(e:unknown)=>{ code(want)(e); assert.equal((e as WorkspacePackError).path,path); return true; };
 
 describe("작업 폴더 담기와 되살리기",{concurrency:8},()=>{
 
@@ -180,7 +182,7 @@ test("윈도우나 맥에서 만들 수 없거나 한 파일로 합쳐지는 이
   const bad=["a\\b.txt","줄\n바꿈","con","NUL.txt","com1.txt","끝점.","끝 공백 ","dir./x"];
   for (const [m,dir,names] of [[plain,plain.root,bad],[a,r,["NUL.txt","dir./x"]]] as const) for (const name of names) {
     await put(dir,{[name]:"x"});
-    await assert.rejects(w.pack(m),code("unsafe-path"),name);
+    await assert.rejects(w.pack(m),about("unsafe-path",(m===a ? "repo/" : "")+name),name);
     await rm(join(dir,name.split("/")[0]),{recursive:true,force:true});
   }
   // 이 디스크가 대소문자를 가리지 않아도 겹치는 이름을 만들 수 있게 색인에 직접 넣는다.
@@ -346,7 +348,7 @@ test("저장소에 적힌 명령은 담을 때도 되살릴 때도 실행하지 
   assert.equal(existsSync(mark),true,"미끼는 진짜여야 한다");
 });
 
-test("다른 저장소를 가리키게 고친 .git은 따라가지 않는다",async t=>{
+test("다른 저장소를 가리키게 고친 .git은 따라가지 않는다. 그 저장소만 빼고 담는다",async t=>{
   const w=await world(t), a=await w.machine("a"), r=await w.worktree(a), second=await w.worktree(a,"repo2","project/2"), other=join(w.dir,"남의 저장소"), dot=join(r,".git"), real=await read(dot);
   await git(w.dir,"init","-q",other); await put(other,{"private.txt":"남의 비밀"}); await commit(other,"비공개");
   await w.pack(a);
@@ -362,10 +364,27 @@ test("다른 저장소를 가리키게 고친 .git은 따라가지 않는다",as
   for (const [why,change] of Object.entries(forge)) {
     await rm(dot,{recursive:true}); await change();
     assert.match(await rev(r),/^[0-9a-f]{40}$/,why+": git은 따라간다");
-    await assert.rejects(w.pack(a),code("git-failed"),why);
+    const p=await w.pack(a); assert.deepEqual([p.manifest.repos.map(x=>x.path),reasons(p.manifest),p.manifest.files.filter(f=>f.path.startsWith("repo"))],[["repo2"],["repo broken-repo"],[]],why);
+    await assert.rejects(w.pack(a,{cwd:"repo"}),about("broken-repo","repo"),why);
   }
   await rm(dot,{recursive:true}); await writeFile(dot,real);
-  await w.pack(a);
+  assert.deepEqual((await w.pack(a,{cwd:"repo"})).manifest.repos.map(x=>x.path),["repo","repo2"]);
+});
+
+test("공용 클론에서 등록이 지워진 작업 폴더가 있어도 나머지는 옮기고, 받는 쪽의 멀쩡한 것은 지우지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), ra=await w.worktree(a), rb=join(b.root,"repo"); await w.worktree(a,"other","project/2"); await put(ra,{"n.txt":"1"}); await put(a.root,{"글":"1"});
+  const p=await w.pack(a); await w.move(p,b);
+  // 이 폴더가 보이지 않는 다른 세션이 git worktree prune을 돌리면 이렇게 된다.
+  await rename(ra,ra+".잠깐"); await git(a.base,"worktree","prune"); await rename(ra+".잠깐",ra); await assert.rejects(git(ra,"status"));
+  await put(ra,{"n.txt":"2"}); await put(a.root,{"글":"2","other/n.txt":"2"});
+  const q=await w.pack(a,{cwd:"other"}), mine=await view(rb); assert.deepEqual([q.manifest.repos.map(r=>r.path),reasons(q.manifest),q.manifest.files.map(f=>f.path)],[["other"],["repo broken-repo"],["글"]]);
+  await w.move(q,b,p); assert.deepEqual([await view(rb),await read(b.root,"글"),await read(b.root,"other/n.txt")],[mine,"2","2"]);
+  // 지금 일하는 폴더면 두고 갈 수 없다. 이름이 비슷한 다른 폴더는 상관없다.
+  for (const cwd of ["repo","repo/dir/deep"]) await assert.rejects(w.pack(a,{cwd}),about("broken-repo","repo"),cwd);
+  await w.pack(a,{cwd:"repo-2"});
+  // 돌아올 때 망가진 폴더는 덮지 않는다. 묻거나, 따로 둔다.
+  await put(rb,{"n.txt":"3"}); const back=await w.pack(b), was=await listing(ra,{stamps:true}); assert.deepEqual((await w.apply(a,back,q)).conflicts,["repo"]);
+  const done=await w.apply(a,back,q,{aside:"따로"}); assert.deepEqual([done.conflicts,done.aside,done.placed,await read(a.root,"따로/repo/n.txt")],[[],["repo/"],true,"3"]); assert.deepEqual(await listing(ra,{stamps:true}),was);
 });
 
 test("캐시가 있으면 바뀐 파일만 다시 읽는다",async t=>{

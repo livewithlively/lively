@@ -20,10 +20,15 @@ function asideText(a:Aside,to:string):string {
       `지울 때는 \`git worktree remove <폴더>\`를 쓰세요. 남은 수정이 있으면 지워지지 않습니다.${repos.every(branch) ? "" : " 가지가 적혀 있지 않은 저장소는 이 명령으로 지울 수 없으니, 남은 것이 없는지 확인하고 폴더를 지우세요."}`);
 }
 
+/** git 정보가 망가져 두고 온 저장소. 담지 못했으니 커밋하지 않은 수정이 거기에만 있을 수 있다. */
+const leftText=(left:readonly string[]|undefined,from:string)=>!left?.length ? "" : `\n\n다음 저장소는 git 정보가 망가져 옮기지 못했습니다. ${from}에 그대로 있고, 커밋하지 않은 수정이 거기에만 있을 수 있습니다. 이 대화에 필요한 폴더면 사용자에게 알려 주세요.\n`+
+  left.slice(0,20).map(p=>`- ${p}`).join("\n")+(left.length>20 ? "\n- …" : "");
+
 /** 등록 실행이 새 자리에서 파일을 받은 뒤 첫 말에 붙인다. 겹친 것은 받은 다음에야 안다. */
 export const asideSay=(a:Aside)=>"[라이블리] "+asideText(a,"이 컴퓨터").trim();
 const CANNOT_SAVE:Readonly<Record<string,string>>={"root-repo":"작업 폴더 자체가 git 저장소입니다. 저장소를 하위 폴더로 옮기면 됩니다","git-operation":"병합이나 리베이스를 하던 저장소가 있습니다",
-  "too-large":"폴더가 너무 큽니다","too-many-files":"파일이 너무 많습니다","no-git":"이 컴퓨터에 git이 없습니다"};
+  "too-large":"폴더가 너무 큽니다","too-many-files":"파일이 너무 많습니다","no-git":"이 컴퓨터에 git이 없습니다","broken-repo":"지금 일하는 저장소의 git 정보가 망가져 있습니다","git-failed":"git으로 읽지 못하는 저장소가 있습니다",
+  "unsafe-path":"다른 컴퓨터에서 만들 수 없는 이름의 파일이 있습니다"};
 /** 떠나려고 멈췄지만 옮기지 못한 실행. why는 작업 폴더를 저장하지 못한 까닭이다. */
 export const stayedText=(why?:{code:string;path?:string})=>"[라이블리] 다른 컴퓨터로 옮기지 못해 지금 자리에서 이어 갑니다"+
   (why ? `(작업 폴더를 저장하지 못했습니다: ${CANNOT_SAVE[why.code] ?? why.code}${why.path ? ", "+why.path : ""})` : "")+`. ${SHELL} 하던 일을 이어서 진행하세요. 여기서 할 수 없는 일이면 무엇이 필요한지 알려 주세요.`;
@@ -31,22 +36,23 @@ const HELD:Readonly<Record<string,string>>={jobs:"백그라운드 작업이 끝�
   "file-conflict":"두 컴퓨터에서 다르게 고친 파일이 있습니다"};
 /** 떠나지 못하고 접힌 이동이나 사양 바꾸기. AI는 남은 일을 두고 턴을 마쳤으므로 이 자리에서 이어서 하라고 알린다. */
 export function foldedText(m:Transfer,held:{code?:string;detail?:unknown}|null):string {
-  const why=HELD[held?.code ?? ""] ?? CANNOT_SAVE[(held?.detail as {code?:string}|undefined)?.code ?? ""];
+  const d=held?.detail as {code?:string;path?:string}|undefined, cannot=CANNOT_SAVE[d?.code ?? ""], why=HELD[held?.code ?? ""] ?? (cannot && cannot+(d?.path ? ": "+d.path : ""));
   if (m.request.respec) return `[라이블리] 요청한 사양으로 다시 열지 못했습니다${why ? `(${why})` : ""}. 지금 사양 그대로입니다. 하던 일을 이어서 진행하고, 이 사양으로 할 수 없는 일이면 사용자에게 알려 주세요.`;
   return `[라이블리] 다른 컴퓨터로 옮기지 못했습니다${why ? `(${why})` : ""}. 지금 자리에서 그대로 이어 갑니다. 이어서 할 일: ${m.request.remaining}\n여기서 할 수 없는 일이면 무엇이 필요한지 사용자에게 알려 주세요.`;
 }
 /** 에이전트에 정해 둔 컴퓨터가 꺼져 있어 처음부터 중앙에서 한다. */
 export const awayText=(node:string)=>`[라이블리] 이 일을 하기로 정해 둔 컴퓨터(${node})가 꺼져 있어 중앙 컴퓨터에서 합니다. 그 컴퓨터에만 있는 폴더나 로그인해 둔 브라우저는 여기서 쓸 수 없습니다. 그것이 필요한 일만 남겨 두고, 무엇 때문에 그 컴퓨터를 켜야 하는지 알려 주세요.`;
 /** 등록 실행을 옮긴 뒤의 첫 말. 사람이 고른 것이어도 하던 일을 멈추고 옮겼으므로 이어서 하라고 말한다. */
-export const movedRunText=(m:Transfer,p:{from:string;to:string})=>movedText({...m,request:{...m.request,chosen:undefined}},p)!;
+export const movedRunText=(m:Transfer,p:{from:string;to:string;left?:readonly string[]})=>movedText({...m,request:{...m.request,chosen:undefined}},p)!;
 
-/** 계획한 이동. 사람이 쉬는 세션을 옮긴 것이면 할 일이 없으므로 말을 넣지 않는다. 겹친 파일을 따로 두었으면 합칠 일이 있다. */
-export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null}):string|null {
-  if (m.request.chosen) return p.aside ? `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화입니다.${asideText(p.aside,p.to)}` : null;
+/** 계획한 이동. 사람이 쉬는 세션을 옮긴 것이면 할 일이 없으므로 말을 넣지 않는다. 겹친 파일을 따로 두었으면 합칠 일이 있고, 두고 온 저장소가 있으면 알아야 한다. */
+export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null;left?:readonly string[]}):string|null {
+  const left=samePlace(m.from.place,m.to.place) ? "" : leftText(p.left,p.from);
+  if (m.request.chosen) return p.aside || left ? `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화입니다.${p.aside ? asideText(p.aside,p.to) : ""}${left}` : null;
   if (m.request.respec) return `[라이블리] 요청한 사양으로 ${p.to}에서 다시 열었습니다. 같은 대화입니다. ${SHELL} 이어서 할 일: ${m.request.remaining}`;
   if (samePlace(m.from.place,m.to.place)) return `[라이블리] ${m.redirected ? "요청한 자리나 사양으로 열지 못해 " : ""}${p.to}에서 원래 사양으로 다시 열었습니다. 같은 대화입니다. ${SHELL} 이어서 할 일: ${m.request.remaining}`;
   return `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화이고 작업 폴더의 확정한 변경도 함께 왔습니다. `+
-    `${SHELL} 앞 컴퓨터의 절대 경로는 이 컴퓨터에 없을 수 있습니다. 무시 파일(node_modules, .env 등)은 옮기지 않았습니다.${p.aside ? asideText(p.aside,p.to) : ""}\n\n이어서 할 일: ${m.request.remaining}`;
+    `${SHELL} 앞 컴퓨터의 절대 경로는 이 컴퓨터에 없을 수 있습니다. 무시 파일(node_modules, .env 등)은 옮기지 않았습니다.${p.aside ? asideText(p.aside,p.to) : ""}${left}\n\n이어서 할 일: ${m.request.remaining}`;
 }
 
 /** 혼자 꺼진 세션을 같은 컴퓨터에서 다시 열고 넣는 첫 말의 첫 문장. 얼마 전에 몇 번 다시 열었는지도 이 문장으로 센다(reopen-in-place). */
@@ -63,13 +69,13 @@ const HALFWAY="\n\n답을 하던 도중에 저장한 것입니다. 위 기록에
   STOPPED="\n\n끊기기 전에 사용자가 이 답을 멈췄습니다. 하던 일을 이어서 하지 말고 사용자의 다음 말을 따르세요.",
   ENDED="\n\n이 답은 끊기기 전에 그 컴퓨터에서 끝났지만, 여기에는 도중까지만 저장되어 있습니다. 남은 일의 결과가 여기에 있는지 확인하고 없는 것만 이어서 하세요.", LATER=" 끊기기 전에 받았지만 위 기록에 없는 요청은 라이블리가 다음 말로 다시 전합니다. 사용자에게 다시 보내 달라고 하지 마세요.";
 /** 끊긴 자리에서 이어받은 경우. 확정 뒤의 일은 알 수 없으므로 되풀이하기 전에 확인하게 한다. halfway면 답을 하던 도중의 지점이고, over는 그 답이 그 뒤에 어떻게 끝났는지다. */
-export function recoveredText(p:{from:string;to:string;at:number;replay:number;dropped?:number;effects:readonly {label:string;done:boolean;asked?:boolean}[];aside?:Aside|null;halfway?:boolean;over?:"stopped"|"ended"}):string {
+export function recoveredText(p:{from:string;to:string;at:number;replay:number;dropped?:number;effects:readonly {label:string;done:boolean;asked?:boolean}[];aside?:Aside|null;left?:readonly string[];halfway?:boolean;over?:"stopped"|"ended"}):string {
   return `[라이블리] ${p.from}의 연결이 끊겨 ${p.to}에서 이어갑니다. 대화와 파일은 ${at(p.at)}에 확정한 상태입니다. ${SHELL}\n`+
     `그 뒤에 ${p.from}에서 한 일은 여기에 없습니다. 거기서 백그라운드로 돌리던 작업과 예약도 이어지지 않으니, 필요하면 어디까지 됐는지 확인하고 여기서 다시 시작하세요.`+
     (p.effects.length ? `\n\n끊기기 전에 시작한 바깥 동작입니다. 같은 일을 다시 하기 전에 결과가 이미 있는지 확인하세요. 확인할 방법이 없으면 하지 말고 사용자에게 알려 주세요.\n`+
       p.effects.map(e=>`- ${e.label} (${e.done?"끝남":e.asked?"승인을 기다리던 중":"끝났는지 모름"})`).join("\n") :
       " 보낸 메시지나 올린 커밋처럼 바깥에 이미 반영됐을 수 있는 일은 다시 하기 전에 결과를 확인하세요.")+
-    (p.aside ? asideText(p.aside,p.to) : "")+
+    (p.aside ? asideText(p.aside,p.to) : "")+leftText(p.left,p.from)+
     (p.dropped ? "\n\n끊기기 전에 사용자가 멈춘 요청이 있습니다. 여기에는 전하지 않았으니 다시 하지 마세요." : "")+
     (!p.halfway ? "" : p.over==="stopped" ? STOPPED : p.over==="ended" ? ENDED : HALFWAY)+
     (p.replay ? p.halfway ? LATER : REPLAY : p.dropped || p.halfway ? "" : "\n\n끊기기 전에 하던 일이 있으면 위 기록을 보고 이어서 진행하세요.");
