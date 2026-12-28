@@ -157,7 +157,7 @@ if (spec.pty) {
   //  remain-on-exit 는 **설정 파일로** 켠다 — 세션을 띄운 뒤에 켜면 CLI 가 그 사이에 끝났을 때 종료코드를 못 읽는다.
   fs.writeFileSync(CONF, "set -g remain-on-exit on\\nset -g history-limit 2000\\n", { mode: 0o600 });
   const r = tmux("new-session", "-d", "-x", "500", "-y", "60", "-s", "L", BIN, ...spec.args);
-  if (r.status !== 0) { say("spawn-failed"); await call("end", { reason: "spawn", message: "로그인 명령을 띄우지 못했습니다" }); process.exit(70); }
+  if (r.status !== 0) { say("spawn-failed"); await call("end", { reason: "spawn", message: "로그인 프로그램을 시작하지 못했습니다. 다시 시도하세요." }); process.exit(70); }
 } else {
   child = spawn(BIN, spec.args, { env: childEnv, cwd: HOME, stdio: ["pipe", "pipe", "pipe"] });
   const add = (d) => { out += String(d); if (out.length > 200000) out = out.slice(-100000); };

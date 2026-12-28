@@ -113,7 +113,7 @@ export function parseAiLogin(harness: AiLoginHarness, raw: string): AiLoginState
   // 실패를 삼키지 않는다 — 사람이 볼 한 줄로 올린다. 종료했는데 아무 단서도 없을 때만 일반 문구.
   const err = text.match(/^\s*(error|Error|ERROR)[:\s].{0,200}$/m);
   if (err) st.error = err[0].trim();
-  else if (st.exited && st.exitCode !== 0 && !st.url) st.error = `로그인 명령이 ${st.exitCode} 로 끝났습니다.`;
+  else if (st.exited && st.exitCode !== 0 && !st.url) st.error = `로그인 프로그램이 오류로 종료되었습니다(종료 코드 ${st.exitCode}).`;
 
   return st;
 }
