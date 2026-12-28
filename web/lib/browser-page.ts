@@ -523,6 +523,15 @@ export function pageSameTab(until: number): boolean {
   }, true);
   const orig = window.open;
   window.open = function (this: Window, url?: string | URL, target?: string, features?: string): Window | null {
+    //  (#6584) 창 크기 등 기능을 주고 여는 것은 **팝업**이다(로그인 창 · 결제 창) — 연 페이지(opener)로 결과를 돌려준 뒤 스스로 닫힌다. 같은 탭으로
+    //   옮기면 원래 페이지가 사라져 결과를 받을 곳이 없고, 마무리 페이지가 닫히며 탭까지 비워진다. 그래서 AI 차례에도 옮기지 않는다.
+    //   사람 차례에만 고리를 끄던 것(sameTabUntil)으로는 모자랐다: 로그인 화면이 뜬 뒤 AI 가 넘기기까지 몇 초 사이에 사람이 먼저 누르면
+    //   여전히 옮겨졌다(2026-12-28 QA — 피그마의 구글 로그인). 데스크톱이 앱 안 팝업 창으로 연다(surfaceWindowOpenTarget 과 같은 잣대).
+    if (aiNow() && String(features || '').trim()) {
+      const w = orig.call(window, url as string, target, features);
+      try { Object.defineProperty(W, '__livelyPopup', { value: { at: Date.now(), opened: !!w }, writable: true, configurable: true, enumerable: false }); } catch { /* 표시만 못 남긴다 */ }
+      return w;
+    }
     if (aiNow() && (!target || target === '_blank')) {
       //  빈 창(about:blank)을 먼저 열고 나중에 주소를 넣는 흔한 모양 — 제자리로 옮기면 이 페이지가 비워진다. 막힌 팝업처럼 null 을 준다.
       const raw = url === undefined || url === null ? '' : String(url).trim();
@@ -535,6 +544,12 @@ export function pageSameTab(until: number): boolean {
     return orig.call(window, url as string, target, features);
   } as typeof window.open;
   return true;
+}
+
+/** (#6584) since 뒤에 이 페이지가 팝업을 열려 했나 — 'opened' 열렸다 · 'blocked' 막혔다 · '' 없다. AI 는 팝업 창을 볼 수 없어 결과에 알린다. 게스트 안에서 돈다. */
+export function pagePopupSince(since: number): string {
+  const p = (window as any).__livelyPopup;
+  return p && p.at >= since ? (p.opened ? 'opened' : 'blocked') : '';
 }
 
 // ── 원문 만들기 ─────────────────────────────────────────────────────────────

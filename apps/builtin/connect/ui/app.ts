@@ -21,7 +21,7 @@ import {
   AI_BRAND, AI_LOGIN_PHASE, AI_LOGO, type AiAccountRow, type AiLoginNext, type AiLoginPhaseDetail, aiLoginShape, aiObj, aiRowOn, api, apiUrl, type Ask, type AutoFolder,
   autoFolders, backPlace, bgUploadFiles, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState, type CentralLogin, clearWelcomeDeferred, desktopDownloader, deviceStore,
   type HandoffReason, handoffReasonOf, handoffWhyText, hasScope, HEADLESS_INLINE, headlessLoginPanel, hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange,
-  type ImportLoginTarget, isLoginFlowAi, laterUpload, listAsks, LOGIN_AUTO, loginDoneCopy, markWelcomeSeen, myAiAccountsGrid, NODE_CENTRAL, OB_DONE_KEY, onboardingDone,
+  type ImportLoginTarget, isAuthPage, isLoginFlowAi, laterUpload, listAsks, LOGIN_AUTO, loginDoneCopy, markWelcomeSeen, myAiAccountsGrid, NODE_CENTRAL, OB_DONE_KEY, onboardingDone,
   openMeModal, openRepoChoices, ownAiStepsHtml, prefNode, readGateUpload, readPrior, refreshAsks, relayReturnOf, requestOpenRoute, sessionDefaults,
   setRailImportBadge, SETUP_OPTIONAL, SETUP_STEPS, showLoginDone, type ShownWatch, skipShareGuideAuto, startSetupWatch, state, syncAskCards, takeLoginPress, TOKEN_KEY, upDirSupported, upDropZone, upFromInput,
   type UpItem, visibleAiRows, watchAsks, watchShown, wireOwnAiSteps,
@@ -33,7 +33,7 @@ import { type DeviceAiList, mountDeviceAiList } from './device-ai.js';
 import {
   type AppAiProvider, appOpenUrl, appViaItem, askViaButton, askViaWords, browserAuthorization, codePaneHost, connectionOnlyApp,
   connectorItem, connectorPick, connectorProviders, connectSayFrom, connectSayResume, connectSaySkipped, connectSayVia, connectWay, DATA_GROUP_LABEL, dataKindOf, detailHandsOff,
-  detailTile, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, fixWord, halfGraceOver, type HelperNote, helperNoteOf, hubAppIn, hubApps,
+  detailTile, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, fixWord, halfGraceOver, helperFirstPage, type HelperNote, helperNoteOf, hubAppIn, hubApps,
   hubCounts, hubFinishBody, type HubGroups, hubPane, type HubTile, hubTiles, LOGIN_SUB, loginItem, loginNeed, loginNext, loginReason, loginSeat, loginSkips, needsFix,
   NOTE_SINCE_SLACK_MS, type NoteFeed, noteFeedEmpty, noteFeedNext, noteFeedQuery, PANE_AI, PANE_DB, PANE_GIT, pickable, planFaces, type PlanItem, planItemDone, planNeedsAi,
   planSay, planStepInfo, planStepName, planWantsSeat, PROVIDER_AI, RELOGIN_WHY, runBoard, type RunFace, runNotice, runPlan, SEAT_SUB, seatAtFinish, seatFor,
@@ -61,6 +61,8 @@ export interface HubDrive {
    *  since 뒤에 AI 가 쓴 탭은 그대로 둔다(새 일의 화면이다). 없으면(옛 셸) 앞 화면이 남을 뿐 연결은 된다.
    */
   reset?(sessionId: string, since: number): void;
+  /** (#6584) 도우미가 오기 전에 그 세션의 브라우저에 앱의 첫 화면을 미리 연다 — 열었으면 true. since 뒤에 AI 가 쓴 탭은 그대로 둔다. */
+  prime?(sessionId: string, url: string, since: number): boolean;
   execution?(sessionId: string): { computer: string; ai: string } | null;
   /** 그 세션의 화면을 세운다. moved — 세션이 되살아나 id 가 바뀌었다(이 화면이 새 id 로 다시 세운다). */
   session(host: HTMLElement, sessionId: string, moved: (sessionId: string) => void): { destroy(): void } | null;
@@ -425,7 +427,7 @@ export const HUB_COPY = {
   loginLater: '로그인하면 이어서 할 수 있어요', loginSkipped: (l: string): string => `${l}에 로그인하면 이어서 할 수 있어요`,
   //  가져오는 중(덮는 창)
   planLabel: '이번에 가져오는 것', allDone: '모두 가져왔어요', allOver: '모두 끝났어요', seatChip: '자료 정리',
-  nowAi: ' 가져오는 중', nowAiS: 'AI가 하고 있어요. 로그인이 필요하면 알려 드릴게요.',
+  nowPrimedS: '로그인 화면이 열렸어요. 지금 로그인하시면 AI가 이어서 진행해요.', nowAi: ' 가져오는 중', nowAiS: 'AI가 하고 있어요. 로그인이 필요하면 알려 드릴게요.',
   //  (#5999) 지금 상태 — AI 가 사람에게 한 마지막 말 하나. AI 가 말로 턴을 끝냈으면 사람 차례다.
   //  (#6173 윈도우 피드백 2026-12-13) 말 걸기 칸은 걷었다(«없어도 될 듯») · 이름은 «도우미» 대신 지금 상태를 알려 주는 알리미.
   //   답이 필요하면 맨 아래 [AI에게 물어보기](대화)로 한다.
@@ -692,6 +694,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let handFor: string | null = null;
   /** 브라우저 탭의 지금 주소('' = 빈 탭) · 열린 AI 물음(이 연결 세션의 요청). */
   let webUrl = '';
+  /** (#6584) 도우미가 오기 전에 첫 화면을 미리 연 칸의 열쇠('' = 없다). */
+  let primedFor = '';
   let asks: Ask[] = [];
   /**
    * (2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») 도우미는 사람마다 하나라, 다른 앱을 맡겨도 그 세션에는 앞 일의 물음이 열린 채 남아 있다.
@@ -2343,7 +2347,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           if (!on) handEndAt = Date.now();   // 넘김이 방금 걷혔다 — [완료] 를 눌렀으면 화면이 곧 도우미를 깨운다(그 틈에는 닫지 않는다)
           paintTiles(); paintSheet(); paintQbar(); trackQuiet(); void syncClose();
         },
-        (url) => { if (gone || webUrl === url) return; webUrl = url; paintCover(); }, webTabs);
+        (url) => { if (gone || webUrl === url) return; webUrl = url; if (primedFor) paintSheet(); else paintCover(); }, webTabs);
     } catch (e) { console.warn('[connect-hub] 브라우저를 세우지 못했다', e); }
     webHost.hidden = !web;
     //  쉬는 도우미 — 대화 · 물음 · 말 읽기는 세우지 않는다(그 세션은 닫혔다).
@@ -3056,6 +3060,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           : waiting ? [it.label + HUB_COPY.nowWait, HUB_COPY.nowWaitS]
             : it.kind === 'seat' ? [it.label + ' 자료 정리 승인 준비 중', '도우미가 승인 화면을 열고 있어요. 직접 확인할 차례가 되면 알려 드릴게요.']
             : it.kind === 'agent' ? [HUB_COPY.teamAgentNow, finishing ? HUB_COPY.teamAgentWait : HUB_COPY.teamAgentNowS]
+            : primedFor === it.key && isAuthPage(webUrl) ? [it.label + (team && teamTool(it) ? HUB_COPY.teamToolNow : HUB_COPY.nowAi), HUB_COPY.nowPrimedS]
             : team && teamTool(it) ? [it.label + HUB_COPY.teamToolNow, HUB_COPY.teamToolNowS]
             : it.connectionOnly ? [it.label + ' 연결 중', '도우미가 선택한 계정의 연결을 확인하고 있어요.']
               : [it.label + HUB_COPY.nowAi, HUB_COPY.nowAiS];
@@ -3489,6 +3494,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       }
       for (const id of r.canceledAsks ?? []) askGone.add(id);
       if (r.sessionId !== handSid && r.created !== true) resetHelper(r.sessionId, handAt);
+      //  (#6584) 도우미가 뜨고 절차를 읽는 동안 앱의 첫 화면을 먼저 연다 — 사람은 기다리지 않고 로그인할 수 있다.
+      const page = curItem() === it ? helperFirstPage(it, allTiles().find((x) => x.key === it.key)?.linked === true) : null;
+      if (page) { try { if (drive!.prime?.(r.sessionId, page, handAt)) primedFor = it.key; } catch (e) { console.warn('[connect-hub] 첫 화면을 미리 열지 못했다', e); } }
       //  세션이 바뀌었으면(멈춘 세션 대신 새로 열었다) 창의 대화 · 브라우저를 새 세션으로 다시 세운다.
       const moved = !!RUN.sessionId && RUN.sessionId !== r.sessionId;
       const fresh = !RUN.sessionId;   // (#5999) «바로 연결» 칸 뒤의 첫 AI 칸 — 세션이 이제 처음 생겼다(허용 화면을 걷고 세션 화면을 세운다)

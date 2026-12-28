@@ -1,5 +1,5 @@
 // 가져오기 브라우저 — 연결 탭은 고정하고, 메일과 인증 링크는 같은 브라우저의 임시 탭에서 연다.
-import { blankTab, destroyTab, ensureTab, forgetUrl, getTab, type HandoffReply, liveWebPart, onTabEvent, type Part, sessionOfKey, storedUrls, tabsOfSession } from '@lively/shell';
+import { blankTab, destroyTab, ensureTab, forgetUrl, getTab, type HandoffReply, liveWebPart, onTabEvent, type Part, primeTab, sessionOfKey, storedUrls, tabsOfSession } from '@lively/shell';
 import { el } from '@lively/ui';
 
 let extraSeq = 0;
@@ -20,6 +20,11 @@ export function resetConnectTabs(session: string, since: number): void {
     else destroyTab(t.key, true);
   }
   for (const k of Object.keys(storedUrls())) if (sessionOfKey(k) === session && !getTab(k)) forgetUrl(k);
+}
+
+/** (#6584) 도우미가 오기 전에 그 세션의 첫 탭에 앱의 첫 화면을 연다 — since 뒤에 AI 가 쓴 탭은 건드리지 않는다. */
+export function primeConnectTab(session: string, url: string, since: number): boolean {
+  return !!session && primeTab(session, url, since);
 }
 
 interface Entry {

@@ -163,6 +163,28 @@ export function handoffReplay(prev: HandoffAnswer | null | undefined, message: s
   return prev.r;
 }
 
+// ── 로그인이 끝난 것을 화면이 알아본다(#6584) ──
+//  종전엔 사람이 로그인을 마쳐도 [완료]를 누르거나 나눠 기다리기(50초)가 끝나야 AI 가 움직였다.
+/** 로그인 · 인증 · 동의 화면으로 보이는 주소 경로(경로의 한 마디가 이 말로 시작한다). */
+const AUTH_PATH = /(^|[/_-])(log-?in|sign-?in|sign-?on|sign-?up|sso|saml|oauth2?|openid|authorize|authenticate|auth|consent|verify|verification|challenge|checkpoint|2fa|mfa|otp|two-?factor|password|sessions?|verified|finish|callback)([/_.-]|$)/i;
+/** 로그인 화면을 벗어난 뒤 이만큼 그대로면 끝난 것으로 본다 — 중간에 잠깐 거치는 화면을 끝으로 보지 않게. */
+export const SIGNED_IN_SETTLE_MS = 2_500;
+/** (순수) 로그인 · 인증 화면의 주소인가. */
+export function isAuthPage(url: string): boolean {
+  try { const u = new URL(url); return /^https?:$/.test(u.protocol) && (AUTH_PATH.test(u.pathname) || /^(accounts?|login|auth|sso|signin|id)\./i.test(u.hostname)); } catch { return false; }
+}
+/**
+ * (순수) 사람에게 로그인을 넘긴 뒤 그 사이트의 로그인 화면을 벗어났나 — 넘길 때 로그인 화면이었고, 지금은 **같은 사이트**의 로그인 아닌 화면이다.
+ *  넘길 때 로그인 화면이 아니었으면(고르는 동의 화면 · 메일 확인 등) 판정하지 않는다 — 그때는 사람의 [완료]만 답이다.
+ */
+export function leftLogin(from: string, now: string): boolean {
+  if (!isAuthPage(from) || !now || isAuthPage(now)) return false;
+  try {
+    const a = new URL(from), b = new URL(now);
+    return b.protocol === 'https:' && a.hostname === b.hostname && b.pathname.replace(/\/+$/, '') !== '';
+  } catch { return false; }
+}
+
 /**
  * (순수) 답을 받을 AI 가 없을 때 세션에 넣는 말 — 사람이 대화창에 친 것처럼 들어간다.
  *  [못 해요] 는 사람이 고른 까닭을 싣는다(#6509) — 까닭에 맞는 다른 길을 먼저 찾게 하고, «다음에 할게요» 면 묻지 않고 건너뛰게 한다.

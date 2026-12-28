@@ -1027,6 +1027,22 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'> & Partial<P
 }
 
 /**
+ * (#6584) 도우미가 맡는 앱의 첫 화면 — 도우미가 뜨고 절차를 읽는 동안(2026-12-28 QA 실측 약 40초) 화면이 먼저 열어 둔다. 사람은 그동안 로그인할 수 있다.
+ *  연결 스킬(src/org/delivery/connect-skills/<앱>.md)이 처음 여는 주소와 같아야 한다 — 같으면 도우미의 첫 이동이 그 화면을 다시 싣지 않는다
+ *  (browser-host opNavigate · 시험 connect-hub-view FP 가 두 곳을 견준다). 주소가 사람마다 다른 앱(깃랩 호스트 등)은 두지 않는다.
+ */
+export const HELPER_FIRST_PAGE: Readonly<Record<string, string>> = {
+  'app:figma': 'https://www.figma.com/settings',
+  'app:clickup': 'https://app.clickup.com/settings/apps',
+  'app:zotero': 'https://www.zotero.org/settings/keys/new',
+};
+/** 그 칸을 맡길 때 미리 열 주소 — 이미 연결된 앱 · AI 계정으로 잇는 길 · 바로 연결 칸이면 null. */
+export function helperFirstPage(it: Pick<PlanItem, 'key' | 'kind' | 'way' | 'via'>, linked: boolean): string | null {
+  if (it.kind !== 'app' || it.way || it.via || linked) return null;
+  return HELPER_FIRST_PAGE[it.key] ?? null;
+}
+
+/**
  * 차례가 끝났나 — 칸 하나를 «끝» 으로 치는 잣대.
  *  · 로그인 칸(#5999): 그 AI 의 **라이블리(중앙)** 로그인이 확인됐다(AI 줄의 central). 내 컴퓨터의 로그인으로는 끝나지 않는다.
  *  · 승인 칸: 그 AI 의 승인이 저장됐다(ok) · 또는 서버가 더는 요구하지 않는다(needed 거짓).

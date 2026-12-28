@@ -12,11 +12,11 @@ import { currentWorkspace } from '../lib/net.js';
 import { parseSse, retryDelay, stableConnection } from './sse.js';
 import { normWebUrl } from './web-url.js';
 import {
-  type BTab, type TabDialog, AI_WARM_MS, aiBusy, allTabs, answerDialog, blankTab, cancelHandoff, destroyTab, dialogBridge, dialogOpened, dismissDialogs, dockScale,
+  type BTab, type TabDialog, AI_WARM_MS, CLOSED_BACK_HOME, aiBusy, allTabs, answerDialog, blankTab, cancelHandoff, destroyTab, dialogBridge, dialogOpened, dismissDialogs, dockScale,
   ensureCapturable, ensureTab, getTab, keyOfTab, markAi, onTabEvent, requestHandoff, requestReveal, sessionOfKey, storedUrls, tabNoOfKey,
   tabVisible, tabsOfSession, wakeTab,
 } from './browser-tabs.js';
-import { type UploadFile, callSource, evalSource, pageCaretEnd, pageEditCommand, pageFill, pageFocus, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
+import { type UploadFile, callSource, evalSource, pageCaretEnd, pageEditCommand, pageFill, pageFocus, pageHasText, pagePopupSince, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
 import {
   DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
   activeAtField, dialogAnswer, dialogHeadText, dialogOpenedNote, editKeyCommand, editResultNote, humanTouchAt, isBlankUrl, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
@@ -25,7 +25,7 @@ import { askAppUi, type UiFunctions } from '../app-ui.js';   // #5918 — 이 �
 import { type ComputerMark, COMPUTER_STORE_KEY, computerIdFrom, computerQuery, computerReport, mergeComputer, newComputerId } from './browser-computer.js';   // #6211
 import { featureOn } from '../lib/state.js';
 import { sessionRoute, takeUnheardHandoff } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로
-import { type HandoffReason, handoffDeclineFields } from './browser-host-kit.js';   // #6509 — [못 해요] 의 까닭(따로 둔 줄 — 위 묶음 줄을 여러 판이 함께 고친다)
+import { type HandoffReason, handoffDeclineFields, leftLogin, SIGNED_IN_SETTLE_MS } from './browser-host-kit.js';   // #6509 — [못 해요] 의 까닭(따로 둔 줄 — 위 묶음 줄을 여러 판이 함께 고친다)
 
 /** 게이트웨이와 맞춘 규약 판(src/browser/relay.ts BROWSER_PROTOCOL). */
 const PROTOCOL = 1;
@@ -154,7 +154,7 @@ async function connect(): Promise<void> {
   let openedAt = 0;
   try {
     const d = (window as any).livelyDesktop || {};
-    const q = '?host=' + encodeURIComponent(hostId) + '&app=' + encodeURIComponent(String(d.appVersion || '')) + '&platform=' + encodeURIComponent(String(d.platform || '')) + computerQuery(computer);
+    const q = '?host=' + encodeURIComponent(hostId) + '&app=' + encodeURIComponent(String(d.appVersion || '')) + '&platform=' + encodeURIComponent(String(d.platform || '')) + '&resume=1' + computerQuery(computer);
     // apiUrl 이 프리뷰 접두사와 워크스페이스 표(lvly_ws)를 붙인다 — 쿼리를 먼저 붙여 넘겨야 '&' 로 잇는다.
     const res = await fetch(apiUrl('/api/ui/browser/host/stream' + q), {
       headers: { ...h, Accept: 'text/event-stream' }, signal: mine.signal,
@@ -184,15 +184,17 @@ async function connect(): Promise<void> {
   finally {
     if (ctl === mine) {
       ctl = null;
-      if (openedAt && stableConnection(Date.now() - openedAt)) tries = 0;
-      scheduleRetry();
+      //  (#6584) 잘 붙어 있다가 끊긴 것이면 곧바로 다시 붙는다 — 명령을 기다리던 AI 는 끊긴 줄 모른다. 그래도 안 붙으면 종전 간격으로 늦춘다.
+      const quick = !!openedAt && stableConnection(Date.now() - openedAt);
+      if (quick) tries = 0;
+      scheduleRetry(quick ? 100 + Math.floor(Math.random() * 300) : undefined);
     }
   }
 }
 
-function scheduleRetry(): void {
+function scheduleRetry(ms?: number): void {
   if (dead || retryTimer) return;
-  retryTimer = window.setTimeout(() => { retryTimer = 0; void connect(); }, retryDelay(tries++));
+  retryTimer = window.setTimeout(() => { retryTimer = 0; void connect(); }, ms ?? retryDelay(tries++));
 }
 
 let stateTimer = 0;
@@ -222,6 +224,8 @@ async function reply(id: string, ok: boolean, payload: unknown): Promise<void> {
   try { await hostPost('/api/ui/browser/host/reply', body); }
   catch (e) {
     // 결과가 너무 크거나(413) 잠깐 끊겼다 — 실패로라도 한 번 더 알린다(AI 가 시간 초과까지 기다리지 않게).
+    //  fetch 가 던진 TypeError 는 줄이 끊긴 것이다(서버의 거절이 아니다) — 답을 들고 있다가 다시 붙은 뒤 보낸다(run · seen).
+    if (e instanceof TypeError) { seen.set(id, body); return; }
     if (ok) { try { await hostPost('/api/ui/browser/host/reply', { host: hostId, id, ok: false, error: '결과를 돌려보내지 못했습니다: ' + ((e as Error)?.message || e) }); } catch { /* 포기 */ } }
   }
 }
@@ -230,7 +234,20 @@ async function reply(id: string, ok: boolean, payload: unknown): Promise<void> {
  *  사람에게 넘기기(handoff) · 로그인 저장 부탁(save_login)만 줄 밖이다 — 몇 분을 기다리는 명령이 그 세션의 다른 명령(상태 보기 등)을 막으면 안 된다. */
 const queues = new Map<string, Promise<unknown>>();
 const UNQUEUED = new Set(['handoff', 'save_login']);
+/**
+ * (#6584) 이미 받은 명령 — 스트림이 끊겼다 이어지면 게이트웨이가 기다리던 명령을 다시 민다(relay resume). 두 번 하지 않는다(누르기 · 치기가 두 번 간다).
+ *  답을 보내지 못한 채 끝난 것은 그 답을 다시 보낸다.
+ */
+const seen = new Map<string, unknown>();
+const SEEN_MAX = 200;
 async function run(cmd: Cmd): Promise<void> {
+  if (seen.has(cmd.id)) {
+    const unsent = seen.get(cmd.id);
+    if (unsent) { seen.set(cmd.id, null); void hostPost('/api/ui/browser/host/reply', unsent).catch(() => { seen.set(cmd.id, unsent); }); }
+    return;
+  }
+  seen.set(cmd.id, null);
+  if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value as string);
   const qk = cmd.session || SESSIONLESS;
   const prev = UNQUEUED.has(cmd.op) ? Promise.resolve() : (queues.get(qk) || Promise.resolve());
   //  시간 한도(ttl_ms — 게이트웨이가 이 명령을 기다리는 길이)를 **받은 때부터** 잰다(두 기계의 시계를 맞출 필요가 없다).
@@ -612,6 +629,15 @@ async function opNavigate(S: string, a: Record<string, any>): Promise<unknown> {
     } else if (a.url) {
       const u = normWebUrl(String(a.url));
       if (!/^https?:\/\//i.test(u)) throw new Error('http(s) 주소만 열 수 있습니다: ' + a.url);
+      //  (#6584) 화면이 미리 연 그 주소다 — 사람이 이미 로그인하는 중일 수 있어 다시 싣지 않는다(한 번만 — 다시 부르면 연다).
+      const primed = t.primed === u && !!t.url;
+      t.primed = '';
+      t.home = u;
+      if (primed) {
+        const end = Date.now() + 8_000;
+        while (t.loading && !t.dialogs.length && Date.now() < end) await nap(t, 150);
+        return { ...summary(t), note: '가져오기 화면이 이 주소를 미리 열어 두어 다시 열지 않았습니다. 사람이 이미 로그인하고 있을 수 있습니다. 지금 화면에서 이어서 하세요. 새로 열어야 하면 한 번 더 부르세요.' };
+      }
       await navThrough(t, () => t.view.loadURL(u), ms, closed);
     } else if (a.action === 'back') {
       if (!t.view.canGoBack()) throw new Error('뒤로 갈 곳이 없습니다');
@@ -721,6 +747,7 @@ async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
     const out: Record<string, unknown> = { action: act };
     // 단계별 소요(ms) — 느릴 때 어디서 느린지 결과만 보고 안다(입력 · 박자 · 안정 · 적재 대기).
     const T0 = performance.now();
+    const startedAt = Date.now();
     const timing: Record<string, number> = {};
     const lap = (k: string): void => { timing[k] = Math.round(performance.now() - T0); };
     /** 대상 좌표(페이지 px). ref 면 화면 안으로 굴려 가운데를, 좌표면 스크린샷 배율을 되돌려. */
@@ -919,6 +946,14 @@ async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
       return { ...summary(t), ...out, timing };
     }
     if (settle) await nap(t, settle);
+    //  (#6584) 누른 것이 팝업 로그인을 열었으면 알린다 — 그 창은 AI 가 볼 수 없다(사람이 마친다).
+    if ((act === 'click' || act === 'double_click' || act === 'key') && !t.dialogs.length) {
+      try {
+        const pop = await exec(t, callSource(pagePopupSince, startedAt), 1_500);
+        if (pop) out.popup = pop === 'opened' ? '로그인 같은 창이 따로 열렸습니다. AI 는 그 창을 볼 수 없습니다. browser_handoff 로 사람에게 그 창에서 마쳐 달라고 부탁하세요.'
+          : '이 단추는 창을 따로 여는데 지금은 열리지 않았습니다(라이블리 창이 앞에 있을 때만 엽니다). 다시 누르지 말고 browser_handoff 로 사람에게 이 단추를 눌러 달라고 부탁하세요.';
+      } catch { /* 이동 중이거나 대화상자가 떴다 — 표시만 못 싣는다 */ }
+    }
     lap('settle');
     // 누른 결과로 페이지가 바뀌는 중이면 끝날 때까지 조금 기다린다(최대 8초) — 바로 스크린샷을 찍으면 반쯤 그린 화면이다.
     if (t.loading) {
@@ -1199,18 +1234,55 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
   if (!wait) return { ...summary(t), done: false, waiting: true, note: '사람에게 알렸습니다 — 그 탭에 부탁 글과 [완료] 단추가 떠 있습니다.' };
   let timer = 0;
   handoffWaiters.set(t.key, (handoffWaiters.get(t.key) ?? 0) + 1);
-  let r: HandoffEnd | { timeout: true };
+  let r: HandoffEnd | { timeout: true } | { closed: true } | { signedIn: true };
+  const watch = watchHandoffPage(t);
   try {
-    r = await Promise.race([p, new Promise<{ timeout: true }>((res) => { timer = window.setTimeout(() => res({ timeout: true }), wait * 1000); })]);
+    r = await Promise.race([p, watch.promise, new Promise<{ timeout: true }>((res) => { timer = window.setTimeout(() => res({ timeout: true }), wait * 1000); })]);
   } finally {
     clearTimeout(timer);
+    watch.off();
     handoffWaiters.set(t.key, Math.max(0, (handoffWaiters.get(t.key) ?? 1) - 1));
+  }
+  //  (#6584) 페이지가 스스로 창을 닫았다 — 50초를 채우지 않고 곧바로 알린다. 단추는 그대로 두고 AI 가 새 화면에 맞는 부탁으로 바꾼다.
+  if ('closed' in r) {
+    return { ...summary(t), done: false, page_closed: true, note: `${CLOSED_BACK_HOME} 로그인돼 있으면 이어서 하고, 로그인 화면이면 지금 화면에 맞는 새 부탁으로 browser_handoff 를 다시 부르세요.` };
+  }
+  //  (#6584) 로그인 화면을 벗어났다 — 사람이 [완료]를 누르지 않아도 이어 간다. 단추는 걷는다(할 일이 끝났는데 «내 차례» 로 남지 않게).
+  if ('signedIn' in r) {
+    if (t.handoff) cancelHandoff(t);
+    return { ...summary(t), done: true, auto: true, note: '로그인 화면을 벗어나 다음 화면이 열렸습니다(사람이 [완료]를 누르지는 않았습니다). 화면을 읽어 로그인됐는지 확인하고 이어서 하세요.' };
   }
   if (!('timeout' in r)) handoffAnswers.delete(t.key);   // 이 호출이 답을 가져갔다
   if ('timeout' in r && a.keep) return { ...summary(t), done: false, waiting: true, note: '사람이 아직 하는 중입니다 — [완료] 단추는 그대로 떠 있습니다. 같은 탭으로 browser_handoff 를 다시 불러 이어서 기다리세요.' };
   if ('timeout' in r) { cancelHandoff(t); return { ...summary(t), done: false, timeout: true, note: `${wait}초 동안 사람이 [완료]를 누르지 않았습니다.` }; }
   //  (#6509) [못 해요] 면 사람이 고른 까닭(reason · why · note)을 싣는다 — AI 가 그 까닭에 맞는 다른 길을 찾는다.
   return { ...summary(t), done: r.done, ...handoffDeclineFields(r) };
+}
+
+/** (#6584) 부탁을 건 탭의 주소 — 나눠 기다리는 동안(AI 가 여러 번 부른다) «처음에 로그인 화면이었나» 를 잃지 않게 부탁마다 적는다. */
+const handoffFrom = new WeakMap<object, string>();
+/** (#6584) 넘긴 동안 그 탭을 본다 — 페이지가 스스로 닫혔거나(closed) 로그인 화면을 벗어나 머물렀으면(signedIn) 풀린다. */
+function watchHandoffPage(t: BTab): { promise: Promise<{ closed: true } | { signedIn: true }>; off: () => void } {
+  const ask = t.handoff;
+  if (ask && !handoffFrom.has(ask)) handoffFrom.set(ask, t.url);
+  const from = (ask && handoffFrom.get(ask)) || '';
+  let settle = 0;
+  let stop: () => void = () => { /* 아직 안 걸었다 */ };
+  const promise = new Promise<{ closed: true } | { signedIn: true }>((res) => {
+    const look = (): void => {
+      clearTimeout(settle);
+      if (!leftLogin(from, t.url)) return;
+      const at = t.url;
+      //  사람이 답하면(탭의 부탁이 바뀐다) 그 답이 이긴다. 아직 싣는 중이면 멈출 때의 사건(nav)이 다시 부른다.
+      settle = window.setTimeout(() => { if (t.handoff === ask && !t.loading && (t.url === at || leftLogin(from, t.url))) res({ signedIn: true }); }, SIGNED_IN_SETTLE_MS);
+    };
+    stop = onTabEvent((ev) => {
+      if (ev.type === 'closed' && ev.key === t.key) res({ closed: true });
+      else if (ev.type === 'nav' && ev.key === t.key) look();
+    });
+    look();
+  });
+  return { promise, off: () => { clearTimeout(settle); stop(); } };
 }
 
 /** 사람에게 알린다 — OS 알림(누르면 그 세션으로) + 셸 토스트. t 를 주면 그 탭의 일이 끝날 때까지 두는 알림이다(부르는 쪽이 dismiss 로 닫는다). */

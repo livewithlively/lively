@@ -1821,5 +1821,19 @@ t("TL9 ★ 끝 판정 — Claude 에만 이어진 슬랙은 Lively 앱 추가의
   assert.equal(TV().planItemDone(plan[0], [tile("collecting", "connected")], null, true), true);
 });
 
+//  FP (#6584) 도우미가 오기 전에 미리 여는 첫 화면 — 연결 스킬이 처음 여는 주소와 같아야 도우미의 첫 이동이 사람이 쓰던 화면을 다시 싣지 않는다.
+t("FP1 ★ 미리 여는 주소 = 그 앱 연결 스킬이 처음 여는 주소", () => {
+  for (const [key, url] of Object.entries(need().HELPER_FIRST_PAGE)) {
+    const md = readFileSync(new URL(`../src/org/delivery/connect-skills/${key.split(":")[1]}.md`, import.meta.url), "utf8");
+    assert.equal(/browser_navigate \{ url:"([^"]+)"/.exec(md)?.[1], url, `★ ${key} 의 첫 주소가 스킬과 다르다`);
+  }
+});
+t("FP2 미리 여는 칸 — 도우미가 맡는, 아직 연결되지 않은 앱만", () => {
+  const f = need().helperFirstPage, it = { key: "app:figma", kind: "app" };
+  assert.equal(f(it, false), "https://www.figma.com/settings");
+  assert.equal(f(it, true), null, "이미 연결된 앱을 열었다"); assert.equal(f({ ...it, way: "direct" }, false), null);
+  assert.equal(f({ ...it, via: { provider: "claude", tileKey: "app:figma" } }, false), null); assert.equal(f({ key: "app:gitlab", kind: "app" }, false), null);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
