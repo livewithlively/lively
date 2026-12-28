@@ -28,6 +28,14 @@ const RENEW_MS: Readonly<Record<LentAi, number>> = Object.freeze({ claude: 4.5 *
 /** 그 사람의 중앙 세션이 먼저 갱신할 수 있다 — 갱신할 때보다 조금 앞에서부터 자주 본다. */
 const WATCH_MS = 90_000, WATCH_EVERY_MS = 1_000, RETRY_MS = 30_000;
 
+/**
+ * 격리 실행에 두는 ChatGPT 로그인은 «다른 프로그램이 준 토큰» 이라고 적는다(#6999).
+ *  중앙의 파일대로 "chatgpt" 라고 두면 코덱스가 제 로그인으로 안다. 거기서 로그아웃하거나 다른 계정으로 로그인을 시작하는 순간 그 토큰을 OpenAI 에서 거두고, 중앙의 갱신 토큰까지 무효가 되어 그 사람의 코덱스가 모두 멈춘다.
+ *  "chatgptAuthTokens" 는 거두지 않는다. 모델 요청 · 토큰이 끝난 뒤 파일을 다시 읽는 것 · 이어 열기는 같다. 문서에 없는 동작이라 코덱스 판이 바뀌면 다시 잰다(scripts/harness-probe/login-token/codex-revoke.mjs).
+ *  여기서만 바꾼다. 같은 파일을 빌리는 에이전트 실행(agent-runtime/job-bridge)은 "chatgpt" 만 받는다.
+ */
+const forGuest = (ai: LentAi, text: string): string => (ai === "codex" ? JSON.stringify({ ...(JSON.parse(text) as Record<string, unknown>), auth_mode: "chatgptAuthTokens" }) : text);
+
 interface Given { mark: string | null; until: number | null; state: LentState }
 interface Seat { node: string; member: string; given: Partial<Record<LentAi, Given>>; going: Promise<void> | null; turn: number; renewing: Set<LentAi> }
 export interface GuestLogins {
@@ -48,7 +56,7 @@ export function createGuestLogins(d: GuestLoginDeps): GuestLogins {
   async function giveOne(s: Seat, ai: LentAi, needMs: number, fresh: boolean): Promise<void> {
     const f = await d.file(s.member, PROVIDER[ai], needMs), mark = f ? markOf(f.token) : null, was = s.given[ai];
     if (!fresh && was && was.mark === mark) { was.until = f?.until ?? null; return; }
-    const state = await d.send(s.node, ai, f?.text ?? null);
+    const state = await d.send(s.node, ai, f && forGuest(ai, f.text));
     s.given[ai] = { mark, until: f?.until ?? null, state };
     if (state !== was?.state) await d.remember(s.node, Object.fromEntries(LENT_AIS.flatMap((k) => (s.given[k] ? [[k, s.given[k]!.state]] : [])))).catch((e) => logger.warn({ node: s.node, err: (e as Error)?.message }, "[guest-login] 빌려준 것을 적지 못했다"));
     if (state === "lent" && mark !== was?.mark) logger.info({ node: s.node, ai, until: f?.until ? new Date(f.until).toISOString() : null }, "[guest-login] 격리 실행에 중앙의 로그인을 빌려줬다");

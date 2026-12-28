@@ -16,7 +16,7 @@ function world(o: { claude?: number | null; codex?: number | null } = {}) {
   };
   if (w.files.anthropic) w.files.anthropic.until = w.now + (o.claude ?? 8 * H); if (w.files.openai) w.files.openai.until = w.now + (o.codex ?? 240 * H);
   //  실제 파일처럼 읽은 시각이 글에 섞인다(ChatGPT 의 last_refresh).
-  const text = (p: Provider): { text: string; token: string; until: number } | null => { const f = w.files[p]; return f ? { text: `${p}-${f.v}@${w.now}`, token: `${p}-${f.v}`, until: f.until } : null; };
+  const text = (p: Provider): { text: string; token: string; until: number } | null => { const f = w.files[p], token = `${p}-${f?.v}`; return f ? { text: p === "openai" ? JSON.stringify({ auth_mode: "chatgpt", tokens: { access_token: token, refresh_token: "" }, last_refresh: w.now }) : `${token}@${w.now}`, token, until: f.until } : null; };
   const d: GuestLoginDeps = {
     async file(_m, p, needMs) {
       w.reads++; w.asked.push(p); if (w.hang) return new Promise(() => { /* 답이 오지 않는다 */ }); if (w.boom) throw new Error("자리에 닿지 못했다");
@@ -29,7 +29,7 @@ function world(o: { claude?: number | null; codex?: number | null } = {}) {
   };
   const flush = async (): Promise<void> => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
   const pass = async (ms: number): Promise<void> => { const end = w.now + ms; for (;;) { w.q.sort((a, b) => a.at - b.at); const x = w.q[0]; if (!x || x.at > end) break; w.q.shift(); w.now = Math.max(w.now, x.at); void x.fn(); await flush(); } w.now = end; await flush(); };
-  return Object.assign(w, { g: createGuestLogins(d), pass, flush, of: (ai: LentAi) => w.sent.filter((x) => x[1] === ai).map((x) => x[2]?.replace(/@.*/, "") ?? null) });
+  return Object.assign(w, { g: createGuestLogins(d), pass, flush, of: (ai: LentAi) => w.sent.filter((x) => x[1] === ai).map((x) => x[2] && (ai === "codex" ? (JSON.parse(x[2]) as { tokens: { access_token: string } }).tokens.access_token : x[2].replace(/@.*/, ""))) });
 }
 
 await t("1 ★ 붙으면 둘 다 준다. 그대로면 다시 보내지 않고, 끝나 갈 때까지 중앙을 자주 읽지 않는다", async () => {
@@ -61,4 +61,8 @@ await t("8 ★ 세션을 만들기 직전 — 같은 것이라도 다시 두고(
   const w = world({ claude: 2 * MIN, codex: null }); const p = w.g.beforeSession("n1", "kim"); await w.flush(); await w.pass(13_000); await p; assert.deepEqual(w.of("claude"), ["anthropic-2"]); await w.g.beforeSession("n1", "kim"); assert.deepEqual(w.of("claude"), ["anthropic-2", "anthropic-2"]);
 });
 await t("9 못 줘도 세션을 막지 않는다 · 받을 줄 모르는 게스트면 중앙을 읽지도 않는다", async () => { const w = world(); w.boom = true; await w.g.beforeSession("n1", "kim"); assert.deepEqual(w.sent, []); const old = world(); old.online = false; await old.g.beforeSession("n1", "kim"); assert.equal(old.reads, 0); });
+await t("10 ★ ChatGPT 로그인은 코덱스가 제 것으로 여기지 않는 모양으로 준다(#6999) — 제 것으로 여기면 거기서 로그아웃하거나 다른 계정으로 로그인을 시작할 때 중앙의 로그인까지 OpenAI 에서 거둔다. 나머지 칸과 Claude 는 그대로다", async () => {
+  const w = world(); await w.g.attached("n1", "kim"); const at = w.now, sent = (ai: LentAi): string => w.sent.find((x) => x[1] === ai)![2]!;
+  assert.deepEqual(JSON.parse(sent("codex")), { auth_mode: "chatgptAuthTokens", tokens: { access_token: "openai-1", refresh_token: "" }, last_refresh: at }); assert.equal(sent("claude"), `anthropic-1@${at}`);
+});
 console.log(`\n${n} 통과`);
