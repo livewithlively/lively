@@ -4023,7 +4023,7 @@ function vaultAutosaveAsk(wc, on, cand) {
   let lv, d;
   try {
     lv = vaultLocalOf();
-    d = autosaveDecide({ host: cand.host, username: cand.username, password: cand.password, items: lv.entries(who), never: lv.neverHosts(who), recentFill: recentVaultFills });
+    d = autosaveDecide({ host: cand.host, username: cand.username, password: cand.password, change: cand.change === true, items: lv.entries(who), never: lv.neverHosts(who), recentFill: recentVaultFills });
   } catch (err) { console.warn(`[vault-autosave] 판정 실패: ${String(err?.message || err)}`); return; }
   if (!d.ask) return;
   const item = d.mode === "update" ? d.item : null;

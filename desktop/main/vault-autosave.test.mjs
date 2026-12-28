@@ -8,6 +8,7 @@
 //      다른 저장 창이 떠 있으면 두기 · 한 탭 30초 · 앱 전체 10초 · [저장 안 함] 하루 · sweep 으로 값 지우기 · 두 화면 아이디 · 나라 도메인
 //   A4 탭 preload(vm 으로 실제 파일) — 가짜 사건(isTrusted=false) 무시 · 눈 단추 · 찾기 · 링크는 안 보냄 · «다음» · 제출 단추 · 가입 단추 ·
 //      칸만 비우면 gone 아님 · 비밀번호 칸 여럿(바꾸기 · 가입) · Enter · 한글 조합 · page 는 칸 유무만 · 페이지에 내놓는 것 없음
+//   A7 (A2 · A4c 안) 아이디 칸 없는 재확인 창(#6921) — 그 사이트 로그인이 이미 있으면 묻지 않음 · 바꾼 화면이면 하나뿐인 칸을 고침 · 둘이면 새로
 //   A5 «이 사이트는 묻지 않기» 가 키체인 파일에 남는다(다시 열어도) · entries 는 이 사람 칸만
 //   A6 배선 — 웹 칸 preload 하나 · 게스트 맨 위 프레임만 · 꺼졌으면 안 듦 · 창 떠 있으면 둠 · 거절 하루 · sweep · 채널 일치 · 메타만
 import assert from "node:assert/strict";
@@ -30,6 +31,8 @@ assert.deepEqual(normalizeSeen({ step: "user", username: "me@x.com" }), { step: 
 assert.deepEqual(normalizeSeen({ step: "gone" }), { step: "gone" });
 assert.deepEqual(normalizeSeen({ step: "page", password: true }), { step: "page", password: true });
 assert.deepEqual(normalizeSeen({ step: "page", password: "yes" }), { step: "page", password: false }, "page 의 칸 유무는 true 만 참");
+assert.equal(normalizeSeen({ step: "login", username: "", password: "n", change: true }).change, true);
+assert.equal("change" in normalizeSeen({ step: "login", username: "", password: "n", change: "yes" }), false, "change 는 true 만 참");
 assert.equal(normalizeSeen({ step: "login", username: "a", password: "" }), null);
 assert.equal(normalizeSeen({ step: "login", username: "a", password: "x".repeat(1001) }), null);
 assert.ok(normalizeSeen({ step: "login", username: "a", password: "x".repeat(1000) }));
@@ -57,9 +60,19 @@ ok("A1 preload 가 보낸 것 — login · user · gone 만 · 빈 · 1000자 �
   assert.deepEqual(decide({ ...base, host: "notion.so", username: "", password: "np" }), { ask: false, why: "same" });
   assert.equal(decide({ ...base, host: "notion.so", username: "", password: "zz" }).mode, "update", "아이디 없는 칸 · 아이디 못 본 로그인 · 다른 비밀번호 = 그 칸 바꾸기");
   assert.deepEqual(decide({ ...base, username: "", password: "old" }), { ask: false, why: "same" }, "아이디를 못 봤어도 그 사이트에 같은 비밀번호가 있으면 묻지 않는다");
-  assert.deepEqual(decide({ ...base, username: "", password: "other" }), { ask: true, mode: "new" }, "아이디를 못 봤고 같은 비밀번호도 없으면 새로");
+  assert.deepEqual(decide({ ...base, username: "", password: "other" }), { ask: false, why: "confirm" }, "★ 아이디 칸 없는 재확인 창(#6921) — 이미 로그인이 있는 사이트면 묻지 않는다(틀린 값이 하나 더 저장된다)");
+  assert.deepEqual(decide({ ...base, host: "first.io", username: "", password: "other" }), { ask: true, mode: "new" }, "저장한 것이 없는 사이트면 아이디를 못 봤어도 새로 묻는다");
+  const ch = decide({ ...base, username: "", password: "other", change: true });
+  assert.deepEqual([ch.mode, ch.item?.id], ["update", "g"], "★ 비밀번호를 바꾼 화면 — 하나뿐인 그 사이트 칸을 고친다");
+  assert.deepEqual(decide({ ...base, username: "", password: "other", change: true, items: [...items, it("g2", ["accounts.google.com"], "two@gmail.com", "p2")] }), { ask: true, mode: "new" }, "바꾼 화면인데 그 사이트 칸이 둘이면 어느 것인지 모른다 — 새로");
   assert.deepEqual(decide({ ...base, host: "evilgoogle.com" }), { ask: true, mode: "new" }, "앞 점 사이트 규칙 — evilgoogle.com 은 .google.com 이 아니다");
   assert.deepEqual(decide({ ...base, host: "" }), { ask: false, why: "no-host" });
+  //  본 것부터 물을지까지 이어서 — 클릭업 토큰 만들기의 재확인 창이 거절되고 닫힌 경우(#6921).
+  const W = createLoginWatch();
+  W.seen(1, "accounts.google.com", normalizeSeen({ step: "login", username: "", password: "wrong" }), now);
+  assert.deepEqual(decide({ ...W.gone(1, now + 1500), items, now }), { ask: false, why: "confirm" }, "재확인 창이 닫혀도 묻지 않는다");
+  W.seen(2, "accounts.google.com", normalizeSeen({ step: "login", username: "", password: "new", change: true }), now);
+  assert.equal(decide({ ...W.gone(2, now + 1500), items, now }).mode, "update", "바꾸기 표시가 물을지까지 전해진다");
   ok("A2 물을지 — 묻지 않기 · 방금 넣음(3분 경계) · 같은 값 · 바꾸기 · 새로 · 아이디 없는 같은 비밀번호 · 앞 점 규칙");
 }
 
@@ -253,7 +266,9 @@ const T = (o) => ({ isTrusted: true, ...o });
   assert.equal(pick3((P) => [P.el({ type: "password", value: "new4" }), P.el({ type: "password", value: "new4" }), P.el({ type: "password", value: "cur4" })]).password, "new4", "★ 지금 비밀번호가 맨 뒤에 있어도 두 번 넣은 값이 새 비밀번호");
   assert.equal(pick3((P) => [P.el({ type: "password", value: "new3", autocomplete: "new-password" }), P.el({ type: "password", value: "cur", autocomplete: "current-password" })]).password, "new3", "new-password 표시가 먼저");
   assert.equal(pick3((P) => [P.el({ type: "password", value: "cur", autocomplete: "current-password" }), P.el({ type: "password", value: "x" }), P.el({ type: "password", value: "y" })]).password, "y");
-  ok("A4c preload — 비밀번호 칸이 여럿이면 새 비밀번호(표시 › 두 번 넣은 값 › 뒤의 칸)");
+  assert.equal(pick3((P) => [P.el({ type: "password", value: "old" }), P.el({ type: "password", value: "new2" })]).change, true, "★ 칸이 여럿이면 바꾼 화면이라고 알린다(#6921)");
+  assert.equal("change" in pick3((P) => [P.el({ type: "password", value: "one" })]), false, "칸이 하나면(재확인 창 · 로그인) 알리지 않는다");
+  ok("A4c preload — 비밀번호 칸이 여럿이면 새 비밀번호(표시 › 두 번 넣은 값 › 뒤의 칸) · 바꾼 화면 표시");
 }
 {
   const Q = runPreload();
@@ -401,6 +416,7 @@ const T = (o) => ({ isTrusted: true, ...o });
   const web = read("preload/web.cjs");
   assert.ok(web.includes(`"${IPC_WEB.VAULT_CONTEXT}"`) && web.includes(`"${IPC_WEB.VAULT_SAVED}"`), "다리 채널이 계약과 같다");
   assert.match(main, /host\.send\(IPC_WEB\.VAULT_SAVED, \{ \.\.\.signedLocalMeta\(out\.item\)/, "저장 뒤 화면에는 서명 메타(값 없음)만");
+  assert.match(main, /autosaveDecide\(\{[^}]*change: cand\.change === true/, "바꾼 화면 표시를 판정에 넘긴다(#6921)");
   ok("A6 배선 — preload 하나 · 게스트 맨 위 프레임만 · 실제 주소 · 꺼졌으면 안 듦 · 창 떠 있으면 둠 · 거절은 하루 · sweep · 게이트웨이만 · 채널 · 메타만");
 }
 
