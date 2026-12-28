@@ -323,9 +323,9 @@ export function hostOwnedCentralSessions(now: number = Date.now()): SessionInfo[
  *  «소유가 넘어간 테넌트에서 게이트웨이는 tmux 를 안 묻는다» 가 그 셋에 한 번에 선다(가드 S14).
  *
  * ⚠ 행은 호스트가 **같은 함수**(`listSessionsRaw({strict})`)로 만든 것 그대로다 — 필드가 같다.
- * ⚠ `strict` 는 종전 경로로 떨어질 때만 뜻이 있다. 호스트 스냅샷은 애초에 strict 관측만 올라온다(가드 S11).
+ * ⚠ `strict` · `recent` 는 종전 경로로 떨어질 때만 뜻이 있다. 호스트 스냅샷은 애초에 strict 관측만 올라온다(가드 S11).
  */
-export async function listCentralSessions(opts?: { strict?: boolean }): Promise<SessionInfo[]> {
+export async function listCentralSessions(opts?: { strict?: boolean; recent?: boolean }): Promise<SessionInfo[]> {
   const owned = hostOwnedCentralSessions();
   if (owned) return owned;
   const { listSessionsRaw } = await import("../terminal/sessions.js");
