@@ -170,7 +170,7 @@ function paint(host: HTMLElement, route: string): void {
         ...Object.keys(WIKI_TYPE_LABEL).map((t): CtxRow => ({ label: WIKI_TYPE_LABEL[t], checked: ui.type === t, run: () => setType(t) }))], { title: '필터', sub: '유형' });
     } }, icon('sliders', 'v2-sa-ic'));
   const typeChip = ui.type ? el('button', { class: 'v2-sa-chip blue on', type: 'button', title: '거르기를 풉니다', onclick: () => setType('') },
-    el('span', { text: `유형 ${typeLabel(ui.type)} ×` })) : null;
+    el('span', { glyph: [`유형 ${typeLabel(ui.type)}`, '×'] })) : null;
   const reviewChip = reviewN ? el('a', { class: 'v2-sa-chip warn', href: '#/knowledge/review', title: '검토 대기 화면에서 승인하거나 반려합니다' },
     el('span', { text: `검토 대기 ${fmt(reviewN)}` })) : null;
   const search = ui.searching || ui.q
@@ -323,7 +323,7 @@ function renderPeek(d: WkDoc, ui: View, order: string[], repaint: () => void): H
       body,
       b.md.length > 60000 ? el('p', { class: 'v2-sa-note', text: '여기까지만 보입니다. 나머지는 [크게]에서 볼 수 있습니다.' }) : null),
     el('div', { class: 'v2-wk-foot' },
-      el('span', { class: 'v2-wk-kbd', text: '↑' }), el('span', { class: 'v2-wk-kbd', text: '↓' }), el('span', { text: '옆 문서' }),
+      el('span', { class: 'v2-wk-kbd', glyph: '↑' }), el('span', { class: 'v2-wk-kbd', glyph: '↓' }), el('span', { text: '옆 문서' }),
       el('span', { class: 'sl', text: '·' }), el('span', { class: 'v2-wk-kbd', text: 'Esc' }), el('span', { text: '닫기' })));
 }
 

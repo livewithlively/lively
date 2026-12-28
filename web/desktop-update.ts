@@ -111,8 +111,8 @@ function render(host: HTMLElement, variant: Variant): void {
   const x = el('button', {
     class: 'deskup-x', type: 'button', 'aria-label': '나중에 하기',
     title: '나중에 하기. 트레이 메뉴에서 언제든 업데이트할 수 있습니다.',
-    onclick: () => dismiss(),
-  }, '×') as HTMLButtonElement;
+    onclick: () => dismiss(), glyph: '×'
+  }) as HTMLButtonElement;
   // 작업 중(설치·노드 기동 등)엔 앱이 적용을 거절한다 — 누르고 나서 거절당하는 대신 미리 잠그고 이유를 적는다.
   // 버튼은 기성 고스트(흰 바탕 + 헤어라인)다 — 채운 블루 primary 는 화면당 하나라는 예산이 있고(디자인 시스템 §0.5),
   //  이 띠는 화면의 과업이 아니라 **크롬**이라 그 하나를 가져가면 안 된다.

@@ -101,7 +101,7 @@ function pjvTaskMenuRows(projectId, t, o: { open: () => void; reload: () => void
 }
 // 행 오른쪽 끝 ⋯ — 우클릭도 이 단추를 대신 누른다(classic-ctx 의 ptask).
 function pjvRowMore(projectId, t, depth, reload, onAddSub, open) {
-  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '태스크 메뉴' , text: '⋯' });
+  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '태스크 메뉴' , glyph: '⋯' });
   btn.onclick = (e) => {
     e.stopPropagation();
     showRowMenu(btn, pjvTaskMenuRows(projectId, t, { open, reload, addSub: depth === 0 ? onAddSub : null, anchor: btn }),

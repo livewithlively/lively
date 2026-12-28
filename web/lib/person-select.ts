@@ -95,8 +95,8 @@ export function personSelect(o: PersonSelectOpts = {}): PersonSelect {
     'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': listId,
     'aria-label': o.label || '사람 고르기',
   }) as HTMLInputElement;
-  const clear = el('button', { type: 'button', class: 'psel-clear', title: '비우기', 'aria-label': '비우기', text: '×', hidden: true }) as HTMLButtonElement;
-  const caret = el('span', { class: 'psel-caret', 'aria-hidden': 'true', text: '▾' });
+  const clear = el('button', { type: 'button', class: 'psel-clear', title: '비우기', 'aria-label': '비우기', glyph: '×', hidden: true }) as HTMLButtonElement;
+  const caret = el('span', { class: 'psel-caret', 'aria-hidden': 'true', glyph: '▾' });
   const box = el('div', { class: 'psel-box' }, face, input, clear, caret);
   const note = el('p', { class: 'psel-note', hidden: true });
   const root = el('div', { class: 'psel' }, box, note) as HTMLElement;
@@ -201,7 +201,7 @@ export function personSelect(o: PersonSelectOpts = {}): PersonSelect {
       personFace(p.id, 'proj-mp-ava', p.name),
       el('span', { class: 'proj-mp-name' }, p.name, p.id === me ? el('span', { class: 'psel-me', text: ' (나)' }) : null),
       p.sub ? el('span', { class: 'psel-sub', text: p.sub }) : null,
-      el('span', { class: 'proj-mp-check' + (on ? ' on' : ''), 'aria-hidden': 'true', text: on ? '✓' : '' }));
+      el('span', { class: 'proj-mp-check' + (on ? ' on' : ''), 'aria-hidden': 'true', glyph: on ? '✓' : '' }));
     }), more > 0 ? el('div', { class: 'proj-mp-empty psel-more', text: `${more}명 더 있습니다. 이름을 더 입력하세요.` }) : null);
     if (active >= 0) {
       input.setAttribute('aria-activedescendant', `${listId}-${active}`);

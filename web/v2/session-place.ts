@@ -55,7 +55,7 @@ export function placeRows(v: SessionPlace, now = '지금 이 세션이 있는 �
     const tag = c.here ? now + (v.guard?.overdue ? ' · 연결 끊김' : c.asleep ? ' · 쉬는 중' : '')
       : ok ? (c.asleep ? '쉬는 중 · 고르면 켜집니다' : specOf(c) || (id ? '켜짐' : '서버'))
       : WHY.get(String(c.why)) ?? '지금은 고를 수 없음';
-    return { v: id, name: (id ? '🖥 ' : '') + nameOf(c.place, c.name), tag, ok, off: !ok };
+    return { v: id, name: nameOf(c.place, c.name), tag, ok, off: !ok };
   });
 }
 

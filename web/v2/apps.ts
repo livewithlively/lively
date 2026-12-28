@@ -591,9 +591,24 @@ export function appFrame(hash: string, title: string, opts?: { live?: boolean; s
   //  (안 접으면 문서 페이지에만 '클래식 화면 · 그대로 실림' 띠가 되살아난다 — #1841 실측)
   const seg = hash.replace(/^#\/?/, '').split(/[/?]/)[0];
   const key = CLASSIC_PAGES[seg] || seg;
+  //  휴대폰의 하단 막대 자리(50-mobile.css .v2-tabpane::after)를 액자 안 바탕색으로 잇는다(#6920) — 회색 화면 밑에 흰 띠가 섰다.
+  const tone = (): void => {
+    try {
+      const d = frame.contentDocument!, main = d.querySelector('main');
+      const c = [main, d.body].map((n) => (n ? getComputedStyle(n).backgroundColor : '')).find((v) => v && v !== 'transparent' && !/, 0\)$/.test(v));
+      if (c) frame.closest<HTMLElement>('.v2-tabpane')?.style.setProperty('--frame-bg', c);
+    } catch { /* 닫힌 액자 */ }
+  };
+  frame.addEventListener('load', () => {
+    tone(); setTimeout(tone, 700);
+    try {
+      frame.contentWindow!.addEventListener('hashchange', () => setTimeout(tone, 500));
+      new MutationObserver(tone).observe(frame.contentDocument!.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    } catch { /* 닫힌 액자 */ }
+  });
   frame.dataset.appKey = key;   // #2043 — 같은 앱이면 셸이 액자를 다시 싣지 않고 안의 주소만 바꾼다(main.ts 클래식 분기)
   if (!opts?.live && FRAMELESS.has(key)) {
-    const pop = el('a', { class: 'v2-frame-pop', href: classicUrl(hash), target: '_blank', rel: 'noopener', title: '새 창에서 열기', 'aria-label': '새 창에서 열기', text: '↗' });
+    const pop = el('a', { class: 'v2-frame-pop', href: classicUrl(hash), target: '_blank', rel: 'noopener', title: '새 창에서 열기', 'aria-label': '새 창에서 열기' }, lineIcon('outward'));
     return el('div', { class: 'v2-app v2-app-frameless' }, pop, frame);
   }
   const head = el('div', { class: 'v2-frame-h' },

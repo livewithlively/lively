@@ -16,7 +16,7 @@ const PJV_PREVIEW_STATUS = { running: '실행 중', preparing: '준비 중…', 
 function openProjectPreviewModal(id, projectName, repos0) {
   const repos = (repos0 || []).filter(Boolean);
   const body = el('div', {});
-  const addBtn = el('button', { class: 'btn btn-primary btn-sm', text: '＋ 미리보기 만들기', onclick: () => pickRepoThenCreate() });
+  const addBtn = el('button', { class: 'btn btn-primary btn-sm', glyph: '＋ 미리보기 만들기', onclick: () => pickRepoThenCreate() });
   // 저장소가 여럿이면 어느 것을 볼지 고르게 한다(하나면 묻지 않는다 — 작업자가 원하는 건 '지금 화면 보기'다).
   const repoSel = repos.length > 1 ? el('select', { style: 'padding:6px 8px;font:inherit;max-width:220px' }) : null;
   if (repoSel) for (const n of repos) repoSel.append(el('option', { value: n, text: n }));
@@ -55,7 +55,7 @@ function openProjectPreviewModal(id, projectName, repos0) {
         //  새 창을 원하는 사람을 막지는 않는다 — 옆의 [↗] 가 그대로 남는다.
         env.status === 'running' ? el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '화면 열기',
           title: '우측 사이드바에서 봅니다. 끌어서 넓힐 수 있습니다.', onclick: () => openHere(env, href) }) : null,
-        env.status === 'running' ? el('a', { class: 'btn btn-ghost btn-sm', href, target: '_blank', rel: 'noopener', text: '↗',
+        env.status === 'running' ? el('a', { class: 'btn btn-ghost btn-sm', href, target: '_blank', rel: 'noopener', glyph: '↗',
           title: '새 창에서 열기', 'aria-label': '새 창에서 열기' }) : null,
         env.status !== 'preparing' ? el('button', { class: 'btn btn-ghost btn-sm', text: env.status === 'running' ? '새로 만들기' : '띄우기', onclick: (e) => act(e.target, '/ensure', env.id) }) : null,
         (env.status === 'running' || env.status === 'preparing') ? el('button', { class: 'btn btn-ghost btn-sm', text: '끄기', onclick: (e) => act(e.target, '/stop', env.id) }) : null,

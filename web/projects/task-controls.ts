@@ -126,7 +126,7 @@ function pjvAssigneeControl(t, members, apply, opts?: { names?: boolean }) {
         const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
           personFace(m.member_id, 'pjv-ava', m.display_name || m.member_id),
           el('span', { class: 'pjv-asg-mname', text: m.display_name || m.member_id }),
-          el('span', { class: 'pjv-asg-check', text: on ? '✓' : '' }));
+          el('span', { class: 'pjv-asg-check', glyph: on ? '✓' : '' }));
         item.onclick = (ev) => { ev.stopPropagation(); const c = pjvAssignees(t); setIds(c.includes(m.member_id) ? c.filter((x) => x !== m.member_id) : [...c, m.member_id]); };
         return item;
       }));

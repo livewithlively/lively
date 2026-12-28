@@ -171,7 +171,7 @@ function pjvBoardSettingsPopover(anchor, ctx) {
   // 저장된 뷰(ClickUp 이관) — 별도 팝오버로 진입.
   const sv2 = el('button', { class: 'pjv-menu-item', type: 'button' },
     el('span', { text: '저장된 뷰' + (pjvSavedView.id != null && pjvSavedView.name ? ' · ' + pjvSavedView.name : '') }),
-    el('span', { class: 'pjv-menu-caret', text: '›' }));
+    el('span', { class: 'pjv-menu-caret', glyph: '›' }));
   sv2.onclick = (e) => { e.stopPropagation(); close(); pjvSavedViewMenu(anchor, ctx.onView); };
   pop.append(el('div', { class: 'pjv-set-sec', text: '뷰' }), sv2);
 }

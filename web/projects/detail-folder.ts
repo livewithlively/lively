@@ -25,7 +25,7 @@ function projectFolderSection(id, base, shareBase?) {
   searchIn.addEventListener('input', debounce(() => { st.q = searchIn.value.trim(); load(); }, 300));
   const up = upControl((items) => uploadFiles(items, []));
   const allBtn = el('button', { class: 'btn btn-ghost btn-sm', text: '전체 보기', onclick: () => openFolderGrid(id, st.path, B, shareBase) });
-  const mkdirBtn = el('button', { class: 'btn btn-ghost btn-sm', text: '＋ 새 폴더', onclick: () => openMkdir() });
+  const mkdirBtn = el('button', { class: 'btn btn-ghost btn-sm', glyph: '＋ 새 폴더', onclick: () => openMkdir() });
   // 선택(일괄삭제) 모드 — 카드 뷰에서 여러 항목을 골라 한 번에 삭제. ids = 선택된 rel(상대경로) 집합.
   const sel = { mode: false, ids: new Set() };
   let lastPairs: any[] = [];

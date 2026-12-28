@@ -47,7 +47,7 @@ export async function sourceVisPolicyPanel(detail, opts: { bare?: boolean; onCha
     el('b', { text: '자료 공개범위가 꺼져 있습니다' }),
     el('span', { text: '여기서 규칙을 만들어도 지금은 강제되지 않습니다. [맥락 공개범위]에서 자료 축을 먼저 켜세요.' }));
 
-  const addBtn = el('button', { class: 'btn btn-primary', type: 'button', text: '+ 규칙 추가' });
+  const addBtn = el('button', { class: 'btn btn-primary', type: 'button', glyph: '+ 규칙 추가' });
   addBtn.onclick = () => openRuleForm(null, targets, reload);
 
   const backfillBtn = el('button', { class: 'btn', type: 'button', text: '기존 자료에 소급 적용' });
@@ -68,11 +68,11 @@ export async function sourceVisPolicyPanel(detail, opts: { bare?: boolean; onCha
 
 function ruleRow(r, targets, reload) {
   const scope = r.match_channel
-    ? el('span', { class: 'svp-scope' }, el('b', { text: r.match_system }), el('span', { text: ' ▸ ' + r.match_channel }))
+    ? el('span', { class: 'svp-scope' }, el('b', { text: r.match_system }), el('span', { glyph: [' ', '▸', r.match_channel] }))
     : el('span', { class: 'svp-scope' }, el('b', { text: r.match_system }), el('span', { class: 'muted', text: ' 전체' }));
 
   const who = r.visibility === 'members'
-    ? el('span', { class: 'svp-who' }, '🔒 ' + (r.members || []).length + '명/팀만')
+    ? el('span', { class: 'svp-who', glyph: ['🔒', (r.members || []).length + '명/팀만'] })
     : el('span', { class: 'svp-who svp-open', text: '전원 공개' });
 
   const edit = el('button', { class: 'btn-text', type: 'button', text: '수정' });

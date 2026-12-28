@@ -248,7 +248,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     const sess = Array.isArray(t.sessions) ? t.sessions : [];
     const b = el('button', { class: 'btn btn-sm btn-primary pjv-tm-ws', type: 'button',
       title: sess.length ? '맡은 세션으로 가기' + (sess[0].label ? ` («${sess[0].label}»)` : '') : '이 태스크를 맡을 세션을 새로 엽니다. 이 본문을 첫 지시로 보냅니다',
-      text: (sess.length ? '세션으로 가기' : '세션 열기') + ' →' });
+      glyph: [sess.length ? '세션으로 가기' : '세션 열기', '→'] });
     b.onclick = async () => {
       //  #6023 — 새로 열 거면 컴퓨터를 **창을 닫기 전에** 묻는다(닫고 물으면 그만둘 때 모달만 사라진다). null = 그만두기.
       const picked = sess.length ? undefined : await pjvPickTaskNode(b, t);
@@ -292,7 +292,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
         pjvtmWorkspaceBtn(d, t, closeModal, pageReload),
         // ⚠ onclick: closeModal (참조) 로 넘기면 MouseEvent 가 첫 인자(mode)로 샌다 — 옛 skipReload 시절엔 truthy 라
         //  ✕ 로 닫을 때 pageReload 가 조용히 스킵됐고(#810 에서 발견), 지금은 주소 복원이 깨진다. 반드시 감싸서 호출.
-        el('button', { class: 'pjv-tm-x', type: 'button', title: '닫기 (Esc)', text: '✕', onclick: () => closeModal() }))));
+        el('button', { class: 'pjv-tm-x', type: 'button', title: '닫기 (Esc)', glyph: '✕', onclick: () => closeModal() }))));
 
     // 타입 pill + 하위수 + 원본 링크(#541) — 외부 이관 태스크(external_url)면 원 시스템으로 새 탭 점프.
     const subs = t.subtasks || [];
@@ -304,7 +304,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
       subs.length ? el('span', { class: 'pjv-tm-subcount', title: subs.length + '개 하위', text: '⌥ ' + subs.length }) : null,
       extUrl ? el('a', { class: 'pjv-tm-extlink', href: extUrl, target: '_blank', rel: 'noopener',
         title: '원본 태스크로 이동(새 탭)',
-        text: (t.external_system === 'clickup' ? 'ClickUp' : '원본') + '에서 열기 ↗' }) : null));
+        glyph: [(t.external_system === 'clickup' ? 'ClickUp' : '원본') + '에서 열기', '↗'] }) : null));
 
     // 제목(편집 가능)
     const titleIn = el('textarea', { class: 'pjv-tm-title', rows: '1', maxlength: '200', spellcheck: 'false' });
@@ -452,14 +452,14 @@ function pjvOpenTaskModal(taskId, pageReload) {
             // 드릴인 — 다른 드릴인(상위·하위)과 같은 순서로 '닫고(swap) 연다'. 반대로 하면 새 모달이 세운 상태(주소 소유·
             //  body 잠금 클래스)를 옛 모달의 close 가 도로 지운다(#810).
             el('button', { class: 'pjv-tm-link-name', type: 'button', text: l.name, onclick: () => { dirty = true; closeModal('swap'); pjvOpenTaskModal(l.id, pageReload); } }),
-            el('button', { class: 'pjv-tm-link-x', type: 'button', title: '연결 해제', text: '✕',
+            el('button', { class: 'pjv-tm-link-x', type: 'button', title: '연결 해제', glyph: '✕',
               onclick: async () => {
                 try { await api('/api/ui/v6/tasks/' + t.id + '/links', { method: 'POST', body: JSON.stringify({ to_task: l.id, type, remove: true }) }); refresh(); }
                 catch (e) { toast('연결을 해제하지 못했습니다. ' + e.message, true); } } })));
         }
       }
     }
-    const addBtn = el('button', { class: 'pjv-tm-block-add', type: 'button', text: '↻ 항목 연결 또는 의존성 추가' });
+    const addBtn = el('button', { class: 'pjv-tm-block-add', type: 'button', glyph: '↻ 항목 연결 또는 의존성 추가' });
     addBtn.onclick = (e) => { e.stopPropagation(); pjvtmLinkPop(addBtn, d, t, refresh); };
     sec.append(addBtn);
     return sec;

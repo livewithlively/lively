@@ -70,7 +70,7 @@ ok(/지금 이 세션이 있는 컴퓨터/.test(nodePickRows([mac], { here: "mac
   eq(nodePickDefault([mac, g()], { pref: "", harness: "codex" }), "mac", "S3 그 AI 가 격리 실행에 없으면 직접 실행");
   eq(nodePickDefault([mac, g({}, { logins: { claude: false } })], { pref: "", harness: "claude" }), "mac", "S4 ★ 로그인을 묻지 않는 창에서는 로그인 전인 격리 실행을 고르지 않는다");
   eq(nodePickDefault([mac, g()], { pref: "", harness: "claude", here: "mac" }), "mac", "S5 전환은 지금 세션 자리 그대로");
-  eq(nodePickRows([pc, mac, g()]).map((r) => [r.v, r.name]), [["g", "🖥 mac (분리된 공간에서 실행)"], ["mac", "🖥 mac (직접 실행)"], ["pc", "🖥 pc"], ["", "중앙 컴퓨터"]], "S6 ★ 두 자리를 나란히 이름으로 가른다 · 고른 값은 노드 번호다");
+  eq(nodePickRows([pc, mac, g()]).map((r) => [r.v, r.name]), [["g", "mac (분리된 공간에서 실행)"], ["mac", "mac (직접 실행)"], ["pc", "pc"], ["", "중앙 컴퓨터"]], "S6 ★ 두 자리를 나란히 이름으로 가른다 · 고른 값은 노드 번호다");
 }
 
 // ── D. 진입점이 창을 부른다(소스 배선) ─────────────────────────────────────

@@ -426,7 +426,7 @@ function renderContainer(type, rest, bodyLines) {
       const box = el('div', { class: 'md-flow' });
       const items = bodyLines.map((l) => l.trim()).filter((l) => l && l !== ':::');
       items.forEach((it, idx) => {
-        if (idx) box.append(el('span', { class: 'md-flow-arrow', 'aria-hidden': 'true', text: '→' }));
+        if (idx) box.append(el('span', { class: 'md-flow-arrow', 'aria-hidden': 'true', glyph: '→' }));
         box.append(el('span', { class: 'md-flow-item' }, ...renderInline(it)));
       });
       return box;
@@ -449,7 +449,7 @@ function renderContainer(type, rest, bodyLines) {
         const ar = el('span', { class: 'md-fig-ar' + (ak ? ' is-' + ak : '') });
         if (lab) ar.append(el('span', { class: 'md-fig-arlab' }, ...renderInline(lab)));
         ar.append(el('span', { class: 'md-fig-arline', 'aria-hidden': 'true' },
-          el('span', { class: 'md-fig-arhead', text: ak === 'x' ? '✕' : '▸' })));
+          el('span', { class: 'md-fig-arhead', glyph: ak === 'x' ? '✕' : '▸' })));
         return ar;
       };
       const figRows = bodyLines.map((l) => l.trim()).filter((l) => l && l !== ':::');
@@ -459,7 +459,7 @@ function renderContainer(type, rest, bodyLines) {
         const [tn, tsub, tlab] = ((fm && fm[1]) || '').split('~').map((s) => s.trim());
         const fanAr = el('span', { class: 'md-fig-ar is-fan' });
         if (tlab) fanAr.append(el('span', { class: 'md-fig-arlab' }, ...renderInline(tlab)));
-        fanAr.append(el('span', { class: 'md-fig-arline', 'aria-hidden': 'true' }, el('span', { class: 'md-fig-arhead', text: '▸' })));
+        fanAr.append(el('span', { class: 'md-fig-arline', 'aria-hidden': 'true' }, el('span', { class: 'md-fig-arhead', glyph: '▸' })));
         fig.append(el('div', { class: 'md-fig-fan' },
           el('div', { class: 'md-fig-fansrcs' }, ...figRows.slice(0, -1).map((r) => figBox(r))),
           fanAr,
@@ -889,7 +889,7 @@ function renderContainer(type, rest, bodyLines) {
     }
     case 'synced': {
       const box = el('div', { class: 'md-synced' });
-      box.append(el('span', { class: 'md-block-chip', text: '↻ 동기화 블록' }));
+      box.append(el('span', { class: 'md-block-chip', glyph: '↻ 동기화 블록' }));
       if (attrs.missing === 'true') {
         box.append(el('div', { class: 'md-synced-missing', text: '원본 블록이 공유 범위 밖이라 내용을 가져올 수 없습니다.' }));
       } else {
@@ -943,7 +943,7 @@ function renderCollection(attrs: any) {
       box.replaceChildren(...entries.map((e) => el('a', {
         class: view === 'cards' ? 'md-coll-card' : 'md-coll-row',
         href: '#/k/' + encodeURIComponent(e.name) },
-        el('span', { class: 'md-coll-ic', 'aria-hidden': 'true', text: e.icon || '📄' }),
+        el('span', { class: 'md-coll-ic', 'aria-hidden': 'true', ...(e.icon ? { text: e.icon } : { glyph: '📄' }) }),
         el('span', { class: 'md-coll-title', text: e.title || e.name }),
         el('span', { class: 'md-coll-time', text: relTime(e.updated_at) }))));
     } catch (_) {
@@ -958,9 +958,9 @@ function renderCollection(attrs: any) {
 const MD_PAGECARD_RE = /^\s*\[([^\]\n]+)\]\((#\/k\/[^)\s]+)\)\s*$/;
 function mdPageCard(label: string, href: string) {
   return el('a', { class: 'md-pagecard', href },
-    el('span', { class: 'md-pagecard-ic', 'aria-hidden': 'true', text: '📄' }),
+    el('span', { class: 'md-pagecard-ic', 'aria-hidden': 'true', glyph: '📄' }),
     el('span', { class: 'md-pagecard-title', text: label }),
-    el('span', { class: 'md-pagecard-arrow', 'aria-hidden': 'true', text: '↗' }));
+    el('span', { class: 'md-pagecard-arrow', 'aria-hidden': 'true', glyph: '↗' }));
 }
 
 // 블록 파서 — 줄 단위로 블록을 구성한다. 모든 텍스트는 renderInline 경유(textContent).

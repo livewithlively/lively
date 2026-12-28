@@ -73,7 +73,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
   let active: AppTab | undefined;
   const list = el('div', { class: 'v2-bs-list', role: 'group', 'aria-label': '열린 탭' });
   const strip = el('div', { class: 'v2-bs-strip' }, list,
-    el('button', { class: 'v2-bs-add', type: 'button', text: '＋ 새 탭', title: '새 탭 열기', onclick: () => add() }),
+    el('button', { class: 'v2-bs-add', type: 'button', glyph: '＋ 새 탭', title: '새 탭 열기', onclick: () => add() }),
     el('span', { class: 'v2-bs-acts' },
       live && featureOn('vault') ? el('button', { class: 'btn-text', type: 'button', text: '암호 관리',
         title: '우측 사이드바의 웹과 함께 쓰는 암호 관리를 엽니다.', onclick: () => requestOpenRoute('#/passwords', true) }) : null,
@@ -122,7 +122,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
   function add(start = '', background = false, opener?: AppTab): void {
     const pick = el('button', { type: 'button', class: 'v2-bs-pick', 'aria-pressed': 'false',
       onclick: () => select(tab) }) as HTMLButtonElement;
-    const remove = el('button', { type: 'button', class: 'v2-bs-close', text: '×', title: '탭 닫기',
+    const remove = el('button', { type: 'button', class: 'v2-bs-close', glyph: '×', title: '탭 닫기',
       onclick: () => close(tab) });
     const item = el('div', { class: 'v2-bs-tab' }, pick, remove);
     const addr = el('input', {
@@ -181,7 +181,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
         el('p', { class: 'v2-bs-fb-h', text: '라이블리 데스크톱 앱에서 이 페이지를 볼 수 있습니다.' }),
         el('p', { class: 'v2-bs-fb-p', text: '이 브라우저에서는 사이트가 다른 화면 안에 표시되는 것을 막을 수 있습니다.' }),
         el('a', { class: 'btn btn-primary btn-sm', href: url, target: '_blank', rel: 'noopener noreferrer',
-          text: new URL(url).host + ' 새 탭에서 열기 ↗' }));
+          glyph: [new URL(url).host + ' 새 탭에서 열기', '↗'] }));
     }
     function go(url: string, refresh = false): void {
       if (!url) return;

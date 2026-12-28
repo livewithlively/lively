@@ -63,7 +63,7 @@ function clsEnsureStyles(): void {
 export async function renderClassificationReview(view: HTMLElement): Promise<void> {
   const host = el('div', {});
   const back = el('div', { class: 'wk-src-filters', style: 'justify-content:flex-end' },
-    el('a', { class: 'wk-sec-act', href: '#/knowledge', text: '← 위키' }));
+    el('a', { class: 'wk-sec-act', href: '#/knowledge', glyph: '← 위키' }));
   view.replaceChildren(el('div', { class: 'wk-plainpad' }, back, host));
   await classificationPanel(host);
 }
@@ -211,7 +211,7 @@ function renderRow(it: ClsItem, idx: number, paint: () => void, drop: (k: string
   const acts = el('span', { class: 'rq-acts' },
     el('button', { class: 'btn btn-ghost btn-sm', text: '✓ 확정', title: '제안된 카테고리로 확정',
       onclick: (e: any) => { e.stopPropagation(); void confirmOne(it, drop); } }),
-    el('button', { class: 'btn btn-ghost btn-sm', text: '↻ 재분류', title: '다른 카테고리로 바꿔 확정',
+    el('button', { class: 'btn btn-ghost btn-sm', glyph: '↻ 재분류', title: '다른 카테고리로 바꿔 확정',
       onclick: (e: any) => { e.stopPropagation(); openReclassifyPicker(e.currentTarget, it, drop); } }),
     el('button', { class: 'btn btn-ghost btn-sm', text: '✕ 반려', title: '분류를 취소하고 미분류로 되돌리기',
       onclick: (e: any) => { e.stopPropagation(); void rejectOne(it, drop); } }));

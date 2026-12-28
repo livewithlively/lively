@@ -46,7 +46,7 @@ async function reposPanel(detail, data, opts: { host?: string | null } = {}) {
         deprecated ? el('span', { class: 'dm-tag', text: '폐기됨' }) : null,
         meta);
       const acts = canEdit ? el('div', { class: 'wikicat-row-acts' },
-        el('button', { class: 'btn btn-ghost btn-sm', text: '⟳ 최신화', title: '이 레포의 공유 클론을 upstream 기준으로 최신화합니다(fetch + fast-forward). 게이트웨이 계정이 가져오므로 모든 구성원이 최신 코드를 읽을 수 있습니다.', onclick: (e) => repoRefreshShared(r.name, e) }),
+        el('button', { class: 'btn btn-ghost btn-sm', glyph: '⟳ 최신화', title: '이 레포의 공유 클론을 upstream 기준으로 최신화합니다(fetch + fast-forward). 게이트웨이 계정이 가져오므로 모든 구성원이 최신 코드를 읽을 수 있습니다.', onclick: (e) => repoRefreshShared(r.name, e) }),
         el('button', { class: 'btn btn-ghost btn-sm', text: '수정', onclick: () => openRepoForm(r, reload) }),
         el('button', { class: 'btn btn-ghost btn-sm', text: deprecated ? '복귀' : '폐기', onclick: () => repoSetDeprecated(r.name, deprecated, reload) }),
         el('button', { class: 'btn btn-ghost btn-sm repo-del-btn', text: '삭제', onclick: () => repoHardDelete(r.name, reload) })) : null;
@@ -65,7 +65,7 @@ async function reposPanel(detail, data, opts: { host?: string | null } = {}) {
     //   [git 인증] 칸에 모아 두고 있어서, 여기서도 그리면 같은 열쇠 창을 여는 버튼이 한 화면에 둘이 된다.
     (canEdit || (state.admin.canEdit && !embeddedHost(detail))) ? el('div', { class: 'admin-actions', style: 'margin:0 0 14px' },
       //  곳이 정해진 패널은 그 곳의 길로 바로 — 깃허브 · 깃랩은 그 계정의 저장소 목록, 다른 Git 저장소는 주소 입력.
-      canEdit ? el('button', { class: 'btn btn-ghost btn-sm', text: host ? '+ 저장소 추가' : '+ 레포 추가', onclick: () => (host === 'other'
+      canEdit ? el('button', { class: 'btn btn-ghost btn-sm', glyph: host ? '+ 저장소 추가' : '+ 레포 추가', onclick: () => (host === 'other'
         ? openRepoForm(null, reload)
         : openRepoChoices(host === 'github' || host === 'gitlab' ? host : null, reload, () => openRepoForm(null, reload))) }) : null,
       (state.admin.canEdit && !embeddedHost(detail)) ? el('button', { class: 'btn btn-ghost btn-sm', text: '게이트웨이 git 계정 관리', onclick: () => openGitCredentialManager('gateway') }) : null) : null,

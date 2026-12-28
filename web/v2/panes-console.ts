@@ -105,7 +105,7 @@ export function consolePart(ctx: PartCtx): Part {
     menuOff = () => { win.removeEventListener('pointerdown', out, true); win.removeEventListener('keydown', esc, true); anchor.removeAttribute('aria-expanded'); };
   }
 
-  const phraseBtn = el('button', { class: 'pn-con-fb', type: 'button', text: '지시 문장 ▾', onclick: () => openMenu(phraseBtn, phaseNow) }) as HTMLButtonElement;
+  const phraseBtn = el('button', { class: 'pn-con-fb', type: 'button', glyph: '지시 문장 ▾', onclick: () => openMenu(phraseBtn, phaseNow) }) as HTMLButtonElement;
   const stopBtn = el('button', { class: 'pn-con-fb warn', type: 'button', text: '멈추기', hidden: true,
     onclick: async () => {
       if (!sid) return;
@@ -113,7 +113,7 @@ export function consolePart(ctx: PartCtx): Part {
       catch (e: any) { toast('멈추지 못했습니다. ' + (e?.message || e), true); }
     } }) as HTMLButtonElement;
   //  첨부 부품의 제 단추(att.btn)는 글칸 줄 모양이라 여기 안 세운다 — 이 칸의 단추가 같은 피커(att.fileIn)를 연다.
-  const fileBtn = el('button', { class: 'pn-con-fb pri', type: 'button', text: '＋ 파일', title: '파일이나 그림을 올리고 그 경로를 입력칸에 적습니다', onclick: () => (att.fileIn as HTMLInputElement).click() }) as HTMLButtonElement;
+  const fileBtn = el('button', { class: 'pn-con-fb pri', type: 'button', glyph: '＋ 파일', title: '파일이나 그림을 올리고 그 경로를 입력칸에 적습니다', onclick: () => (att.fileIn as HTMLInputElement).click() }) as HTMLButtonElement;
   foot.append(fileBtn, phraseBtn, stopBtn);
   let phaseNow: ConsolePhase = 'none';
 
@@ -218,7 +218,7 @@ export function consolePart(ctx: PartCtx): Part {
     }
     return el('div', { class: 'pn-con-prior' },
       el('div', { class: 'pn-con-hd' },
-        el('div', { class: 'pn-con-t' }, el('button', { class: 'pn-con-back', type: 'button', text: '‹ 알려 줄 것', onclick: () => { priorOpen = false; paint(); } }), el('span', { text: ' 선행 프로젝트' })),
+        el('div', { class: 'pn-con-t' }, el('button', { class: 'pn-con-back', type: 'button', glyph: '‹ 알려 줄 것', onclick: () => { priorOpen = false; paint(); } }), el('span', { text: ' 선행 프로젝트' })),
         el('div', { class: 'pn-con-s', text: '이 작업에 앞서 한 프로젝트를 고릅니다. 세션이 다음 지시부터 그 프로젝트와 거기서 만든 지식을 압니다.' })),
       el('div', { class: 'pn-con-sh' }, el('span', { text: '고른 것' }), el('span', { class: 'n', text: String(cur.length) })),
       ...(cur.length ? cur.map((p) => el('div', { class: 'pn-con-row' }, pnIcon('check', 'pn-i sm ok'),
@@ -252,7 +252,7 @@ export function consolePart(ctx: PartCtx): Part {
     return out;
   }
   function itemRow(it: TlItem & { ck: ConsoleKind }): HTMLElement {
-    const icon = it.ck === 'ask' ? el('span', { class: 'pn-con-num', text: '›' })
+    const icon = it.ck === 'ask' ? el('span', { class: 'pn-con-num', glyph: '›' })
       : it.ck === 'file' ? pnIcon('doc', 'pn-i sm') : it.ck === 'knowledge' ? pnIcon('wiki', 'pn-i sm') : it.ck === 'ref' ? pnIcon('wiki', 'pn-i sm dim') : pnIcon('check', 'pn-i sm ok');
     const meta = [KIND_LABEL[it.ck] + (it.verb && it.ck !== 'ask' ? ' ' + it.verb : ''), it.ts ? relTime(it.ts) : ''].filter(Boolean).join(' · ');
     let act: HTMLElement | null = null;
@@ -339,7 +339,7 @@ export function consolePart(ctx: PartCtx): Part {
         if (last.length) kids.push(el('div', { class: 'pn-con-sum' }, el('b', { text: '마지막으로 남긴 것' }), el('div', { class: 'ell3', text: last.join(' · ') })));
       }
       kids.push(el('button', { class: 'pn-con-sh fold', type: 'button', 'aria-expanded': toldOpen ? 'true' : 'false', onclick: () => { toldOpen = !toldOpen; paint(); } },
-        el('span', { text: '알려 준 것' }), el('span', { class: 'n', text: (toldOpen ? '접기 ▴' : `지식 ${((proj().knowledge || {}).required || []).length} · 선행 ${priorOf().length} · 레포 ${(proj().repos || []).length} ▾`) })));
+        el('span', { text: '알려 준 것' }), el('span', { class: 'n', glyph: toldOpen ? ['접기', '▴'] : [`지식 ${((proj().knowledge || {}).required || []).length} · 선행 ${priorOf().length} · 레포 ${(proj().repos || []).length}`, '▾'] })));
       if (toldOpen) { kids.push(el('div', { class: 'pn-con-lead', text: '여기서 바꾼 것은 다음 지시부터 세션이 압니다.' })); kids.push(...checklistEl().slice(1)); kids.push(attRow); }
       kids.push(...listEl(items));
     }

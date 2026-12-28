@@ -191,10 +191,10 @@ function dashNotifTile(it) {
   if (kind === 'mention') { cls = 't-blue'; glyph = el('span', { class: 'dash-ntf-glyph', text: '@' }); }
   else if (kind === 'comment') { cls = 't-teal'; glyph = dashCommentIcon(); }
   else if (kind === 'invite') { cls = 't-indigo'; glyph = dashSessionIcon(); }
-  else if (kind === 'created') { cls = 't-mint'; glyph = el('span', { class: 'dash-ntf-glyph', text: '＋' }); }
+  else if (kind === 'created') { cls = 't-mint'; glyph = el('span', { class: 'dash-ntf-glyph', glyph: '＋' }); }
   else if (kind === 'act') { cls = 'tn-' + (it.tone || 'mut'); glyph = dashSparkIcon(); }
   else if (it.pref === 'assign') { cls = 't-violet'; glyph = dashPersonIcon(); } // 담당자 변경
-  else { cls = 't-slate'; glyph = el('span', { class: 'dash-ntf-glyph', text: '✎' }); } // 상태·이름·필드 변경
+  else { cls = 't-slate'; glyph = el('span', { class: 'dash-ntf-glyph', glyph: '✎' }); } // 상태·이름·필드 변경
   return el('span', { class: 'dash-ntf-tile ' + cls }, glyph);
 }
 

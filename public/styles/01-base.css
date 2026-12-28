@@ -121,6 +121,12 @@
   --overlay-pill-2:  rgba(255, 255, 255, .75);
   --overlay-ring:    rgba(255, 255, 255, .95);
 
+  /* 공통 조작부(#6920 · 91-controls.css) — 선택 탭의 홈과 손잡이, 드롭다운 화살표 */
+  --seg-track:     rgba(118, 118, 128, .12);
+  --seg-thumb:     #FFFFFF;
+  --seg-edge:      rgba(255, 255, 255, .9);   /* 누르는 동안 유리 가장자리의 빛 */
+  --ctl-chev:      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235B6474' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+
   /* 채널 토큰 — rgba(var(--x), α) 꼴로 α 를 자리마다 유지한 채 색만 테마를 탄다 */
   --shadow-ink:    21, 35, 59;    /* 그림자·스크림 — 다크에선 순흑 */
   /* 선 아이콘의 획(#4233, 원준 2026-09-27 고름: 1.7). 아이콘 클래스는 전부 이 값을 읽는다. */

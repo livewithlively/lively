@@ -352,7 +352,7 @@ check(!!R.P3 && R.P3.shown === "claude" && R.P3.out === null && !!R.P3.dialog &&
 check(!!R.C1 && R.C1.out === null && R.C1.left === false && R.C1.opened.length === 1
   && R.C1.opened[0] === "#/connect/_ai?login=claude&back=%23%2Fp%2F7",
   "C1 [중앙 컴퓨터에 로그인] → 보내지 않고 가져오기의 Claude 중앙 로그인 자리를 새 탭으로(돌아올 주소 = 지금 주소)", R.C1);
-check(!!R.C2 && R.C2.label === "중앙 컴퓨터 (로그인 필요)" && !!R.C2.dialog && eq(R.C2.dialog.buttons, ["취소", "🖥 mac 에서 열기", "중앙 컴퓨터에 로그인"])
+check(!!R.C2 && R.C2.label === "중앙 컴퓨터 (로그인 필요)" && !!R.C2.dialog && eq(R.C2.dialog.buttons, ["취소", "mac 에서 열기", "중앙 컴퓨터에 로그인"])
   && !!R.C2.out && R.C2.out.node === "mac" && R.C2.out.harness === "claude",
   "C2 중앙을 골랐는데 중앙엔 로그인 없음 · 내 PC 엔 있음 → 칸 «(로그인 필요)» · 창의 [mac 에서 열기] → 그 PC 로", R.C2);
 check(!!R.C3 && /\(로그인 필요\)$/.test(R.C3.mac) && R.C3.auto === "자동 · 중앙 컴퓨터" && R.C3.dialog === null && !!R.C3.out && R.C3.out.node === "",

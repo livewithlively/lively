@@ -30,6 +30,7 @@ import { I, SG_STEPS, projModeOf, type ProjMode } from '../lib/share-guide-rules
 export { SHARE_GUIDE_ROUTE, shareGuideAutoAllowed, welcomeFilmAutoDue } from '../lib/share-guide-rules.js';
 import { shareGuideAutoAllowed, welcomeFilmAutoDue, type FilmFacts } from '../lib/share-guide-rules.js';
 import { WELCOME_FILM, openWelcomeFilm } from './welcome-film.js';   // 온보딩 영상(기초) — 처음 설정을 지나 셸에 온 사람에게 한 번
+import { setGlyph } from '../lib/glyph-icon.js';
 
 interface Opts {
   /** 마지막 단추 글 — 승인 페이지는 «확인했어요 · 터미널로». */
@@ -175,7 +176,7 @@ export function mountShareGuide(host: HTMLElement, opts: Opts = {}): ShareGuide 
   try {
   if (opts.closable) {
     const x = document.createElement('button');
-    x.type = 'button'; x.className = 'sg-close'; x.setAttribute('aria-label', '닫기'); x.textContent = '×';
+    x.type = 'button'; x.className = 'sg-close'; x.setAttribute('aria-label', '닫기'); setGlyph(x, '×');
     x.addEventListener('click', () => opts.onClose?.());
     q('stage').appendChild(x);
   }

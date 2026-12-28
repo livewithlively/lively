@@ -103,7 +103,7 @@ function dashFolderRow(name, onOpen, locked?) {
   const row = el('div', { class: 'dash-fold-row', role: 'button', tabindex: '0', title: name + ' 열기' },
     el('span', { class: 'dash-fold-row-ic', 'aria-hidden': 'true' }, dashFolderThumb()),
     el('span', { class: 'dash-fold-row-nm' }, el('span', { text: name }), locked ? dashLockBadge() : null),
-    el('span', { class: 'dash-fold-row-go', 'aria-hidden': 'true', text: '›' }));
+    el('span', { class: 'dash-fold-row-go', 'aria-hidden': 'true', glyph: '›' }));
   row.addEventListener('click', onOpen);
   row.addEventListener('keydown', (e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } });
   return row;
@@ -330,7 +330,7 @@ function dashFolderBrowser(root, startPath) {
     const dlUrl = '/api/ui/terminal/browse/file?download=1&' + qp(rel);
     const mkBtn = (label, onClick) => el('button', { class: 'dash-fb-btn', type: 'button', text: label, onclick: onClick });
     const bar = el('div', { class: 'dash-fp-bar' },
-      el('button', { class: 'dash-fb-btn', type: 'button', text: '← 뒤로', onclick: () => load() }),
+      el('button', { class: 'dash-fb-btn', type: 'button', glyph: '← 뒤로', onclick: () => load() }),
       el('span', { class: 'dash-fp-name', title: name, text: name }),
       el('span', { class: 'dash-fb-spacer' }));
     const stage = el('div', { class: 'dash-fp-stage' }, el('div', { class: 'dash-fp-load' }, skeleton('불러오는 중')));
@@ -363,9 +363,9 @@ function dashFolderBrowser(root, startPath) {
       return;
     }
     bar.append(...out.tools, fullBtn,
-      el('button', { class: 'dash-fb-btn', type: 'button', title: '이 파일의 링크 복사', text: '🔗 링크 복사',
+      el('button', { class: 'dash-fb-btn', type: 'button', title: '이 파일의 링크 복사', glyph: '🔗 링크 복사',
         onclick: () => copyFileLink(root, rel, 'file') }),
-      el('button', { class: 'dash-fb-btn', type: 'button', text: '⬇ 다운로드', onclick: () => authDownload(dlUrl, name) }));
+      el('button', { class: 'dash-fb-btn', type: 'button', glyph: '⬇ 다운로드', onclick: () => authDownload(dlUrl, name) }));
     stage.replaceChildren(out.body);
   };
 
@@ -415,7 +415,7 @@ function dashFolderBrowser(root, startPath) {
       el('span', { class: 'dash-fb-row-ic' }, isDir ? dashFolderThumb() : dashFileThumb(it.name)),
       el('span', { class: 'dash-fb-row-nm' }, el('span', { text: it.name }), it.locked ? dashLockBadge() : null),
       // 폴더는 반복되던 '폴더' 텍스트 대신 hover 셰브런(열기), 파일은 크기(#670).
-      isDir ? el('span', { class: 'dash-fb-row-go', 'aria-hidden': 'true', text: '›' }) : el('span', { class: 'dash-fb-row-sz', text: fmtSize(it.size) }),
+      isDir ? el('span', { class: 'dash-fb-row-go', 'aria-hidden': 'true', glyph: '›' }) : el('span', { class: 'dash-fb-row-sz', text: fmtSize(it.size) }),
       el('span', { class: 'dash-fb-row-dt', text: fmtFileDateFull(it.mtime) }),   // #1118 — 항상 풀 일시(오늘/어제 축약 X)
       mkActions(it, isDir));
     row.addEventListener('click', (e: any) => { if (e.target.closest('.dash-fb-actions')) return; openItem(it, isDir); });
@@ -459,9 +459,9 @@ function dashFolderBrowser(root, startPath) {
     const tools = el('div', { class: 'dash-fb-tools' },
       viewSeg,
       sortSel,
-      (curPath ? el('button', { class: 'dash-fb-btn', type: 'button', text: '⬆ 상위', onclick: () => { curPath = data.parent || ''; load(); } }) : null),
+      (curPath ? el('button', { class: 'dash-fb-btn', type: 'button', glyph: '⬆ 상위', onclick: () => { curPath = data.parent || ''; load(); } }) : null),
       el('span', { class: 'dash-fb-spacer' }),
-      el('button', { class: 'dash-fb-btn', type: 'button', text: '＋ 새 폴더', onclick: newFolder }),
+      el('button', { class: 'dash-fb-btn', type: 'button', glyph: '＋ 새 폴더', onclick: newFolder }),
       up.btn, up.fileIn, up.dirIn);
     const items = fileSortApply(data.items || [], sort);   // #1118 — 열 정렬(폴더 우선)
     let body;

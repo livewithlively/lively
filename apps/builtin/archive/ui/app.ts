@@ -195,7 +195,7 @@ export function renderPast(host: HTMLElement, data: V2Data, changed: () => void,
       ...(ui.group ? [] : [el('td', { class: 'c-in' }, projIcon(!!it.projectId), el('span', { text: it.projectId ? projName(data, it.projectId) : NO_PROJECT_NAME }))]),   // #4233 — 세션 목록의 같은 열과 맞춘다
       el('td', { class: 'c-kind' }, dot(it.stateKey), el('span', { text: it.stateLabel || '지난 세션' })),
       el('td', { class: 'c-when' }, el('span', { class: 'm', text: whenMs(Number(it.lastSeen) || 0), title: it.lastSeen ? new Date(Number(it.lastSeen)).toLocaleString() : '' })),
-      el('td', { class: 'c-acts' }, actions(), el('details', { class: 'v2-past-row-menu' }, el('summary', { 'aria-label': it.name + ' 메뉴', text: '···' }), actions())));
+      el('td', { class: 'c-acts' }, actions(), el('details', { class: 'v2-past-row-menu' }, el('summary', { 'aria-label': it.name + ' 메뉴', glyph: '···' }), actions())));
     tr.addEventListener('click', (ev) => {
       const t = ev.target as HTMLElement;
       if (t.closest('button, input, a, details')) return;
@@ -217,7 +217,7 @@ export function renderPast(host: HTMLElement, data: V2Data, changed: () => void,
       el('td', { colspan: '3' },
         el('button', { class: 'v2-bin-gt', type: 'button', 'aria-expanded': String(!closed), title: closed ? '펴기' : '접기',
           onclick: () => { if (closed) ui.closed.delete(g.id); else ui.closed.add(g.id); paint(); } },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' }), projIcon(!!g.id), el('b', { text: name })),
+          el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }), projIcon(!!g.id), el('b', { text: name })),
         p && isArchivedProj(p) ? el('span', { class: 'v2-bin-tag', text: '보관됨', title: '보관한 프로젝트예요. [보관한 프로젝트]에서 해제할 수 있어요' }) : null,
         el('span', { class: 'n', text: ` · ${g.rows.length}` })),
       el('td', { class: 'c-acts' }, g.id

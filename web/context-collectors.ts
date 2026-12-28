@@ -99,7 +99,7 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
         ? '외부 앱을 연결하면 리브가 수집기를 자동으로 만듭니다. 토큰을 직접 입력해 연결할 때만 수집기를 직접 만드세요.'
         : '외부 앱을 연결하면 리브가 수집기를 자동으로 만들어 둡니다. 무엇이 언제 모이는지 여기서 봅니다.'))));
   if (canEdit) {
-    const add = el('button', { class: 'btn btn-primary', type: 'button', text: '+ 수집기 만들기' });
+    const add = el('button', { class: 'btn btn-primary', type: 'button', glyph: '+ 수집기 만들기' });
     add.addEventListener('click', () => { choosingPreset = true; creatingPreset = null; editingId = null; reload(); });
     head.append(el('div', { class: 'cxc-head-acts' }, add));
   } else {
@@ -497,7 +497,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
     for (const st of preset.guide.steps) ol.append(el('li', { text: st }));
     guideEl.append(ol);
     if (preset.guide.url) {
-      guideEl.append(el('p', {}, el('a', { class: 'btn btn-ghost btn-sm', href: preset.guide.url, target: '_blank', rel: 'noopener noreferrer', text: '발급 페이지 열기 ↗' })));
+      guideEl.append(el('p', {}, el('a', { class: 'btn btn-ghost btn-sm', href: preset.guide.url, target: '_blank', rel: 'noopener noreferrer', glyph: '발급 페이지 열기 ↗' })));
     }
     box.append(guideEl);
   }
@@ -644,7 +644,7 @@ function pickChips(c: any, f: any, inp: HTMLInputElement, emptyText: string, nou
     if (!list.length) { chips.append(el('span', { class: 'cxc-pchips-empty', text: emptyText || '비어 있음' })); return; }
     for (const [i, id] of list.entries()) {
       const label = names.get(normId(id));
-      const rm = el('button', { class: 'cxc-pchip-x', type: 'button', 'aria-label': (label || '이 항목') + ' 빼기', text: '×' });
+      const rm = el('button', { class: 'cxc-pchip-x', type: 'button', 'aria-label': (label || '이 항목') + ' 빼기', glyph: '×' });
       rm.addEventListener('click', () => {
         inp.value = ids().filter((x) => x !== id).join(',');
         inp.dispatchEvent(new Event('input', { bubbles: true }));

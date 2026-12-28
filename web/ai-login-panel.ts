@@ -300,7 +300,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   /** 주소·코드 카드(codex·claude·grok) — 터미널이 아예 필요 없는 하네스. */
   const paintCard = () => {
     const addr = el('code', { class: 'aiacct-addr', text: '주소를 받는 중입니다…' });
-    const open = el('a', { class: 'btn btn-primary btn-sm', target: '_blank', rel: 'noopener', text: '열기 ↗', hidden: true });
+    const open = el('a', { class: 'btn btn-primary btn-sm', target: '_blank', rel: 'noopener', glyph: '열기 ↗', hidden: true });
     const code = aiLoginCodeRow();
     const pasteRow = el('div', { class: 'aiacct-paste', hidden: true });
     const inp = el('input', { class: 'input', type: 'text', placeholder: '브라우저에서 받은 코드' }) as HTMLInputElement;
@@ -321,7 +321,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       el('div', { class: 'aiacct-foot' },
         el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', onclick: () => { handle?.stop(); run(true); } }),
         noteEl,
-        el('button', { type: 'button', class: 'ob-linkbtn aiacct-dev', text: '터미널에서 직접 로그인 (개발자용) ↗', onclick: () => openWindow() })));
+        el('button', { type: 'button', class: 'ob-linkbtn aiacct-dev', glyph: '터미널에서 직접 로그인 (개발자용) ↗', onclick: () => openWindow() })));
     return {
       url: (u) => { waitEl = null; addr.hidden = false; addr.textContent = u.replace(/^https?:\/\//, ''); open.setAttribute('href', u); open.hidden = false; },
       code: (c) => code.set(c),
@@ -411,7 +411,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       return li;
     };
     const wait = el('span', { class: 'ob-gs-wait', text: '로그인 주소를 받는 중…' });
-    const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener', text: '브라우저 열기 ↗', hidden: true });
+    const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener', glyph: '브라우저 열기 ↗', hidden: true });
     const code = aiLoginCodeRow();
     const inp = el('input', { class: 'input ob-gs-in', type: 'text', placeholder: '복사한 코드를 여기에 붙여넣으세요', 'aria-label': '인증 코드', spellcheck: 'false' }) as HTMLInputElement;
     const put = el('button', { type: 'button', class: 'btn btn-primary btn-sm ob-gs-put', text: '확인' }) as HTMLButtonElement;
@@ -451,7 +451,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       el('div', { class: 'aiacct-foot' },
         el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', onclick: () => { handle?.stop(); run(true); } }),
         noteEl,
-        el('button', { type: 'button', class: 'ob-linkbtn aiacct-dev', text: '터미널에서 직접 로그인 (개발자용) ↗', onclick: () => openWindow() })));
+        el('button', { type: 'button', class: 'ob-linkbtn aiacct-dev', glyph: '터미널에서 직접 로그인 (개발자용) ↗', onclick: () => openWindow() })));
     return {
       url: (u: string) => { note(''); open.setAttribute('href', u); open.hidden = false; wait.hidden = true; },
       code: (c: string) => code.set(c),
@@ -617,7 +617,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   /** 인라인 터미널(agy·미지) — 주소·코드로 안 끝나므로 그 자리에 터미널을 얹는다. */
   const paintTerminal = async () => {
     const st = el('span', { class: 'aiacct-note', text: '터미널을 여는 중입니다…' });
-    const out = el('a', { class: 'aiacct-pop', target: '_blank', rel: 'noopener', text: '새 탭에서 크게 보기 ↗', hidden: true });
+    const out = el('a', { class: 'aiacct-pop', target: '_blank', rel: 'noopener', glyph: '새 탭에서 크게 보기 ↗', hidden: true });
     const frame = el('iframe', { class: 'aiacct-term', title: '로그인 터미널' }) as HTMLIFrameElement;
     panel.replaceChildren(
       el('div', { class: 'aiacct-termbar' }, st, out),

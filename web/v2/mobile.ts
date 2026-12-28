@@ -25,7 +25,6 @@
 //   · 맨 윗줄 오른쪽에 [모든 앱](⊞, #5820) — 어느 화면에서든 앱 찾기를 연다. 탭 바가 하던 «다른 데로 가는 길» 이 이 단추다.
 //   JS 짝은 이 파일, CSS 짝은 public/styles/50-mobile.css(≤640 블록). 문턱은 PHONE_MQ 하나다.
 import { onPeopleChanged, personAvatarFields } from '../lib/avatar.js';
-import { installSelectionMotion } from '../lib/selection-motion.js';
 import { el, focusMovedIntoFrame, personName, profileAvatar, state, sv } from '../core.js';
 import { ICONS, icon } from './icons.js';
 import { appByKey, appHref, closeLaunchpad, openLaunchpad, setLaunchpadHub } from './apps.js';
@@ -101,7 +100,6 @@ const FOLD_SESSION_STORE = deviceStore('lively_v2_fold_session_side');   // 펼�
 
 /** #v2-root 에 모바일 크롬을 단다. bar 는 root 맨 앞, scrim·tabs 는 맨 뒤에 호출자가 끼운다(그리드 열 순서를 안 건드리게). */
 export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: HTMLElement): MobileChrome {
-  installSelectionMotion(document);
   const mq = window.matchMedia(MOBILE_MQ);
   const pmq = window.matchMedia(PHONE_MQ);
   const isMobile = (): boolean => mq.matches;
@@ -353,7 +351,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     return {
       title: personName(me) || '나', subtitle: String(me.email || ''),
       items: [
-        { action: 'settings', title: '내 설정', symbol: 'gearshape', icon: 'gear', run: () => openMeModal({ tab: 'account' }) },
+        { action: 'settings', title: '내 설정', symbol: 'gearshape', icon: 'gear', run: () => openMeModal() },
         ...(guide ? [{ action: 'guide', title: guide.title, symbol: 'book', icon: 'learn', run: () => { location.hash = appHref(guide); } }] : []),
       ],
       run: () => openMeModal({ tab: 'profile' }),

@@ -75,7 +75,7 @@ export function openUploadFiles(): Promise<void> {
     const note = el('p', { class: 'upf-note', text: UPF_COPY.askBack }) as HTMLElement;
     const closeBtn = el('button', { class: 'btn btn-ghost', type: 'button', text: UPF_COPY.close }) as HTMLButtonElement;
     const delBtn = el('button', { class: 'btn btn-danger', type: 'button', 'data-upf': 'del', text: UPF_COPY.del(0) }) as HTMLButtonElement;
-    const xBtn = el('button', { class: 'upf-x', type: 'button', 'aria-label': UPF_COPY.close, text: '✕' }) as HTMLButtonElement;
+    const xBtn = el('button', { class: 'upf-x', type: 'button', 'aria-label': UPF_COPY.close, glyph: '✕' }) as HTMLButtonElement;
     const box = el('div', { class: 'ov-box upf', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'upfT' },
       el('div', { class: 'upf-h' }, el('h2', { class: 'upf-t', id: 'upfT', text: UPF_COPY.title }), xBtn),
       crumb, status, head, list,
@@ -102,7 +102,7 @@ export function openUploadFiles(): Promise<void> {
       const parts = at.split('/');
       const nodes: Node[] = [el('button', { class: 'upf-cr', type: 'button', text: UPF_COPY.back, onclick: () => go('') })];
       parts.forEach((p, i) => {
-        nodes.push(el('span', { class: 'upf-sep', text: '›', 'aria-hidden': 'true' }));
+        nodes.push(el('span', { class: 'upf-sep', glyph: '›', 'aria-hidden': 'true' }));
         const to = parts.slice(0, i + 1).join('/');
         nodes.push(i === parts.length - 1 ? el('b', { text: p }) : el('button', { class: 'upf-cr', type: 'button', text: p, onclick: () => go(to) }));
       });

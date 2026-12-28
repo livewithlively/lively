@@ -27,6 +27,7 @@ import { dashChips, dashCtl, dashEmpty, dashPopover } from './chrome.js';
 import { projListAddCard, projOpenListFilter, projOpenOvPrefs } from './widget-projects-popovers.js';
 import { dashOpenSessionTab } from './widget-sessions.js';
 import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // 위젯 한 벌의 지역 상태 — 종전 fillProjects 클로저의 let/const 를 그대로 옮겨 담은 것(이름·의미 무변경).
 type ProjCtx = {
@@ -118,7 +119,7 @@ function projRow(ctx: ProjCtx, p) {
   const sess = el('button', { class: 'dash-projrow-more dash-projrow-sess', type: 'button', title: '새 세션 만들기', 'aria-label': '새 세션 만들기' }, dashSessAddIcon());
   sess.addEventListener('click', (e: any) => { e.preventDefault(); e.stopPropagation(); openProjectSessionForm(p.id, ctx.reloadAll, '/api/ui/v6/projects/', p.name); });
   // #req 행 맨 뒤 '⋯' — 호버 시 노출. 행 링크로 전파 안 되게 격리. 우클릭도 이 단추를 대신 누른다.
-  const more = el('button', { class: 'dash-projrow-more', type: 'button', title: '프로젝트 메뉴', 'aria-label': '프로젝트 메뉴', text: '⋯' });
+  const more = el('button', { class: 'dash-projrow-more', type: 'button', title: '프로젝트 메뉴', 'aria-label': '프로젝트 메뉴', glyph: '⋯' });
   more.addEventListener('click', (e: any) => { e.preventDefault(); e.stopPropagation(); openProjRowMenu(more, p, ctx); });
   // 행 클릭 = 페이지 이동 대신 **상세 팝업**(내용 그대로·모달 내부 스크롤). href 는 남겨둬서 ⌘/Ctrl/중클릭·새 탭은 기존대로 전체 페이지로.
   //  행 안의 상태점·태스크칩·세션배지·⋯ 는 이미 각자 preventDefault/stopPropagation 하므로 여기까지 오지 않는다.
@@ -138,7 +139,7 @@ function projInlineAdd(ctx: ProjCtx, listId, countEl?) {
   const row = el('div', { class: 'pjv-addrow dash-addrow' });
   // 대시보드 프로젝트 행(projRow)은 상태아이콘이 셀 맨앞(체크박스·캐럿 자리 없음) — 추가행도 동일하게 spacer/caret 없이 맞춰 ＋가 상태점과 같은 들여쓰기에 오게(#670).
   const trigger = el('button', { class: 'pjv-addrow-trigger', type: 'button' },
-    el('span', { class: 'pjv-addrow-plus', text: '＋' }), el('span', { text: '프로젝트' }));
+    el('span', { class: 'pjv-addrow-plus', glyph: '＋' }), el('span', { text: '프로젝트' }));
   const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('프로젝트 이름', '프로젝트 이름을 적고 Enter (취소는 Esc)'), maxlength: '200', spellcheck: 'false', autocomplete: 'off' });
   const collapse = () => { row.classList.remove('editing'); row.replaceChildren(trigger); };
   // Enter / 바깥클릭 → **설정 팝업 없이 바로 생성**(#1130). 프로젝트 탭 추가행(pjvProjAddRow, #1067)과 동일 —
@@ -221,8 +222,8 @@ function projGroup(ctx: ProjCtx, listId, l, rawAll) {
   const isUn = !listId;
   const body = el('div', { class: 'pjv-tgroup-body' });
   let open = true;
-  const caret = el('button', { class: 'pjv-tgroup-caret', type: 'button', text: '▾', 'aria-expanded': 'true' });
-  const setOpen = (o) => { open = o; caret.textContent = o ? '▾' : '▸'; caret.setAttribute('aria-expanded', String(o)); body.hidden = !o; };
+  const caret = el('button', { class: 'pjv-tgroup-caret', type: 'button', glyph: '▾', 'aria-expanded': 'true' });
+  const setOpen = (o) => { open = o; setGlyph(caret, o ? '▾' : '▸'); caret.setAttribute('aria-expanded', String(o)); body.hidden = !o; };
   caret.onclick = (e) => { e.stopPropagation(); setOpen(!open); };
   const dot = isUn
     ? el('span', { class: 'pjv-list-dot', style: 'background:' + ((l && l.color) || 'var(--muted-3)'), 'aria-hidden': 'true' })
@@ -296,7 +297,7 @@ function projBlock(ctx: ProjCtx, listId, l, arr) {
     dashReorderList(ctx.currentOrder, ctx.dragListId, listId, after); ctx.draw();
   });
   // 이 개요 카드 숨기기(#671) — hover ✕. 기기별 저장·즉시 재렌더. 카드 선택/드래그로 새지 않게 이벤트 격리.
-  const hideBtn = el('button', { class: 'dash-ov-hide', type: 'button', title: '이 카드 숨기기', 'aria-label': name + ' 개요 카드 숨기기', text: '✕' });
+  const hideBtn = el('button', { class: 'dash-ov-hide', type: 'button', title: '이 카드 숨기기', 'aria-label': name + ' 개요 카드 숨기기', glyph: '✕' });
   hideBtn.addEventListener('mousedown', (e: any) => e.stopPropagation()); // 드래그 시작 방지
   hideBtn.addEventListener('click', (e: any) => { e.stopPropagation(); e.preventDefault(); ctx.setListShown(Number(listId), false); ctx.draw(); });
   card.append(hideBtn);

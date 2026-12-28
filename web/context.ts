@@ -128,7 +128,7 @@ async function sourcesScreen(b: HTMLElement): Promise<void> {
 /** 새 소스 만들기(수집 방식 프리셋) — 수집기 화면의 하위 갈래. 돌아갈 길을 화면이 준다. */
 async function presetsScreen(b: HTMLElement): Promise<void> {
   await stack(b, [
-    (h) => { h.replaceChildren(el('p', { class: 'admin-hint' }, el('a', { href: '#/context/sources', text: '‹ ' + CTX_TAB.sources + '으로' }))); },
+    (h) => { h.replaceChildren(el('p', { class: 'admin-hint' }, el('a', { href: '#/context/sources', glyph: ['‹', CTX_TAB.sources + '으로'] }))); },
     (h) => collectorPresetEditor(h),
   ]);
 }

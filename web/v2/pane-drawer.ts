@@ -95,7 +95,7 @@ export function openAppDrawer(anchor: HTMLElement, o: DrawerOpts): DrawerHandle 
           el('span', { class: 'pn-dock-tile-ic' }, it.ic()),
           el('span', { class: 'pn-dock-tile-n', text: it.name }),
           el('span', { class: 'pn-dock-tile-dot', 'aria-hidden': 'true' }),
-          it.more ? el('span', { class: 'pn-adraw-plus', 'aria-hidden': 'true', text: '+' }) : null) as HTMLElement;
+          it.more ? el('span', { class: 'pn-adraw-plus', 'aria-hidden': 'true', glyph: '+' }) : null) as HTMLElement;
         if (!it.off) {
           const k = shown.length; shown.push(it); tiles.push(b);
           b.addEventListener('click', () => pick(it));

@@ -6,6 +6,7 @@ import { overlayBox } from '../learn.js';
 import { openEmojiPicker } from '../page-decor.js';
 import { CALLOUT_COLORS } from './model.js';
 import type { EditorCtx } from './context.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 export function createRender(ctx: EditorCtx) {
   // 늦은 바인딩 별칭(context.ts 참조) — 다른 모듈이 ctx 에 나중에 채우므로 호출 시점에 해석한다.
@@ -38,7 +39,7 @@ export function createRender(ctx: EditorCtx) {
     const block = el('div', { class: 'be-block', 'data-type': d.type });
     const handle = el('button', { class: 'be-handle', type: 'button', tabindex: '-1', draggable: 'true',
       title: '드래그해서 이동', text: '⋮⋮' });
-    const add = el('button', { class: 'be-addbtn', type: 'button', tabindex: '-1', title: '아래에 블록 추가', text: '＋' });
+    const add = el('button', { class: 'be-addbtn', type: 'button', tabindex: '-1', title: '아래에 블록 추가', glyph: '＋' });
     block.append(el('div', { class: 'be-gutter', contenteditable: 'false' }, add, handle));
     const main = el('div', { class: 'be-main' });
     block.append(main);
@@ -121,9 +122,9 @@ export function createRender(ctx: EditorCtx) {
         block.dataset.label = d.label || d.name || '';
         main.append(el('a', { class: 'md-pagecard be-pagecard', contenteditable: 'false', tabindex: '0',
           href: '#/k/' + encodeURIComponent(d.name || '') },
-          el('span', { class: 'md-pagecard-ic', 'aria-hidden': 'true', text: '📄' }),
+          el('span', { class: 'md-pagecard-ic', 'aria-hidden': 'true', glyph: '📄' }),
           el('span', { class: 'md-pagecard-title', text: d.label || d.name || '' }),
-          el('span', { class: 'md-pagecard-arrow', 'aria-hidden': 'true', text: '↗' })));
+          el('span', { class: 'md-pagecard-arrow', 'aria-hidden': 'true', glyph: '↗' })));
         addRowDelete(block);
         break;
       }
@@ -160,14 +161,14 @@ export function createRender(ctx: EditorCtx) {
         // #657n 토글 — 요약(텍스트) + 접히는 자식 블록 스택(중첩 에디터 영역, 재귀 makeBlock).
         block.dataset.open = '1';
         const caret = el('button', { class: 'be-toggle-caret', type: 'button', contenteditable: 'false',
-          title: '접기/펼치기', text: '▾' });
+          title: '접기/펼치기', glyph: '▾' });
         const kids = el('div', { class: 'be-togglekids' });
         const children = (d.children && d.children.length) ? d.children : [{ type: 'p', text: '' }];
         for (const c of children) kids.append(makeBlock(c));
         caret.onclick = () => {
           const open = block.dataset.open !== '1';
           block.dataset.open = open ? '1' : '';
-          caret.textContent = open ? '▾' : '▸';
+          setGlyph(caret, open ? '▾' : '▸');
         };
         main.append(el('div', { class: 'be-toggle' },
           el('div', { class: 'be-toggle-row' }, caret, textDiv('be-togglesum', d.summary || '', '토글 제목')),
@@ -195,7 +196,7 @@ export function createRender(ctx: EditorCtx) {
 
   // 구분선/raw/카드/컬렉션 블록 hover ✕ 삭제 버튼.
   function addRowDelete(block: HTMLElement) {
-    const x = el('button', { class: 'be-block-x', type: 'button', title: '블록 삭제', text: '✕' });
+    const x = el('button', { class: 'be-block-x', type: 'button', title: '블록 삭제', glyph: '✕' });
     x.onclick = () => deleteBlock(block);
     block.append(x);
   }
@@ -215,7 +216,7 @@ export function createRender(ctx: EditorCtx) {
     const a = collAttrsOf(block);
     const label = (a.category ? '분류 ' + a.category : '전체') + (a.type ? ' · ' + (COLL_TYPE_LABEL[a.type] || a.type) : '')
       + ' · ' + a.limit + '개' + (a.sort === 'title' ? ' · 제목순' : ' · 최신순');
-    const gear = el('button', { class: 'be-coll-gear', type: 'button', title: '컬렉션 조건 설정', text: '⚙ 설정' });
+    const gear = el('button', { class: 'be-coll-gear', type: 'button', title: '컬렉션 조건 설정', glyph: '⚙ 설정' });
     gear.onclick = () => openCollectionConfig(block, wrap, gear);
     wrap.replaceChildren(
       el('div', { class: 'be-coll-head' },
@@ -297,7 +298,7 @@ export function createRender(ctx: EditorCtx) {
         if (!entries.length) { results.replaceChildren(el('div', { class: 'empty', text: '결과 없음' })); return; }
         results.replaceChildren(...entries.map((e) => el('div', { class: 'row', role: 'button', tabindex: '0', style: 'cursor:pointer',
           onclick: () => pick(e) },
-          el('div', { class: 'row-title', text: (e.icon || '📄') + ' ' + (e.title || e.name) }),
+          el('div', { class: 'row-title', ...(e.icon ? { text: e.icon + ' ' + (e.title || e.name) } : { glyph: ['📄', e.title || e.name] }) }),
           e.searchable === false ? el('div', { class: 'row-meta', text: '검색 제외' }) : null)));
       } catch (_) { results.replaceChildren(el('div', { class: 'empty', text: '검색 실패' })); }
     }

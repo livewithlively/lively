@@ -57,7 +57,7 @@ function feedTargetCard(t, categories, rerender) {
     el('span', { class: 'pill' + (t.state === 'active' ? ' pill-ok' : ''), text: t.state === 'active' ? '활성' : '일시중지' }),
     el('span', { class: 'pill', text: '카드 ' + (t.card_count || 0) })));
   card.append(el('div', { class: 'mini-meta' },
-    el('a', { href: notionUrl, target: '_blank', rel: 'noopener', text: '노션에서 열기 ↗' }),
+    el('a', { href: notionUrl, target: '_blank', rel: 'noopener', glyph: '노션에서 열기 ↗' }),
     el('span', { text: t.exclude_registered ? '  · 인바운드 제외됨(안전)' : '  · ⚠ 인바운드 제외 미등록 — 재수집 위험' })));
 
   // all_categories 토글
@@ -170,7 +170,7 @@ async function projectOutboundEditor(detail, data) {
       container ? el('span', { class: 'mini-meta', text: '컨테이너 리스트: ' + container }) : el('span', { class: 'pill', text: '⚠ 컨테이너 미설정' }),
       //  종전 링크는 #/system/connectors 였다 — 그 화면은 #1419 에서 없어졌고 옛 URL 이 리다이렉트로 여기 오고 있었다.
       //   앱 상세에서도 뜨는 칸이라 한 번 더 튕기지 않게 도착지를 바로 가리킨다.
-      el('span', { text: '  ' }), el('a', { href: '#/context/sources/collectors', text: '수집 설정 열기 →' }))));
+      el('span', { text: '  ' }), el('a', { href: '#/context/sources/collectors', glyph: '수집 설정 열기 →' }))));
 
   // GitHub Issues · Jira — 아웃바운드 어댑터 미구현. **관리 화면에서만** 알린다: 여기는 '어느 도구로 내보낼 수
   //  있나'를 한눈에 보는 자리라 아직 없는 것도 알 값어치가 있지만, 클릭업 앱 상세(#2556)에서는 남의 앱 이야기다.

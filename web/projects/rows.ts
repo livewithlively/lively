@@ -36,6 +36,7 @@ import { pjvFolderDrag, pjvLocalSortOverride, pjvProjClosedView, pjvReloadKeepSc
 import { PJV_STATUS_CATS, pjvCatMeta, pjvCustomStatusDot, pjvFmtDate, pjvListIsCustomStatus, pjvListStatusDefs, pjvNativeStatusColor, pjvNativeStatusOf, pjvProjStatusMeta, pjvRegisterProjList, pjvResolveProjStatus, pjvStatusIcon, pjvStatusIconBtn, pjvStatusIconStd, pjvStatusReg } from './status.js';
 import { pjvAssigneeControl, pjvDueControl, pjvMemberDirectory, pjvPatchTask, pjvPriorityControl, pjvSaveProjMembers, pjvSaveTask, pjvStatusControl } from './task-controls.js';
 import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // 상태 그룹 렌더(사이드바 본문) — 단일 리스트 선택이고 커스텀 상태면 각 상태를 그룹으로(스크린샷),
 //  아니면(전체/폴더/미분류/기본 리스트) 표준 3버킷. #475.
@@ -352,7 +353,7 @@ function pjvProjTeamControl(currentMembers, applyIds, lead?: string, proj?: any)
         const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
           personFace(m.id, 'pjv-ava', m.display_name || m.id),
           el('span', { class: 'pjv-asg-mname', text: m.display_name || m.id }),
-          el('span', { class: 'pjv-asg-check', text: on ? '✓' : '' }));
+          el('span', { class: 'pjv-asg-check', glyph: on ? '✓' : '' }));
         item.onclick = (ev) => { ev.stopPropagation(); const cur = members.map((x) => x.id); setIds(on ? cur.filter((x) => x !== m.id) : [...cur, m.id]); };
         return item;
       }));
@@ -383,7 +384,7 @@ function pjvProjMenuRows(p, reload, canDelete, lists?): CtxRow[] {
 }
 // 행 끝 ⋯ — 우클릭도 이 단추를 대신 누른다(classic-ctx 의 pboard).
 function pjvProjMore(p, reload, canDelete) {
-  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '프로젝트 메뉴', text: '⋯' });
+  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '프로젝트 메뉴', glyph: '⋯' });
   btn.onclick = (e) => { e.stopPropagation(); showRowMenu(btn, pjvProjMenuRows(p, reload, canDelete), { title: String(p.name || ''), sub: '프로젝트' }); };
   return btn;
 }
@@ -423,7 +424,7 @@ function pjvProjSessionCell(p, reload) {
     const close = pjvPopover(btn, menu);
     // '＋ 새 세션 만들기' — 프로젝트로 안 들어가고 그 자리에서 새 세션 생성 폼. (활성·비활성 공통 항목)
     const addItem = el('button', { class: 'pjv-menu-item pjv-sess-add', type: 'button' },
-      el('span', { class: 'pjv-sess-ico pjv-sess-add-ico', text: '＋' }),
+      el('span', { class: 'pjv-sess-ico pjv-sess-add-ico', glyph: '＋' }),
       el('span', { text: '새 세션 만들기' }));
     addItem.onclick = (ev) => { ev.stopPropagation(); close(); openCreate(); };
     if (!active) {
@@ -482,7 +483,7 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
   if (select) {
     if (selectable) {
       const cb = el('button', { class: 'pjv-proj-check', type: 'button', 'aria-label': '선택', 'aria-checked': 'false' });
-      const apply = (on) => { cb.classList.toggle('on', on); cb.textContent = on ? '✓' : ''; cb.setAttribute('aria-checked', on ? 'true' : 'false'); };
+      const apply = (on) => { cb.classList.toggle('on', on); setGlyph(cb, on ? '✓' : ''); cb.setAttribute('aria-checked', on ? 'true' : 'false'); };
       apply(select.ids.has(p.id));
       cb.onclick = (e) => {
         e.stopPropagation();
@@ -507,7 +508,7 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
   const nTasks = Number(p.task_count || 0);
   const canExpand = !select && !!taskCtx && nTasks > 0;
   const caret = canExpand
-    ? el('button', { class: 'pjv-trow-caret', type: 'button', 'aria-expanded': 'false', text: '▸', title: nTasks + '개 태스크' })
+    ? el('button', { class: 'pjv-trow-caret', type: 'button', 'aria-expanded': 'false', glyph: '▸', title: nTasks + '개 태스크' })
     : el('span', { class: 'pjv-trow-caret empty', 'aria-hidden': 'true' });
   // 프로젝트 태그 칩(클릭업식) — task_tag_link 를 project.id 로 사용. 칩 호버 시 × 로 제거(pjvRowTagsEl). 최대 2 + "+N".
   const ptagsEl = pjvRowTagsEl(p, reload);
@@ -574,7 +575,7 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
       loading = false;
     };
     const setOpen = (o) => {
-      open = o; caret.textContent = o ? '▾' : '▸'; caret.setAttribute('aria-expanded', o ? 'true' : 'false'); subBox.hidden = !o;
+      open = o; setGlyph(caret, o ? '▾' : '▸'); caret.setAttribute('aria-expanded', o ? 'true' : 'false'); subBox.hidden = !o;
       if (o && !loaded) doLoad();
     };
     caret.onclick = (e) => { e.stopPropagation(); setOpen(!open); };
@@ -599,7 +600,7 @@ function pjvProjTaskRow(projectId, t, members, reload, depth, boardFields) {
 
   let open = false;
   const caret = subs.length
-    ? el('button', { class: 'pjv-trow-caret', type: 'button', 'aria-expanded': 'false', text: '▸' })
+    ? el('button', { class: 'pjv-trow-caret', type: 'button', 'aria-expanded': 'false', glyph: '▸' })
     : el('span', { class: 'pjv-trow-caret empty', 'aria-hidden': 'true' });
 
   const tagsEl = pjvRowTagsEl(t, reload);
@@ -627,7 +628,7 @@ function pjvProjTaskRow(projectId, t, members, reload, depth, boardFields) {
   subBox.hidden = true;
   if (subs.length && depth < 4) {
     for (const s of subs) subBox.append(pjvProjTaskRow(projectId, s, members, reload, depth + 1, boardFields));
-    const toggle = () => { open = !open; caret.textContent = open ? '▾' : '▸'; caret.setAttribute('aria-expanded', open ? 'true' : 'false'); subBox.hidden = !open; };
+    const toggle = () => { open = !open; setGlyph(caret, open ? '▾' : '▸'); caret.setAttribute('aria-expanded', open ? 'true' : 'false'); subBox.hidden = !open; };
     caret.onclick = toggle;
     if (subcountEl) {
       subcountEl.onclick = (e) => { e.stopPropagation(); toggle(); };
@@ -681,9 +682,9 @@ function pjvProjGroup(label, statusKey, list, reload, select, canDelete, withCol
   const gid = statusDef ? statusDef.key : (statusKey || label);
   let gopen = pjvGrpOpenGet(listId, gid);
   body.hidden = !gopen;   // 저장된 상태가 접힘이면 로드 시점부터 접혀 보이게
-  const gcaret = el('button', { class: 'pjv-tgroup-caret', type: 'button', text: gopen ? '▾' : '▸', 'aria-expanded': String(gopen) });
+  const gcaret = el('button', { class: 'pjv-tgroup-caret', type: 'button', glyph: gopen ? '▾' : '▸', 'aria-expanded': String(gopen) });
   gcaret.onclick = () => {
-    gopen = !gopen; gcaret.textContent = gopen ? '▾' : '▸';
+    gopen = !gopen; setGlyph(gcaret, gopen ? '▾' : '▸');
     gcaret.setAttribute('aria-expanded', gopen ? 'true' : 'false'); body.hidden = !gopen;
     pjvGrpOpenSet(listId, gid, gopen);   // 접힘/펼침 저장 → 다음 새로고침에 반영
   };
@@ -736,7 +737,7 @@ function pjvProjAddRow(statusKey, reload, body, countEl, fields, select, canDele
   //  '＋ 프로젝트' 가 헤더 파이 아이콘·라벨보다 왼쪽으로 어긋났다. 헤더 title-cell 과 동일한 선두 spacer 로 정렬.
   const trigger = el('button', { class: 'pjv-addrow-trigger', type: 'button', 'data-tour': 'pd-new-project' },   // #853 '프로젝트 체험' 투어 앵커
     el('span', { class: 'pjv-row-check-spacer', 'aria-hidden': 'true' }),
-    el('span', { class: 'pjv-addrow-plus', text: '＋' }), el('span', { text: '프로젝트' }));
+    el('span', { class: 'pjv-addrow-plus', glyph: '＋' }), el('span', { text: '프로젝트' }));
   const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('프로젝트 이름', '프로젝트 이름을 적고 Enter (취소는 Esc)'), maxlength: '200', spellcheck: 'false', autocomplete: 'off' });
   // 생성 전 드래프트 — 팀원·마감·우선순위를 그 자리(인라인 셀)에서 지정해 생성 직후 한 번에 반영(태스크 추가행 pjvAddRow 와 동형).
   const draft: any = { memberIds: [], due_date: null, priority: null };

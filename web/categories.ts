@@ -18,6 +18,7 @@ import { skeleton } from './learn.js';
 import { confirmDialog, hasScope } from './admin.js';
 import { copyText } from './ui-primitives.js';
 import { catGroupName, categoryGroupSelect, fetchCategoryGroups, openCategoryForm, type CatGroup } from './category-form.js';
+import { setGlyph } from './lib/glyph-icon.js';
 
 // 분류축이 0개인 조직에 줄 착지점(#1618) — AI 에게 맡기는 프롬프트.
 //  스킬 이름을 문장에 박는 이유: 하네스가 그 이름으로 절차(정의 규격·경계 문장·이동 규칙)를 찾아간다.
@@ -139,7 +140,7 @@ function emptyTaxonomyCard(canEdit: boolean) {
       el('span', { text: '아래 문장을 그대로 주면 우리가 하는 일을 훑어 분류축을 제안합니다. 만들기 전에 목록을 보여주고 확인을 받습니다.' })),
     el('div', { class: 'mini-meta', style: 'gap:8px;margin-top:8px' },
       copy,
-      el('a', { class: 'btn btn-ghost btn-sm', href: '#/terminal', target: '_blank', rel: 'noopener', text: 'AI 세션 열기 ↗' })),
+      el('a', { class: 'btn btn-ghost btn-sm', href: '#/terminal', target: '_blank', rel: 'noopener', glyph: 'AI 세션 열기 ↗' })),
     pre,
     el('p', { class: 'admin-hint', style: 'margin-top:12px', text: '직접 만들려면 아래 공간별 [+ 추가] 를 쓰세요.' }));
   return card;
@@ -161,7 +162,7 @@ interface CatCtx { canEdit: boolean; repos: string[]; reload: () => void; groups
 // 분류 만들기 버튼 — 구획마다 두면 «어느 묶음으로 들어가나» 를 버튼마다 다시 물어야 해서, 만들기는
 //  머리 한 자리에 두고 묶음은 폼 안에서 고르게 한다.
 function addCategoryBtn(ctx: CatCtx) {
-  return el('button', { class: 'btn btn-ghost btn-sm wikicat-add', type: 'button', text: '+ 추가',
+  return el('button', { class: 'btn btn-ghost btn-sm wikicat-add', type: 'button', glyph: '+ 추가',
     onclick: () => openCategoryForm(null, ctx.reload, { repos: ctx.repos, groups: ctx.groups }) });
 }
 
@@ -199,7 +200,7 @@ function addBundleBtn(ctx: CatCtx) {
   const first = !ctx.groups.length;   // 평면 화면(묶음 0개)에서는 «무엇이 일어나는지» 를 라벨이 말해야 한다
   function shut() {
     host.replaceChildren(el('button', { class: 'btn btn-ghost btn-sm', type: 'button',
-      text: first ? '묶음으로 묶어 보기' : '+ 묶음 추가',
+      glyph: first ? '묶음으로 묶어 보기' : '+ 묶음 추가',
       title: first ? '분류를 화면에서 갈라 보여 줄 이름표를 만듭니다' : '새 묶음을 맨 뒤에 만듭니다',
       onclick: open }));
   }
@@ -305,7 +306,7 @@ function bundleSection(g: CatGroup | null, items: any[], collapsed: Set<string>,
   const countTxt = '분류 ' + items.length + '개' + (hasCounts ? ' · 지식 ' + fmtNum(kn) + '건' : '');
 
   const tw = el('button', { class: 'wikicat-bundle-tw', type: 'button', 'aria-expanded': 'true',
-    title: '이 구획을 접거나 폅니다', 'aria-label': nm + ' 구획 접기·펼치기', text: '▾' });
+    title: '이 구획을 접거나 폅니다', 'aria-label': nm + ' 구획 접기·펼치기', glyph: '▾' });
   const title = el('span', { class: 'wikicat-grouptitle', text: nm,
     ...(g && g.hint ? { title: g.hint } : {}) });
   const nameWrap = el('span', { class: 'wikicat-bundle-name' }, title);
@@ -330,7 +331,7 @@ function bundleSection(g: CatGroup | null, items: any[], collapsed: Set<string>,
   const setOpen = (open: boolean) => {
     rows.hidden = !open;
     if (note) note.hidden = !open;
-    tw.textContent = open ? '▾' : '▸';
+    setGlyph(tw, open ? '▾' : '▸');
     tw.setAttribute('aria-expanded', String(open));
   };
   setOpen(!collapsed.has(key));
@@ -351,10 +352,10 @@ function bundleSection(g: CatGroup | null, items: any[], collapsed: Set<string>,
     acts.append(
       el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '이름 고치기',
         onclick: () => startBundleRename(g, nameWrap, title, acts, ctx) }),
-      el('button', { class: 'btn btn-ghost btn-sm wikicat-bundle-move', type: 'button', text: '▲',
+      el('button', { class: 'btn btn-ghost btn-sm wikicat-bundle-move', type: 'button', glyph: '▲',
         title: '위로 올립니다', 'aria-label': nm + ' 위로 올리기',
         disabled: idx === 0, onclick: () => moveBundle(ctx.groups, idx, -1, ctx.reload) }),
-      el('button', { class: 'btn btn-ghost btn-sm wikicat-bundle-move', type: 'button', text: '▼',
+      el('button', { class: 'btn btn-ghost btn-sm wikicat-bundle-move', type: 'button', glyph: '▼',
         title: '아래로 내립니다', 'aria-label': nm + ' 아래로 내리기',
         disabled: idx === ctx.groups.length - 1, onclick: () => moveBundle(ctx.groups, idx, 1, ctx.reload) }),
       el('button', { class: 'btn btn-ghost btn-sm btn-text-danger', type: 'button', text: '지우기',

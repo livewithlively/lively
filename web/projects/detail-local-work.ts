@@ -11,7 +11,7 @@ import { overlayBox } from '../learn.js';
 //  로컬에서 만들어 준다(renderLocalWorkCommand) — work.mjs 가 공유폴더 pull·레포·.lively 마커·실행까지 자동.
 function openLocalWorkModal(id, p, opts?) {
   const form = el('div', { class: 'proj-settings lw' });
-  const back = overlayBox('💻 내 컴퓨터에서 작업: ' + p.name, form);
+  const back = overlayBox('내 컴퓨터에서 작업: ' + p.name, form);
   const box = back.querySelector('.ov-box'); if (box) box.classList.add('ov-box-wide');
   const inputStyle = 'width:100%;padding:6px 8px;font:inherit;box-sizing:border-box';
   const block = (title, hint, ...controls) => el('section', { class: 'ps-block' },
@@ -96,7 +96,7 @@ function openLocalWorkModal(id, p, opts?) {
     rmBtn.onclick = () => { rowEl.remove(); rows = rows.filter((r) => r !== rowObj); regen(); };
     branchVis(); reposWrap.append(rowEl); regen();
   };
-  const addRepoBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '+ 레포 추가', onclick: () => addRow() });
+  const addRepoBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '+ 레포 추가', onclick: () => addRow() });
 
   // 카탈로그(모델·자동승인) 로드
   (async () => {

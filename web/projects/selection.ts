@@ -32,6 +32,7 @@ import { effortKo, flagChoices, providerLabel, refreshNodes, runCatalog, type Ru
 import { nodePickDefault, nodePickNeeded, pickRunNode } from '../v2/node-pick.js';   // #6023 «클로드로 실행» 의 컴퓨터 칩
 import { runPrefs, type RunNode } from '../v2/run-prefs.js';   // #1758 — 제공자·모델·추론강도(홈 입력창과 같은 말·같은 표)
 import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // ════════════════════════════════════════════════════════════════════════════
 // 클릭업식 다중선택 — 행 호버 시 좌측 체크박스 + 제목 우측 아이콘 3개(추가·태그·이름변경),
@@ -73,7 +74,7 @@ function pjvBulkNodeChip() {
       const got = await pickRunNode(b, { title: '클로드로 실행할 컴퓨터', name: pjvSel.ids.size + '개 태스크', go: '이 컴퓨터로', harness });
       if (typeof got === 'string') { pjvBulkNode = got; pjvSelRenderBar(); }
     } },
-    el('span', { text: '🖥 ' + name + ' ▾' }));
+    el('span', { glyph: [name, '▾'] }));
 }
 function pjvSelReset() {
   pjvBulkNode = undefined;
@@ -128,7 +129,7 @@ function pjvSelRenderBar() {
     el('div', { class: 'pjv-bulk-count' },
       el('span', { class: 'pjv-bulk-n', text: String(n) }),
       el('span', { class: 'pjv-bulk-lbl', text: (isTask ? '태스크' : '프로젝트') + ' 선택됨' }),
-      el('button', { class: 'pjv-bulk-x', type: 'button', title: '선택 해제 (Esc)', text: '✕', onclick: () => pjvSelReset() })),
+      el('button', { class: 'pjv-bulk-x', type: 'button', title: '선택 해제 (Esc)', glyph: '✕', onclick: () => pjvSelReset() })),
     el('div', { class: 'pjv-bulk-actions' },
       mk('상태', 'status', pjvBulkStatus),
       mk('담당자', 'assignee', pjvBulkAssignee),
@@ -340,7 +341,7 @@ async function pjvBulkRunDefaultsModal(ctx) {
   let whereVal: 'web' | 'local' = d.where === 'local' ? 'local' : 'web';
   const whereBtns: Record<string, any> = {};
   const whereSeg = el('div', { class: 'where-pill' }, ...[
-    { k: 'web', t: '☁️ 웹' }, { k: 'local', t: '💻 내 PC' },
+    { k: 'web', t: '웹' }, { k: 'local', t: '내 PC' },
   ].map((w) => {
     const b = el('button', { class: 'where-pill-btn' + (w.k === whereVal ? ' on' : ''), type: 'button', text: w.t });
     b.onclick = (e: any) => {
@@ -421,14 +422,14 @@ async function pjvBulkRunDefaultsModal(ctx) {
     el('div', { class: 'caption', text: '내 컴퓨터에서 실행할 때 아래 저장소를 준비합니다. 이미 있으면 그대로 씁니다. 코드 작업이 아니면 그대로 두세요. 필요해지면 세션이 가져옵니다.' }),
     el('div', { class: 'term-checks' }, wtRow),
     repoBox);
-  const repoCaret = el('span', { class: 'term-fold-caret', text: '▸' });
+  const repoCaret = el('span', { class: 'term-fold-caret', glyph: '▸' });
   const repoToggle = el('button', { class: 'term-fold', type: 'button' }, repoCaret, el('b', { text: '코드 저장소 준비' }),
     el('span', { class: 'term-fold-sum', text: ' · 내 PC 실행에만 적용' }));
   repoToggle.onclick = (e: any) => {
     e.preventDefault();
     const o = repoBody.hasAttribute('hidden');
     if (o) repoBody.removeAttribute('hidden'); else repoBody.setAttribute('hidden', '');
-    repoCaret.textContent = o ? '▾' : '▸';
+    setGlyph(repoCaret, o ? '▾' : '▸');
   };
   const repoField = el('div', {}, repoToggle, repoBody);
   const syncRepoField = () => { repoField.style.display = whereVal === 'local' ? '' : 'none'; };
@@ -520,7 +521,7 @@ async function pjvBulkAssignee(anchor) {
       const on = picked.has(m.id);
       const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
         personFace(m.id, 'pjv-ava', m.name),
-        el('span', { class: 'pjv-asg-mname', text: m.name }), el('span', { class: 'pjv-asg-check', text: on ? '✓' : '' }));
+        el('span', { class: 'pjv-asg-mname', text: m.name }), el('span', { class: 'pjv-asg-check', glyph: on ? '✓' : '' }));
       item.onclick = (e) => { e.stopPropagation(); if (on) picked.delete(m.id); else picked.add(m.id); render(); };
       menu.append(item);
     }
@@ -899,7 +900,7 @@ async function pjvTagPopover(anchor, t, reload) {
     for (const tg of all) {
       const on = cur.has(tg.id);
       const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
-        el('span', { class: 'pjv-tm-tagdot', style: 'background:' + (tg.color || PJV_TAG_NONE) }), el('span', { text: tg.name }), el('span', { class: 'pjv-asg-check', text: on ? '✓' : '' }));
+        el('span', { class: 'pjv-tm-tagdot', style: 'background:' + (tg.color || PJV_TAG_NONE) }), el('span', { text: tg.name }), el('span', { class: 'pjv-asg-check', glyph: on ? '✓' : '' }));
       item.onclick = async (e) => {
         e.stopPropagation();
         try {
@@ -944,7 +945,7 @@ function pjvRowTagsEl(row, reload) {
     wrap.replaceChildren();
     const cur = row.tags || [];
     for (const tg of cur.slice(0, 2)) {
-      const x = el('button', { class: 'pjv-trow-tag-x', type: 'button', title: '태그 제거', text: '✕' });
+      const x = el('button', { class: 'pjv-trow-tag-x', type: 'button', title: '태그 제거', glyph: '✕' });
       x.onclick = (e) => { e.stopPropagation(); removeTag(tg); };
       wrap.append(el('span', { class: 'pjv-trow-tag', style: '--tag:' + (tg.color || PJV_TAG_NONE), title: tg.name },
         el('span', { class: 'pjv-trow-tag-name', text: tg.name }), x));

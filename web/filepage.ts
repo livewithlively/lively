@@ -369,7 +369,7 @@ function nearBox(root: string, items: SameName[]): any {
 function tailActions(root: string, rel: string, kind: 'file' | 'dir', dl?: () => void): any[] {
   const out: any[] = [];
   if (kind === 'file' && dl) {
-    out.push(el('button', { class: 'fpg-btn fpg-btn-primary', type: 'button', text: '⬇ 내려받기', onclick: dl }));
+    out.push(el('button', { class: 'fpg-btn fpg-btn-primary', type: 'button', glyph: '⬇ 내려받기', onclick: dl }));
   }
   out.push(el('button', { class: 'fpg-btn', type: 'button', title: '이 ' + (kind === 'dir' ? '폴더' : '파일') + '의 링크 복사',
     onclick: () => copyFileLink(root, rel, kind) }, shareLinkIcon(15), el('span', { text: '링크 복사' })));
@@ -474,7 +474,7 @@ async function showFile(root: string, rel: string, name: string, entry: Entry, s
     out.body.classList.add('fpg-msg-empty');
     out.body.append(
       el('div', { class: 'fpg-msg-path', text: name + (size ? ' · ' + fmtSize(size) : '') }),
-      el('button', { class: 'fpg-btn fpg-btn-primary fpg-btn-lg', type: 'button', text: '⬇ 내려받기', onclick: dl }));
+      el('button', { class: 'fpg-btn fpg-btn-primary fpg-btn-lg', type: 'button', glyph: '⬇ 내려받기', onclick: dl }));
   }
 }
 

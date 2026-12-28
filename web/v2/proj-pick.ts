@@ -103,7 +103,7 @@ export function openProjPickModal(o: ProjPickOpts & { sessionName: string; curre
     : '어느 프로젝트에도 연결되지 않았습니다';
   const box = el('div', { class: 'ov-box v2-pjmove', role: 'dialog', 'aria-modal': 'true', 'aria-label': '세션 옮기기' },
     el('div', { class: 'ov-head' }, el('h3', { text: '세션 옮기기' }),
-      el('button', { class: 'v2-def-x', type: 'button', 'aria-label': '닫기', text: '✕', onclick: () => close() })),
+      el('button', { class: 'v2-def-x', type: 'button', 'aria-label': '닫기', glyph: '✕', onclick: () => close() })),
     el('div', { class: 'v2-pjmove-facts' }, fact('옮길 세션', o.sessionName), fact('지금 있는 곳', where)),
     ...b.parts);
   const back = el('div', { class: 'ov-back ov-confirm-back' }, box);
