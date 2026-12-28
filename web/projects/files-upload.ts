@@ -265,7 +265,7 @@ function upControl(onPick: (items: UpItem[]) => void, opts?: { className?: strin
   const dirIn = el('input', { type: 'file', multiple: '', webkitdirectory: '', style: 'display:none' });
   fileIn.addEventListener('change', () => { onPick(upFromInput(fileIn)); fileIn.value = ''; });
   dirIn.addEventListener('change', () => { onPick(upFromInput(dirIn)); dirIn.value = ''; });
-  const btn = el('button', { class: (opts && opts.className) || 'btn btn-ghost btn-sm', type: 'button', text: (opts && opts.label) || '＋ 업로드' });
+  const btn = el('button', { class: (opts && opts.className) || 'btn btn-ghost btn-sm', type: 'button', glyph: (opts && opts.label) || '＋ 업로드' });
   btn.onclick = (e) => {
     e.stopPropagation();
     const menu = el('div', { class: 'pjv-menu' });

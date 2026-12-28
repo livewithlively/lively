@@ -44,7 +44,7 @@ export function builderSide(redrawNow: () => void, data: V2Data): AppSide {
       el('div', { class: 'v2-ksp-h' },
         el('button', { class: 'v2-ksp-t', type: 'button', 'aria-expanded': String(open), title: open ? title + ' 접기' : title + ' 펼치기',
           onclick: () => { fold.set(k, !open); redraw(); } },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }), icon(ic, 'v2-ksp-ic'), el('span', { class: 'n', text: title })),
+          el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }), icon(ic, 'v2-ksp-ic'), el('span', { class: 'n', text: title })),
         el('span', { class: 'v2-cnt', text: String(rows.length) })),
       open ? el('div', { class: 'v2-ksp-b' }, ...(rows.length ? rows : [el('p', { class: 'v2-ksp-empty', text: empty })])) : null);
   };

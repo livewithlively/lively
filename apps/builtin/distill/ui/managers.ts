@@ -120,9 +120,9 @@ function findingRow(f: any, reload: () => void) {
   // 대상으로 가는 링크 — 판단하려면 원문을 봐야 한다.
   if (f.target_kind === 'knowledge') {
     card.append(el('a', { class: 'ctx-finding-target', href: '#/k/' + encodeURIComponent(f.target_ref),
-      text: (f.target_title || f.target_ref) + ' →' }));
+      glyph: [f.target_title || f.target_ref, '→'] }));
   } else if (f.target_kind === 'category') {
-    card.append(el('a', { class: 'ctx-finding-target', href: '#/categories', text: `분류축 ${f.target_ref} →` }));
+    card.append(el('a', { class: 'ctx-finding-target', href: '#/categories', glyph: [`분류축 ${f.target_ref}`, '→'] }));
   }
 
   if (f.evidence) {
@@ -204,7 +204,7 @@ export async function renderManagers(host: HTMLElement): Promise<void> {
 
   if (creating) body.append(managerEditor(null, reload));
   else {
-    const add = el('button', { class: 'btn btn-primary', text: '+ 관리기 만들기' });
+    const add = el('button', { class: 'btn btn-primary', glyph: '+ 관리기 만들기' });
     add.addEventListener('click', () => { creating = true; editingKey = null; reload(); });
     body.append(el('div', { class: 'ctx-actions' }, add));
   }

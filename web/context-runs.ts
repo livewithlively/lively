@@ -104,10 +104,10 @@ export function runTile(r: { svc: string | null; glyph: string }, sm = false): H
 const num = (v: number | null): HTMLElement => (v ? el('b', { class: 'num', text: String(v) }) : el('span', { class: 'is-z num', text: '0' }));
 /** 줄 요약 — 수집: 새 자료·바뀐 자료 / 증류: 읽은 → 새 지식·고친 지식 / 카테고리 붙이기: 읽은 → 붙임 / 실패: 사정. */
 export function runSummary(r: AutoRun): HTMLElement {
-  if (!r.ok) return el('span', { class: 'cxr-s is-fail' }, el('i', { class: 'cxr-xm', 'aria-hidden': 'true', text: '✕' }), '실패 · ' + String(r.err || '').split(' — ')[0].slice(0, 60));
+  if (!r.ok) return el('span', { class: 'cxr-s is-fail' }, el('i', { class: 'cxr-xm', 'aria-hidden': 'true', glyph: '✕' }), '실패 · ' + String(r.err || '').split(' — ')[0].slice(0, 60));
   if (r.kind === 'c') return el('span', { class: 'cxr-s' }, el('span', {}, '새 자료 ', num(r.n), ' · 바뀐 자료 ', num(r.mo)));
-  if (r.lane === 'category') return el('span', { class: 'cxr-s' }, el('span', {}, '읽은 지식 ', num(r.read)), el('span', { class: 'cxr-ar', text: '→' }), el('span', {}, '카테고리 붙임 ', num(r.mo)));
-  return el('span', { class: 'cxr-s' }, el('span', {}, '읽은 자료 ', num(r.read)), el('span', { class: 'cxr-ar', text: '→' }), el('span', {}, '새 지식 ', num(r.n), ' · 고친 지식 ', num(r.mo), ...(r.credits ? [' · ', num(Math.round(r.credits)), ' 크레딧'] : [])));
+  if (r.lane === 'category') return el('span', { class: 'cxr-s' }, el('span', {}, '읽은 지식 ', num(r.read)), el('span', { class: 'cxr-ar', glyph: '→' }), el('span', {}, '카테고리 붙임 ', num(r.mo)));
+  return el('span', { class: 'cxr-s' }, el('span', {}, '읽은 자료 ', num(r.read)), el('span', { class: 'cxr-ar', glyph: '→' }), el('span', {}, '새 지식 ', num(r.n), ' · 고친 지식 ', num(r.mo), ...(r.credits ? [' · ', num(Math.round(r.credits)), ' 크레딧'] : [])));
 }
 export const kindTag = (k: RunKind): HTMLElement => el('span', { class: 'cxr-kt' + (k === 'd' ? ' is-d' : ''), text: k === 'c' ? '수집기' : '증류' });
 
@@ -177,12 +177,12 @@ export function calendarPop(anchor: HTMLElement, opt: { range: boolean; sel: [nu
       });
       grid.append(btn);
     }
-    const nav = (n: number): HTMLElement => { const bt: HTMLElement = el('button', { type: 'button', text: n < 0 ? '‹' : '›', 'aria-label': n < 0 ? '이전 달' : '다음 달' }); bt.addEventListener('click', () => { view.setMonth(view.getMonth() + n); render(); }); return bt; };
+    const nav = (n: number): HTMLElement => { const bt: HTMLElement = el('button', { type: 'button', glyph: n < 0 ? '‹' : '›', 'aria-label': n < 0 ? '이전 달' : '다음 달' }); bt.addEventListener('click', () => { view.setMonth(view.getMonth() + n); render(); }); return bt; };
     pop.replaceChildren(
       ...presets.map(([label, s, e]) => {
         const s0 = addDays(t0, -s), e0 = addDays(t0, -e);
         const on = a === s0 && b === e0;
-        const bt: HTMLElement = el('button', { type: 'button', class: 'cxr-pr' }, el('span', { class: 'ck', text: on ? '✓' : '' }), label,
+        const bt: HTMLElement = el('button', { type: 'button', class: 'cxr-pr' }, el('span', { class: 'ck', glyph: on ? '✓' : '' }), label,
           el('small', { text: s === e ? sd(s0) : sd(s0) + ' – ' + sd(e0) }));
         bt.addEventListener('click', () => { opt.onPick(s0, e0); close(); });
         return bt;
@@ -203,7 +203,7 @@ export function menuPop<T>(anchor: HTMLElement, items: Array<{ value: T; label: 
   let close = (): void => {};
   for (const it of items) {
     const bt: HTMLElement = el('button', { type: 'button', class: 'cxr-pr', role: 'option', 'aria-selected': String(it.value === cur) },
-      el('span', { class: 'ck', text: it.value === cur ? '✓' : '' }), it.icon || null, el('span', { class: 'lbl', text: it.label }), it.note ? el('small', { text: it.note }) : null);
+      el('span', { class: 'ck', glyph: it.value === cur ? '✓' : '' }), it.icon || null, el('span', { class: 'lbl', text: it.label }), it.note ? el('small', { text: it.note }) : null);
     bt.addEventListener('click', () => { onPick(it.value); close(); });
     pop.append(bt);
   }
@@ -322,8 +322,8 @@ export interface RunsPanel { root: HTMLElement; setFilter(f: RunFilter): void; /
 export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => void } = {}): RunsPanel {
   const st = { period: 'day' as Period, end: today0(), f: 'all' as RunFilter, seq: 0 };
   const root: HTMLElement = el('section', { class: 'cxr', 'data-f': 'all', 'aria-label': '자동 실행' });
-  const prev: HTMLButtonElement = el('button', { type: 'button', class: 'cxr-stp', 'aria-label': '이전', text: '‹' });
-  const next: HTMLButtonElement = el('button', { type: 'button', class: 'cxr-stp', 'aria-label': '다음', text: '›' });
+  const prev: HTMLButtonElement = el('button', { type: 'button', class: 'cxr-stp', 'aria-label': '이전', glyph: '‹' });
+  const next: HTMLButtonElement = el('button', { type: 'button', class: 'cxr-stp', 'aria-label': '다음', glyph: '›' });
   const lbl: HTMLButtonElement = el('button', { type: 'button', class: 'cxr-stp-lbl', 'aria-haspopup': 'dialog' });
   const seg: HTMLElement = el('div', { class: 'cxr-seg', role: 'tablist', 'aria-label': '기간' }, el('span', { class: 'cxr-seg-ind', 'aria-hidden': 'true' }));
   for (const [p, label] of [['day', '하루'], ['week', '7일'], ['month', '30일']] as Array<[Period, string]>) {
@@ -345,7 +345,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
   const legend: HTMLElement = el('div', { class: 'cxr-legend' },
     lgBtn('all', '전체'), lgBtn('c', '수집기'), lgBtn('d', '증류'), el('span', { class: 'cxr-lsep', 'aria-hidden': 'true' }),
     el('span', {}, el('i', { class: 'cxr-lz', 'aria-hidden': 'true' }), '바뀐 것 없음'),
-    el('span', {}, el('i', { class: 'cxr-xm', 'aria-hidden': 'true', text: '✕' }), '실패'),
+    el('span', {}, el('i', { class: 'cxr-xm', 'aria-hidden': 'true', glyph: '✕' }), '실패'),
     el('span', { class: 'cxr-sched', title: '자동 실행 주기' },
       el('span', { class: 'is-c' }, '수집 ' + jobText(stc.collect?.job)), el('span', { class: 'is-d' }, '증류 ' + jobText(stc.distill?.job))),
     hint);
@@ -387,7 +387,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
     const a: HTMLElement = el('a', { class: 'cxr-row', href: runsHref({ from: dayOf(r.t), to: dayOf(r.t), run: r }), 'aria-expanded': 'false' },
       el('span', { class: 'cxr-t num', text: st.period === 'day' ? hhmm(r.t) : sd(r.t) + ' ' + hhmm(r.t) }), runTile(r),
       el('span', { class: 'cxr-n' }, el('b', { text: r.name, title: r.name }), kindTag(r.kind)), runSummary(r),
-      el('span', { class: 'cxr-chev', 'aria-hidden': 'true', text: '›' }));
+      el('span', { class: 'cxr-chev', 'aria-hidden': 'true', glyph: '›' }));
     const it: HTMLElement = el('div', { class: 'cxr-it', 'data-key': key }, a, el('div', { class: 'cxr-x' }));
     //  누르는 순간의 포커스가 브라우저 스스로 줄을 창 안으로 굴린다 — 그 뒤 reveal 의 계산이 어긋나므로 마우스로 누를 땐 포커스를 주지 않는다(키보드 Tab 은 그대로).
     a.addEventListener('mousedown', (e) => { if (e.button === 0 && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) e.preventDefault(); });
@@ -406,7 +406,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       el('span', { class: 'cxr-n' }, el('i', { class: 'cxr-dot' + (k === 'd' ? ' is-d' : ''), 'aria-hidden': 'true' }),
         el('b', { text: (k === 'c' ? '수집기' : '증류 업무') + (o.machines ? ' ' + o.machines + '개' : '') + ' 자동 실행 요약' })),
       el('span', { class: 'cxr-s' }, el('span', { text: '실행 ' + o.runs.toLocaleString() + '회 · ' + o.text })),
-      el('span', { class: 'cxr-chev', 'aria-hidden': 'true', text: '›' }));
+      el('span', { class: 'cxr-chev', 'aria-hidden': 'true', glyph: '›' }));
   type Item = { key: string; t: number; kind: RunKind; make: () => HTMLElement };
   /** 다섯 줄 안에 두 기계가 다 서게 — 없는 쪽은 그 쪽의 최근 바뀐 실행(있으면) 또는 요약 한 줄이 가장 오래된 줄 자리를 받는다. 줄 수는 늘리지 않는다. */
   const fitBoth = (items: Item[], extra: (k: RunKind) => Item | null, limit = 5): Item[] => {
@@ -590,7 +590,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
     if (openIt) foldRow(true, true);
     lockFeed();
     peekKey = r.key; feed.classList.add('is-peek'); markDot(r.key);
-    const close: HTMLElement = el('button', { type: 'button', class: 'cxr-pk-x', title: '목록으로 (Esc)', 'aria-label': '목록으로', text: '✕' });
+    const close: HTMLElement = el('button', { type: 'button', class: 'cxr-pk-x', title: '목록으로 (Esc)', 'aria-label': '목록으로', glyph: '✕' });
     close.addEventListener('click', () => unpeek(true));
     const list: HTMLElement = el('ul', { class: 'cxrp-il cxr-pk-il' }, el('li', { class: 'is-empty', text: '불러오는 중…' }));
     const detailHref = runsHref({ from: dayOf(r.t), to: dayOf(r.t), run: r });

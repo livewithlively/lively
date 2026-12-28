@@ -49,7 +49,7 @@ export async function renderLiv(view: HTMLElement | null, opts: RenderLivOpts = 
         el('b', { text: '리브' }),
         el('span', { class: 'liv-top-role', text: '워크스페이스 담당자' })),
       opts.embedded ? null : el('a', {
-        class: 'btn btn-sm btn-ghost liv-top-out', href: '#/dashboard', text: '← 라이블리',
+        class: 'btn btn-sm btn-ghost liv-top-out', href: '#/dashboard', glyph: '← 라이블리',
         title: '라이블리 홈으로 돌아갑니다.',
       })),
     el('p', { class: 'liv-top-say' },
@@ -88,7 +88,7 @@ export async function renderLiv(view: HTMLElement | null, opts: RenderLivOpts = 
     el('div', { class: 'liv-body liv-body-solo' },
       door, ownAi, letter,
       el('section', { class: 'liv-apps-sec' },
-        el('div', { class: 'liv-apps-h' }, el('b', { text: '가져오기' }), el('a', { class: 'liv-apps-more', href: '#/connect', text: '현황판 →' })),
+        el('div', { class: 'liv-apps-h' }, el('b', { text: '가져오기' }), el('a', { class: 'liv-apps-more', href: '#/connect', glyph: '현황판 →' })),
         apps)));
   view.append(wrapEl);
   // #3784 빈 자리 우클릭 — 새로고침

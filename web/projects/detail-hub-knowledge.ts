@@ -53,7 +53,7 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
       el('a', { class: 'pjh-kr-t', href: '#/k/' + encodeURIComponent(name), ...KN_NEW_TAB, text: k.title || name }),
       (k.lifecycle && k.lifecycle !== 'active') ? lifecycleDot(k.lifecycle) : null,
       el('span', { class: 'pjh-kn-rel', text: rel === 'required' ? '필요' : '산출' }),
-      el('button', { class: 'pjh-kr-x', type: 'button', title: '연결 해제', text: '✕', onclick: (e: Event) => { e.stopPropagation(); unlink(name, rel); } })) as HTMLElement, k, rel);
+      el('button', { class: 'pjh-kr-x', type: 'button', title: '연결 해제', glyph: '✕', onclick: (e: Event) => { e.stopPropagation(); unlink(name, rel); } })) as HTMLElement, k, rel);
     return r;
   };
   // 추천 줄 — 점선, [연결]
@@ -71,7 +71,7 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
     const when = k.updated_at || k.created_at;
     return withMenu(el('div', { class: 'pjh-kc' },
       el('div', { class: 'pjh-kc-h' }, el('a', { class: 'pjh-kr-t', href: '#/k/' + encodeURIComponent(name), ...KN_NEW_TAB, text: k.title || name }),
-        el('button', { class: 'pjh-kr-x', type: 'button', title: '연결 해제', text: '✕', onclick: (e: Event) => { e.stopPropagation(); unlink(name, rel); } })),
+        el('button', { class: 'pjh-kr-x', type: 'button', title: '연결 해제', glyph: '✕', onclick: (e: Event) => { e.stopPropagation(); unlink(name, rel); } })),
       k.summary ? el('div', { class: 'pjh-kc-s', text: String(k.summary).slice(0, 120) }) : null,
       when ? el('div', { class: 'pjh-kc-d', text: relTime(when) }) : null) as HTMLElement, k, rel);
   };

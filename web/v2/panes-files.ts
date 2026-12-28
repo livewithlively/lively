@@ -150,7 +150,7 @@ export function filesPart(ctx: FilesCtx): Part {
     pnIcon('spark', 'pn-i sm'),
     //  #6629 B1 — 한 줄로(원준 2026-12-20). 340px 곁칸에서 세 줄이 매번 목록 맨 위를 차지했다. 나머지 말은 툴팁에.
     el('p', { text: '이 프로젝트의 모든 세션이 여기 자료를 참고합니다', title: '여기 있는 자료는 이 프로젝트의 모든 세션이 자동으로 참고합니다. 관련 자료를 넉넉히 올려 둘수록 답이 좋아집니다.' }),
-    el('button', { class: 'pn-fnote-x', type: 'button', title: '안내 접기', 'aria-label': '안내 접기', text: '✕', onclick: () => { lsSet(FV_NOTE, '0'); noteEl.hidden = true; } }));
+    el('button', { class: 'pn-fnote-x', type: 'button', title: '안내 접기', 'aria-label': '안내 접기', glyph: '✕', onclick: () => { lsSet(FV_NOTE, '0'); noteEl.hidden = true; } }));
   noteEl.hidden = !!ctx.noNote || lsGet(FV_NOTE, '1') === '0';
 
   // ── 올리기 — 파일 **또는 폴더** (#1819 원준) ─────────────────────────────────
@@ -169,7 +169,7 @@ export function filesPart(ctx: FilesCtx): Part {
   //   «파일 / 폴더» 가 뜬다(구글 드라이브·원드라이브·깃허브의 같은 자리). 폴더 입력을 못 받치는 브라우저면 ⌄ 를 숨긴다.
 
   // ── 머리 — 경로 / 개수 / 도구 ──
-  const upBtn = el('button', { class: 'btn-text pn-up-main', type: 'button', text: '＋ 올리기', title: '컴퓨터에서 파일을 고릅니다. 폴더째 올리려면 옆의 [⌄]를 누르세요', onclick: () => upIn.click() });
+  const upBtn = el('button', { class: 'btn-text pn-up-main', type: 'button', glyph: '＋ 올리기', title: '컴퓨터에서 파일을 고릅니다. 폴더째 올리려면 옆의 [⌄]를 누르세요', onclick: () => upIn.click() });
   const upCar = el('button', { class: 'btn-text pn-up-car', type: 'button', title: '파일 또는 폴더 올리기', 'aria-label': '올리기 방법 고르기', 'aria-haspopup': 'menu' },
     pnIcon('chevD', 'pn-i xs')) as HTMLButtonElement;
   upCar.hidden = !upDirSupported();
@@ -1049,7 +1049,7 @@ export function filesPart(ctx: FilesCtx): Part {
     segs.forEach((s, i) => {
       acc = acc ? acc + '/' + s : s;
       const here = acc;
-      kids.push(el('span', { class: 'pn-fcsep', text: '›', 'aria-hidden': 'true' }));
+      kids.push(el('span', { class: 'pn-fcsep', glyph: '›', 'aria-hidden': 'true' }));
       const b = el('button', { class: 'pn-fcrumb' + (i === segs.length - 1 ? ' on' : ''), type: 'button', text: s, title: here, onclick: () => goto(here) }) as HTMLElement;
       wireCrumbDrop(b, here);
       kids.push(b);
@@ -1153,7 +1153,7 @@ export function filesPart(ctx: FilesCtx): Part {
     if (!(coarse.matches && phone.matches)) wireDrag(n, f);   // 폰에서 길게 누르는 것은 메뉴다 — 끌기가 그 손가락을 가져가면 메뉴가 안 뜬다
     //  [⋯] — 우클릭 메뉴의 손가락 입구(길게 눌러도 같은 메뉴가 뜬다 — ctx-registry.ts). hover 가 있는 기기에선 CSS 가 숨긴다(50-mobile.css).
     n.append(el('button', { class: 'pn-fmore', type: 'button', title: '더 보기', 'aria-label': f.name + ' 더 보기',
-      onclick: (e: MouseEvent) => { e.stopPropagation(); menuFor(f, e); } }, el('span', { 'aria-hidden': 'true', text: '⋯' })));
+      onclick: (e: MouseEvent) => { e.stopPropagation(); menuFor(f, e); } }, el('span', { 'aria-hidden': 'true', glyph: '⋯' })));
     return n;
   }
 

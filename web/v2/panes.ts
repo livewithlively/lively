@@ -2214,7 +2214,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     } else {
       pane.tail.replaceChildren(...[
         pane.tabs.childElementCount > 1 ? moreBtn(zone) : null,
-        zone === 'side' && n && newType ? blankNewBtn(newType) : null,
+        //  폰의 줄에는 더하기가 하나다(#6920) — [＋ 새 탭] 과 [＋] 가 나란히 서서 무엇이 다른지 읽히지 않았다. 같은 앱을 하나 더 여는 일도 [＋] 의 목록에 있다.
         sessionOnly || zone === 'bottom' ? null : addBtn(zone),   // #4443 아래 칸에는 새로 열지 않는다(남은 옛 탭만 보인다)
         hideBtn,
       ].filter(Boolean) as HTMLElement[]);

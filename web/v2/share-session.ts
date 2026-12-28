@@ -122,7 +122,7 @@ export function openSharePopover(anchor: HTMLElement, s: ShareSess, onSaved?: (i
     const paintAct = (): void => {
       const toSave = enterNow() === 'save';
       save.replaceChildren(el('span', { text: inviteAdded(s.invites, chosen).length ? '초대' : '저장' }),
-        ...(toSave && !touchOnly() ? [el('span', { class: 'pn-share-kbd pn-share-kbd--btn', 'aria-hidden': 'true', text: '↵' })] : []));   // replaceChildren 은 null 을 글자 «null» 로 붙인다 — 없는 조각은 넘기지 않는다
+        ...(toSave && !touchOnly() ? [el('span', { class: 'pn-share-kbd pn-share-kbd--btn', 'aria-hidden': 'true', glyph: '↵' })] : []));   // replaceChildren 은 null 을 글자 «null» 로 붙인다 — 없는 조각은 넘기지 않는다
       save.disabled = saving || !dirty();   // 저장 중엔 꺼 둔다 — 그 사이 타이핑이 단추를 다시 켜 두 번째 요청이 나가지 않게(격리 리뷰)
       hint.textContent = toSave
         ? (inviteAdded(s.invites, chosen).length ? touchText('[초대]를 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.', 'Enter를 한 번 더 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.') : touchText('[저장]을 누르면 저장합니다.', 'Enter를 누르면 저장합니다.'))
@@ -137,7 +137,7 @@ export function openSharePopover(anchor: HTMLElement, s: ShareSess, onSaved?: (i
             return el('span', { class: 'pn-share-chip' },
               personFace(id, 'pn-share-face', nm), el('span', { text: nm }),
               el('button', { class: 'pn-share-x', type: 'button', title: nm + ' 빼기', 'aria-label': nm + ' 빼기',
-                onclick: () => { chosen.delete(id); drawChips(); drawList(); q.focus(); } }, el('span', { text: '×' })));
+                onclick: () => { chosen.delete(id); drawChips(); drawList(); q.focus(); } }, el('span', { glyph: '×' })));
           })
         : [el('span', { class: 'pn-share-fine', text: '아직 아무도 없습니다. 나만 볼 수 있는 비공개 세션입니다.' })]));
     };
@@ -158,7 +158,7 @@ export function openSharePopover(anchor: HTMLElement, s: ShareSess, onSaved?: (i
         ? shown.map((m, i) => el('button', { class: 'pn-share-row' + (i === 0 && pickMark ? ' on' : ''), type: 'button',
             onclick: () => pick(m) },
             personFace(m.id, 'pn-share-face', nameOf(m)), el('span', { text: nameOf(m) }),
-            i === 0 && pickMark ? el('span', { class: 'pn-share-kbd', text: '↵' }) : null))
+            i === 0 && pickMark ? el('span', { class: 'pn-share-kbd', glyph: '↵' }) : null))
         : [el('p', { class: 'pn-share-fine', text: kw ? '그런 사람이 없습니다.' : '부를 사람이 더 없습니다.' })]));
       paintAct();
     };

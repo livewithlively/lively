@@ -46,7 +46,7 @@ function finaleStep(courses: string[]) {
   const seen = COURSES.filter((c) => courses.includes(c.key));
   const rest = COURSES.filter((c) => !courses.includes(c.key));
   const terminal = el('p', { class: 'tour-p' }, '이제 직접 해볼 차례 — ',
-    el('a', { href: '#/terminal?tour=1', text: '터미널 따라하기 →' }), ' 로 AI에게 첫 말을 걸어보세요.');
+    el('a', { href: '#/terminal?tour=1', glyph: '터미널 따라하기 →' }), ' 로 AI에게 첫 말을 걸어보세요.');
   const body = rest.length
     ? [
       p(seen.map((c) => c.label).join(' · ') + ' 섹션은 여기까지예요.'),

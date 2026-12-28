@@ -432,7 +432,7 @@ const NARROW_BUILDER = '(max-width: 900px)';
 function narrowBuilder(): boolean { try { return window.matchMedia(NARROW_BUILDER).matches; } catch (_) { return false; } }
 /** 「‹ 목록」 — 좁은 화면에서만 보인다(CSS). 고를 때 쌓은 뒤로 가기 칸이 있으면 되돌리고(브라우저 뒤로 가기와 같다), 없으면(주소로 바로 왔다) 고른 것만 푼다. */
 function backToList(v: View): HTMLElement {
-  return el('button', { class: 'btn btn-ghost btn-sm v2-bld-back', type: 'button', text: '‹ 목록', onclick: () => {
+  return el('button', { class: 'btn btn-ghost btn-sm v2-bld-back', type: 'button', glyph: '‹ 목록', onclick: () => {
     if (v.pushedHash && location.hash === v.pushedHash) { v.pushedHash = ''; history.back(); return; }
     v.pushedHash = ''; setSel(v, ''); v.body.classList.remove('v2-bld-body--sel'); v.repaint();
   } });

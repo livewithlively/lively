@@ -62,7 +62,7 @@ export function taxonomySide(redraw: () => void): AppSide {
     return el('button', { class: 'v2-pg-past' + (x.full ? ' open' : ''), type: 'button', 'aria-expanded': String(x.full),
       title: x.full ? '이 묶음 접기' : '이 묶음의 분류 전부 보기',
       onclick: (ev: Event) => { ev.preventDefault(); if (taxMore.has(x.g.key)) taxMore.delete(x.g.key); else taxMore.add(x.g.key); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }), el('span', { class: 'n', text: label })) as HTMLElement;
+      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }), el('span', { class: 'n', text: label })) as HTMLElement;
   };
   const card = (x: (typeof parts)[number], n: number): HTMLElement => {
     const shown = x.full ? [...x.rows, ...x.empties] : x.rows.slice(0, n);
@@ -74,7 +74,7 @@ export function taxonomySide(redraw: () => void): AppSide {
       el('div', { class: 'v2-ksp-h' },
         el('button', { class: 'v2-ksp-t', type: 'button', 'aria-expanded': String(x.open), title: x.g.hint || x.g.name,
           onclick: () => { if (taxClosed.has(x.g.key)) taxClosed.delete(x.g.key); else taxClosed.add(x.g.key); redraw(); } },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }), icon('layers', 'v2-ksp-ic'), el('span', { class: 'n', text: x.g.name })),
+          el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }), icon('layers', 'v2-ksp-ic'), el('span', { class: 'n', text: x.g.name })),
         el('span', { class: 'v2-cnt', text: fmtN(x.sum) })),
       x.open ? el('div', { class: 'v2-ksp-b' }, ...kids) : null);
   };

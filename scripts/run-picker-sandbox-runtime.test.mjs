@@ -68,15 +68,15 @@ const res = readOut(await dumpDom(chrome, { html, serve: true, prefix: "run-pick
 assert.ok(res.text, `결과가 없다 — ${res.out}`); const R = JSON.parse(res.text); assert.ok(!R.fatal, R.fatal);
 let pass = 0; const t = (name, fn) => { fn(); pass++; console.log(`ok  ${name}`); };
 
-t("A1 ★ 기본은 격리 실행 — 칸이 그렇게 말하고, 묻지 않고 거기서 연다", () => { assert.match(R.a.shown, /자동 · 🖥 맥북 \(분리된 공간에서 실행\)/); assert.deepEqual([R.a.sent.node, R.a.sent.said], ["guest-1", null]); });
+t("A1 ★ 기본은 격리 실행 — 칸이 그렇게 말하고, 묻지 않고 거기서 연다", () => { assert.match(R.a.shown, /자동 · 맥북 \(분리된 공간에서 실행\)/); assert.deepEqual([R.a.sent.node, R.a.sent.said], ["guest-1", null]); });
 t("A1b 쉬던 격리 실행이면 왜 기다리는지 말한다 · 켜져 있으면 말하지 않는다", () => { assert.equal(R.asleep.sent.node, "guest-1"); assert.match(R.asleep.toast, /실행할 준비를 하고 있습니다/); assert.equal(R.a.toast, ""); });
-t("A2 ★ 전에 골라 둔 컴퓨터도 그 안의 격리 실행 — 칸과 열리는 곳이 같다", () => { assert.deepEqual([R.old.value, R.old.shown, R.old.sent.node], ["guest-1", "🖥 맥북 (분리된 공간에서 실행)", "guest-1"]); });
+t("A2 ★ 전에 골라 둔 컴퓨터도 그 안의 격리 실행 — 칸과 열리는 곳이 같다", () => { assert.deepEqual([R.old.value, R.old.shown, R.old.sent.node], ["guest-1", "맥북 (분리된 공간에서 실행)", "guest-1"]); });
 t("B1 ★ 로그인이 없으면 보내기 전에 묻는다 · [로그인] 은 중앙 로그인을 열고 보내지 않는다", () => {
   assert.match(R.login.sent.said.title, /로그인이 한 번 필요/); assert.equal(R.login.sent.said.alt, "이 컴퓨터에서 직접 실행"); assert.equal(R.login.sent.node, null); assert.equal(R.login.sent.pref, null, "고르지 않은 것을 기억한다");
   assert.equal(R.login.routes.length, 1); assert.match(R.login.routes[0], /login=claude/); assert.doesNotMatch(R.login.routes[0], /pc=/, "격리 실행 안에서만 쓰는 로그인으로 보낸다");
 });
 t("B2 ★ [직접 실행] 은 거기서 열고 기억한다 — 칸이 바뀌고 다음에는 묻지 않는다", () => {
-  assert.deepEqual([R.direct.sent.node, R.direct.sent.pref, R.direct.sent.shown], ["mac", "direct:mac", "🖥 맥북 (직접 실행)"]); assert.deepEqual([R.direct.again.node, R.direct.again.said], ["mac", null]); assert.match(R.direct.toast, /실행 컴퓨터에서 바꿀 수 있습니다/);
+  assert.deepEqual([R.direct.sent.node, R.direct.sent.pref, R.direct.sent.shown], ["mac", "direct:mac", "맥북 (직접 실행)"]); assert.deepEqual([R.direct.again.node, R.direct.again.said], ["mac", null]); assert.match(R.direct.toast, /실행 컴퓨터에서 바꿀 수 있습니다/);
 });
 t("B3 그만두면 보내지도 기억하지도 않는다", () => { assert.deepEqual([R.cancel.sent.node, R.cancel.sent.pref, R.cancel.routes.length], [null, null, 0]); });
 t("E ★ 지금 쓸 수 없으면 중앙에서 열고 왜 그런지 말한다", () => { assert.deepEqual([R.quit.sent.node, R.quit.sent.said], ["", null]); assert.match(R.quit.toast, /맥북 \(분리된 공간에서 실행\)을 지금 쓸 수 없어 중앙 컴퓨터에서 엽니다/); });

@@ -654,7 +654,7 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
         const details = e.currentTarget as HTMLDetailsElement;
         if (details.open) document.querySelectorAll<HTMLDetailsElement>('.v2-app-inst-more[open]').forEach((other) => { if (other !== details) other.open = false; });
       } },
-      el('summary', { 'aria-label': `「${inst.title}」 더 보기`, title: '더 보기', text: '⋯' }),
+      el('summary', { 'aria-label': `「${inst.title}」 더 보기`, title: '더 보기', glyph: '⋯' }),
       el('div', { class: 'v2-app-inst-menu' },
         acts ? el('button', { type: 'button',
           onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).closest('details')!.removeAttribute('open'); doDone(acts); } },
@@ -909,7 +909,7 @@ function projGrpHead(g: ProjGrp, rail = false): HTMLElement {
       //  ⚠ **두 번째 클릭은 삼킨다** — 더블클릭은 «이름 고치기»(아래 dblclick)라, 접기가 두 번 일어나면 사람이 고른
       //   접힘 상태가 편집 도중에 뒤집힌다. 첫 클릭의 접기는 그대로 둔다(단일 클릭 문법은 안 건드린다 — #2579 와 같은 처방).
       onclick: (e: MouseEvent) => { if (e.detail >= 2) return; toggleGrp(g.key, g.open, allPast); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }),
+      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }),
       //  #5522(상민 2026-11-16 «사이드바 프로젝트 그룹 왼쪽에 프로젝트 아이콘 빼. 너무 공간차지해») — 머리 그림을 걷었다.
       //   카드는 꺾쇠와 이름만으로 선다(#4233 의 과녁 · 「프로젝트 없음」 점선 원 · 리브 · 앱빌더 그림 모두). 초안 표시도 사이드바엔 없다.
       el('span', { class: 'n', text: g.name }),
@@ -1078,7 +1078,7 @@ function olderFold(kids: HTMLElement[], older: HTMLElement[], n: number, what: s
     title: open ? '이전 날짜 접기' : `이전 날짜에 쓴 ${what} 펼치기`,
     onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); olderOpen = !open; repaintList(); },
   },
-  el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' }),
+  el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }),
   el('span', { class: 'n', text: '이전 날짜' }), el('span', { class: 'v2-cnt', text: String(n) })) as HTMLElement);
   if (open) kids.push(...older);
 }
@@ -1155,7 +1155,7 @@ function cardPastHead(pk: string, n: number, open: boolean): HTMLElement {
       if (pastSet.has(pk)) pastSet.delete(pk); else pastSet.add(pk);
       repaintList();   // 저장하지 않는다 — 위 머리말
     } },
-    el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' }),
+    el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }),
     el('span', { class: 'n', text: '지난 세션' }), el('span', { class: 'v2-cnt', text: String(n) })) as HTMLElement;
 }
 
@@ -1476,7 +1476,7 @@ function wsHead(): HTMLElement {
     el('button', { class: 'v2-secdd', type: 'button', 'aria-haspopup': 'menu', title: '화면 바꾸기(홈, 세션 목록, 프로젝트, 위키, 리브)',
       onclick: (e: Event) => openSectionMenu(e.currentTarget as HTMLElement) },
       icon(cur.icon, 'v2-ic'), el('span', { class: 'v2-secdd-t', text: cur.label }),
-      el('span', { class: 'v2-ws-car', 'aria-hidden': 'true', text: '▾' })));
+      el('span', { class: 'v2-ws-car', 'aria-hidden': 'true', glyph: '▾' })));
 }
 /** 사이드바 맨 위 — 뒤로·앞으로·검색 줄(데스크톱은 창 맨 윗줄로 간다) + 레일을 숨겼을 때의 머리 한 줄. */
 function topBits(navEl: HTMLElement, navHost: HTMLElement | null): HTMLElement[] {
@@ -1751,7 +1751,7 @@ function renderSessions(): void {
     return el('button', { class: 'v2-pg-past' + (full ? ' open' : ''), type: 'button', 'aria-expanded': String(full),
       title: full ? '이 묶음 접기' : '이 묶음의 프로젝트 전부 보기',
       onclick: (ev: Event) => { ev.preventDefault(); if (sessMore.has(key)) sessMore.delete(key); else sessMore.add(key); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' }),
+      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }),
       el('span', { class: 'n', text: full ? '접기' : `${hidden}개 더` })) as HTMLElement;
   };
   //  카드 계획 — 묶지 않음이면 머리 없는 카드 하나(프로젝트 줄), 그 밖엔 묶음마다 한 장.
@@ -1775,7 +1775,7 @@ function renderSessions(): void {
       el('div', { class: 'v2-ksp-h' + (headOn ? ' on' : '') },
         el('button', { class: 'v2-ksp-t', type: 'button', 'aria-pressed': String(headOn), title: `${x.name} 묶음의 세션만 보기`,
           onclick: () => pick({ by: sc.by, group: x.key, proj: null }) },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' }),
+          el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }),
           icon(sc.by === 'day' ? 'clock' : sc.by === 'owner' ? 'person' : 'layers', 'v2-ksp-ic'),
           el('span', { class: 'n', text: x.name })),
         el('span', { class: 'v2-cnt', text: fmtN(x.n) })),
@@ -1789,7 +1789,7 @@ function renderSessions(): void {
     return el('button', { class: 'v2-pg-past v2-scards-more' + (cardsOpen ? ' open' : ''), type: 'button', 'aria-expanded': String(cardsOpen),
       title: cardsOpen ? '처음 화면으로 접습니다' : '접힌 카드를 모두 펼칩니다',
       onclick: (ev: Event) => { ev.preventDefault(); if (sessCardsOpen.has(sc.by)) sessCardsOpen.delete(sc.by); else sessCardsOpen.add(sc.by); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }),
+      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }),
       el('span', { class: 'n', text: cardsOpen ? '접기' : hiddenCardsLabel(sc.by, hidden) })) as HTMLElement;
   };
   const planFor = (fit: number) => planSideCards(plans.map((x) => x.key), fit, sc.by === 'none' ? null : sc.group, cardsOpen || sc.by === 'none');
@@ -1911,7 +1911,7 @@ function renderHistorySection(): void {
     return el('button', { class: 'v2-pg-past' + (full ? ' open' : ''), type: 'button', 'aria-expanded': String(full),
       title: full ? '이 묶음 접기' : '이 묶음의 프로젝트 전부 보기',
       onclick: (ev: Event) => { ev.preventDefault(); if (histMore.has(key)) histMore.delete(key); else histMore.add(key); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' }),
+      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }),
       el('span', { class: 'n', text: full ? '접기' : `${hidden}개 더` })) as HTMLElement;
   };
   //  카드 계획 — 묶지 않음이면 머리 없는 카드 하나(프로젝트 줄), 그 밖엔 묶음마다 한 장.
@@ -1935,7 +1935,7 @@ function renderHistorySection(): void {
       el('div', { class: 'v2-ksp-h' + (headOn ? ' on' : '') },
         el('button', { class: 'v2-ksp-t', type: 'button', 'aria-pressed': String(headOn), title: `${x.name} 묶음의 기록만 보기`,
           onclick: () => pick(pickHistScope(histSideScope(), x.key, null)) },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' }),
+          el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }),
           icon(sc.by === 'day' ? 'clock' : 'layers', 'v2-ksp-ic'),
           el('span', { class: 'n', text: x.name })),
         el('span', { class: 'v2-cnt', text: fmtN(x.n) })),
@@ -1948,7 +1948,7 @@ function renderHistorySection(): void {
     return el('button', { class: 'v2-pg-past v2-scards-more' + (cardsOpen ? ' open' : ''), type: 'button', 'aria-expanded': String(cardsOpen),
       title: cardsOpen ? '처음 화면으로 접습니다' : '접힌 카드를 모두 펼칩니다',
       onclick: (ev: Event) => { ev.preventDefault(); if (histCardsOpen.has(sc.by)) histCardsOpen.delete(sc.by); else histCardsOpen.add(sc.by); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' }),
+      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }),
       el('span', { class: 'n', text: cardsOpen ? '접기' : hiddenHistCardsLabel(sc.by, hidden) })) as HTMLElement;
   };
   const planFor = (fit: number) => planSideCards(plans.map((x) => x.key), fit, sc.by === 'none' ? null : sc.group, cardsOpen || sc.by === 'none');
@@ -2309,7 +2309,7 @@ function renderProjects(): void {
     return el('button', { class: 'v2-pg-past' + (opened ? ' open' : ''), type: 'button', 'aria-expanded': String(opened),
       title: opened ? '이 카드 접기' : '이 카드의 리스트 전부 보기',
       onclick: (ev: Event) => { ev.preventDefault(); if (projMore.has(c.key)) projMore.delete(c.key); else projMore.add(c.key); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }),
+      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }),
       el('span', { class: 'n', text: label })) as HTMLElement;
   };
   const card = (c: ProjCard<TreeList>, n: number): HTMLElement => {
@@ -2323,7 +2323,7 @@ function renderProjects(): void {
       el('div', { class: 'v2-ksp-h' + (headOn ? ' on' : ''), ...(c.folderId != null ? { 'data-ctx': 'pfolder', 'data-fid': String(c.folderId), 'data-name': c.name } : {}) },
         el('button', { class: 'v2-ksp-t', type: 'button', 'aria-expanded': String(c.open), title: c.open ? c.name + ' 접기' : c.name + ' 펼치기',
           onclick: () => { if (foldClosed.has(c.key)) foldClosed.delete(c.key); else foldClosed.add(c.key); saveSet(FOLD_CLOSED_STORE, foldClosed); redraw(); } },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }),
+          el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }),
           c.folderId != null ? glyph(c.open ? 'folder-open' : 'folder', 'v2-ksp-ic') : icon('list', 'v2-ksp-ic'),
           el('span', { class: 'n', text: c.name })),
         cnt(c.count),
@@ -2564,7 +2564,7 @@ function renderWiki(): void {
     return el('button', { class: 'v2-pg-past' + (x.full ? ' open' : ''), type: 'button', 'aria-expanded': String(x.full),
       title: x.full ? '이 묶음 접기' : '이 묶음의 분류 전부 보기',
       onclick: (ev: Event) => { ev.preventDefault(); if (wikiMore.has(x.p.key)) wikiMore.delete(x.p.key); else wikiMore.add(x.p.key); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }),
+      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }),
       el('span', { class: 'n', text: label })) as HTMLElement;
   };
   const card = (x: typeof parts[number], n: number): HTMLElement => {
@@ -2581,7 +2581,7 @@ function renderWiki(): void {
       el('div', { class: 'v2-ksp-h' },
         el('button', { class: 'v2-ksp-t', type: 'button', 'aria-expanded': String(p.open), title: head.hint || head.name,
           onclick: () => { if (wikiClosed.has(p.key)) wikiClosed.delete(p.key); else wikiClosed.add(p.key); redraw(); } },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }),
+          el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }),
           icon('layers', 'v2-ksp-ic'),
           el('span', { class: 'n', text: head.name })),
         el('span', { class: 'v2-cnt', text: fmtN(sum) }),
@@ -3116,7 +3116,7 @@ function filterBtn(activeN: number, liveAll: Sess[], doneCount: number, scope = 
       el('button', { class: 'v2-fo' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on), onclick },
         dot ? el('span', { class: 'v2-dot ' + dot, 'aria-hidden': 'true' }) : el('span', { class: 'v2-fo-pad', 'aria-hidden': 'true' }),
         el('span', { class: 'n', text: label }), cnt ? el('span', { class: 'v2-cnt', text: cnt }) : null,
-        on ? el('span', { class: 'v2-fo-ck', text: '✓', 'aria-hidden': 'true' }) : null);
+        on ? el('span', { class: 'v2-fo-ck', glyph: '✓', 'aria-hidden': 'true' }) : null);
     wrap.append(el('div', { class: 'v2-flt-pop', role: 'menu', onclick: (e: Event) => e.stopPropagation() },
       el('div', { class: 'v2-flt-k', text: '세션 상태' }),
       opt(!stateFilter, '전체', '', null, () => { stateFilter = null; redraw(); }),
@@ -3210,7 +3210,7 @@ function renderTree(rowsIn?: Row[]): void {
       class: 'v2-all-h' + (allOpen ? ' open' : ''), type: 'button', 'aria-expanded': String(allOpen),
       title: allOpen ? '전체 프로젝트 접기' : '진행 중이 아닌 프로젝트까지 모두 폅니다',
       onclick: () => { allOpen = !allOpen; renderTree(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' }),
+      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }),
       el('span', { class: 'n', text: '전체 프로젝트' }), el('span', { class: 'v2-cnt', text: String(totalN) })));
     if (allOpen) kids.push(...restRows.map((r) => projRow(r, stateOf(r), pastOf(r), activeKey, selectedPk)));
   }
@@ -3274,7 +3274,7 @@ function projRow(r: Row, sess: Sess[], past: Sess[], activeKey: string, selected
   const has = sess.length + past.length;
   const isOpen = has > 0 && (stateFilter ? true : (isSel ? !closedSelected.has(pk) : openSet.has(pk)));
   const caret = has
-    ? el('button', { class: 'v2-car', type: 'button', 'aria-label': isOpen ? '접기' : '펼치기', 'aria-expanded': String(isOpen), text: '›', onclick: (e: Event) => {
+    ? el('button', { class: 'v2-car', type: 'button', 'aria-label': isOpen ? '접기' : '펼치기', 'aria-expanded': String(isOpen), glyph: '›', onclick: (e: Event) => {
       e.preventDefault(); e.stopPropagation();
       if (isSel) {
         if (isOpen) closedSelected.add(pk); else closedSelected.delete(pk);
@@ -3354,7 +3354,7 @@ function pastHead2(pk: string, n: number, open: boolean): HTMLElement {
       if (pastSet.has(pk)) pastSet.delete(pk); else pastSet.add(pk);
       renderTree();   // 저장하지 않는다 — 이 페이지 동안만 편 채로 둔다
     } },
-    el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' }),
+    el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }),
     el('span', { class: 'n', text: '지난 세션' }), el('span', { class: 'v2-cnt', text: String(n) }));
 }
 

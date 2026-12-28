@@ -40,7 +40,7 @@ function pjvtmTagsField(d, t, refresh) {
   const render = () => {
     wrap.replaceChildren();
     for (const tag of (d.tags || [])) wrap.append(pjvtmTagChip(tag, () => removeTag(tag.id)));
-    const addBtn = el('button', { class: 'pjv-tm-tagadd' + ((d.tags || []).length ? '' : ' empty'), type: 'button', text: (d.tags || []).length ? '＋' : 'Empty' });
+    const addBtn = el('button', { class: 'pjv-tm-tagadd' + ((d.tags || []).length ? '' : ' empty'), type: 'button', glyph: (d.tags || []).length ? '＋' : 'Empty' });
     addBtn.onclick = (e) => { e.stopPropagation(); pjvtmTagPop(addBtn, d, t, render); };
     wrap.append(addBtn);
   };
@@ -55,7 +55,7 @@ function pjvtmTagsField(d, t, refresh) {
 function pjvtmTagChip(tag, onRemove) {
   const chip = el('span', { class: 'pjv-tm-tag', style: '--tag:' + (tag.color || PJV_TAG_NONE) }, el('span', { class: 'pjv-tm-tag-name', text: tag.name }));
   if (onRemove) {
-    const x = el('button', { class: 'pjv-tm-tag-x', type: 'button', title: '제거', text: '✕' });
+    const x = el('button', { class: 'pjv-tm-tag-x', type: 'button', title: '제거', glyph: '✕' });
     x.onclick = (e) => { e.stopPropagation(); onRemove(); };
     chip.append(x);
   }

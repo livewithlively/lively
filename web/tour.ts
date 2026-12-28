@@ -106,7 +106,7 @@ function startTour(steps: TourStep[], opts?: TourOpts) {
   function drawPop(step: TourStep, idx: number) {
     const last = idx === steps.length - 1;
     const counter = el('div', { class: 'tour-count', text: (idx + 1) + ' / ' + steps.length });
-    const close = el('button', { class: 'btn btn-text tour-close', text: '✕', title: '따라하기 닫기', 'aria-label': '따라하기 닫기', onclick: () => endTour('user') });
+    const close = el('button', { class: 'btn btn-text tour-close', glyph: '✕', title: '따라하기 닫기', 'aria-label': '따라하기 닫기', onclick: () => endTour('user') });
     const bodyWrap = el('div', { class: 'tour-body' });
     if (step.body != null) {
       if (Array.isArray(step.body)) bodyWrap.append(...step.body);
@@ -122,7 +122,7 @@ function startTour(steps: TourStep[], opts?: TourOpts) {
     if (step.advanceOn !== 'click') {
       const prev = el('button', { class: 'btn btn-ghost btn-sm', text: '이전', onclick: () => go(idx - 1), disabled: idx === 0 });
       // onAdvance — [다음] 을 누르면 go 대신 이걸 실행(예: 데모 프로젝트로 라우팅). 라우팅이면 route→resume 이 흐름을 잇는다.
-      const next = el('button', { class: 'btn btn-primary btn-sm', text: step.ctaNext || (last ? '마치기' : '다음 →'),
+      const next = el('button', { class: 'btn btn-primary btn-sm', glyph: step.ctaNext || (last ? '마치기' : '다음 →'),
         onclick: () => { if (step.onAdvance) step.onAdvance(); else go(idx + 1); } });
       kids.push(el('div', { class: 'tour-pop-foot' }, prev, next));
     }

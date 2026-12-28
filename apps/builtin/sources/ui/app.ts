@@ -185,7 +185,7 @@ function drawFor(host: HTMLElement, hash: string): void {
   const moreBox = el('div', { class: 'v2-srl-more' });
   const readHost = el('div', { class: 'v2-srd' });
   const listPane = el('div', { class: 'v2-srl' }, listHead(at.sel), listBox, moreBox);
-  const back = el('a', { class: 'v2-src-back', href: sourcesHref(at.sel), text: '‹ 자료 목록' });
+  const back = el('a', { class: 'v2-src-back', href: sourcesHref(at.sel), glyph: '‹ 자료 목록' });
   host.replaceChildren(el('div', { class: 'v2-src' }, listPane, el('div', { class: 'v2-src-reader' }, back, readHost)));
   view = { key: selKey(at.sel), listBox, readHost, moreBox, selId: at.id, sel: at.sel, noiseN: 0, noiseOpen: false, noiseBtn: null };
   paintPhonePage();
@@ -506,7 +506,7 @@ function crumbParts(sel: SrcSel): Node[] {
     return uploaderLabel(name, u?.id);
   });
   const out: Node[] = [];
-  for (const d of c.dim) out.push(el('span', { class: 'dim', text: d }), el('span', { class: 'sep', text: '›' }));
+  for (const d of c.dim) out.push(el('span', { class: 'dim', text: d }), el('span', { class: 'sep', glyph: '›' }));
   out.push(el('b', { text: c.last }));
   return out;
 }
@@ -595,7 +595,7 @@ function originCell(r: SrcRow): HTMLElement {
   const lead = o.kind === 'person' && o.id ? personFace(String(f.author_external_id || o.id), 'pava v2-srl-ava', String(f.author_name || ''))
     : (o.kind === 'app' && appLogo(o.sys || '', 'v2-srl-sic v2-srl-logo'))
       || el('span', { class: 'v2-srl-sic' }, treeIcon(o.kind === 'ai' ? 'spark' : o.kind === 'note' ? 'note' : o.kind === 'app' ? sysIconKey(o.sys || '') : 'up'));
-  return el('span', { class: 'v2-srl-src ' + o.kind, title: o.text }, lead, el('span', { class: 't', text: o.text }));
+  return el('span', { class: 'v2-srl-src ' + (o.kind === 'note' ? 'memo' : o.kind),   /* «note» 는 공통 안내 상자(파란 바탕)의 이름이라 이 줄만 파란 상자로 섰다(#6920) */ title: o.text }, lead, el('span', { class: 't', text: o.text }));
 }
 
 function rowOf(r: SrcRow, sel: SrcSel): HTMLElement {

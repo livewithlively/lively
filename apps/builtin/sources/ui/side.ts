@@ -39,7 +39,7 @@ export function sourcesSide(redraw: () => void): AppSide {
     return el('button', { class: 'v2-pg-past' + (full ? ' open' : ''), type: 'button', 'aria-expanded': String(full),
       title: full ? '처음 화면으로 접습니다' : `${what} 전부 보기`,
       onclick: (ev: Event) => { ev.preventDefault(); if (srcMore.has(key)) srcMore.delete(key); else srcMore.add(key); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }),
+      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }),
       el('span', { class: 'n', text: full ? '접기' : `${hidden}개 더` })) as HTMLElement;
   };
   const card = (key: string, sel: SrcSel, ic: string, name: string, n: number, tip: string, kids: HTMLElement[]): HTMLElement => {
@@ -47,7 +47,7 @@ export function sourcesSide(redraw: () => void): AppSide {
     return el('section', { class: 'v2-ksp v2-pcard v2-scard v2-srccard open', 'aria-label': name, 'data-grp': key },
       el('div', { class: 'v2-ksp-h' + (on ? ' on' : ''), 'data-sel': selKey(sel) },
         el('a', { class: 'v2-ksp-t', href: sourcesHref(sel), title: tip, ...(on ? { 'aria-current': 'page' } : {}) },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }), icon(ic, 'v2-ksp-ic'), el('span', { class: 'n', text: name })),
+          el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }), icon(ic, 'v2-ksp-ic'), el('span', { class: 'n', text: name })),
         cnt(n)),
       el('div', { class: 'v2-ksp-b' }, ...kids));
   };

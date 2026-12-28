@@ -293,7 +293,7 @@ export function createTimeline(host: HTMLElement, ctx: TimelineCtx): TimelineHan
           el('span', { class: 'tl-ttl', text: it.label || '(이름 없음)' }),
           it.count > 1 ? el('span', { class: 'tl-x', text: '×' + it.count }) : null,
           face,
-          canOpen ? el('span', { class: 'tl-car', 'aria-hidden': 'true', text: '›' }) : null),
+          canOpen ? el('span', { class: 'tl-car', 'aria-hidden': 'true', glyph: '›' }) : null),
         body));
     if (canOpen) {
       box.setAttribute('role', 'button');
@@ -445,7 +445,7 @@ export function createTimeline(host: HTMLElement, ctx: TimelineCtx): TimelineHan
         it.pasteLines ? el('div', { class: 'tl-paste' }, el('span', { text: '붙여넣은 글 ' + it.pasteLines + '줄' })) : null,
         el('div', { class: 'tl-head' },
           el('span', { class: 'tl-ttl', text: it.label || '(빈 지시)' }),
-          it.full ? el('span', { class: 'tl-car', 'aria-hidden': 'true', text: '›' }) : null),
+          it.full ? el('span', { class: 'tl-car', 'aria-hidden': 'true', glyph: '›' }) : null),
         it.full ? el('pre', { class: 'tl-full', hidden: !isOpen, text: it.full }) : null));
     if (it.full) {
       box.setAttribute('role', 'button');

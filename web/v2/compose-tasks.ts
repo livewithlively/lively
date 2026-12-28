@@ -68,7 +68,7 @@ export function composerTasks(o: { root: () => HTMLElement; tasks: () => any[]; 
         el('button', { class: 'pj-tnum', type: 'button', text: String(i + 1), title: '순서 바꾸기 · 빼기', 'aria-label': `${i + 1}번. 순서 바꾸기`,
           onclick: (e: Event) => { e.stopPropagation(); numMenu(e.currentTarget as HTMLElement, id); } }),
         el('span', { class: 'n' }, el('b', { text: '#' + id }), el('span', { text: ' ' + String(t.name || '') })),
-        el('button', { class: 'pn-att-x', type: 'button', title: '빼기', 'aria-label': '빼기', text: '✕',
+        el('button', { class: 'pn-att-x', type: 'button', title: '빼기', 'aria-label': '빼기', glyph: '✕',
           onclick: () => { set(ids().filter((x) => x !== id)); ta?.focus(); } }));
       chip.addEventListener('dragstart', (e: DragEvent) => {
         dragId = id; chip.classList.add('lift');

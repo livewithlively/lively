@@ -612,7 +612,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
       list.replaceChildren(...chips.map((c) => el('li', { class: 'apg-chip' + (c.kind === 'bad' ? ' apg-chip-bad' : c.kind === 'self' ? ' apg-chip-self' : ''), 'data-kind': c.kind,
         ...(c.kind === 'bad' ? { title: AG_COPY.inviteChipBad } : c.kind === 'self' ? { title: AG_COPY.inviteChipSelf } : {}) },
         el('span', { class: 'apg-chip-t', text: c.email }),
-        el('button', { class: 'apg-chip-x', type: 'button', 'aria-label': AG_COPY.inviteRemove(c.email), text: '×', onclick: (e: Event) => {
+        el('button', { class: 'apg-chip-x', type: 'button', 'aria-label': AG_COPY.inviteRemove(c.email), glyph: '×', onclick: (e: Event) => {
           e.stopPropagation();
           chips = chips.filter((x) => x.email !== c.email); drawChips(); judge(); input.focus();
         } }))));

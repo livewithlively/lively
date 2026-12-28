@@ -110,7 +110,7 @@ function guideBlock(preset: any): HTMLElement[] {
       el('summary', { class: 'cn-steps-sum', text: `${preset.label} 콘솔 설정 절차 ${g.steps.length}단계. 처음이면 펼쳐 보세요` }),
       ...(g.intro ? [el('p', { class: 'cn-help' }, ...uiText(String(g.intro)))] : []),
       steps,
-      ...(g.url ? [el('a', { class: 'btn btn-ghost btn-sm', href: g.url, target: '_blank', rel: 'noopener noreferrer', text: '설정 페이지 열기 ↗' })] : [])));
+      ...(g.url ? [el('a', { class: 'btn btn-ghost btn-sm', href: g.url, target: '_blank', rel: 'noopener noreferrer', glyph: '설정 페이지 열기 ↗' })] : [])));
   }
   out.push(copyRow('콜백 주소(redirect URI)', cb));
   if (preset.oauth_scope) out.push(copyRow('필요한 허용범위(scope)', String(preset.oauth_scope)));

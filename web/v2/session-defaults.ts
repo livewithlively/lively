@@ -139,7 +139,7 @@ export function openSessionDefaults(opts: { caps: ApproveCaps }): Promise<boolea
       saveSessionDefaults({ mode, approve, writeVis: visSel.value });
       finish(true);
     } }) as HTMLButtonElement;
-    const close = el('button', { class: 'v2-def-x', type: 'button', 'aria-label': '닫기', text: '✕', onclick: () => finish(false) });
+    const close = el('button', { class: 'v2-def-x', type: 'button', 'aria-label': '닫기', glyph: '✕', onclick: () => finish(false) });
 
     const box = el('div', { class: 'ov-box v2-def-box', role: 'dialog', 'aria-modal': 'true', 'aria-label': '새 세션 기본값' },
       el('div', { class: 'ov-head' }, el('h3', { text: '새 세션 기본값' }), close),

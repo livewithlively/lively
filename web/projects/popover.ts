@@ -81,7 +81,7 @@ function pjvPopover(anchor, content, opts?) {
 function compactPicker(label, makePicker, opts?) {
   opts = opts || {};
   const chipsWrap = el('div', { class: 'cf-chips' });
-  const trigger = el('button', { class: 'cf-trigger', type: 'button', 'aria-haspopup': 'dialog' }, chipsWrap, el('span', { class: 'cf-caret', text: '▾' }));
+  const trigger = el('button', { class: 'cf-trigger', type: 'button', 'aria-haspopup': 'dialog' }, chipsWrap, el('span', { class: 'cf-caret', glyph: '▾' }));
   const repaint = () => {
     const items = (picker.getSelectedLabels && picker.getSelectedLabels()) || [];
     if (!items.length) { chipsWrap.replaceChildren(el('span', { class: 'cf-empty', text: opts.emptyText || '선택 안 함' })); return; }

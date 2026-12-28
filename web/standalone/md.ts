@@ -159,7 +159,7 @@ export function mdRenderContainer(type, rest, bodyLines) {
     }
     case 'synced': {
       const box = el('div', { class: 'md-synced' });
-      box.append(el('span', { class: 'md-block-chip', text: '↻ 동기화 블록' }));
+      box.append(el('span', { class: 'md-block-chip', glyph: '↻ 동기화 블록' }));
       if (attrs.missing === 'true') box.append(el('div', { class: 'md-synced-missing', text: '원본 블록이 공유 범위 밖이라 내용을 가져올 수 없습니다.' }));
       else box.append(move(inner(), el('div', { class: 'md-synced-body' })));
       return box;

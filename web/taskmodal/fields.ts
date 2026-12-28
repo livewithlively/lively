@@ -147,7 +147,7 @@ function pjvtmAssigneeField(t, members, refresh) {
         const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
           personFace(m.member_id, 'pjv-ava', m.display_name || m.member_id),
           el('span', { class: 'pjv-asg-mname', text: m.display_name || m.member_id }),
-          el('span', { class: 'pjv-asg-check', text: on ? '✓' : '' }));
+          el('span', { class: 'pjv-asg-check', glyph: on ? '✓' : '' }));
         item.onclick = (ev) => { ev.stopPropagation(); const c = pjvAssignees(t); setIds(c.includes(m.member_id) ? c.filter((x) => x !== m.member_id) : [...c, m.member_id]); };
         return item;
       }));
@@ -179,7 +179,7 @@ function pjvtmDatesField(t, refresh) {
     };
     return b;
   };
-  wrap.append(mk('start_date', 'Start'), el('span', { class: 'pjv-tm-datearrow', text: '→' }), mk('due_date', 'Due'));
+  wrap.append(mk('start_date', 'Start'), el('span', { class: 'pjv-tm-datearrow', glyph: '→' }), mk('due_date', 'Due'));
   return wrap;
 }
 
@@ -217,7 +217,7 @@ function pjvtmTimeField(d, t, refresh) {
   const running = time.running;
   const playBtn = el('button', { class: 'pjv-tm-timebtn' + (running ? ' on' : ''), type: 'button',
     title: running ? '타이머 정지' : '타이머 시작' },
-    el('span', { text: running ? '⏸' : '▶' }),
+    el('span', { glyph: running ? '⏸' : '▶' }),
     el('span', { text: running ? '정지' : 'Start' }));
   playBtn.onclick = async () => {
     playBtn.disabled = true;
@@ -229,7 +229,7 @@ function pjvtmTimeField(d, t, refresh) {
     wrap.append(el('span', { class: 'pjv-tm-timer-live', text: pjvFmtClock(time.total_seconds || 0) }));
   }
   // 더보기(수동 입력 + 엔트리 목록)
-  const more = el('button', { class: 'pjv-tm-timemore', type: 'button', title: '시간 기록', text: '⋯' });
+  const more = el('button', { class: 'pjv-tm-timemore', type: 'button', title: '시간 기록', glyph: '⋯' });
   more.onclick = (e) => { e.stopPropagation(); pjvtmTimePop(more, d, t, refresh); };
   wrap.append(more);
   return wrap;
@@ -260,7 +260,7 @@ function pjvtmTimePop(anchor, d, t, refresh) {
       const row = el('div', { class: 'pjv-tm-tentry' },
         el('span', { text: pjvFmtDuration(en.duration_seconds || 0) }),
         el('span', { class: 'pjv-tm-tentry-src', text: en.source === 'manual' ? '수동' : '타이머' }),
-        el('button', { class: 'pjv-tm-tentry-x', type: 'button', title: '삭제', text: '✕',
+        el('button', { class: 'pjv-tm-tentry-x', type: 'button', title: '삭제', glyph: '✕',
           onclick: async () => {
             try { await api('/api/ui/v6/tasks/' + t.id + '/time', { method: 'POST', body: JSON.stringify({ action: 'delete', entry_id: en.id }) }); close(); refresh(); }
             catch (e) { toast('시간 기록을 삭제하지 못했습니다. ' + e.message, true); } } }));

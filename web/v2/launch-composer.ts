@@ -17,15 +17,17 @@ import type { Proj } from './views.js';   // 모양만 — 값을 들이면 위 
 export interface HomeDest { proj: Proj; done: boolean }
 
 function homeRunControl(run: HTMLElement): { el: HTMLElement; disable(on: boolean): void } {
-  const caption = el('span', { text: '실행 설정' });
+  //  컴퓨터 이름이 길면 그쪽만 말줄임하고 AI 이름은 늘 다 보인다(#6920 — 종전엔 한 덩어리라 AI 이름이 통째로 «…» 이 됐다).
+  const where = el('span', { class: 'where', text: '실행 설정' }), which = el('span', { class: 'which' });
   const button = el('button', { class: 'v2-phone-home-run-toggle', type: 'button', 'aria-expanded': 'false', 'aria-label': '실행 설정' },
-    caption, sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'm6 9 6 6 6-6' }))) as HTMLButtonElement;
+    where, which, sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'm6 9 6 6 6-6' }))) as HTMLButtonElement;
   const wrap = el('div', { class: 'v2-launch-ctl' }, button, run);
   const update = (): void => {
     const node = run.querySelector<HTMLSelectElement>('.v2-run-node')?.selectedOptions[0];
     const ai = run.querySelector<HTMLSelectElement>('.v2-run-prov')?.selectedOptions[0];
     const provider = ai?.value ? ai.text.split(' · ').at(-1) : '';
-    caption.textContent = [node?.value ? node.text.trim() : '자동', provider].filter(Boolean).join(' · ');
+    where.textContent = node?.value ? node.text.replace(/ \(공유\)$/, '').trim() : '자동';
+    which.textContent = provider ? '· ' + provider : '';
   };
   const expand = (on: boolean): void => { button.setAttribute('aria-expanded', String(on)); };
   button.addEventListener('click', () => expand(button.getAttribute('aria-expanded') !== 'true'));
@@ -110,8 +112,8 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
         const isNew = next.kind === 'new';
         slot.replaceChildren(el('span', { class: 'v2-dest-chip' + (isNew ? ' new' : ''),
           title: isNew ? `새 프로젝트를 "${next.name}" 이름으로 만듭니다` : (o.allowNew ? `${next.name} · #${next.id} 안에 세션을 엽니다` : `새 프로젝트가 ${next.name} · #${next.id} 을(를) 뒤따릅니다`) },
-          el('span', { class: 't', text: isNew ? '＋ 새 프로젝트 · ' + next.name : next.name }),
-          el('button', { class: 'x', type: 'button', 'aria-label': o.label + ' 지우기', title: o.label + ' 지우기', text: '✕',
+          el('span', { class: 't', glyph: isNew ? ['＋', '새 프로젝트 · ' + next.name] : [next.name] }),
+          el('button', { class: 'x', type: 'button', 'aria-label': o.label + ' 지우기', title: o.label + ' 지우기', glyph: '✕',
             onclick: () => { set({ kind: 'none' }); input.focus(); } })));
         input.hidden = true;
       }
@@ -136,7 +138,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
       // projects; new projects remain available in Projects → + 프로젝트.
       if (o.allowNew && !matchMedia('(max-width: 640px)').matches) kids.push(el('button', { class: 'v2-dest-row mk', type: 'button', role: 'option',
         onclick: () => set(q ? { kind: 'new', name: q } : { kind: 'none' }) },
-        el('span', { class: 'n', text: q ? `「${q}」 이름으로 새 프로젝트 만들기` : '＋ 이름 없이 새 프로젝트로 열기' })));
+        el('span', { class: 'n', glyph: q ? [`「${q}」 이름으로 새 프로젝트 만들기`] : ['＋', '이름 없이 새 프로젝트로 열기'] })));
       list.replaceChildren(...kids.filter(Boolean) as HTMLElement[]);
       const was = pop.hidden || pop.classList.contains('pop-out');
       pop.hidden = false;
@@ -210,8 +212,9 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
   //  한 덩어리로 묶는다.
   const card = el('div', { class: 'v2-launch' }, att.chips, ta, mention.chips, mention.menu,
     el('div', { class: 'v2-launch-row' },
-      runControl.el,
-      el('div', { class: 'v2-launch-act' }, runPicker.gear, att.btn, send)), att.fileIn);
+      //  폰은 [＋] 가 줄 맨 앞에 선다(#6920) — 붙이는 일은 왼쪽, 보내는 일은 오른쪽 끝.
+      phone ? att.btn : null, runControl.el,
+      el('div', { class: 'v2-launch-act' }, runPicker.gear, phone ? null : att.btn, send)), att.fileIn);
   att.wirePaste(ta);
   mention.wire(ta);
   att.wireDrop(card, card);

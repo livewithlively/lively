@@ -235,7 +235,7 @@ function buildSessAxisFilter(opts: {
     : picked.length ? opts.title + ' ' + picked.length : opts.title;
   const wrap = el('div', { class: 'tsess-projfilter' });
   const btn = el('button', { type: 'button', class: 'tsess-projfilter-btn' + (active ? ' active' : ''), title: opts.title + '(으)로 필터' },
-    el('span', { text: btnText }), el('span', { class: 'tsess-projfilter-chev', text: '▾' }));
+    el('span', { text: btnText }), el('span', { class: 'tsess-projfilter-chev', glyph: '▾' }));
   const dd = el('div', { class: 'tsess-projfilter-dd', hidden: true });
   const listBox = el('div', { class: 'tsess-projfilter-list' });
   let docHandler: any = null;
@@ -255,7 +255,7 @@ function buildSessAxisFilter(opts: {
           if (selSet.has(key)) selSet.delete(key); else selSet.add(key);
           opts.onChange(new Set(selSet));           // 목록·카운트는 호출부가 다시 그린다(닫지 않는다)
         },
-      }, ...(isMulti ? [el('span', { class: 'dash-pop-box', text: on ? '✓' : '' })] : []),
+      }, ...(isMulti ? [el('span', { class: 'dash-pop-box', glyph: on ? '✓' : '' })] : []),
          el('span', { class: 'tsess-opt-name', text: label }), el('span', { class: 'tsess-opt-n', text: String(count) }));
     // 헤더 — 다중 축에서 선택이 있을 때만. 체크를 하나씩 끄지 않고 한 번에 전체로 되돌린다(상태는 8칸이라 필요).
     const head = isMulti && selSet.size

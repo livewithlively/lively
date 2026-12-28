@@ -359,7 +359,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
       projRows.push(
         el('div', { class: 'v2-trash-row p' }, pick('p:' + p.id, p.name),
           bundle.length ? el('button', { class: 'v2-bin-gt', type: 'button', 'aria-expanded': String(open), title: open ? '안의 세션 접기' : '안의 세션 펴기',
-            onclick: () => { ui.projOpen.set(p.id, !open); renderTrash(host, data, changed); } }, el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' })) : null,
+            onclick: () => { ui.projOpen.set(p.id, !open); renderTrash(host, data, changed); } }, el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' })) : null,
           projIcon(), el('span', { class: 't', text: p.name, title: p.name }), el('span', { class: 'mono', text: `#${p.id}` }),
           el('span', { class: 'm', text: bundle.length ? `세션 ${bundle.length}개와 함께` : '안에 든 세션 없음' }),
           el('span', { class: 'sp' }),
@@ -377,7 +377,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     if (visOld.length) {
       kids.push(el('section', { class: 'v2-trash-old' },
         el('button', { class: 'v2-bin-gt', type: 'button', 'aria-expanded': String(ui.oldOpen), onclick: () => { ui.oldOpen = !ui.oldOpen; renderTrash(host, data, changed); } },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '›' }), el('b', { text: '이름과 본문만 되살릴 수 있는 것' }), el('span', { class: 'c', text: ` · ${visOld.length}` })),
+          el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }), el('b', { text: '이름과 본문만 되살릴 수 있는 것' }), el('span', { class: 'c', text: ` · ${visOld.length}` })),
         el('p', { class: 'd', text: '프로젝트 앱에서 [삭제]로 지운 프로젝트와 태스크예요. 태스크·팀원·연결은 지울 때 함께 사라져서, 되살려도 이름과 본문만 돌아옵니다.' }),
         ui.oldOpen ? el('div', { class: 'v2-trash-grp' }, ...visOld.slice(0, ui.shown).map((d) => el('div', { class: 'v2-trash-row' }, pick('project:' + d.key, d.label), projIcon(),
           el('span', { class: 't', text: d.label, title: d.label }), el('span', { class: 'mono', text: `#${d.key}` }), el('span', { class: 'chip', text: levelLabel(d.level) }),
@@ -475,7 +475,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
       el('div', { class: 'v2-trash-tools' }, search, emptyBtn)),
     segEl, barEl, body,
     el('p', { class: 'v2-bin-fine', text: '삭제한 카테고리는 위키 앱의 휴지통에 있어요.' },
-      el('a', { class: 'btn-text', href: location.pathname + '?ui=classic#/trash', target: '_blank', rel: 'noopener', text: '열기 ↗' }))));
+      el('a', { class: 'btn-text', href: location.pathname + '?ui=classic#/trash', target: '_blank', rel: 'noopener', glyph: '열기 ↗' }))));
   if (tab === 'sess') paintSess(); else if (tab === 'proj') paintProj(); else if (tab === 'src') paintSrc(); else paintKnow();
   paintBar();
   fillSlide(segEl as HTMLElement, segFrom);   // 수(…→3)가 채워져 다시 그릴 때는 켜진 탭이 같아 아무 일도 하지 않는다
