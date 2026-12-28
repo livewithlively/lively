@@ -66,6 +66,32 @@ export function findBox(s: Screen, caret: Pos, maxScan = 60, maxFooter = 6): Box
   return { top: up + 1, bottom: down - 1, start };
 }
 
+/**
+ * 글을 치는 칸의 윗변 — 알림이 그 바로 위에 선다(#6919). line 이면 그 행이 입력칸 위 가로줄이고, 아니면 글을 치는 첫 행이다.
+ *  findBox 보다 느슨하다: 슬래시 목록이 떠서 발치가 길어도, 가로줄에 세션 이름이 적혀 있어도 입력칸은 그 자리다.
+ *  가로줄이 없는 앱(Codex · 셸)은 «› / ❯ / >» 로 시작하는 첫 행까지 올라가고(Codex 는 그 위 배경색 빈 행까지), 없으면 커서 행이다.
+ */
+export function inputEdge(s: Screen, caret: Pos, maxScan = 60): { row: number; line: boolean } {
+  const lim = Math.max(0, caret.row - maxScan);
+  for (let r = caret.row - 1; r >= lim; r--) {
+    const cells = s.row(r);
+    if (!cells || cells.filter((c) => c.ch === '─').length < Math.min(20, Math.floor(s.cols / 2))) continue;
+    const first = s.row(r + 1);
+    if (first && first[1] && !isBlank(first[0]) && first[1].w === 1 && isBlank(first[1])) return { row: r, line: true };   // «❯ » — 한글의 뒤 칸(w 0)은 빈칸이 아니다
+    break;
+  }
+  for (let r = caret.row; r >= lim; r--) {
+    const cells = s.row(r);
+    if (!cells) break;
+    if (/^[›❯>]$/.test(cells[0]?.ch || '')) {
+      const over = r > 0 ? s.row(r - 1) : null;
+      return { row: over && over.every((c) => isBlank(c) && c.bg) ? r - 1 : r, line: false };
+    }
+    if (!isBlank(cells[0]) || !isBlank(cells[1])) break;
+  }
+  return { row: caret.row, line: false };
+}
+
 /** 그 행 글자의 끝 캐럿 자리 — 흐린 글자(안내·유령)와 뒤쪽 빈칸은 글자가 아니다. 캐럿이 그 행에서 더 뒤면 캐럿까지. */
 export function lineEnd(s: Screen, b: Box, r: number, caret?: Pos): number {
   const cells = s.row(r) || [];

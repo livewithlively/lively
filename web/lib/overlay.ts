@@ -16,7 +16,7 @@ import { toastKind, toastLife, toastSplit, toastTidy, type ToastKind } from './t
 //  움직임의 규칙은 Emil Kowalski 의 스킬(emil-design-eng · gestures · interrupt-ui)을 따른다 — 언제 끊어도 지금 있는 자리에서 이어 간다.
 //   쓸어 넘긴 거리는 translate 에, 쌓인 자리는 transform 에 따로 적는다. 들어오는 도중에 잡아도 자리가 튀지 않는다.
 //  (#6919) 한 장의 꼴: 왼쪽 상태 그림 · 첫 문장(제목) · 나머지(본문) · 오른쪽 위 닫기. 떠 있는 시간은 글 길이를 따른다(toast-text.ts).
-//   세션 화면에서는 AI 입력줄을 덮지 않게 입력줄의 반대쪽에 뜬다(tPlace).
+//   세션 화면에서는 글을 치는 칸 바로 위에 뜬다(tPlace).
 const T_GAP = 14, T_VISIBLE = 3, T_UNMOUNT = 200, T_SWIPE = 45, T_VELOCITY = 0.11;
 /** sticky — 사람이 답할 때까지 둔다(스스로 사라지지 않는다). 일이 끝나면 부른 쪽이 dismiss() 로 닫는다. */
 type ToastOpts = { error?: boolean; ms?: number; loading?: boolean; sticky?: boolean; kind?: ToastKind; action?: { label: string; run: () => void } };
@@ -65,7 +65,7 @@ function tDismiss(t: ToastItem, away?: { x: number; y: number }): void {
   clearTimeout(t.timer); tList.splice(i, 1);
   t.el.setAttribute(away ? 'data-swipe-out' : 'data-removed', '');
   if (away && !tStill()) t.el.style.translate = `${away.x}px ${away.y}px`;
-  if (!tList.length) tSetExpanded(false);
+  if (!tList.length) { tSetExpanded(false); tHear(null); }
   tLayout(); tTick();
   setTimeout(() => t.el.remove(), T_UNMOUNT);
 }
@@ -139,24 +139,43 @@ function tFill(t: ToastItem, msg: any, o: ToastOpts): string {
   t.loading = !!o.loading; t.sticky = !!o.sticky;
   return text;
 }
-/** 알림이 설 자리. 세션 화면이면 그 세션 칸 안에서, 글을 치는 줄의 반대쪽에 둔다 — 아래에 박아 두면 AI 입력줄을 덮는다.
- *  터미널은 커서가 어디 있는지 스스로 안다(web/standalone/terminal.ts livelyNoticeSide). 창이 세션을 가리고 있으면 원래 자리(오른쪽 아래)다. */
-function tPlace(): void {
-  const box = tBox(); let at: { top?: number; bottom?: number; right: number; width: number } | null = null;
+/** 알림이 설 자리. 세션 화면이면 그 세션의 글을 치는 칸 **바로 위, 오른쪽 끝**에 둔다 — 창 구석에 뜨면 못 보고, 아래에 박아 두면 치던 글을 덮는다.
+ *  터미널은 입력칸이 어디 있는지 스스로 안다(web/standalone/terminal.ts livelyNoticeSpot). 창이 세션을 가리고 있으면 원래 자리(오른쪽 아래)다.
+ *  follow — 떠 있는 동안 입력칸이 자라거나 줄어 다시 재는 것. 입력칸 위에 선 알림만 따라간다. */
+type TSpot = { side: string; y: number; right: number; gap: number; line?: boolean };
+let tAt: TSpot | null = null, tHeard: unknown = null, tDeaf: (() => void) | null = null, tSoon = 0;
+function tHear(src: unknown): void {
+  if (src === tHeard) return;
+  tDeaf?.(); tDeaf = null; tHeard = src;
+  const again = (): void => { tSoon ||= requestAnimationFrame(() => { tSoon = 0; if (tList.length) tPlace(true); }); };
+  try {
+    if (src instanceof Element) { const ro = new ResizeObserver(again); ro.observe(src); tDeaf = () => ro.disconnect(); }
+    else if (src) tDeaf = (src as any).livelyNoticeWatch?.(again) || null;
+  } catch (_) { /* 아직 안 뜬 터미널 */ }
+}
+function tPlace(follow: boolean): void {
+  const box = tBox(), wide = window.innerWidth > 640; let at: { spot: TSpot; edge: number; width: number; src: unknown } | null = null;
   for (const f of Array.from(document.querySelectorAll<HTMLElement>('.sc-term-frame, .sc-chat'))) {
     const r = f.getBoundingClientRect(); if (r.width < 200 || r.height < 200) continue;
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), wrap = f.closest('.sc-wrap') || f;
     if (!hit || !wrap.contains(hit)) continue;
-    const right = window.innerWidth - r.right; if (at && at.right <= right) continue;
-    let side = 'top';
-    if (window.innerWidth > 640) try { side = ((f as HTMLIFrameElement).contentWindow as any)?.livelyNoticeSide?.() || 'top'; } catch (_) { /* 아직 안 뜬 터미널 */ }
-    const gap = window.innerWidth > 640 ? 16 : 8;
-    at = { ...(side === 'top' ? { top: r.top + gap } : { bottom: window.innerHeight - r.bottom + gap }), right: right + gap, width: r.width - gap * 2 };
+    const edge = window.innerWidth - r.right; if (at && at.edge <= edge) continue;
+    const gap = wide ? 16 : 8, list = f.querySelector('.livc-scroller'), lr = list?.getBoundingClientRect();
+    let spot: TSpot = { side: 'top', y: r.top, right: r.right - gap, gap }, src: unknown = null;
+    if (wide && lr && lr.height > 160) { spot = { side: 'input', y: lr.bottom, right: r.right - gap, gap: 8 }; src = list; }
+    else if (wide) try {
+      const w = (f as HTMLIFrameElement).contentWindow as any, s: TSpot | null = w?.livelyNoticeSpot?.() || null;
+      if (s) { spot = { ...s, y: r.top + s.y, right: s.side === 'input' ? r.left + s.right : r.right - gap, gap: s.side === 'input' ? s.gap : gap }; src = w; }
+    } catch (_) { /* 아직 안 뜬 터미널 */ }
+    at = { spot, edge, width: r.width - gap * 2, src };
   }
-  const px = (n?: number): string => n == null ? '' : Math.round(n) + 'px';
-  box.toggleAttribute('data-top', at?.top != null);
-  box.style.top = px(at?.top); box.style.bottom = at?.top != null ? 'auto' : px(at?.bottom);
-  box.style.right = px(at?.right); box.style.left = at ? 'auto' : ''; box.style.width = at ? `min(380px, ${px(at.width)})` : '';
+  if (follow && (!at || at.src !== tHeard || at.spot.side !== 'input' || (tAt?.line && !at.spot.line))) return;
+  const px = (n?: number): string => n == null ? '' : Math.round(n) + 'px', s = tAt = at ? at.spot : null, top = s?.side === 'top';
+  box.toggleAttribute('data-top', top);
+  box.style.top = s && top ? px(s.y + s.gap) : ''; box.style.bottom = s ? (top ? 'auto' : px(window.innerHeight - s.y + s.gap)) : '';
+  box.style.right = s ? px(window.innerWidth - s.right) : ''; box.style.left = at ? 'auto' : ''; box.style.width = at ? `min(380px, ${px(at.width)})` : '';
+  box.style.clipPath = s?.side === 'input' ? `inset(-100vh -100vw ${-s.gap}px -100vw)` : '';   // 드나드는 동안에도 입력칸을 덮지 않는다
+  tHear(s?.side === 'input' ? at!.src : null);
 }
 /** toast(msg) · toast(msg, true) · toast(msg, false, 5000) 은 종전 그대로. 둘째 인자에 { error, ms, loading, sticky, kind, action } 을 줄 수도 있다.
  *  kind 를 안 주면 글에서 정한다(끝낸 일이면 체크, 안내면 i).
@@ -165,7 +184,7 @@ function tPlace(): void {
 function toast(msg: any, opts?: boolean | ToastOpts | null, ms?: number): ToastHandle {
   const o: ToastOpts = opts && typeof opts === 'object' ? opts : { error: !!opts, ms };
   const t: ToastItem = { el: el('div') as HTMLElement, h: 0, left: 0, since: 0, timer: 0, loading: false, sticky: false };
-  tBind(); if (!tList.length) tPlace();
+  tBind(); if (!tList.length) tPlace(false);
   t.left = toastLife(tFill(t, msg, o), { error: t.el.classList.contains('coral'), action: !!o.action, ms: o.ms });
   tBox().append(t.el); tMeasure(t);
   tList.unshift(t); tLayout(); tSwipeable(t);
