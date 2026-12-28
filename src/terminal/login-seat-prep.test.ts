@@ -55,7 +55,7 @@ await t("S3 끝내 못 만들었으면 503 — 공용 자리로 몰래 가지 �
 await t("S7 ★ 기다림에 상한이 있다 — 넘으면 409 «준비하는 중»(요청이 1~3분 묶이지 않는다) · 만들기는 뒤에서 계속 돈다", async () => {
   const s = seat({ state: "preparing", inflight: new Promise(() => { /* 끝나지 않는 만들기 */ }) });
   const t0 = Date.now();
-  await assert.rejects(awaitMemberSeat(s.deps, { waitMs: 60 }), (e: { status?: number; message?: string }) => e?.status === 409 && /준비하고 있어요/.test(String(e?.message)), "409 «준비하는 중» 이 아니다");
+  await assert.rejects(awaitMemberSeat(s.deps, { waitMs: 60 }), (e: { status?: number; message?: string }) => e?.status === 409 && /서버에 만들고 있습니다/.test(String(e?.message)), "409 «준비하는 중» 이 아니다");
   assert.ok(Date.now() - t0 < 2000, "상한을 넘겨 기다렸다");
   assert.equal(s.box.ensures, 0, "만드는 중인데 또 만들었다");
 });

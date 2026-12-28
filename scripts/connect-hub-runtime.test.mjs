@@ -4022,6 +4022,17 @@ async function PAGE_MAIN() {
     const out = { turn: planNow(), row: !!row, skips: qa(".cnh-plan-skip, .cnh-now-skip").filter((b) => b.offsetParent).length };
     srv = base(); return out;
   });
+  //  (#6894) AI 로그인을 모두 건너뛴 사람의 슬랙 추가 화면 — 추가할 수 없다는 알림 없이, 왼쪽 리브 칸이 필요한 것을 말한다.
+  await step("tl2noai", async () => {
+    const D = mkDriveP(); srv = base(); srv.claude = false; srv.codex = false; srv.team = TEAM_ON;
+    document.getElementById("toasts").replaceChildren();
+    await mount("onboarding", { drive: D, admin: true }); await sleep(300); await introGo();
+    await press(q('.cnh-tpick-c[data-ai="claude"]'), 900);
+    for (const k of ["claude", "codex"]) { await sleep(900); await press(q(`.cnh-tp[data-key="login:${k}"] .cnh-plan-skip`), 900); }
+    const liv = q(".cnh-tai-h b"), box = q(".cnh-tai").getBoundingClientRect(), t = liv.getBoundingClientRect();
+    const out = { turn: planNow(), toast: toasts(), liv: liv.textContent, inside: t.right <= box.right + 1 && liv.scrollWidth <= liv.clientWidth + 1, go: vis(".cnh-sg-go") };
+    srv = base(); return out;
+  });
   //  (원준 2026-12-25 «슬랙 연결을 나중에 하는 선택지는 없어야») 슬랙 추가 단계에는 미루거나 닫는 길이 없다 — 누르기 전 · 허용을 기다리는 동안 · Esc · 창 바깥.
   await step("tl7", async () => {
     const D = mkDriveP(); srv = base(); srv.team = TEAM_ON; srv.authz = { slack: { ok: true, authorization_url: SLACK_RELAY } };
@@ -4636,6 +4647,9 @@ t("TL2ERR 승인 주소를 못 받으면 안내에 까닭과 다시 시도가 �
 });
 t("TL2SKIP ★ 팀 차례의 슬랙 앱 추가는 건너뛸 수 없다", () => {
   assert.deepEqual(got("tl2skip"), { turn: ["app:slack:turn", "agent:slack:wait"], row: true, skips: 0 });
+});
+t("TL2NOAI ★ AI 로그인을 모두 건너뛰면 슬랙 추가 화면의 말이 서로 어긋나지 않는다 — 알림 없음 · 왼쪽 리브 칸이 필요한 것을 말한다(#6894)", () => {
+  assert.deepEqual(got("tl2noai"), { turn: ["login:claude:skip", "login:codex:skip", "app:slack:turn", "agent:slack:skip"], toast: "", liv: "AI 계정을 연결하면 리브를 초대할 수 있어요", inside: true, go: true });
 });
 //  ── (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 엣지 표 ──
 //   TL1i  첫 카드가 고르기보다 먼저 선다 — 손 흔드는 리브 · 한 문장 · 단추 하나 · 왼쪽 칸 없음 · 로그인 요청 0

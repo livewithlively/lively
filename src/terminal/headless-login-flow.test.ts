@@ -130,7 +130,7 @@ t("★ L11·L13·L19 끝난 러너(거둘 자격 파일 없음)의 우선순위 
   assert.equal(headlessLoginStep(ex), "failed");
   assert.match(String(ex.error), /127/, "L13 더 구체적인 종료 오류가 이긴다");
   const noTok = parseHeadlessLogin("claude", `${SCREEN}\n${EXIT_MARK} 0\n`, { ended: true });
-  assert.match(String(noTok.error), /자격을 받지 못했어요/, "정상 종료인데 못 잡음(F8) 문장이 이긴다");
+  assert.match(String(noTok.error), /로그인 정보를 받지 못했습니다/, "정상 종료인데 못 잡음(F8) 문장이 이긴다");
   const lost = parseHeadlessLogin("claude", `${SCREEN} abcd#efgh\n ${TOKEN_CAPTURED_MARK}\n`, { ended: true });
   assert.equal(headlessLoginStep(lost), "failed", "L19 잡았다는 기록만 있고 자격도 러너도 없다 — 영영 «기다림» 에 두지 않는다");
   assert.equal(lost.error, HEADLESS_LOST_MESSAGE);
