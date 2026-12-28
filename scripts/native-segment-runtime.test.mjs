@@ -19,20 +19,22 @@ const code = buildSync({ stdin: { resolveDir: process.cwd(), contents: "export {
 const inner = `<!doctype html><style>[hidden]{display:none!important}.lv-native-seg,.lv-selection-indicator{position:absolute;inset:0;overflow-y:scroll}.v2set-seg{display:flex;position:relative;width:360px;height:44px}.v2set-seg button{flex:1}</style><div class="v2set-seg"><button class="on">오늘</button><button>이번 주</button></div><script>${code}</script>`;
 const html = `<!doctype html><meta charset="utf-8"><img id="pending" src="${WAIT_FOR_PAGE_RESULT_PATH}" alt="" hidden><iframe style="width:402px;height:300px"></iframe><iframe style="width:402px;height:300px"></iframe><pre id="out">PENDING</pre><script>
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
+// 바쁜 컴퓨터에서도 같은 결과가 나오게, 될 때까지 기다린다(5초). 안 되면 그대로 지나가 아래 검사가 말한다.
+const until=async ok=>{for(let i=0;i<250&&!ok();i++)await wait(20)};
 const run=async()=>{
  const out={},[f,plain]=document.querySelectorAll('iframe');
- {const w=plain.contentWindow,d=plain.contentDocument;w.M.installSelectionMotion(d);await wait(120);out.plain=[d.querySelectorAll('.lv-native-seg').length,d.querySelectorAll('.lv-selection-indicator').length];}
+ {const w=plain.contentWindow,d=plain.contentDocument;w.M.installSelectionMotion(d);await until(()=>d.querySelector('.lv-selection-indicator'));out.plain=[d.querySelectorAll('.lv-native-seg').length,d.querySelectorAll('.lv-selection-indicator').length];}
  const w=f.contentWindow,d=f.contentDocument,g=d.querySelector('.v2set-seg'),[a,b]=g.querySelectorAll('button'),sent=[];
  let clicks=0;g.addEventListener('click',e=>{const x=e.target.closest('button');if(!x)return;clicks++;a.classList.toggle('on',x===a);b.classList.toggle('on',x===b);});
  w.webkit={messageHandlers:{livelySegments:{postMessage:m=>sent.push(JSON.parse(JSON.stringify(m)))}}};
- w.M.installSelectionMotion(d);await wait(150);
+ w.M.installSelectionMotion(d);await until(()=>sent.length);
  out.first=sent.slice();out.before=g.classList.contains('is-native');
  const code=sent[0]&&sent[0].code,host=g.querySelector('.lv-native-seg');out.height=host&&host.scrollHeight;
  const tell=detail=>w.dispatchEvent(new w.CustomEvent('lively:native-segment',{detail}));
- tell({code,type:'ready'});await wait(80);out.ready=g.classList.contains('is-native');out.quiet=sent.length;
- tell({code,type:'select',index:1});await wait(450);out.picked=[clicks,b.classList.contains('on'),sent.length,sent[sent.length-1].selected];
+ tell({code,type:'ready'});await until(()=>g.classList.contains('is-native'));await wait(80);out.ready=g.classList.contains('is-native');out.quiet=sent.length;
+ tell({code,type:'select',index:1});await until(()=>sent[sent.length-1].selected===1);await wait(60);out.picked=[clicks,b.classList.contains('on'),sent.length,sent[sent.length-1].selected];
  tell({code,type:'select',index:1});await wait(60);out.again=clicks;
- g.hidden=true;await wait(120);out.gone=[sent[sent.length-1].type,g.classList.contains('is-native'),g.querySelectorAll('.lv-native-seg').length];
+ g.hidden=true;await until(()=>!g.querySelector('.lv-native-seg'));out.gone=[sent[sent.length-1].type,g.classList.contains('is-native'),g.querySelectorAll('.lv-native-seg').length];
  return out;
 };
 let left=2;for(const f of document.querySelectorAll('iframe')){f.addEventListener('load',async()=>{if(--left)return;let r;try{r=await run()}catch(e){r={error:String(e&&e.stack||e)}}

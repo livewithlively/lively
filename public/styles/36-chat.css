@@ -574,7 +574,7 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
 .sc-sub-acts:empty, .sc-sub-sep[hidden] { display: none; }
 .sc-act-duo { display: inline-flex; align-items: center; gap: 4px; }
 .sc-act-duo[hidden] { display: none; }
-.sc-act-duo::after { content: ""; width: 0; height: 0; margin-left: 2px; border-left: 4.5px solid transparent; border-right: 4.5px solid transparent; border-top: 5px solid currentColor; opacity: .6; }
+.sc-act-duo::after { content: ""; width: 14px; height: 14px; flex: none; margin-left: -1px; background: var(--ctl-chev) center / 14px 14px no-repeat; }
 @media (max-width: 900px) { .sc-act-duo-t { display: none; } }
 /* 묶은 단추의 메뉴 — 줄마다 아이콘 + 이름 + 한 줄 설명. anchoredPopover 는 자리만 잡으니 판 모양은 여기서. */
 .sc-duo-pop { min-width: 280px; padding: 6px; background: var(--bg); border: 1px solid var(--line-net); border-radius: 12px; box-shadow: 0 12px 32px rgba(var(--shadow-ink), .16); }

@@ -108,9 +108,23 @@
   /* 프로젝트 보드의 도구 줄 — 왼쪽 묶음(묶기 · 보기)과 오른쪽 묶음(거르기 · 찾기)이 넘치면 두 줄로 선다. */
   .pjv-board-toolbar.card-head { flex-wrap: wrap; row-gap: 0; overflow: visible; }
   .pjv-board-toolbar .card-head-actions { margin-left: 0; }
+}
+@media (max-width: 900px) {
   /* 암호 관리의 묶음 — 줄을 바꿔 다 보인다. */
   .pw-app > .pw-nav { flex-wrap: wrap; overflow: visible; }
   .pw-app > .pw-nav > .pw-nav-g { flex-wrap: wrap; }
+}
+@media (min-width: 641px) and (max-width: 900px) {
+  /* 홈의 설정 단추를 시키기와 같은 높이로 · 선행 프로젝트의 안내 글이 다 보이게 */
+  .v2-launch-act > .v2-launch-gear { width: 38px; height: 38px; }
+  .v2-dest > .v2-dest-in { font-size: 12.5px; }
+  /* 세션 윗줄이 좁으면 제목이 먼저 줄어든다. 모델 · 추론강도는 잘리지 않는다. */
+  .sc-head--big > .dt-chips { flex: none; flex-wrap: nowrap; gap: 6px; }
+  .sc-head--big > .dt-chips > .dt-chip-sel { max-width: 150px; }
+  .sc-head--big .sc-head-main { min-width: 0; }
+  .sc-head--big .sc-head-top { flex: 0 1 auto; min-width: 0; }
+  .sc-head--big .sc-sub { flex: none; }
+  .sc-head--big .sc-title-btn > svg { display: none; }
 }
 :is(#lv-ctl, .v2-bin-tools) > :is(.v2-bin-pick, .v2-bin-tgl, button:not([role="tab"])) { box-sizing: border-box; height: var(--ctl-h); min-height: 0; border-radius: 999px; font-size: var(--ctl-fs); font-weight: 600; }
 .v2-bin-tools > .v2-bin-sort { min-height: 0; font-size: var(--ctl-fs); }
@@ -306,7 +320,8 @@ body.embed .proj-detail-back { padding-right: 34px; }
   }
 }
 /* 8) 한 줄에 선 단추의 높이와 글자 */
-.v2-nav-core > button { height: 32px; }
+/* 검색칸은 901 부터 32, 그 아래는 28 이다(43-v2-topbar-search.css). 앞뒤 단추도 같이 간다. */
+@media (min-width: 901px) { .v2-nav-core > .v2-navb { height: 32px; } }
 .v2-app-space-head > :is(.v2-k, button) { min-height: 26px; line-height: 26px; }
 :is(#lv-ctl, .wk-propline) :is(span, button, a) { font-size: 12.5px; line-height: 18px; }
 :is(#lv-ctl, .v2-bin-tools) > .v2-bin-search { box-sizing: border-box; height: var(--ctl-h); font-size: var(--ctl-fs); }
