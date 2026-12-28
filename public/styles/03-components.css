@@ -553,6 +553,7 @@ a.wikicat-owner:hover { text-decoration: underline; }
    모달이 떠 있어도 항상 보여야 함 — 이 값을 1300 이하로 낮추면 우하단 카드가 모달 뒤로 숨는다(#343). */
 /* 쌓는 방식(Emil 레퍼런스 안 08 · Sonner 수치) — 모든 장이 같은 구석에 겹쳐 서고, 순서(--i) · 펼친 자리(--off) · 키(--h)는 toast() 가 써 준다.
    상태는 속성이다: data-mounted · data-front · data-hidden · data-removed · data-swiping · data-swipe-out · data-loading · data-kind · data-body / #toasts[data-expanded] · #toasts[data-top].
+   움직임은 Emil Kowalski 의 스킬을 따른다: 들어올 때와 쌓일 때는 Sonner 의 400ms ease(토스트만의 예외), 나갈 때는 절반 길이, 손을 놓은 뒤는 --dur-2.
    세션 화면에서는 toast() 가 자리를 정해 #toasts 에 직접 쓴다(tPlace) — 위에 뜨면 data-top 이 붙고 방향(--dir)이 뒤집힌다.
    키프레임이 아니라 transition 이다 — 올라오는 도중에 다음 것이 와도 그 자리에서 이어 간다. */
 #toasts { position: fixed; bottom: 24px; right: 24px; z-index: 2000; width: 380px; max-width: calc(100vw - 32px); height: 0; }
@@ -563,8 +564,8 @@ a.wikicat-owner:hover { text-decoration: underline; }
   background: var(--surface); border: 1px solid var(--line-net);
   border-radius: 12px; padding: 14px 42px 14px 14px; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--ink);
   box-shadow: 0 8px 30px rgba(var(--shadow-ink), .12);
-  opacity: 0; transform: var(--y) translate(var(--sx, 0px), var(--sy, 0px));
-  transition: transform 400ms ease, opacity 400ms ease, height 400ms ease, box-shadow 200ms ease;
+  opacity: 0; transform: var(--y);   /* 쌓인 자리. 쓸어 넘긴 거리는 toast() 가 translate 에 바로 적는다 */
+  transition: transform 400ms ease, opacity 400ms ease, height 400ms ease, translate var(--dur-2) var(--ease-out);
   touch-action: none; -webkit-user-select: none; user-select: none; will-change: transform;
 }
 #toasts[data-top] .toast { --dir: -1; top: 0; bottom: auto; }
@@ -593,38 +594,52 @@ a.wikicat-owner:hover { text-decoration: underline; }
 #toasts[data-expanded] .toast[data-mounted] { --y: translateY(calc(var(--off, 0) * -1px * var(--dir))); height: var(--h); }
 #toasts[data-expanded] .toast[data-mounted] > * { opacity: 1; }
 #toasts[data-expanded] .toast[data-mounted]::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 15px; }
-.toast[data-removed] { opacity: 0; pointer-events: none; }
-.toast[data-removed][data-front] { --y: translateY(calc(100% * var(--dir))); }
-.toast[data-removed]:not([data-front]) { --y: translateY(calc(40% * var(--dir))); transition: transform 500ms ease, opacity 200ms ease; }
-#toasts[data-expanded] .toast[data-removed]:not([data-front]) { --y: translateY(calc((var(--off, 0) * -1px + 100%) * var(--dir))); }
-.toast[data-swiping] { transition: none; cursor: grabbing; }
-.toast[data-swipe-out] { animation: toast-out-down 200ms ease-out forwards; }
-.toast[data-swipe-out="right"] { animation-name: toast-out-right; }
-@keyframes toast-out-down { from { transform: var(--y) translateY(var(--sy, 0px)); opacity: 1; } to { transform: var(--y) translateY(calc(var(--sy, 0px) + 100% * var(--dir))); opacity: 0; } }
-@keyframes toast-out-right { from { transform: var(--y) translateX(var(--sx, 0px)); opacity: 1; } to { transform: var(--y) translateX(calc(var(--sx, 0px) + 100%)); opacity: 0; } }
+/* 나가기 — 200ms 뒤에 지워지므로 그 안에 끝낸다. 키프레임을 쓰지 않아 들어오는 도중에 닫아도 그 자리에서 돌아 나간다 */
+.toast[data-removed], .toast[data-swipe-out] { opacity: 0; pointer-events: none;
+  transition: transform var(--dur-3-out) ease-out, opacity var(--dur-3-out) ease-out, translate var(--dur-3-out) ease-out; }
+@media (prefers-reduced-motion: no-preference) {
+  .toast[data-removed][data-front] { --y: translateY(calc(100% * var(--dir))); }
+  .toast[data-removed]:not([data-front]) { --y: translateY(calc(40% * var(--dir))); }
+  #toasts[data-expanded] .toast[data-removed]:not([data-front]) { --y: translateY(calc((var(--off, 0) * -1px + 100%) * var(--dir))); }
+}
+.toast[data-swiping] { transition: transform 400ms ease, opacity 400ms ease, height 400ms ease; cursor: grabbing; }   /* 끄는 동안 translate 는 손을 그대로 따른다 */
 /* 오류만 판 색을 입는다 — 성공(「저장했습니다」)은 하루 수십 번 보는 것이라 조용히 흰 판 그대로 둔다. */
 .toast.coral { background: var(--danger-bg); border-color: var(--danger-line); color: var(--danger-ink); }
 .toast.coral .toast-d, .toast.coral .toast-d .md-uikey { color: inherit; }
 /* 동작 단추 — 한 문장이면 글 오른쪽, 본문이 있으면 글 아래 */
-.toast-act { align-self: center; margin: -4px 0; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--ink); color: var(--bg); font: inherit; font-size: 12.5px; font-weight: 700; line-height: 1; white-space: nowrap; cursor: pointer; }
+.toast-act { align-self: center; margin: -4px 0; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--ink); color: var(--bg); font: inherit; font-size: 12.5px; font-weight: 700; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: opacity 400ms ease, transform var(--dur-1) var(--ease-out); }
+.toast-act:active { transform: scale(.97); }
 .toast[data-body] .toast-act { grid-column: 2; justify-self: start; margin: 10px 0 0; height: 32px; padding: 0 12px; }
 .toast.coral .toast-act { background: var(--danger-ink); color: var(--danger-bg); }
 .toast-act:focus-visible, .toast-x:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .toast-x { position: absolute; right: 10px; top: 12px; width: 24px; height: 24px; padding: 0; display: grid; place-items: center;
-  border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; transition: opacity 400ms ease, background 200ms ease, color 200ms ease; }
+  border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; transition: opacity 400ms ease, background var(--dur-1) ease, color var(--dur-1) ease, transform var(--dur-1) var(--ease-out); }
+.toast-x:active { transform: scale(.95); }
 .toast-x::before { content: ""; position: absolute; inset: -8px; }   /* 손가락으로 누를 넓이 40px */
 .toast-x svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
-.toast-x:hover { background: var(--bg-tint-2); color: var(--ink); }
 .toast.coral .toast-x { color: inherit; }
-.toast.coral .toast-x:hover { background: var(--danger-line); color: inherit; }
+@media (hover: hover) and (pointer: fine) {   /* 손가락으로 누르면 hover 가 남아 눌린 채로 보인다 */
+  .toast-x:hover { background: var(--bg-tint-2); color: var(--ink); }
+  .toast.coral .toast-x:hover { background: var(--danger-line); color: inherit; }
+}
 .toast-spin { position: relative; }
 .toast-spin i { position: absolute; left: 50%; top: 50%; width: 20%; height: 7%; margin-top: -3.5%; border-radius: 6px; background: var(--muted);
   transform-origin: 0 50%; transform: rotate(calc(var(--n) * 30deg)) translateX(100%); animation: toast-spin 1.2s linear infinite; animation-delay: calc(var(--n) * .1s - 1.2s); }
 @keyframes toast-spin { 0% { opacity: 1; } 100% { opacity: .15; } }
 .toast[data-settled] .toast-i svg { animation: toast-dot-in 300ms ease; }
 @keyframes toast-dot-in { from { opacity: 0; transform: scale(.8); } to { opacity: 1; transform: scale(1); } }
+/* 기다리는 중에서 결과로 — 글이 통째로 바뀌므로 살짝 흐렸다가 선명해진다 */
+.toast[data-settled] .toast-h, .toast[data-settled] .toast-d { animation: toast-text-in var(--dur-2) ease; }
+@keyframes toast-text-in { from { opacity: 0; filter: blur(2px); } }
 @media (max-width: 640px) { #toasts { left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: auto; max-width: none; } }
-@media (prefers-reduced-motion: reduce) { .toast, .toast > *, .toast-i svg, .toast-x, .toast-spin i { transition: none !important; animation: none !important; } }
+/* 움직임 줄이기 — 자리를 옮기는 것만 뺀다. 나타나고 사라지는 것은 옅어지는 것으로 알린다 */
+@media (prefers-reduced-motion: reduce) {
+  .toast, .toast[data-swiping], .toast[data-removed], .toast[data-swipe-out] { transition: opacity var(--dur-2) ease; }
+  .toast-act, .toast-x { transition: opacity var(--dur-2) ease; }
+  .toast-act:active, .toast-x:active { transform: none; }
+  .toast[data-settled] .toast-i svg, .toast[data-settled] .toast-h, .toast[data-settled] .toast-d { animation: none; }
+}
 
 /* ── 사람 한 명 고르기(#4052, lib/person-select) — 이름으로 찾아 고르는 드롭다운. 값은 구성원 id, 보이는 건 이름.
    칸은 .cf-trigger(컴팩트 피커)와 같은 높이·테두리, 목록 행·얼굴은 초대 피커(.proj-mp-*)를 그대로 쓴다.

@@ -978,21 +978,27 @@ function toastAt(): string {
   if (!box || !box.height) return 'bottom:18px';
   const card = upqEl && upqEl.getBoundingClientRect ? upqEl.getBoundingClientRect().height : 0;
   const gap = 12 + (card ? card + 8 : 0);
-  return noticeSide() === 'top' ? 'top:' + (box.top + gap) + 'px' : 'bottom:' + (window.innerHeight - box.bottom + gap) + 'px';
+  return noticeSide() === 'top' ? '--from:-100%;top:' + (box.top + gap) + 'px' : 'bottom:' + (window.innerHeight - box.bottom + gap) + 'px';
 }
 //  꼴은 셸의 알림(web/lib/overlay.ts · 03-components.css .toast)과 같다 — 상태 그림 · 제목 · 본문 · 닫기(#6919). 한 번에 하나만 띄운다.
 let toastEl: any = null;
+/** how — off: 들어온 길로 나간다 · swap: 다음 알림에 자리를 내주며 그 자리에서 옅어진다. 다 옅어진 뒤에 지운다. */
+function toastBye(t: any, how: 'off' | 'swap'): void {
+  if (toastEl === t) toastEl = null;
+  t.classList.add(how); setTimeout(() => t.remove(), 200);
+}
 function toast(msg, isErr?) {
-  if (toastEl) toastEl.remove();
+  if (toastEl) toastBye(toastEl, 'swap');
   const text = toastTidy(msg), { title, body } = toastSplit(text), kind = toastKind(title, !!isErr);
   const mark = { ok: 'M6.2 10.3l2.5 2.5 5.1-5.4', info: 'M10 9.2v4.6M10 6.4h.01', error: 'M10 5.9v5M10 13.9h.01' }[kind as string];
   const plain = (s) => s.replace(/\[([^\]\n]{1,40})\]/g, '$1');   // 단추 이름의 대괄호는 떼고 보인다(셸은 굵은 글자)
   const t = el('div', { class: 'tnote', role: kind === 'error' ? 'alert' : 'status', 'data-kind': kind, style: toastAt() });
   t.innerHTML = '<svg class="tnote-i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="' + mark + '"/></svg>';
   t.append(el('span', { class: 'tnote-t' + (body ? ' tnote-two' : '') }, el('span', { class: 'tnote-h', text: plain(/[^.]\.$/.test(title) ? title.slice(0, -1) : title) }), body ? el('span', { class: 'tnote-d', text: plain(body) }) : null),
-    el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', text: '✕', onclick: () => t.remove() }));
+    el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', text: '✕', onclick: () => toastBye(t, 'off') }));
   document.body.append(t); toastEl = t;
-  setTimeout(() => t.remove(), toastLife(text, { error: kind === 'error' }));
+  void t.offsetHeight; t.classList.add('on');   // 시작 자리를 한 번 계산하게 한 뒤 들어온 상태로
+  setTimeout(() => { if (toastEl === t) toastBye(t, 'off'); }, toastLife(text, { error: kind === 'error' }));
   return t;
 }
 

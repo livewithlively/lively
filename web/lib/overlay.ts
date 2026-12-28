@@ -13,6 +13,8 @@ import { toastKind, toastLife, toastSplit, toastTidy, type ToastKind } from './t
 // ── 토스트 ──
 //  아래에서 올라오고 · 세 장까지 겹쳐 쌓이고 · 손을 얹으면 펼쳐진 채 멈추고 · 쓸어서 치운다(Emil 레퍼런스 안 08).
 //  수치는 Sonner(emilkowalski/sonner src/index.tsx)의 것이다 — 보이는 3장 · 간격 14 · 200ms 뒤 언마운트 · 쓸어 넘김 45px 또는 0.11px/ms.
+//  움직임의 규칙은 Emil Kowalski 의 스킬(emil-design-eng · gestures · interrupt-ui)을 따른다 — 언제 끊어도 지금 있는 자리에서 이어 간다.
+//   쓸어 넘긴 거리는 translate 에, 쌓인 자리는 transform 에 따로 적는다. 들어오는 도중에 잡아도 자리가 튀지 않는다.
 //  (#6919) 한 장의 꼴: 왼쪽 상태 그림 · 첫 문장(제목) · 나머지(본문) · 오른쪽 위 닫기. 떠 있는 시간은 글 길이를 따른다(toast-text.ts).
 //   세션 화면에서는 AI 입력줄을 덮지 않게 입력줄의 반대쪽에 뜬다(tPlace).
 const T_GAP = 14, T_VISIBLE = 3, T_UNMOUNT = 200, T_SWIPE = 45, T_VELOCITY = 0.11;
@@ -55,10 +57,14 @@ function tTick(): void {                  // 수명 — 펼쳤거나 · 끌고 �
   }
 }
 function tSetExpanded(v: boolean): void { tExpanded = v; tBox().toggleAttribute('data-expanded', v); tTick(); }
-function tDismiss(t: ToastItem, swipeDir?: 'right' | 'down'): void {
+/** 움직임 줄이기를 켠 사람에게는 자리를 옮기지 않고 옅어지기만 한다. */
+const tStill = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** away — 쓸어 넘긴 방향으로 마저 보낼 자리. 없으면 들어온 길로 나간다. */
+function tDismiss(t: ToastItem, away?: { x: number; y: number }): void {
   const i = tList.indexOf(t); if (i < 0) return;
   clearTimeout(t.timer); tList.splice(i, 1);
-  if (swipeDir) t.el.setAttribute('data-swipe-out', swipeDir); else t.el.setAttribute('data-removed', '');
+  t.el.setAttribute(away ? 'data-swipe-out' : 'data-removed', '');
+  if (away && !tStill()) t.el.style.translate = `${away.x}px ${away.y}px`;
   if (!tList.length) tSetExpanded(false);
   tLayout(); tTick();
   setTimeout(() => t.el.remove(), T_UNMOUNT);
@@ -74,31 +80,33 @@ function tBind(): void {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.contains(document.activeElement)) { (document.activeElement as HTMLElement).blur(); tSetExpanded(false); } });
 }
 function tSwipeable(t: ToastItem): void {
-  let start: { x: number; y: number } | null = null, t0 = 0, dir: 'x' | 'y' | null = null, sx = 0, sy = 0;
+  let start: { id: number; x: number; y: number } | null = null, t0 = 0, dir: 'x' | 'y' | null = null, sx = 0, sy = 0;
   const up = (): boolean => tBox().hasAttribute('data-top');   // 위에 떠 있으면 위로 쓸어 치운다
   const damp = (d: number): number => d * (1 / (1.5 + Math.abs(d) / 20));   // 허용하지 않는 방향(위 · 왼쪽)은 따라오되 점점 무거워진다
   t.el.addEventListener('pointerdown', (e) => {
-    if (e.button === 2 || t.loading || (e.target as Element).closest('button')) return;
-    start = { x: e.clientX, y: e.clientY }; t0 = performance.now(); dir = null; sx = sy = 0;
+    if (start || e.button === 2 || t.loading || (e.target as Element).closest('button')) return;   // 끄는 중에 닿은 둘째 손가락은 보지 않는다
+    const [bx = 0, by = 0] = getComputedStyle(t.el).translate.split(' ').map((v) => parseFloat(v) || 0);   // 제자리로 돌아가던 중이면 그 자리에서 잡는다
+    start = { id: e.pointerId, x: e.clientX - bx, y: e.clientY - by }; t0 = performance.now(); dir = null; sx = sy = 0;
     t.el.setPointerCapture(e.pointerId); tInteracting = true; tTick();
   });
   t.el.addEventListener('pointermove', (e) => {
-    if (!start) return;
+    if (!start || e.pointerId !== start.id) return;
     const dx = e.clientX - start.x, dy = e.clientY - start.y;
     if (!dir && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
     if (!dir) return;
     t.el.setAttribute('data-swiping', '');
     if (dir === 'y') { sy = (up() ? dy < 0 : dy > 0) ? dy : damp(dy); sx = 0; } else { sx = dx > 0 ? dx : damp(dx); sy = 0; }
-    t.el.style.setProperty('--sx', sx + 'px'); t.el.style.setProperty('--sy', sy + 'px');
+    t.el.style.translate = `${sx}px ${sy}px`;   // 이 장에만 바로 적는다 — CSS 변수로 넘기면 안쪽 글까지 매번 다시 계산한다
   });
-  const end = (): void => {
-    if (!start) return;
+  const end = (e: PointerEvent): void => {
+    if (!start || e.pointerId !== start.id) return;
     const amount = dir === 'x' ? sx : sy, v = Math.abs(amount) / Math.max(1, performance.now() - t0);
     start = null; tInteracting = false;
     t.el.removeAttribute('data-swiping');
-    const away = dir === 'y' && up() ? -amount : amount;
-    if (away > 0 && (away >= T_SWIPE || v > T_VELOCITY)) tDismiss(t, dir === 'x' ? 'right' : 'down');
-    else { t.el.style.setProperty('--sx', '0px'); t.el.style.setProperty('--sy', '0px'); }
+    const sign = dir === 'y' && up() ? -1 : 1, away = amount * sign;
+    if (e.type === 'pointerup' && away > 0 && (away >= T_SWIPE || v > T_VELOCITY))   // 브라우저가 끊은 것(pointercancel)은 치운 것이 아니다
+      tDismiss(t, dir === 'x' ? { x: sx + t.el.offsetWidth, y: 0 } : { x: 0, y: sy + t.el.offsetHeight * sign });
+    else t.el.style.translate = '0px 0px';
     if (!tBox().matches(':hover')) tSetExpanded(false); else tTick();
   };
   t.el.addEventListener('pointerup', end); t.el.addEventListener('pointercancel', end);

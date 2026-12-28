@@ -140,8 +140,11 @@
   /* 알림 — 셸의 알림(styles/03-components.css .toast)과 같은 꼴(#6919). 이 페이지는 셸 토큰을 못 받아 값을 옮겨 적는다 */
   .tnote { position: fixed; right: 16px; z-index: 100; box-sizing: border-box; width: 380px; max-width: calc(100% - 32px); display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 10px;
     padding: 14px 42px 14px 14px; border: 1px solid #DFE2E8; border-radius: 12px; background: #FFFFFF; color: #15233B; box-shadow: 0 8px 30px rgba(21,35,59,.12);
-    font: 500 14px/20px Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif; animation: tnote-in .25s ease; }
-  @keyframes tnote-in { from { opacity: 0; } to { opacity: 1; } }
+    font: 500 14px/20px Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+    opacity: 0; transform: translateY(var(--from, 100%)); transition: transform .4s ease, opacity .4s ease; }   /* 움직임도 셸과 같다 — 선 쪽(--from)에서 들어와 같은 길로 나간다 */
+  .tnote.on { opacity: 1; transform: none; }
+  .tnote.off, .tnote.swap { opacity: 0; pointer-events: none; transition: transform .19s ease-out, opacity .19s ease-out; }
+  .tnote.off { transform: translateY(var(--from, 100%)); }
   .tnote-i { width: 20px; height: 20px; fill: none; stroke: #FFFFFF; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .tnote-i circle { fill: #0FA37E; stroke: none; }
   .tnote[data-kind="info"] .tnote-i circle { fill: #5B6474; }
@@ -162,7 +165,7 @@
   html[data-theme="dark"] .tnote[data-kind="error"] { background: #3A1B1E; border-color: #5C2B2F; color: #F6B3AB; }
   html[data-theme="dark"] .tnote[data-kind="error"] .tnote-d { color: inherit; }
   @media (max-width: 640px) { .tnote { right: 8px; left: 8px; width: auto; max-width: none; } }
-  @media (prefers-reduced-motion: reduce) { .tnote { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .tnote, .tnote.off { transform: none; transition: opacity .18s ease; } }
   .upq { position: absolute; right: 12px; top: 12px; z-index: 6; width: min(320px, calc(100% - 24px));
     max-height: calc(100% - 24px); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
   .upq[data-side="bottom"] { top: auto; bottom: 12px; }
