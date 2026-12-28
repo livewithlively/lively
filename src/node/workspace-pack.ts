@@ -274,9 +274,10 @@ async function openRepo(scratch:string,dir:string,label:string):Promise<Repo> {
   const found=lines(places);
   const count=3+2+copied.length, born=found.length===count+3;
   if (!born && found.length!==count+1) {
-    // git이 저장소로 보지 않는다고 말할 때만 열 수 없는 것이다. 같은 번호(128)로 끝나는 다른 실패는 다음에는 될 수 있다.
-    const why=await user(["rev-parse","--git-dir"]).then(()=>"",(e:Error)=>e.message);
-    fail(/not a git repository|unknown repository extension|git repo version/.test(why) ? "unreadable-repo" : "git-failed",label+": 저장소를 읽을 수 없습니다");
+    if (at===dot && !await stat(dot)) fail("changed-while-reading",label);
+    // 저장소의 뼈대가 없거나, 다시 물어도 git이 저장소로 보지 않는다고 말할 때만 열 수 없는 것이다. 같은 번호(128)로 끝나는 다른 실패는 다음에는 될 수 있다.
+    const shut=at===dot && await hollow(dir) || /not a git repository|unknown repository extension|git repo version/.test(await user(["rev-parse","--git-dir"]).then(()=>"",(e:Error)=>e.message));
+    fail(shut ? "unreadable-repo" : "git-failed",label+": 저장소를 읽을 수 없습니다");
   }
   const format=found[0], [gitDir,common,index,objects,...extras]=found.slice(1,count).map(p=>resolve(dir,p));
   let head="0".repeat(format==="sha256"?64:40), tree="", ref:string;
@@ -320,6 +321,13 @@ async function openRepo(scratch:string,dir:string,label:string):Promise<Repo> {
   const url=conf.get("remote.origin.url");
   return {dir,git:gitDir,common,index,objects,own,zero,format,born,head,tree,branch:ref.startsWith("refs/heads/") ? ref.slice(11) : null,
     origin:url ? publicUrl(url) : null,filters,user,mine};
+}
+
+// .git이 가리키는 곳에 git이 저장소로 볼 것이 없다. git이 하는 말은 판마다 달라(2.56에서 바뀌었다) 파일로 본다.
+async function hollow(dir:string):Promise<boolean> {
+  const at=await gitDirOf(dir), up=await readFile(join(at,"commondir"),"utf8").catch((e:unknown)=>{ if (absent(e)) return ""; throw e; }), common=up ? resolve(at,up.trim()) : at;
+  for (const p of [join(at,"HEAD"),join(common,"objects"),join(common,"refs")]) if (!await stat(p)) return true;
+  return false;
 }
 
 // .git은 작업 폴더 안에 있어 에이전트가 고칠 수 있다. 남의 저장소를 가리키게 해 두면 그쪽 커밋이 딸려 나가고 되살릴 때 그쪽 가지를 옮긴다.
@@ -517,7 +525,7 @@ async function vouch(repo:Repo,file:string):Promise<boolean> {
     if (!more && b.readUInt32BE(at+36)!==0 && b.readUInt32BE(at+8)<written) list.push({at,file:Buffer.concat([top,name])});
     at=version===4 ? end+1 : at+((end-at+8)&~7);
   }
-  // 같은 파일의 시각도 컨테이너 사이에서는 몇 ms씩 다르게 보인다(실측 34,000개 가운데 99.9%가 0.1초 안). 초가 같고 0.1초 안이면 같은 시각이다.
+  // 같은 파일의 시각도 컨테이너 사이에서는 몇 ms씩 다르게 보인다(실측 42,206개 가운데 0.1초를 넘는 것은 12개). 초가 같고 0.1초 안이면 같은 시각이다.
   const near=(o:number,ns:bigint)=>b.readUInt32BE(o)===sec(ns) && Math.abs(b.readUInt32BE(o+4)-Number(ns%1_000_000_000n))<=100_000_000;
   const look=async({at,file}:{at:number;file:Buffer}):Promise<"번호만 다름"|"같음"|"다름">=>{
     const s=await lstat(file,{bigint:true}).catch(()=>null), mode=b.readUInt32BE(at+24), kind=mode>>>12;

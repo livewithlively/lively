@@ -444,6 +444,8 @@ test("커밋이 없어진 저장소도 그것만 두고 온다. 다음에는 될
   const w=await world(t), a=await w.machine("a"), r=await w.worktree(a,"broken","project/2"); await w.worktree(a);
   await put(r,{"x":"1"}); await commit(r,"하나"); const head=await rev(r), object=join(a.base,".git/objects",head.slice(0,2),head.slice(2)), kept=await readFile(object); await rm(object,{force:true}); assert.deepEqual(shut(await w.pack(a)),["broken"]);
   await git(r,"symbolic-ref","HEAD","refs/heads/없음"); assert.deepEqual(shut(await w.pack(a)),[],"아직 커밋이 없는 가지는 열 수 있다"); await writeFile(join(await git(r,"rev-parse","--absolute-git-dir").then(x=>x.trim()),"HEAD"),head+"\n"); assert.deepEqual(shut(await w.pack(a)),["broken"],"가지 없이 커밋을 가리켜도 같다"); await writeFile(object,kept);
+  // git이 모르는 형식이면 뼈대가 있어도 열 수 없다.
+  const config=join(a.base,".git/config"), plain=await readFile(config,"utf8"); await writeFile(config,plain.replace(/repositoryformatversion = \d/,"repositoryformatversion = 9")); assert.deepEqual(shut(await w.pack(a)),["broken","repo"]); await writeFile(config,plain);
   // git이 같은 번호로 끝났지만 다시 물으면 답한다.
   let failed=0; const once=(e:Record<string,string>)=>(op:string,args:any[])=>{ if (op==="spawn" && !failed && String(args[2].cwd)===r && args[1].includes("--show-object-format")) { failed++; Object.assign(args[2].env,e); } };
   await assert.rejects(tapped(once({GIT_DIR:join(w.dir,"없는 곳")}),()=>w.pack(a)),code("git-failed")); assert.equal(failed,1); assert.deepEqual(shut(await w.pack(a)),[]);
