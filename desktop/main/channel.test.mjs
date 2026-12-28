@@ -314,8 +314,10 @@ t("W2 main — 스킴 · 앱 식별자 · 업데이트 · 옛 설치본 정리 �
   assert.match(main, /channel: CHANNEL\.label \|\| null/);
   assert.equal((main.match(/title: channelTitle\("라이블리"\)/g) || []).length, 3, "창을 만드는 세 자리(로그인 · 워크스페이스 · 자식 창)의 제목");
   assert.match(main, /if \(CHANNEL\.label\) \{\n  app\.on\("browser-window-created"/, "페이지가 제목을 바꾸면 표시가 사라진다");
-  assert.match(read("../renderer/app.js"), /view\.channel \? `라이블리 \$\{view\.channel\}` : "라이블리"/);
-  assert.match(read("../renderer/index.html"), /<span id="brand-name">라이블리<\/span>/);
+  //  로그인 창에는 로고가 없다(#6914 온보딩과 같은 모양) — 시험용 번들만 카드 아래에 «QA 버전 …» 을 보인다.
+  assert.match(read("../renderer/app.js"), /\$\("channel"\)\.textContent = view\.channel \|\| "";\n  \$\("meta"\)\.classList\.toggle\("qa", !!view\.channel\);/);
+  assert.match(read("../renderer/index.html"), /<p class="meta" id="meta"><b id="channel"><\/b><span id="ver"><\/span><\/p>/);
+  assert.match(read("../renderer/style.css"), /\n\.meta\.qa \{[^}]*clip-path: none;[^}]*\}/, "시험용 번들의 표시가 보이지 않는다");
 });
 
 // ── P. 패키지 안 package.json 을 읽는 길 — 임시 폴더에 번들과 같은 모양을 만들어 본다 ─────────────

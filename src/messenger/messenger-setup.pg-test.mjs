@@ -8,6 +8,8 @@
 //   L1 이메일이 같은 본인만 잇는다 · 확인 전에는 matched, 뒤에는 proven   L2 남이 연 링크 · 다시 쓴 링크 · 지난 링크는 잇지 않는다   L3 앱 · 에이전트의 토큰으로는 못 한다
 //   C 이메일이 다른 사람(#6709) — 링크를 열어 받은 번호를 그 슬랙 계정이 보내야 이어진다 · 넘겨받은 링크 · 남이 보낸 번호 · 다섯 번 틀린 번호 · 지난 번호로는 이어지지 않는다
 //   S 설치한 사람(#6709) — 이메일이 다르면 연결부터 권한다 · 설치를 시작한 구성원에게 저절로 잇지 않는다(대신 허용한 슬랙 관리자)
+//   U5 계정 서버가 구성원을 지목해 설치를 마친다(#6783) — 활성 관리자만 · 같은 응답이 두 번 와도 같은 다리 · 토큰은 답에 없다
+//   W 팀 온보딩이 끝나기 전(#6783) — AI 계정이 하나도 없으면 누가 연결해야 하는지 말한다 · 끝난 곳 · 대상이 아닌 곳 · 이미 연결한 곳의 답은 그대로
 //   M1 보내기 — 구성원은 1:1 로 · 누가 · 어느 앱이 보냈는지 적힌다   M2 같은 부름은 한 번   M3 주소록에 없는 채널 · 모르는 사람은 거절   M4 답을 못 들으면 다시 보내지 않는다   M5 속도 제한은 기다렸다 보낸다
 //   B1 대화 방식은 실행 코어가 있을 때만 켠다 · 관리자가 적은 다른 칸은 그대로   B2 슬랙 HTTP 다리를 관리 도구로 만든다(서명 비밀이 있어야 · 팀 번호는 슬랙에 묻는다)
 import { flowTest, J, until } from "./test-world.mjs";
@@ -64,6 +66,29 @@ await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, T2, W1
       && await has(memberOwner("u1"), "slack_oauth", "") && await has(GATEWAY_OWNER, "slack_bot", "T77AB")
       && await has(GATEWAY_OWNER, "slack_bridge_bot", "liv-t77ab") && (await inT(() => bridges.getBridge("liv-t77ab")))?.conversation.enabled);
     await cap("org_bridge_remove", { id: "liv-t77ab" }, admin);
+    //  U5 — 가입하며 슬랙에 앱을 추가한 사람: 앱을 열기 전이라 서명한 state 가 없다. 계정 서버가 누구의 설치인지 구성원 id 로 말한다.
+    const forWho = (member, o = {}) => cap("org_messenger_install_for", { member, access: combined.access, with_data: true, ...o }, { ...admin, userId: "cp-ops" });
+    const none = () => inT(() => bridges.getBridge("liv-t77ab")).then((b) => b === null);
+    const plain = await err(forWho("u1")), ghost = await err(forWho("nobody"));
+    await owner(`UPDATE org_member SET scopes = '["memory","admin"]'::jsonb WHERE id = 'u1' AND tenant_id = $1`, [W1]);
+    await owner(`UPDATE org_member SET state = 'inactive' WHERE id = 'u1' AND tenant_id = $1`, [W1]); const gone = await err(forWho("u1")); await owner(`UPDATE org_member SET state = 'active' WHERE id = 'u1' AND tenant_id = $1`, [W1]);
+    await owner(`UPDATE org_member SET kind = 'agent' WHERE id = 'u1' AND tenant_id = $1`, [W1]); const robot = await err(forWho("u1")); await owner(`UPDATE org_member SET kind = 'human' WHERE id = 'u1' AND tenant_id = $1`, [W1]);
+    chk("U5 없는 사람 · 관리자가 아닌 사람 · 멈춘 사람 · 사람이 아닌 구성원의 설치는 마치지 않는다", ghost?.status === 404 && plain?.status === 403 && gone?.status === 400 && robot?.status === 400 && await none(), [ghost?.message, plain?.message, gone?.message, robot?.message]);
+    connectRuntime(null); const early = await err(forWho("u1")); connectRuntime(rt);
+    delete process.env.SLACK_UNIFIED_APP; const offU = await err(forWho("u1")); process.env.SLACK_UNIFIED_APP = "1";
+    chk("U5 실행 코어가 아직 없으면 다시 해 볼 수 있는 실패다 · 통합 앱이 꺼진 배포는 받지 않는다", early?.status === 503 && offU?.status === 409 && await none(), [early?.message, offU?.message]);
+    const bent = await err(forWho("u1", { access: access() })), noAccess = await err(forWho("u1", { access: null }));
+    chk("U5 개인 동의가 없는 응답 · 빈 응답은 받지 않는다", bent?.status === 400 && noAccess?.status === 400 && await none(), [bent?.message, noAccess?.message]);
+    const hello = slack.visible("D0000001").length, f1 = await forWho("u1"), b1 = await inT(() => bridges.getBridge("liv-t77ab")), f2 = await forWho("u1"), b2 = await inT(() => bridges.getBridge("liv-t77ab"));
+    chk("U5 서명한 state 로 마친 것과 같은 답 · 같은 연결이 된다", J(Object.keys(f1)) === J(Object.keys(r)) && f1.bridge_id === "liv-t77ab" && f1.app_id === "A77AB" && f1.team_id === "T77AB" && f1.created && b1.enabled && b1.conversation.enabled && b1.slack_app.mode === "relay"
+      && await has(memberOwner("u1"), "slack_oauth", "") && await has(GATEWAY_OWNER, "slack_bridge_bot", "liv-t77ab"), f1);
+    chk("U5 토큰은 답에 없고 첫 인사는 보내지 않는다(온보딩을 마칠 때 보낸다)", !J([f1, f2]).includes(NEW) && !J([f1, f2]).includes("test-user") && !f1.greeted && slack.visible("D0000001").length === hello);
+    chk("U5 같은 응답이 두 번 와도 다리는 하나고 설정은 그대로다", !f2.created && f2.bridge_id === f1.bridge_id && J(b2.conversation) === J(b1.conversation) && J(b2.slack_app) === J(b1.slack_app), f2);
+    const by = (await inT(async () => (await import(`${D}/org/credentials/member-secret-store.js`)).getMemberSecretPublic(GATEWAY_OWNER, "slack_bridge_bot", "liv-t77ab"))); chk("U5 설치한 사람은 지목한 구성원이다(계정 서버의 자격이 아니다)", by.updated_by === "u1" && by.meta.installer === "U0000001", by);
+    const su = await inT(async () => { const { signupInstall } = await import(`${D}/org/team-onboarding/slack.js`); return [await signupInstall("liv-t77ab", "u1"), await signupInstall("liv-t77ab", "u2"), await signupInstall("liv-none", "u1")]; });
+    chk("U5 가입하며 추가한 설치임을 온보딩이 안다 — 그 사람의 것일 때만", J(su) === J([true, false, false]), su);
+    await owner(`UPDATE org_member SET scopes = '["memory"]'::jsonb WHERE id = 'u1' AND tenant_id = $1`, [W1]);
+    await cap("org_bridge_remove", { id: "liv-t77ab" }, admin);
     delete process.env.SLACK_UNIFIED_APP;
   }
   { const start = await cap("org_messenger_install", {}, admin), u = new URL(start.authorization_url);
@@ -87,6 +112,33 @@ await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, T2, W1
     delete process.env.SLACK_AGENT_RELAY_URL; const e2 = await err(cap("org_messenger_install", {}, admin)); chk("I4 라이블리의 슬랙 앱이 없는 배포는 다른 길을 알려 준다", e2?.status === 409 && e2.message.includes("org_bridges"));
     await inT(() => bridges.upsertBridge({ ...b, id: "liv-t77ab", slack_app: { ...b.slack_app, mode: "direct" } }, "u1")); const e3 = await err(cap("org_messenger_install_complete", { state: await state(), access: access() }, admin)); chk("I4 같은 이름의 다른 다리를 덮지 않는다", e3?.status === 409, e3?.message);
     await cap("org_bridge_remove", { id: "liv-t77ab" }, admin); }
+
+  // ── W 팀 온보딩이 끝나기 전 ──
+  { const { setTeamOnboardingFlagForTest } = await import(`${D}/org/team-onboarding/flag.js`), { patchTeamOnboarding } = await import(`${D}/org/team-onboarding/state.js`);
+    const LINE1 = "아직 일을 시작할 수 없어요.", NAMED = `${LINE1}\n유하나 님이 Lively 앱에서 AI 계정을 연결하면 바로 답할게요.`, NAMELESS = `${LINE1}\nLively 앱에서 AI 계정을 연결하면 바로 답할게요.`;
+    const asked = []; let who = "no_account";
+    rt.availability = async (q) => { asked.push(q); return who === "ready" ? { available: true, code: "ready", message: "", fix: null, until: null } : { available: false, code: who, message: "유하나(hana@corp.example)의 구독이 없습니다", fix: null, until: null }; };
+    const by = (id, installer = "U0000001") => inT(() => setMemberSecret(GATEWAY_OWNER, "slack_bridge_bot", "w1-liv", { meta: { installer } }, id));
+    let flag = true; setTeamOnboardingFlagForTest(async () => flag); await by("u1");
+    const fail = async (code, say = () => dm("U0000001", "이번 주 할 일 알려 줘")) => { const n = rt.of(T1).length; await say(); await waitReq(n + 1); const id = `r${rt.n[W1]}`, at = rt.runs.get(`${W1}|${id}`).req.kind; await rt.emit(T1, id, "failed", { code, message: "유하나(hana@corp.example)의 구독이 없습니다", retryable: false }); await quiet(); return at; };
+    const lastDm = () => slack.visible("D0000001").at(-1)?.text ?? "";
+    await fail("no_account"); chk("W1 1:1 로 부르면 누가 AI 계정을 연결해야 하는지 말한다", lastDm() === NAMED, lastDm());
+    chk("W1 설치한 구성원의 계정으로 잰다", asked.at(-1)?.requester?.actor?.memberId === "u1" && asked.at(-1)?.requester?.actor?.assurance === "proven", asked.at(-1));
+    await fail("policy_denied"); chk("W1 에이전트가 아직 준비되지 않은 곳에서도 같은 답이다", lastDm() === NAMED, lastDm());
+    { const ts = slack.newTs(); await fail("login_required", () => mention("U0000002", "회의록 정리해 줘", { ts })); const t = slack.texts("C1", ts); chk("W1 채널에서 불러도 그 글 아래에 한 번 답한다", J(t) === J([NAMED]), t); }
+    { const n = rt.of(T1).length; await dm("U0000003", "안녕"); await until(() => slack.texts("D0000003").length); await quiet(); const t = slack.texts("D0000003"); chk("W2 아직 가입하지 않은 같은 팀 사람에게도 같은 답이다 — 계정을 연결하라고 하지 않는다", J(t) === J([NAMED]) && rt.of(T1).length === n, t); }
+    { const before = slack.texts("D0000004").length; await dm("U0000004", "안녕"); await quiet(); const t = slack.texts("D0000004").slice(before).join(" "); chk("W2 손님에게는 설치한 사람의 이름을 알리지 않는다", !t.includes("유하나"), t); }
+    await by("u5", ""); await owner(`UPDATE org_member SET display_name = 'five@corp.example' WHERE id = 'u5' AND tenant_id = $1`, [W1]);
+    await fail("no_account"); chk("W3 이름을 모르면 이름 없는 문장이다 — 이메일을 싣지 않는다", lastDm() === NAMELESS, lastDm());
+    await by("u5", "U0000002"); await fail("no_account"); chk("W3 구성원 이름이 이메일이면 슬랙의 이름을 쓴다", lastDm() === NAMED.replace("유하나", "유두리"), lastDm());
+    await owner(`UPDATE org_member SET display_name = '이메일만' WHERE id = 'u5' AND tenant_id = $1`, [W1]); await by("u1");
+    const OLD = (t) => t.includes("쓸 수 있는 AI 계정이 없어") && !t.includes("유하나");
+    who = "ready"; await fail("no_account"); chk("W4 설치한 사람이 이미 AI 계정을 연결했으면 종전 답이다", OLD(lastDm()), lastDm()); who = "no_account";
+    await fail("job_failed"); chk("W4 계정과 무관한 실패는 종전 답이다", lastDm().startsWith("작업을 마치지 못했어요."), lastDm());
+    flag = false; await fail("no_account"); chk("W4 팀 온보딩 대상이 아닌 워크스페이스는 종전 답이다", OLD(lastDm()), lastDm()); flag = true;
+    await inT(() => patchTeamOnboarding({ done_at: new Date().toISOString(), done_by: "u1" })); await fail("no_account"); chk("W4 온보딩을 마친 워크스페이스는 종전 답이다", OLD(lastDm()), lastDm());
+    await inT(() => patchTeamOnboarding({ done_at: null, done_by: null })); setTeamOnboardingFlagForTest(null); await by("pgt", "");
+    rt.availability = async () => ({ available: true, code: "ready", message: "", fix: null, until: null }); }
 
   // ── L 본인 확인 ──
   { const n = rt.of(T1).length; await dm("U0000005", "내 일정 정리해 줘"); await waitReq(n + 1); await until(() => slack.texts("D0000005").some((x) => x.includes("messenger-link"))); await quiet();

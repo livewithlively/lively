@@ -90,7 +90,7 @@ const lockedIo = memIo({ file: ioA.file, locked: true });
 assert.throws(() => D.createVaultKeys(lockedIo).identity());
 assert.equal(lockedIo.file, ioA.file);
 ok("S4d 못 열어도 열쇠 파일을 갈아엎지 않는다(등록이 끊기지 않게)");
-assert.throws(() => D.createVaultKeys(memIo({ file: "{broken" })).identity(), /깨졌습니다/);
+assert.throws(() => D.createVaultKeys(memIo({ file: "{broken" })).identity(), /손상되었습니다/);
 ok("S4e 깨진 파일은 다시 등록하라고 알린다");
 
 // ── D 넣기 판정 ──
@@ -102,7 +102,7 @@ assert.equal(D.fillUrlDecision("about:blank", ["github.com"]).ok, false);
 assert.equal(D.fillUrlDecision("https://github.com:8443/", ["github.com"]).ok, false);
 ok("D1 탭의 실제 주소 — https · 칸의 사이트만(서버 urlAllowed 와 같은 규칙)");
 const spec = D.askDialogSpec(payload, "github.com");
-assert.deepEqual([spec.buttons, spec.defaultId, spec.cancelId], [["넣기", "거절"], 1, 1]);
+assert.deepEqual([spec.buttons, spec.defaultId, spec.cancelId], [["입력", "거절"], 1, 1]);
 assert.match(spec.message, /깃허브/);
 ok("D2 묻기 창 — 기본 · 취소는 «거절»(엔터 · Esc 로 넣지 않는다)");
 for (const f of ["username", "password", "otp"]) {

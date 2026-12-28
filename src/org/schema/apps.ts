@@ -12,6 +12,7 @@
 //  org_app.status 로 진행을 저널링하고(installing→active/failed), component 행을 먼저 기록한 뒤 전개하며,
 //  실패 시 component 역순 보상 삭제 + 부팅 스위퍼가 installing/failed 잔재를 회수한다.
 import type { Pool } from "pg";
+import { OLD_LIV_LABELS } from "../liv/labels.js";
 
 // org_app.status — 설치 저널.
 export const APP_STATUS = ["installing", "active", "failed", "disabled"] as const;
@@ -456,6 +457,8 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   //   시스템 뒷정리(되살리기로 옛 id 를 닫음·완전 삭제·유령 청소·강제 종료·열기 실패). 사이드바의 «보임 축» 정본이
   //   이 행이 되면서 둘을 가르지 않으면 «치운 세션» 에 사람이 안 치운 것이 뜬다. NULL = 사유 미상(이 칸 이전에 닫힌 행).
   await pool.query(`ALTER TABLE org_app_instance ADD COLUMN IF NOT EXISTS closed_reason TEXT;`);
+  // #6915 — 세션 창이 들고 있는 리브 세션의 옛 이름(org_session_state.label 과 같은 값). 멱등.
+  for (const [was, now] of Object.entries(OLD_LIV_LABELS)) await pool.query("UPDATE org_app_instance SET title=$2 WHERE subject_kind='session' AND title=$1", [was, now]);
   await pool.query(`ALTER TABLE org_app_instance DROP CONSTRAINT IF EXISTS org_app_instance_closed_reason_check;`);
   await pool.query(`ALTER TABLE org_app_instance ADD CONSTRAINT org_app_instance_closed_reason_check
     CHECK (closed_reason IS NULL OR closed_reason IN ('user','restore','kill','purge','janitor','system'));`);

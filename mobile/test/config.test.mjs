@@ -194,9 +194,31 @@ test("F13 웹의 신호(#6916) — 셸을 세우지 않고 끝나는 부팅(공�
   }
 });
 
-test("F14 점이 앉을 자리(#6916) — 셸이 찾는 이름이 홈의 보내기 단추에 있고, 그 그림의 폭으로 크기를 맞춘다", () => {
-  //  웹에서 이름을 바꾸면 점이 날아가지 않고 로고가 옅어지기만 한다 — 조용히 빠지므로 여기서 잡는다.
-  const composer = read("../web/v2/launch-composer.ts"), name = /querySelectorAll\("\.([\w-]+)"\)/.exec(read("src/shell/launch.mjs"))[1];
-  assert.match(composer, new RegExp(`class: '${name}', viewBox: '17\\.2 17\\.2 65\\.6 65\\.6'`));
-  assert.match(read("ios/App/App/LivelyLaunchCover.swift"), /seatUnits: CGFloat = 65\.6\b/);
+test("F14 번지는 원(#6916) — 가만히 선 로고에서 이어지고, 시작 화면과 덮개가 같은 값으로 움직인다", () => {
+  const cover = read("ios/App/App/LivelyLaunchCover.swift"), start = read("www/index.html"), num = (re, from) => Number(re.exec(from)[1]);
+  const core = num(/core: CGFloat = ([\d.]+)/, cover), reach = num(/reach: CGFloat = ([\d.]+)/, cover);
+  assert.equal(num(/--ripple: ([\d.]+)s/, start), num(/ripple: CFTimeInterval = ([\d.]+)/, cover));
+  for (const [ring, name] of [["r1", "--ring-1"], ["r2", "--ring-2"]]) {
+    const radius = num(new RegExp(`class="${ring}" cx="50" cy="50" r="([\\d.]+)"`), start), css = new RegExp(`\\.${ring} \\{ (--from[^}]*)\\}`).exec(start)[1];
+    const from = num(/--from: ([\d.]+)/, css), to = num(/--to: ([\d.]+)/, css), past = num(/--past: ([\d.]+)/, css), glow = num(new RegExp(`var\\(${name}\\) \\* ([\\d.]+)`), css);
+    assert.ok(cover.includes(`(CAShapeLayer(), ${radius})`), `${ring}: 반지름`);
+    assert.ok(Math.abs(from * radius - core) < 0.01 && Math.abs(to * radius - reach) < 0.01, `${ring}: 처음과 끝의 크기`);
+    //  첫 순간 — 크기는 1-(1-t)², 진하기는 (1-t)³ 으로 변한다. 둘 다 가만히 선 로고의 값(1배)이어야 넘어가는 순간 튀지 않는다.
+    const left = 1 - past;
+    assert.ok(Math.abs(to - (to - from) * left ** 2 - 1) < 0.001, `${ring}: 첫 순간의 크기`);
+    assert.ok(Math.abs(glow * left ** 3 - 1) < 0.001, `${ring}: 첫 순간의 진하기`);
+  }
+});
+
+test("F15 (#6915) 아이폰 앱은 정식 Xcode 27.1 이상으로 짓는다 — 배포와 시뮬레이터 시험이 같은 맥 · 같은 고르기를 쓴다", () => {
+  for (const name of ["release-mobile", "mobile-share-e2e"]) {
+    const flow = read(`../.github/workflows/${name}.yml`);
+    assert.match(flow, /runs-on: xcode-27\b/, name);
+    assert.match(flow, /bash mobile\/scripts\/pick-xcode\.sh/, name);
+    assert.doesNotMatch(flow, /Xcode_\d|macos-\d/, name);
+  }
+  const [, src] = /grep -E '([^']+)'/.exec(read("scripts/pick-xcode.sh"));
+  const picks = ["27", "27.1", "27.2", "27.2.1", "27.10", "27.0", "27.3_Release_Candidate", "27.4_beta", "27.4_beta_2", "26.6"].filter((v) => new RegExp(src).test(`/Applications/Xcode_${v}.app`));
+  assert.deepEqual(picks, ["27.1", "27.2", "27.2.1", "27.10"]);
+  assert.match(read("scripts/prepare-ios-export.py"), />= \(27, 1\)/);
 });

@@ -255,8 +255,9 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
       title: String((arg && arg.title) || "").slice(0, 200), message: String((arg && arg.message) || "").slice(0, 600),
       //  미리 채울 사이트(탭이 없을 때만 쓴다 — 사람이 창에서 보고 고친다).
       hosts: Array.isArray(arg && arg.hosts) ? arg.hosts.slice(0, 20).map((h) => String(h).slice(0, 260)) : [],
+      icon: String((arg && arg.icon) || "").slice(0, 300000),   // 화면이 이미 보이는 그 사이트의 그림(data 주소) — 메인이 다시 검사한다(vault-site.mjs safeIcon)
     }),
-    edit: (arg) => ipcRenderer.invoke("lively-web:vault-edit", { item: String((arg && arg.item) || ""), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64) }),
+    edit: (arg) => ipcRenderer.invoke("lively-web:vault-edit", { item: String((arg && arg.item) || ""), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64), icon: String((arg && arg.icon) || "").slice(0, 300000) }),
     local: (arg) => ipcRenderer.invoke("lively-web:vault-local", {
       member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64), drop: Array.isArray(arg && arg.drop) ? arg.drop.slice(0, 200).map(String) : [],
     }),

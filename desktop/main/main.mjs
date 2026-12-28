@@ -12,7 +12,7 @@
 //  ④ **화면은 웹 UI 그대로다**(web-shell.mjs) — 로그인돼 있으면 창에 게이트웨이의 /ui/ 를 싣는다.
 //     앱에 화면 코드를 한 벌 더 두지 않는다(웹이 곧 앱).
 //  ⑤ **창은 하나다**(#5965 2026-12-07 결정) — 로그인된 사람은 워크스페이스 창만 본다. 종전의 설치 창(마법사)은 없앴다:
-//     · 로그인 안 된 사람만 작은 로그인 창(renderer/)을 본다 — 단추 하나(브라우저에서 로그인)와 맨 아래 작은 링크(서버 주소로 연결).
+//     · 로그인 안 된 사람만 로그인 창(renderer/)을 본다 — 온보딩 창과 같은 모양이고, 단추 하나([로그인하기])와 맨 아래 작은 링크([회사 서버 주소로 연결])가 있다.
 //     · 이 컴퓨터 설정(설치·노드·점검)은 워크스페이스 화면의 설정 칸이 `livelyDesktop.computer` 다리로 한다(computer-bridge.mjs).
 //     · 가입 · 초대 · 비밀번호는 브라우저의 웹이 한다. 앱은 그 로그인을 넘겨받는다(lively://open?…&code=… → app-first.exchangeCode).
 import { app, BrowserWindow, Tray, powerMonitor, powerSaveBlocker, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
@@ -42,12 +42,13 @@ import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploa
 import { AI_TOOL_ON_CONNECT, parseAiToolArg, ensureAiTool } from "./ai-login-local.mjs";   // #6220 가져오기의 [연결] 이 그 AI 도구를 깐다(Claude Code)
 import { AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, aiPcLoginFlow, runPcAiLogin, pcLoginStatus, signOutPcAi } from "./ai-login-local.mjs";
 import { gatewayAdvice } from "./gateway-input.mjs";
-import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
+import { appReady, signedInOf, windowSyncPlan, SIGNIN_TOP, SIGNIN_OPENING_MS, startupLogin, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
   computerStateOf, computerLinkView, nodeRegistrationParts, harnessWiredFrom, aiToolWireConfirmSpec, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine, kitUpdateConfirmSpec, nodeStartConfirmSpec,
   cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, repairSetupKit, doctorReport, kitUpdateReport, updateCheckStatus,
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
+import { reportInstalled } from "./install-report.mjs";
 import { asklessFor, createAutoTool, firstRunRows, quietGuestOk } from "./auto-tool.mjs";   // #6015 새 PC 에서 라이블리 도구 설치를 먼저 권한다(판단 · 순서는 거기)
 import { pcLinkLive, cliLoginPlan, runCliLoginSync, cliLoginNote, cliLoginTo } from "./cli-login.mjs";   // #6535 이 PC 의 라이블리 도구 로그인은 앱의 로그인을 따른다(판단 · 순서는 거기)
 import { AI_SURFACE_HEADER, surfaceMarkTarget, learnedHostOf, BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfaceTabRequest, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
@@ -57,7 +58,9 @@ import { VAULT_KEY_FILE, createVaultKeys, fillUrlDecision, askDialogSpec, elemen
 import {
   VAULT_LOCAL_FILE, normalizeHosts, createLocalVault, localFillFor, normalizeSaveInput, siteOfTabUrl, metaOf, localMetaMessage, whereText, loosens, POLICY_LABEL, AI_POLICIES, LocalInputError,
 } from "./vault-local.mjs";   // #5918 암호 관리 — 이 컴퓨터에만 두는 개인 로그인
-import { normalizeSeen, decide as autosaveDecide, createLoginWatch, askMessage as autosaveMessage } from "./vault-autosave.mjs";
+import { normalizeSeen, decide as autosaveDecide, createLoginWatch } from "./vault-autosave.mjs";
+import { saveWindowHeight } from "./vault-save-fit.mjs";
+import { createIconBook, defaultTitle, loadIcon, safeIcon, siteView } from "./vault-site.mjs";   // #6567 저장 창의 사이트 이름 · 로고
 import { createPairDesk } from "./vault-pair-desk.mjs";   // #5918 다른 컴퓨터 승인 · 믿는 컴퓨터끼리의 동기화
 import { PAIR_TTL_MS, PairError } from "./vault-pair.mjs";   // #5918 사람이 직접 로그인하면 «저장할까요?»
 import { shouldCheckForUpdates, updateFailureNote, updateStatusNote, updateReadyNote, updateCheckDelayMs, shouldAutoApplyUpdate, downloadProgressNote, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, AUTO_APPLY_DELAY_MS, PROGRESS_NOTE_MIN_MS, UPDATE_OPT_OUT_ENV } from "./update-policy.mjs";
@@ -90,7 +93,7 @@ if (!isProdChannel()) {
 }
 const LIVELY_DIR = join(process.env.LIVELY_HOME || homedir(), ".lively");
 
-const APP_BOUNDS_FILE = join(LIVELY_DIR, "desktop-app-window.json");   // 워크스페이스 창의 크기·자리(로그인 창은 작고 고정이라 기억하지 않는다)
+const APP_BOUNDS_FILE = join(LIVELY_DIR, "desktop-app-window.json");   // 창의 크기·자리 — 워크스페이스 창과 로그인 창이 함께 쓴다(#6914 같은 자리에서 이어진다)
 const MAC_UPDATE_HANDOFF_FILE = join(LIVELY_DIR, "desktop-update-handoff.json");
 const WEB_PRELOAD = join(HERE, "..", "preload", "web.cjs");
 //  웹 칸 탭(남의 사이트)에 붙이는 **유일한** preload — 로그인 순간만 메인에 알린다(페이지에 아무것도 내놓지 않는다 · #5918).
@@ -125,14 +128,16 @@ let state = {                       // 트레이·창 선택·«이 컴퓨터 �
 };
 // ── 로그인 창(#5965 2026-12-07 «창은 하나») ── 로그인만 한다. 이 컴퓨터에 아무것도 깔지 않는다(그건 워크스페이스 화면의 설정 칸이 한다).
 //  ⚠ 계정 세션 · 토큰 · 승인 주소는 화면으로 보내지 않는다 — signinView 에는 화면 이름 · 사유 · 연결 코드(사람이 견줘 보는 값) · 브라우저가 넘긴 회사 서버 주소(gw)뿐이다.
-let signinView = { screen: "start", error: null, code: "", cloud: true, gw: "" };
+//   checking 브라우저에 된 로그인을 확인하는 중(screen "opening") · failedAt 어디서 실패했나("login" | "open" — 로그인은 됐는데 화면을 못 열었다)
+//   out 로그인이 풀려 이 창으로 왔다 · own 회사 서버를 쓰던 컴퓨터다.
+let signinView = { screen: "start", checking: false, error: null, failedAt: "login", out: false, code: "", cloud: true, gw: "", own: false };
 let signingIn = false;              // 로그인 흐름이 도는 중(시작 → 승인 대기 → 세션 심기 → 워크스페이스 열기) — 두 번 돌지 않게, 그 사이 창 맞춤이 따로 창을 열지 않게
 let loginAbort = null;              // 기다리는 승인 폴 루프의 AbortController
 let loginUrl = null;                // 승인 주소 — [브라우저 다시 열기] 가 이걸 연다(화면이 URL 을 넘기지 않는다)
 let linkBusy = false;               // 앱 주소(lively://open)를 처리하는 중 — 넘겨받기 코드는 한 번만 쓰이고, 그 사이 창 맞춤이 따로 창을 열지 않는다
 let accountEmail = null;            // 계정 세션의 이메일 — «이 컴퓨터 설정» 이 누구로 로그인했는지 보여 준다(계정 서버 /api/me · 넘겨받기 응답)
 let accountEmailFor = null;         // 그 이메일을 받아 온 세션 값 — 세션이 바뀌면 다시 묻는다
-//  지금 계정이 이 앱의 [계속하기](loginStart)로 로그인한 것인가 — 그때만 이 PC 설정 확인 창에 [취소] 가 없다(auto-tool.mjs ⚠).
+//  지금 계정이 이 앱의 [로그인하기](loginStart)로 로그인한 것인가 — 그때만 이 PC 설정 확인 창에 [취소] 가 없다(auto-tool.mjs ⚠).
 //   앱 주소(lively://open)가 계정을 들여왔거나 바꿨으면 false, 앱을 다시 켜서 모르면 false(기본).
 let accountByApp = false;
 //  그 로그인이 연 워크스페이스(#6066) — 이 PC 준비를 묻지 않는 곳은 여기 하나뿐이다(auto-tool asklessFor).
@@ -219,6 +224,7 @@ function syncWindows(wasSignedIn) {
   const plan = windowSyncPlan({ was: wasSignedIn, now, appVisible: appWinVisible(), signinVisible: signinVisible(), flowBusy: signingIn || linkBusy });
   // 로그인이 풀렸으면 실려 있던 화면은 **보이든 말든** 내린다 — 로그인 없는 화면을 숨긴 창에 살려 두지 않는다(그 화면도 다리를 부를 수 있다).
   if (wasSignedIn && !now) dropAppPage();
+  if (wasSignedIn && !now && !signingIn) setSignin({ screen: "start", error: null, code: "", gw: "", out: true, own: usesOwnServer() });   // 로그인 창이 «로그아웃되었습니다» 라고 말한다(#6914)
   if (wasSignedIn !== now) void guest?.sync();   // #6707 로그인이 풀리면 격리 실행도 바로 끈다
   if (plan === "to-signin") { showSignIn(); return; }
   if (plan === "to-app") { showMain(); hideSignIn(); }
@@ -337,16 +343,6 @@ function saveWebBg(bg) {
   try { mkdirSync(LIVELY_DIR, { recursive: true }); writeFileSync(WEBBG_FILE, JSON.stringify({ bg })); }
   catch { /* 저장 실패는 치명이 아니다 — 다음 실행이 OS 설정으로 시작할 뿐 */ }
 }
-// OS 테마가 바뀌면(라이트↔다크) 로그인 창의 Windows 창 버튼 색을 따라 바꾼다 — 그 창의 CSS 는 prefers-color-scheme 로
-//  이미 스스로 바뀌므로, 안 맞추면 버튼 자리만 옛 색으로 남는다. 웹 창은 페이지가 관찰·보고하므로 여기서 안 건드린다.
-try {
-  nativeTheme.on("updated", () => {
-    if (process.platform !== "win32") return;
-    const o = frameOptions("win32", osTheme()).titleBarOverlay;
-    try { if (win && !win.isDestroyed()) win.setTitleBarOverlay(o); } catch { /* 비치명 */ }
-  });
-} catch { /* 테스트 스텁 등 nativeTheme 없음 */ }
-
 // ── 창 배치 기억 ────────────────────────────────────────────────────────────
 // 판단(화면 밖 좌표 버리기·최소 크기)은 window-bounds.mjs 가 하고 여기선 읽고 쓰기만 한다(워크스페이스 창 — loadAppBounds).
 function workAreas() {
@@ -734,14 +730,19 @@ function isMacSigned() {
 }
 
 // ── 창 ──────────────────────────────────────────────────────────────────────
-// 로그인 창 — 로그인 안 된 사람이 보는 **유일한** 창이다(#5965 2026-12-07 «창은 하나»). 단추 하나(브라우저에서 로그인)와 작은 링크(서버 주소로 연결)뿐이라
-//  작고 크기를 바꾸지 않는다. 로그인된 사람에게는 띄우지 않는다 — 그 사람의 창은 워크스페이스 화면이다(showMain 이 고른다).
+// 로그인 창 — 로그인 안 된 사람이 보는 **유일한** 창이다(#5965 2026-12-07 «창은 하나»). 로그인된 사람에게는 띄우지 않는다 — 그 사람의 창은 워크스페이스 화면이다(showMain 이 고른다).
+//  크기와 자리는 워크스페이스 창과 같다(#6914 원준 2026-12-27 «온보딩이랑 같이 떠야 하는 창인데 너무 이질적») — 두 창이 같은 기록(APP_BOUNDS_FILE)을 쓰므로
+//   로그인이 끝나면 같은 자리에 온보딩이 서고, 로그아웃하면 보던 자리에 이 창이 선다. 맨 윗줄은 테마와 상관없이 뒤 그림의 색이다.
 function showSignIn() {
-  if (win && !win.isDestroyed()) { win.show(); win.focus(); return win; }
+  if (win && !win.isDestroyed()) {
+    if (!win.isVisible()) { try { const b = loadAppBounds(); if (Number.isFinite(b.x)) win.setBounds(b); } catch { /* 자리를 못 맞춰도 창은 연다 */ } }
+    win.show(); win.focus(); return win;
+  }
+  const frame = frameOptions(process.platform, osTheme());
   win = new BrowserWindow({
-    ...frameOptions(process.platform, osTheme()), width: SIGNIN_WINDOW.width, height: SIGNIN_WINDOW.height,
-    resizable: false, maximizable: false, fullscreenable: false, center: true, title: channelTitle("라이블리"), show: false,
-    backgroundColor: osThemeBg(),   // #1683 — 첫 그림 전 흰 번쩍임 방지(로그인 창은 OS 설정을 따른다)
+    ...loadAppBounds(), ...frame, ...(frame.titleBarOverlay ? { titleBarOverlay: { ...frame.titleBarOverlay, ...SIGNIN_TOP } } : {}),
+    minWidth: APP_WINDOW_MIN.width, minHeight: APP_WINDOW_MIN.height, fullscreenable: false, title: channelTitle("라이블리"), show: false,
+    backgroundColor: SIGNIN_TOP.color,   // #1683 — 첫 그림 전 흰 번쩍임 방지(뒤 그림의 색)
     autoHideMenuBar: true,   // frameless 에서 메뉴 막대가 남으면 그게 곧 '이상한 바' 다 — Alt 로는 나온다
     webPreferences: {
       preload: join(HERE, "..", "preload", "preload.cjs"),
@@ -755,14 +756,19 @@ function showSignIn() {
   win.on("hide", () => scheduleAutoApply());
   win.on("show", () => { if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; } });
   win.on("closed", () => { win = null; });
+  win.on("moved", () => saveBoundsOf(win));
+  win.on("resized", () => saveBoundsOf(win));
   win.loadFile(join(HERE, "..", "renderer", "index.html"));
   return win;
 }
 function hideSignIn() { if (win && !win.isDestroyed() && win.isVisible()) hideWindow(win); }
 const send = (ch, payload) => { try { win?.webContents.send(ch, payload); } catch { /* 창 없음 */ } };
+/** 이 컴퓨터가 회사 서버에 이어져 있었나(~/.lively/gateway-url) — 로그인이 풀려도 남는 기록이다. 그 사람은 회사 서버 주소로만 다시 들어온다. */
+const usesOwnServer = () => upgradeRoute({ gatewayUrl: state.gatewayUrl, cloudUrl: cloudOrNull() }) === "gateway";
 /** 로그인 창이 그릴 것 — 화면 이름 · 사유 · 연결 코드 · 버전뿐이다(세션 · 토큰 · 승인 주소는 싣지 않는다). */
 const signinPayload = () => ({ ...signinView, appVersion: safeAppVersion(), platform: process.platform, channel: CHANNEL.label || null });   // channel = 시험용 번들의 표시(#6074) — 운영은 null
-function setSignin(patch) { signinView = { ...signinView, ...patch }; send(IPC.SIGNIN, signinPayload()); }
+//  실패한 자리 · 로그아웃 표시 · 확인 중 표시는 그 화면 하나의 것이다 — 새 화면을 보낼 때 다시 주지 않으면 걷힌다.
+function setSignin(patch) { signinView = { ...signinView, checking: false, failedAt: "login", out: false, ...patch }; send(IPC.SIGNIN, signinPayload()); }
 
 // ── 웹 UI 창들에 밀기 (#1838) ───────────────────────────────────────────────
 // 로그인 창(send)과 달리 창이 여럿이다 — 라이블리 화면 + 거기서 연 자식 창(터미널 새 창 등). **게이트웨이 출처를
@@ -933,6 +939,8 @@ function cpOrigins() {
 }
 
 /** #5701 다른 워크스페이스 입장 실패를 사람에게 — 사유를 보이고, 브라우저로 갈 길이 있으면 단추로 준다. */
+/** 싣던 것이 새 싣기에 밀렸나(ERR_ABORTED, -3) — 실패가 아니다. */
+const loadReplaced = (e) => !!e && (e.code === "ERR_ABORTED" || e.errno === -3);
 async function enterFailed(err, browserUrl) {
   const msg = String((err && err.message) || err || "");
   //  싣기가 다른 싣기에 밀린 것(ERR_ABORTED, -3)은 실패가 아니다 — 뒤의 싣기가 이어 간다(did-fail-load 와 같은 규약). 입장이 뒤의 입장에 밀린 것도 같다.
@@ -1048,7 +1056,15 @@ async function enterWorkspaceInApp(workspaceId, hash = null) {
       if (!r.ok) throw enterError("network", r.error || "앱 창을 열지 못했습니다.");
     }
     rememberWorkspace(String(workspaceId).toLowerCase(), target.gatewayUrl);
-    await appWin.loadURL(exchange.href);
+    try {
+      await appWin.loadURL(exchange.href);
+    } catch (e) {
+      //  워크스페이스 화면은 받다 끊긴 파일이 있으면 스스로 새로고침한다(public/index.html 자가복구). 첫 싣기가 끝나기 전이면 Electron 은 그것을
+      //   ERR_ABORTED 로 알린다. 들어간 것은 맞고 새 싣기가 이어 가므로 실패로 보지 않는다 — 종전에는 계정 홈으로 되돌아가며
+      //   「라이블리 화면을 열지 못했습니다」 창이 떴다(#6894 재현 · 원준 QA 2026-12-28).
+      if (!loadReplaced(e)) throw e;
+      if (superseded() || !appWin || appWin.isDestroyed()) throw enterError("superseded", "다른 화면을 여는 중입니다.");
+    }
     resetNotifyBinding();
     appWin.show(); appWin.focus();
     //  앱에서 시작한 로그인의 첫 입장이면 그곳을 적는다(묻지 않는 곳) — 아니면 지운다(그 뒤의 입장은 묻는다 · #6066).
@@ -1533,10 +1549,12 @@ function loadAppBounds() {
   try { return normalizeBounds(JSON.parse(readFileSync(APP_BOUNDS_FILE, "utf8")), workAreas(), opts); }
   catch { return normalizeBounds(null, workAreas(), opts); }
 }
-function saveAppBounds() {
+function saveAppBounds() { saveBoundsOf(appWin); }
+/** 이 창의 크기·자리를 적는다 — 워크스페이스 창과 로그인 창이 같은 기록을 쓴다. */
+function saveBoundsOf(w) {
   try {
-    if (!appWin || appWin.isDestroyed() || appWin.isMinimized() || appWin.isFullScreen()) return;
-    const b = pickBounds(appWin.getNormalBounds ? appWin.getNormalBounds() : appWin.getBounds());
+    if (!w || w.isDestroyed() || w.isMinimized() || w.isFullScreen()) return;
+    const b = pickBounds(w.getNormalBounds ? w.getNormalBounds() : w.getBounds());
     if (!b) return;
     mkdirSync(LIVELY_DIR, { recursive: true });
     writeFileSync(APP_BOUNDS_FILE, JSON.stringify(b));
@@ -1908,6 +1926,7 @@ app.on("web-contents-created", (_e, wc) => {
     if (wc.getType() === "webview") {
       //  다른 페이지로 갔다는 것만 적는다 — 묻는 것은 새 페이지가 «비밀번호 칸 없음» 을 알려 온 뒤(page). 같은 페이지 안 주소 바꾸기는 보지 않는다(한 화면 앱은 gone).
       wc.on("did-navigate", () => { loginWatch.navigated(wc.id); });
+      wc.on("page-favicon-updated", (_ev, urls) => { siteIcons.note(wc.getURL(), urls); });   // 저장 창에 보일 그림(#6567) — 주소만 적어 두고, 받는 것은 창을 열 때
       wc.once("destroyed", () => { loginWatch.forget(wc.id); });
     }
     // 페이지 대화상자(#5883) — 웹 칸 게스트만(팝업 창은 제 창에 시스템 창이 붙어 앱 창을 막지 않는다). 받을 화면이 없으면 원래 듣개로 넘긴다.
@@ -2143,7 +2162,7 @@ function bootstrapFailNote(src, cli) {
   if (src.cloud) {
     return `라이블리 클라우드에서 라이블리 CLI 를 받지 못했습니다: ${src.url}\n`
       + "네트워크(사내 프록시·방화벽)가 이 주소를 막고 있지 않은지 확인한 뒤 다시 시도하세요. "
-      + "회사가 자체 서버에 설치한 라이블리라면 로그아웃한 뒤 로그인 창 아래의 [서버 주소로 연결] 로 로그인하세요.";
+      + "회사가 자체 서버에 설치한 라이블리라면 로그아웃한 뒤 로그인 창 아래의 [회사 서버 주소로 연결] 로 로그인하세요.";
   }
   // ★ 여기서 "주소가 맞는지 확인하세요" 로 끝내면 사람은 **맞는 주소를 어디서 보는지**를 모른다(#2044).
   //  매니지드에서 가장 흔한 원인이 그것이라(로그인 주소를 넣음) 다음 행동을 같이 준다.
@@ -2193,9 +2212,10 @@ function detectNow() { return detectHarnesses({ exists: existsSync, env: process
 
 /**
  * 로그인 — 로그인 창의 두 단추.
- *  · cloud   [브라우저에서 로그인] — 브라우저에 이미 된 로그인을 넘겨받는다(#6004 browser-login.mjs). 탭이 하나 열렸다 닫히고
+ *  · cloud   [로그인하기] · 앱을 처음 열었을 때 저절로(startupLogin) — 브라우저에 이미 된 로그인을 넘겨받는다(#6004 browser-login.mjs). 탭이 하나 열렸다 닫히고
  *            계정 세션이 이 앱의 쿠키로 심긴다. 코드도 승인 단추도 없다. 이 컴퓨터에서 기다릴 수 없으면(포트를 못 연다) 종전 기기 코드 로그인으로 간다.
- *  · gateway [서버 주소로 연결] — 그 서버의 기기 코드 로그인(device-login.mjs)으로 토큰을 받아 이 컴퓨터에 저장한다.
+ *            창은 «여는 중» 이다가 SIGNIN_OPENING_MS 안에 로그인이 안 넘어오면 «브라우저에서 로그인하세요» 로 바뀐다(#6914).
+ *  · gateway [회사 서버 주소로 연결] — 그 서버의 기기 코드 로그인(device-login.mjs)으로 토큰을 받아 이 컴퓨터에 저장한다.
  *  끝은 언제나 워크스페이스 화면이다(openSignedIn) — 로그인 창은 내리고, 브라우저 뒤에 있던 앱 창을 앞으로 올린다.
  */
 async function loginStart({ mode, url } = {}) {
@@ -2205,7 +2225,12 @@ async function loginStart({ mode, url } = {}) {
   const cloud = mode !== "gateway";
   const back = cloud ? "start" : "server";
   //  실패는 그 단추가 있던 화면으로 되돌리고 사유를 적는다(취소는 사유 없이).
-  const fail = (error) => { setSignin({ screen: back, error: error || null, code: "" }); return { ok: false, error: error || null }; };
+  //  사유 없이 끝났는데 앱 주소를 처리하는 중이면 그 길이 로그인을 이어받은 것이다 — 시작 화면으로 되돌리지 않고 여는 중으로 둔다.
+  //  at "open" = 로그인은 됐는데 화면을 못 열었다(제목이 다르다).
+  const fail = (error, at = "login") => {
+    setSignin(!error && linkBusy ? { screen: "opening", error: null, code: "" } : { screen: back, error: error || null, failedAt: at, code: "", own: usesOwnServer() });
+    return { ok: false, error: error || null };
+  };
   signingIn = true;
   try {
     let base;
@@ -2217,22 +2242,24 @@ async function loginStart({ mode, url } = {}) {
       try { argvFor("login", { gateway: advice.url }); } catch (e) { return fail(e.message); }   // 형식 검사(한 자)
       base = advice.url;
     }
-    //  ★ [브라우저에서 로그인] — 브라우저의 로그인을 넘겨받는다(#6004). 창에는 코드 없이 «브라우저에서 로그인하세요» 만 보인다.
-    //   브라우저가 이미 로그인돼 있으면 탭이 곧바로 닫히고 아래에서 워크스페이스가 열린다.
+    //  ★ 브라우저의 로그인을 넘겨받는다(#6004). 브라우저가 이미 로그인돼 있으면 탭이 곧바로 닫히고 아래에서 워크스페이스가 열린다.
+    //   그래서 먼저 «여는 중» 을 보이고, 몇 초 안에 안 넘어올 때만 사람에게 로그인하라고 한다(#6914 — 가입을 마친 사람에게 로그인하라고 하지 않는다).
     let handed = null;
     if (cloud) {
-      setSignin({ screen: "wait", code: "", cloud, error: null, gw: "" });
+      setSignin({ screen: "opening", checking: true, code: "", cloud, error: null, gw: "" });
       showSignIn();
       const ctl = new AbortController();
       loginAbort = ctl;
+      const slow = setTimeout(() => setSignin({ screen: "wait" }), SIGNIN_OPENING_MS);
       try {
         handed = await browserLogin({
           base, createServer: createHttpServer, randomBytes, createHash, signal: ctl.signal,
           openUrl: (u) => shell.openExternal(u), onUrl: (u) => { loginUrl = u; },
-          exchange: ({ code, verifier }) => exchangeCode({ base, code, verifier, fetchImpl: fetch }),
+          //  로그인이 넘어왔다 — 기다리던 화면이었으면 여는 중으로 되돌린다.
+          exchange: ({ code, verifier }) => { clearTimeout(slow); setSignin({ screen: "opening" }); return exchangeCode({ base, code, verifier, fetchImpl: fetch }); },
           acceptServer: true,
         });
-      } finally { loginAbort = null; loginUrl = null; }
+      } finally { clearTimeout(slow); loginAbort = null; loginUrl = null; }
       //  회사 라이블리를 쓰는 사람이었다(#6719) — 계정 서버가 그 주소를 넘겼다. 주소 칸을 채운 화면까지만 간다. 연결은 사람이 주소를 보고 [다음] 을 누를 때 한다.
       if (handed.server) {
         setSignin({ screen: "server", error: null, code: "", gw: handed.server });
@@ -2248,8 +2275,11 @@ async function loginStart({ mode, url } = {}) {
     if (handed) r = { ok: true, accountSession: handed.session.value, handoff: handed };
     else {
       const s0 = await deviceStart({ base, label: deviceLabel(hostname()), purpose: cloud ? DESKTOP_ACCOUNT_PURPOSE : undefined, fetchImpl: fetch, randomBytes, createHash });
-      //  브라우저 로그인을 모르는 구 서버 — 종전엔 CLI 가 토큰을 받아 적는 설치 흐름으로 넘겼다. 이 창에는 그 화면이 없다: 무엇을 해야 하는지 말한다.
-      if (!s0.ok) return fail(s0.unsupported && !cloud ? `${s0.error}\n서버를 최신 버전으로 올려 달라고 관리자에게 요청하세요.` : s0.error);
+      //  브라우저 로그인을 모르는 구 서버 — 종전엔 CLI 가 토큰을 받아 적는 설치 흐름으로 넘겼다. 이 창에는 그 화면이 없다: 무엇을 해야 하는지 말한다(s0.error).
+      if (!s0.ok) {
+        logLine({ stream: "raw", line: `로그인 시작 실패 — ${s0.detail}` });
+        return fail(cloud && !s0.unsupported ? "서버에 연결하지 못했습니다. 네트워크를 확인하고 다시 시도하세요." : s0.error);   // 라이블리 클라우드에는 확인할 주소가 없다
+      }
       loginUrl = s0.start.verification_uri_complete || s0.start.verification_uri || null;
       setSignin({ screen: "wait", code: String(s0.start.user_code || ""), cloud, error: null });
       showSignIn();
@@ -2263,6 +2293,7 @@ async function loginStart({ mode, url } = {}) {
           signal: ctl.signal });
       } finally { loginAbort = null; loginUrl = null; }
       if (!r.ok) return fail(r.cancelled ? null : r.error);
+      setSignin({ screen: "opening", code: "" });
     }
     if (r.accountSession) {
       //  계정 세션은 **계정 서버에 청했을 때만** 받는다 — 회사 서버가 이 칸을 실어 보내면 그 값이 계정 서버 쿠키로 심겨
@@ -2282,7 +2313,7 @@ async function loginStart({ mode, url } = {}) {
     } else {
       // 워크스페이스 토큰 — 회사 서버, 또는 계정 로그인을 모르는 옛 계정 서버가 준 답. 이 컴퓨터에 저장하면 그 토큰으로 화면이 열린다.
       const gw = normGateway(cloud ? r.gateway : base);
-      if (!r.token || !gw) return fail("로그인은 됐지만 워크스페이스 주소를 받지 못했습니다. 다시 시도하세요.");
+      if (!r.token || !gw) return fail("로그인은 됐지만 워크스페이스 주소를 받지 못했습니다. 다시 시도하세요.", "open");
       const prof = await fetchProfile({ gateway: gw, token: r.token, fetchImpl: fetch });
       if (!prof.ok && prof.rejected) return fail(prof.error);
       const saved = saveGatewayLogin(gw, r.token);
@@ -2290,9 +2321,9 @@ async function loginStart({ mode, url } = {}) {
       await refreshState();
     }
     const opened = await openSignedIn(r.handoff ? { list: r.handoff.workspaces } : {});
-    if (!opened || opened.ok === false) return fail((opened && opened.error) || "라이블리 화면을 열지 못했습니다.");
+    if (!opened || opened.ok === false) return fail((opened && opened.error) || "로그인은 됐지만 화면을 불러오지 못했습니다. 네트워크를 확인하고 다시 시도하세요.", "open");
+    hideSignIn();   // 창을 먼저 내린다 — 아래 줄이 앞서면 로그인을 마친 사람에게 «로그인하세요» 가 한순간 비친다(#6914)
     setSignin({ screen: "start", error: null, code: "" });
-    hideSignIn();
     //  로그인은 브라우저에서 끝났다 — 앞에 있는 것은 브라우저다. 앱 창을 앞으로 올려 온보딩을 이어 가게 한다.
     bringAppFront();
     return { ok: true };
@@ -3503,7 +3534,7 @@ ipcMain.handle(IPC_WEB.VAULT_FILL, async (e, arg) => {
     p = d0.p;
   } else {
     const box = arg && arg.sealed && typeof arg.sealed === "object" ? arg.sealed[me.key_id] : null;
-    if (!box) return { outcome: "refused", reason: "이 컴퓨터 앞으로 잠긴 값이 없습니다 — [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터가 연결돼 있는지 보세요." };
+    if (!box) return { outcome: "refused", reason: "이 컴퓨터로 보낸 값이 없습니다. [암호 관리]의 [연결된 컴퓨터]에서 이 컴퓨터가 연결되어 있는지 확인하세요." };
     try { p = keys.open(box); } catch (err) { return { outcome: "refused", reason: String(err?.message || err) }; }
   }
   const check = (phase) => wc.executeJavaScriptInIsolatedWorld(VAULT_WORLD, [{ code: elementCheckSource(p.field, phase) }]).catch(() => null);
@@ -3578,13 +3609,17 @@ const vaultParent = () => { const w = appWin && !appWin.isDestroyed() ? appWin :
 //  저장 창 — 한 번에 하나. 창의 IPC 는 그 창(webContents)이 보낸 것만 받는다. 저장(onSubmit)이 끝나면 곧바로 답하고,
 //   창은 «어디에 저장했나» 를 보인 채 사람이 [확인]을 누를 때까지 남는다.
 let vaultSave = null;
+//  표에 없는 사이트의 그림 — 탭이 알려 온 아이콘 주소(page-favicon-updated). 저장 창을 열 때 그 탭의 세션으로 받는다(쿠키 없이 · 라이블리 서버를 지나지 않는다).
+const siteIcons = createIconBook();
+const tabIcon = (wc, host) => (!host || siteView(host)?.logo ? null : loadIcon(siteIcons.of(host), (url, o) => wc.session.fetch(url, o)));
+/** init.icon = 표에 없는 사이트의 그림(data 주소 · 그 약속 · 없음). 늦게 와도 창은 먼저 뜨고, 오면 바꿔 그린다. */
 function openVaultSaveWindow(init, onSubmit) {
   return new Promise((resolve) => {
     const parent = vaultParent();
     const w = new BrowserWindow({
-      //  내용 높이 기준(제목 줄 빼고) — 2단계 인증 키를 펼치면 더 길어지니 늘릴 수 있고, 넘치면 창 안에서 내려 본다.
-      width: 480, height: 720, useContentSize: true, minWidth: 420, minHeight: 480, resizable: true, minimizable: false, maximizable: false, fullscreenable: false, show: false,
-      title: init.mode === "edit" ? "암호 관리 — 로그인 보기 · 고치기" : init.autoMode === "update" ? "암호 관리 — 비밀번호 바꾸기" : "암호 관리 — 로그인 저장",
+      //  높이는 창이 내용을 재서 알려 온다(lively-vault-save:fit · vault-save-fit.mjs) — 그 크기로 맞춘 뒤에 보인다(창 안에 쓸데없는 스크롤이 없게).
+      width: 440, height: 480, useContentSize: true, minWidth: 440, minHeight: 200, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, show: false,
+      title: init.mode === "edit" ? "로그인 고치기" : init.autoMode === "update" ? "비밀번호 바꾸기" : "로그인 저장",
       ...(parent ? { parent, modal: true } : {}),
       backgroundColor: osThemeBg(), autoHideMenuBar: true,
       webPreferences: {
@@ -3597,9 +3632,13 @@ function openVaultSaveWindow(init, onSubmit) {
     w.webContents.on("will-navigate", (ev) => ev.preventDefault());
     w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     let settled = false;
-    const st = { win: w, init, saved: false, onSubmit, finish: (r) => { if (!settled) { settled = true; resolve(r); } } };
+    const st = { win: w, init, saved: false, shown: false, icon: null, onSubmit, finish: (r) => { if (!settled) { settled = true; resolve(r); } } };
     vaultSave = st;
-    w.once("ready-to-show", () => { w.show(); w.focus(); });
+    void Promise.resolve(init.icon).then((icon) => {
+      st.icon = safeIcon(icon);
+      if (st.icon && !w.isDestroyed()) w.webContents.send("lively-vault-save:icon", { host: String(init.hosts?.[0] || "").replace(/^\./, ""), icon: st.icon });
+    }, () => { /* 그림이 없으면 첫 글자로 둔다 */ });
+    showVaultWindowSoon(st);
     w.on("closed", () => { if (vaultSave === st) vaultSave = null; st.finish({ outcome: "declined", reason: "사람이 저장하지 않고 창을 닫았습니다." }); });
     w.loadFile(join(HERE, "..", "renderer", "vault-save.html"));
   });
@@ -3608,19 +3647,49 @@ const fromSaveWin = (e) => !!vaultSave && !vaultSave.win.isDestroyed() && e.send
 ipcMain.handle("lively-vault-save:init", (e) => {
   if (!fromSaveWin(e)) return null;
   const i = vaultSave.init;
-  return { mode: i.mode, hosts: i.hosts, title: i.title, message: i.message || "", values: i.values || {}, ai_policy: i.ai_policy, label: i.label, from_tab: !!i.fromTab, auto: !!i.auto, auto_mode: i.auto ? (i.autoMode === "update" ? "update" : "new") : "", policy_label: POLICY_LABEL };
+  return {
+    mode: i.mode, hosts: i.hosts, title: i.title, message: i.message || "", values: i.values || {}, ai_policy: i.ai_policy, from_tab: !!i.fromTab,
+    auto: !!i.auto, auto_mode: i.auto ? (i.autoMode === "update" ? "update" : "new") : "", site: siteView(i.hosts?.[0]), icon: vaultSave.icon,
+  };
+});
+//  사람이 창에서 주소를 바꾸면 그 사이트의 이름 · 로고로 다시 그린다 — 앱에 든 표에서만 찾는다(바깥에 묻지 않는다).
+ipcMain.handle("lively-vault-save:site", (e, host) => {
+  if (!fromSaveWin(e)) return null;
+  try { return siteView(normalizeHosts(String(host || "").slice(0, 300))[0]); } catch { return null; }
+});
+//  창 높이를 내용에 맞춘다 — 창이 잰 내용 높이(숫자 하나)를 화면 안으로 잘라 쓴다. 폭은 그대로. 첫 맞춤 뒤에 보인다.
+function fitVaultWindow(st, h) {
+  const w = st.win;
+  let area = 0;
+  try { area = screen.getDisplayMatching(w.getBounds()).workArea.height; } catch { area = 0; }
+  const height = saveWindowHeight(h, area);
+  if (height == null) return { ok: false };
+  const [cw] = w.getContentSize();
+  w.setContentSize(cw, height);
+  if (!st.shown) { st.shown = true; w.show(); w.focus(); }
+  return { ok: true, height };
+}
+//  보통은 첫 fit 에서 보인다. 창이 높이를 못 알려 와도 잠깐 뒤 그대로 보인다 — 묻는 창이 안 뜨는 일은 없게.
+const showVaultWindowSoon = (st) => { st.win.once("ready-to-show", () => { setTimeout(() => { if (!st.shown && !st.win.isDestroyed()) { st.shown = true; st.win.show(); st.win.focus(); } }, 400); }); };
+ipcMain.handle("lively-vault-save:fit", (e, h) => {
+  if (!fromSaveWin(e)) return { ok: false };
+  return fitVaultWindow(vaultSave, h);
 });
 ipcMain.handle("lively-vault-save:submit", async (e, raw) => {
   if (!fromSaveWin(e)) return { ok: false, error: "허용되지 않은 창입니다." };
   const st = vaultSave;
   if (st.saved) return { ok: false, error: "이미 저장했습니다." };
   let input;
-  try { input = normalizeSaveInput(raw); } catch (err) { return { ok: false, error: err instanceof LocalInputError ? err.message : "입력을 읽지 못했습니다." }; }
+  try {
+    //  이름을 비워 두면 사이트 이름으로 — 이름은 여러 계정을 가를 때만 필요하다.
+    const title = String(raw?.title || "").trim() || defaultTitle(normalizeHosts(raw?.hosts)[0]);
+    input = normalizeSaveInput({ ...raw, title });
+  } catch (err) { return { ok: false, error: err instanceof LocalInputError ? err.message : "입력을 읽지 못했습니다." }; }
   let item;
   try { item = await st.onSubmit(input); } catch (err) { return { ok: false, error: String(err?.message || err) }; }
   st.saved = true;
   st.finish({ outcome: "saved", item });
-  return { ok: true, where: whereText(thisComputerLabel(), item.title) };
+  return { ok: true, where: whereText(thisComputerLabel()) };
 });
 ipcMain.handle("lively-vault-save:cancel", (e) => {
   if (!fromSaveWin(e)) return { ok: false };
@@ -3649,40 +3718,41 @@ ipcMain.handle("lively-vault-save:close", (e) => {
 ipcMain.handle(IPC_WEB.VAULT_SAVE, async (e, arg) => {
   if (!fromGateway(e)) return { outcome: "refused", reason: "허용되지 않은 출처입니다." };
   const who = vaultWho(arg);
-  if (!VAULT_MEMBER_RE.test(who.member)) return { outcome: "refused", reason: "누구의 로그인인지 모릅니다 — 화면을 새로 고친 뒤 다시 하세요." };
-  if (vaultSave) { try { vaultSave.win.focus(); } catch { /* noop */ } return { outcome: "refused", reason: "저장 창이 이미 열려 있습니다 — 그 창을 먼저 끝내 주세요." }; }
+  if (!VAULT_MEMBER_RE.test(who.member)) return { outcome: "refused", reason: "로그인한 계정을 확인하지 못했습니다. 화면을 새로 고친 뒤 다시 시도하세요." };
+  if (vaultSave) { try { vaultSave.win.focus(); } catch { /* noop */ } return { outcome: "refused", reason: "저장 창이 이미 열려 있습니다. 그 창에서 먼저 저장하거나 닫으세요." }; }
   const tabId = Number(arg && arg.id) || 0;
-  let hosts = [];
+  let hosts = [], icon = safeIcon(arg && arg.icon);
   if (tabId) {
     const r = focusKeepRequest({ trusted: true, sender: e.sender, id: tabId, fromId: (n) => webContents.fromId(n) });
     if (!r.target) return { outcome: "refused", reason: r.error };
     const site = siteOfTabUrl(r.target.getURL());
     if (!site.ok) return { outcome: "refused", reason: site.reason };
     hosts = [site.host];
+    icon = tabIcon(r.target, site.host);
   } else if (Array.isArray(arg && arg.hosts)) {
     //  탭 없이 연 창(화면의 [새 로그인] · 옛 서버 보관 로그인 옮기기) — 미리 채울 뿐, 사람이 창에서 보고 고친다. 정리 규칙을 못 지나면 비운다.
     try { hosts = normalizeHosts(arg.hosts.slice(0, 20)); } catch { hosts = []; }
   }
   try { vaultKeysOf().identity(); vaultLocalOf().list(who); } catch (err) { return { outcome: "failed", reason: String(err?.message || err) }; }
   const out = await openVaultSaveWindow(
-    { mode: "new", hosts, title: shortText(arg && arg.title, 120) || hosts[0] || "", message: shortText(arg && arg.message, 500), ai_policy: "ask", label: thisComputerLabel(), fromTab: !!tabId },
+    { mode: "new", hosts, title: shortText(arg && arg.title, 120), message: shortText(arg && arg.message, 500), ai_policy: "ask", fromTab: !!tabId, icon },
     (input) => vaultLocalOf().create(input, who));
   if (out.outcome !== "saved") return out;
-  return { outcome: "saved", ...signedLocalMeta(out.item), where: whereText(thisComputerLabel(), out.item.title), label: thisComputerLabel() };
+  return { outcome: "saved", ...signedLocalMeta(out.item), where: whereText(thisComputerLabel()), label: thisComputerLabel() };
 });
 //  보기 · 고치기 — 값은 이 창에서만 보인다.
 ipcMain.handle(IPC_WEB.VAULT_EDIT, async (e, arg) => {
   if (!fromGateway(e)) return { outcome: "refused", reason: "허용되지 않은 출처입니다." };
   const who = vaultWho(arg);
-  if (vaultSave) { try { vaultSave.win.focus(); } catch { /* noop */ } return { outcome: "refused", reason: "저장 창이 이미 열려 있습니다 — 그 창을 먼저 끝내 주세요." }; }
+  if (vaultSave) { try { vaultSave.win.focus(); } catch { /* noop */ } return { outcome: "refused", reason: "저장 창이 이미 열려 있습니다. 그 창에서 먼저 저장하거나 닫으세요." }; }
   let item;
   try { item = vaultLocalOf().get(String((arg && arg.item) || ""), who); } catch (err) { return { outcome: "failed", reason: String(err?.message || err) }; }
   if (!item) return { outcome: "refused", reason: "이 컴퓨터에 그 로그인이 없습니다." };
   const out = await openVaultSaveWindow(
-    { mode: "edit", hosts: item.hosts, title: item.title, values: item.values, ai_policy: item.ai_policy, label: thisComputerLabel() },
+    { mode: "edit", hosts: item.hosts, title: item.title, values: item.values, ai_policy: item.ai_policy, icon: safeIcon(arg && arg.icon) },
     (input) => vaultLocalOf().update(item.id, { title: input.title, hosts: input.hosts, values: input.values, ai_policy: input.ai_policy }, who));
   if (out.outcome !== "saved") return out;
-  return { outcome: "saved", ...signedLocalMeta(out.item), where: whereText(thisComputerLabel(), out.item.title), label: thisComputerLabel() };
+  return { outcome: "saved", ...signedLocalMeta(out.item), where: whereText(thisComputerLabel()), label: thisComputerLabel() };
 });
 //  이 컴퓨터의 칸 목록(값 없음) + 서명 — 화면이 서버에 아직 없는 메타를 올린다(저장 중 끊겼을 때 · 다른 길로 저장했을 때).
 //   drop = 서버에서 지워진(무덤표) 칸 — 사람에게 한 번 묻고 이 컴퓨터에서도 지운다.
@@ -3695,8 +3765,8 @@ ipcMain.handle(IPC_WEB.VAULT_LOCAL, async (e, arg) => {
     if (drop.length) {
       const ans = await dialog.showMessageBox(vaultParent() || undefined, {
         type: "question", buttons: ["이 컴퓨터에서도 지우기", "남겨 두기"], defaultId: 1, cancelId: 1, noLink: true,
-        message: `다른 곳에서 지운 로그인 ${drop.length}개가 이 컴퓨터에 남아 있습니다`,
-        detail: drop.slice(0, 8).map((it) => `· ${it.title}`).join("\n") + (drop.length > 8 ? `\n… 외 ${drop.length - 8}개` : "") + "\n\n남겨 두면 AI 는 쓰지 못하고, 이 컴퓨터의 파일에만 남습니다.",
+        message: `다른 곳에서 지운 로그인 ${drop.length}개가 이 컴퓨터에 남아 있습니다. 이 컴퓨터에서도 지울까요?`,
+        detail: drop.slice(0, 8).map((it) => it.title).join("\n") + (drop.length > 8 ? `\n외 ${drop.length - 8}개` : "") + "\n\n남겨 두면 이 컴퓨터에만 남고 AI는 쓸 수 없습니다.",
       });
       if (ans.response === 0) for (const it of drop) lv.remove(it.id, who);
     }
@@ -3712,14 +3782,14 @@ ipcMain.handle(IPC_WEB.VAULT_REMOVE, async (e, arg) => {
   if (!item) return { ok: true, removed: false };
   const ans = await dialog.showMessageBox(vaultParent() || undefined, {
     type: "warning", buttons: ["지우기", "취소"], defaultId: 1, cancelId: 1, noLink: true,
-    message: `이 컴퓨터에서 «${item.title}» 로그인을 지울까요?`,
-    detail: "아이디 · 비밀번호 · 2단계 인증 키가 이 컴퓨터에서 지워집니다. 되돌릴 수 없습니다.",
+    message: `${item.title} 로그인을 이 컴퓨터에서 지울까요?`,
+    detail: "저장한 아이디, 비밀번호, 2단계 인증 키를 지웁니다. 되돌릴 수 없습니다.",
   });
   if (ans.response !== 0) return { ok: false, declined: true };
   vaultLocalOf().remove(item.id, who);
   return { ok: true, removed: true };
 });
-//  AI 사용 권한 — 느슨하게 바꿀 때(매번 묻기 → 바로 넣기 등)는 앱이 한 번 더 묻는다.
+//  AI 사용 권한 — 느슨하게 바꿀 때(매번 묻기 → 바로 입력 등)는 앱이 한 번 더 묻는다.
 ipcMain.handle(IPC_WEB.VAULT_POLICY, async (e, arg) => {
   if (!fromGateway(e)) return { outcome: "refused", reason: "허용되지 않은 출처입니다." };
   const to = String((arg && arg.ai_policy) || "");
@@ -3731,8 +3801,8 @@ ipcMain.handle(IPC_WEB.VAULT_POLICY, async (e, arg) => {
   if (loosens(item.ai_policy, to)) {
     const ans = await dialog.showMessageBox(vaultParent() || undefined, {
       type: "question", buttons: ["바꾸기", "취소"], defaultId: 1, cancelId: 1, noLink: true,
-      message: `«${item.title}» 의 AI 사용 권한을 «${POLICY_LABEL[to]}»(으)로 바꿀까요?`,
-      detail: to === "always" ? "AI 가 부탁하면 묻지 않고 넣습니다(저장한 사이트의 https 로그인 화면에서만)." : "AI 가 부탁하면 넣기 전에 이 앱이 묻습니다.",
+      message: `${item.title}의 AI 사용 권한을 [${POLICY_LABEL[to]}]${to === "ask" ? "로" : "으로"} 바꿀까요?`,
+      detail: to === "always" ? "AI가 부탁하면 묻지 않고 입력합니다. 저장한 웹사이트의 로그인 화면(https)에서만 입력합니다." : "AI가 부탁하면 입력하기 전에 이 앱이 묻습니다.",
     });
     if (ans.response !== 0) return { outcome: "declined", reason: "사람이 바꾸지 않았습니다." };
   }
@@ -3745,7 +3815,7 @@ ipcMain.handle(IPC_WEB.VAULT_POLICY, async (e, arg) => {
 let pairDesk = null;
 const pairDeskOf = () => pairDesk || (pairDesk = createPairDesk({ keys: vaultKeysOf(), local: vaultLocalOf(), label: thisComputerLabel }));
 const PAIR_STATUS = {
-  sent: ["ok", "승인했습니다", "새 컴퓨터가 내 로그인을 받습니다. 이 창을 닫아도 됩니다."],
+  sent: ["ok", "승인했습니다", "내 로그인을 새 컴퓨터로 보냅니다. 이 창을 닫아도 됩니다."],
   wrong: ["bad", "번호가 맞지 않았습니다", "원래 컴퓨터의 창에 보이던 번호와 달랐습니다. 새 컴퓨터에서 처음부터 다시 하세요."],
   aborted: ["bad", "승인이 멈췄습니다", "다른 컴퓨터에서 그만두었거나 [아니요]를 눌렀습니다."],
   expired: ["bad", "시간이 지났습니다", "10분 안에 끝내지 못했습니다. 새 컴퓨터에서 처음부터 다시 하세요."],
@@ -3756,8 +3826,8 @@ let vaultPair = null;   // { win, pair_id, init, onCode?: (code) => object, reso
 function openVaultPairWindow(init) {
   const parent = vaultParent();
   const w = new BrowserWindow({
-    width: 440, height: 400, useContentSize: true, minWidth: 380, minHeight: 360, resizable: true, minimizable: false, maximizable: false, fullscreenable: false, show: false,
-    title: init.mode === "show" ? "암호 관리 — 새 컴퓨터 승인" : "암호 관리 — 내 로그인 가져오기",
+    width: 440, height: 480, useContentSize: true, minWidth: 440, minHeight: 200, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, show: false,
+    title: init.mode === "show" ? "새 컴퓨터 승인" : "내 로그인 가져오기",
     ...(parent ? { parent } : {}),
     backgroundColor: osThemeBg(), autoHideMenuBar: true,
     webPreferences: {
@@ -3769,9 +3839,9 @@ function openVaultPairWindow(init) {
   try { w.setContentProtection(true); } catch { /* 지원하지 않는 OS */ }
   w.webContents.on("will-navigate", (ev) => ev.preventDefault());
   w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  const st = { win: w, pair_id: init.pair_id, init, onCode: null, resolve: null, closed: false };
+  const st = { win: w, pair_id: init.pair_id, init, onCode: null, resolve: null, closed: false, shown: false };
   vaultPair = st;
-  w.once("ready-to-show", () => { w.show(); w.focus(); });
+  showVaultWindowSoon(st);
   w.on("closed", () => {
     st.closed = true;
     if (vaultPair === st) vaultPair = null;
@@ -3798,7 +3868,7 @@ ipcMain.handle("lively-vault-pair:init", (e) => {
 ipcMain.handle("lively-vault-pair:submit", async (e, raw) => {
   if (!fromPairWin(e)) return { ok: false, error: "허용되지 않은 창입니다." };
   const st = vaultPair;
-  if (st.init.mode !== "enter" || !st.onCode || !st.resolve) return { ok: false, error: "이미 번호를 넣었습니다." };
+  if (st.init.mode !== "enter" || !st.onCode || !st.resolve) return { ok: false, error: "이미 번호를 입력했습니다." };
   let out;
   try { out = st.onCode(String(raw || "")); } catch (err) { return { ok: false, error: err instanceof PairError ? err.message : "번호를 확인하지 못했습니다." }; }
   st.onCode = null;
@@ -3810,6 +3880,10 @@ ipcMain.handle("lively-vault-pair:cancel", (e) => {
   if (!fromPairWin(e)) return { ok: false };
   vaultPair.win.close();
   return { ok: true };
+});
+ipcMain.handle("lively-vault-pair:fit", (e, h) => {
+  if (!fromPairWin(e)) return { ok: false };
+  return fitVaultWindow(vaultPair, h);
 });
 ipcMain.handle("lively-vault-pair:close", (e) => {
   if (!fromPairWin(e)) return { ok: false };
@@ -3827,21 +3901,21 @@ ipcMain.handle(IPC_WEB.VAULT_PAIR, async (e, arg) => {
   if (op === "status") { if (mine) pairStatus(String((arg && arg.code) || "")); return { ok: true }; }
   if (op === "cancel") { if (mine) vaultPair.win.close(); try { pairDeskOf().forget(pairId); } catch { /* noop */ } return { ok: true }; }
   const who = vaultWho(arg);
-  if (!VAULT_MEMBER_RE.test(who.member)) return { ok: false, error: "누구의 로그인인지 모릅니다 — 화면을 새로 고친 뒤 다시 하세요." };
+  if (!VAULT_MEMBER_RE.test(who.member)) return { ok: false, error: "로그인한 계정을 확인하지 못했습니다. 화면을 새로 고친 뒤 다시 시도하세요." };
   try {
     if (op === "approve") {
-      if (vaultPair) { try { vaultPair.win.focus(); } catch { /* noop */ } return { ok: false, error: "승인 창이 이미 열려 있습니다 — 그 창을 먼저 끝내 주세요." }; }
+      if (vaultPair) { try { vaultPair.win.focus(); } catch { /* noop */ } return { ok: false, error: "승인 창이 이미 열려 있습니다. 그 창에서 먼저 승인을 끝내거나 닫으세요." }; }
       const r = pairDeskOf().approve({ pair_id: pairId, peer: arg && arg.peer, who });
       openVaultPairWindow({ mode: "show", pair_id: pairId, code: r.code, peer_label: r.peer.label, deadline: pairDeadline(arg) });
       return { ok: true, y_a: r.y_a };
     }
     if (op === "answer") {
       const r = pairDeskOf().answer({ pair_id: pairId, y_b: arg && arg.y_b, mac_b: arg && arg.mac_b });
-      if (!r.ok) { if (mine) pairStatus("wrong", "새 컴퓨터에서 넣은 번호가 이 창의 번호와 달랐습니다. 내 로그인은 보내지 않았습니다. 내가 한 것이 아니면 [연결된 컴퓨터]에서 그 컴퓨터의 연결을 끊으세요."); return { ok: false, wrong: true }; }
+      if (!r.ok) { if (mine) pairStatus("wrong", "새 컴퓨터에서 입력한 번호가 이 창의 번호와 달랐습니다. 내 로그인은 보내지 않았습니다. 내가 한 것이 아니면 [연결된 컴퓨터]에서 그 컴퓨터의 연결을 끊으세요."); return { ok: false, wrong: true }; }
       return { ok: true, bundle: r.bundle, announce: r.announce, announce_token: r.announce_token, count: r.count };
     }
     if (op === "enter") {
-      if (vaultPair) { try { vaultPair.win.focus(); } catch { /* noop */ } return { ok: false, error: "승인 창이 이미 열려 있습니다 — 그 창을 먼저 끝내 주세요." }; }
+      if (vaultPair) { try { vaultPair.win.focus(); } catch { /* noop */ } return { ok: false, error: "승인 창이 이미 열려 있습니다. 그 창에서 먼저 승인을 끝내거나 닫으세요." }; }
       const peer = arg && arg.peer;
       const yA = String((arg && arg.y_a) || "");
       vaultLocalOf().peers(who);   // 파일을 열 수 있는지 먼저(못 열면 창을 띄우지 않는다)
@@ -3853,7 +3927,7 @@ ipcMain.handle(IPC_WEB.VAULT_PAIR, async (e, arg) => {
       const r = pairDeskOf().receive({ pair_id: pairId, bundle: arg && arg.bundle });
       if (mine) {
         const s = vaultPair;
-        try { s.win.webContents.send("lively-vault-pair:status", { kind: "ok", title: "내 로그인을 가져왔습니다", detail: `«${r.peer.label}» 의 로그인 ${r.items.length}개를 이 컴퓨터에 넣었습니다. 이제 이 컴퓨터에서도 AI 가 대신 로그인할 수 있습니다.` }); } catch { /* noop */ }
+        try { s.win.webContents.send("lively-vault-pair:status", { kind: "ok", title: "내 로그인을 가져왔습니다", detail: `${r.peer.label}의 로그인 ${r.items.length}개를 이 컴퓨터에 저장했습니다. 이제 이 컴퓨터에서도 AI가 로그인 정보를 입력할 수 있습니다.` }); } catch { /* noop */ }
       }
       return { ok: true, count: r.items.length, skipped: r.skipped, metas: r.items.map((it) => signedLocalMeta(it)) };
     }
@@ -3867,7 +3941,7 @@ ipcMain.handle(IPC_WEB.VAULT_SYNC, (e, arg) => {
   if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
   if (arg && arg.op === "sent") { try { return { ok: true, cleared: pairDeskOf().sent(String(arg.token || "")) }; } catch (err) { return pairErr(err); } }
   const who = vaultWho(arg);
-  if (!VAULT_MEMBER_RE.test(who.member)) return { ok: false, error: "누구의 로그인인지 모릅니다." };
+  if (!VAULT_MEMBER_RE.test(who.member)) return { ok: false, error: "로그인한 계정을 확인하지 못했습니다." };
   try {
     const r = pairDeskOf().sync({ who, inbox: arg && arg.inbox, active: arg && arg.active });
     return { ok: true, done: r.done, outbox: r.outbox, token: r.token, removed: r.removed, peers_added: r.peers_added.length, metas: r.applied.map((it) => signedLocalMeta(it)) };
@@ -3916,12 +3990,12 @@ ipcMain.on("lively-surface:login-seen", (e, raw) => {
   const on = autosaveContextOf(wc);
   if (!on) { loginWatch.forget(wc.id); return; }   // 암호 관리가 꺼진 워크스페이스 · 구 화면 — 값을 들지 않는다
   const canAsk = !vaultSave;                        // 다른 저장 창이 떠 있으면 꺼내지 않고 둔다(시간이 지나면 버려진다)
-  if (p.step === "gone") { vaultAutosaveAsk(wc.id, on, loginWatch.gone(wc.id, Date.now(), canAsk)); return; }
-  if (p.step === "page") { vaultAutosaveAsk(wc.id, on, loginWatch.page(wc.id, p.password, Date.now(), canAsk)); return; }
+  if (p.step === "gone") { vaultAutosaveAsk(wc, on, loginWatch.gone(wc.id, Date.now(), canAsk)); return; }
+  if (p.step === "page") { vaultAutosaveAsk(wc, on, loginWatch.page(wc.id, p.password, Date.now(), canAsk)); return; }
   const site = siteOfTabUrl(wc.getURL());
   loginWatch.seen(wc.id, site.ok ? site.host : "", p);
 });
-function vaultAutosaveAsk(tab, on, cand) {
+function vaultAutosaveAsk(wc, on, cand) {
   if (!cand || vaultSave) return;
   const { host, ctx } = on;
   const who = { origin: gatewayOriginNow(), member: ctx.member, ws: ctx.ws };
@@ -3932,13 +4006,12 @@ function vaultAutosaveAsk(tab, on, cand) {
   } catch (err) { console.warn(`[vault-autosave] 판정 실패: ${String(err?.message || err)}`); return; }
   if (!d.ask) return;
   const item = d.mode === "update" ? d.item : null;
-  loginWatch.asked(tab);                            // 실제로 묻는 때부터 간격을 센다
+  loginWatch.asked(wc.id);                            // 실제로 묻는 때부터 간격을 센다
   void openVaultSaveWindow(
     {
-      mode: "new", auto: true, autoMode: d.mode, autoHost: cand.host, who, hosts: item ? item.hosts : [cand.host], title: item ? item.title : cand.host,
-      message: autosaveMessage(d.mode, cand.host, cand.username),
+      mode: "new", auto: true, autoMode: d.mode, autoHost: cand.host, who, hosts: item ? item.hosts : [cand.host], title: item ? item.title : "",
       values: { ...(item ? item.values : {}), username: cand.username || item?.values?.username || "", password: cand.password },
-      ai_policy: item ? item.ai_policy : "ask", label: thisComputerLabel(), fromTab: false,
+      ai_policy: item ? item.ai_policy : "ask", fromTab: false, icon: tabIcon(wc, cand.host),
     },
     (input) => (item
       ? lv.update(item.id, { title: input.title, hosts: input.hosts, values: input.values, ai_policy: input.ai_policy }, who)
@@ -3947,7 +4020,7 @@ function vaultAutosaveAsk(tab, on, cand) {
     if (out.outcome === "declined") loginWatch.snooze(cand.host);   // [저장 안 함] · 창 닫기 — 그 사이트는 하루 동안 다시 묻지 않는다
     if (out.outcome !== "saved" || !host || host.isDestroyed()) return;
     //  서명한 메타(값 없음)를 그 게이트웨이 화면에 — 화면이 서버에 올린다(AI 의 vault_list 에 보이게). 못 올리면 [암호 관리]를 열 때 올라간다.
-    try { host.send(IPC_WEB.VAULT_SAVED, { ...signedLocalMeta(out.item), where: whereText(thisComputerLabel(), out.item.title) }); } catch { /* 화면이 닫혔다 */ }
+    try { host.send(IPC_WEB.VAULT_SAVED, { ...signedLocalMeta(out.item), where: whereText(thisComputerLabel()) }); } catch { /* 화면이 닫혔다 */ }
   });
 }
 // 웹 칸 페이지 대화상자(#5883) — 게이트웨이 화면만 «받는다» 를 알리고 답한다. 답은 그 대화상자를 받은 화면만(중개가 id 로 확인한다).
@@ -4075,10 +4148,15 @@ else {
     pendingLink = null;
     const linkDecides = !!(link0 && link0.kind === "open");
     if (!linkDecides) { if (first === "signin") showSignIn(); else if (first === "app" || reopen) showMain(); }
+    //  앱을 처음 연 사람은 방금 브라우저에서 가입했다 — 로그인을 저절로 받아 온다(#6914). 처음인지는 이 파일 하나로 안다(창 자리 기록이 있으면 이 판이 나오기 전부터 쓰던 앱이다).
+    const openedFile = join(LIVELY_DIR, "desktop-opened");
+    const autoLogin = !linkDecides && startupLogin({ first, openedBefore: existsSync(openedFile) || existsSync(APP_BOUNDS_FILE), startedHidden, own: usesOwnServer() });
+    if (!startedHidden) { try { mkdirSync(LIVELY_DIR, { recursive: true }); writeFileSync(openedFile, ""); } catch { /* 못 적으면 다음에도 처음으로 본다 */ } }
     // #5965 — 웹의 «앱에서 열기»(lively://)를 이 앱이 받는다. 개발 실행(electron .)은 등록하지 않는다(설치된 앱의 등록을 가로챈다).
     try { if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME); } catch { /* 비치명 — 앱에서 [브라우저에서 로그인] 으로도 들어올 수 있다 */ }
     started = true;
     if (link0) openLink(link0);
+    else if (autoLogin) void loginStart({ mode: "cloud" }).catch(() => { /* 사유는 로그인 창이 말한다 */ });
     // 노드는 앱 밖에서도 죽고 살아난다(OS 데몬·사용자의 `lively node stop`). 주기적으로 되읽지 않으면
     //  트레이가 옛 상태를 계속 보여준다. 30초 — 사람이 느끼기엔 실시간이고 `status` 호출은 가볍다.
     const poll = setInterval(() => { if (!running && !computerBusy) void refreshState({ deep: true }); syncFolderWatchers(); void guest?.sync(); }, 30_000);
@@ -4087,6 +4165,8 @@ else {
     void startUpdateCheckLoop();
     // Windows: 다른 자리에 옛 설치본이 남아 있나 — 있으면 트레이에 정리 항목이 뜬다(옛 바로가기가 옛 버전을 여는 것의 뿌리).
     void detectStaleInstall({ force: true });
+    //  방금 깔린 앱이면 받기 화면에 «끝났다» 를 알린다(#6783 — 윈도우만. 까닭은 install-report.mjs).
+    try { if (app.isPackaged) void reportInstalled({ platform: process.platform, downloads: app.getPath("downloads"), cloudUrl: cloudUrl() }); } catch { /* 비치명 — 개발용 주소 덮어쓰기가 틀렸을 때 */ }
     // 앱 알림(#1842) — 첫 폴은 기준선만 잡는다(콜드스타트). 이후 30초마다 '지금 사람을 불러야 할 사건'만 배너로.
     void pollNotifications();
     const ntf = setInterval(() => void pollNotifications(), NOTIFY_POLL_MS);

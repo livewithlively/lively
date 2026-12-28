@@ -13,25 +13,34 @@
 //   가운데 = 찾기 + 로그인 목록(사이트 그림 · 이름 · 아이디)
 //   오른쪽 = 고른 로그인(읽기) — 로그인 정보 카드 · AI 사용 권한(Aside Vault 처럼 로그인마다) · 최근 AI 사용 · 메모.
 //            [고치기] · [새 로그인] 은 같은 자리에서 양식으로 바뀐다(창을 띄우지 않는다).
+//  화면(2026-12-28 v3 — 원준 «여러 계정이면 좀 묶어서 … 단계 하나 더 · 사람들 이름 … 아바타 · 좀 이쁘게»):
+//   가운데 목록은 **사이트** 한 줄씩이다(sites.ts groupBySite). 계정이 여럿인 사이트를 누르면 오른쪽에 그 사이트의 계정들(siteView)이 서고,
+//   계정을 누르면 상세(itemView)로 들어간다. 계정이 하나면 바로 상세다. 찾기는 사람 이름으로도 되고, 맞은 계정을 바로 보인다.
+//   계정에 사람을 붙이면(people.ts · 서버 vault_item.people) 그 사람의 워크스페이스 얼굴이 저절로 나온다. «모아 보기» 는 목록 머리의 거르기로 옮겼다.
 //  말: 칸 → 로그인 · 일회용 번호 씨앗 → 2단계 인증 키 · 기기 → 연결된 컴퓨터 · AI 규칙 → AI 사용 권한.
 //  ⚠ 모든 요청은 사람 문(apps/builtin/passwords/server/gate.ts)을 지난다 — 웹 로그인 세션이거나, 등록된 이 컴퓨터의 서명(x-lively-vault-sig)이 실린 것만.
 //   데스크톱 앱이면 화면이 메인에 서명을 받아 싣는다(vapi). 서명 열쇠는 메인 밖으로 나오지 않는다.
-import { confirmDialog, copyText, el, icon, relTime, replaceKids, secretInput, toast } from '@lively/ui';
-import { api, applyDesktopUpdate, desktopUpdateState, featureOn, loadPeopleAvatars, personDisplayName, personFace } from '@lively/shell';
+import { confirmDialog, copyText, el, icon, relTime, replaceKids, secretInput, showCtxMenu, toast } from '@lively/ui';
+import { api, applyDesktopUpdate, desktopUpdateState, featureOn, loadPeopleAvatars, onPeopleChanged, personDisplayName, personFace } from '@lively/shell';
 import { connectState as connectStateOf, type ConnectAction, type ConnectState } from './connect.js';
 import { localVault, registerLocalMeta, vaultBridge, vapi, type LocalSaveResult } from './api.js';   // 사람 문 요청 · 데스크톱 앱 다리(browserVault)
 import { syncThisComputer } from './sync.js';   // #6211 — 연결 전 컴퓨터에 저장된 로그인을 올린다
 import { friendlyVaultError, isTokenLoginRefusal } from './sync-plan.js';
 import { loginBridge, upgradeLoginButton } from './login-upgrade.js';   // #6238 토큰으로 열린 앱 → [계정으로 로그인]
+import { MAX_NAME, MAX_PEOPLE, parsePerson, personFromText, togglePerson } from './people.js';
+import { iconNow, look, siteIcon, type SiteIcon } from './site-icon.js';
+import { groupBySite, ownTitle, siteOf, type Grouped } from './sites.js';
 import { approveAsOld, canPair, declinePair, pairAsNew, type PairResult, type PairStep, type PairView } from './pair.js';   // 다른 컴퓨터 승인 — 번호는 앱 창에만
 
 type Field = 'username' | 'password' | 'otp';
 type Policy = 'always' | 'ask' | 'never';
 interface Item {
   id: string; owner: string; title: string; hosts: string[]; ai_policy: Policy; note: string | null; fields: Field[];
-  username: string | null; updated_at: string | null; last_used_at: string | null; updated_by: string | null;
+  username: string | null; created_at?: string | null; updated_at: string | null; last_used_at: string | null; updated_by: string | null;
   //  store = device — 값은 device_key 컴퓨터에만(서버 · 이 화면에는 값이 없다). server — 공유 그룹 · 옛 팀 공유 · 옛 개인 로그인.
   store?: 'server' | 'device'; device_key?: string | null; device_label?: string | null; holders?: string[];
+  /** 이 계정에 붙인 사람 — member:<id>(구성원) · name:<글자>(그 밖). 옛 서버는 없다. */
+  people?: string[];
 }
 interface Device { id: string; key_id: string; label: string; created_at: string | null; last_seen_at: string | null; revoked_at: string | null }
 /** 공유 그룹 — 사람이 만든 것. 옛 팀(legacy_teams)은 2026-12-06 전에 조직 팀으로 공유한 로그인이 남은 팀만(옮기기 안내용). */
@@ -41,17 +50,18 @@ interface VState { me: string; via: string; this_device: string | null; groups: 
 interface Use { id: number; item_id: string; item_title: string | null; member_id: string; session_id: string | null; field: Field; host: string | null; outcome: string; reason: string | null; at: string | null }
 
 const POLICIES: Policy[] = ['always', 'ask', 'never'];
-const POLICY_LABEL: Record<Policy, string> = { always: '바로 넣기', ask: '매번 묻기', never: '쓰지 않음' };
+const POLICY_LABEL: Record<Policy, string> = { always: '바로 입력', ask: '매번 묻기', never: '쓰지 않음' };
+const policyToast = (p: Policy): string => `AI 사용 권한을 ${POLICY_LABEL[p]}${p === 'ask' ? '로' : '으로'} 바꿨습니다`;
 const POLICY_HELP: Record<Policy, string> = {
   always: 'AI가 부탁하면 묻지 않고 입력합니다. 저장한 웹사이트의 로그인 화면에서만 입력합니다.',
   ask: '입력하기 전에 데스크톱 앱이 물어봅니다. [입력]을 눌러야 입력합니다.',
-  never: 'AI 는 이 로그인을 쓸 수 없습니다. 부탁이 오면 사람이 직접 입력하도록 넘깁니다.',
+  never: 'AI는 이 로그인을 쓸 수 없습니다. 부탁이 오면 사람이 직접 입력하도록 넘깁니다.',
 };
 const FIELD_LABEL: Record<Field, string> = { username: '아이디', password: '비밀번호', otp: '2단계 인증 번호' };
-const OUTCOME_LABEL: Record<string, string> = { sent: '보냄', filled: '넣음', declined: '거절함', refused: '막힘', failed: '실패' };
+const OUTCOME_LABEL: Record<string, string> = { sent: '보냄', filled: '입력함', declined: '거절함', refused: '막힘', failed: '실패' };
 const OUTCOME_TONE: Record<string, string> = { sent: 'wait', filled: 'ok', declined: 'bad', refused: 'bad', failed: 'bad' };
 /** 서버가 기록에 남기는 이유 코드(apps/builtin/passwords/server/tools.ts) — 데스크톱 앱이 남기는 이유는 이미 문장이다. */
-const REASON_LABEL: Record<string, string> = { policy_never: '[쓰지 않음]으로 막아 둔 로그인입니다.', no_device: '연결된 컴퓨터가 없어 넣지 못했습니다.' };
+const REASON_LABEL: Record<string, string> = { policy_never: '[쓰지 않음]으로 막아 둔 로그인입니다.', no_device: '연결된 컴퓨터가 없어 입력하지 못했습니다.' };
 
 /** 이 화면이 라이블리 데스크톱 앱 안인가 — 다리 객체가 있으면 앱이다(판이 낡아 browserVault 가 없어도). */
 const inDesktopApp = (): boolean => !!(window as unknown as { livelyDesktop?: unknown }).livelyDesktop;
@@ -189,9 +199,9 @@ function computerName(st: VState, it: Item): string {
 async function afterLocalSave(st: VState, r: LocalSaveResult, verb: string): Promise<boolean> {
   if (r.outcome === 'saved' && r.meta && r.sig) {
     try { await registerLocalMeta(r.meta, r.sig); }
-    catch (e) { toast(`이 컴퓨터에는 ${verb}지만 목록에 올리지 못했습니다. 다음에 이 화면을 열면 다시 올립니다. (${errMsg(e)})`, true); }
-    toast(r.where ? `${verb} — ${r.where}` : verb);
-    ui.view = 'items'; ui.mode = 'view'; ui.sel = r.meta.id; ui.q = '';
+    catch (e) { toast(`이 컴퓨터에는 ${verb}만 목록에 올리지 못했습니다. 다음에 이 화면을 열면 다시 올립니다. (${errMsg(e)})`, true); }
+    toast(verb);   // 저장한 곳은 앱의 저장 창이 이미 보였다
+    ui.view = 'items'; ui.mode = 'view'; ui.sel = r.meta.id; ui.q = ''; ui.filter = '';
     if (!inScope({ owner: ownerKey(st), fields: r.meta.fields, ai_policy: r.meta.ai_policy } as unknown as Item, st, ui.scope)) ui.scope = 'all';
     reload();
     return true;
@@ -203,13 +213,13 @@ async function afterLocalSave(st: VState, r: LocalSaveResult, verb: string): Pro
 async function saveOnThisComputer(st: VState, prefill: { title?: string; hosts?: string[] } = {}): Promise<boolean> {
   const v = localVault();
   if (!v?.save) return false;
-  try { return await afterLocalSave(st, await v.save({ member: st.me, title: prefill.title, ...(prefill.hosts ? { hosts: prefill.hosts } : {}) }), '저장했습니다'); }
+  try { return await afterLocalSave(st, await v.save({ member: st.me, title: prefill.title, ...(prefill.hosts ? { hosts: prefill.hosts, icon: iconNow(iconHost(prefill.hosts))?.src } : {}) }), '저장했습니다'); }
   catch (e) { toast(errMsg(e), true); return false; }
 }
 async function editOnThisComputer(st: VState, it: Item): Promise<void> {
   const v = localVault();
   if (!v?.edit) return;
-  try { await afterLocalSave(st, await v.edit({ item: it.id, member: st.me }), '고쳤습니다'); }
+  try { await afterLocalSave(st, await v.edit({ item: it.id, member: st.me, icon: iconNow(iconHost(it.hosts))?.src }), '고쳤습니다'); }
   catch (e) { toast(errMsg(e), true); }
 }
 /** 옛 개인 로그인 — 2026-12-06 전에 라이블리 서버에 저장한 내 로그인. 새 값은 넣지 못하고(서버가 거절) 옮기거나 지운다. */
@@ -278,9 +288,10 @@ const errMsg = (e: unknown): string => (e as Error)?.message || String(e);
 
 // ── 화면 상태 ─────────────────────────────────────────────────────────────────────
 type View = 'items' | 'uses' | 'devices' | 'help' | 'group';
-/** scope: all · me · group:<id>(공유 그룹) · team:<id>(옛 팀 공유) · otp(2단계 인증 있는 것) · pol:<policy>
+/** scope: all · me · group:<id>(공유 그룹) · team:<id>(옛 팀 공유). filter: ''(모두) · otp(2단계 인증 있는 것) · AI 사용 권한.
+ *  site — 고른 사이트(sites.ts 의 열쇠) · sel — 고른 계정. 계정이 여럿인 사이트는 sel 없이 사이트 화면이 선다.
  *  view group — 공유 그룹 만들기(gid null) · 관리(gid) · 옛 팀 옮기기(moveTeam). */
-const ui = { view: 'items' as View, scope: 'all', q: '', sel: null as string | null, mode: 'view' as 'view' | 'edit' | 'new', usesFilter: 'all' as 'all' | 'ok' | 'bad',
+const ui = { view: 'items' as View, scope: 'all', filter: '' as '' | 'otp' | Policy, q: '', site: null as string | null, sel: null as string | null, mode: 'view' as 'view' | 'edit' | 'new', usesFilter: 'all' as 'all' | 'ok' | 'bad',
   gid: null as string | null, moveTeam: null as number | null };
 let ctx: { host: HTMLElement; st: VState; app: HTMLElement; detail: HTMLElement | null; list: HTMLElement | null } | null = null;
 
@@ -317,16 +328,24 @@ export async function renderPasswords(host: HTMLElement): Promise<void> {
     return;
   }
   if (!oursNow(host)) return;   // 읽는 사이 다른 화면이 이 자리에 섰다 — 그 화면을 덮지 않는다(아래 머리말)
-  void loadPeopleAvatars();
   //  #/passwords?item=<id> — AI 가 저장한 뒤 준 주소 · 알림의 [보기]. 한 번만 따른다.
   const want = new URLSearchParams(location.hash.split('?')[1] || '').get('item');
-  if (want && want !== lastWanted) { lastWanted = want; if (st.items.some((i) => i.id === want)) { ui.view = 'items'; ui.sel = want; ui.mode = 'view'; ui.scope = 'all'; ui.q = ''; } }
+  if (want && want !== lastWanted) { lastWanted = want; if (st.items.some((i) => i.id === want)) { ui.view = 'items'; ui.sel = want; ui.mode = 'view'; ui.scope = 'all'; ui.filter = ''; ui.q = ''; } }
   if (ui.sel && !st.items.some((i) => i.id === ui.sel)) { ui.sel = null; if (ui.mode === 'edit') ui.mode = 'view'; }
   ctx = { host, st, app: el('div', { class: 'pw-app' }), detail: null, list: null };
   paint();
+  //  이름은 명부에서 읽는다 — 명부가 늦게 오면 그때 이름을 채운다(얼굴은 personFace 가 스스로 다시 칠한다).
+  if (!namesReady) void loadPeopleAvatars().then(() => { namesReady = true; repaintNames(); });
   void syncLocal(st);
 }
 let lastWanted: string | null = null;
+let namesReady = false;
+/** 사람 이름이 새로 왔다(명부를 다 읽었거나 누가 프로필을 고쳤다) — 이름이 보이는 자리만 다시 그린다. 양식 · 이름 붙이기 창을 열어 둔 때는 건드리지 않는다. */
+function repaintNames(): void {
+  if (!ctx || !oursNow(ctx.host) || ui.view !== 'items' || ui.mode !== 'view' || closePicker) return;
+  paintList(); paintDetail(true);
+}
+onPeopleChanged(() => repaintNames());
 /** 이 자리를 떠난다 — 자리를 비워, 아직 돌아오지 않은 읽기가 떠난 뒤에 그리지 않게 한다(oursNow). */
 export function leavePasswords(host: HTMLElement): void {
   if (ctx?.host === host) ctx = null;
@@ -355,8 +374,9 @@ const go = (patch: Partial<typeof ui>): void => { Object.assign(ui, patch); pain
 function paint(): void {
   if (!ctx) return;
   if (!oursNow(ctx.host)) return;   // 이 자리에 다른 화면이 섰다 — 덮지 않는다(oursNow 머리말)
+  closePicker?.();
   const { host, st } = ctx;
-  const app = el('div', { class: 'pw-app' + (ui.view === 'items' && (ui.sel || ui.mode === 'new') ? ' has-sel' : '') });
+  const app = el('div', { class: 'pw-app' + (ui.view === 'items' && (currentPick(st).group || ui.mode === 'new') ? ' has-sel' : '') });
   ctx.app = app; ctx.detail = null; ctx.list = null;
   app.append(navPane(st));
   if (ui.view === 'items') {
@@ -385,16 +405,23 @@ function inScope(i: Item, st: VState, scope: string): boolean {
   if (scope === 'all') return true;
   if (scope === 'me') return i.owner === ownerKey(st);
   if (scope.startsWith('group:') || scope.startsWith('team:')) return i.owner === scope;
-  if (scope === 'otp') return i.fields.includes('otp');
-  if (scope.startsWith('pol:')) return i.ai_policy === scope.slice(4);
   return true;
+}
+const FILTER_LABEL: Record<'otp' | Policy, string> = { otp: '2단계 인증 있음', always: `AI ${POLICY_LABEL.always}`, ask: `AI ${POLICY_LABEL.ask}`, never: `AI ${POLICY_LABEL.never}` };
+const passFilter = (i: Item, f: typeof ui.filter): boolean => !f || (f === 'otp' ? i.fields.includes('otp') : i.ai_policy === f);
+const visibleItems = (st: VState): Item[] => st.items.filter((i) => inScope(i, st, ui.scope) && passFilter(i, ui.filter));
+/** 지금 고른 사이트와 계정 — 계정 하나를 골랐으면 그 계정이 든 사이트도 함께. 목록이 바뀌어(지움 · 거르기) 사이트에 계정이 하나만 남으면 그 계정이다. */
+function currentPick(st: VState): { group: Grouped<Item> | null; it: Item | null } {
+  const groups = groupBySite(visibleItems(st));
+  const sel = ui.sel ? st.items.find((i) => i.id === ui.sel) || null : null;
+  if (sel) return { group: [groups, groupBySite(st.items)].map((gs) => gs.find((g) => g.items.some((i) => i.id === sel.id))).find(Boolean) || null, it: sel };
+  const group = (ui.site && groups.find((g) => g.site.key === ui.site)) || null;
+  return { group, it: group?.items.length === 1 ? group.items[0] : null };
 }
 function scopeTitle(st: VState, scope: string): string {
   if (scope === 'all') return '모든 로그인';
   if (scope === 'me') return '내 로그인';
   if (scope.startsWith('group:') || scope.startsWith('team:')) return shareName(st, scope);
-  if (scope === 'otp') return '2단계 인증 있음';
-  if (scope.startsWith('pol:')) return `AI ${POLICY_LABEL[scope.slice(4) as Policy] || ''}`;
   return '';
 }
 /** 함께 쓰는 곳의 이름 — 공유 그룹은 사람이 지은 이름 그대로. 옛 팀 공유는 «<팀> (예전 팀 공유)». */
@@ -416,7 +443,7 @@ function navPane(st: VState): HTMLElement {
       icon(ic, 'pw-ic'), el('span', { class: 'pw-nav-l', text: label }), count == null ? null : el('span', { class: 'pw-nav-n', text: String(count) }));
   const scopeBtn = (scope: string, label: string, ic: string): HTMLElement =>
     navBtn(label, ic, ui.view === 'items' && ui.scope === scope, st.items.filter((i) => inScope(i, st, scope)).length,
-      () => go({ view: 'items', scope, mode: 'view', sel: null }));
+      () => go({ view: 'items', scope, mode: 'view', site: null, sel: null }));
   const active = st.devices.filter((d) => !d.revoked_at).length;
   nav.append(
     el('div', { class: 'pw-brand' }, el('span', { class: 'pw-brand-ic' }, icon('lock', 'pw-ic')), el('span', { text: '암호 관리' })),
@@ -429,11 +456,6 @@ function navPane(st: VState): HTMLElement {
       ...(st.legacy_teams || []).map((t) => scopeBtn(`team:${t.id}`, `${t.name} (예전 팀 공유)`, 'people')),
       el('button', { type: 'button', class: 'pw-nav-i pw-nav-add' + (ui.view === 'group' && !ui.gid && ui.moveTeam == null ? ' on' : ''), onclick: () => go({ view: 'group', gid: null, moveTeam: null }) },
         icon('plus', 'pw-ic'), el('span', { class: 'pw-nav-l', text: '공유 그룹 만들기' }))),
-    el('div', { class: 'pw-nav-g' }, el('div', { class: 'pw-nav-h', text: '모아 보기' }),
-      scopeBtn('otp', '2단계 인증 있음', 'clock'),
-      scopeBtn('pol:always', 'AI 바로 넣기', 'bolt'),
-      scopeBtn('pol:ask', 'AI 매번 묻기', 'chat'),
-      scopeBtn('pol:never', 'AI 쓰지 않음', 'minus')),
     el('div', { class: 'pw-nav-g' }, el('div', { class: 'pw-nav-h', text: '관리' }),
       navBtn('AI 사용 기록', 'timeline', ui.view === 'uses', null, () => go({ view: 'uses' })),
       navBtn('연결된 컴퓨터', 'window', ui.view === 'devices', active, () => go({ view: 'devices' })),
@@ -445,6 +467,7 @@ function navPane(st: VState): HTMLElement {
 /** 왼쪽 아래 — AI 가 값을 넣을 컴퓨터가 있는가. 없으면 무엇을 해야 하는지 한 줄. */
 function deviceStatus(st: VState): HTMLElement {
   const c = connectState(st);
+  if (c.tone === 'ok') return el('div', { class: 'pw-devline pw-tone-ok', title: c.sub }, el('span', { class: 'pw-dot' }), el('span', { text: c.title }));
   return el('div', { class: 'pw-devstat pw-tone-' + c.tone }, el('div', { class: 'pw-devstat-t' }, el('span', { class: 'pw-dot' }), el('span', { text: c.title })),
     el('div', { class: 'pw-devstat-s', text: c.sub }), connectActionEl(st, c.action, true));
 }
@@ -473,44 +496,201 @@ function registerButton(me: string | null, again: () => void, label = '이 컴�
 
 // ── 가운데: 찾기 + 목록 ─────────────────────────────────────────────────────────────
 
-/** 사이트 그림 — 바깥 아이콘 서비스를 부르지 않는다(어떤 사이트를 저장했는지 밖에 알리지 않게). 이름 첫 글자 + 주소로 정한 색. */
-function siteTile(title: string, hosts: string[], size: 'sm' | 'md' | 'lg' = 'md'): HTMLElement {
-  const host = (hosts[0] || '').replace(/^\./, '');
-  const ch = title.trim().charAt(0) || host.charAt(0) || '?';
+/** 사이트 그림 — 유명한 곳은 담아 둔 로고(public/site-logos) → 그 사이트의 파비콘(site-icon.ts — 라이블리 서버가 받아 온다) → 이름 첫 글자. 아이콘이 늦게 오면 첫 글자를 보이다가 바꾼다. */
+const TILE_HUES = [214, 262, 334, 8, 26, 168, 192, 236];
+function tileHue(seed: string): number {
   let h = 0;
-  for (const c of (host || title)) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return el('span', { class: `pw-tile pw-tile-${size}`, style: `--tile-h:${h}`, 'aria-hidden': 'true', text: /[a-z]/i.test(ch) ? ch.toUpperCase() : ch });
+  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return TILE_HUES[h % TILE_HUES.length];
 }
-const hostLabel = (h: string): string => (h.startsWith('.') ? `${h.slice(1)} (하위 주소까지)` : h);
+const logoUrl = (name: string): string => `./site-logos/${name}.svg`;
+const iconHost = (hosts: string[]): string => (hosts[0] || '').replace(/^\./, '');
+function siteTile(title: string, hosts: string[], size: 'sm' | 'md' | 'lg' = 'md'): HTMLElement {
+  const host = iconHost(hosts); const site = siteOf(host);
+  const cls = `pw-tile pw-tile-${size}`;
+  if (site.logo) return el('span', { class: `${cls} pw-tile-full`, 'aria-hidden': 'true' }, el('img', { src: logoUrl(site.logo), alt: '', draggable: 'false' }));
+  const t = el('span', { class: `${cls} pw-tile-letter`, style: `--tile-h:${tileHue(site.key || title)}`, 'aria-hidden': 'true', text: (site.name || title.trim()).charAt(0).toUpperCase() || '?' });
+  const put = (i: SiteIcon | null): void => {
+    if (!i) return;
+    t.className = `${cls} ${i.edge ? 'pw-tile-full' : 'pw-tile-white'}${i.small ? ' pw-tile-small' : ''}`;
+    if (i.edge) t.style.background = i.edge;
+    replaceKids(t, el('img', { src: i.src, alt: '', draggable: 'false' }));
+  };
+  const now = host ? iconNow(host) : null;
+  if (now !== undefined) put(now); else void siteIcon(host).then(put);
+  return t;
+}
+/** 상세 머리의 옅은 바탕색 — 그 사이트 아이콘의 색. */
+/** 여러 색 로고는 «가장 많은 색» 이 그 회사의 인상과 다를 수 있다 — 구글은 빨강이 먼저 잡혀 오류처럼 보인다. 그런 곳만 정해 둔다. */
+const TINT: Record<string, string> = { 'google.com': '#4285f4', 'instagram.com': '#d62976' };   // DS-EXCEPTION 브랜드색
+function tintBy(host: HTMLElement, hosts: string[]): HTMLElement {
+  const h = iconHost(hosts); const site = siteOf(h);
+  const put = (c: string): void => host.style.setProperty('--site-tint', c);
+  put(TINT[site.key] || 'var(--muted-2)');
+  if (h && !TINT[site.key]) void (site.logo ? look(logoUrl(site.logo)) : siteIcon(h)).then((i) => put(i ? i.tint || 'var(--muted-2)' : `hsl(${tileHue(site.key)} 60% 55%)`));
+  return host;
+}
+/** 주소 하나를 화면 글로. */
+const hostText = (h: string): string => h.replace(/^\./, '');
 
-function filtered(st: VState): Item[] {
+// ── 계정에 붙인 사람 ────────────────────────────────────────────────────────────────
+
+const peopleOf = (it: Item): string[] => (Array.isArray(it.people) ? it.people : []);
+function personName(v: string): string {
+  const p = parsePerson(v);
+  return !p ? '' : p.kind === 'member' ? (personDisplayName(p.id) || p.id) : p.name;
+}
+/** 얼굴 — 구성원이면 워크스페이스 얼굴 그대로(프로필이 바뀌면 저절로 바뀐다), 이름만 적은 사람이면 회색 동그라미에 첫 글자. */
+function faceOf(v: string, size = ''): HTMLElement {
+  const p = parsePerson(v);
+  const cls = `pava pw-face${size ? ' pw-face-' + size : ''}`;
+  if (p?.kind === 'member') return personFace(p.id, cls, personName(v));
+  return el('span', { class: `${cls} pw-face-plain`, title: personName(v), text: personName(v).charAt(0).toUpperCase() });
+}
+/** 사람이 없는 계정의 자리. */
+const noFace = (size = ''): HTMLElement => el('span', { class: `pw-face pw-face-none${size ? ' pw-face-' + size : ''}`, 'aria-hidden': 'true' }, icon('person', 'pw-ic'));
+function faceStack(values: string[], max: number, size = ''): HTMLElement | null {
+  const uniq = [...new Set(values)];
+  if (!uniq.length) return null;
+  const rest = uniq.length - max;
+  return el('span', { class: 'pw-faces', title: uniq.map(personName).join(', ') }, ...uniq.slice(0, max).map((v) => faceOf(v, size)), rest > 0 ? el('span', { class: 'pw-faces-more', text: `+${rest}` }) : null);
+}
+function namesText(it: Item): string {
+  const n = peopleOf(it).map(personName).filter(Boolean);
+  return n.length > 2 ? `${n.slice(0, 2).join(', ')} 외 ${n.length - 2}명` : n.join(', ');
+}
+/**
+ * 계정을 부르는 말 — 사람이 지은 이름 → 붙인 사람 → 아이디 순. 모두 없으면 «이름 없는 계정» 과 마지막으로 쓴 때.
+ *  내 로그인은 아이디가 서버에 없다(값과 함께 그 컴퓨터에만 있다). 그래서 이름을 붙이기 전에는 때로만 가를 수 있다.
+ */
+/** 이름 없는 계정은 언제 저장했고 언제 썼는지로 가른다 — 처음에는 모든 계정이 이름 없이 서 있다. */
+function whenText(it: Item): string {
+  const d = it.created_at ? new Date(it.created_at) : null;
+  return [d && !Number.isNaN(d.getTime()) ? `${d.getMonth() + 1}월 ${d.getDate()}일 저장` : '', it.last_used_at ? `${relTime(it.last_used_at)} AI가 사용` : ''].filter(Boolean).join('\n');
+}
+function accountLabel(it: Item): { main: string; sub: string; blank: boolean } {
+  const own = ownTitle(it); const names = namesText(it);
+  const when = it.last_used_at ? `${relTime(it.last_used_at)} AI가 사용` : it.updated_at ? `${relTime(it.updated_at)} 저장` : '';
+  if (own) return { main: own, sub: [names, it.username].filter(Boolean).join(' · ') || when, blank: false };
+  if (names) return { main: names, sub: it.username || when, blank: false };
+  if (it.username) return { main: it.username, sub: when, blank: false };
+  return { main: '이름 없는 계정', sub: when, blank: true };
+}
+
+/** 계정을 세우는 차례 — 이름 순, 이름 없는 것은 뒤로. 사이트 화면과 상세의 얼굴 줄이 같은 차례를 쓴다. */
+const accountOrder = (items: readonly Item[]): Item[] => items.map((it) => ({ it, l: accountLabel(it) }))
+  .sort((a, b) => Number(a.l.blank) - Number(b.l.blank) || a.l.main.localeCompare(b.l.main, 'ko') || a.it.id.localeCompare(b.it.id)).map((x) => x.it);
+
+let closePicker: (() => void) | null = null;
+/** 이름 붙이기 창 — 구성원을 고르거나 이름을 직접 적는다. 고르면 바로 저장한다. after 는 뒤에 보이는 자리를 다시 그린다. */
+function openPeoplePicker(anchor: HTMLElement, st: VState, it: Item, after: () => void): void {
+  closePicker?.();
+  if (!ctx) return;
+  const app = ctx.app;
+  const input = el('input', { type: 'text', class: 'pw-in', placeholder: '이름 검색 또는 직접 입력', maxlength: String(MAX_NAME), autocomplete: 'off', spellcheck: 'false', 'aria-label': '사람 이름' }) as HTMLInputElement;
+  const list = el('div', { class: 'pw-pop-list', role: 'group', 'aria-label': '사람' });
+  const box = el('div', { class: 'pw-pop', role: 'dialog', 'aria-label': '이 계정을 쓰는 사람' },
+    el('div', { class: 'pw-pop-h' }, el('b', { text: '이 계정을 쓰는 사람' }), el('button', { type: 'button', class: 'pw-ibtn', 'aria-label': '닫기', onclick: () => closePicker?.() }, icon('x', 'pw-ic'))),
+    //  누구의 계정인지 모를 때 — 아이디는 서버에도 이 화면에도 없다. 데스크톱 앱이 제 창에서 보여 준다.
+    it.store === 'device' && it.fields.includes('username') && onThisComputer(st, it)
+      ? el('button', { type: 'button', class: 'pw-pop-id', onclick: () => void editOnThisComputer(st, it) }, icon('eye', 'pw-ic-xs'), el('span', { text: '아이디 보기' })) : null,
+    input, list);
+  let members: Person[] = [];
+  let saved = [...peopleOf(it)];
+  let seq = 0;
+  let chain: Promise<unknown> = Promise.resolve();
+  const put = (next: string[]): void => {
+    const mine = ++seq;
+    it.people = next; draw(); after();
+    //  한 번에 하나씩 보낸다 — 빨리 두 번 누르면 뒤의 것이 먼저 도착해 앞의 것에 덮일 수 있다.
+    chain = chain.then(async () => {
+      try {
+        const r = await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/people`, 'POST', { people: next });
+        saved = Array.isArray(r?.item?.people) ? r.item.people : next;
+        if (mine === seq) { it.people = [...saved]; }
+      } catch (e) {
+        if (mine === seq) { it.people = [...saved]; if (box.isConnected) draw(); after(); }
+        toast(errMsg(e), true);
+      }
+    });
+  };
+  const toggle = (v: string): void => {
+    const cur = peopleOf(it);
+    if (!cur.includes(v) && cur.length >= MAX_PEOPLE) { toast(`한 계정에 ${MAX_PEOPLE}명까지 붙일 수 있습니다`, true); return; }
+    input.value = '';
+    put(togglePerson(cur, v)); input.focus();
+  };
+  const row = (v: string, on: boolean, tail?: string): HTMLElement => el('button', { type: 'button', class: 'pw-pop-row' + (on ? ' on' : ''), role: 'checkbox', 'aria-checked': String(on), onclick: () => toggle(v) },
+    faceOf(v), el('span', { class: 'pw-pop-n', text: personName(v) }), tail ? el('span', { class: 'pw-pop-tail', text: tail }) : null, on ? icon('check', 'pw-ic pw-pop-ck') : null);
+  const draw = (): void => {
+    const cur = peopleOf(it); const q = input.value.trim().toLowerCase();
+    const plain = cur.filter((v) => parsePerson(v)?.kind === 'name' || !members.some((m) => `member:${m.id}` === v)).filter((v) => !q || personName(v).toLowerCase().includes(q));
+    const rows = members.filter((m) => !q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q))
+      .sort((a, b) => Number(cur.includes(`member:${b.id}`)) - Number(cur.includes(`member:${a.id}`)) || Number(b.id === st.me) - Number(a.id === st.me) || a.name.localeCompare(b.name, 'ko'));
+    const typed = personFromText(input.value, members).value;
+    const addNew = typed?.startsWith('name:') && !cur.includes(typed) ? typed : null;
+    replaceKids(list, ...plain.map((v) => row(v, true)), ...rows.map((m) => row(`member:${m.id}`, cur.includes(`member:${m.id}`), m.id === st.me ? '나' : undefined)),
+      addNew ? el('button', { type: 'button', class: 'pw-pop-row pw-pop-add', onclick: () => toggle(addNew) }, faceOf(addNew), el('span', { class: 'pw-pop-n', text: `${personName(addNew)} 추가` }), icon('plus', 'pw-ic pw-pop-ck')) : null);
+  };
+  input.addEventListener('input', draw);
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    const v = personFromText(input.value, members).value;
+    if (v && !peopleOf(it).includes(v)) toggle(v);
+  });
+  const away = (e: Event): void => { if (!box.isConnected) { closePicker?.(); return; } if (!box.contains(e.target as Node) && !anchor.contains(e.target as Node)) closePicker?.(); };
+  const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !e.isComposing) { e.stopPropagation(); closePicker?.(); } };
+  closePicker = () => {
+    closePicker = null;
+    document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); window.removeEventListener('resize', place);
+    box.remove();
+  };
+  const at = anchor.getBoundingClientRect();
+  const place = (): void => {
+    const w = 300; const h = Math.min(box.offsetHeight || 360, window.innerHeight - 24);
+    const y = at.bottom + 8 + h > window.innerHeight - 12 ? Math.max(12, at.top - 8 - h) : at.bottom + 8;
+    box.style.setProperty('--x', `${Math.max(12, Math.min(at.left, window.innerWidth - w - 12))}px`); box.style.setProperty('--y', `${y}px`);
+  };
+  draw(); app.append(box); place(); input.focus({ preventScroll: true });
+  document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', esc, true); window.addEventListener('resize', place);
+  void groupCandidates().then((l) => { members = l; if (box.isConnected) { draw(); place(); } }).catch((e) => toast(errMsg(e), true));
+}
+
+
+type Row = { group: Grouped<Item> } | { group: Grouped<Item>; it: Item };
+/** 목록의 줄 — 평소에는 사이트마다 한 줄. 찾는 말이 사이트에 맞으면 그 사이트, 계정(이름 · 사람 · 아이디)에 맞으면 맞은 계정을 바로 보인다. */
+function listRows(st: VState): Row[] {
   const q = ui.q.trim().toLowerCase();
-  return st.items
-    .filter((i) => inScope(i, st, ui.scope))
-    .filter((i) => !q || i.title.toLowerCase().includes(q) || i.hosts.some((h) => h.includes(q)) || String(i.username || '').toLowerCase().includes(q))
-    .sort((a, b) => a.title.localeCompare(b.title, 'ko'));
+  const groups = groupBySite(visibleItems(st));
+  if (!q) return groups.map((group) => ({ group }));
+  return groups.flatMap((group): Row[] => {
+    if (group.site.name.toLowerCase().includes(q) || group.site.key.includes(q)) return [{ group }];
+    return group.items.filter((i) => [i.title, i.username || '', ...i.hosts, ...peopleOf(i).map(personName)].some((x) => x.toLowerCase().includes(q))).map((it) => ({ group, it }));
+  });
 }
 
 function paintList(): void {
   if (!ctx?.list) return;
   const { st, list } = ctx;
-  const search = el('input', { type: 'search', class: 'pw-search-in', placeholder: '이름 · 사이트 · 아이디 찾기', 'aria-label': '로그인 찾기', value: ui.q }) as HTMLInputElement;
+  const search = el('input', { type: 'search', class: 'pw-search-in', placeholder: '사이트, 사람, 아이디 찾기', 'aria-label': '로그인 찾기', value: ui.q }) as HTMLInputElement;
   const rows = el('div', { class: 'pw-items', role: 'listbox', 'aria-label': scopeTitle(st, ui.scope) });
   const count = el('span', { class: 'pw-list-n' });
   const fill = (): void => {
-    const items = filtered(st);
-    count.textContent = `${items.length}개`;
+    const found = listRows(st);
+    count.textContent = `${found.reduce((n, r) => n + ('it' in r ? 1 : r.group.items.length), 0)}개`;
     if (!st.items.length) {
       replaceKids(rows, el('div', { class: 'pw-list-empty' }, el('p', { text: '아직 저장한 로그인이 없습니다.' }),
         canImport(st) ? importButton(st, 'btn btn-ghost btn-sm') : null,
         el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '사용 방법 보기', onclick: () => go({ view: 'help' }) })));
       return;
     }
-    if (!items.length) {
-      replaceKids(rows, el('div', { class: 'pw-list-empty' }, el('p', { text: ui.q ? `"${ui.q}"에 맞는 로그인이 없습니다.` : '이 모음에는 로그인이 없습니다.' })));
+    if (!found.length) {
+      replaceKids(rows, el('div', { class: 'pw-list-empty' }, el('p', { text: ui.q ? `"${ui.q}"에 맞는 로그인이 없습니다.` : ui.filter ? `${FILTER_LABEL[ui.filter]}에 해당하는 로그인이 없습니다.` : '이 그룹에는 아직 로그인이 없습니다.' })));
       return;
     }
-    replaceKids(rows, ...items.map((it) => itemRow(it, st)));
+    replaceKids(rows, ...found.map((r) => listRow(r, st)));
+    markRows();
   };
   search.addEventListener('input', () => { ui.q = search.value; fill(); });
   search.addEventListener('keydown', (e) => {
@@ -532,7 +712,8 @@ function paintList(): void {
       pairPanel(st),
       el('div', { class: 'pw-list-title' }, el('h2', { text: scopeTitle(st, ui.scope) }), count, groupManageBtn(st)),
       shareHead(st),
-      el('label', { class: 'pw-search' }, icon('search', 'pw-ic'), search)),
+      el('div', { class: 'pw-find' }, el('label', { class: 'pw-search' }, icon('search', 'pw-ic'), search), filterBtn(st)),
+      ui.filter ? el('button', { type: 'button', class: 'pw-filter-chip', 'aria-label': `${FILTER_LABEL[ui.filter]} 거르기 끄기`, onclick: () => setFilter('') }, el('span', { text: FILTER_LABEL[ui.filter] }), icon('x', 'pw-ic-xs')) : null),
     rows);
   fill();
 }
@@ -562,50 +743,106 @@ function shareHead(st: VState): HTMLElement | null {
   return null;
 }
 
-function itemRow(it: Item, st: VState): HTMLElement {
-  const on = ui.sel === it.id && ui.mode !== 'new';
-  const mixed = !(ui.scope === 'me' || ui.scope.startsWith('group:') || ui.scope.startsWith('team:'));
-  const team = mixed && it.owner !== ownerKey(st) ? el('span', { class: 'pw-item-tag', text: shareName(st, it.owner) }) : null;
-  return el('button', {
-    type: 'button', class: 'pw-item' + (on ? ' on' : ''), role: 'option', 'aria-selected': String(on), 'data-id': it.id,
-    onclick: () => select(it.id),
-  },
-  siteTile(it.title, it.hosts),
-  el('span', { class: 'pw-item-main' },
-    el('span', { class: 'pw-item-title', text: it.title }),
-    el('span', { class: 'pw-item-sub', text: it.username || hostLabel(it.hosts[0] || '') })),
-  team);
+const setFilter = (f: typeof ui.filter): void => { ui.filter = f; ui.sel = null; ui.site = null; paint(); };
+/** 거르기 — 종전 왼쪽 메뉴의 «모아 보기» 네 줄. */
+function filterBtn(st: VState): HTMLElement {
+  const b = el('button', { type: 'button', class: 'pw-filter' + (ui.filter ? ' on' : ''), title: '거르기', 'aria-label': '거르기', 'aria-haspopup': 'menu' }, icon('sliders', 'pw-ic'));
+  b.addEventListener('click', () => {
+    const inside = st.items.filter((i) => inScope(i, st, ui.scope));
+    const r = b.getBoundingClientRect();
+    showCtxMenu(r.right - 210, r.bottom + 6, [
+      { label: '모두 보기', checked: !ui.filter, hint: String(inside.length), run: () => setFilter('') },
+      { label: '', sep: true },
+      ...(['otp', ...POLICIES] as Array<'otp' | Policy>).map((f) => ({ label: FILTER_LABEL[f], checked: ui.filter === f, hint: String(inside.filter((i) => passFilter(i, f)).length), run: () => setFilter(f) })),
+    ], { minWidth: 210 });
+  });
+  return b;
 }
 
-function select(id: string): void {
-  if (!ctx) return;
-  ui.sel = id; ui.mode = 'view';
-  ctx.app.classList.add('has-sel');
-  (ctx.list?.querySelectorAll('.pw-item') as NodeListOf<HTMLElement> | undefined)?.forEach((r) => {
-    const on = r.dataset.id === id;
+/** 목록 한 줄 — 사이트(계정 여럿이면 개수와 얼굴들) 또는 찾기에 맞은 계정. */
+function listRow(r: Row, st: VState): HTMLElement {
+  const { site, items } = r.group;
+  const it = 'it' in r ? r.it : items.length === 1 ? items[0] : null;
+  const attrs = { type: 'button', class: 'pw-item', role: 'option', 'data-key': site.key, 'data-id': 'it' in r ? r.it.id : null, onclick: () => ('it' in r ? openAccount(r.it.id, false) : pickSite(st, r.group)) };
+  if (!it) {
+    return el('button', attrs, siteTile(site.name, items[0].hosts),
+      el('span', { class: 'pw-item-main' }, el('span', { class: 'pw-item-title', text: site.name }), el('span', { class: 'pw-item-sub', text: `계정 ${items.length}개` })),
+      faceStack(accountOrder(items).flatMap(peopleOf), 3, 'xs'), icon('chevR', 'pw-ic-xs pw-item-go'));
+  }
+  //  계정 하나 — 사람이 지은 이름이 있으면 그 이름, 없으면 사이트 이름. 아래 줄에 누구의 것인지.
+  const own = ownTitle(it); const l = accountLabel(it);
+  const shared = ui.scope === 'all' && it.owner !== ownerKey(st) ? shareName(st, it.owner) : '';
+  const sub = [shared, (own && it.username) || namesText(it) || it.username || l.sub].filter(Boolean).join(' · ');
+  return el('button', attrs, siteTile(it.title, it.hosts),
+    el('span', { class: 'pw-item-main' }, el('span', { class: 'pw-item-title', text: own || site.name }), el('span', { class: 'pw-item-sub', text: sub })),
+    faceStack(peopleOf(it), 2, 'xs'), el('span', { class: 'pw-item-go' }));
+}
+/** 고른 줄 표시 — 계정 줄은 그 계정, 사이트 줄은 그 사이트. */
+function markRows(): void {
+  if (!ctx?.list) return;
+  const pick = ui.mode === 'new' ? { group: null, it: null } : currentPick(ctx.st);
+  (ctx.list.querySelectorAll('.pw-item') as NodeListOf<HTMLElement>).forEach((r) => {
+    const on = r.dataset.id ? r.dataset.id === pick.it?.id : !!pick.group && r.dataset.key === pick.group.site.key;
     r.classList.toggle('on', on); r.setAttribute('aria-selected', String(on));
   });
-  paintDetail();
+}
+function show(): void { ctx?.app.classList.add('has-sel'); markRows(); paintDetail(); }
+function pickSite(st: VState, g: Grouped<Item>): void { ui.site = g.site.key; ui.sel = g.items.length === 1 ? g.items[0].id : null; ui.mode = 'view'; show(); }
+/** 계정 상세로. inside — 사이트 화면에서 들어왔다(누른 단추가 사라지니 «뒤로» 에 초점을 옮긴다). */
+function openAccount(id: string, inside = true): void {
+  ui.sel = id; ui.mode = 'view'; show();
+  if (inside) (ctx?.detail?.querySelector('.pw-crumb') as HTMLElement | null)?.focus({ preventScroll: true });
 }
 
 // ── 오른쪽: 상세 · 양식 ─────────────────────────────────────────────────────────────
 
-function paintDetail(): void {
+function paintDetail(keep = false): void {
   if (!ctx?.detail) return;
+  closePicker?.();
   const { st, detail } = ctx;
-  detail.scrollTop = 0;
+  if (!keep) detail.scrollTop = 0;
   if (ui.mode === 'new') { replaceKids(detail, ui.scope.startsWith('group:') ? editor(st, null) : personalNew(st)); return; }
-  const it = ui.sel ? st.items.find((i) => i.id === ui.sel) : null;
+  const { group, it } = currentPick(st);
   if (it && ui.mode === 'edit') { replaceKids(detail, editor(st, it)); return; }
-  if (it) { replaceKids(detail, itemView(st, it)); return; }
-  //  아무것도 안 골랐다 — 넓은 화면이면 목록의 첫 로그인을 연다(다른 암호 관리 앱처럼). 없으면 첫걸음 안내.
-  const first = filtered(st)[0];
-  if (first && window.matchMedia('(min-width: 901px)').matches) { select(first.id); return; }
+  if (it) { replaceKids(detail, itemView(st, it, group)); return; }
+  if (group) { replaceKids(detail, siteView(st, group)); return; }
+  //  아무것도 안 골랐다 — 넓은 화면이면 목록의 첫 사이트를 연다(다른 암호 관리 앱처럼). 없으면 첫걸음 안내.
+  const first = listRows(st)[0];
+  if (first && window.matchMedia('(min-width: 901px)').matches) { if ('it' in first) openAccount(first.it.id, false); else pickSite(st, first.group); return; }
   replaceKids(detail, st.items.length ? el('div', { class: 'pw-det-empty' }, el('p', { text: '목록에서 로그인을 고르세요.' })) : welcome(st));
 }
 
-const backBtn = (): HTMLElement => el('button', { type: 'button', class: 'pw-back', onclick: () => { ui.sel = null; ui.mode = 'view'; ctx?.app.classList.remove('has-sel'); } },
+/** 휴대폰에서 목록으로. */
+const backBtn = (): HTMLElement => el('button', { type: 'button', class: 'pw-back', onclick: () => { ui.sel = null; ui.site = null; ui.mode = 'view'; ctx?.app.classList.remove('has-sel'); markRows(); } },
   icon('chevL', 'pw-ic'), el('span', { text: '목록' }));
+
+/** 계정이 여럿인 사이트 — 누구의 계정인지 얼굴로 고른다. 누르면 그 계정으로 들어간다. */
+function siteView(st: VState, g: Grouped<Item>): HTMLElement {
+  const hosts = g.items[0].hosts;
+  const grid = el('div', { class: 'pw-accs' });
+  const draw = (): void => {
+    replaceKids(grid, ...accountOrder(g.items).map((it) => {
+      const l = accountLabel(it);
+      const people = peopleOf(it);
+      const name = l.blank ? el('button', { type: 'button', class: 'pw-acc-name', text: '이름 붙이기' }) : null;
+      name?.addEventListener('click', () => openPeoplePicker(name, st, it, () => { draw(); paintList(); }));
+      return el('div', { class: 'pw-acc' + (l.blank ? ' pw-acc-blank' : '') },
+        el('button', { type: 'button', class: 'pw-acc-main', onclick: () => openAccount(it.id) },
+          el('span', { class: 'pw-acc-face' }, people.length ? faceStack(people, 2, 'lg') : noFace('lg')),
+          el('span', { class: 'pw-acc-t', text: l.main }),
+          el('span', { class: 'pw-acc-s', text: (l.blank && whenText(it)) || l.sub })),
+        name || el('span', { class: `pw-acc-pol pw-pol-${it.ai_policy}` }, el('span', { class: 'pw-dot' }), el('span', { text: `AI ${POLICY_LABEL[it.ai_policy]}` })));
+    }));
+  };
+  draw();
+  const canAdd = !!localVault() && !!st.this_device && !ui.scope.startsWith('group:');
+  return tintBy(el('div', { class: 'pw-det pw-site-det' },
+    backBtn(),
+    el('header', { class: 'pw-hero' }, siteTile(g.site.name, hosts, 'lg'),
+      el('div', { class: 'pw-det-ttl' }, el('h2', { text: g.site.name }), el('div', { class: 'pw-det-sub' }, el('span', { text: `계정 ${g.items.length}개` }), el('span', { text: g.site.key }))),
+      canAdd ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-edit', onclick: () => void saveOnThisComputer(st, { hosts: [hosts[0]] }) }, icon('plus', 'pw-ic'), el('span', { text: '계정 추가' })) : null),
+    grid), hosts);
+}
 
 const iconBtn = (ic: string, label: string, act: () => void): HTMLButtonElement =>
   el('button', { type: 'button', class: 'pw-ibtn', title: label, 'aria-label': label, onclick: act }, icon(ic, 'pw-ic')) as HTMLButtonElement;
@@ -620,7 +857,7 @@ async function copyField(it: Item, f: Field): Promise<void> {
   toast((await copyText(v)) ? `${FIELD_LABEL[f]} 복사됨` : '복사하지 못했습니다', !v);
 }
 
-function itemView(st: VState, it: Item): HTMLElement {
+function itemView(st: VState, it: Item, group: Grouped<Item> | null): HTMLElement {
   const fieldRow = (label: string, value: HTMLElement, ...acts: Array<HTMLElement | null>): HTMLElement =>
     el('div', { class: 'pw-fr' }, el('div', { class: 'pw-fr-main' }, el('div', { class: 'pw-fr-l', text: label }), value), el('div', { class: 'pw-fr-acts' }, ...acts));
 
@@ -672,26 +909,27 @@ function itemView(st: VState, it: Item): HTMLElement {
   };
 
   const sites = el('span', { class: 'pw-fr-v pw-sites' }, ...it.hosts.map((h) => {
-    const bare = h.replace(/^\./, '');
+    const bare = hostText(h);
     return el('a', { class: 'pw-site', href: `https://${bare}`, target: '_blank', rel: 'noopener noreferrer', title: `https://${bare} 열기` },
       el('span', { text: bare }), h.startsWith('.') ? el('span', { class: 'pw-site-sub', text: '하위 주소까지' }) : null, icon('ext', 'pw-ic-xs'));
   }));
 
   const device = it.store === 'device';
   const here = onThisComputer(st, it);
-  //  컴퓨터 보관 — 이 화면에는 값이 없다. 무엇이 들어 있나 · 어디 있나만 보이고, 보기 · 고치기는 앱 창에서.
+  //  컴퓨터 보관 — 이 화면에는 값이 없다(가림표는 «저장돼 있다» 는 표시다). 눈을 누르면 데스크톱 앱이 제 창에서 보여 준다.
   const card = device
     ? el('section', { class: 'pw-card' },
-      fieldRow('저장한 값', el('span', { class: 'pw-fr-v pw-fieldchips' }, ...(['username', 'password', 'otp'] as Field[]).filter((f) => it.fields.includes(f))
-        .map((f) => el('span', { class: 'pw-chip', text: f === 'otp' ? '2단계 인증 키' : FIELD_LABEL[f] })))),
-      fieldRow('보관 위치', el('span', { class: 'pw-fr-v pw-fr-text' }, el('span', {}, el('b', { text: computerName(st, it) }), el('span', { class: 'pw-fr-note', text: '의 키체인에 저장되어 있습니다. 라이블리 서버와 AI는 값을 볼 수 없습니다' })))),
+      ...(['username', 'password', 'otp'] as Field[]).filter((f) => it.fields.includes(f)).map((f) => {
+        const label = f === 'otp' ? '2단계 인증 키' : FIELD_LABEL[f];
+        return fieldRow(label, el('span', { class: 'pw-fr-v pw-mono pw-masked', text: '••••••••••••' }), here ? iconBtn('eye', `${label} 보기`, () => void editOnThisComputer(st, it)) : null);
+      }),
       fieldRow('웹사이트', sites),
-      el('div', { class: 'pw-card-foot' }, here
-        ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => void editOnThisComputer(st, it) }, icon('eye', 'pw-ic'), el('span', { text: '보기 · 고치기' }))
-        : el('p', { class: 'pw-muted', text: heldHere(st, it) && !localVault()
+      el('div', { class: 'pw-card-foot' }, icon('lock', 'pw-ic'), el('p', { class: 'pw-muted', text: here
+        ? `${computerName(st, it)}의 키체인에 저장되어 있습니다. 라이블리 서버와 AI는 값을 볼 수 없습니다.`
+        : heldHere(st, it) && !localVault()
           ? '데스크톱 앱을 새 버전으로 바꾸면 여기서 보고 고칠 수 있습니다.'
           : `값은 ${computerName(st, it)}에만 있습니다. 그 컴퓨터의 라이블리 데스크톱 앱 [암호 관리]에서 보고 고칠 수 있습니다.` }),
-        !here && !heldHere(st, it) && it.owner === ownerKey(st) && canImport(st) ? importButton(st, 'btn btn-ghost btn-sm', '이 컴퓨터로도 가져오기') : null))
+      !here && !heldHere(st, it) && it.owner === ownerKey(st) && canImport(st) ? importButton(st, 'btn btn-ghost btn-sm', '이 컴퓨터로도 가져오기') : null))
     : el('section', { class: 'pw-card' },
       it.fields.includes('username') ? fieldRow('아이디', el('span', { class: 'pw-fr-v', text: it.username || '' }), iconBtn('copy', '아이디 복사', () => void copyField(it, 'username'))) : null,
       it.fields.includes('password') ? passRow() : null,
@@ -712,22 +950,44 @@ function itemView(st: VState, it: Item): HTMLElement {
         : null)
     : null;
 
-  return el('div', { class: 'pw-det' },
-    backBtn(),
-    el('header', { class: 'pw-det-head' },
-      siteTile(it.title, it.hosts, 'lg'),
-      el('div', { class: 'pw-det-ttl' }, el('h2', { text: it.title }),
-        el('div', { class: 'pw-det-sub' }, el('span', { class: 'pw-chip' }, icon(it.owner === ownerKey(st) ? 'person' : 'people', 'pw-ic-xs'), el('span', { text: ownerName(st, it.owner) })),
-          el('span', { text: it.last_used_at ? `AI 마지막 사용 ${relTime(it.last_used_at)}` : 'AI 가 아직 쓰지 않음' }))),
-      device || legacyPersonal(st, it)
-        ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-edit pw-danger', onclick: () => void removeDeviceItem(st, it) }, icon('trash', 'pw-ic'), el('span', { text: '지우기' }))
-        : el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-edit', onclick: () => { ui.mode = 'edit'; paintDetail(); } }, icon('pen', 'pw-ic'), el('span', { text: '고치기' }))),
-    legacy,
-    card,
-    policyCard(st, it),
-    usesCard(st, it),
+  const siteName = siteOf(it.hosts[0] || '').name || it.title;
+  const many = !!group && group.items.length > 1;
+  //  맨 위 — 이 사이트의 다른 계정으로 바로 건너간다.
+  const top = many
+    ? el('div', { class: 'pw-topbar' },
+      el('button', { type: 'button', class: 'pw-crumb', onclick: () => { ui.site = group.site.key; ui.sel = null; show(); } }, icon('chevL', 'pw-ic'), el('span', { text: `${group.site.name} 계정 ${group.items.length}개` })),
+      el('div', { class: 'pw-switch', role: 'group', 'aria-label': '다른 계정' }, ...accountOrder(group.items).map((x) => {
+        const l = accountLabel(x); const first = peopleOf(x)[0];
+        return el('button', { type: 'button', class: 'pw-switch-b' + (x.id === it.id ? ' on' : ''), title: l.main, 'aria-label': l.main, 'aria-current': x.id === it.id ? 'true' : null, onclick: () => openAccount(x.id) }, first ? faceOf(first) : noFace());
+      })))
+    : backBtn();
+  const hero = el('header', { class: 'pw-hero' });
+  const drawHero = (): void => {
+    const l = accountLabel(it); const people = peopleOf(it);
+    const add = el('button', { type: 'button', class: 'pw-ppl-add' + (people.length ? ' quiet' : '') }, icon(people.length ? 'pen' : 'adduser', 'pw-ic-xs'), el('span', { text: people.length ? '사람 바꾸기' : '사람 이름 붙이기' }));
+    add.addEventListener('click', () => openPeoplePicker(add, st, it, () => { drawHero(); paintList(); }));
+    const own = !!ownTitle(it);
+    const title = many || own ? l.main : siteName;
+    //  이름이 곧 제목이면(계정이 여럿인 사이트) 얼굴을 제목 옆에 두고, 아니면 제목 아래에 사람을 따로 보인다.
+    const asTitle = people.length > 0 && title === namesText(it);
+    replaceKids(hero, siteTile(it.title, it.hosts, 'lg'),
+      el('div', { class: 'pw-det-ttl' }, el('div', { class: 'pw-h' }, asTitle ? faceStack(people, 3) : null, el('h2', { text: title }), asTitle ? add : null),
+        el('div', { class: 'pw-det-sub' }, title !== siteName ? el('span', { text: siteName }) : null,
+          el('span', { text: ownerName(st, it.owner) }),
+          el('span', { text: it.last_used_at ? `${relTime(it.last_used_at)} AI가 사용` : 'AI가 아직 사용하지 않음' })),
+        asTitle ? null : el('div', { class: 'pw-ppl' }, ...people.map((v) => el('span', { class: 'pw-ppl-chip' }, faceOf(v, 'xs'), el('span', { text: personName(v) }))), add)),
+      el('div', { class: 'pw-hero-acts' },
+        device ? (here ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-edit', onclick: () => void editOnThisComputer(st, it) }, icon('pen', 'pw-ic'), el('span', { text: '고치기' })) : null)
+          : legacyPersonal(st, it) ? null
+            : el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-edit', onclick: () => { ui.sel = it.id; ui.mode = 'edit'; paintDetail(); } }, icon('pen', 'pw-ic'), el('span', { text: '고치기' })),
+        device || legacyPersonal(st, it) ? iconBtn('trash', `${own ? l.main : siteName} 로그인 지우기`, () => void removeDeviceItem(st, it)) : null));
+  };
+  drawHero();
+
+  return tintBy(el('div', { class: 'pw-det' },
+    top, hero, legacy, card, policyCard(st, it), usesCard(st, it),
     it.note && !device ? el('section', { class: 'pw-card pw-card-pad' }, el('h3', { class: 'pw-card-h', text: '메모' }), el('p', { class: 'pw-note', text: it.note })) : null,
-    el('p', { class: 'pw-meta', text: it.updated_at ? `${relTime(it.updated_at)} · ${personDisplayName(it.updated_by || '') || it.updated_by || ''} 님이 고침` : '' }));
+    el('p', { class: 'pw-meta', text: it.updated_at ? `${relTime(it.updated_at)} ${personDisplayName(it.updated_by || '') || it.updated_by || ''} 님이 고침` : '' })), it.hosts);
 }
 
 /** AI 사용 권한 — Aside Vault 처럼 로그인마다. 읽는 화면에서 바로 바꾼다(바꾸면 곧바로 저장 · 알림으로 알린다). */
@@ -750,26 +1010,26 @@ function policyCard(st: VState, it: Item): HTMLElement {
       const r = await localVault()!.policy!({ item: it.id, member: st.me, ai_policy: p }).catch((e: unknown): LocalSaveResult => ({ outcome: 'failed', reason: errMsg(e) }));
       if (r.outcome !== 'saved' || !r.meta || !r.sig) { if (r.outcome !== 'declined') toast(r.reason || '바꾸지 못했습니다', true); return; }
       try { await registerLocalMeta(r.meta, r.sig); } catch (e) { toast(errMsg(e), true); }
-      it.ai_policy = p; paintSeg(); toast(`AI 사용 권한을 ${POLICY_LABEL[p]}(으)로 바꿨습니다`); paintListQuiet();
+      it.ai_policy = p; paintSeg(); toast(policyToast(p)); paintListQuiet();
       return;
     }
     const before = it.ai_policy;
     it.ai_policy = p; paintSeg();
-    try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}`, 'POST', { ai_policy: p }); toast(`AI 사용 권한을 ${POLICY_LABEL[p]}(으)로 바꿨습니다`); paintListQuiet(); }
+    try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}`, 'POST', { ai_policy: p }); toast(policyToast(p)); paintListQuiet(); }
     catch (e) { it.ai_policy = before; paintSeg(); toast(errMsg(e), true); }
   };
   paintSeg();
-  const where = it.hosts.map((h) => h.replace(/^\./, '')).join(' · ');
+  const where = it.hosts.map(hostText).join(' · ');
   return el('section', { class: 'pw-card pw-card-pad' },
-    el('div', { class: 'pw-card-hrow' }, el('h3', { class: 'pw-card-h', text: 'AI 사용 권한' }), el('span', { class: 'pw-card-hint' }, icon('eye', 'pw-ic-xs'), el('span', { text: 'AI 는 값을 보지 못합니다' }))),
+    el('div', { class: 'pw-card-hrow' }, el('h3', { class: 'pw-card-h', text: 'AI 사용 권한' }), el('span', { class: 'pw-card-hint' }, icon('eye', 'pw-ic-xs'), el('span', { text: 'AI는 값을 보지 못합니다' }))),
     seg, help,
-    el('dl', { class: 'pw-facts' },
-      el('dt', { text: '넣는 곳' }), el('dd', { text: `${where} 의 로그인 화면(https)만` }),
-      el('dt', { text: '넣는 컴퓨터' }), el('dd', { text: device ? `${computerName(st, it)}의 라이블리 데스크톱 앱만` : '연결된 컴퓨터의 라이블리 데스크톱 앱' }),
-      el('dt', { text: '쓰는 AI' }), el('dd', { text: it.owner === ownerKey(st) ? '내 세션의 AI' : it.owner.startsWith('group:') ? '이 그룹 사람들의 세션 AI(각자 자기 컴퓨터에서)' : '이 팀 사람들의 세션 AI(각자 자기 컴퓨터에서)' })));
+    el('details', { class: 'pw-more' }, el('summary', { text: '입력하는 곳과 컴퓨터 보기' }), el('dl', { class: 'pw-facts' },
+      el('dt', { text: '입력하는 곳' }), el('dd', { text: `${where}의 로그인 화면(https)만` }),
+      el('dt', { text: '입력하는 컴퓨터' }), el('dd', { text: device ? `${computerName(st, it)}의 라이블리 데스크톱 앱만` : '연결된 컴퓨터의 라이블리 데스크톱 앱' }),
+      el('dt', { text: '쓰는 AI' }), el('dd', { text: it.owner === ownerKey(st) ? '내 세션의 AI' : it.owner.startsWith('group:') ? '이 그룹 사람들의 세션 AI(각자 자기 컴퓨터에서)' : '이 팀 사람들의 세션 AI(각자 자기 컴퓨터에서)' }))));
 }
 
-/** 권한이 바뀌면 왼쪽 숫자와 목록 모음(«AI 바로 넣기» 등)만 다시 그린다 — 상세는 그대로. */
+/** 권한이 바뀌면 왼쪽 숫자와 목록 모음(«AI 바로 입력» 등)만 다시 그린다 — 상세는 그대로. */
 function paintListQuiet(): void {
   if (!ctx) return;
   const nav = ctx.app.querySelector('.pw-nav');
@@ -779,9 +1039,9 @@ function paintListQuiet(): void {
 
 function usesCard(st: VState, it: Item): HTMLElement {
   const body = el('div', { class: 'pw-uses-mini' }, el('p', { class: 'pw-muted', text: '불러오는 중…' }));
-  void vapi(`/api/ui/vault/uses?item=${encodeURIComponent(it.id)}&limit=5`).then((r) => {
+  void vapi(`/api/ui/vault/uses?item=${encodeURIComponent(it.id)}&limit=3`).then((r) => {
     const uses: Use[] = r?.uses || [];
-    if (!uses.length) { replaceKids(body, el('p', { class: 'pw-muted', text: 'AI 가 아직 이 로그인을 쓴 적이 없습니다.' })); return; }
+    if (!uses.length) { replaceKids(body, el('p', { class: 'pw-muted', text: 'AI가 아직 이 로그인을 쓴 적이 없습니다.' })); return; }
     replaceKids(body, ...uses.map((u) => useRow(st, u, false)));
   }).catch((e) => replaceKids(body, el('p', { class: 'pw-muted', text: errMsg(e) })));
   return el('section', { class: 'pw-card pw-card-pad' },
@@ -794,13 +1054,16 @@ function useRow(st: VState, u: Use, withItem: boolean): HTMLElement {
   const who = u.member_id === st.me ? '내 AI' : `${personDisplayName(u.member_id) || u.member_id} 님의 AI`;
   const it = st.items.find((i) => i.id === u.item_id);
   const what = FIELD_LABEL[u.field] || u.field;
-  const main = withItem ? `${u.item_title || '(지운 로그인)'} · ${what}` : what;
-  const sub = [who, u.host || '', u.at ? relTime(u.at) : ''].filter(Boolean).join(' · ');
+  //  어느 계정이었나 — 사이트 이름과 계정 이름. 지운 로그인은 그때 남긴 이름만 안다.
+  const label = it ? accountLabel(it) : null; const site = it ? siteOf(it.hosts[0] || '').name : '';
+  const account = it && label ? (label.blank || ownTitle(it) ? ownTitle(it) || site : `${site} · ${label.main}`) : `${u.item_title || '이름 모름'} (지운 로그인)`;
+  const main = withItem ? account : what;
+  const sub = [withItem ? what : '', who, withItem ? u.host || '' : '', u.at ? relTime(u.at) : ''].filter(Boolean).join(' · ');
   const tone = OUTCOME_TONE[u.outcome] || 'wait';
   const link = withItem && !!it;
   return el(link ? 'button' : 'div', {
     type: link ? 'button' : null, class: 'pw-use' + (link ? ' pw-use-link' : ''), title: u.at ? new Date(u.at).toLocaleString('ko-KR') : null,
-    onclick: link ? () => go({ view: 'items', scope: 'all', sel: u.item_id, mode: 'view' }) : null,
+    onclick: link ? () => go({ view: 'items', scope: 'all', filter: '', q: '', sel: u.item_id, mode: 'view' }) : null,
   },
   withItem ? siteTile(u.item_title || '?', it?.hosts || [u.host || ''], 'sm') : null,
   el('span', { class: 'pw-use-main' }, el('span', { class: 'pw-use-t', text: main }), el('span', { class: 'pw-use-s', text: sub }),
@@ -862,7 +1125,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
       return el('button', {
         type: 'button', class: 'pw-opt' + (k === scope ? ' on' : ''), role: 'radio', 'aria-checked': String(k === scope), onclick: () => { scope = k; paintScopes(); },
       }, el('span', { class: 'pw-opt-t' }, icon('people', 'pw-ic'), el('b', { text: g.name })),
-      el('span', { class: 'pw-opt-d', text: `${g.members.map((m) => personDisplayName(m) || m).slice(0, 4).join(', ')}${g.members.length > 4 ? ` 외 ${g.members.length - 4}명` : ''} 모두 보고, 각자의 AI도 씁니다.` }));
+      el('span', { class: 'pw-opt-d', text: `${g.members.map((m) => personDisplayName(m) || m).slice(0, 4).join(', ')}${g.members.length > 4 ? ` 외 ${g.members.length - 4}명` : ''}. 모두 보고, 각자의 AI도 씁니다.` }));
     }));
   };
   paintScopes();
@@ -872,8 +1135,8 @@ function editor(st: VState, it: Item | null): HTMLElement {
   const cancel = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '취소' });
   const close = (): void => {
     ui.mode = 'view';
-    if (!ui.sel) ctx?.app.classList.remove('has-sel');
-    paintDetail();
+    if (ctx && !currentPick(ctx.st).group) ctx.app.classList.remove('has-sel');
+    markRows(); paintDetail();
   };
   cancel.addEventListener('click', close);
   const del = it ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-danger' }, icon('trash', 'pw-ic'), el('span', { text: '이 로그인 지우기' })) : null;
@@ -896,7 +1159,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
       toast(it ? '저장했습니다' : '새 로그인을 저장했습니다');
       ui.mode = 'view'; ui.sel = (r?.item?.id as string | undefined) || it?.id || null;
       if (!it && !inScope({ owner: scope === 'me' ? ownerKey(st) : scope, fields: [], ai_policy: policy } as unknown as Item, st, ui.scope)) ui.scope = 'all';
-      if (!it) ui.q = '';
+      if (!it) { ui.q = ''; ui.filter = ''; }
       reload();
     } catch (e) { err.hidden = false; err.textContent = errMsg(e); save.disabled = false; }
   });
@@ -909,7 +1172,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
         el('div', { class: 'pw-det-sub', text: it ? ownerName(st, it.owner) : '여럿이 같이 쓰는 로그인을 공유 그룹에 저장합니다. 그룹의 값은 라이블리 서버에 잠가 둡니다. 개인 로그인은 데스크톱 앱에서 [새 로그인]을 누르면 그 컴퓨터에만 저장합니다.' }))),
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '사이트' }),
-      fld('이름', title, 'AI 가 이 이름으로 부탁합니다. 알아보기 쉽게 적으세요.'),
+      fld('이름', title, 'AI가 이 이름으로 부탁합니다. 알아보기 쉽게 적으세요.'),
       fld('웹사이트 주소', hosts, '이 주소의 로그인 화면(https)에서만 입력합니다. 여러 개면 쉼표로 나눕니다. 앞에 점을 붙이면 하위 주소에서도 입력합니다(예: .google.com은 accounts.google.com도 포함). 누구나 글을 올리는 하위 주소가 있는 사이트는 점 없이 로그인 주소를 정확히 적으세요.')),
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '로그인 정보' }),
@@ -936,7 +1199,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
 function welcome(st?: VState): HTMLElement {
   return el('div', { class: 'pw-welcome' },
     el('span', { class: 'pw-locked-ic' }, icon('lock', 'pw-ic-lg')),
-    el('h2', { text: 'AI 가 대신 로그인하게 하세요' }),
+    el('h2', { text: 'AI가 대신 로그인하게 하세요' }),
     el('p', { class: 'pw-muted', text: '로그인 정보를 저장해 두면 AI가 로그인 화면에서 저장한 이름으로 입력을 부탁합니다. 개인 로그인은 이 컴퓨터의 키체인에만 저장되고, 라이블리 서버와 AI는 값을 볼 수 없습니다.' }),
     steps(),
     el('div', { class: 'pw-welcome-btns' },
@@ -973,7 +1236,7 @@ function steps(): HTMLElement {
   return el('ol', { class: 'pw-steps' },
     s('1', 'window', '컴퓨터 연결', '라이블리 데스크톱 앱에서 [이 컴퓨터 연결하기]를 한 번 누릅니다.'),
     s('2', 'plus', '로그인 저장', '[새 로그인]을 누르면 데스크톱 앱이 저장 창을 띄웁니다. 값은 이 컴퓨터의 키체인에만 저장되고 서버에는 가지 않습니다.'),
-    s('3', 'chat', 'AI 에게 부탁', '"깃허브에 로그인해 줘"라고 하면 AI가 저장한 로그인을 이름으로 찾아 입력을 부탁합니다. 저장한 것이 없으면 저장할지 먼저 묻습니다.'));
+    s('3', 'chat', 'AI에게 부탁', '"깃허브에 로그인해 줘"라고 하면 AI가 저장한 로그인을 이름으로 찾아 입력을 부탁합니다. 저장한 것이 없으면 저장할지 먼저 묻습니다.'));
 }
 
 // ── AI 사용 기록 ───────────────────────────────────────────────────────────────────
@@ -998,12 +1261,12 @@ async function renderUses(main: HTMLElement, st: VState): Promise<void> {
   catch (e) { replaceKids(body, el('p', { class: 'pw-muted', text: errMsg(e) })); return; }
   const paintUses = (): void => {
     const counts = { all: uses.length, ok: uses.filter((u) => u.outcome === 'filled').length, bad: uses.filter((u) => OUTCOME_TONE[u.outcome] === 'bad').length };
-    replaceKids(chips, ...([['all', '전체'], ['ok', '넣음'], ['bad', '막힘 · 거절 · 실패']] as Array<[typeof ui.usesFilter, string]>).map(([k, label]) =>
+    replaceKids(chips, ...([['all', '전체'], ['ok', '입력함'], ['bad', '막힘 · 거절 · 실패']] as Array<[typeof ui.usesFilter, string]>).map(([k, label]) =>
       el('button', { type: 'button', role: 'tab', 'aria-selected': String(ui.usesFilter === k), class: 'pw-chipbtn' + (ui.usesFilter === k ? ' on' : ''), onclick: () => { ui.usesFilter = k; paintUses(); } },
         el('span', { text: label }), el('span', { class: 'pw-nav-n', text: String(counts[k]) }))));
     const shown = uses.filter((u) => ui.usesFilter === 'all' || (ui.usesFilter === 'ok' ? u.outcome === 'filled' : OUTCOME_TONE[u.outcome] === 'bad'));
     if (!shown.length) {
-      replaceKids(body, el('div', { class: 'pw-list-empty' }, el('p', { text: uses.length ? '이 조건의 기록이 없습니다.' : 'AI 가 아직 로그인을 쓴 적이 없습니다.' })));
+      replaceKids(body, el('div', { class: 'pw-list-empty' }, el('p', { text: uses.length ? '이 조건의 기록이 없습니다.' : 'AI가 아직 로그인을 쓴 적이 없습니다.' })));
       return;
     }
     const groups = new Map<string, Use[]>();
@@ -1046,7 +1309,7 @@ function renderDevices(main: HTMLElement, st: VState): void {
     pairPanel(st),
     canImport(st) && !pairRun && !st.mail_behind ? el('section', { class: 'pw-card pw-card-pad pw-import' },   // 놓친 바뀜이 있으면 위 알림의 [다시 가져오기] 하나만
       el('div', {}, el('h3', { class: 'pw-card-h', text: '다른 컴퓨터에서 내 로그인 가져오기' }),
-        el('p', { class: 'pw-muted', text: `원래 쓰던 컴퓨터가 승인하면, 그 컴퓨터의 내 로그인이 이 컴퓨터로 잠겨서 옵니다. 두 컴퓨터의 앱 창에 같은 번호가 맞아야 하고, 값은 라이블리 서버와 AI 에게 보이지 않습니다.${elsewhereCount(st) ? ` 지금 다른 컴퓨터에만 있는 내 로그인: ${elsewhereCount(st)}개.` : ''}` })),
+        el('p', { class: 'pw-muted', text: `원래 쓰던 컴퓨터가 승인하면, 그 컴퓨터의 내 로그인이 이 컴퓨터로 잠겨서 옵니다. 두 컴퓨터의 앱 창에 같은 번호가 맞아야 하고, 값은 라이블리 서버와 AI에게 보이지 않습니다.${elsewhereCount(st) ? ` 지금 다른 컴퓨터에만 있는 내 로그인: ${elsewhereCount(st)}개.` : ''}` })),
       importButton(st, 'btn btn-primary btn-sm')) : null,
     active.length ? el('div', { class: 'pw-card' }, ...active.map(card)) : null,
     old.length ? el('details', { class: 'pw-old' }, el('summary', { text: `연결을 끊은 컴퓨터 ${old.length}대` }), el('div', { class: 'pw-card' }, ...old.map(card))) : null));
@@ -1135,7 +1398,7 @@ async function renderGroupForm(main: HTMLElement, st: VState): Promise<void> {
   const title = g ? `${g.name} 관리` : team ? '공유 그룹으로 옮기기' : '공유 그룹 만들기';
   const lead = team
     ? `예전에 조직 팀 ${team.name}에서 함께 쓰던 로그인 ${teamCount}개를 새 공유 그룹으로 옮깁니다. 지금 그 팀 사람을 미리 골라 두었습니다. 함께 쓸 사람만 남기세요. 옮긴 뒤에는 팀 구성이 바뀌어도 그룹에 고른 사람만 봅니다.`
-    : '여럿이 같이 쓰는 로그인(회사 SNS · 공용 계정 등)을 둘 그룹입니다. 그룹 사람 모두가 이 그룹의 로그인을 보고, 각자의 AI 도 자기 컴퓨터에서 씁니다. 그룹의 값은 사람끼리 나눠 써야 해서 라이블리 서버에 잠가 둡니다(내 로그인은 서버에 두지 않습니다).';
+    : '여럿이 같이 쓰는 로그인(회사 SNS · 공용 계정 등)을 둘 그룹입니다. 그룹 사람 모두가 이 그룹의 로그인을 보고, 각자의 AI도 자기 컴퓨터에서 씁니다. 그룹의 값은 사람끼리 나눠 써야 해서 라이블리 서버에 잠가 둡니다(내 로그인은 서버에 두지 않습니다).';
   replaceKids(main, el('div', { class: 'pw-wide pw-form' },
     el('header', { class: 'pw-wide-head' }, el('h2', { text: title }), el('p', { class: 'pw-muted', text: lead })),
     el('section', { class: 'pw-card pw-card-pad' },
@@ -1172,12 +1435,12 @@ function renderHelp(main: HTMLElement, st: VState): void {
         el('div', { class: 'pw-bub ai', text: '로그인됐습니다. 저장소를 만들겠습니다.' }))),
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '자주 묻는 것' }),
-      qa('AI 가 내 비밀번호를 볼 수 있나요?', '아니요. AI는 로그인 이름(예: GitHub)만 봅니다. 개인 로그인의 값은 저장한 컴퓨터의 키체인에만 있고, 그 컴퓨터의 데스크톱 앱이 화면의 입력칸에 직접 입력합니다. 입력하는 동안에는 AI의 화면 캡처도 막습니다.'),
+      qa('AI가 내 비밀번호를 볼 수 있나요?', '아니요. AI는 로그인 이름(예: GitHub)만 봅니다. 개인 로그인의 값은 저장한 컴퓨터의 키체인에만 있고, 그 컴퓨터의 데스크톱 앱이 화면의 입력칸에 직접 입력합니다. 입력하는 동안에는 AI의 화면 캡처도 막습니다.'),
       qa('내 비밀번호가 라이블리 서버에 저장되나요?', '내 로그인은 아니요. 데스크톱 앱이 직접 띄우는 창에서 입력하고, 그 컴퓨터의 키체인에만 저장합니다. 서버에는 이름, 사이트, AI 사용 권한, 저장한 컴퓨터만 기록합니다. 다른 컴퓨터에서도 쓰려면 그 컴퓨터에도 저장하세요. 공유 그룹의 로그인은 그룹 사람끼리 나눠 쓰도록 서버에 암호화해 저장합니다.'),
-      qa('AI가 "로그인을 저장할까요?"라고 물으면?', '데스크톱 앱이 저장 창을 띄웁니다. 웹사이트 주소(AI 가 연 탭의 실제 주소)를 확인하고 아이디 · 비밀번호를 넣은 뒤 [저장]을 누르세요. 원하지 않으면 [저장 안 함]. 저장하면 창과 AI 가 어디에 저장됐는지 알려 줍니다.'),
-      qa('엉뚱한 사이트에 넣지는 않나요?', '저장한 웹사이트 주소의 https 로그인 화면에서만 입력합니다. 입력하기 직전에 주소를 다시 확인하고, 그사이 페이지가 바뀌면 입력하지 않습니다.'),
-      qa('다른 사람과 함께 쓰려면?', `왼쪽의 [공유 그룹 만들기]로 함께 쓸 사람을 골라 그룹을 만들고, 그 그룹을 연 채 [새 로그인]을 누르세요. 그룹 사람 모두가 보고, 각자의 AI 도 자기 컴퓨터에서 쓸 수 있습니다. 그룹 이름과 사람은 그룹 사람 누구나 [그룹 관리]에서 바꿉니다.${st.groups.length ? '' : ' (아직 든 공유 그룹이 없습니다.)'}`),
+      qa('AI가 "로그인을 저장할까요?"라고 물으면?', '데스크톱 앱이 저장 창을 띄웁니다. 웹사이트 주소(AI가 연 탭의 실제 주소)를 확인하고 아이디 · 비밀번호를 입력한 뒤 [저장]을 누르세요. 원하지 않으면 [저장 안 함]. 저장하면 창과 AI가 어디에 저장됐는지 알려 줍니다.'),
+      qa('엉뚱한 사이트에 입력하지는 않나요?', '저장한 웹사이트 주소의 https 로그인 화면에서만 입력합니다. 입력하기 직전에 주소를 다시 확인하고, 그사이 페이지가 바뀌면 입력하지 않습니다.'),
+      qa('다른 사람과 함께 쓰려면?', `왼쪽의 [공유 그룹 만들기]로 함께 쓸 사람을 골라 그룹을 만들고, 그 그룹을 연 채 [새 로그인]을 누르세요. 그룹 사람 모두가 보고, 각자의 AI도 자기 컴퓨터에서 쓸 수 있습니다. 그룹 이름과 사람은 그룹 사람 누구나 [그룹 관리]에서 바꿉니다.${st.groups.length ? '' : ' (아직 든 공유 그룹이 없습니다.)'}`),
       qa('[바로 입력], [매번 묻기], [쓰지 않음]은 무엇이 다른가요?', '[매번 묻기]는 입력하기 전에 데스크톱 앱이 물어보고, [입력]을 눌러야 입력합니다. [바로 입력]은 묻지 않고 입력합니다. [쓰지 않음]은 AI가 쓸 수 없고 사람이 직접 입력합니다.'),
       qa('누가 언제 썼는지 볼 수 있나요?', '왼쪽 [AI 사용 기록]에 AI가 입력하려고 한 때, 로그인, 사이트, 결과가 남습니다. 로그인 상세 화면 아래에도 최근 기록이 있습니다.'),
-      qa('웹 화면에서도 AI 가 넣나요?', '값은 라이블리 데스크톱 앱이 깔린 컴퓨터에서만 입력합니다. 웹 화면에서는 목록, 권한, 기록을 보고, 공유 그룹 로그인을 저장하고 수정합니다. 개인 로그인은 데스크톱 앱에서 저장합니다.'))));
+      qa('웹 화면에서도 AI가 입력하나요?', '값은 라이블리 데스크톱 앱이 깔린 컴퓨터에서만 입력합니다. 웹 화면에서는 목록, 권한, 기록을 보고, 공유 그룹 로그인을 저장하고 수정합니다. 개인 로그인은 데스크톱 앱에서 저장합니다.'))));
 }

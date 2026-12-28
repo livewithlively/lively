@@ -173,7 +173,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   secrets: [
     "org_tokens", "org_token_mint", "org_session_mint", "org_git_credential_get", "org_git_credential_set", "org_git_credential_delete",
     "org_token_revoke", "org_oauth_clients", "org_oauth_client_upsert", "org_oauth_client_disable", "org_credentials", "org_credential_set",
-    "org_credential_delete", "org_slack_oauth_complete", "org_messenger_install_complete", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
+    "org_credential_delete", "org_slack_oauth_complete", "org_messenger_install_complete", "org_messenger_install_for", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
     "org_outlook_oauth_complete", "org_google_oauth_complete", "app_server_token_mint",
   ],
   // 커스텀 훅 · AI 도구 정의 · 하네스 자산

@@ -10,7 +10,7 @@
     opening — 로고만. 켜면 늘 이 모습으로 선다. 로그인한 사람은 이대로 지난번 워크스페이스로 넘어간다(로그인 화면을 보지 않는다).
     login   — 로그인 전과 로그아웃 뒤. 로고 아래에 소개 글이, 맨 아래에 단추가 나타난다.
     stuck   — 워크스페이스를 열지 못했을 때. 다시 시도하거나 새로 로그인한다.
-  아이폰은 켜지는 동안 네이티브 덮개(LivelyLaunchCover.swift)가 이 화면까지 가린다. 로고의 크기와 바탕색이 덮개와 같다. 덮개는 걷힐 때 제 로고를 이 화면의 로고 자리로 옮긴다(셸이 자리를 알린다).
+  아이폰은 켜지는 동안 네이티브 덮개(LivelyLaunchCover.swift)가 이 화면까지 가린다. 로고의 크기와 바탕색, 점에서 원이 번지는 움직임이 덮개와 같다.
   이 화면은 글과 단추만 둔다. 무엇을 할지는 셸(lively-shell.js · 원본 mobile/src/shell/main.mjs)이 정한다 — 이 파일에 판단을 두지 않는다.
   색은 브랜드 키트 v1(#4526): 민트 #16C79A 는 로고의 점에만 쓴다 · 잉크 #15233B(글자 · 단추) · 슬레이트 #5A6B85. 어두운 바탕은 웹 화면과 같은 #111726, 민트는 #36E0A8.
   로고 그림은 assets/launch-logo.svg 와 같다.
@@ -40,11 +40,13 @@
   .dot circle { fill: var(--mint); }
   .r1 { fill-opacity: var(--ring-1); }
   .r2 { fill-opacity: var(--ring-2); }
-  /* 로고만 있는 모습 — 후광 두 겹이 숨 쉰다. 글자와 점은 서 있다(브랜드 키트의 움직임 규칙). */
-  html[data-view="opening"] .r1, html[data-view="opening"] .r2 { transform-origin: 50px 50px; animation: breathe 2s cubic-bezier(.45, 0, .55, 1) var(--late) infinite; }
-  .r1 { --grow: 1.16; --late: 0s; }
-  .r2 { --grow: 1.34; --late: .2s; }
-  @keyframes breathe { 50% { transform: scale(var(--grow)); } }
+  /* 로고만 있는 모습 — 후광 두 겹이 점에서 번져 나가며 옅어지기를 되풀이한다. 가만히 선 로고가 그 움직임의 한 순간이다(LivelyLaunchCover.swift spread 와 같은 식).
+     --from · --to: 점의 크기(13.5)와 사라지는 크기(46)를 제 반지름으로 나눈 값. --past: 그 한 순간까지 이미 지난 몫. --glow: 번지기 시작할 때의 진하기. */
+  html[data-view="opening"] .r1, html[data-view="opening"] .r2 { --ripple: 2.2s; transform-origin: 50px 50px; animation: spread var(--ripple) cubic-bezier(.3333, .6667, .6667, 1) calc(var(--past) * var(--ripple) * -1) infinite, fade var(--ripple) cubic-bezier(.3333, 1, .6667, 1) calc(var(--past) * var(--ripple) * -1) infinite; }
+  .r1 { --from: .5385; --to: 1.8349; --past: .1975; --glow: calc(var(--ring-1) * 1.935); }
+  .r2 { --from: .4116; --to: 1.4024; --past: .3627; --glow: calc(var(--ring-2) * 3.864); }
+  @keyframes spread { from { transform: scale(var(--from)); } to { transform: scale(var(--to)); } }
+  @keyframes fade { from { fill-opacity: var(--glow); } to { fill-opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { html[data-view="opening"] .r1, html[data-view="opening"] .r2 { animation: none; } }
   #panel { flex: 1 0 auto; width: 100%; max-width: 440px; padding: 43px 24px calc(env(safe-area-inset-bottom) + 20px); display: flex; flex-direction: column; text-align: center; }
   html[data-view="opening"] .top { flex-basis: 50%; }

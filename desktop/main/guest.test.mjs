@@ -431,25 +431,21 @@ test("페이지가 준 값은 꼴을 본다", () => {
   assert.equal(parseFolderId({ id: "0123456789ab" }), "0123456789ab"); for (const x of [null, {}, { id: "../x" }, { id: 3 }]) assert.equal(parseFolderId(x), null); assert.equal(parseOn({ on: false }), false); assert.equal(parseOn({ on: "true" }), null);
   assert.equal(parseMemory({ gb: 8 }, [4, 8]), 8); for (const x of [null, {}, { gb: 9 }, { gb: "8" }]) assert.equal(parseMemory(x, [4, 8]), null); assert.equal(parseMemory({ gb: 8 }, undefined), null);
 });
-test("확인 창 ★ 무엇을 얼마나 어디서 받는지 다 적는다 · 엔터로는 준비가 시작되지 않는다 · 폴더는 읽기가 앞", () => {
-  const s = { bytes: 950e6, size: { memoryMb: 6144 }, harnesses: [{ id: "claude", name: "Claude Code", vendor: "Anthropic", bytes: 130e6 }, { id: "codex", name: "Codex", vendor: "OpenAI", bytes: 160e6 }] }, c = enableSpec({ state: s, harnesses: ["claude"], platform: "win32", autolaunch: false });
-  assert.match(c.detail, /950MB[\s\S]*Anthropic[\s\S]*130MB[\s\S]*약관[\s\S]*6GB[\s\S]*함께 켭니다/); assert.doesNotMatch(c.detail, /Codex/); assert.equal(c.title, "라이블리"); assert.doesNotMatch(c.detail, /하이퍼바이저/); assert.match(enableSpec({ state: { ...s, reason: "platform-off" }, harnesses: [], platform: "win32", autolaunch: true }).detail, /하이퍼바이저[\s\S]*관리자 승인[\s\S]*다시 시작/); assert.deepEqual(c.buttons, ["준비하기", "나중에"]); assert.equal(c.buttons[c.defaultId], "나중에"); assert.equal(c.buttons[c.cancelId], "나중에"); assert.equal(folderSpec("/a").buttons[folderSpec("/a").defaultId], "읽기만 허용");
+test("확인 창 ★ 이 컴퓨터에서 AI가 일해도 되는지를 묻는다 · 볼 수 있는 파일과 설치하는 크기만 적는다 · 엔터로는 시작되지 않는다 · 폴더는 읽기가 앞", () => {
+  const s = { bytes: 727e6, harnesses: [{ id: "claude", name: "Claude Code", vendor: "Anthropic", bytes: 130e6 }, { id: "codex", name: "Codex", vendor: "OpenAI", bytes: 166e6 }] }, both = ["claude", "codex"], c = enableSpec({ state: s, harnesses: both });
+  assert.equal(c.message, "이 컴퓨터에서 AI가 일하도록 허용할까요?"); assert.equal(c.detail, "파일은 내가 고른 폴더만 볼 수 있어요.\n허용하면 필요한 프로그램(약 1GB)을 설치해요."); assert.equal(c.title, "라이블리");
+  assert.deepEqual(c.buttons, ["허용", "나중에"]); assert.equal(c.buttons[c.defaultId], "나중에"); assert.equal(c.buttons[c.cancelId], "나중에"); assert.equal(folderSpec("/a").buttons[folderSpec("/a").defaultId], "읽기만 허용");
+  const size = (bytes, harnesses = []) => enableSpec({ state: { ...s, bytes }, harnesses }).detail.match(/\((약 [^)]+)\)/)?.[1];
+  assert.equal(size(727e6, ["claude"]), "약 900MB"); assert.equal(size(1.52e9), "약 1.5GB"); assert.equal(size(2e6), "약 100MB"); assert.equal(size(0), undefined, "받을 것이 없는데 설치한다고 한다");
+  assert.doesNotMatch(c.detail, /관리자/); assert.match(enableSpec({ state: { ...s, reason: "platform-off" }, harnesses: both }).detail, /관리자 승인[\s\S]*다시 시작/);
 });
-test("확인 창 ★ 어디에 적용되는지 말한다 — 앱과 웹에서 여는 세션, 터미널은 그대로 · 직접 실행은 고를 수 있는 컴퓨터에서만 말한다", () => {
-  const said = (o) => enableSpec({ state: { bytes: 1, size: { memoryMb: 3072 }, harnesses: [] }, harnesses: [], platform: "darwin", autolaunch: true, ...o }).detail;
-  for (const d of [said({ direct: true }), said({})]) { assert.match(d, /앱과 웹에서 이 컴퓨터에 새로 여는 세션에 적용/); assert.match(d, /터미널에서 직접 켠 AI는 지금처럼/); assert.match(d, /그동안 계속 일할 수 있습니다/); assert.match(d, /직접 연결한 폴더만/); }
-  assert.match(said({ direct: true }), /직접 실행을 고를 수도/); assert.doesNotMatch(said({}), /직접 실행을 고를/);
-});
-test("확인 창 ★ 연결하지 않은 계정의 도구는 나중에 받는다고 미리 말한다 · 계정이 있는데 뺀 도구와 옛 화면에는 말하지 않는다", () => {
-  const tools = [{ id: "claude", name: "Claude Code", vendor: "Anthropic", bytes: 130e6 }, { id: "codex", name: "Codex", vendor: "OpenAI", bytes: 160e6 }];
-  const said = (accounts) => enableSpec({ state: { bytes: 1, size: { memoryMb: 3072 }, harnesses: tools }, harnesses: ["claude"], accounts, platform: "darwin", autolaunch: true }).detail;
-  assert.match(said(["claude"]), /나중에 OpenAI 계정을 연결하면 Codex도 OpenAI에서 약 160MB를 내려받습니다/); assert.doesNotMatch(said(["claude", "codex"]), /Codex/); assert.doesNotMatch(said(null), /Codex/);
+test("페이지가 알려 온 AI 계정은 아는 것만 받는다", () => {
   assert.deepEqual(parseAccounts({ accounts: ["codex", "grok", 3] }, ["claude", "codex"]), ["codex"]); for (const x of [null, {}, { accounts: null }, { accounts: "codex" }]) assert.equal(parseAccounts(x, ["codex"]), null);
 });
 test("준비할 때 받을 크기 ★ 같은 컴퓨터의 다른 계정이 이미 받아 두었으면 또 받는다고 하지 않는다 · 모두 지우면 다시 받는다", async () => {
   const m = machine(), fresh = guestOn(m); await fresh.g.setAccount(KIM); assert.ok(fresh.g.state().bytes > 0);
   const x = await ready(m); await x.g.setAccount(LEE); assert.equal(x.g.state().state, "needs-consent"); assert.equal(x.g.state().bytes, 0);
-  const said = (bytes) => enableSpec({ state: { ...x.g.state(), bytes }, harnesses: [], platform: "win32", autolaunch: true }).detail; assert.match(said(0), /이미 받아 둔/); assert.doesNotMatch(said(0), /내려받습니다/); assert.match(said(9e8), /900MB를 내려받습니다/);
+  const said = (bytes) => enableSpec({ state: { ...x.g.state(), bytes }, harnesses: [] }).detail; assert.doesNotMatch(said(0), /설치해요/); assert.match(said(9e8), /약 900MB/);
   await x.g.setAccount(KIM); await x.g.remove(); assert.ok(x.g.state().bytes > 0, "지웠는데 받아 두었다고 한다");
 });
 function app(m, o = {}) {
@@ -465,8 +461,8 @@ test("서명된 가상 머신 프로그램 ★ 앱에 든 것의 자리를 실�
   const n = machine(); await ready(n); assert.equal("sandbox" in n.specs[0], false); assert.equal(n.warmed[0].sandbox, "");
 });
 test("보안 프로그램 ★ 윈도우에서 서버에 닿지 못했을 때만 허용하라고 말한다 · 준비하기 전에는 말하지 않는다(서명한 프로그램은 묻지 않는다) · 맥에는 말하지 않는다", () => {
-  const said = (platform) => enableSpec({ state: { bytes: 1, size: { memoryMb: 3072 }, harnesses: [] }, harnesses: [], platform, autolaunch: true }).detail;
-  for (const p of ["win32", "darwin"]) assert.doesNotMatch(said(p), /보안 프로그램|LivelySandbox/); assert.doesNotMatch(platformSpec({ quiet: true, bytes: 1 }).detail, /보안 프로그램/); assert.ok(ALLOW_SANDBOX.includes(SANDBOX_EXE));
+  const said = () => enableSpec({ state: { bytes: 1, harnesses: [] }, harnesses: [] }).detail;
+  assert.doesNotMatch(said(), /보안 프로그램|LivelySandbox/); assert.doesNotMatch(platformSpec({ quiet: true, bytes: 1 }).detail, /보안 프로그램/); assert.ok(ALLOW_SANDBOX.includes(SANDBOX_EXE));
   assert.match(reasonText("server-unreachable", "win32"), /네트워크 연결을 확인해 주세요\. 보안 프로그램이 «LivelySandbox\.exe»/); assert.doesNotMatch(reasonText("server-unreachable", "darwin"), /보안 프로그램/);
   assert.doesNotMatch(reasonText("start-failed", "win32"), /보안 프로그램/); assert.equal(reasonText("없는 까닭", "win32"), "");
 });

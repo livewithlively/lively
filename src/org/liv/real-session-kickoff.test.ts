@@ -57,7 +57,7 @@ test("★★ 2턴 판정은 session_id 만 킥오프로 본다(liv_turn_id 제�
 });
 
 test("★★ 화면 — 킥오프 세션의 첫 지시(서버가 넣은 것)는 숨기고 «맞추는 중» 을 띄운다", () => {
-  assert.match(CHAT, /const livKickoff = \(\): boolean => String\(target\.label \|\| ''\) === LIV_KICKOFF_LABEL;/, "livKickoff 판정이 없다");
+  assert.match(CHAT, /const livKickoff = \(\): boolean => isLivKickoff\(String\(target\.label \|\| ''\)\);/, "livKickoff 판정이 없다");
   assert.match(CHAT, /if \(livKickoff\(\) && !kickoffOpened\) \{/, "★ 킥오프 첫 지시를 숨기는 가드가 없다(지시문이 사람 말풍선으로 뜬다)");
   assert.match(CHAT, /cur\.t\.work\.append\(el\('div', \{ class: 'sc-liv-boot'/, "«맞추는 중» 로딩을 안 그린다");
   assert.match(CHAT, /cur\.t\.work\.querySelector\('\.sc-liv-boot'\)\?\.remove\(\);/, "첫 답이 와도 로딩을 안 걷는다");

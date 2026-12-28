@@ -1,74 +1,117 @@
-/* 암호 관리(#5918) 로그인 저장 창 — 데스크톱 마법사(style.css)와 같은 색 축. 다크는 OS 설정을 따른다. */
+/* 암호 관리(#5918) 앱 창 — 로그인 저장(vault-save.html) · 다른 컴퓨터 승인(vault-pair.html).
+   2026-12-28(#6567) 암호 관리 화면(apps/builtin/passwords/ui/passwords.css v3)과 같은 모양: 사이트 로고 · 그 사이트의 색을 옅게 깐 머리 · 흰 카드의 줄 · 세 칸 권한 단추.
+   색은 셸 토큰(public/styles/01-base.css · 90-dark.css)의 값이다 — 이 창은 바깥을 못 읽어 값을 옮겨 적는다. 다크는 OS 설정을 따른다. */
 :root {
-  --blue: #2263EF; --blue-fill: #2D6BF0; --ink: #15233B; --muted: #576889; --line: #E6ECF5;
-  --bg: #FFFFFF; --tint: #F6FAFF; --field: #FFFFFF; --bad-ink: #B3261E; --bad-bg: #FDECEC;
-  --ok: #0FA37E; --ok-bg: #E8F8F2; --ask-bg: #FFF7E8; --ask-line: #F3D9A6; --ask-ink: #7A4B12;
+  --blue: #2263EF; --blue-fill: #2D6BF0; --blue-fill-deep: #1E54CC;
+  --ink: #15233B; --ink-sub: #49566B; --muted: #5B6474; --line: #E7E9EE; --line-row: #EEF0F3;
+  --bg: #F6F7F9; --card: #FFFFFF; --tint: #EEF0F3; --field: #FFFFFF; --shadow: 21 35 59;
+  --bad-ink: #B3261E; --bad-bg: #FDECEC; --ok: #16A37F; --ok-bg: #E8F8F2; --ask: #4F5BD5; --never: #D6403A;
+  --site-tint: #8A93A3;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --ink: #EAF0FA; --muted: #A5B3CC; --line: #2B3850; --bg: #111726; --tint: #161F31; --field: #0D1320;
-    --blue: #6E9AF8; --bad-ink: #F07E7E; --bad-bg: #3A1A1D; --ok: #5FD3B1; --ok-bg: #12302A;
-    --ask-bg: #2C2414; --ask-line: #5A4520; --ask-ink: #F0C27B;
+    --blue: #6E9AF8; --ink: #EAF0FA; --ink-sub: #B0BDD5; --muted: #9AA9C4; --line: #2B3951; --line-row: #243047;
+    --bg: #111726; --card: #1A2336; --tint: #1C2639; --field: #141C2D; --shadow: 0 0 0;
+    --bad-ink: #F07E7E; --bad-bg: #3A1A1D; --ok: #37B592; --ok-bg: #12302A; --ask: #8E97F0; --never: #EC6A64;
   }
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; }
+html { min-height: 100%; background: var(--bg); scroll-padding-bottom: 72px; }   /* 아래에 붙은 버튼 줄이 입력 중인 칸을 가리지 않게 */
 body {
-  background: var(--bg); color: var(--ink);
-  font: 14px/1.5 Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, "Segoe UI", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
+  color: var(--ink);
+  font: 14px/1.5 Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", -apple-system, "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased; user-select: none; cursor: default;
 }
 .hidden { display: none !important; }
-.vs { padding: 22px 24px 20px; display: flex; flex-direction: column; gap: 14px; }
-.vs-head { display: flex; gap: 12px; align-items: center; }
-.vs-lock { width: 36px; height: 36px; border-radius: 10px; background: var(--tint); border: 1px solid var(--line); color: var(--blue); display: flex; align-items: center; justify-content: center; flex: none; }
-h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
-.vs-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
-.vs-ask { background: var(--ask-bg); border: 1px solid var(--ask-line); border-radius: 10px; padding: 10px 12px; color: var(--ask-ink); }
-.vs-ask-l { font-size: 11.5px; font-weight: 700; margin-bottom: 2px; }
-.vs-ask p { margin: 0; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
-form { display: flex; flex-direction: column; gap: 12px; }
-.vs-f { display: flex; flex-direction: column; gap: 5px; margin: 0; border: 0; padding: 0; min-width: 0; }
-.vs-l { font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 0; }
-input[type="text"], input[type="password"] {
-  width: 100%; height: 36px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--field); color: var(--ink);
-  font: inherit; outline: none;
-}
-input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 18%, transparent); }
-#hosts { font-weight: 600; }
-.vs-hint { font-size: 12px; color: var(--muted); line-height: 1.45; }
-.vs-pass { display: flex; gap: 6px; }
-.vs-pass input { flex: 1; min-width: 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-.vs-mini { height: 36px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--tint); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
-.vs-mini:hover { border-color: var(--blue); }
-.vs-otp summary { font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer; }
-.vs-otp[open] summary { margin-bottom: 5px; }
-.vs-otp input { font-family: ui-monospace, "SF Mono", Menlo, monospace; margin-bottom: 4px; }
-.vs-opt { font-weight: 400; }
-.vs-pol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.vs-pol legend { grid-column: 1 / -1; margin-bottom: 5px; }
-.vs-pc { position: relative; display: block; cursor: pointer; }
-.vs-pc input { position: absolute; opacity: 0; pointer-events: none; }
-.vs-pc span { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--field); height: 100%; }
-.vs-pc b { font-size: 13px; }
-.vs-pc small { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
-.vs-pc input:checked + span { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); background: var(--tint); }
-.vs-pc input:focus-visible + span { box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 25%, transparent); }
-.vs-err { margin: 0; padding: 8px 11px; border-radius: 9px; background: var(--bad-bg); color: var(--bad-ink); font-size: 12.5px; }
-.vs-safe { display: flex; gap: 7px; align-items: flex-start; margin: 0; font-size: 12px; color: var(--ok); line-height: 1.45; }
-.vs-safe svg { flex: none; margin-top: 1px; }
-.vs-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
-.vs-btn { height: 36px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
-.vs-btn:hover { border-color: var(--blue); }
-.vs-primary { background: var(--blue-fill); border-color: var(--blue-fill); color: #fff; }
-.vs-primary:hover { filter: brightness(1.06); }
+.vs { position: relative; padding: 28px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
+/* 머리 뒤의 옅은 색 — 사이트마다 다르다(암호 관리 상세 화면과 같은 세기) */
+.vs::before { content: ""; position: absolute; inset: 0 0 auto; height: 220px; pointer-events: none;
+  background: linear-gradient(color-mix(in srgb, var(--site-tint) 16%, transparent), transparent); }
+.vs > * { position: relative; }
+.vs-ic { width: 17px; height: 17px; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ── 머리 ── */
+.vs-hero { display: flex; flex-direction: column; align-items: center; text-align: center; }
+h1 { margin: 16px 0 0; font-size: 20px; font-weight: 800; letter-spacing: -.45px; line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
+.vs-sub { margin: 4px 0 0; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
+.vs-why { margin: 10px 0 0; font-size: 13.5px; color: var(--ink-sub); word-break: keep-all; text-wrap: balance; }
+.vs-tile { --tile-h: 214; position: relative; width: 64px; height: 64px; border-radius: 17px; display: grid; place-items: center; overflow: hidden;
+  font-size: 27px; font-weight: 800; box-shadow: 0 6px 18px rgb(var(--shadow) / .14); }
+.vs-tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent); }
+.vs-tile img { display: block; }
+.vs-tile-full img { width: 100%; height: 100%; object-fit: cover; }
+.vs-tile-white { background: #fff; }
+.vs-tile-white img { width: 62%; height: 62%; object-fit: contain; }
+.vs-tile-small img { width: 50%; height: 50%; }
+.vs-tile-letter { color: #fff; background: linear-gradient(160deg, hsl(var(--tile-h) 62% 60%), hsl(var(--tile-h) 58% 47%)); }
+.vs-tile-new { background: var(--card); color: var(--blue); }
+.vs-tile-new .vs-ic { width: 27px; height: 27px; stroke-width: 1.7; }
+
+/* ── AI 의 부탁 ── */
+.vs-ask { background: var(--card); border-radius: 14px; box-shadow: 0 0 0 1px var(--line); padding: 12px 16px; }
+.vs-ask p { margin: 0; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vs-ask .vs-ask-l { margin-bottom: 2px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.vs-ask .vs-ask-s { margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+
+/* ── 로그인 정보 — 이름표 왼쪽 · 값 · 단추 ── */
+form { display: flex; flex-direction: column; gap: 14px; }
+.vs-card { background: var(--card); border-radius: 16px; box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
+.vs-row { display: flex; align-items: center; flex-wrap: wrap; width: 100%; min-height: 48px; padding: 0 9px 0 16px; border-bottom: 1px solid var(--line-row); }
+.vs-row:last-child, .vs-more:not([aria-expanded="true"]) { border-bottom: 0; }
+.vs-row:focus-within { background: color-mix(in srgb, var(--blue) 5%, transparent); }
+.vs-k { flex: none; width: 96px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.vs-row > input { flex: 1; min-width: 0; height: 46px; padding: 0 7px 0 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: 14.5px; user-select: text; }
+.vs-row > input::placeholder { color: color-mix(in srgb, var(--muted) 62%, transparent); }
+.vs-row > input[type="password"]:not(:placeholder-shown) { font-family: system-ui, sans-serif; font-size: 16px; letter-spacing: .5px; }
+.vs-v { flex: 1; min-width: 0; padding: 12px 7px 12px 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.vs-hint { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; word-break: keep-all; }
+.vs-row .vs-hint { flex: 0 0 100%; padding: 0 7px 12px 96px; margin-top: -8px; }
+.vs-ib { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer; }
+.vs-ib:hover { background: var(--tint); color: var(--ink); }
+.vs-ib[aria-pressed="true"] { color: var(--blue); }
+.vs-more { border-width: 0 0 1px; border-style: solid; border-color: var(--line-row); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.vs-more:hover { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.vs-more-s { flex: 1; min-width: 0; font-size: 13.5px; color: var(--ink-sub); }
+.vs-more .vs-ic { margin-right: 7px; color: var(--muted); }
+.vs-folded .vs-extra, .vs-open .vs-more { display: none; }
+
+/* ── AI 사용 권한 — 세 칸 ── */
+.vs-pol { margin: 0; padding: 0; border: 0; min-width: 0; }
+.vs-pol legend { padding: 0 0 7px 4px; font-size: 13px; font-weight: 700; color: var(--ink-sub); }
+.vs-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 13px; background: var(--tint); }
+.vs-seg-b { cursor: pointer; }
+.vs-seg-b input { position: absolute; opacity: 0; pointer-events: none; }
+.vs-seg-b span { display: flex; align-items: center; justify-content: center; gap: 7px; height: 36px; border-radius: 10px; font-size: 13.5px; font-weight: 600; color: var(--ink-sub); }
+.vs-seg-b:hover span { color: var(--ink); }
+.vs-seg-b input:checked + span { background: var(--card); color: var(--ink); font-weight: 800; box-shadow: 0 1px 3px rgb(var(--shadow) / .14), 0 0 0 1px var(--line); }
+.vs-seg-b input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: 1px; }
+.vs-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .35; }
+.vs-seg-b input:checked + span .vs-dot { opacity: 1; }
+.vs-pol-always .vs-dot { color: var(--ok); } .vs-pol-ask .vs-dot { color: var(--ask); } .vs-pol-never .vs-dot { color: var(--never); }
+.vs-pol .vs-hint { padding: 8px 4px 0; }
+
+/* ── 아래 ── */
+.vs-err { margin: 0; padding: 11px 14px; border-radius: 12px; background: var(--bad-bg); color: var(--bad-ink); font-size: 13px; word-break: keep-all; overflow-wrap: anywhere; user-select: text; }
+.vs-safe { margin: 0; text-align: center; font-size: 12.5px; line-height: 1.55; color: var(--muted); word-break: keep-all; }
+.vs-btns { display: flex; gap: 8px; }
+/* 화면이 낮은 노트북에서는 창이 내용보다 작다 — 그때도 [저장]이 늘 보이게 아래에 붙는다. 창이 내용만큼 크면 제자리다. */
+.vs-save form > .vs-btns { position: sticky; bottom: 0; z-index: 1; margin: -10px -20px -8px; padding: 10px 20px 8px; background: var(--bg); }
+.vs-btn { flex: 1; height: 44px; padding: 0 14px; border: 0; border-radius: 13px; background: var(--card); box-shadow: 0 0 0 1px var(--line); color: var(--ink); font: inherit; font-size: 14.5px; font-weight: 700; cursor: pointer; }
+.vs-btn:hover { background: var(--tint); }
+.vs-primary { background: var(--blue-fill); box-shadow: none; color: #fff; }
+.vs-primary:hover { background: var(--blue-fill-deep); }
 .vs-btn:disabled { opacity: .55; cursor: default; }
-/* 사람이 직접 로그인했을 때 묻는 창(#5918 자동 저장 묻기) — «이 사이트는 묻지 않기» 는 왼쪽에 조용히 */
-.vs-quiet { margin-right: auto; border-color: transparent; background: none; color: var(--muted); font-weight: 500; padding: 0 6px; }
-.vs-quiet:hover { color: var(--ink); border-color: transparent; text-decoration: underline; }
-.vs-done { align-items: center; text-align: center; padding-top: 48px; gap: 12px; }
-.vs-check { width: 56px; height: 56px; border-radius: 50%; background: var(--ok-bg); color: var(--ok); display: flex; align-items: center; justify-content: center; }
-.vs-where { width: 100%; background: var(--tint); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; text-align: left; }
-.vs-where p { margin: 3px 0 0; font-size: 14px; font-weight: 600; word-break: break-word; }
-.vs-safe-c { justify-content: center; text-align: center; }
-.vs-btns-c { justify-content: center; }
+.vs-btn:focus-visible, .vs-ib:focus-visible, .vs-more:focus-visible, .vs-quiet:focus-visible { outline: 2px solid color-mix(in srgb, var(--blue) 55%, transparent); outline-offset: 2px; }
+.vs-ib:focus-visible, .vs-more:focus-visible { outline-offset: -2px; }
+.vs-quiet { align-self: center; margin: -4px 0 -6px; height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.vs-quiet:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+
+/* ── 저장한 뒤 ── */
+.vs-tile-done { position: relative; }
+.vs-check { position: absolute; right: -9px; bottom: -9px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--ok); box-shadow: 0 0 0 3px var(--bg); }
+.vs-check svg { width: 17px; height: 17px; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: no-preference) {
+  .vs-check { animation: vs-pop 260ms cubic-bezier(.3, 1.5, .6, 1) both; }
+  @keyframes vs-pop { from { transform: scale(.3); opacity: 0; } }
+}

@@ -1,6 +1,8 @@
 name: desktop-installer-helper
 # 윈도우 첫 설치용 «설치 도우미»(desktop/installer-helper)를 빌드·서명·점검하고, 고정 릴리스에 올린다 (#4066).
 #
+# 맥 설치 프로그램(desktop/installer-mac, #6783)도 여기서 짓는다 — `-f os=mac`. 아래 글은 윈도우 이야기다.
+#
 # 왜 따로 있나 — 버전별 설치 파일(Lively-Setup-<버전>.exe)은 릴리스마다 바뀌어 SmartScreen 평판이 쌓이지 않는다.
 #  첫 설치는 내용이 바뀌지 않는 도우미 하나로 받게 해서 평판을 그 파일에 모은다(desktop/installer-helper/Program.cs 머리말).
 #
@@ -16,8 +18,26 @@ name: desktop-installer-helper
 on:
   workflow_dispatch:
     inputs:
+      os:
+        description: "무엇을 지을까 — win 설치 도우미 · mac 설치 프로그램(desktop/installer-mac, #6783)"
+        type: choice
+        options: [win, mac]
+        default: win
+      channel:
+        description: "mac 만 — qa 는 Lively QA 를, prod 는 운영 앱을 설치한다"
+        type: choice
+        options: [qa, prod]
+        default: qa
+      runner:
+        description: "mac 만 — 짓는 컴퓨터. arm64 자리가 없어 15분 동안 못 잡으면 GitHub 이 취소한다. 그때 macos-15-intel 로 돌린다(결과는 같은 universal)"
+        type: string
+        default: macos-latest
+      site:
+        description: "mac 시험용 — 진행을 알릴 서버 주소를 바꾼다. 바꾼 판은 올리지 않는다"
+        type: string
+        default: ""
       publish:
-        description: "고정 릴리스(win-installer)에 올린다"
+        description: "고정 릴리스(win-installer · mac-installer)에 올린다"
         type: boolean
         default: false
       replace:
@@ -38,6 +58,7 @@ env:
 
 jobs:
   build:
+    if: inputs.os != 'mac'
     runs-on: windows-latest
     defaults:
       run:
@@ -185,3 +206,69 @@ jobs:
           $got = (Get-FileHash $dest -Algorithm SHA256).Hash
           if ($got -ne $env:HELPER_SHA256) { throw "공개 주소의 파일이 점검한 파일과 다르다: $got ≠ $env:HELPER_SHA256" }
           Write-Host "✓ 게시 확인 — $url · SHA256 $got"
+
+  # ── 맥 설치 프로그램 (#6783) — 받으면서 퍼센트를 자기 창과 브라우저 화면에 보인다. 올라가는 자리는 사전 릴리스 `mac-installer` 다.
+  mac:
+    if: inputs.os == 'mac'
+    runs-on: ${{ inputs.runner }}
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      SITE: ${{ inputs.site }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 의존성
+        working-directory: desktop
+        run: npm ci
+      - name: 서명 인증서
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          for k in MAC_CSC_LINK APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do [ -n "${!k}" ] || { echo "::error::$k 가 없다 — 서명과 공증 없이 내보내지 않는다"; exit 1; }; done
+          umask 077
+          KC="$RUNNER_TEMP/setup.keychain-db"; PW="$(uuidgen)"
+          security create-keychain -p "$PW" "$KC"; security set-keychain-settings -lut 3600 "$KC"; security unlock-keychain -p "$PW" "$KC"
+          printf '%s' "$MAC_CSC_LINK" | base64 -D > "$RUNNER_TEMP/c.p12"
+          security import "$RUNNER_TEMP/c.p12" -k "$KC" -P "$MAC_CSC_KEY_PASSWORD" -T /usr/bin/codesign >/dev/null
+          rm -f "$RUNNER_TEMP/c.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$PW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          ID="$(security find-identity -v -p codesigning "$KC" | awk '/Developer ID Application/ { print $2; exit }')"
+          [ -n "$ID" ] || { echo "::error::Developer ID Application 인증서를 찾지 못했다"; exit 1; }
+          printf '%s' "$APPLE_API_KEY" > "$RUNNER_TEMP/notary.p8"
+          { echo "SIGN_ID=$ID"; echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8"; echo "NOTARY_KEY_ID=$APPLE_API_KEY_ID"; echo "NOTARY_ISSUER=$APPLE_API_ISSUER"; } >> "$GITHUB_ENV"
+      - name: 빌드 · 서명 · 공증
+        working-directory: desktop
+        run: bash installer-mac/build.sh "$CHANNEL" ${SITE:+"$SITE"}
+      - name: 아티팩트
+        uses: actions/upload-artifact@v4
+        with:
+          name: lively-installer-mac-${{ inputs.channel }}
+          path: desktop/installer-mac/out/*.dmg
+          if-no-files-found: error
+      - name: 게시 (사전 릴리스 mac-installer)
+        if: inputs.publish && inputs.site == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: mac-installer
+          REPLACE: ${{ inputs.replace }}
+        run: |
+          set -euo pipefail
+          f="$(ls desktop/installer-mac/out/*.dmg)"; n="$(basename "$f")"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx "$n" && [ "$REPLACE" != "true" ]; then
+            echo "::error::$TAG 에 $n 이 이미 있다 — 바꿀 때만 replace 를 켠다"; exit 1; fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Mac 설치 프로그램" --notes "맥에서 라이블리를 처음 설치할 때 받는 설치 프로그램입니다. 실행하면 최신 라이블리를 받아 해시와 서명을 확인한 뒤 응용 프로그램 폴더에 넣습니다. Lively-QA-Setup.dmg 는 시험용입니다."
+          gh release upload "$TAG" "$f" --repo "$GITHUB_REPOSITORY" --clobber
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$n" -o "$RUNNER_TEMP/p.dmg"
+          cmp "$f" "$RUNNER_TEMP/p.dmg" && echo "✓ 공개 주소의 파일이 지은 파일과 같다"
+      - name: 치우기
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/setup.keychain-db" || true; rm -f "$RUNNER_TEMP/notary.p8"

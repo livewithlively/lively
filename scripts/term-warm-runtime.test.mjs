@@ -566,7 +566,7 @@ async function PAGE_MAIN() {
     {
       const v = mount("box-w19", "ink=900", { firstPrompt: "첫 지시" });
       await sleep(300);
-      const r19 = row("box-w19", true); r19.label = "리브 — 처음 설정 점검";   // 이름으로 알아보는 옛 킥오프 세션(web/session-chat.ts LIV_KICKOFF_LABEL)
+      const r19 = row("box-w19", true); r19.label = "리브의 처음 설정 점검";   // 이름으로 알아보는 옛 킥오프 세션(web/session-chat.ts LIV_KICKOFF_LABEL)
       v.h.update(r19);
       await sleep(200);
       R.w19 = { afterUpdate: v.snap() };

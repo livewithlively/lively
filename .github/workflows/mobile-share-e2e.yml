@@ -29,13 +29,9 @@ concurrency:
 
 jobs:
   ios:
-    #  애플 칩 맥은 배정이 안 되는 때가 있어(2026-12-22 밤 · 12-23 낮) 두 종류를 함께 걸고 먼저 끝나는 쪽을 본다.
-    #   인텔 맥은 바로 오지만 쓰지 않는다 — 시뮬레이터 안의 통신이 막혀 example.com 도 열리지 않았다(실행 51232481797).
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-26]
-    runs-on: ${{ matrix.os }}
+    #  release-mobile.yml 과 같은 맥 — 스토어에 올리는 앱과 같은 도구로 지어야 시험이 그 앱을 말한다.
+    #   인텔 맥은 쓰지 않는다 — 시뮬레이터 안의 통신이 막혀 example.com 도 열리지 않았다(실행 51232481797).
+    runs-on: xcode-27
     timeout-minutes: 110
     env:
       SHOTS: ${{ github.workspace }}/share-shots
@@ -49,10 +45,7 @@ jobs:
       - name: Xcode 고르기
         shell: bash
         run: |
-          #  release-mobile.yml 과 같은 고르기 — 가장 새 26.
-          X="$(printf '%s\n' /Applications/Xcode_26*.app | grep -v '\*' | sort -V | tail -1 || true)"
-          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
-          xcodebuild -version
+          bash mobile/scripts/pick-xcode.sh
           xcrun simctl list runtimes
           mkdir -p "$SHOTS"
 
@@ -90,7 +83,8 @@ jobs:
         run: |
           SDK="$(xcrun --sdk iphonesimulator --show-sdk-version)"
           RT="$(xcrun simctl list runtimes -j | SDK="$SDK" node -e '
-            const rs = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes.filter((r) => r.isAvailable && r.platform === "iOS");
+            const rs = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes.filter((r) => r.isAvailable && r.platform === "iOS"
+              && r.supportedDeviceTypes.some((d) => d.name === "iPhone 16 Pro"));   // 같은 27.2 에 접는 아이폰만 되는 런타임이 따로 있다
             const major = process.env.SDK.split(".")[0];
             const same = rs.filter((r) => r.version.split(".")[0] === major);
             const pick = (same.length ? same : rs).sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).pop();
@@ -198,7 +192,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: share-shots-${{ matrix.os }}
+          name: share-shots
           path: share-shots
           if-no-files-found: warn
           retention-days: 7

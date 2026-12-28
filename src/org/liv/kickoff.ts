@@ -8,16 +8,16 @@
 //    작업 폴더는 <개인 루트>/liv 라 리브 부팅 훅이 정체성·현황을 넣는다.
 //  · 세션 종류는 **task** 다(원준 2026-09-15) — 첫 지시가 서버 조립물이라 이름 짓기·첫 지시 프로젝트 자동 생성·그에 딸린
 //    승인 프롬프트(session_rename·project_rename_v6)가 LIVELY_SESSION_KIND 게이트에서 건너뛴다(#1979 항목4).
-//  · 세션 이름(LIV_SESSION_LABEL)이 화면의 «첫 지시 숨김» 신호다 — web/session-chat.ts 가 같은 글자로 이 세션을 알아보고
+//  · 세션 이름(labels.ts LIV_SESSION_LABEL)이 화면의 «첫 지시 숨김» 신호다 — web/session-chat.ts 가 같은 글자로 이 세션을 알아보고
 //    서버가 넣은 지시를 사람 말풍선으로 그리지 않는다(liv-kickoff-chat-view 시험이 두 글자를 맞춘다).
 //
 //  ── 실패 규율 ──
 //  · 실패는 던진다. 부르는 쪽(me_welcome_apply)이 잡아서 온보딩은 성공으로 끝내고 응답에 사유를 싣는다 —
 //    리브가 못 떠도 처음 설정은 끝난 것이 맞다(사람이 답한 것은 이미 반영됐다).
 import type { LivelyUser } from "../../context.js";
+import { LIV_SESSION_LABEL } from "./labels.js";
 import { openLivSession } from "./session.js";
 
-export const LIV_SESSION_LABEL = "리브 — 처음 설정 점검";
 /** 킥오프 뒤 화면이 갈 곳 — 리브 탭이 이 세션 대화창을 붙인다(#4032). */
 export const LIV_HREF = "#/liv";
 

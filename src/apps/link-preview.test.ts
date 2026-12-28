@@ -1,7 +1,7 @@
 // #4769 링크 미리보기 — 순수 판정(주소 정규화 · HTML 파싱). 어디로 나가도 되는지는 net/ssrf.test.ts · net/public-fetch.test.ts 가 본다. 사양 표(L1~L12)는 스크래치 spec-link-preview.md.
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { normalizePreviewUrl, parseLinkMeta, LINK_PREVIEW_URL_MAX } from "./link-preview.js";
+import { siteIconCandidates, normalizePreviewUrl, parseLinkMeta, LINK_PREVIEW_URL_MAX } from "./link-preview.js";
 
 // ── A. 주소 ──
 test("L1 http · https 만 — 조각은 떼고 자격이 든 주소는 거부", () => {
@@ -67,4 +67,14 @@ test("L11 빈 HTML · 이상한 입력도 던지지 않는다", () => {
 test("L12 같은 키는 첫 것 — og:image:secure_url 이 있으면 그것", () => {
   const m = parseLinkMeta(`<meta property="og:image" content="http://x.example/a.png"><meta property="og:image:secure_url" content="https://x.example/a.png">`, "https://example.com/");
   assert.equal(m.image, "https://x.example/a.png");
+});
+
+// ── 사이트 아이콘 후보(#6567) ──
+test("L13 큰 그림부터 — 애플 터치 · 크기 적힌 icon · svg 가 .ico 보다 앞, /favicon.ico 는 늘 맨 끝", () => {
+  const html = `<link rel="shortcut icon" href="/f.ico" sizes="1025x1025"><link rel="icon" href="/16.png" sizes="16x16"><link rel="icon" sizes="192x192 96x96" href="/192.png"><link rel="apple-touch-icon" href="/t.png"><link rel="icon" href="/v.svg">`;
+  assert.deepEqual(siteIconCandidates(html, "https://a.example.com/login"), ["/192.png", "/t.png", "/v.svg", "/f.ico", "/16.png", "/favicon.ico"].map((x) => `https://a.example.com${x}`));
+});
+test("L14 mask-icon · 스크립트 주소 · 주석 안의 것은 빼고, 아무것도 없으면 /favicon.ico 하나", () => {
+  assert.deepEqual(siteIconCandidates(`<link rel="mask-icon" href="/m.svg"><link rel="icon" href="javascript:x"><!-- <link rel="icon" href="/c.png"> --><link rel="stylesheet" href="/s.css">`, "https://a.example.com/"), ["https://a.example.com/favicon.ico"]);
+  assert.deepEqual(siteIconCandidates("", "https://a.example.com/"), ["https://a.example.com/favicon.ico"]);
 });
