@@ -109,6 +109,7 @@ try {
     }),
     test("사람이 컴퓨터를 고르는 동안에는 쉬는 세션의 옛 자리로 말을 보내지도, 거기서 되살리지도 않는다. 고르기가 거절되면 기다리던 말을 옛 자리에 전한다",async()=>{
       const c=await computer("-pick"), at=async s=>[await watch.trackedAt(s.id),await watch.restoreGate(s.id,0)], here=[{node:c.id},"go"], shut=["moving","moving"], put=(s,t)=>sql("INSERT INTO org_session_outbox(session_id,seq,text) VALUES ($1,(SELECT COALESCE(MAX(seq),0)+1 FROM org_session_outbox WHERE session_id=$1),$2)",[s.id,t]), told=s=>c.told.filter(([id])=>id===s.id).map(([,t])=>t);
+      const send=async(s,t)=>{ await put(s,t); if (await watch.trackedAt(s.id)!=="moving") await deliverQueued(s.id,{kind:"node",id:c.id}); }; // 보낸 쪽은 줄에 세우고 문이 열려 있으면 바로 전한다
       const pick=(s,who=P)=>{ let end; const work=new Promise((ok,no)=>{ end={ok,no}; }); return {...end,done:watch.whilePicking(s.id,who,()=>work).then(v=>[v],e=>e.message)}; };
       const rest=async(o={})=>{ const s=await box(c.id); await watch.onPhase(s.id,busy()); await watch.onPhase(s.id,idle(o)); assert.deepEqual(await at(s),here); return s; };
       // 답이 끝나 쉬는 세션. 거절되면(그 컴퓨터가 받을 수 없다) 고르는 동안 온 말은 옛 자리에서 처리한다.
@@ -119,7 +120,7 @@ try {
       const line=async x=>(await sql("SELECT text,status,last_error AS why FROM org_session_outbox WHERE session_id=$1",[x.id])).rows; assert.deepEqual(await line(off),[{text:"꺼진 세션에 보낸 말",status:"queued",why:"session-gone-restorable"}]); assert.deepEqual(told(off),[]);
       const again=await box(c.id); let woke; assert.equal(await carryOutbox(off.id,again.id,x=>{ woke=deliverQueued(x,{kind:"node",id:c.id}); }),1); await woke; assert.deepEqual([told(again),(await line(again))[0].status,await line(off)],[["꺼진 세션에 보낸 말"],"delivered",[]]);
       // 답하는 중이면 곧바로 푼다. 그 말은 지금 도는 턴의 자리로 간다. 예약해 둔 일이나 백그라운드 작업이 남은 세션도 바로 떠나지 못하니 같다.
-      for (const o of [busy(),idle({cron:1}),idle({bg:1})]) { const t=await box(c.id); await watch.onPhase(t.id,busy()); await watch.onPhase(t.id,o); const q=pick(t); await put(t,"도는 중에 보낸 말"); await until("고르는 중에 전함",()=>told(t).length); assert.deepEqual(await at(t),here); q.ok(1); assert.deepEqual(await q.done,[1]); assert.deepEqual(told(t),["도는 중에 보낸 말"]); }
+      for (const o of [busy(),idle({cron:1}),idle({bg:1})]) { const t=await box(c.id); await watch.onPhase(t.id,busy()); await watch.onPhase(t.id,o); const q=pick(t); await send(t,"도는 중에 보낸 말"); await until("고르는 중에 전함",()=>told(t).length); assert.deepEqual(await at(t),here); q.ok(1); assert.deepEqual(await q.done,[1]); assert.deepEqual(told(t),["도는 중에 보낸 말"]); }
       // 남의 세션을 골라도 그 사람의 입력은 막히지 않는다.
       const mine=await rest(), other=pick(mine,"남"); await wait(200); assert.deepEqual(await at(mine),here); other.ok(1); assert.deepEqual(await other.done,[1]);
     }),

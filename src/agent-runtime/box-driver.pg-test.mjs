@@ -72,7 +72,7 @@ class Computer {
         const text=this.homes.get(a.session);
         if (!text || sha256(text)!==a.transcript.sha256) return {state:"refused",code:"transcript"};
         const side=[...this.homes].filter(([k])=>k.startsWith(a.session+"/")).map(([k,b])=>[k.slice(a.session.length+1),b]);
-        this.sessions.set(a.session,{attempt:a.attempt,text,model:a.input.resumeModel,side:side.map(([name,b])=>({name,size:b.length,sha256:sha256(b)})),sideBytes:new Map(side)});
+        this.sessions.set(a.session,{attempt:a.attempt,text,model:a.input.resumeModel,asIs:a.input.resumeAsIs,side:side.map(([name,b])=>({name,size:b.length,sha256:sha256(b)})),sideBytes:new Map(side)});
         return {state:"running"};
       }
       // 예약은 한 번 쓰면 사라지고, 에이전트가 다시 떠도 사라진다. 같은 시도로 다시 부르면 같은 번호다.
@@ -509,6 +509,15 @@ const cases={
     // 끊긴 컴퓨터에서 쉬던 세션을 이어받을 때도 같다.
     const w=await world({at:"mac"}); knows(w); w.mac.skipped=[gone("app/api")]; await grantLease(itemsPool,await w.driver.resolve(w.id)); assert.equal(await w.driver.confirm(w.id),"confirmed"); w.mac.online=false; await w.lease(-60_000);
     await w.go(w.pc); await w.until(async()=>(await w.inbox()).length,"알림"); assert.match((await w.inbox())[0][1],/^\[라이블리\] mac의 연결이 끊겨 pc에서 이어갑니다\.[^]*저장소가 있습니다\(app\/api\)\. mac에 그대로 있고/);
+  },
+  "하던 일을 이으라는 말을 넣는 이동이면 오래된 대화를 줄일지 묻지 않고 연다. 사람이 고른 이동이면 종전대로 묻는다":async()=>{
+    const arrived=async(w,c)=>{ await w.until(async()=>await w.stage()==="running","도착"); return c.alive(w.id).asIs; };
+    const picked=await world(); await picked.go(picked.mac); assert.equal(await arrived(picked,picked.mac),undefined);
+    const asked=await world(); asked.mac.isolated=true; await asked.go(asked.mac,{chosen:undefined}); assert.equal(await arrived(asked,asked.mac),true,"AI가 청했다");
+    // 끊긴 자리를 이어받으면 사람이 골랐어도 안내가 들어간다.
+    const cut=await cutOff(); await cut.go(cut.pc); assert.equal(await arrived(cut,cut.pc),true,"끊긴 컴퓨터에서 골랐다");
+    const lost=await world({at:"mac"}); knows(lost); lost.phases.idle=false; await grantLease(itemsPool,await lost.driver.resolve(lost.id)); assert.equal(await lost.driver.confirm(lost.id),"confirmed");
+    lost.mac.online=false; await lost.lease(-60_000); await takeOver(await leaseOf(lost.id)); assert.equal(await arrived(lost,lost.central),true,"저절로 이어받았다");
   },
   "원본의 입력을 막은 다음 온 말은 원본에 치지 않고, 치는 중인 말이 있으면 떠나지 않는다":async()=>{
     const w=await world(); let open; const gate=new Promise(r=>{ open=r; }); w.mac.fail.files=async()=>{ await gate; };
