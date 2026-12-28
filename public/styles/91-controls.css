@@ -827,10 +827,56 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 @media (max-width: 640px) {
   /* 수집과 증류 — 제목이 본문과 같은 크기였고 옆 여백이 24 였다 */
-  .ctx-board-wrap[data-stage="home"] > .ctx-board { padding-inline: 0; }
-  .ctx-board-wrap[data-stage="home"] .ctx-body { padding-top: 6px; }
-  .cxm-cap > b { font-size: 24px; line-height: 30px; }
+  .ctx-board-wrap > .ctx-board { padding-inline: 0; }
+  :is(.ctx-board, #lv-ctl) .ctx-board-header + .ctx-body { padding-top: 14px; }
+  /* 탭 이름이 제목을 대신한다 */
+  .cxm-cap > b { display: none; }
   .cxm-cap > span { font-size: 14px; }
+  :is(#lv-ctl, .ctx-board-header) { padding: 0; }
+  :is(#lv-ctl, .ctx-vtabs) > :is(.ctx-hd-app, .ctx-vtabs-sp) { display: none; }
+  .cxr > .cxr-head { gap: 8px 10px; padding: 14px; }
+  .cxr-h { margin-right: auto; }
+  .cxr-stepper { flex: 1 1 170px; box-sizing: border-box; min-width: 0; height: 44px; border-radius: 999px; }
+  .cxr-stp-lbl { flex: 1; min-width: 0; padding-inline: 0; }
+  .cxr-stp-lbl > small, .cxr-stp-lbl > span + span { display: none; }
+  .cxr-head > .cxr-seg { flex: none; }
+  /* 설정 탭들 — 탭이 이름을 말하니 제목은 빼고, 센 수와 만들기 단추를 한 줄에 둔다 */
+  .cxc-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; }
+  .cxc-head > .cxc-head-main { display: contents; }
+  .cxc-head > .cxc-head-acts { grid-column: 2; grid-row: 1; padding: 0; }
+  .cxc-head .cxc-lead { grid-column: 1 / -1; margin: 0; font-size: 14px; line-height: 21px; }
+  .cxc-head .cxc-title:has(> .cxc-title-n) > span:first-child { display: none; }
+  .cxc-head .cxc-title > .cxc-title-n { margin: 0; color: var(--ink); font-size: 17px; font-weight: 700; }
+  .cxc-lead > .cxc-lead-more { display: none; }
+  .cxc-list > .cxc-row-local { background: none; }
+  .cxc-empty { padding: 22px 16px; }
+  .cxc-fold > summary { gap: 2px 8px; }
+  .dsl-stats { display: block; padding: 2px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+  .dsl-stats > .dsl-stat { flex-flow: row-reverse; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 0; border: 0; border-radius: 0; background: none; }
+  .dsl-stats > .dsl-stat + .dsl-stat { border-top: 1px solid var(--line-row); }
+  .dsl-stat > .dsl-stat-n { font-size: 16px; line-height: 22px; white-space: nowrap; }
+  .dsl-stat > .dsl-stat-l { font-size: 14px; }
+  .rvp-one > .rvp-one-x { flex: 1 1 0; }
+  .rvp-one > .rvp-one-sp { display: none; }
+  .rvp-one-t { word-break: keep-all; }
+  .rvp-one .cxc-state { display: none; }
+  .dlv > .dlv-nav:not(.open) { display: none; }
+  .dlv > .admin-pick { margin: 0; }
+  .dlv-nav.open > .dlv-nav-g { flex-direction: column; align-items: stretch; gap: 0; }
+  .dlv-nav.open .dlv-nav-h { padding: 8px 10px 2px; }
+  .dlv-nav.open .dlv-nav-i { min-height: 44px; }
+  .dlv-nav.open .dlv-nav-b { flex: 1; flex-direction: row; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .dlv-nav.open .dlv-nav-i.on { background: none; box-shadow: none; }
+  .dlv-nav.open .dlv-nav-i.on .dlv-nav-t { color: var(--phone-mint-ink); }
+  .dlv-ph { flex-wrap: nowrap; align-items: center; }
+  .dlv-ph .dlv-ph-t { font-size: 13px; }
+  .dlv-ph .dlv-ph-t > span:first-child { display: none; }
+  .dlv-list > .dlv-row-auto { background: none; }
+  .dlv-box > .dlv-box-h { margin-bottom: 8px; }
+  .dlv-ph-hint { font-size: 14px; }
+  .cxr-now > .btn { height: 32px; }
+  .cxr-legend { gap: 8px; padding: 4px 14px 10px; }
+  .cxr-legend > .cxr-lsep { display: none; }
   /* 가져오기 › Git — 줄의 아이콘을 위 제목과 같은 시작선에 */
   .cn-sect .cn-row.cn-row-btn { padding-inline: 0; }
   /* 옆으로 나란하던 설명은 다음 줄에 둔다 */
@@ -995,8 +1041,7 @@ input[type="search"]::-webkit-search-cancel-button {
   .pw-app .pw-filter { margin-right: 0; }
   .pw-app > .pw-nav > .pw-new { background: var(--ink); color: var(--bg); }
   /* 자료 처리 순서 — 옆 여백이 24 였고, 비어 있는 상자가 100 넘게 섰다 */
-  body.embed .ctx-board-wrap[data-stage="home"] > .card.pjv-listboard.ctx-board { padding-inline: 0; }
-  .cxm-st-x:has(> .cxm-svts > .cxm-empty) { height: auto; min-height: 0; padding: 14px 12px; }
+  body.embed .ctx-board-wrap > .card.pjv-listboard.ctx-board { padding-inline: 0; }
   .v2me-pane :is(.st-rc, .v2ac-ft) > .btn.btn-sm.btn { min-width: 60px; height: 36px; min-height: 0; }
   .seg-body > .st-act > .btn.btn-sm { height: 40px; min-height: 0; padding: 0 16px; font-size: 14px; }
   /* 대시보드 「내 프로젝트」 — 폴더 아래의 프로젝트 목록이 8 높이로 눌려 줄 하나로만 보였다 */
