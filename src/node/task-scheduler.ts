@@ -273,7 +273,7 @@ async function notifyHeadless(o: { memberId: string; harness: string; reason: "n
 
 /**
  * 끝난 판을 다루는 손(#6830). 끝을 어떻게 볼지(계정 탓인가 · 무엇을 적고 누구에게 알리나)는 finish 한 벌이고, 판이 도는 방식마다 다른 것만 여기 둔다.
- *  이 파일의 것(handsOf)은 게이트웨이가 지켜보는 판이고, 에이전트의 실행으로 도는 위탁의 것은 agent-runtime/delegated-live.ts 에 있다.
+ *  이 파일의 것(handsOf)은 스케줄러가 곧바로 띄우고 지켜보는 판이고, 에이전트의 실행으로 도는 위탁의 것은 agent-runtime/delegated-live.ts 에 있다.
  */
 export interface TaskHands {
   /** 하네스가 스스로 끝낸 판이 아니다(시간 상한 · 무출력 · 밖에서 닫힘). 다음 계정으로 잇지 않는다. */
@@ -476,7 +476,7 @@ export function taskDoneAccepted(
   t: Pick<DelegateTask, "status" | "node_id" | "session_id" | "agent_run"> | null | undefined,
   nodeId: string, m: Pick<TaskDoneMsg, "sessionId">,
 ): boolean {
-  if (!t || t.agent_run || t.status !== "running" || t.node_id !== nodeId) return false;   // agent_run(#6830) — 그 판은 제 끝을 스스로 알린다(agent-jobs/service)
+  if (!t || t.agent_run || t.status !== "running" || t.node_id !== nodeId) return false;   // agent_run(#6830) — 그 판의 끝은 에이전트의 실행 쪽이 맞춘다(agent-runtime/delegated-live)
   if (m.sessionId && t.session_id && m.sessionId !== t.session_id) return false;
   return true;
 }

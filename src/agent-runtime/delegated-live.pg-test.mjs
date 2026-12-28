@@ -175,6 +175,10 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     const b = await again(r); chk("17' ★ 되살아난 옛 판은 410 을 받고 끝난다", b.t.status === "running" && b.t.attempt === 2 && (await beat(r.p, r.w).catch((e) => e.status)) === 410 && (await report(r.p, r.w, OK).catch((e) => e.status)) === 410 && (await task(r.t.id)).status === "running", b.t);
     await hush(r.t); await sweep(); const y = await settled(b); chk("17'' ★ 두 번째도 끊기면 실패다", y.status === "failed" && y.error === "node-lost(mini)" && (await runOf(r.t)).state === "failed", y); await clear(); }
 
+  // ── 실행 목록 — 위탁은 위탁의 번호(node:)로만 보이고 멈춘다. 그 뒤에 있는 실행을 대화처럼 멈추면 접수 기록만 열린 채 남는다 ──
+  { const r = await running(), { runsCapabilities } = await at("capabilities/runs.js"), run = Number(r.t.agent_run), stop = await inT(() => runsCapabilities.find((c) => c.name === "run_cancel").handler({ ref: `conversation:r${run}` }, { userId: "won", scopes: ["items", "context", "memory", "admin", "runtime"] })).then(() => 200, (e) => e.status);
+    const { seenRuns } = await at("agent-runtime/store.js"), seen = await inT(() => seenRuns("sang", { admin: true, open: false, limit: 100 })); chk("L1 ★ 위탁의 실행은 대화 목록에 없고 그 번호로 멈출 수도 없다", run > 0 && stop === 404 && seen.length === 0 && (await task(r.t.id)).status === "running" && (await runOf(r.t)).cancel_requested_at === null, { stop, seen: seen.length }); await end(r, OK); await clear(); }
+
   // ── S25 · S26 셀프호스팅의 정리 업무 — 중앙 샌드박스가 없는 곳. 중앙 샌드박스의 것은 delegated-sandbox.pg-test 가 본다 ──
   { const duty = (o = {}) => running({ by: "won", node: "wons", harness: "claude", execProfile: "context", requesterSession: "cron:keeper#a", ...o }, wons);
     const a = await duty({ runRules: { harnessArgs: { claude: ["--strict-mcp-config"] } } }), dirs = await inT(() => tasks.openTaskDirsOn("wons")), x = await end(a, OK), run = await runOf(a.t);

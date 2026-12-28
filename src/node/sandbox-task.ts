@@ -8,7 +8,7 @@
 //
 // ── 이 파일이 지는 것 ────────────────────────────────────────────────────────
 //  ① op 클라이언트(한 연결 = 한 op) ② 판 안 스크립트·MCP 설정 조립(순수) ③ 종결 판정(순수)
-//  ④ 띄우기·감시·정지·치우기 배선. 스케줄러(task-scheduler)와 위탁 도구(delegate)만 부른다 — 노드 번들 밖이다.
+//  ④ 띄우기·감시·정지·치우기 배선. 스케줄러(task-scheduler) · 에이전트의 실행(agent-runtime/delegated-sandbox) · 위탁 도구(delegate)가 부른다 — 노드 번들 밖이다.
 //
 // ── 좌표 ────────────────────────────────────────────────────────────────────
 //  node_id = `central`(종전 어휘) · session_id = `box-<멤버>-<8hex>`(MCP 세션 헤더 규약 EXECUTION_SESSION_ID_RE) ·
@@ -534,6 +534,11 @@ export async function sandboxTaskUp(taskDir: string): Promise<boolean | null> {
   const c = sandboxCoordsOfDir(taskDir), st = c && await callTaskOp({ op: "status", unit: c.unit });
   if (!st?.ok) return null;
   return st.load !== "not-found" || wrote();   // 묻는 사이 끝나 치워졌을 수 있다
+}
+/** 유닛에 아직 도는 것이 있나(#6830). 멈추라고 하면 종료 줄은 곧바로 적히지만, 신호를 듣지 않는 하네스는 systemd 가 강제로 끝낼 때까지(90초) 남는다. null = 지금은 알 수 없다. */
+export async function sandboxTaskLive(taskDir: string): Promise<boolean | null> {
+  const c = sandboxCoordsOfDir(taskDir), st = c && await callTaskOp({ op: "status", unit: c.unit });
+  return st?.ok ? ["active", "activating", "deactivating", "reloading"].includes(String(st.active)) : null;
 }
 /** 도는 판이 지금까지 낸 글의 크기(바이트). 읽지 못하면 null — 아무것도 내지 않은 것(0)과 가른다. */
 export const sandboxOutput = (taskDir: string): Promise<number | null> => fs.promises.stat(path.join(taskDir, "stream.jsonl")).then((x) => x.size, () => null);

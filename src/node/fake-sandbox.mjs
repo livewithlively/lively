@@ -1,5 +1,5 @@
 // 시험 전용 — 중앙 샌드박스의 창구(op) 흉내(#6830). 유닛마다 상태를 지니고 진짜(lvly-cloud control/src/taskopexec.ts)와 같은 답을 한다. 판은 시험이 정한 글로 끝낸다.
-//  진짜와 같은 것: 잘 끝나거나 멈춘 유닛은 사라지고 실패한 유닛은 비울 때까지 남는다 · 끝나면 종료 줄이 스트림에 붙는다 · 살아 있는 판은 치우지 않는다 · 유닛이 없는데 폴더가 있으면 잔재로 보고 새로 만든다.
+//  진짜와 같은 것: 잘 끝나거나 멈춘 유닛은 사라지고 실패한 유닛은 비울 때까지 남는다 · 끝나면 종료 줄이 스트림에 붙는다 · 멈추라고 하면 종료 줄은 곧바로 붙지만 신호를 듣지 않는 것이 있으면 유닛은 강제로 끝날 때까지 남는다 · 살아 있는 판은 치우지 않는다 · 유닛이 없는데 폴더가 있으면 잔재로 보고 새로 만든다.
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -12,7 +12,7 @@ export async function fakeSandbox({ sock, root }) {
     mode: "ok",
     /** 띄우기가 아닌 부탁에 답하지 않는다. */
     deaf: false,
-    /** 멈추라고 해도 곧바로 끝나지 않는다 — die(u) 로 끝낸다. */
+    /** 멈추라고 해도 유닛이 곧바로 사라지지 않는다(종료 줄은 적힌다) — die(u) 로 끝낸다. */
     slow: false,
     /** 거절할 때의 문장. */
     error: "유닛을 만들지 못했다",
@@ -32,12 +32,13 @@ export async function fakeSandbox({ sock, root }) {
       gone(u, { exit_code: "exited", exit_status: String(code), result }, at); if (result !== "success") { u.state = "failed"; units.set(u.unit, u); }
     },
     /** 멈추라는 신호에 끝난다. */
-    die: (u) => gone(u, { exit_code: "killed", exit_status: "TERM", result: "success" }),
+    die: (u) => (u.state === "deactivating" ? box.vanish(u) : gone(u, KILLED)),
     /** 종료 줄도 없이 사라진다(박스가 다시 떴다). */
     vanish: (u) => { u.state = null; units.delete(u.unit); },
     close: () => new Promise((ok) => srv.close(ok)),
   };
-  const gone = (u, end, at = null) => { box.say(u, { type: "lvly_task_end", nonce: u.nonce, ...end }); if (at) fs.utimesSync(path.join(u.dir, "stream.jsonl"), new Date(at), new Date(at)); u.state = null; units.delete(u.unit); };
+  const KILLED = { exit_code: "killed", exit_status: "TERM", result: "success" }, ended = (u, end) => box.say(u, { type: "lvly_task_end", nonce: u.nonce, ...end });
+  const gone = (u, end, at = null) => { ended(u, end); if (at) fs.utimesSync(path.join(u.dir, "stream.jsonl"), new Date(at), new Date(at)); u.state = null; units.delete(u.unit); };
   const launch = (h, body) => {
     const unit = `lvly-task-${h.slug}-${h.task_id}-a${h.attempt}`, was = units.get(unit);
     if (was) return { ok: false, code: "exists", error: `이미 올라 있는 판이다: ${unit}`, unit, state: was.state, result: "" };
@@ -59,7 +60,7 @@ export async function fakeSandbox({ sock, root }) {
     if (box.deaf) return null;
     const u = units.get(h.unit);
     if (h.op === "status") return { ok: true, load: u ? "loaded" : "not-found", active: u?.state ?? "inactive", result: u?.state === "failed" ? "exit-code" : "success", exec_code: u?.state === "failed" ? "1" : "0", exec_status: u?.state === "failed" ? "1" : "0" };
-    if (h.op === "stop") { if (!u) return { ok: true, unit: h.unit, already_gone: true }; if (u.state === "active" && !box.slow) box.die(u); else if (u.state === "active") u.state = "deactivating"; return { ok: true, unit: h.unit }; }
+    if (h.op === "stop") { if (!u) return { ok: true, unit: h.unit, already_gone: true }; if (u.state === "active" && !box.slow) box.die(u); else if (u.state === "active") { u.state = "deactivating"; ended(u, KILLED); } return { ok: true, unit: h.unit }; }
     if (h.op === "reap") { if (u && u.state !== "failed") return { ok: false, code: "active", error: "살아 있는 판은 치우지 않는다", unit: h.unit, state: u.state }; units.delete(h.unit); const x = all.findLast((y) => y.unit === h.unit); if (x) x.state = null; if (x && !h.keep_dir) fs.rmSync(x.base, { recursive: true, force: true }); return { ok: true, unit: h.unit }; }
     return { ok: true };
   };

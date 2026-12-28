@@ -11,7 +11,7 @@ import { gatewayUrl } from "../gateway-url.js";
 import { logger } from "../log.js";
 import { harvestSandboxReturn } from "../node/sandbox-credentials.js";
 import {
-  SandboxBusyError, SandboxUnsureError, reapSandboxTask, sandboxEnd, sandboxOutput, sandboxTaskDir, sandboxTaskUp, spawnSandboxTask, stopSandboxTask,
+  SandboxBusyError, SandboxUnsureError, reapSandboxTask, sandboxEnd, sandboxOutput, sandboxTaskDir, sandboxTaskLive, sandboxTaskUp, spawnSandboxTask, stopSandboxTask,
 } from "../node/sandbox-task.js";
 import { taskHarnessArgs } from "../node/task-rules.js";
 import { loadDelegatePolicy, promptOf, sandboxLogin, soloBusy, type AssignResult } from "../node/task-scheduler.js";
@@ -117,7 +117,7 @@ async function recheck(r: Seen): Promise<void> {
   else await notUp(Number(r.id), "spawn_error", "중앙 샌드박스에서 실행이 시작되지 않았습니다");
 }
 async function look(r: Seen, stallMs: number): Promise<void> {
-  const now = Date.now(), startedAt = +new Date(r.started_at ?? now), timeoutMs = r.timeout_sec * 1000, age = now - startedAt, end = await sandboxEnd(r.cwd, now, age > timeoutMs + GIVE_UP_MS);
+  const now = Date.now(), startedAt = +new Date(r.started_at ?? now), timeoutMs = r.timeout_sec * 1000, age = now - startedAt, giveUp = age > timeoutMs + GIVE_UP_MS, end = await sandboxEnd(r.cwd, now, giveUp);
   if (!end) {
     if (!(r.cancel_requested || age > timeoutMs || (stallMs > 0 && age > stallMs && (await sandboxOutput(r.cwd)) === 0))) return;
     if (now - (stopAsked.get(r.cwd) ?? 0) < STOP_EVERY_MS) return;
@@ -125,6 +125,8 @@ async function look(r: Seen, stallMs: number): Promise<void> {
     await stopSandboxTask(r.cwd);
     return;
   }
+  //  멈춘 판은 종료 줄이 먼저 적히고 하네스가 잠시 더 돌 수 있다. 그 사이 끝났다고 적으면 같은 로그인의 다음 판이 함께 돈다. 창구가 답하지 않으면 종료 줄을 믿는다.
+  if (!end.ok && !giveUp && (await sandboxTaskLive(r.cwd))) return;
   stopAsked.delete(r.cwd);
   //  Codex 가 갱신한 로그인을 먼저 거둔다 — 끝났다고 적으면 같은 로그인의 다음 판이 곧바로 뜬다.
   await harvestSandboxReturn({ id: Number(r.task), requester: r.requester, harness: r.harness, task_dir: r.cwd, ai_account: r.ai_account });

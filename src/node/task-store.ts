@@ -106,7 +106,7 @@ export async function queuedTasks(): Promise<DelegateTask[]> {
   const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='queued' AND ${NOT_APP} ORDER BY id LIMIT 20`);
   return r.rows as DelegateTask[];
 }
-/** 이 게이트웨이가 지켜보는 판. 에이전트의 실행으로 도는 위탁은 판이 스스로 알리므로 뺀다(#6830 — 칸이 아직 없을 수 있어 to_jsonb 로 읽는다). */
+/** 스케줄러가 곧바로 띄우고 지켜보는 판. 에이전트의 실행으로 도는 위탁은 그쪽(agent-runtime/delegated-live)이 끝을 맞추므로 뺀다(#6830 — 칸이 아직 없을 수 있어 to_jsonb 로 읽는다). */
 export async function runningTasks(): Promise<DelegateTask[]> {
   const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='running' AND ${NOT_APP} AND to_jsonb(org_task)->>'agent_run' IS NULL ORDER BY id`);
   return r.rows as DelegateTask[];

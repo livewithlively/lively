@@ -12,7 +12,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
   schedulingRoute, sandboxAvailable, sandboxCoordsOfDir, sandboxRunScript, sandboxMcpConfig, judgeSandboxTask,
-  callTaskOp, spawnSandboxTask, checkSandboxTask, SandboxBusyError, SandboxUnsureError, sandboxEnd, sandboxOutput, sandboxTaskDir, sandboxTaskUp, SANDBOX_EXIT_GATEWAY, SANDBOX_EXIT_NOCRED,
+  callTaskOp, spawnSandboxTask, checkSandboxTask, SandboxBusyError, SandboxUnsureError, sandboxEnd, sandboxOutput, sandboxTaskDir, sandboxTaskLive, sandboxTaskUp, SANDBOX_EXIT_GATEWAY, SANDBOX_EXIT_NOCRED,
   type SandboxSpawnDeps, type TaskOpReply,
 } from "./sandbox-task.js";
 import { workedIn } from "../ai-accounts/delegate.js";
@@ -560,6 +560,12 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
   const e16 = await sandboxEnd(d16, T16 + 1, true);
   assert.deepEqual([e16?.ok, e16?.exit, e16?.stream, e16?.endedAt, !!e16?.reason], [false, null, '{"type":"system"}\n', T16 + 1, true], "K16");
   assert.deepEqual([(await sandboxEnd(d13, T16 + 2, true))?.endedAt, (await sandboxEnd(mk(121, endLine()), T16 + 3, true))?.ok], [+at, true], "K16 종료 줄");
+  //  K17 #6830 — 종료 줄이 있어도 유닛에 도는 것이 남아 있을 수 있다(멈추는 중). 답이 없으면 모른다.
+  for (const [active, live] of [["active", true], ["activating", true], ["deactivating", true], ["reloading", true], ["failed", false], ["inactive", false], ["", false]] as const) {
+    statusReply = () => ({ ok: true, load: "loaded", active }); assert.equal(await sandboxTaskLive(d13), live, `K17 ${active || "빈 값"}`);
+  }
+  statusReply = () => ({ ok: false, code: "op_timeout" }); assert.equal(await sandboxTaskLive(d13), null, "K17 답이 없다");
+  assert.equal(await sandboxTaskLive("/work/shared/delegated/task-9/.lively-task/9"), null, "K17 샌드박스 좌표 아님");
 
   const before = statusCalls();
   assert.equal(await checkSandboxTask({ taskId: 9, taskDir: "/work/shared/delegated/task-9/.lively-task/9" }, 6_000_000), null, "K5 샌드박스 좌표 아님");
