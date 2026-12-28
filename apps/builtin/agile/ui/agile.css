@@ -384,7 +384,6 @@
 .aj-page .aj-tl-tr.aj-sub .aj-tl-tx{font-size:13.5px;color:var(--ink2)}
 .aj-page .aj-tl-tr .aj-subs-btn{margin-top:2px}
 .aj-page .aj-tl-xh .aj-tl-lab{font-size:12.5px;font-weight:700;color:var(--muted);padding:16px 0 4px}
-.aj-page .aj-tl-none .aj-tl-lab{padding:6px 0 12px}
 .aj-page .aj-mk{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:18px;height:18px;border-radius:50%;background:var(--card);box-shadow:inset 0 0 0 1.6px var(--faint);display:grid;place-items:center;color:var(--mint-ink);z-index:1}
 .aj-page .aj-mk svg{width:11px;height:11px}
 .aj-page .aj-mk.aj-done{background:var(--mint);box-shadow:none}
@@ -1062,7 +1061,6 @@
   .aj-page .aj-tl-dh i { display: none; }
   .aj-page .aj-tl-p .aj-tl-ps { flex-basis: auto; }
   .aj-page .aj-wk-c .aj-wk-ch.aj-empty > .aj-chip { margin: -4px 0 -4px auto; }
-  .aj-page .aj-tl .aj-tl-none { display: none; }   /* 이름 옆의 «0/1일 씀» 과 같은 말 */
   .aj-page .aj-pl-sum { padding: 6px 16px; }
   .aj-page .aj-pl-sum > h3 { display: none; }
   .aj-page .aj-pl-kpis { grid-template-columns: minmax(0, 1fr); gap: 0; }

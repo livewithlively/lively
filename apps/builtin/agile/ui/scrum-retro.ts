@@ -1554,7 +1554,6 @@ function personBlock(tl?: any, m?: any, days?: any, sel?: any, t?: any) {
   });
   tl.appendChild(ph);
   var th = weekThreads(m, days, 'plan');
-  if (!th.length) tl.appendChild(h('div', { class: 'tl-row tl-none' }, h('div', { class: 'tl-lab' }, h('span', { class: 'emptyline' }, '이 주에 쓴 스크럼이 없습니다.'))));
   th.forEach(function (tr) { threadRows(tl, m, tr, days, sel, 'plan'); });
   if (S.showExtra) {
     var xt = weekThreads(m, days, 'extra');
