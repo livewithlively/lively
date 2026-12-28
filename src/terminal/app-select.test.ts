@@ -286,6 +286,22 @@ t("Z0 판 — 실측한 2.1.283 이상만(판을 알 때)", () => {
   assert.equal(A.versionAtLeast("box-spawn", A.APP_SELECT_MIN), false);
 });
 
+t("E1 inputEdge — 입력칸 위 가로줄 · 슬래시 목록이 길어도 · 가로줄에 이름이 적혀 있어도 같다", () => {
+  assert.deepEqual(A.inputEdge(screen(L), caret), { row: 2, line: true });
+  const menu = [...L.slice(0, 7), ...Array.from({ length: 12 }, (_, i) => "  /cmd" + i)];
+  assert.equal(A.findBox(screen(menu), caret), null); assert.deepEqual(A.inputEdge(screen(menu), caret), { row: 2, line: true });
+  const named = L.slice(); named[2] = "─".repeat(28) + " 메뉴 ──";
+  assert.deepEqual(A.inputEdge(screen(named), caret), { row: 2, line: true });
+});
+t("E2 inputEdge — 가로줄이 없으면 글을 치는 첫 행(Codex 는 그 위 배경색 빈 행) · 셸은 커서 행 · 대화 속 가로줄은 입력칸이 아니다", () => {
+  const cx = screen(["답", "", "› 첫 줄", "  둘째 줄", "", "  GPT"]);
+  assert.deepEqual(A.inputEdge(cx, P(3, 5)), { row: 2, line: false });
+  paint(cx, P(1, 0), P(1, 39)); assert.deepEqual(A.inputEdge(cx, P(3, 5)), { row: 1, line: false });
+  assert.deepEqual(A.inputEdge(screen(["$ ls", "a.txt", "$ "]), P(2, 2)), { row: 2, line: false });
+  assert.deepEqual(A.inputEdge(screen(["표", RULE, "합계", "$ "]), P(3, 2)), { row: 3, line: false });
+  assert.deepEqual(A.inputEdge(screen(["$ "]), P(0, 2)), { row: 0, line: false });
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok   " + name); }

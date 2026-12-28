@@ -52,7 +52,7 @@ async function basesFor(owner: string, resolve = resolveRootPath): Promise<RootB
 }
 
 export async function backfillSessionStates(deps?: {
-  listLive?: () => Promise<SessionInfo[]>;
+  listLive?: (o?: { recent?: boolean }) => Promise<SessionInfo[]>;
   listStates?: () => Promise<Array<{ id: string }>>;
   listManaged?: () => Promise<Array<{ session_id: string | null }>>;
   resolveRoot?: typeof resolveRootPath;
@@ -61,15 +61,23 @@ export async function backfillSessionStates(deps?: {
   //  #2600 T2 d6 — 출처 판정은 **여기**(불리는 함수 안)다. 이 함수는 요청 정비표와 CP 하우스키핑 틱 두 자리에서
   //   불리고, 호출부에 판정을 심으면 한 자리만 고쳐진다(#789 가 알림 스윕에서 그랬다 — 가드 S14).
   //   소유가 넘어간 테넌트면 세션 호스트 스냅샷, 아니면 종전 게이트웨이 tmux(listCentralSessions 머리말).
-  const listLive = deps?.listLive ?? (() => listCentralSessions());
+  const listLive = deps?.listLive ?? listCentralSessions;
   const listStates = deps?.listStates ?? listCurrentSessionIds;
   const listManaged = deps?.listManaged ?? listManagedSessions;
   const resolve = deps?.resolveRoot ?? resolveRootPath;
   const upsert = deps?.upsert ?? upsertSessionState;
 
-  const [live, states, managed] = await Promise.all([listLive(), listStates(), listManaged()]);
-  const have = new Set(states.map((s) => s.id));
-  const managedIds = new Set(managed.map((m) => m.session_id).filter((x): x is string => !!x));
+  const have = new Set<string>(), managedIds = new Set<string>();
+  const readRows = async (): Promise<void> => {
+    const [states, managed] = await Promise.all([listStates(), listManaged()]);
+    for (const s of states) have.add(s.id);
+    for (const m of managed) if (m.session_id) managedIds.add(m.session_id);
+  };
+  //  #6820 — 정비가 함께 쓰는 목록으로 먼저 거르고, 만들 것이 보이면 목록을 새로 읽어 다시 정한다.
+  //  ⚠ 행은 새 목록의 **앞과 뒤에서** 읽어 합친다(만들기는 행 → tmux, 지우기는 tmux → 행 순서다). 뒤에서 안 읽으면 그사이 만든 세션의
+  //   read_only · incognito 를 기본값으로 덮고, 앞에서 안 읽으면 그사이 지운 세션의 행을 되살린다.
+  let [live] = await Promise.all([listLive({ recent: true }), readRows()]);
+  if (live.some((s) => !have.has(s.id) && !managedIds.has(s.id))) { live = await listLive(); await readRows(); }
   const skipped = { hasState: 0, managed: 0, noRoot: 0, failed: 0 };
   const added: string[] = [];
   const baseCache = new Map<string, RootBase[]>();   // tick 단위 캐시 — 같은 소유자의 세션이 여러 개다

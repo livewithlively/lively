@@ -136,16 +136,19 @@
     box-shadow: 0 12px 34px rgba(0,0,0,.28); max-width: 88%; }
   .drop-note b { display: block; font-size: 14.5px; color: var(--fg); margin-bottom: 4px; }
   .drop-note span { font-size: 12.5px; color: var(--fg-dim); }
-  /* 파일 올리기 진행(#5361) — 터미널 판(#panes) 오른쪽, 글을 치는 줄의 반대쪽(data-side · #6694). 올리는 동안은 걷히지 않는다(알림은 2.8초 뒤 사라져, 큰 파일이
+  /* 파일 올리기 진행(#5361) — 터미널 판(#panes) 오른쪽, 글을 치는 칸 바로 위(data-side · #6694 · #6919). 올리는 동안은 걷히지 않는다(알림은 2.8초 뒤 사라져, 큰 파일이
      올라가는지 알 길이 없었다). 폰에선 #panes 가 입력 바 위에서 끝나므로 바를 덮지 않는다. 판 끝(드롭존) 안이라 이 칸 위에 놓아도 올라간다. */
   /* 알림 — 셸의 알림(styles/03-components.css .toast)과 같은 꼴(#6919). 이 페이지는 셸 토큰을 못 받아 값을 옮겨 적는다 */
-  .tnote { position: fixed; right: 16px; z-index: 100; box-sizing: border-box; width: 380px; max-width: calc(100% - 32px); display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 10px;
+  /* 상자(.tnote-at)가 자리를 잡고 안의 .tnote 가 움직인다. 상자는 들고 나는 쪽을 잘라(--cut) 그쪽에 있는 입력칸을 덮지 않는다 */
+  .tnote-at { position: fixed; right: 16px; z-index: 100; width: 380px; max-width: calc(100% - 32px); clip-path: inset(-100vh -100vw var(--cut, -12px) -100vw); }
+  .tnote-at[data-side="top"] { clip-path: inset(var(--cut, -12px) -100vw -100vh -100vw); }
+  .tnote { position: relative; box-sizing: border-box; display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 10px;
     padding: 14px 42px 14px 14px; border: 1px solid #DFE2E8; border-radius: 12px; background: #FFFFFF; color: #15233B; box-shadow: 0 8px 30px rgba(21,35,59,.12);
     font: 500 14px/20px Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
     opacity: 0; transform: translateY(var(--from, 100%)); transition: transform .4s ease, opacity .4s ease; }   /* 움직임도 셸과 같다 — 선 쪽(--from)에서 들어와 같은 길로 나간다 */
-  .tnote.on { opacity: 1; transform: none; }
-  .tnote.off, .tnote.swap { opacity: 0; pointer-events: none; transition: transform .19s ease-out, opacity .19s ease-out; }
-  .tnote.off { transform: translateY(var(--from, 100%)); }
+  .on > .tnote { opacity: 1; transform: none; }
+  .off > .tnote, .swap > .tnote { opacity: 0; pointer-events: none; transition: transform .19s ease-out, opacity .19s ease-out; }
+  .off > .tnote { transform: translateY(var(--from, 100%)); }
   .tnote-i { width: 20px; height: 20px; fill: none; stroke: #FFFFFF; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .tnote-i circle { fill: #0FA37E; stroke: none; }
   .tnote[data-kind="info"] .tnote-i circle { fill: #5B6474; }
@@ -165,11 +168,11 @@
   html[data-theme="dark"] .tnote[data-kind="info"] .tnote-i circle { fill: #9AA9C4; }
   html[data-theme="dark"] .tnote[data-kind="error"] { background: #3A1B1E; border-color: #5C2B2F; color: #F6B3AB; }
   html[data-theme="dark"] .tnote[data-kind="error"] .tnote-d { color: inherit; }
-  @media (max-width: 640px) { .tnote { right: 8px; left: 8px; width: auto; max-width: none; } }
-  @media (prefers-reduced-motion: reduce) { .tnote, .tnote.off { transform: none; transition: opacity .18s ease; } }
+  @media (max-width: 640px) { .tnote-at { right: 8px; left: 8px; width: auto; max-width: none; } }
+  @media (prefers-reduced-motion: reduce) { .tnote, .off > .tnote { transform: none; transition: opacity .18s ease; } }
   .upq { position: absolute; right: 12px; top: 12px; z-index: 6; width: min(320px, calc(100% - 24px));
     max-height: calc(100% - 24px); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-  .upq[data-side="bottom"] { top: auto; bottom: 12px; }
+  .upq[data-side="bottom"], .upq[data-side="input"] { top: auto; bottom: 12px; }
   /* 금방 끝나는 올리기(붙여넣은 이미지 대부분)는 칸을 띄우지 않는다 — 0.7초를 넘긴 줄만 보인다. 못 올린 줄은 바로 보인다. */
   @keyframes upq-in { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
   .upq-row { animation: upq-in .15s ease .7s both; }

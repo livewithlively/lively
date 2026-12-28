@@ -70,7 +70,7 @@ const RETRY_AFTER = new Map<string, number>();
 
 const DEFAULT_DEPS: LostSweepDeps = {
   enabled: () => lostSweepSwitchOn(process.env.LIVELY_SESSION_END_LOST) && tmuxInSessionContainer(tenantSlug()),
-  listLive: () => listCentralSessions(),
+  listLive: () => listCentralSessions({ recent: true }),   // 후보만 고른다 — 적는 근거는 세션마다의 확답이다(goneVerdict)
   listStates: () => listAllSessionStates(),
   listManaged: () => listManagedSessions(),
   goneVerdict: (id) => sessionGoneVerdict(id),
