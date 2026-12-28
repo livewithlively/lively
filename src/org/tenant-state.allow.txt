@@ -588,6 +588,7 @@ src/v6/mirror/mirror-source.ts _hook
 apps/builtin/distill/server/distill/coverage-version.ts version — 섞여도 한 번 더 셀 뿐이다
 src/capabilities/link-preview.ts cache — 열쇠가 같으면 값도 같다(주소의 공개 내용)
 src/connectors/config.ts _warnedConfigRead — 같은 로그를 되풀이하지 않는 데만 쓴다
+src/connectors/slack.ts lastWaitLog — 속도 제한 안내를 1분에 한 줄로 줄이는 데만 쓴다
 src/connectors/google-auth.ts cache — 열쇠가 같으면 값도 같다(계정의 갱신 토큰)
 src/ee/auth/oidc.ts discoveryCache — 발급자 주소를 견준 뒤에만 쓴다
 src/ee/auth/oidc.ts jwksCache — 발급자 주소를 견준 뒤에만 쓴다

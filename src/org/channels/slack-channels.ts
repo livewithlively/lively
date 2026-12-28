@@ -3,14 +3,18 @@
 // 왜 슬랙 MCP 툴이 아니라 Web API 직접인가: 정책 화면은 **정책이 아직 없을 때도** 떠야 하고,
 //  슬랙 MCP 서버가 발행(tools_snapshot)되기 전에도 떠야 한다. 목록 조회는 users.conversations 한 방이면
 //  끝나므로 상류 MCP 를 거칠 이유가 없다. 인증은 같은 개인 자격을 쓴다:
-//   ① OAuth 커넥터(auth_kind=slack_oauth) 로 연결한 access_token — 관리자가 슬랙 MCP 를 등록한 배포.
-//   ② 개인 정적 사용자토큰(member_secret kind=slack_user_token, xoxp-) — MCP 미등록 배포의 대안 경로.
+//   ① [Slack 연결]로 금고에 든 내 access_token(slack_oauth). 슬랙 도구(http_proxy 프리셋)와 수집기가 쓰는 그 칸이다.
+//      ⚠ 조직 MCP 서버 행 `slack` 이 켜져 있는지는 보지 않는다(#6921) — 그 행은 연결 창구일 뿐이라 꺼 두는 것이 기본이고
+//        (mcp-server-presets), 켜진 행만 찾던 때는 새 워크스페이스에서 종류를 하나도 못 알아내 **공개 채널까지 전부 거부**됐다.
+//   ② 서버 행에 따로 정한 칸(auth_scope_key)으로 연결한 배포 — 그 행의 provider.
+//   ③ 개인 정적 사용자토큰(member_secret kind=slack_user_token, xoxp-) — MCP 미등록 배포의 대안 경로.
 //
 // scope: channels:read·groups:read·mpim:read 는 프리셋 기본. im:read 는 나중에 추가돼 **먼저 연결한 사람의
 //  토큰엔 없다** → im 을 넣은 요청이 missing_scope 로 통째 거부되므로, 그 땐 im 을 빼고 한 번 더 부른다.
 import { getMemberSecret, memberOwner } from "../credentials/member-secret-store.js";
 import { listMcpServers } from "../store.js";
 import { providerForServer } from "../credentials/oauth-broker.js";
+import { vaultReader } from "../credentials/slack-token-source.js";
 import { upsertChannelMeta } from "./channel-meta-store.js";
 import { logger } from "../../log.js";
 
@@ -53,21 +57,31 @@ interface ConversationRow {
 }
 interface UserRow { id?: string; name?: string; real_name?: string; deleted?: boolean; profile?: { display_name?: string; real_name?: string } }
 
-// 개인 슬랙 자격 해소 — OAuth 연결 우선, 없으면 정적 사용자토큰. 둘 다 없으면 미연결.
-export async function resolveSlackToken(memberId: string): Promise<{ token: string; auth: "oauth" | "token" } | null> {
-  try {
-    const servers = await listMcpServers();
-    const slack = servers.find((s) => s.mode === "proxy" && s.auth_kind === "slack_oauth" && s.enabled !== false);
-    if (slack) {
-      const provider = await providerForServer(memberId, slack);
-      const tk = await provider.tokens();
-      if (tk?.access_token) return { token: tk.access_token, auth: "oauth" };
+/** 내 자격을 찾는 자리들 — 시험이 갈아 끼운다. 없으면 null. */
+export interface SlackTokenReaders {
+  mine(memberId: string): Promise<string | null>;
+  server(memberId: string): Promise<string | null>;
+  fixed(memberId: string): Promise<string | null>;
+}
+const READERS: SlackTokenReaders = {
+  mine: (id) => vaultReader.memberUserToken(id),
+  async server(id) {
+    const slack = (await listMcpServers()).find((s) => s.mode === "proxy" && s.auth_kind === "slack_oauth");
+    return slack ? (await (await providerForServer(id, slack)).tokens())?.access_token ?? null : null;
+  },
+  fixed: async (id) => (await getMemberSecret(memberOwner(id), "slack_user_token", ""))?.secret ?? null,
+};
+
+// 개인 슬랙 자격 해소 — 연결로 받은 토큰 우선, 없으면 정적 사용자토큰. 모두 없으면 미연결. 한 자리를 못 읽어도 다음 자리를 본다.
+export async function resolveSlackToken(memberId: string, from: SlackTokenReaders = READERS): Promise<{ token: string; auth: "oauth" | "token" } | null> {
+  for (const [read, auth] of [[from.mine, "oauth"], [from.server, "oauth"], [from.fixed, "token"]] as const) {
+    try {
+      const token = await read(memberId);
+      if (token) return { token, auth };
+    } catch (err) {
+      logger.warn({ err: (err as Error).message }, "슬랙 자격을 한 자리에서 못 읽었다 — 다음 자리를 본다");
     }
-  } catch (err) {
-    logger.warn({ err: (err as Error).message }, "슬랙 OAuth 토큰 해소 실패 — 정적 토큰으로 폴백");
   }
-  const stat = await getMemberSecret(memberOwner(memberId), "slack_user_token", "").catch(() => null);
-  if (stat?.secret) return { token: stat.secret, auth: "token" };
   return null;
 }
 
