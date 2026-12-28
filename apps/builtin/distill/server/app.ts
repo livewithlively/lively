@@ -69,7 +69,7 @@ export const server: BuiltinAppServer = {
     "collector.saved": onCollectorSaved,
     "file.ingested": ({ uploader }) => ensureLocalFilesDistillerOnce(uploader),
     "welcome.categories": onWelcomeCategories,
-    "workspace.upkeep": async () => { await tidy(); await wake(); await upkeep(); },   // upkeep 은 다시 켠 업무의 담당이 멈춰 있으면 바로 쉬게 한다
+    "workspace.upkeep": async () => { await tidy(); await wake(); await upkeep(); },
     "agent.stage": () => settleDuties(),
     "agent.duties": ({ agent }) => dutiesOf(agent),
   },
