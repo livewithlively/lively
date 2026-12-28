@@ -6,6 +6,7 @@ import { logger } from "../log.js";
 import { COLLECT_APPS, directOnlyApp, unitsToLease, type CollectPlan } from "../org/collect/collect-plan.js";
 import { MAIL_APPS } from "../org/collect/connector-names.js";
 import { directJob, jobApps, type DirectOutput } from "../org/collect/direct/job.js";
+import { withMailboxTrouble } from "../org/collect/outlook-trouble.js";
 import { ingestRun, toIngestPlan } from "../org/collect/run-ingest.js";
 import * as log from "../org/collect/run-log.js";
 import { gatewayExit, refusedStart } from "../org/collect/run-outcome.js";
@@ -231,8 +232,8 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
     if (ownPlan && result?.captures.summary && provider
       && (await getMember(member))?.state === "active"
       && current === "allowed" && stillPermits) {
-      ingest = { ...await ingestRun({ member, plan: ownPlan, files: result.captures.files, truncated: result.captures.truncated, runId, direct: true }),
-        ...(result.captures.summary.code === "output-limit" ? { partial: true } : {}) };
+      const saved = await ingestRun({ member, plan: ownPlan, files: result.captures.files, truncated: result.captures.truncated, runId, direct: true });
+      ingest = { ...withMailboxTrouble(saved, result.captures.summary.apps), ...(result.captures.summary.code === "output-limit" ? { partial: true } : {}) };
       if (result.health) await recordCollectOutcome({
         member, runId, exit: { error: typeof exit.error === "string" ? exit.error : null, code: typeof exit.code === "number" ? exit.code : null },
         summary: result.health, provider, at: new Date(r.started_at).toISOString(),

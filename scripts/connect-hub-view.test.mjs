@@ -1279,6 +1279,15 @@ t("K2 ★ 칸의 얼굴 — 연결 전은 체크칸(고르면 sel) · 연결됨�
   //  #6065 시안 — 손볼 칸의 말은 짧게, 로그인이 풀린 칸의 단추는 [다시 로그인]
   assert.deepEqual(need().tileFace(T({ tone: "half", word: "다시 로그인해 주세요", linked: true, act: "다시 연결" }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "다시 로그인이 필요해요", act: "다시 로그인" });
   assert.equal(need().tileFace(T({ tone: "half", word: "자동 수집이 멈췄습니다", linked: true }), { run: null, picked: false }).sub, "자동 수집이 멈췄어요");
+  //  (#6921) 연결됐는데 모이지 않는 아웃룩 — 서버의 까닭이 칸까지 이어진다(«다시 로그인» 이 아니다).
+  for (const [code, text, sub] of [
+    ["mailbox", "Claude에 연결한 아웃룩 계정이 라이블리 이메일과 다릅니다. 라이블리 이메일과 같은 계정으로 다시 연결해 주세요.", "다른 계정이 연결돼 있어요"],
+    ["mailbox-unknown", "Claude에 연결한 아웃룩 계정의 이메일 주소를 확인하지 못했습니다. 이메일 주소가 있는 계정으로 다시 연결해 주세요.", "메일 주소를 확인하지 못했어요"],
+    ["stuck", "아웃룩 메일을 이어서 모으지 못하고 있습니다(메일 1통을 못 읽음). 라이블리가 간격을 두고 다시 시도합니다.", "메일을 못 모으고 있어요"],
+  ]) {
+    const row = need().hubAppIn({ app: "outlook", label: "아웃룩", app_ready: null, routes: [{ kind: "ai", state: "connected", ai_app: "outlook", trouble: { code, text } }], recommended: 0, blocked_before: [] }, true);
+    assert.deepEqual(need().tileFace(T({ tone: row.bucket, word: row.word, act: row.act, linked: row.linked }), { run: null, picked: false }), { state: "fix", mark: "fix", sub, act: "원인 보기" }, `★ ${code}`);
+  }
   //  팀이 이어 둔 칸 — 표시는 «팀», 아랫줄은 바로 쓴다는 말
   assert.deepEqual(need().tileFace(T({ tone: "on", word: "연결됨" }), { run: null, picked: false, team: true }), { state: "ok", mark: "team", sub: "팀이 연결함 · 바로 씁니다", act: "" });
   //  가져오는 중인 칸은 빙글이 없다(아랫줄 파란 말이 말한다)

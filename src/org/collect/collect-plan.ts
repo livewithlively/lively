@@ -32,7 +32,9 @@ import {
   type NotionPage,
 } from "./connector-parse.js";
 import { MAIL_APPS } from "./connector-names.js";
-import { OUTLOOK_CONNECTOR, outlookItem, outlookMailbox, outlookVerdict, parseOutlookMessage, parseOutlookSearch } from "./outlook-parse.js";
+import {
+  OUTLOOK_CONNECTOR, OUTLOOK_NO_FOLDER, outlookItem, outlookMailbox, outlookVerdict, parseOutlookMessage, parseOutlookSearch, unopenedOf,
+} from "./outlook-parse.js";
 import { walkChain, type Page } from "./page-chain.js";
 
 export type CollectMode = "probe" | "listing" | "collect";
@@ -92,6 +94,9 @@ export const GMAIL_WINDOW_SEC = 86400;
 /** 아웃룩도 하루씩 — 한 판의 상한(10쪽 × 25통)을 넘는 날은 구간이 반으로 준다. */
 export const OUTLOOK_WINDOW_SEC = 86400;
 export const MIN_WINDOW_SEC = 3600;
+/** 아웃룩은 더 잘게 — 한 시간에 한 판의 상한(250통)을 넘게 오는 메일함도 나아가게(#6921). */
+export const OUTLOOK_MIN_WINDOW_SEC = 300;
+const minWindow = (app: string): number => (app === "outlook" ? OUTLOOK_MIN_WINDOW_SEC : MIN_WINDOW_SEC);
 /** 구간 끝이 «지금» 인 판은 계획 시각보다 이만큼 앞에서 멈춘다 — 늦게 색인된 글을 다음 판이 다시 본다(같은 좌표라 행은 안 는다). */
 export const NOW_MARGIN_SEC = 60;
 /** 아웃룩은 더 넉넉히 — 검색으로 찾으므로 갓 온 메일이 색인될 시간을 준다(색인이 얼마나 늦는지는 재지 못했다). 구간 끝이 이 안이면 «지금» 으로 본다. */
@@ -174,6 +179,8 @@ export interface PlannedUnit {
   edited_at?: string | null;
   /** 확인 읽기 단위 — 저장된 글과 맞춰 보기만 한다(저장·위치 이동 없음). */
   proof?: boolean;
+  /** (#6921) 아웃룩 — 지난 판들이 이어서 못 연 메일(id 의 해시)과 그 횟수(outlook-parse outlookVerdict). */
+  unopened?: Record<string, number>;
   /**
    * #4744 슬랙 — 구간의 스레드 글 검색으로 «옛 스레드의 새 답글» 도 읽는다(어느 검색 도구로: public = slack_search_public · private =
    *  slack_search_public_and_private). 이 칸이 있는 계획만 검색까지 다 읽어야 «다 읽음» 이다(배포 전에 세운 계획은 종전대로 판정한다).
@@ -243,10 +250,10 @@ export function validUnitRef(app: string, ref: string): boolean {
 const WINDOW_MAX: Readonly<Record<string, number>> = { slack: SLACK_WINDOW_SEC, gmail: GMAIL_WINDOW_SEC, outlook: OUTLOOK_WINDOW_SEC };
 const windowMax = (app: string): number => (Object.hasOwn(WINDOW_MAX, app) ? WINDOW_MAX[app] : 0);
 
-/** 저장된 구간 길이 — 1시간 이상 · 앱의 최대 미만의 정수만(최대면 칸을 안 쓴다). 아니면 null. */
+/** 저장된 구간 길이 — 1시간(아웃룩은 5분) 이상 · 앱의 최대 미만의 정수만(최대면 칸을 안 쓴다). 아니면 null. */
 export function storedSpan(app: string, cursor: Record<string, unknown> | null): number | null {
   const s = cursor?.span;
-  return typeof s === "number" && Number.isInteger(s) && s >= MIN_WINDOW_SEC && s < windowMax(app) ? s : null;
+  return typeof s === "number" && Number.isInteger(s) && s >= minWindow(app) && s < windowMax(app) ? s : null;
 }
 
 const epochSec = (iso: string | null | undefined): number | null => {
@@ -390,6 +397,7 @@ export function pickUnitsForRun(assigned: readonly AssignedLike[], opts: { now: 
       read_at: u.read_at ?? null,
       ...(u.app === "notion" ? { edited_at: typeof u.cursor?.edited_at === "string" ? u.cursor.edited_at : null } : {}),
       ...(u.app === "slack" ? { search: slackSearchScope(u.kind) } : {}),
+      ...(u.app === "outlook" && u.cursor?.unopened ? { unopened: unopenedOf(u.cursor.unopened) } : {}),
     }));
 }
 
@@ -532,8 +540,13 @@ export interface UnitHarvest {
   lastItemAt: string | null;
   /** 제 모양이 아닌 결과 수(오류 문구 · 형식이 바뀐 글) — 하나라도 있으면 끝까지 읽은 것이 아니다. 같은 인자로 다시 불러 제 모양을 받은 것은 빼고 센다. */
   unparsed: number;
-  /** 못 다 읽었는데 구간을 더 줄일 수 없다(이미 1시간) — 같은 자리에 머문다. 화면·기록이 사람에게 보이게 센다. */
+  /** 못 다 읽었는데 구간을 더 줄일 수 없다(이미 1시간 · 아웃룩은 5분) — 같은 자리에 머문다. 화면·기록이 사람에게 보이게 센다. */
   stuck: boolean;
+  /** (#6921) 아웃룩 — 몇 통만 안 열려 구간을 줄이지 않고 머문다(stuck 과 함께 참이다). */
+  held?: true;
+  /** (#6921) 아웃룩 — 정한 횟수만큼 이어서 안 열려 이번에 건너뛴 메일 수 · 그 가운데 가장 늦게 받은 시각. */
+  skipped: number;
+  skippedAt: string | null;
   /**
    * #4744 글 빈도 표본 — 다 읽은 판에서 «계획 구간(시작 ~ 끝)에 올라온 글 수 · 구간 길이 · 구간 끝»(epoch 초). 못 다 읽었으면 null
    *  (모자란 판의 글 수는 빈도를 낮춰 잡는다). 노션은 구간 대신 «지난번 읽은 뒤 새로 고쳐졌나»(0 · 1)를 지난번 읽은 시각부터 계획 시각까지로 센다.
@@ -658,7 +671,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
   for (const u of units) {
     byUnit.set(u.id, {
       items: [], reads: 0, primaryRead: false, complete: false, why: null, nextCursor: null, advanced: false, lastItemAt: null, unparsed: 0, stuck: false, sample: null,
-      oldThreads: { found: 0, read: 0 }, gone: 0,
+      oldThreads: { found: 0, read: 0 }, gone: 0, skipped: 0, skippedAt: null,
     });
     seen.set(u.id, new Map());
   }
@@ -710,6 +723,8 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
   const boxes = new Set(caps.filter((c) => c.connector === OUTLOOK_CONNECTOR && c.tool === "get_me").map(outlookMailbox));
   const outlookUnit = boxes.size === 1 ? units.find((u) => u.app === "outlook" && boxes.has(u.ref)) : undefined;
   const outlookCaps: { searches: Capture[]; opened: Capture[] } = { searches: [], opened: [] };
+  const outlookFailed = (opts.failed ?? []).filter((c) => c.connector === OUTLOOK_CONNECTOR);
+  let outlookOdd = false;   // 검색의 답을 못 풀었다(안 열린 메일은 outlookVerdict 가 따로 센다)
   const push = <T>(m: Map<number, T[]>, id: number, v: T) => { if (!m.has(id)) m.set(id, []); m.get(id)!.push(v); };
   //  같은 인자로 다시 부른 호출이 제 모양을 받았으면 앞의 실패(속도 제한 등)는 «못 풂» 으로 세지 않는다.
   const badKeys = new Map<number, Set<string>>(), okKeys = new Map<number, Set<string>>();
@@ -724,9 +739,11 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       if (c.tool === "get_me") continue;
       byUnit.get(outlookUnit.id)!.reads++;
       const search = c.tool === "outlook_email_search";
-      if (!(search ? parseOutlookSearch(c).wellFormed : parseOutlookMessage(c))) { bad(outlookUnit, c); continue; }
-      good(outlookUnit, c);
+      //  제 모양이 아닌 답도 넘긴다 — 안 열린 메일의 셈과 폴더 이름의 확인이 그 답을 본다(없는 폴더 이름은 오류 글이 오는 것이 맞다).
       (search ? outlookCaps.searches : outlookCaps.opened).push(c);
+      if (search && c.input.folderName === OUTLOOK_NO_FOLDER) continue;
+      if (search ? parseOutlookSearch(c).wellFormed : parseOutlookMessage(c)) good(outlookUnit, c);
+      else { bad(outlookUnit, c); if (search) outlookOdd = true; }
     } else if (c.tool === "slack_read_channel") {
       const r = parseSlackChannelMessages(c);
       const u = slackUnit(r.channel?.id ?? str(c.input.channel_id));
@@ -827,7 +844,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
     }
   }
 
-  const outlook = outlookUnit ? outlookVerdict(outlookUnit, outlookCaps.searches, outlookCaps.opened) : null;
+  const outlook = outlookUnit ? outlookVerdict(outlookUnit, outlookCaps.searches, outlookCaps.opened, outlookFailed) : null;
   if (outlookUnit && outlook) {
     byUnit.get(outlookUnit.id)!.primaryRead = outlook.primary;
     for (const m of outlook.keep) put(outlookUnit, outlookItem(m, { instance: outlookUnit.instance || "default", mailbox: outlookUnit.ref }));
@@ -882,7 +899,7 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       h.why = h.unparsed ? "풀지 못한 결과" : !pages.some((p) => p.inPlan) ? (pages.length ? "계획과 다른 검색어" : "검색을 안 함")
         : !ch.done ? "쪽을 끝까지 못 읽음" : missing.length ? `스레드 ${missing.length}개를 못 펼침` : null;
     } else if (u.app === "outlook") {
-      h.why = h.unparsed ? "풀지 못한 결과" : outlook ? outlook.why : "메일함을 확인하지 못함";
+      h.why = outlookOdd ? "풀지 못한 결과" : outlook ? outlook.why : "메일함을 확인하지 못함";
     } else if (u.app === "notion") {
       h.why = h.unparsed ? "풀지 못한 결과" : !notionOk.has(u.id) ? "페이지를 못 읽음" : null;
     } else {
@@ -910,11 +927,23 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       const pos = end != null && end > start ? (u.app === "slack" ? `${end}.000000` : end) : here;
       h.nextCursor = { [key]: pos, ...(grown ? { span: grown } : {}) };
       h.advanced = pos !== here;
+      if (u.app === "outlook" && outlook?.skipped.length) {
+        const last = Math.max(...outlook.skipped.map((x) => x.received ?? 0));
+        h.skipped = outlook.skipped.length;
+        h.skippedAt = last ? new Date(last).toISOString() : null;
+      }
     } else {
       const cur = (u.until != null ? Math.floor(Number(u.until)) : plannedAt ?? start + max) - start;
-      h.nextCursor = { [key]: here, span: Math.max(MIN_WINDOW_SEC, Math.floor(Math.min(cur, max) / 2)) };
+      const min = minWindow(u.app);
+      const unopened = u.app === "outlook" && outlook && Object.keys(outlook.unopened).length ? { unopened: outlook.unopened } : {};
       h.advanced = false;
-      h.stuck = cur <= MIN_WINDOW_SEC;
+      if (u.app === "outlook" && outlook?.held && h.why === outlook.why) {
+        h.nextCursor = { [key]: here, ...(u.span ? { span: u.span } : {}), ...unopened };
+        h.stuck = h.held = true;
+      } else {
+        h.nextCursor = { [key]: here, span: Math.max(min, Math.floor(Math.min(cur, max) / 2)), ...unopened };
+        h.stuck = cur <= min;
+      }
     }
   }
   const lk = harvestLinkedReads(strayCaps, units, byUnit, opts.links ?? [], plannedAt);
@@ -1051,12 +1080,19 @@ export function behindAfter(app: string, nextCursor: Record<string, unknown> | n
  *  다 읽었다(complete — 밀림·표본) · 못 다 읽었다(incomplete — 구간을 줄였나 · 더 못 줄이나). 노션처럼 다음 위치가 없는(구간을 안 줄인)
  *  «못 다 읽음» 은 shrunk:false 다 — 주기 판정이 곧바로가 아니라 물러서기로 보낸다(곧바로 다시 읽어도 같은 결과다).
  */
-export function readNoteOf(u: Pick<PlannedUnit, "app">, h: Pick<UnitHarvest, "reads" | "complete" | "nextCursor" | "stuck" | "sample">,
+export function readNoteOf(u: Pick<PlannedUnit, "app">,
+  h: Pick<UnitHarvest, "reads" | "complete" | "nextCursor" | "stuck" | "sample"> & Partial<Pick<UnitHarvest, "why" | "held" | "skipped" | "skippedAt">>,
   opts: { blocked: boolean; nowMs: number }): ReadNote {
   if (!h.reads && !h.nextCursor) return { outcome: "unread" };
   if (opts.blocked) return { outcome: "blocked" };
-  if (h.complete) return { outcome: "complete", behind: behindAfter(u.app, h.nextCursor, opts.nowMs), sample: h.sample };
-  return { outcome: "incomplete", shrunk: h.nextCursor != null, stuck: h.stuck };
+  if (h.complete) {
+    return { outcome: "complete", behind: behindAfter(u.app, h.nextCursor, opts.nowMs), sample: h.sample, ...(h.skipped ? { skipped: { count: h.skipped, last: h.skippedAt ?? null } } : {}) };
+  }
+  return {
+    outcome: "incomplete", shrunk: h.nextCursor != null && !h.held, stuck: h.stuck,
+    //  (#6921) 멈춘 까닭을 단위에 남겨 화면이 보인다 — 아웃룩만(다른 앱은 실행 기록의 «더 줄일 수 없는 단위» 그대로다).
+    ...(u.app === "outlook" && h.stuck ? { halted: h.why ?? "못 다 읽음" } : {}),
+  };
 }
 
 /**

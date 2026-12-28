@@ -17,6 +17,8 @@ import {
   CLAUDE_COLLECT_APPS, COLLECT_APPS, harvestListing, harvestUnits, judgeProof, planAppsOk, readNoteOf, validUnitRef, type CollectPlan, type PlannedLink, type PlannedUnit,
 } from "./collect-plan.js";
 import { canonicalCoord, MAIL_APPS, normalizeListing } from "./unit-plan.js";
+import { unopenedOf } from "./outlook-parse.js";
+import { mailMark, settleMailIds, type MailMark } from "./outlook-same.js";
 import { extractAppLinks, linkKey } from "./link-plan.js";
 import { recordLinks, storeLinkedReads, type LinkedStoreResult } from "./link-store.js";
 import { advanceUnitCursor, recordUnitListing, storeUnitItems } from "./unit-store.js";
@@ -56,8 +58,11 @@ export function toIngestPlan(mode: unknown, raw: unknown): IngestPlan | null {
   }).map((u): PlannedUnit => {
     //  #4744 스레드 글 검색은 슬랙 단위의 아는 값만(모르는 값이면 검색 없는 계획으로 판정한다 — 배포 전 계획과 같다).
     const s: unknown = u.search;
-    const { search: _s, ...rest } = u;
-    return { ...rest, proof: (u as { proof?: unknown }).proof === true, ...(u.app === "slack" && (s === "public" || s === "private") ? { search: s } : {}) };
+    const { search: _s, unopened, ...rest } = u;
+    return {
+      ...rest, proof: (u as { proof?: unknown }).proof === true, ...(u.app === "slack" && (s === "public" || s === "private") ? { search: s } : {}),
+      ...(u.app === "outlook" && unopened ? { unopened: unopenedOf(unopened) } : {}),
+    };
   }) : [];
   //  #4744 이 판에 실은 링크 — 모양이 맞는 것만(노션 uuid · 슬랙 채널 + 스레드 ts).
   const links = Array.isArray(p.links) ? p.links.filter((l): l is PlannedLink => {
@@ -90,6 +95,8 @@ export interface IngestUnitResult {
   old_threads?: { found: number; read: number; unsearched?: boolean };
   /** #4744 «없는 스레드»(thread_not_found)라 읽을 것이 없던 스레드 수. */
   gone_threads?: number;
+  /** (#6921) 아웃룩 — 여러 번 안 열려 이번에 건너뛴 메일 수. */
+  skipped?: number;
 }
 
 export interface IngestResult {
@@ -108,6 +115,10 @@ export interface IngestResult {
   unsearched?: number;
   /** 맡겼는데 이 판이 안 읽은 단위 · 구간을 더 줄일 수 없는데 못 다 읽은 단위(같은 자리에 머문다). */
   unread?: number; stuck?: number;
+  /** (#6921) 여러 번 안 열려 건너뛴 아웃룩 메일 수. */
+  skipped?: number;
+  /** (#6921) 직접 실행 — Claude 에 연결한 아웃룩 메일함이 라이블리 이메일과 다르거나(other) 그 주소를 확인하지 못해(unknown) 읽지 않았다. */
+  mailbox?: "other" | "unknown";
   partial?: boolean;
   per_unit?: IngestUnitResult[];
   /** #4744 링크 따라 읽기 — 저장한 글에서 찾아 적은 링크 수 · 링크로 읽은 문서(그 문서의 단위에 넣은 결과) · 받지 않은 링크 쪽 읽기(상한 넘음 등). */
@@ -185,26 +196,22 @@ async function ingestListing(member: string, app: string, caps: Capture[], trunc
 
 /**
  * (#6921) 같은 메일이 두 줄이 되지 않게 — 아웃룩 메일 id 는 읽은 길(마이크로소프트 API 수집기 · AI 계정의 커넥터)과 옮긴 폴더에 따라 달라질 수
- *  있다. 메일의 internetMessageId 로 **이 단위에 이미 이어진** 자료를 찾아 그 좌표를 쓰고, 한 판 안에서도 한 통으로 합친다(나에게 보낸 메일은
- *  보낸 편지함과 받은 편지함에 한 통씩 있다). 다른 단위의 자료는 보지 않는다 — 같은 메일을 받은 두 사람의 메일함을 합치지 않게.
+ *  있다. internetMessageId 가 같은 자료를 **이 단위에 이미 이어진 것**에서 찾아, 보낸 사람 · 제목 · 시각까지 같은 메일이면 그 좌표를 쓴다
+ *  (outlook-same settleMailIds). 다른 단위의 자료는 보지 않는다 — 같은 메일을 받은 두 사람의 메일함을 합치지 않게.
  */
-export async function settleMailCoords(unitId: number, items: RawItem[]): Promise<RawItem[]> {
-  const midOf = (it: RawItem): string => String((it.fields as Record<string, unknown> | undefined)?.internetMessageId ?? "");
-  const mids = [...new Set(items.map(midOf).filter(Boolean))];
+export async function settleMailCoords(unitId: number, items: RawItem[], mailbox: string): Promise<RawItem[]> {
+  const marks = items.map(mailMark);
+  const mids = [...new Set(marks.map((m) => m.mid).filter(Boolean))];
   if (!mids.length) return items;
   const r = await itemsPool.query(
-    `SELECT s.external_id, s.fields->>'internetMessageId' AS mid FROM collect_unit_source us JOIN source s ON s.id = us.source_id
-      WHERE us.unit_id = $1 AND s.external_system = 'outlook' AND s.fields->>'internetMessageId' = ANY($2::text[]) ORDER BY s.id`, [unitId, mids]);
-  const idOf = new Map<string, string>();
-  for (const x of r.rows as Array<{ external_id: string; mid: string }>) if (!idOf.has(x.mid)) idOf.set(x.mid, x.external_id);
-  const out = new Map<string, RawItem>();
-  for (const it of items) {
-    const mid = midOf(it);
-    if (mid && !idOf.has(mid)) idOf.set(mid, it.provenance.external_id);
-    const external_id = mid ? idOf.get(mid)! : it.provenance.external_id;
-    if (!out.has(external_id)) out.set(external_id, { ...it, provenance: { ...it.provenance, external_id } });
-  }
-  return [...out.values()];
+    `SELECT s.external_id, s.title, s.occurred_at, s.fields->>'internetMessageId' AS mid, s.fields->>'author_email' AS author
+       FROM collect_unit_source us JOIN source s ON s.id = us.source_id
+      WHERE us.unit_id = $1 AND s.external_system = 'outlook' AND (s.fields->>'internetMessageId' = ANY($2::text[]) OR s.external_id = ANY($3::text[])) ORDER BY s.id`,
+    [unitId, mids, marks.map((m) => m.id)]);
+  const stored = (r.rows as Array<{ external_id: string; title: string | null; occurred_at: Date | string | null; mid: string | null; author: string | null }>).map((x): MailMark => ({
+    id: x.external_id, mid: x.mid ?? "", from: String(x.author ?? "").toLowerCase(), title: x.title ?? "", at: x.occurred_at ? new Date(x.occurred_at).getTime() : NaN,
+  }));
+  return settleMailIds(items, stored, mailbox.toLowerCase());
 }
 
 const PROOF_REASON: Record<ProofResult, string> = {
@@ -224,7 +231,7 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
     plannedAt: plan.planned_at ?? null, links: plan.links ?? [], failed: failedCaps, requirePrimary: direct,
   });
   const per: IngestUnitResult[] = [];
-  let stored = 0, inserted = 0, unparsed = 0, failed = 0, incomplete = 0, unread = 0, stuck = 0, proofPassed = 0, proofFailed = 0, proofHeld = 0, unsearched = 0;
+  let stored = 0, inserted = 0, unparsed = 0, failed = 0, incomplete = 0, unread = 0, stuck = 0, skipped = 0, proofPassed = 0, proofFailed = 0, proofHeld = 0, unsearched = 0;
   //  이 사람 기준 보호 단위 — 확인되지 않은 사람의 판은 저장된 글과 맞춰 봐야 넣을 수 있다(가짜 글을 남의 비공개 대화에 끼워 넣지 못하게).
   const guard = await guardsByUnitId(member, units.map((u) => u.id));
   for (const u of units) {
@@ -289,7 +296,7 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
     try {
       let refused = 0;
       if (markRead && h.items.length) {
-        const items = u.app === "outlook" ? await settleMailCoords(u.id, h.items) : h.items;
+        const items = u.app === "outlook" ? await settleMailCoords(u.id, h.items, u.ref) : h.items;
         const r = await storeUnitItems(u.id, items, { member, directProvider: direct ? provider : undefined });
         refused = direct ? r.refused : 0;
         row.stored = r.stored; row.inserted = r.inserted; row.conflicts = r.conflicts; row.failed = r.failed;
@@ -299,16 +306,20 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
       //   «마지막 글 시각» 도 그대로 둔다 — 수집기에서 넘어온 단위(위치 칸이 빔)는 그 시각이 곧 다음 시작점이다.
       const blocked = truncated ? "원문이 잘림" : row.failed ? `저장 실패 ${row.failed}건` : refused ? "자료 저장 권한이 바뀌었습니다" : null;
       if (refused && row.complete) { row.complete = false; incomplete++; }
+      //  (#6921) 아웃룩은 한 통도 저장하지 못하고 다 읽지도 못한 판을 «읽음» 으로 적지 않는다 — 연결 화면이 그 시각으로 «연결됨» 을 말한다.
+      const settled = u.app !== "outlook" || row.complete || row.stored > 0;
       const a = await advanceUnitCursor(u.id, { member, provider }, {
         cursor: blocked ? null : h.nextCursor,
-        readAt: new Date(now), lastItemAt: blocked || !markRead ? null : h.lastItemAt, markRead: markRead && !refused,
+        readAt: new Date(now), lastItemAt: blocked || !markRead ? null : h.lastItemAt, markRead: markRead && !refused && settled,
       });
       if (!a.ok) row.reason = a.reason;
       else if (blocked) row.reason = blocked;
       row.cursor_moved = a.ok && !blocked && markRead && h.advanced;
-      row.window_shrunk = a.ok && !blocked && !h.complete && h.nextCursor != null;
-      row.stuck = row.window_shrunk && h.stuck;
+      const stayed = a.ok && !blocked && !h.complete && h.nextCursor != null;
+      row.window_shrunk = stayed && !h.held;
+      row.stuck = stayed && h.stuck;
       if (row.stuck) stuck++;
+      if (a.ok && !blocked && row.complete && h.skipped) { row.skipped = h.skipped; skipped += h.skipped; }
       //  #4744 다음 확인 시각 — 지금 담당의 판만 쓴다(noteUnitRead 가 다시 판정한다 — 담당이 바뀌었으면 이 판이 건 임대만 푼다).
       row.next = await scheduleNote(u.id, readNoteOf(u, h, { blocked: !!blocked, nowMs: now }), now, by);
     } catch (e) {
@@ -337,10 +348,10 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
   return {
     links: { recorded, linked: linkedRes, stray: linkStray },
     state: anyRead ? "done" : "failed", mode: "collect", units: units.length, stored, inserted, stray, unparsed, failed, incomplete, unread, stuck,
-    proof_passed: proofPassed, proof_failed: proofFailed, proof_held: proofHeld, ...(unsearched ? { unsearched } : {}),
+    proof_passed: proofPassed, proof_failed: proofFailed, proof_held: proofHeld, ...(unsearched ? { unsearched } : {}), ...(skipped ? { skipped } : {}),
     //  확인이 필요한 판 — 못 다 읽음 · 못 풂 · 저장 실패 · 잘림 · 맡긴 단위를 안 읽음 · 요청 안 한 그릇을 읽음(모델이 지시를 벗어남) ·
-    //   검색을 못 써 옛 스레드를 못 찾음(#4744).
-    partial: incomplete > 0 || unparsed > 0 || failed > 0 || truncated || unread > 0 || stray > 0 || unsearched > 0, per_unit: per,
+    //   검색을 못 써 옛 스레드를 못 찾음(#4744) · 안 열리는 메일을 건너뜀(#6921).
+    partial: incomplete > 0 || unparsed > 0 || failed > 0 || truncated || unread > 0 || stray > 0 || unsearched > 0 || skipped > 0, per_unit: per,
     ...(anyRead ? {} : { error: "맡긴 단위를 하나도 읽지 않았다" }),
   };
 }

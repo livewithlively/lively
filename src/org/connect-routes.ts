@@ -56,6 +56,8 @@ export interface ConnectRoute {
    *   본인이 껐든 아니든 blocked 다(다시 켜도 쓸 수 없는 길에 «내가 꺼 둔 길 · 다시 켜기» 를 내밀지 않는다).
    */
   off_reason?: OffReason;
+  /** (#6921) connected 인데 자료가 모이지 않는 까닭과 사람에게 할 말 — 아웃룩의 Claude 길만(collect/outlook-trouble). */
+  trouble?: { code: "mailbox" | "mailbox-unknown" | "stuck"; text: string };
   /**
    * (#5040) collecting 인데 자동 수집이 멈췄다 — 수집기는 켜져 있지만 그 주기 잡이 연속 실패로 자동 정지됐다.
    *  상태는 collecting 그대로 둔다(길 순위·권하는 길은 바뀌지 않는다). 화면과 스킬은 이걸 보고 «모으는 중» 대신 멈춤과

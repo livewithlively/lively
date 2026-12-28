@@ -59,7 +59,8 @@ export interface GateStats { calls: number; retried: number; failed: number; fai
 /** harvestUnits가 판정에 쓰는 고정 낱말과 실패 코드만 원문 파일에 넣는다. */
 function captureError(tool: string, failure: Extract<CallResult, { ok: false }>): string {
   if (tool === "slack_read_thread" && /\bthread_not_found\b/.test(failure.error)) return "thread_not_found";
-  if ((tool === "slack_search_public" || tool === "slack_search_public_and_private")
+  //  아웃룩 — 잠깐의 고장을 «그런 폴더가 없다» 는 답으로 읽지 않게(outlook-parse 의 폴더 이름 확인).
+  if ((tool === "slack_search_public" || tool === "slack_search_public_and_private" || tool === "outlook_email_search")
     && /rate.?limit|time[ds]?.?out|internal_error|fatal_error|unavailable|temporar|\b5\d\d\b/i.test(failure.error)) return "unavailable";
   return failure.code;
 }

@@ -110,6 +110,7 @@ export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
     ? { linked: appLinked({ ...a, routes: mine }), direct: mine.some((r) => r.kind === 'app' && (r.state === 'connect' || r.state === 'reconnect')) } : null;
   return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a),
     ...(v.collectionOff ? { collectionOff: v.collectionOff, act: v.button ?? undefined } : {}),
+    ...((a.routes ?? []).some((r) => !!r?.trouble && r.trouble.text === v.word) ? { act: v.button ?? undefined } : {}),
     direct: (a.app !== 'github' || browser) && directConnect(a), ai: aiRouteHarness(a), aiRoutes, ...(own ? { own } : {}),
     ...(face ? { icon: face.icon, pane: GOOGLE_PANE } : {}) };
 }
@@ -1344,6 +1345,9 @@ export const TEAM_SUB = '팀이 연결함 · 바로 씁니다';
  */
 export function fixWord(word: string): string {
   const w = String(word ?? '');
+  if (/이메일과 다릅니다/.test(w)) return '다른 계정이 연결돼 있어요';
+  if (/이메일 주소를 확인하지 못/.test(w)) return '메일 주소를 확인하지 못했어요';
+  if (/이어서 모으지 못/.test(w)) return '메일을 못 모으고 있어요';
   if (/다시 (로그인|연결)/.test(w)) return '다시 로그인이 필요해요';
   if (/멈췄/.test(w)) return '자동 수집이 멈췄어요';
   return w;

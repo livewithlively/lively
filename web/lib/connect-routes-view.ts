@@ -18,11 +18,13 @@ export type RouteState =
  * stalled — (#5040) collecting 인데 자동 수집이 연속 실패로 멈췄다(서버 org/connect-routes.ts). «모으는 중» 이라 말하지 않는다.
  * provider — (#5999) ai 길의 제공자. 없으면 Claude · 'chatgpt' 면 구성원 ChatGPT 계정에 연결해 둔 앱의 길(켜진 워크스페이스에서만 온다).
  * ai_connect_url — (ChatGPT 길) ChatGPT 웹에서 그 앱을 붙이는 화면 주소(서버가 준 것만 연다 · 없을 수 있다).
+ * trouble — (#6921) 연결은 됐는데 자료가 모이지 않는 까닭. 서버가 사람에게 할 말(text)까지 준다.
  * off_reason — 꺼진 길의 까닭. blocked = 관리자가 끔 · unknown = 설정을 못 읽음 · member = (#5999 · 2026-12-14) **내가** 꺼 둠(다시 켤 수 있다).
  */
 export interface RouteIn {
   kind: RouteKind; state: RouteState; ai_app?: string; connection_only?: boolean; provider?: 'chatgpt'; ai_collect?: true; needs?: 'claude_login' | 'chatgpt_login';
   off_reason?: 'blocked' | 'unknown' | 'member'; stalled?: true; ai_connect_url?: string;
+  trouble?: { code: 'mailbox' | 'mailbox-unknown' | 'stuck'; text: string };
 }
 
 export interface RegistrationIn {
@@ -293,6 +295,7 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
       if (r.stalled) return { blockedNote, word: '자동 수집이 멈췄습니다. 원인을 확인하고 다시 켜 주세요', button: '원인 보기', bucket: 'half' };
       return { blockedNote, word: `${name}${r.kind === 'ai' ? '로' : '으로'} 모으는 중`, button: null, bucket: 'on' };
     case 'connected':
+      if (r.trouble) return { blockedNote, word: r.trouble.text, button: '원인 보기', bucket: 'half' };
       //  (#6539) 라이블리 앱 길도 «연결됨» 일 수 있다(모으지 않는 구글 캘린더 줄) — 받침에 맞춰 «앱으로» 라 쓴다.
       return { blockedNote, word: `${name}${r.kind === 'ai' ? '로' : '으로'} 연결됨`, button: null, bucket: 'on' };
     case 'set_scope':
@@ -398,7 +401,7 @@ export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_
   if (isChatgptRoute(r)) return chatgptStateText(r, L);
   switch (r.state) {
     case 'collecting': return r.stalled ? '자동 수집이 멈췄습니다. 같은 오류가 반복되어 자동으로 껐습니다.' : '모으고 있습니다.';
-    case 'connected': return `Claude에 ${aiName(r, L)} 커넥터가 연결돼 있습니다.`;
+    case 'connected': return r.trouble?.text ?? `Claude에 ${aiName(r, L)} 커넥터가 연결돼 있습니다.`;
     case 'set_scope': return '수집이 꺼져 있습니다.';
     case 'reconnect': return r.kind === 'ai' ? `Claude에서 ${aiName(r, L)} 커넥터에 다시 로그인해야 합니다.` : '다시 로그인해야 합니다.';
     case 'register': {

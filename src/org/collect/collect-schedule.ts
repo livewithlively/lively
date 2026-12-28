@@ -182,6 +182,8 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
     if (!allowed) return { ...res, skipped: "policy" };
     const { dueAssignments } = await import("./unit-store.js");
     const directSeat = await import("../../terminal/direct-collect-seat.js").then((m) => m.directCollectionAvailable());
+    //  (#6921) 앱 갈래(아웃룩)는 «나만» 축이 켜진 곳에서만 모은다 — 꺼진 동안 띄우면 거절(409)이고, 거절은 물러서기를 남기지 않아 틱마다 되풀이된다.
+    const scopeOn = await import("../../v6/visibility-axes.js").then((m) => m.axisOn("source")).catch(() => false);
     const groups = new Map<string, Map<string, LaneDueGroup>>();
     const addDue = (member: string, lane: Lane, units: number, oldestDueMs: number): void => {
       const routes = groups.get(member) ?? new Map<string, LaneDueGroup>();
@@ -196,7 +198,7 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
       for (const d of due) {
         if (!collectsApp(provider, d.app) || !validUnitRef(d.app, d.ref)) continue;
         const lane = laneOf(provider, [d.app]);
-        if (lane.app && !directSeat) continue;   // 직접 읽을 자리가 없는 배포 — 띄워도 거절된다
+        if (lane.app && !(directSeat && scopeOn)) continue;   // 직접 읽을 자리가 없거나 공개범위를 적용하지 않는 배포 — 띄워도 거절된다
         addDue(d.member, lane, 1, d.due_since_ms);
         res.due_units++;
       }

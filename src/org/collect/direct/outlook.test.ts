@@ -15,20 +15,30 @@
 //   W3 구간 밖 메일은 열지 않는다(양 끝은 넣는다) · 열어 보니 구간 밖이면 버린다
 //   ── D 받지 않는 폴더 ──
 //   D1 지운 편지함 · 정크의 메일은 열지도 저장하지도 않는다(같은 id · 글자가 다른 id)      D2 id 가 아예 다르면 폴더 id 로 뺀다      D3 임시 보관 메일
-//   D4 폴더 하나라도 못 찾으면 저장 0건 · 위치 그대로      D5 폴더의 메일을 열지 못해 폴더 id 를 모르면 저장 0건
+//   D4 폴더 하나라도 못 찾으면 저장 0건 · 위치 그대로      D5 폴더의 메일을 열지 못해 폴더 id 를 모르면 저장 0건 · 그 폴더의 다른 메일로 알아본다
+//   D6 폴더 검색이 비면 그대로 믿지 않는다 — 구간 없이 찾아 메일이 오면 믿고, 그것도 비면 없는 폴더 이름이 오류로 올 때만 믿는다
+//   D7 폴더 검색이 구간의 메일을 전부 뺐으면 없는 폴더 이름으로 확인한다(이름을 무시하고 다 주는 도구면 저장하지 않되 다 읽었다고도 하지 않는다)
 //   ── E 빈 결과 · 실패 ──
 //   E1 조용한 구간 — 한 통짜리 검색으로 확인하면 다 읽음      E2 확인 검색도 비면 못 다 읽음      E3 메일 하나 실패 → 나머지 저장 · 못 다 읽음
 //   E4 모양이 다른 결과 → 못 푼 결과 · 저장 0건      E5 검색 실패 → 폴더 검색 · 열기 0건
+//   ── G 안 열리는 메일 · 멈춤 ──
+//   G1 다른 메일은 열리는데 그 메일만 안 열리면 세고 같은 구간에 머문다(구간을 줄이지 않는다 · 물러섰다 다시)
+//   G2 정한 횟수에 닿으면 그 메일만 건너뛰고 앞으로 간다 · 건너뛴 수가 남는다 · 다시 열리면 저장하고 세던 것을 버린다
+//   G3 구간에 그 메일뿐이면 다른 메일을 하나 열어 본다 — 그것도 안 열리면 세지 않는다 · 확인용 메일은 저장하지 않는다
+//   G4 시도하지 못한 메일(마감 등)이 섞이면 세지 않고 구간을 줄인다      G5 최소 구간 300초 — 그보다 짧게는 못 줄이고 멈춘 것으로 적는다
 //   ── R 자료 ──
 //   R1 좌표 · 칸이 마이크로소프트 API 커넥터(connectors/outlook.ts)와 같다      R2 이어 붙은 JSON 풀이
+//   R3 같은 메일 — internetMessageId 만 같으면 합치지 않는다(보낸 사람 · 제목 · 시각까지 같아야 한다)
 import assert from "node:assert/strict";
 import { toRawItem } from "../../../connectors/outlook.js";
 import {
-  PAGES_PER_UNIT, collectPrompt, collectsApp, directOnlyApp, harvestListing, harvestUnits, pickUnitsForRun, unitInstruction, unitWindow, validUnitRef,
+  MIN_WINDOW_SEC, OUTLOOK_MIN_WINDOW_SEC, PAGES_PER_UNIT, collectPrompt, collectsApp, directOnlyApp, harvestListing, harvestUnits, pickUnitsForRun, readNoteOf, storedSpan,
+  unitInstruction, unitWindow, validUnitRef,
   type AssignedLike, type CollectPlan, type PlannedUnit,
 } from "../collect-plan.js";
 import { readCapture, type Capture, type CaptureFile } from "../connector-parse.js";
-import { jsonObjects, OUTLOOK_PROBE_ARGS } from "../outlook-parse.js";
+import { jsonObjects, OUTLOOK_NO_FOLDER, OUTLOOK_SKIP_AFTER, outlookProbeArgs } from "../outlook-parse.js";
+import { mailMark, settleMailIds } from "../outlook-same.js";
 import { AppStop, DIRECT_TOOLS, makeGate, RunStop } from "./access.js";
 import { callResultOf, captureToolName, failed, type CallResult, type ChannelApp } from "./channel.js";
 import { directJob } from "./job.js";
@@ -59,16 +69,21 @@ const mail = (x: string, o: Args = {}): Args => ({
 });
 const ME = { id: "u1", displayName: "Me", mail: "Me@Example.com", userPrincipalName: "me_example.com#EXT#@tenant.onmicrosoft.com" };
 
-/** 대본 — me · search(폴더 이름 또는 "") · probe · read(id). {__err} 는 실패. 안 준 것은 기본값(내 주소 · 빈 폴더 · 그 id 의 메일). */
-interface Script { me?: Args; search?: (folder: string, a: Args, n: number) => unknown; probe?: unknown; read?: (x: string) => unknown }
+/**
+ * 대본 — me · search(폴더 이름 또는 "") · probe(구간 없는 확인 검색 — 전체) · folderProbe(같은 것 — 폴더마다) · noFolder(없는 폴더 이름) · read(id).
+ *  {__err} 는 실패. 안 준 것은 기본값(내 주소 · 구간에는 빈 폴더 · 폴더마다 옛 메일 한 통 · 없는 폴더는 오류 · 그 id 의 메일).
+ */
+interface Script { me?: Args; search?: (folder: string, a: Args, n: number) => unknown; probe?: unknown; folderProbe?: (folder: string) => unknown; noFolder?: unknown; read?: (x: string) => unknown }
+const OLD = "2025-01-01T00:00:00Z";
 async function play(s: Script, p: CollectPlan = plan(), mailbox: string | null = BOX) {
   const calls: Array<[string, Args]> = [], files: CaptureFile[] = [], appCodes: Record<string, string> = {};
   const nth = new Map<string, number>();
   const answer = (tool: string, a: Args): unknown => {
     if (tool === "get_me") return s.me ?? ME;
     if (tool === "read_resource") { const x = String(a.uri).slice(uri("").length); return s.read ? s.read(x) : mail(x); }
-    if (a.afterDateTime === OUTLOOK_PROBE_ARGS.afterDateTime) return s.probe ?? page([hit(id(9999), "2025-01-01T00:00:00Z")]);
     const folder = String(a.folderName ?? "");
+    if (folder === OUTLOOK_NO_FOLDER) return s.noFolder ?? { __err: "NOT_FOUND: folder" };
+    if (a.afterDateTime === outlookProbeArgs().afterDateTime) return folder ? (s.folderProbe ? s.folderProbe(folder) : page([hit(id(folder === "Junk Email" ? 9001 : 9002), OLD)])) : s.probe ?? page([hit(id(9999), OLD)]);
     nth.set(folder, (nth.get(folder) ?? 0) + 1);
     return s.search ? s.search(folder, a, nth.get(folder)!) : [];
   };
@@ -168,6 +183,7 @@ await t("W1 구간의 인자 — 모든 폴더 · 정렬 칸 없음 · 다 읽�
   assert.deepEqual(r.calls, [
     ["get_me", {}], ["outlook_email_search", WINDOW],
     ["outlook_email_search", { folderName: "Deleted Items", ...WINDOW }], ["outlook_email_search", { folderName: "Junk Email", ...WINDOW }],
+    ["outlook_email_search", outlookProbeArgs("Deleted Items")], ["outlook_email_search", outlookProbeArgs("Junk Email")],
     ["read_resource", { uri: uri(id(1)) }], ["read_resource", { uri: uri(id(2)) }],
   ]);
   assert.deepEqual([r.h.complete, r.h.why, r.h.nextCursor, r.h.primaryRead, r.h.unparsed, r.ids], [true, null, { after: UNTIL }, true, 0, [id(1), id(2)]]);
@@ -232,13 +248,42 @@ await t("D5 폴더의 메일을 열지 못해 폴더를 모르면 저장 0건 ·
   assert.deepEqual([none.ids, none.h.complete], [[], false]);
   const second = await play({ search: s, read: (x) => (x === id(90) ? { __err: "gone" } : mail(x, { parentFolderId: x === id(91) ? "folder-deleted" : "folder-inbox" })) });
   assert.deepEqual([second.ids, second.h.complete], [[id(1)], true]);
+  //  구간 안의 지운 메일이 하나도 안 열려도 그 폴더의 옛 메일로 폴더 id 를 안다 — 지운 편지함의 메일은 여전히 저장하지 않는다.
+  const older = await play({ search: withFolders([hit(id(1)), hit(id(2))], { "Deleted Items": page([hit(id(90))], { totalResultCount: 1 }) }),
+    read: (x) => (x === id(90) ? { __err: "gone" } : mail(x, { parentFolderId: x === id(1) ? "folder-inbox" : "folder-deleted" })) });
+  assert.deepEqual([older.ids, older.h.complete], [[id(1)], true]);
+});
+await t("D6 폴더 검색이 비면 그대로 믿지 않는다 — 그 폴더에서 메일을 받아 본 적이 있거나, 모르는 이름은 오류로 온다는 것을 확인했을 때만 저장한다", async () => {
+  const search = main(page([hit(id(1))], { totalResultCount: 1 }));
+  const seen = await play({ search });
+  assert.deepEqual([seen.folders, seen.ids, seen.h.complete], [["", "Deleted Items", "Junk Email", "Deleted Items", "Junk Email"], [id(1)], true], "두 폴더에서 옛 메일이 왔다 — 더 묻지 않는다");
+  const junkEmpty = (f: string): unknown => (f === "Junk Email" ? page([], { totalResultCount: 0 }) : page([hit(id(9002), OLD)]));
+  const refused = await play({ search, folderProbe: junkEmpty });
+  assert.deepEqual([refused.folders.at(-1), refused.ids, refused.h.complete, refused.h.unparsed], [OUTLOOK_NO_FOLDER, [id(1)], true, 0], "정크가 정말 비어 있다");
+  const words = await play({ search, folderProbe: junkEmpty, noFolder: "Folder not found" });
+  assert.deepEqual([words.ids, words.h.complete, words.h.unparsed], [[id(1)], true, 0], "오류 글이 결과로 와도 빈 결과와는 다르다");
+  for (const noFolder of [[], [""], page([], { totalResultCount: 0 }), page([hit(id(5), OLD)]), { __err: "request timed out" }, { __err: "Error 503: service unavailable" }]) {
+    const r = await play({ search, folderProbe: junkEmpty, noFolder });
+    assert.deepEqual([r.opened, r.ids, r.h.complete, r.h.nextCursor], [[], [], false, { after: SINCE, span: 43200 }], JSON.stringify(noFolder).slice(0, 60));
+  }
+  for (const probe of [{ __err: "boom" }, "Some other text"]) {
+    const r = await play({ search, folderProbe: () => probe });
+    assert.deepEqual([r.ids, r.h.complete], [[], false], "확인 검색이 실패하면 아직 모른다");
+  }
+});
+await t("D7 폴더 검색이 구간의 메일을 전부 뺐으면 폴더 이름을 알아들었는지 확인한다", async () => {
+  const all = page([hit(id(1)), hit(id(2))], { totalResultCount: 2 });
+  const gone = await play({ search: withFolders([hit(id(1)), hit(id(2))], { "Deleted Items": all }) });
+  assert.deepEqual([gone.folders.includes(OUTLOOK_NO_FOLDER), gone.ids, gone.h.complete], [true, [], true], "정말 다 지운 메일이다");
+  const ignored = await play({ search: (_f) => all, folderProbe: () => all, noFolder: all });
+  assert.deepEqual([ignored.ids, ignored.h.complete], [[], false], "이름을 무시하는 도구 — 다 지운 메일이라고 적고 넘어가지 않는다");
 });
 
 // ═══ E ═══
 await t("E1 조용한 구간 — 한 통짜리 검색으로 «찾기가 된다» 를 확인하면 다 읽음 · 폴더는 안 찾는다", async () => {
   for (const empty of [[], [""], page([], { totalResultCount: 0 })]) {
     const r = await play({ search: main(empty) });
-    assert.deepEqual(r.calls, [["get_me", {}], ["outlook_email_search", WINDOW], ["outlook_email_search", { ...OUTLOOK_PROBE_ARGS }]]);
+    assert.deepEqual(r.calls, [["get_me", {}], ["outlook_email_search", WINDOW], ["outlook_email_search", outlookProbeArgs()]]);
     assert.deepEqual([r.h.complete, r.h.nextCursor, r.ids], [true, { after: UNTIL }, []], JSON.stringify(empty));
   }
 });
@@ -251,7 +296,7 @@ await t("E2 확인 검색도 비었거나 실패하면 빈 구간을 «다 읽�
 await t("E3 메일 하나를 못 열면 나머지는 저장하고 못 다 읽음 · 다른 메일이 와도 그 메일로 치지 않는다", async () => {
   for (const bad of [{ __err: "boom" }, mail(id(1)), { id: id(2), subject: "본문 칸이 없다", receivedDateTime: IN, isDraft: false }]) {
     const r = await play({ search: main(page([hit(id(1)), hit(id(2))], { totalResultCount: 2 })), read: (x) => (x === id(2) ? bad : mail(x)) });
-    assert.deepEqual([r.ids, r.h.complete, r.h.nextCursor], [[id(1)], false, { after: SINCE, span: 43200 }]);
+    assert.deepEqual([r.ids, r.h.complete, r.h.advanced], [[id(1)], false, false]);
   }
 });
 await t("E4 모양이 다른 검색 결과 → 못 푼 결과 · 저장 0건", async () => {
@@ -262,7 +307,65 @@ await t("E4 모양이 다른 검색 결과 → 못 푼 결과 · 저장 0건", a
 });
 await t("E5 검색이 실패하면 더 부르지 않는다", async () => {
   const r = await play({ search: main({ __err: "boom" }) });
-  assert.deepEqual([r.calls.length, r.h.reads > 0 && r.h.complete, r.ids], [2, false, []]);
+  assert.deepEqual([r.calls.length, r.h.complete, r.h.primaryRead, r.ids], [2, false, false, []]);
+});
+
+// ═══ G ═══
+const pair = main(page([hit(id(1)), hit(id(2))], { totalResultCount: 2 }));
+const only = main(page([hit(id(2))], { totalResultCount: 1 }));
+const badTwo = (x: string): unknown => (x === id(2) ? { __err: "boom" } : mail(x));
+/** 저장된 위치로 다음 판의 단위를 세운다 — 저장 단계가 cursor 를 통째로 적고 다음 계획이 그것을 읽는다. */
+const nextUnit = (cursor: Record<string, unknown> | null): PlannedUnit => pickUnitsForRun([assigned({ cursor })], { now: PLANNED * 1000 })[0];
+await t("G1 그 메일만 안 열리면 세고 그 구간에 머문다 — 구간을 줄이지 않고 물러선다", async () => {
+  for (const bad of [{ __err: "boom" }, { __err: "request timed out" }, { id: id(2), subject: "본문 칸이 없다", receivedDateTime: IN, isDraft: false }]) {
+    const r = await play({ search: pair, read: (x) => (x === id(2) ? bad : mail(x)) });
+    const { unopened, ...where } = r.h.nextCursor as { unopened: Record<string, number> };
+    assert.deepEqual([where, Object.values(unopened), r.h.stuck, r.h.held, r.h.skipped], [{ after: SINCE }, [1], true, true, 0]);
+    assert.ok(!JSON.stringify(unopened).includes(id(2).slice(0, 12)), "메일 id 를 그대로 적지 않는다");
+    assert.deepEqual(readNoteOf(UNIT, r.h, { blocked: false, nowMs: PLANNED * 1000 }), { outcome: "incomplete", shrunk: false, stuck: true, halted: "메일 1통을 못 읽음" });
+    assert.deepEqual(nextUnit(r.h.nextCursor).unopened, unopened, "다음 계획이 센 것을 잇는다");
+  }
+});
+await t("G2 정한 횟수에 닿으면 그 메일만 건너뛰고 앞으로 간다 · 그 전에 열리면 저장한다", async () => {
+  let cursor: Record<string, unknown> | null = { after: SINCE };
+  const seen: Array<[boolean, number, number]> = [];
+  for (let n = 1; n <= OUTLOOK_SKIP_AFTER; n++) {
+    const u = nextUnit(cursor);
+    assert.deepEqual([u.since, u.until], [String(SINCE), String(UNTIL)], "같은 구간을 다시 본다");
+    const r = await play({ search: pair, read: badTwo }, plan(u));
+    seen.push([r.h.complete, r.h.skipped, r.ids.length]);
+    cursor = r.h.nextCursor;
+  }
+  assert.deepEqual(seen, [...Array.from({ length: OUTLOOK_SKIP_AFTER - 1 }, () => [false, 0, 1]), [true, 1, 1]]);
+  assert.deepEqual(cursor, { after: UNTIL }, "앞으로 갔고 세던 것은 버린다");
+  const { nextCursor } = (await play({ search: pair, read: badTwo })).h;
+  const healed = await play({ search: pair }, plan(nextUnit(nextCursor)));
+  assert.deepEqual([healed.ids, healed.h.complete, healed.h.skipped, healed.h.nextCursor], [[id(1), id(2)], true, 0, { after: UNTIL }]);
+});
+await t("G3 구간에 그 메일뿐이면 다른 메일을 하나 열어 보고, 그것도 안 열리면 세지 않는다", async () => {
+  const one = await play({ search: only, read: badTwo });
+  assert.deepEqual([one.opened, one.ids, Object.values(one.h.nextCursor!.unopened as object), one.h.held], [[id(2), id(9999)], [], [1], true], "확인용 메일은 저장하지 않는다");
+  const down = await play({ search: only, read: () => ({ __err: "boom" }) });
+  assert.deepEqual([down.h.complete, down.h.nextCursor, down.h.held], [false, { after: SINCE, span: 43200 }, undefined], "열기 전체가 고장이면 메일 탓이 아니다");
+  const last = nextUnit({ after: SINCE, unopened: Object.fromEntries(Object.keys(one.h.nextCursor!.unopened as object).map((k) => [k, OUTLOOK_SKIP_AFTER - 1])) });
+  const still = await play({ search: only, read: () => ({ __err: "boom" }) }, plan(last));
+  assert.deepEqual([still.h.complete, still.h.skipped, still.h.nextCursor!.unopened], [false, 0, last.unopened], "세던 것은 그대로 둔다");
+  const skip = await play({ search: only, read: badTwo }, plan(last));
+  assert.deepEqual([skip.h.complete, skip.h.skipped, skip.ids], [true, 1, []]);
+});
+await t("G4 시도하지 못한 메일이 섞이거나 쪽을 다 못 읽었으면 세지 않고 구간을 줄인다", async () => {
+  const r = await play({ search: pair, read: badTwo });
+  const untried = harvestUnits(r.caps.filter((c) => c.error == null), [UNIT], { plannedAt: PLANNED, requirePrimary: true }).byUnit.get(7)!;
+  assert.deepEqual([untried.complete, untried.held, untried.nextCursor], [false, undefined, { after: SINCE, span: 43200 }]);
+  const more = await play({ search: main(page([hit(id(1)), hit(id(2))], { moreResults: true })), read: badTwo });
+  assert.deepEqual([more.h.held, more.h.nextCursor], [undefined, { after: SINCE, span: 43200 }]);
+});
+await t("G5 최소 구간은 300초 — 바쁜 시간도 잘게 나눠 나아가고, 그보다 못 줄이면 멈춘 것으로 적는다 · 지메일은 그대로 한 시간", async () => {
+  assert.deepEqual([OUTLOOK_MIN_WINDOW_SEC, storedSpan("outlook", { span: 300 }), storedSpan("outlook", { span: 299 }), storedSpan("gmail", { span: 300 }), storedSpan("gmail", { span: MIN_WINDOW_SEC })], [300, 300, null, null, 3600]);
+  const busy = main(page([hit(id(1))], { moreResults: true }));
+  const at = async (span: number) => { const { h } = await play({ search: busy }, plan({ ...UNIT, until: String(SINCE + span), span })); return [h.nextCursor, h.stuck]; };
+  assert.deepEqual(await at(3600), [{ after: SINCE, span: 1800 }, false]);
+  assert.deepEqual(await at(300), [{ after: SINCE, span: 300 }, true]);
 });
 
 // ═══ R ═══
@@ -282,6 +385,26 @@ await t("R2 이어 붙은 JSON — 글 속 괄호 · 따옴표 · 줄바꿈에 �
   assert.deepEqual(jsonObjects(`${JSON.stringify(a)}\n${JSON.stringify(a, null, 2)}${JSON.stringify({})}`), [a, a, {}]);
   assert.deepEqual(jsonObjects(" \n"), []);
   for (const bad of [`${JSON.stringify(a)}{"x":`, `안내 ${JSON.stringify(a)}`, `${JSON.stringify(a)},${JSON.stringify(a)}`, "[]", "null", "{]}"]) assert.equal(jsonObjects(bad), null, bad);
+});
+
+await t("R3 같은 메일 — internetMessageId 만 같으면 합치지 않는다", () => {
+  const item = (external_id: string, o: { mid?: string; from?: string; at?: string; title?: string; body?: string } = {}) => ({
+    type: "message" as const, provenance: { category: "messenger" as const, system: "outlook", instance: "default", external_id }, title: o.title ?? "견적", body: o.body ?? external_id,
+    actor: { external_id: o.from ?? "kim@example.com", email: o.from ?? "kim@example.com" }, occurred_at: o.at ?? "2026-12-18T09:00:00.000Z", fields: { internetMessageId: o.mid ?? "<m@x>" },
+  });
+  const settle = (items: ReturnType<typeof item>[], stored: ReturnType<typeof item>[] = []) => settleMailIds(items, stored.map(mailMark), BOX).map((x) => [x.provenance.external_id, x.body]);
+  assert.deepEqual(settle([item("B")], [item("A")]), [["A", "B"]], "같은 메일이면 저장된 좌표로");
+  assert.deepEqual(settle([item("A"), item("B")]), [["A", "A"]], "한 판 안의 두 통도 한 통으로");
+  for (const other of [{ from: "attacker@example.com" }, { at: "2026-12-18T09:00:05.000Z" }, { title: "다른 제목" }]) {
+    assert.deepEqual(settle([item("B", other)], [item("A")]), [["B", "B"]], `저장된 메일을 덮지 않는다 ${JSON.stringify(other)}`);
+    assert.deepEqual(settle([item("A"), item("B", other)]), [["A", "A"], ["B", "B"]], `조용히 빠지지 않는다 ${JSON.stringify(other)}`);
+  }
+  //  나에게 보낸 메일 — 보낸 편지함과 받은 편지함의 시각이 몇 초 다르다. 남이 보낸 메일에는 이 너그러움을 주지 않는다.
+  const me = { from: BOX }, later = { from: BOX, at: "2026-12-18T09:00:05.000Z" };
+  assert.deepEqual(settle([item("A", me), item("B", later)]), [["A", "A"]]);
+  assert.equal(settle([item("A", me), item("B", { from: BOX, at: "2026-12-18T09:10:00.000Z" })]).length, 2);
+  assert.deepEqual(settle([item("B")], [item("A"), item("B")]), [["B", "B"]], "제 좌표로 이미 저장된 메일은 옮기지 않는다");
+  assert.equal(settle([item("A", { mid: "" }), item("B", { mid: "" })]).length, 2, "internetMessageId 가 없으면 합치지 않는다");
 });
 
 console.log(`\n${pass} passed`);

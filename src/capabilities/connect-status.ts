@@ -305,6 +305,14 @@ export function markStalled(routes: ConnectRoute[], stalled: ReadonlyArray<Stall
   return routes.map((r) => r.state === "collecting" && r.kind !== "ai" ? { ...r, stalled: true as const } : r);
 }
 
+/** (#6921) 연결된 아웃룩의 Claude 길에 «왜 안 모이나» 를 싣는다 — 못 읽으면 종전대로. */
+async function withOutlookTrouble(app: string, routes: ConnectRoute[], member: string): Promise<ConnectRoute[]> {
+  const at = app === "outlook" ? routes.findIndex((r) => r.kind === "ai" && !r.provider && r.state === "connected" && !r.connection_only) : -1;
+  if (at < 0) return routes;
+  const trouble = await import("../org/collect/outlook-trouble.js").then((m) => m.outlookTrouble(member)).catch(() => null);
+  return trouble ? routes.map((r, i) => (i === at ? { ...r, trouble } : r)) : routes;
+}
+
 /**
  * (#4970 길) 내 커넥터 기록 → 이름별 상태. 순수. 기록의 앱 이름은 claude.ai 가 보여 주는 이름 그대로다(Slack · Gmail · Google Drive —
  *  schema/member-ai-connector 머리말 «우리 앱 키로 바꾸지 않는다, 매핑은 읽는 쪽의 몫»). 그래서 대소문자를 접어 두고,
@@ -408,7 +416,8 @@ const orgConnectStatus: Capability = {
     "ai_collect=true 면 이 계정에 연결한 앱으로 수집 가능하고, collecting 이면 지금 그 계정이 담당한다 · needs=chatgpt_login 이면 ChatGPT 로그인부터 · ai_connect_url = ChatGPT 웹에서 그 앱을 붙이는 화면 주소(있을 때만) / " +
     "off 면 off_reason=blocked(관리자가 끔)·unknown(설정을 못 읽음 — 관리자가 껐다고 말하지 않는다)·" +
     "member(이 사람이 가져오기에서 이 길을 꺼 두었다 — 그 사람의 AI 계정으로 이 앱을 모으지 않는다. 대신 켜지 말고 그 사실을 알린다. 사람이 켜 달라고 하면 me_connect_route_set — 켜면 응답의 warning 대로 다시 켰다고 알린다) / " +
-    "collecting 인데 stalled=true 면 자동 수집이 멈췄다(연속 실패로 자동 정지 — «모으는 중» 이라 말하지 않는다)) · " +
+    "collecting 인데 stalled=true 면 자동 수집이 멈췄다(연속 실패로 자동 정지 — «모으는 중» 이라 말하지 않는다) / " +
+    "trouble{code·text} 이 있으면 연결은 됐지만 자료가 모이지 않는다 — text 를 그대로 알린다) · " +
     "stalled_collectors[]{id·label·note}(멈춘 수집기와 그 이유 — 원인을 고친 뒤 org_collector_upsert {id, enabled:true} 로 다시 켠다) · " +
     "recommended(권하는 길의 자리) · blocked_before(그 앞의 막힌 길) · registration(앱 등록 안내 — 라이블리 앱 길이 register·ask_admin 일 때만) · " +
     "can_edit_registration(셀프호스트에서 등록한 앱을 이 사람이 보고 바꾸고 지울 수 있나 — org_connect_registration · org_connect_unregister) · " +
@@ -487,7 +496,7 @@ const orgConnectStatus: Capability = {
         const note = [...stalled.map((s) => s.note), p.note].filter(Boolean).join(" ") || null;
         return {
           ...common, app_ready: p.app_ready, me_connected: p.me_connected, collecting: p.collecting, next, note,
-          routes: markStalled(d.routes, stalled), recommended: d.recommended, blocked_before: d.blocked_before, ...(registration ? { registration } : {}),
+          routes: await withOutlookTrouble(a.app, markStalled(d.routes, stalled), user.userId), recommended: d.recommended, blocked_before: d.blocked_before, ...(registration ? { registration } : {}),
           can_edit_registration: canEditRegistration, stalled_collectors: stalled,
           ...(routeChoice ? { route_choice: routeChoice } : {}),
         };

@@ -10,11 +10,12 @@ import {
 } from "../collect-plan.js";
 import {
   gmailMailbox, gmailSearchPage, isGmailSearch, parseGmailMessages, parseNotionFetch, parseNotionList, parseSlackChannelList, parseSlackChannelMessages, parseSlackSearch,
-  parseSlackThread, type Capture,
+  parseSlackThread, readCapture, type Capture,
 } from "../connector-parse.js";
 import { PLANNED_LINKS_PER_RUN, SAME_APP_LINKS_PER_UNIT, extractAppLinks, plannedLinkInstruction, type AppLink } from "../link-plan.js";
 import {
-  OUTLOOK_PROBE_ARGS, OUTLOOK_SKIP_FOLDERS, outlookMailbox, outlookNextArgs, outlookPlan, outlookSearchArgs, parseOutlookMessage, parseOutlookSearch,
+  OUTLOOK_SKIP_FOLDERS, outlookMailbox, outlookNextArgs, outlookPlan, outlookProbeArgs, outlookSearchArgs, parseOutlookMessage, parseOutlookSearch,
+  type OutlookHit, type OutlookMsg,
 } from "../outlook-parse.js";
 import type { CollectProvider } from "../run-provider.js";
 import { AppStop, type ReadIo, type ReadResult } from "./access.js";
@@ -154,9 +155,9 @@ async function outlookBox(io: ReadIo, mailbox: string | null): Promise<void> {
   io.keep(r);
 }
 
-/** 전체 검색 → (비었으면) 한 통짜리 확인 검색 · (있으면) 받지 않는 폴더 검색 → 남은 메일을 하나씩 연다. 무엇을 여는지는 저장 단계와 같은 함수가 정한다. */
+/** 전체 검색 → (비었으면) 확인 검색 · (있으면) 받지 않는 폴더 검색 → 남은 메일을 하나씩 연다. 무엇을 더 묻고 여는지는 저장 단계와 같은 함수가 정한다. */
 async function outlookUnit(io: ReadIo, u: PlannedUnit, noteRead: NotePrimaryRead): Promise<void> {
-  const searches: Capture[] = [];
+  const searches: Capture[] = [], failed: Capture[] = [];
   const search = async (folder?: string): Promise<FailCode | null> => {
     const r = await pages(io, "outlook", "outlook_email_search", outlookSearchArgs(u, folder), {
       cursor: outlookNextArgs, max: PAGES_PER_UNIT, next: (c) => parseOutlookSearch(c).outCursor,
@@ -164,20 +165,42 @@ async function outlookUnit(io: ReadIo, u: PlannedUnit, noteRead: NotePrimaryRead
     searches.push(...r.caps);
     return r.failure;
   };
+  const once = async (args: Record<string, unknown>): Promise<OutlookHit[]> => {
+    const r = await io.call("outlook", "outlook_email_search", args);
+    if (r.capture) { searches.push(r.capture); return parseOutlookSearch(r.capture).hits; }
+    const c = readCapture(r.file);
+    if (c) failed.push(c);
+    return [];
+  };
+  const open = async (h: OutlookHit): Promise<OutlookMsg | null> => {
+    const r = await io.call("outlook", "read_resource", { uri: h.uri });
+    return r.capture ? parseOutlookMessage(r.capture) : null;
+  };
   const failure = await search();
   const pagesRead = searches.map(parseOutlookSearch);
   noteRead(failure ?? (pagesRead.some((p) => p.wellFormed) ? null : "other"));
   if (failure || pagesRead.some((p) => !p.wellFormed)) return;
-  if (!pagesRead.some((p) => p.hits.length)) { await io.call("outlook", "outlook_email_search", { ...OUTLOOK_PROBE_ARGS }); return; }
-  if (!outlookPlan(u, searches).sorted) for (const folder of OUTLOOK_SKIP_FOLDERS) if (await search(folder)) return;
-  const plan = outlookPlan(u, searches);
-  for (const h of plan.open) await io.call("outlook", "read_resource", { uri: h.uri });
-  for (const s of plan.samples) {
-    for (const h of s.hits) {
-      const r = await io.call("outlook", "read_resource", { uri: h.uri });
-      if (r.capture && parseOutlookMessage(r.capture)?.folderId) break;
+  if (!pagesRead.some((p) => p.hits.length)) { await once(outlookProbeArgs()); return; }
+  let plan = outlookPlan(u, searches, failed);
+  if (!plan.sorted) {
+    for (const folder of OUTLOOK_SKIP_FOLDERS) if (await search(folder)) return;
+    //  폴더 검색의 답을 믿어도 되는지 — 폴더마다의 확인, 그다음 없는 이름의 확인(많아야 두 번 묻는다).
+    for (let n = 0; n < 2; n++) {
+      plan = outlookPlan(u, searches, failed);
+      for (const args of plan.ask) await once(args);
     }
+    plan = outlookPlan(u, searches, failed);
   }
+  let read = 0, lost = 0;
+  for (const h of plan.open) if (await open(h)) read++; else lost++;
+  const folderOf = async (hits: readonly OutlookHit[]): Promise<boolean> => {
+    for (const h of hits) { const m = await open(h); if (m) read++; if (m?.folderId) return true; }
+    return false;
+  };
+  //  구간 안의 지운 메일이 안 열리면 그 폴더의 다른 메일로 폴더 id 를 안다.
+  for (const s of plan.samples) if (!await folderOf(s.hits)) await folderOf((await once(outlookProbeArgs(s.folder))).filter((h) => !s.hits.some((x) => x.key === h.key)));
+  //  하나도 안 열렸으면 그 메일 탓인지 열기가 고장인지 모른다 — 구간 밖의 메일을 하나 열어 가른다(저장하지 않는다).
+  if (lost && !read) for (const h of await once(outlookProbeArgs())) if (!plan.open.some((x) => x.key === h.key) && await open(h)) break;
 }
 
 // ── 목록 실행 ────────────────────────────────────────────────────────────────
