@@ -37,13 +37,13 @@ import { createServer as createHttpServer } from "node:http";
 import { browserLogin } from "./browser-login.mjs";   // #6004 [브라우저에서 로그인] — 브라우저에 된 로그인을 넘겨받는다(코드 · 승인 단추 없음)
 import { exchangeCode, grantToken, sessionCookieExpiry, ACCOUNT_COOKIE } from "./app-first.mjs";   // #5965 계정 서버의 앱 창구 — 로그인 넘겨받기 · 워크스페이스 토큰 받기
 import { upgradeRoute, exchangeGatewayCode, probeGatewayLogin, sameMember, sessionBind, bindMatches, upgradeErrorText, GATEWAY_LOGIN_PATH, GATEWAY_SESSION_COOKIE } from "./gateway-login.mjs";   // #6238 토큰으로 열린 창을 사람 로그인으로
-import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME, externalLinkUrl, openLinkPlan, accountSwitchPlan, takeHash, TAKE_TTL_MS } from "./deep-link.mjs";    // #5965 lively:// — 웹의 «앱에서 열기»
+import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME, externalLinkUrl, openLinkPlan, accountSwitchPlan, sameAccount, takeHash, TAKE_TTL_MS } from "./deep-link.mjs";    // #5965 lively:// — 웹의 «앱에서 열기»
 import { detectHarnesses, HARNESS_ORDER } from "./harness-detect.mjs";
 import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploadAiLogin, toolsWith, LOGIN_URL_ORIGIN, aiLoginFlow, createAiLoginSlot, sameLoginTarget } from "./ai-login-local.mjs";   // #6015 이 컴퓨터에서 받는 AI 로그인(ChatGPT 를 기기 코드 없이)
 import { AI_TOOL_ON_CONNECT, parseAiToolArg, ensureAiTool } from "./ai-login-local.mjs";   // #6220 가져오기의 [연결] 이 그 AI 도구를 깐다(Claude Code)
 import { AI_LOGIN_PC, PC_LOGIN_POKE, parseAiPcLoginArg, aiPcLoginFlow, runPcAiLogin, pcLoginStatus, signOutPcAi } from "./ai-login-local.mjs";
 import { gatewayAdvice } from "./gateway-input.mjs";
-import { appReady, signedInOf, windowSyncPlan, SIGNIN_TOP, SIGNIN_OPENING_MS, startupLogin, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
+import { appReady, signedInOf, windowSyncPlan, SIGNIN_TOP, SIGNIN_OPENING_MS, startupLogin, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, loginBouncePlan, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
   computerStateOf, computerLinkView, nodeRegistrationParts, harnessWiredFrom, aiToolWireConfirmSpec, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine, kitUpdateConfirmSpec, nodeStartConfirmSpec,
   cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, repairSetupKit, doctorReport, kitUpdateReport, updateCheckStatus,
@@ -1530,6 +1530,41 @@ async function accountSessionLost() {
   await refreshState();                                                 // → 로그인이 풀렸으면 syncWindows 가 화면을 내리고 로그인 창을 띄운다
   if (!signedInOf(state)) showSignIn();
 }
+/** 화면이 로그인 화면으로 가려 할 때(web-shell.loginBouncePlan) — 앱이 맡았으면 true, 종전대로 브라우저에 맡기면 false. */
+let reentering = null, reenteredAt = 0;
+function loginBounced(wc) {
+  const plan = reentering ? "join" : loginBouncePlan({ account: !!state.accountLoggedIn, gateway: selectedGatewayUrl, loaded: !!appLoaded.url, last: reenteredAt, now: Date.now() });
+  if (plan === "external") return false;
+  if (plan === "ignore") return true;
+  if (plan === "stop") {
+    const line = `로그인을 확인하지 못했습니다 (${shownUrl(selectedGatewayUrl)})`;
+    appLoaded = { url: null, token: null };
+    logLine({ stream: "raw", line });
+    void loadFailed(line);
+    return true;
+  }
+  const main = !!appWin && !appWin.isDestroyed() && wc === appWin.webContents;
+  if (!reentering) reentering = reenterWorkspace(main ? wc.getURL() : appWin && !appWin.isDestroyed() ? appWin.webContents.getURL() : "").finally(() => { reentering = null; });
+  //  따로 연 창(터미널 등)은 앱이 다시 들어간 뒤 그 자리에서 새로 싣는다.
+  if (!main) void reentering.then((ok) => { if (ok && !wc.isDestroyed()) wc.reload(); });
+  return true;
+}
+/** 보던 워크스페이스에 계정 세션으로 다시 들어간다 — 보던 자리(해시)를 지킨다. 들어갔으면 true. */
+async function reenterWorkspace(from) {
+  const gw = selectedGatewayUrl, id = workspaceIdFor(gw);
+  if (!id) { showAccountHome(); return false; }
+  let hash = null;
+  try { const u = new URL(from); if (u.origin === webOrigin(gw) && u.hash.length <= 500 && /^#\/[A-Za-z0-9_./?:=&%+-]+$/.test(u.hash)) hash = u.hash; } catch { /* 보던 자리를 모른다 */ }
+  appLoginArmed = appLoginGateway === gw;
+  try { await enterWorkspaceInApp(id, hash); reenteredAt = Date.now(); return true; }
+  catch (err) {
+    if (err && (err.code === "session" || err.code === "superseded")) return false;   // 로그인 창으로 갔거나 뒤의 입장이 이어 간다
+    if (err && err.code === "refused") { showAccountHome(); void enterFailed(err, null); return false; }
+    appLoaded = { url: null, token: null };
+    void loadFailed(String((err && err.message) || err));
+    return false;
+  }
+}
 /**
  * 낡은 화면 자가복구 (#1841) — 창이 다시 보일 때 게이트웨이 자산 세대가 바뀌었으면 다시 싣는다.
  *
@@ -2038,6 +2073,8 @@ app.on("web-contents-created", (_e, wc) => {
       });
       return;
     }
+    //  화면이 로그인이 풀렸다며 계정 서버의 로그인 화면으로 간다 — 브라우저를 열지 않고 앱이 다시 들어간다(#6924).
+    if (selectedGatewayUrl !== cloudUrl() && accountLoginNavigation(url, webOrigin(cloudUrl())) && !wc.getURL().startsWith("file:") && loginBounced(wc)) { e.preventDefault(); return; }
     const t = openTargetFor(url, selectedGatewayUrl || state.gatewayUrl);
     if (t === "child" && !wc.getURL().startsWith("file:")) return;
     e.preventDefault();
@@ -2410,10 +2447,13 @@ async function dropAccountSession() {
  *  안 지우면 새 계정으로 로그인한 뒤에도 앞사람의 워크스페이스 화면이 그 세션으로 열린다(같이 쓰는 컴퓨터).
  *  들어가 있던 곳의 기록도 버린다 — 다음 입장이 새 계정으로 다시 세션을 만든다.
  */
-async function switchAccountSession(ses) {
-  await dropCloudCookies(["lively_sess"]);
-  enteredWorkspaces.clear();
-  appLoaded = { url: null, token: null };
+async function switchAccountSession(ses, { same = false } = {}) {
+  //  같은 계정이면 계정 세션만 새것으로 바꾼다(#6924). 워크스페이스 세션을 지우면 떠 있는 화면이 로그인이 풀린 줄 알고 로그인 화면으로 간다.
+  if (!same) {
+    appLoaded = { url: null, token: null };   // 쿠키보다 먼저 — 지우는 사이 옛 화면이 청하는 로그인을 무시하게(loginBouncePlan)
+    await dropCloudCookies(["lively_sess"]);
+    enteredWorkspaces.clear();
+  }
   accountEmail = null; accountEmailFor = null;
   await plantAccountSession(ses);
 }
@@ -2606,7 +2646,7 @@ async function routeDeepLink(link) {
       const before = state.accountLoggedIn ? accountEmail : null;
       if (x.ok) {
         try {
-          await switchAccountSession(x.session);
+          await switchAccountSession(x.session, { same: sameAccount(before, x.account.email) });
           await refreshState();
           exchanged = !!state.accountLoggedIn;
         } catch { exchanged = false; }

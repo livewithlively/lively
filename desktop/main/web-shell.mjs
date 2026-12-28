@@ -111,6 +111,24 @@ export function openTargetFor(url, gatewayUrl) {
   return origin && u.origin === origin ? "child" : "external";
 }
 
+/** 앱 안에서 다시 들어간 뒤 이 시간 안에 또 로그인 화면으로 보내지면 되풀이하지 않는다. */
+export const REENTER_GAP_MS = 30_000;
+/**
+ * 워크스페이스 화면이 401 을 받아 계정 서버의 로그인 화면으로 가려 한다(web/core.ts showGate) — 앱이 무엇을 할지 (#6924).
+ *  종전에는 바깥 주소로 보고 시스템 브라우저를 열었다. 브라우저에 로그인이 살아 있으면 앱에서 보던 화면이 브라우저에 떴다.
+ *  - "external" 회사 서버에 직접 로그인한 판 — 앱이 다시 들어갈 계정 세션이 없다(종전 그대로)
+ *  - "ignore"   로그아웃했거나 계정을 바꾸는 중이다 — 내려갈 옛 화면의 요청이다
+ *  - "reenter"  계정 세션으로 그 워크스페이스에 다시 들어간다
+ *  - "stop"     방금 다시 들어갔는데 또 왔다 — 되풀이하지 않고 사유를 말한다
+ * @param {{ account:boolean, gateway:string|null, loaded:boolean, last:number, now:number }} o
+ *  account = 계정 세션으로 로그인했나 · gateway = 계정으로 보는 워크스페이스 · loaded = 앱이 싣기로 한 화면이 있나 · last = 마지막으로 다시 들어간 때
+ */
+export function loginBouncePlan({ account, gateway, loaded, last = 0, now }) {
+  if (!gateway) return account ? "ignore" : "external";
+  if (!loaded) return "ignore";
+  return last && now - last < REENTER_GAP_MS ? "stop" : "reenter";
+}
+
 /**
  * 로그인돼 있나 — **한 자리**(#5965 2026-12-07 결정 «창은 하나»). 창 선택·트레이·앱 주소가 전부 이걸 본다.
  *
