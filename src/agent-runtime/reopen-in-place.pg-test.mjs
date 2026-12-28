@@ -375,6 +375,13 @@ try {
     for (const s of all) { await until("또 엶",()=>heard(s,"create").length===2); await reopened(s); await until("다 닿음",async()=>(await box(s)).every(r=>["sent","delivered"].includes(r.status))); assert.deepEqual((await box(s)).filter(r=>r.status==="delivered").map(r=>r.text.startsWith(REOPENED) ? "안내" : r.text),["안내","읽지 않은 말"]); }
     assert.equal(await watch.pendingWork(await boxes.resolve(all[1].id),{state:{phase:"idle",settled:true,phaseAt:Date.now()}}),false,"줄에서 치운 안내를 하던 일로 센다");
   });
+  test("N38 그 컴퓨터가 적어 둔 까닭이 있으면 안내에서 말한다. 앞서 꺼진 까닭이거나, 까닭이 없거나, 답하지 못하거나 늦으면 모른다고 하고 그대로 연다(#6975)",async()=>{
+    const at=1_000_000, said=(why,ago)=>({status:"observed",at,lastEnd:{why,at:at-ago,line:null}}), unknown=/왜 꺼졌는지는 알 수 없습니다/; // 그 컴퓨터의 시계는 어긋나 있다
+    const rows=[[()=>said("processes",5_000),/한꺼번에 띄운 프로그램이 너무 많아 꺼졌습니다/],[()=>said("memory",5_000),/메모리가 모자라 꺼졌습니다/],[()=>said("processes",600_000),unknown],[()=>({status:"observed",at}),unknown],
+      [()=>{ throw Error("실패"); },unknown],[async()=>{ await wait(8_000); return said("processes",5_000); },unknown]];
+    const all=await Promise.all(rows.map(([resources])=>live(g,{said:{resources}}))); all.forEach(vanish); await Promise.all(all.map(reopened));
+    for (const [i,s] of all.entries()) { const told=(await box(s)).filter(r=>r.text.startsWith(REOPENED)); assert.equal(told.length,1); assert.match(told[0].text,rows[i][1],"경우 "+i); assert.equal(heard(s,"create").length,1); }
+  });
   // 서로 기대지 않고 기다리는 시간이 대부분이라 함께 돌린다. 한꺼번에 다 돌리면 느린 컴퓨터에서 저마다의 기다림이 밀린다.
   await Promise.all(Array.from({length:6},async()=>{ for (let t;(t=tests.shift());) await run(t); }));
 } catch (e) { failed++; console.error("not ok",e); }
