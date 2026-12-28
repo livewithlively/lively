@@ -611,13 +611,14 @@ const sh = (cmd, args = [], { cwd = SB, allowFail = false } = {}) => {
   v = await revive({ branch: "fix/mine" });
   check("R5: .git이 다른 곳을 가리키면 거기에 등록을 만들지 않는다", !!v.err && !existsSync(outsideAdmin), JSON.stringify(v));
   //  작업 폴더가 하나도 없는 원본에서는 worktrees 폴더도 없다. 거기서 .. 로 원본의 .git 을 가리켜도 만지지 않는다.
+  //  윈도우는 없는 폴더를 지나는 .. 도 풀어 주어서, 되살리기 전에 «다른 워크트리의 등록»이라고 거절한다.
   const bare1 = join(SB, "scratch", "alone"), head1 = () => readFileSync(join(bare1, ".git", "HEAD"), "utf8"), prevDir = process.env.LIVELY_REPOS_DIR;
   sh("git", ["clone", "-q", join(SB, "origin-repo"), bare1]); sh("git", ["-C", bare1, "branch", "spare"]); const was1 = head1();
   const lone = join(SB, "scratch", "lone"); mkdirSync(lone); writeFileSync(join(lone, ".git"), `gitdir: ${join(bare1, ".git")}/worktrees/..\n`);
   process.env.LIVELY_REPOS_DIR = dirname(bare1);
   try { v = await repoWorktree(ctx(proj), { repo: "alone", path: lone, branch: "spare" }); } catch (e) { v = { err: String(e.message) }; }
   process.env.LIVELY_REPOS_DIR = prevDir;
-  check("R5: .git이 ..로 원본을 가리켜도 원본을 건드리지 않는다", /등록 자리가 아닌/.test(v.err || "") && existsSync(join(bare1, ".git", "HEAD")) && head1() === was1 && !existsSync(join(bare1, ".git", "gitdir")), JSON.stringify(v));
+  check("R5: .git이 ..로 원본을 가리켜도 원본을 건드리지 않는다", /등록 자리가 아닌|다른 워크트리의/.test(v.err || "") && existsSync(join(bare1, ".git", "HEAD")) && head1() === was1 && !existsSync(join(bare1, ".git", "gitdir")), JSON.stringify(v));
   writeGitfile(wtR, before);
   //  기본 자리가 깨져 있으면 옆자리로 비켜서면서 되살리는 방법을 알린다.
   const cwdR = join(SB, "elsewhere-broken"); mkdirSync(cwdR, { recursive: true });
