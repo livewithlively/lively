@@ -143,13 +143,13 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
   const scrollTop = bodyOld ? bodyOld.scrollTop : 0;
   replaceKids(host, el('div', { class: 'v2-sa' },
     phone ? el('div', { class: 'v2-sa-top' + (finding ? ' finding' : '') },
-      ...(finding ? [] : [el('b', { class: 'now', text: crumbs.length ? crumbs[crumbs.length - 1] : '세션 목록' }), el('span', { class: 'desc', text: String(vis.length) }), el('span', { class: 'sp' })]), ...acts)
+      ...(finding ? [] : [el('b', { class: 'now', text: crumbs.length ? crumbs[crumbs.length - 1] : '세션 목록' }), el('span', { class: 'desc', text: vis.length.toLocaleString('en-US') }), el('span', { class: 'sp' })]), ...acts)
     : el('div', { class: 'v2-sa-top' },
       el('span', { class: 'crumb', text: '세션 목록' }), el('span', { class: 'sl', text: '/' }),
       el('span', { class: 'crumb k', 'data-by': sc.by, text: byLabel }), el('span', { class: 'sl', text: '/' }),
       ...crumbs.slice(0, -1).flatMap((c) => [el('span', { class: 'crumb', text: c }), el('span', { class: 'sl', text: '/' })]),
       el('b', { class: 'now', text: crumbs.length ? crumbs[crumbs.length - 1] : '전체' }),
-      el('span', { class: 'desc', text: vis.length === inProj.length ? `${inProj.length}개` : `${vis.length}개 표시 · 전체 ${inProj.length}` })),
+      el('span', { class: 'desc', text: vis.length === inProj.length ? `${inProj.length.toLocaleString('ko-KR')}개` : `${vis.length.toLocaleString('ko-KR')}개 표시 · 전체 ${inProj.length.toLocaleString('ko-KR')}` })),
     tools,
     el('div', { class: 'v2-sa-body' },
       list,

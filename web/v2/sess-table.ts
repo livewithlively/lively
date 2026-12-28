@@ -285,7 +285,7 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
     list.append(el('div', { class: 'v2-sa-gh plain' + (pp ? ' pp' : '') + (by === 'rel' ? ' rel rel-' + g.key : '') },
       el('button', { class: 'l', type: 'button', 'aria-expanded': String(!closed), onclick: () => { if (closed) ui.closed.delete(gk); else ui.closed.add(gk); if (ui.softClosed) ui.softClosed.delete(gk); o.repaint(); } },
         el('span', { class: 'car' + (closed ? ' shut' : '') }, svgI(IC_CHEV, 'v2-sa-ic sm')),
-        el('span', { class: 'pill', text: o.groupLabel(g.key) }), el('span', { class: 'n', text: String(g.rows.length) }),
+        el('span', { class: 'pill', text: o.groupLabel(g.key) }), el('span', { class: 'n', text: g.rows.length.toLocaleString('en-US') }),
         o.groupHint ? el('span', { class: 'hint', text: o.groupHint(g.key) }) : null)));
     if (closed) continue;
     const rows = ordered(g.rows);
@@ -313,6 +313,6 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
     }
   }
   const left = Math.max(0, reachable - drawn);
-  const more = left > 0 ? el('button', { class: 'btn-text v2-bin-more', type: 'button', text: `외 ${left}개 더 보기`, onclick: () => { ui.shown += SESS_TABLE_PAGE; o.repaint(); } }) : null;
+  const more = left > 0 ? el('button', { class: 'btn-text v2-bin-more', type: 'button', text: `외 ${left.toLocaleString('ko-KR')}개 더 보기`, onclick: () => { ui.shown += SESS_TABLE_PAGE; o.repaint(); } }) : null;
   return { list, more };
 }
