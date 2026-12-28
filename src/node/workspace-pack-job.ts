@@ -240,7 +240,7 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
     const {manifest,blobs}=await lane(async()=>{
       if (api) await api.json("PUT","/begin",{root:await folderMark(root)});
       return packWorkspace(root,{tmp,cache:memory.files,limits,origins,sent:memory.repos.filter(r=>!shas(r).some(id=>lost.has(id))),
-        include:owners ? sessionRepos(owners,text(input.cwd)) : undefined});
+        include:owners ? sessionRepos(owners,text(input.cwd)) : undefined,cwd:text(input.cwd)});
     });
     let bytesSent=0;
     try {

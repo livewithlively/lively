@@ -31,6 +31,8 @@ let n=0; const box=async(node,o={})=>{ const id=`box-${P}-${++n}`, conv=randomUU
 const at=(node,attempt)=>({place:{kind:"node",id:node},attempt}), moved=(from,to)=>sql("INSERT INTO org_execution_transfer(move_id,run_ref,from_attempt,to_attempt,stage,payload) VALUES ($1,$2,$3,$4,'running',$5::jsonb)",
   [randomUUID(),from.run,from.attempt,to.attempt,JSON.stringify({id:"m",stage:"running",from,to,request:{tools:[]},created:Date.now()})]);
 const choose=async s=>assert.equal((await requestTransfer(s.id,undefined,P,{reason:"r",remaining:"이어서",tools:[],chosen:true,destination:{kind:"node",id:P+"-pc"}})).status,"reserved");
+/** 중앙에 저장한 적이 있다. */
+const kept=s=>sql("INSERT INTO org_execution_confirm(run_ref,attempt,checkpoint) VALUES ($1,$1,$2::jsonb)",[s.id,JSON.stringify({id:"확정",seal:{bytes:1}})]);
 let failed=0, hook=false; const test=async(name,f)=>{ try { await f(); console.log("ok "+name); } catch (e) { failed++; console.error("not ok "+name,e); } };
 try {
   await clean(); await sql("INSERT INTO org_member(id,display_name) VALUES ($1,$1)",[P]); await sql("INSERT INTO project(name,folder) VALUES ($1,$2)",[P,folder]);
@@ -157,13 +159,13 @@ try {
     }),
     test("휴지통에 버린 세션은 하던 일이 있어도 끊겼다고 중앙이 되살리지 않는다. 사람이 컴퓨터를 고르면 꺼내고, 고른 다음에 버린 것과 AI가 청한 이동은 꺼내지 않는다",async()=>{
       const c=await computer("-bin"), marks=async s=>(await trashMarkedIds(P,[s.id,s.conv])).length, toss=s=>trashSessions(P,[s.id,s.conv]), working=async(o={})=>{ const s=await box(c.id); await watch.onPhase(s.id,busy()); if (o.toss) await toss(s); return s; };
-      const cut=async s=>{ await sql("UPDATE org_execution_lease SET lease_until=now()-interval '5 minutes' WHERE run_ref=$1",[s.id]); return takeOver(await leaseOf(s.id)); }, [kept,tossed]=[await working(),await working({toss:true})];
-      assert.deepEqual([await cut(kept),await cut(tossed)],["unconfirmed","idle"],"버리지 않은 것은 이어받을 지점을 찾는 데까지 간다"); assert.equal(await marks(tossed),2);
+      const cut=async s=>{ await sql("UPDATE org_execution_lease SET lease_until=now()-interval '5 minutes' WHERE run_ref=$1",[s.id]); return takeOver(await leaseOf(s.id)); }, [left,tossed]=[await working(),await working({toss:true})];
+      assert.deepEqual([await cut(left),await cut(tossed)],["unconfirmed","idle"],"버리지 않은 것은 이어받을 지점을 찾는 데까지 간다"); assert.equal(await marks(tossed),2);
       const ai=await working({toss:true}), need={reason:"r",remaining:"이어서",tools:[],destination:{kind:"central"}}; assert.equal((await requestTransfer(ai.id,undefined,P,need)).status,"reserved"); assert.equal(await marks(ai),2,"AI가 청했다");
       const mine=await working({toss:true}); await choose(mine); assert.equal(await marks(mine),0); await toss(mine); await wait(300); assert.equal(await marks(mine),2,"고른 다음에 버렸다"); await choose(mine); assert.equal(await marks(mine),0,"같은 것을 다시 골랐다");
-      // 꺼진 컴퓨터의 세션. 사람이 중앙을 골랐을 때만 꺼낸다. 말은 예약된 일이 보낸 것일 수도 있다.
-      const [spoke,chose]=[await working({toss:true}),await working({toss:true})]; for (const s of [spoke,chose]) await sql("INSERT INTO org_execution_confirm(run_ref,attempt,checkpoint) VALUES ($1,$1,$2::jsonb)",[s.id,JSON.stringify({id:"확정",seal:{bytes:1}})]);
-      c.close(); await until("끊김",()=>!nodeOnline(c.id)); assert.deepEqual([await watch.promptForLost(spoke.id),await watch.promptForLost(chose.id,true)],["soon","soon"]); assert.deepEqual([await marks(spoke),await marks(chose)],[2,0]);
+      // 꺼진 컴퓨터의 세션. 사람이 컴퓨터를 골랐을 때만 꺼낸다. 말은 예약된 일이 보낸 것일 수도 있다.
+      const [spoke,chose]=[await working({toss:true}),await working({toss:true})]; for (const s of [spoke,chose]) await kept(s);
+      c.close(); await until("끊김",()=>!nodeOnline(c.id)); assert.equal(await watch.promptForLost(spoke.id),"soon"); await choose(chose); assert.deepEqual([await marks(spoke),await marks(chose)],[2,0]);
     }),
     test("답을 하던 도중 도구가 끝난 자리에서 저장을 맡으면 곧바로 답하고, 저장하는 동안 다음 도구를 붙들어 둔다. 1분 안에 또 부탁하면 남은 때를 답한다",async()=>{
       const c=await computer("-half"), row1=(conv,type,content)=>JSON.stringify({type,sessionId:conv,message:{role:type,content}})+"\n", ask=conv=>row1(conv,"user",[{type:"text",text:"긴 일"}]), use=(conv,id)=>row1(conv,"assistant",[{type:"tool_use",id,name:"Bash",input:{}}]), used=(conv,id)=>row1(conv,"user",[{type:"tool_result",tool_use_id:id,content:"끝"}]), text=new Map();
@@ -204,6 +206,16 @@ try {
       const a=await boxes.resolve(s.id); await watch.letGo(a); assert.ok(await leaseOf(s.id)); await row(s.id,"read_only",true); await watch.letGo(a); assert.equal(await leaseOf(s.id),null);
     }),
   ]);
+  // 시계를 앞으로 돌려 본다. 함께 도는 시험이 없을 때 한다.
+  await test("끊긴 컴퓨터의 세션은 고르는 동안 입력을 풀지 않고, 저장된 것이 없으면 기다리지 않고 까닭을 답한다 (#6895)",async()=>{
+    const c=await computer("-gone"), [none,never,saved]=[await box(c.id),await box(c.id),await box(c.id)]; for (const s of [never,saved]) await watch.onPhase(s.id,busy()); await kept(saved);
+    const why=()=>Promise.all([none,never,saved].map(s=>watch.strandedThere(s.id))); assert.deepEqual(await why(),[null,null,null]); c.close(); await until("끊김",()=>!nodeOnline(c.id)); assert.deepEqual(await why(),[null,null,null],"막 끊겼다. 곧 다시 붙을 수 있다");
+    const now=Date.now; Date.now=()=>now()+60_000; try { assert.deepEqual(await why(),["only-there","unconfirmed",null]); } finally { Date.now=now; }
+    // 끝난 턴이 여럿 저장되지 않았으면 사람이 정하기를 기다린다. 끊긴 것을 보고 고른 이동이 있으면 그 사람은 이미 정했다.
+    const late=await box(c.id,{recorded:false}); await sql("INSERT INTO org_execution_lease(run_ref,attempt,node_id,lease_until,state) VALUES ($1,$1,$2,now()+interval '1 minute','{\"phase\":\"idle\",\"settled\":true,\"missed\":2}') ON CONFLICT DO NOTHING",[late.id,c.id]); await kept(late);
+    assert.equal(await watch.promptForLost(late.id),"behind"); Date.now=()=>now()+60_000; try { await choose(late); } finally { Date.now=now; } assert.equal(await watch.promptForLost(late.id),"soon");
+    let end; const done=watch.whilePicking(saved.id,P,()=>new Promise(f=>{ end=f; })); await wait(400); assert.equal(await watch.trackedAt(saved.id),"moving","답하던 중에 끊겼어도 풀면 그 말이 중앙을 먼저 잡는다"); end(1); assert.equal(await done,1); assert.deepEqual(await watch.trackedAt(saved.id),{node:c.id});
+  });
 } catch (e) { failed++; console.error("not ok",e); }
 finally { for (const s of sockets) s.terminate(); await wait(200); await clean().catch(e=>console.error(e.message)); if (hook) await sql("DELETE FROM org_hook WHERE id='session-log-capture'"); server.close(); await itemsPool.end(); }
 process.exit(failed ? 1 : 0);

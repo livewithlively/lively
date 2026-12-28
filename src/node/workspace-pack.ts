@@ -15,7 +15,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpa
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { sameVolume } from "../agent-runtime/file-digest.js";
-import { fileUnit, LOOSE, OPEN_MAX, repoUnit, vectorOf, type Seen } from "../agent-runtime/folder-versions.js";
+import { fileUnit, LOOSE, OPEN_MAX, repoUnit, UNSAID, vectorOf, type Seen } from "../agent-runtime/folder-versions.js";
 import { findGit } from "../util/find-git.js";
 import { isGeneratedAgentsMd, sameRules } from "../v6/agents-md-rules.js";
 
@@ -40,7 +40,7 @@ export interface PackedRepo {
   /** origin에서 받을 수 없는 역사는 한 번만 보내고, 되살릴 때 bundle보다 먼저 푼다. head는 담은 역사의 끝, commits는 그 커밋 수다. */
   whole?:Bundle & { head:string; commits:number };
 }
-export type SkipReason = "secret"|"link"|"special"|"rebuildable"|"local-state"|"submodule"|"lfs"|"too-large"|"ignored-dir"|"other-session";
+export type SkipReason = "secret"|"link"|"special"|"rebuildable"|"local-state"|"submodule"|"lfs"|"too-large"|"ignored-dir"|"other-session"|"broken-repo";
 export interface Skipped { path:string; reason:SkipReason }
 export interface WorkspaceManifest { v:1; files:PackedFile[]; dirs:string[]; repos:PackedRepo[]; skipped:Skipped[]; digest:string }
 /** bundleBytes는 서버가 파일 하나로 받는 크기(agent-runtime/transfer-files.ts의 BLOB_MAX)보다 크면 안 된다. */
@@ -49,10 +49,10 @@ export type HashCache = Map<string,{ mtimeNs:string; ctimeNs:string; ino:string;
 /** 저장소를 담을지 고른다. gitDir는 그 작업 폴더만의 관리 폴더다(연결된 워크트리면 <공유>/.git/worktrees/<이름>). */
 export type RepoFilter = (repo:{ path:string; gitDir:string }) => boolean|Promise<boolean>;
 
-export type WorkspacePackCode = "repo-access"|"git-operation"|"changed-while-reading"|"too-many-files"|"too-large"|"unsafe-path"|"git-failed"|"no-git"|"root-repo"|"missing-base"|"conflict"|"corrupt-blob";
+export type WorkspacePackCode = "repo-access"|"git-operation"|"changed-while-reading"|"too-many-files"|"too-large"|"unsafe-path"|"git-failed"|"broken-repo"|"no-git"|"root-repo"|"missing-base"|"conflict"|"corrupt-blob";
 export class WorkspacePackError extends Error {
-  /** path는 묶음이 너무 크거나 받을 자격이 없는 저장소다. */
-  constructor(readonly code:WorkspacePackCode, detail="", readonly path?:string) {
+  /** path는 까닭이 된 저장소나, 다른 컴퓨터에서 만들 수 없는 이름이다. */
+  constructor(readonly code:WorkspacePackCode, detail="", public path?:string) {
     super(detail ? code+": "+detail : code);
     this.name="WorkspacePackError";
   }
@@ -244,11 +244,52 @@ async function initRepo(dir:string,r:PackedRepo):Promise<string> {
 // 다른 저장소의 객체를 빌려 읽게 하는 줄.
 const lend=(objects:string)=>(process.platform==="win32" ? objects.replaceAll("\\","/") : objects)+"\n";
 
-// 사본의 시각이 원본보다 늦으면, 같은 초에 다시 고친 파일을 git이 그대로라고 믿는다.
-async function copyIndex(from:string,to:string):Promise<boolean> {
+/**
+ * 색인에 적힌 파일 번호(inode)를 지금 것으로 맞춘다(#6895). 세션 컨테이너(gVisor)는 새로 뜰 때마다 번호를 다시 매기고, git은 번호만 달라도 그 파일을 다시 읽어 본다.
+ * 며칠 열지 않은 저장소는 그 내용이 가까이에 없어, 파일 5천 개를 하나씩 받아 오느라 4분이 걸렸다. 고친 때와 바뀐 때, 크기, 주인이 색인과 모두 같은 파일만 맞춘다.
+ * 하나라도 다르면 그대로 두어 git이 읽게 한다. 모르는 꼴이면 아무것도 고치지 않는다. 사본에만 쓴다.
+ */
+export async function renumber(index:string,repo:Pick<Repo,"dir"|"format">):Promise<void> {
+  const b=await readFile(index), v=b.readUInt32BE(4), id=repo.format==="sha1" ? 20 : 32, end=b.length-id, rows:{at:number;path:Buffer}[]=[];
+  if (b.toString("latin1",0,4)!=="DIRC" || v<2 || v>4) return;
+  let at=12, last:Buffer=b.subarray(0,0);
+  for (let left=b.readUInt32BE(8);left>0;left--) {
+    const from=at, flags=b.readUInt16BE(from+40+id), kind=b.readUInt32BE(from+24)>>>12;
+    at+=42+id+(v>2 && flags&0x4000 ? 2 : 0);
+    // 4판은 앞 이름과 겹치는 만큼을 빼고 적는다.
+    let cut=0;
+    if (v===4) for (let c=0x80, first=true;c&0x80;first=false) { c=b[at++]; cut=(first ? 0 : cut+1)*128+(c&0x7f); }
+    const stop=b.indexOf(0,at), path=v===4 ? Buffer.concat([last.subarray(0,last.length-cut),b.subarray(at,stop)]) : b.subarray(at,stop);
+    if (stop<0 || stop>=end || cut>last.length) return;
+    at=v===4 ? stop+1 : from+((stop-from+8)&~7);
+    last=path;
+    if ((kind===8 || kind===10) && !(flags&0x3000)) rows.push({at:from,path});
+  }
+  // 나눠 적은 색인(link)이면 나머지 항목이 다른 파일에 있다.
+  for (let x=at;x+8<=end;x+=8+b.readUInt32BE(x+4)) if (b.toString("latin1",x,x+4)==="link") return;
+  const root=Buffer.from(repo.dir+"/"), low=(n:bigint)=>Number(BigInt.asUintN(32,n)), sec=(ns:bigint)=>low(ns/1_000_000_000n), nano=(ns:bigint)=>low(ns%1_000_000_000n);
+  let fixed=0;
+  await pool(rows,16,async r=>{
+    const st=await lstat(Buffer.concat([root,r.path]),{bigint:true}).catch(()=>null), said=(n:number)=>b.readUInt32BE(r.at+n);
+    if (!st || said(20)===low(st.ino) || said(28)!==low(st.uid) || said(32)!==low(st.gid) || said(36)!==low(st.size)) return;
+    // git은 초까지만 견준다. 번호로 가려내던 것을 놓치지 않게 여기서는 나노초까지 견준다.
+    if (said(0)!==sec(st.ctimeNs) || said(4)!==nano(st.ctimeNs) || said(8)!==sec(st.mtimeNs) || said(12)!==nano(st.mtimeNs)) return;
+    b.writeUInt32BE(low(st.ino),r.at+20);
+    fixed++;
+  });
+  if (!fixed) return;
+  // 끝의 지문은 앞의 전부를 잰 값이다. 적지 않기로 한 색인(index.skipHash)은 0으로 둔다.
+  if (b.subarray(end).some(x=>x!==0)) createHash(repo.format).update(b.subarray(0,end)).digest().copy(b,end);
+  await writeFile(index,b);
+}
+
+// 사본의 시각이 원본보다 늦으면, 같은 초에 다시 고친 파일을 git이 그대로라고 믿는다. repo를 주면 그 작업 폴더의 파일 번호까지 맞춘다.
+async function copyIndex(from:string,to:string,repo?:Pick<Repo,"dir"|"format">):Promise<boolean> {
   const st=await stat(from);
   if (!st) return false;
   await copyFile(from,to);
+  // 맥과 윈도우는 번호가 바뀌지 않고, 윈도우의 git은 번호를 다르게 적는다.
+  if (repo && process.platform==="linux") await renumber(to,repo).catch(()=>undefined);
   const at=Number(st.mtimeNs/1_000_000n)/1000;
   await utimes(to,at,at);
   return true;
@@ -269,14 +310,14 @@ async function openRepo(scratch:string,dir:string,label:string):Promise<Repo> {
   ]);
   const found=lines(places);
   const count=3+2+copied.length, born=found.length===count+3;
-  if (!born && found.length!==count+1) fail("git-failed",label+": 저장소를 읽을 수 없습니다");
+  if (!born && found.length!==count+1) fail("git-failed",label+": 저장소를 읽을 수 없습니다",label);
   const format=found[0], [gitDir,common,index,objects,...extras]=found.slice(1,count).map(p=>resolve(dir,p));
   let head="0".repeat(format==="sha256"?64:40), tree="", ref:string;
   const zero=head;
   if (born) [head,tree,ref]=found.slice(count);
   else {
     ref=(await user(["symbolic-ref","HEAD"])).trim();
-    if ((await user(["for-each-ref",ref])).trim()) fail("git-failed",label+": HEAD가 가리키는 커밋이 없습니다");
+    if ((await user(["for-each-ref",ref])).trim()) fail("git-failed",label+": HEAD가 가리키는 커밋이 없습니다",label);
   }
 
   const conf=new Map<string,string>(), names=new Set<string>(), filters=new Set<string>(), events=new Set<string>();
@@ -286,7 +327,7 @@ async function openRepo(scratch:string,dir:string,label:string):Promise<Repo> {
     if (!kind) conf.set(key,value);
     else if (kind==="hook") events.add(name);
     else {
-      if (/[\u0000-\u001f]/.test(name)) fail("git-failed",label+": 읽을 수 없는 filter 이름입니다");
+      if (/[\u0000-\u001f]/.test(name)) fail("git-failed",label+": 읽을 수 없는 filter 이름입니다",label);
       names.add(name);
       if (value && /^(?:clean|process)$/.test(field)) filters.add(name);
     }
@@ -314,14 +355,27 @@ async function openRepo(scratch:string,dir:string,label:string):Promise<Repo> {
 
 // .git은 작업 폴더 안에 있어 에이전트가 고칠 수 있다. 남의 저장소를 가리키게 해 두면 그쪽 커밋이 딸려 나가고 되살릴 때 그쪽 가지를 옮긴다.
 // 두 워크트리의 등록이 섞인 사고 상태도 같은 모습이다. 관리 폴더가 공유 저장소의 worktrees 아래에 있고 이 폴더를 되가리킬 때만 받는다.
+async function linked(dir:string,admin:string,common:string):Promise<boolean> {
+  const back=resolve(admin,(await readFile(join(admin,"gitdir"),"utf8")).trim());
+  return await realpath(dirname(back))===dir && await realpath(dirname(admin))===join(await realpath(common),"worktrees");
+}
 async function checkLink(repo:Repo,label:string):Promise<void> {
   const dot=join(repo.dir,".git"), st=await stat(dot);
-  const linked=async()=>{
-    const back=resolve(repo.git,(await readFile(join(repo.git,"gitdir"),"utf8")).trim());
-    return await realpath(dirname(back))===repo.dir && await realpath(dirname(repo.git))===join(await realpath(repo.common),"worktrees");
-  };
-  if (!(st?.isDirectory() ? repo.git===dot && repo.common===dot : st?.isFile() && await linked().catch(()=>false)))
-    fail("git-failed",label+": .git이 이 폴더의 저장소를 가리키지 않습니다");
+  if (!(st?.isDirectory() ? repo.git===dot && repo.common===dot : st?.isFile() && await linked(repo.dir,repo.git,repo.common).catch(()=>false)))
+    fail("git-failed",label+": .git이 이 폴더의 저장소를 가리키지 않습니다",label);
+}
+/**
+ * 이 폴더의 git 정보가 온전한가(#6895). 여러 세션이 클론 하나를 함께 쓰는데, 서로의 폴더는 보이지 않는다. 누가 거기서 git worktree prune을 돌리면 멀쩡한 작업
+ * 폴더의 등록이 지워지고, 그 뒤로는 어떤 git 명령도 통하지 않는다. 다른 폴더를 가리키게 된 것도 같다. 없는 것이 확실할 때만 거짓이고, 읽다 난 오류는 던진다.
+ */
+async function sound(dir:string):Promise<boolean> {
+  const dot=join(dir,".git"), admin=await gitDirOf(dir);
+  try {
+    const st=await lstat(dot);
+    await lstat(join(admin,"HEAD"));
+    if (st.isDirectory()) return !await stat(join(dot,"commondir"));
+    return st.isFile() && await linked(dir,admin,resolve(admin,(await readFile(join(admin,"commondir"),"utf8")).trim()));
+  } catch (e) { if (absent(e)) return false; throw e; }
 }
 
 async function missing(repo:Repo,commits:readonly string[]):Promise<Set<string>> {
@@ -401,7 +455,7 @@ function checkNames(fresh:Iterable<string>,known:Iterable<string>=[],prefix=""):
       if (!done.has(p)) {
         const key=fold(p), had=seen.get(key);
         if (had===undefined) seen.set(key,p);
-        else if (strict && had!==p) fail("unsafe-path",prefix+had+" / "+prefix+p);
+        else if (strict && had!==p) fail("unsafe-path",prefix+had+" / "+prefix+p,prefix+p);
         done.add(p);
       }
       if (i<0) return;
@@ -409,7 +463,7 @@ function checkNames(fresh:Iterable<string>,known:Iterable<string>=[],prefix=""):
   };
   for (const p of known) add(p,false);
   for (const p of fresh) {
-    if (p.split("/").some(n=>!n || UNSAFE.test(n))) fail("unsafe-path",JSON.stringify(prefix+p));
+    if (p.split("/").some(n=>!n || UNSAFE.test(n))) fail("unsafe-path",JSON.stringify(prefix+p),prefix+p);
     add(p,true);
   }
 }
@@ -484,7 +538,7 @@ async function capture(repo:Repo,path:string,lim:Limits,local:LocalRepo|undefine
   if (await stat(join(repo.common,"reftable"))) for (const f of ["CHERRY_PICK_HEAD","REVERT_HEAD"])
     if ((await repo.user(["rev-parse","--quiet","--verify",f],{ok:[0,1,128]})).trim()) fail("git-operation",path+" "+f);
   const seal=await stat(repo.index), own=join(repo.own,"index");
-  await copyIndex(repo.index,own);
+  await copyIndex(repo.index,own,repo);
   if (seal) for (const n of await readdir(repo.git)) if (n.startsWith("sharedindex.")) await copyFile(join(repo.git,n),join(repo.own,n));
 
   const [listed,status]=await Promise.all([repo.mine(["ls-files","-v","-s","-z"]),
@@ -657,14 +711,17 @@ async function gitDirOf(dir:string):Promise<string> {
 interface Snapshot { manifest:WorkspaceManifest; blobs:Map<string,{file:string;size:number}>; repos:Map<string,Captured>; litter:string[] }
 
 // bundles는 묶음 파일을 남길 폴더다. 상태만 볼 때는 null이다.
-async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache;local:Local;include:RepoFilter;bundles:string|null;origins?:readonly string[];sent?:readonly PackedRepo[]}):Promise<Snapshot> {
+async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache;local:Local;include:RepoFilter;bundles:string|null;cwd?:string;origins?:readonly string[];sent?:readonly PackedRepo[]}):Promise<Snapshot> {
   const paths:string[]=[], folders:{path:string; bare:boolean}[]=[], found:string[]=[], skipped:Skipped[]=[], litter:string[]=[];
   const walk=async(rel:string):Promise<void>=>{
     const at=join(root,rel), list=await readdir(at,{withFileTypes:true});
     if (list.some(e=>e.name===".git")) {
       if (!rel) fail("root-repo","작업 폴더 자체가 git 저장소입니다");
-      if (await o.include({path:rel,gitDir:await gitDirOf(at)})) found.push(rel);
-      else skipped.push({path:rel,reason:"other-session"});
+      // git으로 읽지 못하는 저장소는 빼고 까닭을 적는다. 그것 때문에 나머지까지 옮기지 못하게 두지 않는다. 지금 일하는 폴더면 두고 갈 수 없다.
+      if (!await o.include({path:rel,gitDir:await gitDirOf(at)})) skipped.push({path:rel,reason:"other-session"});
+      else if (await sound(at)) found.push(rel);
+      else if (o.cwd===rel || o.cwd?.startsWith(rel+"/")) fail("broken-repo",rel+": 이 폴더의 git 정보가 없거나 다른 폴더의 것입니다",rel);
+      else skipped.push({path:rel,reason:"broken-repo"});
       return;
     }
     if (rel) folders.push({path:rel,bare:list.every(e=>TEMP.test(e.name) || LITTER.test(e.name))});
@@ -711,7 +768,8 @@ async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache
   const key=(st:BigIntStats)=>({mtimeNs:String(st.mtimeNs),ctimeNs:String(st.ctimeNs),ino:String(st.ino),size:Number(st.size)});
   const stale=kept.filter(p=>{
     const c=o.cache.get(p), k=key(stats.get(p)!);
-    return !c || c.mtimeNs!==k.mtimeNs || c.ctimeNs!==k.ctimeNs || c.ino!==k.ino || c.size!==k.size;
+    // 세션 컨테이너는 뜰 때마다 파일 번호를 다시 매긴다(renumber). 바뀐 때를 나노초까지 견주므로 번호가 없어도 가려진다.
+    return !c || c.mtimeNs!==k.mtimeNs || c.ctimeNs!==k.ctimeNs || (process.platform!=="linux" && c.ino!==k.ino) || c.size!==k.size;
   });
   await settle(stale.map(p=>stats.get(p)!));
   await pool(stale,8,async p=>{ const st=stats.get(p)!; o.cache.set(p,{...key(st),sha256:await hashFile(join(root,p),st,p)}); });
@@ -725,7 +783,7 @@ async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache
   });
 
   const repos:PackedRepo[]=[], captured=new Map<string,Captured>();
-  await pool(found,4,async path=>{
+  const pack=async(path:string)=>{
     const repo=await openRepo(scratch,join(root,path),path);
     await checkLink(repo,path);
     const c=await capture(repo,path,o.lim,o.local.repos.find(r=>r.path===path),spend);
@@ -745,13 +803,16 @@ async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache
       }));
     }
     repos.push(entry);
-  });
+  };
+  await pool(found,4,path=>pack(path).catch(e=>{ if (e instanceof WorkspacePackError) e.path??=path; throw e; }));
   const body={v:1 as const,files:byPath(files),dirs:dirs.sort(order),repos:byPath(repos),skipped:byPath(skipped)};
   return {manifest:{...body,digest:manifestDigest(body)},blobs,repos:captured,litter};
 }
 
 export async function packWorkspace(root:string,o:{
   tmp:string; cache?:HashCache; limits?:Partial<Limits>; include?:RepoFilter;
+  /** 지금 일하는 폴더(root 아래의 경로). 이 폴더가 든 저장소를 읽지 못하면 빼지 않고 멈춘다. */
+  cwd?:string;
   /** 받는 쪽이 받을 수 있는 원격 주소. 주면 여기 없는 저장소는 올린 커밋까지 모두 묶는다. */
   origins?:readonly string[];
   /** 전에 보냈거나 받은 판의 repos. 역사 전체를 보내야 하는 저장소는 그 위에 바뀐 것만 묶는다. 거기 적힌 묶음은 받는 쪽이 아직 구할 수 있어야 한다. */
@@ -760,7 +821,7 @@ export async function packWorkspace(root:string,o:{
   const base=await realpath(root);
   return withScratch(o.tmp,async scratch=>{
     const {manifest,blobs}=await snapshot(scratch,base,{lim:{...LIMITS,...o.limits},cache:o.cache??new Map(),local:await readLocal(base),
-      include:o.include??(()=>true),bundles:dirname(scratch),origins:o.origins,sent:o.sent});
+      include:o.include??(()=>true),bundles:dirname(scratch),cwd:o.cwd,origins:o.origins,sent:o.sent});
     return {manifest,blobs};
   });
 }
@@ -888,8 +949,8 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     const follows=(u:string)=>{ const p=was?.mark; if (!p || !mark) return false; const v=vectorOf(mark.seen,u); return (v[p.at]??0)>=p.id && (v[mark.here]??0)<=p.last; };
     const again=was?.to===m.digest, pending=was && {files:was.files.filter(k=>again || follows(fileUnit(k.slice(0,k.indexOf("\0"))))),dirs:again || follows(LOOSE) ? was.dirs : [],
       repos:was.repos.filter(r=>again || follows(repoUnit(r.path)))};
-    // 다른 세션의 저장소는 새 판에도 base에도 없다. 읽지도 재지도 않는다.
-    const others=new Set(m.skipped.filter(s=>s.reason==="other-session").map(s=>s.path));
+    // 다른 세션의 저장소는 새 판에도 base에도 없다. 읽지도 재지도 않는다. 저쪽에서 읽지 못해 뺀 저장소도 지운 것이 아니다.
+    const others=new Set(m.skipped.filter(s=>UNSAID.has(s.reason)).map(s=>s.path));
     const agreedRepos=(base?.repos??[]).filter(r=>!others.has(r.path)), besides=(p:string)=>o.aside+"/"+p, spots=o.aside===undefined ? [] : o.spots??[], twinOf=(r:PackedRepo):PackedRepo=>({...r,path:besides(r.path),branch:r.branch===null ? null : r.branch+"-"+sha256(o.aside!).slice(0,6)});
     const ours=new Set([...m.repos,...agreedRepos].flatMap(r=>o.aside===undefined ? [r.path] : [r.path,besides(r.path),...spots.filter(s=>s.repo && s.path===r.path).map(s=>s.at)]));
     const look=(l:Local)=>snapshot(scratch,root,{lim:{...LIMITS,...o.limits,files:Infinity,totalBytes:Infinity},cache,local:l,include:({path})=>ours.has(path),bundles:null});
@@ -926,7 +987,7 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     const absent=(base?.files??[]).filter(f=>!have.has(f.path)), emptied=absent.length>20 && absent.length*2>=base!.files.length;
     // 놓다 끊긴 것을 잇는 중이면 없는 까닭이 그것일 수 있다.
     const torn=new Set(was?.done ? [] : pending?.files), erased=new Set(mark?.known && !emptied ? absent.map(versionKey).filter(k=>!torn.has(k)) : []);
-    const closed=new Set([...cur.repos.keys(),...cur.manifest.skipped.filter(s=>s.reason==="other-session").map(s=>s.path)]);
+    const closed=new Set([...cur.repos.keys(),...cur.manifest.skipped.filter(s=>UNSAID.has(s.reason)).map(s=>s.path)]);
     for (const f of m.files) {
       const c=have.get(f.path);
       if (c?.sha256===f.sha256) { if (c.exec!==f.exec) mode.push(f); }
@@ -1242,7 +1303,7 @@ async function install(p:RepoPlan,place:string,stage:string,scratch:string,guard
 
   if (!p.c || p.c.index!==r.index || p.changes.length || !await stat(repo.index)) {
     // 같은 항목의 시각과 assume-unchanged 같은 표시는 그대로 둔다. 작업 폴더는 이미 바꿨으므로 색인과 맞는지 보지 않는다(-i).
-    const next=join(repo.own,"next"), env={GIT_INDEX_FILE:next}, had=await copyIndex(repo.index,next);
+    const next=join(repo.own,"next"), env={GIT_INDEX_FILE:next}, had=await copyIndex(repo.index,next,repo);
     await repo.mine(["read-tree",...(had ? ["-i","-m"] : []),r.index],{env});
     await repo.mine(["update-index","-q","--refresh"],{env,ok:[0,1]});
     await copyIndex(next,repo.index+".lively");

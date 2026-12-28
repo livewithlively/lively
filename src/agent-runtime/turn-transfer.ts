@@ -83,6 +83,8 @@ export interface TransferJournal {
   // 시작 여부가 불분명할 때는 재예약하지 않는다. 확실히 멈춘 경우에만 같은 기기와 시도로 갱신한다.
   renew?(previous:Transfer, seat:Seat):Promise<boolean>;
   released?(m:Transfer):Promise<void>;
+  /** 떠나기 전에 원본이 끊겼다. 잡아 둔 자리는 그대로 두고 확정 지점에서 잇는 이동으로 바꾼다. null이면 원본이 돌아와 되돌린다. */
+  lose?(previous:Transfer, lost:Lost|null):Promise<boolean>;
   // 끝난 것이 확인된 목적지만 버리고, 같은 확정 지점을 다른 자리로 보낸다. 두 기록을 한 번에 바꾼다.
   redirect?(previous:Transfer, next:Transfer):Promise<boolean>;
 }
@@ -113,6 +115,8 @@ export interface TransferHost {
   unseal?(m:Transfer,open?:boolean):Promise<void>;
   /** 떠나지 못하고 접었다. 그만두라고 한 사람이 없으니 왜 그대로인지 알린다. unseal보다 먼저 부른다. */
   folded?(m:Transfer):Promise<void>;
+  /** 방금 확정하지 못한 까닭이 기다려도 풀리지 않는 것인가. 그러면 예약이 끝날 때까지 되풀이하지 않고 접어 알린다. */
+  hopeless?(m:Transfer):Promise<boolean>;
   // 새 자리는 running으로 확정됐다는 답을 들어야 일을 시작하나. 그러면 확정하지 못한 자리를 버리고 다른 자리로 돌려도 안전하다.
   startsOnAccept?(m:Transfer):boolean;
 }
@@ -187,6 +191,11 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
     return null;
   }
 
+  // 떠나기 전에 원본이 끊긴 예약을 확정 지점에서 잇는 이동으로 바꾼다. 접고 다시 잡으면 그 틈에 온 말이 중앙을 먼저 잡는다. 자리를 더 쓸 수 없으면 null이다.
+  async function lose(m:Transfer, lost:Lost):Promise<Transfer|null> {
+    return await permitted(m) && await journal.lose?.(m,lost) ? {...m,lost} : null;
+  }
+
   // 응답이 없다는 이유로 이전 판을 다시 살리거나, 다른 컴퓨터에서 중복 실행하지 않는다.
   async function advance(id:string):Promise<string> {
     for (let step=0;step<6;step++) {
@@ -212,9 +221,9 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
         }
         const cancelled:Transfer={...previous,stage:"aborted",releasePending:true};
         if (!await journal.replace(previous,cancelled)) return "conflict";
-        if (m.stage==="reserved" && !m.lost) {
-          if (tell) await host.folded?.(m).catch(()=>undefined);
-          await host.unseal?.(m).catch(()=>undefined);
+        if (m.stage==="reserved") {
+          if (tell && (!m.lost || m.request.chosen)) await host.folded?.(m).catch(()=>undefined);
+          if (!m.lost) await host.unseal?.(m).catch(()=>undefined);
         }
         return release(cancelled);
       };
@@ -247,12 +256,13 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
       // 원본은 이미 멈췄다. 여기서 접으면 아무 데서도 잇지 못한다. 돌리던 쪽이 끝내거나, 그쪽이 꺼졌으면 정비가 이어서 돌린다.
       if (m.stopping) return state==="cancelled" ? abort() : "waiting-destination";
       if (m.stage==="reserved") {
-        if (state==="cancelled" || !(await permitted(m)) || (m.lost && await host.returned?.(m))) {
-          return abort(state!=="cancelled");
-        }
+        const back=!!m.lost && !!await host.returned?.(m);
+        // 끊긴 컴퓨터가 떠나기 전에 돌아왔다. 사람이 고른 것이면 접지 않고 평소처럼 그 컴퓨터에서 떠난다.
+        if (back && m.request.chosen && state==="active") return await journal.lose?.(m,null) ? "waiting-turn" : "conflict";
+        if (state==="cancelled" || back || !await permitted(m)) return abort(state!=="cancelled");
         const checkpoint=await host.checkpoint(m.from,m);
         const thaw=async (why:string)=>{ if (!m.lost) await host.unseal?.(m).catch(()=>undefined); return why; };
-        if (!safeCheckpoint(m.from,checkpoint)) return thaw("waiting-checkpoint");
+        if (!safeCheckpoint(m.from,checkpoint)) return (!m.lost || m.request.chosen) && await host.hopeless?.(m) ? abort(true) : thaw("waiting-checkpoint");
         const latest=await host.current(m.from);
         if (latest==="unknown") return thaw("waiting");
         if (latest==="cancelled" || !await permitted(m)) return abort(latest!=="cancelled");
@@ -343,5 +353,5 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
     }
     return next;
   }
-  return {plan,advance,redirect};
+  return {plan,lose,advance,redirect};
 }

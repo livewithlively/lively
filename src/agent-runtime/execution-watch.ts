@@ -17,7 +17,7 @@ import { forgetOldFiles } from "./transfer-files.js";
 import { bindResourceHandoff } from "../capabilities/session-resources.js";
 import { runGuard } from "./run-guard.js";
 import { centralRuns, eitherBackend, homeNode, runs as runBackend } from "./run-live.js";
-import { behind, bindTransferBackend, lookAgain, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
+import { behind, bindTransferBackend, knewCut, lookAgain, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
 import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeCutEffects, closeTurnEffects, effectKinds, endSessionEffect, holdPick, inputClosed, lastTransfer, picking, sessionPoint, type EffectAnswer } from "./turn-transfer-store.js";
 import type { Pause } from "./box-driver.js";
 import type { StopMark } from "./transfer-artifacts.js";
@@ -71,7 +71,9 @@ export async function whilePicking<T>(session:string,owner:string,work:()=>Promi
   };
   const failed=(e:Error)=>logger.warn({session,err:e.message},"고르는 동안 기다리던 말을 바로 전하지 못했다. 정비가 다시 한다");
   const look=(async()=>{
-    const a=await boxes.resolve(session), now=a && await lately(a);
+    const a=await boxes.resolve(session);
+    if (a?.place.kind==="node" && !nodeOnline(a.place.id)) return; // 끊긴 컴퓨터로는 풀어도 전할 수 없다. 풀면 그 말이 고른 자리보다 먼저 중앙을 잡는다.
+    const now=a && await lately(a);
     if (!a || !(now?.settled || now?.ended && serving.has(session) || await gone(a) || await cutShort(a))) await open();
   })().catch(failed);
   try { return await work(); } finally { await look; await open().catch(failed); }
@@ -564,20 +566,26 @@ export async function pendingWork(a:Attempt,l:Pick<LeaseRow,"state">):Promise<bo
     [a.run,c?.inputSeq??0,c?.seal?.queued??[],ended]);
 }
 
+/** 끊긴 컴퓨터의 세션을 다른 컴퓨터에서 이을 수 없는 까닭. 그 컴퓨터에만 있거나(only-there) 중앙에 저장한 적이 없다(unconfirmed). 붙어 있거나 막 끊겼거나 이을 수 있으면 null이다. */
+export async function strandedThere(session:string):Promise<"only-there"|"unconfirmed"|null> {
+  const a=await boxes.resolve(session);
+  if (a?.place.kind!=="node" || nodeOnline(a.place.id) || nodeSettling(a.place.id)) return null;
+  const l=await leaseOf(session);
+  return !l || l.revoked || l.attempt!==a.attempt ? "only-there" : await sessionPoint(a) ? null : "unconfirmed";
+}
 /**
- * 꺼진 컴퓨터의 세션을 중앙에서 잇는다: 그 세션에 말을 걸었거나 사람이 중앙을 골랐다.
+ * 꺼진 컴퓨터의 세션에 말을 걸었다. 중앙에서 잇는다. 옮기기로 한 곳이 있으면 그곳에서 잇는다.
  * 그 컴퓨터가 아직 쓰고 있을 수 있는 동안에는 기다린다. 임대가 남았으면 끝나는 때에 맞춰 이어받는다.
- * chosen은 저장된 곳부터 다시 하는 것을 알고 고른 경우다. 말만 걸었으면 끝난 턴을 여럿 되감지 않는다.
  */
-export async function promptForLost(session:string,chosen=false):Promise<"started"|"soon"|"unconfirmed"|"behind"|"login"|"unavailable"|"no"> {
+export async function promptForLost(session:string):Promise<"started"|"soon"|"unconfirmed"|"behind"|"login"|"unavailable"|"no"> {
   const l=await leaseOf(session);
   if (!l || l.revoked || nodeOnline(l.node)) return "no";
   const a=await boxes.resolve(session);
   if (!a || a.attempt!==l.attempt) return "no";
   if (!await sessionPoint(a)) return "unconfirmed";
-  if (!chosen && behind(l)) { await noteLease(session,l.attempt,{waiting:"behind"}); return "behind"; }
-  if (await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
-  if (chosen) await picked(session).catch(e=>logger.warn({session,err:(e as Error).message},"고른 세션을 휴지통에서 꺼내지 못했다"));
+  const last=await lastTransfer(session), open=last?.stage==="reserved" && last.from.attempt===a.attempt && !last.request.respec ? last : null; // 옮기기로 한 곳
+  if (behind(l) && !(open && await knewCut(open,l))) { await noteLease(session,l.attempt,{waiting:"behind"}); return "behind"; }
+  if (open?.to.place.kind!=="node" && await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
   const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
   const go=async()=>{ const now=await leaseOf(session); return now && !now.revoked && now.expired ? takeOver(now,true) : "stale"; };
   if (left<=0) { const got=await go(); return got==="login" || got==="unavailable" || got==="unconfirmed" ? got : "started"; }

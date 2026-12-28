@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutionBinding } from "./contract.js";
 import { currentWorkspaceId } from "./ports.js";
-import { samePlace, transfers, unfit, type Attempt, type Candidate, type Location, type MoveRequest, type TransferHost, type Transfer } from "./turn-transfer.js";
+import { samePlace, transfers, unfit, type Attempt, type Candidate, type Location, type Lost, type MoveRequest, type TransferHost, type Transfer } from "./turn-transfer.js";
 import { HttpError } from "../http-error.js";
-import { attemptCanWrite, extendSeat, finishTransferSource, lastTransfer, moveNote, noteMove, pendingTransfers, replayedEffects, sessionPoint, transferFor, transferJournal } from "./turn-transfer-store.js";
+import { attemptCanWrite, extendSeat, finishTransferSource, lastTransfer, moveNote, noteMove, pendingTransfers, picking, replayedEffects, sessionPoint, transferFor, transferJournal } from "./turn-transfer-store.js";
 import { dropLease, lastConfirmed, leaseOf, noteLease, overdueLeases, revokeLease, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { movedText, recoveredText } from "./transfer-texts.js";
@@ -115,7 +115,7 @@ function drive(h:TransferBackend,id:string):Promise<string> {
   touched.add(id);
   const job=push(h,id).finally(()=>driving.delete(id));
   driving.set(id,job);
-  void job.then(async r=>r.startsWith("waiting") || r==="conflict" ? nudge(h,id,r==="waiting-stop" ? await spentAt(id).catch(()=>0) : 0) : nudges.delete(id),()=>nudge(h,id));
+  void job.then(async r=>r.startsWith("waiting") || r==="conflict" ? nudge(h,id,["waiting-stop","waiting-checkpoint"].includes(r) ? await spentAt(h,id).catch(()=>0) : 0) : nudges.delete(id),()=>nudge(h,id));
   return job;
 }
 async function push(h:TransferBackend,id:string):Promise<string> {
@@ -126,7 +126,7 @@ async function push(h:TransferBackend,id:string):Promise<string> {
     const [from,to]=await Promise.all([m.from.place,m.to.place].map(p=>h.placeName?.(p) ?? Promise.resolve(p.kind==="central"?"중앙 컴퓨터":p.id)));
     const confirmed=m.lost ? await lastConfirmed(m.from) : null;
     const effects=m.lost ? await replayedEffects(m.id) : [], {aside=null,left=null}=await moveNote(m.id) ?? {};
-    await h.finished(m,o=>!m.lost ? movedText(m,{from,to,aside,left}) : m.lost.idle && !effects.length && !aside && !o.replay && !o.queued ? null :
+    await h.finished(m,o=>!m.lost ? movedText(m,{from,to,aside,left}) : m.lost.idle && !effects.length && !aside && !left?.broken && !o.replay && !o.queued ? null :
       recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,dropped:o.dropped,effects,aside,left,halfway:m.checkpoint?.seal?.halfway,over:m.lost.over}));
   }
   return result;
@@ -167,10 +167,13 @@ const LINGERS=new Set(["jobs","booked","changed","not-settled"]);
 export const pushTransfer=async(id:string):Promise<string>=>{ const h=backend(currentWorkspaceId()); return h ? drive(h,id) : "absent"; };
 /** 저장하지 못한 이동을 접는다. 실행이 아직 이 자리의 것이면 "source"다. */
 export const withdraw=async(a:Attempt,m:Transfer)=>{ const h=backend(currentWorkspaceId()); return h ? finishTransferSource(a,m,h) : "source" as const; };
-const spentAt=async(id:string)=>{
+/** 끊긴 원본을 끝난 것으로 볼 수 있는 때. 그 전에는 저쪽이 아직 쓰고 있을 수 있다. */
+const spentAt=async(h:TransferBackend,id:string)=>{
   const m=await transferJournal().load(id), l=m?.from.place.kind==="node" ? await leaseOf(m.from.run) : null;
-  return l?.revoked && l.attempt===m!.from.attempt ? l.leaseUntil+LEASE_GRACE_MS : 0;
+  return l && l.attempt===m!.from.attempt && (l.revoked || h.online?.(m!.from.place)===false) ? l.leaseUntil+LEASE_GRACE_MS : 0;
 };
+/** 세션이 있는 컴퓨터가 끊겼나. 막 끊겨 곧 다시 붙을 수 있거나, 쓰지 않아 꺼 둔 자리는 아니다. tried는 그 자리를 켜 보았는데도 붙지 않았다는 뜻이다. */
+const cutOff=async(h:TransferBackend,p:Location,tried=false)=>p.kind==="node" && h.online?.(p)===false && !h.settling?.(p) && (tried || !await h.resting?.(p));
 
 function publicPlan(m:Transfer) {
   return {status:m.stage, plan:m.id, destination:m.to.place, expiresAt:m.seat.expiresAt};
@@ -216,9 +219,9 @@ export async function requestTransfer(session:string, run:string|undefined, owne
 const start=(h:TransferBackend,m:Transfer)=>void carryOn(h,m).catch(e=>logger.warn({err:(e as Error).message,move:m.id},"세션 이동을 시작하지 못해 다음 정비로 미룬다"));
 /** 자리를 잡은 이동을 시작한다. 사람이 쉬는 세션을 골랐으면 재기 전부터 옛 자리의 입력을 막는다. 이제 보내는 말은 새 자리에서 시작한다. */
 async function begin(h:TransferBackend,a:Attempt,m:Transfer,run?:string):Promise<void> {
-  const rests=await h.idle?.(a).catch(()=>null)===true;
-  if (!run && m.request.chosen && m.stage==="reserved" && rests) await noteMove(m.id,{sealed:true});
-  if (!run || rests) start(h,m); // 이미 턴이 끝나 있으면 다음 턴을 기다릴 까닭이 없다.
+  const rests=await h.idle?.(a).catch(()=>null)===true, cut=await cutOff(h,a.place), now={...(rests && !run ? {sealed:true} : {}),...(cut ? {cut} : {})};
+  if (m.request.chosen && m.stage==="reserved" && Object.keys(now).length) await noteMove(m.id,now);
+  if (!run || rests || cut) start(h,m); // 이미 턴이 끝나 있거나 컴퓨터가 끊겼으면 다음 턴을 기다릴 까닭이 없다.
 }
 
 /** 자리는 그대로 두고 사양만 바꾼다(#6705). 턴이 끝나면 같은 자리에서 새 시도로 다시 연다. */
@@ -280,13 +283,13 @@ export async function placeStatus(session:string,owner:string|null) {
     const why=here ? "here" : c.blocked ?? unfit(a,need,c);
     return {place:c.place,name:await name(c.place),here,fit:!why,why,os:c.os,isolated:c.isolated,cpus:c.availableCpus,memMb:c.maxMb??c.availableMb,...(c.asleep ? {asleep:c.asleep} : {})};
   }));
-  const open=m && !["running","aborted"].includes(m.stage) ? m : null;
+  const open=m && !["running","aborted"].includes(m.stage) ? m : null, stuck=open?.stage==="reserved" && !open.lost && await cutOff(h,open.from.place);
   // 옮기는 도중 서버가 다시 떴다. 화면이 묻고 있으면 다음 정비(1분)까지 기다리지 않는다.
   if (open && !touched.has(open.id) && !nudges.has(open.id)) nudge(h,open.id);
   const note=m ? await moveNote(m.id) : null;
   const up=(p:Location)=>h.online?.(p) ? {up:true as const} : {}; // 끊긴 것이 아니라 세션만 멈춘 자리다
   return {place:a.place,name:await name(a.place),attempt:a.attempt,choices,
-    move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,...(open.lost ? up(open.from.place) : {}),since:open.created,held:note?.held??null,...(note?.beside || open.request.chosen || open.redirected ? {beside:true} : {}),
+    move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,...(open.lost ? up(open.from.place) : {}),since:open.created,held:stuck ? {code:"cut-off"} : note?.held??null,...(note?.beside || open.request.chosen || open.redirected ? {beside:true} : {}),
       ...(open.stage==="reserved" && note?.sealed===true ? {sealed:true} : {})} : null,
     ...(await failedMove(a.run,name)),
     last:m?.stage==="running" ? {id:m.id,from:m.from.place,fromName:await name(m.from.place),lost:!!m.lost,...(m.lost ? up(m.from.place) : {}),at:m.created} : null,
@@ -347,8 +350,22 @@ export async function recoverTransfers() {
   for (const m of await pendingTransfers()) await carryOn(h,m)
     .catch(e=>logger.warn({err:(e as Error).message,move:m.id},"세션 이동을 다음 정비로 미룬다"));
 }
+/** 끊긴 것을 보고 고른 이동인가. 그러면 저장된 곳부터 다시 하기로 한 것이다. 고를 때 끊겨 있었거나, 그 컴퓨터가 더 쓰지 못하게 된 다음에 골랐다. */
+export const knewCut=async(m:Transfer,l:Pick<LeaseRow,"leaseUntil">)=>m.request.chosen===true && (m.created>=l.leaseUntil+LEASE_GRACE_MS || (await moveNote(m.id))?.cut===true);
+/**
+ * 떠날 컴퓨터가 끊겼으면 기다려도 알려 올 곳이 없다. 그 컴퓨터가 더 쓰지 못하게 된 때부터는 마지막 확정 지점에서 고른 곳으로 잇는다(#6895).
+ * 이을 수 없으면 거짓이고, 그 컴퓨터를 기다리다 예약이 끝나면 접는다. 켜 보아도 붙지 않는 꺼 둔 자리(tried)는 끊긴 것과 같다.
+ */
+async function leaveLost(h:TransferBackend,m:Transfer,tried=false):Promise<boolean> {
+  if (m.stage!=="reserved" || m.lost || m.request.respec || !await cutOff(h,m.from.place,tried)) return false;
+  const l=await leaseOf(m.from.run);
+  if (!l || l.revoked || l.attempt!==m.from.attempt || l.leaseUntil+LEASE_GRACE_MS>h.now()) return false;
+  const force=tried && m.request.chosen===true && (!behind(l) || await knewCut(m,l)) && !await h.discarded?.(m.from.run);
+  return ["started","stale"].includes(await takeOver(l,force));
+}
 // 예약만 있는 턴은 아직 작업 중일 수 있다. 자리를 붙들어 둔 채 턴이 끝나기를 기다린다. 이미 끝난 실행이면 접는다.
 async function carryOn(h:TransferBackend,m:Transfer):Promise<void> {
+  if (await leaveLost(h,m)) return;
   const rests=m.stage==="reserved" && !m.lost && m.seat.expiresAt>h.now() && await h.current(m.from)!=="cancelled" ? await h.idle?.(m.from) ?? null : true;
   if (!rests) {
     nudge(h,m.id); // 끝났다는 보고와 이 확인이 엇갈릴 수 있다. 잠시 더 보고, 그다음은 보고를 기다린다.
@@ -361,6 +378,7 @@ async function carryOn(h:TransferBackend,m:Transfer):Promise<void> {
     return;
   }
   const result=await drive(h,m.id);
+  if (result==="waiting-checkpoint") await leaveLost(h,m,true); // 쓰지 않아 꺼 둔 자리면 방금 켜 보았다.
   if (result==="waiting-destination" || result==="waiting-start") await reroute(h,m.id);
 }
 
@@ -411,24 +429,31 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
   // 쓰지 않아 꺼 둔 자리는 끊긴 것이 아니다. 할 일이 생기면 그 자리를 켠다. 버린 세션은 되살리지 않는다. 사람이 말을 걸었거나 중앙을 골랐으면 잇는다.
   if (!force && (await h.resting?.(a.place) || await h.discarded?.(l.run))) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
   const open=await transferFor(a), idle=!await h.pendingWork?.(a,l);
-  let leaving:MoveRequest|null=null;
+  let leaving:Transfer|null=null;
   if (open && open.from.attempt===a.attempt && !["running","aborted"].includes(open.stage)) {
-    // 계획한 이동 도중에 끊겼다. 실행권을 거둔 뒤면 그 이동이 끝까지 간다. 예약만 했으면 접고, 확정 지점에서 가려던 곳으로 간다.
+    // 계획한 이동 도중에 끊겼다. 실행권을 거둔 뒤면 그 이동이 끝까지 간다. 예약만 했으면 확정 지점에서 가려던 곳으로 간다. 사양만 바꾸려던 것이면 접는다.
     if (open.lost || open.stage!=="reserved") { await drive(h,open.id); return "started"; }
-    if (await finishTransferSource(a,open,h)!=="source") return "stale";
-    if (!open.request.respec) leaving=open.request;
+    if (!open.request.respec) leaving=open;
+    else if (await finishTransferSource(a,open,h)!=="source") return "stale";
   }
+  if (!leaving && picking(l.run)) return "idle"; // 사람이 지금 컴퓨터를 고르고 있다. 자리를 잡으면 그곳에서 잇는다.
   if (!force && !leaving && idle) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
   const last=await sessionPoint(a);
   if (!last) { await noteLease(l.run,l.attempt,{waiting:"unconfirmed"}); return "unconfirmed"; }
-  if (!force && behind(l)) { await noteLease(l.run,l.attempt,{waiting:"behind"}); return "behind"; }
+  if (!force && behind(l) && !(leaving && await knewCut(leaving,l))) { await noteLease(l.run,l.attempt,{waiting:"behind"}); return "behind"; }
   // 답을 하던 도중의 지점이면 남은 일이 있다. 그 뒤에 사람이 멈췄거나 답을 마쳤으면 그렇다고 알린다.
   const {halfway,bytes}=last.checkpoint.seal ?? {}, over=!halfway ? undefined : typeof l.state.stopMark==="number" && l.state.stopMark>=bytes! ? "stopped" as const : l.state.phase==="idle" ? "ended" as const : undefined;
-  const plan=(to:Pick<MoveRequest,"destination"|"chosen">)=>transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,
-    {reason:"node-lost",remaining:"끊긴 턴을 이어서 진행한다",tools:[],...to},
-    {at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && !halfway && l.state.settled!==false?{idle:true as const}:{}),...(over?{over}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
-      ...(Array.isArray(l.state.dropped) && l.state.dropped.length?{dropped:l.state.dropped.map(Number)}:{})});
-  const m=leaving && await plan({destination:open!.to.place,...(leaving.chosen?{chosen:true as const}:{})}) || await plan({destination:{kind:"central"}});
+  const lost:Lost={at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && !halfway && l.state.settled!==false?{idle:true as const}:{}),...(over?{over}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
+    ...(Array.isArray(l.state.dropped) && l.state.dropped.length?{dropped:l.state.dropped.map(Number)}:{})};
+  const ways=transfers(transferJournal(),h), plan=(to:Pick<MoveRequest,"destination"|"chosen">)=>ways.plan(randomUUID(),randomUUID(),a,{reason:"node-lost",remaining:"끊긴 턴을 이어서 진행한다",tools:[],...to},lost);
+  // 잡아 둔 자리를 그대로 쓴다. 그 자리를 더 쓸 수 없으면 접고 다시 고른다.
+  const kept=leaving && await ways.lose(leaving,lost);
+  if (leaving && !kept) {
+    const now=await transferFor(a); // 같은 끊김을 다른 확인이 먼저 이어받았을 수 있다.
+    if (now?.lost && now.from.attempt===a.attempt) { await drive(h,now.id); return "started"; }
+    if (await finishTransferSource(a,leaving,h)!=="source") return "stale";
+  }
+  const m=kept || leaving && await plan({destination:leaving.to.place,...(leaving.request.chosen?{chosen:true as const}:{})}) || await plan({destination:{kind:"central"}});
   if (!m) {
     // 같은 끊김을 다른 확인이 먼저 이어받고 있으면 자리를 잡지 못한다. 이동은 실행마다 하나다. 이을 수 없다고 답하면 부른 쪽이 그 실행을 실패로 끝낸다.
     const other=await lastTransfer(l.run);

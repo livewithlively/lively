@@ -1874,7 +1874,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
   app.post("/api/ui/terminal/sessions/:id/place", auth, wrap(async (req, res) => {
     const id = String(req.params.id), me = idOf(userOf(req));
     const { node, beside } = (req.body ?? {}) as { node?: unknown; beside?: unknown };
-    const [m, { CENTRAL_LOGIN, cannotPick, moveRefused }] = await Promise.all([import("../agent-runtime/transfer-control.js"), import("../agent-runtime/transfer-texts.js")]);
+    const [m, { cannotPick, moveRefused }] = await Promise.all([import("../agent-runtime/transfer-control.js"), import("../agent-runtime/transfer-texts.js")]);
     //  양쪽에서 고친 파일이 있어 멈춘 이동을, 받는 쪽의 것은 두고 이 대화의 것은 새 폴더에 두기로 하고 잇는다.
     if (beside === true) {
       if (!await m.moveBeside(id, me)) throw new HttpError(409, "파일을 정하느라 기다리는 이동이 없어요. 화면을 새로고침해 주세요.");
@@ -1888,15 +1888,10 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       if (!now) throw new HttpError(404, NO_PLACE);
       //  쉬느라 꺼 둔 게스트의 세션이면 켜서 파일을 가져온다(#6707). 그 밖에 꺼진 컴퓨터는 켤 수 없다.
       if (now.place.kind === "node") await (await import("../agent-runtime/box-live.js")).wake(now.place).catch(() => false);
-      //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 중앙이 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
-      if (!node && now.place.kind === "node" && !nodeOnline(now.place.id)) {
-        const got = await watch.promptForLost(id, true);   // 고르는 창이 «저장된 곳부터 이어간다» 고 알린 다음이다
-        if (got === "started" || got === "soon") return { ok: true, status: got === "soon" ? "recovering" : "reserved" };
-        throw new HttpError(409, got === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요."
-          : got === "login" ? CENTRAL_LOGIN
-          : got === "unavailable" ? "지금은 중앙 컴퓨터에서 이어갈 수 없어요. 잠시 뒤 다시 해 주세요."
-          : "이 세션의 파일은 그 컴퓨터에만 있어 중앙 컴퓨터에서 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요.", { body: { status: got } });
-      }
+      //  지금 컴퓨터가 끊겼으면 거기에 물을 수 없다. 고른 컴퓨터가 마지막으로 저장된 곳부터 잇는다(#6895). 저장된 것이 없으면 기다려도 옮길 것이 없으니 바로 말한다.
+      const stranded = await watch.strandedThere(id);
+      if (stranded) throw new HttpError(409, stranded === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요."
+        : "이 세션의 파일은 그 컴퓨터에만 있어 다른 컴퓨터에서 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요.", { body: { status: stranded } });
       const pick = now.choices.find((c) => (c.place.kind === "node" ? c.place.id : "") === node);
       if (!pick) throw new HttpError(404, "고른 컴퓨터를 찾지 못했어요");
       if (!pick.fit) throw new HttpError(409, cannotPick(pick.why, !node), { body: { status: pick.why } });

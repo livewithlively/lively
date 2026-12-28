@@ -686,7 +686,6 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   let placeMoving = false;                     // 서버가 «바꾸는 중» 이라며 되살리기를 돌려보냈다 — 다음 답이 올 때까지
   let placePick: { node: string; sent: boolean } | null = null;   // 쉬는 세션의 컴퓨터를 막 골랐다 — 서버에 건 뒤(sent) 첫 답이 올 때까지
   let placeAlive = false;                      // 마지막으로 자리를 들을 때 세션이 떠 있었다
-  let placeSoon = false;                       // 끊긴 컴퓨터 대신 중앙에서 이어가기를 받아 두었다(그 컴퓨터가 손을 뗄 때까지 서버가 기다린다)
   let placeUntil = 0;                          // 이때까지는 곧 달라질 답이다 — 조용해도 되묻는다
   let placeSaid: PlaceLine | null = null;      // 꺼 둔 컴퓨터를 켜는 중이거나 끝내 못 바꾼 까닭 — 서버가 모르는 것이라 화면이 들고 있는다
   let foldedSeen = '';                         // 떠나지 못하고 접힌 이동 가운데 [닫기] 로 치운 것
@@ -702,8 +701,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   const nodeAt = (t: SessionChatTarget): string => remoteNodeOf(t.node) || '';
   /** 바꾸는 중인가 — 그동안은 어디에도 떠 있지 않은 것이 정상이다. 되살리지 않고, 멈춘 세션이라 말하지 않고, 친 말은 서버에 맡긴다.
    *  예약 단계라도 서버가 지금 컴퓨터의 입력을 막았으면(sealed) 바꾸는 중이다. 막지 않았으면 턴이나 작업이 끝나기를 기다리는 것이라 하던 대로 쓴다.
-   *  예약만 들은 판도 그 뒤에 세션이 꺼졌으면 이미 떠난 것이다 — 액자가 «없다» 고 알리는 때가 다음 답보다 빠르다. */
-  const moving = (): boolean => placeMoving || !!placePick || (!!place?.move && (place.move.stage !== 'reserved' || !!place.move.sealed || (placeAlive && dead())));
+   *  예약만 들은 판도 그 뒤에 세션이 꺼졌으면 이미 떠난 것이다 — 액자가 «없다» 고 알리는 때가 다음 답보다 빠르다. 끊긴 컴퓨터 대신 이어받는 중(lost)이어도 같다. */
+  const moving = (): boolean => placeMoving || !!placePick || (!!place?.move && (place.move.stage !== 'reserved' || !!place.move.sealed || place.move.lost || (placeAlive && dead())));
+  /** 세션이 있는 컴퓨터가 꺼져 있어도 보낸 말을 서버가 받아 두는 세션인가(#6895). 다른 컴퓨터가 이어받거나 그 컴퓨터가 돌아오면 전한다. 되살리기는 그 컴퓨터를 켜야 해서 안 된다.
+   *  쓰지 않아 꺼 둔 격리 실행은 되살리면 켜진다. */
+  const serverKeeps = (): boolean => computerOff(target) && !!place?.guard?.automatic && !place.choices.some((c) => c.here && c.asleep);
 
   // 실행 설정 — 트랜스크립트 줄에서 현재 모델·추론강도를 읽고(user.permissionMode · assistant.message.model · assistant.effort),
   // 상단 선택기로 바꾼다. 런타임 변경을 지원하는 CLI 는 그 자리에서 바꾸고, 지원하지 않는 CLI·다른 하네스는 같은 폴더와
@@ -2395,6 +2397,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       return;
     }
     if (row.status === 'queued' && moving()) { pd.state.textContent = movingSaid(place); return; }
+    if (row.status === 'queued' && serverKeeps()) { pd.state.textContent = '전달 대기 중입니다. 다른 컴퓨터에서 이어 가거나 그 컴퓨터가 다시 연결되면 전달합니다'; return; }
     // 대기 중인데 **입력창이 문제가 아닌** 두 경우(#2154 ②) — 사실대로 말한다. 종전 문구('입력창이 뜨면 들어갑니다')는
     //  닿지도 못하는 상태에서 사람을 엉뚱한 곳(터미널 로그인)으로 보낸다.
     if (row.status === 'queued' && row.last_error === 'unreachable') {
@@ -3124,9 +3127,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   async function sendPrompt(text: string, onSent?: () => void): Promise<void> {
     //  ★ #2439 ②③ — 멈춘 세션에 말을 걸면 **그것이 켜는 신호**다. 세션이 뜨는 시점이 «열어볼 때» 가 아니라
     //   «말을 걸 때» 가 된다(윤상민: "실제 뜨는 시점은 프롬프트를 보낸 시점이면 좋겠는데").
-    //  #6895 — 컴퓨터를 바꾸는 중이면 꺼져 있어도 되살리지 않는다. 서버가 받아 두었다가 새 자리에 전한다.
-    if (!canType() && !moving() && canRevive()) { await reviveWithPrompt(text); return; }
-    if (!canType() && !moving()) { toast('끝난 세션입니다. [이어서 대화하기]로 새 세션을 열어 보내세요.'); return; }
+    //  #6895 — 컴퓨터를 바꾸는 중이거나 그 컴퓨터가 꺼져 있으면 되살리지 않는다. 서버가 받아 두었다가 이어 가는 자리에 전한다.
+    if (!canType() && !moving() && !(canRevive() && serverKeeps())) {
+      if (canRevive()) await reviveWithPrompt(text); else toast('끝난 세션입니다. [이어서 대화하기]로 새 세션을 열어 보내세요.');
+      return;
+    }
     // 낙관적으로 그리고 **서버 큐에 넣는다**(#1753). 배달자가 입력창을 확인하고 넣고 에코로 delivered 를 확정한다 —
     //  로그인·대화상자에 멈춘 세션이어도 유실되지 않고, 새로고침해도 큐에서 되살아난다. 미제출 Enter 재시도도 배달자 몫.
     view.removeOpening(); view.list.querySelector('.sc-empty')?.remove();
@@ -3670,12 +3675,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const was = moving();
     place = v; placeMoving = false; placeAlive = !dead();
     if (placePick?.sent) placePick = null;                // 고른 것이 적힌 뒤의 답이다
-    if (v?.move) placeSoon = false;
     //  처음 듣는 답이면 견줄 판이 없다 — 행이 늦어 옛 컴퓨터에 붙은 화면만 가려낸다.
     const went = !!v && (placeAttempt ? v.attempt !== placeAttempt : placeElsewhere(v, nodeAt(target)));
     if (v && went && !moving()) {
       const said = placeAttempt ? placeDone(v, placeAsked) : '';
-      placeAttempt = v.attempt; placeAsked = null; placeUntil = 0; placeSoon = false;
+      placeAttempt = v.attempt; placeAsked = null; placeUntil = 0;
       followPlace(placeId(v.place), v.name);
       if (said) toast(said);
     } else {
@@ -3703,10 +3707,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   }
   /** 서버의 줄에서 전달을 기다리는 말. 끝내 못 간 것은 제자리에서 [다시 보내기] 를 기다린다. */
   const waitingSaid = (): Pending | null => pending.find((p) => p.obId && !p.settled && !p.cancelled && p.status !== 'failed' && p.status !== 'sent') ?? null;
-  /** 바꾸지 못하고 끝났다(거절 · 취소 · 접힘). 그동안 보낸 말은 하던 자리에서 처리한다: 꺼진 세션이면 다시 열어 전하고, 떠 있으면 서버가 이미 전했으니 보던 터미널로 돌아간다. */
+  /** 바꾸지 못하고 끝났다(거절 · 취소 · 접힘). 그동안 보낸 말은 하던 자리에서 처리한다: 꺼진 세션이면 다시 열어 전하고, 떠 있으면 서버가 이미 전했으니 보던 터미널로 돌아간다. 컴퓨터가 꺼져 있으면 서버가 들고 있는다. */
   function backHere(): void {
     const said = waitingSaid();
-    if (dead()) { if (said && canRevive() && !reviving) void reviveWithPrompt(said.text, said); return; }
+    if (dead()) { if (said && canRevive() && !serverKeeps() && !reviving) void reviveWithPrompt(said.text, said); return; }
     if (!termDropped || mode !== 'chat' || !hasTerm()) return;
     if (document.activeElement === view.input && view.input.value.trim()) { termDropped = false; modeChosen = true; composeHeld = true; }   // 쓰던 글을 보내면 그때 넘긴다(endTermWarm 과 같다)
     else if (chatHome()) openTermChosen();                // 대화가 본자리인 세션의 터미널은 사람이 골라 본 것이다
@@ -3729,8 +3733,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     else if (!offAt) { offAt = Date.now(); window.clearTimeout(offTimer); offTimer = window.setTimeout(() => { if (!destroyed) paintPlace(); }, OFF_QUIET_MS); }
     const tell = target.raw?.node?.settling ? (offMoved ? rejoinLine : null) : offMoved || offSettled(seenOn === nodeAt(target), offAt, Date.now()) ? offLine : null;
     const cut = mode === 'chat' && off && !dead() && tell ? tell(nodeAt(target), String(target.raw?.node?.name || '')) : null;
-    const said = placeLine(place, placeSoon && Date.now() < placeUntil) ?? placeSaid ?? (placePick && pickedLine(place, placePick.node)) ?? cut, folded = !said && place?.failed?.id !== foldedSeen ? place?.failed?.id : undefined;
-    const l = said ?? (folded ? foldedLine(place) : null), now = JSON.stringify(l);
+    const picked = placePick && !place?.move ? placeSaid ?? pickedLine(place, placePick.node) : null;   // 막 고른 것이 앞선다. 끊긴 컴퓨터에서 골랐으면 끊겼다는 줄이 아직 서 있다
+    const folded = !place?.move && place?.failed?.id !== foldedSeen ? place?.failed?.id : undefined;   // 끊긴 컴퓨터의 줄보다 고른 것이 안 된 까닭이 먼저다. 닫으면 그 줄이 선다
+    const l = picked ?? (folded ? foldedLine(place) : null) ?? placeLine(place) ?? placeSaid ?? cut, now = JSON.stringify(l);
     if (now === placeShown) return;                       // 되물을 때마다 다시 그리면 누르려던 단추가 바뀐다
     placeShown = now;
     placeBar.hidden = !l;
@@ -3753,7 +3758,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const rows = placeRows(place);
     const to = await openNodePick(moreBtn, {
       title: '컴퓨터 바꾸기', name: face().main, label: '어느 컴퓨터에서 이어갈까요', go: '바꾸기',
-      rows, pick: rows.find((r) => !r.off)?.v ?? null, note: (pick) => (place ? placeNote(place, pick) : ''),
+      rows, pick: rows.find((r) => !r.off)?.v ?? null, note: () => (place ? placeNote(place) : ''),
       live: (paint) => { placeView = () => { if (place) paint(placeRows(place)); }; void askPlace(); return () => { placeView = null; }; },
     });
     if (to !== null) await setPlace(to);
@@ -3761,18 +3766,17 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   /** 답하는 중이 아니다 — 꺼져 있거나, 답을 마치고 쉰다. 모르겠으면 아니라고 한다(서버의 답을 기다린다). */
   const resting = (): boolean => dead() || (!running && (target.stateKey === 'idle' || target.stateKey === 'done') && !askOpen(target.raw, target.id));
   /** 고른 컴퓨터로 바꾸기를 건다('' = 중앙). 답하는 중이면 서버가 그 턴이 끝날 때까지 기다린다.
-   *  쉬는 세션이면 누른 순간부터 바꾸는 중이다 — 서버도 그때부터 지금 컴퓨터로 말을 보내지 않는다(execution-watch whilePicking). 끊긴 컴퓨터의 것을 중앙이 이어받는 때는 서버가 정한다. */
+   *  쉬는 세션이면 누른 순간부터 바꾸는 중이다 — 서버도 그때부터 지금 컴퓨터로 말을 보내지 않는다(execution-watch whilePicking). 그 컴퓨터가 끊겨 있어도 같다. */
   async function setPlace(node: string): Promise<void> {
     const waking = wakeLine(place, node);   // 꺼 둔 격리 실행이면 서버가 켜질 때까지 답하지 않는다(#6707)
-    const pick = place && !place.guard?.overdue && !computerOff(target) && resting() ? { node, sent: false } : null;
+    const pick = place && resting() ? { node, sent: false } : null;
+    foldedSeen = place?.failed?.id ?? foldedSeen;   // 다시 골랐다 — 앞에서 안 된 까닭은 더 볼 것이 없다
     if (pick) { const was = moving(); placePick = pick; movingTurned(was); }
     sayPlace(waking);
     try {
-      const r = await api(placeUrl(), { method: 'POST', body: JSON.stringify({ node }) }) as { status?: string };
+      await api(placeUrl(), { method: 'POST', body: JSON.stringify({ node }) });
       if (pick) pick.sent = true;
-      //  recovering — 끊긴 컴퓨터가 아직 쓰고 있을 수 있어 서버가 손을 뗄 때까지(2분 남짓) 기다렸다가 중앙에서 잇는다.
-      placeSoon = r?.status === 'recovering';
-      placeUntil = Date.now() + (placeSoon ? 150_000 : PLACE_SOON_MS);
+      placeUntil = Date.now() + PLACE_SOON_MS;
       sayPlace(null);
     } catch (e: any) {
       const why = e?.message || '잠시 뒤 다시 해 주세요.';
@@ -3822,10 +3826,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   /** 목록이 새 행을 실어 왔다 — 도는 자리가 달라졌을 수 있으면 다시 묻는다: 컴퓨터가 바뀌었다 · 방금 멎었다 · 그 컴퓨터가 꺼져 있다. */
   function placeAfterRow(was: SessionChatTarget, wasDead: boolean): void {
     const went = nodeAt(was) !== nodeAt(target), turned = computerOff(was) !== computerOff(target);
-    if (computerOff(was) && !computerOff(target)) placeSoon = false;      // 그 컴퓨터가 돌아왔다 — 중앙은 이어받지 않는다
     //  자리는 주인만 물을 수 있다. 초대받은 사람은 목록을 따라간다.
     if (went && !target.owned) { if (!dead()) followPlace(nodeAt(target), String(target.raw?.node?.name || '')); return; }
     if (went || turned || (!wasDead && dead()) || (place && (computerOff(target) || place.guard?.overdue))) void askPlace();
+    if (turned && !computerOff(target) && dead() && !moving()) backHere();   // 꺼져 있던 컴퓨터가 돌아왔다 — 서버가 들고 있던 말을 거기서 다시 열어 전한다(#6895)
   }
 
   // 목차 — 이 창에서 읽은 질문들. 누르면 그 턴으로.
