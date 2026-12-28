@@ -349,6 +349,32 @@ const ID_RE = SESSION_ID_RE;   // 세션 id 형식의 단일 진실원천 — �
 //   공짜지만, 여기 없으면 화면이 «대화창» 이라 하고 배달은 터미널로 가는 갈림이 생긴다.
 export const LIST_FMT = "#{session_name}\t#{session_created}\t#{session_attached}\t#{@box_owner}\t#{@box_harness}\t#{@box_dir}\t#{@box_auto}\t#{@box_flags}\t#{@box_invites}\t#{@box_project}\t#{@box_app}\t#{@box_managed}\t#{pane_current_command}\t#{session_last_attached}\t#{@box_last_busy}\t#{@box_state}\t#{@box_last_seen}\t#{pane_title}\t#{@box_runtime}\t#{@box_label}";
 
+/**
+ * 조금 전에 읽은 목록을 함께 쓴다(#6820) — 누구든 `RECENT_LIST_MS` 안에 묻기 시작한 답이 있으면 그것을 준다. 묻는 중이면 그 답을 기다린다.
+ *
+ * 왜: 요청에 얹힌 정비 여섯 가지가 같은 워크스페이스의 목록을 저마다 물었다. 매니지드는 물을 때마다 프로세스를 새로 띄운다. 평일 하루 tmux 명령
+ *  59,200번 가운데 94% 가 목록이었고, 정비가 몰리는 초에는 게이트웨이가 CPU 한도에 닿아 사람의 요청이 늦어졌다(2026-12-28 실측).
+ *
+ * ⚠ **할 일이 있나를 거르는 데만 쓴다.** 끄고 만들고 알리는 판단은 새로 읽은 목록(askSessionList)이나 그 세션에 직접 물은 답으로 한다.
+ *   예외는 목록을 읽으며 함께 적는 관측값이다(마지막으로 본 실행 상태 · 작업 시각 · 빠진 표식) — 늘 다시 재는 값이라 5초 늦어도 다음 판이 고친다.
+ * ⚠ 답만 남긴다. «서버 없음» 은 세션이 0개라는 확답이라 남긴다(떠 있는 세션이 없는 워크스페이스가 대부분이다). 못 본 것(시간 초과 ·
+ *   중계 끊김)은 버려서 다음에 묻는 쪽이 다시 묻는다.
+ */
+export const RECENT_LIST_MS = 5_000;
+const recentLists = new Map<string, { at: number; out: Promise<string> }>();
+export function recentSessionList(now: number = performance.now()): Promise<string> {
+  const kept = recentLists.get(tenantSlug() ?? "");
+  return kept && now - kept.at < RECENT_LIST_MS ? kept.out : askSessionList(now);
+}
+/** 목록을 새로 묻는다. 그 답은 뒤이어 recentSessionList 로 묻는 쪽도 쓴다 — 함께 쓰는 목록이 누가 방금 본 것보다 옛것이 되지 않는다. */
+export function askSessionList(now: number = performance.now()): Promise<string> {
+  const where = tenantSlug() ?? "";
+  const asked = { at: now, out: tmux(["list-sessions", "-F", LIST_FMT]) };
+  recentLists.set(where, asked);
+  asked.out.catch((e) => { if (!isNoTmuxServer(e) && recentLists.get(where) === asked) recentLists.delete(where); });
+  return asked.out;
+}
+
 // ── 뮤터블 관측 상태(프로세스 로컬) — Map 은 은닉하고 최소 접근 함수만 노출한다(#1313 R15) ──
 // 세션별 마지막 'busy(작업중)' 관측 시각(epoch초). 폴링 관측 기반 — '최근 작업순' 정렬용. 서버 재기동 시 리셋(도그푸드 OK).
 //  쓰는 곳: phase.markSessionActive(훅 보고)·sessions.collectSessions(스피너 관측) — 두 모듈이 같은 값을 봐야 한다.

@@ -155,6 +155,25 @@ await t("[17] 끝난 대화는 두 번 읽어도 같은 답(캐시가 답을 바
   assert.deepEqual(saysOf(b.ndjson), saysOf(a.ndjson));
 });
 
+await t("[18] 지난 대화가 많아도 크기를 하나씩 묻지 않는다 — 폴더 목록이 준 크기를 쓴다(#6820 · 중계 배포에선 물음 하나가 프로세스 하나다)", async () => {
+  const d = path.join(tmp, "many"); fs.mkdirSync(d);
+  const id = (n: number): string => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
+  for (let n = 1; n <= 40; n++) conv(d, id(n), [`질문 ${n}`], { mtime: 1000 + n });
+  conv(d, id(41), [], { mtime: 2000 });                                    // 0바이트
+  fs.symlinkSync(path.join(d, "없는-파일"), path.join(d, `${id(42)}.jsonl`)); // 끊어진 링크
+  const cur = conv(d, id(43), ["지금"], { mtime: 3000 });
+  const asked: string[] = [];
+  const counting: TranscriptFs = { ...localTranscriptFs, stat: async (f) => { asked.push(path.basename(f)); return localTranscriptFs.stat(f); } };
+  const report: { dropped: number; oldest?: string; omittedHead?: string } = { dropped: -1 };
+  const chain = await resolveConvChain(claudeIo, counting, {
+    curFile: cur, curUuid: id(43), curSize: sizeOf(cur), budget: 8 * MB, exclusive: true, known: [id(2), id(1)], taken: new Set([id(2)]), report,
+  });
+  assert.deepEqual(chain.map((c) => c.uuid), [...Array.from({ length: 11 }, (_, i) => id(30 + i)), id(43)], "최신 11개와 지금 대화 — 빈 파일 · 끊어진 링크는 안 담는다");
+  for (const c of chain) assert.equal(c.size, sizeOf(c.file), "크기는 실물과 같다");
+  assert.deepEqual([report.dropped, report.oldest, report.omittedHead], [28, id(1), id(2)], "버린 수 · 가장 오래된 대화 · 다른 박스가 가진 앞 대화도 같은 답");
+  assert.deepEqual(asked, [], `파일마다 크기를 물었다(${asked.length}번)`);
+});
+
 // ── #6302 Codex — 대화 파일은 **날짜 칸**(`sessions/Y/M/D/rollout-<시각>-<대화 id>.jsonl`)에 쌓인다 ─────────────
 //  그 칸은 작업 폴더가 아니라 **그날 그 홈의 모든 codex 대화**다(실측 2026-12-15 이 맥: 하루 칸 44벌 — 다른 프로젝트 세션 ·
 //  승인 검토(guardian) · 보조 에이전트(forked_from_id) · codex exec 작업이 섞여 있다. 비격리 홈은 구성원 모두가 같은 칸을 쓴다).
