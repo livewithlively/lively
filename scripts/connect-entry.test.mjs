@@ -41,7 +41,7 @@ const main = await load("main.ts", { "@lively/shell": SHELL, "@lively/ui": UI,
     export const welcomeSteps = 1, markSetupDone = 2;`,
   "./drive.js": "export const hubDrive = () => 'drive';" });
 const { hubDrive } = await load("drive.ts", { "@lively/shell": SHELL, "@lively/ui": UI,
-  "./browser.js": "export const mountConnectBrowser = 0, resetConnectTabs = 0;", "./run.js": "export const openConnectRun = 0;" });
+  "./browser.js": "export const mountConnectBrowser = 0, primeConnectTab = 0, resetConnectTabs = 0;", "./run.js": "export const openConnectRun = 0;" });
 
 /** 창 하나를 연다. at — 창의 주소 · shown — 이 창이 앞에 있나(브라우저 주소가 같은가). */
 function open(at, { shown = true } = {}) {
