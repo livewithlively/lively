@@ -15,7 +15,7 @@
 //  M. 메모리(#6824) — 앱이 준 값에서만 고른다 · 옛 앱이면 그 칸이 없다 · ★ 켜져 있는 크기와 고른 크기가 다르면 언제 바뀌는지 말하고, 작업이 도는데 지금 바꾸면 묻는다
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildSync } from "esbuild";
@@ -104,9 +104,9 @@ t("P2 ★ 묻지 않고 준비한 새 컴퓨터 — Windows 기능의 승인만 
   assert.equal(ask({}, NOW - 1000), false); assert.equal(G.shouldPromptPlatform({ guest: null, snoozedAt: null, now: NOW }), false);
   assert.equal(st({ quiet: "yes" }).quiet, false, "옛 앱이나 이상한 값을 묻지 않은 준비로 읽는다");
 });
-t("P3 ★ 묻지 않고 준비한 컴퓨터에 AI 계정을 연결하면, 무엇을 어디서 받는지와 약관을 알린다 · 준비하기 창을 본 사람과 이미 있는 도구에는 말하지 않는다", () => {
-  const say = (ids, o = {}, wanted = []) => G.followText(st({ quiet: true, harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })), ...o }), ids);
-  assert.equal(say(["claude"]), "Claude Code 프로그램을 Anthropic에서 받습니다. Anthropic의 약관이 적용됩니다."); assert.equal(say(["claude"], {}, ["claude"]), ""); assert.equal(say(["claude"], { quiet: false }), ""); assert.equal(say(["grok"]), ""); assert.equal(say([]), "");
+t("P3 ★ AI 계정을 연결하면 앱에 그 도구를 받으라고 전하고, 사람에게 알림을 띄우지 않는다(원준 2026-12-28)", () => {
+  const body = readFileSync(path.join(HERE, "web/v2/me-guest.ts"), "utf8").split("export function followAccounts(")[1].split("\n}\n")[0];
+  assert.match(body, /bridge\.accounts!\(/); assert.doesNotMatch(body, /toast\(/);
 });
 t("A ★ 미리 고를 도구 — 이미 고른 것 · 연결한 계정의 것 · 맞는 계정이 없거나 모르면 전부", () => {
   const pick = (connected, wanted = []) => G.defaultTools(st({ harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })) }), connected);
