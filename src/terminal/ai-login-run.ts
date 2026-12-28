@@ -296,7 +296,7 @@ export async function startAiLogin(osUser: string | null, h: AiLoginHarness, use
   const home = homeOf(osUser);
   const env = await loginEnvForUser(osUser, h, user ?? null);
   const out = await spawnAt(user ?? null, osUser, h, loginStartSh({ home, slotName: slot(loginSlotKey(osUser, user), h), argv: aiLoginArgv(h), env }));
-  if (!/started|running/.test(out)) throw new Error(`로그인 명령을 띄우지 못했습니다 — ${out.slice(0, 160)}`);
+  if (!/started|running/.test(out)) throw new Error(`로그인 프로그램을 시작하지 못했습니다. ${out.slice(0, 160)}`);
 }
 
 /** 그 사람의 하네스 자리를 치운다(세션 컨테이너까지) — cancel 과 «판정이 끝났다» 가 함께 부른다.

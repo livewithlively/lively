@@ -193,6 +193,12 @@ test("★ #6870 시작하지 못한 까닭을 «로그인 주소를 아직 받�
   assert.ok(asked > 20, `조회를 멈췄다(${asked}번) — 서버가 시작해 있었으면 주소를 놓친다`);
 });
 
+test("서버의 글이 이미 «시작하지 못했습니다» 라고 하면 앞에 같은 말을 붙이지 않는다 (#6894)", async (t) => {
+  const busy = "지금 서버에 작업이 많아 로그인을 시작하지 못했습니다. 몇 분 뒤 다시 시도하세요.";
+  const { said } = await watch(t, { refuse: busy, forMs: 5_000 });
+  assert.deepEqual(said, [`실패: ${busy}`]);
+});
+
 test("시작 요청이 실패로 돌아왔어도 주소가 오면 보여 준다", async (t) => {
   const { said } = await watch(t, { refuse: "잠깐 끊겼습니다", urlAfterMs: 40_000, forMs: 60_000 });
   assert.deepEqual(said, ["실패: 여기서 바로 시작하지 못했습니다. 잠깐 끊겼습니다", "주소: https://login.example.test/"]);

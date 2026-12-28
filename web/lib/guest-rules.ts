@@ -122,8 +122,3 @@ export const shouldPromptGuest = (o: PromptFacts): boolean => o.guest?.state ===
 export const shouldPromptPlatform = (o: PromptFacts): boolean => o.guest?.state === 'needs-consent' && o.guest.enabled && o.guest.reason === 'platform-off' && !saidLater(o);
 /** 뒤에서 하는 일을 알리는 글의 끝 문장. 붙임 빈칸이라 좁은 알림에서도 이 문장이 통째로 한 줄에 선다. */
 export const KEEP_USING = '계속 쓰셔도 됩니다.';
-/** 묻지 않고 준비한 컴퓨터에서, 방금 연결한 AI 계정의 도구를 받는다고 알리는 글. 준비하기 창을 본 사람은 거기서 들었다. 받을 것이 없으면 빈 글. */
-export function followText(s: GuestState, ids: readonly string[]): string {
-  const more = s.quiet ? s.tools.filter((t) => ids.includes(t.id) && !t.wanted) : [];
-  return more.map((t) => `${t.name} 프로그램을 ${t.vendor}에서 받습니다. ${t.vendor}의 약관이 적용됩니다.`).join(' ');
-}

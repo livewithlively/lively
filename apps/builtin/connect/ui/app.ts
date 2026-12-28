@@ -390,8 +390,7 @@ export const HUB_COPY = {
   seatT: (l: string): string => `${l} 자료 정리를 허용해 주세요`,
   seatLater: (l: string): string => `${l} 자료 정리는 나중에 허용해도 돼요`,
   flowName: ' 로그인', flowList: '이번에 할 일', flowDone: '다 됐어요', flowDoneS: (l: string): string => `${l} 로그인이 준비돼 있어요. 더 할 일이 없어요.`, flowBack: '원래 화면으로',
-  //  (#6584) 팀 랜딩 온보딩 — AI 로그인이 하나도 없어 «슬랙 AI 팀원» 칸을 세울 수 없을 때 · 그 칸이 끝났을 때.
-  teamNoAi: 'Claude나 ChatGPT 구독으로 로그인해야 리브를 슬랙에 추가할 수 있어요. 로그인한 뒤 가져오기에서 슬랙을 다시 고르면 계속할 수 있어요.',
+  //  (#6584) 팀 랜딩 온보딩 — «슬랙 AI 팀원» 칸이 끝났을 때.
   teamAgentDone: '슬랙에 리브가 들어왔어요',
   teamAgentNow: '리브가 슬랙에 들어오는 중', teamAgentNowS: '리브가 슬랙에 들어올 준비를 하고 있어요. 로그인과 [허용]처럼 직접 할 일이 생기면 알려 드릴게요.', teamAgentWait: '조금만 기다려 주세요.',
   teamToolNow: ' 연결하는 중', teamToolNowS: '로그인이 필요하면 알려 드릴게요.', teamToolDirectS: '오른쪽 화면에서 로그인하고 허용을 눌러 주세요.',
@@ -401,6 +400,8 @@ export const HUB_COPY = {
   teamSheet: '슬랙에 리브 초대하기', teamMine: '내가 할 일', teamBar: ['AI 계정', '슬랙 앱 추가', '리브 초대'], teamBarTools: '도구 연결', teamToolSheet: '리브가 쓸 도구 연결하기', teamTools: '연결할 도구',
   teamRowAi: 'AI 계정 연결', teamRowSlack: '슬랙에 Lively 앱 추가',
   teamAiIdle: '나머지는 리브가 합니다', teamAiNow: '리브가 슬랙에 들어오는 중', teamAiDone: '슬랙에 리브가 들어왔어요', teamAiSkip: '리브 초대는 건너뛰었어요',
+  //  (#6894 · 원준 2026-12-28) AI 로그인을 모두 건너뛴 사람 — 슬랙 앱 추가는 그대로 할 수 있고, 리브 초대에만 AI 계정이 있어야 한다. 추가할 수 없다는 알림은 띄우지 않는다.
+  teamAiNeed: 'AI 계정을 연결하면 리브를 초대할 수 있어요',
   teamChips: ['리브 설치', '대화 켜기', '첫 인사'],
   teamFinS: '리브가 슬랙 DM으로 첫 인사를 보냈어요.',
   teamLoginS: '로그인하면 다음 단계로 넘어갑니다.',
@@ -2849,6 +2850,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const ast = agent.state;
       const aNow = ast === 'doing' || ast === 'turn';
       const aiMark = livFace('cnh-tai-mk');
+      const skipT = logins.length && logins.every((s) => s.state === 'skip') ? HUB_COPY.teamAiNeed : HUB_COPY.teamAiSkip;
       const ap = teamAgentProgress(teamSrv.steps, teamSrv.greet, teamBeats);
       const chips = HUB_COPY.teamChips.map((t, i) => {
         const c = ast === 'done' || (aNow && i < ap.chip) ? 'done' : aNow && i === ap.chip ? 'now' : 'wait';
@@ -2860,7 +2862,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       box = el('ol', { class: 'cnh-tai-list', 'aria-label': HUB_COPY.teamAiIdle },
         el('li', { class: 'cnh-plan-i cnh-tai', 'data-key': agent.item.key, 'data-state': ast, 'aria-current': aNow ? 'step' : null },
           el('div', { class: 'cnh-tai-h' }, aiMark,
-            el('b', { text: ast === 'done' ? HUB_COPY.teamAiDone : ast === 'skip' ? HUB_COPY.teamAiSkip : aNow ? HUB_COPY.teamAiNow : HUB_COPY.teamAiIdle }),
+            el('b', { text: ast === 'done' ? HUB_COPY.teamAiDone : ast === 'skip' ? skipT : aNow ? HUB_COPY.teamAiNow : HUB_COPY.teamAiIdle }),
             aNow && (!teamFinishing || Date.now() - teamFinishing >= TEAM_FINISH_LATE_MS) ? skipBtn(agent.item) : null),
           el('div', { class: 'cnh-tai-cs' }, ...chips))) as HTMLElement;
     }
@@ -4157,7 +4159,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
 
   /* ── (#6584) 팀 랜딩 온보딩 — lvly.io/team 으로 가입한 워크스페이스의 처음 설정 ── */
   /**
-   * 그 차례에서 AI 로그인은 하나면 된다 — 하나가 끝나면 남은 로그인 칸을 건너뛰고, 전부 건너뛰었으면(구독이 없다) AI 팀원 칸을 건너뛰고 까닭을 알린다.
+   * 그 차례에서 AI 로그인은 하나면 된다 — 하나가 끝나면 남은 로그인 칸을 건너뛰고, 전부 건너뛰었으면(구독이 없다) AI 팀원 칸을 건너뛴다(까닭은 왼쪽 리브 칸에 선다).
    *  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 아무것도 하지 않는다 — 판정은 hub-model.ts teamLandingSkips.
    */
   function syncTeamLanding(): void {
@@ -4165,7 +4167,6 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const r = teamLandingSkips(RUN.plan, RUN.done, RUN.skipped, teamRedo);
     if (!r.skip.length) return;
     for (const k of r.skip) RUN.skipped.add(k);
-    if (r.blocked) toast(HUB_COPY.teamNoAi);
   }
   /**
    * 처음 설정으로 열린 가져오기 창에서 한 번 — 서버가 «이 워크스페이스는 팀 랜딩 온보딩 대상이고 이 사람이 돌 수 있다» 고 답하면

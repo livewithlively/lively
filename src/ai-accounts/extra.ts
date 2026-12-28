@@ -14,7 +14,7 @@ import * as store from "./store.js";
 export const EXTRA_MAX = 10;
 const HARNESS = { anthropic: "claude", openai: "codex" } as const, SECRET = { anthropic: "claude_setup_token", openai: "codex_auth_json" } as const;
 const bad = (message: string, code: string, status = 400): HttpError => new HttpError(status, message, { body: { code } });
-const ENDED = (): HttpError => bad("로그인 시도가 끝났어요. 다시 시도해 주세요.", "ended", 409);
+const ENDED = (): HttpError => bad("이 로그인은 이미 끝났습니다. 다시 시도하세요.", "ended", 409);
 const job = (a: Account) => ({ memberId: a.id, purpose: "headless" as const, harness: HARNESS[a.provider] });
 
 /** 이 사람이 더한 로그인인가 — 아니면 던진다(있는지도 드러내지 않는다). */

@@ -134,11 +134,11 @@ export function decideRunnerFill(o: { current: string | null; source: "db" | "en
 /** (순수) 저장 직전 검사 — 러너가 잡은 값이 그 하네스 자격의 모양인가. 틀리면 사람에게 보일 한 줄. */
 export function validateHeadlessSecret(h: HeadlessLoginHarness, raw: string): { ok: true; value: string } | { ok: false; error: string } {
   const v = String(raw ?? "").trim();
-  if (!v) return { ok: false, error: "받은 자격이 비어 있어요." };
+  if (!v) return { ok: false, error: "로그인 정보를 받지 못했습니다. 다시 시도하세요." };
   if (h === "claude") {
-    return isSetupTokenShaped(v) ? { ok: true, value: v } : { ok: false, error: "받은 토큰의 모양이 예상과 달라요. 다시 시도해 주세요." };
+    return isSetupTokenShaped(v) ? { ok: true, value: v } : { ok: false, error: "받은 로그인 정보의 형식이 올바르지 않습니다. 다시 시도하세요." };
   }
-  return parseCodexAuth(v) ? { ok: true, value: v } : { ok: false, error: "받은 ChatGPT 로그인 파일을 읽을 수 없어요. 다시 시도해 주세요." };
+  return parseCodexAuth(v) ? { ok: true, value: v } : { ok: false, error: "ChatGPT 로그인 정보를 읽지 못했습니다. 다시 시도하세요." };
 }
 
 export interface StoreDeps {
@@ -198,7 +198,7 @@ export async function storeHeadlessCredential(
   } catch (e) {
     const msg = String((e as Error)?.message ?? e);
     //  암호화 키 미설정 등 — 그 문장은 비밀을 담지 않는다.
-    return { ok: false, error: `자격을 저장하지 못했어요 — ${msg.slice(0, 160)}` };
+    return { ok: false, error: `로그인 정보를 저장하지 못했습니다. ${msg.slice(0, 160)}` };
   }
   //  #6745 앞의 로그인에 난 막힘(한도 · 로그인 끊김)을 새 로그인이 잇지 않게 한다.
   if (!complete) await import("../../ai-accounts/live.js").then((m) => m.loggedInAgain({ kind: "login", provider: o.harness === "codex" ? "openai" : "anthropic", id: o.memberId })).catch(() => undefined);
