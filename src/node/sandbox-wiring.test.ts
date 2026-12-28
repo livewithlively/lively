@@ -113,7 +113,7 @@ const fn = (s: string, name: string): string => {
 {
   const fin = fn(SCHED, "finish");
   assert.ok(fin.indexOf("noteDuty(") >= 0 && fin.indexOf("noteDuty(") < fin.indexOf("markFinished("), "W10 ★ 계정의 막힘을 종결보다 먼저 적는다 — 뒤면 다음 차례가 막힌 계정을 또 고른다");
-  assert.match(fin, /broken = !account \? auth : auth && stuck && first\?\.code === "login" \?/, "W10 고른 계정이 거절된 것은 첫 판의 로그인이 풀려 넘어온 위탁이 아니면 자격 실패로 다루지 않는다");
+  assert.match(fin, /broken = !account \? auth : auth && stuck && first && first\.code !== "limit" \? movedFailure\(/, "W10 고른 계정이 거절된 것은 첫 판의 로그인이 풀렸거나 구독이 막혀 넘어온 위탁이 아니면 자격 실패로 다루지 않는다");
   assert.match(fin, /if \(broken && isContextJob\(t\)\) await notifyHeadless/, "W10 남의 계정이 거절된 것을 의뢰자에게 알리지 않는다");
   assert.match(fin, /if \(broken\) \{/, "W10 정기 작업을 끄지 않는다");
   const assign = fn(SCHED, "assignOne");

@@ -12,7 +12,7 @@ export const BRAND: Readonly<Record<Provider, string>> = { anthropic: 'Claude', 
 
 // ── 내 계정 · 워크스페이스 계정(#6745) ──
 export const ACCOUNTS = '/api/ui/ai/accounts';
-export type AccountState = 'ready' | 'none' | 'changed' | 'login' | 'limit' | 'failed' | 'unknown';
+export type AccountState = 'ready' | 'none' | 'changed' | 'login' | 'plan' | 'limit' | 'failed' | 'unknown';
 export interface AccountItem {
   id: string; kind: 'login' | 'key'; provider: Provider; owner: string | null; owner_name: string | null; name: string | null;
   /** 그 AI 의 기본 로그인인가([계정 추가] 로 더한 것이 아니다). via = 그 로그인이 있는 자리 — home 은 중앙 컴퓨터, stored 는 따로 연결해 둔 것(예전의 «자동 실행 업무» 칸 · 로그인 정보 직접 넣기). */
@@ -50,7 +50,7 @@ export function limitText(until: string | null, now = new Date()): string {
 /** 쓸 수 없는 까닭. 쓸 수 있으면 null. */
 export function troubleText(state: AccountState | undefined, until: string | null | undefined): string | null {
   if (state === 'limit') return limitText(until ?? null);
-  return state === 'login' ? '로그인 만료' : state === 'none' ? '로그인 안 됨' : state === 'changed' ? '계정이 바뀜' : state === 'failed' ? '연결 안 됨' : state === 'unknown' ? '확인 안 됨' : null;
+  return state === 'login' ? '로그인 만료' : state === 'none' ? '로그인 안 됨' : state === 'changed' ? '계정이 바뀜' : state === 'plan' ? '구독을 쓸 수 없음' : state === 'failed' ? '연결 안 됨' : state === 'unknown' ? '확인 안 됨' : null;
 }
 /** 지금 쓰는 것 — 앞에서부터 쓸 수 있는 첫째. 없으면 -1. */
 export const inUse = (list: ReadonlyArray<{ state?: AccountState }>): number => list.findIndex((x) => x.state === 'ready');
@@ -87,7 +87,7 @@ export const assignNote = (p: Provider): string => `누가 시킨 일이든 이 
 // ── 실행 하나가 쓴 계정과 까닭(ai-accounts/note.noteView) ──
 export interface RunAccount { kind: 'login' | 'key'; provider: Provider; owner_name: string | null; name: string | null; why: 'requester' | 'assigned' | 'workspace'; passed: Array<{ kind: 'login' | 'key'; provider: Provider; owner_name: string | null; name: string | null; code: AccountState }> }
 const WHY: Readonly<Record<RunAccount['why'], string>> = { requester: '요청한 사람의 계정', assigned: '할당된 계정', workspace: '워크스페이스 계정' };
-const PASSED: Partial<Record<AccountState, string>> = { limit: '한도 초과', login: '로그인 만료', changed: '다른 계정으로 바뀜', failed: '연결 안 됨', unknown: '확인 안 됨' };
+const PASSED: Partial<Record<AccountState, string>> = { limit: '한도 초과', login: '로그인 만료', plan: '구독을 쓸 수 없음', changed: '다른 계정으로 바뀜', failed: '연결 안 됨', unknown: '확인 안 됨' };
 /** «이서연 님의 Claude · 요청한 사람의 계정» — 앞 차례가 막혀 넘어왔으면 까닭 자리에 그것을 적는다. */
 export function runAccountText(a: RunAccount | null | undefined): string | null {
   if (!a) return null;
@@ -97,7 +97,7 @@ export function runAccountText(a: RunAccount | null | undefined): string | null 
 
 // ── 자료 정리 담당(#6657 · #6830) ──
 //  팀 자료를 지식으로 정리하는 업무는 그 업무를 맡은 에이전트에 할당된 계정 · 워크스페이스 계정 · 담당의 계정을 쓴다(차례는 src/ai-accounts/duty · delegate). 화면에서 정하는 것은 사람이다 — 자료를 그 사람의 권한으로 읽는다.
-export interface AiUse { state: 'ok' | 'limit' | 'expired' | 'none'; until: string | null; via_login: boolean }
+export interface AiUse { state: 'ok' | 'limit' | 'expired' | 'plan' | 'none'; until: string | null; via_login: boolean }
 /** 담당 한 사람과 그 사람이 지금 쓰는 로그인. partial = 일부 작업에만 따로 정해진 사람 · spares = 그 로그인이 막혀도 이어서 쓸 워크스페이스 계정의 id. 관리자가 아니면 상태와 spares 가 없다. */
 export interface TeamAccount extends Partial<AiUse> { member?: string; name: string; is_me: boolean; key: PaneAi | null; partial: boolean; spares?: string[] }
 export interface WorkAccounts {
@@ -108,9 +108,9 @@ export interface WorkAccounts {
   runner: { member: string | null; name: string | null; source: 'db' | 'env' | 'default'; is_me: boolean };
   is_admin: boolean; can_change_runner: boolean; session_login_allowed: boolean;
   /** 중앙 컴퓨터의 로그인을 자료 정리에 쓰지 않는 곳에서, 따로 해 둔 로그인이 없거나 거절될 때만 있다. needed = 그래서 지금 내 이름으로 도는 일이 멈춰 있다. */
-  separate_login?: { state: 'none' | 'expired'; needed: boolean } | null;
+  separate_login?: { state: 'none' | 'expired' | 'plan'; needed: boolean } | null;
 }
-const USE: Readonly<Record<AiUse['state'], AccountState>> = { ok: 'ready', limit: 'limit', expired: 'login', none: 'none' };
+const USE: Readonly<Record<AiUse['state'], AccountState>> = { ok: 'ready', limit: 'limit', expired: 'login', plan: 'plan', none: 'none' };
 /** 이어서 쓸 워크스페이스 계정 가운데 지금 쓸 수 있는 것이 있나. 어느 것으로 이을 수 있는지는 서버가 정한다(직접 설치한 곳에서는 다른 사람이 승격한 것을 쓰지 못한다). */
 const covered = (spares: readonly string[] | undefined, shared: readonly WorkspaceItem[] | null): boolean => !!shared?.some((x) => x.state === 'ready' && !!x.id && !!spares?.includes(x.id));
 /** 담당의 로그인에 난 문제. 이어서 쓸 계정이 있으면 그것으로 돌므로 말하지 않는다. shared = 워크스페이스 계정, 읽지 못했으면 null. */

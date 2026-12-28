@@ -2,7 +2,7 @@
 //  틀렸을 때의 대가: 안 멈추면 어니스트의 24시간이 반복되고, 남의 크론을 멈추면 멀쩡한 파이프라인이 죽는다.
 import { strict as assert } from "node:assert";
 import { handleAuthFailure, shouldAlertNow, resetAuthAlertCooldown } from "./auth-failure-response.js";
-import type { AuthFailure } from "./task-failure.js";
+import { PLAN_LABEL, type AuthFailure } from "./task-failure.js";
 
 const AUTH: AuthFailure = { label: "토큰 폐기(revoked)", evidence: "… has been revoked", from: "stderr" };
 const T0 = new Date("2026-08-13T00:00:00.000Z").getTime();
@@ -120,6 +120,17 @@ function spies(o: { stopResult?: boolean; stopThrows?: boolean; alertThrows?: bo
   assert.ok(a.text.includes(AUTH.evidence), "판정 근거가 없다 — 오탐을 뒤집을 수 없다");
   assert.equal(a.detail.task_id, 2809);
   assert.equal(a.detail.cron_job, "distill-sources-headless");
+}
+
+// ── #6830 구독을 쓸 수 없는 실패 — 다시 로그인하라고 하지 않는다. 같은 계정으로 로그인해도 풀리지 않는다 ──
+{
+  resetAuthAlertCooldown();
+  const s = spies();
+  await handleAuthFailure({ taskId: 77, requester: "yoon", cronJobId: "distill-sources-headless", auth: { ...AUTH, label: PLAN_LABEL } }, { stopCron: true }, s.deps);
+  const a = s.alerts[0]!;
+  assert.deepEqual(s.stopped, ["distill-sources-headless"], "구독이 막힌 것도 사람이 고치기 전에는 풀리지 않는다 — 멈춰야 한다");
+  assert.ok(a.text.includes(PLAN_LABEL) && /구독이 끝났거나 결제가 밀렸는지/.test(a.text) && a.text.includes(AUTH.evidence), a.text);
+  assert.ok(!/다시 로그인/.test(a.text), "구독이 막혔는데 다시 로그인하라고 했다");
 }
 
 // ── ★전송이 실패했으면 쿨다운을 찍지 않는다(#1675 리뷰) ──

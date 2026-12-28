@@ -5,7 +5,7 @@
 import { itemsPool, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { linkedSource } from "../ai-runs/plan.js";
-import { accountId, BRAND, sameLogin, troubleShown, type Account, type Ask, type Candidate, type Provider } from "../ai-accounts/choose.js";
+import { accountId, BRAND, sameLogin, troubleShown, type Account, type Ask, type Candidate, type Provider, type StuckOwner } from "../ai-accounts/choose.js";
 import type { AccountNote, AccountPicker, PickAsk } from "../ai-accounts/pick.js";
 import * as store from "../ai-accounts/store.js";
 import type { AccountRef, AgentAccountEntry, AgentAccountPort, AgentAccountView, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
@@ -33,7 +33,7 @@ export interface AccountDeps {
   now(): number;
 }
 
-export interface Judged { account: AccountRef; use: RunAccountRef | null; note: AccountNote | null; availability: ExecutionAvailability; /** 로그인이 풀려 넘긴 계정의 주인들 — 알림에만 쓴다. */ expired?: string[] }
+export interface Judged { account: AccountRef; use: RunAccountRef | null; note: AccountNote | null; availability: ExecutionAvailability; /** 주인이 고쳐야 하는 계정의 주인들 — 알림에만 쓴다. */ expired?: StuckOwner[] }
 
 export interface AgentAccounts {
   port: AgentAccountPort;

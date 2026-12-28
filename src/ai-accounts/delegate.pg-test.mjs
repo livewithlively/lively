@@ -258,8 +258,22 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
       const d = await end(mini, c, BARE), e = await blockOf(acct("sang", "openai")); chk("N15' ★ 이어 간 계정이 그렇게 거절되면 그 계정에 적는다 — 적지 않으면 다음 위탁이 또 그 계정을 고른다", e.refusedAt !== null && d.status === "failed" && /로그인이 풀렸고/.test(d.error), { d, e }); await free();
       mini.log = atOnce("stream disconnected before completion"); const f = await end(mini, await start(), BARE); mini.log = null; const g = await end(mini, await start(), BARE);
       chk("N15'' ★ 계정 탓이 아니거나 기록을 읽지 못했으면 종전처럼 닫는다", [f, g].every((x) => x.status === "failed" && !x.result.account_moves), [f, g]);
-      mini.log = atOnce(FULL); const h = await end(mini, await start(), BARE); chk("N15‴ ★ 기록에만 적힌 한도도 같다", h.status === "queued" && h.result.account_moves[0].code === "limit" && !h.result.account_moves[0].midway, h); }
+      mini.log = atOnce(FULL); const h = await end(mini, await start(), BARE); chk("N15‴ ★ 기록에만 적힌 한도도 같다", h.status === "queued" && h.result.account_moves[0].code === "limit" && !h.result.account_moves[0].midway, h);
 
+    //  구독을 쓸 수 없다 — 로그인이 풀린 것과 같은 차례로 잇고, 사람에게는 구독이라고 말한다.
+    { const ENDED = "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)", NO_PLUS = "To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.";
+      await drop(); await free(); mini.log = undefined; const a = await start({ by: "kim", harness: "claude" }), b = await end(mini, a, { summary: ENDED, metrics: M(0) }); await tick(); const c = await task(a.id);
+      chk("Q1 ★ 구독이 막혀 시작하지 못한 위탁은 다음 계정으로 잇는다", b.status === "queued" && b.result.account_moves[0].code === "plan" && !b.result.account_moves[0].midway && c.status === "running" && c.ai_account === "login:anthropic:sang", { b, c });
+      const d = await end(mini, c, { summary: ENDED, metrics: M(0) }), e = await blockOf(acct("sang")); chk("Q2 ★ 이어 간 계정도 그러면 그 계정에 구독이라고 적고, 더 이을 계정이 없으면 그렇게 적고 닫는다", e.plan === true && e.refusedAt !== null && d.status === "failed" && /구독을 쓸 수 없고, 이어서 쓸 다른 AI 계정이 없습니다/.test(d.error) && !/로그인이 풀렸/.test(d.error), { d, e });
+      await drop(); await free(); mini.log = claudeLog(T(9), ENDED); const f = await start({ by: "kim", harness: "claude" }), g = await end(mini, f, { summary: ENDED, metrics: M(4) }); await tick(); const p7 = prompts(mini, f.id)[1] ?? "";
+      chk("Q3 ★ 일을 하다 구독이 막혀도 앞 대화의 자리를 알려 주고 잇는다", g.status === "queued" && g.result.account_moves[0].code === "plan" && g.result.account_moves[0].midway === true && NOTE.test(p7) && /구독을 쓸 수 없게 되어/.test(p7) && p7.includes(T(9)), { g, p7 });
+      await drop(); await free(); mini.log = atOnce(NO_PLUS); const h = await start(), i = await end(mini, h, BARE); await tick(); const j = await task(h.id);
+      chk("Q4 ★ Codex 도 같다 — 까닭이 그 컴퓨터의 기록에만 있어도 읽는다", i.status === "queued" && i.result.account_moves[0].code === "plan" && j.ai_account === "login:openai:sang", { i, j }); await free(); await drop();
+      //  위탁에 남는 말은 앞의 300자다 — 까닭은 그 뒤에 있다. 그래도 이름표는 첫 계정의 까닭이어야 한다.
+      mini.log = undefined; await sql(`UPDATE org_cron SET enabled=true`); const k = await cron({ job: "keeper2" }); await end(mini, k.t, { error: "warning: ".padEnd(320, "x") + NO_PLUS }); await tick(); const l = await end(mini, await task(k.t.id), NOT_IN); await until(async () => !(await cronOf("keeper2")).enabled, 4_000);
+      const off = (await sql(`SELECT enabled, auto_disabled_reason AS why FROM org_cron WHERE id='keeper2'`)).rows[0];
+      chk("Q5 ★ 첫 로그인의 구독이 막혀 넘어갔는데 다음 계정도 거절되고 더 이을 곳이 없으면, 로그인이 풀렸을 때처럼 정기 작업을 멈춘다 — 까닭은 첫 계정의 것이다", l.status === "failed" && l.result.account_moves[0].code === "plan" && !/chatgpt plan/i.test(l.result.account_moves[0].said) && off.enabled === false && /구독을 쓸 수 없음/.test(off.why), { l, off }); await sql(`UPDATE org_cron SET enabled=true`); await free(); await drop(); }
+    }
     //  멈춤 알림 — 보는 사람이 없는 정기 작업에만.
     const told = async () => (await sql(`SELECT member_id, title, body FROM org_app_notification ORDER BY id`)).rows, quiet = () => sql(`DELETE FROM org_app_notification`);
     mini.log = undefined; await drop(); await free(); await quiet(); await sql(`UPDATE org_cron SET label='아침 점검' WHERE id='keeper'`); await block(acct("sang", "openai"), { limitedUntil: Date.now() + H, refusedAt: null });
@@ -271,6 +285,8 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     chk("E6 ★ 줄에 있는 사이 이을 계정이 없어진 정기 작업도 알린다", (await task(j3.t.id)).result.reason === "account_lost" && e3.length === 1 && /«k2»/.test(e3[0].body), e3);
     await quiet(); await drop(); await free(); const j4 = await cron(); await end(mini, j4.t, LIMIT); await tick(); await end(mini, await task(j4.t.id), NOT_IN); await until(async () => (await told()).length > 0, 4_000); const e4 = await told();
     chk("E4 ★ 첫 판은 한도, 다음 계정은 거절됐고 더 없으면 알린다 — 정기 작업은 켜져 있다", e4.length === 1 && /로그인이 풀렸고/.test(e4[0].body) && (await cronOf("keeper")).enabled === true, e4);
+    await quiet(); await drop(); await free(); const j8 = await cron(); await end(mini, j8.t, LIMIT); await tick(); await end(mini, await task(j8.t.id), { error: "To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus." }); await until(async () => (await told()).length > 0, 4_000); const e9 = await told();
+    chk("E9 ★ 다음 계정의 구독이 막혔고 더 없으면 구독이라고 알린다 — 다시 로그인하라고 하지 않는다", e9.length === 1 && /구독을 쓸 수 없고, 이어서 쓸 다른 AI 계정이 없어요/.test(e9[0].body) && /결제/.test(e9[0].body) && !/로그인/.test(e9[0].body) && (await cronOf("keeper")).enabled === true, e9);
     await quiet(); await drop(); await free(); await end(mini, (await cron()).t, { summary: "빌드 실패", metrics: M(2) }); await new Promise((r) => setTimeout(r, 300)); chk("E7 계정 탓이 아닌 실패는 알리지 않는다", (await told()).length === 0, await told());
     await quiet(); await drop(); const j5 = await cron(); await sql(`UPDATE org_task SET result = $2::jsonb WHERE id=$1`, [j5.t.id, J({ account_moves: Array.from({ length: 4 }, () => ({ code: "limit", until: null, said: "x" })) })]); const e5r = await end(mini, j5.t, LIMIT); await until(async () => (await told()).length > 0, 4_000); const e5 = await told();
     chk("E5 ★ 네 번을 이어 가고도 계정 탓이면 닫고 알린다", e5r.status === "failed" && /이미 4번/.test(e5r.error) && e5.length === 1 && /4번 이어 갔지만/.test(e5[0].body), { e5r, e5 });

@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { BOOT_SOURCE, RUNNER_SOURCE, MCP_CONFIG_PLACEHOLDER, CONFIG_DIR_PLACEHOLDER, WORK_DIR_PLACEHOLDER, PLUGIN_DIR_PLACEHOLDER, JOB_DIR_PLACEHOLDER, JOB_DIR_ENV, JOB_BOOT_ENV, JOB_ID_ENV, claudeJobArgv, codexScheduleArgv } from "./runner.js";
+import { finalOutcome, parseRunnerReport, PLAN_STOPPED } from "./plan.js";
 import { HEADLESS } from "../node/tasks.js";
 
 let pass = 0;
@@ -86,6 +87,18 @@ await t("코덱스 정기 업무는 자기 도구로 실행하고 중간 글 대
   assert.equal(x.result.result.text, "완료"); assert.equal(x.result.result.usage.output_tokens, 2);
   assert.equal(x.result.steps[0].name, "whoami"); assert.ok(x.result.steps[0].ended_at);
   assert.ok(!JSON.stringify(x.result).includes("dummy"));
+});
+
+await t("★ 코덱스가 구독이 없다고 말하고 끝나면 그 말이 게이트웨이까지 간다 — 로그인이 풀린 것과 가른다(#6830)", async () => {
+  const fake = path.join(tmp, "fake-codex-fail.cjs");
+  fs.writeFileSync(fake, [
+    'require("fs").writeFileSync(process.env.FAKE_RECORD, "{}");',
+    'const emit = (v) => console.log(JSON.stringify(v)), message = process.env.FAKE_SAID;',
+    'emit({ type:"error", message }); emit({ type:"turn.failed", error:{ message } }); process.exitCode = 1;',
+  ].join("\n"));
+  const ends = async (said: string): Promise<string | null> => finalOutcome(parseRunnerReport((await computerRun("codex-fail", { boot: { [JOB_DIR_ENV]: tmp }, extra: { codex: true, argv: [process.execPath, fake], mcp: { mcpServers: { lively: { url: "https://example.invalid/mcp", headers: { Authorization: "Bearer dummy" } } } }, env: { FAKE_RECORD: path.join(tmp, "codex-fail.json"), FAKE_SAID: said, CODEX_HOME: CONFIG_DIR_PLACEHOLDER, LVLY_JOB_CODEX_AUTH: "{}" } } })).result), "subscription").error;
+  assert.equal(await ends("To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus."), PLAN_STOPPED);
+  const login = await ends("unexpected status 401 Unauthorized"); assert.match(login!, /AI 연결 필요/); assert.notEqual(login, PLAN_STOPPED);
 });
 
 await t("컴퓨터 C0 ChatGPT 계정의 실행도 Claude 계정의 실행 · 위탁과 같은 범위로 일한다 — 승인할 사람이 없으니 샌드박스와 승인에 맡기지 않는다", () => {

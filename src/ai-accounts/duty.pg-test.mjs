@@ -95,6 +95,16 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
     const p1 = await enq(), p1x = await end(p1.t, [used, ...claudeSays("Failed to authenticate. API Error: 401 OAuth access token has been revoked.")]), b = await blockOf(acct("sang")), p2 = await enq(), p2x = await end(p2.t, [used, ...CLAUDE_LIMIT]), c = await blockOf(acct("sang"));
     chk("C9 ★ 도구를 쓴 뒤 거절된 판은 그 계정에 «풀렸다»고 적지 않는다 — 다음 차례가 새 토큰으로 그 계정을 다시 쓴다", p1x.status === "failed" && p1x.result.metrics?.tool_calls === 1 && b.refusedAt === null && p2.t?.ai_account === "login:anthropic:sang" && (await on()) && (await notices("won")) === 0, { p1x, b, p2: p2.summary });
     chk("C9' ★ 도구를 쓴 뒤 한도에 닿은 것은 적는다", p2x.status === "failed" && c.limitedUntil > Date.now(), { p2x, c }); await block(acct("sang"), null); }
+  //  운영에서 난 꼴(2026-12-28) — 목록의 앞 계정이 구독 때문에 거절되는데 그 까닭을 알아보지 못해, 뒤의 멀쩡한 계정을 두고 차례마다 그 계정으로만 냈다.
+  { const OFF = claudeSays("Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access"), A = acct("sang"), told = await notices("won");
+    const p1 = await enq(), p1x = await end(p1.t, OFF), b = await blockOf(A), p2 = await enq();
+    chk("C10 ★ 구독이 막힌 계정에는 그 까닭까지 적고, 다음 차례는 다음 계정으로 실행한다 — 정기 작업은 켜져 있고 의뢰자에게 알리지 않는다", p1.t?.ai_account === "login:anthropic:sang" && p1x.status === "failed" && b.plan === true && b.refusedAt > Date.now() - 60_000 && p2.t?.ai_account === "login:anthropic:won" && (await on()) && (await notices("won")) === told, { p1x: p1x.result, b, p2: p2.t });
+    if (p2.run) await end(p2.t, claudeSays("끝", false), { ok: true });
+    const t = Date.now(), PLAN = { limitedUntil: null, refusedAt: t, plan: true }, why = async () => (await blockOf(A)).plan ?? null, got = [];
+    for (const next of [{ limitedUntil: null, refusedAt: t }, { limitedUntil: t + H, refusedAt: null }, null]) { await block(A, PLAN); const was = await why(); await block(A, next); got.push([was, await why()]); }
+    chk("C10' 구독 때문에 막혔다가 로그인이 풀리거나, 한도에 닿거나, 다시 로그인하면 그 까닭이 지워진다", J(got) === J([[true, null], [true, null], [true, null]]), got);
+    await owner(`ALTER TABLE org_model_account_state DROP COLUMN login_failed_why`); let bare, err = null; try { await block(A, PLAN); bare = await blockOf(A); await block(A, null); } catch (e) { err = e.message; } finally { await owner(`ALTER TABLE org_model_account_state ADD COLUMN IF NOT EXISTS login_failed_why TEXT`); }
+    chk("C10'' ★ 까닭을 적을 칸이 아직 없는 배포 창에서도 막힘은 적힌다", err === null && bare?.refusedAt === t && bare?.plan === undefined, { err, bare }); }
   const l1 = await enq(), l1x = await end(l1.t, CLAUDE_LIMIT), b1 = await blockOf(acct("sang"));
   chk("C1 ★ 한도로 끝나면 그 계정에 풀리는 때를 적는다 — 정기 작업은 켜져 있고 의뢰자에게 알리지 않는다", l1x.status === "failed" && b1.limitedUntil === +day && (await on()) && (await notices("won")) === 0, { b1, day: +day });
 
@@ -212,7 +222,11 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
   // ── 모두 로그인이 풀렸다 · 오래 확인하지 못한다 ──
   { const all = [acct("kim"), acct("sang"), acct("won"), acct("kim", "openai"), acct("won", "openai"), EXTRA], was = []; for (const a of all) { was.push(await blockOf(a)); await block(a, { limitedUntil: null, refusedAt: Date.now() }); }
     const n = await notices("boss"), r = await enq(), said = await notice("boss");
-    chk("A2'' ★ 모두 로그인이 풀렸으면 책임자에게 무엇을 하면 되는지까지 알린다", /로그인이 모두 풀렸/.test(r.summary.skipped ?? "") && (await notices("boss")) === n + 1 && /다시 로그인하거나, 관리자가 워크스페이스 계정을 등록하면/.test(said), { r: r.summary, said });
+    chk("A2'' ★ 모두 로그인이 풀렸으면 책임자에게 무엇을 하면 되는지까지 알린다", /로그인이 모두 풀렸/.test(r.summary.skipped ?? "") && (await notices("boss")) === n + 1 && /계정의 주인이 다시 로그인하거나, 관리자가 워크스페이스 계정을 추가하면 다음 차례부터/.test(said), { r: r.summary, said });
+    //  구독이 막힌 것 — 로그인하라고 하지 않고, 주인에게는 구독과 결제를 확인하라고 한다.
+    for (const a of all) await block(a, { limitedUntil: null, refusedAt: Date.now(), plan: true }); await inT(() => itemsPool.query(`INSERT INTO agent(key, name, sponsor_member, created_by, stage) VALUES ('payer', '구독 시험', 'sit', 'sit', 'working')`));
+    const p = await enq({ agentKey: "payer", lane: "plan" }), toBoss = await notice("sit"), toOwner = await notice("sang");
+    chk("A2‴ ★ 모두 구독이 막혔으면 요약 · 책임자 · 주인에게 구독이라고 말한다", !p.t && /구독/.test(p.summary.skipped ?? "") && !/로그인/.test(p.summary.skipped) && /AI 계정의 구독을 쓸 수 없어요\. 계정의 주인이 구독을 고치고 다시 로그인하거나/.test(toBoss) && /결제가 밀렸는지.*고친 뒤에는/.test(toOwner), { s: p.summary, toBoss, toOwner });
     for (const a of all) await block(a, null);
     const { takeDutyTurn, UNSURE_MS } = await at("ai-accounts/duty-live.js"), real = { sourceOf: logins.sourceOf, loggedIn: logins.loggedIn }, t0 = Date.now(), dark = async () => { throw new Error("자리에 닿지 않는다"); }, off = () => Object.assign(logins, { sourceOf: dark, loggedIn: dark }), back = () => Object.assign(logins, real), turn = (now) => inT(() => takeDutyTurn({ runner: "won", agentKey: "scribe", harness: null }, now));
     await inT(() => itemsPool.query(`INSERT INTO agent(key, name, sponsor_member, created_by, stage) VALUES ('scribe', '기록', 'sang', 'sang', 'working')`));

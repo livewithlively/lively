@@ -7,7 +7,7 @@
 //  에이전트의 실행과 다른 점 둘:
 //   · 도는 중에 토큰을 바꾸지 못한다. 지금 끝까지 버틸 토큰을 줄 수 있는 계정만 고른다(ready).
 //   · 정기 작업이 몇 분마다 부른다. 막힌 계정의 로그인은 보러 가지 않는다 — 보는 것만으로 그 사람의 자리가 켜질 수 있다.
-import { accountId, LOGIN_RETRY_MS, type Account, type AccountState, type Candidate, type Listed, type Passed, type PassedCode, type Pools, type Provider } from "./choose.js";
+import { accountId, LOGIN_RETRY_MS, stuckOwners, stuckText, type Account, type AccountBlock, type Candidate, type Listed, type Passed, type PassedCode, type Pools, type Provider, type StuckOwner } from "./choose.js";
 import { primaryLogins } from "./pick.js";
 
 export type DutyHarness = "claude" | "codex";
@@ -30,7 +30,7 @@ export interface DutyDeps {
   /** 맡은 에이전트에 할당된 계정과 워크스페이스 계정. */
   pools(agentKey: string | null): Promise<Pick<Pools, "assigned" | "workspace">>;
   /** again = 거절된 뒤 다시 해 봤는데 또 거절됐다. */
-  block(a: Account): Promise<Pick<AccountState, "limitedUntil" | "refusedAt"> & { again: boolean }>;
+  block(a: Account): Promise<AccountBlock & { again: boolean }>;
   /**
    * 지금 쓸 로그인이 어디 있나. own = 정해 둔 사람 자신의 것(예비)으로 보는 자리다 — 중앙 로그인을 쓰지 않기로 한 곳이면 그보다 먼저 따로 연결해 둔 것이라도 쓴다.
    *  할당 · 승격한 계정은 그렇게 물러나지 않는다. 내놓은 것은 지금 로그인한 그 계정이지, 예전에 연결해 둔 다른 계정이 아니다.
@@ -53,10 +53,10 @@ export interface DutyPick { use: (Candidate & { harness: DutyHarness; from: Duty
  */
 export const REFUSED_HOLD_MS = 6 * 60 * 60_000;
 
-/** 지금은 건너뛸 계정인가 — 한도가 찼거나(limit) 로그인이 거절돼 쉰다(login). 아니면 null. */
-export function resting(b: Pick<AccountState, "limitedUntil" | "refusedAt"> & { again: boolean }, now: number): "limit" | "login" | null {
+/** 지금은 건너뛸 계정인가 — 한도가 찼거나(limit) 로그인이나 구독 때문에 거절돼 쉰다(login · plan). 아니면 null. */
+export function resting(b: AccountBlock & { again: boolean }, now: number): "limit" | "login" | "plan" | null {
   if (b.limitedUntil !== null && now < b.limitedUntil) return "limit";
-  return b.refusedAt !== null && now - b.refusedAt < (b.again ? REFUSED_HOLD_MS : LOGIN_RETRY_MS) ? "login" : null;
+  return b.refusedAt !== null && now - b.refusedAt < (b.again ? REFUSED_HOLD_MS : LOGIN_RETRY_MS) ? (b.plan ? "plan" : "login") : null;
 }
 
 /** 쓸 차례. 같은 계정이 두 자리에 있을 수 있다(정해 둔 사람이 그 계정을 승격도 했다). oneOwn = 정해 둔 사람의 로그인 가운데 하나만 쓴다. */
@@ -139,14 +139,14 @@ export function dutyTurn(p: DutyPick): DutyTurn {
   return stop ? { do: "wait", stop } : { do: "connect" };
 }
 
-export interface DutyStop { code: "limit_reached" | "login_required" | "unknown"; message: string; until: number | null; /** 로그인이 풀렸거나 바뀐 계정의 주인들. */ expired: string[] }
+export interface DutyStop { code: "limit_reached" | "login_required" | "unknown"; message: string; until: number | null; /** 주인이 고쳐야 하는 계정의 주인들. */ expired: StuckOwner[]; /** 구독을 쓸 수 없는 계정이 있다. */ plan?: true }
 /** 쓸 계정이 없을 때의 까닭. 로그인한 계정이 하나도 없으면 null — 그때는 부르는 쪽이 «연결해 주세요» 로 끝낸다. */
 export function dutyStop(passed: readonly Passed[]): DutyStop | null {
   const real = passed.filter((x) => x.code !== "none");
   if (!real.length) return null;
-  const expired = [...new Set(real.flatMap((x) => ((x.code === "login" || x.code === "changed") && x.owner ? [x.owner] : [])))];
+  const expired = stuckOwners(real);
   //  곧 다시 볼 것이 하나라도 있으면 멈췄다고 말하지 않는다.
   if (real.some((x) => x.code === "unknown")) return { code: "unknown", message: "AI 계정이 준비됐는지 확인하는 중", until: null, expired: [] };
   const until = real.flatMap((x) => (x.until === null ? [] : [x.until]));
-  return until.length ? { code: "limit_reached", message: "쓸 수 있는 AI 계정의 한도가 찼어요.", until: Math.min(...until), expired } : { code: "login_required", message: "AI 계정의 로그인이 풀렸어요.", until: null, expired };
+  return until.length ? { code: "limit_reached", message: "쓸 수 있는 AI 계정의 한도가 찼어요.", until: Math.min(...until), expired } : { code: "login_required", message: stuckText(real) ?? "AI 계정의 로그인이 풀렸어요.", until: null, expired, ...(real.some((x) => x.code === "plan") ? { plan: true as const } : {}) };
 }

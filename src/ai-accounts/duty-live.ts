@@ -152,7 +152,7 @@ async function tellDutyStopped(q: Pick<DutyAsk, "runner" | "agentKey">, stop: Du
     const a = q.agentKey ? await one(itemsPool, `SELECT name, sponsor_member FROM agent WHERE key=$1`, [q.agentKey]) as { name?: string; sponsor_member?: string } | undefined : undefined;
     await (await import("./stopped.js")).tellStopped({
       of: { kind: "agent", key: q.agentKey ?? "duty", name: a?.name ?? "자료 정리" }, title: "자료 정리", code: stop.code, message: stop.message,
-      fix: stop.code === "login_required" ? "계정의 주인이 다시 로그인하거나, 관리자가 워크스페이스 계정을 등록하면 이어서 돌아요." : null,
+      fix: stop.code === "login_required" ? `계정의 주인이 ${stop.plan ? "구독을 고치고 " : ""}다시 로그인하거나, 관리자가 워크스페이스 계정을 추가하면 다음 차례부터 실행해요.` : null,
       asker: a?.sponsor_member ? null : q.runner || null, sponsor: a?.sponsor_member ?? null, expired: stop.expired,
     });
   } catch (e) { logger.warn({ agent: q.agentKey, err: (e as Error)?.message }, "[ai-accounts] 멈춘 정리 업무를 알리지 못했다"); }

@@ -387,7 +387,15 @@ export interface AgentJobStep {
  *  문구는 Claude Code 2.1.353 이 실제로 쓰는 것과 제공사가 주는 본문에서 모았다(#6667 — 틀린 토큰은 «Failed to authenticate. API Error: 401 OAuth access token is invalid.»
  *   이라 종전 목록에 걸리지 않았고, 그래서 다음 공용 구독으로 넘어가지 않았다. 매니지드 QA 실측 2026-12-21).
  */
-export const AUTH_FAIL_RE = /(not logged in|\brun \/login(?![\w./-])|login (?:expired|reached its time limit)|invalid api key|authentication_error|failed to authenticate|oauth (?:access )?token (?:is invalid|revoked|expired|has (?:expired|been revoked))|organization has been disabled|credit balance is too low)/i;
+export const AUTH_FAIL_RE = /(not logged in|\brun \/login(?![\w./-])|login (?:expired|reached its time limit)|invalid api key|authentication_error|failed to authenticate|oauth (?:access )?token (?:is invalid|revoked|expired|has (?:expired|been revoked))|organization has (?:been disabled|disabled api key authentication)|belongs to a disabled organization|credit balance is too low)/i;
+/**
+ * 로그인은 되어 있는데 그 계정의 구독으로는 쓸 수 없다고 하네스가 하는 말(#6830) — 구독이 끝났다 · 결제가 밀렸다 · 조직이 사용을 껐다 · 자리(seat)가 없다. 다시 로그인해도 풀리지 않는다.
+ *  문구는 운영에서 본 것(2.1.273 «Your organization has disabled Claude subscription access …» · 2.1.358 «Claude Code can't use your Claude subscription …»)과 실행 파일(2.1.358 · codex 0.180.0)에서 모았다.
+ *  2026-12-27~28 에 정리 업무 339건이 앞의 말로 몇 초 만에 실패했는데, 계정 탓으로 읽지 못해 다음 계정으로 넘어가지 않았고 아무에게도 알리지 않았다.
+ */
+export const PLAN_FAIL_RE = /(can.t use your claude subscription|organization has disabled claude subscription access|doesn.t allow claude code for this account|to use codex with your chatgpt plan)/i;
+/** 구독을 쓸 수 없어 끝난 작업의 오류. */
+export const PLAN_STOPPED = "AI 연결 필요 — 실행 계정의 구독을 쓸 수 없습니다. 구독이 끝났거나, 결제가 밀렸거나, 조직에서 사용을 껐습니다";
 
 /**
  * (순수) 판의 마지막 보고 → 작업 상태·오류 문장.
@@ -400,6 +408,7 @@ export function finalOutcome(r: RunnerReport, accountKind: "subscription" | "api
   if (r.stopped === "timeout") return { status: "timeout", error: "실행 시간 상한을 넘겨 멈췄습니다" };
   if (r.result && !r.result.is_error && typeof r.result.text === "string") return { status: "done", error: null };
   const blob = `${r.result?.text ?? ""}\n${r.stderr_tail ?? ""}`;
+  if (PLAN_FAIL_RE.test(blob)) return { status: "failed", error: PLAN_STOPPED };
   if (AUTH_FAIL_RE.test(blob)) {
     if (accountKind !== "api_key") return { status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다" };
     return { status: "failed", error: /credit balance is too low/i.test(blob) ? "AI 연결 필요 — 워크스페이스 API 키의 크레딧이 모자랍니다" : "AI 연결 필요 — 워크스페이스 API 키가 맞지 않습니다. 관리자가 새 키를 등록해야 합니다" };

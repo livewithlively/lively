@@ -20,7 +20,7 @@ export interface HeadlessLoginDeps {
   cancel: (u: LivelyUser, h: HeadlessLoginHarness) => Promise<unknown>;
   /** 저장된 자격이 있나(+ 연결 뒤 실패) — [내 AI 계정] 행과 같은 판정. */
   status: (u: LivelyUser) => Promise<{
-    harnesses: Array<{ key: string; connected: boolean; failure?: unknown; needed?: boolean; need_reason?: string }>;
+    harnesses: Array<{ key: string; connected: boolean; failure?: { plan?: boolean } | null; needed?: boolean; need_reason?: string }>;
     runner?: { member?: string | null; name?: string | null } | null;
     needed?: boolean;
   }>;
@@ -65,7 +65,7 @@ function harnessOf(v: unknown): HeadlessLoginHarness {
 /** 한 장 — 저장됐나 · 걸려 있나 · 승인 주소 · (codex) 화면에 칠 코드 · 다음 걸음. 비밀은 싣지 않는다(서비스 상태에도 없다). */
 export function seatView(
   h: HeadlessLoginHarness, st: Record<string, unknown> | null,
-  saved: { connected: boolean; failure?: unknown; needed?: boolean; need_reason?: string; runner_name?: string | null } | null,
+  saved: { connected: boolean; failure?: { plan?: boolean } | null; needed?: boolean; need_reason?: string; runner_name?: string | null } | null,
 ): Record<string, unknown> {
   const step = st ? String(st.step ?? "") : "";
   const storedNow = !!st?.stored || step === "done";
@@ -86,6 +86,7 @@ export function seatView(
     : notNeeded
       ? `이 사람의 승인으로는 풀리지 않습니다 — 자료 정리는 워크스페이스 실행 계정${who}으로 도는데 그 계정의 승인이 없거나 실패하고 있습니다. 그 사람에게 [환경설정 ▸ AI 계정]에서 로그인하라고 전하게 하고 끝냅니다(start 하지 않습니다).`
     : stored && !pending && !failure ? "승인이 끝나 있습니다 — 사람에게 한 줄로 알리고 끝냅니다."
+    : stored && failure?.plan ? "승인은 되어 있지만 그 계정의 구독을 쓸 수 없습니다. 구독이 끝났거나 결제가 밀렸는지, 조직에서 사용을 껐는지 사람에게 확인해 달라고 하세요. 고친 뒤나 다른 계정을 쓸 때 action:start, restart:true 로 다시 받습니다."
     : stored && failure ? "저장된 승인이 실패하고 있습니다 — action:start, restart:true 로 다시 받습니다."
     : needsPaste ? "승인 화면 끝의 인증 코드를 action:paste 로 넣습니다(대화에 쓰지 않습니다)."
     : url && code ? "url 을 열고, 로그인 뒤 화면의 코드 칸에 code 를 넣고 승인합니다. 끝나면 action:state 로 확인합니다."

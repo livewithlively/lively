@@ -10,6 +10,7 @@ import {
   replaceRunnerFromScreen, aiUseOf, CONTEXT_JOB_ACTIONS, separateLoginOf,
   type StoreDeps, type ClaimDeps,
 } from "./headless-connect.js";
+import { PLAN_LABEL } from "../../node/task-failure.js";
 
 let pass = 0;
 const t = async (name: string, fn: () => void | Promise<void>): Promise<void> => {
@@ -161,6 +162,16 @@ await t("★ P1~P6 실패 표시 — 하네스별 최신 1건, 다시 연결하�
   assert.match(String(d.claude?.message), /토큰 폐기\(revoked\)/, "인증 실패는 그 이름표를 함께 말한다");
 });
 
+await t("★ P7 구독을 쓸 수 없는 것은 인증 실패라고 하지 않는다 — 다시 로그인해도 풀리지 않는다(#6830)", () => {
+  const row = (harness: string, auth_label: string | null, reason: string | null = null) => ({ id: 1, harness, finished_at: "2026-12-28T04:00:00Z", reason, auth_label });
+  for (const [harness, name] of [["claude", "Claude"], ["codex", "ChatGPT\\(Codex\\)"]] as const) {
+    const f = pickFailures([row(harness, PLAN_LABEL)], {})[harness]!; assert.equal(f.reason, "auth_failure"); assert.equal(f.plan, true); assert.match(f.message, new RegExp(`${name} 구독을 쓸 수 없`)); assert.match(f.message, /결제/); assert.doesNotMatch(f.message, /인증에 실패/);
+    const n = headlessNotice({ harness, reason: "auth_failure", label: PLAN_LABEL }); assert.match(n.body, new RegExp(`${name} 구독을 쓸 수 없`)); assert.match(n.body, /결제가 밀렸는지.*고친 뒤에는/); assert.doesNotMatch(n.body, /인증에 실패/); assert.ok(n.body.length <= 400);
+    assert.notEqual(n.dedupe_key, headlessNotice({ harness, reason: "auth_failure", label: "401" }).dedupe_key, "로그인이 풀린 알림과 서로 막지 않는다");
+  }
+  assert.ok(!("plan" in pickFailures([row("claude", "401")], {}).claude!)); assert.ok(!("plan" in pickFailures([row("claude", PLAN_LABEL, "no_credential")], {}).claude!), "로그인이 없는 것이 먼저다");
+});
+
 await t("★ N1 알림 한 건 — 창 주소 · 하네스×사유 중복키 · 반나절 억제 · 알림 권한 빌트인", async () => {
   const sent: Record<string, unknown>[] = [];
   const ok = await notifyHeadlessCredentialProblem({ memberId: "kim", harness: "claude", reason: "no_credential" },
@@ -205,7 +216,7 @@ await t("★ N4·N5 스케줄러 — 판 자격 표에 있는 하네스만 · �
   const branch = s.slice(i, i + 600);
   assert.match(branch, /if \(cred\) await notifyHeadless\(\{ memberId: t\.requester, harness: t\.harness, reason: "no_credential" \}\)/);
   //  #6830 — 고른 AI 계정으로 돈 판은 뺀다: 거절된 것이 이 멤버의 로그인이 아닐 수 있다(동작은 ai-accounts/duty.pg-test 의 C2 · C5 · delegate.pg-test 의 G1 · G2).
-  assert.match(s, /broken = !account \? auth : auth && stuck && first\?\.code === "login" \?/);
+  assert.match(s, /broken = !account \? auth : auth && stuck && first && first\.code !== "limit" \?/);
   assert.match(s, /if \(broken && isContextJob\(t\)\) await notifyHeadless\(\{ memberId: t\.requester, harness: t\.harness, reason: "auth_failure", label: broken\.label \}\)/);
   assert.match(s, /async function notifyHeadless[^]*?try \{[^]*?notifyHeadlessCredentialProblem\(o\)[^]*?\} catch/, "알림 실패가 tick 을 깨지 않는다");
 });
@@ -493,6 +504,7 @@ await t("T3 한 AI 의 상태 — 없음 · 쓸 수 있음 · 한도(읽은 시�
   assert.equal(aiUseOf({ ...base, failure: { at } }).state, "expired");
   assert.equal(aiUseOf({ ...base, failure: { at }, okAt: later }).state, "ok", "그 뒤에 성공했으면 지난 일");
   assert.equal(aiUseOf({ ...base, failure: { at: later }, okAt: at }).state, "expired");
+  assert.deepEqual([aiUseOf({ ...base, failure: { at, plan: true } }).state, aiUseOf({ ...base, failure: { at, plan: true }, okAt: later }).state, aiUseOf({ ...base, connected: false, failure: { at, plan: true } }).state], ["plan", "ok", "none"], "구독이 막힌 것은 인증 실패와 다르게 보인다(#6830)");
 });
 
 // ── #6830 — 자료 정리용 로그인을 따로 해야 하나 ──
@@ -506,6 +518,8 @@ await t("★ T4 중앙 로그인을 이 일에 쓰지 않는 곳에서만 묻고
   assert.equal(of([row({ connected: true, failed: LATE }), row({ connected: true, needed: false })]), null, "하나가 막혀도 다른 하나로 돈다");
   assert.deepEqual(of([row({ connected: true, failed: LATE }), row()]), { state: "expired", needed: true });
   assert.deepEqual(of([row({ connected: true, failed: LATE }), row({ needed: false })]), { state: "expired", needed: false }, "내 이름으로 도는 일이 없다");
+  //  해 둔 것이 모두 구독 때문에 막혔을 때만 구독이라고 한다 — 하나라도 로그인이 풀렸으면 다시 로그인하는 것이 먼저다.
+  const planned = { connected: true, needed: true, failure: { at: LATE, plan: true as const } }; assert.equal(of([planned, row()])!.state, "plan"); assert.equal(of([planned, row({ connected: true, failed: LATE })])!.state, "expired"); assert.equal(of([planned, planned])!.state, "plan");
   assert.deepEqual(of([row(), row()], { lastOk: LATE }), { state: "none", needed: false }, "다른 계정으로 잘 돌고 있다");
   assert.deepEqual(of([row({ failed: EARLY }), row()], { lastOk: LATE }), { state: "none", needed: false }, "막힌 뒤에 다시 잘 돌았다");
   assert.deepEqual(of([row({ failed: LATE }), row()], { lastOk: EARLY }), { state: "none", needed: true }, "잘 돌다가 막혔다");

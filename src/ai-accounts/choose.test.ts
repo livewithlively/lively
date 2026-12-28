@@ -1,6 +1,6 @@
 // AI 계정 고르기 — 순수 규칙 시험(#6745). 설계의 표(knowledge ai-account-and-distill-agent-design-6731 1부)를 행마다 본다.
 import assert from "node:assert/strict";
-import { accountId, candidates, choose, LOGIN_RETRY_MS, providerOf, refusalOf, troubleNow, troubleShown, WORKSPACE_KEY, type Account, type AccountState, type Ask, type Asker, type Candidate, type Listed, type Pools } from "./choose.js";
+import { accountId, candidates, choose, LOGIN_RETRY_MS, providerOf, refusalOf, stuckOwners, stuckText, troubleNow, troubleShown, WORKSPACE_KEY, type Account, type AccountState, type Ask, type Asker, type Candidate, type Listed, type Passed, type PassedCode, type Pools } from "./choose.js";
 
 let n = 0;
 const t = async (name: string, fn: () => void | Promise<void>): Promise<void> => { try { await fn(); n++; console.log(`ok  ${name}`); } catch (e) { console.error(`FAIL ${name}\n${(e as Error).message}`); process.exitCode = 1; } };
@@ -122,5 +122,29 @@ await t("20 할당 · 승격한 뒤 다른 계정으로 바꿨으면 그 할당�
   assert.deepEqual(candidates(p, a).map((c) => [c.owner, c.ref]), [["other", "r1"], [null, null]]);
   const c = await choose(candidates(p, a), states({ other: { changed: true } }), { now: NOW }); assert.equal(c.use!.account.id, "team"); assert.equal(c.passed[0]!.code, "changed");
   assert.equal((await why({ ...p, workspace: [] }, a, { other: { changed: true } })).code, "login_required"); assert.equal(troubleNow({ ...fine, present: false, changed: true }, NOW)!.code, "none");
+});
+await t("21 ★ 구독을 쓸 수 없는 계정 — 고르는 차례와 쉬는 시간은 로그인이 풀린 것과 같고, 까닭만 다르다(#6830)", async () => {
+  const code = (o: Partial<AccountState>): string | null => troubleNow({ ...fine, ...o }, NOW)?.code ?? null, shown = (o: Partial<AccountState>): string | null => troubleShown({ ...fine, ...o }, NOW)?.code ?? null;
+  assert.deepEqual([code({ refusedAt: NOW - LOGIN_RETRY_MS + 1, plan: true }), code({ refusedAt: NOW - LOGIN_RETRY_MS, plan: true }), code({ refusedAt: NOW, plan: false }), code({ plan: true })], ["plan", null, "login", null]);
+  assert.deepEqual([shown({ refusedAt: NOW - 5 * 86_400_000, plan: true }), shown({ plan: true }), shown({ present: false, refusedAt: NOW, plan: true })], ["plan", null, "none"]);
+  //  운영에서 난 꼴(2026-12-28) — 목록의 첫 계정이 구독 때문에 막혔고 둘째는 멀쩡했다.
+  const c = await choose(candidates(pools({ assigned: [], workspace: [OTHER, TEAM] }), ask({ asker: none })), states({ other: { refusedAt: NOW - 1, plan: true } }), { now: NOW });
+  assert.equal(c.use!.account.id, "team"); assert.deepEqual(c.passed.map((x) => [x.account.id, x.code]), [["other", "plan"]]);
+});
+await t("22 ★ 멈추는 까닭에 구독이 섞이면 그대로 말한다 · 구독만 막힌 사람에게는 구독부터 확인하라고 한다(#6830)", async () => {
+  const p = pools({ assigned: [], workspace: [TEAM], mine: [MINE] }), PLAN = { refusedAt: NOW, plan: true }, LOGIN = { refusedAt: NOW }, LIMIT = { limitedUntil: NOW + 9000 };
+  const only = await why(p, ask(), { me: PLAN, team: PLAN }); assert.equal(only.code, "login_required"); assert.match(only.message, /구독을 쓸 수 없/); assert.doesNotMatch(only.message, /로그인/);
+  assert.equal(only.fix!.who, "account_owner"); assert.match(only.fix!.text, /^구독이 끝났거나 결제가 밀렸는지.*고친 뒤에는 .*다시 로그인.*다른 계정으로 로그인/);
+  const both = await why(p, ask(), { me: PLAN, team: LOGIN }); assert.equal(both.code, "login_required"); assert.match(both.message, /로그인이 풀렸거나 구독을 쓸 수 없/);
+  const part = await why(p, ask(), { me: PLAN, team: LIMIT }); assert.deepEqual([part.code, part.until, !!part.fix], ["limit_reached", NOW + 9000, true]); assert.match(part.message, /한도.*구독/); assert.doesNotMatch(part.message, /로그인/); assert.match(part.fix!.text, /결제/, "할 일도 구독이다");
+  const all = await why(pools({ assigned: [{ account: OTHER }], workspace: [TEAM], mine: [MINE] }), ask(), { me: PLAN, team: LIMIT, other: LOGIN }); assert.match(all.message, /한도.*로그인.*구독/);
+  assert.equal((await why(p, ask(), { me: PLAN, team: { present: null } })).code, "unknown");
+  //  사람이 시키지 않은 일은 다른 계정을 더하는 것이 답이다 — 주인의 결제를 말하지 않는다.
+  const auto = await why(p, ask({ asker: none }), { team: PLAN }); assert.equal(auto.code, "login_required"); assert.match(auto.message, /구독을 쓸 수 없/); assert.doesNotMatch(auto.fix!.text, /결제/);
+});
+await t("23 주인이 고쳐야 하는 계정의 주인 — 한 사람에 한 번, 앞 차례의 까닭으로. 한도 · 확인 못 함 · 주인 없는 계정은 없다", () => {
+  const x = (owner: string | null, code: PassedCode): Passed => ({ account: TEAM, why: "workspace", owner, ref: null, code, until: null });
+  assert.deepEqual(stuckOwners([x("a", "limit"), x("a", "plan"), x("a", "login"), x("b", "changed"), x("b", "plan"), x(null, "plan"), x("c", "unknown"), x("d", "none"), x("e", "failed")]), [{ member: "a", why: "plan" }, { member: "b", why: "login" }]);
+  assert.deepEqual([stuckText([x("a", "limit")]), stuckText([])], [null, null]);
 });
 console.log(`\n${n} 통과`);

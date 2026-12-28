@@ -50,7 +50,7 @@ import type { SingleShotInput, SingleShotOutput, Usage } from "./anthropic.js";
 import type { AiRunRow, AiRunSummaryRow, NewAiRun } from "./store.js";
 import { askerOfRun, chooseRunAccount, refusalText, triedIn, type ChooseInput, type RunAccountNote, type RunSurface } from "./account.js";
 import type { AccountPicker } from "../ai-accounts/pick.js";
-import { accountId, WORKSPACE_KEY, type Account, type Asker } from "../ai-accounts/choose.js";
+import { accountId, WORKSPACE_KEY, type Account, type Asker, type StuckOwner } from "../ai-accounts/choose.js";
 import { LATE_LOGIN } from "../ai-accounts/logins.js";
 import { troubleOf } from "../agent-runtime/account-plan.js";
 
@@ -141,7 +141,7 @@ export interface AiRunDeps extends Omit<AgentHandleDeps, "store" | "agentWork"> 
   /** 실행이 끝났다 — 계정 탓에 실패했으면 그 계정에 막힘을 적고, 잘 돌았으면 지운다. 계정 탓이 아닌 실패는 적지 않는다. */
   noteAccount(a: Account, o: { ok: boolean; text: string | null }): Promise<void>;
   /** 사람이 시키지 않은 앱의 실행이 AI 계정 때문에 멈췄다 — 앱의 책임자와 로그인이 풀린 계정의 주인에게 알린다(ai-accounts/stopped). 기다리지 않는다. */
-  stopped?(x: { appId: string; code: string; message: string; expired: readonly string[] }): void;
+  stopped?(x: { appId: string; code: string; message: string; expired: readonly StuckOwner[] }): void;
   getApp(appId: string): Promise<OrgApp | null>;
   /** 이 사람이 이 앱을 지금 쓸 수 있나(보임 · 켜짐 · 동의) — 안 되면 던진다. */
   assertAppUsable(user: LivelyUser, appId: string): Promise<void>;

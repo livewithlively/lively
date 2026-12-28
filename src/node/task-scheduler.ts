@@ -36,7 +36,7 @@ import {
   ARGV_PROMPT_MAX, HEADLESS, spawnTaskSession, checkTask, killTaskSession, sampleResources, detectDocker, detectHarnesses, readTrace, streamEnds, tailTask, type RunTaskResult, type TailResult,
 } from "./tasks.js";
 import { nodeHarnesses, type TaskDoneMsg } from "./protocol.js";
-import { detectAuthFailure, cronJobIdFromMarker, cronLaneFromMarker } from "./task-failure.js";
+import { detectAuthFailure, movedFailure, cronJobIdFromMarker, cronLaneFromMarker } from "./task-failure.js";
 import { handleAuthFailure } from "./auth-failure-response.js";
 import { reapFailedTaskSessions, decideReap, type FailedTaskRow, type ReapAttempt } from "./failed-session-reaper.js";
 import { reclaimTaskWorktree, createSerialQueue, type TaskWorktreeRef, type SerialQueue, type EnqueueVerdict } from "./task-worktree-reclaim.js";
@@ -324,9 +324,9 @@ async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary
   // 자격 실패 대응 — 크론 정지 + 대기분 취소 + 알림. 실패해도 종결 자체는 이미 끝났다.
   //  #4051 — 맥락 잡이면 실행 멤버의 화면에도 올린다(조직 웹훅은 관리자만 본다 — 고칠 사람은 그 멤버다).
   //  #6830 — 고른 AI 계정이 거절된 것이면 둘 다 하지 않는다. 다음 차례가 다른 계정을 고르고, 남은 계정이 없으면 접수 쪽이 고칠 사람에게 알린다.
-  //   첫 판의 로그인이 풀려 넘어온 위탁이 여기서도 거절됐고 이을 계정이 없으면, 풀린 그 첫 로그인을 두고 종전처럼 한다. 첫 판이 한도였으면 하지 않는다: 그 로그인은 살아 있어 한도가 풀리면 다시 돈다.
+  //   첫 판의 로그인이 풀렸거나 구독이 막혀 넘어온 위탁이 여기서도 거절됐고 이을 계정이 없으면, 막힌 그 첫 로그인을 두고 종전처럼 한다. 첫 판이 한도였으면 하지 않는다: 그 로그인은 살아 있어 한도가 풀리면 다시 돈다.
   //   거절이 그 컴퓨터의 기록에만 적혀 있던 판(moveOn 이 읽는다)은 정기 작업을 끄지 않고 알리기만 한다 — 토큰 갱신이 겹친 잠깐의 401 도 기록에 적힌다.
-  const first = movesOf(t.result)[0], broken = !account ? auth : auth && stuck && first?.code === "login" ? detectAuthFailure({ error: first.said }) ?? auth : null;
+  const first = movesOf(t.result)[0], broken = !account ? auth : auth && stuck && first && first.code !== "limit" ? movedFailure({ code: first.code, said: first.said }) : null;
   if (broken && isContextJob(t)) await notifyHeadless({ memberId: t.requester, harness: t.harness, reason: "auth_failure", label: broken.label });
   if (broken) {
     const policy = await effectiveDelegatePolicy(loadDelegatePolicy).catch(() => null);
@@ -344,7 +344,7 @@ async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary
 /** 계정 탓에 더 이을 수 없다 — why = 오류에 덧붙일 말 · tired = 계정은 있을 수 있지만 이미 상한만큼 이었다. */
 interface Halt { code: Move["code"]; tired?: true; why: string }
 /**
- * #6830 — 끝난 판이 계정 탓(한도 · 로그인)이면 같은 컴퓨터에서 다음 AI 계정으로 다시 돌게 줄을 세운다. 규칙은 ai-accounts/delegate.ts.
+ * #6830 — 끝난 판이 계정 탓(한도 · 로그인 · 구독)이면 같은 컴퓨터에서 다음 AI 계정으로 다시 돌게 줄을 세운다. 규칙은 ai-accounts/delegate.ts.
  *  "queued" = 이 판은 닫지 않는다(줄을 세웠거나, 그 사이 취소돼 세우지 못했다) · Halt = 계정 탓인데 더 이을 수 없다 · null = 계정 탓이 아니다. 던지지 않는다.
  */
 async function moveOn(t: DelegateTask, o: { summary?: string; error?: string; refused: boolean; tools: number | null; tz: string | null }): Promise<"queued" | Halt | null> {
@@ -360,7 +360,7 @@ async function moveOn(t: DelegateTask, o: { summary?: string; error?: string; re
     const cause = moveCause({ block, tools: o.tools, summary: o.summary });
     if (!cause) return null;
     if (t.ai_account && !worked && !plain) await noteDuty(t.ai_account, { ...said, startedAt: t.started_at });   // 종결 처리는 이 말을 보지 못했다 — 적지 않으면 같은 계정을 다시 고른다
-    const why = cause.code === "limit" ? "이 위탁을 돌린 AI 계정의 한도가 찼고" : "이 위탁을 돌린 AI 계정의 로그인이 풀렸고";
+    const why = { limit: "이 위탁을 돌린 AI 계정의 한도가 찼고", login: "이 위탁을 돌린 AI 계정의 로그인이 풀렸고", plan: "이 위탁을 돌린 AI 계정의 구독을 쓸 수 없고" }[cause.code];
     if (movesOf(t.result).length >= MAX_MOVES) return { code: cause.code, tired: true, why: `${why}, 이미 ${MAX_MOVES}번 이어 가서 더 잇지 않습니다.` };
     const { nextAccount } = await import("../ai-accounts/delegate-live.js"), { BOOT_WAIT_MS } = await import("../ai-accounts/logins.js");
     const next = await nextAccount(t, accountPlace(t.node_id), { first: await leaseEnvFor(t), waitMs: BOOT_WAIT_MS });
@@ -397,12 +397,13 @@ async function tellHalted(t: DelegateTask, { code, tired }: Pick<Halt, "code" | 
   const job = cronJobIdFromMarker(t.requester_session);
   if (!job) return;
   try {
-    const [{ tellStopped }, { agentsOf }, { itemsPool, one }] = await Promise.all([import("../ai-accounts/stopped.js"), import("../v6/record/task-agent.js"), import("../db/client.js")]);
+    const [{ tellStopped }, { PLAN_CHECK }, { agentsOf }, { itemsPool, one }] = await Promise.all([import("../ai-accounts/stopped.js"), import("../ai-accounts/choose.js"), import("../v6/record/task-agent.js"), import("../db/client.js")]);
     const [agent] = await agentsOf([t]), label = (await one(itemsPool, `SELECT label FROM org_cron WHERE id=$1`, [job]) as { label?: string | null } | undefined)?.label;
     const rest = tired ? `다른 계정으로 ${MAX_MOVES}번 이어 갔지만 끝내지 못했어요.` : "이어서 쓸 다른 AI 계정이 없어요.";
     await tellStopped({
       of: { kind: "agent", key: agent?.key ?? "delegate", name: agent?.name ?? "라이블리" }, title: label || job, asker: t.requester, sponsor: null, expired: [],
       ...(code === "limit" ? { code: "limit_reached", message: `이 일을 실행한 AI 계정의 한도가 찼고, ${rest}`, fix: "AI 계정을 추가하면 다음 차례부터 실행돼요. 그대로 두면 한도가 풀린 뒤에 실행돼요." }
+        : code === "plan" ? { code: "login_required", message: `이 일을 실행한 AI 계정의 구독을 쓸 수 없고, ${rest}`, fix: `${PLAN_CHECK} 환경설정의 AI 계정에서 다른 계정을 추가해도 돼요.` }
         : { code: "login_required", message: `이 일을 실행한 AI 계정의 로그인이 풀렸고, ${rest}`, fix: "환경설정의 AI 계정에서 다시 로그인하거나 다른 계정을 추가해 주세요." }),
     });
   } catch (err) { logger.warn({ task: t.id, job, err: (err as Error)?.message }, "멈춘 정기 작업을 알리지 못했다"); }
