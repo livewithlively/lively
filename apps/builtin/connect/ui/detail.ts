@@ -21,7 +21,7 @@ import {
 import { confirmDialog, el, errorNote, iconPath, overlay, relTime, skeleton, sv, svcTile, toast, uiText } from '@lively/ui';
 import { codePaneTitle } from './hub-model.js';
 import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './notion-pick.js';
-import { loadConnectStatus, routeParts, routesAppFor, type RoutesCtx, setAiRoutes } from './routes.js';
+import { type ConnectAppStatus, loadConnectStatus, routeParts, routesAppFor, type RoutesCtx, setAiRoutes } from './routes.js';
 import { openConnectSession } from './run.js';
 //  #3778 — 상세 «연결 두 가지» 의 잣대(순수). 화면은 그리기만 하고 판정은 저기서 한다(그래서 시험된다).
 //  #2556 — 관리탭 [데이터 연결] 묶음을 여기로 걷어 왔다. 화면만 옮겼고 **패널은 그것 그대로 부른다**(사본 0):
@@ -478,13 +478,19 @@ function quietCollectFace(stateText: string, note: string, onState: CollectState
  */
 const AI_ONLY_APPS: Readonly<Record<string, string>> = { onedrive: '원드라이브', dropbox: '드롭박스' };
 const isAiOnlyApp = (key: string): boolean => Object.prototype.hasOwnProperty.call(AI_ONLY_APPS, key);
+/** AI 계정 칸의 한 줄 — 연결하면 수집까지 되나. 아웃룩은 Claude 로만 모은다(#6921 — 서버가 길마다 connection_only 로 말한다). 모으는 길이 없으면 null. */
+function aiCollectWord(a: ConnectAppStatus | null): string | null {
+  const ai = (a?.routes ?? []).filter((r) => r.kind === 'ai');
+  if (!ai.some((r) => !isChatgptRoute(r) && routeCollects(r) && r.state !== 'off')) return null;
+  return 'Claude로 연결하면 내 메일을 수집할 수 있습니다.' + (ai.some((r) => isChatgptRoute(r)) ? ' ChatGPT로 연결하면 수집은 하지 않습니다.' : '');
+}
 
 //  이 앱에 대한 모든 것이 여기 있다 — 두 얼굴의 상태 · 범위 · 방식 · 해제.
 export async function renderConnectApp(host: HTMLElement, key: string, opts: { ai?: ConnectAiHook | null; aiVia?: RoutesCtx['aiVia']; onChange?: () => void; loginFirst?: RoutesCtx['loginFirst']; focusCollection?: boolean } = {}): Promise<void> {
   //  먼저 읽고 나서 앱을 찾는다 — 이 키가 표에 없는 커넥터일 수 있고, 그건 서버 응답에만 있다.
   host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), skeleton('연결 상태를 불러오는 중')));
   const reload = () => { opts.onChange?.(); void renderConnectApp(host, key, opts); };
-  //  연결 전용 앱 — AI 계정 연결만 있는 앱(원드라이브 · 드롭박스)과, 라이블리 앱 길도 있는 아웃룩.
+  //  AI 계정 칸을 따로 세우는 앱 — AI 계정 연결만 있는 앱(원드라이브 · 드롭박스)과, 라이블리 앱 길도 있는 아웃룩.
   const aiOnly = isAiOnlyApp(key);
   const connectionOnly = aiOnly || key === 'outlook';
   const msStatus = connectionOnly ? await loadConnectStatus().catch(() => null) : null;
@@ -497,8 +503,9 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     host.replaceChildren(el('div', { class: 'v2-wide v2-connect-app' }, backLink(),
       el('div', { class: 'cn-head' }, svcTile(key, ms.label, !!ms.routes?.some(r => routeLinked(r))),
         el('div', { class: 'cn-head-tt' }, el('h1', { class: 'v2-title', text: ms.label }),
-          el('p', { class: 'v2-desc', text: '연결할 AI 계정을 선택하세요. 라이블리에서 자료를 자동으로 수집하지 않습니다.' }))),
+          el('p', { class: 'v2-desc', text: `연결할 AI 계정을 선택하세요. ${aiCollectWord(ms) ?? '라이블리에서 자료를 자동으로 수집하지 않습니다.'}` }))),
       el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, ...(cards.length ? cards : [parts.connect]))));
+    parts.claude?.load?.();
     return;
   }
   let v: SvcView;
@@ -860,12 +867,13 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     ...(parts?.connect ? [el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, sectHead('1', '연결', '한 번만 하면 됩니다'), parts.connect)] : []),
     ...(connectionOnly && parts?.claude ? [el('section', { class: 'cn-sect cn-rt' },
       el('h2', { class: 'cn-more-h', text: 'AI 계정으로 연결' }),
-      el('p', { class: 'cn-help', text: 'AI 계정에 연결해도 자동 수집은 시작되지 않습니다.' }),
+      el('p', { class: 'cn-help', text: aiCollectWord(ms) ?? 'AI 계정에 연결해도 자동 수집은 시작되지 않습니다.' }),
       parts.claude.node, parts.chatgpt?.node ?? null)] : []),
     collectSection,
     ...(repoSects ? repoSects.nodes : []),
     more));
   if (repoSects) void repoSects.load();
+  if (connectionOnly) parts?.claude?.load?.();   // 이 칸은 «더 보기» 에 접혀 있지 않다
   if (opts.focusCollection && !collect.quiet && host.isConnected) toCollect();
 }
 

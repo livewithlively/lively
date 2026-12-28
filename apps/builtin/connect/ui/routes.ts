@@ -425,7 +425,10 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     if (r.state === 'off') return null;
     if (r.needs === 'claude_login') acts.appendChild(btn('Claude 로그인하기', ctx.loginFirst?.('claude') ?? (() => openMeModal({ tab: 'aiacct' })), true));
     else if (r.state === 'connect' || r.state === 'reconnect') {
-      acts.appendChild(el('a', { class: 'btn btn-sm btn-primary', href: CLAUDE_CONNECTORS_URL, target: '_blank', rel: 'noopener', glyph: r.state === 'reconnect' ? 'Claude에서 다시 연결 ↗' : 'Claude에서 연결 ↗',
+      //  (#6921) 아웃룩은 모으기 전부터 이 칸에서 도우미에게 맡길 수 있었다 — 모으는 길이 되어도 그 단추를 남긴다.
+      const via = r.ai_app === 'outlook' ? ctx.aiVia : null;
+      if (via) acts.appendChild(btn(`Claude로 ${r.state === 'reconnect' ? '다시 ' : ''}연결`, () => via('claude'), true));
+      acts.appendChild(el('a', { class: 'btn btn-sm ' + (via ? 'btn-ghost' : 'btn-primary'), href: CLAUDE_CONNECTORS_URL, target: '_blank', rel: 'noopener', glyph: r.state === 'reconnect' ? 'Claude에서 다시 연결 ↗' : 'Claude에서 연결 ↗',
         title: 'Claude 웹의 커넥터 설정을 엽니다. 라이블리에 로그인해 둔 그 Claude 계정이어야 합니다.' }));
     }
     //  «로그인부터» 에도 [다시 확인] 을 둔다(ChatGPT 칸과 같은 까닭) — 이 말은 마지막 확인의 사유라, 로그인한 뒤 다시 재지 않으면 카드가 또 로그인을 청한다.

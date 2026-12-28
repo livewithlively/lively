@@ -510,6 +510,11 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
   ok(said.every((w) => !/Microsoft|마이크로소프트|365|SharePoint|셰어포인트|아웃룩|원드라이브/.test(w)), `★ DB3 드롭박스 말에 마이크로소프트가 섞였다 — ${said.find((w) => /Microsoft|마이크로소프트|365|SharePoint|셰어포인트|아웃룩|원드라이브/.test(w))}`);
   ok(said.every((w) => !/모을 수 있습니다|모으는 중|모으고 있습니다|모읍니다/.test(w)), `★ DB3 연결 전용 앱이 모은다고 말한다 — ${said.find((w) => /모을 수 있습니다|모으는 중|모으고 있습니다|모읍니다/.test(w))}`);
   ok(said.every((w) => !/undefined|null/.test(w)), "DB3 말에 undefined · null 이 없다");
+  // MX — (#6921) 아웃룩의 Claude 길이 모으는 길로 온다(connection_only 없음). 무엇을 모으는지 말하고, 일정 · 원드라이브까지 모은다고 하지 않는다.
+  const MX = (state, o = {}) => CL(state, { ai_app: "outlook", connection_only: undefined, ...o });
+  eq(V.routeBlurb(MX("connect"), "아웃룩", "outlook"), "내가 Claude에 연결해 둔 Microsoft 365 커넥터로 내 아웃룩 메일을 모읍니다.", "★ MX 아웃룩 Claude 길 설명");
+  eq([V.routeCollects(MX("connected")), V.routeCollects(GPT("connected", { ai_app: "outlookmail" }))], [true, false], "MX 모으는 길은 Claude 하나다");
+  eq(V.routeStateText(MX("connected"), A), "Claude에 Microsoft 365 커넥터가 연결돼 있습니다.", "MX 커넥터 이름은 그대로");
   // DB4 (대조)
   eq(V.routeBlurb(CL("connect", { ai_app: "onedrive" }), "원드라이브", "onedrive"), "마이크로소프트 365에 한 번 연결하면 아웃룩과 원드라이브를 함께 쓸 수 있습니다.", "DB4 원드라이브 Claude 길 설명 그대로");
   eq(V.routeBlurb(GPT("connect", { ai_app: "sharepoint" }), "원드라이브", "onedrive"), "셰어포인트 앱으로 회사·학교 계정의 원드라이브 파일을 찾습니다. 개인 계정은 지원하지 않습니다.", "DB4 셰어포인트 길 설명 그대로");

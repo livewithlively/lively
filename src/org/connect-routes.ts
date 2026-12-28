@@ -30,7 +30,7 @@ export interface ConnectRoute {
   state: RouteState;
   /** ai 길일 때 그 커넥터(Claude) · 앱(ChatGPT)의 앱 키(slack · gmail · notion) — 구글은 지메일만 모은다. */
   ai_app?: string;
-  /** 이 앱은 두 AI 모두 연결 확인으로 끝난다. 수집이나 자료 정리 승인을 시작하지 않는다. */
+  /** 이 길은 연결 확인으로 끝난다. 수집이나 자료 정리 승인을 시작하지 않는다. */
   connection_only?: true;
   /** (#5999) ai 길의 제공자 — 없으면 Claude(AiRouteProvider 머리말). */
   provider?: AiRouteProvider;
@@ -72,8 +72,12 @@ export type OffReason = "blocked" | "unknown" | "member";
  */
 export type MemberOff = boolean | "unknown";
 
+/** (#6921) 연결 확인까지만 하는 AI 길 — true = 두 AI 모두 · "chatgpt" = ChatGPT 길만(Claude 길로는 모은다). */
+export type ConnectionOnly = true | "chatgpt";
+export const connectionOnlyFor = (only: ConnectionOnly | undefined, provider: "claude" | "chatgpt"): boolean => only === true || only === provider;
+
 export interface AppRouteFacts {
-  connectionOnly?: boolean;
+  connectionOnly?: ConnectionOnly;
   /** B — 라이블리 앱(OAuth 앱으로 공식 API). 없는 앱은 생략. */
   app?: {
     /** 앱 등록이 끝났는가(매니지드 = 라이블리 클라우드가 쥔 앱 · 셀프호스트 = 금고에 회사 앱). */
@@ -89,7 +93,7 @@ export interface AppRouteFacts {
     /** 이 길로 이미 모으고 있는가(누구의 연결이든). */
     collecting: boolean;
   };
-  /** C — 구성원 Claude 커넥터(수집은 슬랙·지메일·노션만). 없는 앱은 생략. */
+  /** C — 구성원 Claude 커넥터. 없는 앱은 생략. */
   ai?: {
     aiApp: string;
     /** 워크스페이스 정책 — allowed 가 아니면(못 읽음 포함) 쓰지 않는다(fail-closed, T6). */
@@ -250,15 +254,15 @@ export function decideRoutes(f: AppRouteFacts, opts: { pref?: MemberTokenRoute |
     //  연결이 필요한 때만 로그인을 먼저 말한다 — 이미 «연결됨» 이면 그 기록이 앞선 확인이어도 사람에게 할 일을 늘리지 않는다.
     const needs = (state === "connect" || state === "reconnect") && f.ai.login === false ? { needs: "claude_login" as const } : {};
     const off = state === "off" ? { off_reason: aiOffReason(f.ai) ?? "unknown" } : {};
-    routes.push({ kind: "ai", state, ai_app: f.ai.aiApp, ...(f.connectionOnly ? { connection_only: true as const } : {}), ...needs, ...off });
+    routes.push({ kind: "ai", state, ai_app: f.ai.aiApp, ...(connectionOnlyFor(f.connectionOnly, "claude") ? { connection_only: true as const } : {}), ...needs, ...off });
   }
   if (f.token) all.push({ kind: "token", state: tokenRouteState(f.token) });
   const member_token_kinds = all.filter((r) => MEMBER_TOKEN.has(r.kind)).map((r) => r.kind as MemberTokenRoute);
   const picked = pickMemberTokenRoute(all, opts.pref ?? null);
   const shown = all.filter((r) => !MEMBER_TOKEN.has(r.kind) || r === picked);
   const hidden = all.filter((r) => MEMBER_TOKEN.has(r.kind) && r !== picked);
-  // 어느 AI도 수집하지 않는 앱은 연결된 제공자를 우선한다. 한쪽이 꺼져도 다른 쪽을 고를 수 있다.
-  if (f.connectionOnly && f.chatgpt) {
+  // ChatGPT로 수집하지 않는 앱도 그 연결을 권하는 길에 넣는다. 한쪽이 꺼져도 다른 쪽을 고를 수 있다.
+  if (connectionOnlyFor(f.connectionOnly, "chatgpt") && f.chatgpt) {
     shown.push({ ...chatgptRoute(f.chatgpt), connection_only: true });
     return { ...recommend(shown), hidden, member_token_kinds };
   }
@@ -276,8 +280,8 @@ function recommend(routes: ConnectRoute[]): Pick<RoutesDecision, "routes" | "rec
   if (!routes.length) return { routes, recommended: -1, blocked_before: [] };
   const first = (pred: (r: ConnectRoute) => boolean): number => routes.findIndex(pred);
   let rec = first((r) => r.state === "collecting");
-  // 두 계정 중 하나만 다시 인증해야 할 때 이미 연결된 쪽을 먼저 표시한다.
-  if (rec < 0 && routes.some(r => r.connection_only)) rec = first(r => r.state === "connected" || r.state === "set_scope");
+  // 어느 AI도 수집하지 않는 앱은 두 계정 중 하나만 다시 인증해야 할 때 이미 연결된 쪽을 먼저 표시한다. 모으는 길이 있으면 그 길의 다시 로그인이 먼저다.
+  if (rec < 0 && routes.some(r => r.connection_only) && !routes.some(r => r.kind === "ai" && !r.connection_only)) rec = first(r => r.state === "connected" || r.state === "set_scope");
   if (rec < 0) rec = first((r) => LINKED.has(r.state));
   if (rec < 0) rec = first((r) => ACTIONABLE.has(r.state));
   if (rec < 0) rec = 0;

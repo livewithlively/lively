@@ -261,16 +261,14 @@ export function hubTiles(i: HubIn): HubGroups {
       tone: (a.loggedIn === true ? 'on' : a.loggedIn === false ? 'off' : 'unknown') as HubTone,
       ...(a.central !== undefined ? { central: a.central } : {}), ...(a.pc ? { pc: true } : {}),
     }));
-  //  (#6531) 연결 전용 앱(아웃룩 · 원드라이브)은 이을 AI 계정을 여기서 정한다 — 하나로 정해지면 그 계정의 로그인을, 아니면 «차례에서 묻기» 를 싣는다.
-  //   그 밖의 앱은 종전대로 서버가 권한 길의 AI 로그인을 본다.
+  //  (#6531) 연결 전용 앱(원드라이브 · 드롭박스)은 이을 AI 계정을 여기서 정한다 — 하나로 정해지면 그 계정의 로그인을, 아니면 «차례에서 묻기» 를 싣는다.
+  //   그 밖의 앱은 종전대로 서버가 권한 길의 AI 로그인을 본다. 아웃룩은 ChatGPT 만 쓰는 사람만 ChatGPT 로 잇는다(chatgptOnly).
   const loginOf = (a: HubAppIn): Pick<HubTile, 'login' | 'connectVia' | 'askVia'> => {
-    if (!a.direct && connectionOnlyApp(a) && connectorProviders(a).length) {
-      const via = connectorPick(a, ai);
-      if (!via) return { askVia: true };
-      const n = loginNeed(PROVIDER_AI[via], ai);
-      return { connectVia: via, ...(n ? { login: n } : {}) };
-    }
-    const n = loginNeed(a.ai, ai); return n ? { login: n } : {};
+    const pick = !a.direct && connectionOnlyApp(a) && connectorProviders(a).length > 0;
+    const via = pick ? connectorPick(a, ai) : !a.direct && chatgptOnly(a, ai) ? 'chatgpt' as const : null;
+    if (pick && !via) return { askVia: true };
+    const n = loginNeed(via ? PROVIDER_AI[via] : a.ai, ai);
+    return { ...(via ? { connectVia: via } : {}), ...(n ? { login: n } : {}) };
   };
   const linkedOf = (a: HubAppIn): boolean => (typeof a.linked === 'boolean' ? a.linked : a.bucket === 'on');
   //  깃허브 · 깃랩은 코드 저장소 묶음에만 선다(CODE_APPS) — 외부 앱 묶음에서는 뺀다.
@@ -499,11 +497,29 @@ export function connectSaySeat(brand: string): string {
 // ── 고르기 · 차례(2026-12-09 원준 «처음 설정 2단계는 골라서 [다음] · 하나씩 차례로») ─────────────────────────────
 
 /**
- * 연결 전용 앱인가 — 아웃룩 · 원드라이브 · 드롭박스처럼 Claude · ChatGPT 계정에 연결해 두고 «연결 확인» 으로 끝나는 앱(서버 길의 connection_only).
+ * 연결 전용 앱인가 — 원드라이브 · 드롭박스처럼 Claude · ChatGPT 계정에 연결해 두고 «연결 확인» 으로 끝나는 앱(서버 길의 connection_only).
+ *  쓸 수 있는 AI 길 가운데 모으는 길이 하나라도 있으면(아웃룩의 Claude — #6921) 아니다. 그 앱은 다른 모으는 앱처럼 잇는다.
  *  이런 앱도 다른 앱과 똑같이 고른다(pickable 머리말의 규칙) — 이 판정은 «어느 AI 계정으로 이을까» 를 정할 때만 쓴다.
  */
 export function connectionOnlyApp(t: Pick<HubTile, 'aiRoutes'>): boolean {
-  return !!(t.aiRoutes?.claude?.connectionOnly || t.aiRoutes?.chatgpt?.connectionOnly);
+  const rs = Object.values(t.aiRoutes ?? {}).filter((r) => !!r);
+  return rs.some((r) => r.connectionOnly) && !rs.some((r) => !r.connectionOnly && r.state !== 'off');
+}
+/** (#6921) 이어진 것이 연결 전용 길뿐인 칸인가 — 모으는 곳이 없으니 모으는 앱의 서랍을 열지 않는다. 연결 전용 앱은 늘 그렇다. */
+export function connectedOnly(t: Pick<HubTile, 'aiRoutes'> & Partial<Pick<HubTile, 'own'>>): boolean {
+  if (connectionOnlyApp(t)) return true;
+  const c = t.aiRoutes?.claude, g = t.aiRoutes?.chatgpt;
+  return !!g?.connectionOnly && g.state === 'connected' && t.own?.linked !== true && c?.state !== 'connected' && c?.state !== 'reconnect';
+}
+/**
+ * (#6921) 모으는 Claude 길이 있는 앱(아웃룩)을 그래도 ChatGPT 로 이을까 — ChatGPT 연결을 고치는 때이거나 ChatGPT 에만 로그인돼 있을 때.
+ *  그 밖에는 묻지 않고 모으는 길로 간다. Claude 로 이미 이은 사람은 늘 그 길이다.
+ */
+function chatgptOnly(t: Pick<HubTile, 'aiRoutes'>, ai: ReadonlyArray<Pick<HubTile, 'icon' | 'tone'>>): boolean {
+  const c = t.aiRoutes?.claude, g = t.aiRoutes?.chatgpt;
+  if (!g?.connectionOnly || g.state === 'off' || c?.state === 'connected' || c?.state === 'reconnect') return false;
+  const on = (p: AppAiProvider): boolean => ai.some((a) => a.icon === PROVIDER_AI[p] && a.tone === 'on');
+  return g.state === 'reconnect' || (on('chatgpt') && !on('claude'));
 }
 /** AI 계정(제공자) → 그 AI 줄의 하네스 키. ChatGPT 계정은 코덱스로 로그인한다. */
 export const PROVIDER_AI: Readonly<Record<AppAiProvider, string>> = { claude: 'claude', chatgpt: 'codex' };

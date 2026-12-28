@@ -16,6 +16,7 @@
 //   P7 남의 chatgpt 기록은 내 길의 상태가 되지 않는다
 //   P8 ChatGPT 에만 연결된 사람(Claude 는 연결 전)                → 권하는 길은 스위치가 꺼졌을 때와 같다(ChatGPT 길을 권하지 않는다)
 //   P9 (#6546) 드롭박스 — Claude 기록 «claude.ai Dropbox» · chatgpt 기록 «Dropbox» connected → 두 길 모두 connected · 연결 전용 · 수집 중이 아니다
+//   P10 (#6921) 아웃룩 — «나만» 공개범위 축이 켜진 곳만 Claude 길이 메일을 모은다(연결 전용이 아니다) · 축이 꺼지면 연결 전용 · ChatGPT 길은 늘 연결 전용
 for (const k of ["LIVELY_TENANT_HEADER_SECRET", "GOOGLE_OAUTH_RELAY_URL", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "SLACK_OAUTH_RELAY_URL", "NOTION_OAUTH_RELAY_URL"]) delete process.env[k];
 
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
@@ -77,11 +78,22 @@ try {
     && fresh.google.routes[fresh.google.routes.length - 1] === fresh.gpt, JSON.stringify(fresh.google.routes));
   const withoutGpt = (a) => !["google", "slack", "outlook", "onedrive", "dropbox"].includes(a.app);
   chk("P2 지원하지 않는 앱에는 ChatGPT 길이 없다", fresh.r.apps.filter(withoutGpt).every((a) => !JSON.stringify(a.routes).includes("chatgpt")));
-  for (const name of ["outlook", "onedrive", "dropbox"]) {
+  for (const name of ["onedrive", "dropbox"]) {
     const app = fresh.r.apps.find((a) => a.app === name);
     const ai = app?.routes?.filter(r => r.kind === "ai");
     chk("P2 " + name + " 두 제공자 연결 전용", ai?.length === 2 && !ai[0].provider && ai[1].provider === "chatgpt"
       && ai.every(r => r.connection_only && r.state === "connect" && r.ai_collect === undefined), JSON.stringify(ai));
+  }
+  {
+    const aiOf = (r) => (r.by.outlook?.routes ?? []).filter((x) => x.kind === "ai");
+    const [claude, gpt] = aiOf(fresh);
+    chk("P10 ★ 아웃룩 — Claude 길은 메일을 모으는 길 · ChatGPT 길은 연결 전용", aiOf(fresh).length === 2
+      && !claude.provider && claude.state === "connect" && claude.connection_only === undefined
+      && gpt.provider === "chatgpt" && gpt.connection_only === true && gpt.ai_collect === undefined, JSON.stringify(aiOf(fresh)));
+    await setVisAxes({ source: false });
+    const shut = aiOf(await read());
+    await setVisAxes({ source: true });
+    chk("P10 ★ 아웃룩 — «나만» 을 지킬 수 없으면 Claude 길도 연결 전용", shut.length === 2 && shut.every((x) => x.connection_only === true), JSON.stringify(shut));
   }
   //  (#6533) 슬랙 — 맨 뒤에 ChatGPT 길이 서고 모을 수 있다고 한다. 앞 길 · 권하는 길은 스위치가 꺼졌을 때와 같다.
   {

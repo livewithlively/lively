@@ -1483,6 +1483,34 @@ t("MS5 묻는 말 · 단추 — 을/를 · 둘 다 연결이면 그 사실 · �
     for (const x of [w.t, w.s]) assert.doesNotMatch(x, /undefined|null|서버|세션|토큰|방법 선택|\s{2}/, x);
   }
 });
+//  ── (#6921) 아웃룩 — Claude 의 Microsoft 365 로는 모으고, ChatGPT 의 아웃룩은 연결 확인까지다 ──
+//   MX1 둘 다 로그인 · 둘 다 로그인 전이면 묻지 않고 모으는 길(Claude)로 간다 · 모으는 칸이라 자료 정리 승인을 묻는다
+//   MX2 ChatGPT 에만 로그인했거나 이어 둔 ChatGPT 연결을 고치는 때는 지금처럼 ChatGPT 로 잇는다(연결 확인까지)
+//   MX3 Claude 로 이미 이었으면(다시 로그인 포함) Claude 를 고친다 · Claude 길을 꺼 두었으면 ChatGPT 로 잇는다
+//   MX4 연결 전용 앱이 아니다 · 두 길이 모두 연결 전용이거나 모으는 길을 껐으면 연결 전용이다
+//   MX5 ChatGPT 에만 이어진 칸은 모으는 앱의 서랍을 열지 않는다(connectedOnly)
+const MXR = (claude, chatgpt) => ({ aiRoutes: { claude: { state: claude, app: "outlook" }, ...(chatgpt ? { chatgpt: { state: chatgpt, app: "outlookmail", connectionOnly: true } } : {}) } });
+t("MX1~MX5 ★ 아웃룩은 Claude 로 모은다 — 묻지 않고 모으는 길로 · ChatGPT 에만 있으면 그 연결", () => {
+  const v = need();
+  const T = (ai, claude = "connect", chatgpt = "connect", o = {}) => v.hubTiles(IN({ ai, apps: [MSI({ ...MXR(claude, chatgpt), ...o })] })).apps[0];
+  const how = (x) => [x.connectVia ?? null, !!x.askVia, x.login?.ai ?? null];
+  assert.deepEqual(how(T(MSAI(true, true))), [null, false, null], "★ MX1 모으는 길이 있는데 어느 계정인지 물었다");
+  assert.deepEqual(how(T(MSAI(true, false))), [null, false, null], "MX1 Claude 만");
+  assert.deepEqual(how(T(MSAI(false, false))), [null, false, "claude"], "★ MX1 둘 다 로그인 전 — 모으는 길의 로그인부터");
+  const plan = v.runPlan(null, [T(MSAI(true, true))]);
+  assert.deepEqual(plan, [{ key: "app:outlook", kind: "app", label: "아웃룩", icon: "outlook" }]);
+  assert.equal(v.planWantsSeat(plan), true, "★ MX1 모으는 앱인데 자료 정리 승인을 묻지 않는다");
+  assert.deepEqual(how(T(MSAI(false, true))), ["chatgpt", false, null], "★ MX2 ChatGPT 에만 로그인한 사람에게 Claude 로그인을 시킨다");
+  assert.equal(v.runPlan(null, [T(MSAI(false, true))])[0].connectionOnly, true, "MX2 연결 확인까지다");
+  assert.deepEqual(how(T(MSAI(true, true), "connect", "reconnect")), ["chatgpt", false, null], "MX2 이어 둔 연결을 고친다");
+  assert.deepEqual(how(T(MSAI(false, true), "reconnect")), [null, false, "claude"], "★ MX3 모으던 길을 두고 ChatGPT 로 잇는다");
+  assert.deepEqual(how(T(MSAI(true, true), "off")), ["chatgpt", false, null], "MX3 꺼 둔 길로 잇지 않는다");
+  assert.deepEqual(how(T(MSAI(false, false), "connect", null)), [null, false, "claude"], "ChatGPT 길이 없는 워크스페이스");
+  assert.deepEqual([v.connectionOnlyApp(MXR("connect", "connect")), v.connectionOnlyApp(MXR("off", "connect")), v.connectionOnlyApp(MSR("connect", "connect"))], [false, true, true], "★ MX4");
+  const only = (claude, chatgpt, o = {}) => v.connectedOnly({ ...MXR(claude, chatgpt), ...o });
+  assert.deepEqual([only("connect", "connected"), only("connected", "connected"), only("connect", "connected", { own: { linked: true, direct: false } }), only("connect", "connect")], [true, false, false, false], "MX5");
+  assert.deepEqual([v.connectedOnly(MSR("connected", "connect")), v.connectedOnly({ aiRoutes: { claude: { state: "connected" } } }), v.connectedOnly({})], [true, false, false], "MX5 연결 전용 앱은 늘 · 다른 앱은 아니다");
+});
 //  ★ 규칙(#6531) — 서버 길(routes) → 목록 줄(rowView) → 칸(hubAppIn · hubTiles) → 얼굴(tileFace) → 차례(runPlan)를 화면과 같은 길로 지난다.
 //   길의 생김새 × 연결된 AI × 서버가 권할 수 있는 «연결» 길마다 — 연결 전인 앱 줄은 체크칸이고, 고르면 그 앱의 차례 칸이 선다.
 //   새 앱이나 새 길이 «연결 방법 선택» 같은 칸으로 고르기에서 빠지면 여기서 빨갛게 떨어진다(규칙 문장은 apps/builtin/connect/ui/hub-model.ts pickable 머리말).
@@ -1507,6 +1535,9 @@ t("RULE1 ★ 연결 전인 앱 줄은 길이 어떻게 생겼든 모두 함께 �
     ["outlook", "연결 전용 · Claude 를 관리자가 막음", [{ kind: "app", state: "preparing" }, CL("off", { ...CO, off_reason: "blocked" }), GPT("connect", CO)]],
     ["onedrive", "연결 전용 · ChatGPT 를 내가 꺼 둠", [CL("connect", CO), GPT("off", { ...CO, off_reason: "member" })]],
     ["outlook", "연결 전용 · 로그인부터", [{ kind: "app", state: "preparing" }, CL("connect", { ...CO, needs: "claude_login" }), GPT("connect", { ...CO, needs: "chatgpt_login" })]],
+    ["outlook", "Claude 로 모음 + 연결 전용 ChatGPT · 앱 준비 중", [{ kind: "app", state: "preparing" }, CL("connect"), GPT("connect", CO)]],
+    ["outlook", "Claude 로 모음 + 연결 전용 ChatGPT · 앱 준비됨", [{ kind: "app", state: "connect" }, CL("connect"), GPT("connect", CO)]],
+    ["outlook", "Claude 를 내가 꺼 둠 + 연결 전용 ChatGPT", [{ kind: "app", state: "preparing" }, CL("off", { off_reason: "member" }), GPT("connect", CO)]],
     ["zz-new", "처음 보는 앱 · 연결 전용 Claude + ChatGPT", [CL("connect", CO), GPT("connect", CO)]],
     //  (#6546) 드롭박스 — 서버 표가 내는 꼴은 원드라이브와 같다(라이블리 앱 길 없이 Claude · ChatGPT 연결 전용 둘). 앱 키가 바로 연결 판정에 들어가므로 그 키로도 지난다.
     ["dropbox", "드롭박스 · 연결 전용 Claude + ChatGPT", [CL("connect", CO), GPT("connect", CO)]],

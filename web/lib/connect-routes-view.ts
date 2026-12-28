@@ -284,7 +284,7 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
     .map((j) => routes[j]).filter((x): x is RouteIn => !!x)
     .map((x) => blockedWord(x, a.app_ready)).filter((x): x is string => !!x)
     .join(' · ') || null;
-  // 연결 전용 앱은 두 제공자 모두 수집과 구분한다.
+  // 연결 전용 길은 수집과 구분한다.
   if (isChatgptRoute(r) || r.connection_only) return { blockedNote, ...connectionRowView(r) };
   const name = ROUTE_NAME[r.kind];
   switch (r.state) {
@@ -366,6 +366,8 @@ export function routeBlurb(r: RouteIn, label: string, app?: string): string {
   if (isChatgptRoute(r)) return routeCollects(r)
     ? `내 ${aiBrand(r)} 계정에 연결한 ${CHATGPT_WHAT[r.ai_app ?? '']?.blurb ?? `${aiName(r, label)}에서 자료를 모읍니다.`}`
     : `내 ${aiBrand(r)} 계정에 ${aiName(r, label)} 앱을 연결하는 방법입니다. 내가 볼 수 있는 것만 읽습니다.`;
+  //  Microsoft 365 커넥터에는 일정과 파일도 있다 — 모으는 것은 메일이라고 말한다.
+  if (r.kind === 'ai' && r.ai_app === 'outlook') return `내가 Claude에 연결해 둔 ${aiName(r, label)} 커넥터로 내 아웃룩 메일을 모읍니다.`;
   if (r.kind === 'ai') return `내가 Claude에 연결해 둔 ${aiName(r, label)} 커넥터로 모읍니다. 내가 볼 수 있는 것만 모읍니다.`;
   return `${label}에서 만든 토큰으로 연결합니다. 그 토큰이 볼 수 있는 것을 모읍니다.`;
 }

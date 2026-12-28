@@ -121,12 +121,12 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     summary: "AI가 조회할 데이터베이스를 등록하고 조회되는지 확인합니다.",
     description: "데이터베이스(PostgreSQL·MySQL·Supabase·Neon·RDS·Cloud SQL)를 AI 가 조회하게 등록한다 — 접속 주소 찾기, 등록, 비밀번호는 안전 입력칸으로, 조회 확인. 관리자만. 트리거 «DB 연결» / «데이터베이스 연결» / «Supabase 연결».",
   },
-  // 앱이 아니라 «길» — 구성원 Claude 커넥터로 슬랙·지메일·노션을 모은다(기본 길은 위 앱 스킬). 원본 파일 이름을 claude.md 로
+  // 앱이 아니라 «길» — 구성원 Claude 커넥터로 슬랙·지메일·노션·아웃룩 메일을 모은다(기본 길은 위 앱 스킬). 원본 파일 이름을 claude.md 로
   //  두지 않는다: 대소문자를 가리지 않는 파일시스템(macOS)에서 CLAUDE.md 로 읽혀 이 폴더를 만지는 AI 세션에 지시문으로 주입된다.
   {
     id: "liv-connect-claude", source: "claude-connector", label: "Claude 커넥터로 모으기",
-    summary: "Claude 에 연결해 둔 슬랙·지메일·노션으로 자료를 모읍니다.",
-    description: "구성원이 Claude 에 이미 연결해 둔 앱(슬랙·지메일·노션)으로 자료를 모은다 — 사람이 그 길을 골랐거나, 이미 Claude 에 연결해 둔 앱이거나, 라이블리 앱 길이 준비 중일 때. 트리거 «Claude 커넥터로 모아 줘» / «Claude 에 연결된 앱으로 모아 줘».",
+    summary: "Claude 에 연결해 둔 슬랙·지메일·노션·아웃룩으로 자료를 모읍니다.",
+    description: "구성원이 Claude 에 이미 연결해 둔 앱(슬랙·지메일·노션·아웃룩 메일)으로 자료를 모은다 — 사람이 그 길을 골랐거나, 이미 Claude 에 연결해 둔 앱이거나, 라이블리 앱 길이 준비 중일 때. 트리거 «Claude 커넥터로 모아 줘» / «Claude 에 연결된 앱으로 모아 줘».",
   },
   // 구성원의 ChatGPT 계정에 지메일을 연결하고, 읽을 수 있는 워크스페이스에서 수집을 켠다.
   //  가져오기 상세의 [ChatGPT 로 연결] 이 «liv-connect 스킬로 ○○을 ChatGPT 로 연결해 줘» 로 부르면 앱 스킬의 «길 고르기» 가 여기로 넘긴다.
