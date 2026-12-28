@@ -618,7 +618,9 @@ try {
     const hit = (id, mid) => ({ uri: `mail:///messages/${id}`, id, subject: "견적", receivedDateTime: AT, sentDateTime: AT, isDraft: false, internetMessageId: mid });
     const msg = (id, mid, body = "본문") => ({ id, subject: "견적", sender: { name: "Kim", address: "kim@cipg.test" }, toRecipients: [], ccRecipients: [], body: { contentType: "html", content: `<p>${body}</p>` },
       receivedDateTime: AT, sentDateTime: AT, isDraft: false, conversationId: "conv1", internetMessageId: mid, parentFolderId: "inbox" });
-    const range = (folderName) => ({ ...(folderName ? { folderName } : {}), afterDateTime: new Date((S - 60) * 1000).toISOString(), beforeDateTime: new Date((U + 60) * 1000).toISOString(), limit: 25 });
+    //  러너가 보내는 그대로 — 밀리초 없는 시각이고 구간 양끝에 60초를 더한다. 글자가 다르면 계획과 다른 검색으로 읽혀 한 통도 저장되지 않는다.
+    const iso = (sec) => new Date(sec * 1000).toISOString().replace(".000Z", "Z");
+    const range = (folderName) => ({ ...(folderName ? { folderName } : {}), afterDateTime: iso(S - 60), beforeDateTime: iso(U + 60), limit: 25 });
     const read = (mail, mails) => [me(mail),
       MS("outlook_email_search", [...mails.map(([id, mid]) => JSON.stringify(hit(id, mid))), JSON.stringify({ totalResultCount: mails.length })].join("\n"), range()),
       ...["Deleted Items", "Junk Email"].map((f) => MS("outlook_email_search", { totalResultCount: 0 }, range(f))),
