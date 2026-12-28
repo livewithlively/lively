@@ -39,7 +39,7 @@
 .v2-srl-ext.md { background: var(--bg-success); color: var(--mint-deep); }
 .v2-srl-ext.txt { background: var(--bg-tint-2); color: var(--muted); }
 .v2-srl-ext.csv { background: var(--bg-note); color: var(--ink-note); }
-.v2-srl-ext.pdf { background: #FDF1EF; color: var(--coral-text); }
+.v2-srl-ext.pdf { background: color-mix(in srgb, var(--coral-text) 12%, transparent); color: var(--coral-text); }
 .v2-srl-ic { flex: none; display: grid; place-items: center; width: 30px; color: var(--muted-head); }
 /* 원천 칸(#4233): 올린 사람(얼굴 + 이름) · AI 세션 · 앱과 자리 · 직접 적은 글. 둘째 줄이 아니라 제 칸이다(검토판 2판). */
 .v2-srl-src { flex: none; width: 132px; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-sub); }

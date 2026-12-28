@@ -102,7 +102,13 @@ async function page() {
    {id:'past-old',label:'지난 운영 안내',owned:true,projectId:null,stateKey:'off',stateLabel:'멈춤',live:false,alive:false,lastSeen:Date.now()-45*86400000,raw:{owner:'me',harness:'codex',labelSource:'human'}}
   ],lists:[],folders:[],loadedAt:Date.now()};
   location.hash='#/archive';APP.renderPast(host,data,()=>{},document.createElement('aside'));await pause(80);await wait(()=>$$('.v2-bin-tbl.past .c-name').length===2);
-  R.pastNoOverflow = host.scrollWidth<=host.clientWidth && getComputedStyle($('.v2-bin-tbl.past .c-name a')).fontSize==='17px';
+  R.pastNoOverflow = host.scrollWidth<=host.clientWidth && getComputedStyle($('.v2-bin-tbl.past .c-name a')).fontSize==='16px';
+  //  #6920 — 폰의 한 줄은 «이름 / 상태와 시각» 두 줄(한 줄 109px 로 불어났던 자리), 묶음 머리에는 프로젝트 이름이 보이고, 골라도 글자 «null» 이 서지 않는다.
+  R.pastTwoLines = $('.v2-bin-tbl.past tbody tr:not(.g)').getBoundingClientRect().height<=68;
+  R.pastGroupName = [...$$('.v2-bin-tbl.past tr.g .v2-bin-gt b')].every(b=>b.getBoundingClientRect().width>20);
+  $('.v2-bin-tbl.past tbody tr:not(.g) input').click();await pause(30);
+  R.pastPickedNoNull = !$('.v2-bin-selbar').hidden && !/null/.test($('.v2-bin-selbar').textContent) && /1개 선택/.test($('.v2-bin-selbar').textContent);
+  $('.v2-bin-tbl.past tbody tr:not(.g) input').click();await pause(30);
   let pastSearch=$('.v2-bin-search');pastSearch.focus();pastSearch.value='검토';pastSearch.dispatchEvent(new Event('input'));
   R.pastSearch = $$('.v2-bin-tbl.past .c-name').length===1 && document.activeElement===pastSearch;
   pastSearch.value='';pastSearch.dispatchEvent(new Event('input'));

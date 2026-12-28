@@ -284,13 +284,16 @@ html .v2-mws-face.pava { color: var(--on-fill); }
 
 /* 꺼진 세션의 입력 줄(chat-view.ts) — 켜진 세션의 입력 줄(terminal.html #mdock)과 같은 단추다. */
 @media (max-width: 640px) {
-  .sc-chat .livc-tui .tui-box { gap: 8px; }
+  .sc-chat :is(.tui-box, .dt-box) { gap: 8px; }
   .sc-chat .livc-tui .tui-box-acts { margin: 0; align-self: flex-end; }
-  .sc-chat .livc-tui .tui-box :is(.v2-launch-att, .tui-send) { flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 40px; height: 40px; min-width: 0; padding: 0; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 50%; background: var(--bg); color: var(--ink); }
-  .sc-chat .livc-tui .tui-box .tui-send { border-color: transparent; background: var(--brand-mint, #16C79A); color: var(--on-mint-fill); }
-  .sc-chat .livc-tui .tui-box .tui-stop { background: var(--danger-bg); color: var(--danger-ink); }
-  .sc-chat .livc-tui .tui-box .tui-send[hidden] { display: none; }
-  .sc-chat .livc-tui .tui-box :is(.v2-launch-att, .tui-send) svg { width: 20px; height: 20px; }
+  .sc-chat .dt-box { padding: 0; align-items: flex-end; }
+  .sc-chat .dt-box .dt-box-acts { position: static; flex: none; gap: 8px; }
+  .sc-chat .dt-bar { display: none; }   /* 첨부는 입력칸 왼쪽에 섰고, 권한 모드는 세션 정보에 있다 */
+  .sc-chat :is(.livc-tui .tui-box, .livc-desktop .dt-box) :is(.v2-launch-att, .tui-send, .dt-send) { flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 40px; height: 40px; min-width: 0; padding: 0; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 50%; background: var(--bg); color: var(--ink); }
+  .sc-chat :is(.livc-tui .tui-box, .livc-desktop .dt-box) :is(.tui-send, .dt-send) { border-color: transparent; background: var(--brand-mint, #16C79A); color: var(--on-mint-fill); }
+  .sc-chat :is(.livc-tui .tui-box, .livc-desktop .dt-box) :is(.tui-stop, .dt-stop) { background: var(--danger-bg); color: var(--danger-ink); }
+  .sc-chat :is(.livc-tui .tui-box, .livc-desktop .dt-box) :is(.tui-send, .dt-send)[hidden] { display: none; }
+  .sc-chat :is(.livc-tui .tui-box, .livc-desktop .dt-box) :is(.v2-launch-att, .tui-send, .dt-send) svg { width: 20px; height: 20px; }
 }
 /* 애자일의 탭 줄 — 민트 머리줄 위에 서는 선택 탭. 홈과 손잡이를 머리줄 글자색에서 섞는다. */
 @media (max-width: 640px) {
@@ -826,7 +829,8 @@ input[type="search"]::-webkit-search-cancel-button {
   :is(p, li, dd, .sub, .st-rd, .st-pd, .v2-muted, .cnh-sub, .ag-sub, [class$="-desc"], [class$="-hint"], [class$="-sub"], [class$="-lede"], [class$="-cap"]) { word-break: keep-all; overflow-wrap: anywhere; }
   p { text-wrap: pretty; }
   /* 자동화 줄 — 이름 칸이 146 밖에 안 남아 세 줄로 접혔다. 줄 전체가 눌리므로 › 를 빼고, 잘 된 것은 초록 점만 남긴다. */
-  .st-rc:has(> .st-sw) > .st-nx { display: none; }
+  .st-rc:has(> .st-sw, > button:not(.st-nx)) > .st-nx { display: none; }
+  .st-rc:has(> .st-sw[aria-checked="false"]) > .st-st:not(.ok, .warn, .bad) { display: none; }   /* 꺼 둔 예약의 「실행 전」 — 스위치가 이미 말한다 */
   .st-rc:has(> .st-sw) > .st-st.ok { font-size: 0; gap: 0; }
   /* 애자일 — 이 앱만 옆 여백이 12 였다 */
   .aj-page > .aj-scroll { padding-inline: 16px; }
@@ -1052,7 +1056,6 @@ input[type="search"]::-webkit-search-cancel-button {
   .cnh .cnh-duo > [data-sec="ai"] { z-index: 0; }   /* 하단 탭 위의 옅어지는 띠를 뚫고 나와 카드가 칼로 자른 듯 끊겼다 */
   .cnh .cnh-sync-m > span { overflow: visible; white-space: normal; text-overflow: clip; font-size: 12.5px; line-height: 17px; }
   .cnh .cnh-sync-m > b { font-size: 14px; line-height: 20px; }
-  .v2-bld-top > .v2-bld-pri { height: 40px; padding: 0 16px; border-radius: 999px; font-size: 14px; }
   .pw-app .pw-filter { margin-right: 0; }
   .pw-app > .pw-nav > .pw-new { background: var(--ink); color: var(--bg); }
   /* 자료 처리 순서 — 옆 여백이 24 였고, 비어 있는 상자가 100 넘게 섰다 */
@@ -1276,3 +1279,61 @@ input.pn-ffind:placeholder-shown::-webkit-search-cancel-button { display: none; 
 .pn-ctx-sheet .pn-ctx-i:has(> .pn-ctx-hint) > .pn-ctx-l { flex: none; white-space: nowrap; }
 .pn-ctx-sheet .pn-ctx-i > .pn-ctx-hint { flex: 1 1 0; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) { .st-rw:has(> .st-rl > .st-rd > .st-mono):has(> .st-rc > .st-tx) { flex-wrap: wrap; row-gap: 8px; } .st-rw:has(> .st-rl > .st-rd > .st-mono) > .st-rl:has(+ .st-rc > .st-tx) { flex: 1 0 100%; } }   /* 폴더 경로가 116px 칸에서 다섯 줄로 꺾였다 */
+
+/* ── 실제 자료로 다시 본 화면들(#6920) ── */
+/* 대화로 여는 세션(리브)의 보내기 — 맨 글자 ⏎ 대신 다른 입력칸과 같은 채운 동그라미. */
+@media (min-width: 641px) {
+  .dt-box .dt-send { width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--brand-mint, #16C79A); color: var(--on-mint-fill); }
+  .dt-box .dt-send:hover { background: color-mix(in srgb, var(--brand-mint, #16C79A) 86%, #000); color: var(--on-mint-fill); }
+  .dt-box .dt-send.dt-stop { background: var(--danger-bg); color: var(--danger-ink); }
+  .dt-box .dt-send[hidden] { display: none; }
+  .dt-box .dt-send svg { width: 15px; height: 15px; }
+  .dt-box { gap: 6px; padding: 6px 42px 6px 6px; }
+  .dt-box > .v2-launch-att { flex: none; box-sizing: border-box; width: 28px; height: 28px; min-width: 0; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink-sub); }
+  .dt-box > .v2-launch-att:hover { background: var(--bg-tint-2); }
+  .dt-box > .livc-input { padding: 3px 0; }
+  .dt-box > .dt-box-acts { right: 6px; bottom: 6px; }
+}
+.dt-bar:not(:has(.dt-bar-l > *)):not(:has(.dt-bar-r > *)) { display: none; }
+.livc-desktop .livc-note:not(:empty) { font-family: var(--font, Pretendard, -apple-system, sans-serif); font-size: 13px; line-height: 1.55; letter-spacing: 0; }
+/* 휴지통 — 찾는 칸과 [비우기] 높이가 달랐다. */
+.v2-trash-tools > :is(.v2-bin-search, .v2-bin-emptyb) { box-sizing: border-box; height: var(--ctl-h); }
+@media (max-width: 640px) {
+  .v2-trash-tools > :is(.v2-bin-search, .v2-bin-emptyb) { height: 40px; }
+  /* 위키 문서 — 긴 제목이 다섯 줄로 꺾였고 속성 줄이 제목보다 안쪽에서 시작했다. */
+  .wk-doc-title { font-size: 24px; line-height: 32px; letter-spacing: -.4px; }
+  .wk-doc-md .md-h1 { font-size: 22px; line-height: 30px; margin: 28px 0 8px; }
+  .wk-doc-md .md-h2 { font-size: 19px; line-height: 27px; }
+  .wk-propline { gap: 2px 12px; }
+  .wk-propline .wk-tick { margin-right: -4px; }
+}
+/* 앱빌더 — 보라 단추만 둥근 네모였다. 휴대폰은 제목과 단추 둘을 한 줄에 세운다(개수는 아래 묶음 제목 곁에 있다). */
+.v2-bld-pri, .v2-bld-pri.sm, .v2-bld-acts .btn { border-radius: 999px; font-weight: 700; }
+.v2-bld-pri { height: var(--ctl-h); }
+.v2-bld-pri.sm, .v2-bld-acts .btn { height: 30px; padding: 0 12px; font-size: 12.5px; }
+@media (max-width: 640px) {
+  .v2-bld-top { flex-wrap: nowrap; gap: 8px; min-height: 0; padding: 24px 16px 14px; }
+  .v2-bld-top h1 { flex: 1 1 auto; font-size: 24px; font-weight: 700; line-height: 32px; white-space: nowrap; }
+  .v2-bld-top h1 .v2-gi, .v2-bld-top > :is(.v2-bld-crumb, .v2-studio-sp) { display: none; }
+  .v2-bld-top > :is(.btn, .v2-bld-pri) { flex: none; height: 36px; padding: 0 12px; border-radius: 999px; font-size: 13.5px; }
+  .v2-bld-list { padding: 18px 16px 28px; }
+  .v2-bld-sec h3 { flex-wrap: wrap; gap: 2px 8px; font-size: 16px; }
+  .v2-bld-card .hd b { font-size: 16px; line-height: 22px; }
+  .v2-bld-card .hd small { font-size: 13px; line-height: 18px; }
+  .v2-bld-pri.sm, .v2-bld-acts .btn { height: 36px; padding: 0 14px; font-size: 14px; }
+}
+@media (max-width: 640px) {
+  /* 화면 제목의 시작 높이 — 화면마다 8 · 20 · 22 · 32 로 달랐다. 24 로 맞춘다. */
+  .v2fs-app > .v2fs-in.st-surface { padding-top: 22px; }
+  .shx > .shx-mobile-head { margin-top: 2px; }
+  .ag-page .ag-top:not(.one) { padding-top: 2px; }
+  .dash .dash-acts > span:empty { display: none; }   /* 할 일이 없을 때 빈 자리가 남아 첫 단추가 6px 들어갔다 */
+  /* 옆 목록의 «N개 더» — 위의 줄들과 같은 자리에서 시작한다 */
+  .v2-side .v2-pg-past { font-size: 13.5px; }
+  .v2-side .v2-ksp-b .v2-pg-past > .n { margin-left: -11px; }
+}
+/* 글자 대비 — 밝은 노랑 · 민트 위의 흰 글자가 읽히지 않았다(2.1:1). 상태 알약은 제 색을 옅게 깔고 글자를 진하게 세운다. */
+.pjv-kb-label.pjv-status-pill, .pjv-tgroup-label.pjv-status-pill { background: color-mix(in srgb, var(--sc) 20%, var(--bg)); color: color-mix(in srgb, var(--sc) 40%, var(--ink)); }
+.v2-bell-n, .v2-bld-pri, .v2-studio-go { color: var(--on-bright-fill); }
+.v2-bld-pri .v2-ic { stroke: currentColor; }
+.ag-page .ag-sh > small { color: var(--muted); }

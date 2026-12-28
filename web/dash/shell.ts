@@ -13,6 +13,7 @@
 //   방향은 한 갈래다 — shell → widget-* → chrome/status/icons/prefs/resize. 위젯이 셸을 되부르지 않는다(순환 금지).
 //   ⚠ dashLayout()·dashInitColResize 가 저장층이 아니라 여기 있는 이유: 둘 다 레지스트리(DASH_W 의 col·wide·row·off)를
 //    읽는다. 저장층으로 내리면 prefs/resize → shell 역방향이 생겨 순환이 된다. 저장 키·writer 만 그쪽에 있고 여기서 부른다.
+import { greetingAt } from '../lib/greeting.js';
 import { api, el } from '../core.js';
 import { skeleton } from '../learn.js';
 //  프로젝트 생성은 '내 프로젝트' 섹션 인라인 추가와 같은 팝업을 그대로 쓴다(#853 — 같은 개념은 같은 창).
@@ -218,14 +219,7 @@ function dashLayoutBtn(view) {
 // ── 인사 스트립 조각들 ──
 //  myDisplayName 은 dash/chrome.ts 에 있다(#1313 R43) — 최신 알림의 멘션 판정도 같은 이름을 봐야 하는데,
 //  여기 두면 shell → widget-notifications → shell 순환이 된다.
-function greeting() {
-  const h = new Date().getHours();
-  if (h < 5) return '늦은 밤이에요';
-  if (h < 11) return '좋은 아침이에요';
-  if (h < 17) return '좋은 오후예요';
-  if (h < 22) return '좋은 저녁이에요';
-  return '늦은 밤이에요';
-}
+const greeting = (): string => greetingAt(new Date().getHours());
 function todayLabel() {
   return new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' });
 }

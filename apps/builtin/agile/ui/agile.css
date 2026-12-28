@@ -270,7 +270,7 @@
 .aj-page .aj-tips summary:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 .aj-page .aj-tips ul{margin:10px 0 0;padding:12px 14px 12px 30px;background:var(--tint);border:1px solid var(--line);border-radius:var(--r2);display:grid;gap:8px;line-height:1.6}
 .aj-page .aj-tips b{color:var(--ink);font-weight:700}
-.aj-page .aj-tips .aj-ex{display:block;color:var(--faint)}
+.aj-page .aj-tips .aj-ex{display:block;color:var(--sub)}
 .aj-page .aj-tips b.aj-kpt-c.aj-K{color:var(--k)} .aj-page .aj-tips b.aj-kpt-c.aj-P{color:var(--p)} .aj-page .aj-tips b.aj-kpt-c.aj-T{color:var(--t)}
 .aj-page .aj-dday{font-size:13px;font-weight:700;color:var(--muted);margin:14px 0 8px}
 
@@ -371,7 +371,7 @@
 .aj-page .aj-tl-p .aj-av{width:26px;height:26px;font-size:13px}
 .aj-page .aj-tl-ps{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 .aj-page .aj-tl-pc{display:flex;align-items:flex-end;justify-content:center;padding-bottom:10px;font-size:12.5px;font-weight:700;color:var(--sub);font-variant-numeric:tabular-nums}
-.aj-page .aj-tl-pc.aj-none{color:var(--faint);font-weight:500}
+.aj-page .aj-tl-pc.aj-none{color:var(--sub);font-weight:500}
 .aj-page .aj-tl-tr{border-top:1px solid var(--line2);transition:background-color .1s}
 .aj-page .aj-tl-p + .aj-tl-tr{border-top-color:transparent}
 .aj-page .aj-tl-tr:hover{background:var(--hover)}
@@ -463,7 +463,7 @@
 .aj-page .aj-wk-x{margin-top:14px;padding-top:10px;border-top:1px dashed var(--line)}
 .aj-page .aj-wk-xt{font-size:12px;font-weight:700;color:var(--muted);margin:0 0 6px}
 .aj-page .aj-wk-note{margin-top:12px;padding:7px 10px;border-radius:8px;background:var(--bg2);font-size:13px;line-height:1.55;color:var(--sub);white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.aj-page .aj-wk-none{margin:2px 0 0;font-size:13.5px;color:var(--faint)}
+.aj-page .aj-wk-none{margin:2px 0 0;font-size:13.5px;color:var(--sub)}
 .aj-page .aj-wk-who{display:none}
 .aj-page .aj-wk-ch.aj-empty{display:block;min-height:0;margin:0}
 .aj-page .aj-wk-c .aj-chip{margin-top:10px}

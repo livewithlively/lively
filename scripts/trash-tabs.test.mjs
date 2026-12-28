@@ -120,6 +120,7 @@ ok(!/kept: \['작업 폴더의 파일·커밋은 그대로 남아요\.'\]/.test(
 //  ── 화면 실측(맥미니 헤드리스 크롬, 2026-09-20)에서 잡은 둘 ──
 const trashFn = trash.slice(trash.indexOf("export function renderTrash("));
 ok(trashFn.length > 1000 && !/\.replaceChildren\(/.test(trashFn) && /replaceKids\(read,/.test(trashFn), "W14 ★휴지통 화면은 replaceKids 로만 갈아 끼운다 — replaceChildren(null) 은 화면에 글자 «null» 을 찍는다(읽기 칸에서 실제로 찍혔다)");
+ok(/class: 'v2-trash-gh'/.test(trash) && !/\.v2-trash-grp \.gh\b/.test(read("apps/builtin/trash/ui/trash.css")), "W14b ★묶음 머리는 제 이름을 쓴다 — 「gh」 는 가이드 앱의 첫 화면(guide.css .gh, 세로 쌓기 · 여백 24px)과 겹쳐 아이콘 · 이름 · 개수가 세로로 섰다(#6920)");
 ok(/\.filter\(\(e\) => e\.entity === entity\)/.test(trash), "W15 ★받은 목록을 그 종류로 다시 거른다 — entity 필터를 모르는 옛 서버는 전부를 돌려줘 같은 줄이 세 벌씩 선다(실측: 지식 43 → 129)");
 
 //  ── 2차(라이브 실측 2026-09-20): 「자료 500」 — 8/31 일괄 정리된 수집 자료 1,989건이 사람이 지운 파일 11건을 덮었다 ──
