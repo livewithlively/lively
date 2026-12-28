@@ -248,6 +248,8 @@
   .v2-home-launch .v2-dest-wrap { position: static; }
   .v2-home-launch .v2-dest-pop { left: 0; right: 0; width: auto; max-width: none; border-radius: 18px; }   /* 프로젝트 이름이 잘리지 않게 두 칸의 폭을 다 쓴다 */
 }
+/* 개인 워크스페이스의 얼굴은 내 얼굴이다 — 색을 채운 면이라 다크에서도 흰 글자다(팀 얼굴의 먹색 · 바탕색 규칙이 이 글자를 검게 덮었다). */
+html .v2-mws-face.pava { color: var(--on-fill); }
 /* 통합 검색(v2/omni.ts) — 휴대폰은 종류 고르기 한 줄, 기간 · 차례 한 줄. 옆으로 밀어야 보이던 것이 없어진다. */
 @media (max-width: 640px) {
   .v2-omni-filters { flex-wrap: wrap; height: auto; gap: 8px; padding: 10px 16px; overflow: visible; }
