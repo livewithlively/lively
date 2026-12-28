@@ -779,8 +779,8 @@ export function registerReads(def: Def): void {
     //  보는 사람이 이 에이전트에게 일을 맡길 수 있나(피드백 · 요청) — 화면이 피드백 칸을 보일지 정한다(서버도 같은 판정으로 막는다 — tools-write feedback_add).
     const viewerTeams = c.member ? (await q.all(`SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [c.member])).map((r: V) => String(r.id)) : [];
     const viewerMayRequest = personMayRequest(spec.requesters, c.member ?? null, viewerTeams, String(a.sponsor_member));
-    //  #6744 — 앱에서 맡은 일(증류 업무 …). 앱이 답하지 못하면 빈 목록이다(화면의 나머지는 그대로 보인다).
-    const duties = (await (await import('../../apps/builtin-servers.js')).emitToApps('agent.duties', { agent: String(a.key) })).flat();
+    //  #6744 — 앱에서 맡은 일(증류 업무 …)과 맡기로 정해 둔 정기 작업(#6830).
+    const duties = await (await import('./duties.js')).dutiesOfAgent(String(a.key));
     return { agent: { key: a.key, name: a.name, default: await isDefaultAgent(q, a.id), stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, created: day(a.created_at) }, as_of: day(c.now),
       goals, waiting, duties, questions, decisions, beliefs, beliefs_hidden: Math.max(0, hiddenBeliefs), principles, boundaries, rights, reviews, changes, stages, summary, due: await dueForAgent(q, c, a),
       spec, runs: await runsOfAgent(q, a, 20, { member: c.member, admin: c.admin }), feedback: await feedbackOf(q, Number(a.id), 30), viewer_may_request: viewerMayRequest };

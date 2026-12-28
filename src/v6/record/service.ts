@@ -624,7 +624,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         if (p.patch?.stage === "retired" && (await (await import("./default-agent.js")).isDefaultAgent(q, before.id))) fail("bad_state", DEFAULT_KEEPS);
         //  앱의 일을 맡은 채로는 물러나지 못한다(#6744) — 맡을 이가 없어진 일이 말없이 멈추거나 다른 길로 새지 않게.
         if (p.patch?.stage === "retired") {
-          const held = (await (await import("../../apps/builtin-servers.js")).emitToApps("agent.duties", { agent: String(before.key) })).flat().filter((d) => d.on);
+          const held = (await (await import("./duties.js")).dutiesOfAgent(String(before.key))).filter((d) => d.on);
           if (held.length) fail("bad_state", `맡은 일이 ${held.length}개 있다(${held.slice(0, 5).map((d) => d.label).join(" · ")}${held.length > 5 ? " …" : ""}). 다른 에이전트에게 넘기거나 끈 뒤에 물러나게 한다`);
         }
         await setBefore(pick(before, Object.keys(p.patch)));

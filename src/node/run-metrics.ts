@@ -220,7 +220,7 @@ function claudeMetrics(jsonl: string, harness: string): RunMetrics | null {
   };
 }
 
-/** 도구가 아닌 항목 — 글 · 생각 · 할 일 목록 · 안내. 나머지는 우리가 모르는 종류라도 도구로 센다: 도구를 쓴 적이 없다는 판정으로 위탁을 처음부터 다시 돌린다(#6830). */
+/** 도구가 아닌 항목 — 글 · 생각 · 할 일 목록 · 안내. 나머지는 우리가 모르는 종류라도 도구로 센다: 도구를 쓴 적이 없다고 판정한 위탁은 처음부터 다시 돌고, 썼으면 이어서 하라는 안내를 붙여 돈다(#6830). */
 const CODEX_NOT_TOOLS = new Set(["agent_message", "reasoning", "todo_list", "error"]);
 
 function codexMetrics(jsonl: string, harness: string): RunMetrics | null {

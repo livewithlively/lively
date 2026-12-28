@@ -131,11 +131,14 @@ export function dutyBlock(o: { ok: boolean; summary?: string | null; error?: str
   const b = blockFrom({ ok: o.ok, text }, at, o.tz ?? null);
   return b === undefined && o.refused ? { limitedUntil: null, refusedAt: at } : b;
 }
-/** 계정 탓이면 적어 다음 차례가 다른 계정을 고르게 하고, 잘 돌았으면 적힌 막힘을 지운다. startedAt = 이 판이 시작한 때. 던지지 않는다. */
-export async function noteDuty(account: string, o: Parameters<typeof dutyBlock>[0] & { startedAt: string | Date | null }): Promise<void> {
+/**
+ * 계정 탓이면 적어 다음 차례가 다른 계정을 고르게 하고, 잘 돌았으면 적힌 막힘을 지운다. startedAt = 이 판이 시작한 때 · worked = 도구를 쓴 판. 던지지 않는다.
+ *  일을 하다 거절된 것은 적지 않는다 — 처음에는 통한 로그인이고, 중앙이 토큰을 새로 받으면 앞서 빌려준 토큰은 그 자리에서 끊긴다. 정말 풀렸으면 새 토큰으로 뜬 다음 판이 곧바로 거절되고 그때 적힌다.
+ */
+export async function noteDuty(account: string, o: Parameters<typeof dutyBlock>[0] & { startedAt: string | Date | null; worked?: boolean }): Promise<void> {
   try {
     const a = parseAccount(account), b = dutyBlock(o, Date.now());
-    if (!a || b === undefined) return;
+    if (!a || b === undefined || (b?.refusedAt && o.worked)) return;
     const was = b?.refusedAt ? await store.blockOf(a) : null;
     await store.setBlock(a, b);
     //  쉬었다가 다시 해 본 판이 또 거절됐나 — 함께 돌던 판이나, 큐에 있다가 곧이어 뜬 판이 같이 거절된 것은 한 번이다.
