@@ -25,7 +25,7 @@ function pjvTeamPicker(preselected, onChange?) {
     listBox.replaceChildren(...(all.length ? all.map((t) => {
       const on = selected.has(Number(t.id));
       const row = el('div', { class: 'proj-mp-item' + (on ? ' sel' : ''), role: 'button', tabindex: '0' },
-        el('span', { class: 'proj-mp-check', text: on ? '✓' : '' }),
+        el('span', { class: 'proj-mp-check', glyph: on ? '✓' : '' }),
         el('span', { class: 'proj-mp-name', text: t.name || t.key || String(t.id) }));
       const toggle = () => { on ? selected.delete(Number(t.id)) : selected.add(Number(t.id)); paint(); fire(); };
       row.onclick = toggle;
@@ -71,7 +71,7 @@ function memberPicker(preselected, opts?) {
         onclick: () => { if (on) selected.delete(m.id); else selected.add(m.id); paintResults(); searchIn.focus(); fire(); } },
         personFace(m.id, 'proj-mp-ava', m.display_name || m.id),
         el('span', { class: 'proj-mp-name', text: m.display_name || m.id }),
-        el('span', { class: 'proj-mp-check' + (on ? ' on' : ''), 'aria-hidden': 'true', text: on ? '✓' : '' }));
+        el('span', { class: 'proj-mp-check' + (on ? ' on' : ''), 'aria-hidden': 'true', glyph: on ? '✓' : '' }));
     }));
   }
   searchIn.addEventListener('input', paintResults);
@@ -161,7 +161,7 @@ function openFolderGrid(id, startPath, base, shareBase?) {
   const searchIn = el('input', { type: 'search', class: 'proj-file-search', placeholder: '파일 검색…' });
   searchIn.addEventListener('input', debounce(() => { st.q = searchIn.value.trim(); load(); }, 300));
   const up = upControl((items) => uploadHere(items, []));
-  const mkdirBtn = el('button', { class: 'btn btn-ghost btn-sm', text: '＋ 새 폴더', onclick: () => mkdirHere() });
+  const mkdirBtn = el('button', { class: 'btn btn-ghost btn-sm', glyph: '＋ 새 폴더', onclick: () => mkdirHere() });
   const crumb = el('div', { class: 'proj-file-crumb' });
   const listBox = el('div', { class: 'proj-file-llist' });
   const progBox = el('div', { class: 'up-prog-box' });   // 업로드 진행·취소 바(배치별 한 줄, #797)

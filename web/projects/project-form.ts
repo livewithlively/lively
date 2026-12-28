@@ -69,7 +69,7 @@ function npTaskEditor() {
   };
 
   const buildSubRow = (task, sub) => {
-    const del = el('button', { class: 'np-trow-del', type: 'button', title: '삭제', 'aria-label': '삭제', text: '×' });
+    const del = el('button', { class: 'np-trow-del', type: 'button', title: '삭제', 'aria-label': '삭제', glyph: '×' });
     const titleEl = el('span', { class: 'np-trow-title', text: sub.name });
     bindEditable(titleEl, () => sub.name, (v) => { sub.name = v; });
     const row = el('div', { class: 'np-trow np-trow-sub' }, dot(), titleEl, del);
@@ -100,7 +100,7 @@ function npTaskEditor() {
 
   const buildTaskRow = (task) => {
     const addSub = el('button', { class: 'np-trow-act', type: 'button', title: '하위 태스크 추가' }, pjvSubtaskIcon(), el('span', { text: '하위' }));
-    const del = el('button', { class: 'np-trow-del', type: 'button', title: '삭제', 'aria-label': '삭제', text: '×' });
+    const del = el('button', { class: 'np-trow-del', type: 'button', title: '삭제', 'aria-label': '삭제', glyph: '×' });
     const subBox = el('div', { class: 'np-trow-subs' });
     task.subBox = subBox;
     const titleEl = el('span', { class: 'np-trow-title', text: task.name });
@@ -117,7 +117,7 @@ function npTaskEditor() {
 
   // 상위 ＋할 일 추가행 — 트리거(＋ 할 일 추가) ↔ 입력 토글. Enter=추가·계속, Esc/빈 blur=닫기. (pjvProjAddRow 의 인메모리·이름전용판)
   //  Tab(#663) = 바로 위(마지막) 태스크의 '하위'로 들여쓰기(클릭업식), Shift+Tab = 해제. 들여쓴 채 Enter 연타로 하위 연속 추가.
-  const trigger = el('button', { class: 'np-add-trigger', type: 'button' }, el('span', { class: 'pjv-addrow-plus', text: '＋' }), el('span', { text: '태스크 추가' }));
+  const trigger = el('button', { class: 'np-add-trigger', type: 'button' }, el('span', { class: 'pjv-addrow-plus', glyph: '＋' }), el('span', { text: '태스크 추가' }));
   const addInput = mkGrowInput(touchText('태스크 이름', '태스크 이름을 적고 Enter (Tab은 하위 태스크, Esc는 닫기)'));
   const addRow = el('div', { class: 'np-addrow' }, trigger);
   let indentTask: any = null; // Tab 들여쓰기 대상(바로 위 태스크). null=상위 태스크로 추가.
@@ -190,7 +190,7 @@ export function openProjectV2Form(reload, prefill?: any) {
     const paintKn = () => {
       chips.replaceChildren(...inheritKn.map((k) => {
         const chip = el('span', { class: 'np-inherit-chip' }, el('span', { class: 'np-inherit-chip-name', text: k.title }));
-        const x = el('button', { class: 'np-inherit-chip-x', type: 'button', title: '이어받지 않기', text: '✕' });
+        const x = el('button', { class: 'np-inherit-chip-x', type: 'button', title: '이어받지 않기', glyph: '✕' });
         x.onclick = () => { const i = inheritKn.indexOf(k); if (i >= 0) inheritKn.splice(i, 1); paintKn(); if (!inheritKn.length && knRow) knRow.remove(); };
         chip.append(x); return chip;
       }));

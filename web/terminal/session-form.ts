@@ -11,6 +11,7 @@ import { field, overlay } from '../admin.js';
 import { isTourActive } from '../tour.js';
 import { termUrl } from './select-bar.js';
 import { openWithRoom } from '../v2/computer-full.js';   // #6824 고른 컴퓨터가 꽉 찼으면 고르게 한다
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // ── 목록 재렌더 훅 — 폼·다이얼로그가 끝난 뒤 세션 목록을 다시 그리는 통로 ──
 //  renderTerminal(terminal/routes.ts)을 여기서 import 하면 routes→session-form→routes 순환이 된다(게이트가 막는다).
@@ -176,7 +177,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   // #853 작업 위치 = 2택 선택 카드(.mode-card 언어) — 아이콘·제목·부제 + 라디오 점. 진한 파란블록 대신 연한 강조.
   const rootSeg = el('div', { class: 'term-seg' }, ...roots.map((r) => {
     const b = el('button', { class: 'term-seg-btn', type: 'button' },
-      el('span', { class: 'term-seg-ico', text: rootIco[r.key] || '📁' }),
+      el('span', { class: 'term-seg-ico', glyph: rootIco[r.key] || '📁' }),
       el('span', { class: 'term-seg-txt' },
         el('span', { class: 'term-seg-lbl', text: r.label }),
         rootDesc[r.key] ? el('span', { class: 'term-seg-sub', text: rootDesc[r.key] }) : null),
@@ -194,7 +195,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   const nodeSel = el('select', { class: 'term-input ig-sel' },
     el('option', { value: '' }, '중앙 컴퓨터 (기본)'),
     ...nodes.map((n) => {
-      const o = el('option', { value: n.id }, '🖥 ' + (n.name || n.id) + (n.shared ? ' (공유)' : '') + (n.online ? '' : ' — 오프라인'));
+      const o = el('option', { value: n.id }, (n.name || n.id) + (n.shared ? ' (공유)' : '') + (n.online ? '' : ' — 오프라인'));
       if (!n.online) o.disabled = true;
       return o;
     }));
@@ -338,7 +339,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   // ── 고급 설정(#1145 안 C) — 기본 화면은 '이름·폴더·초대' 셋만 두고, 나머지는 이 한 줄 뒤로 접는다.
   //  접힌 줄에 **지금 값**을 요약해 둔다: 열지 않아도 무엇으로 뜨는지(모드·기록·모델) 알 수 있어야 한다.
   const advSum = el('span', { class: 'term-fold-sum' });
-  const advCaret = el('span', { class: 'term-fold-caret', text: '▸' });
+  const advCaret = el('span', { class: 'term-fold-caret', glyph: '▸' });
   const advToggle = el('button', { class: 'term-fold', type: 'button', 'data-tour': 'preset' },
     advCaret, el('b', { text: '고급 설정' }), advSum);
   const harnessOf = () => {
@@ -468,7 +469,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
       el('option', { value: '__new__' }, '＋ 새 폴더 만들기…'));
     // #853 '여기서 AI 실행' 배너 — 지금 고른 위치/폴더에서 세션이 시작된다는 걸 직관적으로.
     const runHere = el('div', { class: 'term-runhere' },
-      el('span', { class: 'term-runhere-ic', text: '▶' }),
+      el('span', { class: 'term-runhere-ic', glyph: '▶' }),
       el('span', { class: 'term-runhere-txt' },
         document.createTextNode('이 폴더에서 AI 실행 · '),
         el('b', { text: rootLabel }),
@@ -554,10 +555,10 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
     nodeHint,
     profileNoteEl(cfg),
     el('div', { class: 'term-checks', 'data-tour': 'options' }, autoWrap));
-  const advOpen = () => { advBody.removeAttribute('hidden'); advCaret.textContent = '▾'; };
+  const advOpen = () => { advBody.removeAttribute('hidden'); setGlyph(advCaret, '▾'); };
   advToggle.onclick = () => {
     if (advBody.hasAttribute('hidden')) advOpen();
-    else { advBody.setAttribute('hidden', ''); advCaret.textContent = '▸'; }
+    else { advBody.setAttribute('hidden', ''); setGlyph(advCaret, '▸'); }
   };
   advSummary();
   syncWriteVis(); // 초기 상태(일반=카드 노출)를 그려 둔다 — 요약줄도 여기서 함께 채워진다
@@ -591,7 +592,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
       el('b', { text: project!.name || ('프로젝트 ' + project!.id) }),
       el('span', { class: 'pill', text: '프로젝트 세션' })),
     el('div', { class: 'term-runhere' },
-      el('span', { class: 'term-runhere-ic', text: '▶' }),
+      el('span', { class: 'term-runhere-ic', glyph: '▶' }),
       el('span', { class: 'term-runhere-txt' }, el('b', { text: '이 폴더에서 AI 실행 · project/' + project!.id }))),
     el('ul', { class: 'term-proj-why' },
       el('li', { text: '이 프로젝트 폴더에서 열립니다 — 폴더를 고르지 않아도 됩니다.' }),
@@ -658,7 +659,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
 //  `lively node --daemon` 이 self-register 하므로, 여기선 '추가하는 법' 안내 + 이미 붙은 노드의 관리를 제공한다.
 function openNodeManager(view) {
   const body = el('div', {});
-  const back = overlay('🖥 노드 관리', body);
+  const back = overlay('노드 관리', body);
   const gw = location.origin;
   const codeStyle = 'background:var(--code-surface);color:#c9d1d9;padding:10px 12px;border-radius:8px;white-space:pre;overflow-x:auto;font-size:12px;line-height:1.6;margin:6px 0';
 
@@ -677,7 +678,7 @@ function openNodeManager(view) {
       el('div', {},
         el('button', { class: 'btn btn-ghost btn-sm', text: '명령 복사', onclick: () => { try { navigator.clipboard.writeText(cmd).then(() => toast('명령을 복사했습니다.')).catch(() => toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요.', true)); } catch (_) { toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요.', true); } } }),
         el('span', { class: 'caption', text: '  tmux 는 없으면 자동 설치됩니다. 등록되면 아래 목록에 나타납니다(새로고침).' })));
-    const howToggle = el('button', { class: 'btn btn-ghost btn-sm', text: '＋ 내 PC를 노드로 추가하는 법',
+    const howToggle = el('button', { class: 'btn btn-ghost btn-sm', glyph: '＋ 내 PC를 노드로 추가하는 법',
       onclick: () => { howBody.style.display = howBody.style.display === 'none' ? '' : 'none'; } });
 
     const list = el('div', { style: 'display:flex;flex-direction:column;gap:8px;margin-top:10px' });
@@ -694,7 +695,7 @@ function openNodeManager(view) {
           title: '현재 토큰 폐기 — 유출 대응. 그 머신에서 lively node --daemon 재실행이 필요합니다.', onclick: () => rotate(n) }),
         el('button', { class: 'btn btn-sm btn-danger', text: '삭제', onclick: () => del(n) }));
       list.append(el('div', { class: 'card', style: 'display:flex;align-items:center;gap:10px;padding:10px 12px' },
-        el('span', { text: '🖥' }),
+        el('span', { glyph: '🖥' }),
         el('div', { style: 'min-width:0' },
           el('div', { style: 'font-weight:600' }, document.createTextNode((n.name || n.id) + ' '),
             el('span', { class: 'caption', text: n.kind === 'worker' ? '워커' : '멤버' }),
@@ -707,7 +708,7 @@ function openNodeManager(view) {
     body.replaceChildren(
       el('div', {}, howToggle, howBody),
       el('div', { style: 'margin-top:8px;font-weight:600' }, document.createTextNode('내 노드 '),
-        el('button', { class: 'btn btn-ghost btn-sm', text: '↻', title: '새로고침', onclick: () => load() })),
+        el('button', { class: 'btn btn-ghost btn-sm', glyph: '↻', title: '새로고침', onclick: () => load() })),
       list,
       // 이 모달은 '내 컴퓨터를 붙이고 관리하는' 자리다. 조직 전체 노드와 공유 지정은 관리탭이 정본이므로
       //  거기로 안내한다(같은 일을 두 화면에서 각자 설명하지 않게 — 입구가 둘이면 어느 쪽이 맞는지 모른다).
@@ -807,7 +808,7 @@ function buildInvitePicker(cfg, current, opts?: { priority?: Set<string>; priori
       return el('span', { class: 'proj-mp-chip' },
         personFace(m.id, 'proj-mp-ava proj-mp-ava-sm', m.name),
         el('span', { class: 'proj-mp-chip-name', text: label(m) }),
-        el('button', { class: 'proj-mp-chip-x', type: 'button', 'aria-label': '초대 제거', text: '×', onclick: () => { selected.delete(id); paintChips(); } }));
+        el('button', { class: 'proj-mp-chip-x', type: 'button', 'aria-label': '초대 제거', glyph: '×', onclick: () => { selected.delete(id); paintChips(); } }));
     }));
   }
   function closeMenu() { menu.hidden = true; menu.replaceChildren(); }
@@ -824,7 +825,7 @@ function buildInvitePicker(cfg, current, opts?: { priority?: Set<string>; priori
       onmousedown: (e) => { e.preventDefault(); selected.add(m.id); searchIn.value = ''; paintChips(); openMenu(); searchIn.focus(); } },
       personFace(m.id, 'proj-mp-ava', m.name),
       el('span', { class: 'proj-mp-name', text: label(m) }),
-      el('span', { class: 'proj-mp-add', text: '＋ 추가' }));
+      el('span', { class: 'proj-mp-add', glyph: '＋ 추가' }));
     const head = (t) => el('div', { class: 'proj-mp-group', text: t });
     // 무리 머리글은 **양쪽 다 있을 때만** 단다 — 한 무리뿐이면 라벨이 정보를 더하지 않고 줄만 먹는다.
     const both = top.length && rest.length;

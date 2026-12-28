@@ -128,7 +128,7 @@ export function pjvSessGroupMenu(anchor: HTMLElement, onChange: () => void): voi
   for (const g of GROUP_BYS) {
     const on = ui.by === g.key;
     const it = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
-      el('span', { text: g.label }), el('span', { class: 'pjv-menu-check', text: on ? '✓' : '' }));
+      el('span', { text: g.label }), el('span', { class: 'pjv-menu-check', glyph: on ? '✓' : '' }));
     it.onclick = (e: Event) => {
       e.stopPropagation(); close();
       if (on) return;

@@ -63,8 +63,8 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         el('div', { class: 'wk-doc-missing-title', text: '문서를 찾을 수 없습니다' }),
         el('div', { class: 'wk-doc-missing-sub', text: '삭제됐거나 파일명이 바뀌었을 수 있습니다. 휴지통에서 복원할 수 있습니다.' }),
         el('div', { class: 'wk-doc-missing-actions' },
-          el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge', text: '← 위키 홈' }),
-          el('a', { class: 'btn btn-ghost btn-sm', href: '#/trash', text: '🗑 휴지통' }))));
+          el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge', glyph: '← 위키 홈' }),
+          el('a', { class: 'btn btn-ghost btn-sm', href: '#/trash', glyph: '🗑 휴지통' }))));
       return;
     }
     container.replaceChildren(errorNote(e, '문서를 불러오지 못했습니다'));
@@ -90,14 +90,14 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
   const crumbs = el('nav', { class: 'wk-folio-crumbs', 'aria-label': '문서 위치' });
   crumbs.append(el('a', { class: 'wk-crumb', href: '#/knowledge', text: 'WIKI' }));
   if (cat) {
-    crumbs.append(el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', text: '›' }),
+    crumbs.append(el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
       el('a', { class: 'wk-crumb', href: '#/knowledge?category=' + encodeURIComponent(cat.category_id), text: cat.name || cat.key }));
   }
   for (const a of (Array.isArray(k.ancestors) ? k.ancestors : [])) {
-    crumbs.append(el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', text: '›' }),
+    crumbs.append(el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
       el('a', { class: 'wk-crumb', href: '#/k/' + encodeURIComponent(a.name), text: a.title || a.name }));
   }
-  crumbs.append(el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', text: '›' }),
+  crumbs.append(el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
     el('span', { class: 'wk-crumb wk-crumb-cur', text: k.title || k.name }));
 
   // 폴리오 우측 액션 — 저장칩 · 핀 · ⋯ (화면당 채운 primary 0 — 문서 페이지의 주인공은 본문).
@@ -122,7 +122,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
     };
     actions.append(pinBtn);
   }
-  const moreBtn = el('button', { class: 'wk-folio-btn wk-more', type: 'button', title: '더 보기', 'aria-label': '더 보기', text: '⋯' });
+  const moreBtn = el('button', { class: 'wk-folio-btn wk-more', type: 'button', title: '더 보기', 'aria-label': '더 보기', glyph: '⋯' });
   actions.append(moreBtn);
 
   // ── ⋯ 메뉴 — 문서 메뉴 한 벌(wiki-doc-menu.ts, #6565)에 이 화면에만 있는 셋(AI 검색 · 원문 · 본문 폭)을 더한다. 우클릭도 이 단추를 누른다. ──
@@ -307,7 +307,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
     const safe = k.external_url ? safeHref(k.external_url) : null;
     banner = el('div', { class: 'wk-banner mirror' },
       el('span', { class: 'wk-banner-txt', text: (k.external_system === 'notion' ? '노션' : '외부') + '에서 가져온 문서입니다. 원본에서 고칩니다' + (k.last_synced_at ? ' · 동기화 ' + relTime(k.last_synced_at) : '') }),
-      safe ? el('a', { class: 'wk-banner-link', href: safe, target: '_blank', rel: 'noopener noreferrer', text: '원본 열기 ↗' }) : null);
+      safe ? el('a', { class: 'wk-banner-link', href: safe, target: '_blank', rel: 'noopener noreferrer', glyph: '원본 열기 ↗' }) : null);
   } else if (always) {
     banner = el('div', { class: 'wk-banner always' },
       el('span', { class: 'wk-banner-txt', text: 'AI가 항상 읽는 문서입니다. 본문은 관리 탭의 [세션 주입]에서 고칩니다' }),
@@ -613,7 +613,7 @@ function openWikiPeek(name: string, opts?: any) {
   const body = el('div', { class: 'wk-peek-scroll' });
   const fullBtn = el('button', { class: 'wk-peek-btn', type: 'button', title: '이 문서를 전체 페이지로 엽니다', text: '⤢ 전체화면' });
   const tabBtn = el('button', { class: 'wk-peek-btn', type: 'button', title: '이 문서를 새 탭에서 엽니다', text: '↗ 새 탭' });
-  const xBtn = el('button', { class: 'wk-peek-btn wk-peek-x', type: 'button', 'aria-label': '닫기', title: '닫기 (Esc)', text: '✕' });
+  const xBtn = el('button', { class: 'wk-peek-btn wk-peek-x', type: 'button', 'aria-label': '닫기', title: '닫기 (Esc)', glyph: '✕' });
   const navHint = wkPeekListCtx && wkPeekListCtx.includes(name)
     ? el('span', { class: 'wk-peek-navhint', title: '목록의 이전/다음 문서로', text: '↑↓ 이동' }) : null;
   const panel = el('aside', { class: 'wk-peek', role: 'dialog', 'aria-label': '문서 미리보기' },
@@ -697,7 +697,7 @@ function openWikiSearch() {
     el('div', { class: 'qk-hint', text: touchText('전체 지식에서 뜻이 비슷한 글을 찾습니다. 누르면 미리 볼 수 있습니다.', '전체 지식에서 뜻이 비슷한 글을 찾습니다. ↑↓로 고르고, Enter로 미리 보고, ⌘Enter로 페이지를 엽니다.') }));
   const newRow = el('button', { class: 'qk-newrow', type: 'button', hidden: true });
   const panel = el('div', { class: 'qk-panel', role: 'dialog', 'aria-label': '빠른 검색' },
-    el('div', { class: 'qk-inrow' }, el('span', { class: 'qk-glass', 'aria-hidden': 'true', text: '🔍' }), input,
+    el('div', { class: 'qk-inrow' }, el('span', { class: 'qk-glass', 'aria-hidden': 'true', glyph: '🔍' }), input,
       el('span', { class: 'qk-esc', text: 'esc' })),
     list, newRow);
   const back = el('div', { class: 'qk-back' }, panel);
@@ -726,7 +726,7 @@ function openWikiSearch() {
   function paint() {
     const q = input.value.trim();
     newRow.hidden = !q || !hasMemoryScope();
-    if (q) newRow.replaceChildren(el('span', { class: 'qk-newrow-plus', 'aria-hidden': 'true', text: '＋' }),
+    if (q) newRow.replaceChildren(el('span', { class: 'qk-newrow-plus', 'aria-hidden': 'true', glyph: '＋' }),
       el('span', { text: '"' + q + '" 제목으로 새 페이지' }));
     if (!entries.length) {
       list.replaceChildren(el('div', { class: 'qk-hint',
@@ -854,7 +854,7 @@ async function renderWikiDraft(view, params) {
   // 폴리오 — '새 페이지'(생성되면 브레드크럼으로 교체) + 저장칩.
   const crumbs = el('nav', { class: 'wk-folio-crumbs' },
     el('a', { class: 'wk-crumb', href: '#/knowledge', text: 'WIKI' }),
-    el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', text: '›' }),
+    el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
     el('span', { class: 'wk-crumb wk-crumb-cur', text: '새 페이지' }));
 
   // 제목.
@@ -969,9 +969,9 @@ async function renderWikiDraft(view, params) {
         history.replaceState(null, '', '#/k/' + encodeURIComponent(created.name));
         crumbs.replaceChildren(
           el('a', { class: 'wk-crumb', href: '#/knowledge', text: 'WIKI' }),
-          el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', text: '›' }),
+          el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
           el('a', { class: 'wk-crumb', href: '#/knowledge?category=' + encodeURIComponent(String((created.categories && created.categories[0] && created.categories[0].category_id) || '')), text: catName || catKey }),
-          el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', text: '›' }),
+          el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
           el('span', { class: 'wk-crumb wk-crumb-cur', text: created.title || created.name }));
         canvas.classList.remove('wk-doc-draft');
         if (decor.icon || decor.cover) syncDecor();

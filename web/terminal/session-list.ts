@@ -95,7 +95,7 @@ function buildSessProjFilter(opts: {
   const wrap = el('div', { class: 'tsess-projfilter' });
   const btn = el('button', { type: 'button', class: 'tsess-projfilter-btn' + (current !== 0 ? ' active' : ''), title: '프로젝트로 필터' },
     el('span', { text: current === 0 ? '프로젝트' : (cur ? cur.name : projName.get(current) || ('프로젝트 #' + current)) }),
-    el('span', { class: 'tsess-projfilter-chev', text: '▾' }));
+    el('span', { class: 'tsess-projfilter-chev', glyph: '▾' }));
   const dd = el('div', { class: 'tsess-projfilter-dd', hidden: true });
   const search = el('input', { type: 'search', class: 'tsess-projfilter-search', placeholder: '프로젝트 검색…' }) as HTMLInputElement;
   const seg = el('div', { class: 'tsess-projview-seg' });
@@ -145,7 +145,7 @@ function buildSessProjFilter(opts: {
             saveExp(expanded); renderList(search.value);
           },
         },
-          el('span', { class: 'tsess-tree-caret', text: open ? '▾' : '▸' }),
+          el('span', { class: 'tsess-tree-caret', glyph: open ? '▾' : '▸' }),
           el('span', { class: 'tsess-tree-name', text: n.name }),
           el('span', { class: 'tsess-tree-n', text: String(deepCount) }));
         nodes.push(row); shown++;
@@ -322,7 +322,7 @@ function tsessRow(s, ctx) {
   } else {
     addCell.append(el('button', { class: 'btn btn-ghost btn-sm tsess-open', type: 'button', text: '열기', onclick: (e) => { e.stopPropagation(); doOpen(); } }));
   }
-  const more = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '세션 작업', text: '⋯' });
+  const more = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '세션 작업', glyph: '⋯' });
   more.onclick = (e) => {
     e.stopPropagation();
     showRowMenu(more, [
@@ -514,7 +514,7 @@ function openGlobalPromptSearch(ctx) {
           el('span', { class: 'tsess-gsess', title: r.label, text: r.label || r.sessionId }),
           pid ? el('span', { class: 'tsess-proj' + (myProjIds.has(pid) ? ' mine' : ''), title: (projName.get(pid) || ('#' + pid)), text: '🗂 ' + (projName.get(pid) || ('프로젝트 #' + pid)) }) : null,
           el('span', { text: qWhen(r.ts) }),
-          el('span', { class: 'tsess-gopen', text: '열기 ↗' }));
+          el('span', { class: 'tsess-gopen', glyph: '열기 ↗' }));
         const txt = qHighlight(r.text, ql);
         const item = el('div', { class: 'tsess-qitem tsess-gitem', role: 'button', tabindex: '0', title: '이 세션 열기' }, meta, txt);
         item.onclick = () => window.open(sessionTermUrl(r.sessionId, { label: r.label }), '_blank');

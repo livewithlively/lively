@@ -200,7 +200,7 @@ async function paintReviewLane(host: HTMLElement, cats: any[], ctx: any) {
     el('span', { class: 'pjv-tgroup-label', text: '검토할 것' }),
     el('span', { class: 'pjv-tgroup-count', text: String(all.length) }),
     el('span', { class: 'wk-rv-hint', text: '승인해야 검색·주입에 반영됩니다' }),
-    el('a', { class: 'wk-rv-all', href: '#/knowledge/review', text: '전체 ' + all.length + ' →' }));
+    el('a', { class: 'wk-rv-all', href: '#/knowledge/review', glyph: ['전체 ' + all.length, '→'] }));
   host.replaceChildren(el('div', { class: 'pjv-tgroup wk-tgroup wk-rv-group' }, head, body));
 }
 
@@ -242,7 +242,7 @@ export async function renderCatsSurface(box: HTMLElement, ctx: any) {
       el('div', { class: 'pjv-tcell wk-tcell', 'data-col': 'n' }, el('span', { class: 'pjv-fval', text: Number.isFinite(n) ? String(n) : '—' })),
       el('div', { class: 'pjv-tcell wk-tcell', 'data-col': 'rv' }, pend ? el('span', { class: 'wk-rv-pill', title: '검토 대기 — 승인해야 검색·주입에 반영됩니다', text: String(pend) }) : el('span', { class: 'pjv-fval', text: '—' })),
       el('div', { class: 'pjv-tcell wk-tcell', 'data-col': 'up' }, el('span', { class: 'pjv-fval', text: c.updated_at ? relTime(c.updated_at) : '' })),
-      el('div', { class: 'pjv-tcell pjv-tcell-add' }, el('span', { class: 'wk-catrow-go', 'aria-hidden': 'true', text: '›' })));
+      el('div', { class: 'pjv-tcell pjv-tcell-add' }, el('span', { class: 'wk-catrow-go', 'aria-hidden': 'true', glyph: '›' })));
     row.style.gridTemplateColumns = track;
     return el('div', { class: 'pjv-trow-wrap wk-trow-wrap' }, row);
   };

@@ -208,7 +208,7 @@ function keyRow(title: string, note: string, scope: 'me' | 'gateway'): HTMLEleme
   return el('button', { class: 'cn-row cn-row-btn', type: 'button', onclick: () => openGitCredentialManager(scope) },
     el('span', { class: 'cn-git-ic', 'aria-hidden': 'true' }, icon('key')),
     el('div', { class: 'cn-row-main' }, el('div', { class: 't', text: title }), el('div', { class: 'm', text: note })),
-    el('span', { class: 'cn-row-go', 'aria-hidden': 'true', text: '›' }));
+    el('span', { class: 'cn-row-go', 'aria-hidden': 'true', glyph: '›' }));
 }
 
 /** 이 묶음 안의 소제목 — 앱 상세의 번호 매긴 머리(sectHead)와 달리 순서가 아니라 그냥 칸이다. */
@@ -626,7 +626,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     readActs.appendChild(el('div', { style: 'flex:1 1 100%' }, outlookAdminConsentBox(null)));
   } else if (spec && (spec.help || spec.docUrl) && !account) {
     readActs.appendChild(el('span', { class: 'h', style: 'margin-left:0', text: String(spec.help || '') }));
-    if (spec.docUrl) readActs.appendChild(el('a', { class: 'btn btn-ghost btn-sm', href: spec.docUrl, target: '_blank', rel: 'noopener noreferrer', text: '발급 페이지 열기 ↗' }));
+    if (spec.docUrl) readActs.appendChild(el('a', { class: 'btn btn-ghost btn-sm', href: spec.docUrl, target: '_blank', rel: 'noopener noreferrer', glyph: '발급 페이지 열기 ↗' }));
   }
   //  #4970 — 깃허브·깃랩은 개인 토큰 칸이 **늘** 있어야 한다. 깃랩은 계정 로그인 토큰으로는 자료를 못 읽고(수집은 read_api 개인 토큰),
   //   앱을 아직 등록하지 않은 셀프호스트의 깃허브는 계정 연결 길이 막혀 있다. 처음 설정의 토큰 단계가 없어진 뒤로는 이 자리가 웹의 유일한 입력칸이다.
@@ -1697,7 +1697,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
 }
 
 function backLink(): HTMLElement {
-  return el('a', { class: 'cn-back', href: '#/connect' }, el('span', { 'aria-hidden': 'true', text: '←' }), el('span', { text: '가져오기' }));
+  return el('a', { class: 'cn-back', href: '#/connect' }, el('span', { 'aria-hidden': 'true', glyph: '←' }), el('span', { text: '가져오기' }));
 }
 
 // ── 연결 동작 — me-logins 와 같은 경로다(엔드포인트·복귀 감지 모두). ──

@@ -354,7 +354,7 @@ function mountRoot(opts?: StudioMountOpts): HTMLElement {
 }
 //  머리줄 = 「앱빌더 › <만들고 있는 앱 이름>」(원준 2026-10-19 «앱 만들기 이 말이 왜 필요한건지? 차라리 만들고 있는 앱 이름을 · 앱빌더 누르면 앱 맨앞으로 나가져야»).
 //   「앱빌더」 는 단추다 — 누르면 앱빌더 첫 화면(목록)으로 나간다(닫기와 같은 길 · onClose). 만들던 것은 기록에 남아 「만들던 앱」 에서 이어진다.
-const crumb = (): HTMLElement | null => (mountOpts.host ? el('button', { class: 'v2-studio-crumb', type: 'button', text: '앱빌더 ›', title: '앱빌더 첫 화면으로 나가요. 만들던 내용은 그대로 남아요.', onclick: () => closeAppStudio() }) : null);
+const crumb = (): HTMLElement | null => (mountOpts.host ? el('button', { class: 'v2-studio-crumb', type: 'button', glyph: '앱빌더 ›', title: '앱빌더 첫 화면으로 나가요. 만들던 내용은 그대로 남아요.', onclick: () => closeAppStudio() }) : null);
 /** 머리줄의 앱 이름 — 이름을 아직 안 정했으면 「새 앱」. */
 const NEW_APP_NAME = '새 앱';
 export { me as studioMe };
@@ -551,7 +551,7 @@ function coach(key: string, after: Element | null, text: string, example: string
   root.querySelectorAll('.v2-studio-coach').forEach((n) => n.remove());
   const b = el('div', { class: 'v2-studio-coach', role: 'note' },
     el('div', {}, el('b', { text: '처음 안내' }), el('span', { text }), el('small', { text: '예: ' + example })),
-    el('button', { class: 'v2-studio-coach-x', type: 'button', text: '×', title: '닫기', 'aria-label': '처음 안내 닫기', onclick: () => { closeCoach(); } }));
+    el('button', { class: 'v2-studio-coach-x', type: 'button', glyph: '×', title: '닫기', 'aria-label': '처음 안내 닫기', onclick: () => { closeCoach(); } }));
   after.after(b);
 }
 /** 열린 안내를 그 자리에 다시 세운다(그 단계 화면을 다시 그렸을 때) — 닫았거나 다른 단계의 안내면 아무것도 안 한다. */
@@ -663,13 +663,13 @@ function cardView(c: StudioCard, onEdit: ((c: StudioCard) => void) | null): HTML
     };
     editable(k, '항목 이름', '더한 항목 이름', (t) => { x.title = t; }, () => v.focus());
     editable(v, '내용', '더한 항목 내용', (t) => { x.body = t; }, () => v.blur());
-    row.append(el('button', { class: 'v2-studio-card-rm', type: 'button', text: '×', title: '이 항목을 빼요', 'aria-label': '항목 빼기',
+    row.append(el('button', { class: 'v2-studio-card-rm', type: 'button', glyph: '×', title: '이 항목을 빼요', 'aria-label': '항목 빼기',
       onclick: () => { c.extra = (c.extra || []).filter((y) => y !== x); row.remove(); onEdit(c); } }));
     return row;
   };
   (c.extra || []).forEach((x) => box.append(extraRow(x)));
   if (onEdit) {
-    const add = el('button', { class: 'v2-studio-card-add', type: 'button', text: '+ 항목 더하기', title: '제목과 내용을 직접 적어 기획에 더해요',
+    const add = el('button', { class: 'v2-studio-card-add', type: 'button', glyph: '+ 항목 더하기', title: '제목과 내용을 직접 적어 기획에 더해요',
       onclick: () => { const x: CardExtra = { title: '', body: '' }; c.extra = [...(c.extra || []), x]; const row = extraRow(x); box.insertBefore(row, add); (row.querySelector('.k') as HTMLElement).focus(); } });
     box.append(add);
   }
@@ -879,7 +879,7 @@ function placePic(k: StudioPlace): HTMLElement {
   const rail = (): HTMLElement => el('span', { class: 'rail' });
   if (k === 'side') return el('span', { class: 'v2-studio-pk', 'aria-hidden': 'true' }, rail(), ses(), ap('side'), el('span', { class: 'tg', text: 'AI 세션' }), el('span', { class: 'tg on', text: '세션 위젯' }));
   if (k === 'full') return el('span', { class: 'v2-studio-pk', 'aria-hidden': 'true' }, rail(), ap('full'), el('span', { class: 'tg on', text: '앱 화면' }));
-  return el('span', { class: 'v2-studio-pk dual', 'aria-hidden': 'true' }, el('span', { class: 'mini' }, rail(), ses(), ap('side')), el('span', { class: 'plus', text: '+' }), el('span', { class: 'mini' }, rail(), ap('full')));
+  return el('span', { class: 'v2-studio-pk dual', 'aria-hidden': 'true' }, el('span', { class: 'mini' }, rail(), ses(), ap('side')), el('span', { class: 'plus', glyph: '+' }), el('span', { class: 'mini' }, rail(), ap('full')));
 }
 
 // ── ②~⑤ 만드는 화면 — 머리줄 · 단계 바 · 지금 할 일 · 가운데(기획 카드 · 시안 허브 · 점검표 · 마무리) · AI 세션(접힘 → 떠 있는 창 → 오른쪽에 붙임) ──
@@ -920,7 +920,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
   chatBtn.onclick = () => { S.chatMode = S.chatMode === 'off' ? 'float' : 'off'; applyPlace(); };
   //  좁은 화면(40-v2.css)에서는 공개하기 · 되돌리기 · AI 세션 보기를 「⋯」 하나로 접는다 — 「닫기」 는 늘 보인다(점검 5-2 · 390px 에서 닫기가 화면 밖으로 밀렸다).
   [pubBtn, undo, chatBtn].forEach((b) => b.classList.add('v2-studio-fold'));
-  const moreBtn = el('button', { class: 'btn btn-ghost btn-sm v2-studio-more', type: 'button', text: '⋯', title: '더 보기', 'aria-label': '더 보기', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }) as HTMLButtonElement;
+  const moreBtn = el('button', { class: 'btn btn-ghost btn-sm v2-studio-more', type: 'button', glyph: '⋯', title: '더 보기', 'aria-label': '더 보기', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }) as HTMLButtonElement;
   moreBtn.onclick = () => foldMenu(moreBtn, [pubBtn, undo, chatBtn]);
   const tray = el('div', { class: 'v2-studio-tray', hidden: true });   // ③ 보낼 의견 — 허브 안 한 칸(실제 화면의 막대와 같은 것을 본다)
   const appBox = el('div', { class: 'v2-studio-app v2-studio-app--full' });   // 가운데 칸 — 단계마다 카드 · 허브 · 점검표 · 마무리
@@ -936,7 +936,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
   const bigBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '크게 보기', onclick: () => toggleBig() }) as HTMLButtonElement;
   const winHead = el('div', { class: 'v2-studio-chatwin-head', title: '끌어서 옮길 수 있어요. 가장자리를 끌면 크기가 바뀌어요.' }, el('b', { text: 'AI 세션' }), el('small', { text: '끌어서 오른쪽 끝에 놓으면 붙어요' }), el('span', { class: 'v2-studio-sp' }), bigBtn,
     el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '오른쪽에 붙이기', onclick: () => { S.chatMode = 'dock'; applyPlace(); } }),
-    el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '✕', title: '닫기', 'aria-label': 'AI 세션 닫기', onclick: () => { S.chatMode = 'off'; applyPlace(); } }));
+    el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '✕', title: '닫기', 'aria-label': 'AI 세션 닫기', onclick: () => { S.chatMode = 'off'; applyPlace(); } }));
   const winBody = el('div', { class: 'v2-studio-chatwin-body' });
   const grips = (['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const).map((d) => el('span', { class: 'v2-studio-grip v2-studio-grip--' + d, 'data-d': d, 'aria-hidden': 'true' }));
   const chatWin = el('div', { class: 'v2-studio-chatwin', hidden: true, role: 'dialog', 'aria-label': 'AI 세션' }, winHead, winBody, ...grips);
@@ -1103,7 +1103,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
     if (S.putting) { kids.length = 0; text = '바꾼 것을 저장하는 중이에요.'; kids.push(nowBtn('저장하는 중…', true, () => { /* 저장 중 */ }, true)); }
     const prev = prevOf();
     const next = nextBtnFor(stageIndex(rec.stage), reachedOf(rec), rec.mode, (k) => { void goTo(k); }, S.waiting || S.putting);
-    now.replaceChildren(...(prev ? [el('button', { class: 'btn btn-ghost btn-sm v2-studio-back', type: 'button', text: '← 이전', title: '이전 단계로 돌아가요. 적은 내용은 그대로 남아요.', onclick: () => { void goTo(prev); } })] : []),
+    now.replaceChildren(...(prev ? [el('button', { class: 'btn btn-ghost btn-sm v2-studio-back', type: 'button', glyph: '← 이전', title: '이전 단계로 돌아가요. 적은 내용은 그대로 남아요.', onclick: () => { void goTo(prev); } })] : []),
       ...(next ? [next] : []),
       el('span', { class: 'v2-studio-now-t', text }), el('span', { class: 'v2-studio-sp' }), ...kids.filter(Boolean) as HTMLElement[]);
     rec.pins = S.pins; rec.general = S.general; saveRec(rec);   // 적던 의견은 늘 기록에(뒤로 가도 · 닫아도 그대로)
@@ -1290,7 +1290,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       if (p.sent) { inp.disabled = true; inp.title = 'AI가 반영하고 있어요'; }
       return el('div', { class: 'v2-studio-tray-row' + (p.sent ? ' sent' : '') }, wire ? el('button', { type: 'button', class: 'n', text: String(i + 1), title: '와이어프레임에서 그 자리 보기', onclick: () => { const j = S.pins.indexOf(p); if (j >= 0) void openWireframe(j); } }) : el('span', { class: 'n', text: String(i + 1) }),
         el('span', { class: 'w', text: (p.sent ? '반영 중 · ' : '') + (wire ? '와이어프레임 · ' : '') + (p.kind === 'pick' ? '요소 ' : p.kind === 'box' ? '영역 ' : '핀 ') + (p.where || '') }), inp,
-        p.sent ? null : el('button', { type: 'button', class: 'x', text: '✕', title: '이 코멘트 지우기', onclick: () => { const j = S.pins.indexOf(p); if (j < 0) return; S.pins.splice(j, 1); rec.pins = S.pins; saveRec(rec); paintTray(); paintNow(); if (S.review) S.review.update({ pins: S.pins }); syncBoard(); } }));
+        p.sent ? null : el('button', { type: 'button', class: 'x', glyph: '✕', title: '이 코멘트 지우기', onclick: () => { const j = S.pins.indexOf(p); if (j < 0) return; S.pins.splice(j, 1); rec.pins = S.pins; saveRec(rec); paintTray(); paintNow(); if (S.review) S.review.update({ pins: S.pins }); syncBoard(); } }));
     });
     const g = growText({ class: 'v2-studio-tray-in', placeholder: '앱 전체 코멘트 (예: 글자 조금 크게)', label: '앱 전체 코멘트', value: S.general,
       onInput: (v) => { S.general = v; paintNow(); if (S.review) S.review.update({ general: S.general }); }, onEnter: () => g.blur() });
@@ -1759,7 +1759,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
     const act = document.activeElement as HTMLElement | null;
     const focusK = act && h.contains(act) ? act.getAttribute('data-ico-k') : null;
     const refocus = act === iconAsk || act === nameIn || act === hueIn || act === hexIn ? act : null;
-    const row = (ok: boolean | null, title: string, sub: HTMLElement | string): HTMLElement => el('div', { class: 'v2-studio-chk' + (ok === true ? ' ok' : ok === false ? ' no' : '') }, el('i', { text: ok === true ? '✓' : ok === false ? '!' : '…' }), el('div', {}, el('b', { text: title }), typeof sub === 'string' ? el('span', { text: sub }) : sub));
+    const row = (ok: boolean | null, title: string, sub: HTMLElement | string): HTMLElement => el('div', { class: 'v2-studio-chk' + (ok === true ? ' ok' : ok === false ? ' no' : '') }, el('i', { glyph: ok === true ? '✓' : ok === false ? '!' : '…' }), el('div', {}, el('b', { text: title }), typeof sub === 'string' ? el('span', { text: sub }) : sub));
     const r1 = !c ? row(null, '원하던 것이 다 있나요?', '기획 카드가 없는 앱이라 비교하지 않았어요. 앱을 직접 써 보고 확인해주세요.')
       : S.check ? row(S.check.missing.length === 0, '원하던 것이 다 있나요?', S.check.missing.length ? '빠진 것: ' + S.check.missing.join(', ') + '. 「더 고치기」를 눌러 코멘트로 남겨주세요.' : '있어요: ' + (S.check.have.length ? S.check.have.join(', ') : c.can.join(', ')) + ' (AI가 기획 카드와 비교)')
       : row(null, '원하던 것이 다 있나요?', S.checkReading ? '지금 버전을 확인하는 중…' : 'AI가 기획 카드와 지금 버전을 비교하는 중…');

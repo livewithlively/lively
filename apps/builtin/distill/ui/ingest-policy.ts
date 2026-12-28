@@ -199,7 +199,7 @@ function rulesSection(rules: any[], reload: () => void, canEdit: boolean, catNam
         : '카테고리·AI 도구·출처마다 다르게 확인하고 싶을 때만 씁니다' })));
   const body = el('div', { class: 'dsl-adv-body' },
     el('p', { class: 'dst-intro', text: '위 설정은 AI가 쓴 지식 전부에 적용됩니다. 카테고리, AI 도구, 출처, 지식 종류마다 다르게 하고 싶을 때만 규칙을 추가하세요. 여러 규칙에 해당하면 가장 엄격한 규칙을 적용합니다(막기, 확인한 뒤에, 바로 순서). 「예외」로 만든 규칙은 다른 규칙과 겹쳐도 그 규칙대로 정합니다. 「전부 확인하되 이 카테고리만 바로 쓰기」처럼 확인을 줄이려면 예외로 만드세요.' }));
-  if (canEdit) body.append(el('div', {}, el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '+ 규칙 더하기', onclick: () => openIngestPolicyForm(null, reload) })));
+  if (canEdit) body.append(el('div', {}, el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '+ 규칙 더하기', onclick: () => openIngestPolicyForm(null, reload) })));
   const list = el('div', { class: 'cxc-list' });
   if (!rules.length) list.append(el('div', { class: 'cxc-empty' }, el('p', { class: 'cxc-empty-d', text: '세부 규칙이 없습니다. 대부분 위 스위치 하나로 충분합니다.' })));
   for (const p of rules) list.append(ruleRow(p, reload, canEdit, catName));

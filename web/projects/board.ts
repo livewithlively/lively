@@ -879,7 +879,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
       // ⭐ 즐겨찾기 토글은 ⋯ 메뉴 안으로(#1115) — 행 우측 호버 별(#670)은 개수·⋯와 한 자리를 다퉈 위치가 애매했고,
       //  즐겨찾기된 행은 별 상시표시 탓에 개수가 아예 안 보였다. 즐겨찾기 여부는 맨 위 '즐겨찾기' 구역 자체가 보여주므로
       //  행에는 표시를 남기지 않는다(클릭업 동일 — 행 별 없음, 메뉴 'Add to Favorites'). 사이드바 폭·행 레이아웃 불변.
-      const more = el('button', { class: 'pjv-side-navmore', type: 'button', title: '리스트 메뉴', 'aria-label': '리스트 메뉴', text: '⋯' });
+      const more = el('button', { class: 'pjv-side-navmore', type: 'button', title: '리스트 메뉴', 'aria-label': '리스트 메뉴', glyph: '⋯' });
       pjvWireMore(more, it, String(list.name || ''), '리스트', () => pjvListMenuRows(list, reload, { isFav: favListIds.has(list.id), onToggle: (next) => toggleListFav(list.id, next) }));
       it.append(more);
       pjvFolderDropTarget(it, list.id, reload); // 프로젝트를 이 리스트로 드롭(별개 드래그: pjvFolderDrag) — 즐겨찾기 사본에서도 유지
@@ -976,7 +976,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     //  매칭 프로젝트는 소속 리스트 아래 결과 행으로(클릭=상세). 트리만 다시 그려 포커스 유지. ──
     const searchInput = el('input', { class: 'pjv-side-search-input', type: 'text', placeholder: '폴더·리스트·프로젝트 검색', 'aria-label': '폴더·리스트·프로젝트 검색' }) as HTMLInputElement;
     searchInput.value = sideSearchQ;
-    const searchClear = el('button', { class: 'pjv-side-search-clear', type: 'button', title: '지우기', 'aria-label': '검색어 지우기', text: '×' });
+    const searchClear = el('button', { class: 'pjv-side-search-clear', type: 'button', title: '지우기', 'aria-label': '검색어 지우기', glyph: '×' });
     const searchBox = el('div', { class: 'pjv-side-search' }, pjvSideSearchIcon(), searchInput, searchClear);
     navInner.append(searchBox);
     const treeWrap = el('div', { class: 'pjv-side-tree' });
@@ -995,7 +995,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
       // Space(#541 — ClickUp 이관 최상위) 는 폴더와 구분되는 스페이스 스타일: 색 사각 아바타(첫 글자) + 볼드 라벨.
       const isSpace = pjvFolderIsSpace(f);
       // 접힘/펼침 세모는 오른쪽 끝으로(#508) — 왼쪽에 두면 폴더 아이콘이 밀려 최상위 리스트와 어긋나 위계가 안 느껴진다.
-      const caret = el('button', { class: 'pjv-side-folder-caret', type: 'button', 'aria-expanded': String(open), title: open ? '접기' : '펼치기', 'aria-label': open ? '접기' : '펼치기', text: open ? '▾' : '▸' });
+      const caret = el('button', { class: 'pjv-side-folder-caret', type: 'button', 'aria-expanded': String(open), title: open ? '접기' : '펼치기', 'aria-label': open ? '접기' : '펼치기', glyph: open ? '▾' : '▸' });
       caret.addEventListener('click', (e) => { e.stopPropagation(); toggleFolder(f.id); });
       const glyph = isSpace
         ? el('span', { class: 'pjv-side-space-avatar', text: (String(f.name).trim()[0] || 'S').toUpperCase(), style: 'background:' + (f.color || avatarColor('space' + f.id)) })
@@ -1004,7 +1004,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
         glyph, el('span', { class: 'pjv-side-navlabel', text: f.name }), pjvVisLock(f), caret);
       pjvSideIndent(fit, depth); // 들여쓰기 격자 + 위계 세로선(#1067)
       fit.addEventListener('click', (e) => { e.stopPropagation(); if (!isFolderOpen(f.id)) pjvSetFolderOpen(f.id, true); selectArea(fkey); });
-      const fmore = el('button', { class: 'pjv-side-navmore', type: 'button', title: isSpace ? '스페이스 메뉴' : '폴더 메뉴', 'aria-label': isSpace ? '스페이스 메뉴' : '폴더 메뉴', text: '⋯' });
+      const fmore = el('button', { class: 'pjv-side-navmore', type: 'button', title: isSpace ? '스페이스 메뉴' : '폴더 메뉴', 'aria-label': isSpace ? '스페이스 메뉴' : '폴더 메뉴', glyph: '⋯' });
       pjvWireMore(fmore, fit, String(f.name || ''), isSpace ? '스페이스' : '폴더', () => pjvFolderMenuRows(f, reload));
       fit.append(fmore);
       // 드래그: 폴더를 잡아 순서 재정렬(kind='folder'). 리스트를 이 폴더로 드롭 = 그 폴더로 이동.
@@ -1045,7 +1045,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
         // 검색 중: 폴더 이름 자체가 매칭이면 하위 리스트 전부, 아니면 매칭 리스트(이름 또는 프로젝트 매칭 #665)만.
         const fLists = (listsByFolder.get(f.id) || []).filter((l) => !sideSearchActive() || folderSelfMatch(f) || listMatchesDeep(l));
         if (fLists.length) for (const l of fLists) { treeWrap.append(listNavItem(l, true, depth + 1)); appendProjMatches(searchProjsOf(l.id), depth + 2, 'L' + l.id); }
-        else if (!childFolders.length && !sideSearchActive()) treeWrap.append(el('button', { class: 'pjv-side-folder-empty', type: 'button', onclick: (e) => { e.stopPropagation(); openListForm(reload, undefined, { folderId: f.id }); } }, el('span', { class: 'pjv-newlist-plus', text: '＋' }), el('span', { text: '리스트 추가' })));
+        else if (!childFolders.length && !sideSearchActive()) treeWrap.append(el('button', { class: 'pjv-side-folder-empty', type: 'button', onclick: (e) => { e.stopPropagation(); openListForm(reload, undefined, { folderId: f.id }); } }, el('span', { class: 'pjv-newlist-plus', glyph: '＋' }), el('span', { text: '리스트 추가' })));
       }
     };
     // 검색 매칭 헬퍼(#req) — 리스트는 이름, 폴더는 이름 또는 하위(재귀)에 매칭이 있으면.
@@ -1121,7 +1121,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
       const key = archiveFolder ? 'F' + archiveFolder.id : null;
       // 접힘/펼침은 폴더와 같은 저장소(pjvFolderOpen)를 쓰되 기본값만 반대(폴더=펼침, 아카이브=접힘).
       const open = !!archiveFolder && (sideSearchActive() || pjvIsFolderOpen(archiveFolder.id, false));
-      const caret = el('button', { class: 'pjv-side-folder-caret', type: 'button', 'aria-expanded': String(open), title: open ? '접기' : '펼치기', 'aria-label': open ? '접기' : '펼치기', text: open ? '▾' : '▸' });
+      const caret = el('button', { class: 'pjv-side-folder-caret', type: 'button', 'aria-expanded': String(open), title: open ? '접기' : '펼치기', 'aria-label': open ? '접기' : '펼치기', glyph: open ? '▾' : '▸' });
       //  ⚠ toggleFolder 를 쓰면 안 된다 — 그건 '기본 펼침'(isFolderOpen 기본 true) 전제라 첫 클릭이 false 를 써서 그대로 접힌 채다.
       caret.addEventListener('click', (e) => { e.stopPropagation(); if (!archiveFolder) return; pjvSetFolderOpen(archiveFolder.id, !open); render(); });
       // 개수는 Closed 토글·툴바 좁히기와 무관한 '전부'(#1176) — 아카이브엔 완료가 대부분이라 visCount 면 늘 0으로 보인다.
@@ -1178,7 +1178,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
         if (favLists.length) {
           const open = pjvFavSecOpen();
           const caret = el('button', { class: 'pjv-side-folder-caret', type: 'button', 'aria-expanded': String(open),
-            title: open ? '접기' : '펼치기', 'aria-label': open ? '접기' : '펼치기', text: open ? '▾' : '▸' });
+            title: open ? '접기' : '펼치기', 'aria-label': open ? '접기' : '펼치기', glyph: open ? '▾' : '▸' });
           const head = el('div', { class: 'pjv-side-navitem pjv-side-favsec', role: 'button', tabindex: '0', 'aria-expanded': String(open),
             title: '즐겨찾기. 리스트의 [⋯] 메뉴에서 추가하면 여기 맨 위에 고정됩니다' },
             pjvTbIcon('star-on', 'pjv-side-favsec-ic'),
@@ -1235,7 +1235,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
       //  빈 곳 드롭 → 최상위 는 treeWrap 의 dragover/drop 이 폴백으로 계속 처리.
       // 휴지통 — 상단 헤더 줄에서 내려 사이드바 폴더형 항목으로(#670). 새 폴더/새 리스트 버튼 '위'에 배치.
       const trashItem = el('a', { class: 'pjv-side-navitem pjv-side-navfolder pjv-side-trash', href: '#/trash', title: '휴지통. 삭제한 프로젝트, 지식, 카테고리를 복원합니다. 리스트, 폴더, 프로젝트를 여기로 끌면 삭제됩니다' },
-        el('span', { class: 'pjv-side-navtrash-ico', 'aria-hidden': 'true', text: '🗑' }), el('span', { class: 'pjv-side-navlabel', text: '휴지통' }));
+        el('span', { class: 'pjv-side-navtrash-ico', 'aria-hidden': 'true', glyph: '🗑' }), el('span', { class: 'pjv-side-navlabel', text: '휴지통' }));
       pjvTrashDropTarget(trashItem, lists, folderList, reload); // #1020 리스트·폴더·프로젝트를 끌어와 놓으면 삭제
       treeWrap.append(trashItem);
       // (#1067) 예전의 '＋ 새 스페이스/폴더/리스트' 3버튼 줄은 헤더의 ＋ 메뉴로 올라갔다(클릭업 파리티).
@@ -1331,7 +1331,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     scopeChip.style.display = nm ? '' : 'none';
     if (!nm) return;
     scopeChip.append(el('span', { class: 'pjv-scope-chip-name', text: nm }));
-    const x = el('button', { class: 'pjv-scope-chip-x', type: 'button', title: '전체 보기로', 'aria-label': '전체 보기', text: '×' });
+    const x = el('button', { class: 'pjv-scope-chip-x', type: 'button', title: '전체 보기로', 'aria-label': '전체 보기', glyph: '×' });
     x.onclick = (e) => { e.stopPropagation(); pjvSidebarSel.key = '__all__'; pjvSidebarSel.explicit = false; pjvExitAreaMode(); syncToggles(); render(); };
     scopeChip.append(x);
   };
@@ -1618,7 +1618,7 @@ function pjvGroupByMenu(anchor) {
       for (const o of PJV_GROUPBY_FIELDS) {
         const on = cur().field === o.key;
         const it = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
-          el('span', { text: o.label }), el('span', { class: 'pjv-menu-check', text: on ? '✓' : '' }));
+          el('span', { text: o.label }), el('span', { class: 'pjv-menu-check', glyph: on ? '✓' : '' }));
         it.onclick = (e) => { e.stopPropagation(); close(); apply({ field: o.key, dir: cur().dir }); };
         menu.append(it);
       }
@@ -1629,7 +1629,7 @@ function pjvGroupByMenu(anchor) {
       for (const o of [{ d: 1, l: '오름차순' }, { d: -1, l: '내림차순' }]) {
         const on = cur().dir === o.d;
         const it = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
-          el('span', { text: o.l }), el('span', { class: 'pjv-menu-check', text: on ? '✓' : '' }));
+          el('span', { text: o.l }), el('span', { class: 'pjv-menu-check', glyph: on ? '✓' : '' }));
         it.onclick = (e) => { e.stopPropagation(); close(); apply({ field: cur().field, dir: o.d }); };
         menu.append(it);
       }
@@ -1686,7 +1686,7 @@ function pjvSubtaskMenu(anchor, onChange) {
       el('span', { class: 'pjv-subtask-item-main' },
         el('span', { class: 'pjv-subtask-item-label', text: o.label }),
         el('span', { class: 'pjv-subtask-item-hint', text: o.hint })),
-      sel ? el('span', { class: 'pjv-subtask-check', text: '✓' }) : null);
+      sel ? el('span', { class: 'pjv-subtask-check', glyph: '✓' }) : null);
     item.onclick = () => { close(); if (pjvSubtaskMode.mode !== o.key) { pjvSubtaskMode.mode = o.key; onChange(); } };
     pop.append(item);
   }
@@ -1702,7 +1702,7 @@ function pjvProjTaskMenu(anchor, onChange) {
       el('span', { class: 'pjv-subtask-item-main' },
         el('span', { class: 'pjv-subtask-item-label', text: o.label }),
         el('span', { class: 'pjv-subtask-item-hint', text: o.hint })),
-      sel ? el('span', { class: 'pjv-subtask-check', text: '✓' }) : null);
+      sel ? el('span', { class: 'pjv-subtask-check', glyph: '✓' }) : null);
     item.onclick = () => { close(); if (pjvProjTaskMode.mode !== o.key) { pjvProjTaskMode.mode = o.key; onChange(); } };
     pop.append(item);
   }

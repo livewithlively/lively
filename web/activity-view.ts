@@ -11,6 +11,7 @@ import { ACTIVITY_TYPE_LABEL, api, el, fmtNum, relTime, renderMarkdown, sv } fro
 import { ICONS } from './lib/icon-paths.js';   // #4233 — 「진척시킨 프로젝트」는 프로젝트 그림(과녁)
 import { sessionTermUrl } from './lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
 import { fmtDateTime } from './projects.js';
+import { setGlyph } from './lib/glyph-icon.js';
 
 
 // ════════════════════════════════════════════
@@ -182,7 +183,7 @@ function activityTimelineRow(a, nameOf) {
   const when = a.committed_at || a.created_at;
   const hasDetail = activityHasDetail(a);
 
-  const caret = el('span', { class: 'act-row-caret' + (hasDetail ? '' : ' act-row-caret-empty'), 'aria-hidden': 'true', text: hasDetail ? '▸' : '' });
+  const caret = el('span', { class: 'act-row-caret' + (hasDetail ? '' : ' act-row-caret-empty'), 'aria-hidden': 'true', glyph: hasDetail ? '▸' : '' });
 
   // 변경 태그 — 이번 작업이 코드구조(is)/도메인 의도(should)를 바꾼 경우만 작게 표기.
   const tags: any[] = [];
@@ -210,7 +211,7 @@ function activityTimelineRow(a, nameOf) {
   const toggle = () => {
     if (!built) { built = true; detail.append(activityDetailView(a, nameOf)); }
     open = !open; detail.hidden = !open; row.classList.toggle('open', open);
-    caret.textContent = open ? '▾' : '▸';
+    setGlyph(caret, open ? '▾' : '▸');
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
   };
   head.addEventListener('click', toggle);

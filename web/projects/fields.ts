@@ -34,7 +34,7 @@ function pjvColumnHead(field, projectId, reload) {
     cell.append(pjvColResizeHandle('f:' + field.id));
     return cell;
   }
-  const menuBtn = el('button', { class: 'pjv-thcol-menu', type: 'button', text: '⋯', 'aria-label': field.name + ' 컬럼 설정' });
+  const menuBtn = el('button', { class: 'pjv-thcol-menu', type: 'button', glyph: '⋯', 'aria-label': field.name + ' 컬럼 설정' });
   menuBtn.onclick = (e) => { e.stopPropagation(); showRowMenu(menuBtn, pjvColumnMenuRows(menuBtn, field, reload), { title: field.name, sub: '컬럼' }); };
   bindCtx(cell, () => ({ rows: [], more: menuBtn }));
   cell.append(menuBtn);
@@ -97,13 +97,13 @@ function pjvOptionsBuilder(initial) {
     dot.onclick = () => { ci = (ci + 1) % PJV_FIELD_PALETTE.length; item.color = PJV_FIELD_PALETTE[ci]; dot.style.setProperty('--opt', item.color); };
     const inp = el('input', { type: 'text', class: 'pjv-optb-input', value: item.label, placeholder: '옵션 이름', maxlength: '40' });
     inp.oninput = () => { item.label = inp.value; };
-    const rm = el('button', { class: 'pjv-optb-rm', type: 'button', text: '✕', title: '삭제' });
+    const rm = el('button', { class: 'pjv-optb-rm', type: 'button', glyph: '✕', title: '삭제' });
     const rowEl = el('div', { class: 'pjv-optb-row' }, dot, inp, rm);
     rm.onclick = () => { const i = data.indexOf(item); if (i >= 0) data.splice(i, 1); rowEl.remove(); };
     rows.append(rowEl);
   };
   (initial && initial.length ? initial : [{}, {}]).forEach(addRow);
-  const addBtn = el('button', { class: 'pjv-optb-add', type: 'button', text: '＋ 옵션 추가', onclick: () => addRow(null) });
+  const addBtn = el('button', { class: 'pjv-optb-add', type: 'button', glyph: '＋ 옵션 추가', onclick: () => addRow(null) });
   return {
     el: el('div', { class: 'pjv-optb' }, rows, addBtn),
     get: () => data.filter((d) => d.label.trim()).map((d) => ({
@@ -180,7 +180,7 @@ function pjvOpenFieldsPanel(anchor, projectId, reload, listId?) {
 function pjvFieldConfigForm(projectId, f, reload, close, back, listId?) {
   const wrap = el('div', { class: 'pjv-fcfg' });
   wrap.append(el('div', { class: 'pjv-fcfg-head' },
-    el('button', { class: 'pjv-fcfg-back', type: 'button', text: '←', title: '뒤로', onclick: back }),
+    el('button', { class: 'pjv-fcfg-back', type: 'button', glyph: '←', title: '뒤로', onclick: back }),
     el('span', { class: 'pjv-fcfg-ic' }, pjvFieldIcon(f.key)),
     el('span', { class: 'pjv-fcfg-title', text: f.label })));
   const nameIn = el('input', { type: 'text', class: 'pjv-fcfg-name', value: f.label, maxlength: '120', placeholder: '필드 이름' });

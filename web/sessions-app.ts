@@ -64,7 +64,7 @@ function renderApp(view: HTMLElement): void {
   const mobileTitle = el('h2', { text: '세션' });
   const mobileBack = el('button', { type: 'button', class: 'shx-btn ghost', text: '세션 목록', hidden: true }) as HTMLButtonElement;
   const mobileFind = el('button', { type: 'button', class: 'shx-btn ghost', 'aria-label': '대화 내용 검색' }, ico('search'), el('span', { text: '대화 검색' })) as HTMLButtonElement;
-  const mobileMore = el('details', { class: 'shx-mobile-more' }, el('summary', { 'aria-label': '세션 메뉴', text: '···' }),
+  const mobileMore = el('details', { class: 'shx-mobile-more' }, el('summary', { 'aria-label': '세션 메뉴', glyph: '···' }),
     el('button', { type: 'button', text: '작업 일지', onclick: () => { mobileMore.removeAttribute('open'); show('journal', true); } }));
 
   const show = (next: HistTab, write: boolean): void => {

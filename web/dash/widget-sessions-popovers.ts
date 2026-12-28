@@ -71,7 +71,7 @@ function sessOpenFilterMenu(ctx: SessCtx, anchor) {
       const pool = sessBaseSessions(ctx).filter(otherOk);
       // '전체' = 이 축을 안 거름(선택 비우기). 아무것도 안 골랐으면 여기 체크가 서 있다.
       const allRow = el('button', { class: 'dash-pop-opt dash-pop-opt--all' + (set.size === 0 ? ' sel' : ''), type: 'button', 'aria-pressed': String(set.size === 0) },
-        el('span', { class: 'dash-pop-box', text: set.size === 0 ? '✓' : '' }),
+        el('span', { class: 'dash-pop-box', glyph: set.size === 0 ? '✓' : '' }),
         el('span', { class: 'dash-pop-name', text: '전체' }),
         el('span', { class: 'dash-pop-cnt', text: String(pool.length) }));
       allRow.onclick = () => { set.clear(); apply(); };
@@ -81,7 +81,7 @@ function sessOpenFilterMenu(ctx: SessCtx, anchor) {
         const on = set.has(k);
         // 0건 항목도 숨기지 않는다 — '초대받은 세션이 아예 없구나'가 그 자리에서 읽히는 편이 낫다(항목이 사라지면 헷갈린다).
         const row = el('button', { class: 'dash-pop-opt' + (on ? ' sel' : '') + (n === 0 && !on ? ' zero' : ''), type: 'button', 'aria-pressed': String(on) },
-          el('span', { class: 'dash-pop-box', text: on ? '✓' : '' }),
+          el('span', { class: 'dash-pop-box', glyph: on ? '✓' : '' }),
           el('span', { class: 'dash-pop-name', text: label }),
           el('span', { class: 'dash-pop-cnt', text: String(n) }));
         row.onclick = () => { if (on) set.delete(k); else set.add(k); apply(); };
@@ -146,7 +146,7 @@ function sessOpenPrefs(ctx: SessCtx, a) {
   for (const [k, label] of sortOpts) {
     const row = el('button', { class: 'dash-pop-opt' + (k === ctx.sortMode ? ' sel' : ''), type: 'button' },
       el('span', { class: 'dash-pop-name', text: label }),
-      k === ctx.sortMode ? el('span', { class: 'dash-pop-check', text: '✓' }) : null);
+      k === ctx.sortMode ? el('span', { class: 'dash-pop-check', glyph: '✓' }) : null);
     row.onclick = () => { close(); setSortMode(k); };
     panel.append(row);
   }
@@ -155,7 +155,7 @@ function sessOpenPrefs(ctx: SessCtx, a) {
   for (const [k, label] of [['full', '자세히 (기본)'], ['compact', '간략히']] as [string, string][]) {
     const row = el('button', { class: 'dash-pop-opt' + (k === ctx.density ? ' sel' : ''), type: 'button' },
       el('span', { class: 'dash-pop-name', text: label }),
-      k === ctx.density ? el('span', { class: 'dash-pop-check', text: '✓' }) : null);
+      k === ctx.density ? el('span', { class: 'dash-pop-check', glyph: '✓' }) : null);
     row.onclick = () => { close(); setDensity(k); };
     panel.append(row);
   }

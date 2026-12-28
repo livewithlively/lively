@@ -181,7 +181,7 @@ function sessRenderBar(ctx: SessCtx) {
   //   숨은 세션을 골라 봤자 그 자리에서 지워지고, 무엇을 고른 건지도 화면으로 확인할 수 없다.
   const scope = ctx.shownNow.filter((s) => s.owned);
   const pickBtn: any = el('button', { class: 'dash-bulkbar-btn', type: 'button', 'aria-haspopup': 'true',
-    title: '보이는 세션을 상태·시간·범위 조건으로 한 번에 고르기 (확인 필요 · 복원 가능 · 방치 7일+ …)', text: '조건으로 선택 ▾' });
+    title: '보이는 세션을 상태·시간·범위 조건으로 한 번에 고르기 (확인 필요 · 복원 가능 · 방치 7일+ …)', glyph: '조건으로 선택 ▾' });
   pickBtn.onclick = () => openSessionSelectPicker(pickBtn, {
     candidates: scope, shown: scope, selected: ctx.selected,
     apply: (next) => { ctx.selected.clear(); next.forEach((id) => ctx.selected.add(id)); ctx.draw(); },
@@ -287,7 +287,7 @@ function sessDraw(ctx: SessCtx) {
     } else {
       openBtn.onclick = () => dashOpenSessionTab(s.id, s.label || '', (s.node && s.node.id) || ''); // #869 원격 노드면 node 파라미터 · #1098 이미 열린 탭이면 그 탭으로
     }
-    const moreBtn = el('button', { class: 'dash-scard-more', type: 'button', title: s.owned ? '세션 관리 (이름 수정·내 질문·종료)' : '세션 (내 질문)', 'aria-label': '세션 관리', text: '⋮' });
+    const moreBtn = el('button', { class: 'dash-scard-more', type: 'button', title: s.owned ? '세션 관리 (이름 수정·내 질문·종료)' : '세션 (내 질문)', 'aria-label': '세션 관리', glyph: '⋮' });
     moreBtn.onclick = () => openSessMenu(moreBtn, s, ctx.reloadSessions); // 이름 수정·종료는 소유자만 메뉴에 뜬다(서버도 403 재검증).
     const acts = el('div', { class: 'dash-scard-acts' }, openBtn, moreBtn);
     // 1행 볼드 제목 = 하고 있는 작업(s.title). 없으면 세션명.
@@ -330,7 +330,7 @@ function sessDraw(ctx: SessCtx) {
   list.append(el('div', { class: 'dash-sess-addrow' },
     el('button', { class: 'dash-sess-addbtn', type: 'button', 'data-tour': 'new-session', title: '새 세션 만들기',
       onclick: () => { if (ctx.cfg) openTermCreateForm(ctx.cfg, null, () => ctx.reloadSessions()); else location.hash = '#/terminal'; } },
-      el('span', { class: 'dash-sess-addplus', text: '＋' }), el('span', { text: '새 세션' }))));
+      el('span', { class: 'dash-sess-addplus', glyph: '＋' }), el('span', { text: '새 세션' }))));
   list.classList.toggle('has-sel', ctx.selected.size > 0);
   zone.body.replaceChildren(list, ctx.bar);
   sessRenderBar(ctx);
@@ -395,7 +395,7 @@ async function fillSessions(zone, onCount, projectsP?) {
   // ⚠ 계약①(파일 헤더) — 헤더 필터 칩은 **여기서 한 번만** 만든다. draw 는 라벨만 갱신(sessPaintFilterChip).
   const fddLbl = el('span', { text: '전체' });
   const fdd: any = el('button', { class: 'dash-chip dash-chip-dd', type: 'button', 'aria-haspopup': 'true', title: '세션 보기 필터' },
-    fddLbl, el('span', { class: 'dash-chip-caret', 'aria-hidden': 'true', text: '▾' }));
+    fddLbl, el('span', { class: 'dash-chip-caret', 'aria-hidden': 'true', glyph: '▾' }));
   const ctx = {
     zone, onCount, sessions, cfg, projects,
     // #1139 — 이름 맵과 '내 프로젝트' 판정을 분리한다. 이제 남이 만든 프로젝트에서 내가 연 세션도 목록에 오므로
@@ -472,7 +472,7 @@ function dashSessionEmpty(cfg, reloadSessions) {
     el('div', { class: 'dash-sess-empty-acts' },
       // 따라하기 = 온보딩 투어(startTerminalTour). ① 단계를 대시보드용으로 넘겨(버튼 위치·문구), 이후 폼 단계(②~⑦)는 동일 폼이라 그대로 이어짐.
       el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '🧭 따라하며 시작하기', title: '세션 만드는 법을 화면에서 한 단계씩 짚어드려요', onclick: () => startTerminalTour(dashTourStep1()) }),
-      el('button', { class: 'btn btn-ghost btn-sm', 'data-tour': 'new-session', type: 'button', text: '+ 새 세션', title: '바로 새 세션 만들기', onclick: startNew })));
+      el('button', { class: 'btn btn-ghost btn-sm', 'data-tour': 'new-session', type: 'button', glyph: '+ 새 세션', title: '바로 새 세션 만들기', onclick: startNew })));
 }
 
 export type { SessCtx };

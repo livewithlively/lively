@@ -23,6 +23,7 @@ import { pjvReloadKeepScroll } from './state.js';
 import { pjvFmtDate, pjvIsOverdue, pjvProjStatusMeta, pjvStatusIconStd } from './status.js';
 import { pjvPriorityControl, pjvSaveProjMembers } from './task-controls.js';
 import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // ── 프로젝트 클릭업식 메타데이터 패널 (상세 헤더, 이름 아래) — 태스크 모달의 pjv-tm-fields 동형 ──
 //  상태·담당자·기간·우선순위는 /api/ui/v6/projects/:id(updateProject) 로, 태그·시간추적은 /tasks/:id/(tags|time) 를
@@ -67,7 +68,7 @@ function pjvProjDatesField(p, reload) {
     };
     return b;
   };
-  wrap.append(mk('start_date', 'Start'), el('span', { class: 'pjv-tm-datearrow', text: '→' }), mk('due_date', 'Due'));
+  wrap.append(mk('start_date', 'Start'), el('span', { class: 'pjv-tm-datearrow', glyph: '→' }), mk('due_date', 'Due'));
   return wrap;
 }
 // 태그 팝오버 헬퍼 — 태스크 모달과 동일한 아이콘/색 팔레트(프로젝트도 같은 /tags 엔드포인트·CSS 공유).
@@ -82,13 +83,13 @@ function pjvProjTagsField(p, reload) {
   };
   const tagChip = (tg, onRemove) => {
     const chip = el('span', { class: 'pjv-tm-tag', style: '--tag:' + (tg.color || PJV_TAG_NONE) }, el('span', { class: 'pjv-tm-tag-name', text: tg.name }));
-    if (onRemove) { const x = el('button', { class: 'pjv-tm-tag-x', type: 'button', title: '제거', text: '✕' }); x.onclick = (e) => { e.stopPropagation(); onRemove(); }; chip.append(x); }
+    if (onRemove) { const x = el('button', { class: 'pjv-tm-tag-x', type: 'button', title: '제거', glyph: '✕' }); x.onclick = (e) => { e.stopPropagation(); onRemove(); }; chip.append(x); }
     return chip;
   };
   const render = () => {
     wrap.replaceChildren();
     for (const tg of (p.tags || [])) wrap.append(tagChip(tg, async () => { if (await save({ tag_id: tg.id, remove: true })) render(); }));
-    const add = el('button', { class: 'pjv-tm-valbtn' + ((p.tags || []).length ? '' : ' empty'), type: 'button', text: (p.tags || []).length ? '＋' : 'Empty' });
+    const add = el('button', { class: 'pjv-tm-valbtn' + ((p.tags || []).length ? '' : ' empty'), type: 'button', glyph: (p.tags || []).length ? '＋' : 'Empty' });
     add.onclick = (e) => { e.stopPropagation(); openPop(add); };
     wrap.append(add);
   };
@@ -259,7 +260,7 @@ function pjvProjListField(p, reload) {
         const item = el('button', { class: 'pjv-menu-item' + (isCur ? ' sel' : ''), type: 'button' },
           el('span', { class: 'pjv-list-dot sm', style: 'background:' + (color || 'var(--line)') }),
           el('span', { class: 'pjv-asg-mname', text: label }),
-          el('span', { class: 'pjv-asg-check', text: isCur ? '✓' : '' }));
+          el('span', { class: 'pjv-asg-check', glyph: isCur ? '✓' : '' }));
         item.onclick = async (ev) => {
           ev.stopPropagation(); close();
           if (isCur) return;
@@ -271,7 +272,7 @@ function pjvProjListField(p, reload) {
       menu.append(mkItem('기타 (미분류)', null, null));
       for (const l of lists) menu.append(mkItem(l.name, l.id, l.color || avatarColor('list' + l.id)));
       const addNew = el('button', { class: 'pjv-menu-item pjv-sess-add', type: 'button' },
-        el('span', { class: 'pjv-sess-add-ico', text: '＋' }), el('span', { text: '새 리스트…' }));
+        el('span', { class: 'pjv-sess-add-ico', glyph: '＋' }), el('span', { text: '새 리스트…' }));
       addNew.onclick = (ev) => { ev.stopPropagation(); close(); openListForm(reload); };
       menu.append(el('div', { class: 'pjv-bulk-sep-h' }), addNew);
     }).catch((err) => menu.replaceChildren(headEl, el('div', { class: 'pjv-menu-empty', text: '리스트를 불러오지 못했습니다. ' + err.message })));
@@ -334,7 +335,7 @@ function pjvProjEdgesField(p, reload, dir) {
       pjvOpenProjectModal(e.project_id, pm.pageReload);
     };
     const chip = el('span', { class: 'pjv-edge-chip' }, link);
-    const x = el('button', { class: 'pjv-edge-chip-x', type: 'button', title: '관계 해제', text: '✕' });
+    const x = el('button', { class: 'pjv-edge-chip-x', type: 'button', title: '관계 해제', glyph: '✕' });
     x.onclick = async (ev) => {
       ev.preventDefault(); ev.stopPropagation();
       const fromId = dir === 'out' ? p.id : e.project_id;
@@ -349,7 +350,7 @@ function pjvProjEdgesField(p, reload, dir) {
   }
   const addBtn = el('button', { class: 'pjv-edge-add' + (list.length ? '' : ' empty'), type: 'button',
     title: dir === 'out' ? '선행 프로젝트 추가' : '후속 프로젝트 추가',
-    text: list.length ? '＋' : ('＋ ' + (dir === 'out' ? '선행' : '후속')) });
+    glyph: list.length ? '＋' : ['＋', dir === 'out' ? '선행' : '후속'] });
   addBtn.onclick = (e) => { e.stopPropagation(); pjvProjEdgePicker(addBtn, p, dir, reload); };
   wrap.append(addBtn);
   return wrap;
@@ -368,7 +369,7 @@ function pjvProjEdgePicker(anchor, p, dir, reload) {
   // 기존 프로젝트를 고르는 것 외에, '새 프로젝트 만들기'(#519) — 새 프로젝트 폼을 열되 현재 프로젝트를 선행/후속으로 프리필하고,
   //  현재 프로젝트의 본문(설명)·연결된 지식도 새 폼에 이어받게(#519/C). dir='in'=현재가 새 프로젝트의 선행이 됨.
   const createNew = el('button', { class: 'pjv-menu-item pjv-edge-pick-new', type: 'button' },
-    el('span', { class: 'pjv-edge-pick-name', text: '＋ 새 프로젝트 만들기' }),
+    el('span', { class: 'pjv-edge-pick-name', glyph: '＋ 새 프로젝트 만들기' }),
     el('span', { class: 'pjv-edge-pick-id', text: dir === 'out' ? '이 프로젝트의 선행으로' : '이 프로젝트의 후속으로' }));
   createNew.onclick = () => {
     close();
@@ -430,7 +431,7 @@ function pjvProjFactsStrip(p, members, reload) {
   // 태그 컨트롤의 빈 표식은 'Empty'(태스크 모달 어휘) — 칩엔 이름표 «태그»가 있으니 ＋ 만 남긴다.
   const tagsCtl = pjvProjTagsField(p, reload);
   const tagsEmpty = tagsCtl.querySelector('.pjv-tm-valbtn.empty');
-  if (tagsEmpty) tagsEmpty.textContent = '＋';
+  if (tagsEmpty) setGlyph(tagsEmpty, '＋');
   const chip = (glyph: string | null, label: string | null, control, empty = false, extra = '') =>
     el('div', { class: 'pjh-fact' + (empty ? ' empty' : '') + (extra ? ' ' + extra : '') }, glyph ? factGlyph(glyph) : null, label ? el('span', { class: 'pjh-fact-k', text: label }) : null, control);
   const has = (a: unknown[] | undefined) => !!(a && a.length);
@@ -470,7 +471,7 @@ function pjvProjFactsStrip(p, members, reload) {
     const more = el('button', { class: 'pjh-fact-more', type: 'button', 'aria-expanded': String(strip.classList.contains('all')) }) as HTMLButtonElement;
     const paint = (): void => {
       const open = strip.classList.contains('all');
-      more.textContent = open ? '접기' : '＋ 속성';
+      setGlyph(more, open ? '접기' : '＋ 속성');
       more.title = open ? '빈 속성 접기' : '리스트 · 기간 · 우선순위 · 태그 · 선행 · 후속 가운데 아직 비어 있는 ' + emptyN + '개를 펴서 채웁니다';
       more.setAttribute('aria-expanded', String(open));
     };

@@ -21,7 +21,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
   // '＋ 새 세션' — 대시보드와 **같은 모달**을 연다(#1145 안 1). 종전엔 드롭다운으로 '내 PC / 웹'을 먼저 고른
   //  뒤에야 (그것도 서로 다른) 모달이 떴다 — 경로마다 다른 폼이 뜨는 게 이 프로젝트가 없애려던 바로 그 문제다.
   //  이제 웹/내 PC 는 그 모달 **맨 위 2택**이고, 프로젝트 맥락(폴더 고정·가시성)은 opts.project 로 넘긴다.
-  const newBtn = el('button', { class: 'btn btn-ghost btn-sm', 'data-tour': 'proj-new-session', text: '＋ 새 세션' });
+  const newBtn = el('button', { class: 'btn btn-ghost btn-sm', 'data-tour': 'proj-new-session', glyph: '＋ 새 세션' });
   newBtn.onclick = async (e) => {
     e.stopPropagation();
     newBtn.disabled = true;
@@ -37,7 +37,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
   // 미리보기(#1036) — 작업 화면을 따로 띄워 본다. 세션 기록과 같은 이유로 섹션이 아니라 버튼→모달
   //  (상세 페이지는 이미 길다). 관련 레포가 없는 프로젝트에는 아예 두지 않는다.
   const previewBtn = projectRepos.length
-    ? el('button', { class: 'btn btn-ghost btn-sm', title: '작업 중인 화면을 따로 띄워 확인', text: '🖥 미리보기' }) : null;
+    ? el('button', { class: 'btn btn-ghost btn-sm', title: '작업 중인 화면을 따로 띄워 확인', glyph: '🖥 미리보기' }) : null;
   if (previewBtn) previewBtn.addEventListener('click', () => openProjectPreviewModal(id, projectName, projectRepos));
   card.append(el('div', { class: 'card-head' }, el('h3', { text: '터미널 세션' }),
     el('div', { class: 'card-head-actions' }, ...(previewBtn ? [previewBtn] : []), sessLogBtn, newBtn)));
@@ -99,7 +99,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
     const canEditStatus = isMe && !m.guest;
     const status = el('div', { class: 'proj-person-status' + (canEditStatus ? ' me' : '') + (m.guest ? ' guest' : hasStatus ? ' filled' : ' empty'),
       text: m.guest ? '팀원 아님' : hasStatus ? m.status_message : (canEditStatus ? '✎ 상태 남기기' : '') });
-    if (canEditStatus && hasStatus) status.append(el('span', { class: 'proj-status-pen', text: ' ✎' }));
+    if (canEditStatus && hasStatus) status.append(el('span', { class: 'proj-status-pen', glyph: ' ✎' }));
     if (canEditStatus) { status.title = '클릭해서 상태 메시지 수정'; status.onclick = (ev) => { ev.stopPropagation(); editStatus(m); }; }
     const wrap = el('div', { class: 'proj-person' + (selected === m.member_id ? ' active' : '') },
       avatar, el('div', { class: 'proj-person-name', text: m.display_name || m.member_id }), status);
@@ -152,7 +152,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
       el('div', { class: 'proj-sess-main' },
         el('div', { class: 'proj-sess-name' }, (s.label || s.id),
           s.attached ? el('span', { class: 'proj-sess-live', text: '● 사용 중' }) : null),
-        el('div', { class: 'proj-sess-meta', text: (s.harness || 'shell') + ' · 만든이 ' + ownerName(s.owner) + (s.node ? ' · 🖥 ' + (s.node.name || s.node.id) + (s.node.online ? '' : ' (끊김)') : '') })),
+        el('div', { class: 'proj-sess-meta', text: (s.harness || 'shell') + ' · 만든이 ' + ownerName(s.owner) + (s.node ? ' · ' + (s.node.name || s.node.id) + (s.node.online ? '' : ' (끊김)') : '') })),
       el('div', { class: 'proj-sess-acts' }, ...acts));
   }
   // 세션 메타 팝업(#480 요청2) — 목록이 이미 담아 보내는 값만으로 구성(추가 백엔드 없음). 실시간 상태는 미포함(요청).
@@ -164,7 +164,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
     const rows: any[] = [
       ['이름', s.label || s.id],
       ['종류', harnessTxt],
-      ...(s.node ? [['실행 노드', '🖥 ' + (s.node.name || s.node.id) + (s.node.online ? '' : ' (연결 끊김)')]] : []),  // #905 C4
+      ...(s.node ? [['실행 노드', (s.node.name || s.node.id) + (s.node.online ? '' : ' (연결 끊김)')]] : []),  // #905 C4
       ['자동 승인', s.autoApprove ? '켜짐(권한을 묻지 않고 실행)' : '꺼짐'],
       ['사용 중', s.attached ? '예(지금 열려 있음)' : '아니오'],
       ['만든이', ownerName(s.owner)],

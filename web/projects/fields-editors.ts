@@ -58,7 +58,7 @@ function pjvFieldInner(t, field, value, persist, reload) {
   }
   const has = pjvHasFieldValue(value);
   const btn = el('button', { class: 'pjv-cell-btn' + (has ? '' : ' empty'), type: 'button', title: field.name },
-    has ? pjvFieldDisplay(field, value) : el('span', { class: 'pjv-cell-ph', text: '＋' }));
+    has ? pjvFieldDisplay(field, value) : el('span', { class: 'pjv-cell-ph', glyph: '＋' }));
   btn.onclick = (e) => {
     e.stopPropagation();
     if (type === 'dropdown') return pjvFieldDropdownEditor(btn, t, field, value, persist, reload);
@@ -94,7 +94,7 @@ function pjvFieldTextEditor(anchor, field, value, persist) {
   };
   const actions = el('div', { class: 'pjv-fe-actions' },
     el('button', { class: 'pjv-fe-btn primary', type: 'button', text: '저장', onclick: save }),
-    (type === 'website' && pjvHasFieldValue(value)) ? el('a', { class: 'pjv-fe-btn', href: safeHref(String(value)) || '#', target: '_blank', rel: 'noopener', text: '열기 ↗' }) : null,
+    (type === 'website' && pjvHasFieldValue(value)) ? el('a', { class: 'pjv-fe-btn', href: safeHref(String(value)) || '#', target: '_blank', rel: 'noopener', glyph: '열기 ↗' }) : null,
     pjvHasFieldValue(value) ? el('button', { class: 'pjv-fe-btn danger', type: 'button', text: '지우기', onclick: () => { close(); persist(null); } }) : null);
   const close = pjvPopover(anchor, el('div', { class: 'pjv-field-editor' }, input, actions));
   setTimeout(() => { input.focus(); if (input.select) input.select(); }, 0);
@@ -179,9 +179,9 @@ function pjvFieldFilesEditor(anchor, t, field, value, persist) {
     chips.replaceChildren(el('span', { class: 'pjv-files-sel-label', text: '연결된 파일 ' + selected.length + '개' }));
     for (const s of selected) {
       chips.append(el('span', { class: 'pjv-rel-chip removable' },
-        el('button', { class: 'pjv-chip-dl', type: 'button', title: '다운로드', text: '↓', onclick: () => authDownload(B + '/file?download=1&path=' + encodeURIComponent(s.path), s.name) }),
+        el('button', { class: 'pjv-chip-dl', type: 'button', title: '다운로드', glyph: '↓', onclick: () => authDownload(B + '/file?download=1&path=' + encodeURIComponent(s.path), s.name) }),
         el('span', { class: 'pjv-files-name', text: s.name, title: s.path }),
-        el('button', { class: 'pjv-rel-x', type: 'button', title: '연결 해제', text: '✕', onclick: () => { selected = selected.filter((x) => x.path !== s.path); persist(selected.length ? selected.slice() : null); renderChips(); refreshRows(); } })));
+        el('button', { class: 'pjv-rel-x', type: 'button', title: '연결 해제', glyph: '✕', onclick: () => { selected = selected.filter((x) => x.path !== s.path); persist(selected.length ? selected.slice() : null); renderChips(); refreshRows(); } })));
     }
   };
   const refreshRows = () => {
@@ -192,7 +192,7 @@ function pjvFieldFilesEditor(anchor, t, field, value, persist) {
       const childPath = curPath ? curPath + '/' + it.name : it.name;
       if (it.type === 'dir') {
         rowsBox.append(el('button', { class: 'pjv-files-row dir', type: 'button', onclick: () => { curPath = childPath; load(); } },
-          fileIconSvg(it.name, true), el('span', { class: 'pjv-files-name', text: it.name }), el('span', { class: 'pjv-files-chev', text: '›' })));
+          fileIconSvg(it.name, true), el('span', { class: 'pjv-files-name', text: it.name }), el('span', { class: 'pjv-files-chev', glyph: '›' })));
       } else {
         const on = selected.some((x) => x.path === childPath);
         const row = el('button', { class: 'pjv-files-row file' + (on ? ' on' : ''), type: 'button' },
@@ -238,7 +238,7 @@ function pjvFieldRelEditor(anchor, t, field, value, persist) {
     if (!linked.length) { chips.append(el('span', { class: 'pjv-files-empty', text: '연결된 태스크가 없습니다' })); return; }
     for (const r of linked) {
       chips.append(el('span', { class: 'pjv-rel-chip removable' }, el('span', { text: r.name || ('#' + r.id) }),
-        el('button', { class: 'pjv-rel-x', type: 'button', title: '연결 해제', text: '✕', onclick: () => { linked = linked.filter((x) => x.id !== r.id); persist(linked.length ? linked.slice() : null); renderChips(); doSearch(); } })));
+        el('button', { class: 'pjv-rel-x', type: 'button', title: '연결 해제', glyph: '✕', onclick: () => { linked = linked.filter((x) => x.id !== r.id); persist(linked.length ? linked.slice() : null); renderChips(); doSearch(); } })));
     }
   };
   const doSearch = async () => {
@@ -250,7 +250,7 @@ function pjvFieldRelEditor(anchor, t, field, value, persist) {
     if (!avail.length) { results.append(el('div', { class: 'pjv-files-empty', text: '결과가 없습니다' })); return; }
     for (const x of avail) {
       const row = el('button', { class: 'pjv-rel-result', type: 'button' },
-        el('span', { class: 'pjv-rel-result-name', text: x.name }), el('span', { class: 'pjv-rel-add', text: '＋ 연결' }));
+        el('span', { class: 'pjv-rel-result-name', text: x.name }), el('span', { class: 'pjv-rel-add', glyph: '＋ 연결' }));
       row.onclick = () => { linked.push({ id: x.id, name: x.name }); persist(linked.slice()); renderChips(); doSearch(); };
       results.append(row);
     }

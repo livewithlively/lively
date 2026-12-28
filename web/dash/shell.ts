@@ -155,8 +155,8 @@ async function renderMyDashboard(view) {
       // #req 탭 이동 대신 대시보드 위에 생성 팝업을 그대로 띄운다(세션=openTermCreateForm). 생성 후 대시보드 재렌더로 즉시 반영.
       //  프로젝트 생성은 '내 프로젝트' 섹션 인라인 추가와 **같은 팝업**(openProjectV2Form — 리스트 선택·설명·태스크·레포·팀원·AI세션 실행)으로 통일.
       //  stay:true = 생성 후 상세로 튀지 않고 여기서 재렌더만.
-      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '+ 새 프로젝트', onclick: () => openProjectV2Form(() => renderMyDashboard(view), { stay: true }) }),
-      el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '+ 새 AI 세션', onclick: async (e: any) => {
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '+ 새 프로젝트', onclick: () => openProjectV2Form(() => renderMyDashboard(view), { stay: true }) }),
+      el('button', { class: 'btn btn-primary btn-sm', type: 'button', glyph: '+ 새 AI 세션', onclick: async (e: any) => {
         const b = e.currentTarget; b.disabled = true;
         try { const cfg = await api('/api/ui/terminal/config'); openTermCreateForm(cfg, null, () => renderMyDashboard(view)); }
         catch { location.hash = '#/terminal'; }
@@ -376,7 +376,7 @@ function openDashLayoutModal(onApply) {
         mv('↑', '위로', i === 0, () => { place(k, ci, i - 1); commit(k); }),
         mv('↓', '아래로', i === keys.length - 1, () => { place(k, ci, i + 1); commit(k); }),
         mv('→', '오른쪽 열로', ci === lay.cols.length - 1, () => { place(k, ci + 1, lay.cols[ci + 1].length); commit(k); }));
-      const off = el('button', { class: 'dash-lay-x', type: 'button', text: '✕', title: w.title + ' 숨기기', 'aria-label': w.title + ' 숨기기' });
+      const off = el('button', { class: 'dash-lay-x', type: 'button', glyph: '✕', title: w.title + ' 숨기기', 'aria-label': w.title + ' 숨기기' });
       off.onclick = () => { hide(k); commit(k); };
       ctl.append(el('span', { class: 'dash-lay-ctl-sp' }), off);
     }

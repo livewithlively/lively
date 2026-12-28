@@ -47,7 +47,7 @@ export function mountConnectBrowser(
   let adopt: (() => void) | undefined;
   const tabs: Entry[] = [];
   const list = el('div', { class: 'cnh-tabs-list' }) as HTMLElement;
-  const plus = el('button', { type: 'button', class: 'cnh-tab-add', text: '＋ 새 탭',
+  const plus = el('button', { type: 'button', class: 'cnh-tab-add', glyph: '＋ 새 탭',
     title: '연결 화면을 그대로 두고 메일 등을 새 탭에서 엽니다.', onclick: () => openExtra() });
   bar.replaceChildren(list, plus);
   host.replaceChildren();
@@ -82,7 +82,7 @@ export function mountConnectBrowser(
     const button = el('button', { class: 'cnh-tab-pick', type: 'button', text: main ? '연결 화면' : '새 탭',
       'aria-pressed': 'false', onclick: () => select(entry) }) as HTMLButtonElement;
     const item = el('div', { class: 'cnh-tab' }, button);
-    const x = el('button', { type: 'button', class: 'cnh-tab-close', text: '×', title: '탭 닫기',
+    const x = el('button', { type: 'button', class: 'cnh-tab-close', glyph: '×', title: '탭 닫기',
       'aria-label': '새 탭 닫기', onclick: () => close(entry) }) as HTMLButtonElement;
     if (!main) item.append(x);
     const part = liveWebPart({

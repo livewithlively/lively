@@ -63,7 +63,7 @@ export function forkPlaceOptions(nodes: RunNode[], harness: string, source: stri
     { v: '', t: '중앙 컴퓨터' + here(''), off: false },
     ...nodesInOrder(nodes).map((n) => ({
       v: n.id,
-      t: '🖥 ' + nodeLabel(nodes, n) + (n.shared ? ' (공유)' : '') + here(n.id)
+      t: nodeLabel(nodes, n) + (n.shared ? ' (공유)' : '') + here(n.id)
         + (!n.online ? ' (지금 꺼짐)' : !forkNodeUsable(n, harness) ? ' (이 AI 를 못 찾음)' : ''),
       off: !forkNodeUsable(n, harness),
     })),

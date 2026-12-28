@@ -17,6 +17,7 @@ import { pjvtmComposerToolbar } from '../taskmodal/composer.js';
 import { authUpload } from './files.js';
 import { pjvPopover } from './popover.js';
 import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // ── 본문 섹션 — 태스크 위, 다른 섹션(공유 폴더·터미널 세션·작업 타임라인)과 동일 위계·디자인(.card + .card-head). ──
 //  마크다운 렌더 + 본문 클릭/✎ 편집 버튼으로 그 자리 편집(Enter 저장·Shift+Enter 줄바꿈·Esc 취소). 길면 접힘+Expand.
@@ -122,7 +123,7 @@ function projectBodyCollapse(card, bodyWrap, onWide?) {
   const wide = (on) => { if (onWide) onWide(on); };   // 본문이 전폭을 가져야 하는 순간을 바깥(본문+코멘트 행)에 알린다
   const box = el('div', { class: 'proj-body-collapse collapsed' }, bodyWrap);
   const lbl = el('span', { class: 'lbl', text: '더 보기' });
-  const caret = el('span', { class: 'caret', text: '⌄' });
+  const caret = el('span', { class: 'caret', glyph: '⌄' });
   const btn = el('button', { class: 'proj-detail-body-expand', type: 'button' }, lbl, caret);
   const row = el('div', { class: 'proj-detail-body-expand-row proj-body-expand-row' }, btn);
   //  [더 보기]로 **명시적으로** 펼친 상태. 편집·드래그로 포커스가 오갈 때 이 값을 건드리면 안 된다 —
@@ -130,7 +131,7 @@ function projectBodyCollapse(card, bodyWrap, onWide?) {
   let userExpanded = false;
   const apply = (expanded) => {
     box.classList.toggle('collapsed', !expanded);
-    caret.textContent = expanded ? '⌃' : '⌄';
+    setGlyph(caret, expanded ? '⌃' : '⌄');
     lbl.textContent = expanded ? '접기' : '더 보기';
   };
   //  [더 보기]로 펼친 것만 '전폭'이다 — 짧아서 캡이 필요 없는 본문은 접힌 것과 같은 취급(옆에 코멘트를 둔다).
@@ -172,7 +173,7 @@ function projectBodyAttachments(bodyWrap, p) {
           img.onerror = () => { img.replaceWith(el('span', { class: 'proj-att-fallback', text: '🖼' })); };
           chip.append(img);
         } else {
-          chip.append(el('span', { class: 'proj-att-fallback', text: '📎' }));
+          chip.append(el('span', { class: 'proj-att-fallback', glyph: '📎' }));
         }
         chip.append(el('span', { class: 'proj-att-cap', text: a.title || String(a.url || '첨부').split('/').pop() }));
         grid.append(chip);
@@ -229,7 +230,7 @@ function projectCommentsSection(id, members) {
     if (unreadN) { unreadBadge.hidden = false; unreadBadge.textContent = unreadN + '개 안 읽음'; card.classList.add('pjv-cmt-has-unread'); }
     strip.replaceChildren();
     if (!comments.length) {
-      strip.append(el('div', { class: 'pjv-cmt-empty-card' }, el('span', { class: 'pjv-cmt-empty-ic', text: '＋' }), el('span', { text: '첫 코멘트를 남겨보세요' })));
+      strip.append(el('div', { class: 'pjv-cmt-empty-card' }, el('span', { class: 'pjv-cmt-empty-ic', glyph: '＋' }), el('span', { text: '첫 코멘트를 남겨보세요' })));
       return;
     }
     const recent = comments.slice().reverse().slice(0, 12); // 피드는 시간 오름차순 → 최신 먼저
@@ -410,7 +411,7 @@ function openProjectComments(id, members) {
   const headTitle = el('h3', { text: '활동' });
   const head = el('div', { class: 'cmt-head' }, backBtn, headTitle,
     el('div', { class: 'cmt-head-actions' }, sortBtn, searchBtn,
-      el('button', { class: 'cmt-close', type: 'button', title: '닫기 (Esc)', text: '✕', onclick: close })));
+      el('button', { class: 'cmt-close', type: 'button', title: '닫기 (Esc)', glyph: '✕', onclick: close })));
 
   panel.append(head, searchBar, feedBox, composer);
   document.body.append(back);

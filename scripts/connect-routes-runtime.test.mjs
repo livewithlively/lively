@@ -610,13 +610,13 @@ check("a1_plain", "A1 맡길 길이 없으면 종전 그대로 · 이미 이어�
   const f = (k) => h[k] || {};
   const SOON_ON = "ChatGPT로 자료를 모으는 기능은 준비 중입니다. 연결은 돼 있지만 수집은 아직 시작되지 않습니다.";
   const SOON_OFF = "ChatGPT로 자료를 모으는 기능은 준비 중입니다. 연결은 지금 해 둘 수 있습니다.";
-  R.h1_card = f("connect").head === "ChatGPT 앱" && same(f("connect").btns, ["ChatGPT로 연결", "ChatGPT에서 직접 열기 ↗", "다시 확인"]) && same(f("connect").primary, ["ChatGPT로 연결"])
+  R.h1_card = f("connect").head === "ChatGPT 앱" && same(f("connect").btns, ["ChatGPT로 연결", "ChatGPT에서 직접 열기", "다시 확인"]) && same(f("connect").primary, ["ChatGPT로 연결"])
     && same(f("connect").hrefs, [h.url]) && /^\[ChatGPT로 연결\]을 누르면 AI가 옆 브라우저에서 ChatGPT에 대신 연결합니다\./.test(f("connect").bl || "")
-    && same(f("reconnect").btns, ["ChatGPT로 다시 연결", "ChatGPT에서 직접 열기 ↗", "다시 확인"]) && f("connect").st === "ChatGPT에서 Gmail 앱을 연결하면 여기서 보입니다.";
+    && same(f("reconnect").btns, ["ChatGPT로 다시 연결", "ChatGPT에서 직접 열기", "다시 확인"]) && f("connect").st === "ChatGPT에서 Gmail 앱을 연결하면 여기서 보입니다.";
   R.h2_via = same(h.via, ["chatgpt", "chatgpt"]) && h.claudeN === 0;
   R.h3_soon = f("linked").soon === SOON_ON && f("linked").st === "ChatGPT에 Gmail 앱이 연결돼 있습니다." && f("connect").soon === SOON_OFF && f("reconnect").soon === SOON_OFF
     && f("login").soon === SOON_OFF && f("off").soon === null && same(f("linked").btns, ["다시 확인"]);
-  R.h4_states = same(f("login").btns, ["ChatGPT 로그인하기", "다시 확인"]) && same(f("login").primary, ["ChatGPT 로그인하기"]) && same(f("off").btns, []) && same(f("web").btns, ["ChatGPT에서 연결 ↗", "다시 확인"]) && same(f("web").primary, ["ChatGPT에서 연결 ↗"])
+  R.h4_states = same(f("login").btns, ["ChatGPT 로그인하기", "다시 확인"]) && same(f("login").primary, ["ChatGPT 로그인하기"]) && same(f("off").btns, []) && same(f("web").btns, ["ChatGPT에서 연결", "다시 확인"]) && same(f("web").primary, ["ChatGPT에서 연결"])
     && f("web").bl === "내 ChatGPT 계정에 Gmail 앱을 연결하는 방법입니다. 내가 볼 수 있는 것만 읽습니다.";
   R.h5_url = same(f("noUrl").btns, ["ChatGPT로 연결", "다시 확인"]) && same(f("noUrl").hrefs, []) && same(f("js").btns, ["다시 확인"]) && same(f("js").hrefs, []);
   R.h6_refresh = h.refreshBody === JSON.stringify({ provider: "chatgpt" }) && h.claudeRefreshBody === "{}" && h.skipToast === true && h.errToast === true;

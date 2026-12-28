@@ -72,7 +72,7 @@ function appRow(a: ConnectAppStatus): HTMLElement {
       el('span', { class: 'm cn-rt-word', text: v.word }),
       v.blockedNote ? el('span', { class: 'm cn-rt-blk', text: v.blockedNote }) : null),
     v.button ? el('span', { class: 'btn btn-ghost btn-sm cn-rt-btn', text: v.button }) : null,
-    el('span', { class: 'cn-row-go', 'aria-hidden': 'true', text: '›' }));
+    el('span', { class: 'cn-row-go', 'aria-hidden': 'true', glyph: '›' }));
 }
 
 /** 목록 — 묶음 넷(정할 것 · 바로 연결 · 모으는 중 · 준비 필요)과 요약. 못 읽으면 그 사실만 말한다(거짓 «연결 전» 을 만들지 않는다). */
@@ -118,7 +118,7 @@ export function otherRows(view: { all: OtherAppIn[]; connected: OtherAppIn[] } |
     el('span', { class: 'cn-row-main' },
       el('span', { class: 't' }, el('span', { text: s.label }), isOn(s) ? el('span', { class: 'cn-dot on', 'aria-label': '연결됨' }) : null),
       el('span', { class: 'm cn-rt-word', text: word })),
-    el('span', { class: 'cn-row-go', 'aria-hidden': 'true', text: '›' }));
+    el('span', { class: 'cn-row-go', 'aria-hidden': 'true', glyph: '›' }));
   const group = (title: string, note: string, items: HTMLElement[]): HTMLElement => el('section', { class: 'cn-group' },
     el('div', { class: 'cn-gh' }, el('b', { text: title }), el('span', { class: 'n', text: String(items.length) }), el('span', { class: 'h', text: note })),
     el('div', { class: 'cn-list cn-rt-list' }, ...items));
@@ -379,7 +379,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
       if (ctx.aiVia) acts.appendChild(btn(label, () => ctx.aiVia!(provider), true));
       const url = provider === 'claude' ? CLAUDE_CONNECTORS_URL : httpsUrl(r.ai_connect_url);
       if (url) acts.appendChild(el('a', { class: 'btn btn-sm ' + (ctx.aiVia ? 'btn-ghost' : 'btn-primary'),
-        href: url, target: '_blank', rel: 'noopener noreferrer', text: ctx.aiVia ? `${ai}에서 직접 열기 ↗` : label + ' ↗' }));
+        href: url, target: '_blank', rel: 'noopener noreferrer', glyph: [ctx.aiVia ? `${ai}에서 직접 열기` : label, '↗'] }));
     }
     acts.appendChild(refreshBtn(ctx.reload, r.provider));
     body.append(acts);
@@ -401,7 +401,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
         const url = httpsUrl(r.ai_connect_url);
         if (url) {
           acts.appendChild(el('a', { class: 'btn btn-sm ' + (ctx.aiVia ? 'btn-ghost' : 'btn-primary'), href: url, target: '_blank', rel: 'noopener noreferrer',
-            text: ctx.aiVia ? `${ai}에서 직접 열기 ↗` : again ? `${ai}에서 다시 연결 ↗` : `${ai}에서 연결 ↗`,
+            glyph: [ctx.aiVia ? `${ai}에서 직접 열기` : again ? `${ai}에서 다시 연결` : `${ai}에서 연결`, '↗'],
             title: `${ai} 웹의 앱 화면을 엽니다. 라이블리에 로그인해 둔 그 ${ai} 계정이어야 합니다.` }));
         }
       }
@@ -425,7 +425,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     if (r.state === 'off') return null;
     if (r.needs === 'claude_login') acts.appendChild(btn('Claude 로그인하기', ctx.loginFirst?.('claude') ?? (() => openMeModal({ tab: 'aiacct' })), true));
     else if (r.state === 'connect' || r.state === 'reconnect') {
-      acts.appendChild(el('a', { class: 'btn btn-sm btn-primary', href: CLAUDE_CONNECTORS_URL, target: '_blank', rel: 'noopener', text: r.state === 'reconnect' ? 'Claude에서 다시 연결 ↗' : 'Claude에서 연결 ↗',
+      acts.appendChild(el('a', { class: 'btn btn-sm btn-primary', href: CLAUDE_CONNECTORS_URL, target: '_blank', rel: 'noopener', glyph: r.state === 'reconnect' ? 'Claude에서 다시 연결 ↗' : 'Claude에서 연결 ↗',
         title: 'Claude 웹의 커넥터 설정을 엽니다. 라이블리에 로그인해 둔 그 Claude 계정이어야 합니다.' }));
     }
     //  «로그인부터» 에도 [다시 확인] 을 둔다(ChatGPT 칸과 같은 까닭) — 이 말은 마지막 확인의 사유라, 로그인한 뒤 다시 재지 않으면 카드가 또 로그인을 청한다.
@@ -559,7 +559,7 @@ function copyBtn(what: string, value: string): HTMLButtonElement {
 }
 
 function stepLink(link: NonNullable<RegistrationIn['steps'][number]['link']>): HTMLElement {
-  if (link.kind === 'url') return el('a', { class: 'btn btn-ghost btn-sm', href: link.url, target: '_blank', rel: 'noopener noreferrer', text: link.label + ' ↗' });
+  if (link.kind === 'url') return el('a', { class: 'btn btn-ghost btn-sm', href: link.url, target: '_blank', rel: 'noopener noreferrer', glyph: [link.label, '↗'] });
   //  슬랙 — 이름·권한·돌아올 주소가 채워진 «앱 만들기» 링크는 서버가 만든다(이 워크스페이스의 공개 주소가 들어간다).
   const b = btn(link.label + ' ↗', async () => {
     b.disabled = true;

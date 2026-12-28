@@ -166,7 +166,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
           },
         }),
         el('span', { class: 'n ell2', text: t.name || '이름 없는 할 일' }),
-        el('a', { class: 'pn-fine', href: '#/t/' + t.id, text: '열기 ↗' }));
+        el('a', { class: 'pn-fine', href: '#/t/' + t.id, glyph: '열기 ↗' }));
     }));
   }
   paintTasks(Array.isArray(p.tasks) ? p.tasks : []);
@@ -232,7 +232,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
       sec('보관', archived ? '지금 보관 중입니다. [지난 세션]의 [보관한 프로젝트]에 있습니다. 해제하면 사이드바와 보드에 다시 보입니다.' : '끝났거나 한동안 보지 않을 프로젝트를 보관할 수 있습니다. 태스크, 세션, 지식 연결은 그대로 남습니다.', el('div', { class: 'pn-set-foot' }, archBtn)),
       sec('삭제', '프로젝트를 폴더째 휴지통으로 보냅니다. 그 안의 내 세션도 함께 가고, 실행 중인 세션은 멈춥니다. 휴지통에서 복원하면 함께 돌아옵니다.', el('div', { class: 'pn-set-foot' }, trashBtn))),
     el('footer', { class: 'pn-modal-f' },
-      el('a', { class: 'btn-text', href: '#/projects2/p/' + id, onclick: () => close(), text: '전체 프로젝트 화면 열기 ↗' }),
+      el('a', { class: 'btn-text', href: '#/projects2/p/' + id, onclick: () => close(), glyph: '전체 프로젝트 화면 열기 ↗' }),
       el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '닫기', onclick: close })));
 
   document.body.append(back, panel);

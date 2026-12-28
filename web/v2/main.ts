@@ -197,7 +197,7 @@ function paintObLock(tab: ShellTab | null): void {
   const onConnect = !!tab && routeKey(tab.route).startsWith('raw:connect');
   const bar = el('div', { class: 'ob-lockbar', role: 'status' },
     onConnect
-      ? el('a', { class: 'ob-lockbar-back', href: obLockHash(sid), text: '← 리브 대화로 돌아가기' })
+      ? el('a', { class: 'ob-lockbar-back', href: obLockHash(sid), glyph: '← 리브 대화로 돌아가기' })
       : null,
     el('span', { class: 'ob-lockbar-t', text: onConnect
       ? '처음 설정 중이에요. 여기서 할 일을 마치면 리브 대화로 돌아가 주세요.'
@@ -3641,7 +3641,7 @@ function openAsideGuest(g: AsideGuest, forTab?: ShellTab): boolean {
         el('span', { class: 'v2-guest-t', text: g.title, title: g.title }),
         el('span', { class: 'v2-guest-acts' },
           hbtn('⟳', '새로고침', () => { try { frame.contentWindow!.location.reload(); } catch { frame.src = g.url; } }),
-          el('a', { class: 'fx-hbtn', href: g.url, target: '_blank', rel: 'noopener', text: '↗', title: '새 창에서 열기', 'aria-label': '새 창에서 열기' }),
+          el('a', { class: 'fx-hbtn', href: g.url, target: '_blank', rel: 'noopener', glyph: '↗', title: '새 창에서 열기', 'aria-label': '새 창에서 열기' }),
           hbtn('×', '닫기', () => closeGuest(r.slot)))),
       frame);
     guestRoots.set(r.slot, guest);

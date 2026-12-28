@@ -45,7 +45,7 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
     el('a', { href: '#/context/home', text: CTX_TAB.home }), el('i', { text: '/' }), el('b', { text: CTX_TAB.runs }));
   const dd = (label: string): { btn: HTMLButtonElement; v: HTMLElement } => {
     const v: HTMLElement = el('span', { class: 'v' });
-    const btn: HTMLButtonElement = el('button', { type: 'button', class: 'cxrp-dd', 'aria-haspopup': 'listbox' }, label + ' ', v, el('span', { class: 'cv', 'aria-hidden': 'true', text: '⌄' }));
+    const btn: HTMLButtonElement = el('button', { type: 'button', class: 'cxrp-dd', 'aria-haspopup': 'listbox' }, label + ' ', v, el('span', { class: 'cv', 'aria-hidden': 'true', glyph: '⌄' }));
     return { btn, v };
   };
   const dRange = dd('기간'), dKind = dd('종류'), dMach = dd('작업'), dRes = dd('결과');

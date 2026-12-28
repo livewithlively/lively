@@ -23,7 +23,7 @@ export function outlookAdminConsentBox(url: string | null | undefined, opts: { s
   const paint = (u: string | null): void => {
     if (!u) { host.replaceChildren(); host.hidden = true; return; }
     host.hidden = false;
-    const link = el('a', { href: u, target: '_blank', rel: 'noopener noreferrer', text: '관리자로 직접 열기 ↗', class: 'btn btn-ghost btn-sm' });
+    const link = el('a', { href: u, target: '_blank', rel: 'noopener noreferrer', glyph: '관리자로 직접 열기 ↗', class: 'btn btn-ghost btn-sm' });
     const copy = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '관리자에게 보낼 링크 복사' });
     copy.addEventListener('click', async () => {
       if (await copyText(u)) toast('링크를 복사했습니다. 회사 관리자에게 보내 주세요');

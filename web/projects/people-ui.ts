@@ -73,7 +73,7 @@ export function projPeopleRow(p: any, members: any[], onChanged: () => void): HT
   const person = (id: string, role?: string): HTMLElement => personFace(id, 'pj-ppl-face pjh-face' + (role === 'lead' ? ' lead' : ''), nameOf(id));
   const b = projAccessBadge(row, meIdOf(), nameOf);
   const share = (anchor: HTMLElement): void => openProjectSharePopover(anchor, row, onChanged);
-  const invite = el('button', { class: 'pjh-invite', type: 'button', title: '함께할 사람 초대', 'aria-label': '함께할 사람 초대' }, el('span', { text: '＋' })) as HTMLButtonElement;
+  const invite = el('button', { class: 'pjh-invite', type: 'button', title: '함께할 사람 초대', 'aria-label': '함께할 사람 초대' }, el('span', { glyph: '＋' })) as HTMLButtonElement;
   invite.onclick = () => share(invite);
   const shown = crew.slice(0, 6);
   //  3판(원준 2026-11-22 «너무 글이 많으면 안 보고 싶어») — 얼굴 · [＋] · 두세 글자. «리드» «함께» «아직 없음» 은 올렸을 때(title) 말한다.

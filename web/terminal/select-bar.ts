@@ -82,7 +82,7 @@ export function openSessionSelectPicker(anchor, opts) {
         const all = ids.every((id) => opts.selected.has(id));   // 이 묶음이 이미 전부 선택돼 있나 → ✓ + 다시 누르면 해제
         const b = el('button', { class: 'dash-pop-opt' + (all ? ' sel' : ''), type: 'button', title: it.hint || it.label },
           el('span', { class: 'dash-pop-name', text: it.label }),
-          el('span', { class: 'selpick-n' }, all ? el('span', { class: 'dash-pop-check', text: '✓' }) : null, el('span', { text: String(ids.length) })));
+          el('span', { class: 'selpick-n' }, all ? el('span', { class: 'dash-pop-check', glyph: '✓' }) : null, el('span', { text: String(ids.length) })));
         b.onclick = () => {
           const next = new Set<string>(all || mode === 'add' ? opts.selected : []);
           if (all) ids.forEach((id) => next.delete(id)); else ids.forEach((id) => next.add(id));

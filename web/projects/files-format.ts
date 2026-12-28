@@ -67,7 +67,7 @@ function fileSortApply(items, s) {
 function fileSortBtn(label, key, sort, onSort) {
   const on = sort.key === key;
   const b = el('button', { class: 'file-sort-btn' + (on ? ' on' : ''), type: 'button', title: '‘' + label + '’ 기준 정렬' },
-    label, on ? el('span', { class: 'file-sort-arrow', text: sort.dir === 1 ? '▲' : '▼' }) : null);
+    label, on ? el('span', { class: 'file-sort-arrow', glyph: sort.dir === 1 ? '▲' : '▼' }) : null);
   b.onclick = (ev) => { ev.stopPropagation(); onSort(on ? { key, dir: -sort.dir } : { key, dir: key === 'name' ? 1 : -1 }); };
   return b;
 }

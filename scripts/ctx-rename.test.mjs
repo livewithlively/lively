@@ -126,6 +126,8 @@ if (match && !match.__error) {
 }
 
 // ── C. 칩 ────────────────────────────────────────────────────────────────────
+await load("web/lib/icon-paths.ts");
+await load("web/lib/glyph-icon.ts");
 await load("web/lib/dom.ts");
 const uitext = await load("web/lib/uitext.ts");
 ok(!!uitext && !uitext.__error && typeof uitext.uiKeyCls === "function", "C0 칩 잣대(web/lib/uitext.ts)를 읽었다", uitext && uitext.__error ? uitext.__error : "");

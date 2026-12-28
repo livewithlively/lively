@@ -23,7 +23,7 @@ async function orgBanner() {
     return el('a', { href: '#/onboarding', class: 'ob-banner amber' },
       el('div', { class: 'ob-banner-row' },
         el('span', { class: 'ob-banner-title' }, el('b', { text: `회사 설정 ${s.done}/${s.total}` }), ' — 아직 채우는 중입니다'),
-        el('span', { class: 'ob-banner-go', text: '보기 →' })),
+        el('span', { class: 'ob-banner-go', glyph: '보기 →' })),
       el('p', { class: 'ob-banner-sub', text: '이게 다 채워져야 AI 가 우리 회사 맥락(도메인·지식·규칙)을 알고 대답합니다. 관리자가 하는 일이라 기다리셔도 되고, 관리자면 눌러서 이어가세요.' }));
   } catch { return null; }
 }
@@ -41,8 +41,8 @@ function blockStartNow(connect: any) {
   // 버튼 라벨은 '가서 실제로 일어나는 일'과 같아야 한다(#1104) — 이 링크는 홈으로 가서 '따라하기'(스포트라이트)를
   //  켠다. 이미 세션을 열어 본 사람에게는 따라하기가 필요 없으니 [AI 세션] 탭으로 곧장 보낸다.
   const cta = done
-    ? el('a', { class: 'btn btn-primary', href: '#/terminal', text: 'AI 세션 열기 →' })
-    : el('a', { class: 'btn btn-primary', href: '#/dashboard?tour=1&from=onboarding', target: '_blank', rel: 'noopener', text: '따라하며 첫 세션 만들기 ↗' });
+    ? el('a', { class: 'btn btn-primary', href: '#/terminal', glyph: 'AI 세션 열기 →' })
+    : el('a', { class: 'btn btn-primary', href: '#/dashboard?tour=1&from=onboarding', target: '_blank', rel: 'noopener', glyph: '따라하며 첫 세션 만들기 ↗' });
   return el('div', { class: 'card docs-card ob-block' },
     el('div', { class: 'card-head ob-block-head' }, el('h2', { text: '① 지금 바로 시작하기' }), badge),
     el('p', { class: 'guide-lead', text: lead }),
@@ -118,7 +118,7 @@ function blockMore() {
 function blockNext() {
   const card = (href: string, title: string, desc: string) => el('a', { class: 'docs-linkcard', href },
     el('span', { class: 'docs-linkcard-t' },
-      el('span', { text: title }), el('span', { class: 'docs-linkcard-arrow', 'aria-hidden': 'true', text: '→' })),
+      el('span', { text: title }), el('span', { class: 'docs-linkcard-arrow', 'aria-hidden': 'true', glyph: '→' })),
     el('span', { class: 'docs-linkcard-d', text: desc }));
   return el('div', { class: 'card docs-card ob-block' },
     el('div', { class: 'card-head ob-block-head' }, el('h2', { text: '④ 그다음은' })),
@@ -171,7 +171,7 @@ export async function renderStartMigrate(view: any) {
       el('div', { class: 'ob-banner amber' },
         el('div', { class: 'ob-banner-row' },
           el('span', { class: 'ob-banner-title' }, el('b', { text: '먼저, 내 컴퓨터에 라이블리가 설치돼 있어야 해요.' })),
-          el('a', { class: 'ob-banner-go', href: '#/start', onclick: openInstall, text: '설치하기 →' })),
+          el('a', { class: 'ob-banner-go', href: '#/start', onclick: openInstall, glyph: '설치하기 →' })),
         el('p', { class: 'ob-banner-sub' }, '‘온보딩 도와줘’ 는 라이블리를 설치할 때 내 컴퓨터의 AI(Claude Code·Codex)에 함께 추가되는 기능이에요. 그래서 ',
           el('a', { href: '#/start', onclick: openInstall, text: '내 컴퓨터에 설치' }), '를 먼저 마쳐야 이 명령이 동작합니다. 아직이라면 설치부터 하세요.')),
       el('div', { class: 'card docs-card' },
@@ -185,7 +185,7 @@ export async function renderStartMigrate(view: any) {
         el('div', { class: 'card-head' }, el('h2', { text: '웹에서 AI 세션을 쓰고 계신가요?' })),
         el('p', { class: 'guide-lead', style: 'margin:0 0 12px' }, el('a', { href: '#/dashboard', text: '내 AI 세션' }),
           '에서 연 세션은 회사 서버에서 실행됩니다 — 그래서 내 노트북에 있던 예전 환경을 읽을 수 없습니다. 가져오시려면 내 컴퓨터에 라이블리를 설치한 뒤, 거기서 ‘온보딩 도와줘’ 라고 입력하세요. 가져올 게 없다면 이 항목은 건너뛰셔도 됩니다.'),
-        el('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => openInstallModal(), text: '내 컴퓨터에 설치하기 →' }))),
+        el('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => openInstallModal(), glyph: '내 컴퓨터에 설치하기 →' }))),
   );
 }
 
@@ -214,7 +214,7 @@ export async function renderStartProject(view: any) {
   const questRowStatic = (i: number, title: string, desc: string) => {
     const stateCls = did ? 'is-done' : 'is-step';       // 둘러보면 5단계 모두 ✓(민트), 아니면 번호 노드
     const rail = el('div', { class: 'ob-quest-rail', 'aria-hidden': 'true' },
-      el('div', { class: 'ob-quest-node' }, el('span', { text: did ? '✓' : String(i + 1) })),
+      el('div', { class: 'ob-quest-node' }, el('span', { glyph: did ? '✓' : String(i + 1) })),
       i === total - 1 ? null : el('div', { class: 'ob-quest-line' }));
     const body = el('div', { class: 'ob-quest-body' },
       el('div', { class: 'ob-quest-title' }, el('span', { class: 'ob-quest-name', text: title })),
@@ -229,7 +229,7 @@ export async function renderStartProject(view: any) {
   const steps = el('div', { class: 'ob-journey-steps' },
     ...STEPS.map(([t, d], i) => questRowStatic(i, t, d)));
   const cta = el('div', { class: 'step-cta step-cta-center' },
-    el('button', { class: 'btn btn-primary btn-lg', text: did ? '▶ 다시 둘러보기' : '▶ 둘러보기 시작', onclick: () => startGuideTour(['projects']) }),
+    el('button', { class: 'btn btn-primary btn-lg', glyph: did ? '▶ 다시 둘러보기' : '▶ 둘러보기 시작', onclick: () => startGuideTour(['projects']) }),
     el('span', { class: 'step-cta-hint', text: '약 2분 · 언제든 ESC 로 중단' }));
 
   // 둘러보기만으로 끝나면 '시작하기'가 아니다(#1104) — 둘러본 뒤 내 프로젝트를 실제로 만드는 자리까지 잇는다.

@@ -1046,14 +1046,7 @@
     background: var(--v2-phone-header-bg); color: var(--v2-phone-header-ink);
     border-bottom: 1px solid var(--v2-phone-header-line);
   }
-  .aj-page > .aj-top > .aj-tabs { height: 48px; min-height: 48px; margin: 0 0 0 -10px; gap: 8px; }
-  .aj-page > .aj-top > .aj-tabs > button {
-    min-width: 44px; min-height: 44px; height: 48px; padding: 0 10px;
-    font-size: 17px; line-height: 22px; color: color-mix(in srgb, var(--v2-phone-header-ink) 72%, transparent);
-  }
-  .aj-page > .aj-top > .aj-tabs > button:is(:hover,[aria-selected="true"]) { color: var(--v2-phone-header-ink); }
-  .aj-page > .aj-top > .aj-tabs > button[aria-selected="true"]::after { background: var(--v2-phone-header-ink); }
+  /* 탭의 모양은 공통 선택 탭(public/styles/91-controls.css)이 정한다(#6920). */
+  .aj-page > .aj-top > .aj-tabs { margin: 0; }
   .aj-page > .aj-top > .aj-savestate { color: var(--v2-phone-header-ink); }
-  .aj-tabs.lv-selection-motion > .lv-selection-indicator { top: auto !important; bottom: 0; height: 3px !important; border: 0; border-radius: 999px; background: var(--v2-phone-header-ink); box-shadow: none; }
-  .aj-tabs.lv-selection-motion > button[aria-selected="true"]::after { display: none; }
 }

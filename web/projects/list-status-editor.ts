@@ -66,7 +66,7 @@ function pjvListStatusEditor(list, reload) {
         dot.onclick = (e) => { e.stopPropagation(); if (mode === 'custom') pickColor(dot, d); };
         const nameIn = el('input', { class: 'pjv-statused-name', type: 'text', value: d.label, maxlength: '40', disabled: mode !== 'custom' ? 'disabled' : undefined });
         nameIn.addEventListener('input', () => { d.label = nameIn.value; });
-        const more = el('button', { class: 'pjv-trow-more', type: 'button', title: '상태 작업', text: '⋯' });
+        const more = el('button', { class: 'pjv-trow-more', type: 'button', title: '상태 작업', glyph: '⋯' });
         more.onclick = (e) => {
           e.stopPropagation();
           const m = el('div', { class: 'pjv-menu' }); const close = pjvPopover(more, m);
@@ -78,10 +78,10 @@ function pjvListStatusEditor(list, reload) {
           mode === 'custom' ? more : null));
       }
       const addBtn = el('button', { class: 'pjv-statused-add', type: 'button', onclick: () => addDef(cat.key) },
-        el('span', { class: 'pjv-newlist-plus', text: '＋' }), el('span', { text: '상태 추가' }));
+        el('span', { class: 'pjv-newlist-plus', glyph: '＋' }), el('span', { text: '상태 추가' }));
       // 버킷 헤더 — 라벨 + 우측 ＋(클릭업처럼 헤더에서 바로 추가).
       const catAdd = mode === 'custom'
-        ? el('button', { class: 'pjv-statused-cat-add', type: 'button', title: cat.label + ' 상태 추가', 'aria-label': cat.label + ' 상태 추가', text: '＋', onclick: () => addDef(cat.key) })
+        ? el('button', { class: 'pjv-statused-cat-add', type: 'button', title: cat.label + ' 상태 추가', 'aria-label': cat.label + ' 상태 추가', glyph: '＋', onclick: () => addDef(cat.key) })
         : null;
       groupsBox.append(el('div', { class: 'pjv-statused-cat' },
         el('div', { class: 'pjv-statused-cat-h' }, el('span', { text: cat.label }), catAdd), rows, mode === 'custom' ? addBtn : null));
@@ -125,7 +125,7 @@ function pjvListStatusEditor(list, reload) {
     paintRadios(); paint();
     toast('‘' + t.name + '’ 템플릿을 불러왔습니다. 저장하면 이 리스트에 적용됩니다');
   };
-  const saveTmplBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '＋ 템플릿으로 저장',
+  const saveTmplBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '＋ 템플릿으로 저장',
     onclick: () => pjvSaveStatusTemplate(defs, reload, paintTmpl) });
   const tmplBar = el('div', { class: 'pjv-statused-tmplbar' },
     el('div', { class: 'field-label', text: '템플릿' }),

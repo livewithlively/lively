@@ -19,6 +19,7 @@
 //  · innerHTML 을 쓰지 않는다(모델 출력을 그린다 — 마크다운도 textContent 기반 렌더러 lib/markdown.ts).
 //  클래스 이름은 리브 시절의 `livc-*` 를 그대로 둔다(35-liv.css 가 이미 그 이름으로 그린다 — 접두어를 바꾸면 얻는 게 없다).
 import { el, renderInline, renderMarkdown, toast } from './core.js';
+import { setGlyph } from './lib/glyph-icon.js';
 import { toolGroupSummary } from './chat-tool-group.js';
 import { codexActivity, codexAgent, codexCall, codexGroup, codexResult, openCodexGroup } from './chat-codex.js';
 import { scanDiff, type DiffScan } from './chat-diff.js';
@@ -797,11 +798,15 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   // desktop: 보내기는 ⏎ 글리프 아이콘 버튼(입력 상자 안 오른쪽), 멈춤은 ■ — Claude Desktop 과 같은 자리·같은 문법.
   //  tui: Claude Code 엔 단추가 없다(Enter 가 보내고 Esc 가 멈춘다) — 두 단추는 손가락 화면(자판에 Esc 가 없다)에서만 선다(38-chat-tui.css).
   const send = desktop || tui
-    ? el('button', { class: tui ? 'tui-send' : 'dt-send', type: 'submit', title: '보내기 (Enter)', 'aria-label': '보내기', text: '⏎' }) as HTMLButtonElement
+    ? el('button', { class: tui ? 'tui-send' : 'dt-send', type: 'submit', title: '보내기 (Enter)', 'aria-label': '보내기', text: tui ? '' : '⏎' }) as HTMLButtonElement
     : el('button', { class: 'btn btn-sm livc-send', type: 'submit', text: '보내기' }) as HTMLButtonElement;
   const stop = desktop || tui
-    ? el('button', { class: tui ? 'tui-send tui-stop' : 'dt-send dt-stop', type: 'button', title: '멈춤 (Esc)', 'aria-label': '멈춤', hidden: true, text: '■' }) as HTMLButtonElement
+    ? el('button', { class: tui ? 'tui-send tui-stop' : 'dt-send dt-stop', type: 'button', title: '멈춤 (Esc)', 'aria-label': '멈춤', hidden: true }) as HTMLButtonElement
     : el('button', { class: 'btn btn-sm livc-send livc-send-stop', type: 'button', text: '멈춤', hidden: true, title: 'Esc' }) as HTMLButtonElement;
+  if (tui) setGlyph(send, '↑');
+  if (desktop || tui) setGlyph(stop, '■');
+  //  폰은 [＋] 가 입력칸 왼쪽, 보내기가 오른쪽이다(#6920) — 켜져 있는 세션의 입력 줄(terminal.html #mdock)과 같은 자리.
+  const attachFirst = tui && matchMedia('(max-width: 640px)').matches ? opts.compose?.button : undefined;
   const note = el('div', { class: 'livc-note' });
   //  tui 상태 줄 왼쪽 — 권한 모드가 있으면 그것(`⏵⏵ auto mode on`), 없으면 `? for shortcuts`(입력칸이 비었을 때 ? 를 치면 단축키 표).
   //   도는 동안엔 그 뒤에 `· esc to interrupt` 가 붙는다(Claude Code 2.1.299 는 이 말을 스피너가 아니라 상태 줄에 둔다 — 실측).
@@ -824,11 +829,11 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     ? el('form', { class: 'livc-compose tui-compose' },
         opts.compose?.chips ?? undefined,
         //  입력줄 기호는 `❯`(U+276F) — Claude Code 2.1.299 터미널 실측(`>` 가 아니다).
-        el('div', { class: 'tui-box' }, el('span', { class: 'tui-prompt', 'aria-hidden': 'true', text: codex ? '›' : '❯' }), input, el('div', { class: 'tui-box-acts' }, stop, send)),
+        el('div', { class: 'tui-box' }, attachFirst, el('span', { class: 'tui-prompt', 'aria-hidden': 'true', text: codex ? '›' : '❯' }), input, el('div', { class: 'tui-box-acts' }, stop, send)),
         helpEl,
         el('div', { class: 'tui-status' },
           el('div', { class: 'tui-status-l' }, el('span', { class: 'tui-status-mode' }, modeEl, cycleEl, escSep, escBtn), opts.bar?.left ?? undefined),
-          el('div', { class: 'tui-status-r' }, opts.bar?.right ?? undefined, opts.compose?.button ?? undefined)),
+          el('div', { class: 'tui-status-r' }, opts.bar?.right ?? undefined, attachFirst ? undefined : opts.compose?.button ?? undefined)),
         opts.compose?.fileInput ?? undefined) as HTMLFormElement
     : desktop
     ? el('form', { class: 'livc-compose dt-compose' },
@@ -1303,7 +1308,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     let group: HTMLElement | null = last && last.classList.contains('dt-tools') ? (last as HTMLElement) : null;
     if (!group) {
       const g = el('details', { class: 'dt-tools' },
-        el('summary', { class: 'dt-tools-sum' }, el('span', { class: 'dt-tools-mark', 'aria-hidden': 'true' }), el('span', { class: 'dt-tools-t' }), el('span', { class: 'dt-tools-chev', 'aria-hidden': 'true', text: '›' })),
+        el('summary', { class: 'dt-tools-sum' }, el('span', { class: 'dt-tools-mark', 'aria-hidden': 'true' }), el('span', { class: 'dt-tools-t' }), el('span', { class: 'dt-tools-chev', 'aria-hidden': 'true', glyph: '›' })),
         el('div', { class: 'dt-tools-body' })) as HTMLElement;
       appendWork(t, g);
       group = g;

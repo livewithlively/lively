@@ -167,7 +167,7 @@ export function pnNote(key: string, text: string): HTMLElement {
     pnIcon('spark', 'pn-i sm'),
     el('p', { text }),
     el('button', {
-      class: 'pn-fnote-x', type: 'button', title: '안내 접기', 'aria-label': '안내 접기', text: '✕',
+      class: 'pn-fnote-x', type: 'button', title: '안내 접기', 'aria-label': '안내 접기', glyph: '✕',
       onclick: () => { lsSet(key, '0'); note.hidden = true; },
     })) as HTMLElement;
   note.hidden = lsGet(key, '1') === '0';

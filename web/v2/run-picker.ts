@@ -206,8 +206,6 @@ const runMenuIcon = (path: string): SVGElement => sv('svg', { viewBox: '0 0 24 2
 function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpen: (source: HTMLSelectElement) => void): { el: HTMLElement; sync(): void } {
   const phoneMedia = matchMedia('(max-width: 640px)');
   const phone = (): boolean => phoneMedia.matches;
-  const phoneLabel = (source: HTMLSelectElement, text: string): string =>
-    source.classList.contains('v2-run-node') ? text.replace(/🖥\uFE0F?\s*/gu, '').trim() : text;
   const buttons = selects.map((source) => {
     const label = el('span', { class: 'v2-run-phone-label' });
     return el('button', {
@@ -233,7 +231,7 @@ function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpe
           source.dispatchEvent(new Event('change', { bubbles: true }));
           open?.close();
         },
-      }, el('span', { text: phoneLabel(source, option.label || option.textContent || '자동') }), runMenuIcon('m5 12 4 4L19 6'));
+      }, el('span', { text: option.label || option.textContent || '자동' }), runMenuIcon('m5 12 4 4L19 6'));
     }));
     if (focused !== undefined) {
       const enabled = [...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
@@ -286,7 +284,7 @@ function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpe
     el: controls,
     sync(): void {
       selects.forEach((source, index) => {
-        const button = buttons[index], text = phoneLabel(source, source.selectedOptions[0]?.label || source.selectedOptions[0]?.textContent || source.getAttribute('aria-label') || '실행 설정');
+        const button = buttons[index], text = source.selectedOptions[0]?.label || source.selectedOptions[0]?.textContent || source.getAttribute('aria-label') || '실행 설정';
         button.hidden = source.hidden; button.disabled = source.disabled; button.title = source.title;
         button.setAttribute('aria-label', `${source.getAttribute('aria-label') || '실행 설정'}: ${text}`);
         const label = button.querySelector('.v2-run-phone-label')!;

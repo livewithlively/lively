@@ -107,7 +107,7 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
     el('span', { class: 'sp' }), search,
     hooks.onNew ? el('button', { class: 'v2-sa-new', type: 'button', title: '새 세션. 홈에서 무엇이든 시키면 열립니다', onclick: () => hooks.onNew?.() },
       svgI(IC_PLUS), el('span', { text: '새 세션' })) : null,
-    el('details', { class: 'v2-session-manage-menu' }, el('summary', { 'aria-label': '세션 메뉴', text: '···' }), el('a', { href: '#/terminal', text: '세션 관리' })));
+    el('details', { class: 'v2-session-manage-menu' }, el('summary', { 'aria-label': '세션 메뉴', glyph: '···' }), el('a', { href: '#/terminal', text: '세션 관리' })));
 
   //  「지금 볼 것」 카드 줄은 걷었다(원준 2026-09-27): «AI 세션의 목표는 기존에 만들었던 세션들에 대한 정보를 얻거나
   //   거기로 가는 것이 우선인데, 실행 상태별로 보여주는 것은 이 탭의 취지와 안 맞는다». 상태로 좁히는 길은

@@ -93,7 +93,7 @@ async function renderTerminal(view) {
     //   '5개 선택'인데 화면엔 2장뿐 — 무엇을 종료·복원하는지 확인할 길이 없다. 넓게 고르려면 상단 필터를 먼저 푼다.
     const scope = (shownNow.length ? shownNow : sessions).filter((s) => s.owned);
     const pickBtn = el('button', { class: 'dash-bulkbar-btn', type: 'button', 'aria-haspopup': 'true',
-      title: '보이는 세션을 상태·시간·범위 조건으로 한 번에 고르기 (확인 필요 · 중단됨 · 방치 7일+ …)', text: '조건으로 선택 ▾' });
+      title: '보이는 세션을 상태·시간·범위 조건으로 한 번에 고르기 (확인 필요 · 중단됨 · 방치 7일+ …)', glyph: '조건으로 선택 ▾' });
     pickBtn.onclick = () => openSessionSelectPicker(pickBtn, {
       candidates: scope, shown: scope, selected: sel.ids,
       apply: (next) => { sel.ids = next; draw(); },
@@ -257,7 +257,7 @@ async function renderTerminal(view) {
       const items = shown.filter(sect.match);
       if (!items.length) continue;
       const off = collapsed.has(sect.key);
-      const caret = el('button', { class: 'pjv-tgroup-caret', type: 'button', text: off ? '▸' : '▾', 'aria-expanded': off ? 'false' : 'true', title: off ? '펼치기' : '접기' });
+      const caret = el('button', { class: 'pjv-tgroup-caret', type: 'button', glyph: off ? '▸' : '▾', 'aria-expanded': off ? 'false' : 'true', title: off ? '펼치기' : '접기' });
       caret.onclick = (e) => { e.stopPropagation(); if (off) collapsed.delete(sect.key); else collapsed.add(sect.key); saveTsessCollapsed(collapsed); draw(); };
       const head = el('div', { class: 'pjv-tgroup-head tsess-sect-head', title: sect.hint },
         el('span', { class: 'pjv-row-check-spacer', 'aria-hidden': 'true' }), caret,

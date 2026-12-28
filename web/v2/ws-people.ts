@@ -82,7 +82,7 @@ async function refresh(wrap: HTMLElement, slug: string, onChanged?: () => void):
         },
       }) : null,
       el('button', {
-        class: 'v2-ws-del', type: 'button', title: '초대 취소', text: '✕',
+        class: 'v2-ws-del', type: 'button', title: '초대 취소', glyph: '✕',
         onclick: async () => {
           try { if (await revokeInvite(slug, p.id)) { toast('초대를 취소했습니다.'); again(); } }
           catch (e: any) { toast('취소하지 못했습니다. ' + (e?.message || e), true); }
@@ -107,7 +107,7 @@ function memberRow(d: PeopleData, m: PeopleData['members'][number], slug: string
       el('b', { text: who(m) + (isMe ? ' (나)' : '') }),
       el('span', { text: m.is_creator ? '만든 사람' : m.role === 'owner' ? '공동 관리자' : m.email || '구성원' })),
     canRemove ? el('button', {
-      class: 'v2-ws-del', type: 'button', title: '이 워크스페이스에서 빼기', text: '✕',
+      class: 'v2-ws-del', type: 'button', title: '이 워크스페이스에서 빼기', glyph: '✕',
       onclick: async () => {
         if (!await ask({ title: `${who(m)} 님을 '${d.workspace.name}' 에서 뺄까요?`, body: '그분이 만든 자료는 남습니다.', yes: '빼기', danger: true })) return;
         try {

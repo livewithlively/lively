@@ -330,7 +330,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
       if (!list.length) return;
       const k = kind + ':' + key; const on = map.xOpen.has(k);
       chips.push(el('button', { class: 'v2-tx-xbtn', type: 'button', 'aria-expanded': String(on),
-        onclick: () => { if (on) map.xOpen.delete(k); else map.xOpen.add(k); repaint(); } }, `${on ? '▾' : '›'} ${label} ${list.length}`));
+        onclick: () => { if (on) map.xOpen.delete(k); else map.xOpen.add(k); repaint(); }, glyph: [on ? '▾' : '›', `${label} ${list.length}`] }));
       if (on) chips.push(...list.map(chip));
     };
     fold('e', '빈 분류', empty);
@@ -374,9 +374,9 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
          inlineIn('ht', col.hint, '묶음 한 줄 뜻', '한 줄 뜻', (v) => saveGroup(col.key, { hint: v }))]
       : [el('b', { class: 'nm', text: col.name }), col.hint ? el('span', { class: 'ht', text: col.hint }) : null];
     const ctl = edit && real ? el('div', { class: 'ctl' },
-      el('button', { class: 'v2-tx-ib', type: 'button', 'aria-label': '위로', disabled: gi === 0, onclick: () => moveGroup(col.key, -1) }, '▲'),
-      el('button', { class: 'v2-tx-ib', type: 'button', 'aria-label': '아래로', disabled: gi === groupsSorted.length - 1, onclick: () => moveGroup(col.key, 1) }, '▼'),
-      el('button', { class: 'v2-tx-ib', type: 'button', onclick: () => { map.sel = 'new'; map.newGroup = col.key; repaint(); scrollDrawer(); } }, '＋ 분류'),
+      el('button', { class: 'v2-tx-ib', type: 'button', 'aria-label': '위로', disabled: gi === 0, onclick: () => moveGroup(col.key, -1), glyph: '▲' }),
+      el('button', { class: 'v2-tx-ib', type: 'button', 'aria-label': '아래로', disabled: gi === groupsSorted.length - 1, onclick: () => moveGroup(col.key, 1), glyph: '▼' }),
+      el('button', { class: 'v2-tx-ib', type: 'button', onclick: () => { map.sel = 'new'; map.newGroup = col.key; repaint(); scrollDrawer(); }, glyph: '＋ 분류' }),
       el('button', { class: 'v2-tx-ib dan', type: 'button', onclick: () => { map.confirm = col.key; repaint(); } }, '지우기')) : null;
     return el('div', { class: 'v2-tx-lane-l' }, ...head,
       el('div', { class: 'tot' }, '분류 ', el('b', { text: fmt(n) }), ' · 지식 ', el('b', { text: fmt(tk) }), ' · 프로젝트 ', el('b', { text: fmt(tp) })),
@@ -537,7 +537,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
         el('p', { text: '분류는 지식과 프로젝트가 붙는 칸입니다. 분류마다 정의를 적어 두면 자료를 증류할 때 그 기준으로 지식을 나눕니다.' })) : null,
       edit ? el('p', { class: 'v2-tx-edit-hint', text: touchText('구조를 편집하고 있습니다. 묶음 이름과 뜻은 바로 고치고, 분류는 눌러서 설정을 엽니다.', '구조를 편집하고 있습니다. 묶음 이름과 뜻은 왼쪽 칸에서 바로 고치고, 분류는 끌어서 다른 묶음에 놓거나 눌러서 설정을 엽니다.') }) : null,
       el('div', { class: 'v2-tx-lanes' }, ...laneEls),
-      edit ? el('div', { class: 'v2-tx-addg' }, el('button', { class: 'v2-tx-btn', type: 'button', text: '＋ 묶음 추가', onclick: addGroup })) : null)));
+      edit ? el('div', { class: 'v2-tx-addg' }, el('button', { class: 'v2-tx-btn', type: 'button', glyph: '＋ 묶음 추가', onclick: addGroup })) : null)));
 }
 
 // ── 손볼 것 ──

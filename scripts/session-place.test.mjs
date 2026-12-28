@@ -29,9 +29,9 @@ const rowsOf = (choices, o) => { const r = P.placeRows(at(CENTRAL, "중앙 컴�
   const rows = rowsOf([choice(CENTRAL, "중앙 컴퓨터", here), choice({ kind: "node", id: "n-off" }, "옛 노트북", no("offline")), choice(MAC, "맥북"), choice(PC, "사무실 PC", { cpus: 8, memMb: 16384 })]);
   eq(rows.map((r) => [r.v, r.name, r.tag, r.ok, r.off]), [
     ["", "중앙 컴퓨터", "지금 이 세션이 있는 컴퓨터", false, true],
-    ["n-mac", "🖥 맥북", "켜짐", true, false],
-    ["n-pc", "🖥 사무실 PC", "CPU 8개 · 메모리 16GB", true, false],
-    ["n-off", "🖥 옛 노트북", "꺼져 있음", false, true],
+    ["n-mac", "맥북", "켜짐", true, false],
+    ["n-pc", "사무실 PC", "CPU 8개 · 메모리 16GB", true, false],
+    ["n-off", "옛 노트북", "꺼져 있음", false, true],
   ], "A1 지금 자리 → 바꿀 수 있는 컴퓨터 → 못 고르는 컴퓨터 · 잰 사양만 적는다");
 }
 {
@@ -62,7 +62,7 @@ for (const [why, tag] of [
   ok(r.off && !r.ok && r.tag === tag, `A4 못 고르는 까닭 ${why} → ${r.tag}`);
 }
 eq(rowsOf([choice(MAC, "맥북", { memMb: 1536 }), choice(PC, "사무실 PC", { cpus: 4 })]).map((r) => r.tag), ["메모리 1.5GB", "CPU 4개"], "A5 하나만 쟀으면 그것만");
-eq(rowsOf([choice(MAC, "laibeulliui-Macmini.local")])[0].name, "🖥 laibeulliui-Macmini", "A6 이름은 설정 창과 같은 자로 다듬는다");
+eq(rowsOf([choice(MAC, "laibeulliui-Macmini.local")])[0].name, "laibeulliui-Macmini", "A6 이름은 설정 창과 같은 자로 다듬는다");
 
 // ── B. [바꾸기] 와 창 아래 글 ─────────────────────────────────────────────
 const two = [choice(CENTRAL, "중앙 컴퓨터", here), choice(MAC, "맥북")];

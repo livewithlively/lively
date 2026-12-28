@@ -1875,7 +1875,7 @@ async function PAGE_MAIN() {
     await step("g4", async () => {
       withGoogle(google("connected", GPT("connect"))); srv.codex = true;
       await mount("normal", { pane: "google", userId: "u-g4" }); await openMore();
-      const link = btnOf(part(), "ChatGPT에서 연결 ↗");
+      const link = btnOf(part(), "ChatGPT에서 연결");
       const r = { btns: Array.from(part()?.querySelectorAll(".cn-rt-acts button, .cn-rt-acts a") || []).map((b) => b.textContent), href: link ? link.getAttribute("href") : null };
       srv = base(); return r;
     });
@@ -5494,7 +5494,7 @@ t("G1 ★ 구글 상세의 [ChatGPT로 연결] → 연결 도우미에게 «구�
   const r = got("g1");
   assert.equal(r.seen.head, "내 ChatGPT 계정에 연결하기", "상세의 «더 보기» 에 ChatGPT 칸이 없다");
   assert.equal(r.seen.name, "ChatGPT 앱");
-  assert.deepEqual(r.seen.btns, ["ChatGPT로 연결", "ChatGPT에서 직접 열기 ↗", "다시 확인"]);
+  assert.deepEqual(r.seen.btns, ["ChatGPT로 연결", "ChatGPT에서 직접 열기", "다시 확인"]);
   assert.equal(r.seen.soon, "ChatGPT로 자료를 모으는 기능은 준비 중입니다. 연결은 지금 해 둘 수 있습니다.", "★ 연결해도 수집이 시작되지 않는다는 한 줄이 없다");
   assert.ok(r.seen.claudeHead.includes("내 Claude 계정으로 모으기"), "Claude 칸이 사라졌다");
   assert.deepEqual(r.start, [GOOGLE_VIA], "★ 도우미에게 간 말에 ChatGPT 가 없다 — 도우미는 권하는 길(Claude)을 고른다");
@@ -5529,7 +5529,7 @@ t("G3 ★ ChatGPT 에만 연결된 구글 — 가져오기 칸은 «연결됨» 
 });
 t("G4 웹(맡길 세션 없음) — 서버가 준 주소의 [ChatGPT에서 연결 ↗] 이 선다", () => {
   const r = got("g4");
-  assert.deepEqual(r.btns, ["ChatGPT에서 연결 ↗", "다시 확인"]);
+  assert.deepEqual(r.btns, ["ChatGPT에서 연결", "다시 확인"]);
   assert.equal(r.href, "https://chatgpt.com/apps/gmail/connector_x");
 });
 t("G5 ChatGPT 길이 없는 응답(스위치 꺼진 워크스페이스) — 상세에 ChatGPT 칸이 없다 · Claude 칸은 그대로", () => {
@@ -5655,7 +5655,7 @@ t("A1 ★ 자동으로 가져올 폴더 — 따로 선 줄 · 경로 정하기 �
 t("U1 ★ 올린 파일 창 — 서버의 uploads/ · 폴더는 들어가 보고 · 골라 지우면 묻고 · 휴지통 안내 · 고른 수가 준다 · Esc 로 닫힌다", () => {
   const r = got("u1");
   assert.deepEqual(r.a, { see: "올린 파일 보기", seen: true, rows: ["사진", "a.pdf", "b.xlsx"], dirMeta: "파일 3개", delOff: true });
-  assert.deepEqual(r.inDir, { rows: ["사진/z", "사진/x.jpg", "사진/y.jpg"], crumb: "올린 파일 › 사진" });
+  assert.deepEqual(r.inDir, { rows: ["사진/z", "사진/x.jpg", "사진/y.jpg"], crumb: "올린 파일 사진" });
   assert.equal(r.delT, "2개 지우기"); assert.equal(r.ask.t, "2개를 지울까요?");
   assert.deepEqual(r.ask.lines, ["폴더는 안에 든 파일까지 함께 지워져요.", "자료로 만든 파일은 휴지통에서 되살릴 수 있어요. 영상 · 압축처럼 자료가 아닌 파일은 되살릴 수 없어요."]);
   assert.deepEqual(r.b.del, ["uploads/사진", "uploads/b.xlsx"]); assert.deepEqual(r.b.rows, ["a.pdf"]);

@@ -252,14 +252,14 @@ for (const [f, why] of [["web/v2/launch-composer.ts", "홈 · 휴대폰 공유 �
   // 선택지 표 — «자동» 줄은 지금 풀린 곳의 이름을 함께 적는다(닫힌 칸만 보고 어디서 열리는지 알 수 있어야 한다).
   eq(nodeOptions([]).map((o) => o.v).join(","), ",central", "K1a 노드가 없으면 자동·중앙 두 줄뿐");
   eq(label([], ""), "자동 · 중앙 컴퓨터", "K1b 켜진 컴퓨터가 없으면 자동 = 중앙");
-  eq(label([me, win], ""), "자동 · 🖥 Macbookui-MacBookAir.local", "K1c 자동 줄은 규칙이 고른 컴퓨터(세션이 도는 내 맥)를 이름으로 적는다");
-  eq(label([shared], ""), "자동 · 🖥 team-box", "K1d 내 컴퓨터가 없으면 켜진 공유 컴퓨터를 적는다");
+  eq(label([me, win], ""), "자동 · Macbookui-MacBookAir.local", "K1c 자동 줄은 규칙이 고른 컴퓨터(세션이 도는 내 맥)를 이름으로 적는다");
+  eq(label([shared], ""), "자동 · team-box", "K1d 내 컴퓨터가 없으면 켜진 공유 컴퓨터를 적는다");
   eq(label([off, noai], ""), "자동 · 중앙 컴퓨터", "K1e 꺼진·AI 없는 컴퓨터는 자동의 후보가 아니다");
   eq(label([me], "central"), "중앙 컴퓨터", "K1f 중앙 줄");
-  eq(label([me], "mac"), "🖥 Macbookui-MacBookAir.local", "K1g 켜진 노드는 이름만");
-  eq(label([shared], "team"), "🖥 team-box (공유)", "K1h 공유 노드는 (공유)");
-  eq(label([off], "old"), "🖥 old-pc (지금 꺼짐)", "K1i 꺼진 노드는 그렇다고 적는다");
-  eq(label([noai], "sh"), "🖥 shell-box (AI를 못 찾음)", "K1j AI 를 못 띄우는 노드는 «못 찾음»(단정하지 않는다)");
+  eq(label([me], "mac"), "Macbookui-MacBookAir.local", "K1g 켜진 노드는 이름만");
+  eq(label([shared], "team"), "team-box (공유)", "K1h 공유 노드는 (공유)");
+  eq(label([off], "old"), "old-pc (지금 꺼짐)", "K1i 꺼진 노드는 그렇다고 적는다");
+  eq(label([noai], "sh"), "shell-box (AI를 못 찾음)", "K1j AI 를 못 띄우는 노드는 «못 찾음»(단정하지 않는다)");
   eq(offOf([me], "mac"), false, "K2a 켜진 노드는 고를 수 있다");
   eq(offOf([off], "old"), true, "K2b 꺼진 노드는 잠근다 — 줄은 «지금 값» 이라 고른 곳과 열리는 곳이 달라지면 안 된다");
   eq(offOf([noai], "sh"), true, "K2c AI 를 못 띄우는 노드도 잠근다");
@@ -268,17 +268,17 @@ for (const [f, why] of [["web/v2/launch-composer.ts", "홈 · 휴대폰 공유 �
   //  자동 줄이 적는 이름 = 실제로 열리는 곳. 두 자리가 갈리면 칸이 거짓말을 한다.
   for (const ns of [[], [me], [me, win], [win, me], [shared], [off, shared], [noai, me], [off, noai]]) {
     const to = resolveNodeDefault(ns, "");
-    const want = "자동 · " + (to ? "🖥 " + ns.find((x) => x.id === to).name : "중앙 컴퓨터");
+    const want = "자동 · " + (to ? "" + ns.find((x) => x.id === to).name : "중앙 컴퓨터");
     eq(label(ns, ""), want, `K2f 자동 줄의 이름 = 규칙이 여는 곳 (${ns.map((x) => x.id).join("+") || "없음"})`);
   }
 
   // «지금 이 설정이면» — 칸의 title. 종전 [⚙] 창 칸 아래 줄의 사실을 그대로 옮긴다.
-  eq(nodeWhere([me, win], ""), "🖥 Macbookui-MacBookAir.local 에서 열립니다(켜져 있는 내 컴퓨터).", "K3a 자동 → 내 컴퓨터");
-  eq(nodeWhere([shared], ""), "🖥 team-box 에서 열립니다(켜져 있는 공유 컴퓨터).", "K3b 자동 → 공유 컴퓨터(«내 컴퓨터» 라 적지 않는다)");
+  eq(nodeWhere([me, win], ""), "Macbookui-MacBookAir.local 에서 열립니다(켜져 있는 내 컴퓨터).", "K3a 자동 → 내 컴퓨터");
+  eq(nodeWhere([shared], ""), "team-box 에서 열립니다(켜져 있는 공유 컴퓨터).", "K3b 자동 → 공유 컴퓨터(«내 컴퓨터» 라 적지 않는다)");
   eq(nodeWhere([off], ""), "중앙 컴퓨터에서 열립니다(켜져 있는 내 컴퓨터가 없습니다).", "K3c 자동 → 중앙");
   eq(nodeWhere([me], NODE_CENTRAL), "중앙 컴퓨터에서 열립니다.", "K3d 중앙을 고름");
-  eq(nodeWhere([me, win], "win"), "🖥 WIN-PC 에서 열립니다.", "K3e 노드를 고름");
-  eq(nodeWhere([me, off], "old"), "old-pc 컴퓨터가 지금 꺼져 있어 자동으로 🖥 Macbookui-MacBookAir.local 에서 열립니다.", "K3f 고른 노드가 꺼짐 → 어디로 가는지 말한다");
+  eq(nodeWhere([me, win], "win"), "WIN-PC 에서 열립니다.", "K3e 노드를 고름");
+  eq(nodeWhere([me, off], "old"), "old-pc 컴퓨터가 지금 꺼져 있어 자동으로 Macbookui-MacBookAir.local 에서 열립니다.", "K3f 고른 노드가 꺼짐 → 어디로 가는지 말한다");
   eq(nodeWhere([off], "ghost"), "ghost 컴퓨터가 지금 목록에 없어 자동으로 중앙 컴퓨터에서 열립니다.", "K3g 고른 노드가 사라짐");
   eq(nodeWhere([noai], "sh"), "shell-box 컴퓨터가 띄울 수 있는 AI 를 못 찾아 자동으로 중앙 컴퓨터에서 열립니다.", "K3h 고른 노드에 AI 가 안 잡힘");
 
@@ -325,10 +325,10 @@ for (const [f, why] of [["web/v2/launch-composer.ts", "홈 · 휴대폰 공유 �
   eq(resolveNodeChoice([mac({ claude: false })], "", want(true)).id, "", "L8c 자동 → 규칙(L3)");
   //  문구
   const optT = (nodes, w) => nodeOptions(nodes, w).map((o) => o.t);
-  ok(optT([mac({ claude: false })], want(true)).includes("🖥 mac (로그인 필요)"), "L9 로그인 전인 내 PC 줄 «(로그인 필요)»");
+  ok(optT([mac({ claude: false })], want(true)).includes("mac (로그인 필요)"), "L9 로그인 전인 내 PC 줄 «(로그인 필요)»");
   ok(optT([mac({ claude: true })], want(false)).includes("중앙 컴퓨터 (로그인 필요)"), "L10 중앙에 로그인이 없으면 중앙 줄 «(로그인 필요)»");
   ok(optT([mac({ claude: true })], want(null)).includes("중앙 컴퓨터"), "L10b 중앙 로그인을 모르면 붙이지 않는다");
-  ok(optT([mac(undefined)], want(false)).includes("🖥 mac"), "L10c 로그인 표가 없는 PC 는 붙이지 않는다");
+  ok(optT([mac(undefined)], want(false)).includes("mac"), "L10c 로그인 표가 없는 PC 는 붙이지 않는다");
   ok(nodeOptions([mac({ claude: false })], want(false)).every((o) => o.off === false), "L11 로그인 전인 자리는 잠그지 않는다(고를 수 있다)");
   eq(optT([mac({ claude: false })], want(true))[0], "자동 · 중앙 컴퓨터", "L12 «자동» 줄이 풀린 자리(L3)를 말한다");
   ok(/로그인이 필요합니다/.test(nodeWhere([mac({ claude: false })], "", want(true))), "L13 중앙으로 풀린 까닭(내 PC 의 그 AI 가 로그인 전)을 말한다");
@@ -407,8 +407,8 @@ for (const [f, why] of [["web/v2/launch-composer.ts", "홈 · 휴대폰 공유 �
   const stale = n("guest-0", { name: "내 맥 (격리)", mine: true, online: false, harnesses: ["claude", "shell"], guest: { state: "idle", asleep: false, hostNode: "mac", used: true } });
   for (const list of [[stale, native(), guest()], [guest(), native(), stale]]) { eq(resolveNodeChoice(list, "mac").id, "guest-1", "G4d ★ 옛것이 남아 있어도 켜져 있는 격리 실행을 고른다"); eq(defaultNodeId(list), "guest-1", "G4d 자동도 같다"); }
   const opts = nodeOptions(both).map((o) => [o.v, o.t]);
-  eq(JSON.stringify(opts), JSON.stringify([["", "자동 · 🖥 맥북 (분리된 공간에서 실행)"], ["central", "중앙 컴퓨터"], ["guest-1", "🖥 맥북 (분리된 공간에서 실행)"], ["direct:mac", "🖥 맥북 (직접 실행)"]]), "G5 ★ 두 자리를 나란히, 같은 이름으로, 격리 실행을 앞에");
-  eq(nodeOptions([native()]).map((o) => o.t).join("|"), "자동 · 🖥 맥북|중앙 컴퓨터|🖥 맥북", "G5b 격리 실행이 없으면 «직접 실행» 이라는 말도 없다");
+  eq(JSON.stringify(opts), JSON.stringify([["", "자동 · 맥북 (분리된 공간에서 실행)"], ["central", "중앙 컴퓨터"], ["guest-1", "맥북 (분리된 공간에서 실행)"], ["direct:mac", "맥북 (직접 실행)"]]), "G5 ★ 두 자리를 나란히, 같은 이름으로, 격리 실행을 앞에");
+  eq(nodeOptions([native()]).map((o) => o.t).join("|"), "자동 · 맥북|중앙 컴퓨터|맥북", "G5b 격리 실행이 없으면 «직접 실행» 이라는 말도 없다");
   for (const o of nodeOptions(both)) if (o.v && o.v !== NODE_CENTRAL) eq(resolveNodeChoice(both, o.v).fellBack, null, `G5c 고른 자리에서 열린다 — ${o.v}`);
   ok(/분리된 공간에서 실행\) 컴퓨터를 지금 쓸 수 없습니다\).*직접 실행을 고르세요/.test(nodeWhere([native(), away("off", "quit")], "")), "G6 ★ 자동이 중앙으로 간 까닭과 고를 길을 말한다");
   ok(!/분리된 공간/.test(nodeWhere([native(), away("preparing", "download", false)], "")), "G6b 처음 준비하는 중에는 그 말을 하지 않는다");
