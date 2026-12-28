@@ -143,6 +143,9 @@ a.pjv-tm-att-link:hover { color: var(--blue); text-decoration: underline; }
 
 /* ── #541 프로젝트 상세 — 이관 첨부 칩 그리드 + 원본 링크 ── */
 .proj-att-sec { margin-top: 12px; }
+.proj-cl-item { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; font-size: 14px; }
+.proj-cl-item input { margin: 4px 0 0; flex: none; }
+.proj-cl-item.done span { color: var(--muted-2); text-decoration: line-through; }
 .proj-att-head { font-size: 12px; font-weight: 700; color: var(--muted-2); margin-bottom: 6px; }
 .proj-att-grid { display: flex; flex-wrap: wrap; gap: 8px; }
 .proj-att-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 9px; text-decoration: none; color: var(--ink); background: var(--bg); font-size: 12.5px; }
