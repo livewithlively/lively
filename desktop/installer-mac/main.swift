@@ -26,6 +26,8 @@ enum Config {
   static let team = text("LivelyTeam")
   static let base = text("LivelyDownloadBase")        // 릴리스의 자산 주소 앞부분
   static let manifest = text("LivelyManifest")        // latest-mac.yml. 비어 있으면(QA) dmg 이름이 고정이다
+  static let releases = "https://api.github.com/repos/livewithlively/lively/releases?per_page=30"   // 최신 버전의 맥 파일이 아직 없을 때만 본다
+  static let download = "https://github.com/livewithlively/lively/releases/download"
   static let dmg = text("LivelyDmg")
   static let site = text("LivelySite")                // https://lvly.io · https://qa.lvly.io
   static let page = text("LivelyPage")                // 직접 받는 곳
@@ -213,6 +215,10 @@ final class Installer {
   func cancel() { cancelled = true; dl?.cancel() }
   private func alive() throws { if cancelled { throw CancellationError() } }
 
+  private func asset(_ manifest: String) -> Rules.Asset? {
+    URL(string: manifest).flatMap { try? String(contentsOf: $0, encoding: .utf8) }.flatMap(Rules.dmg(inManifest:))
+  }
+
   func go() throws -> URL {
     let fm = FileManager.default, work = fm.temporaryDirectory.appendingPathComponent("lively-setup-" + UUID().uuidString)
     try fm.createDirectory(at: work, withIntermediateDirectories: true)
@@ -221,9 +227,13 @@ final class Installer {
     defer { if mounted { _ = try? run("/usr/bin/hdiutil", ["detach", mount.path, "-force"]) }; try? fm.removeItem(at: work) }
 
     step("파일을 받고 있어요", 0)
-    var name = Config.dmg, sha: String?, size: Int64 = 0
+    var name = Config.dmg, sha: String?, size: Int64 = 0, base = Config.base
     if !Config.manifest.isEmpty {
-      guard let u = URL(string: Config.manifest), let yml = try? String(contentsOf: u, encoding: .utf8), let a = Rules.dmg(inManifest: yml) else {
+      var found = asset(Config.manifest)
+      if found == nil, let u = URL(string: Config.releases), let list = try? Data(contentsOf: u), let tag = Rules.readyTag(inReleases: list) {
+        base = Config.download + "/" + tag; found = asset(base + "/latest-mac.yml"); log.write("최신 버전에 맥 파일이 아직 없다 — \(tag) 를 설치한다")
+      }
+      guard let a = found else {
         throw Stop(say: "최신 버전 정보를 읽지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.", why: "매니페스트", manual: true) }
       name = a.name; sha = a.sha512; size = a.size
     }
@@ -233,7 +243,7 @@ final class Installer {
       self.step("파일을 받고 있어요 · \(got / 1_000_000)MB" + (total > 0 ? " / \(total / 1_000_000)MB" : ""), Rules.percent(downloaded: got, of: total))
     }
     dl = d; try alive()
-    let r = try d.go(URL(string: Config.base + "/" + name)!)
+    let r = try d.go(URL(string: base + "/" + name)!)
     try h.close(); try alive()
     log.write("받음 \(name) \(r.size) 바이트 · sha512 \(r.sha512)")
     if let sha, sha != r.sha512 { throw Stop(say: "받은 파일이 올라온 파일과 달라서 설치를 멈췄어요. 다시 시도해 주세요.", why: "sha512 가 다르다") }
