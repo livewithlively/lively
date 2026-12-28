@@ -126,7 +126,7 @@ const jobsText = (detail: unknown): string => { const jobs = jobsOf(detail); ret
 /** 떠날 컴퓨터가 끊겼다. 그 컴퓨터가 더 쓰지 못하게 되는 때(1분 남짓)까지 돌아오지 않으면 중앙에 저장된 곳부터 고른 컴퓨터에서 잇는다. */
 function cutText(v: SessionPlace, from: string, to: string): string {
   const w = v.guard?.waiting, back = `다시 연결되면 ${to}에서 이어 갑니다.`;
-  return `${from} 연결이 끊겼습니다. ` + (w === 'unconfirmed' ? '중앙 컴퓨터에 저장된 내용이 없어서, ' + back : w === 'behind' ? '최근에 한 일이 중앙 컴퓨터에 저장되지 않아서, ' + back
+  return `${from} 연결이 끊겼습니다. ` + (w === 'unconfirmed' ? '중앙 컴퓨터에 저장된 내용이 없어서, ' + back : w === 'behind' ? `최근에 한 일이 중앙 컴퓨터에 저장되지 않아서, ${back} 저장된 곳부터 바로 이어 가려면 취소한 뒤 다시 골라 주세요.`
     : v.guard?.automatic ? `잠시 뒤에도 연결되지 않으면 마지막으로 저장된 곳부터 ${to}에서 이어 갑니다.${sayThere(false)}` : back);
 }
 /** 받는 컴퓨터에서 막힌 까닭. 모르는 것이면 빈 글이다. */

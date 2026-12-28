@@ -820,6 +820,27 @@ const lost={
     // 그 말은 평소처럼 중앙이 이어받아 답한다.
     await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id),true),"started"); await carried(w); assert.deepEqual([!!w.central.alive(w.id),!!w.pc.alive(w.id),(await lastTransfer(w.id)).to.place],[true,false,{kind:"central"}]);
   },
+  "끊긴 다음에 골랐으면 그 컴퓨터가 더 쓰지 못하게 되기 전이었어도, 끝난 턴이 여럿 저장되지 않았어도 저장된 곳부터 잇는다 (#6895)":async()=>{
+    for (const to of ["pc","central"]) {
+      const w=await cutOff(20_000); await noteLease(w.id,w.id,{missed:2}); await w.go(w[to]); await w.say("바꾸기를 누르고 바로 보낸 말","queued"); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="cut-off","끊긴 까닭"); assert.equal(await w.stage(),"reserved");
+      await w.lease(-60_000); await carried(w); await w.until(()=>got(w).length,"전함"); const m=await lastTransfer(w.id); assert.deepEqual([m.to.place,!!m.lost,got(w),await moves(w)],[w[to].place,true,[to],1]);
+    }
+    // 정비가 먼저 보아도 같다.
+    const v=await cutOff(20_000); await noteLease(v.id,v.id,{missed:2}); await v.go(v.pc); await v.lease(-60_000); assert.equal(await takeOver(await leaseOf(v.id)),"started"); await carried(v); assert.ok(v.pc.alive(v.id));
+  },
+  "끊긴 컴퓨터에서 고른 곳이 받을 수 없는 폴더면 기다리지 않고 접으며 까닭을 남긴다. 저절로 이어받는 이동은 접지 않는다 (#6895)":async()=>{
+    const no=async a=>a.action==="pull" ? {state:"done",result:{ok:false,code:"unsafe-path",path:"a:b.txt"}} : undefined;
+    const w=await cutOff(); w.pc.fail.files=no; await w.go(w.pc); await w.until(async()=>(await placeStatus(w.id,w.owner)).failed,"까닭"); const {move,failed}=await placeStatus(w.id,w.owner);
+    assert.deepEqual([move,failed.to,failed.detail],[null,w.pc.place,{code:"files",detail:{code:"unsafe-path",path:"a:b.txt"},there:true}]); await w.say("그다음 말","queued"); assert.equal(await takeOver(await leaseOf(w.id),true),"started"); await carried(w); assert.ok(w.central.alive(w.id));
+    const v=await world({at:"mac"}); knows(v); await grantLease(itemsPool,await v.driver.resolve(v.id)); await v.driver.confirm(v.id); v.phases.idle=false; v.mac.online=false; await v.lease(-60_000); v.central.fail.files=no; await takeOver(await leaseOf(v.id)); await recoverTransfers();
+    assert.deepEqual([await v.stage(),(await placeStatus(v.id,v.owner)).failed],["reserved",undefined]); delete v.central.fail.files; await carried(v); assert.ok(v.central.alive(v.id));
+  },
+  "끊긴 컴퓨터가 떠나기 전에 돌아오면 고른 대로 거기서 떠난다. 저장되지 않았던 답도 함께 간다 (#6895)":async()=>{
+    const w=await cutOff(); w.mac.type(w.id,turn(w.conv,"끊긴 사이 한 말","그 답")); const full=w.mac.alive(w.id).text; let asked=0;
+    w.pc.fail.files=async a=>{ if (a.action!=="pull" || asked++) return; assert.ok((await lastTransfer(w.id)).lost,"끊긴 이동으로 바꾼 다음이다"); w.mac.online=true; await w.lease(60_000); return {state:"failed",code:"network"}; };
+    await w.go(w.pc); await w.say("바꾸기를 누르고 바로 보낸 말","queued"); await carried(w); await w.until(()=>got(w).length,"전함"); const m=await lastTransfer(w.id);
+    assert.deepEqual([m.to.place.id,!!m.lost,await moves(w),got(w),w.where()],["pgt-pc",false,1,["pc"],["pc"]]); assert.deepEqual(w.pc.alive(w.id).text,full);
+  },
   "끊기기 전에 고른 이동은 끝난 턴이 여럿 저장되지 않았으면 되감지 않고 그 컴퓨터를 기다린다. 끊긴 것을 알고 고르면 저장된 곳부터 잇는다 (#6895)":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); knows(w); await grantLease(itemsPool,a); await w.driver.confirm(w.id); w.mac.fail.prepareTransfer=async()=>{ throw Error("끊김"); };
     await w.go(w.pc); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held,"예약"); w.mac.online=false; await noteLease(w.id,a.attempt,{missed:2}); await w.lease(-15_000);

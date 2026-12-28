@@ -3726,8 +3726,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const tell = target.raw?.node?.settling ? (offMoved ? rejoinLine : null) : offMoved || offSettled(seenOn === nodeAt(target), offAt, Date.now()) ? offLine : null;
     const cut = mode === 'chat' && off && !dead() && tell ? tell(nodeAt(target), String(target.raw?.node?.name || '')) : null;
     const picked = placePick && !place?.move ? placeSaid ?? pickedLine(place, placePick.node) : null;   // 막 고른 것이 앞선다. 끊긴 컴퓨터에서 골랐으면 끊겼다는 줄이 아직 서 있다
-    const said = picked ?? placeLine(place) ?? placeSaid ?? cut, folded = !said && place?.failed?.id !== foldedSeen ? place?.failed?.id : undefined;
-    const l = said ?? (folded ? foldedLine(place) : null), now = JSON.stringify(l);
+    const folded = !place?.move && place?.failed?.id !== foldedSeen ? place?.failed?.id : undefined;   // 끊긴 컴퓨터의 줄보다 고른 것이 안 된 까닭이 먼저다. 닫으면 그 줄이 선다
+    const l = picked ?? (folded ? foldedLine(place) : null) ?? placeLine(place) ?? placeSaid ?? cut, now = JSON.stringify(l);
     if (now === placeShown) return;                       // 되물을 때마다 다시 그리면 누르려던 단추가 바뀐다
     placeShown = now;
     placeBar.hidden = !l;
@@ -3762,6 +3762,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   async function setPlace(node: string): Promise<void> {
     const waking = wakeLine(place, node);   // 꺼 둔 격리 실행이면 서버가 켜질 때까지 답하지 않는다(#6707)
     const pick = place && resting() ? { node, sent: false } : null;
+    foldedSeen = place?.failed?.id ?? foldedSeen;   // 다시 골랐다 — 앞에서 안 된 까닭은 더 볼 것이 없다
     if (pick) { const was = moving(); placePick = pick; movingTurned(was); }
     sayPlace(waking);
     try {

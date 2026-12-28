@@ -17,7 +17,7 @@ import { forgetOldFiles } from "./transfer-files.js";
 import { bindResourceHandoff } from "../capabilities/session-resources.js";
 import { runGuard } from "./run-guard.js";
 import { centralRuns, eitherBackend, homeNode, runs as runBackend } from "./run-live.js";
-import { behind, bindTransferBackend, lookAgain, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
+import { behind, bindTransferBackend, knewCut, lookAgain, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
 import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeCutEffects, closeTurnEffects, effectKinds, endSessionEffect, holdPick, inputClosed, lastTransfer, picking, sessionPoint, type EffectAnswer } from "./turn-transfer-store.js";
 import type { Pause } from "./box-driver.js";
 import type { StopMark } from "./transfer-artifacts.js";
@@ -583,8 +583,9 @@ export async function promptForLost(session:string):Promise<"started"|"soon"|"un
   const a=await boxes.resolve(session);
   if (!a || a.attempt!==l.attempt) return "no";
   if (!await sessionPoint(a)) return "unconfirmed";
-  if (behind(l)) { await noteLease(session,l.attempt,{waiting:"behind"}); return "behind"; }
-  if (await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
+  const last=await lastTransfer(session), open=last?.stage==="reserved" && last.from.attempt===a.attempt && !last.request.respec ? last : null; // 옮기기로 한 곳
+  if (behind(l) && !(open && await knewCut(open,l))) { await noteLease(session,l.attempt,{waiting:"behind"}); return "behind"; }
+  if (open?.to.place.kind!=="node" && await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
   const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
   const go=async()=>{ const now=await leaseOf(session); return now && !now.revoked && now.expired ? takeOver(now,true) : "stale"; };
   if (left<=0) { const got=await go(); return got==="login" || got==="unavailable" || got==="unconfirmed" ? got : "started"; }

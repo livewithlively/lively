@@ -34,6 +34,7 @@
 //   P27 꺼진 세션의 예약이 다른 까닭으로 기다린다(안 막힘)  → 말을 걸면 평소처럼 되살린다
 //   P30 컴퓨터가 꺼진 세션에 고르지 않고 말을 걸었다     → /restore 0(서버에 맡긴다) · 그 컴퓨터가 돌아오면 거기서 다시 열어 전한다(말은 한 번)
 //   P31 쓰지 않아 꺼 둔 격리 실행의 세션에 말을 걸었다    → 평소처럼 되살린다(그 컴퓨터가 켜진다)
+//   P32 끊긴 컴퓨터에서 고른 곳이 받지 못했다            → 끊겼다는 줄보다 그 까닭이 먼저다 · [닫기] 로 걷으면 끊겼다는 줄이 선다
 //
 //  서버와 터미널 액자만 가짜다. 액자는 시험이 부를 때 «박스 없음»(gone)을 알린다.
 //  fail-first: `SRC_ROOT=<옛 트리>` 로 옛 코드를 물린다. 크롬이 없는 면에서는 건너뛴다(종료코드 0).
@@ -89,7 +90,7 @@ async function PAGE_MAIN() {
   const deliver = (s) => setTimeout(() => { for (const q of s.queue.splice(0)) s.text += said("user", q.text, new Date().toISOString()); }, 1000);
   //  지금 컴퓨터로는 말을 보내지 않는 때 — 고른 것을 서버가 알아보는 동안(whilePicking) · 입력을 막은 뒤 · 떠난 뒤 · 그 컴퓨터가 꺼졌을 때.
   const shut = (s) => s.off || s.picking || (!!s.move && (s.move.stage !== "reserved" || !!s.move.sealed));
-  const answer = (s) => ({ place: s.at, name: NAMES[idOf(s.at)], attempt: s.attempt, move: s.move, last: s.last, guard: s.guard,
+  const answer = (s) => ({ place: s.at, name: NAMES[idOf(s.at)], attempt: s.attempt, move: s.move, last: s.last, guard: s.guard, ...(s.failed ? { failed: s.failed } : {}),
     choices: [C, MAC].map((p) => { const h = idOf(p) === idOf(s.at), no = p === MAC && s.macWhy; return { place: p, name: NAMES[idOf(p)], here: h, fit: !h && !no, why: h ? "here" : no || null, ...(p === MAC && s.macAsleep ? { asleep: true } : {}), os: "darwin", isolated: false, cpus: 1024, memMb: 1048576 }; }) });
   const windowed = (s, u) => {
     const from = u.searchParams.has("from") ? Math.min(Number(u.searchParams.get("from")) || 0, s.text.length) : 0;
@@ -559,6 +560,14 @@ async function PAGE_MAIN() {
     await sleep(3000);
     const r = { restores: s.restores, prompts: s.prompts.map((x) => x.text) }; v.done(); return r;
   });
+  await scene("p32", async () => {
+    server("p32", { at: MAC, off: true, node: 409, guard: { ...kept, waiting: "idle" }, failed: { id: "m9", to: C, toName: "", detail: { code: "files", detail: { code: "unsafe-path", path: "a:b.txt" }, there: true } } });
+    const v = mount("p32", row("p32", off));
+    await sleep(1500);
+    const r = { why: v.strip() }, c = v.btn("닫기"); if (c) c.click();
+    await sleep(100);
+    r.closed = v.strip(); v.done(); return r;
+  });
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
@@ -585,7 +594,7 @@ const stopped = /멈춘|멈춰|중단된|말을 걸면/;
 const QUEUED = "컴퓨터를 바꾸고 있습니다. 끝나면 이 말을 전달합니다.";
 const NOW = "컴퓨터를 바꾸고 있습니다. 곧 맥북에서 이어 갑니다. 지금 보낸 말도 거기서 답합니다.";
 if (R.fatal) check(false, "페이지가 끝까지 돌았다", R.fatal);
-const { p1 = {}, p2 = {}, p3 = {}, p4 = {}, p5 = {}, p6 = {}, p7 = {}, p8 = {}, p9 = {}, p10 = {}, p11 = {}, p12 = {}, p13 = {}, p14 = {}, p15 = {}, p16 = {}, p17 = {}, p18 = {}, p19 = {}, p20 = {}, p21 = {}, p22 = {}, p23 = {}, p24 = {}, p25 = {}, p26 = {}, p27 = {}, p28 = {}, p29 = {}, p30 = {}, p31 = {} } = R;
+const { p1 = {}, p2 = {}, p3 = {}, p4 = {}, p5 = {}, p6 = {}, p7 = {}, p8 = {}, p9 = {}, p10 = {}, p11 = {}, p12 = {}, p13 = {}, p14 = {}, p15 = {}, p16 = {}, p17 = {}, p18 = {}, p19 = {}, p20 = {}, p21 = {}, p22 = {}, p23 = {}, p24 = {}, p25 = {}, p26 = {}, p27 = {}, p28 = {}, p29 = {}, p30 = {}, p31 = {}, p32 = {} } = R;
 
 check(p1.strip === null && p1.gets === 1 && p1.term, "P1 바꿀 수 없는 세션(404) → 줄 없음 · 열 때 한 번만 묻는다", p1);
 check(p2.strip === null && p2.gets === 1 && p2.term, "P2 평소 세션 → 줄 없음 · 되묻지 않는다", p2);
@@ -645,6 +654,8 @@ check([p29.open, p29.again].every((x) => !/끊겼/.test(x?.text || "")) && /맥�
 check(p27.strip && /기다리고 있습니다/.test(p27.strip.text) && p27.restores === 1 && eq(p27.prompts, ["기다리는 예약에 한 말"]) && !p27.err && p27.left === "", "P27 안 막힌 예약이 기다리는 꺼진 세션은 말을 걸면 되살아난다", p27);
 check(p30.restores0 === 0 && /^전달 대기 중입니다\. 다른 컴퓨터에서 이어 가거나/.test(p30.held || "") && p30.left === "" && !p30.err, "P30 꺼진 컴퓨터의 세션에 한 말은 되돌려 보내지 않고 서버에 맡긴다", p30);
 check(p30.restores === 1 && eq(p30.prompts, ["꺼진 컴퓨터에 한 말"]) && p30.said === 1, "P30 그 컴퓨터가 돌아오면 거기서 다시 열어 전한다 · 말은 한 번", p30);
+check(p32.why && /바꾸지 못했습니다\. 다른 컴퓨터에서 만들 수 없는 이름의 파일이 있습니다: a:b\.txt\./.test(p32.why.text) && eq(p32.why.btns, ["닫기"]) && p32.closed && /맥북 연결이 끊겼습니다/.test(p32.closed.text) && eq(p32.closed.btns, ["중앙에서 이어가기"]),
+  "P32 고른 곳이 받지 못한 까닭이 끊겼다는 줄보다 먼저다", p32);
 check(p31.restores === 1, "P31 쓰지 않아 꺼 둔 격리 실행은 평소처럼 되살린다", p31);
 check(!(R.pageErrors || []).length, "E 페이지 오류 없음", R.pageErrors);
 console.log(`\nsession-place-runtime: ${pass} 통과 · ${fail} 실패`);

@@ -219,9 +219,9 @@ export async function requestTransfer(session:string, run:string|undefined, owne
 const start=(h:TransferBackend,m:Transfer)=>void carryOn(h,m).catch(e=>logger.warn({err:(e as Error).message,move:m.id},"세션 이동을 시작하지 못해 다음 정비로 미룬다"));
 /** 자리를 잡은 이동을 시작한다. 사람이 쉬는 세션을 골랐으면 재기 전부터 옛 자리의 입력을 막는다. 이제 보내는 말은 새 자리에서 시작한다. */
 async function begin(h:TransferBackend,a:Attempt,m:Transfer,run?:string):Promise<void> {
-  const rests=await h.idle?.(a).catch(()=>null)===true;
-  if (!run && m.request.chosen && m.stage==="reserved" && rests) await noteMove(m.id,{sealed:true});
-  if (!run || rests || await cutOff(h,a.place)) start(h,m); // 이미 턴이 끝나 있거나 컴퓨터가 끊겼으면 다음 턴을 기다릴 까닭이 없다.
+  const rests=await h.idle?.(a).catch(()=>null)===true, cut=await cutOff(h,a.place), now={...(rests && !run ? {sealed:true} : {}),...(cut ? {cut} : {})};
+  if (m.request.chosen && m.stage==="reserved" && Object.keys(now).length) await noteMove(m.id,now);
+  if (!run || rests || cut) start(h,m); // 이미 턴이 끝나 있거나 컴퓨터가 끊겼으면 다음 턴을 기다릴 까닭이 없다.
 }
 
 /** 자리는 그대로 두고 사양만 바꾼다(#6705). 턴이 끝나면 같은 자리에서 새 시도로 다시 연다. */
@@ -350,14 +350,18 @@ export async function recoverTransfers() {
   for (const m of await pendingTransfers()) await carryOn(h,m)
     .catch(e=>logger.warn({err:(e as Error).message,move:m.id},"세션 이동을 다음 정비로 미룬다"));
 }
+/** 끊긴 것을 보고 고른 이동인가. 그러면 저장된 곳부터 다시 하기로 한 것이다. 고를 때 끊겨 있었거나, 그 컴퓨터가 더 쓰지 못하게 된 다음에 골랐다. */
+export const knewCut=async(m:Transfer,l:Pick<LeaseRow,"leaseUntil">)=>m.request.chosen===true && (m.created>=l.leaseUntil+LEASE_GRACE_MS || (await moveNote(m.id))?.cut===true);
 /**
- * 떠날 컴퓨터가 끊겼으면 기다려도 알려 올 곳이 없다. 그 컴퓨터가 더 쓰지 못하게 된 때부터는 마지막 확정 지점에서 고른 곳으로 잇는다(#6895). 끊긴 것을 보고
- * 고른 사람은 저장된 곳부터 다시 하기로 한 것이다. 이을 수 없으면 거짓이고, 그 컴퓨터를 기다리다 예약이 끝나면 접는다.
+ * 떠날 컴퓨터가 끊겼으면 기다려도 알려 올 곳이 없다. 그 컴퓨터가 더 쓰지 못하게 된 때부터는 마지막 확정 지점에서 고른 곳으로 잇는다(#6895).
+ * 이을 수 없으면 거짓이고, 그 컴퓨터를 기다리다 예약이 끝나면 접는다. 켜 보아도 붙지 않는 꺼 둔 자리(tried)는 끊긴 것과 같다.
  */
 async function leaveLost(h:TransferBackend,m:Transfer,tried=false):Promise<boolean> {
   if (m.stage!=="reserved" || m.lost || m.request.respec || !await cutOff(h,m.from.place,tried)) return false;
-  const l=await leaseOf(m.from.run), spent=(l?.leaseUntil ?? 0)+LEASE_GRACE_MS;
-  return !!l && !l.revoked && l.attempt===m.from.attempt && spent<=h.now() && ["started","stale"].includes(await takeOver(l,m.request.chosen===true && m.created>=spent));
+  const l=await leaseOf(m.from.run);
+  if (!l || l.revoked || l.attempt!==m.from.attempt || l.leaseUntil+LEASE_GRACE_MS>h.now()) return false;
+  const force=tried && m.request.chosen===true && (!behind(l) || await knewCut(m,l)) && !await h.discarded?.(m.from.run);
+  return ["started","stale"].includes(await takeOver(l,force));
 }
 // 예약만 있는 턴은 아직 작업 중일 수 있다. 자리를 붙들어 둔 채 턴이 끝나기를 기다린다. 이미 끝난 실행이면 접는다.
 async function carryOn(h:TransferBackend,m:Transfer):Promise<void> {
@@ -436,7 +440,7 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
   if (!force && !leaving && idle) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
   const last=await sessionPoint(a);
   if (!last) { await noteLease(l.run,l.attempt,{waiting:"unconfirmed"}); return "unconfirmed"; }
-  if (!force && behind(l)) { await noteLease(l.run,l.attempt,{waiting:"behind"}); return "behind"; }
+  if (!force && behind(l) && !(leaving && await knewCut(leaving,l))) { await noteLease(l.run,l.attempt,{waiting:"behind"}); return "behind"; }
   // 답을 하던 도중의 지점이면 남은 일이 있다. 그 뒤에 사람이 멈췄거나 답을 마쳤으면 그렇다고 알린다.
   const {halfway,bytes}=last.checkpoint.seal ?? {}, over=!halfway ? undefined : typeof l.state.stopMark==="number" && l.state.stopMark>=bytes! ? "stopped" as const : l.state.phase==="idle" ? "ended" as const : undefined;
   const lost:Lost={at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && !halfway && l.state.settled!==false?{idle:true as const}:{}),...(over?{over}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다

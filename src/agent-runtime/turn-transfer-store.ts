@@ -292,9 +292,9 @@ export function transferJournal(): TransferJournal {
     }),
     lose: (prev,lost) => withTx(async c => {
       await lock(c,prev.from);
-      if (prev.stage!=="reserved" || prev.lost || prev.request.respec || !await canWrite(c,prev.from)) return false;
+      if (prev.stage!=="reserved" || !!prev.lost===!!lost || prev.request.respec || !await canWrite(c,prev.from)) return false;
       return !!await one(c,`UPDATE org_execution_transfer SET payload=$1::jsonb,note=COALESCE(note,'{}'::jsonb)||'{"held":null}'::jsonb,updated_at=now()
-        WHERE move_id=$2 AND stage='reserved' AND payload=$3::jsonb RETURNING id`,[JSON.stringify({...prev,lost}),prev.id,JSON.stringify(prev)]);
+        WHERE move_id=$2 AND stage='reserved' AND payload=$3::jsonb RETURNING id`,[JSON.stringify({...prev,lost:lost ?? undefined}),prev.id,JSON.stringify(prev)]);
     }),
     redirect: (prev,next) => withTx(async c => {
       const a=prev.from;

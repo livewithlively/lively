@@ -83,8 +83,8 @@ export interface TransferJournal {
   // 시작 여부가 불분명할 때는 재예약하지 않는다. 확실히 멈춘 경우에만 같은 기기와 시도로 갱신한다.
   renew?(previous:Transfer, seat:Seat):Promise<boolean>;
   released?(m:Transfer):Promise<void>;
-  /** 떠나기 전에 원본이 끊겼다. 잡아 둔 자리는 그대로 두고 확정 지점에서 잇는 이동으로 바꾼다. */
-  lose?(previous:Transfer, lost:Lost):Promise<boolean>;
+  /** 떠나기 전에 원본이 끊겼다. 잡아 둔 자리는 그대로 두고 확정 지점에서 잇는 이동으로 바꾼다. null이면 원본이 돌아와 되돌린다. */
+  lose?(previous:Transfer, lost:Lost|null):Promise<boolean>;
   // 끝난 것이 확인된 목적지만 버리고, 같은 확정 지점을 다른 자리로 보낸다. 두 기록을 한 번에 바꾼다.
   redirect?(previous:Transfer, next:Transfer):Promise<boolean>;
 }
@@ -221,9 +221,9 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
         }
         const cancelled:Transfer={...previous,stage:"aborted",releasePending:true};
         if (!await journal.replace(previous,cancelled)) return "conflict";
-        if (m.stage==="reserved" && !m.lost) {
-          if (tell) await host.folded?.(m).catch(()=>undefined);
-          await host.unseal?.(m).catch(()=>undefined);
+        if (m.stage==="reserved") {
+          if (tell && (!m.lost || m.request.chosen)) await host.folded?.(m).catch(()=>undefined);
+          if (!m.lost) await host.unseal?.(m).catch(()=>undefined);
         }
         return release(cancelled);
       };
@@ -256,12 +256,13 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
       // 원본은 이미 멈췄다. 여기서 접으면 아무 데서도 잇지 못한다. 돌리던 쪽이 끝내거나, 그쪽이 꺼졌으면 정비가 이어서 돌린다.
       if (m.stopping) return state==="cancelled" ? abort() : "waiting-destination";
       if (m.stage==="reserved") {
-        if (state==="cancelled" || !(await permitted(m)) || (m.lost && await host.returned?.(m))) {
-          return abort(state!=="cancelled");
-        }
+        const back=!!m.lost && !!await host.returned?.(m);
+        // 끊긴 컴퓨터가 떠나기 전에 돌아왔다. 사람이 고른 것이면 접지 않고 평소처럼 그 컴퓨터에서 떠난다.
+        if (back && m.request.chosen && state==="active") return await journal.lose?.(m,null) ? "waiting-turn" : "conflict";
+        if (state==="cancelled" || back || !await permitted(m)) return abort(state!=="cancelled");
         const checkpoint=await host.checkpoint(m.from,m);
         const thaw=async (why:string)=>{ if (!m.lost) await host.unseal?.(m).catch(()=>undefined); return why; };
-        if (!safeCheckpoint(m.from,checkpoint)) return !m.lost && await host.hopeless?.(m) ? abort(true) : thaw("waiting-checkpoint");
+        if (!safeCheckpoint(m.from,checkpoint)) return (!m.lost || m.request.chosen) && await host.hopeless?.(m) ? abort(true) : thaw("waiting-checkpoint");
         const latest=await host.current(m.from);
         if (latest==="unknown") return thaw("waiting");
         if (latest==="cancelled" || !await permitted(m)) return abort(latest!=="cancelled");

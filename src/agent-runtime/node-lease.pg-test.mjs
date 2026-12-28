@@ -211,6 +211,9 @@ try {
     const c=await computer("-gone"), [none,never,saved]=[await box(c.id),await box(c.id),await box(c.id)]; for (const s of [never,saved]) await watch.onPhase(s.id,busy()); await kept(saved);
     const why=()=>Promise.all([none,never,saved].map(s=>watch.strandedThere(s.id))); assert.deepEqual(await why(),[null,null,null]); c.close(); await until("끊김",()=>!nodeOnline(c.id)); assert.deepEqual(await why(),[null,null,null],"막 끊겼다. 곧 다시 붙을 수 있다");
     const now=Date.now; Date.now=()=>now()+60_000; try { assert.deepEqual(await why(),["only-there","unconfirmed",null]); } finally { Date.now=now; }
+    // 끝난 턴이 여럿 저장되지 않았으면 사람이 정하기를 기다린다. 끊긴 것을 보고 고른 이동이 있으면 그 사람은 이미 정했다.
+    const late=await box(c.id,{recorded:false}); await sql("INSERT INTO org_execution_lease(run_ref,attempt,node_id,lease_until,state) VALUES ($1,$1,$2,now()+interval '1 minute','{\"phase\":\"idle\",\"settled\":true,\"missed\":2}') ON CONFLICT DO NOTHING",[late.id,c.id]); await kept(late);
+    assert.equal(await watch.promptForLost(late.id),"behind"); Date.now=()=>now()+60_000; try { await choose(late); } finally { Date.now=now; } assert.equal(await watch.promptForLost(late.id),"soon");
     let end; const done=watch.whilePicking(saved.id,P,()=>new Promise(f=>{ end=f; })); await wait(400); assert.equal(await watch.trackedAt(saved.id),"moving","답하던 중에 끊겼어도 풀면 그 말이 중앙을 먼저 잡는다"); end(1); assert.equal(await done,1); assert.deepEqual(await watch.trackedAt(saved.id),{node:c.id});
   });
 } catch (e) { failed++; console.error("not ok",e); }

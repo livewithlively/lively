@@ -206,7 +206,7 @@ eq(line(lost({ stage: "starting", held: { code: "start-create" } })).text, "중�
 for (const [guard, sealed, text] of [
   [{ automatic: true, overdue: false, waiting: null }, true, "잠시 뒤에도 연결되지 않으면 마지막으로 저장된 곳부터 사무실 PC에서 이어 갑니다." + THERE],
   [{ automatic: true, overdue: true, waiting: "idle" }, true, "잠시 뒤에도 연결되지 않으면 마지막으로 저장된 곳부터 사무실 PC에서 이어 갑니다." + THERE],
-  [{ automatic: true, overdue: true, waiting: "behind" }, false, "최근에 한 일이 중앙 컴퓨터에 저장되지 않아서, 다시 연결되면 사무실 PC에서 이어 갑니다."],
+  [{ automatic: true, overdue: true, waiting: "behind" }, false, "최근에 한 일이 중앙 컴퓨터에 저장되지 않아서, 다시 연결되면 사무실 PC에서 이어 갑니다. 저장된 곳부터 바로 이어 가려면 취소한 뒤 다시 골라 주세요."],
   [{ automatic: true, overdue: true, waiting: "unconfirmed" }, false, "중앙 컴퓨터에 저장된 내용이 없어서, 다시 연결되면 사무실 PC에서 이어 갑니다."],
   [null, false, "다시 연결되면 사무실 PC에서 이어 갑니다."],
 ]) eq(line(at(MAC, "맥북", { guard, move: go({ to: PC, toName: "사무실 PC", held: { code: "cut-off" }, sealed }) })), { head: sealed ? MOVE : WAIT, text: CUT + " " + text, act: "cancel" }, `E4 끊긴 컴퓨터에서 골랐다 · ${guard ? guard.waiting ?? "곧 이어받는다" : "맡긴 임대 없음"}`);
