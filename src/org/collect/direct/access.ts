@@ -14,6 +14,8 @@ export const DIRECT_TOOLS: Readonly<Record<CollectProvider, Readonly<Record<stri
   claude: {
     slack: SLACK_READ_TOOLS,
     gmail: ["search_threads", "get_thread"],
+    //  Microsoft 365 커넥터에는 달력 · 팀즈 · 셰어포인트 도구도 있다 — 메일을 읽는 셋만 적는다(#6921).
+    outlook: ["get_me", "outlook_email_search", "read_resource"],
     notion: ["notion-list-pages", "notion-list-shared-pages", "notion-list-private-pages", "notion-list-recent-pages", "notion-fetch"],
   },
   chatgpt: {

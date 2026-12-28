@@ -34,6 +34,7 @@ const NOTION_INST = "cipg-notion";
 const CH1 = "C0CIPG0001", CH2 = "C0CIPG0002", CH3 = "C0CIPG0003", CH4 = "C0CIPG0004", CH6 = "C0CIPG0006", STRAY = "C0CIPG0009";
 const CH10 = "C0CIPG0010", CH11 = "C0CIPG0011";
 const BOX_A = "a@cipg.test";
+const BOX_B = "__ci_pg_b__@cipg.test";
 const PAGE = "abcdef01-2345-6789-abcd-ef01cafe0001";
 const POLICY_NOTE = "pgtest-ci";
 const NOW = Date.parse("2026-10-16T10:00:00.000Z");
@@ -75,9 +76,9 @@ const planned = (u, o = {}) => ({ id: u.id, app: u.app, instance: u.instance, re
 
 async function cleanup() {
   //  ref 로도 지운다 — 인스턴스를 못 정한 판(빈 값)으로 생긴 시험 단위가 남지 않게.
-  await itemsPool.query(`DELETE FROM collect_unit WHERE (app='slack' AND (instance = ANY($1::text[]) OR ref LIKE 'C0CIPG%')) OR (app='notion' AND instance=$2) OR (app='gmail' AND lower(ref)=$3)`, [[TEAM, TEAM2], NOTION_INST, BOX_A]);
+  await itemsPool.query(`DELETE FROM collect_unit WHERE (app='slack' AND (instance = ANY($1::text[]) OR ref LIKE 'C0CIPG%')) OR (app='notion' AND instance=$2) OR (app IN ('gmail', 'outlook') AND lower(ref) = ANY($3::text[]))`, [[TEAM, TEAM2], NOTION_INST, [BOX_A, BOX_B]]);
   await itemsPool.query(`DELETE FROM source WHERE (external_system='slack' AND external_instance = ANY($1::text[])) OR (external_system='notion' AND external_instance=$2)
-                           OR (external_system='gmail' AND external_id LIKE '18c1a9%')`, [[TEAM, TEAM2], NOTION_INST]);
+                           OR (external_system='gmail' AND external_id LIKE '18c1a9%') OR (external_system='outlook' AND external_id LIKE 'CIPG%')`, [[TEAM, TEAM2], NOTION_INST]);
   await itemsPool.query(`DELETE FROM collect_assignee_state WHERE member_id = ANY($1::text[])`, [MEMBERS]);
   await itemsPool.query(`DELETE FROM collect_run WHERE member_id = ANY($1::text[])`, [MEMBERS]);
   await itemsPool.query(`DELETE FROM org_member WHERE id = ANY($1::text[])`, [MEMBERS]);
@@ -597,6 +598,55 @@ try {
     chk("I4f 점검 실행(종류 없음)은 저장 차례가 안 잡힌다", (await log.claimIngest(probe, A)) === null);
     const plans = (await itemsPool.query(`SELECT plan::text AS p FROM collect_run WHERE member_id=$1 AND plan IS NOT NULL`, [A])).rows.map((r) => r.p);
     chk("I4g 실행 기록의 계획에 단위 이름이 없다(비공개 채널·DM 이름은 collect_unit 에만)", plans.length > 0 && plans.every((p) => !p.includes("#c1") && !/"name"/.test(p)), plans[0]);
+  }
+
+  // ── OL Claude 에 연결한 아웃룩(#6921) — 메일함 단위 · 같은 메일 한 줄 · 계획의 갈래 ──
+  {
+    const MS = (tool, inner, input = {}) => file("Microsoft_365", tool, inner, input);
+    const me = (mail) => MS("get_me", { id: "u", displayName: "Me", userPrincipalName: mail, mail });
+    const lplan = { mode: "listing", app: "outlook" };
+    const lres = await ingestRun({ member: A, plan: lplan, files: [me(BOX_A)] });
+    const box = await unitBy(BOX_A, "outlook", "default");
+    const other = await ingestRun({ member: B, plan: lplan, files: [me(BOX_A)] });
+    chk("OL1 목록 — 본인 메일함만 단위가 된다 · 남의 메일함 주소는 받지 않는다", lres.created === 1 && box?.kind === "mailbox" && (await viewer(box.id, A))?.verified_at != null
+      && other.created === 0 && other.refused === 1 && !(await viewer(box.id, B)), JSON.stringify({ lres, other }));
+    await ingestRun({ member: B, plan: lplan, files: [me(BOX_B)] });
+    const boxB = await unitBy(BOX_B, "outlook", "default");
+    await activate(box.id); await activate(boxB.id);
+
+    const S = 1790900000, U = 1790986400, AT = new Date((S + 3600) * 1000).toISOString();
+    const hit = (id, mid) => ({ uri: `mail:///messages/${id}`, id, subject: "견적", receivedDateTime: AT, sentDateTime: AT, isDraft: false, internetMessageId: mid });
+    const msg = (id, mid, body = "본문") => ({ id, subject: "견적", sender: { name: "Kim", address: "kim@cipg.test" }, toRecipients: [], ccRecipients: [], body: { contentType: "html", content: `<p>${body}</p>` },
+      receivedDateTime: AT, sentDateTime: AT, isDraft: false, conversationId: "conv1", internetMessageId: mid, parentFolderId: "inbox" });
+    const range = (folderName) => ({ ...(folderName ? { folderName } : {}), afterDateTime: new Date((S - 60) * 1000).toISOString(), beforeDateTime: new Date((U + 60) * 1000).toISOString(), limit: 25 });
+    const read = (mail, mails) => [me(mail),
+      MS("outlook_email_search", [...mails.map(([id, mid]) => JSON.stringify(hit(id, mid))), JSON.stringify({ totalResultCount: mails.length })].join("\n"), range()),
+      ...["Deleted Items", "Junk Email"].map((f) => MS("outlook_email_search", { totalResultCount: 0 }, range(f))),
+      ...mails.map(([id, mid]) => MS("read_resource", msg(id, mid), { uri: `mail:///messages/${id}` }))];
+    const unit = (b) => planned(b, { connector: "Microsoft 365", since: String(S), until: String(U) });
+    const collect = (member, b, mails) => ingestRun({ member, plan: { mode: "collect", units: [unit(b)], planned_at: PLANNED }, files: read(b.ref, mails), now: NOW });
+    const rows = () => sources("outlook", "default", "CIPG");
+
+    //  마이크로소프트 API 수집기가 먼저 넣은 한 통 — 같은 메일인데 id 가 다르다.
+    await store.storeUnitItems(box.id, [{ type: "message", provenance: { category: "messenger", system: "outlook", instance: "default", external_id: "CIPG-API-1" },
+      title: "견적", body: "본문", fields: { internetMessageId: "<m1@cipg.test>" } }], { member: A });
+    const r1 = await collect(A, box, [["CIPG-MCP-1", "<m1@cipg.test>"], ["CIPG-MCP-2", "<m2@cipg.test>"], ["CIPG-MCP-3", "<m2@cipg.test>"]]);
+    const after1 = await unitBy(BOX_A, "outlook", "default"), s1 = await rows();
+    chk("OL2 이미 있는 메일은 그 좌표로 합치고(새 줄 없음) 나에게 보낸 메일의 두 통도 한 줄 · 위치 = 구간 끝",
+      r1.per_unit?.[0]?.complete === true && s1.map((x) => x.external_id).join() === "CIPG-API-1,CIPG-MCP-2" && after1.cursor?.after === U, JSON.stringify({ per: r1.per_unit, s1, cursor: after1.cursor }));
+    await collect(A, box, [["CIPG-MCP-9", "<m2@cipg.test>"]]);
+    chk("OL3 폴더를 옮겨 id 가 바뀐 메일을 다시 읽어도 새 줄이 없다", (await rows()).length === 2, JSON.stringify(await rows()));
+    await collect(B, boxB, [["CIPG-MCP-B", "<m1@cipg.test>"]]);
+    const s2 = await rows(), mine = s2.find((x) => x.external_id === "CIPG-MCP-B");
+    chk("OL4 ★ 같은 메일을 받은 다른 사람의 메일함과는 합치지 않는다 — 서로의 자료를 볼 수 없다", s2.length === 3 && !!mine
+      && !(await audienceHas(mine.id, A)) && !(await audienceHas(s2.find((x) => x.external_id === "CIPG-API-1").id, B)), JSON.stringify(s2));
+    const wrong = await ingestRun({ member: A, plan: { mode: "collect", units: [unit(box)], planned_at: PLANNED }, files: read(BOX_B, [["CIPG-MCP-X", "<x@cipg.test>"]]), now: NOW });
+    chk("OL5 다른 메일함의 원문은 한 통도 넣지 않는다", wrong.per_unit?.[0]?.stored === 0 && (await rows()).length === 3, JSON.stringify(wrong.per_unit));
+
+    //  계획 — 아웃룩은 그 앱을 정한 판에만 실린다(다른 앱의 판은 모델이 읽을 수 있다).
+    const planApps = async (o) => (await planCollectUnits(B, { now: NOW, ...o }).then((p) => p.units.map((u) => u.app), (e) => [String(e.status)])).join();
+    const seen = { any: await planApps({}), app: await planApps({ app: "outlook" }) };
+    chk("OL6 아웃룩 단위는 앱을 정한 판에만 실린다", !seen.any.includes("outlook") && seen.app === "outlook", JSON.stringify(seen));
   }
 
   // ── CG ChatGPT 에 연결한 지메일(#5999) — 같은 메일함 단위를 두 제공자로 ──

@@ -8,6 +8,7 @@
 //    이 판이 아예 안 읽은 단위는 읽은 시각도 옮기지 않는다(다음 판이 다시 맡는다).
 //  · 던지지 않는다 — 결과(무엇을 넣었나 · 왜 못 넣었나)를 돌려주고, 호출부가 실행 기록(collect_run.ingest)에 남긴다.
 import { itemsPool } from "../../db/client.js";
+import type { RawItem } from "../../items/store.js";
 import { logger } from "../../log.js";
 import { redactString } from "../ingest/redact.js";
 import { readChatgptCaptures } from "./chatgpt-parse.js";
@@ -15,7 +16,7 @@ import { readCapture, type Capture, type CaptureFile } from "./connector-parse.j
 import {
   CLAUDE_COLLECT_APPS, COLLECT_APPS, harvestListing, harvestUnits, judgeProof, planAppsOk, readNoteOf, validUnitRef, type CollectPlan, type PlannedLink, type PlannedUnit,
 } from "./collect-plan.js";
-import { canonicalCoord, normalizeListing } from "./unit-plan.js";
+import { canonicalCoord, MAIL_APPS, normalizeListing } from "./unit-plan.js";
 import { extractAppLinks, linkKey } from "./link-plan.js";
 import { recordLinks, storeLinkedReads, type LinkedStoreResult } from "./link-store.js";
 import { advanceUnitCursor, recordUnitListing, storeUnitItems } from "./unit-store.js";
@@ -120,7 +121,7 @@ export interface IngestResult {
  *  via 가 single 이면 추정이라 목록의 «전부» 를 믿지 않는다(틀린 팀이면 그 팀의 via-listing 자리를 지우게 된다).
  */
 export async function resolveInstance(app: string, refs: readonly string[]): Promise<{ instance: string; via: "fixed" | "ref" | "single" | "none" }> {
-  if (app === "gmail") return { instance: "default", via: "fixed" };
+  if (MAIL_APPS.has(app)) return { instance: "default", via: "fixed" };
   try {
     if (refs.length) {
       const r = await itemsPool.query(
@@ -180,6 +181,30 @@ async function ingestListing(member: string, app: string, caps: Capture[], trunc
     state: "done", mode: "listing", listed: h.units.length, created: (r1?.created ?? 0) + r2.created, refused: refused.size,
     complete: complete && !r2.complete_ignored, instance, proof_pending: held.size,
   };
+}
+
+/**
+ * (#6921) 같은 메일이 두 줄이 되지 않게 — 아웃룩 메일 id 는 읽은 길(마이크로소프트 API 수집기 · AI 계정의 커넥터)과 옮긴 폴더에 따라 달라질 수
+ *  있다. 메일의 internetMessageId 로 **이 단위에 이미 이어진** 자료를 찾아 그 좌표를 쓰고, 한 판 안에서도 한 통으로 합친다(나에게 보낸 메일은
+ *  보낸 편지함과 받은 편지함에 한 통씩 있다). 다른 단위의 자료는 보지 않는다 — 같은 메일을 받은 두 사람의 메일함을 합치지 않게.
+ */
+export async function settleMailCoords(unitId: number, items: RawItem[]): Promise<RawItem[]> {
+  const midOf = (it: RawItem): string => String((it.fields as Record<string, unknown> | undefined)?.internetMessageId ?? "");
+  const mids = [...new Set(items.map(midOf).filter(Boolean))];
+  if (!mids.length) return items;
+  const r = await itemsPool.query(
+    `SELECT s.external_id, s.fields->>'internetMessageId' AS mid FROM collect_unit_source us JOIN source s ON s.id = us.source_id
+      WHERE us.unit_id = $1 AND s.external_system = 'outlook' AND s.fields->>'internetMessageId' = ANY($2::text[]) ORDER BY s.id`, [unitId, mids]);
+  const idOf = new Map<string, string>();
+  for (const x of r.rows as Array<{ external_id: string; mid: string }>) if (!idOf.has(x.mid)) idOf.set(x.mid, x.external_id);
+  const out = new Map<string, RawItem>();
+  for (const it of items) {
+    const mid = midOf(it);
+    if (mid && !idOf.has(mid)) idOf.set(mid, it.provenance.external_id);
+    const external_id = mid ? idOf.get(mid)! : it.provenance.external_id;
+    if (!out.has(external_id)) out.set(external_id, { ...it, provenance: { ...it.provenance, external_id } });
+  }
+  return [...out.values()];
 }
 
 const PROOF_REASON: Record<ProofResult, string> = {
@@ -264,7 +289,8 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
     try {
       let refused = 0;
       if (markRead && h.items.length) {
-        const r = await storeUnitItems(u.id, h.items, { member, directProvider: direct ? provider : undefined });
+        const items = u.app === "outlook" ? await settleMailCoords(u.id, h.items) : h.items;
+        const r = await storeUnitItems(u.id, items, { member, directProvider: direct ? provider : undefined });
         refused = direct ? r.refused : 0;
         row.stored = r.stored; row.inserted = r.inserted; row.conflicts = r.conflicts; row.failed = r.failed;
         stored += r.stored; inserted += r.inserted; failed += r.failed;

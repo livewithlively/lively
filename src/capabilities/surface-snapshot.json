@@ -4180,7 +4180,7 @@
   "rest": [
    "POST /api/ui/collect/claude-runs"
   ],
-  "input_hash": "1cf88106bf052f55"
+  "input_hash": "c526f68d80867368"
  },
  {
   "name": "collect_claude_run_get",

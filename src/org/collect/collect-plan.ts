@@ -10,7 +10,8 @@
 //   위치가 한 번 넘어가면 그 구간은 다시 안 읽는다(조용한 영구 누락). 그래서 «반증이 없으면 옮긴다» 가 아니라 아래가 **다** 있을 때만 옮긴다:
 //    ① 그 단위의 결과가 전부 제 모양이다 — 오류 문구 · 형식이 바뀐 글이 하나라도 있으면 아니다
 //    ② 계획한 구간 그대로(입력 oldest·latest · query 가 계획과 같다) 첫 쪽부터 «더 없음» 까지 쪽 사슬이 이어진다(cursor · pageToken)
-//    ③ 슬랙: 그 사슬에서 답글이 있는 부모마다 스레드를 끝까지 읽었다 · 지메일: 찾은 스레드를 하나도 빼지 않고 펼쳤다
+//    ③ 슬랙: 그 사슬에서 답글이 있는 부모마다 스레드를 끝까지 읽었다 · 지메일: 찾은 스레드를 하나도 빼지 않고 펼쳤다 ·
+//       아웃룩(#6921): 지운 편지함 · 정크를 끝까지 찾아 빼고 나머지를 하나도 빼지 않고 열었다(outlook-parse outlookVerdict)
 //    ④ 슬랙(#4744, 계획에 search 가 있는 단위): 구간의 스레드 글 검색(is:thread)도 첫 쪽부터 끝까지 읽었고, 검색에 나온 답글의 스레드도
 //       끝까지 읽었다 — 채널 읽기는 부모 ts 로 거르므로 «구간 전에 시작한 스레드에 구간 안에 달린 답글» 은 검색으로만 보인다.
 //       예외: 검색을 불렀는데 제 모양인 쪽이 하나도 없고 일시 오류도 아니면(권한 없음 · 꼴이 바뀜) 그 판은 ④ 없이 ①~③ 으로 판정하고
@@ -30,11 +31,21 @@ import {
   parseGmailMessages, parseNotionFetch, parseNotionList, parseSlackChannelList, parseSlackChannelMessages, parseSlackSearch, parseSlackThread, slackItem,
   type NotionPage,
 } from "./connector-parse.js";
+import { MAIL_APPS } from "./connector-names.js";
+import { OUTLOOK_CONNECTOR, outlookItem, outlookMailbox, outlookVerdict, parseOutlookMessage, parseOutlookSearch } from "./outlook-parse.js";
+import { walkChain, type Page } from "./page-chain.js";
 
 export type CollectMode = "probe" | "listing" | "collect";
 
 /** 목록·수집을 아는 앱 — 앱 키(source.external_system) → claude.ai 커넥터 이름. */
-export const CLAUDE_COLLECT_APPS: Readonly<Record<string, string>> = { slack: "Slack", gmail: "Gmail", notion: "Notion" };
+export const CLAUDE_COLLECT_APPS: Readonly<Record<string, string>> = { slack: "Slack", gmail: "Gmail", notion: "Notion", outlook: OUTLOOK_CONNECTOR };
+
+/**
+ * (#6921) 직접 읽기로만 모으는 Claude 앱 — 모델에게 시키는 지시가 없다(unitInstruction 이 null). 워크스페이스의 수집 방식이 model 이어도
+ *  이 앱의 판만 직접 읽기로 돈다(terminal/collect-run · collect-schedule 이 이 표로 판을 가른다). 슬랙 · 지메일 · 노션의 방식은 그대로다.
+ */
+export const DIRECT_ONLY_APPS = ["outlook"] as const;
+export const directOnlyApp = (provider: CollectProvider, app: string): boolean => provider === "claude" && (DIRECT_ONLY_APPS as readonly string[]).includes(app);
 
 /**
  * (#5999) 제공자마다 모을 줄 아는 앱 — 앱 키 → 그 제공자에서의 앱 이름(커넥터 기록 · 단위의 connector 칸과 같은 글자). ChatGPT 는 지메일과
@@ -78,9 +89,14 @@ export function firstDaysError(meta: unknown): string | null {
 /** 한 판이 읽는 구간의 최대(초) — 따라잡을 때 한 번에 이만큼씩. 못 다 읽으면 반씩 줄어 MIN_WINDOW_SEC 까지. */
 export const SLACK_WINDOW_SEC = 7 * 86400;
 export const GMAIL_WINDOW_SEC = 86400;
+/** 아웃룩도 하루씩 — 한 판의 상한(10쪽 × 25통)을 넘는 날은 구간이 반으로 준다. */
+export const OUTLOOK_WINDOW_SEC = 86400;
 export const MIN_WINDOW_SEC = 3600;
 /** 구간 끝이 «지금» 인 판은 계획 시각보다 이만큼 앞에서 멈춘다 — 늦게 색인된 글을 다음 판이 다시 본다(같은 좌표라 행은 안 는다). */
 export const NOW_MARGIN_SEC = 60;
+/** 아웃룩은 더 넉넉히 — 검색으로 찾으므로 갓 온 메일이 색인될 시간을 준다(색인이 얼마나 늦는지는 재지 못했다). 구간 끝이 이 안이면 «지금» 으로 본다. */
+export const OUTLOOK_NOW_MARGIN_SEC = 600;
+const nowMargin = (app: string): number => (app === "outlook" ? OUTLOOK_NOW_MARGIN_SEC : NOW_MARGIN_SEC);
 /** 한 판에 단위 하나에서 넘길 쪽 · 펼칠 스레드 상한(지시에 적는다 — 넘는 단위는 못 다 읽은 것으로 보고 구간을 줄인다). */
 export const PAGES_PER_UNIT = 10;
 export const THREADS_PER_UNIT = 20;
@@ -147,7 +163,7 @@ export function listingPrompt(app: string): string {
  */
 export interface PlannedUnit {
   id: number; app: string; instance: string; ref: string; kind: string; connector: string;
-  /** 이번에 읽기 시작할 곳 — 슬랙 ts(«1786345368.603919») · 지메일 epoch 초 · 노션은 null. */
+  /** 이번에 읽기 시작할 곳 — 슬랙 ts(«1786345368.603919») · 지메일 · 아웃룩 epoch 초 · 노션은 null. */
   since: string | null;
   /** 이번 구간의 끝(같은 꼴) — 지금까지면 null. 다 읽으면 위치가 여기로 간다. */
   until?: string | null;
@@ -220,11 +236,12 @@ const MAIL_REF = /^[^@\s"]+@[^@\s"]+$/;
 export function validUnitRef(app: string, ref: string): boolean {
   if (app === "slack") return SLACK_REF.test(ref);
   if (app === "notion") return NOTION_REF.test(ref);
-  if (app === "gmail") return MAIL_REF.test(ref) && ref.length <= 254;
+  if (MAIL_APPS.has(app)) return MAIL_REF.test(ref) && ref.length <= 254;
   return false;
 }
 
-const windowMax = (app: string): number => (app === "slack" ? SLACK_WINDOW_SEC : app === "gmail" ? GMAIL_WINDOW_SEC : 0);
+const WINDOW_MAX: Readonly<Record<string, number>> = { slack: SLACK_WINDOW_SEC, gmail: GMAIL_WINDOW_SEC, outlook: OUTLOOK_WINDOW_SEC };
+const windowMax = (app: string): number => (Object.hasOwn(WINDOW_MAX, app) ? WINDOW_MAX[app] : 0);
 
 /** 저장된 구간 길이 — 1시간 이상 · 앱의 최대 미만의 정수만(최대면 칸을 안 쓴다). 아니면 null. */
 export function storedSpan(app: string, cursor: Record<string, unknown> | null): number | null {
@@ -247,7 +264,7 @@ export function unitSince(u: { app: string; cursor: Record<string, unknown> | nu
     const lia = u.from_collector ? epochSec(u.last_item_at) : null;
     return `${lia ?? first}.000000`;
   }
-  if (u.app === "gmail") {
+  if (MAIL_APPS.has(u.app)) {
     if (typeof c.after === "number" && Number.isInteger(c.after) && c.after > 0) return String(c.after);
     return String((u.from_collector ? epochSec(u.last_item_at) : null) ?? first);
   }
@@ -263,6 +280,7 @@ export function unitWindow(u: { app: string; cursor: Record<string, unknown> | n
   const end = Math.floor(Number(since)) + (span ?? windowMax(u.app));
   if (u.app === "slack") return { since, until: end < nowSec ? `${end}.000000` : null, span };
   if (u.app === "gmail") return { since, until: end < nowSec ? String(end) : null, span };
+  if (u.app === "outlook") return { since, until: end < nowSec - OUTLOOK_NOW_MARGIN_SEC ? String(end) : null, span };
   return { since, until: null, span: null };
 }
 
@@ -375,13 +393,14 @@ export function pickUnitsForRun(assigned: readonly AssignedLike[], opts: { now: 
     }));
 }
 
-/** 수집 실행 지시 — 단위마다 한 줄. 지시를 못 만드는 단위는 빼고 돌려준다. */
-export function collectPrompt(units: readonly PlannedUnit[], links: readonly PlannedLink[] = []): { prompt: string; units: PlannedUnit[]; links: PlannedLink[] } {
+/** 수집 실행 지시 — 단위마다 한 줄. 지시를 못 만드는 단위는 빼고 돌려준다. direct = 직접 읽는 판(지시가 없는 앱의 단위도 싣는다). */
+export function collectPrompt(units: readonly PlannedUnit[], links: readonly PlannedLink[] = [], opts: { direct?: boolean } = {}): { prompt: string; units: PlannedUnit[]; links: PlannedLink[] } {
   const kept: PlannedUnit[] = [];
   const lines: string[] = [];
   for (const u of units) {
     const l = unitInstruction(u);
     if (l) { kept.push(u); lines.push(l); }
+    else if (opts.direct && directOnlyApp("claude", u.app) && validUnitRef(u.app, u.ref)) kept.push(u);
   }
   //  #4744 링크 따라 읽기 — 지난 판들이 기록해 둔 링크(이 판에 실은 앱만 · 상한) 다음에, 이번 판 글 속 같은 앱 링크(마지막에).
   //   모으는 단위가 하나도 없으면 링크도 안 싣는다(링크만으로 · 확인 읽기만으로 된 판에 링크 읽기를 얹지 않는다).
@@ -573,22 +592,6 @@ export interface LinkedRead {
   ok: boolean;
 }
 
-interface Page { inCursor: string | null; outCursor: string | null; end: boolean }
-
-/** 쪽 사슬 — 첫 쪽(입력 cursor 없음)부터 «출력 cursor = 다음 쪽의 입력 cursor» 로 이어 «더 없음» 에 닿나. 순서와 무관하게 잇는다. */
-function walkChain<T extends Page>(pages: readonly T[]): { done: boolean; used: T[] } {
-  const used: T[] = [];
-  let cur = pages.find((p) => !p.inCursor);
-  while (cur && !used.includes(cur)) {
-    used.push(cur);
-    if (cur.end) return { done: true, used };
-    const next = cur.outCursor;
-    if (!next) return { done: false, used };
-    cur = pages.find((p) => p.inCursor === next && !used.includes(p));
-  }
-  return { done: false, used };
-}
-
 /** 입력 값이 계획과 같은가 — 둘 다 비었거나, 같은 수(«1787000000» = «1787000000.000000»). */
 const sameNum = (got: unknown, want: string | null | undefined): boolean => {
   const empty = got == null || got === "";
@@ -703,6 +706,10 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
   //  지메일 «펼침» 의 증거는 메시지 단위 — 검색이 준 스레드의 메시지 id 를 펼친 결과가 다 덮어야 그 스레드를 펼친 것이다.
   const fetchedMsgs = new Map<number, Set<string>>();
   const notionOk = new Set<number>();
+  //  (#6921) 아웃룩 — 메일함 주소(get_me)가 단위와 같은 판의 원문만 받는다. 주소가 없거나 둘 이상이면 이 판의 메일은 넣지 않는다.
+  const boxes = new Set(caps.filter((c) => c.connector === OUTLOOK_CONNECTOR && c.tool === "get_me").map(outlookMailbox));
+  const outlookUnit = boxes.size === 1 ? units.find((u) => u.app === "outlook" && boxes.has(u.ref)) : undefined;
+  const outlookCaps: { searches: Capture[]; opened: Capture[] } = { searches: [], opened: [] };
   const push = <T>(m: Map<number, T[]>, id: number, v: T) => { if (!m.has(id)) m.set(id, []); m.get(id)!.push(v); };
   //  같은 인자로 다시 부른 호출이 제 모양을 받았으면 앞의 실패(속도 제한 등)는 «못 풂» 으로 세지 않는다.
   const badKeys = new Map<number, Set<string>>(), okKeys = new Map<number, Set<string>>();
@@ -712,7 +719,15 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
   const good = (u: PlannedUnit, c: Capture) => { mark(okKeys, u.id, c); };
 
   for (const c of caps) {
-    if (c.tool === "slack_read_channel") {
+    if (c.connector === OUTLOOK_CONNECTOR) {
+      if (!outlookUnit) { stray++; continue; }
+      if (c.tool === "get_me") continue;
+      byUnit.get(outlookUnit.id)!.reads++;
+      const search = c.tool === "outlook_email_search";
+      if (!(search ? parseOutlookSearch(c).wellFormed : parseOutlookMessage(c))) { bad(outlookUnit, c); continue; }
+      good(outlookUnit, c);
+      (search ? outlookCaps.searches : outlookCaps.opened).push(c);
+    } else if (c.tool === "slack_read_channel") {
       const r = parseSlackChannelMessages(c);
       const u = slackUnit(r.channel?.id ?? str(c.input.channel_id));
       if (!u) { stray++; continue; }
@@ -812,6 +827,12 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
     }
   }
 
+  const outlook = outlookUnit ? outlookVerdict(outlookUnit, outlookCaps.searches, outlookCaps.opened) : null;
+  if (outlookUnit && outlook) {
+    byUnit.get(outlookUnit.id)!.primaryRead = outlook.primary;
+    for (const m of outlook.keep) put(outlookUnit, outlookItem(m, { instance: outlookUnit.instance || "default", mailbox: outlookUnit.ref }));
+  }
+
   const capIso = plannedAt != null ? new Date(plannedAt * 1000).toISOString() : null;
   for (const u of units) {
     const h = byUnit.get(u.id)!;
@@ -860,6 +881,8 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       const missing = ch.used.flatMap((p) => p.threads).filter((t) => (t.msgs.length ? t.msgs.some((m) => !done.has(m)) : !done.has(t.id)));
       h.why = h.unparsed ? "풀지 못한 결과" : !pages.some((p) => p.inPlan) ? (pages.length ? "계획과 다른 검색어" : "검색을 안 함")
         : !ch.done ? "쪽을 끝까지 못 읽음" : missing.length ? `스레드 ${missing.length}개를 못 펼침` : null;
+    } else if (u.app === "outlook") {
+      h.why = h.unparsed ? "풀지 못한 결과" : outlook ? outlook.why : "메일함을 확인하지 못함";
     } else if (u.app === "notion") {
       h.why = h.unparsed ? "풀지 못한 결과" : !notionOk.has(u.id) ? "페이지를 못 읽음" : null;
     } else {
@@ -876,13 +899,13 @@ export function harvestUnits(caps: readonly Capture[], units: readonly PlannedUn
       h.advanced = !!h.nextCursor;
       continue;
     }
-    if (u.since == null || (u.app !== "slack" && u.app !== "gmail")) continue;
+    if (u.since == null || !windowMax(u.app)) continue;
     const key = u.app === "slack" ? "ts" : "after";
     const start = Math.floor(Number(u.since));
     const here = u.app === "slack" ? u.since : start;
     const max = windowMax(u.app);
     if (h.complete) {
-      const end = u.until != null ? Math.floor(Number(u.until)) : plannedAt != null ? plannedAt - NOW_MARGIN_SEC : null;
+      const end = u.until != null ? Math.floor(Number(u.until)) : plannedAt != null ? plannedAt - nowMargin(u.app) : null;
       const grown = u.span ? (u.span * 2 >= max ? null : u.span * 2) : null;
       const pos = end != null && end > start ? (u.app === "slack" ? `${end}.000000` : end) : here;
       h.nextCursor = { [key]: pos, ...(grown ? { span: grown } : {}) };
@@ -1001,9 +1024,9 @@ function harvestSample(u: PlannedUnit, h: UnitHarvest, plannedAt: number | null)
     const changed = edited != null && edited > start && (before == null || edited > before);
     return { e: plannedAt, s: plannedAt - start, n: changed ? 1 : 0 };
   }
-  if (u.since == null || (u.app !== "slack" && u.app !== "gmail")) return null;
+  if (u.since == null || !windowMax(u.app)) return null;
   const start = Math.floor(Number(u.since));
-  const end = u.until != null ? Math.floor(Number(u.until)) : plannedAt - NOW_MARGIN_SEC;
+  const end = u.until != null ? Math.floor(Number(u.until)) : plannedAt - nowMargin(u.app);
   if (!(end > start)) return null;
   const n = h.items.filter((i) => {
     const t = secOf(i.occurred_at ?? i.updated_at);
@@ -1017,7 +1040,7 @@ function harvestSample(u: PlannedUnit, h: UnitHarvest, plannedAt: number | null)
  *  7일·1일 구간으로 따라잡는 중). 주기 판정이 «곧바로 다음 판» 을 고르는 근거다. 노션·모르는 위치는 밀리지 않은 것으로 본다.
  */
 export function behindAfter(app: string, nextCursor: Record<string, unknown> | null, nowMs: number): boolean {
-  if (!nextCursor || (app !== "slack" && app !== "gmail")) return false;
+  if (!nextCursor || !windowMax(app)) return false;
   const key = app === "slack" ? "ts" : "after";
   if (nextCursor[key] == null) return false;
   return unitWindow({ app, cursor: nextCursor, last_item_at: null, from_collector: false }, nowMs).until != null;
@@ -1072,10 +1095,15 @@ export function harvestListing(caps: readonly Capture[], app: string): { units: 
       const box = isRec(c.json) ? str(c.json.email) : null;
       if (!box) unparsed++;
       else units.set(box, { ref: box, name: box, kind: "mailbox" });
+    } else if (app === "outlook" && c.connector === OUTLOOK_CONNECTOR && c.tool === "get_me") {
+      calls++;
+      const box = outlookMailbox(c);
+      if (!box) unparsed++;
+      else units.set(box, { ref: box, name: box, kind: "mailbox" });
     }
   }
   //  «전부» 는 슬랙만 — 모든 종류(공개·비공개·그룹 DM·DM)를 청한 쪽들이 첫 쪽부터 «더 없음» 까지 이어지고 못 푼 쪽이 없을 때.
-  //   노션 목록 도구는 볼 수 있는 페이지 전부를 주지 않고, 지메일은 메일함 하나다(전부라고 하면 이 사람이 다른 메일함에서 빠진다).
+  //   노션 목록 도구는 볼 수 있는 페이지 전부를 주지 않고, 메일(지메일 · 아웃룩)은 메일함 하나다(전부라고 하면 이 사람이 다른 메일함에서 빠진다).
   const complete = app === "slack" && unparsed === 0 && walkChain(pages.filter((p) => p.allTypes)).done;
   return { units: [...units.values()], complete, calls, unparsed };
 }

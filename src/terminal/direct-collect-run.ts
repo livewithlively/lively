@@ -3,7 +3,8 @@ import type { LivelyUser } from "../context.js";
 import { withTx } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
-import { COLLECT_APPS, unitsToLease, type CollectPlan } from "../org/collect/collect-plan.js";
+import { COLLECT_APPS, directOnlyApp, unitsToLease, type CollectPlan } from "../org/collect/collect-plan.js";
+import { MAIL_APPS } from "../org/collect/connector-names.js";
 import { directJob, jobApps, type DirectOutput } from "../org/collect/direct/job.js";
 import { ingestRun, toIngestPlan } from "../org/collect/run-ingest.js";
 import * as log from "../org/collect/run-log.js";
@@ -26,10 +27,12 @@ import type { CollectRunView } from "./collect-run.js";
 // 시작 전 자격 갱신과 중계 응답, 실행기가 종료 표식을 남길 시간을 포함한다.
 const GRACE_MS = 240_000;
 const reading = new Map<string, Promise<CollectRunView>>();
-const hasGmail = (plan: CollectPlan): boolean => jobApps(plan).includes("gmail");
+const hasMail = (plan: CollectPlan): boolean => jobApps(plan).some((a) => MAIL_APPS.has(a));
 
-/** ChatGPT 계정으로 읽는 메일함 · 대화에 «나만» · «볼 수 있는 사람만» 범위를 적용할 수 있어야 읽는다. */
-const permitsChatgpt = async (): Promise<boolean> => await chatgptCollectEnabled({ requireKnown: true }) && await axisOn("source", { fresh: true });
+/** «나만» · «볼 수 있는 사람만» 범위가 적용되는 워크스페이스에서만 읽는 판 — ChatGPT 계정의 판과, (#6921) 관리자가 방식을 고르지 않아도 도는 Claude 메일함. */
+const needsScope = (plan: CollectPlan): boolean => plan.provider === "chatgpt" || jobApps(plan).some((a) => MAIL_APPS.has(a) && directOnlyApp("claude", a));
+const permitsPlan = async (plan: CollectPlan): Promise<boolean> =>
+  (plan.provider !== "chatgpt" || await chatgptCollectEnabled({ requireKnown: true })) && (!needsScope(plan) || await axisOn("source", { fresh: true }));
 
 /** 자격이나 원문을 건드리기 전에 실행의 주인·계획을 기록한다. */
 export async function startDirectRun(user: LivelyUser, runId: string, plan: CollectPlan, timeoutSec?: number | null): Promise<number> {
@@ -37,8 +40,10 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
   const member = user.userId ? await getMember(user.userId) : null;
   if (member?.kind !== "human" || member.state !== "active") throw new HttpError(403, "활성 구성원의 중앙 계정으로만 수집할 수 있습니다");
   if (!await directCollectOwnerAvailable(user)) throw new HttpError(503, "수집에 사용할 구성원 실행 홈을 확인하지 못했습니다");
-  if (hasGmail(plan) && !member.email) throw new HttpError(409, "라이블리 계정의 메일함 주소를 확인하지 못했습니다");
-  if (plan.provider === "chatgpt" && !await permitsChatgpt().catch(() => false)) throw new HttpError(409, "ChatGPT 계정으로 모으려면 이 워크스페이스에 자료 공개범위가 켜져 있어야 합니다");
+  if (hasMail(plan) && !member.email) throw new HttpError(409, "라이블리 계정의 메일함 주소를 확인하지 못했습니다");
+  if (!await permitsPlan(plan).catch(() => false)) {
+    throw new HttpError(409, `${plan.provider === "chatgpt" ? "ChatGPT 계정으로" : "이 메일함을"} 모으려면 이 워크스페이스에 자료 공개범위가 켜져 있어야 합니다`);
+  }
   const recorded: log.DirectRunPlan = { ...plan, execution: "direct" };
   const job = directJob({ plan: recorded, mailbox: member.email, timeoutSec });
   const provider = planProviderOf(recorded)!;
@@ -192,7 +197,7 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
   const policy = await memberAiConnectorsPolicy();
   if (policy === "unknown") return view(runId, r, "running", savedExit);
   const plannedProvider = planProviderOf(r.plan);
-  const permits = plannedProvider === "chatgpt" && policy === "allowed" ? await permitsChatgpt().catch(() => null) : true;
+  const permits = policy === "allowed" ? await permitsPlan(r.plan).catch(() => null) : true;
   if (permits === null) return view(runId, r, "running", savedExit);
   const routes = plannedProvider && policy === "allowed" && permits
     ? await aiCollectionAllowed(member, plannedProvider, jobApps(r.plan)).catch(() => null) : false;
@@ -220,7 +225,7 @@ async function finishDirectRun(user: LivelyUser, runId: string, member: string, 
   const ownPlan = toIngestPlan(claim.mode, claim.plan);
   const provider = planProviderOf(ownPlan);
   const current = result?.captures.summary ? await memberAiConnectorsPolicy() : "blocked";
-  const stillPermits = provider === "chatgpt" && current === "allowed" ? await permitsChatgpt().catch(() => null) : true;
+  const stillPermits = ownPlan && current === "allowed" ? await permitsPlan(ownPlan).catch(() => null) : true;
   if (current === "unknown" || stillPermits === null) return view(runId, r, "running", exit, result?.summary, { state: "running" });
   try {
     if (ownPlan && result?.captures.summary && provider

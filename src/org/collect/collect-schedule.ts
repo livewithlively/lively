@@ -27,7 +27,7 @@ import type { LivelyUser } from "../../context.js";
 import type { CollectRunView } from "../../terminal/collect-run.js";
 import { chatgptCollectEnabled, memberAiConnectorsPolicy } from "../store/member-ai-connectors.js";
 import { currentTenant } from "../tenant-context.js";
-import { collectsApp, validUnitRef } from "./collect-plan.js";
+import { collectsApp, directOnlyApp, validUnitRef } from "./collect-plan.js";
 import { INGEST_STALE_MIN } from "./run-log.js";
 import { collectProviderOf, type CollectProvider } from "./run-provider.js";
 import type { DueAssignment } from "./unit-store.js";
@@ -70,9 +70,17 @@ export const scheduleOff = (): boolean => /^(off|0|false|no)$/i.test(String(proc
 /** 워크스페이스별 기억의 열쇠 — 중앙 모드는 한 프로세스가 여러 워크스페이스를 돌고, 구성원 id 는 워크스페이스 안에서만 유일하다. */
 const tkey = (): string => currentTenant()?.id ?? "-";
 const mkey = (member: string): string => `${tkey()}\u0000${member}`;
-const providerKey = (member: string, provider: CollectProvider): string => `${mkey(member)}\u0000${provider}`;
+/**
+ * (#6921) 주기 판의 갈래 — 제공자마다 하나, 직접 읽기로만 모으는 앱(아웃룩)은 앱마다 따로. 그 앱의 판은 모델이 읽는 앱과 한 판에 실을 수 없고,
+ *  한쪽의 실패로 다른 쪽이 물러서지도 않게 한다.
+ */
+interface Lane { provider: CollectProvider; app: string | null }
+const laneOf = (provider: CollectProvider, apps: readonly string[]): Lane =>
+  ({ provider, app: apps.length > 0 && apps.every((a) => a === apps[0]) && directOnlyApp(provider, apps[0]) ? apps[0] : null });
+const laneName = (l: Lane): string => (l.app ? `${l.provider}:${l.app}` : l.provider);
+const laneKey = (member: string, l: Lane): string => `${mkey(member)}\u0000${laneName(l)}`;
 
-/** 띄우기 실패는 워크스페이스 + 구성원 + 제공자별로 기억한다. */
+/** 띄우기 실패는 워크스페이스 + 구성원 + 갈래별로 기억한다. */
 const startFails = new Map<string, { k: number; until: number }>();
 /** 하루 안전망에 닿아 늦추는 중인 사람 — 닿을 때 한 번만 알린다. 열쇠 = 워크스페이스 + 구성원. */
 const capped = new Set<string>();
@@ -91,14 +99,14 @@ async function withDeadline<T>(p: Promise<T>, ms: number, what: string): Promise
 
 // ── 스케줄러 틱 ─────────────────────────────────────────────────────────────
 
-type ProviderDueGroup = DueGroup & { provider: CollectProvider };
+type LaneDueGroup = DueGroup & { lane: Lane };
 type ReadRun = (member: string, runId: string) => Promise<Pick<CollectRunView, "state" | "ingest"> | null>;
 
 /** 시험·다른 배선이 갈아 끼우는 자리. 기본은 T11 수집 실행(collect-run.ts). */
 export interface ScheduleDeps {
   now?: () => number;
-  /** 그 구성원의 제공자별 수집 실행을 띄운다(때가 된 단위 + 곧 때가 될 단위). */
-  start?: (member: string, provider: CollectProvider) => Promise<{ runId: string }>;
+  /** 그 구성원의 갈래별 수집 실행을 띄운다(때가 된 단위 + 곧 때가 될 단위). app 은 직접 읽기로만 모으는 앱의 판일 때만 있다. */
+  start?: (member: string, provider: CollectProvider, app: string | null) => Promise<{ runId: string }>;
   /** 실행 하나를 상태 읽기로 마저 처리한다(저장 · 끝 기록 · 회수). */
   read?: ReadRun;
   /** 이 게이트웨이 안에서 지금 도는 수집 실행의 주인들(실행 기록보다 먼저 아는 몫). */
@@ -133,9 +141,9 @@ const ticking = new Map<string, number>();
 export const memberUser = (member: string): LivelyUser =>
   ({ userId: member, email: "", scopes: [], projects: [] }) as unknown as LivelyUser;
 
-async function defaultStart(member: string, provider: CollectProvider): Promise<{ runId: string }> {
+async function defaultStart(member: string, provider: CollectProvider, app: string | null): Promise<{ runId: string }> {
   const { startCollectRun } = await import("../../terminal/collect-run.js");
-  const r = await startCollectRun(memberUser(member), { mode: "collect", dueOnly: true, trigger: "schedule", provider });
+  const r = await startCollectRun(memberUser(member), { mode: "collect", dueOnly: true, trigger: "schedule", provider, ...(app ? { app } : {}) });
   return { runId: r.runId };
 }
 async function defaultRead(member: string, runId: string): Promise<CollectRunView> {
@@ -173,20 +181,23 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
     res.swept = await sweepUningested((m, id) => withDeadline(read(m, id), deadlineMs, "수집 실행 상태 읽기"), now, allowed);
     if (!allowed) return { ...res, skipped: "policy" };
     const { dueAssignments } = await import("./unit-store.js");
-    const groups = new Map<string, Map<CollectProvider, ProviderDueGroup>>();
-    const addDue = (member: string, provider: CollectProvider, units: number, oldestDueMs: number): void => {
-      const routes = groups.get(member) ?? new Map<CollectProvider, ProviderDueGroup>();
-      const group = routes.get(provider) ?? { member, provider, units: 0, oldestDueMs };
+    const directSeat = await import("../../terminal/direct-collect-seat.js").then((m) => m.directCollectionAvailable());
+    const groups = new Map<string, Map<string, LaneDueGroup>>();
+    const addDue = (member: string, lane: Lane, units: number, oldestDueMs: number): void => {
+      const routes = groups.get(member) ?? new Map<string, LaneDueGroup>();
+      const group = routes.get(laneName(lane)) ?? { member, lane, units: 0, oldestDueMs };
       group.units += units;
       group.oldestDueMs = Math.min(group.oldestDueMs, oldestDueMs);
-      routes.set(provider, group);
+      routes.set(laneName(lane), group);
       groups.set(member, routes);
     };
     const addAssignments = (provider: CollectProvider, due: DueAssignment[]): void => {
       // 실제 실행 계획이 읽을 수 있는 단위만 주기 실행을 띄운다.
       for (const d of due) {
         if (!collectsApp(provider, d.app) || !validUnitRef(d.app, d.ref)) continue;
-        addDue(d.member, provider, 1, d.due_since_ms);
+        const lane = laneOf(provider, [d.app]);
+        if (lane.app && !directSeat) continue;   // 직접 읽을 자리가 없는 배포 — 띄워도 거절된다
+        addDue(d.member, lane, 1, d.due_since_ms);
         res.due_units++;
       }
     };
@@ -195,9 +206,9 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
     //   (확인 읽기만 실린 판은 계획이 그대로 받는다 — collect-run planCollectUnits.) 못 읽으면 이번 틱은 때가 된 단위만.
     const { proofDueMembers } = await import("./unit-proof.js");
     const proofs = await proofDueMembers().catch(() => []);
-    for (const p of proofs) addDue(p.member, "claude", p.units, p.oldest_ms);
+    for (const p of proofs) addDue(p.member, laneOf("claude", []), p.units, p.oldest_ms);
     res.proof_members = proofs.length;
-    if (await chatgptCollectEnabled() && await import("../../terminal/direct-collect-seat.js").then((m) => m.directCollectionAvailable())) {
+    if (directSeat && await chatgptCollectEnabled()) {
       const directDue = await dueAssignments(now, "chatgpt").catch((e) => {
         logger.warn({ err: (e as Error)?.message }, "[collect-schedule] ChatGPT 수집 단위를 읽지 못했다 — 다음 틱에 다시 본다");
         return [];
@@ -205,7 +216,7 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
       addAssignments("chatgpt", directDue);
       //  (#6533) 확인 대기만 있는 구성원의 ChatGPT 판도 띄운다 — 슬랙이 열리면서 ChatGPT 로만 본 비공개 대화가 생긴다(지메일에는 확인 읽기가 없다).
       const directProofs = await proofDueMembers(500, "chatgpt").catch(() => []);
-      for (const p of directProofs) addDue(p.member, "chatgpt", p.units, p.oldest_ms);
+      for (const p of directProofs) addDue(p.member, laneOf("chatgpt", []), p.units, p.oldest_ms);
       res.proof_members += directProofs.length;
     }
     res.due_members = groups.size;
@@ -229,11 +240,11 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
         logger.warn({ member: m, runs: n, cap }, "[collect-schedule] 최근 24시간 주기 판 수가 안전망에 닿았다 — 이 사람의 주기 수집을 그 비율로 늦춘다");
       }
     }
-    const ready = new Map<string, ProviderDueGroup[]>();
+    const ready = new Map<string, LaneDueGroup[]>();
     for (const [member, routes] of groups) {
       // 같은 시각이면 먼저 추가한 클로드 경로가 앞선다.
-      const available = [...routes.values()].filter(({ provider }) => {
-        const route = providerKey(member, provider);
+      const available = [...routes.values()].filter(({ lane }) => {
+        const route = laneKey(member, lane);
         return Math.max(backoff.get(route) ?? 0, startFails.get(route)?.until ?? 0) <= now;
       }).sort((a, b) => a.oldestDueMs - b.oldestDueMs);
       if (available.length) ready.set(member, available);
@@ -246,10 +257,10 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
     const start = opts.start ?? defaultStart;
     launch: for (const { member } of picks) {
       if (slots <= 0) break;
-      for (const { provider } of ready.get(member) ?? []) {
-        const route = providerKey(member, provider);
+      for (const { lane } of ready.get(member) ?? []) {
+        const route = laneKey(member, lane);
         try {
-          const r = await withDeadline(start(member, provider), deadlineMs, "수집 실행 띄우기");
+          const r = await withDeadline(start(member, lane.provider, lane.app), deadlineMs, "수집 실행 띄우기");
           startFails.delete(route);
           res.started.push({ member, run_id: r.runId });
           slots--;
@@ -264,7 +275,7 @@ export async function collectScheduleTick(opts: { force?: boolean } & ScheduleDe
           if ((st === 403 || st === 503) && (await readPolicy().catch(() => "unknown")) !== "allowed") break launch;
           const k = (startFails.get(route)?.k ?? 0) + 1;
           startFails.set(route, { k, until: now + retryDelaySec(k) * 1000 });
-          logger.warn({ member, provider, status: st, err: error }, "[collect-schedule] 수집 실행을 못 띄웠다 — 이 경로만 물러선다");
+          logger.warn({ member, lane: laneName(lane), status: st, err: error }, "[collect-schedule] 수집 실행을 못 띄웠다 — 이 경로만 물러선다");
           // 호출 마감 뒤에도 시작이 진행될 수 있다. 다음 틱에서 실행 기록과 현재 실행을 확인한다.
           if (e instanceof CallDeadlineError) { slots--; break; }
         }
@@ -299,12 +310,12 @@ async function runningFromLog(now: number): Promise<Set<string>> {
 }
 
 /**
- * 물러서기는 구성원·제공자의 최근 실패 이력으로 계산한다. 하루 상한은 같은 구성원의 모든 주기 실행을 함께 센다.
+ * 물러서기는 구성원·갈래의 최근 실패 이력으로 계산한다. 하루 상한은 같은 구성원의 모든 주기 실행을 함께 센다.
  */
 async function memberHistory(now: number): Promise<{ backoff: Map<string, number>; scheduledToday: Map<string, number>; lastScheduledMs: Map<string, number> }> {
   const r = await itemsPool.query(
     `SELECT member_id, started_at, ended_at, outcome, ingest->>'state' AS ingest_state, plan->>'trigger' AS trigger,
-            plan->>'provider' AS provider
+            plan->>'provider' AS provider, jsonb_path_query_array(plan, '$.units[*].app') AS apps
        FROM collect_run WHERE mode = 'collect' AND started_at > $1::timestamptz
       ORDER BY member_id, started_at DESC`, [new Date(now - 86400_000)]);
   const by = new Map<string, MemberRunRow[]>();
@@ -312,12 +323,12 @@ async function memberHistory(now: number): Promise<{ backoff: Map<string, number
   const lastScheduledMs = new Map<string, number>();
   for (const x of r.rows as Array<{
     member_id: string; started_at: Date; ended_at: Date | null; outcome: string | null; ingest_state: string | null;
-    trigger: string | null; provider: string | null;
+    trigger: string | null; provider: string | null; apps: string[] | null;
   }>) {
     const startedMs = new Date(x.started_at).getTime();
     const provider = collectProviderOf(x.provider);
     if (provider) {
-      const key = providerKey(x.member_id, provider);
+      const key = laneKey(x.member_id, laneOf(provider, x.apps ?? []));
       const rows = by.get(key) ?? [];
       rows.push({
         started_ms: startedMs, ended_ms: x.ended_at ? new Date(x.ended_at).getTime() : null,
