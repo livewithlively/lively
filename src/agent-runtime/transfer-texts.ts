@@ -23,8 +23,8 @@ function asideText(a:Aside,to:string):string {
 interface Some { count:number; paths:string[] }
 /** 앞 컴퓨터에 두고 온 저장소. 한 프로젝트 폴더를 나눠 쓰는 다른 세션의 것은 담지 않는다(node/workspace-pack-job.ts의 sessionRepos). broken은 git 정보가 망가져 담지 못한 것이다(node/workspace-pack.ts의 sound). */
 export interface Left extends Some { broken?:Some }
-export const leftOf=(skipped:readonly {path:string;reason:string}[]):Left|null=>{
-  const some=(why:string):Some=>{ const all=skipped.filter(s=>s.reason===why).map(s=>s.path); return {count:all.length,paths:all.slice(0,5)}; }, others=some("other-session"), broken=some("broken-repo");
+export const leftOf=(skipped:readonly {path:string;reason:string;unreadable?:boolean}[]):Left|null=>{
+  const some=(unreadable:boolean):Some=>{ const all=skipped.filter(s=>s.reason==="other-session" && !!s.unreadable===unreadable).map(s=>s.path); return {count:all.length,paths:all.slice(0,5)}; }, others=some(false), broken=some(true);
   return others.count || broken.count ? {...others,...(broken.count ? {broken} : {})} : null;
 };
 const few=(l:Some)=>`(${l.paths.join(", ")}${l.count>l.paths.length ? ` 외 ${l.count-l.paths.length}개` : ""})`;

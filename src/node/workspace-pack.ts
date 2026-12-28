@@ -15,7 +15,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpa
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { sameVolume } from "../agent-runtime/file-digest.js";
-import { fileUnit, LOOSE, OPEN_MAX, repoUnit, UNSAID, vectorOf, type Seen } from "../agent-runtime/folder-versions.js";
+import { fileUnit, LOOSE, OPEN_MAX, repoUnit, vectorOf, type Seen } from "../agent-runtime/folder-versions.js";
 import { findGit } from "../util/find-git.js";
 import { isGeneratedAgentsMd, sameRules } from "../v6/agents-md-rules.js";
 
@@ -40,8 +40,10 @@ export interface PackedRepo {
   /** origin에서 받을 수 없는 역사는 한 번만 보내고, 되살릴 때 bundle보다 먼저 푼다. head는 담은 역사의 끝, commits는 그 커밋 수다. */
   whole?:Bundle & { head:string; commits:number };
 }
-export type SkipReason = "secret"|"link"|"special"|"rebuildable"|"local-state"|"submodule"|"lfs"|"too-large"|"ignored-dir"|"other-session"|"broken-repo";
-export interface Skipped { path:string; reason:SkipReason }
+export type SkipReason = "secret"|"link"|"special"|"rebuildable"|"local-state"|"submodule"|"lfs"|"too-large"|"ignored-dir"|"other-session";
+export interface Skipped { path:string; reason:SkipReason;
+  /** 이 세션의 것이지만 git 정보가 망가져 두고 온 저장소. 까닭은 other-session으로 적는다. 옛 판의 노드는 모르는 까닭을 지운 것으로 보고 자기 쪽의 온전한 작업 폴더를 걷는다. */
+  unreadable?:true }
 export interface WorkspaceManifest { v:1; files:PackedFile[]; dirs:string[]; repos:PackedRepo[]; skipped:Skipped[]; digest:string }
 /** bundleBytes는 서버가 파일 하나로 받는 크기(agent-runtime/transfer-files.ts의 BLOB_MAX)보다 크면 안 된다. */
 export interface Limits { files:number; fileBytes:number; totalBytes:number; bundleBytes:number }
@@ -721,7 +723,7 @@ async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache
       if (!await o.include({path:rel,gitDir:await gitDirOf(at)})) skipped.push({path:rel,reason:"other-session"});
       else if (await sound(at)) found.push(rel);
       else if (o.cwd===rel || o.cwd?.startsWith(rel+"/")) fail("broken-repo",rel+": 이 폴더의 git 정보가 없거나 다른 폴더의 것입니다",rel);
-      else skipped.push({path:rel,reason:"broken-repo"});
+      else skipped.push({path:rel,reason:"other-session",unreadable:true});
       return;
     }
     if (rel) folders.push({path:rel,bare:list.every(e=>TEMP.test(e.name) || LITTER.test(e.name))});
@@ -950,7 +952,7 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     const again=was?.to===m.digest, pending=was && {files:was.files.filter(k=>again || follows(fileUnit(k.slice(0,k.indexOf("\0"))))),dirs:again || follows(LOOSE) ? was.dirs : [],
       repos:was.repos.filter(r=>again || follows(repoUnit(r.path)))};
     // 다른 세션의 저장소는 새 판에도 base에도 없다. 읽지도 재지도 않는다. 저쪽에서 읽지 못해 뺀 저장소도 지운 것이 아니다.
-    const others=new Set(m.skipped.filter(s=>UNSAID.has(s.reason)).map(s=>s.path));
+    const others=new Set(m.skipped.filter(s=>s.reason==="other-session").map(s=>s.path));
     const agreedRepos=(base?.repos??[]).filter(r=>!others.has(r.path)), besides=(p:string)=>o.aside+"/"+p, spots=o.aside===undefined ? [] : o.spots??[], twinOf=(r:PackedRepo):PackedRepo=>({...r,path:besides(r.path),branch:r.branch===null ? null : r.branch+"-"+sha256(o.aside!).slice(0,6)});
     const ours=new Set([...m.repos,...agreedRepos].flatMap(r=>o.aside===undefined ? [r.path] : [r.path,besides(r.path),...spots.filter(s=>s.repo && s.path===r.path).map(s=>s.at)]));
     const look=(l:Local)=>snapshot(scratch,root,{lim:{...LIMITS,...o.limits,files:Infinity,totalBytes:Infinity},cache,local:l,include:({path})=>ours.has(path),bundles:null});
@@ -987,7 +989,7 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     const absent=(base?.files??[]).filter(f=>!have.has(f.path)), emptied=absent.length>20 && absent.length*2>=base!.files.length;
     // 놓다 끊긴 것을 잇는 중이면 없는 까닭이 그것일 수 있다.
     const torn=new Set(was?.done ? [] : pending?.files), erased=new Set(mark?.known && !emptied ? absent.map(versionKey).filter(k=>!torn.has(k)) : []);
-    const closed=new Set([...cur.repos.keys(),...cur.manifest.skipped.filter(s=>UNSAID.has(s.reason)).map(s=>s.path)]);
+    const closed=new Set([...cur.repos.keys(),...cur.manifest.skipped.filter(s=>s.reason==="other-session").map(s=>s.path)]);
     for (const f of m.files) {
       const c=have.get(f.path);
       if (c?.sha256===f.sha256) { if (c.exec!==f.exec) mode.push(f); }

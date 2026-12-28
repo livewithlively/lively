@@ -29,7 +29,7 @@ function world(seed:number) {
   const push=(s:Sess):Snap=>{
     const f=s.at, id=++ids; f.held=begun(f.held,id); const silent=new Set([...others(s)].filter(r=>f.repos.has(r)));
     const repos=new Map([...f.repos].filter(([p])=>!silent.has(p)));
-    const r=measured(f.held,id,{files:[...f.files.keys()].map(path=>({path})),repos:[...repos.keys()].map(path=>({path})),skipped:[...silent].map(path=>({path,reason:id%2 ? "other-session" : "broken-repo"}))}); f.held=r.held;
+    const r=measured(f.held,id,{files:[...f.files.keys()].map(path=>({path})),repos:[...repos.keys()].map(path=>({path})),skipped:[...silent].map(path=>({path,reason:"other-session"}))}); f.held=r.held;
     const v:Snap={...r.version,id,at:f.held.at,files:new Map(f.files),repos,gone:new Map(f.gone),silent}; list.push(v); return v;
   };
   /** 실제 되살리기(workspace-pack의 applyWorkspace)와 같은 판단. 덮거나 지울 때마다, 겹쳤다고 할 때마다 기록과 대조한다. */
