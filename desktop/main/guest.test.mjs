@@ -124,12 +124,12 @@ function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: t
   const m = { log: [], vms: [], specs: [], warmed: [], sandboxes: 0, boots: 0, shareFails: new Set(), guestFails: new Set() };
   m.run = (_file, args) => {
     const c = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => c.stop(null) });
-    let open = true; c.stop = (code) => { if (!open) return; open = false; m.vms = m.vms.filter((v) => v !== c); if (c.to && c.to !== c) c.to.stop(0); c.stdout.end(); c.emit("exit", code); c.emit("close", code); };
+    let open = true; c.stop = (code) => { if (!open) return; open = false; m.vms = m.vms.filter((v) => v !== c); if (c.to && c.to !== c) c.to.stop(0); c.queue?.stop(0); c.stdout.end(); c.emit("exit", code); c.emit("close", code); };
     c.say = (o) => open && c.stdout.write(JSON.stringify(o) + "\n"); c.to = c; const say = (o) => c.to?.say(o); let buf = "";
     const lines = (from, each) => { let b = ""; from.stdin.on("data", (d) => { b += d; for (let i; (i = b.indexOf("\n")) >= 0;) { const q = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); each(q); } }); };
     if (args[0] === "attach") {
       const vm = m.vms.find((v) => !v.to && !v.told); if (!vm) { setImmediate(() => c.stop(1)); return c; }
-      m.log.push(["다시 붙음"]); vm.to = c; if (m.silent) { let held = ""; c.stdin.on("data", (d) => { held += d; }); vm.to = null; m.answer = () => { m.silent = false; c.stdin.removeAllListeners("data"); vm.to = c; lines(c, vm.step); for (const l of held.split("\n").filter(Boolean)) vm.step(JSON.parse(l)); }; return c; } lines(c, vm.step); const kill = c.stop; c.stop = (code) => { if (vm.to === c) vm.left(); kill(code); }; c.stdin.on("end", () => c.stop(0)); return c;
+      m.log.push(["다시 붙음"]); vm.to = c; if (m.silent) { let held = ""; c.stdin.on("data", (d) => { held += d; }); vm.to = null; vm.queue = c; m.answer = () => { m.silent = false; vm.queue = null; c.stdin.removeAllListeners("data"); vm.to = c; lines(c, vm.step); for (const l of held.split("\n").filter(Boolean)) vm.step(JSON.parse(l)); }; return c; } lines(c, vm.step); const kill = c.stop; c.stop = (code) => { if (vm.to === c) vm.left(); kill(code); }; c.stdin.on("end", () => c.stop(0)); return c;
     }
     if (args[0]) {   // 한 번 묻고 끝나는 명령
       c.stdin.on("data", (d) => { buf += d; });
