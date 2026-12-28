@@ -5,16 +5,18 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { dirname, join } from "node:path";
 import { createGuest } from "./guest.mjs";
 import { readRelease, SANDBOX_EXE } from "./guest-policy.mjs";
-import { enableSpec, folderErrorText, folderSpec, lanSpec, parseFolderId, parseAccounts, parseHarnesses, parseMemory, parseOn, platformSpec, quitSpec, removeSpec, toolSpec, trayLine } from "./guest-bridge.mjs";
+import { enableSpec, folderErrorText, folderSpec, lanSpec, parseFolderId, parseAccounts, parseHarnesses, parseMemory, parseOn, platformSpec, removeSpec, restartSpec, toolSpec, trayLine } from "./guest-bridge.mjs";
 
 /** 앱에 든 서명된 가상 머신 프로그램(guest-build.mjs). 켤 때 실행기가 이미지의 폴더에 놓고 쓴다. 앱 폴더의 것을 바로 켜면 도는 동안 앱을 업데이트할 수 없다. */
 const sandboxOf = ({ platform, source }) => { const f = join(dirname(source), SANDBOX_EXE); return platform === "win32" && existsSync(f) ? f : null; };
 
-/** 윈도우에서는 실행 중인 파일을 갈아 끼울 수 없다. 앱 폴더 밖에 복사해 쓰면 앱 업데이트가 막히지 않는다. 파일 이름은 관리자 승인 창에 그대로 보이므로 사람이 아는 이름으로 둔다. */
+/** 앱의 실행 파일(Lively.exe)과 이름이 달라야 한다. PowerShell 이 막힌 컴퓨터의 업데이트 설치기는 그 이름의 프로그램을 모두 끈다. 그러면 켜 둔 가상 머신까지 꺼진다(#6922). */
+const RUNNER_EXE = "LivelyRunner.exe";
+/** 윈도우에서는 실행 중인 파일을 갈아 끼울 수 없다. 앱 폴더 밖에 복사해 쓰면 앱 업데이트가 막히지 않는다. 관리자 승인 창에는 파일에 넣은 이름 «라이블리» 가 보인다(guest-build.mjs). */
 export function runnerPath({ platform, source, dir }) {
   if (platform !== "win32" || !existsSync(source)) return source;
   try {
-    const body = readFileSync(source), bin = join(dir, "bin"), hash = createHash("sha256").update(body).digest("hex").slice(0, 16), file = join(bin, hash, "Lively.exe");
+    const body = readFileSync(source), bin = join(dir, "bin"), hash = createHash("sha256").update(body).digest("hex").slice(0, 16), file = join(bin, hash, RUNNER_EXE);
     mkdirSync(join(bin, hash), { recursive: true, mode: 0o700 });
     if (!existsSync(file)) { copyFileSync(source, `${file}.new`); renameSync(`${file}.new`, file); }   // 복사하다 끊긴 파일을 쓰지 않는다
     for (const f of readdirSync(bin)) if (f !== hash) try { rmSync(join(bin, f), { recursive: true }); } catch { /* 앞선 게스트가 아직 쓰고 있다. 다음에 지운다 */ }
@@ -43,7 +45,9 @@ export function createGuestApp(o) {
     if (!r.ok) throw Object.assign(Error(j.error || `http ${r.status}`), { status: r.status });
     return j;
   }
-  const guest = createGuest({ dir: o.dir, runner: runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), sandbox: sandboxOf(o), release, api, platform: o.platform, arch: o.arch, diskFree: o.diskFree,
+  //  윈도우의 업데이트 설치기는 앱 폴더 안의 프로그램을 모두 끈다. 실행기를 앱 밖에 복사하지 못했으면 가상 머신을 켜 둔 채 떠날 수 없다.
+  const runner = runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), stays = o.platform !== "win32" || runner !== o.source;
+  const guest = createGuest({ dir: o.dir, runner, stays, sandbox: sandboxOf(o), release, api, platform: o.platform, arch: o.arch, diskFree: o.diskFree,
     deviceName: o.hostname, hostNode: o.hostNode, log: o.log, request, run: o.run, kernel: o.kernel, edition: o.version, onChange: () => o.changed(view()), onFirstReady: () => o.prepared?.(state().harnesses.some((h) => h.wanted)), onRestart: () => o.restart?.() });
   function state() { return { ...guest.state(), available: !!release && existsSync(o.source) }; }
   /** 창은 다른 워크스페이스로 옮겨갔는데 게스트는 앞 워크스페이스의 작업을 하고 있다. 작업이 끝나면 따라온다(guest setAccount). */
@@ -59,13 +63,14 @@ export function createGuestApp(o) {
 
   // ── 로그인 ──
   const members = new Map();
-  let syncing = null, again = false;
+  let syncing = null, again = false, away = false;   // away 는 업데이트하려고 켜 둔 채 떠난 뒤다. 앱이 끝나기 전에 다시 붙으면 종료가 막힌다
   /** 창이 보는 워크스페이스를 따라간다. 매인 곳의 로그인이 풀렸으면 바로 끈다. 겹쳐 부르면 한 번 더 돈다. */
   function sync() {
     if (syncing) { again = true; return syncing; }
     syncing = (async () => {
       do {
         again = false;
+        if (away || !(await guest.adopt())) continue;
         const bound = guest.account();
         if (bound && !(await o.authFor(bound.gateway))) { members.clear(); await guest.setAccount(null, { force: true }); }
         const auth = await o.currentAuth();
@@ -77,7 +82,7 @@ export function createGuestApp(o) {
           if (!me?.member_id) continue;
           members.set(id, me.member_id);
         }
-        await guest.setAccount({ gateway, member: members.get(id) });
+        if (!away) await guest.setAccount({ gateway, member: members.get(id) });   // 살피는 사이에 업데이트하려고 떠났으면 따라가지 않는다. 쉬는 중이라고 알리면 서버가 켜 둔 세션을 끝난 것으로 적는다
       } while (again);
     })().catch((e) => o.log(`로그인 따라가기: ${e.message}`)).finally(() => { syncing = null; });
     return syncing;
@@ -180,14 +185,22 @@ export function createGuestApp(o) {
     ...Object.fromEntries(Object.entries(actions).map(([name, fn]) => [name, async (arg) => (elsewhere() ? no(ELSEWHERE) : fn(arg))])) };
   return {
     bridge, sync, begin, onEvent, state, preparedOn: guest.preparedOn, busy: guest.busy,
-    /** 앱이 스스로 다시 시작하기 전에. 도는 작업이 있으면 묻는다. */
-    detach: () => guest.setAccount(null, { force: true }),
-    async mayStop() { const n = guest.sessions(); return !n || (await o.ask(quitSpec(n))) === 1; },
- suspend: guest.suspend, resume: guest.resume, tick: guest.tick, trayLine: () => trayLine(state()), sessions: guest.sessions, running: guest.running,
-    /** 앱을 끝내도 되나. 도는 작업이 있으면 한 번 묻는다. quiet 는 컴퓨터를 끄는 중이라 물을 수 없을 때다. */
-    async quit({ quiet = false } = {}) {
+    /**
+     * 앱이 새 버전으로 다시 시작하기 전에 부른다. 도는 세션은 그대로 두고 떠난다. 새로 뜬 앱이 다시 맡는다(#6922).
+     *  켜 둔 채 떠날 수 없는 때에는 도는 작업을 멈춰도 되는지 묻고 끈다. 사람이 계속하겠다고 하면 false.
+     */
+    async handOver() {
+      if (guest.leave()) return away = true;
       const n = guest.sessions();
-      if (n && !quiet && (await o.ask(quitSpec(n))) !== 1) return false;
+      if (n && (await o.ask(restartSpec(n))) !== 1) return false;
+      away = true; await guest.setAccount(null, { force: true }); return true;
+    },
+    /** 업데이트를 적용하지 못해 앱이 그대로 남았다. 켜 둔 것을 다시 맡는다. */
+    comeBack() { away = false; return sync(); },
+    suspend: guest.suspend, resume: guest.resume, tick: guest.tick, trayLine: () => trayLine(state()), sessions: guest.sessions, running: guest.running,
+    /** 앱을 끝내도 되나. 도는 작업이 있으면 false 다. 그때 앱은 창만 치우고 남아 작업을 돌본다(#6922). force 는 사람이 작업까지 멈추라고 했거나 컴퓨터를 끄는 중일 때다. */
+    async quit({ force = false } = {}) {
+      if (!force && (await guest.count()) > 0) return false;
       await guest.quit(); return true;
     },
   };

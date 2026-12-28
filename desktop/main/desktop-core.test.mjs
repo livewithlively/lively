@@ -666,6 +666,25 @@ t("F8 앱 자동시작을 지원 못 하는 플랫폼(null)이면 항목 자체�
   assert.equal(find(m, "app-autolaunch"), undefined);
 });
 
+t('GQ1 ★ 배선(#6922) — 앱을 끝내는 길은 모두 quitter 를 거치고, 업데이트는 격리 실행의 작업을 켜 둔 채 떠난다', () => {
+  const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
+  assert.match(main, /app\.on\("before-quit", \(event\) => \{ if \(!quitter\.before\(\)\) event\.preventDefault\(\); \}\);\s*\n\s*app\.on\("before-quit", \(\) => \{ if \(quitter\.asking\(\)\) return; quitting = true;/, '작업이 도는지 보기 전에 앱을 끝낸다');
+  assert.match(main, /powerMonitor\.on\("shutdown", \(\) => quitter\.shutdown\(\)\)/, '컴퓨터를 끄는데 앱이 버틴다');
+  assert.match(main, /if \(id === "quit-all"\) \{ quitting = true; return quitter\.stopAll\(\); \}/, '작업까지 멈추는 항목이 이어지지 않았다');
+  assert.match(main, /changed: \(s\) => \{[^\n]*quitter\.changed\(\); \}/, '작업이 끝난 것을 듣지 못해 앱이 끝나지 않는다');
+  for (const fn of ['showSignIn', 'showApp', 'enterWorkspaceInApp', 'openWorkspace']) assert.match(main, new RegExp(`function ${fn}\\([^\\n]*\\{\\n(?:  if \\(!signedInOf\\(state\\)\\) return [^\\n]*\\n)?  quitter\\.back\\(\\);\\n`), `${fn} 으로 창을 다시 열어도 종료한 앱으로 남는다 — 다음 종료가 도는 작업까지 멈춘다`);
+  assert.ok(!/\.on\("show",[^;]*quitter\.back/.test(main), 'show 알림에 맡긴다 — 맥은 화면이 잠겼거나 창이 가려져 있으면 그 알림을 주지 않는다');
+  assert.equal(main.match(/!appWin\.isDestroyed\(\)[^;]*!quitter\.staying\(\)\) appWin\.show\(\);/g)?.length, 2, '앱을 종료한 뒤에 늦게 준비된 빈 창이 뜬다');
+  const clear = main.slice(main.indexOf('const quitter = createQuitter('), main.indexOf('//  도는 작업이 있으면 이 컴퓨터가 저절로 잠들지 않게 한다.'));
+  assert.ok(clear.indexOf('quitting = false;') > 0 && clear.indexOf('quitting = false;') < clear.indexOf('dropAppPage()'), '남아 있는 앱이 끝나는 중이라고 여긴다 — 창을 닫으면 정말 닫히고 알림 통로가 다시 붙지 않는다');
+  assert.ok(clear.includes('aiLoginSlot.abort();'), '종료한 뒤 브라우저에서 AI 로그인을 마치면 빈 창이 뜬다');
+  assert.match(clear, /app\.dock\?\.hide\(\)[\s\S]*restore:[\s\S]*app\.dock\?\.show\(\)/, '독 아이콘을 치우거나 되돌리지 않는다');
+  const ap = main.slice(main.indexOf('async function applyUpdate'), main.indexOf('function scheduleAutoApply'));
+  assert.ok(ap.indexOf('guest.handOver()') > 0 && ap.indexOf('guest.handOver()') < ap.indexOf('u.quitAndInstall('), '가상 머신을 넘겨 두지 않고 다시 시작한다');
+  assert.equal(ap.match(/quitting = false;[^\n]*void guest\?\.comeBack\(\);/g)?.length, 2, '적용하지 못하고 남은 앱이 켜 둔 가상 머신을 다시 맡지 않는다');
+  assert.match(main, /busy: [^\n]*guest\?\.busy\(\) \|\| quitter\.staying\(\)/, '종료를 누르고 남아 있는 앱이 업데이트하며 다시 뜬다');
+});
+
 t("F5 앱 종료 문구가 '노드는 계속 실행' 을 말한다(상시성의 주체는 OS 데몬)", () => {
   assert.match(find(trayMenuModel({ ...SET_UP, nodeDaemon: true, nodeRegistered: true }), "quit").label, /노드는 계속 실행/);
   assert.equal(find(trayMenuModel({ cliFound: false }), "quit").label, "앱 종료");
@@ -1264,9 +1283,9 @@ t('N1 트레이 — running 인데 connected=false 면 "연결 끊김" + 다시 
   for (const v of ['', 3, null, undefined]) assert.equal(computerStateOf({ state: { ...base, nodeId: v } }).node.id, null, `id ${String(v)} 를 그대로 싣는다`);
 });
 
-t('U14 업데이트 적용 재시작 후 창 복원 — 창에서 눌렀을 때만 마커, 시작 때 마커 소비 후 창 (#1541 실측: 트레이에만 떠 손으로 열었다)', () => {
+t('U14 업데이트 적용 재시작 후 창 복원 — 창에서 눌렀으면 창을 되돌려주고, 창을 닫아 둔 사이의 자동 적용이면 띄우지 않는다 (#1541 실측: 트레이에만 떠 손으로 열었다 · #6922)', () => {
   const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
-  // applyUpdate: 창이 보일 때만 마커 — 자동 적용(창 숨김)이 마커를 남기면 안 보는 사람 앞에 창이 튀어나온다
+  // applyUpdate: 어느 창을 보고 있었는지 적는다. 아무 창도 안 보였으면 "hidden" — 자동 적용(창 숨김) 뒤에 안 보는 사람 앞으로 창이 튀어나오지 않게
   // ⚠ 슬라이스는 **함수 경계**로 자른다 — 고정 길이(+1600자)로 자르면 주석 한 줄만 늘어도 quitAndInstall 이
   //  범위 밖으로 밀려 '못 찾음' 이 조용히 통과로 둔갑한다(#2203 에서 실제로 이 자리가 빨간불이 됐다).
   const ap = main.slice(main.indexOf('async function applyUpdate'), main.indexOf('function scheduleAutoApply'));
@@ -1274,21 +1293,29 @@ t('U14 업데이트 적용 재시작 후 창 복원 — 창에서 눌렀을 때�
   //   순서 단언이 엉뚱한 자리를 재게 된다(#2203 에서 실제로 그랬다).
   const qi = ap.indexOf('u.quitAndInstall(');
   assert.ok(qi > 0, 'applyUpdate 슬라이스가 quitAndInstall 호출을 못 담았다 — 아래 순서 단언이 무의미해진다');
-  const mk = ap.indexOf('desktop-reopen');
+  assert.match(main, /const REOPEN_FILE = join\(LIVELY_DIR, "desktop-reopen"\)/);
+  const mk = ap.indexOf('writeFileSync(REOPEN_FILE');
   assert.ok(mk >= 0, 'applyUpdate 가 재열기 마커를 안 남긴다');
   //  #5965 2026-12-07 «창은 하나»: 창이 둘(워크스페이스 창 · 로그인 창)이다 — **어느 쪽이든** 보고 있었으면 남긴다(종전엔 설치 창 win 하나만 봤다).
   //   워크스페이스 화면에서 [업데이트 적용](livelyDesktop.update.apply)을 누른 사람이 가장 흔한데, 그 창을 안 보면 재시작 뒤 트레이에만 뜬다.
-  const near = ap.slice(Math.max(0, mk - 200), mk + 60);
-  assert.match(near, /const which = appWinVisible\(\) \? "app" : signinVisible\(\) \? "signin" : null;/, '창 표시 여부 확인 없이(또는 한 창만 보고) 마커를 남긴다');
-  assert.match(near, /if \(which\) writeFileSync\(join\(LIVELY_DIR, "desktop-reopen"\), which\)/, '안 보고 있었는데도 마커를 남긴다 — 자동 적용 뒤 창이 튀어나온다');
+  const near = ap.slice(Math.max(0, mk - 200), mk + 160);
+  assert.match(near, /writeFileSync\(REOPEN_FILE, appWinVisible\(\) \? "app" : signinVisible\(\) \? "signin" : "hidden"\)/, '창 표시 여부 확인 없이(또는 한 창만 보고) 마커를 남긴다');
+  assert.equal(ap.match(/quitting = false; rmSync\(REOPEN_FILE, \{ force: true \}\);/g)?.length, 2, '적용하지 못했는데 마커가 남는다 — 다음에 사람이 켠 앱이 창 없이 뜬다');
   assert.ok(mk < qi, '마커는 quitAndInstall 전에 남겨야 한다(후엔 프로세스가 죽는다)');
   // 시작: 마커가 있으면 지우고 창을 연다(지우지 않으면 다음 시작마다 창이 뜬다). 어느 창인지는 그때의 로그인 여부가 정한다(showMain).
   const bootAt = main.indexOf('app.whenReady');
   const boot = main.slice(bootAt, main.indexOf('started = true;', bootAt));
-  const bm = boot.indexOf('desktop-reopen');
+  const bm = boot.indexOf('REOPEN_FILE');
   assert.ok(bm >= 0, '시작 경로가 마커를 확인하지 않는다');
-  const after = boot.slice(bm, bm + 200);
-  assert.match(after, /rmSync\(m, \{ force: true \}\); reopen = true;/, '마커를 지우지 않는다 — 다음 시작마다 창이 뜬다');
+  assert.ok(bm < boot.indexOf('startupWindow('), '어느 창을 띄울지 정한 다음에 마커를 읽는다 — 자동 적용 뒤에 창이 튀어나온다');
+  //  그 줄을 그대로 돌려 본다: 마커마다 [창을 되돌려주나, 숨겨 뜨나, 마커가 남나]
+  const line = boot.slice(boot.lastIndexOf('try {', bm), boot.indexOf('\n', bm));
+  const read = (said, ago = 1000) => { let left = said !== null; return new Function('REOPEN_FILE', 'REOPEN_HIDDEN_MS', 'existsSync', 'readTrim', 'statSync', 'rmSync', `let reopen = false, startedHidden = false; ${line} return [reopen, startedHidden];`)('m', 600_000, () => left, () => said, () => ({ mtimeMs: Date.now() - ago }), () => { left = false; }).concat(left); };
+  assert.deepEqual(['app', 'signin', 'hidden', null].map((x) => read(x)), [[true, false, false], [true, false, false], [false, true, false], [false, false, false]], '마커를 잘못 읽거나 지우지 않는다(안 지우면 다음 시작에도 남는다)');
+  assert.deepEqual(read('hidden', 3_600_000), [false, false, false], '적용하지 못하고 남은 옛 마커를 따라 창 없이 뜬다');
+  //  위 시험은 파일 함수를 가짜로 넣는다. 진짜 앱이 그 함수들을 불러오는지 따로 본다 — 빠지면 try 가 삼켜 조용히 마커를 못 읽는다.
+  const fsNames = main.match(/import \{([^}]*)\} from "node:fs";/)[1];
+  for (const fn of ['existsSync', 'statSync', 'rmSync', 'writeFileSync']) assert.match(fsNames, new RegExp(`\\b${fn}\\b`), `${fn} 을 불러오지 않는다`);
   assert.match(boot, /else if \(first === "app" \|\| reopen\) showMain\(\);/, '마커를 보고도 창을 안 연다(숨겨 떴을 때)');
 });
 

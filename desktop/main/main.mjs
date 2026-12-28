@@ -16,7 +16,7 @@
 //     · 이 컴퓨터 설정(설치·노드·점검)은 워크스페이스 화면의 설정 칸이 `livelyDesktop.computer` 다리로 한다(computer-bridge.mjs).
 //     · 가입 · 초대 · 비밀번호는 브라우저의 웹이 한다. 앱은 그 로그인을 넘겨받는다(lively://open?…&code=… → app-first.exchangeCode).
 import { app, BrowserWindow, Tray, powerMonitor, powerSaveBlocker, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
-import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync, readdirSync, rmSync, renameSync, realpathSync, watch as fsWatch } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync, readdirSync, rmSync, renameSync, realpathSync, statSync, watch as fsWatch } from "node:fs";
 import { spawnSync, spawn, execFile } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,8 @@ import { randomBytes, createHash } from "node:crypto";
 import { locateCli, cliMissingHelp, cliLaunchSpec } from "./cli-locate.mjs";
 import { runBootstrap, bootstrapPreview, bootstrapManualHint } from "./bootstrap.mjs";
 import { runCli, cliContractVerdict } from "./cli-runner.mjs";
-import { preparedBanner } from "./guest-bridge.mjs";
+import { preparedBanner, stayBanner } from "./guest-bridge.mjs";
+import { createQuitter } from "./guest-quit.mjs";   // #6922 작업이 도는 동안 앱을 끝내면(판단 · 순서는 거기)
 import { createGuestApp } from "./guest-app.mjs";   // #6707 이 컴퓨터의 격리 실행(판단 · 순서는 거기, 여기는 창과 쿠키만 넘긴다)
 import { trayMenuModel } from "./tray-menu.mjs";
 import { createPasskeyChooser, siteHome } from "./browser-auth.mjs";
@@ -95,6 +96,7 @@ const LIVELY_DIR = join(process.env.LIVELY_HOME || homedir(), ".lively");
 
 const APP_BOUNDS_FILE = join(LIVELY_DIR, "desktop-app-window.json");   // 창의 크기·자리 — 워크스페이스 창과 로그인 창이 함께 쓴다(#6914 같은 자리에서 이어진다)
 const MAC_UPDATE_HANDOFF_FILE = join(LIVELY_DIR, "desktop-update-handoff.json");
+const REOPEN_FILE = join(LIVELY_DIR, "desktop-reopen"), REOPEN_HIDDEN_MS = 10 * 60_000;   // 업데이트하며 다시 뜬 앱이 창을 어떻게 할지(applyUpdate 가 적는다)
 const WEB_PRELOAD = join(HERE, "..", "preload", "web.cjs");
 //  웹 칸 탭(남의 사이트)에 붙이는 **유일한** preload — 로그인 순간만 메인에 알린다(페이지에 아무것도 내놓지 않는다 · #5918).
 const SURFACE_LOGIN_PRELOAD = join(HERE, "..", "preload", "surface-login.cjs");
@@ -378,10 +380,27 @@ const guest = GUEST_ON ? createGuestApp({
   ask: async (spec) => (await (appWinVisible() ? dialog.showMessageBox(appWin, spec) : dialog.showMessageBox(spec)).catch(() => ({ response: -1 }))).response,
   pickFolder: async () => { const r = await dialog.showOpenDialog(appWin, { title: "AI에게 열어 줄 폴더 선택", properties: ["openDirectory"] }); return r.canceled ? null : r.filePaths[0] || null; },
   autolaunch: () => state.appAutoLaunch, setAutolaunch: async (on) => setAppAutoLaunch(on),
-  changed: (s) => { sendWeb(IPC_WEB.GUEST_CHANGE, s); renderTray(); keepAwakeForGuest(); if (updateReady && !autoApplyTimer) scheduleAutoApply(); }, log: guestLog,
+  changed: (s) => { sendWeb(IPC_WEB.GUEST_CHANGE, s); renderTray(); keepAwakeForGuest(); if (updateReady && !autoApplyTimer) scheduleAutoApply(); quitter.changed(); }, log: guestLog,
   prepared: (tools) => showBanner(preparedBanner({ tools, autolaunch: state.appAutoLaunch === true })),
   restart: () => showBanner({ title: "컴퓨터를 다시 시작해 주세요", body: "다시 시작하고 로그인하면 이 컴퓨터의 준비를 이어갑니다. 그동안 중앙 컴퓨터에서 일할 수 있습니다." }),
 }) : null;
+/**
+ * 앱을 끝내는 순서(#6922). 작업이 도는 동안에는 창과 독 아이콘만 치우고 메뉴 막대(트레이)에 남는다.
+ *  화면도 내린다(dropAppPage). 앱을 껐는데 숨은 화면이 메모리를 쥐고 있지 않게 한다. 다시 열면 앱을 켠 때처럼 지난번 워크스페이스로 들어간다.
+ *  ⚠ 다시 여는 것은 창을 여는 함수가 직접 말한다(back). 창의 show 알림에 맡기지 않는다. 맥에서는 창이 정말 눈에 보일 때만 와서, 화면이 잠겼거나 창이 가려져 있으면 오지 않는다.
+ *    그러면 앱을 다시 쓰는데도 종료한 것으로 남아, 다음에 종료를 누를 때 도는 작업까지 멈춘다.
+ */
+const quitter = createQuitter({
+  guest: () => guest, quit: () => app.quit(),
+  clear: () => {
+    quitting = false; aiLoginSlot.abort();   // 도는 AI 로그인은 앱을 끝낼 때처럼 멈춘다. 브라우저에서 마치면 빈 창이 뜬다
+    for (const w of BrowserWindow.getAllWindows()) if (w !== appWin && w !== win) w.close();
+    dropAppPage(); hideSignIn(); app.dock?.hide(); renderTray();
+    if (!streamAlive) scheduleStreamRetry();   // 끝내려던 사이에 끊겼으면 다시 붙지 않는다(quitting)
+  },
+  tell: (n) => showBanner(stayBanner(n, process.platform)),
+  restore: () => { void app.dock?.show().then(() => app.focus({ steal: true })).catch(() => { /* 앞으로 못 와도 창은 떴다 */ }); renderTray(); },
+});
 //  도는 작업이 있으면 이 컴퓨터가 저절로 잠들지 않게 한다. 배터리로 쓰는 중이면 컴퓨터의 절전 설정을 따른다(직접 도는 노드의 기본값과 같다).
 let guestAwake = null;
 function keepAwakeForGuest() {
@@ -399,7 +418,7 @@ function watchGuestLogin() {
 }
 function renderTray() {
   if (!tray) return;
-  const model = trayMenuModel({ ...state, guestLine: guest?.trayLine() ?? null });
+  const model = trayMenuModel({ ...state, guestLine: guest?.trayLine() ?? null, guestSessions: guest?.sessions() ?? 0, staying: quitter.staying() });
   tray.setToolTip(`${channelTitle("라이블리")} — ${model[0]?.label ?? ""}`);
   // 서브메뉴(알림 #1842)를 위해 재귀로 그린다 — 항목이 submenu 를 가지면 클릭이 아니라 펼침이다.
   const toTemplate = (m) => (m.type === "separator"
@@ -420,6 +439,7 @@ function onMenu(id) {
   if (id === "settings" || id === "setup") return openComputerSettings();
   if (id === "guest") return openComputerSettings();   // #6707 격리 실행 한 줄도 같은 칸을 연다
   if (id === "quit") { quitting = true; return app.quit(); }
+  if (id === "quit-all") { quitting = true; return quitter.stopAll(); }
   if (id === "apply-update") return applyUpdate();
   if (id === "cleanup-stale") return cleanupStaleInstall();
   if (id === "logs") return shell.openPath(join(LIVELY_DIR, "logs"));
@@ -604,17 +624,13 @@ async function applyUpdate() {
     return { ok: false, error: "받아 둔 업데이트가 없습니다." };
   }
   if (running || computerBusy) return { ok: false, error: "작업이 끝난 뒤에 적용합니다." };
-  if (guest && !await guest.mayStop()) return { ok: false, error: "작업을 계속합니다. 끝난 뒤에 다시 적용해 주세요." };   // #6707 앱이 다시 시작하면 격리 실행의 작업이 멈춘다
-  await guest?.detach().catch(() => {});
+  if (guest && !await guest.handOver().catch(() => true)) return { ok: false, error: "작업을 계속합니다. 끝난 뒤에 다시 적용해 주세요." };   // #6922 격리 실행의 작업은 켜 둔 채 떠나고, 새로 뜬 앱이 다시 맡는다
   try {
     const u = await getUpdater();
     // 창을 보고 있던 사람이 적용을 눌렀으면 재시작 뒤 **창을 다시 연다**(#1541 실측: 트레이에만 떠서 손으로 열었다).
     //  마커 내용 = 어느 창이었나("app" 워크스페이스 화면 / "signin" 로그인 창) — 다시 뜰 때는 그때의 로그인 여부로 창을 고른다(창은 하나다).
-    //  자동 적용(창 숨김)은 마커를 안 쓴다 — 안 보는데 창이 튀면 안 된다.
-    try {
-      const which = appWinVisible() ? "app" : signinVisible() ? "signin" : null;
-      if (which) writeFileSync(join(LIVELY_DIR, "desktop-reopen"), which);
-    } catch { /* 마커 실패는 비치명 */ }
+    //  자동 적용(창 숨김)은 "hidden" 이다 — 안 보는데 창이 튀면 안 된다. 작업이 도는 동안에도 스스로 적용하므로(#6922) 드문 일이 아니다.
+    try { writeFileSync(REOPEN_FILE, appWinVisible() ? "app" : signinVisible() ? "signin" : "hidden"); } catch { /* 마커 실패는 비치명 */ }
     if (process.platform === "darwin") {
       try {
         mkdirSync(LIVELY_DIR, { recursive: true });
@@ -628,13 +644,13 @@ async function applyUpdate() {
     // 다른 OS 는 종전처럼 quit 플래그를 되돌려 창 닫기 규약을 지킨다.
     const guard = setTimeout(() => {
       if (process.platform === "darwin") app.exit(0);
-      else { quitting = false; void guest?.sync(); }
+      else { quitting = false; rmSync(REOPEN_FILE, { force: true }); void guest?.comeBack(); }
     }, process.platform === "darwin" ? 5_000 : 20_000);
     if (guard.unref) guard.unref();
     return { ok: true };
   } catch (e) {
     if (process.platform === "darwin") rmSync(MAC_UPDATE_HANDOFF_FILE, { force: true });
-    quitting = false; void guest?.sync();
+    quitting = false; rmSync(REOPEN_FILE, { force: true }); void guest?.comeBack();
     const line = `업데이트 적용 실패: ${String(e?.message || e).slice(0, 200)}`;
     logLine({ stream: "raw", line }); updateNote = line; void refreshState();
     return { ok: false, error: line };
@@ -644,8 +660,8 @@ async function applyUpdate() {
 function scheduleAutoApply() {
   if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; }
   // '보고 있나' 는 두 창 다 본다 — 라이블리 화면을 보는 중에 앱이 스스로 재시작하면 안 된다.
-  //  #6707 직접 도는 노드는 앱이 다시 시작해도 그대로지만, 격리 실행의 작업은 앱과 함께 멈춘다. 그동안은 스스로 적용하지 않는다.
-  const now = () => shouldAutoApplyUpdate({ ready: !!updateReady, busy: !!running || !!computerBusy || !!guest?.busy(), windowVisible: anyWindowVisible(), promptsPending: promptsOpen });
+  //  격리 실행의 작업은 앱이 다시 시작하는 동안 켜 둔다(#6922). 켜 둘 수 없는 때만 guest.busy() 가 막는다. 종료를 누르고 남아 있는 앱은 끝날 때 설치한다(autoInstallOnAppQuit).
+  const now = () => shouldAutoApplyUpdate({ ready: !!updateReady, busy: !!running || !!computerBusy || !!guest?.busy() || quitter.staying(), windowVisible: anyWindowVisible(), promptsPending: promptsOpen });
   const ok = now();
   if (!ok) return;
   autoApplyTimer = setTimeout(() => {
@@ -734,6 +750,7 @@ function isMacSigned() {
 //  크기와 자리는 워크스페이스 창과 같다(#6914 원준 2026-12-27 «온보딩이랑 같이 떠야 하는 창인데 너무 이질적») — 두 창이 같은 기록(APP_BOUNDS_FILE)을 쓰므로
 //   로그인이 끝나면 같은 자리에 온보딩이 서고, 로그아웃하면 보던 자리에 이 창이 선다. 맨 윗줄은 테마와 상관없이 뒤 그림의 색이다.
 function showSignIn() {
+  quitter.back();
   if (win && !win.isDestroyed()) {
     if (!win.isVisible()) { try { const b = loadAppBounds(); if (Number.isFinite(b.x)) win.setBounds(b); } catch { /* 자리를 못 맞춰도 창은 연다 */ } }
     win.show(); win.focus(); return win;
@@ -1013,6 +1030,7 @@ function workspaceIdFor(gateway) {
  */
 let enterSeq = 0;
 async function enterWorkspaceInApp(workspaceId, hash = null) {
+  quitter.back();
   if (!hash) hash = takeArmed();   // 앱 주소의 take(#6065) — 계정 홈에서 고른 곳 · 로그인 뒤 여는 곳도 연결 화면으로
   const seq = ++enterSeq;
   const superseded = () => seq !== enterSeq;
@@ -1080,6 +1098,7 @@ async function enterWorkspaceInApp(workspaceId, hash = null) {
  *  갈 화면(해시)이 있으면 그 자리에서 해시만 바꾼다(알림 클릭과 같은 hashNav — 싣는 중이면 다 실린 뒤에).
  */
 async function openWorkspace(workspaceId, hash = null) {
+  quitter.back();
   const to = hash || takeArmed();
   const here = selectedGatewayUrl && enteredWorkspaces.get(selectedGatewayUrl) === String(workspaceId).toLowerCase();
   if (here && appWin && !appWin.isDestroyed() && appLoaded.url === webUiUrl(selectedGatewayUrl)) {
@@ -1392,8 +1411,9 @@ function createAppWindow() {
       },
     });
     // 첫 그림이 준비되면 보인다. 게이트웨이가 느리면 1.5초 뒤엔 빈 창이라도 띄운다(아무것도 안 뜨면 "안 열린다" 로 보인다).
-    const fallback = setTimeout(() => { if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.show(); }, 1500);
-    appWin.once("ready-to-show", () => { clearTimeout(fallback); if (appWin && !appWin.isDestroyed()) appWin.show(); });
+    //  그 사이에 앱을 종료했으면 띄우지 않는다(#6922 — 창 없이 남아 작업만 돌본다).
+    const fallback = setTimeout(() => { if (appWin && !appWin.isDestroyed() && !appWin.isVisible() && !quitter.staying()) appWin.show(); }, 1500);
+    appWin.once("ready-to-show", () => { clearTimeout(fallback); if (appWin && !appWin.isDestroyed() && !quitter.staying()) appWin.show(); });
     // 로그인 창과 같은 수명 규약 — 닫아도 앱은 트레이에 남는다(노드 리모컨이 사라지면 안 된다).
     //  ⌘W(기본 메뉴 Window ▸ Close)도 여기로 온다. 전체화면이면 풀고 숨긴다(#5791 — 안 풀면 까만 화면만 남았다).
     appWin.on("close", (e) => { saveAppBounds(); if (!quitting) { e.preventDefault(); hideWindow(appWin); } });
@@ -1452,6 +1472,7 @@ function createAppWindow() {
  */
 function showApp() {
   if (!signedInOf(state)) return { ok: false, error: "로그인이 필요합니다." };
+  quitter.back();
   const displayGateway = selectedGatewayUrl || state.gatewayUrl;
   const url = selectedGatewayUrl === cloudUrl() ? `${cloudUrl()}/home` : webUiUrl(displayGateway);
   if (!url) return { ok: false, error: "게이트웨이 주소가 없습니다." };
@@ -4139,10 +4160,11 @@ else {
     //  · 로그인됐고 사람이 켰으면 워크스페이스 화면. 로그인 때 자동으로 숨겨 떴으면 트레이만.
     //  이 컴퓨터 설정(CLI·키트·노드)이 끝났는지 · 건너뛰었는지는 창을 고르지 않는다 — 그 화면 안의 «이 컴퓨터 설정» 칸이 말한다.
     //  (종전엔 구 CLI · 키트 없음이면 설치 창이 떴다. 이제 그런 사람도 워크스페이스 화면을 보고, 트레이가 «이 컴퓨터 설정…» 을 권한다.)
-    const first = startupWindow({ signedIn: signedInOf(state), startedHidden });
-    // 업데이트 적용 재시작 — 창에서 적용을 눌렀던 사람에게 창을 되돌려준다(마커는 applyUpdate 가 창이 보일 때만 남긴다). 숨겨 떴어도 연다.
+    // 업데이트 적용 재시작 — 창에서 적용을 눌렀던 사람에게는 창을 되돌려준다(숨겨 떴어도 연다). 창을 닫아 둔 사이에 앱이 스스로 적용했으면 창을 띄우지 않는다(마커는 applyUpdate 가 남긴다).
+    //  적용하지 못하고 남은 오래된 "hidden" 은 따르지 않는다. 사람이 직접 켠 앱이 창 없이 뜨면 안 켜진 것으로 보인다.
     let reopen = false;
-    try { const m = join(LIVELY_DIR, "desktop-reopen"); if (existsSync(m)) { rmSync(m, { force: true }); reopen = true; } } catch { /* noop */ }
+    try { if (existsSync(REOPEN_FILE)) { reopen = readTrim(REOPEN_FILE) !== "hidden"; if (!reopen && Date.now() - statSync(REOPEN_FILE).mtimeMs < REOPEN_HIDDEN_MS) startedHidden = true; rmSync(REOPEN_FILE, { force: true }); } } catch { /* noop */ }
+    const first = startupWindow({ signedIn: signedInOf(state), startedHidden });
     //  앱 주소(lively://open)를 들고 떴으면 창은 그 길이 정한다(routeDeepLink — 그 워크스페이스 · 계정 홈 · 로그인 창) — 여기서 먼저 열면 지난번 곳과 겹친다.
     const link0 = pendingLink || deepLinkFromArgv(process.argv);
     pendingLink = null;
@@ -4176,17 +4198,10 @@ else {
   });
   // ★ 창을 다 닫아도 종료하지 않는다(트레이 상주). 기본 동작(win/linux 종료)을 반드시 덮어야 한다.
   app.on("window-all-closed", () => { /* noop — 트레이로 산다 */ });
-  //  격리 실행(#6707)에서 도는 작업이 있으면 끄기 전에 한 번 묻는다. 컴퓨터를 끄는 중이면 묻지 않는다(실행기가 앱이 사라진 것을 알고 스스로 정리한다).
-  let guestQuit = "", shuttingDown = false;
-  powerMonitor.on("shutdown", () => { shuttingDown = true; });
-  app.on("before-quit", (event) => {
-    if (guestQuit === "done" || !guest?.running()) return;
-    event.preventDefault();
-    if (guestQuit) return;
-    guestQuit = "asking";
-    void guest.quit({ quiet: shuttingDown }).catch(() => true).then((go) => { guestQuit = go ? "done" : ""; if (go) app.quit(); else quitting = false; });
-  });
-  app.on("before-quit", () => { if (guestQuit === "asking") return; quitting = true; if (updateCheckTimer) clearTimeout(updateCheckTimer); aiLoginSlot.abort(); stopFolderWatchers(); });   // 도는 AI 로그인(#6015)은 멈춘다 — 띄운 CLI 와 임시 홈을 남기지 않는다
+  //  격리 실행(#6707)에서 도는 작업이 있으면 끝내지 않고 창만 치운 채 남는다(#6922 — guest-quit.mjs).
+  powerMonitor.on("shutdown", () => quitter.shutdown());
+  app.on("before-quit", (event) => { if (!quitter.before()) event.preventDefault(); });
+  app.on("before-quit", () => { if (quitter.asking()) return; quitting = true; if (updateCheckTimer) clearTimeout(updateCheckTimer); aiLoginSlot.abort(); stopFolderWatchers(); });   // 도는 AI 로그인(#6015)은 멈춘다 — 띄운 CLI 와 임시 홈을 남기지 않는다
   app.on("activate", () => showMain());            // macOS dock 클릭 — 로그인됐으면 워크스페이스 화면, 아니면 로그인 창
   process.on("uncaughtException", (e) => {
     try { dialog.showErrorBox("라이블리", String(e?.stack || e)); } catch { /* 다이얼로그도 못 뜨는 상황 */ }
