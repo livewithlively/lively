@@ -8,7 +8,7 @@ const NOW = Date.UTC(2026, 11, 24, 6), H = 3_600_000;
 const acct = (id: string, provider: Account["provider"] = "anthropic"): Account => ({ kind: "login", provider, id });
 const team = (id: string, o: Partial<Listed> = {}): Listed => ({ ...acct(id), owner: id, ...o });
 interface World {
-  src: Record<string, LoginSource | null>; /** 중앙 로그인을 쓰지 않기로 한 곳에 남아 있는, 그보다 먼저 따로 연결해 둔 것. */ old: string[]; blocks: Record<string, { limitedUntil?: number; refusedAt?: number; again?: boolean }>; refs: Record<string, string | null>;
+  src: Record<string, LoginSource | null>; /** 중앙 로그인을 쓰지 않기로 한 곳에 남아 있는, 그보다 먼저 따로 연결해 둔 것. */ old: string[]; blocks: Record<string, { limitedUntil?: number; refusedAt?: number; plan?: boolean; again?: boolean }>; refs: Record<string, string | null>;
   ready: Record<string, "yes" | "later" | "login">; assigned: Assigned[]; workspace: Listed[]; pref: { default: "claude" | "codex" | null; fallback: boolean }; inactive: string[]; boom: string[];
   /** 로그인을 물은 계정 · 할당을 물은 에이전트. */
   looked: string[]; askedFor: Array<string | null>;
@@ -18,7 +18,7 @@ function world(o: Partial<World> = {}): World & { d: DutyDeps } {
   const of = (a: Account): string => (a.provider === "openai" ? "gpt:" : "") + a.id;
   return Object.assign(w, { d: {
     active: async (m: string) => !w.inactive.includes(m), pref: async () => w.pref, pools: async (k: string | null) => { w.askedFor.push(k); return { assigned: w.assigned, workspace: w.workspace }; },
-    block: async (a: Account) => ({ limitedUntil: w.blocks[of(a)]?.limitedUntil ?? null, refusedAt: w.blocks[of(a)]?.refusedAt ?? null, again: w.blocks[of(a)]?.again ?? false }),
+    block: async (a: Account) => ({ limitedUntil: w.blocks[of(a)]?.limitedUntil ?? null, refusedAt: w.blocks[of(a)]?.refusedAt ?? null, ...(w.blocks[of(a)]?.plan ? { plan: true } : {}), again: w.blocks[of(a)]?.again ?? false }),
     source: async (a: Account, own: boolean) => { w.looked.push(of(a)); if (w.boom.includes(of(a))) throw new Error("못 읽음"); return w.src[of(a)] ?? (own && w.old.includes(of(a)) ? "stored" : null); },
     refOf: async (a: Account) => w.refs[of(a)] ?? null, ready: async (a: Account, src: LoginSource) => { assert.ok(src); return w.ready[of(a)] ?? "yes"; }, now: () => NOW,
   } satisfies DutyDeps });
@@ -105,8 +105,22 @@ test("13 멈춘 까닭 — 로그인한 것이 없으면 null · 기다리면 �
   assert.equal(await stop({}), null);
   assert.deepEqual(await stop({ src: BOTH, blocks: { won: { limitedUntil: NOW + 2 * H }, "gpt:won": { limitedUntil: NOW + H } } }), { code: "limit_reached", message: "쓸 수 있는 AI 계정의 한도가 찼어요.", until: NOW + H, expired: [] });
   assert.equal((await stop({ src: BOTH, blocks: { won: LIMIT }, ready: { "gpt:won": "later" } }))?.code, "unknown");
-  assert.deepEqual(await stop({ src: BOTH, ready: { won: "login", "gpt:won": "login" } }), { code: "login_required", message: "AI 계정의 로그인이 풀렸어요.", until: null, expired: ["won"] });
-  assert.deepEqual((await stop({ src: { ...BOTH, sang: "stored" }, workspace: [team("sang")], ready: { sang: "login" }, blocks: { won: LIMIT, "gpt:won": LIMIT } }))?.expired, ["sang"], "한도와 로그인이 섞이면 로그인 주인도 안다");
+  assert.deepEqual(await stop({ src: BOTH, ready: { won: "login", "gpt:won": "login" } }), { code: "login_required", message: "AI 계정의 로그인이 풀렸어요.", until: null, expired: [{ member: "won", why: "login" }] });
+  assert.deepEqual((await stop({ src: { ...BOTH, sang: "stored" }, workspace: [team("sang")], ready: { sang: "login" }, blocks: { won: LIMIT, "gpt:won": LIMIT } }))?.expired, [{ member: "sang", why: "login" }], "한도와 로그인이 섞이면 로그인 주인도 안다");
+});
+test("13b ★ 구독이 막힌 계정 — 2026-12-28 의 증류는 목록의 첫 계정이 구독 때문에 거절되는데도 매번 그 계정으로만 냈다. 둘째 계정은 멀쩡했다", async () => {
+  const PLAN = { refusedAt: NOW - 1, plan: true }, w = world({ src: { ...BOTH, kim: "stored", sang: "home" }, blocks: { kim: PLAN }, workspace: [team("kim"), team("sang")] });
+  assert.equal(await run(w), "claude:sang kim=plan"); assert.ok(!w.looked.includes("kim"));
+  //  쉬는 시간은 로그인이 풀린 것과 같다 — 10분 뒤 한 번 더, 또 거절되면 여섯 시간.
+  const at = (ago: number, again: boolean) => run(world({ src: BOTH, blocks: { won: { refusedAt: NOW - ago, plan: true, again } } }));
+  assert.deepEqual([await at(LOGIN_RETRY_MS - 1, false), await at(LOGIN_RETRY_MS, false), await at(REFUSED_HOLD_MS - 1, true), await at(REFUSED_HOLD_MS, true)], ["codex:won won=plan", "claude:won", "codex:won won=plan", "claude:won"]);
+});
+test("13c 멈춘 까닭에 구독이 있으면 그렇게 말하고, 주인마다 무엇을 고칠지 안다", async () => {
+  const stop = async (o: Partial<World>) => dutyStop((await pickDuty(world(o).d, ask())).passed), PLAN = { refusedAt: NOW, plan: true };
+  assert.deepEqual(await stop({ src: { won: "stored" }, blocks: { won: PLAN } }), { code: "login_required", message: "AI 계정의 구독을 쓸 수 없어요.", until: null, expired: [{ member: "won", why: "plan" }], plan: true });
+  const both = await stop({ src: { won: "stored", sang: "stored" }, blocks: { won: PLAN }, workspace: [team("sang")], ready: { sang: "login" } });
+  assert.deepEqual([both?.message, both?.expired, both?.plan], ["AI 계정의 로그인이 풀렸거나 구독을 쓸 수 없어요.", [{ member: "sang", why: "login" }, { member: "won", why: "plan" }], true]);
+  const part = await stop({ src: BOTH, blocks: { won: PLAN, "gpt:won": LIMIT } }); assert.deepEqual([part?.code, part?.expired], ["limit_reached", [{ member: "won", why: "plan" }]]);
 });
 test("14 이번 차례에 할 일 — 위탁에 적을 계정과, 요약에 남길 출처(누구의 것인지는 적지 않는다)", async () => {
   const turn = async (o: Partial<World>) => dutyTurn(await pickDuty(world(o).d, ask()));

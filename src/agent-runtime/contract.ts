@@ -435,7 +435,7 @@ export type AvailabilityCode =
   | "ready"
   | "no_account"        // 쓸 수 있는 계정이 없다
   | "use_not_allowed"   // 계정은 있지만 이 요청 · 이 컴퓨터에는 쓸 수 없다
-  | "login_required"    // 계정의 로그인이 풀렸다
+  | "login_required"    // 계정의 로그인이 풀렸거나 구독을 쓸 수 없다. 주인이 고쳐야 한다
   | "limit_reached"     // 사용 한도 · 크레딧이 찼다
   | "unsupported"       // 이 에이전트의 모델에 맞는 계정이 없다
   | "executor_off"      // 에이전트를 띄울 자리가 없는 배포다
@@ -454,7 +454,7 @@ export interface ExecutionAvailability {
 }
 
 /** 지금 그 계정의 형편 — ready 가 아니면 다음 계정으로 넘어간다. */
-export interface AccountStateView { code: "ready" | "none" | "changed" | "login" | "limit" | "failed" | "unknown"; until: string | null }
+export interface AccountStateView { code: "ready" | "none" | "changed" | "login" | "plan" | "limit" | "failed" | "unknown"; until: string | null }
 export interface AgentAccountEntry {
   account: AiAccountRef;
   /** 로그인한 사람. 워크스페이스에 바로 등록한 로그인과 API 키는 null. */

@@ -83,6 +83,7 @@ eq([M.accountSteps(null).length, hurt[1].lines.every((l) => l.id)], [3, true], "
 const V = await import(pathToFileURL(join(root, "public/app/lib/ai-account-pane-view.js")).href), seen = (o) => ({ kind: "login", provider: "anthropic", owner_name: "유하나", name: null, ...o });
 eq([V.runAccountText({ ...seen(), why: "requester", passed: [] }), V.runAccountText({ ...seen(), why: "assigned", passed: [] }), V.runAccountText({ ...seen({ owner_name: null, name: "운영팀 Max" }), why: "workspace", passed: [] }), V.runAccountText({ ...seen({ provider: "openai", owner_name: "유두리" }), why: "workspace", passed: [{ ...seen(), code: "limit", until: null }] }), V.runAccountText({ ...seen({ kind: "key", owner_name: null }), why: "workspace", passed: [] }), V.runAccountText(undefined)],
   ["유하나 님의 Claude · 요청한 사람의 계정", "유하나 님의 Claude · 할당된 계정", "운영팀 Max · 워크스페이스 계정", "유두리 님의 ChatGPT · 유하나 님의 Claude 한도 초과", "API 키 · 쓸 수 있는 구독 없음", null], "N1 실행이 쓴 계정과 까닭 — 앞 차례가 막혀 넘어왔으면 그것을 말한다");
+eq(V.runAccountText({ ...seen({ provider: "openai", owner_name: "유두리" }), why: "workspace", passed: [{ ...seen(), code: "plan", until: null }] }), "유두리 님의 ChatGPT · 유하나 님의 Claude 구독을 쓸 수 없음", "N1b ★ 앞 계정의 구독이 막혀 넘어왔으면 그것을 말한다 — 로그인이 만료됐다고 하지 않는다");
 eq([V.countText(5000000), V.countText(200000000), V.countText(12345)], ["500만", "2억", "12,345"], "N2 큰 수를 읽는 글");
 
 // ── 조사 ──

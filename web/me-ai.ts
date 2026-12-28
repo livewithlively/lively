@@ -239,7 +239,7 @@ function headlessParts(h: any, reload: () => void, ctx: HeadlessCtx = { runnerIs
   const st = fail
     ? { text: '멈춤', cls: 'pill pill-warn', tip: String(fail.message || '') + (fail.reason === 'auth_failure'
       //  #1675 의 안내를 잇는다 — 내 PC(노드)의 로그인으로 돈 작업이었다면 여기서 다시 연결해도 그 PC 는 그대로다.
-      ? ' 내 PC(노드)에서 돈 작업이었다면 그 PC 에서 Claude 로그인을 다시 하셔야 합니다(이 표시는 30일 뒤 사라집니다). 멈춘 예약은 자동화에서 다시 켜세요.'
+      ? (fail.plan ? '' : ' 내 PC(노드)에서 돈 작업이었다면 그 PC 에서 Claude 로그인을 다시 하셔야 합니다(이 표시는 30일 뒤 사라집니다).') + ' 멈춘 예약은 자동화에서 다시 켜세요.'
       : '') }
     : h.connected
       ? { text: '연결됨', cls: 'pill pill-ok', tip: '자료 수집과 정리에 이 계정을 씁니다. 로그인 정보가 저장되어 있습니다. 인증에 실패하면 여기에 \'멈춤\'이 표시됩니다.' }

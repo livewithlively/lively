@@ -159,11 +159,12 @@ async function PAGE_MAIN() {
   const kept = (s) => { s.ai.mine[0].via = "stored"; s.ai.mine[1].via = "stored"; };
   await step("stored", async () => { await scene(kept); const r = { subs: subs("내 계정"), m: [await pickMenu("a:" + C), await pickMenu("a:" + G)] }; document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); await pickMenu("a:" + C, "계정 바꾸기"); await sleep(200); r.change = [...calls]; await scene((s) => { kept(s); s.ai.mine[1].state = "login"; }); byText("다시 로그인").click(); await sleep(200); r.again = [...calls]; await scene((s) => { kept(s); s.noMail = true; }); r.noMail = subs("내 계정"); await scene((s) => { kept(s); s.workDown = true; }); r.down = subs("내 계정"); return r; });
   await step("toCentral", async () => { const MOVE = "중앙 컴퓨터의 로그인으로 바꾸기"; await scene((s) => { kept(s); s.ai.mine[0].shared = true; }); await pickMenu("a:" + C, MOVE); const b = box(), before = calls.length; await press("바꾸기", 400); const one = [...calls], open = !!box(); await scene((s) => { kept(s); s.ai.mine[0].agents = []; }); await pickMenu("a:" + C, MOVE); const plain = box().t; await scene((s) => { kept(s); s.workDown = true; }); const down = await pickMenu("a:" + C); await scene((s) => { kept(s); s.accounts[0].loggedIn = null; }); return { b, before, one, open, plain, down, unsure: await pickMenu("a:" + C) }; });
+  await step("ended", async () => { await scene((s) => { s.ai.mine[0].state = "plan"; s.ai.workspace[0].state = "plan"; }); const mine = rowsOf("내 계정")[0], bl = blue(), m = await pickMenu("a:" + C); document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); await scene((s) => { s.ai.workspace[0].state = "plan"; s.ai.workspace.push(acc("openai", "me", { shared: true })); }, "workspace"); return { mine, bl, m, ws: rowsOf("워크스페이스 계정").slice(0, 3), over: over() }; });
   const off = (state, needed) => (s) => { s.work.session_login_allowed = false; s.work.separate_login = { state, needed }; s.work.mine.spares = []; }, OWN = "자료 정리용 로그인", ownRow = () => (rowsOf("내 계정") || []).find((x) => x.n === OWN) || null;
   await step("separate", async () => { const r = {}, see = async (k, edit) => { await scene(edit); r[k] = ownRow(); };
     await see("allowed"); await see("none", off("none", true)); r.rows = rowsOf("내 계정").map((x) => x.n); r.over = over(); r.small = small(); r.blue = blue();
     byText("로그인", $$("li", sec("내 계정")).find((l) => txt(l.querySelector("b")) === OWN)).click(); await sleep(50); r.choose = box(); r.before = [...calls]; await press("ChatGPT"); r.calls = [...calls]; r.b = box(); await press("취소"); r.left = calls.slice(r.calls.length); r.focus = document.activeElement.dataset.f;
-    await see("expired", off("expired", true)); await see("notMine", off("none", false)); await see("covered", (s) => { off("none", true)(s); s.work.mine.spares = [SM]; }); await see("coveredOut", (s) => { off("none", true)(s); s.work.mine.spares = [SM]; s.ai.workspace[0].state = "limit"; });
+    await see("expired", off("expired", true)); await see("plan", off("plan", true)); await see("notMine", off("none", false)); await see("covered", (s) => { off("none", true)(s); s.work.mine.spares = [SM]; }); await see("coveredOut", (s) => { off("none", true)(s); s.work.mine.spares = [SM]; s.ai.workspace[0].state = "limit"; });
     await see("down", (s) => { off("none", true)(s); s.workDown = true; }); await see("old", (s) => { off("none", true)(s); delete s.work.separate_login; }); return r; });
   await step("offMenu", async () => { await scene((s) => { kept(s); s.work.session_login_allowed = false; }); return pickMenu("a:" + C); });
   const SW = () => pane().querySelector('[data-f="fall"]'), noFall = (s) => { s.work.mine.fallback = false; };
@@ -178,6 +179,7 @@ async function PAGE_MAIN() {
     r.allOut = await duty((s) => { dead(s.work); s.ai.workspace[0].state = "limit"; }); r.over = over();
     r.limit = await duty((s) => { dead(s.work, use("limit", new Date(2099, 11, 24, 9).toISOString())); s.ai.workspace = []; });
     r.none = await duty((s) => { dead(s.work, { ...use("none"), key: null }); s.ai.workspace = []; });
+    r.plan = await duty((s) => { dead(s.work, use("plan")); s.ai.workspace = []; });
     r.others = await duty((s) => { dead(s.work); s.work.team[0].spares = []; });
     r.old = await duty((s) => { dead(s.work); delete s.work.team[0].spares; });
     r.blind = await duty((s) => { dead(s.work); s.aiDown = true; });
@@ -273,6 +275,10 @@ for (const [i, size] of SIZES.entries()) {
     const [c, x] = r.again; eq(c.r, row("Claude", "로그인 만료", "다시 로그인", "관리")); eq(c.bl, 1); assert.ok(!c.m.includes("에이전트에 할당") && !c.m.includes("워크스페이스 계정으로 승격") && !c.m.includes("계정 바꾸기")); eq(c.c, ['/me/ai-login/start {"harness":"claude","restart":true}']);
     eq(x.c, [`${AC}/login/start {"harness":"claude","restart":false,"provider":"anthropic","id":"${X}"}`]); eq(x.end, [`${AC}/login/cancel {"harness":"claude","provider":"anthropic","id":"${X}"}`]);
   });
+  T("A14b ★ 구독을 쓸 수 없음 — 다시 로그인하라고 하지 않고 까닭을 그대로 보여 준다. 워크스페이스 계정에서는 다음 순위가 «사용 중» 이다", () => {
+    const o = r.ended; eq(o.mine, row("Claude", "구독을 쓸 수 없음", "관리")); eq(o.bl, 0); assert.ok(o.m.includes("계정 바꾸기") && o.m.includes("로그아웃"), JSON.stringify(o.m));
+    eq(o.ws, [row("상민님의 Claude", "구독을 쓸 수 없음", "관리"), row("API 키", "사용 중", "관리"), row("원준님의 ChatGPT", null, "관리")]); assert.ok(o.over <= 0);
+  });
   T("A15 승격 · 할당한 뒤 계정이 바뀌었으면 다시 누르게 한다", () => { eq(r.moved.r[0], row("Claude", "계정이 바뀜 · 다시 승격 필요", "다시 승격", "관리")); eq(r.moved.r[1], row("ChatGPT", "계정이 바뀜 · 지피에 다시 할당 필요", "다시 할당", "관리")); eq(r.moved.b.options, ["지피"]); });
   T("A16 워크스페이스 계정(관리자) — 누구의 어느 AI · 키의 하루 한도 · 차례", () => {
     eq(r.ws.all, ["워크스페이스 계정", "자료 정리 담당"]); eq(r.ws.rows.slice(0, 2), [row("상민님의 Claude", "사용 중", "관리"), row("API 키", null, "관리")]); eq(r.ws.subs, ["1순위", "2순위 · 앱마다 하루 500만 토큰까지"]); eq(r.ws.m, [["순서 내리기", "목록에서 빼기"], ["순서 올리기", "키 바꾸기", "키 지우기"]]); eq(r.ws.foot, ["내 계정 승격"]);
@@ -312,7 +318,7 @@ for (const [i, size] of SIZES.entries()) {
   });
   T("P21 ★ 중앙 로그인을 자료 정리에 쓰지 않는 곳에서만 — 따로 로그인할 자리가 «내 계정» 에 한 줄로 보이고, 그 로그인만 새로 한다", () => {
     const s = r.separate, none = row("자료 정리용 로그인", "로그인 안 됨", "로그인"); eq(s.allowed, null, "보통은 없다"); eq(s.none, none); eq(s.rows, ["Claude", "ChatGPT", "예비 Max", "자료 정리용 로그인", null], "계정들 아래 · [계정 추가] 위");
-    eq(s.expired, row("자료 정리용 로그인", "로그인 만료", "로그인")); eq(s.notMine, null, "내 이름으로 도는 일이 없으면 묻지 않는다"); eq(s.covered, null, "이어서 쓸 워크스페이스 계정이 있으면 멈추지 않는다"); eq(s.coveredOut, none, "그것도 한도면 말한다"); eq([s.down, s.old], [null, null], "읽지 못했거나 옛 서버");
+    eq(s.expired, row("자료 정리용 로그인", "로그인 만료", "로그인")); eq(s.plan, row("자료 정리용 로그인", "구독을 쓸 수 없음", "로그인")); eq(s.notMine, null, "내 이름으로 도는 일이 없으면 묻지 않는다"); eq(s.covered, null, "이어서 쓸 워크스페이스 계정이 있으면 멈추지 않는다"); eq(s.coveredOut, none, "그것도 한도면 말한다"); eq([s.down, s.old], [null, null], "읽지 못했거나 옛 서버");
     eq(s.choose.bs, ["취소", "Claude", "ChatGPT"]); eq(s.before, []); eq(s.calls, ['/me/headless-login/start {"harness":"codex","restart":true}'], "중앙 컴퓨터의 로그인을 시작하지 않는다"); eq(s.focus, "own"); assert.ok(s.over <= 0 && s.blue <= 1); eq(s.small, []);
     assert.ok(!r.offMenu.includes("중앙 컴퓨터의 로그인으로 바꾸기"), "그리로 바꾸면 자료 정리가 멈춘다"); assert.ok(r.offMenu.includes("로그아웃"));
   });
@@ -321,7 +327,7 @@ for (const [i, size] of SIZES.entries()) {
   });
   T("P10 ★ 담당의 로그인 문제는 이어서 쓸 수 있는 워크스페이스 계정이 하나도 없을 때만 말한다 — API 키는 이 일에 쓰지 않는다", () => {
     const t = r.trouble, st = (x) => x.map((y) => [y.n, y.st]); eq(st(t.covered), [["상민님", null]]); eq(st(t.keyOnly), [["상민님", "로그인 만료"]]); eq(st(t.allOut), [["상민님", "로그인 만료"]]);
-    eq(st(t.limit), [["상민님", "한도 초과 · 12월 24일 오전 9시에 풀림"]]); eq(st(t.none), [["상민님", "로그인 안 됨"]]); eq(st(t.others), [["상민님", "로그인 만료"]], "★ 쓸 수 있는 로그인이 있어도 이 사람의 일로는 갈 수 없는 것이면 말한다"); eq(st(t.old), [["상민님", "로그인 만료"]], "옛 서버"); eq(st(t.blind), [["상민님", "로그인 만료"]], "워크스페이스 계정을 읽지 못했으면 아는 것을 말한다"); eq(st(t.fine), [["상민님", null]]);
+    eq(st(t.limit), [["상민님", "한도 초과 · 12월 24일 오전 9시에 풀림"]]); eq(st(t.none), [["상민님", "로그인 안 됨"]]); eq(st(t.plan), [["상민님", "구독을 쓸 수 없음"]]); eq(st(t.others), [["상민님", "로그인 만료"]], "★ 쓸 수 있는 로그인이 있어도 이 사람의 일로는 갈 수 없는 것이면 말한다"); eq(st(t.old), [["상민님", "로그인 만료"]], "옛 서버"); eq(st(t.blind), [["상민님", "로그인 만료"]], "워크스페이스 계정을 읽지 못했으면 아는 것을 말한다"); eq(st(t.fine), [["상민님", null]]);
   });
   T("P11 일부 작업만 다른 사람 — 그 줄에 적는다", () => { eq(r.partial.rows, [row("원준님", null), row("상민님", null)]); eq(r.partial.subs, ["일부 작업"]); });
   T("P12 쓸 로그인이 하나도 없으면 «내 계정» 으로 보낸다 — 서버를 부르지 않는다", () => { eq(r.noLogin.before, [row("정하지 않음", null, "내가 맡기")]); eq([r.noLogin.sel, r.noLogin.calls, r.noLogin.ask, r.noLogin.say], ["내 계정", [], 0, true]); eq(r.noLogin.focus, "tab:mine"); });

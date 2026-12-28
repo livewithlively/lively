@@ -17,7 +17,7 @@ interface World {
   rows: AccountRow[]; assigned: AssignedRow[]; old: OldChoice | null; keys: Record<string, boolean>; active: Set<string>; seats: Set<string>;
   key: { has: boolean; since: number | null }; daily: number | null;
   /** 로그인이 없는 id · 지금 로그인의 표지 · 실행이 남긴 막힘 · 읽다가 던질 것 · 로그인을 물은 차례. */
-  out: Set<string>; refs: Record<string, string>; blocks: Record<string, { limitedUntil?: number; refusedAt?: number }>; boom: Set<string>; asked: string[];
+  out: Set<string>; refs: Record<string, string>; blocks: Record<string, { limitedUntil?: number; refusedAt?: number; plan?: true }>; boom: Set<string>; asked: string[];
 }
 function world(o: Partial<World> = {}): World & { p: AccountPicker } {
   const w: World = { rows: [], assigned: [], old: null, keys: {}, active: new Set(["me", "other", "boss"]), seats: new Set(), key: { has: true, since: null }, daily: null, out: new Set(), refs: {}, blocks: {}, boom: new Set(), asked: [], ...o };
@@ -27,7 +27,7 @@ function world(o: Partial<World> = {}): World & { p: AccountPicker } {
     workspaceKey: async () => w.key, dailyLimitUntil: async () => w.daily,
     loggedIn: async (a) => { w.asked.push(accountId(a)); if (w.boom.has(a.id)) throw new Error("못 읽음"); return !w.out.has(a.id); },
     refOf: async (a) => { if (w.boom.has("ref:" + a.id)) throw new Error("못 읽음"); return w.refs[a.id] ?? null; },
-    block: async (a) => ({ limitedUntil: w.blocks[accountId(a)]?.limitedUntil ?? null, refusedAt: w.blocks[accountId(a)]?.refusedAt ?? null }), now: () => NOW,
+    block: async (a) => ({ limitedUntil: w.blocks[accountId(a)]?.limitedUntil ?? null, refusedAt: w.blocks[accountId(a)]?.refusedAt ?? null, ...(w.blocks[accountId(a)]?.plan ? { plan: true } : {}) }), now: () => NOW,
   });
   return Object.assign(w, { p });
 }
@@ -69,9 +69,11 @@ await t("6 할당은 그 에이전트에만 · 새로 할당했으면 예전 지
 await t("7 ★ 할당 · 승격한 뒤 다른 계정으로 바꿔 로그인했으면 쓰지 않는다 · 표지를 못 읽으면 확인하지 못한 것이다 · 표지를 안 남긴 것은 묻지 않는다", async () => {
   const w = world({ key: { has: false, since: null }, assigned: [given(login("other"), "other", "r1")], refs: { other: "r1" } });
   assert.equal(await used(w, { asker: none }), "assigned:other");
-  w.refs["other"] = "r2"; const moved = await w.p.pick(q({ asker: none })); assert.equal(moved.refusal!.code, "login_required"); assert.deepEqual(moved.expired, ["other"], "다시 로그인하거나 할당할 사람"); assert.doesNotMatch(JSON.stringify(moved.refusal), /other/);
+  w.refs["other"] = "r2"; const moved = await w.p.pick(q({ asker: none })); assert.equal(moved.refusal!.code, "login_required"); assert.deepEqual(moved.expired, [{ member: "other", why: "login" }], "다시 로그인하거나 할당할 사람"); assert.doesNotMatch(JSON.stringify(moved.refusal), /other/);
   delete w.refs["other"]; assert.equal((await w.p.pick(q({ asker: none }))).refusal!.code, "unknown"); w.boom.add("ref:other"); assert.equal((await w.p.pick(q({ asker: none }))).refusal!.code, "unknown");
   w.assigned = [given(login("other"), "other")]; assert.equal(await used(w, { asker: none }), "assigned:other");
+  //  구독이 막힌 계정의 주인도 고칠 사람이다(#6830).
+  w.blocks[accountId(login("other"))] = { refusedAt: NOW, plan: true }; assert.deepEqual((await w.p.pick(q({ asker: none }))).expired, [{ member: "other", why: "plan" }]); w.blocks = {};
   //  주인 본인의 요청에는 할당이 아니라 자기 계정으로 쓴다 — 표지와 상관없다.
   w.assigned = [given(login("me"), "me", "old")]; w.refs["me"] = "new"; assert.equal(await used(w), "requester:me");
 });

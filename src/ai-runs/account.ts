@@ -3,7 +3,7 @@
 //    누가 시켰는지 모르는 앱 서버의 호출은 구성원이 아닌 사람의 요청으로 본다 — API 키만 쓴다.
 //  · 자리 — 앱 화면을 쓰는 본인의 로그인은 지금처럼 그 사람의 홈에서 돈다. 그 밖의 로그인(본인의 것이라도 홈에 없으면)은 접근 토큰만 빌려 홈 없는 자리에서 돈다(lent). 계정 주인의 홈 · 파일 · 연결한 앱은 붙지 않는다.
 //  · 짧은 호출(단발)은 API 키가 있으면 키를 먼저 쓴다 — 키는 프록시로 1~2초에 답하고, 구독은 작업 컨테이너를 띄워야 한다(KEY_FIRST).
-import { accountId, type Asker, type Listed, type Refusal } from "../ai-accounts/choose.js";
+import { accountId, type Asker, type Listed, type Refusal, type StuckOwner } from "../ai-accounts/choose.js";
 import type { AccountNote, AccountPicker } from "../ai-accounts/pick.js";
 import type { AiAccount, RunKind, SessionTie } from "./plan.js";
 
@@ -36,7 +36,7 @@ export function askerOfRun(who: RunWho, f: { active: boolean; alone: boolean; ti
   return alone ? { kind: "none" } : { kind: "person", memberId: who.member };
 }
 
-export async function chooseRunAccount(picker: AccountPicker, q: ChooseInput): Promise<ChosenAccount | { refusal: Refusal; /** 로그인이 풀린 계정의 주인들 — 알림에만 쓴다. */ expired: string[] }> {
+export async function chooseRunAccount(picker: AccountPicker, q: ChooseInput): Promise<ChosenAccount | { refusal: Refusal; /** 주인이 고쳐야 하는 계정의 주인들 — 알림에만 쓴다. */ expired: StuckOwner[] }> {
   const keyOk = q.keys && (q.kind === "single" ? !q.carry : q.surface.jobs), lend = q.surface.jobs && q.surface.homeless && q.projectId === null;
   const ask = { asker: q.asker, agentKey: null, provider: "anthropic" as const, ...(q.tried ? { tried: q.tried } : {}) };
   const first = q.kind === "single" && keyOk ? await picker.pick({ ...ask, usable: (x) => x.kind === "key" }) : null;

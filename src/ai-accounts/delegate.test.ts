@@ -24,6 +24,7 @@ test("M1 · M9 잘 끝났거나 계정 탓이 아닌 실패면 넘어가지 않�
 test("M2 · M3 ★ 도구를 하나도 쓰지 못하고 한도나 로그인 때문에 끝났으면 넘어간다 — 한도는 풀리는 때를 남긴다", () => {
   assert.deepEqual(moveCause({ block: LIMIT, tools: 0, summary: "You've hit your usage limit" }), { code: "limit", until: new Date(UNTIL).toISOString() });
   assert.deepEqual(moveCause({ block: REFUSED, tools: 0, summary: "401" }), { code: "login", until: null });
+  assert.deepEqual(moveCause({ block: { ...REFUSED, plan: true }, tools: 0, summary: "구독을 쓸 수 없음" }), { code: "plan", until: null });
 });
 test("M5 ★ 도구를 하나라도 쓴 뒤에 끊겼으면 넘어가되 «일을 하다 끊겼다»고 적는다 — 다음 판이 처음부터 되풀이하지 않게", () => {
   assert.deepEqual(moveCause({ block: LIMIT, tools: 1, summary: "You've hit your usage limit" }), { code: "limit", until: new Date(UNTIL).toISOString(), midway: true });
@@ -47,6 +48,7 @@ test("R1 ★ 시작도 못 한 판만 있으면 안내가 없다 — 받은 지�
 test("R2 ★ 일을 하다 끊겼으면 까닭 · 앞 대화의 기록 자리 · 되풀이하지 말 것을 알려 준다 — 하네스마다 기록의 자리가 다르다", () => {
   const codex = resumeNote([mv({ midway: true, conversation: ID1 })], "codex")!, claude = resumeNote([mv({ code: "login", midway: true, conversation: ID1 })], "claude")!;
   assert.match(codex, /한도가 차서/); assert.ok(codex.includes(`$HOME/.codex/sessions/*/*/*/rollout-*-${ID1}.jsonl`)); assert.match(codex, /되풀이하지 마세요/);
+  assert.match(resumeNote([mv({ code: "plan", midway: true, conversation: ID1 })], "claude")!, /구독을 쓸 수 없게 되어 멈췄습니다/);
   assert.match(claude, /로그인이 끊겨서/); assert.ok(claude.includes(`\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/*/${ID1}.jsonl`)); assert.ok(!claude.includes(".codex"));
 });
 test("R3 ★ 여러 번 끊겼으면 끊긴 대화를 모두 적는다 — 시작도 못 한 판은 적지 않는다", () => {

@@ -245,6 +245,23 @@ t("F4c 자격 실패는 고칠 것을 말한다 — 구독이면 로그인, API 
   assert.match(outcome(poor, "api_key").error!, /^AI 연결 필요 — 워크스페이스 API 키의 크레딧/);
   assert.equal(outcome(rep({ result: res({}) }), "api_key").status, "done");
 });
+t("★ F4d 구독을 쓸 수 없는 것은 로그인과 다르게 말한다 — 다시 로그인해도 풀리지 않는다(#6830)", () => {
+  //  2.1.273(운영의 샌드박스) · 2.1.358(개인 · 팀 · 계정 제한) · codex 0.180.0 이 실제로 쓰는 말.
+  const plan = [
+    "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access",
+    "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)",
+    "Claude Code can\u2019t use your Claude subscription, usually because your organization's payment is past due, its plan has ended, or you don't have a seat that includes Claude Code",
+    "Your organization doesn't allow Claude Code for this account. Ask an admin of your organization, or sign in with a different account (claude auth login).",
+    "To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.",
+  ];
+  for (const text of plan) for (const r of [rep({ result: res({ is_error: true, text }) }), rep({ exit_code: 1, stderr_tail: text })]) {
+    const o = outcome(r); assert.equal(o.status, "failed"); assert.match(o.error!, /^AI 연결 필요 — .*구독을 쓸 수 없습니다/, text); assert.doesNotMatch(o.error!, /로그인|Claude/);
+  }
+  assert.equal(outcome(rep({ result: res({ text: plan[0]! }) })).status, "done", "답을 낸 실행은 그 말을 옮겨 적었을 뿐이다");
+  //  키가 막힌 것은 구독이 아니다 — 새 키를 등록해야 한다.
+  for (const text of ["Your organization has disabled API key authentication · Use a Claude subscription", "Your ANTHROPIC_API_KEY belongs to a disabled organization · Update or unset the environment variable", "This organization has been disabled."])
+    assert.match(outcome(rep({ result: res({ is_error: true, text }) }), "api_key").error!, /^AI 연결 필요 — 워크스페이스 API 키가 맞지 않/, text);
+});
 t("F6 result 없음 · 자격과 무관한 stderr → failed(종료코드 · stderr 꼬리)", () => {
   const o = outcome(rep({ exit_code: 137, signal: "SIGKILL", stderr_tail: "a\nb\nsegfault" }));
   assert.equal(o.status, "failed");

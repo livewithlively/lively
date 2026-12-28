@@ -448,6 +448,7 @@ const onCodexEvent = (e) => {
     const message = String(e.error?.message || e.message || "");
     if (/usage_limit_reached|hit your .*limit|usage limit|quota exceeded/i.test(message)) codexFailure = "ChatGPT 사용 한도 초과";
     if (/unauthorized|invalid[_ ]token|authentication failed|login required/i.test(message)) codexFailure = "AI 연결 필요 — ChatGPT";
+    if (/to use codex with your chatgpt plan/i.test(message)) codexFailure = message.slice(0, 300);   // 구독이 없다는 말은 그대로 넘긴다 — 게이트웨이가 로그인과 가른다(plan.PLAN_FAIL_RE)
   }
   if (e.type === "turn.completed") {
     last = { result: codexText, is_error: false, usage: e.usage, num_turns: 1 };

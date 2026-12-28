@@ -21,7 +21,7 @@ import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { sendBoxAlert } from "../ops/alerts.js";
 import { perTenantState } from "../org/tenant-context.js";
-import type { AuthFailure } from "./task-failure.js";
+import { isPlanFailure, type AuthFailure } from "./task-failure.js";
 
 /**
  * 같은 자격에 대한 알림 쿨다운(ms). 증류 크론은 한 주기에 9레인이 **동시에** 죽는다 — 쿨다운이 없으면
@@ -376,8 +376,10 @@ export async function handleAuthFailure(
         title: `헤드리스 자격 실패 — ${ctx.requester}`,
         text:
           `위탁 #${ctx.taskId} 이(가) **${ctx.auth.label}** 로 실패했습니다. ${what}\n`
-          + `조치: ${ctx.requester} 님이 환경설정 ▸ AI 계정 ▸ «내 계정» 에서 다시 로그인하게 한 뒤, 관리탭에서 ${reenable}${particle(reenable, "을", "를")} 다시 켜세요.`
-          + ` 다시 로그인하기 전까지는 재시도해도 같은 결과입니다.\n`
+          + (isPlanFailure(ctx.auth.label)
+            ? `조치: ${ctx.requester} 님이 구독이 끝났거나 결제가 밀렸는지, 조직에서 사용을 껐는지 확인하거나 환경설정 ▸ AI 계정 ▸ «내 계정» 에서 다른 계정으로 로그인하게 한 뒤, 관리탭에서 ${reenable}${particle(reenable, "을", "를")} 다시 켜세요. 그 전까지는 재시도해도 같은 결과입니다.\n`
+            : `조치: ${ctx.requester} 님이 환경설정 ▸ AI 계정 ▸ «내 계정» 에서 다시 로그인하게 한 뒤, 관리탭에서 ${reenable}${particle(reenable, "을", "를")} 다시 켜세요.`
+              + ` 다시 로그인하기 전까지는 재시도해도 같은 결과입니다.\n`)
           + `판정 근거: ${ctx.auth.evidence}`,
         detail: {
           task_id: ctx.taskId, requester: ctx.requester, cron_job: ctx.cronJobId, lane,

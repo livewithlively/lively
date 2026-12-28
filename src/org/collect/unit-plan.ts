@@ -17,7 +17,7 @@
 //   (공개 채널=모두 · DM=나만)은 서버가 연 목록만 쓴다(리뷰 2026-10-16 B2).
 //
 //  설계 정본: 지식 connect-collect-tobe-claude-connector-4213 §2. 사양·엣지 표: as-built 지식 «수집 단위 표».
-import { detectAuthFailure } from "../../node/task-failure.js";
+import { detectAuthFailure, isPlanFailure } from "../../node/task-failure.js";
 import { COLLECT_PROVIDERS, isCollectProvider, type CollectProvider } from "./run-provider.js";
 
 export const COLLECT_ROUTES = ["lively_collector", "member_ai", "liv_direct"] as const;
@@ -274,6 +274,8 @@ export interface NoticeTarget {
   kind: "login" | "connector";
   connector: string;
   unit_ids: number[];
+  /** 거절된 까닭이 구독이다(#6830) — 다시 로그인해도 풀리지 않는다. */
+  plan?: true;
 }
 
 /**
@@ -293,7 +295,7 @@ export function noticeTargets(plans: readonly UnitPlan[], idx: HealthIndex, prov
     if (h && h.notified_at != null && h.notified_at >= h.since) continue;
     const kind = first.state === "login_broken" ? "login" : "connector";
     const k = `${first.member_id}\u0000${kind}\u0000${connectorKey(first.connector)}`;
-    const t = out.get(k) ?? { member_id: first.member_id, kind, connector: first.connector, unit_ids: [] };
+    const t = out.get(k) ?? { member_id: first.member_id, kind, connector: first.connector, unit_ids: [], ...(kind === "login" && isPlanFailure(h?.reason) ? { plan: true as const } : {}) };
     t.unit_ids.push(p.unit_id);
     out.set(k, t);
   }

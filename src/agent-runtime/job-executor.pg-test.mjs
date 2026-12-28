@@ -24,7 +24,7 @@ const svc = await import(`${DIST}/agent-jobs/service.js`);
 const { hashProxyToken } = await import(`${DIST}/ai-runs/live.js`);
 const { nodePaneView } = await import(`${DIST}/agent-jobs/launch-node.js`);
 const { CONFIG_DIR_PLACEHOLDER, JOB_DIR_PLACEHOLDER, WORK_DIR_PLACEHOLDER } = await import(`${DIST}/agent-jobs/runner.js`);
-const { usedTools } = await import(`${DIST}/agent-jobs/plan.js`);
+const { usedTools, PLAN_STOPPED } = await import(`${DIST}/agent-jobs/plan.js`);
 const { DEFAULT_AGENT_JOB_POLICY } = await import(`${DIST}/org/policies/agent-job-policy.js`);
 const X = await import(`${DIST}/agent-runtime/examples.js`);
 const { U1, U2, D1, KEY_D1, KEY_T2 } = X;
@@ -281,6 +281,12 @@ const T = {
   async "A9 로그인 때문에 못 돌았다 — 공용 키면 키를, 구독이면 로그인을 말한다"() {
     const of = (account_kind) => outcomeOfJob({ status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다", result: { text: "Not logged in · Please run /login", is_error: true }, ended_at: new Date().toISOString(), account_kind }); const k = of("api_key"), m = of("subscription");
     return [k.code === "login_required" && m.code === "login_required" && /API 키/.test(k.message) && !/로그인/.test(k.message) && /로그인/.test(m.message) && !/login|Claude/.test(k.message + m.message), { k, m }];
+  },
+  async "A9b ★ 구독을 쓸 수 없어 못 돌았다 — 로그인이 아니라 구독이라고 말하고, 그 계정에 까닭을 적고 다음 계정으로 잇는다"() {
+    const OFF = "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access", m = outcomeOfJob({ status: "failed", error: PLAN_STOPPED, result: { text: OFF, is_error: true }, ended_at: new Date().toISOString(), account_kind: "subscription" });
+    const w = world({ key: false }); await w.pool("s1", "s2"); const r = await w.say("해 줘"); await w.result(await w.boot(r.runId), OFF, { error: true, steps: [] }); const js = await w.jobsOf(r.runId), b = await acct.blockOf({ kind: "login", provider: "anthropic", id: "s1" });
+    await w.result(await w.boot(r.runId), OFF, { error: true, steps: [] }); const e = w.last(r.runId);
+    return [m.code === "login_required" && /구독을 쓸 수 없어요/.test(m.message) && !/로그인|Claude/.test(m.message) && J(js.map((j) => j.account_member)) === J(["s1", "s2"]) && b.plan === true && e.kind === "failed" && e.payload.code === "login_required" && /구독을 쓸 수 없어요/.test(e.payload.message) && !/로그인이 풀렸/.test(e.payload.message), { m, js: js.map((j) => [j.account_member, j.error]), b, e }];
   },
   async "A8 있다던 로그인을 막상 못 빌리면 띄우지 않고 까닭을 말하며, 갱신하는 중이면 잠시 뒤 다시 한다"() {
     const w = world({ key: false }); await w.member(); w.lease = "none"; const r = await w.say("해 줘"); const e = w.last(r.runId); w.lease = "pending"; const b = await w.say("다시"); const n0 = (await w.jobsOf(b.runId)).length; const st = (await rows(`SELECT state FROM org_agent_run WHERE id=$1`, [b.runId.slice(1)]))[0].state;

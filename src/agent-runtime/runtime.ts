@@ -13,6 +13,7 @@ import {
   type OutboundEvent, type OutboundPayloads, type PolicyInput, type PolicyPort, type ProgressStage, type ReceiveResult, type RefusalCode, type Requester, type RuntimePort, type TextPayload,
   type WorkRequest, type WorkResult, type WorkTrigger,
 } from "./contract.js";
+import type { StuckOwner } from "../ai-accounts/choose.js";
 import type { Judged } from "./account.js";
 import { sameAccount } from "./account-plan.js";
 import type { Stranded } from "./run-guard.js";
@@ -35,7 +36,7 @@ export interface RuntimeDeps {
   /** 요청자가 아니어도 이 실행을 멈출 수 있는 사람인가(그 에이전트의 책임자 · 관리자). 잠금을 쥔 연결(db)로 읽는다. */
   isManager(db: Db, memberId: string, agentKey: string | null): Promise<boolean>;
   /** 볼 자리가 없는 일이 AI 계정 때문에 멈췄다 — 고칠 수 있는 사람에게 알린다(ai-accounts/stopped). 기다리지 않는다. */
-  stopped?(x: { agentKey: string; title: string | null; asker: string | null; code: string; message: string; fix: string | null; expired: readonly string[] }): void;
+  stopped?(x: { agentKey: string; title: string | null; asker: string | null; code: string; message: string; fix: string | null; expired: readonly StuckOwner[] }): void;
   /** 지금 워크스페이스 문맥을 이어 조금 뒤에 돈다. */
   later(fn: () => Promise<unknown>, ms: number): void;
   now(): number;
@@ -175,7 +176,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   }
 
   /** 계정 때문에 멈춘 일을 알린다 — 정해 둔 때나 신호로 돌고 답할 자리도 없는 것만. 대화 · 화면에서 시킨 일은 그 자리에서 까닭을 말한다. */
-  function tellStop(r: Requester, placed: boolean, x: { agentKey: string | null; title: string | null; stop: { code: string; message: string; fix?: ExecutionAvailability["fix"] }; expired?: string[] | undefined }): void {
+  function tellStop(r: Requester, placed: boolean, x: { agentKey: string | null; title: string | null; stop: { code: string; message: string; fix?: ExecutionAvailability["fix"] }; expired?: StuckOwner[] | undefined }): void {
     if (placed || !x.agentKey || (r.trigger !== "schedule" && r.trigger !== "event")) return;
     d.stopped?.({ agentKey: x.agentKey, title: x.title, asker: r.asker ?? null, code: x.stop.code, message: x.stop.message, fix: x.stop.fix?.text ?? null, expired: x.expired ?? [] });
   }
@@ -513,7 +514,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
    *  이어 가지 않는다 — 처음부터 다시 하면 보낸 글 · 고친 것을 되풀이한다. 어느 컴퓨터에서 도는지는 띄울 때 다시 본다.
    *  go = 이어 간다 · why = 쓸 계정이 하나도 남지 않은 까닭(그 구간의 실패 글 대신 말한다). 까닭을 모르면 비워, 그 구간의 실패 글을 그대로 말한다.
    */
-  async function nextSeat(run: RunRow, seg: SegmentRow, o: SegmentEnd): Promise<{ go: boolean; why?: ExecutionAvailability; expired?: string[] }> {
+  async function nextSeat(run: RunRow, seg: SegmentRow, o: SegmentEnd): Promise<{ go: boolean; why?: ExecutionAvailability; expired?: StuckOwner[] }> {
     if (o.status !== "failed" || !o.seat || run.ended_at || run.cancel_requested_at) return { go: false };
     if (o.touched !== false && !(seg.exec_ref && (await d.executor.resumable(seg.exec_ref)))) return { go: false };
     const next = await d.account({ agentKey: run.agent?.key ?? run.asked_agent, requester: run.requester, not: [...spentSeats(await st.segmentsOf(itemsPool, run.id)), o.seat], builtin: false });

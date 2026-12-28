@@ -644,14 +644,14 @@ const T = {
   },
   async "J8b ★ 정해 둔 때에 도는 업무가 계정 때문에 시작하지 못하거나 도중에 멈추면 알린다 — 사람이 깨웠거나 답할 자리가 있으면 그 자리에서 말하므로 알리지 않는다"() {
     const no = { ...READY, available: false, code: "login_required", message: "로그인이 풀렸어요.", fix: { who: "account_owner", text: "다시 로그인해 주세요." } };
-    const w = world(); w.account = { account: AUTO(), use: null, availability: no, expired: ["u9"] }; await w.work(); const start = w.stops.splice(0);
+    const w = world(); w.account = { account: AUTO(), use: null, availability: no, expired: [{ member: "u9", why: "login" }] }; await w.work(); const start = w.stops.splice(0);
     await w.work({ trigger: "manual", actor: U1 }); await w.work({ trigger: "event", reply: w.at() }); await w.say("해 줘"); const quiet = w.stops.splice(0);
     //  도는 중에 한도가 찼다 — 남은 계정이 있으면 이어 가고(알리지 않는다), 없으면 알린다.
     w.account = pool("s1", "s2"); const r = await w.work(); await w.end(r.runId, blocked("s1")); const moved = w.stops.splice(0); await w.end(r.runId, blocked("s2")); const mid = w.stops.splice(0);
     //  시작했다가 띄울 때 보니 계정이 없다 · 계정이 아니라 다른 까닭으로 실패했다.
     w.account = pool("s1"); const late = await w.work({ hold: true }); w.account = { account: AUTO(), use: null, availability: no, expired: [] }; await w.drain(); const gone = w.stops.splice(0);
     w.account = pool("s1"); const other = await w.work(); await w.end(other.runId, { status: "failed", code: "timeout", message: "시간이 지났어요" }); const fine = w.stops.splice(0);
-    return [J(start) === J([{ agentKey: "liv", title: "하루 점검", asker: null, code: "login_required", message: "로그인이 풀렸어요.", fix: "다시 로그인해 주세요.", expired: ["u9"] }]) && quiet.length === 0 && moved.length === 0
+    return [J(start) === J([{ agentKey: "liv", title: "하루 점검", asker: null, code: "login_required", message: "로그인이 풀렸어요.", fix: "다시 로그인해 주세요.", expired: [{ member: "u9", why: "login" }] }]) && quiet.length === 0 && moved.length === 0
       && mid.length === 1 && mid[0].code === "limit_reached" && mid[0].message === "모두 찼어요" && mid[0].title === "하루 점검" && gone.length === 1 && gone[0].code === "login_required" && fine.length === 0 && late.status === "accepted", { start, quiet, moved, mid, gone, fine }];
   },
   async "J9 신원 모듈이 없거나 · 다른 워크스페이스거나 · 입력이 틀리면 거절한다"() {

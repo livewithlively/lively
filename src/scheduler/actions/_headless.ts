@@ -171,7 +171,7 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
     catch (e) { (await import("../../log.js")).logger.warn({ e: (e as Error)?.message, requester: o.requester }, "정리 업무의 AI 계정을 고르지 못했다 — 의뢰자의 자격으로 접수한다"); }
   }
   if (turn?.do === "wait") {
-    const { stop } = turn, skipped = stop.code === "limit_reached" ? "실행 계정 사용 한도 소진 — 풀릴 때까지 대기" : stop.code === "login_required" ? "쓸 수 있는 AI 계정의 로그인이 모두 풀렸습니다 — 다시 로그인하면 이어서 돕니다" : "AI 계정의 토큰을 새로 받는 중 — 다음 차례에 이어서 돕니다";
+    const { stop } = turn, skipped = stop.code === "limit_reached" ? "실행 계정 사용 한도 소진 — 풀릴 때까지 대기" : stop.plan ? "쓸 수 있는 AI 계정이 없습니다. 구독이 끝났거나, 결제가 밀렸거나, 조직에서 사용을 끈 계정이 있습니다" : stop.code === "login_required" ? "쓸 수 있는 AI 계정의 로그인이 모두 풀렸습니다 — 다시 로그인하면 이어서 돕니다" : "AI 계정의 토큰을 새로 받는 중 — 다음 차례에 이어서 돕니다";
     return { status: "ok", summary: { skipped, ...(stop.until ? { hold_until: new Date(stop.until).toISOString() } : {}), requester: o.requester, ...extra } };
   }
   const account = turn?.do === "run" ? turn : null;

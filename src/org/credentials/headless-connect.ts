@@ -15,6 +15,8 @@
 //     admin 이면 관리자다(데스크톱 기기 토큰엔 admin 이 없다 — 실측 2026-09-17). 정적·앱 토큰은 안 된다.
 import { HEADLESS_LABEL, HEADLESS_LOGIN_HARNESSES, HEADLESS_SECRET_KIND, isSetupTokenShaped, type HeadlessLoginHarness } from "../../terminal/headless-login-flow.js";
 import { parseCodexAuth } from "./codex-auth.js";
+import { PLAN_CHECK, PLAN_FIX } from "../../ai-accounts/choose.js";
+import { isPlanFailure } from "../../node/task-failure.js";
 
 // ── 관리자 판정 ───────────────────────────────────────────────────────────────
 
@@ -317,6 +319,8 @@ export interface HeadlessFailure {
   /** 사람에게 보일 한 줄. */
   message: string;
   task_id: number;
+  /** 거절된 까닭이 구독이다 — 로그인은 되어 있다. */
+  plan?: true;
 }
 
 /**
@@ -391,18 +395,19 @@ async function centralLogins(memberId: string, allowed?: boolean): Promise<{ log
   } catch { return both(null, null); }
 }
 
-/** 자료 정리용 로그인 — none = 한 적이 없다 · expired = 해 두었는데 거절된다. needed = 지금 이 사람의 이름으로 도는 일이 그것이 없어 멈춰 있다. */
-export interface SeparateLogin { state: "none" | "expired"; needed: boolean }
+/** 자료 정리용 로그인 — none = 한 적이 없다 · expired = 해 두었는데 거절된다 · plan = 해 두었는데 그 구독을 쓸 수 없다. needed = 지금 이 사람의 이름으로 도는 일이 그것이 없어 멈춰 있다. */
+export interface SeparateLogin { state: "none" | "expired" | "plan"; needed: boolean }
 /**
  * (순수) 자료 정리용 로그인을 따로 해야 하나(#6830). 보통은 «내 계정» 의 로그인 하나로 세션과 자료 정리가 함께 돈다. 중앙 컴퓨터의 로그인을 자료 정리에 쓰지 않는 곳에서만 따로 해 둔 것이 있어야 한다.
  *  따로 할 것이 없으면 null 이다 — 중앙 로그인으로 도는 곳 · 쓸 수 있는 것을 이미 해 두었다 · 확인하지 못했다.
  *  한 AI 라도 중앙 로그인으로 도는 서버(some)면 거기에 로그인하면 되므로 필요하다고 말하지 않는다. 그래도 null 은 아니다 — 다른 AI 만 쓰는 사람이 맡으려다 거절되면 로그인할 자리가 여기뿐이다.
  *  마지막 판이 잘 돌았으면 다른 계정이나 그 자리의 로그인으로 도는 것이라 필요하다고 말하지 않는다. 직접 설치한 곳의 첫 판은 워크스페이스가 껐어도 그 사람의 홈에 있는 로그인으로 돈다.
  */
-export function separateLoginOf(o: { central: CentralUse; rows: ReadonlyArray<{ connected: boolean; needed: boolean; failure: { at: string } | null }>; /** 이 사람의 이름으로 돈 자료 정리가 마지막으로 잘 끝난 때. */ lastOk: string | null }): SeparateLogin | null {
+export function separateLoginOf(o: { central: CentralUse; rows: ReadonlyArray<{ connected: boolean; needed: boolean; failure: Pick<HeadlessFailure, "at" | "plan"> | null }>; /** 이 사람의 이름으로 돈 자료 정리가 마지막으로 잘 끝난 때. */ lastOk: string | null }): SeparateLogin | null {
   if (o.central === "all" || o.central === null || o.rows.some((r) => r.connected && !r.failure)) return null;
   const { lastOk } = o, fine = lastOk !== null && o.rows.every((r) => !r.failure || Date.parse(r.failure.at) < Date.parse(lastOk));
-  return { state: o.rows.some((r) => r.connected) ? "expired" : "none", needed: o.central === "none" && !fine && o.rows.every((r) => r.needed) };
+  const kept = o.rows.filter((r) => r.connected);
+  return { state: !kept.length ? "none" : kept.every((r) => r.failure?.plan) ? "plan" : "expired", needed: o.central === "none" && !fine && o.rows.every((r) => r.needed) };
 }
 
 /** 따로 연결해 둔 로그인(자격 저장소)의 계정 — 중앙 컴퓨터의 로그인과 다른 계정일 수 있다(#6830). Claude 의 자동 실행용 토큰에는 계정이 적혀 있지 않다. */
@@ -465,7 +470,9 @@ export function pickFailures(rows: FailureRowRaw[], connectedAt: Partial<Record<
       at: at.toISOString(), reason, task_id: r.id,
       message: reason === "no_credential"
         ? `${HEADLESS_LABEL[key]} 자격이 연결돼 있지 않아 사람 없이 도는 작업을 실행하지 못했어요.`
+        : isPlanFailure(r.auth_label) ? `${HEADLESS_LABEL[key]} 구독을 쓸 수 없어 사람 없이 도는 작업이 멈췄어요. ${PLAN_CHECK}`
         : `${HEADLESS_LABEL[key]} 인증에 실패해 사람 없이 도는 작업이 멈췄어요${r.auth_label ? ` (${r.auth_label})` : ""}.`,
+      ...(reason === "auth_failure" && isPlanFailure(r.auth_label) ? { plan: true as const } : {}),
     };
   }
   return out;
@@ -560,8 +567,8 @@ export async function headlessStatusFor(user: { memberId: string; isAdmin: boole
 
 // ── [AI 계정] 화면이 읽는 한 벌 (#6657) ─────────────────────────────────────────
 
-/** 한 AI 의 지금 — ok 쓸 수 있다 · limit 한도 초과 · expired 인증 실패(다시 연결해야 한다) · none 연결 안 됨. */
-export type AiUseState = "ok" | "limit" | "expired" | "none";
+/** 한 AI 의 지금 — ok 쓸 수 있다 · limit 한도 초과 · expired 인증 실패(다시 연결해야 한다) · plan 구독을 쓸 수 없다 · none 연결 안 됨. */
+export type AiUseState = "ok" | "limit" | "expired" | "plan" | "none";
 export interface AiUse {
   state: AiUseState;
   /** 한도가 풀리는 시각 — 읽어 낸 것만(어림은 null). */
@@ -571,11 +578,11 @@ export interface AiUse {
 }
 
 /** (순수) 한 AI 의 상태. failure 뒤에 성공한 적이 있으면(okAt) 지난 일로 본다. */
-export function aiUseOf(o: { connected: boolean; viaLogin: boolean; failure: { at: string } | null; okAt: string | null; limit: { until: string; exact: boolean } | null }): AiUse {
+export function aiUseOf(o: { connected: boolean; viaLogin: boolean; failure: Pick<HeadlessFailure, "at" | "plan"> | null; okAt: string | null; limit: { until: string; exact: boolean } | null }): AiUse {
   const via_login = !o.connected && o.viaLogin;
   if (!o.connected && !via_login) return { state: "none", until: null, via_login: false };
   const failing = !!o.failure && !(o.okAt && new Date(o.okAt).getTime() > new Date(o.failure.at).getTime());
-  if (failing) return { state: "expired", until: null, via_login };
+  if (failing) return { state: o.failure!.plan ? "plan" : "expired", until: null, via_login };
   if (o.limit) return { state: "limit", until: o.limit.exact ? o.limit.until : null, via_login };
   return { state: "ok", until: null, via_login };
 }
@@ -739,9 +746,10 @@ export function headlessNotice(o: { harness: string; reason: "no_credential" | "
     title: "사람 없이 도는 작업이 멈췄어요",
     body: o.reason === "no_credential"
       ? `증류·점검 같은 자동 작업을 내 ${name} 계정으로 돌려야 하는데, 쓸 수 있는 로그인이 없어 실행하지 못했어요. AI 계정에서 ${name}에 로그인하면 다시 돕니다.`
+      : isPlanFailure(o.label) ? `증류·점검 같은 자동 작업이 내 ${name} 구독을 쓸 수 없어 멈췄어요. ${PLAN_FIX}`
       : `증류·점검 같은 자동 작업이 내 ${name} 계정 인증에 실패해 멈췄어요${o.label ? `(${o.label})` : ""}. AI 계정에서 다시 로그인해 주세요.`,
     href: HEADLESS_NOTICE_HREF,
-    dedupe_key: `headless-cred:${o.harness}:${o.reason}`,
+    dedupe_key: `headless-cred:${o.harness}:${isPlanFailure(o.label) ? "plan" : o.reason}`,
   };
 }
 
