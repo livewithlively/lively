@@ -16,11 +16,13 @@ export async function startTokenImport(api: Request, app: string, verified: Verd
   const git = app === 'github' || app === 'gitlab';
   const scope: Record<string, string> = {};
   if (git && host && host.toLowerCase() !== app + '.com') return '회사 서버는 앱 상세에서 수집 범위를 확인한 뒤 켜 주세요.';
-  if (git && verified?.supported === false && verified.ok === null) {
-    // 저장소 앱은 연결 확인 대신 실제 수집 경로로 내 목록을 읽을 수 있는지 확인한다.
+  if (verified?.ok !== true || verified.supported !== true) return skipped;
+  if (git) {
+    // 계정 확인에 성공해도 읽을 수 있는 저장소는 없을 수 있다. 실제 수집 경로로 내 목록을 확인한다.
     const list = await api(base + '/options');
-    if (list?.freeform !== false || !Array.isArray(list.options) || !list.options.length) return skipped;
-  } else if (verified?.ok !== true || verified.supported !== true) return skipped;
+    if (list?.freeform !== false || !Array.isArray(list.options) || !list.options.length)
+      return '토큰은 저장했어요. 읽을 수 있는 저장소를 확인하지 못해 수집은 켜지 않았어요.';
+  }
   if (app === 'zotero') {
     // 키의 소유자 확인에 성공해도 라이브러리 읽기 권한은 없을 수 있다.
     const list = await api(base + '/options');

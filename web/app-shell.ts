@@ -36,7 +36,7 @@ export {
   aiBrand, aiOffConfirm, aiOffToast, aiRouteHarness, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, chatgptWhat, type ConnectAppIn, connectHeadWord, directConnect,
   disconnectPlan, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, readSlackOff, type RegistrationIn, regValues, routeBlurb, routeChoiceView,
   routeCollects, type RouteIn, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, type RowBucket, rowSummary, rowView, type SlackOff, slackOffConfirm,
-  slackOffDetail, slackOffNote, slackOffToast, withLoginFirst,
+  slackOffDetail, slackOffNote, slackOffToast, tokenCheckOf, withLoginFirst,
 } from './lib/connect-routes-view.js';
 export { catalogSoon, CODE_HOSTS, codeHostOf, reposAt, SETUP_OPTIONAL, SETUP_STEPS, TAKE_KEY, teamLandingOn } from './lib/connect-shared.js';
 export { isDistillerDetailPath } from './lib/distiller-path.js';

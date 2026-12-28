@@ -16,7 +16,7 @@
 import {
   aiOffConfirm, api, chatgptWhat, CRED_KINDS, dbSourceEditor, disconnectPlan, feedTargetsEditor, hasScope, isChatgptRoute, loadAdmin, LOGIN_SERVICES, markEmbedded, memberOffRoute,
   openGitCredentialManager, openRepoChoices, outlookAdminConsentBox, ownAiStepsHtml, partition, projectOutboundEditor, readSlackOff, reposPanel, routeCollects, routeLinked,
-  rowView, slackChannelPolicyCard, type SlackOff, slackOffConfirm, slackOffDetail, slackOffNote, slackOffToast, state, svcTokenForm, type SvcView, wireOwnAiSteps,
+  rowView, slackChannelPolicyCard, type SlackOff, slackOffConfirm, slackOffDetail, slackOffNote, slackOffToast, state, svcTokenForm, type SvcView, tokenCheckOf, wireOwnAiSteps,
 } from '@lively/shell';
 import { confirmDialog, el, errorNote, iconPath, overlay, relTime, skeleton, sv, svcTile, toast, uiText } from '@lively/ui';
 import { codePaneTitle } from './hub-model.js';
@@ -526,7 +526,16 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //  표에 없는 앱(관리자가 등록한 앱)은 다루는 것의 이름을 모른다 — 그때는 목적어를 빼고 말한다(«것을» 이라고 쓰지 않는다).
   const codeApp = key === 'github' || key === 'gitlab' ? key : null;
   const pickRepos = () => { if (codeApp) openRepoChoices(codeApp, reload); };
-  const registerToken = () => openToken(svc, () => { reload(); pickRepos(); }, !codeApp && isAdmin && !viaToken && !viaOAuth);
+  //  (#6921) 토큰은 있는데 앱이 거절했거나 아직 확인하지 못했다 — «연결됨» 이 아니다. 거절됐으면 처음 넣을 때와 같은 창으로 새로 넣는다.
+  const badToken = tokenCheckOf(cred?.meta);
+  const registerToken = () => openToken(svc, (v) => { reload(); if (v?.token !== 'rejected') pickRepos(); }, !codeApp && isAdmin && (!viaToken || badToken === 'rejected') && !viaOAuth);
+  const recheckToken = async (): Promise<void> => {
+    try {
+      const r: any = await api('/api/ui/me/credential/verify', { method: 'POST', body: JSON.stringify({ kind: svc.token, scope_key: cred?.scope_key || '' }) });
+      toast(String(r?.message || '확인했습니다.'), r?.ok !== true);
+    } catch (e: any) { toast('확인하지 못했습니다. ' + ((e && e.message) || ''), true); }
+    reload();
+  };
   const noun = SCOPE_NOUN[svc.key] || '';
   const nounObj = noun ? `${noun}${eulReul(noun)} ` : '';
 
@@ -578,7 +587,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //  구성원 토큰 길로 이미 이어져 있나 — 길 칸(routeParts)과 같은 잣대(lib routeLinked). 길 칸은 아래에서 그린다(수집 줄이 먼저 있어야 한다).
   const linkedNow = !!connApp && Array.isArray(connApp.routes) && routeLinked(connApp.routes.find((r) => r.kind !== 'ai'));
   const toolsOn = !canToggleTools || (connApp as any).tools_on !== false;
-  const useOn = st === 'on' && toolsOn;
+  const useOn = st === 'on' && toolsOn && (viaOAuth || !badToken);
   const sw = el('input', { type: 'checkbox', class: 'cn-sw', role: 'switch', 'aria-label': '내 계정으로 직접 사용' }) as HTMLInputElement;
   sw.checked = useOn;
   if (st === 'blocked') sw.disabled = true;
@@ -592,6 +601,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   };
   sw.onchange = () => {
     if (sw.checked) {
+      if (st === 'on' && badToken && !viaOAuth) { sw.checked = false; registerToken(); return; }
       if (st === 'on') { void setTools(true); return; }
       //  아직 이 앱을 직접 쓸 로그인이 없다 — 스위치는 되돌리고, 외부 동의(또는 토큰 창)로 보낸 뒤 돌아오면 다시 그린다.
       sw.checked = false;
@@ -603,11 +613,13 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //  #4211 — Outlook 은 어느 계정(회사/개인)으로 붙었는지가 곧 «누구 메일인지»다. 서버가 connectors[].account 로 준다.
   const acct = svc.key === 'outlook' && oc?.account?.email
     ? ` · ${oc.account.email}${oc.account.type === 'work' ? '(회사 계정)' : oc.account.type === 'personal' ? '(개인 계정)' : ''}` : '';
-  const howNow = viaOAuth ? '계정 로그인으로 연결했습니다' + acct : viaToken ? '토큰으로 연결했습니다' : '';
-  const usedAt = viaToken && cred?.last_used_at ? `· ${relTime(cred.last_used_at)}에 마지막으로 썼습니다`
+  const howNow = viaOAuth ? '계정 로그인으로 연결했습니다' + acct : badToken === 'rejected' ? `${svc.label}에서 이 토큰을 받지 않습니다.` : badToken ? '토큰을 저장했지만 아직 확인하지 못했습니다.' : viaToken ? '토큰으로 연결했습니다' : '';
+  const usedAt = badToken ? '' : viaToken && cred?.last_used_at ? `· ${relTime(cred.last_used_at)}에 마지막으로 썼습니다`
     : viaToken && cred?.updated_at ? `· ${relTime(cred.updated_at)}에 연결했습니다` : '';
   const readDetail = useOn
     ? `내가 요청할 때 AI가 내 ${svc.label} 계정으로 들어가 ${nounObj}**내 계정 권한 그대로** 다룹니다. 라이블리에는 남지 않습니다.`
+    : st === 'on' && badToken && !viaOAuth
+      ? (badToken === 'rejected' ? '토큰을 다시 넣으면 AI가 쓸 수 있습니다.' : '확인이 끝나면 AI가 쓸 수 있습니다.')
     : st === 'on'
       ? `껐습니다. AI가 라이블리를 거쳐 내 ${svc.label} 계정을 쓰지 않습니다. 연결과 자료 가져오기는 그대로입니다.`
     : st === 'blocked'
@@ -796,7 +808,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     ? () => { void startOAuth(svc, reload); }
     : () => { const c = collectSwitch(); if (c && !c.checked) c.click(); else toCollect(); };
   const parts = connApp ? routeParts(connApp, {
-    startAppConnect, toCollect, openToken: svc.token ? registerToken : null, reload, canManage: isAdmin,
+    startAppConnect, toCollect, openToken: svc.token ? registerToken : null, recheckToken: svc.token ? recheckToken : null, reload, canManage: isAdmin,
     aiConnect: !connectionOnly && opts.ai ? () => opts.ai!.connect() : null,
     aiVia: opts.aiVia ?? null,   // (#5999) ChatGPT 길의 [ChatGPT 로 연결] — 이미 이어진 앱의 상세에도 온다(opts.ai 와 따로)
     loginFirst: opts.loginFirst ?? null,
@@ -1344,7 +1356,7 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
       notes.push(`**${everyLabel(s.sync_interval_sec)}마다** 저절로 미리 읽어 자료함에 둡니다.`
         + (last ? ` ${relTime(last)}에 마지막으로 읽었습니다.` : ' 첫 수집을 기다리는 중입니다.')
         + (s.member ? ` ${s.member} 님의 연결로 가져오고 있습니다.` : '')
-        + (s.member_connected === false ? ' 그 토큰이 지워졌습니다. 껐다 켜면 내 토큰으로 바뀝니다.' : ''));
+        + (s.member_connected !== false ? '' : s.me_token_check ? ' 지금은 그 토큰을 쓸 수 없어 멈춰 있습니다. 토큰을 다시 넣으면 이어서 가져옵니다.' : ' 그 토큰을 쓸 수 없습니다. 껐다 켜면 내 토큰으로 바뀝니다.'));
     } else notes.push(T.off);
     //  #2243 — 범위는 목록에서 토글로 고른다(못 만들면 텍스트 칸으로 떨어진다).
     //  #4211 Outlook 은 고를 범위가 없다(내 메일함 하나) — 목록을 물을 창구도 없으니 사실만 말한다.
@@ -1726,9 +1738,9 @@ async function startOAuth(svc: Svc, reload: () => void): Promise<void> {
   } catch (e: any) { toast('연결을 시작하지 못했습니다. ' + ((e && e.message) || ''), true); }
 }
 
-function openToken(svc: Svc, reload: () => void, initialImport = false): void {
+function openToken(svc: Svc, reload: (verified?: any) => void, initialImport = false): void {
   const body = el('div', { style: 'min-width:460px; max-width:560px' });
   const back = overlay(svc.label + ' 토큰 등록', body);
   document.body.append(back);
-  body.replaceChildren(svcTokenForm(String(svc.token), () => { back.remove(); reload(); }, initialImport));
+  body.replaceChildren(svcTokenForm(String(svc.token), (v?: any) => { back.remove(); reload(v); }, initialImport));
 }
