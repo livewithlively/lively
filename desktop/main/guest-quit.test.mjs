@@ -8,11 +8,11 @@ import { trayMenuModel } from "./tray-menu.mjs";
 const tick = () => new Promise((r) => setTimeout(r, 0));
 /** 앱과 격리 실행을 흉내 낸다. on 이면 가상 머신이 켜져 있고 n 은 도는 작업 수다. log 에 앱이 한 일이 순서대로 쌓인다. */
 function bench({ on = true, n = 0 } = {}) {
-  const b = { on, n, starting: false, log: [], left: false };
+  const b = { on, n, starting: false, log: [], left: false, at: 0 };
   const guest = { running: () => b.on, busy: () => b.starting, sessions: () => b.n, quit: async ({ force }) => { await b.slow; if (b.breaks) throw Error("오류"); if (!force && b.n) return false; b.log.push(force && b.n ? "작업 멈춤" : "정리"); b.on = false; return true; } };
   //  앱을 끝내라는 말(app.quit)은 before 를 다시 거친다. 막지 않으면 앱이 끝난다.
   b.press = () => { if (b.q.before()) { b.left = true; b.log.push("앱 끝"); } };
-  b.q = createQuitter({ guest: () => (b.none ? null : guest), clear: () => b.log.push("창 치움"), tell: (k) => b.log.push(`알림 ${k}`), restore: () => b.log.push("돌아옴"), quit: b.press });
+  b.q = createQuitter({ guest: () => (b.none ? null : guest), clear: () => b.log.push("창 치움"), tell: (k) => b.log.push(`알림 ${k}`), restore: () => b.log.push("돌아옴"), quit: b.press, now: () => b.at });
   return b;
 }
 
@@ -35,7 +35,8 @@ test("★ 창을 다시 열면 평소로 돌아온다 · 그 뒤에는 작업이
 });
 test("★ 작업까지 멈추라고 했거나, 컴퓨터를 끄는 중이거나, 남아 있는데 또 끝내라고 하면 정말 끝난다", async () => {
   const all = bench({ n: 2 }); all.q.stopAll(); await tick(); assert.deepEqual(all.log, ["작업 멈춤", "앱 끝"]);
-  const off = bench({ n: 2 }); off.q.shutdown(); off.press(); await tick(); assert.deepEqual(off.log, ["작업 멈춤", "앱 끝"]);
+  const off = bench({ n: 2 }); off.q.shutdown(); off.at = 60_000; off.press(); await tick(); assert.deepEqual(off.log, ["작업 멈춤", "앱 끝"]);
+  const cancelled = bench({ n: 2 }); cancelled.q.shutdown(); cancelled.at = 180_000; cancelled.press(); await tick(); assert.deepEqual(cancelled.log, ["창 치움", "알림 2"], "컴퓨터 끄기를 취소했는데 한참 뒤의 종료가 작업을 멈춘다");
   for (const again of ["press", "stopAll"]) { const b = bench({ n: 2 }); b.press(); await tick(); b.log.length = 0; again === "press" ? b.press() : b.q.stopAll(); await tick(); assert.deepEqual(b.log, ["작업 멈춤", "앱 끝"], again); }
 });
 test("세는 동안 거듭 눌러도 한 번만 정한다 · 정리하다 오류가 나도 앱은 끝난다", async () => {

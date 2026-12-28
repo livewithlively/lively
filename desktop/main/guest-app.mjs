@@ -68,6 +68,7 @@ export function createGuestApp(o) {
     syncing = (async () => {
       do {
         again = false;
+        await guest.adopt();
         const bound = guest.account();
         if (bound && !(await o.authFor(bound.gateway))) { members.clear(); await guest.setAccount(null, { force: true }); }
         const auth = await o.currentAuth();
