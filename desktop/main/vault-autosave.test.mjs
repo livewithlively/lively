@@ -448,6 +448,8 @@ const T = (o) => ({ isTrusted: true, ...o });
   const d = (o) => { const r = decide({ host: H, username: "", password: "new", via: "gone", now, ...o }); return r.ask ? [r.mode, r.item?.id, r.reason] : r.why; };
   assert.deepEqual(d({ username: "me@x.com", items: [it("a", "", "old")] }), ["update", "a", "fill"], "★ 아이디 없이 저장된 칸에 아이디를 채운다 — 하나 더 만들지 않는다");
   assert.deepEqual(d({ username: "me@x.com", password: "old", items: [it("a", "", "old")] }), ["update", "a", "fill"], "비밀번호가 같아도 아이디가 비었으면 채울지 묻는다");
+  assert.deepEqual(d({ username: "me@x.com", password: "new", items: [it("a", "", "old"), it("b", "you@x.com", "zz")] }), ["new", undefined, undefined], "★ 계정이 여럿인 사이트에서는 비밀번호가 다른 아이디 없는 칸을 덮자고 하지 않는다(다른 계정의 것일 수 있다)");
+  assert.deepEqual(d({ username: "me@x.com", password: "old", items: [it("a", "", "zz"), it("c", "", "old"), it("b", "you@x.com", "yy")] }), ["update", "c", "fill"], "★ 계정이 여럿이어도 비밀번호가 같은 칸이면 거기에 채운다");
   assert.deepEqual(d({ username: "me@x.com", items: [it("a", "", "p1"), it("b", "", "p2")] }), ["new", undefined, undefined], "아이디 없는 칸이 둘이면 어느 것인지 모른다");
   assert.deepEqual(d({ username: "me@x.com", items: [it("a", "", "old"), it("b", "ME@x.com", "p2")] }), ["update", "b", undefined], "같은 아이디의 칸이 먼저다");
   assert.deepEqual(d({ username: "me@x.com", items: [it("a", "two@x.com", "old")] }), ["new", undefined, undefined], "다른 계정의 칸은 건드리지 않는다");

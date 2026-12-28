@@ -93,9 +93,11 @@ export function decide({ host, username, password, change = false, fresh = false
     if (same.values?.password === password) return { ask: false, why: "same" };
     return { ask: true, mode: "update", item: same };
   }
-  //  아이디를 알았는데 이 사이트에 아이디 없이 저장된 칸이 하나 있다 — 하나 더 만들지 않고 그 칸에 아이디를 채운다(#6921).
+  //  아이디를 알았는데 이 사이트에 아이디 없이 저장된 칸이 있다 — 하나 더 만들지 않고 그 칸에 아이디를 채운다(#6921).
+  //   비밀번호가 같은 칸이거나, 이 사이트의 로그인이 그것 하나뿐일 때만. 계정이 여럿인 사이트에서는 다른 계정의 비밀번호를 덮을 수 있다.
   const nameless = username ? here.filter((it) => !String(it.values?.username || "").trim()) : [];
-  if (nameless.length === 1) return { ask: true, mode: "update", item: nameless[0], reason: "fill" };
+  const fill = nameless.find((it) => it.values?.password === password) || (here.length === 1 ? nameless[0] : null);
+  if (fill) return { ask: true, mode: "update", item: fill, reason: "fill" };
   //  아이디 없이 비밀번호만 본 곳에 같은 비밀번호가 이미 있으면 묻지 않는다(아이디 칸을 못 찾은 사이트에서 매번 묻지 않게).
   if (!username && here.some((it) => it.values?.password === password)) return { ask: false, why: "same" };
   //  비밀번호를 바꾼 화면에는 아이디가 없다 — 그 사이트의 로그인이 하나뿐이면 그 칸을 고친다(둘 이상이면 어느 것인지 몰라 새로 묻는다).
