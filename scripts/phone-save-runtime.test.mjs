@@ -78,7 +78,7 @@ async function page() {
   mode = "ok"; cardBtn("저장").click(); await until(() => !card()); R.r4b = take(); R.r4left = !!document.querySelector(".dl-list");
   mode = "AbortError"; link(blobUrl("x"), "닫음.txt"); await until(() => calls.length); R.r5 = [take().length, !!card(), text("#toasts")];
   mode = "NotAllowedError"; link(blobUrl("x"), "남음.txt"); await until(card); take(); mode = "AbortError"; cardBtn("저장").click(); await until(() => calls.length); R.r23 = [take().length, card()?.querySelector(".up-prog-label").textContent]; cardBtn("닫기").click();
-  mode = "TypeError"; link(blobUrl("x"), "못함.txt"); await until(() => text("#toasts")); R.r19 = [take().length, !!card(), /저장하지 못했어요/.test(text("#toasts"))];
+  mode = "TypeError"; link(blobUrl("x"), "못함.txt"); await until(() => text("#toasts")); R.r19 = [take().length, !!card(), /저장하지 못했습니다/.test(text("#toasts"))];
   document.querySelector("#toasts").replaceChildren();
 
   mode = "ok"; const realFetch = window.fetch, slow = {};
@@ -104,7 +104,7 @@ async function page() {
     a.href = "/api/ui/me"; a.click(); await sleep(150); R.r24 = [s1, got, stopped, take().length]; a.remove(); }
   window.fetch = realFetch;
   await sleep(300); document.querySelector("#toasts").replaceChildren();
-  link("/none.csv", "없음.csv"); await until(() => /못했어요/.test(text("#toasts"))); R.r9 = [take().length, /파일을 받지 못했어요/.test(text("#toasts"))];
+  link("/none.csv", "없음.csv"); await until(() => /못했습니다/.test(text("#toasts"))); R.r9 = [take().length, /파일을 받지 못했습니다/.test(text("#toasts"))];
   { const u = blobUrl("거둠"); link(u, "거둠.txt"); URL.revokeObjectURL(u); await until(() => calls.length); R.r10 = take(); }
   R.r11 = ["a/b:c.txt", "가".repeat(200) + ".hwp", "😀".repeat(200) + ".png", "계약\u202efdp.exe", "\u0001줄\n바꿈.md", "", "..", ".숨김", "점.이.여럿.pdf"].map(SHELL.phoneFileName);
   R.r17 = link("#x", null); await sleep(100); R.r17n = take().length;

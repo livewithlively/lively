@@ -182,7 +182,7 @@ function openFolderForm(reload, folder?, opts?) {
         }
       }
       back.remove(); toast(editing ? (kindLabel + '를 수정했습니다') : (kindLabel + '를 만들었습니다')); if (reload) reload();
-    } catch (e) { toast('실패했습니다. ' + e.message, true); busy = false; saveBtn.disabled = false; }
+    } catch (e) { toast('스페이스를 저장하지 못했습니다. ' + e.message, true); busy = false; saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });

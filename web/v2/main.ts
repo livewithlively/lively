@@ -223,17 +223,17 @@ async function recheckObLock(): Promise<void> {
   try {
     const me: any = await api('/api/ui/me');
     const v = me && typeof me.onboarding_session === 'string' && me.onboarding_session.trim() ? me.onboarding_session.trim() : null;
-    if (!v) releaseObLock('처음 설정을 마쳤어요. 이제 라이블리 전체를 쓰실 수 있어요.');
+    if (!v) releaseObLock('처음 설정을 마쳤습니다. 이제 라이블리의 모든 화면을 쓸 수 있습니다.');
   } catch (_) { /* 비치명 */ }
 }
 async function deferObLock(b: HTMLButtonElement): Promise<void> {
   b.disabled = true; b.textContent = '마치는 중…';
   try {
     await api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ welcome_deferred: true }) });
-    releaseObLock('처음 설정을 마쳤어요. 앱 연결은 리브 대화나 [가져오기]에서 언제든 이어 하실 수 있어요.');
+    releaseObLock('처음 설정을 마쳤습니다. 앱 연결은 리브 대화나 [가져오기]에서 이어서 할 수 있습니다.');
   } catch (e) {
     b.disabled = false; b.textContent = '앱 연결은 나중에 할게요';
-    toast('지금은 마치지 못했어요. ' + ((e as Error)?.message ?? e), true);
+    toast('지금은 마치지 못했습니다. ' + ((e as Error)?.message ?? e), true);
   }
 }
 
@@ -803,7 +803,7 @@ export async function bootV2(): Promise<void> {
     },
     onRename: async (tab, name) => {
       const id = routeKey(tab.route).slice(2);
-      try { await renameSession(id, name, tab); toast('세션 이름을 바꿨어요.'); }
+      try { await renameSession(id, name, tab); toast('세션 이름을 바꿨습니다.'); }
       catch (e: any) { toast('이름을 바꾸지 못했습니다. ' + (e && e.message ? e.message : e), true); }
     },
     //  #5301 브라우저 탭 제목 — 세션 창을 여럿 띄워 두면 탭이 전부 «Lively Context»(index.html 의 고정 제목)라 구분이 안 됐다.
@@ -2024,9 +2024,9 @@ async function renderRoute(tab: ShellTab): Promise<void> {
           } else { tab.rendered = false; tabsApi?.routed(tab); }
         },
         sourceHref: (id) => '#/sources/' + id,
-        openApp: (appId) => { void openAppById(appId).then((ok) => { if (!ok) toast('이 앱을 열 수 없어요. 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없어요', true); }); },
+        openApp: (appId) => { void openAppById(appId).then((ok) => { if (!ok) toast('이 앱을 열 수 없습니다. 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다', true); }); },
         //  동의 창 — 취소는 조용히(false), 동의 저장이 실패하면 알린다(삼키면 «눌렀는데 아무 일도 없다» 가 된다).
-        consent: (appId, title) => ensureAppGrant(appId, title).catch((e: any) => { toast('동의를 저장하지 못했어요. ' + ((e && e.message) || e), true); return false; }),
+        consent: (appId, title) => ensureAppGrant(appId, title).catch((e: any) => { toast('동의를 저장하지 못했습니다. ' + ((e && e.message) || e), true); return false; }),
       });
     } else if (page === 'taxonomy') {
       // #4233 분류체계 앱. builtin(project=global·single). 자료와 같은 규칙: 주소가 정본, 인스턴스는 뒤에서 멱등 확보.
@@ -2321,7 +2321,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         tabsApi?.routed(tab);
         void renderRoute(tab);
       };
-      if (!a) { toast('이 앱을 열 수 없어요. 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없어요', true); return; }
+      if (!a) { toast('이 앱을 열 수 없습니다. 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다', true); return; }
       if (a.system?.route) { go(a.system.route); return; }   // 정본 주소를 가진 빌트인(자료 · 확인할 것)은 그 주소로
       const state: Record<string, string> = {};
       params.forEach((v, k) => { state[k] = v; });
@@ -3232,7 +3232,7 @@ async function dismissSessionRow(key: string): Promise<void> {
     const have = new Set(appInstances.map((x) => x.id));
     appInstances = [...appInstances, ...held.filter((x) => !have.has(x.id))];
     overlayDismissHolds();   // 같은 세션을 붙든 다른 치움이 남아 있으면 그건 그대로 둔다
-    toast('목록에서 치우지 못했어요. ' + ((e && e.message) || '다시 시도해 주세요'), true);
+    toast('목록에서 치우지 못했습니다. ' + ((e && e.message) || '다시 시도해 주세요'), true);
     drawSide();
   }
   refreshSideNow();
@@ -3663,7 +3663,7 @@ function dropAsideFiles(host: AsideHost): void {
 function toggleAsideFiles(tab: ShellTab, id: string): boolean {
   const host = tab.aside as AsideHost;
   const s = findSess(id);
-  if (!s) { toast('세션 정보를 찾지 못해 파일을 열 수 없어요.', true); return false; }
+  if (!s) { toast('세션 정보를 찾지 못해 파일을 열 수 없습니다.', true); return false; }
   if (host.__files && host.__files.id !== s.id) dropAsideFiles(host);
   host.__filesOn = !host.__filesOn;
   if (host.__filesOn && !host.__files) {
@@ -3721,11 +3721,11 @@ async function archiveSession(sessionId: string): Promise<void> {
   if (!await confirmSessionArchive({ title: `「${name}」 세션을 보관할까요?`, working })) return;
   try {
     await api('/api/ui/terminal/sessions/' + encodeURIComponent(sessionId) + '?reclaim=1' + (s && s.node ? '&node=' + encodeURIComponent(s.node) : ''), { method: 'DELETE' });
-    toast('세션을 보관했어요. [보관한 세션]에서 되살릴 수 있어요.');
+    toast('세션을 보관했습니다. [보관한 세션]에서 되살릴 수 있습니다.');
     await loadData();
     drawSide(); tabsApi?.paint();
   } catch (e: any) {
-    toast('보관하지 못했어요. ' + (e && e.message ? e.message : e), true);
+    toast('보관하지 못했습니다. ' + (e && e.message ? e.message : e), true);
   }
 }
 
@@ -3859,7 +3859,7 @@ async function setSessionProject(sessionId: string, pid: number | null, tab: She
     toast('프로젝트를 바꾸지 못했습니다. ' + (e && e.message ? e.message : e), true);
     return false;
   }
-  toast(pid ? '프로젝트에 붙였어요. 다음 질문부터 프로젝트 맥락이 반영됩니다.' : '프로젝트에서 뗐어요.');
+  toast(pid ? '프로젝트에 붙였습니다. 다음 질문부터 프로젝트 맥락이 반영됩니다.' : '프로젝트에서 뗐습니다.');
   //  화면 맞추기는 **기다리지 않는다** — 고르는 창은 서버가 받은 순간 닫힌다(종전 드롭다운과 같은 박자).
   void (async () => {
     await loadData(); drawSide(); tabsApi?.paint();

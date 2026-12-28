@@ -62,7 +62,7 @@ async function previewEnsure(p: any, again: () => void): Promise<void> {
   const r = await post(p.id, 'ensure'), s = r?.status;
   if (s === 'running') toast('준비됐습니다. [열기]로 볼 수 있습니다.');
   else if (s === 'preparing') toast('준비하고 있습니다. 끝나면 [실행 중]에서 열 수 있습니다.');
-  else toast(r?.error || '띄우지 못했습니다.', true);
+  else toast('미리보기를 띄우지 못했습니다. ' + (r?.error || ''), true);
   again();
 }
 async function previewStop(p: any, again: () => void): Promise<void> { await post(p.id, 'stop'); toast('껐습니다.'); again(); }

@@ -185,7 +185,7 @@ function openRuleForm(r, targets, reload) {
       // 저장은 됐지만 걸리는 자료가 0건이면 조용히 넘어가지 않는다 — 잠근 줄 알고 끝내는 게 제일 위험하다.
       if (res && res.matches === 0) toast('저장했지만 지금 이 조건에 맞는 자료가 0건입니다. 채널 이름을 확인하세요', true);
     }
-    catch (e: any) { save.disabled = false; toast(e.message, true); }
+    catch (e: any) { save.disabled = false; toast('저장하지 못했습니다. ' + e.message, true); }
   };
 }
 
@@ -222,9 +222,9 @@ function openBackfill(reload) {
     try {
       const d = await api('/api/ui/source-vis-policy/backfill', { method: 'POST', body: JSON.stringify({ dry_run: false }) });
       // 일부만 적용된 판을 «다 됐다» 로 읽지 않게 — 건너뛴 것·못 본 것이 있으면 같은 토스트에서 말하고, 읽을 수 있게 더 오래 띄운다.
-      const partial = (d.lock_busy ? ` · 다른 작업이 쓰고 있어 ${d.lock_busy}건은 건너뛰었습니다. 다시 누르면 적용합니다` : '')
-        + (d.truncated ? ' · 한도에 걸려 오래된 자료는 못 봤습니다' : '');
-      toast(`${d.locked}건을 잠그고 ${d.resynced ?? 0}건의 대상을 바꿨습니다` + partial, !!partial, partial ? 9000 : undefined);
+      const partial = (d.lock_busy ? ` ${d.lock_busy}건은 다른 작업이 쓰고 있어 건너뛰었습니다. 다시 누르면 적용합니다.` : '')
+        + (d.truncated ? ' 한 번에 확인할 수 있는 수를 넘어 오래된 자료는 확인하지 못했습니다.' : '');
+      toast(`자료 ${d.locked}건을 잠그고 ${d.resynced ?? 0}건의 공개 대상을 바꿨습니다.` + partial, !!partial, partial ? 9000 : undefined);
       back.remove(); reload();
     } catch (e: any) { (go as any).disabled = false; toast('적용하지 못했습니다. ' + e.message, true); }
   };

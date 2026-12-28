@@ -207,7 +207,7 @@ function openListForm(reload, list?, opts?) {
         if (opts.onCreated) opts.onCreated(created);
       }
       back.remove(); toast(editing ? '리스트를 수정했습니다' : '리스트를 만들었습니다'); if (reload) reload();
-    } catch (e) { toast('실패했습니다. ' + e.message, true); busy = false; saveBtn.disabled = false; }
+    } catch (e) { toast('리스트를 저장하지 못했습니다. ' + e.message, true); busy = false; saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });

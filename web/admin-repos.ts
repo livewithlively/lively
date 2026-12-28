@@ -161,14 +161,14 @@ function openRepoForm(repo, reload) {
   const boxw = back.querySelector('.ov-box'); if (boxw) boxw.classList.add('ov-box-wide');
   saveBtn.onclick = async () => {
     const nm = nameInp.value.trim();
-    if (!nm) { toast('레포 이름이 필요합니다', true); return; }
+    if (!nm) { toast('저장소 이름을 입력하세요.', true); return; }
     saveBtn.disabled = true;
     try {
       if (isNew) await api('/api/ui/domainmap/repo/create', { method: 'POST', body: JSON.stringify({ name: nm }) });
       else if (nm !== repo.name) await api('/api/ui/domainmap/repo/rename', { method: 'POST', body: JSON.stringify({ name: repo.name, newName: nm }) });
       await api('/api/ui/domainmap/repo/source', { method: 'POST', body: JSON.stringify({ name: nm, git_url: urlInp.value.trim() || null, default_branch: branchInp.value.trim() || 'main' }) });
-      toast(isNew ? '레포를 추가했습니다' : '저장했습니다'); back.remove(); reload();
-    } catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+      toast(isNew ? '저장소를 추가했습니다.' : '저장했습니다.'); back.remove(); reload();
+    } catch (e) { toast('저장소를 저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
 }
 
@@ -194,7 +194,7 @@ async function openRepoPicker(onPick) {
       const hit = opts.filter((o) => !q || (o.full_path + ' ' + o.name).toLowerCase().includes(q));
       list.replaceChildren(...(hit.length ? hit.map((o) => {
         const dup = existing.has(o.name);
-        return el('label', { class: 'conn-pick-item', onclick: () => { onPick(o); back.remove(); toast(`‘${o.full_path}’ 를 채웠습니다 — [레포 추가]를 눌러야 등록됩니다`); } },
+        return el('label', { class: 'conn-pick-item', onclick: () => { onPick(o); back.remove(); toast(`「${o.full_path}」 정보를 입력했습니다. [레포 추가]를 눌러야 등록됩니다.`); } },
           el('span', { text: o.private ? '🔒' : '🌐' }),
           el('span', { class: 'conn-pick-label', text: o.full_path }),
           el('span', { class: 'mini-meta mono', text: (o.default_branch || '?') + (dup ? ' · 이미 등록됨' : '') }));
@@ -211,7 +211,7 @@ async function openRepoPicker(onPick) {
 
 async function repoSetDeprecated(name, isDeprecated, reload) {
   try { await api('/api/ui/domainmap/repo/deprecate', { method: 'POST', body: JSON.stringify({ name, undo: isDeprecated }) }); toast(isDeprecated ? '복귀했습니다' : '폐기했습니다'); reload(); }
-  catch (e) { toast('실패 — ' + e.message, true); }
+  catch (e) { toast('저장소 상태를 바꾸지 못했습니다. ' + e.message, true); }
 }
 
 async function repoHardDelete(name, reload) {
@@ -224,7 +224,7 @@ async function repoHardDelete(name, reload) {
       await api('/api/ui/domainmap/repo/delete', { method: 'POST', body: JSON.stringify({ name, force: true }) });
     }
     toast('삭제했습니다'); reload();
-  } catch (e) { toast('실패 — ' + e.message, true); }
+  } catch (e) { toast('저장소를 삭제하지 못했습니다. ' + e.message, true); }
 }
 
 export {

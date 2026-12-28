@@ -342,7 +342,7 @@ export function filesPart(ctx: FilesCtx): Part {
       catch { fail++; }
     }
     const done = list.length - fail;
-    toast((kept ? `${done}개를 지웠습니다. 자료 ${kept}건은 휴지통에서 되살릴 수 있습니다` : `${done}개를 삭제했습니다`) + (fail ? ` · ${fail}개 실패` : ''), fail > 0);
+    toast((kept ? `${done}개를 지웠습니다. 자료 ${kept}건은 휴지통에서 되살릴 수 있습니다.` : `${done}개를 삭제했습니다.`) + (fail ? ` ${fail}개는 지우지 못했습니다.` : ''), fail > 0);
     pushUndo('삭제', undefined, '지운 자료는 [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.');
     //  지운 자리 다음 칸을 골라 둔다(탐색기와 같다) — 키보드로 연달아 정리할 수 있게.
     const idx = ordered.findIndex((x) => x.path === list[0].path);
@@ -362,7 +362,7 @@ export function filesPart(ctx: FilesCtx): Part {
     catch (e: any) { toast('옮기지 못했습니다. ' + errMsg(e), true); return []; }
     const moved: string[] = (r && r.moved) || [];
     const bad = (r && r.failed) || [];
-    toast(bad.length ? `${moved.length}개 이동 · ${bad.length}개 실패 (${bad[0].error})` : `${moved.length}개를 옮겼습니다`, bad.length > 0);
+    toast(bad.length ? `${moved.length}개를 옮겼고 ${bad.length}개는 옮기지 못했습니다. ${bad[0].error}` : `${moved.length}개를 옮겼습니다.`, bad.length > 0);
     if (opts.undo !== false && moved.length) {
       const back = new Map<string, string[]>();   // 원래 폴더 → 지금 경로들
       for (const np of moved) {
@@ -433,13 +433,13 @@ export function filesPart(ctx: FilesCtx): Part {
     }
     const res = await upSend({ items: up, signal: new AbortController().signal, fileUrl: (p) => fileQ(p) });
     fail += res.fail;
-    toast(fail ? `${src.length}개 복사 · ${fail}개 파일 실패` : `${src.length}개를 복사했습니다`, fail > 0);
+    toast(fail ? `${src.length}개를 복사했지만 파일 ${fail}개는 복사하지 못했습니다.` : `${src.length}개를 복사했습니다.`, fail > 0);
     return tops;
   }
   function pasteClip(move: boolean): Promise<void> { return op(() => pasteClipNow(move)); }
   async function pasteClipNow(move: boolean): Promise<void> {
     const clip = FILE_CLIP;
-    if (!clip || !clip.items.length) { toast(handy() ? '붙여넣을 자료가 없습니다. 파일 메뉴에서 먼저 복사하세요.' : '붙여넣을 자료가 없습니다. 먼저 ' + keyHint('copy', MAC) + ' 로 복사하세요.', true); return; }
+    if (!clip || !clip.items.length) { toast(handy() ? '붙여넣을 자료가 없습니다. 파일 메뉴에서 먼저 복사하세요.' : `붙여넣을 자료가 없습니다. 먼저 ${keyHint('copy', MAC)}로 복사하세요.`, true); return; }
     if (!(ctx.id > 0)) return;
     if ((move || clip.mode === 'cut') && clip.pid === ctx.id) {
       //  잘라내기 → 붙여넣기 = 옮기기(탐색기). 같은 폴더에 붙이면 아무 일도 없다.
@@ -462,8 +462,8 @@ export function filesPart(ctx: FilesCtx): Part {
     const clip = FILE_CLIP;
     //  운영체제 클립보드에도 이름을 적는다 — ⌘V 가 «아직 이것» 인지 가르는 표식이고, 세션 입력칸에 붙이면 이름이 들어간다.
     try { void navigator.clipboard?.writeText(marker).then(() => { clip.osOk = true; }, () => { /* 권한 없음 — 이 페이지 것만 쓴다 */ }); } catch (_) { /* noop */ }
-    if (handy()) toast(mode === 'cut' ? `${list.length}개를 잘라냈습니다. 옮길 폴더에서 찾기 칸 옆 ⋯ 를 눌러 붙여넣으세요.` : `${list.length}개를 복사했습니다. 붙일 폴더에서 찾기 칸 옆 ⋯ 를 눌러 붙여넣으세요.`);
-    else toast(mode === 'cut' ? `${list.length}개를 잘라냈습니다. 옮길 폴더에서 ${keyHint('paste', MAC)}` : `${list.length}개를 복사했습니다. 붙여넣을 폴더에서 ${keyHint('paste', MAC)}`);
+    if (handy()) toast(mode === 'cut' ? `${list.length}개를 잘라냈습니다. 옮길 폴더에서 찾기 칸 옆 [⋯]를 눌러 붙여넣으세요.` : `${list.length}개를 복사했습니다. 붙여넣을 폴더에서 찾기 칸 옆 [⋯]를 눌러 붙여넣으세요.`);
+    else toast(mode === 'cut' ? `${list.length}개를 잘라냈습니다. 옮길 폴더에서 ${keyHint('paste', MAC)}를 누르세요.` : `${list.length}개를 복사했습니다. 붙여넣을 폴더에서 ${keyHint('paste', MAC)}를 누르세요.`);
     paintSel();
   }
   function duplicate(): Promise<void> { return op(duplicateNow); }
@@ -483,10 +483,10 @@ export function filesPart(ctx: FilesCtx): Part {
   function undo(): Promise<void> { return op(undoNow); }
   async function undoNow(): Promise<void> {
     const u = undos.pop();
-    if (!u) { toast('되돌릴 것이 없습니다.'); return; }
+    if (!u) { toast('되돌릴 작업이 없습니다.'); return; }
     if (!u.run) { toast(u.why || '이 작업은 되돌릴 수 없습니다.'); return; }
-    try { await u.run(); toast(`되돌렸습니다: ${u.label}`); }
-    catch (e: any) { toast(`되돌리지 못했습니다. ${u.label}: ${errMsg(e)}`, true); }
+    try { await u.run(); toast(`되돌렸습니다. ${u.label}`); }
+    catch (e: any) { toast(`되돌리지 못했습니다. ${u.label}. ${errMsg(e)}`, true); }
     sig = ''; await load();
   }
 
@@ -513,7 +513,7 @@ export function filesPart(ctx: FilesCtx): Part {
     const cb: any = navigator.clipboard;
     if (!cb || !cb.read) {
       if (FILE_CLIP) { void pasteClip(false); return; }
-      toast(handy() ? '이 화면에서는 클립보드를 읽을 수 없습니다. [＋ 올리기]로 올려 주세요.' : '이 브라우저에서는 메뉴로 붙여넣을 수 없습니다. ⌘V(Ctrl+V)를 눌러 주세요.', true); return;
+      toast(handy() ? '이 화면에서는 클립보드를 읽을 수 없습니다. [＋ 올리기]로 올려 주세요.' : `이 브라우저에서는 메뉴로 붙여넣을 수 없습니다. ${MAC ? '⌘V' : 'Ctrl+V'}를 눌러 주세요.`, true); return;
     }
     try {
       const files: File[] = [];
@@ -527,7 +527,7 @@ export function filesPart(ctx: FilesCtx): Part {
       pasteItems(files, text);
     } catch (e: any) {
       if (FILE_CLIP) { void pasteClip(false); return; }
-      toast(handy() ? '클립보드를 읽지 못했습니다. 붙여넣기를 허용한 뒤 다시 눌러 주세요.' : '클립보드를 읽지 못했습니다. 브라우저가 막았거나 권한이 없습니다. ⌘V(Ctrl+V)로 붙여넣어 보세요.', true);
+      toast(handy() ? '클립보드를 읽지 못했습니다. 붙여넣기를 허용한 뒤 다시 눌러 주세요.' : `클립보드를 읽지 못했습니다. ${MAC ? '⌘V' : 'Ctrl+V'}를 눌러 붙여넣어 보세요.`, true);
     }
   }
   // 이 칸이 '붙여넣을 자리'일 때만 가로챈다 — 안에 포커스가 있거나 포인터가 올라와 있을 때.
@@ -735,7 +735,7 @@ export function filesPart(ctx: FilesCtx): Part {
       }
       const n = Number(res.headers.get('X-Zip-Files')) || 0;
       const size = Number(res.headers.get('X-Zip-Bytes')) || 0;
-      toast(n ? `파일 ${n}개(${fmtSize(size)})를 zip으로 묶어 받는 중입니다…` : '빈 폴더라서 빈 zip 파일을 받습니다.');
+      toast(n ? `파일 ${n}개를 zip으로 묶어 받고 있습니다. 전체 크기는 ${fmtSize(size)}입니다.` : '빈 폴더입니다. 내용이 없는 zip 파일을 받습니다.');
       const blob = await res.blob();
       const cd = res.headers.get('Content-Disposition') || '';
       const mm = /filename\*=UTF-8''([^;]+)/i.exec(cd);

@@ -153,7 +153,7 @@ function editor(c: any | null, reload: () => void) {
     });
     if (!ok) return;
     try { await api('/api/ui/org/classifiers/remove', { method: 'POST', body: JSON.stringify({ id: c.id }) }); toast('삭제했습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    catch (e) { toast('삭제하지 못했습니다. ' + (e as Error).message, true); }
   });
   cancelBtn.addEventListener('click', () => { reload(); });
 

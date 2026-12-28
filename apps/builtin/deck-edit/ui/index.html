@@ -760,8 +760,14 @@
   #presBar .sp { flex: 1; }
   #presBar .ib { background: #222; border-color: #444; color: #eee; }
   #presBar .ib:hover:not(:disabled) { background: #333; color: #fff; }
-  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--bg); font: 700 13px var(--font); border-radius: 10px; padding: 10px 16px; box-shadow: 0 10px 30px rgba(21,35,59,.3); opacity: 0; pointer-events: none; transition: opacity .15s; max-width: 92vw; text-align: center; }
-  #toast.on { opacity: 1; }
+  /* 알림 — 셸의 알림(web/lib/overlay.ts)과 같은 모양: 제목 한 줄, 아래에 자세한 글. 오류는 빨간 표시(#6919) */
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 50; display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 10px; width: max-content; max-width: min(380px, 92vw); padding: 12px 16px 12px 14px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg); color: var(--ink); font: 500 13px/1.5 var(--font); box-shadow: 0 8px 30px rgba(21,35,59,.16); opacity: 0; translate: 0 100%; pointer-events: none; transition: translate .19s ease-out, opacity .19s ease-out; word-break: keep-all; overflow-wrap: anywhere; }
+  #toast.on { opacity: 1; translate: 0 0; transition: translate .4s ease, opacity .4s ease; }   /* 움직임도 셸과 같다 — 아래에서 들어와 아래로, 나갈 때는 더 빨리 */
+  @media (prefers-reduced-motion: reduce) { #toast, #toast.on { translate: 0 0; transition: opacity .18s ease; } }
+  #toast .ti { width: 20px; height: 20px; margin-top: 1px; color: var(--ink-sub); }
+  #toast.error .ti { color: var(--coral-text); }
+  #toast b { display: block; font-size: 14px; font-weight: 700; }
+  #toast span { display: block; margin-top: 2px; color: var(--ink-sub); }
   /* ── v30(1.13.1) 이 더한 것: 홈 · 옛 버전 의견 상자 · 비교할 버전 고르기 · 문서 메뉴의 홈 줄 ── */
   .dm-home { width: 100%; display: flex; align-items: center; gap: 6px; height: 34px; margin-bottom: 4px; padding: 0 9px; border: 0; border-bottom: 1px solid var(--line); border-radius: 7px 7px 0 0; background: none; font-size: 13px; font-weight: 800; color: var(--ink-sub); text-align: left; }
   .dm-home:hover { background: var(--soft-2); color: var(--ink); }
@@ -1047,7 +1053,19 @@
   var L = window.lively;
   var $ = function (id) { return document.getElementById(id); };
   var toastEl = $('toast'); var toastT = 0;
-  function toast(m, ms) { toastEl.textContent = m; toastEl.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(function () { toastEl.classList.remove('on'); }, ms || 2200); }
+  /* 알림 하나 — 첫 문장은 제목, 나머지는 그 아래. 떠 있는 시간은 글 길이로 정한다(셸의 web/lib/toast-text.ts 와 같은 규칙). kind 는 'error' 또는 없음. */
+  var PAIR = { '을(를)': ['을', '를'], '은(는)': ['은', '는'], '과(와)': ['과', '와'], '(으)로': ['으로', '로'] };
+  function josaFix(_m, ch, close, pair) { var c = ch.charCodeAt(0), jong = c >= 0xac00 && c <= 0xd7a3 ? (c - 0xac00) % 28 : /[178lr]/i.test(ch) ? 8 : /[036mn]/i.test(ch) ? 4 : 0, two = PAIR[pair]; return ch + close + (jong && !(pair === '(으)로' && jong === 8) ? two[0] : two[1]); }
+  function toast(m, kind) {
+    var text = String(m).replace(/([^\s」\]'"])([」\]'"]*)(을\(를\)|은\(는\)|과\(와\)|\(으\)로)/g, josaFix).trim(), cut = /^([\s\S]*?[가-힣\])」][.!?])\s+(\S[\s\S]*)$/.exec(text), bad = kind === 'error';
+    toastEl.className = 'on' + (bad ? ' error' : '');
+    toastEl.setAttribute('role', bad ? 'alert' : 'status');
+    toastEl.innerHTML = '<svg class="ti" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor"/><path d="' + (bad ? 'M10 5.6v5.2M10 14v.2' : 'M10 9.4v4.8M10 6v.2') + '" stroke="var(--bg)" stroke-width="2" stroke-linecap="round" fill="none"/></svg><div><b></b><span hidden></span></div>';
+    toastEl.querySelector('b').textContent = (cut ? cut[1] : text).replace(/\.$/, '');
+    if (cut) { var more = toastEl.querySelector('span'); more.hidden = false; more.textContent = cut[2]; }
+    clearTimeout(toastT);
+    toastT = setTimeout(function () { toastEl.classList.remove('on'); }, Math.min(12000, Math.max(bad ? 6000 : text.length < 24 ? 2600 : 4000, 1500 + text.length * 70)));
+  }
   /* 누르는 동안에는 다시 그리지 않는다 — 사파리는 mousedown 의 대상이 떼기 전에 갈아 끼워지면 click 을 내지 않는다(크롬은 낸다).
      저장이나 바깥 변경처럼 «제때를 고를 수 없는» 다시 그리기는 whenUp 으로 건다: 누르는 중이면 손을 뗀 뒤(그 누름의 click 이 나간 뒤)에 돈다. */
   var pressing = false, afterPress = [], pressT = 0;
@@ -1066,18 +1084,18 @@
     if (r) { var lr = redos[redos.length - 1]; r.hidden = !lr; r.title = lr ? '되돌린 것을 다시: ' + lr.label + ' (⇧⌘Z)' : ''; }
   }
   async function doUndo() {
-    var u = undos.pop(); if (!u) { paintUndo(); toast('되돌릴 것이 없습니다'); return; }
-    undoing = true; try { await u.fn(); if (u.redo) redos.push(u); toast('되돌렸습니다: ' + u.label, 2600); } catch (e) { toast('되돌리지 못했어요: ' + (e && e.message ? e.message : e), 3200); } finally { undoing = false; paintUndo(); }
+    var u = undos.pop(); if (!u) { paintUndo(); toast('되돌릴 작업이 없습니다.'); return; }
+    undoing = true; try { await u.fn(); if (u.redo) redos.push(u); toast('되돌렸습니다. ' + u.label); } catch (e) { toast('되돌리지 못했습니다. ' + (e && e.message ? e.message : e), 'error'); } finally { undoing = false; paintUndo(); }
   }
   async function doRedo() {
-    var r = redos.pop(); if (!r) { paintUndo(); toast('다시 할 것이 없습니다'); return; }
-    undoing = true; try { await r.redo(); undos.push(r); toast('다시 했습니다: ' + r.label, 2600); } catch (e) { toast('다시 하지 못했어요: ' + (e && e.message ? e.message : e), 3200); } finally { undoing = false; paintUndo(); }
+    var r = redos.pop(); if (!r) { paintUndo(); toast('다시 실행할 작업이 없습니다.'); return; }
+    undoing = true; try { await r.redo(); undos.push(r); toast('다시 실행했습니다. ' + r.label); } catch (e) { toast('다시 실행하지 못했습니다. ' + (e && e.message ? e.message : e), 'error'); } finally { undoing = false; paintUndo(); }
   }
   /** 걸음 목록에서 고른 데까지 되돌린다(n걸음). */
   async function undoTo(n) {
     var done = 0;
     for (var i = 0; i < n; i++) { var u = undos.pop(); if (!u) break; undoing = true; try { await u.fn(); if (u.redo) redos.push(u); done++; } catch (e) { undoing = false; paintUndo(); fail(e); return; } finally { undoing = false; } }
-    paintUndo(); toast('되돌렸습니다 · ' + done + '걸음', 2200);
+    paintUndo(); toast('작업 ' + done + '개를 되돌렸습니다.');
   }
   function openUndoMenu() {
     var m = document.getElementById('undoMenu'), b = document.getElementById('undoBtn'); if (!m || !undos.length) return;
@@ -1133,7 +1151,7 @@
   }
   function setPref(patch) {
     Object.keys(patch).forEach(function (k) { st.prefs[k] = patch[k]; });
-    sdk.prefs.set(patch).catch(function (e) { toast('설정을 저장하지 못했어요: ' + e.message); });
+    sdk.prefs.set(patch).catch(function (e) { toast('설정을 저장하지 못했습니다. ' + e.message, 'error'); });
   }
   /** 배치만 다시 잡는다(창 크기가 바뀔 때마다 불린다 — 글 줄은 다시 그리지 않는다. 고치던 칸의 초점이 날아가면 안 된다). */
   function applyLayout() {
@@ -2340,10 +2358,10 @@
     try {
       var has = st.comments.filter(function (c) { return c.scope === 'del' && c.doc === st.doc && c.slide_id === sid && c.status === 'draft'; });
       if (on && !has.length) {
-        if (st.sections.length - st.sections.filter(function (x) { return delRow(x.id); }).length <= 1) { toast('마지막 남은 장은 지울 수 없습니다'); return; }
+        if (st.sections.length - st.sections.filter(function (x) { return delRow(x.id); }).length <= 1) { toast('마지막 남은 장은 지울 수 없습니다.', 'error'); return; }
         var row = { doc: st.doc, ver: st.ver, slide_id: sid, unit_key: 'del:' + sid, orig: sec.title || '', edited: null, note: DEL_NOTE, scope: 'del', bundle: null, status: 'draft', reply: '', session: L.session || '' };
         var ins = await sdk.store.insert('comments', row); row.id = ins && ins.id != null ? ins.id : ('tmp' + Date.now()); st.comments.push(row);
-        if (!quiet) { pushUndo('장 지우기(' + (posOf(sec.i) + 1) + '쪽)', function () { return setSlideDel(sid, false, true); }); toast((posOf(sec.i) + 1) + '쪽을 지우기로 표시했습니다 · 보내면 AI 가 원본에서 지웁니다'); }
+        if (!quiet) { pushUndo('장 지우기(' + (posOf(sec.i) + 1) + '쪽)', function () { return setSlideDel(sid, false, true); }); toast((posOf(sec.i) + 1) + '쪽을 지우기로 표시했습니다. 보내면 AI가 원본에서 지웁니다.'); }
       } else if (!on && has.length) {
         for (var i = 0; i < has.length; i++) await sdk.store['delete']('comments', { id: has[i].id });
         st.comments = st.comments.filter(function (c) { return has.indexOf(c) < 0; });
@@ -2753,7 +2771,7 @@
   /** 내 컴퓨터의 파일을 골랐거나 끌어다 놓았다. 같은 이름의 문서가 있으면(전에 같은 파일을 올렸다) 그 문서의 새 버전으로. */
   function importLocal(file) {
     if (!file) return Promise.resolve();
-    if (!/\.html?$/i.test(file.name) && !/html/i.test(file.type || '')) { toast('HTML 파일만 불러올 수 있어요 · ' + file.name, 3600); return Promise.resolve(); }
+    if (!/\.html?$/i.test(file.name) && !/html/i.test(file.type || '')) { toast('HTML 파일만 불러올 수 있습니다. 고른 파일은 ' + file.name + '입니다.', 'error'); return Promise.resolve(); }
     var base = String(file.name).replace(/\.html?$/i, '').replace(/\s+/g, ' ').trim().slice(0, 60);
     var ex = st.docs.filter(function (d) { return d.doc === base && !String(d.source_path || '').trim(); })[0] || null;
     return importHtml({ key: 'local:' + file.name, name: file.name, path: '', size: Number(file.size) || 0, ex: ex, read: function () { return file.text ? file.text() : new Promise(function (res, rej) { var fr = new FileReader(); fr.onload = function () { res(String(fr.result || '')); }; fr.onerror = function () { rej(new Error('파일을 읽지 못했습니다')); }; fr.readAsText(file); }); } });
@@ -2785,7 +2803,7 @@
         var hl = latestOf(hit.doc);
         end(); closePicker();
         if (hit.doc.doc !== st.doc || $('main').hidden) await openDoc(hit.doc.doc);
-        toast('이미 올라와 있는 내용이에요 · 「' + (hit.doc.title || hit.doc.doc) + '」 버전 ' + hit.ver + (hit.ver < hl ? ' (최신은 버전 ' + hl + ')' : ''), 3600);
+        toast('이미 올라와 있는 내용입니다. 「' + (hit.doc.title || hit.doc.doc) + '」의 버전 ' + hit.ver + '과(와) 같습니다.' + (hit.ver < hl ? ' 최신은 버전 ' + hl + '입니다.' : ''));
         return;
       }
       var ex = src.ex;
@@ -2812,10 +2830,10 @@
       end(); closePicker();
       await openDoc(doc);
       var ext = p.warnings.length;
-      toast(ext ? '불러왔습니다 · 바깥 주소에서 받는 글꼴이나 그림 ' + ext + '개는 앱 안에서 안 보일 수 있어요' : (ex ? '같은 문서의 새 버전으로 불러왔습니다 · 버전 ' + ver : '불러왔습니다 · 버전 ' + ver), ext ? 4600 : 2400);
+      toast(ext ? '파일을 불러왔습니다. 외부 주소에서 받는 글꼴과 그림 ' + ext + '개는 이 앱에서 보이지 않을 수 있습니다.' : (ex ? '같은 문서의 버전 ' + ver + '(으)로 불러왔습니다.' : '파일을 불러왔습니다.'));
     } catch (e) {
       end(); paintPickers();
-      toast('불러오지 못했어요: ' + msgOf(e), 4600);
+      toast('파일을 불러오지 못했습니다. ' + msgOf(e), 'error');
     }
   }
   $('filePick').addEventListener('change', function () { var f = $('filePick').files && $('filePick').files[0]; if (f) importLocal(f); });
@@ -3182,7 +3200,7 @@
     if (next) presDoc(next.id);   // 다음 장을 미리 만든다
   }
   async function openPresent() {
-    if (!st.doc || st.mode !== 'slides') { toast('장 구분이 있는 문서에서만 발표할 수 있습니다'); return; }
+    if (!st.doc || st.mode !== 'slides') { toast('장이 나뉜 문서만 발표할 수 있습니다.', 'error'); return; }
     if (inl) await inlineStop(); if (rv) closeReview();
     pres = { i: posOf(st.cur), frames: {}, since: Date.now(), clock: 0, typed: '' };
     $('pres').hidden = false; $('pres').classList.toggle('side', pref('presSide') === true); $('presSide').hidden = pref('presSide') !== true;
@@ -3208,7 +3226,7 @@
     if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown' || (e.key === 'Enter' && !pres.typed)) { e.preventDefault(); presGo(1); return; }
     if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'Backspace') { e.preventDefault(); presGo(-1); return; }
     if (e.key === 'Home') { e.preventDefault(); pres.i = 0; presShow().catch(fail); return; } if (e.key === 'End') { e.preventDefault(); pres.i = ord().length - 1; presShow().catch(fail); return; }
-    if (/^[0-9]$/.test(e.key)) { e.preventDefault(); pres.typed += e.key; toast(pres.typed + '쪽으로 — Enter', 1500); return; }
+    if (/^[0-9]$/.test(e.key)) { e.preventDefault(); pres.typed += e.key; toast('Enter를 누르면 ' + pres.typed + '쪽으로 갑니다.'); return; }
     if (e.key === 'Enter' && pres.typed) { e.preventDefault(); var n = Math.max(1, Math.min(ord().length, Number(pres.typed))); pres.typed = ''; pres.i = n - 1; presShow().catch(fail); return; }
     if (e.key === 'p' || e.key === 'P') { e.preventDefault(); $('presView').click(); return; }
     if (e.key === 'f' || e.key === 'F') { e.preventDefault(); closePresent(); return; }
@@ -3262,16 +3280,16 @@
   }
   function replIn(t, q, to) { var lq = q.toLowerCase(), out = '', i = 0; while (i < t.length) { var at = t.toLowerCase().indexOf(lq, i); if (at < 0) { out += t.slice(i); break; } out += t.slice(i, at) + to; i = at + q.length; } return out; }
   async function replaceHit(all) {
-    var q = fd.q, to = $('findR').value; if (!q || !fd.hits.length) { toast('먼저 찾을 말을 적어 주세요'); return; }
+    var q = fd.q, to = $('findR').value; if (!q || !fd.hits.length) { toast('찾을 말을 먼저 입력하세요.', 'error'); return; }
     var targets = all ? fd.hits.slice() : [fd.hits[fd.i]].filter(Boolean), steps = [], n = 0;
     for (var i = 0; i < targets.length; i++) {
       var hit = targets[i], s = st.sections[hit.fi], u = unitByK(hit.k); if (!u) continue;
       var was = unitTextNow(s.id, u), now = replIn(was, q, to); if (was === now) continue;
       await setUnitText(s.id, { no: u.no, origText: u.origText }, now); steps.push({ sid: s.id, u: { no: u.no, origText: u.origText }, was: was, now: now }); n++;
     }
-    if (!n) { toast('바꿀 것이 없습니다'); return; }
+    if (!n) { toast('바꿀 글이 없습니다.'); return; }
     pushUndo('바꾸기 「' + q + '」 → 「' + to + '」 · ' + n + '줄', async function () { for (var i = 0; i < steps.length; i++) await setUnitText(steps[i].sid, steps[i].u, steps[i].was); }, async function () { for (var i = 0; i < steps.length; i++) await setUnitText(steps[i].sid, steps[i].u, steps[i].now); });
-    toast(n + '줄을 바꿨습니다 · 보내면 반영됩니다', 2600);
+    toast(n + '줄을 바꿨습니다. 보내면 원본에 반영됩니다.');
     await runFind();
   }
   $('findQ').addEventListener('input', function () { clearTimeout(findT); findT = setTimeout(function () { runFind().catch(fail); }, 220); });
@@ -3316,7 +3334,7 @@
     c.unit_key = 'obj:' + rects.map(rectKey).join(';'); c.orig = ctxs.join(' ∥ ');
     if (!c._tmp) { try { await sdk.store.update('comments', { id: c.id }, { unit_key: c.unit_key, orig: c.orig }); } catch (e) { fail(e); } }
     renderRows(); renderPageMarks();
-    toast(rects.length > 1 ? '개체 ' + rects.length + '개에 한 의견 · ⌘ 를 누른 채 더 고르거나 다시 누르면 뺍니다' : '개체 1개', 1600);
+    toast(rects.length > 1 ? '개체 ' + rects.length + '개를 골랐습니다. 의견 하나를 함께 달 수 있습니다. ⌘를 누른 채 개체를 누르면 더하거나 뺄 수 있습니다.' : '개체 1개를 골랐습니다.');
   }
   function frac(n) { return String(Math.round(Math.max(0, Math.min(1, n)) * 10000) / 10000); }
   /** 이 장에 보일 자리 의견 — 이 버전의 것 전부 + 지난 버전에 남긴 채 안 보낸 것. 번호는 이 차례(먼저 단 것부터 · 아직 저장 전인 것은 뒤). */
@@ -3329,7 +3347,7 @@
     [].forEach.call($('tools').children, function (b) { var on = b.getAttribute('data-t') === t; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     if (t !== 'sel') mark(null);
   }
-  [].forEach.call($('tools').children, function (b) { b.addEventListener('click', function () { var t = b.getAttribute('data-t'); setTool(t === st.tool && t !== 'sel' ? 'sel' : t); if (st.tool !== 'sel') toast(st.tool === 'pin' ? '핀: 장표의 한 자리를 누르면 핀이 꽂힙니다' : '영역: 장표 위를 끌어 영역을 잡으세요', 1800); else markObj(0, null); }); });
+  [].forEach.call($('tools').children, function (b) { b.addEventListener('click', function () { var t = b.getAttribute('data-t'); setTool(t === st.tool && t !== 'sel' ? 'sel' : t); if (st.tool !== 'sel') toast(st.tool === 'pin' ? '의견을 달 곳을 누르세요. 그곳에 핀이 생깁니다.' : '의견을 달 영역을 끌어서 고르세요.'); else markObj(0, null); }); });
   /** 그 자리에 의견을 단다. 표에는 글이 생길 때 넣는다(빈 핀은 남기지 않는다) — 화면에 먼저 세우고 의견 칸에 초점을 준다. */
   async function addSpot(fi, g, known) {
     var sec = st.sections[fi], pg = st.pages[fi]; if (!sec || !pg || st.mode !== 'slides') return;
@@ -4174,7 +4192,7 @@
         var choose = function () {
           if (!vc || vc.busy || p.classList.contains('on')) return; vc.busy = true; markVarCmp(key);
           var isCur = key === '\u0000cur';
-          setPickReq(s.id, ov.ver, isCur ? null : key).then(function () { toast(isCur ? '지금 버전 그대로 둡니다' : '「' + (key || '기본') + '」 안을 담았습니다 · 보내면 AI 가 이 장을 그 안으로 바꿉니다'); }).catch(fail).then(function () { if (vc) vc.busy = false; });
+          setPickReq(s.id, ov.ver, isCur ? null : key).then(function () { toast(isCur ? '지금 버전을 그대로 둡니다.' : '「' + (key || '기본') + '」 안을 골랐습니다. 보내면 AI가 이 장을 그 안으로 바꿉니다.'); }).catch(fail).then(function () { if (vc) vc.busy = false; });
         };
         bt.onclick = choose; shot.onclick = choose;
         g.appendChild(p); vc.panes.push({ vn: key, el: p, pk: pk, bt: bt, shot: shot, f: f });
@@ -4258,9 +4276,9 @@
   /** 보낼 것이 없는 까닭 — 보내기는 «새로 고친 것» 만 보낸다. 한 번 보냈다고 막히는 것이 아니라, 더 고치면 다시 켜진다. */
   function whyNoSend() {
     var wi = sdk.chat && !st.unnotified ? waitingInfo() : null, pb = sdk.chat && !st.unnotified ? pendingBundle() : null;
-    if (wi) return '묶음 #' + wi.bundle + ' 는 이미 보냈고 AI 가 고치는 중입니다 · 더 고치거나 의견을 달면 다시 보낼 수 있습니다';
-    if (pb) return '묶음 #' + pb.bundle + ' 는 이미 보냈습니다(아직 답이 없습니다) · 더 고치거나 의견을 달면 다시 보낼 수 있습니다 · 같은 묶음은 더 보기에서 다시 알립니다';
-    return '아직 보낼 것이 없습니다 · 글을 고치거나 의견을 달면 보낼 수 있습니다';
+    if (wi) return '의견 묶음 #' + wi.bundle + '은(는) 이미 보냈고 AI가 고치는 중입니다. 더 고치거나 의견을 달면 다시 보낼 수 있습니다.';
+    if (pb) return '의견 묶음 #' + pb.bundle + '은(는) 이미 보냈고 아직 답이 없습니다. 더 고치거나 의견을 달면 다시 보낼 수 있습니다. 같은 묶음은 더보기에서 다시 알릴 수 있습니다.';
+    return '보낼 내용이 없습니다. 글을 고치거나 의견을 달면 보낼 수 있습니다.';
   }
   function renderSend() {
     var sm = sendSummary(); var label = (sdk.chat ? 'AI에게 보내기' : '고친 글과 의견 복사') + (sm.total ? ' · ' + sm.total : '');
@@ -4275,8 +4293,8 @@
   }
   async function openSend() {
     await flushSaves();   // 방금 친 글이 아직 저장 대기 중일 수 있다 — 묶음을 잠그기 전에 내려 쓴다(여기는 아직 «보내기» 누름이 아니다)
-    if (unsaved()) { toast('아직 저장되지 않은 것이 있어 보내지 않았어요 · 연결을 확인하고 「저장 안 됨」 을 눌러 주세요', 4200); return; }   // 표에 없는 글은 AI 가 읽지 못한다
-    var sm = sendSummary(); if (!sm.total) { toast(whyNoSend(), 4600); renderSend(); return; }
+    if (unsaved()) { toast('저장되지 않은 내용이 있어 보내지 않았습니다. 네트워크를 확인하고 [저장 안 됨]을 누르세요.', 'error'); return; }   // 표에 없는 글은 AI 가 읽지 못한다
+    var sm = sendSummary(); if (!sm.total) { toast(whyNoSend(), 'error'); renderSend(); return; }
     $('smMsg').textContent = sm.msg;
     if (sdk.chat && pref('askSend') === false) { await doSend(); return; }   // «묻지 않고 바로 보내기» 를 골라 두었다
     $('smTitle').textContent = '고치고 적은 것 ' + sm.total + '건을 AI에게 보냅니다';
@@ -4375,15 +4393,15 @@
   /** 머리줄 단추 · ⋯ 메뉴에서 — 사람이 누른 그 자리에서 곧바로 복사한다(await 없이). */
   function copyMyComments() {
     var m = myCommentsText();
-    if (!m.n) { toast('아직 복사할 의견이 없습니다 · 글을 고치거나 의견을 달면 복사할 수 있습니다', 3200); return; }
-    copyText(m.text).then(function (ok) { toast(ok ? '내 의견 ' + m.n + '건을 복사했습니다 · 어디든 붙여 넣으세요' : '복사하지 못했어요 · 브라우저가 막았습니다', 2600); });
+    if (!m.n) { toast('복사할 의견이 없습니다. 글을 고치거나 의견을 달면 복사할 수 있습니다.', 'error'); return; }
+    copyText(m.text).then(function (ok) { toast(ok ? '내 의견 ' + m.n + '개를 복사했습니다. 필요한 곳에 붙여넣으세요.' : '복사하지 못했습니다. 브라우저가 복사를 허용하지 않습니다.', ok ? '' : 'error'); });
   }
   /** 세션에 한 줄을 알린다. 못 알리면 띠를 남긴다(묶음은 이미 잠겨 있다). 반드시 click 핸들러에서 곧바로 부른다. */
   async function notify(bundle, msg) {
     var why = '';
     try {
       var r = await sdk.chat.send(msg);
-      if (r && r.sent) { st.unnotified = null; renderBanner(); toast('AI에게 보냈습니다 · 다 고치면 여기에 알려 드립니다', 3000); return true; }
+      if (r && r.sent) { st.unnotified = null; renderBanner(); toast('AI에게 보냈습니다. 다 고치면 이 화면에 알려 드립니다.'); return true; }
       why = r && r.draft ? '세션이 멈춰 있어 입력칸에 넣어 두었어요' : '세션 화면을 열고 다시 보내 주세요';
     } catch (e) { why = e && e.message ? e.message : String(e); }
     st.unnotified = { bundle: bundle, msg: msg, why: why }; renderBanner();
@@ -4408,10 +4426,10 @@
       sm.ds.forEach(function (c) { c.bundle = sm.bundle; c.status = 'sent'; c.sent_at = when; });
       $('sendModal').hidden = true;
       if (sdk.chat) await notify(sm.bundle, sendText(sm));
-      else toast((await copyText(exportText(sm))) ? '복사했습니다 · 세션 입력칸에 붙여 넣으세요' : '복사하지 못했어요 · 묶음 #' + sm.bundle + ' 는 저장됐습니다', 3000);
+      else toast((await copyText(exportText(sm))) ? '복사했습니다. 세션 입력칸에 붙여넣으세요.' : '복사하지 못했습니다. 의견 묶음 #' + sm.bundle + '은(는) 저장했습니다.');
       renderRows();
       st.waitBundle = (waitingInfo() || {}).bundle || null; paintAi();
-    } catch (e) { toast('보내지 못했어요: ' + (e && e.message ? e.message : e), 3200); }
+    } catch (e) { toast('보내지 못했습니다. ' + (e && e.message ? e.message : e), 'error'); }
     go.disabled = false;
   }
   $('sendBtn').addEventListener('click', function () { openSend().catch(fail); });
@@ -4439,14 +4457,14 @@
     if (st.cur == null) return;
     //  2.1 H1 — 글자 키(글 칸 밖에서만): 1 2 3 4 도구 · F 발표 · O 개요 · G 뒤 숫자 Enter 로 그 장
     if (gotoBuf != null) {
-      if (/^[0-9]$/.test(e.key)) { e.preventDefault(); gotoBuf += e.key; toast(gotoBuf + '쪽으로 — Enter', 1600); return; }
+      if (/^[0-9]$/.test(e.key)) { e.preventDefault(); gotoBuf += e.key; toast('Enter를 누르면 ' + gotoBuf + '쪽으로 갑니다.'); return; }
       if (e.key === 'Enter') { e.preventDefault(); var gn = Number(gotoBuf); gotoBuf = null; if (gn >= 1 && gn <= st.sections.length) { setPin(true); showSlide(ord()[gn - 1]).catch(fail); } return; }
       gotoBuf = null;
     }
-    if (st.mode === 'slides' && !rv && /^[1-4]$/.test(e.key) && !$('tools').hidden) { e.preventDefault(); setTool(['sel', 'pin', 'box', 'pen'][Number(e.key) - 1]); toast(['고르기', '핀', '영역', '펜'][Number(e.key) - 1] + ' 도구', 1200); return; }
+    if (st.mode === 'slides' && !rv && /^[1-4]$/.test(e.key) && !$('tools').hidden) { e.preventDefault(); setTool(['sel', 'pin', 'box', 'pen'][Number(e.key) - 1]); toast(['고르기', '핀', '영역', '펜'][Number(e.key) - 1] + ' 도구를 골랐습니다.'); return; }
     if (st.mode === 'slides' && !rv && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); openPresent().catch(fail); return; }
     if (st.mode === 'slides' && !rv && (e.key === 'o' || e.key === 'O')) { e.preventDefault(); toggleOutline(); return; }
-    if (st.mode === 'slides' && !rv && (e.key === 'g' || e.key === 'G')) { e.preventDefault(); gotoBuf = ''; toast('장 번호를 치고 Enter', 1600); return; }
+    if (st.mode === 'slides' && !rv && (e.key === 'g' || e.key === 'G')) { e.preventDefault(); gotoBuf = ''; toast('갈 쪽 번호를 입력하고 Enter를 누르세요.'); return; }
     if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); showSlide(ord()[Math.min(st.sections.length - 1, posOf(st.cur) + 1)]).catch(fail); }
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); showSlide(ord()[Math.max(0, posOf(st.cur) - 1)]).catch(fail); }
   });
@@ -4483,7 +4501,7 @@
       applySplit(); fit(); setPref({ split: st.prefs.split });
     }
     h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
-    h.addEventListener('dblclick', function () { setPref({ split: put(null) }); applyPrefs(); toast('칸 크기를 처음대로 돌렸습니다', 1400); });
+    h.addEventListener('dblclick', function () { setPref({ split: put(null) }); applyPrefs(); toast('칸 크기를 처음대로 되돌렸습니다.'); });
   })();
   function choose(k, v) {
     var p = {};
@@ -4548,7 +4566,7 @@
       var msg = '[장표 수정] ' + st.title + ' · 버전 ' + st.ver + ' → 이 버전을 ' + (dlSel.fmt === 'html' ? 'HTML' : 'PDF') + ' 로 내려받게 해 주세요 (문서 ' + st.doc + ' · 형식 ' + dlSel.fmt + ' · 범위 ' + (ids.length ? ids.join(',') : 'all') + ' · 의견 얹기 ' + (notes ? 'yes' : 'no') + ' · 고른 안 ' + (picks ? 'yes' : 'no') + ')';
       $('dlModal').hidden = true;
       var r = null; try { r = await sdk.chat.send(msg); } catch (e) {}
-      toast(r && r.sent ? '청했습니다 · 다 되면 세션에 받는 링크가 옵니다' : (r && r.draft ? '세션이 멈춰 있어 입력칸에 넣어 두었어요 · 세션에서 보내 주세요' : '세션에 알리지 못했어요 · 세션에서 「이 버전 내려받게 해 줘」 라고 말해 주세요'), 4600);
+      toast(r && r.sent ? 'AI에게 부탁했습니다. 파일이 준비되면 세션에 받을 수 있는 링크가 나옵니다.' : (r && r.draft ? '세션이 멈춰 있어 입력칸에 적어 두었습니다. 세션에서 보내 주세요.' : 'AI에게 부탁하지 못했습니다. 세션에 「이 버전 내려받게 해 줘」라고 보내 주세요.'));
     })().catch(fail);
   });
   /** 2.2 — ↓ 는 세션을 거치지 않고 **보고 있는 버전의 HTML + PDF 를 바로 받는다**(원준 2026-10-21 «다운로드 버튼 누르면 거기에 있는 html 하고 pdf 한 번에 클릭하자마자 다운까지»).
@@ -4592,7 +4610,7 @@
     if (!st.doc || dlBusy) return;
     what = what || 'both';
     var key = st.doc + '#' + st.ver, v = st.verCache[key];
-    if (!v) { toast('버전을 아직 읽는 중이에요 · 잠시 뒤 다시 눌러 주세요', 2600); return; }
+    if (!v) { toast('버전을 아직 불러오고 있습니다. 잠시 뒤 다시 누르세요.'); return; }
     var base = dlName(), files = [], sha = pdfShaOf(v);
     dlBusy = true; $('dlBtn').disabled = true;
     try {
@@ -4600,23 +4618,23 @@
       if (what !== 'html' && sha) { var b64 = await asset(sha); if (b64) files.push({ name: base + '.pdf', data: b64Bytes(b64), type: 'application/pdf' }); }
     } catch (e) { dlBusy = false; $('dlBtn').disabled = false; fail(e); return; }
     dlBusy = false; $('dlBtn').disabled = false;
-    if (!files.length) { if (what === 'pdf') askPdf(key, '이 버전에는 PDF 가 아직 없어요 ·'); return; }
+    if (!files.length) { if (what === 'pdf') askPdf(key, '이 버전에는 아직 PDF가 없습니다.'); return; }
     if (files.length === 1) saveBlob(files[0].name, new Blob([files[0].data], { type: files[0].type }));
     else saveBlob(base + '.zip', zipStore(files));
     var gotPdf = files.some(function (f) { return f.type === 'application/pdf'; });
-    if (what !== 'html' && !gotPdf) askPdf(key, 'HTML 을 받았어요 · PDF 는 이 버전에 아직 없어');
-    else toast((files.length > 1 ? 'HTML + PDF 를 한 파일(zip)로 받았어요 · ' + base + '.zip' : (gotPdf ? 'PDF 를' : 'HTML 을') + ' 받았어요 · ' + files[0].name), 3600);
+    if (what !== 'html' && !gotPdf) askPdf(key, 'HTML을 받았습니다. 이 버전에는 아직 PDF가 없습니다.');
+    else toast(files.length > 1 ? 'HTML과 PDF를 한 파일로 묶어 받았습니다. 파일 이름은 ' + base + '.zip입니다.' : (gotPdf ? 'PDF를' : 'HTML을') + ' 받았습니다. 파일 이름은 ' + files[0].name + '입니다.');
   }
   /** PDF 가 없는 버전 — 세션에 한 번만 청한다(세션의 AI 가 deck-export --plain --push 로 판에 붙인다). 올라오면 checkPdfArrived 가 알린다. */
   function askPdf(key, lead) {
-    if (pdfAsked[key]) { toast(lead + ' 세션에 이미 청해 두었어요 · 올라오면 알립니다', 3600); return; }
-    if (!sdk.chat) { toast(lead + ' 세션에 붙여 연 화면이 아니라 청하지 못했어요 · 세션에서 「버전 ' + st.ver + ' PDF 를 앱에 올려 줘」 라고 말해 주세요', 5200); return; }
+    if (pdfAsked[key]) { toast(lead + ' AI에게 이미 부탁했습니다. PDF가 올라오면 알려 드립니다.'); return; }
+    if (!sdk.chat) { toast(lead + ' 이 화면은 세션과 연결되어 있지 않습니다. 세션에 「버전 ' + st.ver + ' PDF를 앱에 올려 줘」라고 보내 주세요.'); return; }
     pdfAsked[key] = 1;
     var msg = '[장표 수정] ' + st.title + ' · 버전 ' + st.ver + ' → 이 버전의 PDF 를 앱에 올려 주세요 (문서 ' + st.doc + ' · 버전 ' + st.ver + ')';
     sdk.chat.send(msg).then(function (r) {
       if (!(r && (r.sent || r.draft))) pdfAsked[key] = 0;
-      toast(lead + (r && r.sent ? ' 세션에 청했어요 · 올라오면 알립니다(그때 ↓ 로 HTML + PDF 를 받습니다)' : (r && r.draft ? ' 세션이 멈춰 있어 입력칸에 넣어 두었어요 · 세션에서 보내 주세요' : ' 세션에 알리지 못했어요 · 세션에서 「버전 ' + st.ver + ' PDF 를 앱에 올려 줘」 라고 말해 주세요')), 5200);
-    }).catch(function () { pdfAsked[key] = 0; toast(lead + ' 세션에 알리지 못했어요', 3600); });
+      toast(lead + (r && r.sent ? ' AI에게 PDF를 부탁했습니다. 올라오면 알려 드립니다.' : (r && r.draft ? ' 세션이 멈춰 있어 입력칸에 적어 두었습니다. 세션에서 보내 주세요.' : ' 세션에 「버전 ' + st.ver + ' PDF를 앱에 올려 줘」라고 보내 주세요.')));
+    }).catch(function () { pdfAsked[key] = 0; toast(lead + ' AI에게 PDF를 부탁하지 못했습니다. 다시 시도하세요.', 'error'); });
   }
   var pdfChkBusy = false, pdfTold = {};
   /** 표가 바뀔 때마다 — 보고 있는 버전에 PDF 가 붙었으면 받아 두고(청했던 것이면 한 번 알린다). 다시 읽기(refreshNow)가 먼저 버전을 새로 읽어 왔을 수도 있다. */
@@ -4629,7 +4647,7 @@
     }
     var v3 = st.verCache[key]; if (!v3 || !v3.pdf) return;
     paintDl(); if (!$('dlModal').hidden) paintDl2();
-    if (pdfAsked[key] && !pdfTold[key]) { pdfTold[key] = 1; toast('버전 ' + st.ver + ' 의 PDF 가 올라왔어요 · ↓ 를 누르면 HTML + PDF 를 받습니다', 5200); }
+    if (pdfAsked[key] && !pdfTold[key]) { pdfTold[key] = 1; toast('버전 ' + st.ver + '의 PDF가 올라왔습니다. 내려받기를 누르면 HTML과 PDF를 함께 받습니다.'); }
   }
   $('dlBtn').addEventListener('click', function () { downloadNow('both').catch(fail); });
   $('dlNowBoth').addEventListener('click', function () { $('dlModal').hidden = true; downloadNow('both').catch(fail); });
@@ -4637,12 +4655,12 @@
   $('dlNowPdf').addEventListener('click', function () { $('dlModal').hidden = true; downloadNow('pdf').catch(fail); });
   async function exportPdf() {
     await flushSaves();
-    if (unsaved()) { toast('아직 저장되지 않은 것이 있어 내보내지 않았어요 · 연결을 확인하고 「저장 안 됨」 을 눌러 주세요', 4200); return; }
+    if (unsaved()) { toast('저장되지 않은 내용이 있어 내보내지 않았습니다. 네트워크를 확인하고 [저장 안 됨]을 누르세요.', 'error'); return; }
     var n = st.comments.filter(function (c) { return c.doc === st.doc && !c._tmp && ['unit', 'spot', 'slide', 'doc', 'order'].indexOf(c.scope) >= 0 && (String(c.note || '').trim() || c.edited != null) && (Number(c.ver) === st.ver || (Number(c.ver) < st.ver && c.status === 'draft')); }).length;
-    if (!n) { toast('이 버전에 단 의견이 없어요 · 글을 고치거나 핀 · 영역으로 의견을 단 뒤 내보내 주세요', 4200); return; }
+    if (!n) { toast('이 버전에 단 의견이 없습니다. 글을 고치거나 핀과 영역으로 의견을 단 뒤 내보내세요.', 'error'); return; }
     var msg = '[장표 수정] ' + st.title + ' · 버전 ' + st.ver + ' · 의견 ' + n + '건 → 의견을 장 위에 얹은 PDF 로 내보내 주세요 (문서 ' + st.doc + ')';
     var r = null; try { r = await sdk.chat.send(msg); } catch (e) {}
-    toast(r && r.sent ? 'PDF 를 세션에 청했습니다 · 다 되면 세션에 링크가 옵니다' : (r && r.draft ? '세션이 멈춰 있어 입력칸에 넣어 두었어요 · 세션에서 보내 주세요' : '세션에 알리지 못했어요 · 세션에서 「의견 얹은 PDF 로 내보내 줘」 라고 말해 주세요'), 4200);
+    toast(r && r.sent ? 'AI에게 PDF를 부탁했습니다. 준비되면 세션에 링크가 나옵니다.' : (r && r.draft ? '세션이 멈춰 있어 입력칸에 적어 두었습니다. 세션에서 보내 주세요.' : 'AI에게 부탁하지 못했습니다. 세션에 「의견을 표시한 PDF로 내보내 줘」라고 보내 주세요.'));
   }
   function renderMenu() {
     var items = menuItems(), box = $('menu');
@@ -4726,7 +4744,7 @@
       await flushSaves();
       await openVersion(ver, sid);
       var ch = st.sections.filter(function (x) { return st.changed[x.id]; }).map(function (x) { return posOf(x.i) + 1; }).sort(function (x, y) { return x - y; });
-      toast('버전 ' + ver + ' 을 열었습니다' + (ch.length ? ' · 바뀐 장 ' + ch.slice(0, 8).join(', ') + (ch.length > 8 ? ' 외 ' + (ch.length - 8) : '') : ''), 4500);
+      toast('버전 ' + ver + '을(를) 열었습니다.' + (ch.length ? ' 바뀐 쪽은 ' + ch.slice(0, 8).join(', ') + (ch.length > 8 ? ' 외 ' + (ch.length - 8) + '쪽' : '쪽') + '입니다.' : ''));
       if (foc != null) { var u = (st.units[st.cur] || []).filter(function (x) { return x.origText === foc; })[0]; if (u) focusRow(u); }
       if (cmFoc && st.sections[st.cur]) { st.cmScope = cmFoc; syncSlideCmValue(st.sections[st.cur]); var cta = $('slideCm'); cta.focus({ preventScroll: true }); try { cta.setSelectionRange(cta.value.length, cta.value.length); } catch (e) {} autoGrow(cta); }
     } finally { st.switching = false; }
@@ -4844,7 +4862,7 @@
     });
     function end(e) { if (!drag || (e && e.pointerId !== drag.id)) return; var moved = drag.moved; drag = null; document.body.classList.remove('splitting'); try { h.releasePointerCapture(e.pointerId); } catch (x) {} if (moved) { cmpLayout(); setPref({ split: st.prefs.split }); } }
     h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
-    h.addEventListener('dblclick', function () { st.prefs.split = put(null); setPref({ split: st.prefs.split }); cmpLayout(); toast('칸 크기를 처음대로 돌렸습니다', 1400); });
+    h.addEventListener('dblclick', function () { st.prefs.split = put(null); setPref({ split: st.prefs.split }); cmpLayout(); toast('칸 크기를 처음대로 되돌렸습니다.'); });
   })();
   [].forEach.call($('cmpMode').children, function (b) { b.addEventListener('click', function () { if (!rv) return; rv.mode = b.getAttribute('data-m'); $('cmpGrid').classList.remove('showWas'); cmpLayout(); }); });
   (function () {
@@ -4856,11 +4874,11 @@
   })();
   new ResizeObserver(function () { if (rv) cmpLayout(); }).observe($('rvWrap'));
   async function openReview(fromVer) {
-    if (st.mode !== 'slides') { toast('장 구분이 있는 문서에서만 비교할 수 있습니다'); return; }
-    if (st.vers.indexOf(st.ver) <= 0) { toast('비교할 앞 버전이 없습니다'); return; }
+    if (st.mode !== 'slides') { toast('장이 나뉜 문서만 비교할 수 있습니다.', 'error'); return; }
+    if (st.vers.indexOf(st.ver) <= 0) { toast('비교할 앞 버전이 없습니다.', 'error'); return; }
     waitMsg('바뀐 곳을 모으는 중…');
     var b; try { b = await buildReview(fromVer); } finally { waitMsg(null); }
-    if (!b.steps.length) { toast((fromVer != null ? '버전 ' + b.prev : '바로 앞 버전') + ' 과 달라진 장이 없습니다' + (st.vers.indexOf(st.ver) > 1 && fromVer == null ? ' · ⋯ 의 「앞 버전과 비교하기」 에서 더 앞 버전을 고를 수 있습니다' : ''), 3600); if (rv) paintRvFrom(); return; }
+    if (!b.steps.length) { toast((fromVer != null ? '버전 ' + b.prev : '바로 앞 버전') + '과(와) 달라진 장이 없습니다.' + (st.vers.indexOf(st.ver) > 1 && fromVer == null ? ' 더보기의 [앞 버전과 비교하기]에서 더 앞 버전을 고를 수 있습니다.' : '')); if (rv) paintRvFrom(); return; }
     if (pk) { pk.was.f.remove(); pk.now.f.remove(); pk = null; }   // 다른 앞 버전으로 바꿨다 — 앞 그림 틀을 새로
     rv = { prev: b.prev, steps: b.steps, i: 0, mode: rv ? rv.mode : 'two', ok: rv ? rv.ok : {} }; document.body.classList.add('review'); paintRvFrom(); paintRvRail();
     if (st.zoom) setZoom(false);
@@ -4940,7 +4958,7 @@
     if (sec) {   // 2.1 F2 — 「이 장 괜찮음 ✓」(이번 열기 동안) · 「이 장 전체를 앞 버전으로」(앞 버전의 장을 안으로 담는다 · 보내면 반영)
       var acts2 = el('div', 'rvActs2'), okl = el('label', 'rvOk'), okc = document.createElement('input'); okc.type = 'checkbox'; okc.checked = !!rv.ok[stp.sid];
       okc.onchange = function () { rv.ok[stp.sid] = okc.checked; paintRvRail(); }; okl.appendChild(okc); okl.appendChild(el('span', '', '이 장 괜찮음 — 훑었다는 표시')); acts2.appendChild(okl);
-      if (stp.kind === 'slide') { var prq = pickReqOf(pickReq(sec.id)), onPrev = !!(prq && prq.ver === rv.prev); var bk = el('button', 'ib sm' + (onPrev ? ' has' : ''), onPrev ? '앞 버전으로 담음 · 거두기' : '이 장 전체를 버전 ' + rv.prev + ' 으로'); bk.type = 'button'; bk.title = '이 장을 통째로 앞 버전의 모습으로 되돌려 달라고 담습니다(새로 들어온 글 · 빠진 글까지) · 보내면 AI 가 바꿉니다'; bk.onclick = function () { setPickReq(sec.id, rv.prev, onPrev ? null : '').then(function () { toast(onPrev ? '거뒀습니다' : '버전 ' + rv.prev + ' 의 이 장으로 바꿔 달라고 담았습니다 · 보내면 반영됩니다', 2600); rvShow(); }).catch(fail); }; acts2.appendChild(bk); }
+      if (stp.kind === 'slide') { var prq = pickReqOf(pickReq(sec.id)), onPrev = !!(prq && prq.ver === rv.prev); var bk = el('button', 'ib sm' + (onPrev ? ' has' : ''), onPrev ? '앞 버전으로 담음 · 거두기' : '이 장 전체를 버전 ' + rv.prev + ' 으로'); bk.type = 'button'; bk.title = '이 장을 통째로 앞 버전의 모습으로 되돌려 달라고 담습니다(새로 들어온 글 · 빠진 글까지) · 보내면 AI 가 바꿉니다'; bk.onclick = function () { setPickReq(sec.id, rv.prev, onPrev ? null : '').then(function () { toast(onPrev ? '이 장을 앞 버전으로 되돌리는 요청을 취소했습니다.' : '이 장을 버전 ' + rv.prev + '(으)로 되돌리도록 골랐습니다. 보내면 원본에 반영됩니다.'); rvShow(); }).catch(fail); }; acts2.appendChild(bk); }
       colL.appendChild(acts2);
     }
     if (stp.kind === 'slide' && !stp.changes.length) colL.appendChild(el('div', 'rvNote', '글은 그대로이고 그림이나 배치가 달라졌습니다. 위의 두 그림을 비교해 보세요(「겹쳐 보기」 가 찾기 쉽습니다).'));
@@ -4954,7 +4972,7 @@
       card.appendChild(k); card.appendChild(t);
       var u = c.u ? units.filter(function (x) { return x.no === c.u.no && x.origText === c.u.origText; })[0] : null;
       if (u && u.cm) {
-        if (c.kind === 'chg' && u.ed) { var back = el('button', 'ib sm', '전 글로'); back.type = 'button'; back.title = '이 글을 앞 버전의 글로 되돌려 둔다(보내면 반영)'; back.onclick = function () { var was = u.svg ? edText(u.ed) : markText(u.ed, u.kinds); pushUndo('전 글로(' + u.no + '번 글)', function () { return setUnitText(sec.id, u, was); }); u.ed.innerHTML = esc(c.before); onEdit(sec.id, u); toast('전 글로 고쳐 두었습니다 · 보내면 반영됩니다', 2600); }; k.appendChild(back); }
+        if (c.kind === 'chg' && u.ed) { var back = el('button', 'ib sm', '전 글로'); back.type = 'button'; back.title = '이 글을 앞 버전의 글로 되돌려 둔다(보내면 반영)'; back.onclick = function () { var was = u.svg ? edText(u.ed) : markText(u.ed, u.kinds); pushUndo('전 글로(' + u.no + '번 글)', function () { return setUnitText(sec.id, u, was); }); u.ed.innerHTML = esc(c.before); onEdit(sec.id, u); toast('앞 버전의 글로 되돌렸습니다. 보내면 원본에 반영됩니다.'); }; k.appendChild(back); }
         var ta = el('textarea', 'ta'); ta.rows = 1; ta.placeholder = '이 바뀜에 대한 의견'; ta.value = u.cm.value;
         ta.addEventListener('input', function () { autoGrow(ta); u.cm.value = ta.value; u.cm.dispatchEvent(new Event('input', { bubbles: true })); });
         card.appendChild(ta); setTimeout(function () { autoGrow(ta); }, 0);
@@ -5026,8 +5044,8 @@
     await sdk.store.update('comments', { id: c.id }, { reply: ans, status: 'answered', replied_at: nowIso() }); c.reply = ans; c.status = 'answered';
     paintAsk(); if (!asks().length) $('askModal').hidden = true;
     var msg = '[장표 수정] ' + st.title + ' · 질문 #' + c.id + ' 에 답했습니다: 「' + ans.replace(/\n/g, ' / ') + '」 → 이어서 진행해 주세요 (문서 ' + st.doc + ')';
-    if (sdk.chat) { var r = null; try { r = await sdk.chat.send(msg); } catch (e) {} toast(r && r.sent ? '답을 세션에 보냈습니다' : '답은 저장했습니다 · 세션에는 알리지 못했어요(세션에서 「질문 답 확인해 줘」 라고 말해 주세요)', 3600); }
-    else toast('답을 저장했습니다');
+    if (sdk.chat) { var r = null; try { r = await sdk.chat.send(msg); } catch (e) {} toast(r && r.sent ? '답을 AI에게 보냈습니다.' : '답을 저장했지만 AI에게 알리지 못했습니다. 세션에 「질문 답 확인해 줘」라고 보내 주세요.'); }
+    else toast('답을 저장했습니다.');
   }
   var askStale = false;
   $('askList').addEventListener('focusout', function () { setTimeout(function () { if (askStale && !$('askModal').hidden && !$('askList').contains(document.activeElement)) { askStale = false; renderAsk(); } }, 0); });
@@ -5044,14 +5062,14 @@
       var ta = el('textarea', 'ta'); ta.rows = 2; ta.placeholder = opts.length ? '덧붙일 말(비워 두어도 됩니다) · 고르지 않고 직접 적어도 됩니다' : '답을 적어 주세요'; d.appendChild(ta);
       var go = el('div', 'go'), sb = el('button', 'ib pri', sdk.chat ? '답 보내기' : '답 저장'); sb.type = 'button';
       sb.onclick = function () {
-        var t = ta.value.trim(), ans = [pick, t].filter(Boolean).join(' · '); if (!ans) { toast('고르거나 적어 주세요'); return; }
+        var t = ta.value.trim(), ans = [pick, t].filter(Boolean).join(' · '); if (!ans) { toast('답을 고르거나 입력하세요.', 'error'); return; }
         sb.disabled = true;
         (async function () {
           await sdk.store.update('comments', { id: c.id }, { reply: ans, status: 'answered', replied_at: nowIso() }); c.reply = ans; c.status = 'answered';
           paintAsk(); if (!asks().length) $('askModal').hidden = true; else renderAsk();
           var msg = '[장표 수정] ' + st.title + ' · 질문 #' + c.id + ' 에 답했습니다: 「' + ans.replace(/\n/g, ' / ') + '」 → 이어서 진행해 주세요 (문서 ' + st.doc + ')';
-          if (sdk.chat) { var r = null; try { r = await sdk.chat.send(msg); } catch (e) {} toast(r && r.sent ? '답을 세션에 보냈습니다' : '답은 저장했습니다 · 세션에는 알리지 못했어요(세션에서 「질문 답 확인해 줘」 라고 말해 주세요)', 3600); }
-          else toast('답을 저장했습니다');
+          if (sdk.chat) { var r = null; try { r = await sdk.chat.send(msg); } catch (e) {} toast(r && r.sent ? '답을 AI에게 보냈습니다.' : '답을 저장했지만 AI에게 알리지 못했습니다. 세션에 「질문 답 확인해 줘」라고 보내 주세요.'); }
+          else toast('답을 저장했습니다.');
         })().catch(function (e) { sb.disabled = false; fail(e); });
       };
       go.appendChild(sb); d.appendChild(go); box.appendChild(d);
@@ -5077,7 +5095,7 @@
   }
   window.addEventListener('resize', function () { if (applyLayout()) { applyPrefs(); var sc = st.sections[st.cur]; if (sc) { renderHead(sc); renderVers(); } } });
   var fitT = 0; new ResizeObserver(function () { clearTimeout(fitT); fitT = setTimeout(fit, 30); }).observe($('main'));
-  function fail(e) { toast('문제가 생겼어요: ' + (e && e.message ? e.message : e), 3500); console.error(e); }
+  function fail(e) { toast('작업을 마치지 못했습니다. ' + (e && e.message ? e.message : e), 'error'); console.error(e); }
 
   /* ───────────── 바깥에서 데이터가 바뀌면(세션의 AI 가 썼다) ───────────── */
   var reloadT = 0;
@@ -5175,14 +5193,14 @@
         if (st.waitBundle && (!wi || wi.bundle !== st.waitBundle)) {
           var ks = st.comments.filter(function (c) { return mine(c) && Number(c.bundle) === st.waitBundle; });
           var ap = ks.filter(function (c) { return c.status === 'applied'; }).length, de = ks.filter(function (c) { return c.status === 'declined'; }).length, op = ks.filter(function (c) { return c.status === 'options'; }).length;
-          if ((ap + de + op) && st.pendingVer == null && !st.switching) toast('묶음 #' + st.waitBundle + ' 에 답이 왔습니다 · 반영 ' + ap + (de ? ' · 반영 안 함 ' + de : '') + (op ? ' · 안 올림 ' + op : ''), 4500);
+          if ((ap + de + op) && st.pendingVer == null && !st.switching) toast('보낸 의견에 AI가 답했습니다. ' + ap + '개를 반영했습니다.' + (de ? ' ' + de + '개는 반영하지 않았습니다.' : '') + (op ? ' ' + op + '개는 아직 답이 없습니다.' : ''));
         }
         st.waitBundle = wi ? wi.bundle : null; paintAi(); whenUp(paintAsk);
         // 지금 버전에 안(variant)이 더 올라왔으면 장표를 다시 조립한다(고치던 줄은 데이터라 그대로)
         var key = st.doc + '#' + st.ver; var old = st.verCache[key]; delete st.verCache[key];
         var fresh = await loadVersion(st.doc, st.ver);
         var sig = function (v) { return v.slides.map(function (x) { return x.slide_id + '|' + (x.variant || ''); }).join(','); };
-        if (old && sig(old) !== sig(fresh) && st.cur != null) { var fi = st.cur; await mount(assemble(fresh)); await showSlide(fi); toast('새 안이 올라왔습니다 · 장표 아래에서 고르세요'); }
+        if (old && sig(old) !== sig(fresh) && st.cur != null) { var fi = st.cur; await mount(assemble(fresh)); await showSlide(fi); toast('새 안이 올라왔습니다. 장 아래에서 고를 수 있습니다.'); }
         whenUp(renderVers); whenUp(renderMenu); whenUp(refreshRowsSoon);
       } catch (e) { console.error(e); }
   }
@@ -5412,7 +5430,7 @@
     var nm = card.querySelector('.hmN'); if (!nm) return;
     var inp = document.createElement('input'); inp.type = 'text'; inp.value = d.title || d.doc; inp.className = 'hmRen'; inp.setAttribute('aria-label', '문서 이름');
     inp.onclick = function (e) { e.stopPropagation(); };
-    var done = false, fin = function (save) { if (done) return; done = true; var t = inp.value.trim(); nm.textContent = save && t ? t : (d.title || d.doc); if (save && t && t !== (d.title || d.doc)) { sdk.store.update('docs', { id: d.id }, { title: t }).then(function () { d.title = t; var dd = docOf(d.doc); if (dd) dd.title = t; toast('이름을 바꿨습니다', 1600); }).catch(fail); } };
+    var done = false, fin = function (save) { if (done) return; done = true; var t = inp.value.trim(); nm.textContent = save && t ? t : (d.title || d.doc); if (save && t && t !== (d.title || d.doc)) { sdk.store.update('docs', { id: d.id }, { title: t }).then(function () { d.title = t; var dd = docOf(d.doc); if (dd) dd.title = t; toast('이름을 바꿨습니다.'); }).catch(fail); } };
     inp.onkeydown = function (e) { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); fin(true); } if (e.key === 'Escape') { e.preventDefault(); fin(false); } };
     inp.onblur = function () { fin(true); };
     nm.textContent = ''; nm.appendChild(inp); inp.focus(); inp.select();
@@ -5425,7 +5443,7 @@
     var text;
     if (alone) { var u = new URL(location.href); u.search = ''; u.searchParams.set('doc', doc); u.searchParams.set('ver', String(ver)); if (sid) u.searchParams.set('slide', sid); text = u.toString(); }
     else text = '장표 수정 › 「' + title + '」 (문서 ' + doc + ') · 버전 ' + ver + (pos ? ' · ' + pos + '쪽' : '');
-    copyText(text).then(function (ok) { toast(ok ? (alone ? '링크를 복사했습니다 · 열면 ' + (pos ? pos + '쪽으로' : '그 문서로') + ' 갑니다' : '자리표를 복사했습니다 · 세션이나 글에 붙이면 어느 문서 · 장인지 알 수 있습니다(앱 딥링크는 호스트 지원 뒤에)') : '복사하지 못했어요', 3600); });
+    copyText(text).then(function (ok) { toast(ok ? (alone ? '링크를 복사했습니다. 열면 ' + (pos ? pos + '쪽이' : '이 문서가') + ' 보입니다.' : '문서 이름과 쪽 번호를 복사했습니다. 세션에 붙여넣으면 AI가 어느 쪽인지 압니다.') : '복사하지 못했습니다. 다시 시도하세요.', ok ? '' : 'error'); });
   }
   function hmMeta(b) {
     var d = b._d, t = hm.thumbs[thKey(d)], a = ['버전 ' + (Number(d.latest_ver) || 1)];
@@ -5516,7 +5534,7 @@
     pkS.canAll = !!caps.files_all;   // 호스트가 「전체 자료」(볼 수 있는 모든 프로젝트)를 읽어 줄 수 있나 — 못 하는 호스트에서는 그 탭이 서지 않는다
     if (caps.expand && L.ui && typeof L.ui.expand === 'function') {   // 호스트가 이 앱을 화면 가득 띄울 수 있는 자리(세션의 앱 칸) — 이미 크게 뜬 화면에서는 안 선다
       $('fullBtn').hidden = false;
-      $('fullBtn').addEventListener('click', function () { kickSaves(); L.ui.expand().catch(function (e) { toast('화면 가득 띄우지 못했어요: ' + (e && e.message ? e.message : e), 3200); }); });
+      $('fullBtn').addEventListener('click', function () { kickSaves(); L.ui.expand().catch(function (e) { toast('전체 화면으로 열지 못했습니다. ' + (e && e.message ? e.message : e), 'error'); }); });
     }
     if (caps.menu && L.ui && typeof L.ui.openMenu === 'function' && typeof L.ui.chrome === 'function') { sdk.hostMenu = true; try { L.ui.chrome({ head: false }); } catch (e) {} }
     return boot(false);

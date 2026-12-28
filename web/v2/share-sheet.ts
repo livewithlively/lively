@@ -80,7 +80,7 @@ function wireUploads(att: ComposerAttach, files: ShareFile[]): void {
     const h = handles.get(id); if (!h) return;
     if (typeof d.pct === 'number') { h.progress(d.pct); return; }
     handles.delete(id);
-    if (d.ok) h.done(d.body || null); else h.fail(String(d.error || '올리지 못했어요'));
+    if (d.ok) h.done(d.body || null); else h.fail(String(d.error || '올리지 못했습니다'));
   });
   for (const f of files) {
     const h = att.external(f, {
@@ -101,7 +101,7 @@ function wireOpenRoute(): void {
     if (ev.source !== window || ev.origin !== location.origin) return;
     const m = ev.data as { type?: unknown; href?: unknown } | null;
     if (!m || m.type !== OPEN_ROUTE || typeof m.href !== 'string') return;
-    toast(m.href.startsWith('#/connect') ? '로그인은 라이블리 앱에서 할 수 있어요. 라이블리 앱을 열어 로그인한 뒤 다시 공유해 주세요.' : '그 화면은 라이블리 앱을 열어 봐 주세요.', true);
+    toast(m.href.startsWith('#/connect') ? '로그인은 라이블리 앱에서 할 수 있습니다. 라이블리 앱을 열어 로그인한 뒤 다시 공유해 주세요.' : '그 화면은 라이블리 앱을 열어 봐 주세요.', true);
   });
 }
 
@@ -135,14 +135,14 @@ function notice(root: HTMLElement, o: { ok: boolean; title: string; sub: string;
 /** 로그인이 풀렸다(401 · 신원 없음) — 공유 창 안에서는 로그인을 할 수 없다(구글 로그인은 앱 안 웹뷰를 막는다). 앱에서 하도록 말한다. */
 export function renderShareSignedOut(): void {
   const root = document.getElementById('v2-root') || document.body;
-  notice(root, { ok: false, title: '라이블리 로그인이 필요해요', sub: '라이블리 앱을 한 번 열어 로그인한 뒤 다시 공유해 주세요.' });
+  notice(root, { ok: false, title: '라이블리 로그인이 필요합니다', sub: '라이블리 앱을 한 번 열어 로그인한 뒤 다시 공유해 주세요.' });
   post({ op: 'ready' });
 }
 
 /** 워크스페이스가 답하지 않는다 — 전체 화면이라면 로그인 문에 까닭이 뜨지만, 여기에는 그 문이 없다. */
 export function renderShareOffline(): void {
   const root = document.getElementById('v2-root') || document.body;
-  notice(root, { ok: false, title: '라이블리에 연결하지 못했어요', sub: '인터넷 연결을 확인한 뒤 다시 공유해 주세요.' });
+  notice(root, { ok: false, title: '라이블리에 연결하지 못했습니다', sub: '인터넷 연결을 확인한 뒤 다시 공유해 주세요.' });
   post({ op: 'ready' });
 }
 
@@ -159,7 +159,7 @@ export function renderShareSheet(root: HTMLElement): void {
       const made = await spawnSession(text, opts);
       if (!made) return false;   // 까닭은 spawnSession 이 이미 말했다 — 칸이 글을 되돌린다
       const inApp = post({ op: 'sent' });
-      notice(root, { ok: true, title: '보냈어요', sub: '세션을 시작했어요. 끝나면 알림으로 알려 드릴게요.', ...(inApp ? {} : { sessionId: made.id }) });
+      notice(root, { ok: true, title: '보냈습니다', sub: '세션을 시작했습니다. 끝나면 알림을 보냅니다.', ...(inApp ? {} : { sessionId: made.id }) });
       return true;
     },
   });
@@ -173,7 +173,7 @@ export function renderShareSheet(root: HTMLElement): void {
     comp.card));
   wireUploads(comp.att, p.files);
   wireOpenRoute();
-  if (p.missed) toast(`파일 ${p.missed}개는 받지 못했어요. 파일이 휴대폰에 내려받아져 있는지 확인한 뒤 다시 공유해 주세요.`, true);
+  if (p.missed) toast(`파일 ${p.missed}개는 받지 못했습니다. 파일을 휴대폰에 먼저 내려받은 뒤 다시 공유해 주세요.`, true);
   void loadDests().then((rows) => { dests.push(...rows); });
   window.setTimeout(comp.settle, 30);
   post({ op: 'ready' });

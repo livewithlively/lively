@@ -8,17 +8,27 @@
 //  소비 파일은 종전대로 './core.js' 에서 받는다(core 의 배럴 재수출).
 import { el, replaceKids, sv } from './dom.js';
 import { uiText } from './uitext.js';
+import { toastKind, toastLife, toastSplit, toastTidy, type ToastKind } from './toast-text.js';
 
 // ── 토스트 ──
 //  아래에서 올라오고 · 세 장까지 겹쳐 쌓이고 · 손을 얹으면 펼쳐진 채 멈추고 · 쓸어서 치운다(Emil 레퍼런스 안 08).
-//  수치는 Sonner(emilkowalski/sonner src/index.tsx)의 것이다 — 보이는 3장 · 수명 4초 · 간격 14 · 200ms 뒤 언마운트 · 쓸어 넘김 45px 또는 0.11px/ms.
-const T_LIFE = 4000, T_GAP = 14, T_VISIBLE = 3, T_UNMOUNT = 200, T_SWIPE = 45, T_VELOCITY = 0.11;
-type ToastOpts = { error?: boolean; ms?: number; loading?: boolean; action?: { label: string; run: () => void } };
-type ToastItem = { el: HTMLElement; h: number; left: number; since: number; timer: number; loading: boolean };
+//  수치는 Sonner(emilkowalski/sonner src/index.tsx)의 것이다 — 보이는 3장 · 간격 14 · 200ms 뒤 언마운트 · 쓸어 넘김 45px 또는 0.11px/ms.
+//  움직임의 규칙은 Emil Kowalski 의 스킬(emil-design-eng · gestures · interrupt-ui)을 따른다 — 언제 끊어도 지금 있는 자리에서 이어 간다.
+//   쓸어 넘긴 거리는 translate 에, 쌓인 자리는 transform 에 따로 적는다. 들어오는 도중에 잡아도 자리가 튀지 않는다.
+//  (#6919) 한 장의 꼴: 왼쪽 상태 그림 · 첫 문장(제목) · 나머지(본문) · 오른쪽 위 닫기. 떠 있는 시간은 글 길이를 따른다(toast-text.ts).
+//   세션 화면에서는 AI 입력줄을 덮지 않게 입력줄의 반대쪽에 뜬다(tPlace).
+const T_GAP = 14, T_VISIBLE = 3, T_UNMOUNT = 200, T_SWIPE = 45, T_VELOCITY = 0.11;
+/** sticky — 사람이 답할 때까지 둔다(스스로 사라지지 않는다). 일이 끝나면 부른 쪽이 dismiss() 로 닫는다. */
+type ToastOpts = { error?: boolean; ms?: number; loading?: boolean; sticky?: boolean; kind?: ToastKind; action?: { label: string; run: () => void } };
+type ToastItem = { el: HTMLElement; h: number; left: number; since: number; timer: number; loading: boolean; sticky: boolean };
 type ToastHandle = { dismiss(): void; done(msg: any): void; fail(msg: any): void };
 const tList: ToastItem[] = [];           // 살아 있는 토스트 — 새것이 앞
 let tExpanded = false, tInteracting = false, tBound = false;
-const tBox = (): HTMLElement => document.getElementById('toasts')!;
+const tBox = (): HTMLElement => {         // 셸 문서에는 이미 있다(index.html). 없는 문서(단독 화면)에서는 만든다
+  let b = document.getElementById('toasts');
+  if (!b) { b = el('div', { id: 'toasts', 'aria-live': 'polite' }) as HTMLElement; document.body.append(b); }
+  return b;
+};
 const tPaused = (): boolean => tExpanded || tInteracting || document.hidden;
 
 function tLayout(): void {
@@ -41,16 +51,20 @@ function tMeasure(t: ToastItem): void {   // 제 키를 재 둔다 — 쌓였을
 function tTick(): void {                  // 수명 — 펼쳤거나 · 끌고 있거나 · 탭이 숨겨진 동안은 남은 시간을 멈춘다
   const stop = tPaused(), now = performance.now();
   for (const t of tList) {
-    if (t.loading) continue;
+    if (t.loading || t.sticky) continue;
     if (stop) { if (t.timer) { clearTimeout(t.timer); t.timer = 0; t.left -= now - t.since; } }
     else if (!t.timer) { t.since = now; t.timer = window.setTimeout(() => tDismiss(t), Math.max(0, t.left)); }
   }
 }
 function tSetExpanded(v: boolean): void { tExpanded = v; tBox().toggleAttribute('data-expanded', v); tTick(); }
-function tDismiss(t: ToastItem, swipeDir?: 'right' | 'down'): void {
+/** 움직임 줄이기를 켠 사람에게는 자리를 옮기지 않고 옅어지기만 한다. */
+const tStill = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** away — 쓸어 넘긴 방향으로 마저 보낼 자리. 없으면 들어온 길로 나간다. */
+function tDismiss(t: ToastItem, away?: { x: number; y: number }): void {
   const i = tList.indexOf(t); if (i < 0) return;
   clearTimeout(t.timer); tList.splice(i, 1);
-  if (swipeDir) t.el.setAttribute('data-swipe-out', swipeDir); else t.el.setAttribute('data-removed', '');
+  t.el.setAttribute(away ? 'data-swipe-out' : 'data-removed', '');
+  if (away && !tStill()) t.el.style.translate = `${away.x}px ${away.y}px`;
   if (!tList.length) tSetExpanded(false);
   tLayout(); tTick();
   setTimeout(() => t.el.remove(), T_UNMOUNT);
@@ -66,62 +80,101 @@ function tBind(): void {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.contains(document.activeElement)) { (document.activeElement as HTMLElement).blur(); tSetExpanded(false); } });
 }
 function tSwipeable(t: ToastItem): void {
-  let start: { x: number; y: number } | null = null, t0 = 0, dir: 'x' | 'y' | null = null, sx = 0, sy = 0;
+  let start: { id: number; x: number; y: number } | null = null, t0 = 0, dir: 'x' | 'y' | null = null, sx = 0, sy = 0;
+  const up = (): boolean => tBox().hasAttribute('data-top');   // 위에 떠 있으면 위로 쓸어 치운다
   const damp = (d: number): number => d * (1 / (1.5 + Math.abs(d) / 20));   // 허용하지 않는 방향(위 · 왼쪽)은 따라오되 점점 무거워진다
   t.el.addEventListener('pointerdown', (e) => {
-    if (e.button === 2 || t.loading || (e.target as Element).closest('button')) return;
-    start = { x: e.clientX, y: e.clientY }; t0 = performance.now(); dir = null; sx = sy = 0;
+    if (start || e.button === 2 || t.loading || (e.target as Element).closest('button')) return;   // 끄는 중에 닿은 둘째 손가락은 보지 않는다
+    const [bx = 0, by = 0] = getComputedStyle(t.el).translate.split(' ').map((v) => parseFloat(v) || 0);   // 제자리로 돌아가던 중이면 그 자리에서 잡는다
+    start = { id: e.pointerId, x: e.clientX - bx, y: e.clientY - by }; t0 = performance.now(); dir = null; sx = sy = 0;
     t.el.setPointerCapture(e.pointerId); tInteracting = true; tTick();
   });
   t.el.addEventListener('pointermove', (e) => {
-    if (!start) return;
+    if (!start || e.pointerId !== start.id) return;
     const dx = e.clientX - start.x, dy = e.clientY - start.y;
     if (!dir && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
     if (!dir) return;
     t.el.setAttribute('data-swiping', '');
-    if (dir === 'y') { sy = dy > 0 ? dy : damp(dy); sx = 0; } else { sx = dx > 0 ? dx : damp(dx); sy = 0; }
-    t.el.style.setProperty('--sx', sx + 'px'); t.el.style.setProperty('--sy', sy + 'px');
+    if (dir === 'y') { sy = (up() ? dy < 0 : dy > 0) ? dy : damp(dy); sx = 0; } else { sx = dx > 0 ? dx : damp(dx); sy = 0; }
+    t.el.style.translate = `${sx}px ${sy}px`;   // 이 장에만 바로 적는다 — CSS 변수로 넘기면 안쪽 글까지 매번 다시 계산한다
   });
-  const end = (): void => {
-    if (!start) return;
+  const end = (e: PointerEvent): void => {
+    if (!start || e.pointerId !== start.id) return;
     const amount = dir === 'x' ? sx : sy, v = Math.abs(amount) / Math.max(1, performance.now() - t0);
     start = null; tInteracting = false;
     t.el.removeAttribute('data-swiping');
-    if (amount > 0 && (amount >= T_SWIPE || v > T_VELOCITY)) tDismiss(t, dir === 'x' ? 'right' : 'down');
-    else { t.el.style.setProperty('--sx', '0px'); t.el.style.setProperty('--sy', '0px'); }
+    const sign = dir === 'y' && up() ? -1 : 1, away = amount * sign;
+    if (e.type === 'pointerup' && away > 0 && (away >= T_SWIPE || v > T_VELOCITY))   // 브라우저가 끊은 것(pointercancel)은 치운 것이 아니다
+      tDismiss(t, dir === 'x' ? { x: sx + t.el.offsetWidth, y: 0 } : { x: 0, y: sy + t.el.offsetHeight * sign });
+    else t.el.style.translate = '0px 0px';
     if (!tBox().matches(':hover')) tSetExpanded(false); else tTick();
   };
   t.el.addEventListener('pointerup', end); t.el.addEventListener('pointercancel', end);
 }
-function tFill(t: ToastItem, msg: any, o: ToastOpts): void {
-  t.el.className = 'toast' + (o.error ? ' coral' : '');
-  t.el.setAttribute('role', o.error ? 'alert' : 'status');
-  t.el.toggleAttribute('data-loading', !!o.loading);
-  // 메시지의 [버튼]·「옵션」도 화면과 같은 칩으로 — 안내문과 토스트가 서로 다른 표기를 쓰면 같은 버튼을 두 번 배운다.
-  //  .toast 는 flex 라 텍스트 노드가 여러 조각이면 각각 flex item 이 된다 → span 하나로 감싸 한 덩이로 흐르게 한다.
+const T_ICON: Record<Exclude<ToastKind, 'loading'>, string> = { ok: 'M6.2 10.3l2.5 2.5 5.1-5.4', info: 'M10 9.2v4.6M10 6.4h.01', ask: 'M10 5.9v5M10 13.9h.01', error: 'M10 5.9v5M10 13.9h.01' };
+function tIcon(kind: ToastKind): Node {
+  if (kind === 'loading') return el('span', { class: 'toast-i toast-spin', 'aria-hidden': 'true' }, ...Array.from({ length: 12 }, (_, n) => el('i', { style: '--n:' + n })));
+  return el('span', { class: 'toast-i', 'aria-hidden': 'true' }, sv('svg', { viewBox: '0 0 20 20' }, sv('circle', { cx: 10, cy: 10, r: 9 }), sv('path', { d: T_ICON[kind] })));
+}
+/** 한 문장. 끝 마침표는 눈에는 안 보이고 화면 낭독기에는 남긴다. */
+function tLine(cls: string, text: string, hideDot: boolean): HTMLElement {
+  const dot = hideDot && /[^.]\.$/.test(text);
+  return el('span', { class: cls }, ...uiText(dot ? text.slice(0, -1) : text), dot ? el('span', { class: 'toast-dot', text: '.' }) : null) as HTMLElement;
+}
+function tFill(t: ToastItem, msg: any, o: ToastOpts): string {
+  const text = toastTidy(msg), { title, body } = toastSplit(text);
+  const kind: ToastKind = o.loading ? 'loading' : o.error ? 'error' : o.kind || toastKind(title);
+  t.el.className = 'toast' + (kind === 'error' ? ' coral' : '');
+  t.el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  t.el.setAttribute('data-kind', kind);
+  t.el.toggleAttribute('data-loading', kind === 'loading');
+  // 메시지의 [버튼]·「옵션」은 굵은 글자로 — 상자를 두르면 줄 간격이 벌어지고 누를 수 있는 단추로 보인다(.toast .md-uikey).
   replaceKids(t.el,
-    o.loading ? el('span', { class: 'toast-spin', 'aria-hidden': 'true' }, ...Array.from({ length: 12 }, (_, n) => el('i', { style: '--n:' + n }))) : null,
-    el('span', { class: 'toast-t' }, ...uiText(msg)),
+    tIcon(kind),
+    el('span', { class: 'toast-t' }, tLine('toast-h', title, true), body ? ' ' : null, body ? tLine('toast-d', body, false) : null),
     o.action ? el('button', { class: 'toast-act', type: 'button', text: o.action.label, onclick: () => { tDismiss(t); o.action!.run(); } }) : null,
     o.loading ? null : el('button', { class: 'toast-x', type: 'button', 'aria-label': '알림 닫기', onclick: () => tDismiss(t) },
       sv('svg', { viewBox: '0 0 12 12', 'aria-hidden': 'true' }, sv('path', { d: 'M2.5 2.5l7 7M9.5 2.5l-7 7' }))));
-  t.loading = !!o.loading;
+  t.el.toggleAttribute('data-body', !!body);
+  t.loading = !!o.loading; t.sticky = !!o.sticky;
+  return text;
 }
-/** toast(msg) · toast(msg, true) · toast(msg, false, 5000) 은 종전 그대로. 둘째 인자에 { error, ms, loading, action } 을 줄 수도 있다.
+/** 알림이 설 자리. 세션 화면이면 그 세션 칸 안에서, 글을 치는 줄의 반대쪽에 둔다 — 아래에 박아 두면 AI 입력줄을 덮는다.
+ *  터미널은 커서가 어디 있는지 스스로 안다(web/standalone/terminal.ts livelyNoticeSide). 창이 세션을 가리고 있으면 원래 자리(오른쪽 아래)다. */
+function tPlace(): void {
+  const box = tBox(); let at: { top?: number; bottom?: number; right: number; width: number } | null = null;
+  for (const f of Array.from(document.querySelectorAll<HTMLElement>('.sc-term-frame, .sc-chat'))) {
+    const r = f.getBoundingClientRect(); if (r.width < 200 || r.height < 200) continue;
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), wrap = f.closest('.sc-wrap') || f;
+    if (!hit || !wrap.contains(hit)) continue;
+    const right = window.innerWidth - r.right; if (at && at.right <= right) continue;
+    let side = 'top';
+    if (window.innerWidth > 640) try { side = ((f as HTMLIFrameElement).contentWindow as any)?.livelyNoticeSide?.() || 'top'; } catch (_) { /* 아직 안 뜬 터미널 */ }
+    const gap = window.innerWidth > 640 ? 16 : 8;
+    at = { ...(side === 'top' ? { top: r.top + gap } : { bottom: window.innerHeight - r.bottom + gap }), right: right + gap, width: r.width - gap * 2 };
+  }
+  const px = (n?: number): string => n == null ? '' : Math.round(n) + 'px';
+  box.toggleAttribute('data-top', at?.top != null);
+  box.style.top = px(at?.top); box.style.bottom = at?.top != null ? 'auto' : px(at?.bottom);
+  box.style.right = px(at?.right); box.style.left = at ? 'auto' : ''; box.style.width = at ? `min(380px, ${px(at.width)})` : '';
+}
+/** toast(msg) · toast(msg, true) · toast(msg, false, 5000) 은 종전 그대로. 둘째 인자에 { error, ms, loading, sticky, kind, action } 을 줄 수도 있다.
+ *  kind 를 안 주면 글에서 정한다(끝낸 일이면 체크, 안내면 i).
  *  돌려주는 손잡이로 같은 토스트를 결과로 바꾼다 — const t = toast('CSV 준비 중…', { loading: true }); … t.done('…행 내려받는 중') / t.fail('…').
  *  action([되돌리기] 등)은 서버가 그 동작을 실제로 되돌릴 수 있을 때만 단다. */
 function toast(msg: any, opts?: boolean | ToastOpts | null, ms?: number): ToastHandle {
   const o: ToastOpts = opts && typeof opts === 'object' ? opts : { error: !!opts, ms };
-  const t: ToastItem = { el: el('div') as HTMLElement, h: 0, left: o.ms || T_LIFE, since: 0, timer: 0, loading: false };
-  tBind(); tFill(t, msg, o);
+  const t: ToastItem = { el: el('div') as HTMLElement, h: 0, left: 0, since: 0, timer: 0, loading: false, sticky: false };
+  tBind(); if (!tList.length) tPlace();
+  t.left = toastLife(tFill(t, msg, o), { error: t.el.classList.contains('coral'), action: !!o.action, ms: o.ms });
   tBox().append(t.el); tMeasure(t);
   tList.unshift(t); tLayout(); tSwipeable(t);
   t.el.getBoundingClientRect();                      // 시작 상태(아래 · 투명)를 한 번 계산하게 한 뒤
   t.el.setAttribute('data-mounted', ''); tTick();     // 들어온 상태로 — 여기서부터 transition 이 맡는다(도중에 다음 것이 와도 그 자리에서 이어 간다)
-  const settle = (m: any, error: boolean): void => {  // 같은 토스트의 내용만 바꾼다(기다리는 중 → 결과). 수명은 그때부터 4초
+  const settle = (m: any, error: boolean): void => {  // 같은 토스트의 내용만 바꾼다(기다리는 중 → 결과). 수명은 그때부터 다시 잰다
     if (tList.indexOf(t) < 0) return;
-    tFill(t, m, { error }); t.el.setAttribute('data-settled', '');
-    const old = t.h; tMeasure(t); t.left = T_LIFE;
+    t.left = toastLife(tFill(t, m, { error }), { error: t.el.classList.contains('coral') }); t.el.setAttribute('data-settled', '');
+    const old = t.h; tMeasure(t);
     if (old !== t.h) { t.el.style.setProperty('--h', old + 'px'); t.el.getBoundingClientRect(); t.el.style.setProperty('--h', t.h + 'px'); }
     tLayout(); tTick();
   };

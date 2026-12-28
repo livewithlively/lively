@@ -32,7 +32,7 @@ export function appAccountsTile(key: string, name: string): HTMLElement {
       toast('새 창에서 로그인을 마치면 여기가 바뀌어요');
       //  창이 막혔는지는 알 수 없다(noopener) — 다시 열 길을 그 줄 아래에 둔다. 목록을 다시 읽으면 사라진다.
       b.closest('.ag-out')?.after(el('p', { class: 'ag-mute' }, el('a', { href: url, target: '_blank', rel: 'noopener' }, '창이 열리지 않았으면 여기를 누르세요')));
-    } catch (e) { toast(errText(e), true); } finally { b.disabled = false; }
+    } catch (e) { toast('연결하지 못했어요. ' + errText(e), true); } finally { b.disabled = false; }
   };
   const typeKey = (x: AppAccount, app: string): void => {
     const body = el('div', {}) as HTMLElement, back = overlay(`${name}의 ${app} 토큰`, body) as HTMLElement;

@@ -80,7 +80,7 @@ async function send(b: HTMLButtonElement | null, run: () => Promise<unknown>, do
   if (b?.disabled) return false;
   if (b) b.disabled = true;
   try { await run(); if (done) toast(done); redraw(); return true; }
-  catch (e) { if (b) b.disabled = false; toast(errText(e), true); return false; }
+  catch (e) { if (b) b.disabled = false; toast('저장하지 못했어요. ' + errText(e), true); return false; }
 }
 const field = (label: string, control: unknown, hint?: string): HTMLElement =>
   el('label', { class: 'aj-pl-field' }, el('span', { class: 'aj-pl-fl' }, label), control, hint ? el('small', {}, hint) : null);
@@ -117,12 +117,12 @@ async function openItemSession(b: HTMLButtonElement, x: J): Promise<void> {
   b.disabled = true;
   let made: Awaited<ReturnType<typeof spawnSession>> = null;
   try { made = await spawnSession(sessionPromptFor(x), { projectName: x.statement, ...(typeof node === 'string' ? { node } : {}) }); }
-  catch (e) { toast(errText(e), true); }
+  catch (e) { toast('AI에게 맡기지 못했어요. ' + errText(e), true); }
   if (!made) { b.disabled = false; return; }   // 까닭은 spawnSession(또는 위)이 이미 말했다
   const pid = Number(made.session?.projectId) || 0;
   if (pid) await post(`/api/ui/record/plan/items/${x.id}/links`, { add_project_ids: [pid], via: 'session' })
-    .catch((e) => toast(`세션은 열었지만 이 항목에 잇지 못했어요. 항목을 열어 [더 보기] 에서 찾아 이어 주세요. ${errText(e)}`, true));
-  else toast('세션은 열었어요. 프로젝트가 생기면 항목을 열어 [더 보기] 에서 찾아 이어 주세요.');
+    .catch((e) => toast(`세션은 열었지만 이 항목에 잇지 못했어요. 항목을 열어 [더 보기]에서 찾아 이어 주세요. ${errText(e)}`, true));
+  else toast('세션은 열었어요. 프로젝트가 생기면 항목을 열어 [더 보기]에서 찾아 이어 주세요.');
   location.hash = '#/s/' + encodeURIComponent(made.id);
 }
 
@@ -171,7 +171,7 @@ function quickAdd(cycleId: number | null, placeholder: string, extra: Record<str
     if (!statement || input.disabled) return;
     input.disabled = true; go2.disabled = true;
     post('/api/ui/record/plan/items', { statement, ...(cycleId != null ? { cycle_id: cycleId } : {}), ...extra })
-      .then(() => { input.value = ''; fit(); redraw(); }, (err) => { input.disabled = false; go2.disabled = false; toast(errText(err), true); });
+      .then(() => { input.value = ''; fit(); redraw(); }, (err) => { input.disabled = false; go2.disabled = false; toast('추가하지 못했어요. ' + errText(err), true); });
   };
   input.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
@@ -190,7 +190,7 @@ async function putInCycle(xs: ReadonlyArray<Pick<PlanItem, 'id' | 'status'>>, c:
   try {
     for (const x of xs) { await post('/api/ui/record/plan/items', { id: x.id, cycle_id: c.id, ...(x.status === 'proposed' ? {} : { status: 'planned' }) }); bl.picked.delete(x.id); n++; }
     toast(`${n}개를 ${c.title} 주기에 추가했어요`, { ms: 8000, action: { label: '계획에서 보기', run: () => go(`#/agile?c=${c.id}`) } });
-  } catch (e) { toast(n ? `${n}개만 추가했어요. ${errText(e)}` : errText(e), true); }
+  } catch (e) { toast(n ? `${n}개만 추가했어요. ${errText(e)}` : '주기에 추가하지 못했어요. ' + errText(e), true); }
   after();
   return n;
 }
@@ -350,7 +350,7 @@ function cycleModal(cycles: Cycle[], today: string): HTMLElement {
   const close = (): void => go(href({ new: null }));
   const save = chipBtn('주기 만들기', () => {
     void post('/api/ui/record/plan/cycles', { period_start: start.value, period_end: end.value, ...(title.value.trim() ? { title: title.value.trim() } : {}), ...(note.value.trim() ? { note_md: note.value.trim() } : {}) })
-      .then((r) => { toast('주기를 만들었어요'); go(href({ new: null, c: String(r.cycle_id) })); }, (e) => toast(errText(e), true));
+      .then((r) => { toast('주기를 만들었어요.'); go(href({ new: null, c: String(r.cycle_id) })); }, (e) => toast('주기를 만들지 못했어요. ' + errText(e), true));
   }, 'aj-primary');
   return modal('새 주기', close, [el('div', { class: 'aj-md-s aj-pl-grid2' }, field('첫날', start), field('끝날', end)), el('div', { class: 'aj-md-s' }, field('이름', title), field('집중할 것', note))],
     { small: true, sub: el('span', { class: 'aj-md-sub' }, '주기는 스프린트 하나예요. 보통 한 주로 잡아요.'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('취소', close), save), submit: () => save.click() });
@@ -631,7 +631,7 @@ function mountEd(e: Ed): void {
   const projects: J[] = x?.projects ?? [], lines: J[] = x?.scrum_lines ?? [], chain: J[] = x?.carried_chain ?? [];
   if (x && id != null) {
     //  실행을 잇고 떼는 것은 저장과 따로 바로 보낸다(다른 주소 — plan_item_link). 고치던 칸은 그대로 둔다.
-    const link = (body: Record<string, unknown>, done: string): void => { void post(`${ITEM_URL}/${id}/links`, body).then(() => { toast(done); void reloadEd(e); }, (err) => toast(errText(err), true)); };
+    const link = (body: Record<string, unknown>, done: string): void => { void post(`${ITEM_URL}/${id}/links`, body).then(() => { toast(done); void reloadEd(e); }, (err) => toast('연결하지 못했어요. ' + errText(err), true)); };
     const found = el('div', { class: 'aj-pl-rows' }) as HTMLElement;
     const search = el('input', { type: 'search', class: 'aj-pl-in', placeholder: '프로젝트 · 태스크 이름으로 찾아 잇기', 'aria-label': '이을 프로젝트 · 태스크 찾기' }) as HTMLInputElement;
     let t: ReturnType<typeof setTimeout> | null = null;
@@ -716,7 +716,7 @@ function mountEd(e: Ed): void {
     try { await post(ITEM_URL, removeItemBody(id)); }
     catch (err) { removing = false; e.ask = null; e.err = `삭제하지 못했어요. ${errText(err)}`; e.paint(); return; }
     bl.picked.delete(id);
-    toast('삭제했어요', back ? { ms: 10000, action: { label: '되돌리기', run: () => { void post(ITEM_URL, back).then(() => { toast('되돌렸어요'); redraw(); }, (err) => toast(errText(err), true)); } } } : undefined);
+    toast('삭제했어요.', back ? { ms: 10000, action: { label: '되돌리기', run: () => { void post(ITEM_URL, back).then(() => { toast('되돌렸어요'); redraw(); }, (err) => toast('되돌리지 못했어요. ' + errText(err), true)); } } } : undefined);
     leave();
   };
   //  [⋯] 에는 «다음 주기로 넘기기» 만 남는다 — 넘길 주기가 없으면 [⋯] 를 그리지 않는다.
@@ -939,11 +939,11 @@ function closeModal(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): HTMLEleme
       toast(n ? `주기를 닫고 못 끝낸 ${n}개를 ${r.carried_to?.title ?? '다음 주기'}로 넘겼어요` : '주기를 닫았어요', {
         ms: 15000,
         action: { label: '되돌리기', run: () => {
-          reopenCycle(cycle.id, prev).then((o) => { toast(o.back ? `주기를 다시 열고 ${o.back}개를 되가져왔어요` : '주기를 다시 열었어요'); redraw(); }, (err) => { toast(errText(err), true); redraw(); });
+          reopenCycle(cycle.id, prev).then((o) => { toast(o.back ? `주기를 다시 열고 넘겼던 ${o.back}개를 가져왔어요.` : '주기를 다시 열었어요.'); redraw(); }, (err) => { toast('주기를 다시 열지 못했어요. ' + errText(err), true); redraw(); });
         } },
       });
       redraw();
-    }, (err) => { b.disabled = false; toast(errText(err), true); });
+    }, (err) => { b.disabled = false; toast('주기를 마치지 못했어요. ' + errText(err), true); });
   }, 'aj-primary');
   const body: unknown[] = [el('div', { class: 'aj-md-s' },
     el('p', { class: 'aj-pl-say' }, live.length
@@ -965,9 +965,9 @@ function reopenModal(cycle: Cycle, items: PlanItem[]): HTMLElement {
     b.disabled = true;
     reopenCycle(cycle.id).then((o) => {
       go(href({ reopen: null }));
-      toast(o.back ? `주기를 다시 열고 넘긴 ${o.back}개를 되가져왔어요${o.kept ? ` · ${o.kept}개는 다음 주기에서 이미 끝내거나 버려서 그대로 뒀어요` : ''}` : '주기를 다시 열었어요');
+      toast(o.back ? `주기를 다시 열고 넘겼던 ${o.back}개를 가져왔어요.${o.kept ? ` ${o.kept}개는 다음 주기에서 이미 끝내거나 뺐기 때문에 그대로 두었어요.` : ''}` : '주기를 다시 열었어요.');
       redraw();
-    }, (err) => { b.disabled = false; toast(errText(err), true); redraw(); });
+    }, (err) => { b.disabled = false; toast('주기를 다시 열지 못했어요. ' + errText(err), true); redraw(); });
   }, 'aj-primary');
   return modal(`${cycle.title} 다시 열기`, close, [el('div', { class: 'aj-md-s' },
     el('p', { class: 'aj-pl-say' }, moved.length
@@ -1194,7 +1194,7 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
         bl.busy = true;
         void (async () => {
           try { for (const ch of changes) await post('/api/ui/record/plan/items', { id: ch.id, sort: ch.sort }); }
-          catch (err) { toast(errText(err), true); }
+          catch (err) { toast('순서를 바꾸지 못했어요. ' + errText(err), true); }
           //  되든 막히든 다시 읽어 화면을 서버에 맞춘다(여러 건을 보내다 막히면 서버는 일부만 바뀐 채다). 다 그린 뒤에야 다시 끌 수 있다.
           try { if (cur?.host && cur.tab === 'backlog') await renderBacklog(cur.host, cur.params); } finally { bl.busy = false; }
         })();

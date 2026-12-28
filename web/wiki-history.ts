@@ -306,7 +306,7 @@ export function openKnHistory(
             if (opts.onReverted) opts.onReverted();
           } catch (e: any) {
             btn.disabled = false;
-            toast((e && e.message) || '되돌리지 못했습니다', true);
+            toast('되돌리지 못했습니다. ' + ((e && e.message) || ''), true);
           }
         },
       }));

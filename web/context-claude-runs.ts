@@ -194,7 +194,7 @@ function runnerCard(r: { value?: string; can_direct?: boolean } | null | undefin
       if (on) return;
       group.querySelectorAll('button').forEach((k) => { (k as HTMLButtonElement).disabled = true; });
       void api('/api/ui/collect/session-policy', { method: 'POST', body: JSON.stringify({ runner: x.value }) })
-        .then(() => toast(`수집 방식을 [${x.label}](으)로 바꿨습니다. 다음 수집부터 씁니다`), (e: Error) => toast('바꾸지 못했습니다. ' + e.message, true))
+        .then(() => toast(`수집 방식을 [${x.label}](으)로 바꿨습니다. 다음 수집부터 적용됩니다.`), (e: Error) => toast('바꾸지 못했습니다. ' + e.message, true))
         .then(reload);
     });
     group.append(b);
@@ -232,8 +232,8 @@ function sizeCard(p: any, sug: any, reload: () => void): HTMLElement {
     toast(done);
     reload();
   };
-  saveBtn.addEventListener('click', () => { void post({ max_mb: Number(maxIn.value), request_mb: Number(reqIn.value) }, '수집 세션 크기를 저장했습니다. 다음 수집부터 씁니다'); });
-  resetBtn?.addEventListener('click', () => { void post({ reset: true }, '저장한 값을 지웠습니다. 다음 수집부터 ' + fmtNum(back.max_mb) + ' / ' + fmtNum(back.request_mb) + 'MB 로 뜹니다'); });
+  saveBtn.addEventListener('click', () => { void post({ max_mb: Number(maxIn.value), request_mb: Number(reqIn.value) }, '수집 세션 크기를 저장했습니다. 다음 수집부터 적용됩니다.'); });
+  resetBtn?.addEventListener('click', () => { void post({ reset: true }, '저장한 값을 지웠습니다. 다음 수집부터 ' + fmtNum(back.max_mb) + ' / ' + fmtNum(back.request_mb) + 'MB로 실행합니다.'); });
   sync();
   const card = el('section', { class: 'card cxcr-card cxcr-size' },
     el('h4', { class: 'cxcr-h', text: '수집 세션 크기' }),

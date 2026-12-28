@@ -138,10 +138,7 @@ async function sessRestoreSelected(ctx: SessCtx) {
     try { await api(restorePath(s.id), { method: 'POST', body: '{}' }); ok++; }
     catch (e) { if (canForceRestore(e)) unknown++; else failed++; }
   }
-  toast(failed || unknown
-    ? [ok + '개 복원', unknown ? unknown + '개 상태 확인 못함' : '', failed ? failed + '건 실패' : ''].filter(Boolean).join(' · ')
-      + (unknown ? '. 확인하지 못한 세션은 그 카드의 [복원]을 다시 눌러 주세요' : '')
-    : (ok + '개 세션을 복원했어요. 대화를 계속할 수 있어요'), !!(failed || unknown));
+  toast(failed || unknown ? `${ok ? `세션 ${ok}개를 다시 열었어요.` : '세션을 다시 열지 못했어요.'}${unknown ? ` ${unknown}개는 상태를 확인하지 못했어요. 그 세션을 열어 [강제로 되살리기]를 눌러 주세요.` : ''}${failed && ok ? ` ${failed}개는 열지 못했어요.` : ''}` : `세션 ${ok}개를 다시 열었어요. 대화도 이어서 할 수 있어요.`, !!(failed || unknown));
   ctx.selected.clear(); await ctx.reloadSessions();
 }
 // #870/#1146 열기 — 1개면 단독 탭, 여러 개면 방식 선택 팝업(각각 새 탭 / 한 탭 그리드. 터미널 탭과 동일 openGridPicker 재사용 — 두 벌 만들지 않는다).
@@ -274,7 +271,7 @@ function sessDraw(ctx: SessCtx) {
           const ns = r && r.session;
           // #1791 — 노드에서 복원된 세션은 그 노드로 붙는다(서버가 session.node 를 준다).
           if (ns && ns.id) dashOpenSessionTab(ns.id, ns.label || s.label || '', ns.node && ns.node.id);
-          toast('열었어요. 새 터미널에서 대화를 이어받아요(정확한 대화를 못 찾으면 목록에서 고르세요).'); ctx.reloadSessions && ctx.reloadSessions();
+          toast('새 터미널에서 열었어요. 이전 대화를 찾지 못하면 목록이 나와요. 거기서 이어서 할 대화를 골라 주세요.'); ctx.reloadSessions && ctx.reloadSessions();
         } catch (e: any) {
           openBtn.disabled = false; openBtn.textContent = dRestoreVerb;
           //  #3870 — 서버가 «모름이라 멈췄다(force 로 풀린다)» 고 하면 그 선택지를 여기서 준다(종전엔 «화면의

@@ -43,7 +43,7 @@ export function windowRow(href: string, label = '새 창에서 열기'): CtxRow[
 export function copyRow(label: string, text: string | (() => Promise<string>), done = '복사했습니다.', icon = 'copy'): CtxRow {
   return { label, icon, run: () => {
     void (typeof text === 'function' ? text() : Promise.resolve(text)).then((t) => copyText(t)).then((ok) => { if (ok) toast(done); })
-      .catch((e: any) => toast((e && e.message) || '복사하지 못했습니다. 다시 시도해 주세요.', true));
+      .catch((e: any) => toast('복사하지 못했습니다. ' + ((e && e.message) || '다시 시도해 주세요.'), true));
   } };
 }
 export const copyLinkRow = (href: string, label = '링크 복사'): CtxRow => copyRow(label, shareUrl(href), '링크를 복사했습니다.', 'link');

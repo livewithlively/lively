@@ -63,7 +63,7 @@ function nextWords(p: ReturnType<typeof plan>, tz: string, saved: boolean): stri
 /** 켰거나 추가했다는 알림에 이어 붙이는 말. */
 function nextTail(j: any, tz: string): string {
   const n = nextRun(plan(j), new Date(), tz);
-  return n.done ? ' 이미 한 번 실행한 예약이라 다시 실행하지 않습니다.' : n.soon || n.at ? ' 다음 실행: ' + nextWords(plan(j), tz, true) + '.' : ' 맞는 시각이 없어 실행하지 않습니다.';
+  return n.done ? ' 이미 한 번 실행한 예약이라 다시 실행하지 않습니다.' : n.soon || n.at ? ' 다음 실행은 ' + nextWords(plan(j), tz, true) + '입니다.' : ' 맞는 시각이 없어 실행하지 않습니다.';
 }
 
 async function cronPanel(detail, _data?) { await drawCron(detail, true); }

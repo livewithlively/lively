@@ -50,9 +50,9 @@ function embeddingsEditor(detail, data, opts: { bare?: boolean } = {}) {
       btn.disabled = true;
       try {
         await api('/api/ui/org/embeddings/backfill/pause', { method: 'POST', body: JSON.stringify({ paused: !paused }) });
-        toast(!paused ? '자동 백필을 일시중지했습니다.' : '자동 백필을 재개했습니다 — 밀린 항목을 채웁니다.');
+        toast(!paused ? '자동 백필을 멈췄습니다.' : '자동 백필을 다시 시작했습니다. 밀린 항목부터 처리합니다.');
         load(); // paused 상태·양쪽 백필 버튼 게이트를 한번에 재계산
-      } catch (e: any) { toast(e.message, true); btn.disabled = false; }
+      } catch (e: any) { toast('자동 백필 설정을 바꾸지 못했습니다. ' + e.message, true); btn.disabled = false; }
     });
     replaceKids(region, note, canEdit ? el('div', { class: 'dlv-box-acts' }, btn) : null);
   }
@@ -110,9 +110,9 @@ function embeddingsEditor(detail, data, opts: { bare?: boolean } = {}) {
         };
         const r = await api('/api/ui/org/runtime-config', { method: 'POST', body: JSON.stringify({ embedding_config }) });
         if (r && r.runtimeConfig) data.runtimeConfig = r.runtimeConfig;
-        toast(provSel.value === 'http' ? '임베딩 켜짐 — 기존 지식은 아래 [백필]로 채우세요.' : '저장됨 — 임베딩 꺼짐(서버 .env 시드도 무시됩니다)');
+        toast(provSel.value === 'http' ? '의미 검색을 켰습니다. 기존 지식은 아래 [백필]을 눌러 검색할 수 있게 하세요.' : '의미 검색을 껐습니다.');
         load(); // 상태 새로고침(백로그·백필 버튼 활성 재계산)
-      } catch (e: any) { toast(e.message, true); saveBtn.disabled = false; }
+      } catch (e: any) { toast('설정을 저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
     });
 
     // #688 설정 출처 안내 — env 시드로 도는지 / 명시적 off 인지(관리탭 저장과 .env 의 우선순위 혼동 방지).
@@ -196,9 +196,9 @@ function embeddingsEditor(detail, data, opts: { bare?: boolean } = {}) {
       bfBtn.disabled = true;
       try {
         await api('/api/ui/org/embeddings/backfill', { method: 'POST', body: JSON.stringify({ mode: 'pending' }) });
-        toast('백필 시작 — 진행 상황을 표시합니다.');
+        toast('지식 백필을 시작했습니다.');
         poll(region);
-      } catch (e: any) { toast(e.message, true); bfBtn.disabled = false; }
+      } catch (e: any) { toast('지식 백필을 시작하지 못했습니다. ' + e.message, true); bfBtn.disabled = false; }
     });
 
     const jobLine = el('div', { class: 'admin-hint' });
@@ -252,9 +252,9 @@ function embeddingsEditor(detail, data, opts: { bare?: boolean } = {}) {
       bfBtn.disabled = true;
       try {
         await api('/api/ui/org/project-embeddings/backfill', { method: 'POST', body: JSON.stringify({ mode: 'pending' }) });
-        toast('프로젝트 백필 시작 — 진행 상황을 표시합니다.');
+        toast('프로젝트 백필을 시작했습니다.');
         pollProj(region);
-      } catch (e: any) { toast(e.message, true); bfBtn.disabled = false; }
+      } catch (e: any) { toast('프로젝트 백필을 시작하지 못했습니다. ' + e.message, true); bfBtn.disabled = false; }
     });
 
     const jobLine = el('div', { class: 'admin-hint' });

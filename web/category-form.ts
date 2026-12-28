@@ -154,7 +154,7 @@ function openCategoryForm(existing, reload, opts) {
         toast('저장했습니다');
       } else {
         const key = (keyIn.value.trim() || slugifyKey(name));
-        if (!key) { saveBtn.disabled = false; keyIn.focus(); toast('키를 입력하세요(이름에 영문이 없으면 자동 생성이 안 됩니다)', true); return; }
+        if (!key) { saveBtn.disabled = false; keyIn.focus(); toast('키를 입력하세요. 이름에 영문이 없으면 키가 자동으로 만들어지지 않습니다.', true); return; }
         //  정의는 **만들 때 필수**다(#1631) — 서버도 40자 하한으로 막지만, 여기서 먼저 막아야
         //   사람이 «왜 실패했는지» 를 그 칸 옆에서 안다(서버 오류 토스트는 어느 칸인지 안 알려 준다).
         if (shouldIn.value.trim().length < 40) {

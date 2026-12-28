@@ -266,7 +266,7 @@ export function mountFind(host: HTMLElement, opts: { q?: string; onQuery?: (q: s
   });
 
   openPicked(st.picked);
-  void run().catch((e) => toast(e?.message || '대화 찾기를 열지 못했습니다.'));
+  void run().catch((e) => toast('대화 찾기를 열지 못했습니다. ' + (e?.message || '')));
   //  범위가 바뀌었다 — 걷을 고르개를 맞추고 처음 쪽부터 다시 찾는다.
   return { rescope: () => { syncPicks(); st.limit = HIT_STEP; st.shown = RECENT_STEP; void run(); } };
 }

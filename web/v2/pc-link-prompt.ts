@@ -90,7 +90,7 @@ export async function maybePromptPcLink(o: {
   const copy = linkPromptCopy(action, name);
   const yes = await confirmDialog({ title: copy.title, message: copy.message, note: copy.note, confirmText: copy.confirmText, cancelText: copy.cancelText });
   if (!yes) { writeSnooze(Date.now()); return 'dismissed'; }
-  const ws = name ? `«${name}»` : '이 워크스페이스';
+  const ws = name ? `「${name}」` : '이 워크스페이스';
   const call = async (fn: () => Promise<unknown>) => {
     try { return actionResult(await fn()); } catch (e) { return { ok: false, cancelled: false, text: String((e as { message?: string })?.message || e) }; }
   };

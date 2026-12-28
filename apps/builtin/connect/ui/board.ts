@@ -190,7 +190,7 @@ async function setVisibility(u: UnitIn, next: Visibility, repaint: () => Promise
       if (!ok) { await repaint(); return; }
       await send(true);
     }
-    toast(`공개 범위를 ${VIS_LABEL[next]}(으)로 바꿨습니다.${widens(next, u.visibility) ? ' 이미 정리된 지식의 공개 범위는 함께 좁혀지지 않습니다.' : ''}`);
+    toast(`공개 범위를 [${VIS_LABEL[next]}](으)로 바꿨습니다.${widens(next, u.visibility) ? ' 이미 정리한 지식의 공개 범위는 그대로입니다.' : ''}`);
     onChanged?.();
   } catch (e) {
     toast(`바꾸지 못했습니다. ${(e as Error)?.message || e}`);

@@ -103,19 +103,19 @@ assert.ok(ok.got.length <= 14, `R2 파일 ${ok.got.length}개: ${names}`);
 assert.ok(kb <= 600, `R2 압축 ${kb}KB — 공유 창이 무거워졌다. share-entry.ts 에서 닿는 import 를 본다`);
 // R3 · R4 — 못 여는 까닭을 말한다
 assert.equal(out.notice?.seen, true, "R3 " + JSON.stringify(out));
-assert.match(out.notice.text, /로그인이 필요해요/);
+assert.match(out.notice.text, /로그인이 필요합니다/);
 assert.ok(out.ops.includes("ready"));
 assert.equal(down.notice?.seen, true, "R4 " + JSON.stringify(down));
-assert.match(down.notice.text, /연결하지 못했어요/);
+assert.match(down.notice.text, /연결하지 못했습니다/);
 assert.ok(down.ops.includes("ready"));
 // R8 — 답이 매달리면 «여는 중» 에 머물지 않고 까닭을 말한다
-assert.match(slow.notice?.text || "", /연결하지 못했어요/, "R8 " + JSON.stringify(slow));
+assert.match(slow.notice?.text || "", /연결하지 못했습니다/, "R8 " + JSON.stringify(slow));
 // R5 — 코드를 한 번 못 받으면 스스로 다시 열어 선다. R6 — 계속 못 받으면 되풀이하지 않고 까닭과 [닫기] 를 보인다. R7 — 스타일만 못 받으면 칸은 선다
 assert.equal(ok.wait, null, "R1 «여는 중» 이 걷히지 않았다");
 assert.deepEqual([ok.opens, flick.opens, gone.opens, bare.opens], [1, 2, 2, 2], "R5 여는 횟수");
 assert.equal(flick.head?.seen, true, "R5 " + JSON.stringify(flick));
 assert.equal(gone.wait?.seen, true, "R6 " + JSON.stringify(gone));
-assert.match(gone.wait.text, /열지 못했어요/);
+assert.match(gone.wait.text, /열지 못했습니다/);
 assert.equal(gone.waitClose?.seen, true);
 assert.equal(gone.closed, true, "R6 [닫기] 가 앱에 닿지 않는다");
 assert.equal(bare.head?.text, "라이블리에 보내기", "R7 " + JSON.stringify(bare));

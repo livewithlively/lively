@@ -123,7 +123,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     if (pjDone) parts.push(`프로젝트 ${pjDone}개`); if (sessDone) parts.push(`세션 ${sessDone}개`);
     if (!parts.length) { toast('되돌리지 못했어요. ' + (why || '처리된 항목이 없어요'), true); return; }
     const where = pjDone ? '를 원래 위치로 되돌렸어요. 함께 보낸 세션도 돌아왔어요.' : '를 지난 세션으로 되돌렸어요.';
-    toast(parts.join(' · ') + where + (failed ? ` (${failed}개는 되돌리지 못했어요: ${why})` : ''), failed > 0);
+    toast(parts.join(', ') + where + (failed ? ` ${failed}개는 되돌리지 못했어요. ${why}` : ''), failed > 0);
     ui.sel.clear(); refresh();
   });
 
@@ -240,7 +240,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     if (!list.length) return;
     const r = await runLoose(list, 'restore');
     if (!r.done) { toast('되살리지 못했어요. ' + (r.why || '처리된 항목이 없어요'), true); return; }
-    toast((list.length === 1 ? `「${list[0].label}」${eulReul(list[0].label)}` : `${unit} ${r.done}건을`) + ` ${where}` + (r.failed ? ` (${r.failed}건은 되살리지 못했어요: ${r.why})` : ''), r.failed > 0);
+    toast((list.length === 1 ? `「${list[0].label}」${eulReul(list[0].label)}` : `${unit} ${r.done}건을`) + ` ${where}` + (r.failed ? ` ${r.failed}건은 되살리지 못했어요. ${r.why}` : ''), r.failed > 0);
     for (const x of list) { ui.sel.delete(x.key); previewCache.delete(x.key); }
     refresh();
   });

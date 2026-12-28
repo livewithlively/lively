@@ -164,7 +164,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
     // 먼저 전부 세운다 — 붙여넣거나 놓은 그 순간 모두 보인다. 올리기는 하나씩.
     const batch: Array<[Att, File]> = [];
     for (const f of files) {
-      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} 파일이 너무 커요. 한 번에 1GB까지 올릴 수 있어요. 나눠서 올려 주세요.`, true); continue; }
+      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} 파일이 너무 큽니다. 한 번에 1GB까지 올릴 수 있습니다. 나눠서 올려 주세요.`, true); continue; }
       batch.push([add(f, attachName(f, items.map((a) => a.name))), f]);
     }
     for (const [a, f] of batch) {
@@ -185,14 +185,14 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
         opts.onChanged?.();                   // 프로젝트 자료 칸이 같은 화면에 있으면 바로 보이게
       } catch (e: any) {
         drop(a);
-        if (!upIsAbort(e)) toast(nm + ' 파일을 올리지 못했어요. ' + (e && e.message ? e.message : e), true);
+        if (!upIsAbort(e)) toast(nm + ' 파일을 올리지 못했습니다. ' + (e && e.message ? e.message : e), true);
       }
     }
     if (ok && !opts.dead?.()) {
       // 자료가 된 파일은 그 사실을 말한다(#1881) — 라이블리가 읽고 정리해 두는 대상임을 올린 순간 알린다.
       const n = srcCount; srcCount = 0;
-      toast(n > 0 ? `${n}건을 자료함에 저장했어요. 이 세션에 시키는 일에도 함께 전달돼요.`
-        : (opts.projectId() > 0 ? '자료에 올렸어요. 이 세션에 시킬 때 함께 전달돼요.' : '올렸어요. 이 세션에 시킬 때 함께 전달돼요.'));
+      toast(n > 0 ? `${n}건을 자료함에 저장했습니다. 이 세션에 시키는 일에도 함께 전달됩니다.`
+        : (opts.projectId() > 0 ? '자료에 올렸습니다. 이 세션에 시킬 때 함께 전달됩니다.' : '올렸습니다. 이 세션에 시킬 때 함께 전달됩니다.'));
     }
   }
 
@@ -231,7 +231,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
     clear() { for (const a of [...items]) { a.ctl?.abort(); drop(a); } },
     external(f, io) {
       if (btn.inert) return null;
-      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} 파일이 너무 커요. 한 번에 1GB까지 올릴 수 있어요. 나눠서 올려 주세요.`, true); return null; }
+      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} 파일이 너무 큽니다. 한 번에 1GB까지 올릴 수 있습니다. 나눠서 올려 주세요.`, true); return null; }
       const a = add(f, attachName({ name: f.name, type: f.type || '' }, items.map((x) => x.name)));
       a.ctl?.signal.addEventListener('abort', () => io.cancel(), { once: true });
       a.at = urlFor(a.name);
@@ -250,7 +250,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
         fail(msg) {
           if (!live()) return;
           drop(a);
-          toast(a.name + ' 파일을 올리지 못했어요. ' + msg, true);
+          toast(a.name + ' 파일을 올리지 못했습니다. ' + msg, true);
         },
       };
     },

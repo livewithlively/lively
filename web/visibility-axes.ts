@@ -58,7 +58,7 @@ function projectAccessBox(access: { mode: string; enforced: boolean }, reload: (
       b.disabled = true;
       try {
         await api('/api/ui/v6/project-access', { method: 'POST', body: JSON.stringify({ mode: o.mode }) });
-        toast(`새 프로젝트 공개 방식을 [${o.title}](으)로 바꿨습니다. 이미 있는 프로젝트는 그대로입니다.`);
+        toast(`새 프로젝트의 공개 방식을 [${o.title}](으)로 바꿨습니다. 이미 있는 프로젝트는 그대로입니다.`);
         reload();
       } catch (e: any) { b.disabled = false; toast('설정을 바꾸지 못했습니다. ' + e.message, true); }
     };

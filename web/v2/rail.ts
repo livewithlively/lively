@@ -580,7 +580,7 @@ function paintDelete(box: HTMLElement, w: WsRow): void {
     go: '삭제', danger: true,
     run: async () => {
       await archiveWorkspace(w.slug);
-      closePopover(); toast(`'${w.name}' 을(를) 삭제했어요.`);
+      closePopover(); toast(`「${w.name}」을(를) 삭제했습니다.`);
       await afterExit(w.slug);
     },
   });
@@ -595,7 +595,7 @@ function paintLeave(box: HTMLElement, w: WsRow): void {
     go: '나가기', danger: true,
     run: async () => {
       await leaveWorkspace(w.slug);
-      closePopover(); toast(`'${w.name}' 에서 나왔어요.`);
+      closePopover(); toast(`「${w.name}」에서 나왔습니다.`);
       await afterExit(w.slug);
     },
   });
@@ -617,7 +617,7 @@ function paintTransfer(box: HTMLElement, w: WsRow): void {
       const to = pick.value;
       if (!to) throw new Error('넘길 분을 골라 주세요');
       await leaveWorkspace(w.slug, to);
-      closePopover(); toast(`'${w.name}' 의 관리자를 넘기고 나왔어요.`);
+      closePopover(); toast(`「${w.name}」의 관리자를 넘기고 나왔습니다.`);
       await afterExit(w.slug);
     },
   });
@@ -662,7 +662,7 @@ function openCreatePanel(anchor: HTMLElement): void {
     go.disabled = true; note.textContent = '만드는 중…';
     try {
       const w = await createWorkspace(v, 'personal');
-      toast(`'${w.name}' 워크스페이스를 만들었어요.`);
+      toast(`「${w.name}」 워크스페이스를 만들었습니다.`);
       closePopover();
       //  만들자마자 그리로 — 빈 목록 앞에서 헤매지 않게. 매니지드는 **새 테넌트**라 주소가 다르므로
       //  계정 서버가 준 enter_url 로 이동한다(그 주소가 로그인까지 태워 준다).
@@ -947,7 +947,7 @@ function finish(d: Drag, x: number, y: number): void {
   }
   swallowClick();
   if (d.kind === 'pin' && d.out) {
-    puff(d, () => endDrag(d, () => { saveOrder(order.filter((k) => k !== d.key)); toast('고정을 해제했어요. 최근에 열면 다시 아래에 보여요'); }));
+    puff(d, () => endDrag(d, () => { saveOrder(order.filter((k) => k !== d.key)); toast('고정을 해제했습니다. 최근에 열면 다시 아래에 보입니다'); }));
     return;
   }
   if (d.kind === 'recent' && !d.inMain) { land(d, () => endDrag(d)); return; }   // 제자리로 — 최근 칸의 순서는 자동이다

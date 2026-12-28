@@ -243,7 +243,7 @@ function exportPane(): HTMLElement {
       const more = el('button', { class: 'btn-text v2xfer-more', type: 'button', 'aria-expanded': String(open), disabled: n === 0,
         text: open ? '접기' : '문서 고르기', onclick: async () => {
           if (expanded.has(c.key)) expanded.delete(c.key);
-          else { expanded.add(c.key); try { await loadDocs(c.key); } catch (e) { toast((e as Error).message); expanded.delete(c.key); } }
+          else { expanded.add(c.key); try { await loadDocs(c.key); } catch (e) { toast('문서 목록을 불러오지 못했습니다. ' + (e as Error).message); expanded.delete(c.key); } }
           paintList();
         } });
       const sub = (picked.get(c.key)?.size ?? 0) > 0 && !catAll.has(c.key) ? ` · ${picked.get(c.key)!.size}건 고름` : '';
@@ -320,9 +320,9 @@ function exportPane(): HTMLElement {
       const a = el('a', { href: url, download: name }) as HTMLAnchorElement;
       document.body.append(a); a.click(); a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      toast(`파일을 받았습니다(${name}). 받는 워크스페이스의 [워크스페이스 설정]에서 [워크스페이스 간 옮기기], [가져오기]를 차례로 열어 올려 주세요.`);
+      toast(`「${name}」 파일을 받았습니다. 받는 워크스페이스의 [워크스페이스 설정]에서 [워크스페이스 간 옮기기], [가져오기]를 차례로 열어 올려 주세요.`);
     } catch (e) {
-      toast((e as Error).message);
+      toast('파일을 만들지 못했습니다. ' + (e as Error).message);
     } finally {
       label.textContent = was;
       syncGo();
@@ -443,7 +443,7 @@ function startView(onPlan: (b: Batch, p: Plan, t: Array<{ key: string; name: str
             const g = await api(`/api/ui/transfer/imports/${b.id}`) as { batch: Batch; target_categories: Array<{ key: string; name: string | null }> };
             if (g.batch.state === 'planned' && g.batch.plan) onPlan(g.batch, g.batch.plan, g.target_categories);
             else onResult(g.batch);
-          } catch (e) { toast((e as Error).message); }
+          } catch (e) { toast('가져오기 기록을 불러오지 못했습니다. ' + (e as Error).message); }
         };
         return el('div', { class: 'v2xfer-histrow' },
           el('div', { class: 'v2xfer-hist-t' },
@@ -573,7 +573,7 @@ function planView(batch: Batch, plan: Plan, targets: Array<{ key: string; name: 
       toast(r.batch.state === 'partial' ? '일부 문서를 가져오지 못했습니다. 결과에서 이유를 확인해 주세요.' : '가져왔습니다.');
       onResult(r.batch);
     } catch (e) {
-      toast((e as Error).message);
+      toast('가져오지 못했습니다. ' + (e as Error).message);
       go.disabled = false;
       go.textContent = '가져오기';
     }
@@ -623,7 +623,7 @@ function resultView(batch: Batch, back: () => void): HTMLElement {
       const r = await api(`/api/ui/transfer/imports/${batch.id}/undo`, { method: 'POST', body: '{}' }) as { batch: Batch };
       toast('되돌렸습니다.');
       root.replaceWith(resultView(r.batch, back));
-    } catch (e) { toast((e as Error).message); undoBtn.disabled = false; }
+    } catch (e) { toast('되돌리지 못했습니다. ' + (e as Error).message); undoBtn.disabled = false; }
   });
   const root = el('div', {},
     el('section', { class: 'v2wss-sec' },

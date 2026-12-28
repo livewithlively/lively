@@ -35,7 +35,7 @@ function openProjectSettings(id, p, reload, meId, base) {
     let ready = false; let timer: any = null; let field: any;
     const doSave = async () => {
       try { await postFn(); dirty = true; toast(savedMsg); }
-      catch (e) { toast(savedMsg.replace('저장됨', '저장 실패') + ' — ' + e.message, true); }
+      catch (e) { toast(savedMsg.replace('저장했습니다.', '저장하지 못했습니다. ') + e.message, true); }
     };
     field = compactPicker(label, makePicker, Object.assign({}, opts, { onChange: () => {
       if (!ready) { ready = true; return; }          // 로드 완료 시 첫 onChange = 현재값 반영일 뿐, 저장 아님
@@ -58,12 +58,12 @@ function openProjectSettings(id, p, reload, meId, base) {
     (onChange) => repoPicker((p.repos) || [], { onChange }),
     { emptyText: '선택 안 함' },
     () => api(B + id + '/repos', { method: 'POST', body: JSON.stringify({ repos: repoField.getSelected() }) }),
-    '관련 레포 저장됨');
+    '관련 저장소를 저장했습니다.');
   const memberField = autoField('팀원',
     (onChange) => memberPicker(((p.members) || []).map((m) => m.member_id), { onChange }),
     { emptyText: '나만 참여', avatars: true, maxChips: 6 },
     () => api(B + id + '/members', { method: 'POST', body: JSON.stringify({ members: memberField.getSelected() }) }),
-    '팀원 저장됨');
+    '팀원을 저장했습니다.');
 
   // 어떤 경로로 닫히든(닫기·배경·Esc) dirty 면 상세 재렌더 — overlayBox 는 콜백이 없어 back 분리를 감지.
   if (typeof MutationObserver !== 'undefined') {

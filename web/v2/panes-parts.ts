@@ -1683,7 +1683,7 @@ function viewerPart(ctx: PartCtx): Part {
     if (!r || !r.ok) { toast('파일을 읽지 못해 고치기를 열 수 없습니다.', true); return; }
     const txt = await r.text();
     if (txt.length > EDIT_MAX) {
-      toast(`파일이 너무 커서 여기서는 고칠 수 없습니다(${fmtSize(txt.length)}). 내려받아 고친 뒤 다시 올려 주세요.`, true);
+      toast(`파일이 ${fmtSize(txt.length)}라서 여기서는 고칠 수 없습니다. 내려받아 고친 뒤 다시 올려 주세요.`, true);
       return;
     }
     const ta = el('textarea', { class: 'pn-ed-ta', spellcheck: 'false', 'aria-label': base(path) + ' 고치기' }) as HTMLTextAreaElement;
@@ -1718,7 +1718,7 @@ function viewerPart(ctx: PartCtx): Part {
     }))) return;
     const r = await fetch(fileUrl(p2), { method: 'PUT', headers: authHeaders(), body: text }).catch(() => null);
     if (ctx.dead() || !ed || path !== p2) return;
-    if (!r || !r.ok) { toast('저장하지 못했습니다' + (r ? ` (${r.status})` : ''), true); return; }
+    if (!r || !r.ok) { toast('저장하지 못했습니다.' + (r ? ` 요청 실패 (${r.status})` : ''), true); return; }
     const j: any = await r.json().catch(() => null);
     ed.saved = text;
     ed.stamp = j && j.mtime ? j.mtime + ':' + (j.size ?? '') : await stampNow();
@@ -2060,7 +2060,7 @@ function appsPart(ctx: PartCtx): Part {
     //  이미 붙어 있던 앱이면 «새로 붙음»이 없다 — 그 탭을 보여 달라고 따로 말한다(누른 사람은 그 앱을 보려고 눌렀다).
     if (await attachAppToSession(sid, a.id, a.title)) {
       ctx.paneRoot().dispatchEvent(new CustomEvent(SHOW_SESSAPP_EVT, { detail: { app_id: a.id } }));
-      toast(`「${a.title}」을(를) 이 세션에 추가했습니다. 사이드바에서 AI와 함께 씁니다.`);
+      toast(`「${a.title}」을(를) 이 세션에 추가했습니다. 사이드바에서 AI와 함께 쓸 수 있습니다.`);
     }
   };
 

@@ -218,7 +218,7 @@ function connectedRow(svc: any, v: SvcView, reload: () => void) {
         });
         if (viaToken) await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: svc.token, scope_key: cred.scope_key || '' }) });
         toast('연결을 해제했습니다'); reload();
-      } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); }
+      } catch (e: any) { toast('연결을 해제하지 못했습니다. ' + ((e && e.message) || ''), true); }
     },
   }));
 
@@ -295,7 +295,7 @@ async function startOAuth(svc: any, reload: () => void) {
     window.open(r.authorization_url, '_blank', 'noopener');
     toast('새 탭에서 로그인하고 동의하세요. 이 화면으로 돌아오면 자동으로 반영됩니다');
     window.addEventListener('focus', () => reload(), { once: true });
-  } catch (e: any) { toast((e && e.message) || '연결을 시작하지 못했습니다', true); }
+  } catch (e: any) { toast('연결을 시작하지 못했습니다. ' + ((e && e.message) || ''), true); }
 }
 
 // 토큰 — 모달로 받는다. 인라인으로 펼치면 그리드가 밀려 다른 카드 위치가 흔들린다.
@@ -383,7 +383,7 @@ function slackChannelPolicyCard() {
         paintRow(); paint();
       } catch (e: any) {
         readChk.checked = c.allow_read; writeChk.checked = c.allow_write;   // 저장 실패 = 화면도 되돌린다(거짓 안심 방지)
-        toast((e && e.message) || '저장하지 못했습니다', true);
+        toast('저장하지 못했습니다. ' + ((e && e.message) || ''), true);
       }
       readChk.disabled = writeChk.disabled = false;
     };

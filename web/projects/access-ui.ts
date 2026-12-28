@@ -151,7 +151,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
       toast(access === 'open' ? `전체 공개로 바꿨습니다. ${everyone}가 볼 수 있습니다.`
         : (invited.length ? `초대한 사람만 볼 수 있게 바꿨습니다. 나와 ${invited.length}명만 볼 수 있습니다.` : '초대한 사람만 볼 수 있게 바꿨습니다. 이제 나만 볼 수 있습니다.'));
       done(); paint();
-    } catch (e: any) { btn.disabled = false; toast('바꾸지 못했습니다. ' + (e?.message || '알 수 없는 오류'), true); }
+    } catch (e: any) { btn.disabled = false; toast('바꾸지 못했습니다. ' + (e?.message || ''), true); }
   }
 
   function accessSwitch(): HTMLElement | null {
@@ -276,7 +276,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
           ? `${names.length > 2 ? names.slice(0, 2).join(', ') + ` 외 ${names.length - 2}명` : names.join(', ')}님을 초대했습니다` + (sent ? '. 알림을 보냈습니다.' : '.')
           : invited.length ? `${invited.length}명이 이 프로젝트를 함께 봅니다.` : '이제 나만 보는 프로젝트입니다.');
         close(); done();
-      } catch (e: any) { saving = false; paintAct(); toast('초대하지 못했습니다. ' + (e?.message || '알 수 없는 오류'), true); }
+      } catch (e: any) { saving = false; paintAct(); toast('초대하지 못했습니다. ' + (e?.message || ''), true); }
     };
     drawChips(); drawList();
     setTimeout(() => { if (q.isConnected) q.focus(); }, 0);
@@ -292,7 +292,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
           toast('프로젝트에서 나갔습니다. 다시 보려면 만든 사람이 다시 초대해야 합니다.');
           close();
           location.hash = '#/projects2';
-        } catch (e: any) { go.disabled = false; toast('나가지 못했습니다. ' + (e?.message || '알 수 없는 오류'), true); }
+        } catch (e: any) { go.disabled = false; toast('나가지 못했습니다. ' + (e?.message || ''), true); }
       };
       leaveHost.replaceChildren(
         el('p', { class: 'pj-share-warn', text: '나가면 이 프로젝트가 내 목록과 검색에서 사라지고, 이 프로젝트의 세션도 더는 열 수 없습니다.' }),

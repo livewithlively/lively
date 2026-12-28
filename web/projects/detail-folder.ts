@@ -92,7 +92,7 @@ function projectFolderSection(id, base, shareBase?) {
     const ok = results.filter((r) => r.status === 'fulfilled').length;
     const fail = results.length - ok;
     const kept = results.reduce((n, r) => n + (r.status === 'fulfilled' ? Number((r.value as any)?.trashed) || 0 : 0), 0);
-    toast((fail ? (ok + '개 삭제 · ' + fail + '개 실패') : (ok + '개 삭제했습니다')) + (kept ? `. 자료 ${kept}건은 휴지통에서 되살릴 수 있습니다` : ''), fail > 0);
+    toast((fail ? `${ok}개를 삭제했고 ${fail}개는 삭제하지 못했습니다.` : `${ok}개를 삭제했습니다.`) + (kept ? ` 자료 ${kept}건은 휴지통에서 되살릴 수 있습니다.` : ''), fail > 0);
     toggleSelMode(false);
     load();
   }
@@ -171,7 +171,7 @@ function projectFolderSection(id, base, shareBase?) {
       const target = (st.path ? st.path + '/' : '') + nm;
       saveBtn.disabled = true;
       try { await api(B + id + '/folder?path=' + encodeURIComponent(target), { method: 'POST' }); back.remove(); toast('폴더를 만들었습니다'); st.q = ''; searchIn.value = ''; load(); }
-      catch (e) { toast('실패했습니다. ' + e.message, true); saveBtn.disabled = false; }
+      catch (e) { toast('폴더를 만들지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
     };
     saveBtn.onclick = go;
     nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });

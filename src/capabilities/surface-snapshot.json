@@ -6533,7 +6533,7 @@
   "rest": [
    "POST /api/ui/browser/handoff"
   ],
-  "input_hash": "befece8c99a0c634"
+  "input_hash": "2772fe8ce52e67d1"
  },
  {
   "name": "browser_capture_secret",

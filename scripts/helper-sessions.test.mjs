@@ -70,7 +70,7 @@ t("HS4 ★ 배선 — 셸 · 세션 화면 · 알림이 도우미를 빼고 · �
   const views = readFileSync(path.join(root, "web/v2/views.ts"), "utf8");
   assert.match(views, /const s = findSessIn\(data\.sessions, id\) \?\? findSessIn\(data\.hidden \?\? \[\], id\);/, "★ 세션 화면이 숨은 목록을 안 본다");
   const host = readFileSync(path.join(root, "web/v2/browser-host.ts"), "utf8");
-  assert.match(host, /if \(S !== SESSIONLESS\) location\.hash = sessionRoute\(S\);/, "넘기기 알림이 도우미를 세션 화면으로 보낸다");
+  assert.match(host, /if \(S && S !== SESSIONLESS\) location\.hash = sessionRoute\(S\);/, "넘기기 알림이 도우미를 세션 화면으로 보낸다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

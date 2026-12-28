@@ -185,7 +185,7 @@ async function purgeBuildSession(env: BuilderEnv, sid: string): Promise<string> 
   //  대화 기록 — 모으지 않은 세션(기록 없음)이면 404 · 403 이 온다. 세션은 이미 지웠으니 그건 막지 않는다.
   if (uuid) {
     try { await purgeSessionRecord(uuid, String((row && (row.logNode ?? '')) || ''), null); }   // null = 대화 기록만({ log: true }) — 세션이 남긴 지식 · 프로젝트는 건드리지 않는다
-    catch (e: any) { if (e?.status !== 404 && e?.status !== 403) toast('앱빌딩 세션은 지웠지만 대화 기록을 지우지 못했어요. (' + errText(e) + ')', true); }
+    catch (e: any) { if (e?.status !== 404 && e?.status !== 403) toast('앱빌딩 세션은 지웠지만 대화 기록을 지우지 못했어요. ' + errText(e), true); }
   }
   return '';
 }

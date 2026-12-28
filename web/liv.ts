@@ -105,10 +105,10 @@ export async function renderLiv(view: HTMLElement | null, opts: RenderLivOpts = 
       const r = await openLiv({ text, onlyExisting: true });
       if (!r.ai) { if (r.reason === 'no-session') { sessionId = null; paintDoor(); livToast(`쓰시는 AI에게 "${text}"라고 전해 주세요.`); } return; }
       sessionId = r.sessionId;
-      if (r.delivered) { livToast('리브 대화에 전했어요.'); return; }
+      if (r.delivered) { livToast('리브 대화에 전했습니다.'); return; }
       livToast('리브 세션이 멈춰 있어 대화 입력칸에 적어 두었습니다. 보내 주세요.');
       location.hash = r.href;
-    } catch (e) { toast('리브에게 전하지 못했어요. ' + ((e as Error)?.message ?? e), true); }
+    } catch (e) { toast('리브에게 전하지 못했습니다. ' + ((e as Error)?.message ?? e), true); }
   };
   /** 담기만(보내지 않는다) — 리브 세션 입력칸에 돌려 두고 그 대화로 간다. 세션이 없으면 쓰는 AI 에 전할 말로 알려 준다. */
   const fill = (text: string): void => {

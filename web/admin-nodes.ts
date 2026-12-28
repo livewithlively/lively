@@ -128,7 +128,7 @@ function statTab(c: Pane): HTMLElement {
     if (!ok) return false;
     const r = await post(n, '/share', { shared: on });
     n.shared = on;
-    await did(on ? '팀에 공유했습니다.' : '공유를 끝냈습니다.' + (r?.disabled_jobs?.length ? ` 이 컴퓨터에서 돌던 팀의 자동 실행 ${r.disabled_jobs.length}개를 껐습니다.` : ''));
+    await did(on ? '팀에 공유했습니다.' : '공유를 끝냈습니다.' + (r?.disabled_jobs?.length ? ` 이 컴퓨터에서 실행하던 팀의 자동 실행 ${r.disabled_jobs.length}개를 껐습니다.` : ''));
     return true;
   }
   async function rotate(): Promise<void> {

@@ -235,7 +235,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
     // Enter 는 버튼이 잠겨도 들어온다. 실행 위치를 확인하는 동안에도 같은 지시는 한 번만 보낸다.
     if (!text || send.disabled || isCreatingQuickSession()) return;
     // 올리는 중 전송 금지 — 막지 않으면 아직 안 올라간 파일이 지시에서 조용히 빠진다.
-    if (att.busy()) { toast('파일을 올리고 있어요. 다 올라가면 보내 주세요.'); return; }
+    if (att.busy()) { toast('파일을 올리고 있습니다. 다 올라가면 보내 주세요.'); return; }
     sending(true, viaKey);
     let ok = false;
     try {
@@ -253,7 +253,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
         predecessorId: pre.kind === 'proj' ? pre.id : null,
       });
     } catch (e) {
-      toast('세션을 열지 못했어요. ' + (e instanceof Error ? e.message : String(e)), true);
+      toast('세션을 열지 못했습니다. ' + (e instanceof Error ? e.message : String(e)), true);
     } finally {
       sending(false);
       if (!ok) {

@@ -260,7 +260,7 @@ async function pjvSetProjStatus(id, status, reload) {
       : status === 'todo' ? '할 일로 옮겼습니다'
       : '진행 중으로 옮겼습니다');
     pjvReloadKeepScroll(reload);  // 상태 아이콘 변경 후 위로 튀지 않게 스크롤 보존(#358)
-  } catch (e) { toast('실패했습니다. ' + e.message, true); }
+  } catch (e) { toast('프로젝트 상태를 바꾸지 못했습니다. ' + e.message, true); }
 }
 
 // 상태 동그라미(클릭→상태 메뉴) — 태스크 pjvStatusControl 과 같은 결. 소속 리스트가 커스텀 상태면 그 상태들을 제시(#475).

@@ -175,7 +175,7 @@ function avatarEditor(data, nameInput) {
   fileIn.addEventListener('change', async () => {
     const f = fileIn.files && fileIn.files[0]; if (!f) return;
     try { avatarState = await fileToAvatarDataUrl(f); render(); }
-    catch (e: any) { toast((e && e.message) || '이미지를 처리하지 못했습니다', true); }
+    catch (e: any) { toast('이미지를 처리하지 못했습니다. ' + ((e && e.message) || ''), true); }
     fileIn.value = '';
   });
   removeBtn.addEventListener('click', () => { avatarState = null; render(); });
@@ -257,8 +257,8 @@ export async function openMyProfileModal(): Promise<void> {
     try {
       const res = await api('/api/ui/me/profile', { method: 'POST', body: JSON.stringify(payload) });
       applyMyProfileSaved(res, data.id);
-      toast('저장됨'); status.textContent = '저장됨';
-    } catch (e: any) { toast((e && e.message) || '저장하지 못했습니다', true); }
+      toast('프로필을 저장했습니다.'); status.textContent = '저장됨';
+    } catch (e: any) { toast('프로필을 저장하지 못했습니다. ' + ((e && e.message) || ''), true); }
     saveBtn.disabled = false;
   });
 

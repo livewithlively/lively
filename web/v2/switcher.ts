@@ -435,7 +435,7 @@ function buildCreateForm(form: HTMLElement): void {
     go.setAttribute('disabled', ''); note.textContent = '만드는 중…';
     try {
       const d: any = await api('/api/ui/me/workspaces', { method: 'POST', body: JSON.stringify({ name: name.value.trim(), kind: kind.value }) });
-      toast(`'${d?.workspace?.name || name.value.trim()}' 워크스페이스를 만들었습니다.`);
+      toast(`「${d?.workspace?.name || name.value.trim()}」 워크스페이스를 만들었습니다.`);
       // 만들자마자 그 워크스페이스로 — 빈 목록 앞에서 헤매지 않게.
       //  ★ 여기가 «워크스페이스 만드는 과정의 마지막»이라 처음 설정으로 **명시적으로** 보낸다(#2171).
       //   코어의 자동 진입은 전환 부팅에서 꺼지므로(main.ts wsSwitched), 안 가리키면 아무도 못 본다.

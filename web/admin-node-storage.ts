@@ -74,7 +74,7 @@ export function nodeStorageTab(n: any, changed: () => void): HTMLElement {
     if (!r) return;
     plan = null; drawNow(); if (!isDirty(top)) drawTop();   // 고치던 기준을 지우지 않는다
     const ok = r.status === 'done' && (r.result?.outcome || 'done') === 'done';
-    toast(ok ? gb(r.result?.freed_bytes || 0) + '를 정리했습니다.' : '정리하지 못했습니다. (' + why(r) + ')', !ok);
+    toast(ok ? gb(r.result?.freed_bytes || 0) + '를 정리했습니다.' : '정리하지 못했습니다. ' + why(r), !ok);
   }
   async function analyze(): Promise<void> {
     rep = null;

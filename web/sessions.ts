@@ -103,11 +103,11 @@ function sessionRowEl(s: SessRow, onGo?: () => void, onPurged?: () => void): any
     purge.disabled = true;
     try {
       const r = await sessionTrashOp('trash', [s.session_id]);
-      if (!r.done.length) { toast(r.skipped[0]?.why || '휴지통으로 보내지 못했습니다.'); purge.disabled = false; return; }
+      if (!r.done.length) { toast('휴지통으로 보내지 못했습니다. ' + (r.skipped[0]?.why || '')); purge.disabled = false; return; }
       toast('휴지통으로 보냈습니다. 휴지통에서 되돌릴 수 있습니다');
       if (onPurged) onPurged();
     } catch (e: any) {
-      toast(e?.message || '휴지통으로 보내지 못했습니다.');
+      toast('휴지통으로 보내지 못했습니다. ' + (e?.message || ''));
       purge.disabled = false;
     }
   });
@@ -286,7 +286,7 @@ export async function resumeSessionRecord(sid: string, node: string, btn?: HTMLB
     //  성공한 뒤엔 단추를 곧바로 되살리지 않는다 — 액자 안에서는 이 화면이 그대로 남아, 연달아 누르면 같은 대화의 세션이 둘 생긴다.
     if (btn) { setBtnLabel(btn, '열었습니다'); setTimeout(() => { btn.disabled = false; setBtnLabel(btn, orig || '이어 질문하기'); }, 5000); }
   } catch (e: any) {
-    toast(e?.message || '이어받기 세션을 만들지 못했습니다.');
+    toast('이어서 대화할 세션을 만들지 못했습니다. ' + (e?.message || ''));
     if (btn) { btn.disabled = false; setBtnLabel(btn, orig || '이어 질문하기'); }
   }
 }
@@ -462,12 +462,12 @@ export async function mountTranscript(host: HTMLElement, sel: { sid: string; nod
       trashBtn.disabled = true;
       try {
         const r = await sessionTrashOp('trash', [sid]);
-        if (!r.done.length) { toast(r.skipped[0]?.why || '휴지통으로 보내지 못했습니다.'); trashBtn.disabled = false; return; }
+        if (!r.done.length) { toast('휴지통으로 보내지 못했습니다. ' + (r.skipped[0]?.why || '')); trashBtn.disabled = false; return; }
         toast('휴지통으로 보냈습니다. 휴지통에서 되돌릴 수 있습니다');
         //  휴지통으로 간 대화록에 머물러 있으면 화면이 사실과 어긋난다 — 목록으로 돌아간다(칸 안이면 그 탭이 줄을 걷는다).
         if (opts.onTrashed) opts.onTrashed(); else location.hash = '#/sessions';
       } catch (e: any) {
-        toast(e?.message || '휴지통으로 보내지 못했습니다.');
+        toast('휴지통으로 보내지 못했습니다. ' + (e?.message || ''));
         trashBtn.disabled = false;
       }
     });

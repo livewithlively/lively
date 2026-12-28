@@ -489,7 +489,7 @@ async function approve(it: QItem, drop: (k: string) => void): Promise<void> {
       toast(it.mode === 'staged' ? '승인했습니다. 수정을 반영했습니다' : '검토를 마친 것으로 표시했습니다');
     }
     drop(it.key);
-  } catch (e: any) { toast('실패했습니다. ' + e.message, true); }
+  } catch (e: any) { toast('승인하지 못했습니다. ' + e.message, true); }
 }
 
 async function reject(it: QItem, drop: (k: string) => void): Promise<void> {
@@ -502,13 +502,13 @@ async function reject(it: QItem, drop: (k: string) => void): Promise<void> {
   try {
     if (it.kind === 'new') {
       await api('/api/ui/knowledge/' + encodeURIComponent(it.name) + '/delete', { method: 'POST' });
-      toast('반려했습니다(휴지통)');
+      toast('반려하고 휴지통으로 보냈습니다.');
     } else {
       await api('/api/ui/knowledge-revisions/' + it.revId + '/review', { method: 'POST', body: JSON.stringify({ decision: 'reject' }) });
       toast(it.mode === 'staged' ? '제안을 반려했습니다' : '수정을 되돌렸습니다');
     }
     drop(it.key);
-  } catch (e: any) { toast('실패했습니다. ' + e.message, true); }
+  } catch (e: any) { toast('반려하지 못했습니다. ' + e.message, true); }
 }
 
 // 일괄 승인 — 화면당 채운 파란 버튼 1개 예산(styles.css §0.5)은 여기에 쓴다.
@@ -532,7 +532,7 @@ function bulkBar(items: QItem[], paint: () => void, drop: (k: string) => void) {
         ok++; drop(key);
       } catch { fail++; }
     }
-    toast(fail ? `${ok}건 승인 · ${fail}건 실패` : `${ok}건을 승인했습니다`, !!fail);
+    toast(fail ? `${ok}건을 승인했고 ${fail}건은 승인하지 못했습니다.` : `${ok}건을 승인했습니다.`, !!fail);
     paint();
   };
   return el('div', { class: 'rq-bulk' },

@@ -63,7 +63,7 @@ export async function myServiceSeatNotice(meId: string, reload: () => void): Pro
       if (!on && !confirm('내 계정을 공용 시트에서 뺄까요? 관리자 승인도 함께 지워집니다.')) return;
       b.disabled = true;
       try { await postSeat(meId, on); toast(ok); reload(); }
-      catch (e: any) { b.disabled = false; toast((e && e.message) || '바꾸지 못했습니다', true); }
+      catch (e: any) { b.disabled = false; toast('공용 계정 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
     });
     return b;
   };

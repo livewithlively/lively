@@ -237,7 +237,7 @@ function collectorRow(c: any, all: any[], presets: any[], reload: () => void, ca
     try {
       await api('/api/ui/org/collectors', { method: 'POST', body: JSON.stringify({ id: c.id, enabled: next }) });
       toast(next ? `켰습니다. ${intervalLabel(c.sync_interval_sec)} 자동으로 모읍니다` : '껐습니다'); reload();
-    } catch (e) { toast((e as Error).message, true); sw.checked = !next; sw.disabled = false; }
+    } catch (e) { toast('수집기 설정을 바꾸지 못했습니다. ' + (e as Error).message, true); sw.checked = !next; sw.disabled = false; }
   });
   const sync = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '지금 수집' });
   sync.addEventListener('click', async () => {
@@ -301,7 +301,7 @@ function removeUnusedBtn(c: any, reload: () => void): HTMLButtonElement {
     });
     if (!ok) return;
     try { await api(`/api/ui/org/collectors/${c.id}/remove`, { method: 'POST', body: '{}' }); toast('지웠습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    catch (e) { toast('수집기를 삭제하지 못했습니다. ' + (e as Error).message, true); }
   });
   return b;
 }
@@ -537,7 +537,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
     //  리브가 만든 수집기는 토큰이 금고에 있으므로 시크릿 필수 검사를 건너뛴다(칸이 고급에 접혀 있고 비어 있는 게 정상).
     const missing = liv ? [] : (preset.fields || []).filter((f: any) =>
       f.required && !(f.secret ? (secrets[f.key] || c?.secretsSet?.[f.key]) : config[f.key]));
-    if (missing.length) { toast(`${missing.map((f: any) => f.label || f.key).join(', ')} 을(를) 입력하세요`, true); adv.open = true; return; }
+    if (missing.length) { toast(`입력하지 않은 항목이 있습니다. ${missing.map((f: any) => f.label || f.key).join(', ')}`, true); adv.open = true; return; }
 
     saveBtn.disabled = true; saveBtn.textContent = '저장 중…';
     try {
@@ -579,7 +579,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
       });
       if (!ok) return;
       try { await api(`/api/ui/org/collectors/${c.id}/remove`, { method: 'POST', body: '{}' }); toast('삭제했습니다'); editingId = null; reload(); }
-      catch (e) { toast((e as Error).message, true); }
+      catch (e) { toast('수집기를 삭제하지 못했습니다. ' + (e as Error).message, true); }
     });
     foot.append(del);
   }

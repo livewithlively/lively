@@ -163,10 +163,10 @@ function copyText(text) {
       t.value = text; t.style.position = 'fixed'; t.style.top = '-1000px'; t.style.opacity = '0';
       document.body.appendChild(t); t.focus(); t.select();
       const ok = document.execCommand('copy'); document.body.removeChild(t);
-      toast(ok ? '복사됨' : '복사하지 못했습니다. 명령을 직접 선택해 복사하세요', !ok);
+      toast(ok ? '명령을 복사했습니다.' : '복사하지 못했습니다. 명령을 직접 선택해 복사하세요.', !ok);
     } catch (_) { toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요', true); }
   };
-  try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(() => toast('복사됨'), fallback); return; } } catch (_) { /* */ }
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(() => toast('명령을 복사했습니다.'), fallback); return; } } catch (_) { /* */ }
   fallback();
 }
 

@@ -128,7 +128,7 @@ check(R.o1.pressed, "O1 ⑤ 「지금 써 보기」 단추가 있다", R.o1);
 check(R.o1.creates.length === 1 && R.o1.creates[0].app_id === "mn" && R.o1.creates[0].page_key === "main", "O1 앱 찾기와 같은 인스턴스 요청 1건(첫 화면 page_key 까지)", R.o1);
 check(/^#\/i\/inst-/.test(R.o1.hash) && !R.o1.overlay, "O1 #/i/<인스턴스> 로 가고 「앱 UI」 덮개 창은 안 뜬다", R.o1);
 check(R.o2.creates.length === 0 && !R.o2.overlay && !/^#\/i\//.test(R.o2.hash), "O2 목록에 없는 앱 — 요청 0 · 덮개 창 없음 · 주소 그대로", R.o2);
-check(/앱 찾기/.test(R.o2.toast || ""), "O2 앱 찾기로 가라고 말한다", R.o2);
+check(/왼쪽 앱에서/.test(R.o2.toast || ""), "O2 왼쪽 [앱]으로 가라고 말한다", R.o2);
 check(R.o3.pressed && R.o3.creates.length === 1 && R.o3.creates[0].page_key === "main", "O3 ③ 처음 — 옛 칸 instId 를 쓰지 않고 앱 찾기의 길로 1건(page_key 까지)", R.o3);
 check(/^#\/i\/inst-/.test(R.o3.hash) && R.o3.bar && R.o3.appInst && R.o3.hash === "#/i/" + R.o3.appInst, "O3 코멘트 층이 그 주소로 · 기록에 appInst", R.o3);
 check(R.o4.pressed && R.o4.creates.length === 0 && R.o4.hash === R.o3.hash && R.o4.bar, "O4 ③ 다시 — 새로 만들지 않고 같은 탭으로", R.o4);

@@ -131,7 +131,7 @@ function emptyTaxonomyCard(canEdit: boolean) {
   const pre = el('pre', { class: 'mono', style: 'white-space:pre-wrap;font-size:12px;margin:10px 0 0;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-tint)', text: TAXONOMY_PROMPT });
   const copy = el('button', { class: 'btn btn-primary btn-sm', text: '프롬프트 복사' });
   copy.addEventListener('click', async () => {
-    toast(await copyText(TAXONOMY_PROMPT) ? 'AI 에게 줄 문장을 복사했습니다' : '복사하지 못했습니다. 아래 문장을 직접 선택해 복사하세요', false);
+    toast(await copyText(TAXONOMY_PROMPT) ? 'AI에게 줄 문장을 복사했습니다' : '복사하지 못했습니다. 아래 문장을 직접 선택해 복사하세요', false);
   });
   card.append(
     el('p', { class: 'admin-hint', style: 'margin-top:10px' },
@@ -152,7 +152,7 @@ async function setCategoryState(c: any, state: string, reload: () => void) {
     await api('/api/ui/categories/' + c.id, { method: 'POST', body: JSON.stringify({ state }) });
     toast(state === 'active' ? '되살렸습니다' : '분류 후보에서 뺐습니다');
     reload();
-  } catch (e: any) { toast(e?.message || '실패', true); }
+  } catch (e: any) { toast('카테고리 상태를 바꾸지 못했습니다. ' + (e?.message || ''), true); }
 }
 
 /** 목록 전체가 들고 다니는 것 — 권한·선택지(레포·묶음)와 다시 그리기. (#4233: 오너 팀 선택지는 걷었다) */
@@ -425,7 +425,7 @@ async function deleteBundle(g: CatGroup, shown: number, ctx: CatCtx) {
   const others = ctx.groups.filter((x) => x.key !== g.key && (x.state ?? 'active') === 'active');
   if (count > 0 && !others.length) {
     //  막다른 길을 만들지 않는다 — 지금 화면에서 실제로 할 수 있는 다음 손을 가리킨다(#묶음 추가).
-    toast('옮길 다른 묶음이 없습니다. 위쪽 [+ 묶음 추가]로 하나 만든 뒤에 지워 주세요', true);
+    toast('옮길 다른 묶음이 없습니다. [+ 묶음 추가]로 하나 만든 뒤 지워 주세요.', true);
     return;
   }
   const sel = count > 0 ? categoryGroupSelect(others, others[0].key, { 'aria-label': '옮길 묶음' }) : null;
@@ -476,7 +476,7 @@ function categoryRow(c: any, ctx: CatCtx) {
         await api('/api/ui/categories/' + c.id, { method: 'POST', body: JSON.stringify({ group: sel.value }) });
         toast('묶음을 옮겼습니다');
         reload();
-      } catch (e) { toast((e as Error).message, true); sel.value = cur; sel.disabled = false; }
+      } catch (e) { toast('묶음을 옮기지 못했습니다. ' + (e as Error).message, true); sel.value = cur; sel.disabled = false; }
     });
     bundleEl = el('span', { class: 'wikicat-bundle-pick' },
       el('span', { class: 'wikicat-bundle-label', text: '묶음' }), sel);

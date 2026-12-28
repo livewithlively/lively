@@ -161,7 +161,7 @@ function pjvAddTask(projectId, parentTaskId, reload) {
       back.remove();
       toast(parentTaskId ? '하위 태스크를 추가했습니다' : '태스크를 추가했습니다');
       pjvReloadKeepScroll(reload);  // 태스크 추가 후 스크롤 보존(#459)
-    } catch (e) { toast('실패했습니다. ' + e.message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('태스크를 추가하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });

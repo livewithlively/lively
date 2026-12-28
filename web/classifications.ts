@@ -314,7 +314,7 @@ function bulkBar(items: ClsItem[], paint: () => void, drop: (k: string) => void)
         ok++; drop(key);
       } catch { fail++; }
     }
-    toast(fail ? `${ok}건 확정 · ${fail}건 실패` : `${ok}건을 확정했습니다`, !!fail);
+    toast(fail ? `${ok}건을 확정했고 ${fail}건은 확정하지 못했습니다.` : `${ok}건을 확정했습니다.`, !!fail);
     paint();
   };
   return el('div', { class: 'rq-bulk' },
