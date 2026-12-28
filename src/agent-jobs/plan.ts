@@ -96,6 +96,8 @@ export function jobSessionId(jobId: number, hex8: string): string {
 export const JOB_SESSION_ID_RE = /^job-[1-9][0-9]{0,15}-[0-9a-f]{8}$/;
 /** (순수) 위탁의 판인가(#6830) — 컨테이너가 아니라 시킨 사람의 자리에서 그 사람의 설정으로 돌아 사람 세션과 같은 꼴의 번호를 쓴다(node/work-pane). 작업 컨테이너는 모두 job- 이다. */
 export const isWorkSession = (sid: string | null | undefined): boolean => !!sid?.startsWith("box-");
+/** (순수) 스스로 말하지 못해 게이트웨이가 지켜보는 판인가(#6830) — 중앙 샌드박스의 정리 업무다. 그런 판만 제 폴더를 cwd 에 적는다(agent-runtime/delegated-sandbox). */
+export const isWatched = (j: { session_id: string | null; cwd: string }): boolean => isWorkSession(j.session_id) && j.cwd.startsWith("/");
 /** 셸이 있는 작업의 MCP 연결에 붙이는 표시(#6705). 게이트웨이가 이것을 보고 서버 안내문을 싣는다. 안내에만 쓰고 권한은 정하지 않는다. */
 export const JOB_SHELL_HEADER = "x-lively-job-shell";
 
@@ -483,7 +485,7 @@ export function parseWorkReport(body: unknown): WorkReport {
   const str = (v: unknown, max: number): string => (typeof v === "string" ? wellFormed(noNul(v).slice(0, max)) : "");
   const metrics = sanitizeRunMetrics(w.metrics), zone = str(w.tz, 64);
   return {
-    exit: int32(w.exit) ?? 1,
+    exit: w.exit === null ? null : int32(w.exit) ?? 1,
     stop: w.stop === "timeout" || w.stop === "stall" || w.stop === "canceled" || w.stop === "closed" ? w.stop : null,
     summary: redactTaskShapes(str(w.summary, SUMMARY_CAP)), failure: redactTaskText(str(w.failure, SUMMARY_CAP)), said: redactTaskText(str(w.said, 2048)),
     conversation: convIdOf(w.conversation), error: redactTaskText(str(w.error, 2048)),

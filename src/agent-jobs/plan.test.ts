@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   planClaims, sweepDecision, timeoutSecOf, finalOutcome, parseRunnerReport, jobSessionId, appFolderCwd, projectFolderCwd,
   convIdOf, parseBootFailure, bootFailureError, appServerOwnJobRefusal, homelessJobRefusal, jobAppTokenOpts, jobIdentityMember, sharedSeatJobRefusal, HOMELESS_OS_USER, JOB_SESSION_ID_RE,
-  bootMark, isWorkSession, parseWorkReport,
+  bootMark, isWatched, isWorkSession, parseWorkReport,
   TIMEOUT_GRACE_SEC, RESULT_TEXT_MAX, TAIL_MAX, type RunnerReport, type SharedSeatJobFacts, type SweepFacts, TRANSCRIPT_NOTE_MAX, parseSteps, STEP_INPUT_MAX, STEPS_MAX,
 } from "./plan.js";
 import { memberSlug, osUsername } from "../terminal/terminal-isolation.js";
@@ -429,6 +429,9 @@ t("HL3 작업 AI 의 앱 토큰 — 홈 없는 작업이면 앱 서버 급 주�
 // ── #6830 위탁의 판 ──
 t("WK1 위탁의 판인가 — 세션 번호로 가른다. 모르는 것은 아니다", () => {
   assert.deepEqual(["box-alice-0a1b2c3d", "job-12-0a1b2c3d", "alice-main", "", null, undefined].map(isWorkSession), [true, false, false, false, false, false]);
+  //  지켜보는 판 — 제 폴더를 적은 위탁의 판만이다. 작업 컨테이너의 폴더는 아무리 절대 경로여도 아니다.
+  const at = "/var/lib/lvly/tasks/acme/5-a1/out";
+  assert.deepEqual([["box-alice-0a1b2c3d", at], ["box-alice-0a1b2c3d", "."], ["box-alice-0a1b2c3d", ""], ["job-12-0a1b2c3d", at], [null, at]].map(([session_id, cwd]) => isWatched({ session_id: session_id!, cwd: cwd! })), [true, false, false, false, false]);
 });
 t("WK2 자리를 준비하지 못했다는 보고 — 판이 말한 까닭을 그대로 오류로 쓴다. 비었으면 채운다", () => {
   const f = parseBootFailure({ stage: "prepare", status: 401, message: "저장소\n인증 실패" });
@@ -445,7 +448,7 @@ t("WK3 뜨지 못한 모양 — 4xx 로 막힌 준비만 다시 하지 않는다
 });
 t("WK4 위탁의 마지막 보고 — 모르는 것은 실패로 읽고, 길이를 자르고, 자격의 꼴을 가린다", () => {
   assert.deepEqual(parseWorkReport(null), { exit: 1, stop: null, summary: "", failure: "", said: "", conversation: null, error: "", metrics: null, tz: null });
-  assert.deepEqual([{ exit: "0" }, { exit: 0.5 }, { exit: 0 }, { exit: 143 }].map((work) => parseWorkReport({ work }).exit), [1, 1, 0, 143]);
+  assert.deepEqual([{ exit: "0" }, { exit: 0.5 }, { exit: 0 }, { exit: 143 }, { exit: null }].map((work) => parseWorkReport({ work }).exit), [1, 1, 0, 143, null], "null 은 모른다는 뜻이다");
   assert.deepEqual(["timeout", "stall", "canceled", "closed", "done", 1].map((stop) => parseWorkReport({ work: { stop } }).stop), ["timeout", "stall", "canceled", "closed", null, null]);
   const token = `sk-ant-oat01-${"a".repeat(90)}`, r = parseWorkReport({ work: { summary: `${"가".repeat(9000)}`, error: `토큰 ${token}`, failure: `f ${token}`, said: `s ${token}`, tz: "Asia/Seoul" } });
   assert.equal(r.summary.length, 8192);
