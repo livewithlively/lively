@@ -18,8 +18,6 @@ export interface Held extends Said { at:string }
 /** 판의 목록에서 여기 필요한 것만. */
 export interface Listing { files:readonly {path:string}[]; repos:readonly {path:string}[]; skipped:readonly {path:string;reason:string}[] }
 
-/** 담은 쪽에 있지만 그 판이 말하지 않는 저장소의 까닭. 옆 세션의 것이거나 git으로 읽지 못한 것이다. 지운 것으로 보지 않는다. */
-export const UNSAID:ReadonlySet<string>=new Set(["other-session","broken-repo"]);
 export const LOOSE="", repoUnit=(p:string)=>"repo:"+p, fileUnit=(p:string)=>"file:"+p;
 const isFile=(u:string)=>u.startsWith("file:"), isRepo=(u:string)=>u.startsWith("repo:");
 export const pathOf=(u:string)=>u.slice(5);
@@ -45,7 +43,7 @@ export function merged(h:Held,gone:(at:string)=>boolean):Held {
 
 /** 잰 것에 무엇이 들어 있나. h는 재기 직전의 것이다. version은 그 판이 말하는 것이고, held는 그 자리의 폴더가 담은 것이다. */
 export function measured(h:Held,id:number,m:Listing):{version:Said;held:Held} {
-  const there=new Set([...m.files,...m.repos,...m.skipped].map(x=>x.path)), silent=new Set(m.skipped.filter(s=>UNSAID.has(s.reason)).map(s=>repoUnit(s.path)));
+  const there=new Set([...m.files,...m.repos,...m.skipped].map(x=>x.path)), silent=new Set(m.skipped.filter(s=>s.reason==="other-session").map(s=>repoUnit(s.path)));
   const seen:Seen={...h.seen};
   for (const r of m.repos) seen[repoUnit(r.path)]??={[h.at]:id};
   // 따로 둔 폴더째로 세는 것은 그 아래에 하나라도 있으면 남은 것이다.

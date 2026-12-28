@@ -16,8 +16,8 @@ test("답을 하던 도중에 저장한 데서 이으면 하던 일을 계속하
     assert.deepEqual([go, later, halt, wait, rest].map(r => r.test(say(o))), want, JSON.stringify(o));
 });
 test("git 정보가 망가져 두고 온 저장소가 있으면 어디에 남았는지 알린다. 사람이 옮긴 쉬는 세션도 이때는 말을 걸고, 다른 세션의 저장소뿐이면 걸지 않는다(#6895)", () => {
-  const skip = (reason: string, ...paths: string[]) => paths.map(path => ({ path, reason })), left = leftOf(skip("broken-repo", "app/api"))!, others = leftOf(skip("other-session", "web"))!;
-  assert.deepEqual([left, leftOf([...skip("other-session", "web"), ...skip("broken-repo", "app/api")])], [{ count: 0, paths: [], broken: { count: 1, paths: ["app/api"] } }, { ...others, broken: left.broken }]);
+  const skip = (path: string, unreadable?: true) => ({ path, reason: "other-session", ...(unreadable ? { unreadable } : {}) }), left = leftOf([skip("app/api", true)])!, others = leftOf([skip("web")])!;
+  assert.deepEqual([left, leftOf([skip("web"), skip("app/api", true)])], [{ count: 0, paths: [], broken: { count: 1, paths: ["app/api"] } }, { ...others, broken: left.broken }]);
   const move = (chosen: boolean) => ({ from: { place: { kind: "node", id: "pc" } }, to: { place: { kind: "central" } }, request: { remaining: "보고서 마무리", ...(chosen ? { chosen } : {}) } }) as unknown as Transfer;
   const who = { from: "맥", to: "중앙 컴퓨터" }, kept = /git 정보가 망가져 옮기지 못한 저장소가 있습니다\(app\/api\)\. 맥에 그대로 있고, 커밋하지 않은 수정이 거기에만 있을 수 있습니다/;
   assert.match(movedText(move(true), { ...who, left })!, kept); assert.equal(movedText(move(true), { ...who, left: others }), null); assert.doesNotMatch(movedText(move(true), { ...who, left })!, /다른 세션의 저장소/);

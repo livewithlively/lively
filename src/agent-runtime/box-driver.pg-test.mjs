@@ -501,7 +501,7 @@ const cases={
     }
   },
   "git 정보가 망가져 두고 온 저장소가 있으면 옮긴 자리의 AI에게 알린다. 없으면 말을 걸지 않는다 (#6895)":async()=>{
-    const gone=path=>({path,reason:"broken-repo"});
+    const gone=path=>({path,reason:"other-session",unreadable:true});
     for (const broken of [["app/api"],[]]) {
       const w=await world(); w.central.skipped=broken.map(gone); await w.go(w.mac); await w.until(async()=>(await lastTransfer(w.id))?.stage==="running" && (await moveNote((await lastTransfer(w.id)).id)).told,"도착"); const said=await w.inbox();
       if (broken.length) assert.match(said[0][1],/^\[라이블리\] 실행하는 컴퓨터를 옮겼습니다\(central → mac\)[^]*git 정보가 망가져 옮기지 못한 저장소가 있습니다\(app\/api\)\. central에 그대로 있고/); else assert.deepEqual(said,[]);

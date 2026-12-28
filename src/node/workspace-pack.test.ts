@@ -10,6 +10,8 @@ import { runPackJob, sessionRepos } from "./workspace-pack-job.js";
 import { GENERATED_BANNER, RULES_MARK } from "../v6/agents-md-rules.js";
 import { type ApplyOptions, chmod, code, commit, type Files, git, listing, lstat, type Machine, messy, mkdir, type Packed, put, read, readdir, readFile, readlink, realpath, reasons, rename, rev, rm, SEED, sha, symlink, tapped, traces, unlink, utimes, view, world, writeFile } from "./__fixtures__/pack-world.js";
 
+// 옛 판의 노드는 other-session만 지운 것이 아니라고 본다. 다른 까닭으로 적으면 거기 있던 온전한 작업 폴더를 걷는다.
+const LEFT=[{path:"repo",reason:"other-session",unreadable:true}];
 const about=(want:string,path:string)=>(e:unknown)=>{ code(want)(e); assert.equal((e as WorkspacePackError).path,path); return true; };
 
 describe("작업 폴더 담기와 되살리기",{concurrency:8},()=>{
@@ -364,7 +366,7 @@ test("다른 저장소를 가리키게 고친 .git은 따라가지 않는다. �
   for (const [why,change] of Object.entries(forge)) {
     await rm(dot,{recursive:true}); await change();
     assert.match(await rev(r),/^[0-9a-f]{40}$/,why+": git은 따라간다");
-    const p=await w.pack(a); assert.deepEqual([p.manifest.repos.map(x=>x.path),reasons(p.manifest),p.manifest.files.filter(f=>f.path.startsWith("repo"))],[["repo2"],["repo broken-repo"],[]],why);
+    const p=await w.pack(a); assert.deepEqual([p.manifest.repos.map(x=>x.path),p.manifest.skipped,p.manifest.files.filter(f=>f.path.startsWith("repo"))],[["repo2"],LEFT,[]],why);
     await assert.rejects(w.pack(a,{cwd:"repo"}),about("broken-repo","repo"),why);
   }
   await rm(dot,{recursive:true}); await writeFile(dot,real);
@@ -377,7 +379,7 @@ test("공용 클론에서 등록이 지워진 작업 폴더가 있어도 나머�
   // 이 폴더가 보이지 않는 다른 세션이 git worktree prune을 돌리면 이렇게 된다.
   await rename(ra,ra+".잠깐"); await git(a.base,"worktree","prune"); await rename(ra+".잠깐",ra); await assert.rejects(git(ra,"status"));
   await put(ra,{"n.txt":"2"}); await put(a.root,{"글":"2","other/n.txt":"2"});
-  const q=await w.pack(a,{cwd:"other"}), mine=await view(rb); assert.deepEqual([q.manifest.repos.map(r=>r.path),reasons(q.manifest),q.manifest.files.map(f=>f.path)],[["other"],["repo broken-repo"],["글"]]);
+  const q=await w.pack(a,{cwd:"other"}), mine=await view(rb); assert.deepEqual([q.manifest.repos.map(r=>r.path),q.manifest.skipped,q.manifest.files.map(f=>f.path)],[["other"],LEFT,["글"]]);
   await w.move(q,b,p); assert.deepEqual([await view(rb),await read(b.root,"글"),await read(b.root,"other/n.txt")],[mine,"2","2"]);
   // 지금 일하는 폴더면 두고 갈 수 없다. 이름이 비슷한 다른 폴더는 상관없다.
   for (const cwd of ["repo","repo/dir/deep"]) await assert.rejects(w.pack(a,{cwd}),about("broken-repo","repo"),cwd);
