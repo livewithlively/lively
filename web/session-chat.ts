@@ -32,7 +32,7 @@ import { remoteNodeOf } from './lib/node-coord.js';
 import { computerLabel } from './lib/node-platform.js';   // 돌아가는 컴퓨터는 id 가 아니라 컴퓨터 이름으로   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
 import { creditText, killedText, specChoices, specOutcome, usageText, type SpecReport } from './lib/session-spec.js';   // #6705 — «CPU와 메모리» 줄
 import { openNodePick, pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
-import { canChangePlace, failLine, moveInProgress, movingSaid, offLine, offSettled, OFF_QUIET_MS, phoneTermErr, rejoinLine, pickedLine, placeDone, placeElsewhere, placeId, placeLine, foldedLine, placeNote, placeRows, takeoverDue, wakeLine, type PlaceLine, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
+import { canChangePlace, failLine, moveInProgress, movingSaid, offLine, offSettled, OFF_QUIET_MS, phoneTermErr, rejoinLine, pickedLine, pickedName, placeDone, placeElsewhere, placeId, placeLine, foldedLine, placeNote, placeRows, takeoverDue, wakeLine, type PlaceLine, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
 import { bornLater, latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
 import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
 import { ccModelName, ctxFeed, ctxNew, ctxTokens, lineNotice, parseTaskNotification, taskNoticeSegs, turnEndOf, type TuiSeg } from './chat-tui.js';   // #4707 tui 환영 상자의 모델 이름 · 보조 에이전트 완료 알림 한 줄
@@ -686,7 +686,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   let placeMoving = false;                     // 서버가 «바꾸는 중» 이라며 되살리기를 돌려보냈다 — 다음 답이 올 때까지
   let placePick: { node: string; sent: boolean } | null = null;   // 쉬는 세션의 컴퓨터를 막 골랐다 — 서버에 건 뒤(sent) 첫 답이 올 때까지
   let placeAlive = false;                      // 마지막으로 자리를 들을 때 세션이 떠 있었다
-  let placeSoon = false;                       // 끊긴 컴퓨터 대신 중앙에서 이어가기를 받아 두었다(그 컴퓨터가 손을 뗄 때까지 서버가 기다린다)
+  let placeSoon = '';                          // 끊긴 컴퓨터 대신 이어갈 컴퓨터의 이름 — 서버가 받아 두었다(그 컴퓨터가 손을 뗄 때까지 서버가 기다린다)
   let placeUntil = 0;                          // 이때까지는 곧 달라질 답이다 — 조용해도 되묻는다
   let placeSaid: PlaceLine | null = null;      // 꺼 둔 컴퓨터를 켜는 중이거나 끝내 못 바꾼 까닭 — 서버가 모르는 것이라 화면이 들고 있는다
   let foldedSeen = '';                         // 떠나지 못하고 접힌 이동 가운데 [닫기] 로 치운 것
@@ -3662,12 +3662,12 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const was = moving();
     place = v; placeMoving = false; placeAlive = !dead();
     if (placePick?.sent) placePick = null;                // 고른 것이 적힌 뒤의 답이다
-    if (v?.move) placeSoon = false;
+    if (v?.move) placeSoon = '';
     //  처음 듣는 답이면 견줄 판이 없다 — 행이 늦어 옛 컴퓨터에 붙은 화면만 가려낸다.
     const went = !!v && (placeAttempt ? v.attempt !== placeAttempt : placeElsewhere(v, nodeAt(target)));
     if (v && went && !moving()) {
       const said = placeAttempt ? placeDone(v, placeAsked) : '';
-      placeAttempt = v.attempt; placeAsked = null; placeUntil = 0; placeSoon = false;
+      placeAttempt = v.attempt; placeAsked = null; placeUntil = 0; placeSoon = '';
       followPlace(placeId(v.place), v.name);
       if (said) toast(said);
     } else {
@@ -3721,7 +3721,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     else if (!offAt) { offAt = Date.now(); window.clearTimeout(offTimer); offTimer = window.setTimeout(() => { if (!destroyed) paintPlace(); }, OFF_QUIET_MS); }
     const tell = target.raw?.node?.settling ? (offMoved ? rejoinLine : null) : offMoved || offSettled(seenOn === nodeAt(target), offAt, Date.now()) ? offLine : null;
     const cut = mode === 'chat' && off && !dead() && tell ? tell(nodeAt(target), String(target.raw?.node?.name || '')) : null;
-    const said = placeLine(place, placeSoon && Date.now() < placeUntil) ?? placeSaid ?? (placePick && pickedLine(place, placePick.node)) ?? cut, folded = !said && place?.failed?.id !== foldedSeen ? place?.failed?.id : undefined;
+    const said = placeLine(place, Date.now() < placeUntil ? placeSoon : '') ?? placeSaid ?? (placePick && pickedLine(place, placePick.node)) ?? cut, folded = !said && place?.failed?.id !== foldedSeen ? place?.failed?.id : undefined;
     const l = said ?? (folded ? foldedLine(place) : null), now = JSON.stringify(l);
     if (now === placeShown) return;                       // 되물을 때마다 다시 그리면 누르려던 단추가 바뀐다
     placeShown = now;
@@ -3762,8 +3762,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     try {
       const r = await api(placeUrl(), { method: 'POST', body: JSON.stringify({ node }) }) as { status?: string };
       if (pick) pick.sent = true;
-      //  recovering — 끊긴 컴퓨터가 아직 쓰고 있을 수 있어 서버가 손을 뗄 때까지(2분 남짓) 기다렸다가 중앙에서 잇는다.
-      placeSoon = r?.status === 'recovering';
+      //  recovering — 끊긴 컴퓨터가 아직 쓰고 있을 수 있어 서버가 손을 뗄 때까지(2분 남짓) 기다렸다가 고른 컴퓨터에서 잇는다.
+      placeSoon = r?.status === 'recovering' ? pickedName(place, node) : '';
       placeUntil = Date.now() + (placeSoon ? 150_000 : PLACE_SOON_MS);
       sayPlace(null);
     } catch (e: any) {
@@ -3814,7 +3814,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   /** 목록이 새 행을 실어 왔다 — 도는 자리가 달라졌을 수 있으면 다시 묻는다: 컴퓨터가 바뀌었다 · 방금 멎었다 · 그 컴퓨터가 꺼져 있다. */
   function placeAfterRow(was: SessionChatTarget, wasDead: boolean): void {
     const went = nodeAt(was) !== nodeAt(target), turned = computerOff(was) !== computerOff(target);
-    if (computerOff(was) && !computerOff(target)) placeSoon = false;      // 그 컴퓨터가 돌아왔다 — 중앙은 이어받지 않는다
+    if (computerOff(was) && !computerOff(target)) placeSoon = '';         // 그 컴퓨터가 돌아왔다 — 이어받지 않는다
     //  자리는 주인만 물을 수 있다. 초대받은 사람은 목록을 따라간다.
     if (went && !target.owned) { if (!dead()) followPlace(nodeAt(target), String(target.raw?.node?.name || '')); return; }
     if (went || turned || (!wasDead && dead()) || (place && (computerOff(target) || place.guard?.overdue))) void askPlace();

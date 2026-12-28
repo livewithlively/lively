@@ -23,7 +23,7 @@ import type { Pause } from "./box-driver.js";
 import type { StopMark } from "./transfer-artifacts.js";
 import { REOPENED } from "./transfer-texts.js";
 import type { LeaseSeat } from "../node/protocol.js";
-import type { Attempt } from "./turn-transfer.js";
+import type { Attempt, Location } from "./turn-transfer.js";
 
 let bound=false;
 export function bindExecution():void {
@@ -569,17 +569,17 @@ export async function pendingWork(a:Attempt,l:Pick<LeaseRow,"state">):Promise<bo
  * 그 컴퓨터가 아직 쓰고 있을 수 있는 동안에는 기다린다. 임대가 남았으면 끝나는 때에 맞춰 이어받는다.
  * chosen은 저장된 곳부터 다시 하는 것을 알고 고른 경우다. 말만 걸었으면 끝난 턴을 여럿 되감지 않는다.
  */
-export async function promptForLost(session:string,chosen=false):Promise<"started"|"soon"|"unconfirmed"|"behind"|"login"|"unavailable"|"no"> {
+export async function promptForLost(session:string,chosen=false,to?:Location):Promise<"started"|"soon"|"unconfirmed"|"behind"|"login"|"unavailable"|"no"> {
   const l=await leaseOf(session);
   if (!l || l.revoked || nodeOnline(l.node)) return "no";
   const a=await boxes.resolve(session);
   if (!a || a.attempt!==l.attempt) return "no";
   if (!await sessionPoint(a)) return "unconfirmed";
   if (!chosen && behind(l)) { await noteLease(session,l.attempt,{waiting:"behind"}); return "behind"; }
-  if (await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
+  if (!to && await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
   if (chosen) await picked(session).catch(e=>logger.warn({session,err:(e as Error).message},"고른 세션을 휴지통에서 꺼내지 못했다"));
   const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
-  const go=async()=>{ const now=await leaseOf(session); return now && !now.revoked && now.expired ? takeOver(now,true) : "stale"; };
+  const go=async()=>{ const now=await leaseOf(session); return now && !now.revoked && now.expired ? takeOver(now,true,to) : "stale"; };
   if (left<=0) { const got=await go(); return got==="login" || got==="unavailable" || got==="unconfirmed" ? got : "started"; }
   const tenant=currentTenant();
   setTimeout(()=>{ const run=()=>void go().catch(()=>undefined); tenant ? withTenant(tenant,run) : run(); },left+500).unref();

@@ -1888,18 +1888,18 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       if (!now) throw new HttpError(404, NO_PLACE);
       //  쉬느라 꺼 둔 게스트의 세션이면 켜서 파일을 가져온다(#6707). 그 밖에 꺼진 컴퓨터는 켤 수 없다.
       if (now.place.kind === "node") await (await import("../agent-runtime/box-live.js")).wake(now.place).catch(() => false);
-      //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 중앙이 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
-      if (!node && now.place.kind === "node" && !nodeOnline(now.place.id)) {
-        const got = await watch.promptForLost(id, true);   // 고르는 창이 «저장된 곳부터 이어간다» 고 알린 다음이다
+      const pick = now.choices.find((c) => (c.place.kind === "node" ? c.place.id : "") === node), off = now.place.kind === "node" && !nodeOnline(now.place.id);
+      if (!pick) throw new HttpError(404, "고른 컴퓨터를 찾지 못했어요");
+      if (!pick.fit && (node || !off)) throw new HttpError(409, cannotPick(pick.why, !node), { body: { status: pick.why } });
+      //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 고른 자리가 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
+      if (off) {
+        const got = await watch.promptForLost(id, true, node ? pick.place : undefined);   // 고르는 창이 «저장된 곳부터 이어간다» 고 알린 다음이다
         if (got === "started" || got === "soon") return { ok: true, status: got === "soon" ? "recovering" : "reserved" };
         throw new HttpError(409, got === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요."
           : got === "login" ? CENTRAL_LOGIN
-          : got === "unavailable" ? "지금은 중앙 컴퓨터에서 이어갈 수 없어요. 잠시 뒤 다시 해 주세요."
-          : "이 세션의 파일은 그 컴퓨터에만 있어 중앙 컴퓨터에서 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요.", { body: { status: got } });
+          : got === "unavailable" ? `지금은 ${node ? "고른" : "중앙"} 컴퓨터에서 이어갈 수 없어요. 잠시 뒤 다시 해 주세요.`
+          : "이 세션의 파일은 그 컴퓨터에만 있어 다른 컴퓨터에서 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요.", { body: { status: got } });
       }
-      const pick = now.choices.find((c) => (c.place.kind === "node" ? c.place.id : "") === node);
-      if (!pick) throw new HttpError(404, "고른 컴퓨터를 찾지 못했어요");
-      if (!pick.fit) throw new HttpError(409, cannotPick(pick.why, !node), { body: { status: pick.why } });
       const r = await m.requestTransfer(id, undefined, me, {
         reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true, destination: pick.place,
       });

@@ -73,6 +73,7 @@ eq([null, at(CENTRAL, "", { choices: two }), at(CENTRAL, "", { choices: [two[0]]
   const lost = at(MAC, "맥북", { choices: [choice(MAC, "맥북", here), choice(CENTRAL, "중앙 컴퓨터")], guard: { automatic: true, overdue: true, waiting: "idle" } });
   const notes = [P.placeNote(at(CENTRAL, "", { choices: two }), "n-mac"), P.placeNote(lost, ""), P.placeNote(at(CENTRAL, "", { choices: [two[0], choice(MAC, "맥북", no("offline"))] }), null)];
   said.push(...notes);
+  eq([P.placeNote({ ...lost, choices: [...lost.choices, choice({ kind: "node", id: "n-pc" }, "회사 PC")] }, "n-pc") === notes[1], P.placeNote(lost, null) === notes[1]], [true, false], "B2-1 꺼진 컴퓨터의 세션은 어느 컴퓨터를 골라도 마지막으로 저장된 곳부터 이어간다");
   const unsaved = (u, o = {}) => P.placeNote(at(MAC, "맥북", { choices: [choice(MAC, "맥북", here), choice(CENTRAL, "중앙 컴퓨터")], guard: { automatic: true, overdue: false, waiting: null, unsaved: u, ...o } }), ""), noGit = { code: "files", detail: { code: "no-git" } };
   eq([unsaved(noGit), unsaved({ code: "too-long" }), unsaved({ code: "changed" }) === notes[0], unsaved(noGit, { overdue: true }) === notes[1]], [
     "지금 컴퓨터에 git이 없어 저장소를 옮길 수 없습니다. git을 설치하거나 분리된 공간에서 세션을 열어 주세요. 최근에 한 일은 중앙 컴퓨터에 저장되지 않아서, 지금 컴퓨터가 끊기면 이어갈 수 없습니다.",
@@ -183,8 +184,9 @@ eq([[false, 0, 1], [true, 1000, 1000], [true, 1000, 1000 + P.OFF_QUIET_MS - 1], 
 eq(["연결할 수 없음", "연결이 끊겼습니다. 다시 연결하는 중… (3회째)", "재연결 중…", "연결 확인 중…", "서버가 준비 중입니다. 준비되면 자동으로 연결됩니다", "이 세션이 있는 컴퓨터에 연결되지 않습니다. 다시 연결하는 중…"].map(P.phoneTermErr),
   ["연결할 수 없음", "연결 끊김 · 다시 연결 중", "다시 연결 중", "연결 확인 중…", "서버 준비 중", "연결 끊김 · 다시 연결 중"], "E2-3 폰 머리줄은 그만둔 재연결을 하는 중이라고 하지 않는다");
 eq(line(lost({ stage: "starting", held: { code: "start-create" } })).text, "중앙 컴퓨터에서 세션을 열지 못해 다시 시도하고 있습니다.", "E3 이어받다 막혔다 — 끊긴 컴퓨터로 돌아간다고 말하지 않는다");
-eq(line(at(MAC, "맥북", { guard: { automatic: true, overdue: false, waiting: null } }), true), { head: CUT, text: "잠시 뒤 중앙 컴퓨터에서 이어 갑니다.", act: null }, "E4 중앙에서 이어가기를 눌렀고 그 컴퓨터가 손을 뗄 때까지 기다린다");
-eq(line(at(CENTRAL, "중앙 컴퓨터"), true), null, "E5 이미 중앙이면 기다린다는 줄도 없다");
+eq(line(at(MAC, "맥북", { guard: { automatic: true, overdue: false, waiting: null } }), "중앙 컴퓨터"), { head: CUT, text: "잠시 뒤 중앙 컴퓨터에서 이어 갑니다.", act: null }, "E4 다른 컴퓨터에서 이어가기를 눌렀고 그 컴퓨터가 손을 뗄 때까지 기다린다");
+eq([P.pickedName(at(MAC, "맥북", { choices: [choice(MAC, "맥북", here), choice({ kind: "node", id: "n-pc" }, "회사 PC")] }), "n-pc"), P.pickedName(null, "n-pc")], ["회사 PC", "고른 컴퓨터"], "E4-1 고른 컴퓨터의 이름으로 말한다");
+eq(line(at(CENTRAL, "중앙 컴퓨터"), "중앙 컴퓨터"), null, "E5 이미 중앙이면 기다린다는 줄도 없다");
 eq([cut(null), cut(null, false), cut("idle"), lost({}), at(CENTRAL, ""), null].map(P.takeoverDue), [true, false, false, false, false, false], "E6 곧 이어받나 — 까닭이 적혀 있지 않은 자동 복구만");
 
 // ── F. 끝났을 때 · 자리 견주기 · 409 ─────────────────────────────────────

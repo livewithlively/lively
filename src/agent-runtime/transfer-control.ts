@@ -394,9 +394,9 @@ async function reroute(h:TransferBackend,id:string) {
 export const behind=(l:LeaseRow)=>Number(l.state.missed ?? 0)>=2;
 /**
  * 갱신이 끊긴 시도를 중앙이 이어받는다. 하던 일이 있을 때만 한다. 쉬던 세션은 그 컴퓨터가 돌아오면 그대로 이어지므로 표시만 남긴다.
- * force는 사람이 끊긴 세션에 말을 걸었거나 직접 이어받기를 고른 경우다.
+ * force는 사람이 끊긴 세션에 말을 걸었거나 직접 이어받기를 고른 경우다. to는 그때 고른 컴퓨터다. 거기서 받지 못하면 중앙으로 돌리지 않고 그대로 둔다.
  */
-export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|"unconfirmed"|"behind"|"login"|"unavailable"|"stale"> {
+export async function takeOver(l:LeaseRow,force=false,to?:Location):Promise<"started"|"idle"|"unconfirmed"|"behind"|"login"|"unavailable"|"stale"> {
   const h=backend(currentWorkspaceId());
   if (!h) return "unavailable";
   // 기록을 남기지 않기로 바뀐 세션이다. 이어받지 않고 임대만 없앤다. 회수하면 돌아온 컴퓨터가 그 세션을 끈다. 이미 떠난 이동은 끝까지 간다.
@@ -428,18 +428,19 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
     {reason:"node-lost",remaining:"끊긴 턴을 이어서 진행한다",tools:[],...to},
     {at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && !halfway && l.state.settled!==false?{idle:true as const}:{}),...(over?{over}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
       ...(Array.isArray(l.state.dropped) && l.state.dropped.length?{dropped:l.state.dropped.map(Number)}:{})});
-  const m=leaving && await plan({destination:open!.to.place,...(leaving.chosen?{chosen:true as const}:{})}) || await plan({destination:{kind:"central"}});
+  const m=to ? await plan({destination:to,chosen:true}) : leaving && await plan({destination:open!.to.place,...(leaving.chosen?{chosen:true as const}:{})}) || await plan({destination:{kind:"central"}});
   if (!m) {
     // 같은 끊김을 다른 확인이 먼저 이어받고 있으면 자리를 잡지 못한다. 이동은 실행마다 하나다. 이을 수 없다고 답하면 부른 쪽이 그 실행을 실패로 끝낸다.
     const other=await lastTransfer(l.run);
     if (other?.lost && other.from.attempt===l.attempt && other.stage!=="aborted") { await drive(h,other.id); return "started"; }
+    if (to) return "unavailable";
     // 로그인하면 풀리는 것은 가려서 알린다. 로그인은 여기에 알려 오지 않으므로 가끔 다시 본다(overdueLeases).
     const waiting=(await h.seats(a)).find(c=>c.place.kind==="central")?.blocked==="login" ? "login" as const : "unavailable" as const;
     await noteLease(l.run,l.attempt,{waiting,waitingAt:h.now()});
     return waiting;
   }
   await noteLease(l.run,l.attempt,{waiting:null});
-  logger.warn({session:l.run,node:l.node,move:m.id,confirmed:last.at},"노드가 끊겨 마지막 확정 지점에서 중앙이 이어받는다");
+  logger.warn({session:l.run,node:l.node,move:m.id,confirmed:last.at},"노드가 끊겨 마지막 확정 지점에서 이어받는다");
   await drive(h,m.id);
   return "started";
 }

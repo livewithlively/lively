@@ -746,6 +746,14 @@ const lost={
     w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id),true),"started");
     assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id)); assert.deepEqual(await w.inbox(),[]);
   },
+  "꺼진 컴퓨터의 세션에서 다른 컴퓨터를 고르면 마지막으로 저장한 곳부터 그 컴퓨터가 잇는다. 받지 못하면 중앙으로 돌리지 않고 그대로 둔다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); w.mac.online=false; await w.lease(-60_000);
+    w.blocked.pc="memory"; assert.equal(await takeOver(await leaseOf(w.id),true,w.pc.place),"unavailable"); assert.equal(await w.stage(),undefined); assert.ok(!w.central.alive(w.id) && !w.pc.alive(w.id)); const l=await leaseOf(w.id); assert.deepEqual([l.revoked,l.state.waiting ?? null],[false,null],"고른 곳이 받지 못한 것은 이 세션을 이을 수 없다는 뜻이 아니다");
+    delete w.blocked.pc; assert.equal(await takeOver(l,true,w.pc.place),"started"); const m=await lastTransfer(w.id); assert.deepEqual([m.stage,m.to.place.id,!!m.lost,m.request.chosen],["running","pgt-pc",true,true]);
+    assert.ok(w.pc.alive(w.id) && !w.central.alive(w.id)); assert.equal((await w.row()).node_id,"pgt-pc"); assert.deepEqual(await w.inbox(),[],"쉬던 세션이라 할 일이 없다");
+    // 원래 컴퓨터가 돌아와도 다시 쓰지 못한다.
+    w.mac.online=true; assert.deepEqual([...await renewLeases("pgt-mac",[{run:w.id,attempt:a.attempt}])],[]); assert.equal(await attemptCanWrite(a),false);
+  },
   "같은 끊김을 여러 곳이 함께 이어받아도 이동은 하나이고, 어느 쪽도 이을 수 없다고 하지 않는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); w.mac.online=false; await w.lease(-60_000);
     // 셋 다 이동이 없는 것을 보고 자리를 고르러 온 다음에 함께 나아간다.

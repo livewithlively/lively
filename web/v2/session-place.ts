@@ -67,7 +67,7 @@ export function placeNote(v: SessionPlace, pick: string | null): string {
   if (!v.choices.some((c) => c.fit && !c.here)) return '지금 바꿀 수 있는 컴퓨터가 없습니다.';
   const stuck = unsavedWhy(v);
   if (stuck && !v.guard?.overdue) return `${stuck} 최근에 한 일은 중앙 컴퓨터에 저장되지 않아서, 지금 컴퓨터가 끊기면 이어갈 수 없습니다.`;
-  if (v.guard?.overdue && pick === '') return '중앙 컴퓨터에 마지막으로 저장된 곳부터 이어 갑니다. 그 뒤에 한 일은 포함되지 않습니다.';
+  if (v.guard?.overdue && pick !== null) return '중앙 컴퓨터에 마지막으로 저장된 곳부터 이어 갑니다. 그 뒤에 한 일은 포함되지 않습니다.';
   return '대화와 프로젝트 폴더의 파일을 함께 옮깁니다. 두 컴퓨터에서 다르게 고친 파일은 덮어쓰지 않고 새 폴더에 따로 저장합니다. 다른 폴더의 파일은 지금 컴퓨터에 남습니다. AI가 답하는 중이면 끝난 뒤에 바꿉니다.';
 }
 
@@ -191,9 +191,9 @@ export const phoneTermErr = (text: string): string => (/끊김|끊겼|연결되�
 
 /**
  * 지금 알릴 것 한 줄 — 바꾸는 중이거나 그 컴퓨터가 끊겼을 때만. 없으면 null.
- *  soon: 방금 중앙에서 이어가기를 눌렀고 서버가 받았다(그 컴퓨터가 아직 쓰고 있을 수 있어 잠시 기다린다).
+ *  soon: 방금 다른 컴퓨터에서 이어가기를 눌렀고 서버가 받았다(끊긴 컴퓨터가 아직 쓰고 있을 수 있어 잠시 기다린다). 이어갈 컴퓨터의 이름이다.
  */
-export function placeLine(v: SessionPlace | null, soon = false): PlaceLine | null {
+export function placeLine(v: SessionPlace | null, soon = ''): PlaceLine | null {
   if (!v) return null;
   const from = nameOf(v.place, v.name), m = v.move, g = v.guard;
   const off = offLine(placeId(v.place), v.name), cutOff = off.head;
@@ -207,7 +207,7 @@ export function placeLine(v: SessionPlace | null, soon = false): PlaceLine | nul
     return { head: what + '고 있습니다.', text: openingText(m, to) + (m.held ? ask : sayThere(again)), act: m.stage === 'reserved' ? 'cancel' : null, ...apart };
   }
   if (v.place.kind !== 'node' || !(g?.overdue || soon)) return null;
-  if (soon) return { head: cutOff, text: '잠시 뒤 중앙 컴퓨터에서 이어 갑니다.', act: null };
+  if (soon) return { head: cutOff, text: `잠시 뒤 ${soon}에서 이어 갑니다.`, act: null };
   switch (g?.waiting) {
     case 'idle': return { ...off, act: 'central' };
     case 'unconfirmed': return { head: cutOff, text: '중앙 컴퓨터에 저장된 내용이 없어서, 다시 연결돼야 이어갈 수 있습니다.', act: null };
@@ -227,6 +227,11 @@ export function wakeLine(v: SessionPlace | null, node: string): PlaceLine | null
   if (!to || !v!.choices.some((c) => c.asleep && (c.here || c === to))) return null;
   return { head: '컴퓨터를 켜고 있습니다.', text: `켜지는 대로 ${nameOf(to.place, to.name)}에서 이어 갑니다.`, act: null };
 }
+/** 고르는 창에서 고른 컴퓨터의 이름. */
+export const pickedName = (v: SessionPlace | null, node: string): string => {
+  const to = v?.choices.find((c) => placeId(c.place) === node);
+  return to ? nameOf(to.place, to.name) : '고른 컴퓨터';
+};
 /** 쉬는 세션의 컴퓨터를 막 골랐다 — 서버의 답을 기다리는 동안의 줄. 서버는 고른 순간부터 지금 컴퓨터로 말을 보내지 않는다. */
 export function pickedLine(v: SessionPlace | null, node: string): PlaceLine | null {
   const to = v?.choices.find((c) => placeId(c.place) === node);

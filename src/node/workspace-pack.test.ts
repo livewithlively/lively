@@ -270,6 +270,14 @@ test("파일 번호가 모두 달라진 색인에서는 바뀌지 않은 파일�
   const p=await w.pack(base), to=await w.machine("to"); await w.apply(to,p); assert.equal(await read(to.root,"repo/b.txt"),"B\n");
 });
 
+test("번호가 달라진 색인에 번호가 맞는 파일이 섞여 있어도, 스테이지한 초에 다시 고친 것을 놓치지 않는다",{skip:process.platform==="win32"},async t=>{
+  // 고르게 뽑아 보는 열여섯에 들지 않는 자리의 파일이다. 이 컨테이너에서 스테이지해 번호가 맞고, 같은 초에 같은 크기로 다시 고쳤다. git은 색인을 쓴 시각으로 의심한다.
+  const names=Array.from({length:40},(_,i)=>"f"+String(i).padStart(2,"0")), w=await world(t,Object.fromEntries(names.map(n=>[n,"1\n"]))), a=await w.machine("a"), b=await w.machine("b"), r=await w.worktree(a);
+  for (const n of names) await utimes(join(r,n),1000,1000); await git(r,"update-index","-q","--refresh"); await sleep(1010-Date.now()%1000);
+  await put(r,{"f01":"2\n"}); await git(r,"add","f01"); await put(r,{"f01":"3\n"}); await sleep(1010); await renumber(r,n=>n!=="f01");
+  await w.move(await w.pack(a),b); assert.deepEqual([await read(b.root,"repo/f01"),await git(join(b.root,"repo"),"show",":f01")],["3\n","2\n"]);
+});
+
 test("개수와 크기 한도를 지킨다",async t=>{
   const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), c=await w.machine("c"), r=await w.worktree(a);
   await put(a.root,{"1":"12345","2":"12345","큰 파일":"1234567890"}); await put(r,{"n1":"12345","n2":"1234567890","a.txt":"1234567890"});

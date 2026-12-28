@@ -164,6 +164,9 @@ try {
       // 꺼진 컴퓨터의 세션. 사람이 중앙을 골랐을 때만 꺼낸다. 말은 예약된 일이 보낸 것일 수도 있다.
       const [spoke,chose]=[await working({toss:true}),await working({toss:true})]; for (const s of [spoke,chose]) await sql("INSERT INTO org_execution_confirm(run_ref,attempt,checkpoint) VALUES ($1,$1,$2::jsonb)",[s.id,JSON.stringify({id:"확정",seal:{bytes:1}})]);
       c.close(); await until("끊김",()=>!nodeOnline(c.id)); assert.deepEqual([await watch.promptForLost(spoke.id),await watch.promptForLost(chose.id,true)],["soon","soon"]); assert.deepEqual([await marks(spoke),await marks(chose)],[2,0]);
+      // 다른 컴퓨터를 고르면 그리로 이어받는다. 고른 컴퓨터가 없으면 중앙으로 돌리지 않는다.
+      const went=[], other=await computer("-to"), gone=async s=>sql("UPDATE org_execution_lease SET lease_until=now()-interval '5 minutes' WHERE run_ref=$1",[s.id]); other.said={...other.said,reserve:a=>{ went.push(a.session); return {ok:false,code:"no-room"}; }};
+      await gone(chose); assert.equal(await watch.promptForLost(chose.id,true,{kind:"node",id:other.id}),"unavailable"); assert.deepEqual([(await leaseOf(chose.id)).revoked,(await sql("SELECT count(*)::int AS n FROM org_execution_transfer WHERE run_ref=$1",[chose.id])).rows[0].n],[false,0]);
     }),
     test("답을 하던 도중 도구가 끝난 자리에서 저장을 맡으면 곧바로 답하고, 저장하는 동안 다음 도구를 붙들어 둔다. 1분 안에 또 부탁하면 남은 때를 답한다",async()=>{
       const c=await computer("-half"), row1=(conv,type,content)=>JSON.stringify({type,sessionId:conv,message:{role:type,content}})+"\n", ask=conv=>row1(conv,"user",[{type:"text",text:"긴 일"}]), use=(conv,id)=>row1(conv,"assistant",[{type:"tool_use",id,name:"Bash",input:{}}]), used=(conv,id)=>row1(conv,"user",[{type:"tool_result",tool_use_id:id,content:"끝"}]), text=new Map();
