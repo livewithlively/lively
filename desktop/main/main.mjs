@@ -387,11 +387,13 @@ const guest = GUEST_ON ? createGuestApp({
 /**
  * 앱을 끝내는 순서(#6922). 작업이 도는 동안에는 창과 독 아이콘만 치우고 메뉴 막대(트레이)에 남는다.
  *  화면도 내린다(dropAppPage). 앱을 껐는데 숨은 화면이 메모리를 쥐고 있지 않게 한다. 다시 열면 앱을 켠 때처럼 지난번 워크스페이스로 들어간다.
+ *  ⚠ 다시 여는 것은 창을 여는 함수가 직접 말한다(back). 창의 show 알림에 맡기지 않는다. 맥에서는 창이 정말 눈에 보일 때만 와서, 화면이 잠겼거나 창이 가려져 있으면 오지 않는다.
+ *    그러면 앱을 다시 쓰는데도 종료한 것으로 남아, 다음에 종료를 누를 때 도는 작업까지 멈춘다.
  */
 const quitter = createQuitter({
   guest: () => guest, quit: () => app.quit(),
   clear: () => {
-    quitting = false;
+    quitting = false; aiLoginSlot.abort();   // 도는 AI 로그인은 앱을 끝낼 때처럼 멈춘다. 브라우저에서 마치면 빈 창이 뜬다
     for (const w of BrowserWindow.getAllWindows()) if (w !== appWin && w !== win) w.close();
     dropAppPage(); hideSignIn(); app.dock?.hide(); renderTray();
     if (!streamAlive) scheduleStreamRetry();   // 끝내려던 사이에 끊겼으면 다시 붙지 않는다(quitting)
@@ -748,6 +750,7 @@ function isMacSigned() {
 //  크기와 자리는 워크스페이스 창과 같다(#6914 원준 2026-12-27 «온보딩이랑 같이 떠야 하는 창인데 너무 이질적») — 두 창이 같은 기록(APP_BOUNDS_FILE)을 쓰므로
 //   로그인이 끝나면 같은 자리에 온보딩이 서고, 로그아웃하면 보던 자리에 이 창이 선다. 맨 윗줄은 테마와 상관없이 뒤 그림의 색이다.
 function showSignIn() {
+  quitter.back();
   if (win && !win.isDestroyed()) {
     if (!win.isVisible()) { try { const b = loadAppBounds(); if (Number.isFinite(b.x)) win.setBounds(b); } catch { /* 자리를 못 맞춰도 창은 연다 */ } }
     win.show(); win.focus(); return win;
@@ -768,7 +771,7 @@ function showSignIn() {
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); hideWindow(win); } });
   // 업데이트 자동 적용은 '사람이 안 보고 있을 때'만 — 창을 숨기면 예약하고, 다시 보이면 취소한다.
   win.on("hide", () => scheduleAutoApply());
-  win.on("show", () => { if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; } quitter.back(); });
+  win.on("show", () => { if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; } });
   win.on("closed", () => { win = null; });
   win.on("moved", () => saveBoundsOf(win));
   win.on("resized", () => saveBoundsOf(win));
@@ -1027,6 +1030,7 @@ function workspaceIdFor(gateway) {
  */
 let enterSeq = 0;
 async function enterWorkspaceInApp(workspaceId, hash = null) {
+  quitter.back();
   if (!hash) hash = takeArmed();   // 앱 주소의 take(#6065) — 계정 홈에서 고른 곳 · 로그인 뒤 여는 곳도 연결 화면으로
   const seq = ++enterSeq;
   const superseded = () => seq !== enterSeq;
@@ -1094,6 +1098,7 @@ async function enterWorkspaceInApp(workspaceId, hash = null) {
  *  갈 화면(해시)이 있으면 그 자리에서 해시만 바꾼다(알림 클릭과 같은 hashNav — 싣는 중이면 다 실린 뒤에).
  */
 async function openWorkspace(workspaceId, hash = null) {
+  quitter.back();
   const to = hash || takeArmed();
   const here = selectedGatewayUrl && enteredWorkspaces.get(selectedGatewayUrl) === String(workspaceId).toLowerCase();
   if (here && appWin && !appWin.isDestroyed() && appLoaded.url === webUiUrl(selectedGatewayUrl)) {
@@ -1406,15 +1411,15 @@ function createAppWindow() {
       },
     });
     // 첫 그림이 준비되면 보인다. 게이트웨이가 느리면 1.5초 뒤엔 빈 창이라도 띄운다(아무것도 안 뜨면 "안 열린다" 로 보인다).
-    const fallback = setTimeout(() => { if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.show(); }, 1500);
-    appWin.once("ready-to-show", () => { clearTimeout(fallback); if (appWin && !appWin.isDestroyed()) appWin.show(); });
+    //  그 사이에 앱을 종료했으면 띄우지 않는다(#6922 — 창 없이 남아 작업만 돌본다).
+    const fallback = setTimeout(() => { if (appWin && !appWin.isDestroyed() && !appWin.isVisible() && !quitter.staying()) appWin.show(); }, 1500);
+    appWin.once("ready-to-show", () => { clearTimeout(fallback); if (appWin && !appWin.isDestroyed() && !quitter.staying()) appWin.show(); });
     // 로그인 창과 같은 수명 규약 — 닫아도 앱은 트레이에 남는다(노드 리모컨이 사라지면 안 된다).
     //  ⌘W(기본 메뉴 Window ▸ Close)도 여기로 온다. 전체화면이면 풀고 숨긴다(#5791 — 안 풀면 까만 화면만 남았다).
     appWin.on("close", (e) => { saveAppBounds(); if (!quitting) { e.preventDefault(); hideWindow(appWin); } });
     appWin.on("hide", () => scheduleAutoApply());
     appWin.on("show", () => {
       if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; }
-      quitter.back();   // #6922 종료를 눌러 창 없이 남아 있던 앱을 다시 열었다
       void reloadIfStale();   // #1841 — 창은 닫아도 안 죽는다. 다시 보일 때 낡았으면 스스로 다시 싣는다.
     });
     appWin.on("closed", () => { appWin = null; appLoaded = { url: null, token: null }; hashNav.failed(); serverLate.stop(); aiLoginSlot.abort(); });   // 결과를 받을 화면이 없다 — 도는 AI 로그인(#6015)을 멈춘다
@@ -1467,6 +1472,7 @@ function createAppWindow() {
  */
 function showApp() {
   if (!signedInOf(state)) return { ok: false, error: "로그인이 필요합니다." };
+  quitter.back();
   const displayGateway = selectedGatewayUrl || state.gatewayUrl;
   const url = selectedGatewayUrl === cloudUrl() ? `${cloudUrl()}/home` : webUiUrl(displayGateway);
   if (!url) return { ok: false, error: "게이트웨이 주소가 없습니다." };

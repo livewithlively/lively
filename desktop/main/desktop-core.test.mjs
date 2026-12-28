@@ -672,9 +672,12 @@ t('GQ1 ★ 배선(#6922) — 앱을 끝내는 길은 모두 quitter 를 거치�
   assert.match(main, /powerMonitor\.on\("shutdown", \(\) => quitter\.shutdown\(\)\)/, '컴퓨터를 끄는데 앱이 버틴다');
   assert.match(main, /if \(id === "quit-all"\) \{ quitting = true; return quitter\.stopAll\(\); \}/, '작업까지 멈추는 항목이 이어지지 않았다');
   assert.match(main, /changed: \(s\) => \{[^\n]*quitter\.changed\(\); \}/, '작업이 끝난 것을 듣지 못해 앱이 끝나지 않는다');
-  for (const w of ['win', 'appWin']) { const at = main.search(new RegExp(`\\b${w}\\.on\\("show"`)); assert.ok(at > 0 && main.slice(at, at + 260).includes('quitter.back()'), `${w} 가 다시 떠도 작업이 끝나면 앱을 끝낸다`); }
+  for (const fn of ['showSignIn', 'showApp', 'enterWorkspaceInApp', 'openWorkspace']) assert.match(main, new RegExp(`function ${fn}\\([^\\n]*\\{\\n(?:  if \\(!signedInOf\\(state\\)\\) return [^\\n]*\\n)?  quitter\\.back\\(\\);\\n`), `${fn} 으로 창을 다시 열어도 종료한 앱으로 남는다 — 다음 종료가 도는 작업까지 멈춘다`);
+  assert.ok(!/\.on\("show",[^;]*quitter\.back/.test(main), 'show 알림에 맡긴다 — 맥은 화면이 잠겼거나 창이 가려져 있으면 그 알림을 주지 않는다');
+  assert.equal(main.match(/!appWin\.isDestroyed\(\)[^;]*!quitter\.staying\(\)\) appWin\.show\(\);/g)?.length, 2, '앱을 종료한 뒤에 늦게 준비된 빈 창이 뜬다');
   const clear = main.slice(main.indexOf('const quitter = createQuitter('), main.indexOf('//  도는 작업이 있으면 이 컴퓨터가 저절로 잠들지 않게 한다.'));
   assert.ok(clear.indexOf('quitting = false;') > 0 && clear.indexOf('quitting = false;') < clear.indexOf('dropAppPage()'), '남아 있는 앱이 끝나는 중이라고 여긴다 — 창을 닫으면 정말 닫히고 알림 통로가 다시 붙지 않는다');
+  assert.ok(clear.includes('aiLoginSlot.abort();'), '종료한 뒤 브라우저에서 AI 로그인을 마치면 빈 창이 뜬다');
   assert.match(clear, /app\.dock\?\.hide\(\)[\s\S]*restore:[\s\S]*app\.dock\?\.show\(\)/, '독 아이콘을 치우거나 되돌리지 않는다');
   const ap = main.slice(main.indexOf('async function applyUpdate'), main.indexOf('function scheduleAutoApply'));
   assert.ok(ap.indexOf('guest.handOver()') > 0 && ap.indexOf('guest.handOver()') < ap.indexOf('u.quitAndInstall('), '가상 머신을 넘겨 두지 않고 다시 시작한다');
