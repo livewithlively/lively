@@ -2442,7 +2442,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   function teamToolGroups(): TeamToolGroup[] {
     if (!groups) return [];
     const item = (t: HubTile): TeamToolGroup['items'][number] => {
-      const f = tileFace(t, { run: null, picked: false });
+      const face = tileFace(t, { run: null, picked: false });
+      //  (#6894 9번) 여기서는 고르지 못하고 가져오기 화면의 상세에서 등록하는 줄(다른 Git 저장소) — 흐린 칸에 «저장소» 만 적혀 못 고르는 까닭을 알 수 없었다.
+      const f = face.state === 'add' ? { ...face, sub: TEAM_UI_COPY.tlLater } : face;
       const on = f.state === 'ok';
       //  (#6911 · 원준 2026-12-27 «원드라이브랑 뭐더라 지금 안된다고 적힌거야?») 다시 로그인이 필요한 앱도 고른다 — 이어 연결하는 길이 그대로 있다(begin · planNeedsAi). 종전에는 흐리게 막혀 있었다.
       const fix = f.state === 'fix' && pickable(t);
