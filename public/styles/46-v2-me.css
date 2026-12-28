@@ -234,7 +234,7 @@
 .v2ac-swr b, .v2ac-ft b { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
 .v2ac-ft b { font-weight: 500; color: var(--muted); }
 /* 줄 아래 펼침 — 로그인 · 확인 */
-.v2ac-sub { margin: 0 16px 16px; padding: 14px 16px; border-radius: 10px; background: var(--bg-tint); }
+.v2ac-sub { margin: 0 16px 16px; scroll-margin-bottom: 16px; padding: 14px 16px; border-radius: 10px; background: var(--bg-tint); }
 .v2ac-sub > b { font-size: 14.5px; color: var(--ink); }
 .v2ac-sub p { margin: 3px 0 0; font-size: 13.5px; color: var(--ink-sub); }
 .v2ac-end { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; }
@@ -247,6 +247,8 @@
 .v2ac-pick { margin: 10px 0 9px; }
 .v2ac-fl a[aria-disabled="true"] { opacity: .5; pointer-events: none; }
 .v2ac-sub .v2ac-say { flex: 1 1 160px; margin: 0; }
+.v2ac-sub > p:first-child { margin-top: 0; }
+.v2ac-sub > p + .v2ac-fl { margin-top: 10px; }
 /* 컴퓨터 탭 */
 .v2ac-sub p code { padding: 1px 6px; border-radius: 6px; background: var(--bg-tint-2); font-size: 13px; }
 .v2ac-pcs { display: flex; flex-wrap: wrap; gap: 0 22px; border-bottom: 1px solid var(--line); }
