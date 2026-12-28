@@ -132,11 +132,11 @@ export async function renderRecentSurface(box: HTMLElement, ctx: any) {
   const reviewBox = el('div', {});          // 검토 묶음 — 있을 때만 채워진다(없으면 빈 div, 화면에 자국 없음)
   body.append(reviewBox);
   if (!shown.length) {
-    body.append(wkEmpty(entries.length ? '이 조건에 해당하는 문서가 없어요.' : '아직 문서가 없어요 — [＋ 새 페이지]로 첫 지식을 남겨 보세요.'));
+    body.append(wkEmpty(entries.length ? '이 조건에 해당하는 문서가 없습니다.' : '아직 문서가 없습니다. [＋ 새 페이지]로 첫 지식을 남겨 보세요.'));
   } else {
     const byDay: Array<[string, any[]]> = [];
     for (const e of shown) { const day = wkDayLabel(e.updated_at); const last = byDay[byDay.length - 1]; if (last && last[0] === day) last[1].push(e); else byDay.push([day, [e]]); }
-    for (const [day, list] of byDay) body.append(wkTableGroup(day, list, { cols, open, titleLabel: '문서' }));
+    for (const [day, list] of byDay) body.append(wkTableGroup(day, list, { cols, open, after: ctx.repaint, titleLabel: '문서' }));
   }
   box.replaceChildren(el('div', { class: 'wk-home wk-board-pad' }, el('div', { class: 'card pjv-listboard wk-board' }, header, body)));
   void paintReviewLane(reviewBox, cats, ctx);   // 뒤따라 채운다 — 검토 조회가 첫 화면을 붙잡지 않게
@@ -172,7 +172,7 @@ async function paintReviewLane(host: HTMLElement, cats: any[], ctx: any) {
     const decide = async (ok: boolean) => {
       if (!ok) {
         const yes = await confirmDialog({ title: it.kind === 'new' ? '이 지식을 반려할까요?' : '이 수정 제안을 반려할까요?',
-          note: it.kind === 'new' ? '반려하면 이 지식은 휴지통으로 갑니다 — 휴지통에서 되살릴 수 있어요.' : '제안이 버려지고 문서는 지금 내용 그대로 남습니다.', danger: true, confirmText: '반려' });
+          note: it.kind === 'new' ? '반려하면 이 지식은 휴지통으로 갑니다. 휴지통에서 되살릴 수 있습니다.' : '제안이 버려지고 문서는 지금 내용 그대로 남습니다.', danger: true, confirmText: '반려' });
         if (!yes) return;
       }
       try {
@@ -184,7 +184,7 @@ async function paintReviewLane(host: HTMLElement, cats: any[], ctx: any) {
         }
         toast(ok ? '반영했습니다' : '반려했습니다');
         ctx.repaint();
-      } catch (e) { toast('처리하지 못했습니다 — ' + ((e as Error).message || '')); }
+      } catch (e) { toast('처리하지 못했습니다. ' + ((e as Error).message || '')); }
     };
     const acts = el('span', { class: 'wk-rv-acts' },
       el('button', { class: 'wk-rv-btn ok', type: 'button', text: it.kind === 'new' ? '승인' : '반영', onclick: (ev: any) => { ev.stopPropagation(); void decide(true); } }),
@@ -192,7 +192,7 @@ async function paintReviewLane(host: HTMLElement, cats: any[], ctx: any) {
     body.append(wkTableRow({ ...it.e, __acts: acts }, {
       cols, deck: it.why,
       open: (x, rowEl) => openWikiPeek(x.name, { onRefresh: ctx.repaint, originEl: rowEl }),
-      menu: () => [{ label: '검토 대기에서 자세히', fn: () => { location.hash = '#/knowledge/review'; } }],
+      menu: () => [{ label: '검토 대기 화면 열기', icon: 'open', run: () => { location.hash = '#/knowledge/review'; } }],
     }));
   }
   const head = el('div', { class: 'pjv-tgroup-head wk-tgroup-head wk-rv-head' },
@@ -265,6 +265,6 @@ export async function renderCatsSurface(box: HTMLElement, ctx: any) {
     (grpBody.firstChild as HTMLElement).style.gridTemplateColumns = track;
     if (total) body.append(el('div', { class: 'pjv-tgroup wk-tgroup' }, head, grpBody));
   }
-  if (!total) body.append(wkEmpty('아직 카테고리가 없어요. 사이드바 「분류」 옆의 [편집]에서 만듭니다.'));
+  if (!total) body.append(wkEmpty('아직 카테고리가 없습니다. 사이드바 「분류」 옆의 [편집]에서 만듭니다.'));
   box.replaceChildren(el('div', { class: 'wk-home wk-board-pad' }, el('div', { class: 'card pjv-listboard wk-board' }, header, body)));
 }

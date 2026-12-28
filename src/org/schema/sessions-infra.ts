@@ -5,6 +5,7 @@
 //  실행(await) 순서는 org/schema.ts 오케스트레이터가 소유한다(분할 전 시퀀스 그대로 — SCHEMA_SQL_LOG
 //  스냅샷 diff 0 이 계약, scripts/schema-init.itest.mjs 헤더 참조). 블록을 옮기려면 그 증명을 다시 떠라.
 import type { Pool } from "pg";
+import { OLD_LIV_LABELS } from "../liv/labels.js";
 
 /**
  * org_cron.action 허용목록 — **이 배열이 유일한 출처**다. 아래 CHECK 제약을 여기서 조립한다.
@@ -288,6 +289,8 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  수명: sweep 이 관측할 때마다 덮어쓴다(관측 못 한 세션은 **안 건드린다** — 모름을 덮으면 안다가 모름이 된다). 판이 새로 서면(upsert) 지운다.
   //  우선순위: end_note.why 가 있으면 그게 이긴다(끝낸 자리가 적은 확정 사실). 이 칸은 end_note 가 빌 때의 폴백이다. NULL = 아직 한 번도 관측 못 함.
   await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS last_run_state JSONB;`);
+  // #6915 — 서버가 붙인 리브 세션의 옛 이름을 지금 이름으로. 글자가 똑같은 것만 고친다(사람이 지은 이름은 안 맞는다). 멱등.
+  for (const [was, now] of Object.entries(OLD_LIV_LABELS)) await pool.query("UPDATE org_session_state SET label=$2 WHERE label=$1", [was, now]);
 
   // ── org_session_trash — 세션 휴지통(#1851). ──
   //  왜: 새 셸의 '지난 세션'에서 ×(완전 삭제)를 누르면 desired-state 행이 곧바로 사라졌다 — 되돌릴 길이 없고, 중앙 기록(uuid)

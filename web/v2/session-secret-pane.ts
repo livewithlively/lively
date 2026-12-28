@@ -63,7 +63,7 @@ export function mountSessionSecretPane(host: HTMLElement): void {
       ...list.map((s) => el('div', null,
         el('div', { class: 'v2ac-rw v2ac-one' },
           el('div', { class: 'v2ac-tx' }, el('div', null, el('b', { text: s.name }), el('span', { class: 'v2ac-ml', text: TYPES[s.type] })),
-            s.auto ? null : el('span', { class: 'v2ac-st off', text: 'AI 계정과 겹쳐 자동으로 넣지 않음' })),
+            s.auto ? null : el('span', { class: 'v2ac-st off', text: 'AI 계정과 겹쳐 자동으로 전달하지 않음' })),
           el('div', { class: 'v2ac-ac' }, btn('수정', () => edit(s)))),
         open?.name === s.name ? open.node : null)),
       open?.name === '' ? el('div', { class: 'v2ac-new' }, open.node)

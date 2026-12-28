@@ -13,6 +13,7 @@ import { histScopeOn } from './lib/hist-scope.js';
 import type { TabHandle } from './sessions-list.js';
 import { PERIODS, periodSince, dayBucket, whenLabel, inPeriod, type OmniPeriod } from './lib/omni-order.js';
 import { NO_PROJECT_NAME } from './lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
+import { touchText } from './lib/touch-only.js';
 
 interface Hit {
   node_id: string; session_id: string; name: string | null; project: string | null;
@@ -84,7 +85,7 @@ export function mountFind(host: HTMLElement, opts: { q?: string; onQuery?: (q: s
   const openPicked = (p: Picked | null, scroll = false): void => {
     st.picked = p;
     for (const a of Array.from(list.querySelectorAll('.shx-row')) as HTMLElement[]) markSel(a, !!p && a.dataset.pick === pickKey(p));
-    if (!p) { pane.replaceChildren(emptyBox({ icon: 'chat', big: true, title: '대화록이 여기 열립니다', text: '왼쪽에서 줄을 누르면 그 말의 자리로 대화록이 열립니다.' })); return; }
+    if (!p) { pane.replaceChildren(emptyBox({ icon: 'chat', big: true, title: '대화록이 여기 열립니다', text: '왼쪽에서 줄을 누르면 대화록에서 그 말이 나온 곳이 열립니다.' })); return; }
     void mountTranscript(pane, { sid: p.sid, node: p.node, q: '', ln: '' }, {
       embedded: true, words: p.words, hit: p.hit, name: p.name, sub: p.sub,
       //  그 대화를 돌리는 박스를 알게 되면 머리의 「이어 질문하기」를 「세션 열기」로 바꾼다 — 세션으로 가는 문은 하나다.
@@ -157,7 +158,7 @@ export function mountFind(host: HTMLElement, opts: { q?: string; onQuery?: (q: s
       ? { icon: 'search', title: '이 범위에 맞는 대화가 없습니다.', text: '사이드바에서 「전체」를 누르면 범위가 풀립니다.' }
       : d.sessions.length
       ? { icon: 'search', title: '이 기간·프로젝트에 맞는 대화가 없습니다.', text: '기간이나 프로젝트를 넓혀 보세요.' }
-      : { icon: 'sess', title: '중앙에 기록된 세션이 없습니다.', text: '관리 ▸ 세션 공유를 켜고 `lively backfill` 로 기존 기록을 올리세요.' }));
+      : { icon: 'sess', title: '중앙에 기록된 세션이 없습니다.', text: touchText('기존 대화는 컴퓨터에서 올릴 수 있습니다. 컴퓨터의 [관리]에서 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행하세요.', '[관리]의 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행해 기존 기록을 올리세요.') }));
     if (rows.length > st.shown) kids.push(moreBtn(`더 보기 (${rows.length - st.shown}개 남음)`, () => { st.shown += RECENT_STEP; void run(); }));
     list.replaceChildren(...kids);
   }
@@ -209,7 +210,7 @@ export function mountFind(host: HTMLElement, opts: { q?: string; onQuery?: (q: s
     //  수 한 줄 + (색인이 아직 따라오는 중이면) 안내 한 줄 — 안내가 수를 밀어내지 않게 줄을 가른다.
     count.replaceChildren(
       ...(hits.length ? [el('span', { class: 'shx-count-m' }, '맞은 말 ', el('b', { text: `${d.total}곳${d.capped ? ' 이상' : ''}` }), ' · 세션 ', el('b', { text: `${d.sessions}개` }))] : []),
-      ...(typeof d?.pending === 'number' && d.pending > 0 ? [el('span', { class: 'shx-count-note' }, ico('info'), el('span', { text: `대화 색인을 만드는 중입니다 — 세션 ${d.pending}개의 대화는 아직 못 찾을 수 있습니다` }))] : []));
+      ...(typeof d?.pending === 'number' && d.pending > 0 ? [el('span', { class: 'shx-count-note' }, ico('info'), el('span', { text: `대화 검색을 준비하고 있습니다. 세션 ${d.pending}개의 대화는 아직 찾지 못할 수 있습니다` }))] : []));
     const kids: HTMLElement[] = hits.map((h) => {
       const name = String(h.name || '이름 없는 세션');
       const text = el('div', { class: 'shx-hit' });

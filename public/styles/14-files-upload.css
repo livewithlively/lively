@@ -42,6 +42,8 @@
   max-height: 45vh; overflow: auto; border-radius: 12px;
   box-shadow: 0 4px 16px rgba(var(--shadow-ink), .12);
 }
+/* 휴대폰의 하단 독 위에 선다(#6565) — 독을 덮으면 아이폰 앱의 시스템 독이 통째로 숨고(phone-chrome.ts), [저장] 이 독 자리에 놓인다. */
+@media (max-width: 640px) { body:has(.v2-phone-dock:not([hidden])) .dl-list { bottom: calc(70px + max(16px, env(safe-area-inset-bottom, 0px))); } }
 .dl-row.up-prog { flex-shrink: 0; margin: 0; background: var(--bg); color: var(--ink); font-size: 13px; font-variant-numeric: tabular-nums; }
 .dl-row progress { width: 100%; height: 8px; accent-color: var(--blue-fill); }
 /* '전체 보기' 팝업 — 넓은 모달 + 여러 행 그리드(횡스크롤 없이 다 보임). */

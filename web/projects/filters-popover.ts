@@ -24,7 +24,7 @@ function pjvMultiPick(anchor, title, opts, sel, onChange) {
     const cand = opts.filter((o) => !q || String(o.label).toLowerCase().includes(q));
     const everyOn = cand.length > 0 && cand.every((o) => sel.has(String(o.id)));
     all.textContent = everyOn ? '전체 해제' : '전체 선택';
-    if (!cand.length) { listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '일치하는 항목이 없어요.' })); return; }
+    if (!cand.length) { listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '일치하는 항목이 없습니다.' })); return; }
     const nodes: any[] = [];
     let lastGroup: any = undefined;
     for (const o of cand) {
@@ -77,7 +77,7 @@ function pjvFilterFieldMenu(anchor, current, onPick) {
   const paint = () => {
     const q = search.value.trim().toLowerCase();
     const cand = PJV_FILTER_FIELDS.filter((f) => !q || f.label.toLowerCase().includes(q));
-    if (!cand.length) { listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '일치하는 필드가 없어요.' })); return; }
+    if (!cand.length) { listBox.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '일치하는 필드가 없습니다.' })); return; }
     listBox.replaceChildren(...cand.map((f) => {
       const on = current === f.key;
       const it = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
@@ -136,7 +136,7 @@ function pjvFilterPopover(anchor, onChange) {
   function paint() {
     clearAll.style.display = pjvFilterCount() ? '' : 'none';
     if (!pjvFilterState.rows.length) {
-      rowsBox.replaceChildren(el('div', { class: 'pjv-filter-empty', text: '조건이 없어요. 아래에서 필터를 추가하세요.' }));
+      rowsBox.replaceChildren(el('div', { class: 'pjv-filter-empty', text: '조건이 없습니다. 아래에서 필터를 추가하세요.' }));
       return;
     }
     const nodes: any[] = [];

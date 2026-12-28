@@ -204,7 +204,7 @@ assert.deepEqual(R.q9.runs, [], "Q9 Esc 도 취소다");
 assert.match(un(R.q1.toast), /한 번 실행했습니다/, "Q11 배선 — 정상 실행은 돌았다고 말한다");
 assert.deepEqual(R.q11.runs, ["{}"], "Q11 실행 요청은 나갔다");
 assert.doesNotMatch(un(R.q11.toast), /한 번 실행했습니다/, "★ Q11 안 돌았는데 돌았다고 말한다");
-assert.match(un(R.q11.toast), /돌지 않았습니다/, "★ Q11 안 돌았다고 말한다");
+assert.match(un(R.q11.toast), /실행하지 않았습니다/, "★ Q11 안 돌았다고 말한다");
 
 for (const k of ["n1", "n2", "n3"]) assert.equal(R[k].plans, 1, `${k} 계획을 한 번 읽었다`);
 assert.equal(R.n1.hadDialog, true, "Q10 [지금 수집·증류] 도 묻는다");

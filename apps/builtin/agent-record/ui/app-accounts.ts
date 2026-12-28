@@ -37,7 +37,7 @@ export function appAccountsTile(key: string, name: string): HTMLElement {
   const typeKey = (x: AppAccount, app: string): void => {
     const body = el('div', {}) as HTMLElement, back = overlay(`${name}의 ${app} 토큰`, body) as HTMLElement;
     //  넣은 토큰이 통하지 않으면 그 자리에서 말한다 — 넣기는 했으므로 목록은 바뀐다.
-    replaceKids(body, svcTokenForm(x.kind, (seen?: { ok?: boolean | null; message?: string }) => { back.remove(); if (seen?.ok === false) toast(`넣었지만 확인하지 못했어요. ${seen.message ?? ''}`.trim(), true); void draw(); }, false, { path: `${base}/key`, scope_key: x.scope_key }));
+    replaceKids(body, svcTokenForm(x.kind, (seen?: { ok?: boolean | null; message?: string }) => { back.remove(); if (seen?.ok === false) toast(`입력한 값을 저장했지만 확인하지 못했어요. ${seen.message ?? ''}`.trim(), true); void draw(); }, false, { path: `${base}/key`, scope_key: x.scope_key }));
   };
   const drop = (x: AppAccount, app: string, how: string | null): HTMLElement => {
     const b = el('button', { class: 'ag-btn', type: 'button', 'aria-label': `${app} ${how ? `${how} ` : ''}계정 끊기` }, '끊기') as HTMLButtonElement;
@@ -58,7 +58,7 @@ export function appAccountsTile(key: string, name: string): HTMLElement {
         const can = accountButtons(x), add = can.add ? el('button', { class: 'ag-btn', type: 'button', 'aria-label': `${label} ${can.add === '바꾸기' ? '토큰 바꾸기' : can.add}`, ...(ready ? {} : { disabled: 'true' }) }, can.add) as HTMLButtonElement : null;
         add?.addEventListener('click', () => { if (x.server) void login(x, label, add); else typeKey(x, label); });
         return el('div', { class: 'ag-li ag-out' }, svcTile(mark, label, line.tone !== 'off'), el('span', {}, el('strong', {}, how ? `${label} · ${how}` : label), el('small', {}, dot(line.tone), line.text)), el('div', { class: 'ag-out-b' }, can.drop ? drop(x, label, how) : null, add));
-      })) : empty('켜 둔 바깥 앱이 없어요. 관리자가 «AI 도구»에서 켜면 여기 보여요.'));
+      })) : empty('켜 둔 바깥 앱이 없어요. 관리자가 [AI 도구]에서 켜면 여기에 보여요.'));
   };
   const box = tile('', head('바깥 앱 계정', 'link', ''), el('p', { class: 'ag-mute' }, ACCOUNTS_ABOUT), slot);
   box.hidden = true;   // 볼 수 있는 사람인지 알기 전에는 보이지 않는다

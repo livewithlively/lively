@@ -78,6 +78,9 @@ export const HEADLESS_INLINE: Readonly<Record<string, true>> = Object.freeze({ c
 export const STALL_MS = 30_000;
 /** 상태 폴링 간격. */
 const TICK_MS = 2_000;
+/** 사람이 화면 앞에서 기다리는 동안의 간격(#6911) — 주소가 올 때까지, 그리고 코드를 넣은 뒤. 그 밖에는 TICK_MS 다. */
+const FAST_MS = 600;
+const FAST_FOR_MS = 20_000;
 
 /**
  * 로그인 절차를 띄우고 상태를 폴링한다.
@@ -100,6 +103,9 @@ export function startInlineAiLogin(
   let lastUrl = ''; let lastCode = ''; let saidPaste = false;
   let saidStall = false; let saidDone = false;
   const startedAt = Date.now();
+  let fastUntil = startedAt + FAST_FOR_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined; let asking = false;
+  const again = (ms: number): void => { timer = setTimeout(() => { void tick(); }, ms); };
   /**
    * 시작 시점에 **이미** 로그인돼 있었나(첫 조회로 정한다).
    *
@@ -126,8 +132,10 @@ export function startInlineAiLogin(
   const tick = async (): Promise<void> => {
     if (!alive()) return;
     let st: Record<string, unknown> | null = null;
+    asking = true;
     try { st = await api(`${base}/state?${new URLSearchParams({ harness, ...extra })}`) as Record<string, unknown>; }
     catch (_) { /* 잠깐 못 물었다 — 다음 틱에. 조회 실패로 화면을 지우지 않는다 */ }
+    asking = false;
     if (!alive()) return;
 
     //  ⚠ **이미 로그인돼 있다고 «끝났다» 로 읽으면 안 된다.** 자격 판정은 «파일이 있나» 라서 만료된 자격도
@@ -155,14 +163,14 @@ export function startInlineAiLogin(
       return;
     }
     if (st && (st.step === 'failed' || (purpose === 'login' && wasLoggedIn === true && st.exited === true && !exitOk))) {
-      view.failed(String(st.error || '로그인이 실패했어요'));
+      view.failed(String(st.error || '로그인이 실패했습니다'));
       //  폴링은 **멈추지 않는다** — 사람이 브라우저에서 되살릴 수도 있고, [다시 시도]가 새로 띄울 수도 있다.
       //  다만 간격을 늘려 헛도는 조회를 줄인다.
-      setTimeout(() => { void tick(); }, TICK_MS * 2);
+      again(TICK_MS * 2);
       return;
     }
     if (st && typeof st.url === 'string' && st.url) {
-      if (st.url !== lastUrl) { lastUrl = st.url; view.url(st.url); }
+      if (st.url !== lastUrl) { if (!lastUrl) fastUntil = 0; lastUrl = st.url; view.url(st.url); }   // 이제 사람이 브라우저에 가 있다
       if (typeof st.code === 'string' && st.code && st.code !== lastCode) { lastCode = st.code; view.code(st.code); }
       if (st.needsPaste === true && !saidPaste) { saidPaste = true; view.needsPaste(); }
     } else if (!lastUrl && !saidStall && Date.now() - startedAt > STALL_MS) {
@@ -170,7 +178,7 @@ export function startInlineAiLogin(
       //   조회가 30초 끊기자 **받은 주소와 사람이 치던 코드까지 지웠다.** 이제 사실만 알리고 계속 기다린다.
       saidStall = true; view.stalled();
     }
-    setTimeout(() => { void tick(); }, TICK_MS);
+    again(Date.now() < fastUntil ? FAST_MS : TICK_MS);
   };
 
   void (async () => {
@@ -179,7 +187,7 @@ export function startInlineAiLogin(
     } catch (e) {
       //  [다시 시도] 로 그만둔 요청이 늦게 거절됐다 — 새로 띄운 카드에 옛 실패를 적지 않는다.
       if (!alive()) return;
-      view.failed(`여기서 바로 시작하지 못했어요 — ${(e as Error)?.message || e}`);
+      view.failed(`여기서 바로 시작하지 못했습니다. ${(e as Error)?.message || e}`);
       //  헤드리스(#4051)는 시작이 실패하면 조회하지 않는다 — 띄운 것이 없으니 조회는 «시작 중»·«늦네요» 로 방금 보인
       //   구체적 사유(암호화 키 없음 · tmux 없음 · 중계 실패)를 덮을 뿐이다. [다시 시도]가 새로 띄운다.
       if (purpose === 'headless') { stopped = true; return; }
@@ -191,6 +199,8 @@ export function startInlineAiLogin(
   return {
     async paste(code: string): Promise<void> {
       await api(`${base}/paste`, { method: 'POST', body: JSON.stringify({ harness, code, ...extra }) });
+      fastUntil = Date.now() + FAST_FOR_MS;
+      if (!stopped && !asking) { clearTimeout(timer); again(FAST_MS); }   // 묻는 중이면 그 답 뒤에 빨라진다(두 벌로 돌지 않게)
     },
     stop(): void { stopped = true; },
     settle(): void {
@@ -220,7 +230,7 @@ export async function ensureLoginTerminal(
     ...loginSession,
   }) }) as { session?: { id?: string; label?: string } };
   const id = r && r.session && r.session.id;
-  if (!id) throw new Error('세션을 받지 못했어요');
+  if (!id) throw new Error('세션을 받지 못했습니다');
   return { id, label: (r.session && r.session.label) || label };
 }
 

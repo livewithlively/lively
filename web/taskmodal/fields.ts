@@ -222,7 +222,7 @@ function pjvtmTimeField(d, t, refresh) {
   playBtn.onclick = async () => {
     playBtn.disabled = true;
     try { await api('/api/ui/v6/tasks/' + t.id + '/time', { method: 'POST', body: JSON.stringify({ action: running ? 'stop' : 'start' }) }); refresh(); }
-    catch (e) { toast('실패 — ' + e.message, true); playBtn.disabled = false; }
+    catch (e) { toast('시간 기록을 바꾸지 못했습니다. ' + e.message, true); playBtn.disabled = false; }
   };
   wrap.append(playBtn);
   if (time.total_seconds > 0 || running) {
@@ -247,7 +247,7 @@ function pjvtmTimePop(anchor, d, t, refresh) {
     if (secs <= 0) { toast('시간을 입력하세요', true); return; }
     addBtn.disabled = true;
     try { await api('/api/ui/v6/tasks/' + t.id + '/time', { method: 'POST', body: JSON.stringify({ action: 'add', seconds: secs }) }); close(); refresh(); }
-    catch (e) { toast('실패 — ' + e.message, true); addBtn.disabled = false; }
+    catch (e) { toast('시간을 추가하지 못했습니다. ' + e.message, true); addBtn.disabled = false; }
   };
   pop.append(el('div', { class: 'pjv-tm-tmanual' },
     el('span', { class: 'pjv-tm-tlabel', text: '수동 입력' }),
@@ -263,7 +263,7 @@ function pjvtmTimePop(anchor, d, t, refresh) {
         el('button', { class: 'pjv-tm-tentry-x', type: 'button', title: '삭제', text: '✕',
           onclick: async () => {
             try { await api('/api/ui/v6/tasks/' + t.id + '/time', { method: 'POST', body: JSON.stringify({ action: 'delete', entry_id: en.id }) }); close(); refresh(); }
-            catch (e) { toast('실패 — ' + e.message, true); } } }));
+            catch (e) { toast('시간 기록을 삭제하지 못했습니다. ' + e.message, true); } } }));
       list.append(row);
     }
     pop.append(list);

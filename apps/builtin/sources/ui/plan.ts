@@ -121,8 +121,8 @@ export function emptyTextOf(sel: SrcSel): string {
   if (sel.group === 'uploaded') return '아직 올린 파일이 없습니다. 사이드바 머리의 ＋ 나 세션 입력칸, 프로젝트 폴더에 파일을 올리면 여기 모입니다.';
   if (sel.group === 'made_ai') return '아직 AI 세션이 만든 파일이 없습니다. 세션이 프로젝트 폴더에 파일을 쓰면 여기 모입니다.';
   if (sel.group === 'made_note') return '아직 직접 적은 글이 없습니다.';
-  if (sel.group === 'collected' || sel.system) return '이 자리에는 아직 가져온 자료가 없습니다.';
-  return '이 자리에는 아직 자료가 없습니다.';
+  if (sel.group === 'collected' || sel.system) return '아직 가져온 자료가 없습니다.';
+  return '아직 자료가 없습니다.';
 }
 
 // ── 자리(원천 칸 · 올린 곳 한 줄) ─────────────────────────────────────────────

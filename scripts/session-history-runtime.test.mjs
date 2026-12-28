@@ -594,7 +594,7 @@ await waitFor(() => byLabel(lpane, /휴지통/), 3000);
       const jr2 = panel("journal");
       MODE.journal = "empty";                                // 「이번 주」만 비어 있다
       $$(".shx-seg-b", jr2).find((b) => b.textContent === "이번 주").click();
-      await waitFor(() => /아직 없습니다/.test($(".shx-journal", jr2).textContent));
+      await waitFor(() => /아직 연결되지/.test($(".shx-journal", jr2).textContent));
       R.emptyWeek = { text: $(".shx-journal .shx-empty-t", jr2).textContent, btn: $$(".shx-journal button", jr2).map((b) => b.textContent), rail: !shown($(".shx-jrail", jr2)) && $(".shx-jwrap", jr2).classList.contains("norail") };
       MODE.journal = "ok";
       $$(".shx-journal button", jr2).find((b) => b.textContent === "지난 주 보기").click();
@@ -695,7 +695,7 @@ same((R.hits || []).map((h) => h.text), ["검색 배포를 마쳤습니다", "�
 same((R.hits || [])[0] && [R.hits[0].marks, R.hits[0].ctx], [["검색"], ["나 · 배포까지 해 줘"]], "R3 낱말 색칠 · 앞 말(말한 쪽 + 글 · 뒤 말이 없으면 없다)");
 same((R.hits || [])[1] && R.hits[1].ctx, ["AI · 먼저 살펴보겠습니다"], "R3 첫 말은 뒤 말만");
 check(/검색 고치기/.test(R.hits?.[0]?.meta || "") && /통합검색/.test(R.hits[0].meta) && /AI 답/.test(R.hits[0].meta) && /내 지시/.test(R.hits[1].meta) && /기타 \(미분류\)/.test(R.hits[2].meta), "R3 줄 머리 = 세션 · 프로젝트 · 시각 · 말한 쪽", JSON.stringify((R.hits || []).map((h) => h.meta)));
-check(/맞은 말 7곳/.test(R.findCount || "") && /세션 2개/.test(R.findCount) && /색인을 만드는 중/.test(R.findCount) && /3개/.test(R.findCount), "R3 총계와 색인 중 안내", R.findCount);
+check(/맞은 말 7곳/.test(R.findCount || "") && /세션 2개/.test(R.findCount) && /대화 검색을 준비하고 있습니다/.test(R.findCount) && /3개/.test(R.findCount), "R3 총계와 색인 중 안내", R.findCount);
 // R8
 same(R.xss, { pwned: false, imgs: 0, text: "<img src=x onerror=window.PWNED=1> 검색 <b>굵게</b>" }, "R8 대화 본문의 태그는 글자로만 선다");
 same(R.clear, { shown: true, hiddenAfter: true, value: "", recent: 4, hash: "#/sessions?tab=find", reqs: 1 }, "R22 [지우기] — 글자가 있을 때만 보이고, 누르면 최근 대화로 돌아가며 주소의 q 도 걷힌다(검색 요청은 더 내지 않는다)");

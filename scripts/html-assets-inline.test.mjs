@@ -80,8 +80,8 @@ else {
     && P({ ok: false, alt: "d//a.html", projectId: 7 }) === null && P({ ok: false, alt: "sub/a.html", projectId: 7 }) === "sub/a.html" && P({ ok: false, alt: "a.html", projectId: 7 }) === "a.html",
     "F1 sessFallbackPath — 읽혔으면 · 자리 모르면 · 프로젝트 없으면 · 위험한 경로면 null, 그 밖엔 alt");
   check(/세션이 끝났거나 다시 이어져서/.test(T({ status: 404, session: true })) && /세션이 끝났거나/.test(T({ status: 410, session: true }))
-    && /불러오지 못했어요/.test(T({ status: 0, session: true })) && /불러오지 못했어요/.test(T({ status: 0, session: false }))
-    && /권한/.test(T({ status: 403, session: false })) && /그 자리에 없어요/.test(T({ status: 404, session: false })) && /\(502\)/.test(T({ status: 502, session: true }))
+    && /불러오지 못했습니다/.test(T({ status: 0, session: true })) && /불러오지 못했습니다/.test(T({ status: 0, session: false }))
+    && /권한/.test(T({ status: 403, session: false })) && /그 위치에 없습니다/.test(T({ status: 404, session: false })) && /\(502\)/.test(T({ status: 502, session: true }))
     && T({ status: 404, session: true }) !== T({ status: 404, session: false }),
     "F2 viewerFailText — 사연마다 다른 말(세션 끝남 · 무응답 · 권한 · 없음 · 상태 번호)");
 }

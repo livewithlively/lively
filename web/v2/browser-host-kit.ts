@@ -101,7 +101,7 @@ export const HANDOFF_REASONS: ReadonlyArray<{ id: Exclude<HandoffReason, 'other'
   { id: 'later', label: '다음에 할게요' },
 ];
 /** [못 해요] 를 누르면 넘김 띠의 글이 이 물음으로 바뀐다. */
-export const HANDOFF_WHY_ASK = '무엇이 막혔나요? 고르시면 AI가 다른 방법을 찾아볼게요.';
+export const HANDOFF_WHY_ASK = '어떤 부분이 안 되나요? 고르시면 AI가 다른 방법을 찾아보겠습니다.';
 /** «직접 적기» 로 적은 말의 최대 길이 — 넘으면 자른다. */
 export const HANDOFF_NOTE_MAX = 300;
 /** (순수) 까닭 값 가리기 — 아는 값만, 모르면 null. */
@@ -151,7 +151,7 @@ export function handoffShouldWake(o: { stillMine: boolean; newRequestUp: boolean
 }
 
 /** 깨우는 말을 세션에 넣지 못했을 때(세션이 멈췄다 등) 사람에게 보일 한 줄. */
-export const HANDOFF_WAKE_FAIL = '누르신 것을 AI에게 전하지 못했어요. 가져오기를 다시 시작해 주세요.';
+export const HANDOFF_WAKE_FAIL = '누르신 것을 AI에게 전하지 못했습니다. 가져오기를 다시 시작해 주세요.';
 
 /**
  * (순수) AI 가 넘기기를 다시 불렀는데 단추가 없다 — 그 사이 사람이 답했다면 그 답을 준다.

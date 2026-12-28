@@ -263,14 +263,14 @@ export async function openMyProfileModal(): Promise<void> {
   });
 
   replaceKids(bodyWrap,
-    el('p', { class: 'admin-hint', style: 'margin:0 0 14px' }, ...uiText('이름·사진은 프로젝트·작업 기록·팀 화면 어디에서나 나를 가리키는 얼굴이에요.')),
+    el('p', { class: 'admin-hint', style: 'margin:0 0 14px' }, ...uiText('이름과 사진은 프로젝트, 작업 기록, 팀 화면에서 나를 표시할 때 씁니다.')),
     field('프로필 사진', ava.node),
     field('이름', nameIn),
     field('닉네임 (활동 로그 등에 표시)', nickIn),
     data.email ? field('이메일 (로그인 아이디 · 변경은 관리자)', el('div', { class: 'admin-ro', text: data.email })) : null,
     data.email ? field('비밀번호', el('div', { style: 'display:flex; align-items:center; gap:10px; flex-wrap:wrap;' },
       el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '비밀번호 변경', onclick: () => changePasswordModal() }),
-      el('span', { class: 'admin-hint', style: 'margin:0' }, ...uiText('현재 비밀번호를 확인한 뒤 새 비밀번호로 바꿔요.')))) : null,
+      el('span', { class: 'admin-hint', style: 'margin:0' }, ...uiText('현재 비밀번호를 확인한 뒤 새 비밀번호로 바꿉니다.')))) : null,
     logins && logins.oidcAvailable ? field('회사 계정 로그인', companyLoginRow(logins)) : null,
     uiMode() === 'classic' ? field('지금 보는 화면', shellBackRow()) : null,
     field('화면 테마', themePrefRow()),
@@ -334,7 +334,7 @@ function shellBackRow(): any {
     } });
   return el('div', { style: 'display:flex; align-items:center; gap:10px; flex-wrap:wrap;' }, btn,
     el('p', { class: 'admin-hint', style: 'margin:0' },
-      ...uiText('지금은 **클래식**으로 보고 있어요. 새 화면은 사이드바·리브 대화·앱이 있는 기본 화면이고, 이 브라우저에만 적용됩니다.')));
+      ...uiText('지금은 **클래식**으로 보고 있습니다. 새 화면은 사이드바·리브 대화·앱이 있는 기본 화면이고, 이 브라우저에만 적용됩니다.')));
 }
 
 // ── 화면 테마(#1683) — 클래식·v2 어디서 열어도 같은 자리에서 고른다. ─────────────
@@ -364,6 +364,6 @@ function themePrefRow(): any {
     el('label', { style: 'display:flex; align-items:center; gap:8px; cursor:pointer;' }, tabsCb,
       el('span', { style: 'font-size:13px' }, ...uiText('현재 열린 탭도 모두 함께 바꿉니다.'))),
     el('p', { class: 'admin-hint', style: 'margin:0' },
-      ...uiText('첫째 칸을 끄면 각 AI 하네스가 저장해 둔 테마를 그대로 씁니다. 둘째 칸을 켜면 지금 열려 있는 세션 탭의 하네스까지 그 자리에서 바꿉니다 — 하네스마다 지원 여부가 달라, 바꾼 개수와 못 바꾼 이유를 알려드려요.')));
+      ...uiText('첫 번째를 끄면 각 AI 프로그램에 저장된 테마를 그대로 씁니다. 두 번째를 켜면 지금 열려 있는 세션의 AI 프로그램까지 바꿉니다. 바꾼 개수와 바꾸지 못한 이유를 알려 드립니다.')));
   return wrap;
 }

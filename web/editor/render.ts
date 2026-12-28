@@ -272,7 +272,7 @@ export function createRender(ctx: EditorCtx) {
     const qIn = el('input', { type: 'search', placeholder: '문서 검색(제목·본문)' }) as HTMLInputElement;
     const results = el('div', { class: 'list-box', style: 'max-height:320px; overflow:auto; margin-top:10px;' });
     const back = overlayBox('페이지 카드 삽입',
-      el('p', { class: 'admin-hint', text: '문서를 카드로 배치합니다 — 처음 보는 사람에게 핵심 문서를 안내할 때 좋아요.' }),
+      el('p', { class: 'admin-hint', text: '문서를 카드로 배치합니다. 처음 보는 사람에게 핵심 문서를 안내할 때 좋습니다.' }),
       el('div', { class: 'field' }, el('label', { class: 'field-label', text: '문서' }), qIn), results);
     const pick = (e: any) => {
       back.remove();

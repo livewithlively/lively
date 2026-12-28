@@ -17,8 +17,9 @@
 //   (description_base)을 함께 보내고, 서버가 그 뒤에 붙은 꼬리를 살려 합친다. 꼬리가 아닌 곳이 바뀌었으면 409 — 덮지 않고 묻는다.
 import { api, el, renderMarkdown, replaceKids, toast } from '../core.js';
 import { lsGet, lsSet, pnIcon, seedSessName } from './panes-kit.js';
-import { bindCtx, requestOpenRoute } from './ctx-registry.js';
+import { bindCtx, copyLinkRow, requestOpenRoute, windowRow } from './ctx-registry.js';
 import { copyText, showCtxMenu, type CtxRow } from './ctx-menu.js';
+import { confirmDialog } from '../ui-primitives.js';
 import { spawnSession } from './quick-session.js';
 import { pickRunNode } from './node-pick.js';
 import { runPrefs } from './run-prefs.js';
@@ -37,6 +38,8 @@ import { putIntoSession } from './sess-input.js';
 import { onTaskPicks, setTaskPicks, taskPicks, toggleTaskPick } from './task-picks.js';
 import { TASK_DRAG_TYPE } from './compose-tasks.js';
 import { projGlyph } from '../lib/icon-paths.js';   // #4233 «프로젝트» 칸 그림 = 프로젝트 과녁(13px 머리는 작은 과녁)
+import { josa } from '../lib/studio-flow.js';
+import { touchOnly, touchText } from '../lib/touch-only.js';
 
 const refsOf = (t: any): TaskSessRef[] => (Array.isArray(t && t.sessions) ? t.sessions : []);
 const DONE_OPEN_KEY = 'pn_tasks_done_open';   // 취향(완료 묶음을 펴 둘까) — 내용이 아니라 워크스페이스로 가르지 않는다
@@ -51,7 +54,7 @@ const typingIn = (host: HTMLElement): boolean => isTextField(document.activeElem
 export function taskPromptText(t: { id: number; name?: string | null; description?: string | null }): string {
   const body = String(t.description ?? '').trim();
   return [
-    `태스크 #${t.id} «${String(t.name || '')}» 을(를) 진행해 주세요.`,
+    `태스크 #${t.id} "${String(t.name || '')}"을(를) 진행해 주세요.`,
     ...(body ? ['', '## 태스크 본문', '', body.length > KICKOFF_BODY_MAX ? body.slice(0, KICKOFF_BODY_MAX) + '\n\n…(이하 생략 — task_detail_v6 로 전문 조회)' : body] : []),
   ].join('\n');
 }
@@ -63,7 +66,7 @@ interface AutoSave { flush(): Promise<void>; dirty(): boolean; setSaved(v: strin
 function autoSave(ta: HTMLTextAreaElement, chip: HTMLElement, save: (text: string) => Promise<string>,
   opts?: { savedText?: string; onSaved?: (v: string) => void; onFail?: (e: any, live: string) => FailVerdict }): AutoSave {
   const setChip = (t: string, warn?: boolean): void => { chip.textContent = t; chip.classList.toggle('warn', !!warn); };
-  const okText = opts?.savedText || '저장했어요.';
+  const okText = opts?.savedText || '저장했습니다.';
   let lastErr: any = null;
   const core = autoSaveCore({
     read: () => ta.value,
@@ -79,7 +82,7 @@ function autoSave(ta: HTMLTextAreaElement, chip: HTMLElement, save: (text: strin
       else if (st === 'saving') setChip('저장 중…');
       else if (st === 'idle') setChip('');
       else if (st === 'saved') { setChip(okText); window.setTimeout(() => { if (chip.textContent === okText) setChip(''); }, 2400); }
-      else { setChip('저장하지 못했어요.', true); toast('저장하지 못했어요 — ' + (lastErr?.message || lastErr), true); }
+      else { setChip('저장하지 못했습니다.', true); toast('저장하지 못했습니다. ' + (lastErr?.message || lastErr), true); }
     },
     onSaved: opts?.onSaved,
     onFail: (e, live) => { lastErr = e; return opts?.onFail?.(e, live); },
@@ -110,7 +113,7 @@ function openBodyModal(title: string, md: string, acts: Array<{ label: string; i
     document.removeEventListener('keydown', onKey, true);
   };
   const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-  const body = el('div', { class: 'pj-modal-b md-rendered' }, renderMarkdown(stripLeadNotice(md) || '_(본문이 비어 있어요)_'));
+  const body = el('div', { class: 'pj-modal-b md-rendered' }, renderMarkdown(stripLeadNotice(md) || '_(본문이 비어 있습니다)_'));
   const box = el('div', { class: 'pj-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     el('div', { class: 'pj-modal-h' }, pnIcon(projGlyph(13), 'pn-i sm'), el('b', { class: 'ell', text: title }), el('span', { class: 'grow' }),
       ...acts.map((a) => el('button', { class: 'btn-text pj-dact' + (a.primary ? ' pri' : ''), type: 'button', onclick: () => { close(); a.run(); } },
@@ -127,7 +130,7 @@ export function tasksPart(ctx: PartCtx): Part {
   const root = el('div', { class: 'pn-part pn-tk pj' });
   if (!(ctx.id > 0)) {
     root.append(el('div', { class: 'pn-empty' }, pnIcon(projGlyph(26), 'pn-i big'),
-      el('b', { text: '프로젝트에 붙은 세션에서 보여요.' }),
+      el('b', { text: '프로젝트에 연결된 세션에서 보입니다.' }),
       el('p', { class: 'pn-fine', text: '세션을 프로젝트에 붙이면 그 프로젝트의 본문과 태스크가 여기 섭니다.' })));
     return { root };
   }
@@ -201,7 +204,7 @@ export function tasksPart(ctx: PartCtx): Part {
   const changed = (): void => { void load(true); ctx.onChanged?.(); };
 
   // ── 머리 ──
-  const nameBtn = el('button', { class: 'pn-tk-name', type: 'button', title: '프로젝트 상세를 엽니다 — 보고 있는 세션의 프로젝트입니다. 세션을 바꾸면 따라 바뀝니다.', onclick: () => ctx.openSettings?.() }) as HTMLButtonElement;
+  const nameBtn = el('button', { class: 'pn-tk-name', type: 'button', title: '프로젝트 상세를 엽니다. 보고 있는 세션의 프로젝트이며, 세션을 바꾸면 따라 바뀝니다.', onclick: () => ctx.openSettings?.() }) as HTMLButtonElement;
   const countEl = el('span', { class: 'pn-fine pn-tk-count' });
   const barFill = el('div', { class: 'pn-tk-bar-fill' });
   const head = el('div', { class: 'pn-tk-head' },
@@ -227,7 +230,7 @@ export function tasksPart(ctx: PartCtx): Part {
   let stashedByMe = false;
   let bodyGen = 0;
   const openProjectWindow = (): void => requestOpenRoute('#/projects2/p/' + ctx.id);
-  const copyBody = (): void => { void copyText(String(proj().description || '')).then((ok) => { if (ok) toast('본문 전체를 복사했어요.'); }); };
+  const copyBody = (): void => { void copyText(String(proj().description || '')).then((ok) => { if (ok) toast('본문 전체를 복사했습니다.'); }); };
   const bigBody = (): void => openBodyModal(String(proj().name || '프로젝트 본문'), String(proj().description || ''), [
     { label: '전체 복사', icon: 'copy', run: copyBody },
     { label: '고치기', icon: 'pencil', run: () => void startBodyEdit() },
@@ -264,8 +267,8 @@ export function tasksPart(ctx: PartCtx): Part {
     const toggle = (): void => { bodyMore = !bodyMore; paintBody(true); };
     //  접힌 글은 앞부분만(흐려지며 끝남), 편 글은 **제 안에서 스크롤**한다 — 곁칸 전체를 밀어 내리지 않고, 접기 단추가 늘 머리에 남게(원준 2026-09-27).
     const rd = el('div', { class: 'pj-rd md-rendered' + (bodyMore ? ' pj-rdopen' : ' pj-prd') },
-      has ? renderMarkdown(shown.length > BODY_READ_MAX ? shown.slice(0, BODY_READ_MAX) + '\n\n…(길어서 여기까지 — [띄워 읽기]나 프로젝트 창에서 전문)' : shown)
-        : el('p', { class: 'pj-empty', text: '아직 적지 않았어요 — 눌러서 이 프로젝트가 무엇인지 적어 두면 세션도 그걸 읽고 일합니다.' }));
+      has ? renderMarkdown(shown.length > BODY_READ_MAX ? shown.slice(0, BODY_READ_MAX) + '\n\n…(길어서 여기까지 보입니다. 전문은 [띄워 읽기]나 프로젝트 창에서 볼 수 있습니다)' : shown)
+        : el('p', { class: 'pj-empty', text: '아직 적지 않았습니다. 이 프로젝트가 무엇인지 적어 두면 세션도 읽고 일합니다.' }));
     if (bodyMore && bodyH) rd.style.maxHeight = bodyH + 'px';
     //  ★한 번 누르면 **펼친다**(고치기가 아니다 — 원준 2026-09-30 «한 번 누르면 접힌 게 펼쳐지는 것에 가깝게»). 고치기는 머리의 연필.
     //   편 뒤에는 글 안을 눌러도 접지 않는다(읽고 긁고 스크롤하는 자리다) — 접기는 머리 줄이나 꺾쇠 단추.
@@ -351,13 +354,13 @@ export function tasksPart(ctx: PartCtx): Part {
     const count = (): void => { size.textContent = ta.value.length ? ta.value.length.toLocaleString('ko-KR') + '자' : ''; };
     ta.addEventListener('input', count);
     const linkBtn = (text: string, run: () => void, title?: string): HTMLElement => el('button', { class: 'btn-text pn-tk-link', type: 'button', text, title, onclick: run });
-    const baseActs = (): HTMLElement[] => [linkBtn('다 고쳤어요', () => void stopBodyEdit(), '저장하고 읽기로 돌아갑니다')];
+    const baseActs = (): HTMLElement[] => [linkBtn('다 고쳤습니다', () => void stopBodyEdit(), '저장하고 읽기로 돌아갑니다')];
     const lostOffscreen = (live: string): boolean => {
       if (ta.isConnected) return false;
       const kept = keepUnsaved(ctx.id, 'body', live);
       if (kept) stashedByMe = true;
-      toast(kept ? '본문을 저장하지 못했어요 — 프로젝트 칸에서 본문을 다시 누르면 쓰던 글을 꺼낼 수 있어요.'
-        : '저장하지 못했어요 — 쓰던 글이 너무 길어 보관하지도 못했어요.', true);
+      toast(kept ? '본문을 저장하지 못했습니다. 프로젝트 칸에서 본문을 다시 누르면 쓰던 글을 볼 수 있습니다.'
+        : '저장하지 못했습니다. 쓰던 글이 너무 길어 보관하지도 못했습니다.', true);
       return true;
     };
     // 펴는 순간의 **최신** 본문에서 시작한다 — 셸이 쥔 상세는 마운트 때 것이라, 그 위에서 고치면 그 사이 덧붙임을 지운다.
@@ -376,10 +379,10 @@ export function tasksPart(ctx: PartCtx): Part {
       onFail: (e, live) => {
         if (lostOffscreen(live)) return e?.status === 409 ? 'pause' : 'handled';
         if (e?.status !== 409) return;
-        chip.textContent = '다른 곳에서 본문이 바뀌었어요.'; chip.classList.add('warn');
+        chip.textContent = '다른 곳에서 본문이 바뀌었습니다.'; chip.classList.add('warn');
         size.textContent = '';
         replaceKids(acts,
-          linkBtn('내 글 복사', () => void copyText(ta.value).then((ok) => { if (ok) toast('쓰던 글을 복사했어요.'); })),
+          linkBtn('내 글 복사', () => void copyText(ta.value).then((ok) => { if (ok) toast('쓰던 글을 복사했습니다.'); })),
           linkBtn('최신 본문 불러오기', () => { void reopenBody(); }, '쓰던 글을 버리고 지금 본문에서 다시 시작합니다'));
         return 'pause';
       },
@@ -389,11 +392,11 @@ export function tasksPart(ctx: PartCtx): Part {
     // 지난번에 못 남긴 글이 있다 — 본문은 통째로 되살리지 않고 복사만(보관본은 그 뒤 세션이 덧붙인 기록을 모르는 글이다).
     const lost = readUnsaved(ctx.id, 'body');
     if (lost !== null && lost !== ta.value) {
-      chip.textContent = '지난번에 저장하지 못한 글이 있어요.'; chip.classList.add('warn');
+      chip.textContent = '지난번에 저장하지 못한 글이 있습니다.'; chip.classList.add('warn');
       size.textContent = '';
       const settle = (): void => { chip.textContent = ''; chip.classList.remove('warn'); count(); replaceKids(acts, ...baseActs()); };
       replaceKids(acts,
-        linkBtn('내 글 복사', () => void copyText(lost).then((ok) => { if (ok) toast('그때 쓰던 글을 복사했어요 — 필요한 곳에 붙여 넣으세요.'); }), '그때 쓰던 본문 전체를 복사합니다(지금 본문은 그대로 둡니다)'),
+        linkBtn('내 글 복사', () => void copyText(lost).then((ok) => { if (ok) toast('그때 쓰던 글을 복사했습니다. 필요한 곳에 붙여 넣으세요.'); }), '그때 쓰던 본문 전체를 복사합니다(지금 본문은 그대로 둡니다)'),
         linkBtn('버리기', () => { clearUnsaved(ctx.id, 'body'); settle(); }));
     } else if (lost !== null) clearUnsaved(ctx.id, 'body');
     ta.focus();
@@ -405,7 +408,7 @@ export function tasksPart(ctx: PartCtx): Part {
     if (!bodyEdit) return true;
     if (bodySaver) {
       await bodySaver.flush();
-      if (bodySaver.dirty()) { toast('아직 저장하지 못한 글이 있어 읽기로 돌아가지 않았어요.', true); return false; }
+      if (bodySaver.dirty()) { toast('아직 저장하지 못한 글이 있어 읽기로 돌아가지 않았습니다.', true); return false; }
     }
     dropBodyEdit();
     return true;
@@ -451,15 +454,15 @@ export function tasksPart(ctx: PartCtx): Part {
       seedSessName(made.id, String(t.name || ''));
       ctx.onSessionCreated?.(made.session);
       changed();
-      toast('이 태스크를 맡은 세션을 열었어요.');
+      toast('이 태스크를 맡은 세션을 열었습니다.');
       goSession(made.id);
     } finally { opening = 0; paintList(true); }
   }
 
   function setStatus(t: any, status: 'todo' | 'in_progress' | 'done'): void {
     void api('/api/ui/v6/tasks/' + t.id, { method: 'POST', body: JSON.stringify({ status }) })
-      .then(() => { changed(); toast(status === 'done' ? '완료로 바꿨어요.' : status === 'in_progress' ? '진행 중으로 바꿨어요.' : '할 일로 바꿨어요.'); })
-      .catch((e: any) => toast('바꾸지 못했어요 — ' + (e?.message || e), true));
+      .then(() => { changed(); toast(status === 'done' ? '완료로 바꿨습니다.' : status === 'in_progress' ? '진행 중으로 바꿨습니다.' : '할 일로 바꿨습니다.'); })
+      .catch((e: any) => toast('바꾸지 못했습니다. ' + (e?.message || e), true));
   }
   const statusKey = (t: any): 'todo' | 'doing' | 'done' => (isDone(t) ? 'done' : isDoing(t) ? 'doing' : 'todo');
   const statusText = (t: any): string => (isDone(t) ? '완료' : isDoing(t) ? '진행 중' : '할 일');
@@ -469,7 +472,7 @@ export function tasksPart(ctx: PartCtx): Part {
   function glyph(t: any): HTMLElement {
     const btn = el('button', {
       class: 'pn-tk-st ' + statusKey(t), type: 'button', 'aria-haspopup': 'menu',
-      'aria-label': '상태: ' + statusText(t) + ' — 눌러서 고르기', title: '상태: ' + statusText(t) + ' — 눌러서 고릅니다',
+      'aria-label': '상태: ' + statusText(t) + '. 눌러서 고르기', title: '상태: ' + statusText(t) + '. 눌러서 고릅니다',
     }) as HTMLButtonElement;
     btn.onclick = (e: Event) => {
       e.stopPropagation();
@@ -501,17 +504,17 @@ export function tasksPart(ctx: PartCtx): Part {
       return true;
     } catch (e: any) {
       localOrder = prev; paintList(true);
-      toast('순서를 바꾸지 못했어요 — ' + (e?.message || e), true);
+      toast('순서를 바꾸지 못했습니다. ' + (e?.message || e), true);
       return false;
     }
   }
   /** 이 세션의 입력칸에 태스크 이름·본문을 넣는다(보내지 않는다). 세션 화면이 안 떠 있으면 복사로 물러난다. */
   function putPrompt(t: any): void {
     const text = taskPromptText(t);
-    if (putIntoSession(myIds(), text)) { toast('입력칸에 넣었어요 — 읽어 보고 보내세요.'); return; }
-    void copyText(text).then((ok) => toast(ok ? '세션 입력칸을 찾지 못해 복사했어요 — 붙여 넣으세요.' : '넣지 못했어요.', !ok));
+    if (putIntoSession(myIds(), text)) { toast('입력칸에 추가했습니다. 읽어 보고 보내세요.'); return; }
+    void copyText(text).then((ok) => toast(ok ? '세션 입력칸을 찾지 못해 복사했습니다. 붙여 넣으세요.' : '추가하지 못했습니다.', !ok));
   }
-  /** [이 세션에 넣기] — 이 세션의 다음 번호로 붙이고, 이름·본문을 입력칸에 넣는다. */
+  /** [이 세션에 추가] — 이 세션의 다음 번호로 붙이고, 이름·본문을 입력칸에 넣는다. */
   async function takeIntoThis(t: any): Promise<void> {
     const tid = Number(t.id);
     const ids = myOrder();
@@ -525,32 +528,65 @@ export function tasksPart(ctx: PartCtx): Part {
     if (kind === 'go') {
       const s = extra?.s || null;
       return el('button', { class: 'pn-tk-chip on pj-act go' + (s && !s.alive ? ' past' : ''), type: 'button',
-        title: s ? `이 태스크를 맡은 세션 «${s.label}»으로 갑니다 — ${s.stateLabel}` : '이 태스크를 맡은 세션으로 갑니다',
+        title: s ? `이 태스크를 맡은 세션 ${josa(`"${s.label}"`, '으로')} 갑니다. ${s.stateLabel}` : '이 태스크를 맡은 세션으로 갑니다',
         onclick: (e: Event) => { e.stopPropagation(); if (s) goSession(s.id); } },
       pnIcon('goto', 'pn-i sm'), el('span', { text: '세션으로' }));
     }
     //  data-card-keep — 세션이 카드로 떠 있어도 이 누름으로 카드를 접지 않는다(넣은 글이 접힌 카드 속에 숨는다, side-card.ts).
     if (kind === 'take') return el('button', { class: 'pn-tk-chip pj-act take', type: 'button', 'data-card-keep': '',
-      title: '이 세션의 다음 번호로 넣고, 태스크 이름과 본문을 입력칸에 넣습니다(보내지는 않습니다)',
-      onclick: (e: Event) => { e.stopPropagation(); void takeIntoThis(t); } }, pnIcon('insert', 'pn-i sm'), el('span', { text: '이 세션에 넣기' }));
+      title: '이 세션의 다음 번호로 추가하고, 태스크 이름과 본문을 입력칸에 적습니다. 보내지는 않습니다',
+      onclick: (e: Event) => { e.stopPropagation(); void takeIntoThis(t); } }, pnIcon('insert', 'pn-i sm'), el('span', { text: '이 세션에 추가' }));
     if (kind === 'put') return el('button', { class: 'pn-tk-chip pj-act put', type: 'button', 'data-card-keep': '',
-      title: '태스크 이름과 본문을 지금 세션의 입력칸에 넣습니다(보내지는 않습니다)',
-      onclick: (e: Event) => { e.stopPropagation(); putPrompt(t); } }, pnIcon('insert', 'pn-i sm'), el('span', { text: '본문 넣기' }));
+      title: '태스크 이름과 본문을 지금 세션의 입력칸에 적습니다. 보내지는 않습니다',
+      onclick: (e: Event) => { e.stopPropagation(); putPrompt(t); } }, pnIcon('insert', 'pn-i sm'), el('span', { text: '입력칸에 추가' }));
     if (kind === 'picked') return el('button', { class: 'pn-tk-chip pj-act picked', type: 'button',
-      title: '담았어요 — 누르면 뺍니다. 순서는 가운데 글칸의 번호로 바꿔요',
-      onclick: (e: Event) => { e.stopPropagation(); toggleTaskPick(picksRoot(), tid); } }, pnIcon('check', 'pn-i sm'), el('span', { text: `담김 ${extra?.n || ''}`.trim() }));
+      title: '새 세션에서 뺍니다. 순서는 입력칸의 번호로 바꿉니다',
+      onclick: (e: Event) => { e.stopPropagation(); toggleTaskPick(picksRoot(), tid); } }, pnIcon('check', 'pn-i sm'), el('span', { text: `추가함 ${extra?.n || ''}`.trim() }));
     return el('button', { class: 'pn-tk-chip pj-act take', type: 'button',
-      title: '새 세션이 맡을 태스크로 담습니다 — 가운데 글칸에 번호 배지로 들어가요. 여러 개 담으면 그 순서대로 진행해요',
-      onclick: (e: Event) => { e.stopPropagation(); toggleTaskPick(picksRoot(), tid); } }, pnIcon('plus', 'pn-i sm'), el('span', { text: '담기' }));
+      title: '새 세션이 맡을 태스크로 추가합니다. 입력칸에 번호로 표시되고, 여러 개를 추가하면 그 순서대로 진행합니다',
+      onclick: (e: Event) => { e.stopPropagation(); toggleTaskPick(picksRoot(), tid); } }, pnIcon('plus', 'pn-i sm'), el('span', { text: '새 세션에 추가' }));
   }
 
   const moreBtn = (rows: () => CtxRow[], title: string): HTMLElement => el('button', {
     class: 'pj-ib', type: 'button', title: '더 보기', 'aria-label': '더 보기',
     onclick: (e: Event) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); showCtxMenu(r.left, r.bottom + 4, rows(), { title }); },
   }, pnIcon('more', 'pn-i sm'));
-  const copyName = (t: any): CtxRow => ({ label: '이름 복사', icon: 'copy', run: () => void copyText(String(t.name || '')).then((ok) => { if (ok) toast('복사했어요'); }) });
-  const copyTaskBody = (t: any): void => { void copyText(taskPromptText(t)).then((ok) => { if (ok) toast('태스크 이름과 본문을 복사했어요.'); }); };
-  const boardRow: CtxRow = { label: '보드에서 보기', icon: 'board', run: () => requestOpenRoute('#/projects2/p/' + ctx.id) };
+  const copyTaskBody = (t: any): void => { void copyText(taskPromptText(t)).then((ok) => { if (ok) toast('태스크 이름과 본문을 복사했습니다.'); }); };
+
+  // ── 태스크의 메뉴(#6565) — 이 칸의 세 줄(이 세션 · 외부 · 새 세션 자리)이 ⋯ 와 우클릭에서 같은 행을 쓴다 ──
+  const SEP: CtxRow = { sep: true, label: '' };
+  const taskHref = (t: any): string => '#/projects2/t/' + Number(t.id);
+  const openRows = (t: any): CtxRow[] => [{ label: '상세 열기', icon: 'open', run: () => requestOpenRoute(taskHref(t)) }, ...windowRow(taskHref(t))];
+  const editRows = (t: any): CtxRow[] => {
+    const now = nativeOf(t);
+    return [
+      { label: '제목과 본문 고치기', icon: 'pencil', run: () => startEdit(t, 'title') },
+      { label: '상태', icon: 'check', hint: statusText(t), sub: PJV_STATUS_ORDER.map((key: string): CtxRow => ({
+        label: (PJV_TASK_STATUS as any)[key].label, checked: key === now, run: () => { if (key !== now) setStatus(t, key as any); } })) },
+    ];
+  };
+  const copyRows = (t: any): CtxRow[] => [{ label: '본문 복사', icon: 'copy', run: () => copyTaskBody(t) }, copyLinkRow(taskHref(t))];
+  /** 순서 바꾸기 — 움직일 수 있는 쪽만. 태스크가 하나면 행이 없다. */
+  const orderRows = (ids: number[], i: number, n: number): CtxRow[] => {
+    const to = (label: string, icon: string, j: number): CtxRow => ({ label, icon, run: () => void putOrder(moveInOrder(ids, i, j)) });
+    const sub = [...(i > 0 ? [to('위로', 'up', i - 1)] : []), ...(i < n - 1 ? [to('아래로', 'chevD', i + 1)] : []), ...(i > 1 ? [to('맨 위로', 'up', 0)] : [])];
+    return sub.length ? [{ label: '순서 바꾸기', icon: 'rows', sub }] : [];
+  };
+  //  보드의 태스크 삭제(projects/detail-task-actions.ts pjvDeleteTask)와 같은 물음 — 무엇이 되살아나고 무엇이 안 되살아나는지 말한다(#3778).
+  async function deleteTask(t: any): Promise<void> {
+    const subs = Array.isArray(t.subtasks) ? t.subtasks.length : 0;
+    if (!await confirmDialog({
+      title: `「${String(t.name || '이 태스크')}」 태스크를 삭제할까요?`, danger: true, confirmText: '삭제',
+      message: '체크리스트, 댓글, 시간 기록, 태그, 연결이 함께 지워지고 되살릴 수 없습니다.' + (subs ? ` 하위 태스크 ${subs}개도 함께 삭제됩니다.` : ''),
+      lines: ['이름과 본문은 휴지통의 [프로젝트] 탭에서 되살릴 수 있습니다.'],
+    })) return;
+    try {
+      await api('/api/ui/v6/tasks/' + Number(t.id) + '/delete', { method: 'POST', body: JSON.stringify({}) });
+      toast('태스크를 삭제했습니다. 이름과 본문은 휴지통에서 되살릴 수 있습니다.');
+      changed();
+    } catch (e: any) { toast('태스크를 삭제하지 못했습니다. ' + (e?.message || e), true); }
+  }
+  const deleteRow = (t: any): CtxRow => ({ label: '삭제', icon: 'trash', danger: true, run: () => void deleteTask(t) });
 
   // ── 고치기 — 제목·본문을 한 칸에서(원준 2026-11-17 «이미 써서 엔터 쳐 둔 태스크도 제목·본문 둘 다 고칠 수 있어야») ──────────
   //  새 태스크 칸과 같은 모양. Enter(제목)·⌘/Ctrl+Enter(본문)·[저장] = 저장 · Esc·[취소] = 버리기 · 칸 밖을 누르면 고친 것을 저장하고 닫는다.
@@ -582,12 +618,12 @@ export function tasksPart(ctx: PartCtx): Part {
         await api('/api/ui/v6/tasks/' + tid, { method: 'POST', body: JSON.stringify({ name, description: description || null }) });
         t.name = name; t.description = description || null;
         if (edits.get(tid) === c) edits.delete(tid);
-        toast('저장했어요.');
+        toast('저장했습니다.');
         closeEdit(tid, false);
         changed();
         return true;
       } catch (e: any) {
-        toast('저장하지 못했어요 — ' + (e?.message || e), true);
+        toast('저장하지 못했습니다. ' + (e?.message || e), true);
         return false;
       } finally { editSaving = null; }
     })();
@@ -611,7 +647,7 @@ export function tasksPart(ctx: PartCtx): Part {
       const dirty = c.t !== orig.t || c.b !== orig.b;
       if (dirty) { const prev = edits.get(tid); if (!prev || prev.t !== c.t || prev.b !== c.b) edits.set(tid, c); } else edits.delete(tid);
       ok.disabled = !ti.value.trim() || !dirty;
-      hint.textContent = document.activeElement === ta ? `${MOD}+Enter 저장 · Esc 취소` : 'Enter 저장 · Esc 취소';
+      hint.textContent = touchOnly() ? '' : document.activeElement === ta ? `${MOD}+Enter로 저장, Esc로 취소` : 'Enter로 저장, Esc로 취소';
     };
     ti.addEventListener('keydown', (e: KeyboardEvent) => {
       if (imeEnter(e)) return;
@@ -629,7 +665,7 @@ export function tasksPart(ctx: PartCtx): Part {
     const card = editCardEl = el('div', { class: 'pj-card pj-edit' },
       el('div', { class: 'pj-add-l1' }, el('span', { class: 'pn-tk-st static ' + statusKey(t), 'aria-hidden': 'true' }), ti),
       ta,
-      sessionedTask(t) ? el('div', { class: 'pj-edit-note', text: '이미 세션에 넣은 태스크예요. 고쳐도 그 세션엔 다시 보내지 않아요.' }) : null,
+      sessionedTask(t) ? el('div', { class: 'pj-edit-note', text: '이미 세션에 보낸 태스크입니다. 고쳐도 그 세션에 다시 보내지 않습니다.' }) : null,
       el('div', { class: 'pj-add-foot' }, hint, el('span', { class: 'grow' }), no, ok));
     card.addEventListener('focusin', sync);
     card.addEventListener('focusout', () => {
@@ -672,7 +708,7 @@ export function tasksPart(ctx: PartCtx): Part {
       ...subs.map((s) => el('div', { class: 'pn-tk-row sub' + (isDone(s) ? ' done' : '') }, glyph(s), el('span', { class: 'pn-tk-sub-n ell', title: s.name, text: s.name || '이름 없는 할 일' })))) : null;
     const acts = editTask === tid ? null : el('div', { class: 'pj-dacts' },
       primary,
-      el('button', { class: 'btn-text pj-dact', type: 'button', title: '제목·본문 고치기', onclick: () => startEdit(t, 'title') }, pnIcon('pencil', 'pn-i sm'), el('span', { text: '고치기' })),
+      el('button', { class: 'btn-text pj-dact', type: 'button', title: '제목과 본문 고치기', onclick: () => startEdit(t, 'title') }, pnIcon('pencil', 'pn-i sm'), el('span', { text: '고치기' })),
       el('button', { class: 'btn-text pj-dact', type: 'button', onclick: () => copyTaskBody(t) }, pnIcon('copy', 'pn-i sm'), el('span', { text: '본문 복사' })),
       el('span', { class: 'grow' }),
       el('button', { class: 'btn-text pj-dact', type: 'button', title: '체크리스트·댓글·연결은 보드에서 봅니다', onclick: () => requestOpenRoute('#/projects2/p/' + ctx.id) }, pnIcon('board', 'pn-i sm'), el('span', { text: '보드' })));
@@ -691,7 +727,7 @@ export function tasksPart(ctx: PartCtx): Part {
 
   // ── 줄 모양(2안, 원준 2026-09-27 «목록이 두 줄이라 답답하다» → 3안 중 2안) ──────────────────────────────
   //  첫 줄은 **이름만**(오른쪽 알약 단추를 빼서 폭을 다 쓴다 → 한 줄에 든다). 둘째 줄 왼쪽에 세션·상태·#번호, 오른쪽 끝에
-  //  동작을 **파란 글자**로(«세션으로 →» · «이 세션에 넣기 +» · «입력칸에 넣기»). ⋯ 는 마우스를 올린 줄에만.
+  //  동작을 **파란 글자**로(«세션으로 →» · «이 세션에 추가» · «입력칸에 추가»). ⋯ 는 마우스를 올린 줄에만.
   const textAct = (text: string, title: string, run: () => void, strong?: boolean): HTMLElement =>
     el('button', { class: 'pp-act' + (strong ? ' on' : ''), type: 'button', title, onclick: (e: Event) => { e.stopPropagation(); run(); } }, el('span', { text }));
   const l1 = (t: any, open: boolean, more: HTMLElement): HTMLElement => {
@@ -706,7 +742,7 @@ export function tasksPart(ctx: PartCtx): Part {
     const n = nums().get(String(o.ref.id)) || nums().get(o.s.id) || 0;
     const name = String(o.ref.label || o.s.label || '').trim() || '세션';
     return el('button', { class: 'pp-s', type: 'button', style: n ? '--sc:' + sessionColor(n) : '',
-      title: `«${name}» 세션으로 갑니다 — ${o.s.stateLabel}`, onclick: (e: Event) => { e.stopPropagation(); goSession(o.s.id); } },
+      title: `"${name}" 세션으로 갑니다. ${o.s.stateLabel}`, onclick: (e: Event) => { e.stopPropagation(); goSession(o.s.id); } },
     el('span', { class: 'v2-dot ' + dotCls(o.s.stateKey), 'aria-hidden': 'true' }), el('span', { text: (n ? `세션 ${n}` : name) + ' · ' + o.s.stateLabel }));
   }
 
@@ -717,34 +753,29 @@ export function tasksPart(ctx: PartCtx): Part {
     const ids = myOrder();
     const firstOpen = ids.map(byId).find((x) => x && !isDone(x));
     const now = !!firstOpen && Number(firstOpen.id) === tid;
-    const more = moreBtn(() => [
-      { label: '위로', icon: 'up', off: i === 0, run: () => void putOrder(moveInOrder(ids, i, i - 1)) },
-      { label: '아래로', icon: 'chevD', off: i >= n - 1, run: () => void putOrder(moveInOrder(ids, i, i + 1)) },
-      { label: '1번으로', icon: 'up', off: i === 0, run: () => void putOrder(moveInOrder(ids, i, 0)) },
-      { sep: true, label: '' },
-      { label: '입력칸에 넣기', icon: 'insert', hint: '보내지 않음', run: () => putPrompt(t) },
-      { label: '고치기', icon: 'pencil', hint: '제목·본문', run: () => startEdit(t, 'title') },
-      { label: '본문 복사', icon: 'copy', run: () => copyTaskBody(t) },
-      boardRow,
-      copyName(t),
-      { sep: true, label: '' },
-      { label: '이 세션에서 빼기', icon: 'x', danger: true, run: () => void putOrder(ids.filter((x) => x !== tid), '이 세션에서 뺐어요 — 태스크는 그대로 있어요.') },
-    ], String(t.name || '태스크'));
+    const rows = (): CtxRow[] => [
+      ...openRows(t), SEP,
+      { label: '입력칸에 추가', icon: 'insert', run: () => putPrompt(t) },
+      { label: '새 세션 열기', icon: 'sessNew', run: () => void openTaskSession(t, row) }, SEP,
+      ...editRows(t), ...orderRows(ids, i, n), ...copyRows(t), SEP,
+      { label: '이 세션에서 빼기', icon: 'x', run: () => void putOrder(ids.filter((x) => x !== tid), '이 세션에서 뺐습니다. 태스크는 그대로 있습니다.') }, SEP,
+      deleteRow(t),
+    ];
+    const more = moreBtn(rows, String(t.name || '태스크'));
     const row = el('div', { class: 'pp-row pj-ts' + (now ? ' now' : '') + (isDone(t) ? ' done' : '') + (open ? ' open' : ''), draggable: 'true', 'data-i': String(i) },
-      el('span', { class: 'pp-num', text: String(i + 1), title: '끌어서 순서 바꾸기 · ⋯ 에서 위로·아래로' }),
+      el('span', { class: 'pp-num', text: String(i + 1), title: '끌어서 순서를 바꿉니다. ⋯ 메뉴에서도 바꿀 수 있습니다' }),
       el('div', { class: 'pp-main' }, l1(t, open, more),
         el('div', { class: 'pp-meta' },
           el('span', { class: now ? 'pp-now' : 'pp-mute', text: now ? '지금 하는 일' : isDone(t) ? '끝냄' : '다음 차례' }),
           el('span', { class: 'pp-id', text: '#' + tid }), el('span', { class: 'grow' }),
-          textAct('입력칸에 넣기', '태스크 이름과 본문을 지금 세션의 입력칸에 넣습니다(보내지는 않습니다)', () => putPrompt(t)))));
+          textAct('입력칸에 추가', '태스크 이름과 본문을 지금 세션의 입력칸에 적습니다. 보내지는 않습니다', () => putPrompt(t)))));
     row.addEventListener('dragstart', (e: DragEvent) => {
       dragFrom = i; row.classList.add('pj-lift');
       e.dataTransfer?.setData(TASK_DRAG_TYPE, String(tid));
       if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
     });
     row.addEventListener('dragend', () => { dragFrom = -1; row.classList.remove('pj-lift'); insline.remove(); });
-    bindCtx(row, () => ({ title: String(t.name || '태스크'), sub: `이 세션 ${i + 1}번 · ${statusText(t)}`,
-      rows: [{ label: '입력칸에 넣기', icon: 'insert', run: () => putPrompt(t) }, { label: '본문 복사', icon: 'copy', run: () => copyTaskBody(t) }, boardRow, copyName(t)] }));
+    bindCtx(row, () => ({ title: String(t.name || '태스크'), sub: `이 세션 ${i + 1}번 · ${statusText(t)}`, rows: rows() }));
     return open ? [row, detailOf(t, actChip('put', t))] : [row];
   }
 
@@ -775,7 +806,7 @@ export function tasksPart(ctx: PartCtx): Part {
       const ids = myOrder();
       const from = dragFrom >= 0 ? dragFrom : ids.indexOf(tid);
       if (from >= 0) { const to = from < at ? at - 1 : at; if (to !== from) void putOrder(moveInOrder(ids, from, to)); return; }
-      if (tid > 0) { const next = ids.slice(); next.splice(at, 0, tid); void putOrder(next, '이 세션에 넣었어요.'); }
+      if (tid > 0) { const next = ids.slice(); next.splice(at, 0, tid); void putOrder(next, '이 세션에 추가했습니다.'); }
     });
   }
 
@@ -783,17 +814,17 @@ export function tasksPart(ctx: PartCtx): Part {
   function slotOf(n: number): HTMLElement[] {
     const ids = new Set(myOrder());
     if (!slotOpen) {
-      return [el('button', { class: 'pp-slot', type: 'button', title: '이 세션이 이어서 할 태스크를 찾아 넣습니다 — 아래 목록에서 끌어 와도 돼요',
+      return [el('button', { class: 'pp-slot', type: 'button', title: '이 세션이 이어서 할 태스크를 찾아 추가합니다. 아래 목록에서 끌어와도 됩니다',
         onclick: () => { slotOpen = true; slotQ = ''; slotSel = 0; paintList(true); } },
       el('span', { class: 'pp-num ghost', text: String(n + 1) }), pnIcon('search', 'pn-i xs'),
-      el('span', { class: 'pj-slot-in pj-ph', text: n ? '다음 태스크 찾기 · 아래에서 끌어 오기' : '이 세션이 할 태스크 찾기 · 아래에서 끌어 오기' }))];
+      el('span', { class: 'pj-slot-in pj-ph', text: n ? touchText('다음 태스크 찾기', '다음 태스크를 찾거나 아래에서 끌어오기') : touchText('이 세션이 할 태스크 찾기', '이 세션이 할 태스크를 찾거나 아래에서 끌어오기') }))];
     }
-    const inp = el('input', { class: 'pj-slot-q', type: 'text', placeholder: '태스크 이름이나 #번호', value: slotQ, 'aria-label': '넣을 태스크 찾기' }) as HTMLInputElement;
+    const inp = el('input', { class: 'pj-slot-q', type: 'text', placeholder: '태스크 이름이나 #번호', value: slotQ, 'aria-label': '추가할 태스크 찾기' }) as HTMLInputElement;
     const q = slotQ.trim().toLowerCase().replace(/^#/, '');
     const cands = tasks().filter((t) => !ids.has(Number(t.id)) && (!q || String(t.name || '').toLowerCase().includes(q) || String(t.id).startsWith(q)))
       .sort((a, b) => Number(isDone(a)) - Number(isDone(b))).slice(0, 7);
     slotSel = Math.min(slotSel, Math.max(0, cands.length - 1));
-    const pick = (t: any): void => { slotOpen = false; void putOrder([...myOrder(), Number(t.id)], '이 세션에 넣었어요.'); };
+    const pick = (t: any): void => { slotOpen = false; void putOrder([...myOrder(), Number(t.id)], '이 세션에 추가했습니다.'); };
     inp.addEventListener('input', () => { slotQ = inp.value; slotSel = 0; paintList(true); const n2 = ((topDyn as HTMLElement).querySelector('.pj-slot-q') as HTMLInputElement | null); n2?.focus(); n2?.setSelectionRange(n2.value.length, n2.value.length); });
     inp.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.isComposing) return;
@@ -805,12 +836,12 @@ export function tasksPart(ctx: PartCtx): Part {
     inp.addEventListener('blur', () => window.setTimeout(() => { if (slotOpen && !topDyn.contains(document.activeElement)) { slotOpen = false; paintList(true); } }, 150));
     window.setTimeout(() => { if (inp.isConnected && document.activeElement !== inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } }, 0);
     const dd = el('div', { class: 'pj-dd', role: 'listbox' },
-      cands.length ? null : el('div', { class: 'pj-dd-h', text: '맞는 태스크가 없어요' }),
+      cands.length ? null : el('div', { class: 'pj-dd-h', text: '맞는 태스크가 없습니다' }),
       ...cands.map((t, k) => el('div', { class: 'pj-dd-i' + (k === slotSel ? ' sel' : ''), role: 'option',
         onmousedown: (e: Event) => { e.preventDefault(); pick(t); } },
       el('span', { class: 'pn-tk-st static ' + statusKey(t), 'aria-hidden': 'true' }),
-      el('span', { class: 'pj-dd-n' }, el('span', { class: 'ell', text: t.name || '이름 없는 태스크' }), el('span', { class: 'pj-dd-m', text: '#' + t.id + (refsOf(t).length ? ' · 다른 세션에도 있어요' : '') })))),
-      el('div', { class: 'pj-dd-f', text: '↑↓ 고르기 · Enter 넣기 · Esc 닫기' }));
+      el('span', { class: 'pj-dd-n' }, el('span', { class: 'ell', text: t.name || '이름 없는 태스크' }), el('span', { class: 'pj-dd-m', text: '#' + t.id + (refsOf(t).length ? ' · 다른 세션에도 있습니다' : '') })))),
+      touchOnly() ? null : el('div', { class: 'pj-dd-f', text: '↑↓로 고르고, Enter로 추가하고, Esc로 닫습니다' }));
     return [el('div', { class: 'pj-slot on' }, el('span', { class: 'pj-num', text: (n + 1) + '.' }), pnIcon('search', 'pn-i sm'), inp), dd];
   }
 
@@ -821,21 +852,19 @@ export function tasksPart(ctx: PartCtx): Part {
     const o = otherSessOf(t);
     let act: HTMLElement;
     if (opening === tid) act = el('span', { class: 'pp-act', text: '여는 중…' });
-    else if (mode === 'new' && pickN) act = textAct(`✓ 담김 ${pickN}`, '담았어요 — 누르면 뺍니다. 순서는 가운데 글칸의 번호로 바꿔요', () => toggleTaskPick(picksRoot(), tid), true);
-    else if (o) act = textAct('세션으로 →', `이 태스크를 맡은 세션 «${o.s.label}»으로 갑니다 — ${o.s.stateLabel}`, () => goSession(o.s.id));
-    else if (mode === 'new') act = textAct('담기 +', '새 세션이 맡을 태스크로 담습니다 — 가운데 글칸에 번호 배지로 들어가요. 여러 개 담으면 그 순서대로 진행해요', () => toggleTaskPick(picksRoot(), tid));
-    else act = textAct('이 세션에 넣기 +', '이 세션의 다음 번호로 넣고, 태스크 이름과 본문을 입력칸에 넣습니다(보내지는 않습니다)', () => void takeIntoThis(t));
+    else if (mode === 'new' && pickN) act = textAct(`추가함 ${pickN}`, '새 세션에서 뺍니다. 순서는 입력칸의 번호로 바꿉니다', () => toggleTaskPick(picksRoot(), tid), true);
+    else if (o) act = textAct('세션으로', `이 태스크를 맡은 세션 ${josa(`"${o.s.label}"`, '으로')} 갑니다. ${o.s.stateLabel}`, () => goSession(o.s.id));
+    else if (mode === 'new') act = textAct('새 세션에 추가', '새 세션이 맡을 태스크로 추가합니다. 입력칸에 번호로 표시되고, 여러 개를 추가하면 그 순서대로 진행합니다', () => toggleTaskPick(picksRoot(), tid));
+    else act = textAct('이 세션에 추가', '이 세션의 다음 번호로 추가하고, 태스크 이름과 본문을 입력칸에 적습니다. 보내지는 않습니다', () => void takeIntoThis(t));
     const rows = (): CtxRow[] => [
-      ...(o ? [{ label: '맡은 세션으로 가기', icon: 'chat', run: () => goSession(o.s.id) }] : []),
-      ...(mode === 'new'
-        ? [{ label: pickN ? '담은 것에서 빼기' : '새 세션에 담기', icon: pickN ? 'x' : 'plus', run: () => toggleTaskPick(picksRoot(), tid) }]
-        : [{ label: '이 세션에 넣기', icon: 'insert', hint: '다음 번호로', run: () => void takeIntoThis(t) }]),
-      { label: refsOf(t).length ? '새 세션으로 이어 하기' : '새 세션 열기', icon: 'plus', run: () => void openTaskSession(t, row) },
-      { sep: true, label: '' },
-      { label: '고치기', icon: 'pencil', hint: '제목·본문', run: () => startEdit(t, 'title') },
-      { label: '본문 복사', icon: 'copy', run: () => copyTaskBody(t) },
-      boardRow,
-      copyName(t),
+      ...openRows(t), SEP,
+      ...(o ? [{ label: '맡은 세션 열기', icon: 'term', run: () => goSession(o.s.id) }] : []),
+      mode === 'new'
+        ? { label: pickN ? '새 세션에서 빼기' : '새 세션에 추가', icon: pickN ? 'x' : 'plus', run: () => toggleTaskPick(picksRoot(), tid) }
+        : { label: '이 세션에 추가', icon: 'insert', run: () => void takeIntoThis(t) },
+      { label: '새 세션 열기', icon: 'sessNew', run: () => void openTaskSession(t, row) }, SEP,
+      ...editRows(t), ...copyRows(t), SEP,
+      deleteRow(t),
     ];
     const isFresh = flashId === tid;
     if (isFresh) flashed = true;
@@ -881,13 +910,13 @@ export function tasksPart(ctx: PartCtx): Part {
     const kids: HTMLElement[] = [];
     if (!all.length) {
       tops.push(el('div', { class: 'pn-empty' }, pnIcon(projGlyph(26), 'pn-i big'),
-        el('b', { text: '태스크가 아직 없어요.' }),
-        el('p', { class: 'pn-fine', text: '이 프로젝트에서 세션을 열면 그 세션의 태스크가 저절로 생깁니다. 아래 «새 태스크»로 직접 추가해도 돼요.' })));
+        el('b', { text: '태스크가 아직 없습니다.' }),
+        el('p', { class: 'pn-fine', text: '이 프로젝트에서 세션을 열면 그 세션의 태스크가 자동으로 생깁니다. 아래 [새 태스크]로 직접 추가해도 됩니다.' })));
     } else if (newMode) {
       const ext = externalTasks(all, new Set(), busyOf);
       const tag = picks.length ? el('span', { class: 'pj-picked-n', text: `${picks.length}개 담음 · 순서는 글칸에서` }) : null;
       tops.push(groupHead('이 프로젝트의 태스크', ext.open.length + ext.done.length, tag));
-      if (!picks.length) tops.push(el('p', { class: 'pj-hint', text: '[담기]로 새 세션이 맡을 태스크를 고르세요 — 가운데 글칸에 번호 배지로 들어가고, 그 순서대로 진행해요.' }));
+      if (!picks.length) tops.push(el('p', { class: 'pj-hint', text: '[담기]로 새 세션이 맡을 태스크를 고르세요. 입력칸에 번호로 표시되고, 그 순서대로 진행합니다.' }));
       kids.push(...pinFirst(ext.open, justAdded).flatMap((t) => extRow(t, 'new', picks.indexOf(Number(t.id)) + 1)));
       if (ext.done.length) {
         kids.push(groupHead('완료', ext.done.length, null, { open: doneOpen, toggle: () => { lsSet(DONE_OPEN_KEY, doneOpen ? '0' : '1'); paintList(true); } }));
@@ -947,7 +976,7 @@ export function tasksPart(ctx: PartCtx): Part {
     addOk.disabled = addBusy || !addTitle.value.trim();
     addOk.textContent = addBusy ? '더하는 중…' : '추가';
     ghostText.textContent = draftEmpty() ? '새 태스크' : '새 태스크 · 쓰던 글 있음';
-    addHint.textContent = document.activeElement === addBody ? `${MOD}+Enter 추가 · Esc 닫기` : 'Enter 추가 · Tab 본문 · Esc 닫기';
+    addHint.textContent = touchOnly() ? '' : document.activeElement === addBody ? `${MOD}+Enter로 추가, Esc로 닫기` : 'Enter로 추가, Tab으로 본문 이동, Esc로 닫기';
   }
   const growBody = (): void => fitTa(addBody);
   let draftTimer = 0;
@@ -997,7 +1026,7 @@ export function tasksPart(ctx: PartCtx): Part {
       if (addOpen && !addTitle.value && !addBody.value) { addTitle.focus(); syncAdd(); }
       changed();
     } catch (err: any) {
-      toast('더하지 못했어요 — ' + (err?.message || err), true);
+      toast('추가하지 못했습니다. ' + (err?.message || err), true);
     } finally {
       addBusy = false; syncAdd();
       if (addOpen && !addRow.contains(document.activeElement)) addTitle.focus();

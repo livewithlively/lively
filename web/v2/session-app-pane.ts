@@ -2,7 +2,7 @@
 //
 //  «앱을 실행하면 세션 오른쪽에 붙고, X 로 떼면 다시 세션만 남는다.» 곁칸이 곧 세션 오른쪽이다. 그래서 앱은 따로 칸을 만들지
 //   않고 곁칸에 **앱 이름의 탭**으로 선다:
-//   · 붙이면 그 탭이 생겨 켜진다(곁칸이 접혀 있으면 펴고, 폰이면 서랍을 연다) · 탭의 × = 이 세션에서 떼기
+//   · 붙이면 그 탭이 생겨 켜진다(곁칸이 접혀 있으면 펴고, 폰이면 서랍을 연다) · 탭의 × = 이 세션에서 빼기
 //   · 세션을 바꾸면 그 세션에 붙은 앱으로 바뀐다 — 붙은 게 없으면 탭이 없다.
 //  ⚠ 이 탭은 **배치에 저장하지 않는다**(panes.ts DERIVED_TABS). 곁칸 배치는 프로젝트 한 벌을 그 프로젝트의 세션들이 같이
 //   쓰는데, 붙은 앱은 세션 것이다 — 저장하면 앱이 안 붙은 세션을 열 때 빈 탭이 한 번 떴다 사라진다.
@@ -17,6 +17,7 @@ import { mountAppUiFrame, type AppUiFrame, openAppBig } from './app-ui.js';
 import { ensureAppGrant } from './app-session.js';
 import { onAppEvent, type LiveAppEvent } from './live-sync.js';
 import { ctxMenu, pnIcon } from './panes-kit.js';
+import { touchOnly } from '../lib/touch-only.js';
 import { PANE_ACT_KEY, paneSyncTouch } from './pane-sync.js';   // #6256 켠 탭 기억의 정본은 서버
 import type { Part, PartCtx } from './panes-parts.js';
 import { openVersionsMenu, revertToOrigin, revertToPrevious } from './app-versions.js';
@@ -168,7 +169,7 @@ export async function attachAppToSession(sid: string, appId: string, title?: str
     refreshSessionApps(sid);
     return true;
   } catch (e: any) {
-    toast('앱을 붙이지 못했어요 — ' + (e && e.message ? e.message : e), true);
+    toast('앱을 추가하지 못했습니다. ' + (e && e.message ? e.message : e), true);
     return false;
   }
 }
@@ -178,7 +179,7 @@ export async function detachAppFromSession(sid: string, appId: string): Promise<
     await api(sessPath(sid, '/detach'), { method: 'POST', body: JSON.stringify({ app_id: appId }) });
     refreshSessionApps(sid);
     return true;
-  } catch (e: any) { toast('앱을 떼지 못했어요 — ' + (e && e.message ? e.message : e), true); return false; }
+  } catch (e: any) { toast('앱을 빼지 못했습니다. ' + (e && e.message ? e.message : e), true); return false; }
 }
 
 const RELOAD_DEBOUNCE_MS = 600;
@@ -264,16 +265,16 @@ export function sessAppPart(ctx: PartCtx): Part {
     mounted = { sid: s, appId: cur.app_id, frame: null };
     const mine = ++mountSeq;
     if (!cur.usable) {
-      body.replaceChildren(el('div', { class: 'pn-empty' }, el('b', { text: '이 앱은 지금 쓸 수 없어요.' }),
-        el('p', { class: 'pn-fine', text: '관리자가 앱을 껐거나 설치 중이에요. 탭의 × 로 떼어 둘 수 있어요.' })));
+      body.replaceChildren(el('div', { class: 'pn-empty' }, el('b', { text: '이 앱은 지금 쓸 수 없습니다.' }),
+        el('p', { class: 'pn-fine', text: '관리자가 앱을 껐거나 설치 중입니다. 탭의 닫기 표시를 눌러 뺄 수 있습니다.' })));
       return;
     }
     if (!cur.has_ui) {
       body.replaceChildren(el('div', { class: 'pn-sessapp-info' },
-        el('b', { text: '화면이 없는 앱이에요.' }),
-        el('p', { class: 'pn-fine', text: '이 세션의 AI 가 아래 테이블을 읽고 쓸 수 있어요.' }),
+        el('b', { text: '화면이 없는 앱입니다.' }),
+        el('p', { class: 'pn-fine', text: '이 세션의 AI가 아래 테이블을 읽고 쓸 수 있습니다.' }),
         ...(cur.tables.length ? cur.tables.map((t) => el('div', { class: 'pn-sessapp-tbl' }, el('code', { text: t.name }),
-          el('span', { class: 'pn-fine', text: (t.columns as any[]).map((c) => String((c && c.name) || c)).join(' · ') }))) : [el('p', { class: 'pn-fine', text: '선언된 테이블이 없어요.' })])));
+          el('span', { class: 'pn-fine', text: (t.columns as any[]).map((c) => String((c && c.name) || c)).join(' · ') }))) : [el('p', { class: 'pn-fine', text: '선언된 테이블이 없습니다.' })])));
       return;
     }
     body.replaceChildren(el('p', { class: 'pn-fine pn-sessapp-wait', text: '앱을 여는 중…' }));
@@ -290,7 +291,7 @@ export function sessAppPart(ctx: PartCtx): Part {
     } catch (e: any) {
       if (mine !== mountSeq) return;
       mounted = null;
-      body.replaceChildren(el('div', { class: 'pn-empty' }, el('b', { text: '앱 화면을 열지 못했어요.' }),
+      body.replaceChildren(el('div', { class: 'pn-empty' }, el('b', { text: '앱 화면을 열지 못했습니다.' }),
         el('p', { class: 'pn-fine', text: String(e && e.message ? e.message : e) })));
     }
   }
@@ -309,15 +310,13 @@ export function sessAppPart(ctx: PartCtx): Part {
     const frame = mounted && mounted.appId === cur.app_id ? mounted.frame : null;
     //  표시 설정은 앱이 **받겠다고 구독**했을 때만(SDK lively.ui.onPrefsOpen → ui/subscribe {topic:'prefs-open'}). 안 했으면 보내 봐야 받을 곳이 없다.
     const hasPrefs = !!frame && frame.subscribed('prefs-open');
-    const rows = sessAppMenuRows({ title: cur.title, hasPrefs, overridesBuiltin: !!cur.overrides_builtin, versionNo: cur.version_no ?? null }, {
-      edit: () => { composeDraft(s, draftTextFor(cur.title)); toast('세션 입력칸에 채워 두었어요 — 어떻게 고칠지 이어서 적고 보내세요.'); },
+    const rows = sessAppMenuRows({ title: cur.title, hasPrefs, overridesBuiltin: !!cur.overrides_builtin, versionNo: cur.version_no ?? null, inPlace: touchOnly() }, {
+      edit: () => { composeDraft(s, draftTextFor(cur.title)); toast('세션 입력칸에 적어 두었습니다. 어떻게 고칠지 이어서 적고 보내세요.'); },
       prefs: () => { frame?.notify('ui/notifications/prefs-open', {}); },
       versions: () => { void openVersionsMenu(x, y, { id: cur.app_id, title: cur.title }, afterRevert); },
       original: () => { void revertToOrigin(cur.app_id, cur.title).then((v) => { if (v != null) afterRevert(v); }); },
       big: () => { openAppBig(cur.app_id, { title: cur.title, sessionId: s, page: cur.pages[0]?.key }); },   // 새 탭에서 화면 가득(폰은 그 자리에서)
-      //  #4482 맨 앱 주소를 새 탭으로 — 감싸는 라이블리 화면이 없어 세션 기능(chat.send · ui.*)은 빠지고, 표 · 설정 · 앱 폴더는 /_lively/* 로 돈다.
-      ...(frame?.addressUrl() ? { tab: () => { const u = frame.addressUrl(); if (u) window.open(u, '_blank', 'noopener'); } } : {}),
-      detach: () => { void detachAppFromSession(s, cur.app_id).then((ok) => { if (ok) toast(`「${cur.title}」을(를) 이 세션에서 뗐어요 — 앱의 데이터는 그대로 남아요.`); }); },
+      detach: () => { void detachAppFromSession(s, cur.app_id).then((ok) => { if (ok) toast(`「${cur.title}」을(를) 이 세션에서 뺐습니다. 앱의 데이터는 그대로 남습니다.`); }); },
     });
     //  앱이 연 메뉴면 앱의 항목이 맨 위에 선다 — 고르면 그 id 를 앱에 돌려주고(일은 앱이 한다), 그 밖은 null.
     const extra = (o?.extra ?? []).map((it) => ({ label: it.label, run: () => answer(it.id) }));
@@ -330,7 +329,7 @@ export function sessAppPart(ctx: PartCtx): Part {
   function paintHead(cur: AttachedApp | null): void {
     head.hidden = !cur || headless;
     if (!cur) { head.replaceChildren(); return; }
-    const more = el('button', { class: 'pn-sessapp-more', type: 'button', title: '이 앱 메뉴(고치기 · 버전 이력 · 크게 보기)', 'aria-label': `「${cur.title}」 메뉴`,
+    const more = el('button', { class: 'pn-sessapp-more', type: 'button', title: '앱 메뉴', 'aria-label': `「${cur.title}」 메뉴`,
       onclick: (e: MouseEvent) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); openMenu(cur, r.right, r.bottom + 4); } }, pnIcon('more', 'pn-i sm'));
     head.replaceChildren(
       faceIcon(cur, 'pn-i sm'),
@@ -366,8 +365,8 @@ export function sessAppPart(ctx: PartCtx): Part {
     if (!cur) {
       unmount();
       body.replaceChildren(el('div', { class: 'pn-empty' }, pnIcon('apps', 'pn-i big'),
-        el('b', { text: '이 세션에 붙은 앱이 없어요.' }),
-        el('p', { class: 'pn-fine', text: '사이드바 [앱]에서 앱을 누르면 이 세션에 붙어요 — AI 도 그 앱을 같이 씁니다.' })));
+        el('b', { text: '이 세션에 추가한 앱이 없습니다.' }),
+        el('p', { class: 'pn-fine', text: '사이드바 [앱]에서 앱을 누르면 이 세션에 추가됩니다. AI도 그 앱을 함께 씁니다.' })));
       return;
     }
     void mountApp(cur);
@@ -434,7 +433,7 @@ export function sessAppPart(ctx: PartCtx): Part {
     onTabClose: () => {
       const s = sid, cur = current();
       if (!s || !cur) return;
-      void detachAppFromSession(s, cur.app_id).then((ok) => { if (ok) toast(`「${cur.title}」을(를) 이 세션에서 뗐어요 — 앱의 데이터는 그대로 남아요.`); });
+      void detachAppFromSession(s, cur.app_id).then((ok) => { if (ok) toast(`「${cur.title}」을(를) 이 세션에서 뺐습니다. 앱의 데이터는 그대로 남습니다.`); });
     },
   };
 }
@@ -459,19 +458,19 @@ export async function openEditPolicyDialog(app: { id: string; title: string; edi
     if (mode === 'members' && !chosen.size && !(await confirmEmpty())) return;
     try {
       await api('/api/ui/apps/' + encodeURIComponent(app.id) + '/edit-policy', { method: 'POST', body: JSON.stringify({ mode, members: [...chosen] }) });
-      toast(mode === 'all' ? `「${app.title}」은(는) 이제 구성원 누구나 고칠 수 있어요.` : `「${app.title}」은(는) 이제 지정한 ${chosen.size}명(과 관리자)만 고칠 수 있어요.`);
+      toast(mode === 'all' ? `「${app.title}」은(는) 이제 구성원 누구나 고칠 수 있습니다.` : `「${app.title}」은(는) 이제 지정한 ${chosen.size}명(과 관리자)만 고칠 수 있습니다.`);
       close(); onSaved?.();
-    } catch (e: any) { toast('저장하지 못했어요 — ' + (e && e.message ? e.message : e), true); }
+    } catch (e: any) { toast('저장하지 못했습니다. ' + (e && e.message ? e.message : e), true); }
   })() }, el('span', { text: '저장' }));
-  const confirmEmpty = async (): Promise<boolean> => { toast('한 명 이상 고르거나 «구성원 전원»을 고르세요 — 비워 두면 관리자만 고칠 수 있어요.', true); return false; };
+  const confirmEmpty = async (): Promise<boolean> => { toast('한 명 이상 고르거나 [구성원 전원]을 고르세요. 비워 두면 관리자만 고칠 수 있습니다.', true); return false; };
   const box = el('div', { class: 'pn-modal pn-editpol', role: 'dialog', 'aria-label': app.title + ' 고칠 수 있는 사람' },
     el('div', { class: 'pn-modal-h' },
       el('h2', { text: `「${app.title}」 고칠 수 있는 사람` }),
       el('button', { class: 'pn-modal-x', type: 'button', 'aria-label': '닫기', onclick: () => close() }, pnIcon('x', 'pn-i sm'))),
     el('div', { class: 'pn-modal-b' },
-      el('p', { class: 'pn-fine', text: '앱은 이 워크스페이스가 마음에 안 드는 곳을 바로 고쳐 쓰는 것이에요. 고친다 = 세션에서 앱을 다시 저장(app_save)하는 것. 쓰는 것(열기·붙이기)은 이 설정과 상관없이 누구나 할 수 있어요.' }),
-      radio('all', '구성원 전원', '기본값 — 누구나 이 앱을 고칠 수 있어요.'),
-      radio('members', '지정한 사람만', '아래에서 고른 사람과 관리자만 고칠 수 있어요.'),
+      el('p', { class: 'pn-fine', text: '앱은 이 워크스페이스가 마음에 안 드는 곳을 바로 고쳐 쓰는 것입니다. 고친다 = 세션에서 앱을 다시 저장(app_save)하는 것. 쓰는 것(열기·붙이기)은 이 설정과 상관없이 누구나 할 수 있습니다.' }),
+      radio('all', '구성원 전원', '기본값입니다. 누구나 이 앱을 고칠 수 있습니다.'),
+      radio('members', '지정한 사람만', '아래에서 고른 사람과 관리자만 고칠 수 있습니다.'),
       list),
     el('div', { class: 'pn-modal-f' }, el('span', { class: 'pn-fine ell', text: app.id }), save));
   back.onclick = () => close();
@@ -484,7 +483,7 @@ export async function openEditPolicyDialog(app: { id: string; title: string; edi
     .filter((m: any) => m && m.kind === 'human' && m.state !== 'inactive')
     .map((m: any) => ({ id: String(m.id), name: String(m.display_name || m.id) }))
     .filter((m: { id: string }) => m.id);
-  if (!people.length) { list.replaceChildren(el('p', { class: 'pn-fine', text: '구성원 목록을 불러오지 못했어요.' })); return; }
+  if (!people.length) { list.replaceChildren(el('p', { class: 'pn-fine', text: '구성원 목록을 불러오지 못했습니다.' })); return; }
   list.replaceChildren(...people.map((p) => {
     const cb = el('input', { type: 'checkbox', value: p.id }) as HTMLInputElement;
     cb.checked = chosen.has(p.id);

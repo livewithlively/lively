@@ -75,7 +75,7 @@ export function byField(v: ByView | null, dutyId: number | null): ByField | null
   let chosen: By | null = v.duties.find((d) => d.id === Number(dutyId))?.chosen ?? null;
   const base = v.workspace ?? 'account', off = v.use.state === 'none' || v.use.state === 'unknown';
   const sel = el('select', { class: 'dst-in', ...(hasScope('admin') ? {} : { disabled: true }) },
-    el('option', { value: '', text: `워크스페이스 설정 따르기 — 지금은 ${BY_LABEL[base]}` }),
+    el('option', { value: '', text: `워크스페이스 설정 따르기(지금은 ${BY_LABEL[base]})` }),
     el('option', { value: 'lively', text: BY_LABEL.lively, ...(off && chosen !== 'lively' ? { disabled: true } : {}) }), el('option', { value: 'account', text: BY_LABEL.account })) as HTMLSelectElement;
   sel.value = chosen ?? '';
   sel.addEventListener('change', async () => {
@@ -88,6 +88,6 @@ export function byField(v: ByView | null, dutyId: number | null): ByField | null
       if (value() === chosen) return;
       //  업무는 이미 저장됐다. «실패» 라고만 하면 아무것도 안 바뀐 줄 안다.
       try { await setBy(value(), duty); chosen = value(); }
-      catch (e) { throw new Error(`업무는 저장했지만 «누가 증류하나» 는 바꾸지 못했습니다. ${(e as Error).message}`); }
+      catch (e) { throw new Error(`업무는 저장했지만 [누가 증류하나]는 바꾸지 못했습니다. ${(e as Error).message}`); }
     } };
 }

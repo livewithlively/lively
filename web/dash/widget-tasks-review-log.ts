@@ -12,6 +12,8 @@ import { api, el, errorNote, personName, relTime } from '../core.js';
 import { activityDetailView, activityHasDetail } from '../activity-view.js';
 // 작업 로그 전체 보기 팝업 = 회사 활동 피드 재사용.
 import { companyTimelineSection, pjvOpenProjectModal } from '../projects.js';
+import { pjvTaskMenuRows } from '../projects/detail-task-actions.js';   // #6565 — 태스크 메뉴 한 벌(보드와 같다)
+import { bindCtx } from '../v2/ctx-registry.js';
 import { pjvOpenTaskModal } from '../taskmodal.js'; // #1232 '내 할 일' 행 클릭 = 태스크 모달(#810) — 대시보드를 떠나지 않는다
 import { dashLogType, dashSaveLogType, dashSaveTaskFilter, dashTaskFilterDefault } from './prefs.js';
 import { dashTaskStatusControl } from './status.js';
@@ -105,6 +107,7 @@ async function fillMyTasks(zone) {
     }
     // 행 클릭 = 태스크 모달(#810). href 를 남겨 ⌘/Ctrl/중클릭·새 탭은 딥링크로 열리게.
     const row = el('a', { class: 'dash-projrow2', href: '#/projects2/t/' + t.id }, cell);
+    bindCtx(row, () => ({ title: String(t.name || ''), sub: '태스크', rows: pjvTaskMenuRows(t.project_id, t, { open: () => pjvOpenTaskModal(Number(t.id), reload), reload }) }));
     row.addEventListener('click', (e: any) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();

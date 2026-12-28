@@ -16,6 +16,7 @@ import { openWikiPeek, reanchorWikiPeek, renderWikiDraft, setWikiPeekList } from
 import { renderCategorySurface } from './wiki-category.js';
 import { reviewQueuePanel } from './review.js';   // #837 검토 큐 — 관리탭에서 이관(지식의 대기열이니 집은 WIKI)
 import { renderClassificationReview } from './classifications.js';   // #1102 분류 검토 대기 — 분류기 제안 확정/재분류/반려
+import { touchText } from './lib/touch-only.js';
 
 // ── 라우터 진입 — sub ∈ { ''|new|pinned|sources|review|기타(구 URL — 무시) } ──
 async function renderWiki(view, sub, params) {
@@ -149,7 +150,7 @@ async function renderFilterList(box: HTMLElement, ctx: any) {
   const uncat = f.category === KN_UNCAT && !f.indexed;
   const title = f.indexed ? '인덱스' : (f.q ? '검색' : uncat ? '미분류' : '전체 지식');
   const hint = f.indexed ? '매 대화 첫머리에 항상 깔리는 핀 문서'
-    : (f.q ? '제목·본문 일치(정확 검색) — 의미로 찾으려면 ⌘K'
+    : (f.q ? touchText('제목과 본문에서 같은 글자를 찾았습니다. 비슷한 뜻도 찾으려면 위쪽 검색을 쓰세요', '제목과 본문에서 같은 글자를 찾았습니다. 비슷한 뜻도 찾으려면 ⌘K를 누르세요')
       : uncat ? '카테고리가 없어 소환(recall)에 안 잡히는 지식 — 문서를 열어 분류를 지정하세요' : '');
   const cat = f.category ? ctx.findCat(f.category) : null;
   const names = entries.map((e) => e.name);
@@ -171,14 +172,14 @@ async function renderFilterList(box: HTMLElement, ctx: any) {
   const body = el('div', { class: 'wk-board-body' });
   const cols = wkDocCols({ category: !cat || uncat, catName: (e) => e.category_name || '' });
   if (!entries.length) {
-    body.append(wkEmpty(f.q ? '일치하는 문서가 없어요 — ⌘K 의미검색으로 시도해 보세요.' : '문서가 없습니다.'));
+    body.append(wkEmpty(f.q ? touchText('일치하는 문서가 없습니다. 위쪽 검색에서 비슷한 뜻으로 찾아보세요.', '일치하는 문서가 없습니다. ⌘K를 눌러 비슷한 뜻으로 찾아보세요.') : '문서가 없습니다.'));
   } else if (f.q) {
-    body.append(wkTableGroup('검색 결과', entries, { cols, open: openDoc, count: entries.length }));
+    body.append(wkTableGroup('검색 결과', entries, { cols, open: openDoc, after: ctx.repaint, count: entries.length }));
   } else {
     // 날짜 묶음 = 표의 그룹(프로젝트 표의 상태 그룹 자리). 접을 수 있고 건수는 남는다.
     const byDay: Array<[string, any[]]> = [];
     for (const e of entries) { const day = wkDayLabel(e.updated_at); const last = byDay[byDay.length - 1]; if (last && last[0] === day) last[1].push(e); else byDay.push([day, [e]]); }
-    for (const [day, list] of byDay) body.append(wkTableGroup(day, list, { cols, open: openDoc }));
+    for (const [day, list] of byDay) body.append(wkTableGroup(day, list, { cols, open: openDoc, after: ctx.repaint }));
   }
   box.replaceChildren(el('div', { class: 'wk-home wk-board-pad' }, el('div', { class: 'card pjv-listboard wk-board' }, header, body)));
 }
@@ -216,7 +217,7 @@ async function renderWikiTrash(view) {
           renderWikiTrash(view);
         } catch (err) {
           (restoreBtn as any).disabled = false;
-          toast('복원 실패 — ' + err.message, true);
+          toast('되돌리지 못했습니다. ' + err.message, true);
         }
       };
       return restoreBtn;
@@ -248,7 +249,7 @@ async function renderSources(view, params?: URLSearchParams) {
   const hash = src ? '#/sources/' + encodeURIComponent(src) : '#/sources' + (p.toString() ? '?' + p.toString() : '');
   try { (window.top || window).location.hash = hash; } catch (_) { location.hash = hash; }
   view.replaceChildren(el('div', { class: 'wk-plainpad' },
-    el('p', { class: 'empty', text: '자료는 「자료」 앱으로 옮겼습니다. 그리로 보내 드릴게요.' })));
+    el('p', { class: 'empty', text: '자료는 「자료」 앱으로 옮겼습니다. 「자료」 앱을 엽니다.' })));
 }
 
 export { renderWiki, renderWikiTrash };

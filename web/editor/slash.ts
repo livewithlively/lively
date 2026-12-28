@@ -40,7 +40,7 @@ export function createSlash(ctx: EditorCtx) {
       const cur = blockData(b);
       toToggleBlock(b, String(cur.text !== undefined ? cur.text : (cur.summary || '')));
     } },
-    { k: 'columns', ic: '⫴', label: '2열 컬럼', hint: '블록을 나란히 — 드래그로도 생성', kw: 'columns column 컬럼 열 나란히 레이아웃 layout 분할', apply: (b) => {
+    { k: 'columns', ic: '⫴', label: '2열 컬럼', hint: '블록을 나란히 놓기. 끌어서도 만들 수 있습니다', kw: 'columns column 컬럼 열 나란히 레이아웃 layout 분할', apply: (b) => {
       const cur = blockData(b);
       const hasText = String(cur.text !== undefined ? cur.text : (cur.summary || '')).trim();
       const nb = makeBlock({ type: 'columns', cols: [[hasText ? cur : { type: 'p', text: '' }], [{ type: 'p', text: '' }]] });

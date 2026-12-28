@@ -140,7 +140,7 @@ export async function renderStart(view: any) {
 
   let d: any;
   try { d = await api('/api/ui/me/onboarding'); }
-  catch (e: any) { slot.replaceChildren(el('p', { class: 'admin-hint', text: '현황을 불러오지 못했습니다 — ' + e.message })); return; }
+  catch (e: any) { slot.replaceChildren(el('p', { class: 'admin-hint', text: '현황을 불러오지 못했습니다. ' + e.message })); return; }
   const items: any[] = (d.status && d.status.items) || [];
   const byKey: Record<string, any> = {};
   for (const it of items) byKey[it.key] = it;

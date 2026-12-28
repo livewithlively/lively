@@ -15,7 +15,7 @@ export type VaultField = (typeof VAULT_FIELDS)[number];
 //  화면(ui/app.ts POLICY_LABEL) · 데스크톱 저장 창과 같은 말.
 /** 한 사람이 볼 수 있는 칸(내 것 + 공유 그룹 것) 수의 한도 — 서버 길 · 컴퓨터 보관 메타 · AI 저장 부탁이 같이 쓴다. */
 export const MAX_ITEMS = 2000;
-export const AI_POLICY_LABEL: Record<AiPolicy, string> = { always: "바로 넣기", ask: "매번 묻기", never: "쓰지 않음" };
+export const AI_POLICY_LABEL: Record<AiPolicy, string> = { always: "바로 입력", ask: "매번 묻기", never: "쓰지 않음" };
 export const FIELD_LABEL: Record<VaultField, string> = { username: "아이디", password: "비밀번호", otp: "일회용 번호" };
 
 /** 고칠 것 — undefined 는 그대로, null 은 비운다(값 칸). */
@@ -116,6 +116,26 @@ export function normalizeGroupInput(raw: unknown, me: string, creating: boolean)
     if (ids.length > MAX_GROUP_MEMBERS) throw bad(`한 그룹에는 ${MAX_GROUP_MEMBERS}명까지 넣습니다`);
     out.members = ids;
   }
+  return out;
+}
+
+/** 계정에 붙이는 사람 — member:<구성원 id> · name:<적은 이름>. 화면(ui/people.ts)과 같은 꼴 · 같은 한도(scripts/vault-sites.test.mjs 가 맞춰 본다). */
+export const MAX_PEOPLE = 8;
+export const MAX_PERSON_NAME = 40;
+export function normalizePeople(v: unknown): string[] {
+  if (!Array.isArray(v)) throw bad("people 은 사람 목록입니다");
+  const out: string[] = [];
+  for (const x of v) {
+    if (typeof x !== "string") throw bad("people 은 사람 목록입니다");
+    const m = /^(member|name):([\s\S]*)$/.exec(x);
+    const val = m ? m[2].trim() : "";
+    if (!m || !val) throw bad("사람을 읽지 못했습니다. 다시 골라 주세요");
+    if (m[1] === "member" && !/^[A-Za-z0-9._@-]{1,128}$/.test(val)) throw bad("구성원 id 모양이 맞지 않습니다");
+    if (m[1] === "name" && [...val].length > MAX_PERSON_NAME) throw bad(`이름은 ${MAX_PERSON_NAME}자까지입니다`);
+    if (/[\u0000-\u001f\u007f]/.test(val)) throw bad("이름에 줄바꿈은 넣을 수 없습니다");
+    if (!out.includes(`${m[1]}:${val}`)) out.push(`${m[1]}:${val}`);
+  }
+  if (out.length > MAX_PEOPLE) throw bad(`한 계정에는 ${MAX_PEOPLE}명까지 붙입니다`);
   return out;
 }
 

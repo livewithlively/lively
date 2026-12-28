@@ -33,7 +33,7 @@ function pickBody(o: ProjPickOpts, done: () => void): { input: HTMLInputElement;
   async function pick(pid: number | null): Promise<void> {
     if (busy) return;
     busy = true;
-    note.textContent = pid ? '붙이는 중…' : '떼는 중…';
+    note.textContent = pid ? '붙이는 중…' : '빼는 중…';
     const ok = await o.onPick(pid).catch(() => false);
     if (ok) { done(); return; }
     busy = false;
@@ -55,8 +55,8 @@ function pickBody(o: ProjPickOpts, done: () => void): { input: HTMLInputElement;
         ic(ICONS[projGlyph(15)]), el('span', { class: 'n', text: r.proj.name }),
         el('span', { class: 'm' }, el('span', { class: 'mono', text: '#' + r.proj.id }), r.done ? el('span', { class: 'v2-pjpick-done', text: '완료' }) : null, cur ? el('span', { class: 'v2-pjpick-cur', text: '✓ 지금' }) : null)));
     }
-    if (hits.length > LIMIT) kids.push(el('p', { class: 'v2-fine', text: `외 ${hits.length - LIMIT}개 — 더 좁혀 검색하세요.` }));
-    if (!kids.length) kids.push(el('p', { class: 'v2-fine', text: '조건에 맞는 프로젝트가 없어요.' }));
+    if (hits.length > LIMIT) kids.push(el('p', { class: 'v2-fine', text: `${hits.length - LIMIT}개가 더 있습니다. 검색어를 더 적어 보세요.` }));
+    if (!kids.length) kids.push(el('p', { class: 'v2-fine', text: '조건에 맞는 프로젝트가 없습니다.' }));
     listEl.replaceChildren(...kids);
   };
   input.oninput = render;
@@ -100,7 +100,7 @@ export function openProjPickModal(o: ProjPickOpts & { sessionName: string; curre
     el('div', { class: 'v2-pjmove-fact' }, el('span', { class: 'k', text: k }), typeof v === 'string' ? el('span', { class: 'v', text: v }) : v);
   const where = o.currentId
     ? el('span', { class: 'v' }, el('span', { text: o.currentName || '이름 없는 프로젝트' }), el('span', { class: 'mono', text: ' #' + o.currentId }))
-    : '어느 프로젝트에도 붙어 있지 않아요';
+    : '어느 프로젝트에도 연결되지 않았습니다';
   const box = el('div', { class: 'ov-box v2-pjmove', role: 'dialog', 'aria-modal': 'true', 'aria-label': '세션 옮기기' },
     el('div', { class: 'ov-head' }, el('h3', { text: '세션 옮기기' }),
       el('button', { class: 'v2-def-x', type: 'button', 'aria-label': '닫기', text: '✕', onclick: () => close() })),

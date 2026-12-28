@@ -149,7 +149,7 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
     [false, false, false], "H15 ★ 이미 가져갔거나 · 새 부탁이 떠 있거나 · 기다리는 호출이 있으면 깨우지 않는다");
   ok(/if \(!handoffByHuman\(r\)\) return;/.test(op) && op.indexOf("if (!handoffByHuman(r)) return;") < op.indexOf("handoffAnswers.set(t.key, ans)"), "H16 ★ 사람의 답이 아니면 적지도 깨우지도 않는다");
   ok(/handoffShouldWake\(\{ stillMine, newRequestUp: !!t\.handoff, waiters: handoffWaiters\.get\(t\.key\) \?\? 0 \}\)/.test(op), "H16 ★ 깨우기 직전에 새 부탁 · 기다리는 호출을 다시 본다");
-  ok(/toast\(HANDOFF_WAKE_FAIL\)/.test(op) && /전하지 못했어요/.test(HANDOFF_WAKE_FAIL) && !/[A-Za-z]{3,}/.test(HANDOFF_WAKE_FAIL.replace("AI", "")), "H17 못 넣으면 사람에게 한국어로 알린다");
+  ok(/toast\(HANDOFF_WAKE_FAIL\)/.test(op) && /전하지 못했습니다/.test(HANDOFF_WAKE_FAIL) && !/[A-Za-z]{3,}/.test(HANDOFF_WAKE_FAIL.replace("AI", "")), "H17 못 넣으면 사람에게 한국어로 알린다");
   const tabsSrc = readFileSync(join(root, "web/v2/browser-tabs.ts"), "utf8");
   const ans = tabsSrc.slice(tabsSrc.indexOf("export function answerHandoff("), tabsSrc.indexOf("export function cancelHandoff("));
   ok(/\{ done: true, byHuman: true \}/.test(ans) && /\{ done: false, declined: true, byHuman: true, \.\.\.told \}/.test(ans), "H18 ★ 사람이 누른 답에만 byHuman 이 붙는다(answerHandoff — [못 해요] 는 까닭을 덧붙인다)");

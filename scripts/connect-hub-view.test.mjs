@@ -93,11 +93,11 @@ const IN = (o = {}) => ({ ai: [], apps: [], repos: [], dbs: [], canDb: false, ..
 const AI = [{ key: "claude", label: "Claude", loggedIn: true }, { key: "codex", label: "ChatGPT", loggedIn: false }, { key: "cursor", label: "Cursor", loggedIn: null }];
 const APPS = [
   { app: "slack", label: "Slack", bucket: "on", word: "모으는 중" },
-  { app: "notion", label: "Notion", bucket: "off", word: "바로 연결할 수 있어요" },
-  { app: "github", label: "GitHub", bucket: "soon", word: "먼저 준비가 필요해요" },
-  { app: "google", label: "Google", bucket: "half", word: "하나만 더 하면 돼요" },
-  { app: "linear", label: "Linear", bucket: "off", word: "바로 연결할 수 있어요" },
-  { app: "figma", label: "Figma", bucket: "err", word: "상태를 불러오지 못했어요" },
+  { app: "notion", label: "Notion", bucket: "off", word: "바로 연결할 수 있습니다" },
+  { app: "github", label: "GitHub", bucket: "soon", word: "먼저 준비가 필요합니다" },
+  { app: "google", label: "Google", bucket: "half", word: "하나만 더 하면 됩니다" },
+  { app: "linear", label: "Linear", bucket: "off", word: "바로 연결할 수 있습니다" },
+  { app: "figma", label: "Figma", bucket: "err", word: "상태를 불러오지 못했습니다" },
   { app: "clickup", label: "ClickUp", bucket: "on", word: "모으는 중" },
 ];
 const REPOS = ["https://github.com/acme/web.git", "git@gitlab.com:acme/api.git", "https://git.acme.test/ops/infra.git", ""];
@@ -120,7 +120,7 @@ t("O1 ★ 앱 줄의 차례 — 손볼 것 → 연결됨 → 연결 전 → 준�
   const g = need().hubTiles(IN({ apps: APPS }));
   assert.deepEqual(g.apps.map((x) => x.pane), ["google", "slack", "clickup", "notion", "linear", "figma"]);
   assert.deepEqual(g.apps.map((x) => x.tone), ["half", "on", "on", "off", "off", "err"]);
-  assert.deepEqual(g.apps[0], { key: "app:google", kind: "app", icon: "google", label: "Google", word: "하나만 더 하면 돼요", tone: "half", pane: "google", linked: false });
+  assert.deepEqual(g.apps[0], { key: "app:google", kind: "app", icon: "google", label: "Google", word: "하나만 더 하면 됩니다", tone: "half", pane: "google", linked: false });
   assert.equal(APPS[0].app, "slack", "받은 목록을 고쳐 쓴다");
 });
 t("O2 ★ 앱이 없거나 하나뿐이면 그대로다", () => {
@@ -319,9 +319,9 @@ t("GS1 · GS2 ★ 매니지드의 지금 꼴 — AI 계정 길(지메일)은 지
     ["google-drive", "구글 드라이브", ["app:preparing"], 0, []],
     ["google-calendar", "구글 캘린더", ["app:preparing"], 0, []],
   ]);
-  //  줄 말 — 지메일은 Claude 로 연결돼 있고, 드라이브 · 캘린더는 라이블리 앱이 준비 중이다(지메일의 연결을 빌려 «연결됨» 이라 하지 않는다).
+  //  줄 말 — 지메일은 Claude로 연결돼 있고, 드라이브 · 캘린더는 라이블리 앱이 준비 중이다(지메일의 연결을 빌려 «연결됨» 이라 하지 않는다).
   assert.deepEqual(rows.map((r) => [RV.rowView(r).word, RV.rowView(r).bucket]), [
-    ["Claude 커넥터로 연결됨", "on"], ["라이블리가 준비하고 있어요", "soon"], ["라이블리가 준비하고 있어요", "soon"]]);
+    ["Claude 커넥터로 연결됨", "on"], ["라이블리가 준비하고 있습니다", "soon"], ["라이블리가 준비하고 있습니다", "soon"]]);
 });
 t("GS3 ★ 캘린더는 모으지 않는다 — 앱 길이 모으는 중 · 수집 설정 · 멈춤이어도 캘린더 줄은 «연결됨» (드라이브 · 지메일은 그대로)", () => {
   const on = split(GG([APPR("collecting"), CLG("connect")], { app_ready: true, recommended: 0, blocked_before: [] }));
@@ -352,7 +352,7 @@ t("GS4 ★ 못 읽음 · 길 없음 · 권하는 길 없음 · 막힌 길 자리
   //  앱 길이 없는 구글(Claude 지메일만) — 드라이브 · 캘린더는 이을 길이 없다고 말한다(지메일의 길을 빌리지 않는다).
   const aiOnly = split(GG([CLG("connect")], { recommended: 0, blocked_before: [] }));
   assert.deepEqual(shape(aiOnly).slice(1), [["google-drive", "구글 드라이브", [], null, []], ["google-calendar", "구글 캘린더", [], null, []]]);
-  assert.deepEqual(aiOnly.slice(1).map((r) => RV.rowView(r).word), ["연결할 길이 없어요", "연결할 길이 없어요"]);
+  assert.deepEqual(aiOnly.slice(1).map((r) => RV.rowView(r).word), ["연결할 방법이 없습니다", "연결할 방법이 없습니다"]);
   //  권하는 길을 모르면(null) 남은 첫 길이다.
   assert.deepEqual(split(GG([APPR("preparing"), CLG("connect")], { recommended: null, blocked_before: [] })).map((r) => r.recommended), [0, 0, 0]);
   //  ★ 앱 길이 AI 길 뒤에 있으면 자리를 옮긴다 — 드라이브 · 캘린더의 권하는 길은 남은 길 안의 자리(0)이지 원래 자리(1)가 아니다.
@@ -401,7 +401,7 @@ t("GS6 ★ 상세가 말하는 줄 — 앱 상세는 주인 줄(app:<상세>)이
     const d = v.detailTile(tiles, "google", row);
     assert.equal(d && d.key, "app:google", `${row} 로 연 구글 상세가 지메일 줄이 아닌 줄을 말한다`);
   }
-  //  그 줄이 AI 계정 길을 가진 줄이다 — 상세의 [ChatGPT 로 연결] 이 이 줄로 잇고, 끝도 이 줄의 길로 잰다.
+  //  그 줄이 AI 계정 길을 가진 줄이다 — 상세의 [ChatGPT로 연결] 이 이 줄로 잇고, 끝도 이 줄의 길로 잰다.
   assert.deepEqual(Object.keys(v.detailTile(tiles, "google", "app:google-calendar").aiRoutes ?? {}).sort(), ["chatgpt", "claude"]);
   assert.equal(v.planSay(v.appViaItem(v.detailTile(tiles, "google", "app:google-calendar"), "chatgpt")).split(".")[0], "라이블리 liv-connect 스킬로 지메일을 ChatGPT 로 연결해 줘");
   //  주인 줄이 없는 상세 — 누른 줄, 없으면 그 상세의 첫 줄(종전 그대로).
@@ -615,11 +615,11 @@ t("LK8 대조 — Claude 길 연결됨은 종전대로 끝이다 · ChatGPT 길�
   assert.equal(f(LKA([R("app", "collecting"), G("connected")])), true);
   assert.equal(f(LKA([R("app", "preparing"), R("ai", "connect"), G("connect")])), false);
 });
-//  YV 상세의 [ChatGPT 로 연결] 이 연결 도우미에게 넣는 말 — 앱 이름과 «ChatGPT 로» 를 함께 싣는다(앱 스킬의 «길 고르기» 가 그 말로 길을 고른다).
+//  YV 상세의 [ChatGPT로 연결] 이 연결 도우미에게 넣는 말 — 앱 이름과 «ChatGPT 로» 를 함께 싣는다(앱 스킬의 «길 고르기» 가 그 말로 길을 고른다).
 //   YV1 ★ 앱 이름 + ChatGPT + 종전의 «브라우저를 직접 조작» 꼬리 · 받침에 맞는 조사(구글을 · 지라를)
 //   YV2 ★ 대조 — 종전 말(connectSay · planSay)은 한 글자도 바뀌지 않고 ChatGPT 가 들어가지 않는다
 //   YV3 경계 — 빈 이름이면 앱을 정하지 않은 말
-t("YV1 ★ [ChatGPT 로 연결] 의 말 — 앱 이름 · «ChatGPT 로» · 브라우저 꼬리", () => {
+t("YV1 ★ [ChatGPT로 연결] 의 말 — 앱 이름 · «ChatGPT 로» · 브라우저 꼬리", () => {
   const HOW = "옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
   assert.equal(need().connectSayVia("구글", "chatgpt"), "라이블리 liv-connect 스킬로 구글을 ChatGPT 로 연결해 줘. " + HOW);
   assert.equal(need().connectSayVia("  지라 ", "chatgpt"), "라이블리 liv-connect 스킬로 지라를 ChatGPT 로 연결해 줘. " + HOW);
@@ -688,7 +688,7 @@ t("LK5 linked 를 안 주면 연결됨 묶음(on)인지로 본다", () => {
 const GH = (bucket, word, linked) => ({ app: "github", label: "깃허브", bucket, word, ...(linked == null ? {} : { linked }) });
 const GL = (bucket, word, linked) => ({ app: "gitlab", label: "깃랩", bucket, word, ...(linked == null ? {} : { linked }) });
 t("CA1 ★ 깃허브 · 깃랩은 코드 저장소에만 선다 — 앱 상태가 있으면 그 줄이 앱 줄(세션에 맡긴다 · 상세는 그 앱), 다른 Git 저장소는 처음 설정에서 등록 줄 그대로", () => {
-  const g = need().hubTiles(IN({ apps: [APPS[0], GH("off", "아직 연결 전", false), GL("off", "아직 연결 전 — 개인 토큰으로 연결해요", false)], repos: [] }));
+  const g = need().hubTiles(IN({ apps: [APPS[0], GH("off", "아직 연결 전", false), GL("off", "아직 연결하지 않았습니다. 개인 토큰으로 연결합니다", false)], repos: [] }));
   assert.deepEqual(g.apps.map((x) => x.key), ["app:slack"], "★ 외부 앱 묶음에 깃허브 · 깃랩이 또 선다");
   assert.deepEqual(g.code.map((x) => [x.key, x.kind, x.pane, x.tone, x.linked]), [
     ["code:github", "app", "github", "off", false], ["code:gitlab", "app", "gitlab", "off", false], ["code:other", "data", "_git", "off", undefined]]);
@@ -746,7 +746,7 @@ t("PK2 ★ 고를 수 없다 — 연결됨 · 연결 끝난 확인 필요 · 준
 const DBT = (id, o) => ({ key: "db:" + id, kind: "data", icon: id, label: id, word: "연결 전", tone: "off", pane: "_db", ...o });
 t("PK3 ★ 연결 전 데이터베이스 줄은 고를 수 있다 — 연결됨 · 못 읽음 · 다른 Git 저장소 줄은 아니다 · 얼굴은 체크칸", () => {
   assert.deepEqual([DBT("mysql"), DBT("neon", { tone: "unknown" })].map((x) => need().pickable(x)), [true, true]);
-  assert.deepEqual([DBT("postgres", { tone: "on", word: "1곳 연결됨" }), DBT("_", { tone: "err", word: "상태를 불러오지 못했어요" }), tile({ kind: "data", tone: "off", pane: "_git" })].map((x) => need().pickable(x)), [false, false, false]);
+  assert.deepEqual([DBT("postgres", { tone: "on", word: "1곳 연결됨" }), DBT("_", { tone: "err", word: "상태를 불러오지 못했습니다" }), tile({ kind: "data", tone: "off", pane: "_git" })].map((x) => need().pickable(x)), [false, false, false]);
   assert.deepEqual(need().tileFace(DBT("mysql"), { run: null, picked: false }), { state: "pick", mark: "check", sub: "연결 전", act: "" });
   assert.equal(need().tileFace(DBT("mysql"), { run: null, picked: true }).state, "sel");
   assert.equal(need().tileFace(DBT("postgres", { tone: "on", word: "1곳 연결됨" }), { run: null, picked: false }).mark, "ok");
@@ -1127,6 +1127,11 @@ t("DR11 ★ 평소 브라우저로 여는 슬랙의 허용 주소는 이메일 �
   const back = new URL(o.searchParams.get("redir"), "https://slack.com"), want = Object.fromEntries(new URLSearchParams(q));
   assert.equal(back.origin + back.pathname, "https://slack.com/oauth", "★ [열기] 가 슬랙 오류로 끝나는 주소다");
   assert.deepEqual(Object.fromEntries(back.searchParams), { ...want, granular_bot_scope: "1", single_channel: "0", install_redirect: "", tracked: "1", user_default: "0", team: "", original_team: "" }, "★ 로그인 뒤 돌아갈 허용 주소의 값이 다르다");
+  //  슬랙은 [열기] 를 누르면 redir 을 풀어 selected_team_id 를 끼워 넣고, 풀 수 없으면 그대로 쓴다. 허용 화면은 모르는 값이 붙으면 «결함이 있습니다» 다(원준 2026-12-25).
+  const opened = (signin) => { const r = new URL(signin).searchParams.get("redir"); try { const x = new URL(decodeURIComponent(r), "https://slack.com"); x.searchParams.set("selected_team_id", "T1"); return x.pathname + x.search; } catch { return r; } };
+  assert.ok(opened("https://slack.com/signin?redir=" + encodeURIComponent("/oauth?client_id=1")).includes("selected_team_id=T1"), "흉내가 슬랙의 규칙과 다르다");
+  const landed = new URL(opened(o.href), "https://acme.slack.com");
+  assert.deepEqual([landed.pathname, landed.search], ["/oauth", back.search], "★ [열기] 를 누르면 허용 화면에 모르는 값이 붙는다");
   for (const u of ["https://app.lvly.io/oauth/slack-agent/start?state=s&gw=https%3A%2F%2Fws.app.lvly.io", "https://slack.com/signin?redir=%2Foauth", "http://slack.com/oauth/v2/authorize" + q, "https://slack.com.evil.example/oauth/v2/authorize" + q, "https://evil.example/oauth/v2/authorize" + q, "not a url", ""])
     assert.equal(f(u), u, `그대로 둘 주소를 바꿨다: ${u}`);
 });
@@ -1253,12 +1258,12 @@ t("K1 ★ 넘기는 열쇠 — 앱 키 꼴만 · 소문자 · 겹치지 않게 �
   assert.deepEqual(need().takeKeys("a".repeat(40) + "," + "b".repeat(41)), ["a".repeat(40)]);
 });
 t("K2b ★ 내가 꺼 둔 앱의 칸(#5999) — 아랫줄이 «내가 꺼 두었어요» · 고르는 칸이 아니다 · 다른 말은 그대로", () => {
-  const off = tile({ tone: "soon", word: "내가 꺼 둔 길이에요 — 다시 켜면 이어서 모아요" });
-  assert.deepEqual(need().tileFace(off, { run: null, picked: false }), { state: "off", mark: null, sub: "내가 꺼 두었어요", act: "" }, "★ 칸만 보고도 내가 끈 것임을 안다(종전: «라이블리가 준비하고 있어요»)");
+  const off = tile({ tone: "soon", word: "꺼 둔 연결 방법입니다. 다시 켜면 계속 모읍니다" });
+  assert.deepEqual(need().tileFace(off, { run: null, picked: false }), { state: "off", mark: null, sub: "내가 꺼 두었어요", act: "" }, "★ 칸만 보고도 내가 끈 것임을 안다(종전: «라이블리가 준비하고 있습니다»)");
   assert.equal(need().pickable(off), false, "★ 내가 꺼 둔 앱을 연결 차례에 올리지 않는다");
   assert.equal(need().needsFix(off), false, "손볼 것으로 세지 않는다");
-  assert.equal(need().tileFace(tile({ tone: "soon", word: "라이블리가 준비하고 있어요" }), { run: null, picked: false }).sub, "라이블리가 준비하고 있어요", "다른 말은 그대로");
-  assert.deepEqual(["내가 꺼 둔 길이에요", "내가 꺼 둔 길이에요 — 다시 켜면 이어서 모아요", "연결 전", "", null].map((w) => need().restWord(w)), ["내가 꺼 두었어요", "내가 꺼 두었어요", "연결 전", "", ""]);
+  assert.equal(need().tileFace(tile({ tone: "soon", word: "라이블리가 준비하고 있습니다" }), { run: null, picked: false }).sub, "라이블리가 준비하고 있습니다", "다른 말은 그대로");
+  assert.deepEqual(["꺼 둔 연결 방법입니다", "꺼 둔 연결 방법입니다. 다시 켜면 계속 모읍니다", "연결 전", "", null].map((w) => need().restWord(w)), ["내가 꺼 두었어요", "내가 꺼 두었어요", "연결 전", "", ""]);
   //  목록 줄(rowView)이 내는 말이 이 줄임에 걸린다 — 말이 바뀌면 칸이 긴 말을 그대로 싣는다.
   assert.ok(RV, "connect-routes-view 를 불러오지 못했다");
   const row = RV.rowView({ app: "google", label: "구글", app_ready: false, routes: [{ kind: "app", state: "preparing" }, { kind: "ai", state: "off", off_reason: "member", ai_app: "gmail" }], recommended: 0 });
@@ -1392,7 +1397,7 @@ t("MS1 ★ 연결 전용 앱도 다른 앱처럼 고를 수 있고, 선택한 �
 //  ── #6531 연결 전용 앱(아웃룩 · 원드라이브)도 함께 고른다 · 계정은 하나면 묻지 않고, 둘이면 그 앱의 차례에서 묻는다 ──
 const MSR = (claude, chatgpt) => ({ aiRoutes: { ...(claude ? { claude: { state: claude, connectionOnly: true } } : {}), ...(chatgpt ? { chatgpt: { state: chatgpt, connectionOnly: true } } : {}) } });
 const MSA = (claude, codex) => [{ icon: "claude", tone: claude ? "on" : "off" }, { icon: "codex", tone: codex ? "on" : "off" }];
-const MSI = (o = {}) => ({ app: "outlook", label: "아웃룩", bucket: "off", word: "Claude 에 앱을 연결해 둘 수 있어요", linked: false, ai: "claude", ...MSR("connect", "connect"), ...o });
+const MSI = (o = {}) => ({ app: "outlook", label: "아웃룩", bucket: "off", word: "Claude에 앱을 연결해 둘 수 있습니다", linked: false, ai: "claude", ...MSR("connect", "connect"), ...o });
 const MSAI = (claude, codex) => [{ key: "claude", label: "Claude", loggedIn: claude, central: claude }, { key: "codex", label: "ChatGPT", loggedIn: codex, central: codex }];
 t("MS2 ★ 어느 계정으로 이을까 — 고를 것이 하나면 묻지 않는다(Claude 만 · ChatGPT 만 연결) · 둘이면 차례에서 묻는다", () => {
   const p = need().connectorPick;
@@ -1561,7 +1566,7 @@ t("LN6 까닭 한 줄 — 까닭마다 다르고, 어려운 말이 없다", () =
   const all = [R({ why: "app" }), R({ why: "app", pc: true }), R({ why: "soon", ends: "2026-12-20" }), R({ why: "soon" }), R({ why: "ended", ends: "2026-12-12" }), R({ why: "ended" }), R({ why: "distill" }), R({ why: "pc" }), R({ why: "again" }), R({}), need().seatReason("Claude")];
   assert.equal(new Set(all).size, all.length, "같은 말이 있다");
   for (const s of all) assert.doesNotMatch(s, /서버|중앙|세션|토큰|undefined|NaN/, s);
-  assert.match(all[2], /12월 20일에 끝나요/); assert.match(all[3], /곧 끝나요/); assert.match(all[4], /12월 12일에 끝나서 .*멈췄어요/); assert.doesNotMatch(all[5], /월/);
+  assert.match(all[2], /12월 20일에 끝나요/); assert.match(all[3], /곧 끝나요/); assert.match(all[4], /12월 12일에 만료되어 .*멈췄어요/); assert.doesNotMatch(all[5], /월/);
   //  ChatGPT 로는 아직 모으지 않는다(routeCollects) — «모은다» 고 말하지 않는다. 켜지면 그 함수 하나로 Claude 와 같은 말이 된다.
   const G = (o) => need().loginReason("ChatGPT", { ai: "codex", ...o });
   const gpt = [G({ why: "app" }), G({ why: "app", pc: true }), G({ why: "soon", ends: "2026-12-20" }), G({ why: "ended" }), G({ why: "pc" }), G({})];
@@ -1736,12 +1741,39 @@ t("TL5 ★ 로그인은 하나면 된다 — 끝나면 남은 로그인을, 전�
   assert.deepEqual(S([], ["login:claude", "login:codex"]), { skip: ["agent:slack"], blocked: true }, "★ AI 로그인이 없는데 AI 팀원 칸을 맡긴다");
   assert.deepEqual(S([], ["login:claude", "login:codex", "agent:slack"]), { skip: [], blocked: false }, "이미 건너뛴 칸을 다시 알리지 않는다");
   assert.deepEqual(S(["login:claude", "agent:slack"], ["login:codex"]), { skip: [], blocked: false });
+  //  슬랙 차례에서 [이전] 으로 고르기를 다시 열어 다른 AI 를 눌렀다 — 그 로그인 화면이 저절로 닫히면 안 된다.
+  const K = (done, skipped, keep) => TV().teamLandingSkips(plan, new Set(done), new Set(skipped), keep);
+  assert.deepEqual(K(["login:claude"], [], "login:codex"), { skip: [], blocked: false }, "★ 다시 고른 로그인을 건너뛴다");
+  assert.deepEqual(K(["login:claude"], [], ""), { skip: ["login:codex"], blocked: false }, "다시 고르지 않았으면 종전대로 건너뛴다");
   //  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 종전 차례의 로그인 둘을 건드리지 않는다.
   const old = [{ key: "app:slack", kind: "app" }, { key: "login:claude", kind: "login" }, { key: "login:codex", kind: "login" }, { key: "app:google", kind: "app" }];
   assert.deepEqual(TV().teamLandingSkips(old, new Set(["login:claude"]), new Set()), { skip: [], blocked: false }, "★ 종전 차례의 로그인 칸을 건너뛰었다");
   assert.deepEqual(TV().teamLandingSkips(old, new Set(), new Set(["login:claude", "login:codex"])), { skip: [], blocked: false });
   //  로그인 칸이 없는 팀 랜딩 차례(AI 가 이미 로그인됨)
   assert.deepEqual(TV().teamLandingSkips([{ key: "agent:slack", kind: "agent" }], new Set(), new Set()), { skip: [], blocked: false });
+});
+//  ── (#6783) 가입하며 슬랙에 앱을 먼저 추가한 사람 — 서버가 slack_app.signup 으로 알린다 ──
+//   줄(목록)이 아직 옛 값이어도 슬랙 칸이 없다 / signup 이라는 말만 있고 설치 전이면 종전 칸 / 순서 판정은 차례에서 읽는다(저장된 차례도 같다)
+t("TL5S ★ 가입하며 앱을 추가했으면 슬랙 칸이 서지 않는다 — AI 로그인 → 슬랙 AI 팀원", () => {
+  const P = (app, ai, slack) => tlKeys(TV().teamLandingPlan({ ...TL_ON, slack_app: app }, ai, slack, { directOk: true }));
+  const late = TL_SLACK({ own: { linked: false, direct: true } });
+  assert.deepEqual(P({ installed: true, signup: true }, TL_AI(), late), ["login:claude", "login:codex", "agent:slack"], "★ 앱을 이미 추가한 사람에게 또 추가하라고 한다");
+  assert.deepEqual(P({ installed: true, signup: true }, TL_AI({ claude: { central: true } }), late), ["agent:slack"]);
+  for (const app of [{ installed: false, signup: true }, { signup: true }, { installed: true }, { installed: true, signup: "yes" }, undefined]) {
+    assert.deepEqual(P(app, TL_AI(), late), ["login:claude", "login:codex", "app:slack:direct", "agent:slack"], `★ 종전 차례가 바뀌었다 — ${JSON.stringify(app)}`);
+  }
+});
+t("TL5T ★ 슬랙이 먼저 끝난 차례인가 — 로그인 칸은 있고 슬랙 칸은 없다", () => {
+  const f = TV().teamSlackFirst;
+  assert.equal(typeof f, "function", "teamSlackFirst 가 없다");
+  const L = { key: "login:claude", kind: "login" }, S = { key: "app:slack", kind: "app" }, A = { key: "agent:slack", kind: "agent" }, N = { key: "app:notion", kind: "app" };
+  assert.deepEqual([[L, A], [L, S, A], [S, A], [A], [L, A, N], [A, L, N], [L, S], [L], []].map((p) => f(p)), [true, false, false, false, true, false, false, false, false]);
+  assert.equal(f([L, A, S]), true, "리브 칸 뒤의 슬랙은 도구의 칸이다");
+  //  로그인 칸이 없는 차례 — 이미 로그인했거나, 다 끝난 뒤(입사 카드) 화면을 새로 열었다. 서버의 말을 리브 칸에 달아 같은 순서를 지킨다.
+  const both = { installed: true, signup: true }, done = { ...TL_ON, done: true, mine: true };
+  assert.equal(f(TV().teamLandingPlan({ ...TL_ON, slack_app: both }, TL_AI({ claude: { central: true } }), TL_SLACK(), { directOk: true })), true, "★ 이미 로그인한 사람의 순서가 뒤집힌다");
+  assert.equal(f(TV().teamEndPlan({ ...done, slack_app: both }, false)), true, "★ 입사 카드에서 새로 열면 순서가 뒤집힌다");
+  for (const app of [{ installed: true }, { signup: true }, undefined]) assert.equal(f(TV().teamEndPlan({ ...done, slack_app: app }, false)), false, JSON.stringify(app));
 });
 t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   const it = TV().teamLandingPlan(TL_ON, TL_AI({ claude: { central: true } }), null, { directOk: true })[0];
@@ -1753,7 +1785,7 @@ t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   assert.equal(TV().TEAM_AGENT_ITEM_KEY, "agent:slack");
   //  창 본체 — 처음 설정 · 데스크톱 앱에서만 묻고, 못 읽으면 그대로 둔다.
   const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
-  assert.match(hub, /if \(onb && firstRun && drive && !picked\.size\) void teamLandingStart\(\);/, "첫 화면의 문");
+  assert.match(hub, /if \(onb && firstRun && drive && !picked\.size\) void teamLandingStart\(\)\.finally\(/, "첫 화면의 문");
   assert.match(hub, /try \{ view = await api\('\/api\/ui\/me\/team-onboarding'\); \} catch \(_\) \{ return; \}/, "못 읽으면 종전 화면 그대로");
 });
 

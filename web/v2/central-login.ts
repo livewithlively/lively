@@ -111,24 +111,24 @@ export type CentralChoice = 'login' | 'alt' | null;
 export function centralLoginCopy(label: string, alt: string | null, pc?: string, inside = false): { title: string; msg: string; line: string; login: string; alt: string | null } {
   //  (#6707) 내 컴퓨터의 격리 실행 — 라이블리에 연결한 계정을 빌려 쓴다(#6745).
   if (inside) return {
-    title: `${label} 로그인이 한 번 필요해요`,
-    msg: `격리 실행은 라이블리에 연결한 ${label} 계정으로 일해요. 한 번 로그인하면 격리 실행과 중앙 컴퓨터에서 함께 써요.`,
-    line: '이 컴퓨터에 해 둔 로그인은 그대로예요. 로그인을 마치면 쓰던 글로 돌아와요.',
+    title: `${label} 로그인이 한 번 필요합니다`,
+    msg: `이 컴퓨터의 분리된 공간에서는 라이블리에 연결한 ${label} 계정으로 일합니다. 한 번 로그인하면 중앙 컴퓨터에서도 함께 씁니다.`,
+    line: '이 컴퓨터에 해 둔 로그인은 그대로입니다. 로그인을 마치면 쓰던 글로 돌아옵니다.',
     login: '로그인',
     alt,
   };
   if (pc) return {
-    title: `${pc}에서 ${label} 로그인이 필요해요`,
+    title: `${pc}에서 ${label} 로그인이 필요합니다`,
     //  (원준 2026-12-18 «가져오기에서 … 카드로 이동해요 ~ 돌아와요 → ‹PC›에서 Claude에 로그인해주세요») 할 일 하나만 말한다.
     msg: `${pc}에서 ${label}에 로그인해주세요.`,
-    line: '쓰던 글은 이 자리에 그대로 남아 있어요.',
+    line: '쓰던 글은 여기에 그대로 남아 있습니다.',
     login: '가져오기에서 로그인',
     alt: null,
   };
   return {
-    title: `중앙 컴퓨터에 ${label} 로그인이 필요해요`,
-    msg: `이 세션은 중앙 컴퓨터에서 열려요. 중앙 컴퓨터에서 ${aiObj(label)} 쓰려면 ${label} 계정을 한 번 연결해야 해요.`,
-    line: '내 컴퓨터의 로그인은 그대로예요. 로그인을 마치면 쓰던 글로 돌아와요.',
+    title: `중앙 컴퓨터에 ${label} 로그인이 필요합니다`,
+    msg: `이 세션은 중앙 컴퓨터에서 열립니다. 중앙 컴퓨터에서 ${aiObj(label)} 쓰려면 ${label} 계정을 한 번 연결해야 합니다.`,
+    line: '내 컴퓨터의 로그인은 그대로입니다. 로그인을 마치면 쓰던 글로 돌아옵니다.',
     login: '중앙 컴퓨터에 로그인',
     alt: alt ? `🖥 ${alt} 에서 열기` : null,
   };
@@ -184,7 +184,7 @@ export function backPlace(back: string | null | undefined): string {
  */
 export function loginDoneCopy(label: string, o: { pc?: string | null; back?: string | null }): { title: string; msg: string; ok: string } {
   return {
-    title: o.pc ? `${o.pc}에서 ${label} 로그인을 마쳤어요` : `중앙 컴퓨터에 ${label} 로그인을 마쳤어요`,
+    title: o.pc ? `${o.pc}에서 ${label} 로그인을 마쳤습니다` : `중앙 컴퓨터에 ${label} 로그인을 마쳤습니다`,
     msg: `${backPlace(o.back)}으로 돌아갑니다.`,
     ok: '확인',
   };

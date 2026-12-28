@@ -122,7 +122,7 @@ const keyList = (x: unknown): string[] | null => (Array.isArray(x) && x.length <
 function planItemOf(x: unknown): PlanItem | null {
   if (!isObj(x) || !isKey(x.key) || !isStr(x.kind) || !STEP_KINDS.has(x.kind) || !isStr(x.label, TEXT_MAX) || !isStr(x.icon)) return null;
   if ((x.from !== undefined && !isStr(x.from)) || (x.way !== undefined && x.way !== 'direct') || (x.ai !== undefined && !isStr(x.ai))) return null;
-  if (!optBool(x.pc) || !optBool(x.again) || !optBool(x.checkOnly) || !optBool(x.connectionOnly) || !optBool(x.askVia) || !optBool(x.ownRoute)) return null;
+  if (!optBool(x.pc) || !optBool(x.again) || !optBool(x.checkOnly) || !optBool(x.connectionOnly) || !optBool(x.askVia) || !optBool(x.ownRoute) || !optBool(x.slackFirst)) return null;
   if (x.via !== undefined && !(isObj(x.via) && isStr(x.via.provider) && PROVIDERS.has(x.via.provider) && isKey(x.via.tileKey))) return null;
   return x as unknown as PlanItem;
 }

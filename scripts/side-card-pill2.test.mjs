@@ -64,7 +64,7 @@ ok(/sideDown = null;\s*\/\/[^\n]*\n\s*if \(!shown\(\)\) return;/.test(read("web/
 ok(/e\.isPrimary/.test(dn) && /if \(sideDown && sideDown\.id === e\.pointerId\) sideDown = null;/.test(dn), "N14b 두 번째 손가락 · 다른 손가락의 취소는 세지 않는다");
 ok(/const keep = t instanceof Element && !!t\.closest\('\[data-card-keep\]'\);/.test(dn) && /!keep \?/.test(dn), "N13 세션에 글을 넣는 단추(data-card-keep)는 접지 않는다");
 const tasks = code(read("web/v2/panes-tasks.ts"));
-ok(/pj-act take', type: 'button', 'data-card-keep': ''/.test(tasks) && /pj-act put', type: 'button', 'data-card-keep': ''/.test(tasks), "N13b [이 세션에 넣기] · [본문 넣기] 에 data-card-keep");
+ok(/pj-act take', type: 'button', 'data-card-keep': ''/.test(tasks) && /pj-act put', type: 'button', 'data-card-keep': ''/.test(tasks), "N13b [이 세션에 추가] · [입력칸에 추가] 에 data-card-keep");
 const si = code(read("web/v2/sess-input.ts"));
 ok(/export const SESSION_INPUT_EVENT = 'lively:session-input';/.test(si) && !/^import /m.test(si), "N12a 세션 입력 알림 이름은 잎 모듈(import 0)에");
 const chat = code(read("web/session-chat.ts"));

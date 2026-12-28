@@ -28,7 +28,7 @@ export function mountHubNow(host: HTMLElement, ctx: HubCtx): void {
   const done = tasks.filter((t) => t.status === 'done').length;
   const prog = cell('prog', '진행',
     el('div', { class: 'h3-nc-v' }, ...(tasks.length ? [ring(done / tasks.length, 40, 5), num(Math.round((done / tasks.length) * 100), '%')] : [num('—')])),
-    el('div', { class: 'h3-nc-s', text: tasks.length ? '태스크 ' + done + ' / ' + tasks.length : '아직 태스크가 없어요' }));
+    el('div', { class: 'h3-nc-s', text: tasks.length ? '태스크 ' + done + ' / ' + tasks.length : '아직 태스크가 없습니다' }));
   asBtn(prog, '태스크 열기', () => ctx.openTool('tasks'));
 
   // ② 내 차례 · ③ 지금 — 세션이 와야 선다
@@ -42,7 +42,7 @@ export function mountHubNow(host: HTMLElement, ctx: HubCtx): void {
     const items = myTurnItems(rows.filter((x) => !x.past), tasks, ctx.meId);
     const list = el('div', { class: 'h3-turn-l' });
     for (const it of items.slice(0, 2)) {
-      const b = el('button', { class: 'h3-turn-i ' + it.kind, type: 'button', title: it.kind === 'session' ? '답하러 가기 — ' + it.label : '태스크 열기 — ' + it.label },
+      const b = el('button', { class: 'h3-turn-i ' + it.kind, type: 'button', title: it.kind === 'session' ? '답하러 가기: ' + it.label : '태스크 열기: ' + it.label },
         el('i', { 'aria-hidden': 'true' }), el('span', { text: it.label }), el('em', { text: it.kind === 'session' ? '답하기' : '열기' }));
       b.onclick = () => { if (it.kind === 'session') enterSession(it.ref); else if (o.openTask) o.openTask(Number(it.ref.id)); else ctx.openTool('tasks'); };
       list.append(b);
@@ -52,7 +52,7 @@ export function mountHubNow(host: HTMLElement, ctx: HubCtx): void {
       items.length
         ? el('div', { class: 'h3-nc-v' }, num(items.length, '건'))
         : el('div', { class: 'h3-nc-v' }, num('0', '건')),
-      items.length ? list : el('div', { class: 'h3-nc-s', text: '기다리는 일이 없어요' }));
+      items.length ? list : el('div', { class: 'h3-nc-s', text: '기다리는 일이 없습니다' }));
 
     // 지금
     const busy = rows.filter((x) => x.key === 'busy');
@@ -63,7 +63,7 @@ export function mountHubNow(host: HTMLElement, ctx: HubCtx): void {
     live.classList.toggle('on', busy.length > 0);
     live.replaceChildren(el('div', { class: 'h3-nc-k' }, busy.length ? el('i', { class: 'h3-pulse', 'aria-hidden': 'true' }) : null, '지금'),
       el('div', { class: 'h3-nc-v' }, num(busy.length ? busy.length : open.length, '세션'), owners.length ? faces : null),
-      el('div', { class: 'h3-nc-s', text: busy.length ? '작업 중 — ' + String(busy[0].s.label || '') : open.length ? '열려 있어요 · 도는 것은 없어요' : '도는 세션이 없어요' }));
+      el('div', { class: 'h3-nc-s', text: busy.length ? '작업 중: ' + String(busy[0].s.label || '') : open.length ? '세션은 열려 있지만 실행 중인 작업은 없습니다' : '실행 중인 세션이 없습니다' }));
     asBtn(live, '세션 열기', () => ctx.openTool('sessions'));
   }).catch(() => { /* 세션을 못 받아도 띠는 선다 */ });
 }

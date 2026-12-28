@@ -15,6 +15,7 @@ import { dashListStatusDefs } from './status.js';
 import { dashProjFolderIcon, dashStarIcon } from './icons.js';
 import { dashPopover } from './chrome.js';
 import type { ProjCtx } from './widget-projects.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 리스트별 필터 팝오버(#1236 고도화) — 이름 + 상태(리스트 커스텀 상태 어휘)·담당·우선순위·태그·마감.
 //  세션 위젯 필터(#1098)와 같은 다중선택 문법: '전체' 행(=이 축 안 거름) + 체크 행 + 다른 축만 적용한 개수.
@@ -115,7 +116,7 @@ function projListAddCard(ctx: ProjCtx) {
   const card = el('div', { class: 'pjv-ov-card dash-ov-addcard', role: 'button', tabindex: '0', title: '리스트 추가·불러오기' });
   const showBtn = () => card.replaceChildren(el('span', { class: 'dash-ov-add-plus', text: '+' }), el('span', { class: 'dash-ov-add-lbl', text: '리스트' }));
   const showInput = () => {
-    const input: any = el('input', { class: 'dash-ov-add-input', type: 'text', placeholder: '리스트 찾기 · Enter로 새로 만들기', 'aria-label': '리스트 이름 검색 또는 새 리스트 이름' });
+    const input: any = el('input', { class: 'dash-ov-add-input', type: 'text', placeholder: touchText('리스트 찾기 또는 새 리스트 이름', '리스트 찾기 또는 새 이름을 적고 Enter'), 'aria-label': '리스트 이름 검색 또는 새 리스트 이름' });
     let panel: any = null; let closePop: any = null;
     let opts: any[] = [];   // 제안 항목 [{ id, run() }] — 마지막 항목은 항상 '새로 만들기'
     let active = -1;        // 활성 제안(-1 = 없음 → Enter 는 새로 만들기)

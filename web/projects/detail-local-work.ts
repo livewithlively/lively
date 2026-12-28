@@ -11,7 +11,7 @@ import { overlayBox } from '../learn.js';
 //  로컬에서 만들어 준다(renderLocalWorkCommand) — work.mjs 가 공유폴더 pull·레포·.lively 마커·실행까지 자동.
 function openLocalWorkModal(id, p, opts?) {
   const form = el('div', { class: 'proj-settings lw' });
-  const back = overlayBox('💻 내 컴퓨터에서 작업 — ' + p.name, form);
+  const back = overlayBox('💻 내 컴퓨터에서 작업: ' + p.name, form);
   const box = back.querySelector('.ov-box'); if (box) box.classList.add('ov-box-wide');
   const inputStyle = 'width:100%;padding:6px 8px;font:inherit;box-sizing:border-box';
   const block = (title, hint, ...controls) => el('section', { class: 'ps-block' },
@@ -34,7 +34,7 @@ function openLocalWorkModal(id, p, opts?) {
   const modelBlock = block('모델', '비우면 하네스 기본 모델.', modelSel);
   const autoChk = el('input', { type: 'checkbox' });
   if (opts) autoChk.checked = !!opts.autoApprove;   // '클로드로 실행' 기본값 선주입
-  const autoText = el('span', { text: '권한 확인 건너뛰기 — 내 PC에서 실행되니 주의하세요.' });
+  const autoText = el('span', { text: '권한 확인 건너뛰기. 내 컴퓨터에서 묻지 않고 실행하니 주의하세요.' });
   const autoBlock = el('section', { class: 'ps-block' },
     el('h3', { class: 'ps-block-title', text: '자동 승인' }),
     el('label', { style: 'display:flex;gap:8px;align-items:center;cursor:pointer' }, autoChk, autoText));
@@ -48,8 +48,8 @@ function openLocalWorkModal(id, p, opts?) {
     autoBlock.style.display = cat.hasAuto === false ? 'none' : '';
     // 어떤 플래그가 실제로 붙는지 그 하네스 것으로 적는다(카탈로그를 못 읽었으면 플래그 없이 문장만).
     autoText.textContent = cat.autoFlag
-      ? `권한 확인 건너뛰기 (${cat.bin || harnessSel.value} ${cat.autoFlag}) — 내 PC에서 실행되니 주의하세요.`
-      : '권한 확인 건너뛰기 — 내 PC에서 실행되니 주의하세요.';
+      ? `권한 확인 건너뛰기 (${cat.bin || harnessSel.value} ${cat.autoFlag}). 내 컴퓨터에서 묻지 않고 실행하니 주의하세요.`
+      : '권한 확인 건너뛰기. 내 컴퓨터에서 묻지 않고 실행하니 주의하세요.';
     regen();
   };
   harnessSel.addEventListener('change', updateModels);
@@ -66,7 +66,7 @@ function openLocalWorkModal(id, p, opts?) {
   const repoNames = () => Object.keys(cloneUrlByRepo);
   const fillSel = (sel) => {
     const cur = sel.value;
-    sel.replaceChildren(el('option', { value: '', text: '— 코드 저장소 선택 —' }));
+    sel.replaceChildren(el('option', { value: '', text: '코드 저장소 선택' }));
     repoNames().forEach((n) => sel.append(el('option', { value: n, text: n })));
     if (repoNames().includes(cur)) sel.value = cur;
   };
@@ -147,7 +147,7 @@ function openLocalWorkModal(id, p, opts?) {
   }
 
   form.append(
-    el('p', { class: 'ps-block-hint', text: '값을 바꾸면 아래 명령이 자동으로 갱신됩니다. 내 PC 터미널에 붙여넣어 실행하세요 — 한 번 실행하면 공유 폴더·코드 준비·실행까지 자동, 재실행해도 안전(늘 이 명령으로 접속).' }),
+    el('p', { class: 'ps-block-hint', text: '값을 바꾸면 아래 명령이 자동으로 바뀝니다. 내 컴퓨터의 터미널에 붙여넣어 실행하세요. 공유 폴더와 코드를 준비하고 실행까지 자동으로 합니다. 다시 실행해도 됩니다.' }),
     block('AI 코딩 에이전트', '내 PC에서 사용할 하네스를 고르세요.', harnessSel),
     modelBlock, autoBlock,
     block('사용할 레포 (여러 개 가능)', '코드 레포를 선택하고 내 PC 경로를 적으세요. 비개발자는 레포 행을 모두 제거하면 공유 폴더만 받습니다.', reposWrap, el('div', { style: 'margin-top:8px' }, addRepoBtn)),
@@ -163,8 +163,8 @@ function copyText(text) {
       t.value = text; t.style.position = 'fixed'; t.style.top = '-1000px'; t.style.opacity = '0';
       document.body.appendChild(t); t.focus(); t.select();
       const ok = document.execCommand('copy'); document.body.removeChild(t);
-      toast(ok ? '복사됨' : '복사 실패 — 명령을 직접 드래그해 복사하세요', !ok);
-    } catch (_) { toast('복사 실패 — 명령을 직접 드래그해 복사하세요', true); }
+      toast(ok ? '복사됨' : '복사하지 못했습니다. 명령을 직접 선택해 복사하세요', !ok);
+    } catch (_) { toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요', true); }
   };
   try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(() => toast('복사됨'), fallback); return; } } catch (_) { /* */ }
   fallback();
@@ -179,11 +179,11 @@ function renderLocalWorkCommand(wrap, argStr, info) {
   const copyBtn = el('button', { class: 'btn btn-ghost btn-sm', text: '복사' });
   copyBtn.onclick = () => copyText(cmd);
   const notes = ['내 PC 터미널에 붙여넣어 실행하세요 (Mac · Windows 동일).'];
-  if (info && info.repo && !info.hasUrl) notes.push('※ 이 레포는 git 주소 미설정 — --git-url 없음. 입력 경로에 레포가 이미 있어야 함(없으면 관리탭 ▸ 레포(git) 관리에서 git 주소 연결).');
+  if (info && info.repo && !info.hasUrl) notes.push('※ 이 저장소에는 git 주소가 없습니다. 입력한 경로에 저장소가 이미 있어야 합니다. 없으면 관리 탭의 [레포(git) 관리]에서 git 주소를 연결하세요.');
   // #1155 — 종전엔 레포 준비가 실패하면 이 명령으로는 세션을 아예 못 띄웠다. 이제 뜨고, 실패 사실이 세션에도 전달된다.
-  if (info && info.repo) notes.push('※ 레포를 못 가져와도(자격·네트워크 등) 세션은 시작됩니다 — 무엇이 왜 실패했는지 터미널과 AI 세션에 함께 안내되고, 세션 안에서 `lively repo worktree <레포>` 로 복구할 수 있어요.');
-  notes.push("※ 'lively: command not found' 가 나오면 아직 라이블리를 설치하지 않은 거예요 — [사용 가이드 ▸ 내 컴퓨터 연결] 을 먼저 따라 하세요.");
-  notes.push('복사가 안 되면(보안 컨텍스트 아님) 명령을 직접 드래그해 복사하세요.');
+  if (info && info.repo) notes.push('※ 저장소를 가져오지 못해도 세션은 시작됩니다. 가져오지 못한 이유는 터미널과 AI 세션에 표시됩니다. 세션 안에서 `lively repo worktree <저장소>`로 다시 가져올 수 있습니다.');
+  notes.push("※ 'lively: command not found'가 나오면 아직 라이블리를 설치하지 않은 것입니다. [사용 가이드]의 [내 컴퓨터 연결]을 먼저 따라 하세요.");
+  notes.push('복사가 안 되면 명령을 직접 선택해 복사하세요.');
   wrap.replaceChildren(
     el('div', { style: 'margin-top:14px;border-top:1px solid rgba(127,127,127,.18);padding-top:12px' },
       el('h3', { class: 'ps-block-title', text: '내 PC에서 실행' }),

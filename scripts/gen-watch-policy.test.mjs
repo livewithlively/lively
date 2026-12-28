@@ -34,7 +34,7 @@ function makeEl(tag) {
 }
 
 /** 한 시나리오를 격리 실행 — 모듈 상태(MY_GEN·noticedGen·armed)가 다음 판에 새지 않게 매번 새로 import. */
-async function run({ myGen, serverBody, textareaValue, activeTag, openModal }) {
+async function run({ myGen, serverBody, textareaValue, activeTag, openModal, teamSheet }) {
   caseNo++;
   let reloads = 0;
   const body = { children: [], append(...k) { this.children.push(...k); } };
@@ -47,6 +47,7 @@ async function run({ myGen, serverBody, textareaValue, activeTag, openModal }) {
     querySelector(sel) {
       if (sel.includes("script")) return { src: `http://x/ui/app/main.js?v=${myGen}` };
       if (sel.includes("ov-back")) return openModal ? {} : null;
+      if (sel.includes("cnh-sheet")) return teamSheet?.open ? {} : null;
       return null;
     },
     querySelectorAll(sel) { return sel === "textarea" ? textareas : []; },
@@ -109,6 +110,15 @@ for (const [label, opts] of [
   const r = await run({ myGen: OLD, serverBody: auto, textareaValue: "   " });
   assert.equal(r.reloads, 1, "B3: 빈 입력칸까지 '작업 중'으로 보면 auto 박스가 영영 안 갱신된다");
   ok("B3 auto — 빈 입력칸은 막지 않는다");
+}
+
+// ── B4. 팀 온보딩 창 위에는 아무것도 띄우지 않는다(#6783) ───────────────────
+for (const [label, serverBody] of [["notify", notify], ["auto", auto]]) {
+  const teamSheet = { open: true };
+  const r = await run({ myGen: OLD, serverBody, teamSheet });
+  assert.equal(r.reloads, 0, `B4: ${label} — 온보딩 도중에 화면을 다시 실었다`);
+  assert.equal(r.banner, null, `B4: ${label} — 온보딩 창 위에 «새 버전» 알림이 겹쳤다`);
+  ok(`B4 ${label} — 팀 온보딩 창이 떠 있으면 알리지도 싣지도 않는다`);
 }
 
 // ── C. 세대·하위호환 ────────────────────────────────────────────────────────

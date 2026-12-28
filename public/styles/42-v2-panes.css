@@ -626,13 +626,14 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 
 /* 우클릭 메뉴 — 화면 어디서든 그 자리에. */
 .pn-ctx { position: fixed; z-index: 90; min-width: 156px; padding: 4px; display: flex; flex-direction: column;
-  border: 1px solid var(--line-net); border-radius: 10px; background: var(--bg); box-shadow: 0 10px 30px rgba(var(--shadow-ink), .18); }
+  border: 1px solid var(--line-net); border-radius: 10px; background: var(--bg); box-shadow: 0 10px 30px rgba(var(--shadow-ink), .18);
+  max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); overflow: hidden auto; }   /* 항목이 화면보다 길면 메뉴 안에서 굴린다(폴더 고르기) — 12px = ctx-menu.ts MARGIN 위아래 */
 .pn-ctx-i { text-align: left; border: 0; border-radius: 6px; background: none; padding: 6px 9px; font: inherit; font-size: 12.5px; color: var(--ink); cursor: pointer; }
 .pn-ctx-i:hover { background: var(--bg-punch); }
 .pn-ctx-i:disabled { color: var(--muted-3); cursor: default; background: none; }
 .pn-ctx-i.danger { color: var(--danger); }
 .pn-ctx-i.danger:hover { background: var(--danger-bg); }
-.pn-ctx-sep { height: 1px; margin: 4px 6px; background: var(--line-row); }
+.pn-ctx-sep { flex: none; height: 1px; margin: 4px 6px; background: var(--line-row); }
 
 /* ══ 지식 · 할 일 · 개요 · 타임라인 ══════════════════════════════════════════ */
 .pn-knlist { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 14px; display: flex; flex-direction: column; gap: 1px; }

@@ -8,7 +8,7 @@ import { SESSION_OPS } from "./session-ops.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FORK_LABEL_MAX, codexRolloutName, forkCheckFromNodeStat, forkCopyDest, forkInheritsTask, forkInvites, forkLabel, forkPlace, forkRefusal, forkSupported, forkTargetRefusal, sessionForkInput, shouldAskNodeForTranscript, type ForkFacts } from "./session-fork.js";
+import { FORK_LABEL_MAX, codexRolloutName, forkCheckFromNodeStat, forkCopyDest, forkInvites, forkLabel, forkPlace, forkRefusal, forkSupported, forkTargetRefusal, sessionForkInput, shouldAskNodeForTranscript, type ForkFacts } from "./session-fork.js";
 
 const CONV = "0199b1a2-1f3e-7c44-9c2a-3b0f5d6e7a8b";
 const st = (over: Partial<SessionState> = {}): SessionState => ({
@@ -94,13 +94,20 @@ test("F6 노드 세션 — 꺼져 있거나 op 를 선언하지 않았으면 보
   assert.equal(forkRefusal(facts({ me: "yoon", nodeId: "mac", nodeOnline: false }))?.status, 403);
 });
 
-test("F7 태스크 — 같은 프로젝트의 진행 중 태스크만 물려받는다(끝난 일을 복제로 다시 열지 않는다)", () => {
-  assert.equal(forkInheritsTask({ id: 4159, status: "in_progress", project_id: 4135 }, 4135), true);
-  assert.equal(forkInheritsTask({ id: 4159, status: "done", project_id: 4135 }, 4135), false);
-  assert.equal(forkInheritsTask({ id: 4159, status: "todo", project_id: 4135 }, 4135), false);
-  assert.equal(forkInheritsTask({ id: 4159, status: "in_progress", project_id: 9999 }, 4135), false, "다른 프로젝트의 태스크");
-  assert.equal(forkInheritsTask(null, 4135), false);
-  assert.equal(forkInheritsTask({ id: 4159, status: "in_progress", project_id: 4135 }, undefined), false);
+test("F7 프로젝트 복제본은 새 태스크를 만들도록 원본 번호 없이 시작한다", () => {
+  const input = sessionForkInput(st(), CONV);
+  assert.equal(input.projectId, 4135);
+  assert.equal(input.taskId, undefined);
+  assert.equal(input.taskIds, undefined);
+
+  // 입력을 만든 뒤 라우트에서 원본 번호를 다시 넣었던 경우도 막는다.
+  const src = fs.readFileSync(new URL("../../src/terminal/routes.ts", import.meta.url), "utf8");
+  const start = src.indexOf('app.post("/api/ui/terminal/sessions/:id/fork"');
+  const end = src.indexOf("res.json({ ok: true, from: id, session })", start);
+  assert.ok(start >= 0 && end > start);
+  const route = src.slice(start, end);
+  assert.match(route, /launchSession\(user, input,/);
+  assert.doesNotMatch(route, /\btaskIds?\b|inheritSessionTask\(/);
 });
 
 // createSession 은 tmux 를 실제로 띄우는 함수라 여기서 부르지 않는다(실측은 PR 본문 — 두 하네스로 끝까지 돌렸다).

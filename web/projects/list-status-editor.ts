@@ -34,7 +34,7 @@ function pjvListStatusEditor(list, reload) {
   const delDef = (d) => {
     const sameCat = defs.filter((x) => x.category === d.category);
     // Closed 는 비워도 됨(선택), Active·Done 은 최소 1개.
-    if (d.category !== 'closed' && sameCat.length <= 1) { toast('Active·Done 버킷엔 최소 1개 상태가 필요해요', true); return; }
+    if (d.category !== 'closed' && sameCat.length <= 1) { toast('Active·Done 버킷엔 최소 1개 상태가 필요합니다', true); return; }
     defs = defs.filter((x) => x !== d); paint();
   };
   const addDef = (category) => {
@@ -101,9 +101,9 @@ function pjvListStatusEditor(list, reload) {
   const paintRadios = () => radios.replaceChildren(
     radio('inherit', '기본(스페이스) 상태 사용',
       (pjvSpaceDefaultDefs && pjvSpaceDefaultDefs.length)
-        ? ('스페이스 기본 상태 체계를 따름 — ' + pjvSpaceDefaultDefs.map((d) => d.label).join(' · '))
+        ? ('스페이스 기본 상태를 씀: ' + pjvSpaceDefaultDefs.map((d) => d.label).join(' · '))
         : '할 일 · 진행 중 · 완료 (표준 3단계)'),
-    radio('custom', '커스텀 상태 사용', '이 리스트만의 상태 — 버킷 안에 중간 단계를 자유롭게'));
+    radio('custom', '커스텀 상태 사용', '이 리스트에서만 쓰는 상태. 중간 단계를 자유롭게 추가합니다'));
   paintRadios(); paint();
 
   // #729 템플릿 바 — 저장된 템플릿 불러오기(적용) + 현재 구성을 템플릿으로 저장(스페이스 기본 지정 가능).
@@ -119,18 +119,18 @@ function pjvListStatusEditor(list, reload) {
     if (!id) return;
     const t = pjvStatusTemplatesCache.find((x) => Number(x.id) === id);
     const loaded = t ? pjvNormStatusDefs(t.statuses) : [];
-    if (!loaded.length) { toast('빈 템플릿이에요', true); return; }
+    if (!loaded.length) { toast('빈 템플릿입니다', true); return; }
     mode = 'custom';
     defs = loaded.map((d) => ({ key: d.key, label: d.label, color: d.color, category: d.category }));
     paintRadios(); paint();
-    toast('‘' + t.name + '’ 불러옴 — 저장하면 이 리스트에 적용돼요');
+    toast('‘' + t.name + '’ 템플릿을 불러왔습니다. 저장하면 이 리스트에 적용됩니다');
   };
   const saveTmplBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '＋ 템플릿으로 저장',
     onclick: () => pjvSaveStatusTemplate(defs, reload, paintTmpl) });
   const tmplBar = el('div', { class: 'pjv-statused-tmplbar' },
     el('div', { class: 'field-label', text: '템플릿' }),
     el('div', { class: 'pjv-statused-tmplrow' }, tmplSelect, saveTmplBtn),
-    el('div', { class: 'field-hint', text: '스페이스 단위로 상태 체계를 재사용해요. 저장 시 ‘스페이스 기본’으로 지정하면 새 리스트가 자동으로 상속합니다.' }));
+    el('div', { class: 'field-hint', text: '스페이스 단위로 상태 체계를 재사용합니다. 저장 시 ‘스페이스 기본’으로 지정하면 새 리스트가 자동으로 상속합니다.' }));
 
   const saveBtn = el('button', { class: 'btn btn-primary', text: '저장' });
   const cancelBtn = el('button', { class: 'btn btn-ghost', text: '취소', onclick: () => back.remove() });
@@ -144,14 +144,14 @@ function pjvListStatusEditor(list, reload) {
     if (mode === 'custom') {
       for (const d of defs) { if (!String(d.label).trim()) { toast('상태 이름을 모두 입력하세요', true); return; } }
       // Active·Done 은 최소 1개, Closed 는 선택(비워도 됨).
-      for (const cat of PJV_STATUS_CATS) if (cat.key !== 'closed' && !defs.some((d) => d.category === cat.key)) { toast('‘' + cat.label + '’에 상태가 최소 1개 필요해요', true); return; }
+      for (const cat of PJV_STATUS_CATS) if (cat.key !== 'closed' && !defs.some((d) => d.category === cat.key)) { toast('‘' + cat.label + '’에 상태가 최소 1개 필요합니다', true); return; }
       statuses = defs.map((d) => ({ key: d.key, label: String(d.label).trim(), color: d.color, category: d.category }));
     }
     saveBtn.disabled = true;
     try {
       await api('/api/ui/v6/project-lists/' + list.id + '/settings', { method: 'POST', body: JSON.stringify({ settings: { statusMode: mode, statuses } }) });
       back.remove(); toast('상태를 저장했습니다'); if (reload) reload();
-    } catch (e) { toast('저장 실패 — ' + e.message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   return back;
 }
@@ -160,14 +160,14 @@ function pjvListStatusEditor(list, reload) {
 //  스페이스 기본으로 지정하면 inherit(기본 상태 사용) 리스트·새 리스트가 이 스킴을 물려받는다(reload 로 반영).
 function pjvSaveStatusTemplate(defs, reload, refreshSelect) {
   for (const d of defs) if (!String(d.label).trim()) { toast('상태 이름을 모두 입력하세요', true); return; }
-  for (const cat of PJV_STATUS_CATS) if (cat.key !== 'closed' && !defs.some((d) => d.category === cat.key)) { toast('‘' + cat.label + '’에 상태가 최소 1개 필요해요', true); return; }
+  for (const cat of PJV_STATUS_CATS) if (cat.key !== 'closed' && !defs.some((d) => d.category === cat.key)) { toast('‘' + cat.label + '’에 상태가 최소 1개 필요합니다', true); return; }
   const statuses = defs.map((d) => ({ key: d.key, label: String(d.label).trim(), color: d.color, category: d.category }));
   const nameIn = el('input', { type: 'text', placeholder: '템플릿 이름 (예: 개발 표준)', maxlength: '120' });
   const defChk: any = el('input', { type: 'checkbox' });
   const saveBtn = el('button', { class: 'btn btn-primary', text: '저장' });
   const back = overlayBox('상태 템플릿으로 저장',
     el('div', { class: 'field' }, el('label', { class: 'field-label', text: '이름' }), nameIn),
-    el('label', { class: 'pjv-tmpl-defrow' }, defChk, el('span', { text: '스페이스 기본으로 지정 — 새 리스트·기본 상속 리스트가 이 체계를 따름' })),
+    el('label', { class: 'pjv-tmpl-defrow' }, defChk, el('span', { text: '스페이스 기본으로 지정. 새 리스트와 기본 상태를 쓰는 리스트에 적용됩니다' })),
     el('div', { class: 'ov-actions' }, saveBtn, el('button', { class: 'btn btn-ghost', text: '취소', onclick: () => back.remove() })));
   setTimeout(() => nameIn.focus(), 0);
   const go = async () => {
@@ -179,9 +179,9 @@ function pjvSaveStatusTemplate(defs, reload, refreshSelect) {
       await pjvLoadStatusTemplates();
       if (refreshSelect) refreshSelect();
       back.remove();
-      toast(defChk.checked ? '템플릿 저장 + 스페이스 기본으로 지정했어요' : '템플릿을 저장했어요');
+      toast(defChk.checked ? '템플릿 저장 + 스페이스 기본으로 지정했습니다' : '템플릿을 저장했습니다');
       if (defChk.checked && reload) reload(); // 스페이스 기본 변경 → inherit 리스트 재렌더
-    } catch (e) { toast('저장 실패 — ' + e.message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });

@@ -13,6 +13,7 @@ import { clearUnsaved, keepUnsaved } from './unsaved-store.js';   // #4084 — �
 import { autoSaveCore } from '../lib/autosave.js';
 import { pnIcon } from './panes-parts.js';
 import { confirmProjectArchive, trashProjectFlow } from '../session-actions.js';   // #1851 — [보관] 확인창(사이드바 우클릭과 같은 문구)
+import { touchText } from '../lib/touch-only.js';
 
 export interface ProjSettingsOpts {
   id: number;
@@ -55,8 +56,8 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
     if (!v || v === nameSaved) return;
     const prev = nameSaved; nameSaved = v;
     void api('/api/ui/v6/projects/' + id, { method: 'POST', body: JSON.stringify({ name: v }) })
-      .then(() => { p.name = v; toast('이름을 바꿨어요.'); opts.onChanged?.(); })
-      .catch((e: any) => { nameSaved = prev; toast('이름을 바꾸지 못했어요 — ' + (e?.message || e), true); });
+      .then(() => { p.name = v; toast('이름을 바꿨습니다.'); opts.onChanged?.(); })
+      .catch((e: any) => { nameSaved = prev; toast('이름을 바꾸지 못했습니다. ' + (e?.message || e), true); });
   };
   nameIn.addEventListener('blur', flushName);
 
@@ -72,9 +73,9 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
           .then(() => {
             stateRow.querySelectorAll('.pn-set-state').forEach((n) => { n.classList.remove('on'); n.setAttribute('aria-pressed', 'false'); });
             btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true');
-            toast('상태를 바꿨어요.'); opts.onChanged?.();
+            toast('상태를 바꿨습니다.'); opts.onChanged?.();
           })
-          .catch((err: any) => toast('상태를 바꾸지 못했어요 — ' + (err?.message || err), true));
+          .catch((err: any) => toast('상태를 바꾸지 못했습니다. ' + (err?.message || err), true));
       },
     })));
 
@@ -109,8 +110,8 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
       if (st === 'typing') setChip('쓰는 중…');
       else if (st === 'saving') setChip('저장 중…');
       else if (st === 'idle') setChip('');
-      else if (st === 'saved') { setChip('저장했어요.'); window.setTimeout(() => { if (descChip.textContent === '저장했어요.') setChip(''); }, 1600); }
-      else { setChip('저장하지 못했어요.', true); toast('본문을 저장하지 못했어요 — ' + (descErr?.message || descErr), true); }
+      else if (st === 'saved') { setChip('저장했습니다.'); window.setTimeout(() => { if (descChip.textContent === '저장했습니다.') setChip(''); }, 1600); }
+      else { setChip('저장하지 못했습니다.', true); toast('본문을 저장하지 못했습니다. ' + (descErr?.message || descErr), true); }
     },
     onSaved: () => { if (descStashed) { clearUnsaved(id, 'body'); descStashed = false; } opts.onChanged?.(); },
     onFail: (e, live) => {
@@ -119,12 +120,12 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
         // 창은 이미 닫혔다(닫기는 저장을 기다리지 않는다) — 안내할 칸이 없다. **지금 글칸의 글**(live — 보낸 글이 아니다)을
         //  글칸 밖에 남기고 토스트로 알린다: 곁칸 태스크의 [본문]을 열면 그 글을 꺼낼 수 있다.
         descStashed = keepUnsaved(id, 'body', live);
-        toast(descStashed ? '본문을 저장하지 못했어요. 우측 사이드바 태스크의 [본문]을 열면 쓰던 글을 꺼낼 수 있어요.' : '본문을 저장하지 못했어요: ' + ((e as any)?.message || e), true);
+        toast(descStashed ? '본문을 저장하지 못했습니다. 우측 사이드바 태스크의 [본문]을 열면 쓰던 글을 꺼낼 수 있습니다.' : '본문을 저장하지 못했습니다: ' + ((e as any)?.message || e), true);
         return (e as any)?.status === 409 ? 'pause' : 'handled';
       }
       if ((e as any)?.status !== 409) return;                // 일반 실패 — 상태 'failed' 가 칩·토스트로 알린다
       // 다른 곳에서 본문이 바뀌었다 — 같은 저장을 1.2초마다 되풀이하지 않게 멈추고, 사람이 창을 다시 열어 최신에서 잇게 한다.
-      setChip('다른 곳에서 본문이 바뀌었어요 — 쓰던 글을 복사해 두고 이 창을 다시 열어 주세요.', true);
+      setChip('다른 곳에서 본문이 바뀌었습니다. 쓰던 글을 복사해 두고 이 창을 다시 열어 주세요.', true);
       return 'pause';
     },
     delayMs: 1200,
@@ -138,20 +139,20 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
 
   // ── 할 일 ──
   const taskList = el('div', { class: 'pn-set-tasks' });
-  const taskIn = el('input', { class: 'pn-set-tin', type: 'text', placeholder: '할 일을 적고 Enter 를 누르세요.', 'aria-label': '새 할 일' }) as HTMLInputElement;
+  const taskIn = el('input', { class: 'pn-set-tin', type: 'text', enterkeyhint: 'done', placeholder: touchText('할 일을 적고 [완료]를 누르세요.', '할 일을 적고 Enter를 누르세요.'), 'aria-label': '새 할 일' }) as HTMLInputElement;
   taskIn.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || e.isComposing) return;
     const name = taskIn.value.trim();
     if (!name) return;
     taskIn.disabled = true;
     void api('/api/ui/v6/projects/' + id + '/tasks', { method: 'POST', body: JSON.stringify({ name }) })
-      .then(() => { taskIn.value = ''; toast('할 일을 더했어요.'); opts.onChanged?.(); void reload(); })
-      .catch((err: any) => toast('더하지 못했어요 — ' + (err?.message || err), true))
+      .then(() => { taskIn.value = ''; toast('할 일을 추가했습니다.'); opts.onChanged?.(); void reload(); })
+      .catch((err: any) => toast('추가하지 못했습니다. ' + (err?.message || err), true))
       .finally(() => { taskIn.disabled = false; taskIn.focus(); });
   });
 
   function paintTasks(tasks: any[]): void {
-    if (!tasks.length) { taskList.replaceChildren(el('p', { class: 'pn-fine', text: '할 일이 아직 없어요.' })); return; }
+    if (!tasks.length) { taskList.replaceChildren(el('p', { class: 'pn-fine', text: '할 일이 아직 없습니다.' })); return; }
     taskList.replaceChildren(...tasks.map((t) => {
       const isDone = t.status_category === 'done';
       return el('div', { class: 'pn-set-trow' + (isDone ? ' done' : '') },
@@ -161,7 +162,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
           onclick: () => {
             void api('/api/ui/v6/tasks/' + t.id, { method: 'POST', body: JSON.stringify({ status: isDone ? 'todo' : 'done' }) })
               .then(() => { opts.onChanged?.(); void reload(); })
-              .catch((e: any) => toast('바꾸지 못했어요 — ' + (e?.message || e), true));
+              .catch((e: any) => toast('바꾸지 못했습니다. ' + (e?.message || e), true));
           },
         }),
         el('span', { class: 'n ell2', text: t.name || '이름 없는 할 일' }),
@@ -185,27 +186,27 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
   //  도는 세션 수는 셸이 들고 있는 목록이 아니라 상세 응답엔 없으므로 여기선 묻지 않고(0), 사이드바 경로가 그 숫자를 안다.
   //  보내고 나면 창을 닫고 아카이브 화면으로 — 사라진 것이 어디로 갔는지 바로 보여 준다.
   const archived = !!p.archived_at;
-  const archBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: archived ? '보관 해제' : '보관하기',
-    title: archived ? '원래 자리(사이드바·보드)로 되돌립니다' : '사이드바·보드에서 빼고 [지난 세션] ▸ 「보관한 프로젝트」에 둡니다' }) as HTMLButtonElement;
+  const archBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: archived ? '보관 해제' : '보관',
+    title: archived ? '원래 위치(사이드바, 보드)로 되돌립니다' : '사이드바와 보드에서 빼고 [지난 세션]의 [보관한 프로젝트]로 옮깁니다' }) as HTMLButtonElement;
   archBtn.onclick = () => {
     void (async () => {
       if (!archived && !await confirmProjectArchive({ name: String(p.name || ''), liveN: 0 })) return;
       archBtn.disabled = true;
       try {
         await api('/api/ui/v6/projects/' + id + '/archive', { method: 'POST', body: JSON.stringify({ archived: !archived }) });
-        toast(archived ? '보관을 해제했어요 — 원래 자리로 돌아왔어요.' : '보관했어요 — [지난 세션] ▸ 「보관한 프로젝트」에 있어요.');
+        toast(archived ? '보관을 해제했습니다. 원래 위치로 돌아왔습니다.' : '보관했습니다. [지난 세션]의 [보관한 프로젝트]에 있습니다.');
         p.archived_at = archived ? null : new Date().toISOString();
         opts.onChanged?.();
         close();
         if (!archived) location.hash = '#/archive';
-      } catch (e: any) { archBtn.disabled = false; toast((archived ? '보관을 해제하지' : '보관하지') + ' 못했어요 — ' + (e?.message || e), true); }
+      } catch (e: any) { archBtn.disabled = false; toast((archived ? '보관을 해제하지' : '보관하지') + ' 못했습니다. ' + (e?.message || e), true); }
     })();
   };
 
   // ── 삭제 = 휴지통으로(#1851, 원준 2026-08-24) — 창 맨 아래 '위험 구역'(설정 창의 관례). 프로젝트와 그 아래 내 세션이 한 묶음으로
   //  휴지통에 간다(도는 세션은 멈춤). 함께 갈 세션 수·멈출 세션 수는 서버가 세어 준다(#3778 trash-preview) — 어느 입구든 같은 확인창.
-  const trashBtn = el('button', { class: 'btn btn-danger btn-sm', type: 'button', text: '휴지통으로 보내기',
-    title: '프로젝트와 그 안의 내 세션을 함께 휴지통으로 보냅니다 — 휴지통에서 복원할 수 있어요' }) as HTMLButtonElement;
+  const trashBtn = el('button', { class: 'btn btn-danger btn-sm', type: 'button', text: '휴지통으로',
+    title: '프로젝트와 그 안의 내 세션을 함께 휴지통으로 보냅니다. 휴지통에서 복원할 수 있습니다' }) as HTMLButtonElement;
   trashBtn.onclick = () => {
     void (async () => {
       //  #3778 — 확인창의 숫자는 서버가 센다(trashProjectFlow → GET …/trash-preview). 종전엔 liveN:0·othersLive:0 을 박아 넣어
@@ -226,10 +227,10 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
     el('div', { class: 'pn-modal-b' },
       sec('이름', '사이드바·탭에 보이는 이름입니다.', nameIn),
       sec('상태', '프로젝트가 지금 어느 단계인지 알려 줍니다.', stateRow),
-      sec('본문', '무엇을 하는 프로젝트인지 적어 둡니다. 쓰면 저절로 저장되고, 세션과 리브가 이 글을 읽고 일합니다.', desc, el('div', { class: 'pn-set-foot' }, descChip)),
+      sec('본문', '무엇을 하는 프로젝트인지 적어 둡니다. 쓰면 자동으로 저장되고, 세션과 리브가 이 글을 읽고 일합니다.', desc, el('div', { class: 'pn-set-foot' }, descChip)),
       sec('할 일', '큰 덩어리만 적어 두면 충분합니다. 자세한 것은 세션이 만들어 줍니다.', taskIn, taskList),
-      sec('보관', archived ? '지금 보관 중이에요 — [지난 세션] 화면의 「보관한 프로젝트」에 있어요. 해제하면 사이드바·보드에 다시 보입니다.' : '끝났거나 한동안 안 볼 프로젝트는 통째로 치워 둘 수 있어요. 태스크·세션·지식 연결은 그대로 남습니다.', el('div', { class: 'pn-set-foot' }, archBtn)),
-      sec('삭제', '프로젝트를 폴더째 휴지통으로 보냅니다 — 그 안의 내 세션도 함께 가고, 도는 세션은 멈춥니다. 휴지통에서 복원하면 함께 돌아와요.', el('div', { class: 'pn-set-foot' }, trashBtn))),
+      sec('보관', archived ? '지금 보관 중입니다. [지난 세션]의 [보관한 프로젝트]에 있습니다. 해제하면 사이드바와 보드에 다시 보입니다.' : '끝났거나 한동안 보지 않을 프로젝트를 보관할 수 있습니다. 태스크, 세션, 지식 연결은 그대로 남습니다.', el('div', { class: 'pn-set-foot' }, archBtn)),
+      sec('삭제', '프로젝트를 폴더째 휴지통으로 보냅니다. 그 안의 내 세션도 함께 가고, 실행 중인 세션은 멈춥니다. 휴지통에서 복원하면 함께 돌아옵니다.', el('div', { class: 'pn-set-foot' }, trashBtn))),
     el('footer', { class: 'pn-modal-f' },
       el('a', { class: 'btn-text', href: '#/projects2/p/' + id, onclick: () => close(), text: '전체 프로젝트 화면 열기 ↗' }),
       el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '닫기', onclick: close })));

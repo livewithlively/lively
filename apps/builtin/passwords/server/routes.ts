@@ -21,13 +21,13 @@ import type { AppRoute } from "../../../../public/sdk/lively-server.mjs";
 import type { BuiltinRequest } from "../../../../src/apps/builtin-contract.js";
 import { REGISTER_NEEDS_SESSION, requireVaultHuman } from "./gate.js";
 import { lively } from "./lively.js";
-import { MAX_ITEMS, normalizeGroupInput, normalizeItemInput, ownerOfScope, VAULT_FIELDS, type VaultField } from "./plan.js";
+import { MAX_ITEMS, normalizeGroupInput, normalizeItemInput, normalizePeople, ownerOfScope, VAULT_FIELDS, type VaultField } from "./plan.js";
 import { keyIdOf, registerMessage, validPublicKey, verifySig } from "./seal.js";
 import { localMetaVerdict, parseLocalMeta } from "./local.js";
 import { abortPair, ackMail, answerPair, bundlePair, finishPair, mailBehind, offerPair, pairView, postMail, readMail, readPair, startPair, waitingPairsFor } from "./pair.js";
 import {
   addDevice, createGroup, createGroupItem, createItem, deleteEmptyGroup, deleteItem, deviceByKey, editGroup, getGroup, getItem, humanMemberIdsAmong, itemValue, listDevices, listItems,
-  listUses, moveTeamItemsToGroup, otpPeriod, ownerKeysOf, putDeviceItem, revokeDevice, tombstoneItem, tombstonesFor, updateItem, type VaultGroup, type VaultItem,
+  listUses, moveTeamItemsToGroup, otpPeriod, ownerKeysOf, putDeviceItem, revokeDevice, setItemPeople, tombstoneItem, tombstonesFor, updateItem, type VaultGroup, type VaultItem,
 } from "./store.js";
 import { requireVaultOn } from "./switch.js";
 
@@ -149,6 +149,20 @@ post("/items/:id", async (req) => {
   for (const f of VAULT_FIELDS) if (p[f] !== undefined) after[f] = p[f] !== null;
   if (!after.username && !after.password && !after.otp) throw lively.error(400, "아이디 · 비밀번호 · 일회용 번호 씨앗을 모두 비울 수는 없습니다 — 칸을 지우려면 [지우기]");
   return { item: await updateItem(it.id, p, h.member) };
+});
+
+/** 계정에 사람 이름을 붙인다 — 컴퓨터에만 있는 로그인에도 된다(이름표는 값이 아니다). 볼 수 있는 사람은 그대로다. */
+post("/items/:id/people", async (req) => {
+  const h = await human(req);
+  const it = await visibleItem(h.member, String(req.params.id));
+  const people = normalizePeople((req.body as Record<string, unknown> | undefined)?.people);
+  //  새로 붙이는 구성원만 확인한다 — 전에 붙인 사람이 그 뒤 비활성이 됐어도 나머지를 고칠 수 있어야 한다.
+  const added = people.filter((p) => p.startsWith("member:") && !it.people.includes(p)).map((p) => p.slice("member:".length));
+  const known = new Set(added.length ? await humanMemberIdsAmong(added) : []);
+  if (added.some((id) => !known.has(id))) throw lively.error(400, "붙일 수 없는 사람이 있습니다. 목록에서 다시 골라 주세요");
+  const item = await setItemPeople(it.id, people);
+  if (!item) throw lively.error(404, "그런 칸이 없습니다");
+  return { item };
 });
 
 post("/items/:id/delete", async (req) => {

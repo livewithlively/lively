@@ -24,7 +24,7 @@ export function copyButton(getText, label) {
   const b = el('button', { class: 'btn btn-ghost btn-sm', text: label || '복사' });
   b.addEventListener('click', async () => {
     if (await copyText(getText())) toast('복사됨');
-    else toast('복사 실패 — 명령을 직접 선택해 복사하세요', true);
+    else toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요', true);
   });
   return b;
 }

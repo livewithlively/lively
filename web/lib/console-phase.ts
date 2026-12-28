@@ -62,14 +62,14 @@ const n = (v: number): string => v.toLocaleString('ko-KR');
 export function checklistRows(i: CheckInput): CheckRow[] {
   const rows: CheckRow[] = [];
   if (i.projectId > 0) rows.push({ key: 'project', name: '프로젝트', value: `#${i.projectId}${i.descriptionChars ? ` · 본문 ${n(i.descriptionChars)}자` : ' · 본문 없음'}`, st: i.descriptionChars ? 'done' : 'todo', action: i.descriptionChars ? '읽기' : '쓰기' });
-  else rows.push({ key: 'project', name: '프로젝트', value: '붙어 있지 않습니다', st: 'todo', action: '연결' });
+  else rows.push({ key: 'project', name: '프로젝트', value: '연결되지 않았습니다', st: 'todo', action: '연결' });
   if (i.projectId > 0) {
     rows.push(i.prior.length
       ? { key: 'prior', name: '선행 프로젝트', value: i.prior.map((p) => `#${p.id} ${p.name}`).join(' · '), st: 'done', action: '바꾸기' }
-      : { key: 'prior', name: '선행 프로젝트', value: '이어받는 프로젝트가 없습니다', st: 'todo', action: '고르기' });
+      : { key: 'prior', name: '선행 프로젝트', value: '선행 프로젝트가 없습니다', st: 'todo', action: '고르기' });
     rows.push(i.required > 0
-      ? { key: 'knowledge', name: '지식', value: `${i.required}건 넣음`, st: 'done', action: '더' }
-      : { key: 'knowledge', name: '지식', value: i.recommended > 0 ? `추천 ${i.recommended}건 · 아직 안 넣음` : '아직 안 넣음', st: 'todo', action: '고르기' });
+      ? { key: 'knowledge', name: '지식', value: `${i.required}건 추가함`, st: 'done', action: '더' }
+      : { key: 'knowledge', name: '지식', value: i.recommended > 0 ? `추천 ${i.recommended}건 · 아직 추가하지 않음` : '아직 추가하지 않음', st: 'todo', action: '고르기' });
     rows.push(i.rulesLines == null
       ? { key: 'rules', name: '규칙', value: '프로젝트 설정에서 봅니다', st: 'opt', action: '쓰기' }
       : i.rulesLines > 0
@@ -80,7 +80,7 @@ export function checklistRows(i: CheckInput): CheckRow[] {
       : { key: 'repos', name: '레포', value: '코드 일이면 연결합니다', st: 'opt', action: '연결' });
   }
   rows.push(i.attachments > 0
-    ? { key: 'files', name: '자료', value: `${i.attachments}건 넣음`, st: 'done', action: '＋ 넣기' }
+    ? { key: 'files', name: '자료', value: `${i.attachments}건 추가함`, st: 'done', action: '＋ 넣기' }
     : { key: 'files', name: '자료', value: '첫 지시에 붙일 파일이 있으면', st: 'opt', action: '＋ 넣기' });
   if (i.projectId > 0) {
     rows.push(i.task

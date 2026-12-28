@@ -761,7 +761,8 @@ export interface SessionInfo {
   //  프론트는 이 값으로 &node= 를 릴레이한다(입장·삭제·복원 결과 열기).
   // platform(#6314) — 실행 노드 process.platform(win32/darwin/…). 세션 제목이 Windows 에서만 pane 을 빼는 근거.
   //  구 게이트웨이·자리표시자는 생략(화면은 노드 맵으로 채우거나 모를 때는 pane 규칙을 쓴다).
-  node?: { id: string; name: string; online: boolean; platform?: string | null };
+  /** settling — 막 끊겨 곧 다시 붙을 수 있다(#6909). 화면은 이 동안 «끊겼다» 고 하지 않는다. */
+  node?: { id: string; name: string; online: boolean; settling?: true; platform?: string | null };
 }
 export interface PreparedAppSession {
   appId: string;

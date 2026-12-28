@@ -69,6 +69,21 @@ export function entryPage(share: unknown, has: (rel: string) => boolean): string
   return share === "1" && has(SHARE_PAGE) ? SHARE_PAGE : "index.html";
 }
 
+/** 팀 온보딩에서 외부 앱의 [허용] 을 누르고 온 탭의 결과 한 장. */
+export const RELAY_PAGE = "relay.html";
+/** relay.html 에서 결과를 읽고 그리는 코드(web/lib/relay-return.ts 의 빌드 결과)가 들어갈 자리. */
+export const RELAY_CODE_MARK = "/*relay-return*/";
+
+/**
+ * 그 한 장만 줄까 — 팀 온보딩의 결과 주소(`relay_team=1` 과 `<앱>=ok` · `<앱>_error=…`)이고 이 브라우저에 라이블리 로그인이 없을 때.
+ *  전체 화면은 파일 650여 개를 다 받은 뒤에야 같은 한 장을 그린다. 원준 QA 2026-12-28: 스타일 파일이 30초 멈췄다 끊겨 숨겨 둔 로그인 칸이 드러났고,
+ *  [허용] 을 누른 뒤 1분 만에 결과가 나왔다. 로그인된 탭은 이어 갈 길이 더 있어(web/v2/main.ts renderRelayLanding) 종전 화면을 준다.
+ */
+export function relayAlone(query: Record<string, unknown>, cookie: string | undefined): boolean {
+  if (query.relay_team !== "1" || /(?:^|;\s*)lively_sess=/.test(cookie ?? "")) return false;
+  return Object.entries(query).some(([k, v]) => typeof v === "string" && (v === "ok" || /^[a-z_]+_error$/.test(k)));
+}
+
 /** 재계산이 필요한지만 판단하는 값싼 지문(size+mtime). **정답성 근거가 아니다** — 최적화다. */
 export function assetFingerprint(publicDir: string, files: string[]): string {
   let fp = "";

@@ -101,7 +101,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"></head><body>
     const title = dlg ? (dlg.querySelector('h3') || {}).textContent || '' : '';
     const lines = dlg ? Array.from(dlg.querySelectorAll('.ov-confirm-line')).map((x) => x.textContent) : [];
     R.w3_dialog = title.indexOf('디자인') >= 0 && lines.length === 3
-      && lines.some((l) => /이미 가져온 자료는 자료함에 남아요/.test(l)) && lines.some((l) => /다시 연결하고 켜면/.test(l)) && lines.some((l) => /노션에서 지울 수 있어요/.test(l));
+      && lines.some((l) => /이미 가져온 자료는 자료함에 남습니다/.test(l)) && lines.some((l) => /다시 연결하고 켜면/.test(l)) && lines.some((l) => /노션에서 지울 수 있습니다/.test(l));
     if (dlg) Array.from(dlg.querySelectorAll('button')).find((b) => b.textContent === '취소').click();
     await sleep(80);
     R.w3_cancel = posts().length === p0 && !document.querySelector('.ov-confirm') && rowsOf(two).length === 2;

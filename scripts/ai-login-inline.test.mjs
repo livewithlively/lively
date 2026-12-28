@@ -106,7 +106,7 @@ test("★ 주소가 늦어도 화면을 덮지 않는다 — 상한은 «말하�
   assert.match(c, /Date\.now\(\) - startedAt > STALL_MS/, "상한을 실제로 잰다");
   assert.match(c, /saidStall = true; view\.stalled\(\)/, "상한을 넘기면 **알리기만** 한다");
   //  그리고 그 뒤로도 계속 폴링해야 한다 — 조회가 돌아오면 주소는 그때 채워진다.
-  assert.match(c, /view\.stalled\(\)[^]{0,200}setTimeout/, "알린 뒤에도 계속 기다린다");
+  assert.match(c, /view\.stalled\(\)[^]{0,200}again\(/, "알린 뒤에도 계속 기다린다");
 });
 
 test("★ 조회 실패를 화면 지우기로 옮기지 않는다", () => {
@@ -139,7 +139,7 @@ test("★ 시작에 실패해도 던지지 않는다 — 막다른 카드를 만
 
 test("★ #4051 헤드리스 시작이 실패하면 조회하지 않는다 — 구체적 사유를 «시작 중»·«늦네요» 로 덮지 않는다", () => {
   //  리뷰(#4051): 시작 실패(암호화 키 없음 · tmux 없음 · 중계 실패) 뒤에도 폴링하면, 빈 자리의 조회가 그 사유를
-  //   «시작 중» → 30초 뒤 «주소가 늦네요» 로 덮는다. 사람은 엉뚱한 안내를 보고 [다시 시도]만 반복한다.
+  //   «시작 중» → 30초 뒤 «로그인 주소를 아직 받지 못했습니다» 로 덮는다. 사람은 엉뚱한 안내를 보고 [다시 시도]만 반복한다.
   const c = code(SRC);
   const i = c.indexOf("catch (e) {", c.indexOf("${base}/start"));
   assert.ok(i > 0, "시작 실패 자리를 찾았다");
@@ -187,15 +187,15 @@ async function watch(t, { refuse, urlAfterMs = Infinity, forMs }) {
   return { said, asked };
 }
 
-test("★ #6870 시작하지 못한 까닭을 «주소가 늦네요» 로 덮지 않는다", async (t) => {
+test("★ #6870 시작하지 못한 까닭을 «로그인 주소를 아직 받지 못했습니다» 로 덮지 않는다", async (t) => {
   const { said, asked } = await watch(t, { refuse: FULL, forMs: 90_000 });
-  assert.deepEqual(said, [`실패: 여기서 바로 시작하지 못했어요 — ${FULL}`]);
+  assert.deepEqual(said, [`실패: 여기서 바로 시작하지 못했습니다. ${FULL}`]);
   assert.ok(asked > 20, `조회를 멈췄다(${asked}번) — 서버가 시작해 있었으면 주소를 놓친다`);
 });
 
 test("시작 요청이 실패로 돌아왔어도 주소가 오면 보여 준다", async (t) => {
   const { said } = await watch(t, { refuse: "잠깐 끊겼습니다", urlAfterMs: 40_000, forMs: 60_000 });
-  assert.deepEqual(said, ["실패: 여기서 바로 시작하지 못했어요 — 잠깐 끊겼습니다", "주소: https://login.example.test/"]);
+  assert.deepEqual(said, ["실패: 여기서 바로 시작하지 못했습니다. 잠깐 끊겼습니다", "주소: https://login.example.test/"]);
 });
 
 test("30초가 되기 전에는 늦다고 하지 않는다", async (t) => {

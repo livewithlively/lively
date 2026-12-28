@@ -6,7 +6,7 @@ import { listNodes, getNode, type OrgNode } from "../node/store.js";
 import { guestOf, guestWakeable, wakeGuest } from "../node/guest.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
 import { nodeHarnesses, type NodeOp } from "../node/protocol.js";
-import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, memberNode, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionRow, nodeSupports } from "../node/registry.js";
+import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, memberNode, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports } from "../node/registry.js";
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
 import { getSessionState, nodeSessionMapFor, setNodeSessionMap } from "../sessions/session-state.js";
@@ -239,7 +239,7 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
   }
   const running=delivering.get(session);
   if (running) return running;
-  const back=(id:unknown)=>itemsPool.query("UPDATE org_session_outbox SET status='queued',updated_at=now() WHERE id=$1 AND status='sending'",[id]);
+  const back=(id:unknown,why:string|null=null)=>itemsPool.query("UPDATE org_session_outbox SET status='queued',last_error=COALESCE($2,last_error),updated_at=now() WHERE id=$1 AND status='sending'",[id,why]);
   const job=(async()=>{
     const {sendToNode}=await import("../terminal/deliver-prompt.js");
     // 모델·생각 깊이 바꾸기는 중앙 화면에 치는 명령이다. 다른 컴퓨터에서는 말로 전해진다.
@@ -252,6 +252,8 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
         AND NOT EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status='sending') RETURNING id,text`,[session]);
       if (!next) return;
       if (await inputClosed(session)) { await back(next.id); return; } // 옮기려고 멈춘 판이다. 도착하거나 그만두면 다시 깨운다.
+      // 거기서 꺼진 세션이다. 보내면 갔는지 모르는 말로 남아 다시 전하지 않는다. 줄에 두었다가 다시 열 때 전한다(routes.ts 되살리기).
+      if (await nodeSessionGone(place.id,session)) { await back(next.id,"session-gone-restorable"); return; }
       // 보냈는지 모르면 다시 보내지 않는다. 보내기 전에 막힌 것만 줄에 되돌린다.
       const sent=await sendToNode(place.id,session,String(next.text)).then(()=>true as const,(e:Error & {sent?:boolean})=>e);
       const unsent=sent!==true && sent.sent===false;

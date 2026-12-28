@@ -65,3 +65,12 @@ test("SA4 떠 있는 머리줄 · 그 아래 안내 줄은 상태 표시줄 높�
   assert.match(css, /\.sc-wrap > \.sc-wait \{ margin-top: calc\(56px \+ env\(safe-area-inset-top, 0px\)\); \}/, "이어서 여는 중 안내가 머리줄 밑에 가린다");
   assert.match(css, /\.sc-wrap > \.sc-wait\[hidden\] \+ \.sc-liv-askdock:not\(:empty\) \{ margin-top: calc\(56px \+ env\(safe-area-inset-top, 0px\)\); \}/);
 });
+
+test("SA5 터미널 글자는 시계 줄에서만 흐려진다 — 막은 상태 표시줄 높이만큼이고, 머리줄 아래에 깔리며, 누름을 막지 않는다(#6761)", () => {
+  const css = readFileSync(join(root, "public/styles/50-mobile.css"), "utf8");
+  const veil = /\.sc-mode-term::before \{[^}]*\}/.exec(css)?.[0] ?? "";
+  assert.match(veil, /height: max\(env\(safe-area-inset-top, 0px\), var\(--v2-native-safe-top, 0px\)\);/, "막 높이가 상태 표시줄 높이가 아니다");
+  assert.match(veil, /pointer-events: none;/, "막이 터미널 누름을 가로챈다");
+  assert.match(veil, /z-index: 5;/, "막이 머리줄(z 6)보다 위에 있다");
+  assert.match(veil, /background: color-mix\(in srgb, var\(--bg\)/, "시계 색은 앱 테마를 따르는데 막은 다른 색이다");
+});

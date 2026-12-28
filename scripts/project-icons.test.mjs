@@ -6,6 +6,7 @@
 //  사양 · 엣지 표(spec-failfirst):
 //   V1 고른 그림 일곱(projMini · projNone · projNew · sessMove · projGroup · sessNew · board)이 표에 있고 path 가 고른 것과 글자까지 같다
 //   V2 프로젝트 그림(proj)은 5차 3안 그대로다. 쓰지 않게 된 group · folderRows 는 표에 없다
+//   V3 아이폰 앱의 아래 탭(mobile/ios)도 proj 와 같은 path 를 쓴다
 //   R1 크기 규칙(Q2): projGlyph(px) 는 13px 이하에서 작은 과녁(projMini), 14px 이상에서 과녁(proj)
 //   R2 엣지: 모르는 크기(NaN)는 과녁, 0 은 작은 과녁. 경계 값은 PROJ_MINI_MAX_PX = 13 한 곳에 있다
 //   Q1 홈 사이드바 프로젝트 카드 머리: 펼침과 닫힘 모두 과녁, 「프로젝트 없음」 카드는 점선 원
@@ -16,7 +17,7 @@
 //      glyphAt(이름, px) 가 13px 이하 자리에서 projMini 로 바꾼다: 탭 머리(14) · 탭 목록(13) · 칸에 넣기(15) ·
 //      칸 머리와 크게 보기 머리(13) · 빈 화면(26). 독 타일 · ＋ 앱 서랍(#4443)은 부품 표의 이름 그대로(큰 타일 = proj). 옛 projtask 는 표에도 부르는 곳에도 없다
 //   Q4b 앱 = 각진 사각 넷(apps): 독 [모든 앱] · 앱 칸의 줄. 둥근 사각(grid)은 자료의 「아이콘으로 보기」에만 남는다
-//   Q5 보드로 열기 · 보드에서 보기 · [보드] = board
+//   Q5 [보드] = board
 //   Q6 진척시킨 프로젝트 = 과녁, 진척시킨 태스크 = 원 안의 체크 그대로(값으로 읽는다)
 //   Q7 홈 사이드바 「프로젝트로 묶기」 토글 = projGroup
 //   Q8 사이드바 새 프로젝트 줄 = projNew(새 폴더는 폴더, 새 리스트는 리스트)
@@ -88,6 +89,14 @@ for (const [k, d] of Object.entries(PICKED)) ok(has(k) && ICONS[k] === d, `V1 �
 for (const [k] of Object.entries(PICKED)) ok(has(k) && !/[<>"]/.test(ICONS[k]) && /^M/.test(ICONS[k]), `V1 ${k} 는 선 하나의 path(d) 글이다(마크업 · 채움 없음)`);
 ok(ICONS.proj === "M11 4.5a8.5 8.5 0 1 0 8.5 8.5 M11 9.3a3.7 3.7 0 1 0 3.7 3.7 M11 12.3a.7.7 0 1 0 0 1.4a.7.7 0 1 0 0-1.4z M12.3 11.7 21 3 M16.5 5v2.5H19 M19 2.5V5h2.5", "V2 프로젝트 그림(proj)은 5차 3안(과녁에 꽂힌 화살, 깃 두 겹) 그대로");
 ok(!has("group") && !has("folderRows"), "V2 쓰지 않게 된 group · folderRows 가 표에 없다", ["group", "folderRows"].filter(has).join(","));
+//  V3 아이폰 앱의 아래 탭도 같은 그림이다 — 종전엔 애플 심볼 «scope»(조준경)가 서서 본문의 과녁과 달랐다(원준 2026-12-27 «프로젝트 아이콘 왜 계속 다른거임»).
+{
+  const tab = read("mobile/ios/App/App/LivelyDockController.swift"), dir = "mobile/ios/App/App/Assets.xcassets/ProjectTab.imageset/";
+  const svg = read(dir + "ProjectTab.svg"), meta = JSON.parse(read(dir + "Contents.json") || "{}");
+  ok(/\("projects", "프로젝트", "ProjectTab"\)/.test(tab) && !/"scope"/.test(tab), "V3 아이폰 탭의 프로젝트 칸이 우리 그림(ProjectTab)을 부른다");
+  ok((svg.match(/ d="([^"]+)"/) || [])[1] === ICONS.proj && /viewBox="0 0 24 24"/.test(svg), "V3 그 그림의 path 가 표의 proj 와 글자까지 같다", svg.slice(0, 60));
+  ok(meta.images?.[0]?.filename === "ProjectTab.svg" && meta.properties?.["template-rendering-intent"] === "template" && meta.properties?.["preserves-vector-representation"] === true, "V3 켜짐 색을 탭이 입힐 수 있는 벡터 그림으로 실린다");
+}
 
 // ── R. 크기 규칙 ──
 {
@@ -196,8 +205,6 @@ let pjv = null, dash = null;
 
 // ── Q5 보드 ──
 {
-  ok(/\{ label: '보드로 열기', icon: 'board'/.test(cut(CTX, "function projectMenu(", "\n}\n")), "Q5 우클릭 「보드로 열기」 = board");
-  ok(/label: '보드에서 보기', icon: 'board'/.test(PTASK), "Q5 우측 사이드바 「보드에서 보기」 = board");
   ok(/pnIcon\('board', 'pn-i sm'\), el\('span', \{ text: '보드' \}\)/.test(PTASK), "Q5 우측 사이드바 [보드] 단추 = board");
   ok(!/icon: 'proj'|pnIcon\('proj', 'pn-i sm'\)/.test(PTASK + cut(CTX, "function projectMenu(", "\n}\n")), "Q5 보드로 가는 줄이 프로젝트 그림을 쓰지 않는다");
 }
@@ -220,7 +227,7 @@ let pjv = null, dash = null;
 
 // ── Q9 옮기기 ──
 {
-  ok(/label: s\.projectId \? '프로젝트 바꾸기·떼기' : '프로젝트 연결', icon: 'sessMove'/.test(cut(CTX, "function sessionMenu(", "\n}\n")), "Q9 우클릭 「프로젝트 바꾸기·떼기 · 프로젝트 연결」 = sessMove");
+  ok(/label: s\.projectId \? '프로젝트 바꾸기' : '프로젝트 연결', icon: 'sessMove'/.test(cut(CTX, "function sessionMenu(", "\n}\n")), "Q9 우클릭 「프로젝트 바꾸기 · 프로젝트 연결」 = sessMove");
   //  #5319 — [세션 옮기기] 는 프로젝트 문패에서 세션 머리줄로 내려왔다(session-chat.ts moveBtn · 이름은 셸 main.ts 가 준다).
   ok(/class: 'btn-text sc-act sc-act-move'[\s\S]{0,600}?d: ICONS\.sessMove/.test(read("web/session-chat.ts"))
     && /moveLabel: projectId === 0 \? '프로젝트에 붙이기' : '옮기기'/.test(read("web/v2/main.ts")), "Q9 세션 머리줄 [옮기기 · 프로젝트에 붙이기] = sessMove");
@@ -241,8 +248,7 @@ let pjv = null, dash = null;
   { const s = cut(SIDE, "function newSessBtn(", "\n}\n");
     try { if (s) newSessBtn = new Function("el", "sv", "iconPath", "hooks", transpile(s) + "\nreturn newSessBtn;")(mk, mk, (k) => ICONS[k] || "", {}); } catch { /* 빨간불 */ } }
   ok(typeof newSessBtn === "function" && dOf(newSessBtn(7).kids[0]) === ICONS.sessNew, "Q10 홈 · 트리의 프로젝트 줄 [새 세션] = sessNew(값으로 불러 본다)");
-  ok(/label: '같은 프로젝트에 새 세션', icon: 'sessNew'/.test(cut(SIDE, "export function sessionCtxRows(", "\n}\n")), "Q10 세션 우클릭 「같은 프로젝트에 새 세션」 = sessNew");
-  ok(/\{ label: '새 세션', icon: 'sessNew'/.test(cut(SIDE, "export function projectCtxRows(", "\n}\n")), "Q10 프로젝트 우클릭 「새 세션」 = sessNew");
+  ok(/\{ label: '새 세션', icon: 'sessNew'/.test(cut(read("web/projects/proj-menu.ts"), "export function projectMenuRows(", "\n}\n")) && /return projectMenuRows\(p, \{/.test(cut(SIDE, "export function projectCtxRows(", "\n}\n")), "Q10 프로젝트 우클릭 「새 세션」 = sessNew(메뉴 한 벌 proj-menu.ts)");
   ok(/kind === 'new' \? \[ICONS\.sessNew\]/.test(TABS), "Q10 새 세션 탭 = sessNew");
   ok(/pnIcon\('sessNew', 'pn-i sm'\), el\('span', \{ text: '새 세션' \}\)/.test(PANES), "Q10 프로젝트 문패의 [새 세션] = sessNew");   // #5319 [세션] → [새 세션]
   dash = await loadWithStubs("web/dash/icons.ts");

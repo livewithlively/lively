@@ -59,7 +59,7 @@ export interface AwakeHelp { intro: string; items: AwakeHelpItem[]; notes: strin
  *    윈도우 최신 대기(S0)는 우리 억제가 통하지 않을 수 있어, 그 PC(모르면 «일부 PC»)에만 Windows 전원 설정을 안내한다
  *    (원준 2026-12-18 «오류가 날 수 있다는 걸 알면 조치를 적어 줘야지»).
  */
-export const STANDBY_FIX = '연결이 자주 끊기면 Windows 설정의 전원 항목에서 전원에 연결됐을 때 절전 모드로 전환하는 시간을 «안 함»으로 바꿔 주세요.';
+export const STANDBY_FIX = '연결이 자주 끊기면 Windows 설정의 전원 항목에서 전원에 연결됐을 때 절전 모드로 전환하는 시간을 [안 함]으로 바꿔 주세요.';
 export function awakeHelp(a: Pick<AwakeSetting, 'mode' | 'battery' | 'lid'> & { standby?: boolean | null }, platform: string | null): AwakeHelp {
   const { options, selected } = awakeOptions(a);
   const text: Record<AwakeMode, string> = {
@@ -169,7 +169,7 @@ function guestRowView(c: MyComputer, now: number): PcRowView {
   const [pill, tone]: [string, PcTone] = !c.enabled ? ['연결 끊음', 'cut'] : c.online ? ['온라인', 'ok'] : !fresh ? ['오프라인', 'off']
     : g.state === 'idle' || g.state === 'ready' ? ['쉬는 중', 'ok'] : g.state === 'preparing' ? ['준비 중', 'off'] : g.state === 'unsupported' ? ['쓸 수 없음', 'off'] : g.state === 'off' ? ['꺼짐', 'off'] : ['준비 필요', 'off'];
   const os = platformLabel(g.os), ago = pill === '오프라인' ? agoText(c.lastSeen, now) : null;
-  return { pill, tone, meta: [`${os ? `${os} 안의 ` : ''}격리 실행`, ago ? `마지막 연결 ${ago}` : null].filter(Boolean).join(' · '), isThis: false };
+  return { pill, tone, meta: [`${os ? `${os} 안의 ` : ''}분리된 공간`, ago ? `마지막 연결 ${ago}` : null].filter(Boolean).join(' · '), isThis: false };
 }
 
 /** 줄 순서 — 이 PC 가 맨 위, 그다음 연결된 것, 그다음 최근에 본 것. 같으면 이름 순. 격리 실행은 그것이 들어 있는 컴퓨터 바로 아래에 둔다. */

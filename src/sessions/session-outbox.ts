@@ -268,9 +268,10 @@ export async function retryOutbox(sessionId: string, id: number): Promise<boolea
  *    (이 파일 머리말의 '재전송으로 중복을 만들지 않는다').
  *  · 상태는 **보존한다**: queued 는 queued(배달자가 곧 집는다), failed 는 failed(사람이 화면에서 재시도·삭제를
  *    고른다 — 사람이 이미 결말을 본 것을 복원이 몰래 실행하지 않는다). sending 은 죽은 배달자의 잔재라 queued 로.
+ *  · wake: 옮긴 말을 누가 전하나. 사람의 컴퓨터에서 다시 연 세션이면 이 배달자가 닿지 않아 부른 쪽이 넘긴다.
  *  반환 = 옮긴 행 수.
  */
-export async function carryOutbox(oldId: string, newId: string): Promise<number> {
+export async function carryOutbox(oldId: string, newId: string, wake: (id: string) => void = kickOutbox): Promise<number> {
   const r = await itemsPool.query(
     `UPDATE org_session_outbox o
         SET session_id = $2,
@@ -280,7 +281,7 @@ export async function carryOutbox(oldId: string, newId: string): Promise<number>
       WHERE o.session_id = $1 AND o.status IN ('queued','sending','failed')`,
     [oldId, newId]);
   const moved = r.rowCount ?? 0;
-  if (moved) kickOutbox(newId);
+  if (moved) wake(newId);
   return moved;
 }
 

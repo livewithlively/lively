@@ -37,13 +37,13 @@ eq([V.showAiLogout(null), V.showAiLogout(undefined)], [false, false], "L2 빈 �
 // L3
 const c = V.aiLogoutConfirm(acct({}), 0);
 eq(c.title, "Claude Code 에서 로그아웃할까요?", "L3 제목");
-ok(/새 AI 세션을 열 수 없고/.test(c.message) && /자료 가져오기/.test(c.message) && /자료 정리/.test(c.message) && /멈춰요/.test(c.message), `★ L3 멈추는 것 — ${c.message}`);
-ok(/내 로그인 정보만 지워요/.test(c.note) && /다시 로그인하면 이어져요/.test(c.note), `★ L3 남는 것 — ${c.note}`);
+ok(/새 AI 세션을 열 수 없고/.test(c.message) && /자료 가져오기/.test(c.message) && /자료 정리/.test(c.message) && /멈춥니다/.test(c.message), `★ L3 멈추는 것 — ${c.message}`);
+ok(/내 로그인 정보만 지웁니다/.test(c.note) && /다시 로그인하면 계속 쓸 수 있습니다/.test(c.note), `★ L3 남는 것 — ${c.note}`);
 eq(c.confirmText, "로그아웃", "L3 단추 글");
 // L4
 ok(!/세션 0개/.test(c.note) && !/끊기지 않을/.test(c.note), "L4 도는 세션이 없으면 그 줄이 없다");
 const live = V.aiLogoutConfirm(acct({ label: "Codex" }), 2);
-ok(/내 세션 2개는 바로 끊기지 않을 수 있어요/.test(live.note) && /Codex 에서/.test(live.title), `L4 도는 세션 — ${live.note}`);
+ok(/내 세션 2개는 바로 끊기지 않을 수 있습니다/.test(live.note) && /Codex 에서/.test(live.title), `L4 도는 세션 — ${live.note}`);
 ok(!/undefined|null/.test(JSON.stringify([c, live])), "L4 빈 값 자국이 없다");
 
 // L5 · L6 · L7 — 배선(소스를 읽는다: 잣대만 있고 화면이 안 쓰면 «있다» 가 아니다)
