@@ -189,8 +189,16 @@ export function pageRead(opts: ReadOpts): ReadOut {
           if (matches(el, 'button')) pushLine(depth, '- file-input ' + JSON.stringify(labelFor(el) || el.getAttribute('name') || '') + ' [' + refOf(el) + '] (hidden)' + ((el as HTMLInputElement).multiple ? ' multiple' : ''));
           continue;
         }
-        // 숨은 요소는 건너뛴다 — 단 display:contents 류(크기 0)라도 자식은 보일 수 있으니 자식은 본다
-        if (getComputedStyle(el).display !== 'contents') continue;
+        // 숨은 요소는 건너뛴다 — 단 자기 크기만 0 인 것은 자식이 보일 수 있으니 자식은 본다: display:contents, 그리고 창을 fixed 로 그리는 껍데기
+        //  (클릭업 <cu-modal> 이 0x0 inline 이라, 창 안의 비밀번호 칸이 목록에 없어 볼트 값을 넣지 못했다 — #6921).
+        const cs = getComputedStyle(el);
+        if (cs.display !== 'contents') {
+          const r = el.getBoundingClientRect();
+          const hidden = cs.display === 'none' || cs.visibility === 'hidden' || r.width > 0 || r.height > 0;
+          const clips = cs.display !== 'inline' && (cs.overflowX !== 'visible' || cs.overflowY !== 'visible');
+          if (!hidden && !clips) walk(el, depth, off, insideInteractive);   // 껍데기 자신은 누를 자리가 없어 싣지 않는다
+          continue;
+        }
       }
       let role = roleOf(el);
       if (!role && !insideInteractive && clickable(el)) role = 'clickable';
