@@ -22,7 +22,7 @@ import { pjvAddColumnButton, pjvColumnHead, pjvFieldControl } from './fields.js'
 import { pjvCheckCircle, pjvSubtaskIcon } from './icons.js';
 import { pjvGrpOpenGet, pjvGrpOpenSet } from './rows.js';
 import { pjvGroupCheck, pjvRowActions, pjvRowCheck, pjvRowGrip, pjvRowTagsEl, pjvTagPopover } from './selection.js';
-import { pjvClosedView, pjvReloadKeepScroll, pjvSubtaskMode } from './state.js';
+import { pjvClosedView, pjvReloadKeepScroll, pjvSetTasksClosed, pjvSubtaskMode } from './state.js';
 import { PJV_TASK_STATUS, pjvStatusIconStd, pjvStatusMeta } from './status.js';
 import { pjvAssigneeControl, pjvDueControl, pjvPatchTask, pjvPriorityControl, pjvSaveTask, pjvStatusControl } from './task-controls.js';
 import { pjvGoTaskWorkspace, pjvRenameTask, pjvRowMore, pjvShowInlineSubtask } from './detail-task-actions.js';
@@ -34,14 +34,15 @@ import { setGlyph } from '../lib/glyph-icon.js';
 //  fields = 커스텀 필드 정의(루트 프로젝트). 컬럼 헤더·각 행에 필드 셀을 끼우고 grid-template 을 동적으로.
 //  opts(#4135 허브 위젯, 5판 시안 «프로젝트 탭 줄을 그대로 쓴다») — 같은 줄·같은 추가행을 위젯 크기에 맞춰 쓴다:
 //   chrome:false = card-head 없이(위젯 머리가 대신) · groups = 묶음을 호출자가 정한다({key,label,status,tasks,add}) — 없으면 상태 묶음
-//   cap[i] = i번째 묶음의 최대 줄 수(넘치면 «… N개 더» 줄 → onMore) · rowOpts = 줄 옵션(assigneeNames: 담당자 이름까지, 3칸 폭)
+//   cap[i] = i번째 묶음의 최대 줄 수(넘치면 «… N개 더» 줄 → onMore) · rowOpts = 줄 옵션(assigneeNames: 담당자 이름까지, 3칸 폭 ·
+//   doneSubs: 완료한 하위 태스크도 보일지 — 없으면 [Closed] 값을 따른다)
 interface PjvTasksSectionOpts {
   chrome?: boolean;
   groups?: Array<{ key: string; label: string; status: 'todo' | 'in_progress' | 'done'; tasks: any[]; add?: boolean }>;
   cap?: number[];
   onMore?: () => void;
   noMore?: boolean;          // 넘쳐도 «… N개 더» 줄을 안 그린다(1×1 — 바닥 줄이 그 말을 한다)
-  rowOpts?: { assigneeNames?: boolean };
+  rowOpts?: { assigneeNames?: boolean; doneSubs?: boolean };
 }
 function pjvTasksSection(projectId, tasks, members, reload, fields, opts?: PjvTasksSectionOpts) {
   fields = fields || [];
@@ -96,9 +97,7 @@ function pjvTasksSection(projectId, tasks, members, reload, fields, opts?: PjvTa
   //  하위 닫힘 항목도 함께 따라오게 묶는다(Closed = '닫힌 것 보기' 한 동작).
   closedBtn.onclick = (e) => {
     e.stopPropagation();
-    const nv = !pjvClosedView.tasks;
-    pjvClosedView.tasks = nv;
-    pjvClosedView.subtasks = nv;
+    pjvSetTasksClosed(!pjvClosedView.tasks);
     syncBtn();
     renderGroups();
   };
@@ -293,13 +292,14 @@ function pjvAddRow(projectId, status, members, reload, body, countEl, fields) {
 }
 
 // 태스크 한 행 — [캐럿][상태점] 제목 [하위수] | 담당자 | 마감일 | 우선순위 | [⋯]. 하위는 중첩(상위만 하위 추가 가능).
-//  rowOpts(7번째, 가변인자 — 몽키패치 래퍼가 그대로 넘긴다): assigneeNames = 담당자 얼굴 옆에 이름까지(허브 3칸 폭, #4135).
-function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { assigneeNames?: boolean }) {
+//  rowOpts(7번째, 가변인자 — 몽키패치 래퍼가 그대로 넘긴다): assigneeNames = 담당자 얼굴 옆에 이름까지(허브 3칸 폭, #4135) ·
+//   doneSubs = 완료한 하위도 보일지(허브의 「완료 보기」, #6950). 없으면 [Closed] 값을 따른다.
+function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { assigneeNames?: boolean; doneSubs?: boolean }) {
   depth = depth || 0;
   fields = fields || [];
   // 닫힌(완료) 하위는 Closed>하위태스크 토글 시에만 노출(클릭업 동형). separate 모드면 하위는 최상위 행으로 빠져 중첩 X.
   const allSubs = t.subtasks || [];
-  const subsVisible = pjvClosedView.subtasks ? allSubs : allSubs.filter((s) => s.status !== 'done');
+  const subsVisible = (rowOpts?.doneSubs ?? pjvClosedView.subtasks) ? allSubs : allSubs.filter((s) => s.status !== 'done');
   const subs = pjvSubtaskMode.mode === 'separate' ? [] : subsVisible;
   const isDone = t.status === 'done';
   const wrap = el('div', { class: 'pjv-trow-wrap', 'data-task-id': t.id, 'data-task-name': t.name || t.title || '', 'data-task-level': t.level || 'task', 'data-ctx': 'ptask' });   // data-ctx: 우클릭 메뉴 표(#3784 — 보드 줄 rows.ts 와 같은 표. 허브·프로젝트 탭의 태스크 줄에는 빠져 있었다, #4135)

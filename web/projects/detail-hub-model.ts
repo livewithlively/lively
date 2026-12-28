@@ -11,14 +11,15 @@ export type TaskColKey = 'assignee' | 'due' | 'priority';
 export const TASK_COLS: TaskColKey[] = ['assignee', 'due', 'priority'];
 export const TASK_COL_LABEL: Record<TaskColKey, string> = { assignee: '담당자', due: '마감일', priority: '우선순위' };
 
-/** 1칸 폭 태스크 위젯의 보기 설정 — 「⚙ 보기」 팝아웃. 저장은 브라우저(localStorage, TASKS_PREF_KEY). */
+/** 태스크 위젯의 보기 설정 — 「⚙ 보기」 팝아웃과 도구 줄. 저장은 브라우저(localStorage, TASKS_PREF_KEY). */
 export interface TasksViewPref {
   group: 'status' | 'none';         // 묶기 — 상태별(진행 중·할 일) | 없음(한 목록)
   filter: 'all' | 'mine';           // 필터 — 전체 | 내 것(내가 담당)
   col: TaskColKey;                  // 1칸 폭의 오른쪽 열 하나
+  done: boolean;                    // 완료 보기 — 켜면 모든 크기와 모달의 목록 맨 끝에 완료 묶음(#6950)
 }
 export const TASKS_PREF_KEY = 'lively_hub_tasks_view';
-export const TASKS_PREF_DEFAULT: TasksViewPref = { group: 'status', filter: 'all', col: 'assignee' };
+export const TASKS_PREF_DEFAULT: TasksViewPref = { group: 'status', filter: 'all', col: 'assignee', done: false };
 
 /** 저장본을 믿지 않는다 — 모르는 값은 기본으로. */
 export function normalizeTasksPref(raw: unknown): TasksViewPref {
@@ -27,6 +28,7 @@ export function normalizeTasksPref(raw: unknown): TasksViewPref {
     group: r.group === 'none' ? 'none' : 'status',
     filter: r.filter === 'mine' ? 'mine' : 'all',
     col: (TASK_COLS as string[]).includes(String(r.col)) ? r.col as TaskColKey : 'assignee',
+    done: r.done === true,
   };
 }
 
@@ -96,28 +98,27 @@ export const overdueCount = (tasks: TaskLike[], nowMs: number): number => tasks.
  *   1×1: «내 것 · 열림»(내가 담당한 열린 태스크 — meId 없거나 필터가 전체면 «열림») 한 묶음
  *   2×1: «이번 주 마감» 한 묶음
  *   그 밖: 묶기=상태면 «진행 중»·«할 일», 묶기=없음이면 «열림» 한 묶음. 필터=내 것이면 내 담당만.
- *  완료(done)는 어느 크기에도 안 그린다(«완료 N 는 접힘» 은 바닥 줄 글). */
+ *  완료(done)는 「완료 보기」 를 켰을 때만, 어느 크기에서나 맨 끝 한 묶음으로 붙는다(#6950). 내 것만 보는 중이면 완료도 내 것만이다. */
 export function taskGroupsFor(tasks: TaskLike[], w: number, h: number, pref: TasksViewPref, meId: string, nowMs: number): TaskGroupDef[] {
   const open = openTasks(tasks);
-  if (w <= 1 && h <= 1) {
-    const mine = pref.filter === 'mine' || !!meId ? open.filter((t) => isMine(t, meId)) : [];
-    const useMine = !!meId && (pref.filter === 'mine' || mine.length > 0);
-    const list = useMine ? mine : open;
-    return [{ key: 'mine', label: useMine ? '내 것 · 열림' : '열림', status: 'todo', tasks: [...list.filter(isProg), ...list.filter((t) => !isProg(t))], add: true }];
-  }
-  const base = pref.filter === 'mine' && meId ? open.filter((t) => isMine(t, meId)) : open;
+  const tiny = w <= 1 && h <= 1;
+  const mine = !!meId && (pref.filter === 'mine' || (tiny && open.some((t) => isMine(t, meId))));
+  const base = mine ? open.filter((t) => isMine(t, meId)) : open;
+  const one = (key: string, label: string): TaskGroupDef => ({ key, label, status: 'todo', tasks: [...base.filter(isProg), ...base.filter((t) => !isProg(t))], add: true });
+  const done: TaskGroupDef[] = pref.done
+    ? [{ key: 'done', label: tiny && mine ? '내 것 · 완료' : '완료', status: 'done', tasks: tasks.filter((t) => isDone(t) && (!mine || isMine(t, meId))), add: false }] : [];
+  if (tiny) return [one('mine', mine ? '내 것 · 열림' : '열림'), ...done];
   if (h <= 1 && w === 2) {
     const week = dueThisWeek(tasks, nowMs);
-    // 이번 주 마감이 없으면 빈 묶음 머리만 남기지 않는다 — «열림» 으로(바닥 줄이 «이번 주 마감 0» 을 말한다).
-    if (week.length) return [{ key: 'week', label: '이번 주 마감', status: 'todo', tasks: week, add: true }];
-    return [{ key: 'open', label: '열림', status: 'todo', tasks: [...base.filter(isProg), ...base.filter((t) => !isProg(t))], add: true }];
+    // 이번 주 마감이 없으면 빈 묶음 머리만 남기지 않는다 — 아래 «열림» 으로(바닥 줄이 «이번 주 마감 0» 을 말한다).
+    if (week.length) return [{ key: 'week', label: '이번 주 마감', status: 'todo', tasks: week, add: true }, ...done];
   }
-  // 3×1 — 한 줄 높이엔 묶음 둘을 세울 자리가 없다: «열림» 한 묶음(진행 중 먼저).
-  if (h <= 1) return [{ key: 'open', label: '열림', status: 'todo', tasks: [...base.filter(isProg), ...base.filter((t) => !isProg(t))], add: true }];
-  if (pref.group === 'none') return [{ key: 'open', label: '열림', status: 'todo', tasks: [...base.filter(isProg), ...base.filter((t) => !isProg(t))], add: true }];
+  // 한 줄 높이엔 상태 묶음 둘을 세울 자리가 없다: «열림» 한 묶음(진행 중 먼저).
+  if (h <= 1 || pref.group === 'none') return [one('open', '열림'), ...done];
   return [
     { key: 'in_progress', label: '진행 중', status: 'in_progress', tasks: base.filter(isProg), add: true },
     { key: 'todo', label: '할 일', status: 'todo', tasks: base.filter((t) => !isProg(t)), add: true },
+    ...done,
   ];
 }
 

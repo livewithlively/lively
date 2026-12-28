@@ -109,7 +109,7 @@ function compactPicker(label, makePicker, opts?) {
 //  주고받고 도메인을 모른다)라 이 리프가 원래 집이다. 읽는 쪽은 filters(완료·나·설정 팝오버)와 board 둘인데,
 //  둘 다 이미 여기를 직결하므로 filters 가 배럴을 되짚을 이유가 사라졌다.
 function pjvSwitchRow(label, getOn, setOn, after) {
-  const sw = el('button', { class: 'pjv-switch' + (getOn() ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': getOn() ? 'true' : 'false' }, el('span', { class: 'pjv-switch-knob' }));
+  const sw = el('button', { class: 'pjv-switch' + (getOn() ? ' on' : ''), type: 'button', role: 'switch', 'aria-label': label, 'aria-checked': getOn() ? 'true' : 'false' }, el('span', { class: 'pjv-switch-knob' }));
   sw.onclick = (e) => { e.stopPropagation(); const nv = !getOn(); setOn(nv); sw.classList.toggle('on', nv); sw.setAttribute('aria-checked', nv ? 'true' : 'false'); after(); };
   return el('div', { class: 'pjv-closed-row' }, el('span', { class: 'pjv-closed-row-label', text: label }), sw);
 }

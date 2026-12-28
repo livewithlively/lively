@@ -15,7 +15,10 @@ const T = (id, status, extra = {}) => ({ id, name: "t" + id, status, ...extra })
 test("#1 보기 설정 정규화 — 모르는 값·깨진 저장본은 기본(상태 묶기 · 전체 · 담당자)", () => {
   assert.deepEqual(M.normalizeTasksPref(null), M.TASKS_PREF_DEFAULT);
   assert.deepEqual(M.normalizeTasksPref({ group: "x", filter: 3, col: "tags" }), M.TASKS_PREF_DEFAULT);
-  assert.deepEqual(M.normalizeTasksPref({ group: "none", filter: "mine", col: "due" }), { group: "none", filter: "mine", col: "due" });
+  assert.deepEqual(M.normalizeTasksPref({ group: "none", filter: "mine", col: "due" }), { group: "none", filter: "mine", col: "due", done: false }, "완료 보기 칸이 없는 옛 저장본은 꺼짐 · 나머지 값은 그대로");
+  assert.equal(M.TASKS_PREF_DEFAULT.done, false, "완료 보기는 처음에 꺼져 있다");
+  assert.equal(M.normalizeTasksPref({ done: true }).done, true);
+  for (const v of [false, "true", 1, {}, null]) assert.equal(M.normalizeTasksPref({ done: v }).done, false, "done: " + JSON.stringify(v));
 });
 
 test("#2 폭 → 열 — 1칸은 설정한 열 하나(기본 담당자), 2칸은 담당자·마감일, 3칸은 셋 다", () => {
@@ -53,7 +56,7 @@ test("#5 마감 판정 — 이번 주 = 오늘부터 7일 안(지난 것 포함,
   assert.equal(M.todayStart(dawn), new Date(2026, 8, 25).getTime());
 });
 
-test("#6 크기별 묶음 — 1×1 내 것·열림 / 2×1 이번 주 마감 / 3×1 열림 한 묶음 / 그 밖 진행 중·할 일(완료는 어디에도 없다)", () => {
+test("#6 크기별 묶음 — 1×1 내 것·열림 / 2×1 이번 주 마감 / 3×1 열림 한 묶음 / 그 밖 진행 중·할 일(완료 보기를 켜지 않으면 완료는 어디에도 없다)", () => {
   const ts = [T(1, "in_progress", { assignee: "me" }), T(2, "todo", { assignee: "you" }), T(3, "todo", { assignee: "me", due_date: d(1) }), T(4, "done", { assignee: "me" })];
   const g11 = M.taskGroupsFor(ts, 1, 1, M.TASKS_PREF_DEFAULT, "me", NOW);
   assert.equal(g11.length, 1); assert.equal(g11[0].label, "내 것 · 열림"); assert.deepEqual(g11[0].tasks.map((t) => t.id), [1, 3]);
@@ -68,6 +71,33 @@ test("#6 크기별 묶음 — 1×1 내 것·열림 / 2×1 이번 주 마감 / 3�
   const gNone = M.taskGroupsFor(ts, 2, 2, { group: "none", filter: "mine", col: "assignee" }, "me", NOW);
   assert.equal(gNone.length, 1); assert.deepEqual(gNone[0].tasks.map((t) => t.id), [1, 3]);
   for (const g of [...g11, ...g21, ...g13, ...g31, ...gNone]) assert.ok(g.tasks.every((t) => t.status !== "done"), "완료는 안 그린다");
+});
+
+test("#6b 완료 보기를 켜면 어느 크기에서나 맨 끝에 완료 묶음 하나 — 추가 줄 없음 · 열린 묶음은 그대로 · 열린 쪽이 «내 것» 이면 완료도 내 것만", () => {
+  const ts = [T(1, "in_progress", { assignee: "me" }), T(2, "todo", { assignee: "you" }), T(3, "todo", { assignee: "me", due_date: d(1) }),
+    T(4, "done", { assignee: "me" }), T(5, "done", { assignee: "you" }), T(6, "done")];
+  const noWeek = ts.map((t) => ({ ...t, due_date: null }));
+  const on = (over = {}) => ({ ...M.TASKS_PREF_DEFAULT, done: true, ...over });
+  const cases = [
+    ["1×1 내 것이 있음", ts, 1, 1, on(), "me", "내 것 · 완료", [4]],
+    ["1×1 로그인 값 없음", ts, 1, 1, on(), "", "완료", [4, 5, 6]],
+    ["1×1 내가 맡은 열린 것이 없음", ts, 1, 1, on(), "other", "완료", [4, 5, 6]],
+    ["1×3 전체", ts, 1, 3, on(), "me", "완료", [4, 5, 6]],
+    ["1×3 필터 내 것", ts, 1, 3, on({ filter: "mine" }), "me", "완료", [4]],
+    ["1×3 필터 내 것인데 로그인 값 없음", ts, 1, 3, on({ filter: "mine" }), "", "완료", [4, 5, 6]],
+    ["2×1 이번 주 마감 있음", ts, 2, 1, on(), "me", "완료", [4, 5, 6]],
+    ["2×1 이번 주 마감 없음", noWeek, 2, 1, on(), "me", "완료", [4, 5, 6]],
+    ["3×1", ts, 3, 1, on(), "me", "완료", [4, 5, 6]],
+    ["2×2 상태로 묶기", ts, 2, 2, on(), "me", "완료", [4, 5, 6]],
+    ["2×2 묶지 않음", ts, 2, 2, on({ group: "none" }), "me", "완료", [4, 5, 6]],
+    ["완료가 0개여도 묶음은 선다", ts.slice(0, 3), 2, 2, on(), "me", "완료", []],
+  ];
+  for (const [name, tasks, w, h, pref, me, label, ids] of cases) {
+    const gs = M.taskGroupsFor(tasks, w, h, pref, me, NOW);
+    const last = gs[gs.length - 1];
+    assert.deepEqual([last.key, last.status, last.label, last.add, last.tasks.map((t) => t.id)], ["done", "done", label, false, ids], name);
+    assert.deepEqual(gs.slice(0, -1), M.taskGroupsFor(tasks, w, h, { ...pref, done: false }, me, NOW), name + " — 열린 묶음은 그대로");
+  }
 });
 
 test("#7 바닥 줄 글 — 1×1 «… N개 더», 1×N 마감 지남·완료 접힘, 2×1 이번 주, 그 밖 열림·마감 지남", () => {

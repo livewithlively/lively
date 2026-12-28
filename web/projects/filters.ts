@@ -13,7 +13,7 @@ import { api, el, toast } from '../core.js';
 import { pjvPopover, pjvSwitchRow } from './popover.js';
 import { pjvTabIcon, pjvTbIcon } from './icons.js';
 import { pjvCustomColsSection, pjvDefaultColsSection } from './columns.js';
-import { pjvApplyView, pjvBoardMineOnly, pjvBoardView, pjvClosedView, pjvDefaultView, pjvExitAreaMode, pjvKeepScopeOnCollapse, pjvOwnSideAllowed, pjvPersistSideOpen, pjvProjClosedView, pjvSavedView, pjvScopeIsFolder, pjvSidebarSel } from './state.js';
+import { pjvApplyView, pjvBoardMineOnly, pjvBoardView, pjvClosedView, pjvDefaultView, pjvExitAreaMode, pjvKeepScopeOnCollapse, pjvOwnSideAllowed, pjvPersistSideOpen, pjvProjClosedView, pjvSavedView, pjvScopeIsFolder, pjvSetProjectsClosed, pjvSetTasksClosed, pjvSidebarSel } from './state.js';
 import { pjvTlClearTasks } from './timeline.js';   // #1313 R33 — 타임라인 캐시는 timeline.ts 소유(적출 완료). 배럴 우회 = 역방향 엣지 아님
 import { pjvMeMode } from './filters-state.js';
 import { touchText } from '../lib/touch-only.js';
@@ -34,8 +34,8 @@ function pjvClosedPopover(anchor, onChange) {
   const pop = el('div', { class: 'pjv-menu pjv-closed-pop' });
   pjvPopover(anchor, pop, { align: 'right' });
   pop.append(el('div', { class: 'pjv-closed-pop-head', text: '완료된 항목 표시' }));
-  pop.append(pjvSwitchRow('프로젝트', () => pjvProjClosedView.done, (v) => { pjvProjClosedView.done = v; }, onChange));
-  pop.append(pjvSwitchRow('태스크', () => pjvClosedView.tasks, (v) => { pjvClosedView.tasks = v; pjvClosedView.subtasks = v; }, onChange));
+  pop.append(pjvSwitchRow('프로젝트', () => pjvProjClosedView.done, pjvSetProjectsClosed, onChange));
+  pop.append(pjvSwitchRow('태스크', () => pjvClosedView.tasks, pjvSetTasksClosed, onChange));
 }
 
 // ── '컬럼' 팝오버 — 기본 컬럼/커스텀 필드 표시·숨김(기존 Fields 패널 섹션 재사용). ──
