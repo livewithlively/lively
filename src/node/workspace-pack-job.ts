@@ -122,13 +122,14 @@ async function writeCache(file:string,{files,repos}:Memory):Promise<void> {
 }
 
 // 한 프로젝트 폴더를 여러 세션이 나눠 쓴다. 지금 일하는 저장소와 주인이 없거나 이 세션인 저장소만 담는다.
-// 주인 표시는 kit/cli/repo-worktree-core.mjs가 워크트리의 관리 폴더에 적는 lively-owner.json의 session이다.
-export function sessionRepos(session:string,cwd:string):RepoFilter {
+// 주인 표시는 kit/cli/repo-worktree-core.mjs가 워크트리의 관리 폴더에 적는 lively-owner.json의 session이다. 다시 열어 번호가 바뀐 세션은
+// 앞의 번호로 적혀 있으므로 그 번호들도 함께 받는다(owners).
+export function sessionRepos(owners:readonly string[],cwd:string):RepoFilter {
   return async({path,gitDir})=>{
     if (cwd===path || cwd.startsWith(path+"/")) return true;
     try {
       const owner=(JSON.parse(await readFile(join(gitDir,"lively-owner.json"),"utf8")) as { session?:unknown }|null)?.session;
-      return typeof owner!=="string" || !owner || owner===session;
+      return typeof owner!=="string" || !owner || owners.includes(owner);
     } catch { return true; }
   };
 }
@@ -222,7 +223,8 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
         : {ok:true,digest:r.placed ? got.manifest.digest : r.digest,expected:got.manifest.digest,written:r.written,removed:r.removed,
           ...(r.kept.length ? {kept:r.kept} : {}),...(r.aside.length ? {aside:r.aside} : {}),...(r.branches ? {branches:r.branches} : {}),...(r.at ? {at:r.at} : {}),ms:Date.now()-began};
     }
-    const session=text(input.session), origins=Array.isArray(input.origins) ? input.origins.map(text) : undefined;
+    // owners가 없으면 나눠 쓰는 사람이 없는 폴더(등록 에이전트의 것)다. 거기 있는 저장소를 모두 담는다.
+    const [origins,owners]=[input.origins,input.owners].map(v=>Array.isArray(v) ? v.map(text) : undefined);
     const absent=async(ids:readonly string[])=>{
       const out=new Set<string>();
       for (let i=0;i<ids.length;i+=1000) {
@@ -238,7 +240,7 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
     const {manifest,blobs}=await lane(async()=>{
       if (api) await api.json("PUT","/begin",{root:await folderMark(root)});
       return packWorkspace(root,{tmp,cache:memory.files,limits,origins,sent:memory.repos.filter(r=>!shas(r).some(id=>lost.has(id))),
-        include:session ? sessionRepos(session,text(input.cwd)) : undefined});
+        include:owners ? sessionRepos(owners,text(input.cwd)) : undefined});
     });
     let bytesSent=0;
     try {
