@@ -20,7 +20,7 @@ export interface HubTasksListOpts {
   cap?: number[];
   onMore?: () => void;
   noMore?: boolean;
-  rowOpts?: { assigneeNames?: boolean };
+  rowOpts?: { assigneeNames?: boolean; doneSubs?: boolean };
   fields?: any[];
   members?: any[];   // 담당자 칸의 이름 — 프로젝트 구성원이 비어 있으면 허브가 명부로 채워 넘긴다
 }

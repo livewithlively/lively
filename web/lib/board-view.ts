@@ -1,4 +1,4 @@
-// lib/board-view.ts — 프로젝트 보드 첫 화면의 잣대 셋(#4865) — 순수 함수.
+// lib/board-view.ts — 프로젝트 보드 첫 화면의 잣대(#4865) — 순수 함수.
 //  화면 코드(projects/state.ts · board.ts · session-list.ts) 안에 두면 core.js 를 끌어 Node 에서 값으로 시험할 수 없다
 //  (scripts/project-list-view-4865.test.mjs). 그래서 분기 있는 판정만 여기 둔다.
 
@@ -17,6 +17,13 @@ export function viewOpensSessions(v: { sessions?: unknown; kanban?: unknown; tab
   if (!v) return true;
   if (v.sessions != null) return !!v.sessions;
   return !(v.kanban || v.table || v.timeline || v.overview || v.savedViewId != null);
+}
+
+/** 저장소에서 읽은 완료 표시(#6950) — 켠 적이 없거나, 깨졌거나, 모르는 값이면 꺼짐. */
+export function parseClosedView(raw: string | null): { projects: boolean; tasks: boolean } {
+  let v: { projects?: unknown; tasks?: unknown } | null = null;
+  try { v = JSON.parse(raw || 'null'); } catch (_) { /* 깨진 저장본 = 꺼짐 */ }
+  return { projects: !!v && v.projects === true, tasks: !!v && v.tasks === true };
 }
 
 /** 내가 맡은 프로젝트인가 — 만든 사람이거나 팀원. 서버 mine=1(project-store listProjects viewer)과 같은 술어.
