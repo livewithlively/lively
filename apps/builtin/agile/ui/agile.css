@@ -979,12 +979,16 @@
 .aj-page .aj-bl-say { font-size: 13.5px; color: var(--muted); }
 .aj-page .aj-bl-empty .aj-pl-addrow { width: min(560px, 100%); text-align: left; }
 @container aj (max-width: 640px) {
-  .aj-page .aj-bl-filters { width: 100%; }
+  .aj-page .aj-bl-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; }
+  .aj-page .aj-bl-bar > :is(.aj-bl-filters, .aj-tools) { display: contents; }
+  .aj-page .aj-bl-track { grid-column: 1 / -1; }
+  .aj-page .aj-bl-unf { order: 1; grid-column: 1 / -1; justify-self: start; }
+  .aj-page .aj-bl-unf[hidden] { display: none; }
   .aj-page .aj-pl-in.aj-bl-sel { flex: 1 1 140px; }
   .aj-page .aj-bl-track { width: 100%; }
-  .aj-page .aj-pl-in.aj-bl-q { flex: 1 1 100%; width: 100%; }
-  .aj-page .aj-bl-bar .aj-tools { width: 100%; margin-left: 0; flex-wrap: wrap; row-gap: 10px; }
-  .aj-page .aj-bl-target { width: 100%; }
+  .aj-page .aj-pl-in.aj-bl-q { width: 100%; }
+  .aj-page .aj-bl-target { grid-column: 1 / -1; width: 100%; }
+  .aj-page .aj-bl-target.one { display: none; }   /* 열린 주기가 하나면 고를 것이 없다 */
   .aj-page .aj-bl-target .aj-bl-sel { flex: 1; min-width: 0; }
   /*  좁은 화면에서는 [넣기] 가 늘 보인다(올릴 마우스가 없다) — 곁말 줄의 오른쪽 끝에 선다. */
   .aj-page .aj-bl-card .aj-bl-put { position: static; margin-left: auto; min-height: 22px; padding: 0 6px; background: none; box-shadow: none; color: var(--muted); opacity: 1; }

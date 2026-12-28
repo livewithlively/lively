@@ -18,7 +18,7 @@ export interface SessTableItem extends AllSessLike {
   /** 세션이 아니라 **프로젝트 한 줄**(프로젝트 보드 리스트 뷰 — 원준 2026-10-21 «프로젝트 탭인데 세션마다 한 행을 구성하게 하면 안되지»).
    *  이 줄의 s 는 자리채움이다 — 표는 s 를 읽지 않고 이 값과 name · lastSeen 을 쓴다.
    *  rank: 「상태」 열 정렬 순위(프로젝트 상태). sess: 「세션」 열 — 내가 볼 수 있는 세션 중 가장 급한 상태와 그 수(없으면 n 0). */
-  pj?: { id: number; status: string; made: number; rank?: number; sess?: { n: number; key: string; label: string } | null };
+  pj?: { id: number; status: string; /** 상태 그림(진행 고리 · 체크) — 휴대폰 줄의 앞자리. */ mark?: () => Node; made: number; rank?: number; sess?: { n: number; key: string; label: string } | null };
 }
 /** 표가 쥐는 화면 상태 — 부르는 쪽이 모듈 수준으로 들고 있다(통째로 다시 그려도 남게). */
 export interface SessTableUi { shown: number; closed: Set<string>; openUntitled: Set<string>; sort: SessSort | null;
@@ -76,6 +76,8 @@ export const IC_PLUS = 'M12 5v14 M5 12h14';
 export interface SessPickUi { period: PastPeriod; owner: string; state: string;
   /** #5579 — 「AI가 연 세션」 칩이 켜졌나(lib/sess-all AllSessQuery.machine). 이 칩을 안 쓰는 자리(프로젝트 보드)는 없다. */
   machine?: boolean }
+/** 「사람」 고르기에서 «AI가 연 세션» 을 가리키는 값 — 실제 사람 키(멤버 id · 'me')와 겹치지 않는 글자. */
+const AI_OPENED = '*ai';
 export function sessFilterPicks(ui: SessPickUi & { shown: number }, o: {
   owners: Array<{ key: string; n: number }>;
   ownerName: (k: string) => string;
@@ -96,10 +98,15 @@ export function sessFilterPicks(ui: SessPickUi & { shown: number }, o: {
     ...PAST_PERIODS.map((p) => el('option', { value: p.key, text: p.label }))) as HTMLSelectElement;
   period.value = ui.period;
   const who = el('select', { class: 'v2-sa-pick', 'aria-label': '사람', 'data-pick': 'owner',
-    onchange: (e: Event) => { ui.owner = (e.target as HTMLSelectElement).value; ui.shown = SESS_TABLE_PAGE; o.repaint(); } },
+    onchange: (e: Event) => {
+      const v = (e.target as HTMLSelectElement).value;
+      if (v === AI_OPENED) { ui.machine = true; ui.owner = ''; } else { if (ui.machine && !ui.owner) ui.machine = false; ui.owner = v; }
+      ui.shown = SESS_TABLE_PAGE; o.repaint(); } },
     el('option', { value: '', text: '모든 사람' }),
-    ...o.owners.map((x) => el('option', { value: x.key, text: `${o.ownerName(x.key)} ${x.n}` }))) as HTMLSelectElement;
-  who.value = ui.owner;
+    ...o.owners.map((x) => el('option', { value: x.key, text: `${o.ownerName(x.key)} ${x.n}` })),
+    //  휴대폰(#6920) — 「AI가 연 세션」 칩까지 세우면 도구가 세 줄이 되어, 칩 대신 이 고르기의 마지막 줄로 켠다(칩은 91-controls.css 가 걷는다).
+    o.machineCount || ui.machine ? el('option', { value: AI_OPENED, text: `AI가 연 세션 ${(o.machineCount || 0).toLocaleString('en-US')}` }) : null) as HTMLSelectElement;
+  who.value = ui.machine && !ui.owner ? AI_OPENED : ui.owner;
   const chip = (key: string, label: string, cls: string): HTMLElement | null => {
     const n = o.myStateCount(key);
     if (!n && ui.state !== key) return null;
@@ -113,9 +120,9 @@ export function sessFilterPicks(ui: SessPickUi & { shown: number }, o: {
   const machine = o.machineCount === undefined ? null : (() => {
     const on = !!ui.machine;
     if (!o.machineCount && !on) return null;
-    return el('button', { class: `v2-sa-chip${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), 'data-pick': 'machine',
+    return el('button', { class: `v2-sa-chip mach${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), 'data-pick': 'machine',
       title: on ? '사람이 연 세션으로 돌아갑니다' : '세션 안의 AI나 예약 작업이 연 세션만 봅니다',
-      onclick: () => { ui.machine = !on; ui.shown = SESS_TABLE_PAGE; o.repaint(); } }, el('span', { text: `AI가 연 세션 ${o.machineCount || 0}` }));
+      onclick: () => { ui.machine = !on; ui.shown = SESS_TABLE_PAGE; o.repaint(); } }, el('span', { text: `AI가 연 세션 ${(o.machineCount || 0).toLocaleString('en-US')}` }));
   })();
   return [pick(period, '기간'), pick(who, '사람'), chip('waiting', '확인 필요', 'warn'), chip('busy', '작업 중', 'blue'), machine];
 }
@@ -155,6 +162,10 @@ export interface SessTableOpts<T extends SessTableItem> {
   groupHint?: (key: string) => string;
   repaint: () => void;
 }
+
+/** 휴대폰의 줄 앞자리(#6920) — 줄마다 똑같은 세션 · 과녁 그림 대신 상태를 그 자리에 세운다. 상태 글자 칸이 빠져 제목이 그만큼 길게 선다.
+ *  넓은 창에서는 91-controls.css 가 걷는다(그 창에는 상태 칸이 따로 있다). */
+const leadMark = (label: string, mark: Node | null): HTMLElement => el('span', { class: 'c-lead', role: 'img', 'aria-label': label, title: label }, mark);
 
 /** 세션 표 — 열 머리 한 줄(붙어 있음 · 누르면 정렬) + 묶음 머리(이름 · 개수 · 접기) + 46px 행 + «이름 없는 세션» 접기 + [더 보기].
  *  돌려주는 list 는 `.v2-sa-list`, more 는 [외 N개 더 보기](없으면 null). */
@@ -198,7 +209,7 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
       : el('div', { class: 'c-who' }, it.owner ? personFace(it.owner === 'me' ? o.meId : it.owner, 'v2-sall-face', o.ownerName(it.owner)) : null);
     const row = el('div', { class: 'v2-sa-row pj' + (cols ? '' : ' np') + (pp ? ' pp' : '') + (o.rowClass ? o.rowClass(it) : ''),
       role: 'button', tabindex: '0', 'data-pid': String(pj.id) },
-      el('div', { class: 'c-name' }, projIcon(true),
+      el('div', { class: 'c-name' }, leadMark(pj.status, pj.mark ? pj.mark() : projIcon(true)), projIcon(true),
         el('a', { class: 't', href, text: it.name, onclick: (ev: MouseEvent) => { if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return; ev.preventDefault(); ev.stopPropagation(); go(); } }),
         o.rowTag ? o.rowTag(it) : null),
       pp ? who : null,
@@ -227,7 +238,7 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
     const pn = o.projName(s.projectId);
     const row = el('div', { class: 'v2-sa-row' + (cols ? '' : ' np') + (o.rowClass ? o.rowClass(it) : ''),
       role: 'button', tabindex: '0', 'data-sid': s.id },
-      el('div', { class: 'c-name' }, sessIcon(),
+      el('div', { class: 'c-name' }, leadMark(s.stateLabel || '지난 세션', sessDot(s.stateKey)), sessIcon(),
         el('a', { class: 't' + (it.untitled ? ' un' : ''), href: '#/s/' + encodeURIComponent(s.id), text: it.untitled ? `이름 없는 세션 · ${harnessName(s)}` : it.name, onclick: nameClick }),
         o.rowTag ? o.rowTag(it) : null),
       cols ? el('div', { class: 'c-proj' + (s.projectId ? '' : ' none') }, projIcon(!!s.projectId), el('span', { text: pn || NO_PROJECT_NAME })) : null,

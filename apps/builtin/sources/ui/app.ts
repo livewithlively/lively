@@ -487,6 +487,7 @@ function listHead(sel: SrcSel): HTMLElement {
 
 /** 폰 머리의 제목: 지금 보는 갈래(찾는 중이어도 갈래 이름이다 — 찾는 말은 아래 칸이 보여 준다). */
 const phoneTitleOf = (sel: SrcSel): string => crumbOf({ ...sel, q: undefined, author: undefined }, (n) => n).last;
+const num = (n: number): string => Number(n).toLocaleString('en-US');
 const nHint = (n: number | undefined): string | undefined => (n ? n.toLocaleString('en-US') : undefined);
 /** 폰의 갈래 메뉴: 사이드바 나무와 같은 갈래 · 같은 차례. */
 function groupRows(sel: SrcSel): CtxRow[] {
@@ -567,11 +568,11 @@ async function loadList(v: View, reset: boolean, offset = 0): Promise<void> {
     paintNoiseLine(v);
     const shown = offset + entries.length;
     if (r && r.has_more) {
-      const btn = el('button', { class: 'btn btn-sm', type: 'button', text: `더 보기 (${shown}/${total})` });
+      const btn = el('button', { class: 'btn btn-sm', type: 'button', text: `더 보기 (${num(shown)}/${num(total)})` });
       btn.addEventListener('click', () => { btn.remove(); void loadList(v, false, shown); });
       v.moreBox.replaceChildren(btn);
     } else {
-      v.moreBox.replaceChildren(el('span', { class: 'v2-src-count', text: `${total}건을 모두 표시했습니다.` }));
+      v.moreBox.replaceChildren(el('span', { class: 'v2-src-count', text: `${num(total)}건을 모두 표시했습니다.` }));
     }
     if (reset) {
       if (v.selId) setSelected(v.selId);
@@ -601,23 +602,25 @@ function paintNoiseLine(v: View): void {
 const emptyText = emptyTextOf;
 
 /** 둘째 줄: 원천 칸(누가 · 어디서)이 따로 서므로 여기엔 그 자료의 사실만: 크기 · 읽음 · 번호 · 글쓴이 · 답글 · 때. */
-function metaOf(_sel: SrcSel, r: SrcRow): string {
+/** 둘째 줄의 나머지 — [덜 중요한 것(크기 · 읽음, 글쓴이 · 답글), 시각]. 휴대폰은 줄이 좁아 앞의 것이 줄고 시각은 끝까지 남는다(#6920). */
+function metaOf(_sel: SrcSel, r: SrcRow): [string, string] {
+  const j = (...a: string[]): string => a.filter(Boolean).join(' · ');
   const f = r.fields || {};
   const when = relTime(r.occurred_at || r.updated_at);
   const sys = r.external_system || 'authored';
   if (sys === 'local') {
     const rs = readState(f);
-    return [bytesText(f.bytes), rs.text, when].filter(Boolean).join(' · ');
+    return [j(bytesText(f.bytes), rs.text), when];
   }
   //  바깥 자료의 글쓴이는 원천(앱 · 자리)과 다른 사실이라 둘째 줄에 남는다.
   const who = shortPerson(authorOf(r)) + (isBot(r) ? ' · 봇' : '');
   if (sys === 'github' || sys === 'gitlab' || sys === 'linear') {
     const st = f.merged_at ? '머지됨' : String(f.state || '') === 'open' ? '열림' : String(f.state || '') === 'closed' ? '닫힘' : '';
-    return [f.number ? '#' + f.number : '', st, who, when].filter(Boolean).join(' · ');
+    return [j(f.number ? '#' + f.number : '', st, who), when];
   }
-  if (isChatSys(sys)) return [who, r.reply_n ? `답글 ${r.reply_n}` : '', when].filter(Boolean).join(' · ');
-  if (sys === 'authored') return when;   // 종류(전사록 · 회의록)는 원천 칸이 이미 말한다
-  return [who, when].filter(Boolean).join(' · ');
+  if (isChatSys(sys)) return [j(who, r.reply_n ? `답글 ${r.reply_n}` : ''), when];
+  if (sys === 'authored') return ['', when];   // 종류(전사록 · 회의록)는 원천 칸이 이미 말한다
+  return [who, when];
 }
 
 /** 원천 칸(#4233): 올린 파일은 사람(얼굴 + 이름), AI 파일은 «AI 세션 · 자리», 수집은 «앱 · 자리», 직접 적은 글은 종류. */
@@ -637,6 +640,7 @@ function rowOf(r: SrcRow, sel: SrcSel): HTMLElement {
   const lead = isFile
     ? el('span', { class: 'v2-srl-ext ' + extClass(String(f.ext || '')), text: String(f.ext || 'file').toUpperCase().slice(0, 4) })
     : appLogo(r.external_system || '', 'v2-srl-ic v2-srl-logo') || el('span', { class: 'v2-srl-ic' }, treeIcon(sysIconKey(r.external_system || 'authored')));
+  const [more, when] = metaOf(sel, r);
   return el('a', {
     class: 'v2-srl-row' + (view && view.selId === r.id ? ' sel' : ''), role: 'listitem',
     href: sourcesHref(sel, r.id), 'data-id': String(r.id),
@@ -646,7 +650,8 @@ function rowOf(r: SrcRow, sel: SrcSel): HTMLElement {
       el('b', { class: 't1' },
         el('span', { class: 'ttl', text: r.title || `자료 #${r.id}`, title: r.title || '' }),
         priv ? lockGlyph() : null),
-      el('s', { class: 't2' }, el('span', { class: 'o', text: originOf(r, (name, id) => uploaderLabel(name, id)).text }), metaOf(sel, r))),
+      el('s', { class: 't2' }, el('span', { class: 'o', text: originOf(r, (name, id) => uploaderLabel(name, id)).text }),
+        more ? el('span', { class: isFile ? 'm f' : 'm', text: more }) : null, when ? el('span', { class: 'w', text: when }) : null)),
     originCell(r),
     el('span', { class: 'tick' + (r.has_knowledge ? ' on' : ''), title: r.has_knowledge ? '이 자료로 지식이 만들어졌습니다' : null }));
 }

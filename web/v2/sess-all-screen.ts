@@ -131,7 +131,7 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
       : hooks.verdict(it.s) === 'dismissed' ? el('span', { class: 'v2-bin-tag', text: '치움', title: '내가 홈 목록에서 치운 세션입니다. 열면 홈 목록에 돌아옵니다' }) : null),
     repaint,
   });
-  const empty = ui.machine ? '이 조건에 맞는 AI가 연 세션이 없습니다. 칩을 끄면 사람이 연 세션으로 돌아갑니다.'
+  const empty = ui.machine ? '이 조건에 맞는 AI가 연 세션이 없습니다. 거르기를 풀면 사람이 연 세션으로 돌아갑니다.'
     : !inProj.length
     ? (sc.group === null && sc.proj === null ? '아직 세션이 없습니다. 홈에서 무엇이든 시켜 보세요.' : '고른 묶음에 세션이 없습니다.')
     : '이 조건에 맞는 세션이 없습니다. 기간 · 사람 · 상태를 바꿔 보세요.';
