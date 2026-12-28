@@ -77,7 +77,7 @@ export function byCard(v: ByView | null, rerender: () => void): HTMLElement | nu
       v.from ? el('p', { class: 'dsl-ag-d', text: `${md(v.from)}부터 라이블리 AI가 증류합니다. 자료의 본문이 라이블리 서버를 거쳐 AI 모델로 갑니다.` }) : null,
       own ? el('p', { class: 'dsl-ag-d', text: `업무 ${own}개는 따로 정했습니다. 업무의 고급 설정에서 바꿉니다.` }) : null,
       used),
-    el('div', { class: 'cxc-acts' }, keep, pick));
+    el('div', { class: 'cxc-acts' }, keep, v.from && use.state === 'none' ? null : pick));
 }
 
 /** 업무 설정의 «누가 증류하나» 칸. 고를 것이 없는 워크스페이스면 null. */
