@@ -10,6 +10,8 @@
 //      칸만 비우면 gone 아님 · 비밀번호 칸 여럿(바꾸기 · 가입) · Enter · 한글 조합 · page 는 칸 유무만 · 페이지에 내놓는 것 없음
 //   A7 (A2 · A4c 안) 아이디 칸 없는 재확인 창(#6921) — 칸만 사라졌고 그 사이트 로그인이 이미 있으면(아이디 없는 칸 포함) 묻지 않음 ·
 //      다른 페이지로 갔으면 전처럼 물음 · 바꾼 화면이면 하나뿐인 칸을 고침 · 둘이면 새로
+//   A8 비밀번호만 보이는 화면(#6921 · 마이크로소프트 가입) — 글로 적힌 메일 주소 읽기(하나뿐일 때 · 문의 주소 · 보기 주소 · 긴 글 제외) · 앞 화면 아이디와 맞추기 ·
+//      아이디 없는 칸 채우기 · 같은 화면에 다시 넣은 비밀번호는 방금 저장한 칸 고치기(간격 무시) · 재확인 창 규칙은 그대로 · 같은 계정 두 개 만들지 않기 · 로그인 주소 채우기
 //   A5 «이 사이트는 묻지 않기» 가 키체인 파일에 남는다(다시 열어도) · entries 는 이 사람 칸만
 //   A6 배선 — 웹 칸 preload 하나 · 게스트 맨 위 프레임만 · 꺼졌으면 안 듦 · 창 떠 있으면 둠 · 거절 하루 · sweep · 채널 일치 · 메타만
 import assert from "node:assert/strict";
@@ -17,7 +19,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { ASK_GAP_MS, DECLINE_SNOOZE_MS, GLOBAL_GAP_MS, NAV_WAIT_MS, RECENT_FILL_MS, SEEN_TTL_MS, createLoginWatch, decide, normalizeSeen, sameSite } from "./vault-autosave.mjs";
+import { ASK_GAP_MS, DECLINE_SNOOZE_MS, GLOBAL_GAP_MS, NAV_WAIT_MS, RECENT_FILL_MS, SEEN_TTL_MS, createLoginWatch, decide, existingFor, hostsToSave, normalizeSeen, sameSite } from "./vault-autosave.mjs";
 import { createLocalVault } from "./vault-local.mjs";
 import { IPC_WEB } from "./ipc-contract.mjs";
 
@@ -391,6 +393,101 @@ const T = (o) => ({ isTrusted: true, ...o });
   ok("A5 묻지 않기 — 키체인 파일 안에 사람마다 남는다 · entries 는 이 사람 칸만(값 포함)");
 }
 
+// ── A8 비밀번호만 보이는 화면(#6921) ──
+{
+  //  preload — 비밀번호 칸 둘레에 글로 적힌 계정
+  const page = (texts, pwProps = {}) => {
+    const P = runPreload();
+    const boxes = texts.map((innerText) => ({ innerText }));
+    boxes.forEach((b, i) => { b.parentElement = boxes[i + 1] || null; });
+    P.doc.inputs = [P.el({ type: "password", value: "pw", parentElement: boxes[0] || null, ...pwProps })];
+    P.listeners.click(T({ target: P.btn({ type: "button", textContent: "다음" }) }));
+    return P.sent[0][1];
+  };
+  assert.equal(page(["암호 만들기", "lvlyapptest@outlook.com\n암호 만들기", "약관 other@x.com"]).shown, "lvlyapptest@outlook.com", "★ 가장 가까운 자리의 메일 주소");
+  assert.equal("shown" in page(["a@x.com 과 b@x.com"]), false, "둘이면 어느 것인지 모른다");
+  assert.equal(page(["Me@X.com me@x.com"]).shown, "me@x.com", "같은 주소가 두 번 적힌 것은 하나다");
+  assert.equal("shown" in page(["문의 support@x.com", "예: name@example.com"]), false, "문의 주소 · 보기 주소는 계정이 아니다");
+  assert.equal("shown" in page(["a".repeat(4001) + " me@x.com"]), false, "긴 글(메일함 등)에서는 찾지 않는다");
+  assert.equal("shown" in page([]), false);
+  {
+    const P = runPreload();
+    P.doc.inputs = [P.el({ type: "email", name: "email", value: "typed@x.com" }), P.el({ type: "password", value: "pw", parentElement: { innerText: "seen@x.com", parentElement: null } })];
+    P.listeners.click(T({ target: P.btn({ type: "button", textContent: "다음" }) }));
+    assert.deepEqual([P.sent[0][1].username, "shown" in P.sent[0][1]], ["typed@x.com", false], "사람이 넣은 아이디가 먼저다");
+  }
+  assert.equal(page([], { autocomplete: "new-password" }).fresh, true, "새로 정하는 비밀번호 칸이라고 알린다");
+  assert.equal("fresh" in page([], { autocomplete: "current-password" }), false);
+  {
+    const P = runPreload();
+    P.doc.inputs = [P.el({ type: "text", value: "lvlyapptest", getAttribute: (k) => (k === "aria-label" ? "새 메일" : null) })];
+    P.listeners.click(T({ target: P.btn({ type: "button", textContent: "다음" }) }));
+    assert.deepEqual(P.sent[0]?.[1], { step: "user", username: "lvlyapptest" }, "★ «새 메일» 칸도 아이디 칸이다");
+  }
+  //  모양 — 아이디를 넣었으면 글에서 읽은 것은 버린다
+  assert.deepEqual(normalizeSeen({ step: "login", username: "", password: "p", shown: " me@x.com\n", fresh: true }), { step: "login", username: "", password: "p", fresh: true, shown: "me@x.com" });
+  assert.equal("shown" in normalizeSeen({ step: "login", username: "a", password: "p", shown: "b@x.com" }), false);
+  assert.equal("shown" in normalizeSeen({ step: "login", username: "", password: "p", shown: 7 }), false);
+
+  //  앞 화면 아이디와 맞추기
+  const T0 = 50_000_000, see = (first, shown) => {
+    const w = createLoginWatch();
+    if (first) w.seen(1, "signup.live.com", { step: "user", username: first }, T0);
+    w.seen(1, "signup.live.com", { step: "login", username: "", password: "p", ...(shown ? { shown } : {}) }, T0 + 1000, "/signup");
+    const c = w.gone(1, T0 + 2000); return [c.username, c.guess === true];
+  };
+  assert.deepEqual(see("lvlyapptest", "lvlyapptest@outlook.com"), ["lvlyapptest@outlook.com", false], "★ «@» 앞만 넣은 아이디는 적힌 주소로 채운다");
+  assert.deepEqual(see("me@x.com", "other@x.com"), ["me@x.com", false], "사람이 넣은 온전한 주소가 먼저다");
+  assert.deepEqual(see("lvly", "lvlyapptest@outlook.com"), ["lvly", false], "앞부분만 같은 것은 같은 계정이 아니다");
+  assert.deepEqual(see("", "me@x.com"), ["me@x.com", true], "글에서만 읽은 것은 짐작으로 표시한다");
+  assert.deepEqual(see("", ""), ["", false]);
+
+  //  판정
+  const now = 1_000_000_000, H = "signup.live.com";
+  const it = (id, username, password, hosts = [H]) => ({ id, hosts, title: id, ai_policy: "ask", values: { username, password } });
+  const d = (o) => { const r = decide({ host: H, username: "", password: "new", via: "gone", now, ...o }); return r.ask ? [r.mode, r.item?.id, r.reason] : r.why; };
+  assert.deepEqual(d({ username: "me@x.com", items: [it("a", "", "old")] }), ["update", "a", "fill"], "★ 아이디 없이 저장된 칸에 아이디를 채운다 — 하나 더 만들지 않는다");
+  assert.deepEqual(d({ username: "me@x.com", password: "old", items: [it("a", "", "old")] }), ["update", "a", "fill"], "비밀번호가 같아도 아이디가 비었으면 채울지 묻는다");
+  assert.deepEqual(d({ username: "me@x.com", items: [it("a", "", "p1"), it("b", "", "p2")] }), ["new", undefined, undefined], "아이디 없는 칸이 둘이면 어느 것인지 모른다");
+  assert.deepEqual(d({ username: "me@x.com", items: [it("a", "", "old"), it("b", "ME@x.com", "p2")] }), ["update", "b", undefined], "같은 아이디의 칸이 먼저다");
+  assert.deepEqual(d({ username: "me@x.com", items: [it("a", "two@x.com", "old")] }), ["new", undefined, undefined], "다른 계정의 칸은 건드리지 않는다");
+  assert.deepEqual(d({ retry: "a", items: [it("a", "me@x.com", "old")] }), ["update", "a", "retry"], "★ 같은 화면에 다시 넣은 비밀번호 — 방금 저장한 칸을 고친다");
+  assert.equal(d({ retry: "a", password: "old", items: [it("a", "me@x.com", "old")] }), "same");
+  assert.deepEqual(d({ retry: "a", username: "two@x.com", items: [it("a", "me@x.com", "old")] }), ["new", undefined, undefined], "다시 넣으며 다른 아이디를 적었으면 다른 계정이다");
+  assert.equal(d({ retry: "gone", items: [it("a", "me@x.com", "old")] }), "confirm", "저장한 칸을 지웠으면 재확인 창 규칙으로 돌아간다");
+  assert.equal(d({ username: "me@x.com", guess: true, items: [it("a", "me@x.com", "old")] }), "confirm", "★ 재확인 창에 메일 주소가 적혀 있어도 맞는 비밀번호를 덮자고 묻지 않는다");
+  assert.equal(d({ username: "me@x.com", guess: true, items: [it("a", "", "old")] }), "confirm");
+  assert.deepEqual(d({ username: "me@x.com", guess: true, fresh: true, items: [it("a", "me@x.com", "old")] }), ["update", "a", undefined], "새로 정하는 칸이면 재확인 창이 아니다");
+  assert.deepEqual(d({ username: "me@x.com", guess: true, via: "navigated", items: [it("a", "me@x.com", "old")] }), ["update", "a", undefined], "다른 페이지로 간 로그인은 묻는다");
+  assert.deepEqual(d({ username: "me@x.com", guess: true, items: [] }), ["new", undefined, undefined]);
+
+  //  탭 — 저장한 화면에 다시 넣으면 간격(30초 · 10초)을 기다리지 않는다
+  const L = (password) => ({ step: "login", username: "", password });
+  const again = (o = {}) => {
+    const w = createLoginWatch(); let t = T0;
+    w.seen(1, H, L("p1"), t, "/signup"); assert.ok(w.gone(1, t += 1500)); w.asked(1, t);
+    if (o.saved !== false) w.saved(1, H, "/signup", "a", t += 1000);
+    w.seen(o.tab || 1, o.host || H, L("p2"), t += o.wait ?? 2000, o.page ?? "/signup");
+    return w.gone(o.tab || 1, t + 1500);
+  };
+  assert.equal(again()?.retry, "a", "★ 저장하고 몇 초 뒤 같은 화면에 다시 넣은 것도 놓치지 않는다");
+  assert.equal(again({ saved: false }), null, "저장하지 않았으면 간격을 지킨다");
+  assert.equal(again({ page: "/settings/apps" }), null, "다른 화면이면 다시 넣은 것이 아니다");
+  assert.equal(again({ tab: 2 }), null, "다른 탭이면 앱 전체 간격을 지킨다");
+  assert.equal(again({ wait: 10 * 60_000 }) && "retry" in again({ wait: 10 * 60_000 }), false, "10분이 지나면 다시 넣은 것으로 보지 않는다");
+
+  //  저장
+  const items = [it("a", "Me@x.com", "p"), it("n", "", "p")];
+  assert.equal(existingFor({ host: H, username: "me@X.com ", items })?.id, "a", "★ 사람이 적은 아이디가 이미 있으면 그 칸");
+  assert.equal(existingFor({ host: H, username: "", items }), null, "아이디를 비웠으면 고르지 않는다");
+  assert.equal(existingFor({ host: "x.com", username: "me@x.com", items }), null);
+  assert.deepEqual(hostsToSave(H), [H, "login.live.com"], "★ 가입 화면에서 저장해도 로그인 화면에서 쓸 수 있다");
+  assert.deepEqual(hostsToSave(H, [H]), [H, "login.live.com"]);
+  assert.deepEqual(hostsToSave(H, [".live.com"]), [".live.com"], "이미 덮는 주소면 더하지 않는다");
+  assert.deepEqual(hostsToSave("github.com"), ["github.com"]);
+  ok("A8 비밀번호만 보이는 화면 — 적힌 계정 읽기 · 아이디 없는 칸 채우기 · 다시 넣은 비밀번호는 그 칸 고치기 · 재확인 창은 그대로 · 같은 계정 하나 · 로그인 주소");
+}
+
 // ── A6 배선 ──
 {
   const main = read("main/main.mjs");
@@ -424,7 +521,9 @@ const T = (o) => ({ isTrusted: true, ...o });
   const web = read("preload/web.cjs");
   assert.ok(web.includes(`"${IPC_WEB.VAULT_CONTEXT}"`) && web.includes(`"${IPC_WEB.VAULT_SAVED}"`), "다리 채널이 계약과 같다");
   assert.match(main, /host\.send\(IPC_WEB\.VAULT_SAVED, \{ \.\.\.signedLocalMeta\(out\.item\)/, "저장 뒤 화면에는 서명 메타(값 없음)만");
-  assert.match(main, /autosaveDecide\(\{[^}]*change: cand\.change === true, via: cand\.why/, "바꾼 화면 표시와 까닭을 판정에 넘긴다(#6921)");
+  assert.match(main, /autosaveDecide\(\{[^}]*change: cand\.change === true, fresh: cand\.fresh === true, guess: cand\.guess === true, retry: cand\.retry \|\| "", via: cand\.why/, "화면 표시와 까닭을 판정에 넘긴다(#6921)");
+  assert.match(ask, /const to = item \|\| existingFor\(\{ host: cand\.host, username: input\.values\?\.username, items: lv\.entries\(who\) \}\);/, "★ 새로 저장하는 창에서 적은 아이디가 이미 있으면 그 칸을 고친다");
+  assert.match(ask, /if \(out\.outcome === "saved" && !wc\.isDestroyed\(\)\) loginWatch\.saved\(wc\.id, cand\.host, cand\.page \|\| "", out\.item\.id\);/, "★ 저장한 칸을 적어 둔다(다시 넣으면 그 칸)");
   assert.match(read("renderer/vault-save.js"), /const first = auto \? \(v\.username \? "save" : "username"\)/, "아이디를 못 본 로그인은 저장 창이 아이디 칸부터 연다(#6921)");
   ok("A6 배선 — preload 하나 · 게스트 맨 위 프레임만 · 실제 주소 · 꺼졌으면 안 듦 · 창 떠 있으면 둠 · 거절은 하루 · sweep · 게이트웨이만 · 채널 · 메타만");
 }

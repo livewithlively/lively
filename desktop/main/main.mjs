@@ -59,7 +59,7 @@ import { VAULT_KEY_FILE, createVaultKeys, fillUrlDecision, askDialogSpec, elemen
 import {
   VAULT_LOCAL_FILE, normalizeHosts, createLocalVault, localFillFor, normalizeSaveInput, siteOfTabUrl, metaOf, localMetaMessage, whereText, loosens, POLICY_LABEL, AI_POLICIES, LocalInputError,
 } from "./vault-local.mjs";   // #5918 암호 관리 — 이 컴퓨터에만 두는 개인 로그인
-import { normalizeSeen, decide as autosaveDecide, createLoginWatch } from "./vault-autosave.mjs";
+import { normalizeSeen, decide as autosaveDecide, createLoginWatch, existingFor, hostsToSave } from "./vault-autosave.mjs";
 import { saveWindowHeight } from "./vault-save-fit.mjs";
 import { createIconBook, defaultTitle, loadIcon, safeIcon, siteView } from "./vault-site.mjs";   // #6567 저장 창의 사이트 이름 · 로고
 import { createPairDesk } from "./vault-pair-desk.mjs";   // #5918 다른 컴퓨터 승인 · 믿는 컴퓨터끼리의 동기화
@@ -3670,7 +3670,7 @@ ipcMain.handle("lively-vault-save:init", (e) => {
   const i = vaultSave.init;
   return {
     mode: i.mode, hosts: i.hosts, title: i.title, message: i.message || "", values: i.values || {}, ai_policy: i.ai_policy, from_tab: !!i.fromTab,
-    auto: !!i.auto, auto_mode: i.auto ? (i.autoMode === "update" ? "update" : "new") : "", site: siteView(i.hosts?.[0]), icon: vaultSave.icon,
+    auto: !!i.auto, auto_mode: i.auto ? (i.autoMode === "update" ? "update" : "new") : "", auto_reason: i.auto ? i.autoReason || "" : "", site: siteView(i.hosts?.[0]), icon: vaultSave.icon,
   };
 });
 //  사람이 창에서 주소를 바꾸면 그 사이트의 이름 · 로고로 다시 그린다 — 앱에 든 표에서만 찾는다(바깥에 묻지 않는다).
@@ -4014,7 +4014,9 @@ ipcMain.on("lively-surface:login-seen", (e, raw) => {
   if (p.step === "gone") { vaultAutosaveAsk(wc, on, loginWatch.gone(wc.id, Date.now(), canAsk)); return; }
   if (p.step === "page") { vaultAutosaveAsk(wc, on, loginWatch.page(wc.id, p.password, Date.now(), canAsk)); return; }
   const site = siteOfTabUrl(wc.getURL());
-  loginWatch.seen(wc.id, site.ok ? site.host : "", p);
+  let path = "";
+  try { path = new URL(wc.getURL()).pathname; } catch { path = ""; }
+  loginWatch.seen(wc.id, site.ok ? site.host : "", p, Date.now(), path);
 });
 function vaultAutosaveAsk(wc, on, cand) {
   if (!cand || vaultSave) return;
@@ -4023,22 +4025,27 @@ function vaultAutosaveAsk(wc, on, cand) {
   let lv, d;
   try {
     lv = vaultLocalOf();
-    d = autosaveDecide({ host: cand.host, username: cand.username, password: cand.password, change: cand.change === true, via: cand.why, items: lv.entries(who), never: lv.neverHosts(who), recentFill: recentVaultFills });
+    d = autosaveDecide({ host: cand.host, username: cand.username, password: cand.password, change: cand.change === true, fresh: cand.fresh === true, guess: cand.guess === true, retry: cand.retry || "", via: cand.why, items: lv.entries(who), never: lv.neverHosts(who), recentFill: recentVaultFills });
   } catch (err) { console.warn(`[vault-autosave] 판정 실패: ${String(err?.message || err)}`); return; }
   if (!d.ask) return;
   const item = d.mode === "update" ? d.item : null;
   loginWatch.asked(wc.id);                            // 실제로 묻는 때부터 간격을 센다
   void openVaultSaveWindow(
     {
-      mode: "new", auto: true, autoMode: d.mode, autoHost: cand.host, who, hosts: item ? item.hosts : [cand.host], title: item ? item.title : "",
+      mode: "new", auto: true, autoMode: d.mode, autoReason: d.reason || "", autoHost: cand.host, who, hosts: hostsToSave(cand.host, item ? item.hosts : []), title: item ? item.title : "",
       values: { ...(item ? item.values : {}), username: cand.username || item?.values?.username || "", password: cand.password },
       ai_policy: item ? item.ai_policy : "ask", fromTab: false, icon: tabIcon(wc, cand.host),
     },
-    (input) => (item
-      ? lv.update(item.id, { title: input.title, hosts: input.hosts, values: input.values, ai_policy: input.ai_policy }, who)
-      : lv.create(input, who)),
+    (input) => {
+      //  새로 저장하는 창에서 사람이 적은 아이디가 이미 있는 계정이면 그 칸을 고친다 — 같은 계정이 두 개 생기지 않게.
+      const to = item || existingFor({ host: cand.host, username: input.values?.username, items: lv.entries(who) });
+      return to
+        ? lv.update(to.id, { title: input.title, hosts: input.hosts, values: input.values, ai_policy: input.ai_policy }, who)
+        : lv.create(input, who);
+    },
   ).then((out) => {
     if (out.outcome === "declined") loginWatch.snooze(cand.host);   // [저장 안 함] · 창 닫기 — 그 사이트는 하루 동안 다시 묻지 않는다
+    if (out.outcome === "saved" && !wc.isDestroyed()) loginWatch.saved(wc.id, cand.host, cand.page || "", out.item.id);
     if (out.outcome !== "saved" || !host || host.isDestroyed()) return;
     //  서명한 메타(값 없음)를 그 게이트웨이 화면에 — 화면이 서버에 올린다(AI 의 vault_list 에 보이게). 못 올리면 [암호 관리]를 열 때 올라간다.
     try { host.send(IPC_WEB.VAULT_SAVED, { ...signedLocalMeta(out.item), where: whereText(thisComputerLabel()) }); } catch { /* 화면이 닫혔다 */ }
