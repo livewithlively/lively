@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld("vaultSave", {
   cancel: () => ipcRenderer.invoke("lively-vault-save:cancel"),
   //  사람이 직접 로그인해서 연 창에서만 — 이 사이트는 다음부터 묻지 않는다(메인이 이 창의 사이트로 정한다 · 창이 고르지 않는다).
   never: () => ipcRenderer.invoke("lively-vault-save:never"),
+  //  고른 권한을 새 로그인의 기본값으로 — 누구의 기본값인지는 메인이 정한다(창이 고르지 않는다).
+  setDefaultPolicy: (p) => ipcRenderer.invoke("lively-vault-save:default-policy", String(p || "")),
   close: () => ipcRenderer.invoke("lively-vault-save:close"),
   //  창 높이를 내용에 맞춘다 — 숫자(내용 높이 px) 하나만 보낸다. 메인이 화면 안으로 자른다(값은 지나지 않는다).
   fit: (h) => ipcRenderer.invoke("lively-vault-save:fit", Number(h) || 0),

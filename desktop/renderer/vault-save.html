@@ -63,15 +63,22 @@
       </div>
     </div>
 
-    <fieldset class="vs-pol vs-extra">
-      <legend>AI 사용 권한</legend>
-      <div class="vs-seg">
+    <div class="vs-pol vs-extra">
+      <div class="vs-pol-h">
+        <span id="pol-l">AI 사용 권한</span>
+        <!-- 고른 권한을 새 로그인의 기본값으로(원준 2026-12-28) — 지금 기본값을 고르고 있으면 버튼 대신 «기본값» 이라고만 적는다 -->
+        <span class="vs-def hidden" id="pol-def">
+          <button type="button" class="vs-def-b hidden" id="pol-def-save" title="새 로그인을 저장할 때 이 권한이 먼저 선택됩니다.">기본값으로 저장</button>
+          <span class="vs-def-s" id="pol-def-state" role="status"></span>
+        </span>
+      </div>
+      <div class="vs-seg" role="radiogroup" aria-labelledby="pol-l">
         <label class="vs-seg-b vs-pol-always"><input type="radio" name="pol" value="always" /><span><i class="vs-dot"></i>바로 입력</span></label>
         <label class="vs-seg-b vs-pol-ask"><input type="radio" name="pol" value="ask" /><span><i class="vs-dot"></i>매번 묻기</span></label>
         <label class="vs-seg-b vs-pol-never"><input type="radio" name="pol" value="never" /><span><i class="vs-dot"></i>쓰지 않음</span></label>
       </div>
       <p class="vs-hint" id="pol-hint"></p>
-    </fieldset>
+    </div>
 
     <p class="vs-err hidden" id="err" role="alert"></p>
     <p class="vs-safe">이 컴퓨터의 키체인에 저장됩니다.<br />라이블리 서버와 AI는 값을 볼 수 없습니다.</p>
@@ -91,8 +98,10 @@
     <p class="vs-sub" id="done-sub"></p>
   </header>
   <div class="vs-card">
-    <div class="vs-row"><span class="vs-k">저장한 곳</span><span class="vs-v" id="where"></span></div>
+    <div class="vs-row"><span class="vs-k">저장 위치</span><span class="vs-v vs-v-place"><svg class="vs-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="10" rx="1.8"/><path d="M2.8 18.5h18.4"/></svg><span id="where"></span></span></div>
+    <div class="vs-row"><span class="vs-k">다시 보기</span><span class="vs-v">라이블리 앱의 [암호 관리]</span></div>
   </div>
+  <p class="vs-safe" id="elsewhere">다른 컴퓨터에서도 쓰려면 그 컴퓨터의 [암호 관리]에서<br />[다른 컴퓨터에서 가져오기]를 누르세요.</p>
   <div class="vs-btns"><button type="button" class="vs-btn vs-primary" id="ok">확인</button></div>
 </main>
 <script src="vault-save.js"></script>
