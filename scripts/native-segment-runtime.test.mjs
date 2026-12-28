@@ -11,7 +11,7 @@ assert.match(swift, /static let channel = "livelySegments"/);
 assert.match(web, /messageHandlers\?: \{ livelySegments/);
 assert.match(swift, /lively:native-segment/);
 assert.match(read('mobile/ios/App/App.xcodeproj/project.pbxproj'), /LivelySegments\.swift in Sources \*\/,/, '앱 묶음에 실린다');
-assert.match(read('mobile/ios/App/App/LivelyBridgeViewController.swift'), /LivelySegments\(webView: webView\)/);
+assert.match(read('mobile/ios/App/App/LivelyBridgeViewController.swift'), /LivelySegments\(webView: webView, acceptsURL: accepts\)/);
 
 const chrome = findChrome();
 assert.ok(chrome, '실제 브라우저 검증에는 크롬이 필요합니다.');
