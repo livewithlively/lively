@@ -6,7 +6,7 @@ export const BY = ["lively", "account"] as const;
 export type By = (typeof BY)[number];
 export const asBy = (v: unknown): By | null => (BY as readonly unknown[]).includes(v) ? v as By : null;
 
-/** 고른 값 — 업무 번호마다, 그리고 워크스페이스. 정하지 않은 업무는 없다. base = 아무것도 고르지 않은 몫을 맡는 쪽. 계정 서버가 마지막으로 말한 값이고, 들은 적이 없으면 null. */
+/** 고른 값 — 업무 번호마다, 그리고 워크스페이스. 정하지 않은 업무는 없다. base = 아무것도 고르지 않은 몫을 맡는 쪽. 계정 서버가 마지막으로 또렷이 말한 값이고, 들은 적이 없으면 null. */
 export interface Choice { workspace: By | null; duties: Map<number, By>; base: By | null }
 /** 증류기를 읽는 질의(DISTILLER_SEL)에 이 칸을 더하지 않고 따로 읽는다. 업데이트 직후 표나 칸이 잠깐 없을 때 AI 계정 쪽 증류까지 멈추지 않게. base_by 를 줄째 읽어 꺼내는 것도 같은 까닭이다 — 그 칸만 없을 때 고른 값까지 잃지 않는다. */
 export async function choice(): Promise<Choice> {
@@ -36,20 +36,22 @@ export interface Use {
   reason: string | null; until: string | null; message: string | null;
   /** 이번 주에 증류가 쓴 크레딧과 쓸 수 있는 크레딧. 한도가 없으면 limit 은 null. priced 가 false 면 세기만 하고 빼지 않는다. */
   used: number | null; limit: number | null; priced: boolean;
-  /** 아무것도 고르지 않은 몫을 맡는 쪽(#6131). 답을 받지 못했으면 null — 적어 둔 값을 따른다. */
+  /** 아무것도 고르지 않은 몫을 맡는 쪽(#6131). 계정 서버가 또렷이 말하지 않았으면 null — 적어 둔 값을 따른다. */
   base: By | null;
 }
-const NO: Use = { state: "none", reason: null, until: null, message: "이 워크스페이스는 라이블리 AI를 쓸 수 없습니다", used: null, limit: null, priced: false, base: "account" };
+const NO: Use = { state: "none", reason: null, until: null, message: "이 워크스페이스는 라이블리 AI를 쓸 수 없습니다", used: null, limit: null, priced: false, base: null };
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
 /** 계정 서버의 답을 읽는다. */
 export function useOf(r: { status: number; body: unknown } | null): Use {
   if (!r || r.status === 403 || r.status === 404) return NO;
-  if (r.status !== 200) return { ...NO, state: "unknown", message: "라이블리 AI를 쓸 수 있는지 확인하지 못했습니다", base: null };
-  const d = (r.body as { distill?: unknown } | null)?.distill as Record<string, unknown> | null | undefined;
-  if (!d || typeof d !== "object") return NO;
-  const common = { used: num(d.used), limit: num(d.limit), priced: d.priced === true, base: d.default === true ? "lively" as const : "account" as const };
+  if (r.status !== 200) return { ...NO, state: "unknown", message: "라이블리 AI를 쓸 수 있는지 확인하지 못했습니다" };
+  const b = r.body as { distill?: unknown; distill_default?: unknown } | null, d = b?.distill as Record<string, unknown> | null | undefined;
+  //  true · false 만 답이다. 칸이 없으면 옛 계정 서버이거나 그쪽 장부를 읽지 못한 것이다. «기본이 아니다» 로 읽으면 고객의 AI 계정으로 넘어간다.
+  const base = b?.distill_default === true ? "lively" as const : b?.distill_default === false ? "account" as const : null;
+  if (!d || typeof d !== "object") return { ...NO, base };
+  const common = { used: num(d.used), limit: num(d.limit), priced: d.priced === true, base };
   return d.blocked === true ? { state: "blocked", reason: text(d.reason) ?? "off", until: text(d.until), message: text(d.message) ?? "지금은 라이블리 AI가 증류를 쉽니다", ...common }
     : { state: "open", reason: null, until: null, message: null, ...common };
 }
@@ -66,21 +68,24 @@ export async function useNow(): Promise<Use> {
   return r ? { ...u, state: "blocked", reason: "off", until: (r.rest_until as Date).toISOString(), message: r.rest_why } : u;
 }
 
+/** 업무에 기간이 없을 때 라이블리 AI가 보는 날수. */
+export const RECENT_DAYS = 90;
+const BASE_NOTICE: Record<By, { title: string; body: string }> = {
+  lively: { title: "증류는 라이블리 AI가 합니다", body: `누가 증류할지 정하지 않은 업무를 라이블리 AI가 맡습니다. 자료의 본문은 라이블리 서버를 거쳐 AI 모델로 가고, 라이블리 서버에는 남지 않습니다. 기간을 정하지 않은 업무는 최근 ${RECENT_DAYS}일의 자료만 봅니다. 연결한 AI 계정으로 하려면 증류 화면의 [증류하는 AI]에서 바꿉니다.` },
+  account: { title: "증류는 연결한 AI 계정으로 합니다", body: "라이블리 AI가 이 워크스페이스의 기본에서 빠져, 누가 증류할지 정하지 않은 업무는 연결한 AI 계정을 씁니다. 연결한 AI 계정이 없으면 증류가 멈춥니다. 증류 화면의 [증류하는 AI]에서 볼 수 있습니다." },
+};
 /**
- * 계정 서버가 말한 기본값을 적어 둔다(#6131). 묻지 못한 차례에는 이 값을 따른다.
- *  AI 계정으로 돌던 곳이 라이블리 AI로 바뀌면 관리자에게 알린다 — 사람이 고르지 않았는데 자료가 가는 곳이 바뀌기 때문이다. 처음 듣는 값이면 바뀐 것이 아니므로 알리지 않는다.
- *  적기 전에 알린다. 적고 나서 멈추면 다시는 알리지 못한다(두 번 알리는 것은 dedupe_key 가 막는다). 적지 못해도 이번 차례는 들은 대로 돈다.
+ * 계정 서버가 말한 기본값을 적어 둔다(#6131). 또렷한 답이 없는 차례에는 이 값을 따른다. 적지 못해도 이번 차례는 들은 대로 돈다.
+ *  고른 사람이 없는데 자료가 가는 곳이 정해지므로 관리자에게 알린다. AI 계정이 처음 기본이 된 곳에는 전과 달라진 것이 없어 알리지 않는다.
+ *  읽었던 값 그대로일 때만 바꿔 적고, 바꾼 쪽만 알린다 — 나란히 돌던 정기 작업이 두 번 알리지 않는다.
  */
 export async function keepBase(c: Choice, base: By): Promise<void> {
   const was = c.base;
   if (was === base) return;
   c.base = base;
   try {
-    if (was === "account" && base === "lively" && c.workspace === null) await lively.notifyAdmins({
-      appId: "distill", title: "이제 라이블리 AI가 증류합니다", dedupe_key: "distill-base:lively", cooldownMs: 90 * 24 * 3600_000, href: "#/context/distill",
-      body: "연결한 AI 계정은 증류에 쓰지 않습니다. 자료의 본문이 라이블리 서버를 거쳐 AI 모델로 갑니다. 라이블리 서버는 본문을 보관하지 않습니다. 증류 화면의 [증류하는 AI]에서 연결한 AI 계정으로 되돌릴 수 있습니다.",
-    });
-    await itemsPool.query(`INSERT INTO org_distill_setting(id, base_by) VALUES (1, $1) ON CONFLICT ON CONSTRAINT org_distill_setting_pkey DO UPDATE SET base_by = $1`, [base]);
+    const { rowCount } = await itemsPool.query(`INSERT INTO org_distill_setting AS s (id, base_by) VALUES (1, $1) ON CONFLICT ON CONSTRAINT org_distill_setting_pkey DO UPDATE SET base_by = $1 WHERE s.base_by IS NOT DISTINCT FROM $2`, [base, was]);
+    if (rowCount && c.workspace === null && (base === "lively" || was !== null)) await lively.notifyAdmins({ appId: "distill", ...BASE_NOTICE[base], href: "#/context/distill", dedupe_key: `distill-base:${base}`, cooldownMs: 0 });
   } catch (err) { lively.log.warn("증류의 기본값을 적어 두지 못했다", { err: (err as Error)?.message }); }
 }
 

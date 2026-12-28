@@ -18,8 +18,8 @@ test("U2 계정 서버의 답 — 확실히 열렸을 때만 연다", () => {
   const at = (status: number, body: unknown): string => useOf({ status, body }).state;
   assert.equal(useOf(null).state, "none"); assert.equal(at(404, {}), "none"); assert.equal(at(403, null), "none"); assert.equal(at(200, { plan: null }), "none"); assert.equal(at(200, { distill: null }), "none"); assert.equal(at(200, null), "none");
   for (const s of [0, 401, 429, 500, 502]) assert.equal(at(s, null), "unknown");
-  assert.deepEqual(useOf({ status: 200, body: { distill: { blocked: false, used: 3, limit: null, priced: false } } }), { state: "open", reason: null, until: null, message: null, used: 3, limit: null, priced: false, base: "account" });
-  assert.deepEqual(useOf({ status: 200, body: { distill: { blocked: true } } }), { state: "blocked", reason: "off", until: null, message: "지금은 라이블리 AI가 증류를 쉽니다", used: null, limit: null, priced: false, base: "account" });
+  assert.deepEqual(useOf({ status: 200, body: { distill: { blocked: false, used: 3, limit: null, priced: false } } }), { state: "open", reason: null, until: null, message: null, used: 3, limit: null, priced: false, base: null });
+  assert.deepEqual(useOf({ status: 200, body: { distill: { blocked: true } } }), { state: "blocked", reason: "off", until: null, message: "지금은 라이블리 AI가 증류를 쉽니다", used: null, limit: null, priced: false, base: null });
   for (const u of [useOf(null), useOf({ status: 500, body: null }), useOf({ status: 200, body: { distill: { blocked: true } } })]) assert.ok(u.message, "쉬는 까닭이 늘 있다");
 });
 test("U3 알릴 것", () => {
@@ -35,9 +35,10 @@ test("U4 한 주의 시작", () => {
   for (const [at, want] of [["2026-12-20T14:59:59Z", "2026-12-14"], ["2026-12-20T15:00:00Z", "2026-12-21"], ["2026-12-23T04:00:00Z", "2026-12-21"], ["2026-12-27T14:59:59Z", "2026-12-21"], ["2026-12-27T15:00:00Z", "2026-12-28"], ["2027-01-01T00:00:00Z", "2026-12-28"]]) assert.equal(weekOf(new Date(at)), want, at);
 });
 test("U5 아무것도 고르지 않은 업무의 기본값 — 서버가 true 라고 할 때만 라이블리 AI, 묻지 못했으면 모른다", () => {
-  const base = (status: number, distill: unknown): By | null => useOf({ status, body: { distill } }).base;
-  assert.equal(base(200, { blocked: false, default: true }), "lively"); assert.equal(base(200, { blocked: true, reason: "daily", default: true }), "lively", "쉬는 중에도 기본값은 그대로다");
-  for (const v of [false, undefined, null, 1, "true", "yes", {}]) assert.equal(base(200, { blocked: false, default: v }), "account", String(v));
-  assert.equal(useOf(null).base, "account", "계정 서버가 없는 곳"); for (const s of [403, 404]) assert.equal(base(s, { default: true }), "account"); assert.equal(base(200, null), "account", "쓸 수 없는 워크스페이스");
-  for (const s of [0, 401, 429, 500, 502]) assert.equal(base(s, { default: true }), null, "답을 못 받았으면 적어 둔 값을 바꾸지 않는다");
+  const base = (status: number, body: unknown): By | null => useOf({ status, body }).base, open = { blocked: false };
+  assert.equal(base(200, { distill: open, distill_default: true }), "lively"); assert.equal(base(200, { distill: { blocked: true, reason: "daily" }, distill_default: true }), "lively", "쉬는 중에도 기본값은 그대로다"); assert.equal(base(200, { distill_default: true }), "lively");
+  assert.equal(base(200, { distill: open, distill_default: false }), "account"); assert.equal(base(200, { distill_default: false }), "account", "이 워크스페이스만 닫은 곳");
+  for (const v of [undefined, null, 0, 1, "true", "yes", {}]) assert.equal(base(200, { distill: open, distill_default: v }), null, `또렷한 답이 아니면 적어 둔 값을 바꾸지 않는다 ${String(v)}`);
+  assert.equal(base(200, { distill: { ...open, default: true } }), null, "칸 안의 값은 보지 않는다"); assert.equal(base(200, null), null); assert.equal(useOf(null).base, null, "계정 서버가 없는 곳");
+  for (const s of [0, 401, 403, 404, 429, 500, 502]) assert.equal(base(s, { distill: open, distill_default: true }), null, `답을 못 받았다 ${s}`);
 });

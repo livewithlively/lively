@@ -3,9 +3,8 @@
 import { itemsPool, lively, PUBLIC_VIEWER } from "../core.js";
 import { countDistillerBacklog, countStrandedSources, listDistillerInbox, listStrandedSources, oneAudienceGroup, type DistillerRow } from "../distill/distiller.js";
 import { TRIES } from "./batch.js";
-import { byOf, choice, keepBase, tell, useNow, usesLively } from "./use.js";
+import { byOf, choice, keepBase, RECENT_DAYS, tell, useNow, usesLively } from "./use.js";
 
-const RECENT_DAYS = 90;
 /** 맡은 업무가 없는 자료를 한 번에 보는 수. AI 계정으로 돌릴 때와 같다(jobs/distill.ts). */
 const STRANDED = 50;
 
