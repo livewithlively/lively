@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { PROJECT_SHARED_BASE, projectAbsPath, grantSharedGroupWrite } from "./project-fs.js";
+import { lockArgs, lockedByUs, provablyGone } from "./worktree-lock.js";
 import { assertDiskWritable } from "../ops/disk-guard.js"; // #813 T5 — 클론 전에 디스크 확인(꽉 차면 507)
 import { workspaceDirSegments, WORKSPACE_DIR_MARK } from "../ops/workspace-dir-key.js"; // 공유 클론 자리를 워크스페이스마다 따로
 import { effectiveStoragePolicy, diskThresholds } from "../org/policies/storage-policy.js";
@@ -109,8 +110,8 @@ function git(args: string[], cwd?: string, extraEnv?: Record<string, string>, ti
 }
 async function isRepo(p: string): Promise<boolean> { return !!p && fs.existsSync(p) && (await git(["rev-parse", "--git-dir"], p)).ok; }
 
-// 워크트리 등록 목록(porcelain, base 자신 제외) — 디렉터리가 사라진 등록도 경로 그대로 나온다. locked = 사람이 지킨 것(불가침).
-interface WorktreeReg { path: string; branch: string | null; locked: boolean }
+// 워크트리 등록 목록(porcelain, base 자신 제외) — 디렉터리가 사라진 등록도 경로 그대로 나온다.
+interface WorktreeReg { path: string; branch: string | null }
 async function listWorktreeRegs(repoPath: string): Promise<WorktreeReg[]> {
   const r = await git(["worktree", "list", "--porcelain"], repoPath);
   if (!r.ok) return [];
@@ -118,9 +119,8 @@ async function listWorktreeRegs(repoPath: string): Promise<WorktreeReg[]> {
   let cur: WorktreeReg | null = null;
   for (const raw of r.out.split("\n")) {
     const line = raw.trim();
-    if (line.startsWith("worktree ")) { cur = { path: line.slice("worktree ".length), branch: null, locked: false }; list.push(cur); }
+    if (line.startsWith("worktree ")) { cur = { path: line.slice("worktree ".length), branch: null }; list.push(cur); }
     else if (cur && line.startsWith("branch refs/heads/")) cur.branch = line.slice("branch refs/heads/".length);
-    else if (cur && line.startsWith("locked")) cur.locked = true;
   }
   return list.filter((w) => normPath(w.path) !== normPath(repoPath));
 }
@@ -140,13 +140,10 @@ function normPath(p: string): string {
   }
   return path.resolve(p);
 }
-// «지워졌다» 와 «안 보인다» 를 가르는 유일한 근거 — 경로는 없는데 **부모 디렉터리는 있다**(#3678). 부모까지 없으면
-//  이 프로세스가 못 보는 자리(다른 컨테이너의 살아 있는 워크트리·세션 /tmp 의 핀)일 수 있어 손대지 않는다.
-const provablyGone = (p: string): boolean => !fs.existsSync(p) && fs.existsSync(path.dirname(p));
-
 // 표적 스테일 등록 정리(#932 → #3678) — 워크트리 디렉터리가 사라져도 git 은 등록을 남기고, 그 등록은 **prunable 이어도
 //  브랜치를 계속 점유**한다(-b 도 attach 도 실패). 그래서 add 전에 «목표 경로의 등록 · 목표 브랜치를 쥔 등록」 중
-//  provablyGone 인 것만 `worktree remove --force` 로 걷는다. 그 밖의 등록은 절대 건드리지 않는다. best-effort.
+//  지워진 것이 확실한 것(worktree-lock.ts provablyGone — 경로 없음 + 부모 있음)만 `worktree remove --force` 로 걷는다. 우리가 잠근
+//  것이면 한 번 더 준다. 사람이 잠근 것은 git 이 거절하는 대로 둔다. 그 밖의 등록은 절대 건드리지 않는다. best-effort.
 //  ⚠ 종전의 blanket `git worktree prune` 은 쓰지 않는다: prune 은 이 프로세스에서 안 보이는 경로를 전부 «없다» 로
 //   판정해 admin 을 지운다. 세션 컨테이너끼리 base 를 공유하는 매니지드에서 다른 프로젝트 세션의 admin 이 하루 5회
 //   지워졌고, 같은 basename 으로 다시 뜬 admin 을 두 워크트리가 가리켜 HEAD·index 를 공유했다(커밋이 남의 브랜치에,
@@ -155,9 +152,10 @@ const provablyGone = (p: string): boolean => !fs.existsSync(p) && fs.existsSync(
 export async function clearStaleRegistrations(repoPath: string, opts: { paths?: string[]; branch?: string | null }): Promise<string[]> {
   const removed: string[] = [];
   for (const w of await listWorktreeRegs(repoPath)) {
-    const target = (opts.paths ?? []).some((p) => !!p && normPath(p) === normPath(w.path)) || (!!opts.branch && w.branch === opts.branch);
-    if (!target || w.locked || !provablyGone(w.path)) continue;
-    const r = await git(["worktree", "remove", "--force", w.path], repoPath);
+    const mine = (opts.paths ?? []).some((p) => !!p && normPath(p) === normPath(w.path));   // 지금 만들 자리라 없으면 지워진 것이다
+    if (!(mine || (!!opts.branch && w.branch === opts.branch)) || !provablyGone(w.path, mine ? undefined : repoPath)) continue;
+    let r = await git(["worktree", "remove", "--force", w.path], repoPath);
+    if (!r.ok && lockedByUs(r.err)) r = await git(["worktree", "remove", "--force", "--force", w.path], repoPath);
     if (r.ok) removed.push(w.path);
   }
   return removed;
@@ -176,7 +174,7 @@ function verifyWorktreeOwnership(wtPath: string): void {
   const admin = m ? (path.isAbsolute(m[1]) ? m[1] : path.resolve(wtPath, m[1])) : "";
   const help = "이 워크트리에서 git 을 쓰지 말고 다른 경로에 새 워크트리를 떠 내 변경만 옮기세요(지식 shared-worktree-hijacked-by-other-session).";
   if (!admin) throw new HttpError(409, `워크트리 '${wtPath}' 의 .git 파일이 파손됐습니다(gitdir 줄 없음). ${help}`);
-  if (!fs.existsSync(admin)) throw new HttpError(409, `워크트리 '${wtPath}' 의 git 등록(admin '${admin}')이 사라졌습니다 — 다른 세션의 worktree prune 에 지워졌을 수 있습니다. ${help}`);
+  if (!fs.existsSync(admin)) throw new HttpError(409, `워크트리 '${wtPath}' 의 git 등록(admin '${admin}')이 지워졌습니다(다른 세션의 worktree prune 등). 파일과 커밋은 그대로 있습니다.`);
   let back = "";
   try { back = fs.readFileSync(path.join(admin, "gitdir"), "utf8").split("\n")[0].trim(); } catch { /* 없음 */ }
   const backAbs = back ? (path.isAbsolute(back) ? back : path.resolve(admin, back)) : "";
@@ -615,6 +613,7 @@ export async function provisionTaskRepo(
   } else {
     verifyWorktreeOwnership(wtPath); // #3678 — 남의 admin 을 잇고 있는 자리에 위탁을 앉히지 않는다
   }
+  await git(lockArgs(wtPath), repoPath);
   return wtPath;
 }
 
@@ -629,8 +628,11 @@ export interface ProvisionResult { provisioned: ProvisionedRepo[]; failed: Provi
 export interface ProvisionPending { name: string; expect: string; worktree: boolean; at: string }
 
 // 레포 준비 실패 → 원인 분류 + 복구 한 줄(#1155). work.mjs 의 gitHint 와 같은 분류·같은 복구 표면(`lively repo worktree`).
-function provisionHint(msg: string, name: string): string {
+function provisionHint(msg: string, name: string, expect: string): string {
   const recover = `세션 안에서 \`lively repo worktree ${name}\` 로 다시 준비할 수 있습니다.`;
+  if (/등록\(admin .*지워졌습니다/.test(msg)) {
+    return `세션 안에서 \`lively repo worktree ${name} --path '${expect}' --branch <거기서 쓰던 브랜치>\` 를 실행하면 그 자리에서 되살립니다.`;
+  }
   if (/인증 실패|Authentication failed|could not read Username|Permission denied|403 Forbidden|401 Unauthorized/i.test(msg)) {
     return `git 자격 문제로 보입니다 — 내 프로필 ▸ git 인증에 이 레포 호스트 자격을 등록한 뒤, ${recover}`;
   }
@@ -734,6 +736,7 @@ export async function provisionProjectRepos(
         } else {
           verifyWorktreeOwnership(wtPath); // #3678 — 있는 워크트리를 재사용하기 전에 admin 이 자기 것인지(남의 것을 잇고 있으면 409)
         }
+        await git(lockArgs(wtPath), repoPath);
         cwd = wtPath;
       }
       const subpath = path.relative(PROJECT_SHARED_BASE, cwd);
@@ -741,7 +744,7 @@ export async function provisionProjectRepos(
     } catch (e) {
       if (!opts?.failOpen) throw e;
       const reason = e instanceof Error ? e.message : String(e);
-      failed.push({ name, path: spec.path ? String(spec.path) : null, expect, worktree, reason, hint: provisionHint(reason, name) });
+      failed.push({ name, path: spec.path ? String(spec.path) : null, expect, worktree, reason, hint: provisionHint(reason, name, expect) });
       logger.warn({ projectId, repo: name, reason }, "레포 provision 실패 — 세션은 계속 진행(#1155)");
     }
   }
