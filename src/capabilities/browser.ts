@@ -152,6 +152,7 @@ const browserStatus: Capability = {
   handler: async (_input, user: LivelyUser, ctx?: CapabilityCtx) => {
     const key = guard(user);
     const session = ctx?.session ?? null;
+    await browserRelay.settle(key);   // (#6584) 방금 끊긴 화면이면 다시 붙기를 잠깐 기다린다
     const hosts = browserRelay.hostsFor(key);
     if (!hosts.length) return { connected: false, message: NO_HOST_MESSAGE };
     //  컴퓨터마다 한 화면(고르기 순서의 앞) — 한 컴퓨터에 창이 둘이어도 한 줄.

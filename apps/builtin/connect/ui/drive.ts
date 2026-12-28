@@ -5,7 +5,7 @@ import { findSessIn, onTabEvent, onUnheardHandoff, pickHelper, renderSession, ty
 import { el } from '@lively/ui';
 import type { ShellHost } from '../../../../web/app-ui.js';
 import type { HubDrive } from './app.js';
-import { mountConnectBrowser, resetConnectTabs } from './browser.js';
+import { mountConnectBrowser, primeConnectTab, resetConnectTabs } from './browser.js';
 import { openConnectRun } from './run.js';
 
 export function hubDrive(desk: NonNullable<ShellHost['desk']>): HubDrive | null {
@@ -22,6 +22,7 @@ export function hubDrive(desk: NonNullable<ShellHost['desk']>): HubDrive | null 
     },
     //  (2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») 다른 앱을 맡기기 전에 도우미 탭에 남은 앞 일의 화면을 걷는다.
     reset: (sid, since) => resetConnectTabs(sid, since),
+    prime: (sid, url, since) => primeConnectTab(sid, url, since),
     execution: (sid) => {
       if (opened?.id === sid) return opened;
       const s = findSess(sid);

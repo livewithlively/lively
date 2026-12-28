@@ -117,7 +117,16 @@ export interface BTab {
   hiddenAt: number;
   /** 페이지가 띄워 답을 기다리는 대화상자(먼저 뜬 것부터, #5883). 비어 있지 않으면 그 페이지는 멈춰 있다. */
   dialogs: TabDialog[];
+  /** (#6584) AI(또는 가져오기 화면)가 마지막으로 연 주소 — 페이지가 스스로 창을 닫으면 빈 화면 대신 이리로 돌아간다. '' = 없다. */
+  home: string;
+  /** (#6584) home 으로 되돌린 시각 — 돌아간 페이지가 곧바로 또 닫히면 되풀이하지 않고 빈 화면으로 둔다. */
+  homeAt: number;
+  /** (#6584) AI 가 오기 전에 화면이 미리 연 주소('' = 아니다) — AI 의 첫 이동이 사람이 쓰던 화면을 다시 싣지 않게 한다. */
+  primed: string;
 }
+
+/** 되돌아간 페이지가 이 안에 또 닫히면 다시 되돌리지 않는다. */
+export const HOME_AGAIN_MS = 30_000;
 
 /**
  * 웹 칸 페이지가 새 탭으로 연 링크(#6305) — 셸의 곁칸(panes)이 받아 그 탭 옆에 새 웹 탭을 세운다. 받은 칸이 claimed 를 true 로 바꾼다.
@@ -151,6 +160,7 @@ export type TabEvent =
   | { type: 'ai'; key: string }
   | { type: 'handoff'; key: string; answer?: HandoffReply }
   | { type: 'dialog'; key: string }
+  | { type: 'closed'; key: string }
   | { type: 'reveal'; key: string; session: string; slot: string }
   | TabOpenRequest;
 
@@ -263,7 +273,7 @@ export function ensureTab(key: string, url?: string): BTab {
     mode: 'cold', anchor: null, anchorId: 0, scale: () => 1,
     layoutW: DEFAULT_W, layoutH: DEFAULT_H, dockZ: 6,
     createdAt: Date.now(), touchedAt: Date.now(), aiAt: 0, aiBusy: 0, paused: false, aiEvalAt: 0, secretAt: 0, favicon: null,
-    console: [], lastError: '', handoff: null, lastCss: '', lastOverlayCss: '', asleep: '', hiddenAt: 0, dialogs: [],
+    console: [], lastError: '', handoff: null, lastCss: '', lastOverlayCss: '', asleep: '', hiddenAt: 0, dialogs: [], home: '', homeAt: 0, primed: '',
   };
   mountView(t, start);
   //  처음엔 «따뜻한 대기»로 붙인다 — display:none 으로 태어난 webview 가 붙기(attach)를 미루는 경우를 피한다.
@@ -361,30 +371,53 @@ function mountView(t: BTab, start: string, note = ''): void {
   view.addEventListener('destroyed', gone);
 }
 
+/** (#6584) 사람이 로그인하던 탭이 닫혀 처음 주소로 돌아갔을 때 탭에 적는 말. */
+export const CLOSED_BACK_HOME = '페이지가 스스로 창을 닫았습니다 — 처음 연 주소를 다시 열었습니다. 로그인이 끝났는지 화면을 읽어 확인하세요.';
+
 /**
- * 게스트가 사라진 탭을 새 webview 로 다시 세운다 — 빈 화면으로. 자리(칸) · 걸린 부탁 · AI 표시는 그대로 둔다.
+ * (#6584) AI 가 오기 전에 첫 화면을 미리 연다 — 가져오기가 도우미를 부르는 동안(수십 초) 사람이 빈 화면만 보지 않고 로그인을 시작할 수 있게.
+ *  since 뒤에 AI 가 이미 쓴 탭 · 부탁이 걸린 탭 · 다른 페이지가 열린 탭은 건드리지 않는다. 열었으면 true.
+ */
+export function primeTab(key: string, url: string, since: number): boolean {
+  const u = normWebUrl(url);
+  if (!/^https:\/\//i.test(u)) return false;
+  const t = ensureTab(key, 'about:blank');
+  if (t.aiAt >= since || t.aiBusy > 0 || t.handoff || t.paused || t.url) return false;
+  t.home = u;
+  t.primed = u;
+  try { if (t.isReady) void t.view.loadURL(u).catch(() => { /* 실패는 did-fail-load 가 적는다 */ }); else t.view.setAttribute('src', u); }
+  catch { t.view.setAttribute('src', u); }
+  return true;
+}
+
+/**
+ * 게스트가 사라진 탭을 새 webview 로 다시 세운다 — AI 가 열었던 주소(home)로, 없으면 빈 화면으로. 자리(칸) · 걸린 부탁 · AI 표시는 그대로 둔다.
  *  ⚠ 저장된 주소를 잊는다 — 창을 닫는 그 페이지가 저장돼 있으면 다음에 열 때 또 닫히고 또 죽는다.
  */
 function reviveTab(t: BTab, why: string): void {
   if (tabs.get(t.key) !== t) return;
   const old = t.view;
   try { const m = storedUrls(); if (m[t.key]) { delete m[t.key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); urlTouched(); } } catch { /* noop */ }
-  t.url = '';
+  //  (#6584) 빈 화면에 사람을 두지 않는다 — «[허용]을 눌러 주세요» 라는 부탁 아래 빈 화면만 남아, AI 가 다시 열 때까지 약 1분을 기다렸다(2026-12-28 QA).
+  const back = t.home && Date.now() - t.homeAt > HOME_AGAIN_MS ? t.home : '';
+  if (back) { t.homeAt = Date.now(); why = CLOSED_BACK_HOME; }
+  t.url = back;
   t.title = '';
-  t.loading = false;
+  t.loading = !!back;
   t.asleep = '';
   t.secretAt = 0;
   t.favicon = null;
   t.console.length = 0;
   //  사라진 페이지의 대화상자는 답할 곳이 없다(render-process-gone 과 같은 처리).
   if (t.dialogs.length) { t.dialogs.length = 0; emit({ type: 'dialog', key: t.key }); }
-  mountView(t, '', why);
+  mountView(t, back, why);
   try { if (old && old.parentNode) old.replaceWith(t.view); else ensureLayer().insertBefore(t.view, t.overlay.parentNode ? t.overlay : null); }
   catch { try { ensureLayer().appendChild(t.view); } catch { /* noop */ } }
   //  새 webview 에 보임새를 다시 입힌다 — 자리에 겹친 탭(docked)은 다음 틀(frame)이 맞춘다(lastCss 를 비워 다시 쓰게 한다).
   applyMode(t, t.mode);
   if (t.anchor) kick();
   emit({ type: 'nav', key: t.key });
+  emit({ type: 'closed', key: t.key });
 }
 
 /** 탭을 없앤다 — webview 를 내리고 대장에서 뺀다. 주소는 웹 칸 저장값에 남는다(다시 보면 그 주소로 연다). */
@@ -412,6 +445,8 @@ export function blankTab(t: BTab): void {
   t.title = '';
   t.asleep = '';
   t.lastError = '';
+  t.home = '';
+  t.primed = '';
   t.console.length = 0;
   const go = (): void => {
     try { if (t.isReady) void t.view.loadURL('about:blank').catch(() => { /* noop */ }); else t.view.setAttribute('src', 'about:blank'); }

@@ -15,6 +15,7 @@
 
 브라우저가 있으면 토큰은 당신이 만들어 저장한다(사람 몫은 로그인뿐):
 1. `browser_navigate { url:"https://www.figma.com/settings" }` 로 열고 Security ▸ Personal access tokens 의 [Generate new token]을 누른다. 로그인 화면이면 로그인만 `browser_handoff` 로 넘긴다.
+   - 로그인한 뒤 `https://www.figma.com/settings` 가 파일 목록(`/files/…`)으로 돌아가면 다시 열지 않는다. 왼쪽 위 계정 이름 ▸ [Settings] ▸ [Security] 탭 순서로 누른다(2026-12-28 실측). 단추는 `browser_read { query:"Settings" }` 처럼 이름으로 찾는다.
 2. 이름(예: Lively) · 만료 · 위 허용 범위를 당신이 채우고 [Generate token]을 누른다. 토큰이 나오면 읽지 말고 곧바로 `browser_capture_secret { target:"figma_token" }`.
 3. 아래 4로 확인하고 `browser_navigate { url:"about:blank" }`.
 
@@ -35,5 +36,5 @@
 
 ## 확인
 
-- 켜면 첫 수집이 바로 시작된다. 1~2분 뒤 `org_figma_collect` 의 `last_run` 을 본다. 들어온 자료: `source_list { system:"figma", limit:5 }`. 팀 전체가 403 으로 실패하면 토큰에 `folders:read` 가 빠진 것이다.
+- 켜면 첫 수집이 바로 시작된다. 기다리지 말고 곧바로 한 번만 `org_figma_collect` 의 `last_run` 을 본다. 들어온 자료: `source_list { system:"figma", limit:5 }`. 팀 전체가 403 으로 실패하면 토큰에 `folders:read` 가 빠진 것이다.
 - 켤 때 «피그마 코멘트 정리 규칙»(증류 업무 `figma-comments`)이 함께 준비된다 — 처음이면 **켜진 채로** 만들어진다. 이미 있던 규칙은 그대로 둔다(꺼져 있으면 사람에게 확인받고 `org_distill_duty_figma_ensure { enable:true }`).
