@@ -13,6 +13,7 @@ import { PRIMARY_SLUG } from "../org/tenancy/registry.js";
 import { ensureStageWorktree, currentStageInputs, readStageRecord, writeStageRecord, stageRebuildVerdict, type StageInputs } from "./preview-stage.js";
 import { ensureProjectWorktree, ensureDeps, runBuild, buildFailureHint, installFailureHint, missingEntryAssets } from "./preview-prepare.js";
 import { createPrepareQueue, prepareConcurrencyFromEnv } from "./prepare-queue.js";
+import { assertPreviewHere, previewHere } from "./preview-scope.js";
 // 공유 워크스페이스 루트 = project-fs 의 단일 정의(TERMINAL_ROOT_SHARED). 여기서 따로 계산하면 설치에 따라
 //  provision 이 만든 작업 폴더와 다른 자리를 가리켜 '방금 만든 워크트리를 못 찾는' 오진이 난다.
 import { PROJECT_SHARED_BASE as SHARED_BASE } from "../project/project-fs.js";
@@ -44,12 +45,14 @@ export function canonicalWorktree(projectId: number | null | undefined, repo: st
 
 // ── 스택 프로필(어떻게 띄우나 — 관리자가 미리 정의, 사용자는 고르기만) ──
 export async function listStackProfiles(): Promise<StackProfile[]> {
+  if (!previewHere()) return [];
   return (await itemsPool.query("SELECT * FROM org_stack_profile ORDER BY sort, id")).rows;
 }
 export async function getStackProfile(id: string): Promise<StackProfile | undefined> {
   return (await itemsPool.query("SELECT * FROM org_stack_profile WHERE id=$1", [id])).rows[0];
 }
 export async function upsertStackProfile(s: Partial<StackProfile> & { id: string }, actor?: string): Promise<StackProfile> {
+  assertPreviewHere();
   const ex = await getStackProfile(s.id);
   const envJson = s.env_json ? JSON.stringify(s.env_json) : null;
   const args = [s.id, s.label ?? null, s.repo ?? null, typeof s.static_only === "boolean" ? s.static_only : null,
@@ -85,6 +88,7 @@ async function resolveProfile(p: PreviewEnv): Promise<StackProfile | undefined> 
 
 // ── preview_env CRUD ──
 export async function listPreviewEnvs(): Promise<PreviewEnv[]> {
+  if (!previewHere()) return [];
   // 프로젝트 이름을 함께 — 목록에 '#1036' 같은 숫자만 남으면 사람이 무엇의 미리보기인지 알 수 없다.
   return (await itemsPool.query(
     `SELECT e.*, p.name AS project_name
@@ -92,6 +96,7 @@ export async function listPreviewEnvs(): Promise<PreviewEnv[]> {
       ORDER BY e.sort, e.id`)).rows;
 }
 export async function getPreviewEnv(id: string): Promise<PreviewEnv | undefined> {
+  if (!previewHere()) return undefined;
   return (await itemsPool.query("SELECT * FROM org_preview_env WHERE id=$1", [id])).rows[0];
 }
 
@@ -137,6 +142,7 @@ export async function resolvePreviewId(input: Partial<PreviewEnv>): Promise<stri
 }
 
 export async function upsertPreviewEnv(p: Partial<PreviewEnv> & { id: string }, actor?: string): Promise<PreviewEnv> {
+  assertPreviewHere();
   const ex = await getPreviewEnv(p.id);
   const mb = p.member_branches !== undefined ? JSON.stringify(p.member_branches) : null;
   const common = [p.label ?? null, p.kind ?? null, p.owner_member ?? null, p.project_id ?? null,
