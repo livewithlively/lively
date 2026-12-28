@@ -109,6 +109,7 @@ function projectBodySection(id, p, reload, onWide?) {
     save: async (md) => { await api('/api/ui/v6/projects/' + id, { method: 'POST', body: JSON.stringify({ description: md || null }) }); p.description = md; },
   });
   bodyWrap.append(bodyEd.el);
+  projectBodyChecklists(bodyWrap, p);    // 가져온 체크리스트(있으면)
   projectBodyAttachments(bodyWrap, p);   // 이관 첨부 그리드(있으면)
   projectBodyCollapse(card, bodyWrap, onWide);   // 길면 접고 [더 보기] — 짧으면 아무것도 달라지지 않는다
   return card;
@@ -156,6 +157,18 @@ function projectBodyCollapse(card, bodyWrap, onWide?) {
   requestAnimationFrame(remeasure);
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => remeasure()).observe(bodyWrap);
   card.append(box, row);
+}
+
+// #6921 가져온 체크리스트(ClickUp 최상위 작업) — 읽기전용. 고치는 곳은 원본 앱이다(다음 수집이 원본 값으로 맞춘다).
+function projectBodyChecklists(bodyWrap, p) {
+  const lists = (Array.isArray(p.checklists) ? p.checklists : []).filter((c) => c && Array.isArray(c.items) && c.items.length);
+  for (const cl of lists) {
+    const done = cl.items.filter((i) => i.done).length;
+    bodyWrap.append(el('div', { class: 'proj-att-sec' },
+      el('div', { class: 'proj-att-head', text: (cl.name || '체크리스트') + ' (' + done + '/' + cl.items.length + ')' }),
+      ...cl.items.map((it) => el('label', { class: 'proj-cl-item' + (it.done ? ' done' : '') },
+        el('input', { type: 'checkbox', disabled: true, ...(it.done ? { checked: true } : {}) }), el('span', { text: it.name || '' })))));
+  }
 }
 
 // #541 이관 첨부(task_attachment — ClickUp attachments[]/인라인 이미지) 그리드(읽기전용) — 본문 에디터 아래.

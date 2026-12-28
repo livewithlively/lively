@@ -144,6 +144,73 @@ test("E7 화면이 끊기면 기다리던 명령을 곧바로 깨운다", async 
   assert.equal(relay.pendingCount(), 0);
 });
 
+function memoryPins() {
+  const rows = new Map<string, { id: string; name: string }>();
+  const saves: string[] = [];
+  return {
+    rows, saves,
+    load: async (key: string, session: string) => rows.get(`${key}/${session}`) ?? null,
+    save: async (key: string, session: string, c: { id: string; name: string }) => { saves.push(c.id); rows.set(`${key}/${session}`, c); },
+  };
+}
+
+test("P19 ★ 서버가 다시 떠도 하던 컴퓨터를 기다린다 — 먼저 붙은 다른 컴퓨터로 가지 않는다", async () => {
+  const pinStore = memoryPins();
+  const before = new BrowserRelay({ pinStore });
+  const book1 = compHost(before, "host-book-1", BOOK);
+  await sendAnswered(before, { op: "navigate", session: S1 }, [book1]);
+  await tick();
+  //  새 프로세스 — 맥미니가 먼저 붙었고 하던 맥북은 아직이다
+  const relay = new BrowserRelay({ pinStore });
+  const mini = compHost(relay, "host-mini-9", MINI);
+  relay.setState(K, mini.id, { focused: true, active_at: Date.now() });
+  const p = relay.send(K, { op: "act", session: S1 }, 5_000);
+  await tick(); await tick();
+  assert.equal(mini.pushed.length, 0, "★ 재기동 뒤 하던 컴퓨터를 잊고 먼저 붙은 컴퓨터에서 눌렀다");
+  const book2 = compHost(relay, "host-book-9", BOOK);
+  await tick(); await tick();
+  assert.equal(book2.pushed.length, 1, "하던 컴퓨터가 다시 붙었는데 그리로 가지 않았다");
+  answer(relay, book2);
+  assert.equal((await p).host.name, BOOK.name);
+  assert.equal(relay.pinnedComputer(K, S1)?.name, BOOK.name);
+});
+
+test("P20 적어 둔 컴퓨터가 안 붙으면 computer_gone · 적은 것이 없거나 읽기가 실패하면 종전처럼 고른다", async () => {
+  let now = 1_000_000;
+  const pinStore = memoryPins();
+  pinStore.rows.set(`${K}/${S1}`, { id: BOOK.id, name: BOOK.name });
+  const relay = new BrowserRelay({ pinStore, now: () => now });
+  const mini = compHost(relay, "host-mini-9", MINI);
+  await relay.recall(K, S1);
+  assert.equal(relay.pick(K, S1), null, "안 붙은 컴퓨터를 두고 다른 컴퓨터를 골랐다");
+  now += RECENT_GONE_MS + 1;
+  await assert.rejects(relay.send(K, { op: "read", session: S1 }, 5_000), (e: unknown) => isCode("computer_gone")(e) && (e as Error).message.includes(BOOK.name));
+  assert.equal(mini.pushed.length, 0);
+  assert.equal((await sendAnswered(relay, { op: "read", session: S2 }, [mini])).to, mini.id, "적어 둔 것이 없는 세션이 막혔다");
+  const broken = new BrowserRelay({ pinStore: { load: async () => { throw new Error("db"); }, save: async () => { throw new Error("db"); } } });
+  const only = compHost(broken, "host-mini-8", MINI);
+  assert.equal((await sendAnswered(broken, { op: "read", session: S1 }, [only])).to, only.id, "저장소 고장이 브라우저를 막았다");
+});
+
+test("P21 컴퓨터가 바뀔 때만 적는다 · 엿보기와 표시 없는 옛 화면은 적지 않는다", async () => {
+  const pinStore = memoryPins();
+  const relay = new BrowserRelay({ pinStore });
+  const mini = compHost(relay, "host-mini-1", MINI);
+  const book = compHost(relay, "host-book-1", BOOK);
+  await sendAnswered(relay, { op: "read", session: S1, computer: MINI.name }, [mini, book]);
+  await sendAnswered(relay, { op: "read", session: S1 }, [mini, book]);
+  await sendAnswered(relay, { op: "tabs", session: S1, host: book.id }, [mini, book]);
+  assert.deepEqual(pinStore.saves, [MINI.id]);
+  await sendAnswered(relay, { op: "read", session: S1, computer: BOOK.name }, [mini, book]);
+  assert.deepEqual(pinStore.saves, [MINI.id, BOOK.id]);
+  const old = fakeHost(relay, "host-old-0001", K);
+  const p = relay.send(K, { op: "read", session: S2, computer: "host-old-0001" }, 5_000);
+  await tick();
+  relay.reply(K, "host-old-0001", { id: old.pushed[0].data.id, ok: true, result: 1 });
+  await p;
+  assert.deepEqual(pinStore.saves, [MINI.id, BOOK.id], "다시 실으면 바뀌는 화면 id 를 적었다");
+});
+
 //  (#5999 · 2026-12-15) 뜻이 바뀐 시험 — 종전 이름은 «세션 탭 > 앞에 있는 창 > 최근에 만짐 > 최근에 붙음» 이었고, 앞 창(b)을 정한 뒤
 //   다른 화면(a)을 더 최근에 만져도 앞 창이 이긴다고 단언했다. 이제는 사람이 실제로 만진 화면이 앞 창을 이긴다(«창이 앞에 있다» 는
 //   아무도 없는 컴퓨터도 보고한다). 앞 창은 만진 시각을 아무도 모를 때만 가른다. 세션 탭 · 최근에 붙음 · 세션 없는 명령의 단언은 그대로다.
@@ -596,7 +663,10 @@ test("DR7·DR8 한도 안에 답하면 침묵 아님 · 다른 열쇠의 화면�
 //   P3 모르는 이름이면 no_computer — 연결된 컴퓨터 이름을 함께 주고, 아무 화면에도 밀지 않는다
 //   P4 부분 일치는 하나로만 걸릴 때 받는다(둘 이상이면 no_computer)
 //   P5 ★ 고른 컴퓨터의 화면이 방금 끊겼다가 같은 컴퓨터로 다시 붙으면 그리로 간다(다른 컴퓨터로 새지 않는다)
-//   P6 ★ 고른 컴퓨터가 끊긴 지 오래면 — 다른 컴퓨터가 둘 이상이면 computer_gone(이름을 준다) · 하나뿐이면 그리로 옮기고 moved_from 을 싣는다
+//   P6 ★ 고른 컴퓨터가 끊긴 지 오래면 — 남은 컴퓨터가 몇 대든(하나뿐이어도) computer_gone(이름을 준다) · AI 가 computer 로 고르면 그때 그리로 간다(#6921 에 뒤집힘 — 종전: 하나뿐이면 그리로 옮기고 moved_from)
+//   P19 ★ 서버가 다시 떠 기억이 비면 — 적어 둔 컴퓨터를 되살려 기다린다. 먼저 붙은 다른 컴퓨터로 가지 않는다(#6921)
+//   P20 적어 둔 컴퓨터가 끝내 안 붙으면 computer_gone · 적어 둔 것이 없거나 읽기가 실패하면 종전처럼 고른다
+//   P21 컴퓨터가 바뀔 때만 적는다 · 엿보기 · 표시 없는 옛 화면은 적지 않는다
 //   P7 새 세션의 첫 명령은 사람이 만진 컴퓨터로 — AI 가 마지막으로 일한 컴퓨터가 따로 있어도(#5999 · 2026-12-15 에 뒤집힘 — 종전: AI 가 마지막으로 일한 컴퓨터로)
 //   P7b 사람이 만진 시각을 모르면 — 다른 컴퓨터 창이 앞에 있어도 AI 가 마지막으로 일한 컴퓨터로(종전 P7 에서 남는 부분)
 //   P8 그 세션 탭(페이지)이 있는 컴퓨터가 «AI 가 마지막으로 일한 컴퓨터» 보다 먼저다
@@ -711,7 +781,9 @@ test("P5 ★ 고른 컴퓨터의 화면이 방금 끊겼다가 같은 컴퓨터�
   assert.equal((await p).host.id, "host-mini-2");
 });
 
-test("P6 ★ 고른 컴퓨터가 끊긴 지 오래 — 다른 컴퓨터가 둘이면 computer_gone · 하나면 그리로 옮기고 moved_from", async () => {
+//  (#6921 · 2026-12-29) 뜻이 바뀐 시험 — 종전 P6 은 «남은 컴퓨터가 하나면 그리로 옮기고 moved_from» 을 단언했다. 외부 앱 연결을 재던 중
+//   고른 컴퓨터가 끊기자 명령이 하나 남은 다른 컴퓨터로 갔고, 그 브라우저에 로그인돼 있던 다른 노션 계정으로 [계속하기] 가 눌렸다.
+test("P6 ★ 고른 컴퓨터가 끊긴 지 오래 — 남은 컴퓨터가 하나뿐이어도 옮기지 않고 computer_gone · computer 로 고르면 그때 간다", async () => {
   let now = 9_000_000;
   const relay = new BrowserRelay({ now: () => now });
   const mini = compHost(relay, "host-mini-1", MINI);
@@ -725,10 +797,14 @@ test("P6 ★ 고른 컴퓨터가 끊긴 지 오래 — 다른 컴퓨터가 둘�
   "★ 고른 컴퓨터가 없는데 다른 컴퓨터 둘 중 하나로 몰래 옮겼다(또는 이름을 안 줬다)");
   assert.deepEqual([book.pushed.length, book2.pushed.length], [0, 0]);
   book2.detach();
-  const moved = await sendAnswered(relay, { op: "read", session: S1 }, [book]);
-  assert.equal(moved.to, book.id);
-  assert.equal(moved.d.moved_from, MINI.name, "하나 남은 컴퓨터로 옮겼는데 옮겼다는 표시가 없다");
-  assert.equal(relay.pinnedComputer(K, S1)?.id, BOOK.id, "옮긴 뒤 그 세션의 컴퓨터가 바뀌지 않았다");
+  await assert.rejects(relay.send(K, { op: "act", session: S1 }, 1_000), (e: unknown) =>
+    isCode("computer_gone")(e) && (e as Error).message.includes(MINI.name) && (e as Error).message.includes(BOOK.name),
+  "★ 하나 남은 다른 컴퓨터로 명령이 갔다 — 그 브라우저에 로그인된 다른 계정으로 일이 벌어진다");
+  assert.equal(book.pushed.length, 0, "★ 거절하면서도 하나 남은 컴퓨터로 밀었다");
+  assert.equal(relay.pinnedComputer(K, S1)?.id, MINI.id, "거절한 명령이 그 세션의 컴퓨터를 바꿨다");
+  //  AI 가 이름으로 고르면 그 컴퓨터로 간다 · 그 뒤로는 그 컴퓨터를 쓴다
+  assert.equal((await sendAnswered(relay, { op: "read", session: S1, computer: BOOK.name }, [book])).to, book.id);
+  assert.equal((await sendAnswered(relay, { op: "read", session: S1 }, [book])).to, book.id);
 });
 
 //  (#5999 · 2026-12-15) 뜻이 바뀐 시험 — 종전 P7 은 «사람이 맥북 창을 앞에 두고 만져도(focused:true · active_at) 새 세션은 AI 가 마지막으로
