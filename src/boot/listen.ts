@@ -31,13 +31,18 @@ export function listenMany(server: http.Server, port: number, host: string, coun
 }
 
 function addSockets(server: http.Server, port: number, host: string, more: number): void {
-  let failed = 0;
+  let up = 1, left = more;
+  const settled = (): void => { if (!--left) logger.info({ port, sockets: up }, up > 1 ? "새 연결을 여러 소켓으로 받는다" : "새 연결을 소켓 하나로 받는다 — 이 Node는 한 포트를 나눠 듣지 못한다(22.12부터 된다)"); };
   const rest = Array.from({ length: more }, () => {
     // http 서버가 스스로 듣는 소켓과 같은 설정이다. 받은 연결은 그 서버에 넘긴다(http "connection" 이벤트 문서의 쓰임).
     const s = net.createServer({ allowHalfOpen: true, noDelay: true }, (socket) => server.emit("connection", socket));
-    // 이 Node가 나눠 듣기를 모르면(22.12 전) 첫 소켓만으로 돈다.
-    s.on("error", (err) => { if (!failed++) logger.warn({ err, port }, "듣는 소켓을 더 두지 못했다 — 있는 만큼으로 받는다"); });
-    return s.listen({ port, host, reusePort: true } as net.ListenOptions);
+    s.once("error", settled); // 나눠 듣지 못하면 첫 소켓만으로 돈다.
+    return s.listen({ port, host, reusePort: true } as net.ListenOptions, () => { up++; settled(); });
   });
-  server.once("close", () => { for (const s of rest) s.close(); });
+  // 넘겨받은 연결은 server가 세지 않는다. 닫을 때는 나머지 소켓도 함께 닫고, 그쪽 연결까지 끝난 다음 알린다.
+  const close = server.close.bind(server);
+  server.close = (done) => {
+    const others = Promise.all(rest.map((s) => new Promise<void>((ok) => { s.close(() => ok()); })));
+    return close(done && ((err) => { void others.then(() => done(err)); }));
+  };
 }

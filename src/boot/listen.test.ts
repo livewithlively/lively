@@ -10,7 +10,7 @@ const up = async (count: number, port = 0, handler: http.RequestListener = (_q, 
   const server = http.createServer(handler), ready = once(server, "listening"); listenMany(server, port, "127.0.0.1", count); await ready;
   // 나머지 소켓은 첫 소켓이 선 다음에 선다.
   await new Promise((r) => setTimeout(r, 50));
-  return { server, port: (server.address() as AddressInfo).port, down: async () => { server.closeAllConnections(); server.close(); await once(server, "close"); } };
+  return { server, port: (server.address() as AddressInfo).port, down: () => new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections(); }) };
 };
 const ask = (port: number, more = "") => new Promise<string>((ok, no) => {
   const s = net.connect(port, "127.0.0.1", () => s.write(`GET / HTTP/1.1\r\nHost: x\r\n${more || "Connection: close\r\n"}\r\n`)); let got = "";
@@ -30,7 +30,15 @@ for (const count of [1, 8]) test(`소켓 ${count}개 — 요청과 업그레이�
   await Promise.all(Array.from({ length: 24 }, () => ask(a.port, "Connection: Upgrade\r\nUpgrade: websocket\r\n"))); assert.equal(upgraded, 24);
   const second = http.createServer(), failed = once(second, "error"); listenMany(second, a.port, "127.0.0.1", count);
   assert.equal(((await failed)[0] as NodeJS.ErrnoException).code, "EADDRINUSE"); assert.equal(second.listening, false);
-  await a.down(); await assert.rejects(ask(a.port), /ECONNREFUSED/);
+  // 연결이 남아 있어도 닫기 시작하면 새 연결은 받지 않는다. 다 닫혔다는 알림은 남은 연결이 끝난 다음이다. 첫 소켓이 받은 것은 server가 스스로 세므로, 나머지 소켓이 받은 것만 남겨 본다.
+  const wait = () => new Promise((r) => setTimeout(r, 15)), own = () => new Promise<number>((ok) => a.server.getConnections((_e, n) => ok(n))), held: net.Socket[] = [];
+  await wait();
+  while (held.length < 4) {
+    const before = await own(), s = net.connect(a.port, "127.0.0.1"); s.on("error", () => undefined); await once(s, "connect"); s.write("GET / HTTP/1.1\r\n"); await wait();
+    if (count > 1 && await own() > before) { s.destroy(); await wait(); } else held.push(s);
+  }
+  let closed = false; a.server.close(() => { closed = true; }); await wait();
+  await assert.rejects(ask(a.port), /ECONNREFUSED/); assert.equal(closed, false); for (const s of held) s.destroy(); while (!closed) await wait();
   const again = await up(count, a.port); assert.match(await ask(again.port), /200/); await again.down();
 });
 
@@ -42,7 +50,7 @@ test("한 바퀴가 길어도 몰려온 연결을 몇 바퀴 안에 받는다", 
     const loop = () => { turn++; const end = performance.now() + 30; while (performance.now() < end); if (spin) setImmediate(loop); };
     const { Worker } = await import("node:worker_threads"); // 보내는 쪽은 다른 스레드다. 같은 고리에서 보내면 보내는 것도 함께 느려진다.
     const w = new Worker(`const net=require("node:net"),{workerData:p,parentPort}=require("node:worker_threads");let left=60;parentPort.once("message",()=>{for(let i=0;i<60;i++){const s=net.connect(p,"127.0.0.1",()=>s.write("GET / HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n"));s.resume();s.on("close",()=>{if(!--left)parentPort.postMessage("끝")});s.on("error",()=>undefined)}});`, { eval: true, workerData: s.port });
-    await once(w, "online"); const done = once(w, "message"); loop(); w.postMessage("가"); await done; spin = false; await w.terminate(); await s.down();
+    try { await once(w, "online"); const done = once(w, "message"); loop(); w.postMessage("가"); await done; } finally { spin = false; await w.terminate(); await s.down(); }
     assert.equal(seen, 60); return last - first + 1;
   };
   const one = await turns(1), many = await turns(32);
