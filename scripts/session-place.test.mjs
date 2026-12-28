@@ -194,6 +194,7 @@ eq(line(lost({ stage: "starting", held: { code: "start-create" } })).text, "중�
   const PC = { kind: "node", id: "n-pc" }, wait = (o = {}, guard = {}) => line(at(MAC, "맥북", { off: true, guard: { automatic: true, overdue: false, waiting: null, ...guard }, move: go({ to: PC, toName: "회사 PC", held: { code: "unreachable" } }), ...o }));
   eq(wait(), { head: WAIT, text: "지금은 맥북에서 응답이 없습니다. 다시 연결되지 않으면 곧 마지막으로 저장된 곳부터 회사 PC에서 이어 갑니다.", act: "cancel" }, "E4 막 끊긴 컴퓨터를 기다리는 동안 — 돌아오지 않으면 어떻게 되는지 말한다");
   eq([wait({ off: undefined }), wait({ guard: null }), wait({}, { unsaved: { code: "too-long" } }), wait({}, { automatic: false })].map((l) => l.text), Array(4).fill("지금은 맥북에서 응답이 없습니다."), "E5 붙어 있거나 · 이어받지 않을 세션이면 그렇게 말하지 않는다");
+  eq(wait({ move: go({ to: PC, toName: "회사 PC", held: { code: "unreachable" }, rewind: true }) }, { unsaved: { code: "too-long" } }), wait(), "E6 최근에 한 일이 저장되지 않은 세션이어도, 끊긴 것을 보고 골랐으면 고른 컴퓨터가 잇는다");
 }
 eq([cut(null), cut(null, false), cut("idle"), lost({}), at(CENTRAL, ""), null].map(P.takeoverDue), [true, false, false, false, false, false], "E6 곧 이어받나 — 까닭이 적혀 있지 않은 자동 복구만");
 

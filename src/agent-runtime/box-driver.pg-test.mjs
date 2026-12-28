@@ -772,6 +772,13 @@ const lost={
     const x=await cut(); x.blocked.pc="memory"; assert.equal(await takeOver(await leaseOf(x.id)),"started"); assert.ok(x.central.alive(x.id) && !x.pc.alive(x.id));
     const {last}=await placeStatus(x.id,x.owner); assert.deepEqual([last.lost,last.missed],[true,{place:{kind:"node",id:"pgt-pc"},name:"pc"}]);
   },
+  "끝난 턴이 여럿 저장되지 않은 세션은 끊긴 것을 보고 고른 때만 되감는다. 연결된 동안 고른 것이면 다시 묻는다":async()=>{
+    for (const rewind of [true,undefined]) {
+      const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); await noteLease(w.id,a.attempt,{missed:2,confirmHeld:{code:"files"}});
+      w.mac.fail.prepareTransfer=async()=>{ throw Error("끊김"); }; await w.go(w.pc,rewind ? {rewind} : {}); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held,"예약"); assert.equal((await placeStatus(w.id,w.owner)).move.rewind,rewind);
+      w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),rewind ? "started" : "behind"); assert.deepEqual([!!w.pc.alive(w.id),!!w.central.alive(w.id),(await leaseOf(w.id)).state.waiting ?? null],rewind ? [true,false,null] : [false,false,"behind"]);
+    }
+  },
   "옮기기로 예약한 컴퓨터가 끊기면 쉬던 세션이라도 확정 지점에서 고른 곳으로 간다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id);
     w.mac.fail.prepareTransfer=async()=>{ throw Error("끊김"); }; await w.go(w.pc); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held,"예약");

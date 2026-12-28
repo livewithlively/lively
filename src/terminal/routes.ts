@@ -1904,7 +1904,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         if (!pick.fit) throw unfit();
       }
       const r = await m.requestTransfer(id, undefined, me, {
-        reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true, destination: pick.place,
+        reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true, destination: pick.place, ...(off ? { rewind: true as const } : {}),
       });
       if (!("plan" in r)) throw new HttpError(409, moveRefused(r.status), { body: { status: r.status } });
       return { ok: true, ...r };

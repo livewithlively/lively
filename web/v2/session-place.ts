@@ -13,8 +13,9 @@ import type { NodePickRow } from './node-pick.js';
 export type PlaceRef = { kind: 'central' } | { kind: 'node'; id: string };
 export interface PlaceChoice { place: PlaceRef; name: string; here: boolean; fit: boolean; why: string | null; cpus: number; memMb: number; asleep?: boolean }
 /** up — 이어받는 중이지만(lost) 떠난 컴퓨터는 붙어 있다: 컴퓨터가 끊긴 것이 아니라 거기서 세션이 멈췄다(#6909).
- *  sealed — 아직 떠나기 전이지만 지금 컴퓨터의 입력은 막혔다. 이제 보낸 말은 바꾼 뒤에 답한다. */
-export interface PlaceMove { id: string; stage: string; to: PlaceRef; toName: string; lost: boolean; up?: boolean; held: { code: string; detail?: unknown } | null; beside?: boolean; sealed?: boolean }
+ *  sealed — 아직 떠나기 전이지만 지금 컴퓨터의 입력은 막혔다. 이제 보낸 말은 바꾼 뒤에 답한다.
+ *  rewind — 끊긴 것을 보고 골랐다. 돌아오지 않으면 저장된 곳부터 잇는 것을 안다. */
+export interface PlaceMove { id: string; stage: string; to: PlaceRef; toName: string; lost: boolean; up?: boolean; held: { code: string; detail?: unknown } | null; beside?: boolean; sealed?: boolean; rewind?: boolean }
 export interface SessionPlace {
   place: PlaceRef; name: string;
   /** 이 판의 번호 — 다른 자리에서(또는 같은 자리에서 새로) 뜨면 바뀐다. */
@@ -208,7 +209,7 @@ export function placeLine(v: SessionPlace | null): PlaceLine | null {
     const again = reopens(v, m.to), what = again ? '세션을 다시 열' : '컴퓨터를 바꾸';
     const apart = m.held?.code === 'file-conflict' && !m.beside ? { beside: true as const } : {};
     const ask = apart.beside ? ` ${to}에 있는 것은 그대로 두고, 이 대화의 파일은 새 폴더에 저장할 수 있습니다.` : '';
-    if (m.stage === 'reserved' && !m.sealed) return { head: what + '려고 기다리고 있습니다.', text: waitingText(m, from, to, !!v.off && !!g?.automatic && !g.unsaved) + ask, act: 'cancel', ...apart };
+    if (m.stage === 'reserved' && !m.sealed) return { head: what + '려고 기다리고 있습니다.', text: waitingText(m, from, to, !!v.off && !!g?.automatic && (!g.unsaved || !!m.rewind)) + ask, act: 'cancel', ...apart };
     return { head: what + '고 있습니다.', text: openingText(m, to) + (m.held ? ask : sayThere(again)), act: m.stage === 'reserved' ? 'cancel' : null, ...apart };
   }
   if (v.place.kind !== 'node' || !g?.overdue) return null;

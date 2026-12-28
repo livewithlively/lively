@@ -289,7 +289,7 @@ export async function placeStatus(session:string,owner:string|null) {
   const missed=note?.redirectedFrom as Location|undefined;
   return {place:a.place,name:await name(a.place),attempt:a.attempt,choices,...(off ? {off:true as const} : {}),
     move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,...(open.lost ? up(open.from.place) : {}),since:open.created,held:note?.held??null,...(note?.beside || open.request.chosen || open.redirected ? {beside:true} : {}),
-      ...(open.stage==="reserved" && note?.sealed===true ? {sealed:true} : {})} : null,
+      ...(open.stage==="reserved" && note?.sealed===true ? {sealed:true} : {}),...(open.request.rewind ? {rewind:true as const} : {})} : null,
     ...(await failedMove(a.run,name)),
     last:m?.stage==="running" ? {id:m.id,from:m.from.place,fromName:await name(m.from.place),lost:!!m.lost,...(m.lost ? up(m.from.place) : {}),at:m.created,...(missed && !samePlace(missed,a.place) ? {missed:{place:missed,name:await name(missed)}} : {}),...(note?.left?.unreadable ? {unreadable:note.left.unreadable.paths} : {})} : null,
     guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired && !h.online?.(a.place) && !h.settling?.(a.place) && !await h.resting?.(a.place),waiting:lease.state.waiting??null,
@@ -435,7 +435,7 @@ async function decide(h:TransferBackend,l:LeaseRow,force:boolean,to?:Location):P
   if (!force && !leaving && idle) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
   const last=await sessionPoint(a);
   if (!last) { await noteLease(l.run,l.attempt,{waiting:"unconfirmed"}); return "unconfirmed"; }
-  if (!force && behind(l)) { await noteLease(l.run,l.attempt,{waiting:"behind"}); return "behind"; }
+  if (!force && !leaving?.rewind && behind(l)) { await noteLease(l.run,l.attempt,{waiting:"behind"}); return "behind"; }
   // 답을 하던 도중의 지점이면 남은 일이 있다. 그 뒤에 사람이 멈췄거나 답을 마쳤으면 그렇다고 알린다.
   const {halfway,bytes}=last.checkpoint.seal ?? {}, over=!halfway ? undefined : typeof l.state.stopMark==="number" && l.state.stopMark>=bytes! ? "stopped" as const : l.state.phase==="idle" ? "ended" as const : undefined;
   const plan=(to:Pick<MoveRequest,"destination"|"chosen">)=>transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,
