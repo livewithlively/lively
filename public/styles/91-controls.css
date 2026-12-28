@@ -2,6 +2,7 @@
    화면마다 따로 그리던 선택 탭 · 드롭다운 · 알약 단추를 여기 한 벌로 맞춘다. 새 화면도 이 묶음의 클래스를 목록에 더해 쓴다.
      1) 선택 탭   : 여럿 중 하나를 고른다. 회색 홈 안에서 흰 손잡이가 미끄러진다(web/lib/selection-motion.ts 가 움직인다).
      2) 드롭다운  : 화살표의 모양 · 크기 · 자리가 어디서나 같다.
+     9) 켜고 끄기 : 크기와 모양이 어디서나 같다. 아이폰에서는 애플 부품이 그 자리에 선다(web/lib/apple-switch.ts).
      3) 도구 줄   : 한 줄에 선 단추 · 칩 · 칸은 높이와 글자 크기가 같다.
    크기와 모양은 애플 iOS 27 의 선택 탭(작은 것 32 · 손가락용 44)을 따른다.
    :is(#lv-ctl, …) 의 #lv-ctl 은 실제 요소가 아니다. 앱 스타일이 뒤늦게 붙어도 이 규칙이 이기게 하는 자리다.
@@ -318,3 +319,27 @@ body.embed .proj-detail-back { padding-right: 34px; }
   .pjh-wh > .pjh-wh-acts > * { box-sizing: border-box; height: 40px; min-height: 0; }
   :is(#lv-ctl, .v2-bin-tools) > .v2-bin-search { font-size: 16px; }
 }
+
+/* 9) 켜고 끄기 ─────────────────────────────── 화면마다 32 · 34 · 38 · 40 · 50 으로 달랐다. 휴대폰은 애플 부품의 크기(63×28), 컴퓨터는 40×22 다. */
+:root { --sw-w: 40px; --sw-h: 22px; --sw-k: 24px; }
+@media (max-width: 640px) { :root { --sw-w: 63px; --sw-h: 28px; --sw-k: 39px; } }
+:is(#lv-ctl, .st-sw, .v2a-sw, .cxc-sw, .cn-sw, .sw, .pjh-sw > i, .aj-switch > i, .pjv-switch):not(.pjv-draft-toggle *) {
+  -webkit-appearance: none; appearance: none; position: relative; display: inline-block; flex: none; box-sizing: border-box; width: var(--sw-w); height: var(--sw-h); min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 999px;
+  background: var(--muted-3-line); cursor: pointer; transition: background-color .22s ease;
+}
+:is(#lv-ctl, .st-sw, .v2a-sw, .cxc-sw, .cn-sw, .sw, .pjh-sw > i, .aj-switch > i):not(.pjv-draft-toggle *)::after, :is(#lv-ctl, .pjv-switch):not(.pjv-draft-toggle *) > .pjv-switch-knob {
+  content: ""; position: absolute; top: 2px; left: 2px; box-sizing: border-box; width: var(--sw-k); height: calc(var(--sw-h) - 4px); border-radius: 999px; background: #fff; box-shadow: 0 1px 3px rgba(var(--shadow-ink), .18);
+  transform: none; transition: transform .28s cubic-bezier(.3, .8, .3, 1), scale .18s ease;
+}
+:is(#lv-ctl, .st-sw[aria-checked="true"], .v2a-sw:not(.off), .cxc-sw:checked, .cn-sw:checked, .sw.on, [aria-pressed="true"] > .sw, .pjh-sw[aria-checked="true"] > i, .aj-switch[aria-checked="true"] > i, .pjv-switch.on, [aria-checked="true"] > .pjv-switch, .on > .pjv-switch):not(.pjv-draft-toggle *) { background: var(--blue-fill); }
+:is(#lv-ctl, .st-sw[aria-checked="true"], .v2a-sw:not(.off), .cxc-sw:checked, .cn-sw:checked, .sw.on, [aria-pressed="true"] > .sw, .pjh-sw[aria-checked="true"] > i, .aj-switch[aria-checked="true"] > i):not(.pjv-draft-toggle *)::after,
+:is(#lv-ctl, .pjv-switch.on, [aria-checked="true"] > .pjv-switch, .on > .pjv-switch):not(.pjv-draft-toggle *) > .pjv-switch-knob { transform: translateX(calc(var(--sw-w) - var(--sw-k) - 4px)); }
+:is(#lv-ctl, .st-sw, .v2a-sw, .cxc-sw, .cn-sw, .sw, .pjh-sw > i, .aj-switch > i):active::after { scale: 1.06 1.1; }
+@media (prefers-reduced-motion: reduce) { :is(#lv-ctl, .st-sw, .v2a-sw, .cxc-sw, .cn-sw, .sw, .pjh-sw > i, .aj-switch > i)::after, :is(#lv-ctl, .pjv-switch) > .pjv-switch-knob { transition: none; } }
+/* 애플 부품이 서면 그림은 비운다 */
+.lv-apple-sw { position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%; margin: 0; -webkit-appearance: auto; appearance: auto; accent-color: var(--blue-fill); }
+.lv-apple-switch :is(#lv-ctl, .cxc-sw, .cn-sw)[switch] { -webkit-appearance: auto; appearance: auto; background: none; accent-color: var(--blue-fill); }
+.lv-apple-switch :is(#lv-ctl, .cxc-sw, .cn-sw)[switch]::after, .lv-apple-switch :is(#lv-ctl, .st-sw, .v2a-sw, .sw, .pjh-sw > i, .aj-switch > i):has(> .lv-apple-sw)::after, .lv-apple-switch :is(#lv-ctl, .pjv-switch):has(> .lv-apple-sw) > .pjv-switch-knob { display: none; }
+.lv-apple-switch :is(#lv-ctl, .st-sw, .v2a-sw, .sw, .pjh-sw > i, .aj-switch > i, .pjv-switch):has(> .lv-apple-sw) { background: none; }
+/* 휴대폰에서는 줄의 설명을 자르지 않고 두 줄까지 보인다 */
+@media (max-width: 640px) { .st-li .st-rd.st-one { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; } }

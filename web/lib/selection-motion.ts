@@ -63,7 +63,7 @@ export function installSelectionMotion(doc: Document): void {
       place(indicator, rect.x, rect.y, rect.width, rect.height);
       const moved = !!before && before.selection !== rect.selection;
       previous.set(key, rect);
-      if (native.on && phone.matches) {
+      if (native.on && phone.matches && !group.classList.contains('is-long')) {
         alive.add(group);
         native.sync(group, list, rect.selection, moved ? before!.selection : null, (index) => { const node = items(group)[index]; if (node && !node.matches(ON)) node.click(); schedule(); });
       }

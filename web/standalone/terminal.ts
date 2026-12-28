@@ -4894,7 +4894,7 @@ function openSettingsMobile() {
   const fontSel = sel(FONTS.map((f) => [f.v, f.label]), np.fontFamily, (v) => { np.fontFamily = v; commit(); });
   const themeSel = sel(Object.entries(THEMES).map(([k, v]) => [k, themeName(k, v.name)]), np.theme, (v) => { np.theme = v; commit(); });
   const cursorSel = sel([['bar', '막대'], ['block', '네모'], ['underline', '밑줄']], np.cursorStyle, (v) => { np.cursorStyle = v; commit(); });
-  const dockSw = el('input', { type: 'checkbox', class: 'mswitch', role: 'switch', 'aria-label': '아래 입력 줄로 쓰기', checked: np.mobileDock !== false ? '' : null });
+  const dockSw = el('input', { type: 'checkbox', class: 'mswitch', role: 'switch', switch: 'switch' in HTMLInputElement.prototype && CSS.supports('-webkit-touch-callout', 'none') ? '' : null, 'aria-label': '아래 입력 줄로 쓰기', checked: np.mobileDock !== false ? '' : null });
   dockSw.addEventListener('change', () => { np.mobileDock = !!dockSw.checked; commit(); applyMobileDock(); });
   mSheet('터미널 설정', [
     el('div', { class: 'mset-group' },
