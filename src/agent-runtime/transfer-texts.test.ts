@@ -31,6 +31,9 @@ test("고른 자리나 사양으로 열지 못해 돌렸으면 사람이 고른 
   assert.match(say(mac, true)!, /^\[라이블리\] 사용자가 고른 컴퓨터나 사양으로 열지 못해 맥에서 원래 사양으로 다시 열었습니다\./); assert.match(say(central, true)!, /열지 못해 중앙 컴퓨터에서 다시 열었습니다\./);
   for (const to of [mac, central]) { assert.match(say(to, true)!, told); assert.doesNotMatch(say(to, true)!, /이어서 할 일/); assert.match(say(to, false)!, go); }
   assert.equal(say(central, true, false), null, "고른 대로 옮겼다");
+  // 다른 자리도 안 되어 처음 고른 자리에서 결국 열렸으면 고른 대로 된 것이다. 사양만 바꾸려던 것은 자리가 같아도 아니다.
+  const late = (wanted: object | null) => movedText({ from: { place: mac }, to: { place: central }, redirected: "앞", request: { remaining: "보고서 마무리", chosen: true, wanted } } as unknown as Transfer, { from: "맥", to: "중앙 컴퓨터" });
+  assert.equal(late(central), null); assert.match(late(mac)!, told); assert.match(late(null)!, told);
 });
 test("떠나지 못한 까닭은 어느 저장소인지까지 말한다(#6895)", () => {
   const m = { request: { reason: "x", remaining: "보고서 마무리", tools: [] } } as never;

@@ -300,7 +300,7 @@ test("다른 자리로 돌려도 누가 청한 이동이었는지는 그대로�
     s.host.stop=async()=>{s.host.valid=async seat=>seat.attempt!=="dst";return "gone";};
     assert.equal(await s.svc.advance("key"),"waiting-destination");
     const next=await s.svc.redirect("key","next","dst2",home);assert.ok(next && typeof next==="object",JSON.stringify([chosen,home]));
-    assert.deepEqual([next.request.chosen,next.request.back],[chosen,home===a ? true : undefined]);
+    assert.deepEqual([next.request.chosen,next.request.back,next.request.wanted],[chosen,home===a ? true : undefined,b],"처음 고른 자리도 적어 둔다");
   }
 });
 test("이미 시작했을 수 있는 목적지는 끝난 것을 확인하기 전에 버리지 않는다",async()=>{

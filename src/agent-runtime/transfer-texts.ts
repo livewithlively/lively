@@ -1,5 +1,5 @@
 // #6704. 자리를 옮긴 세션에 넣는 안내. 하네스가 읽는 글이라 사실과 할 일만 적는다.
-import { samePlace, type Location, type MoveRequest, type Transfer } from "./turn-transfer.js";
+import { asPicked, samePlace, type Location, type MoveRequest, type Transfer } from "./turn-transfer.js";
 
 const at=(ms:number)=>new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(ms));
 
@@ -58,7 +58,7 @@ export const movedRunText=(m:Transfer,p:{from:string;to:string;left?:Left|null})
 export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null;left?:Left|null}):string|null {
   const more=(p.aside ? asideText(p.aside,p.to) : "")+brokenText(p.left,p.from);
   const same=samePlace(m.from.place,m.to.place);
-  if (m.request.chosen && m.redirected) return `[라이블리] 사용자가 고른 컴퓨터나 사양으로 열지 못해 ${p.to}에서 ${same ? "원래 사양으로 " : ""}다시 열었습니다. 같은 대화입니다. ${SHELL} `+
+  if (m.request.chosen && !asPicked(m)) return `[라이블리] 사용자가 고른 컴퓨터나 사양으로 열지 못해 ${p.to}에서 ${same ? "원래 사양으로 " : ""}다시 열었습니다. 같은 대화입니다. ${SHELL} `+
     `사용자에게 이 사실을 알려 주세요. 하던 일이 없었으면 새로 시작하지 마세요.${more}`;
   if (m.request.chosen) return more ? `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화입니다.${more}` : null;
   if (m.request.respec) return `[라이블리] 요청한 사양으로 ${p.to}에서 다시 열었습니다. 같은 대화입니다. ${SHELL} 이어서 할 일: ${m.request.remaining}`;

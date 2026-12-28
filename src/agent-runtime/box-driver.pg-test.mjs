@@ -406,6 +406,7 @@ const cases={
     await w.go(w.pc); await w.until(async()=>["starting","stopped"].includes(await w.stage()) && !!old,"기동 실패"); w.blocked.central="login"; w.mac.online=false; const id=(await lastTransfer(w.id)).id;
     await w.until(async()=>{ await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); await recoverTransfers(); return await w.stage()==="running"; },"고른 자리에서 재개");
     const m=await lastTransfer(w.id); assert.deepEqual([m.to.place.id,m.redirected],["pgt-pc",id]); assert.notEqual(m.to.attempt,old); assert.deepEqual(w.where(),["pc"]);
+    await w.until(async()=>(await moveNote(m.id)).told,"도착"); assert.deepEqual(await w.inbox(),[],"결국 고른 자리에서 열렸으니 못 열었다고 하지 않는다");
   },
   "오래 써서 수십 MB가 된 대화도 턴마다 확정하고, 두 자리를 거쳐도 바이트까지 같다. 한 번에 보내는 양은 늘지 않는다":async()=>{
     const w=await world({at:"mac"}); await grantLease(itemsPool,await w.driver.resolve(w.id)); let most=0;
