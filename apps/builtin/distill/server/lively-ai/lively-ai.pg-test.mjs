@@ -35,7 +35,7 @@ const done = (o) => (b) => ({ next: "done", items: [], skipped: [], left: [], us
 const skipAll = done((b) => ({ skipped: [{ sources: mine(b), why: "남길 것 없음" }] }));
 const create = (name, sources, o = {}) => ({ op: "create", name, title: `제목 ${name}`, type: "reference", category: "ops", lifecycle: "active", body: `${name} 본문`, sources, why: "새 글", ...o });
 
-await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, sql }) => {
+await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setAgentRecordEnabled, sql }) => {
   const { emitToApps } = await import(`${D}/apps/builtin-servers.js`);
   const { cronCapabilities } = await import(`${D}/capabilities/cron.js`);
   const { updateRuntimeConfig } = await import(`${D}/org/store/runtime-config.js`);
@@ -609,9 +609,11 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, sql 
   await step("★ W1 로그인이 끊겨 멈춘 정기 작업과 업무를, 기본값이 라이블리 AI가 되면 다시 켜고 알린다", async () => {
     await fresh(); await lane("a", { requester: "u1", priority: 2 }); await lane("b", { priority: 1 }); await sql(W1, `UPDATE org_distiller SET last_summary = '{"task_id": 5}' WHERE key = 'a'`); await sql(W1, `UPDATE org_cron SET fail_streak = 3`);
     await died("all", "a", "u1"); assert.deepEqual(await on(), { all: true, "업무 a": false, "업무 b": true }, "그 계정의 업무만 꺼졌다"); await died("all"); assert.deepEqual(await on(), { all: false, "업무 a": false, "업무 b": true });
+    const { coverageVersion } = await import(`${D}/builtin-apps/distill/server/distill/coverage-version.js`), seen = coverageVersion();
     cloud.base = true; await upkeep(); assert.deepEqual(await on(), { all: true, "업무 a": true, "업무 b": true }); assert.deepEqual((await jobs()).all, { enabled: true, why: null, at: false, streak: 0 });
     const [{ last_summary: left }] = await sql(W1, `SELECT last_summary FROM org_distiller WHERE key = 'a'`); assert.deepEqual([left.task_id, left.auto_disabled, left.auto_disabled_reason], [5, undefined, undefined]);
-    assert.deepEqual(await told(), ["distill-base:lively", "distill-wake"]); const n = (await notes())[1]; assert.equal(n.member_id, "boss"); assert.match(n.title, /다시 켰습니다/); assert.match(n.body, /로그인이 끊겨/); assert.match(n.body, /라이블리 AI/); assert.match(n.body, /최근 90일/);
+    assert.deepEqual(await told(), ["distill-base:lively", "distill-wake"]); const n = (await notes())[1]; assert.equal(n.member_id, "boss"); assert.match(n.title, /다시 켰습니다/); assert.match(n.body, /연결한 AI 계정을 쓸 수 없어 멈춰 있던 증류를 라이블리 AI가 이어서/); assert.match(n.body, /최근 90일/);
+    assert.deepEqual((await sql(W1, `SELECT entity FROM org_content_audit WHERE source = 'distill-wake' ORDER BY id`)).map((r) => r.entity), ["org_cron", "org_distiller"]); assert.ok(coverageVersion() > seen, "화면의 숫자를 새로 센다");
     await source("a"); assert.deepEqual((await go()).rows.map((r) => [r.marker, r.profile, r.status]), [["cron:all#a", "app", "done"]]); await upkeep(); assert.equal((await told()).length, 2, "한 번만 알린다");
     //  업무만 꺼진 곳 · 사람이 골라 둔 곳
     await fresh(); await lane("a", { requester: "u1" }); await died("all", "a", "u1"); cloud.base = true; await upkeep(); assert.deepEqual(await on(), { all: true, "업무 a": true });
@@ -623,13 +625,22 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, sql 
     Object.assign(cloud, { base: true, plan: OPEN, from: undefined }); await upkeep(); assert.deepEqual([await on(), await told()], [{ all: true, "업무 a": true }, ["distill-base:from", "distill-base:lively", "distill-wake"]]);
   });
   await step("★ W3 켜면 같은 로그인으로 또 실패할 작업은 켜지 않는다", async () => {
-    const see = async (setup, want, why) => { await fresh(); cloud.base = true; await setup(); await upkeep(); assert.deepEqual(await on(), want, why); assert.equal((await told()).includes("distill-wake"), Object.values(want).every(Boolean) || want.one === true || want.all === true, why); };
+    const see = async (setup, want, why) => { await fresh(); cloud.base = true; await setup(); const was = await on(); await upkeep(); assert.deepEqual(await on(), want, why); assert.equal((await told()).includes("distill-wake"), Object.keys(want).some((k) => want[k] && !was[k]), `${why} — 켠 것이 있을 때만 알린다`); };
     await see(async () => { await lane("a"); await lane("b", { by: "account" }); await died("all"); }, { all: false, "업무 a": true, "업무 b": true }, "켜진 업무 하나가 AI 계정으로 돈다");
     await see(async () => { await lane("a"); await lane("b", { by: "account" }); await sql(W1, `UPDATE org_distiller SET enabled = false WHERE key = 'b'`); await died("all"); }, { all: true, "업무 a": true, "업무 b": false }, "그 업무를 사람이 꺼 두었다");
     await see(async () => { await lane("a"); await lane("b", { by: "account", requester: "u1" }); await died("all", "b", "u1"); await died("all"); }, { all: true, "업무 a": true, "업무 b": false }, "그 업무도 로그인 때문에 꺼져 있다");
     await see(async () => { cloud.base = false; await lane("a", { by: "lively" }); await died("all"); }, { all: false, "업무 a": true }, "맡은 업무가 없는 자료는 AI 계정으로 나간다");
+    //  업무만 켜고 작업은 꺼진 채 두면 돌지도 않는데 «이어서 합니다» 라고 알리게 된다
+    await see(async () => { await lane("a", { requester: "u1" }); await lane("b", { by: "account" }); await died("all", "a", "u1"); await died("all"); }, { all: false, "업무 a": false, "업무 b": true }, "업무를 돌릴 작업이 켜지지 않는다");
+    await see(async () => { await lane("a", { requester: "u1" }); await died("all", "a", "u1"); await sql(W1, `UPDATE org_cron SET enabled = false`); }, { all: false, "업무 a": false }, "작업은 사람이 꺼 두었다");
+    //  전용 작업이 있는 업무는 전체를 도는 작업이 내지 않는다
+    await see(async () => { await lane("a"); await lane("b", { by: "account" }); await job("b만", { distiller: "b" }); await died("all"); }, { all: true, "b만": true, "업무 a": true, "업무 b": true }, "AI 계정 업무는 전용 작업이 맡았다");
+    await see(async () => { await lane("a"); await lane("b", { by: "account" }); await job("b만", { distiller: "b" }); await died("all"); await died("b만", "b"); }, { all: false, "b만": false, "업무 a": true, "업무 b": true }, "그 전용 작업도 꺼졌으면 전체를 도는 작업의 몫이다");
+    //  글자가 아닌 값은 실행도 «묶이지 않음» 으로 읽는다
+    await see(async () => { const [{ id }] = await lane("a"); await lane("b", { by: "account" }); await sql(W1, `UPDATE org_cron SET enabled = false`); await job("one", { distiller: Number(id) }); await died("one", "a"); }, { all: false, one: false, "업무 a": true, "업무 b": true }, "숫자로 적었다");
     //  업무 하나만 도는 작업
-    for (const at of ["a", "번호"]) await see(async () => { const [{ id }] = await lane("a"); await lane("b", { by: "account" }); await job("one", { distiller: at === "a" ? ` a ` : String(id) }); await died("one", "a"); }, { all: true, one: true, "업무 a": true, "업무 b": true }, at);
+    for (const at of ["a", "번호"]) await see(async () => { const [{ id }] = await lane("a"); await lane("b", { by: "account" }); await sql(W1, `UPDATE org_cron SET enabled = false`); await job("one", { distiller: at === "a" ? ` a ` : String(id) }); await died("one", "a"); }, { all: false, one: true, "업무 a": true, "업무 b": true }, at);
+    await see(async () => { await lane("a", { requester: "u1" }); await lane("b"); await job("one", { distiller: "a" }); await died("one", "a", "u1"); await died("one", "a"); await died("all"); }, { all: true, one: true, "업무 a": true, "업무 b": true }, "작업 둘과 업무가 모두 꺼졌다");
     for (const [why, setup] of [["AI 계정으로 정했다", () => lane("a", { by: "account" })], ["사람이 꺼 두었다", async () => { await lane("a"); await sql(W1, `UPDATE org_distiller SET enabled = false`); }], ["없는 업무다", async () => {}]])
       await see(async () => { await setup(); await sql(W1, `UPDATE org_cron SET enabled = false`); await job("one", { distiller: "a" }); await died("one", "a"); }, { all: false, one: false, ...(why === "없는 업무다" ? {} : { "업무 a": why === "AI 계정으로 정했다" }) }, why);
   });
@@ -650,13 +661,17 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, sql 
     await died("all"); cloud.base = true; await sql(W1, `UPDATE agent SET stage = 'paused' WHERE key = $1`, [agent.key]);
     try { await upkeep(); assert.equal((await on()).all, false); assert.ok(!(await told()).includes("distill-wake")); } finally { await sql(W1, `UPDATE agent SET stage = $2 WHERE key = $1`, [agent.key, agent.stage]); }
     await upkeep(); assert.deepEqual(await on(), { all: true, "업무 a": true });
-    //  업무마다 담당이 다를 수 있다. 그 담당이 멈춰 있으면 다시 켠 업무도 그 정비 안에서 바로 쉰다
+    //  업무마다 담당이 다를 수 있다. 그 담당이 멈춰 있으면 켜지도 알리지도 않다가, 다시 일하면 켠다
     await fresh(); await lane("a", { requester: "u1" }); await define(W1, { key: "raon", name: "라온", sponsor_member: "boss", charter_md: "자료를 정리한다" }); await define(W1, { key: "raon", stage: "paused" }); await sql(W1, `UPDATE org_distiller SET agent_key = 'raon'`); await died("all", "a", "u1"); cloud.base = true;
-    await upkeep(); const [held] = await sql(W1, `SELECT enabled, last_summary->>'auto_disabled_reason' AS why FROM org_distiller`); assert.equal(held.enabled, false); assert.match(held.why, /담당 에이전트가 멈춰/);
+    await upkeep(); assert.deepEqual([await on(), await told()], [{ all: true, "업무 a": false }, ["distill-base:lively"]]); await sql(W1, `UPDATE agent SET stage = 'working' WHERE key = 'raon'`); await upkeep(); assert.deepEqual([await on(), (await told()).at(-1)], [{ all: true, "업무 a": true }, "distill-wake"]);
+    //  에이전트 기능을 끈 곳에서는 멈춤을 보지 않는다. 다시 일하게 할 화면이 없다
+    await sql(W1, `UPDATE agent SET stage = 'paused' WHERE key = 'raon'`); await died("all", "a", "u1"); await inW(W1, () => setAgentRecordEnabled(false, "pgt", "pgt")); try { await upkeep(); assert.equal((await on())["업무 a"], true); } finally { await inW(W1, () => setAgentRecordEnabled(true, "pgt", "pgt")); }
   });
   await step("★ W6 워크스페이스마다 따로고, 정비가 나란히 돌아도 한 번만 켜고 알린다. 켜다가 실패해도 정비의 나머지는 돈다", async () => {
     await fresh(); for (const ws of [W1, W2]) { await lane("a", {}, ws); await died("all", null, "boss", ws); } cloud.base = false; cloud.only = { w1: true };
     await Promise.all([upkeep(W1), upkeep(W1), upkeep(W1), upkeep(W2)]); assert.deepEqual([(await on(W1)).all, (await on(W2)).all], [true, false]); assert.deepEqual([await told(W1), await told(W2)], [["distill-base:lively", "distill-wake"], []]);
+    await fresh(); await lane("a", { requester: "u1" }); await keep("lively"); await died("all", "a", "u1"); cloud.base = true; await Promise.all([upkeep(), upkeep(), upkeep()]); assert.deepEqual([(await on())["업무 a"], await told()], [true, ["distill-wake"]], "업무만 꺼졌을 때도 한 번이다");
+    await fresh(); await keep("lively"); await died("all"); cloud.base = true; await Promise.all([upkeep(), upkeep(), upkeep()]); assert.deepEqual([await on(), await told()], [{ all: true }, ["distill-wake"]], "업무가 하나도 없는 곳도 한 번이다");
     await fresh(); await lane("a"); await died("all"); cloud.base = true; await sql(W1, `UPDATE org_distiller SET agent_key = NULL`); await own.query(`ALTER TABLE org_cron ADD CONSTRAINT no_wake CHECK (NOT enabled) NOT VALID`);
     try { await upkeep(); assert.equal((await on()).all, false); assert.ok(!(await told()).includes("distill-wake")); assert.ok((await sql(W1, `SELECT agent_key FROM org_distiller`))[0].agent_key, "담당은 이었다"); } finally { await own.query(`ALTER TABLE org_cron DROP CONSTRAINT no_wake`); }
     await upkeep(); assert.equal((await on()).all, true); await fresh();
