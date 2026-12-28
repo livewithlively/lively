@@ -753,7 +753,7 @@ input[type="search"]::-webkit-search-cancel-button {
   .v2ac-rw:has(> .v2ac-ac > :only-child) { flex-wrap: nowrap; }
   .v2ac-rw > .v2ac-ac:has(> :only-child) { flex-basis: auto; padding-left: 0; }
   .v2ac-rw > .v2ac-tx { flex: 1 1 0; }
-  .v2ac-ac > .btn { height: 40px; min-height: 0; padding: 0 16px; border-radius: 999px; }
+  .v2ac-ac > .btn { height: 36px; min-height: 0; padding: 0 16px; border-radius: 999px; }
   /* 화면 옆 가는 막대 — 손가락으로 굴리는 화면에는 기기가 제 것을 그린다. */
   .page-scroll { display: none; }
   .pjv-tm-field-ico svg { width: 17px; height: 17px; }
@@ -932,3 +932,55 @@ input[type="search"]::-webkit-search-cancel-button {
 .aj-pl-add::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pw-filter { border: 1px solid var(--line-net-2); border-radius: 999px; background: var(--bg); }
 .v2-wk .v2-sa-tools > .sp ~ .v2-sa-tb { border-color: transparent; background: none; }
+/* 18) 전후를 다시 대조해 찾은 자잘한 어긋남(#6920) */
+.shx-empty-s code { padding: 1px 5px; border-radius: 5px; background: var(--bg-tint-2); color: var(--ink-sub); font-size: .94em; }
+.liv-can-mark { display: none; }   /* 이미 줄마다 서는 단추다 — 앞의 가운뎃점이 글머리표처럼 겹쳤다 */
+@media (min-width: 641px) {
+  /* 찾는 칸 — 위키 · 자료 · 가이드 · 휴지통은 알약인데 이 셋만 네모였다 */
+  .v2-bin-tools > input.v2-bin-search.v2-bin-search, .cnh .cnh-find, :is(#lv-ctl, .st-find) > input.st-ip { border-radius: 999px; }
+  .be-raw { margin-inline: -11px; }   /* 표가 본문보다 11 안쪽에서 시작했다. 고칠 때 뜨는 점선 상자가 본문 바깥에 선다. */
+}
+@media (max-width: 640px) {
+  /* 세션 이력 — 빈 자리의 회색 칠을 걷고 옆 선을 다른 칸과 맞춘다. 끝 줄이 하단 탭에 가리지 않게 바닥을 비운다. */
+  .shx .shx-results { padding: 14px 0 28px; border-top: 0; }
+  .shx .shx-tscroll { padding-bottom: 28px; }
+  .shx .shx-empty:not(.big) { margin: 0; padding: 16px; border: 1px solid var(--line); background: none; }
+  .shx .shx-empty:not(.big) > .shx-tile { align-self: flex-start; background: var(--bg-tint); }
+  .shx .shx-empty:not(.big) .shx-empty-t { font-size: 15px; }
+  .shx .shx-empty:not(.big) .shx-empty-s { font-size: 14px; line-height: 21px; word-break: keep-all; }
+  /* 「초안」 — 옆 단추와 달리 26×15 짜리 작은 스위치였다. 누르면 색이 드는 알약으로 둔다. */
+  :is(#lv-ctl, .pjv-tb-btn).pjv-draft-toggle { height: 36px; min-height: 0; margin-right: 2px; padding: 0 14px; border: 1px solid var(--line-net-2); border-radius: 999px; font-size: 15px; }
+  .pjv-draft-toggle > .pjv-switch { display: none; }
+  :is(#lv-ctl, .pjv-tb-btn).pjv-draft-toggle[aria-checked="true"] { border-color: transparent; background: var(--ink); color: var(--bg); }
+  /* 보드 — 빈 칸이 화면의 셋 중 둘을 가져갔다 */
+  .pjv-kanban > .pjv-kb-col.is-empty { flex-basis: 124px; }
+  .pjv-table-mode .pjv-list-colhead > .pjv-trow-title-cell { border-right: 0; }
+  /* 태스크 창 — 글 아래 누르는 자리 48 이 빈칸으로 보였다 */
+  .pjv-tm-desc { margin-bottom: 10px; }
+  .pjv-tm-desc .pjv-bodyed > .be { padding-bottom: 6px; }
+  .cf-row:has(> .ps-cat-inherit) { align-items: flex-start; }
+  .cf-row:has(> .ps-cat-inherit) > .cf-label { padding-top: 0; line-height: 21px; }
+  .cf-row > .ps-cat-inherit { padding-top: 0; }
+  .wk-folio-actions > .wk-folio-btn { padding-inline: 14px; border-radius: 999px; }
+  .cnh .cnh-duo > [data-sec="files"] > .cnh-fcols { grid-template-rows: auto auto; }
+  .cnh .cnh-sync { flex: none; height: auto; min-height: 56px; padding: 10px 10px 10px 12px; }
+  .cnh .cnh-duo > [data-sec="ai"] { z-index: 0; }   /* 하단 탭 위의 옅어지는 띠를 뚫고 나와 카드가 칼로 자른 듯 끊겼다 */
+  .cnh .cnh-sync-m > span { overflow: visible; white-space: normal; text-overflow: clip; font-size: 12.5px; line-height: 17px; }
+  .cnh .cnh-sync-m > b { font-size: 14px; line-height: 20px; }
+  .v2-bld-top > .v2-bld-pri { height: 40px; padding: 0 16px; border-radius: 999px; font-size: 14px; }
+  .pw-app .pw-filter { margin-right: 0; }
+  .pw-app > .pw-nav > .pw-new { background: var(--ink); color: var(--bg); }
+  /* 자료 처리 순서 — 옆 여백이 24 였고, 비어 있는 상자가 100 넘게 섰다 */
+  body.embed .ctx-board-wrap[data-stage="home"] > .card.pjv-listboard.ctx-board { padding-inline: 0; }
+  .cxm-st-x:has(> .cxm-svts > .cxm-empty) { height: auto; min-height: 0; padding: 14px 12px; }
+  .v2me-pane .st-rc > .btn.btn-sm.btn { min-width: 60px; height: 36px; min-height: 0; }
+  .seg-body > .st-act > .btn.btn-sm { height: 40px; min-height: 0; padding: 0 16px; font-size: 14px; }
+  /* 대시보드 「내 프로젝트」 — 폴더 아래의 프로젝트 목록이 8 높이로 눌려 줄 하나로만 보였다 */
+  .dash .dash-zone--proj > .dash-wl { max-height: none; }
+  .dash .dash-proj-split { display: block; height: auto; }
+  .dash .dash-proj-split > :is(.dash-ov-grid, .dash-ov-allhidden, .dash-projlist) { overflow: visible; }
+  .dash .dash-acts > span:has(> .dash-ob) { display: flex; }
+  .dash .dash-acts .dash-ob { box-sizing: border-box; height: 40px; padding: 0 12px; border-radius: 999px; }
+  .dash .dash-acts .dash-ob > span { font-size: 13.5px; white-space: nowrap; }
+  .dash .dash-acts > .btn.btn-sm { padding: 0 10px; font-size: 13.5px; }
+}

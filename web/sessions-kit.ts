@@ -101,11 +101,13 @@ export function paneHead(name: string, o: { icon?: string; tone?: string; sub?: 
   const acts = el('div', { class: 'shx-ph-acts' }) as HTMLElement;
   return { el: el('header', { class: 'shx-ph' }, tile, el('div', { class: 'shx-ph-t' }, title, sub), tools, acts) as HTMLElement, tile, title, sub, tools, acts };
 }
+/** `명령어` 를 역따옴표째 보이지 않고 코드 글자로 쓴다. */
+const withCode = (t: string): Array<HTMLElement | string> => t.split(/`([^`]+)`/).map((s, i) => (i % 2 ? el('code', { text: s }) as HTMLElement : s)).filter((s) => s !== '');
 /** 빈 자리 — 타일 · 한 줄 제목 · 설명 · (있으면) 단추. big = 칸 한가운데에 서는 큰 판. */
 export function emptyBox(o: { icon?: string; title: string; text?: string; big?: boolean; action?: HTMLElement | null }): HTMLElement {
   return el('div', { class: 'shx-empty' + (o.big ? ' big' : '') },
     tileOf(o.icon || 'info'),
-    el('div', { class: 'shx-empty-b' }, el('div', { class: 'shx-empty-t', text: o.title }), o.text ? el('div', { class: 'shx-empty-s', text: o.text }) : null),
+    el('div', { class: 'shx-empty-b' }, el('div', { class: 'shx-empty-t', text: o.title }), o.text ? el('div', { class: 'shx-empty-s' }, ...withCode(o.text)) : null),
     o.action || null) as HTMLElement;
 }
 /** 실패를 말하는 자리 — 서버가 말한 이유를 그대로. */
@@ -133,8 +135,9 @@ export function fitHeight(node: HTMLElement, bottom = 14): void {
 const fitted = new Map<HTMLElement, number>();
 let fitBound = false;
 function applyFit(node: HTMLElement, bottom: number): void {
+  const phone = matchMedia('(max-width: 640px)').matches;   // 폰은 하단 탭 바로 위까지 채운다(끝은 셸이 옅게 푼다)
   const top = node.getBoundingClientRect().top + (window.scrollY || 0);
-  node.style.setProperty('--shx-h', Math.max(matchMedia('(max-width: 640px)').matches ? 120 : 420, Math.round(window.innerHeight - top - bottom)) + 'px');
+  node.style.setProperty('--shx-h', Math.max(phone ? 120 : 420, Math.round(window.innerHeight - top - (phone ? 0 : bottom))) + 'px');
 }
 
 // ── 「남긴 것」 — 한 일(작업 기록) · 산출 지식 · 맡은 태스크 · 커밋 · 고친 파일 ──

@@ -151,7 +151,7 @@ function pjvKanbanBoard(projects, selList, ctx) {
   const wrap = el('div', { class: 'pjv-kanban' });
   for (const d of defs) {
     const cards = byCol.get(d.key) || [];
-    const col = el('div', { class: 'pjv-kb-col' });
+    const col = el('div', { class: 'pjv-kb-col' + (cards.length ? '' : ' is-empty') });
     col.append(el('div', { class: 'pjv-kb-head' },
       pjvStatusIcon(d.category, d.color, d.frac, 'sm'),
       // #762 후속 — 칸반 헤더 라벨도 상태 알약(흰 글자+상태색)으로 통일(개요 칩·리스트 상태보드 pill 과 동일 톤). 기존 검은 라벨 해소.

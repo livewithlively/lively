@@ -4,7 +4,7 @@
 //   직결한다. R56 이 배럴 경유를 택했던 근거(projects/fields → projects 역방향 엣지 pjvHeadSortable)는 R36 이
 //   그 심볼을 projects/columns.ts 로 내리면서 **소멸했다** — 지금 projects/{fields,status,task-controls,popover}
 //   넷 다 배럴을 되짚지 않는다. 그래서 직결이 간선을 늘리지 않고, 되레 taskmodal→projects 되짚기가 사라진다.
-import { api, el, personFace, toast } from '../core.js';
+import { api, el, loadPeopleAvatars, personDisplayName, personFace, toast } from '../core.js';
 import { pjvFieldControl } from '../projects/fields.js';
 import { pjvPopover } from '../projects/popover.js';
 import { PJV_PRIORITY, PJV_PRIORITY_ORDER, PJV_STATUS_CATS, PJV_STATUS_ORDER, PJV_TASK_STATUS, pjvCatMeta, pjvCustomStatusDot, pjvFmtDate, pjvIsOverdue, pjvListStatusDefs, pjvNativeStatusOf, pjvResolveStatusDef, pjvStatusIcon, pjvStatusIconStd, pjvStatusMeta } from '../projects/status.js';
@@ -118,7 +118,8 @@ function pjvtmFieldReadonly(f, v) {
 }
 
 function pjvtmAssigneeField(t, members, refresh) {
-  const nameOf = (id) => { const m = members.find((x) => x.member_id === id); return m ? (m.display_name || m.member_id) : id; };
+  //  맡은 사람이 프로젝트 팀원 목록에 없을 수 있다 — 그때 아이디(minho)가 그대로 보였다. 사람 명부의 이름을 쓴다.
+  const nameOf = (id) => { const m = members.find((x) => x.member_id === id); return (m && m.display_name) || personDisplayName(id) || id; };
   const btn = el('button', { class: 'pjv-tm-valbtn', type: 'button' });
   function render() {
     const ids = pjvAssignees(t);
@@ -156,6 +157,7 @@ function pjvtmAssigneeField(t, members, refresh) {
     rebuild();
   };
   render();
+  if (pjvAssignees(t).some((id) => nameOf(id) === id)) void loadPeopleAvatars().then(render);   // 명부가 아직 안 왔으면 온 뒤 이름으로 바꾼다
   return btn;
 }
 
