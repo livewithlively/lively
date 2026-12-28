@@ -102,6 +102,25 @@ test("같은 대기가 이어지는 동안 스윕을 다시 돌려도 또 보내
   assert.equal(sent.length, 1, "30초마다 도는 스윕이 같은 대기를 세 번 울리면 사람이 알림을 끈다");
 });
 
+//  #6820 — 정비가 함께 쓰는 목록(5초 안)은 거르는 데만 쓴다. 알릴 것이 보이면 새로 읽은 목록으로 정한다.
+test("★ 묵은 목록엔 대기지만 그사이 사람이 답했으면 알리지 않는다 · 그 뒤 다시 대기가 되면 알린다", async () => {
+  resetAwaitingState();
+  const { sent, notify } = recorder();
+  const asked: string[] = [];
+  const sweep = (recent: boolean, fresh: boolean) => sweepAwaitingNotifications({
+    list: (async (o?: { recent?: boolean }) => {
+      asked.push(o?.recent ? "함께" : "새로");
+      return (sessions([{ id: "box-a", owner: "yoon", awaiting: o?.recent ? recent : fresh }]) as unknown as () => Promise<unknown[]>)();
+    }) as never, notify,
+  });
+  await sweep(false, true);
+  assert.deepEqual([asked.splice(0), sent.length], [["함께"], 0], "알릴 것이 없는데 목록을 또 읽었다");
+  await sweep(true, false);
+  assert.deepEqual([asked.splice(0), sent.length], [["함께", "새로"], 0], "★ 이미 답한 세션을 «답을 기다려요» 로 알렸다");
+  await sweep(true, true);
+  assert.deepEqual([asked.splice(0), sent.length], [["함께", "새로"], 1], "★ 다시 대기가 됐는데 알리지 않는다 — 묵은 목록의 대기를 «이미 봤다» 로 적었다");
+});
+
 test("주인을 모르는 세션은 보낼 곳이 없으므로 건너뛴다", async () => {
   resetAwaitingState();
   const { sent, notify } = recorder();

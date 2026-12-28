@@ -56,7 +56,7 @@ import { gatewayUrl } from "../gateway-url.js";
 import { resolveWinLaunchArgv } from "./win-launch.js";
 import { roots, sharedRoot, tenantSlug, HARNESSES, AUTO_MODE_FLAG, PANE_LOCALE, RESUME_ID_RE, modeEnvArgs, themeEnvArgs, harnessSettingsArgv, harnessThemeEnvArgs, harnessStateEnvArgs, harnessLaunchArgv, seatArgv, harnessLoginArgv, paneLaunchArgv, launchReportsEnd, type SessionInfo, type CreateInput } from "./catalog.js";
 import { harnessIo, type ScreenRun } from "./harness-io/adapter.js";   // #4135 — 이 하네스의 화면 판정(확인 필요) · #4502 실행 상태
-import { tmux, tmuxQuiet, tmuxBatch, tmuxBatchQuiet, codexPaneScrollbackOption, getOpt, LIST_FMT, getLastBusy, setLastBusy, lastBusyFor, sessionDir, encodeOptJson, decodeOptJson, isSessionGoneError, localServerAbsentVerdict, tmuxViaRelay, isNoTmuxServer, tmuxCliEnv, TMUX_LOCAL_TIMEOUT_MS } from "./tmux-exec.js";
+import { tmux, tmuxQuiet, tmuxBatch, tmuxBatchQuiet, codexPaneScrollbackOption, getOpt, recentSessionList, askSessionList, getLastBusy, setLastBusy, lastBusyFor, sessionDir, encodeOptJson, decodeOptJson, isSessionGoneError, localServerAbsentVerdict, tmuxViaRelay, isNoTmuxServer, tmuxCliEnv, TMUX_LOCAL_TIMEOUT_MS } from "./tmux-exec.js";
 import { muxGenerationsActive, killEmptyMuxServers } from "./mux-generations.js";   // #4931 — 노드 tmux 세대
 import { sessionActivityTitle, scrapePane, screenRunEffects, screenReadPlan, resolveAgentPhase, observeAgentRun, harnessReportsBusy, parseReportedPhase, backgroundHolds } from "./phase.js";
 import { sessionMetaCmds, sessionWindowCmds, metaHealCmds, needsMetaHeal, makeMetaHealGate } from "./session-meta-heal.js";   // #3892 — 표식 한 벌 + 표식 없는 세션 되채우기
@@ -224,9 +224,10 @@ export async function listRestorableSessions(user: LivelyUser, liveIds: Set<stri
 /**
  * @param strict listSessions 와 같은 의미 — **tmux 를 못 본 것**을 삼키지 않고 throw 한다.
  *  "없음"과 "모름"을 구분해야 하는 읽기(예: 중복 세션 수 보고)는 반드시 strict 여야 한다.
+ * @param recent 조금 전(5초 안)에 읽은 목록이어도 된다 — 정비가 «할 일이 있나» 를 거를 때만 준다(tmux-exec.recentSessionList 머리말).
  */
-export async function listSessionsRaw(opts?: { strict?: boolean }): Promise<SessionInfo[]> {
-  return collectSessions(null, opts?.strict === true);
+export async function listSessionsRaw(opts?: { strict?: boolean; recent?: boolean }): Promise<SessionInfo[]> {
+  return collectSessions(null, opts?.strict === true, opts?.recent === true);
 }
 
 // 빈 tmux 서버 정리(#869 노드 자가치유) — 세션이 0개면 서버를 죽인다. 노드 데몬(launchd/systemd)이 과거 최소 PATH 로
@@ -308,9 +309,9 @@ function markBusyNow(name: string, persisted: number, nowSec: number): void {
  *  기본(false)은 종전 동작 — 화면 목록은 빈 목록으로 떨어지는 편이 낫다. 반면 "없으면 만든다" 류의
  *  **파괴적/생성적 결정**을 내리는 호출부는 반드시 strict 여야 한다(모르는 상태를 '없음'으로 읽으면 안 된다).
  */
-async function collectSessions(me: string | null, strict = false): Promise<SessionInfo[]> {
+async function collectSessions(me: string | null, strict = false, recent = false): Promise<SessionInfo[]> {
   let out = "";
-  try { out = await tmux(["list-sessions", "-F", LIST_FMT]); }
+  try { out = await (recent ? recentSessionList() : askSessionList()); }
   catch (e) {
     if (strict && !isNoTmuxServer(e)) throw e;   // 못 봤다 — 호출부가 '없음'으로 오해하면 안 된다
     // #2544 (2단계) — 매니지드 중계가 «못 봤다»(비확답: 브로커 재접속 창·허브 503·타임아웃)면 빈 목록이 아니라

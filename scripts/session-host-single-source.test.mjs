@@ -311,7 +311,7 @@ t("[S14] 자기노드 판정·관리자 세션 뷰·백필은 중앙 세션을 l
     `${TERM_ROUTES} 에 listSessionsRaw 호출이 되살아났다 — CP idle 이 60초마다 그 테넌트 tmux 를 친다`);
 
   const backfill = codeLines(BACKFILL);
-  assert.ok(backfill.some((l) => /deps\?\.listLive\s*\?\?\s*\(\(\)\s*=>\s*listCentralSessions\(\)\)/.test(l)),
+  assert.ok(backfill.some((l) => /deps\?\.listLive\s*\?\?\s*listCentralSessions;/.test(l)),
     `${BACKFILL} 의 기본 출처가 listCentralSessions 가 아니다 — 판정이 불리는 함수 안에 있어야 두 호출부가 같이 옮겨간다`);
   assert.ok(!backfill.some((l) => /\blistSessionsRaw\b/.test(l)), `${BACKFILL} 가 listSessionsRaw 를 직접 쓴다`);
 });

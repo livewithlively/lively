@@ -269,7 +269,8 @@ export function pickReapCandidates(o: {
 /** 유휴 회수가 한 워크스페이스에서 쓰는 조회 seam(테스트는 tmux·DB 없이 판정만 검증). */
 interface ReapSources {
   loadPolicy?: () => Promise<Partial<SessionReclaimPolicy>>;
-  listLive?: () => Promise<Awaited<ReturnType<typeof listSessionsRaw>>>;
+  /** 지금 떠 있는 세션 — recent 면 조금 전에 읽은 목록이어도 된다(걷을 것이 있나 거르는 첫 물음). */
+  listLive?: (o?: { recent?: boolean }) => Promise<Awaited<ReturnType<typeof listSessionsRaw>>>;
   /** 장부 행 — 회수 불변식 ④ 는 id 만 보고, 하네스 종료 규칙의 범위 판정(#4697)이 종류·대화 id 를 본다(없으면 «대화 id 없음»). */
   listStates?: () => Promise<Array<{ id: string } & Partial<Pick<SessionState, "kind" | "claude_session_id">>>>;
   listManaged?: () => Promise<Array<{ session_id: string | null }>>;
@@ -569,24 +570,29 @@ export async function reapIdleSessions(deps?: ReapSources): Promise<ReapResult> 
   const reap = deps?.reap ?? reapCentralSession;
   const now = deps?.now ?? Date.now;
 
-  const [live, states, managed] = await Promise.all([listLive(), listStates(), listManaged()]);
+  const [recent, states, managed] = await Promise.all([listLive({ recent: true }), listStates(), listManaged()]);
   const restorable = new Set(states.map((s) => s.id));                 // 불변식 ④ — 복원 가능한 세션만 회수
   const managedIds = new Set(managed.map((m) => m.session_id).filter((x): x is string => !!x)); // 불변식 ①
-  const nowSec = Math.floor(now() / 1000);
-  //  #4697 T7 — 하네스 종료 규칙이 맡는 세션에서는 손을 뗀다(매니지드만 — 셀프호스트는 빈 집합).
-  const stopRuleIds = await stopRuleOwned(live, states, managedIds, policy, deps);
-
-  // 이유별 카운트 — **왜 안 죽였나**가 없으면 진단이 불가능하다. 실측(2026-07-28): 고객사 A에서 F 를 켰는데 회수가
-  //  0건이었고, 로그가 침묵해서(종전엔 reaped>0 일 때만 로그) 운영자도 우리도 tick 이 돌았는지조차 몰랐다.
-  const reasons = emptyReasons();
-  const picked = pickReapCandidates({
-    live, restorable, managedIds, nowSec,
-    cutoffSec: nowSec - ttlMin * 60,
-    attachTtlMin: policy.attach_idle_minutes ?? 0,
-    busyTtlMin: policy.busy_idle_minutes ?? 0,
-    reasons,
-    stopRuleIds,
-  });
+  const judge = async (live: typeof recent) => {
+    const nowSec = Math.floor(now() / 1000);
+    // 이유별 카운트 — **왜 안 죽였나**가 없으면 진단이 불가능하다. 실측(2026-07-28): 고객사 A에서 F 를 켰는데 회수가
+    //  0건이었고, 로그가 침묵해서(종전엔 reaped>0 일 때만 로그) 운영자도 우리도 tick 이 돌았는지조차 몰랐다.
+    const reasons = emptyReasons();
+    const picked = pickReapCandidates({
+      live, restorable, managedIds, nowSec,
+      cutoffSec: nowSec - ttlMin * 60,
+      attachTtlMin: policy.attach_idle_minutes ?? 0,
+      busyTtlMin: policy.busy_idle_minutes ?? 0,
+      reasons,
+      //  #4697 T7 — 하네스 종료 규칙이 맡는 세션에서는 손을 뗀다(매니지드만 — 셀프호스트는 빈 집합).
+      stopRuleIds: await stopRuleOwned(live, states, managedIds, policy, deps),
+    });
+    return { live, reasons, picked };
+  };
+  //  #6820 — 정비가 함께 쓰는 목록으로 먼저 거르고, 걷을 것이 보이면 새로 읽은 목록으로 처음부터 다시 판정한다.
+  let seen = await judge(recent);
+  if (seen.picked.length) seen = await judge(await listLive());
+  const { live, reasons, picked } = seen;
   // ⑥ 하네스가 띄운 작업이 도는 세션은 뺀다(#2652). **후보가 나온 뒤에만** 프로세스를 본다 — 평시엔 후보가
   //  0건이라(실측: dev 박스 며칠간 유휴 회수 0건) 이 경로의 평시 비용도 0 이다. 점유(RSS)는 여전히 안 잰다.
   const candidates = await dropLiveJobs(picked, reasons, "idle", deps);
