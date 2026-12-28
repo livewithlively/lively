@@ -565,9 +565,10 @@ export async function pendingWork(a:Attempt,l:Pick<LeaseRow,"state">):Promise<bo
 }
 
 /**
- * 꺼진 컴퓨터의 세션을 중앙에서 잇는다: 그 세션에 말을 걸었거나 사람이 중앙을 골랐다.
- * 그 컴퓨터가 아직 쓰고 있을 수 있는 동안에는 기다린다. 임대가 남았으면 끝나는 때에 맞춰 이어받는다.
- * chosen은 저장된 곳부터 다시 하는 것을 알고 고른 경우다. 말만 걸었으면 끝난 턴을 여럿 되감지 않는다.
+ * 꺼진 컴퓨터의 세션을 마지막으로 저장한 곳부터 잇는다: 그 세션에 말을 걸었거나, 사람이 이어 갈 컴퓨터를 골랐다(chosen, to가 없으면 중앙).
+ * 말만 걸었으면 끝난 턴을 여럿 되감지 않는다.
+ * 임대가 남았으면 그 컴퓨터가 아직 쓰고 있을 수 있어 "soon"이라고 답하고, 끝나는 때에 맞춰 이어받는다. 고른 것이면 부르는 쪽이 평소처럼 이동을 예약한다.
+ * 예약은 장부에 남는다. 그 컴퓨터가 곧 돌아오면 그 뒤에 한 일까지 함께 옮기고, 돌아오지 않으면 임대가 끝날 때 고른 곳이 이어받는다.
  */
 export async function promptForLost(session:string,chosen=false,to?:Location):Promise<"started"|"soon"|"unconfirmed"|"behind"|"login"|"unavailable"|"no"> {
   const l=await leaseOf(session);
@@ -580,6 +581,7 @@ export async function promptForLost(session:string,chosen=false,to?:Location):Pr
   if (chosen) await picked(session).catch(e=>logger.warn({session,err:(e as Error).message},"고른 세션을 휴지통에서 꺼내지 못했다"));
   const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
   const go=async()=>{ const now=await leaseOf(session); return now && !now.revoked && now.expired ? takeOver(now,true,to) : "stale"; };
+  if (left>0 && chosen) { watch(session,left+1_000); return "soon"; }
   if (left<=0) { const got=await go(); return got==="login" || got==="unavailable" || got==="unconfirmed" ? got : "started"; }
   const tenant=currentTenant();
   setTimeout(()=>{ const run=()=>void go().catch(()=>undefined); tenant ? withTenant(tenant,run) : run(); },left+500).unref();

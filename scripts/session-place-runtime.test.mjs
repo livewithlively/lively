@@ -87,7 +87,7 @@ async function PAGE_MAIN() {
   const deliver = (s) => setTimeout(() => { for (const q of s.queue.splice(0)) s.text += said("user", q.text, new Date().toISOString()); }, 1000);
   //  지금 컴퓨터로는 말을 보내지 않는 때 — 고른 것을 서버가 알아보는 동안(whilePicking) · 입력을 막은 뒤 · 떠난 뒤.
   const shut = (s) => s.picking || (!!s.move && (s.move.stage !== "reserved" || !!s.move.sealed));
-  const answer = (s) => ({ place: s.at, name: NAMES[idOf(s.at)], attempt: s.attempt, move: s.move, last: s.last, guard: s.guard,
+  const answer = (s) => ({ place: s.at, name: NAMES[idOf(s.at)], attempt: s.attempt, ...(s.off ? { off: true } : {}), move: s.move, last: s.last, guard: s.guard,
     choices: [C, MAC].map((p) => { const h = idOf(p) === idOf(s.at), no = p === MAC && s.macWhy; return { place: p, name: NAMES[idOf(p)], here: h, fit: !h && !no, why: h ? "here" : no || null, ...(p === MAC && s.macAsleep ? { asleep: true } : {}), os: "darwin", isolated: false, cpus: 1024, memMb: 1048576 }; }) });
   const windowed = (s, u) => {
     const from = u.searchParams.has("from") ? Math.min(Number(u.searchParams.get("from")) || 0, s.text.length) : 0;
@@ -272,13 +272,13 @@ async function PAGE_MAIN() {
   });
   await scene("p8", async () => {
     const s = server("p8", { at: MAC, node: 409, guard: { automatic: true, overdue: true, waiting: "idle" } }), v = mount("p8", row("p8", { at: "n-mac", online: false }));
-    s.onPost = () => J({ ok: true, status: "recovering" });
+    s.onPost = () => { s.guard = { automatic: true, overdue: true, waiting: null }; s.move = move("reserved", C, { lost: true }); return J({ ok: true, status: "reserved" }); };
     await sleep(1500);
     const r = { strip: v.strip() };
     const c = v.btn("중앙에서 이어가기"); if (c) c.click();
     await sleep(800);
     r.posts = s.posts; r.soon = v.strip();
-    s.guard = { automatic: true, overdue: true, waiting: null }; s.move = move("starting", C, { lost: true });
+    s.move = move("starting", C, { lost: true });
     await sleep(2000);
     r.taking = v.strip();
     land(s, C, { lost: true });
@@ -534,6 +534,20 @@ async function PAGE_MAIN() {
     v.h.update(row("p29", { at: "n-mac", online: false })); await sleep(1500); r.chat = await menu(v, "대화로"); await sleep(300); r.off = v.strip();
     v.h.update(row("p29", { at: "n-mac" })); await sleep(500); r.on = v.strip(); v.done(); return r;
   });
+  await scene("p30", async () => {                                    // 고르는 창을 열어 둔 사이 지금 컴퓨터가 끊겼다
+    const s = server("p30", { at: MAC, guard: { automatic: true, overdue: false, waiting: null } }), v = mount("p30", row("p30", { at: "n-mac" })), r = {};
+    s.onPost = () => { s.move = move("reserved", C, { held: { code: "unreachable" } }); return J({ ok: true, status: "reserved" }); };
+    await sleep(1500);
+    v.box.querySelector('button[aria-label="더 보기"]').click(); await sleep(500);
+    const l = [...document.querySelectorAll(".v2set .v2set-row")].find((x) => x.querySelector(".n") && x.querySelector(".n").textContent === "사용하는 컴퓨터");
+    [...l.querySelectorAll("button")].find(vis).click(); await sleep(300);
+    const note = () => document.querySelector(".nkp-pop .nkp-note").textContent; r.live = note();
+    s.off = true; await sleep(2000); r.off = note(); r.go = !document.querySelector(".nkp-pop .fk-go").disabled;
+    document.querySelector(".nkp-pop .fk-go").click(); await sleep(1200);
+    r.posts = s.posts; r.wait = v.strip();
+    s.guard = { automatic: true, overdue: true, waiting: null }; s.move = move("starting", C, { id: "m2", lost: true }); await sleep(2000); r.taking = v.strip();
+    land(s, C, { lost: true }); s.off = false; await sleep(2500); r.strip = v.strip(); r.toasts = toasts(); v.done(); return r;
+  });
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
@@ -560,7 +574,7 @@ const stopped = /멈춘|멈춰|중단된|말을 걸면/;
 const QUEUED = "컴퓨터를 바꾸고 있습니다. 끝나면 이 말을 전달합니다.";
 const NOW = "컴퓨터를 바꾸고 있습니다. 곧 맥북에서 이어 갑니다. 지금 보낸 말도 거기서 답합니다.";
 if (R.fatal) check(false, "페이지가 끝까지 돌았다", R.fatal);
-const { p1 = {}, p2 = {}, p3 = {}, p4 = {}, p5 = {}, p6 = {}, p7 = {}, p8 = {}, p9 = {}, p10 = {}, p11 = {}, p12 = {}, p13 = {}, p14 = {}, p15 = {}, p16 = {}, p17 = {}, p18 = {}, p19 = {}, p20 = {}, p21 = {}, p22 = {}, p23 = {}, p24 = {}, p25 = {}, p26 = {}, p27 = {}, p28 = {}, p29 = {} } = R;
+const { p1 = {}, p2 = {}, p3 = {}, p4 = {}, p5 = {}, p6 = {}, p7 = {}, p8 = {}, p9 = {}, p10 = {}, p11 = {}, p12 = {}, p13 = {}, p14 = {}, p15 = {}, p16 = {}, p17 = {}, p18 = {}, p19 = {}, p20 = {}, p21 = {}, p22 = {}, p23 = {}, p24 = {}, p25 = {}, p26 = {}, p27 = {}, p28 = {}, p29 = {}, p30 = {} } = R;
 
 check(p1.strip === null && p1.gets === 1 && p1.term, "P1 바꿀 수 없는 세션(404) → 줄 없음 · 열 때 한 번만 묻는다", p1);
 check(p2.strip === null && p2.gets === 1 && p2.term, "P2 평소 세션 → 줄 없음 · 되묻지 않는다", p2);
@@ -583,7 +597,7 @@ check(p6.picked && p6.term0 && p6.term === true, "P6 터미널을 골라 보던 
 check(p7.strip && !/옮기고 있습니다|못했/.test(p7.toasts) && p7.left === "" && p7.prompts === 1, "P7 되살리기가 «바꾸는 중» 으로 돌아오면 → 오류가 아니라 기다린다 · 친 말은 그대로", p7);
 check(p7.after && eq(p7.after.prompts, [{ text: "다른 창에서 바꾸는 사이에 한 말", at: "", between: true }]) && p7.after.restores === 1 && /node=n-mac/.test(p7.after.src) && p7.after.strip === null, "P7 그 말은 서버에 한 번 맡기고 · 끝나면 새 자리에 붙는다", p7.after);
 check(p8.strip && /맥북 연결이 끊겼습니다/.test(p8.strip.text) && eq(p8.strip.btns, ["중앙에서 이어가기"]) && eq(p8.posts, [{ node: "" }]), "P8 끊긴 컴퓨터의 쉬던 세션 → [중앙에서 이어가기]", { strip: p8.strip, posts: p8.posts });
-check(p8.soon && /잠시 뒤 중앙 컴퓨터에서/.test(p8.soon.text) && eq(p8.soon.btns, []) && p8.taking && /이어받고 있습니다/.test(p8.taking.text), "P8 받아 두면 기다린다고 말하고 · 이어받는 중이면 그렇게 말한다", { soon: p8.soon, taking: p8.taking });
+check(p8.soon && /이어받고 있습니다/.test(p8.soon.text) && eq(p8.soon.btns, []) && p8.taking && /이어받고 있습니다/.test(p8.taking.text), "P8 누르면 이어받는 중이라고 말한다", { soon: p8.soon, taking: p8.taking });
 check(p8.after && p8.after.strip === null && p8.after.src && !/node=/.test(p8.after.src) && /맥북 연결이 끊겨 중앙 컴퓨터에서 이어 갑니다/.test(p8.after.toasts) && p8.after.prior === 1 && p8.restores === 0, "P8 중앙에 붙는다 · 대화는 한 벌", { after: p8.after, restores: p8.restores });
 check(p9.back && /세션을 다시 열고 있습니다/.test(p9.back.text) && p9.newFrame === true && p9.src && !/node=/.test(p9.src) && /맥북에서 열지 못해 중앙 컴퓨터에서 이어 갑니다/.test(p9.toasts), "P9 고른 컴퓨터에서 못 열었다 → 원래 자리의 새 터미널에 다시 붙고 그 사실을 말한다", p9);
 check(p20.waking && p20.waking.text === "컴퓨터를 켜고 있습니다. 켜지는 대로 맥북에서 이어 갑니다." && eq(p20.waking.btns, []), "P20 꺼 둔 컴퓨터를 고르면 켜는 동안 그렇게 말한다", p20);
@@ -616,6 +630,8 @@ check(p26.before && p26.before.term === false && p26.term === true && p26.strip 
 check(p28.chat && [p28.blip, p28.back, p28.wait, p28.on].every((x) => x === null) && p28.off && /맥북 연결이 끊겼습니다/.test(p28.off.text), "P28 잠깐 끊긴 컴퓨터는 말하지 않는다 · 20초 이어지면 말하고 돌아오면 걷는다", p28);
 check([p29.open, p29.again].every((x) => !/끊겼/.test(x?.text || "")) && /맥북 연결이 끊겼습니다/.test(p29.off?.text || "") && p29.on === null, "P29 서버가 다시 뜬 직후에 연 세션은 끊겼다고 하지 않는다 · 정말 안 돌아오면 말한다", p29);
 check(p27.strip && /기다리고 있습니다/.test(p27.strip.text) && p27.restores === 1 && eq(p27.prompts, ["기다리는 예약에 한 말"]) && !p27.err && p27.left === "", "P27 안 막힌 예약이 기다리는 꺼진 세션은 말을 걸면 되살아난다", p27);
+check(p30.live && /함께 옮깁니다/.test(p30.live) && !/저장된 곳부터/.test(p30.live) && /연결이 끊겨 있습니다/.test(p30.off) && /마지막으로 저장된 곳부터/.test(p30.off) && p30.go, "P30 고르는 창을 열어 둔 사이 지금 컴퓨터가 끊기면 창의 글도 바뀐다", { live: p30.live, off: p30.off, go: p30.go, threw: p30.threw });
+check(eq(p30.posts, [{ node: "" }]) && p30.wait && /다시 연결되지 않으면 곧 마지막으로 저장된 곳부터 중앙 컴퓨터에서/.test(p30.wait.text) && eq(p30.wait.btns, ["취소"]) && p30.taking && /이어받고 있습니다/.test(p30.taking.text) && p30.strip === null && /맥북 연결이 끊겨 중앙 컴퓨터에서 이어 갑니다/.test(p30.toasts), "P30 예약해 두고 기다리다 이어받는다 · 그동안 그만둘 수 있다", p30);
 check(!(R.pageErrors || []).length, "E 페이지 오류 없음", R.pageErrors);
 console.log(`\nsession-place-runtime: ${pass} 통과 · ${fail} 실패`);
 process.exit(fail ? 1 : 0);

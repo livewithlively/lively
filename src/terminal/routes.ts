@@ -1890,15 +1890,18 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       if (now.place.kind === "node") await (await import("../agent-runtime/box-live.js")).wake(now.place).catch(() => false);
       const pick = now.choices.find((c) => (c.place.kind === "node" ? c.place.id : "") === node), off = now.place.kind === "node" && !nodeOnline(now.place.id);
       if (!pick) throw new HttpError(404, "고른 컴퓨터를 찾지 못했어요");
-      if (!pick.fit && (node || !off)) throw new HttpError(409, cannotPick(pick.why, !node), { body: { status: pick.why } });
-      //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 고른 자리가 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
+      const unfit = () => new HttpError(409, cannotPick(pick.why, !node), { body: { status: pick.why } });
+      if (!pick.fit && (node || !off)) throw unfit();
+      //  지금 컴퓨터가 끊긴 지 오래면 고른 자리가 마지막으로 저장한 곳부터 곧바로 잇는다(고르는 창이 그렇게 알린 다음이다). 막 끊겼으면(soon) 아래에서 평소처럼
+      //  예약한다 — 곧 돌아오면 그 뒤에 한 일까지 옮기고, 돌아오지 않으면 예약한 자리가 이어받는다.
       if (off) {
-        const got = await watch.promptForLost(id, true, node ? pick.place : undefined);   // 고르는 창이 «저장된 곳부터 이어간다» 고 알린 다음이다
-        if (got === "started" || got === "soon") return { ok: true, status: got === "soon" ? "recovering" : "reserved" };
-        throw new HttpError(409, got === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요."
+        const got = await watch.promptForLost(id, true, node ? pick.place : undefined);
+        if (got === "started") return { ok: true, status: "reserved" };
+        if (got !== "soon") throw new HttpError(409, got === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요."
           : got === "login" ? CENTRAL_LOGIN
           : got === "unavailable" ? `지금은 ${node ? "고른" : "중앙"} 컴퓨터에서 이어갈 수 없어요. 잠시 뒤 다시 해 주세요.`
           : "이 세션의 파일은 그 컴퓨터에만 있어 다른 컴퓨터에서 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요.", { body: { status: got } });
+        if (!pick.fit) throw unfit();
       }
       const r = await m.requestTransfer(id, undefined, me, {
         reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true, destination: pick.place,

@@ -756,10 +756,21 @@ const lost={
   },
   "같은 끊김을 여러 곳이 함께 이어받아도 이동은 하나이고, 어느 쪽도 이을 수 없다고 하지 않는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); w.mac.online=false; await w.lease(-60_000);
-    // 셋 다 이동이 없는 것을 보고 자리를 고르러 온 다음에 함께 나아간다.
-    let come=0, go; const all=new Promise(ok=>{ go=ok; }), seats=w.driver.seats; w.driver.seats=async x=>{ if (++come===3) go(); await all; return seats(x); };
-    const l=await leaseOf(w.id); assert.deepEqual(await Promise.all([1,2,3].map(()=>takeOver(l,true))),["started","started","started"]); assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id));
+    // 배포하는 동안에는 서버가 둘이다. 둘 다 이동이 없는 것을 보고 자리를 고르러 온 다음에 함께 나아간다. 한 서버 안에서는 하나씩 정한다.
+    const other=await import("../../dist/agent-runtime/transfer-control.js?other"); other.bindTransferBackend(ws=>ws===currentWorkspaceId()?w.backend:null);
+    let come=0, go; const both=new Promise(ok=>{ go=ok; }), seats=w.driver.seats; w.driver.seats=async x=>{ if (++come===2) go(); await both; return seats(x); };
+    const l=await leaseOf(w.id); assert.deepEqual(await Promise.all([takeOver,other.takeOver,takeOver].map(f=>f(l,true))),["started","started","started"]); assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id));
     assert.equal(Number((await sql("SELECT count(*) AS n FROM org_execution_transfer WHERE run_ref=$1",[w.id])).rows[0].n),1); assert.equal((await leaseOf(w.id))?.state.waiting ?? null,null);
+  },
+  "고른 곳에 자리를 잡는 사이 같은 끊김을 다른 쪽이 보아도 고른 곳으로 간다. 그새 받지 못하게 됐으면 중앙이 잇고 그렇다고 알린다":async()=>{
+    const cut=async()=>{ const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id);
+      w.mac.fail.prepareTransfer=async()=>{ throw Error("끊김"); }; await w.go(w.pc); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held,"예약"); w.mac.online=false; await w.say("기다리며 한 말","queued"); await w.lease(-60_000); return w; };
+    // 자리를 잡는 데 오래 걸리는 컴퓨터다. 말을 전하려던 쪽이 먼저 보고, 임대가 끝나기를 기다리던 쪽과 정비가 뒤따른다.
+    const w=await cut(), reserve=w.driver.reserve; w.driver.reserve=async(to,q)=>{ if (to.place.kind==="node") await new Promise(r=>setTimeout(r,300)); return reserve(to,q); }; w.phases.idle=false;
+    const l=await leaseOf(w.id), after=ms=>new Promise(r=>setTimeout(r,ms)); assert.deepEqual(await Promise.all([takeOver(l,true),after(60).then(()=>takeOver(l)),after(120).then(()=>takeOver(l))]),["started","started","started"]);
+    assert.deepEqual([!!w.pc.alive(w.id),!!w.central.alive(w.id),(await lastTransfer(w.id)).to.place.id],[true,false,"pgt-pc"]); assert.equal((await placeStatus(w.id,w.owner)).last.missed,undefined);
+    const x=await cut(); x.blocked.pc="memory"; assert.equal(await takeOver(await leaseOf(x.id)),"started"); assert.ok(x.central.alive(x.id) && !x.pc.alive(x.id));
+    const {last}=await placeStatus(x.id,x.owner); assert.deepEqual([last.lost,last.missed],[true,{place:{kind:"node",id:"pgt-pc"},name:"pc"}]);
   },
   "옮기기로 예약한 컴퓨터가 끊기면 쉬던 세션이라도 확정 지점에서 고른 곳으로 간다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id);

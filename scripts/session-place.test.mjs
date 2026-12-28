@@ -74,6 +74,11 @@ eq([null, at(CENTRAL, "", { choices: two }), at(CENTRAL, "", { choices: [two[0]]
   const notes = [P.placeNote(at(CENTRAL, "", { choices: two }), "n-mac"), P.placeNote(lost, ""), P.placeNote(at(CENTRAL, "", { choices: [two[0], choice(MAC, "맥북", no("offline"))] }), null)];
   said.push(...notes);
   eq([P.placeNote({ ...lost, choices: [...lost.choices, choice({ kind: "node", id: "n-pc" }, "회사 PC")] }, "n-pc") === notes[1], P.placeNote(lost, null) === notes[1]], [true, false], "B2-1 꺼진 컴퓨터의 세션은 어느 컴퓨터를 골라도 마지막으로 저장된 곳부터 이어간다");
+  // 막 끊겼다. 곧 돌아올 수 있고, 돌아오지 않으면 저장된 곳부터라는 것을 고르기 전에 안다. 최근에 한 일이 저장되지 않은 세션도 같다.
+  const justOff = (o) => ({ ...lost, off: true, guard: { automatic: true, overdue: false, waiting: null, ...o } }), soonOff = P.placeNote(justOff({}), "");
+  ok(/연결이 끊겨 있습니다/.test(soonOff) && /다시 연결되면 파일까지 모두 옮깁니다/.test(soonOff) && soonOff.endsWith(notes[1]) && P.placeNote(justOff({ unsaved: { code: "too-long" } }), "") === soonOff, "B2-2 막 끊긴 컴퓨터의 세션 — 함께 옮긴다고만 하지 않는다", soonOff);
+  eq([P.placeRows(justOff({})), P.placeRows({ ...lost, guard: { automatic: true, overdue: false, waiting: null } })].map((r) => r[0].tag), ["지금 이 세션이 있는 컴퓨터 · 연결 끊김", "지금 이 세션이 있는 컴퓨터"], "B2-3 줄에도 적는다(줄이 바뀌어야 열려 있는 창의 글도 바뀐다)");
+  said.push(soonOff);
   const unsaved = (u, o = {}) => P.placeNote(at(MAC, "맥북", { choices: [choice(MAC, "맥북", here), choice(CENTRAL, "중앙 컴퓨터")], guard: { automatic: true, overdue: false, waiting: null, unsaved: u, ...o } }), ""), noGit = { code: "files", detail: { code: "no-git" } };
   eq([unsaved(noGit), unsaved({ code: "too-long" }), unsaved({ code: "changed" }) === notes[0], unsaved(noGit, { overdue: true }) === notes[1]], [
     "지금 컴퓨터에 git이 없어 저장소를 옮길 수 없습니다. git을 설치하거나 분리된 공간에서 세션을 열어 주세요. 최근에 한 일은 중앙 컴퓨터에 저장되지 않아서, 지금 컴퓨터가 끊기면 이어갈 수 없습니다.",
@@ -184,9 +189,12 @@ eq([[false, 0, 1], [true, 1000, 1000], [true, 1000, 1000 + P.OFF_QUIET_MS - 1], 
 eq(["연결할 수 없음", "연결이 끊겼습니다. 다시 연결하는 중… (3회째)", "재연결 중…", "연결 확인 중…", "서버가 준비 중입니다. 준비되면 자동으로 연결됩니다", "이 세션이 있는 컴퓨터에 연결되지 않습니다. 다시 연결하는 중…"].map(P.phoneTermErr),
   ["연결할 수 없음", "연결 끊김 · 다시 연결 중", "다시 연결 중", "연결 확인 중…", "서버 준비 중", "연결 끊김 · 다시 연결 중"], "E2-3 폰 머리줄은 그만둔 재연결을 하는 중이라고 하지 않는다");
 eq(line(lost({ stage: "starting", held: { code: "start-create" } })).text, "중앙 컴퓨터에서 세션을 열지 못해 다시 시도하고 있습니다.", "E3 이어받다 막혔다 — 끊긴 컴퓨터로 돌아간다고 말하지 않는다");
-eq(line(at(MAC, "맥북", { guard: { automatic: true, overdue: false, waiting: null } }), "중앙 컴퓨터"), { head: CUT, text: "잠시 뒤 중앙 컴퓨터에서 이어 갑니다.", act: null }, "E4 다른 컴퓨터에서 이어가기를 눌렀고 그 컴퓨터가 손을 뗄 때까지 기다린다");
-eq([P.pickedName(at(MAC, "맥북", { choices: [choice(MAC, "맥북", here), choice({ kind: "node", id: "n-pc" }, "회사 PC")] }), "n-pc"), P.pickedName(null, "n-pc")], ["회사 PC", "고른 컴퓨터"], "E4-1 고른 컴퓨터의 이름으로 말한다");
-eq(line(at(CENTRAL, "중앙 컴퓨터"), "중앙 컴퓨터"), null, "E5 이미 중앙이면 기다린다는 줄도 없다");
+{
+  // 막 끊긴 컴퓨터의 세션에서 다른 컴퓨터를 골랐다. 이동을 예약해 두었고, 돌아오지 않으면 고른 컴퓨터가 저장된 곳부터 잇는다.
+  const PC = { kind: "node", id: "n-pc" }, wait = (o = {}, guard = {}) => line(at(MAC, "맥북", { off: true, guard: { automatic: true, overdue: false, waiting: null, ...guard }, move: go({ to: PC, toName: "회사 PC", held: { code: "unreachable" } }), ...o }));
+  eq(wait(), { head: WAIT, text: "지금은 맥북에서 응답이 없습니다. 다시 연결되지 않으면 곧 마지막으로 저장된 곳부터 회사 PC에서 이어 갑니다.", act: "cancel" }, "E4 막 끊긴 컴퓨터를 기다리는 동안 — 돌아오지 않으면 어떻게 되는지 말한다");
+  eq([wait({ off: undefined }), wait({ guard: null }), wait({}, { unsaved: { code: "too-long" } }), wait({}, { automatic: false })].map((l) => l.text), Array(4).fill("지금은 맥북에서 응답이 없습니다."), "E5 붙어 있거나 · 이어받지 않을 세션이면 그렇게 말하지 않는다");
+}
 eq([cut(null), cut(null, false), cut("idle"), lost({}), at(CENTRAL, ""), null].map(P.takeoverDue), [true, false, false, false, false, false], "E6 곧 이어받나 — 까닭이 적혀 있지 않은 자동 복구만");
 
 // ── F. 끝났을 때 · 자리 견주기 · 409 ─────────────────────────────────────
@@ -201,6 +209,8 @@ const broken = (list) => ({ ...last(MAC, "맥북"), unreadable: list });
 eq([["lvly-cloud"], ["a", "b", "c"], []].map((l) => done(at(CENTRAL, "중앙 컴퓨터", { last: broken(l) }), go({ to: CENTRAL }))),
   ["중앙 컴퓨터에서 이어 갑니다. git으로 열 수 없는 저장소 폴더(lvly-cloud)는 맥북에 남아 있습니다.", "중앙 컴퓨터에서 이어 갑니다. git으로 열 수 없는 저장소 폴더(a, b 외 1개)는 맥북에 남아 있습니다.", "중앙 컴퓨터에서 이어 갑니다."], "F4-1 두고 온 저장소가 있으면 어디에 남았는지 말한다");
 eq(done(at(CENTRAL, "중앙 컴퓨터", { last: { ...broken(["x"]), lost: true } }), go({ lost: true, to: CENTRAL })), "맥북 연결이 끊겨 중앙 컴퓨터에서 이어 갑니다. git으로 열 수 없는 저장소 폴더(x)는 맥북에 남아 있습니다.", "F4-2 끊겨서 이어받았을 때도 같다");
+eq([{ missed: { place: { kind: "node", id: "n-pc" }, name: "회사 PC" } }, { missed: { place: { kind: "node", id: "n-pc" }, name: "회사 PC" }, unreadable: ["x"] }].map((o) => done(at(CENTRAL, "중앙 컴퓨터", { last: { ...last(MAC, "맥북"), lost: true, ...o } }), null)),
+  ["맥북 연결이 끊겨 중앙 컴퓨터에서 이어 갑니다. 회사 PC에서는 열지 못했습니다.", "맥북 연결이 끊겨 중앙 컴퓨터에서 이어 갑니다. 회사 PC에서는 열지 못했습니다. git으로 열 수 없는 저장소 폴더(x)는 맥북에 남아 있습니다."], "F4-3 고른 컴퓨터가 그새 받지 못하게 됐으면 그렇다고 말한다");
 const boxes = [choice(CENTRAL, "중앙 컴퓨터"), choice(MAC, "맥북")];
 eq([[at(CENTRAL, "", { choices: boxes }), ""], [at(MAC, "", { choices: boxes }), "n-mac"], [at(MAC, "", { choices: boxes }), ""], [at(CENTRAL, "", { choices: boxes }), "n-mac"], [at(CENTRAL, "", { choices: boxes }), "gateway-self"]].map(([v, row]) => P.placeElsewhere(v, row)),
   [false, false, true, true, false], "F5 행이 늦었을 때만 다른 자리 — 게이트웨이 박스가 노드로도 등록된 좌표는 같은 컴퓨터다");

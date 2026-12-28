@@ -5,6 +5,7 @@ process.env.ANTHROPIC_API_KEY??="시험"; // 중앙에 AI 로그인이 있다
 process.env.PUBLIC_URL??="http://127.0.0.1:1"; // 노드가 폴더를 올릴 주소. 가짜 노드는 올리지 않는다
 const D=new URL("../../dist",import.meta.url).href, [{itemsPool},{setupNodeUpgrade,nodeOnline,nodeSupports},{NODE_OPS,NODE_WS_PATH,PROTO_VER},watch,{boxes,deliverQueued,quieted},{grantLease,leaseOf,revokeLease},{appendSessionLog},{requestTransfer,takeOver},{trashMarkedIds,trashSessions},{beginFiles,openTicket,saveManifest},{carryOutbox}]=
   await Promise.all(["/db/client.js","/node/registry.js","/node/protocol.js","/agent-runtime/execution-watch.js","/agent-runtime/box-live.js","/agent-runtime/execution-lease.js","/v6/session-log-store.js","/agent-runtime/transfer-control.js","/sessions/session-trash.js","/agent-runtime/transfer-files.js","/sessions/session-outbox.js"].map(f=>import(D+f)));
+const {lastTransfer}=await import(D+"/agent-runtime/turn-transfer-store.js");
 const P="nlease-"+process.pid, sql=(s,a=[])=>itemsPool.query(s,a), wait=ms=>new Promise(f=>setTimeout(f,ms)), sha=s=>createHash("sha256").update(s).digest("hex"), folder="project/"+P;
 const until=async(what,ok,ms=8_000)=>{ for (const end=Date.now()+ms;;await wait(50)) { const v=await ok(); if (v) return v; if (Date.now()>end) throw Error("오지 않는 상태: "+what); } };
 const clean=async()=>{ for (const t of ["org_execution_lease","org_execution_transfer","org_execution_confirm","org_execution_effect"]) await sql(`DELETE FROM ${t} WHERE run_ref LIKE $1`,["box-"+P+"%"]);
@@ -162,11 +163,14 @@ try {
       const ai=await working({toss:true}), need={reason:"r",remaining:"이어서",tools:[],destination:{kind:"central"}}; assert.equal((await requestTransfer(ai.id,undefined,P,need)).status,"reserved"); assert.equal(await marks(ai),2,"AI가 청했다");
       const mine=await working({toss:true}); await choose(mine); assert.equal(await marks(mine),0); await toss(mine); await wait(300); assert.equal(await marks(mine),2,"고른 다음에 버렸다"); await choose(mine); assert.equal(await marks(mine),0,"같은 것을 다시 골랐다");
       // 꺼진 컴퓨터의 세션. 사람이 중앙을 골랐을 때만 꺼낸다. 말은 예약된 일이 보낸 것일 수도 있다.
-      const [spoke,chose]=[await working({toss:true}),await working({toss:true})]; for (const s of [spoke,chose]) await sql("INSERT INTO org_execution_confirm(run_ref,attempt,checkpoint) VALUES ($1,$1,$2::jsonb)",[s.id,JSON.stringify({id:"확정",seal:{bytes:1}})]);
+      const [spoke,chose,fresh]=[await working({toss:true}),await working({toss:true}),await working()]; for (const s of [spoke,chose,fresh]) await sql("INSERT INTO org_execution_confirm(run_ref,attempt,checkpoint) VALUES ($1,$1,$2::jsonb)",[s.id,JSON.stringify({id:"확정",seal:{bytes:1}})]);
       c.close(); await until("끊김",()=>!nodeOnline(c.id)); assert.deepEqual([await watch.promptForLost(spoke.id),await watch.promptForLost(chose.id,true)],["soon","soon"]); assert.deepEqual([await marks(spoke),await marks(chose)],[2,0]);
       // 다른 컴퓨터를 고르면 그리로 이어받는다. 고른 컴퓨터가 없으면 중앙으로 돌리지 않는다.
       const went=[], other=await computer("-to"), gone=async s=>sql("UPDATE org_execution_lease SET lease_until=now()-interval '5 minutes' WHERE run_ref=$1",[s.id]); other.said={...other.said,reserve:a=>{ went.push(a.session); return {ok:false,code:"no-room"}; }};
-      await gone(chose); assert.equal(await watch.promptForLost(chose.id,true,{kind:"node",id:other.id}),"unavailable"); assert.deepEqual([(await leaseOf(chose.id)).revoked,(await sql("SELECT count(*)::int AS n FROM org_execution_transfer WHERE run_ref=$1",[chose.id])).rows[0].n],[false,0]);
+      await gone(chose); assert.equal(await watch.promptForLost(chose.id,true,{kind:"node",id:other.id}),"unavailable"); assert.deepEqual([went,(await leaseOf(chose.id)).revoked,(await sql("SELECT count(*)::int AS n FROM org_execution_transfer WHERE run_ref=$1",[chose.id])).rows[0].n],[[chose.id],false,0]);
+      // 막 끊겼으면 고른 것은 예약으로 남는다. 아무도 보고 있지 않아도 임대가 끝나는 때에 예약한 곳이 이어받는다.
+      await sql("UPDATE org_execution_lease SET lease_until=now()-interval '14 seconds' WHERE run_ref=$1",[fresh.id]); assert.equal(await watch.promptForLost(fresh.id,true,{kind:"node",id:P+"-pc"}),"soon"); await choose(fresh); assert.equal((await lastTransfer(fresh.id)).lost,undefined);
+      await until("예약한 곳이 이어받음",async()=>{ const m=await lastTransfer(fresh.id); return m?.lost && m.to.place.id===P+"-pc"; },6_000);
     }),
     test("답을 하던 도중 도구가 끝난 자리에서 저장을 맡으면 곧바로 답하고, 저장하는 동안 다음 도구를 붙들어 둔다. 1분 안에 또 부탁하면 남은 때를 답한다",async()=>{
       const c=await computer("-half"), row1=(conv,type,content)=>JSON.stringify({type,sessionId:conv,message:{role:type,content}})+"\n", ask=conv=>row1(conv,"user",[{type:"text",text:"긴 일"}]), use=(conv,id)=>row1(conv,"assistant",[{type:"tool_use",id,name:"Bash",input:{}}]), used=(conv,id)=>row1(conv,"user",[{type:"tool_result",tool_use_id:id,content:"끝"}]), text=new Map();
