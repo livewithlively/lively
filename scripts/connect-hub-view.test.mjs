@@ -75,7 +75,7 @@ import { loadAppModule } from "./app-ui-load.mjs";
 const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 let M = null;
 try {
-  const names = ["ai-logos", "connect-routes-view", "connect-shared"].map((f) => `export * from "./web/lib/${f}.ts";`).join("\n");
+  const names = ["ai-logos", "connect-routes-view", "connect-shared", "claude-connectors"].map((f) => `export * from "./web/lib/${f}.ts";`).join("\n");
   M = { ...await loadAppModule("web/lib/connect-shared.ts"), ...await loadAppModule("apps/builtin/connect/ui/hub-model.ts", { "@lively/shell": names }) };   // 셸과 함께 쓰는 판정(connect-shared)까지 한 표로 본다
 } catch (_) { /* 고치기 전 코드에는 이 모듈이 없다 — 아래 행마다 빨갛게 떨어진다 */ }
 const need = () => { assert.ok(M, "apps/builtin/connect/ui/hub-model.ts 가 없다 — 연결 화면의 판정이 없다"); return M; };
@@ -1878,18 +1878,70 @@ t("TL9 ★ 끝 판정 — Claude 에만 이어진 슬랙은 Lively 앱 추가의
   assert.equal(TV().planItemDone(plan[0], [tile("collecting", "connected")], null, true), true);
 });
 
-//  FP (#6584) 도우미가 오기 전에 미리 여는 첫 화면 — 연결 스킬이 처음 여는 주소와 같아야 도우미의 첫 이동이 사람이 쓰던 화면을 다시 싣지 않는다.
+//  FP (#6584) 도우미가 오기 전에 미리 여는 첫 화면 — 앱 이름이 아니라 길로 정한다(원준 2026-12-28 «하나 수정하면 모든 다른 앱들도 다 수정해야지»).
+//   FP1 ★ 주소 = 연결 스킬이 처음 여는 주소(다르면 도우미의 첫 이동이 사람이 쓰던 화면을 다시 싣는다)
+//   FP2 ★ 빠진 앱 없음 — 서버의 토큰 앱 전부 · 데이터베이스 줄 전부(«다른 데이터베이스» 만 예외)   FP3 ★ 길의 상태마다   FP4 ★ 칸까지(AI 계정을 고른 칸 · 연결됨 · 바로 연결)
+//   FP5 ★ 깃랩 서버 — 저장소 없음 · 회사 깃랩 하나(https · ssh) · 여러 서버   FP6 사람에게 할 말
+const skillMd = (n) => readFileSync(new URL(`../src/org/delivery/connect-skills/${n}.md`, import.meta.url), "utf8");
+const fpRow = (app, routes, o = {}) => ({ app, label: app, app_ready: true, recommended: 0, blocked_before: [], routes, ...o });
+const fpTiles = (apps, repos = []) => { const g = need().hubTiles({ ai: [{ key: "claude", label: "Claude", loggedIn: true, central: true }], apps: apps.map((a) => need().hubAppIn(a, true)), repos, dbs: [], canDb: true }); return [...g.apps, ...g.code, ...g.db]; };
+const fpOf = (tiles, key, it = {}) => need().helperFirstPage({ key, kind: "app", ...it }, tiles.find((x) => x.key === key));
 t("FP1 ★ 미리 여는 주소 = 그 앱 연결 스킬이 처음 여는 주소", () => {
-  for (const [key, url] of Object.entries(need().HELPER_FIRST_PAGE)) {
-    const md = readFileSync(new URL(`../src/org/delivery/connect-skills/${key.split(":")[1]}.md`, import.meta.url), "utf8");
-    assert.equal(/browser_navigate \{ url:"([^"]+)"/.exec(md)?.[1], url, `★ ${key} 의 첫 주소가 스킬과 다르다`);
+  for (const [app, url] of Object.entries(need().TOKEN_FIRST_PAGE)) {
+    const first = /browser_navigate \{ url:"(https:[^"]+)"/.exec(skillMd(app))?.[1]?.replace("<호스트>", "gitlab.com");
+    assert.equal(first, url, `★ ${app} 의 첫 주소가 스킬과 다르다`);
   }
+  for (const [key, url] of Object.entries(need().DATA_FIRST_PAGE)) {
+    const md = skillMd(key.startsWith("db:") ? "db" : "git").replaceAll("<호스트>", "gitlab.com");
+    assert.ok(md.includes("`" + url + "`"), `★ ${key} 의 첫 주소가 스킬에 없다`);
+  }
+  assert.equal(/browser_navigate \{ url:"([^"]+)"/.exec(skillMd("claude-connector"))?.[1], need().routeFirstPage({ app: "x" }, { kind: "ai", state: "connect" }));
 });
-t("FP2 미리 여는 칸 — 도우미가 맡는, 아직 연결되지 않은 앱만", () => {
-  const f = need().helperFirstPage, it = { key: "app:figma", kind: "app" };
-  assert.equal(f(it, false), "https://www.figma.com/settings");
-  assert.equal(f(it, true), null, "이미 연결된 앱을 열었다"); assert.equal(f({ ...it, way: "direct" }, false), null);
-  assert.equal(f({ ...it, via: { provider: "claude", tileKey: "app:figma" } }, false), null); assert.equal(f({ key: "app:gitlab", kind: "app" }, false), null);
+t("FP2 ★ 도우미가 맡는 앱이 빠짐없이 들어 있다", () => {
+  const src = readFileSync(new URL("../src/capabilities/connect-status.ts", import.meta.url), "utf8");
+  const tokens = [...src.matchAll(/app: "([a-z]+)", label: "[^"]+"[^\n]*routes: \{[^}\n]*token: true/g)].map((m) => m[1]).sort();
+  assert.ok(tokens.length >= 5, "서버의 토큰 앱을 읽지 못했다: " + tokens);
+  assert.deepEqual(Object.keys(need().TOKEN_FIRST_PAGE).sort(), tokens, "★ 토큰으로 잇는 앱인데 첫 화면이 없다(또는 없는 앱이다)");
+  assert.deepEqual(need().DB_KINDS.map((k) => "db:" + k.id).filter((k) => !need().DATA_FIRST_PAGE[k]), ["db:other"], "★ 첫 화면이 없는 데이터베이스 줄");
+});
+t("FP3 ★ 길의 상태마다 — 지금 시작할 수 있는 길만 연다", () => {
+  const f = (r, a = {}) => need().routeFirstPage({ app: "figma", ...a }, r), G = "https://chatgpt.com/apps/gmail/connector_1";
+  assert.equal(f({ kind: "token", state: "connect" }), "https://www.figma.com/settings");
+  for (const state of ["collecting", "set_scope", "ask_admin", "connected", "off", "preparing"]) for (const kind of ["token", "ai", "app"]) assert.equal(f({ kind, state }), null, kind + " " + state);
+  for (const state of ["connect", "reconnect"]) {
+    assert.equal(f({ kind: "ai", state }), "https://claude.ai/customize/connectors");
+    assert.equal(f({ kind: "ai", provider: "chatgpt", state, ai_connect_url: G }), G);
+    assert.equal(f({ kind: "app", state }), null, "바로 연결은 허용 화면이 먼저 열린다");
+  }
+  for (const u of [undefined, "https://chatgpt.com.evil.test/x", "javascript:1"]) assert.equal(f({ kind: "ai", provider: "chatgpt", state: "connect", ai_connect_url: u }), "https://chatgpt.com");
+  const reg = (link) => ({ registration: { steps: [{ text: "a" }, { text: "b", link }] } });
+  assert.equal(f({ kind: "app", state: "register" }, reg({ kind: "url", url: "https://linear.app/x" })), "https://linear.app/x");
+  assert.equal(f({ kind: "app", state: "register" }, reg({ kind: "slack_manifest" })), null); assert.equal(f({ kind: "app", state: "register" }), null); assert.equal(f(null), null);
+});
+t("FP4 ★ 서버의 길 → 칸 → 미리 열 주소", () => {
+  const CC = "https://claude.ai/customize/connectors", G = "https://chatgpt.com/apps/x/connector_1";
+  const both = [{ kind: "ai", state: "connect", connection_only: true }, { kind: "ai", provider: "chatgpt", state: "connect", connection_only: true, ai_connect_url: G }];
+  const tiles = fpTiles([fpRow("figma", [{ kind: "token", state: "connect" }]), fpRow("clickup", [{ kind: "token", state: "collecting" }]), fpRow("dropbox", both), fpRow("onedrive", both),
+    fpRow("google", [{ kind: "app", state: "preparing" }, { kind: "ai", state: "connect", ai_app: "gmail" }], { recommended: 1 }), fpRow("notion", [{ kind: "app", state: "connect" }]),
+    fpRow("github", [{ kind: "token", state: "connect" }]), fpRow("gitlab", [{ kind: "token", state: "connect" }])]);
+  assert.equal(fpOf(tiles, "app:figma"), "https://www.figma.com/settings"); assert.equal(fpOf(tiles, "app:clickup"), null, "이미 연결된 앱을 열었다");
+  assert.equal(fpOf(tiles, "app:google"), CC); assert.equal(fpOf(tiles, "app:notion", { way: "direct" }), null);
+  for (const k of ["app:dropbox", "app:onedrive"]) for (const [provider, url] of [["claude", CC], ["chatgpt", G]]) assert.equal(fpOf(tiles, k, { via: { provider, tileKey: k } }), url, k + provider);
+  assert.equal(fpOf(tiles, "app:dropbox", { askVia: true }), null, "계정을 고르기 전에 열었다");
+  assert.match(fpOf(tiles, "code:github"), /^https:\/\/github\.com\/settings\/tokens\/new/); assert.match(fpOf(tiles, "code:gitlab"), /^https:\/\/gitlab\.com\//);
+  assert.equal(fpOf(tiles, "db:neon", { kind: "db" }), "https://console.neon.tech"); assert.equal(fpOf(tiles, "db:other", { kind: "db" }), null); assert.equal(fpOf(tiles, "code:other", { kind: "git" }), null);
+  assert.equal(need().helperFirstPage({ key: "app:gone", kind: "app" }, undefined), null); assert.equal(need().helperFirstPage({ key: "seat:claude", kind: "seat" }, undefined), null);
+});
+t("FP5 ★ 깃랩은 등록된 저장소의 서버로 연다", () => {
+  const at = (repos) => { const u = fpOf(fpTiles([fpRow("gitlab", [{ kind: "token", state: "connect" }])], repos), "code:gitlab"); return u && new URL(u).host; };
+  assert.equal(at([]), "gitlab.com"); assert.equal(at(["https://github.com/a/b.git", ""]), "gitlab.com");
+  assert.equal(at(["https://gitlab.acme.com/a/b.git"]), "gitlab.acme.com"); assert.equal(at(["git@gitlab.acme.com:a/b.git", "https://u@GitLab.acme.com/c.git"]), "gitlab.acme.com");
+  assert.equal(at(["https://gitlab.acme.com/a.git", "https://gitlab.com/b.git"]), null);
+});
+t("FP6 미리 연 화면의 말 — AI 계정 · 깃랩 · 그 밖", () => {
+  const w = need().primedWords;
+  assert.match(w("https://claude.ai/customize/connectors"), /Claude 계정/); assert.match(w("https://chatgpt.com"), /ChatGPT 계정/);
+  assert.match(w("https://gitlab.com/x"), /회사 깃랩/); assert.doesNotMatch(w("https://gitlab.acme.com/x"), /회사 깃랩/); assert.match(w("https://www.figma.com/settings"), /지금 로그인하시면/);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
