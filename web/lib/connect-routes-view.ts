@@ -45,6 +45,10 @@ export interface ConnectAppIn {
   recommended: number | null;
   blocked_before: number[] | null;
   registration?: RegistrationIn | null;
+  /** (#5999 결정 4) 이 사람이 «AI 가 내 계정으로 직접 사용» 을 켜 두었나 — 없으면 켜짐. */
+  tools_on?: boolean;
+  /** (#6921) AI 가 직접 쓰려면 허용이 한 번 더 필요한 앱(노션 · 리니어)의 그 허용 — 없거나 null 이면 따로 할 것이 없다. */
+  direct_use?: { server: string; connected: boolean; tools: number } | null;
   error?: string;
 }
 

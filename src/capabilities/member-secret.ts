@@ -14,6 +14,7 @@ import { verifyCredential, verifierExists } from "../org/credentials/credential-
 import { CODEX_AUTH_KIND, CREDENTIAL_SECRET_MAX, parseCodexAuth } from "../org/credentials/codex-auth.js";
 import { lastAuthFailureFor } from "../node/auth-failure-response.js"; // #1675 ③ 자격 건강 상태
 import { ensureHttpToolPresetGroup } from "../org/delivery/http-tool-preset-apply.js";
+import { GITLAB_HOST } from "../org/credentials/oauth-proxy-auth.js";
 import { logger } from "../log.js";
 
 // 알려진 kind — 표면 문서/검증용(스토어는 형식만 검증하므로 신규 커넥터가 kind 를 늘려도 되지만, 오타 방지 힌트).
@@ -118,6 +119,14 @@ export async function saveOwnCredential(
   if (v.kind === "github_pat" && secret && (!v.scope_key || v.scope_key.toLowerCase() === "github.com")) {
     try { await ensureHttpToolPresetGroup("github", { actor, source: "github-token" }); }
     catch { logger.warn("깃허브 개인 토큰 저장 후 도구 준비 실패"); }
+  }
+  //  (#6921) 피그마 · 깃랩도 같다 — 도구 묶음이나 허용 주소가 빠진 워크스페이스에서는 토큰을 넣어도 AI 가 쓸 도구가 없었다.
+  //   깃랩 묶음은 gitlab.com 고정이라 회사 깃랩(다른 호스트)의 토큰에는 심지 않는다.
+  const group = v.kind === "figma_token" ? "figma"
+    : v.kind === "gitlab_pat" && (!v.scope_key || v.scope_key.toLowerCase() === GITLAB_HOST) ? "gitlab" : null;
+  if (group && secret) {
+    try { await ensureHttpToolPresetGroup(group, { actor, source: `${group}-token` }); }
+    catch (e) { logger.warn({ err: (e as Error)?.message, group }, "개인 토큰 저장 후 도구 준비 실패 — org_http_tool_preset_apply 로 다시 심을 수 있다"); }
   }
   if (v.kind === "zotero_token" && secret) {
     try { await ensureHttpToolPresetGroup("zotero", { actor, source: "zotero-key" }); }

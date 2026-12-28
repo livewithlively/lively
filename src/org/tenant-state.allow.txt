@@ -196,6 +196,7 @@ src/org/collect/unit-find.ts lastWarnAt
 src/org/collect/unit-store.ts NO_OFF
 src/org/credentials/credential-verify.ts VERIFIERS
 src/org/credentials/oauth-broker.ts appConnectedHook
+src/org/credentials/oauth-broker.ts serverConsentedHook
 src/org/credentials/oauth-broker.ts microsoftInstalledHook
 src/org/credentials/oauth-broker.ts notionInstalledHook
 src/org/credentials/oauth-refresh-lock.ts heldSlotLocks
