@@ -417,6 +417,7 @@ const T = (o) => ({ isTrusted: true, ...o });
   assert.ok(web.includes(`"${IPC_WEB.VAULT_CONTEXT}"`) && web.includes(`"${IPC_WEB.VAULT_SAVED}"`), "다리 채널이 계약과 같다");
   assert.match(main, /host\.send\(IPC_WEB\.VAULT_SAVED, \{ \.\.\.signedLocalMeta\(out\.item\)/, "저장 뒤 화면에는 서명 메타(값 없음)만");
   assert.match(main, /autosaveDecide\(\{[^}]*change: cand\.change === true/, "바꾼 화면 표시를 판정에 넘긴다(#6921)");
+  assert.match(read("renderer/vault-save.js"), /const first = auto \? \(v\.username \? "save" : "username"\)/, "아이디를 못 본 로그인은 저장 창이 아이디 칸부터 연다(#6921)");
   ok("A6 배선 — preload 하나 · 게스트 맨 위 프레임만 · 실제 주소 · 꺼졌으면 안 듦 · 창 떠 있으면 둠 · 거절은 하루 · sweep · 게이트웨이만 · 채널 · 메타만");
 }
 
