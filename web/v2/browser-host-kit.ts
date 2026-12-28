@@ -166,7 +166,7 @@ export function handoffReplay(prev: HandoffAnswer | null | undefined, message: s
 // ── 로그인이 끝난 것을 화면이 알아본다(#6584) ──
 //  종전엔 사람이 로그인을 마쳐도 [완료]를 누르거나 나눠 기다리기(50초)가 끝나야 AI 가 움직였다.
 /** 로그인 · 인증 · 동의 화면으로 보이는 주소 경로(경로의 한 마디가 이 말로 시작한다). */
-const AUTH_PATH = /(^|[/_-])(log-?in|sign-?in|sign-?on|sign-?up|sso|saml|oauth2?|openid|authorize|authenticate|auth|consent|verify|verification|challenge|checkpoint|2fa|mfa|otp|two-?factor|password|sessions?|verified|finish|callback)([/_.-]|$)/i;
+const AUTH_PATH = /(^|[/_-])(log[-_]?in|sign[-_]?in|sign[-_]?on|sign[-_]?up|sso|saml|oauth2?|openid|authorize|authenticate|auth|consent|verify|verification|challenge|checkpoint|2fa|mfa|otp|two-?factor|password|sessions?|verified|finish|callback)([/_.-]|$)/i;
 /** 로그인 화면을 벗어난 뒤 이만큼 그대로면 끝난 것으로 본다 — 중간에 잠깐 거치는 화면을 끝으로 보지 않게. */
 export const SIGNED_IN_SETTLE_MS = 2_500;
 /** (순수) 로그인 · 인증 화면의 주소인가. */
@@ -175,14 +175,25 @@ export function isAuthPage(url: string): boolean {
 }
 /**
  * (순수) 사람에게 로그인을 넘긴 뒤 그 사이트의 로그인 화면을 벗어났나 — 넘길 때 로그인 화면이었고, 지금은 **같은 사이트**의 로그인 아닌 화면이다.
+ *  home — AI 가 연 주소. 로그인만 다른 사이트에서 하는 앱(구글 클라우드 · AWS · ChatGPT)은 그 주소의 사이트로 돌아온 것도 끝이다.
  *  넘길 때 로그인 화면이 아니었으면(고르는 동의 화면 · 메일 확인 등) 판정하지 않는다 — 그때는 사람의 [완료]만 답이다.
  */
-export function leftLogin(from: string, now: string): boolean {
+export function leftLogin(from: string, now: string, home = ''): boolean {
   if (!isAuthPage(from) || !now || isAuthPage(now)) return false;
   try {
-    const a = new URL(from), b = new URL(now);
-    return b.protocol === 'https:' && a.hostname === b.hostname && b.pathname.replace(/\/+$/, '') !== '';
+    const a = new URL(from), b = new URL(now), h = home ? new URL(home).hostname : '';
+    return b.protocol === 'https:' && (a.hostname === b.hostname || (!!h && (b.hostname === h || b.hostname.endsWith('.' + h)))) && b.pathname.replace(/\/+$/, '') !== '';
   } catch { return false; }
+}
+
+/**
+ * (순수) 화면이 미리 연 주소(primed)를 AI 가 처음 열려고 하나 — 그러면 다시 싣지 않는다.
+ *  물음표 뒤만 다르면(깃랩 토큰의 권한 등) 사람이 로그인하는 중일 때만 그렇다 — 로그인을 끊지 않고, 로그인한 뒤에는 AI 의 주소로 연다.
+ */
+export function samePrimed(primed: string, want: string, now: string): boolean {
+  if (!primed || !now) return false;
+  if (primed === want) return true;
+  try { const a = new URL(primed), b = new URL(want); return a.origin === b.origin && a.pathname === b.pathname && isAuthPage(now); } catch { return false; }
 }
 
 /**

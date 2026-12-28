@@ -13,7 +13,7 @@
 
 - 깃랩 계정 로그인으로 받는 연결(`me_oauth_connect { server:"gitlab" }`)은 AI 가 깃랩을 직접 쓰는 용도라 **수집에는 쓸 수 없다**. 수집에는 이 토큰이 필요하다.
 - 권한은 **read_api**, 코드까지 읽게 하려면 `read_repository` 도. 만료일은 넉넉하게 잡는다.
-- 회사 깃랩이면 그 주소(호스트, 예: `gitlab.회사.com`)가 필요하다. 라이블리 계정 이메일의 도메인으로 짐작해 보고, 모를 때만 한 번 묻는다. gitlab.com 이면 그대로.
+- 회사 깃랩이면 그 주소(호스트, 예: `gitlab.회사.com`)가 필요하다. 라이블리 계정 이메일의 도메인으로 짐작해 보고, 모를 때만 한 번 묻는다. gitlab.com 이면 그대로. 가져오기 화면이 gitlab.com 의 토큰 화면을 먼저 열어 두었을 수 있다 — 회사 깃랩이면 그 화면에 로그인을 부탁하지 말고 회사 주소로 연다.
 
 브라우저가 있으면 토큰은 당신이 만들어 저장한다(사람 몫은 로그인뿐):
 1. `browser_navigate { url:"https://<호스트>/-/user_settings/personal_access_tokens?name=Lively&scopes=read_api" }`(코드도 읽으면 `scopes=read_api,read_repository`). 옛 깃랩이면 `/-/profile/personal_access_tokens`. 로그인 화면이면 로그인만 `browser_handoff` 로 넘긴다.

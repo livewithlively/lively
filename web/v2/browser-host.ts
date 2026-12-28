@@ -25,7 +25,7 @@ import { askAppUi, type UiFunctions } from '../app-ui.js';   // #5918 — 이 �
 import { type ComputerMark, COMPUTER_STORE_KEY, computerIdFrom, computerQuery, computerReport, mergeComputer, newComputerId } from './browser-computer.js';   // #6211
 import { featureOn } from '../lib/state.js';
 import { sessionRoute, takeUnheardHandoff } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로
-import { type HandoffReason, handoffDeclineFields, leftLogin, SIGNED_IN_SETTLE_MS } from './browser-host-kit.js';   // #6509 — [못 해요] 의 까닭(따로 둔 줄 — 위 묶음 줄을 여러 판이 함께 고친다)
+import { type HandoffReason, handoffDeclineFields, leftLogin, samePrimed, SIGNED_IN_SETTLE_MS } from './browser-host-kit.js';   // #6509 — [못 해요] 의 까닭(따로 둔 줄 — 위 묶음 줄을 여러 판이 함께 고친다)
 
 /** 게이트웨이와 맞춘 규약 판(src/browser/relay.ts BROWSER_PROTOCOL). */
 const PROTOCOL = 1;
@@ -630,7 +630,7 @@ async function opNavigate(S: string, a: Record<string, any>): Promise<unknown> {
       const u = normWebUrl(String(a.url));
       if (!/^https?:\/\//i.test(u)) throw new Error('http(s) 주소만 열 수 있습니다: ' + a.url);
       //  (#6584) 화면이 미리 연 그 주소다 — 사람이 이미 로그인하는 중일 수 있어 다시 싣지 않는다(한 번만 — 다시 부르면 연다).
-      const primed = t.primed === u && !!t.url;
+      const primed = samePrimed(t.primed, u, t.url);
       t.primed = '';
       t.home = u;
       if (primed) {
@@ -1271,10 +1271,10 @@ function watchHandoffPage(t: BTab): { promise: Promise<{ closed: true } | { sign
   const promise = new Promise<{ closed: true } | { signedIn: true }>((res) => {
     const look = (): void => {
       clearTimeout(settle);
-      if (!leftLogin(from, t.url)) return;
+      if (!leftLogin(from, t.url, t.home)) return;
       const at = t.url;
       //  사람이 답하면(탭의 부탁이 바뀐다) 그 답이 이긴다. 아직 싣는 중이면 멈출 때의 사건(nav)이 다시 부른다.
-      settle = window.setTimeout(() => { if (t.handoff === ask && !t.loading && (t.url === at || leftLogin(from, t.url))) res({ signedIn: true }); }, SIGNED_IN_SETTLE_MS);
+      settle = window.setTimeout(() => { if (t.handoff === ask && !t.loading && (t.url === at || leftLogin(from, t.url, t.home))) res({ signedIn: true }); }, SIGNED_IN_SETTLE_MS);
     };
     stop = onTabEvent((ev) => {
       if (ev.type === 'closed' && ev.key === t.key) res({ closed: true });

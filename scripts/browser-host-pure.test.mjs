@@ -75,9 +75,10 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
 
 // ── LL. 로그인이 끝난 것을 알아본다(#6584) — 넘길 때 로그인 화면이었고 지금은 같은 사이트의 로그인 아닌 화면일 때만 ──
 {
-  const { isAuthPage, leftLogin } = await import(join(root, "public/app/v2/browser-host-kit.js"));
+  const { isAuthPage, leftLogin, samePrimed } = await import(join(root, "public/app/v2/browser-host-kit.js"));
   const F = "https://www.figma.com/login", FILES = "https://www.figma.com/files/team/1/recents-and-sharing?fuid=2";
-  for (const u of [F, "https://accounts.google.com/signin/oauth/legacy/consent?x=1", "https://github.com/login/oauth/authorize", "https://github.com/sessions/two-factor/app", "https://slack.com/signin", "https://slack.com/workspace-signin", "https://slack.com/oauth/v2/authorize", "https://www.figma.com/finish_google_sso"])
+  for (const u of [F, "https://accounts.google.com/signin/oauth/legacy/consent?x=1", "https://github.com/login/oauth/authorize", "https://github.com/sessions/two-factor/app", "https://slack.com/signin", "https://slack.com/workspace-signin", "https://slack.com/oauth/v2/authorize", "https://www.figma.com/finish_google_sso",
+    "https://gitlab.com/users/sign_in", "https://app.clickup.com/login", "https://www.zotero.org/user/login/", "https://supabase.com/dashboard/sign-in?returnTo=x", "https://claude.ai/login?returnTo=x", "https://auth.openai.com/log-in", "https://signin.aws.amazon.com/oauth"])
     assert.equal(isAuthPage(u), true, "LL1 로그인 화면으로 보지 않는다: " + u);
   for (const u of [FILES, "https://www.figma.com/settings", "https://app.clickup.com/123/settings/apps", "https://www.zotero.org/settings/keys/new", "https://x.test/authors/1", "https://x.test/blog/design", "", "about:blank"])
     assert.equal(isAuthPage(u), false, "LL2 로그인 화면이 아닌데 그렇다고 한다: " + u);
@@ -87,6 +88,16 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
   assert.equal(leftLogin(F, "https://help.test/article"), false, "LL6 다른 사이트로 간 것을 끝으로 본다");
   assert.equal(leftLogin(F, ""), false, "★ LL7 빈 화면을 끝으로 본다"); assert.equal(leftLogin(F, "https://www.figma.com/"), false, "LL7 첫 화면은 모른다");
   assert.equal(leftLogin("https://www.notion.so/install-integration", "https://www.notion.so/home"), false, "★ LL8 고르는 화면의 부탁을 저절로 끝낸다");
+  //  LL9 ★ 로그인만 다른 사이트에서 하는 앱 — AI 가 연 주소의 사이트로 돌아오면 끝(구글 클라우드 · AWS 의 리전 주소 · ChatGPT). 꼬리만 닮은 도메인 · 로그인 화면 · 첫 화면은 아니다.
+  const GS = "https://accounts.google.com/v3/signin", GC = "https://console.cloud.google.com/sql/instances", AW = "https://console.aws.amazon.com/rds/home#databases:";
+  assert.equal(leftLogin(GS, GC + "?project=a", GC), true, "★ LL9 구글 클라우드"); assert.equal(leftLogin(GS, GC), false, "연 주소를 모르면 판정하지 않는다");
+  assert.equal(leftLogin("https://ap-northeast-2.signin.aws.amazon.com/oauth?x=1", "https://ap-northeast-2.console.aws.amazon.com/rds/home?region=ap-northeast-2", AW), true, "★ LL9 AWS 리전");
+  assert.equal(leftLogin("https://auth.openai.com/log-in", "https://chatgpt.com/apps/gmail/connector_1", "https://chatgpt.com/apps/gmail/connector_1"), true, "★ LL9 ChatGPT");
+  assert.equal(leftLogin(GS, "https://evilconsole.cloud.google.com.test/a", GC), false); assert.equal(leftLogin(GS, "https://xconsole.cloud.google.com/a", GC), false); assert.equal(leftLogin(GS, "https://claude.ai/login", "https://claude.ai/customize/connectors"), false);
+  assert.equal(leftLogin(GS, "https://x.test/a", "about:blank"), false);
+  //  SP ★ 미리 연 주소를 AI 가 다시 여나 — 같은 주소 · 물음표 뒤만 다름(로그인 중 · 로그인 뒤) · 다른 화면 · 비운 탭
+  const P = "https://gitlab.com/-/pat?scopes=read_api", W = "https://gitlab.com/-/pat?scopes=read_api,read_repository", L = "https://gitlab.com/users/sign_in";
+  assert.deepEqual([samePrimed(P, P, P), samePrimed(P, W, L), samePrimed(P, W, P), samePrimed(P, "https://gitlab.com/x", L), samePrimed(P, P, ""), samePrimed("", P, L), samePrimed(P, "https://git.acme.com/-/pat", L)], [true, true, false, false, false, false, false], "★ SP");
   ok(true, "LL 로그인 화면을 벗어난 것 — 같은 사이트 · 2단계 · 구글 · 빈 화면 · 고르는 화면");
 }
 
