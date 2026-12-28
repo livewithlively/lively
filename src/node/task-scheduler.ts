@@ -365,7 +365,7 @@ async function moveOn(t: DelegateTask, o: { summary?: string; error?: string; re
     const { nextAccount } = await import("../ai-accounts/delegate-live.js"), { BOOT_WAIT_MS } = await import("../ai-accounts/logins.js");
     const next = await nextAccount(t, accountPlace(t.node_id), { first: await leaseEnvFor(t), waitMs: BOOT_WAIT_MS });
     if (next.state === "none") {
-      return { code: cause.code, why: next.outdated ? `${why}, 이어서 쓸 AI 계정은 있지만 이 컴퓨터의 라이블리가 오래되어 받지 못합니다 — 그 컴퓨터의 라이블리를 업데이트하면 다음부터 이어 갑니다.`
+      return { code: cause.code, why: next.outdated ? `${why}, 이어서 쓸 AI 계정은 있지만 이 컴퓨터의 라이블리가 오래되어 받지 못합니다. 그 컴퓨터의 라이블리를 업데이트하면 다음부터 이어 갑니다.`
         : `${why}, 이어서 쓸 다른 AI 계정이 없습니다(개인 계정은 그 주인의 컴퓨터에서만 씁니다).` };
     }
     //  앞 판의 세션은 걷는다 — 행의 좌표가 새 판의 것으로 바뀌면 다시 찾을 길이 없다. 못 걷었으면 좌표를 남긴다(requeue 와 같다).
@@ -402,8 +402,8 @@ async function tellHalted(t: DelegateTask, { code, tired }: Pick<Halt, "code" | 
     const rest = tired ? `다른 계정으로 ${MAX_MOVES}번 이어 갔지만 끝내지 못했어요.` : "이어서 쓸 다른 AI 계정이 없어요.";
     await tellStopped({
       of: { kind: "agent", key: agent?.key ?? "delegate", name: agent?.name ?? "라이블리" }, title: label || job, asker: t.requester, sponsor: null, expired: [],
-      ...(code === "limit" ? { code: "limit_reached", message: `이 일을 돌린 AI 계정의 한도가 찼고, ${rest}`, fix: "AI 계정을 더하면 다음 차례부터 이어서 돌고, 그대로 두면 한도가 풀린 뒤에 돌아요." }
-        : { code: "login_required", message: `이 일을 돌린 AI 계정의 로그인이 풀렸고, ${rest}`, fix: "환경설정의 AI 계정에서 다시 로그인하거나 다른 계정을 더해 주세요." }),
+      ...(code === "limit" ? { code: "limit_reached", message: `이 일을 실행한 AI 계정의 한도가 찼고, ${rest}`, fix: "AI 계정을 추가하면 다음 차례부터 실행돼요. 그대로 두면 한도가 풀린 뒤에 실행돼요." }
+        : { code: "login_required", message: `이 일을 실행한 AI 계정의 로그인이 풀렸고, ${rest}`, fix: "환경설정의 AI 계정에서 다시 로그인하거나 다른 계정을 추가해 주세요." }),
     });
   } catch (err) { logger.warn({ task: t.id, job, err: (err as Error)?.message }, "멈춘 정기 작업을 알리지 못했다"); }
 }

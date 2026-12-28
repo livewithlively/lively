@@ -265,7 +265,7 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     mini.log = undefined; await drop(); await free(); await quiet(); await sql(`UPDATE org_cron SET label='아침 점검' WHERE id='keeper'`); await block(acct("sang", "openai"), { limitedUntil: Date.now() + H, refusedAt: null });
     await end(mini, await start(), LIMIT); const e1 = await told(); chk("E2 사람이 시킨 위탁이 멈춘 것은 알리지 않는다 — 시킨 쪽이 그 자리에서 까닭을 읽는다", e1.length === 0, e1);
     await drop(); const j1 = await cron(); await end(mini, j1.t, LIMIT); await until(async () => (await told()).length > 0, 4_000); const e2 = await told();
-    chk("E1 ★ 정기 작업이 한도로 멈췄고 이을 계정이 없으면 돌리기로 정한 사람에게 까닭과 할 일을 알린다", e2.length === 1 && e2[0].member_id === "sang" && /«아침 점검»/.test(e2[0].body) && /한도가 찼고, 이어서 쓸 다른 AI 계정이 없어요/.test(e2[0].body) && /AI 계정을 더하면/.test(e2[0].body), e2);
+    chk("E1 ★ 정기 작업이 한도로 멈췄고 이을 계정이 없으면 돌리기로 정한 사람에게 까닭과 할 일을 알린다", e2.length === 1 && e2[0].member_id === "sang" && /«아침 점검»/.test(e2[0].body) && /한도가 찼고, 이어서 쓸 다른 AI 계정이 없어요/.test(e2[0].body) && /AI 계정을 추가하면/.test(e2[0].body), e2);
     await drop(); const j2 = await cron(); await end(mini, j2.t, LIMIT); await new Promise((r) => setTimeout(r, 300)); chk("E1' 같은 까닭은 다시 알리지 않는다", (await told()).length === 1, await told());
     await quiet(); await drop(); await free(); const j3 = await cron({ job: "keeper2" }); await end(mini, j3.t, LIMIT); await block(acct("sang", "openai"), { limitedUntil: Date.now() + H, refusedAt: null }); await tick(); await until(async () => (await told()).length > 0, 4_000); const e3 = await told();
     chk("E6 ★ 줄에 있는 사이 이을 계정이 없어진 정기 작업도 알린다", (await task(j3.t.id)).result.reason === "account_lost" && e3.length === 1 && /«k2»/.test(e3[0].body), e3);

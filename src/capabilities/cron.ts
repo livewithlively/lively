@@ -29,7 +29,7 @@ const agentOnJob = (action: string | undefined, params: Record<string, unknown> 
  */
 async function assertMayAsk(agentKey: string, member: string): Promise<boolean> {
   const may = await (await import("../v6/record/session-agent.js")).mayAskAgent(agentKey, member);
-  if (may === false) throw new HttpError(403, `에이전트 '${agentKey}' 에게 일을 맡길 수 있는 사람만 이 작업을 만들거나 고치거나 지금 돌릴 수 있습니다. 끄기는 누구나 할 수 있습니다`);
+  if (may === false) throw new HttpError(403, `에이전트 '${agentKey}' 에게 일을 맡길 수 있는 사람만 이 작업을 만들거나 고치거나 지금 실행할 수 있습니다. 끄기는 누구나 할 수 있습니다`);
   return may !== null;
 }
 
@@ -225,7 +225,7 @@ const cronSet: Capability = {
         if (!(await assertMayAsk(agentKey, actorId))) throw new HttpError(400, `에이전트 '${agentKey}' 가 없습니다`);
         //  돌리는 사람이 맡길 수 없으면 저장해도 돌 때마다 실패한다.
         const runner = newTarget ? String(kept.requester ?? "") : await (await import("../scheduler/actions/_headless.js")).resolveJobRunner(kept.requester, existing ? existing.created_by : actorId);
-        if (runner && !(await (await import("../v6/record/session-agent.js")).mayAskAgent(agentKey, runner))) throw new HttpError(400, `이 작업을 돌리는 사람(${runner})은 에이전트 '${agentKey}' 에게 일을 맡길 수 없어, 저장해도 돌지 않습니다. 돌리는 사람(params.requester)을 바꾸거나, 그 사람도 맡길 수 있게 에이전트의 책임자가 정해야 합니다`);
+        if (runner && !(await (await import("../v6/record/session-agent.js")).mayAskAgent(agentKey, runner))) throw new HttpError(400, `이 작업을 실행하는 사람(${runner})은 에이전트 '${agentKey}' 에게 일을 맡길 수 없어, 저장해도 실행되지 않습니다. 실행하는 사람(params.requester)을 바꾸거나, 그 사람도 맡길 수 있게 에이전트의 책임자가 정해야 합니다`);
       }
     }
 

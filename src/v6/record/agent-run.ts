@@ -215,7 +215,7 @@ async function taskRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: st
     const own = viewer.admin === true || (!!viewer.member && viewer.member === r.requester), pays = own || (!!viewer.member && viewer.member === String(agent.sponsor_member));
     const tokens = [num(r.tokens_in), num(r.tokens_out)];
     return { id: Number(r.id), ref: `node:${r.id}`, source: "delegate", routine: null, status: r.status, at: r.created_at, ended_at: r.finished_at,
-      label: r.scheduled ? (own && r.job) || "정기 작업" : (own && redactTaskText(firstLine(r.prompt)).slice(0, 80)) || "맡긴 일",
+      label: r.scheduled ? (own && r.job) || "예약 작업" : (own && redactTaskText(firstLine(r.prompt)).slice(0, 80)) || "맡긴 일",
       error: own && r.error ? redactTaskText(r.error).slice(0, 300) : null, ...(own && r.status === "done" && r.summary ? { result: redactTaskText(r.summary) } : {}),
       tokens: pays && tokens.some((n) => n !== null) ? (tokens[0] ?? 0) + (tokens[1] ?? 0) : null, cost_usd: pays ? num(r.cost_usd) : null };
   });

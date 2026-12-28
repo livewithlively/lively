@@ -5,5 +5,5 @@ import { itemsPool } from "../../db/client.js";
 export async function dutiesOfAgent(agentKey: string): Promise<AgentDuty[]> {
   const apps = (await (await import("../../apps/builtin-servers.js")).emitToApps("agent.duties", { agent: agentKey })).flat();   // 앱이 답하지 못하면 그 앱의 몫만 빈다
   const jobs = (await itemsPool.query(`SELECT id, label, enabled FROM org_cron WHERE action = 'agent_headless' AND btrim(params->>'agent_key') = $1 ORDER BY id`, [agentKey])).rows as Array<{ id: string; label: string | null; enabled: boolean }>;
-  return [...apps, ...jobs.map((j) => ({ key: `cron:${j.id}`, label: j.label?.trim() || j.id, on: j.enabled, note: "정기 작업", href: "#/automation" }))];
+  return [...apps, ...jobs.map((j) => ({ key: `cron:${j.id}`, label: j.label?.trim() || j.id, on: j.enabled, note: "예약 작업", href: "#/automation" }))];
 }
