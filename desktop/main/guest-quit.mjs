@@ -15,7 +15,8 @@ export function createQuitter({ guest, clear, tell, restore, quit, now = Date.no
     asking = true;
     void g.quit({ force }).catch(() => true).then((go) => {
       asking = false;
-      if (go) { done = true; return quit(); }
+      //  기다릴 것이 없으면 여기가 아직 Electron 의 첫 종료 처리 안이다. 그 처리가 끝나면서 «끝내는 중» 이 거짓이 되므로, 그 안에서 끝내라고 하면 잊힌다(창만 닫히고 앱이 남는다 — #6927).
+      if (go) { done = true; return void setImmediate(quit); }
       staying = true; clear(); tell(g.sessions());
     });
   }

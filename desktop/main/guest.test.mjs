@@ -504,6 +504,12 @@ test("맡는 일은 앱이 떴을 때 한 번만 한다 · 맡는 사이에 앱�
   const out = await away(1), go = out.m.run; let more = 0; out.m.run = (f, args) => { more += args[0] === "attach"; return go(f, args); }; const o = out.again(); await arrive(o); assert.equal(more, 1); await o.g.setAccount(null, { force: true }); await o.g.adopt(); await o.g.adopt(); assert.equal(more, 1, "맡은 것을 로그아웃하며 끈 뒤에도 자꾸 찾는다");
   const a = await away(2), z = a.again(); void z.g.adopt(); assert.equal(z.g.running(), true, "막 뜬 앱을 바로 끝내면 켜져 있는 것을 모르고 버려 둔다"); assert.equal(await z.g.count(), 2); const c = await away(1), w = c.again(); void w.g.adopt(); await w.g.quit(); await until(() => c.m.vms.length === 0);
 });
+test("앱 종료 ★ 끄기 시작한 뒤에는 로그인을 따라가지 않는다 — 꺼졌다고 알린 다음에 쉬는 중이라고 다시 알리면 서버가 없는 앱을 기다린다", async () => {
+  const m = machine(), x = await ready(m); m.sandboxes = 1; await x.g.tick(); x.reports.length = 0; m.vms[0].stop = ((stop) => (code) => setTimeout(stop, 100, code))(m.vms[0].stop);   // 실행기가 끝나는 데 조금 걸린다. 그 사이에 30초마다 도는 로그인 확인이 들어온다
+  const bye = x.g.quit(); await until(() => x.reports.includes("off/quit")); await x.g.adopt(); await x.g.setAccount(KIM); await bye; await settle(); assert.deepEqual(x.reports, ["off/quit"]); assert.equal(await x.g.wake(), false); assert.equal(m.boots, 1, "끝나는 앱이 다시 켠다"); await until(() => m.vms.length === 0);
+  //  처음 받는 중에 껐다
+  const n = machine(), y = guestOn(n, { request: (_u, o) => new Promise((_, no) => o.signal.addEventListener("abort", () => no(o.signal.reason), { once: true })) }); await y.g.setAccount(KIM); void y.g.enable(); await until(() => y.g.state().reason === "download"); await y.g.quit(); await y.g.setAccount(KIM); await settle(); assert.deepEqual([n.boots, y.g.running(), y.g.account()], [0, false, null]);
+});
 test("앱 종료 — 서버에 알리고 끄라고 한다. 기다리다 붙잡히지 않는다", async () => {
   const m = machine(), x = await ready(m), t = Date.now(); await x.g.quit(); assert.equal(x.reports.at(-1), "off/quit"); assert.ok(m.ops().includes("끔")); assert.ok(Date.now() - t < 1500);
 });

@@ -287,7 +287,7 @@ export function createGuest(o) {
     l.stays = l.attached = true;
     const { gateway, member, version } = hello.spec?.app ?? {}, key = gateway && member && accountKey(gateway, member), a = settings.accounts[key], spec = a && await haveRelease(files, version);
     const s = await l.call("status").catch((e) => { log(`다시 붙은 뒤 상태 확인: ${e.message}`); return null; });   // 바빠서 답이 늦은 것은 tick 이 가린다
-    if (!spec || !a.node || !a.enabled || a.off || s?.configured === false || (account && account.key !== key)) { log("켜져 있던 가상 머신을 맡을 수 없어 끈다"); await stop(l); return false; }
+    if (over || !spec || !a.node || !a.enabled || a.off || s?.configured === false || (account && account.key !== key)) { log("켜져 있던 가상 머신을 맡을 수 없어 끈다"); await stop(l); return false; }
     account ??= { gateway, member, key }; link = l; phase = "running"; void l.exited.then((x) => ended(l, x));
     current = { spec, memoryMb: hello.spec.memoryMb, config: null };
     lastStatus = s && { ...s, sandboxes: s.sandboxes ?? 1 }; busySince = now(); shares = new Map(); toldNetwork = null; mute = 0; offline = 0; toolTries = {}; tries = 0; keepTools();
@@ -498,6 +498,7 @@ export function createGuest(o) {
   /** 창이 보는 워크스페이스를 따라간다. 다른 워크스페이스의 작업이 돌고 있으면 그것이 끝난 다음에 옮긴다. force 는 로그아웃이다(바로 끈다). */
   let waiting = null;
   async function setAccount(next, { force = false } = {}) {
+    if (over) return;
     const to = next?.gateway && next?.member ? { gateway: next.gateway, member: next.member, key: accountKey(next.gateway, next.member) } : null;
     waiting = null;
     if (to?.key === account?.key) return;
@@ -509,9 +510,9 @@ export function createGuest(o) {
     await settle();
   }
   /** 앞의 앱이 켜 둔 가상 머신이 있으면 맡는다. 앱이 막 떴거나, 켜 둔 채 떠나려다 그대로 남았을 때 한 번 한다. 서버에 묻지 않는다. 서버가 잠깐 답하지 않아도 도는 작업을 놓치지 않는다. */
-  let left = true, joining = null;
+  let left = true, joining = null, over = false;   // over 는 앱이 끝나는 중이다. 이제 아무것도 맡거나 켜거나 알리지 않는다. 꺼졌다고 알린 다음에 쉬는 중이라고 하면 서버가 없는 앱을 기다린다
   function adopt() {
-    if (left && !account && !link) { left = false; joining = rejoin().catch((e) => log(`다시 붙기: ${e.message}`)).finally(() => { joining = null; }); }
+    if (left && !account && !link && !over) { left = false; joining = rejoin().catch((e) => log(`다시 붙기: ${e.message}`)).finally(() => { joining = null; }); }
     return joining;
   }
   /** 켜지 않은 채로 지금 형편을 정한다. */
@@ -622,7 +623,7 @@ export function createGuest(o) {
       try { await reopen(link); }
       catch (e) { log(`복귀: ${e.message}`); await halt(); await start(); }
     },
-    async quit() { await joining; clearInterval(timer); abort?.abort(); void stopFetching(); const a = mine(); if (a?.node && wanted()) { view = { state: "off", reason: "quit" }; await Promise.race([report(), new Promise((ok) => setTimeout(ok, 1500))]); }
+    async quit() { await joining; over = true; clearInterval(timer); abort?.abort(); void stopFetching(); const a = mine(); if (a?.node && wanted()) { view = { state: "off", reason: "quit" }; await Promise.race([report(), new Promise((ok) => setTimeout(ok, 1500))]); }
       account = null; lastStatus = null; const l = link; link = null; phase = "off"; l?.send({ host: "stop" });   // 실행기가 게스트를 끄고 스스로 끝난다. 앱은 기다리지 않는다
       if (l) await Promise.race([l.exited, new Promise((ok) => setTimeout(ok, 1500))]); },
     /** 가상 머신을 켜 둔 채 떠난다. 앱이 새 버전으로 다시 시작하기 직전에 부른다. 새로 뜬 앱이 다시 붙는다(rejoin). 켜 둘 수 없으면 아무것도 하지 않고 false. */
