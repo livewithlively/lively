@@ -883,7 +883,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //  이 문구는 '안 바꾸기' 뜻이고, 아는 게 없으면 '지난번'이 아니라 **AI 기본값**이라고 적는다(이미 도는 세션에
     //  '지난번 그대로'는 어느 시점을 가리키는지 알 수 없는 말이다).
     box.replaceChildren(
-      el('option', { value: '' }, hit ? '그대로 두기' : shown ? (runInModal ? shown : `지금 · ${shown}`) : (runInModal ? 'AI 기본값' : `${AXIS[a].ko} · AI 기본값`)),
+      el('option', { value: '' }, hit ? '그대로 두기' : shown ? (runInModal ? shown : `지금 · ${shown}`) : `${AXIS[a].ko} · AI 기본값`),
       ...choices.map((c) => el('option', { value: c }, optLabel(c))));
     box.value = hit || (choices.includes(keep) ? keep : '');
     box.title = shown ? `지금 이 세션의 ${AXIS[a].ko}: ${shown}. 눌러서 바꿉니다.`
@@ -1826,9 +1826,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       ctl('글꼴',
         pick(TERM_FONTS.map((f) => [f.v, f.label] as [string, string]), p0.fontFamily, (v) => save((p) => { p.fontFamily = v; }), '글꼴')),
       ctl('글자 크기', stepper(p0.fontSize, 9, 30, 1, '글자 크기', (n) => save((p) => { p.fontSize = n; }))),
-      ctl('마우스 휠 속도', stepper(p0.scrollSpeed, 1, 12, 1, '마우스 휠 속도', (n) => save((p) => { p.scrollSpeed = n; }))),
-      ctl('트랙패드 민감도', stepper(p0.padGain, 0.5, 6, 0.5, '트랙패드 민감도', (n) => save((p) => { p.padGain = n; }))),
-    ];
+      //  휴대폰에는 마우스도 트랙패드도 없다 — 쓸 수 없는 칸은 세우지 않는다(#6920).
+      phoneNow() ? null : ctl('마우스 휠 속도', stepper(p0.scrollSpeed, 1, 12, 1, '마우스 휠 속도', (n) => save((p) => { p.scrollSpeed = n; }))),
+      phoneNow() ? null : ctl('트랙패드 민감도', stepper(p0.padGain, 0.5, 6, 0.5, '트랙패드 민감도', (n) => save((p) => { p.padGain = n; }))),
+    ].filter((x): x is HTMLElement => !!x);
   }
 
   let moreOpen = false;   // 두 번 열면 창 둘이 **같은 선택기**를 서로 뺏어간다(아래 ★ 이주) — 한 번에 하나만.

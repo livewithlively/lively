@@ -6,7 +6,8 @@ type Channel = { postMessage(message: unknown): void };
 type Entry = { code: number; host: HTMLElement; sent: string; ready: boolean; tries: number; pick: (index: number) => void };
 const channel = (win: Window): Channel | undefined => (win as Window & { webkit?: { messageHandlers?: { livelySegments?: Channel } } }).webkit?.messageHandlers?.livelySegments;
 const BASE = 20000;
-function nextCode(win: Window): number {
+/** 애플 부품이 설 상자의 번호. 유리판(native-glass.ts)도 같은 번호표를 쓴다 — 앱은 번호로 상자를 찾는다. */
+export function nextCode(win: Window): number {
   let w = win as Window & { __lvSegments?: number };
   try { const t = win.top as typeof w; void t.document; w = t; } catch { /* 다른 출처의 틀 안 */ }
   w.__lvSegments = (w.__lvSegments || 0) + 1;

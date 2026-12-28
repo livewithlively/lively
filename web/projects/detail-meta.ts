@@ -68,7 +68,7 @@ function pjvProjDatesField(p, reload) {
     };
     return b;
   };
-  wrap.append(mk('start_date', 'Start'), el('span', { class: 'pjv-tm-datearrow', glyph: '→' }), mk('due_date', 'Due'));
+  wrap.append(mk('start_date', '시작일'), el('span', { class: 'pjv-tm-datearrow', glyph: '→' }), mk('due_date', '마감일'));
   return wrap;
 }
 // 태그 팝오버 헬퍼 — 태스크 모달과 동일한 아이콘/색 팔레트(프로젝트도 같은 /tags 엔드포인트·CSS 공유).
@@ -89,7 +89,7 @@ function pjvProjTagsField(p, reload) {
   const render = () => {
     wrap.replaceChildren();
     for (const tg of (p.tags || [])) wrap.append(tagChip(tg, async () => { if (await save({ tag_id: tg.id, remove: true })) render(); }));
-    const add = el('button', { class: 'pjv-tm-valbtn' + ((p.tags || []).length ? '' : ' empty'), type: 'button', glyph: (p.tags || []).length ? '＋' : 'Empty' });
+    const add = el('button', { class: 'pjv-tm-valbtn' + ((p.tags || []).length ? '' : ' empty'), type: 'button', glyph: (p.tags || []).length ? '＋' : '없음' });
     add.onclick = (e) => { e.stopPropagation(); openPop(add); };
     wrap.append(add);
   };
@@ -282,7 +282,7 @@ function pjvProjListField(p, reload) {
 
 function pjvProjMetaPanel(p, members, reload) {
   const row = (glyph, label, control) => el('div', { class: 'pjv-tm-field' },
-    el('span', { class: 'pjv-tm-field-ico', 'aria-hidden': 'true', text: glyph }),
+    el('span', { class: 'pjv-tm-field-ico', 'aria-hidden': 'true', glyph }),
     el('span', { class: 'pjv-tm-field-label', text: label }),
     el('div', { class: 'pjv-tm-field-val' }, control));
   // 선행/후속 프로젝트 — 프로퍼티 '첫 줄'(좌=선행, 우=후속). #340 의 별도 박스를 프로퍼티로 이관(#359) 후,

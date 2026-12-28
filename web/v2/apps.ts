@@ -613,7 +613,7 @@ export function appFrame(hash: string, title: string, opts?: { live?: boolean; s
   }
   const head = el('div', { class: 'v2-frame-h' },
     el('b', { class: 'v2-frame-t', text: title }),
-    el('span', { class: 'v2-frame-sub', text: opts?.live ? '라이브 세션' : '클래식 화면 · 그대로 실림' }),
+    opts?.live ? el('span', { class: 'v2-frame-sub', text: '라이브 세션' }) : null,
     el('span', { class: 'v2-frame-acts' },
       el('a', { class: 'btn-text', href: opts?.src ? src : classicUrl(hash), target: '_blank', rel: 'noopener', text: '새 창에서 열기' })));
   return el('div', { class: 'v2-app' }, head, frame);

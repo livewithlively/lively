@@ -4975,10 +4975,10 @@ function openSettings() {
       el('div', { class: 'field' }, el('label', { text: '크기(px)' }), sizeI),
       el('div', { class: 'field' }, el('label', { text: '테마' }), themeSel),
       el('div', { class: 'field' }, el('label', { text: '커서' }), cursorSel),
-      el('div', { class: 'field' }, el('label', { text: '마우스 휠 속도 (1~12)' }), speedI),
-      el('div', { class: 'field' }, el('label', { text: '트랙패드 속도 (1 = 손가락 이동만큼)' }), gainI),
+      IS_MOBILE ? null : el('div', { class: 'field' }, el('label', { text: '마우스 휠 속도 (1~12)' }), speedI),
+      IS_MOBILE ? null : el('div', { class: 'field' }, el('label', { text: '트랙패드 속도 (1 = 손가락 이동만큼)' }), gainI),
       IS_MOBILE ? el('div', { class: 'field field-row' }, dockI, el('label', { text: '모바일 입력칸. 아래 입력칸에 쓰고 보냅니다. 끄면 터미널에 직접 입력하며, 한글이 깨질 수 있습니다' })) : null,
-      el('div', { class: 'field field-row' }, selI, el('label', { text: 'Shift와 화살표 키로 글자 선택. 선택한 글자를 지우거나 바꿉니다. vim처럼 이 키를 쓰는 프로그램에서는 끄세요' })),
+      IS_MOBILE ? null : el('div', { class: 'field field-row' }, selI, el('label', { text: 'Shift와 화살표 키로 글자 선택. 선택한 글자를 지우거나 바꿉니다. vim처럼 이 키를 쓰는 프로그램에서는 끄세요' })),
       el('button', { class: 'tbtn pop-close', text: '닫기', onclick: () => back.remove() })));
   document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { back.remove(); document.removeEventListener('keydown', esc); } });
   document.body.append(back);

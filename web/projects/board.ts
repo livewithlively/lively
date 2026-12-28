@@ -176,7 +176,7 @@ function pjvKanbanBoard(projects, selList, ctx) {
       const meta = el('div', { class: 'pjv-kb-meta' });
       if (p.due_date) meta.append(el('span', { class: 'pjv-kb-due' + (pjvIsOverdue(p.due_date) && p.status !== 'done' ? ' overdue' : ''), text: pjvFmtDate(p.due_date) }));
       const pr = p.priority && PJV_PRIORITY[p.priority];
-      if (pr) meta.append(el('span', { class: 'pjv-kb-prio ' + pr.cls, text: '⚑ ' + pr.label }));
+      if (pr) meta.append(el('span', { class: 'pjv-kb-prio ' + pr.cls, glyph: ['⚑', pr.label] }));
       const faces = el('span', { class: 'pjv-kb-faces' });
       const kbPpl = projPeopleStack(p, { max: 4, size: 's' });
       if (kbPpl) faces.append(kbPpl);
@@ -733,7 +733,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     const selFolder = sel[0] === 'F' ? folderList.find((x) => String(x.id) === sel.slice(1)) : null;
     if (pjvBoardView.sessions) {
       // 리스트(#4865) — 이 스코프 프로젝트들의 세션. 세션 목록 화면과 같은 열 · 프로젝트 표의 결.
-      main.append(pjvSessionListView({ projects: scopeRaw, scopeKey: sel, query: pjvBoardSearch.q, lists, hiddenDrafts, projMenu: (p) => pjvProjMenuRows(p, reload, canDelete, lists) }));
+      main.append(pjvSessionListView({ lead: groupBtn, projects: scopeRaw, scopeKey: sel, query: pjvBoardSearch.q, lists, hiddenDrafts, projMenu: (p) => pjvProjMenuRows(p, reload, canDelete, lists) }));
     } else if (pjvBoardView.overview && selFolder) {
       // 개요(Overview) 뷰(#541) — 폴더/스페이스 진입 기본. 하위 폴더·리스트를 카드로 요약(개수·상태 미니바). 클릭→진입.
       const isSpace = pjvFolderIsSpace(selFolder);
@@ -1276,6 +1276,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     // 전체 보기(스코프 없음)에서도 그룹은 쓸 수 있다(#1067) — renderArea 로 가면 그쪽이 스코프 기준으로 덮어쓴다.
     const allGb = pjvGetGroupBy(null, null, '__all__');
     setGroupCtx({ selList: null, groupBy: allGb, rerender: render, enabled: true, scopeKey: '__all__' });
+    if (toolLeft.firstChild !== groupBtn) toolLeft.prepend(groupBtn);   // 휴대폰의 리스트 뷰가 데려갔던 것(#6920)
     pjvSyncGroupBtn(groupBtn, allGb, true, '__all__'); // 전체 보기 — 폴더 스코프가 아니라 '리스트로도 묶기'는 해당 없음
     const byArea = pjvBoardView.byArea, byStatus = pjvBoardView.byStatus, byFolder = pjvBoardView.byFolder;
     syncScopeChip();
@@ -1303,7 +1304,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     shellHost.replaceChildren(mainNo);
     const baseAll = boardProjects(); // 아카이브 안(#1067)은 전체 보기에서 제외 — 아카이브 스코프로 들어가야 보인다
     const base = withDraftToggle<any>(baseAll, draftsShown());   // #5522 「초안 보기」 토글
-    if (pjvBoardView.sessions) { body.replaceChildren(pjvSessionListView({ projects: base, scopeKey: '__all__', query: pjvBoardSearch.q, lists, hiddenDrafts: baseAll.length - base.length, projMenu: (p) => pjvProjMenuRows(p, reload, canDelete, lists) })); return; } // 리스트(#4865) — 세션
+    if (pjvBoardView.sessions) { body.replaceChildren(pjvSessionListView({ lead: groupBtn, projects: base, scopeKey: '__all__', query: pjvBoardSearch.q, lists, hiddenDrafts: baseAll.length - base.length, projMenu: (p) => pjvProjMenuRows(p, reload, canDelete, lists) })); return; } // 리스트(#4865) — 세션
     if (byFolder) { renderByFolder(byStatus); return; }
     // 툴바 좁히기(#1067 필터·담당자·검색)는 '내 할당만' 과 같은 자리에서 한 번에 — 모든 하위 뷰가 같은 목록을 본다.
     const shown = pjvApplyToolbarFilters(pjvBoardMineOnly.on ? base.filter((p) => mineIds.has(p.id)) : base);
@@ -1315,6 +1316,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
   };
 
   // ── 스코프 칩(#662) — 사이드바를 닫고도 스코프(리스트/폴더/기타)만 보는 중임을 툴바에 표시 + × 로 전체 보기 복귀. ──
+  const toolLeft = el('div', { class: 'pjv-tasks-head-left' }) as HTMLElement;
   const scopeChip = el('span', { class: 'pjv-scope-chip', title: '사이드바에서 고른 범위만 보는 중입니다. 닫기 표시를 누르면 전체를 봅니다' });
   const scopeName = (key) => {
     if (key === '__none__') return '기타 (미분류)';
@@ -1509,11 +1511,12 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
   // 툴바 — 사이드바 여닫이와 무관하게 늘 셸 본문 컬럼 상단(#607/#1067). render() 가 그때그때 main 에 얹는다.
   //  좌(데이터 구조: 그룹·계층·열) / 우(데이터 좁히기 + 생성) 로 역할을 가른다.
   const toolbar = el('div', { class: 'card-head pjv-board-toolbar' },
-    el('div', { class: 'pjv-tasks-head-left' }, groupBtn, subtaskBtn, colsBtn, scopeChip),
+    toolLeft,
     el('div', { class: 'card-head-actions' }, draftBtn, filterBtn, closedBtn, asgBtn, mineBtn, searchBox,
       el('span', { class: 'pjv-tb-sep', 'aria-hidden': 'true' }), gearBtn, savedViewBtn, addGroup));
   // 상단 헤더 스택 — ① 브레드크럼 ② 뷰 탭 ③ 툴바.
   //  뷰 탭은 rerenderScoped 로 전환한다(설정 팝오버의 '보기 방식'과 같은 경로 — 스코프별 뷰 영속 포함).
+  toolLeft.append(groupBtn, subtaskBtn, colsBtn, scopeChip);
   const viewTabs = pjvViewTabsRow({ onView: () => rerenderScoped() });
   const headerStack = el('div', { class: 'pjv-board-header' }, crumbBar, viewTabs, toolbar);
   card.append(shellHost);

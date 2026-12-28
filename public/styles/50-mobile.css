@@ -128,17 +128,6 @@
     --bg-sel: var(--phone-mint-selection);
     --bg-punch: var(--phone-mint-tint);
     --bg-note: var(--phone-mint-wash);
-    --gi-c-chat: var(--phone-accent-text);
-    --gi-c-proj: var(--phone-accent-text);
-    --gi-c-wiki: var(--phone-accent-text);
-    --gi-c-ctx: var(--phone-accent-text);
-    --gi-c-web: var(--phone-accent-text);
-    --gi-c-agent: var(--phone-accent-text);
-    --gi-c-link: var(--phone-accent-text);
-    --gi-c-import: var(--phone-accent-text);
-    --gi-c-lock: var(--phone-accent-text);
-    --gi-c-liv: var(--phone-accent-text);
-    --gi-c-agile: var(--phone-accent-text);
     font-family: "Pretendard", "Apple SD Gothic Neo", "Lively Hangul Fallback", -apple-system, sans-serif;
   }
   html[data-theme="dark"] :is(#v2-root,.v2-pad--phone) {

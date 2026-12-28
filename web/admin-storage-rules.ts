@@ -87,7 +87,7 @@ export const nodeStopRules: Part = (host, st, data, again) => {
     redraw: () => { if (saved) { saved = false; void again(); } draw(); },
   });
   const n = (k: string): HTMLElement => num(String(d.cur[k]), (v) => d.set({ [k]: v }), { unit: '분', max: DAYS30, disabled: off });
-  const draw = (): void => paint(host, group('안 쓰는 AI 자동 종료 기본값', { note: origin(st.session_reclaim_policy_source), help: p(
+  const draw = (): void => paint(host, group('안 쓰는 AI 자동 종료', { note: origin(st.session_reclaim_policy_source), help: p(
     '아무도 보지 않는 세션의 AI를 시간이 지나면 끕니다. 대화는 남고, 말을 걸면 이어집니다. 0이면 끄지 않습니다.',
     '누군가 보고 있거나 작업 중인 세션, 다시 깨우기를 기다리는 세션은 끄지 않습니다.',
     '구성원 컴퓨터에 적용됩니다. 컴퓨터마다 다르게 정할 수 있고, 비워 둔 칸은 이 값을 따릅니다. 컴퓨터 안의 분리된 공간에는 사용을 꺼도 이 시간이 적용됩니다.') },

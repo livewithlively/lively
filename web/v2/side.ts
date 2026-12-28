@@ -649,6 +649,13 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
         ? sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' },
             sv('path', { d: ICONS.trash }))
         : sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M6 6l12 12M18 6L6 18' }))),
+    //  휴대폰은 ✓ · 휴지통 두 단추 대신 ⋯ 하나다 — 길게 누를 때와 같은 메뉴(완료 · 숨기기 · 휴지통으로)를 연다.
+    pinnedMenu || (!acts && !canClose) ? null : el('button', { class: 'v2-app-inst-dots', type: 'button', 'aria-label': `「${inst.title}」 더 보기`, 'aria-haspopup': 'menu',
+      onclick: (e: Event) => {
+        e.preventDefault(); e.stopPropagation();
+        const b = e.currentTarget as HTMLElement, r = b.getBoundingClientRect();
+        b.parentElement?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.right, clientY: r.bottom }));
+      } }, sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, ...[5, 12, 19].map((cx) => sv('circle', { cx, cy: 12, r: 1.7 })))),
     pinnedMenu ? el('details', { class: 'v2-app-inst-more',
       ontoggle: (e: Event) => {
         const details = e.currentTarget as HTMLDetailsElement;
@@ -1798,8 +1805,9 @@ function renderSessions(): void {
     if (!total) return [el('p', { class: 'v2-empty', text: '아직 세션이 없어요. 홈에서 무엇이든 시켜 보세요.' })];
     const shownPlans = plans.filter((x) => shownKeys.includes(x.key));
     return [
-      el('div', { class: 'v2-app-group v2-kgroup', role: 'presentation' },
-        el('span', { class: 'n', text: sc.by === 'none' ? '프로젝트' : byLabel }),
+      //  묶는 기준은 머리의 드롭다운이 이미 말한다(#6920 — «시간별» 이 두 번 보였다). 곁 단추가 있는 «리스트별» 만 이름표를 둔다.
+      sc.by !== 'list' ? null : el('div', { class: 'v2-app-group v2-kgroup', role: 'presentation' },
+        el('span', { class: 'n', text: byLabel }),
         sc.by === 'list' ? el('a', { class: 'v2-kedit', href: projLandingRoute(), title: '리스트 정리하기. 프로젝트 탭에서 리스트를 옮기고 고쳐요' },
           icon('pen', 'v2-kedit-ic'), el('span', { text: '정리' })) : null),
       ...shownPlans.map((x) => card(x, alloc[x.key] ?? x.lines.length)),
@@ -2405,6 +2413,7 @@ let wikiCats: WikiCat[] | null = null;
 let wikiLoading = false;
 let wikiPins: number | null = null;      // WIKI 인덱스(핀) 건수 — 고정 줄 「인덱스」의 숫자
 let wikiPinsLoading = false;
+let wikiAll: number | null = null;       // 문서 전체 수(분류 없는 것까지)
 //  사람이 접은 묶음 · 「N개 더」로 끝까지 편 묶음(키 = wiki-cards.ts 의 카드 key) — 페이지 수명(#1631 이후 종전 규칙 그대로).
 //   사람의 선택이 이긴다: 접은 만큼 다른 묶음이 더 보이고, 편 묶음은 줄 나누기에서 빠진다.
 const wikiClosed = new Set<string>();
@@ -2457,6 +2466,8 @@ function loadWikiGroups(force = false): void {
 function loadWikiPins(): void {
   if (wikiPins != null || wikiPinsLoading) return;
   wikiPinsLoading = true;
+  //  「전체 문서」의 수 — 분류별 수를 더하면 분류 없는 문서가 빠져 본문의 «12개» 와 달랐다(#6920). 본문과 같은 곳에서 읽는다.
+  void api('/api/ui/knowledge?limit=1').then((d: any) => { if (d && Number.isFinite(Number(d.total))) { wikiAll = Number(d.total); if (last && (hooks.section?.() || 'home') === 'wiki') redraw(); } }).catch(() => { /* 분류별 합으로 둔다 */ });
   void api('/api/ui/knowledge?is_wiki=true&limit=1').then((d: any) => {
     wikiPins = Number(d && d.total) || 0;
     wikiPinsLoading = false;
@@ -2521,7 +2532,7 @@ function renderWiki(): void {
   //  치운 분류(deprecated)는 여기 서지 않는다 — 분류체계 앱 사이드바·문서의 분류 고르기와 같은 규칙.
   //   지금 보고 있는 분류만은 치운 것이어도 남긴다(주소로 들어온 «지금 여기» 가 사라지면 안 된다).
   const all = (wikiCats || []).filter((c) => c.state !== 'deprecated' || c.id === activeCat);
-  const total = all.reduce((n, c) => n + (Number(c.knowledge_count) || 0), 0);
+  const total = wikiAll ?? all.reduce((n, c) => n + (Number(c.knowledge_count) || 0), 0);
   // 순서 = 문서 많은 것 먼저(#4233: «우리 팀이 맡은 것 먼저»는 분류 담당 개념과 함께 걷었다).
   const rank = (a: WikiCat, b: WikiCat): number => (Number(b.knowledge_count) || 0) - (Number(a.knowledge_count) || 0);
   const fmtN = (n: number): string => Number(n).toLocaleString('en-US');

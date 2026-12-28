@@ -183,9 +183,22 @@ function paint(host: HTMLElement, route: string): void {
         onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape') { ui.q = ''; ui.searching = false; repaint(); } } })
     : el('button', { class: 'v2-sa-tb ic', type: 'button', 'aria-label': '찾기', title: '문서 찾기', onclick: () => { ui.searching = true; repaint(); host.querySelector<HTMLElement>('[data-pick="q"]')?.focus(); } }, icon('search', 'v2-sa-ic'));
   const newHref = '#/knowledge/new' + (cat ? '?category=' + encodeURIComponent(cat.key) : '');
-  const tools = el('div', { class: 'v2-sa-tools' }, byBtn, filterBtn, typeChip, reviewChip, el('span', { class: 'sp' }), search,
+  //  휴대폰(#6920) — 찾기 · 새 문서는 제목 줄 오른쪽에 선다(세션 목록과 같은 자리).
+  const phone = matchMedia('(max-width: 640px)').matches;
+  const finding = ui.searching || !!ui.q;
+  const acts = [search,
+    phone && finding ? el('button', { class: 'v2-sa-cancel', type: 'button', text: '취소', onclick: () => { const had = !!ui.q; ui.q = ''; ui.searching = false; if (had) fetchList(host, sc, ui); repaint(); } }) : null,
     el('a', { class: 'v2-sa-new', href: newHref, title: cat ? `${cat.name} 분류로 새 문서를 씁니다` : '새 문서를 하나 씁니다' },
-      icon('plus', 'v2-sa-ic'), el('span', { text: '새 문서' })));
+      icon('plus', 'v2-sa-ic'), el('span', { text: '새 문서' }))];
+  const tools = el('div', { class: 'v2-sa-tools' }, byBtn, filterBtn, typeChip, reviewChip, ...(phone ? [] : [el('span', { class: 'sp' }), ...acts]));
+  if (phone) {
+    top.classList.toggle('finding', finding);
+    if (finding) top.replaceChildren(...acts.filter((x): x is HTMLElement => !!x));
+    else {
+      top.querySelectorAll('.crumb, .sl').forEach((n: Element) => n.remove());
+      top.append(el('span', { class: 'sp' }), ...acts.filter((x): x is HTMLElement => !!x));
+    }
+  }
 
   // ── 「새로 들어온 지식」 카드 ──
   const menuOf = (d: WkDoc) => wikiDocMenu(d, { peek: ui.peek === d.name ? null : () => openPeek(d.name), pin: () => pinDoc(d, ui, repaint),

@@ -13,7 +13,7 @@ import { pjvFmtClock, pjvFmtDuration } from './util.js';
 
 function pjvtmFieldRow(glyph, label, control) {
   return el('div', { class: 'pjv-tm-field' },
-    el('span', { class: 'pjv-tm-field-ico', 'aria-hidden': 'true', text: glyph }),
+    el('span', { class: 'pjv-tm-field-ico', 'aria-hidden': 'true', glyph }),
     el('span', { class: 'pjv-tm-field-label', text: label }),
     el('div', { class: 'pjv-tm-field-val' }, control));
 }
@@ -114,7 +114,7 @@ function pjvtmFieldReadonly(f, v) {
     else if (typeof v === 'object') txt = JSON.stringify(v);
     else txt = String(v);
   }
-  return el('span', { class: 'pjv-tm-cfield-ro' + (has ? '' : ' empty'), text: has ? txt : 'Empty' });
+  return el('span', { class: 'pjv-tm-cfield-ro' + (has ? '' : ' empty'), text: has ? txt : '없음' });
 }
 
 function pjvtmAssigneeField(t, members, refresh) {
@@ -127,7 +127,7 @@ function pjvtmAssigneeField(t, members, refresh) {
       const faces = el('span', { class: 'pjv-asg-faces' });
       for (const id of ids.slice(0, 4)) faces.append(personFace(id, 'pjv-ava', nameOf(id)));
       btn.replaceChildren(faces, el('span', { class: 'pjv-tm-valtext', text: ids.length === 1 ? nameOf(ids[0]) : ids.length + '명' }));
-    } else { btn.replaceChildren(el('span', { text: 'Empty' })); }
+    } else { btn.replaceChildren(el('span', { text: '없음' })); }
   }
   btn.onclick = (e) => {
     e.stopPropagation();
@@ -179,7 +179,7 @@ function pjvtmDatesField(t, refresh) {
     };
     return b;
   };
-  wrap.append(mk('start_date', 'Start'), el('span', { class: 'pjv-tm-datearrow', glyph: '→' }), mk('due_date', 'Due'));
+  wrap.append(mk('start_date', '시작일'), el('span', { class: 'pjv-tm-datearrow', glyph: '→' }), mk('due_date', '마감일'));
   return wrap;
 }
 
@@ -187,8 +187,8 @@ function pjvtmPriorityField(t, refresh) {
   const m = t.priority ? PJV_PRIORITY[t.priority] : null;
   const btn = el('button', { class: 'pjv-tm-valbtn' + (m ? '' : ' empty'), type: 'button' });
   btn.append(m
-    ? el('span', { class: 'pjv-flag ' + m.cls }, el('span', { class: 'pjv-flag-glyph', text: '⚑' }), el('span', { class: 'pjv-flag-label', text: m.label }))
-    : el('span', { text: 'Empty' }));
+    ? el('span', { class: 'pjv-flag ' + m.cls }, el('span', { class: 'pjv-flag-glyph', glyph: '⚑' }), el('span', { class: 'pjv-flag-label', text: m.label }))
+    : el('span', { text: '없음' }));
   btn.onclick = (e) => {
     e.stopPropagation();
     const menu = el('div', { class: 'pjv-menu' });
@@ -197,7 +197,7 @@ function pjvtmPriorityField(t, refresh) {
       const pm = PJV_PRIORITY[key];
       const sel = t.priority === key;
       const item = el('button', { class: 'pjv-menu-item' + (sel ? ' sel' : ''), type: 'button' },
-        el('span', { class: 'pjv-flag ' + pm.cls }, el('span', { class: 'pjv-flag-glyph', text: '⚑' })),
+        el('span', { class: 'pjv-flag ' + pm.cls }, el('span', { class: 'pjv-flag-glyph', glyph: '⚑' })),
         el('span', { text: pm.label }));
       item.onclick = () => { close(); if (!sel) pjvPatchTask(t.id, { priority: key }, refresh); };
       menu.append(item);
@@ -218,7 +218,7 @@ function pjvtmTimeField(d, t, refresh) {
   const playBtn = el('button', { class: 'pjv-tm-timebtn' + (running ? ' on' : ''), type: 'button',
     title: running ? '타이머 정지' : '타이머 시작' },
     el('span', { glyph: running ? '⏸' : '▶' }),
-    el('span', { text: running ? '정지' : 'Start' }));
+    el('span', { text: running ? '정지' : '시작' }));
   playBtn.onclick = async () => {
     playBtn.disabled = true;
     try { await api('/api/ui/v6/tasks/' + t.id + '/time', { method: 'POST', body: JSON.stringify({ action: running ? 'stop' : 'start' }) }); refresh(); }

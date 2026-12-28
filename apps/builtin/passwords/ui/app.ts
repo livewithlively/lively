@@ -445,6 +445,28 @@ function navPane(st: VState): HTMLElement {
     navBtn(label, ic, ui.view === 'items' && ui.scope === scope, st.items.filter((i) => inScope(i, st, scope)).length,
       () => go({ view: 'items', scope, mode: 'view', site: null, sel: null }));
   const active = st.devices.filter((d) => !d.revoked_at).length;
+  //  휴대폰 — 메뉴가 세 줄로 늘어섰다. 자주 가는 두 갈래와 [＋] 만 두고 나머지는 ⋯ 안으로.
+  if (matchMedia('(max-width: 640px)').matches) {
+    const shares = [...st.groups.map((g) => ({ scope: `group:${g.id}`, name: g.name })), ...(st.legacy_teams || []).map((t) => ({ scope: `team:${t.id}`, name: `${t.name} (예전 팀 공유)` }))];
+    const seg = (scope: string, label: string): HTMLElement => {
+      const on = ui.view === 'items' && ui.scope === scope;
+      return el('button', { type: 'button', class: on ? 'on' : '', 'aria-current': on ? 'page' : null, onclick: () => go({ view: 'items', scope, mode: 'view', site: null, sel: null }) },
+        `${label} ${st.items.filter((i) => inScope(i, st, scope)).length}`);
+    };
+    const more = el('button', { type: 'button', class: 'pw-more', 'aria-label': '메뉴 더 보기', 'aria-haspopup': 'menu', onclick: () => {
+      const r = more.getBoundingClientRect();
+      showCtxMenu(r.right, r.bottom + 4, [
+        ...shares.map((g) => ({ label: g.name, icon: 'person', run: () => go({ view: 'items', scope: g.scope, mode: 'view', site: null, sel: null }) })),
+        { label: '공유 그룹 만들기', icon: 'plus', run: () => go({ view: 'group', gid: null, moveTeam: null }) },
+        { sep: true, label: '' },
+        { label: 'AI 사용 기록', icon: 'clock', run: () => go({ view: 'uses' }) },
+        { label: `연결된 컴퓨터 ${active}`, icon: 'window', run: () => go({ view: 'devices' }) },
+        { label: '사용 방법', icon: 'info', run: () => go({ view: 'help' }) },
+      ], { title: '암호 관리' });
+    } }, icon('more', 'pw-ic'));
+    nav.append(el('div', { class: 'pw-seg' }, seg('all', '모두'), seg('me', '내 로그인')), more, add, deviceStatus(st));
+    return nav;
+  }
   nav.append(
     el('div', { class: 'pw-brand' }, el('span', { class: 'pw-brand-ic' }, icon('lock', 'pw-ic')), el('span', { text: '암호 관리' })),
     add,

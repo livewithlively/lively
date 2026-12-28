@@ -1015,7 +1015,7 @@ async function renderPlan(host: HTMLElement, params: URLSearchParams, quiet = fa
     const total = s.total ?? items.length, done = s.done ?? items.filter((x) => x.status === 'done').length;
     const active = items.filter((x) => x.status === 'active').length;
     kids.push(el('section', { class: 'aj-card aj-scard aj-pl-sum', 'aria-label': '이 주기 요약' },
-      el('h3', {}, '이 주기 요약', el('span', {}, `${periodLabel(cycle)} · ${CYCLE_STATUS_LABEL[cycle.status] ?? cycle.status}`)),
+      el('h3', {}, '이 주기 요약'),
       el('div', { class: 'aj-kpis aj-pl-kpis' },
       kpi(`${total}개`, '이번 주기 계획', cycleProgress(total, done)),
       kpi(total ? `${Math.round(done / total * 100)}%` : '–', '끝낸 비율', `${done}개 끝냄 · ${active}개 진행 중`),
