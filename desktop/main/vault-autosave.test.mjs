@@ -6,7 +6,7 @@
 //   A2 물을지(묻지 않기 사이트 · 방금 넣은 값(3분 경계) · 같은 값 · 다른 비밀번호 = 바꾸기 · 대소문자 · 다른 아이디 · 아이디 없는 같은 비밀번호 · 앞 점 사이트)
 //   A3 로그인이 «된 것 같을 때» 만 — 이동 + 새 페이지에 비밀번호 칸 없음 · 실패(칸 그대로)는 버림 · 60초/15초 경계 · 한 화면 앱의 gone ·
 //      다른 저장 창이 떠 있으면 두기 · 한 탭 30초 · 앱 전체 10초 · [저장 안 함] 하루 · sweep 으로 값 지우기 · 두 화면 아이디 · 나라 도메인
-//   A4 탭 preload(vm 으로 실제 파일) — 가짜 사건(isTrusted=false) 무시 · 눈 단추 · 찾기 · 링크는 안 보냄 · «다음» · 제출 단추 ·
+//   A4 탭 preload(vm 으로 실제 파일) — 가짜 사건(isTrusted=false) 무시 · 눈 단추 · 찾기 · 링크는 안 보냄 · «다음» · 제출 단추 · 가입 단추 ·
 //      칸만 비우면 gone 아님 · 비밀번호 칸 여럿(바꾸기 · 가입) · Enter · 한글 조합 · page 는 칸 유무만 · 페이지에 내놓는 것 없음
 //   A5 «이 사이트는 묻지 않기» 가 키체인 파일에 남는다(다시 열어도) · entries 는 이 사람 칸만
 //   A6 배선 — 웹 칸 preload 하나 · 게스트 맨 위 프레임만 · 꺼졌으면 안 듦 · 창 떠 있으면 둠 · 거절 하루 · sweep · 채널 일치 · 메타만
@@ -229,6 +229,21 @@ const T = (o) => ({ isTrusted: true, ...o });
   R.listeners.click(T({ target: R.btn({ type: "submit", textContent: "Show me" }) }));
   assert.equal(R.sent.length, 0, "제출 단추라도 글이 «보기 · show» 면 눈 단추로 본다");
   ok("A4b preload — 눈 단추 · 찾기 · 링크는 안 보냄 · «다음» 단추 · form 안 제출 단추는 보냄");
+}
+{
+  //  가입 단추 — form 없이 type=button 으로 만든 가입 화면(조테로 «Register»)도 저장을 묻는다
+  //  원준 2026-12-28 «야 근데 조테로 회원가입했는데 볼트 왜안떠»
+  const press = (textContent) => {
+    const P = runPreload();
+    P.doc.inputs = [P.el({ type: "text", name: "username", value: "me" }), P.el({ type: "email", name: "email", value: "me@x.com" }), P.el({ type: "password", name: "password", value: "pw" })];
+    P.listeners.click(T({ target: P.btn({ type: "button", textContent }) }));
+    return P.sent.map(([, p]) => p);
+  };
+  for (const words of ["Register", "Sign up", "Signup", "Create account", "Create an account", "Create my account", "Create your account", "가입", "가입하기", "회원가입", "회원 가입하기", "계정 만들기", "계정 생성"])
+    assert.deepEqual(press(words), [{ step: "login", username: "me@x.com", password: "pw" }], `★ 가입 단추 «${words}» 는 보낸다`);
+  for (const words of ["Sign up with Google", "Google로 가입하기", "가입 약관", "Register a passkey", "아이디 중복 확인", "Show"])
+    assert.deepEqual(press(words), [], `«${words}» 는 비밀번호를 보내는 가입 단추가 아니다`);
+  ok("A4b-2 preload — 가입 단추(Register · Sign up · 가입하기 · 계정 만들기)는 보냄 · 다른 계정으로 가입 · 약관 · 중복 확인은 안 보냄");
 }
 {
   //  비밀번호 칸이 여럿 — 가입(새 + 확인) · 바꾸기(지금 + 새 + 확인) · 표시된 new-password

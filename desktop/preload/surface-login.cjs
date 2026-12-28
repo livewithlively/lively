@@ -17,6 +17,9 @@ const CHANNEL = "lively-surface:login-seen";
 const USER_HINT = /user|login|email|e-?mail|identifier|account|^id$|_id$|userid|아이디|이메일|phone|tel/i;
 //  로그인을 보내는 단추로 읽히는 말 — 이것 말고 type=button 단추(비밀번호 보기 눈 · 비밀번호 찾기 등)는 보내지 않는다.
 const GO_WORD = /^(로그인|로그인하기|다음|계속|확인|sign ?in|log ?in|login|next|continue|submit|verify|done)$/i;
+//  계정을 만드는 단추 — 조테로처럼 form 없이 type=button 으로 만든 가입 화면은 글로만 알 수 있다.
+//   글 전체가 맞을 때만 — «Sign up with Google» · «가입 약관» 은 이 화면의 비밀번호를 보내는 단추가 아니다.
+const JOIN_WORD = /^((회원 ?)?가입(하기)?|계정 ?(만들기|생성)|register|sign ?up|create (an |my |your )?account)$/i;
 const TOGGLE_WORD = /show|hide|reveal|toggle|보기|표시|숨기|가리기/i;
 const MAX = 1000;
 
@@ -70,7 +73,7 @@ function pick(doc, target) {
   return null;
 }
 
-/** 누른 것이 로그인을 보내는 단추인가 — 제출 단추이거나, 글이 «로그인 · 다음» 같은 단추. 비밀번호 보기 눈 · 링크는 아니다. */
+/** 누른 것이 로그인을 보내는 단추인가 — 제출 단추이거나, 글이 «로그인 · 다음 · 가입» 같은 단추. 비밀번호 보기 눈 · 링크는 아니다. */
 function isGoButton(el) {
   const tag = String(el.tagName || "").toUpperCase();
   const type = String(el.type || attr(el, "type") || "").toLowerCase();
@@ -78,7 +81,7 @@ function isGoButton(el) {
   if (TOGGLE_WORD.test(words)) return false;
   if (tag === "INPUT") return type === "submit" || type === "image";
   if (tag === "BUTTON" && (type === "submit" || (!type && typeof el.closest === "function" && el.closest("form")))) return true;
-  return GO_WORD.test(words);
+  return GO_WORD.test(words) || JOIN_WORD.test(words);
 }
 
 let last = { key: "", at: 0 };
