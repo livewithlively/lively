@@ -1,6 +1,6 @@
 {
- "version": "2026.12.26-1",
- "base": "https://github.com/livewithlively/lively/releases/download/guest-2026.12.26-1/",
+ "version": "2026.12.28-3",
+ "base": "https://github.com/livewithlively/lively/releases/download/guest-2026.12.28-3/",
  "platforms": {
   "darwin-arm64": {
    "session": "2f5e413d",
@@ -14,20 +14,20 @@
     {
      "name": "initrd.img",
      "asset": "darwin-arm64-initrd.img",
-     "size": 10646884,
-     "sha256": "6a70beaa9e6b80e5f2279484a5602568892a0ea78223df7db6efe3a79f90c887"
+     "size": 10646801,
+     "sha256": "a3154d241456cb7d6157f303b154c5aa12658c89ea0cb915375d1977a6f2b5bf"
     },
     {
      "name": "system.squashfs",
      "asset": "darwin-arm64-system.squashfs",
-     "size": 243056640,
-     "sha256": "2966b98a9591965a55402cf30747a2031490e9b6b2911d1c82f14a104534336b"
+     "size": 243060736,
+     "sha256": "5012f2978693a1a41aa8a81901b96e25293e32b0d45d211aaf987738cb2acc3d"
     },
     {
      "name": "session.squashfs",
      "asset": "darwin-arm64-session.squashfs",
      "size": 442605568,
-     "sha256": "cfeebe873b2432643a01508ebbaec8a4d01b22f95f7d9adc448b67971d931c65"
+     "sha256": "d488e8e6b6a32ddd654c0a4fee48eb1122fb69471e2cf76daf886c9b87f922e9"
     }
    ],
    "harnesses": [
@@ -94,20 +94,20 @@
     {
      "name": "initrd.img",
      "asset": "win32-x64-initrd.img",
-     "size": 11173651,
-     "sha256": "ea362e266af19063671bb60bf3581b5a0f98db3c0c5df9518a864bb577446087"
+     "size": 11173830,
+     "sha256": "9493dc7cb395c0eb4b8386f15ea51fa88197b2685f7673d4be5cdd4c4bfd3048"
     },
     {
      "name": "system.squashfs",
      "asset": "win32-x64-system.squashfs",
      "size": 330276864,
-     "sha256": "2b06805eb759eea9c24cc0050e10ac08919546bbb5078d399b34c927076d0f99"
+     "sha256": "e78065d08d702fec95f80f9258aaa299ec617bd1172008176b89c71afae32cd3"
     },
     {
      "name": "session.squashfs",
      "asset": "win32-x64-session.squashfs",
      "size": 450949120,
-     "sha256": "0dd31ab68d54808fa998546fecfe10a3de18a68c7d9f2a599632b679fcaf7b5a"
+     "sha256": "677f051af1b561431256d0e6e6ef20b21bebfdc55d4bdd43d06d8196d1436500"
     },
     {
      "name": "qemu.tar.gz",
