@@ -25,7 +25,7 @@
 //   E18 모르는 자리(예: 앞으로 생길 apps)                               → 400 — 규칙을 정하기 전까지 띄우지 않는다
 //   E19 내부 신원(viewer 없음) · shared 맨 위                            → 연다(DB 를 타지 않는다)
 //   E20 createSession — 작업 폴더를 정한 뒤 · 폴더를 만들기 전 판정, 능력이 없으면(노드) 건너뜀
-//   E21 spawnTaskSession(중앙 위탁 워커) — 같은 자리 규칙(createSession 을 안 타는 두 번째 문)
+//   E21 위탁의 두 길(spawnTaskSession · work-pane)이 함께 쓰는 prepareTaskPlace — 같은 자리 규칙(createSession 을 안 타는 두 번째 문)
 //   E22 게이트웨이가 능력을 viewerOf 로 꽂는다(이름 배선은 scripts/gateway-capabilities-wired.test.mjs)
 // 실행: npm run build && node --test dist/v6/shared-folder-session-cwd.test.js
 import { strict as assert } from "node:assert";
@@ -179,13 +179,17 @@ test("★ E20 createSession 이 작업 폴더를 정한 뒤 · 폴더를 만들�
     "await resolveRootPath(user, rootKeyUsed, subpathUsed", "await memberMkdir(osUser, target)", "user, rootKeyUsed, subpathUsed");
 });
 
-test("★ E21 중앙 위탁 워커(spawnTaskSession)도 같은 순서로 판정한다 — createSession 을 안 타는 두 번째 문", () => {
-  assertGateOrder("src/node/tasks.ts", "async function spawnTaskSessionUnguarded(",
+test("★ E21 위탁도 같은 순서로 판정한다 — createSession 을 안 타는 두 번째 문. 자리를 정하는 함수를 두 길이 함께 쓴다", () => {
+  assertGateOrder("src/node/tasks.ts", "export async function prepareTaskPlace(",
     "await resolveRootPath(user, input.rootKey, sub", "await provisionTaskRepo(", "user, input.rootKey, sub");
-  //  레포 준비가 없는 위탁도 작업 폴더를 만들기 전에 판정이 있어야 한다.
-  const body = readSrc("src/node/tasks.ts");
-  const fn = body.slice(body.indexOf("async function spawnTaskSessionUnguarded("));
-  assert.ok(fn.search(/gatewayCapability\("assertSessionCwdVisible"\)/) < fn.indexOf("await prepareTaskDir("), "작업 폴더(prepareTaskDir)보다 판정이 먼저다");
+  //  레포 준비가 없는 위탁도 작업 폴더를 만들기 전에 판정이 있어야 한다 — 두 길 모두 자리를 정한 다음에 만든다.
+  for (const [file, fnHead] of [["src/node/tasks.ts", "async function spawnTaskSessionUnguarded("], ["src/node/work-pane.ts", "async function prepare("]] as const) {
+    const src = readSrc(file), start = src.indexOf(fnHead);
+    assert.ok(start >= 0, `${file}: ${fnHead} 를 찾지 못했다 — 이름이 바뀌었으면 이 시험을 같이 고쳐라`);
+    const fn = src.slice(start), place = fn.indexOf("await prepareTaskPlace("), dir = fn.indexOf("await prepareTaskDir(");
+    assert.ok(place >= 0 && dir >= 0, `${file}: 자리를 못 찾았다(자리 정하기 ${place} · 폴더 만들기 ${dir})`);
+    assert.ok(place < dir, `${file}: 작업 폴더(prepareTaskDir)보다 판정(prepareTaskPlace)이 먼저다`);
+  }
 });
 
 test("E22 게이트웨이는 그 능력을 viewerOf 로 꽂는다 — 링크·MCP 와 같은 열람 신원", () => {
