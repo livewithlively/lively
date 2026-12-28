@@ -11,12 +11,13 @@
 //
 //  규율: base working tree 는 안 건드리고 origin/<ref> 최신에서 워크트리를 분기한다(base RO). 서버측
 //   provisionProjectRepos·로컬 work.mjs 의 clone/worktree 와 동형이되 프로젝트에 매이지 않는다.
-//  ⚠ 공유 base 위에서 지켜야 할 셋(#3678, 2026-09-08 사고 — 다른 프로젝트 세션의 admin 이 하루 5회 지워지고 커밋이 남의
+//  ⚠ 공유 base 위에서 지켜야 할 넷(#3678, 2026-09-08 사고 — 다른 프로젝트 세션의 admin 이 하루 5회 지워지고 커밋이 남의
 //   브랜치에 얹힘): ① `git worktree prune` 을 부르지 않는다(안 보이는 경로 = 남의 컨테이너일 수 있다 → 표적 정리만)
 //   ② admin id 를 basename 에 맡기지 않는다(프로젝트별 고유 id 로 relink) ③ 있는 워크트리를 재사용하기 전에 admin 이
-//   자기 것인지 확인한다(아니면 중단·경고). 서버 provision·work.mjs·preview-stage 도 ①을 같이 지킨다.
+//   자기 것인지 확인한다(아니면 중단·경고) ④ 만든 등록을 잠근다(#6973 — 남이 손으로 치는 prune 까지 막는다).
+//   서버 provision·work.mjs·preview-stage 도 ①·④를 같이 지킨다.
 // ═══════════════════════════════════════════════════════════════════════════
-import { readFileSync, existsSync, mkdirSync, readdirSync, statSync, rmSync, realpathSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { readFileSync, existsSync, mkdirSync, readdirSync, statSync, rmSync, realpathSync, renameSync, writeFileSync, unlinkSync, mkdtempSync } from "node:fs";
 import { join, dirname, basename, isAbsolute, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -91,19 +92,28 @@ export function normPath(p) {                       // export=테스트용·순�
 }
 const samePath = (a, b) => normPath(a) === normPath(b);
 
+// 만든 등록은 잠가 둔다(#6973). 원본을 함께 쓰는 세션 컨테이너는 서로의 작업 폴더를 보지 못한다. 잠그지 않으면 누가 한 곳에서
+//  `git worktree prune` 을 쳤을 때 거기서 보이지 않는 등록이 모두 지워진다(2026-12-28, 다른 프로젝트의 등록 여섯). 옛 판의 이
+//  도구도 잠긴 것은 건드리지 않는다. 앞머리 lively: 로 사람이 잠근 것과 가른다. git 은 지우기를 거절할 때 이 글을 그대로 보여 준다.
+//  같은 글이 src/project/worktree-lock.ts 와 kit/setup/work.mjs 에도 있다.
+export const LOCK = "lively: 다른 세션이 쓰는 작업 폴더일 수 있어 잠가 두었습니다. 지우려면 먼저 git worktree unlock <폴더> 를 실행하세요.";
+const lock = (admin) => { try { writeFileSync(join(admin, "locked"), LOCK, { flag: "wx" }); } catch { /* 이미 잠겨 있다 */ } };
+// git 이 지우기를 거절하면서 보여 준 까닭이 우리가 건 잠금인가. 등록 목록의 locked 줄은 git 2.31 부터 나오지만 이 글은 옛 git 에서도 나온다.
+export const lockedByUs = (stderr) => /\blively: /.test(stderr);
+
 // 이 base 의 워크트리 등록 목록(base 자신 제외) → [{ path, branch|null, locked }].
 //  `git worktree list --porcelain` 은 디렉터리가 사라진 등록도 경로 그대로 보여준다. locked = 사람이 `worktree lock` 으로
-//  지킨 것(이동식 디스크 등) — 표적 정리에서도 건드리지 않는다(git 도 -f 두 번을 요구한다).
+//  지킨 것(이동식 디스크 등) — 표적 정리에서도 건드리지 않는다(git 도 -f 두 번을 요구한다). 우리가 잠근 것은 여기 들지 않는다.
 function listWorktrees(ctx, base) {
-  const out = ctx.sh("git", ["-C", base, "worktree", "list", "--porcelain"], { allowFail: true }).stdout || "";
+  const out = ctx.sh("git", ["-C", base, "-c", "core.quotePath=false", "worktree", "list", "--porcelain"], { allowFail: true }).stdout || "";   // 한글로 적은 까닭을 그대로 받는다
   const list = [];
   let cur = null;
   for (const raw of out.split("\n")) {
     const line = raw.trim();
-    if (line.startsWith("worktree ")) { cur = { path: line.slice("worktree ".length), branch: null, locked: false }; list.push(cur); }
+    if (line.startsWith("worktree ")) { cur = { path: line.slice("worktree ".length), branch: null, locked: null }; list.push(cur); }
     else if (!cur) continue;
     else if (line.startsWith("branch refs/heads/")) cur.branch = line.slice("branch refs/heads/".length);
-    else if (line.startsWith("locked")) cur.locked = true;
+    else if (/^locked(?! "?lively:)/.test(line)) cur.locked = line.slice(7) || "적혀 있지 않음";   // 사람이 잠근 것만
   }
   return list.filter((w) => !samePath(w.path, base));
 }
@@ -111,26 +121,27 @@ function listWorktrees(ctx, base) {
 // «지워졌다» 와 «안 보인다» 를 가르는 유일한 근거 — 경로는 없는데 **부모 디렉터리는 있다**(#3678).
 //  세션 컨테이너는 남의 프로젝트 폴더를 통째로 못 보므로, 부모까지 없으면 «다른 컨테이너에서 살아 있는 워크트리» 일 수
 //  있어 손대지 않는다. 부모가 보이는데 그 안에 없으면 정말 지워진 것이다(스크래치패드 청소·rm -rf).
-export const provablyGone = (p) => !existsSync(p) && existsSync(dirname(p));   // export=테스트용·순수
+//  ⚠ 부모가 보인다고 다 진짜는 아니다(#6973). 컨테이너들은 이미지의 바닥(/)을 함께 써서, 다른 세션의 프로젝트 폴더를 붙인 자리가 여기서는
+//   빈 폴더로 보인다. 그래서 새 세션이 기본 가지 이름을 얻으려고 남의 살아 있는 등록을 지웠다. 붙여 준 폴더는 바닥과 디스크가 다르므로,
+//   base 는 붙여 준 디스크에 있는데 부모가 바닥에 있으면 알 수 없는 것으로 본다. base 를 주지 않으면 부모만 본다(내가 만들 내 자리).
+const diskOf = (p) => { try { return statSync(p).dev; } catch { return null; } };
+export const provablyGone = (p, base = null) => !existsSync(p) && existsSync(dirname(p))   // export=테스트용
+  && !(base && process.platform === "linux" && diskOf(dirname(p)) === diskOf("/") && diskOf(base) !== diskOf("/"));
 
 // 표적 정리 — blanket `git worktree prune` 의 대체(#3678). 지우는 건 «목표 경로들의 등록 ∪ 목표 브랜치를 쥔 등록» 중
-//  provablyGone 인 것뿐이다. 그 밖의 등록(남의 컨테이너 것일 수 있는 «안 보이는» 등록 포함)은 절대 건드리지 않는다.
+//  provablyGone 인 것뿐이다(고르는 일은 부르는 쪽). 그 밖의 등록(남의 컨테이너 것일 수 있는 «안 보이는» 등록 포함)은 절대 건드리지 않는다.
 //  ⚠ 왜 prune 을 버렸나: `git worktree prune` 은 이 프로세스에서 안 보이는 경로를 전부 «없다» 로 판정해 admin 을 지운다.
 //   세션 컨테이너는 자기 프로젝트만 마운트하므로 **다른 프로젝트 세션이 뜬 워크트리의 admin 이 통째로 날아갔고**(하루 5회
 //   실측, 2026-09-08), 그 뒤 같은 basename 으로 다시 뜬 admin 을 두 워크트리가 같이 가리켜 HEAD·index 를 공유했다 — 내
 //   커밋이 남의 브랜치에 얹히고, index 재구성 뒤 커밋이 main 의 남의 수정을 조용히 되돌렸다. #932 가 prune 으로 풀려던
 //   것(사라진 워크트리의 등록이 브랜치를 영구 점유)은 아래 표적 정리가 그대로 푼다 — 그 등록만 `worktree remove --force`.
-//  `worktree remove --force` 가 없는 경로의 등록을 걷는 건 git ≥ 2.17(2018) — 고객 박스 최저 2.34 에서 성립.
-function clearStaleRegistrations(ctx, base, { paths = [], branch = null } = {}, regs = listWorktrees(ctx, base)) {
-  const removed = [];
-  for (const w of regs) {
-    const target = paths.some((p) => p && samePath(p, w.path)) || (branch !== null && w.branch === branch);
-    if (!target || w.locked || !provablyGone(w.path)) continue;
-    const r = ctx.sh("git", ["-C", base, "worktree", "remove", "--force", w.path], { allowFail: true });
-    if (r.code === 0) removed.push(w.path);
-  }
-  return removed;
+//  `worktree remove --force` 가 없는 경로의 등록을 걷는 건 git ≥ 2.17(2018) — 고객 박스 최저 2.34 에서 성립. 우리가 잠근 것이면 한 번 더 준다.
+function clearStaleRegistrations(ctx, base, stale) {
+  const remove = (...a) => ctx.sh("git", ["-C", base, "worktree", "remove", "--force", ...a], { allowFail: true });
+  for (const w of stale) if (lockedByUs(remove(w.path).stderr)) remove("--force", w.path);
 }
+// 핀은 자리가 SHA 로 정해져 다른 컨테이너의 핀과 경로가 같을 수 있다. 읽기 전용이고 다시 뜨면 되므로 부모만 보고 걷는다. 잠그지도 않는다.
+const stalePin = (ctx, base, pin) => listWorktrees(ctx, base).filter((w) => samePath(w.path, pin) && !w.locked && provablyGone(w.path));
 
 // 등록들이 **점유 중인** 브랜치 → 그 워크트리 경로. git 은 한 브랜치를 두 워크트리에 못 건다.
 function checkedOutBranches(regs) {
@@ -142,8 +153,8 @@ function checkedOutBranches(regs) {
 // 점유되지 않은 첫 이름 — want, want-2, want-3 … canonical 슬롯 밖 워크트리끼리도 안 겹치게(#932).
 function freeBranch(taken, want) {
   if (!taken.has(want)) return want;
-  for (let i = 2; i <= 99; i++) if (!taken.has(`${want}-${i}`)) return `${want}-${i}`;
-  throw new Error(`쓸 수 있는 브랜치 이름이 없습니다(${want}, ${want}-2..99 전부 다른 워크트리가 점유 중) — branch 인자로 직접 지정하세요.`);
+  for (let i = 2; i <= 999; i++) if (!taken.has(`${want}-${i}`)) return `${want}-${i}`;
+  throw new Error(`쓸 수 있는 브랜치 이름이 없습니다(${want}, ${want}-2..999 를 다른 워크트리가 쓰고 있거나 그 이름에 커밋이 남아 있습니다). branch 인자로 직접 지정하세요.`);
 }
 
 // ── 워크트리 소유(#3678 후속) — 브랜치에만 있던 규율을 **경로에도** 준다 ────────────────────────────────
@@ -201,6 +212,8 @@ function writeOwner(admin, data) {
   try { writeFileSync(ownerFileOf(admin), JSON.stringify({ ...data, stamped_at: new Date().toISOString() }, null, 2)); return true; }
   catch { return false; }
 }
+// 이 세션이 만든 작업 폴더인가. 그렇다면 지금 안 보이는 것은 지워진 것이다(provablyGone 에 base 를 주지 않는다).
+const madeBy = (base, p, me) => Boolean(me) && readOwner(join(base, ".git", "worktrees", adminIdFor(p)))?.session === me;
 // «내 자리인가». 판정 축이 두 개인 이유: canonical 슬롯은 **프로젝트 공용**(서버 provisionProjectRepos 와 멱등해야
 //  하므로 같은 프로젝트의 다른 세션이 써도 정상)이고, 슬롯 밖 기본 자리는 **세션 전용**이다.
 //  스탬프가 없으면(이 변경 이전에 뜬 워크트리·쓰기 실패) «모른다» → 내 것이 아닌 쪽으로 판정한다: 모르는 자리를
@@ -215,7 +228,7 @@ function isMine(stamp, { pid, me, isSlot }) {
   if (pid !== null && pid !== undefined && stamp.project_id === pid) return true;
   return Boolean(me) && stamp.session === me;
 }
-// 이 자리를 지금 쓸 수 있나 — "free" | "mine" | "other"(다른 세션 것) | "unowned"(주인을 알 수 없는 자리).
+// 이 자리를 지금 쓸 수 있나 — "free" | "mine" | "other"(다른 세션 것) | "unowned"(주인을 알 수 없는 자리) | "lost"(등록이 지워진 자리).
 //  왜 other 와 unowned 를 가르나: **비켜서는 행동은 같아도 사람에게 할 말이 다르다.** 주인을 모르는 자리는
 //  ① 이 변경 이전에 뜬 워크트리 ② `.git` 이 디렉터리인 자리(사람이 손으로 clone 한 폴더 — 이 툴의 워크트리가 아니다)
 //  ③ 배관이 파손된 자리(#3678 사고 상태)다. 셋 다 "다른 세션이 쓰는 중" 이 아닌데 그렇게 안내하면 거짓말이 된다.
@@ -224,7 +237,8 @@ function isMine(stamp, { pid, me, isSlot }) {
 function slotStatus(ctx, wt, who) {
   if (!existsSync(gitfileOf(wt)) && !isGitRepo(ctx, wt)) return "free";
   const admin = adminOf(wt);
-  if (!admin || !existsSync(admin)) return "unowned";
+  if (!admin) return "unowned";
+  if (!existsSync(admin)) return "lost";
   const back = adminBackref(admin);
   if (!back || !samePath(back, gitfileOf(wt))) return "unowned";
   const stamp = readOwner(admin);
@@ -234,6 +248,7 @@ function slotStatus(ctx, wt, who) {
 // 비켜선 이유를 사람 말로 — 자리마다 사유가 다르므로 note 도 달라야 한다.
 const asideReason = (why) => (why === "other"
   ? "다른 세션이 쓰고 있어"
+  : why === "lost" ? "git 등록이 지워져 있어"
   : "이 툴이 만든 자리가 아니거나 주인 표시가 없어");
 // 쓸 수 있는 첫 자리 — <dir>/<repo>, <dir>/<repo>-2 … freeBranch 와 같은 규율을 경로에 적용한 것이다.
 //  ⚠ 여기서 고른 자리를 ⑤ 가 잡기 전에 다른 세션이 먼저 잡는 창이 있다(TOCTOU). 그 땐 자동으로 다시 고르지 않고
@@ -651,9 +666,16 @@ async function ensureBase(ctx, repo, base, row = registryRow(ctx, repo)) {
   // gc 의 자동 워크트리 prune 을 끈다(#3678) — `git gc --auto`(commit·fetch 뒤 저절로 돈다)는 gc.worktreePruneExpire(기본 3개월)
   //  보다 오래 index 를 안 건드린 «경로 없는» 등록을 지운다. 컨테이너에서 «경로 없음» 은 «다른 프로젝트의 살아 있는
   //  워크트리」일 수 있으므로 base 에서 영구히 끈다(T0 실측: index 4개월 묵은 A 를 B 의 gc 가 지우던 것이 never 로 멈춤).
-  //  base 에 만지는 건 이 config 키 하나뿐(워킹트리·ref 무변경 = RO 규율 유지). 워크트리들은 base 의 config 를 공유하므로
+  //  base 에 만지는 건 이 config 키와 아래의 잠금뿐(워킹트리·ref 무변경 = RO 규율 유지). 워크트리들은 base 의 config 를 공유하므로
   //  어느 워크트리에서 gc 가 돌아도 같이 막힌다. 멱등·best-effort.
   ctx.sh("git", ["-C", base, "config", "gc.worktreePruneExpire", "never"], { allowFail: true });
+  // 잠그기 전에 만든 등록도 잠근다(#6973). 주인 표시가 있거나, 프로젝트 폴더 바로 아래(project/<번호>/<이름>)에서 브랜치를 쓰는 것이다.
+  //  그 밖의 것(핀, 하네스의 임시 작업 폴더)은 만든 쪽이 스스로 지울 수 있게 둔다.
+  const root = join(base, ".git", "worktrees");
+  let ids = []; try { ids = readdirSync(root); } catch { /* 작업 폴더가 없다 */ }
+  for (const admin of ids.map((id) => join(root, id))) {
+    if (readOwner(admin) !== null || onBranch(admin) && /[\\/]projects?[\\/]\d+[\\/][^\\/]+[\\/]\.git$/.test(adminBackref(admin))) lock(admin);
+  }
   return { fetchWarning };
 }
 
@@ -692,6 +714,7 @@ function adminOf(wt) {
   if (!st.isFile()) return null;
   return readGitdirLine(f, wt);
 }
+const onBranch = (admin) => { try { return readFileSync(join(admin, "HEAD"), "utf8").startsWith("ref:"); } catch { return false; } };
 // admin → 그 admin 이 «자기 워크트리» 라고 적어 둔 gitfile 경로(`<admin>/gitdir` — 접두 없이 `<wt>/.git` 경로 한 줄). 없으면 "".
 const adminBackref = (admin) => {
   let txt; try { txt = readFileSync(join(admin, "gitdir"), "utf8"); } catch { return ""; }
@@ -710,7 +733,8 @@ function verifyOwnAdmin(wt) {
     + " 새 워크트리를 뜬 뒤(path 인자) 내 변경만 옮기세요 — 절차: 지식 'shared-worktree-hijacked-by-other-session'.";
   if (!admin) throw new Error(`워크트리 '${wt}' 의 .git 파일이 파손됐습니다(gitdir 줄 없음). ${help}`);
   if (!existsSync(admin)) {
-    throw new Error(`워크트리 '${wt}' 의 git 등록(admin '${admin}')이 사라졌습니다 — 다른 세션의 worktree prune 에 지워졌을 수 있습니다. ${help}`);
+    throw new Error(`워크트리 '${wt}' 의 git 등록(admin '${admin}')이 지워졌습니다(다른 세션의 worktree prune 등). 파일과 커밋은 그대로 있습니다.`
+      + ` 여기서 쓰던 브랜치를 branch 인자로 주고 다시 부르면 그 자리에서 되살립니다. 이름을 모르면 base 에서 git branch --sort=-committerdate 로 최근에 커밋한 브랜치를 보세요.`);
   }
   const back = adminBackref(admin);
   if (!back || !samePath(back, gitfileOf(wt))) {
@@ -719,6 +743,30 @@ function verifyOwnAdmin(wt) {
   }
   return { admin };
 }
+
+// 등록만 지워진 워크트리를 그 자리에서 되살린다(#6973). 어느 브랜치였는지는 등록과 함께 사라졌다. 짐작하면 남의 브랜치에 커밋이 얹히므로
+//  부르는 쪽이 줄 때만 한다. `.git` 은 작업 폴더 안의 파일이라 무엇이든 적혀 있을 수 있다. 이 base 의 등록 자리가 아니면 만들지 않는다.
+//  등록은 git 이 빈 임시 폴더로 만들게 해서 옮겨 온다. 원본이나 rebase 중인 폴더처럼 등록 목록만으로는 알 수 없는 곳이 그 브랜치를 쓰고 있어도
+//  git 이 거절한다. 파일은 건드리지 않는다. 색인만 그 브랜치의 끝으로 다시 만들어, 커밋하지 않은 것은 수정으로 보인다.
+function revive(ctx, base, wt, lost, branch) {
+  const no = (why) => new Error(`워크트리 '${wt}' 를 되살리지 않았습니다. ${why}`);
+  const git = (dir, ...a) => { const r = ctx.sh("git", ["-C", dir, ...a], { allowFail: true }); if (r.code !== 0) throw no(gitFail(r.stderr)); };
+  const admin = resolve(lost);
+  if (!samePath(dirname(admin), join(base, ".git", "worktrees"))) throw no(`.git 이 이 레포의 등록 자리가 아닌 '${lost}' 을 가리킵니다.`);
+  if (ctx.sh("git", ["-C", base, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { allowFail: true }).code !== 0) throw no(`'${branch}' 브랜치가 없습니다.`);
+  const temp = mkdtempSync(join(tmpdir(), "lively-revive-"));
+  let made = null;
+  try {
+    git(base, "worktree", "add", "--no-checkout", temp, branch);
+    made = adminOf(temp);
+    renameSync(made, admin); made = admin;
+    writeFileSync(join(admin, "gitdir"), `${slashed(gitfileOf(wt))}\n`);
+    git(wt, "reset", "-q");
+  } catch (e) { if (made) rmSync(made, { recursive: true, force: true }); throw e; }
+  finally { rmSync(temp, { recursive: true, force: true }); }
+}
+
+const slashed = (p) => (process.platform === "win32" ? p.replace(/\\/g, "/") : p);   // git 은 등록 파일의 경로를 / 로 읽는다
 
 // admin 을 고유 id 로 옮긴다(#3678): `<base>/.git/worktrees/<old>` → `<…>/<newId>` 로 rename 하고 gitfile 을 다시 쓴다.
 //  `git worktree move/repair` 가 하는 것과 같은 두 파일 조작이다(admin 의 gitdir 파일은 워크트리 경로를 담으므로 그대로 유효).
@@ -729,7 +777,7 @@ function relinkAdmin(wt, admin, newId) {
   const dst = join(dirname(admin), newId);
   if (existsSync(dst)) {
     const back = adminBackref(dst);
-    if (back && !provablyGone(dirname(back))) throw new Error(`admin id '${newId}' 자리를 살아 있는 워크트리('${dirname(back)}')가 쓰고 있어 옮기지 않습니다.`);
+    if (back && !provablyGone(dirname(back), dst)) throw new Error(`admin id '${newId}' 자리를 살아 있는 워크트리('${dirname(back)}')가 쓰고 있어 옮기지 않습니다.`);
     // 여기 오는 건 둘뿐 — 그 등록의 워크트리가 정말 지워졌거나(provablyGone), gitdir 파일이 없어 git 도 «gitdir file does not
     //  exist» 로 prune 대상으로 보는 껍데기다. 둘 다 git prune 이 지울 것을 이 자리에서만 지운다.
     rmSync(dst, { recursive: true, force: true });
@@ -742,7 +790,7 @@ function relinkAdmin(wt, admin, newId) {
   try {
     // ⚠ 윈도우: git 이 만든 `.git` 파일은 hidden 속성이라 'w' 로 열면 EPERM — 지우고 새로 쓴다(속성은 git 에 불필요, CI 실측).
     try { unlinkSync(gitfile); } catch { /* 없으면 그대로 */ }
-    writeFileSync(gitfile, `gitdir: ${process.platform === "win32" ? dst.replace(/\\/g, "/") : dst}\n`);
+    writeFileSync(gitfile, `gitdir: ${slashed(dst)}\n`);
   } catch (e) {
     try { writeFileSync(gitfile, prev); } catch { /* 되돌리기도 실패 — 원인 e 를 그대로 */ }
     try { renameSync(dst, admin); } catch { /* 위와 같음 */ }
@@ -786,6 +834,7 @@ export async function repoWorktree(ctx, args) {
   // ② 경로 결정 — **브랜치가 경로에 달려 있으므로**(아래) 경로가 먼저다. 마커는 한 번만 걸어 올라가 재사용한다.
   const marker = findProjectMarkerUp(ctx.cwd);
   const asked = args.path && String(args.path).trim();
+  const askedBranch = args.branch && String(args.branch).trim();
   const want = resolveWtPath(ctx.cwd, repo, asked, marker);
 
   const pid = marker?.meta.project_id ?? null;
@@ -808,13 +857,17 @@ export async function repoWorktree(ctx, args) {
   //  판정은 `.git` 의 존재다(git 이 열 수 있는지가 아니라) — gitfile 이 파손·미아가 된 워크트리도 «새로 만들 자리» 가 아니라
   //  «검증해서 알려 줄 자리» 다(그 자리엔 사람의 파일이 있다).
   if (existsSync(gitfileOf(wt)) || isGitRepo(ctx, wt)) {
+    const lost = adminOf(wt), revived = Boolean(askedBranch && lost && !existsSync(lost));
+    if (revived) revive(ctx, base, wt, lost, askedBranch);
     const { admin } = verifyOwnAdmin(wt);                       // 남의 admin 을 잇고 있으면 여기서 멈춘다(조용히 재사용 금지)
     const adminNow = admin ? relinkAdmin(wt, admin, adminId) : null; // 서버 provision 등이 basename id 로 만든 것도 고유 id 로
+    if (adminNow) lock(adminNow);
     const b = ctx.sh("git", ["-C", wt, "rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).stdout.trim();
     const stamp = readOwner(adminNow);
     const mine = isMine(stamp, who);
     if (mine) writeOwner(adminNow, { session: me, project_id: pid, branch: b || null, worktree: wt });
-    const out = { repo, worktree: wt, branch: b || null, base, admin: adminNow ? basename(adminNow) : null, note: "이미 워크트리가 있어 그대로 사용합니다." };
+    const out = { repo, worktree: wt, branch: b || null, base, admin: adminNow ? basename(adminNow) : null,
+      note: revived ? "git 등록이 지워진 워크트리를 되살렸습니다. 파일은 그대로 두었고, 커밋하지 않은 것은 git status 에 보입니다." : "이미 워크트리가 있어 그대로 사용합니다." };
     // 내 것이 아닌 자리를 그대로 쓰는 경로는 이제 하나뿐이다 — 호출자가 path 로 그 자리를 **지목**한 경우(기본 자리는
     //  위에서 비켜섰다). 지목은 존중하되 조용히 넘기지는 않는다: 여기서 커밋하면 그 세션의 브랜치에 얹힌다.
     if (!mine && stamp === null) {
@@ -853,32 +906,47 @@ export async function repoWorktree(ctx, args) {
   // ③ 진짜로 만들 때만, **표적** 스테일 등록을 턴다(#932 → #3678) — blanket prune 은 다른 컨테이너의 살아 있는 워크트리를
   //  지운다. 부모 디렉터리를 먼저 만든다: «경로 없음 + 부모 있음» 이 곧 «정말 지워졌다» 의 근거라서.
   //  **브랜치를 고르기 전에** 스테일을 가려야 한다: 사라진 워크트리의 등록도 점유로 세면 freeBranch 가 이미 죽은
-  //  wt/<repo> 를 점유중으로 보고 -2 로 건너뛰어 이름을 영영 잃는다. 반대로 **부모까지 안 보이는** 등록은 살아 있을 수
-  //  있으므로 점유로 센다(그 이름을 뺏지 않는다).
+  //  wt/<repo> 를 점유중으로 보고 -2 로 건너뛰어 이름을 영영 잃는다. 반대로 지워졌는지 알 수 없는 등록은 살아 있을 수
+  //  있으므로 점유로 센다(그 이름을 뺏지 않는다). 사람이 잠근 것도 그렇다(표적 정리가 안 지우므로 이름을 주면 add 가 죽는다).
   mkdirSync(dirname(wt), { recursive: true });
+  const here = (w) => samePath(w.path, wt);
+  const stale = (w) => !w.locked && provablyGone(w.path, (here(w) && !asked) || madeBy(base, w.path, me) ? null : base);   // 기본 자리는 이 세션의 폴더 안이라 없으면 지워진 것이다
   const regs = listWorktrees(ctx, base);
-  const live = regs.filter((w) => w.locked || !provablyGone(w.path));   // locked = 경로가 없어도 점유(표적 정리도 안 지우므로 이름을 주면 add 가 죽는다)
+  const held = regs.find(here);
+  if (held && !existsSync(wt) && !stale(held)) {
+    //  git 은 여기서 `add -f -f` 를 권한다. 그대로 하면 남의 등록이 지워진다.
+    throw new Error(`'${wt}' 는 작업 폴더로 등록되어 있지만 여기서는 보이지 않습니다. `
+      + (held.locked ? `사람이 잠가 둔 등록이라 지우지 않았습니다(잠근 까닭: ${held.locked}).` : "다른 세션이 쓰는 폴더일 수 있어 등록을 지우지 않았습니다.")
+      + " path 인자를 빼거나 다른 자리를 지정하세요.");
+  }
 
   // ④ 브랜치 기본값 — **canonical 슬롯일 때만** project/<id>: 서버 provisionProjectRepos 와 같은 자리·같은 이름이라
   //  서로 멱등이다(먼저 뜬 쪽을 뒤에 온 쪽이 그대로 재사용). 슬롯 밖(path 를 따로 준 경우)에까지 project/<id> 를
   //  걸면 그 프로젝트의 provision 이 502 로 죽는다 — **싱글턴 이름은 싱글턴 자리에만**(#932). 밖이면 이 워크트리
   //  전용 wt/<repo>[-n](점유되지 않은 첫 이름 — 슬롯 밖 워크트리끼리도 안 겹치게).
-  const branch = (args.branch && String(args.branch).trim())
-    || (isSlot ? `project/${pid}` : freeBranch(checkedOutBranches(live), `wt/${repo}`));
-  if (!BRANCH_RE.test(branch)) throw new Error(`브랜치명 형식 오류: ${branch}`);
-  clearStaleRegistrations(ctx, base, { paths: [wt], branch }, regs);
-
-  // ⑤ worktree add — 새 브랜치(origin/<ref> 최신 기준) 시도 → 같은 브랜치가 이미 있으면 attach 폴백(provision 동형).
+  //  남아 있는 기본 이름의 가지에 기준(start)에 없는 커밋이 있으면 그 이름을 쓰지 않고, 없으면 기준으로 옮겨 쓴다(#6973). 그대로 붙으면
+  //  앞 세션이 남긴 커밋이나 묵은 코드에서 시작한다. 지워진 이 자리의 폴더가 쓰던 이름이면 거기서 커밋한 것을 잇는다.
   //  ref 를 안 줬으면 레포에 등록한 기본 브랜치가 기준이다(#1723). 있는 워크트리를 돌려주는 위쪽 경로는 기준이 필요 없어 묻지 않는다.
   const { branch: refBranch, note: refNote } = await refBranchOf(ctx, base, args.ref, row);
-  let r = ctx.sh("git", ["-C", base, "worktree", "add", wt, "-b", branch, `origin/${refBranch}`], { allowFail: true });
-  if (r.code !== 0) r = ctx.sh("git", ["-C", base, "worktree", "add", wt, branch], { allowFail: true });          // 기존 브랜치 attach
-  if (r.code !== 0) r = ctx.sh("git", ["-C", base, "worktree", "add", wt, "-b", branch], { allowFail: true });     // origin/<ref> 없을 때 base HEAD
+  const start = `origin/${refBranch}`;
+  const git = (...a) => ctx.sh("git", ["-C", base, ...a], { allowFail: true });
+  const given = askedBranch || (isSlot ? `project/${pid}` : null), was = held?.branch;
+  const ahead = given ? [] : git("for-each-ref", "--format=%(refname:lstrip=2)", `--no-merged=${start}`, "refs/heads/wt").stdout.split("\n");
+  const branch = given || (was?.startsWith(`wt/${repo}`) ? was
+    : freeBranch(new Set([...checkedOutBranches(regs.filter((w) => !stale(w))).keys(), ...ahead]), `wt/${repo}`));
+  if (!BRANCH_RE.test(branch)) throw new Error(`브랜치명 형식 오류: ${branch}`);
+  clearStaleRegistrations(ctx, base, regs.filter((w) => stale(w) && (here(w) || w.branch === branch)));
+
+  // ⑤ worktree add — 새 브랜치(origin/<ref> 최신 기준) 시도 → 같은 브랜치가 이미 있으면 attach 폴백(provision 동형).
+  let r = git("worktree", "add", wt, given || ahead.includes(branch) ? "-b" : "-B", branch, start);
+  if (r.code !== 0) r = git("worktree", "add", wt, branch);          // 기존 브랜치 attach
+  if (r.code !== 0) r = git("worktree", "add", wt, "-b", branch);    // origin/<ref> 없을 때 base HEAD
   if (r.code !== 0) throw new Error(`워크트리 생성 실패(${repo}): ${gitFail(r.stderr)}${branchHeldNote(ctx, base, branch)}`);
 
   // ⑥ admin 을 고유 id 로(#3678) — git 이 지은 basename id(`<repo>`·`<repo>N`)는 프로젝트가 달라도 겹친다.
   const admin = adminOf(wt);
   const adminNow = admin ? relinkAdmin(wt, admin, adminId) : null;
+  if (adminNow) lock(adminNow);
   const stampable = Boolean(me) || (pid !== null && pid !== undefined);   // 신원 없는 호출은 표시를 남기지 않는다(writeOwner)
   const stamped = stampable && writeOwner(adminNow, { session: me, project_id: pid, branch, worktree: wt });
 
@@ -886,6 +954,7 @@ export async function repoWorktree(ctx, args) {
     note: `이 경로에서 작업하세요: ${wt} · base(${base})는 pristine 공유 원본이라 직접 작업 금지(커밋·빌드는 워크트리에서).` };
   if (asideFrom) {
     out.note += ` · 기본 자리(${asideFrom})는 ${asideReason(slot.why)} 옆자리로 비켜섰습니다.`;
+    if (slot.why === "lost") out.note += " 파일과 커밋은 그대로 있습니다. 그 폴더를 이어서 쓰려면 path 에 그 폴더를, branch 에 거기서 쓰던 브랜치를 주고 다시 부르세요.";
   }
   if (refNote) { out.ref_note = refNote; out.note += ` · ${refNote}`; }
   if (fetchWarning) out.fetch_warning = fetchWarning;   // 새 워크트리가 «받아 둔 origin» 에서 떴다 — 최신이 아닐 수 있다
@@ -955,7 +1024,7 @@ export async function repoPin(ctx, args) {
     ctx.sh("git", ["-C", base, "worktree", "remove", "--force", pin], { allowFail: true });
   }
   mkdirSync(dirname(pin), { recursive: true });
-  clearStaleRegistrations(ctx, base, { paths: [pin] }); // #932 — 핀 디렉터리가 외부에서 지워졌으면 등록만 남아 이 경로의 add 를 막는다(그 등록만, #3678)
+  clearStaleRegistrations(ctx, base, stalePin(ctx, base, pin)); // #932 — 핀 디렉터리가 외부에서 지워졌으면 등록만 남아 이 경로의 add 를 막는다(그 등록만, #3678)
   const r = ctx.sh("git", ["-C", base, "worktree", "add", "--detach", pin, target], { allowFail: true });
   if (r.code !== 0) throw new Error(`핀 생성 실패(${repo}@${target}): ${gitFail(r.stderr)}`);
   const committed = ctx.sh("git", ["-C", pin, "log", "-1", "--format=%ci"], { allowFail: true }).stdout.trim() || null;
@@ -985,7 +1054,7 @@ export async function repoPinRemove(ctx, args) {
     pin = pinPathOf(ctx, repo, null, sha);
   }
   const r = ctx.sh("git", ["-C", base, "worktree", "remove", "--force", pin], { allowFail: true });
-  clearStaleRegistrations(ctx, base, { paths: [pin] }); // 디렉터리는 이미 없고 등록만 남은 경우 — 그 등록만(#3678: blanket prune 금지)
+  clearStaleRegistrations(ctx, base, stalePin(ctx, base, pin)); // 디렉터리는 이미 없고 등록만 남은 경우 — 그 등록만(#3678: blanket prune 금지)
   if (r.code !== 0) return { removed: null, note: `핀이 이미 없거나 제거 실패(무해): ${gitFail(r.stderr)}${why}` };
   return { removed: pin };
 }
@@ -995,8 +1064,21 @@ export function repoWorktreeRemove(ctx, args) {
   const repo = String(args.repo || "").trim();
   if (!REPO_NAME_RE.test(repo)) throw new Error(`레포 이름 형식 오류(영숫자.-_): ${repo}`);
   const base = join(reposDir(), repo);
-  const wt = resolveWtPath(ctx.cwd, repo, args.path && String(args.path).trim());
-  const r = ctx.sh("git", ["-C", base, "worktree", "remove", ...(args.force ? ["--force"] : []), wt], { allowFail: true });
+  const asked = args.path && String(args.path).trim();
+  const wt = resolveWtPath(ctx.cwd, repo, asked);
+  if (!existsSync(wt) && !provablyGone(wt, asked && !madeBy(base, wt, sessionKey()) ? base : null) && listWorktrees(ctx, base).some((w) => samePath(w.path, wt))) {
+    throw new Error(`'${wt}' 는 여기서 보이지 않습니다. 다른 세션이 쓰는 폴더일 수 있어 등록을 지우지 않았습니다. 그 폴더가 보이는 세션에서 지우세요.`
+      + ` 그 폴더를 쓰던 세션이 끝난 것이 확실하면 git -C '${base}' worktree unlock '${wt}' 와 git -C '${base}' worktree remove '${wt}' 를 차례로 실행하세요.`);
+  }
+  // 우리가 건 잠금만 푼다. 사람이 잠근 것은 git 이 거절하면서 그 사람이 적은 까닭을 보여 준다. 지우지 못했으면 다시 잠근다.
+  const git = (...a) => ctx.sh("git", ["-C", base, "worktree", ...a, wt], { allowFail: true });
+  const remove = () => git("remove", ...(args.force ? ["--force"] : []));
+  let r = remove();
+  if (r.code !== 0 && lockedByUs(r.stderr)) {
+    git("unlock");
+    r = remove();
+    if (r.code !== 0) git("lock", "--reason", LOCK);
+  }
   if (r.code !== 0) throw new Error(`워크트리 제거 실패: ${gitFail(r.stderr)}`);
   return { removed: wt };
 }

@@ -36,6 +36,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 import path from "node:path";
 import fsp from "node:fs/promises";
+import { LOCK, lockedByUs } from "./repo-worktree-core.mjs";
 
 // 알려진 파생물 — 이 이름이면서 **gitignored 일 때만** 회수한다(둘 다 필요).
 //  이름만으로는 절대 지우지 않으므로, 여기 있는 이름이 소스 디렉터리인 레포라도 안전하다(그러면 gitignored 가 아니다).
@@ -469,7 +470,13 @@ async function applyReclaim(plan, opts = {}) {
     } else if (!opts.repoRoot) {
       worktreeSkippedReason = "베이스 레포 경로를 몰라 워크트리를 제거하지 못했습니다";
     } else {
-      const r = await git(["worktree", "remove", plan.worktree], opts.repoRoot);
+      const wt = (...args) => git(["worktree", ...args, plan.worktree], opts.repoRoot);
+      let r = await wt("remove");
+      if (!r.ok && lockedByUs(r.out)) {          // #6973 — 우리가 건 잠금만 푼다. 그래도 지우지 못하면 다시 잠근다.
+        await wt("unlock");
+        r = await wt("remove");
+        if (!r.ok) await wt("lock", "--reason", LOCK);
+      }
       if (r.ok) {
         worktreeRemoved = true;
         await dropProvisionedEntry(plan.worktree);   // 마커가 죽은 경로를 가리키지 않도록(#918)

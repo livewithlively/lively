@@ -16,6 +16,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { sameVolume } from "../agent-runtime/file-digest.js";
 import { fileUnit, LOOSE, OPEN_MAX, repoUnit, vectorOf, type Seen } from "../agent-runtime/folder-versions.js";
+import { lockArgs, provablyGone } from "../project/worktree-lock.js";
 import { findGit } from "../util/find-git.js";
 import { isGeneratedAgentsMd, sameRules } from "../v6/agents-md-rules.js";
 
@@ -1117,11 +1118,12 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
         if (p) plans.push(p);
       } catch (e) { if (e instanceof WorkspacePackError && e.code==="missing-base") lacking??=e; else throw e; }
     }
-    // 저쪽에서 없앤 워크트리는 합의한 판 그대로이고 여기에만 있는 파일이 없을 때만 걷는다. 커밋은 공유 클론의 가지에 남는다.
+    // 저쪽에서 없앤 워크트리는 합의한 판 그대로이고 여기에만 있는 파일이 없을 때만 걷는다. 사람이 잠근 것은 두고, 되살릴 때 우리가 잠근 것은 걷는다.
+    // 커밋은 공유 클론의 가지에 남는다.
     for (const b of agreedRepos) {
       const c=cur.repos.get(b.path);
       if (!c || m.repos.some(r=>r.path===b.path) || [...reused.values()].includes(b.path)) continue;
-      if (state(c)===state(b) && c.repo.git!==c.repo.common && !c.sole && !await stat(join(c.repo.git,"locked"))) drops.push(c);
+      if (state(c)===state(b) && c.repo.git!==c.repo.common && !c.sole && !await pinned(c.repo.git)) drops.push(c);
       else (o.aside===undefined ? conflicts : kept).add(b.path);
     }
     // 원래 저장소와 같은 곳에 붙었을 때만 그 가지가 원래 저장소에서 보인다.
@@ -1181,7 +1183,7 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       for (const d of empty) if (await vanishes(root,d,NONE).catch(()=>false)) await clearFolders(at(d));
       for (const c of drops) {
         await move(c.repo.dir,join(stage,hex()));
-        await c.repo.user(["worktree","remove","--force",c.repo.dir],{cwd:c.repo.common,env:{GIT_DIR:c.repo.common}});
+        await c.repo.user(["worktree","remove","--force","--force",c.repo.dir],{cwd:c.repo.common,env:{GIT_DIR:c.repo.common}});
         removed++;
       }
       for (const p of plans) {
@@ -1238,6 +1240,12 @@ async function equals(repo:Repo,path:string,to:string):Promise<boolean> {
   return (await repo.mine(["hash-object","--",path])).trim()===id || (await repo.mine(["hash-object","--no-filters","--",path])).trim()===id;
 }
 
+// 사람이 잠가 둔 워크트리인가. 우리가 잠근 것(project/worktree-lock.ts)은 아니다.
+async function pinned(admin:string):Promise<boolean> {
+  const why=await readFile(join(admin,"locked"),"utf8").catch((e:unknown)=>{ if (absent(e)) return null; throw e; });
+  return why!==null && !why.startsWith("lively:");
+}
+
 // 가지를 옮겨도 되는가. 다른 작업 폴더가 쓰고 있거나, 옮기면 어디에서도 닿지 않게 되는 커밋이 있으면 안 된다.
 async function branchFree(repo:Repo,r:PackedRepo,c:Captured|undefined,dir:string,agreed:PackedRepo|undefined):Promise<boolean> {
   const ref="refs/heads/"+r.branch, here=c?.branch===r.branch;
@@ -1246,9 +1254,8 @@ async function branchFree(repo:Repo,r:PackedRepo,c:Captured|undefined,dir:string
   for (const l of lines(await repo.user(["worktree","list","--porcelain"]))) {
     if (l.startsWith("worktree ")) place=l.slice(9);
     if (l!=="branch "+ref) continue;
-    // 폴더만 사라진 등록은 쓰는 사람이 없다. 상위 폴더까지 안 보이면 다른 곳에서 살아 있을 수 있다.
-    const real=await realpath(place).catch(()=>null);
-    if (real!==dir && (real!==null || !await stat(dirname(place)))) return false;
+    // 폴더만 지워진 등록은 쓰는 사람이 없다. 지워졌는지 알 수 없으면 다른 곳에서 살아 있을 수 있다.
+    if (await realpath(place).catch(()=>null)!==dir && !provablyGone(place,repo.common)) return false;
   }
   if (here) return true;
   const refs=lines(await repo.user(["for-each-ref","--format=%(objectname) %(refname)",ref,"refs/remotes/origin"])).map(l=>l.split(" "));
@@ -1303,6 +1310,8 @@ async function install(p:RepoPlan,place:string,stage:string,scratch:string,guard
     await repo.user(["worktree","add","--no-checkout","--detach","--force","--force",dir,p.start]);
     repo=await openRepo(scratch,dir,r.path);
   }
+  // 이미 잠겨 있거나 워크트리가 아닌 저장소면 git이 거절한다. 그대로 둔다.
+  if (!p.alone) await repo.user(lockArgs(dir)).catch(()=>{ /* 잠그지 못해도 되살리기는 끝낸다 */ });
   const put=p.changes.filter(d=>d.to).map(d=>d.path);
   if (put.length) {
     const tree=join(stage,hex()), env={GIT_INDEX_FILE:join(repo.own,"restore"),GIT_WORK_TREE:tree};

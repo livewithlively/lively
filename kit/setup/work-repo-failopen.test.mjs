@@ -12,8 +12,11 @@
 //   E5 부분 실패 — 나머지는 준비됨                    E12 통지: 마커/실패키 부재 → 침묵
 //   E6 --require-repo → 즉시 실패                     E13 통지: 마커 파손 → 침묵(예외 없음)
 //   E7 성공 실행이 실패 기록 제거 + 남의 키 보존      E14 통지: 하위 폴더에서 상위 마커 탐색
+//   E15 만든 워크트리의 등록을 잠근다(#6973) — 폴더가 지워지면 다시 만들고, 사람이 잠근 것은 두고 실패를 남긴다
+//   E16 빈 폴더로 보이는 남의 자리는 지워진 것으로 보지 않는다(#6973)
 import { repoStatusNotice } from "../hooks/session-preload.mjs";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { LOCK } from "../cli/repo-worktree-core.mjs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
@@ -55,8 +58,8 @@ function newHome() {
 // work.mjs 1회 실행 — 하네스는 띄우지 않는다(--no-launch = 준비 단계까지). pathPrefix 로 git 스텁 주입 가능.
 //  ⚠ 반드시 비동기 spawn — spawnSync 로 돌리면 이 프로세스의 이벤트루프가 멈춰 위 게이트웨이 스텁이 응답을 못 하고
 //   work.mjs 가 매니페스트를 기다리며 영영 멈춘다(교착).
-function runWork(home, extra, pathPrefix) {
-  const env = { ...process.env, HOME: home, USERPROFILE: home, LIVELY_GATEWAY_URL: GW, LIVELY_TOKEN: "test-token" };
+function runWork(home, extra, pathPrefix, more = {}) {
+  const env = { ...process.env, HOME: home, USERPROFILE: home, LIVELY_GATEWAY_URL: GW, LIVELY_TOKEN: "test-token", ...more };
   if (pathPrefix) env.PATH = pathWith(pathPrefix);
   return new Promise((resolve) => {
     const c = spawn(process.execPath, [WORK, PID, "--no-launch", ...extra], { env });
@@ -137,6 +140,43 @@ await run("E4 worktree 점유 → fail-open + 점유 안내", async () => {
   check("E4 안내가 '한 브랜치 두 워크트리'를 지목", /워크트리/.test((f[0] || {}).hint || ""), JSON.stringify(f[0]));
   check("E4 기대경로 = 프로젝트 폴더 아래 자리", (f[0] || {}).expect === join(projDir(home), "base-repo"), JSON.stringify(f[0]));
 });
+
+// ══════════════════════════════════════════════════════════════════════════
+// E15 — 등록을 잠근다. 원본을 함께 쓰는 다른 자리에서 git worktree prune 을 쳐도 지워지지 않아야 한다(#6973)
+await run("E15 만든 워크트리의 등록을 잠근다", async () => {
+  const home = newHome(), base = initRepo(join(home, "base-repo"), true), wt = join(projDir(home), "base-repo");
+  const g = (...a) => execFileSync("git", a, { cwd: base, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const lockOf = () => { try { return readFileSync(join(g("-C", wt, "rev-parse", "--absolute-git-dir"), "locked"), "utf8").trim(); } catch { return null; } };
+  const go = () => runWork(home, ["--repos", b64([{ name: "base-repo", path: base, worktree: true }])]);
+  await go();
+  check("E15 새로 만들면 잠근다(글은 도구와 같다)", lockOf() === LOCK, String(lockOf()));
+  if (lockOf()) g("worktree", "unlock", wt);
+  await go();
+  check("E15 다시 쓸 때 잠근다", lockOf() === LOCK, String(lockOf()));
+  rmSync(wt, { recursive: true, force: true });
+  await go();
+  check("E15 폴더가 지워졌으면 다시 만든다(#932)", existsSync(join(wt, "f.txt")) && failedOf(home).length === 0, JSON.stringify(failedOf(home)));
+  if (lockOf()) g("worktree", "unlock", wt);
+  g("worktree", "lock", "--reason", "usb disk", wt);
+  rmSync(wt, { recursive: true, force: true });
+  await go();
+  check("E15 사람이 잠근 것은 지우지 않는다", !existsSync(wt) && failedOf(home).length === 1 && g("worktree", "list", "--porcelain").includes("usb disk"), JSON.stringify(failedOf(home)));
+});
+
+// ══════════════════════════════════════════════════════════════════════════
+// E16 — 컨테이너는 이미지의 바닥(/)을 함께 써서 다른 세션의 프로젝트 폴더가 빈 폴더로 보인다. 원본은 붙여 준 디스크에 있다(#6973)
+const dev = (p) => { try { return statSync(p).dev; } catch { return null; } };
+if (process.platform === "linux" && dev("/dev/shm") !== null && dev("/dev/shm") !== dev("/") && dev(tmpdir()) === dev("/")) {
+  await run("E16 빈 폴더로 보이는 남의 자리", async () => {
+    const disk = mkdtempSync("/dev/shm/wf-disk-"); trash.push(disk);
+    const home = newHome(), base = initRepo(join(disk, "base-repo"), true), theirs = join(tmp("wf-theirs-"), "base-repo");
+    const g = (...a) => execFileSync("git", a, { cwd: base, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    g("worktree", "add", theirs, "-b", `project/${PID}`); rmSync(theirs, { recursive: true });
+    const { code, out } = await runWork(home, ["--repos", b64([{ name: "base-repo", path: base, worktree: true }])], null, { TEMP: disk }), list = g("worktree", "list", "--porcelain");   // 러너는 임시 폴더 밖의 git 을 막는다
+    check("E16 남의 등록을 지우지 않는다", list.includes(theirs), list);
+    check("E16 실패를 남긴다", failedOf(home).length === 1, `code=${code} ${out}`);
+  });
+} else console.log("-- E16 건너뜀: 디스크가 둘인 리눅스가 아닙니다");
 
 // ══════════════════════════════════════════════════════════════════════════
 // E5 — 부분 실패: 하나가 실패해도 나머지는 준비된다
