@@ -29,7 +29,7 @@
 //
 // 최초 마이그레이션 vs 증분:
 //   · conversations.history 는 채널마다 커서를 끝까지 따라간다 — 랭킹·일 단위 필터가 없다. 단 채널 하나에 한 run 이
-//     HISTORY_PAGE_MAX 페이지(10만 건)를 넘기면 그보다 오래된 부분은 읽지 않는다(아래 상수 주석 — 경고를 남긴다).
+//     HISTORY_MSG_MAX(10만 건)를 넘기면 그보다 오래된 부분은 읽지 않는다(아래 상수 주석 — 경고를 남긴다).
 //   · backfill({since}) — since 있으면 그 뒤만(증분, 스레드는 THREAD_LOOKBACK 만큼 거슬러 새 답글 확인).
 //     없으면 backfill_since(설정) 또는 채널 개설일부터. run-sync 가 max(occurred_at)로 커서 전진.
 //   · THREAD_LOOKBACK 보다 오래된 스레드의 새 답글·편집은 증분이 못 본다 — 셀프호스트는 주 1회 full 스윕
@@ -42,6 +42,7 @@
 
 import { Readable } from "node:stream";
 import type { Connector, RawItem, BackfillOpts, ConnectorUser } from "./types.js";
+import type { SweepProgress } from "./sweep-progress.js";
 import { NotConnected, resolveConnectorConfig } from "./config.js";
 import { ooxmlKindFromMime, extractOoxml, printableRatio, type OoxmlKind } from "./ooxml.js";
 
@@ -70,10 +71,15 @@ const CHANNEL_LIST_LIMIT = 200; // users.conversations 페이지 크기.
 //  이 창보다 오래된 스레드의 새 답글은 full 스윕(collector-<id>-full — 셀프호스트 주 1회, collectors.ts fullSweepOf)이 치유한다 — search 모드가
 //  편집(edited)을 치유하는 것과 같은 구조.
 const THREAD_LOOKBACK_MS = 30 * DAY_MS;
-// 채널 하나에서 history 페이지를 무한히 넘기지 않기 위한 백스톱(200 * 500 = 10만 건).
-//  ⚠ history 는 최신부터 거꾸로 읽고 커서는 관측 최대시각으로 전진하므로, 여기서 멈춘 채널의 **더 오래된 부분은 다음 run 도
-//   읽지 않는다**(채널별 이어 읽기 커서가 없다). 그런 채널은 backfill_since 로 범위를 좁히거나 제외 채널에 넣는다.
-const HISTORY_PAGE_MAX = 500;
+// 채널 하나에서 history 를 무한히 넘기지 않기 위한 백스톱 — **받은 글 수**로 센다(#6921). 페이지로 세면 슬랙이 한 번에 15건만
+//  주는 앱(마켓플레이스 미등록)에서 500페이지가 7,500건이 되어, 그보다 오래된 글을 10만 건 한도인 줄 알고 버린다.
+//  ⚠ history 는 최신부터 거꾸로 읽으므로 여기서 멈춘 채널의 **더 오래된 부분은 다음 run 도 읽지 않는다**.
+//   그런 채널은 backfill_since 로 범위를 좁히거나 제외 채널에 넣는다.
+const HISTORY_MSG_MAX = 100_000;
+const HISTORY_PAGE_MAX = 20_000; // 빈 페이지가 끝없이 오는 경우만 막는다.
+// 첫 수집을 이어 읽을 때, 끝낸 지 이만큼 지난 채널은 그 사이 올라온 새 글만 먼저 받는다(#6921) — 며칠 걸리는 첫 수집 동안
+//  앞서 읽은 채널이 멈춰 보이지 않게. 옛 스레드의 새 답글은 첫 수집이 끝난 뒤 증분이 받는다(커서가 처음 시작한 때로 간다).
+const DONE_REFRESH_MS = 6 * 3_600_000;
 // 파일 수집(files.list) 파라미터.
 const FILE_INCR_LOOKBACK_MS = 2 * DAY_MS; // 증분 시 파일 ts_from 을 커서보다 넉넉히 당김 — 단일 커서가 메시지에
 //  끌려 앞서갈 때 그 사이 업로드된 파일 스트래글러 유실 방지(멱등 upsert 라 재수집 무해). full 스윕(셀프호스트 주 1회)이 최종 백스톱.
@@ -912,6 +918,8 @@ async function* sweepChannel(
   base: SweepBase,
   sinceMs: number | undefined,
   floorMs: number,
+  /** 전량 수집의 이어 읽기 — latest 부터 과거로 읽고, 한 페이지를 마칠 때마다 onPage 로 «여기까지» 를 알린다. */
+  resume?: { latest?: string; onPage: (oldestTs: string) => Promise<void> },
 ): AsyncGenerator<RawItem> {
   const scanFromMs = channelScanFromMs(floorMs, sinceMs);
   const oldest = Number.isFinite(scanFromMs) && scanFromMs > 0 ? (scanFromMs / 1000).toFixed(6) : undefined;
@@ -933,13 +941,19 @@ async function* sweepChannel(
   let page = 0;
   let msgs = 0;
   let threads = 0;
+  let seen = 0;
+  const latest = resume?.latest;
   const label = ch.name ?? ch.id;
   for (;;) {
     const r = await slackCall<HistoryResp>("conversations.history", token, {
-      channel: ch.id, limit: HISTORY_LIMIT, oldest, cursor, inclusive: true,
+      channel: ch.id, limit: HISTORY_LIMIT, oldest, latest, cursor, inclusive: true,
     });
+    seen += r.messages?.length ?? 0;
+    let oldestSeen: string | undefined;
     for (const msg of r.messages ?? []) {
       if (!msg?.ts) continue;
+      oldestSeen = msg.ts;
+      if (msg.ts === latest) continue; // 끊기기 전에 이미 담은 글(경계 포함 조회라 한 번 더 온다)
       if (isCollectableMessage(msg)) { yield toRawItem(msg, ctx); msgs++; }
       // 스레드 답글 — history 는 부모만 준다. 변경된 스레드만 열어본다(threadNeedsReplies).
       if (threadNeedsReplies(msg, sinceMs)) {
@@ -958,9 +972,10 @@ async function* sweepChannel(
     }
     cursor = r.response_metadata?.next_cursor;
     console.log(`slack #${label}: ${++page}페이지 완료 (메시지 ${msgs}건, 스레드 ${threads}개)${cursor ? "" : " — 채널 끝"}`);
-    if (!cursor || page >= HISTORY_PAGE_MAX) {
+    if (cursor && oldestSeen) await resume?.onPage(oldestSeen);
+    if (!cursor || seen >= HISTORY_MSG_MAX || page >= HISTORY_PAGE_MAX) {
       if (cursor) {
-        console.warn(`slack history 페이지 백스톱: #${label} 가 ${HISTORY_PAGE_MAX} 페이지(${HISTORY_PAGE_MAX * HISTORY_LIMIT}건)를 넘었습니다 — 그보다 오래된 메시지는 읽지 않았습니다(다음 run 도 이어 읽지 않음). 이 채널은 '최초 수집 시작일' 로 범위를 좁히거나 '제외 채널' 에 넣으세요`);
+        console.warn(`slack history 백스톱: #${label} 에서 ${seen}건을 읽고 멈췄습니다(한 채널 ${HISTORY_MSG_MAX}건까지) — 그보다 오래된 메시지는 읽지 않았습니다(다음 run 도 이어 읽지 않음). 이 채널은 '최초 수집 시작일' 로 범위를 좁히거나 '제외 채널' 에 넣으세요`);
       }
       break;
     }
@@ -1008,6 +1023,7 @@ export async function* historyBackfill(
   sinceMs: number | undefined,
   kind: "bot" | "user",
   prefetched?: { meta: WorkspaceMeta; channels: SlackConversation[] },
+  progress?: SweepProgress,
 ): AsyncGenerator<RawItem> {
   const { instance, teamDomain } = prefetched?.meta ?? await loadWorkspaceMeta(token);
   const userMap = await loadUserMap(token);
@@ -1040,13 +1056,30 @@ export async function* historyBackfill(
       : `'대상 채널' 에 적은 채널을 공개 채널에서 찾지 못했습니다 — 채널명 오타이거나 비공개 채널입니다(비공개 채널은 봇을 /invite 해 봇 수집기로 모읍니다 · 공개 채널: ${all.length}개)`);
   }
 
+  //  전량 수집만 이어 읽는다(#6921). 단위 이름에 워크스페이스와 시작일을 넣는다 — 다른 워크스페이스로 다시 연결했거나
+  //   시작일을 앞당긴 뒤의 수집이 «이미 읽었다» 로 건너뛰지 않게.
+  const sweep = sinceMs === undefined ? progress : undefined;
+  const keyOf = (c: SlackConversation): string => `${instance}/${c.id}@${floorMs}`;
+  if (sweep) {
+    const finished = targets.filter((c) => sweep.doneAt(keyOf(c)) !== null).length;
+    if (finished || targets.some((c) => sweep.resumeAt(keyOf(c)))) console.log(`slack ${mode}: 끊긴 첫 수집을 이어 읽습니다 — 채널 ${targets.length}개 중 ${finished}개는 이미 읽었습니다`);
+  }
+
   const failures: string[] = [];
   let done = 0;
   for (const ch of targets) {
     const label = ch.name ?? ch.id;
-    console.log(`slack ${mode}: [${++done}/${targets.length}] #${label} 시작${ch.is_private ? " (비공개)" : ""}`);
+    const at = `[${++done}/${targets.length}] #${label}`;
+    const key = keyOf(ch);
+    const startedMs = Date.now();
+    const doneAt = sweep?.doneAt(key) ?? null;
+    if (doneAt !== null && startedMs - doneAt < DONE_REFRESH_MS) continue;
+    const latest = sweep?.resumeAt(key);
+    console.log(`slack ${mode}: ${at} ${doneAt !== null ? "새 글만 확인" : latest ? "이어 읽기" : "시작"}${ch.is_private ? " (비공개)" : ""}`);
     try {
-      yield* sweepChannel(token, ch, base, sinceMs, floorMs);
+      if (doneAt !== null) yield* sweepChannel(token, ch, base, doneAt, Math.max(floorMs, doneAt));
+      else yield* sweepChannel(token, ch, base, sinceMs, floorMs, sweep && { latest, onPage: (ts) => sweep.page(key, ts) });
+      await sweep?.done(key, startedMs);
     } catch (err) {
       const msg = (err as Error).message;
       //  토큰 전체가 막힌 오류는 채널마다 되풀이하지 않는다 — 같은 실패를 채널 수만큼 부르고 안내도 그만큼 쌓인다(#5040).
@@ -1190,7 +1223,7 @@ export const slackConnector: Connector = {
           "Bot Token 이 봇 토큰(xoxb-) 형식이 아닙니다 — OAuth & Permissions 의 'Bot User OAuth Token' 을 저장하세요(유저 토큰 xoxp- 는 위 User Token 칸입니다).",
         );
       }
-      yield* historyBackfill(botToken, cfg, sinceMs, "bot");
+      yield* historyBackfill(botToken, cfg, sinceMs, "bot", undefined, opts?.sweep);
       return;
     }
     if (!isSlackUserToken(token)) {
@@ -1202,7 +1235,7 @@ export const slackConnector: Connector = {
     // ── 유저 토큰: 공개채널 기록 스윕이 기본이다(#5040). 검색 스윕은 그 권한만 가진 옛 토큰 호환으로 남는다. ──
     const decided = await decideUserSweep(token);
     if (decided.sweep === "history") {
-      yield* historyBackfill(token, cfg, sinceMs, "user", decided);
+      yield* historyBackfill(token, cfg, sinceMs, "user", decided, opts?.sweep);
       return;
     }
 
