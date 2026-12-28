@@ -389,6 +389,22 @@ test("공용 클론에서 등록이 지워진 작업 폴더가 있어도 나머�
   const done=await w.apply(a,back,q,{aside:"따로"}); assert.deepEqual([done.conflicts,done.aside,done.placed,await read(a.root,"따로/repo/n.txt")],[[],["repo/"],true,"3"]); assert.deepEqual(await listing(ra,{stamps:true}),was);
 });
 
+test("HEAD가 깨졌거나 읽을 권한이 없는 저장소도 그것만 두고 간다. 읽다 난 다른 오류면 저장소를 뺀 판을 남기지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), r=await w.worktree(a), head=join((await git(r,"rev-parse","--absolute-git-dir")).trim(),"HEAD"), was=await readFile(head); await w.worktree(a,"other","project/2");
+  const left=async()=>(await w.pack(a)).manifest.skipped.filter(s=>s.unreadable).map(s=>s.path);
+  for (const bad of ["","x\n"]) { await writeFile(head,bad); assert.deepEqual(await left(),["repo"],JSON.stringify(bad)); } await writeFile(head,was);
+  if (process.platform!=="win32" && process.getuid!()!==0) { const admin=join(head,".."); await chmod(admin,0); try { assert.deepEqual(await left(),["repo"]); } finally { await chmod(admin,0o755); } }
+  assert.deepEqual(await left(),[]); await rm(head); await mkdir(head); await assert.rejects(w.pack(a),(e:unknown)=>(e as NodeJS.ErrnoException).code==="EISDIR");
+});
+
+test("한 클론에서 뜬 워크트리가 여럿이면 원격 가지는 한 번만 읽고, 저마다 올리지 않은 커밋만 묶는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), names=["그대로","올림","안 올림","더 올림"], seed=await rev(a.base), heads:string[]=[];
+  for (const [i,n] of names.entries()) { const r=await w.worktree(a,n,"project/"+(i+1)); if (i) { await put(r,{[n]:"1\n"}); await commit(r,n); } heads.push(await rev(r)); if (i===1 || i===3) await git(r,"push","-q","origin","HEAD:refs/heads/올린-"+i); if (i===3) { await put(r,{"또":"1\n"}); await commit(r,"또"); } }
+  let read=0; const p=await tapped((op,args)=>{ if (op==="spawn" && args[1].includes("for-each-ref") && String(args[2].cwd).startsWith(a.root)) read++; },()=>w.pack(a)), of=(n:string)=>{ const r=p.manifest.repos.find(x=>x.path===n)!; return [r.needs,!!r.bundle]; };
+  assert.deepEqual([read,...names.map(of)],[1,[[seed],false],[[heads[1]],false],[[seed],true],[[heads[3]],true]]);
+  await git(b.base,"fetch","-q","origin"); await w.move(p,b); for (const n of names) assert.deepEqual(await view(join(b.root,n)),await view(join(a.root,n)));
+});
+
 test("캐시가 있으면 바뀐 파일만 다시 읽는다",async t=>{
   const w=await world(t), a=await w.machine("a"), cache:HashCache=new Map(), file=join(a.root,"d1/f1");
   await put(a.root,Object.fromEntries(Array.from({length:40},(_,i)=>["d"+i%4+"/f"+i,"내용"+i]))); await utimes(file,1000,1000);

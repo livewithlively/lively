@@ -24,6 +24,8 @@ async function entry(b:Buffer,file:string):Promise<number> {
   let at=b.indexOf(want); while (at>0 && b.readUInt32BE(at+20)!==low(st.ino)) at=b.indexOf(want,at+1);
   assert.ok(at>0,file); return at;
 }
+/** 같은 초 안에서 by만큼 어긋난 나노초. */
+const apart=(ns:number,by:number)=>ns<500e6 ? ns+by : ns-by;
 const shift=(b:Buffer,at:number)=>{ b.writeUInt32BE((b.readUInt32BE(at+20)^0x5a5a5a5a)>>>0,at+20); };
 /** 저장소 하나와, 컨테이너가 새로 뜬 것처럼 번호만 모두 달라진 색인. */
 async function moved(dir:string,format:Format="sha1",...after:string[][]) {
@@ -59,9 +61,19 @@ test("바뀐 때, 고친 때, 크기 가운데 하나라도 다른 파일은 그
   await put(d,{"ff":"내용 FF","잠깐":"내용 FFF","ffff":"더 긴 내용이다","fffff":null}); await utimes(join(d,"ff"),old.atime,old.mtime);
   await rename(join(d,"잠깐"),join(d,"fff")); await put(d,{"dir/a":"내용 dir/a"});
   // 같은 초 안에 바뀐 것은 나노초만 다르다. git은 초까지만 견주므로 번호를 맞추면 알아채지 못한다.
-  for (const [n,column] of [["run.sh",4],["dir/b",12]] as const) { const p=m.at.get(n)!+column; for (const b of [m.was,m.shifted]) b.writeUInt32BE(b.readUInt32BE(p)^1,p); changed.push(n); }
+  for (const [n,column] of [["run.sh",4],["dir/b",12]] as const) { const p=m.at.get(n)!+column; for (const b of [m.was,m.shifted]) b.writeUInt32BE(apart(b.readUInt32BE(p),150e6),p); changed.push(n); }
   const want=Buffer.from(m.was); for (const n of changed) shift(want,m.at.get(n)!);
   assert.ok((await m.fix()).equals(reseal(want,"sha1")));
+});
+
+test("다른 컨테이너가 적은 색인이면 때가 0.1초까지 어긋난 것도 같은 파일로 보고, 번호가 맞는 파일이 있는 보통의 색인이면 보지 않는다",{skip},async t=>{
+  // 파일을 만든 컨테이너가 본 때와 그 뒤의 컨테이너가 보는 때는 몇 ms씩 다르다. 그보다 크게 어긋났으면 다른 파일이다.
+  const d=await dir(t), m=await moved(d), off={"ff":30e6,"run.sh":30e6,"fff":150e6}, put4=(to:Buffer,from:Buffer,n:string)=>{ for (const c of [4,12,20]) { const p=m.at.get(n)!+c; to.writeUInt32BE(from.readUInt32BE(p),p); } };
+  for (const [n,by] of Object.entries(off)) for (const c of [4,12]) { const p=m.at.get(n)!+c; m.shifted.writeUInt32BE(apart(m.shifted.readUInt32BE(p),by),p); }
+  shift(m.shifted,await entry(m.was,join(d,".gitignore"))); const want=Buffer.from(m.was); put4(want,m.shifted,"fff"); assert.ok((await m.fix()).equals(reseal(want,"sha1")),"조금 어긋난 때까지 지금 것으로 맞춘다");
+  // 번호가 맞는 파일이 많다. 번호가 다르면 같은 때에 바꿔 넣은 것일 수 있다.
+  for (const n of NAMES.slice(5)) if (!(n in off)) shift(m.shifted,m.at.get(n)!);
+  for (const n of ["ff","run.sh"]) put4(want,m.shifted,n); assert.ok((await m.fix()).equals(reseal(want,"sha1")));
 });
 
 test("모르는 꼴의 색인은 고치지 않는다",{skip},async t=>{
