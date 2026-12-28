@@ -7,6 +7,7 @@
 `org_connect_status` 의 `zotero` 줄을 본다. Zotero 의 길은 개인 토큰(`token`) 하나다(여기서 토큰은 API 키다) — 그 길의 `state` 마다:
 - `connect` → «연결»부터 · `set_scope` → «모을 범위»부터 · `collecting` → «확인»만 하고, 범위 · 종류를 바꾸려면 말해 달라고 한 줄 알린다.
 - `ask_admin` → 키는 넣었지만 이 사람은 수집을 켤 수 없다(워크스페이스 관리 권한이 없다) — 관리자에게 이 사람 권한을 부탁하게 한다. AI 가 이 사람의 Zotero 를 직접 읽는 것(아래 «AI 가 바로 읽기»)은 키만으로 된다.
+- `reconnect`(개인 토큰 길) → 저장한 토큰이 연결로 세지지 않는다. `token_check` 가 `rejected` 면 조테로가 그 토큰을 거절한 것이니 `token_note` 를 전하고 새 토큰을 만들어 넣는다. `unchecked` 면 토큰은 그대로 두고 `me_credential_verify { kind:"zotero_token" }` 로 다시 확인한다. 둘 다 연결됐다고 말하지 않는다.
 - 상태를 더 자세히 볼 때는 `org_zotero_collect` 다(내 연결 `me_connected` · 켜짐 `enabled` · 범위·종류 `scope` · 마지막 실행 `last_run` · 수집기 `collector_id`). 이 도구는 **부른 사람의** 수집기를 보여 준다.
 
 ## 연결 — API 키

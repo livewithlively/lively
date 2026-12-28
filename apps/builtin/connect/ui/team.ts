@@ -66,7 +66,7 @@ export const TEAM_UI_COPY = {
   chLoading: '채널 목록을 불러오는 중이에요', chFail: '채널 목록을 불러오지 못했습니다.', chRetry: '다시 불러오기', chSaveFail: '고른 채널을 저장하지 못했습니다. [계속]을 다시 누르세요.', chSkip: '건너뛰기',
   tlT: '리브가 쓸 도구를 골라 주세요', tlS: '고른 도구를 이 창에서 바로 연결해요.', tlFind: '도구 검색', tlNone: '찾는 도구가 없어요.', tlGo: '연결하기', tlSkip: '건너뛰기', tlFail: '도구 연결을 시작하지 못했습니다. [연결하기]를 다시 누르거나 [건너뛰기]를 누르세요.', tlNoAi: '리브가 쓸 AI 계정을 확인하지 못했습니다. [연결하기]를 다시 누르거나 [건너뛰기]를 누르세요.',
   slackAsk: '이번 주 회의에서 정한 것 정리해 줘', slackGo: '슬랙 열기', slackHome: '라이블리로 가기',
-  tlMore: '더 보기', tlLess: '접기', tlSoon: '준비 중', dot: { card: '사원증', channels: '채널 고르기', tools: '도구 고르기', survey: '설문', slack: '슬랙에서 부르기' } as Record<string, string>,
+  tlMore: '더 보기', tlLess: '접기', tlSoon: '준비 중', tlLater: '나중에 연결할 수 있어요', dot: { card: '사원증', channels: '채널 고르기', tools: '도구 고르기', survey: '설문', slack: '슬랙에서 부르기' } as Record<string, string>,
 };
 
 export type SlackGuidePhase = 'ask' | 'opening' | 'wait';

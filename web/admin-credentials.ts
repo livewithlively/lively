@@ -218,16 +218,21 @@ function svcTokenForm(kind: string, reload: (verified?: any) => void, initialImp
     if (spec.meta) payload.meta = spec.meta;
     try {
       now.textContent = '저장 중';
-      await api(to?.path ?? '/api/ui/me/credential', { method: 'POST', body: JSON.stringify(payload) });
+      const saved: any = await api(to?.path ?? '/api/ui/me/credential', { method: 'POST', body: JSON.stringify(payload) });
       // 저장은 끝났다 — 확인은 덤이다. 확인이 실패해도 저장을 되돌리지 않는다(사용자가 다시 시도할 수 있어야 한다).
       now.textContent = '연결 확인 중';
       let verified: any;
-      try { verified = await api(to ? `${to.path}/verify` : '/api/ui/me/credential/verify', { method: 'POST', body: JSON.stringify({ kind: spec.kind, scope_key: payload.scope_key || '' }) }); } catch { /* 이미 저장한 토큰은 유지한다. */ }
+      //  (#6921) 저장할 때 서버가 이미 물어봤다. 방금 닿지 못했으면 곧바로 또 묻지 않는다(닿지 않는 회사 서버면 그만큼 더 기다리게 된다).
+      const first = saved?.credential?.meta?.token_check;
+      if (!to && first?.state === 'unchecked') verified = { supported: true, ok: null, message: first.message };
+      else try { verified = await api(to ? `${to.path}/verify` : '/api/ui/me/credential/verify', { method: 'POST', body: JSON.stringify({ kind: spec.kind, scope_key: payload.scope_key || '' }) }); } catch { /* 이미 저장한 토큰은 유지한다. */ }
       //  부른 쪽이 창을 닫으므로 확인 결과는 알림으로 말한다. 토큰 자체는 절대 표시하지 않는다(#1881 F9).
       //  에이전트의 계정(to)은 부른 쪽이 확인 결과를 말한다. 여기서도 말하면 같은 알림이 두 번 뜬다.
       const said = !to && verified && verified.supported !== false ? String(verified.message || '') : '';
-      toast(said ? '저장했습니다. ' + said : '저장했습니다.', !!said && verified.ok === false);
-      if (cur.start && plan) {
+      //  (#6921) 앱이 거절한 토큰에 «저장했습니다» 를 앞세우지 않는다 — 연결된 줄 알고 넘어간다.
+      const rejected = !to && verified?.token === 'rejected';
+      toast(rejected ? said : said ? '저장했습니다. ' + said : '저장했습니다.', !!said && verified.ok === false);
+      if (cur.start && plan && !rejected) {
         now.textContent = '가져오기 준비 중';
         try { toast(await startTokenImport(api, plan.app, verified, payload.scope_key || '', cur.file.trim())); }
         catch { toast('토큰은 저장했습니다. 앱 상세에서 수집 상태를 확인해 주세요.', true); }

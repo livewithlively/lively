@@ -7,6 +7,7 @@
 `org_connect_status` 의 `clickup` 줄을 본다. 클릭업의 길은 개인 토큰(`token`) 하나다 — 그 길의 `state` 마다:
 - `connect` → «연결»부터 · `set_scope` → «가져올 리스트»부터 · `collecting` → «확인»만 하고, 범위를 바꾸려면 말해 달라고 한 줄 알린다.
 - `ask_admin` → 토큰은 넣었지만 이 사람은 수집을 켤 수 없다 — 관리자에게 «클릭업 수집 켜기»를 부탁하게 한다.
+- `reconnect`(개인 토큰 길) → 저장한 토큰이 연결로 세지지 않는다. `token_check` 가 `rejected` 면 클릭업이 그 토큰을 거절한 것이니 `token_note` 를 전하고 새 토큰을 만들어 넣는다. `unchecked` 면 토큰은 그대로 두고 `me_credential_verify { kind:"clickup_token" }` 로 다시 확인한다. 둘 다 연결됐다고 말하지 않는다.
 - 상태를 더 자세히 볼 때는 `org_clickup_collect` 다(내 연결 `me_connected` · 켜짐 `enabled` · 누구 연결로 도는지 `member` · 범위 `scope` · 마지막 실행 `last_run`).
 
 ## 연결 — API 토큰
@@ -32,5 +33,5 @@
 
 ## 확인
 
-- 켜면 첫 가져오기가 바로 시작된다. 1~2분 뒤 `org_clickup_collect` 의 `last_run` 을 보고, 프로젝트 탭에 클릭업 작업이 보이는지 `project_list_v6` 로 확인한다.
+- 켜면 첫 가져오기가 바로 시작된다. 기다리지 말고 곧바로 한 번만 `org_clickup_collect` 의 `last_run` 을 보고, 프로젝트 탭에 클릭업 작업이 보이는지 `project_list_v6` 로 확인한다.
 - 클릭업은 지식 정리 규칙(증류 업무)이 필요 없다 — 작업 자체가 프로젝트로 들어온다. 공통 규칙 «연결 뒤» 3은 건너뛴다.

@@ -159,6 +159,8 @@ export interface RoutesCtx {
   toCollect: () => void;
   /** 개인 토큰 창. */
   openToken: (() => void) | null;
+  /** (#6921) 저장해 둔 토큰을 앱에 다시 물어본다 — 확인하지 못한 토큰의 [다시 확인]. */
+  recheckToken?: (() => Promise<void>) | null;
   /** 다시 그린다(서버를 다시 읽는다). */
   reload: () => void;
   /** 워크스페이스 관리 권한 — 공개 주소 넣기. */
@@ -436,6 +438,15 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     const aiApp = r.ai_app;
     return aiApp ? () => { void renderAppClaude(who, aiApp); } : null;
   } else {
+    if (r.token_check === 'unchecked' && ctx.recheckToken) {
+      const again: HTMLButtonElement = btn('다시 확인', () => { again.disabled = true; again.textContent = '확인하는 중…'; void ctx.recheckToken!(); }, true);
+      acts.appendChild(again);
+      if (ctx.openToken) acts.appendChild(btn('토큰 다시 넣기', ctx.openToken));
+    } else if (r.token_check) {
+      //  거절된 토큰 — 먼저 할 일은 새 토큰을 넣는 것이다. AI 에게 맡기는 길은 옆에 남긴다.
+      if (ctx.openToken) acts.appendChild(btn('토큰 다시 넣기', ctx.openToken, true));
+      if (ctx.aiConnect) acts.appendChild(btn('AI에게 맡기기', ctx.aiConnect));
+    }
     if (r.state === 'connect') {
       //  개인 토큰 길 — 맡기면 AI 가 그 서비스의 토큰 화면에서 만들어 저장한다(사람은 로그인만). 직접 넣는 창은 옆에 남긴다.
       if (ctx.aiConnect) { acts.appendChild(btn('연결', ctx.aiConnect, true)); if (ctx.openToken) acts.appendChild(btn('토큰 직접 넣기', ctx.openToken)); }

@@ -12,6 +12,9 @@
 //  RV5 우리가 내린 탭(destroyTab)의 destroyed 는 탭을 되살리지 않는다
 //  RV6 다시 선 뒤의 새 webview 가 또 닫히면 또 다시 선다(듣개가 새 것에도 걸린다)
 //  RV7 ★ 오류 줄의 사정은 새 webview 의 빈 화면 적재에 지워지지 않는다 — 다른 주소로 실제로 가면 지워지고, 그 뒤는 종전대로(적재 시작에 지운다)
+//  RV8 ★ (#6584 · 2026-12-28 QA) AI 가 연 주소(home)가 있으면 빈 화면이 아니라 그 주소로 다시 선다 · closed 사건이 나간다 · 부탁은 그대로
+//  RV9 ★ 돌아간 페이지가 곧바로 또 닫히면 되풀이하지 않는다(빈 화면)
+//  PR1 ★ 미리 열기(primeTab) — 빈 탭이면 연다 · AI 가 그 뒤에 쓴 탭 · 부탁이 걸린 탭 · 다른 페이지가 열린 탭 · https 아닌 주소는 건드리지 않는다
 //
 // 왜 런타임인가: webview 요소를 갈아 끼우는 일이라 DOM 이 있어야 한다. 크롬이 없는 면에서는 건너뛴다(종료코드 0).
 // fail-first: close · destroyed 듣개를 지우면 RV1 · RV4 · RV6 이, 저장 주소 지우기를 빼면 RV2 가, destroyTab 가드(tabs.get(key) === t)를
@@ -81,6 +84,21 @@ const PAGE = `<!doctype html><meta charset="utf-8"><div id="app"></div><pre id="
     v4.dispatchEvent(new Event('destroyed')); v4.dispatchEvent(new Event('close'));
     await sleep(10);
     R.rv5 = { gone: !BT.getTab(KEY), count: BT.allTabs().length, views: document.querySelectorAll('webview').length };
+    const K8 = 'box-test-00000008';
+    const h = BT.ensureTab(K8, 'https://www.example.test/finish_sso');
+    h.home = 'https://www.example.test/settings';
+    BT.requestHandoff(h, '허용을 눌러 주세요');
+    const evs = []; const off = BT.onTabEvent((e) => { if (e.type === 'closed') evs.push(e.key); });
+    h.view.dispatchEvent(new Event('close')); await sleep(10);
+    R.rv8 = { src: h.view.getAttribute('src'), url: h.url, handoff: !!h.handoff, evs: evs.slice(), said: h.lastError === BT.CLOSED_BACK_HOME };
+    h.view.dispatchEvent(new Event('close')); await sleep(10);
+    R.rv9 = { src: h.view.getAttribute('src'), url: h.url }; off();
+    const U = 'https://www.figma.com/settings', now = Date.now();
+    const p1 = BT.primeTab('box-test-p1', U, now); const t1 = BT.getTab('box-test-p1');
+    const a2 = BT.ensureTab('box-test-p2', 'about:blank'); a2.aiAt = now + 5;
+    const a3 = BT.ensureTab('box-test-p3', 'about:blank'); BT.requestHandoff(a3, 'x');
+    BT.ensureTab('box-test-p4', 'https://other.test/');
+    R.pr1 = { p1, src: t1.view.getAttribute('src'), primed: t1.primed, home: t1.home, ai: BT.primeTab('box-test-p2', U, now), ask: BT.primeTab('box-test-p3', U, now), busy: BT.primeTab('box-test-p4', U, now), http: BT.primeTab('box-test-p5', 'http://x.test/', now) };
   } catch (e) { R.error = String(e && e.stack || e); }
   document.getElementById('out').textContent = JSON.stringify(R) + '\\nENDRESULT';
 })();
@@ -130,5 +148,13 @@ t("RV6 다시 선 webview 가 또 닫히면 또 선다", () => {
 });
 t("RV5 우리가 내린 탭은 되살아나지 않는다", () => {
   assert.equal(R.rv5.gone, true); assert.equal(R.rv5.count, 0, "내린 탭이 되살아났다"); assert.equal(R.rv5.views, 0, "webview 가 남았다");
+});
+t("RV8 ★ AI 가 연 주소가 있으면 그 주소로 다시 선다 — 부탁 아래 빈 화면만 남지 않는다", () => {
+  assert.equal(R.rv8.src, "https://www.example.test/settings", "★ 빈 화면으로 섰다"); assert.equal(R.rv8.url, "https://www.example.test/settings");
+  assert.equal(R.rv8.handoff, true); assert.deepEqual(R.rv8.evs, ["box-test-00000008"], "★ 닫혔다는 사건이 없다 — AI 가 50초를 다 기다린다"); assert.equal(R.rv8.said, true);
+});
+t("RV9 ★ 곧바로 또 닫히면 되풀이하지 않는다", () => { assert.equal(R.rv9.src, "about:blank"); assert.equal(R.rv9.url, ""); });
+t("PR1 ★ 미리 열기 — 빈 탭만 연다", () => {
+  assert.deepEqual(R.pr1, { p1: true, src: "https://www.figma.com/settings", primed: "https://www.figma.com/settings", home: "https://www.figma.com/settings", ai: false, ask: false, busy: false, http: false });
 });
 console.log(`\n${pass} 통과`);
