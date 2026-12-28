@@ -1180,6 +1180,13 @@ input.pn-ffind:placeholder-shown::-webkit-search-cancel-button { display: none; 
   .v2fs-in, .v2fs-in.admin-body { max-width: 968px; padding-inline: 64px; }
   .v2fs-in.v2fs-wide { max-width: 1208px; }
 }
+/* 크게 보기의 태스크 — 휴대폰에서는 요약이 옆으로 밀려 이름이 잘렸다. 담당자 · 마감은 바로 위 거르개가 이미 고르게 해 주니 진행만 남긴다. */
+@media (max-width: 640px) {
+  .pjh-modal .pjh-sum { overflow: visible; }
+  .pjh-modal .pjh-sum > .pjh-sum-g:not(.prog) { display: none; }
+  .pjh-modal .pjh-sum > .pjh-sum-g.prog { flex: 1 1 auto; }
+}
+@media (max-width: 900px) { .pjh-modal .pjh-tools { row-gap: 10px; } }
 @media (min-width: 641px) and (max-width: 860px) { .v2fs-in > .st-phr, .v2fs-in > :first-child .st-phr { padding-right: 44px; } }
 @media (min-width: 641px) and (max-width: 900px) {
   /* 프로젝트 — 한 줄로 세울 때도 줄 높이가 292 로 굳어 짧은 카드 아래가 비었다 */
@@ -1201,3 +1208,21 @@ input.pn-ffind:placeholder-shown::-webkit-search-cancel-button { display: none; 
   .dash-wh > .dash-wh-chips:has(> :nth-child(3)) { order: 9; flex: 1 1 100%; margin-left: 0; }
   .dash-wh > .dash-wh-chips:has(> :nth-child(3)) > * { flex: 1 1 0; }
 }
+/* 줄 구분선 — 모서리를 둥글린 줄에 한쪽 선만 그어 선의 양 끝이 휘어 있었다 */
+.pjv-trow, .pjv-proj-card .pjv-proj-wrap > .pjv-proj-row.pjv-proj-row, .pjh-modal .pjv-tasks-embedded .pjv-trow-wrap > .pjv-trow { border-radius: 0; }
+.pjv-proj-card .pjv-tgroup-body .pjv-proj-wrap.pjv-proj-wrap:not(:last-child) { border-bottom: 0; }   /* 줄과 줄 껍데기가 하나씩 그어 두 겹이었다 */
+/* 크게 보기의 요약 — 네 칸이 한 줄에 서면 사람과 마감이 한 개씩만 아랫줄로 떨어졌다. 칸 안 여백을 줄여 한 줄에 담는다. */
+@media (min-width: 901px) {
+  .pjh-modal .pjh-sum { gap: 8px; }
+  .pjh-modal .pjh-sum-g { padding: 10px 12px; }
+  .pjh-modal .pjh-sum-row { gap: 4px; }
+  .pjh-modal .pjh-sum-c { gap: 5px; padding: 0 8px; }
+}
+/* 테이블의 세로선 — 테두리로 그으면 접혀서 폭이 0 인 열도 제 선을 그어, 옆 열의 선이 굵어 보였다. 안쪽 그림자는 폭이 0 이면 안 그려진다. */
+@media (min-width: 641px) {
+  .pjv-table-mode :is(.pjv-trow, .pjv-list-colhead) > :is(.pjv-tcell, .pjv-colhead, .pjv-trow-title-cell):not(.pjv-tcell-add):not(:last-child) { border-right: 0; box-shadow: inset -1px 0 0 var(--line-row); }
+  .pjv-table-mode .pjv-list-colhead > .pjv-trow-title-cell { padding-left: 14px; }   /* 열 이름이 세로선에 붙었다 */
+  .pjv-table-mode .pjv-list-colhead:not(:hover) .pjv-col-resize:not(:hover)::after { background: transparent; }   /* 폭 조절 손잡이가 세로선 옆에 선을 하나 더 그었다 */
+}
+@media (max-width: 640px) { .pjv-table-mode .pjv-list-colhead::before { border-right: 0; } }
+.pjv-gt-mon:first-child, .pjv-gt-sub:first-child { border-left: 0; }   /* 이름 칸의 오른쪽 선과 두 겹이었다 */

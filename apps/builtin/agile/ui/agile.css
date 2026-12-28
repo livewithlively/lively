@@ -488,6 +488,7 @@
   .aj-page .aj-wk-pin .aj-av{width:24px;height:24px;font-size:12px}
   .aj-page .aj-wk-ps{font-size:12.5px}
   .aj-page .aj-wk-dh{position:sticky;top:0;padding:11px 16px 9px;border-bottom:0;border-top:1px solid var(--line);background:var(--tint)}
+  .aj-page .aj-wk-dh:first-child{border-top:0}   /* 카드 테두리와 두 겹이었다 */
   .aj-page .aj-wk-dh + .aj-wk-dh{box-shadow:none}
   .aj-page .aj-wk-dh.aj-today{background:color-mix(in srgb,var(--mint) 9%,var(--card))}
   .aj-page .aj-wk-dh.aj-later,.aj-page .aj-wk-c.aj-later{display:none}
