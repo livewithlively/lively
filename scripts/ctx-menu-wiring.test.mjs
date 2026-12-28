@@ -165,4 +165,11 @@ ok(/document\.body\.dataset\.ctxSurface = 'shell';\s*mountCtxMenus\(document\.bo
 ok(/const FRAME_SEL = 'iframe, webview';/.test(R) && /const OWN_MENU_SEL = '\.pn-ctx, \.pn-ctx-scrim, \.tctx';/.test(R), "E13b 우리 메뉴는 프레임 가드가 아니라 제 가드로 가른다");
 ok(/if \(t\.closest\(OWN_MENU_SEL\)\) \{ e\.preventDefault\(\); return; \}/.test(R), "E13c 메뉴 위 우클릭은 네이티브도 안 띄운다");
 
+// E14. 아이폰은 링크를 길게 누르면 제 미리보기를 띄우고 손가락을 가져간다(pointercancel) — 그러면 550ms 타이머가 꺼져 우리 메뉴가 안 뜬다(#6565).
+//  크로미움은 이 속성을 버려 화면으로는 못 본다. 그래서 스타일 글로 지킨다.
+{
+  const css = read("public/styles/50-mobile.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  ok(/(?:^|\})\s*a\[href\] \{ -webkit-touch-callout: none; \}/.test(css), "E14a 링크를 길게 눌러도 아이폰의 링크 미리보기가 뜨지 않는다");
+  ok(/\.v2-phone-home-session, \.v2-home-app \{ -webkit-user-select: none; user-select: none; \}/.test(css), "E14b 홈의 세션 줄과 앱을 길게 눌러도 글이 골라지지 않는다");
+}
 console.log(`\n${pass} passed`);

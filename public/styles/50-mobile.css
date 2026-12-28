@@ -1198,3 +1198,6 @@
 .v2-share-notice { min-height: 100vh; min-height: 100dvh; }
 /* 프로젝트 보기 도구 줄 — 아이폰 듀오 안쪽(내용 567폭)에서 맨 끝 톱니가 9px 잘렸다(#6915). 높이 44 는 지키고 폭만 줄인다. */
 @media (min-width: 541px) and (max-width: 640px) { .pjv-board-toolbar .pjv-tb-btn:not(.pjv-tb-pill, .pjv-draft-toggle) { min-width: 38px; width: 38px; } }
+/* 길게 누르면 라이블리 메뉴 하나만 뜬다 — 아이폰은 링크에 제 미리보기를 띄우고 손가락을 가져가 우리 메뉴를 막는다(#6565, ctx-registry.ts 의 longPress). */
+a[href] { -webkit-touch-callout: none; }
+@media (hover: none) { .v2-phone-home-session, .v2-home-app { -webkit-user-select: none; user-select: none; } }
