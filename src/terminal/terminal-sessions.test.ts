@@ -574,6 +574,23 @@ const ok2 = (cond: boolean, name: string): void => { if (!cond) { console.error(
     const out = runLaunch(harnessLaunchArgv("codex", ["sh", "-c", "exit 1"], undefined, { resumeArgc: 2 }));
     ok2(out.includes(resumed), "E20j 이어 열기 판이 죽으면 구분 안내가 화면에 그대로 나온다");
   }
+  // E21 (#6999, 2026-12-28 상민님 실측) — **중앙의 로그인을 빌려 쓰는 자리**(내 컴퓨터의 격리 실행). 종전 안내대로 거기서 로그아웃하고 다시 로그인하면
+  //  중앙의 로그인까지 무효가 됐다. 지금은 거두지 않지만 거기서 풀 일이 아닌 것은 같다 — 중앙에 다시 로그인하는 길을 말한다.
+  {
+    const lent = harnessFailNotice("codex", { lent: true }), own = harnessFailNotice("codex"), claude = harnessFailNotice("claude", { lent: true });
+    ok2(!/codex (logout|login)/.test(lent) && !/claude auth/.test(claude), "E21a 빌려 쓰는 자리에서는 로그아웃 · 로그인 명령을 주지 않는다");
+    //  [AI 계정]의 [계정 바꾸기]는 자료 정리용 로그인을 따로 해 둔 사람에게는 그것만 바꾼다(web/v2/ai-account-pane mineRow) — 누구에게나 중앙의 로그인을 바꾸는 자리를 말한다.
+    ok2(([[lent, "ChatGPT"], [claude, "Claude"]] as const).every(([x, ai]) => ["[가져오기]", "[중앙 컴퓨터]", `${ai}를 누르세요`, "[계정 변경]"].every((w) => x.includes(w)) && !x.includes("[계정 바꾸기]")), "E21b 중앙 컴퓨터에 다시 로그인하는 자리를 말한다");
+    ok2(JSON.stringify([cmdLines(lent), cmdLines(claude)]) === '[["codex"],["claude"]]', "E21c 그대로 칠 한 줄은 다시 시작하는 명령뿐이다");
+    ok2([lent, own].every((x) => x.includes("Failed to load cloud config bundle")), "E21d 로그인 이야기로 보이지 않는 영문 원문도 로그인 문제일 수 있다고 짚는다");
+    ok2(cmdLines(harnessFailNotice("codex", { lent: true, resumed: true })).join() === "codex,codex" && !/\n\n\n/.test(lent + claude), "E21e 이어 열기였으면 대화를 못 찾은 갈래도 그대로 있다 · 빈 줄이 겹치지 않는다");
+    ok2(harnessFailNotice("opencode", { lent: true }) === harnessFailNotice("opencode") && harnessFailNotice("codex", { lent: false }) === own, "E21f 빌려주지 않는 AI 와 빌리지 않은 자리는 그대로다");
+    ok2([{}, { stopRule: true }].every((o) => harnessLaunchArgv("codex", ["codex"], "linux", { ...o, lent: true })[4] === lent), "E21g 두 런처 모두 그 안내를 싣는다");
+    ok2(/harnessLaunchArgv\(harness\.key, cmd, process\.platform, \{[^}]*lent: !!process\.env\.LIVELY_GUEST_MEMBER/.test(readFileSync(new URL("../../src/terminal/sessions.ts", import.meta.url), "utf8")), "E21h 배선 — 격리 실행에서 만드는 세션이면 그 안내를 쓴다");
+    const src = (p: string): string => readFileSync(new URL("../../" + p, import.meta.url), "utf8");
+    ok2(/"title": "가져오기"/.test(src("apps/builtin/connect/lively-app.json")) && /name: '중앙 컴퓨터'/.test(src("apps/builtin/connect/ui/device-ai.ts")) && /button\('계정 변경'/.test(src("apps/builtin/connect/ui/account-drawer.ts"))
+      && /claude: 'Claude', codex: 'ChatGPT'/.test(src("web/lib/ai-logos.ts")) && /text: '내 컴퓨터의 로그인'/.test(src("web/v2/ai-account-pane.ts")), "E21i 안내가 부르는 이름은 화면에 보이는 이름이다");
+  }
 
   // E13 (#1695) — 웹 세션 카탈로그: **배선이 끝난 하네스로 세션을 만들 수 있는가.**
   //  #1519(opencode)·#1689(antigravity) 로 훅·MCP·자산은 다 붙었는데 이 표에만 없어서, 웹에서는 그 하네스로
