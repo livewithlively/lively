@@ -250,6 +250,8 @@ const lend=(objects:string)=>(process.platform==="win32" ? objects.replaceAll("\
  * 색인에 적힌 파일 번호(inode)를 지금 것으로 맞춘다(#6895). 세션 컨테이너(gVisor)는 새로 뜰 때마다 번호를 다시 매기고, git은 번호만 달라도 그 파일을 다시 읽어 본다.
  * 며칠 열지 않은 저장소는 그 내용이 가까이에 없어, 파일 5천 개를 하나씩 받아 오느라 4분이 걸렸다. 고친 때와 바뀐 때, 크기, 주인이 색인과 모두 같은 파일만 맞춘다.
  * 하나라도 다르면 그대로 두어 git이 읽게 한다. 모르는 꼴이면 아무것도 고치지 않는다. 사본에만 쓴다.
+ * git은 초까지만 견준다. 번호로 가려내던 것을 놓치지 않게 여기서는 나노초까지 견준다. 다만 맞는 번호가 거의 없으면 다른 컨테이너가 적은 색인이고, 그때는 0.1초까지
+ * 같은 때로 본다. 파일을 만든 컨테이너가 본 때와 그 뒤의 컨테이너가 보는 때는 몇 ms씩 어긋난다(파일 42,206개를 재니 0.1초를 넘는 것은 12개였다).
  */
 export async function renumber(index:string,repo:Pick<Repo,"dir"|"format">):Promise<void> {
   const b=await readFile(index), v=b.readUInt32BE(4), id=repo.format==="sha1" ? 20 : 32, end=b.length-id, rows:{at:number;path:Buffer}[]=[];
@@ -270,16 +272,17 @@ export async function renumber(index:string,repo:Pick<Repo,"dir"|"format">):Prom
   // 나눠 적은 색인(link)이면 나머지 항목이 다른 파일에 있다.
   for (let x=at;x+8<=end;x+=8+b.readUInt32BE(x+4)) if (b.toString("latin1",x,x+4)==="link") return;
   const root=Buffer.from(repo.dir+"/"), low=(n:bigint)=>Number(BigInt.asUintN(32,n)), sec=(ns:bigint)=>low(ns/1_000_000_000n), nano=(ns:bigint)=>low(ns%1_000_000_000n);
-  let fixed=0;
+  const found:{at:number;now:number[];drift:number}[]=[];
+  let same=0;
   await pool(rows,16,async r=>{
     const st=await lstat(Buffer.concat([root,r.path]),{bigint:true}).catch(()=>null), said=(n:number)=>b.readUInt32BE(r.at+n);
-    if (!st || said(20)===low(st.ino) || said(28)!==low(st.uid) || said(32)!==low(st.gid) || said(36)!==low(st.size)) return;
-    // git은 초까지만 견준다. 번호로 가려내던 것을 놓치지 않게 여기서는 나노초까지 견준다.
-    if (said(0)!==sec(st.ctimeNs) || said(4)!==nano(st.ctimeNs) || said(8)!==sec(st.mtimeNs) || said(12)!==nano(st.mtimeNs)) return;
-    b.writeUInt32BE(low(st.ino),r.at+20);
-    fixed++;
+    if (st && said(20)===low(st.ino)) same++;
+    else if (st && said(28)===low(st.uid) && said(32)===low(st.gid) && said(36)===low(st.size) && said(0)===sec(st.ctimeNs) && said(8)===sec(st.mtimeNs))
+      found.push({at:r.at,now:[nano(st.ctimeNs),nano(st.mtimeNs),low(st.ino)],drift:Math.max(Math.abs(said(4)-nano(st.ctimeNs)),Math.abs(said(12)-nano(st.mtimeNs)))});
   });
-  if (!fixed) return;
+  const fix=found.filter(f=>f.drift<=(same*50<rows.length ? 100_000_000 : 0));
+  if (!fix.length) return;
+  for (const f of fix) for (const [i,at] of [4,12,20].entries()) b.writeUInt32BE(f.now[i]!,f.at+at);
   // 끝의 지문은 앞의 전부를 잰 값이다. 적지 않기로 한 색인(index.skipHash)은 0으로 둔다.
   if (b.subarray(end).some(x=>x!==0)) createHash(repo.format).update(b.subarray(0,end)).digest().copy(b,end);
   await writeFile(index,b);
@@ -368,16 +371,17 @@ async function checkLink(repo:Repo,label:string):Promise<void> {
 }
 /**
  * 이 폴더의 git 정보가 온전한가(#6895). 여러 세션이 클론 하나를 함께 쓰는데, 서로의 폴더는 보이지 않는다. 누가 거기서 git worktree prune을 돌리면 멀쩡한 작업
- * 폴더의 등록이 지워지고, 그 뒤로는 어떤 git 명령도 통하지 않는다. 다른 폴더를 가리키게 된 것도 같다. 없는 것이 확실할 때만 거짓이고, 읽다 난 오류는 던진다.
+ * 폴더의 등록이 지워지고, 그 뒤로는 어떤 git 명령도 통하지 않는다. 다른 폴더를 가리키게 된 것, HEAD가 깨진 것, 다른 계정의 것이라 읽을 권한이 없는 것도 같다.
+ * 기다려도 풀리지 않는 것이 확실할 때만 거짓이고, 읽다 난 다른 오류는 던진다.
  */
 async function sound(dir:string):Promise<boolean> {
-  const dot=join(dir,".git"), admin=await gitDirOf(dir);
+  const dot=join(dir,".git");
   try {
-    const st=await lstat(dot);
-    await lstat(join(admin,"HEAD"));
+    const st=await lstat(dot), admin=await gitDirOf(dir);
+    if (!/^(?:ref:\s*refs\/|[0-9a-f]{40})/.test(await readFile(join(admin,"HEAD"),"utf8"))) return false;
     if (st.isDirectory()) return !await stat(join(dot,"commondir"));
     return st.isFile() && await linked(dir,admin,resolve(admin,(await readFile(join(admin,"commondir"),"utf8")).trim()));
-  } catch (e) { if (absent(e)) return false; throw e; }
+  } catch (e) { if (absent(e) || ["EACCES","EPERM"].includes(codeOf(e))) return false; throw e; }
 }
 
 async function missing(repo:Repo,commits:readonly string[]):Promise<Set<string>> {
@@ -668,15 +672,15 @@ const EMPTY:Record<string,string>={sha1:"4b825dc642cb6eb9a060e54bf8d69288fbee490
 
 interface Made { file:string; size:number }
 
-// origin에서 받을 수 있는 커밋은 빼고, 아직 올리지 않은 커밋과 두 트리를 커밋으로 감싸 한 파일로 묶는다. 받는 쪽이 모르는 origin이면(alone) 역사를 모두 넣는다.
+// origin에서 받을 수 있는 커밋은 빼고, 아직 올리지 않은 커밋과 두 트리를 커밋으로 감싸 한 파일로 묶는다. 받는 쪽이 모르는 origin이면(published가 null) 역사를 모두 넣는다.
 // last는 전에 보냈거나 받은 판의 같은 저장소다. keep은 고른 묶음 하나를 남긴다.
-async function bundle(c:Captured,tmp:string,alone:boolean,limit:number,last:PackedRepo|undefined,keep:(b:Made)=>Promise<Bundle>):Promise<Pick<PackedRepo,"needs"|"bundle"|"whole">> {
+async function bundle(c:Captured,tmp:string,published:(()=>Promise<string>)|null,limit:number,last:PackedRepo|undefined,keep:(b:Made)=>Promise<Bundle>):Promise<Pick<PackedRepo,"needs"|"bundle"|"whole">> {
   const {repo}=c;
-  const walk=async(...not:string[])=>{
-    const list=repo.born ? lines(await repo.user(["rev-list","--boundary","--ignore-missing",c.head,...not])) : [];
+  const walk=async(not:()=>string|Promise<string>)=>{
+    const list=repo.born ? lines(await repo.user(["rev-list","--boundary","--ignore-missing","--stdin",c.head],{stdin:await not()})) : [];
     return {ahead:list.filter(l=>l[0]!=="-"),edge:list.filter(l=>l[0]==="-").map(l=>l.slice(1))};
   };
-  const {ahead,edge}=await walk(...(alone ? [] : ["--not","--remotes=origin"])), needs=repo.born && !ahead.length ? [c.head] : edge;
+  const {ahead,edge}=await walk(published ?? (()=>"")), needs=repo.born && !ahead.length ? [c.head] : edge;
   if (repo.born && !ahead.length && c.index===repo.tree && c.work===repo.tree) return {needs,bundle:null};
   const ref=async(name:string,id:string)=>{ await writeFile(join(repo.own,"refs/lively",name),id+"\n"); return "refs/lively/"+name; };
   const wrap=async(tree:string)=>(await repo.mine(["commit-tree",tree,...(repo.born ? ["-p",c.head] : []),"-m","lively"],{env:STAMP})).trim();
@@ -694,7 +698,7 @@ async function bundle(c:Captured,tmp:string,alone:boolean,limit:number,last:Pack
   if (needs.length || !repo.born) return {needs,bundle:await keep(await make(ahead,needs))};
 
   // 여기부터는 역사를 모두 보내야 하는 저장소다. 전에 보낸 커밋이 지금 역사에 빠짐없이 있으면 그 뒤에 바뀐 것만 묶는다. 되돌렸거나 고쳐 쓴 역사는 수가 맞지 않는다.
-  const sent=last?.whole, since=sent && await walk("--not",sent.head), grown=sent && since && ahead.length-since.ahead.length===sent.commits;
+  const sent=last?.whole, since=sent && await walk(()=>"^"+sent.head+"\n"), grown=sent && since && ahead.length-since.ahead.length===sent.commits;
   if (grown && state(last)===state(c)) return {needs,bundle:last.bundle,whole:sent};
   const part=grown ? await make(since.ahead,[sent.head]) : null, all=part && part.size*2<=sent!.size ? null : await make(ahead,[]);
   // 바뀐 것이 전체의 절반을 넘으면 새로 묶는다. 다만 그것이 한도를 넘으면 증분으로라도 잇는다.
@@ -784,6 +788,12 @@ async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache
     return {path,size,sha256:digest,exec:known && known[1]===seen ? known[2] : seen};
   });
 
+  // 한 클론에서 뜬 워크트리는 원격 가지를 함께 쓴다. 가지가 수천 개면 읽는 데만 몇 초가 걸리므로 클론마다 한 번만 읽는다.
+  const tips=new Map<string,Promise<string>>(), published=(repo:Repo)=>{
+    const read=tips.get(repo.common) ?? repo.user(["for-each-ref","--format=^%(objectname)","refs/remotes/origin"]);
+    tips.set(repo.common,read);
+    return read;
+  };
   const repos:PackedRepo[]=[], captured=new Map<string,Captured>();
   const pack=async(path:string)=>{
     const repo=await openRepo(scratch,join(root,path),path);
@@ -795,7 +805,7 @@ async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache
     if (o.bundles!==null) {
       const {bundles,lim}=o, alone=o.origins!==undefined && !(repo.origin && o.origins.some(u=>plainOrigin(u)===plainOrigin(repo.origin!)));
       if (repo.origin!==null && separate(repo)) entry.clone=await cloneOf(repo);
-      Object.assign(entry,await bundle(c,scratch,alone,lim.bundleBytes,o.sent?.find(r=>r.path===path),async b=>{
+      Object.assign(entry,await bundle(c,scratch,alone ? null : ()=>published(repo),lim.bundleBytes,o.sent?.find(r=>r.path===path),async b=>{
         if (b.size>lim.bundleBytes) fail("too-large",path,path);
         const digest=await hashFile(b.file,(await stat(b.file))!,path), file=join(bundles,digest+".bundle");
         spend(0,Math.max(0,b.size-c.bytes));
