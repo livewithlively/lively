@@ -629,6 +629,9 @@ try {
     await isolate();
     sched._resetCollectScheduleForTest();
     const claude = `${A}:claude`, outlook = `${A}:claude:outlook`;
+    const { setVisAxes, visAxes } = await import(`${DIST}/v6/visibility-axes.js`);
+    const { source: sourceAxis } = await visAxes();
+    await setVisAxes({ source: true });
     const tick = async (o) => {
       const t = deps(o);
       return { ...await sched.collectScheduleTick(t.d), attempts: t.attempts };
@@ -654,6 +657,17 @@ try {
     await setMemberAiRoute(A, "outlook", "claude", false);
     r = await tick();
     chk("R13L4 본인이 아웃룩을 끄면 그 갈래가 빠지고 슬랙은 이어진다", r.due_units === 1 && r.attempts.join() === claude, JSON.stringify(r));
+    //  «나만» 축이 꺼지면 띄워도 거절된다(409) — 거절은 물러서기를 남기지 않으므로 처음부터 싣지 않아야 틱마다 되풀이되지 않는다.
+    sched._resetCollectScheduleForTest();
+    await setMemberAiRoute(A, "outlook", "claude", true);
+    await setVisAxes({ source: false });
+    r = await tick();
+    chk("R13L5 ★ «나만» 축이 꺼진 동안에는 아웃룩 판을 띄우지 않는다 · 슬랙은 이어진다", r.due_units === 1 && r.attempts.join() === claude, JSON.stringify(r));
+    await setVisAxes({ source: true });
+    sched._resetCollectScheduleForTest();
+    r = await tick();
+    chk("R13L5 축을 다시 켜면 다음 틱에 이어진다", r.attempts[0] === outlook, JSON.stringify(r));
+    await setVisAxes({ source: sourceAxis });
   }
 
   // ── R14 직접 실행의 결과 복구와 회수 ──

@@ -17,6 +17,7 @@
 //   P8 ChatGPT 에만 연결된 사람(Claude 는 연결 전)                → 권하는 길은 스위치가 꺼졌을 때와 같다(ChatGPT 길을 권하지 않는다)
 //   P9 (#6546) 드롭박스 — Claude 기록 «claude.ai Dropbox» · chatgpt 기록 «Dropbox» connected → 두 길 모두 connected · 연결 전용 · 수집 중이 아니다
 //   P10 (#6921) 아웃룩 — «나만» 공개범위 축이 켜진 곳만 Claude 길이 메일을 모은다(연결 전용이 아니다) · 축이 꺼지면 연결 전용 · ChatGPT 길은 늘 연결 전용
+//   P11 (#6921) 아웃룩이 연결됐는데 못 모으는 까닭 — 마지막 실행이 «다른 메일함» 이면 그 말 · 맡은 단위가 멈춰 있으면 그 까닭 · 풀리면 사라진다
 for (const k of ["LIVELY_TENANT_HEADER_SECRET", "GOOGLE_OAUTH_RELAY_URL", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "SLACK_OAUTH_RELAY_URL", "NOTION_OAUTH_RELAY_URL"]) delete process.env[k];
 
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
@@ -49,7 +50,8 @@ const ORIGINAL = (await itemsPool.query(`SELECT collect_chatgpt_enabled, visibil
 async function cleanup() {
   await itemsPool.query(`DELETE FROM member_ai_connector WHERE left(member_id, $2) = $1`, [P, P.length]);
   await itemsPool.query(`DELETE FROM member_ai_connector_scan WHERE left(member_id, $2) = $1`, [P, P.length]);
-  await itemsPool.query(`DELETE FROM collect_unit WHERE app='gmail' AND ref=$1`, [user(GPT_ONLY).email]);
+  await itemsPool.query(`DELETE FROM collect_unit WHERE app IN ('gmail', 'outlook') AND ref=$1`, [user(GPT_ONLY).email]);
+  await itemsPool.query(`DELETE FROM collect_run WHERE left(member_id, $2) = $1`, [P, P.length]);
   await itemsPool.query(`DELETE FROM org_member WHERE id=$1`, [GPT_ONLY]);
   await setSwitch(ORIGINAL.collect_chatgpt_enabled ?? null);
   await itemsPool.query(`UPDATE org_runtime_config SET visibility_axes=$1::jsonb WHERE id=1`, [JSON.stringify(ORIGINAL.visibility_axes ?? {})]);
@@ -170,6 +172,28 @@ try {
   chk("P9 자료 공개범위를 사용할 수 없으면 연결 상태까지만 보인다", unprotected.gpt?.state === "connected" && unprotected.gpt.ai_collect === undefined,
     JSON.stringify(unprotected.gpt));
   await setVisAxes({ source: true });
+
+  // ── P11 연결됐는데 못 모으는 까닭 ──
+  {
+    const ol = async (id = GPT_ONLY) => ((await read(id)).by.outlook?.routes ?? []).find((x) => x.kind === "ai" && !x.provider);
+    const run = (n, mode, ingest, id = GPT_ONLY) => itemsPool.query(
+      `INSERT INTO collect_run(run_id, member_id, started_at, ended_at, mode, outcome, apps, ingest, plan) VALUES($1,$2,now() - make_interval(mins => $3::int),now(),$4,'ok',$5,$6::jsonb,'{"execution":"direct"}'::jsonb)`,
+      [`${P}run${n}`, id, 60 - n, mode, ["Microsoft 365"], JSON.stringify(ingest)]);
+    await st.recordMemberAiConnectors({ memberId: GPT_ONLY, provider: "claude", origin: "probe", servers: [S("claude.ai Microsoft 365", "connected")] });
+    const plain = await ol();
+    chk("P11 (배선) 연결된 아웃룩 — 까닭이 없으면 칸도 없다", plain?.state === "connected" && plain.trouble === undefined, JSON.stringify(plain));
+    await run(1, "listing", { state: "failed", mailbox: "other" });
+    const wrong = await ol();
+    chk("P11 ★ 다른 메일함이면 그 사실을 길에 싣는다", wrong?.trouble?.code === "mailbox" && /라이블리 이메일과 다릅니다/.test(wrong.trouble.text), JSON.stringify(wrong));
+    await run(2, "listing", { state: "done", listed: 1 });
+    chk("P11 다시 연결해 목록이 되면 사라진다", (await ol())?.trouble === undefined);
+    await recordUnitListing({ member: GPT_ONLY, app: "outlook", connector: "Microsoft 365", instance: "", items: [{ ref: mailbox, kind: "mailbox", name: "시험 메일함" }], verified: true });
+    await itemsPool.query(`UPDATE collect_unit SET state='active', sched='{"halted":"메일 1통을 못 읽음"}'::jsonb WHERE app='outlook' AND ref=$1`, [mailbox]);
+    const halted = await ol();
+    chk("P11 ★ 맡은 메일함이 멈춰 있으면 까닭과 함께 싣는다", halted?.trouble?.code === "stuck" && halted.trouble.text.includes("메일 1통을 못 읽음"), JSON.stringify(halted));
+    await itemsPool.query(`UPDATE collect_unit SET state='excluded' WHERE app='outlook' AND ref=$1`, [mailbox]);
+    chk("P11 모으지 않기로 한 메일함의 멈춤은 말하지 않는다", (await ol())?.trouble === undefined);
+  }
 
   // ── P7 남의 기록 ──
   const other = await read(OTHER);

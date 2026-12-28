@@ -616,22 +616,26 @@ try {
 
     const S = 1790900000, U = 1790986400, AT = new Date((S + 3600) * 1000).toISOString();
     const hit = (id, mid) => ({ uri: `mail:///messages/${id}`, id, subject: "견적", receivedDateTime: AT, sentDateTime: AT, isDraft: false, internetMessageId: mid });
-    const msg = (id, mid, body = "본문") => ({ id, subject: "견적", sender: { name: "Kim", address: "kim@cipg.test" }, toRecipients: [], ccRecipients: [], body: { contentType: "html", content: `<p>${body}</p>` },
-      receivedDateTime: AT, sentDateTime: AT, isDraft: false, conversationId: "conv1", internetMessageId: mid, parentFolderId: "inbox" });
+    const msg = (id, mid, o = {}, body = "본문") => ({ id, subject: "견적", sender: { name: "Kim", address: "kim@cipg.test" }, toRecipients: [], ccRecipients: [], body: { contentType: "html", content: `<p>${body}</p>` },
+      receivedDateTime: AT, sentDateTime: AT, isDraft: false, conversationId: "conv1", internetMessageId: mid, parentFolderId: "inbox", ...o });
     //  러너가 보내는 그대로 — 밀리초 없는 시각이고 구간 양끝에 60초를 더한다. 글자가 다르면 계획과 다른 검색으로 읽혀 한 통도 저장되지 않는다.
     const iso = (sec) => new Date(sec * 1000).toISOString().replace(".000Z", "Z");
     const range = (folderName) => ({ ...(folderName ? { folderName } : {}), afterDateTime: iso(S - 60), beforeDateTime: iso(U + 60), limit: 25 });
     const read = (mail, mails) => [me(mail),
       MS("outlook_email_search", [...mails.map(([id, mid]) => JSON.stringify(hit(id, mid))), JSON.stringify({ totalResultCount: mails.length })].join("\n"), range()),
-      ...["Deleted Items", "Junk Email"].map((f) => MS("outlook_email_search", { totalResultCount: 0 }, range(f))),
-      ...mails.map(([id, mid]) => MS("read_resource", msg(id, mid), { uri: `mail:///messages/${id}` }))];
-    const unit = (b) => planned(b, { connector: "Microsoft 365", since: String(S), until: String(U) });
-    const collect = (member, b, mails) => ingestRun({ member, plan: { mode: "collect", units: [unit(b)], planned_at: PLANNED }, files: read(b.ref, mails), now: NOW });
+      ...["Deleted Items", "Junk Email"].flatMap((f) => [MS("outlook_email_search", { totalResultCount: 0 }, range(f)),
+        MS("outlook_email_search", hit(`CIPG-OLD-${f.slice(0, 4)}`, "<old@cipg.test>"), { folderName: f, afterDateTime: "1990-01-01T00:00:00Z", limit: 5 })]),
+      //  [id, mid, 바꿀 칸] — 바꿀 칸이 null 이면 그 메일만 안 열린다.
+      ...mails.map(([id, mid, o]) => o === null
+        ? { tool_name: "mcp__claude_ai_Microsoft_365__read_resource", tool_input: { uri: `mail:///messages/${id}` }, failed: true, error: "other" }
+        : MS("read_resource", msg(id, mid, o), { uri: `mail:///messages/${id}` }))];
+    const unit = (b, o = {}) => planned(b, { connector: "Microsoft 365", since: String(S), until: String(U), ...o });
+    const collect = (member, b, mails, o) => ingestRun({ member, plan: { mode: "collect", units: [unit(b, o)], planned_at: PLANNED }, files: read(b.ref, mails), now: NOW });
     const rows = () => sources("outlook", "default", "CIPG");
 
     //  마이크로소프트 API 수집기가 먼저 넣은 한 통 — 같은 메일인데 id 가 다르다.
     await store.storeUnitItems(box.id, [{ type: "message", provenance: { category: "messenger", system: "outlook", instance: "default", external_id: "CIPG-API-1" },
-      title: "견적", body: "본문", fields: { internetMessageId: "<m1@cipg.test>" } }], { member: A });
+      title: "견적", body: "본문", actor: { external_id: "kim@cipg.test", email: "kim@cipg.test" }, occurred_at: AT, fields: { internetMessageId: "<m1@cipg.test>" } }], { member: A });
     const r1 = await collect(A, box, [["CIPG-MCP-1", "<m1@cipg.test>"], ["CIPG-MCP-2", "<m2@cipg.test>"], ["CIPG-MCP-3", "<m2@cipg.test>"]]);
     const after1 = await unitBy(BOX_A, "outlook", "default"), s1 = await rows();
     chk("OL2 이미 있는 메일은 그 좌표로 합치고(새 줄 없음) 나에게 보낸 메일의 두 통도 한 줄 · 위치 = 구간 끝",
@@ -644,6 +648,27 @@ try {
       && !(await audienceHas(mine.id, A)) && !(await audienceHas(s2.find((x) => x.external_id === "CIPG-API-1").id, B)), JSON.stringify(s2));
     const wrong = await ingestRun({ member: A, plan: { mode: "collect", units: [unit(box)], planned_at: PLANNED }, files: read(BOX_B, [["CIPG-MCP-X", "<x@cipg.test>"]]), now: NOW });
     chk("OL5 다른 메일함의 원문은 한 통도 넣지 않는다", wrong.per_unit?.[0]?.stored === 0 && (await rows()).length === 3, JSON.stringify(wrong.per_unit));
+    //  internetMessageId 는 보내는 쪽이 정한다 — 남이 같은 값을 써서 보낸 메일이 저장된 메일을 덮거나 조용히 빠지지 않아야 한다.
+    const spoof = await collect(A, box, [["CIPG-SPOOF-1", "<m1@cipg.test>", { sender: { address: "attacker@cipg.test" }, body: { contentType: "text", content: "덮어쓰기" } }], ["CIPG-SPOOF-2", "<m1@cipg.test>", { subject: "다른 견적" }]]);
+    const s7 = await rows(), kept = s7.find((x) => x.external_id === "CIPG-API-1");
+    chk("OL7 ★ internetMessageId 만 같은 다른 메일은 따로 저장한다 — 저장된 메일의 본문이 그대로다",
+      spoof.per_unit?.[0]?.inserted === 2 && s7.length === 5 && kept?.body_md === "본문", JSON.stringify({ per: spoof.per_unit, s7 }));
+
+    //  멈춤 — 0건을 저장한 판은 «읽음» 이 아니고, 한 통만 안 열리면 머물다가 정한 횟수에 그 메일만 건너뛴다.
+    const col = async (id) => (await itemsPool.query(`SELECT read_at, cursor, sched, meta FROM collect_unit WHERE id=$1`, [id])).rows[0];
+    await itemsPool.query(`UPDATE collect_unit SET read_at=NULL, read_by=NULL, cursor='{}'::jsonb, sched='{}'::jsonb WHERE id=$1`, [boxB.id]);
+    const none = await collect(B, boxB, [["CIPG-LOST-1", "<l1@cipg.test>", null]]);
+    const c1 = await col(boxB.id);
+    chk("OL8 ★ 한 통도 저장하지 못하고 다 읽지도 못한 판은 «읽은 시각» 을 올리지 않는다", none.per_unit?.[0]?.stored === 0 && none.per_unit[0].complete === false && c1.read_at === null, JSON.stringify({ per: none.per_unit, c1 }));
+    const two = [["CIPG-MCP-B", "<m1@cipg.test>"], ["CIPG-LOST-1", "<l1@cipg.test>", null]];
+    const seen5 = [];
+    for (let n = 0; n < 5; n++) {
+      const { cursor } = await col(boxB.id);
+      const p = (await collect(B, boxB, two, { unopened: cursor?.unopened })).per_unit?.[0], c = await col(boxB.id);
+      seen5.push({ complete: p?.complete, stuck: p?.stuck, skipped: p?.skipped ?? 0, halted: c.sched?.halted ?? null, read: !!c.read_at, after: c.cursor?.after, meta: c.meta?.skipped_mails?.count ?? 0 });
+    }
+    chk("OL9 ★ 한 통만 안 열리면 멈춘 까닭이 단위에 남고 같은 구간에 머문다", seen5.slice(0, 4).every((x) => x.complete === false && x.stuck === true && x.halted === "메일 1통을 못 읽음" && x.read && x.after === S && x.meta === 0), JSON.stringify(seen5));
+    chk("OL9 ★ 다섯 번째에 그 메일만 건너뛴 것으로 적고 앞으로 간다 — 멈춤 표시가 풀린다", JSON.stringify(seen5[4]) === JSON.stringify({ complete: true, stuck: false, skipped: 1, halted: null, read: true, after: U, meta: 1 }), JSON.stringify(seen5));
 
     //  계획 — 아웃룩은 그 앱을 정한 판에만 실린다(다른 앱의 판은 모델이 읽을 수 있다).
     const planApps = async (o) => (await planCollectUnits(B, { now: NOW, ...o }).then((p) => p.units.map((u) => u.app), (e) => [String(e.status)])).join();
