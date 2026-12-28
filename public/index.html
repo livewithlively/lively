@@ -64,7 +64,7 @@
   var KEY = 'lv:asset-reload', WAIT = [0, 1000, 3000];   // 다시 여는 횟수와 그 앞의 틈 — 끊긴 파일이 여럿이면 한 번으로는 모자란다(#6783 · QA 실측 2026-12-25)
   var STALL = 30000, TICK = 2000;   // 화면이 서지 않은 채 새로 받은 것이 없는 시간의 한계와, 그것을 보는 간격
   var RE = /does not provide an export|dynamically imported module|Importing a module script failed|Unexpected token/i;
-  var tried = false, stopped = false;
+  var tried = false, stopped = false, slow = false;   // slow — 끊긴 것이 아니라 답이 늦어서 다시 열려는 중이다
   function recover(why) {
     if (tried) return; tried = true;
     try {
@@ -73,7 +73,7 @@
       sessionStorage.setItem(KEY, String(n + 1));
     } catch (_) { stop(); return; } // 스토리지가 막힌 브라우저에선 무한 리로드 위험이 있어 복구를 포기한다
     console.warn('[assets] 자산을 받다 끊겼거나 세대가 섞였다 — 다시 연다:', why);
-    var again = function () { if (again.done) return; again.done = true; setTimeout(function () { location.reload(); }, WAIT[n]); };
+    var again = function () { if (again.done) return; again.done = true; setTimeout(function () { if (!(slow && up())) location.reload(); }, WAIT[n]); };   // 기다리는 틈에 늦은 답이 와서 화면이 섰으면 그대로 둔다
     //  데스크톱 앱은 첫 화면이 다 실리기 전에 새로고침하면 못 들어간 것으로 읽고 오류 창을 띄운다(이미 나간 앱 — 원준 QA 2026-12-28). 앱에서는 다 실린 뒤에 연다.
     //   끊긴 파일이 서버의 제한(30초)까지 붙들릴 수 있어 8초까지만 기다린다.
     if (!window.livelyDesktop || document.readyState === 'complete') { again(); return; }
@@ -97,7 +97,7 @@
     var m = e && e.reason && (e.reason.message || e.reason);
     if (typeof m === 'string' && RE.test(m)) recover(m);
   });
-  //  새로 받은 것을 센다. 시계가 아니라 본 횟수로 재서, 컴퓨터가 잠들었거나 화면이 바빠 멈춰 있던 시간은 세지 않는다. 느린 망에서 조금씩이라도 받고 있으면 기다린다.
+  //  새로 받은 것을 센다. 시계가 아니라 본 횟수로 재서, 컴퓨터가 잠들었거나 화면이 바빠 멈춰 있던 시간은 세지 않는다. 느린 망에서도 30초 안에 하나라도 다 받고 있으면 기다린다(받는 중인 파일은 알 길이 없다).
   var idle = 0, counting = false;
   try { new PerformanceObserver(function () { idle = 0; }).observe({ type: 'resource', buffered: true }); counting = true; } catch (_) { /* 셀 수 없는 브라우저 — 단추로 다시 연다 */ }
   var watch = setInterval(function () {
@@ -106,10 +106,11 @@
       idle += TICK; if (idle < STALL) return;
       // 스타일 한 장이 붙들리면 화면도 스크립트도 그것을 기다려 하얗게 선다. 그 장만 새로 받는다 — 나중에 넣은 장은 아무것도 붙들지 않는다. 주소를 바꾸지 않으면 브라우저가 붙들린 요청에 도로 잇는다. 그러고도 서지 않으면 다시 연다.
       var held = [].filter.call(document.querySelectorAll('link[rel="stylesheet"]:not([data-again])'), function (l) { return !l.sheet; });
-      if (!held.length) { recover('30초 동안 새로 받은 것이 없다'); return; }
+      if (!held.length) { slow = true; recover('30초 동안 새로 받은 것이 없다'); return; }
       idle = 0; held.forEach(function (l) { var c = l.cloneNode(false); c.setAttribute('data-again', 1); c.href += (c.href.indexOf('?') < 0 ? '?' : '&') + 'again=1'; l.parentNode.replaceChild(c, l); });
       return;
     }
+    if (slow) tried = false;
     // 화면이 섰으면 표시를 지운다 — 다음 사고 때 다시 복구할 수 있도록. 서기 전에 지우면(끊긴 화면에서도 load 는 온다) 횟수가 처음으로 돌아가 끝없이 다시 연다. 막 선 화면이 뒤이어 끊길 수 있어 3초를 더 본다.
     if (document.readyState !== 'complete') return;
     clearInterval(watch);

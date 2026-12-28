@@ -15,12 +15,12 @@ const bad = [], row = (name, got, want) => { try { assert.deepEqual(got, want); 
 // ── 시간의 경계 — 진짜 숫자(30초)로 본다. 시계를 대신 돌리므로 기다리지 않는다.
 const js = [...HTML.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes("lv:asset-reload"));
 assert.ok(js, "자가복구 스크립트를 찾지 못했다");
-/** receivedAt 초에 파일을 하나씩 받은 화면이 60초 안에 스스로 다시 여는 첫 시각(초). 열지 않으면 null. */
-function firstReload(receivedAt = []) {
-  let now = 0, first = null, received = () => {}; const jobs = new Map(), store = new Map(), id = (() => { let n = 0; return () => ++n; })();
+/** receivedAt 초에 파일을 하나씩 받은 화면이 60초 안에 스스로 다시 여는 첫 시각(초). 열지 않으면 null. upAt 초에 화면이 선다 · desk 데스크톱 앱(load 는 오지 않는다) · tries 이미 다시 연 횟수. */
+function firstReload(receivedAt = [], { upAt = Infinity, desk = false, tries = 0 } = {}) {
+  let now = 0, first = null, received = () => {}; const jobs = new Map(), store = new Map([["lv:asset-reload", String(tries)]]), id = (() => { let n = 0; return () => ++n; })();
   const later = (every) => (f, ms = 0) => { const k = id(); jobs.set(k, { f, at: now + ms, every: every ? ms : 0 }); return k; }, drop = (k) => void jobs.delete(k);
   vm.runInNewContext(js, {
-    window: { addEventListener() {} }, document: { hidden: false, readyState: "complete", getElementById: (x) => (x === "boot-splash" ? null : { hidden: true }), querySelectorAll: () => [] },
+    window: { addEventListener() {}, ...(desk ? { livelyDesktop: {} } : {}) }, document: { hidden: false, readyState: desk ? "interactive" : "complete", getElementById: (x) => (x === "boot-splash" ? null : { hidden: x !== "app" || now < upAt * 1000 }), querySelectorAll: () => [] },
     sessionStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) },
     PerformanceObserver: class { constructor(f) { received = f; } observe() {} }, location: { reload() { first ??= now / 1000; } }, console: { warn() {}, error() {} },
     setTimeout: later(false), setInterval: later(true), clearTimeout: drop, clearInterval: drop,
@@ -35,6 +35,9 @@ const from = (at, s) => (s === null ? "열지 않음" : s > at + 28 && s <= at +
 row("★ E17 답이 없는 지 30초가 되면 연다", from(0, firstReload()), "30초");
 row("★ E17 29초에 하나 받았으면 거기서부터 다시 센다", from(29, firstReload([29])), "30초");
 row("E17 25초마다 하나씩이라도 받으면 열지 않는다", from(50, firstReload([25, 50])), "열지 않음");
+//  판정한 뒤 다시 열기까지의 틈(세 번째는 3초 · 데스크톱 앱은 8초)에 늦은 답이 와서 화면이 섰으면 그대로 둔다.
+row("★ E20 틈에 화면이 서지 않으면 연다", [firstReload([], { tries: 2 }), firstReload([], { desk: true })], [33, 38]);
+row("E20 틈에 화면이 섰는데 다시 열었다", [firstReload([], { tries: 2, upAt: 32 }), firstReload([], { desk: true, upAt: 35 })], [null, null]);
 
 // ── 나머지 줄 — 진짜 크롬
 const UP = { up: true, hint: false, n: null }, GAVE = { up: false, hint: true, said: true, spin: false }, WAITS = { up: false, hint: true, said: false, spin: true };
@@ -63,7 +66,7 @@ const CASES = {
   E19: ["★ 스타일 한 장이 끝내 답이 없자 화면이 서지 않는다", { edit: LATE, held: 99 }, { ...UP, sheet: false }, 1],
 };
 const chrome = findChrome();
-if (!chrome) { assert.deepEqual(bad, []); console.log("boot-stuck-runtime: E17 통과 · skip  나머지는 크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정)"); process.exit(0); }
+if (!chrome) { assert.deepEqual(bad, []); console.log("boot-stuck-runtime: E17 · E20 통과 · skip  나머지는 크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정)"); process.exit(0); }
 const change = (text, pairs) => pairs.reduce((t, [from, to]) => { if (!OLD) assert.ok(t.includes(from), `바꿀 곳을 찾지 못했다: ${from}`); return t.split(from).join(to); }, text);
 const STILL = [["(prefers-reduced-motion: reduce)", "all"]], CAP = /class="boot-cap">([^<]+)</.exec(HTML)[1].trim(), SHEET = "styles/59-setup-film.css";
 //  moves 는 관측 장치가 살아 있는지 보는 것이다 — 움직임을 끄는 전역 규칙이 이 장면에 정말 걸렸는가.
@@ -103,4 +106,4 @@ for (const [k, [why, c, want, opens, presses = 0]] of Object.entries(CASES)) {
   row(`${k} ${why}`, { ...Object.fromEntries(Object.keys(want).map((x) => [x, R[k][x]])), opens: pages[k], presses: P[k] ?? 0 }, { ...want, opens, presses });
 }
 assert.equal(bad.length, 0, `${bad.length}줄이 기대와 다르다\n  ${bad.join("\n  ")}`);
-console.log("boot-stuck-runtime: E1~E19 통과");
+console.log("boot-stuck-runtime: E1~E20 통과");
