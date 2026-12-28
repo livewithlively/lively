@@ -52,6 +52,8 @@ export interface FieldWord {
   empty?: string;
   /** 숫자 칸의 단위. 있으면 숫자 칸으로 그린다. */
   unit?: string;
+  /** 숫자 칸에 적을 수 있는 가장 작은 수와 가장 큰 수. */
+  min?: number; max?: number;
   /** 비우면 실행이 반드시 실패하는 칸. 그때 알리는 말. */
   must?: string;
 }
@@ -73,6 +75,7 @@ const FIELD: Record<string, FieldWord> = {
   'distill_sources_headless.requester': { name: '누구 계정으로', empty: '정하지 않음', help: '고른 사람의 권한으로 실행하고, AI는 그 사람의 계정과 워크스페이스 계정을 씁니다. 규칙에 정한 사람이 있으면 그 사람이 먼저입니다. 둘 다 없으면 자료 정리 담당, 그다음은 예약을 만든 사람으로 실행합니다.' },
   requester: { name: '누구 계정으로', empty: '정하지 않음', help: '고른 사람의 권한으로 실행하고, AI는 그 사람의 계정과 워크스페이스 계정을 씁니다. 비우면 자료 정리 담당, 그다음은 예약을 만든 사람으로 실행합니다.' },
   'agent_headless.agent_key': { name: '맡을 에이전트', empty: '기본 에이전트', help: '고른 에이전트의 역할과 일하는 방식으로 실행하고, 실행 기록이 그 에이전트의 화면에 남습니다. 그 에이전트를 멈추면 이 예약도 실행하지 않습니다.' },
+  'agent_headless.timeout_min': { name: '시간 상한', unit: '분', min: 1, max: 360, help: '한 번 실행할 때 이 시간을 넘으면 멈추고 실패로 기록합니다. 360분까지 정할 수 있습니다. 비우면 60분입니다.' },
   'agent_headless.repo': { name: '코드 저장소', empty: '없음', help: '고르면 그 저장소의 코드를 받아 둔 폴더에서 시작합니다. 없으면 빈 폴더에서 시작합니다.' },
   'map_unmapped_headless.repo': { name: '저장소', empty: '정하지 않음 (context-ontology)' },
   'map_unmapped.repo': { name: '저장소', empty: '정하지 않음 (context-ontology)' },

@@ -108,10 +108,10 @@ export function headlessHarness(params: Record<string, unknown>, cfg?: { harness
 }
 
 /** #6830 — 그 컴퓨터에서 이어서 쓸 AI 계정이 있나. 컴퓨터를 정하지 않았거나 고르지 못하면 없는 것으로 본다. 첫 판이 쓸 토큰을 든 계정은 세지 않는다 — 지금 막혀 있는 것이 그 토큰이다. */
-async function canContinue(t: { requester: string; requester_session: string; harness: string; agent_key: string | null }, node: string | null): Promise<boolean> {
+async function canContinue(t: { requester: string; requester_session: string; harness: string; agent_key: string | null; timeout_sec: number }, node: string | null): Promise<boolean> {
   if (!node) return false;
   const [{ nextAccount }, { CENTRAL_NODE_ID, leaseEnvFor }] = await Promise.all([import("../../ai-accounts/delegate-live.js"), import("../../node/task-scheduler.js")]);
-  return (await nextAccount({ ...t, timeout_sec: 3600 }, node === CENTRAL_NODE_ID ? null : node, { first: await leaseEnvFor(t) }).catch(() => null))?.state === "ready";
+  return (await nextAccount(t, node === CENTRAL_NODE_ID ? null : node, { first: await leaseEnvFor(t) }).catch(() => null))?.state === "ready";
 }
 
 // #1058/#1061 헤드리스 위탁 접수 — 세션 주입 대신 위탁(delegate) 파이프라인에 태스크를 넣어 **매 실행 새 헤드리스 one-shot**
@@ -139,6 +139,8 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   // #6830 — 이 업무를 맡은 에이전트. 이 에이전트에 할당된 계정 → 워크스페이스 계정 → 의뢰자의 로그인 차례로 돈다(ai-accounts/duty.ts).
   //  정리 업무가 아닌 정기 작업은 비워 두면 기본 에이전트가 맡는다. null 은 «적지 않는다» 다.
   agentKey?: string | null;
+  // #6830 — 이 위탁의 시간 상한(초). 비우면 위탁의 기본값(60분)이다.
+  timeoutSec?: number;
 }): Promise<{ status: string; summary: unknown }> {
   // 중첩 방지 마커 — 기본은 잡 단위(cron:<job>). #1289 증류기처럼 한 잡이 여러 배치를 병렬 접수하면 배치별로 갈라
   //  넘긴다(cron:<job>#<key>) — 안 그러면 첫 배치가 나머지를 전부 '진행 중'으로 막는다.
@@ -199,7 +201,7 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
       const { limit, hold } = (await readLimits(o.requester, context))[harness];
       if (hold && limit) {
         const at = sandboxed ? null : node ?? (context && capCentral() > 0 ? CENTRAL_NODE_ID : null);
-        if (!(await canContinue({ requester: o.requester, requester_session: marker, harness, agent_key: agentKey }, at))) {
+        if (!(await canContinue({ requester: o.requester, requester_session: marker, harness, agent_key: agentKey, timeout_sec: o.timeoutSec ?? 3600 }, at))) {
           return { status: "ok", summary: { skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기", hold_until: limit.until, requester: o.requester, harness, ...extra } };
         }
         node = at;
@@ -219,7 +221,7 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   let task: Awaited<ReturnType<typeof createTask>>;
   // nodePref(#1881) — 잡이 실행 위치를 고정할 수 있다(예: node="central" = 게이트웨이 박스에서).
   //  기본은 미지정(스케줄러 자유 배정 — 오프로드 취지). matchNode 가 node_pref 있으면 그 노드만 후보로 삼는다.
-  try { task = await createTask({ requester: o.requester, requesterSession: marker, prompt: o.prompt, harness, repo: o.repo ?? null, flags: run.flags, nodePref: node, execProfile: o.execProfile ?? null, runRules: o.runRules ?? null, aiAccount: account?.account ?? null, agentKey }); }
+  try { task = await createTask({ requester: o.requester, requesterSession: marker, prompt: o.prompt, harness, repo: o.repo ?? null, flags: run.flags, nodePref: node, execProfile: o.execProfile ?? null, runRules: o.runRules ?? null, aiAccount: account?.account ?? null, agentKey, timeoutSec: o.timeoutSec }); }
   catch (e) { return { status: "error", summary: { error: "위탁 태스크 생성 실패: " + ((e as Error)?.message ?? String(e)), requester: o.requester, harness } }; }
 
   // 요청→즉답: 지금 배치 가능한지 그 자리에서 판정(위탁 스케줄러 tick 을 안 기다림). 안 되면 큐에 남겨 상한 내 재시도(중첩가드가 pileup 차단).

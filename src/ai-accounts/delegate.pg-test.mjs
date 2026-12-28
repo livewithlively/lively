@@ -177,6 +177,10 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     await block(acct("sang", "openai"), null); const f = await cron({ nodePref: null });
     chk("F13‴ 어느 컴퓨터로 갈지 정하지 않은 작업은 이을 계정이 있어도 종전처럼 쉰다", /한도 소진/.test(f.summary.skipped ?? ""), f.summary); const d = await cron();
     chk("F13' ★ 이어 갈 계정이 생기면 그 컴퓨터의 로그인이 아직 막혀 있어도 새로 낸다", d.t?.status === "running", d); await end(mini, d.t, LIMIT); await tick(); const e = await task(d.t.id); chk("F13'' 그 위탁은 다음 계정으로 이어진다", e.ai_account === "login:openai:sang", e); await end(mini, e, OK);
+    //  이어 갈 계정의 로그인이 두 시간 뒤에 끝난다. 한 시간짜리 작업은 이을 수 있고 여섯 시간짜리는 그럴 수 없다.
+    { await drop(); await free(); await block(acct("sang", "openai"), { limitedUntil: Date.now() + H, refusedAt: null }); await end(mini, (await cron()).t, LIMIT); await block(acct("sang", "openai"), null); await codexIn("sang", chatgpt("acct-sang", 2 * 3600));
+      const long = await cron({ timeoutSec: 6 * 3600 }), short = await cron({ timeoutSec: 3600 }); await codexIn("sang", chatgpt("acct-sang")); if (short.t) await inT(() => tasks.markCanceled(short.t.id)); const fine = await cron({ timeoutSec: 6 * 3600 });
+      chk("F13⁗ ★ 이을 계정이 있는지는 그 작업의 시간 상한으로 본다 — 도중에 로그인이 끝날 계정을 믿고 새로 내지 않는다", !long.t && /한도 소진/.test(long.summary.skipped ?? "") && short.t?.status === "running" && short.t.timeout_sec === 3600 && fine.t?.timeout_sec === 21_600, { long: long.summary, short, fine }); await free(); }
     //  sang 이 하나 더 연결한 ChatGPT 를 «조사» 에만 할당한다 — 그 에이전트가 맡은 정기 작업만 이 계정으로 이어진다.
     const MORE = acct("own-codex-000000000000000b", "openai"); await codexIn(MORE.id, chatgpt("acct-more")); await inT(() => store.putAccount(itemsPool, MORE, { owner: "sang" })); await inT(() => store.assignAccount(itemsPool, MORE, { agentKey: "scout", owner: "sang", ref: null }));
     await drop(); await free(); await block(acct("sang", "openai"), { limitedUntil: Date.now() + H, refusedAt: null }); await end(mini, (await cron()).t, LIMIT);

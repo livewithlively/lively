@@ -140,6 +140,7 @@ export const CRON_ACTIONS: CronActionDef[] = [
     { name: "node", label: "실행 노드 (선택)", kind: "node", hint: "이 컴퓨터에서 돌린다. 내 컴퓨터는 나만 걸 수 있고 내 이름으로 돈다 · 공유 노드는 내 Claude 셋업토큰이 있어야 한다(주인 제외). 노드를 고르면 하네스를 그 노드가 띄울 수 있는 것으로 꼭 고른다. 비우면 스케줄러가 고른다." },
     { name: "agent_key", label: "맡을 에이전트 (선택)", kind: "agent", hint: "이 에이전트로 일한다 — 맡은 역할과 일하는 방식을 싣고, 그 에이전트에 할당된 AI 계정부터 쓰고, 실행이 그 에이전트의 화면에 남는다. 그 에이전트를 멈추면 이 잡도 쉰다. 그 에이전트에게 일을 맡길 수 있는 사람만 정한다. 비우면 기본 에이전트." },
     HEADLESS_HARNESS_PARAM, HEADLESS_MODEL_PARAM, HEADLESS_EFFORT_PARAM,
+    { name: "timeout_min", label: "시간 상한 (분)", kind: "text", hint: "한 번의 실행이 이 시간을 넘으면 멈추고 실패로 적는다. 1~360. 기본 60." },
   ], run: (p, job) => runAgentHeadless(p, job.id, job.created_by ?? null, job) },
   // 세션 첫 지시로 자동 생성된 프로젝트 중 방치된 것을 닫거나(기록 있음 · 초안에서 풀림) 닫고 휴지통에 넣는다(남긴 것 없는 초안·기계 이름). 기본은 report(쓰기 0).
   //  판정은 actions/project-gc-plan.ts, 기록·손길의 정의는 actions/project-gc.ts CANDIDATE_SQL.

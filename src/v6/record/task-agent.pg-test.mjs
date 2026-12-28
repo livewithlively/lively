@@ -13,6 +13,7 @@
 //   G 한 컴퓨터가 한꺼번에 맡는 수 — 1 기본값  2 정한 수 · 0  3 잘못된 값  4 주인과 관리자만  5 칸이 없는 DB  6 되돌리기
 //   H 정기 작업에 맡을 에이전트를 정한다 — 1 그 에이전트로 돌고 그 에이전트의 화면에 남는다  2 멈추면 쉬고(1회성은 미룬다) 다시 일하면 돈다  3 없거나 물러났거나 맡길 수 없는 사람이면 고장으로 적는다
 //     4 기능을 껐다 · 5 읽다 실패 — 에이전트 없이 돈다  6 맡긴 뒤 바꿨다  7 정하고 고치고 빼고 지금 돌릴 수 있는 사람  8 맡은 업무로 보이고, 켜져 있으면 물러나지 못한다  9 그 에이전트에 할당된 계정(delegate.pg-test)
+//   I 정기 작업의 시간 상한 — 1 정한 분이 위탁의 상한이 된다(경계 1 · 360)  2 비우면 60분  3 저장된 값이 깨졌어도 60분으로 돈다  4 받을 수 없는 값은 저장하지 않는다  5 글자로 온 값과 비운 값  6 다른 칸과 켬 · 끔은 그대로
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -181,6 +182,17 @@ await flowTest("taskagent", async ({ chk, owner, T1, withTenant }) => {
     await put(null, "lee"); const byLee = await set("kim", { id: "watch", params: MINE }); await put(null); const asLee = await set("kim", { id: "watch", params: { ...MINE, requester: "lee" } }), mine = await set("kim", { id: "watch", params: MINE });
     chk("H7⁗'' ★ 그 작업을 돌리는 사람이 맡길 수 없는 에이전트는 정하지 못한다 — 저장돼도 돌 때마다 실패한다", byLee === 400 && asLee === 400 && J(mine.params) === J(MINE), { byLee, asLee, mine });
     const wide = await set("kim", { id: "watch", params: { ...MINE, agent_key: "\n scout\t" } }); chk("H7⁗‴ ★ 이름의 앞뒤 빈칸은 떼어 저장한다 — 그대로 두면 «맡은 업무»에 안 보이고, 맡은 채로 물러날 수 있다", J(wide.params) === J(MINE), wide);
+
+    //  ── I 시간 상한 ──
+    const runs1 = async (over) => { const x = await fire(over); return [x.r.status, x.t?.status, x.t?.timeout_sec]; };
+    const caps = [await runs1({ timeout_min: 1 }), await runs1({ timeout_min: 90 }), await runs1({ timeout_min: 360 }), await runs1({ timeout_min: "120" })];
+    chk("I1 ★ 정한 분이 그 작업이 시킨 일의 상한이 된다 — 1분과 360분도", J(caps) === J([60, 5400, 21600, 7200].map((s) => ["ok", "running", s])), caps);
+    const plain = [await runs1({}), await runs1({ timeout_min: "" }), await runs1({ timeout_min: null })], broken = [await runs1({ timeout_min: 361 }), await runs1({ timeout_min: "한 시간" })];
+    chk("I2 ★ 정하지 않으면 60분이다", plain.every((x) => J(x) === J(["ok", "running", 3600])), plain); chk("I3 ★ 저장된 값이 깨져 있어도 서지 않고 60분으로 돈다", broken.every((x) => J(x) === J(["ok", "running", 3600])), broken); await clear();
+    await sql(`DELETE FROM org_cron WHERE id='watch'`); await set("kim", { ...NEW, params: { ...MINE, timeout_min: 90 } }); const nope = []; for (const v of [0, 361, 1.5, "한 시간"]) nope.push(await set("kim", { id: "watch", params: { ...MINE, timeout_min: v } }));
+    const fresh = await set("kim", { ...NEW, id: "watch2", params: { ...MINE, timeout_min: 361 } }); chk("I4 ★ 받을 수 없는 값은 저장하지 않는다 — 전의 값이 남고, 새 작업은 만들어지지 않는다", J(nope) === "[400,400,400,400]" && (await state()).params.timeout_min === 90 && fresh === 400 && !(await inT(() => getCronJobState("watch2"))), { nope, fresh, now: await state() });
+    const text = await set("kim", { id: "watch", params: { ...MINE, agent_key: " scout ", timeout_min: " 120 " } }), toggled = await set("kim", { id: "watch", enabled: false }), blank = await set("kim", { id: "watch", enabled: true, params: { ...MINE, timeout_min: "" } });
+    chk("I5 ★ 화면이 보낸 글자는 수로 저장하고, 비우면 칸을 지운다", text.params.timeout_min === 120 && J(blank.params) === J(MINE), { text, blank }); chk("I6 켜고 끄는 것과 다른 칸은 그대로다", toggled.params.timeout_min === 120 && toggled.params.agent_key === "scout" && toggled.params.prompt === "p", toggled);
 
     const duty = async () => (await view("kim")).duties, retire = async () => { try { return (await inT(() => record.call("agent_define", { surface: "web", member: "lead", admin: true }, { key: "scout", stage: "retired", reason: "시험", apply: true }))).status; } catch (err) { return String(err.message); } };
     const held = await duty(), stay = await retire(); await set("kim", { id: "watch", enabled: false }); const idle = await duty(), go = await retire();

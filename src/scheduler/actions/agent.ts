@@ -1,6 +1,7 @@
 // 크론 액션: 일반 에이전트 태스크(agent_inject·agent_headless) — R16 원문 이동.
 import { resolveSessionTmux, injectToSession, resolveJobRunner, HEADLESS_REQUESTER_MISSING, headlessRun, headlessHarness, enqueueHeadlessTask } from "./_headless.js";
 import { nodePinTarget } from "../node-pin.js";
+import { runLimitMin } from "../run-limit.js";
 import { pinFireGate } from "../node-pin-store.js";
 
 // 일반 에이전트 태스크 — (세션=환경·맥락) × (params.prompt=작업)을 그대로 세션에 주입. 인박스 체크 없음(스케줄될 때마다 수행).
@@ -49,9 +50,10 @@ export async function runAgentHeadless(params: Record<string, unknown>, jobId: s
   const by = agent ? await (await import("../../v6/record/task-agent.js")).agentOfJob(agent, requester) : null;
   if (by?.broken) return { status: "error", summary: { error: by.broken, agent } };
   if (by?.rest) return job?.run_once ? { status: "deferred", summary: { deferred: by.rest, agent } } : { status: "skipped", summary: { skipped: by.rest, agent } };
+  const limitMin = runLimitMin(params.timeout_min);
   return enqueueHeadlessTask({
     prompt, requester, jobId, repo, harness: headlessHarness(params), ...headlessRun({}, params),
-    ...(nodePref ? { nodePref } : {}), ...(by ? { agentKey: by.key } : {}),
+    ...(nodePref ? { nodePref } : {}), ...(by ? { agentKey: by.key } : {}), ...(limitMin ? { timeoutSec: limitMin * 60 } : {}),
     extra: { repo, prompt_chars: prompt.length, ...(nodePref ? { node: nodePref } : {}), ...(agent ? { agent } : {}) },
   });
 }
