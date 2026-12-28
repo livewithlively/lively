@@ -68,6 +68,14 @@ test("같은 상태는 다시 담아도 같은 판이고 묶음의 바이트까�
   assert.notEqual((await w.pack(a)).manifest.digest,one.manifest.digest);
 });
 
+test("한 클론에서 뜬 워크트리가 여럿이면 원격 가지는 한 번만 읽고, 저마다 올리지 않은 커밋만 묶는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), names=["그대로","올림","안 올림","더 올림"], seed=await rev(a.base), heads:string[]=[];
+  for (const [i,n] of names.entries()) { const r=await w.worktree(a,n,"project/"+(i+1)); if (i) { await put(r,{[n]:"1\n"}); await commit(r,n); } heads.push(await rev(r)); if (i===1 || i===3) await git(r,"push","-q","origin","HEAD:refs/heads/올린-"+i); if (i===3) { await put(r,{"또":"1\n"}); await commit(r,"또"); } }
+  let read=0; const p=await tapped((op,args)=>{ if (op==="spawn" && args[1].includes("for-each-ref") && String(args[2].cwd).startsWith(a.root)) read++; },()=>w.pack(a)), of=(n:string)=>{ const r=p.manifest.repos.find(x=>x.path===n)!; return [r.needs,!!r.bundle]; };
+  assert.deepEqual([read,...names.map(of)],[1,[[seed],false],[[heads[1]],false],[[seed],true],[[heads[3]],true]]);
+  await git(b.base,"fetch","-q","origin"); await w.move(p,b); for (const n of names) assert.deepEqual(await view(join(b.root,n)),await view(join(a.root,n)));
+});
+
 test("올린 커밋은 묶지 않고 needs로만 적는다. 바뀐 것이 없으면 묶음도 없다",async t=>{
   const w=await world(t), a=await w.machine("a"), r=await w.worktree(a), pushed=await rev(r);
   const clean=(await w.pack(a)).manifest.repos[0];

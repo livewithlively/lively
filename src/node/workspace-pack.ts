@@ -673,15 +673,15 @@ const EMPTY:Record<string,string>={sha1:"4b825dc642cb6eb9a060e54bf8d69288fbee490
 
 interface Made { file:string; size:number }
 
-// origin에서 받을 수 있는 커밋은 빼고, 아직 올리지 않은 커밋과 두 트리를 커밋으로 감싸 한 파일로 묶는다. 받는 쪽이 모르는 origin이면(alone) 역사를 모두 넣는다.
+// origin에서 받을 수 있는 커밋(published)은 빼고, 아직 올리지 않은 커밋과 두 트리를 커밋으로 감싸 한 파일로 묶는다. 받는 쪽이 모르는 origin이면(null) 역사를 모두 넣는다.
 // last는 전에 보냈거나 받은 판의 같은 저장소다. keep은 고른 묶음 하나를 남긴다.
-async function bundle(c:Captured,tmp:string,alone:boolean,limit:number,last:PackedRepo|undefined,keep:(b:Made)=>Promise<Bundle>):Promise<Pick<PackedRepo,"needs"|"bundle"|"whole">> {
+async function bundle(c:Captured,tmp:string,published:(()=>Promise<string>)|null,limit:number,last:PackedRepo|undefined,keep:(b:Made)=>Promise<Bundle>):Promise<Pick<PackedRepo,"needs"|"bundle"|"whole">> {
   const {repo}=c;
-  const walk=async(...not:string[])=>{
-    const list=repo.born ? lines(await repo.user(["rev-list","--boundary","--ignore-missing",c.head,...not])) : [];
+  const walk=async(not:()=>string|Promise<string>)=>{
+    const list=repo.born ? lines(await repo.user(["rev-list","--boundary","--ignore-missing","--stdin",c.head],{stdin:await not()})) : [];
     return {ahead:list.filter(l=>l[0]!=="-"),edge:list.filter(l=>l[0]==="-").map(l=>l.slice(1))};
   };
-  const {ahead,edge}=await walk(...(alone ? [] : ["--not","--remotes=origin"])), needs=repo.born && !ahead.length ? [c.head] : edge;
+  const {ahead,edge}=await walk(published ?? (()=>"")), needs=repo.born && !ahead.length ? [c.head] : edge;
   if (repo.born && !ahead.length && c.index===repo.tree && c.work===repo.tree) return {needs,bundle:null};
   const ref=async(name:string,id:string)=>{ await writeFile(join(repo.own,"refs/lively",name),id+"\n"); return "refs/lively/"+name; };
   const wrap=async(tree:string)=>(await repo.mine(["commit-tree",tree,...(repo.born ? ["-p",c.head] : []),"-m","lively"],{env:STAMP})).trim();
@@ -699,7 +699,7 @@ async function bundle(c:Captured,tmp:string,alone:boolean,limit:number,last:Pack
   if (needs.length || !repo.born) return {needs,bundle:await keep(await make(ahead,needs))};
 
   // 여기부터는 역사를 모두 보내야 하는 저장소다. 전에 보낸 커밋이 지금 역사에 빠짐없이 있으면 그 뒤에 바뀐 것만 묶는다. 되돌렸거나 고쳐 쓴 역사는 수가 맞지 않는다.
-  const sent=last?.whole, since=sent && await walk("--not",sent.head), grown=sent && since && ahead.length-since.ahead.length===sent.commits;
+  const sent=last?.whole, since=sent && await walk(()=>"^"+sent.head+"\n"), grown=sent && since && ahead.length-since.ahead.length===sent.commits;
   if (grown && state(last)===state(c)) return {needs,bundle:last.bundle,whole:sent};
   const part=grown ? await make(since.ahead,[sent.head]) : null, all=part && part.size*2<=sent!.size ? null : await make(ahead,[]);
   // 바뀐 것이 전체의 절반을 넘으면 새로 묶는다. 다만 그것이 한도를 넘으면 증분으로라도 잇는다.
@@ -792,6 +792,12 @@ async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache
     return {path,size,sha256:digest,exec:known && known[1]===seen ? known[2] : seen};
   });
 
+  // 한 클론에서 뜬 워크트리는 원격 가지를 함께 쓴다. 가지가 수천 개면 읽는 데만 몇 초가 걸리므로 클론마다 한 번만 읽는다.
+  const tips=new Map<string,Promise<string>>(), published=(repo:Repo)=>{
+    const read=tips.get(repo.common) ?? repo.user(["for-each-ref","--format=^%(objectname)","refs/remotes/origin"]);
+    tips.set(repo.common,read);
+    return read;
+  };
   const repos:PackedRepo[]=[], captured=new Map<string,Captured>();
   await pool(opened,4,async([path,repo])=>{
     const c=await capture(repo,path,o.lim,o.local.repos.find(r=>r.path===path),spend);
@@ -801,7 +807,7 @@ async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache
     if (o.bundles!==null) {
       const {bundles,lim}=o, alone=o.origins!==undefined && !(repo.origin && o.origins.some(u=>plainOrigin(u)===plainOrigin(repo.origin!)));
       if (repo.origin!==null && separate(repo)) entry.clone=await cloneOf(repo);
-      Object.assign(entry,await bundle(c,scratch,alone,lim.bundleBytes,o.sent?.find(r=>r.path===path),async b=>{
+      Object.assign(entry,await bundle(c,scratch,alone ? null : ()=>published(repo),lim.bundleBytes,o.sent?.find(r=>r.path===path),async b=>{
         if (b.size>lim.bundleBytes) fail("too-large",path,path);
         const digest=await hashFile(b.file,(await stat(b.file))!,path), file=join(bundles,digest+".bundle");
         spend(0,Math.max(0,b.size-c.bytes));
