@@ -60,29 +60,31 @@ export function runnerLink(child, { onEvent = () => {} } = {}) {
 /**
  * 앞의 앱이 켠 가상 머신과의 통로(#6922). 잇는 프로세스만 끝나면 다시 잇는다. 그 사이에 보낸 말은 이은 다음에 가므로 쓰는 쪽은 끊긴 것을 모른다.
  *  붙을 곳이 없어졌을 때 비로소 끝난 것이다(exited). 통로가 끊긴 것을 꺼진 것으로 다루면 서버가 그 안의 세션을 끝난 것으로 적는다.
- *  open 은 한 번 붙어 { link, hello } 를 준다. 켜져 있는 것이 없으면 null 이고, 있는데 답이 없으면 던진다.
+ *  open 은 한 번 붙어 { link, hello } 를 준다. 켜져 있는 것이 없으면 null 이고, 붙는 프로세스를 띄우지 못했거나 답이 없으면(silent) 던진다.
+ *  던진 것은 꺼졌다는 뜻이 아니라서 몇 번 더 해 본다. 처음 붙을 때 답이 없는 것은 바로 던진다. 부른 쪽이 나중에 다시 한다.
  */
-export async function steadyLink(open) {
-  const first = await open(); if (!first) return null;
-  let at = first.link, next = null, left = false, end; const exited = new Promise((ok) => { end = ok; });
-  const ready = async () => { while (next) await next.catch(() => {}); return at; };
+export async function steadyLink(open, { pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = {}) {
+  let left = false;
+  const attempt = async (tries, patient) => { for (let i = 1; ; i++) { try { return await open(); } catch (e) { if (left || i >= tries || (e.silent && !patient)) throw e; } await pause(1000); } };
+  const first = await attempt(5, false); if (!first) return null;
+  let at = first.link, next = null, end; const exited = new Promise((ok) => { end = ok; });
+  const ready = async () => { await next; return at; };
   const within = (ms, what, job) => { let t; return Promise.race([job, new Promise((_, no) => { t = setTimeout(() => no(Error(`timeout: ${what}`)), ms); })]).finally(() => clearTimeout(t)); };
+  const kill = () => { at.kill(); try { process.kill(first.hello.pid); } catch { /* 벌써 끝났다 */ } };
+  const again = () => attempt(10, true).catch(() => { if (!left) kill(); return null; });   // 끝내 잇지 못했다. 돌볼 수 없는 가상 머신을 남기지 않는다. 꺼졌다고 할 것이므로 정말 끈다
   const watch = () => void at.exited.then(async (x) => {
-    while (!left) {
-      let got; try { got = await (next = open()); } catch { continue; } finally { next = null; }   // 붙을 곳은 있는데 답이 늦다. 또 해 본다
-      if (!got) break;
-      at = got.link; if (!left) return watch(); at.leave();
-    }
+    const got = left ? null : await (next = again()); next = null;
+    if (got) { at = got.link; if (!left) return watch(); at.leave(); }
     end(x);
   });
   watch();
   return { hello: first.hello, link: {
-    stays: true, exited, get heard() { return at.heard; },
+    stays: true, exited, get heard() { return at.heard; }, get cut() { return !!next; },   // cut 은 지금 끊겨 있어 말이 가지 못한다는 뜻이다
     send: (o) => { if (next) void ready().then((l) => l.send(o)); else at.send(o); },
     call: (op, args, ms = 30_000) => (next ? within(ms, op, ready().then((l) => l.call(op, args, ms))) : at.call(op, args, ms)),
     host: (command, event, ms = 20_000) => (next ? within(ms, event, ready().then((l) => l.host(command, event, ms))) : at.host(command, event, ms)),
     leave: () => { left = true; at.leave(); },
-    kill: () => { at.kill(); try { process.kill(first.hello.pid); } catch { /* 벌써 끝났다 */ } },
+    kill,
   } };
 }
 
@@ -304,11 +306,18 @@ export function createGuest(o) {
     return null;
   }
   const hear = (e) => { if (e.event === "failed" || e.event === "stopped") log(`실행기 ${e.event}: ${refused = String(e.reason ?? e.error ?? "")}`); else if (e.guest && e.event === "agent") log(`에이전트 ${e.version}`); };
-  /** 켜져 있는 실행기에 붙어 무엇이 도는지 묻는다. 켜져 있는 것이 없으면 붙는 프로세스가 곧바로 끝난다. 있으면 넉넉히 기다린다. 업데이트 직후에는 백신이 새 파일을 살피느라 늦다. */
+  /**
+   * 켜져 있는 실행기에 붙어 무엇이 도는지 묻는다. 넉넉히 기다린다. 업데이트 직후에는 백신이 새 파일을 살피느라 늦다.
+   *  켜져 있는 것이 없으면 붙는 프로세스가 곧바로 1 로 끝난다. 그때만 null 이다. 답이 없으면(silent) 켜져 있는데 바쁜 것이고, 그 밖에는 붙는 프로세스를 띄우지 못했거나 누가 끈 것이라 알 수 없다.
+   */
   async function openAttached() {
     let l = null;
     try { l = runnerLink(run(runner, ["attach"], { cwd: dir, stdio: ["pipe", "pipe", "ignore"], windowsHide: true }), { onEvent: hear }); return { link: l, hello: await l.host({ host: "hello" }, "hello", 30_000) }; }
-    catch (e) { l?.kill(); if (/^timeout/.test(e.message)) throw Error("켜져 있는 실행기가 답하지 않는다"); return null; }
+    catch (e) {
+      l?.kill(); if (/^timeout/.test(e.message)) throw Object.assign(Error("켜져 있는 실행기가 답하지 않는다"), { silent: true });
+      if (l && (await l.exited).code === 1) return null;
+      throw e;
+    }
   }
   /**
    * 앞의 앱이 켜 둔 가상 머신이 있으면 다시 붙는다(#6922). 앱을 업데이트했거나, 앱이 오류로 꺼졌다가 다시 뜬 때다. 도는 세션은 앱이 없던 것을 모른다.
@@ -317,7 +326,8 @@ export function createGuest(o) {
    */
   async function rejoin() {
     if (!Object.values(settings.accounts).some((x) => x.node)) return false;   // 켠 적이 없는 컴퓨터다
-    const me = account, got = await steadyLink(openAttached); if (!got) return false;
+    //  붙는 프로세스를 띄우지도 못하는 컴퓨터(보안 프로그램이 막았다)에서는 가상 머신도 켤 수 없다. 켜져 있는 것이 없는 것으로 보고, 왜 쓸 수 없는지는 준비 확인(check)이 말한다.
+    const me = account, got = await steadyLink(openAttached, { pause }).catch((e) => { if (e.silent) throw e; log(`다시 붙기: ${e.message}`); return null; }); if (!got) return false;
     const { link: l, hello } = got;
     if (!readiness) await check();
     const { gateway, member, version } = hello.spec?.app ?? {}, key = gateway && member && accountKey(gateway, member), a = settings.accounts[key], spec = a && await haveRelease(files, version);
@@ -661,7 +671,8 @@ export function createGuest(o) {
     },
     async quit() { await joining; over = true; clearInterval(timer); abort?.abort(); void stopFetching(); const a = mine(); if (a?.node && wanted()) { view = { state: "off", reason: "quit" }; await Promise.race([report(), new Promise((ok) => setTimeout(ok, 1500))]); }
       account = null; lastStatus = null; const l = link; link = null; phase = "off"; l?.send({ host: "stop" });   // 실행기가 게스트를 끄고 스스로 끝난다. 앱은 기다리지 않는다
-      if (l) await Promise.race([l.exited, new Promise((ok) => setTimeout(ok, 1500))]); },
+      if (l) await Promise.race([l.exited, new Promise((ok) => setTimeout(ok, 1500))]);
+      if (l?.cut) l.kill(); },   // 통로를 다시 잇지 못해 끄라는 말이 가지 않았다. 이대로 끝나면 작업이 앱 없이 더 돈다
     /** 가상 머신을 켜 둔 채 떠난다. 앱이 새 버전으로 다시 시작하기 직전에 부른다. 새로 뜬 앱이 다시 붙는다(rejoin). 켜 둘 수 없으면 아무것도 하지 않고 false. */
     leave() {
       const l = link; if (phase !== "running" || starting || !l?.stays) return false;

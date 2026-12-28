@@ -82,7 +82,7 @@ export function createGuestApp(o) {
           if (!me?.member_id) continue;
           members.set(id, me.member_id);
         }
-        await guest.setAccount({ gateway, member: members.get(id) });
+        if (!away) await guest.setAccount({ gateway, member: members.get(id) });   // 살피는 사이에 업데이트하려고 떠났으면 따라가지 않는다. 쉬는 중이라고 알리면 서버가 켜 둔 세션을 끝난 것으로 적는다
       } while (again);
     })().catch((e) => o.log(`로그인 따라가기: ${e.message}`)).finally(() => { syncing = null; });
     return syncing;
