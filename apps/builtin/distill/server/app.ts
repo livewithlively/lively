@@ -17,6 +17,7 @@ import { runClassifyKnowledgeHeadless, runClassifyKnowledgeInject } from "./jobs
 import { planDistillRun, runDistillHeadless, runDistillInject } from "./jobs/distill.js";
 import { runManagers } from "./jobs/manage.js";
 import { tidy } from "./lively-ai/batch.js";
+import { wake } from "./lively-ai/wake.js";
 import { initDistillAgent, initLivelyDistill } from "./schema.js";
 import { openReviewHints } from "./store/managers.js";
 import { distillAgentCapabilities } from "./tools/agent.js";
@@ -68,7 +69,7 @@ export const server: BuiltinAppServer = {
     "collector.saved": onCollectorSaved,
     "file.ingested": ({ uploader }) => ensureLocalFilesDistillerOnce(uploader),
     "welcome.categories": onWelcomeCategories,
-    "workspace.upkeep": async () => { await tidy(); await upkeep(); },
+    "workspace.upkeep": async () => { await tidy(); await wake(); await upkeep(); },   // upkeep 은 다시 켠 업무의 담당이 멈춰 있으면 바로 쉬게 한다
     "agent.stage": () => settleDuties(),
     "agent.duties": ({ agent }) => dutiesOf(agent),
   },
