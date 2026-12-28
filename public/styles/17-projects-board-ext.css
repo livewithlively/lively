@@ -245,7 +245,7 @@ body.pjv-side-dragging, body.pjv-side-dragging .pjv-side-navitem { cursor: grabb
 .pjv-kb-marks, .pj-row-marks { display: inline-flex; align-items: center; gap: 4px; }
 .pjv-kb-marks { display: flex; }
 /* #5598 새 프로젝트 창의 «공개 범위» 고르기 */
-.np-access-sel { min-width: 0; max-width: 100%; height: 30px; padding: 0 8px; border: 1px solid var(--line-net); border-radius: 8px; background: var(--bg); font: inherit; font-size: 13px; color: var(--ink); }
+.np-access-sel { flex: 1 1 0; min-width: 0; max-width: 100%; height: 30px; padding: 0 8px; border: 1px solid var(--line-net); border-radius: 8px; background: var(--bg); font: inherit; font-size: 13px; color: var(--ink); }
 
 .pjv-tb-btn.pjv-draft-toggle { gap: 7px; padding: 0 8px 0 11px; font-weight: 600; color: var(--ink-sub); }
 .pjv-draft-toggle .pjv-switch { width: 26px; height: 15px; pointer-events: none; }

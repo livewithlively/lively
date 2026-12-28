@@ -140,8 +140,7 @@ export function workspaceTransferSec(before: () => void = () => {}): HTMLElement
   //  이 워크스페이스의 지식을 파일로 내보내고, 다른 워크스페이스에서 받은 파일을 미리 본 뒤 들인다. 창은 v2/transfer.ts 가 따로 연다.
   const go = (tab: 'export' | 'import') => (): void => { before(); openTransfer(tab); };
   return isAdmin() ? group('지식', { cls: 'st-x-gen-b' },
-    row('내보내기', null, button('내보내기', go('export'), '', { label: '지식 내보내기' })),
-    row('가져오기', null, button('가져오기', go('import'), '', { label: '지식 가져오기' }))) : null;
+    row('파일로 옮기기', null, button('내보내기', go('export'), '', { label: '지식 내보내기' }), button('가져오기', go('import'), '', { label: '지식 가져오기' }))) : null;
 }
 
 /** 줄 오른쪽의 말. 손댈 것이 있으면 그것을, 없으면 연결한 수를 보인다. */

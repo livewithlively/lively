@@ -741,9 +741,9 @@
 /* 사람별 · 목적별 — 스크럼 팀 보기의 사람 띠(옅은 바탕에 얼굴 · 이름 · 진척) 아래 줄 목록 */
 .aj-page .aj-pl-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 18px; align-items: start; }
 .aj-page .aj-pl-group { overflow: clip; }
-.aj-page .aj-pl-gh { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; min-width: 0; padding: 14px 20px 12px; background: var(--tint); border-bottom: 1px solid var(--line2); }
+.aj-page .aj-pl-gh { display: flex; align-items: center; gap: 6px 10px; min-width: 0; padding: 14px 20px 12px; background: var(--tint); border-bottom: 1px solid var(--line2); }
 .aj-page .aj-pl-gh > b { font-size: 15.5px; font-weight: 800; letter-spacing: -.2px; min-width: 0; overflow-wrap: anywhere; }
-.aj-page .aj-pl-gs { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.aj-page .aj-pl-gs { flex: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .aj-page .aj-pl-gh .aj-prog { margin-left: auto; }
 .aj-page .aj-pl-gh .aj-av { width: 28px; height: 28px; font-size: 12.5px; }
 .aj-page .aj-pl-gi { flex: none; width: 24px; height: 24px; display: grid; place-items: center; color: var(--muted); }

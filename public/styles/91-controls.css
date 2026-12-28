@@ -31,7 +31,7 @@
     padding: 2px; border: 0; border-radius: 999px; background: var(--seg-track); box-shadow: none; overflow: visible; touch-action: pan-y;
   }
   :is(#lv-ctl, .aj-tabs, .st-tabs, .seg-tabs) > :is(button, a, [role="tab"]) {
-    position: relative; z-index: 1; display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 5px; box-sizing: border-box; width: auto; min-width: 0; height: auto; min-height: 0; margin: 0;
+    position: relative; z-index: 1; display: inline-flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: 5px; box-sizing: border-box; width: auto; min-width: 0; height: auto; min-height: 0; margin: 0;
     padding: 0 10px; border: 0; border-radius: 999px; background: none; box-shadow: none; color: var(--ink-sub); font: inherit; font-size: var(--seg-fs); font-weight: 600; line-height: 1; letter-spacing: -.01em; white-space: nowrap; text-align: center; cursor: pointer;
   }
   :is(#lv-ctl, .aj-tabs, .st-tabs, .seg-tabs) > :is(button, a, [role="tab"]):is(.on, .is-on, .active, [aria-selected="true"], [aria-current="true"]) {
@@ -60,7 +60,7 @@
 :is(#lv-ctl, .lv-selection-motion).is-native { background: none; }
 :is(#lv-ctl, .lv-selection-motion).is-native > :not(.lv-native-seg) { opacity: 0; }
 /* 자리가 모자라면 여백, 그다음 개수를 줄인다(selection-motion.ts 의 fit) */
-:is(#lv-ctl, .lv-selection-motion).is-tight > :is(button, a, [role="tab"], [role="radio"]) { flex: 1 1 auto; padding: 0 6px; gap: 3px; }
+:is(#lv-ctl, .lv-selection-motion).is-tight > :is(button, a, [role="tab"], [role="radio"]) { flex: 1 0 auto; padding: 0 6px; gap: 3px; }
 :is(#lv-ctl, .lv-selection-motion).is-tighter > :is(button, a, [role="tab"], [role="radio"]) { padding: 0 5px; font-size: 13px; letter-spacing: -.03em; }
 :is(#lv-ctl, .lv-selection-motion).is-tighter > :is(button, a, [role="tab"], [role="radio"]) > svg { display: none; }
 :is(#lv-ctl, .lv-selection-motion).is-long { justify-content: flex-start; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; touch-action: pan-x pan-y; }
@@ -689,7 +689,10 @@ input[type="search"]::-webkit-search-cancel-button {
   .ag-page .ag-top > .ag-btn { height: 40px; border-radius: 999px; }
   .ag-page .ag-top.one { flex-wrap: wrap; }
   .ag-page .ag-top.one > .ag-back { margin-left: -8px; }
-  .ag-page .ag-top.one > div:first-of-type { flex: 1 1 0; }
+  /* 이름 · 상태는 얼굴 옆 두 줄, 하는 일은 그 아래 한 줄 — 좁은 칸에 네 줄로 꺾였다 */
+  .ag-page .ag-top.one > div:first-of-type { display: contents; }
+  .ag-page .ag-top.one h1 { flex: 1 1 0; min-width: 0; }
+  .ag-page .ag-top.one p { order: 10; flex: 1 0 100%; margin: 2px 0 0; }
   .ag-page .ag-top.one h1 { flex-wrap: wrap; gap: 0 10px; }
   .ag-page .ag-top.one > .ag-btn.primary { order: 9; }
   .ag-page .ag-cards { gap: 12px; }
@@ -849,7 +852,6 @@ input[type="search"]::-webkit-search-cancel-button {
   .v2-side .v2-app-space-head { min-height: 44px; }
   .v2-side .v2-app-space-head > :is(button, a) > svg:only-child { width: 19px; height: 19px; }
   .ps-rules-ta, .cn-gh > .h { word-break: keep-all; }
-  .ag-top.one > .ag-back { align-self: flex-start; margin-top: 2px; }
 }
 
 /* ── 17) 컴퓨터 화면(#6920 2차) ───────────────────────────────────────────── */
@@ -906,9 +908,9 @@ input[type="search"]::-webkit-search-cancel-button {
   .pn-fhead:has(> .pn-frow1 > .pn-fapp) > .pn-frow1 { display: contents; }
   .pn-fhead > .pn-frow1 > :not(.pn-fapp) { flex: 1 0 100%; }
   .pn-fhead > .pn-frow1 > :is(:empty, [hidden]) { display: none; }
-  .pn-fhead > .pn-ftools { flex: 1 1 0; min-width: 0; }
-  .pn-fhead > .pn-ftools > .pn-fsp { display: none; }
-  .pn-fhead > .pn-ftools > .pn-ffind { flex: 1 1 60px; min-width: 60px; margin-left: 6px; }
+  .pn-fhead:has(> .pn-frow1 > .pn-fapp) > .pn-ftools { flex: 1 1 0; min-width: 0; }
+  .pn-fhead:has(> .pn-frow1 > .pn-fapp) > .pn-ftools > .pn-fsp { display: none; }
+  .pn-fhead:has(> .pn-frow1 > .pn-fapp) > .pn-ftools > .pn-ffind { flex: 1 1 60px; min-width: 60px; margin-left: 6px; }
   .pn-fhead > .pn-frow1 > .pn-fapp { order: 3; flex: none; }
   .v2-src-chip { display: inline-flex; align-items: center; box-sizing: border-box; min-height: 32px; padding: 0 12px; font-size: 13px; }
   .shx .shx-pick > .shx-ic:first-child { display: none; }
@@ -1009,6 +1011,7 @@ input[type="search"]::-webkit-search-cancel-button {
 
 /* 19) 전체 설정(v2/settings.ts) — 휴대폰은 내 설정처럼 목록에서 골라 들어간다. 메뉴 열셋이 화면 절반을 덮고 있었다. */
 .v2fs-go { display: none; }
+.v2fs:focus { outline: none; }
 @media (max-width: 640px) {
   .v2fs { background: var(--surface); }
   .v2fs.at-list:not(.has-hits) .v2fs-main, .v2fs:not(.at-list) .v2fs-nav, .v2fs.has-hits .v2fs-nav { display: none; }
@@ -1035,10 +1038,9 @@ input[type="search"]::-webkit-search-cancel-button {
   .v2fs-b > .v2fs-ic { width: 21px; height: 21px; color: var(--ink-sub); }
   .v2fs-b > .v2fs-go { display: block; flex: none; width: 17px; height: 17px; margin-left: auto; fill: none; stroke: var(--muted-2); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .v2fs-in, .v2fs-in.admin-body { padding: 6px 16px env(safe-area-inset-bottom, 0px); }
-  .v2fs .st-ph { margin-bottom: 16px; }
+  .v2fs .st-ph { height: 36px; margin-bottom: 14px; }
   .v2fs .st-tabs { margin-bottom: 20px; }
   .v2fs .st-tabs:not(.is-long) { overflow: visible; }
-  .v2fs .st-tabs:not(.is-long) > button { flex: 1 1 auto; }
   .v2fs .st-tabs.is-long { gap: 0; }
   .v2fs-hit { padding: 14px 0; }
   /* 거르는 줄 — 다른 화면의 거르개와 같은 알약 */
@@ -1060,6 +1062,7 @@ input[type="search"]::-webkit-search-cancel-button {
   .st-rw:not(.st-li, .st-small *) > .st-rc > .st-sl { flex: 1 1 160px; width: 100% !important; max-width: none; }
 }
 
+@media (min-width: 901px) { .pjh-modal .pjh-sum { flex-wrap: nowrap; } .pjh-modal .pjh-sum-g { flex: 0 1 auto; } .pjh-modal .pjh-sum-g.prog { flex: none; } }
 /* 20) 프로젝트 안의 「크게 열기」 — 머리 · 칸 · 단추를 다른 화면과 같은 꼴로. 회색으로 채운 상자를 두지 않는다. */
 .pjh-modal :is(.pjh-search, .pjh-composer) { border-color: var(--line-net-2); background: var(--surface); }
 .pjh-modal :is(.pjh-sum-g, .pjh-kside:not(.prod)) { background: var(--surface); }

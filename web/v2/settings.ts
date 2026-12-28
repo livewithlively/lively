@@ -233,7 +233,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   drawTop();
   document.body.append(root);
   shell?.setAttribute('inert', '');   // 뒤 화면으로 Tab 이 새거나, 터미널이 초점을 가져가지 않게
-  (top.querySelector('.v2fs-back') as HTMLElement | null)?.focus();
+  root.tabIndex = -1; root.focus({ preventScroll: true });   // 창 자체에 초점을 둔다. 단추에 두면 열자마자 그 단추에 테두리가 생겼다.
 
   void loadAdmin(true).then((d: any) => {
     if (!root.isConnected) return;
