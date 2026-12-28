@@ -113,6 +113,15 @@ await t("B4 끝낸 지 6시간이 지난 채널은 그 뒤 새 글만 받는다"
   assert.ok(b.hist.every((q) => q.get("oldest")));
 });
 
+await t("B5 속도 제한으로 기다리는 동안에도 한 줄을 남긴다 — 감시자가 15분 침묵을 멈춤으로 보고 끊지 않게", async () => {
+  const s = fakeSlack({ C1: 3 }); let n = 0; const lines: string[] = []; const real = globalThis.fetch; const log = console.log;
+  globalThis.fetch = (async (i: string | URL | Request) => String(i).includes("conversations.history") && n++ === 0
+    ? new Response("", { status: 429, headers: { "retry-after": "1" } }) : s.f(i as never)) as typeof fetch;
+  console.log = (m: unknown) => { lines.push(String(m)); };
+  try { for await (const _ of historyBackfill("xoxb-test", {}, undefined, "bot")) { /* 받기만 */ } } finally { globalThis.fetch = real; console.log = log; }
+  assert.ok(lines.some((l) => /속도 제한 — 1초 기다립니다/.test(l)), lines.join("\n"));
+});
+
 await t("C1 한 번에 15건만 받아도 한 채널의 9,000건을 끝까지 읽는다", async () => {
   assert.equal((await run(fakeSlack({ C1: 9_000 }).f)).ids.length, 9_000);
 });

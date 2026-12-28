@@ -80,6 +80,7 @@ const HISTORY_PAGE_MAX = 20_000; // 빈 페이지가 끝없이 오는 경우만 
 // 첫 수집을 이어 읽을 때, 끝낸 지 이만큼 지난 채널은 그 사이 올라온 새 글만 먼저 받는다(#6921) — 며칠 걸리는 첫 수집 동안
 //  앞서 읽은 채널이 멈춰 보이지 않게. 옛 스레드의 새 답글은 첫 수집이 끝난 뒤 증분이 받는다(커서가 처음 시작한 때로 간다).
 const DONE_REFRESH_MS = 6 * 3_600_000;
+const MARK_EVERY_MS = 20_000; // 한 페이지 안에서 진도를 적는 간격.
 // 파일 수집(files.list) 파라미터.
 const FILE_INCR_LOOKBACK_MS = 2 * DAY_MS; // 증분 시 파일 ts_from 을 커서보다 넉넉히 당김 — 단일 커서가 메시지에
 //  끌려 앞서갈 때 그 사이 업로드된 파일 스트래글러 유실 방지(멱등 upsert 라 재수집 무해). full 스윕(셀프호스트 주 1회)이 최종 백스톱.
@@ -287,6 +288,17 @@ export function scopeHint(method: string, err: unknown, needed?: string): string
   return `${what} [가져오기 ▸ Slack]에서 다시 연결하면 권한을 새로 받습니다 — 권한이 그대로면 다음 실행도 같은 자리에서 멈춥니다.`;
 }
 
+// 속도 제한으로 기다리는 동안에도 한 줄씩 남긴다(#6921) — 실행 감시자는 15분 동안 출력이 없으면 멈춘 것으로 보고 끊는데
+//  (run-tracker STALL_MS), 분당 한 번만 받아 주는 앱은 스레드 열다섯 개짜리 한 페이지가 그만큼 걸린다. 줄이 넘치지 않게 1분에 한 번만.
+const WAIT_LOG_MS = 60_000;
+let lastWaitLog = 0;
+function noteWait(method: string, waitSec: number): void {
+  const now = Date.now();
+  if (now - lastWaitLog < WAIT_LOG_MS) return;
+  lastWaitLog = now;
+  console.log(`slack ${method}: 슬랙 속도 제한 — ${waitSec}초 기다립니다`);
+}
+
 async function slackCall<T extends SlackEnvelope>(
   method: string,
   token: string,
@@ -318,6 +330,7 @@ async function slackCall<T extends SlackEnvelope>(
       const retryAfter = Number.parseInt(res.headers.get("retry-after") ?? "", 10);
       const waitSec = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 2 ** attempt;
       attempt++;
+      noteWait(method, waitSec);
       await sleep(waitSec * 1000);
       continue;
     }
@@ -334,6 +347,7 @@ async function slackCall<T extends SlackEnvelope>(
       if (json.error === "ratelimited" && attempt < maxRetries) {
         const waitSec = 2 ** attempt;
         attempt++;
+        noteWait(method, waitSec);
         await sleep(waitSec * 1000);
         continue;
       }
@@ -918,7 +932,7 @@ async function* sweepChannel(
   base: SweepBase,
   sinceMs: number | undefined,
   floorMs: number,
-  /** 전량 수집의 이어 읽기 — latest 부터 과거로 읽고, 한 페이지를 마칠 때마다 onPage 로 «여기까지» 를 알린다. */
+  /** 전량 수집의 이어 읽기 — latest 부터 과거로 읽고, 한 페이지를 마칠 때마다(답글이 느리면 그 안에서도) onPage 로 «여기까지» 를 알린다. */
   resume?: { latest?: string; onPage: (oldestTs: string) => Promise<void> },
 ): AsyncGenerator<RawItem> {
   const scanFromMs = channelScanFromMs(floorMs, sinceMs);
@@ -942,6 +956,7 @@ async function* sweepChannel(
   let msgs = 0;
   let threads = 0;
   let seen = 0;
+  let marked = Date.now();
   const latest = resume?.latest;
   const label = ch.name ?? ch.id;
   for (;;) {
@@ -968,11 +983,13 @@ async function* sweepChannel(
         }
         // 스레드 묶음마다 한 줄 — replies 가 느린 구간에서도 침묵이 길어지지 않게.
         if (threads % 25 === 0) console.log(`slack #${label}: 스레드 ${threads}개·메시지 ${msgs}건 처리 중`);
+        //  페이지 안에서도 «여기까지» 를 적는다 — 답글을 분당 한 번만 주면 한 페이지가 15분이라, 끊기면 그만큼을 잃는다.
+        if (resume && Date.now() - marked >= MARK_EVERY_MS) { await resume.onPage(msg.ts); marked = Date.now(); }
       }
     }
     cursor = r.response_metadata?.next_cursor;
     console.log(`slack #${label}: ${++page}페이지 완료 (메시지 ${msgs}건, 스레드 ${threads}개)${cursor ? "" : " — 채널 끝"}`);
-    if (cursor && oldestSeen) await resume?.onPage(oldestSeen);
+    if (cursor && oldestSeen) { await resume?.onPage(oldestSeen); marked = Date.now(); }
     if (!cursor || seen >= HISTORY_MSG_MAX || page >= HISTORY_PAGE_MAX) {
       if (cursor) {
         console.warn(`slack history 백스톱: #${label} 에서 ${seen}건을 읽고 멈췄습니다(한 채널 ${HISTORY_MSG_MAX}건까지) — 그보다 오래된 메시지는 읽지 않았습니다(다음 run 도 이어 읽지 않음). 이 채널은 '최초 수집 시작일' 로 범위를 좁히거나 '제외 채널' 에 넣으세요`);

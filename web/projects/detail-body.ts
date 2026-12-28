@@ -11,6 +11,7 @@
 //   배럴 '../taskmodal.js' 직결(그건 projects↔taskmodal 에 가지를 늘린다)이고, composer.ts 는 projects 배럴을
 //   되짚지 않는 리프라 간선을 깔아도 순환이 0 이다.
 //   이 한 줄이 detail-body→projects 역방향 엣지의 전부였으므로, 이 모듈은 이제 배럴을 되짚지 않는다.
+import { importedExtras } from './imported-extras.js';
 import { api, el, personFace, relTime, renderMarkdown, state, sv, toast } from '../core.js';
 import { createBlockEditor } from '../block-editor.js';
 import { pjvtmComposerToolbar } from '../taskmodal/composer.js';
@@ -109,8 +110,8 @@ function projectBodySection(id, p, reload, onWide?) {
     save: async (md) => { await api('/api/ui/v6/projects/' + id, { method: 'POST', body: JSON.stringify({ description: md || null }) }); p.description = md; },
   });
   bodyWrap.append(bodyEd.el);
-  projectBodyChecklists(bodyWrap, p);    // 가져온 체크리스트(있으면)
-  projectBodyAttachments(bodyWrap, p);   // 이관 첨부 그리드(있으면)
+
+  bodyWrap.append(...importedExtras(p));   // 가져온 체크리스트 · 첨부(있으면)
   projectBodyCollapse(card, bodyWrap, onWide);   // 길면 접고 [더 보기] — 짧으면 아무것도 달라지지 않는다
   return card;
 }
@@ -157,43 +158,6 @@ function projectBodyCollapse(card, bodyWrap, onWide?) {
   requestAnimationFrame(remeasure);
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => remeasure()).observe(bodyWrap);
   card.append(box, row);
-}
-
-// #6921 가져온 체크리스트(ClickUp 최상위 작업) — 읽기전용. 고치는 곳은 원본 앱이다(다음 수집이 원본 값으로 맞춘다).
-function projectBodyChecklists(bodyWrap, p) {
-  const lists = (Array.isArray(p.checklists) ? p.checklists : []).filter((c) => c && Array.isArray(c.items) && c.items.length);
-  for (const cl of lists) {
-    const done = cl.items.filter((i) => i.done).length;
-    bodyWrap.append(el('div', { class: 'proj-att-sec' },
-      el('div', { class: 'proj-att-head', text: (cl.name || '체크리스트') + ' (' + done + '/' + cl.items.length + ')' }),
-      ...cl.items.map((it) => el('label', { class: 'proj-cl-item' + (it.done ? ' done' : '') },
-        el('input', { type: 'checkbox', disabled: true, ...(it.done ? { checked: true } : {}) }), el('span', { text: it.name || '' })))));
-  }
-}
-
-// #541 이관 첨부(task_attachment — ClickUp attachments[]/인라인 이미지) 그리드(읽기전용) — 본문 에디터 아래.
-//  원본 URL 은 서명 URL 이라 만료 가능 → 이미지 로드 실패 시 파일 칩으로 폴백(레이아웃 보존).
-function projectBodyAttachments(bodyWrap, p) {
-    const atts = Array.isArray(p.attachments) ? p.attachments : [];
-    if (atts.length) {
-      const grid = el('div', { class: 'proj-att-grid' });
-      for (const a of atts) {
-        const url = a && a.url && /^https?:\/\//i.test(String(a.url)) ? String(a.url) : null;
-        const isImg = /^image\//.test(String(a.mimetype || '')) || /(png|jpe?g|gif|webp|svg)$/i.test(String(a.extension || ''));
-        const chip = el(url ? 'a' : 'span', { class: 'proj-att-chip', ...(url ? { href: url, target: '_blank', rel: 'noopener noreferrer' } : {}) });
-        if (isImg && url) {
-          const img = el('img', { class: 'proj-att-thumb', src: String(a.thumbnail || url), alt: a.title || '첨부 이미지', loading: 'lazy', referrerpolicy: 'no-referrer' });
-          img.onerror = () => { img.replaceWith(el('span', { class: 'proj-att-fallback', text: '🖼' })); };
-          chip.append(img);
-        } else {
-          chip.append(el('span', { class: 'proj-att-fallback', glyph: '📎' }));
-        }
-        chip.append(el('span', { class: 'proj-att-cap', text: a.title || String(a.url || '첨부').split('/').pop() }));
-        grid.append(chip);
-      }
-      bodyWrap.append(el('div', { class: 'proj-att-sec' },
-        el('div', { class: 'proj-att-head', text: '첨부 (' + atts.length + ')' }), grid));
-    }
 }
 
 // ── '연결된 지식' 섹션 — 본문 바로 아래. 「필요 지식 → 이 프로젝트 → 산출 지식」 구조를 한 화면에(#245·#317). ──

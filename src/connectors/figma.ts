@@ -24,9 +24,15 @@
 //
 // ── 증분 ─────────────────────────────────────────────────────────────────────
 //  코멘트 created_at 기준. run-sync 가 max(occurred_at) 로 커서를 전진시킨다.
-//  ⚠ 코멘트 본문은 불변이지만 **resolved_at 은 나중에 붙는다** — 증분 창 밖에서 해결된 스레드의 '해결됨'은
-//   그 run 에서 못 잡는다. full 스윕(주기 재수집, 멱등 upsert)이 치유한다 — 슬랙 edited·노션 full 과 같은 패턴.
+//  ⚠ 코멘트는 나중에 **고칠 수 있고 resolved_at 도 나중에 붙는데** 응답에 고친 시각이 없다. 그래서 커서보다 오래된 코멘트는
+//   이미 모은 것과 견줘(ledger) 글이나 '해결됨'이 달라졌으면 다시 넣는다(#6921 — 종전엔 full 스윕이 치유한다고 했지만
+//   피그마에는 full 스윕이 없어 영영 안 고쳐졌다). 처음 보는 파일은 커서와 상관없이 전부 넣는다 — 나중에 더한 파일의 옛 코멘트.
+//  ⚠ 원본에서 지운 코멘트는 라이블리에 남는다 — 지움을 옮길지는 앱 공통으로 정할 일이다.
 //  ⚠ 페이지네이션이 없다(피그마 comments API 는 커서를 주지 않는다) — 파일 하나의 코멘트를 통째로 받는다.
+import { createHash } from "node:crypto";
+import { itemsPool } from "../db/client.js";
+import { redactString } from "../org/ingest/redact.js";
+import { pgText } from "../v6/mirror/mirror-common.js";
 import type { Connector, RawItem, BackfillOpts } from "./types.js";
 import { resolveConnectorConfig } from "./config.js";
 
@@ -126,6 +132,37 @@ export function figmaCommentToItem(
   };
 }
 
+/** 이미 모은 코멘트 — 파일 키 → 코멘트 id → 글과 '해결됨'의 지문. */
+export type FigmaLedger = Map<string, Map<string, string>>;
+/** 저장할 때와 같은 손질(비밀 가림 · 못 담는 글자)을 거친 글의 지문 — 안 그러면 가려진 글이 매번 «달라졌다» 로 보인다. */
+const bodyMd5Of = (c: FigmaComment): string => createHash("md5").update(pgText(redactString(figmaCommentText(c)))).digest("hex");
+const sigOf = (bodyMd5: string, resolvedAt: string | null | undefined): string => bodyMd5 + "|" + (resolvedAt ?? "");
+
+export function figmaLedger(rows: ReadonlyArray<{ external_id: string; body_md5: string; resolved_at: string | null }>): FigmaLedger {
+  const out: FigmaLedger = new Map();
+  for (const r of rows) {
+    const i = r.external_id.indexOf(":"); if (i < 0) continue;
+    const file = r.external_id.slice(0, i);
+    if (!out.has(file)) out.set(file, new Map());
+    out.get(file)!.set(r.external_id.slice(i + 1), sigOf(r.body_md5, r.resolved_at));
+  }
+  return out;
+}
+
+/**
+ * 이 코멘트를 이번 증분에 넣을까(순수).
+ *  커서 뒤의 새 코멘트 · 처음 보는 파일의 코멘트 · 이미 모았는데 글이나 '해결됨'이 달라진 코멘트.
+ *  아는 파일의 «모으지 않은 옛 코멘트» 는 넣지 않는다 — 사람이 라이블리에서 지운 자료가 되살아나지 않게.
+ */
+export function figmaCommentWanted(fileKey: string, c: FigmaComment, sinceMs: number | undefined, ledger?: FigmaLedger): boolean {
+  if (!sinceMs || !c.created_at || Date.parse(c.created_at) > sinceMs) return true;
+  if (!ledger) return false;
+  const file = ledger.get(fileKey);
+  if (!file) return true;
+  const had = file.get(c.id);
+  return had !== undefined && had !== sigOf(bodyMd5Of(c), c.resolved_at);
+}
+
 /** 이름 패턴 제외(대소문자 무시 부분일치) — 'archive' 처럼 훑고 싶지 않은 파일을 뺀다. */
 export function isExcludedFile(name: string | undefined, patterns: string[]): boolean {
   if (!patterns.length) return false;
@@ -169,6 +206,19 @@ const statusOf = (e: unknown): number | undefined => (e as { status?: number })?
 
 export const figmaConnector: Connector = {
   name: "figma",
+  // 증분에서만 — 이미 모은 코멘트를 읽어 둔다. 못 읽으면 종전대로 새 코멘트만 넣는다(실행을 막지 않는다).
+  async prepareSync(cursor): Promise<Partial<BackfillOpts>> {
+    if (typeof cursor?.max_updated_iso !== "string") return {};
+    try {
+      const r = await itemsPool.query<{ external_id: string; body_md5: string; resolved_at: string | null }>(
+        `SELECT external_id, md5(body_md) AS body_md5, fields->>'resolved_at' AS resolved_at
+           FROM source WHERE external_system='figma' AND external_id IS NOT NULL`);
+      return { ledger: figmaLedger(r.rows) };
+    } catch (e) {
+      console.warn(`figma: 이미 모은 코멘트를 읽지 못했습니다 — 새 코멘트만 넣습니다: ${(e as Error).message}`);
+      return {};
+    }
+  },
 
   async *backfill(opts?: BackfillOpts): AsyncIterable<RawItem> {
     const cfg = await resolveConnectorConfig("figma");
@@ -180,6 +230,7 @@ export const figmaConnector: Connector = {
       );
     }
     const sinceMs = opts?.since && Number.isFinite(Date.parse(opts.since)) ? Date.parse(opts.since) : undefined;
+    const ledger = opts?.ledger as FigmaLedger | undefined;
     const exclude = splitList(cfg.exclude_files);
 
     // ── ① 범위 수집 — 링크(직접 지정) ∪ 팀 전체 ─────────────────────────────
@@ -263,7 +314,7 @@ export const figmaConnector: Connector = {
 
       for (const c of comments) {
         if (!c?.id) continue;
-        if (sinceMs && c.created_at && Date.parse(c.created_at) <= sinceMs) continue;
+        if (!figmaCommentWanted(fileKey, c, sinceMs, ledger)) continue;
         const item = figmaCommentToItem(fileKey, fileName, c, instance);
         if (!item.body) continue; // 본문이 빈 코멘트(스티커·이모지만)는 지식이 되지 않는다
         yield item;
