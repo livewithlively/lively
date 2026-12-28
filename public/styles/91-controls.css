@@ -1226,3 +1226,7 @@ input.pn-ffind:placeholder-shown::-webkit-search-cancel-button { display: none; 
 }
 @media (max-width: 640px) { .pjv-table-mode .pjv-list-colhead::before { border-right: 0; } }
 .pjv-gt-mon:first-child, .pjv-gt-sub:first-child { border-left: 0; }   /* 이름 칸의 오른쪽 선과 두 겹이었다 */
+.pjh-sr.on, .dlv-nav-i.on { box-shadow: none; }   /* 고른 줄 — 바탕색으로 이미 구분된다. 왼쪽 막대는 둥근 모서리를 따라 휘었다 */
+.pjh-modal .pjh-slist .pjh-sr > .pjh-sr-t { padding-left: 14px; }
+.pjh-modal .pjh-slist .pjh-sr > .pjh-sr-c:last-child { padding-right: 10px; }
+.pjh-modal .pjh-side-t { padding-left: 4px; }   /* 상태 점의 둘레가 왼쪽 끝에서 잘렸다 */
