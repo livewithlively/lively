@@ -77,8 +77,8 @@ const THREAD_LOOKBACK_MS = 30 * DAY_MS;
 //   그런 채널은 backfill_since 로 범위를 좁히거나 제외 채널에 넣는다.
 const HISTORY_MSG_MAX = 100_000;
 const HISTORY_PAGE_MAX = 20_000; // 빈 페이지가 끝없이 오는 경우만 막는다.
-// 첫 수집을 이어 읽을 때, 끝낸 지 이만큼 지난 채널은 그 사이 올라온 새 글만 먼저 받는다(#6921) — 며칠 걸리는 첫 수집 동안
-//  앞서 읽은 채널이 멈춰 보이지 않게. 옛 스레드의 새 답글은 첫 수집이 끝난 뒤 증분이 받는다(커서가 처음 시작한 때로 간다).
+// 첫 수집을 이어 읽을 때, 글을 다 읽은 지 이만큼 지난 채널은 그 사이 올라온 새 글부터 받는다(#6921) — 답글 때문에 하루 넘게
+//  걸리는 첫 수집 동안 채널이 멈춰 보이지 않게. 그 사이의 답글은 첫 수집이 끝난 뒤 증분이 받는다(커서가 처음 시작한 때로 간다).
 const DONE_REFRESH_MS = 6 * 3_600_000;
 const MARK_EVERY_MS = 20_000; // 한 페이지 안에서 진도를 적는 간격.
 // 파일 수집(files.list) 파라미터.
@@ -934,6 +934,8 @@ async function* sweepChannel(
   floorMs: number,
   /** 전량 수집의 이어 읽기 — latest 부터 과거로 읽고, 한 페이지를 마칠 때마다(답글이 느리면 그 안에서도) onPage 로 «여기까지» 를 알린다. */
   resume?: { latest?: string; onPage: (oldestTs: string) => Promise<void> },
+  /** 무엇을 낼까 — 전량 수집은 글(posts)과 답글(replies)을 따로 두 번 훑는다. */
+  only?: "posts" | "replies",
 ): AsyncGenerator<RawItem> {
   const scanFromMs = channelScanFromMs(floorMs, sinceMs);
   const oldest = Number.isFinite(scanFromMs) && scanFromMs > 0 ? (scanFromMs / 1000).toFixed(6) : undefined;
@@ -969,9 +971,9 @@ async function* sweepChannel(
       if (!msg?.ts) continue;
       oldestSeen = msg.ts;
       if (msg.ts === latest) continue; // 끊기기 전에 이미 담은 글(경계 포함 조회라 한 번 더 온다)
-      if (isCollectableMessage(msg)) { yield toRawItem(msg, ctx); msgs++; }
+      if (only !== "replies" && isCollectableMessage(msg)) { yield toRawItem(msg, ctx); msgs++; }
       // 스레드 답글 — history 는 부모만 준다. 변경된 스레드만 열어본다(threadNeedsReplies).
-      if (threadNeedsReplies(msg, sinceMs)) {
+      if (only !== "posts" && threadNeedsReplies(msg, sinceMs)) {
         threads++;
         for await (const reply of paginate<HistoryResp, "messages">(
           "conversations.replies", token, "messages",
@@ -1073,49 +1075,78 @@ export async function* historyBackfill(
       : `'대상 채널' 에 적은 채널을 공개 채널에서 찾지 못했습니다 — 채널명 오타이거나 비공개 채널입니다(비공개 채널은 봇을 /invite 해 봇 수집기로 모읍니다 · 공개 채널: ${all.length}개)`);
   }
 
-  //  전량 수집만 이어 읽는다(#6921). 단위 이름에 워크스페이스와 시작일을 넣는다 — 다른 워크스페이스로 다시 연결했거나
-  //   시작일을 앞당긴 뒤의 수집이 «이미 읽었다» 로 건너뛰지 않게.
-  const sweep = sinceMs === undefined ? progress : undefined;
-  const keyOf = (c: SlackConversation): string => `${instance}/${c.id}@${floorMs}`;
-  if (sweep) {
-    const finished = targets.filter((c) => sweep.doneAt(keyOf(c)) !== null).length;
-    if (finished || targets.some((c) => sweep.resumeAt(keyOf(c)))) console.log(`slack ${mode}: 끊긴 첫 수집을 이어 읽습니다 — 채널 ${targets.length}개 중 ${finished}개는 이미 읽었습니다`);
-  }
-
   const failures: string[] = [];
-  let done = 0;
-  for (const ch of targets) {
+  const failedIds = new Set<string>();
+  //  채널 하나를 읽는다 — 실패는 모아 두고 다음 채널로 간다(토큰 전체가 막힌 것만 던진다).
+  const readChannel = async function* (ch: SlackConversation, what: string, read: () => AsyncGenerator<RawItem>, finish?: () => Promise<void>): AsyncGenerator<RawItem> {
     const label = ch.name ?? ch.id;
-    const at = `[${++done}/${targets.length}] #${label}`;
-    const key = keyOf(ch);
-    const startedMs = Date.now();
-    const doneAt = sweep?.doneAt(key) ?? null;
-    if (doneAt !== null && startedMs - doneAt < DONE_REFRESH_MS) continue;
-    const latest = sweep?.resumeAt(key);
-    console.log(`slack ${mode}: ${at} ${doneAt !== null ? "새 글만 확인" : latest ? "이어 읽기" : "시작"}${ch.is_private ? " (비공개)" : ""}`);
+    console.log(`slack ${mode}: [${targets.indexOf(ch) + 1}/${targets.length}] #${label} ${what}${ch.is_private ? " (비공개)" : ""}`);
     try {
-      if (doneAt !== null) yield* sweepChannel(token, ch, base, doneAt, Math.max(floorMs, doneAt));
-      else yield* sweepChannel(token, ch, base, sinceMs, floorMs, sweep && { latest, onPage: (ts) => sweep.page(key, ts) });
-      await sweep?.done(key, startedMs);
+      yield* read();
+      await finish?.();
     } catch (err) {
       const msg = (err as Error).message;
       //  토큰 전체가 막힌 오류는 채널마다 되풀이하지 않는다 — 같은 실패를 채널 수만큼 부르고 안내도 그만큼 쌓인다(#5040).
       //   인증 오류는 두 모드 다, missing_scope 는 공개채널 모드만(공개 채널만 읽으니 권한 부족이 곧 전체 부족이다 —
       //   봇 모드는 비공개 권한만 빠져 공개 채널은 읽히는 설치가 있다).
       if (TOKEN_WIDE_ERROR.test(msg) || (kind === "user" && /\bmissing_scope\b/.test(msg))) throw err;
-      failures.push(`${label}(${msg})`);
+      failures.push(`${label}(${msg})`); failedIds.add(ch.id);
       console.warn(`slack 채널 수집 실패 — 계속 진행: #${label}: ${msg}`);
     }
-  }
-
-  // 파일 — 메시지 스윕 후 1회. files:read 스코프가 없는 설치가 흔해 실패는 경고로 흘린다(메시지는 이미 수집됨).
+  };
+  // 파일 — 1회. files:read 스코프가 없는 설치가 흔해 실패는 경고로 흘린다(메시지는 따로 수집된다).
   const fileSinceMs = sinceMs !== undefined ? Math.max(0, sinceMs - FILE_INCR_LOOKBACK_MS) : floorMs;
-  try {
-    yield* sweepHistoryFiles(token, base, fileSinceMs, new Set(targets.map((c) => c.id)), kind === "bot");
-  } catch (err) {
-    console.warn(
-      `slack files.list 수집 skip(files:read 스코프 누락 등 — 메시지는 정상 수집됨): ${(err as Error).message}`,
-    );
+  const readFiles = async function* (finish?: () => Promise<void>): AsyncGenerator<RawItem> {
+    try {
+      yield* sweepHistoryFiles(token, base, fileSinceMs, new Set(targets.map((c) => c.id)), kind === "bot");
+      await finish?.();
+    } catch (err) {
+      console.warn(
+        `slack files.list 수집 skip(files:read 스코프 누락 등 — 메시지는 정상 수집됨): ${(err as Error).message}`,
+      );
+    }
+  };
+
+  const sweep = sinceMs === undefined ? progress : undefined;
+  if (!sweep) {
+    for (const ch of targets) yield* readChannel(ch, "시작", () => sweepChannel(token, ch, base, sinceMs, floorMs));
+    yield* readFiles();
+  } else {
+    //  ── 첫 수집(#6921) — 모든 채널의 글 → 파일 → 답글 순서. 슬랙은 마켓플레이스에 오르지 않은 앱에 답글 조회를 분당 한 번만
+    //   받아 준다(실측: 429 · Retry-After 60). 채널마다 답글까지 끝내고 넘어가면 스레드 1,000개에 마지막 채널의 첫 글이 열일곱 시간
+    //   뒤에 들어온다. 글은 한 번에 15건씩 오므로 먼저 훑으면 두 시간 안에 모든 채널이 보인다. 답글 때 기록을 한 번 더 넘기지만
+    //   한도가 조회 종류마다 따로라 늦어지지 않는다.
+    //  단위 이름에 워크스페이스와 시작일을 넣는다 — 다른 워크스페이스로 다시 연결했거나 시작일을 앞당긴 뒤의 수집이
+    //   «이미 읽었다» 로 건너뛰지 않게.
+    const keyOf = (what: string, id: string): string => `${what}:${instance}/${id}@${floorMs}`;
+    const left = (what: string): number => targets.filter((c) => sweep.doneAt(keyOf(what, c.id)) === null).length;
+    if (targets.some((c) => sweep.doneAt(keyOf("post", c.id)) !== null || sweep.resumeAt(keyOf("post", c.id)))) {
+      console.log(`slack ${mode}: 끊긴 첫 수집을 이어 읽습니다 — 채널 ${targets.length}개 중 글이 남은 채널 ${left("post")}개, 답글이 남은 채널 ${left("reply")}개`);
+    }
+    const resume = (key: string) => ({ latest: sweep.resumeAt(key), onPage: (ts: string) => sweep.page(key, ts) });
+    for (const ch of targets) {
+      const key = keyOf("post", ch.id);
+      const startedMs = Date.now();
+      const doneAt = sweep.doneAt(key);
+      if (doneAt !== null && startedMs - doneAt < DONE_REFRESH_MS) continue;
+      yield* readChannel(ch, doneAt !== null ? "새 글 확인" : sweep.resumeAt(key) ? "글 이어 읽기" : "글 읽기",
+        () => doneAt !== null
+          ? sweepChannel(token, ch, base, undefined, Math.max(floorMs, doneAt), undefined, "posts")
+          : sweepChannel(token, ch, base, undefined, floorMs, resume(key), "posts"),
+        () => sweep.done(key, startedMs));
+    }
+    const filesKey = keyOf("files", "all");
+    const filesFrom = Date.now();
+    if (sweep.doneAt(filesKey) === null) yield* readFiles(() => sweep.done(filesKey, filesFrom));
+    console.log(`slack ${mode}: 글과 파일을 읽었습니다 — 답글을 읽습니다(남은 채널 ${left("reply")}개)`);
+    for (const ch of targets) {
+      const key = keyOf("reply", ch.id);
+      if (sweep.doneAt(key) !== null || failedIds.has(ch.id)) continue; // 글을 못 읽은 채널은 답글도 같다 — 같은 실패를 두 번 세지 않는다
+      const startedMs = Date.now();
+      yield* readChannel(ch, sweep.resumeAt(key) ? "답글 이어 읽기" : "답글 읽기",
+        () => sweepChannel(token, ch, base, undefined, floorMs, resume(key), "replies"),
+        () => sweep.done(key, startedMs));
+    }
   }
 
   if (failures.length) {
