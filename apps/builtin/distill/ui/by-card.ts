@@ -5,7 +5,10 @@ import { api, hasScope } from '@lively/shell';
 
 export type By = 'lively' | 'account';
 interface Use { state: 'open' | 'blocked' | 'none' | 'unknown'; reason: string | null; until: string | null; message: string | null; used: number | null; limit: number | null; priced: boolean }
-export interface ByView { workspace: By | null; others: By; use: Use; duties: Array<{ id: number; key: string; chosen: By | null; by: By }> }
+/** base = 아무것도 정하지 않았을 때 증류하는 쪽(#6131). 옛 서버의 답에는 없다. */
+export interface ByView { workspace: By | null; base?: By; others: By; use: Use; duties: Array<{ id: number; key: string; chosen: By | null; by: By }> }
+/** 업무에서 따로 정하지 않으면 따르는 쪽. */
+const common = (v: ByView): By => v.workspace ?? v.base ?? 'account';
 
 export const BY_LABEL: Record<By, string> = { lively: '라이블리 AI', account: '연결한 AI 계정' };
 const PATH = '/api/ui/org/distillers/by';
@@ -42,18 +45,18 @@ export function byCard(v: ByView | null, rerender: () => void): HTMLElement | nu
   const { use } = v, on = usesLively(v), rest = on && use.state !== 'open';
   const pick = el('select', { class: 'dst-in dst-in-sm', 'aria-label': '증류하는 AI', ...(hasScope('admin') ? {} : { disabled: true }) },
     ...(['account', 'lively'] as const).map((b) => el('option', { value: b, text: BY_LABEL[b], ...(b === 'lively' && (use.state === 'none' || use.state === 'unknown') ? { disabled: true } : {}) }))) as HTMLSelectElement;
-  pick.value = v.workspace ?? 'account';
+  pick.value = common(v);
   pick.addEventListener('change', async () => {
     const by = pick.value as By;
     pick.disabled = true;
     try {
-      if (by === 'lively' && !(await agree('증류를', use.priced))) { pick.value = v.workspace ?? 'account'; return; }
+      if (by === 'lively' && !(await agree('증류를', use.priced))) { pick.value = common(v); return; }
       await setBy(by);
       toast(`이제 ${BY_LABEL[by]}${by === 'lively' ? '가' : '으로'} 증류합니다. 다음 증류부터 적용됩니다.`); rerender();
-    } catch (e) { pick.value = v.workspace ?? 'account'; toast('증류 방식을 바꾸지 못했습니다. ' + (e as Error).message, true); }
+    } catch (e) { pick.value = common(v); toast('증류 방식을 바꾸지 못했습니다. ' + (e as Error).message, true); }
     finally { pick.disabled = !hasScope('admin'); }
   });
-  const own = v.duties.filter((d) => d.chosen && d.chosen !== (v.workspace ?? 'account')).length;
+  const own = v.duties.filter((d) => d.chosen && d.chosen !== common(v)).length;
   const used = on && use.used !== null ? el('div', { class: 'dsl-by-use' },
     el('span', { class: 'num', text: use.limit ? `이번 주 ${n(use.used)} / ${n(use.limit)} 크레딧` : `이번 주 ${n(use.used)} 크레딧` }),
     use.limit ? el('span', { class: 'dsl-by-bar' + (use.used >= use.limit * 0.8 ? ' is-high' : ''), 'aria-hidden': 'true' }, el('i', { style: `width:${Math.min(100, use.used / use.limit * 100)}%` })) : null,
@@ -62,7 +65,7 @@ export function byCard(v: ByView | null, rerender: () => void): HTMLElement | nu
     el('div', { class: 'dsl-ag-main' },
       el('p', { class: 'dsl-ag-t' }, el('span', { class: 'cxc-name', text: '증류하는 AI' }), rest ? el('span', { class: 'cxc-tag', text: '쉬는 중' }) : null),
       el('p', { class: 'dsl-ag-d', text: rest ? `${use.message}. 라이블리 AI가 맡은 업무는 그동안 쉬고, 모은 자료는 그대로 기다립니다.`.replace(/\.\./g, '.')
-        : v.workspace === 'lively' ? '라이블리가 알맞은 모델을 골라 돌립니다.' + (use.priced ? ' 쓴 만큼 AI 크레딧에서 빠집니다.' : '') : '워크스페이스에 연결한 AI 계정으로 돌립니다. 라이블리 AI를 고르면 계정을 연결하지 않아도 됩니다.' }),
+        : common(v) === 'lively' ? '라이블리가 알맞은 모델을 골라 돌립니다.' + (use.priced ? ' 쓴 만큼 AI 크레딧에서 빠집니다.' : '') : '워크스페이스에 연결한 AI 계정으로 돌립니다. 라이블리 AI를 고르면 계정을 연결하지 않아도 됩니다.' }),
       own ? el('p', { class: 'dsl-ag-d', text: `업무 ${own}개는 따로 정했습니다. 업무의 고급 설정에서 바꿉니다.` }) : null,
       used),
     el('div', { class: 'cxc-acts' }, pick));
@@ -73,7 +76,7 @@ export interface ByField { sel: HTMLSelectElement; now: () => By; changed: () =>
 export function byField(v: ByView | null, dutyId: number | null): ByField | null {
   if (!hasChoice(v)) return null;
   let chosen: By | null = v.duties.find((d) => d.id === Number(dutyId))?.chosen ?? null;
-  const base = v.workspace ?? 'account', off = v.use.state === 'none' || v.use.state === 'unknown';
+  const base = common(v), off = v.use.state === 'none' || v.use.state === 'unknown';
   const sel = el('select', { class: 'dst-in', ...(hasScope('admin') ? {} : { disabled: true }) },
     el('option', { value: '', text: `워크스페이스 설정 따르기(지금은 ${BY_LABEL[base]})` }),
     el('option', { value: 'lively', text: BY_LABEL.lively, ...(off && chosen !== 'lively' ? { disabled: true } : {}) }), el('option', { value: 'account', text: BY_LABEL.account })) as HTMLSelectElement;
