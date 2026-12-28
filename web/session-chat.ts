@@ -1966,7 +1966,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       hasTerm() ? (mode === 'term'
         ? row('대화로 보기 (베타)', '', '대화로', () => { modeChosen = true; setMode('chat'); })
         : row('터미널로 보기', '', '터미널로', () => { modeChosen = true; setMode('term'); })) : null,
-      opts.openHref ? row(opts.solo ? '전체 화면으로 열기' : '새 창에서 열기', '', '열기',
+      //  손가락만 있는 기기에는 새 창이 없다(ctx-registry 와 같은 규칙).
+      opts.openHref && (opts.solo || !touchOnly()) ? row(opts.solo ? '전체 화면으로 열기' : '새 창에서 열기', '', '열기',
         () => { window.open(hrefNow(opts.openHref!), '_blank', 'noopener'); }) : null,
       hasTerm() ? row('화면 복구', '', '복구', () => termAct('reconnect')) : null,
       //  폰은 터미널 쪽 창이 폰 전용 시트다(#4229 후속) — 입력 줄 같은 폰 전용 칸이 거기 있어 늘 세운다.

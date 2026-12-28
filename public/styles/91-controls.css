@@ -283,7 +283,7 @@
   .sc-chat .livc-tui .tui-box { gap: 8px; }
   .sc-chat .livc-tui .tui-box-acts { margin: 0; align-self: flex-end; }
   .sc-chat .livc-tui .tui-box :is(.v2-launch-att, .tui-send) { flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 40px; height: 40px; min-width: 0; padding: 0; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 50%; background: var(--bg); color: var(--ink); }
-  .sc-chat .livc-tui .tui-box .tui-send { border-color: transparent; background: var(--brand-mint, #16C79A); color: var(--on-fill); }
+  .sc-chat .livc-tui .tui-box .tui-send { border-color: transparent; background: var(--brand-mint, #16C79A); color: var(--on-mint-fill); }
   .sc-chat .livc-tui .tui-box .tui-stop { background: var(--danger-bg); color: var(--danger-ink); }
   .sc-chat .livc-tui .tui-box .tui-send[hidden] { display: none; }
   .sc-chat .livc-tui .tui-box :is(.v2-launch-att, .tui-send) svg { width: 20px; height: 20px; }
@@ -688,9 +688,9 @@ input[type="search"]::-webkit-search-cancel-button {
 
   /* 암호 관리 */
   .pw-app > .pw-nav { flex-flow: row wrap; align-items: center; gap: 8px; padding: 10px 16px; background: none; border-bottom: 0; }
-  .pw-seg { flex: 1; display: flex; padding: 2px; border-radius: 999px; background: rgba(118, 118, 128, .12); }
+  .pw-seg { flex: 1; display: flex; padding: 2px; border-radius: 999px; background: var(--seg-track); }
   .pw-seg > button { flex: 1; height: 36px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--ink-sub); font: inherit; font-size: 15px; font-weight: 600; white-space: nowrap; }
-  .pw-seg > button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 4px rgba(var(--shadow-ink), .16); }
+  .pw-seg > button.on { background: var(--seg-thumb); color: var(--ink); box-shadow: 0 1px 4px rgba(var(--shadow-ink), .16); }
   .pw-more { order: 2; display: grid; place-items: center; width: 36px; height: 40px; padding: 0; border: 0; background: none; color: var(--ink-sub); }
   .pw-nav > .pw-new { order: 3; flex: none; width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%; }
   .pw-nav > .pw-new > span { display: none; }
@@ -719,9 +719,9 @@ input[type="search"]::-webkit-search-cancel-button {
   .gd .gd-top { padding: 8px 16px 10px; gap: 8px; }
   .gd .gd-brand { padding-inline: 0; margin-left: 0; }
   .gd .gd-find { height: 40px; border: 1px solid var(--line-net-2); border-radius: 999px; background: var(--surface); }
-  .gd .gd-tabs { box-sizing: border-box; height: 44px; margin-left: 0; padding: 2px; gap: 0; border-radius: 999px; background: rgba(118, 118, 128, .12); }
+  .gd .gd-tabs { box-sizing: border-box; height: 44px; margin-left: 0; padding: 2px; gap: 0; border-radius: 999px; background: var(--seg-track); }
   .gd .gd-tab { flex: 1; justify-content: center; padding: 0 6px; border-radius: 999px; font-size: 15px; }
-  .gd .gd-tab.on { background: var(--surface); box-shadow: 0 1px 4px rgba(var(--shadow-ink), .16); }
+  .gd .gd-tab.on { background: var(--seg-thumb); box-shadow: 0 1px 4px rgba(var(--shadow-ink), .16); }
   .gd .gd-tab.on::after { content: none; }
   .gd :is(.gh, .gc-index, .gm-index) { padding-inline: 16px; }
 
@@ -975,7 +975,7 @@ input[type="search"]::-webkit-search-cancel-button {
   /* 자료 처리 순서 — 옆 여백이 24 였고, 비어 있는 상자가 100 넘게 섰다 */
   body.embed .ctx-board-wrap[data-stage="home"] > .card.pjv-listboard.ctx-board { padding-inline: 0; }
   .cxm-st-x:has(> .cxm-svts > .cxm-empty) { height: auto; min-height: 0; padding: 14px 12px; }
-  .v2me-pane .st-rc > .btn.btn-sm.btn { min-width: 60px; height: 36px; min-height: 0; }
+  .v2me-pane :is(.st-rc, .v2ac-ft) > .btn.btn-sm.btn { min-width: 60px; height: 36px; min-height: 0; }
   .seg-body > .st-act > .btn.btn-sm { height: 40px; min-height: 0; padding: 0 16px; font-size: 14px; }
   /* 대시보드 「내 프로젝트」 — 폴더 아래의 프로젝트 목록이 8 높이로 눌려 줄 하나로만 보였다 */
   .dash .dash-zone--proj > .dash-wl { max-height: none; }
