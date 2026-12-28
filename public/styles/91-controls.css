@@ -52,6 +52,12 @@
   box-shadow: inset 0 0 0 .75px var(--seg-edge), inset 0 3px 4px -2px var(--seg-edge), inset 0 -3px 5px -3px rgba(var(--shadow-ink), .28), 0 3px 10px rgba(var(--shadow-ink), .16);
 }
 :is(#lv-ctl, .lv-selection-motion) > :is(button, a, [role="tab"], [role="radio"]):focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+/* 아이폰 앱에서는 이 자리에 애플의 선택 탭이 선다(web/lib/native-segment.ts). 웹이 그린 것은 자리와 읽는 이름만 남긴다. */
+.lv-native-seg { position: absolute; inset: 0; z-index: 3; overflow-x: hidden; overflow-y: scroll; scrollbar-width: none; border-radius: 999px; }
+.lv-native-seg::-webkit-scrollbar { display: none; }
+.lv-selection-motion:not(.is-native) > .lv-native-seg { pointer-events: none; }
+:is(#lv-ctl, .lv-selection-motion).is-native { background: none; }
+:is(#lv-ctl, .lv-selection-motion).is-native > :not(.lv-native-seg) { opacity: 0; }
 /* 자리가 모자라면 여백, 그다음 개수를 줄인다(selection-motion.ts 의 fit) */
 :is(#lv-ctl, .lv-selection-motion).is-tight > :is(button, a, [role="tab"], [role="radio"]) { flex: 1 1 auto; padding: 0 6px; gap: 3px; }
 :is(#lv-ctl, .lv-selection-motion).is-tighter > :is(button, a, [role="tab"], [role="radio"]) { padding: 0 3px; font-size: 13px; letter-spacing: -.03em; }

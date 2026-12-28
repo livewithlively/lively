@@ -1,6 +1,7 @@
 // lib/selection-motion.ts: 선택 탭의 움직이는 선택 표시(#6920). 화면마다 따로 그리던 선택 표시를 하나로 모은다.
 //  모양은 public/styles/91-controls.css 가 정하고, 여기는 표시의 자리 · 미끄러짐 · 손가락으로 끌어 고르기를 맡는다.
 //  ⚠ 두 목록은 91-controls.css 의 목록과 같아야 한다(scripts/selection-motion-runtime.test.mjs 가 맞춰 본다).
+import { NativeSegments } from './native-segment.js';
 /** 화면 폭과 상관없이 선택 탭으로 서는 묶음 */
 export const SEGMENTS = ['v2-omni-tabs', 'aj-seg', 'ag-tabs', 'shx-tabs', 'shx-seg', 'shx-fchips', 'cxr-seg', 'st-sg', 'v2ac-tabs', 'v2-trash-seg', 'v2-bin-chips', 'cnh-fchips',
   'pjv-gt-scales', 'dash-wh-chips', 'pn-tk-seg', 'dlv-seg', 'pjh-seg', 'dmx-seg', 'tm-seg', 'pjv-groupseg', 'v2-bld-seg', 'cn-seg', 'ag-seg', 'v2set-seg', 'v2set-nav'];
@@ -20,9 +21,10 @@ export function installSelectionMotion(doc: Document): void {
   const reduce = win.matchMedia('(prefers-reduced-motion: reduce)');
   const always = cls(SEGMENTS), every = always + ',' + cls(PHONE_SEGMENTS);
   const previous = new Map<string, Rect>();
+  const native = new NativeSegments(win);
   let pending = 0;
   let drag: { group: HTMLElement; id: number; x: number; moved: boolean } | null = null;
-  const items = (group: HTMLElement): HTMLElement[] => ([...group.children] as HTMLElement[]).filter((n) => !n.classList.contains('lv-selection-indicator') && n.matches('button,a,[role="tab"],[role="radio"]') && n.offsetWidth > 0);
+  const items = (group: HTMLElement): HTMLElement[] => ([...group.children] as HTMLElement[]).filter((n) => !n.matches('.lv-selection-indicator,.lv-native-seg') && n.matches('button,a,[role="tab"],[role="radio"]') && n.offsetWidth > 0);
   const mark = (group: HTMLElement): HTMLElement | null => group.querySelector<HTMLElement>(':scope > .lv-selection-indicator');
   const place = (el: HTMLElement, left: number, top: number, width: number, height: number): void => { el.style.cssText = `left:${left}px;top:${top}px;width:${width}px;height:${height}px`; };
   //  글이 길어 넘치면 먼저 여백을 줄이고, 그다음 글자를 줄인다. 그래도 넘치면(선택지가 아주 많을 때) 그 묶음만 옆으로 밀린다.
@@ -35,7 +37,7 @@ export function installSelectionMotion(doc: Document): void {
   }
   function paint(): void {
     pending = 0;
-    const seen = new Map<string, number>();
+    const seen = new Map<string, number>(), alive = new Set<HTMLElement>();
     for (const group of doc.querySelectorAll<HTMLElement>(every)) {
       const wanted = phone.matches || group.matches(always);
       const list = wanted && group.getClientRects().length ? items(group) : [];
@@ -59,9 +61,15 @@ export function installSelectionMotion(doc: Document): void {
       if (!indicator) { indicator = doc.createElement('div'); indicator.className = 'lv-selection-indicator'; indicator.setAttribute('aria-hidden', 'true'); group.prepend(indicator); }
       if (indicator.hidden) indicator.hidden = false;
       place(indicator, rect.x, rect.y, rect.width, rect.height);
-      if (before && before.selection !== rect.selection) slide(indicator, before, rect);
+      const moved = !!before && before.selection !== rect.selection;
       previous.set(key, rect);
+      if (native.on && phone.matches) {
+        alive.add(group);
+        native.sync(group, list, rect.selection, moved ? before!.selection : null, (index) => { const node = items(group)[index]; if (node && !node.matches(ON)) node.click(); schedule(); });
+      }
+      if (moved) slide(indicator, before!, rect);
     }
+    if (native.on) native.sweep(alive);
   }
   //  옮겨 가는 동안 가운데에서 살짝 늘었다가 제 크기로 앉는다. 둥근 끝이 찌그러지지 않게 scale 이 아니라 자리와 폭을 움직인다.
   function slide(indicator: HTMLElement, from: Rect, to: Rect): void {

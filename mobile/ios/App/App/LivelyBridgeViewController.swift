@@ -2,7 +2,7 @@ import UIKit
 import WebKit
 import Capacitor
 
-/// 라이블리 앱의 웹뷰 화면 (#6197) — Capacitor 의 기본 화면에 네 가지만 더한다.
+/// 라이블리 앱의 웹뷰 화면 (#6197) — Capacitor 의 기본 화면에 다섯 가지만 더한다.
 ///
 /// 1. 셸(public/lively-shell.js)을 **모든 문서 시작 때** 넣는다. 로그인 · 푸시 등록 · 알림을 눌렀을 때의 이동 같은 판단은 전부
 ///    그 스크립트에 있다 — 안드로이드(LivelyShellPlugin.java)도 같은 파일을 넣기만 한다. 판단을 Swift · Java 로 두 번 적지 않으려는 구조다.
@@ -13,7 +13,14 @@ import Capacitor
 /// 2. 화면 가장자리를 밀어 뒤로 가기 — 모바일 사파리에서 쓰던 그대로.
 /// 3. 공유 창 준비 플러그인(LivelySharePlugin, #6565) — 앱 안에 둔 플러그인은 여기서 직접 등록한다.
 /// 4. 켤 때의 덮개를 걷는 플러그인(LivelyLaunchCover.swift, #6916).
+/// 5. 선택 탭 자리에 애플의 선택 탭을 세우는 것(LivelySegments.swift, #6920) — iOS 26 부터.
 class LivelyBridgeViewController: CAPBridgeViewController {
+    private var segments: AnyObject?
+
+    override open func webView(with frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
+        LivelyWebView(frame: frame, configuration: configuration)
+    }
+
     override open func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(LivelySharePlugin())
@@ -26,5 +33,16 @@ class LivelyBridgeViewController: CAPBridgeViewController {
             CAPLog.print("⚠ public/lively-shell.js 가 없다 — npm run build 뒤 npx cap sync 를 했나")
         }
         webView?.allowsBackForwardNavigationGestures = true
+        if #available(iOS 26.0, *), let webView = webView as? LivelyWebView {
+            let segments = LivelySegments(webView: webView) { [weak self] url in
+                guard url.scheme == "https", let host = url.host, url.path == "/ui" || url.path.hasPrefix("/ui/") else { return false }
+                return self?.bridge?.config.shouldAllowNavigation(to: host) == true
+            }
+            webView.retarget = { [weak segments, weak webView] hit, point, event in
+                guard let segments, let webView else { return nil }
+                return segments.target(under: hit, at: point, in: webView, with: event)
+            }
+            self.segments = segments
+        }
     }
 }
