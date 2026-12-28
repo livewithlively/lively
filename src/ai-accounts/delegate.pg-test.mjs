@@ -248,8 +248,17 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
       chk("R1 ★ Codex 의 첫 판은 중앙 로그인으로 돈 것이다 — 그 로그인을 다음 계정으로 세지 않는다", a.state === "none", a);
       chk("R5 그 사람의 컴퓨터에서 막혔으면 중앙 로그인은 다른 로그인이다 — 그것으로 잇는다", J(who(b)) === J(["ready", "acct-hana"]), b);
       home(CL, claude(7)); const c = await next("claude"); chk("R2 ★ 맡겨 둔 토큰이 없는 Claude 도 같다", c.state === "none", c);
-      await claudeIn("hana", 6); await inT(() => centralLoginDone("hana", "claude")); const d = await next("claude", { CLAUDE_CODE_OAUTH_TOKEN: tok(6) });
-      chk("R3 ★ 첫 판이 맡겨 둔 토큰으로 돌았고 그 뒤에 중앙에 새로 로그인했으면 중앙 로그인으로 잇는다", J(who(d)) === J(["ready", "77"]), d);
+      await claudeIn("hana", 6);
+      // 수동으로 연결한 Claude 로그인은 저장 시각을 쓴다. 시험에서는 그 시각을 중앙 로그인보다 앞에 둔다.
+      const issuedAt = new Date(Date.now() - H).toISOString();
+      const stored = await sql(
+        "UPDATE member_secret SET updated_at=$1 WHERE owner=$2 AND kind='claude_setup_token' AND scope_key=''",
+        [issuedAt, memberOwner("hana")],
+      );
+      if (stored.rowCount !== 1) throw new Error("R3의 이전 로그인 저장 시각을 정하지 못했습니다");
+      await inT(() => centralLoginDone("hana", "claude"));
+      const d = who(await next("claude", { CLAUDE_CODE_OAUTH_TOKEN: tok(6) }));
+      chk("R3 ★ 첫 판이 맡겨 둔 토큰으로 돌았고 그 뒤에 중앙에 새로 로그인했으면 중앙 로그인으로 잇는다", J(d) === J(["ready", "77"]), d);
       await inT(() => setMemberSecret(memberOwner("hana"), "codex_auth_json", "", { secret: chatgpt("acct-hana2"), meta: { issued_at: new Date(Date.now() + 60_000).toISOString() } }, "pgt")); const e = await next("codex");
       chk("R4 중앙보다 나중에 따로 연결한 ChatGPT 가 있으면 그것으로 잇는다", J(who(e)) === J(["ready", "acct-hana2"]), e);
     } finally { relay.off(); hanas.ws.terminate(); } }
