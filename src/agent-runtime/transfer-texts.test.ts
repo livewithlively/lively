@@ -16,14 +16,19 @@ test("답을 하던 도중에 저장한 데서 이으면 하던 일을 계속하
     assert.deepEqual([go, later, halt, wait, rest].map(r => r.test(say(o))), want, JSON.stringify(o));
 });
 
-test("함께 쓰는 폴더에서 다른 세션의 저장소를 두고 왔으면 그렇다고 알린다", () => {
+test("다른 세션의 저장소나 git이 열지 못한 저장소를 두고 왔으면 그렇다고 알린다", () => {
   const skipped = [{ path: ".lively", reason: "local-state" }, ...["a", "b", "c", "d", "e", "f"].map(path => ({ path, reason: "other-session" }))], left = leftOf(skipped)!;
-  assert.deepEqual([left, leftOf(skipped.slice(0, 1))], [{ count: 6, paths: ["a", "b", "c", "d", "e"] }, null]);
+  assert.deepEqual([left, leftOf(skipped.slice(0, 1))], [{ others: { count: 6, paths: ["a", "b", "c", "d", "e"] } }, null]);
   const m = { from: { place: { kind: "node", id: "pc" } }, to: { place: { kind: "central" } }, request: { remaining: "이어서" } } as unknown as Transfer, p = { from: "맥", to: "중앙 컴퓨터" };
   const some = /다른 세션의 저장소는 가져오지 않았습니다\(a, b, c, d, e 외 1개\)/, none = /다른 세션의 저장소/;
   assert.match(movedText(m, { ...p, left })!, some); assert.doesNotMatch(movedText(m, p)!, none);
   assert.match(recoveredText({ ...p, at: 0, replay: 0, effects: [], left }), some); assert.doesNotMatch(recoveredText({ ...p, at: 0, replay: 0, effects: [] }), none);
   assert.match(recoveredText({ ...p, at: 0, replay: 0, effects: [], left: leftOf(skipped.slice(0, 2)) }), /가져오지 않았습니다\(a\)\. 셸은/);
+  // 두 가지가 함께 있으면 까닭을 따로 말한다. git이 열지 못한 것은 앞 컴퓨터에 그대로 있다.
+  const shut = { path: "묶음/dead", reason: "other-session", unreadable: true }, both = leftOf([...skipped.slice(0, 2), shut])!, dead = leftOf([shut]);
+  assert.deepEqual([both, dead], [{ others: { count: 1, paths: ["a"] }, unreadable: { count: 1, paths: ["묶음/dead"] } }, { unreadable: { count: 1, paths: ["묶음/dead"] } }]);
+  assert.match(movedText(m, { ...p, left: both })!, /다른 세션의 저장소는 가져오지 않았습니다\(a\)\. git으로 열 수 없는 저장소 폴더는 앞 컴퓨터에 그대로 두고 왔습니다\(묶음\/dead\)\. 셸은/);
+  assert.match(recoveredText({ ...p, at: 0, replay: 0, effects: [], left: dead }), /확정한 상태입니다\. git으로 열 수 없는 저장소 폴더는 앞 컴퓨터에 그대로 두고 왔습니다\(묶음\/dead\)\. 셸은/);
 });
 
 test("에이전트가 청한 이동을 예약하지 못하면 까닭을 말한다", () => {

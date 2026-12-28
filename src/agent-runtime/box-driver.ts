@@ -199,7 +199,10 @@ export function boxDriver(d:BoxDeps) {
       return {digest:NO_FILES,woke:false};
     }
     const r=await files(seat,a.place,{action:"push",...root,...ref(a),rest,cwd:row.subpath,origins:await d.origins(),was:ownedAs(row)},await issueTicket(a,"push",{folder:root.subpath}),late);
-    if (r.ok!==true) throw new Hold("files",{code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:r.conflicts}:{})});
+    if (r.ok!==true) {
+      logger.warn({session:a.run,place:a.place,code:r.code,path:r.path,why:r.message},"작업 폴더를 담지 못했다");
+      throw new Hold("files",{code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:r.conflicts}:{})});
+    }
     await attachSide(a,String(r.digest),String(r.digest),side);
     return {digest:String(r.digest),woke:r.woke===true};
   }

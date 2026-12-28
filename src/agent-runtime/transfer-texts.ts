@@ -20,18 +20,22 @@ function asideText(a:Aside,to:string):string {
       `지울 때는 \`git worktree remove <폴더>\`를 쓰세요. 남은 수정이 있으면 지워지지 않습니다.${repos.every(branch) ? "" : " 가지가 적혀 있지 않은 저장소는 이 명령으로 지울 수 없으니, 남은 것이 없는지 확인하고 폴더를 지우세요."}`);
 }
 
-/** 앞 컴퓨터에 두고 온 저장소. 한 프로젝트 폴더를 나눠 쓰는 다른 세션의 것이라 담지 않는다(node/workspace-pack-job.ts의 sessionRepos). */
-export interface Left { count:number; paths:string[] }
-export const leftOf=(skipped:readonly {path:string;reason:string}[]):Left|null=>{
-  const paths=skipped.filter(s=>s.reason==="other-session").map(s=>s.path);
-  return paths.length ? {count:paths.length,paths:paths.slice(0,5)} : null;
+/** 앞 컴퓨터에 두고 온 저장소. others는 이 폴더를 나눠 쓰는 다른 세션의 것이고(node/workspace-pack-job.ts의 sessionRepos), unreadable은 git이 열지 못한 것이다. */
+export interface Left { others?:Few; unreadable?:Few }
+interface Few { count:number; paths:string[] }
+export const leftOf=(skipped:readonly {path:string;reason:string;unreadable?:boolean}[]):Left|null=>{
+  const of=(name:keyof Left,unreadable:boolean):Left=>{ const l=skipped.filter(s=>s.reason==="other-session" && !!s.unreadable===unreadable).map(s=>s.path); return l.length ? {[name]:{count:l.length,paths:l.slice(0,5)}} : {}; };
+  const left={...of("others",false),...of("unreadable",true)};
+  return left.others || left.unreadable ? left : null;
 };
-const leftText=(l:Left|null|undefined)=>!l ? "" : ` 이 폴더를 함께 쓰는 다른 세션의 저장소는 가져오지 않았습니다(${l.paths.join(", ")}${l.count>l.paths.length ? ` 외 ${l.count-l.paths.length}개` : ""}).`;
+const few=(l:Few)=>l.paths.join(", ")+(l.count>l.paths.length ? ` 외 ${l.count-l.paths.length}개` : "");
+const leftText=(l:Left|null|undefined)=>(l?.others ? ` 이 폴더를 함께 쓰는 다른 세션의 저장소는 가져오지 않았습니다(${few(l.others)}).` : "")+
+  (l?.unreadable ? ` git으로 열 수 없는 저장소 폴더는 앞 컴퓨터에 그대로 두고 왔습니다(${few(l.unreadable)}).` : "");
 
 /** 등록 실행이 새 자리에서 파일을 받은 뒤 첫 말에 붙인다. 겹친 것은 받은 다음에야 안다. */
 export const asideSay=(a:Aside)=>"[라이블리] "+asideText(a,"이 컴퓨터").trim();
 const CANNOT_SAVE:Readonly<Record<string,string>>={"root-repo":"작업 폴더 자체가 git 저장소입니다. 저장소를 하위 폴더로 옮기면 됩니다","git-operation":"병합이나 리베이스를 하던 저장소가 있습니다",
-  "too-large":"폴더가 너무 큽니다","too-many-files":"파일이 너무 많습니다","no-git":"이 컴퓨터에 git이 없습니다"};
+  "too-large":"폴더가 너무 큽니다","too-many-files":"파일이 너무 많습니다","no-git":"이 컴퓨터에 git이 없습니다","unreadable-repo":"작업하던 폴더의 저장소를 git으로 열 수 없습니다"};
 /** 떠나려고 멈췄지만 옮기지 못한 실행. why는 작업 폴더를 저장하지 못한 까닭이다. */
 export const stayedText=(why?:{code:string;path?:string})=>"[라이블리] 다른 컴퓨터로 옮기지 못해 지금 자리에서 이어 갑니다"+
   (why ? `(작업 폴더를 저장하지 못했습니다: ${CANNOT_SAVE[why.code] ?? why.code}${why.path ? ", "+why.path : ""})` : "")+`. ${SHELL} 하던 일을 이어서 진행하세요. 여기서 할 수 없는 일이면 무엇이 필요한지 알려 주세요.`;

@@ -170,11 +170,12 @@ const beside=async(w,o={})=>world({...o,with:w,folder:(await one(itemsPool,"SELE
 
 const cases={
   "다시 열기 전의 번호로 만든 저장소도 담게 하고, 두고 온 저장소는 도착한 뒤에 알린다":async()=>{
-    const w=await world({at:"mac",was:["box-앞"]}), asked=[]; w.mac.skipped=[{path:".lively",reason:"local-state"},{path:"lively",reason:"other-session"}];
+    const w=await world({at:"mac",was:["box-앞"]}), asked=[]; w.mac.skipped=[{path:".lively",reason:"local-state"},{path:"lively",reason:"other-session"},{path:"망가짐",reason:"other-session",unreadable:true}];
     w.mac.fail.files=a=>{ asked.push(a.was); };
     await w.go(w.central,{chosen:undefined}); await w.until(async()=>await w.stage()==="running" && (await w.inbox()).length>0,"중앙에서 재개");
     assert.deepEqual(asked,[["box-앞","claude-"+w.conv]]);
-    assert.match((await w.inbox())[0][1],/함께 왔습니다\. 이 폴더를 함께 쓰는 다른 세션의 저장소는 가져오지 않았습니다\(lively\)\. 셸은/);
+    assert.match((await w.inbox())[0][1],/함께 왔습니다\. 이 폴더를 함께 쓰는 다른 세션의 저장소는 가져오지 않았습니다\(lively\)\. git으로 열 수 없는 저장소 폴더는 앞 컴퓨터에 그대로 두고 왔습니다\(망가짐\)\. 셸은/);
+    assert.deepEqual((await placeStatus(w.id,w.owner)).last.unreadable,["망가짐"]);
   },
   "쉬는 세션을 고르면 곧바로 옮기고, 세 자리를 돌아 중앙으로 와도 같은 대화와 파일이다":async()=>{
     const w=await world();

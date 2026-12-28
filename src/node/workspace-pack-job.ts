@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { applyWorkspace, fetchNeeds, LOCAL, packWorkspace, pool, soundRepo, WorkspacePackError, type HashCache, type Limits, type Mark, type PackedRepo, type RepoFilter, type Spot, type WorkspaceManifest } from "./workspace-pack.js";
+import { applyWorkspace, fetchNeeds, LOCAL, packWorkspace, pool, soundRepo, WorkspacePackError, type HashCache, type Limits, type Mark, type PackedRepo, type RepoFilter, type Spot, within, type WorkspaceManifest } from "./workspace-pack.js";
 
 const IDLE_MS=30_000, TRIES=3, JSON_MAX=256*2**20;
 
@@ -126,7 +126,7 @@ async function writeCache(file:string,{files,repos}:Memory):Promise<void> {
 // 앞의 번호로 적혀 있으므로 그 번호들도 함께 받는다(owners).
 export function sessionRepos(owners:readonly string[],cwd:string):RepoFilter {
   return async({path,gitDir})=>{
-    if (cwd===path || cwd.startsWith(path+"/")) return true;
+    if (within(cwd,path)) return true;
     try {
       const owner=(JSON.parse(await readFile(join(gitDir,"lively-owner.json"),"utf8")) as { session?:unknown }|null)?.session;
       return typeof owner!=="string" || !owner || owners.includes(owner);
@@ -240,7 +240,7 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
     const {manifest,blobs}=await lane(async()=>{
       if (api) await api.json("PUT","/begin",{root:await folderMark(root)});
       return packWorkspace(root,{tmp,cache:memory.files,limits,origins,sent:memory.repos.filter(r=>!shas(r).some(id=>lost.has(id))),
-        include:owners ? sessionRepos(owners,text(input.cwd)) : undefined});
+        include:owners ? sessionRepos(owners,text(input.cwd)) : undefined,cwd:owners ? text(input.cwd) : undefined});
     });
     let bytesSent=0;
     try {

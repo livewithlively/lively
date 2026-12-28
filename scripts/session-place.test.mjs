@@ -116,6 +116,7 @@ for (const [held, text] of [
   [{ code: "files", detail: { code: "too-large", path: "모델/data" } }, "모델/data 저장소가 너무 커서 컴퓨터를 바꿀 수 없습니다."],
   [{ code: "files", detail: { code: "too-large" } }, "프로젝트 폴더가 너무 커서 컴퓨터를 바꿀 수 없습니다."],
   [{ code: "files", detail: { code: "too-many-files" } }, "프로젝트 폴더에 파일이 너무 많아 컴퓨터를 바꿀 수 없습니다."],
+  [{ code: "files", detail: { code: "unreadable-repo", path: "lvly-cloud" } }, "lvly-cloud 저장소를 git으로 열 수 없어 컴퓨터를 바꿀 수 없습니다."],
   [{ code: "files", detail: { code: "git-operation" } }, "병합이나 리베이스를 하던 저장소가 있습니다. 그 일을 끝내면 이어 갑니다."],
   [{ code: "files", detail: { code: "conflict", conflicts: ["web/a.ts"] } }, "두 컴퓨터에서 다르게 바뀐 파일이 있습니다: web/a.ts."],
   [{ code: "file-conflict", detail: { conflicts: ["web/a.ts", "web/b.ts", "c.md", "d.md"] } }, "두 컴퓨터에서 다르게 바뀐 파일이 있습니다: web/a.ts, web/b.ts 외 2개."],
@@ -194,6 +195,10 @@ eq(done(at(CENTRAL, "중앙 컴퓨터", { last: last(MAC, "맥북", true) }), go
 eq(done(at(CENTRAL, "중앙 컴퓨터", { last: { ...last(MAC, "맥북", true), up: true } }), go({ lost: true, to: CENTRAL })), "맥북에서 세션이 멈춰 중앙 컴퓨터에서 이어 갑니다.", "F2-1 붙어 있는 컴퓨터에서 멈춘 것");
 eq(done(at(CENTRAL, "중앙 컴퓨터", { last: last(CENTRAL, "중앙 컴퓨터") }), go()), "맥북에서 열지 못해 중앙 컴퓨터에서 이어 갑니다.", "F3 고른 컴퓨터에서 못 열고 돌아왔다");
 eq(done(at(CENTRAL, "중앙 컴퓨터", { last: last(CENTRAL, "중앙 컴퓨터") }), go({ to: CENTRAL })), "", "F4 같은 자리에서 새로 연 것뿐이면 알리지 않는다");
+const broken = (list) => ({ ...last(MAC, "맥북"), unreadable: list });
+eq([["lvly-cloud"], ["a", "b", "c"], []].map((l) => done(at(CENTRAL, "중앙 컴퓨터", { last: broken(l) }), go({ to: CENTRAL }))),
+  ["중앙 컴퓨터에서 이어 갑니다. git으로 열 수 없는 저장소 폴더(lvly-cloud)는 맥북에 남아 있습니다.", "중앙 컴퓨터에서 이어 갑니다. git으로 열 수 없는 저장소 폴더(a, b 외 1개)는 맥북에 남아 있습니다.", "중앙 컴퓨터에서 이어 갑니다."], "F4-1 두고 온 저장소가 있으면 어디에 남았는지 말한다");
+eq(done(at(CENTRAL, "중앙 컴퓨터", { last: { ...broken(["x"]), lost: true } }), go({ lost: true, to: CENTRAL })), "맥북 연결이 끊겨 중앙 컴퓨터에서 이어 갑니다. git으로 열 수 없는 저장소 폴더(x)는 맥북에 남아 있습니다.", "F4-2 끊겨서 이어받았을 때도 같다");
 const boxes = [choice(CENTRAL, "중앙 컴퓨터"), choice(MAC, "맥북")];
 eq([[at(CENTRAL, "", { choices: boxes }), ""], [at(MAC, "", { choices: boxes }), "n-mac"], [at(MAC, "", { choices: boxes }), ""], [at(CENTRAL, "", { choices: boxes }), "n-mac"], [at(CENTRAL, "", { choices: boxes }), "gateway-self"]].map(([v, row]) => P.placeElsewhere(v, row)),
   [false, false, true, true, false], "F5 행이 늦었을 때만 다른 자리 — 게이트웨이 박스가 노드로도 등록된 좌표는 같은 컴퓨터다");

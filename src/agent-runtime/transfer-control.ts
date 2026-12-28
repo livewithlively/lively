@@ -289,7 +289,7 @@ export async function placeStatus(session:string,owner:string|null) {
     move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,...(open.lost ? up(open.from.place) : {}),since:open.created,held:note?.held??null,...(note?.beside || open.request.chosen || open.redirected ? {beside:true} : {}),
       ...(open.stage==="reserved" && note?.sealed===true ? {sealed:true} : {})} : null,
     ...(await failedMove(a.run,name)),
-    last:m?.stage==="running" ? {id:m.id,from:m.from.place,fromName:await name(m.from.place),lost:!!m.lost,...(m.lost ? up(m.from.place) : {}),at:m.created} : null,
+    last:m?.stage==="running" ? {id:m.id,from:m.from.place,fromName:await name(m.from.place),lost:!!m.lost,...(m.lost ? up(m.from.place) : {}),at:m.created,...(note?.left?.unreadable ? {unreadable:note.left.unreadable.paths} : {})} : null,
     guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired && !h.online?.(a.place) && !h.settling?.(a.place) && !await h.resting?.(a.place),waiting:lease.state.waiting??null,
       unsaved:behind(lease) ? shortHeld(lease.state.confirmHeld) : null} : null};
 }

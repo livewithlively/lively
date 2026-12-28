@@ -25,7 +25,7 @@ export interface StoredManifest {
   repos:{path:string;branch:string|null;head:string;index:string;work:string;origin:string|null;needs:string[];
     /** 이 판에서 새로 묶은 것과, 그것이 기대는 전체 묶음. 등록되지 않은 저장소를 처음 받는 자리는 둘 다 필요하다. */
     bundle:{sha256:string;size:number}|null;whole?:{sha256:string;size:number}}[];
-  skipped:{path:string;reason:string}[];
+  skipped:{path:string;reason:string;unreadable?:true}[];
 }
 export interface SideEntry { name:string; size:number; sha256:string }
 interface Ticket { run:string; attempt:string; place:string; mode:"push"|"pull"; files:number|null;

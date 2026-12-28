@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { plainOrigin, WorkspacePackError, type WorkspaceManifest } from "./workspace-pack.js";
 import { runPackJob, type PackApi } from "./workspace-pack-job.js";
-import { central, code, commit, copyTree, git, headers, HOME, listing, type Machine, messy, mkdir, put, read, readdir, readFile, rev, sha, tapped, view, world, writeFile } from "./__fixtures__/pack-world.js";
+import { central, code, commit, copyTree, git, headers, HOME, listing, type Machine, messy, mkdir, put, read, readdir, readFile, rev, rm, sha, tapped, view, world, writeFile } from "./__fixtures__/pack-world.js";
 
 describe("작업 폴더 주고받기",{concurrency:8},()=>{
 
@@ -37,6 +37,9 @@ test("서버를 거쳐 보내고 받는다. 바뀐 것이 없으면 내용을 �
   await writeFile(join(await rev(r,"--absolute-git-dir"),"lively-owner.json"),"{\"session\":\"s-2\"}");
   const repos=async(o:object)=>(await runPackJob({...push,op:"digest",session:"s-1",cwd:"",...o})).repos;
   assert.deepEqual([await repos({owners:["s-1"]}),await repos({owners:["s-1"],cwd:"repo/dir"}),await repos({owners:["s-1","s-2"]}),await repos({})],[0,1,1,1]);
+  // 세션이 일하던 저장소를 git이 열지 못하면 두고 가지 않고 까닭을 말한다. 나눠 쓰지 않는 폴더는 그것만 빼고 담는다.
+  await rm(await rev(r,"--absolute-git-dir"),{recursive:true}); const shut=async(o:object)=>{ const {ok,code,path,repos,skipped}=await runPackJob({...push,op:"digest",session:"s-1",cwd:"repo/dir",...o}); return ok ? [repos,(skipped as {path:string;unreadable?:true}[]).filter(x=>x.unreadable).map(x=>x.path)] : [code,path]; };
+  assert.deepEqual([await shut({owners:["s-1"]}),await shut({owners:["s-1"],cwd:""}),await shut({})],[["unreadable-repo","repo"],[0,["repo"]],[0,["repo"]]]);
   assert.deepEqual([await readdir(a.tmp),await readdir(b.tmp)],[[],[]]);
 });
 

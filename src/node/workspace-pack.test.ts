@@ -2,13 +2,17 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import cp from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { manifestDigest, packWorkspace, plainOrigin, type HashCache, type PackedRepo, type WorkspaceManifest } from "./workspace-pack.js";
 import { runPackJob, sessionRepos } from "./workspace-pack-job.js";
 import { GENERATED_BANNER, RULES_MARK } from "../v6/agents-md-rules.js";
-import { type ApplyOptions, chmod, code, commit, type Files, git, listing, lstat, type Machine, messy, mkdir, type Packed, put, read, readdir, readFile, readlink, realpath, reasons, rev, rm, SEED, sha, symlink, tapped, traces, unlink, utimes, view, world, writeFile } from "./__fixtures__/pack-world.js";
+import { type ApplyOptions, chmod, code, commit, copyTree, type Files, git, listing, lstat, type Machine, messy, mkdir, type Packed, put, read, readdir, readFile, readlink, realpath, reasons, rev, rm, SEED, sha, symlink, tapped, traces, unlink, utimes, view, world, writeFile } from "./__fixtures__/pack-world.js";
+
+/** git이 열지 못해 두고 온 저장소. */
+const shut=(p:Packed)=>p.manifest.skipped.filter(s=>s.unreadable).map(s=>s.path);
 
 describe("작업 폴더 담기와 되살리기",{concurrency:8},()=>{
 
@@ -233,6 +237,39 @@ test("스테이지한 직후 같은 크기로 다시 고친 파일도 놓치지 
   assert.deepEqual([await read(b.root,"repo/a.txt"),await git(join(b.root,"repo"),"show",":a.txt")],["2\n","1\n"]);
 });
 
+// 색인에 적힌 파일 번호를 바꾼다. 다른 컨테이너에서 연 저장소가 이렇게 보인다. 시각은 지금 파일의 것으로 맞춘다. 그러면 내용만 다른 파일은 읽어 보지 않고는 알 수 없다.
+async function renumber(r:string,only=(_:string)=>true,drift=(_:string)=>0):Promise<void> {
+  const file=join((await git(r,"rev-parse","--absolute-git-dir")).trim(),"index"), old=await lstat(file), b=await readFile(file), v4=b.readUInt32BE(4)===4;
+  for (let n=b.readUInt32BE(8),at=12,name="";n>0;n--) {
+    let p=at+62, strip=0; if (v4) for (let c=b[p++]!;;c=b[p++]!) { strip=(strip<<7)+(c&127); if (!(c&128)) break; strip++; }
+    const end=b.indexOf(0,p); name=(v4 ? name.slice(0,name.length-strip) : "")+b.toString("utf8",p,end);
+    const s=await lstat(join(r,name),{bigint:true}); for (const [o,ns] of [[at,s.ctimeNs],[at+8,s.mtimeNs]] as const) { b.writeUInt32BE(Number(ns/1_000_000_000n),o); b.writeUInt32BE(Number(ns%1_000_000_000n)+(o===at ? 0 : drift(name)),o+4); } if (only(name)) b.writeUInt32BE((b.readUInt32BE(at+20)^0x5a5a5a)>>>0,at+20);
+    at=v4 ? end+1 : at+((end-at+8)&~7);
+  }
+  createHash("sha1").update(b.subarray(0,-20)).digest().copy(b,b.length-20); await writeFile(file,b); await utimes(file,old.atime,old.mtime);
+}
+
+test("파일 번호가 모두 달라진 색인에서는 바뀌지 않은 파일을 다시 읽지 않고, 바뀐 것은 그대로 찾는다",{skip:process.platform==="win32"},async t=>{
+  const w=await world(t,{...SEED,"same.txt":"1\n","racy.txt":"1\n","near.txt":"1\n","긴 폴더 이름/안쪽/파일.txt":"x\n","run.sh":"#!/bin/sh\n"}), base=await w.machine("base");
+  for (const version of ["2","4"]) {
+    const a=await w.machine("a"+version), b=await w.machine("b"+version), r=await w.worktree(a), all=(await git(r,"ls-files","-z")).split("\0").filter(Boolean);
+    await git(r,"update-index","--index-version",version); for (const f of all) await utimes(join(r,f),1000,1000);
+    await git(r,"update-index","-q","--refresh"); await put(r,{"b.txt":"B\n","racy.txt":"2\n","near.txt":"2\n"}); for (const f of ["b.txt","near.txt"]) await utimes(join(r,f),1000,1000); await chmod(join(r,"run.sh"),0o755); await sleep(1010);
+    // 시각이 조금 어긋난 것은 같은 파일이고, 같은 초라도 크게 어긋난 것은 다른 파일이다.
+    await renumber(r,undefined,n=>n==="b.txt" ? 30e6 : n==="near.txt" ? 400e6 : 0); const index=await readFile(join((await git(r,"rev-parse","--absolute-git-dir")).trim(),"index")); assert.equal(index.readUInt32BE(4),Number(version));
+    // 색인을 쓴 뒤에 고친 것, 크기와 시각까지 같게 바꿔 넣은 것, 지운 것과 새 것
+    await put(r,{"a.txt":"고침\n","same.txt":"2\n","dir/deep/c.txt":null,"새 파일":"n"}); await utimes(join(r,"same.txt"),1000,1000);
+    const p=await w.pack(a); assert.deepEqual(await readFile(join((await git(r,"rev-parse","--absolute-git-dir")).trim(),"index")),index); await w.apply(b,p); const at=join(b.root,"repo");
+    assert.deepEqual([await read(at,"a.txt"),await read(at,"same.txt"),await read(at,"racy.txt"),await read(at,"near.txt"),await read(at,"새 파일"),existsSync(join(at,"dir/deep/c.txt")),((await lstat(join(at,"run.sh"))).mode&0o100)!==0],["고침\n","2\n","2\n","2\n","n",false,true],version);
+    assert.equal(await read(at,"b.txt"),"b\n",version+": 바뀌지 않은 것으로 적힌 파일을 다시 읽었다");
+    // 되살린 쪽의 색인에는 표시가 남지 않는다. 남으면 그 뒤의 수정이 git에 보이지 않는다.
+    assert.equal((await git(at,"ls-files","-v")).split("\n").filter(l=>/^[a-z]/.test(l)).length,0); await put(at,{"b.txt":"이어서\n"}); assert.match(await git(at,"status","--porcelain"),/ M b\.txt/);
+  }
+  // 번호가 맞는 파일이 함께 있으면 보통의 컴퓨터다. 번호 하나가 다른 것은 파일을 바꿔 넣었다는 증거다.
+  const r=await w.worktree(base); for (const f of ["a.txt","b.txt"]) await utimes(join(r,f),1000,1000); await git(r,"update-index","-q","--refresh"); await put(r,{"b.txt":"B\n"}); await utimes(join(r,"b.txt"),1000,1000); await sleep(1010); await renumber(r,n=>n==="b.txt");
+  const p=await w.pack(base), to=await w.machine("to"); await w.apply(to,p); assert.equal(await read(to.root,"repo/b.txt"),"B\n");
+});
+
 test("개수와 크기 한도를 지킨다",async t=>{
   const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), c=await w.machine("c"), r=await w.worktree(a);
   await put(a.root,{"1":"12345","2":"12345","큰 파일":"1234567890"}); await put(r,{"n1":"12345","n2":"1234567890","a.txt":"1234567890"});
@@ -362,10 +399,39 @@ test("다른 저장소를 가리키게 고친 .git은 따라가지 않는다",as
   for (const [why,change] of Object.entries(forge)) {
     await rm(dot,{recursive:true}); await change();
     assert.match(await rev(r),/^[0-9a-f]{40}$/,why+": git은 따라간다");
-    await assert.rejects(w.pack(a),code("git-failed"),why);
+    const {manifest,blobs}=await w.pack(a);
+    assert.deepEqual([manifest.repos.map(x=>x.path),manifest.skipped],[["repo2"],[{path:"repo",reason:"other-session",unreadable:true}]],why);
+    assert.equal([...blobs.values()].some(b=>b.file.startsWith(other)) || manifest.files.some(f=>f.path.startsWith("repo/")),false,why);
   }
   await rm(dot,{recursive:true}); await writeFile(dot,real);
-  await w.pack(a);
+  assert.deepEqual((await w.pack(a)).manifest.repos.map(x=>x.path),["repo","repo2"]);
+});
+
+test("git이 열 수 없는 저장소는 그것만 두고 나머지를 옮긴다. 받는 쪽에 있는 것은 없앤 것으로 보지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), dead=await w.worktree(a,"묶음/dead","project/2"), mine=await w.worktree(a), there=join(b.root,"묶음/dead");
+  await put(dead,{"작업":"올린 적 없음"}); await commit(dead,"둘"); const p1=await w.pack(a); await w.move(p1,b);
+  // 다른 컨테이너의 `git worktree prune`이 등록을 지웠고, 폴더째 복사해 남의 등록을 가리키는 워크트리도 있다.
+  await rm(await rev(dead,"--absolute-git-dir"),{recursive:true}); await assert.rejects(rev(dead)); await copyTree(mine,join(a.root,"copy"),{recursive:true});
+  await put(mine,{"a.txt":"고침\n"}); await put(dead,{"작업":"고치던 것"}); await put(a.root,{"글":"새 글"});
+  const p2=await w.pack(a); assert.deepEqual([p2.manifest.repos.map(r=>r.path),shut(p2),p2.manifest.dirs],[["repo"],["copy","묶음/dead"],[]]);
+  const before=await listing(there,{stamps:true}), done=await w.apply(b,p2,p1);
+  assert.deepEqual([done.conflicts,done.kept,done.placed,await read(b.root,"repo/a.txt"),await read(b.root,"글"),existsSync(join(b.root,"copy"))],[[],[],true,"고침\n","새 글",false]); assert.deepEqual(await listing(there,{stamps:true}),before);
+  // 세션이 일하던 저장소면 두고 가지 않는다. 받는 쪽에서 빈 폴더에 앉게 된다.
+  for (const cwd of ["묶음/dead","묶음/dead/안/쪽"]) await assert.rejects(w.pack(a,{cwd}),(e:unknown)=>{ assert.equal((e as {path?:string}).path,"묶음/dead"); return code("unreadable-repo")(e); }); for (const cwd of ["","repo","묶음","묶음/dead2"]) assert.equal(shut(await w.pack(a,{cwd})).length,2,cwd);
+  // 거꾸로, 받는 쪽의 것이 열리지 않으면 덮지 않는다. 물어볼 사람이 없으면 저쪽 것을 따로 둔다.
+  const back=await w.pack(b), folder=await listing(dead,{stamps:true}); assert.deepEqual(back.manifest.repos.map(r=>r.path),["repo","묶음/dead"]);
+  assert.deepEqual((await w.apply(a,back,p1)).conflicts,["묶음/dead"]);
+  const r=await w.apply(a,back,p1,{aside:"따로"}); assert.deepEqual([r.conflicts,r.aside,r.placed,await read(a.root,"따로/묶음/dead/작업")],[[],["묶음/dead/"],true,"올린 적 없음"]); assert.deepEqual(await listing(dead,{stamps:true}),folder);
+});
+
+test("커밋이 없어진 저장소도 그것만 두고 온다. 다음에는 될 수 있는 실패면 저장소를 뺀 판을 남기지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), r=await w.worktree(a,"broken","project/2"); await w.worktree(a);
+  await put(r,{"x":"1"}); await commit(r,"하나"); const head=await rev(r), object=join(a.base,".git/objects",head.slice(0,2),head.slice(2)), kept=await readFile(object); await rm(object,{force:true}); assert.deepEqual(shut(await w.pack(a)),["broken"]);
+  await git(r,"symbolic-ref","HEAD","refs/heads/없음"); assert.deepEqual(shut(await w.pack(a)),[],"아직 커밋이 없는 가지는 열 수 있다"); await writeFile(join(await git(r,"rev-parse","--absolute-git-dir").then(x=>x.trim()),"HEAD"),head+"\n"); assert.deepEqual(shut(await w.pack(a)),["broken"],"가지 없이 커밋을 가리켜도 같다"); await writeFile(object,kept);
+  // git이 같은 번호로 끝났지만 다시 물으면 답한다.
+  let failed=0; const once=(e:Record<string,string>)=>(op:string,args:any[])=>{ if (op==="spawn" && !failed && String(args[2].cwd)===r && args[1].includes("--show-object-format")) { failed++; Object.assign(args[2].env,e); } };
+  await assert.rejects(tapped(once({GIT_DIR:join(w.dir,"없는 곳")}),()=>w.pack(a)),code("git-failed")); assert.equal(failed,1); assert.deepEqual(shut(await w.pack(a)),[]);
+  await assert.rejects(tapped((op,args)=>{ if (op==="spawn" && String(args[2].cwd)===r) throw Error("띄우지 못함"); },()=>w.pack(a)),/띄우지 못함/);
 });
 
 test("캐시가 있으면 바뀐 파일만 다시 읽는다",async t=>{

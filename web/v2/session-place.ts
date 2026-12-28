@@ -21,7 +21,8 @@ export interface SessionPlace {
   attempt: string;
   choices: PlaceChoice[];
   move: PlaceMove | null;
-  last: { from: PlaceRef; fromName: string; lost: boolean; up?: boolean } | null;
+  /** unreadable — git으로 열 수 없어 떠난 컴퓨터에 두고 온 저장소 폴더. */
+  last: { from: PlaceRef; fromName: string; lost: boolean; up?: boolean; unreadable?: string[] } | null;
   /** unsaved — 끝난 턴이 거듭 중앙에 저장되지 못했다. 그 까닭(없으면 저장되고 있다). */
   guard: { automatic: boolean; overdue: boolean; waiting: string | null; unsaved?: PlaceMove['held'] } | null;
   /** 마지막으로 고른 컴퓨터나 사양(respec)이 떠나지 못하고 접혔다. */
@@ -101,6 +102,7 @@ function tooMuch(detail: unknown): string {
     case 'too-many-files': return '프로젝트 폴더에 파일이 너무 많아 컴퓨터를 바꿀 수 없습니다.';
     case 'git-operation': return '병합이나 리베이스를 하던 저장소가 있습니다. 그 일을 끝내면 이어 갑니다.';
     case 'root-repo': return '작업 폴더 자체가 git 저장소라 컴퓨터를 바꿀 수 없습니다.';
+    case 'unreadable-repo': return `${repo || '작업 폴더'} 저장소를 git으로 열 수 없어 컴퓨터를 바꿀 수 없습니다.`;
     case 'no-git': return '그 컴퓨터에 git이 없어 저장소를 옮길 수 없습니다. git을 설치하거나 분리된 공간에서 세션을 열어 주세요.';
     case 'repo-access': return `${repo || '저장소'}를 받을 git 권한이 없습니다. 프로필에서 git 계정을 연결해 주세요.`;
     default: return '';
@@ -250,10 +252,11 @@ export const takeoverDue = (v: SessionPlace | null): boolean =>
 
 /** 바꾸기가 끝났을 때 알릴 말. asked = 사람이 고른 자리(처음 본 이동). 자리가 그대로면 '' — 알릴 것이 없다. */
 export function placeDone(v: SessionPlace, asked: PlaceMove | null): string {
-  const now = nameOf(v.place, v.name);
-  if (v.last?.lost) return `${nameOf(v.last.from, v.last.fromName)}${v.last.up ? '에서 세션이 멈춰' : ' 연결이 끊겨'} ${now}에서 이어 갑니다.`;
+  const now = nameOf(v.place, v.name), l = v.last;
+  const left = l?.unreadable?.length ? ` git으로 열 수 없는 저장소 폴더(${some(l.unreadable.map((f) => cut(f, 60)))})는 ${nameOf(l.from, l.fromName)}에 남아 있습니다.` : '';
+  if (l?.lost) return `${nameOf(l.from, l.fromName)}${l.up ? '에서 세션이 멈춰' : ' 연결이 끊겨'} ${now}에서 이어 갑니다.${left}`;
   if (asked && placeId(asked.to) !== placeId(v.place)) return `${nameOf(asked.to, asked.toName)}에서 열지 못해 ${now}에서 이어 갑니다.`;
-  return v.last && placeId(v.last.from) === placeId(v.place) ? '' : `${now}에서 이어 갑니다.`;
+  return l && placeId(l.from) === placeId(v.place) ? '' : `${now}에서 이어 갑니다.${left}`;
 }
 
 /**
