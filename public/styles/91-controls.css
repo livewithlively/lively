@@ -1137,7 +1137,12 @@ input[type="search"]::-webkit-search-cancel-button {
   .pjh-modal .pjh-mh > .pjh-mx svg { width: 20px; height: 20px; }
   .pjh-modal .pjh-mh .pjh-sbtn { height: 36px; padding: 0 14px; border-radius: 999px; font-size: 14px; }
   .pjh-modal .pjh-mb { padding-bottom: 20px; }
-  .pjh-modal .pjh-mf { min-height: 44px; padding: 0 0 env(safe-area-inset-bottom, 0px); }
+  /* 아래 줄 — 글이 구분선에 4 만큼만 떨어져 있었고, 그 글은 제목 옆에 이미 있다. 글은 빼고 단추가 있을 때만 세운다. */
+  .pjh-modal .pjh-mf { padding: 10px 0 calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .pjh-modal .pjh-mf > .pjh-wf-txt { display: none; }
+  .pjh-modal .pjh-mf:not(:has(button)) { display: none; }
+  .pjh-modal .pjh-mf .btn { flex: 1 1 0; height: var(--ctl-h); margin: 0; border: 1px solid var(--line-net-2); border-radius: 999px; font-size: 14px; }
+  .pjh-modal:has(> .pjh-mf:not(:has(button))) { padding-bottom: env(safe-area-inset-bottom, 0px); }
   .pjh-modal .pjh-search { height: var(--ctl-h); padding: 0 14px; border-radius: 999px; }
   .pjh-modal .pjh-search .pjh-search-in { height: 38px; font-size: 16px; }
   .pjh-modal .pjh-composer { height: 44px; padding: 0 5px 0 16px; border-radius: 999px; }
