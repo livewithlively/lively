@@ -985,7 +985,7 @@ let toastEl: any = null;
 /** how — off: 들어온 길로 나간다 · swap: 다음 알림에 자리를 내주며 그 자리에서 옅어진다. 다 옅어진 뒤에 지운다. */
 function toastBye(t: any, how: 'off' | 'swap'): void {
   if (toastEl === t) toastEl = null;
-  t.classList.add(how); setTimeout(() => t.remove(), 200);
+  t.className += ' ' + how; setTimeout(() => t.remove(), 200);
 }
 function toast(msg, isErr?) {
   if (toastEl) toastBye(toastEl, 'swap');
@@ -997,7 +997,7 @@ function toast(msg, isErr?) {
   t.append(el('span', { class: 'tnote-t' + (body ? ' tnote-two' : '') }, el('span', { class: 'tnote-h', text: plain(/[^.]\.$/.test(title) ? title.slice(0, -1) : title) }), body ? el('span', { class: 'tnote-d', text: plain(body) }) : null),
     el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', text: '✕', onclick: () => toastBye(t, 'off') }));
   document.body.append(t); toastEl = t;
-  void t.offsetHeight; t.classList.add('on');   // 시작 자리를 한 번 계산하게 한 뒤 들어온 상태로
+  void t.offsetHeight; t.className += ' on';   // 시작 자리를 한 번 계산하게 한 뒤 들어온 상태로
   setTimeout(() => { if (toastEl === t) toastBye(t, 'off'); }, toastLife(text, { error: kind === 'error' }));
   return t;
 }
