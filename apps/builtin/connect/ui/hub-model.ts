@@ -14,7 +14,7 @@ import {
 export type HubTone = 'on' | 'half' | 'off' | 'soon' | 'err' | 'unknown';
 export type HubKind = 'ai' | 'app' | 'data';
 export type AppAiProvider = 'claude' | 'chatgpt';
-type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; canRead?: boolean; connectionOnly?: boolean }>>;
+type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; canRead?: boolean; connectionOnly?: boolean; trouble?: string }>>;
 /** 라이블리 자신의 길 — linked: 이어졌다(appLinked 와 같은 잣대) · direct: 라이블리 앱의 허용 화면을 지금 바로 열 수 있다. */
 export interface OwnRoute { linked: boolean; direct: boolean }
 export interface HubTile {
@@ -101,7 +101,7 @@ export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
     if (a.error || !r || r.kind !== 'ai') continue;
     const pv = r.provider as string | undefined;
     if (pv === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, canRead: r.ai_collect === true, connectionOnly: r.connection_only };
-    else if (!pv || pv === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
+    else if (!pv || pv === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only, ...(r.trouble ? { trouble: r.trouble.code } : {}) };
   }
   const face = GOOGLE_PARTS.find((p) => p.app === a.app);
   //  (#6749) AI 계정 길이 섞인 줄 — 라이블리 자신의 길만 따로 잰다(팀 랜딩의 «Lively 앱 추가» 가 Claude 커넥터만으로 끝나지 않게).

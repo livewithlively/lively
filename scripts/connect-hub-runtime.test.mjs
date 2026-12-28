@@ -2400,8 +2400,12 @@ async function PAGE_MAIN() {
       const otherProvider = plan();
       srv.myUnits = [{ ...unit, ...read, read_by: "previous-assignee" }]; await focus(700);
       const previousAssignee = plan();
+      //  (#6921) 전에 읽은 단위가 있어도 지금 다른 계정의 메일함이 연결돼 있으면 «연결됨» 이 아니다.
+      const sound = srv.apps, trouble = { code: "mailbox", text: "Claude에 연결한 아웃룩 계정이 라이블리 이메일과 다릅니다." };
+      srv.apps = srv.apps.map((a) => a.app === "google" ? AIR(a.app, a.label, { state: "connected", trouble }) : a);
       srv.myUnits = [{ ...unit, ...read }]; await focus(700);
-      const r = { linked, unread, otherProvider, previousAssignee, collected: plan(), reads: srv.unitReads || [] }; srv = base(); return r;
+      const otherMailbox = plan(); srv.apps = sound; await focus(700);
+      const r = { linked, unread, otherProvider, previousAssignee, otherMailbox, collected: plan(), reads: srv.unitReads || [] }; srv = base(); return r;
     });
     await step("lg12", async () => {
       const one = async (head, text, o, uid) => {
@@ -6089,7 +6093,7 @@ t("LG17 Claude 연결 뒤 그 경로에서 자료를 읽어야 연결 차례가 
   const r = got("lg17");
   const doing = ["login:claude:done", "app:google:claude:doing"];
   assert.deepEqual(r.linked, { starts: [GOOGLE_CLAUDE], plan: doing });
-  assert.deepEqual([r.unread, r.otherProvider, r.previousAssignee], [doing, doing, doing]);
+  assert.deepEqual([r.unread, r.otherProvider, r.previousAssignee, r.otherMailbox], [doing, doing, doing, doing]);
   assert.deepEqual(r.collected, ["login:claude:done", "app:google:claude:done"]);
   assert.ok(r.reads.some((x) => x.app === "gmail" && x.state === "active"));
 });

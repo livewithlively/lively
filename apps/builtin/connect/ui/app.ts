@@ -1157,6 +1157,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!it || via?.provider !== 'claude' || !sid || RUN.sent !== it.key || sending || handoff || asks.length || checkingCollection === it) return;
     const route = allTiles().find((t) => t.key === via.tileKey)?.aiRoutes?.claude;
     if (route?.connectionOnly || route?.state !== 'connected' || !route.app) return;
+    //  (#6921) 지금 연결된 메일함을 읽지 못했으면 전에 읽은 기록이 있어도 끝이 아니다.
+    if (route.trouble && route.trouble !== 'stuck') return;
     // Claude의 연결 상태는 커넥터 확인 결과다. 같은 앱에서 내 Claude가 맡아 읽은 활성 단위까지 확인한다.
     checkingCollection = it;
     try {
