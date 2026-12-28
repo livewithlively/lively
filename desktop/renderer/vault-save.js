@@ -161,7 +161,8 @@
     $("cancel").textContent = S.mode === "edit" ? "닫기" : S.kind === "update" ? "바꾸지 않기" : "저장 안 함";
     drawHead();
     await drawSite();
-    const first = auto ? "save" : !$("hosts").value ? "hosts" : !v.username ? "username" : "password";
+    //  방금 한 로그인이면 [저장]부터 — 아이디를 못 본 로그인은 아이디 칸부터(#6921 · 비운 채 저장되면 어느 계정인지 모른다).
+    const first = auto ? (v.username ? "save" : "username") : !$("hosts").value ? "hosts" : !v.username ? "username" : "password";
     $(first).focus();
     if (typeof ResizeObserver === "function") { const ro = new ResizeObserver(() => fit()); ro.observe($("form-view")); ro.observe($("done-view")); }
     fit();
