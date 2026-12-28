@@ -143,7 +143,7 @@ await t("I9 멤버 홈 쓰기가 던지면 500 — 문장에 값이 없다", asy
   const leak = "sk-ant-oat01-" + "Ab9_-".repeat(8);
   const w = world({ installLogin: async () => { throw new Error(`쓰기 실패 ${leak}`); } });
   await assert.rejects(importAiLogin(ME, { harness: "codex", purpose: "login", auth: GOOD }, w.d), (e: unknown) => {
-    httpErr(500, /저장하지 못했어요/)(e);
+    httpErr(500, /저장하지 못했습니다/)(e);
     assert.ok(!(e as Error).message.includes(leak), "토큰 꼴이 오류 문장에 남았다");
     assert.ok((e as Error).message.length < 240);
     return true;

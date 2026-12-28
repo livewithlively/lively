@@ -39,6 +39,8 @@
 import { focusNativePhoneSearch, nativePhoneSearchAvailable, phoneKeyboardInset, phoneSearchState, setPhoneSearchState, parseNativePhoneSearchEvent, type NativePhoneSearchEvent } from './phone-native.js';
 import { api, el, sv, wsKey } from '../core.js';
 import { recentAt } from './recent-sess.js';
+import { presetSvcKey } from '../svc-icons.js';
+import { svcLogo } from '../svc-logos.js';
 import { ICONS, projGlyph } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { searchDelay, typedQuery, wantsSimilar } from '../lib/omni-typing.js';
 import { appHref, embedUrl, visibleApps } from './apps.js';
@@ -92,6 +94,8 @@ interface Hit {
   score?: number;
   /** 종류 그림 대신 쓸 그림(표의 패스) — 최근 검색은 시계. 종류(app)의 창 그림이 «왜 저 그림이냐» 였다(원준 2026-10-04). */
   icon?: string[];
+  /** 자료의 출처 — 그 앱의 공식 로고로 그린다(#6920). 로고 표에 없으면 종류 그림이다. */
+  svc?: string;
   /** 목록 둘째 줄 — 이 항목이 **어디에 있는 것인가**(세션의 프로젝트 · 태스크의 상위). 없으면 발췌(sub)가 그 자리를 받는다. */
   meta?: string;
   /** 미리보기 칸이 안을 읽을 좌표(#4530 안 A). */
@@ -148,8 +152,8 @@ const GROUPS: Array<{ kind: Kind; label: string }> = [
   { kind: 'app', label: '바로 가기' },
 ];
 /** 자료의 출처를 사람 말로 — 목록 둘째 줄(종전엔 github_issue · local_file 같은 내부 이름이 그대로 보였다). */
-const SRC_SYS: Record<string, string> = { slack: 'Slack', github: 'GitHub', gitlab: 'GitLab', notion: 'Notion', google: 'Google', gdrive: 'Google Drive', gmail: 'Gmail',
-  linear: 'Linear', clickup: 'ClickUp', figma: 'Figma', outlook: 'Outlook', zotero: 'Zotero', local: '올린 파일', local_file: '올린 파일' };
+const SRC_SYS: Record<string, string> = { slack: '슬랙', github: '깃허브', gitlab: '깃랩', notion: '노션', google: '구글', gdrive: '구글드라이브', gmail: '지메일',
+  linear: '리니어', clickup: '클릭업', figma: '피그마', outlook: '아웃룩', zotero: 'Zotero', local: '올린 파일', local_file: '올린 파일' };
 const KIND_LABEL: Record<Kind, string> = { proj: '프로젝트', know: '지식', src: '자료', sess: '세션', app: '화면' };
 /** 문턱 밖의 결과를 세우는 묶음 — 날짜 묶음 아래, 바로 가기 위. */
 const WEAK_LABEL = '덜 맞는 결과';
@@ -523,7 +527,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     const bits: Node[] = [];
     let glue = ' · ';
     const dot = (): void => { if (bits.length) bits.push(document.createTextNode(glue)); glue = ' · '; };
-    if (h.label) bits.push(el('span', { class: 'v2-omni-sub', text: h.label }));
+    if (h.label && !(h.sub || '').endsWith(h.label)) bits.push(el('span', { class: 'v2-omni-sub', text: h.label }));   // «리스트 · 프로젝트 리스트» 처럼 같은 말을 두 번 적지 않는다
     //  덜 맞는 결과 — 왜 그런지가 먼저다(«‘물소’ 없음» · «‘귤나무 정원’ 으로 찾음»). 말없이 섞으면 «왜 이게 떴지» 가 된다.
     if (h.why) { dot(); bits.push(el('span', { class: 'v2-omni-why', text: h.why })); }
     //  상위 프로젝트 «이름 ›» 뒤에는 가운뎃점을 찍지 않는다(«… › · …» 로 보였다, 실화면).
@@ -542,7 +546,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     //   뒤에 이을 것이 없으면(자료 줄) 줄 전체를 쓴다(solo).
     if (h.meta) { dot(); bits.push(el('span', { class: 'v2-omni-where' + (h.edit || h.sub ? '' : ' solo') }, ...hl(h.meta))); }
     if (h.edit) { dot(); bits.push(el('span', { class: 'v2-omni-edit', text: '고친 파일 ' }), el('code', { class: 'v2-omni-key' }, ...hl(h.edit))); }
-    else if (h.sub) { dot(); bits.push(...hl(focusSnippet(h.sub, words))); }
+    else if (h.sub && h.sub.trim() !== h.title.trim()) { dot(); bits.push(...hl(focusSnippet(h.sub, words))); }
     return bits.length ? el('span', { class: 'v2-omni-s' }, ...bits) : null;
   }
 
@@ -626,7 +630,8 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
             go(i, e.altKey ? 'aside' : e.metaKey || e.ctrlKey ? 'tab' : 'here');
           },
         },
-          el('span', { class: 'v2-omni-ic k-' + h.kind }, icon(h.kind, 'v2-omni-kic', h.icon)),
+          h.svc && svcLogo(h.svc) ? el('i', { class: 'v2-omni-ic v2-omni-logo', 'data-svc': h.svc, 'aria-hidden': 'true' }, svcLogo(h.svc))
+            : el('span', { class: 'v2-omni-ic k-' + h.kind }, icon(h.kind, 'v2-omni-kic', h.icon)),
           el('span', { class: 'v2-omni-tt' },
             el('span', { class: 'v2-omni-tl' },
               h.head ? el('span', { class: 'v2-omni-head', text: h.head }) : null,
@@ -1140,7 +1145,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
         kind: 'src' as const, key: 'src:' + x.id, title: String(x.title || ('자료 #' + x.id)),
         sub: '', meta: [SRC_SYS[String(x.external_system || '')] || SRC_SYS[String(x.kind || '')] || '', (x.fields && (x.fields.container_name || x.fields.repo)) ? String(x.fields.container_name || x.fields.repo) : ''].filter(Boolean).join(' · ') || '자료',
         href: '#/sources/' + x.id, at: atOf(x.occurred_at, x.updated_at), order: i,
-        pv: { t: 'src' as const, id: String(x.id) },
+        svc: presetSvcKey(String(x.external_system || '')), pv: { t: 'src' as const, id: String(x.id) },
       })), my);
     }, failOf('src', my, signal));
   }

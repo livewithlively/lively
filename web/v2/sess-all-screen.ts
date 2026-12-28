@@ -4,6 +4,7 @@ import { sessText, sidePeople } from './side.js';
 import { isMachineOpened, livWorkName, machineOpenedWhy } from '../lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션은 「AI가 연 세션」 칩으로만 · 왜 열렸나
 import { isMineSess, projName, type Sess, type V2Data } from './views.js';
 import type { PastPeriod } from '../lib/past-sess.js';
+import { phoneWidth } from '../lib/phone-layout.js';
 import { mainGroupBy, ownerCounts, selectAllSess, SESS_GROUP_BYS, type SessSort } from '../lib/sess-all.js';   // #4158 — [AI 세션] 전체 목록의 잣대(순수) · #4233 묶기 · 열 머리 정렬
 import { sessGroupName, sessScope } from './sess-scope.js';   // #4233 2안 — 묶기 기준 · 고른 카드는 사이드바가 쥐고 여기선 읽기만
 import { sessionMenuRows } from './ctx-shell.js';   // #6565 — ⋯ 는 사이드바 세션 줄과 같은 메뉴
@@ -103,11 +104,15 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
         oninput: (e: Event) => { ui.q = (e.target as HTMLInputElement).value; ui.shown = PAGE; repaint(); },
         onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape') { ui.q = ''; ui.searching = false; repaint(); } } })
     : el('button', { class: 'v2-sa-tb ic', type: 'button', 'aria-label': '찾기', title: '세션 찾기', onclick: () => { ui.searching = true; repaint(); host.querySelector<HTMLElement>('[data-pick="q"]')?.focus(); } }, svgI(IC_SEARCH));
-  const tools = el('div', { class: 'v2-sa-tools' }, ...picks,
-    el('span', { class: 'sp' }), search,
+  //  휴대폰(#6920) — 찾기 · 새 세션 · 메뉴는 제목 줄 오른쪽에 선다. 도구 줄에는 거르는 것만 남아 머리가 두 줄이다. 찾는 동안은 찾는 칸이 제목 줄을 쓴다.
+  const phone = phoneWidth(host, () => { if (host.querySelector('.v2-sa:not(.v2-wk)')) repaint(); });
+  const finding = ui.searching || !!ui.q;
+  const acts = [search,
+    phone && finding ? el('button', { class: 'v2-sa-cancel', type: 'button', text: '취소', onclick: () => { ui.q = ''; ui.searching = false; repaint(); } }) : null,
     hooks.onNew ? el('button', { class: 'v2-sa-new', type: 'button', title: '새 세션. 홈에서 무엇이든 시키면 열립니다', onclick: () => hooks.onNew?.() },
       svgI(IC_PLUS), el('span', { text: '새 세션' })) : null,
-    el('details', { class: 'v2-session-manage-menu' }, el('summary', { 'aria-label': '세션 메뉴', glyph: '···' }), el('a', { href: '#/terminal', text: '세션 관리' })));
+    el('details', { class: 'v2-session-manage-menu' }, el('summary', { 'aria-label': '세션 메뉴', glyph: '···' }), el('a', { href: '#/terminal', text: '세션 관리' }))];
+  const tools = el('div', { class: 'v2-sa-tools' }, ...picks, ...(phone ? [] : [el('span', { class: 'sp' }), ...acts]));
 
   //  「지금 볼 것」 카드 줄은 걷었다(원준 2026-09-27): «AI 세션의 목표는 기존에 만들었던 세션들에 대한 정보를 얻거나
   //   거기로 가는 것이 우선인데, 실행 상태별로 보여주는 것은 이 탭의 취지와 안 맞는다». 상태로 좁히는 길은
@@ -137,7 +142,9 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
   const bodyOld = host.querySelector<HTMLElement>('.v2-sa-body');
   const scrollTop = bodyOld ? bodyOld.scrollTop : 0;
   replaceKids(host, el('div', { class: 'v2-sa' },
-    el('div', { class: 'v2-sa-top' },
+    phone ? el('div', { class: 'v2-sa-top' + (finding ? ' finding' : '') },
+      ...(finding ? [] : [el('b', { class: 'now', text: crumbs.length ? crumbs[crumbs.length - 1] : '세션 목록' }), el('span', { class: 'desc', text: String(vis.length) }), el('span', { class: 'sp' })]), ...acts)
+    : el('div', { class: 'v2-sa-top' },
       el('span', { class: 'crumb', text: '세션 목록' }), el('span', { class: 'sl', text: '/' }),
       el('span', { class: 'crumb k', 'data-by': sc.by, text: byLabel }), el('span', { class: 'sl', text: '/' }),
       ...crumbs.slice(0, -1).flatMap((c) => [el('span', { class: 'crumb', text: c }), el('span', { class: 'sl', text: '/' })]),

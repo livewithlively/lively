@@ -27,6 +27,8 @@ function face(node: HTMLElement | null): { image?: string; text: string; backgro
 //   종전엔 하나라도 뜨면 상단 바를 숨겼다. 그러면 웹뷰가 62pt 위로 튀고, 그 자리에 웹 상단 줄이 잠깐 대신 그려져
 //   워크스페이스를 누를 때마다 상단 바가 두 모양 사이를 오갔다. 이제는 창(모달)일 때 바에도 같은 막만 얹는다. 아래 판은 웹 상단 줄과 같이 바를 덮지 않는다 — 같은 단추로 다시 닫는다.
 const DIALOGS = '.ov-back,.v2-def-back,.v2set-back,.v2me-back,.v2fs';
+//  화면을 통째로 바꾸는 것(전체 설정). 뒤가 비치지 않으니 막을 얹을 바도 없다 — 바를 두면 흰 막만 덮여 시계 아래에 62pt 빈 띠가 남았다(#6920).
+const FULLPAGE = '.v2fs';
 const onScreen = (n: HTMLElement): boolean => n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden';
 /** 막의 색과 짙기 — 웹 막의 계산된 색을 그대로 보낸다(라이트 · 다크가 저절로 맞는다). */
 function dimOf(node: HTMLElement | null): { color: string; alpha: number } | null {
@@ -43,7 +45,7 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
   if (!phoneNative || window.top !== window) return;
   const phone = matchMedia('(max-width: 640px)'), dark = matchMedia('(prefers-color-scheme: dark)');
   const buttons = [...dock.querySelectorAll<HTMLButtonElement>('button[data-page]')];
-  let seq = 0, sent = '', pending = false, suspended = false, dockActive = false, nativeHeader = false, nativeDock = false, wantsHeader = false, rechecks = 0, recheck = 0;
+  let seq = 0, sent = '', pending = false, suspended = false, dockActive = false, nativeHeader = false, nativeDock = false, wantsHeader = false, covered = false, rechecks = 0, recheck = 0;
   function update(): void {
     pending = false;
     // The native ACK deliberately hides the web header. Never infer wanted state from its resulting zero height.
@@ -51,7 +53,9 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     const side = nativeBarsSide(), shown = phone.matches || foldWide();
     //  태블릿 배치로 선 폭(펼친 화면을 세로로 쥐었을 때)에서는 터미널도 시계 아래에서 시작한다 — 그 배치의 머리줄은 시계 자리를 비우지 않는다.
     const terminal = shown && !!root.querySelector('.v2-tabpane:not([hidden]) .sc-wrap.sc-mode-term');
-    const headerVisible = !suspended && shown && (side || !terminal) && root.isConnected;
+    const page = shown && !side ? [...document.querySelectorAll<HTMLElement>(FULLPAGE)].filter(onScreen).pop() || null : null;
+    covered = !!page;
+    const headerVisible = !suspended && shown && (side || !terminal) && !covered && root.isConnected;
     // Toggle in the same task as the page change: waiting for the next ACK painted the web header for a few frames.
     wantsHeader = headerVisible;
     root.classList.toggle('v2-native-header', nativeHeader && wantsHeader);
@@ -80,7 +84,8 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
       headerVisible, dockVisible, terminal, workspaceOpen,
       dim: headerVisible ? dimOf(dialog || menuScrim) : null,
       header: {
-        background: hex(style.getPropertyValue('--v2-phone-header-bg'), dark.matches ? '#153D33' : '#D0F5EB'),
+        //  앱은 이 색으로 시계 줄까지 칠한다 — 화면을 통째로 바꿨으면 그 화면의 바탕을 잇는다.
+        background: hex(page ? getComputedStyle(page).backgroundColor : style.getPropertyValue('--v2-phone-header-bg'), dark.matches ? '#153D33' : '#D0F5EB'),
         workspace: { name: controls.workspace.querySelector('.v2-mws-name')?.textContent || '워크스페이스', face: face(controls.workspace.querySelector<HTMLElement>('.v2-mws-face')) },
         profile: { name: controls.profile.getAttribute('aria-label') || '내 프로필', face: face(controls.profile.querySelector<HTMLElement>('.pava')),
           ...(menu ? { menu: { title: menu.title, subtitle: menu.subtitle, items: menu.items.map(({ action, title, symbol }) => ({ action, title, symbol })) } } : {}) },
@@ -106,9 +111,9 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
   window.addEventListener('lively:native-phone-ready', (event) => {
     const d = (event as CustomEvent).detail;
     if (d?.version !== 1 || d.documentId !== phoneDocumentId) return;
-    // While a terminal owns the screen the native bar is away on purpose; keep the knowledge that this app has one.
+    // While a terminal or a full page owns the screen the native bar is away on purpose; keep the knowledge that this app has one.
     applyNativeBars(d);
-    if (d.headerVisible === true) nativeHeader = true; else if (!d.terminal) nativeHeader = false;
+    if (d.headerVisible === true) nativeHeader = true; else if (!d.terminal && !covered) nativeHeader = false;
     root.classList.toggle('v2-native-header', nativeHeader && wantsHeader);
     if (Number.isFinite(d.safeAreaTop)) { const top = `${Math.max(0, d.safeAreaTop)}px`; root.style.setProperty('--v2-native-safe-top', top); document.documentElement.style.setProperty('--v2-phone-overlay-top', d.terminal ? top : '0px'); }
   });

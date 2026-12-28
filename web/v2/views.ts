@@ -303,7 +303,7 @@ async function paintNotifications(host: HTMLElement): Promise<void> {
   }
 
   const head = el('div', { class: 'v2-now-h' },
-    el('span', { class: 'v2-k', text: `받은 알림 · ${feed.notifications.length}${feed.unread ? ` (안 읽음 ${feed.unread})` : ''}` }),
+    el('span', { class: 'v2-k', text: feed.unread ? `안 읽은 알림 ${feed.unread}` : '받은 알림' }),
     el('span', { class: 'v2-now-acts' }, permBtn,
       feed.unread
         ? el('button', { class: 'btn btn-sm', type: 'button', text: '모두 읽음',

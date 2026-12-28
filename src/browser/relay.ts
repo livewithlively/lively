@@ -50,6 +50,8 @@ export interface HostInfo {
   platform?: string;
   /** 이 화면이 도는 컴퓨터(#6211) — 스트림을 열 때부터 안다(다시 실린 화면이 같은 컴퓨터로 곧바로 이어지게). */
   computer?: ComputerReport;
+  /** (#6584) 이 화면은 같은 명령을 두 번 받아도 한 번만 한다 — 스트림이 끊겼다 이어지면 기다리던 명령을 이어 갈 수 있다(RESUME_GRACE_MS). */
+  resume?: boolean;
 }
 
 /**
@@ -182,6 +184,12 @@ interface Pending {
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  /** 화면에 민 명령 그대로 — 같은 화면이 다시 붙으면 다시 민다(#6584). */
+  frame: BrowserCmd;
+  /** 이 명령의 시간 한도가 끝나는 시각(ms) — 다시 밀 때 남은 시간을 싣는다. */
+  until: number;
+  /** 스트림이 끊겨 다시 붙기를 기다리는 중이면 그 시계. */
+  grace?: ReturnType<typeof setTimeout>;
 }
 
 /** 사람의 브라우저를 물 수 없는 주체 — 앱 토큰 · 앱 서버(그 사람의 로그인으로 남의 사이트를 부리는 통로가 된다). 라우트(routes.ts)와
@@ -218,6 +226,13 @@ export const MAX_KEYS = 20_000;
 export const RECENT_GONE_MS = 30_000;
 /** 다시 붙기를 기다리는 최대 시간. */
 export const REATTACH_WAIT_MS = 10_000;
+/**
+ * (#6584) 명령을 기다리는 화면의 스트림이 끊겼을 때, 같은 화면이 다시 붙기를 기다리는 시간. 이 안에 붙으면 명령은 끊긴 적이 없는 것처럼 이어진다.
+ *  화면은 그대로 살아 있고 줄만 끊기는 일이 흔하다 — 앞단이 응답 하나의 길이를 묶으면(QA 는 120초) 스트림이 그때마다 끊긴다. 종전엔 그 순간
+ *  기다리던 명령(사람의 로그인 넘김 등)이 모두 실패했다(2026-12-28 QA 실측: 03:25:13 · 03:27:14 · 03:29:16, 넘김 두 번과 누르기 한 번).
+ *  화면을 다시 실은 것이면 화면 id 가 바뀌어 아무도 이어받지 않는다 — 이 시간이 지나 종전 오류로 끝난다.
+ */
+export const RESUME_GRACE_MS = 12_000;
 
 /** 명령을 어디로 보낼지 — send 와 pick 이 같은 판정을 쓴다(#6211). */
 type Route =
@@ -278,6 +293,7 @@ export class BrowserRelay {
     this.hosts.set(h.id, host);
     this.remember(host);
     this.wake();
+    this.resume(host);
     return () => { if (this.hosts.get(h.id) === host) this.detach(h.id, "closed"); };
   }
 
@@ -295,11 +311,44 @@ export class BrowserRelay {
     if (reason !== "closed") { try { h.end(); } catch { /* 이미 닫혔다 */ } }
     for (const [cid, p] of this.pending) {
       if (p.host !== id) continue;
-      clearTimeout(p.timer);
-      this.pending.delete(cid);
-      p.reject(new BrowserRelayError("disconnected",
-        "브라우저 연결이 끊겼습니다 — 데스크톱 앱 화면이 다시 실렸거나 꺼졌습니다. 잠시 뒤 다시 시도하세요(열려 있던 페이지는 다시 열어야 할 수 있습니다)."));
+      const lose = (): void => {
+        if (this.pending.get(cid) !== p) return;
+        clearTimeout(p.timer);
+        clearTimeout(p.grace);
+        this.pending.delete(cid);
+        p.reject(new BrowserRelayError("disconnected",
+          "브라우저 연결이 끊겼습니다 — 데스크톱 앱 화면이 다시 실렸거나 꺼졌습니다. 잠시 뒤 다시 시도하세요(열려 있던 페이지는 다시 열어야 할 수 있습니다)."));
+      };
+      //  (#6584) 이어받을 줄 아는 화면이면 잠깐 기다린다 — 그 사이 온 답(POST)은 그대로 받는다. 상한에 밀려난 화면은 기다리지 않는다(돌아오지 않는다).
+      if (h.info.resume && reason !== "evicted") { clearTimeout(p.grace); p.grace = setTimeout(lose, RESUME_GRACE_MS); }
+      else lose();
     }
+  }
+
+  /** (#6584) 같은 화면이 다시 붙었다 — 기다리던 명령을 이어 간다. 끊긴 줄에 실려 못 받은 명령이 있을 수 있어 다시 민다(이미 받은 것은 화면이 거른다). */
+  private resume(h: Host): void {
+    for (const p of this.pending.values()) {
+      if (p.host !== h.id || p.key !== h.key || !p.grace) continue;
+      clearTimeout(p.grace);
+      p.grace = undefined;
+      const left = p.until - Date.now();
+      if (left > 0) { try { h.push("cmd", { ...p.frame, ttl_ms: left }); } catch { /* 또 끊겼다 — 곧 detach 가 온다 */ } }
+    }
+  }
+
+  /** (#6584) 연결된 화면이 없는데 방금까지 있었으면 다시 붙기를 잠깐 기다린다 — 붙어 있거나 붙은 적이 없으면 곧바로 돌아온다. */
+  async settle(key: string): Promise<void> {
+    if (this.keyHosts(key).length) return;
+    const c = this.recentlyGone(key);
+    if (c) await this.waitForComputer(key, c, REATTACH_WAIT_MS);
+  }
+
+  /** 이 사람의 컴퓨터 가운데 RECENT_GONE_MS 안에 끊긴 것 — 가장 최근 하나(goneAt 은 끊긴 순서대로 쌓인다). */
+  private recentlyGone(key: string): string | null {
+    const lead = pairKey(key, "");
+    let found: string | null = null;
+    for (const [k, at] of this.goneAt) if (k.startsWith(lead) && this.now() - at < RECENT_GONE_MS) found = k.slice(lead.length);
+    return found;
   }
 
   /** 화면이 보낸 상태(사람이 실제로 만진 시각 · 창이 앞에 있나 · 쥔 세션 · 컴퓨터). 내 열쇠의 화면이 아니면 false. */
@@ -388,6 +437,7 @@ export class BrowserRelay {
       const timer = setTimeout(() => {
         const p = this.pending.get(id);
         if (!p) return;
+        clearTimeout(p.grace);
         this.pending.delete(id);
         //  답 없이 한도를 넘긴 화면은 다음 고르기에서 맨 뒤로 — 그 화면이 다시 말할 때까지(silentSince 머리말).
         const silentHost = this.hosts.get(p.host);
@@ -404,7 +454,7 @@ export class BrowserRelay {
       //  밀기가 실패한 화면은 끊긴 것이다 — 떼어 내고 **다음 순서의 화면**에 민다(같은 사람의 다른 화면이 살아 있으면 첫 시도가 헛되지 않게).
       //  고른 컴퓨터가 있으면 순서에 그 컴퓨터의 화면만 있다 — 다른 컴퓨터로 넘어가지 않는다(#6211).
       for (const host of order) {
-        this.pending.set(id, { host: host.id, key, op: cmd.op, resolve: done, reject, timer });
+        this.pending.set(id, { host: host.id, key, op: cmd.op, resolve: done, reject, timer, frame, until: Date.now() + ms });
         let ok = false;
         try { ok = host.push("cmd", frame); } catch { ok = false; }
         if (ok) {
@@ -447,6 +497,7 @@ export class BrowserRelay {
     const p = this.pending.get(String(r?.id || ""));
     if (!p || p.key !== key || p.host !== hostId) return false;
     clearTimeout(p.timer);
+    clearTimeout(p.grace);
     this.pending.delete(r.id);
     if (r.ok) p.resolve(r.result ?? null);
     else p.reject(new BrowserRelayError("host_error", String(r.error || "브라우저가 명령을 실행하지 못했습니다").slice(0, 2_000)));
@@ -475,7 +526,12 @@ export class BrowserRelay {
    */
   private route(key: string, session: string | null, want: { computer?: string | null; host?: string | null; noWait?: boolean }): Route {
     const hs = this.keyHosts(key);
-    if (!hs.length) return { ok: false, error: new BrowserRelayError("no_host", NO_HOST_MESSAGE) };
+    if (!hs.length) {
+      //  (#6584) 방금까지 붙어 있던 화면이 없을 뿐이면 «앱이 없다» 고 하지 않고 다시 붙기를 기다린다(send). 종전엔 다시 붙는 1초 사이의 명령이
+      //   모두 «데스크톱 앱이 없습니다» 로 실패했다.
+      const gone = want.host || want.noWait ? null : this.recentlyGone(key);
+      return gone ? { ok: false, wait: gone } : { ok: false, error: new BrowserRelayError("no_host", NO_HOST_MESSAGE) };
+    }
     if (want.host) {
       const h = this.hosts.get(want.host);
       if (!h || h.key !== key) return { ok: false, error: new BrowserRelayError("disconnected", "그 화면은 이미 끊겼습니다 — browser_status 로 다시 보세요.") };

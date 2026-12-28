@@ -319,6 +319,20 @@ async function fireAppConnected(app: ConnectedApp, memberId: string, chooseRepos
     logger.warn({ err: (e as Error)?.message, app, member: memberId }, "연결 뒤 기본 수집 켜기 실패 — 연결은 저장됐습니다(화면의 토글로 켤 수 있습니다)"));
 }
 
+/**
+ * (#6921) 사람이 **외부 도구 서버**(노션 · 리니어 · 깃랩 — 표준 OAuth MCP)에 로그인을 마친 직후 한 번 불리는 고리.
+ *  받는 쪽(capabilities/connect-mcp-tools.ts)이 비어 있는 도구 목록을 그 사람의 로그인으로 받아 온다 — 목록이 비면 로그인해도 AI 에게 도구가 보이지 않는다.
+ *  위 고리와 같은 규약: 갱신 길에서는 부르지 않고, 실패해도 로그인은 이미 저장됐다.
+ */
+export type ServerConsentedHook = (serverName: string, memberId: string) => Promise<void>;
+let serverConsentedHook: ServerConsentedHook | null = null;
+export function onServerConsented(fn: ServerConsentedHook | null): void { serverConsentedHook = fn; }
+async function fireServerConsented(serverName: string, memberId: string): Promise<void> {
+  if (!serverConsentedHook) return;
+  await serverConsentedHook(serverName, memberId).catch((e) =>
+    logger.warn({ err: (e as Error)?.message, server: serverName, member: memberId }, "로그인 뒤 도구 목록 받기 실패 — 로그인은 저장됐습니다"));
+}
+
 // 설치 결과 → 금고. 유저 토큰 → 그 사람의 금고(A/B 어댑터가 읽는 슬롯). 봇 토큰 → 조직 슬롯(수집기 봇 모드가 읽는다, team_id 로 구분).
 async function saveSlackInstall(p: Pick<StatePayload, "m" | "k">, authKind: string, install: SlackInstall, actor?: string): Promise<void> {
   const slots = slackInstallToSlots(install);
@@ -916,7 +930,9 @@ export async function finishConsent(
   try {
     const res = await auth(provider, { serverUrl: srv.url, authorizationCode: code, fetchFn: await gatewaySsrfFetch() });
     if (res !== "AUTHORIZED") throw new Error("토큰 교환 실패");
-    return await unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
+    const done = await unlessRetired({ ok: true as const, memberId: p.m, serverName: p.s });
+    await fireServerConsented(p.s, p.m);
+    return done;
   } finally {
     // 성공/실패 무관 1회용 PKCE verifier 정리(리뷰 #1 — 실패·예외 경로에서도 고아 방지).
     await provider.invalidateCredentials("verifier").catch(() => { /* best-effort */ });

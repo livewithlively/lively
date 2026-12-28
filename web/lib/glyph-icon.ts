@@ -15,6 +15,7 @@ const NAME: Record<string, string> = {
   '→': 'goto', '←': 'back', '↑': 'arrowU', '↓': 'arrowD', '↗': 'outward', '⤢': 'expand', '⛶': 'expand', '⟳': 'refresh', '↻': 'refresh', '↺': 'refresh',
   '⬆': 'upload', '⬇': 'download', '⏎': 'enter', '↵': 'enter', '▶': 'play', '►': 'play', '✎': 'pen', '⚙': 'gear', '⚙️': 'gear', '✓': 'check', '✔': 'check',
   '🔍': 'search', '📁': 'folder', '📄': 'doc', '🔗': 'link', '📎': 'clip', '🗑': 'trash', '🖥': 'pc', '💻': 'pc', '■': 'stop', '🔒': 'lock', '👥': 'people', '⌂': 'home',
+  '👤': 'person', '🗓': 'cal', '⚑': 'flag', '🏷': 'label', '⏱': 'clock', '◎': 'status', '🗂': 'list',
 };
 //  이름이 따로 없는 단추의 읽는 이름 — 글자가 그림이 되면 화면 낭독기가 읽을 것이 없다.
 const SAY: Record<string, string> = { x: '닫기', plus: '추가', more: '더 보기', moreV: '더 보기', back: '뒤로', chevL: '이전', chevR: '다음', refresh: '새로고침', gear: '설정', pen: '편집', trash: '삭제', search: '찾기', stop: '멈추기', arrowU: '보내기' };

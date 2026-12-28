@@ -17,7 +17,7 @@ function asideText(a:Aside,to:string):string {
   return `\n\n${to}에서도 고친 ${a.count}개는 그곳의 것을 그대로 두고, 이 대화에서 고친 것을 따로 두었습니다. 견주어 합친 다음 따로 둔 것을 지우고 사용자에게 알려 주세요. `+
     `남아 있으면 아직 합치지 않은 것으로 봅니다.\n`+a.files.map(item).join("\n")+(a.count>a.files.length ? "\n- …" : "")+
     (!repos.length ? "" : `\n저장소의 커밋하지 않은 수정과 새 파일은 따로 둔 폴더에만 있습니다. 가지를 병합해도 오지 않으니 \`git status\`로 확인해 함께 옮기세요. `+
-      `지울 때는 \`git worktree remove <폴더>\`를 쓰세요. 남은 수정이 있으면 지워지지 않습니다.${repos.every(branch) ? "" : " 가지가 적혀 있지 않은 저장소는 이 명령으로 지울 수 없으니, 남은 것이 없는지 확인하고 폴더를 지우세요."}`);
+      `지울 때는 \`git worktree remove <폴더>\`를 쓰세요. 잠겨 있다고 나오면 \`git worktree unlock <폴더>\`를 먼저 하세요. 남은 수정이 있으면 지워지지 않습니다.${repos.every(branch) ? "" : " 가지가 적혀 있지 않은 저장소는 이 명령으로 지울 수 없으니, 남은 것이 없는지 확인하고 폴더를 지우세요."}`);
 }
 
 interface Some { count:number; paths:string[] }
@@ -69,11 +69,27 @@ export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null;
 
 /** 혼자 꺼진 세션을 같은 컴퓨터에서 다시 열고 넣는 첫 말의 첫 문장. 얼마 전에 몇 번 다시 열었는지도 이 문장으로 센다(reopen-in-place). */
 export const REOPENED="[라이블리] 세션이 갑자기 꺼져 같은 컴퓨터에서 다시 열었습니다.";
-/** 왜 꺼졌는지는 그 컴퓨터도 모른다. 메모리가 모자랐던 것이라고 말하지 않고, 그랬을 때를 위한 할 일만 적는다. */
-export const reopenedText=()=>`${REOPENED} 같은 대화입니다. ${SHELL}\n`+
+/** 그 컴퓨터가 적어 둔, 세션이 통째로 꺼진 까닭(#6975). line은 격리 프로그램이 죽으며 남긴 말이다. */
+export interface SuddenEnd { why:"processes"|"memory"|"crash"; line:string|null }
+const WHY_GONE:Record<SuddenEnd["why"],(line:string|null)=>string>={
+  processes:()=>"한꺼번에 띄운 프로그램이 너무 많아 꺼졌습니다. 그 명령을 그대로 다시 돌리지 말고, 한 번에 띄우는 수를 줄이거나 나누어 돌리세요.",
+  memory:()=>"메모리가 모자라 꺼졌습니다. 그 명령을 그대로 다시 돌리지 말고, 나누어 돌리거나 session_resources로 메모리를 늘린 다음 돌리세요.",
+  crash:line=>`격리 실행 프로그램의 오류로 꺼졌습니다${line ? `(${line})` : ""}. 같은 명령에서 또 꺼지면 되풀이하지 말고 사용자에게 알려 주세요.`,
+};
+/**
+ * 자원 조회 답에서 이번에 꺼진 까닭을 읽는다. within보다 앞서 적힌 것은 지난번에 꺼진 까닭이다. 두 시각이 모두 그 컴퓨터의 것이라 시계가 어긋나도 된다.
+ * 옛 게스트는 까닭을 적지 않고, 새 게스트는 모르는 까닭을 적을 수 있다. 그때는 null이다.
+ */
+export function suddenEnd(r:Readonly<Record<string,unknown>>|null,within:number):SuddenEnd|null {
+  const e=r?.lastEnd as {why?:unknown;at?:unknown;line?:unknown}|null|undefined, why=String(e?.why), age=Number(r?.at)-Number(e?.at);
+  return e && Object.hasOwn(WHY_GONE,why) && age<=within ? {why:why as SuddenEnd["why"],line:typeof e.line==="string" ? e.line : null} : null;
+}
+/** 까닭을 모르면 메모리가 모자랐던 것이라고 말하지 않고, 그랬을 때를 위한 할 일만 적는다. */
+export const reopenedText=(end:SuddenEnd|null=null)=>`${REOPENED} 같은 대화입니다. ${SHELL}\n`+
   "꺼질 때 돌던 명령과 백그라운드 작업, 예약은 이어지지 않습니다. 어디까지 됐는지 확인하고 하던 일을 이어서 진행하세요. "+
   "보낸 메시지나 올린 커밋처럼 바깥에 이미 반영됐을 수 있는 일은 다시 하기 전에 결과를 확인하세요.\n"+
-  "왜 꺼졌는지는 알 수 없습니다. 메모리를 많이 쓰는 명령을 돌리던 중이었다면 그대로 다시 돌리지 말고, 나누어 돌리거나 session_resources로 메모리를 늘린 다음 돌리세요.";
+  (end ? WHY_GONE[end.why](end.line) :
+    "왜 꺼졌는지는 알 수 없습니다. 메모리를 많이 쓰는 명령을 돌리던 중이었다면 그대로 다시 돌리지 말고, 나누어 돌리거나 session_resources로 메모리를 늘린 다음 돌리세요.");
 
 // 이 안내와 다시 전하는 요청은 따로 닿는다. 그렇다고 말해 주지 않으면 AI가 안내만 읽고 사용자에게 요청을 다시 보내 달라고 한다(실측 2026-12-23, 실제 모델).
 const REPLAY="\n\n끊기기 전에 받았지만 처리 결과를 확인하지 못한 요청은 라이블리가 바로 다음 말로 다시 전합니다. 사용자에게 다시 보내 달라고 하지 말고 기다렸다가 이어서 하세요.";

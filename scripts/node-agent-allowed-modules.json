@@ -94,6 +94,7 @@
   "dist/org/timezone.js",
   "dist/project/project-fs.js",
   "dist/project/project-provision.js",
+  "dist/project/worktree-lock.js",
   "dist/sessions/gateway-capabilities.js",
   "dist/sessions/outbox-echo-scan.js",
   "dist/sessions/outbox-exec.js",

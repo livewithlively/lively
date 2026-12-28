@@ -29,11 +29,13 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
 
 // ── ST. 사람 차례에는 «새 창 → 같은 탭» 고리를 끈다(#5999 · 운영 실측 2026-12-13 — 피그마의 구글 로그인) ──
 //  ST1 ★ 시한 — 사람에게 넘긴 동안은 0 · 아니면 AI 가 마지막으로 쓴 때 + 따뜻한 시간(aiAt 0 이면 지금부터)
-//  ST2 ★ 고리 — 시한 안이면 팝업(window.open)을 같은 탭으로 옮기고 · 시한 0 이면 원래 window.open 으로 넘긴다(팝업 창 · opener 가 산다)
+//  ST2 ★ 고리 — 시한 안이면 새 탭(기능 없는 window.open)을 같은 탭으로 옮기고 · 시한 0 이면 원래 window.open 으로 넘긴다
+//  ST5 ★ (#6584 · 2026-12-28 QA) 창 기능을 준 팝업은 AI 차례에도 옮기지 않는다 — 로그인 화면이 뜬 뒤 AI 가 넘기기 전에 사람이 먼저 눌러도 opener 가 산다.
+//      열렸는지(opened · blocked)는 pagePopupSince 로 AI 에게 알린다
 //  ST3 고리는 멱등 — 두 번째로 걸면 시한만 바뀐다(다시 감싸지 않는다)
 //  ST4 ★ 배선 — 넘김을 걸 때 고리를 다시 걸고(꺼짐) · 고리의 시한은 sameTabUntil(…, 넘김 중인가, …)
 {
-  const { sameTabUntil, pageSameTab } = await import(join(root, "public/app/lib/browser-page.js"));
+  const { sameTabUntil, pageSameTab, pagePopupSince } = await import(join(root, "public/app/lib/browser-page.js"));
   assert.equal(sameTabUntil(1_000, true, 5_000, 60_000), 0, "★ ST1 사람 차례인데 고리가 켜져 있다 — 팝업 로그인이 같은 탭으로 옮겨져 끝나지 않는다");
   assert.equal(sameTabUntil(1_000, false, 5_000, 60_000), 61_000, "ST1 AI 차례의 시한");
   assert.equal(sameTabUntil(0, false, 5_000, 60_000), 65_000, "ST1 AI 가 쓴 적 없으면 지금부터");
@@ -44,9 +46,16 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
     const win = { open: (...a) => { opened.push(a); return "popup"; } };
     globalThis.window = win; globalThis.document = { addEventListener() {} }; globalThis.location = { href: "https://www.figma.test/login" };
     assert.equal(pageSameTab(Date.now() + 60_000), true, "ST3 처음 걸면 true");
-    const r1 = win.open("https://accounts.google.test/o/oauth2?x=1", "_blank", "width=500,height=600");
-    assert.equal(globalThis.location.href, "https://accounts.google.test/o/oauth2?x=1", "ST2 대조 — AI 차례엔 팝업이 같은 탭으로 온다");
+    const r1 = win.open("https://docs.test/next", "_blank");
+    assert.equal(globalThis.location.href, "https://docs.test/next", "ST2 대조 — AI 차례엔 새 탭이 같은 탭으로 온다");
     assert.equal(opened.length, 0); assert.equal(r1, win);
+    globalThis.location.href = "https://www.figma.test/login";
+    const t5 = Date.now();
+    assert.equal(pagePopupSince(t5), "", "ST5 연 적이 없으면 빈 값");
+    assert.equal(win.open("https://accounts.google.test/o/oauth2?x=0", "_blank", "width=500,height=600"), "popup", "★ ST5 AI 차례의 팝업이 원래 window.open 으로 가지 않는다");
+    assert.equal(globalThis.location.href, "https://www.figma.test/login", "★ ST5 AI 차례에 로그인 팝업이 같은 탭으로 옮겨졌다 — 로그인 결과를 받을 페이지가 사라진다");
+    assert.equal(pagePopupSince(t5), "opened"); assert.equal(pagePopupSince(Date.now() + 5_000), "", "ST5 앞서 연 것을 이번 누르기의 것으로 세지 않는다");
+    opened.length = 0;
     globalThis.location.href = "https://www.figma.test/login";
     assert.equal(pageSameTab(0), false, "ST3 두 번째는 다시 감싸지 않는다");
     const r2 = win.open("https://accounts.google.test/o/oauth2?x=1", "_blank", "width=500,height=600");
@@ -62,6 +71,34 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
   assert.match(req, /t\.handoff = \{ message, resolve \};[\s\S]{0,260}?if \(t\.isReady\) void sameTab\(t\);/, "★ ST4 넘김을 걸 때 고리를 끄지 않는다(지금 떠 있는 페이지의 고리가 켜진 채 남는다)");
   assert.match(tabsTs, /callSource\(pageSameTab, sameTabUntil\(t\.aiAt, !!t\.handoff, Date\.now\(\), AI_WARM_MS\)\)/, "ST4 고리의 시한이 넘김 여부를 보지 않는다");
   ok(true, "ST 사람 차례의 팝업 — 시한 · 고리 동작 · 멱등 · 배선");
+}
+
+// ── LL. 로그인이 끝난 것을 알아본다(#6584) — 넘길 때 로그인 화면이었고 지금은 같은 사이트의 로그인 아닌 화면일 때만 ──
+{
+  const { isAuthPage, leftLogin, samePrimed } = await import(join(root, "public/app/v2/browser-host-kit.js"));
+  const F = "https://www.figma.com/login", FILES = "https://www.figma.com/files/team/1/recents-and-sharing?fuid=2";
+  for (const u of [F, "https://accounts.google.com/signin/oauth/legacy/consent?x=1", "https://github.com/login/oauth/authorize", "https://github.com/sessions/two-factor/app", "https://slack.com/signin", "https://slack.com/workspace-signin", "https://slack.com/oauth/v2/authorize", "https://www.figma.com/finish_google_sso",
+    "https://gitlab.com/users/sign_in", "https://app.clickup.com/login", "https://www.zotero.org/user/login/", "https://supabase.com/dashboard/sign-in?returnTo=x", "https://claude.ai/login?returnTo=x", "https://auth.openai.com/log-in", "https://signin.aws.amazon.com/oauth"])
+    assert.equal(isAuthPage(u), true, "LL1 로그인 화면으로 보지 않는다: " + u);
+  for (const u of [FILES, "https://www.figma.com/settings", "https://app.clickup.com/123/settings/apps", "https://www.zotero.org/settings/keys/new", "https://x.test/authors/1", "https://x.test/blog/design", "", "about:blank"])
+    assert.equal(isAuthPage(u), false, "LL2 로그인 화면이 아닌데 그렇다고 한다: " + u);
+  assert.equal(leftLogin(F, FILES), true, "★ LL3 로그인을 마쳤는데 모른다");
+  assert.equal(leftLogin(F, "https://accounts.google.com/v3/signin"), false, "★ LL4 구글 화면으로 간 것을 끝으로 본다");
+  assert.equal(leftLogin(F, "https://www.figma.com/login/2fa"), false, "★ LL5 2단계 인증을 끝으로 본다");
+  assert.equal(leftLogin(F, "https://help.test/article"), false, "LL6 다른 사이트로 간 것을 끝으로 본다");
+  assert.equal(leftLogin(F, ""), false, "★ LL7 빈 화면을 끝으로 본다"); assert.equal(leftLogin(F, "https://www.figma.com/"), false, "LL7 첫 화면은 모른다");
+  assert.equal(leftLogin("https://www.notion.so/install-integration", "https://www.notion.so/home"), false, "★ LL8 고르는 화면의 부탁을 저절로 끝낸다");
+  //  LL9 ★ 로그인만 다른 사이트에서 하는 앱 — AI 가 연 주소의 사이트로 돌아오면 끝(구글 클라우드 · AWS 의 리전 주소 · ChatGPT). 꼬리만 닮은 도메인 · 로그인 화면 · 첫 화면은 아니다.
+  const GS = "https://accounts.google.com/v3/signin", GC = "https://console.cloud.google.com/sql/instances", AW = "https://console.aws.amazon.com/rds/home#databases:";
+  assert.equal(leftLogin(GS, GC + "?project=a", GC), true, "★ LL9 구글 클라우드"); assert.equal(leftLogin(GS, GC), false, "연 주소를 모르면 판정하지 않는다");
+  assert.equal(leftLogin("https://ap-northeast-2.signin.aws.amazon.com/oauth?x=1", "https://ap-northeast-2.console.aws.amazon.com/rds/home?region=ap-northeast-2", AW), true, "★ LL9 AWS 리전");
+  assert.equal(leftLogin("https://auth.openai.com/log-in", "https://chatgpt.com/apps/gmail/connector_1", "https://chatgpt.com/apps/gmail/connector_1"), true, "★ LL9 ChatGPT");
+  assert.equal(leftLogin(GS, "https://evilconsole.cloud.google.com.test/a", GC), false); assert.equal(leftLogin(GS, "https://xconsole.cloud.google.com/a", GC), false); assert.equal(leftLogin(GS, "https://claude.ai/login", "https://claude.ai/customize/connectors"), false);
+  assert.equal(leftLogin(GS, "https://x.test/a", "about:blank"), false);
+  //  SP ★ 미리 연 주소를 AI 가 다시 여나 — 같은 주소 · 물음표 뒤만 다름(로그인 중 · 로그인 뒤) · 다른 화면 · 비운 탭
+  const P = "https://gitlab.com/-/pat?scopes=read_api", W = "https://gitlab.com/-/pat?scopes=read_api,read_repository", L = "https://gitlab.com/users/sign_in";
+  assert.deepEqual([samePrimed(P, P, P), samePrimed(P, W, L), samePrimed(P, W, P), samePrimed(P, "https://gitlab.com/x", L), samePrimed(P, P, ""), samePrimed("", P, L), samePrimed(P, "https://git.acme.com/-/pat", L)], [true, true, false, false, false, false, false], "★ SP");
+  ok(true, "LL 로그인 화면을 벗어난 것 — 같은 사이트 · 2단계 · 구글 · 빈 화면 · 고르는 화면");
 }
 
 // ── BL. «빈 화면으로»(#5999 · 운영 실측 2026-12-13) — AI 가 `about:blank` 을 열면 탭을 비운다. 구글 검색이 열리면 안 된다 ──
@@ -896,6 +933,49 @@ const settle = async (p) => { const t0 = Date.now(); try { return { v: await p, 
   assert.match(keyBlock, /const note = editResultNote\(edit, r\);\s*if \(note\) notes\.push\(note\);/, "W3 편집 명령의 결과(액자에 막힘 · 아무 일도 안 함)를 알리지 않는다");
   assert.match(keyBlock, /if \(notes\.length\) out\.note = /, "W3 모은 안내를 결과에 싣지 않는다");
   ok(true, "ED-C 배선 W1~W3");
+}
+
+// ── RD. 읽기는 크기가 0 인 껍데기 안도 본다(#6921 · 2026-12-28 클릭업 «Enter your password to create an API token») ──────
+//  클릭업은 창을 <cu-modal>(display:inline · 0x0) 안에 position:fixed 로 그린다. 껍데기에서 멈추면 창 안의 비밀번호 칸 · 단추가
+//  목록에 없어, AI 가 ref 를 못 받고 볼트 값도 넣을 수 없었다.
+//  RD1 ★ 0x0 inline 껍데기(두 겹) 안의 칸 · 단추가 나온다 · 껍데기 자신은 안 나온다
+//  RD2 display:none · visibility:hidden 안은 그대로 안 본다 · RD3 넘침을 자르는(overflow:hidden) 0x0 상자 안도 안 본다
+//  RD4 display:contents 안은 전과 같이 본다 · RD5 checkVisibility 가 없는 구형에서도 같다 · RD6 query 로도 찾는다
+{
+  const { pageRead } = await import(join(root, "public/app/lib/browser-page.js"));
+  const run = (tree, opts = {}, legacy = false) => {
+    const mk = (n, parent) => {
+      const el = { tagName: n.tag.toUpperCase(), id: n.id || "", type: n.type, value: n.value || "", parentElement: parent, shadowRoot: null, isContentEditable: false, isConnected: true,
+        textContent: n.text || "", innerText: n.text || "", _s: { display: "block", visibility: "visible", overflowX: "visible", overflowY: "visible", cursor: "auto", ...n.style },
+        getAttribute: (k) => (n.attrs && k in n.attrs ? n.attrs[k] : null), closest: () => null, querySelector: () => null,
+        getBoundingClientRect: () => { const [w, h] = n.size || [100, 20]; return { left: 0, top: 0, width: w, height: h, right: w, bottom: h }; } };
+      const up = (e, f) => { for (let x = e; x; x = x.parentElement) if (f(x)) return true; return false; };
+      if (!legacy) el.checkVisibility = () => el._s.display !== "contents" && !up(el, (x) => x._s.display === "none") && el._s.visibility !== "hidden";
+      el.children = (n.kids || []).map((k) => mk(k, el));
+      return el;
+    };
+    const body = mk({ tag: "body", size: [800, 600], kids: tree }, null);
+    const keep = {}; const set = { window: { innerWidth: 800, innerHeight: 600 }, document: { body, title: "t", documentElement: { scrollHeight: 600 }, querySelector: () => null }, location: { href: "https://x.test/" }, getComputedStyle: (e) => e._s, scrollX: 0, scrollY: 0 };
+    for (const k of Object.keys(set)) { keep[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: set[k], configurable: true, writable: true }); }
+    try { return pageRead({ filter: "interactive", max: 100, ...opts }).tree; }
+    finally { for (const k of Object.keys(set)) { if (keep[k]) Object.defineProperty(globalThis, k, keep[k]); else delete globalThis[k]; } }
+  };
+  const pw = { tag: "input", type: "password", attrs: { "aria-label": "Password" } };
+  const go = { tag: "button", type: "submit", text: "Confirm Password" };
+  const shell = (style, kids, size = [0, 0]) => ({ tag: "cu-modal", size, style, kids });
+  const both = /textbox "Password" \[e\d+\][^\n]*\(password\)\n- button "Confirm Password"/;
+  for (const legacy of [false, true]) {
+    const at = legacy ? " · RD5 구형" : "";
+    const open = run([shell({ display: "inline" }, [shell({ display: "inline" }, [{ tag: "div", size: [448, 215], kids: [pw, go] }])])], {}, legacy);
+    assert.match(open, both, `RD1${at} ★ 0x0 껍데기 안의 비밀번호 칸과 단추가 나온다`);
+    assert.equal(open.split("\n").length, 2, `RD1${at} 껍데기 자신은 싣지 않는다`);
+    assert.equal(run([shell({ display: "none" }, [pw, go])], {}, legacy), "", `RD2${at} display:none 안은 안 본다`);
+    assert.equal(run([shell({ display: "block", visibility: "hidden" }, [pw, go])], {}, legacy), "", `RD2${at} visibility:hidden 안은 안 본다`);
+    assert.equal(run([shell({ display: "block", overflowX: "hidden", overflowY: "hidden" }, [pw, go])], {}, legacy), "", `RD3${at} 넘침을 자르는 0x0 상자 안은 안 본다`);
+    assert.match(run([shell({ display: "contents" }, [pw, go])], {}, legacy), both, `RD4${at} display:contents 안은 본다`);
+  }
+  assert.match(run([shell({ display: "inline" }, [pw, go])], { query: "confirm" }), /^- button "Confirm Password" \[e\d+\]$/, "RD6 query 로도 찾는다");
+  ok(true, "RD 읽기 — 크기 0 껍데기 안의 칸 · 단추(RD1~RD6)");
 }
 
 console.log(`\n${pass} 통과`);

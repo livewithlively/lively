@@ -38,8 +38,9 @@ export function installSelectionMotion(doc: Document): void {
   function paint(): void {
     pending = 0;
     const seen = new Map<string, number>(), alive = new Set<HTMLElement>();
-    for (const group of doc.querySelectorAll<HTMLElement>(every)) {
-      const wanted = phone.matches || group.matches(always);
+    //  선택 막대였다가 아니게 된 묶음(창을 넓힘)도 함께 본다 — 안 보면 막대 조각이 남는다.
+    for (const group of doc.querySelectorAll<HTMLElement>(every + ',.lv-selection-motion')) {
+      const wanted = group.matches(always) || (phone.matches && group.matches(every));
       const list = wanted && group.getClientRects().length ? items(group) : [];
       const selected = list.find((node) => node.matches(ON));
       let indicator = mark(group);
@@ -47,6 +48,7 @@ export function installSelectionMotion(doc: Document): void {
         if (indicator && !indicator.hidden) indicator.hidden = true;
         //  없는 클래스를 빼도 class 속성은 다시 쓰인다 — 관찰이 그걸 변화로 보고 매 프레임 다시 그리게 된다.
         if (group.classList.contains('lv-selection-motion')) group.classList.remove('lv-selection-motion');
+        if (!wanted && group.dataset.lvFit) { group.classList.remove('is-tight', 'is-tighter', 'is-long'); delete group.dataset.lvFit; }
         continue;
       }
       if (!group.classList.contains('lv-selection-motion')) group.classList.add('lv-selection-motion');
@@ -63,6 +65,11 @@ export function installSelectionMotion(doc: Document): void {
       place(indicator, rect.x, rect.y, rect.width, rect.height);
       const moved = !!before && before.selection !== rect.selection;
       previous.set(key, rect);
+      //  옆으로 밀리는 묶음은 고른 것이 가운데 오게 민다. 새로 그린 묶음은 늘 왼쪽 끝에서 시작해 고른 탭이 화면 밖에 있을 수 있다.
+      if (group.classList.contains('is-long') && group.dataset.lvAt !== String(rect.selection)) {
+        group.dataset.lvAt = String(rect.selection);
+        group.scrollTo({ left: rect.x - (group.clientWidth - rect.width) / 2, behavior: moved && !reduce.matches ? 'smooth' : 'auto' });
+      }
       if (native.on && phone.matches && !group.classList.contains('is-long')) {
         alive.add(group);
         native.sync(group, list, rect.selection, moved ? before!.selection : null, (index) => { const node = items(group)[index]; if (node && !node.matches(ON)) node.click(); schedule(); });

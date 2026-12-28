@@ -35,8 +35,9 @@
   html[data-theme="dark"] body.mobile { --composer-mint: #2BD3A5; }
   body.mobile .msend.on { background: var(--composer-mint); color: #15233B; }
   body.mobile :is(.mattach, .msend:not(.on)) {
-    background: color-mix(in srgb, var(--fg) 12%, var(--bg));
+    background: var(--bg); border: 1px solid color-mix(in srgb, var(--fg) 20%, transparent);
   }
+  body.mobile .msend:not(.on) { color: var(--fg-dim); }
   body.mobile .term-sel { background: color-mix(in srgb, var(--composer-mint) 34%, transparent); }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }

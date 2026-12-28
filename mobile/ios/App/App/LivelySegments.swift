@@ -9,7 +9,6 @@ import WebKit
 @available(iOS 26.0, *)
 final class LivelySegments: NSObject, WKScriptMessageHandler {
     static let channel = "livelySegments"
-    private static let codes = 20001...9_999_999
 
     private struct Item: Equatable { let title: String; let width: CGFloat; let dot: Bool }
     private struct Setup: Equatable {
@@ -20,7 +19,7 @@ final class LivelySegments: NSObject, WKScriptMessageHandler {
                 guard let value = (raw[key] as? NSNumber)?.doubleValue, value.isFinite, range.contains(value) else { return nil }
                 return CGFloat(value)
             }
-            guard let code = raw["code"] as? Int, LivelySegments.codes.contains(code),
+            guard let code = raw["code"] as? Int, LivelyWebSlot.codes.contains(code),
                   let width = number("width", 40...2000), let height = number("height", 20...80),
                   let font = number("font", 9...30), let dark = raw["dark"] as? Bool, let selected = raw["selected"] as? Int,
                   let list = raw["items"] as? [[String: Any]], (2...8).contains(list.count), list.indices.contains(selected) else { return nil }
@@ -50,7 +49,7 @@ final class LivelySegments: NSObject, WKScriptMessageHandler {
         self.webView = webView
         self.acceptsURL = acceptsURL
         super.init()
-        webView.configuration.userContentController.add(LivelyWeakSegmentHandler(self), name: Self.channel)
+        webView.configuration.userContentController.add(LivelyWeakHandler(self), name: Self.channel)
     }
 
     deinit { webView?.configuration.userContentController.removeScriptMessageHandler(forName: Self.channel) }
@@ -77,7 +76,7 @@ final class LivelySegments: NSObject, WKScriptMessageHandler {
     private func attach(_ slot: Slot, attempt: Int) {
         let code = slot.setup.code
         guard slots[code] === slot else { return }
-        guard let scroll = scrollView(code) else {
+        guard let scroll = LivelyWebSlot.find(code, in: webView) else {
             if attempt < 25 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in self?.attach(slot, attempt: attempt + 1) } }
             else { slots.removeValue(forKey: code) }
             return
@@ -138,16 +137,6 @@ final class LivelySegments: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private func scrollView(_ code: Int) -> UIScrollView? {
-        guard let root = webView?.scrollView else { return nil }
-        var rest: [UIView] = root.subviews
-        while let view = rest.popLast() {
-            if let scroll = view as? UIScrollView, abs(scroll.contentSize.height - CGFloat(code)) < 1 { return scroll }
-            rest.append(contentsOf: view.subviews)
-        }
-        return nil
-    }
-
     /// WebKit 이 고른 자리가 우리 상자면 그 안의 부품에 손가락을 넘긴다. 위에 창이 떠 있으면 WebKit 이 다른 것을 고르므로 넘어오지 않는다.
     func target(under hit: UIView?, at point: CGPoint, in view: UIView, with event: UIEvent?) -> UIView? {
         guard let hit, let slot = slots.values.first(where: { slot in slot.control.superview.map { hit === $0 || hit.isDescendant(of: $0) } == true }) else { return nil }
@@ -196,14 +185,5 @@ final class LivelyWebView: WKWebView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
         return retarget?(hit, point, event) ?? hit
-    }
-}
-
-@available(iOS 26.0, *)
-private final class LivelyWeakSegmentHandler: NSObject, WKScriptMessageHandler {
-    private weak var target: LivelySegments?
-    init(_ target: LivelySegments) { self.target = target }
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        target?.userContentController(userContentController, didReceive: message)
     }
 }

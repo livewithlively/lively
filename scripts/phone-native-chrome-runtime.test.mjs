@@ -117,6 +117,13 @@ async function page(mode) {
     check(workspaceClicks === 0 && document.contains(modal), 'header taps do nothing behind a dialog');
     modal.remove(); await sleep(40);
     check(last().dim === null, 'dim leaves with the dialog');
+    //  #6920 — 전체 설정은 화면을 통째로 바꾼다: 바를 두면 흰 막만 덮여 시계 아래에 빈 띠가 남았다. 바를 걷고 시계 줄은 그 화면의 바탕색으로 잇는다.
+    const full = document.createElement('div'); full.className = 'v2fs'; full.style.cssText = 'position:fixed;inset:0;background:rgb(255, 255, 255);z-index:65'; document.body.append(full); await sleep(40);
+    check(last().headerVisible === false && last().terminal === false && last().dockVisible === false && last().header.background === '#ffffff', 'a full page takes the system header away and colours the clock row');
+    emit('lively:native-phone-ready', { version: 1, documentId: id, headerVisible: false, terminal: false, safeAreaTop: 62 });
+    full.remove(); await sleep(400);
+    check(last().headerVisible === true && last().dockVisible === true && last().header.background.toLowerCase() === '#d0f5eb' && root.classList.contains('v2-native-header'), 'the system header returns without flashing the web header');
+    emit('lively:native-phone-ready', { version: 1, documentId: id, headerVisible: true, safeAreaTop: 62 });
     //  #6565 — [⋯] 메뉴의 아래 판: 시스템 독을 걷고 상단 바에 같은 막을 얹는다. 바의 단추를 누르면 닫기만 하고, 시스템 메뉴에서 고른 것은 이어서 한다.
     const sheetUp = () => !!document.querySelector('.pn-ctx-scrim:not(.pop-out)');
     P.showCtxMenu(5, 5, [{ label: '내려받기', run() {} }]); await sleep(500);

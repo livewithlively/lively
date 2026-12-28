@@ -323,6 +323,30 @@ async function makeWorktree(): Promise<{ root: string; base: string; wt: string 
   await fsp.rm(root, { recursive: true, force: true });
 }
 
+{
+  // K5 (#6973) — 라이블리가 걸어 둔 잠금은 풀고 지운다. git 이 다른 까닭으로 거절하면 다시 잠근다. 사람이 잠근 것은 지우지 않는다.
+  const ours = "lively: 시험", at = async (wt: string) => fsp.readFile(path.join((await git(["rev-parse", "--absolute-git-dir"], wt)).stdout.trim(), "locked"), "utf8").then((s) => s.trim(), () => null);
+  const { root, base, wt } = await makeWorktree();
+  await git(["worktree", "lock", "--reason", "usb disk", wt], base);
+  let res = await applyReclaim(await planReclaim(wt), { removeWorktree: true, repoRoot: base });
+  assert.deepEqual([res.worktreeRemoved, await at(wt)], [false, "usb disk"], "K5 사람이 잠근 워크트리는 지우지 않는다");
+  assert.match(String(res.worktreeSkippedReason), /usb disk/, "K5 사람이 적은 까닭을 보여 준다");
+  // 하위 모듈이 든 워크트리는 깨끗해도 git 이 지우지 않는다.
+  await git(["worktree", "unlock", wt], base); await git(["worktree", "lock", "--reason", ours, wt], base);
+  await git(["-c", "protocol.file.allow=always", "submodule", "add", "-q", path.join(root, "origin.git"), "sub"], wt);
+  await git(["commit", "-qm", "sub"], wt); await git(["push", "-q", "origin", "HEAD:feat"], wt);
+  res = await applyReclaim(await planReclaim(wt), { removeWorktree: true, repoRoot: base });
+  assert.equal(res.worktreeRemoved, false); assert.match(String(res.worktreeSkippedReason), /submodule/, "K5 git 이 거절한 까닭을 말한다");
+  assert.match(String(await at(wt)), /^lively:/, "K5 지우지 못한 워크트리는 다시 잠근다");
+  await git(["worktree", "remove", "--force", "--force", wt], base);
+  const second = path.join(root, "wt2");
+  await git(["worktree", "add", "-q", "-b", "feat2", second, "main"], base); await git(["worktree", "lock", "--reason", ours, second], base);
+  res = await applyReclaim(await planReclaim(second), { removeWorktree: true, repoRoot: base });
+  assert.equal(res.worktreeRemoved, true, `K5 라이블리가 건 잠금은 풀고 지운다 (${res.worktreeSkippedReason})`);
+  assert.equal(fs.existsSync(second), false, "K5 폴더가 사라졌다");
+  await fsp.rm(root, { recursive: true, force: true });
+}
+
 // ───────────────────────── #5368 — 이 워크트리에서 누가 일하고 있나 ─────────────────────────
 {
   const P = "/Users/u/workspace/project";

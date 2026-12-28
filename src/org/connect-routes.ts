@@ -13,7 +13,7 @@ export type RouteKind = "app" | "ai" | "token";
  * 길의 지금 상태.
  *  app: collecting · set_scope · connect · register · ask_admin · preparing
  *  ai: connected · reconnect · connect · off
- *  token: collecting · set_scope · connect
+ *  token: collecting · set_scope · connect · reconnect(저장한 토큰을 앱이 거절했거나 아직 확인하지 못했다 — token_check 가 가른다)
  */
 export type RouteState =
   | "collecting" | "set_scope" | "connect" | "register" | "ask_admin" | "preparing"
@@ -64,6 +64,12 @@ export interface ConnectRoute {
    *  다시 켜기를 말한다 — 앱의 stalled_collectors 가 무엇이 왜 멈췄는지 싣는다.
    */
   stalled?: true;
+  /**
+   * (#6921 · token 길) reconnect 인 까닭 — rejected=앱이 토큰을 거절했다(새로 넣어야 한다) · unchecked=아직 확인하지 못했다(토큰은 그대로 · 서버가
+   *  다시 물어본다). token_note 는 사람에게 할 말(무엇을 어떻게).
+   */
+  token_check?: "rejected" | "unchecked";
+  token_note?: string;
 }
 
 export type OffReason = "blocked" | "unknown" | "member";
@@ -131,6 +137,8 @@ export interface AppRouteFacts {
     canCollect: boolean;
     meConnected: boolean;
     collecting: boolean;
+    /** (#6921) 저장한 토큰을 연결로 세지 않는 까닭. 없으면 null · 생략. */
+    check?: { state: "rejected" | "unchecked"; message: string } | null;
   };
 }
 
@@ -185,6 +193,7 @@ export function chatgptRoute(f: NonNullable<AppRouteFacts["chatgpt"]>): ConnectR
 
 export function tokenRouteState(f: NonNullable<AppRouteFacts["token"]>): RouteState {
   if (f.collecting) return "collecting";
+  if (f.check) return "reconnect";                        // 토큰은 있는데 앱이 받지 않았다 · 아직 모른다 — «연결됨» 이라 하지 않는다(#6921)
   if (!f.meConnected) return "connect";
   return f.canCollect ? "set_scope" : "ask_admin";
 }
@@ -258,7 +267,10 @@ export function decideRoutes(f: AppRouteFacts, opts: { pref?: MemberTokenRoute |
     const off = state === "off" ? { off_reason: aiOffReason(f.ai) ?? "unknown" } : {};
     routes.push({ kind: "ai", state, ai_app: f.ai.aiApp, ...(connectionOnlyFor(f.connectionOnly, "claude") ? { connection_only: true as const } : {}), ...needs, ...off });
   }
-  if (f.token) all.push({ kind: "token", state: tokenRouteState(f.token) });
+  if (f.token) {
+    const state = tokenRouteState(f.token);
+    all.push({ kind: "token", state, ...(state === "reconnect" && f.token.check ? { token_check: f.token.check.state, token_note: f.token.check.message } : {}) });
+  }
   const member_token_kinds = all.filter((r) => MEMBER_TOKEN.has(r.kind)).map((r) => r.kind as MemberTokenRoute);
   const picked = pickMemberTokenRoute(all, opts.pref ?? null);
   const shown = all.filter((r) => !MEMBER_TOKEN.has(r.kind) || r === picked);

@@ -166,7 +166,7 @@ if(mode==="tmux"){
   add=(s)=>{put(last+s)};
   if(!put(""))end();
   const r=T(["-f","/dev/null","new-session","-d","-s","hl","-x","500","-y","50",argv[0]]);
-  if(r.status!==0){add("Error: 터미널을 띄우지 못했어요 — "+String(r.stderr||(r.error&&r.error.message)||"").trim().slice(0,200)+"\\n"+EXIT+" 127\\n");end()}
+  if(r.status!==0){add("Error: 로그인 프로그램을 시작하지 못했습니다. "+String(r.stderr||(r.error&&r.error.message)||"").trim().slice(0,200)+"\\n"+EXIT+" 127\\n");end()}
   tick=()=>{
     try{const v=fs.readFileSync(inp,"utf8");fs.unlinkSync(inp);const c=v.trim();if(c){T(["send-keys","-t","hl","-l",c]);T(["send-keys","-t","hl","Enter"])}}catch(_){}
     const c=T(["capture-pane","-p","-J","-t","hl","-S","-300"]);
@@ -335,7 +335,7 @@ export async function startHeadlessLogin(osUser: string | null, h: HeadlessLogin
     home: loginHomeOf(osUser), slotName: headlessSlot(osUser, h), harness: h, runId: randomBytes(9).toString("hex"),
   });
   const out = await spawnAtLoginSeat(user ?? null, osUser, headlessSeatKey(h), script);
-  if (!/started|running/.test(out)) throw new Error(`연결 명령을 띄우지 못했습니다 — ${out.slice(0, 160)}`);
+  if (!/started|running/.test(out)) throw new Error(`로그인 프로그램을 시작하지 못했습니다. ${out.slice(0, 160)}`);
 }
 
 /**

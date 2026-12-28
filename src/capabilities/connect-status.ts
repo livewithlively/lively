@@ -39,6 +39,7 @@ import { listMemberSecretsPublic, memberOwner } from "../org/credentials/member-
 import { GITHUB_TOKEN_KIND, isGithubAppToken, pickGithubSlot } from "../org/credentials/github-token-source.js";
 import { secretsEnabled } from "../org/credentials/secret-box.js";
 import { getOrgProfile } from "../org/store.js";
+import { directUseOf, type DirectUse } from "./connect-mcp-tools.js";
 import { collectorStallNote, listCollectors, type CollectorView } from "../org/store/collectors.js";
 
 interface Probe {
@@ -50,6 +51,8 @@ interface Probe {
    *  모으는 중이면 수집기가 실제로 쓰는 칸이 어느 쪽인가(collecting — 모으는 사람의 칸을 수집기와 같은 규칙 pickGithubSlot 으로 고른다).
    */
   via?: { app: boolean; token: boolean; collecting?: "app" | "token" | null };
+  /** (#6921) 개인 토큰이 저장돼 있지만 연결로 세지 않는다 — 앱이 거절했거나(rejected) 아직 확인하지 못했다(unchecked). */
+  token_check?: { state: "rejected" | "unchecked"; message: string } | null;
 }
 
 interface AppSpec {
@@ -75,6 +78,8 @@ interface AppSpec {
     connectionOnly?: ConnectionOnly;
     app?: true; aiApp?: string; token?: true; chatgptApp?: string;
   };
+  /** (#6921) AI 가 직접 쓰는 데 쓰는 외부 도구 서버 이름 — 수집의 허용과 로그인이 다른 앱만(노션 · 리니어). 응답의 direct_use 가 된다. */
+  useServer?: string;
 }
 
 /**
@@ -116,11 +121,11 @@ export function githubSlotKindOf(rows: ReadonlyArray<GithubRow>): "app" | "token
   return slot ? (isGithubAppToken(slot) ? "app" : "token") : null;
 }
 
-/** 켜져 있는데 켠 사람의 키가 금고에 없다 — «모으는 중» 대신 이 한 줄을 보인다(collector-orphans.ts). */
+/** 켜져 있는데 켠 사람의 키가 금고에 없거나 앱이 그 키를 거절했다 — «모으는 중» 대신 이 한 줄을 보인다(collector-orphans.ts). */
 export function orphanNote(runner: string | null, callerId: string): string {
   return runner && runner !== callerId
-    ? `수집기는 켜져 있지만 켠 사람(${runner})의 연결이 지워져 모으지 못하고 있습니다 — 내 연결로 다시 켜면 이어서 모읍니다`
-    : "수집기는 켜져 있지만 연결이 지워져 모으지 못하고 있습니다 — 다시 연결하면 이어서 모읍니다";
+    ? `수집기는 켜져 있지만 켠 사람(${runner})의 연결이 지워졌거나 더는 통하지 않아 모으지 못하고 있습니다. 내 연결로 다시 켜면 이어서 모읍니다`
+    : "수집기는 켜져 있지만 연결이 지워져 모으지 못하고 있습니다. 다시 연결하면 이어서 모읍니다";
 }
 
 /** makeMemberTokenCollect 가 만든 상태 도구(org_<앱>_collect)를 그대로 부른다 — 상태 계산을 여기서 다시 하지 않는다. */
@@ -128,16 +133,20 @@ export function memberCollectProbe(caps: Capability[], system: string): (user: L
   const get = caps.find((c) => c.name === `org_${system}_collect`);
   if (!get) throw new Error(`org_${system}_collect 가 없다`);
   return async (user) => {
-    const s = await get.handler({}, user) as { enabled?: boolean; me_connected?: boolean; app_ready?: boolean; needs_scope?: boolean; member?: string | null; member_connected?: boolean | null };
+    const s = await get.handler({}, user) as { enabled?: boolean; me_connected?: boolean; app_ready?: boolean; needs_scope?: boolean; member?: string | null; member_connected?: boolean | null; me_token_check?: { state: string; message: string } | null };
     const runner = typeof s.member === "string" && s.member ? s.member : null;
     //  켜진 깃발이 아니라 «켠 사람이 아직 키를 쥐고 있나» 로 모으는 중을 판정한다 — 키가 지워진 수집기를 «모으는 중» 이라 하지 않게.
     const orphaned = !!s.enabled && s.member_connected === false;
+    const c = s.me_token_check;
+    const check = c && (c.state === "rejected" || c.state === "unchecked") ? { state: c.state, message: c.message } as const : null;
     return {
       app_ready: s.app_ready === undefined ? true : !!s.app_ready,
       me_connected: !!s.me_connected,
       collecting: !!s.enabled && !orphaned,
       runner,
-      note: orphaned ? orphanNote(runner, user.userId)
+      ...(check ? { token_check: check } : {}),
+      note: check && (!s.enabled || (orphaned && runner === user.userId)) ? check.message
+        : orphaned ? orphanNote(runner, user.userId)
         : s.enabled && s.needs_scope ? "수집은 켜져 있지만 모을 범위가 비어 있습니다" : null,
     };
   };
@@ -160,14 +169,14 @@ export const CONNECT_APPS: readonly AppSpec[] = [
     },
   },
   {
-    app: "notion", label: "노션", needsApp: true, registerBy: "admin", routes: { app: true, ...aiRoutes("notion") },
+    app: "notion", label: "노션", needsApp: true, registerBy: "admin", routes: { app: true, ...aiRoutes("notion") }, useServer: "notion",
     probe: async () => {
       const s = await notionCollectState();
       // 노션 연결은 사람이 아니라 **노션 워크스페이스** 단위다(동의 화면에서 고른 페이지가 곧 범위) — 연결된 워크스페이스가 있으면 연결됨.
       return { app_ready: s.ready, me_connected: s.workspaces.length > 0, collecting: s.enabled };
     },
   },
-  { app: "linear", label: "리니어", needsApp: true, registerBy: "admin", routes: { app: true }, probe: memberCollectProbe(linearCollectCapabilities, "linear") },
+  { app: "linear", label: "리니어", needsApp: true, registerBy: "admin", routes: { app: true }, useServer: "linear", probe: memberCollectProbe(linearCollectCapabilities, "linear") },
   {
     app: "github", label: "깃허브", needsApp: false, registerBy: "manage", routes: { app: true, token: true },
     probe: async (user) => {
@@ -252,6 +261,12 @@ export interface ConnectAppStatus {
    *  바꾸기는 me_connect_tools_set. 설정을 못 읽었으면 true(막지 않는 쪽 — 집행과 같은 판정).
    */
   tools_on?: boolean;
+  /**
+   * (#6921) AI 가 내 계정으로 직접 쓰는 데 **허용이 한 번 더** 필요한 앱(노션 · 리니어)만 — 수집의 허용과 다른 로그인을 쓴다.
+   *  connected = 이 사람이 그 허용을 마쳤나 · tools = 지금 AI 에게 보이는 도구 수. 허용 화면은 me_oauth_connect { server }.
+   *  칸이 없으면 따로 허용할 것이 없는 앱이고, null 이면 이 워크스페이스에서 지금 켤 수 없다(서버 없음 · 꺼짐 · 조회 실패).
+   */
+  direct_use?: DirectUse | null;
   /** 라이블리 앱 길이 «앱 등록»·«관리자에게 요청»(앱 미준비)일 때만 — 등록 안내(화면 앱 등록 칸 · 스킬 앱 등록 절과 같은 데이터). */
   registration?: RegistrationView | null;
   /**
@@ -388,7 +403,7 @@ export function routeFactsOf(
     };
   }
   if (spec.routes.token) {
-    f.token = { canCollect: ctx.canCollect, meConnected: shared ? !!p.via?.token : p.me_connected, collecting: shared ? viaToken : p.collecting };
+    f.token = { canCollect: ctx.canCollect, meConnected: shared ? !!p.via?.token : p.me_connected, collecting: shared ? viaToken : p.collecting, ...(p.token_check ? { check: p.token_check } : {}) };
   }
   //  (#5999) 정책은 Claude 길과 한 칸이다(구성원 AI 계정 커넥터) — 관리자가 끄면 두 길이 함께 «쓰지 않아요» 다.
   if (spec.routes.chatgptApp && ctx.chatgpt) {
@@ -414,6 +429,7 @@ const orgConnectStatus: Capability = {
     "state collecting·set_scope·connected·connect·register·reconnect·ask_admin·preparing·off / needs=claude_login 이면 Claude 로그인부터 / " +
     "ai 길에 provider=chatgpt 가 있으면 구성원 ChatGPT 계정에 연결해 둔 앱의 길이다(없으면 Claude) — 그 워크스페이스에서 켜졌을 때만 맨 뒤에 싣고, 수집을 맡고 있을 때만 권하는 길 계산에 넣는다. connection_only=true 인 길은 연결 확인까지만 하고 수집을 시작하지 않는다. " +
     "ai_collect=true 면 이 계정에 연결한 앱으로 수집 가능하고, collecting 이면 지금 그 계정이 담당한다 · needs=chatgpt_login 이면 ChatGPT 로그인부터 · ai_connect_url = ChatGPT 웹에서 그 앱을 붙이는 화면 주소(있을 때만) / " +
+    "token 길이 reconnect 면 저장한 토큰을 연결로 세지 않는 것이다 — token_check=rejected(그 앱이 토큰을 거절했다 · 새로 넣어야 한다)·unchecked(아직 확인하지 못했다 · 토큰은 그대로 두고 me_credential_verify 로 다시 확인한다), token_note 는 사람에게 전할 말 / " +
     "off 면 off_reason=blocked(관리자가 끔)·unknown(설정을 못 읽음 — 관리자가 껐다고 말하지 않는다)·" +
     "member(이 사람이 가져오기에서 이 길을 꺼 두었다 — 그 사람의 AI 계정으로 이 앱을 모으지 않는다. 대신 켜지 말고 그 사실을 알린다. 사람이 켜 달라고 하면 me_connect_route_set — 켜면 응답의 warning 대로 다시 켰다고 알린다) / " +
     "collecting 인데 stalled=true 면 자동 수집이 멈췄다(연속 실패로 자동 정지 — «모으는 중» 이라 말하지 않는다) / " +
@@ -422,7 +438,8 @@ const orgConnectStatus: Capability = {
     "recommended(권하는 길의 자리) · blocked_before(그 앞의 막힌 길) · registration(앱 등록 안내 — 라이블리 앱 길이 register·ask_admin 일 때만) · " +
     "can_edit_registration(셀프호스트에서 등록한 앱을 이 사람이 보고 바꾸고 지울 수 있나 — org_connect_registration · org_connect_unregister) · " +
     "route_choice{kinds·pref·can_set}(구성원 토큰 길이 둘 이상인 앱만 — 워크스페이스가 정한 길 · 바꾸기는 org_connect_route_set) · " +
-    "tools_on(이 사람이 AI 가 내 계정으로 이 앱을 직접 쓰게 해 두었나 — 바꾸기는 me_connect_tools_set)}. " +
+    "tools_on(이 사람이 AI 가 내 계정으로 이 앱을 직접 쓰게 해 두었나 — 바꾸기는 me_connect_tools_set) · " +
+    "direct_use(노션 · 리니어만 — AI 가 직접 쓰려면 수집과 별도로 허용이 한 번 더 필요하다: {server, connected, tools(보이는 도구 수)}. connected=false 면 me_oauth_connect {server} · null 이면 지금 켤 수 없다)}. " +
     "옛 칸(variant·next·app_ready·me_connected·collecting·can_register)도 함께 온다. 앱 하나의 조회가 실패해도 나머지는 돌려준다(그 앱만 error · routes=null).",
   scope: "memory", input: {},
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/connect-status"], parse: () => ({}) }] },
@@ -477,6 +494,7 @@ const orgConnectStatus: Capability = {
       const common = {
         app: a.app, label: a.label, skill: `liv-connect-${a.app}`, can_register: canRegister, tools_on: !toolsOff.has(a.app),
         connect_url: base ? `${base.replace(/\/+$/, "")}/ui/#/connect/${a.app}` : null,
+        ...(a.useServer ? { direct_use: await directUseOf(a.useServer, user.userId!).catch(() => null) } : {}),
       };
       try {
         const p = await a.probe(user);

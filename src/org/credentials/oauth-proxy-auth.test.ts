@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
-  isTokenExpired, mergeRefreshedTokens, resolveProxyBearer, resolveOAuthMemberSecret,
+  isTokenExpired, mergeRefreshedTokens, resolveProxyBearer, resolveOAuthMemberSecret, resolveToolSecret,
   oauthTokenUrlFor, EXPIRY_SKEW_SEC, resetRefreshFlightsForTest,
   type ProxyAuthDeps, type OAuthClientInfo, type SecretResolver,
 } from "./oauth-proxy-auth.js";
@@ -446,4 +446,33 @@ console.log(`\n${pass} passed`);
   assert.equal((await resolveOAuthMemberSecret("test", "github_pat", {}, lookup(true)))?.secret, "default");
   assert.equal((await resolveOAuthMemberSecret("test", "github_pat", {}, lookup(false)))?.secret, "host");
   console.log("ok  선택한 앱 설치를 우선하고 호스트별 개인 토큰도 지원한다");
+}
+
+// (#6921) 깃랩 도구 — 온보딩이 «gitlab.com» 칸에 넣은 토큰을 도구가 찾는다. slots = 칸 이름 → 값(주인).
+{
+  const lookup = (mine: Record<string, string>, org: string | null, seen: string[]): SecretResolver => async (m, kind, opts) => {
+    const k = opts.scopeKey ?? "";
+    seen.push(`${kind}/${k}/${opts.allowFallback === true}`);
+    if (m && mine[k]) return { owner: `member:${m}`, kind, scope_key: k, secret: mine[k], meta: {} };
+    return opts.allowFallback && org && !k ? { owner: "gateway", kind, scope_key: "", secret: org, meta: {} } : null;
+  };
+  const tool = (o: Record<string, unknown> = {}) => ({ auth_kind: "gitlab_pat", auth_scope_key: "", url: "https://gitlab.com/api/v4/projects/{project_id}/issues", ...o });
+  const got = async (mine: Record<string, string>, o: Record<string, unknown> = {}, fallback = false, org: string | null = null) =>
+    (await resolveToolSecret("u1", tool(o), fallback, lookup(mine, org, [])))?.secret ?? null;
+  await ta("G1 ★ 이름 없는 칸이 비었으면 gitlab.com 칸의 토큰을 쓴다", async () => { assert.equal(await got({ "gitlab.com": "host" }), "host"); });
+  await ta("G2 ★ 이름 없는 칸이 먼저다 — 쓰던 사람의 토큰이 바뀌지 않는다", async () => { assert.equal(await got({ "": "default", "gitlab.com": "host" }), "default"); });
+  await ta("G3 ★ gitlab.com 이 아닌 주소로는 그 토큰을 내지 않는다", async () => {
+    for (const url of ["https://gitlab.corp.invalid/api/v4/projects", "https://gitlab.com.evil.invalid/api", "http://gitlab.com/api/v4", "https://gitlab.com:8443/api", "https://gitlab.com@evil.invalid/", "", null]) {
+      assert.equal(await got({ "gitlab.com": "host" }, { url }), null, String(url));
+    }
+  });
+  await ta("G4 칸 이름을 정해 둔 도구 · 다른 앱의 도구는 종전 그대로다", async () => {
+    assert.equal(await got({ "gitlab.com": "host" }, { auth_scope_key: "corp" }), null);
+    assert.equal(await got({ "gitlab.com": "host" }, { auth_kind: "figma_token" }), null);
+  });
+  await ta("G5 ★ 내 토큰이 회사 공용 자격보다 먼저다 · 내 것이 없으면 종전처럼 공용", async () => {
+    assert.equal(await got({ "gitlab.com": "host" }, {}, true, "org"), "host");
+    assert.equal(await got({}, {}, true, "org"), "org");
+    assert.equal(await got({}, {}, false, "org"), null, "공용 자격을 쓰면 안 되는 등급에 공용을 준다");
+  });
 }

@@ -257,6 +257,18 @@ await t("K23 스크립트 — 문법이 맞고 표·시간표를 구워 넣는�
 
 // ── 실행 ──────────────────────────────────────────────────────────────────────
 
+await t("★ #6894 처음 얼마 동안은 자주 본다 — 로그인 주소가 평소 박동 간격만큼 늦게 올라가지 않는다 · 그 뒤에는 평소 간격", async () => {
+  const g = await gateway();
+  try {
+    const quick = await runJob({ purpose: "login", harness: "codex", mode: "device", gw: g.url, timing: { tickMs: 6_000, quickTickMs: 50 } });
+    assert.equal(quick.code, 0, quick.stdout);
+    assert.ok(quick.ms < 5_000, `첫 화면을 평소 간격만큼 기다렸다: ${quick.ms}ms`);
+    const slow = await runJob({ purpose: "login", harness: "codex", mode: "device", gw: g.url, timing: { tickMs: 3_000, quickTickMs: 50, quickMs: 0 } });
+    assert.equal(slow.code, 0, slow.stdout);
+    assert.ok(slow.ms >= 3_000, `때가 지났는데도 자주 본다: ${slow.ms}ms`);
+  } finally { await g.close(); }
+});
+
 await t("★ K23 대화형 codex — 인자 · 홈 · 화면 박동 · 자격 파일을 결과로 · 끝나면 홈을 지운다", async () => {
   const g = await gateway();
   try {

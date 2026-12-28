@@ -41,6 +41,15 @@ eq([v5.word, ...pick(v5)], ["Claude 커넥터로 연결됨", null, "on"], "V5");
 const collectOff = V.rowView(app({ routes: [{ kind: "app", state: "set_scope" }], recommended: 0 }));
 eq([collectOff.word, collectOff.button, collectOff.bucket, collectOff.collectionOff], ["연결됨 · 수집 꺼짐", "수집 설정", "half", true], "V6");
 eq(pick(V.rowView(app({ routes: [{ kind: "ai", state: "reconnect" }], recommended: 0 }))), ["다시 연결", "half"], "V7");
+// V7b (#6921) 저장한 토큰을 앱이 거절했거나 아직 확인하지 못했다 — 연결됨이라 하지 않고, 두 경우를 다른 말로 한다
+for (const [check, word, button] of [["rejected", "토큰을 다시 입력해 주세요", "토큰 다시 넣기"], ["unchecked", "아직 확인하지 못했어요", "다시 확인"]]) {
+  const route = { kind: "token", state: "reconnect", token_check: check, token_note: "서버의 말" };
+  const v = V.rowView(app({ routes: [route], recommended: 0 }));
+  eq([v.word, v.button, v.bucket, v.tokenCheck, v.collectionOff], [word, button, "half", check, undefined], `V7b 목록 — ${check}`);
+  eq([V.connectHeadWord(route), V.routeStateText(route, { label: "피그마" }), V.routeLinked(route)], [word, "서버의 말", false], `V7b 상세 — ${check}`);
+  eq(V.tokenCheckOf({ token_check: { state: check } }), check, `V7b 칸의 기록 — ${check}`);
+}
+eq([{}, null, { token_check: { state: "ok" } }, { token_check: { state: "untested" } }].map(V.tokenCheckOf), [null, null, null, null], "V7b 연결로 세는 토큰");
 // V8
 const v8 = V.rowView(app({ app_ready: false, routes: [{ kind: "app", state: "register" }], recommended: 0, registration: { minutes: 5 } }));
 eq([v8.word, ...pick(v8)], ["라이블리 앱 등록부터 합니다(약 5분)", "앱 등록", "off"], "V8");

@@ -146,6 +146,8 @@ interface Item extends SessTableItem { proj: any; top: Sess | null; mine: Set<st
 const PROJ_RANK: Record<string, number> = { todo: 0, in_progress: 1, done: 2 };
 
 export interface SessListCtx {
+  /** 거르개 줄 맨 앞에 설 단추(#6920) — 휴대폰에서 보드의 묶기 단추를 여기로 옮긴다. */
+  lead?: HTMLElement | null;
   /** 이 스코프의 프로젝트(툴바 좁히기 전 — 세션을 좁히는 것은 이 뷰의 거르개와 검색이다). */
   projects: any[];
   /** 지금 스코프 키(L<id> · F<id> · __none__ · __all__) — 바뀌면 [더 보기]를 처음부터. */
@@ -231,7 +233,8 @@ function paintList(host: HTMLElement, all: Sess[], ctx: SessListCtx, repaint: ()
 
   //  거르개 줄 — [세션 목록] 앱 도구줄과 같은 부품(기간 · 사람 · 상태 칩) + 오른쪽에 개수.
   const picks = sessFilterPicks(ui, { owners: ownerCounts(items, q), ownerName, myStateCount: byState, repaint });
-  const tools = el('div', { class: 'v2-sa-tools pjv-sl-tools' }, ...picks.filter((x): x is HTMLElement => !!x), el('span', { class: 'sp' }),
+  //  휴대폰(#6920) — 묶기 단추(보드 도구 줄의 것)를 거르개 줄 맨 앞에 받아 한 줄로 세운다.
+  const tools = el('div', { class: 'v2-sa-tools pjv-sl-tools' }, ctx.lead || null, ...picks.filter((x): x is HTMLElement => !!x), el('span', { class: 'sp' }),
     el('span', { class: 'pjv-sl-count', text: draftCountText(vis.length, inScope.length, draftScope ? 0 : Number(ctx.hiddenDrafts) || 0, draftScope ? DRAFT_LABEL : '프로젝트') }));
   const by = ui.by;
   const groupLabel = (key: string): string => by === 'rel' ? (RELATION_LABEL[key as ProjRelation] || key)
@@ -246,7 +249,7 @@ function paintList(host: HTMLElement, all: Sess[], ctx: SessListCtx, repaint: ()
     rowTag: (it) => (!draftScope && isDraftProj(it.proj) ? el('span', { class: 'pj-draft-tag', title: draftTipFor(it.proj), text: DRAFT_LABEL }) : null),
     peopleCell: (it) => projPeopleStack(it.proj, { max: 4 }),
     groupCap: by === 'rel' ? 10 : undefined,
-    groupHint: by === 'rel' ? (k) => REL_HINT[k as ProjRelation] || '' : undefined,
+    groupHint: by === 'rel' ? (k) => k === 'open' ? REL_HINT.open : '' : undefined,   // «내가 만든» 옆에 «내가 리드인 프로젝트» 는 같은 말이다(#6920)
     open: () => { /* 세션 줄이 없다 */ },
     openProj: (it) => { location.hash = '#/projects2/p/' + it.pj!.id; },
     //  프로젝트 메뉴 그대로에 «가장 급한 세션 열기» 하나를 여는 일 묶음 끝에 더한다(이 표만 세션 칸이 있다).

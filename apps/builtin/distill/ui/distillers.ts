@@ -109,7 +109,8 @@ export async function distillersPanel(detail) {
       //  그 옆의 요약 — 이 가운데 몇 개를 리브가 세팅했나(리브 표시 1안). 카테고리만 붙이는 증류기는 사람이 만든다.
       el('h3', { class: 'cxc-title' }, el('span', { text: CTX_TAB.distill }), el('span', { class: 'cxc-title-n num', text: '증류 업무 ' + (distillers.length + lanes.length) + '개' }),
         livSum(distillers.length + lanes.length, countLiv(distillers, isLivMadeDistiller))),
-      el('p', { class: 'cxc-lead', text: '증류는 쌓인 자료를 읽고 남길 가치가 있는 것만 지식으로 씁니다. 어떤 자료를 어떤 기준으로 읽을지는 업무마다 정합니다. 자료 하나는 업무 하나에만 갑니다. 위에서부터 조건에 맞는 첫 업무가 맡고, 어느 것에도 맞지 않는 자료는 맨 아래 「안전망」이 맡습니다.' })),
+      el('p', { class: 'cxc-lead' }, '증류는 쌓인 자료를 읽고 남길 가치가 있는 것만 지식으로 씁니다. 어떤 자료를 어떤 기준으로 읽을지는 업무마다 정합니다.',
+        el('span', { class: 'cxc-lead-more', text: ' 자료 하나는 업무 하나에만 갑니다. 위에서부터 조건에 맞는 첫 업무가 맡고, 어느 것에도 맞지 않는 자료는 맨 아래 「안전망」이 맡습니다.' }))),
     el('div', { class: 'cxc-head-acts' }, el('a', { class: 'btn btn-primary', href: pageHref(NEW_KEY), glyph: '+ 증류 업무 만들기' }))));
 
   if (res.app_off) body.append(el('div', { class: 'cxc-issue cxc-issue-block dsl-off' }, el('b', { text: '증류 앱이 꺼져 있습니다' }),

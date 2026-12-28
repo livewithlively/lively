@@ -8,6 +8,7 @@ import { projMatches } from '../lib/proj-match.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 프로젝트 고르기 목록의 등장 · 퇴장
 import { composerMention } from './compose-mention.js';
 import { isCreatingQuickSession, openQuickSession, type SpawnOpts } from './quick-session.js';
+import { nativeGlass } from '../lib/native-glass.js';
 import { createRunPicker } from './run-picker.js';
 import type { Proj } from './views.js';   // 모양만 — 값을 들이면 위 까닭이 무너진다
 
@@ -215,6 +216,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
       //  폰은 [＋] 가 줄 맨 앞에 선다(#6920) — 붙이는 일은 왼쪽, 보내는 일은 오른쪽 끝.
       phone ? att.btn : null, runControl.el,
       el('div', { class: 'v2-launch-act' }, runPicker.gear, phone ? null : att.btn, send)), att.fileIn);
+  if (phone) nativeGlass([...(destWrap as HTMLElement).querySelectorAll<HTMLElement>('.v2-dest'), card]);   // 아이폰 앱에서는 애플의 유리판이 바탕이 된다(#6920)
   att.wirePaste(ta);
   mention.wire(ta);
   att.wireDrop(card, card);

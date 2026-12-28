@@ -20,6 +20,8 @@ import { HttpError } from "./rest-util.js";
 import { findMemberCollector, listCollectors, unitManagedOnSave, upsertCollector, type CollectorView } from "../org/store/collectors.js";
 export { findMemberCollector, unitManagedOnSave };
 import { getMemberSecret, listMemberSecretsPublic, memberOwner } from "../org/credentials/member-secret-store.js";
+import { isCheckedToken, standingOf, type TokenCheck, type TokenStanding } from "../org/credentials/token-check.js";
+import { recheckDueTokens } from "../org/credentials/token-recheck.js";
 import { resetConnectorConfigCache } from "../connectors/config.js";
 
 export interface MemberCollectSpec {
@@ -83,10 +85,12 @@ export interface MemberCollectState {
   collector_id: number | null;
   /** 켜져 있으면 누구의 연결로 도는지. */
   member: string | null;
-  /** 그 사람의 자격이 아직 금고에 있는지(null = 켜져 있지 않음). */
+  /** 그 사람의 자격이 아직 금고에 있고 앱이 거절하지 않았는지(null = 켜져 있지 않음). */
   member_connected: boolean | null;
-  /** 호출자 본인이 자격을 저장해 뒀는가 — 켜기 버튼의 활성 조건. */
+  /** 호출자 본인이 쓸 수 있는 자격을 저장해 뒀는가 — 켜기 버튼의 활성 조건. 앱이 거절했거나 아직 확인하지 못한 토큰은 세지 않는다(#6921). */
   me_connected: boolean;
+  /** (#6921) 저장은 돼 있는데 연결로 세지 않는 까닭 — rejected=앱이 거절했다 · unchecked=아직 확인하지 못했다. 그 밖에는 null. */
+  me_token_check: TokenCheck | null;
   /** 지금 저장된 범위(scopeKeys 의 값). */
   scope: Record<string, string>;
   /** 범위가 필요한데 비어 있다(켜기 전·후 모두 의미 있음). */
@@ -159,24 +163,28 @@ export function makeMemberTokenCollect(spec: MemberCollectSpec): Capability[] {
     spec.perMember
       ? findMemberCollector(all, spec.preset, spec.instance, memberId)
       : all.find((c) => c.preset_key === spec.preset && c.instance_key === spec.instance);
-  const connected = async (memberId: string): Promise<boolean> => {
-    if (spec.credAnyScope) {
-      const rows = await listMemberSecretsPublic(memberOwner(memberId)).catch(() => []);
-      return rows.some((r) => r.kind === spec.credKind && r.has_secret);
+  //  (#6921) 토큰이 «있나» 만이 아니라 앱이 «받아 주나» 까지 본다. 개인 토큰이 아닌 자격(리니어 · 아웃룩의 로그인)은 종전대로 있나만 본다.
+  const standing = async (memberId: string, recheck = false): Promise<TokenStanding> => {
+    if (!spec.credAnyScope && !isCheckedToken(spec.credKind)) {
+      const r = await getMemberSecret(memberOwner(memberId), spec.credKind, "").catch(() => null);
+      return { held: !!r?.secret, check: null };
     }
-    const r = await getMemberSecret(memberOwner(memberId), spec.credKind, "").catch(() => null);
-    return !!r?.secret;
+    const rows = (await listMemberSecretsPublic(memberOwner(memberId)).catch(() => [])).filter((r) => spec.credAnyScope || !r.scope_key);
+    if (recheck) void recheckDueTokens(rows, spec.credKind).catch(() => {});
+    return standingOf(rows, spec.credKind);
   };
   const stateOf = async (callerId: string): Promise<MemberCollectState & Record<string, unknown>> => {
     const inst = find(await listCollectors(), callerId);
     const member = tokenSourceMember(inst);
     const scope = pickScope(spec, inst?.config);
     const extra = spec.extraState ? await spec.extraState().catch(() => ({})) : {};
+    const mine = await standing(callerId, true);
+    const runner = !inst?.enabled || !member ? null : member === callerId ? mine : await standing(member);
     return {
       ...extra,
       enabled: !!inst?.enabled, collector_id: inst?.id ?? null, member,
-      member_connected: inst?.enabled && member ? await connected(member) : null,
-      me_connected: await connected(callerId),
+      member_connected: runner && runner.held && runner.check?.state !== "rejected",
+      me_connected: mine.held && !mine.check, me_token_check: mine.check,
       scope, needs_scope: !scopeSatisfied(spec, inst?.config ?? {}),
       sync_interval_sec: inst?.sync_interval_sec ?? null,
       last_run: inst?.last_run
@@ -234,8 +242,10 @@ export function makeMemberTokenCollect(spec: MemberCollectSpec): Capability[] {
         const dflt = normalizeScopeInput(spec, await spec.defaultScope().catch(() => ({})));
         if (scopeSatisfied(spec, dflt)) { scopeIn = { ...dflt, ...scopeIn }; merged = { ...merged, ...scopeIn }; }
       }
+      //  앱이 거절한 토큰으로는 켜지 않는다. 아직 확인하지 못한 토큰은 막지 않는다 — 확인만 안 되는 회사 서버에서도 종전처럼 켤 수 있어야 한다.
+      const mine = await standing(actor);
       const plan = memberCollectPlan({
-        enabled: i.enabled === true, meConnected: await connected(actor), scopeOk: scopeSatisfied(spec, merged),
+        enabled: i.enabled === true, meConnected: mine.held && mine.check?.state !== "rejected", scopeOk: scopeSatisfied(spec, merged),
       });
 
       if (plan === "disable") {
@@ -258,6 +268,7 @@ export function makeMemberTokenCollect(spec: MemberCollectSpec): Capability[] {
             return { ok: false, needs_connect: true, authorization_url: c.authorization_url, message: spec.appLabel + " 화면에서 [허용]을 누르면 연결되고, 다시 켜면 모으기가 시작됩니다.", state: await stateOf(actor) };
           } catch (e) { throw new HttpError(409, (e as Error).message); }
         }
+        if (mine.check) return { ok: false, needs_connect: true, message: mine.check.message, state: await stateOf(actor) };
         return { ok: false, needs_connect: true, message: `먼저 ${spec.connectHint} — 자료 가져오기은 그 자격으로 돕니다.`, state: await stateOf(actor) };
       }
       if (plan === "needs_scope") {

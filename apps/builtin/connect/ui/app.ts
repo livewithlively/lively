@@ -21,7 +21,7 @@ import {
   AI_BRAND, AI_LOGIN_PHASE, AI_LOGO, type AiAccountRow, type AiLoginNext, type AiLoginPhaseDetail, aiLoginShape, aiObj, aiRowOn, api, apiUrl, type Ask, type AutoFolder,
   autoFolders, backPlace, bgUploadFiles, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState, type CentralLogin, clearWelcomeDeferred, desktopDownloader, deviceStore,
   type HandoffReason, handoffReasonOf, handoffWhyText, hasScope, HEADLESS_INLINE, headlessLoginPanel, hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange,
-  type ImportLoginTarget, isLoginFlowAi, laterUpload, listAsks, LOGIN_AUTO, loginDoneCopy, markWelcomeSeen, myAiAccountsGrid, NODE_CENTRAL, OB_DONE_KEY, onboardingDone,
+  type ImportLoginTarget, isAuthPage, isLoginFlowAi, laterUpload, listAsks, LOGIN_AUTO, loginDoneCopy, markWelcomeSeen, myAiAccountsGrid, NODE_CENTRAL, OB_DONE_KEY, onboardingDone,
   openMeModal, openRepoChoices, ownAiStepsHtml, prefNode, readGateUpload, readPrior, refreshAsks, relayReturnOf, requestOpenRoute, sessionDefaults,
   setRailImportBadge, SETUP_OPTIONAL, SETUP_STEPS, showLoginDone, type ShownWatch, skipShareGuideAuto, startSetupWatch, state, syncAskCards, takeLoginPress, TOKEN_KEY, upDirSupported, upDropZone, upFromInput,
   type UpItem, visibleAiRows, watchAsks, watchShown, wireOwnAiSteps,
@@ -33,10 +33,10 @@ import { type DeviceAiList, mountDeviceAiList } from './device-ai.js';
 import {
   type AppAiProvider, appOpenUrl, appViaItem, askViaButton, askViaWords, browserAuthorization, codePaneHost, connectedOnly, connectionOnlyApp,
   connectorItem, connectorPick, connectorProviders, connectSayFrom, connectSayResume, connectSaySkipped, connectSayVia, connectWay, DATA_GROUP_LABEL, dataKindOf, detailHandsOff,
-  detailTile, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, fixWord, halfGraceOver, type HelperNote, helperNoteOf, hubAppIn, hubApps,
+  detailTile, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, directUseSkips, directUseTileKey, fixWord, halfGraceOver, helperFirstPage, type HelperNote, helperNoteOf, hubAppIn, hubApps,
   hubCounts, hubFinishBody, type HubGroups, hubPane, type HubTile, hubTiles, LOGIN_SUB, loginItem, loginNeed, loginNext, loginReason, loginSeat, loginSkips, needsFix,
   NOTE_SINCE_SLACK_MS, type NoteFeed, noteFeedEmpty, noteFeedNext, noteFeedQuery, PANE_AI, PANE_DB, PANE_GIT, pickable, planFaces, type PlanItem, planItemDone, planNeedsAi,
-  planSay, planStepInfo, planStepName, planWantsSeat, PROVIDER_AI, RELOGIN_WHY, runBoard, type RunFace, runNotice, runPlan, SEAT_SUB, seatAtFinish, seatFor,
+  planSay, planStepInfo, planStepName, planWantsSeat, primedWords, PROVIDER_AI, RELOGIN_WHY, runBoard, type RunFace, runNotice, runPlan, SEAT_SUB, seatAtFinish, seatFor,
   seatReason, skippedDone, SLACK_LOGIN_SWAPS, slackLoginSwap, slackSignInFirst, splitAppRows, stepEndMove, type StepState, takeKeys, takeToken, TEAM_AGENT_ITEM_KEY, teamEndPlan, teamLandingPlan,
   teamLandingSkips, teamSlackFirst, teamToolItem, tileFace, welcomeFace,
 } from './hub-model.js';
@@ -61,6 +61,8 @@ export interface HubDrive {
    *  since 뒤에 AI 가 쓴 탭은 그대로 둔다(새 일의 화면이다). 없으면(옛 셸) 앞 화면이 남을 뿐 연결은 된다.
    */
   reset?(sessionId: string, since: number): void;
+  /** (#6584) 도우미가 오기 전에 그 세션의 브라우저에 앱의 첫 화면을 미리 연다 — 열었으면 true. since 뒤에 AI 가 쓴 탭은 그대로 둔다. */
+  prime?(sessionId: string, url: string, since: number): boolean;
   execution?(sessionId: string): { computer: string; ai: string } | null;
   /** 그 세션의 화면을 세운다. moved — 세션이 되살아나 id 가 바뀌었다(이 화면이 새 id 로 다시 세운다). */
   session(host: HTMLElement, sessionId: string, moved: (sessionId: string) => void): { destroy(): void } | null;
@@ -390,8 +392,7 @@ export const HUB_COPY = {
   seatT: (l: string): string => `${l} 자료 정리를 허용해 주세요`,
   seatLater: (l: string): string => `${l} 자료 정리는 나중에 허용해도 돼요`,
   flowName: ' 로그인', flowList: '이번에 할 일', flowDone: '다 됐어요', flowDoneS: (l: string): string => `${l} 로그인이 준비돼 있어요. 더 할 일이 없어요.`, flowBack: '원래 화면으로',
-  //  (#6584) 팀 랜딩 온보딩 — AI 로그인이 하나도 없어 «슬랙 AI 팀원» 칸을 세울 수 없을 때 · 그 칸이 끝났을 때.
-  teamNoAi: 'Claude나 ChatGPT 구독으로 로그인해야 리브를 슬랙에 추가할 수 있어요. 로그인한 뒤 가져오기에서 슬랙을 다시 고르면 계속할 수 있어요.',
+  //  (#6584) 팀 랜딩 온보딩 — «슬랙 AI 팀원» 칸이 끝났을 때.
   teamAgentDone: '슬랙에 리브가 들어왔어요',
   teamAgentNow: '리브가 슬랙에 들어오는 중', teamAgentNowS: '리브가 슬랙에 들어올 준비를 하고 있어요. 로그인과 [허용]처럼 직접 할 일이 생기면 알려 드릴게요.', teamAgentWait: '조금만 기다려 주세요.',
   teamToolNow: ' 연결하는 중', teamToolNowS: '로그인이 필요하면 알려 드릴게요.', teamToolDirectS: '오른쪽 화면에서 로그인하고 허용을 눌러 주세요.',
@@ -401,6 +402,8 @@ export const HUB_COPY = {
   teamSheet: '슬랙에 리브 초대하기', teamMine: '내가 할 일', teamBar: ['AI 계정', '슬랙 앱 추가', '리브 초대'], teamBarTools: '도구 연결', teamToolSheet: '리브가 쓸 도구 연결하기', teamTools: '연결할 도구',
   teamRowAi: 'AI 계정 연결', teamRowSlack: '슬랙에 Lively 앱 추가',
   teamAiIdle: '나머지는 리브가 합니다', teamAiNow: '리브가 슬랙에 들어오는 중', teamAiDone: '슬랙에 리브가 들어왔어요', teamAiSkip: '리브 초대는 건너뛰었어요',
+  //  (#6894 · 원준 2026-12-28) AI 로그인을 모두 건너뛴 사람 — 슬랙 앱 추가는 그대로 할 수 있고, 리브 초대에만 AI 계정이 있어야 한다. 추가할 수 없다는 알림은 띄우지 않는다.
+  teamAiNeed: 'AI 계정을 연결하면 리브를 초대할 수 있어요',
   teamChips: ['리브 설치', '대화 켜기', '첫 인사'],
   teamFinS: '리브가 슬랙 DM으로 첫 인사를 보냈어요.',
   teamLoginS: '로그인하면 다음 단계로 넘어갑니다.',
@@ -490,6 +493,8 @@ export const HUB_COPY = {
   askViaTurn: '연결할 계정을 골라 주세요', stepsAskVia: ['계정 고르기', '로그인 · 허용', '연결 확인'],
   askViaNone: (l: string): string => `${l}은 지금 연결할 수 있는 계정이 없어서 건너뛰었어요.`,
   coverAskVia: (l: string): string => `${l} 연결 계정을 고르고 있어요`, coverAskViaS: '왼쪽에서 계정을 고르면 이어서 연결해요.',
+  //  (#6921) 수집을 허용한 바로 뒤 — AI 가 내 계정으로 직접 읽고 쓰는 허용을 한 번 더 받는다(노션 · 리니어는 두 허용이 따로다).
+  nowUse: (l: string): string => `${l}을 한 번 더 허용해 주세요`, nowUseS: '자료 가져오기와 별도로, AI가 대화 중에 내 계정으로 바로 읽고 쓰는 데 필요한 허용이에요. 오른쪽 브라우저에서 워크스페이스를 확인하고 허용해 주세요.',
   nowDirectOpen: ' 여는 중', nowDirectOpenS: '허용 화면을 열고 있어요.',
   nowDirectBack: ' 연결 확인 중', nowDirectBackS: '허용했는지 확인하고 있어요.',
   nowDirectErr: ' 연결을 열지 못했어요', directSkipHint: '[건너뛰기]로 다음 앱으로 넘어갈 수 있어요.',
@@ -692,6 +697,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let handFor: string | null = null;
   /** 브라우저 탭의 지금 주소('' = 빈 탭) · 열린 AI 물음(이 연결 세션의 요청). */
   let webUrl = '';
+  /** (#6584) 도우미가 오기 전에 첫 화면을 미리 연 칸의 열쇠('' = 없다). */
+  let primedFor = '', primedPage = '';
   let asks: Ask[] = [];
   /**
    * (2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») 도우미는 사람마다 하나라, 다른 앱을 맡겨도 그 세션에는 앞 일의 물음이 열린 채 남아 있다.
@@ -1020,6 +1027,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     teamNoticeSeen = true;
     try { localStorage.setItem(TEAM_NOTICE_STORE, hubWho()); } catch (_) { /* 비치명 */ }
     teamNotice.hidden = true;
+    paintCover();   // 가려 둔 페이지를 보인다
   });
   teamNotice.hidden = true;
   webFrame.append(teamNotice);
@@ -1822,7 +1830,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     }
     // 수집만 꺼진 앱은 상세에서 범위를 보고 켠다. 다시 로그인이 필요한 앱은 도우미에게 맡길 수 있다.
     //  (#6531) 연결 전용 앱(아웃룩 · 원드라이브)도 같다 — 다시 로그인이 필요한 계정의 길로 맡긴다(어느 계정인지 모르면 차례에서 묻는다).
-    if (st === 'fix' && t.kind === 'app' && !t.collectionOff && drive) { void begin(t); return; }
+    //  (#6921) 토큰을 다시 넣거나 다시 확인하는 일은 상세에서 한다 — 넣는 창과 [다시 확인] 이 거기 있다.
+    if (st === 'fix' && t.kind === 'app' && !t.collectionOff && !t.tokenCheck && drive) { void begin(t); return; }
     openDetail(t);
   }
   const hit = (t: HubTile): boolean => { const q = query.toLowerCase(); return !q || `${t.label} ${t.icon} ${t.pane}`.toLowerCase().includes(q); };
@@ -2352,7 +2361,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           if (!on) handEndAt = Date.now();   // 넘김이 방금 걷혔다 — [완료] 를 눌렀으면 화면이 곧 도우미를 깨운다(그 틈에는 닫지 않는다)
           paintTiles(); paintSheet(); paintQbar(); trackQuiet(); void syncClose();
         },
-        (url) => { if (gone || webUrl === url) return; webUrl = url; paintCover(); }, webTabs);
+        (url) => { if (gone || webUrl === url) return; webUrl = url; if (primedFor) paintSheet(); else paintCover(); }, webTabs);
     } catch (e) { console.warn('[connect-hub] 브라우저를 세우지 못했다', e); }
     webHost.hidden = !web;
     //  쉬는 도우미 — 대화 · 물음 · 말 읽기는 세우지 않는다(그 세션은 닫혔다).
@@ -2443,13 +2452,15 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   function teamToolGroups(): TeamToolGroup[] {
     if (!groups) return [];
     const item = (t: HubTile): TeamToolGroup['items'][number] => {
-      const f = tileFace(t, { run: null, picked: false });
+      const face = tileFace(t, { run: null, picked: false });
+      //  (#6894 9번) 여기서는 고르지 못하고 가져오기 화면의 상세에서 등록하는 줄(다른 Git 저장소) — 흐린 칸에 «저장소» 만 적혀 못 고르는 까닭을 알 수 없었다.
+      const f = face.state === 'add' ? { ...face, sub: TEAM_UI_COPY.tlLater } : face;
       const on = f.state === 'ok';
       //  (#6911 · 원준 2026-12-27 «원드라이브랑 뭐더라 지금 안된다고 적힌거야?») 다시 로그인이 필요한 앱도 고른다 — 이어 연결하는 길이 그대로 있다(begin · planNeedsAi). 종전에는 흐리게 막혀 있었다.
       const fix = f.state === 'fix' && pickable(t);
       const at = TEAM_TOOL_ORDER.indexOf(t.icon);
       return { key: t.key, label: t.label, sub: on ? '연결됨' : f.sub, state: on ? 'on' : fix || f.mark === 'check' ? 'pick' : 'off', icon: tileIcon(t),
-        say: on ? '연결됨' : fix ? '다시 로그인' : t.tone === 'soon' ? TEAM_UI_COPY.tlSoon : f.mark === 'check' ? undefined : f.sub, rank: at < 0 ? undefined : at };
+        say: on ? '연결됨' : fix ? (t.tokenCheck ? f.act : '다시 로그인') : t.tone === 'soon' ? TEAM_UI_COPY.tlSoon : f.mark === 'check' ? undefined : f.sub, rank: at < 0 ? undefined : at };
     };
     return [{ title: HUB_COPY.sApps, items: groups.apps.map(item) }, { title: HUB_COPY.sCode, items: groups.code.map(item) }, { title: HUB_COPY.sDb, items: groups.db.map(item) }];
   }
@@ -2858,6 +2869,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const ast = agent.state;
       const aNow = ast === 'doing' || ast === 'turn';
       const aiMark = livFace('cnh-tai-mk');
+      const skipT = logins.length && logins.every((s) => s.state === 'skip') ? HUB_COPY.teamAiNeed : HUB_COPY.teamAiSkip;
       const ap = teamAgentProgress(teamSrv.steps, teamSrv.greet, teamBeats);
       const chips = HUB_COPY.teamChips.map((t, i) => {
         const c = ast === 'done' || (aNow && i < ap.chip) ? 'done' : aNow && i === ap.chip ? 'now' : 'wait';
@@ -2869,7 +2881,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       box = el('ol', { class: 'cnh-tai-list', 'aria-label': HUB_COPY.teamAiIdle },
         el('li', { class: 'cnh-plan-i cnh-tai', 'data-key': agent.item.key, 'data-state': ast, 'aria-current': aNow ? 'step' : null },
           el('div', { class: 'cnh-tai-h' }, aiMark,
-            el('b', { text: ast === 'done' ? HUB_COPY.teamAiDone : ast === 'skip' ? HUB_COPY.teamAiSkip : aNow ? HUB_COPY.teamAiNow : HUB_COPY.teamAiIdle }),
+            el('b', { text: ast === 'done' ? HUB_COPY.teamAiDone : ast === 'skip' ? skipT : aNow ? HUB_COPY.teamAiNow : HUB_COPY.teamAiIdle }),
             aNow && (!teamFinishing || Date.now() - teamFinishing >= TEAM_FINISH_LATE_MS) ? skipBtn(agent.item) : null),
           el('div', { class: 'cnh-tai-cs' }, ...chips))) as HTMLElement;
     }
@@ -3033,7 +3045,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     webTag.textContent = me ? HUB_COPY.tagMe : HUB_COPY.tagAi;
     webTag.dataset.who = me ? 'me' : 'ai';
     //  로그인을 넘겨받은 동안은 브라우저의 파란 띠(내 차례 · [완료])가 같은 말을 한다 — 꼬리표는 걷는다.
-    webTag.hidden = handoff;
+    //  (#6584) 미리 연 로그인 화면에서는 사람이 먼저 로그인해도 된다 — «AI가 조작 중» 이라고 말리지 않는다.
+    webTag.hidden = handoff || (!!it && primedFor === it.key && isAuthPage(webUrl));
     askDock.hidden = !asking;
     //  지금 할 일 — 맨 위 한 칸. 내 차례면 사람이 할 것을(채운 파랑), 아니면 AI 가 하는 것을(옅은 파랑).
     //  차례 없는 연결의 진행 화면(chatOff) — 맡긴 일의 이름 · 지금 누구 차례인가. 이어받은 도우미는 맡긴 일을 모른다(«AI에게 부탁한 일»).
@@ -3057,6 +3070,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       : dir ? (dnow && dnow.err ? [it.label + HUB_COPY.nowDirectErr, team && !teamTool(it) ? dnow.err : `${dnow.err} ${HUB_COPY.directSkipHint}`]
         : dnow?.external ? [it.label + ' 연결을 기다리고 있어요', '브라우저에서 로그인하고 [허용]을 누르면 다음 단계로 넘어갑니다.']
         : dnow && dnow.back ? [it.label + HUB_COPY.nowDirectBack, HUB_COPY.nowDirectBackS]
+          : dnow && dnow.url && directUseTileKey(it.key) ? [HUB_COPY.nowUse(it.label), HUB_COPY.nowUseS]
           : dnow && dnow.url ? [it.label + HUB_COPY.nowDirect, team ? HUB_COPY.teamToolDirectS : it.key === 'app:slack' ? HUB_COPY.nowDirectSlackS : HUB_COPY.nowDirectS] : [it.label + HUB_COPY.nowDirectOpen, HUB_COPY.nowDirectOpenS])
       : asking ? (team ? [HUB_COPY.teamAskNowT, HUB_COPY.teamAskNowS] : [it.label + HUB_COPY.nowAsk, HUB_COPY.nowAskS])
         : handoff ? [it.kind === 'agent' ? HUB_COPY.teamAgentMe : it.label + HUB_COPY.nowMe, HUB_COPY.nowMeS]
@@ -3065,6 +3079,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           : waiting ? [it.label + HUB_COPY.nowWait, HUB_COPY.nowWaitS]
             : it.kind === 'seat' ? [it.label + ' 자료 정리 승인 준비 중', '도우미가 승인 화면을 열고 있어요. 직접 확인할 차례가 되면 알려 드릴게요.']
             : it.kind === 'agent' ? [HUB_COPY.teamAgentNow, finishing ? HUB_COPY.teamAgentWait : HUB_COPY.teamAgentNowS]
+            : primedFor === it.key && isAuthPage(webUrl) ? [it.label + (team && teamTool(it) ? HUB_COPY.teamToolNow : HUB_COPY.nowAi), primedWords(primedPage)]
             : team && teamTool(it) ? [it.label + HUB_COPY.teamToolNow, HUB_COPY.teamToolNowS]
             : it.connectionOnly ? [it.label + ' 연결 중', '도우미가 선택한 계정의 연결을 확인하고 있어요.']
               : [it.label + HUB_COPY.nowAi, HUB_COPY.nowAiS];
@@ -3163,7 +3178,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       else if (rr) say = rr.app === it.icon || rr.app === it.key || rr.label === it.label ? HUB_COPY.coverCheck(it.label) : HUB_COPY.coverOpen(it.label);
     } else if (booting && !stood) say = HUB_COPY.coverWait;   // 자료 정리 승인 · 로그인 뒤 이어서 맡기는 중(차례 칸 없음) — 세션이 서기 전 빈 브라우저 대신
     webCover.hidden = !say;
-    webFrame.dataset.cover = say ? 'true' : 'false';
+    //  (#6584) 처음 안내 카드가 서 있는 동안에도 페이지를 뒤로 숨긴다 — 웹 페이지는 늘 맨 위에 그려져, 먼저 열린 로그인 화면이 카드를 가렸다.
+    webFrame.dataset.cover = say || !teamNotice.hidden ? 'true' : 'false';
     if (say) coverT.textContent = say;
     //  세션이 서기 전 — 브라우저가 아직 없다. «AI가 준비하고 있어요».
     coverS.textContent = booting && !stood ? HUB_COPY.coverBoot : it && RUN.codeWait.has(it.key) ? HUB_COPY.coverCodeS : it && it.askVia ? HUB_COPY.coverAskViaS : HUB_COPY.coverS;
@@ -3498,6 +3514,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       }
       for (const id of r.canceledAsks ?? []) askGone.add(id);
       if (r.sessionId !== handSid && r.created !== true) resetHelper(r.sessionId, handAt);
+      //  (#6584) 도우미가 뜨고 절차를 읽는 동안 앱의 첫 화면을 먼저 연다 — 사람은 기다리지 않고 로그인할 수 있다.
+      const page = curItem() === it ? helperFirstPage(it, allTiles().find((x) => x.key === (it.via?.tileKey ?? it.key))) : null;
+      if (page) { try { if (drive!.prime?.(r.sessionId, page, handAt)) { primedFor = it.key; primedPage = page; } } catch (e) { console.warn('[connect-hub] 첫 화면을 미리 열지 못했다', e); } }
       //  세션이 바뀌었으면(멈춘 세션 대신 새로 열었다) 창의 대화 · 브라우저를 새 세션으로 다시 세운다.
       const moved = !!RUN.sessionId && RUN.sessionId !== r.sessionId;
       const fresh = !RUN.sessionId;   // (#5999) «바로 연결» 칸 뒤의 첫 AI 칸 — 세션이 이제 처음 생겼다(허용 화면을 걷고 세션 화면을 세운다)
@@ -3677,6 +3696,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     closeStep(c, 'skipped');
     if (RUN.approvalCheck?.item === c) { RUN.approvalCheck = null; RUN.done.delete(c.key); }
     if (RUN.direct && RUN.direct.key === c.key) RUN.direct = null;
+    //  (#6921) 앱을 건너뛰면 그 앱의 «직접 사용» 허용도 묻지 않는다.
+    for (const k of directUseSkips(RUN.plan, c)) if (!RUN.done.has(k)) RUN.skipped.add(k);
     //  (#5999) 로그인을 건너뛰면 그 AI 로 이을 앱만 함께 남긴다 — 나머지는 계속 간다.
     if (c.kind === 'login') {
       for (const k of loginSkips(RUN.plan, c)) if (!RUN.done.has(k)) { RUN.skipped.add(k); RUN.later.add(k); }
@@ -4166,7 +4187,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
 
   /* ── (#6584) 팀 랜딩 온보딩 — lvly.io/team 으로 가입한 워크스페이스의 처음 설정 ── */
   /**
-   * 그 차례에서 AI 로그인은 하나면 된다 — 하나가 끝나면 남은 로그인 칸을 건너뛰고, 전부 건너뛰었으면(구독이 없다) AI 팀원 칸을 건너뛰고 까닭을 알린다.
+   * 그 차례에서 AI 로그인은 하나면 된다 — 하나가 끝나면 남은 로그인 칸을 건너뛰고, 전부 건너뛰었으면(구독이 없다) AI 팀원 칸을 건너뛴다(까닭은 왼쪽 리브 칸에 선다).
    *  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 아무것도 하지 않는다 — 판정은 hub-model.ts teamLandingSkips.
    */
   function syncTeamLanding(): void {
@@ -4174,7 +4195,6 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const r = teamLandingSkips(RUN.plan, RUN.done, RUN.skipped, teamRedo);
     if (!r.skip.length) return;
     for (const k of r.skip) RUN.skipped.add(k);
-    if (r.blocked) toast(HUB_COPY.teamNoAi);
   }
   /**
    * 처음 설정으로 열린 가져오기 창에서 한 번 — 서버가 «이 워크스페이스는 팀 랜딩 온보딩 대상이고 이 사람이 돌 수 있다» 고 답하면

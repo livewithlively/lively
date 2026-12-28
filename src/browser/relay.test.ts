@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 import type { AddressInfo } from "node:net";
 import express from "express";
-import { BrowserRelay, BrowserRelayError, MAX_HOSTS_PER_KEY, MAX_PENDING_PER_KEY, MAX_PINS_PER_KEY, NO_HOST_MESSAGE, RECENT_GONE_MS, cleanComputer, relayKey, type BrowserCmd, type ComputerReport } from "./relay.js";
+import { BrowserRelay, BrowserRelayError, MAX_HOSTS_PER_KEY, MAX_PENDING_PER_KEY, MAX_PINS_PER_KEY, NO_HOST_MESSAGE, RECENT_GONE_MS, RESUME_GRACE_MS, cleanComputer, relayKey, type BrowserCmd, type ComputerReport } from "./relay.js";
 import { registerBrowserRoutes, hostCredentialPresent } from "./routes.js";
 import { browserMcpContent } from "../capabilities/browser.js";
 import type { LivelyUser } from "../context.js";
@@ -1076,4 +1076,79 @@ test("H13 만진 시각은 뒤로 가지 않는다 — 더 옛 시각을 다시 
   relay.setState(K, book.id, { active_at: t - 900 });   // 옛 값이 늦게 닿았다
   assert.equal(relay.hostsFor(K).find((h) => h.computer === BOOK.id)?.active_at, t, "만진 시각이 뒤로 갔다");
   assert.equal(relay.pick(K, S1)?.computer, BOOK.id);
+});
+
+// ── RS. 스트림이 끊겼다 이어져도 기다리던 명령을 잃지 않는다(#6584) ──────────────────────────────
+//  2026-12-28 QA 실측: 앞단이 응답 하나를 120초로 묶어 스트림이 2분마다 끊겼고, 그때마다 기다리던 로그인 넘김이 실패하고 다시 붙는 1초 사이의
+//   누르기가 «데스크톱 앱이 없습니다» 로 실패했다.
+//   RS1 ★ 이어받을 줄 아는 화면이 끊겼다 같은 id 로 붙으면 그 명령이 다시 밀리고(같은 id · 남은 시간) 답이 호출을 푼다
+//   RS2 ★ 끊긴 동안 POST 로 온 답도 받는다
+//   RS3   이어받을 줄 모르는 옛 화면은 종전대로 곧바로 실패한다(E7)
+//   RS4 ★ 화면이 하나도 없어도 방금 끊긴 것이면 다시 붙기를 기다렸다 보낸다 · 오래됐으면 곧바로 no_host
+//   RS5   화면 id 가 바뀌어 붙으면(페이지를 다시 실었다) 넘겨받지 않고 유예 뒤 disconnected
+const PC: ComputerReport = { id: "pc-aaaaaaaa", name: "맥북" };
+function resumable(relay: BrowserRelay, id: string, resume = true) {
+  const pushed: BrowserCmd[] = [];
+  const detach = relay.attach({ id, key: K, push: (_e, d) => { pushed.push(d as BrowserCmd); return true; }, end: () => { /* noop */ }, info: { resume, computer: PC } });
+  return { pushed, detach };
+}
+test("RS1 ★ 끊겼다 같은 화면으로 이어지면 명령이 살아 있다", async () => {
+  const relay = new BrowserRelay();
+  const a = resumable(relay, "host-rs-0001");
+  const p = relay.call(K, { op: "handoff", session: "s1" }, 60_000);
+  await tick();
+  a.detach();
+  assert.equal(relay.pendingCount(), 1, "★ 줄이 끊기자마자 명령을 버렸다");
+  const b = resumable(relay, "host-rs-0001");
+  assert.equal(b.pushed.length, 1, "★ 다시 붙은 화면에 명령을 다시 밀지 않았다");
+  assert.equal(b.pushed[0]!.id, a.pushed[0]!.id, "★ 다른 id 로 밀었다 — 화면이 거르지 못해 두 번 한다");
+  assert.ok(b.pushed[0]!.ttl_ms <= 60_000);
+  assert.equal(relay.reply(K, "host-rs-0001", { id: a.pushed[0]!.id, ok: true, result: { done: true } }), true);
+  assert.deepEqual(await p, { done: true });
+});
+test("RS2 ★ 끊긴 동안 온 답도 받는다", async () => {
+  const relay = new BrowserRelay();
+  const a = resumable(relay, "host-rs-0002");
+  const p = relay.call(K, { op: "act", session: "s1" }, 60_000);
+  await tick();
+  a.detach();
+  assert.equal(relay.reply(K, "host-rs-0002", { id: a.pushed[0]!.id, ok: true, result: 1 }), true);
+  assert.equal(await p, 1);
+  assert.equal(relay.pendingCount(), 0);
+});
+test("RS3 옛 화면은 종전대로 곧바로 실패한다", async () => {
+  const relay = new BrowserRelay();
+  const a = resumable(relay, "host-rs-0003", false);
+  const p = relay.call(K, { op: "act", session: "s1" }, 60_000);
+  await tick();
+  a.detach();
+  await assert.rejects(p, isCode("disconnected"));
+});
+test("RS4 ★ 방금 끊긴 화면이면 다시 붙기를 기다렸다 보낸다 · 오래됐으면 곧바로 no_host", async () => {
+  let now = 1_000_000;
+  const relay = new BrowserRelay({ now: () => now });
+  resumable(relay, "host-rs-0004").detach();
+  const p = relay.call(K, { op: "act", session: "s1" }, 60_000);
+  await tick();
+  const b = resumable(relay, "host-rs-0004");
+  for (let i = 0; i < 50 && !b.pushed.length; i++) await tick();
+  assert.equal(b.pushed.length, 1, "★ 다시 붙은 화면으로 보내지 않았다");
+  relay.reply(K, "host-rs-0004", { id: b.pushed[0]!.id, ok: true, result: 7 });
+  assert.equal(await p, 7);
+  b.detach();
+  now += RECENT_GONE_MS + 1;
+  await assert.rejects(relay.call(K, { op: "act", session: "s1" }, 60_000), isCode("no_host"));
+});
+test("RS5 페이지를 다시 실은 화면(새 id)은 넘겨받지 않는다 — 유예 뒤 disconnected", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const relay = new BrowserRelay();
+  const a = resumable(relay, "host-rs-0005");
+  const p = relay.call(K, { op: "act", session: "s1" }, 60_000);
+  p.catch(() => { /* 아래에서 본다 */ });
+  await tick();
+  a.detach();
+  const b = resumable(relay, "host-rs-0006");
+  assert.equal(b.pushed.length, 0, "새로 실린 화면에 앞 화면의 명령을 밀었다");
+  t.mock.timers.tick(RESUME_GRACE_MS);
+  await assert.rejects(p, isCode("disconnected"));
 });

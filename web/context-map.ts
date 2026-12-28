@@ -245,8 +245,10 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
     const next: RunFilter = root.getAttribute('data-f') === f ? 'all' : f;
     applyF(next); panel.setFilter(next);
   };
-  mcCollect.addEventListener('click', pick('c'));
-  mcDistill.addEventListener('click', pick('d'));
+  //  휴대폰은 한 번 누르면 그 작업의 설정으로 간다(#6920). 기록을 거르는 단추는 아래 패널에 따로 있다.
+  const tap = (f: 'c' | 'd', href: string) => (): void => { if (matchMedia('(max-width: 640px)').matches) location.hash = href; else pick(f)(); };
+  mcCollect.addEventListener('click', tap('c', mcCollectHref));
+  mcDistill.addEventListener('click', tap('d', mcDistillHref));
   //  #5147(원준 2026-10-29) — 한 번 누르면 아래 기록을 거르고(그대로), **두 번 빠르게 누르면 그 기계의 설정 탭**으로 간다.
   //   두 번 누르는 동안 click 도 두 번 와서 거름이 켜졌다 꺼지지만, 곧바로 화면을 떠나므로 그대로 둔다.
   //   (한 번 누름을 늦춰 두 번 누름과 가르면 한 번 누름이 그만큼 굼떠진다 — 자주 쓰는 쪽을 늦추지 않는다.)
@@ -263,7 +265,9 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
 
   root.append(
     el('p', { class: 'cxm-cap' }, el('b', { text: '자료 처리 순서' }),
-      el('span', { text: '자료가 지식으로 정리되어 AI에게 전달되는 순서입니다. 흰 카드는 저장되는 곳이고, 어두운 칸은 자동으로 하는 작업입니다. 선이 움직이면 그 작업이 실행 중입니다. 작업을 누르면 아래에 기록이 나오고, 두 번 누르면 설정이 열립니다.' })),
+      el('span', { text: '자료가 지식으로 정리되어 AI에게 전달되는 순서입니다.' }),
+      //  휴대폰에는 두 번 누르기가 없고 작업 칸도 어둡지 않다 — 이 설명은 컴퓨터에서만 보인다(#6920).
+      el('span', { class: 'cxm-cap-more', text: '흰 카드는 저장되는 곳이고, 어두운 칸은 자동으로 하는 작업입니다. 선이 움직이면 그 작업이 실행 중입니다. 작업을 누르면 아래에 기록이 나오고, 두 번 누르면 설정이 열립니다.' })),
     lane,
     panel.root);
   box.replaceChildren(root);

@@ -85,6 +85,12 @@ export function sessFilterPicks(ui: SessPickUi & { shown: number }, o: {
   machineCount?: number;
   repaint: () => void;
 }): Array<HTMLElement | null> {
+  //  휴대폰(#6920) — 아무것도 고르지 않은 칸은 «기간» «사람» 두 글자로 줄여, 상태 칩까지 한 줄에 선다. 고르면 그 값이 보인다.
+  //   넓은 창에서는 껍데기를 스타일이 걷는다(91-controls.css). 그릴 때 폭을 재면, 틀이 아직 좁을 때 그린 컴퓨터 화면에 두 글자가 남는다.
+  const pick = (sel: HTMLSelectElement, name: string): HTMLElement => {
+    const now = sel.selectedOptions[0]?.textContent || name;
+    return el('span', { class: 'v2-sa-pickw' + (sel.selectedIndex > 0 ? ' set' : '') }, el('span', { class: 't', 'aria-hidden': 'true', text: sel.selectedIndex > 0 ? now : name }), svgI(IC_CHEV, 'v2-sa-ic sm'), sel);
+  };
   const period = el('select', { class: 'v2-sa-pick', 'aria-label': '기간', 'data-pick': 'period',
     onchange: (e: Event) => { ui.period = (e.target as HTMLSelectElement).value as PastPeriod; ui.shown = SESS_TABLE_PAGE; o.repaint(); } },
     ...PAST_PERIODS.map((p) => el('option', { value: p.key, text: p.label }))) as HTMLSelectElement;
@@ -111,7 +117,7 @@ export function sessFilterPicks(ui: SessPickUi & { shown: number }, o: {
       title: on ? '사람이 연 세션으로 돌아갑니다' : '세션 안의 AI나 예약 작업이 연 세션만 봅니다',
       onclick: () => { ui.machine = !on; ui.shown = SESS_TABLE_PAGE; o.repaint(); } }, el('span', { text: `AI가 연 세션 ${o.machineCount || 0}` }));
   })();
-  return [period, who, chip('waiting', '확인 필요', 'warn'), chip('busy', '작업 중', 'blue'), machine];
+  return [pick(period, '기간'), pick(who, '사람'), chip('waiting', '확인 필요', 'warn'), chip('busy', '작업 중', 'blue'), machine];
 }
 
 export interface SessTableOpts<T extends SessTableItem> {
@@ -160,7 +166,7 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
   //   ⚠ 묶는 기준은 **건드리지 않는다** — 묶음의 순서·구성은 그대로 두고 묶음 안 줄만 다시 센다.
   const hc = (key: SessSortKey, label: string): HTMLElement => {
     const on = ui.sort && ui.sort.key === key ? ui.sort : null;
-    return el('button', { class: 'hc' + (on ? ' on' : ''), type: 'button',
+    return el('button', { class: `hc hc-${key}` + (on ? ' on' : ''), type: 'button',
       'aria-sort': on ? (on.dir === 'asc' ? 'ascending' : 'descending') : 'none',
       title: on ? (on.dir === 'asc' ? `${label} 오름차순. 다시 누르면 내림차순` : `${label} 내림차순. 다시 누르면 기본 순서로`) : `${label} 순으로 묶음 안 줄을 정렬합니다`,
       onclick: () => { ui.sort = nextSessSort(ui.sort, key); ui.shown = SESS_TABLE_PAGE; o.repaint(); } },

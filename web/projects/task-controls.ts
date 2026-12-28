@@ -163,7 +163,7 @@ function pjvPriorityControl(t, apply) {
   const m = t.priority ? PJV_PRIORITY[t.priority] : null;
   const btn = el('button', { class: 'pjv-cell-btn' + (m ? '' : ' empty'), type: 'button', title: '우선순위' });
   btn.append(m
-    ? el('span', { class: 'pjv-flag ' + m.cls }, el('span', { class: 'pjv-flag-glyph', text: '⚑' }), el('span', { class: 'pjv-flag-label', text: m.label }))
+    ? el('span', { class: 'pjv-flag ' + m.cls }, el('span', { class: 'pjv-flag-glyph', glyph: '⚑' }), el('span', { class: 'pjv-flag-label', text: m.label }))
     : pjvIcon('priority'));
   btn.onclick = (e) => {
     e.stopPropagation();
@@ -173,7 +173,7 @@ function pjvPriorityControl(t, apply) {
       const pm = PJV_PRIORITY[key];
       const sel = t.priority === key;
       const item = el('button', { class: 'pjv-menu-item' + (sel ? ' sel' : ''), type: 'button' },
-        el('span', { class: 'pjv-flag ' + pm.cls }, el('span', { class: 'pjv-flag-glyph', text: '⚑' })),
+        el('span', { class: 'pjv-flag ' + pm.cls }, el('span', { class: 'pjv-flag-glyph', glyph: '⚑' })),
         el('span', { text: pm.label }));
       item.onclick = () => { close(); if (!sel) apply({ priority: key }); };
       menu.append(item);

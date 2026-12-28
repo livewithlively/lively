@@ -221,6 +221,7 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
         acts(o.shareBase && st.cwd ? sbtn('이 폴더 공유 링크', 'link', () => shareLink(st.cwd, true)) : null));
       hubCtx(side, name, '지금 폴더', () => [o.shareBase && st.cwd ? { label: '링크 복사', icon: 'link', run: () => shareLink(st.cwd, true) } : null, copyRow('경로 복사', st.cwd || '/')]);
     }
+    side.classList.toggle('now', !st.selected.length);
     side.replaceChildren(...kids.filter(Boolean));
     if (starter) starter();
   };

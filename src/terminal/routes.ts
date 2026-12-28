@@ -508,7 +508,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   const loginSeat = (req: express.Request): Promise<string | null> => loginSeatOf(userOf(req));
   const loginHarnessOf = (req: express.Request): AiLoginHarness => {
     const h = String(((req.body ?? {}) as Record<string, unknown>).harness ?? (req.query.harness ?? "")).trim();
-    if (!isAiLoginHarness(h)) throw new HttpError(400, "이 AI 는 화면에서 바로 로그인할 수 없습니다 — 터미널 안내를 따라 주세요.");
+    if (!isAiLoginHarness(h)) throw new HttpError(400, "이 AI는 이 화면에서 로그인할 수 없습니다. 터미널에서 로그인하세요.");
     return h;
   };
   // ── #4067 — 로그인을 CP 판으로(세션 컨테이너 없이) ─────────────────────────────────────────────
@@ -651,7 +651,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   //  ⚠ 응답에 자격 값을 싣지 않는다. 러너 로그에도 없다(표식으로 바뀌어 있다).
   const headlessHarnessOf = (req: express.Request): HeadlessLoginHarness => {
     const h = String(((req.body ?? {}) as Record<string, unknown>).harness ?? (req.query.harness ?? "")).trim();
-    if (!isHeadlessLoginHarness(h)) throw new HttpError(400, "이 AI 는 사람 없이 도는 작업의 자격을 화면에서 연결할 수 없습니다(claude·codex 만).");
+    if (!isHeadlessLoginHarness(h)) throw new HttpError(400, "자동 작업에 쓸 AI 계정은 Claude와 ChatGPT만 연결할 수 있습니다.");
     return h;
   };
   //  본문은 headless-login-service.ts 한 벌이다 — AI 도구(me_headless_login)가 같은 함수를 부른다(#5965).

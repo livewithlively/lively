@@ -94,6 +94,7 @@ export function registerBrowserRoutes(
         end: () => { closed = true; try { res.end(); } catch { /* 이미 닫혔다 */ } },
         info: {
           app: clip(req.query.app, 40) || undefined, platform: clip(req.query.platform, 20) || undefined,
+          resume: req.query.resume === "1",   // (#6584) 끊겼다 이어지면 기다리던 명령을 이어받는다
           //  (#6211) 이 화면이 도는 컴퓨터 — 처음부터 알아야 다시 실린 화면이 그 세션이 고른 컴퓨터로 곧바로 이어진다(모양은 relay 가 거른다).
           computer: req.query.computer ? {
             id: clip(req.query.computer, 80), name: clip(req.query.cname, 120) || undefined,

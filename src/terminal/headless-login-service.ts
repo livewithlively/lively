@@ -70,7 +70,7 @@ export async function headlessLoginStart(u: LivelyUser, h: HeadlessLoginHarness,
   if (await loginJobStartFor(u, "headless", h, o.restart === true)) return { ok: true };
   //  저장할 수 없는 배포면 **시작하지 않는다** — 사람이 브라우저에서 승인까지 한 뒤에 «저장 못 함» 을 보면 헛수고다.
   const { secretsEnabled } = await import("../org/credentials/secret-box.js");
-  if (!secretsEnabled()) throw new HttpError(400, "이 서버에는 자격을 암호화해 둘 키가 없어 연결할 수 없습니다 — 관리자에게 CONNECTOR_SECRET_KEY 설정을 요청해 주세요.");
+  if (!secretsEnabled()) throw new HttpError(400, "서버에 암호화 키가 없어 로그인 정보를 저장할 수 없습니다. 관리자에게 CONNECTOR_SECRET_KEY 설정을 요청하세요.");
   //  (#4970) 대화형 로그인과 같은 틈 — 격리 박스에서 계정이 아직 없거나 만드는 중이면 그 사람 자리가 아니라 공용 자리로 갔다.
   await awaitMemberSeat(seatDepsOf(u));
   const seat = await loginSeatOf(u);

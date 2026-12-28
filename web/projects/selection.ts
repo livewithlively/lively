@@ -494,7 +494,7 @@ function pjvBulkPriority(anchor) {
   for (const key of PJV_PRIORITY_ORDER) {
     const pm = PJV_PRIORITY[key];
     const item = el('button', { class: 'pjv-menu-item', type: 'button' },
-      el('span', { class: 'pjv-flag ' + pm.cls }, el('span', { class: 'pjv-flag-glyph', text: '⚑' })), el('span', { text: pm.label }));
+      el('span', { class: 'pjv-flag ' + pm.cls }, el('span', { class: 'pjv-flag-glyph', glyph: '⚑' })), el('span', { text: pm.label }));
     item.onclick = () => { close(); pjvBulkApply((id) => api(pjvSelPatchUrl(id), { method: 'POST', body: JSON.stringify({ priority: key }) }), '우선순위 적용됨'); };
     menu.append(item);
   }

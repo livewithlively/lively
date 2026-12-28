@@ -80,9 +80,13 @@ export async function renderDeliver(host: HTMLElement, first: DeliverPage): Prom
 
   const nav = el('nav', { class: 'dlv-nav', 'aria-label': 'AI 주입기 설정' });
   const panel = el('div', { class: 'dlv-panel' });
-  replaceKids(host, el('div', { class: 'dlv' }, nav, panel));
+  //  휴대폰에서는 목차가 세 줄로 갈라져 저마다 옆으로 밀렸다 — 접어 두고 지금 화면의 이름을 단 단추로 연다(#6920, 모양은 전체 설정과 같은 .admin-pick).
+  const pick = el('button', { class: 'admin-pick', type: 'button', 'aria-expanded': 'false', onclick: () => fold(!nav.classList.contains('open')) });
+  const fold = (open: boolean): void => { nav.classList.toggle('open', open); pick.setAttribute('aria-expanded', String(open)); };
+  replaceKids(host, el('div', { class: 'dlv' }, pick, nav, panel));
 
   function paintNav() {
+    pick.textContent = GROUPS.flatMap((g) => g.items).find((i) => i.key === cur)?.label || 'AI 주입기 설정';
     replaceKids(nav, ...GROUPS.filter((g) => (!g.admin || isAdmin) && (!g.runtime || isRuntime)).map((g) => el('div', { class: 'dlv-nav-g' },
       el('div', { class: 'dlv-nav-h', text: g.label }),
       ...g.items.filter(visible).map((i) => {
@@ -101,6 +105,7 @@ export async function renderDeliver(host: HTMLElement, first: DeliverPage): Prom
         a.addEventListener('click', (e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;   // 새 탭으로 열기는 브라우저에 맡긴다
           e.preventDefault();
+          fold(false);
           go(i.key);
         });
         return a;

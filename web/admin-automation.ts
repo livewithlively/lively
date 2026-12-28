@@ -260,7 +260,7 @@ function openCron(job: any, ctx: CronCtx): void {
         row('이름', null, input(c.label, (v) => box.set({ label: v }), { placeholder: '예: 아침 보고 만들기', max: 200 })),
         row('아이디', { help: isNew ? '영어 소문자와 숫자로 적습니다. 만든 뒤에는 바꿀 수 없습니다.' : null }, isNew ? input(c.id, (v) => box.set({ id: v }), { placeholder: '비우면 자동으로 정함', max: 64 }) : mono(j.id))),
       group('할 일', null,
-        row('종류', null, select(kinds, c.action, (v) => { box.set({ action: v, params: v === j?.action ? formOf().params : firsts(v) }); draw(); }, { width: 280 })),
+        row('종류', null, select(kinds, c.action, (v) => { box.set({ action: v, params: v === j?.action ? formOf().params : firsts(v) }); draw(); }, { width: 260 })),
         made ? null : allParams(c.action).map(field)),
       made ? null : group('실행 시각', null,
         row('방법', null, segment([['cx', '정해진 시각'], ['iv', '간격마다']], c.how, (v) => {

@@ -187,7 +187,8 @@ export function startInlineAiLogin(
     } catch (e) {
       //  [다시 시도] 로 그만둔 요청이 늦게 거절됐다 — 새로 띄운 카드에 옛 실패를 적지 않는다.
       if (!alive()) return;
-      view.failed(`여기서 바로 시작하지 못했습니다. ${(e as Error)?.message || e}`);
+      const why = String((e as Error)?.message || e);
+      view.failed(/시작하지 못했습니다/.test(why) ? why : `여기서 바로 시작하지 못했습니다. ${why}`);   // 서버의 글이 이미 그렇게 말하면 되풀이하지 않는다
       //  헤드리스(#4051)는 시작이 실패하면 조회하지 않는다 — 띄운 것이 없으니 조회는 «시작 중»·«늦네요» 로 방금 보인
       //   구체적 사유(암호화 키 없음 · tmux 없음 · 중계 실패)를 덮을 뿐이다. [다시 시도]가 새로 띄운다.
       if (purpose === 'headless') { stopped = true; return; }

@@ -163,8 +163,10 @@ function git(args, cwd) {
   return { ok: r.status === 0, out: (r.stdout || "").trim(), err: (r.stderr || "").trim() };
 }
 function isRepo(p) { return !!p && git(["rev-parse", "--git-dir"], p).ok; }
+// 만든 등록은 잠가 둔다(#6973). 까닭과 규칙은 kit/cli/repo-worktree-core.mjs 의 LOCK · provablyGone 과 같다(이 파일은 단독 배포라 인라인).
+const LOCK = "lively: 다른 세션이 쓰는 작업 폴더일 수 있어 잠가 두었습니다. 지우려면 먼저 git worktree unlock <폴더> 를 실행하세요.";
 // 표적 스테일 등록 정리(#3678) — 목표 경로의 등록 · 목표 브랜치를 쥔 등록 중 «경로 없음 + 부모 있음»(정말 지워진 것)만
-//  `worktree remove --force`. kit/cli/repo-worktree-core.mjs clearStaleRegistrations 와 같은 규칙(이 파일은 단독 배포라 인라인).
+//  `worktree remove --force`. 우리가 잠근 것이면 한 번 더 준다. 사람이 잠근 것은 git 이 거절하는 대로 둔다.
 function clearStaleRegistrations(rpath, wtPath, br) {
   const l = git(["worktree", "list", "--porcelain"], rpath);
   if (!l.ok) return;
@@ -174,6 +176,8 @@ function clearStaleRegistrations(rpath, wtPath, br) {
     if (line.startsWith("worktree ")) { cur = { path: line.slice("worktree ".length), branch: null }; regs.push(cur); }
     else if (cur && line.startsWith("branch refs/heads/")) cur.branch = line.slice("branch refs/heads/".length);
   }
+  const disk = (p) => { try { return fs.statSync(p).dev; } catch { return null; } };
+  const unsure = (p) => process.platform === "linux" && disk(path.dirname(p)) === disk("/") && disk(rpath) !== disk("/");   // 남의 자리가 빈 폴더로 보이는 것일 수 있다
   const gone = (p) => !fs.existsSync(p) && fs.existsSync(path.dirname(p));
   // 경로 정규화(비교용) — 있으면 realpath, 없으면 가장 가까운 있는 조상을 realpath 하고 나머지를 붙인다(코어 normPath 동형 —
   //  git 은 등록 경로를 realpath 로 저장하므로 macOS /var↔/private/var 표기가 갈리면 내 목표 경로의 등록을 못 알아본다).
@@ -188,8 +192,9 @@ function clearStaleRegistrations(rpath, wtPath, br) {
     return path.resolve(p);
   };
   for (const w of regs) {
-    if (!(real(w.path) === real(wtPath) || (br && w.branch === br)) || !gone(w.path)) continue;
-    git(["worktree", "remove", "--force", w.path], rpath);   // locked 등록은 git 이 스스로 거부한다(-f 두 번 필요) — 그대로 둔다
+    const mine = real(w.path) === real(wtPath);
+    if (!(mine || (br && w.branch === br)) || !gone(w.path) || (!mine && unsure(w.path))) continue;
+    if (/\blively: /.test(git(["worktree", "remove", "--force", w.path], rpath).err)) git(["worktree", "remove", "--force", "--force", w.path], rpath);
   }
 }
 // 재사용 레포를 현재 브랜치 upstream 으로 fast-forward(best-effort·비파괴): dirty·무upstream·갈라짐·오프라인이면 skip.
@@ -296,6 +301,7 @@ for (const spec of repoSpecs) {
         continue;
       }
     } else log(`worktree 이미 있음: ${wtPath}`);
+    git(["worktree", "lock", "--reason", LOCK, wtPath], rpath);
     // worktree 는 projDir 하위 → cwd 기준 자동 접근(add-dir 불필요).
     usedRepos.push({ name: spec.name || path.basename(rpath), path: rpath, worktree: true, branch: br });
   } else {

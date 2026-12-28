@@ -18,11 +18,13 @@
 import {
   TOKEN_KEY, api, apiUrl, authDownload, authUploadProgress, buildFilePreview, fileLinkHash, loadPeopleAvatars, personDisplayName, personFace, state,
 } from '@lively/shell';
-import { busy, confirmDialog, el, errorNote, presetSvcKey, relTime, renderMarkdown, safeHref, svcLogo, toast } from '@lively/ui';
+import { busy, confirmDialog, el, errorNote, icon, presetSvcKey, relTime, renderMarkdown, safeHref, showCtxMenu, svcLogo, toast } from '@lively/ui';
 import {
   type SrcSel, type SourcesSidePlan, type PlanNode, type PlanUploader, SRC_GROUP_SELS, sysLabel, kindLabel, isChatSys,
   planSourcesSide, normalizeSel, sideSel, showsUploaderFilter, crumbOf, emptyTextOf, originOf, placeLine, rowGroup, trashDoorOf, projectFileOf,
 } from './plan.js';   // #4233 들어온 길 규칙(순수)
+
+type CtxRow = Parameters<typeof showCtxMenu>[2][number];
 
 // ── 자료 한 건(목록용 얕은 행) ─────────────────────────────────────────────
 export interface SrcRow {
@@ -463,16 +465,17 @@ function listHead(sel: SrcSel): HTMLElement {
   if (sel.author && !treeCache) void loadSide().then(() => { if (document.contains(crumb)) crumb.replaceChildren(...crumbParts(sel)); });
   const input = sourcesFindInput(() => { /* the list always keeps its search field */ });
   input.classList.add('v2-srl-search');
-  const group = el('select', { class: 'v2-src-who', 'aria-label': '자료 구분', onchange: () => {
-    if (group.value === '_current') return;
-    location.hash = sourcesHref({ q: sel.q, sort: sel.sort, linked: sel.linked, group: group.value ? group.value as SrcSel['group'] : undefined });
-  } }, ...[...(sel.system ? [['_current', sel.container || sysLabel(sel.system)]] : []), ['', '모든 자료'], ['uploaded', '올린 자료'], ['collected', '수집한 자료'], ['made', '라이블리에서 만든 자료'], ['made_ai', 'AI가 만든 파일'], ['made_note', '직접 적은 글']].map(([value, text]) => el('option', { value, text }))) as HTMLSelectElement;
-  group.value = sel.system ? '_current' : sel.group || '';
-  const sort = el('select', { class: 'v2-src-who', 'aria-label': '자료 정렬', onchange: () => {
-    location.hash = sourcesHref({ ...sel, sort: sort.value ? sort.value as SrcSel['sort'] : undefined });
-  } }, ...[...(sel.q ? [['', '관련도순']] : []), ['newest', '최신순'], ['oldest', '오래된순'], ['title', '이름순']].map(([value, text]) => el('option', { value, text }))) as HTMLSelectElement;
-  sort.value = sel.sort || (sel.q ? '' : 'newest');
-  const mobileTools = el('div', { class: 'v2-src-phone-tools' }, input, el('div', { class: 'v2-src-phone-filters' }, group, sort));
+  //  폰의 머리는 두 줄이다(#6920): 제목이 곧 갈래를 고르는 단추, 오른쪽 끝에 거르기 단추 하나, 그 아래 찾는 칸.
+  //   종전에는 제목 · 올린 사람 · 지식 · 찾기 · 갈래 · 정렬이 네 줄로 서서 첫 자료가 화면 가운데로 밀렸고 「모든 자료」가 두 번 적혔다.
+  const phoneTitle = el('button', { class: 'v2-src-title', type: 'button', 'aria-haspopup': 'menu', 'aria-label': `자료 갈래: ${phoneTitleOf(sel)}`,
+    onclick: () => { const r = phoneTitle.getBoundingClientRect(); showCtxMenu(r.left, r.bottom + 4, groupRows(sel), { title: '자료' }); } },
+  el('b', { text: phoneTitleOf(sel) }), icon('chevD', 'v2-ic'));
+  const filterOn = sel.linked === true || !!sel.author || (!!sel.sort && sel.sort !== 'newest');
+  const filter = el('button', { class: 'v2-src-filter' + (filterOn ? ' on' : ''), type: 'button', 'aria-haspopup': 'menu', 'aria-label': filterOn ? '정렬과 거르기(켜짐)' : '정렬과 거르기',
+    onclick: () => { const r = filter.getBoundingClientRect(); showCtxMenu(r.right - 200, r.bottom + 4, filterRows(sel), { title: '정렬과 거르기' }); } }, icon('sliders', 'v2-ic'));
+  if (phoneSources.matches && !treeCache) void loadSide();   // 갈래 메뉴의 앱 · 개수
+  const mobileTools = el('div', { class: 'v2-src-phone-tools' }, el('div', { class: 'v2-src-phone-top' }, phoneTitle, filter),
+    el('label', { class: 'v2-src-phone-find' }, icon('search', 'v2-ic'), input));
   return el('div', { class: 'v2-srl-head' }, el('div', { class: 'v2-srl-hd' },
     crumb,
     el('span', { class: 'sp' }),
@@ -480,6 +483,35 @@ function listHead(sel: SrcSel): HTMLElement {
     sel.linked === undefined
       ? el('a', { class: 'v2-src-chip', href: sourcesHref({ ...sel, linked: true }), text: '지식이 된 것만' })
       : el('a', { class: 'v2-src-chip on', href: sourcesHref({ ...sel, linked: undefined }), text: '지식이 된 것만' })), mobileTools);
+}
+
+/** 폰 머리의 제목: 지금 보는 갈래(찾는 중이어도 갈래 이름이다 — 찾는 말은 아래 칸이 보여 준다). */
+const phoneTitleOf = (sel: SrcSel): string => crumbOf({ ...sel, q: undefined, author: undefined }, (n) => n).last;
+const nHint = (n: number | undefined): string | undefined => (n ? n.toLocaleString('en-US') : undefined);
+/** 폰의 갈래 메뉴: 사이드바 나무와 같은 갈래 · 같은 차례. */
+function groupRows(sel: SrcSel): CtxRow[] {
+  const p = treeCache?.plan;
+  const keep = { q: sel.q, sort: sel.sort, linked: sel.linked };
+  const row = (label: string, to: SrcSel, n?: number): CtxRow => ({ label, hint: nHint(n), checked: selKey(sideSel(sel)) === selKey(to), run: () => { location.hash = sourcesHref({ ...keep, ...to }); } });
+  return [
+    row('모든 자료', {}, p?.total), row('올린 자료', { group: 'uploaded' }, p?.uploaded.n),
+    { sep: true, label: '' }, row('수집한 자료', { group: 'collected' }, p?.collected.n),
+    ...(p?.collected.apps || []).map((a) => row(sysLabel(a.system), { system: a.system }, a.n)),
+    { sep: true, label: '' }, row('AI가 만든 파일', { group: 'made_ai' }, p?.made.ai), row('직접 적은 글', { group: 'made_note' }, p?.made.note),
+  ];
+}
+/** 폰의 정렬 · 거르기 메뉴. */
+function filterRows(sel: SrcSel): CtxRow[] {
+  const sorts: [SrcSel['sort'], string][] = [...(sel.q ? [[undefined, '관련도순'] as [undefined, string]] : []), ['newest', '최신순'], ['oldest', '오래된순'], ['title', '이름순']];
+  const cur = sel.sort || (sel.q ? undefined : 'newest');
+  const people = showsUploaderFilter(sel) && treeCache ? treeCache.plan.uploaded.people : [];
+  const who = (label: string, author: string | undefined, n?: number): CtxRow => ({ label, hint: nHint(n), checked: (sel.author || undefined) === author, run: () => { location.hash = sourcesHref({ ...sel, author }); } });
+  return [
+    ...sorts.map(([k, label]) => ({ label, checked: cur === k, run: () => { location.hash = sourcesHref({ ...sel, sort: k }); } })),
+    { sep: true, label: '' },
+    { label: '지식이 된 것만', checked: sel.linked === true, run: () => { location.hash = sourcesHref({ ...sel, linked: sel.linked ? undefined : true }); } },
+    ...(people.length ? [{ sep: true, label: '' }, { label: '올린 사람', hint: sel.author ? uploaderLabel(sel.author) : '모두', sub: [who('모두', undefined), ...people.map((u) => who(uploaderLabel(String(u.name), u.id), String(u.name), u.n))] }] : []),
+  ];
 }
 
 /** 「올린 사람」 거르개(#4233): 모든 자료 · 올린 자료에서만 선다. 칸의 수는 그 사람이 올린 자료 수(나무의 uploaders).
@@ -584,7 +616,7 @@ function metaOf(_sel: SrcSel, r: SrcRow): string {
     return [f.number ? '#' + f.number : '', st, who, when].filter(Boolean).join(' · ');
   }
   if (isChatSys(sys)) return [who, r.reply_n ? `답글 ${r.reply_n}` : '', when].filter(Boolean).join(' · ');
-  if (sys === 'authored') return [kindLabel(r.kind), when].filter(Boolean).join(' · ');
+  if (sys === 'authored') return when;   // 종류(전사록 · 회의록)는 원천 칸이 이미 말한다
   return [who, when].filter(Boolean).join(' · ');
 }
 
@@ -592,9 +624,9 @@ function metaOf(_sel: SrcSel, r: SrcRow): string {
 function originCell(r: SrcRow): HTMLElement {
   const o = originOf(r, (name, id) => uploaderLabel(name, id));
   const f = r.fields || {};
+  //  앱과 직접 적은 글은 줄 맨 앞에 이미 같은 그림이 서 있다 — 여기서는 글자만 적는다(#6920, 원준 «노션 로고도 있고 그 밑에 노션 로고랑 이름 써있고 중복되잖아»).
   const lead = o.kind === 'person' && o.id ? personFace(String(f.author_external_id || o.id), 'pava v2-srl-ava', String(f.author_name || ''))
-    : (o.kind === 'app' && appLogo(o.sys || '', 'v2-srl-sic v2-srl-logo'))
-      || el('span', { class: 'v2-srl-sic' }, treeIcon(o.kind === 'ai' ? 'spark' : o.kind === 'note' ? 'note' : o.kind === 'app' ? sysIconKey(o.sys || '') : 'up'));
+    : o.kind === 'person' || o.kind === 'ai' ? el('span', { class: 'v2-srl-sic' }, treeIcon(o.kind === 'ai' ? 'spark' : 'up')) : null;
   return el('span', { class: 'v2-srl-src ' + (o.kind === 'note' ? 'memo' : o.kind),   /* «note» 는 공통 안내 상자(파란 바탕)의 이름이라 이 줄만 파란 상자로 섰다(#6920) */ title: o.text }, lead, el('span', { class: 't', text: o.text }));
 }
 
@@ -614,7 +646,7 @@ function rowOf(r: SrcRow, sel: SrcSel): HTMLElement {
       el('b', { class: 't1' },
         el('span', { class: 'ttl', text: r.title || `자료 #${r.id}`, title: r.title || '' }),
         priv ? lockGlyph() : null),
-      el('s', { class: 't2', text: metaOf(sel, r) })),
+      el('s', { class: 't2' }, el('span', { class: 'o', text: originOf(r, (name, id) => uploaderLabel(name, id)).text }), metaOf(sel, r))),
     originCell(r),
     el('span', { class: 'tick' + (r.has_knowledge ? ' on' : ''), title: r.has_knowledge ? '이 자료로 지식이 만들어졌습니다' : null }));
 }
@@ -672,9 +704,7 @@ function fileCoords(s: any): { root: string; path: string } | null {
 function readSheet(s: any, sel: SrcSel): HTMLElement {
   const f: Record<string, any> = s.fields || {};
   const sys = String(s.external_system || 'authored');
-  const chan = String(f.container_name || '');
   const isFile = s.kind === 'local_file';
-  const isChat = sys === 'slack' || sys === 'discord';
   //  (#4007) 개인 루트 자동 잠금을 없앴으므로 root/share 추정을 하지 않는다 — 실제 잠금(visibility='members')만 본다.
   //   그 잠금은 이제 부서 구분 정책(org_source_vis_policy, EE)에서만 온다.
   const priv = s.visibility === 'members';
@@ -684,15 +714,13 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
   const grp = rowGroup(s);
   const who = grp === 'uploaded' ? (authorOf(s as SrcRow) ? uploaderLabel(authorOf(s as SrcRow), f.author_external_id) + ' 님이 올렸습니다' : '')
     : grp === 'collected' ? shortPerson(authorOf(s as SrcRow)) : '';
+  //  들어온 자리(#4233: 올린 곳 · 만든 곳 · 가져온 곳)가 맨 앞이다. 종류 배지 · 자리 이름은 따로 적지 않는다 — 배지 「슬랙」 아래 「가져온 곳: 슬랙」 이 또 서 있었다(#6920).
   const meta = el('div', { class: 'v2-src-dmeta' },
-    el('span', { class: 'v2-src-badge', text: kindLabel(s.kind) }),
-    ...(chan && !isFile ? [el('span', { class: 'mono', text: (isChat ? '#' : '') + chan })] : []),
-    ...(isFile && f.bytes ? [el('span', { class: 'mono', text: bytesText(f.bytes) })] : []),
+    el('span', { class: 'v2-srd-place' }, grp === 'collected' ? appLogo(sys, 'v2-srl-logo') : null, placeLine(s)),
+    ...(isFile && f.bytes ? [el('span', { text: bytesText(f.bytes) })] : []),
     ...(who ? [el('span', { text: who })] : []),
-    el('span', { class: 'mono', text: absLike(s.occurred_at || s.updated_at) }),
-    el('span', { class: 'vis' }, priv ? '지정된 사람만 봅니다' : '이 워크스페이스 사람 모두가 봅니다'));
-  //  들어온 자리 한 줄(#4233): 올린 곳 · 만든 곳 · 가져온 곳. 자리는 사이드바의 묶음이 아니라 이 자료의 사실이다.
-  const place = el('p', { class: 'v2-srd-place', text: placeLine(s) });
+    el('span', { text: absLike(s.occurred_at || s.updated_at) }),
+    el('span', { class: 'vis' }, priv ? '지정된 사람만 봅니다' : '모두 봅니다'));
 
   //  문 — 파일이면 내려받기(browse API — #/f 와 같은 문)와 폴더, 남의 시스템이면 그 시스템으로.
   const acts = el('div', { class: 'v2-src-dacts' });
@@ -716,8 +744,6 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
     acts.append(el('a', { class: 'btn btn-sm v2-src-primary', href: safeHref(String(s.external_url)) || '#',
       target: '_blank', rel: 'noopener' }, treeIcon('ext'), el('span', { text: sysLabel(sys) + '에서 열기' })));
   }
-  if (derived.length) acts.append(el('span', { class: 'v2-srd-kchip', text: `지식 ${derived.length}건이 여기서 나왔습니다` }));
-
   //  휴지통으로(#3778) — 어느 문으로 지우나는 trashDoorOf(plan.ts)가 정한다.
   const extId = String(s.external_id || '');
   const projFile = projectFileOf(extId);
@@ -748,7 +774,7 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
 
   const knBox = derived.length
     ? el('div', { class: 'v2-src-kn' },
-        el('span', { class: 'k', text: '여기서 나온 지식' }),
+        el('span', { class: 'k', text: '여기서 나온 지식' + (derived.length > 1 ? ` ${derived.length}` : '') }),
         el('div', { class: 'v' }, ...derived.map((d: any) =>
           el('a', { class: 'kl', href: '#/k/' + encodeURIComponent(d.name), text: d.title || d.name }))))
     : null;
@@ -784,7 +810,7 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
         el('p', { class: 'sub', text: [kindLabel(s.kind), String(f.ext || '').toUpperCase(), bytesText(f.bytes)].filter(Boolean).join(' · ') })));
     } else {
       bodyBox.classList.add('md-rendered');
-      bodyBox.append(renderMarkdown(body || '(본문 없음)'));
+      bodyBox.append(renderMarkdown(withoutTitle(body, String(s.title || '')) || '(본문 없음)'));
     }
   }
 
@@ -801,10 +827,9 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
   return el('div', { class: 'v2-srd-sheet' },
     el('h1', { class: 'v2-src-h1', text: s.title || `자료 #${s.id}` }),
     meta,
-    place,
     acts.childElementCount ? acts : null,
-    bodyBox,
     knBox,
+    bodyBox,
     ...thread);
 }
 
@@ -818,11 +843,17 @@ function refRow(r: any, tag: string, sel: SrcSel): HTMLElement {
     el('span', { class: 'sb', text: sub }));
 }
 
+/** 본문 첫 줄이 이 자료의 제목이면 뺀다 — 바로 위에 같은 제목이 이미 크게 서 있다(#6920). */
+function withoutTitle(body: string, title: string): string {
+  const m = /^\s*#{1,2}[ \t]+(.+?)[ \t]*(?:\r?\n|$)/.exec(body);
+  return m && title && m[1].trim() === title.trim() ? body.slice(m[0].length).replace(/^\s*\n/, '') : body;
+}
+
 /** 원문의 시각 — 목록은 상대시각(3분 전)이지만 원문은 «언제 있었던 일인지»가 사실이라 절대시각이다. */
 function absLike(v: string | null | undefined): string {
   if (!v) return '';
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return '';
   const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}. ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
