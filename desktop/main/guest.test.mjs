@@ -472,8 +472,9 @@ test("새 앱이 새 판을 가져왔으면 ★ 도는 것은 그대로 두고 �
   const next = { ...BODY, vmlinuz: Buffer.from("새 커널") }, s = server(next), a = await away(1), y = a.again({ release: release("2026.2-1", next), request: s }); await arrive(y); assert.equal(a.m.boots, 0); assert.equal(y.g.state().sessions, 1); await until(() => existsSync(join(a.x.dir, "files", "2026.2-1", "release.json"))); await settle(); assert.equal(a.m.vms.length, 1);
   a.m.sandboxes = 0; y.pass(601_000); await y.g.tick(); a.m.take(); await y.g.wake(); assert.match(a.m.log.find((l) => l[0] === "켬")[1], /2026\.2-1/);
 });
-test("앱과 실행기를 잇는 통로만 끊기면 다시 붙는다 · 가상 머신을 또 켜지 않는다", async () => {
-  const a = await away(1), y = a.again(); await arrive(y); a.m.take(); a.m.vms[0].to.stop(1); await until(() => y.g.state().state === "ready" && a.m.ops().includes("다시 붙음")); assert.deepEqual([a.m.boots, a.m.vms.length, y.g.state().sessions], [0, 1, 1]);
+test("앱과 실행기를 잇는 통로만 끊기면 다시 붙는다 ★ 꺼졌다고 말하지 않는다(서버가 그 안의 세션을 끝난 것으로 적는다) · 가상 머신까지 꺼졌으면 말하고 다시 켠다", async () => {
+  const a = await away(1), y = a.again(); await arrive(y); await until(() => y.reports.length); a.m.take(); a.m.vms[0].to.stop(1); await until(() => a.m.ops().includes("다시 붙음") && y.g.running() && !y.g.busy()); await settle(); assert.deepEqual([y.g.state().state, a.m.boots, a.m.vms.length, y.g.state().sessions, y.reports], ["ready", 0, 1, 1, ["ready"]]);
+  a.m.vms[0].stop(1); await until(() => a.m.boots === 1 && y.g.state().state === "ready"); assert.ok(y.reports.includes("idle"), y.reports.join());
 });
 test("켜 둘 수 없으면 떠나지 않는다 ★ 켜는 중이거나, 꺼져 있거나, 버티지 못하는 실행기다 · 그때 도는 작업이 있으면 바쁘다", async () => {
   const m = machine(), x = guestOn(m); await x.g.setAccount(KIM); assert.equal(x.g.leave(), false); let during; m.onBoot = () => { during = x.g.leave(); }; await x.g.enable(); assert.equal(during, false); assert.equal(x.g.state().state, "ready");

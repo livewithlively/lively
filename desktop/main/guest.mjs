@@ -280,11 +280,11 @@ export function createGuest(o) {
     if (!Object.values(settings.accounts).some((x) => x.node)) return false;   // 켠 적이 없는 컴퓨터다
     const child = run(runner, ["attach"], { cwd: dir, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
     const l = runnerLink(child, { onEvent: hear });
-    const hello = await l.host({ host: "hello" }, "hello", 5000).catch((e) => { left = /^timeout/.test(e.message); return null; });   // 붙을 곳은 있는데 답이 늦으면 다음에 다시 해 본다
+    const hello = await l.host({ host: "hello" }, "hello", 30_000).catch(() => null);   // 켜져 있는 것이 없으면 곧바로 끝난다. 있으면 넉넉히 기다린다. 업데이트 직후에는 백신이 새 파일을 살피느라 늦다
     if (!hello) { l.kill(); return false; }
     if (!readiness) await check();
     l.kill = () => { child.kill(); try { process.kill(hello.pid); } catch { /* 벌써 끝났다 */ } };
-    l.stays = true;
+    l.stays = l.attached = true;
     const { gateway, member, version } = hello.spec?.app ?? {}, key = gateway && member && accountKey(gateway, member), a = settings.accounts[key], spec = a && await haveRelease(files, version);
     const s = await l.call("status").catch((e) => { log(`다시 붙은 뒤 상태 확인: ${e.message}`); return null; });   // 바빠서 답이 늦은 것은 tick 이 가린다
     if (!spec || !a.node || !a.enabled || a.off || s?.configured === false || (account && account.key !== key)) { log("켜져 있던 가상 머신을 맡을 수 없어 끈다"); await stop(l); return false; }
@@ -362,7 +362,10 @@ export function createGuest(o) {
     const had = (lastStatus?.sandboxes ?? 0) > 0, was = phase;
     link = null; lastStatus = null; current = null; shares = new Map();
     if (was !== "running") return;
-    phase = "off"; fell(had);
+    phase = "off";
+    if (!l.attached) return fell(had);
+    //  앞의 앱이 켠 가상 머신과 잇는 통로만 끊겼을 수 있다. 다시 붙어 보고, 정말 꺼졌을 때만 꺼졌다고 알린다. 서버는 그 말을 들으면 그 안의 세션을 끝난 것으로 적는다.
+    starting = rejoin().catch(() => false).finally(() => { starting = null; }).then((ok) => ok || void fell(had));
   }
   function fell(had) {
     crashes = [...crashes.filter((t) => now() - t < 10 * 60_000), now()];
