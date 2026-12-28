@@ -38,8 +38,10 @@ export interface Use {
   used: number | null; limit: number | null; priced: boolean;
   /** 아무것도 고르지 않은 몫을 맡는 쪽(#6131). 계정 서버가 또렷이 말하지 않았으면 null — 적어 둔 값을 따른다. */
   base: By | null;
+  /** 그 몫을 라이블리 AI가 맡기 시작할 날(«2027-01-16»). 정해지지 않았거나 이미 맡고 있으면 null. */
+  from: string | null;
 }
-const NO: Use = { state: "none", reason: null, until: null, message: "이 워크스페이스는 라이블리 AI를 쓸 수 없습니다", used: null, limit: null, priced: false, base: null };
+const NO: Use = { state: "none", reason: null, until: null, message: "이 워크스페이스는 라이블리 AI를 쓸 수 없습니다", used: null, limit: null, priced: false, base: null, from: null };
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
@@ -47,11 +49,12 @@ const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ?
 export function useOf(r: { status: number; body: unknown } | null): Use {
   if (!r || r.status === 403 || r.status === 404) return NO;
   if (r.status !== 200) return { ...NO, state: "unknown", message: "라이블리 AI를 쓸 수 있는지 확인하지 못했습니다" };
-  const b = r.body as { distill?: unknown; distill_default?: unknown } | null, d = b?.distill as Record<string, unknown> | null | undefined;
+  const b = r.body as { distill?: unknown; distill_default?: unknown; distill_default_from?: unknown } | null, d = b?.distill as Record<string, unknown> | null | undefined;
   //  true · false 만 답이다. 칸이 없으면 옛 계정 서버이거나 그쪽 장부를 읽지 못한 것이다. «기본이 아니다» 로 읽으면 고객의 AI 계정으로 넘어간다.
   const base = b?.distill_default === true ? "lively" as const : b?.distill_default === false ? "account" as const : null;
-  if (!d || typeof d !== "object") return { ...NO, base };
-  const common = { used: num(d.used), limit: num(d.limit), priced: d.priced === true, base };
+  const day = b?.distill_default_from, from = base === "account" && typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+  if (!d || typeof d !== "object") return { ...NO, base, from };
+  const common = { used: num(d.used), limit: num(d.limit), priced: d.priced === true, base, from };
   return d.blocked === true ? { state: "blocked", reason: text(d.reason) ?? "off", until: text(d.until), message: text(d.message) ?? "지금은 라이블리 AI가 증류를 쉽니다", ...common }
     : { state: "open", reason: null, until: null, message: null, ...common };
 }
@@ -70,8 +73,10 @@ export async function useNow(): Promise<Use> {
 
 /** 업무에 기간이 없을 때 라이블리 AI가 보는 날수. */
 export const RECENT_DAYS = 90;
+/** 라이블리 AI가 맡으면 달라지는 것. */
+const WHAT = `자료의 본문은 라이블리 서버를 거쳐 AI 모델로 가고, 라이블리 서버에는 남지 않습니다. 기간을 정하지 않은 업무는 최근 ${RECENT_DAYS}일의 자료만 봅니다.`;
 const BASE_NOTICE: Record<By, { title: string; body: string }> = {
-  lively: { title: "증류는 라이블리 AI가 합니다", body: `누가 증류할지 정하지 않은 업무를 라이블리 AI가 맡습니다. 자료의 본문은 라이블리 서버를 거쳐 AI 모델로 가고, 라이블리 서버에는 남지 않습니다. 기간을 정하지 않은 업무는 최근 ${RECENT_DAYS}일의 자료만 봅니다. 연결한 AI 계정으로 하려면 증류 화면의 [증류하는 AI]에서 바꿉니다.` },
+  lively: { title: "증류는 라이블리 AI가 합니다", body: `누가 증류할지 정하지 않은 업무를 라이블리 AI가 맡습니다. ${WHAT} 연결한 AI 계정으로 하려면 증류 화면의 [증류하는 AI]에서 바꿉니다.` },
   account: { title: "증류는 연결한 AI 계정으로 합니다", body: "라이블리 AI가 이 워크스페이스의 기본에서 빠져, 누가 증류할지 정하지 않은 업무는 연결한 AI 계정을 씁니다. 연결한 AI 계정이 없으면 증류가 멈춥니다. 증류 화면의 [증류하는 AI]에서 볼 수 있습니다." },
 };
 /**
@@ -87,6 +92,16 @@ export async function keepBase(c: Choice, base: By): Promise<void> {
     const { rowCount } = await itemsPool.query(`INSERT INTO org_distill_setting AS s (id, base_by) VALUES (1, $1) ON CONFLICT ON CONSTRAINT org_distill_setting_pkey DO UPDATE SET base_by = $1 WHERE s.base_by IS NOT DISTINCT FROM $2`, [base, was]);
     if (rowCount && c.workspace === null && (base === "lively" || was !== null)) await lively.notifyAdmins({ appId: "distill", ...BASE_NOTICE[base], href: "#/context/distill", dedupe_key: `distill-base:${base}`, cooldownMs: 0 });
   } catch (err) { lively.log.warn("증류의 기본값을 적어 두지 못했다", { err: (err as Error)?.message }); }
+}
+
+/** 기본값이 라이블리 AI로 바뀔 날을 관리자에게 미리 알린다. 처리방침이 «시작하기 전에 서비스 안에서 알립니다» 라고 약속한다. 알린 날을 적어 두고, 날이 바뀌면 다시 알린다. */
+export async function foretell(c: Choice, from: string): Promise<void> {
+  if (c.workspace !== null) return;
+  try {
+    const { rowCount } = await itemsPool.query(`INSERT INTO org_distill_setting AS s (id, base_from) VALUES (1, $1) ON CONFLICT ON CONSTRAINT org_distill_setting_pkey DO UPDATE SET base_from = $1 WHERE s.base_from IS DISTINCT FROM $1`, [from]);
+    if (rowCount) await lively.notifyAdmins({ appId: "distill", href: "#/context/distill", dedupe_key: "distill-base:from", cooldownMs: 0, title: `${Number(from.slice(5, 7))}월 ${Number(from.slice(8))}일부터 증류를 라이블리 AI가 합니다`,
+      body: `누가 증류할지 정하지 않은 업무를 그날부터 라이블리 AI가 맡습니다. ${WHAT} 연결한 AI 계정을 계속 쓰려면 그 전에 증류 화면의 [증류하는 AI]에서 고릅니다.` });
+  } catch (err) { lively.log.warn("증류의 기본값이 바뀔 날을 알리지 못했다", { err: (err as Error)?.message }); }
 }
 
 /** 그 주의 월요일(한국 시간). 크레딧은 월요일 0시에 새로 채워진다. */

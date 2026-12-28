@@ -8111,7 +8111,7 @@
     },
     "org_distill_by_get": {
      "scope": "memory",
-     "tool": "설명 5860547999 · 입력 e70a91efa7",
+     "tool": "설명 df58bd7ed7 · 입력 e70a91efa7",
      "rest": [
       "GET /api/ui/org/distillers/by"
      ]

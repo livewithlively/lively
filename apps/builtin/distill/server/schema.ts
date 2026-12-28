@@ -40,6 +40,7 @@ export async function initLivelyDistill(): Promise<void> {
       set_by TEXT,
       set_at TIMESTAMPTZ NOT NULL DEFAULT now());
     ALTER TABLE org_distill_setting ADD COLUMN IF NOT EXISTS base_by TEXT;
+    ALTER TABLE org_distill_setting ADD COLUMN IF NOT EXISTS base_from TEXT;
     CREATE TABLE IF NOT EXISTS org_distill_batch(
       task_id BIGINT PRIMARY KEY REFERENCES org_task(id) ON DELETE CASCADE,
       distiller_id INT,

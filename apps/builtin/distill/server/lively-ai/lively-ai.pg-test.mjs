@@ -14,12 +14,12 @@ const { D, policyWorld } = await import("../../../../../src/v6/record/test-world
 const EX = JSON.parse(readFileSync(new URL("../../fixtures/distill-step.v1.json", import.meta.url), "utf8"));
 
 // ── 가짜 계정 서버 ──
-const OPEN = EX.plan.distill, cloud = { plan: OPEN, base: undefined, planStatus: 200, plans: 0, turns: [], seen: [], open: 0 };
+const OPEN = EX.plan.distill, cloud = { plan: OPEN, base: undefined, from: undefined, planStatus: 200, plans: 0, turns: [], seen: [], open: 0 };
 const server = http.createServer((req, res) => {
   const parts = []; req.on("data", (c) => parts.push(c)); req.on("end", async () => {
     const body = JSON.parse(Buffer.concat(parts).toString("utf8") || "{}"), json = (status, o) => { if (!res.destroyed) res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(o)); };
     if (req.headers["x-lively-tenant-auth"] !== "s3cret") return json(401, {});
-    if (req.url === "/api/tenant/plan") { const base = cloud.only?.[req.headers["x-lively-tenant"]] ?? cloud.base; cloud.plans++; return json(cloud.planStatus, { plan: null, ...(cloud.plan ? { distill: cloud.plan } : {}), ...(base === undefined ? {} : { distill_default: base }) }); }
+    if (req.url === "/api/tenant/plan") { const base = cloud.only?.[req.headers["x-lively-tenant"]] ?? cloud.base; cloud.plans++; return json(cloud.planStatus, { plan: null, ...(cloud.plan ? { distill: cloud.plan } : {}), ...(base === undefined ? {} : { distill_default: base }), ...(cloud.from === undefined ? {} : { distill_default_from: cloud.from }) }); }
     if (req.url !== "/api/tenant/distill/step") return json(404, {});
     cloud.seen.push({ ...body, slug: req.headers["x-lively-tenant"] }); cloud.open++; res.on("close", () => cloud.open--);
     const turn = cloud.turns.length > 1 ? cloud.turns.shift() : cloud.turns[0], r = typeof turn === "function" ? await turn(body, res) : turn;
@@ -93,7 +93,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
   /** 남은 것을 모두 치운다 — 다음 묶음이 앞 묶음의 자료를 보지 않게. */
   const wipe = async () => {
     for (const ws of [W1, W2]) for (const t of ["org_distill_batch", "org_distill_trouble", "org_distill_setting", "org_task", "org_distiller", "source", "org_app_notification"]) await sql(ws, `DELETE FROM ${t}`);
-    await sql(W1, `DELETE FROM knowledge WHERE name NOT LIKE 'doc-%'`); cloud.plan = OPEN; cloud.base = undefined; cloud.planStatus = 200; cloud.only = null; play(skipAll);
+    await sql(W1, `DELETE FROM knowledge WHERE name NOT LIKE 'doc-%'`); Object.assign(cloud, { plan: OPEN, base: undefined, from: undefined, planStatus: 200, only: null }); play(skipAll);
   };
   /** 돌리던 게이트웨이가 사라진 것처럼 표시를 오래된 것으로 돌리고 10분 정비를 부른다. */
   const tidyUp = async (ws = W1) => { await sql(ws, `UPDATE org_task SET updated_at = now() - interval '5 minutes' WHERE status = 'running'`); await inW(ws, () => emitToApps("workspace.upkeep", null)); };
@@ -575,6 +575,26 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     open(); await quiet(); const rows = await tasks(); assert.deepEqual([rows.length, rows.every((r) => r.status === "done"), most, cloud.seen.length], [4, true, 2, 4]);
   });
 
+  // ── 시작하는 날의 예고(#6131) ──
+  await step("★ A17 기본값이 바뀔 날을 들으면 관리자에게 미리 한 번 알리고, 그날까지는 그대로 돈다", async () => {
+    await wipe(); await lane("a"); const turn = async (o, want, count) => { Object.assign(cloud, { from: undefined, plan: null, ...o }); await two(); assert.deepEqual(ran(await go()), want); await sql(W1, `DELETE FROM org_task`); assert.equal((await notes()).length, count, JSON.stringify(o)); };
+    await turn({ base: false }, ctx, 0); await turn({ base: false, from: "2027-01-06" }, ctx, 1); assert.equal(await kept(), "account");
+    const [n] = await notes(); assert.equal(n.member_id, "boss"); assert.match(n.title, /^1월 6일부터 .*라이블리 AI/); assert.match(n.body, /라이블리 서버를 거쳐 AI 모델로/); assert.match(n.body, /최근 90일/); assert.match(n.body, /연결한 AI 계정을 계속 쓰려면 그 전에/); assert.ok(n.body.length < 400, "알림의 글은 400자에서 잘린다");
+    await turn({ base: false, from: "2027-01-06" }, ctx, 1); await turn({ base: false }, ctx, 1); await turn({ base: false, from: "2027-01-06" }, ctx, 1); await turn({ base: false, from: "2027-11-30" }, ctx, 2); assert.match((await notes())[1].title, /^11월 30일부터/);
+    await turn({ base: true, plan: OPEN }, app, 3); assert.match((await notes())[2].title, /라이블리 AI가 합니다/); assert.equal(await kept(), "lively");
+    //  이미 라이블리 AI거나 날의 모양이 아니면 보지 않는다
+    await turn({ base: true, plan: OPEN, from: "2027-12-01" }, app, 3); await wipe(); await lane("a"); for (const from of ["", "내일", "2027-1-6", "2027-01-06T00:00:00Z", 20270106, null, ["2027-01-06"]]) await turn({ base: false, from }, ctx, 0);
+  });
+  await step("★ A18 이미 고른 워크스페이스에는 예고하지 않는다. 적지 못해도 그 차례는 돈다", async () => {
+    await wipe(); await by("account"); await lane("a", { by: "lively" }); await two(); Object.assign(cloud, { base: false, from: "2027-01-06" }); await go(); assert.equal((await notes()).length, 0);
+    await wipe(); await by("lively"); await lane("a"); await two(); Object.assign(cloud, { base: false, from: "2027-01-06" }); await go(); assert.equal((await notes()).length, 0);
+    await wipe(); await lane("a", { by: "lively" }); await two(); Object.assign(cloud, { base: false, from: "2027-01-06" }); assert.deepEqual(ran(await go()), [app[0], ctx[1]]); assert.equal((await notes()).length, 1, "업무 하나만 골랐으면 나머지가 바뀐다");
+    await wipe(); await lane("a", { by: "lively" }); await two(); Object.assign(cloud, { base: false, from: "2027-01-06" }); await own.query(`ALTER TABLE org_distill_setting DROP COLUMN base_from`);
+    try { assert.deepEqual(ran(await go()), [app[0], ctx[1]], "예고를 적지 못했다고 라이블리 AI로 정한 업무까지 쉬지 않는다"); assert.equal((await notes()).length, 0); } finally { await own.query(`ALTER TABLE org_distill_setting ADD COLUMN base_from TEXT`); }
+    await two(); await go(); assert.equal((await notes()).length, 1, "칸이 생기면 그때 알린다");
+    for (const ws of [W1, W2]) assert.equal((await notes(ws)).length, ws === W1 ? 1 : 0);
+  });
+
   // ── 고르기와 보기 ──
   await step("E1 도구로 고르고 상태를 본다", async () => {
     await wipe(); await lane("a"); await lane("b"); const of = (v) => [v.workspace, v.others, v.duties.map((d) => [d.key, d.chosen, d.by])];
@@ -589,6 +609,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     assert.equal((await tool("org_distill_by_get")).base, "account"); cloud.base = true; const v = await tool("org_distill_by_get"); assert.deepEqual([v.base, ...of(v)], ["lively", null, "lively", [["a", null, "lively"], ["b", "account", "account"]]]); assert.equal(await kept(), null);
     assert.deepEqual(of(await tool("org_distill_by_set", { by: "account" })), ["account", "account", [["a", null, "account"], ["b", "account", "account"]]]); assert.equal((await tool("org_distill_by_set", { by: null })).others, "lively");
     await keep("lively"); cloud.planStatus = 500; assert.deepEqual([(await tool("org_distill_by_get")).base, (await tool("org_distill_by_get")).others], ["lively", "lively"]); await keep(null); cloud.planStatus = 200; cloud.base = undefined;
+    cloud.plan = null; Object.assign(cloud, { base: false, from: "2027-01-06" }); const soon = await tool("org_distill_by_get"); assert.deepEqual([soon.from, soon.base, soon.use.state], ["2027-01-06", "account", "none"]); assert.equal((await tool("org_distill_by_set", { by: "account" })).from, null, "골랐으면 예고할 것이 없다"); await tool("org_distill_by_set", { by: null }); cloud.base = true; assert.equal((await tool("org_distill_by_get")).from, null); Object.assign(cloud, { plan: OPEN, base: undefined, from: undefined }); assert.equal((await tool("org_distill_by_get")).from, null);
     await refused(tool("org_distill_by_set", { by: "gemini" }), 400); await refused(tool("org_distill_by_set", {}), 400); await refused(tool("org_distill_by_set", { by: "lively", duty: "없음" }), 404); assert.equal(registry.get("org_distill_by_set").scope, "admin");
     cloud.plan = null; assert.match(await refused(tool("org_distill_by_set", { by: "lively" }), 409), /쓸 수 없습니다/); assert.equal((await tool("org_distill_by_get")).use.state, "none"); cloud.planStatus = 500; await refused(tool("org_distill_by_set", { by: "lively" }), 503);
     await tool("org_distill_by_set", { by: "account" }); cloud.planStatus = 200; cloud.plan = EX.plan_blocked.distill; await tool("org_distill_by_set", { by: "lively" }); assert.equal((await tool("org_distill_by_get")).use.message, EX.plan_blocked.distill.message, "다 써서 쉬는 중에도 고를 수 있다");

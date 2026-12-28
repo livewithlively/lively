@@ -46,3 +46,10 @@ test('S6 쓸 수 없는 곳에는 그리지 않는다. 기본값으로 돌다가
   assert.equal(hasChoice(null), false); assert.equal(byCard(view({ use: none }), () => {}), null); assert.equal(byField(view({ use: none }), 7), null);
   const v = view({ base: 'lively', others: 'lively', use: off, duties: [{ id: 7, key: 'a', chosen: null, by: 'lively' }] }); assert.equal(restingWhy(v, 7), off.message); assert.match(textOf(byCard(v, () => {})), /쉬는 중/);
 });
+test('S7 기본값이 바뀔 날이 정해졌으면 아직 쓸 수 없는 곳에도 알리고, 연결한 AI 계정을 계속 쓰겠다고 고를 수 있다', async () => {
+  const none = { ...OPEN, state: 'none', message: '쓸 수 없습니다' }, o = { base: 'account', from: '2027-01-06', use: none }, c = fresh(o);
+  assert.equal(hasChoice(view(o)), true); assert.match(textOf(c), /1월 6일부터 라이블리 AI가 증류합니다/); assert.match(textOf(c), /라이블리 서버를 거쳐 AI 모델로/); assert.equal(pickOf(c).value, 'account');
+  const keep = all(c).find((n) => n.tag === 'button'); assert.match(keep.a.text, /연결한 AI 계정 계속 쓰기/); await keep.fire('click'); assert.deepEqual(st.calls, [{ by: 'account' }]); assert.equal(st.asked.length, 0); assert.match(st.toasts[0], /연결한 AI 계정/);
+  for (const x of [{ from: null }, {}, { workspace: 'account', from: null }]) assert.ok(!all(fresh({ base: 'account', ...x })).some((n) => n.tag === 'button'), '예고가 없으면 단추도 없다');
+  assert.match(byField(view(o), null).sel.kids[0].a.text, /지금은 연결한 AI 계정/);
+});

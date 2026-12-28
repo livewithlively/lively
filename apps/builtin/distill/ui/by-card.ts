@@ -5,8 +5,8 @@ import { api, hasScope } from '@lively/shell';
 
 export type By = 'lively' | 'account';
 interface Use { state: 'open' | 'blocked' | 'none' | 'unknown'; reason: string | null; until: string | null; message: string | null; used: number | null; limit: number | null; priced: boolean }
-/** base = 아무것도 정하지 않았을 때 증류하는 쪽(#6131). 옛 서버의 답에는 없다. */
-export interface ByView { workspace: By | null; base?: By; others: By; use: Use; duties: Array<{ id: number; key: string; chosen: By | null; by: By }> }
+/** base = 아무것도 정하지 않았을 때 증류하는 쪽 · from = base 가 라이블리 AI로 바뀔 날(#6131). 옛 서버의 답에는 없다. */
+export interface ByView { workspace: By | null; base?: By; from?: string | null; others: By; use: Use; duties: Array<{ id: number; key: string; chosen: By | null; by: By }> }
 /** 업무에서 따로 정하지 않으면 따르는 쪽. */
 const common = (v: ByView): By => v.workspace ?? v.base ?? 'account';
 
@@ -26,8 +26,9 @@ export function loadBy(ms: number, late?: (v: ByView | null) => void): Promise<B
 const setBy = (by: By | null, duty?: string): Promise<ByView> => api(PATH, { method: 'POST', body: JSON.stringify({ by, ...(duty ? { duty } : {}) }) });
 
 const usesLively = (v: ByView): boolean => v.others === 'lively' || v.duties.some((d) => d.by === 'lively');
-/** 보여 줄 것이 있나 — 고를 수 있거나, 이미 라이블리 AI로 정해 두었다. */
-export const hasChoice = (v: ByView | null): v is ByView => !!v && (v.use.state === 'open' || v.use.state === 'blocked' || usesLively(v));
+/** 보여 줄 것이 있나 — 고를 수 있거나, 이미 라이블리 AI로 정해 두었거나, 곧 라이블리 AI로 바뀐다. */
+export const hasChoice = (v: ByView | null): v is ByView => !!v && (v.use.state === 'open' || v.use.state === 'blocked' || usesLively(v) || !!v.from);
+const md = (day: string): string => `${Number(day.slice(5, 7))}월 ${Number(day.slice(8))}일`;
 /** 라이블리 AI가 맡은 업무인데 지금은 쉬는 까닭. 돌고 있으면 null. */
 export const restingWhy = (v: ByView | null, id: number): string | null => (v && v.use.state !== 'open' && v.duties.find((d) => d.id === Number(id))?.by === 'lively' ? v.use.message : null);
 
@@ -56,6 +57,13 @@ export function byCard(v: ByView | null, rerender: () => void): HTMLElement | nu
     } catch (e) { pick.value = common(v); toast('증류 방식을 바꾸지 못했습니다. ' + (e as Error).message, true); }
     finally { pick.disabled = !hasScope('admin'); }
   });
+  //  바뀌기 전에 막을 길이 있어야 한다. 고르는 칸에는 이미 «연결한 AI 계정» 이 골라져 있어 그것만으로는 정할 수 없다.
+  const keep = v.from && hasScope('admin') ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '연결한 AI 계정 계속 쓰기' }) as HTMLButtonElement : null;
+  keep?.addEventListener('click', async () => {
+    keep.disabled = true;
+    try { await setBy('account'); toast(`${md(v.from!)} 뒤에도 연결한 AI 계정으로 증류합니다.`); rerender(); }
+    catch (e) { keep.disabled = false; toast('증류 방식을 정하지 못했습니다. ' + (e as Error).message, true); }
+  });
   const own = v.duties.filter((d) => d.chosen && d.chosen !== common(v)).length;
   const used = on && use.used !== null ? el('div', { class: 'dsl-by-use' },
     el('span', { class: 'num', text: use.limit ? `이번 주 ${n(use.used)} / ${n(use.limit)} 크레딧` : `이번 주 ${n(use.used)} 크레딧` }),
@@ -65,10 +73,11 @@ export function byCard(v: ByView | null, rerender: () => void): HTMLElement | nu
     el('div', { class: 'dsl-ag-main' },
       el('p', { class: 'dsl-ag-t' }, el('span', { class: 'cxc-name', text: '증류하는 AI' }), rest ? el('span', { class: 'cxc-tag', text: '쉬는 중' }) : null),
       el('p', { class: 'dsl-ag-d', text: rest ? `${use.message}. 라이블리 AI가 맡은 업무는 그동안 쉬고, 모은 자료는 그대로 기다립니다.`.replace(/\.\./g, '.')
-        : common(v) === 'lively' ? '라이블리가 알맞은 모델을 골라 돌립니다.' + (use.priced ? ' 쓴 만큼 AI 크레딧에서 빠집니다.' : '') : '워크스페이스에 연결한 AI 계정으로 돌립니다. 라이블리 AI를 고르면 계정을 연결하지 않아도 됩니다.' }),
+        : common(v) === 'lively' ? '라이블리가 알맞은 모델을 골라 돌립니다.' + (use.priced ? ' 쓴 만큼 AI 크레딧에서 빠집니다.' : '') : '워크스페이스에 연결한 AI 계정으로 돌립니다.' + (v.from ? '' : ' 라이블리 AI를 고르면 계정을 연결하지 않아도 됩니다.') }),
+      v.from ? el('p', { class: 'dsl-ag-d', text: `${md(v.from)}부터 라이블리 AI가 증류합니다. 자료의 본문이 라이블리 서버를 거쳐 AI 모델로 갑니다.` }) : null,
       own ? el('p', { class: 'dsl-ag-d', text: `업무 ${own}개는 따로 정했습니다. 업무의 고급 설정에서 바꿉니다.` }) : null,
       used),
-    el('div', { class: 'cxc-acts' }, pick));
+    el('div', { class: 'cxc-acts' }, keep, pick));
 }
 
 /** 업무 설정의 «누가 증류하나» 칸. 고를 것이 없는 워크스페이스면 null. */

@@ -3,7 +3,7 @@
 import { itemsPool, lively, PUBLIC_VIEWER } from "../core.js";
 import { countDistillerBacklog, countStrandedSources, listDistillerInbox, listStrandedSources, oneAudienceGroup, type DistillerRow } from "../distill/distiller.js";
 import { TRIES } from "./batch.js";
-import { byOf, choice, keepBase, RECENT_DAYS, tell, useNow, usesLively } from "./use.js";
+import { byOf, choice, foretell, keepBase, RECENT_DAYS, tell, useNow, usesLively } from "./use.js";
 
 /** 맡은 업무가 없는 자료를 한 번에 보는 수. AI 계정으로 돌릴 때와 같다(jobs/distill.ts). */
 const STRANDED = 50;
@@ -28,6 +28,7 @@ export async function turnOf(ask: boolean): Promise<Turn> {
     try {
       const u = await useNow();
       if (u.base) await keepBase(c, u.base);
+      if (u.from) await foretell(c, u.from);
       if (usesLively(c)) {
         await tell(u).catch((err: unknown) => lively.log.warn("증류 크레딧 알림을 보내지 못했다", { err }));
         //  새 지식에는 카테고리가 하나 있어야 한다. 처음 설정이 끝나지 않은 워크스페이스에서 돌리면 저장하지 못할 글에 크레딧만 쓴다.
