@@ -26,11 +26,11 @@ const answer = (q, r) => {
   if (k === "hold") { setTimeout(() => { r.writeHead(200, { "access-control-allow-origin": "*", "cache-control": "no-store" }); r.end("ok"); }, 100); return; }
   if (!c) return send(404, "text/plain", "");
   if (f === "slow.png") { setTimeout(() => { n.slow ??= Date.now(); send(404, "text/plain", ""); }, 1200); return; }
-  if (f === "") { n.page++; if (n.page === 2) n.again = Date.now(); return send(200, "text/html", `<!doctype html>${k === "desk" ? '<script>window.livelyDesktop={}</script><img src="slow.png">' : ""}<script>${css.js}</script><link rel="stylesheet" href="a.css"><link rel="stylesheet" href="b.css"><p id="p">x</p><script>${mod.js}</script><script type="module" src="m.js"></script>`); }
+  if (f === "") { n.page++; if (n.page === 2) n.again = Date.now(); return send(200, "text/html", `<!doctype html>${k === "desk" ? '<script>window.livelyDesktop={}</script><img src="slow.png">' : ""}<script>${css.js}</script><link rel="stylesheet" href="a.css"><link rel="stylesheet" href="b.css"><p id="p">x</p><div id="app" hidden></div><script>${mod.js}</script><script type="module" src="m.js"></script>`); }
   if (f === "a.css") { n.css++; return n.css <= c.css ? send(504, "text/plain", "Gateway Timeout") : send(200, "text/css", "p{color:rgb(1,1,1);width:77px}"); }
   if (f === "b.css") return send(200, "text/css", "p{color:rgb(2,2,2)}");
   if (f === "m.js") return send(200, "text/javascript", "import './n.js';");
-  if (f === "n.js") { n.js++; return n.js <= c.js ? send(504, "text/plain", "Gateway Timeout") : send(200, "text/javascript", `const say=()=>{const s=getComputedStyle(document.getElementById('p'));parent.postMessage({k:${JSON.stringify(k)},color:s.color,width:s.width},'*')};say();setInterval(say,200);`); }
+  if (f === "n.js") { n.js++; return n.js <= c.js ? send(504, "text/plain", "Gateway Timeout") : send(200, "text/javascript", `document.getElementById('app').hidden=false;const say=()=>{const s=getComputedStyle(document.getElementById('p'));parent.postMessage({k:${JSON.stringify(k)},color:s.color,width:s.width},'*')};say();setInterval(say,200);`); }
   return send(404, "text/plain", "");
 };
 //  장면마다 서버를 따로 둔다 — 횟수를 적는 sessionStorage 는 출처마다 하나라, 한 주소를 나눠 쓰면 장면끼리 횟수가 섞인다.
