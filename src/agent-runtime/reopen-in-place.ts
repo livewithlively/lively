@@ -106,7 +106,7 @@ const lately=async(id:string)=>Number((await one(itemsPool,
 async function open(node:string,r:BoxRow,conversation:string,flags:Record<string,string>):Promise<SessionInfo> {
   await requireCreatableNode(r.owner,node); // 새 세션과 같은 문이다. 그사이 쓸 수 없게 된 컴퓨터에는 열지 않는다. 중앙의 AI 로그인도 여기서 빌려준다.
   forgetMintedTokens(node,r.id); // 곧 같은 번호로 새로 굽는다. 사라진 세션의 것으로 알고 거두지 않게 한다.
-  const o=await launch(r,{place:{kind:"node",id:node}},conversation), input=await prepareRemoteAppSession({...o.input,flags},r.owner);
+  const o=await launch(r,{place:{kind:"node",id:node}},conversation), input=await prepareRemoteAppSession({...o.input,flags,resumeAsIs:true},r.owner); // 이으라는 말을 넣는다. 창 앞에서 사람을 기다리지 않는다.
   return nodeRpc<SessionInfo>(node,input.appId ? "createAppSession" : "create",{user:o.user,input,invites:o.invites});
 }
 
