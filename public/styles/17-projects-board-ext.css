@@ -100,8 +100,8 @@
 .np-name { width: 100%; box-sizing: border-box; font-size: 17px; font-weight: 700; color: var(--ink); padding: 10px 13px; border: 1px solid var(--line-net); border-radius: 10px; background: var(--bg); }
 .np-name::placeholder { color: var(--muted-2); font-weight: 600; }
 .np-name:focus { outline: none; border-color: var(--blue); }
-/* 설명 = 히어로. 큰 글씨·자동확장·왼쪽 액센트 바로 '가장 중요한 칸'임을 시각적으로 강조. */
-.np-desc { width: 100%; box-sizing: border-box; font-size: 15px; line-height: 1.65; color: var(--ink); padding: 14px 16px; border: 1.5px solid var(--line-net-2); border-radius: 12px; background: var(--bg-tint); resize: none; overflow-y: auto; min-height: 132px; box-shadow: inset 3px 0 0 var(--blue); }
+/* 설명 — 큰 글씨 · 자동 확장. 이름 칸과 같은 흰 칸이다(회색 바탕과 왼쪽 색 띠는 뺐다 #6920). */
+.np-desc { width: 100%; box-sizing: border-box; font-size: 15px; line-height: 1.65; color: var(--ink); padding: 11px 13px; border: 1px solid var(--line-net); border-radius: 10px; background: var(--bg); resize: none; overflow-y: auto; min-height: 132px; }
 .np-desc::placeholder { color: var(--muted-2); }
 .np-desc:focus { outline: none; border-color: var(--blue); background: var(--bg); }
 

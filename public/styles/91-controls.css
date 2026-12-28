@@ -61,10 +61,10 @@
 :is(#lv-ctl, .lv-selection-motion).is-native > :not(.lv-native-seg) { opacity: 0; }
 /* 자리가 모자라면 여백, 그다음 개수를 줄인다(selection-motion.ts 의 fit) */
 :is(#lv-ctl, .lv-selection-motion).is-tight > :is(button, a, [role="tab"], [role="radio"]) { flex: 1 1 auto; padding: 0 6px; gap: 3px; }
-:is(#lv-ctl, .lv-selection-motion).is-tighter > :is(button, a, [role="tab"], [role="radio"]) { padding: 0 3px; font-size: 13px; letter-spacing: -.03em; }
+:is(#lv-ctl, .lv-selection-motion).is-tighter > :is(button, a, [role="tab"], [role="radio"]) { padding: 0 5px; font-size: 13px; letter-spacing: -.03em; }
 :is(#lv-ctl, .lv-selection-motion).is-tighter > :is(button, a, [role="tab"], [role="radio"]) > svg { display: none; }
 :is(#lv-ctl, .lv-selection-motion).is-long { justify-content: flex-start; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; touch-action: pan-x pan-y; }
-:is(#lv-ctl, .lv-selection-motion).is-long > :is(button, a, [role="tab"], [role="radio"]) { flex: none; padding: 0 9px; }
+:is(#lv-ctl, .lv-selection-motion).is-long > :is(button, a, [role="tab"], [role="radio"]) { flex: none; padding: 0 13px; font-size: var(--seg-fs); letter-spacing: -.01em; }
 /* 폭을 채우는 자리 */
 @media (max-width: 640px) {
   :is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-fchips, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .v2set-seg, .pn-tk-seg) { display: flex; width: 100%; }
@@ -277,7 +277,8 @@ html .v2-mws-face.pava { color: var(--on-fill); }
   .pn-ftools > .pn-upgrp > .pn-up-car { min-width: 30px; width: 30px; }
   .pn-ftools > .btn-text { padding: 0 11px; }
   .pn-fhead .pn-ftools { flex-wrap: wrap; }
-  .pn-ftools > input.pn-ffind { order: -1; flex: 1 0 100%; font-size: 16px; }   /* 찾는 칸이 한 줄, 나머지 단추가 한 줄 */
+  .pn-ftools > input.pn-ffind { order: -1; flex: 1 1 0; width: 0; min-width: 100px; font-size: 16px; }   /* 찾기 · 올리기 · ⋯ 한 줄 */
+  .pn-ftools > .pn-fsp { display: none; }
 }
 
 /* 꺼진 세션의 입력 줄(chat-view.ts) — 켜진 세션의 입력 줄(terminal.html #mdock)과 같은 단추다. */
@@ -468,6 +469,16 @@ input[type="search"]::-webkit-search-cancel-button {
   .pjv-sess-mode .pjv-board-toolbar .pjv-tb-search { order: 1; }
   .pjv-sess-mode .pjv-board-toolbar .pjv-gear-btn { order: 2; }
   .pjv-board-header:has(.pjv-tb-search.open) > .pjv-crumbbar { display: none; }
+  /* 리스트 안 — 윗줄은 돌아갈 곳과 도구, 아랫줄은 이름 하나. 도구 곁에 끼어 이름이 두 줄로 꺾였다. */
+  .pjv-crumbbar:has(> .pjv-crumbs > .pjv-crumb-path > .pjv-crumb), .pjv-crumbbar:has(> .pjv-crumbs > .pjv-crumb-path > .pjv-crumb) > .pjv-crumbs { display: contents; }
+  .pjv-crumb-path:has(> .pjv-crumb) { order: 0; flex: 1 1 0; min-height: 40px; }
+  .pjv-crumb-path > .pjv-crumb { padding-inline: 0; color: var(--ink-sub); font-size: 15px; font-weight: 500; }
+  .pjv-crumb-path:has(> .pjv-crumb) + .pjv-crumb-leaf { order: 3; flex: 1 1 100%; margin-bottom: 8px; }
+  .pjv-crumb-path:has(> .pjv-crumb) + .pjv-crumb-leaf > .pjv-crumb { flex: 0 1 auto; }
+  .pjv-crumb-path:has(> .pjv-crumb) + .pjv-crumb-leaf .pjv-side-listglyph { display: none; }
+  .pjv-crumb-leaf > :is(.pjv-crumb-menu, .pjv-crumb-fav) { width: 40px; height: 40px; }
+  .pjv-board-header:has(.pjv-crumb-path > .pjv-crumb)::before { height: 0; }
+  .pjv-board-header:has(.pjv-tb-search.open) :is(.pjv-crumb-path, .pjv-crumb-leaf) { display: none; }
   .pjv-board-toolbar .pjv-tb-search.open { flex: 1 1 0; }
   .pjv-board-toolbar .pjv-tb-search.open .pjv-tb-search-input { flex: 1 1 0; width: 0; height: 40px; border-radius: 999px; border-color: var(--line-net-2); font-size: 16px; }
 }
@@ -542,11 +553,10 @@ input[type="search"]::-webkit-search-cancel-button {
   .pn-fhead:has(> .pn-frow1 > .pn-fapp) > :is(.pn-frow1, .pn-ftools) { display: contents; }
   .pn-fhead > .pn-frow1 > :not(.pn-fapp) { flex: 1 0 calc(100% - 60px); }
   .pn-fhead > .pn-frow1 > :is(:empty, [hidden]) { display: none; }
-  .pn-fhead > .pn-ftools > input.pn-ffind { order: 1; flex: 1 1 0; width: 0; min-width: 120px; }
-  .pn-fhead > .pn-frow1 > .pn-fapp { order: 2; box-sizing: border-box; flex: none; width: 40px; height: 40px; margin: 0 -8px 0 0; }
+  .pn-fhead:has(> .pn-frow1 > .pn-fapp) > .pn-ftools > input.pn-ffind { order: 1; }
+  .pn-fhead > .pn-frow1 > .pn-fapp { order: 3; box-sizing: border-box; flex: none; width: 40px; height: 40px; margin: 0 -8px 0 0; }
   .pn-fhead > .pn-frow1 > .pn-fapp svg { width: 18px; height: 18px; }
-  .pn-fhead > .pn-ftools > :not(.pn-ffind) { order: 4; }
-  .pn-fhead:has(> .pn-frow1 > .pn-fapp)::before { content: ""; order: 3; flex: 0 0 100%; height: 0; margin-top: -8px; }
+  .pn-fhead:has(> .pn-frow1 > .pn-fapp) > .pn-ftools > :not(.pn-ffind) { order: 2; }
   .pn-ftools :is(.btn-text, .pn-fbtn), .pn-ftools > .pn-upgrp { border-radius: 999px; }
   .pn-ftools > input.pn-ffind { padding: 0 16px; border-color: var(--line-net-2); border-radius: 999px; }
 }
@@ -653,6 +663,14 @@ input[type="search"]::-webkit-search-cancel-button {
   .aj-top > .aj-savestate { position: absolute; right: 4px; top: 4px; }
   .aj-bar { row-gap: 8px; }
   .aj-bar > .aj-tools { flex: 1 0 100%; margin-left: 0; gap: 8px; }
+  .aj-bar > .aj-tools:has(> .aj-barmore) { flex: 0 0 auto; margin-left: auto; gap: 4px; }
+  .aj-page #aj-bar .aj-tools:has(> .aj-barmore) { width: auto; justify-content: flex-end; }
+  .aj-page .aj-bar > .aj-tools:has(> .aj-barmore) { flex: 1 1 auto; flex-wrap: nowrap; justify-content: flex-end; min-width: 0; margin-left: 0; }
+  :is(#lv-ctl, .aj-tools:has(> .aj-barmore) > .aj-seg) { --seg-h: 36px; --seg-fs: 13.5px; --seg-px: 12px; flex: none; width: auto; }
+  .aj-page .aj-bar:has(.aj-barmore) .aj-wlabel { padding: 0 2px; }
+  .aj-bar > .aj-tools:has(> .aj-barmore) > .aj-chip.aj-keep { flex: none; height: 36px; padding-inline: 14px; }
+  .aj-bar .aj-ib { width: 36px; height: 40px; }
+  .aj-bar > .aj-weeknav { margin-left: -9px; }
   .aj-bar > .aj-tools > .aj-chip { flex: 1 1 auto; justify-content: center; height: 40px; padding-inline: 10px; font-size: 14px; }
   .aj-card.aj-compose { padding: 18px 18px 16px; }
   .aj-copy-foot > .aj-slack-actions { display: flex; flex-wrap: wrap; }
@@ -861,10 +879,10 @@ input[type="search"]::-webkit-search-cancel-button {
 .seg-tabs { gap: 20px; }
 .seg-tabs button { padding-inline: 0; }
 .seg-tabs button.on { border-bottom-color: var(--ink); }
-.seg-body:has(> .st-act:first-child + .st-bar) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; }
-.seg-body:has(> .st-act:first-child + .st-bar) > * { grid-column: 1 / -1; min-width: 0; }
-.seg-body > .st-act:first-child:has(+ .st-bar) { grid-area: 1 / 2; margin: 0 0 16px; }
-.seg-body > .st-act:first-child + .st-bar { grid-area: 1 / 1; margin-block: 0 16px; }
+.seg-body:has(> .st-act:first-child + .st-bar > .st-find) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; }
+.seg-body:has(> .st-act:first-child + .st-bar > .st-find) > * { grid-column: 1 / -1; min-width: 0; }
+.seg-body > .st-act:first-child:has(+ .st-bar > .st-find) { grid-area: 1 / 2; margin: 0 0 16px; }
+.seg-body > .st-act:first-child + .st-bar:has(> .st-find) { grid-area: 1 / 1; margin-block: 0 16px; }
 /* 찾는 칸 — 회색으로 칠한 칸과 흰 칸이 섞여 있었다. */
 .shx-search, .pw-search, .gd-find { background: var(--bg); border: 1px solid var(--line-net-2); }
 /* 위키 문서 — 표를 감싼 점선과 MD 표시는 손을 얹거나 고칠 때만 */
@@ -917,7 +935,7 @@ input[type="search"]::-webkit-search-cancel-button {
   .v2-src-empty { padding: 24px 16px; }
   .v2-side .v2-empty { font-size: 13px; line-height: 18px; }
   /* 설정 — 찾는 칸과 [추가] 를 한 줄에 */
-  .seg-body > .st-act:first-child + .st-bar .st-find, .seg-body > .st-act:first-child + .st-bar input { width: 100%; }
+  .seg-body > .st-act:first-child + .st-bar .st-find, .seg-body > .st-act:first-child + .st-bar .st-find input { width: 100%; }
 }
 /* 위키의 거르개 — 세션 · 프로젝트의 거르개와 같은 알약(#6920) */
 .v2-wk .v2-sa-tools > .v2-sa-tb { box-sizing: border-box; height: var(--ctl-h); border: 1px solid var(--line-net-2); border-radius: 999px; background: var(--bg); }
@@ -988,3 +1006,90 @@ input[type="search"]::-webkit-search-cancel-button {
   .dash .dash-acts .dash-ob > span { font-size: 13.5px; white-space: nowrap; }
   .dash .dash-acts > .btn.btn-sm { padding: 0 10px; font-size: 13.5px; }
 }
+
+/* 19) 전체 설정(v2/settings.ts) — 휴대폰은 내 설정처럼 목록에서 골라 들어간다. 메뉴 열셋이 화면 절반을 덮고 있었다. */
+.v2fs-go { display: none; }
+@media (max-width: 640px) {
+  .v2fs { background: var(--surface); }
+  .v2fs.at-list:not(.has-hits) .v2fs-main, .v2fs:not(.at-list) .v2fs-nav, .v2fs.has-hits .v2fs-nav { display: none; }
+  .v2fs-side { gap: 0; padding: 0; border: 0; background: none; }
+  .v2fs-top { box-sizing: border-box; height: 52px; gap: 0; padding: 4px 56px 4px 6px; }
+  .v2fs-back { gap: 4px; padding: 0 10px 0 4px; border-radius: 999px; color: var(--ink-sub); font-size: 16px; font-weight: 500; }
+  .v2fs-back > .v2fs-ic { width: 22px; height: 22px; }
+  .v2fs.at-list .v2fs-back { padding-left: 10px; color: var(--ink); font-size: 18px; font-weight: 700; pointer-events: none; }
+  .v2fs.at-list .v2fs-back > .v2fs-ic { display: none; }
+  .v2fs-fb, .v2fs-x { width: 44px; height: 44px; border-radius: 999px; }
+  .v2fs :is(.v2fs-fb, .v2fs-x) > .v2fs-ic { width: 20px; height: 20px; }
+  .v2fs-x { top: calc(4px + max(var(--v2-desk-tb, 0px), env(safe-area-inset-top, 0px))); right: 8px; }
+  .v2fs-find { margin-left: 10px; }
+  .v2fs-find input { height: var(--ctl-h); border-radius: 999px; font-size: 16px; }
+  .v2fs-find > .v2fs-ic { left: 13px; top: 50%; translate: 0 -50%; }
+  .v2fs-find .v2fs-fx { top: 50%; right: 3px; translate: 0 -50%; border-radius: 999px; }
+  .v2fs-nav { padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px)); }
+  .v2fs-g { display: block; }
+  .v2fs-g + .v2fs-g { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .v2fs-g h3 { height: 32px; padding: 0 16px; color: var(--muted); font-size: 13px; font-weight: 600; }
+  .v2fs-b { box-sizing: border-box; width: 100%; height: 50px; gap: 13px; padding: 0 16px; border-radius: 0; color: var(--ink); font-size: 16px; font-weight: 500; }
+  .v2fs-b:is(.on, :hover) { background: none; font-weight: 500; }
+  .v2fs-b:active { background: var(--bg-tint-2); }
+  .v2fs-b > .v2fs-ic { width: 21px; height: 21px; color: var(--ink-sub); }
+  .v2fs-b > .v2fs-go { display: block; flex: none; width: 17px; height: 17px; margin-left: auto; fill: none; stroke: var(--muted-2); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .v2fs-in, .v2fs-in.admin-body { padding: 6px 16px env(safe-area-inset-bottom, 0px); }
+  .v2fs .st-ph { margin-bottom: 16px; }
+  .v2fs .st-tabs { margin-bottom: 20px; }
+  .v2fs .st-tabs:not(.is-long) { overflow: visible; }
+  .v2fs .st-tabs:not(.is-long) > button { flex: 1 1 auto; }
+  .v2fs .st-tabs.is-long { gap: 0; }
+  .v2fs-hit { padding: 14px 0; }
+  /* 거르는 줄 — 다른 화면의 거르개와 같은 알약 */
+  .st-bar > :is(.st-sl, .st-ip) { height: var(--ctl-h); border-radius: 999px; }
+  .st-bar > .st-ip { padding-inline: 14px; }
+  .st-bar > .st-ck { height: var(--ctl-h); }
+  /* 옆에서 여는 창의 탭도 본문과 같은 선에서 시작한다(화면 끝까지 붙어 있었다) */
+  :is(#lv-ctl, .st-dbx > .st-tabs) { flex: none; align-self: stretch; gap: 0; width: auto; margin: 0 16px; padding: 2px; }
+  .st-rc:has(> .st-x-auto-pick) { flex-wrap: nowrap; }
+  .st-rc:has(> .st-x-auto-pick) > .st-ip { flex: 0 0 104px; width: 104px !important; }
+  .st-rc > .st-x-auto-pick { flex: 1 1 0; min-width: 0; }
+  .st-rc > .st-x-auto-pick > .st-sl { width: 100% !important; max-width: none; }
+  .st-bar > .btn.btn-sm.btn { height: var(--ctl-h); min-height: 0; padding: 0 16px; border-radius: 999px; }
+}
+@container (max-width: 480px) {
+  /* 숫자 하나만 고치는 줄은 이름 옆에 선다. 이름 아래로 내려가 줄이 두 배로 높았다. */
+  .st-rw:not(.st-li, .st-wd, .st-r2, .st-small *):has(.st-nm):not(:has(.st-ip, .st-sl, .st-sg, .st-sd)) { display: flex; flex-wrap: nowrap; padding: 9px 16px; }
+  .st-rw:not(.st-li, .st-small *):has(.st-nm):not(:has(.st-ip, .st-sl, .st-sg, .st-sd)) > .st-rc { flex-wrap: nowrap; justify-content: flex-end; margin-top: 0; }
+  .st-rw:not(.st-li, .st-small *) > .st-rc > .st-sl { flex: 1 1 160px; width: 100% !important; max-width: none; }
+}
+
+/* 20) 프로젝트 안의 「크게 열기」 — 머리 · 칸 · 단추를 다른 화면과 같은 꼴로. 회색으로 채운 상자를 두지 않는다. */
+.pjh-modal :is(.pjh-search, .pjh-composer) { border-color: var(--line-net-2); background: var(--surface); }
+.pjh-modal :is(.pjh-sum-g, .pjh-kside:not(.prod)) { background: var(--surface); }
+.pjh-modal :is(.pjh-stail, .pjh-cmt-list > .pjh-stat, .pjh-fside-tip) { border: 1px solid var(--line); background: none; }
+@media (max-width: 640px) {
+  .pjh-w.pjh-modal { padding: 8px 16px 0; gap: 8px; }
+  .pjh-modal .pjh-mh { height: 44px; padding-right: 0; }
+  .pjh-modal .pjh-mh > .pjh-mx { width: 40px; height: 40px; margin-right: -11px; border-radius: 999px; }
+  .pjh-modal .pjh-mh > .pjh-mx svg { width: 20px; height: 20px; }
+  .pjh-modal .pjh-mh .pjh-sbtn { height: 36px; padding: 0 14px; border-radius: 999px; font-size: 14px; }
+  .pjh-modal .pjh-mb { padding-bottom: 20px; }
+  .pjh-modal .pjh-mf { min-height: 44px; padding: 0 0 env(safe-area-inset-bottom, 0px); }
+  .pjh-modal .pjh-search { height: var(--ctl-h); padding: 0 14px; border-radius: 999px; }
+  .pjh-modal .pjh-search .pjh-search-in { height: 38px; font-size: 16px; }
+  .pjh-modal .pjh-composer { height: 44px; padding: 0 5px 0 16px; border-radius: 999px; }
+  .pjh-modal .pjh-composer .pjh-composer-in { font-size: 16px; }
+  .pjh-modal .pjh-composer .pjh-sbtn { width: 34px; height: 34px; border-radius: 50%; }
+  /* 지금 할 일(입장 · 태스크에 붙이기)이 설명 아홉 줄 밑에 묻혀 있었다 */
+  .pjh-m-sessions .pjh-side > :is(.pjh-side-l:first-child, .pjh-side-t) { order: -2; }
+  .pjh-m-sessions .pjh-side > .pjh-side-acts { order: -1; flex-wrap: wrap; margin-top: 0; }
+  .pjh-modal .pjh-side-acts > .pjh-sbtn { height: 40px; padding: 0 16px; border-radius: 999px; font-size: 14px; }
+  .pjh-m-folder .pjh-fm-main, .pjh-m-folder .pjh-fm { border: 0; border-radius: 0; }
+  .pjh-m-folder .pn-fhead { padding-inline: 0; }
+  .pjh-m-folder .pn-fnote { margin-inline: 0; }
+  .pjh-m-folder .pn-frow1 .pn-fcrumb:first-child { padding-left: 0; }
+  .pjh-modal .pjh-fside.now { display: none; }   /* 고른 파일이 없으면 보여 줄 것이 없다(누르는 법 안내는 마우스 이야기다) */
+  /* 새 프로젝트 · 새 워크스페이스 */
+  .v2-wspop-form { gap: 14px; padding-inline: 0; }
+  .v2-wspop-form > .v2-wspop-actions { flex-wrap: wrap; }
+  .v2-wspop-form > .v2-wspop-actions > .v2-wspop-note:empty { display: none; }
+  .v2-wspop-form > .v2-wspop-actions > .btn { flex: 1 1 100%; justify-content: center; height: 44px; border-radius: 999px; font-size: 16px; }
+}
+

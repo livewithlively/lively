@@ -1456,8 +1456,9 @@ function boardCell(m?: any, d?: any, flow?: any, t?: any) {
   var c = h('div', { class: 'wk-c' + (d === t ? ' today' : '') + (has ? '' : ' is-empty'), 'data-menu': 'sc', 'data-m': m, 'data-day': d, 'aria-label': shortName(m) + ' ' + mdw(d) + ' 스크럼' });
   var who = h('span', { class: 'wk-who' }, person(m));
   if (!has) {
-    c.appendChild(h('div', { class: 'wk-ch empty' }, who, d <= t && dow(d) < 5 ? h('p', { class: 'wk-none' }, d === t ? '아직 안 썼습니다.' : '안 썼습니다.') : null));
-    if (isMe(m) && d === planDay()) c.appendChild(h('button', { type: 'button', class: 'chip', onclick: function () { editDay(d); } }, '스크럼 쓰기'));
+    var none = h('div', { class: 'wk-ch empty' }, who, d <= t && dow(d) < 5 ? h('p', { class: 'wk-none' }, d === t ? '아직 안 썼습니다.' : '안 썼습니다.') : null);
+    c.appendChild(none);
+    if (isMe(m) && d === planDay()) (narrow(599) ? none : c).appendChild(h('button', { type: 'button', class: 'chip', onclick: function () { editDay(d); } }, '스크럼 쓰기'));
     return c;
   }
   var head = h('div', { class: 'wk-ch' }, who);
@@ -1537,7 +1538,7 @@ function renderThreads() {
     h('span', { class: 'tl-legend', 'aria-hidden': 'true' }, h('i', { class: 'mk done', html: ICON.check }), '끝냄', h('i', { class: 'mk' }), '안 끝냄', h('i', { class: 'lg-ln' }), '안 끝내고 넘김', h('i', { class: 'lg-ln again' }), '끝낸 뒤 또 적음')));
   days.forEach(function (d) {
     head.appendChild(h('button', { type: 'button', class: 'tl-dh' + (d === t ? ' today' : '') + (d === sel ? ' sel' : ''), 'aria-pressed': String(d === sel), 'data-day': d, title: mdLong(d) + ' 스크럼 보기',
-      onclick: function () { S.day = d; renderTeam(); var p = $('.aj-dayp'); if (p && narrow(1279)) p.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, h('b', null, DOW[dow(d)]), h('span', null, md(d)), d === t ? h('em', null, '오늘') : null));
+      onclick: function () { S.day = d; renderTeam(); var p = $('.aj-dayp'); if (p && narrow(1279)) p.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, h('b', null, DOW[dow(d)]), h('span', null, h('i', null, md(d).split('/')[0] + '/'), md(d).split('/')[1]), d === t ? h('em', null, '오늘') : null));
   });
   tl.appendChild(head);
   ms.forEach(function (m) { personBlock(tl, m, days, sel, t); });
@@ -2447,7 +2448,18 @@ function renderBar(): void {
     onclick: function () { S.showExtra = !S.showExtra; savePrefs(); renderAll(); } }, h('i'), '계획 밖에 한 일'));
   if (scrum && S.mode === 'team') tools.appendChild(h('button', { type: 'button', class: 'chip', 'aria-expanded': String(!!S.slack), title: '슬랙 채널의 스크럼 글로 이 주의 빈 날을 채웁니다. 이미 적힌 날은 건드리지 않습니다.',
     onclick: function () { if (S.slack) { S.slack = null; renderSlack(); renderBar(); } else openSlack(); } }, '슬랙에서 가져오기'));
+  if (scrum && S.mode === 'team') tools.appendChild(barMore('스크럼', function () {
+    return [{ label: S.showExtra ? '계획 밖에 한 일 숨기기' : '계획 밖에 한 일 보기', run: function () { S.showExtra = !S.showExtra; savePrefs(); renderAll(); } },
+      { label: '슬랙에서 가져오기', run: function () { if (!S.slack) openSlack(); } }];
+  }));
   if (tools.firstChild) bar.appendChild(tools);
+}
+/** 휴대폰의 [⋯] — 조작 줄이 넉 줄로 접히지 않게 덜 쓰는 것을 단추 하나에 모은다. 넓은 화면에서는 단추가 그대로 서고 이것이 숨는다(agile.css .aj-barmore). */
+export function barMore(title: string, items: () => any[]): any {
+  return h('button', { type: 'button', class: 'ib barmore', 'aria-label': title + ' 메뉴', 'aria-haspopup': 'menu', html: ICON.more, onclick: function (e: any) {
+    var b = e.currentTarget.getBoundingClientRect();
+    Menu.open({ title: title, items: items() }, { x: b.left, y: b.bottom + 4, y2: b.top - 4 }, null);
+  } });
 }
 function weekNav(): any {
   var cur = S.week === mondayOf(todayKey());

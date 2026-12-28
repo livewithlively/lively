@@ -14,7 +14,7 @@
 //  디자인은 agile.css(aj-*, 3판 토큰만). 셈과 말(묶기 · 날짜 · 줄 다듬기 · 같은 일 알아보기)은 shared/model.ts 에 두어 화면 없이 잰다(scripts/agile-app.test.mjs).
 import { api, featureOn, peopleFaces, personFace, pickRunNode, runAi, runPrefs, spawnSession, state } from '@lively/shell';   // runAi — #6015 후속, 고른 적 없으면 연결한 AI
 import { el, icon, replaceKids, toast, touchText } from '@lively/ui';
-import { clearStaleNotice, refreshAgile, showAgile, staleNotice, type Tab } from './scrum-retro.js';
+import { barMore, clearStaleNotice, refreshAgile, showAgile, staleNotice, type Tab } from './scrum-retro.js';
 import {
   CYCLE_STATUS_LABEL, DRAFT_LABEL, ITEM_STATUS_LABEL, PRIORITY_LABEL, TRACK_LABEL, VIEWS,
   addDays, askDest, askSpec, backlogAge, backlogCounts, backlogFilter, backlogMove, backlogStackers, backlogSumKey, backlogUseLanes, blankDraft, boardGroups, closeVerdict, cycleProgress, draftBody, draftChanges, draftProblem, goalGroups,
@@ -244,7 +244,7 @@ function groupedView(groups: ReadonlyArray<{ key: string; label: string; items: 
         el('span', { class: 'aj-pl-gs' }, `${g.items.length}개 중 ${done}개 끝냄`),
         el('span', { class: 'aj-prog', title: cycleProgress(g.items.length, done) }, el('i', {}, el('b', { style: `width:${pct}%` })), `${pct}%`),
         //  사람별 묶음의 [자세히 적기] — 그 사람을 맡은 사람으로 미리 채운다.
-        byPerson && open && g.owner ? el('button', { type: 'button', class: 'aj-mini aj-pl-colnew', title: `${g.owner.name} 몫으로 새 항목을 자세히 적어요`, onclick: () => openNewItem({ owner: ownerToken(g.owner) }) }, icon('plus'), '자세히 적기') : null),
+        byPerson && open && g.owner ? el('button', { type: 'button', class: 'aj-mini aj-pl-colnew', title: `${g.owner.name} 몫으로 새 항목을 자세히 적어요`, 'aria-label': `${g.owner.name} 몫으로 자세히 적기`, onclick: () => openNewItem({ owner: ownerToken(g.owner) }) }, icon('plus'), el('span', {}, '자세히 적기')) : null),
       el('div', { class: 'aj-pl-rows' }, g.items.map((x) => el('a', { class: `aj-pl-row aj-s-${x.status}`, href: href({ i: String(x.id) }), 'data-item': String(x.id) },
         dot(statusTone(x.status)), byPerson ? null : face(x.owner), el('span', { class: 'aj-pl-rt' }, x.statement,
           //  사람별에서 남이 맡고 이 사람이 함께 하는 항목 — 누구 일인지 곁에 적는다.
@@ -1005,6 +1005,12 @@ async function renderPlan(host: HTMLElement, params: URLSearchParams, quiet = fa
   if (cycle?.status === 'planned') tools.push(chipBtn('계획 회의 마치기', (e) => { void send(e.currentTarget as HTMLButtonElement, () => post('/api/ui/record/plan/cycles', { id: cycle.id, status: 'active' }), '이 주기를 시작했어요'); }, 'aj-primary'));
   if (cycle?.status === 'active') tools.push(chipBtn('주기 닫기', () => go(href({ close: 'cycle', i: null, new: null }))));
   if (cycle?.status === 'closed') tools.push(chipBtn('주기 다시 열기', () => go(href({ reopen: 'cycle', i: null, new: null }))));
+  //  휴대폰은 단추 하나만 세우고(지금 할 일이 있으면 그것) 모두를 [⋯] 에 담는다.
+  if (tools.length > 1) {
+    const all = tools.slice() as HTMLButtonElement[];
+    (all.find((t) => t.classList.contains('aj-primary')) ?? all[0]).classList.add('aj-keep');
+    tools.push(barMore('이 주기', () => all.filter((t) => !t.classList.contains('aj-keep')).map((t) => ({ label: t.textContent ?? '', run: () => t.click() }))));
+  }
   const s = b.summary ?? {};
   const kids: unknown[] = [el('div', { class: 'aj-bar' }, cycleNav(cycle, cycles), el('div', { class: 'aj-tools' }, ...tools))];
   if (!cycle) {
