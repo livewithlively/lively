@@ -75,7 +75,7 @@ export function localMetaVerdict(
 
 /** AI와 사람에게 줄 «어디에 저장됐나» — 서버가 만든 문장(AI 가 제 말로 지어내지 않게). */
 export function whereSentence(title: string, deviceLabel: string, aiPolicyLabel: string, hosts: readonly string[]): string {
-  return `${title} 로그인을 ${deviceLabel} 컴퓨터의 [암호 관리]에 저장했습니다. ` +
+  return `${title} 로그인을 ${deviceLabel} 컴퓨터에 저장했습니다. 라이블리 앱의 [암호 관리]에서 다시 볼 수 있습니다. ` +
     `아이디, 비밀번호, 2단계 인증 키는 그 컴퓨터의 키체인에 저장되며 라이블리 서버와 AI는 값을 볼 수 없습니다. ` +
     `${hosts.map((h) => h.replace(/^\./, "")).join(", ")}의 로그인 화면(https)에서만 입력합니다. AI 사용 권한은 [${aiPolicyLabel}]입니다.`;
 }
