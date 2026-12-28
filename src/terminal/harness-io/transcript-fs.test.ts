@@ -93,6 +93,11 @@ await t("[F4] listDir — 멤버 구현이 로컬과 같은 이름·순서무관
   const rows = await m.listDir(dir);
   const wantM = fs.statSync(path.join(dir, "a.jsonl")).mtimeMs;
   assert.ok(Math.abs(rows.find((r) => r.name === "a.jsonl")!.mtimeMs - wantM) <= 1000, "mtime 이 실측값");
+  // 크기는 stat 과 같은 값이어야 한다 — 대화 사슬이 파일마다 다시 묻지 않고 이 값을 쓴다(#6820).
+  fs.writeFileSync(path.join(dir, "empty.jsonl"), "");
+  for (const tfs of [m, localTranscriptFs]) {
+    for (const r of await tfs.listDir(dir)) assert.equal(r.size, await tfs.stat(path.join(dir, r.name)), `${r.name} 의 크기`);
+  }
   assert.deepEqual(await m.listDir(path.join(tmp, "no-such-dir")), [], "없는 폴더는 빈 배열(던지지 않는다)");
   assert.deepEqual(await localTranscriptFs.listDir(hello), [], "파일을 폴더로 물어도 빈 배열");
 });
