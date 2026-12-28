@@ -1,6 +1,9 @@
 // 내 컴퓨터의 격리 실행에 중앙의 로그인을 빌려주기(#6745) — 시계 · 중앙의 파일 · 게스트가 가짜다.
 //  이게 틀리면: 갱신한 뒤 새 토큰이 늦게 가 도는 세션이 «로그인하세요» 로 멈춘다 · 잠깐 못 읽었다고 로그인을 지운다 · 로그아웃했는데 내 컴퓨터에 남는다.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { LentAi, LentState } from "../node/guest-login.js";
 import { createGuestLogins, type GuestLoginDeps } from "./guest-login.js";
 import type { Provider } from "./choose.js";
@@ -64,5 +67,21 @@ await t("9 못 줘도 세션을 막지 않는다 · 받을 줄 모르는 게스�
 await t("10 ★ ChatGPT 로그인은 코덱스가 제 것으로 여기지 않는 모양으로 준다(#6999) — 제 것으로 여기면 거기서 로그아웃하거나 다른 계정으로 로그인을 시작할 때 중앙의 로그인까지 OpenAI 에서 거둔다. 나머지 칸과 Claude 는 그대로다", async () => {
   const w = world(); await w.g.attached("n1", "kim"); const at = w.now, sent = (ai: LentAi): string => w.sent.find((x) => x[1] === ai)![2]!;
   assert.deepEqual(JSON.parse(sent("codex")), { auth_mode: "chatgptAuthTokens", tokens: { access_token: "openai-1", refresh_token: "" }, last_refresh: at }); assert.equal(sent("claude"), `anthropic-1@${at}`);
+});
+await t("11 ★ 다른 계정으로 로그인하려다 그만두면(도구가 빌려준 것을 지웠다) 다음 세션을 기다리지 않고 되돌린다(#6999) — 없어진 것만 읽고 보낸다. 되돌리지 못했으면 조금 뒤 다시 한다", async () => {
+  const w = world(); await w.g.attached("n1", "kim"); const r = w.reads; await w.g.reported("n1", "kim", { claude: true, codex: true }); assert.equal(w.sent.length, 2);
+  await w.g.reported("n1", "kim", { claude: true, codex: false }); assert.deepEqual([w.of("claude"), w.of("codex")], [["anthropic-1"], ["openai-1", "openai-1"]]); assert.equal(w.reads - r, 1);
+  w.boom = true; await w.g.reported("n1", "kim", { codex: false }); assert.equal(w.of("codex").length, 2); w.boom = false; await w.pass(MIN); assert.equal(w.of("codex").length, 3);
+});
+await t("12 ★ 되돌리지 않는 것 — 거기서 직접 로그인한 것 · 빌려준 적이 없는 것 · 남의 게스트 · 꺼진 게스트. 그 사람이 로그아웃한 것은 다음 세션에 다시 준다", async () => {
+  const w = world({ claude: null }); w.own.add("codex"); await w.g.attached("n1", "kim"); const n1 = w.sent.length; await w.g.reported("n1", "kim", { claude: false, codex: false }); assert.equal(w.sent.length, n1);
+  const x = world({ claude: null }); await x.g.reported("n1", "kim", { codex: false }); assert.equal(x.reads, 0); await x.g.attached("n1", "kim"); await x.g.reported("n1", "lee", { codex: false }); x.online = false; await x.g.reported("n1", "kim", { codex: false }); assert.deepEqual(x.of("codex"), ["openai-1"]); x.online = true;
+  x.g.signedOut("n1", "codex"); await x.g.reported("n1", "kim", { codex: false }); assert.deepEqual(x.of("codex"), ["openai-1"]); await x.g.beforeSession("n1", "kim"); assert.deepEqual(x.of("codex"), ["openai-1", "openai-1"]); await x.g.reported("n1", "kim", { codex: false }); assert.equal(x.of("codex").length, 3);
+});
+const code = (rel: string): string => readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../..", rel), "utf8").replace(/^\s*\/\/.*$/gm, "");
+await t("13 배선 — 게스트의 알림과, 화면에서 그만두거나 실패한 로그인이 되돌리기로 간다. 로그아웃은 보내기 전에 적는다", async () => {
+  const reg = code("src/node/registry.ts"), said = reg.slice(reg.indexOf('m.t === "logins"')); assert.match(said.slice(0, said.indexOf("return;\n  }")), /c\.node\.guest && c\.caps\.has\("lendLogin"\)[\s\S]*\.reported\(c\.node\.id, c\.node\.owner_member, next\)/);
+  const all = code("src/terminal/routes.ts"), at = all.indexOf('"/api/ui/me/ai-accounts/device"'), device = all.slice(at, all.indexOf("app.post(", at));
+  const out = device.indexOf(".signedOut(node, ai)"), rpc = device.indexOf("await nodeRpc<{state"), back = device.indexOf(".reported(node, me, { [ai]: false })"); assert.ok(out > 0 && rpc > out && back > rpc, JSON.stringify({ out, rpc, back }));
 });
 console.log(`\n${n} 통과`);

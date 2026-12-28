@@ -773,12 +773,17 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
       res.json({ state: done ? "done" : expired ? "failed" : "running" });
       return;
     }
+    //  #6999 — 격리 실행은 중앙에서 빌린 로그인으로 돈다. 다른 계정으로 로그인을 시작하면 도구가 그것부터 지우므로, 그만두거나 실패하면 곧바로 되돌린다.
+    const lent = guestOf(row?.guest) ? await import("../ai-accounts/guest-login.js").then((m) => m.guestLogins()).catch(() => null) : null;
+    if (action === "logout") lent?.signedOut(node, ai);
     const result = await nodeRpc<{state: string; url?: string; code?: string; paste?: boolean}>(node, op,
       op === "pcAiMember" ? { ...args, member: me } : args)
       .catch(() => { throw new HttpError(409, "선택한 컴퓨터와 연결이 끊겼어요. 다시 확인해 주세요."); });
     if (!result || !["running", "done", "busy", "failed", "expired"].includes(result.state)) {
       throw new HttpError(502, "기기에서 진행 상태를 받지 못했어요.");
     }
+    if (result.state === "failed" || result.state === "expired")
+      void lent?.reported(node, me, { [ai]: false }).catch((e) => logger.warn({ node, err: (e as Error)?.message }, "격리 실행에 중앙의 로그인을 되돌리지 못했다(비치명 — 세션을 만들 때 다시 준다)"));
     const url = result.state === "running" && typeof result.url === "string" ? deviceAuthUrl(ai, result.url) : undefined;
     res.json({ state: result.state, url, paste: !!url && ai === "claude" && result.paste === true,
       code: url && ai === "codex" && typeof result.code === "string" && /^[A-Z0-9]{3,8}-[A-Z0-9]{3,8}$/.test(result.code) ? result.code : undefined });

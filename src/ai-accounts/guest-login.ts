@@ -2,7 +2,7 @@
 //  · 보내는 것은 접근 토큰뿐이다. 갱신 토큰은 중앙에 있고 갱신도 중앙이 한다. 그 사람의 컴퓨터에 그 사람의 로그인만 보낸다.
 //  · 사람이 그 격리 실행에서 직접 로그인했으면 그것을 쓴다(node/guest-login 이 덮지 않는다).
 //  · Claude 는 중앙이 갱신하는 순간 앞 토큰이 끊긴다(실측 2026-12-23). 도구는 2초쯤만 다시 해 보므로, 갱신할 때가 되면 1초마다 보고 새 토큰을 곧바로 보낸다.
-//  언제 주나: 게스트가 붙을 때 · 세션을 만들기 직전 · 토큰이 끝나 갈 때 · 중앙에서 로그인하거나 로그아웃했을 때. 꺼진 게스트에는 다음에 붙을 때 준다.
+//  언제 주나: 게스트가 붙을 때 · 세션을 만들기 직전 · 토큰이 끝나 갈 때 · 중앙에서 로그인하거나 로그아웃했을 때 · 빌려준 것이 게스트에서 지워졌을 때. 꺼진 게스트에는 다음에 붙을 때 준다.
 import { createHash } from "node:crypto";
 import { logger } from "../log.js";
 import type { LentAi, LentState } from "../node/guest-login.js";
@@ -45,6 +45,10 @@ export interface GuestLogins {
   beforeSession(nodeId: string, memberId: string): Promise<void>;
   /** 그 사람이 중앙에서 로그인하거나 로그아웃했다. */
   changed(memberId: string): Promise<void>;
+  /** 게스트의 로그인 표(AI → 있나) — 빌려준 것이 없어졌으면 곧바로 다시 준다. 다른 계정으로 로그인하려다 그만두면 도구가 앞 로그인을 지운 채 끝난다(#6999). */
+  reported(nodeId: string, memberId: string, logins: Readonly<Record<string, boolean>>): Promise<void>;
+  /** 그 사람이 게스트에서 로그아웃한다 — 빌려준 것이면 다음 세션까지 되돌리지 않는다. */
+  signedOut(nodeId: string, ai: LentAi): void;
 }
 
 export function createGuestLogins(d: GuestLoginDeps): GuestLogins {
@@ -108,6 +112,14 @@ export function createGuestLogins(d: GuestLoginDeps): GuestLogins {
       const w = `${d.workspace()}|`;
       await Promise.all([...seats].filter(([k, s]) => k.startsWith(w) && s.member === memberId && d.online(s.node)).map(async ([, s]) => { await s.going; await give(s, false); plan(s); }));
     },
+    async reported(nodeId, memberId, logins) {
+      const s = seats.get(keyOf(nodeId)), gone = LENT_AIS.filter((ai) => logins[ai] === false && s?.given[ai]?.state === "lent");
+      if (!s || s.member !== memberId || !gone.length || !d.online(nodeId)) return;
+      await s.going;
+      for (const ai of gone) delete s.given[ai];   // 되돌리지 못하면 plan 이 조금 뒤 다시 준다
+      await give(s, true, gone); plan(s);
+    },
+    signedOut(nodeId, ai) { const g = seats.get(keyOf(nodeId))?.given[ai]; if (g?.state === "lent") g.state = "none"; },
   };
 }
 

@@ -1286,6 +1286,8 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     if (!next) return;
     c.logins = next;
     if (c.node.guest) void import("./guest.js").then((m) => m.rememberGuestLogins(c.node.id, next)).catch(() => { /* 다음 알림이 다시 남긴다 */ });   // #6707
+    if (c.node.guest && c.caps.has("lendLogin")) void import("../ai-accounts/guest-login.js").then(async (m) => (await m.guestLogins()).reported(c.node.id, c.node.owner_member, next))
+      .catch((err) => logger.warn({ err, node: c.node.id }, "격리 실행에서 지워진 중앙의 로그인을 되돌리지 못했다(비치명 — 세션을 만들 때 다시 준다)"));   // #6999
     logger.info({ node: c.node.id, logins: c.logins }, "이 PC 의 AI 로그인이 바뀌었다(연결 중 알림)");
     return;
   }
