@@ -182,9 +182,9 @@ export function localMetaMessage(m) {
   return [LOCAL_META_INFO, String(m.op), String(m.id), String(m.member), String(m.key_id), String(m.ts), sha].join("\n");
 }
 
-/** 사람에게 보일 저장한 곳 — 저장 창이 그대로 보이고, 화면은 뒤에 «에 저장했습니다» 를 붙인다(apps/builtin/passwords/ui). */
+/** 사람에게 보일 저장 위치 — 저장 창이 그대로 보인다. 다시 볼 곳([암호 관리])은 창이 다른 줄에 따로 적는다(원준 2026-12-28 «이게 어딘지 감이 안 온다»). */
 export function whereText(label) {
-  return `이 컴퓨터(${label || "데스크톱 앱"})의 [암호 관리]`;
+  return label ? `이 컴퓨터 (${label})` : "이 컴퓨터";
 }
 
 /**
@@ -196,6 +196,8 @@ export function createLocalVault(io) {
   let cache = null;
   //  «이 사이트는 묻지 않기»(자동 저장 묻기 — vault-autosave.mjs) — { "<출처>|<워크스페이스>|<사람>": [호스트] }. 칸과 같은 파일 · 같은 잠금.
   let never = {};
+  //  새 로그인의 기본값(저장 창의 [기본값으로 저장]) — { "<출처>|<워크스페이스>|<사람>": { ai_policy } }. 이 컴퓨터에만 있다(다른 컴퓨터로 보내지 않는다).
+  let defaults = {};
   //  다른 컴퓨터 승인 뒤 동기화(#5918 — vault-pair.mjs) — 모두 { whoKey: … } 로 사람 칸마다:
   //   peers   믿는 컴퓨터 [{ key_id, enc_pub, sign_pub, label }] — 더하기는 승인 · 믿는 컴퓨터의 서명 우편으로만, 빼기는 서버의 «연결 끊김» 으로도
   //   pending 아직 믿는 컴퓨터들에 보내지 않은 이 컴퓨터의 바뀜 { id: "put:<n>" | "del:<n>" } — n 은 바뀔 때마다 커지는 번호
@@ -217,12 +219,12 @@ export function createLocalVault(io) {
     const items = inner.items;
     never = inner.never && typeof inner.never === "object" ? inner.never : {};
     const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-    peers = obj(inner.peers); pending = obj(inner.pending); tombs = obj(inner.tombs);
+    peers = obj(inner.peers); pending = obj(inner.pending); tombs = obj(inner.tombs); defaults = obj(inner.defaults);
     cache = items && typeof items === "object" ? items : {};
     return cache;
   }
   function flush(items) {
-    io.write(JSON.stringify({ v: 1, blob: io.encrypt(JSON.stringify({ items, never, peers, pending, tombs })).toString("base64"), updated_at: new Date().toISOString() }));
+    io.write(JSON.stringify({ v: 1, blob: io.encrypt(JSON.stringify({ items, never, defaults, peers, pending, tombs })).toString("base64"), updated_at: new Date().toISOString() }));
     cache = items;
   }
   const whoKey = (who) => `${who.origin}|${String(who.ws || "")}|${who.member}`;
@@ -296,6 +298,20 @@ export function createLocalVault(io) {
       const list = Array.isArray(never[k]) ? never[k] : [];
       if (!list.includes(h)) never = { ...never, [k]: [...list, h].slice(-500) };
       flush(items);
+    },
+    /** 새 로그인을 저장할 때 먼저 골라 둘 AI 사용 권한 — 사람이 정하지 않았으면 «매번 묻기». */
+    defaultPolicy(who) {
+      if (!whoOk(who)) return "ask";
+      load();
+      const p = defaults[whoKey(who)]?.ai_policy;
+      return AI_POLICIES.includes(p) ? p : "ask";
+    },
+    setDefaultPolicy(policy, who) {
+      if (!whoOk(who)) throw new Error("로그인한 계정을 확인하지 못했습니다. 화면을 새로 고친 뒤 다시 시도하세요.");
+      if (!AI_POLICIES.includes(policy)) throw bad("AI 사용 권한이 맞지 않습니다.");
+      const items = load(), before = defaults;
+      defaults = { ...defaults, [whoKey(who)]: { ai_policy: policy } };
+      try { flush(items); } catch (err) { defaults = before; throw err; }   // 못 썼으면 저장한 척하지 않는다
     },
     remove(id, who) {
       const cur = this.get(id, who);

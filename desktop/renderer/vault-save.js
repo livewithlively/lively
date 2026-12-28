@@ -5,7 +5,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const api = window.vaultSave;
-  const S = { mode: "new", kind: "new", ownTitle: "", site: null, icons: new Map() };   // kind: new(새 로그인) | auto(방금 한 로그인) | update(비밀번호 바꾸기) | ask(AI 부탁) | edit
+  const S = { mode: "new", kind: "new", ownTitle: "", defPol: null, site: null, icons: new Map() };   // kind: new(새 로그인) | auto(방금 한 로그인) | update(비밀번호 바꾸기) | ask(AI 부탁) | edit
 
   const setErr = (msg) => { const e = $("err"); e.textContent = msg || ""; e.classList.toggle("hidden", !msg); };
   const show = (id, on) => $(id).classList.toggle("hidden", !on);
@@ -119,7 +119,27 @@
     $("form-view").classList.remove("vs-folded");
     $("form-view").classList.add("vs-open");
   }
-  const syncPolicy = () => { $("pol-hint").textContent = POL_HINT[policy()] || ""; };
+  //  기본값(S.defPol) — 새 로그인을 저장할 때 먼저 골라지는 권한. 저장한 로그인을 고치는 창에는 없다(메인이 null 을 준다).
+  function syncPolicy(saved) {
+    $("pol-hint").textContent = POL_HINT[policy()] || "";
+    show("pol-def", S.defPol !== null);
+    const same = policy() === S.defPol;
+    show("pol-def-save", !same);
+    $("pol-def-state").textContent = !same ? "" : saved === true ? "다음부터 이 권한이 먼저 선택됩니다." : "기본값";
+    $("pol-def-state").classList.toggle("on", same && saved === true);
+  }
+  async function saveDefault() {
+    const want = policy(), b = $("pol-def-save"), focused = document.activeElement === b;
+    setErr("");
+    b.disabled = true;
+    let r = null;
+    try { r = await api.setDefaultPolicy(want); } catch { r = null; }
+    b.disabled = false;
+    if (!r || !r.ok) { setErr((r && r.error) || "기본값을 저장하지 못했습니다. 다시 시도하세요."); return; }
+    S.defPol = want;
+    syncPolicy(policy() === want);   // 저장하는 사이 다른 권한을 골랐으면 버튼이 다시 나온다
+    if (focused && policy() === want) document.querySelector('input[name="pol"]:checked').focus();   // 버튼이 사라졌다 — 키보드로 쓰는 사람이 자리를 잃지 않게
+  }
 
   async function start() {
     const init = await api.init();
@@ -127,6 +147,7 @@
     S.mode = init.mode;
     S.kind = init.mode === "edit" ? "edit" : init.auto ? (init.auto_mode === "update" ? "update" : "auto") : init.from_tab ? "ask" : "new";
     S.site = init.site || null;
+    S.defPol = init.default_policy in POL_HINT && typeof api.setDefaultPolicy === "function" ? init.default_policy : null;
     if (S.site && init.icon) S.icons.set(S.site.key, init.icon);
     const auto = S.kind === "auto" || S.kind === "update";
     //  저절로 채운 이름(주소 · 사이트 이름)은 제목으로 쓰지 않는다 — 암호 관리 화면의 ownTitle 과 같은 뜻.
@@ -192,7 +213,8 @@
 
   $("pw-gen").addEventListener("click", () => { $("password").value = generatePassword(); setEye(document.querySelector('[data-eye="password"]'), true); });
   $("more").addEventListener("click", () => { unfold(); $("title").focus(); });
-  for (const r of document.querySelectorAll('input[name="pol"]')) r.addEventListener("change", syncPolicy);
+  for (const r of document.querySelectorAll('input[name="pol"]')) r.addEventListener("change", () => syncPolicy());
+  $("pol-def-save").addEventListener("click", () => { void saveDefault(); });
   $("cancel").addEventListener("click", () => { void api.cancel(); });
   $("never").addEventListener("click", () => { if (typeof api.never === "function") void api.never(); else void api.cancel(); });
 
@@ -213,13 +235,14 @@
         btn.disabled = false;
         return;
       }
-      //  저장했다 — 값 칸을 비우고 저장한 곳을 보인다.
+      //  저장했다 — 값 칸을 비우고 저장 위치를 보인다.
       for (const id of ["username", "password", "otp"]) $(id).value = "";
       const name = S.site ? S.site.name : "";
       $("done-title").textContent = S.kind === "edit" ? "고친 내용을 저장했습니다" : S.kind === "update" ? `저장한 ${name} 비밀번호를 바꿨습니다` : `${name} 로그인을 저장했습니다`.trim();
       $("done-sub").textContent = $("head-sub").textContent;
       show("done-sub", !$("head-sub").classList.contains("hidden"));
       $("where").textContent = r.where || "";
+      if (r.shared) $("elsewhere").textContent = "승인한 다른 컴퓨터에도 자동으로 저장됩니다.";
       show("form-view", false); show("done-view", true);
       $("ok").focus();
       fit();

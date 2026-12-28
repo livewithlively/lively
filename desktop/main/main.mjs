@@ -3671,7 +3671,15 @@ ipcMain.handle("lively-vault-save:init", (e) => {
   return {
     mode: i.mode, hosts: i.hosts, title: i.title, message: i.message || "", values: i.values || {}, ai_policy: i.ai_policy, from_tab: !!i.fromTab,
     auto: !!i.auto, auto_mode: i.auto ? (i.autoMode === "update" ? "update" : "new") : "", site: siteView(i.hosts?.[0]), icon: vaultSave.icon,
+    default_policy: i.mode === "edit" ? null : defaultPolicyOf(i.who),
   };
+});
+//  새 로그인의 권한 기본값(원준 2026-12-28) — 이 컴퓨터의 암호 관리 파일에 사람마다. 못 읽으면 «매번 묻기».
+function defaultPolicyOf(who) { try { return vaultLocalOf().defaultPolicy(who); } catch { return "ask"; } }
+ipcMain.handle("lively-vault-save:default-policy", (e, policy) => {
+  if (!fromSaveWin(e)) return { ok: false, error: "허용되지 않은 창입니다." };
+  try { vaultLocalOf().setDefaultPolicy(String(policy || ""), vaultSave.init.who); } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+  return { ok: true };
 });
 //  사람이 창에서 주소를 바꾸면 그 사이트의 이름 · 로고로 다시 그린다 — 앱에 든 표에서만 찾는다(바깥에 묻지 않는다).
 ipcMain.handle("lively-vault-save:site", (e, host) => {
@@ -3710,7 +3718,10 @@ ipcMain.handle("lively-vault-save:submit", async (e, raw) => {
   try { item = await st.onSubmit(input); } catch (err) { return { ok: false, error: String(err?.message || err) }; }
   st.saved = true;
   st.finish({ outcome: "saved", item });
-  return { ok: true, where: whereText(thisComputerLabel()) };
+  //  shared — 승인한 다른 컴퓨터가 있으면 이 로그인도 그쪽으로 간다(동기화). 창이 «다른 컴퓨터에서 쓰는 법» 대신 그 사실을 말한다.
+  let shared = false;
+  try { shared = vaultLocalOf().peers(st.init.who).length > 0; } catch { shared = false; }
+  return { ok: true, where: whereText(thisComputerLabel()), shared };
 });
 ipcMain.handle("lively-vault-save:cancel", (e) => {
   if (!fromSaveWin(e)) return { ok: false };
@@ -3756,7 +3767,7 @@ ipcMain.handle(IPC_WEB.VAULT_SAVE, async (e, arg) => {
   }
   try { vaultKeysOf().identity(); vaultLocalOf().list(who); } catch (err) { return { outcome: "failed", reason: String(err?.message || err) }; }
   const out = await openVaultSaveWindow(
-    { mode: "new", hosts, title: shortText(arg && arg.title, 120), message: shortText(arg && arg.message, 500), ai_policy: "ask", fromTab: !!tabId, icon },
+    { mode: "new", hosts, title: shortText(arg && arg.title, 120), message: shortText(arg && arg.message, 500), ai_policy: defaultPolicyOf(who), who, fromTab: !!tabId, icon },
     (input) => vaultLocalOf().create(input, who));
   if (out.outcome !== "saved") return out;
   return { outcome: "saved", ...signedLocalMeta(out.item), where: whereText(thisComputerLabel()), label: thisComputerLabel() };
@@ -3770,7 +3781,7 @@ ipcMain.handle(IPC_WEB.VAULT_EDIT, async (e, arg) => {
   try { item = vaultLocalOf().get(String((arg && arg.item) || ""), who); } catch (err) { return { outcome: "failed", reason: String(err?.message || err) }; }
   if (!item) return { outcome: "refused", reason: "이 컴퓨터에 그 로그인이 없습니다." };
   const out = await openVaultSaveWindow(
-    { mode: "edit", hosts: item.hosts, title: item.title, values: item.values, ai_policy: item.ai_policy, icon: safeIcon(arg && arg.icon) },
+    { mode: "edit", who, hosts: item.hosts, title: item.title, values: item.values, ai_policy: item.ai_policy, icon: safeIcon(arg && arg.icon) },
     (input) => vaultLocalOf().update(item.id, { title: input.title, hosts: input.hosts, values: input.values, ai_policy: input.ai_policy }, who));
   if (out.outcome !== "saved") return out;
   return { outcome: "saved", ...signedLocalMeta(out.item), where: whereText(thisComputerLabel()), label: thisComputerLabel() };
@@ -4032,7 +4043,7 @@ function vaultAutosaveAsk(wc, on, cand) {
     {
       mode: "new", auto: true, autoMode: d.mode, autoHost: cand.host, who, hosts: item ? item.hosts : [cand.host], title: item ? item.title : "",
       values: { ...(item ? item.values : {}), username: cand.username || item?.values?.username || "", password: cand.password },
-      ai_policy: item ? item.ai_policy : "ask", fromTab: false, icon: tabIcon(wc, cand.host),
+      ai_policy: item ? item.ai_policy : defaultPolicyOf(who), fromTab: false, icon: tabIcon(wc, cand.host),
     },
     (input) => (item
       ? lv.update(item.id, { title: input.title, hosts: input.hosts, values: input.values, ai_policy: input.ai_policy }, who)
