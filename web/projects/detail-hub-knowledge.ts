@@ -170,7 +170,7 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
     const sessN = el('span', { text: '세션 …' });
     ctx.D.sessions().then((ss: any[]) => { sessN.textContent = '세션 ' + ss.length; });
     const mid = el('div', { class: 'pjh-kmid' }, arrow(), el('div', { class: 'pjh-kpj', text: P.name || '이 프로젝트' }), el('span', { class: 'pjh-kpj-m' }, sessN, ' · 태스크 ' + ((P.tasks || []).length)), arrow());
-    const findCard = el('button', { class: 'pjh-kc find', type: 'button' }, hubIcon('search', 13), '＋ 필요 지식 찾기');
+    const findCard = el('button', { class: 'pjh-kc find', type: 'button' }, hubIcon('search', 13), '필요 지식 찾기');
     findCard.onclick = () => {
       let inp = body.querySelector('.pjh-search-in') as HTMLInputElement | null;
       if (!inp) { body.prepend(searchBox()); inp = body.querySelector('.pjh-search-in') as HTMLInputElement | null; }

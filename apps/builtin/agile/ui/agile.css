@@ -384,7 +384,6 @@
 .aj-page .aj-tl-tr.aj-sub .aj-tl-tx{font-size:13.5px;color:var(--ink2)}
 .aj-page .aj-tl-tr .aj-subs-btn{margin-top:2px}
 .aj-page .aj-tl-xh .aj-tl-lab{font-size:12.5px;font-weight:700;color:var(--muted);padding:16px 0 4px}
-.aj-page .aj-tl-none .aj-tl-lab{padding:6px 0 12px}
 .aj-page .aj-mk{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:18px;height:18px;border-radius:50%;background:var(--card);box-shadow:inset 0 0 0 1.6px var(--faint);display:grid;place-items:center;color:var(--mint-ink);z-index:1}
 .aj-page .aj-mk svg{width:11px;height:11px}
 .aj-page .aj-mk.aj-done{background:var(--mint);box-shadow:none}
@@ -741,9 +740,9 @@
 /* 사람별 · 목적별 — 스크럼 팀 보기의 사람 띠(옅은 바탕에 얼굴 · 이름 · 진척) 아래 줄 목록 */
 .aj-page .aj-pl-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 18px; align-items: start; }
 .aj-page .aj-pl-group { overflow: clip; }
-.aj-page .aj-pl-gh { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; min-width: 0; padding: 14px 20px 12px; background: var(--tint); border-bottom: 1px solid var(--line2); }
+.aj-page .aj-pl-gh { display: flex; align-items: center; gap: 6px 10px; min-width: 0; padding: 14px 20px 12px; background: var(--tint); border-bottom: 1px solid var(--line2); }
 .aj-page .aj-pl-gh > b { font-size: 15.5px; font-weight: 800; letter-spacing: -.2px; min-width: 0; overflow-wrap: anywhere; }
-.aj-page .aj-pl-gs { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.aj-page .aj-pl-gs { flex: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .aj-page .aj-pl-gh .aj-prog { margin-left: auto; }
 .aj-page .aj-pl-gh .aj-av { width: 28px; height: 28px; font-size: 12.5px; }
 .aj-page .aj-pl-gi { flex: none; width: 24px; height: 24px; display: grid; place-items: center; color: var(--muted); }
@@ -1050,3 +1049,37 @@
   .aj-page > .aj-top > .aj-tabs { margin: 0; }
   .aj-page > .aj-top > .aj-savestate { color: var(--v2-phone-header-ink); }
 }
+
+/* 휴대폰(#6920) — 조작 줄은 두 줄까지, 같은 이름을 두 번 적지 않는다 */
+.aj-page .aj-barmore { display: none; }
+.aj-page .aj-barmore svg { fill: currentColor; }
+.aj-page .aj-tl-dh i { font-style: normal; }
+@container aj (max-width: 640px) {
+  .aj-page .aj-barmore { display: grid; }
+  .aj-page .aj-bar > .aj-tools:has(> .aj-barmore) > :is(.aj-switch, .aj-chip:not(.aj-keep)) { display: none; }
+  .aj-page .aj-wk:not(.aj-rk) > .aj-wk-p { display: none; }   /* 날짜마다 사람 이름이 다시 서므로 위의 이름 목록은 뺀다 */
+  .aj-page .aj-tl-dh i { display: none; }
+  .aj-page .aj-tl-p .aj-tl-ps { flex-basis: auto; }
+  .aj-page .aj-wk-c .aj-wk-ch.aj-empty > .aj-chip { margin: -4px 0 -4px auto; }
+  .aj-page .aj-pl-sum { padding: 6px 16px; }
+  .aj-page .aj-pl-sum > h3 { display: none; }
+  .aj-page .aj-pl-kpis { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .aj-page .aj-pl-kpis > .aj-kpi:last-child:nth-child(odd) { grid-column: auto; }
+  .aj-page .aj-pl-kpis > .aj-kpi { display: flex; align-items: center; gap: 10px; min-height: 38px; }
+  .aj-page .aj-pl-kpis > .aj-kpi + .aj-kpi { border-top: 1px solid var(--line2); }
+  .aj-page .aj-pl-kpis > .aj-kpi > .aj-kl { flex: 1 1 auto; min-width: 0; font-size: 14px; color: var(--sub); }
+  .aj-page .aj-pl-kpis > .aj-kpi > b { order: 2; font-size: 15px; font-weight: 700; line-height: 1.3; }
+  .aj-page .aj-pl-kpis > .aj-kpi > .aj-kp0 { flex: none; font-size: 13px; color: var(--muted); }
+  .aj-page .aj-pl-sum .aj-kpi:first-child > .aj-kp0 { display: none; }   /* 바로 아래 줄이 같은 수를 적는다 */
+  .aj-page .aj-pl-gh { flex-wrap: nowrap; gap: 10px; padding: 12px 16px; }
+  .aj-page .aj-pl-gh > b { flex: 1 1 auto; font-size: 15px; }
+  .aj-page .aj-pl-gh > .aj-pl-gi { width: 18px; }
+  .aj-page .aj-pl-gh > .aj-pl-gs { flex: none; }
+  .aj-page .aj-pl-gh > .aj-prog { flex: none; margin-left: 0; }
+  .aj-page .aj-pl-gh > .aj-prog > i { display: none; }
+  .aj-page .aj-pl-gh > .aj-pl-colnew { flex: none; margin: 0 -8px 0 -4px; }
+  .aj-page .aj-pl-gh > .aj-pl-colnew > span { display: none; }
+  .aj-page .aj-pl-table :is(th, td) { padding-inline: 10px; white-space: nowrap; }
+  .aj-page .aj-pl-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; min-width: 168px; max-width: 190px; padding-left: 16px; white-space: normal; background: var(--card); box-shadow: 1px 0 0 var(--line2); }
+}
+

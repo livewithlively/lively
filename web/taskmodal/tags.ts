@@ -40,7 +40,7 @@ function pjvtmTagsField(d, t, refresh) {
   const render = () => {
     wrap.replaceChildren();
     for (const tag of (d.tags || [])) wrap.append(pjvtmTagChip(tag, () => removeTag(tag.id)));
-    const addBtn = el('button', { class: 'pjv-tm-tagadd' + ((d.tags || []).length ? '' : ' empty'), type: 'button', glyph: (d.tags || []).length ? '＋' : 'Empty' });
+    const addBtn = el('button', { class: 'pjv-tm-tagadd' + ((d.tags || []).length ? '' : ' empty'), type: 'button', glyph: (d.tags || []).length ? '＋' : '없음' });
     addBtn.onclick = (e) => { e.stopPropagation(); pjvtmTagPop(addBtn, d, t, render); };
     wrap.append(addBtn);
   };

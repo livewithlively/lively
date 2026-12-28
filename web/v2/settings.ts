@@ -32,6 +32,9 @@ const ic = (paths: readonly string[], cls = 'v2fs-ic'): SVGElement =>
 const BACK = ['M15 5l-7 7 7 7'];
 const FIND = ['M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z', 'M16.2 16.2 20.5 20.5'];
 const CLOSE = ['M6 6l12 12', 'M18 6 6 18'];
+const GO = ['M9 5l7 7-7 7'];
+/** 휴대폰에서는 목록과 화면이 한 번에 하나씩 선다(91-controls.css 의 .at-list). 내 설정(me-modal.ts)과 같은 방식이다. */
+const narrow = (): boolean => window.matchMedia('(max-width: 640px)').matches;
 
 /** 구성원이 늘었다(admin-shell memberAddSection). 열려 있는 명부를 다시 그린다. */
 const MEMBERS_CHANGED = 'lively:members-changed';
@@ -61,7 +64,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   const nav = el('nav', { class: 'v2fs-nav', 'aria-label': '설정 목록' }) as HTMLElement;
   const top = el('div', { class: 'v2fs-top' }) as HTMLElement;
   const hits = el('div', { class: 'v2fs-in v2fs-hits', hidden: true }) as HTMLElement;
-  const root = el('div', { class: 'v2fs', role: 'dialog', 'aria-modal': 'true', 'aria-label': '전체 설정' },
+  const root = el('div', { class: 'v2fs' + (first ? '' : ' at-list'), role: 'dialog', 'aria-modal': 'true', 'aria-label': '전체 설정' },
     el('aside', { class: 'v2fs-side' }, top, nav),
     main,
     el('button', { class: 'v2fs-x', type: 'button', 'aria-label': '닫기', title: '닫기 (Esc)', onclick: () => leave() }, ic(CLOSE))) as HTMLElement;
@@ -77,6 +80,11 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   // ── 닫기 ──
   /** 사람이 닫는다. 저장하지 않은 것이 있으면 한 번 묻는다. */
   const leave = (): void => mayLeave(main, close);
+  /** 머리줄의 뒤로. 휴대폰에서 화면을 보고 있으면 목록으로, 목록이나 넓은 화면에서는 닫는다. */
+  const back = (): void => {
+    if (!narrow() || root.classList.contains('at-list')) { leave(); return; }
+    mayLeave(main, () => { root.classList.add('at-list'); root.scrollTop = 0; if (cur) btns.get(cur)?.focus({ preventScroll: true }); });
+  };
   const close = (): void => {
     if (!open || open.root !== root) return;
     open = null;
@@ -103,7 +111,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   const drawTop = (): void => {
     if (!finding) {
       top.replaceChildren(
-        el('button', { class: 'v2fs-back', type: 'button', title: '닫기 (Esc)', onclick: () => leave() }, ic(BACK), el('span', { text: '전체 설정' })),
+        el('button', { class: 'v2fs-back', type: 'button', title: '닫기 (Esc)', onclick: () => back() }, ic(BACK), el('span', { text: '전체 설정' })),
         el('button', { class: 'v2fs-fb', type: 'button', 'aria-label': '설정 찾기', title: '설정 찾기', onclick: () => find(true) }, ic(FIND)));
       return;
     }
@@ -124,7 +132,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   };
   const drawHits = (q: string): void => {
     const on = !!q.trim();
-    hits.hidden = !on;
+    hits.hidden = !on; root.classList.toggle('has-hits', on);
     main.querySelectorAll<HTMLElement>(':scope > .v2fs-in:not(.v2fs-hits)').forEach((n) => { n.hidden = on; });
     if (!on) { hits.replaceChildren(); return; }
     const found = searchSettings(q, menus, {
@@ -172,6 +180,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
     const m = menus.find((x) => x.key === menu) || menus.find((x) => x.key === cur) || menus.find((x) => x.key === 'general') || menus[0];
     //  권한이 없어 안 보이는 메뉴를 주소로 불렀다. 엉뚱한 화면을 말없이 띄우지 않는다.
     if (menu && m.key !== menu) toast('지금 권한으로 열 수 없는 설정입니다.', true);
+    root.classList.toggle('at-list', !menu); root.scrollTop = 0;
     if (!(add && cur === m.key)) paint(m, part);
     if (add && menu === m.key && !sectionHidden('member-add', data)) addMember();
   };
@@ -207,7 +216,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
       const items = menus.filter((m) => m.group === g.key);
       if (!items.length) return null;
       return el('section', { class: 'v2fs-g v2fs-g-' + g.key }, el('h3', { text: g.label, title: g.tip }), ...items.map((m) => {
-        const b = el('button', { class: 'v2fs-b', type: 'button', title: m.tip, onclick: () => mayLeave(main, () => { if (finding) find(false); go(m.key); }) }, ic(SETTINGS_ICONS[m.key]), el('span', { text: m.label })) as HTMLElement;
+        const b = el('button', { class: 'v2fs-b', type: 'button', title: m.tip, onclick: () => mayLeave(main, () => { if (finding) find(false); go(m.key); }) }, ic(SETTINGS_ICONS[m.key]), el('span', { text: m.label }), ic(GO, 'v2fs-go')) as HTMLElement;
         btns.set(m.key, b);
         return b;
       }));
@@ -224,7 +233,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   drawTop();
   document.body.append(root);
   shell?.setAttribute('inert', '');   // 뒤 화면으로 Tab 이 새거나, 터미널이 초점을 가져가지 않게
-  (top.querySelector('.v2fs-back') as HTMLElement | null)?.focus();
+  root.tabIndex = -1; root.focus({ preventScroll: true });   // 창 자체에 초점을 둔다. 단추에 두면 열자마자 그 단추에 테두리가 생겼다.
 
   void loadAdmin(true).then((d: any) => {
     if (!root.isConnected) return;

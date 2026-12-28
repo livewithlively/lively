@@ -85,6 +85,7 @@
   border-radius: 12px; padding: 13px 18px; font-size: 14px;
 }
 .note.coral { color: var(--coral-text); }
+.note.err { background: var(--bg); border-color: var(--line-net-2); color: var(--ink-sub); }   /* 불러오지 못한 안내 — 초록은 좋은 소식의 색이다 */
 
 /* ── 버튼 ── */
 .btn {

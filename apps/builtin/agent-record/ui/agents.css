@@ -97,7 +97,8 @@
 .ag-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .ag-tile { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 18px 20px 16px; border-radius: var(--d3-r5); background: var(--d3-surface); box-shadow: var(--d3-shadow-1); overflow: hidden; }
 .ag-tile.w1 { grid-column: span 1; } .ag-tile.w2 { grid-column: span 2; } .ag-tile.w3 { grid-column: 1 / -1; }
-.ag-tile.h1 { height: 228px; } .ag-tile.h2 { height: 352px; } .ag-tile.h3 { height: 476px; }
+/* 담긴 만큼만 선다 — 비어 있어도 350 을 차지해 화면이 빈 카드로 찼다 */
+.ag-tile.h1 { min-height: 128px; max-height: 228px; } .ag-tile.h2 { min-height: 128px; max-height: 352px; } .ag-tile.h3 { min-height: 128px; max-height: 476px; }
 .ag-tile > .ag-list, .ag-tile > .ag-rows, .ag-tile > .ag-tl { flex: 1; min-height: 0; margin: 0 -8px; padding: 0 8px; overflow-y: auto; }
 .ag-th { display: flex; align-items: center; gap: 10px; flex: none; height: 30px; }
 .ag-th > h3 { flex: 1; font-size: 15px; font-weight: 700; letter-spacing: -.015em; }
@@ -282,7 +283,8 @@ select.ag-in { padding-right: 28px; }
 .ag-rts { display: flex; flex-direction: column; gap: 10px; }
 /* #5827 1단계 — 요청할 수 있는 사람 · 노출 경고 · 손발 묶음 */
 .ag-req { display: flex; flex-direction: column; gap: 8px; }
-.ag-req > select { max-width: 240px; }
+.ag-req .ag-tool { align-items: flex-start; padding-inline: 0; }
+.ag-req .ag-tool > input { margin-top: 3px; }
 .ag-exp { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .ag-exp:empty { display: none; }
 .ag-exp.ag-mute strong { font-weight: 500; color: var(--d3-ink-3); }
@@ -317,7 +319,7 @@ select.ag-in { padding-right: 28px; }
 @media (max-width: 900px) {
   .ag-wrap { padding: 20px 16px 56px; }
   .ag-grid { grid-template-columns: minmax(0, 1fr); }
-  .ag-tile.h1, .ag-tile.h2, .ag-tile.h3 { height: auto; max-height: 520px; }
+  .ag-tile.h1, .ag-tile.h2, .ag-tile.h3 { min-height: 0; max-height: 520px; }
   .ag-row { grid-template-columns: 8px minmax(0, 1fr) 44px; }
   .ag-row-p, .ag-row-o { display: none !important; }
   .ag-tile.stats { flex-direction: column; gap: 14px; }

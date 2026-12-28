@@ -457,6 +457,10 @@ async function renderAdmin(view, sub) {
     side.append(box);
   }
 
+  //  휴대폰에서는 메뉴가 화면 하나를 다 차지해 본문이 아래로 밀렸다 — 접어 두고 단추로 연다(CSS 가 640px 아래에서만 세운다).
+  const pick = el('button', { class: 'admin-pick', type: 'button', 'aria-expanded': 'false',
+    onclick: () => { const open = side.classList.toggle('open'); pick.setAttribute('aria-expanded', String(open)); } }, el('span', { text: '설정 메뉴' })) as HTMLElement;
+
   const detail = el('div', {});
   rerenderPanel(detail, sel, data);
 
@@ -465,7 +469,7 @@ async function renderAdmin(view, sub) {
   //  '읽기 전용 · 편집하려면 …' 배너도 폐지(#1085) — 편집 못 하는 사람에겐 애초에 편집 버튼·입력칸이 안 보이고,
   //  화면마다 같은 안내가 맨 위를 차지했다. 권한 요건은 사이드바 배지(navPermBadge)가 이미 말한다.
   const body = el('div', { class: 'admin-body' }, detail);
-  view.replaceChildren(el('div', { class: 'docs-layout admin-layout' }, side, body));
+  view.replaceChildren(el('div', { class: 'docs-layout admin-layout' }, pick, side, body));
   applyReveal([body]);
 }
 
