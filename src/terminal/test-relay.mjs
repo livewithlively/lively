@@ -6,7 +6,9 @@ import os from "node:os";
 import path from "node:path";
 
 export function fakeRelay() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-")), homes = path.join(dir, "homes"), log = path.join(dir, "log"), down = path.join(dir, "down"), relay = path.join(dir, "relay.sh");
+  // 맥의 임시 경로에 붙은 시스템 별칭도 로그인 파일 검사에서는 링크로 판정된다.
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "relay-"));
+  const homes = path.join(dir, "homes"), log = path.join(dir, "log"), down = path.join(dir, "down"), relay = path.join(dir, "relay.sh");
   fs.mkdirSync(homes);
   fs.writeFileSync(relay, `#!/bin/sh
 echo "$1 $3" >> "${log}"
