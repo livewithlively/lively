@@ -43,7 +43,9 @@ export function createGuestApp(o) {
     if (!r.ok) throw Object.assign(Error(j.error || `http ${r.status}`), { status: r.status });
     return j;
   }
-  const guest = createGuest({ dir: o.dir, runner: runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), sandbox: sandboxOf(o), release, api, platform: o.platform, arch: o.arch, diskFree: o.diskFree,
+  //  윈도우의 업데이트 설치기는 앱 폴더 안의 프로그램을 모두 끈다. 실행기를 앱 밖에 복사하지 못했으면 가상 머신을 켜 둔 채 떠날 수 없다.
+  const runner = runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), stays = o.platform !== "win32" || runner !== o.source;
+  const guest = createGuest({ dir: o.dir, runner, stays, sandbox: sandboxOf(o), release, api, platform: o.platform, arch: o.arch, diskFree: o.diskFree,
     deviceName: o.hostname, hostNode: o.hostNode, log: o.log, request, run: o.run, kernel: o.kernel, edition: o.version, onChange: () => o.changed(view()), onFirstReady: () => o.prepared?.(state().harnesses.some((h) => h.wanted)), onRestart: () => o.restart?.() });
   function state() { return { ...guest.state(), available: !!release && existsSync(o.source) }; }
   /** 창은 다른 워크스페이스로 옮겨갔는데 게스트는 앞 워크스페이스의 작업을 하고 있다. 작업이 끝나면 따라온다(guest setAccount). */
@@ -180,14 +182,20 @@ export function createGuestApp(o) {
     ...Object.fromEntries(Object.entries(actions).map(([name, fn]) => [name, async (arg) => (elsewhere() ? no(ELSEWHERE) : fn(arg))])) };
   return {
     bridge, sync, begin, onEvent, state, preparedOn: guest.preparedOn, busy: guest.busy,
-    /** 앱이 스스로 다시 시작하기 전에. 도는 작업이 있으면 묻는다. */
-    detach: () => guest.setAccount(null, { force: true }),
-    async mayStop() { const n = guest.sessions(); return !n || (await o.ask(quitSpec(n))) === 1; },
- suspend: guest.suspend, resume: guest.resume, tick: guest.tick, trayLine: () => trayLine(state()), sessions: guest.sessions, running: guest.running,
-    /** 앱을 끝내도 되나. 도는 작업이 있으면 한 번 묻는다. quiet 는 컴퓨터를 끄는 중이라 물을 수 없을 때다. */
-    async quit({ quiet = false } = {}) {
+    /**
+     * 앱이 새 버전으로 다시 시작하기 전에 부른다. 도는 세션은 그대로 두고 떠난다. 새로 뜬 앱이 다시 맡는다(#6922).
+     *  켜 둔 채 떠날 수 없는 때에는 도는 작업을 멈춰도 되는지 묻고 끈다. 사람이 계속하겠다고 하면 false.
+     */
+    async handOver() {
+      if (guest.leave()) return true;
       const n = guest.sessions();
-      if (n && !quiet && (await o.ask(quitSpec(n))) !== 1) return false;
+      if (n && (await o.ask(quitSpec(n))) !== 1) return false;
+      await guest.setAccount(null, { force: true }); return true;
+    },
+    suspend: guest.suspend, resume: guest.resume, tick: guest.tick, trayLine: () => trayLine(state()), sessions: guest.sessions, running: guest.running,
+    /** 앱을 끝내도 되나. 도는 작업이 있으면 false 다. 그때 앱은 창만 치우고 남아 작업을 돌본다(#6922). force 는 사람이 작업까지 멈추라고 했거나 컴퓨터를 끄는 중일 때다. */
+    async quit({ force = false } = {}) {
+      if (!force && (await guest.count()) > 0) return false;
       await guest.quit(); return true;
     },
   };

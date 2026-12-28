@@ -115,23 +115,34 @@ test("데이터 디스크 — 이미 있으면 건드리지 않는다 · 빈 디
 });
 
 // ── 제어 ──
-/** 가짜 실행기. boot(n) 이 false 면 준비되지 못하고 끝난다. log 에 받은 줄이 순서대로 쌓인다. */
+/**
+ * 가짜 실행기. boot(n) 이 false 면 준비되지 못하고 끝난다. log 에 받은 줄이 순서대로 쌓인다.
+ *  진짜와 같이, 앱이 떠나면(표준 입력이 닫히면) linger 를 준 가상 머신은 켜진 채 다음 앱(attach)을 기다리고 아니면 끈다. m.stays 가 false 면 기다리지 못하는 실행기다.
+ */
 const HOST = { state: "ready", cpus: 8, memoryMb: 16_384 };
 function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: true, identity: `id:${p}` }) } = {}) {
   const m = { log: [], vms: [], specs: [], warmed: [], sandboxes: 0, boots: 0, shareFails: new Set(), guestFails: new Set() };
   m.run = (_file, args) => {
     const c = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => c.stop(null) });
-    let open = true; c.stop = (code) => { if (!open) return; open = false; m.vms = m.vms.filter((v) => v !== c); c.stdout.end(); c.emit("exit", code); c.emit("close", code); };
-    const say = (o) => open && c.stdout.write(JSON.stringify(o) + "\n"); let buf = "";
+    let open = true; c.stop = (code) => { if (!open) return; open = false; m.vms = m.vms.filter((v) => v !== c); if (c.to && c.to !== c) c.to.stop(0); c.stdout.end(); c.emit("exit", code); c.emit("close", code); };
+    c.say = (o) => open && c.stdout.write(JSON.stringify(o) + "\n"); c.to = c; const say = (o) => c.to?.say(o); let buf = "";
+    const lines = (from, each) => { let b = ""; from.stdin.on("data", (d) => { b += d; for (let i; (i = b.indexOf("\n")) >= 0;) { const q = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); each(q); } }); };
+    if (args[0] === "attach") {
+      const vm = m.vms.find((v) => !v.to && !v.told); if (!vm) { setImmediate(() => c.stop(1)); return c; }
+      m.log.push(["다시 붙음"]); vm.to = c; lines(c, vm.step); const kill = c.stop; c.stop = (code) => { if (vm.to === c) vm.left(); kill(code); }; c.stdin.on("end", () => c.stop(0)); return c;
+    }
     if (args[0]) {   // 한 번 묻고 끝나는 명령
       c.stdin.on("data", (d) => { buf += d; });
       c.stdin.on("end", () => { if (args[0] === "warm") { m.warmed.push(JSON.parse(buf)); say({ host: { event: "warm", ok: true } }); return setImmediate(() => c.stop(0)); } const host = args[0] === "readiness" ? readiness : args[0] === "folder" ? folder(JSON.parse(buf).path) : { state: m.platform ?? "ready" }; m.log.push([args[0]]); say({ host }); setImmediate(() => c.stop(0)); });
       return c;
     }
-    c.stdin.on("end", () => { m.log.push(["끔"]); setImmediate(() => c.stop(0)); });
-    c.stdin.on("data", (d) => { buf += d; for (let i; (i = buf.indexOf("\n")) >= 0;) { const q = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); step(q); } });
-    const step = (q) => {
-      if (q.kernel) { c.kernel = q.kernel; m.specs.push(q); m.onBoot?.(); m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); const why = m.refuse?.(q); if (why) { say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb } }); say({ host: { event: "stopped", error: why } }); } if (!boot(++m.boots, q) || why) return setImmediate(() => c.stop(1)); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
+    const off = () => { if (c.told) return; c.told = true; m.log.push(["끔"]); setImmediate(() => c.stop(0)); };
+    c.left = () => { c.to = null; if (c.told) return; if (c.stays) m.log.push(["떠남"]); else off(); };
+    c.stdin.on("end", c.left);
+    const step = c.step = (q) => {
+      if (q.host === "stop") return off();
+      if (q.host === "hello") return say({ host: { event: "hello", v: 1, pid: 2 ** 30, spec: c.spec } });   // 있을 수 없는 번호다. 시험이 남의 프로세스를 끄지 않는다
+      if (q.kernel) { c.spec = q; c.stays = q.linger > 0 && m.stays !== false; c.kernel = q.kernel; m.specs.push(q); m.onBoot?.(); m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); const why = m.refuse?.(q); if (why) { say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb } }); say({ host: { event: "stopped", error: why } }); } if (!boot(++m.boots, q) || why) return setImmediate(() => c.stop(1)); say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb, stays: c.stays } }); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
       if (q.host === "share") { m.log.push(["호스트 공유", q.shares.map((s) => s.tag)]); return say({ host: { event: "shared", folders: q.shares.map((s) => (m.shareFails.has(s.path) ? { tag: s.tag, ok: false, reason: "folder-unavailable" } : { tag: s.tag, ok: true, source: `virtiofs:${s.tag}` })) } }); }
       m.log.push([q.op, q.args]);
       if (m.guestFails.has(q.op)) return say({ id: q.id, ok: false, error: "실패" });
@@ -141,6 +152,7 @@ function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: t
       if (q.op === "harness") m.harnesses = { ...m.harnesses, [q.args.id]: q.args.version };
       say({ id: q.id, ok: true, data });
     };
+    lines(c, step);
     return c;
   };
   m.ops = () => m.log.map((x) => x[0]); m.take = () => m.log.splice(0);
@@ -416,7 +428,66 @@ test("지우는 사이에 창이 다른 워크스페이스로 옮겨가도 ★ �
   const m = machine(), x = await ready(m), disk = (who) => join(x.dir, "data", `${accountKey(who.gateway, who.member)}.qcow2`); await x.g.disable(); await x.g.setAccount(LEE); await x.g.enable(); await x.g.disable(); await x.g.setAccount(KIM); assert.ok(existsSync(disk(KIM)) && existsSync(disk(LEE)));
   await x.g.enable(); const gone = x.g.remove(); await x.g.setAccount(LEE); await gone; assert.ok(!existsSync(disk(KIM)) && existsSync(disk(LEE))); assert.deepEqual(Object.keys(x.settings().accounts), [accountKey(LEE.gateway, "lee")]);
 });
-test("앱 종료 — 서버에 알리고 표준 입력을 닫는다. 기다리다 붙잡히지 않는다", async () => {
+
+// ── 앱이 떠나고 다시 붙기 (#6922) ──
+/** 작업 n개가 도는 채로 앱이 떠난 뒤의 컴퓨터. 다음 앱은 again() 으로 뜬다. */
+async function away(n = 2, o) {
+  const m = machine(), x = await ready(m, o); m.sandboxes = n; await x.g.tick(); assert.equal(x.g.leave(), true); await until(() => m.ops().includes("떠남")); m.boots = 0; m.take(); x.reports.length = 0; x.calls.length = 0;
+  return { m, x, again: (y) => guestOn(m, { dir: x.dir, ...y }) };
+}
+test("업데이트 ★ 도는 작업을 켜 둔 채 떠나고, 새로 뜬 앱이 그 가상 머신에 다시 붙는다 · 다시 켜지도, 토큰을 새로 받지도, 꺼졌다고 알리지도 않는다", async () => {
+  const { m, x, again } = await away(2); assert.equal(m.vms.length, 1); assert.equal(x.g.running(), false); await x.g.tick(); assert.deepEqual([x.reports, m.ops()], [[], []], "떠난 앱이 말을 한다");
+  const y = again(); await y.g.setAccount(KIM); assert.deepEqual([y.g.state().state, y.g.state().sessions, y.g.running(), y.g.busy()], ["ready", 2, true, false]); assert.equal(y.g.account().member, "kim"); assert.equal(m.vms.length, 1); assert.equal(m.boots, 0, "다시 켰다");
+  assert.ok(!m.ops().some((o) => ["켬", "끔", "configure"].includes(o)), m.ops().join()); assert.ok(!y.calls.some((c) => c[1] === "/api/ui/nodes/guest"), "토큰을 새로 받아 도는 노드의 것을 무효로 만든다"); await until(() => y.reports.length); assert.deepEqual([...x.reports, ...y.reports], ["ready"]);
+  assert.equal(y.g.state().size.memoryMb, 8192); await y.g.tick(); assert.equal(y.g.state().state, "ready"); await y.g.quit(); await until(() => m.vms.length === 0);
+});
+test("앱이 오류로 꺼졌다가 다시 떠도 같다 · 그 뒤로도 평소처럼 쉬면 끄고, 부르면 다시 켠다", async () => {
+  const m = machine(), x = await ready(m); m.sandboxes = 1; await x.g.tick(); m.vms[0].removeAllListeners("exit"); m.vms[0].stdin.end(); await until(() => m.ops().includes("떠남")); m.boots = 0;   // 앱이 갑자기 사라졌다. 통로가 닫히고, 죽은 앱은 아무 소식도 듣지 못한다
+  const y = guestOn(m, { dir: x.dir }); await y.g.setAccount(KIM); assert.deepEqual([y.g.state().sessions, m.boots], [1, 0]);
+  m.sandboxes = 0; y.pass(599_000); await y.g.tick(); assert.equal(y.g.state().state, "ready"); y.pass(601_000); await y.g.tick(); assert.deepEqual([y.g.state().state, m.vms.length], ["idle", 0]); assert.equal(await y.g.wake(), true); assert.equal(m.boots, 1);
+});
+test("다시 붙으면 연결한 폴더와 네트워크를 그대로 맞춘다 · 폴더의 이름표가 바뀌지 않는다", async () => {
+  const m = machine(), x = await ready(m); await x.g.addFolder("/Users/kim/일", true); await x.g.setLan(true); m.sandboxes = 1; await x.g.tick(); const tag = x.settings().accounts[accountKey(KIM.gateway, "kim")].folders[0].tag; x.g.leave(); await until(() => m.ops().includes("떠남")); m.take();
+  const y = guestOn(m, { dir: x.dir }); await y.g.setAccount(KIM); assert.deepEqual(m.log.find((l) => l[0] === "호스트 공유")[1], [tag]); assert.deepEqual(m.log.find((l) => l[0] === "folders")[1].folders.map((f) => [f.name, f.source, f.write]), [["일", `virtiofs:${tag}`, true]]); assert.equal(m.log.find((l) => l[0] === "network")[1].lan, true); assert.equal(y.g.state().folders[0].ok, true);
+});
+test("★ 켜져 있던 것이 다른 계정의 것이면 그 작업이 끝난 다음에 옮긴다 · 그 계정의 로그인이 풀렸으면 바로 끈다", async () => {
+  const a = await away(1), y = a.again(); await y.g.setAccount(LEE); assert.equal(y.g.account().member, "kim", "남의 작업을 끊고 옮긴다"); assert.equal(a.m.vms.length, 1); a.m.sandboxes = 0; await y.g.tick(); assert.equal(y.g.account().member, "lee"); assert.equal(a.m.vms.length, 0);
+  const b = await away(3), z = b.again(); await z.g.setAccount(null, { force: true }); assert.equal(b.m.vms.length, 0); assert.equal(z.reports.at(-1), "off/signed-out"); assert.equal(z.g.account(), null);
+});
+test("★ 맡을 수 없는 것이면 끄고 처음부터 켠다 · 설정을 마치지 못했거나, 껐거나, 판의 파일이 없거나, 무엇인지 말하지 않는다", async () => {
+  const cases = { "설정을 마치지 못했다": ({ m }) => { m.status = { configured: false }; }, "사람이 껐다": (_, s) => { Object.values(s.accounts)[0].off = true; }, "판의 파일이 없다": ({ x }) => { writeFileSync(join(x.dir, "files", "2026.1-1", "release.json"), "깨짐"); }, "무엇인지 말하지 않는다": ({ m }) => { delete m.vms[0].spec.app; } };
+  for (const [why, make] of Object.entries(cases)) { const a = await away(1), f = join(a.x.dir, "settings.json"), s = JSON.parse(readFileSync(f, "utf8")); make(a, s); writeFileSync(f, JSON.stringify(s)); const y = a.again(); await y.g.setAccount(KIM); assert.equal(a.m.ops().filter((o) => o === "끔").length, 1, why); assert.notEqual(y.g.state().sessions, 1, why); await y.g.quit(); }
+});
+test("다시 붙은 뒤 상태를 바로 답하지 못해도 도는 작업을 끊지 않는다 · 켜 둔 것이 없으면 종전처럼 쉰다", async () => {
+  const a = await away(2); a.m.guestFails.add("status"); const y = a.again(); await y.g.setAccount(KIM); assert.deepEqual([y.g.state().state, a.m.vms.length], ["ready", 1]); a.m.guestFails.clear(); await y.g.tick(); assert.equal(y.g.state().sessions, 2);
+  const m = machine(), x = await ready(m); await x.g.quit(); await until(() => m.vms.length === 0); m.take(); const z = guestOn(m, { dir: x.dir }); await z.g.setAccount(KIM); assert.equal(z.g.state().state, "idle"); assert.ok(!m.ops().includes("다시 붙음"));
+});
+test("설정을 다시 보내야 하면 ★ 다시 붙은 앱은 토큰을 새로 받아 보낸다", async () => {
+  const a = await away(1), y = a.again(); await y.g.setAccount(KIM); a.m.take(); a.m.status = { configured: false }; await y.g.tick(); const sent = a.m.log.find((l) => l[0] === "configure")[1]; assert.deepEqual([sent.nodeToken, sent.slug, sent.image, sent.gateway, sent.member], ["비밀", "acme", "0c400d28", "https://acme.test", "kim"]);
+  assert.equal(y.calls.filter((c) => c[1] === "/api/ui/nodes/guest").length, 1); assert.equal(a.m.vms.length, 1);
+});
+test("새 앱이 새 판을 가져왔으면 ★ 도는 것은 그대로 두고 뒤에서 받아, 다음에 켤 때 바꾼다", async () => {
+  const next = { ...BODY, vmlinuz: Buffer.from("새 커널") }, s = server(next), a = await away(1), y = a.again({ release: release("2026.2-1", next), request: s }); await y.g.setAccount(KIM); assert.equal(a.m.boots, 0); assert.equal(y.g.state().sessions, 1); await until(() => existsSync(join(a.x.dir, "files", "2026.2-1", "release.json"))); await settle(); assert.equal(a.m.vms.length, 1);
+  a.m.sandboxes = 0; y.pass(601_000); await y.g.tick(); a.m.take(); await y.g.wake(); assert.match(a.m.log.find((l) => l[0] === "켬")[1], /2026\.2-1/);
+});
+test("앱과 실행기를 잇는 통로만 끊기면 다시 붙는다 · 가상 머신을 또 켜지 않는다", async () => {
+  const a = await away(1), y = a.again(); await y.g.setAccount(KIM); a.m.take(); a.m.vms[0].to.stop(1); await until(() => y.g.state().state === "ready" && a.m.ops().includes("다시 붙음")); assert.deepEqual([a.m.boots, a.m.vms.length, y.g.state().sessions], [0, 1, 1]);
+});
+test("켜 둘 수 없으면 떠나지 않는다 ★ 켜는 중이거나, 꺼져 있거나, 버티지 못하는 실행기다 · 그때 도는 작업이 있으면 바쁘다", async () => {
+  const m = machine(), x = guestOn(m); await x.g.setAccount(KIM); assert.equal(x.g.leave(), false); let during; m.onBoot = () => { during = x.g.leave(); }; await x.g.enable(); assert.equal(during, false); assert.equal(x.g.state().state, "ready");
+  const old = machine(); old.stays = false; const y = await ready(old); old.sandboxes = 1; await y.g.tick(); assert.deepEqual([y.g.busy(), y.g.leave(), old.vms.length, y.g.state().state], [true, false, 1, "ready"]);
+});
+test("실행기에 버티는 시간과 누구의 것인지를 알려 준다 · 토큰은 싣지 않는다 · 앱 밖에 두지 못한 실행기에는 버티라고 하지 않는다", async () => {
+  const m = machine(); await ready(m); assert.equal(m.specs[0].linger, 600); assert.deepEqual(m.specs[0].app, { ...KIM, version: "2026.1-1" }); assert.ok(!JSON.stringify(m.specs[0]).includes("비밀"));
+  const n = machine(), g = createGuest({ dir: tmp(), runner: "/runner", stays: false, release: release(), ...HERE, run: n.run, request: server(), deviceName: () => "", addresses: () => [], api: async (_, p) => (p === "/api/ui/nodes/guest" ? { node: "guest-1", token: "t", member: "kim", workspace: { id: "w", slug: "a" } } : {}) }); await g.setAccount(KIM); await g.enable(); assert.equal("linger" in n.specs[0], false); assert.equal(g.leave(), false); await g.quit();
+});
+test("적용하지 못해 앱이 그대로 남으면 같은 앱이 다시 붙는다", async () => {
+  const { m, x } = await away(1); await x.g.setAccount(KIM); assert.deepEqual([x.g.state().state, x.g.state().sessions, m.boots, m.vms.length], ["ready", 1, 0, 1]); x.pass(60_000); await x.g.tick(); await until(() => x.reports.includes("ready"));
+});
+test("세션 수 ★ 끝낼 때는 새로 센다 · 답이 없으면 앞서 센 수를 쓴다", async () => {
+  const m = machine(), x = await ready(m); assert.equal(await x.g.count(), 0); m.sandboxes = 2; assert.equal(x.g.sessions(), 0); assert.equal(await x.g.count(), 2, "방금 연 세션을 모르고 앱을 끝낸다"); m.guestFails.add("status"); assert.equal(await x.g.count(), 2); m.guestFails.clear(); m.status = { sandboxes: undefined }; assert.equal(await x.g.count(), 2); await x.g.quit(); assert.equal(await x.g.count(), 0);
+});
+test("앱 종료 — 서버에 알리고 끄라고 한다. 기다리다 붙잡히지 않는다", async () => {
   const m = machine(), x = await ready(m), t = Date.now(); await x.g.quit(); assert.equal(x.reports.at(-1), "off/quit"); assert.ok(m.ops().includes("끔")); assert.ok(Date.now() - t < 1500);
 });
 test("윈도우 기능을 켜야 하면 허락을 받아 두고 기다린다 · 켜지면 준비를 이어간다", async () => {
@@ -449,7 +520,7 @@ test("준비할 때 받을 크기 ★ 같은 컴퓨터의 다른 계정이 이�
   await x.g.setAccount(KIM); await x.g.remove(); assert.ok(x.g.state().bytes > 0, "지웠는데 받아 두었다고 한다");
 });
 function app(m, o = {}) {
-  const dir = tmp(), releaseFile = join(dir, "r.json"), source = join(dir, "runner"), asked = []; writeFileSync(releaseFile, JSON.stringify(releaseOf())); writeFileSync(source, "실행기"); const s = { auth: { gw: "https://acme.test", headers: { Cookie: "a=1" } }, member: "kim", yes: true, answer: 0, folder: "/Users/kim/일", auto: false, ...o };
+  const dir = o.dir ?? tmp(), releaseFile = join(dir, "r.json"), source = join(dir, "runner"), asked = []; writeFileSync(releaseFile, JSON.stringify(releaseOf())); writeFileSync(source, "실행기"); const s = { auth: { gw: "https://acme.test", headers: { Cookie: "a=1" } }, member: "kim", yes: true, answer: 0, folder: "/Users/kim/일", auto: false, ...o };
   const files = server(), sent = []; const a = createGuestApp({ dir: join(dir, "g"), source, releaseFile, ...HERE, hostname: () => "내 맥", hostNode: () => null, viewing: () => s.viewing ?? null, currentAuth: async () => s.auth, authFor: async (gw) => (s.auth?.gw === gw || s.also === gw ? { Cookie: "a=1" } : null),
     confirm: async (c) => { asked.push(c.message); if (s.reads) await new Promise((r) => setTimeout(r, s.reads)); return s.yes; }, ask: async (c) => { asked.push(c.message); return s.answer; }, pickFolder: async () => s.folder, autolaunch: () => s.auto, setAutolaunch: async (on) => { s.auto = on; }, changed: () => {}, prepared: o.prepared, log: () => {}, run: m.run,
     request: async (u, q) => { const p = new URL(u).pathname; if (!p.startsWith("/api")) { const r = await files(u, q); if (o.slowly) await Promise.race([o.slowly, new Promise((ok) => q?.signal?.addEventListener("abort", ok))]); q?.signal?.throwIfAborted(); return r; } sent.push([q.method ?? "GET", p]); return Response.json(p.endsWith("whoami") ? { member_id: s.member } : p === "/api/ui/nodes/guest" ? { node: "guest-1", token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } } : {}); } });
@@ -552,9 +623,17 @@ test("앱 ★ 다른 워크스페이스의 화면에는 앞 워크스페이스�
   x.asked.length = 0; m.take(); for (const name of ["enable", "platform", "tool", "disable", "resume", "remove", "addFolder", "removeFolder", "setLan", "setMemory"]) { const r = await x.a.bridge[name]({ harnesses: ["claude"], id: "aaaaaaaaaaaa", on: true }); assert.equal(r.ok, false, name); assert.equal(r.state.reason, "elsewhere", name); }
   assert.deepEqual([x.asked, m.ops(), m.vms.length], [[], [], 1]); x.s.viewing = "https://acme.test/"; assert.equal((await x.a.bridge.state()).state, "ready");
 });
-test("앱 ★ 도는 작업이 있거나 준비하는 중이면 앱이 스스로 다시 시작하지 않는다 · 사람이 누르면 묻는다", async () => {
-  const m = machine(), x = app(m); await x.a.sync(); const during = []; m.onBoot = () => during.push(x.a.busy()); await x.a.bridge.enable({ harnesses: ["claude"] }); await until(() => x.a.state().state === "ready"); assert.deepEqual(during, [true]); await until(() => !x.a.busy()); assert.equal(await x.a.mayStop(), true);
-  m.sandboxes = 1; await x.a.tick(); assert.equal(x.a.busy(), true); x.asked.length = 0; x.s.answer = 0; assert.equal(await x.a.mayStop(), false); x.s.answer = 1; assert.equal(await x.a.mayStop(), true); assert.equal(x.asked.length, 2); await x.a.detach(); assert.equal(m.vms.length, 0); await x.a.sync(); assert.equal(x.a.state().state, "idle", "적용하지 못했으면 다시 쓸 수 있어야 한다");
+test("앱을 새 버전으로 바꿀 때 ★ 도는 작업이 있어도 묻지 않고 켜 둔 채 떠난다 · 준비하는 중이면 앱이 스스로 다시 시작하지 않는다", async () => {
+  const m = machine(), x = app(m); await x.a.sync(); const during = []; m.onBoot = () => during.push(x.a.busy()); await x.a.bridge.enable({ harnesses: ["claude"] }); await until(() => x.a.state().state === "ready"); assert.deepEqual(during, [true]); await until(() => !x.a.busy());
+  m.sandboxes = 1; await x.a.tick(); assert.equal(x.a.busy(), false, "작업이 도는 동안 업데이트를 미룬다"); x.asked.length = 0; assert.equal(await x.a.handOver(), true); assert.deepEqual([x.asked, m.vms.length, x.a.running()], [[], 1, false]); await until(() => m.ops().includes("떠남"));
+  await x.a.sync(); assert.deepEqual([x.a.state().state, x.a.state().sessions, m.vms.length], ["ready", 1, 1], "적용하지 못했으면 다시 붙어야 한다");
+});
+test("앱을 새 버전으로 바꿀 때 ★ 켜 둘 수 없는 실행기면 묻는다 · 계속하겠다고 하면 두고, 바꾸겠다고 하면 끈다", async () => {
+  const m = machine(); m.stays = false; const x = app(m); await x.a.sync(); await x.a.bridge.enable({ harnesses: ["claude"] }); await until(() => x.a.state().state === "ready"); await until(() => !x.a.busy()); m.sandboxes = 1; await x.a.tick(); assert.equal(x.a.busy(), true); x.asked.length = 0;
+  x.s.answer = 0; assert.equal(await x.a.handOver(), false); assert.equal(m.vms.length, 1); x.s.answer = 1; assert.equal(await x.a.handOver(), true); assert.equal(x.asked.length, 2); assert.equal(m.vms.length, 0); await x.a.sync(); assert.equal(x.a.state().state, "idle", "적용하지 못했으면 다시 쓸 수 있어야 한다");
+});
+test("윈도우에서 실행기를 앱 밖에 복사하지 못했으면 켜 둔 채 떠나지 않는다 — 업데이트 설치기가 앱 폴더의 프로그램을 끈다", async () => {
+  for (const [blocked, linger] of [[false, 600], [true, undefined]]) { const m = machine(), dir = tmp(); if (blocked) { await mkdir(join(dir, "g")); writeFileSync(join(dir, "g", "bin"), "폴더를 만들 수 없다"); } const x = app(m, { dir }); await x.a.sync(); await x.a.bridge.enable({ harnesses: [] }); await until(() => x.a.state().state === "ready"); assert.equal(m.specs[0].linger, linger); }
 });
 test("앱 — 폴더는 사람이 고르고 정한 대로만 · 그만두면 연결하지 않는다", async () => {
   const m = machine(), x = app(m); await x.a.sync(); assert.equal((await x.a.bridge.addFolder()).ok, false, "준비 전에는 연결하지 않는다"); await x.a.bridge.enable({ harnesses: ["claude"] }); await until(() => x.a.state().state === "ready");
@@ -568,8 +647,9 @@ test("앱 — 다른 기기의 부름과 다른 사건은 지나친다", async (
   const m = machine(), x = app(m); await x.a.sync(); await x.a.bridge.enable({ harnesses: ["claude"] }); await until(() => x.a.state().state === "ready"); await x.a.bridge.disable(); m.boots = 0;
   assert.equal(x.a.onEvent({ type: "session", node: "guest-1" }), false); assert.equal(x.a.onEvent({ type: "device", kind: "wake", node: "guest-2" }), false); assert.equal(x.a.onEvent({ type: "device", kind: "wake", node: "guest-1" }), true); await new Promise((r) => setTimeout(r, 30)); assert.equal(m.boots, 0, "꺼 둔 것을 서버가 켠다");
 });
-test("앱 종료 ★ 도는 작업이 있으면 묻고, 계속하기로 하면 끄지 않는다 · 컴퓨터를 끄는 중이면 묻지 않는다", async () => {
-  const m = machine(), x = app(m); await x.a.sync(); await x.a.bridge.enable({ harnesses: ["claude"] }); await until(() => x.a.state().state === "ready"); m.sandboxes = 1; await x.a.tick(); x.asked.length = 0; x.s.answer = 0; assert.equal(await x.a.quit(), false); assert.equal(m.vms.length, 1); assert.equal(x.asked.length, 1); assert.equal(await x.a.quit({ quiet: true }), true); assert.equal(x.asked.length, 1); await until(() => m.vms.length === 0);
+test("앱 종료 ★ 도는 작업이 있으면 끝내지 않겠다고 답한다 · 묻지도 끄지도 않는다 · 방금 연 세션도 센다 · 작업까지 멈추라고 하면 끈다", async () => {
+  const m = machine(), x = app(m); await x.a.sync(); await x.a.bridge.enable({ harnesses: ["claude"] }); await until(() => x.a.state().state === "ready"); m.sandboxes = 1; x.asked.length = 0; assert.equal(x.a.sessions(), 0); assert.equal(await x.a.quit(), false); assert.deepEqual([m.vms.length, x.a.running(), x.asked], [1, true, []]); assert.equal(await x.a.quit({ force: true }), true); await until(() => m.vms.length === 0);
+  const n = machine(), y = app(n); await y.a.sync(); await y.a.bridge.enable({ harnesses: ["claude"] }); await until(() => y.a.state().state === "ready"); assert.equal(await y.a.quit(), true); await until(() => n.vms.length === 0);
 });
 test("까닭마다 할 말이 있다", async () => {
   const go = readFileSync(new URL("../guest-win/platform_windows.go", import.meta.url), "utf8"), named = [...go.matchAll(/"((?:windows|firmware|cpu|virtualization|memory)-[a-z0-9-]+)"/g)].map((x) => x[1]).filter((x) => !x.endsWith("-platform")); assert.ok(named.length >= 2, named.join()); for (const r of named) assert.ok(REASON_TEXT[r], `${r} 의 글이 없다`);

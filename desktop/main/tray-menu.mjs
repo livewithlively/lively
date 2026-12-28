@@ -5,6 +5,7 @@
 //
 // ⚠ 이 앱은 **상시성의 주체가 아니다.** 노드를 살려 두는 건 OS 데몬(launchd·systemd·작업 스케줄러)이고
 //  앱은 그 데몬을 켜고 끄는 리모컨이다 — 그래서 '앱 종료' 가 노드를 끄지 않는다는 걸 메뉴가 말해 준다.
+import { STOP_ALL } from "./guest-bridge.mjs";
 import { appReady, nodeStateOf, signedInOf } from "./web-shell.mjs";
 
 /**
@@ -112,7 +113,9 @@ export function trayMenuModel(st) {
   //  앱과 키트는 갱신 주기가 달라 따로 적는다(하나로 합치면 어느 쪽이 낡았는지 못 가린다).
   items.push({ id: "version", label: versionLabel(s), enabled: false });
   items.push({ type: "separator" });
-  // 문구가 곧 계약이다 — 앱을 꺼도 노드는 산다(상시성은 OS 데몬이 갖는다).
-  items.push({ id: "quit", label: s.nodeDaemon ? "앱 종료 (노드는 계속 실행)" : "앱 종료" });
+  // 문구가 곧 계약이다 — 앱을 꺼도 노드는 산다(상시성은 OS 데몬이 갖는다). 격리 실행의 작업도 끊기지 않는다(#6922 — 앱이 창만 치우고 남아 돌본다).
+  //  그래서 작업까지 멈추는 길을 따로 둔다. 이미 종료를 눌러 창 없이 남아 있으면(staying) 그 길만 보인다.
+  if (!s.staying) items.push({ id: "quit", label: s.guestSessions ? "앱 종료 (작업은 계속 실행)" : s.nodeDaemon ? "앱 종료 (노드는 계속 실행)" : "앱 종료" });
+  if (s.guestSessions || s.staying) items.push({ id: "quit-all", label: STOP_ALL });
   return items;
 }

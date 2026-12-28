@@ -66,6 +66,11 @@ const FOLDER_ERROR = {
   "folder-changed": "고른 뒤에 폴더가 바뀌었습니다. 다시 골라 주세요.",
 };
 export const folderErrorText = (e) => FOLDER_ERROR[e?.message] ?? "폴더를 연결하지 못했습니다.";
+/** 트레이에서 작업까지 멈추는 항목. 그냥 종료하면 작업은 계속 돈다(#6922). */
+export const STOP_ALL = "작업 멈추고 완전히 종료";
+/** 종료를 눌렀지만 작업이 돌고 있어 앱이 남았다는 알림. 창과 독 아이콘이 사라진 뒤라, 앱이 어디에 남아 있고 언제 끝나는지 말해 준다. */
+export const stayBanner = (n, platform) => ({ title: `AI 작업 ${n}개는 계속 실행합니다`,
+  body: `작업이 모두 끝나면 앱도 종료됩니다. 바로 멈추려면 ${platform === "darwin" ? "메뉴 막대" : "작업 표시줄 오른쪽"}의 라이블리 아이콘에서 [${STOP_ALL}]를 누르세요.` });
 /** 트레이 한 줄. 아무 일도 없으면 줄을 그리지 않는다. */
 export function trayLine(s) {
   if (!s?.enabled) return null;
