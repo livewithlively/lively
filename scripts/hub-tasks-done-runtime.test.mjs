@@ -19,7 +19,7 @@ const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정) — 태스크 위젯 완료 보기 런타임 검증 미실행"); process.exit(0); }
 const ROOT = path.resolve(import.meta.dirname, "..");
 const bundle = buildSync({
-  stdin: { contents: "import './web/projects.ts';\nexport { mountProjectHub } from './web/projects/detail-hub.ts';\nexport { pjvTasksSection } from './web/projects/detail-tasks.ts';\nexport { pjvClosedPopover } from './web/projects/filters.ts';\n", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: "import './web/projects.ts';\nexport { personDisplayName } from './web/core.ts';\nexport { mountProjectHub } from './web/projects/detail-hub.ts';\nexport { pjvTasksSection } from './web/projects/detail-tasks.ts';\nexport { pjvClosedPopover } from './web/projects/filters.ts';\n", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2022", logLevel: "silent",
 }).outputFiles[0].text;
 const CSS = ["01-base.css", "13-projects.css", "16-projects-board.css", "37-projects-hub.css", "39-ds3.css"];
@@ -58,7 +58,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8">${CSS.map((f) => 
   const chip = (root) => [...root.querySelectorAll('.pjh-tools .pjh-chip')].find((b) => b.textContent.includes('완료 보기')) || null;
   const cfg = () => card().querySelector('.pjh-hbtn[aria-label="보기 설정"]');
   try {
-    mount(100, 1, 1); await wait(200);   // 사람 이름을 받으면 허브가 한 번 더 그린다 — 그 그리기가 아래 «켜기» 와 겹치지 않게 먼저 끝낸다
+    mount(100, 1, 1); await until(() => HUB.personDisplayName('me'));   // 사람 이름을 받으면 허브가 한 번 더 그린다 — 그 그리기가 아래 «켜기» 와 겹치지 않게 먼저 끝낸다
     for (const [w, h] of [[1, 1], [1, 2], [2, 1], [3, 1], [2, 2], [3, 2]]) {
       localStorage.clear(); mount(100, w, h);
       const r = R[w + 'x' + h] = { first: look(), cfg: !!cfg(), chip: !!chip(card()) };
