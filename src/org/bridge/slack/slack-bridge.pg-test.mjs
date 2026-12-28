@@ -192,7 +192,22 @@ const mention = (user, o = {}) => evEnv({ type: "app_mention", channel: C1, user
 const sockOf = () => sockets.filter((s) => !s.closed && s.app_id === "A777").at(-1);
 const send = async (env) => { const s = sockOf(); s.ws.send(JSON.stringify(env)); await until(() => s.acks.includes(env.envelope_id), 4000, `ack ${env.envelope_id}`); };
 const jobs = async () => q(`SELECT id, app_id, requester, route, source, body, unattended, automation, label FROM org_app_job ORDER BY id`);
-const settle = async (n) => { await until(async () => (await q(`SELECT count(*)::int AS n FROM org_slack_bridge_event WHERE outcome IS NOT NULL`))[0].n >= n, 4000, `처리 ${n}건`); };
+// 소켓의 수신 확인과 처리가 끝나는 시점은 다르다. 이 묶음의 이벤트별 결과를 기다린 뒤 작업 행을 읽는다.
+const sendCompletedEvents = async (...envelopes) => {
+  const keys = envelopes.map((env) => "e:" + env.payload.event_id);
+  for (const env of envelopes) await send(env);
+  let outcomes = [];
+  await until(async () => {
+    outcomes = await q(
+      `SELECT outcome FROM org_slack_bridge_event
+       WHERE bridge_id='ops' AND event_key=ANY($1::text[]) AND outcome IS NOT NULL
+       ORDER BY array_position($1::text[], event_key)`,
+      [keys],
+    );
+    return outcomes.length === keys.length;
+  }, 4000, "이벤트 처리 " + keys.join(", "));
+  return outcomes.map((row) => row.outcome);
+};
 const ephemerals = () => calls.filter((c) => c.method === "chat.postEphemeral");
 
 try {
@@ -236,8 +251,7 @@ try {
   }
 
   // ── B1 사람 글(이메일 매핑) → 작업 · 받음 표시 ──
-  await send(message("U_ALICE", "카드 한도 질문"));
-  await settle(1);
+  await sendCompletedEvents(message("U_ALICE", "카드 한도 질문"));
   let J = await jobs();
   const j1 = J[0];
   const b1 = j1 ? JSON.parse(j1.body) : null;
@@ -255,8 +269,7 @@ try {
   // ── D1 같은 이벤트 재전송 → 작업 하나 ──
   {
     const env = message("U_ALICE", "재전송 시험");
-    await send(env);
-    await settle(2);
+    await sendCompletedEvents(env);
     const again = { ...env, envelope_id: "env-retry", retry_attempt: 1, retry_reason: "timeout" };
     await send(again);
     await sleep(150);
@@ -277,24 +290,27 @@ try {
 
   // ── I1~I3 신원 길 ──
   {
-    await send(message("U_CAROL", "캐롤"));
-    await send(message("U_DAVE", "데이브"));
-    await send(message("U_PROP", "제안된 신원뿐"));
-    await sleep(300);
+    const [, , proposed] = await sendCompletedEvents(
+      message("U_CAROL", "캐롤"),
+      message("U_DAVE", "데이브"),
+      message("U_PROP", "제안된 신원뿐"),
+    );
     J = await jobs();
     const by = (t) => J.find((j) => JSON.parse(j.body).event.text === t);
     chk("I1 확인된 구성원 신원 → via identity", by("캐롤")?.requester === "carol" && JSON.parse(by("캐롤").body).actor.via === "identity");
     chk("I3 [Slack 연결] 한 계정 → via slack_login", by("데이브")?.requester === "dave" && JSON.parse(by("데이브").body).actor.via === "slack_login");
-    chk("I2 제안(proposed) 신원은 믿지 않는다 — 이메일도 없으면 작업 없음", !by("제안된 신원뿐"));
+    chk("I2 제안(proposed) 신원은 믿지 않는다 — 이메일도 없으면 작업 없음", proposed.startsWith("filtered:") && !by("제안된 신원뿐"), proposed);
   }
 
   // ── I5 지운 사람 · 이메일 없는 사람(같은 이메일 구성원 둘은 DB 가 막는다 — org_member_email_lc_uniq) ──
   {
     const before = (await jobs()).length;
-    await send(message("U_GONE", "지운 사람(이메일은 앨리스)"));
-    await send(message("U_NOMAIL", "이메일 없음"));
-    await sleep(300);
-    chk("I5 슬랙에서 지운 사람 · 이메일을 못 읽은 사람 → 작업 없음", (await jobs()).length === before);
+    const outcomes = await sendCompletedEvents(
+      message("U_GONE", "지운 사람(이메일은 앨리스)"),
+      message("U_NOMAIL", "이메일 없음"),
+    );
+    chk("I5 슬랙에서 지운 사람 · 이메일을 못 읽은 사람 → 작업 없음",
+      outcomes.every((outcome) => outcome.startsWith("filtered:")) && (await jobs()).length === before, JSON.stringify(outcomes));
   }
 
   // ── I3b · I3c 위조한 [Slack 연결] 칸 — 구성원이 me_credential_set 으로 meta 에 남의 슬랙 id 를 적어도 그 사람의 글을 가로채지 못한다(격리 리뷰 막을 것 1) ──
@@ -320,16 +336,19 @@ try {
   {
     const before = (await jobs()).length;
     const ts = "777.7";
+    const filteredBefore = mgr.liveBridgeStatus("ops")?.filtered ?? 0;
     await send(message("U_ALICE", "<@UBOT> 태그 시험", { ts }));
-    await send(mention("U_ALICE", { ts, text: "<@UBOT> 태그 시험" }));
-    await sleep(250);
+    await sendCompletedEvents(mention("U_ALICE", { ts, text: "<@UBOT> 태그 시험" }));
     const J2 = (await jobs()).slice(before);
-    chk("E17 사람이 태그한 글 — message 는 거르고 app_mention 하나만 작업", J2.length === 1 && JSON.parse(J2[0].body).event.type === "app_mention", JSON.stringify(J2.map((j) => JSON.parse(j.body).event.type)));
+    chk("E17 사람이 태그한 글 — message 는 거르고 app_mention 하나만 작업",
+      (mgr.liveBridgeStatus("ops")?.filtered ?? 0) === filteredBefore + 1
+        && J2.length === 1 && JSON.parse(J2[0].body).event.type === "app_mention", JSON.stringify(J2.map((j) => JSON.parse(j.body).event.type)));
     const ts2 = "778.8";
     const dup0 = mgr.liveBridgeStatus("ops")?.duplicates ?? 0;
-    await send(message("U_ALICE", "태그 없는 글", { ts: ts2 }));
-    await send(mention("U_ALICE", { ts: ts2, text: "태그 없는 글" }));
-    await sleep(250);
+    await sendCompletedEvents(
+      message("U_ALICE", "태그 없는 글", { ts: ts2 }),
+      mention("U_ALICE", { ts: ts2, text: "태그 없는 글" }),
+    );
     const J3 = (await jobs()).slice(before + 1);
     chk("D11 같은 글(채널 · ts)이 두 이벤트로 와도 작업 하나 · duplicates", J3.length === 1 && (mgr.liveBridgeStatus("ops")?.duplicates ?? 0) === dup0 + 1, `${J3.length}`);
   }
