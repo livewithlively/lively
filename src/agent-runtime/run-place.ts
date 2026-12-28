@@ -9,7 +9,7 @@ import { currentWorkspaceId } from "./ports.js";
 import type { SegmentRow } from "./store.js";
 import { versionOf } from "./transfer-artifacts.js";
 import { lastTransfer, moveNote } from "./turn-transfer-store.js";
-import type { Attempt, Location, Transfer } from "./turn-transfer.js";
+import { asPicked, type Attempt, type Location, type Transfer } from "./turn-transfer.js";
 
 export const nodeOf=(p:Location)=>p.kind==="node" ? p.id : null;
 export const placeOf=(node:string|null):Location=>node ? {kind:"node",id:node} : {kind:"central"};
@@ -80,7 +80,7 @@ export async function nextPlace(db:Db,run:{id:number;conversation_id:number;requ
   if (Number(last!.run)===run.id) return {node:at.node,...(at.lost ? {lost:true as const} : {})};
   if (run.work || at.lost || (at.node && last!.open!==true)) return null;
   const by=await lastTransfer("r"+last!.run,db);
-  return by?.stage==="running" && by.lost && !by.request.chosen ? null : {node:at.node};
+  return by?.stage==="running" && by.lost && !by.request.back && !asPicked(by) ? null : {node:at.node}; // 고른 자리가 받지 못해 중앙으로 돌린 것은 고른 자리가 아니다
 }
 
 /** 옮겨 온 판이 파일을 다 받고 일을 시작했나(run-saves의 ready). 그 전에는 도착한 것이 아니다. */

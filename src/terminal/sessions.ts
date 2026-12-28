@@ -779,7 +779,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //   이 cmd 를 지나고, 설정 인자는 이어 열기·복제 서브커맨드 뒤에 붙는다(codex 는 그 자리의 `-c` 를 받는다).
     //   판정은 대화 런타임과 한 벌이다(claude-ai-connectors-policy — 못 읽으면 막음 · 노드는 안내문만).
     const blockMemberAiConnectors = await memberAiConnectorsBlocked(harness.key);
-    cmd.push(...harnessSettingsArgv(harness.key, { theme: input.theme, managed: !!input.managed, platform: process.platform, blockMemberAiConnectors, accepted: !!input.trackEffects && !!input.autoApprove }));
+    cmd.push(...harnessSettingsArgv(harness.key, { theme: input.theme, managed: !!input.managed, platform: process.platform, blockMemberAiConnectors, accepted: !!input.trackEffects && !!input.autoApprove, asIs: !!input.resumeAsIs }));
   }
   // pane 이 실제로 실행할 argv(#1516). 세 갈래:
   //  · 로그인 세션(loginFor) — 하네스 TUI 대신 그 하네스의 **로그인 명령**을 셸에서 돌린다(만료 자격으로는
