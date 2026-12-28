@@ -1,5 +1,5 @@
 // 시험 전용 — 중앙 샌드박스의 창구(op) 흉내(#6830). 유닛마다 상태를 지니고 진짜(lvly-cloud control/src/taskopexec.ts)와 같은 답을 한다. 판은 시험이 정한 글로 끝낸다.
-//  진짜와 같은 것: 잘 끝나거나 멈춘 유닛은 사라지고 실패한 유닛은 비울 때까지 남는다 · 끝나면 종료 줄이 스트림에 붙는다 · 멈추라고 하면 종료 줄은 곧바로 붙지만 신호를 듣지 않는 것이 있으면 유닛은 강제로 끝날 때까지 남는다 · 살아 있는 판은 치우지 않는다 · 유닛이 없는데 폴더가 있으면 잔재로 보고 새로 만든다.
+//  진짜와 같은 것: 잘 끝나거나 멈춘 유닛은 사라지고 실패한 유닛은 비울 때까지 남는다 · 끝나면 종료 줄이 스트림에 붙는다 · 멈추라고 하면 종료 줄은 곧바로 붙지만 신호를 듣지 않는 것이 남으면 유닛은 강제로 끝날 때까지 «멈추는 중» 이고, 그 뒤 실패로 남는다 · 살아 있는 판은 치우지 않는다 · 유닛이 없는데 폴더가 있으면 잔재로 보고 새로 만든다.
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -31,8 +31,8 @@ export async function fakeSandbox({ sock, root }) {
       box.say(u, ...lines); if (ret) fs.writeFileSync(path.join(u.dir, "ret"), ret); if (err) fs.writeFileSync(path.join(u.dir, "stderr.log"), err);
       gone(u, { exit_code: "exited", exit_status: String(code), result }, at); if (result !== "success") { u.state = "failed"; units.set(u.unit, u); }
     },
-    /** 멈추라는 신호에 끝난다. */
-    die: (u) => (u.state === "deactivating" ? box.vanish(u) : gone(u, KILLED)),
+    /** 멈추라는 신호에 끝난다. 신호를 듣지 않아 멈추는 중이던 것은 강제로 끝나 실패로 남는다. */
+    die: (u) => { if (u.state === "deactivating") u.state = "failed"; else gone(u, KILLED); },
     /** 종료 줄도 없이 사라진다(박스가 다시 떴다). */
     vanish: (u) => { u.state = null; units.delete(u.unit); },
     close: () => new Promise((ok) => srv.close(ok)),

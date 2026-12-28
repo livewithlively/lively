@@ -32,6 +32,8 @@ const RECHECK_MS = 30_000;
  *  두지 않으면 창구가 멈춘 동안 그 정기 작업의 차례가 모두 «진행 중» 으로 건너뛰어진다.
  */
 const GIVE_UP_MS = 5 * 60_000;
+/** 멈춘 유닛에 신호를 듣지 않는 것이 남으면 90초 뒤에 systemd 가 강제로 끝낸다. 남았는지 창구가 내내 답하지 않으면 종료 줄이 적힌 지 이만큼 뒤에는 그 줄을 믿는다. */
+const LINGER_MS = 2 * 60_000;
 /** 같은 판에 멈추라고 다시 부탁하는 간격. 답이 없는 창구를 틱마다 기다리면 다른 워크스페이스의 배정까지 늦어진다. */
 const STOP_EVERY_MS = 20_000;
 const stopAsked = new Map<string, number>();
@@ -125,8 +127,11 @@ async function look(r: Seen, stallMs: number): Promise<void> {
     await stopSandboxTask(r.cwd);
     return;
   }
-  //  멈춘 판은 종료 줄이 먼저 적히고 하네스가 잠시 더 돌 수 있다. 그 사이 끝났다고 적으면 같은 로그인의 다음 판이 함께 돈다. 창구가 답하지 않으면 종료 줄을 믿는다.
-  if (!end.ok && !giveUp && (await sandboxTaskLive(r.cwd))) return;
+  //  멈춘 판은 종료 줄이 먼저 적히고 하네스가 잠시 더 돌 수 있다. 그 사이 끝났다고 적으면 같은 로그인의 다음 판이 함께 돈다.
+  if (!end.ok && !giveUp) {
+    const live = await sandboxTaskLive(r.cwd);
+    if (live || (live === null && now - (end.endedAt ?? 0) < LINGER_MS)) return;
+  }
   stopAsked.delete(r.cwd);
   //  Codex 가 갱신한 로그인을 먼저 거둔다 — 끝났다고 적으면 같은 로그인의 다음 판이 곧바로 뜬다.
   await harvestSandboxReturn({ id: Number(r.task), requester: r.requester, harness: r.harness, task_dir: r.cwd, ai_account: r.ai_account });
