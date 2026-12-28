@@ -122,10 +122,17 @@ test("기본 앱 «사용 가이드» 폴더를 id 만 바꿔 커스텀 앱으�
     const index = title();
     document.querySelector('#root a[href="#/learn/docs/wiki"]').click();
     await new Promise((ok) => setTimeout(ok, 200));
-    return { moved: [index, location.hash, title()], text: document.querySelector("#root").innerText.length > 300,
+    //  문서의 절은 접힌 채로 그려진다. 접힌 본문은 보이는 글에 들지 않으므로, 절 하나를 눌러 펼친 뒤에 글이 늘었는지 본다.
+    const secs = [...document.querySelectorAll("#root details.gd-sec")];
+    const seen = () => document.querySelector("#root").innerText.length;
+    const folded = secs.length > 3 && secs.every((d) => !d.open);
+    const before = seen();
+    secs[0]?.querySelector("summary")?.click();
+    await new Promise((ok) => setTimeout(ok, 100));
+    return { moved: [index, location.hash, title()], folded, opened: !!secs[0]?.open && seen() > before + 50,
       appStyle: top && getComputedStyle(top).height, kitStyle: getComputedStyle(document.documentElement).getPropertyValue("--ink").trim() !== "" };
   });
-  assert.deepEqual(r, { moved: ["설명서", "#/learn/docs/wiki", "위키"], text: true, appStyle: "52px", kitStyle: true, errors: [] });
+  assert.deepEqual(r, { moved: ["설명서", "#/learn/docs/wiki", "위키"], folded: true, opened: true, appStyle: "52px", kitStyle: true, errors: [] });
 });
 
 test("설치 파일에 만든 사람의 폴더 이름이 남지 않는다", async () => {
