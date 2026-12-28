@@ -17,12 +17,12 @@ function reseal(b:Buffer,format:Format):Buffer {
   if (b.subarray(end).some(x=>x)) createHash(format).update(b.subarray(0,end)).digest().copy(b,end);
   return b;
 }
-/** 그 파일의 항목이 색인의 어디에 있나. 항목은 바뀐 때와 고친 때(초, 나노초)로 시작하고 20번째 바이트에 번호가 있다. */
+/** 그 파일의 항목이 색인의 어디에 있나. 항목은 바뀐 때와 고친 때(초, 나노초)로 시작하고 20번째 바이트에 번호가 있다. 때를 성기게 적는 파일 시스템에서는 함께 만든 파일의 때가 같아 번호로 가린다. */
 async function entry(b:Buffer,file:string):Promise<number> {
   const st=await lstat(file,{bigint:true}), want=Buffer.alloc(16);
   for (const [i,ns] of [st.ctimeNs,st.mtimeNs].entries()) { want.writeUInt32BE(low(ns/1_000_000_000n),i*8); want.writeUInt32BE(Number(ns%1_000_000_000n),i*8+4); }
-  const at=b.indexOf(want); assert.ok(at>0 && b.indexOf(want,at+1)<0,file); assert.equal(b.readUInt32BE(at+20),low(st.ino),file);
-  return at;
+  let at=b.indexOf(want); while (at>0 && b.readUInt32BE(at+20)!==low(st.ino)) at=b.indexOf(want,at+1);
+  assert.ok(at>0,file); return at;
 }
 const shift=(b:Buffer,at:number)=>{ b.writeUInt32BE((b.readUInt32BE(at+20)^0x5a5a5a5a)>>>0,at+20); };
 /** 저장소 하나와, 컨테이너가 새로 뜬 것처럼 번호만 모두 달라진 색인. */

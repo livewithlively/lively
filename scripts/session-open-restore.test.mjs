@@ -89,8 +89,9 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   ok(/if \(canRevive\(\)\) \{\s*\n\s*view\.setFooter\(null\);/.test(chat),
     "③-h 되살릴 수 있는 세션은 footer 로 입력창을 덮지 않는다(setFooter 는 폼을 숨긴다)");
   //  #6895 — 컴퓨터를 바꾸는 중이면 되살리지 않는다. 옛 자리에서 되살아나면 그 말이 거기서 돌고 그 턴이 끝날 때까지 옮기지 못한다.
-  ok(/if \(!canType\(\) && !moving\(\) && canRevive\(\)\) \{ await reviveWithPrompt\(text\); return; \}/.test(chat),
-    "③-i 멈춘 세션에 보내면 되살리기 경로로 간다(컴퓨터를 바꾸는 중이면 서버에 맡긴다)");
+  //   그 컴퓨터가 꺼져 있을 때도 되살리지 않는다. 켤 수 없어 거절만 받으므로 서버의 줄에 맡기고, 이어 가는 컴퓨터가 받는다.
+  ok(/if \(!canType\(\) && !moving\(\) && !\(canRevive\(\) && serverKeeps\(\)\)\) \{\s*\n\s*if \(canRevive\(\)\) await reviveWithPrompt\(text\);/.test(chat),
+    "③-i 멈춘 세션에 보내면 되살리기 경로로 간다(컴퓨터를 바꾸는 중이거나 그 컴퓨터가 꺼져 있으면 서버에 맡긴다)");
   //  ⚠ 순서가 계약이다 — 되살리기 → **말 전달** → 라우팅. 옮겨 간 뒤에 보내면 이 컴포넌트는 destroy 된
   //   뒤라 실패해도 아무도 모른다. beforeRoute 훅이 그 순서를 강제한다.
   //  #4996 — 같은 id 로 되살린 화면(stayIfSame)은 옮겨 가지 않는다 — 그때도 말 전달이 먼저고(beforeRoute(nextId, true)) 그 뒤엔 라우팅이 없다.
