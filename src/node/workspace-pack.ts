@@ -1240,7 +1240,7 @@ async function equals(repo:Repo,path:string,to:string):Promise<boolean> {
   return (await repo.mine(["hash-object","--",path])).trim()===id || (await repo.mine(["hash-object","--no-filters","--",path])).trim()===id;
 }
 
-// 사람이 잠가 둔 워크트리인가. 우리가 잠근 것(project/worktree-lock.ts)은 아니다.
+// 사람이 잠가 둔 워크트리면 참이다. 우리가 잠근 것(project/worktree-lock.ts)은 치지 않는다.
 async function pinned(admin:string):Promise<boolean> {
   const why=await readFile(join(admin,"locked"),"utf8").catch((e:unknown)=>{ if (absent(e)) return null; throw e; });
   return why!==null && !why.startsWith("lively:");

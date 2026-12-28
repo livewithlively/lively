@@ -662,7 +662,10 @@ const sh = (cmd, args = [], { cwd = SB, allowFail = false } = {}) => {
       rmSync(pin.pin, { recursive: true, force: true });
       check("N4: 다른 컨테이너가 같은 자리에 만든 핀이 등록돼 있어도 핀이 만들어진다", existsSync(join((await repoPin(ctx(mine), { repo: "base" })).pin, ".git")), "실패");
     } finally { process.env.LIVELY_REPOS_DIR = prev; rmSync(DISK, { recursive: true, force: true }); }
-  } else console.error("-- N 건너뜀: 디스크가 둘인 리눅스가 아닙니다");
+  } else {
+    console.error("-- N 건너뜀: 디스크가 둘인 리눅스가 아닙니다");
+    if (process.platform === "linux") check("N: CI의 리눅스에서는 건너뛰지 않는다", !process.env.CI, "/dev/shm 과 임시 폴더의 디스크를 확인하세요");
+  }
 
   // ── S) 세션간 자리 점유(#3678 후속) — 이름(브랜치)에만 있던 규율을 자리(경로)에도 ────────────────────
   //  회귀 방어: 같은 cwd 에서 뜬 두 세션이 기본 자리 <cwd>/<repo> 하나로 수렴했고, 재사용 판정에 소유자가 없어
