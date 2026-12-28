@@ -92,7 +92,7 @@ test("G5 앱 ↔ 회사 서버 한 판 — [계속] 뒤에만 코드가 앱으�
     assert.deepEqual(gw.minted, ["alice"]);
     assert.equal(seen.stolen.ok, false, "다른 verifier 로 코드를 바꿨다");
     assert.equal(seen.tab.status, 200);
-    assert.match(seen.tab.body, /Lively 앱에 로그인하는 중입니다/);
+    assert.match(seen.tab.body, /라이블리 앱에 로그인하는 중입니다/);
     //  G5d — 앱이 쓴 바로 그 코드 · verifier 로 다시 바꾸면 거절된다.
     const replay = await exchangeGatewayCode({ gateway: gw.origin, code: seen.used.code, verifier: seen.used.verifier, fetchImpl: fetch });
     assert.equal(replay.ok, false, "같은 코드로 세션을 또 받았다");

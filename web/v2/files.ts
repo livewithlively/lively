@@ -21,6 +21,8 @@ import { buildFilePreview } from '../lib/file-preview.js';
 import { copyFileLink, fileLinkUrl, shareLinkIcon } from '../lib/sharelink.js';
 import { authDownload } from '../projects/files-upload.js';
 import { fmtSize } from '../projects/files-format.js';
+import { touchText } from '../lib/touch-only.js';
+import { promptDialog } from '../ui-primitives.js';
 
 export interface FilesOpts {
   sessionId: string;
@@ -108,7 +110,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
     listEl.replaceChildren(el('p', { class: 'v2-empty', text: '불러오는 중…' }));
     let data: any;
     try { data = await api(sUrl('/ls?path=' + encodeURIComponent(curDir))); }
-    catch (e: any) { if (mine === seq) listEl.replaceChildren(el('p', { class: 'v2-empty', text: '폴더를 읽지 못했어요 — ' + (e?.message || e) })); return; }
+    catch (e: any) { if (mine === seq) listEl.replaceChildren(el('p', { class: 'v2-empty', text: '폴더를 읽지 못했어요. ' + (e?.message || e) })); return; }
     if (destroyed || mine !== seq) return;
     shareRoot = data.shareRoot || null;
     sharePath = data.sharePath || '';
@@ -122,7 +124,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
       const isDir = it.type === 'dir';
       const shareRel = shareRoot ? (sharePath ? sharePath + '/' + it.name : it.name) : null;
       // 링크는 목적지까지 툴팁으로 말한다 — 폴더 링크를 누르면 **그 경로로 들어간다**(#1744: 종전엔 '파일'로 나와 못 들어갔다).
-      const tip = it.link ? `${it.name} → ${it.linkTarget || '(목적지를 읽지 못했어요)'}` : it.name;
+      const tip = it.link ? `${it.name} (가리키는 위치: ${it.linkTarget || '(목적지를 읽지 못했어요)'})` : it.name;
       rows.push(el('div', { class: 'fx-row' + (it.link ? ' is-link' : '') },
         el('button', { class: 'fx-open', type: 'button', title: tip,
           onclick: () => {
@@ -137,7 +139,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
           shareRel ? act(shareLinkIcon(), '링크 복사', () => { void copyFileLink(shareRoot as string, shareRel, isDir ? 'dir' : 'file'); }) : null,
           !isDir ? act('⬇', '다운로드', () => { void download(childPath, it.name); }) : null)));
     }
-    listEl.replaceChildren(...(rows.length ? rows : [el('p', { class: 'v2-empty', text: '이 폴더는 비어 있어요. 파일을 끌어다 놓거나 [⬆] 로 올릴 수 있어요.' })]));
+    listEl.replaceChildren(...(rows.length ? rows : [el('p', { class: 'v2-empty', text: touchText('이 폴더는 비어 있어요. [⬆]를 눌러 파일을 올리세요.', '이 폴더는 비어 있어요. 파일을 끌어다 놓거나 [⬆]를 눌러 올리세요.') })]));
   }
   function act(label: string | Node, title: string, onClick: () => void): HTMLElement {
     return el('button', { class: 'fx-act', type: 'button', title, 'aria-label': title, onclick: onClick }, label as any);
@@ -167,13 +169,13 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
         mkBtn,
         save: async (text: string) => {
           const res = await authFetch(viewUrl, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([text]) });
-          if (!res.ok) throw new Error('저장 실패 (' + res.status + ')');
+          if (!res.ok) throw new Error('서버 오류 번호는 ' + res.status + '입니다.');
         },
         onSaved: () => toast('저장했습니다.'),
-        onError: (m: string) => toast(m, true),
+        onError: (m: string) => toast('저장하지 못했습니다. ' + m, true),
       });
     } catch (e: any) {
-      if (mine === seq) stage.replaceChildren(el('p', { class: 'v2-empty', text: '미리보기 실패 — ' + (e?.message || e) }));
+      if (mine === seq) stage.replaceChildren(el('p', { class: 'v2-empty', text: '미리보기를 열지 못했어요. ' + (e?.message || e) }));
       return;
     }
     if (destroyed || mine !== seq) return;
@@ -194,8 +196,8 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
       try {
         const res = await authFetch(sUrl('/file?path=' + encodeURIComponent(rel)), { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
         if (!res.ok) { const d = await res.json().catch(() => null); throw new Error((d && d.error) || String(res.status)); }
-        toast('업로드: ' + f.name);
-      } catch (e: any) { toast('업로드 실패: ' + f.name + ' — ' + (e?.message || e), true); }
+        toast(`「${f.name}」 파일을 올렸습니다.`);
+      } catch (e: any) { toast(`「${f.name}」 파일을 올리지 못했습니다. ` + (e?.message || e), true); }
     }
     void loadDir(curDir);
   }
@@ -223,11 +225,11 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
   });
 
   async function newFolder(): Promise<void> {
-    const name = window.prompt('새 폴더 이름');
+    const name = await promptDialog({ title: '새 폴더', label: '폴더 이름', confirmText: '만들기' });
     if (!name || !name.trim()) return;
     const rel = (curDir ? curDir + '/' : '') + name.trim();
-    try { await api(sUrl('/mkdir?path=' + encodeURIComponent(rel)), { method: 'POST', body: '{}' }); toast('폴더를 만들었어요: ' + name.trim()); void loadDir(curDir); }
-    catch (e: any) { toast('폴더를 만들지 못했어요 — ' + (e?.message || e), true); }
+    try { await api(sUrl('/mkdir?path=' + encodeURIComponent(rel)), { method: 'POST', body: '{}' }); toast(`「${name.trim()}」 폴더를 만들었습니다.`); void loadDir(curDir); }
+    catch (e: any) { toast('폴더를 만들지 못했습니다. ' + (e?.message || e), true); }
   }
 
   void loadDir('');

@@ -54,7 +54,7 @@ export function scrumSlackControls(day: string, beforeSend: () => Promise<void>)
   }
   async function settings() {
     if (pending || disposed) return;
-    try { await load(); } catch (error) { toast(message(error)); return; }
+    try { await load(); } catch (error) { toast('슬랙 설정을 불러오지 못했습니다. ' + message(error)); return; }
     if (!data || disposed) return;
     if (dialog?.isConnected) { dialog.showModal(); return; }
     const d = dialog = element('dialog', 'aj-slack-dialog');
@@ -127,7 +127,7 @@ export function scrumSlackControls(day: string, beforeSend: () => Promise<void>)
       await beforeSend();
       const pref = await api(endpoint, { method: 'POST', body: JSON.stringify({ day }) }) as { config: Config; post: Post | null };
       data = { ...data, ...pref };
-    } catch (e) { toast(message(e)); } finally { pending = false; if (!disposed) paint(); }
+    } catch (e) { toast('슬랙에 올리지 못했습니다. ' + message(e)); } finally { pending = false; if (!disposed) paint(); }
   }
   return {
     mount(position: 'head' | 'foot', copy: HTMLButtonElement) {

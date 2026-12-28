@@ -36,4 +36,7 @@ export async function initSessionConvLog(pool: Pool): Promise<void> {
   await pool.query(`ALTER TABLE org_session_conv ADD COLUMN IF NOT EXISTS continues TEXT;`);
   //  기록 목록이 옛 대화마다 «나를 이어 간 대화» 를 묻는다 — 거의 다 비어 있으니 적힌 행만 색인한다.
   await pool.query(`CREATE INDEX IF NOT EXISTS org_session_conv_continues_idx ON org_session_conv(continues) WHERE continues IS NOT NULL;`);
+  // #6520 — 이 대화의 파일이 이어 간 옛 대화(continues)의 내용을 **통째로 담고 있다**(AI 전환이 옛 기록을 새 AI 의 형식으로 바꿔 둔 것).
+  //  타임라인은 박스의 대화를 다 이어 붙이므로, 이 표식이 없으면 옛 질문이 두 번 보인다.
+  await pool.query(`ALTER TABLE org_session_conv ADD COLUMN IF NOT EXISTS whole BOOLEAN;`);
 }

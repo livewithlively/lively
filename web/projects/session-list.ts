@@ -17,13 +17,14 @@ import { api, currentWorkspace, el, loadPeopleAvatars, personDisplayName, state 
 import { cacheGet, cacheSet } from '../lib/idb-cache.js';   // «지난 판» 먼저 그리기(보드와 같은 보관함)
 import { isMineSess, mergeSessions, type Sess } from '../v2/sess-merge.js';
 import { SESS_TABLE_PAGE, sessFilterPicks, sessTable, stateRank, type SessTableItem, type SessTableUi } from '../v2/sess-table.js';
-import { isCollectSessRow, isSpentLoginSess } from '../lib/proj-none.js';
+import { isCollectSessRow, isLoginSeatRow, isSpentLoginSess } from '../lib/proj-none.js';
 import { isTrySessionRow } from '../lib/builder-flow.js';
 import { type PastPeriod } from '../lib/past-sess.js';
 import { ownerCounts, selectAllSess, type SessGroupBy } from '../lib/sess-all.js';
 import { sessIsDead } from '../session-status.js';
 import { countMyLiveSessions } from '../lib/board-view.js';
-import { enterSession, openRouteRow } from './detail-hub-kit.js';
+import type { CtxRow } from '../v2/ctx-menu.js';
+import { enterSession } from './detail-hub-kit.js';
 import { pjvProjStatusMeta, pjvResolveProjStatus } from './status.js';
 import { pjvProjClosedView } from './state.js';
 import { pjvPopover } from './popover.js';
@@ -87,7 +88,7 @@ function fetchSessions(): void {
     api(LOGS_URL).then((d: any) => (d && d.sessions) || []).catch(() => []),
     loadPeopleAvatars().catch(() => null),   // 사람 이름 — 첫 그림에 id 대신 이름이 서게
   ]).then(([live, logs]) => mergeSessions(live, logs)
-    .filter((s) => !isSpentLoginSess(s.raw, s.live && s.alive) && !isCollectSessRow(s.raw) && !isTrySessionRow(s)));
+    .filter((s) => !isSpentLoginSess(s.raw, s.live && s.alive) && !isLoginSeatRow(s.raw) && !isCollectSessRow(s.raw) && !isTrySessionRow(s)));
   liveP = lp; cache = p;
   void p.then((all) => {
     ready = { p, all };
@@ -155,6 +156,8 @@ export interface SessListCtx {
   lists?: any[];
   /** 「초안 보기」 토글로 이 스코프에서 숨긴 초안 수(#5522) — projects 에는 이미 빠져 있다. 개수 글이 «초안 M개 숨김» 으로 말한다. */
   hiddenDrafts?: number;
+  /** 프로젝트 하나의 메뉴 행(#6565) — 보드의 다른 보기와 같은 벌을 보드가 준다. */
+  projMenu: (p: any) => CtxRow[];
 }
 /** 초안만 보는 스코프(#5522 — 사이드바 「초안」 줄)인가. 거기선 줄마다 뱃지를 달지 않는다(전부가 초안이다). */
 const isDraftScope = (k: string): boolean => k === '__drafts__';
@@ -175,7 +178,7 @@ export function pjvSessionListView(ctx: SessListCtx): HTMLElement {
   p.then((all) => { freshDone = true; paintWith(all); }).catch((e: any) => {
     freshDone = true;
     if (host.querySelector('.v2-sa-list')) return;   // 지난 판이 서 있다 — 그 화면을 오류로 덮지 않는다
-    host.replaceChildren(el('p', { class: 'v2-bin-empty', text: '세션을 불러오지 못했습니다 — ' + ((e && e.message) || e) }));
+    host.replaceChildren(el('p', { class: 'v2-bin-empty', text: '세션을 불러오지 못했습니다. ' + ((e && e.message) || e) }));
   });
   return host;
 }
@@ -246,10 +249,13 @@ function paintList(host: HTMLElement, all: Sess[], ctx: SessListCtx, repaint: ()
     groupHint: by === 'rel' ? (k) => REL_HINT[k as ProjRelation] || '' : undefined,
     open: () => { /* 세션 줄이 없다 */ },
     openProj: (it) => { location.hash = '#/projects2/p/' + it.pj!.id; },
-    menuRows: (it) => [
-      openRouteRow('새 탭에서 열기', '#/projects2/p/' + it.pj!.id),
-      ...(it.top ? [{ label: '가장 급한 세션 열기', icon: 'open', run: () => { const t = it.top!; enterSession({ id: t.id, label: t.label, node: t.node ? { id: t.node } : null }); } }] : []),
-    ],
+    //  프로젝트 메뉴 그대로에 «가장 급한 세션 열기» 하나를 여는 일 묶음 끝에 더한다(이 표만 세션 칸이 있다).
+    menuRows: (it) => {
+      const rows = ctx.projMenu(it.proj);
+      const t = it.top;
+      if (t) rows.splice(Math.max(0, rows.findIndex((r) => r.sep)), 0, { label: '가장 급한 세션 열기', icon: 'term', run: () => enterSession({ id: t.id, label: t.label, node: t.node ? { id: t.node } : null }) });
+      return rows;
+    },
   });
   const empty = !inScope.length ? '이 범위에 프로젝트가 없습니다.' : '이 조건에 맞는 프로젝트가 없습니다. 기간 · 사람 · 상태 · 검색어를 바꿔 보세요.';
   host.replaceChildren(...[tools, list, more, !vis.length ? el('p', { class: 'v2-bin-empty', text: empty }) : null].filter((x): x is HTMLElement => !!x));

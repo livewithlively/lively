@@ -14,7 +14,7 @@ export interface Measure {
 export const STAGE_LABEL: Readonly<Record<string, string>> = { learning: '파악하는 중', probation: '수습', working: '일하는 중', paused: '멈춤', retired: '물러남' };
 export const TIER_LABEL: Readonly<Record<string, string>> = { forbidden: '금지', pre_approval: '사전 승인', post_review: '사후 검증', sole: '단독 결정' };
 export const DECISION_STATUS: Readonly<Record<string, string>> = {
-  draft: '초안', proposed: '승인 대기', decided: '정함', executing: '실행 중', awaiting_result: '결과 대기', measured: '결과 나옴', reviewed: '돌아봄', rejected: '받아들이지 않음', cancelled: '접음',
+  draft: '초안', proposed: '승인 대기', decided: '정함', executing: '실행 중', awaiting_result: '결과 대기', measured: '결과 나옴', reviewed: '검토함', rejected: '받아들이지 않음', cancelled: '접음',
 };
 /** 결정 유형 가운데 기록이 정해 둔 것의 말 — 그 밖의 유형(회사가 지은 이름)은 그대로 보인다. */
 export const AREA_LABEL: Readonly<Record<string, string>> = { goal: '목적', metric_def: '지표의 계산법', metric_link: '지표 사이의 연결', authority: '권한과 선', belief_adopt: '믿음을 받아들이기', principle: '일하는 원칙' };
@@ -114,16 +114,16 @@ export function predictionText(p: Prediction): string {
     return `${p.metric_label ?? '지표'}${p.segment ? `(${p.segment})` : ''} ${range}${vs}`;
   }
   if (p.kind === 'signal') return String(p.signal_md ?? '');
-  return `예상을 적지 않음 — ${p.none_reason ?? ''}`;
+  return `예상을 적지 않음: ${p.none_reason ?? ''}`;
 }
 /** 결과 한 줄과 그 색 — 범위 안(good) · 밖(bad) · 판정 없음(mute) · 아직(wait). */
 export function outcomeText(p: Prediction): { text: string; tone: 'good' | 'bad' | 'mute' | 'wait' } {
   const o = p.outcome;
   if (p.kind === 'none') return { text: '', tone: 'mute' };
-  if (!o) return { text: p.due ? `${String(p.due).slice(5, 10).replace('-', '.')} 에 봄` : '아직', tone: 'wait' };
+  if (!o) return { text: p.due ? `${String(p.due).slice(5, 10).replace('-', '.')}에 결과 확인` : '아직', tone: 'wait' };
   if (p.kind === 'signal') return { text: o.signal_observed === 'yes' ? '신호를 봤다' : o.signal_observed === 'partly' ? '일부만 봤다' : '보지 못했다', tone: o.signal_observed === 'yes' ? 'good' : o.signal_observed === 'partly' ? 'mute' : 'bad' };
   const val = `${o.baseline != null ? `${fmtVal(o.baseline)} → ` : ''}${fmtVal(o.actual, p.unit)}`;
-  if (o.in_range == null) return { text: `${val} · 범위 판정 없음${o.def_changed ? '(계산법이 바뀜)' : ''}`, tone: 'mute' };
+  if (o.in_range == null) return { text: `${val} · 범위를 정하지 않음${o.def_changed ? '(계산법이 바뀜)' : ''}`, tone: 'mute' };
   return { text: `${val} · 예상 ${o.in_range ? '안' : '밖'}`, tone: o.in_range ? 'good' : 'bad' };
 }
 
@@ -166,13 +166,13 @@ export function measureCaption(m: Pick<Measure, 'role' | 'unit' | 'baseline' | '
   if (m.role === 'guardrail') {
     const ok = guardrailOk(m);
     const line = [m.low != null ? `${fmtVal(m.low, m.unit)} 이상` : '', m.high != null ? `${fmtVal(m.high, m.unit)} 이하` : ''].filter(Boolean).join(' · ');
-    return { text: [line, ok === false ? '선을 넘음' : ok ? '선 안' : ''].filter(Boolean).join(' · '), tone: ok === false ? 'bad' : '' };
+    return { text: [line, ok === false ? '한도를 넘음' : ok ? '한도 안' : ''].filter(Boolean).join(' · '), tone: ok === false ? 'bad' : '' };
   }
   if (trend(m) === -1 && m.latest && m.baseline != null) {
     return { text: [`기준선 ${fmtVal(m.baseline, m.unit)} 보다 ${m.latest.value < m.baseline ? '낮음' : '높음'}`, m.target != null ? `목표 ${fmtVal(m.target, m.unit)}` : ''].filter(Boolean).join(' · '), tone: 'warn' };
   }
   const att = attainment(m);
-  const span = m.baseline != null && m.target != null ? `${fmtVal(m.baseline)} → 목표 ${fmtVal(m.target, m.unit)}` : m.target != null ? `목표 ${fmtVal(m.target, m.unit)}` : m.baseline != null ? `기준선 ${fmtVal(m.baseline, m.unit)}` : '';
+  const span = m.baseline != null && m.target != null ? `${fmtVal(m.baseline)}에서 목표 ${fmtVal(m.target, m.unit)}까지` : m.target != null ? `목표 ${fmtVal(m.target, m.unit)}` : m.baseline != null ? `기준선 ${fmtVal(m.baseline, m.unit)}` : '';
   return { text: [span, att != null ? `${Math.round(att * 100)}%` : ''].filter(Boolean).join(' · '), tone: '' };
 }
 
@@ -191,7 +191,7 @@ export function rowOutcome(d: Decisionish): { text: string; tone: 'good' | 'bad'
   if (!p.outcome) return d.status === 'rejected' || d.status === 'cancelled' ? null : outcomeText(p);
   const full = outcomeText(p);
   if (p.kind !== 'numeric') return full;
-  return { text: `${fmtVal(p.outcome.actual, p.unit)} · ${p.outcome.in_range == null ? '판정 없음' : p.outcome.in_range ? '예상 안' : '예상 밖'}`, tone: full.tone };
+  return { text: `${fmtVal(p.outcome.actual, p.unit)} · ${p.outcome.in_range == null ? '범위를 정하지 않음' : p.outcome.in_range ? '예상 안' : '예상 밖'}`, tone: full.tone };
 }
 
 interface BeliefRef { version_id?: number | string | null; role?: string | null; [k: string]: unknown }
@@ -235,7 +235,7 @@ export interface Routine { key: string; title: string; cron: string; task_md: st
 export const CRON_PRESETS: ReadonlyArray<{ cron: string; label: string }> = [
   //  #5827 2단계 — 정해 둔 때 없는 리듬(바깥 앱 신호 · 지금 깨우기로만 — 슬랙 리마인더가 깨우는 스크럼).
   //   지금 깨우기로도 돌지만 그때는 슬랙 스레드에 답하지 않는다(격리 리뷰 2단계 R3 F10) — 놓친 신호는 그 스레드에서 다시 부르는 경로로 잇는다.
-  { cron: '', label: '정해 둔 때 없음(바깥 앱 신호로 — 지금 깨우기도 된다)' },
+  { cron: '', label: '정해 둔 시간 없음. 바깥 앱이 알리거나 [지금 실행]을 누르면 실행해요' },
   { cron: '0 9 * * 1-5', label: '평일 아침 9시' }, { cron: '0 9 * * *', label: '매일 아침 9시' }, { cron: '0 9 * * 1', label: '매주 월요일 아침 9시' },
   { cron: '0 17 * * 5', label: '매주 금요일 오후 5시' }, { cron: '0 * * * *', label: '매시간' },
 ];
@@ -265,8 +265,8 @@ export const newAgentKey = (now: number = Date.now()): string => `ag-${now.toStr
 export interface Requester { kind: 'all' | 'member' | 'team' | 'app' | 'external'; id?: string }
 /** 바깥 앱에 쓰기 범위 한 줄(#5827 2단계) — 다리 · 그 다리의 채널 id. */
 export interface WriteScope { bridge: string; places: string[] }
-export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; /** 구성원과 같은 기본 도구를 함께 쓰나(기본 에이전트만) */ like_member?: boolean; /** 도는 모델 · 생각 깊이 · 컴퓨터 — 빈 글은 기본값이다 */ model?: string; effort?: string; node?: string; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null; writes?: WriteScope[] }
-const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'like_member', 'model', 'effort', 'node', 'routines', 'stage', 'sponsor_member', 'requesters', 'writes'];
+export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; /** 구성원과 같은 기본 도구를 쓰나 */ like_member?: boolean; /** 그 기본 도구에서 뺀 것 */ tools_off?: string[]; /** 도는 모델 · 생각 깊이 · 컴퓨터 — 빈 글은 기본값이다 */ model?: string; effort?: string; node?: string; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null; writes?: WriteScope[] }
+const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'like_member', 'tools_off', 'model', 'effort', 'node', 'routines', 'stage', 'sponsor_member', 'requesters', 'writes'];
 /** 쓰기 범위를 견줄 꼴 — 다리 · 채널 차례와 무관 · 채널이 빈 다리는 뺀다. */
 export const writesNorm = (v: unknown): WriteScope[] => (Array.isArray(v) ? (v as WriteScope[]) : [])
   .map((w) => ({ bridge: String(w?.bridge ?? ''), places: [...new Set((Array.isArray(w?.places) ? w.places : []).map(String))].sort() }))
@@ -292,6 +292,7 @@ export function requestersNorm(v: unknown): Requester[] | null {
 const specNorm = (k: keyof SpecLike, v: unknown): unknown => {
   if (k === 'routines') return (Array.isArray(v) ? v : []).map((r: Routine) => ({ key: r.key, title: String(r.title ?? '').trim(), cron: String(r.cron ?? '').trim().replace(/\s+/g, ' '), task_md: String(r.task_md ?? '').trim(), enabled: r.enabled !== false, ...(r.asked_by === undefined ? {} : { asked_by: r.asked_by }) }));
   if (k === 'tools') return Array.isArray(v) ? [...v].sort() : null;
+  if (k === 'tools_off') return Array.isArray(v) ? [...v].sort() : [];
   if (k === 'requesters') return requestersNorm(v);
   if (k === 'writes') return writesNorm(v);
   if (typeof v === 'string') return v.trim() === '' && (k === 'instructions_md' || k === 'charter_md') ? null : v.trim();
@@ -349,12 +350,12 @@ export function exposureLines(x: ExposureLike | null | undefined): { tone: 'ok' 
   const extBridges = [...new Set((sl?.external_routes ?? []).map((r) => r.bridge))].join(' · ');
   const note = [
     ...(x.db_note ? ['바깥 데이터소스는 그쪽 설정에 따라 사람마다 따로 걸러질 수 있어요.'] : []),
-    ...(sl?.anywhere ? ['슬랙에서 봇이 든 어느 채널에서나 불려 답해요 — 그 채널의 사람도 답을 봐요(채널을 고르지 않아 셀 수 없어요).'] : []),
-    ...(sl?.outside ? [`슬랙 채널에 라이블리 밖 사람(봇 포함) ${n(sl.outside)}명${sl.capped ? ' 이상' : ''}이 있어요 — 그 사람들도 답 · 글을 봐요.`] : []),
-    ...(sl?.errors?.length ? [`슬랙 채널의 사람을 다 세지 못했어요 — ${sl.errors[0]}${sl.errors.length > 1 ? ` 외 ${sl.errors.length - 1}건` : ''}. 셈은 읽은 만큼이에요.`] : []),
+    ...(sl?.anywhere ? ['슬랙에서 봇이 들어간 모든 채널에서 이 에이전트를 부를 수 있어요. 그 채널의 사람도 답을 봐요. 채널을 고르지 않아 몇 명이 보는지 셀 수 없어요.'] : []),
+    ...(sl?.outside ? [`슬랙 채널에 라이블리 밖 사람(봇 포함)이 ${n(sl.outside)}명${sl.capped ? ' 이상' : ''} 있어요. 그 사람들도 답과 글을 봐요.`] : []),
+    ...(sl?.errors?.length ? [`슬랙 채널의 사람을 다 세지 못했어요. ${sl.errors[0]}${sl.errors.length > 1 ? ` 외 ${sl.errors.length - 1}건` : ''} 지금 보이는 수는 확인한 만큼이에요.`] : []),
     ...(extBridges && sl?.external_allowed ? [`라이블리 구성원이 아닌 사람의 요청도 받아요(다리 ${extBridges}).`] : []),
-    ...(extBridges && !sl?.external_allowed ? [`관리자가 다리 ${extBridges} 에서 바깥 사람 요청을 켰지만, «요청할 수 있는 사람» 에 «바깥 사람» 이 없어 받지 않아요.`] : []),
-    ...(!extBridges && sl?.external_allowed ? ['«바깥 사람» 을 넣었지만 바깥 사람 요청을 켠 다리가 없어 아직 받지 않아요.'] : []),
+    ...(extBridges && !sl?.external_allowed ? [`관리자가 봇 연결 ${extBridges}에서 바깥 사람 요청을 켰지만, [요청할 수 있는 사람]에 바깥 사람이 없어 받지 않아요.`] : []),
+    ...(!extBridges && sl?.external_allowed ? ['[요청할 수 있는 사람]에 바깥 사람을 추가했지만, 바깥 사람 요청을 켠 봇 연결이 없어 아직 받지 않아요.'] : []),
   ];
   //  셀 수 없음(어느 채널이든 · 못 셈)도 경고다 — «없음» 으로 보이지 않게(격리 리뷰 2단계 R1 F6).
   const unknown = !!(sl?.anywhere || sl?.errors?.length || sl?.capped);
@@ -366,7 +367,7 @@ export function exposureLines(x: ExposureLike | null | undefined): { tone: 'ok' 
   return {
     tone: 'warn',
     head: `${about}${n(x.people)}명이 원래 볼 수 없는 자료를 이 에이전트가 쓴 기록 · 지식으로 볼 수 있어요.${direct}`,
-    lines: [...lines, ...note, '바로 받는 사람은 «요청할 수 있는 사람» 을 좁히면 줄고, 기록 · 지식으로 볼 수 있는 사람은 에이전트가 쓰는 기록의 공개범위를 좁혀야 줄어요.'],
+    lines: [...lines, ...note, '바로 받는 사람은 [요청할 수 있는 사람]을 줄이면 줄어요. 기록과 지식으로 볼 수 있는 사람은 에이전트가 쓰는 기록의 공개 범위를 좁혀야 줄어요.'],
   };
 }
 
@@ -376,11 +377,11 @@ export function exposureLines(x: ExposureLike | null | undefined): { tone: 'ok' 
  */
 export function toolNeedsGrant(name: string, identity: { db_sources?: string[] | null } | null | undefined): string | null {
   if (!identity) return null;
-  if ((name === 'db_query' || name === 'db_schema') && !(identity.db_sources ?? []).length) return '관리자가 «권한» 에서 데이터소스를 줘야 써요';
+  if ((name === 'db_query' || name === 'db_schema') && !(identity.db_sources ?? []).length) return '관리자가 [권한]에서 데이터소스를 허용해야 써요';
   return null;
 }
 
-export const RUN_STATUS: Readonly<Record<string, string>> = { queued: '기다리는 중', running: '도는 중', waiting: '답을 기다리는 중', done: '끝남', failed: '실패', canceled: '취소함' };
+export const RUN_STATUS: Readonly<Record<string, string>> = { queued: '기다리는 중', running: '실행 중', waiting: '답을 기다리는 중', done: '끝남', failed: '실패', canceled: '취소함' };
 export const runTone = (status: string): 'live' | 'bad' | 'off' => (status === 'queued' || status === 'running' || status === 'waiting' ? 'live' : status === 'failed' ? 'bad' : 'off');
 /** 실행 한 줄의 뒤꼬리 — 쓴 토큰 · 비용(있는 것만). 실행 기록이 화면에 보이는 유일한 비용 표시다. */
 export function runCost(r: { tokens?: number | null; cost_usd?: number | null }): string {

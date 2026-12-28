@@ -54,6 +54,10 @@ def check_info(app, identifier):
     ensure(info['CFBundleIdentifier'] == identifier, 'Bundle identifier changed')
     ensure(info['CFBundleShortVersionString'] == os.environ['LIVELY_APP_VERSION'], 'Version changed')
     ensure(str(info['CFBundleVersion']) == os.environ['LIVELY_BUILD_NUMBER'], 'Build number changed')
+    # Built with an older SDK, the app gets a small window on iPhone Duo. See scripts/pick-xcode.sh.
+    sdk = info['DTPlatformVersion']
+    ensure(tuple(int(part) for part in sdk.split('.')) >= (27, 1), identifier + ' was built with the iOS ' + sdk + ' SDK')
+    print(identifier, 'iOS SDK', sdk, 'Xcode', info['DTXcode'])
 
 if sys.argv[1] == 'stage':
     app = temporary / 'App.xcarchive/Products/Applications/App.app'

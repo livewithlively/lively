@@ -81,7 +81,7 @@ async function renderCategoriesInner(view: any, withHead: boolean) {
     summary.append(el('div', { class: 'wikicat-summary-row' },
       el('span', { class: 'pill pill-warn', text: `정의 없음 ${noDef.length}` }),
       el('span', { class: 'wikicat-summary-txt' },
-        ...uiText('정의(범위·규칙)가 빈 분류가 있습니다 — 자료를 증류할 때 칸을 고를 기준이 없으니 [수정]에서 채워 주세요.'))));
+        ...uiText('정의가 비어 있는 분류가 있습니다. 정의가 없으면 AI가 자료를 어느 분류로 정할지 알 수 없습니다. [수정]에서 적어 주세요.'))));
   }
 
   //  #1631: 종전엔 사업/제품/시스템 3묶음으로 갈라 그렸다(분류의 층). 그 축이 없어져 평면 한 묶음이 됐고,
@@ -121,7 +121,7 @@ function emptyTaxonomyCard(canEdit: boolean) {
   const card = el('div', { class: 'card ctx-empty', style: 'margin:14px 0' },
     el('p', { class: 'ctx-empty-t', text: '분류축이 아직 없습니다' }),
     el('p', { class: 'admin-hint' },
-      ...uiText('분류축은 지식과 프로젝트를 담는 갈래입니다. 갈래가 없으면 새로 들어오는 지식이 전부 「미분류」가 되고, 미분류 지식은 AI 가 검색해도 나오지 않습니다 — 쌓이기는 하는데 쓰이지 않습니다.')));
+      ...uiText('분류는 지식과 프로젝트를 나누는 기준입니다. 분류가 없으면 새 지식이 모두 「미분류」가 되고, 미분류 지식은 AI가 검색해도 나오지 않습니다.')));
 
   if (!canEdit) {
     card.append(el('p', { class: 'admin-hint', text: '이 계정은 보기 전용이라 분류축을 만들 수 없습니다.' }));
@@ -131,11 +131,11 @@ function emptyTaxonomyCard(canEdit: boolean) {
   const pre = el('pre', { class: 'mono', style: 'white-space:pre-wrap;font-size:12px;margin:10px 0 0;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-tint)', text: TAXONOMY_PROMPT });
   const copy = el('button', { class: 'btn btn-primary btn-sm', text: '프롬프트 복사' });
   copy.addEventListener('click', async () => {
-    toast(await copyText(TAXONOMY_PROMPT) ? 'AI 에게 줄 문장을 복사했습니다' : '복사하지 못했습니다 — 아래 문장을 직접 선택해 복사하세요', false);
+    toast(await copyText(TAXONOMY_PROMPT) ? 'AI에게 줄 문장을 복사했습니다' : '복사하지 못했습니다. 아래 문장을 직접 선택해 복사하세요', false);
   });
   card.append(
     el('p', { class: 'admin-hint', style: 'margin-top:10px' },
-      el('b', { text: 'AI 에게 맡기기 (권장) — ' }),
+      el('b', { text: 'AI에게 맡기기 (권장): ' }),
       el('span', { text: '아래 문장을 그대로 주면 우리가 하는 일을 훑어 분류축을 제안합니다. 만들기 전에 목록을 보여주고 확인을 받습니다.' })),
     el('div', { class: 'mini-meta', style: 'gap:8px;margin-top:8px' },
       copy,
@@ -150,9 +150,9 @@ function emptyTaxonomyCard(canEdit: boolean) {
 async function setCategoryState(c: any, state: string, reload: () => void) {
   try {
     await api('/api/ui/categories/' + c.id, { method: 'POST', body: JSON.stringify({ state }) });
-    toast(state === 'active' ? '되살렸습니다' : '치웠습니다 — 분류 후보에서 빠집니다');
+    toast(state === 'active' ? '되살렸습니다' : '분류 후보에서 뺐습니다');
     reload();
-  } catch (e: any) { toast(e?.message || '실패', true); }
+  } catch (e: any) { toast('카테고리 상태를 바꾸지 못했습니다. ' + (e?.message || ''), true); }
 }
 
 /** 목록 전체가 들고 다니는 것 — 권한·선택지(레포·묶음)와 다시 그리기. (#4233: 오너 팀 선택지는 걷었다) */
@@ -178,7 +178,7 @@ function flatSection(items: any[], ctx: CatCtx) {
   //  안내는 나눌 것이 실제로 있을 때만 — 분류가 0개인 화면은 위의 착지점 카드가 할 말을 이미 하고 있다.
   const intro = ctx.canEdit && items.length
     ? el('p', { class: 'admin-hint wikicat-bundle-intro' },
-        ...uiText('분류가 늘어나면 [묶음으로 묶어 보기]로 화면에서만 갈라 볼 수 있습니다 — 묶음은 이름표라 지식은 한 건도 움직이지 않습니다.'))
+        ...uiText('분류가 많아지면 [묶음으로 묶어 보기]로 나눠 볼 수 있습니다. 화면에서만 나누며 지식은 옮겨지지 않습니다.'))
     : null;
   const rows = el('div', { class: 'wikicat-rows' });
   if (!items.length) rows.append(el('div', { class: 'wikicat-empty', text: '아직 없습니다.' }));
@@ -223,7 +223,7 @@ function addBundleBtn(ctx: CatCtx) {
           : '묶음을 만들었습니다');
         //  다시 그리면 그 구획이 (비어 있어도) 서고, 행의 묶음 칸에도 곧바로 선택지로 들어온다.
         ctx.reload();
-      } catch (e) { toast('실패 — ' + (e as Error).message, true); okBtn.disabled = false; }
+      } catch (e) { toast('묶음을 만들지 못했습니다. ' + (e as Error).message, true); okBtn.disabled = false; }
     };
     okBtn.addEventListener('click', save);
     inp.addEventListener('keydown', (e: any) => {
@@ -322,7 +322,7 @@ function bundleSection(g: CatGroup | null, items: any[], collapsed: Set<string>,
     : null;
   const rows = el('div', { class: 'wikicat-rows' });
   if (!items.length) {
-    rows.append(el('div', { class: 'wikicat-empty', text: '아직 없습니다 — 분류 행의 묶음 칸에서 이 묶음을 고르면 여기로 옵니다.' }));
+    rows.append(el('div', { class: 'wikicat-empty', text: '아직 없습니다. 분류 줄의 묶음 칸에서 이 묶음을 고르면 여기에 보입니다.' }));
   } else {
     for (const c of items) rows.append(categoryRow(c, ctx));
   }
@@ -381,7 +381,7 @@ function startBundleRename(g: CatGroup, nameWrap: any, title: any, acts: any, ct
       await api('/api/ui/category-groups', { method: 'POST', body: JSON.stringify({ key: g.key, name }) });
       toast('묶음 이름을 바꿨습니다');
       ctx.reload();
-    } catch (e) { toast('실패 — ' + (e as Error).message, true); okBtn.disabled = false; }
+    } catch (e) { toast('묶음 이름을 바꾸지 못했습니다. ' + (e as Error).message, true); okBtn.disabled = false; }
   };
   okBtn.addEventListener('click', save);
   noBtn.addEventListener('click', restore);
@@ -411,7 +411,7 @@ async function moveBundle(groups: CatGroup[], idx: number, delta: number, reload
         body: JSON.stringify({ key: order[i].key, name: catGroupName(order[i]), sort: i }) });
     }
     reload();
-  } catch (e) { toast('순서를 바꾸지 못했습니다 — ' + (e as Error).message, true); reload(); }
+  } catch (e) { toast('순서를 바꾸지 못했습니다. ' + (e as Error).message, true); reload(); }
 }
 
 /**
@@ -425,7 +425,7 @@ async function deleteBundle(g: CatGroup, shown: number, ctx: CatCtx) {
   const others = ctx.groups.filter((x) => x.key !== g.key && (x.state ?? 'active') === 'active');
   if (count > 0 && !others.length) {
     //  막다른 길을 만들지 않는다 — 지금 화면에서 실제로 할 수 있는 다음 손을 가리킨다(#묶음 추가).
-    toast('옮길 다른 묶음이 없습니다 — 머리의 [+ 묶음 추가]로 하나 만든 뒤에 지워 주세요', true);
+    toast('옮길 다른 묶음이 없습니다. [+ 묶음 추가]로 하나 만든 뒤 지워 주세요.', true);
     return;
   }
   const sel = count > 0 ? categoryGroupSelect(others, others[0].key, { 'aria-label': '옮길 묶음' }) : null;
@@ -446,7 +446,7 @@ async function deleteBundle(g: CatGroup, shown: number, ctx: CatCtx) {
     await api('/api/ui/category-groups/' + encodeURIComponent(g.key) + '/delete', {
       method: 'POST', body: JSON.stringify(sel ? { reassign_to: sel.value } : {}) });
     toast('묶음을 지웠습니다'); ctx.reload();
-  } catch (e) { toast('실패 — ' + (e as Error).message, true); }
+  } catch (e) { toast('묶음을 지우지 못했습니다. ' + (e as Error).message, true); }
 }
 
 // 한 행 — 이름·키·묶음·정의 한 줄 + 표류 배지 + 연결 레포. 액션은 hover 시 진해진다(wikicat-row-acts).
@@ -461,7 +461,7 @@ function categoryRow(c: any, ctx: CatCtx) {
         el('span', { class: 'wikicat-should-label', text: '정의·범위·규칙' }), should)
     : el('span', { class: 'wikicat-should wikicat-should-empty' },
         el('span', { class: 'wikicat-should-label', text: '정의·범위·규칙' }),
-        canEdit ? uiText('미설정 — 오른쪽 [수정]에서 입력할 수 있어요') : '미설정');
+        canEdit ? uiText('아직 입력하지 않았습니다. 오른쪽 [수정]에서 입력할 수 있습니다') : '미설정');
 
   // 묶음 고르기(#1631) — 고르면 곧바로 저장하고 목록을 다시 그린다(그 행이 고른 구획으로 옮겨진다).
   //  읽기 전용이거나 묶음이 없으면 칸 자체를 안 띄운다 — 그 화면엔 구획도 없으므로 물을 것이 없다.
@@ -476,7 +476,7 @@ function categoryRow(c: any, ctx: CatCtx) {
         await api('/api/ui/categories/' + c.id, { method: 'POST', body: JSON.stringify({ group: sel.value }) });
         toast('묶음을 옮겼습니다');
         reload();
-      } catch (e) { toast((e as Error).message, true); sel.value = cur; sel.disabled = false; }
+      } catch (e) { toast('묶음을 옮기지 못했습니다. ' + (e as Error).message, true); sel.value = cur; sel.disabled = false; }
     });
     bundleEl = el('span', { class: 'wikicat-bundle-pick' },
       el('span', { class: 'wikicat-bundle-label', text: '묶음' }), sel);
@@ -485,7 +485,7 @@ function categoryRow(c: any, ctx: CatCtx) {
   // 연결 레포(명시) — 스캔 역산이 아니라 사람이 선언한 것. 없으면 표시하지 않는다(빈 라벨은 소음).
   const linked: string[] = Array.isArray(c.repos) ? c.repos : [];
   const repoEl = linked.length
-    ? el('span', { class: 'wikicat-repos', title: '이 분류가 사는 코드 레포(명시 설정)' },
+    ? el('span', { class: 'wikicat-repos', title: '이 분류와 연결한 코드 저장소' },
         el('span', { class: 'wikicat-repos-label', text: '레포' }),
         el('span', { class: 'wikicat-repos-v', text: linked.join(' · ') }))
     : null;
@@ -495,7 +495,7 @@ function categoryRow(c: any, ctx: CatCtx) {
     el('span', { class: 'wikicat-key mono', text: c.key }),
     c.cross_cutting ? el('span', { class: 'dm-tag', text: '횡단' }) : null,
     //  #1631: 비활성 축은 «치워 둔 것» 이라 분류 후보에서 빠진다 — 목록에는 남되 그 사실이 보여야 한다.
-    inactive ? el('span', { class: 'pill', title: '치워 둔 축입니다 — 새 지식의 분류 후보에서 빠집니다(이미 든 지식은 그대로).', text: '비활성' }) : null,
+    inactive ? el('span', { class: 'pill', title: '분류 후보에서 뺀 분류입니다. 새 지식을 이 분류로 정하지 않습니다(이미 있는 지식은 그대로 둡니다).', text: '비활성' }) : null,
     bundleEl, repoEl, shouldLine);
 
   const acts = canEdit ? el('div', { class: 'wikicat-row-acts' },
@@ -503,7 +503,7 @@ function categoryRow(c: any, ctx: CatCtx) {
       onclick: () => openCategoryForm(c, reload, { repos, groups }) }),
     //  치우기·되살리기(#1631) — 삭제는 비가역이라 마지막 수단이고, 보통 필요한 건 «분류 후보에서 빼기» 다.
     el('button', { class: 'btn btn-ghost btn-sm', text: inactive ? '되살리기' : '치우기',
-      title: inactive ? '다시 분류 후보에 넣습니다' : '분류 후보에서 뺍니다 — 지식이 남아 있으면 거절됩니다(먼저 옮기세요)',
+      title: inactive ? '다시 분류 후보에 추가합니다' : '분류 후보에서 뺍니다. 지식이 남아 있으면 뺄 수 없습니다(먼저 옮기세요)',
       onclick: () => setCategoryState(c, inactive ? 'active' : 'deprecated', reload) }),
     el('button', { class: 'btn btn-ghost btn-sm btn-text-danger', text: '삭제',
       onclick: () => deleteCategory(c, reload) })) : null;
@@ -519,7 +519,7 @@ async function deleteCategory(c: any, reload: () => void) {
     title: `‘${c.name || c.key}’ 분류를 삭제할까요?`,
     //  #4233. 서버가 비었을 때만 지운다(지식 매핑 · 프로젝트 목록이 있으면 409, 공개범위와 상관없이 센다). 거절 문구는 아래 실패 토스트가 그대로 띄운다.
     lines: [
-      '지식이나 프로젝트 목록이 붙어 있으면 지울 수 없습니다. 먼저 옮기거나, 분류 후보에서만 빼려면 치우기를 쓰세요.',
+      '지식이나 프로젝트 목록이 연결되어 있으면 지울 수 없습니다. 먼저 옮기거나, 분류 후보에서만 빼려면 [치우기]를 누르세요.',
       '분류 사이 연결은 함께 지워집니다.',
       ...(Number(c.knowledge_count) > 0 ? [`지금 이 분류에 지식 ${fmtNum(c.knowledge_count)}건이 보입니다.`] : []),
     ],
@@ -529,7 +529,7 @@ async function deleteCategory(c: any, reload: () => void) {
   try {
     await api('/api/ui/categories/' + c.id + '/delete', { method: 'POST' });
     toast('삭제했습니다'); reload();
-  } catch (e) { toast('실패 — ' + (e as Error).message, true); }
+  } catch (e) { toast('분류를 삭제하지 못했습니다. ' + (e as Error).message, true); }
 }
 
 export { renderCategories, renderCategoryList };

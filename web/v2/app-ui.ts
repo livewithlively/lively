@@ -26,6 +26,7 @@ import { putIntoSession } from './sess-input.js';   // #4594 멈춘 세션에 �
 //   앱 화면 묶음이 커지고, 창이 없는 곳에서 이 모듈을 실으면 그 묶음이 터진다(scripts/session-app-pane.test.mjs 가 잡았다).
 //   대신 셸이 듣는 같은 오리진 신호(OMNI_MSG, 가벼운 lib/omni-chord.ts 에 한 벌)를 이 창에 보낸다 — 셸의 bindOmniKey 가 받아 연다.
 import { OMNI_MSG } from '../lib/omni-chord.js';
+import { isIosApp, savePhoneFile } from '../lib/phone-save.js';   // #6565 아이폰 앱 — 앱 화면의 내려받기를 셸이 공유 창으로 저장한다
 import { faceFor, loadPeopleAvatars, onPeopleChanged, peopleFaces } from '../lib/avatar.js';   // #5918 앱에 주는 얼굴 = 워크스페이스 얼굴(lively.people)
 let lastOmniAsk = 0;   // 앱이 보낸 «통합검색 열기» 의 마지막 때(1초에 한 번)
 
@@ -285,7 +286,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
         appOrigin = null; frame = next; topics.clear(); opts?.onTyping?.(false);
         old.replaceWith(next);
       } catch (e: any) {
-        toast('앱 화면을 열지 못했어요. ' + (e && e.message ? e.message : e), true);
+        toast('앱 화면을 열지 못했습니다. ' + (e && e.message ? e.message : e), true);
       } finally { switching = null; }
     })();
     return switching;
@@ -332,6 +333,12 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
     if (msg.method === 'ui/typing') {
       // 알림(id 없음)이라 답하지 않는다. 앱 화면 안 글 상자에 초점이 들고 났다(#4443 폰: 쓰는 동안 셸이 아래 탭 바를 걷는다).
       opts?.onTyping?.((msg.params as { on?: unknown } | undefined)?.on === true);
+      return;
+    }
+    if (msg.method === 'ui/saveFile') {
+      // 알림(id 없음)이라 답하지 않는다. 아이폰 앱 — 앱 화면이 내려보낸 파일을 셸이 대신 저장한다(#6565). 다른 브라우저의 SDK 는 보내지 않고, 보내도 버린다.
+      const p = (msg.params ?? {}) as { name?: unknown; blob?: unknown };
+      if (isIosApp() && p.blob instanceof Blob) savePhoneFile(String(p.name ?? ''), p.blob);
       return;
     }
     if (msg.method === 'ui/omniOpen') {
@@ -391,7 +398,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
             //  멈춘 세션 — 서버가 표식을 붙인 글(draft_text)을 그 세션 화면의 입력칸에 넣어 둔다(sess-input 잎 모듈 — 화면이 떠 있어야 넣힌다).
             const draft = String(e.body.draft_text || text);
             const put = putIntoSession([sid], draft);
-            toast(put ? '세션이 멈춰 있어 입력칸에 넣어 두었어요. 보내면 세션이 깨어나요.' : '세션이 멈춰 있어요. 세션 화면을 열고 다시 보내 주세요.');
+            toast(put ? '세션이 멈춰 있어 입력칸에 적어 두었습니다. 보내면 세션이 다시 실행됩니다.' : '세션이 멈춰 있습니다. 세션 화면을 열고 다시 보내 주세요.');
             reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { sent: false, session: sid, draft: put } });
             return;
           }
@@ -493,7 +500,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
       try { const u = new URL(raw); ok = u.protocol === 'https:' || u.protocol === 'http:'; } catch { ok = false; }
       if (!ok) { reply({ jsonrpc: '2.0', id: msg.id ?? null, error: { code: -32602, message: 'http(s) 주소가 아닙니다' } }); return; }
       const w = window.open(raw, '_blank', 'noopener');
-      if (!w) toast('새 탭이 팝업 차단으로 막혔어요. 주소창 옆의 차단 아이콘에서 허용해 주세요.', true);
+      if (!w) toast('브라우저가 새 탭을 막았습니다. 주소창에서 이 사이트의 팝업을 허용한 뒤 다시 시도하세요.', true);
       reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { opened: !!w } });
     }
     // 그 밖(ui/message 등)은 v1 에선 무시.
@@ -589,7 +596,7 @@ export async function openAppUi(appId: string, opts?: { page?: string; title?: s
           el('span', { class: 'v2-appui-badge', text: '앱 UI' }),
           el('span', { class: 'v2-appui-spacer' }),
           //  #4482 맨 앱 주소를 새 탭으로(라이블리 밖 · 폰 홈 화면) — 앱 주소가 켜진 워크스페이스에서만.
-          ...(f.addressUrl() ? [el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: '앱 주소를 새 탭에서 열어요. 라이블리 밖에서도 표, 설정, 앱 폴더가 그대로 돌아요.',
+          ...(f.addressUrl() ? [el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: '앱 주소를 새 탭에서 엽니다. 라이블리 밖에서도 표, 설정, 앱 폴더를 그대로 쓸 수 있습니다.',
             onclick: () => { const u = f.addressUrl(); if (u) window.open(u, '_blank', 'noopener'); } }, el('span', { text: '새 탭에서 열기' }))] : []),
           //  «(Esc)» 안내는 걷었다(2026-10-16 상민님) — 앱 화면을 한 번 누르면 Esc 는 앱 문서로 가서 셸이 못 받는다. 키(uiKey)는 셸에 초점이
           //   있을 때만 먹으니 남기되 늘 되는 것처럼 적지 않는다.
@@ -605,7 +612,7 @@ export async function openAppUi(appId: string, opts?: { page?: string; title?: s
     (uiEl as HTMLElement).focus({ preventScroll: true });
     return true;
   } catch (e: any) {
-    toast('앱 화면을 열지 못했어요. ' + (e && e.message ? e.message : e), true);
+    toast('앱 화면을 열지 못했습니다. ' + (e && e.message ? e.message : e), true);
     return false;
   }
 }

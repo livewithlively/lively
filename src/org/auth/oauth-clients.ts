@@ -18,6 +18,7 @@ import { getOrgProfile } from "../store/profile.js";
 import { getClient as getClientRow, saveClient, type ClientRow } from "../store/oauth.js";
 import { sha256Hex } from "./grant-util.js";
 import { logger } from "../../log.js";
+import { perTenantState } from "../tenant-context.js";
 
 const CIMD_TIMEOUT_MS = 10_000;
 const CIMD_MAX_BYTES = 256 * 1024;   // 클라이언트 메타데이터 문서는 작다 — 크면 뭔가 잘못된 것.
@@ -27,9 +28,10 @@ const CIMD_DEFAULT_TTL = 3600;
 const CIMD_USER_AGENT = "Lively-Gateway (+https://github.com/livewithlively/lively)";
 
 // CIMD 문서 메모리 캐시. DB(oauth_client) 는 영속·감사·폴백용이고, 핫패스는 이 맵이 받는다.
-const cimdCache = new Map<string, { info: OAuthClientInformationFull; expiresAt: number }>();
+//  적중하면 표에 적는 일도 건너뛰므로 워크스페이스마다 따로 둔다 — 함께 쓰면 뒤에 온 워크스페이스의 표에 행이 안 생긴다.
+const cimd = perTenantState(() => new Map<string, { info: OAuthClientInformationFull; expiresAt: number }>());
 
-export function resetCimdCache(): void { cimdCache.clear(); }
+export function resetCimdCache(): void { cimd.forgetAll(); }
 
 // client_id 가 CIMD 형식인가 — https URL + fragment 없음(초안 요구). 그 외는 전부 DB 조회 대상.
 export function isCimdClientId(clientId: string): boolean {
@@ -113,7 +115,7 @@ async function fetchCimd(clientId: string): Promise<OAuthClientInformationFull> 
   const ct = res.headers.get("content-type") ?? "";
   if (!/json/i.test(ct)) throw new Error(`CIMD 문서 content-type 이 JSON 이 아님: ${ct}`);
   const info = validateCimdDocument(clientId, await res.json());
-  cimdCache.set(clientId, { info, expiresAt: Date.now() + ttlFromHeaders(res.headers) * 1000 });
+  cimd().set(clientId, { info, expiresAt: Date.now() + ttlFromHeaders(res.headers) * 1000 });
   // DB 미러 — 재기동 후 문서 서버가 잠깐 죽어도 기존 연결이 살아 있게(아래 stale 폴백) + 누가 붙었는지 감사.
   await saveClient({
     clientId, kind: "cimd", clientName: info.client_name ?? null,
@@ -127,7 +129,7 @@ async function fetchCimd(clientId: string): Promise<OAuthClientInformationFull> 
 export class LivelyClientsStore implements OAuthRegisteredClientsStore {
   async getClient(clientId: string): Promise<OAuthClientInformationFull | undefined> {
     if (isCimdClientId(clientId)) {
-      const hit = cimdCache.get(clientId);
+      const hit = cimd().get(clientId);
       if (hit && hit.expiresAt > Date.now()) return hit.info;
       try {
         return await fetchCimd(clientId);

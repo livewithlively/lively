@@ -124,5 +124,5 @@ export function themeTitle(p: ThemePref): string {
   const now = p === 'system' ? '시스템 설정을 따르는 중' : p === 'light' ? '라이트 테마' : '다크 테마';
   const nx = nextTheme(p);
   const nxLab = nx === 'system' ? '시스템' : nx === 'light' ? '라이트' : '다크';
-  return `테마: ${now} — 누르면 ${nxLab}로 바뀝니다.`;
+  return `테마: ${now}. 누르면 ${nxLab}(으)로 바뀝니다.`;
 }

@@ -18,7 +18,7 @@ await policyWorld("confirm_tools", async ({ D1, P, U1, U1_MATCHED, W1, access, a
   await inW(W1, () => upsertMember({ id: "visitor", display_name: "손님", role: "guest" }, "pgt")); await own.query(`UPDATE org_member SET role = 'guest', grants = '{}'::jsonb WHERE id = 'visitor'`);   // 구성원 표가 워크스페이스 공용이라 저장 함수가 역할 칸을 못 찾는다
   const GUEST = { ...U1, externalId: "U0000G01", memberId: "visitor", displayName: "손님" }, human = (await inW(W1, () => mintToken({ userId: "u1", memberId: "u1", scopes, label: "device-cli" }, "pgt"))).token;
   await define(W1, { key: "liv", like_member: true });
-  const inChannel = await open({ conv: "ch" }), chanTok = await token(inChannel.id), askArchive = await ask(inChannel.id, "project_archive_v6", "");
+  const inChannel = await open({ conv: "ch" }), chanTok = await token(inChannel.id), askPost = await ask(inChannel.id, "bridge_post", "");
 
   const agentNo = Number((await sql(W1, `SELECT id FROM agent WHERE key = 'liv'`))[0].id), asks = [], ASKS_FOR = ["knowledge_delete", "source_delete", "project_trash_v6", "content_restore", "project_set_access_v6", "project_set_members_v6"];
   const { invalidateVisibilityCache: fresh } = await import(`${D}/v6/visibility.js`);
@@ -36,7 +36,7 @@ await policyWorld("confirm_tools", async ({ D1, P, U1, U1_MATCHED, W1, access, a
   chk("★ E1 1:1 대화에서 지우기를 부르면 — 지우지 않고 본인에게 묻는다 · 카드의 이름은 서버가 읽은 것이다", c1.r.policy.identity.kind === "agent" && ASKS_FOR.every((t) => c1.tools.includes(t)) && del1.json?.effect === "approval_required" && del1.json?.done === false && (await alive("c-doc")) && asks.length === 1
     && card1.title === "지식 «분기 회고»를 지울까요?" && /휴지통에서 되살릴 수 있어요/.test(card1.detail), [c1.r.policy?.identity, ASKS_FOR.filter((t) => !c1.tools.includes(t)), del1.text.slice(0, 300), card1]);
   chk("★ E29 카드의 칸 — 그 일의 단추 글자와 덧붙임이 실리고, 까닭 · 대상 · 보는 사람은 비어 있고, 본인에게만 간다 · 보통의 권한 요청에는 그 칸이 없다", J(card1.labels) === J({ once: "지우기", deny: "취소" }) && card1.confirm === true && J(card1.choices) === J(["once", "deny"]) && card1.reason === "" && card1.resource === "*" && card1.audienceText === ""
-    && card1.delivery === "private" && J(card1.approvers.map((x) => x.memberId)) === J(["u1"]) && !["labels", "detail", "confirm"].some((k) => k in askArchive), card1);
+    && card1.delivery === "private" && J(card1.approvers.map((x) => x.memberId)) === J(["u1"]) && askPost.effect === "approval_required" && !["labels", "detail", "confirm"].some((k) => k in askPost), [card1, askPost]);
   const others = [await decide(card1.approvalId, lively("boss"), "once"), await decide(card1.approvalId, lively("u2"), "once"), await decide(card1.approvalId, U1_MATCHED, "once")], early = await callIt(c1.tok, "knowledge_delete", { name: "c-doc" });
   chk("★ E11 관리자 · 다른 구성원 · 이메일만 맞은 본인은 누르지 못한다 · 누르기 전에는 다시 불러도 되지 않고 같은 물음이다", others.every((x) => x.status === "not_allowed") && said(early) === "물음" && early.json.approval_id === card1.approvalId && (await alive("c-doc")), [others, early.text.slice(0, 200)]);
   const mine1 = await inW(W1, () => access.pendingFor("u1")), boss1 = await inW(W1, () => access.pendingFor("boss")), inboxCard = mine1.find((x) => x.approvalId === card1.approvalId);
@@ -73,7 +73,7 @@ await policyWorld("confirm_tools", async ({ D1, P, U1, U1_MATCHED, W1, access, a
   const plain = await callIt(tl22, "project_set_list_v6", { id: pMove, list_id: open2 }), hide = await callIt(tl22, "project_set_list_v6", { id: pMove, list_id: area.id }), at1 = await whereIs();
   await sql(W1, `INSERT INTO project_list_member(list_id, member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [area.id, inChannel.r.policy.agent.memberId]); fresh();
   const hide2 = await callIt(tl22, "project_set_list_v6", { id: pMove, list_id: area.id });
-  chk("★ E22 채널에서 열린 자리끼리 옮기는 것은 그대로 된다 · 볼 수 없는 자리는 «없음» 이다 · 볼 수 있어도 잠긴 자리로는 옮기지 못한다", plain.ok && at1 === open2 && !hide.ok && /없음/.test(hide.text) && !/1:1/.test(hide.text) && !hide2.ok && /1:1 대화/.test(hide2.text) && (await whereIs()) === open2, [plain.text.slice(0, 120), hide.text, hide2.text]);
+  chk("★ E22 채널에서 열린 자리끼리 옮기는 것은 그대로 된다 · 볼 수 없는 자리는 «찾지 못했다» 고 한다 · 볼 수 있어도 잠긴 자리로는 옮기지 못한다", plain.ok && at1 === open2 && !hide.ok && /찾지 못했습니다/.test(hide.text) && !/1:1/.test(hide.text) && !hide2.ok && /1:1 대화/.test(hide2.text) && (await whereIs()) === open2, [plain.text.slice(0, 120), hide.text, hide2.text]);
   const shut = Number((await inW(W1, () => createProjectList({ name: "두리만 보는 영역" }, { actor: "boss" }))).id); await sql(W1, `UPDATE project_list SET visibility = 'members' WHERE id = $1`, [shut]); await sql(W1, `INSERT INTO project_list_member(list_id, member_id) VALUES ($1, 'u2')`, [shut]);
   const hers = Number((await inW(W1, () => createProject({ name: "두리의 일", invite_only: false, list_id: shut }, { actor: "u2" }))).id); fresh();
   const pry = [], n22 = asks.length; for (const t of [tl22, c1.tok]) for (const id of [hers, 987654]) pry.push((await callIt(t, "project_set_list_v6", { id, list_id: open2 })).text.replaceAll(String(id), "N"));

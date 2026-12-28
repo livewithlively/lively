@@ -90,12 +90,13 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   if (at && (at === "moving" || !nodeOnline(at.node))) {
     const st = await getSessionState(sessionId);
     if (!st || (st.owner !== memberId && !(st.invites ?? []).includes(memberId))) throw new HttpError(404, SESSION_NOT_FOUND);
-    return (await queueTracked(sessionId, text))!;
+    const queued = await queueTracked(sessionId, text);
+    if (queued) return queued;   // 그사이 고르기가 그만됐으면 평소 길로 보낸다
   }
   let nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
   if (nodeId) {
     const v = await nodeCanAttach(nodeId, sessionId, memberId);
-    if (!v.ok) throw new HttpError(v.code === 4410 ? 404 : v.code === 4462 ? 503 : 403, v.reason);
+    if (!v.ok) throw v.code === 4462 ? new HttpError(503, "그 컴퓨터가 꺼져 있거나 연결이 끊겼어요.") : new HttpError(v.code === 4410 ? 404 : 403, v.reason);
   } else if (!(await canAttach(sessionId, memberId))) {
     throw new HttpError(404, SESSION_NOT_FOUND);
   }

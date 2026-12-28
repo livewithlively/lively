@@ -197,7 +197,7 @@ export function hostAllowlistRefusal(patch: Partial<HostAllowlists>, managed: bo
 }
 
 /** 계정 서버가 워크스페이스마다 두는 운영 계정(lvly-cloud tenants.ts `OPS_MEMBER_ID`). 매니지드의 사람은 이 이름을 쓰지 않는다. */
-const OPERATOR_MEMBER = "admin";
+export const OPERATOR_MEMBER = "admin";
 /**
  * 세션 메모리 정책의 저장을 받지 않을 까닭(순수). 괜찮으면 null.
  *  매니지드에서는 운영이 계정마다 정하는 값이고(계정 서버가 운영 계정으로 내려보낸다), 컴퓨팅 크레딧 1배의 기준이다(#6705).

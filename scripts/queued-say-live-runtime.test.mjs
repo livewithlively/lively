@@ -43,7 +43,7 @@ check(r5.sent && r5.sent.last === "B 도는 중에 보낸 말" && r5.sent.spin =
   "R5 전제 — 도는 중에 보낸 말은 맨 아래에 서고, 도는 표시는 하던 턴(A)에 남는다", r5.sent);
 check(r5.waiting && r5.waiting.last === "B 도는 중에 보낸 말" && r5.waiting.mid && r5.waiting.mid.ask === "A 도는 지시",
   "R5 그 뒤 도착한 하던 일의 출력은 내 말 위(A 턴)에 쌓이고 내 말은 맨 아래에 머문다", r5.waiting);
-check(r5.waiting && r5.waiting.state === "전달했어요 — 하던 작업의 다음 틈에 들어갑니다",
+check(r5.waiting && r5.waiting.state === "전달했습니다. AI가 하던 작업 중간에 읽습니다",
   "R5 하네스에 넣어졌는데 아직 안 끼워 넣어졌다 → 상태 줄이 «다음 틈» 을 말한다", r5.waiting && r5.waiting.state);
 check(r5.after && r5.after.b === 1 && r5.after.state === null && r5.after.res && r5.after.res.ask === "A 도는 지시" && r5.after.ans && r5.after.ans.ask === "B 도는 중에 보낸 말",
   "R5 끼워 넣기 줄이 오면 말풍선이 그 줄에 이어진다 — 한 번 · 상태 줄 걷힘 · 도구 결과는 A 턴 · 답은 B 턴", r5.after);
@@ -78,12 +78,12 @@ check(r12.after && r12.after.b === 1 && r12.after.ans && r12.after.ans.ask === "
   "R12 그 뒤 내 말이 들어가면 알림 턴 다음 자리 · 라이브 화면 = 새로 연 화면", { after: r12.after, fresh: r12.fresh });
 
 const r13 = R.r13 || {};
-check(r13.asks && JSON.stringify(r13.asks) === JSON.stringify(["A 지시 R13", "B2 들어간 말 R13", "B1 못 들어간 말 R13"]) && r13.ans && r13.ans.ask === "B2 들어간 말 R13" && /전달 안 됨/.test(String(r13.failed || "")),
+check(r13.asks && JSON.stringify(r13.asks) === JSON.stringify(["A 지시 R13", "B2 들어간 말 R13", "B1 못 들어간 말 R13"]) && r13.ans && r13.ans.ask === "B2 들어간 말 R13" && /전달하지 못했습니다/.test(String(r13.failed || "")),
   "R13 나중에 보낸 말이 먼저 들어가면 그 말은 아직 붙들린 앞 말 위로 간다 — 못 들어간 말은 맨 아래에 실패로 남는다", r13);
 check(r13.fresh && JSON.stringify(r13.sig) === JSON.stringify(r13.fresh.sig), "R13 라이브 화면 = 새로 연 화면", { live: r13.sig, fresh: r13.fresh && r13.fresh.sig });
 
 const r14 = R.r14 || {};
-check(r14.before && r14.before.spin === "A 지시 R14" && /전달 안 됨/.test(String(r14.before.state || "")), "R14 전제 — 도는 중 보낸 말이 전달 안 됨 · 도는 표시는 A", r14.before);
+check(r14.before && r14.before.spin === "A 지시 R14" && /전달하지 못했습니다/.test(String(r14.before.state || "")), "R14 전제 — 도는 중 보낸 말이 전달 안 됨 · 도는 표시는 A", r14.before);
 check(r14.clicked && JSON.stringify(r14.acts) === JSON.stringify(["retry"]) && r14.spin === "A 지시 R14",
   "R14 [다시 보내기] 를 눌러도 하던 턴(A)의 도는 표시를 뺏지 않는다", r14);
 

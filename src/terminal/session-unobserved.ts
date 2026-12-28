@@ -40,7 +40,7 @@ export function unobservedSessionInfo(s: DisplaySessionState, me: string | null)
   return {
     id: s.id, label: s.label || s.id, harness: s.harness || "shell", dir: s.dir || "",
     autoApprove: !!s.auto_approve, owner: s.owner || "", owned: me !== null && !!s.owner && s.owner === me,
-    created: s.created || 0, attached: false, invites: s.invites || [], flags: s.flags || {},
+    created: s.created || 0, attached: false, invites: [...(s.invites || [])], flags: { ...s.flags },
     projectId: s.project_id || 0, appId: s.app_id || undefined,
     agentState: "offline", working: false, awaiting: false, title: "",
     lastActive: s.last_busy || undefined,

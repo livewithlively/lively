@@ -145,7 +145,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
     const r = await api(isAdmin ? '/api/ui/org/runtime-config' : '/api/ui/org/injection-config', { method: 'POST', body: JSON.stringify(patch) });
     if (r && r.runtimeConfig) data.runtimeConfig = r.runtimeConfig;
     if (r && r.injection) data.injectionConfig = r.injection;
-    toast(okMsg || '저장됨 — 구성원 다음 세션부터 반영');
+    toast(okMsg || '저장했습니다. 구성원의 다음 세션부터 적용됩니다.');
   }
 
   // 시점 ON/OFF — hooks JSON 전체를 보내 다른 시점 값 보존. what = 스위치가 켜고 끄는 것(스크린리더 이름).
@@ -159,7 +159,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
         // 구성원 저장은 injectionConfig 만 새로 오므로, 목차가 읽는 hooks 도 같은 객체로 맞춰 둔다.
         if (rc && rc.hooks !== hooks) rc.hooks = hooks;
         opts.onChange?.();
-      } catch (e) { toast(e.message, true); sw.set(hooks[hookKey] !== false); }
+      } catch (e) { toast('설정을 바꾸지 못했습니다. ' + e.message, true); sw.set(hooks[hookKey] !== false); }
     });
     return sw.wrap;
   }
@@ -173,10 +173,10 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
       const on = sw.input.checked;
       try {
         await saveRuntime({ inject_ontology_guide: on },
-          on ? '가이드 주입 켜짐 — 구성원 다음 세션부터' : '가이드 주입 꺼짐 — AI 가 라이블리 사용법(맥락·카테고리·지식 기록) 안내를 받지 못합니다');
+          on ? '사용 가이드 주입을 켰습니다. 구성원의 다음 세션부터 적용됩니다.' : '사용 가이드 주입을 껐습니다. AI가 라이블리 사용법 안내를 받지 못합니다.');
         if (rc) rc.inject_ontology_guide = on;
         data.injectOntologyGuide = on;
-      } catch (e) { toast(e.message, true); sw.set(!on); }
+      } catch (e) { toast('설정을 바꾸지 못했습니다. ' + e.message, true); sw.set(!on); }
     });
     return sw.wrap;
   }
@@ -206,7 +206,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       try { st.textContent = (await onSave()) || '저장됨'; }
-      catch (e) { toast(e.message, true); }
+      catch (e) { toast('저장하지 못했습니다. ' + e.message, true); }
       btn.disabled = false;
     });
     return { row: el('div', { class: 'dlv-box-acts' }, st, ...extra, btn), st };
@@ -230,7 +230,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
     const addPrefix = (p) => {
       const cur = lines(ta);
       if (cur.includes(p)) { toast(p + ' 는 이미 있습니다'); return; }
-      cur.push(p); ta.value = cur.join('\n'); toast(p + ' 추가됨 — [저장]으로 확정');
+      cur.push(p); ta.value = cur.join('\n'); toast(`「${p}」을 목록에 추가했습니다. [저장]을 눌러야 적용됩니다.`);
     };
     const chip = (text, p) => el('button', { class: 'dlv-chip', type: 'button', text, onclick: () => addPrefix(p) });
     const chips = el('div', { class: 'dlv-chips' },
@@ -305,10 +305,10 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
       el('div', { class: 'admin-actions' }, historyBtn(name, cur, false))));
   }
 
-  // #6666 — 이 문서를 누구의 세션 · 실행에 실을지. 규칙이 없으면 종전처럼 모든 구성원의 세션과 기본 에이전트에 실린다.
+  // #6666 — 이 문서를 누구의 세션 · 실행에 실을지. 규칙이 없으면 모든 구성원의 세션과 모든 에이전트의 실행에 실린다(#6818 — 바깥의 일은 기본 에이전트만: v6/record/policy.likesPeople).
   function openSectionRules(name) {
     overlay('주입 문서 배정 · ' + name, el('div', { class: 'mem-modal' },
-      el('p', { class: 'admin-hint' }, ...uiText('따로 배정하지 않은 문서는 모든 구성원의 세션과 기본 에이전트의 실행에 실립니다. 여기서 뺀다고 정책이 풀리지는 않습니다. 하면 안 되는 일은 도구와 권한이 막습니다.')),
+      el('p', { class: 'admin-hint' }, ...uiText('따로 배정하지 않은 문서는 모든 구성원의 세션과 모든 에이전트의 실행에 실립니다. 다른 조직 사람이 보는 대화나 가입하지 않은 사람이 맡긴 일에서는 기본 에이전트에만 실립니다. 여기서 뺀다고 정책이 풀리지는 않습니다. 하면 안 되는 일은 도구와 권한이 막습니다.')),
       harnessRulesField('opening', name)));
   }
 
@@ -338,8 +338,8 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
       saveBtn.disabled = true; st.textContent = '저장 중…';
       try {
         await api('/api/ui/org/section', { method: 'POST', body: JSON.stringify({ section, body_md: ta.value }) });
-        toast('저장됨 — 구성원 다음 세션부터 반영'); back.remove(); await reloadSections();
-      } catch (e) { toast('저장 실패 — ' + e.message, true); saveBtn.disabled = false; st.textContent = ''; }
+        toast('저장했습니다. 구성원의 다음 세션부터 적용됩니다.'); back.remove(); await reloadSections();
+      } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; st.textContent = ''; }
     };
   }
   async function reloadSections() {
@@ -357,14 +357,14 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
     const order = entries.map((e) => e.name);
     [order[i], order[j]] = [order[j], order[i]];
     try { await api('/api/ui/org/sections/order', { method: 'POST', body: JSON.stringify({ order }) }); await reloadSections(); }
-    catch (e) { toast(e.message, true); }
+    catch (e) { toast('순서를 바꾸지 못했습니다. ' + e.message, true); }
   }
   async function deleteSectionUi(s) {
     // #1245 — 가이드 행 삭제는 이제 무영향(본문은 코드 소유·행 무시)이라 특수 경고 불요. 가이드 행엔 삭제 버튼 자체를 안 그린다.
     //  #3778 — 이 말이 이제 참이다: 서버가 지식과 같은 길로 지워 휴지통 ▸ 지식 탭에 선다(종전엔 말만 하고 휴지통에 안 섰다).
     if (!confirm("'" + s.name + "' 문서를 삭제할까요?\n\n매 세션 주입에서 사라집니다. 휴지통 ▸ 지식 탭에서 되살릴 수 있어요(되살리면 다시 주입됩니다).")) return;
-    try { await api('/api/ui/org/section/delete', { method: 'POST', body: JSON.stringify({ section: s.name }) }); toast('삭제됨'); await reloadSections(); }
-    catch (e) { toast(e.message, true); }
+    try { await api('/api/ui/org/section/delete', { method: 'POST', body: JSON.stringify({ section: s.name }) }); toast('문서를 삭제했습니다.'); await reloadSections(); }
+    catch (e) { toast('문서를 삭제하지 못했습니다. ' + e.message, true); }
   }
   const ib = (text, title, onclick, disabled = false) => {
     const b = el('button', { class: 'dlv-ib', type: 'button', text, title, 'aria-label': title, onclick });
@@ -412,7 +412,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
     start: () => el('div', { class: 'dlv-page' },
       dlvHead('세션 시작', '세션이 열릴 때 조직 헤더 다음에 아래 문서들을 순서대로 넣습니다.', {
         event: 'SessionStart',
-        right: momentToggle('session_preload', '세션 시작 주입', '주입 켜짐', '주입 꺼짐 — 구성원 세션이 조직 맥락 없이 시작합니다'),
+        right: momentToggle('session_preload', '세션 시작 주입', '세션 시작 주입을 켰습니다.', '세션 시작 주입을 껐습니다. 구성원의 세션이 조직 맥락 없이 시작합니다.'),
       }),
       el('div', { class: 'dlv-col' },
           dlvBox([el('span', { text: '주입 문서' }), docCount], null, sectionsWrap,
@@ -430,7 +430,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
     work: () => el('div', { class: 'dlv-page' },
       dlvHead('작업 중', '메시지를 받고 도구를 쓰는 동안 도는 것들입니다. 스위치는 작업 감지 — 도구를 쓸 때마다 라이블리 작업 세션인지 표시해 두고, 세션 종료 때 기록을 권할지 판단합니다.', {
         event: 'PostToolUse',
-        right: momentToggle('work_flag', '작업 감지', '감지 켜짐', '감지 꺼짐'),
+        right: momentToggle('work_flag', '작업 감지', '작업 감지를 켰습니다.', '작업 감지를 껐습니다.'),
       }),
       el('div', { class: 'dlv-col' },
         el('div', { class: 'dlv-grid dlv-grid-2' },
@@ -445,7 +445,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
     stop: () => el('div', { class: 'dlv-page' },
       dlvHead('세션 종료', '작업했는데 라이블리에 남긴 기록이 없으면, 끝날 때 한 번 기록을 권합니다.', {
         event: 'Stop',
-        right: momentToggle('stop_writeback_gate', '기록 권유', '기록 권유 켜짐', '기록 권유 꺼짐'),
+        right: momentToggle('stop_writeback_gate', '기록 권유', '기록 권유를 켰습니다.', '기록 권유를 껐습니다.'),
       }),
       el('div', { class: 'dlv-col' },
         dlvBox('언제 뜨나', null, el('ol', { class: 'dlv-steps dlv-steps-row' },
@@ -460,7 +460,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
     kit: () => el('div', { class: 'dlv-page' },
       dlvHead('키트 자동 업데이트', '구성원 컴퓨터의 라이블리 키트(훅 코드·연결 설정)를 게이트웨이 최신본에 맞춥니다.', {
         event: 'SessionStart · 백그라운드',
-        right: momentToggle('self_update', '키트 자동 업데이트', '자동 업데이트 켜짐 — 구성원 다음 세션부터', '자동 업데이트 꺼짐 — 구성원이 직접 업데이트 명령을 실행해야 합니다'),
+        right: momentToggle('self_update', '키트 자동 업데이트', '자동 업데이트를 켰습니다. 구성원의 다음 세션부터 적용됩니다.', '자동 업데이트를 껐습니다. 구성원이 직접 업데이트 명령을 실행해야 합니다.'),
       }),
       el('div', { class: 'dlv-grid dlv-grid-2' },
         dlvBox('켜 두면', null, el('ol', { class: 'dlv-steps' },

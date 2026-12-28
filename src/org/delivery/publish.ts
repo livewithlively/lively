@@ -22,6 +22,7 @@ import { getOrgProfile, getRuntimeConfig, listMcpServers, listSections, getMembe
 import { listAutoApproveToolIds } from "./auto-approve.js";
 import { memberAiConnectorsAllowed } from "../store/member-ai-connectors.js";   // #4427 — 안내문 정책 줄
 import { logger } from "../../log.js";
+import { perTenantState } from "../tenant-context.js";
 
 // generator 의 buildStaticContext 를 in-process import — DB 진실원천을 stale 파일기반 lively-org 대신
 //  materialize 한 DB-org 트리에 적용한다(P-V3-5 Part A: 정적 폴백 context.md 도 DB 단일소스).
@@ -106,8 +107,10 @@ export async function materializeStaticContext(): Promise<{ context: string; org
 //  덕분에 그 셋의 관리자 변경도 이제 자동 전파된다(종전엔 수동 재설치가 유일한 경로였다).
 const VERSION_EXCLUDE = new Set([".lively/kit-version", ".lively/hooks-config.json"]);
 const KIT_VERSION_TTL_MS = 60_000; // 멤버 세션마다 조회되는 값 — 60초 캐시(번들 조립은 파일복사+소량 쿼리라 저렴하나 공짜는 아님)
-let kitVersionCache: { v: string; at: number } | null = null;
-let kitVersionInFlight: Promise<string | null> | null = null; // 게이트웨이 재기동 직후(캐시 콜드) 전 멤버가 동시에 붙어도 조립은 1회
+const kit = perTenantState(() => ({
+  cache: null as { v: string; at: number } | null,
+  inFlight: null as Promise<string | null> | null, // 게이트웨이 재기동 직후(캐시 콜드) 전 멤버가 동시에 붙어도 조립은 1회
+}));
 
 // 스테이지 트리의 상대경로 전량(정렬 전).
 async function walkRel(dir: string, base: string): Promise<string[]> {
@@ -134,25 +137,26 @@ async function hashStage(stage: string): Promise<string> {
 // 현재 게이트웨이가 서빙하는 키트 버전. runtime-config 응답에 실려 매 세션 멤버 훅이 로컬 스탬프와 비교한다.
 //  실패 시 직전 성공값(없으면 null) — null 이면 멤버 훅이 업데이트를 시도하지 않는다(fail-safe: 모르면 안 건드림).
 export async function kitVersion(): Promise<string | null> {
-  if (kitVersionCache && Date.now() - kitVersionCache.at < KIT_VERSION_TTL_MS) return kitVersionCache.v;
-  if (kitVersionInFlight) return kitVersionInFlight; // 이미 조립 중 — 같이 기다린다(thundering herd 방지)
-  kitVersionInFlight = (async () => {
+  const own = kit();
+  if (own.cache && Date.now() - own.cache.at < KIT_VERSION_TTL_MS) return own.cache.v;
+  if (own.inFlight) return own.inFlight; // 이미 조립 중 — 같이 기다린다(thundering herd 방지)
+  own.inFlight = (async () => {
     const stage = await mkdtemp(join(tmpdir(), "lively-kitver-"));
     try {
       await runPublish(stage, "claude");
       await writeRuntimeBundle(stage);
       const v = await hashStage(stage);
-      kitVersionCache = { v, at: Date.now() };
+      own.cache = { v, at: Date.now() };
       return v;
     } catch (err) {
       logger.warn({ err }, "kit 버전 계산 실패 — 멤버 자동 업데이트는 이번 조회에서 건너뜀");
-      return kitVersionCache?.v ?? null; // 직전 성공값(없으면 null → 멤버는 아무것도 안 한다)
+      return own.cache?.v ?? null; // 직전 성공값(없으면 null → 멤버는 아무것도 안 한다)
     } finally {
       await rm(stage, { recursive: true, force: true }).catch((err) => logger.warn({ err }, "kit 버전 stage 정리 실패"));
-      kitVersionInFlight = null;
+      own.inFlight = null;
     }
   })();
-  return kitVersionInFlight;
+  return own.inFlight;
 }
 
 // 설치 번들 — 발행 아티팩트를 tar.gz 로 묶어 바이트를 반환(/install 엔드포인트가 스트림). 임시물은 정리.
@@ -168,7 +172,7 @@ export async function buildInstallBundle(harness = "claude"): Promise<{ buffer: 
     //  (수동 설치·업데이트로도 스탬프가 찍히므로, 손으로 업데이트한 멤버가 곧바로 자동 업데이트를 또 돌지 않는다.)
     const version = await hashStage(stage);
     await writeFile(join(stage, ".lively", "kit-version"), version + "\n");
-    kitVersionCache = { v: version, at: Date.now() }; // 방금 조립한 게 곧 최신 — 캐시 갱신
+    kit().cache = { v: version, at: Date.now() }; // 방금 조립한 게 곧 최신 — 캐시 갱신
     // buildKitBundle 가 org-콘텐츠를 애초에 안 만든다(부트스트랩만) — strip 불요. .lively/ 만 DB 에서 주입(위 writeRuntimeBundle).
     // tar -czf - -C <stage> .  → stdout 로 받기.
     // ⚠ COPYFILE_DISABLE=1 필수(#858 회귀) — macOS 게이트웨이(우리 dev)에선 stage 파일에 com.apple.provenance
@@ -309,7 +313,7 @@ export interface RunOpening { id: string; body: string; /** 자리가 모자라 
 const RUN_WIKI_LINES = 120;
 /**
  * 에이전트의 실행에 실을 시작 문구(#6666) — 사람의 세션과 같은 글을 같은 방법으로 채운다. 자리표시(\${team} · \${categories} · \${wiki})를 그대로 두면 에이전트만 빈 글을 받는다.
- *  own 은 워크스페이스가 적은 문구다. likePeople 이면(기본 에이전트) 사람의 세션이 함께 받는 이 워크스페이스의 것 둘을 더한다: 라이블리에 적는 글의 형식, 모인 지식의 주제와 고정해 둔 글.
+ *  own 은 워크스페이스가 적은 문구다. likePeople 이면(다른 조직 사람이 보거나 구성원이 맡기지 않은 일이 아니면) 사람의 세션이 함께 받는 이 워크스페이스의 것 둘을 더한다: 라이블리에 적는 글의 형식, 모인 지식의 주제와 고정해 둔 글.
  *   제품의 사용 안내에서 나머지(세션 · 워크트리 · 화면 쓰는 법)는 사람의 작업 세션을 위한 글이라 싣지 않는다. 안내를 끈 워크스페이스에는 뒤의 것도 싣지 않는다.
  *  ★ 개수처럼 저절로 바뀌는 값은 넣지 않는다 — 실행 정책의 판(version)은 «설정이 바뀌었나» 를 말한다.
  */
@@ -317,15 +321,14 @@ export async function runOpenings(own: readonly RunOpening[], memberId: string, 
   const { substituteBlocks } = await import("./knowledge-index.js");
   const { categoryMap, ...rest } = await indexBlocksFor(memberId), blocks = { ...rest, categoryMap: categoryMap.map((c) => ({ ...c, active_units: 0 })) };
   const out: RunOpening[] = own.map((x) => ({ id: x.id, body: substituteBlocks(strip(x.body), blocks) }));
-  if (likePeople) {
-    const rc = await getRuntimeConfig();
-    out.push({ id: "라이블리에 적는 글의 형식", body: redactString(buildWritingGuideBlock(rc.writing_format)), how: "형식에 어긋난 글을 저장하면 까닭과 함께 거절된다. 그 까닭대로 고쳐 다시 저장한다" });
-    const said = own.map((x) => x.body).join("\n"), topics = said.includes("${categories}") ? "" : substituteBlocks("${categories}", blocks), pins = (said.includes("${wiki}") ? "" : substituteBlocks("${wiki}", blocks)).split("\n").filter((l) => l.startsWith("- "));
-    if (rc.inject_ontology_guide && (topics || pins.length)) out.push({ id: "모인 지식", how: "category_list 와 knowledge_list {is_wiki: true} 로 본다", body: [
-      ...(topics ? ["지식의 주제(분류)다. 찾을 때 좁히는 데 쓰고, 새 지식은 이 가운데 하나에 넣는다.", topics] : []),
-      ...(pins.length ? [`${topics ? "\n" : ""}워크스페이스가 늘 알고 있으라고 고정해 둔 글이다. 일과 닿아 있으면 knowledge_get 으로 본문을 읽는다.`, ...pins.slice(0, RUN_WIKI_LINES), ...(pins.length > RUN_WIKI_LINES ? [`- 이 밖에 ${pins.length - RUN_WIKI_LINES}개가 더 있다 — knowledge_list {is_wiki: true} 로 본다`] : [])] : []),
-    ].join("\n") });
-  }
+  if (!likePeople) return out.filter((x) => x.body.trim() !== "");
+  const rc = await getRuntimeConfig();
+  out.push({ id: "라이블리에 적는 글의 형식", body: redactString(buildWritingGuideBlock(rc.writing_format)), how: "형식에 어긋난 글을 저장하면 까닭과 함께 거절된다. 그 까닭대로 고쳐 다시 저장한다" });
+  const said = own.map((x) => x.body).join("\n"), topics = said.includes("${categories}") ? "" : substituteBlocks("${categories}", blocks), pins = (said.includes("${wiki}") ? "" : substituteBlocks("${wiki}", blocks)).split("\n").filter((l) => l.startsWith("- "));
+  if (rc.inject_ontology_guide && (topics || pins.length)) out.push({ id: "모인 지식", how: "category_list 와 knowledge_list {is_wiki: true} 로 본다", body: [
+    ...(topics ? ["지식의 주제(분류)다. 찾을 때 좁히는 데 쓰고, 새 지식은 이 가운데 하나에 넣는다.", topics] : []),
+    ...(pins.length ? [`${topics ? "\n" : ""}워크스페이스가 늘 알고 있으라고 고정해 둔 글이다. 일과 닿아 있으면 knowledge_get 으로 본문을 읽는다.`, ...pins.slice(0, RUN_WIKI_LINES), ...(pins.length > RUN_WIKI_LINES ? [`- 이 밖에 ${pins.length - RUN_WIKI_LINES}개가 더 있다 — knowledge_list {is_wiki: true} 로 본다`] : [])] : []),
+  ].join("\n") });
   return out.filter((x) => x.body.trim() !== "");
 }
 

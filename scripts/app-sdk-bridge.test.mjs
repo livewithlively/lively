@@ -692,6 +692,21 @@ if (!existsSync(built)) {
     longTimers.clear();
     state.me = null;
   }
+  // S2-21 #6565 ui/saveFile — 아이폰 앱에서만, Blob 만 받아 공유 창으로 저장한다(SDK 쪽과 저장 자체는 scripts/phone-save-runtime.test.mjs).
+  {
+    const { fire } = await mount({ title: "장표 수정" });
+    const shared = [], nav = globalThis.navigator, ios = "Mozilla/5.0 (iPhone) LivelyMobile/2.0.1";
+    nav.share = async ({ files }) => { shared.push(...files.map((x) => x.name + ":" + x.size)); };
+    const send = async (ua, params) => { nav.userAgent = ua; fire({ jsonrpc: "2.0", method: "ui/saveFile", params }); await new Promise((r) => realSetTimeout(r, 30)); };
+    replies = [];
+    await send(ios, { name: "장표.html", blob: new Blob(["abc"]) });
+    eq([shared, replies.length], [["장표.html:3"], 0], "S2-21 아이폰 앱 — 앱이 넘긴 파일이 공유 창으로 간다 · 알림이라 답하지 않는다");
+    await send(ios, { name: "x", blob: "글자" }); await send(ios, undefined);
+    await send("Mozilla/5.0 (Macintosh) Safari/605", { name: "x", blob: new Blob(["x"]) });
+    await send("Mozilla/5.0 (Linux; Android 16) LivelyMobile/2.0.1", { name: "x", blob: new Blob(["x"]) });
+    eq(shared.length, 1, "S2-21 파일이 아닌 것 · 다른 브라우저 · 안드로이드 앱은 버린다");
+    delete nav.share; delete nav.userAgent;
+  }
   // S2-20 #4848 호스트는 서버의 실패를 넘길 때 error.data 에 {status, error?, code?}(문자열만)를 싣는다 — 서버까지 안 간 거절은 data 없음
   {
     const { fire } = await mount({ sessionId: "box-mine", title: "장표 수정" });

@@ -26,7 +26,7 @@ import {
   versionNote,
 } from '@lively/shell';
 import {
-  appGlassIcon, appGlyphName, builtinAppIcon, darkPair, el, growText, hexToHsv, type Hsv, hsvToHex, icon, iconPath, normHex, spin12, toast, tooLight,
+  appGlassIcon, appGlyphName, builtinAppIcon, darkPair, el, growText, hexToHsv, type Hsv, hsvToHex, icon, iconPath, normHex, spin12, toast, tooLight, touchText,
 } from '@lively/ui';
 import {
   assistantTexts, CARD_ROWS, type CardExtra, cardText, checkBrief, copyBrief, copyId, DRAFT_STEPS, draftBrief, editBrief, emptyCard, fixBrief, freshApps,
@@ -221,7 +221,7 @@ async function sendPrompt(rec: StudioRec, text: string): Promise<boolean> {
     const end = await logEnd(rec.sid); if (end != null) rec.from = end; saveRec(rec);
     await api('/api/ui/terminal/sessions/' + encodeURIComponent(rec.sid) + '/prompt', { method: 'POST', body: JSON.stringify({ text }) });
     return true;
-  } catch (e: any) { toast('AI에게 보내지 못했어요. 잠시 후 다시 시도해주세요. (' + (e && e.message ? e.message : e) + ')', true); return false; }
+  } catch (e: any) { toast('AI에게 보내지 못했어요. 잠시 뒤 다시 시도해 주세요. ' + (e && e.message ? e.message : e), true); return false; }
 }
 /** 앱빌딩 세션 이름을 못 박는다(사람이 지은 이름 — 에이전트의 session_rename 이 덮지 못한다). 실패해도 만들기는 간다. */
 async function relabel(sid: string, name: string | undefined, mode: 'new' | 'copy' | 'edit'): Promise<void> {
@@ -256,7 +256,7 @@ export async function ensureAppServer(appId: string, onProgress?: (text: string)
   let st: ServerStatusView | null;
   try { st = await api(path); } catch (_) { return true; }   // 상태를 못 읽으면(옛 서버) 종전대로 넣는다
   if (!st || !st.server_declared) return true;
-  if (st.available) { toast('이 워크스페이스는 앱 서버가 아직 켜져 있지 않아 화면만 넣어요. ' + st.available, true); return true; }
+  if (st.available) { toast('이 워크스페이스는 앱 서버가 아직 켜져 있지 않아 화면만 추가해요. ' + st.available, true); return true; }
   if (st.installed && st.installed.deployed_to_cur) return true;
   try { await api(path + '/deploy', { method: 'POST', body: JSON.stringify({ wait_s: 3 }) }); }
   catch (e: unknown) { toast('서버를 빌드하지 못했어요. ' + (e instanceof Error ? e.message : String(e)), true); return false; }
@@ -275,16 +275,16 @@ export async function ensureAppServer(appId: string, onProgress?: (text: string)
     if (st && st.installed && st.installed.deployed_to_cur && !st.deploying) { toast('서버를 올렸어요'); return true; }
     if (st && !st.deploying) {
       //  일이 끝났는데 올라가지 않았다 — 빌드 실패 · 올리기 실패(시험 호출 등) · 그 밖. 기록은 서버가 만들기 세션에 넣었다.
-      const why = b && b.status === 'failed' ? '서버 빌드가 실패했어요(' + (b.stage || '?') + '). ' + (b.error || '')
+      const why = b && b.status === 'failed' ? '서버를 만들지 못했어요. ' + (b.error || '')
         : st.function && st.function.last_error ? '서버를 올리지 못했어요. ' + st.function.last_error
-          : '서버를 올리지 못했어요. 앱빌더의 상태에서 까닭을 볼 수 있어요.';
+          : '서버를 올리지 못했어요. 앱빌더의 상태에서 이유를 볼 수 있어요.';
       toast(why + ' 기록은 만들기 세션의 AI에게 보냈어요.', true);
       return false;
     }
-    const line = '서버를 빌드하고 있어요(' + Math.round((Date.now() - t0) / 1000) + '초).' + (b && b.now ? ' 지금 하는 일: ' + String(b.now).slice(0, 80) : '');   // «·» 로 잇지 않는다(점검 7-2)
+    const line = '서버를 만들고 있어요. ' + Math.round((Date.now() - t0) / 1000) + '초 지났어요.' + (b && b.now ? ' 지금 하는 일: ' + String(b.now).slice(0, 80) : '');   // «·» 로 잇지 않는다(점검 7-2)
     if (onProgress) onProgress(line);
     else if (Date.now() - told >= 30_000) { told = Date.now(); toast(line); }
-    if (late()) { toast('서버 빌드가 12분 넘게 끝나지 않아 기다리기를 멈췄어요. 상태는 앱빌더에서 다시 볼 수 있어요.', true); return false; }
+    if (late()) { toast('서버를 만드는 일이 12분 넘게 끝나지 않아 기다리기를 멈췄어요. 상태는 앱빌더에서 다시 볼 수 있어요.', true); return false; }
   }
 }
 /** 매니페스트 studio 칸에서 서버가 기록하는 것(만든 사람 · 만들기 세션 · 원본)을 걷는다 — #4667 그건 앱 코드가 아니라 서버 칸이 정본이다. 자리 · 기획 카드는 남긴다. */
@@ -516,9 +516,9 @@ function showTour(onDone?: () => void): void {
   const slides: Array<{ n: number; t: string; now: string; body: () => HTMLElement }> = [
     { n: 1, t: '앱 이름과 기능 정하기', now: '이름과 하고 싶은 일을 적고, 쓸 자리를 고른 뒤 「만들기 시작」을 눌러주세요.', body: () => el('div', { class: 'v2-studio-tour-wire' }, el('div', { class: 'in', text: '회의 안건' }), el('div', { class: 'in', text: EXAMPLE.what }), el('div', { class: 'row' }, el('span', { class: 'on', text: '세션 위젯' }), el('span', { text: '앱 화면' }), el('span', { text: '둘 다' }))) },
     { n: 2, t: '세부 기획 정하기', now: '기획 카드에서 틀린 내용을 고쳐주세요', body: () => cardView(c, null) },
-    { n: 3, t: '시안 확인 · 수정', now: '실제 화면에서 어떻게 동작하는지 써 보고, 고칠 곳에 코멘트를 남겨주세요.', body: () => el('div', { class: 'v2-studio-tour-wire' }, el('div', { class: 'steps' }, ...DRAFT_STEPS.map((s, i) => el('span', { class: i < 4 ? 'done' : '', text: s }))), el('div', { class: 'app' }, el('b', { text: '이번 회의 안건 📍' }), el('div', { text: '☐ 지표 대시보드 범위 정하기 📍' }), el('div', { text: '☐ 다음 분기 채용' }), el('div', { class: 'mute', text: '☑ 지난 회의록 확인' })), el('div', { class: 'cm' }, el('div', { text: '📍 제목 「이번 회의 안건」 → 회의 날짜도 같이 보이게' }), el('div', { text: '📍 안건 줄 → 체크 말고 「끝남」 단추로' }), el('div', { class: 'mute', text: '→ V2: 제목에 날짜, 「끝남」 단추, 안 끝난 것 먼저' }))) },
+    { n: 3, t: '시안 확인 · 수정', now: '실제 화면에서 어떻게 동작하는지 써 보고, 고칠 곳에 코멘트를 남겨주세요.', body: () => el('div', { class: 'v2-studio-tour-wire' }, el('div', { class: 'steps' }, ...DRAFT_STEPS.map((s, i) => el('span', { class: i < 4 ? 'done' : '', text: s }))), el('div', { class: 'app' }, el('b', { text: '이번 회의 안건 📍' }), el('div', { text: '☐ 지표 대시보드 범위 정하기 📍' }), el('div', { text: '☐ 다음 분기 채용' }), el('div', { class: 'mute', text: '☑ 지난 회의록 확인' })), el('div', { class: 'cm' }, el('div', { text: '제목 「이번 회의 안건」에 회의 날짜도 같이 보이게 해 주세요' }), el('div', { text: '안건 줄의 체크를 「끝남」 단추로 바꿔 주세요' }), el('div', { class: 'mute', text: 'V2에서 바뀐 것: 제목에 날짜, 「끝남」 단추, 안 끝난 것 먼저' }))) },
     { n: 4, t: '확인', now: '아래 다섯 가지가 맞는지 확인해주세요.', body: () => el('div', { class: 'v2-studio-tour-wire' }, el('div', { class: 'chk' }, el('div', { text: '✓ 원하던 것이 다 있나요? 셋 다 있어요' }), el('div', { text: '✓ 이름: 회의 안건' }), el('div', { text: '✓ 쓰는 자리: 세션 위젯' }), el('div', { text: '✓ 누가 쓰나: 나만 (기본)' }), el('div', { text: '✓ 아이콘: AI가 그린 그림' }))) },
-    { n: 5, t: '넣기', now: '「지금 써 보기」로 바로 열어 보고, 「팀에 알리기」로 팀에 알려주세요.', body: () => el('div', { class: 'v2-studio-tour-wire' }, el('div', { class: 'chk' }, el('div', { text: '이렇게 만들었어요: 초안, V2 날짜와 끝남 단추, V3 글자 크기' }), el('div', { text: '이렇게 쓰세요: 세션 오른쪽 위 +에서 이 앱을 고르면 세션 위젯으로 붙어요' }), el('div', { text: '팀에 알리기: 「장원준 님이 「회의 안건」 앱을 만들었어요」' }))) },
+    { n: 5, t: '넣기', now: '「지금 써 보기」로 바로 열어 보고, 「팀에 알리기」로 팀에 알려주세요.', body: () => el('div', { class: 'v2-studio-tour-wire' }, el('div', { class: 'chk' }, el('div', { text: '이렇게 만들었어요: 초안, V2 날짜와 끝남 단추, V3 글자 크기' }), el('div', { text: '이렇게 쓰세요: 세션 오른쪽 위 +에서 이 앱을 고르면 세션에 추가돼요' }), el('div', { text: '팀에 알리기: 「장원준 님이 「회의 안건」 앱을 만들었어요」' }))) },
   ];
   let i = 0; const ov = el('div', { class: 'v2-studio-intro v2-studio-tour' }); const box = el('div', { class: 'v2-studio-intro-box' });
   const paint = (): void => {
@@ -698,7 +698,7 @@ function stepText(n: number, label: string): HTMLElement[] {
 function nextBtnFor(cur: number, reached: number, mode: 'new' | 'copy' | 'edit', onGo: (k: 'what' | StudioStage) => void, busy = false): HTMLElement | null {
   if (busy) return null;   // AI 가 고치는 중 — 위 paintStageBar 의 busy 와 같은 까닭
   const i = nextStageOpen(cur, reached, mode);
-  return i < 0 ? null : el('button', { class: 'btn btn-ghost btn-sm v2-studio-next', type: 'button', text: '다음 →', title: STAGES[i].key === 'put' ? PUT_GO_TITLE : '다음 단계로 가요. 저장한 내용 그대로예요.', onclick: () => onGo(STAGES[i].key) });
+  return i < 0 ? null : el('button', { class: 'btn btn-ghost btn-sm v2-studio-next', type: 'button', text: '다음', title: STAGES[i].key === 'put' ? PUT_GO_TITLE : '다음 단계로 가요. 저장한 내용 그대로예요.', onclick: () => onGo(STAGES[i].key) });
 }
 /** ⑤ 로 가는 단추의 풀이 — ⑤ 로 가는 길은 「완료 · 다음 단계로」 와 같은 저장을 거친다(점검 2-1). */
 const PUT_GO_TITLE = '④에서 바꾼 것을 저장하고 ⑤로 가요. 바꾼 것이 없으면 그냥 가요.';
@@ -1049,7 +1049,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       : { text: 'AI가 기획 카드를 쓰지 않았어요. 「다시 부탁하기」를 누르면 처음 적은 내용으로 다시 부탁해요.', short: 'AI가 카드를 쓰지 않았어요', go: '다시 부탁하기', resume: true };
     const go = kind === 'fix' ? '이어서 수정하기' : kind === 'icon' ? '다시 부탁하기' : '이어서 만들기';
     if (S.stall === 'ask') return { text: 'AI가 확인을 기다리고 있어요. 「AI 세션 보기」를 눌러 답해주세요.', short: 'AI가 확인을 기다려요', go, resume: false };
-    if (S.stall === 'offline') return { text: '세션이 돌던 컴퓨터' + (S.stallNode ? '(' + S.stallNode + ')' : '') + '가 꺼져 있거나 잠들어 있어서 AI가 멈췄어요. 그 컴퓨터를 켜면 이어서 할 수 있어요.', short: 'AI가 멈췄어요', go, resume: false };
+    if (S.stall === 'offline') return { text: '세션이 돌던 컴퓨터' + (S.stallNode ? '(' + S.stallNode + ')' : '') + '가 꺼져 있거나 절전 상태라서 AI가 멈췄어요. 그 컴퓨터를 켜면 계속할 수 있어요.', short: 'AI가 멈췄어요', go, resume: false };
     const from = kind === 'icon' ? '다시 그려요' : '멈춘 곳부터 해요';   // 아이콘은 처음 글을 다시 보낸다(이어서가 아니다)
     if (S.stall === 'ended') return { text: '세션이 꺼져서 AI가 멈췄어요. 「' + go + '」를 누르면 세션을 다시 켜고 ' + from + '.', short: 'AI가 멈췄어요', go, resume: true };
     if (S.stall === 'limit') return { text: (S.limit || 'AI 사용 한도에 걸려 멈췄어요.') + ' 풀린 뒤 「' + go + '」를 누르면 ' + from + '.', short: 'AI 사용 한도로 멈췄어요', go, resume: true };
@@ -1240,7 +1240,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
         const found = await openAppById(rec.appId, (h) => { got = h; }, (why) => { failed = why; });
         if (!found) { toast('앱 찾기에 「' + S.title + '」 앱이 아직 안 보여요. 잠시 후 다시 시도해주세요.', true); return; }
         //  열지 못했다 — 서버 오류 · 이상한 답이면 까닭을 말한다(종전엔 화면이 그대로고 아무 말이 없었다 · 점검 6-15). 동의를 거절했으면 조용히.
-        if (!got) { if (failed) toast('앱 화면을 열지 못했어요(' + plainNote(failed) + ')', true); return; }
+        if (!got) { if (failed) toast('앱 화면을 열지 못했어요. ' + plainNote(failed), true); return; }
         route = got;
         const m = /^#\/i\/([^?/]+)/.exec(got); if (m) { rec.appInst = decodeURIComponent(m[1]); saveRec(rec); }
       }
@@ -1299,7 +1299,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
     const list = el('div', { class: 'v2-studio-tray-list' }, el('div', { class: 'v2-studio-tray-row all' }, el('span', { class: 'w', text: '앱 전체' }), g), ...rows);   // 앱 전체 칸은 머리 바로 아래(원준 2026-10-15)
     tray.replaceChildren(el('div', { class: 'v2-studio-tray-h' }, el('b', { text: '코멘트' + (cmCount() ? ' · ' + cmCount() + '건' : '') }), el('span', { class: 'v2-studio-sp' }), el('small', { text: S.pins.length ? '실제 화면에서 번호를 누르면 그 자리를 보여줘요.' : '실제 화면에서 선택, 핀, 영역으로 코멘트를 남기면 여기 모여요. 앱 전체에 주는 코멘트는 바로 적어도 돼요.' })),
       list,
-      el('div', { class: 'v2-studio-tray-f' }, el('small', { text: 'Enter 완료, Shift+Enter 줄바꿈' }), el('span', { class: 'v2-studio-sp' }),
+      el('div', { class: 'v2-studio-tray-f' }, el('small', { text: touchText('', 'Enter로 마치기, Shift+Enter로 줄 바꾸기') }), el('span', { class: 'v2-studio-sp' }),
         el('button', { class: 'v2-studio-now-pri v2-studio-fix-in', type: 'button', onclick: () => { void sendFix(); } })));
     syncFixIn();
     list.scrollTop = keepScroll;
@@ -1345,7 +1345,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
         el('p', { text: '진짜 라이블리 화면에서 써 보고, 고칠 곳을 짚어서 적어주세요. 그 화면에서 하나하나 코멘트를 남기거나, 여기 아래 코멘트 칸에 적어도 돼요. 다 적었으면 여기서 「수정하기」를 누르세요. AI가 한 번에 고쳐 다음 버전을 만들어요.' })),
       //  고치는 중에도 실제 화면으로 간다(원준 2026-10-28 «하나 치고 나서는 다 적용될 때까지 다른 코멘트를 남기는 게 비활성화») — 기다림(또는 멈춤) 줄은 단추 위에.
       //   멈춤 줄은 까닭에 맞춘다 — AI 가 확인을 기다리면 이어서 수정할 일이 아니라 답할 일이다(점검 3-7).
-      ...(S.waiting ? [S.stall ? el('div', { class: 'v2-studio-hub-wait' }, el('span', { text: S.stall === 'ask' ? 'AI가 확인을 기다리고 있어요. 위 「AI 세션 보기」를 눌러 답해 주세요.' : (stallInfo() || { resume: false }).resume ? '위 막대에서 까닭을 보고 이어서 수정할 수 있어요.' : '위 막대에서 까닭을 확인해 주세요.' }))
+      ...(S.waiting ? [S.stall ? el('div', { class: 'v2-studio-hub-wait' }, el('span', { text: S.stall === 'ask' ? 'AI가 확인을 기다리고 있어요. 위 「AI 세션 보기」를 눌러 답해 주세요.' : (stallInfo() || { resume: false }).resume ? '위 막대에서 이유를 보고 이어서 수정할 수 있어요.' : '위 막대에서 까닭을 확인해 주세요.' }))
         : el('div', { class: 'v2-studio-hub-wait' }, spin12(34, 'v2-studio-spin'), el('span', { text: '다음 버전이 나오면 화면이 바뀌어요. 그동안 다음 코멘트를 남겨 둘 수 있어요.' }))] : []), go,
       el('button', { class: 'v2-studio-wf-btn', type: 'button', onclick: () => { void openWireframe(); } }, el('b', { text: '와이어프레임(화면 흐름) 보기' }), el('small', { text: '화면에서 무엇을 누르면 다른 어느 화면으로 이어지는지 보여 줘요.' })),
       tray));
@@ -1428,7 +1428,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
     const lim = parseLimit(t); if (lim) { S.limit = lim; if (runKind()) setStall('limit'); return; }
     //  ⑤ 「팀에 알리기」 의 답 — 답이 와야 «알렸어요» 로 굳힌다(점검 2-9). 못 했으면 까닭을 알리고 다시 누를 수 있게.
     const nt = rec.notifySent ? parseNotify(t) : null;
-    if (nt) { delete rec.notifySent; if (nt.ok) { rec.notified = true; toast('팀에 알렸어요.'); } else toast('팀에 알리지 못했어요. ' + (nt.why || 'AI 세션에서 까닭을 볼 수 있어요.'), true); saveRec(rec); if (rec.stage === 'put') paintPut(); }
+    if (nt) { delete rec.notifySent; if (nt.ok) { rec.notified = true; toast('팀에 알렸어요.'); } else toast('팀에 알리지 못했어요. ' + (nt.why || 'AI 세션에서 이유를 볼 수 있어요.'), true); saveRec(rec); if (rec.stage === 'put') paintPut(); }
     //  기획 카드 — ② 에 있을 때, 또는 카드를 청해 두고(다시 기획 · 카드 고침) 다른 단계로 가 있을 때도 받는다. ② 에서만 받으면 ③ · ④ 에 가 있는 사이 온 답이
     //   버려지고 ② 는 «고치고 있어요» 에 영영 잠겼다(격리 리뷰 #1583 · 2). 화면은 ② 일 때만 다시 그린다.
     const cardC = rec.stage === 'plan' || rec.cardFix || rec.planAt ? parseCard(t) : null;
@@ -1465,8 +1465,8 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
     const h = appHost();
     //  옛 기록(카드 글을 안 적던 판)으로 ② 에 왔다 — 지금 카드를 «청한 카드» 로 잡아 둔다(이 뒤에 고친 것만 «바꾼 기획» 이다).
     if (rec.card && rec.cardSent == null && reachedOf(rec) >= 2) { rec.cardSent = cardText(rec.card); saveRec(rec); }
-    if (!rec.card && noCardLeft()) { waiting('남아 있는 기획 카드가 없어요', '이 앱은 기획 카드를 따로 남기지 않았어요.\n「다음 →」을 누르면 지금 시안을 볼 수 있어요.', undefined, true); return; }
-    if (!rec.card) { waiting(S.stall ? (cardNeverCame() && S.stall !== 'ask' ? 'AI가 기획 카드를 쓰지 않았어요' : 'AI가 기획 카드를 쓰다 멈췄어요') : 'AI가 기획 카드를 쓰는 중이에요', S.stall ? (cardNeverCame() && S.stall !== 'ask' ? '위 줄의 「다시 부탁하기」로 처음 적은 내용대로 다시 청할 수 있어요.' : '위 줄에서 까닭을 보고 이어서 쓰게 할 수 있어요.') : '적어 주신 내용을 읽고 AI가 정리해요(1분 안팎).\n카드가 오면 다르게 생각하신 내용이 있는지 확인해주세요.', undefined, !!S.stall); return; }
+    if (!rec.card && noCardLeft()) { waiting('남아 있는 기획 카드가 없어요', '이 앱은 기획 카드를 따로 남기지 않았어요.\n「다음」을 누르면 지금 시안을 볼 수 있어요.', undefined, true); return; }
+    if (!rec.card) { waiting(S.stall ? (cardNeverCame() && S.stall !== 'ask' ? 'AI가 기획 카드를 쓰지 않았어요' : 'AI가 기획 카드를 쓰다 멈췄어요') : 'AI가 기획 카드를 쓰는 중이에요', S.stall ? (cardNeverCame() && S.stall !== 'ask' ? '위 줄의 「다시 부탁하기」로 처음 적은 내용대로 다시 청할 수 있어요.' : '위 줄에서 이유를 보고 이어서 쓰게 할 수 있어요.') : '적어 주신 내용을 읽고 AI가 정리해요(1분 안팎).\n카드가 오면 다르게 생각하신 내용이 있는지 확인해주세요.', undefined, !!S.stall); return; }
     //  AI 가 카드를 고치는 중 — 카드는 보기만 하고 아래 칸 대신 기다림 줄(점검 4-2). 그사이 손으로 고친 줄은 고친 카드가 오면 덮였고,
     //   그사이 「완료」 를 누르면 고치기 전 카드로 초안이 나갔다. 멈추면 위 줄이 까닭과 「이어서 만들기」 를 말한다.
     if (rec.cardFix) {
@@ -1506,7 +1506,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
   const paintSteps = (): void => { stepsEl.replaceChildren(...DRAFT_STEPS.map((s, i) => el('span', { class: i < S.step ? 'done' : i === S.step ? 'on' : '', text: s }))); };
   const paintDraftView = (): void => {
     paintSteps();
-    if (S.stall) waiting('AI가 초안을 만들다 멈췄어요', '만든 데까지는 그대로 남아 있어요. 위 막대에서 까닭을 보고 이어서 만들 수 있어요.', stepsEl, true);
+    if (S.stall) waiting('AI가 초안을 만들다 멈췄어요', '만든 데까지는 그대로 남아 있어요. 위 막대에서 이유를 보고 이어서 만들 수 있어요.', stepsEl, true);
     else waiting('AI가 초안을 만들고 있어요', '몇 분 걸려요. 다 되면 여기서 바로 써 볼 수 있어요. 창을 닫아도 계속 만들어지고, 앱빌더의 「만들던 앱」에서 다시 열 수 있어요.', stepsEl);
   };
   const paintDraft = (): void => { paintDraftView(); void findApp(); };
@@ -1568,7 +1568,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       const restored = S.stall === 'ended';
       if (restored) {
         try { await api(restorePath(rec.sid), { method: 'POST', body: '{}' }); }
-        catch (e: any) { toast('세션을 다시 켜지 못했어요. 잠시 후 다시 시도해주세요. (' + (e && e.message ? e.message : e) + ')', true); return; }
+        catch (e: any) { toast('세션을 다시 켜지 못했어요. 잠시 뒤 다시 시도해 주세요. ' + (e && e.message ? e.message : e), true); return; }
         S.stall = 'idle';   // 세션은 켜졌다 — 글이 못 가도 다음 누름은 되살리지 않고 글만
       }
       //  막 되살린 세션은 글을 받을 준비가 늦을 수 있다 — 3초 간격으로 세 번까지(마지막 실패만 알린다).
@@ -1788,7 +1788,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
           : rec.mode === 'edit' ? josa('「' + (title || rec.origin?.title || '') + '」', '을') + ' 고쳤어요.' : '「' + firstLine(rec.what) + '」',
         '쓰는 자리는 ' + copula(placeName) + '.')),
       c ? el('div', { class: 'v2-studio-step' }, el('b', { text: '기획 카드로 정했어요' }), lineP('쓰는 사람: ' + c.who, '저장하는 정보: ' + c.items, '주요 기능: ' + c.can.join(', ')))
-        : el('div', { class: 'v2-studio-step' }, el('b', { text: 'AI가 세션에서 만들었어요' }), el('p', { text: '수정할 때마다 버전이 하나씩 올라가요(초안 → V2 → V3).' })),
+        : el('div', { class: 'v2-studio-step' }, el('b', { text: 'AI가 세션에서 만들었어요' }), el('p', { text: '수정할 때마다 버전이 하나씩 올라가요. 처음은 초안이고, 그다음은 V2, V3이에요.' })),
     ];
     const list = el('div', { class: 'v2-studio-steps-list' }, ...steps);
     //  공개 상태를 못 읽은 채 왔다 — 한 번 더 읽어 보고, 읽히면 그 상태로 다시 그린다(못 읽으면 «확인하지 못했어요» 그대로).
@@ -1809,7 +1809,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
           : el('div', { class: 'v2-studio-step' }, el('b', { text: '비공개로 두었어요' }), el('p', { text: '이 버전은 나만 볼 수 있어요. 다른 사람은 공개 버전(' + verName(v.publishedNo) + ')을 계속 써요. 모두에게 공개하려면 아래 「공개하기」를 눌러주세요.' })));
     }).catch(() => { /* 판 이력 없이도 안내한다 */ });
     const how: HTMLElement[] = [];
-    if (rec.place !== 'full') how.push(el('div', {}, el('span', { class: 'k', text: '세션 위젯으로' }), el('span', { text: '세션 오른쪽 위 +에서 이 앱을 고르면 세션 위젯으로 붙어요. 세션의 AI에게 말하면 위젯 내용을 읽고 바꿔줘요.' })));
+    if (rec.place !== 'full') how.push(el('div', {}, el('span', { class: 'k', text: '세션 위젯으로' }), el('span', { text: '세션 오른쪽 위 +에서 이 앱을 고르면 세션에 추가돼요. 세션의 AI에게 말하면 앱 내용을 읽고 바꿔줘요.' })));
     if (rec.place !== 'side') how.push(el('div', {}, el('span', { class: 'k', text: '앱 화면으로' }), el('span', { text: '앱 찾기(왼쪽 「앱」)에서 이 앱을 누르면 전체 화면으로 열려요.' })));
     how.push(el('div', {}, el('span', { class: 'k', text: '더 고치려면' }), el('span', { text: '앱빌더의 「내가 만든 앱」에서 「고치기」를 눌러주세요. 수정할 때마다 새 버전이 생기고, 이전 버전으로 되돌릴 수도 있어요.' })));
     const shared = !!S.vis && S.vis.visibility === 'all' && !S.vis.draftMine;   // 못 읽었으면(null) 모두의 앱으로 치지 않는다(점검 2-5)
@@ -1829,10 +1829,10 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       const sid = rec.place !== 'full' ? routeSession() : '';
       if (sid && sid !== rec.sid) { if (await attachAppToSession(sid, rec.appId, title)) { closeAppStudio(); toast('「' + title + '」 앱을 이 세션에 위젯으로 붙였어요. 오른쪽 탭에서 볼 수 있어요.'); return; } }
       //  세션 위젯으로만 쓰는 앱 — 앱빌더 안엔 붙일 세션이 없다. 전체 화면으로 열면 다른 모습을 보여 주게 되니 붙이는 길을 알린다(점검 2-11).
-      if (rec.place === 'side') { tryBtn.disabled = false; tryNote.hidden = false; tryNote.textContent = '세션 위젯 앱은 AI 세션에 붙여 써요. 쓰고 싶은 세션을 열고, 세션 오른쪽 위 +에서 「' + title + '」 앱을 고르면 붙어요.'; return; }
+      if (rec.place === 'side') { tryBtn.disabled = false; tryNote.hidden = false; tryNote.textContent = '세션 위젯 앱은 AI 세션에 붙여 써요. 쓰고 싶은 세션을 열고, 세션 오른쪽 위 +에서 「' + title + '」 앱을 고르면 추가돼요.'; return; }
       closeAppStudio();
       //  앱 찾기에서 그 앱을 누른 것과 같은 길(원준 2026-10-28) — 옛 「앱 UI」 덮개 창(openAppUi)은 레일 · 사이드바가 빠진 다른 화면이었다.
-      if (!(await openAppById(rec.appId))) toast('앱 찾기(왼쪽 「앱」)에서 「' + title + '」 앱을 열어 보세요.');
+      if (!(await openAppById(rec.appId))) toast('왼쪽 [앱]에서 「' + title + '」 앱을 열어 보세요.');
     };
     h.replaceChildren(el('div', { class: 'v2-studio-fin' },
       el('h2', { text: '「' + title + '」 앱이 만들어졌어요' }),
@@ -1965,7 +1965,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
         //  #4667 만든 사람 · 만들기 세션 · 원본은 서버가 이미 기록했다 — 매니페스트엔 자리 · 기획 카드 · 마무리 표시만(옛 칸은 걷는다).
         //   저장과 공개를 나눠 부른다 — 한 번에 부르면 공개만 막혀도 «저장하지 못했어요» 로 읽혔다(점검 2-4).
         await patchManifest(rec.appId, (man) => { if (newName) man.title = newName; if (pickedIcon) man.icon = pickedIcon; man.studio = { ...studioUiOnly(man.studio), place: rec.place, put: true, ...(rec.card ? { card: rec.card } : {}) }; }, '마무리 · ' + newName + (pickedIcon ? ' · 아이콘' : ''));
-      } catch (e: any) { toast('저장하지 못했어요. ' + why(e) + ' 앱은 그대로 쓸 수 있어요.', true); return; }   // ④ 그대로 — 다시 누를 수 있다
+      } catch (e: any) { toast('저장하지 못했어요. ' + why(e).replace(/[.\s]*$/, '.') + ' 앱은 그대로 쓸 수 있어요.', true); return; }   // ④ 그대로 — 다시 누를 수 있다
       delete rec.icon; delete rec.iconBase;   // 매니페스트에 실렸다 — 다음 ④ 는 저장된 아이콘에서 시작한다
     }
     //  저장이 됐으면 바꾼 이름은 공개가 막혀도 머리줄 · 세션 이름에 들어간다(점검 2-4).

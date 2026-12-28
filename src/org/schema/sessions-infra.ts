@@ -5,6 +5,7 @@
 //  실행(await) 순서는 org/schema.ts 오케스트레이터가 소유한다(분할 전 시퀀스 그대로 — SCHEMA_SQL_LOG
 //  스냅샷 diff 0 이 계약, scripts/schema-init.itest.mjs 헤더 참조). 블록을 옮기려면 그 증명을 다시 떠라.
 import type { Pool } from "pg";
+import { OLD_LIV_LABELS } from "../liv/labels.js";
 
 /**
  * org_cron.action 허용목록 — **이 배열이 유일한 출처**다. 아래 CHECK 제약을 여기서 조립한다.
@@ -290,6 +291,8 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  수명: sweep 이 관측할 때마다 덮어쓴다(관측 못 한 세션은 **안 건드린다** — 모름을 덮으면 안다가 모름이 된다). 판이 새로 서면(upsert) 지운다.
   //  우선순위: end_note.why 가 있으면 그게 이긴다(끝낸 자리가 적은 확정 사실). 이 칸은 end_note 가 빌 때의 폴백이다. NULL = 아직 한 번도 관측 못 함.
   await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS last_run_state JSONB;`);
+  // #6915 — 서버가 붙인 리브 세션의 옛 이름을 지금 이름으로. 글자가 똑같은 것만 고친다(사람이 지은 이름은 안 맞는다). 멱등.
+  for (const [was, now] of Object.entries(OLD_LIV_LABELS)) await pool.query("UPDATE org_session_state SET label=$2 WHERE label=$1", [was, now]);
 
   // ── org_session_trash — 세션 휴지통(#1851). ──
   //  왜: 새 셸의 '지난 세션'에서 ×(완전 삭제)를 누르면 desired-state 행이 곧바로 사라졌다 — 되돌릴 길이 없고, 중앙 기록(uuid)
@@ -541,6 +544,11 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   // #6744 — 이 위탁의 판에 거는 규칙(부를 수 있는 도구 · 실행 인자 · 지식 저장 규약). 모양과 읽는 법은 node/task-rules.ts.
   //  NULL = 규칙 없음, 또는 이 칸이 생기기 전에 접수된 행.
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS run_rules JSONB`);
+  // #6830 — 정리 업무의 판이 쓰는 AI 계정(ai-accounts/choose.accountId). 의뢰자(누구의 권한으로 읽고 쓰나)와 따로다.
+  //  NULL = 의뢰자 자신의 자격으로 돈다(사람의 위탁 · 에이전트 예약 · 셀프호스팅의 정리 업무).
+  await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS ai_account TEXT`);
+  //  이 정리 업무를 맡은 에이전트. 매니지드는 배정할 때 위 계정이 아직 이 에이전트의 것인지 다시 보고, 셀프호스팅은 막힌 판을 다음 계정으로 이을 때 이 에이전트에 할당된 계정을 본다(그때는 ai_account 없이 적힌다).
+  await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_key TEXT`);
   // #6097 — 노드 작업(exec_profile='action')은 노드당 동시에 하나. 메모리 카운터·잡당 SELECT→INSERT 가드는 수동 [정리]·자동 잡·
   //  청/녹 이중 발사를 서로 못 보므로 DB 가 지킨다. **tenant_id 를 선두에** — 부팅마다 도는 ensureTenantColumn 이 tenant_id 없는
   //  부분 유니크를 DROP→재생성으로 바꿔 쓰며 org_task 를 잠근다(db/tenant-column.ts). 다만 새 DB 의 첫 부팅엔 tenant_id 가

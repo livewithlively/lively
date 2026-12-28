@@ -33,7 +33,7 @@ export const PERMISSION_INFO: Record<string, { label: string; definition: string
   run: { label: '원격 실행', definition: '다른 서버 · 노드의 자원으로 무거운 일을 돌린다', levels: 'on-off', write: '작업을 위탁하고 프리뷰 환경을 띄웁니다' },
   db: { label: 'DB', definition: '등록된 DB 를 조회한다', levels: 'read-only', write: '', read: '조회 대상으로 지정된 DB 소스를 조회합니다(소스마다 따로 지정해야 열립니다)' },
   admin: { label: '관리', definition: '사람과 조직 정책을 정한다', levels: 'read-write', read: '감사 기록 · 조직 설정을 봅니다', write: '구성원 · 팀 · 공개범위 정책 · DB 소스를 바꿉니다' },
-  secrets: { label: '자격', definition: '로그인 정보와 토큰을 다룬다', levels: 'read-write', read: '등록된 로그인 정보 · 토큰의 목록을 봅니다', write: '서비스 로그인을 넣고 토큰을 발급 · 회수합니다' },
+  secrets: { label: '자격', definition: '로그인 정보와 토큰을 다룬다', levels: 'read-write', read: '등록된 로그인 정보 · 토큰의 목록을 봅니다', write: '서비스 로그인 정보를 입력하고 토큰을 발급하거나 회수합니다' },
   harness: { label: '하네스 설정', definition: '구성원의 AI 도구에 깔리는 것을 정한다', levels: 'read-write', read: '어떤 훅 · 도구 · 스킬이 깔려 있는지 봅니다', write: '모든 구성원의 AI 도구에 깔리는 훅 · 도구 · 스킬을 바꿉니다' },
 };
 
@@ -142,7 +142,7 @@ export interface MigrationRow {
 /** 옮기지 않는 까닭(서버 auth/role-migration.ts MigrationSkip) — 사람이 읽을 말. */
 const MIGRATION_SKIP_TEXT: Record<string, string> = {
   'no-permissions': '옮기지 않음 (권한 없음)',
-  'shared-seat': '옮기지 않음 (공용 시트 계정 — 옮기면 시트가 꺼집니다)',
+  'shared-seat': '옮기지 않음 (공용 시트 계정이라 옮기면 시트를 쓸 수 없습니다)',
   'non-human': '옮기지 않음 (사람이 아닌 계정)',
 };
 

@@ -39,7 +39,7 @@ export type HarnessRule = "forbid" | "require" | "on" | "off";
 export type RuleSubject = "all" | "people" | "agents" | "team" | "member" | "agent";
 export interface AssetRule { subject_kind: RuleSubject; subject_id: string; rule: HarnessRule }
 /** 배정을 받는 신원 — 사람이거나 에이전트다(둘 다는 아니다). 둘이 함께 일하는 1:1 대화는 각자 정한 뒤 combineVisible 로 합친다. */
-//  likePeople — 기본 에이전트. 사람에게 기본으로 적용되는 것을 함께 받는다(#6666).
+//  likePeople — 사람에게 기본으로 적용되는 것을 함께 받는다. 시작 문구 · 스킬 · 훅은 모든 에이전트가 그렇다(#6818 — 바깥의 일은 아니다: v6/record/policy.likesPeople). 도구는 v6/record/member-tools 가 따로 센다.
 export type HarnessIdentity = { member: string; teams: readonly string[] } | { agent: string; likePeople?: boolean };
 
 const SPECIFICITY: Readonly<Record<RuleSubject, number>> = { all: 0, people: 1, agents: 1, team: 2, member: 3, agent: 3 };
@@ -56,7 +56,7 @@ function subjectMatches(r: AssetRule, who: HarnessIdentity): boolean {
 /**
  * 자산 하나의 규칙들 가운데 이 신원에게 정해진 것 — 없으면 null.
  *  금지는 어디에 적혀 있든 이긴다(좁은 «켬» 으로 전체 금지를 푸는 길이 없다). 그다음 필수. 기본값(on · off)은 더 좁게 적은 것이 이기고, 같은 좁기에서 갈리면(두 팀) 켠 쪽이다.
- *  기본 에이전트는 에이전트에게 적은 기본값이 없으면 «사람 전체» 에 적은 것을 따른다. 따르는 것은 기본값이다 — 사람에게 필수면 켬, 금지면 끔이고, 에이전트에게 따로 적으면 그것이 이긴다
+ *  에이전트(likePeople)는 에이전트에게 적은 기본값이 없으면 «사람 전체» 에 적은 것을 따른다. 따르는 것은 기본값이다 — 사람에게 필수면 켬, 금지면 끔이고, 에이전트에게 따로 적으면 그것이 이긴다
  *   (사람만 막고 에이전트에게는 맡기는 배정을 적을 수 있게).
  */
 export function resolveRule(rules: readonly AssetRule[], who: HarnessIdentity): HarnessRule | null {
@@ -76,16 +76,16 @@ export function resolveRule(rules: readonly AssetRule[], who: HarnessIdentity): 
 export const ruleLocked = (rule: HarnessRule | null | undefined): boolean => rule === "forbid" || rule === "require";
 
 /**
- * 에이전트에게 실리나. 규칙이 정한 것이 없으면 종전 그대로다: 주인 에이전트가 있는 자산은 그 에이전트에게만, 주인이 없는 자산은 기본 에이전트에게만
- *  (기본 에이전트는 «조직 하네스 그대로» 다) — 그것도 구성원 모두에게 가는 것만이다. 몇 사람만 받는 자산을 여럿이 쓰는 에이전트에 싣지 않는다.
+ * 에이전트에게 실리나. 규칙이 정한 것이 없으면 새로 들어온 구성원 한 명과 같다(#6818): 구성원 모두에게 가는 자산은 모든 에이전트가 받고, 몇 사람만 받는 자산은 받지 않는다.
+ *  주인 에이전트가 있는 자산은 그 에이전트에게만 간다. likePeople 이 false 면 구성원과 같은 기본값을 받지 않는 자리다 — 그 에이전트의 것과 배정한 것만 받는다.
  */
-export function agentVisible(opts: { enabled: boolean; targetMembers: string[] | null | undefined; owner: string | null; agent: string; isDefault: boolean; rule: HarnessRule | null }): boolean {
+export function agentVisible(opts: { enabled: boolean; targetMembers: string[] | null | undefined; owner: string | null; agent: string; rule: HarnessRule | null; likePeople?: boolean }): boolean {
   if (!opts.enabled || opts.rule === "forbid") return false;
   //  다른 에이전트가 주인인 자산은 «모두 · 에이전트 전체» 에 켠 배정으로도 실리지 않는다 — 그 에이전트만의 절차다.
   if (opts.owner !== null && opts.owner !== opts.agent) return false;
   if (opts.rule === "require" || opts.rule === "on") return true;
   if (opts.rule === "off") return false;
-  return opts.owner !== null || opts.isDefault && (!opts.targetMembers || opts.targetMembers.length === 0);
+  return opts.owner !== null || opts.likePeople !== false && (!opts.targetMembers || opts.targetMembers.length === 0);
 }
 
 /** 사람과 에이전트가 함께 일하는 1:1 대화 — 둘 중 하나라도 금지면 없고, 아니면 어느 쪽이든 켜져 있으면 있다. 같은 자산은 한 번만 실린다(부르는 쪽이 id 로 센다). */

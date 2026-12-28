@@ -121,9 +121,9 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     }
     const parts: string[] = [];
     if (pjDone) parts.push(`프로젝트 ${pjDone}개`); if (sessDone) parts.push(`세션 ${sessDone}개`);
-    if (!parts.length) { toast('되돌리지 못했어요 — ' + (why || '처리된 항목이 없어요'), true); return; }
-    const where = pjDone ? '를 원래 자리로 되돌렸어요 — 함께 들어간 세션도 돌아왔어요.' : '를 지난 세션으로 되돌렸어요.';
-    toast(parts.join(' · ') + where + (failed ? ` (${failed}개는 못 돌렸어요 — ${why})` : ''), failed > 0);
+    if (!parts.length) { toast('되돌리지 못했어요. ' + (why || '처리된 항목이 없어요'), true); return; }
+    const where = pjDone ? '를 원래 위치로 되돌렸어요. 함께 보낸 세션도 돌아왔어요.' : '를 지난 세션으로 되돌렸어요.';
+    toast(parts.join(', ') + where + (failed ? ` ${failed}개는 되돌리지 못했어요. ${why}` : ''), failed > 0);
     ui.sel.clear(); refresh();
   });
 
@@ -168,13 +168,13 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     }
     const parts: string[] = [];
     if (pjDone) parts.push(`프로젝트 ${pjDone}개`); if (sessDone) parts.push(`세션 ${sessDone}개`);
-    if (!parts.length) { toast('지우지 못했어요 — ' + (why || '처리된 항목이 없어요'), true); refresh(); return; }
+    if (!parts.length) { toast('지우지 못했어요. ' + (why || '처리된 항목이 없어요'), true); refresh(); return; }
     const tail: string[] = [];
     if (logs) tail.push(`대화 기록 ${logs}건 파기`);
     if (sum.kn) tail.push(`지식 ${sum.kn}건 삭제`); if (sum.rv) tail.push(`지식 ${sum.rv}건 되돌림`);
     if (sum.pj) tail.push(`프로젝트 ${sum.pj}건 삭제`); if (sum.src) tail.push(`자료 ${sum.src}건 삭제`);
     if (sum.tk) tail.push(`태스크 ${sum.tk}건 삭제`); if (sum.ct) tail.push(`분류 ${sum.ct}건 삭제`);
-    if (failed) tail.push(`⚠ ${failed}건은 지우지 못했어요${why ? ' — ' + why : ''}`);
+    if (failed) tail.push(`⚠ ${failed}건은 지우지 못했어요${why ? '. ' + why : ''}`);
     toast(parts.join(' · ') + '를 완전히 지웠어요.' + (tail.length ? ' ' + tail.join(' · ') : ''), failed > 0);
     ui.sel.clear(); refresh();
   });
@@ -188,24 +188,24 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
         if (!choice) return;
         const r = await purgeSessionRecord(sid, logNode(s), choice);
         const m = bySession(await sessionTrashOp('purge', sessionNames(s)), [s]);
-        if (!m.ok.length) { toast('대화 기록은 지웠지만 휴지통에서 빼지 못했어요 — ' + m.why, true); refresh(); return; }
+        if (!m.ok.length) { toast('대화 기록은 지웠지만 휴지통에서 빼지 못했어요. ' + m.why, true); refresh(); return; }
         toast(purgedToast(r));
       } else {
         if (!await confirmSessionPurgeLocal({ title: `「${name}」${eulReul(name)} 완전히 지울까요?` })) return;
         await purgeLocal(s); return;
       }
       refresh();
-    } catch (e: any) { toast('지우지 못했어요 — ' + (e?.message || e), true); }
+    } catch (e: any) { toast('지우지 못했어요. ' + (e?.message || e), true); }
   });
   //  중앙 기록이 없는 세션의 «지우기» 를 확인창과 떼어 낸다 — 꾹 누르기가 확인창 없이 부른다(purgeLocalNow).
   //   purgeSession 은 이미 guard 안이라 안쪽 몸통(purgeLocal)을 직접 부른다(guard 를 겹치면 안쪽이 바쁨에 막혀 아무것도 안 한다).
   const purgeLocal = async (s: Sess): Promise<void> => {
     try {
       const m = bySession(await sessionTrashOp('purge', sessionNames(s)), [s]);
-      if (!m.ok.length) { toast('지우지 못했어요 — ' + m.why, true); refresh(); return; }
+      if (!m.ok.length) { toast('지우지 못했어요. ' + m.why, true); refresh(); return; }
       toast('완전히 지웠어요.');   // 되돌리기 단추는 없다 — 되돌릴 수 없는 일에 되돌리는 길을 말하지 않는다
       refresh();
-    } catch (e: any) { toast('지우지 못했어요 — ' + (e?.message || e), true); refresh(); }
+    } catch (e: any) { toast('지우지 못했어요. ' + (e?.message || e), true); refresh(); }
   };
   const purgeLocalNow = (s: Sess): Promise<void> => guard(() => purgeLocal(s));
 
@@ -239,8 +239,8 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
   const restoreLoose = (list: Loose[], unit: string, where: string): Promise<void> => guard(async () => {
     if (!list.length) return;
     const r = await runLoose(list, 'restore');
-    if (!r.done) { toast('되살리지 못했어요 — ' + (r.why || '처리된 항목이 없어요'), true); return; }
-    toast((list.length === 1 ? `「${list[0].label}」${eulReul(list[0].label)}` : `${unit} ${r.done}건을`) + ` ${where}` + (r.failed ? ` (${r.failed}건은 못 되살렸어요 — ${r.why})` : ''), r.failed > 0);
+    if (!r.done) { toast('되살리지 못했어요. ' + (r.why || '처리된 항목이 없어요'), true); return; }
+    toast((list.length === 1 ? `「${list[0].label}」${eulReul(list[0].label)}` : `${unit} ${r.done}건을`) + ` ${where}` + (r.failed ? ` ${r.failed}건은 되살리지 못했어요. ${r.why}` : ''), r.failed > 0);
     for (const x of list) { ui.sel.delete(x.key); previewCache.delete(x.key); }
     refresh();
   });
@@ -252,16 +252,16 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
       message: '영영 사라지고, 되돌릴 수 없어요.', lines, confirmText: '완전 삭제', danger: true,
     })) return;
     const r = await runLoose(list, 'purge');
-    if (!r.done) { toast('지우지 못했어요 — ' + (r.why || '처리된 항목이 없어요'), true); return; }
-    toast(`${unit} ${r.done}건을 완전히 지웠어요.` + (r.failed ? ` ⚠ ${r.failed}건은 지우지 못했어요 — ${r.why}` : ''), r.failed > 0);
+    if (!r.done) { toast('지우지 못했어요. ' + (r.why || '처리된 항목이 없어요'), true); return; }
+    toast(`${unit} ${r.done}건을 완전히 지웠어요.` + (r.failed ? ` ⚠ ${r.failed}건은 지우지 못했어요. ${r.why}` : ''), r.failed > 0);
     for (const x of list) { ui.sel.delete(x.key); previewCache.delete(x.key); }
     refresh();
   });
-  const KNOW_BACK = '원래 이름으로 WIKI 에 되살렸어요 — 카테고리와 다른 지식과의 연결은 돌아오지 않아요.';
+  const KNOW_BACK = '원래 이름으로 위키에 되살렸어요. 카테고리와 다른 지식과의 연결은 돌아오지 않아요.';
   const KNOW_LOST = ['본문과 고친 기록이 함께 지워져요.'];
-  const SRC_BACK = '되살렸어요 — 파일은 원래 자리로 돌아갔어요. 글로 적어 둔 자료는 지식과의 연결이 돌아오지 않아요.';
+  const SRC_BACK = '되살렸어요. 파일은 원래 위치로 돌아갔어요. 글로 적어 둔 자료는 지식과의 연결이 돌아오지 않아요.';
   const SRC_LOST = ['보관해 둔 파일과 자료의 본문이 함께 지워져요. 폴더째 지웠던 것이면, 그 폴더에 함께 있던 그 밖의 파일도 마지막 자료를 지울 때 사라져요.', '이 자료를 출처로 쓰던 지식은 그대로 남고, 출처 표시만 사라져요.'];
-  const OLD_BACK = '이름과 본문을 되살렸어요 — 태스크·팀원·연결은 지울 때 사라져서 돌아오지 않아요.';
+  const OLD_BACK = '이름과 본문을 되살렸어요. 태스크, 팀원, 연결은 지울 때 함께 지워져서 돌아오지 않아요.';
   const OLD_LOST = ['남아 있던 이름과 본문이 지워져요.'];
 
   // ── 찾기 · 고른 것 손질 ──
@@ -297,7 +297,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     ? el('button', { class: 'btn-text v2-bin-more', type: 'button', text: `외 ${total - ui.shown}개 더 보기`, onclick: () => { ui.shown += PAGE; renderTrash(host, data, changed); } }) : null;
   const note = (text: string): HTMLElement => el('p', { class: 'v2-bin-empty', text });
   const emptyNote = (what: string, how: string): HTMLElement => note(ui.q.trim() ? '찾는 이름이 없어요.' : `버린 ${what}이 없어요. ${how}`);
-  const waiting = (): HTMLElement | null => extras ? null : note(extrasFailed ? '목록을 확인하지 못했어요 — 잠시 뒤 다시 열어 주세요.' : '확인하는 중…');
+  const waiting = (): HTMLElement | null => extras ? null : note(extrasFailed ? '목록을 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.' : '확인하는 중…');
 
   // ── 선택 줄 — 탭마다 제 동사 ──
   const paintBar = (): void => {
@@ -323,7 +323,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     };
     replaceKids(barEl, 
       el('span', { class: 'n', text: `${n}개 선택` }),
-      tx(T.back, '고른 것을 원래 자리로 되돌립니다', back),
+      tx(T.back, '고른 것을 원래 위치로 되돌려요', back),
       tx('완전 삭제', '고른 것을 되살릴 수 없게 지웁니다', gone, true),
       tx('선택 해제', '고른 것을 풉니다', () => { ui.sel.clear(); renderTrash(host, data, changed); }));
   };
@@ -334,12 +334,12 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     const groups = groupByProject(visSess.slice(0, ui.shown), (s) => s.projectId, (pid) => projName(data, pid) || `#${pid}`);
     replaceKids(body, ...groups.map((g) => el('section', { class: 'v2-trash-grp' },
       el('div', { class: 'gh' }, projIcon(!!g.id), el('b', { text: g.name }), el('span', { class: 'c', text: `${g.rows.length}개` }), el('span', { class: 'sp' }),
-        tx('이 묶음 되돌리기', `「${g.name}」에 있던 ${g.rows.length}개를 지난 세션으로 되돌립니다`, () => void restoreItems(g.rows.map(sessItem)))),
+        tx('이 묶음 되돌리기', `「${g.name}」에 있던 ${g.rows.length}개를 지난 세션으로 되돌려요`, () => void restoreItems(g.rows.map(sessItem)))),
       ...g.rows.map((s) => el('div', { class: 'v2-trash-row' }, pick('s:' + s.id, sessName(s)), sessIcon(),
         el('a', { class: 't', href: '#/s/' + encodeURIComponent(s.id), text: sessName(s), title: (s.label || '') + '\n세션 대화를 엽니다' }),
         el('span', { class: 'chip', text: logSid(s) ? '대화 기록 있음' : '기록 없음' }),
         el('span', { class: 'sp' }),
-        acts(tx('되돌리기', '지난 세션으로 되돌립니다', () => void restoreItems([sessItem(s)])),
+        acts(tx('되돌리기', '지난 세션으로 되돌려요', () => void restoreItems([sessItem(s)])),
           //  기록 없는 세션 하나 = 되돌릴 수 없다 · 하나다 · 고를 것이 없다 → 꾹 누르기(안 11). 대화 기록이 있는 세션은 함께 지울 것을 고르므로 확인창 그대로.
           logSid(s) ? tx('완전 삭제', '되살릴 수 없게 지웁니다', () => void purgeSession(s), true)
             : holdButton({ text: '완전 삭제', title: '되살릴 수 없게 지웁니다', run: () => void purgeLocalNow(s), ask: () => void purgeSession(s) })),
@@ -363,16 +363,16 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
           projIcon(), el('span', { class: 't', text: p.name, title: p.name }), el('span', { class: 'mono', text: `#${p.id}` }),
           el('span', { class: 'm', text: bundle.length ? `세션 ${bundle.length}개와 함께` : '안에 든 세션 없음' }),
           el('span', { class: 'sp' }),
-          acts(tx('복원', '프로젝트와 함께 들어간 세션이 원래 자리로 돌아갑니다', () => void restoreItems([it])),
+          acts(tx('복원', '프로젝트와 함께 보낸 세션이 원래 위치로 돌아가요', () => void restoreItems([it])),
             tx('완전 삭제', '되살릴 수 없게 지웁니다', () => void purgeItems([it], `「${p.name}」${eulReul(p.name)} 완전히 지울까요?`), true)),
           el('span', { class: 'w' }, whenCell(p.trashed_at))),
         open ? el('div', { class: 'v2-trash-kids' }, ...bundle.slice(0, 8).map((s) => el('a', { class: 'k', href: '#/s/' + encodeURIComponent(s.id), title: '세션 대화를 엽니다' },
           dot(s.stateKey), el('span', { class: 'kt', text: sessText(s, p.name).main || s.id }), el('span', { class: 'kv', text: s.stateLabel }))),
-          bundle.length > 8 ? el('p', { class: 'km', text: `외 ${bundle.length - 8}개 — 복원하면 전부 돌아와요.` }) : null) : null);
+          bundle.length > 8 ? el('p', { class: 'km', text: `외 ${bundle.length - 8}개. 복원하면 전부 돌아와요.` }) : null) : null);
     }
     if (projRows.length) kids.push(el('section', { class: 'v2-trash-grp' }, ...projRows.filter(Boolean) as HTMLElement[]));
     const m = more(visProj.length); if (m) kids.push(m);
-    if (!visProj.length && !visOld.length) kids.push(extras || tps.length ? emptyNote('프로젝트', '사이드바 프로젝트 행 오른쪽 클릭 ▸ [휴지통으로 보내기]로 보낼 수 있어요.') : (waiting() as HTMLElement));
+    if (!visProj.length && !visOld.length) kids.push(extras || tps.length ? emptyNote('프로젝트', '사이드바에서 프로젝트의 메뉴를 열고 [휴지통으로]를 고르면 여기에 들어와요.') : (waiting() as HTMLElement));
     // ── 옛 길로 지운 것 — 프로젝트 앱의 [삭제]는 아직 휴지통을 거치지 않고 바로 지운다. 남는 것은 이름·본문뿐이다. ──
     if (visOld.length) {
       kids.push(el('section', { class: 'v2-trash-old' },
@@ -384,14 +384,14 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
           el('span', { class: 'sp' }),
           acts(tx('복원', '이름과 본문만 되살립니다', () => void restoreLoose([oldLoose(d)], '항목', OLD_BACK)), tx('완전 삭제', '남은 이름과 본문을 지웁니다', () => void purgeLoose([oldLoose(d)], '항목', OLD_LOST), true)),
           el('span', { class: 'w' }, whenCell(d.at)))),
-          visOld.length > ui.shown ? note(`외 ${visOld.length - ui.shown}개 — 위 [외 n개 더 보기]나 찾기로 좁혀 보세요.`) : null) : null));
+          visOld.length > ui.shown ? note(`${visOld.length - ui.shown}개가 더 있어요. 위 [외 n개 더 보기]를 누르거나 이름으로 찾아 보세요.`) : null) : null));
     }
     replaceKids(body, ...kids);
   };
 
   const paintSrc = (): void => {
     const w = waiting(); if (w) { replaceKids(body, w); return; }
-    const partial = filesFailed ? note('지운 파일 자료의 목록은 확인하지 못했어요 — 잠시 뒤 다시 열어 주세요.') : null;
+    const partial = filesFailed ? note('지운 파일 자료의 목록은 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.') : null;
     if (!visSrc.length) { replaceKids(body, ...[partial, partial && !ui.q.trim() ? null : emptyNote('자료', '프로젝트의 자료 칸에서 파일을 지우면 여기로 와요.')].filter(Boolean) as HTMLElement[]); return; }
     replaceKids(body, ...[partial].filter(Boolean) as HTMLElement[], el('div', { class: 'v2-trash-grid' }, ...visSrc.slice(0, ui.shown).map((x) => {
       const where = x.origin === 'file' ? [x.projectId ? projName(data, x.projectId) : '', x.bytes ? fmtSize(x.bytes) : ''].filter(Boolean).join(' · ') : x.sub;
@@ -402,7 +402,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
           el('span', { class: 't', text: x.title, title: x.origin === 'file' ? x.sub : x.title }),
           el('span', { class: 's', text: where || (x.origin === 'file' ? '프로젝트 파일' : '적어 둔 자료') }),
           el('div', { class: 'f' }, whenCell(x.at), el('span', { class: 'sp' }),
-            tx('복원', x.origin === 'file' ? '파일을 원래 자리로 되돌립니다' : '자료를 되살립니다', () => void restoreLoose([one], '자료', SRC_BACK)),
+            tx('복원', x.origin === 'file' ? '파일을 원래 위치로 되돌려요' : '자료를 되살립니다', () => void restoreLoose([one], '자료', SRC_BACK)),
             tx('완전 삭제', '되살릴 수 없게 지웁니다', () => void purgeLoose([one], '자료', SRC_LOST), true))));
     })), ...[more(visSrc.length)].filter(Boolean) as HTMLElement[]);
   };
@@ -423,9 +423,9 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
           tx('완전 삭제…', '되살릴 수 없게 지웁니다', () => void purgeLoose([knowLoose(cur)], '지식', KNOW_LOST), true)),
         el('h2', { text: cur.label }),
         pv === undefined ? el('p', { class: 'meta', text: '본문을 읽는 중…' })
-          : pv === null ? el('p', { class: 'meta', text: '본문을 읽지 못했어요 — 이미 완전히 지워졌거나 볼 수 없는 문서예요.' })
+          : pv === null ? el('p', { class: 'meta', text: '본문을 읽지 못했어요. 이미 완전히 지워졌거나 볼 수 없는 문서예요.' })
           : el('div', { class: 'md-rendered pn-md' }, renderMarkdown(pv.body_md || '_(본문이 비어 있어요)_')),
-        pv && pv.truncated ? el('p', { class: 'meta', text: '앞부분만 보여 드려요 — 복원하면 전체가 돌아옵니다.' }) : null,
+        pv && pv.truncated ? el('p', { class: 'meta', text: '앞부분만 보여 드려요. 복원하면 전체가 돌아와요.' }) : null,
         el('p', { class: 'ft', text: '복원하면 본문·제목이 지운 때 그대로 돌아와요. 카테고리와 다른 지식과의 연결은 지울 때 끊겨서 돌아오지 않아요.' }));
     };
     paintRead();
@@ -446,8 +446,8 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
 
   // ── 비우기 — 지금 탭만. 찾기와 무관하게 그 탭의 전부. ──
   const emptyTab = (): void => {
-    if (tab === 'sess') void purgeItems(ss.map(sessItem), `AI 세션 탭을 비울까요? — 세션 ${ss.length}개`);
-    else if (tab === 'proj') void (tps.length ? purgeItems(tps.map(projItem), `프로젝트 탭을 비울까요? — 프로젝트 ${tps.length}개`) : Promise.resolve()).then(() => (!tps.length || confirmed ? purgeLoose(oldProj.map(oldLoose), '항목', OLD_LOST) : undefined));
+    if (tab === 'sess') void purgeItems(ss.map(sessItem), `AI 세션 탭의 세션 ${ss.length}개를 비울까요?`);
+    else if (tab === 'proj') void (tps.length ? purgeItems(tps.map(projItem), `프로젝트 탭의 프로젝트 ${tps.length}개를 비울까요?`) : Promise.resolve()).then(() => (!tps.length || confirmed ? purgeLoose(oldProj.map(oldLoose), '항목', OLD_LOST) : undefined));
     else if (tab === 'src') void purgeLoose(srcs.map(looseOfSrc), '자료', SRC_LOST);
     else void purgeLoose(knows.map(knowLoose), '지식', KNOW_LOST);
   };
@@ -467,14 +467,14 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     el('div', { class: 'v2-bin-top' },
       el('div', {},
         el('h1', { class: 'v2-title', text: '휴지통' }),
-        el('p', { class: 'v2-desc', text: '버린 것이 종류마다 따로 모여 있어요. 되돌리면 원래 자리로 가고, 완전히 지우는 건 여기서만 할 수 있어요.' }),
+        el('p', { class: 'v2-desc', text: '지운 것을 종류별로 보여 줘요. 되돌리면 원래 위치로 가고, 완전히 지우는 일은 여기서만 할 수 있어요.' }),
         // '다음부터 묻지 않기'(confirmSessionTrash)를 켜 둔 사람에게 되돌리는 문 — 확인창이 더는 안 뜨니 여기가 유일한 자리다.
         trashConfirmSkipped() ? el('p', { class: 'v2-desc v2-bin-skipnote' },
           el('span', { text: '휴지통으로 보낼 때 묻지 않고 바로 보내도록 해 두셨어요. ' }),
           el('button', { class: 'btn-text', type: 'button', text: '다시 묻기', onclick: (ev: Event) => { setTrashConfirmSkipped(false); (ev.currentTarget as HTMLElement).closest('p')?.remove(); toast('다음부터 휴지통으로 보낼 때 다시 확인해요.'); } })) : null),
       el('div', { class: 'v2-trash-tools' }, search, emptyBtn)),
     segEl, barEl, body,
-    el('p', { class: 'v2-bin-fine', text: '카테고리를 삭제한 것은 WIKI 앱의 휴지통에 있어요.' },
+    el('p', { class: 'v2-bin-fine', text: '삭제한 카테고리는 위키 앱의 휴지통에 있어요.' },
       el('a', { class: 'btn-text', href: location.pathname + '?ui=classic#/trash', target: '_blank', rel: 'noopener', text: '열기 ↗' }))));
   if (tab === 'sess') paintSess(); else if (tab === 'proj') paintProj(); else if (tab === 'src') paintSrc(); else paintKnow();
   paintBar();

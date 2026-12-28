@@ -46,19 +46,19 @@ const LOGIN_SERVICES: Array<{ key: string; label: string; icon: string; oauth?: 
   //  #4211 — «준비 중» 은 이제 서버가 정한다(soonUntilReady). 매니지드에 구글 릴레이·데이터 클라이언트가 들어가면
   //   코드 배포 없이 열린다. Gmail 도 다시 판다(윤상민 2026-09-22 «일단 100명한도로 gmail 붙이자»).
   { key: 'google', label: 'Google', icon: '🔷', short: 'Drive 파일·Gmail 메일·캘린더 일정을 읽습니다.', oauth: 'google',
-    soon: '구글 연결을 준비하고 있어요 — 준비를 마치면 여기서 바로 켤 수 있습니다.', soonUntilReady: true,
+    soon: '구글 연결을 준비하고 있습니다. 준비가 끝나면 여기서 바로 켤 수 있습니다.', soonUntilReady: true,
     blurb: 'AI가 내 Google 계정에 로그인해서 직접 Drive 파일·Gmail 메일·캘린더 일정을 읽을 수 있습니다.' },
   //  #4211 — Outlook(Microsoft 365 회사 계정 · outlook.com 개인 계정). 서버 커넥터 이름은 'microsoft'(인증 축 — 구글의 'google' 과 같은 규약),
   //   카드 이름은 사람이 아는 앱 이름 Outlook. 앱이 준비 안 된 게이트웨이에선 서버가 그 줄을 안 내려 «준비 중»으로 선다(blockedOAuth).
   { key: 'outlook', label: 'Outlook', icon: '📧', short: '메일을 검색해 읽고 일정을 봅니다.', oauth: 'microsoft',
-    blurb: 'AI가 내 Outlook 계정(Microsoft 365 · outlook.com)으로 직접 메일을 검색해 읽고 캘린더 일정을 볼 수 있습니다. 보내거나 지우지는 않아요. 회사 계정은 회사 관리자가 한 번 허용해야 연결됩니다.' },
-  { key: 'github', label: 'GitHub', icon: '🐙', short: '이슈·PR·커밋을 읽고, 이슈를 만들거나 댓글을 답니다.', token: 'github_pat', appConnect: 'github', blurb: 'AI가 내 GitHub 계정으로 이슈·PR·커밋을 읽고, 이슈를 만들거나 댓글을 답니다. [계정으로 연결]하면 그 화면에서 고른 저장소는 코드까지 가져올 수 있어요 — 토큰을 따로 만들 필요가 없습니다.' },
-  { key: 'gitlab', label: 'GitLab', icon: '🦊', short: '이슈·MR·파이프라인·위키를 다룹니다.', oauth: 'gitlab', token: 'gitlab_pat', blurb: 'AI가 내 GitLab 계정으로 이슈·MR·파이프라인·위키를 다룹니다. [연결]은 AI 도구용 권한만 받습니다 — 저장소를 작업용으로 붙이는 것은 GitLab 정책상 별도 설정이 필요합니다.' },
+    blurb: 'AI가 내 Outlook 계정(Microsoft 365 · outlook.com)으로 직접 메일을 검색해 읽고 캘린더 일정을 볼 수 있습니다. 보내거나 지우지는 않습니다. 회사 계정은 회사 관리자가 한 번 허용해야 연결됩니다.' },
+  { key: 'github', label: 'GitHub', icon: '🐙', short: '이슈·PR·커밋을 읽고, 이슈를 만들거나 댓글을 답니다.', token: 'github_pat', appConnect: 'github', blurb: 'AI가 내 GitHub 계정으로 이슈, PR, 커밋을 읽고, 이슈를 만들거나 댓글을 답니다. [계정으로 연결]에서 고른 저장소는 코드도 가져올 수 있습니다. 토큰을 따로 만들 필요가 없습니다.' },
+  { key: 'gitlab', label: 'GitLab', icon: '🦊', short: '이슈·MR·파이프라인·위키를 다룹니다.', oauth: 'gitlab', token: 'gitlab_pat', blurb: 'AI가 내 GitLab 계정으로 이슈, MR, 파이프라인, 위키를 다룹니다. [연결]은 AI 도구용 권한만 받습니다. 저장소의 코드로 작업하려면 GitLab 정책에 따라 따로 설정해야 합니다.' },
   { key: 'clickup', label: 'ClickUp', icon: '🗂️', short: '작업을 확인합니다.', token: 'clickup_token', blurb: 'AI가 내 ClickUp 계정에 로그인해서 직접 작업을 확인할 수 있습니다.' },
-  { key: 'figma', label: 'Figma', icon: '🎨', short: '디자인 파일과 코멘트를 읽습니다.', token: 'figma_token', blurb: 'AI가 내 Figma 계정으로 디자인 파일과 코멘트를 직접 읽을 수 있습니다 — 디자인 결정·피드백은 대개 코멘트에 쌓입니다.' },
-  { key: 'zotero', label: 'Zotero', icon: '📚', short: '논문과 내가 단 하이라이트·노트를 읽습니다.', token: 'zotero_token', blurb: 'AI가 내 Zotero 라이브러리에서 논문을 찾고, 그 논문에 단 하이라이트·코멘트·노트를 직접 읽을 수 있습니다. 쓰거나 지우지는 않아요.' },
+  { key: 'figma', label: 'Figma', icon: '🎨', short: '디자인 파일과 코멘트를 읽습니다.', token: 'figma_token', blurb: 'AI가 내 Figma 계정으로 디자인 파일과 코멘트를 직접 읽습니다.' },
+  { key: 'zotero', label: 'Zotero', icon: '📚', short: '논문과 내가 단 하이라이트·노트를 읽습니다.', token: 'zotero_token', blurb: 'AI가 내 Zotero 라이브러리에서 논문을 찾고, 그 논문에 단 하이라이트·코멘트·노트를 직접 읽을 수 있습니다. 쓰거나 지우지는 않습니다.' },
   { key: 'prometheus', label: 'Prometheus', icon: '📊', short: '지표를 조회합니다.', token: 'prometheus_bearer', hidden: '일반 사용자에게 내밀 앱이 아니다 — 목록에서 내려 둠(#2243)', blurb: 'AI가 내 Prometheus 계정에 로그인해서 직접 지표를 조회할 수 있습니다.' },
-  { key: 'claude-headless', label: 'Claude (헤드리스 실행)', icon: '🤖', short: '헤드리스 분류·크론이 내 Claude 계정으로 실행됩니다.', token: 'claude_setup_token', hidden: '운영자용 자격이라 외부 앱 목록에 내밀지 않는다(#2243)', blurb: '헤드리스 분류·에이전트 크론(claude -p)이 내 Claude 계정으로 인증·실행됩니다 — 터미널에서 `claude setup-token` 으로 발급한 토큰을 등록하세요(구독 크레딧 과금).' },
+  { key: 'claude-headless', label: 'Claude (헤드리스 실행)', icon: '🤖', short: '헤드리스 분류·크론이 내 Claude 계정으로 실행됩니다.', token: 'claude_setup_token', hidden: '운영자용 자격이라 외부 앱 목록에 내밀지 않는다(#2243)', blurb: '자동으로 실행되는 분류와 에이전트 작업에 내 Claude 계정을 씁니다. 터미널에서 `claude setup-token`으로 발급한 토큰을 등록하세요. 구독 사용량에서 차감됩니다.' },
 ];
 
 // ── 화면 상태 — 한 번 불러서 두 구역(연결됨/연결 가능)이 같은 사실을 본다 ──
@@ -86,7 +86,7 @@ function svcFromConnector(server: string, c: any): any {
   return {
     key: server, label, icon: '',
     oauth: server,
-    blurb: String((c && c.note) || `관리자가 조직에 등록한 앱이에요. 연결하면 AI가 내 ${label} 계정으로 직접 일할 수 있습니다.`) + used,
+    blurb: String((c && c.note) || `관리자가 조직에 등록한 앱입니다. 연결하면 AI가 내 ${label} 계정으로 직접 일할 수 있습니다.`) + used,
     dynamic: true,   // 표에 없던 것 — 로고가 없어 이름 첫 글자 타일로 그려진다
   };
 }
@@ -208,8 +208,8 @@ function connectedRow(svc: any, v: SvcView, reload: () => void) {
         title: svc.label + ' 연결을 해제할까요?', danger: true, confirmText: '연결 해제',
         message: 'AI가 이 서비스를 내 계정으로 쓰지 못하게 됩니다.',
         note: cred?.otherGithubCredential
-          ? '현재 연결을 지우고 AI의 직접 사용을 꺼요. 따로 보관한 깃허브 자격은 남아 있어요.'
-          : '저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.',
+          ? '현재 연결을 지우고 AI의 직접 사용을 끕니다. 따로 저장한 깃허브 인증 정보는 남아 있습니다.'
+          : '저장해 둔 로그인 정보가 지워집니다. 다시 쓰려면 처음부터 연결해야 합니다.',
       })) return;
       try {
         if (viaOAuth) await api('/api/ui/me/oauth/disconnect', { method: 'POST', body: JSON.stringify({ server: svc.oauth }) });
@@ -218,7 +218,7 @@ function connectedRow(svc: any, v: SvcView, reload: () => void) {
         });
         if (viaToken) await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: svc.token, scope_key: cred.scope_key || '' }) });
         toast('연결을 해제했습니다'); reload();
-      } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); }
+      } catch (e: any) { toast('연결을 해제하지 못했습니다. ' + ((e && e.message) || ''), true); }
     },
   }));
 
@@ -257,7 +257,7 @@ function connectedRow(svc: any, v: SvcView, reload: () => void) {
 function availableCard(v: SvcView, reload: () => void) {
   const card = el('div', { class: 'card' },
     cardHead('연결할 수 있는 서비스',
-      '아직 연결하지 않은 서비스입니다. 카드를 누르면 그 자리에서 연결이 시작됩니다 — Google·Notion처럼 계정 로그인으로 연결하는 서비스는 새 탭이 열리고, 나머지는 토큰을 붙여넣습니다.',
+      '아직 연결하지 않은 서비스입니다. 카드를 누르면 바로 연결을 시작합니다. Google과 Notion처럼 계정으로 로그인하는 서비스는 새 탭이 열리고, 나머지는 토큰을 붙여넣습니다.',
       v.available.length ? el('span', { class: 'head-badge', text: String(v.available.length) }) : null));
   if (!v.available.length) {
     card.append(el('div', { class: 'svc-empty' },
@@ -269,7 +269,7 @@ function availableCard(v: SvcView, reload: () => void) {
   // 내 힘으로 못 켜는 것 — 목록에서 빼되, 왜 안 보이는지는 말해 준다(안 그러면 '왜 Gmail 이 없지?' 가 남는다).
   if (v.blockedOAuth.length) {
     card.append(el('p', { class: 'admin-hint', style: 'margin:12px 0 0' }, ...uiText(
-      '관리자가 조직에 먼저 등록해야 연결할 수 있는 서비스는 목록에 없습니다 — '
+      '관리자가 조직에 먼저 등록해야 하는 서비스는 목록에 없습니다. '
       + v.blockedOAuth.map((s) => s.label).join(' · ') + '. 필요하면 관리자에게 요청하세요.')));
   }
   return card;
@@ -280,7 +280,7 @@ function availableCardItem(svc: any, reload: () => void) {
   const btn = el('button', { type: 'button', class: 'svc-card' },
     el('span', { class: 'svc-card-top' }, svcTile(svc.key, svc.label, false), el('span', { class: 'svc-card-nm', text: svc.label })),
     el('span', { class: 'svc-card-blurb' }, ...uiText(svc.blurb)),
-    el('span', { class: 'svc-card-cta', text: viaOAuth ? '계정으로 연결 →' : '토큰으로 연결 →' }));
+    el('span', { class: 'svc-card-cta', text: viaOAuth ? '계정으로 연결' : '토큰으로 연결' }));
   btn.onclick = () => { if (viaOAuth) void startOAuth(svc, reload); else openTokenForm(svc, reload); };
   return btn;
 }
@@ -293,9 +293,9 @@ async function startOAuth(svc: any, reload: () => void) {
     const r = await api('/api/ui/me/oauth/connect', { method: 'POST', body: JSON.stringify({ server: svc.oauth }) });
     if (r.authorized) { toast('이미 연결되어 있습니다'); reload(); return; }
     window.open(r.authorization_url, '_blank', 'noopener');
-    toast('새 탭에서 로그인하고 동의하세요 — 끝나고 이 화면으로 돌아오면 자동으로 반영됩니다');
+    toast('새 탭에서 로그인하고 동의하세요. 이 화면으로 돌아오면 자동으로 반영됩니다');
     window.addEventListener('focus', () => reload(), { once: true });
-  } catch (e: any) { toast((e && e.message) || '연결을 시작하지 못했습니다', true); }
+  } catch (e: any) { toast('연결을 시작하지 못했습니다. ' + ((e && e.message) || ''), true); }
 }
 
 // 토큰 — 모달로 받는다. 인라인으로 펼치면 그리드가 밀려 다른 카드 위치가 흔들린다.
@@ -322,14 +322,14 @@ function channelRuleExplainer() {
       el('span', { class: 'mini-meta' }, ...uiText(body))));
   return el('div', { style: 'margin:0 0 12px' },
     el('p', { class: 'admin-hint', style: 'margin:0 0 4px' }, ...uiText(
-      '슬랙은 “이 채널만 빼고” 같은 권한을 주지 않습니다 — 한 번 연결하면 내가 볼 수 있는 대화가 통째로 열려요. '
+      '슬랙에서는 특정 채널만 빼고 허용할 수 없습니다. 한 번 연결하면 내가 볼 수 있는 대화를 모두 읽을 수 있습니다. '
       + '그래서 라이블리가 대신 걸러 줍니다. 아무것도 설정하지 않아도 아래 규칙이 자동으로 적용됩니다.')),
-    rule('🌐', '공개 채널 — 처음부터 열려 있어요',
+    rule('🌐', '공개 채널: 처음부터 읽을 수 있습니다',
       'AI 가 읽고 보낼 수 있습니다. 워크스페이스 사람이면 누구나 볼 수 있는 대화라 기본을 열어 둡니다. 보여주고 싶지 않으면 체크를 끄세요.'),
-    rule('🔒', '비공개 채널 · 그룹 DM · 1:1 DM — 처음부터 닫혀 있어요',
+    rule('🔒', '비공개 채널, 그룹 DM, 1:1 DM: 켜기 전에는 읽을 수 없습니다',
       'AI 가 읽지도, 보내지도 못합니다. 필요한 대화만 직접 체크를 켜서 여세요.'),
     el('p', { class: 'admin-hint', style: 'margin:6px 0 0' }, ...uiText(
-      '나중에 새로 만들어지거나 새로 초대된 대화도 같은 규칙을 따릅니다 — 비공개 대화는 내가 직접 켜기 전까지 계속 닫혀 있어요. '
+      '나중에 새로 만들거나 초대받은 대화에도 같은 규칙을 적용합니다. 비공개 대화는 내가 직접 켜기 전까지 읽을 수 없습니다. '
       + '연결만 해 두고 잊어버려도 사적인 대화가 새지 않습니다.')));
 }
 
@@ -345,14 +345,14 @@ function slackChannelPolicyCard() {
   let connected = true;
   const paint = () => {
     // '목록이 비었다'를 '전부 허용'이라고 말하면 거짓 안심이 된다 — 연결이 없어서 못 읽은 것과 구분한다.
-    if (!connected) { summary.replaceChildren(...uiText('슬랙 연결을 확인하지 못했습니다 — 위에서 [연결]을 마치면 내가 속한 대화가 여기에 뜹니다.')); return; }
+    if (!connected) { summary.replaceChildren(...uiText('슬랙 연결을 확인하지 못했습니다. 위에서 [연결]을 마치면 내가 속한 대화가 여기에 나옵니다.')); return; }
     if (!all.length) { summary.replaceChildren(...uiText('내가 속한 대화를 찾지 못했습니다. 슬랙에서 채널에 참여한 뒤 [새로고침]하세요.')); return; }
     // 사람이 알고 싶은 건 '몇 개가 AI 에게 열려 있나' 다. 닫힌 개수는 그 나머지로 자연히 읽힌다.
     const open = all.filter((c) => c.allow_read).length;
     const closed = all.length - open;
     summary.replaceChildren(...uiText(
       `대화 ${all.length}개 중 AI 가 읽을 수 있는 건 ${open}개입니다`
-      + (closed ? ` — 나머지 ${closed}개는 닫혀 있어요.` : '.')));
+      + (closed ? `. 나머지 ${closed}개는 읽을 수 없습니다.` : '.')));
   };
   const rowOf = (c: any) => {
     const mk = (checked: boolean) => { const b = el('input', { type: 'checkbox' }); b.checked = checked; return b; };
@@ -383,7 +383,7 @@ function slackChannelPolicyCard() {
         paintRow(); paint();
       } catch (e: any) {
         readChk.checked = c.allow_read; writeChk.checked = c.allow_write;   // 저장 실패 = 화면도 되돌린다(거짓 안심 방지)
-        toast((e && e.message) || '저장하지 못했습니다', true);
+        toast('저장하지 못했습니다. ' + ((e && e.message) || ''), true);
       }
       readChk.disabled = writeChk.disabled = false;
     };
@@ -394,7 +394,7 @@ function slackChannelPolicyCard() {
     return el('div', { class: 'svc-item' },
       el('span', { class: 'svc-item-main' },
         el('span', { class: 'mini-title' }, el('span', { text: label(c) }), badges),
-        c.from_policy ? el('span', { class: 'mini-meta' }, ...uiText('지금 내 대화 목록엔 없습니다(나갔거나 권한 밖) — 설정만 남아 있어요.')) : null),
+        c.from_policy ? el('span', { class: 'mini-meta' }, ...uiText('지금 내 대화 목록에 없습니다. 나갔거나 볼 권한이 없는 대화이며, 설정만 남아 있습니다.')) : null),
       el('span', { class: 'svc-item-actions' }, resetWrap, box(readChk, '열람'), box(writeChk, '발송')));
   };
   const draw = () => {

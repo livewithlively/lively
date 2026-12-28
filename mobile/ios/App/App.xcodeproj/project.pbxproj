@@ -22,6 +22,7 @@
 		C6213D0C0000000000000003 /* LivelyPhoneChromeController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6213D0C0000000000000004 /* LivelyPhoneChromeController.swift */; };
 		C65650000000000000000002 /* ShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65650000000000000000001 /* ShareStore.swift */; };
 		C65650000000000000000003 /* ShareStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65650000000000000000001 /* ShareStore.swift */; };
+		C69160000000000000000002 /* LivelyLaunchCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = C69160000000000000000001 /* LivelyLaunchCover.swift */; };
 		C65650000000000000000005 /* LivelySharePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65650000000000000000004 /* LivelySharePlugin.swift */; };
 		C65650000000000000000012 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65650000000000000000011 /* ShareViewController.swift */; };
 		C65650000000000000000021 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C65650000000000000000020 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -69,6 +70,7 @@
 		C6213D0C0000000000000002 /* LivelyDockController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivelyDockController.swift; sourceTree = "<group>"; };
 		C6213D0C0000000000000004 /* LivelyPhoneChromeController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivelyPhoneChromeController.swift; sourceTree = "<group>"; };
 		C65650000000000000000001 /* ShareStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareStore.swift; sourceTree = "<group>"; };
+		C69160000000000000000001 /* LivelyLaunchCover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivelyLaunchCover.swift; sourceTree = "<group>"; };
 		C65650000000000000000004 /* LivelySharePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivelySharePlugin.swift; sourceTree = "<group>"; };
 		C65650000000000000000011 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		C65650000000000000000013 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -132,6 +134,7 @@
 				C6213D0C0000000000000004 /* LivelyPhoneChromeController.swift */,
 				C65650000000000000000001 /* ShareStore.swift */,
 				C65650000000000000000004 /* LivelySharePlugin.swift */,
+				C69160000000000000000001 /* LivelyLaunchCover.swift */,
 				181F44B05AA862E9AD5C0F87 /* PrivacyInfo.xcprivacy */,
 				F3FB04AEDEEB8E9F2818EF5E /* App.entitlements */,
 			);
@@ -269,6 +272,7 @@
 				C6213D0C0000000000000003 /* LivelyPhoneChromeController.swift in Sources */,
 				C65650000000000000000002 /* ShareStore.swift in Sources */,
 				C65650000000000000000005 /* LivelySharePlugin.swift in Sources */,
+				C69160000000000000000002 /* LivelyLaunchCover.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

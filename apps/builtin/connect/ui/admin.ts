@@ -45,7 +45,7 @@ function copyRow(label: string, value: string): HTMLElement {
     el('code', { class: 'cn-copy-v', text: value }),
     el('button', {
       class: 'btn-text', type: 'button', text: '복사',
-      onclick: () => { void navigator.clipboard?.writeText(value).then(() => toast('복사했어요'), () => toast('복사하지 못했습니다', true)); },
+      onclick: () => { void navigator.clipboard?.writeText(value).then(() => toast('복사했습니다'), () => toast('복사하지 못했습니다', true)); },
     }));
 }
 
@@ -59,7 +59,7 @@ async function openForOrg(preset: any, clientId: string, clientSecret: string): 
     method: 'POST',
     body: JSON.stringify({
       name: preset.name, transport: 'http', url: preset.url, command: null, auth_env: null,
-      note: preset.label + ' — [외부 앱 연결]에서 열었습니다', enabled: true,
+      note: preset.label + ' [외부 앱 연결]에서 열었습니다', enabled: true,
       mode: lanC ? 'client' : 'proxy', scope: preset.scope, level: preset.level,
       auth_mode: lanC ? null : 'oauth', auth_kind: lanC ? null : preset.auth_kind, auth_scope_key: null,
       pii_scrub: !!preset.pii_scrub,
@@ -78,15 +78,15 @@ async function openForOrg(preset: any, clientId: string, clientSecret: string): 
   // 레인 C 는 발행하지 않는다 — 게이트웨이가 상류에 붙을 수 없어(클라이언트 allowlist) 반드시 실패하고,
   //  그 실패가 '설정이 잘못됐다'는 오해를 만든다. 도구는 멤버 PC 의 AI 도구가 직접 받는다.
   if (lanC) {
-    toast(`조직에 열었어요 — 구성원 PC 의 AI 도구에 자동 등록됩니다(각자 ${preset.label} 계정으로 연결). 발행은 필요 없습니다`);
+    toast(`조직의 모든 구성원이 쓸 수 있게 했습니다. 각자의 AI 도구에 자동으로 등록되며, 각자 ${preset.label} 계정으로 연결하면 됩니다`);
     return;
   }
   // 발행 = 상류 tools/list 캡처. 여기서 막히는 건 대개 콘솔 설정이 덜 된 경우라, 실패해도 등록 자체는 살려 둔다.
   try {
     const r: any = await api('/api/ui/org/mcp-server/refresh', { method: 'POST', body: JSON.stringify({ name: preset.name }) });
-    toast(`조직에 열었어요 — 도구 ${r && r.tool_count != null ? r.tool_count : '?'}개 발행됨. 이제 [계정으로 연결]을 누르세요`);
+    toast(`조직의 모든 구성원이 쓸 수 있게 했습니다.${r && r.tool_count != null ? ` AI 도구 ${r.tool_count}개를 추가했습니다.` : ''} 이제 [계정으로 연결]을 누르세요.`);
   } catch (e: any) {
-    toast('조직에 열었지만 도구 발행에 실패했어요 — ' + ((e && e.message) || e) + ' (아래 절차를 다시 확인하세요)', true);
+    toast('조직의 모든 구성원이 쓸 수 있게 했지만 AI 도구를 추가하지 못했습니다. ' + ((e && e.message) || e) + ' 아래 절차대로 설정했는지 확인하세요.', true);
   }
 }
 
@@ -107,7 +107,7 @@ function guideBlock(preset: any): HTMLElement[] {
       return li;
     }));
     out.push(el('details', { class: 'cn-steps-wrap' },
-      el('summary', { class: 'cn-steps-sum', text: `${preset.label} 콘솔 설정 절차 ${g.steps.length}단계 — 처음이면 펼쳐 보세요` }),
+      el('summary', { class: 'cn-steps-sum', text: `${preset.label} 콘솔 설정 절차 ${g.steps.length}단계. 처음이면 펼쳐 보세요` }),
       ...(g.intro ? [el('p', { class: 'cn-help' }, ...uiText(String(g.intro)))] : []),
       steps,
       ...(g.url ? [el('a', { class: 'btn btn-ghost btn-sm', href: g.url, target: '_blank', rel: 'noopener noreferrer', text: '설정 페이지 열기 ↗' })] : [])));
@@ -130,7 +130,7 @@ export function orgAdminSection(svc: any, org: OrgMcp | null, reload: () => void
   const preset = presetOf(org, svc.key);
   const head = el('div', { class: 'cn-sec-h' },
     el('span', { class: 'v2-k', text: '조직 설정' }),
-    el('span', { class: 'cn-adm-badge', text: '관리자만 보여요' }));
+    el('span', { class: 'cn-adm-badge', text: '관리자만 보입니다' }));
 
   // ── 이미 열려 있다 ──
   if (server) {
@@ -140,8 +140,8 @@ export function orgAdminSection(svc: any, org: OrgMcp | null, reload: () => void
         class: 'btn btn-ghost btn-sm', type: 'button', text: n ? '도구 목록 다시 받기' : '도구 발행하기',
         onclick: async (e: any) => {
           const b = e.currentTarget as HTMLButtonElement; b.disabled = true;
-          try { const r: any = await api('/api/ui/org/mcp-server/refresh', { method: 'POST', body: JSON.stringify({ name: server.name }) }); toast(`도구 ${r && r.tool_count != null ? r.tool_count : '?'}개를 받았어요`); reload(); }
-          catch (err: any) { toast((err && err.message) || '받지 못했습니다', true); b.disabled = false; }
+          try { const r: any = await api('/api/ui/org/mcp-server/refresh', { method: 'POST', body: JSON.stringify({ name: server.name }) }); toast(`도구 ${r && r.tool_count != null ? r.tool_count : '?'}개를 불러왔습니다`); reload(); }
+          catch (err: any) { toast('도구 목록을 불러오지 못했습니다. ' + ((err && err.message) || ''), true); b.disabled = false; }
         },
       }),
       el('button', {
@@ -150,25 +150,25 @@ export function orgAdminSection(svc: any, org: OrgMcp | null, reload: () => void
           if (!await confirmDialog({
             title: `${svc.label} 을(를) 조직에서 닫을까요?`, danger: true, confirmText: '닫기',
             message: '팀 전체가 이 앱을 AI로 쓸 수 없게 됩니다.',
-            note: '이미 연결해 둔 구성원들의 로그인도 쓸 수 없게 됩니다 — 다시 열면 각자 다시 연결해야 해요.',
+            note: '이미 연결한 구성원의 로그인도 쓸 수 없게 됩니다. 다시 켜면 각자 다시 연결해야 합니다.',
           })) return;
-          try { await api('/api/ui/org/mcp-server/remove', { method: 'POST', body: JSON.stringify({ name: server.name }) }); toast('조직에서 닫았어요'); reload(); }
-          catch (e: any) { toast((e && e.message) || '닫지 못했습니다', true); }
+          try { await api('/api/ui/org/mcp-server/remove', { method: 'POST', body: JSON.stringify({ name: server.name }) }); toast('조직에서 쓸 수 없게 했습니다'); reload(); }
+          catch (e: any) { toast('조직 공유를 끄지 못했습니다. ' + ((e && e.message) || ''), true); }
         },
       }));
     return el('section', { class: 'cn-sec cn-adm' }, head,
       el('p', { class: 'cn-help' }, ...uiText(n
-        ? `**조직에 열려 있어요** — 팀 누구나 자기 계정으로 연결할 수 있습니다. AI가 쓸 수 있는 도구 ${n}개가 발행돼 있어요.`
-        : '**조직에 열려 있지만 아직 도구가 발행되지 않았어요** — 발행해야 세션에서 실제로 호출할 수 있습니다.')),
+        ? `**조직의 모든 구성원이 쓸 수 있습니다.** 각자 자기 계정으로 연결하면 됩니다. AI가 쓸 수 있는 도구 ${n}개가 발행돼 있습니다.`
+        : '**조직의 모든 구성원이 쓸 수 있지만 도구가 아직 발행되지 않았습니다.** 도구를 발행해야 AI 세션에서 쓸 수 있습니다.')),
       acts,
-      el('p', { class: 'cn-help cn-muted' }, ...uiText('전송 방식·권한 등급·PII 마스킹 같은 세부 설정은 [관리 ▸ AI 능력 ▸ AI 도구 ▸ 외부 도구 서버(MCP)] 에 있어요.')));
+      el('p', { class: 'cn-help cn-muted' }, ...uiText('전송 방식, 권한 등급, 개인정보 가리기 같은 세부 설정은 [전체 설정]의 [AI 도구], [외부 도구 서버]에서 바꿀 수 있습니다.')));
   }
 
   // ── 아직 안 열렸는데 프리셋도 없다 — 여기서 대충 만들지 않고 관리탭으로 보낸다 ──
   if (!preset) {
     return el('section', { class: 'cn-sec cn-adm' }, head,
-      el('p', { class: 'cn-help' }, ...uiText('이 앱은 기본 카탈로그에 없어서 여기서 한 번에 열 수 없어요 — 주소·인증 방식을 직접 정해야 합니다.')),
-      el('p', { class: 'cn-help cn-muted' }, ...uiText('[관리 ▸ AI 능력 ▸ AI 도구 ▸ 외부 도구 서버(MCP)] 에서 등록하세요.')));
+      el('p', { class: 'cn-help' }, ...uiText('이 앱은 기본 목록에 없어서 여기서 바로 켤 수 없습니다. 주소와 인증 방식을 직접 정해야 합니다.')),
+      el('p', { class: 'cn-help cn-muted' }, ...uiText('[전체 설정]의 [AI 도구], [외부 도구 서버]에서 등록하세요.')));
   }
 
   // ── 프리셋으로 한 번에 열 수 있다 ──
@@ -177,16 +177,16 @@ export function orgAdminSection(svc: any, org: OrgMcp | null, reload: () => void
   const secIn = el('input', { class: 'cn-in', type: 'password', autocomplete: 'new-password', placeholder: 'client_secret (있으면)' }) as HTMLInputElement;
   const openBtn = el('button', { class: 'btn btn-primary', type: 'button', text: '조직에 열기' }) as HTMLButtonElement;
   openBtn.addEventListener('click', async () => {
-    if (!dcr && !idIn.value.trim()) { toast('이 앱은 콘솔에서 만든 client_id 가 필요해요', true); idIn.focus(); return; }
+    if (!dcr && !idIn.value.trim()) { toast('이 앱은 콘솔에서 만든 client_id가 필요합니다', true); idIn.focus(); return; }
     openBtn.disabled = true;
     try { await openForOrg(preset, dcr ? '' : idIn.value, dcr ? '' : secIn.value); reload(); }
-    catch (e: any) { toast((e && e.message) || '열지 못했습니다', true); openBtn.disabled = false; }
+    catch (e: any) { toast('조직에 공유하지 못했습니다. ' + ((e && e.message) || ''), true); openBtn.disabled = false; }
   });
 
   return el('section', { class: 'cn-sec cn-adm' }, head,
     el('p', { class: 'cn-help' }, ...uiText(dcr
-      ? '**아직 조직에 열려 있지 않아요.** 이 앱은 별도 준비 없이 바로 열 수 있습니다 — 열면 팀 누구나 자기 계정으로 연결할 수 있어요.'
-      : '**아직 조직에 열려 있지 않아요.** 이 앱은 먼저 그 서비스 콘솔에서 앱을 하나 만들어야 합니다(아래 절차) — 조직당 한 번이면 됩니다.')),
+      ? '**아직 조직에서 쓸 수 없습니다.** 준비할 것 없이 바로 켤 수 있습니다. 켜면 모든 구성원이 자기 계정으로 연결할 수 있습니다.'
+      : '**아직 조직에서 쓸 수 없습니다.** 먼저 그 서비스의 콘솔에서 앱을 하나 만들어야 합니다. 아래 절차를 조직에서 한 번만 하면 됩니다.')),
     ...(dcr ? [] : [
       el('div', { class: 'cn-guide' }, ...guideBlock(preset)),
       el('div', { class: 'cn-fields' },

@@ -100,10 +100,14 @@ export async function policyWorld(name, body) {
       && both24.filter((x) => x.done === "created").length === 2 && both24.every((x, i) => String(x.agent.id) === String(perWs.find((r) => r.ws === (i % 2 ? W1 : W2)).agent)), perWs);
     const web = { surface: "web", member: "boss", admin: true };
     const define = (ws, o) => inW(ws, () => record.call("agent_define", web, { reason: "시험", apply: true, ...o }));
-    //  이 시험의 앞부분은 손발을 하나하나 고른 에이전트의 규칙이다. 기본 에이전트의 «구성원과 같은 기본 도구» 는 L 묶음에서 켜고 잰다(기본값이 켬인 것은 W2 에서 본다).
+    //  앞부분은 손발을 하나하나 고른 에이전트의 규칙을 잰다 — 그래서 셋 다 구성원의 기본 도구를 끈다. 켠 상태는 L 묶음이 재고, 아무것도 정하지 않은 에이전트가 켬인 것은 plain 과 W2 에서 본다(#6818).
     await define(W1, { key: "liv", sponsor_member: "sp", like_member: false });
-    await define(W1, { key: "closed", name: "좁은 에이전트", sponsor_member: "sp", charter_md: "몇 사람의 일", requesters: [{ kind: "member", id: "u1" }] });
-    await define(W1, { key: "open-out", name: "바깥도 받는 에이전트", sponsor_member: "sp", charter_md: "답한다", requesters: [{ kind: "all" }, { kind: "external" }] });
+    await define(W1, { key: "closed", name: "좁은 에이전트", sponsor_member: "sp", charter_md: "몇 사람의 일", like_member: false, requesters: [{ kind: "member", id: "u1" }] });
+    await define(W1, { key: "open-out", name: "바깥도 받는 에이전트", sponsor_member: "sp", charter_md: "답한다", like_member: false, requesters: [{ kind: "all" }, { kind: "external" }] });
+    await define(W1, { key: "plain", name: "손대지 않은 에이전트", sponsor_member: "sp", charter_md: "맡은 일을 한다" });
+    //  에이전트의 구성원 역할 — 운영에서는 만들 때 «구성원» 역할이 붙는다. 이 시험은 워크스페이스 둘을 한 DB 에 두는데, 구성원 줄은 신원 전역 자리에 있고
+    //   역할을 적는 문장(members.upsertMember)은 지금 워크스페이스의 줄만 고쳐서 비어 있다. 손으로 준다(역할이 있어야 하네스 설정을 본다).
+    await own.query(`UPDATE org_member SET role = 'member', grants = '{}'::jsonb WHERE kind = 'agent'`);
 
     let n = 0;
     const msg = (actor, o = {}) => ({ actor, trigger: "message", createdBy: null, appId: null, ...o });

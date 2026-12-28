@@ -1,7 +1,7 @@
-// lib/ai-account-pane-view.ts — AI 계정의 모양과 글(#6657 · #6745). 순수(DOM · 서버를 모른다). [환경설정 ▸ AI 계정]과 에이전트 화면의 [실행 계정]이 함께 쓴다.
+// lib/ai-account-pane-view.ts — AI 계정의 모양과 글(#6657 · #6745 · #6830). 순수(DOM · 서버를 모른다). [환경설정 ▸ AI 계정]과 에이전트 화면의 [실행 계정]이 함께 쓴다.
 //  서버 응답은 GET /api/ui/ai/accounts(ai-accounts/manage.accountsView)와 GET /api/ui/me/headless?detail=1(org/credentials/headless-connect.headlessAccountViewFor).
 
-/** 이 화면이 다루는 AI — 화면에서 로그인하고 에이전트와 자동 실행에도 쓸 수 있는 둘. */
+/** 이 화면이 다루는 AI — 화면에서 로그인하고 에이전트도 쓸 수 있는 둘. */
 export type PaneAi = 'claude' | 'codex';
 export const PANE_AIS: readonly PaneAi[] = ['claude', 'codex'];
 export const otherAi = (k: PaneAi): PaneAi => (k === 'claude' ? 'codex' : 'claude');
@@ -15,7 +15,7 @@ export const ACCOUNTS = '/api/ui/ai/accounts';
 export type AccountState = 'ready' | 'none' | 'changed' | 'login' | 'limit' | 'failed' | 'unknown';
 export interface AccountItem {
   id: string; kind: 'login' | 'key'; provider: Provider; owner: string | null; owner_name: string | null; name: string | null;
-  /** 중앙에 해 둔 로그인인가(따로 더한 것이 아니다). via = 그 로그인이 있는 자리 — home 이면 이메일을 물어볼 수 있다. */
+  /** 그 AI 의 기본 로그인인가([계정 추가] 로 더한 것이 아니다). via = 그 로그인이 있는 자리 — home 은 중앙 컴퓨터, stored 는 따로 연결해 둔 것(예전의 «자동 실행 업무» 칸 · 로그인 정보 직접 넣기). */
   primary: boolean; via?: 'stored' | 'home';
   state: AccountState; until: string | null;
   agents: Array<{ key: string; name: string; changed?: true }>;
@@ -32,6 +32,12 @@ export interface AccountsView {
   daily_tokens?: number;
 }
 
+/** 연결한 날 — «12월 24일 연결». 해가 다르면 해까지 적고, 모르면 비운다. */
+export function connectedText(at: string | null | undefined, now = new Date()): string {
+  const d = at ? new Date(at) : null;
+  if (!d || Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear() === now.getFullYear() ? '' : `${d.getFullYear()}년 `}${d.getMonth() + 1}월 ${d.getDate()}일 연결`;
+}
 /** 한도 초과 한 줄. until 이 없으면(언제 풀리는지 못 읽음) 시각을 말하지 않는다. */
 export function limitText(until: string | null, now = new Date()): string {
   const at = until ? new Date(until) : null;
@@ -89,16 +95,31 @@ export function runAccountText(a: RunAccount | null | undefined): string | null 
   return `${accountName(a, ' 님의 ')} · ${over ? `${accountName(over, ' 님의 ')} ${PASSED[over.code]}` : a.kind === 'key' ? '쓸 수 있는 구독 없음' : WHY[a.why]}`;
 }
 
-// ── 팀 워크스페이스 관리 · 자동 실행 업무(#6657) ──
+// ── 자료 정리 담당(#6657 · #6830) ──
+//  팀 자료를 지식으로 정리하는 업무는 그 업무를 맡은 에이전트에 할당된 계정 · 워크스페이스 계정 · 담당의 계정을 쓴다(차례는 src/ai-accounts/duty · delegate). 화면에서 정하는 것은 사람이다 — 자료를 그 사람의 권한으로 읽는다.
 export interface AiUse { state: 'ok' | 'limit' | 'expired' | 'none'; until: string | null; via_login: boolean }
-/** 관리자가 아니면 이름과 AI 만 온다(상태 칸이 없다). */
-export interface TeamAccount extends Partial<AiUse> { member?: string; name: string; is_me: boolean; key: PaneAi | null; partial: boolean }
+/** 담당 한 사람과 그 사람이 지금 쓰는 로그인. partial = 일부 작업에만 따로 정해진 사람 · spares = 그 로그인이 막혀도 이어서 쓸 워크스페이스 계정의 id. 관리자가 아니면 상태와 spares 가 없다. */
+export interface TeamAccount extends Partial<AiUse> { member?: string; name: string; is_me: boolean; key: PaneAi | null; partial: boolean; spares?: string[] }
 export interface WorkAccounts {
-  harnesses: Array<{ key: PaneAi; label: string; kind: string }>;
-  mine: { ai: Record<PaneAi, AiUse>; default: PaneAi; fallback: boolean; using: PaneAi | null };
+  /** kind = 따로 연결한 로그인을 넣고 지우는 이름, connected_at = 그것을 연결한 때. */
+  harnesses: Array<{ key: PaneAi; label: string; kind: string; connected_at?: string | null }>;
+  mine: { ai: Record<PaneAi, AiUse>; default: PaneAi; fallback: boolean; using: PaneAi | null; spares?: string[] };
   team: TeamAccount[];
   runner: { member: string | null; name: string | null; source: 'db' | 'env' | 'default'; is_me: boolean };
   is_admin: boolean; can_change_runner: boolean; session_login_allowed: boolean;
+  /** 중앙 컴퓨터의 로그인을 자료 정리에 쓰지 않는 곳에서, 따로 해 둔 로그인이 없거나 거절될 때만 있다. needed = 그래서 지금 내 이름으로 도는 일이 멈춰 있다. */
+  separate_login?: { state: 'none' | 'expired'; needed: boolean } | null;
 }
-/** 자동 실행 업무의 칸을 보일 사람 — 지금 그 일을 돌리는 사람과, 이미 따로 연결해 둔 것이 있는 사람. 그 밖의 사람은 «내 계정» 하나면 된다(#6744 가 끝나면 이 칸을 없앤다). */
-export const showsAutoWork = (w: WorkAccounts): boolean => w.runner.is_me || PANE_AIS.some((k) => w.mine.ai[k].state !== 'none' && !w.mine.ai[k].via_login);
+const USE: Readonly<Record<AiUse['state'], AccountState>> = { ok: 'ready', limit: 'limit', expired: 'login', none: 'none' };
+/** 이어서 쓸 워크스페이스 계정 가운데 지금 쓸 수 있는 것이 있나. 어느 것으로 이을 수 있는지는 서버가 정한다(직접 설치한 곳에서는 다른 사람이 승격한 것을 쓰지 못한다). */
+const covered = (spares: readonly string[] | undefined, shared: readonly WorkspaceItem[] | null): boolean => !!shared?.some((x) => x.state === 'ready' && !!x.id && !!spares?.includes(x.id));
+/** 담당의 로그인에 난 문제. 이어서 쓸 계정이 있으면 그것으로 돌므로 말하지 않는다. shared = 워크스페이스 계정, 읽지 못했으면 null. */
+export const dutyTrouble = (t: TeamAccount, shared: readonly WorkspaceItem[] | null): string | null => (covered(t.spares, shared) ? null : troubleText(t.state && USE[t.state], t.until));
+/** 자료 정리용 로그인을 따로 해야 하면 그 까닭, 아니면 null. asked = 방금 맡으려다가 쓸 로그인이 없어 돌아왔다. */
+export const separateTrouble = (w: WorkAccounts | null, shared: readonly WorkspaceItem[] | null, asked: boolean): string | null => {
+  const s = w?.separate_login;
+  return s && (asked || (s.needed && !covered(w.mine.spares, shared))) ? troubleText(USE[s.state], null) : null;
+};
+/** 자료 정리를 맡기 바로 앞에 한 번 — 내 권한과 내 계정이 쓰인다는 것과, 쓰일 계정마다의 약관. mine = 로그인해 둔 내 AI. */
+export const takeNote = (mine: readonly PaneAi[]): string =>
+  mine.length ? ['내 권한으로 자료를 읽고, 내 계정도 이 일에 씁니다.', ...mine.map((k) => TERMS[providerOf(k)])].join(' ') : '내 권한으로 자료를 읽습니다.';

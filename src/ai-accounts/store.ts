@@ -103,9 +103,10 @@ export async function setKeys(db: Db, agentKey: string, on: boolean, by: string)
 
 // ── 막힘 — 사용 한도 · 로그인 끊김. 실행이 그 까닭으로 끝났을 때 적고, 다음 실행을 띄우기 전에 본다. ──
 export interface Block { limitedUntil: number | null; refusedAt: number | null }
-export async function blockOf(a: Account, db: Db = itemsPool): Promise<Block> {
-  const r = await orNull(db, one(db, `SELECT limited_until, login_failed_at FROM org_model_account_state WHERE account_key=$1`, [accountId(a)]));
-  return { limitedUntil: r?.limited_until ? +new Date(r.limited_until) : null, refusedAt: r?.login_failed_at ? +new Date(r.login_failed_at) : null };
+/** again = 거절된 뒤 다시 해 봤는데 또 거절됐다 — 정리 업무가 적고, 정리 업무만 본다(duty.ts). */
+export async function blockOf(a: Account, db: Db = itemsPool): Promise<Block & { again: boolean }> {
+  const r = await orNull(db, one(db, `SELECT * FROM org_model_account_state WHERE account_key=$1`, [accountId(a)]));
+  return { limitedUntil: r?.limited_until ? +new Date(r.limited_until) : null, refusedAt: r?.login_failed_at ? +new Date(r.login_failed_at) : null, again: r?.login_failed_again === true };
 }
 /** null 이면 막힘을 지운다(잘 돌았거나 다시 로그인했다). */
 export async function setBlock(a: Account, b: Block | null, db: Db = itemsPool): Promise<void> {
@@ -113,7 +114,14 @@ export async function setBlock(a: Account, b: Block | null, db: Db = itemsPool):
   try {
     if (!b) await db.query(`DELETE FROM org_model_account_state WHERE account_key=$1`, [accountId(a)]);
     else await put(db, "org_model_account_state", { account_key: accountId(a) }, { limited_until: at(b.limitedUntil), login_failed_at: at(b.refusedAt) });
+    //  한도에 닿았으면 로그인은 살아 있었다 — 그 전에 되풀이해 거절된 것을 다음 거절에 이어서 세지 않는다.
+    if (b && b.refusedAt === null) await markRefusedAgain(a, false, db);
   } catch (e) { if (!missingTable(e)) throw e; }
+}
+
+/** setBlock 이 적은 거절이 «다시 해 봤는데 또» 인가. 따로 쓴다 — 이 칸이 아직 없는 배포 창에서도 거절은 적힌다. */
+export async function markRefusedAgain(a: Account, again: boolean, db: Db = itemsPool): Promise<void> {
+  try { await db.query(`UPDATE org_model_account_state SET login_failed_again=$2 WHERE account_key=$1`, [accountId(a), again]); } catch (e) { if (!missingTable(e)) throw e; }
 }
 
 /** 이 워크스페이스의 계정 목록을 고치는 동안 다른 쪽을 기다리게 한다(트랜잭션이 끝나면 풀린다). */

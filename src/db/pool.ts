@@ -4,6 +4,7 @@ import { invalidateMysqlPool } from "./mysql-engine.js";
 import { itemsPool, onBorrowedError } from "./client.js";
 import { secretAuthRetryFailed, secretVersion, type DbSecret } from "./secret-store.js";
 import { logger } from "../log.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 /** pg 접속 인증 실패 — SQLSTATE 28P01(invalid_password) · 28000(invalid_authorization_specification: 없는 역할 등). */
 export const isPgAuthFailure = (e: unknown): boolean => {
@@ -84,7 +85,7 @@ export class SecretRefPgPool extends pg.Pool {
 // 풀 키 = `name@fingerprint` — url/authMode/secretSource 가 바뀌면(UI 편집) 자연히 새 풀이 생기고 옛 풀은 drain.
 // 값은 Promise<pg.Pool> — getPool 이 async(resolveConnectionString await)라, 생성 프라미스를 await 전에 즉시
 //  등록해 'check-then-set' 경쟁(동시 첫 접근이 풀을 둘 만들어 하나가 end() 없이 고아)을 막는다.
-const pools = new Map<string, Promise<pg.Pool>>();
+const allPools = perTenantState(() => new Map<string, Promise<pg.Pool>>());
 
 function fingerprint(src: DbSource): string {
   return `${src.url}|${src.authMode}|${src.secretSource ?? ""}`;
@@ -100,7 +101,7 @@ export async function getPool(source: string): Promise<pg.Pool> {
   // 내장 self 소스(#604) — 게이트웨이 자기 items 풀 재사용(새 풀/시크릿 해소 없이). itemsPool 은 RW 지만
   //  db_query 의 execReadQuery 가 BEGIN READ ONLY→ROLLBACK 으로 감싸 읽기전용을 보장. invalidatePool 대상 아님(공유 풀).
   if (cfg.origin === "builtin") return itemsPool;
-  const key = `${source}@${fingerprint(cfg)}`;
+  const pools = allPools(), key = `${source}@${fingerprint(cfg)}`;
   const existing = pools.get(key);
   if (existing) return existing;
   // 같은 이름의 옛 fingerprint 풀이 있으면 detach 후 비동기 drain(in-flight 보호).
@@ -134,6 +135,7 @@ export async function getPool(source: string): Promise<pg.Pool> {
 // 소스 upsert/remove 시 호출 — 해당 이름의 모든 풀(현/구 fingerprint)을 detach 후 drain.
 //  mysql 풀(#715)도 함께 무효화 — 호출자(delivery)가 드라이버를 몰라도 한 번으로 정리되게 위임.
 export function invalidatePool(source: string): void {
+  const pools = allPools();
   for (const [k, p] of pools) {
     if (k === source || k.startsWith(`${source}@`)) {
       pools.delete(k);

@@ -49,8 +49,8 @@ export function byCard(v: ByView | null, rerender: () => void): HTMLElement | nu
     try {
       if (by === 'lively' && !(await agree('증류를', use.priced))) { pick.value = v.workspace ?? 'account'; return; }
       await setBy(by);
-      toast(`이제 ${BY_LABEL[by]}${by === 'lively' ? '가' : '으로'} 증류합니다. 다음 배치부터 바뀝니다`); rerender();
-    } catch (e) { pick.value = v.workspace ?? 'account'; toast((e as Error).message, true); }
+      toast(`이제 ${BY_LABEL[by]}${by === 'lively' ? '가' : '으로'} 증류합니다. 다음 증류부터 적용됩니다.`); rerender();
+    } catch (e) { pick.value = v.workspace ?? 'account'; toast('증류 방식을 바꾸지 못했습니다. ' + (e as Error).message, true); }
     finally { pick.disabled = !hasScope('admin'); }
   });
   const own = v.duties.filter((d) => d.chosen && d.chosen !== (v.workspace ?? 'account')).length;
@@ -75,7 +75,7 @@ export function byField(v: ByView | null, dutyId: number | null): ByField | null
   let chosen: By | null = v.duties.find((d) => d.id === Number(dutyId))?.chosen ?? null;
   const base = v.workspace ?? 'account', off = v.use.state === 'none' || v.use.state === 'unknown';
   const sel = el('select', { class: 'dst-in', ...(hasScope('admin') ? {} : { disabled: true }) },
-    el('option', { value: '', text: `워크스페이스 설정 따르기 — 지금은 ${BY_LABEL[base]}` }),
+    el('option', { value: '', text: `워크스페이스 설정 따르기(지금은 ${BY_LABEL[base]})` }),
     el('option', { value: 'lively', text: BY_LABEL.lively, ...(off && chosen !== 'lively' ? { disabled: true } : {}) }), el('option', { value: 'account', text: BY_LABEL.account })) as HTMLSelectElement;
   sel.value = chosen ?? '';
   sel.addEventListener('change', async () => {
@@ -88,6 +88,6 @@ export function byField(v: ByView | null, dutyId: number | null): ByField | null
       if (value() === chosen) return;
       //  업무는 이미 저장됐다. «실패» 라고만 하면 아무것도 안 바뀐 줄 안다.
       try { await setBy(value(), duty); chosen = value(); }
-      catch (e) { throw new Error(`업무는 저장했지만 «누가 증류하나» 는 바꾸지 못했습니다. ${(e as Error).message}`); }
+      catch (e) { throw new Error(`업무는 저장했지만 [누가 증류하나]는 바꾸지 못했습니다. ${(e as Error).message}`); }
     } };
 }

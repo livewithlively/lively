@@ -15,11 +15,15 @@ import { gatewayUrl } from "../gateway-url.js";
 import { HttpError } from "../http-error.js";
 import { getMember, upsertMember, type OrgMember } from "../org/store/members.js";
 import { memberByIdentity, memberGate } from "../org/bridge/core.js";
+import { getBridge } from "../org/bridge/store.js";
+import { getMemberSecretPublic } from "../org/credentials/member-secret-store.js";
+import { teamOnboardingOn } from "../org/team-onboarding/flag.js";
+import { readTeamOnboarding } from "../org/team-onboarding/state.js";
 import { openInstallation, type Installation } from "./installation.js";
 import * as store from "./store.js";
 import {
   accountText, CODE_SPENT, CODE_WRONG, HELLO_LINK, LINK_FAILED, LINK_HERE, LINK_TAKEN, LINKED_NOW, NOT_LINKED,
-  NOT_LINKED_YET, SORRY,
+  NOT_LINKED_YET, SORRY, WAITING_FOR_AI,
 } from "./texts.js";
 
 const MINUTES = 15, CODE_MINUTES = 10;
@@ -98,6 +102,26 @@ export async function installerText(inst: Installation, externalId: string): Pro
   if (a.kind !== "person" || a.memberId || a.standing !== "colleague") return null;
   const url = await linkOf(a, inst);
   return url && HELLO_LINK(url, MINUTES);
+}
+/**
+ * (#6783) 팀 온보딩이 끝나기 전이고, 설치한 사람이 AI 계정을 아직 연결하지 않아 일을 시작할 수 없으면 그렇게 말하는 문장. 그 밖에는 null(종전 답 그대로).
+ *  시작하지 못한 뒤에만 부른다 — 잘 도는 워크스페이스는 이 물음을 하지 않는다. 판정하지 못하면 종전 답이다.
+ */
+export async function waitingText(inst: Installation, rt: RuntimePort): Promise<string | null> {
+  try {
+    if ((await readTeamOnboarding()).done_at || !(await teamOnboardingOn())) return null;
+    const ref = (await getBridge(inst.id))?.bot_token_ref;
+    const by = ref ? await getMemberSecretPublic(ref.owner, ref.kind, ref.scope_key) : null;
+    const m = by?.updated_by ? await getMember(by.updated_by) : null;
+    const installer = typeof by?.meta?.installer === "string" && by.meta.installer ? by.meta.installer : null;
+    const self: ActorRef = { system: inst.adapter.system, externalId: installer ?? "", kind: "person", memberId: m?.id ?? null, standing: "member", assurance: "proven" };
+    const a = await rt.availability({ agentKey: null, requester: m ? { actor: self, trigger: "message", createdBy: null, appId: null } : null });
+    if (a.available || (a.code !== "no_account" && a.code !== "login_required")) return null;
+    //  구성원 이름이 이메일이나 번호뿐이면 슬랙에서 보이는 이름을 쓴다 — 여럿이 보는 자리에 이메일을 싣지 않는다.
+    const own = m && m.display_name && m.display_name !== m.id && !m.display_name.includes("@") ? m.display_name : null;
+    const seen = own ?? (installer ? (await inst.adapter.person(installer).catch(() => null))?.name ?? null : null);
+    return WAITING_FOR_AI(seen && !seen.includes("@") ? seen : null);
+  } catch { return null; }
 }
 
 // ── 라이블리 화면 ──────────────────────────────────────────────────────────────────────────────

@@ -51,7 +51,6 @@ export function relayLandingCopy(r: RelayReturn): { title: string; sub: string; 
 }
 
 const MARK_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12.500l4 4L18 8"/></svg>';
-const MARK_ERR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 6.500v7"/><path d="M12 17.500v.01"/></svg>';
 
 const PLAIN_OK = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
 const PLAIN_ERR = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 6.5v7"/><path d="M12 17.5v.01"/></svg>';
@@ -66,17 +65,29 @@ export function relayMark(doc: Document, ok: boolean, team: boolean): HTMLElemen
   }
   const box = doc.createElement('div'); box.className = 'v2-relay-face' + (ok ? '' : ' is-err');
   box.setAttribute('aria-hidden', 'true');
-  const img = doc.createElement('img'); img.setAttribute('src', 'media/liv-mascot.webp'); img.setAttribute('alt', '');
+  //  (#6783 · 원준 2026-12-25 «실패했는데 왜 좋아하면서 웃고 있어») 되지 않았으면 처진 눈썹의 리브가 선다. 표정이 말하니 느낌표를 덧붙이지 않는다.
+  const img = doc.createElement('img'); img.setAttribute('src', ok ? 'media/liv-mascot.webp' : 'media/liv-sad.webp'); img.setAttribute('alt', '');
+  if (!ok) { box.append(img); return box; }
   const mark = doc.createElement('span');
-  mark.innerHTML = ok ? MARK_OK : MARK_ERR;   // 고정 그림 — 주소의 값은 여기 들어가지 않는다
+  mark.innerHTML = MARK_OK;   // 고정 그림 — 주소의 값은 여기 들어가지 않는다
   box.append(img, mark);
   return box;
 }
 
-/** (#6748) 팀 온보딩에서 [허용] 한 사람이 앱으로 돌아가는 단추 — 고정 주소다(앱은 보던 화면 그대로 앞으로 온다). */
+/**
+ * (#6911) 이 화면을 준 서버의 데스크톱 앱 스킴 — QA 워크스페이스(`*.qa.lvly.io`)는 QA 앱(`lively-qa`), 그 밖은 운영 앱(`lively`).
+ *  로그인이 없는 탭에도 서는 화면이라 서버(app-gate 의 scheme)에 묻지 못한다. 주소의 쿼리로 받으면 남이 바꿀 수 있어 호스트로만 정한다.
+ */
+export function relayAppScheme(hostname: string): string {
+  const h = hostname.toLowerCase();
+  return h === 'qa.lvly.io' || h.endsWith('.qa.lvly.io') ? 'lively-qa' : 'lively';
+}
+
+/** (#6748) 팀 온보딩에서 [허용] 한 사람이 앱으로 돌아가는 단추 — 온보딩을 하던 그 앱을 연다(앱은 보던 화면 그대로 앞으로 온다). */
 export function appOpenLink(doc: Document): HTMLElement {
   const a = doc.createElement('a');
-  a.className = 'btn btn-primary v2-relay-close'; a.setAttribute('href', 'lively://open'); a.textContent = '앱으로 돌아가기';
+  a.className = 'btn btn-primary v2-relay-close';
+  a.setAttribute('href', `${relayAppScheme(doc.location?.hostname ?? '')}://open`); a.textContent = '앱으로 돌아가기';
   return a;
 }
 

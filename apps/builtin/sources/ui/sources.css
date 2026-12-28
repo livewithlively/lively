@@ -71,6 +71,7 @@
 .v2-srd { flex: 1; min-width: 0; overflow: hidden auto; }
 .v2-srd-none { padding: 40px 28px; font-size: 13px; color: var(--muted-2); }
 .v2-srd-sheet { max-width: 860px; padding: 22px 28px 40px; }
+.v2-srd > .note { margin: 22px 28px; }   /* 못 불러온 안내가 칸 가장자리에 붙어 있었다 */
 .v2-src-h1 { margin: 0 0 8px; font-size: 17px; font-weight: 800; letter-spacing: -.01em; line-height: 1.35; overflow-wrap: anywhere; }
 .v2-src-dmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12.5px; color: var(--muted-3); }
 .v2-src-dmeta .mono { font-family: var(--wkm, ui-monospace, monospace); font-size: 11.5px; }
@@ -163,6 +164,7 @@
   .v2-src .v2-srl-row .t2 { font-size: 15px; line-height: 22px; color: var(--muted); }
   .v2-src .v2-srl-src { grid-column: 2; grid-row: 2; width: auto; font-size: 15px; }
   .v2-src .v2-srd-sheet { padding: 20px 16px 32px; }
+  .v2-src .v2-srd > .note { margin: 20px 16px; }
   .v2-src .v2-src-h1 { font-size: 22px; font-weight: 700; }
   .v2-src .v2-src-dmeta { font-size: 13px; line-height: 20px; }
   .v2-src .v2-srd-body { font-size: 16px; line-height: 1.6; }

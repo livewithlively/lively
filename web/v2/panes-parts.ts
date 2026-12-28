@@ -14,7 +14,7 @@ import { canForceRestore, restorePath } from '../lib/restore-force.js';   // #38
 import { fmtSize } from '../projects/files.js';
 import { authDownload, upDropZone, upFromInput, upSend, upToast, type UpItem } from '../projects/files-upload.js';
 import { confirmDialog } from '../ui-primitives.js';
-import { touchOnly } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다
+import { touchOnly, touchText } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다
 import { mountProjectChat, type ProjectChatHandle } from '../project-chat.js';
 import { hasBrowserSurface } from './browser-surface.js';
 import { remoteWebPart } from './remote-web.js';
@@ -51,9 +51,10 @@ import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서�
 import { openInstalledApp } from './app-instance.js';
 import { attachAppToSession, openEditPolicyDialog, sessAppPart, SHOW_SESSAPP_EVT } from './session-app-pane.js';   // #4225 곁칸의 붙은 앱 탭 · 고치기 설정
 import { type Sess, type V2Data } from './views.js';
-import { bindCtx } from './ctx-registry.js';
+import { bindCtx, copyLinkRow, copyRow, type CtxResult } from './ctx-registry.js';
+import { isMacPlatform } from '../lib/finder-keys.js';
 import { hasScope } from '../lib/state.js';   // #3784 곁칸 부품 우클릭 메뉴
-import { copyText } from './ctx-menu.js';
+
 
 // 아이콘은 곁칸 곳곳(panes.ts · proj-settings.ts)이 여기서 받아 왔다 — 잎으로 옮긴 뒤에도 그 자리를 유지한다.
 export { pnIcon } from './panes-kit.js';
@@ -139,7 +140,7 @@ export interface Part {
   /** 세션 부품만(#6165) — 보고 있는 세션이 **같은 화면 그대로** 새 id 가 됐다(되살리기가 새 박스를 만들었고 세션 화면이 그 자리에서 이어 간다).
    *  selectSession 과 달리 화면을 다시 붙이지 않는다 — 이름표만 바꾼다. 그 세션을 보고 있지 않으면 아무것도 하지 않고 false. */
   rekeySession?: (oldId: string, newId: string) => boolean;
-  /** 탭의 × 를 눌렀다 — 있으면 셸은 탭을 빼지 않고 이것만 부른다(#4225 붙은 앱 탭: × = 이 세션에서 떼기.
+  /** 탭의 × 를 눌렀다 — 있으면 셸은 탭을 빼지 않고 이것만 부른다(#4225 붙은 앱 탭: × = 이 세션에서 빼기.
    *  떼면 붙은 목록이 비고, 셸이 그걸 보고 탭을 걷는다). */
   onTabClose?: () => void;
   /** 이미 켜진 탭을 또 눌렀다 — «처음으로»(iOS 탭 막대 · #4443 원준 10-01). 자료 = 맨 위 폴더. 없으면 셸은 종전대로 켠다. */
@@ -160,41 +161,41 @@ export interface PartDef {
  *  그림(icon)은 lib/icon-paths.ts 의 이름이다(#4233, 원준 2026-09-27 고름): 세션 = AI 세션, 지식 = 위키, 리브 = 레일의 리브,
  *  지난 세션 = 사이드바 아래 줄의 그것, 앱 = 레일의 앱과 같은 그림을 쓴다. */
 export const PART_DEFS: PartDef[] = [
-  { type: 'sessions', name: '세션', icon: 'chat', hint: '이 프로젝트에서 도는 AI 세션들과 바로 말하는 자리입니다.' },
+  { type: 'sessions', name: '세션', icon: 'chat', hint: '이 프로젝트에서 실행 중인 AI 세션과 대화합니다.' },
   // #4876(원준 2026-10-19) — 첫 탭. 세션을 열고 첫 답 전엔 «알려 줄 것» 점검표, 첫 답 뒤엔 «다녀온 사이 · 남긴 것». 조작(파일 넣기 · 지시 문장 · 멈추기)은 바닥 줄.
   { type: 'console', name: '콘솔', icon: 'console', hint: '이 세션에 시키는 일을 돕고, 다른 세션에 갔다 돌아왔을 때 그 사이 생긴 것과 남긴 것을 보여 줍니다.' },
   //  #4882(원준 2026-10-19 «세션 우측의 자료 위젯도 자료 앱에서 나온 위젯인걸로») — 자료 앱(apps.ts APPS 'sources')의 세션 위젯이다.
   //   그림은 그 앱의 이름(src)을 써서 탭 · 독 · 앱 서랍이 런치패드의 자료 앱과 같은 얼굴(폴더 · 자료 색)로 선다. 칸 머리에 그 앱으로 가는 문이 있다(panes-files).
-  { type: 'files', name: '자료', icon: 'src', multi: true, hint: '자료 앱의 세션 위젯 — 이 프로젝트의 모든 세션이 참고하는 자료입니다. 끌어다 놓거나 붙여넣으면 올라갑니다.' },
+  { type: 'files', name: '자료', icon: 'src', multi: true, hint: touchText('이 프로젝트의 모든 세션이 참고하는 자료입니다. [＋ 올리기]를 눌러 파일을 올립니다.', '이 프로젝트의 모든 세션이 참고하는 자료입니다. 파일을 끌어다 놓거나 붙여넣으면 올라갑니다.') },
   // #4088 후속(2026-09-23) — 세션이 만든 파일이 **프로젝트 폴더 밖**(프로젝트 없는 세션·개인 폴더)에 있으면 여기서 본다. 폰의 «자료로 바로 가기»가 이 칸을 연다.
-  { type: 'sessfiles', name: '세션 파일', icon: 'sessfiles', hint: '지금 보는 세션의 작업 폴더입니다 — 세션이 만든 파일을 보고 내려받아요.' },
-  { type: 'knowledge', name: '지식', icon: 'wiki', hint: '세션들이 쓰고 고치는 글입니다. 워크스페이스 전체가 함께 봐요.' },
+  { type: 'sessfiles', name: '세션 파일', icon: 'sessfiles', hint: '지금 보는 세션의 작업 폴더입니다. 세션이 만든 파일을 보고 내려받을 수 있습니다.' },
+  { type: 'knowledge', name: '지식', icon: 'wiki', hint: '세션들이 쓰고 고치는 글입니다. 워크스페이스 전체가 함께 봅니다.' },
   //  #5577(원준 2026-12-11 «지식을 하나 열어도 그 지식이 탭이 추가가 안되고 그냥 맨 처음 그 지식 목록이 있는게 지식 탭으로 옮겨짐») —
   //   [지식] 탭은 늘 목록이고, 문서를 누르면 **문서마다 탭이 하나씩** 선다(자료 → 뷰어와 같은 꼴). [+] 로 열지 않는다 — 목록 · 답 글의 지식 이름으로만.
-  { type: 'kdoc', name: '지식 문서', icon: 'doc', multi: true, pickable: false, hint: '지식 목록에서 연 문서입니다 — 문서마다 탭이 하나씩 서요.' },
+  { type: 'kdoc', name: '지식 문서', icon: 'doc', multi: true, pickable: false, hint: '지식 목록에서 연 문서입니다. 문서마다 탭이 하나씩 열립니다.' },
   // #4084 — 종전 «할 일». 종류 이름(type)은 그대로 둔다 — 저장된 배치가 이 이름으로 탭을 기억한다.
   //  #4135(원준 2026-09-27) — «태스크» → «프로젝트»: 본문을 늘 펼쳐 읽고, 이 세션의 태스크를 순서대로 둔다.
   //   그림은 프로젝트 과녁(#4233, 원준 2026-10-05). 그리는 자리의 크기에 맞춰 glyphAt() 이 13px 이하에선 작은 과녁으로 바꾼다.
-  { type: 'tasks', name: '프로젝트', icon: 'proj', hint: '보고 있는 세션의 프로젝트 — 본문과, 이 세션이 할 태스크(순서대로), 나머지 태스크가 어느 세션에서 도는지.' },
+  { type: 'tasks', name: '프로젝트', icon: 'proj', hint: '보고 있는 세션의 프로젝트입니다. 본문, 이 세션이 할 태스크, 나머지 태스크를 맡은 세션을 보여 줍니다.' },
   { type: 'timeline', name: '타임라인', icon: 'timeline', hint: '이 프로젝트에 남은 활동 기록입니다.' },
   //  #4970 — 이름을 «리브» 에서 «프로젝트 대화» 로(상민님 2026-10-23 «이름만 구분가게»). «리브» 는 워크스페이스 담당자(아래 livdesk ·
   //   레일 [리브] · 리브 세션)만 가리킨다. 종류 이름(type)은 그대로 둔다 — 저장된 배치가 이 이름으로 탭을 기억한다.
   { type: 'liv', name: '프로젝트 대화', icon: 'liv', hint: '이 프로젝트를 아는 AI 와 대화합니다.' },
   //  #4970 «리브 = 세션 하나» — 리브 세션의 오른쪽 칸(지금 손볼 것 · 외부 앱 연결 상태). [+] 로 넣지 않는다 — 리브 세션을 열면 셸이 맨 앞에 세운다.
-  { type: 'livdesk', name: '리브', icon: 'liv', pickable: false, hint: '워크스페이스 담당자 리브 — 지금 손볼 것과 외부 앱 연결 상태를 봅니다. 말은 대화에서 겁니다.' },
+  { type: 'livdesk', name: '리브', icon: 'liv', pickable: false, hint: '워크스페이스 담당자 리브입니다. 지금 손볼 것과 외부 앱 연결 상태를 보여 줍니다.' },
   // 이름을 '보관함'이 아니라 **보관한 세션**으로 둔다(원준 2026-08-20) — 무엇을 보관하는지가 이름에서 바로 읽혀야 한다.
-  { type: 'archive', name: '지난 세션', icon: 'archive', hint: '박스가 멈춰 지금은 안 도는 세션입니다. 대화 그대로 다시 살릴 수 있어요.' },
-  { type: 'web', name: '웹', icon: 'web', multi: true, hint: '주소를 넣으면 이 칸에서 그 페이지를 봅니다. 문서·레퍼런스를 옆에 띄워 두세요.' },
+  { type: 'archive', name: '지난 세션', icon: 'archive', hint: '멈춘 세션입니다. 대화를 그대로 이어서 다시 열 수 있습니다.' },
+  { type: 'web', name: '웹', icon: 'web', multi: true, hint: '주소를 입력하면 이 칸에서 그 페이지를 봅니다.' },
   { type: 'preview', name: '미리보기', icon: 'preview', hint: '띄워 둔 화면 목록입니다. 누르면 웹 칸에 그 화면이 실립니다.' },
   // #4135(원준 2026-09-25) — 뷰어는 [+] 로 열지 않는다. 자료 칸에서 파일을 두 번 누르면 **파일마다** 뷰어가 하나씩 뜬다.
-  { type: 'editor', name: '뷰어', icon: 'eye', multi: true, pickable: false, hint: '자료 칸에서 파일을 두 번 누르면 여기에 열립니다 — 문서·그림·PDF·시안·영상. 파일마다 뷰어가 하나씩.' },
+  { type: 'editor', name: '뷰어', icon: 'eye', multi: true, pickable: false, hint: touchText('자료 칸에서 파일을 누르면 여기에 열립니다. 문서, 그림, PDF, 시안, 영상을 볼 수 있습니다.', '자료 칸에서 파일을 두 번 누르면 여기에 열립니다. 문서, 그림, PDF, 시안, 영상을 볼 수 있습니다.') },
   //  #4443(원준 10-05) — 탭으로는 더 못 연다(pickable:false). 세션에 앱을 붙이는 일은 [＋] 앱 서랍 · 독 ⊞ 의 «이 세션에 붙이기» 가 한다.
-  { type: 'apps', name: '앱', icon: 'apps', pickable: false, hint: '앱을 누르면 지금 세션에 붙어 사이드바에 그 앱 탭이 생겨요 — AI 도 그 앱을 같이 씁니다. 탭의 × 로 떼면 세션만 남아요.' },
+  { type: 'apps', name: '앱', icon: 'apps', pickable: false, hint: '앱을 누르면 지금 세션에 추가되고 사이드바에 그 앱 탭이 생깁니다. AI도 그 앱을 함께 씁니다. 탭을 닫으면 앱만 빠지고 세션은 남습니다.' },
   // #4225 — 이 세션에 붙은 앱. [+] 로 넣지 않는다 — 앱을 붙이면 셸이 세우고 떼면 걷는다(배치에 저장하지 않는 탭, panes.ts DERIVED_TABS).
-  { type: 'sessapp', name: '붙은 앱', icon: 'apps', pickable: false, hint: '이 세션에 붙은 앱이에요 — AI 도 같은 화면을 씁니다. 탭의 × 로 떼면 세션만 남아요.' },
+  { type: 'sessapp', name: '추가한 앱', icon: 'apps', pickable: false, hint: '이 세션에 추가한 앱입니다. AI도 같은 화면을 씁니다. 탭을 닫으면 앱만 빠지고 세션은 남습니다.' },
   // #5713 — 이 세션의 AI 가 사람에게 건 요청(값 입력 · 고르기 · 파일 올리기). [+] 로 넣지 않는다 — 요청이 걸리면 셸이 세우고 다 끝나면 걷는다
   //  (배치에 저장하지 않는 탭, panes.ts DERIVED_TABS). 종전엔 리브 세션 대화창의 입력칸 위 · 리브 화면에서만 그렸다.
-  { type: 'sessask', name: '요청', icon: 'ask', pickable: false, hint: '이 세션의 AI 가 진행하려면 받아야 하는 것들이에요 — 값 입력 · 고르기 · 파일 올리기. 다 하면 탭이 사라져요.' },
+  { type: 'sessask', name: '요청', icon: 'ask', pickable: false, hint: '이 세션의 AI가 계속하려면 필요한 것입니다. 값을 입력하거나, 고르거나, 파일을 올려 주세요. 모두 하면 탭이 사라집니다.' },
 ];
 
 export const partDef = (t: PartType): PartDef => PART_DEFS.find((d) => d.type === t) || PART_DEFS[0];
@@ -281,9 +282,9 @@ function sessionsPart(ctx: PartCtx): Part {
   };
   const ta = el('textarea', {
     class: 'v2-launch-in', rows: '2', 'aria-label': '새 세션에 시킬 일',
-    placeholder: (ctx.id > 0 ? '무엇이든 시키세요 — 이 프로젝트에 붙은 새 세션이 열려요.' : '무엇이든 시키세요 — 새 세션이 열려요.') + '\n@이름 을 적으면 그 사람을 이 세션에 초대해요',
+    placeholder: (ctx.id > 0 ? '무엇이든 시키세요. 이 프로젝트에 새 세션이 열립니다.' : '무엇이든 시키세요. 새 세션이 열립니다.') + '\n@이름을 적으면 그 사람을 이 세션에 초대합니다',
   }) as HTMLTextAreaElement;
-  const send = el('button', { class: 'btn btn-primary v2-launch-send', type: 'button', title: 'Enter 로도 보낼 수 있어요', onclick: () => void spawn() },
+  const send = el('button', { class: 'btn btn-primary v2-launch-send', type: 'button', title: 'Enter 로도 보낼 수 있습니다', onclick: () => void spawn() },
     el('span', { text: '시키기' })) as HTMLButtonElement;
   // 제공자·모델·추론강도·실행 노드 — 홈과 같은 부품이고 **같은 기억**을 쓴다(여기서 고른 값이 다음 기본이 된다).
   //  새 세션 자리를 처음 그릴 때만 만든다(서버 /terminal/config 를 한 번 부른다 — 세션을 보고 있을 뿐인 칸이 부를 이유가 없다).
@@ -309,7 +310,7 @@ function sessionsPart(ctx: PartCtx): Part {
   //  담은 게 있으면 지시를 비워도 보낼 수 있다(1번부터 진행). 프로젝트 없는 새 세션 자리엔 태스크가 없다.
   const projTasks = (): any[] => { const d = ctx.detail(); const t = d && d.project && d.project.tasks; return Array.isArray(t) ? t : []; };
   const PH_PLAIN = ta.placeholder;
-  const PH_TASKS = '덧붙일 말이 있으면 적으세요 — 비워 두고 시키면 1번부터 진행해요.\n#태스크 · @이름 을 적어 더할 수 있어요';
+  const PH_TASKS = '더 할 말이 있으면 적으세요. 비워 두고 시키면 1번부터 진행합니다.\n#태스크나 @이름을 적어 추가할 수 있습니다';
   const sendLabel = (): string => { const n = tasksPick ? tasksPick.ids().length : 0; return n ? `시키기 · 태스크 ${n}개` : '시키기'; };
   const tasksPick = ctx.id > 0 ? composerTasks({
     root: () => ctx.paneRoot(), tasks: projTasks,
@@ -325,7 +326,7 @@ function sessionsPart(ctx: PartCtx): Part {
     const pane = el('div', { class: 'pn-newpane' },
       el('div', { class: 'pn-launch' },
         el('h1', { class: 'v2-h1', text: '무엇을 할까요?' }),
-        el('p', { class: 'v2-home-sub', text: ctx.id > 0 ? '새 세션이 열려요.' : '프로젝트 없이 새 세션이 열려요.' }),
+        el('p', { class: 'v2-home-sub', text: ctx.id > 0 ? '새 세션이 열립니다.' : '프로젝트 없이 새 세션이 열립니다.' }),
         el('div', { class: 'v2-launch' }, att.chips, ta, ...(tasksPick ? [tasksPick.chips, tasksPick.menu] : []), mention.chips, mention.menu,
           // 줄 구성은 홈(views.ts)과 같다 — 왼쪽 '무엇으로 열까'(AI·모델·추론), 오른쪽 '행동([⚙]·[＋]·[시키기])'.
           el('div', { class: 'v2-launch-row' },
@@ -355,15 +356,15 @@ function sessionsPart(ctx: PartCtx): Part {
     if (mounted) { mounted.h?.destroy(); mounted = null; }
     stage.replaceChildren();
     const h = ctx.mountSession ? ctx.mountSession(stage, sel) : null;
-    if (!ctx.mountSession) { stage.replaceChildren(el('p', { class: 'pn-fine', style: 'padding:20px', text: '세션 화면을 붙일 수 없어요.' })); return; }
+    if (!ctx.mountSession) { stage.replaceChildren(el('p', { class: 'pn-fine', style: 'padding:20px', text: '세션 화면을 열 수 없습니다.' })); return; }
     // ⚠ 못 붙었다(h === null) = 그 세션이 아직 목록에 없다 — 방금 만든 세션에서 늘 그렇다(목록 폴링은 20초).
     //  종전엔 여기서 "찾을 수 없어요"가 그려진 채 **그대로 굳었다**: 다음 틱은 `mounted.sid === sel` 이라 다시
     //  그리지 않으므로, 목록이 도착해도 화면이 바뀌지 않아 사람이 새로고침을 해야 했다(원준 2026-08-20 신고).
     //  이제 붙었는지(ok)를 기억하고, 못 붙었으면 짧은 간격으로 다시 붙인다.
     mounted = { sid: sel, h, ok: !!h };
     if (!h) {
-      stage.replaceChildren(el('div', { class: 'pn-empty' }, el('b', { text: '세션을 여는 중이에요.' }),
-        el('p', { class: 'pn-fine', text: '곧 대화가 여기에 나타나요.' })));
+      stage.replaceChildren(el('div', { class: 'pn-empty' }, el('b', { text: '세션을 여는 중입니다.' }),
+        el('p', { class: 'pn-fine', text: '곧 대화가 여기에 나타납니다.' })));
       scheduleRetry();
     } else { retry = 0; }
   }
@@ -390,7 +391,7 @@ function sessionsPart(ctx: PartCtx): Part {
     const taskIds = tasksPick ? tasksPick.ids() : [];
     if ((!text && !taskIds.length) || sending) return;
     // 올리는 중 전송 금지 — 막지 않으면 아직 안 올라간 파일이 지시에서 **조용히** 빠진다(큰 파일에서 실제로 나는 순서).
-    if (att.busy()) { toast('파일을 올리는 중이에요 — 다 올라가면 보내주세요.'); return; }
+    if (att.busy()) { toast('파일을 올리고 있습니다. 다 올라가면 보내 주세요.'); return; }
     sending = true; send.disabled = true; ta.disabled = true; runPicker?.disable(true);
     send.replaceChildren(el('span', { text: '여는 중…' }));
     // 생성은 **한 곳**에서만 한다(v2/quick-session.ts spawnSession) — 생성 전문 캐시·첫 지시 낙관 렌더·프로젝트
@@ -477,14 +478,14 @@ function timelinePart(ctx: PartCtx): Part {
   const root = el('div', { class: 'pn-part pn-tl' });
   const empty = el('div', { class: 'pn-empty' },
     pnIcon('clock', 'pn-i big'),
-    el('b', { text: '아직 보고 있는 세션이 없어요.' }),
-    el('p', { class: 'pn-fine', text: '세션을 하나 열면 그 세션에 시킨 일과 남긴 것이 여기 시간순으로 쌓입니다.' }));
+    el('b', { text: '아직 보고 있는 세션이 없습니다.' }),
+    el('p', { class: 'pn-fine', text: '세션을 열면 그 세션에 시킨 일과 결과가 여기에 시간순으로 보입니다.' }));
   // 발자취는 **한 벌뿐**이라 자리도 하나다. 같은 타임라인을 두 칸에 놓으면 보이는 칸이 임자고, 나머지 칸은
   //  뺏지 않고 그렇다고 말한다 — 서로 뺏으면 8초마다 발자취가 이 칸 저 칸으로 튄다.
   const elsewhere = el('div', { class: 'pn-empty' },
     pnIcon('clock', 'pn-i big'),
-    el('b', { text: '이 세션의 발자취는 다른 칸에 떠 있어요.' }),
-    el('p', { class: 'pn-fine', text: '발자취는 한 벌이라 한 칸에만 뜹니다. 그 칸을 닫거나 다른 탭으로 바꾸면 이 자리로 옵니다.' }));
+    el('b', { text: '이 세션의 기록은 다른 칸에 열려 있습니다.' }),
+    el('p', { class: 'pn-fine', text: '세션 기록은 한 칸에만 보입니다. 그 칸을 닫거나 다른 탭으로 바꾸면 여기에 보입니다.' }));
   const show = (node: HTMLElement): void => { if (root.firstChild !== node) root.replaceChildren(node); };
   function paint(): void {
     if (!ctx.curSession()) { show(empty); return; }
@@ -502,7 +503,7 @@ function livPart(ctx: PartCtx): Part {
   const root = el('div', { class: 'pn-part pn-liv' });
   let chat: ProjectChatHandle | null = null;
   if (ctx.id > 0) chat = mountProjectChat(root, { projectId: ctx.id, onTurnDone: () => ctx.onChanged?.() });
-  else root.append(el('p', { class: 'pn-fine', text: '프로젝트가 없는 화면이라 리브 대화는 열 수 없어요.' }));
+  else root.append(el('p', { class: 'pn-fine', text: '프로젝트가 없는 화면이라 리브 대화는 열 수 없습니다.' }));
   return { root, destroy: () => chat?.destroy?.() };
 }
 
@@ -527,7 +528,7 @@ function archivePart(ctx: PartCtx): Part {
     workingId = s.id; sig = ''; paint();
     try {
       const r: any = await api(restorePath(s.id, force), { method: 'POST' });
-      toast('세션을 되살렸어요 — 대화가 이어집니다.');
+      toast('세션을 다시 열었습니다. 대화를 계속할 수 있습니다.');
       ctx.onChanged?.();
       // #1820 — 되살린 세션의 화면으로 데려간다. 안 데려가면 "되살렸다는데 어디 있지?"가 된다(이 목록에서는 사라지고,
       //  사용자는 사이드바를 뒤져야 했다). 생성 응답을 캐시에 남겨 라우트가 곧바로 그린다 — #4694 이후 대개 **같은 id** 라
@@ -544,7 +545,7 @@ function archivePart(ctx: PartCtx): Part {
         if (await confirmForceRestore({ name: s.label })) { await restore(s, true); return; }
         return;
       }
-      toast('되살리지 못했어요 — ' + (e && e.message ? e.message : e), true);
+      toast('되살리지 못했습니다. ' + (e && e.message ? e.message : e), true);
     } finally { workingId = ''; sig = ''; paint(); }
   }
   // 휴지통으로(#1851) — 종전엔 이 × 가 곧바로 '완전 삭제'(desired-state 제거)였다. 완전 삭제는 이제 휴지통 안에서만 한다.
@@ -555,10 +556,10 @@ function archivePart(ctx: PartCtx): Part {
     try {
       const r = await sessionTrashOp('trash', sessionNames(s));
       if (r.skipped.length && !r.done.length) throw new Error(r.skipped[0].why || '휴지통으로 보내지 못했습니다');
-      toast('휴지통으로 보냈어요 — 사이드바 [휴지통]에서 되돌릴 수 있어요.');
+      toast('휴지통으로 보냈습니다. 사이드바의 [휴지통]에서 되돌릴 수 있습니다.');
       ctx.onChanged?.();
     } catch (e: any) {
-      toast('휴지통으로 보내지 못했어요 — ' + (e && e.message ? e.message : e), true);
+      toast('휴지통으로 보내지 못했습니다. ' + (e && e.message ? e.message : e), true);
     } finally { workingId = ''; sig = ''; paint(); }
   }
 
@@ -570,8 +571,8 @@ function archivePart(ctx: PartCtx): Part {
     if (!ss.length) {
       root.replaceChildren(el('div', { class: 'pn-empty' },
         pnIcon('box', 'pn-i big'),
-        el('b', { text: '보관한 세션이 아직 없어요.' }),
-        el('p', { class: 'pn-fine', text: '세션 머리줄 [⋯ ▸ 이 세션 보관]으로 담깁니다 — 대화는 그대로 남고, 언제든 되살릴 수 있어요.' })));
+        el('b', { text: '보관한 세션이 아직 없습니다.' }),
+        el('p', { class: 'pn-fine', text: '세션 위쪽 [⋯]의 [이 세션 보관]으로 보관합니다. 대화는 그대로 남고 언제든 되살릴 수 있습니다.' })));
       return;
     }
     const rows = ss.map((s) => {
@@ -580,7 +581,7 @@ function archivePart(ctx: PartCtx): Part {
       const keep = canRestore(s);
       return el('div', { class: 'pn-arow' + (busy ? ' busy' : ''), 'data-ctx': 'session', 'data-sid': s.id },
         el('span', { class: 'v2-dot ' + (keep ? 'idle' : ''), 'aria-hidden': 'true' }),
-        el('a', { class: 'n ell', href: '#/s/' + encodeURIComponent(s.id), title: t + ' — 대화를 봅니다' , text: t }),
+        el('a', { class: 'n ell', href: '#/s/' + encodeURIComponent(s.id), title: t + '. 대화를 봅니다' , text: t }),
         el('span', { class: 'pn-fine w', text: keep ? '보관됨' : '끝난 세션' }),
         ...(s.lastSeen ? [el('span', { class: 'pn-fine w', text: relTime(new Date(s.lastSeen).toISOString()) })] : []),
         ...(keep ? [el('button', {
@@ -588,7 +589,7 @@ function archivePart(ctx: PartCtx): Part {
           title: '저장해 둔 설정 그대로 다시 열고, 대화를 이어 붙입니다.', onclick: () => void restore(s),
         })] : [el('a', { class: 'btn-text', href: '#/s/' + encodeURIComponent(s.id), text: '대화 보기' })]),
         el('button', {
-          class: 'pn-arow-x', type: 'button', title: '휴지통으로 보내기 — 휴지통에서 되돌리거나 완전히 지울 수 있어요', 'aria-label': `「${t}」 휴지통으로`,
+          class: 'pn-arow-x', type: 'button', title: '휴지통으로 보내기. 휴지통에서 되돌리거나 완전히 지울 수 있습니다', 'aria-label': `「${t}」 휴지통으로`,
           onclick: () => void purge(s, t),
         }, pnIcon('x', 'pn-i xs')));
     });
@@ -691,7 +692,7 @@ function makeZoom(o: ZoomOpts): Zoom {
     box.classList.toggle('is-fit', fit);
     lbl.textContent = (fit ? '맞춤 ' : '') + Math.round(z * 100) + '%';
     lbl.title = fit
-      ? '칸 폭에 맞춰 자동으로 맞춥니다 — 누르면 100% 로 고정합니다.'
+      ? '칸 폭에 맞춰 크기를 자동으로 조절합니다. 누르면 100%로 고정합니다.'
       : '누르면 다시 칸 폭에 맞춥니다 (⌘0).';
     less.disabled = z <= ZOOM_STEPS[0] + 0.001;
     more.disabled = z >= ZOOM_STEPS[ZOOM_STEPS.length - 1] - 0.001;
@@ -750,6 +751,22 @@ function makeZoom(o: ZoomOpts): Zoom {
   };
 }
 
+/** 웹 칸(프레임 · 원격 화면)의 메뉴 — 지금 되는 것만. 주소가 없으면 할 일이 없어 사이드바 빈 자리의 메뉴가 뜬다(#6565). */
+function webMenu(u: string, o: { back: HTMLButtonElement; fwd: HTMLButtonElement; reload: () => void }): CtxResult | null {
+  if (!u || u === 'about:blank') return null;
+  return {
+    title: u.length > 40 ? u.slice(0, 40) + '…' : u, sub: '웹',
+    rows: [
+      ...(o.back.disabled ? [] : [{ label: '뒤로', icon: 'chevL', run: () => o.back.click() }]),
+      ...(o.fwd.disabled ? [] : [{ label: '앞으로', icon: 'chevR', run: () => o.fwd.click() }]),
+      { label: '새로고침', icon: 'refresh', hint: touchOnly() ? '' : isMacPlatform() ? '⌘R' : 'Ctrl+R', run: o.reload },
+      { sep: true, label: '' },
+      { label: '새 창에서 열기', icon: 'window', run: () => window.open(u, '_blank', 'noopener') },
+      copyLinkRow(u),
+    ],
+  };
+}
+
 function webPart(ctx: PartCtx, frameOnly = false): Part {
   //  데스크톱 앱(#1829 브라우저 서피스)이면 AI 와 같이 쓰는 탭으로 그린다(#4993) — webview 는 칸 안이 아니라 브라우저 층에 산다.
   //   끼워 넣은 판(미리보기 안 라이블리)은 제외한다 — 거기엔 서피스가 없고(preload 가 없다) 탭 대장도 바깥 것이 아니다.
@@ -779,7 +796,7 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
   const frame = (live
     ? el('webview', { class: 'pn-webframe' })
     : el('iframe', { class: 'pn-webframe', referrerpolicy: 'no-referrer-when-downgrade' })) as HTMLElement;
-  const input = el('input', { class: 'pn-web-in', type: 'text', placeholder: '주소 또는 검색어 — 예: docs.google.com', 'aria-label': '주소' }) as HTMLInputElement;
+  const input = el('input', { class: 'pn-web-in', type: 'text', placeholder: '주소 또는 검색어 (예: docs.google.com)', 'aria-label': '주소' }) as HTMLInputElement;
   // 주소칸을 누르면 통째로 잡힌다 — 긴 주소 중간에 커서가 꽂히면 다시 치기가 번거롭다(브라우저 관용).
   input.onfocus = () => input.select();
 
@@ -866,22 +883,8 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
   const fwdBtn = el('button', { class: 'pn-web-btn ic', type: 'button', 'aria-label': '앞으로',
     title: live ? '뒤로 오기 전 화면으로 갑니다.' : '뒤로 오기 전에 보던 주소로 다시 갑니다.',
     onclick: () => step(1) }, pnIcon('chev', 'pn-i sm')) as HTMLButtonElement;
-  // #3784 우클릭(칸 어디서나 — 프레임 안은 남의 문서라 안 온다) — 뒤로·앞으로·새로고침·주소 복사·새 창
-  bindCtx(root, () => {
-    const u = frame.getAttribute('src') || input.value || '';
-    return {
-      title: u ? (u.length > 40 ? u.slice(0, 40) + '…' : u) : '웹 칸', sub: '웹',
-      rows: [
-        { label: '뒤로', icon: 'chevL', off: backBtn.disabled, run: () => backBtn.click() },
-        { label: '앞으로', icon: 'chevR', off: fwdBtn.disabled, run: () => fwdBtn.click() },
-        { label: '다시 불러오기', icon: 'refresh', hint: '⌘R', off: !u, run: () => reload() },
-        { sep: true, label: '' },
-        { label: '새 창에서 열기', icon: 'open', off: !u, run: () => window.open(u, '_blank', 'noopener') },
-        { label: '주소 복사', icon: 'copy', off: !u, run: () => void copyText(u).then((ok) => { if (ok) toast('주소를 복사했어요'); }) },
-        { label: '주소 입력', icon: 'pen', run: () => { input.focus(); input.select(); } },
-      ],
-    };
-  });
+  // #3784 우클릭(칸 어디서나 — 프레임 안은 남의 문서라 안 온다)
+  bindCtx(root, () => webMenu(frame.getAttribute('src') || input.value || '', { back: backBtn, fwd: fwdBtn, reload }));
   //  ⚠ [열기] 단추는 뺐다(원준 2026-08-21 재배치) — 주소칸에서 Enter 가 같은 일을 하고, 좁은 곁칸에서 그 자리는
   //   주소가 보이는 폭이 더 값지다. 밖으로 내보내는 [↗]는 그대로 둔다(그건 Enter 로 못 하는 일이다).
   //  배율 단추도 주소줄에서 뺐다(#762) — 무대 오른쪽 아래 알약으로 간다. 여기 있던 28px 짜리 셋은 옆
@@ -891,11 +894,11 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
     el('div', { class: 'pn-web-bar' },
       el('span', { class: 'pn-web-navs' },
         backBtn, fwdBtn,
-        el('button', { class: 'pn-web-btn ic', type: 'button', title: '이 칸만 다시 불러옵니다 — ⌘R(윈도는 Ctrl+R)도 같습니다.', 'aria-label': '다시 불러오기', onclick: () => reload() }, pnIcon('undo', 'pn-i sm'))),
+        el('button', { class: 'pn-web-btn ic', type: 'button', title: '이 칸만 다시 불러옵니다. ⌘R(윈도우는 Ctrl+R)을 눌러도 됩니다.', 'aria-label': '다시 불러오기', onclick: () => reload() }, pnIcon('undo', 'pn-i sm'))),
       input,
       openTab),
     stage,
-    live ? null : el('p', { class: 'pn-web-note pn-fine', text: '빈 화면인가요? 그 사이트가 창 안에 뜨는 걸 막은 거예요 — 오른쪽 ↗ 로 새 탭에서 여세요. 데스크톱 앱에서는 이 칸 안에 그대로 뜹니다.' }));
+    live ? null : el('p', { class: 'pn-web-note pn-fine', text: '빈 화면이면 그 사이트가 이 칸에서 열리지 않게 막은 것입니다. 오른쪽 [↗]를 눌러 새 탭에서 여세요. 데스크톱 앱에서는 이 칸에서 열립니다.' }));
   /** 배율을 화면에 입힌다. 앱은 <webview> 의 진짜 배율, 웹은 프레임을 넓게 잡고 줄여 그린다.
    *  ⚠ 웹(iframe)에서 폭을 그대로 두고 축소만 하면 오른쪽에 빈 자리가 생긴다 — **논리 폭을 1/배율 로 키워야**
    *   사이트가 그만큼 넓은 화면인 줄 알고 데스크톱 배치를 펴고, 그게 칸 안에 통째로 들어온다. */
@@ -1053,7 +1056,7 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   let adopting = false;
   let curZ = 1;
   const stage = el('div', { class: 'pn-webstage' });
-  const input = el('input', { class: 'pn-web-in', type: 'text', placeholder: '주소 또는 검색어 — 예: docs.google.com', 'aria-label': '주소' }) as HTMLInputElement;
+  const input = el('input', { class: 'pn-web-in', type: 'text', placeholder: '주소 또는 검색어 (예: docs.google.com)', 'aria-label': '주소' }) as HTMLInputElement;
   input.onfocus = () => input.select();
   //  ⚠ 늘 «붙여 둔 탭» 을 쓴다 — 대장에서 탭이 없어졌다 다시 생기면(새 BTab) 그 탭은 자리가 없어 셸 뒤 투명도 1% 로 숨는다.
   //   그대로 ensureTab 만 부르면 사람이 친 주소가 안 보이는 탭에 실렸다(#4993 격리 리뷰). 다르면 여기서 다시 붙인다.
@@ -1088,7 +1091,7 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   openTab.onclick = (e: Event) => { const u = tab().url; if (!u) { e.preventDefault(); return; } openTab.href = u; };
   // AI 표시 — 이 탭을 AI 가 쓰고 있으면(최근 1분) 뜬다. 누르면 이 탭의 AI 조작을 멈추고, 다시 누르면 푼다.
   const aiChip = el('button', { class: 'pn-web-ai', type: 'button', hidden: true }) as HTMLButtonElement;
-  aiChip.onclick = () => { const t = tab(); setPaused(t, !t.paused); sync(); toast(t.paused ? '이 탭의 AI 조작을 멈췄어요. 다시 누르면 풀립니다.' : 'AI 가 이 탭을 다시 쓸 수 있어요.'); };
+  aiChip.onclick = () => { const t = tab(); setPaused(t, !t.paused); sync(); toast(t.paused ? '이 탭의 AI 조작을 멈췄습니다. 다시 누르면 AI가 쓸 수 있습니다.' : 'AI가 이 탭을 다시 쓸 수 있습니다.'); };
   // 사람에게 넘기기 — AI 가 부탁한 일(로그인·인증 등)을 사람이 끝내고 [완료]를 누른다.
   //  (#6509 · 상민 2026-12-17 «못해요 누르니까 유저가 무슨 문제 겪는지 확인도 안 하고 그냥 끝내버리는 게 맞냐») [못 해요] 는 곧바로 «못 한다» 로
   //   끝내지 않는다 — 무엇이 막혔는지 하나를 고르게 하고(계정 없음 · 비밀번호 모름 · 화면 이상 · 다음에 · 직접 적기) 그 까닭을 AI 에게 함께 보낸다.
@@ -1102,11 +1105,11 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     if (t) answerHandoff(t, done, why ?? null);
     sync();
   };
-  const noBtn = el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: '무엇이 막혔는지 고르면 AI 가 다른 방법을 찾아요.',
+  const noBtn = el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: '안 되는 이유를 고르면 AI가 다른 방법을 찾습니다.',
     onclick: () => { const t = getTab(hoKey()); if (!t?.handoff) return; whyFor = t.handoff; whyNote.value = ''; whyForm.hidden = true; sync(); whyFirst.focus(); } }) as HTMLButtonElement;
   const hoActs = el('span', { class: 'pn-web-ho-acts' },
-    el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => reply(true) }), noBtn);
-  const whyNote = el('input', { class: 'pn-web-why-in', type: 'text', maxlength: String(HANDOFF_NOTE_MAX), placeholder: '무엇이 막혔는지 적어 주세요', 'aria-label': '무엇이 막혔는지 적기' }) as HTMLInputElement;
+    el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈습니다. AI가 계속합니다.', onclick: () => reply(true) }), noBtn);
+  const whyNote = el('input', { class: 'pn-web-why-in', type: 'text', maxlength: String(HANDOFF_NOTE_MAX), placeholder: '안 되는 부분을 적어 주세요', 'aria-label': '안 되는 부분 적기' }) as HTMLInputElement;
   const whySend = el('button', { class: 'pn-web-btn pri', type: 'button', text: '보내기',
     onclick: () => { const n = whyNote.value.trim(); if (!n) { whyNote.focus(); return; } reply(false, { reason: 'other', note: n }); } }) as HTMLButtonElement;
   const whyBack = (): void => { whyFor = null; sync(); noBtn.focus(); };
@@ -1117,11 +1120,11 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   const whyForm = el('span', { class: 'pn-web-why-form', hidden: true }, whyNote, whySend);
   const whyChips = HANDOFF_REASONS.map((r) => el('button', { class: 'pn-web-btn', type: 'button', 'data-why': r.id, text: r.label, onclick: () => reply(false, { reason: r.id }) }) as HTMLButtonElement);
   const whyFirst = whyChips[0]!;
-  const whyActs = el('span', { class: 'pn-web-ho-acts pn-web-why', role: 'group', 'aria-label': '무엇이 막혔나요?', hidden: true,
+  const whyActs = el('span', { class: 'pn-web-ho-acts pn-web-why', role: 'group', 'aria-label': '어떤 부분이 안 되나요?', hidden: true,
     onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); whyBack(); } } },
     ...whyChips,
     el('button', { class: 'pn-web-btn', type: 'button', 'data-why': 'other', text: '직접 적기', onclick: () => { whyForm.hidden = false; whyNote.focus(); } }),
-    el('button', { class: 'pn-web-btn ghost', type: 'button', text: '돌아가기', title: '[완료] · [못 해요] 로 돌아갑니다.', onclick: () => whyBack() }));
+    el('button', { class: 'pn-web-btn ghost', type: 'button', text: '돌아가기', title: '[완료] · [못 해요]로 돌아갑니다.', onclick: () => whyBack() }));
   const handoffBar = el('div', { class: 'pn-web-handoff', role: 'status', hidden: true },
     el('span', { class: 'pn-web-ho-h', text: '내 차례' }), hoText, hoActs, whyActs, whyForm);
   // 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt 를 앱 창 전체를 막는 시스템 창 대신 **이 탭 위에만** 그린다(데스크톱이 넘겨준다).
@@ -1142,7 +1145,7 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     if (!t || !d) return;
     dlgOk.disabled = true; dlgNo.disabled = true;
     void answerDialog(t, accept, d.kind === 'prompt' && accept ? dlgIn.value : undefined)
-      .catch(() => { toast('이미 닫힌 창이에요 — AI 가 먼저 답했거나 페이지가 바뀌었어요.'); })
+      .catch(() => { toast('이미 닫힌 창입니다. AI가 먼저 답했거나 페이지가 바뀌었습니다.'); })
       .finally(() => { dlgOk.disabled = false; dlgNo.disabled = false; sync(); });
   };
   dlgOk.onclick = () => dlgAnswer(true);
@@ -1156,27 +1159,13 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     dlgAnswer(a === 'accept');
   };
   const empty = el('div', { class: 'pn-web-empty' },
-    el('p', { class: 'pn-web-empty-h', text: '주소를 넣으면 이 칸에서 열립니다.' }),
-    el('p', { class: 'pn-web-empty-p', text: options?.temporary ? '메일에서 인증을 마친 뒤 연결 화면 탭으로 돌아가세요.' : '이 세션의 AI 도 이 탭을 같이 씁니다. 사이트에 로그인해 두면 AI 가 그 로그인으로 일해요.' }));
-  bindCtx(root, () => {
-    const u = tab().url || input.value || '';
-    return {
-      title: u ? (u.length > 40 ? u.slice(0, 40) + '…' : u) : '웹 칸', sub: '웹',
-      rows: [
-        { label: '뒤로', icon: 'chevL', off: backBtn.disabled, run: () => backBtn.click() },
-        { label: '앞으로', icon: 'chevR', off: fwdBtn.disabled, run: () => fwdBtn.click() },
-        { label: '다시 불러오기', icon: 'refresh', hint: '⌘R', off: !u, run: () => reload() },
-        { sep: true, label: '' },
-        { label: '새 창에서 열기', icon: 'open', off: !u, run: () => window.open(u, '_blank', 'noopener') },
-        { label: '주소 복사', icon: 'copy', off: !u, run: () => void copyText(u).then((ok) => { if (ok) toast('주소를 복사했어요'); }) },
-        { label: '주소 입력', icon: 'pen', run: () => { input.focus(); input.select(); } },
-      ],
-    };
-  });
+    el('p', { class: 'pn-web-empty-h', text: '주소를 입력하면 이 칸에서 열립니다.' }),
+    el('p', { class: 'pn-web-empty-p', text: options?.temporary ? '메일에서 인증을 마친 뒤 연결 화면 탭으로 돌아가세요.' : '이 세션의 AI도 이 탭을 같이 씁니다. 사이트에 로그인해 두면 AI가 그 로그인으로 일합니다.' }));
+  bindCtx(root, () => webMenu(tab().url || input.value || '', { back: backBtn, fwd: fwdBtn, reload }));
   root.append(
     el('div', { class: 'pn-web-bar' },
       el('span', { class: 'pn-web-navs' }, backBtn, fwdBtn,
-        el('button', { class: 'pn-web-btn ic', type: 'button', title: '이 칸만 다시 불러옵니다 — ⌘R(윈도는 Ctrl+R)도 같습니다.', 'aria-label': '다시 불러오기', onclick: () => reload() }, pnIcon('undo', 'pn-i sm'))),
+        el('button', { class: 'pn-web-btn ic', type: 'button', title: '이 칸만 다시 불러옵니다. ⌘R(윈도우는 Ctrl+R)을 눌러도 됩니다.', 'aria-label': '다시 불러오기', onclick: () => reload() }, pnIcon('undo', 'pn-i sm'))),
       input, aiChip, openTab),
     handoffBar,
     stage);
@@ -1195,7 +1184,7 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     aiChip.classList.toggle('busy', t.aiBusy > 0);
     aiChip.classList.toggle('paused', t.paused);
     aiChip.textContent = t.paused ? 'AI 멈춤' : (t.aiBusy > 0 ? 'AI 조작 중' : 'AI');
-    aiChip.title = t.paused ? 'AI 조작을 멈춰 두었어요 — 누르면 다시 쓸 수 있게 합니다.' : 'AI 가 이 탭을 쓰고 있어요 — 누르면 AI 조작을 멈춥니다(사람은 계속 쓸 수 있어요).';
+    aiChip.title = t.paused ? 'AI 조작을 멈춰 두었습니다. 누르면 AI가 다시 쓸 수 있습니다.' : 'AI가 이 탭을 쓰고 있습니다. 누르면 AI 조작을 멈춥니다. 사람은 계속 쓸 수 있습니다.';
     //  (#6529) 새 탭 칸은 부탁이 걸린 탭(handoffKey)의 부탁을 보인다 — 그 칸에서 누른 답이 그 부탁의 답이다.
     const ho = (hoKey() === key ? t : getTab(hoKey()))?.handoff ?? null;
     handoffBar.hidden = !ho;
@@ -1401,14 +1390,22 @@ function viewerPart(ctx: PartCtx): Part {
   };
   let list: FlatFile[] = [];
   let path = '';
-  // #3784 우클릭 — 경로/이름 복사(펴 놓은 것이 있을 때). «새 뷰어 탭»은 뺐다 — 파일마다 뷰어가 하나다(#4135).
+  // #3784 우클릭 — 막대의 단추(고치기 · 내려받기)와 같은 일에 복사를 더한다. 펴 놓은 것이 없으면 사이드바 빈 자리의 메뉴가 뜬다(#6565).
   bindCtx(root, () => {
-    const name = path ? path.split('/').pop() || path : '';
+    if (!path) return null;
+    const at = path;
+    //  자료 보기 주소(#/f) — 세션 안 파일은 그런 주소가 없어 링크 행이 없다.
+    const link = src ? (src.root ? '#/f?root=' + encodeURIComponent(src.root) + '&path=' + encodeURIComponent(at) : '')
+      : ctx.id > 0 ? '#/f?root=shared&path=' + encodeURIComponent('project/' + ctx.id + '/' + at) : '';
     return {
-      title: name || '뷰어', sub: path ? path : '펴 놓은 파일 없음',
+      title: base(at), sub: at,
       rows: [
-        { label: '경로 복사', icon: 'copy', off: !path, run: () => void copyText(path).then((ok) => { if (ok) toast('경로를 복사했어요'); }) },
-        { label: '파일 이름 복사', icon: 'copy', off: !path, run: () => void copyText(name).then((ok) => { if (ok) toast('복사했어요'); }) },
+        ...(ed ? [] : [{ label: '새로고침', icon: 'refresh', run: () => void open(at, true, true) }]),   // 고치는 중에는 쓰던 글이 화면에서 사라진다
+        ...(canEdit(at) && !ed ? [{ label: '고치기', icon: 'pencil', run: () => void beginEdit() }] : []),
+        { label: '내려받기', icon: 'download', run: () => void authDownload(fileUrl(at) + '&download=1', base(at)) },
+        { sep: true, label: '' },
+        copyRow('경로 복사', at, '경로를 복사했습니다'),
+        ...(link ? [copyLinkRow(link)] : []),
       ],
     };
   });
@@ -1475,7 +1472,7 @@ function viewerPart(ctx: PartCtx): Part {
   const upIn = el('input', { type: 'file', multiple: 'true', hidden: true }) as HTMLInputElement;
   upIn.addEventListener('change', () => { const picked = upFromInput(upIn); upIn.value = ''; void upload(picked); });
   root.append(upIn);
-  const UP_TITLE = '컴퓨터에서 파일을 고릅니다 — 자료에 저장되고 이 칸에서 바로 열려요';
+  const UP_TITLE = '컴퓨터에서 파일을 고릅니다. 자료에 저장되고 이 칸에서 바로 열립니다';
   /** 올리기 버튼. 목록에선 글자까지, 파일을 보는 중인 좁은 바에선 아이콘만(할 수 있는 일은 같다). */
   const upBtn = (withText: boolean): HTMLElement => el('button', {
     class: 'pn-web-btn', type: 'button', title: UP_TITLE, 'aria-label': '파일 올리기', onclick: () => upIn.click(),
@@ -1483,19 +1480,19 @@ function viewerPart(ctx: PartCtx): Part {
 
   async function upload(items: UpItem[], emptyDirs: string[] = []): Promise<void> {
     if (!items.length && !emptyDirs.length) return;
-    if (!(ctx.id > 0)) { toast('이 화면은 프로젝트 폴더가 없어 파일을 둘 곳이 없어요.', true); return; }
+    if (!(ctx.id > 0)) { toast('이 화면에는 프로젝트 폴더가 없어 파일을 저장할 수 없습니다.', true); return; }
     //  같은 이름이 이미 있으면 **묻고 나서** 덮는다 — 자료는 이 프로젝트의 모든 세션이 읽는 공용물이라
     //  조용히 갈아 끼우면 남의 근거가 소리 없이 바뀐다. 목록은 이때만 읽는다(#4135 — 뷰어는 목록을 그리지 않으므로 틱마다 안 받는다).
     await loadList();
     const over = items.filter((u) => taken.has(u.rel));
     if (over.length && !(await confirmDialog({
       title: over.length === 1 ? `「${base(over[0].rel)}」를 덮어쓸까요?` : `이미 있는 자료 ${over.length}개를 덮어쓸까요?`,
-      message: '자료에 같은 이름이 이미 있어요. 덮어쓰면 예전 파일은 되돌릴 수 없습니다.',
+      message: '자료에 같은 이름이 이미 있습니다. 덮어쓰면 예전 파일은 되돌릴 수 없습니다.',
       lines: over.slice(0, 8).map((u) => '• ' + u.rel).concat(over.length > 8 ? ['…외 ' + (over.length - 8) + '개'] : []),
       confirmText: '덮어쓰기', danger: true,
     }))) return;
     const ac = new AbortController();
-    toast(items.length > 1 ? items.length + '개를 올리는 중이에요…' : '올리는 중이에요…');
+    toast(items.length > 1 ? items.length + '개를 올리는 중입니다…' : '올리는 중입니다…');
     const r = await upSend({
       items, emptyDirs, signal: ac.signal,
       fileUrl: (p2) => '/api/ui/v6/projects/' + ctx.id + '/file?path=' + encodeURIComponent(p2),
@@ -1576,8 +1573,8 @@ function viewerPart(ctx: PartCtx): Part {
     flipLbl.textContent = `${i + 1} / ${sibs.length}`;
     prevBtn.disabled = i === 0;
     nextBtn.disabled = i === sibs.length - 1;
-    prevBtn.title = i > 0 ? `이전 파일로 넘깁니다 (←) — ${base(sibs[i - 1])}` : '이 폴더의 첫 파일이에요';
-    nextBtn.title = i < sibs.length - 1 ? `다음 파일로 넘깁니다 (→) — ${base(sibs[i + 1])}` : '이 폴더의 마지막 파일이에요';
+    prevBtn.title = i > 0 ? `이전 파일: ${base(sibs[i - 1])} (왼쪽 방향키)` : '이 폴더의 첫 파일입니다';
+    nextBtn.title = i < sibs.length - 1 ? `다음 파일: ${base(sibs[i + 1])} (오른쪽 방향키)` : '이 폴더의 마지막 파일입니다';
   }
   async function loadSibs(): Promise<void> {
     const dir = dirOf(path);
@@ -1636,7 +1633,7 @@ function viewerPart(ctx: PartCtx): Part {
     //   펴 둔 것이 없으면 부품 기본 이름으로 돌아간다.
     ctx.setTabTitle?.(path ? base(path) : null);
     if (!path) {
-      bar.replaceChildren(el('span', { class: 'pn-fine', text: '펴 놓은 파일 없음' }), ...(ctx.id > 0 ? [upBtn(true)] : []));
+      bar.replaceChildren(el('span', { class: 'pn-fine', text: '열어 둔 파일 없음' }), ...(ctx.id > 0 ? [upBtn(true)] : []));
       return;
     }
     //  고치는 중 — 막대도 그 일만 말한다(다시 불러오기·올리기·내려받기는 지금 할 일이 아니다).
@@ -1656,7 +1653,7 @@ function viewerPart(ctx: PartCtx): Part {
     bar.replaceChildren(
       el('b', { class: 'pn-ed-name ell', text: base(path), title: path }),
       //  고치기(#762, 원준 2026-09-05) — 브라우저가 고칠 수 있는 것(글·시안)에만 선다. 그림·PDF·영상엔 안 뜬다.
-      ...(canEdit(path) ? [el('button', { class: 'pn-web-btn ic', type: 'button', title: '이 파일을 고칩니다 — 저장하면 자료의 원본이 바뀝니다',
+      ...(canEdit(path) ? [el('button', { class: 'pn-web-btn ic', type: 'button', title: '이 파일을 고칩니다. 저장하면 자료의 원본이 바뀝니다',
         'aria-label': '고치기', onclick: () => { void beginEdit(); } }, pnIcon('pencil', 'pn-i sm'))] : []),
       //  새로고침(#762, 원준 2026-09-04) — 같은 파일을 **다시 받아** 편다(세션이 방금 고친 시안·PDF 를 그 자리에서 본다).
       //  배율은 그대로다(세션마다 기억하는 값이라 다시 펴도 안 바뀐다). 웹 칸의 ↺ 와 같은 아이콘·같은 자리.
@@ -1683,10 +1680,10 @@ function viewerPart(ctx: PartCtx): Part {
   async function beginEdit(): Promise<void> {
     if (!path || ed || !canEdit(path)) return;
     const r = await fetch(fileUrl(path), { headers: authHeaders(), cache: 'no-store' }).catch(() => null);
-    if (!r || !r.ok) { toast('파일을 읽지 못해 고치기를 열 수 없어요.', true); return; }
+    if (!r || !r.ok) { toast('파일을 읽지 못해 고치기를 열 수 없습니다.', true); return; }
     const txt = await r.text();
     if (txt.length > EDIT_MAX) {
-      toast(`너무 큰 파일이라 여기서는 못 고쳐요(${fmtSize(txt.length)}) — 내려받아 고친 뒤 다시 올려 주세요.`, true);
+      toast(`파일이 ${fmtSize(txt.length)}라서 여기서는 고칠 수 없습니다. 내려받아 고친 뒤 다시 올려 주세요.`, true);
       return;
     }
     const ta = el('textarea', { class: 'pn-ed-ta', spellcheck: 'false', 'aria-label': base(path) + ' 고치기' }) as HTMLTextAreaElement;
@@ -1715,17 +1712,17 @@ function viewerPart(ctx: PartCtx): Part {
     //  (도장을 못 구했으면 묻지 않는다 — 모르는 것을 충돌이라고 우기면 저장이 영영 막힌다.)
     const cur = await stampNow();
     if (cur && ed.stamp && cur !== ed.stamp && !(await confirmDialog({
-      title: `「${base(p2)}」가 그 사이 바뀌었어요`,
+      title: `「${base(p2)}」 파일이 그 사이 바뀌었습니다`,
       message: '고치는 동안 다른 곳(세션이나 다른 사람)에서 이 파일이 바뀌었습니다. 덮어쓰면 그 수정은 사라집니다.',
       confirmText: '덮어쓰기', danger: true,
     }))) return;
     const r = await fetch(fileUrl(p2), { method: 'PUT', headers: authHeaders(), body: text }).catch(() => null);
     if (ctx.dead() || !ed || path !== p2) return;
-    if (!r || !r.ok) { toast('저장하지 못했어요' + (r ? ` (${r.status})` : ''), true); return; }
+    if (!r || !r.ok) { toast('저장하지 못했습니다.' + (r ? ` 요청 실패 (${r.status})` : ''), true); return; }
     const j: any = await r.json().catch(() => null);
     ed.saved = text;
     ed.stamp = j && j.mtime ? j.mtime + ':' + (j.size ?? '') : await stampNow();
-    toast('저장했어요');
+    toast('저장했습니다');
     paintBar();
     void loadList();   // 크기·시각이 바뀌었다 — 목록과 8초 틱의 자가 비교가 새 값을 쓰게
   }
@@ -1735,7 +1732,7 @@ function viewerPart(ctx: PartCtx): Part {
     if (!ed) return true;
     if (dirty() && !(await confirmDialog({
       title: '고치던 내용을 버릴까요?',
-      message: '저장하지 않은 수정이 있어요. 버리면 되돌릴 수 없습니다.',
+      message: '저장하지 않은 수정이 있습니다. 버리면 되돌릴 수 없습니다.',
       confirmText: '버리기', danger: true,
     }))) return false;
     ed = null;
@@ -1761,10 +1758,10 @@ function viewerPart(ctx: PartCtx): Part {
     const noProject = !(ctx.id > 0);
     showPlain(el('div', { class: 'pn-empty' },
       pnIcon('eye', 'pn-i big'),
-      el('b', { text: '자료 칸에서 파일을 두 번 누르면 여기에 열려요.' }),
+      el('b', { text: touchText('자료 칸에서 파일을 누르면 여기에 열립니다.', '자료 칸에서 파일을 두 번 누르면 여기에 열립니다.') }),
       el('p', { class: 'pn-fine', text: noProject
-        ? '세션이 만든 파일은 [세션 파일] 칸이나 타임라인의 산출물에서 여세요 — 여기서 보고 내려받을 수 있어요.'
-        : '파일마다 뷰어가 하나씩 뜨고, 먼저 연 것은 그대로 남아요. 컴퓨터의 파일을 바로 보려면 [올리기].' }),
+        ? '세션이 만든 파일은 [세션 파일] 칸이나 타임라인의 산출물에서 여세요. 거기서 보고 내려받을 수 있습니다.'
+        : '파일마다 창이 하나씩 열리고, 먼저 연 파일은 그대로 남습니다. 컴퓨터의 파일을 바로 보려면 [올리기]를 누르세요.' }),
       ...(noProject ? [] : [upBtn(true)])));
   }
 
@@ -1783,7 +1780,7 @@ function viewerPart(ctx: PartCtx): Part {
     //   넘어갔으므로(viaAlt), 여기 왔다는 것은 넘어갈 자리가 없다는 뜻이다 — 왜 못 읽는지와 다음 할 일을 말한다.
     if (src) { showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: viewerFailText({ status: r ? r.status : 0, session: !src.root }) })); return; }
     if (r && r.status === 413) {
-      showPlain(el('div', { class: 'pn-empty' }, pnIcon('drop', 'pn-i big'), el('b', { text: '미리보기엔 너무 큰 파일이에요.' }),
+      showPlain(el('div', { class: 'pn-empty' }, pnIcon('drop', 'pn-i big'), el('b', { text: '미리보기엔 너무 큰 파일입니다.' }),
         el('p', { class: 'pn-fine', text: '내려받아서 보세요.' }),
         el('button', { class: 'pn-web-btn', type: 'button', text: '내려받기', onclick: () => { void authDownload(fileUrl(p2) + '&download=1', base(p2)); } })));
       return;
@@ -1899,7 +1896,7 @@ function viewerPart(ctx: PartCtx): Part {
       const vd = el('video', { class: 'pn-ed-img', src: fileUrl(p2), controls: 'true', preload: 'metadata', playsinline: 'true' }) as HTMLVideoElement;
       vd.addEventListener('error', () => {
         if (path !== p2) return;
-        showPlain(el('div', { class: 'pn-empty' }, pnIcon('drop', 'pn-i big'), el('b', { text: '이 브라우저가 이 영상의 형식(코덱)을 재생하지 못해요.' }),
+        showPlain(el('div', { class: 'pn-empty' }, pnIcon('drop', 'pn-i big'), el('b', { text: '이 브라우저가 이 영상의 형식(코덱)을 재생하지 못합니다.' }),
           el('p', { class: 'pn-fine', text: '내려받아 재생하거나 MP4(H.264)로 바꿔 다시 올려 주세요.' }),
           el('button', { class: 'pn-web-btn', type: 'button', text: '내려받기', onclick: () => { void authDownload(fileUrl(p2) + '&download=1', base(p2)); } })));
       }, { once: true });
@@ -1952,7 +1949,7 @@ function viewerPart(ctx: PartCtx): Part {
     }).catch(() => null);
     if (swapped) return;                           // 프로젝트 사본으로 넘어갔다(viaAlt) — 그쪽 open 이 그린다
     if (path !== p2) return;                       // 그 사이 다른 걸 골랐다
-    if (!out) { showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: '파일을 읽지 못했어요.' })); return; }
+    if (!out) { showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: '파일을 읽지 못했습니다.' })); return; }
     //  도장은 잡지 않는다 — 응답을 렌더러가 쥐고 있어 헤더를 볼 수 없다. 자가 비교는 다음 열기부터 선다.
     shownStamp = '';
     showPlain(el('div', { class: 'pn-fp' }, ...(out.tools.length ? [el('div', { class: 'pn-fp-tools' }, ...out.tools)] : []), out.body));
@@ -2063,7 +2060,7 @@ function appsPart(ctx: PartCtx): Part {
     //  이미 붙어 있던 앱이면 «새로 붙음»이 없다 — 그 탭을 보여 달라고 따로 말한다(누른 사람은 그 앱을 보려고 눌렀다).
     if (await attachAppToSession(sid, a.id, a.title)) {
       ctx.paneRoot().dispatchEvent(new CustomEvent(SHOW_SESSAPP_EVT, { detail: { app_id: a.id } }));
-      toast(`「${a.title}」을(를) 이 세션에 붙였어요 — 사이드바에서 AI 와 같이 씁니다.`);
+      toast(`「${a.title}」을(를) 이 세션에 추가했습니다. 사이드바에서 AI와 함께 쓸 수 있습니다.`);
     }
   };
 
@@ -2075,8 +2072,8 @@ function appsPart(ctx: PartCtx): Part {
     if (ctx.dead()) return;
     if (!apps.length) {
       root.replaceChildren(el('div', { class: 'pn-empty' },
-        el('b', { text: '설치된 앱이 없어요.' }),
-        el('p', { class: 'pn-fine', text: '관리자가 앱을 설치하면 여기서 열 수 있어요.' })));
+        el('b', { text: '설치된 앱이 없습니다.' }),
+        el('p', { class: 'pn-fine', text: '관리자가 앱을 설치하면 여기서 열 수 있습니다.' })));
       return;
     }
     root.replaceChildren(el('div', { class: 'pn-apps-grid' }, ...apps.map((a) => {
@@ -2086,22 +2083,20 @@ function appsPart(ctx: PartCtx): Part {
       const attachable = (hasAppScreen(a) || a.tables.length > 0) && !a.system;
       const openTab = (): void => { if (hasUi) void openInstalledApp(a, projectId); else void openAppSession(a.id, { title: a.title, projectId, anchor: tile }); };   // #6023 컴퓨터 고르기 창은 그 칸에 붙는다
       const tile = el('button', { class: 'pn-app', type: 'button',
-        title: attachable ? '지금 보고 있는 세션 오른쪽에 붙입니다(세션이 없으면 상단 탭으로 열어요)' : hasUi ? '상단 탭에서 앱 화면을 엽니다' : '상단 탭에서 이 앱 전용 AI 세션을 엽니다',
+        title: attachable ? '지금 보고 있는 세션 오른쪽에서 엽니다(세션이 없으면 위쪽 탭으로 엽니다)' : hasUi ? '상단 탭에서 앱 화면을 엽니다' : '상단 탭에서 이 앱 전용 AI 세션을 엽니다',
         onclick: () => { if (attachable && ctx.curSession()) void attach(a); else openTab(); } },
         el('span', { class: 'pn-app-ic' }, pnIcon(hasUi ? 'apps' : 'chat', 'pn-i')),   // #4233 앱 = 레일의 앱과 같은 각진 사각 넷
         el('b', { text: a.title }),
         el('span', { class: 'pn-fine', text: attachable ? '세션에 붙이기' : hasUi ? '앱 탭' : '앱 세션 탭' }));
-      // #3784 우클릭 — 붙이기 · 열기(앱 화면 / 앱 세션) · 이름 복사
+      // #3784 우클릭 — 붙이기 · 열기(앱 화면 / 앱 세션) · 고칠 수 있는 사람
       bindCtx(tile, () => ({
         title: a.title, sub: hasUi ? '앱 화면' : '세션 목록',
         rows: [
           ...(attachable && ctx.curSession() ? [{ label: '이 세션에 붙이기', icon: 'plus', run: () => void attach(a) }] : []),
-          hasUi ? { label: '앱 화면 열기(새 탭)', icon: 'open', run: () => void openInstalledApp(a, projectId) } : { label: '앱 세션 열기', icon: 'chat', run: () => void openAppSession(a.id, { title: a.title, projectId, anchor: tile }) },
+          hasUi ? { label: '앱 열기', icon: 'open', run: () => void openInstalledApp(a, projectId) } : { label: '앱 열기', icon: 'open', run: () => void openAppSession(a.id, { title: a.title, projectId, anchor: tile }) },
           //  #4225 — 누가 이 앱을 고칠 수 있나(기본 전원 · 앱마다 지정한 사람만). 관리자만, 기본 앱(빌트인)은 고칠 수 없어 없다.
-          ...(hasScope('admin') && a.source.kind !== 'builtin' ? [{ label: a.editMode === 'members' ? `고칠 수 있는 사람 — 지정한 ${a.editMembers.length}명` : '고칠 수 있는 사람 — 전원', icon: 'pen',
+          ...(hasScope('admin') && a.source.kind !== 'builtin' ? [{ sep: true, label: '' }, { label: '고칠 수 있는 사람', icon: 'people', hint: a.editMode === 'members' ? `${a.editMembers.length}명` : '전원',
             run: () => void openEditPolicyDialog({ id: a.id, title: a.title, editMode: a.editMode, editMembers: a.editMembers }, () => void list()) }] : []),
-          { sep: true, label: '' },
-          { label: '앱 이름 복사', icon: 'copy', run: () => void copyText(a.title).then((ok) => { if (ok) toast('복사했어요'); }) },
         ],
       }));
       return tile;
@@ -2124,21 +2119,21 @@ function previewPart(ctx: PartCtx): Part {
 
   // 상태를 사람 말로. 서버 값(running/preparing/…)을 그대로 두면 뜻을 사람이 해석해야 한다.
   const STATE: Record<string, { t: string; k: string }> = {
-    running: { t: '켜져 있어요', k: 'on' }, preparing: { t: '준비 중이에요', k: 'busy' },
-    stopped: { t: '꺼져 있어요', k: 'off' }, error: { t: '문제가 생겼어요', k: 'bad' },
+    running: { t: '켜져 있습니다', k: 'on' }, preparing: { t: '준비 중입니다', k: 'busy' },
+    stopped: { t: '꺼져 있습니다', k: 'off' }, error: { t: '문제가 생겼습니다', k: 'bad' },
   };
 
   const draw = (rows: any[]): void => {
-    if (!rows.length) { listEl.replaceChildren(el('div', { class: 'pn-prev-msg', text: '띄워 둔 미리보기가 없어요.' })); return; }
+    if (!rows.length) { listEl.replaceChildren(el('div', { class: 'pn-prev-msg', text: '띄워 둔 미리보기가 없습니다.' })); return; }
     listEl.replaceChildren(...rows.map((p) => {
       const st = STATE[String(p.status)] || { t: String(p.status || ''), k: 'off' };
       const name = String(p.label || p.project_name || p.id || '');
       const meta = [p.id, p.branch, p.last_active_at ? relTime(p.last_active_at) : ''].filter(Boolean).join(' · ');
       const row = el('button', {
         class: 'pn-prev-row' + (p.url && p.url === cur ? ' is-on' : ''), type: 'button',
-        title: p.url ? '웹 칸에서 엽니다' : '주소가 아직 없어요',
+        title: p.url ? '웹 칸에서 엽니다' : '주소가 아직 없습니다',
         onclick: () => {
-          if (!p.url) { toast('아직 주소가 없어요 — 미리보기가 준비되면 열립니다.'); return; }
+          if (!p.url) { toast('아직 주소가 없습니다. 미리보기가 준비되면 열립니다.'); return; }
           cur = String(p.url);
           openInWebPart(ctx, cur);
           for (const r of Array.from(listEl.querySelectorAll('.pn-prev-row'))) (r as HTMLElement).classList.remove('is-on');
@@ -2150,16 +2145,16 @@ function previewPart(ctx: PartCtx): Part {
           el('span', { class: 'pn-prev-t', text: name }),
           el('span', { class: 'pn-prev-m', text: meta })),
         pnIcon('ext', 'pn-i sm pn-prev-go')) as HTMLElement;
-      // #3784 우클릭 — 웹 칸 · 새 창 · 주소 복사
-      bindCtx(row, () => ({
+      // #3784 우클릭 — 열기(줄을 누른 것과 같다) · 새 창 · 링크 복사. 주소가 아직 없으면 할 일이 없다.
+      bindCtx(row, () => (p.url ? {
         title: name, sub: meta || undefined,
         rows: [
-          { label: '웹 칸에서 열기', icon: 'web', off: !p.url, run: () => row.click() },
-          { label: '새 창에서 열기', icon: 'open', off: !p.url, run: () => window.open(String(p.url), '_blank', 'noopener') },
+          { label: '열기', icon: 'web', run: () => row.click() },
+          { label: '새 창에서 열기', icon: 'window', run: () => window.open(String(p.url), '_blank', 'noopener') },
           { sep: true, label: '' },
-          { label: '주소 복사', icon: 'copy', off: !p.url, run: () => void copyText(String(p.url)).then((ok) => { if (ok) toast('주소를 복사했어요'); }) },
+          copyLinkRow(String(p.url)),
         ],
-      }));
+      } : null));
       return row;
     }));
   };
@@ -2175,7 +2170,7 @@ function previewPart(ctx: PartCtx): Part {
         || String(b.last_active_at || b.updated_at || '').localeCompare(String(a.last_active_at || a.updated_at || '')));
       if (!ctx.dead()) draw(rows);
     } catch (_) {
-      if (!ctx.dead()) listEl.replaceChildren(el('div', { class: 'pn-prev-msg', text: '목록을 불러오지 못했어요.' }));
+      if (!ctx.dead()) listEl.replaceChildren(el('div', { class: 'pn-prev-msg', text: '목록을 불러오지 못했습니다.' }));
     }
   };
   void load();

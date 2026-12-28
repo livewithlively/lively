@@ -84,7 +84,7 @@ export async function distillersPanel(detail) {
   const showBy = (v: ByView | null) => { by = v ?? by; const card = whoAt.parentNode ? byCard(by, rerender) : null; if (card) whoAt.replaceWith(card); };
   let first: ByView | null = null;
   try { [res, catRes, runs, first] = await Promise.all([api('/api/ui/org/distillers'), api('/api/ui/categories?light=1').catch(() => null), fetchRecentRuns(), loadBy(800, showBy)]); }
-  catch (e) { detail.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + e.message }))); return; }
+  catch (e) { detail.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + e.message }))); return; }
   const catName = categoryNames(catRes);
 
   const distillers = res.distillers || [];
@@ -113,7 +113,7 @@ export async function distillersPanel(detail) {
     el('div', { class: 'cxc-head-acts' }, el('a', { class: 'btn btn-primary', href: pageHref(NEW_KEY), text: '+ 증류 업무 만들기' }))));
 
   if (res.app_off) body.append(el('div', { class: 'cxc-issue cxc-issue-block dsl-off' }, el('b', { text: '증류 앱이 꺼져 있습니다' }),
-    el('span', { text: ' — 켜진 증류 업무도 자동으로 돌지 않습니다. 자료 수집과 검색은 그대로 됩니다. 앱을 다시 켜면 그동안 쌓인 자료부터 읽습니다.' })));
+    el('span', { text: '. 켜진 증류 업무도 자동으로 실행되지 않습니다. 자료 수집과 검색은 그대로 됩니다. 앱을 다시 켜면 그동안 모인 자료부터 읽습니다.' })));
   const paused = res.agent?.stage === 'paused';
   const inCharge = agentCard(res.agent, rerender);
   if (inCharge) body.append(inCharge);
@@ -126,9 +126,9 @@ export async function distillersPanel(detail) {
       el('p', { class: 'cxc-empty-t', text: '아직 증류 업무가 없습니다' }),
       el('p', { class: 'cxc-empty-d', text: '증류 업무가 하나도 없으면 모든 자료를 한 가지 공통 기준으로 읽습니다. 팀이나 채널마다 남길 기준을 다르게 하려면 하나 만드세요.' }))));
   } else {
-    body.append(el('p', { class: 'cxc-sub cxc-group-t' }, el('span', { text: paused ? '기다리는 증류 업무' : '돌고 있는 증류 업무' }), el('span', { class: 'cxc-title-n num', text: String(on.length + lanesOn.length) })));
+    body.append(el('p', { class: 'cxc-sub cxc-group-t' }, el('span', { text: paused ? '기다리는 증류 업무' : '실행 중인 증류 업무' }), el('span', { class: 'cxc-title-n num', text: String(on.length + lanesOn.length) })));
     const cards = el('div', { class: 'dsl-cards' });
-    if (!on.length && !lanesOn.length) cards.append(el('div', { class: 'cxc-list' }, el('div', { class: 'cxc-empty' }, el('p', { class: 'cxc-empty-d', text: '켜진 증류 업무가 없습니다 — 아래에서 하나를 켜세요.' }))));
+    if (!on.length && !lanesOn.length) cards.append(el('div', { class: 'cxc-list' }, el('div', { class: 'cxc-empty' }, el('p', { class: 'cxc-empty-d', text: '켜진 증류 업무가 없습니다. 아래에서 하나를 켜세요.' }))));
     for (const d of on) cards.append(distillerCard(d, stat(d.id), catName, rerender, machineRuns(runs, 'd', 'src:' + d.id), restingWhy(by, d.id)));
     //  카테고리만 붙이는 증류기 — 자료 증류기 뒤에 선다(입력이 다르다: 자료가 아니라 미분류 지식).
     for (const c of lanesOn) cards.append(...fillLaneCard(c, laneStat(c.id), rerender, machineRuns(runs, 'd', 'cat:' + c.id)));
@@ -137,7 +137,7 @@ export async function distillersPanel(detail) {
     if (off.length || lanesOff.length) {
       const fold = el('details', { class: 'cxc-fold' },
         el('summary', {}, el('span', { class: 'cxc-sub' }, el('span', { text: '꺼 둔 증류 업무' }), el('span', { class: 'cxc-title-n num', text: String(off.length + lanesOff.length) })),
-          el('span', { class: 'cxc-fold-d', text: '리브가 카테고리마다 미리 준비해 둔 것이 대부분입니다 — 그런 자료가 들어오기 시작하면 켜세요.' })));
+          el('span', { class: 'cxc-fold-d', text: '대부분 리브가 카테고리마다 미리 준비한 업무입니다. 그런 자료가 들어오기 시작하면 켜세요.' })));
       const offList = el('div', { class: 'cxc-list' });
       for (const d of off) offList.append(distillerRowCompact(d, stat(d.id), catName, rerender));
       for (const c of lanesOff) offList.append(...fillLaneCard(c, laneStat(c.id), rerender, machineRuns(runs, 'd', 'cat:' + c.id)));
@@ -233,7 +233,7 @@ function statsStrip(cov, onN: number, total: number, paused: boolean) {
   if (cov.uncovered > 0 && onN > 0 && (cov.uncovered_channels || []).length) {
     const issue = el('div', { class: 'cxc-issue cxc-issue-block' },
       el('b', { text: '이 채널들은 맡은 증류 업무가 없습니다' }),
-      el('span', { text: (paused ? ' — 담당 에이전트가 다시 일하면' : ' — 자동 실행이 돌 때마다') + ' 업무에 적힌 기준이 아니라 기본 기준으로 지식이 됩니다. 기준을 정하려면 어느 업무의 「읽을 채널」에 넣거나, 안전망 업무를 켜세요.' }),
+      el('span', { text: (paused ? '. 담당 에이전트가 다시 일하면' : '. 자동 실행을 할 때마다') + ' 업무에 적힌 기준이 아니라 기본 기준으로 지식이 됩니다. 기준을 정하려면 업무의 「읽을 채널」에 추가하거나, 안전망 업무를 켜세요.' }),
       el('div', { class: 'cxc-chips' }, ...cov.uncovered_channels.map((c) => el('span', { class: 'pill', text: (c.channel || '(채널 없음)') + ' · ' + c.n.toLocaleString() }))));
     return el('div', {}, strip, issue);
   }
@@ -274,7 +274,7 @@ function distillerCard(d, st, catName, rerender, runs: AutoRun[] = [], resting: 
   sw.addEventListener('change', async () => {
     const next = sw.checked; sw.disabled = true;
     try { savedToast(await saveDuty('/api/ui/org/distillers', d, { ...settable(d), enabled: next }), next ? '켰습니다' : '껐습니다'); rerender(); }
-    catch (e) { toast(e.message, true); sw.checked = !next; sw.disabled = false; }
+    catch (e) { toast('증류 설정을 바꾸지 못했습니다. ' + e.message, true); sw.checked = !next; sw.disabled = false; }
   });
   acts.append(sw, el('a', { class: 'btn btn-ghost btn-sm', href: pageHref(d.key), text: '설정' }));
   card.append(el('div', { class: 'dsl-head' }, faceStack(d), main, acts));
@@ -299,7 +299,7 @@ function distillerCard(d, st, catName, rerender, runs: AutoRun[] = [], resting: 
 
   // ② 남길 기준 — 사람이 쓴 기준의 앞부분. 비어 있으면 기본 기준을 사람 말로.
   const crit = criteriaExcerpt(d.criteria_md);
-  const critBody = el('p', { class: 'dsl-crit' + (crit ? '' : ' is-default'), text: crit || '기본 기준 — 결정·합의·사실·절차는 남기고, 잡담·인사·한 번뿐인 이야기는 건너뜁니다.' });
+  const critBody = el('p', { class: 'dsl-crit' + (crit ? '' : ' is-default'), text: crit || '기본 기준: 결정, 합의, 사실, 절차는 남기고, 잡담, 인사, 한 번뿐인 이야기는 건너뜁니다.' });
   const rules = d.prefilter_rules && typeof d.prefilter_rules === 'object' ? Object.keys(d.prefilter_rules).filter((k) => k !== 'match') : [];
   const critFoot = rules.length ? '보내기 전에 서버가 한 번 거릅니다' : '읽은 것을 전부 AI가 판단합니다';
 
@@ -345,7 +345,7 @@ function fillLaneCard(c, st, rerender, runs: AutoRun[] = []): HTMLElement[] {
     const next = sw.checked; sw.disabled = true;
     //  ⚠ 쓰기는 /org/classifiers 로(distill-fill.ts 머리말 — 옛 코어와 섞여도 자료 증류기를 건드리지 않는다).
     try { await api('/api/ui/org/classifiers', { method: 'POST', body: JSON.stringify({ id: c.id, enabled: next }) }); toast(next ? '켰습니다' : '껐습니다'); rerender(); }
-    catch (e) { toast(e.message, true); sw.checked = !next; sw.disabled = false; }
+    catch (e) { toast('설정을 바꾸지 못했습니다. ' + e.message, true); sw.checked = !next; sw.disabled = false; }
   });
   const edit = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: laneEditing === c.key ? '닫기' : '설정', 'aria-expanded': String(laneEditing === c.key) });
   edit.addEventListener('click', () => { laneEditing = laneEditing === c.key ? null : c.key; rerender(); });
@@ -397,7 +397,7 @@ function distillerRowCompact(d, st, catName, rerender) {
   sw.addEventListener('change', async () => {
     sw.disabled = true;
     try { savedToast(await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ ...settable(d), enabled: true }) }), '켰습니다'); rerender(); }
-    catch (e) { toast(e.message, true); sw.checked = false; sw.disabled = false; }
+    catch (e) { toast('증류기를 켜지 못했습니다. ' + e.message, true); sw.checked = false; sw.disabled = false; }
   });
   acts.append(sw, el('a', { class: 'btn btn-ghost btn-sm', href: pageHref(d.key), text: '설정' }));
   row.append(acts);
@@ -424,8 +424,8 @@ async function removeDistiller(d, after: () => void) {
     confirmText: '삭제', danger: true,
   });
   if (!ok) return;
-  try { await api('/api/ui/org/distillers/remove', { method: 'POST', body: JSON.stringify({ id: d.id }) }); toast('삭제됨'); after(); }
-  catch (e) { toast(e.message, true); }
+  try { await api('/api/ui/org/distillers/remove', { method: 'POST', body: JSON.stringify({ id: d.id }) }); toast('삭제했습니다.'); after(); }
+  catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
 }
 
 // upsert 는 전 필드 교체라, 부분 저장 시 나머지가 날아가지 않게 현재 값을 그대로 되보낸다.
@@ -477,7 +477,7 @@ export async function distillerPage(view: HTMLElement, rawKey: string): Promise<
     try { res = await api('/api/ui/org/distillers'); }
     catch (e) {
       view.replaceChildren(pageShell(el('div', { class: 'card' },
-        el('p', { class: 'admin-hint', text: '증류 업무를 불러오지 못했습니다 — ' + e.message }))));
+        el('p', { class: 'admin-hint', text: '증류 업무를 불러오지 못했습니다. ' + e.message }))));
       return;
     }
     d = (res.distillers || []).find((x) => x.key === key) || null;
@@ -534,16 +534,16 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
     cb.checked = curKinds.has(k); kindBoxes[k] = cb;
     kindsWrap.append(el('label', { class: 'dsl-kind' }, cb, kindFace(k, 'dsl-kind-f'), el('span', { text: KIND_LABEL[k] || k })));
   }
-  const incCh = el('textarea', { class: 'dst-in', style: 'min-height:88px', placeholder: '한 줄에 채널 하나 — 비우면 모든 채널을 읽습니다' }) as HTMLTextAreaElement;
+  const incCh = el('textarea', { class: 'dst-in', style: 'min-height:88px', placeholder: '한 줄에 채널 하나. 비우면 모든 채널을 읽습니다' }) as HTMLTextAreaElement;
   incCh.value = listText(v('include_channels', null));
-  const excCh = el('textarea', { class: 'dst-in', style: 'min-height:60px', placeholder: '한 줄에 채널 하나 — 비우면 없음' }) as HTMLTextAreaElement;
+  const excCh = el('textarea', { class: 'dst-in', style: 'min-height:60px', placeholder: '한 줄에 채널 하나. 비우면 없음' }) as HTMLTextAreaElement;
   excCh.value = listText(v('exclude_channels', null));
   const botChk = el('input', { type: 'checkbox', ...(v('exclude_bots', true) ? { checked: true } : {}) });
   const minIn = el('input', { type: 'number', class: 'dst-in dst-in-sm', value: String(v('min_chars', 0)), min: '0' });
   const lookIn = el('input', { type: 'number', class: 'dst-in dst-in-sm', value: d && d.lookback_days ? String(d.lookback_days) : '', placeholder: '비우면 과거 전체' });
   //  (#5999) 자료의 공개범위로 거른다 — 잠긴 자료(개인 메일함 · 좁힌 저장소)를 그 자료를 볼 수 있는 실행 계정의 증류기로 따로 읽게 할 때 쓴다.
   const visSel = el('select', { class: 'dst-in dst-in-sm' }) as HTMLSelectElement;
-  visSel.append(el('option', { value: '', text: '가리지 않음 — 실행 계정이 볼 수 있는 자료 전부' }));
+  visSel.append(el('option', { value: '', text: '모두 읽기. 실행 계정이 볼 수 있는 자료 전부' }));
   visSel.append(el('option', { value: 'open', text: '모두에게 열린 자료만' }));
   visSel.append(el('option', { value: 'members', text: '볼 수 있는 사람이 정해진 자료만' }));
   visSel.value = d && (d.match_visibility === 'open' || d.match_visibility === 'members') ? d.match_visibility : '';
@@ -556,7 +556,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
       chPick.replaceChildren();
       if (!chans.length) { chPick.append(el('span', { class: 'admin-hint', text: '수집된 채널이 아직 없습니다.' })); return; }
       for (const c of chans) {
-        const b = el('button', { type: 'button', class: 'pill', title: '누르면 「읽을 채널」에 넣습니다',
+        const b = el('button', { type: 'button', class: 'pill', title: '누르면 「읽을 채널」에 추가합니다',
           text: c.channel + ' · 안 읽은 ' + Number(c.undistilled).toLocaleString() });
         b.addEventListener('click', () => {
           const cur = incCh.value.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -579,7 +579,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
   const rDec = rIn('min_decisive', '비우면 조건 없음'), rAut = rIn('min_authors', '비우면 조건 없음');
   const rMsg = rIn('min_msgs', '비우면 조건 없음'), rChr = rIn('min_chars', '비우면 조건 없음');
   const rKw = el('textarea', { class: 'dst-in', style: 'min-height:110px',
-    placeholder: '한 줄에 하나. 예) 할인일시납, 플랫폼이용료, 출시일 — 우리 팀에서 실제로 쓰는 말일수록 잘 듣습니다' }) as HTMLTextAreaElement;
+    placeholder: '한 줄에 하나. 예) 할인일시납, 플랫폼이용료, 출시일. 우리 팀에서 실제로 쓰는 말일수록 정확합니다' }) as HTMLTextAreaElement;
   rKw.value = Array.isArray(rules.keywords) ? rules.keywords.join('\n') : '';
   const rMatch = el('select', { class: 'dst-in dst-in-sm' }) as HTMLSelectElement;
   rMatch.append(el('option', { value: 'any', text: '조건 중 하나만 맞아도 보냅니다 (권장)' }));
@@ -591,7 +591,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
     placeholder: '예) 제품 사양 결정, 장애 원인과 조치, 운영 규칙 합의는 남긴다. 일정 조율과 단순 질문·답은 남기지 않는다.' }) as HTMLTextAreaElement;
   critIn.value = v('criteria_md');
   const fmtIn = el('textarea', { class: 'dst-in', style: 'min-height:150px',
-    placeholder: '예) 제목은 "[제품] 결정 한 줄". 본문은 배경 → 결정 → 근거 → 영향 순서로.' }) as HTMLTextAreaElement;
+    placeholder: '예) 제목은 "[제품] 결정 한 줄". 본문은 배경, 결정, 근거, 영향 순서로.' }) as HTMLTextAreaElement;
   fmtIn.value = v('format_md');
   //  카테고리는 key 를 치는 칸이 아니라 **이름에서 고르는 칸**(#3830 4차). 목록은 비동기로 채우되 현재 값은 먼저 세운다.
   const catIn = el('select', { class: 'dst-in dst-in-sm' }) as HTMLSelectElement;
@@ -688,7 +688,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
   //  · 대상 지정·안전 문구는 불변이라 여기 없다(스코프 누출·주입 방어 상실 방지).
   const SECTION_HINT: Record<string, string> = {
     intro: '배치 첫 문장. 증류 업무 이름과 자료 건수를 알립니다.',
-    criteria: '무엇을 지식화할지. 위 [지식화 기준] 칸이 이 조각의 저장소입니다 — 여기에 쓰면 그 칸 대신 이게 나갑니다.',
+    criteria: '무엇을 지식으로 만들지 적습니다. 위 [지식화 기준] 칸과 같은 내용이며, 여기에 쓰면 그 칸 대신 이 글을 AI에게 보냅니다.',
     format: '결과 문서 형식. 위 [문서 형식] 칸이 저장소입니다.',
     thread: '스레드를 한 덩어리로 묶으라는 지시. 스레드 묶기를 끄면 애초에 안 나갑니다.',
     procedure: '절차 ①~⑤(본문 읽기·중복확인·저장·허용선·skip).',
@@ -764,9 +764,9 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
       } else {
         const bad = fi.loss_pct > 5;
         replaceKids(rLoss,el('b', { style: 'color:var(' + (bad ? '--coral-text' : '--mint-deep') + ')',
-          text: (bad ? '⚠ ' : '✓ ') + '놓치는 비율 ' + fi.loss_pct + '% — 이미 지식이 된 대화 중 이만큼이 지금 조건에 걸러집니다' }),
+          text: (bad ? '⚠ ' : '✓ ') + '놓치는 비율 ' + fi.loss_pct + '%. 이미 지식이 된 대화 중 이만큼을 지금 조건에서 읽지 않습니다' }),
           el('span', { class: 'admin-hint', text: ' (' + (fi.known_threads - fi.kept_known) + '/' + fi.known_threads + '건)' }),
-          bad ? el('p', { class: 'admin-hint', style: 'margin:4px 0 0', text: '그만큼 앞으로 지식을 놓칩니다. AI에게 "이 증류 업무 사전 필터를 튜닝해줘"라고 하면 실제 데이터로 알맞은 값을 찾아 넣어 줍니다.' }) : null);
+          bad ? el('p', { class: 'admin-hint', style: 'margin:4px 0 0', text: '그만큼 앞으로 지식이 되지 않습니다. AI에게 "이 증류 업무 사전 필터를 튜닝해줘"라고 하면 실제 데이터로 알맞은 값을 찾아 입력합니다.' }) : null);
       }
     }
     rSample.replaceChildren();
@@ -776,7 +776,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
         el('span', { class: 'dsl-sample-t', text: String(s.title || '(제목 없음)').slice(0, 80) })));
     }
     if (!(r.sample || []).length) {
-      rSample.append(el('p', { class: 'admin-hint', text: '지금 조건으로 읽을 자료가 0건입니다 — 채널 이름이 맞는지, 거르기 조건이 너무 센지, 우선순위가 높은 다른 업무가 먼저 가져가는지 확인하세요.' }));
+      rSample.append(el('p', { class: 'admin-hint', text: '지금 조건으로 읽을 자료가 0건입니다. 채널 이름이 맞는지, 거르기 조건이 너무 많은지, 우선순위가 높은 다른 업무가 먼저 맡았는지 확인하세요.' }));
     }
     rPrompt.textContent = r.prompt || '';
     if (r.sections) {
@@ -814,7 +814,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
   const copyBtn = el('button', { type: 'button', class: 'btn-text', text: '복사' });
   copyBtn.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(rPrompt.textContent || ''); toast('지시문 전문을 복사했습니다'); }
-    catch { toast('복사하지 못했습니다 — 직접 선택해 복사하세요', true); }
+    catch { toast('복사하지 못했습니다. 직접 선택해 복사하세요', true); }
   });
   copyBtn.addEventListener('click', (ev) => ev.stopPropagation());   // summary 안의 버튼 — 접힘을 건드리지 않는다
   const reflect = el('aside', { class: 'card dst-reflect dsl-preview', 'aria-label': '지금 설정으로 읽을 자료' },
@@ -839,7 +839,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
   const secName = el('section', { class: 'card dsl-sec dsl-sec-name' },
     el('div', { class: 'dsl-name-row' },
       F('이름', '목록에 보일 이름입니다. 예: 제품팀 슬랙 대화', labelIn),
-      el('label', { class: 'dsl-on' }, enabledChk, el('span', {}, el('b', { text: '켜 두기' }), el('span', { class: 'dsl-on-d', text: isWaiting(d) ? '담당 에이전트가 멈춰 있어 기다리는 중입니다. 다시 일하게 하면 쌓인 자료부터 읽습니다' : '켜 두면 새 자료가 쌓일 때마다 자동으로 읽습니다' })))));
+      el('label', { class: 'dsl-on' }, enabledChk, el('span', {}, el('b', { text: '켜 두기' }), el('span', { class: 'dsl-on-d', text: isWaiting(d) ? '담당 에이전트가 멈춰 있어 기다리는 중입니다. 다시 일하게 하면 모인 자료부터 읽습니다' : '켜 두면 새 자료가 들어올 때마다 자동으로 읽습니다' })))));
 
   const secRead = sec('1', '어떤 자료를 읽을까요', '이 업무는 여기서 고른 자료만 읽습니다. 아무것도 고르지 않으면 전부 읽습니다.',
     F('자료 종류', '여러 개 골라도 됩니다. 슬랙 대화만 읽는 증류 업무면 「슬랙」만 고르세요.', kindsWrap),
@@ -847,7 +847,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
     F('읽지 않을 채널', '알림 봇·모니터링처럼 지식이 될 게 없는 채널을 적으세요.', excCh),
     el('label', { class: 'inline' }, botChk, el('span', { text: ' 봇이 쓴 메시지는 읽지 않기' })));
 
-  const secKeep = sec('2', '무엇을 지식으로 남길까요', 'AI가 자료를 읽고 「남길까, 말까」를 판단하는 기준입니다. 우리 팀 말로 적으면 됩니다. 비워 두면 기본 기준이 적용됩니다 — 결정·합의·사실·절차는 남기고, 잡담·인사·한 번뿐인 이야기는 건너뜁니다.',
+  const secKeep = sec('2', '무엇을 지식으로 남길까요', 'AI가 자료를 읽고 지식으로 남길지 정하는 기준입니다. 우리 팀이 쓰는 말로 적으면 됩니다. 비워 두면 기본 기준을 씁니다. 기본 기준은 결정, 합의, 사실, 절차는 남기고, 잡담, 인사, 한 번뿐인 이야기는 건너뜁니다.',
     F('남길 기준', '무엇이 남길 가치가 있고 무엇이 아닌지 그대로 적으세요. 이 문장이 AI의 판단 기준이 됩니다.', critIn),
     F('지식 문서 모양', '제목을 어떻게 짓고 본문을 어떤 순서로 쓸지. 비워 두면 기본 모양(분명한 제목 + 나중에 동료가 그것만 읽고 일할 수 있는 본문)으로 씁니다.', fmtIn));
 
@@ -868,13 +868,13 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
   const catHost = el('div', { class: 'dst-cat-host', hidden: true });
   const destFields = el('div', { class: 'dst-dest-fields' });
 
-  const secDest = sec('3', '지식은 어디로 갈까요', '만들어진 지식이 들어갈 자리와 모양입니다. 보통은 그대로 두어도 됩니다.',
+  const secDest = sec('3', '지식은 어디로 갈까요', '만들어진 지식의 카테고리와 문서 형식입니다. 보통은 그대로 두어도 됩니다.',
     modeBox, catHost, destFields);
   destFields.append(
     row2(
-      F('카테고리', '만들어진 지식을 항상 이 카테고리에 넣습니다.', catIn),
+      F('카테고리', '만들어진 지식을 항상 이 카테고리로 분류합니다.', catIn),
       F('문서 유형', '지식이 어떤 종류의 문서인지.', typeSel)),
-    el('label', { class: 'inline' }, threadChk, el('span', { text: ' 대화 묶음(글과 답글)을 하나의 지식으로 — 대화에는 켜 두고, 문서·메일이면 끄세요' })));
+    el('label', { class: 'inline' }, threadChk, el('span', { text: ' 대화 묶음(글과 답글)을 하나의 지식으로 만들기. 대화에는 켜 두고, 문서나 메일이면 끄세요' })));
 
   // 고급 설정 — 접힘. 안은 다섯 묶음(각각 또 접힘).
   const reqField = F('실행 계정', '-', reqPick.el), lookField = F('기간(일)', '-', lookIn);
@@ -883,18 +883,18 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
     row2(
       F('실행 방식', '매번 새 세션에서 돌리면 이전 판단에 끌려가지 않습니다(권장).', modeSel),
       F('늘 켜 둔 세션 id', '「늘 켜 둔 AI 세션에 보내서」일 때만 필요합니다.', sessIn)),
-    F('AI 제공자', '이 증류 업무를 어느 AI 로 돌릴지. 「자동」이면 실행 계정이 로그인한 AI 중에서 고릅니다(클로드 우선).', harnessSel),
+    F('AI 제공자', '이 증류 업무를 어느 AI 로 돌릴지. 「자동」이면 쓸 수 있는 AI 계정에 맞춰 고릅니다.', harnessSel),
     row2(
       F('모델', '남길 기준이 까다로우면 더 좋은 모델을 권합니다. 정확해지는 만큼 비쌉니다.', modelSel),
       F('추론 강도', '높일수록 정확하고 비쌉니다.', effortSel)),
     run.hint);
-  const promptNote = el('p', { class: 'dst-callout', hidden: true, text: '라이블리 AI로 돌 때는 지시문을 라이블리가 만듭니다. 아래에서는 «무엇을 지식화하나»와 «결과 문서 형식»만 쓰입니다.' });
+  const promptNote = el('p', { class: 'dst-callout', hidden: true, text: '라이블리 AI로 실행할 때는 지시문을 라이블리가 만듭니다. 아래에서는 [무엇을 지식화하나]와 [결과 문서 형식]만 쓰입니다.' });
   const paintBy = (): void => {
     const lively = byF?.now() === 'lively';
     (promptNote as HTMLElement).hidden = !lively;
     (reflect.querySelector('.dsl-prompt') as HTMLElement).hidden = lively;   // 연결한 AI 계정에 보내는 지시문이라 여기서는 사실이 아니다
     (accountOnly as HTMLElement).hidden = lively;
-    reqField.querySelector('.admin-hint')!.textContent = lively ? '이 사람이 볼 수 있는 자료만 읽습니다. 비우면 모두에게 열린 자료만 읽습니다. 이 사람의 AI 계정은 쓰지 않습니다.' : '이 사람의 AI 계정으로 돌고, 비용도 그 계정에 붙습니다.';
+    reqField.querySelector('.admin-hint')!.textContent = lively ? '이 사람이 볼 수 있는 자료만 읽습니다. 비우면 모두에게 열린 자료만 읽습니다. 이 사람의 AI 계정은 쓰지 않습니다.' : '이 사람의 권한으로 자료를 읽습니다. AI 는 에이전트에 할당된 계정과 워크스페이스 계정, 이 사람의 계정을 씁니다.';
     (reqPick.el.querySelector('.psel-in') as HTMLInputElement).placeholder = emptyWho();
     lookField.querySelector('.admin-hint')!.textContent = lively ? '최근 며칠치만 읽습니다. 비우면 최근 90일치를 읽습니다.' : '최근 며칠치만 읽습니다. 비우면 과거 전체를 읽습니다.';
   };
@@ -903,37 +903,37 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
 
   const adv = el('details', { class: 'dsl-adv' },
     el('summary', {}, el('span', { class: 'dsl-adv-t', text: '고급 설정' }),
-      el('span', { class: 'dsl-adv-d', text: '리브가 알맞게 정해 두었습니다 — 보통은 바꿀 일이 없습니다.' })));
+      el('span', { class: 'dsl-adv-d', text: '리브가 알맞게 정해 두었습니다. 보통은 바꾸지 않아도 됩니다.' })));
   const advBody = el('div', { class: 'dsl-adv-body' },
-    fold('읽는 범위 세부 — 글자 수 · 기간 · 우선순위 · 식별자',
+    fold('읽는 범위 세부 설정(글자 수, 기간, 우선순위, 구분 이름)',
       intro('읽을 자료를 더 좁히고 싶거나, 여러 업무의 범위가 겹쳐 순서를 정할 때 씁니다.'),
       row2(
         F('본문 최소 글자 수', '이보다 짧은 자료는 읽지 않습니다. 0이면 제한 없음.', minIn),
         lookField),
-      F('자료 공개범위', '공개범위로 읽을 자료를 고릅니다. 어느 쪽이든 실행 계정이 볼 수 있는 자료만 읽습니다 — 특정 사람만 보는 자료를 지식으로 만들려면 그 자료를 볼 수 있는 사람을 실행 계정으로 정한 업무를 따로 두세요.', visSel),
+      F('자료 공개범위', '공개 범위로 읽을 자료를 고릅니다. 어느 쪽이든 실행 계정이 볼 수 있는 자료만 읽습니다. 특정 사람만 보는 자료를 지식으로 만들려면, 그 자료를 볼 수 있는 사람을 실행 계정으로 정한 업무를 따로 만드세요.', visSel),
       F('우선순위', '여러 업무의 범위가 겹치면 숫자가 큰 업무가 자료를 가져갑니다. 자료 하나는 업무 하나에만 갑니다. 숫자를 낮게 두고 범위를 넓히면 나머지 전부를 받는 「안전망」이 됩니다.', prioIn),
       F('식별자', isNew ? '이 설정 화면의 주소에 쓰이는 영문 이름(a-z0-9._-). 비우면 자동으로 만듭니다.' : '주소에 쓰이는 영문 이름입니다. 만든 뒤에는 바꾸지 않습니다.', keyIn)),
-    fold('보내기 전 거르기 — AI 비용을 줄이는 자리',
-      intro('AI가 읽는 데는 비용이 듭니다. 그래서 AI에게 보내기 전에 서버가 먼저 걸러낼 수 있습니다 — 다만 거를수록 값진 것도 함께 놓칠 수 있습니다. 전부 비워 두면 거르지 않고 다 보냅니다. 오른쪽 「놓치는 비율」을 보면서 정하세요.'),
+    fold('보내기 전 거르기(AI 비용을 줄입니다)',
+      intro('AI가 읽으면 비용이 듭니다. 그래서 AI에게 보내기 전에 서버가 먼저 거를 수 있습니다. 많이 거를수록 필요한 자료도 함께 빠질 수 있습니다. 전부 비워 두면 거르지 않고 다 보냅니다. 오른쪽 「놓치는 비율」을 보면서 정하세요.'),
       el('p', { class: 'dst-callout' },
         el('b', { text: '값을 감으로 정하지 마세요. ' }),
-        el('span', { text: 'AI에게 "이 증류 업무 사전 필터를 튜닝해줘"라고 하면 우리 채널의 실제 자료로 계산해 알맞은 값을 넣어 줍니다(AI 호출 없이 계산만 하므로 비용이 없습니다).' })),
+        el('span', { text: 'AI에게 "이 증류 업무 사전 필터를 튜닝해줘"라고 하면 우리 채널의 실제 자료로 계산해 알맞은 값을 입력합니다(계산만 하므로 비용이 들지 않습니다).' })),
       F('대화 최소 글자 수', '이보다 짧은 대화는 보내지 않습니다. 짧은 잡담을 거르는 가장 안전한 조건입니다.', rChr),
       F('꼭 들어 있어야 하는 말', '이 말이 들어 있는 대화만 보냅니다. 「결정」「장애」 같은 일반적인 말보다 우리 팀에서만 쓰는 말이 훨씬 잘 듣습니다.', rKw),
       F('그 말이 최소 몇 번', '위 목록의 말이 한 대화에 몇 번 이상 나와야 보낼지.', rDec),
-      fold('참여자 수·메시지 수 조건 — 조심해서',
-        el('p', { class: 'admin-hint', text: '⚠ 이 두 조건은 놓치는 것이 많습니다 — 한 사람이 길게 쓴 분석 보고서, 짧지만 결론이 담긴 대화가 걸러집니다. 실제로 네 조건을 전부 걸었을 때 이미 지식이 된 대화의 21%가 걸러진 적이 있습니다.' }),
+      fold('참여자 수와 메시지 수 조건(주의)',
+        el('p', { class: 'admin-hint', text: '⚠ 이 두 조건을 쓰면 필요한 자료가 많이 빠집니다. 한 사람이 길게 쓴 분석 보고서나, 짧지만 결론이 있는 대화가 빠집니다. 실제로 네 조건을 모두 켰을 때 이미 지식이 된 대화의 21%가 빠진 적이 있습니다.' }),
         row2(F('최소 참여자 수', '이 인원 이상이 참여한 대화만', rAut), F('최소 메시지 수', '이 개수 이상 메시지가 있는 대화만', rMsg))),
       F('조건을 어떻게 묶을까요', '「하나만 맞아도」를 권합니다. 「전부 맞아야」는 값진 대화를 많이 버립니다.', rMatch)),
     fold('지식 이름 규칙',
       F('지식 이름 앞말', '만들어진 지식의 이름을 이 말로 시작하게 합니다. 비우면 없음.', prefixIn)),
-    fold('AI 실행 방식 — 한 번에 얼마나 · 누구 계정으로 · 어떤 모델로',
+    fold('AI 실행 방식(한 번에 읽는 양, 실행 계정, 모델)',
       byF ? F('누가 증류하나', '라이블리 AI는 라이블리가 모델을 골라 돌리고 AI 크레딧을 씁니다. 연결한 AI 계정은 그 계정의 구독이나 키를 씁니다.', byF.sel) : null,
       row2(
         F('한 번에 읽을 대화 수', 'AI가 한 번에 읽는 대화 묶음 수입니다(자료 건수가 아닙니다). 2~3을 권합니다.', batchIn),
         F('한 번에 담을 메시지 상한', '대화를 담다가 이 수를 넘으면 멈춥니다. 첫 대화는 예외로 통째로 담습니다. 20~40을 권합니다.', batchMsgIn)),
       reqField, accountOnly),
-    fold('AI 지시문 — 실제로 보내는 문장',
+    fold('AI 지시문(실제로 보내는 글)',
       intro('AI에게 실제로 보내는 문장을 조각별로 손봅니다. 비워 두면 기본 문장이 나가고, 제품이 좋아지면 자동으로 따라옵니다.'), promptNote,
       sectionsHost));
   adv.append(advBody);
@@ -974,7 +974,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
       savedToast(res, '저장했습니다');
       titleEl.textContent = body.label || body.key;
       markClean();
-    } catch (e) { toast('실패 — ' + e.message, true); }
+    } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); }
     finally { (saveBtn as HTMLButtonElement).disabled = false; }
   }
   saveBtn.addEventListener('click', () => { void save(); });
@@ -1056,23 +1056,23 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
 async function runJobCard(rerender) {
   return stageJobCard({
     stage: '증류',
-    title: '자료 → 지식 자동 실행',   // #4194 — 같은 탭 아래 「카테고리 붙이기 자동 실행」 카드와 가른다
+    title: '자료를 지식으로 만드는 자동 실행',   // #4194 — 같은 탭 아래 「카테고리 붙이기 자동 실행」 카드와 가른다
     actions: ['distill_sources_headless', 'distill_sources'],
     create: {
-      id: 'distill-sources-headless', label: '자료 증류 (수집된 원본→지식, 헤드리스)',
+      id: 'distill-sources-headless', label: '자료 증류(수집한 자료를 지식으로 만듭니다)',
       action: 'distill_sources_headless', params: {}, interval_sec: 1800,
       note: '켜진 증류 업무별로 미증류 자료 배치를 헤드리스 AI 세션에 접수. 증류 업무가 없으면 전 자료 공통 기본 증류.',
     },
     //  #4052 — 종전 문장은 «증류기를 만들어도 자료가 지식이 되지 않습니다» 였는데, 증류기를 켜면 잡이 함께 생긴다(#2415).
     //   사실인 부분만 남긴다.
-    missingLine: '증류 자동 실행이 없어 쌓인 자료가 지식이 되지 않습니다.',
+    missingLine: '증류 자동 실행이 없어 모인 자료가 지식이 되지 않습니다.',
     //  #4052 후속 — 켜진 레인 전부를 접수하는 전체 잡을 대표로 보인다. 처음 설정이 심은 local-files 전용 잡(10분)이
     //   목록 앞에 오면 카드가 그 주기로 말하고, 끌 때 그 잡만 꺼져 나머지 레인은 계속 돌았다.
     prefer: isWholeDistillJob,
     beforeRun: (job) => confirmDistillRun(String(job.id)),
     // 분류와 같은 이유 — 구 세션주입판(distill_sources)은 params.session 이 있어야 돈다.
     unrunnable: (j) => (j.action === 'distill_sources' && !(j.params && j.params.session))
-      ? '지금 등록된 증류 자동 실행은 늘 켜 둔 AI 세션이 있어야 도는 옛 방식인데, 그 세션이 정해져 있지 않습니다 — 이대로 켜면 매번 실패합니다.'
+      ? '지금 등록된 증류 자동 실행은 늘 켜 둔 AI 세션이 있어야 하는 옛 방식인데, 그 세션이 정해져 있지 않습니다. 이대로 켜면 매번 실패합니다.'
       : null,
     usesAi: true,
   }, rerender);

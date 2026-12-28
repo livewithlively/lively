@@ -6,6 +6,7 @@
 //  메뉴는 body 에 떠서(fixed) 사이드바 20초 재렌더에 지워지지 않는다. 데이터(연결·승격)는 **열 때** 한 번만 당긴다.
 import { api, currentWorkspace, el, focusMovedIntoFrame, personFace, profileAvatar, setCurrentWorkspace, state, toast } from '../core.js';
 import { inboxSection, peopleSection, type InviteForMe } from './ws-people.js';   // #1875 구성원·초대
+import { confirmDialog, promptDialog } from '../ui-primitives.js';
 import { currentRowSlug } from '../lib/ws-status.js';
 import { personalTileName } from '../lib/person-name.js';
 
@@ -133,8 +134,8 @@ async function openMenu(anchor: HTMLElement): Promise<void> {
         const d: any = await api('/api/ui/me/workspaces');
         if (!openPanel || d?.mode !== 'single') return;
         diagSlot.append(el('p', { class: 'v2-ws-empty', text: d.activation_error
-          ? '다중 워크스페이스 자동 활성화 실패 — ' + d.activation_error
-          : '다중 워크스페이스 준비 중이에요(부팅 자동 활성화). 계속 안 되면 관리자 로그를 확인하세요.' }));
+          ? '여러 워크스페이스를 쓰는 기능을 켜지 못했습니다. ' + d.activation_error
+          : '여러 워크스페이스를 쓰는 기능을 준비하고 있습니다. 계속 안 되면 관리자에게 문의하세요.' }));
       } catch (_) { /* 진단 실패는 침묵 — 메뉴 본기능과 무관 */ }
     })();
   }
@@ -217,9 +218,9 @@ async function refreshMine(wrap: HTMLElement): Promise<void> {
     const cur = currentWorkspace() || 'primary';
     wrap.replaceChildren(sectionLabel('워크스페이스'),
       ...(rows.length ? rows.map((w) => mineRow(w, w.slug === cur || (w.is_primary && cur === 'primary'), wrap))
-        : [el('p', { class: 'v2-ws-empty', text: '목록을 불러오지 못했어요.' })]));
+        : [el('p', { class: 'v2-ws-empty', text: '목록을 불러오지 못했습니다.' })]));
   } catch (_e) {
-    wrap.replaceChildren(sectionLabel('워크스페이스'), el('p', { class: 'v2-ws-empty', text: '목록을 불러오지 못했어요.' }));
+    wrap.replaceChildren(sectionLabel('워크스페이스'), el('p', { class: 'v2-ws-empty', text: '목록을 불러오지 못했습니다.' }));
   }
 }
 
@@ -397,7 +398,7 @@ function switchTo(slug: string, landing?: string): void {
 }
 
 function mineRow(w: any, active: boolean, wrap: HTMLElement): HTMLElement {
-  const open = el('button', { class: 'v2-ws-team-open', type: 'button', title: active ? '지금 이 워크스페이스예요' : '이 워크스페이스로 전환',
+  const open = el('button', { class: 'v2-ws-team-open', type: 'button', title: active ? '지금 이 워크스페이스입니다' : '이 워크스페이스로 전환',
     onclick: () => { if (!active) switchTo(String(w.slug)); } },
     // #1875 — 서버가 준 파생값(kind_effective)을 그대로 쓴다. 목록과 문패가 같은 규칙을 지나가야
     //  "여기선 팀인데 저기선 개인"이 생기지 않는다. 인원도 함께 적어 판정 근거를 감추지 않는다.
@@ -408,17 +409,17 @@ function mineRow(w: any, active: boolean, wrap: HTMLElement): HTMLElement {
     active ? el('span', { class: 'v2-ws-check', 'aria-hidden': 'true', text: '✓ 지금 여기' }) : null) as HTMLButtonElement;
   const acts: HTMLElement[] = [];
   if (w.role === 'owner' && !w.is_primary) {
-    acts.push(el('button', { class: 'v2-ws-auto', type: 'button', title: '이름 변경', text: '✎', onclick: async () => {
-      const name = prompt('워크스페이스 이름', String(w.name || ''));
-      if (!name || !name.trim()) return;
+    acts.push(el('button', { class: 'v2-ws-auto', type: 'button', title: '이름 바꾸기', 'aria-label': '이름 바꾸기', text: '✎', onclick: async () => {
+      const name = await promptDialog({ title: '워크스페이스 이름 바꾸기', value: String(w.name || ''), confirmText: '바꾸기' });
+      if (!name || !name.trim() || name.trim() === String(w.name || '')) return;
       try { await api('/api/ui/me/workspaces/update', { method: 'POST', body: JSON.stringify({ slug: w.slug, name: name.trim() }) }); await refreshMine(wrap); }
-      catch (e: any) { toast('바꾸지 못했어요 — ' + (e?.message || e), true); } } }) as HTMLElement);
-    acts.push(el('button', { class: 'v2-ws-del', type: 'button', title: '보관(스위처에서 숨김 — 데이터는 남아요)', text: '✕', onclick: async () => {
-      if (!confirm(`'${w.name || w.slug}' 워크스페이스를 보관할까요? 데이터는 지워지지 않아요.`)) return;
+      catch (e: any) { toast('바꾸지 못했습니다. ' + (e?.message || e), true); } } }) as HTMLElement);
+    acts.push(el('button', { class: 'v2-ws-del', type: 'button', title: '보관. 이 목록에서 숨기고 데이터는 남깁니다', 'aria-label': '보관', text: '✕', onclick: async () => {
+      if (!await confirmDialog({ title: `'${w.name || w.slug}' 워크스페이스를 보관할까요?`, message: '이 목록에서 사라집니다. 데이터는 지워지지 않습니다.', confirmText: '보관' })) return;
       try { await api('/api/ui/me/workspaces/delete', { method: 'POST', body: JSON.stringify({ slug: w.slug }) });
         if (active) { switchTo('primary'); return; }
         await refreshMine(wrap); }
-      catch (e: any) { toast('보관하지 못했어요 — ' + (e?.message || e), true); } } }) as HTMLElement);
+      catch (e: any) { toast('보관하지 못했습니다. ' + (e?.message || e), true); } } }) as HTMLElement);
   }
   return el('div', { class: 'v2-ws-team-row' }, open, ...acts);
 }
@@ -426,15 +427,15 @@ function mineRow(w: any, active: boolean, wrap: HTMLElement): HTMLElement {
 function buildCreateForm(form: HTMLElement): void {
   const name = el('input', { class: 'v2-ws-in', type: 'text', placeholder: '워크스페이스 이름', 'aria-label': '워크스페이스 이름' }) as HTMLInputElement;
   const kind = el('select', { class: 'v2-ws-in', 'aria-label': '종류' },
-    el('option', { value: 'personal', text: '개인 — 나만 봐요' }),
-    el('option', { value: 'team', text: '팀 — 사람을 초대해요' })) as HTMLSelectElement;
+    el('option', { value: 'personal', text: '개인. 나만 볼 수 있습니다' }),
+    el('option', { value: 'team', text: '팀. 사람을 초대합니다' })) as HTMLSelectElement;
   const note = el('span', { class: 'v2-ws-note' });
   const go = el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '만들기', onclick: async () => {
     if (!name.value.trim()) { note.textContent = '이름을 입력하세요.'; return; }
     go.setAttribute('disabled', ''); note.textContent = '만드는 중…';
     try {
       const d: any = await api('/api/ui/me/workspaces', { method: 'POST', body: JSON.stringify({ name: name.value.trim(), kind: kind.value }) });
-      toast(`'${d?.workspace?.name || name.value.trim()}' 워크스페이스를 만들었어요.`);
+      toast(`「${d?.workspace?.name || name.value.trim()}」 워크스페이스를 만들었습니다.`);
       // 만들자마자 그 워크스페이스로 — 빈 목록 앞에서 헤매지 않게.
       //  ★ 여기가 «워크스페이스 만드는 과정의 마지막»이라 처음 설정으로 **명시적으로** 보낸다(#2171).
       //   코어의 자동 진입은 전환 부팅에서 꺼지므로(main.ts wsSwitched), 안 가리키면 아무도 못 본다.
@@ -442,7 +443,7 @@ function buildCreateForm(form: HTMLElement): void {
     } catch (e: any) { note.textContent = e?.message || String(e); go.removeAttribute('disabled'); }
   } });
   form.replaceChildren(name, kind, el('div', { class: 'v2-ws-formrow' }, go, note),
-    el('p', { class: 'v2-ws-hint', text: '개인 워크스페이스는 관리자를 포함해 다른 사람에게 보이지 않아요. 나중에 사람을 부르면 그때 팀이 됩니다 — 지금 고르는 건 시작 모습일 뿐이에요.' }));
+    el('p', { class: 'v2-ws-hint', text: '개인 워크스페이스는 관리자를 포함해 다른 사람에게 보이지 않습니다. 나중에 사람을 초대하면 팀 워크스페이스로 바뀝니다.' }));
 }
 
 async function refreshTeam(wrap: HTMLElement): Promise<number> {
@@ -450,10 +451,10 @@ async function refreshTeam(wrap: HTMLElement): Promise<number> {
     const d: any = await api('/api/ui/me/linked-workspaces');
     const links: any[] = (d && d.links) || [];
     wrap.replaceChildren(sectionLabel('개인의 것을 올릴 팀'),
-      ...(links.length ? links.map((l) => teamRow(l, wrap)) : [el('p', { class: 'v2-ws-empty', text: '여기서 만든 지식·프로젝트를 올릴 팀을 아직 연결하지 않았어요. 팀 주소와 토큰으로 연결합니다.' })]));
+      ...(links.length ? links.map((l) => teamRow(l, wrap)) : [el('p', { class: 'v2-ws-empty', text: '여기서 만든 지식·프로젝트를 올릴 팀을 아직 연결하지 않았습니다. 팀 주소와 토큰으로 연결합니다.' })]));
     return links.length;
   } catch (_e) {
-    wrap.replaceChildren(sectionLabel('개인의 것을 올릴 팀'), el('p', { class: 'v2-ws-empty', text: '연결 목록을 불러오지 못했어요.' }));
+    wrap.replaceChildren(sectionLabel('개인의 것을 올릴 팀'), el('p', { class: 'v2-ws-empty', text: '연결 목록을 불러오지 못했습니다.' }));
     return 0;
   }
 }
@@ -464,13 +465,13 @@ function teamRow(l: any, wrap: HTMLElement): HTMLElement {
     el('span', { class: 'v2-ws-name', text: String(l.name || l.scope_key) }),
     l.state === 'error' ? el('span', { class: 'v2-ws-err', title: l.last_error || '연결 오류', text: '!' }) : null);
   const auto = el('button', { class: 'v2-ws-auto' + (l.auto_promote ? ' on' : ''), type: 'button',
-    title: l.auto_promote ? '자동 올리기 켜짐 — AI 승격을 바로 반영합니다(눌러서 끔)' : '자동 올리기 꺼짐 — AI 승격은 승인 대기(눌러서 켬)',
+    title: l.auto_promote ? '자동 올리기가 켜져 있습니다. AI가 올리는 지식을 바로 반영합니다(누르면 꺼짐)' : '자동 올리기가 꺼져 있습니다. AI가 올리는 지식은 승인을 기다립니다(누르면 켜짐)',
     text: l.auto_promote ? '자동 ✓' : '자동',
     onclick: async () => {
       try { await api('/api/ui/me/linked-workspaces', { method: 'POST', body: JSON.stringify({ url: l.base_url, auto_promote: !l.auto_promote }) }); await refreshTeam(wrap); }
-      catch (e: any) { toast('바꾸지 못했어요 — ' + (e?.message || e), true); } } });
+      catch (e: any) { toast('바꾸지 못했습니다. ' + (e?.message || e), true); } } });
   const del = el('button', { class: 'v2-ws-del', type: 'button', title: '연결 해제', text: '✕',
-    onclick: async () => { try { await api('/api/ui/me/linked-workspaces/remove', { method: 'POST', body: JSON.stringify({ scope_key: l.scope_key }) }); await refreshTeam(wrap); } catch (e: any) { toast('해제하지 못했어요 — ' + (e?.message || e), true); } } });
+    onclick: async () => { try { await api('/api/ui/me/linked-workspaces/remove', { method: 'POST', body: JSON.stringify({ scope_key: l.scope_key }) }); await refreshTeam(wrap); } catch (e: any) { toast('해제하지 못했습니다. ' + (e?.message || e), true); } } });
   return el('div', { class: 'v2-ws-team-row' }, open, auto, del);
 }
 
@@ -482,11 +483,11 @@ function buildLinkForm(form: HTMLElement, onDone: () => void): void {
     if (!url.value.trim() || !tok.value.trim()) { note.textContent = '주소와 토큰을 모두 입력하세요.'; return; }
     go.setAttribute('disabled', ''); note.textContent = '연결 확인 중…';
     try { const d: any = await api('/api/ui/me/linked-workspaces', { method: 'POST', body: JSON.stringify({ url: url.value.trim(), token: tok.value.trim() }) });
-      toast(`'${d?.link?.name || '팀 워크스페이스'}' 에 연결했어요.`); url.value = ''; tok.value = ''; form.hidden = true; onDone(); }
+      toast(`'${d?.link?.name || '팀 워크스페이스'}' 에 연결했습니다.`); url.value = ''; tok.value = ''; form.hidden = true; onDone(); }
     catch (e: any) { note.textContent = e?.message || String(e); }
     finally { go.removeAttribute('disabled'); } } });
   form.replaceChildren(url, tok, el('div', { class: 'v2-ws-formrow' }, go, note),
-    el('p', { class: 'v2-ws-hint', text: '팀 워크스페이스에서 [내 토큰 발급](memory·context 스코프)으로 만든 토큰을 붙여넣으세요. 그 토큰으로만 올립니다.' }));
+    el('p', { class: 'v2-ws-hint', text: '팀 워크스페이스의 [내 토큰 발급]에서 memory와 context 권한으로 만든 토큰을 붙여넣으세요. 그 토큰으로만 올립니다.' }));
 }
 
 async function refreshPromos(wrap: HTMLElement): Promise<void> {
@@ -503,9 +504,9 @@ function promoRow(p: any, wrap: HTMLElement): HTMLElement {
   const resolve = async (decision: 'approve' | 'reject') => {
     try { const d: any = await api('/api/ui/me/promotions/' + p.id + '/resolve', { method: 'POST', body: JSON.stringify({ decision }) });
       const st = d?.promotion?.state;
-      toast(decision === 'reject' ? '올리기를 취소했어요.' : st === 'done' ? '팀 워크스페이스에 올렸어요.' : st === 'failed' ? ('올리지 못했어요 — ' + (d?.promotion?.error || '')) : '처리했어요.', st === 'failed');
+      toast(decision === 'reject' ? '올리기를 취소했습니다.' : st === 'done' ? '팀 워크스페이스에 올렸습니다.' : st === 'failed' ? ('올리지 못했습니다. ' + (d?.promotion?.error || '')) : '처리했습니다.', st === 'failed');
       await refreshPromos(wrap); }
-    catch (e: any) { toast('처리하지 못했어요 — ' + (e?.message || e), true); } };
+    catch (e: any) { toast('처리하지 못했습니다. ' + (e?.message || e), true); } };
   return el('div', { class: 'v2-ws-promo' },
     el('div', { class: 'v2-ws-promo-main' },
       el('span', { class: 'v2-ws-promo-kind', text: p.kind === 'knowledge' ? '지식' : '프로젝트' }),

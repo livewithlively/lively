@@ -4,7 +4,9 @@
 //  순환 import 금지: 이 모듈은 core/learn 과 잎(lib/wiki-list)만 import 한다(wiki-*.ts → wiki-data.ts 단방향).
 import { absTime, api, busy, el, errorNote, LIFECYCLE_LABEL, personFace, relTime, renderInline, renderMarkdown, safeHref, selectFilter, state, toast, withTip } from './core.js';
 import { overlayBox, skeletonRows } from './learn.js';
+import { confirmDialog } from './ui-primitives.js';
 import { WIKI_TYPE_LABEL } from './lib/wiki-list.js';   // #4233 유형 이름 사전은 한 벌 — 셸의 위키 목록(v2/wiki-main)과 같은 것
+import { touchText } from './lib/touch-only.js';
 
 // ── 카테고리 대문 문서 컨벤션(#657 → #764 이관) — 카테고리당 지식 문서 `category-home-<key>` 1건이
 //  대문의 전부(본문=body_md, 아이콘/커버=props_ui)를 담는다. 스키마 변경 0. 빈 본문은 ZWSP 1자(HOME_EMPTY —
@@ -371,7 +373,7 @@ function openKnPropsSettings(foot, gear, k, hidden: string[], onChanged) {
       await saveKnPropsUi(k, { show, hide });
       toast('이 문서의 속성 표시를 저장했습니다');
       onChanged();
-    } catch (e) { toast('저장 실패 — ' + e.message, true); setBusy(false); }
+    } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); setBusy(false); }
   };
   allBtn.onclick = async () => {
     setBusy(true);
@@ -390,7 +392,7 @@ function openKnPropsSettings(foot, gear, k, hidden: string[], onChanged) {
       knViewConfigCache = Promise.resolve(hidden_props);   // 캐시 즉시 갱신(재fetch 없이 반영)
       toast('전체 기본 속성 표시를 저장했습니다');
       onChanged();
-    } catch (e) { toast('저장 실패 — ' + e.message, true); setBusy(false); }
+    } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); setBusy(false); }
   };
   const pop = el('div', { class: 'kn-props-pop' },
     el('div', { class: 'kn-props-pop-head' }, el('span', { text: '속성 표시' }), recBtn),
@@ -413,7 +415,7 @@ function openKnMetaPicker(anchor: HTMLElement, field: string, k: any, save: (f: 
   const opt = (label: string, value: string, on: boolean) => {
     const b = el('button', { class: 'kn-metapop-item' + (on ? ' on' : ''), type: 'button' },
       el('span', { text: label }), on ? el('span', { class: 'kn-metapop-check', 'aria-hidden': 'true', text: '✓' }) : null);
-    b.onclick = async () => { close(); if (!on) { try { await save(field, value); } catch (e) { toast('저장 실패 — ' + e.message, true); } } };
+    b.onclick = async () => { close(); if (!on) { try { await save(field, value); } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); } } };
     return b;
   };
   if (field === 'type') {
@@ -544,7 +546,7 @@ function knLinkRow(e, k, reload, incoming) {
       try {
         await api('/api/ui/knowledge/' + encodeURIComponent(from) + '/link', { method: 'POST', body: JSON.stringify({ to, relation: e.relation, unlink: true }) });
         toast('연결을 해제했습니다'); reload();
-      } catch (err) { toast('해제 실패 — ' + err.message, true); }
+      } catch (err) { toast('연결을 해제하지 못했습니다. ' + err.message, true); }
     };
     row.append(x);
   }
@@ -563,7 +565,7 @@ function knLinksPanel(k, reload) {
     el('span', { class: 'kn-linkdir-head', text: label }),
     el('div', { class: 'kn-linkrows' }, ...arr.map((e) => knLinkRow(e, k, reload, incoming))));
   if (!out.length && !inc.length) {
-    bodyEl.append(el('div', { class: 'kn-cat-empty', text: '아직 연결된 지식이 없어요. ＋지식 연결로 관련된 지식을 이어보세요.' }));
+    bodyEl.append(el('div', { class: 'kn-cat-empty', text: '아직 연결된 지식이 없습니다. ＋지식 연결로 관련된 지식을 이어보세요.' }));
   } else {
     if (out.length) bodyEl.append(dirGroup('이 지식에서 연결한 글  →', out, false));
     if (inc.length) bodyEl.append(dirGroup('←  이 지식을 연결한 글 (백링크)', inc, true));
@@ -607,10 +609,10 @@ function openKnowledgeLinkPicker(k, reload) {
             await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/link',
               { method: 'POST', body: JSON.stringify({ to: e.name, relation: relSel.value }) });
             toast('링크를 추가했습니다'); back.remove(); reload();
-          } catch (err) { toast('실패 — ' + err.message, true); }
+          } catch (err) { toast('링크를 추가하지 못했습니다. ' + err.message, true); }
         } }, el('div', { class: 'row-title', text: e.title || e.name }), el('div', { class: 'row-meta' }, el('span', { class: 'mono', text: e.name }),
           e.searchable === false ? el('span', { text: ' · 검색 제외' }) : null))));
-    } catch (err) { results.replaceChildren(errorNote(err, '검색 실패')); }
+    } catch (err) { results.replaceChildren(errorNote(err, '검색하지 못했습니다')); }
   }
   qIn.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 250); });
   setTimeout(() => { qIn.focus(); search(); }, 0);
@@ -669,7 +671,7 @@ function openProjectChooser(opts) {
           const ok = await opts.onPick(p, relation);
           if (ok === false) { (btn as any).disabled = false; return; }
           picked.add(p.id + ':' + relation); btn.textContent = opts.doneLabel || '연결됨';
-        } catch (e) { (btn as any).disabled = false; toast('실패 — ' + e.message, true); }
+        } catch (e) { (btn as any).disabled = false; toast('추가하지 못했습니다. ' + e.message, true); }
       };
       return el('div', { class: 'ps-kn-pick-row' },
         el('div', { class: 'ps-kn-pick-main' },
@@ -695,7 +697,7 @@ function knProjectLinks(knowledgeName) {
     x.onclick = async (ev) => { ev.preventDefault();
       try { await api('/api/ui/v6/projects/' + p.project_id + '/knowledge', { method: 'POST', body: JSON.stringify({ name: knowledgeName, relation: p.relation, unlink: true }) });
         toast('연결을 해제했습니다'); refresh(); }
-      catch (e) { toast('해제 실패 — ' + e.message, true); } };
+      catch (e) { toast('연결을 해제하지 못했습니다. ' + e.message, true); } };
     return el('span', { class: 'kn-chip kn-projchip' }, link, canEdit ? x : null);
   }
   function paint() {
@@ -741,15 +743,19 @@ function knSimilarItem(e) {
 
 // 지식 삭제(휴지통) — 활성 목록·검색·주입에서 제거하되 감사 스냅샷으로 보존(#/trash 에서 복원). 연결은 cascade 정리.
 //  after(#592): 피크/인라인 모드의 후처리(패널 닫기+목록 새로고침) — 없으면 기존처럼 목록으로 이동.
-async function knDelete(name, after?) {
-  if (!confirm("'" + name + "' 지식을 삭제할까요?\n\n활성 목록·검색·주입에서 사라집니다. 연결된 카테고리·프로젝트·활동 링크는 함께 정리됩니다.\n휴지통(#/trash)에서 본체를 복원할 수 있습니다.")) return;
+async function knDelete(name, after?: () => void, title?: string) {
+  if (!(await confirmDialog({
+    title: `「${title || name}」 문서를 휴지통으로 보낼까요?`,
+    note: '목록과 검색에서 빠지고 AI도 읽지 않습니다. 휴지통에서 복원할 수 있습니다. 연결해 둔 분류와 프로젝트는 복원되지 않아 다시 연결해야 합니다.',
+    confirmText: '휴지통으로', danger: true,
+  }))) return;
   try {
     await api('/api/ui/knowledge/' + encodeURIComponent(name) + '/delete', { method: 'POST' });
     knInvalidateTreeCaches();   // 사이드바 트리/폴더 캐시에 죽은 행이 남지 않게(#592)
-    toast('삭제했습니다 — 휴지통에서 복원할 수 있습니다');
+    toast('휴지통으로 보냈습니다.');
     if (after) after(); else location.hash = '#/knowledge';
   } catch (e) {
-    toast('삭제 실패 — ' + e.message, true);
+    toast('휴지통으로 보내지 못했습니다. ' + e.message, true);
   }
 }
 
@@ -759,18 +765,18 @@ function openKnowledgeMoveTo(k, reload) {
   const cats = (Array.isArray(k.categories) ? k.categories : []).filter((c) => c.state !== 'rejected');
   const catId = cats.length ? cats[0].category_id : null;
   const list = el('div', { class: 'list-box', style: 'max-height:320px; overflow:auto;' }, skeletonRows(2));
-  const back = overlayBox('이동 · ' + (k.title || k.name),
-    el('p', { class: 'admin-hint', text: '옮길 폴더를 고르세요. (최상위)는 폴더 밖(트리 루트)으로 꺼냅니다.' }), list);
+  const back = overlayBox('폴더 옮기기',
+    el('p', { class: 'admin-hint', text: `「${k.title || k.name}」 문서를 옮길 폴더를 고르세요.` }), list);
   const pick = (parentName, label) => el('div', { class: 'row', role: 'button', tabindex: '0', style: 'cursor:pointer',
     onclick: async () => {
       try {
         await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/move',
           { method: 'POST', body: JSON.stringify({ parent_name: parentName }) });
         knInvalidateTreeCaches();
-        toast("'" + label + "'(으)로 이동했습니다");
+        toast(`「${label}」 폴더로 옮겼습니다.`);
         back.remove();
         reload();
-      } catch (e) { toast('이동 실패 — ' + e.message, true); }
+      } catch (e) { toast('옮기지 못했습니다. ' + e.message, true); }
     } },
     el('div', { class: 'row-title', text: (parentName ? '📁 ' : '⌂ ') + label }));
   (async () => {
@@ -780,7 +786,7 @@ function openKnowledgeMoveTo(k, reload) {
       catch (_) { /* 폴더 목록 실패 — (최상위)만 제공 */ }
     }
     folders.sort(knFolderFirstSort);
-    list.replaceChildren(pick(null, '(최상위)'), ...folders.map((fd) => pick(fd.name, fd.title || fd.name)));
+    list.replaceChildren(pick(null, '맨 위'), ...folders.map((fd) => pick(fd.name, fd.title || fd.name)));
   })();
 }
 
@@ -805,7 +811,7 @@ function knCommentsSection(name: string) {
       const d = await api('/api/ui/knowledge-comments/' + c.id + '/reactions', { method: 'POST', body: JSON.stringify({ emoji }) });
       c.reactions = (d && d.reactions) || [];
       paint();
-    } catch (e) { toast('반응 실패 — ' + e.message, true); }
+    } catch (e) { toast('반응을 남기지 못했습니다. ' + e.message, true); }
   };
 
   // 반응 줄 — 👍 좋아요 + 그 외 이모지 칩 + [☺] 미니 팝오버.
@@ -875,7 +881,7 @@ function knCommentsSection(name: string) {
         const d = await api('/api/ui/knowledge/' + encodeURIComponent(name) + '/comments',
           { method: 'POST', body: JSON.stringify({ text, parent_id: pid }) });
         feed = (d && d.feed) || []; openThreads.add(pid); paint();
-      } catch (e) { toast('답글 실패 — ' + e.message, true); send.disabled = false; ta.disabled = false; }
+      } catch (e) { toast('답글을 등록하지 못했습니다. ' + e.message, true); send.disabled = false; ta.disabled = false; }
     };
     ta.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !(e as any).isComposing && (e as any).keyCode !== 229) { e.preventDefault(); go(); }
@@ -889,7 +895,7 @@ function knCommentsSection(name: string) {
     head.textContent = '댓글' + (topLevel().length ? ' ' + topLevel().length : '');
     feedBox.replaceChildren();
     const tops = topLevel().slice().sort((a, b) => new Date(a.ts).getTime() - new Date(b.ts).getTime());
-    if (!tops.length) { feedBox.append(el('div', { class: 'kn-cmt-empty', text: '아직 댓글이 없어요.' })); return; }
+    if (!tops.length) { feedBox.append(el('div', { class: 'kn-cmt-empty', text: '아직 댓글이 없습니다.' })); return; }
     for (const c of tops) {
       feedBox.append(card(c, false));
       if (openThreads.has(c.id)) {
@@ -902,7 +908,7 @@ function knCommentsSection(name: string) {
   // 최상위 작성칸.
   const composer = el('div', { class: 'kn-cmt-composer' });
   if (hasMemoryScope()) {
-    const ta = el('textarea', { class: 'kn-cmt-input', placeholder: '댓글을 입력하세요…  (Enter 전송 · Shift+Enter 줄바꿈)', rows: '1' }) as HTMLTextAreaElement;
+    const ta = el('textarea', { class: 'kn-cmt-input', placeholder: touchText('댓글을 입력하세요', '댓글을 입력하세요. Enter로 보내고 Shift+Enter로 줄을 바꿉니다'), rows: '1' }) as HTMLTextAreaElement;
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(Math.max(ta.scrollHeight, 38), 200) + 'px'; };
     ta.addEventListener('input', grow);
     const send = el('button', { class: 'kn-cmt-send', type: 'button', text: '댓글' });
@@ -913,7 +919,7 @@ function knCommentsSection(name: string) {
         const d = await api('/api/ui/knowledge/' + encodeURIComponent(name) + '/comments',
           { method: 'POST', body: JSON.stringify({ text }) });
         feed = (d && d.feed) || []; ta.value = ''; grow(); paint();
-      } catch (e) { toast('전송 실패 — ' + e.message, true); }
+      } catch (e) { toast('보내지 못했습니다. ' + e.message, true); }
       send.disabled = false; ta.disabled = false; ta.focus();
     };
     ta.addEventListener('keydown', (e) => {
@@ -942,7 +948,7 @@ async function knFolderChildrenBlock(k) {
   const children = Array.isArray(k.children) ? k.children : [];
   if (!children.length) {
     return el('div', { class: 'wk-empty',
-      text: '폴더가 비어 있습니다 — 문서 상세의 ‘이동’으로 이 폴더에 담을 수 있습니다.' });
+      text: '폴더가 비어 있습니다. 문서 상세의 ‘이동’으로 이 폴더에 담을 수 있습니다.' });
   }
   const rows = children.map((c) => el('a', {
     class: 'kn-linkrow' + (c.lifecycle === 'archived' ? ' kn-row-archived' : ''),

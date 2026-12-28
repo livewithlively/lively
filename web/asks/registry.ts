@@ -12,7 +12,8 @@
 //  ── 카드는 어디에 사는지 모른다 ──
 //   세션 화면 곁칸의 «요청» 칸(v2/session-ask-pane.ts)과 요청 주소 화면(v2/ask-page.ts)이 같은 카드를 쓴다. 자리마다 다른 것
 //   (다시 그리기 · 한 마디를 못 넣었을 때 어떻게 알리나)은 AskHooks 로 받는다.
-import { el } from '../core.js';
+import { el, toast } from '../core.js';
+import { copyText } from '../lib/clipboard.js';
 import { sendIntoSession } from '../v2/sess-input.js';
 import { askSignature, dismissAsk, submitAsk, tellAsk, type Ask } from './api.js';
 
@@ -52,14 +53,11 @@ export function registerAskKind(kind: string, view: AskKindView): void {
 }
 export const knownAskKind = (kind: string): boolean => kinds.has(kind);
 
-export function askToast(msg: string, ms = 4000): void {
-  const t = el('div', { class: 'liv-toast', text: msg });
-  document.body.append(t);
-  setTimeout(() => t.remove(), ms);
-}
+/** 요청 카드의 알림 — 셸과 같은 알림이다(#6919). */
+export function askToast(msg: string, error = false): void { toast(msg, error); }
 
 /** AI 에게 직접 전할 말 안내 — 한 마디를 세션에 못 넣었을 때. */
-export const manualSay = (say: string): string => `받았어요. AI 에게 «${say}» 라고 전해 주세요.`;
+export const manualSay = (say: string): string => `받았습니다. AI에게 "${say}"라고 전해 주세요.`;
 
 function laterBtn(ask: Ask, hooks: AskHooks): HTMLElement {
   return el('button', {
@@ -84,15 +82,15 @@ async function submitAndTell(ask: Ask, body: Record<string, unknown>, hooks: Ask
   if (say) {
     if (ask.session_id && sendIntoSession([ask.session_id], say)) {
       void tellAsk(ask.id, true);                // 서버에 «이미 전했다» 만 적는다(다른 탭이 한 번 더 넣지 않게)
-      askToast('받았어요. AI 가 이어서 진행합니다.');
+      askToast('받았습니다. AI가 이어서 진행합니다.');
     } else {
       const t = await tellAsk(ask.id);
-      if (t.delivered) askToast('받았어요. AI 가 이어서 진행합니다.');
+      if (t.delivered) askToast('받았습니다. AI가 이어서 진행합니다.');
       else if (hooks.manual) hooks.manual(say, ask);
-      //  사람이 읽고 옮겨 말해야 하는 글이다 — 보통 토스트(4초)보다 오래 둔다. 카드는 곧 사라지므로 이 글이 유일한 안내다.
-      else askToast(manualSay(say), 15000);
+      //  사람이 읽고 옮겨 말해야 하는 글이다 — 카드는 곧 사라지고 이 글이 유일한 안내라, 닫을 때까지 두고 그 말을 복사하게 한다.
+      else toast(manualSay(say), { sticky: true, kind: 'ask', action: { label: '전할 말 복사', run: () => { void copyText(say); } } });
     }
-  } else askToast('받았어요.');
+  } else askToast('받았습니다.');
   hooks.done?.(ask);
   setTimeout(() => hooks.refresh(), 400);
 }
@@ -101,7 +99,7 @@ async function submitAndTell(ask: Ask, body: Record<string, unknown>, hooks: Ask
 function unknownCard(ask: Ask, ctx: AskCtx): HTMLElement {
   return el('div', { class: 'liv-ask ask-unknown' },
     el('div', { class: 'liv-ask-head' }, el('b', { text: ask.title || ask.kind_label || '요청' })),
-    el('div', { class: 'liv-ask-why', text: `이 화면은 «${ask.kind_label || ask.kind}» 요청을 아직 그릴 줄 모릅니다. 새로고침하면 보입니다.` }),
+    el('div', { class: 'liv-ask-why', text: `이 화면은 "${ask.kind_label || ask.kind}" 요청을 보여 줄 수 없는 이전 버전입니다. 새로 고치면 보입니다.` }),
     el('div', { class: 'liv-ask-row liv-ask-acts' }, ctx.later(),
       el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: '새로고침', onclick: () => location.reload() })));
 }

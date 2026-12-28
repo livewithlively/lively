@@ -7,7 +7,7 @@
 //  두 화면의 말이 갈라지지 않게 문장은 여기 한 벌만 둔다(scripts/notion-pick-guide.test.mjs 가 잠근다).
 
 /** 노션 화면에 들어가기 전에 읽히는 한 문장. */
-export const NOTION_PICK_TIP = '노션 화면엔 «전체 선택»이 없어요. 사이드바 맨 위 페이지만 검색해서 고르면 그 아래 페이지는 전부 함께 들어옵니다.';
+export const NOTION_PICK_TIP = '노션 화면에는 전체 선택이 없습니다. 사이드바 맨 위 페이지만 검색해서 고르면 그 아래 페이지도 모두 함께 들어옵니다.';
 
 /**
  * 모은 노션 페이지 수 — 켜진 워크스페이스 중 **첫 수집이 끝난 곳**만 더한다.
@@ -21,5 +21,5 @@ export function notionCollectedPages(state: any): number | null {
 
 /** 모은 페이지 수를 말하는 문장 — 더 고르는 자리는 화면마다 달라서 뒷말은 각 화면이 붙인다. */
 export function notionCollectedLine(n: number): string {
-  return n > 0 ? `노션 페이지 ${n.toLocaleString('ko-KR')}개를 모았어요.` : '노션 페이지를 아직 하나도 모으지 못했어요.';
+  return n > 0 ? `노션 페이지 ${n.toLocaleString('ko-KR')}개를 모았습니다.` : '노션 페이지를 아직 하나도 모으지 못했습니다.';
 }

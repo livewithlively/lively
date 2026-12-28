@@ -260,13 +260,13 @@ export async function appendSessionLog(input: {
 //  ⚠ 옮긴 뒤에도 옛 이름으로 올리는 훅이 살아 있으면(두 이름이 동시에 쓰이는 판) 옛 열쇠에 기록이 다시 쌓인다 — 종전 동작(두 벌)으로 물러날 뿐이다. 옮기지 않는 판: 주인이 다르다 · 새 이름의 기록이 이미 있다 · 있던 기록이
 //   비었다 · 서브에이전트 조각이다 · 새 이름이 완전 삭제된 좌표다. 완전 삭제 묘비(session_purged)는 옮기지 않는다 — 그 약속은 그 좌표의 것이다.
 
-/** 이름을 모르고 찾는 대화의 자리. 빈 이름(중앙)에 있으면 거기고, 없으면 보는 사람의 것, 그중 가장 큰 벌이 있는 곳이다. 어디에도 없으면 빈 이름이다. */
-export async function sessionLogPlace(sessionId: string, viewer: string): Promise<string> {
-  if (await sessionLogWatermark("", sessionId) > 0) return "";
+/** 대화의 자리. 물은 이름(모르면 빈 이름, 곧 중앙)에 있으면 거기고, 없으면 보는 사람의 것, 그중 가장 큰 벌이 있는 곳이다. 어디에도 없으면 물은 이름이다. */
+export async function sessionLogPlace(sessionId: string, viewer: string, asked = ""): Promise<string> {
+  if (await sessionLogWatermark(asked, sessionId) > 0) return asked;
   const r = await itemsPool.query(
     `SELECT s.node_id FROM session s JOIN session_log l ON l.node_id = s.node_id AND l.session_id = s.session_id
       WHERE s.session_id = $1 AND l.bytes > 0 ORDER BY (s.owner = $2) DESC, l.bytes DESC, s.last_seen DESC LIMIT 1`, [sessionId, viewer]);
-  return String(r.rows[0]?.node_id ?? "");
+  return String(r.rows[0]?.node_id ?? asked);
 }
 
 /** 같은 대화의 기록이 **다른 노드 이름으로** 있나 — 같은 주인 · 최상위 대화 · 내용이 있는 것 중 가장 큰 벌. 없으면 null. */
@@ -760,7 +760,9 @@ export async function reapSessionLogs(retentionDays: number): Promise<{ logs: nu
 //  · session_project(프로젝트 귀속)도 함께 — 세션 행이 사라지면 남을 근거가 없다.
 //  · **단일 트랜잭션** — 부분 삭제(내용은 지워졌는데 목록엔 남는 등)를 만들지 않는다. 실패하면 전부 롤백되고
 //    호출자는 '안 지워졌다'를 사실대로 말할 수 있다.
-export async function purgeSessionLog(nodeId: string, sessionId: string, purgedBy = ""): Promise<{ sessions: number; chunks: number; bytes: number; subagents: number }> {
+//  · asked(#6827) — 화면이 물은 이름. 그 이름으로 찾다가 다른 이름의 기록을 지웠으면 둘 다 지운 것으로 적는다. 물은 이름을 두면 그 자리의
+//    세션이 전문을 다시 올리고, 다른 이름에 남은 벌이 지운 대화 대신 화면에 나온다.
+export async function purgeSessionLog(nodeId: string, sessionId: string, purgedBy = "", asked = nodeId): Promise<{ sessions: number; chunks: number; bytes: number; subagents: number }> {
   return withTx(async (client) => {
     // 지울 세션 = 이 세션 + 그 서브에이전트들(같은 노드). 한 번에 잡아 두고 그 목록으로만 지운다 —
     //  삭제 도중 새 서브에이전트가 끼어들어도 이 트랜잭션의 대상은 고정이다(재실행하면 그건 다음에 지워진다).
@@ -801,7 +803,7 @@ export async function purgeSessionLog(nodeId: string, sessionId: string, purgedB
     await client.query(`DELETE FROM org_session_conv WHERE conv_uuid = ANY($1)`, [ids]);
     // 묘비 — 이 좌표는 다시 받지 않는다. 없으면 워터마크가 0으로 돌아간 자리에 캡처 훅이 전문을 다시 올려
     //  지운 것이 부활한다(세션이 아직 살아 있을 때 특히). 서브에이전트 좌표도 각각 세운다(각자 append 대상이다).
-    for (const id of ids) {
+    for (const at of new Set([nodeId, asked])) for (const id of ids) {
       // ⚠ ON CONFLICT 에 **제약 컬럼을 적지 않는다**. 이 배포의 PK 는 스키마 정의 그대로가 아니다 —
       //  멀티테넌시가 켜진 배포에선 부팅 마이그레이션(db/tenant-column.ts)이 모든 표에 tenant_id 를 붙이고
       //  PK 를 (tenant_id, …) 로 재작성한다. 컬럼을 적으면 그 배포에서 "매칭되는 제약이 없다"로 터지고
@@ -810,7 +812,7 @@ export async function purgeSessionLog(nodeId: string, sessionId: string, purgedB
       await client.query(
         `INSERT INTO session_purged(node_id, session_id, purged_by) VALUES($1,$2,$3)
            ON CONFLICT DO NOTHING`,
-        [nodeId, id, purgedBy || null]);
+        [at, id, purgedBy || null]);
     }
     return {
       sessions: sessions.rowCount ?? 0,
@@ -823,9 +825,12 @@ export async function purgeSessionLog(nodeId: string, sessionId: string, purgedB
 
 // 이 좌표가 완전 삭제된 적 있나(#1850) — append·watermark 게이트가 재수집을 거부하는 근거.
 //  ⚠ 조회는 (node, session) 정확일치. 묘비는 되살리지 않는다(복원 경로 없음 — 그게 '완전 삭제'의 뜻이다).
-//  sentAs = 훅이 보낸 이름. 서버가 이름을 채운 업로드(requestCapture)는 채우기 전 이름의 묘비도 막는다.
-export async function isSessionPurged(nodeId: string, sessionId: string, sentAs = nodeId): Promise<boolean> {
+export async function isSessionPurged(nodeId: string, sessionId: string): Promise<boolean> {
   const r = await itemsPool.query(
-    `SELECT 1 FROM session_purged WHERE node_id IN ($1,$3) AND session_id=$2`, [nodeId, sessionId, sentAs]);
+    `SELECT 1 FROM session_purged WHERE node_id=$1 AND session_id=$2`, [nodeId, sessionId]);
   return r.rows.length > 0;
+}
+/** 어느 이름으로든 완전히 지운 적이 있는 대화인가(#6827). 이름을 모르고 온 기록을 받을지 정할 때만 쓴다. */
+export async function isConversationPurged(sessionId: string): Promise<boolean> {
+  return (await itemsPool.query("SELECT 1 FROM session_purged WHERE session_id=$1 LIMIT 1", [sessionId])).rows.length > 0;
 }

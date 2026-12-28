@@ -19,7 +19,7 @@ import type { TsessBasis, TsessPeriod } from './status-filter.js';
 import { openGridPicker, openSessionSelectPicker, termUrl } from './select-bar.js';
 import { loginBannerEl, openNodeManager, openTermCreateForm, setTerminalRerender } from './session-form.js';
 import { buildSessProjFilter, openGlobalPromptSearch, tsessColHead, tsessRow } from './session-list.js';
-import { notTrashed, retireSessions, retiredToastText } from '../session-actions.js';
+import { notTrashed, restoredToastText, retireSessions, retiredToastText } from '../session-actions.js';
 import { isTrySessionRow } from '../lib/builder-flow.js';   // #4632 앱빌더 시험 세션은 세우지 않는다
 
 // 폼·다이얼로그(session-form)가 끝난 뒤 목록을 다시 그리게 등록 — 이 방향(위→아래)이라야 순환이 안 생긴다.
@@ -312,10 +312,7 @@ async function renderTerminal(view) {
       try { await api(restorePath(s.id), { method: 'POST', body: '{}' }); done++; }
       catch (e) { if (canForceRestore(e)) unknown++; else fail++; }
     }
-    toast(fail || unknown
-      ? [done + '개 복원', unknown ? unknown + '개 상태 확인 못함' : '', fail ? fail + '개 실패' : ''].filter(Boolean).join(' · ')
-        + (unknown ? ' — 확인 못한 건 그 세션을 열어 [강제로 되살리기] 하세요' : '')
-      : (done + '개 세션을 복원했습니다 — 대화를 이어받았어요'), fail > 0 || unknown > 0);
+    toast(restoredToastText(done, unknown, fail), fail > 0 || unknown > 0);
     sel.mode = false; sel.ids.clear();
     reRender();
   }
@@ -327,7 +324,7 @@ async function renderTerminal(view) {
     //  — 안 그러면 '전체 선택 → 종료'가 대량 403 실패 토스트로 끝난다.
     const items = picked.filter((s) => s.owned);
     const skipped = picked.length - items.length;
-    if (!items.length) { toast(picked.length ? '내가 만든 세션만 종료할 수 있습니다' : '', true); return; }
+    if (!items.length) { toast('종료하지 못했습니다. 내가 만든 세션만 종료할 수 있습니다.', true); return; }
     const live = items.filter((s) => !sessDead(s)).length;   // 아직 도는 세션은 따로 경고(진행 중 작업이 끊긴다)
     const stopped = items.filter((s) => s.restorable).length;   // 이미 멈춘 세션은 끝낼 것이 없다 — 휴지통으로 간다(#3778)
     const lines: string[] = [];

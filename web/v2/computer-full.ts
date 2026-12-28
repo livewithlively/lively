@@ -43,10 +43,10 @@ export function restingOn(rows: readonly FullRow[], node: string, now: number): 
 /** (순수) 창의 글. again 은 하나를 종료했는데도 모자랄 때다. more 는 이 컴퓨터의 설정에서 메모리를 더 줄 수 있을 때다. */
 export function fullCopy(o: { name: string; rows: number; again: boolean; more: boolean }): { title: string; msg: string; line: string } {
   return {
-    title: o.again ? '메모리가 아직 모자라요' : '세션을 열 메모리가 없어요',
-    msg: o.rows ? `${o.name}에서 쉬고 있는 세션을 ${o.again ? '하나 더 ' : '하나 '}종료하면 이어서 열어요. 종료한 세션은 목록에 남고, 나중에 다시 이어서 할 수 있어요.`
-      : `${o.name}의 세션이 모두 일하고 있어요. 중앙 컴퓨터에서 열거나, 일이 끝난 뒤 다시 열어 주세요.`,
-    line: o.more ? '설정의 「내 컴퓨터」에서 격리 실행이 쓸 메모리를 늘릴 수도 있어요.' : '',
+    title: o.again ? '메모리가 아직 부족합니다' : '세션을 열 메모리가 없습니다',
+    msg: o.rows ? `${o.name}에서 쉬고 있는 세션을 ${o.again ? '하나 더 ' : '하나 '}종료하면 이어서 엽니다. 종료한 세션은 목록에 남고, 나중에 다시 계속할 수 있습니다.`
+      : `${o.name}의 세션이 모두 작업 중입니다. 중앙 컴퓨터에서 열거나, 작업이 끝난 뒤 다시 열어 주세요.`,
+    line: o.more ? '설정의 [내 컴퓨터]에서 분리된 공간이 쓸 메모리를 늘릴 수 있습니다.' : '',
   };
 }
 

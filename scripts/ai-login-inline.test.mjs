@@ -6,7 +6,9 @@
 //  두 곳에서 갈린다. 그래서 «한 벌인가» 를 여기서 못박는다.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { build } from "esbuild";
 
 const SRC = readFileSync(new URL("../web/lib/ai-login-inline.ts", import.meta.url), "utf8");
 const MEAI = readFileSync(new URL("../web/me-ai.ts", import.meta.url), "utf8");
@@ -104,7 +106,7 @@ test("★ 주소가 늦어도 화면을 덮지 않는다 — 상한은 «말하�
   assert.match(c, /Date\.now\(\) - startedAt > STALL_MS/, "상한을 실제로 잰다");
   assert.match(c, /saidStall = true; view\.stalled\(\)/, "상한을 넘기면 **알리기만** 한다");
   //  그리고 그 뒤로도 계속 폴링해야 한다 — 조회가 돌아오면 주소는 그때 채워진다.
-  assert.match(c, /view\.stalled\(\)[^]{0,200}setTimeout/, "알린 뒤에도 계속 기다린다");
+  assert.match(c, /view\.stalled\(\)[^]{0,200}again\(/, "알린 뒤에도 계속 기다린다");
 });
 
 test("★ 조회 실패를 화면 지우기로 옮기지 않는다", () => {
@@ -137,7 +139,7 @@ test("★ 시작에 실패해도 던지지 않는다 — 막다른 카드를 만
 
 test("★ #4051 헤드리스 시작이 실패하면 조회하지 않는다 — 구체적 사유를 «시작 중»·«늦네요» 로 덮지 않는다", () => {
   //  리뷰(#4051): 시작 실패(암호화 키 없음 · tmux 없음 · 중계 실패) 뒤에도 폴링하면, 빈 자리의 조회가 그 사유를
-  //   «시작 중» → 30초 뒤 «주소가 늦네요» 로 덮는다. 사람은 엉뚱한 안내를 보고 [다시 시도]만 반복한다.
+  //   «시작 중» → 30초 뒤 «로그인 주소를 아직 받지 못했습니다» 로 덮는다. 사람은 엉뚱한 안내를 보고 [다시 시도]만 반복한다.
   const c = code(SRC);
   const i = c.indexOf("catch (e) {", c.indexOf("${base}/start"));
   assert.ok(i > 0, "시작 실패 자리를 찾았다");
@@ -146,4 +148,69 @@ test("★ #4051 헤드리스 시작이 실패하면 조회하지 않는다 — �
   assert.match(block, /view\.failed\(/, "사유를 먼저 알린다");
   assert.match(block, /if \(purpose === 'headless'\) \{ stopped = true; return; \}/, "헤드리스는 거기서 멈춘다(폴링을 시작하지 않는다)");
   assert.ok(!/purpose === 'login'/.test(block), "대화형 로그인의 종전 동작은 건드리지 않는다");
+});
+
+// ── 실제로 돌려 본다(#6870) — 가짜 서버 · 가짜 시계 ──
+//  | 시작 요청 | 그 뒤의 조회 | 화면에 알리는 것 |
+//  | 거절(중앙 컴퓨터에 자리 없음) | 주소가 안 온다 | 까닭 한 번 — 30초가 지나도 «늦네요» 로 덮지 않는다 |
+//  | 거절 | 나중에 주소가 온다(서버는 시작해 있었다) | 까닭 · 주소 — 조회는 계속한다 |
+//  | 받아들임 | 주소가 안 온다 | «늦네요» 한 번 |
+//  | [다시 시도] 로 그만둔 뒤에 거절 | — | 아무것도 — 새 카드에 옛 실패를 적지 않는다 |
+const { startInlineAiLogin } = await (async () => {
+  const out = await build({
+    entryPoints: [fileURLToPath(new URL("../web/lib/ai-login-inline.ts", import.meta.url))], bundle: true, format: "esm", write: false, logLevel: "silent",
+    plugins: [{ name: "stub", setup(b) {
+      b.onResolve({ filter: /^\.\/(net|session-open)\.js$/ }, (a) => ({ path: a.path, namespace: "stub" }));
+      b.onLoad({ filter: /./, namespace: "stub" }, () => ({ contents: "export const api = (...a) => globalThis.__api(...a); export const sessionTermUrl = () => '';" }));
+    } }],
+  });
+  return import("data:text/javascript;base64," + Buffer.from(out.outputFiles[0].contents).toString("base64"));
+})();
+const FULL = "지금 중앙 컴퓨터에 세션을 열 자리가 없습니다. 몇 분 뒤 다시 시도해 주세요.";
+/** 화면에 알린 것을 적는다. */
+const viewInto = (said) => {
+  const say = (k) => (m) => said.push(m === undefined ? k : `${k}: ${m}`);
+  return { url: say("주소"), code: say("코드"), needsPaste: say("붙여넣기"), done: say("끝"), failed: say("실패"), stalled: say("늦음") };
+};
+
+async function watch(t, { refuse, urlAfterMs = Infinity, forMs }) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  const said = []; let asked = 0;
+  globalThis.__api = async (path) => {
+    if (/\/start$/.test(path)) { if (refuse) throw new Error(refuse); return { ok: true }; }
+    if (/\/state\?/.test(path)) { asked++; return Date.now() >= urlAfterMs ? { step: "open-url", url: "https://login.example.test/" } : { step: "starting" }; }
+    return { ok: true };
+  };
+  const h = startInlineAiLogin("claude", viewInto(said));
+  for (let at = 0; at <= forMs; at += 1000) { await new Promise((r) => setImmediate(r)); t.mock.timers.tick(1000); }
+  h.stop();
+  return { said, asked };
+}
+
+test("★ #6870 시작하지 못한 까닭을 «로그인 주소를 아직 받지 못했습니다» 로 덮지 않는다", async (t) => {
+  const { said, asked } = await watch(t, { refuse: FULL, forMs: 90_000 });
+  assert.deepEqual(said, [`실패: 여기서 바로 시작하지 못했습니다. ${FULL}`]);
+  assert.ok(asked > 20, `조회를 멈췄다(${asked}번) — 서버가 시작해 있었으면 주소를 놓친다`);
+});
+
+test("시작 요청이 실패로 돌아왔어도 주소가 오면 보여 준다", async (t) => {
+  const { said } = await watch(t, { refuse: "잠깐 끊겼습니다", urlAfterMs: 40_000, forMs: 60_000 });
+  assert.deepEqual(said, ["실패: 여기서 바로 시작하지 못했습니다. 잠깐 끊겼습니다", "주소: https://login.example.test/"]);
+});
+
+test("30초가 되기 전에는 늦다고 하지 않는다", async (t) => {
+  assert.deepEqual((await watch(t, { forMs: 29_000 })).said, []);
+});
+
+test("시작은 됐는데 주소가 안 온다 — 90초를 기다려도 알림은 한 번이다", async (t) => {
+  assert.deepEqual((await watch(t, { forMs: 90_000 })).said, ["늦음"]);
+});
+
+test("★ 그만둔 시작 요청이 늦게 거절돼도 알리지 않는다 — [다시 시도] 로 새로 띄운 카드에 옛 실패가 적힌다", async () => {
+  let refuse; const said = [];
+  globalThis.__api = () => new Promise((_, no) => { refuse = no; });
+  startInlineAiLogin("claude", viewInto(said)).stop();
+  refuse(new Error(FULL));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(said, []);
 });

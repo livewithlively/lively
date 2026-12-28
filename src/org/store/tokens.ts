@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import type pg from "pg";
 import { boundTenantId, itemsPool } from "../../db/client.js";
 import { isScope, DANGEROUS_SCOPES, SAFE_SCOPES } from "../../auth/scopes.js";
-import { memberGrants, principalGrants, type Grants, effectiveScopes, DANGEROUS_PERMISSIONS } from "../../auth/permissions.js";
+import { memberGrants, principalGrants, runGrants, type Grants, effectiveScopes } from "../../auth/permissions.js";
 import { teamAccessSql } from "./team-access-sql.js";
 import type { RunRef } from "../../context.js";
 import { audit, sha256 } from "./audit.js";
@@ -488,7 +488,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
     });
     if (scopes === null) return null; // 멤버 비활성/삭제 → 토큰 무효(→ 401)
     //  #5827 1단계 — 에이전트 작업 토큰(도구 상한 · 앱 없음 · 구성원 kind 'agent'). 사람 구성원 토큰의 상한은 지금처럼 받지 않는다(아래).
-    //   이 토큰은 위험 scope(admin · runtime)와 위험 권한(admin · secrets · harness)을 모두 뺀다 — 에이전트 구성원의 역할 · 팀(access_role ·
+    //   이 토큰은 위험 scope(admin · runtime)와 위험 권한(admin · secrets · harness 고치기 — runGrants)을 모두 뺀다 — 에이전트 구성원의 역할 · 팀(access_role ·
     //   access_grants)으로 관리 계열 권한이 들어와도 에이전트는 쓰지 못한다(관리자는 긴급 열람으로 모든 자료를 연다 · 격리 리뷰 R2 S11).
     const agentJobToken = row.tool_ceiling != null && !row.app_id && row.member_kind === "agent";
     //  #6666 실행 토큰 — 어느 실행인지 읽지 못하거나 · 상한이 없거나 · 앱 토큰에 붙어 있으면 받지 않는다. 사람의 신원이어도 위험 권한은 같이 뺀다
@@ -502,7 +502,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
     const mg = row.member_id ? memberGrants(memberAccessRow) : undefined;
     const pg0 = mg === undefined ? undefined : principalGrants(mg,
       row.follow_member_scopes === true ? { follow: "all" } : { follow: followSafeScopes ? "safe" : "none", scopes: tokenScopes });
-    const grants = pg0 && confined ? Object.fromEntries(Object.entries(pg0).filter(([k]) => !DANGEROUS_PERMISSIONS.has(k as never))) as Grants : pg0;
+    const grants = pg0 && confined ? runGrants(pg0) : pg0;
     //  #4891 — 앱 서버 급 표시는 앱 토큰에만 뜻이 있다. 앱 없이 켜져 있으면(있어선 안 되는 행) 받지 않는다 — 앱 도구 게이트가 안 걸린다.
     const appServer = row.app_server_principal === true;
     if (appServer && !row.app_id) return null;

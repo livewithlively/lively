@@ -102,7 +102,7 @@ ok(/row\('plus', '워크스페이스 추가', '',/.test(RAIL),
   eq(lits.filter((s) => s.includes("—")), [], "W6 ★메뉴가 사람에게 보이는 글자에 대시(—)가 남았다");
 }
 ok(!MODAL.includes("만든 분이 바꿉니다"), "W7 ★«만든 분이 바꿉니다» 가 남았다 — 공동 관리자도 바꾼다");
-ok(/만든 사람과 공동 관리자가 바꿀 수 있어요/.test(MODAL), "W7 설정 창이 공동 관리자를 말하지 않는다");
+ok(/만든 사람과 공동 관리자가 바꿀 수 있습니다/.test(MODAL), "W7 설정 창이 공동 관리자를 말하지 않는다");
 ok(/const owner = primary \? isAdmin\(\) : w\.role === 'owner';/.test(MODAL),
   "W7 자격 판정이 역할(owner = 만든 사람·공동 관리자)이 아니다 — 공동 관리자가 잠긴다");
 

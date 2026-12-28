@@ -88,7 +88,7 @@ async function cutSlack(off: SlackOff): Promise<boolean> {
     if (svc) await removeAppCredential(svc, cred?.has_secret ? cred : null);
     toast(slackOffToast(off));
     return true;
-  } catch (e: any) { toast((e && e.message) || '연결을 끊지 못했습니다', true); return false; }
+  } catch (e: any) { toast('연결을 끊지 못했습니다. ' + ((e && e.message) || ''), true); return false; }
 }
 
 async function credDisconnector(key: string): Promise<(() => Promise<boolean>) | null> {
@@ -115,15 +115,15 @@ async function credDisconnector(key: string): Promise<(() => Promise<boolean>) |
       title: svc.label + ' 연결을 해제할까요?', danger: true, confirmText: '연결 해제',
       message: 'AI가 이 앱을 내 계정으로 쓰지 못하게 됩니다.',
       note: cred?.otherGithubCredential
-        ? '현재 연결을 지우고 AI의 직접 사용을 꺼요. 따로 보관한 깃허브 자격은 남아 있어요.'
-        : '저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.',
+        ? '현재 연결을 지우고 AI의 직접 사용을 끕니다. 따로 저장한 깃허브 인증 정보는 남아 있습니다.'
+        : '저장해 둔 로그인 정보가 지워집니다. 다시 쓰려면 처음부터 연결해야 합니다.',
     })) return false;
     try {
       if (viaOAuth) await api('/api/ui/me/oauth/disconnect', { method: 'POST', body: JSON.stringify({ server: svc.oauth }) });
       await removeAppCredential(svc, viaToken ? cred : null);
       toast('연결을 해제했습니다');
       return true;
-    } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); return false; }
+    } catch (e: any) { toast('연결을 해제하지 못했습니다. ' + ((e && e.message) || ''), true); return false; }
   };
 }
 
@@ -167,14 +167,14 @@ export function connectStarter(): HTMLElement {
   const out = el('div', { class: 'cn-start-out' });
   const btn = el('button', { class: 'btn btn-primary', type: 'button', text: '연결 도와줘' }) as HTMLButtonElement;
   btn.onclick = async () => {
-    btn.disabled = true; btn.textContent = '확인하고 있어요…';
+    btn.disabled = true; btn.textContent = '확인하고 있습니다…';
     try {
       const r = await openConnectSession();
       if (r.ai) { location.hash = r.href; return; }
       out.innerHTML = ownAiStepsHtml();
       wireOwnAiSteps(out);
     } catch (e: any) {
-      toast('연결을 도와드릴 대화를 열지 못했어요 — ' + ((e && e.message) || e), true);
+      toast('연결을 도와줄 AI 대화를 열지 못했습니다. ' + ((e && e.message) || e), true);
     } finally {
       //  #4940 — 이름표는 어느 갈래든 여기서 되돌린다. 세션으로 넘어가도 이 화면은 탭에 남아(셸이 탭을 쥔다), 성공 갈래만 안 되돌리면
       //   돌아왔을 때 «확인하고 있어요…» 가 그대로 남아 멈춘 것처럼 보였다(실측 2026-10-23).
@@ -182,7 +182,7 @@ export function connectStarter(): HTMLElement {
     }
   };
   return el('section', { class: 'cn-start' },
-    el('p', { class: 'v2-desc', text: '[연결 도와줘]를 누르면 AI가 앱마다 무엇이 준비됐는지 보고, 연결을 한 걸음씩 도와드려요.' }),
+    el('p', { class: 'v2-desc', text: '[연결 도와줘]를 누르면 AI가 앱마다 무엇이 준비됐는지 확인하고, 연결을 단계별로 도와드립니다.' }),
     btn, out);
 }
 
@@ -226,11 +226,11 @@ function codeRepoSects(codeHost: string): { nodes: HTMLElement[]; load: () => Pr
   const panel = el('div', {});
   const nodes = [
     dataSect('등록된 저장소', '여기 등록한 저장소로 도메인맵을 만들고, 프로젝트에서 코드 작업을 할 때 내려받습니다', panel),
-    dataSect('git 인증', '저장소에서 코드를 받아오고 올릴 때 쓰는 열쇠입니다',
+    dataSect('git 인증', '저장소에서 코드를 받아오고 올릴 때 쓰는 인증 정보입니다',
       el('div', {},
         keyRow('내 인증', 'GitHub·GitLab 저장소를 내 이름으로 받아오고 올릴 때 씁니다', 'me'),
         //  게이트웨이 열쇠 — 서버가 공유 클론을 받아올 때 쓰는 것이라 사람의 열쇠와 다른 물건이다. 관리자만.
-        ...(hasScope('admin') ? [keyRow('게이트웨이 인증', '라이블리 서버가 공유 클론을 받아오고 최신화할 때 씁니다', 'gateway')] : []))),
+        ...(hasScope('admin') ? [keyRow('서버 인증', '라이블리 서버가 저장소의 코드를 받아오고 최신으로 맞출 때 씁니다', 'gateway')] : []))),
   ];
   const load = async (): Promise<void> => {
     panel.replaceChildren(skeleton('저장소를 불러오는 중'));
@@ -254,10 +254,10 @@ export async function renderConnectData(host: HTMLElement, page: string, opts: {
   //  (#5999) 맡길 길이 있으면 머리 아래에 한 줄 — 아래의 직접 등록 칸은 그대로 둔다(세션이 막혔을 때 · 손으로 고칠 때).
   const aiBar = opts.ai ? el('div', { class: 'cn-aibar' },
     el('div', { class: 'cn-aibar-t' },
-      el('b', { text: 'AI가 대신 연결해요' }),
+      el('b', { text: 'AI가 대신 연결합니다' }),
       el('span', { text: git
-        ? '저장소가 있는 곳에 로그인만 해 주시면, 열쇠를 만들어 등록하고 받아올 저장소를 찾아 둬요.'
-        : '데이터베이스가 있는 곳에 로그인만 해 주시면, 주소를 찾아 등록하고 조회되는지 확인해요. 비밀번호는 한 번만 안전 입력칸에 넣어요.' })),
+        ? '저장소가 있는 서비스에 로그인만 해 주시면, 인증 키를 만들어 등록하고 받아올 저장소를 찾아 둡니다.'
+        : '데이터베이스가 있는 서비스에 로그인하면, AI가 주소를 찾아 등록하고 조회되는지 확인합니다. 비밀번호는 보안 입력칸에 한 번만 입력합니다.' })),
     el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: '연결', onclick: () => opts.ai!.connect() })) : null;
   host.replaceChildren(el('div', { class: 'v2-wide v2-connect-app' },
     backLink(),
@@ -267,8 +267,8 @@ export async function renderConnectData(host: HTMLElement, page: string, opts: {
         el('h1', { class: 'v2-title', text: git ? codePaneTitle(codeHost) : '데이터베이스' }),
         el('p', { class: 'v2-desc', style: 'margin-top:4px', text: git
           ? (codeHost === 'other'
-            ? 'GitHub · GitLab 밖의 서버에 있는 저장소를 주소로 등록합니다. 코드를 받아오고 올릴 때 쓰는 열쇠도 여기 둡니다.'
-            : '등록된 저장소와 코드를 받아오고 올릴 때 쓰는 열쇠를 여기 둡니다.')
+            ? 'GitHub와 GitLab 밖의 서버에 있는 저장소를 주소로 등록합니다. 코드를 받아오고 올릴 때 쓰는 인증 정보도 여기에서 관리합니다.'
+            : '등록한 저장소와, 코드를 받아오고 올릴 때 쓰는 인증 정보를 관리합니다.')
           : 'AI가 조회할 수 있는 데이터베이스를 등록하고, 어느 테이블까지 어떻게 보여줄지 정합니다.' }))),
     aiBar,
     body));
@@ -284,7 +284,7 @@ export async function renderConnectData(host: HTMLElement, page: string, opts: {
   const panel = el('div', {});
   body.replaceChildren(panel);
   if (!hasScope('admin')) {
-    panel.replaceChildren(el('p', { class: 'v2-empty', text: '워크스페이스 관리자만 데이터베이스를 등록하고 고칠 수 있어요.' }));
+    panel.replaceChildren(el('p', { class: 'v2-empty', text: '워크스페이스 관리자만 데이터베이스를 등록하고 고칠 수 있습니다.' }));
     return;
   }
   panel.replaceChildren(skeleton('데이터베이스를 불러오는 중'));
@@ -433,8 +433,8 @@ function collectFace(onState: CollectState, teamSee = true, countKind = '', coun
         detail: uiText(notes.join(' ')),
         on: chk.checked, sw: showSwitch ? chk : undefined,
         pill: chk.checked && teamSee
-          ? { text: '함께 봐요', cls: 'cn-pill-team', ic: 'team' }
-          : { text: chk.checked ? '나만 봐요' : '아직 꺼짐', cls: chk.checked ? 'cn-pill-me' : 'cn-pill-off', ic: chk.checked ? 'usr' : undefined },
+          ? { text: '워크스페이스 구성원이 함께 봅니다', cls: 'cn-pill-team', ic: 'team' }
+          : { text: chk.checked ? '나만 봅니다' : '아직 꺼짐', cls: chk.checked ? 'cn-pill-me' : 'cn-pill-off', ic: chk.checked ? 'usr' : undefined },
       }));
       body.replaceChildren(...extra);
       onState(stateText, chk.checked);
@@ -446,7 +446,7 @@ function collectFace(onState: CollectState, teamSee = true, countKind = '', coun
             const n = Number(r?.total);
             if (!Number.isFinite(n) || n <= 0) return;
             const m = rowHost.querySelector('.cn-act-m');
-            if (m) m.prepend(...uiText(`지금까지 **${n.toLocaleString('ko-KR')}건** 가져왔어요. `));
+            if (m) m.prepend(...uiText(`지금까지 **${n.toLocaleString('ko-KR')}건** 가져왔습니다. `));
           })
           .catch(() => { /* 숫자는 덤이다 — 없다고 줄이 비면 안 된다 */ });
       }
@@ -497,7 +497,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     host.replaceChildren(el('div', { class: 'v2-wide v2-connect-app' }, backLink(),
       el('div', { class: 'cn-head' }, svcTile(key, ms.label, !!ms.routes?.some(r => routeLinked(r))),
         el('div', { class: 'cn-head-tt' }, el('h1', { class: 'v2-title', text: ms.label }),
-          el('p', { class: 'v2-desc', text: '연결할 AI 계정을 선택하세요. 라이블리에서 자료를 자동으로 수집하지 않아요.' }))),
+          el('p', { class: 'v2-desc', text: '연결할 AI 계정을 선택하세요. 라이블리에서 자료를 자동으로 수집하지 않습니다.' }))),
       el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, ...(cards.length ? cards : [parts.connect]))));
     return;
   }
@@ -505,7 +505,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   try { ({ v } = await load()); }
   catch (e) { host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), errorNote(e, '연결 상태를 불러오지 못했습니다'))); return; }
   const svc = findSvc(v, key);
-  if (!svc) { host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), el('p', { class: 'v2-empty', text: '그런 앱이 없어요.' }))); return; }
+  if (!svc) { host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), el('p', { class: 'v2-empty', text: '그런 앱이 없습니다.' }))); return; }
 
   const st = stateOf(v, svc);
   //  (#4970) 연결 길은 서버가 정한다(못 읽어도 아래 칸은 그린다).
@@ -535,15 +535,15 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   let arrivedFrom = false;
   try { arrivedFrom = sessionStorage.getItem('lively.connect.return') === key; if (arrivedFrom) sessionStorage.removeItem('lively.connect.return'); } catch (_) { arrivedFrom = false; }
   const arrived = arrivedFrom ? el('div', { class: 'cn-arrived' + (st === 'on' ? ' on' : ' off') },
-    el('b', { text: st === 'on' ? `${svc.label} 연결이 끝났어요. ` : `${svc.label} 연결을 아직 확인하지 못했어요. ` }),
+    el('b', { text: st === 'on' ? `${svc.label} 연결이 끝났습니다. ` : `${svc.label} 연결을 아직 확인하지 못했습니다. ` }),
     el('span', { text: st === 'on'
-      ? '처음 설정이나 다른 화면에서 시작하셨다면 이 탭은 닫고 원래 탭으로 돌아가세요. 거기 화면이 «연결됨» 으로 저절로 바뀝니다.'
-      : '이 화면의 «연결» 에서 한 번 더 해 보세요.' })) : null;
+      ? '처음 설정이나 다른 화면에서 시작하셨다면 이 탭을 닫고 원래 탭으로 돌아가세요. 그 화면이 자동으로 \'연결됨\'으로 바뀝니다.'
+      : '이 화면의 [연결]을 다시 눌러 주세요.' })) : null;
   //  #2243 — 카탈로그에서 **내려 둔** 앱(LOGIN_SERVICES.hidden). 목록엔 없고 주소로만 들어온다 — 그 사실을 화면이 먼저 말한다.
   //   행을 지우지 않는 이유는 me-logins.ts 표 머리말에: 이미 등록한 토큰(헤드리스 크론이 그걸로 돈다)의 관리 창구를 없애면 안 된다.
   const hiddenNote = (svc as any).hidden ? el('div', { class: 'cn-arrived off' },
-    el('b', { text: '이 앱은 지금 외부 앱 목록에 내밀지 않아요. ' }),
-    el('span', { text: '이 주소로만 들어올 수 있어요. 등록해 둔 토큰이 있으면 여기서 그대로 교체·해제할 수 있습니다.' })) : null;
+    el('b', { text: '이 앱은 지금 외부 앱 목록에 보이지 않습니다. ' }),
+    el('span', { text: '이 주소로만 들어올 수 있습니다. 등록해 둔 토큰이 있으면 여기서 바꾸거나 해제할 수 있습니다.' })) : null;
 
   // ── 해제 — 두 얼굴을 한 번에. 잃는 것만 말한다(#1582). ──
   const slackCut = svc.key === 'slack' ? await slackOff() : null;   // (#6709) 슬랙은 서버가 정한 범위로 끊는다 — 내 로그인이 없어도 남은 팀 연결을 끊을 수 있다
@@ -553,14 +553,14 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
       title: svc.label + ' 연결을 해제할까요?', danger: true, confirmText: '연결 해제',
       message: 'AI가 이 앱을 내 계정으로 쓰지 못하게 됩니다.',
       note: cred?.otherGithubCredential
-        ? '현재 연결을 지우고 AI의 직접 사용을 꺼요. 따로 보관한 깃허브 자격은 남아 있어요.'
-        : '저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.',
+        ? '현재 연결을 지우고 AI의 직접 사용을 끕니다. 따로 저장한 깃허브 인증 정보는 남아 있습니다.'
+        : '저장해 둔 로그인 정보가 지워집니다. 다시 쓰려면 처음부터 연결해야 합니다.',
     })) { reload(); return; }
     try {
       if (viaOAuth) await api('/api/ui/me/oauth/disconnect', { method: 'POST', body: JSON.stringify({ server: svc.oauth }) });
       await removeAppCredential(svc, viaToken ? cred : null);
       toast('연결을 해제했습니다'); reload();
-    } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); reload(); }
+    } catch (e: any) { toast('연결을 해제하지 못했습니다. ' + ((e && e.message) || ''), true); reload(); }
   };
 
   // ══ 화면 — 세 부분(#2243 3차) ═════════════════════════════════════════════════════════
@@ -586,8 +586,8 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     sw.disabled = true;
     try {
       await api('/api/ui/me/connect/tools', { method: 'POST', body: JSON.stringify({ app: svc.key, enabled: on }) });
-      toast(on ? `이제 AI가 내 ${svc.label} 계정으로 직접 일해요` : `껐어요 — AI가 내 ${svc.label} 계정을 직접 쓰지 않아요. 연결과 자료 가져오기는 그대로예요.`);
-    } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+      toast(on ? `이제 AI가 내 ${svc.label} 계정으로 직접 일합니다` : `껐습니다. AI가 내 ${svc.label} 계정을 직접 쓰지 않습니다. 연결과 자료 가져오기는 그대로입니다.`);
+    } catch (e: any) { toast('AI가 계정을 직접 쓰는 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
     reload();
   };
   sw.onchange = () => {
@@ -603,16 +603,16 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //  #4211 — Outlook 은 어느 계정(회사/개인)으로 붙었는지가 곧 «누구 메일인지»다. 서버가 connectors[].account 로 준다.
   const acct = svc.key === 'outlook' && oc?.account?.email
     ? ` · ${oc.account.email}${oc.account.type === 'work' ? '(회사 계정)' : oc.account.type === 'personal' ? '(개인 계정)' : ''}` : '';
-  const howNow = viaOAuth ? '계정 로그인으로 연결했어요' + acct : viaToken ? '토큰으로 연결했어요' : '';
-  const usedAt = viaToken && cred?.last_used_at ? ` · ${relTime(cred.last_used_at)}에 마지막으로 썼어요`
-    : viaToken && cred?.updated_at ? ` · ${relTime(cred.updated_at)}에 연결했어요` : '';
+  const howNow = viaOAuth ? '계정 로그인으로 연결했습니다' + acct : viaToken ? '토큰으로 연결했습니다' : '';
+  const usedAt = viaToken && cred?.last_used_at ? `· ${relTime(cred.last_used_at)}에 마지막으로 썼습니다`
+    : viaToken && cred?.updated_at ? `· ${relTime(cred.updated_at)}에 연결했습니다` : '';
   const readDetail = useOn
-    ? `내가 요청할 때 AI가 내 ${svc.label} 계정으로 들어가 ${nounObj}**내 계정 권한 그대로** 다룹니다. 라이블리에는 남지 않아요.`
+    ? `내가 요청할 때 AI가 내 ${svc.label} 계정으로 들어가 ${nounObj}**내 계정 권한 그대로** 다룹니다. 라이블리에는 남지 않습니다.`
     : st === 'on'
-      ? `꺼 두었어요 — AI가 라이블리를 거쳐 내 ${svc.label} 계정을 쓰지 않습니다. 연결과 자료 가져오기는 그대로예요.`
+      ? `껐습니다. AI가 라이블리를 거쳐 내 ${svc.label} 계정을 쓰지 않습니다. 연결과 자료 가져오기는 그대로입니다.`
     : st === 'blocked'
-      ? String((svc as any).soon || '라이블리가 이 앱을 준비하고 있어요 — 준비를 마치면 여기서 바로 켤 수 있어요.')
-      : account ? `켜면 ${svc.label} 화면에서 «허용»을 한 번 누르는 것으로 끝나요.` : '켜면 토큰을 넣는 창이 열려요.';
+      ? String((svc as any).soon || '라이블리가 이 앱을 준비하고 있습니다. 준비가 끝나면 여기서 바로 켤 수 있습니다.')
+      : account ? `켜고 ${svc.label} 화면에서 [허용]을 누르면 끝납니다.` : '켜면 토큰을 입력하는 창이 열립니다.';
   const readActs = el('div', { class: 'cn-act-row' });
   if (st === 'on' && (howNow || usedAt)) readActs.appendChild(el('span', { class: 'cn-act-note', style: 'flex:1 1 100%', text: howNow + usedAt }));
   if (st === 'on') {
@@ -647,9 +647,9 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   const useSwitch = st === 'blocked' ? undefined : (!canToggleTools || st === 'on' || linkedNow) ? sw : undefined;
   const readRow = actRow({
     kind: 'use', verb: '내 계정으로 직접 사용',
-    detail: uiText(useSwitch || st === 'blocked' ? readDetail : `연결하면 AI가 내 ${svc.label} 계정으로 ${nounObj}직접 다룰 수 있어요.`),
+    detail: uiText(useSwitch || st === 'blocked' ? readDetail : `연결하면 AI가 내 ${svc.label} 계정으로 ${nounObj}직접 다룰 수 있습니다.`),
     on: useOn, sw: useSwitch,
-    pill: useOn ? { text: '나만 봐요', cls: 'cn-pill-me', ic: 'usr' }
+    pill: useOn ? { text: '나만 봅니다', cls: 'cn-pill-me', ic: 'usr' }
       : { text: st === 'blocked' ? '준비 중' : st === 'on' ? '꺼 둠' : useSwitch ? '아직 꺼짐' : '연결 전', cls: 'cn-pill-off' },
     ...(useMore ? { sub: useMore } : {}),
   });
@@ -664,7 +664,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     if (!writes.length) {
       //  쓰기 도구가 아예 없는 앱(GitLab·Figma·ClickUp) — 칸을 지우지 않고 사실을 말한다.
       writeBox.replaceChildren(el('span', { class: 'cn-act-note',
-        text: `${svc.label}에는 쓰기 도구가 없어요 — AI가 읽기만 하고, ${svc.label}에 남는 기록은 없습니다.` }));
+        text: `${svc.label}에는 쓰기 도구가 없습니다. AI는 읽기만 하고 ${svc.label}에 기록을 남기지 않습니다.` }));
       return;
     }
     const off = writes.every((t) => !t.enabled);
@@ -674,22 +674,22 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
       btn.disabled = true;
       try {
         await api(`/api/ui/org/${encodeURIComponent(svc.key)}/tools/write`, { method: 'POST', body: JSON.stringify({ enabled: off }) });
-        toast(off ? '쓰기를 켰어요' : `쓰기를 껐어요 — AI가 ${svc.label}에 아무것도 남기지 않습니다`);
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); btn.disabled = false; return; }
+        toast(off ? '쓰기를 켰습니다' : `쓰기를 껐습니다. AI가 ${svc.label}에 아무것도 남기지 않습니다`);
+      } catch (e: any) { toast('쓰기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); btn.disabled = false; return; }
       await paintWrite();
     };
     writeBox.replaceChildren(el('div', { class: 'cn-write' + (off ? ' off' : '') },
       el('div', { class: 'cn-write-t' }, icon('pen'),
-        el('span', { text: off ? `쓰기는 꺼져 있어요 — ${svc.label}에 아무것도 남기지 않습니다` : `내 이름으로 ${svc.label}에 남습니다` })),
+        el('span', { text: off ? `쓰기가 꺼져 있습니다. AI가 ${svc.label}에 아무것도 남기지 않습니다` : `내 이름으로 ${svc.label}에 남습니다` })),
       el('span', { class: 'cn-write-m' }, ...uiText(off
         ? `켜면 AI가 **내 ${svc.label} 계정**으로 ${writes.map((t) => t.title).join(' · ')}.`
-        : `AI가 **내 ${svc.label} 계정**으로 ${writes.map((t) => t.title).join(' · ')}. 받는 사람은 내가 한 것으로 봅니다 — 되돌리려면 ${svc.label}에서 직접 지워야 해요.`)),
+        : `AI가 **내 ${svc.label} 계정**으로 ${writes.map((t) => t.title).join(' · ')}. 받는 사람에게는 내가 한 것으로 보입니다. 되돌리려면 ${svc.label}에서 직접 지워야 합니다.`)),
       el('div', { class: 'cn-write-ft' },
         el('span', { class: 'cn-write-n', text: `읽기 ${reads.length} · 쓰기 ${writes.length}` }),
         ...(off ? [] : [el('span', { class: 'cn-write-ok' }, icon('check'), el('span', { text: '쓰기 전에 내 컴퓨터에서 한 번 확인을 받습니다' }))]),
         btn),
       ...(isAdmin ? [el('span', { class: 'cn-write-m', style: 'margin-top:7px; opacity:.8',
-        text: '쓰기를 끄고 켜는 것은 워크스페이스 전체에 적용돼요 — 사람마다 따로 끄는 건 아직 없습니다.' })] : [])));
+        text: '쓰기를 켜고 끄면 워크스페이스 전체에 적용됩니다. 사람마다 따로 끌 수는 없습니다.' })] : [])));
   };
   if (useOn) void paintWrite();   // 꺼져 있으면 쓰기 칸을 그리지 않는다(조회도 하지 않는다)
 
@@ -717,7 +717,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   };
   refreshDistill();
   const unit = COLLECT_UNIT[svc.key];
-  const collectDenied = (note: string): CollectFace => quietCollectFace('권한 필요', `수집 권한이 있는 구성원이 켤 수 있어요. ${note}`, onCollect);
+  const collectDenied = (note: string): CollectFace => quietCollectFace('권한 필요', `수집 권한이 있는 구성원이 켤 수 있습니다. ${note}`, onCollect);
   let collect: CollectFace;
   //  ⚠ 자료 가져오기를 «직접 사용» 축에 매달지 않는다 — 근거가 달라 어긋난다(#2202 실측: 수집기가 돌고 있는데 화면은 «꺼짐»).
   if (svc.key === 'slack') collect = !canCollect ? collectDenied('켜면 공개 채널이 함께 보는 자료함으로 들어옵니다.')
@@ -731,27 +731,27 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   else if (svc.key === 'linear') collect = canCollect ? memberTokenCollectCard(svc.key, onCollect)
     : collectDenied('켜면 이슈·댓글·문서가 함께 보는 자료함으로 들어옵니다.');
   else if (svc.key === 'gitlab') collect = !canCollect ? collectDenied('켜면 고른 프로젝트의 이슈·MR 대화가 함께 보는 자료함으로 들어옵니다.')
-    : !(cred && cred.has_secret) ? quietCollectFace('꺼짐', 'GitLab 은 개인 액세스 토큰(read_api)으로 자료를 읽어요 — 위 «연결» 에서 토큰을 넣으면 여기서 켤 수 있어요.', onCollect)
+    : !(cred && cred.has_secret) ? quietCollectFace('꺼짐', 'GitLab은 개인 액세스 토큰(read_api)으로 자료를 읽습니다. 위 [연결]에서 토큰을 입력하면 여기서 켤 수 있습니다.', onCollect)
     : memberTokenCollectCard(svc.key, onCollect);
   else if (svc.key === 'figma' || svc.key === 'clickup' || svc.key === 'github') collect = !canCollect ? collectDenied(`켜면 ${svc.label}의 ${unit}${eulReul(unit) === '을' ? '이' : '가'} 함께 보는 자료함으로 들어옵니다.`)
-    : st !== 'on' ? quietCollectFace('꺼짐', svc.key === 'github' ? '위 «연결» 을 먼저 하면 여기서 켤 수 있어요 — 연결할 때 고른 저장소가 범위가 돼요.' : '위 «연결» 에서 토큰을 넣으면 여기서 켤 수 있어요 — 내 토큰으로 읽어 와요.', onCollect)
+    : st !== 'on' ? quietCollectFace('꺼짐', svc.key === 'github' ? '위 [연결]을 먼저 하면 여기서 켤 수 있습니다. 연결할 때 고른 저장소의 자료를 가져옵니다.' : '위 [연결]에서 토큰을 입력하면 여기서 켤 수 있습니다. 내 토큰으로 자료를 읽습니다.', onCollect)
     : memberTokenCollectCard(svc.key, onCollect);
   //  Zotero — 수집기가 사람마다 하나다(내 라이브러리). 켤 수 있는 사람은 다른 토큰 앱과 같다(서버 org_zotero_collect_set 의 scope).
   else if (svc.key === 'zotero') collect = !canCollect ? collectDenied('켜면 내 라이브러리의 논문과 주석·노트가 자료함으로 들어옵니다.')
     : st !== 'on'
-    ? quietCollectFace('꺼짐', '위 «연결» 에서 API 키를 넣으면 여기서 켤 수 있어요 — 내 키로 내 라이브러리를 읽어 와요.', onCollect)
+    ? quietCollectFace('꺼짐', '위 [연결]에서 API 키를 입력하면 여기서 켤 수 있습니다. 내 키로 내 라이브러리를 읽습니다.', onCollect)
     : memberTokenCollectCard(svc.key, onCollect);
-  else collect = quietCollectFace('아직 없어요',
-    `${svc.label}에는 아직 자료 가져오기가 없어요. 아래 [내 계정으로 직접 사용]으로 ${nounObj}그때그때 읽어요 — 준비되면 여기서 켤 수 있어요.`, onCollect);
+  else collect = quietCollectFace('아직 없습니다',
+    `${svc.label}에는 아직 자료 가져오기가 없습니다. 아래 [내 계정으로 직접 사용]을 켜면 AI가 필요할 때마다 ${nounObj}읽습니다.`, onCollect);
 
   // ── ③ 보는 사람 ──
   const whos = el('div', { class: 'cn-whos' },
     el('div', { class: 'cn-who' },
-      el('div', { class: 'cn-who-t' }, icon('usr'), el('span', { text: '내 계정으로 직접 사용 — 나만' })),
-      el('span', { class: 'cn-who-s', text: `내 ${svc.label} 계정으로 그 자리에서 일어납니다. 라이블리에 남지 않으니 다른 사람은 볼 수 없어요.` })),
+      el('div', { class: 'cn-who-t' }, icon('usr'), el('span', { text: '내 계정으로 직접 사용 (나만)' })),
+      el('span', { class: 'cn-who-s', text: `내 ${svc.label} 계정으로 바로 읽고, 읽은 내용은 라이블리에 저장하지 않습니다. 그래서 다른 사람은 볼 수 없습니다.` })),
     el('div', { class: 'cn-who team' },
-      el('div', { class: 'cn-who-t' }, icon('team'), el('span', { text: '가져온 자료 — 워크스페이스 함께' })),
-      el('span', { class: 'cn-who-s', text: '자료함에 쌓인 것은 이 워크스페이스 사람들의 AI가 함께 찾아봅니다. 그래서 «무엇을 가져올지»를 위에서 고릅니다.' })));
+      el('div', { class: 'cn-who-t' }, icon('team'), el('span', { text: '가져온 자료 (워크스페이스 구성원이 함께 사용)' })),
+      el('span', { class: 'cn-who-s', text: '자료함에 저장된 자료는 이 워크스페이스 구성원의 AI가 함께 찾아봅니다. 가져올 자료는 위에서 고르세요.' })));
 
   // ── 내보내기(#2556) — 이 앱 **으로** 우리 것을 보내는 자리 ──
   //  종전엔 관리탭 [데이터 연결]에 «위키 아웃바운드»·«프로젝트 아웃바운드»라는 별개 화면으로 있었다. 그런데 그 둘은
@@ -810,7 +810,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     sectHead(parts?.connect ? '2' : '1', needScope ? '수집 설정' : '켜고 끄기',
       needScope && !collect.quiet ? '가져올 범위를 확인한 뒤 수집을 켜세요.' : ''),
     ...(codeApp && viaToken ? [el('div', { class: 'rc-entry' },
-      el('div', {}, el('strong', { text: '저장소' }), el('p', { class: 'rc-note', text: '자료를 가져올 곳과 코드 작업에 쓸 곳을 따로 고를 수 있어요.' })),
+      el('div', {}, el('strong', { text: '저장소' }), el('p', { class: 'rc-note', text: '자료를 가져올 곳과 코드 작업에 쓸 곳을 따로 고를 수 있습니다.' })),
       el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '저장소 선택', onclick: pickRepos }))] : []),
     el('div', { class: 'cn-actlist' }, collect.row, scopeBox, distillHost, readRow)) as HTMLElement;
   const moreKids: HTMLElement[] = [];
@@ -857,10 +857,10 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
         el('p', { class: 'v2-desc', style: 'margin-top:4px', text: String((svc as any).blurb || '') }))),
     //  ══ (#5999 결정 4) 화면은 둘이다 — ① 연결(한 번) ② 켜고 끄기. 나머지는 «더 보기» 에 접는다 ══
     //   종전엔 «연결하는 길» · «연결 두 가지» · «가져올 자료 정하기» · «보는 사람» 넷이 늘 펼쳐져, 처음 온 사람이 무엇부터 할지 찾아야 했다.
-    ...(parts?.connect ? [el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, sectHead('1', '연결', '한 번만 하면 돼요'), parts.connect)] : []),
+    ...(parts?.connect ? [el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, sectHead('1', '연결', '한 번만 하면 됩니다'), parts.connect)] : []),
     ...(connectionOnly && parts?.claude ? [el('section', { class: 'cn-sect cn-rt' },
       el('h2', { class: 'cn-more-h', text: 'AI 계정으로 연결' }),
-      el('p', { class: 'cn-help', text: 'AI 계정에 연결해도 자동 수집은 시작되지 않아요.' }),
+      el('p', { class: 'cn-help', text: 'AI 계정에 연결해도 자동 수집은 시작되지 않습니다.' }),
       parts.claude.node, parts.chatgpt?.node ?? null)] : []),
     collectSection,
     ...(repoSects ? repoSects.nodes : []),
@@ -871,12 +871,12 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
 
 // 서버 importDraft와 같은 키다. 구글은 서비스마다 독립이고 이슈 앱 세 곳은 규칙 하나를 쓴다.
 type AppDistiller = { key: string; verb?: string; note?: string };
-const issueRules = [{ key: 'issue-threads', note: '깃허브 · 깃랩 · 리니어가 함께 쓰는 규칙이에요.' }];
+const issueRules = [{ key: 'issue-threads', note: '깃허브 · 깃랩 · 리니어가 함께 쓰는 규칙입니다.' }];
 const APP_DISTILLER: Readonly<Record<string, AppDistiller[]>> = {
   github: issueRules, gitlab: issueRules, linear: issueRules,
   figma: [{ key: 'figma-comments' }], zotero: [{ key: 'zotero-papers' }],
   slack: [{ key: 'slack-threads' }], outlook: [{ key: 'outlook-threads' }],
-  notion: [{ key: 'notion-documents', note: 'AI로 모은 노션 자료만 정리해요. 직접 연결한 페이지는 바로 지식에 들어가요.' }],
+  notion: [{ key: 'notion-documents', note: 'AI로 모은 노션 자료만 정리합니다. 직접 연결한 페이지는 바로 지식에 들어갑니다.' }],
   google: [{ key: 'gmail-threads', verb: '지메일을 지식으로 정리' },
     { key: 'gdrive-documents', verb: '드라이브 문서를 지식으로 정리' }],
 };
@@ -900,17 +900,17 @@ async function paintDistillRow(host: HTMLElement, app: string, label: string, ca
       sw.disabled = true;
       try {
         const result = await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ key: spec.key, enabled: sw.checked }) });
-        if (sw.checked && appOff) toast('규칙을 켰어요. 증류 앱이 꺼져 있어서 앱을 켜면 정리를 시작해요.');
-        else if (sw.checked && result?.job_plan?.uncovered) toast('규칙을 켰지만 실행 예약이 없어요. 수집 · 증류에서 예약을 확인해 주세요.');
-        else toast(sw.checked ? '워크스페이스의 정리 규칙을 켰어요' : '이 정리 규칙만 껐어요. 자료는 계속 가져와요.');
-      } catch (e: any) { sw.checked = on; toast(e?.message || '바꾸지 못했습니다', true); }
+        if (sw.checked && appOff) toast('규칙을 켰습니다. 증류 앱이 꺼져 있습니다. 증류 앱을 켜면 정리를 시작합니다.');
+        else if (sw.checked && result?.job_plan?.uncovered) toast('규칙을 켰지만 실행 예약이 없습니다. [수집 · 증류]에서 예약을 확인해 주세요.');
+        else toast(sw.checked ? '워크스페이스의 정리 규칙을 켰습니다' : '이 정리 규칙만 껐습니다. 자료는 계속 가져옵니다.');
+      } catch (e: any) { sw.checked = on; toast('규칙을 켜거나 끄지 못했습니다. ' + (e?.message || ''), true); }
       sw.disabled = !canManage;
       await paintDistillRow(host, app, label, canManage, current);
     };
     rows.push(actRow({
       kind: 'collect', verb,
-      detail: uiText((spec.note ? spec.note + ' ' : (spec.verb ? '' : label + '에서 가져온 자료에 적용해요. ')) +
-        '워크스페이스 전체에 적용되는 규칙이에요.' + (on && appOff ? ' 증류 앱이 꺼져 있어 지금은 정리하지 않아요.' : '') + (canManage ? '' : ' 관리 권한이 있어야 바꿀 수 있어요.')),
+      detail: uiText((spec.note ? spec.note + ' ' : (spec.verb ? '' : label + '에서 가져온 자료에 적용합니다. ')) +
+        '워크스페이스 전체에 적용되는 규칙입니다.' + (on && appOff ? ' 증류 앱이 꺼져 있어 지금은 정리하지 않습니다.' : '') + (canManage ? '' : ' 관리 권한이 있어야 바꿀 수 있습니다.')),
       on, sw,
       pill: on && appOff ? { text: '앱 꺼짐', cls: 'cn-pill-off' } : on ? { text: '켜짐', cls: 'cn-pill-team', ic: 'team' } : { text: '꺼짐', cls: 'cn-pill-off' },
     }));
@@ -931,19 +931,19 @@ async function paintSlackBridges(box: HTMLElement): Promise<void> {
   const list: any[] = (Array.isArray(r?.bridges) ? r.bridges : []).filter((b: any) => b.transport === 'slack_socket');
   if (!list.length) {
     box.replaceChildren(el('span', { class: 'cn-act-note',
-      text: '아직 다리가 없어요. 다리를 만들면 고른 채널의 글 · 봇 태그 · 버튼이 앱의 작업으로 넘어가고, 앱이 같은 스레드에 답합니다. AI 에게 «슬랙 다리 만들어 줘»라고 하면 순서대로 안내합니다.' }));
+      text: '아직 봇 연결이 없습니다. 봇 연결을 만들면 고른 채널의 글, 봇 태그, 버튼을 앱이 받아 같은 스레드에 답합니다. AI에게 "슬랙 봇 연결 만들어 줘"라고 하면 순서대로 안내합니다.' }));
     return;
   }
   box.replaceChildren(...list.map((b) => {
     const st = b.status || {};
     if (!b.app_id && (b.events || []).join() === 'link_shared') return linkCardRow(b, () => void paintSlackBridges(box));
-    const now = !b.enabled ? '꺼져 있어요' : st.connected ? '슬랙에 붙어 있어요' : st.state === 'error' ? '붙지 못했어요' : st.state === 'waiting' ? '끊겨서 다시 붙는 중이에요' : '붙는 중이에요';
-    const last = st.last_event_at ? ` 마지막 이벤트는 ${relTime(st.last_event_at)}에 받았어요.` : '';
+    const now = !b.enabled ? '꺼져 있습니다' : st.connected ? '슬랙에 연결됨' : st.state === 'error' ? '연결하지 못했습니다' : st.state === 'waiting' ? '연결이 끊겨 다시 연결하는 중입니다' : '연결하는 중입니다';
+    const last = st.last_event_at ? ` 마지막 이벤트는 ${relTime(st.last_event_at)}에 받았습니다.` : '';
     const counts = `받은 것 ${st.received ?? 0} · 넘긴 것 ${st.forwarded ?? 0} · 거른 것 ${st.filtered ?? 0}${st.failed ? ` · 넘기지 못한 것 ${st.failed}` : ''}`;
     const where = Array.isArray(b.places) && b.places.length ? `채널 ${b.places.length}곳` : '봇이 들어간 모든 채널';
     return el('div', { class: 'cn-act-row' },
       el('span', { class: 'cn-act-note', style: 'flex:1 1 100%',
-        text: `${b.id} — ${where}의 ${(b.events || []).join(' · ')} 를 ${(b.agent_routes || []).length ? `에이전트 경로 ${(b.agent_routes || []).length}개(${[...new Set((b.agent_routes || []).map((x: { agent_key?: string }) => x.agent_key))].join(' · ')})${b.agent_only ? '로만' : '와'} ` : ''}${b.agent_only ? '' : `앱 ${b.app_id}(${b.route})로 `}넘깁니다. 지금 ${now}.${last}` }),
+        text: `${b.id}: ${where}의 ${(b.events || []).join(' · ')}를 ${(b.agent_routes || []).length ? `에이전트 경로 ${(b.agent_routes || []).length}개(${[...new Set((b.agent_routes || []).map((x: { agent_key?: string }) => x.agent_key))].join(' · ')})${b.agent_only ? '로만' : '와'} ` : ''}${b.agent_only ? '' : `앱 ${b.app_id}(${b.route})로 `}넘깁니다. 지금 ${now}.${last}` }),
       el('span', { class: 'cn-act-note', style: 'flex:1 1 100%; opacity:.8', text: counts }),
       ...(st.last_error ? [el('span', { class: 'cn-act-note', style: 'flex:1 1 100%', text: `마지막 오류: ${st.last_error}` })] : []));
   }));
@@ -952,7 +952,7 @@ async function paintSlackBridges(box: HTMLElement): Promise<void> {
 /** 라이블리 링크에 카드만 다는 다리 — 넘기는 곳이 없어 다른 다리와 말이 다르고, 고를 것이 «켜기 · 끄기» 하나라 여기서 바꾼다. */
 function linkCardRow(b: any, repaint: () => void): HTMLElement {
   const st = b.status || {};
-  const now = !b.enabled ? '꺼져 있어요' : st.connected ? '카드를 달고 있어요' : st.state === 'error' ? '슬랙에 붙지 못했어요' : '슬랙에 붙는 중이에요';
+  const now = !b.enabled ? '꺼져 있습니다' : st.connected ? '링크에 미리보기를 붙이고 있습니다' : st.state === 'error' ? '슬랙에 연결하지 못했습니다' : '슬랙에 연결하는 중입니다';
   const where = Array.isArray(b.places) && b.places.length ? `고른 채널 ${b.places.length}곳에서` : '모든 채널에서(다른 회사와 함께 쓰는 채널은 빼고)';
   const sw = el('input', { type: 'checkbox', class: 'cn-sw', role: 'switch', 'aria-label': '링크 미리보기 카드' }) as HTMLInputElement;
   sw.checked = !!b.enabled;
@@ -960,14 +960,14 @@ function linkCardRow(b: any, repaint: () => void): HTMLElement {
     sw.disabled = true;
     try {
       await api('/api/ui/org/bridge', { method: 'POST', body: JSON.stringify({ id: b.id, enabled: sw.checked }) });
-      toast(sw.checked ? '링크 미리보기 카드를 켰어요' : '링크 미리보기 카드를 껐어요 — 이미 달린 카드는 남습니다');
-    } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+      toast(sw.checked ? '링크 미리보기를 켰습니다' : '링크 미리보기를 껐습니다. 이미 보낸 미리보기는 남습니다');
+    } catch (e: any) { toast('링크 미리보기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
     repaint();
   };
   return el('div', { class: 'cn-act-row' },
     el('label', { class: 'cn-toggle' }, sw, el('span', { text: ' 링크 미리보기 카드' })),
     el('span', { class: 'cn-act-note', style: 'flex:1 1 100%',
-      text: `슬랙에 붙은 라이블리 링크에 제목과 첫 문단을 보여 줍니다. ${where} 전원 공개인 것만 달고, 그 채널의 슬랙 게스트와 라이블리에 가입하지 않은 사람도 카드를 봐요. 지금 ${now}.` }),
+      text: `슬랙에 올린 라이블리 링크에 제목과 첫 문단을 보여 줍니다. ${where} 모두에게 공개된 것만 보여 줍니다. 그 채널의 슬랙 게스트와 라이블리에 가입하지 않은 사람도 볼 수 있습니다. 지금 ${now}.` }),
     el('span', { class: 'cn-act-note', style: 'flex:1 1 100%; opacity:.8', text: `카드를 단 글 ${st.forwarded ?? 0} · 달지 않은 글 ${st.filtered ?? 0}` }),
     ...(st.last_error ? [el('span', { class: 'cn-act-note', style: 'flex:1 1 100%', text: `마지막 오류: ${st.last_error}` })] : []));
 }
@@ -986,35 +986,35 @@ function slackTeamCollectCard(onState: CollectState): CollectFace {
     if (noCred) chk.disabled = true;
     const notes: string[] = [];
     if (noCred) {
-      notes.push('위 «연결» 을 먼저 해 주세요 — 내 Slack 연결로 공개 채널을 읽어 옵니다.');
+      notes.push('위 [연결]을 먼저 해 주세요. 내 Slack 연결로 공개 채널을 읽습니다.');
     } else if (s.search && s.search.enabled) {
       const last = s.last_run?.finished_at || s.last_run?.started_at;
       notes.push(`**${everyLabel(s.sync_interval_sec)}마다** 저절로 미리 읽어 자료함에 둡니다.`
-        + (last ? ` ${relTime(last)}에 마지막으로 읽었어요.` : ' 첫 수집을 기다리는 중이에요.')
-        + (s.search.member ? ` ${s.search.member} 님의 연결로 돌고 있어요.` : '')
-        + (s.search.member_connected === false ? ' 그 연결이 끊겼습니다 — 껐다 켜면 내 연결로 바뀝니다.' : ''));
+        + (last ? ` ${relTime(last)}에 마지막으로 읽었습니다.` : ' 첫 수집을 기다리는 중입니다.')
+        + (s.search.member ? ` ${s.search.member} 님의 연결로 가져오고 있습니다.` : '')
+        + (s.search.member_connected === false ? ' 그 연결이 끊겼습니다. 껐다 켜면 내 연결로 바뀝니다.' : ''));
     } else {
-      notes.push('켜면 내 Slack 연결로 공개 채널을 읽어 옵니다. 팀원 모두의 AI가 그 자료를 찾아볼 수 있어요.');
+      notes.push('켜면 내 Slack 연결로 공개 채널을 읽어 옵니다. 팀원 모두의 AI가 그 자료를 찾아볼 수 있습니다.');
     }
     if (!noCred) notes.push(s.bot && s.bot.available
-      ? (s.bot.enabled ? '비공개 채널도 모으려면 그 채널에서 `/invite @Lively` 를 입력하세요 — 초대된 채널만 읽습니다.'
-                       : '비공개 채널은 켜면 함께 가져옵니다 — 그 채널에서 `/invite @Lively` 로 초대한 것만.')
-      : '비공개 채널까지 모으려면 Lively 봇이 필요해요 — [다시 연결]하면 봇이 함께 설치됩니다.');
+      ? (s.bot.enabled ? '비공개 채널도 가져오려면 그 채널에서 `/invite @Lively`를 입력하세요. Lively를 초대한 채널만 읽습니다.'
+                       : '켜면 비공개 채널도 함께 가져옵니다. 그 채널에서 `/invite @Lively`로 초대한 곳만 가져옵니다.')
+      : '비공개 채널도 가져오려면 Lively 봇이 필요합니다. [다시 연결]을 누르면 봇이 함께 설치됩니다.');
 
     chk.onchange = async () => {
       chk.disabled = true;
       try {
         await api('/api/ui/org/slack/collect', { method: 'POST', body: JSON.stringify({ enabled: chk.checked }) });
-        toast(chk.checked ? '자료 가져오기를 켰어요 — 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐어요');
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+        toast(chk.checked ? '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐습니다');
+      } catch (e: any) { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     };
     //  #2243 — 채널도 여기서 고른다. 종전엔 관리탭 수집기 설정에만 있었고, 검색 모드(개인 연결)에는 포함 지정 자체가 없었다.
     const scopeNode = scopeChooser('slack', { channels: String(s.channels ?? '') }, true, async (sc) => {
       try {
         await api('/api/ui/org/slack/collect', { method: 'POST', body: JSON.stringify({ enabled: true, channels: sc.channels ?? '' }) });
-        toast(String(sc.channels ?? '').trim() ? '가져올 채널을 저장했어요' : '전체 공개 채널을 가져옵니다');
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+        toast(String(sc.channels ?? '').trim() ? '가져올 채널을 저장했습니다' : '전체 공개 채널을 가져옵니다');
+      } catch (e: any) { toast('가져올 채널을 저장하지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     });
     const chanExtra = collectSettings({
@@ -1025,8 +1025,8 @@ function slackTeamCollectCard(onState: CollectState): CollectFace {
       save: async (patch) => {
         try {
           await api('/api/ui/org/slack/collect', { method: 'POST', body: JSON.stringify({ enabled: !!s.search?.enabled, ...patch }) });
-          toast('저장했어요');
-        } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+          toast('저장했습니다');
+        } catch (e: any) { toast('저장하지 못했습니다. ' + ((e && e.message) || ''), true); }
         await paint();
       },
     });
@@ -1039,23 +1039,23 @@ function slackTeamCollectCard(onState: CollectState): CollectFace {
 // ── 모아 두기(#2247 피그마·ClickUp) — 토큰형 앱의 공통 카드. 서버는 org_<app>_collect(_set) 한 쌍(member-collect.ts 팩토리).
 //  피그마는 범위(파일 링크/팀 id)가 없으면 서버가 needs_scope 로 켜 주지 않는다 — 그래서 이 카드에 범위 칸이 있다.
 const MEMBER_COLLECT_TEXT: Record<string, { desc: string; on: string; off: string; where: string }> = {
-  figma: { desc: '내가 고른 파일의 코멘트만 라이블리가 미리 읽어 자료함으로 가져와요. 워크스페이스가 함께 봐요.',
-    on: '고른 파일의 코멘트를 가져오고 있어요.', off: '켜면 내 Figma 토큰으로 고른 파일의 코멘트를 읽어 옵니다.', where: '워크스페이스 함께 — 가져온 자료는 함께 검색해요' },
-  clickup: { desc: '내 ClickUp 워크스페이스의 작업·댓글을 라이블리 프로젝트 탭으로 가져와요. 자료함이 아니라 프로젝트로 들어옵니다.',
-    on: '작업·댓글을 프로젝트 탭으로 가져오고 있어요.', off: '켜면 내 ClickUp 토큰으로 워크스페이스의 작업·댓글을 프로젝트 탭으로 가져옵니다.', where: '워크스페이스 함께 — 프로젝트 탭에서 같이 봐요' },
-  linear: { desc: '워크스페이스의 이슈·댓글과 문서를 라이블리가 미리 읽어 자료함으로 가져와요. 팀으로 좁힐 수 있어요. 워크스페이스가 함께 봐요.',
-    on: '이슈·댓글·문서를 가져오고 있어요.', off: '켜면 Linear 화면이 열려요. «허용» 한 번이면 연결과 가져오기가 함께 켜집니다.', where: '워크스페이스 함께 — 가져온 자료는 함께 검색해요' },
+  figma: { desc: '내가 고른 파일의 코멘트만 라이블리가 미리 읽어 자료함으로 가져옵니다. 워크스페이스가 함께 봅니다.',
+    on: '고른 파일의 코멘트를 가져오고 있습니다.', off: '켜면 내 Figma 토큰으로 고른 파일의 코멘트를 읽어 옵니다.', where: '가져온 자료는 워크스페이스 구성원이 함께 검색합니다' },
+  clickup: { desc: '내 ClickUp 워크스페이스의 작업과 댓글을 라이블리 프로젝트로 가져옵니다. 자료함에는 저장하지 않습니다.',
+    on: '작업·댓글을 프로젝트 탭으로 가져오고 있습니다.', off: '켜면 내 ClickUp 토큰으로 워크스페이스의 작업·댓글을 프로젝트 탭으로 가져옵니다.', where: '프로젝트 탭에서 워크스페이스 구성원이 함께 봅니다' },
+  linear: { desc: '워크스페이스의 이슈·댓글과 문서를 라이블리가 미리 읽어 자료함으로 가져옵니다. 팀으로 좁힐 수 있습니다. 워크스페이스가 함께 봅니다.',
+    on: '이슈·댓글·문서를 가져오고 있습니다.', off: '켜면 Linear 화면이 열립니다. [허용]을 누르면 연결과 가져오기가 함께 켜집니다.', where: '가져온 자료는 워크스페이스 구성원이 함께 검색합니다' },
   //  #4211 — Outlook 은 Linear 처럼 토글이 곧 연결이다(자격이 없으면 Microsoft 동의 화면이 열린다).
-  outlook: { desc: '내 메일(받은·보낸 편지함 등)을 라이블리가 미리 읽어 자료함으로 가져와요. 지운 편지함·정크·임시 보관함은 빼요. 워크스페이스가 함께 봐요.',
-    on: '내 메일을 가져오고 있어요.', off: '켜면 Microsoft 화면이 열려요. «허용» 한 번이면 연결과 가져오기가 함께 켜집니다.', where: '워크스페이스 함께 — 가져온 자료는 함께 검색해요' },
-  gitlab: { desc: '내가 고른 프로젝트의 이슈·MR 대화와 릴리스 노트만 라이블리가 미리 읽어 자료함으로 가져와요. 워크스페이스가 함께 봐요.',
-    on: '고른 프로젝트의 이슈·MR 대화를 가져오고 있어요.', off: '켜면 내 GitLab 개인 토큰으로 고른 프로젝트의 이슈·MR 대화를 읽어 옵니다.', where: '워크스페이스 함께 — 가져온 자료는 함께 검색해요' },
+  outlook: { desc: '내 메일(받은·보낸 편지함 등)을 라이블리가 미리 읽어 자료함으로 가져옵니다. 지운 편지함·정크·임시 보관함은 뺍니다. 워크스페이스가 함께 봅니다.',
+    on: '내 메일을 가져오고 있습니다.', off: '켜면 Microsoft 화면이 열립니다. [허용]을 누르면 연결과 가져오기가 함께 켜집니다.', where: '가져온 자료는 워크스페이스 구성원이 함께 검색합니다' },
+  gitlab: { desc: '내가 고른 프로젝트의 이슈·MR 대화와 릴리스 노트만 라이블리가 미리 읽어 자료함으로 가져옵니다. 워크스페이스가 함께 봅니다.',
+    on: '고른 프로젝트의 이슈·MR 대화를 가져오고 있습니다.', off: '켜면 내 GitLab 개인 토큰으로 고른 프로젝트의 이슈·MR 대화를 읽어 옵니다.', where: '가져온 자료는 워크스페이스 구성원이 함께 검색합니다' },
   //  Zotero — 수집기가 사람마다 하나다. 개인 라이브러리는 «자료 공개범위» 가 켜진 워크스페이스에서만 나만 본다(꺼져 있으면 함께) — 사실 그대로 말한다.
-  zotero: { desc: '내 라이브러리의 논문마다 서지·초록과 내가 단 하이라이트·코멘트·노트를 한 자료로 묶어 자료함으로 가져와요. 주석·노트가 있는 논문만 지식으로 정리돼요.',
-    on: '논문과 주석·노트를 가져오고 있어요.', off: '켜면 내 Zotero 키로 내 라이브러리(개인·그룹)를 읽어 옵니다. 내 수집기라 다른 사람의 수집은 그대로예요.',
-    where: '그룹 라이브러리는 함께 · 개인 라이브러리는 자료 공개범위를 켜면 나만 봐요' },
-  github: { desc: '내가 고른 저장소의 이슈·PR 대화와 릴리스 노트만 라이블리가 미리 읽어 자료함으로 가져와요. 워크스페이스가 함께 봐요.',
-    on: '고른 저장소의 이슈·PR 대화를 가져오고 있어요.', off: '아래에서 가져올 저장소를 정한 뒤 수집을 켜세요.', where: '워크스페이스 함께 — 가져온 자료는 함께 검색해요' },
+  zotero: { desc: '내 라이브러리의 논문마다 서지·초록과 내가 단 하이라이트·코멘트·노트를 한 자료로 묶어 자료함으로 가져옵니다. 주석·노트가 있는 논문만 지식으로 정리됩니다.',
+    on: '논문과 주석·노트를 가져오고 있습니다.', off: '켜면 내 Zotero 키로 내 라이브러리(개인·그룹)를 읽어 옵니다. 내 수집기라 다른 사람의 수집은 그대로입니다.',
+    where: '그룹 라이브러리는 함께 · 개인 라이브러리는 자료 공개범위를 켜면 나만 봅니다' },
+  github: { desc: '내가 고른 저장소의 이슈·PR 대화와 릴리스 노트만 라이블리가 미리 읽어 자료함으로 가져옵니다. 워크스페이스가 함께 봅니다.',
+    on: '고른 저장소의 이슈·PR 대화를 가져오고 있습니다.', off: '아래에서 가져올 저장소를 정한 뒤 수집을 켜세요.', where: '가져온 자료는 워크스페이스 구성원이 함께 검색합니다' },
 };
 /**
  * 라이블리 소유 OAuth 앱이 있어야 켜지는 앱(#2247 Linear · #4211 Outlook) — 앱이 없으면(app_ready=false) 스위치를 막는다.
@@ -1064,16 +1064,16 @@ const MEMBER_COLLECT_TEXT: Record<string, { desc: string; on: string; off: strin
 const NEEDS_APP: ReadonlySet<string> = new Set(['linear', 'outlook']);
 /** 범위 칸 — 앱마다 «무엇을 적는가»만 다르다. parse 가 입력 문자열을 서버 scope 로 바꾼다. */
 const SCOPE_FIELD: Record<string, { ph: string; keys: string[]; parse: (t: string) => Record<string, string>; missing: string; note: string }> = {
-  figma: { ph: '피그마 파일 링크 — 주소창에서 복사, 여러 개면 공백으로. 팀 전체는 팀 id', keys: ['file_keys', 'team_ids'], parse: (t) => figmaScopeOf(t) as Record<string, string>,
-    missing: '파일 링크나 팀 id 를 하나는 넣어 주세요', note: '아직 범위가 없어요 — 아래에 파일 링크(또는 팀 id)를 넣고 켜 주세요. 피그마엔 목록이 없어서 링크로 정합니다.' },
-  linear: { ph: '팀 키 — 예 ENG PRD (비우면 워크스페이스 전체)', keys: ['teams'], parse: (t): Record<string, string> => ({ teams: t.trim() }),
+  figma: { ph: '피그마 파일 링크. 여러 개면 띄어 쓰세요. 팀 전체를 가져오려면 팀 ID를 입력하세요', keys: ['file_keys', 'team_ids'], parse: (t) => figmaScopeOf(t) as Record<string, string>,
+    missing: '파일 링크나 팀 ID를 하나 이상 입력하세요.', note: '가져올 파일을 아직 정하지 않았습니다. 아래에 파일 링크나 팀 ID를 입력하고 켜 주세요. 피그마에서는 목록을 불러올 수 없어 링크로 정합니다.' },
+  linear: { ph: '팀 키 (예: ENG PRD). 비우면 워크스페이스 전체를 가져옵니다', keys: ['teams'], parse: (t): Record<string, string> => ({ teams: t.trim() }),
     missing: '', note: '' },
-  gitlab: { ph: 'group/project — 여러 개면 공백으로. GitLab 주소를 그대로 붙여넣어도 돼요', keys: ['projects'], parse: (t): Record<string, string> => (t.trim() ? { projects: t.trim() } : {}),
-    missing: '프로젝트 경로를 하나는 넣어 주세요(group/project)', note: '아직 범위가 없어요 — 아래에 프로젝트 경로(group/project)를 넣고 켜 주세요.' },
-  zotero: { ph: 'users/<id> · groups/<id> 또는 컬렉션 key(8자) — 비우면 이 키가 읽는 라이브러리 전부', keys: ['libraries', 'collections'], parse: (t) => zoteroScopeOf(t) as Record<string, string>,
+  gitlab: { ph: 'group/project. 여러 개면 띄어 쓰세요. GitLab 주소를 그대로 붙여넣어도 됩니다', keys: ['projects'], parse: (t): Record<string, string> => (t.trim() ? { projects: t.trim() } : {}),
+    missing: '프로젝트 경로를 하나 이상 입력하세요. 예: group/project', note: '가져올 프로젝트를 아직 정하지 않았습니다. 아래에 프로젝트 경로(group/project)를 입력하고 켜 주세요.' },
+  zotero: { ph: 'users/<id>, groups/<id> 또는 컬렉션 key(8자). 비우면 이 키로 읽을 수 있는 라이브러리를 모두 가져옵니다', keys: ['libraries', 'collections'], parse: (t) => zoteroScopeOf(t) as Record<string, string>,
     missing: '', note: '' },
-  github: { ph: 'owner/repo — 여러 개면 공백으로. GitHub 주소를 그대로 붙여넣어도 돼요', keys: ['repos'], parse: (t): Record<string, string> => (t.trim() ? { repos: t.trim() } : {}),
-    missing: '저장소를 하나는 넣어 주세요(owner/repo)', note: '아직 범위가 없어요 — 아래에 저장소(owner/repo)를 넣고 켜 주세요. [계정으로 연결]에서 저장소를 골랐다면 켤 때 그게 기본값이 됩니다.' },
+  github: { ph: 'owner/repo. 여러 개면 띄어 쓰세요. GitHub 주소를 그대로 붙여넣어도 됩니다', keys: ['repos'], parse: (t): Record<string, string> => (t.trim() ? { repos: t.trim() } : {}),
+    missing: '저장소를 하나 이상 입력하세요. 예: owner/repo', note: '가져올 저장소를 아직 정하지 않았습니다. 아래에 저장소(owner/repo)를 입력하고 켜 주세요. [계정으로 연결]에서 저장소를 골랐다면 켤 때 그 저장소가 기본값으로 들어갑니다.' },
 };
 /** Zotero 범위 입력 → 서버 scope. 8자 영숫자(또는 collections/<8자> 주소)는 컬렉션, 나머지는 라이브러리(users/<id> · groups/<id> · 그룹 주소). */
 export function zoteroScopeOf(text: string): { libraries?: string; collections?: string } {
@@ -1108,7 +1108,7 @@ function scopeChooser(app: string, cur: Record<string, string>, enabled: boolean
   const host = el('div', { class: 'cn-pick' }, srow('범위', '고를 수 있는 목록을 불러오는 중…', [], 'note'));
   const vals = (v: unknown): string[] => String(v ?? '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
   const startingGitHub = app === 'github' && !enabled;
-  const allRepos = '이 연결로 볼 수 있는 저장소 전체를 가져와요. 비공개 저장소도 포함돼요.';
+  const allRepos = '이 연결로 볼 수 있는 저장소 전체를 가져옵니다. 비공개 저장소도 포함됩니다.';
   const saveLabel = (all: boolean): string => enabled ? '범위 저장' : !startingGitHub ? '이 범위로 켜기'
     : all ? '전체 저장소 수집 켜기' : '이 범위로 수집 켜기';
   const saveScope = async (scope: Record<string, string>, button: HTMLButtonElement): Promise<void> => {
@@ -1126,7 +1126,7 @@ function scopeChooser(app: string, cur: Record<string, string>, enabled: boolean
     //  ── 목록을 못 만들었다 → 이유를 말하고 텍스트 칸으로(그 앱에 칸이 있으면).
     if (o?.freeform || !options.length || savedRepoMissing) {
       if (o && o.note) host.append(srow('', String(o.note), [], 'note'));
-      else if (savedRepoMissing) host.append(srow('', '목록에 없는 저장소가 있어요. 저장해 둔 범위를 아래에서 확인하세요.', [], 'note'));
+      else if (savedRepoMissing) host.append(srow('', '목록에 없는 저장소가 있습니다. 저장해 둔 범위를 아래에서 확인하세요.', [], 'note'));
       if (!SF) return;
       const inp = el('input', { type: 'text', class: 'cn-scope-in', value: SF.keys.map((k) => cur[k]).filter(Boolean).join(' '), placeholder: SF.ph }) as HTMLInputElement;
       const btn = el('button', { class: 'btn btn-sm', type: 'button', text: saveLabel(!inp.value.trim()), onclick: async () => {
@@ -1161,7 +1161,7 @@ function scopeChooser(app: string, cur: Record<string, string>, enabled: boolean
       const n = picked().length;
       if (n > 0) return `${n}개 선택됨`;
       if (startingGitHub && o.emptyMeansAll) return allRepos;
-      return o.emptyMeansAll ? `아무것도 안 고르면 전체 ${o.unit}를 가져와요` : `가져올 ${o.unit}${eulReul(o.unit)} 하나는 골라 주세요`;
+      return o.emptyMeansAll ? `아무것도 안 고르면 전체 ${o.unit}${eulReul(o.unit)} 가져옵니다` : `가져올 ${o.unit}${eulReul(o.unit)} 하나는 골라 주세요`;
     };
     const update = (): void => {
       count.textContent = summary();
@@ -1274,10 +1274,10 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
     ]));
   } else {
     rows.push(setRow('무엇을', '', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
-      text: c.key === 'figma' ? '고른 파일의 코멘트를 가져옵니다 — 이 앱은 종류를 나눠 고를 수 없어요.'
-        : c.key === 'outlook' ? '메일 본문과 보낸 사람·받는 사람을 가져옵니다 — 지운 편지함·정크·임시 보관함은 빼요.'
-        : c.key === 'clickup' ? '작업·댓글·시간기록을 함께 가져옵니다 — 이 앱은 종류를 나눠 고를 수 없어요.'
-        : '대화와 올린 파일 제목을 가져옵니다 — 이 앱은 종류를 나눠 고를 수 없어요.' })]));
+      text: c.key === 'figma' ? '고른 파일의 코멘트를 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.'
+        : c.key === 'outlook' ? '메일 본문과 보낸 사람, 받는 사람을 가져옵니다. 지운 편지함, 정크, 임시 보관함은 가져오지 않습니다.'
+        : c.key === 'clickup' ? '작업, 댓글, 시간 기록을 함께 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.'
+        : '대화와 올린 파일의 제목을 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.' })]));
   }
 
   // ② 얼마나 자주
@@ -1285,7 +1285,7 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
   const perDay = Math.round(86400 / Number(cur || 1800));
   rows.push(setRow('얼마나 자주', '다시 읽는 주기', [
     segment(EVERY_OPTS, EVERY_OPTS.some((o) => o.id === cur) ? cur : '1800', (id) => { void c.save({ sync_interval_sec: Number(id) }); }),
-  ], `자주 읽을수록 최신이지만 그 앱의 사용량을 더 씁니다. 지금 설정이면 하루 ${perDay}번 읽어요.`));
+  ], `자주 읽을수록 최신이지만 그 앱의 사용량을 더 씁니다. 지금 설정이면 하루 ${perDay}번 읽습니다.`));
 
   // ③ 언제부터
   if (HAS_BACKFILL.has(c.key)) {
@@ -1295,21 +1295,21 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
       ...(c.s.collector_id ? [el('div', { style: 'margin-top:9px' },
         el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '지금 전부 다시 읽기', onclick: async (ev: Event) => {
           const b2 = ev.currentTarget as HTMLButtonElement; b2.disabled = true;
-          try { await api(`/api/ui/org/collectors/${c.s.collector_id}/sync`, { method: 'POST', body: JSON.stringify({ full: true }) }); toast('처음부터 다시 읽기 시작했어요'); }
-          catch (e: any) { toast((e && e.message) || '시작하지 못했습니다', true); b2.disabled = false; }
+          try { await api(`/api/ui/org/collectors/${c.s.collector_id}/sync`, { method: 'POST', body: JSON.stringify({ full: true }) }); toast('처음부터 다시 읽기 시작했습니다'); }
+          catch (e: any) { toast('다시 읽기를 시작하지 못했습니다. ' + ((e && e.message) || ''), true); b2.disabled = false; }
         } }))] : []),
-    ], '이미 모은 것은 그대로 둡니다. 범위를 넓혔으면 [지금 전부 다시 읽기]를 눌러야 과거가 들어와요.'));
+    ], '이미 모은 것은 그대로 둡니다. 범위를 넓혔으면 [지금 전부 다시 읽기]를 눌러야 과거가 들어옵니다.'));
   } else if (c.key === 'zotero' && c.s.collector_id) {
     //  Zotero 는 바뀐 논문만 따라간다 — 종류·라이브러리·컬렉션을 바꿔도 이미 모은 논문은 그대로라, 다시 읽기를 여기 둔다.
     rows.push(setRow('다시 읽기', '바꾼 설정을 이미 모은 논문에도', [
       el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '지금 전부 다시 읽기', onclick: async (ev: Event) => {
         const b2 = ev.currentTarget as HTMLButtonElement; b2.disabled = true;
-        try { await api(`/api/ui/org/collectors/${c.s.collector_id}/sync`, { method: 'POST', body: JSON.stringify({ full: true }) }); toast('처음부터 다시 읽기 시작했어요'); }
-        catch (e: any) { toast((e && e.message) || '시작하지 못했습니다', true); b2.disabled = false; }
-      } })], '내 라이브러리 전체를 처음부터 훑고, 그 뒤로는 바뀐 논문만 따라갑니다. 무엇을·어디서를 바꿨으면 눌러 주세요.'));
+        try { await api(`/api/ui/org/collectors/${c.s.collector_id}/sync`, { method: 'POST', body: JSON.stringify({ full: true }) }); toast('처음부터 다시 읽기 시작했습니다'); }
+        catch (e: any) { toast('다시 읽기를 시작하지 못했습니다. ' + ((e && e.message) || ''), true); b2.disabled = false; }
+      } })], '처음에는 내 라이브러리 전체를 가져오고, 그 뒤로는 바뀐 논문만 가져옵니다. 가져올 종류나 범위를 바꿨으면 눌러 주세요.'));
   } else {
     rows.push(setRow('언제부터', '', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
-      text: '이 앱은 내가 볼 수 있는 것 전체를 훑고, 그 뒤로는 바뀐 것만 따라갑니다 — 시작 시점을 정할 수 없어요.' })]));
+      text: '처음에는 내가 볼 수 있는 것을 모두 가져오고, 그 뒤로는 바뀐 것만 가져옵니다. 시작 시점은 정할 수 없습니다.' })]));
   }
 
   // ④ 어디서
@@ -1317,19 +1317,19 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
   //  Zotero — 라이브러리 안에서 컬렉션으로 한 번 더 좁힌다(개인 라이브러리엔 연구와 무관한 자료가 섞이기 쉽다). 목록 고르기와 별개 칸이다.
   if (c.key === 'zotero') {
     const inp = el('input', { type: 'text', class: 'cn-scope-in', value: String(c.s.scope?.collections ?? ''),
-      placeholder: '컬렉션 key(8자) — 웹 라이브러리에서 컬렉션을 열면 주소의 collections/ 뒤' }) as HTMLInputElement;
+      placeholder: '컬렉션 key(8자). 웹 라이브러리에서 컬렉션을 열면 주소의 collections/ 뒤에 있습니다' }) as HTMLInputElement;
     const btn = el('button', { class: 'btn btn-sm', type: 'button', text: '저장', onclick: () => {
       void c.save({ scope: { collections: zoteroScopeOf(inp.value).collections ?? '' } });
     } });
     rows.push(setRow('컬렉션', '이 컬렉션만(하위 포함)', [el('div', { class: 'cn-scope-row' }, inp, btn)],
-      '컬렉션을 넣으면 그 컬렉션만 가져와요. 다른 라이브러리를 통째로 함께 가져오려면 위에서 그 라이브러리를 고르세요.'));
+      '컬렉션을 입력하면 그 컬렉션만 가져옵니다. 다른 라이브러리 전체를 함께 가져오려면 위에서 그 라이브러리를 고르세요.'));
   }
   return rows;
 }
 
 function memberTokenCollectCard(key: string, onState: CollectState): CollectFace {
   const T = MEMBER_COLLECT_TEXT[key];
-  const panel = collectFace(onState, T.where !== '나만 봐요', COLLECT_KIND_OF[key] ?? '', COLLECT_SYSTEM_OF[key] ?? '');
+  const panel = collectFace(onState, T.where !== '나만 봅니다', COLLECT_KIND_OF[key] ?? '', COLLECT_SYSTEM_OF[key] ?? '');
   const body = panel.body;
   const post = async (bodyObj: any): Promise<any> => api(`/api/ui/org/${key}/collect`, { method: 'POST', body: JSON.stringify(bodyObj) });
   const paint = async (): Promise<void> => {
@@ -1342,19 +1342,19 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
     if (s.enabled) {
       const last = s.last_run?.finished_at || s.last_run?.started_at;
       notes.push(`**${everyLabel(s.sync_interval_sec)}마다** 저절로 미리 읽어 자료함에 둡니다.`
-        + (last ? ` ${relTime(last)}에 마지막으로 읽었어요.` : ' 첫 수집을 기다리는 중이에요.')
-        + (s.member ? ` ${s.member} 님의 연결로 돌고 있어요.` : '')
-        + (s.member_connected === false ? ' 그 토큰이 지워졌습니다 — 껐다 켜면 내 토큰으로 바뀝니다.' : ''));
+        + (last ? ` ${relTime(last)}에 마지막으로 읽었습니다.` : ' 첫 수집을 기다리는 중입니다.')
+        + (s.member ? ` ${s.member} 님의 연결로 가져오고 있습니다.` : '')
+        + (s.member_connected === false ? ' 그 토큰이 지워졌습니다. 껐다 켜면 내 토큰으로 바뀝니다.' : ''));
     } else notes.push(T.off);
     //  #2243 — 범위는 목록에서 토글로 고른다(못 만들면 텍스트 칸으로 떨어진다).
     //  #4211 Outlook 은 고를 범위가 없다(내 메일함 하나) — 목록을 물을 창구도 없으니 사실만 말한다.
-    const scopeNode = key === 'outlook' ? el('span', { class: 'cn-set-hint', style: 'margin-top:0', text: '연결한 내 메일함 전체예요 — 지운 편지함·정크·임시 보관함은 빼고 가져옵니다.' })
+    const scopeNode = key === 'outlook' ? el('span', { class: 'cn-set-hint', style: 'margin-top:0', text: '연결한 내 메일함 전체입니다. 지운 편지함, 정크, 임시 보관함은 가져오지 않습니다.' })
       : scopeChooser(key, (s.scope ?? {}) as Record<string, string>, !!s.enabled, async (sc) => {
       try {
         const r: any = await post({ enabled: true, scope: sc });
-        if (!r?.ok) { toast(r?.message || '바꾸지 못했습니다', true); return; }
-        toast(s.enabled ? '범위를 저장했어요' : '자료 가져오기를 켰어요 — 첫 수집은 잠시 뒤 시작됩니다');
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); return; }
+        if (!r?.ok) { toast('가져올 범위를 저장하지 못했습니다. ' + (r?.message || ''), true); return; }
+        toast(s.enabled ? '범위를 저장했습니다' : '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다');
+      } catch (e: any) { toast('가져올 범위를 저장하지 못했습니다. ' + ((e && e.message) || ''), true); return; }
       await paint();
     });
     //  #2243 3차 — «무엇을·얼마나 자주·언제부터» 는 켜기와 무관하게 저장된다(꺼져 있어도 미리 정해 둘 수 있다).
@@ -1364,9 +1364,9 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
       save: async (patch) => {
         try {
           const r: any = await post({ enabled: !!s.enabled, ...patch });
-          if (r && r.ok) toast('저장했어요');
-          else toast((r && r.message) || '바꾸지 못했습니다', true);
-        } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+          if (r && r.ok) toast('저장했습니다');
+          else toast('저장하지 못했습니다. ' + ((r && r.message) || ''), true);
+        } catch (e: any) { toast('저장하지 못했습니다. ' + ((e && e.message) || ''), true); }
         await paint();
       },
     });
@@ -1379,22 +1379,22 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
     //   «켜면 … 화면이 열려요»(T.off)는 지운다 — 준비 전엔 열리지 않으니 두 문장이 서로를 부정한다(jsdom 실측).
     //  (#4970) 셀프호스트의 앱 등록은 위 «연결하는 길» 의 앱 등록 칸 한 곳에서 한다 — 여기엔 그리로 가라는 말만 남긴다.
     if (REG && s.app_ready === false) notes.splice(0, notes.length, s.managed === true
-      ? `${key === 'outlook' ? 'Outlook' : 'Linear'} 연결은 라이블리가 준비하고 있어요 — 준비를 마치면 여기서 바로 켤 수 있습니다.`
-      : '앱 등록이 먼저예요 — 위 «연결» 의 앱 등록 칸에서 할 수 있어요.');
+      ? `${key === 'outlook' ? 'Outlook' : 'Linear'} 연결은 라이블리가 준비하고 있습니다. 준비가 끝나면 여기서 바로 켤 수 있습니다.`
+      : '앱을 먼저 등록해야 합니다. 위 [연결]의 앱 등록 칸에서 할 수 있습니다.');
     //  #4211 — Outlook 관리자 허용 링크는 ① «내 계정으로 직접 사용» 줄에 **한 번만** 둔다(연결은 하나라 안내도 하나 —
     //   두 칸에 같은 상자를 두면 화면에 같은 말이 두 번 선다. jsdom 실측으로 잡았다).
     //  #2247 Linear — 토글이 곧 연결. 자격이 없으면 서버가 동의 URL 을 준다: 새 탭으로 열고, 돌아온 것(me_connected)이 보이면 다시 켠다.
     const consentThen = async (r: any): Promise<boolean> => {
       if (!(r && r.needs_connect && r.authorization_url)) return false;
       window.open(r.authorization_url, '_blank', 'noopener');
-      toast(T.desc.split(' ')[0] === '워크스페이스의' ? 'Linear 화면에서 «허용»을 누르세요. 돌아오면 여기가 저절로 켜집니다' : '새 탭에서 «허용»을 누르세요. 돌아오면 여기가 저절로 켜집니다');
+      toast(T.desc.split(' ')[0] === '워크스페이스의' ? 'Linear 화면에서 [허용]을 누르세요. 돌아오면 자동으로 켜집니다' : '새 탭에서 [허용]을 누르세요. 돌아오면 자동으로 켜집니다');
       const until = Date.now() + 4 * 60 * 1000;
       const tick = async (): Promise<void> => {
         if (Date.now() > until) { await paint(); return; }
         let st: any = null;
         try { st = await api('/api/ui/org/' + key + '/collect'); } catch (_) { /* 다음 tick */ }
         if (st && st.me_connected) {
-          try { const r2: any = await post({ enabled: true }); if (r2 && r2.ok) toast('자료 가져오기를 켰어요 — 첫 수집은 잠시 뒤 시작됩니다'); } catch (_) { /* 화면이 상태를 보여준다 */ }
+          try { const r2: any = await post({ enabled: true }); if (r2 && r2.ok) toast('자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다'); } catch (_) { /* 화면이 상태를 보여준다 */ }
           await paint(); return;
         }
         setTimeout(() => { void tick(); }, 3000);
@@ -1406,10 +1406,10 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
       chk.disabled = true;
       try {
         const r: any = await post({ enabled: chk.checked });
-        if (r && r.ok) toast(chk.checked ? '자료 가져오기를 켰어요 — 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐어요');
+        if (r && r.ok) toast(chk.checked ? '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐습니다');
         else if (await consentThen(r)) { /* 동의 창을 열었다 — 폴링이 켠다 */ }
-        else { toast((r && r.message) || '바꾸지 못했습니다', true); }
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+        else { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((r && r.message) || ''), true); }
+      } catch (e: any) { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     };
     if (REG && s.app_ready === false) chk.disabled = true;   // 앱이 없으면 켤 수 없다 — 등록 칸이 먼저
@@ -1443,35 +1443,35 @@ function notionTeamCollectCard(onState: CollectState): CollectFace {
     const notes: string[] = [];
     if (s && s.enabled) {
       notes.push(on.length > 1
-        ? `노션 워크스페이스 ${on.length}곳에서 가져오고 있어요 — 각 워크스페이스에서 고른 페이지(와 그 하위)만 읽습니다.`
-        : `'${wsName(on[0] || wsAll[0])}' 워크스페이스에서 가져오고 있어요 — 노션에서 고른 페이지(와 그 하위)만 읽습니다.`);
+        ? `노션 워크스페이스 ${on.length}곳에서 가져오고 있습니다. 각 워크스페이스에서 고른 페이지와 그 하위 페이지만 읽습니다.`
+        : `'${wsName(on[0] || wsAll[0])}' 워크스페이스에서 가져오고 있습니다. 노션에서 고른 페이지와 그 하위 페이지만 읽습니다.`);
       //  #1968 — 첫 수집이 끝나면 모은 페이지 수로 말한다. 끝나기 전엔 수를 말하지 않는다(그때의 0 은 «0개»가 아니다).
       const n = notionCollectedPages(s);
       if (n !== null) notes.push(`${notionCollectedLine(n)} ${n > 0 ? '빠진 페이지는 아래 [페이지 더 고르기]로 보태면 됩니다.' : '아래 [페이지 더 고르기]로 모을 페이지를 골라 주세요.'}`);
-      else if (on.some((w: any) => !w.first_sync_done)) notes.push('첫 수집이 끝나면 모은 페이지 수가 여기 보여요.');
+      else if (on.some((w: any) => !w.first_sync_done)) notes.push('첫 수집이 끝나면 모은 페이지 수가 여기 보입니다.');
     }
     else if (wsAll.length) notes.push(wsAll.length > 1
-      ? `노션 워크스페이스 ${wsAll.length}곳이 연결돼 있어요 — 켜면 바로 모으기 시작합니다.`
-      : '연결은 돼 있어요 — 켜면 바로 모으기 시작합니다.');
-    else if (s && s.ready) notes.push(`켜면 노션 화면이 열려요. ${NOTION_PICK_TIP} 토큰이나 설정을 만질 일은 없어요.`);
+      ? `노션 워크스페이스 ${wsAll.length}곳이 연결돼 있습니다. 켜면 바로 가져오기 시작합니다.`
+      : '연결돼 있습니다. 켜면 바로 가져오기 시작합니다.');
+    else if (s && s.ready) notes.push(`켜면 노션 화면이 열립니다. ${NOTION_PICK_TIP} 토큰이나 설정은 입력하지 않아도 됩니다.`);
     //  (#4970) 셀프호스트의 노션 통합 등록은 위 «연결하는 길» 의 앱 등록 칸 한 곳에서 한다(종전 이 자리의 «통합 값 저장» 칸을 그리로 모았다).
-    else notes.push('노션 연결 준비가 아직 안 됐어요 — 위 «연결» 을 봐 주세요.');
+    else notes.push('노션 연결 준비가 끝나지 않았습니다. 위 [연결]에서 남은 단계를 확인하세요.');
     const extra: HTMLElement[] = [];
     //  (#4991) 워크스페이스 하나의 연결을 걷는다 — 조직 칸을 지우고 그 수집을 멈춘다. 끄기(토글)와 달리 연결 자체가 사라진다.
     const disconnectWs = async (w: any): Promise<void> => {
       if (!await confirmDialog({
         title: `'${wsName(w)}' 연결을 끊을까요?`, danger: true, confirmText: '연결 끊기',
-        message: '라이블리에 저장된 이 노션 워크스페이스의 연결을 지우고, 이 워크스페이스에서 가져오던 것을 멈춰요.',
+        message: '라이블리에 저장된 이 노션 워크스페이스의 연결을 지우고, 이 워크스페이스에서 가져오던 것을 멈춥니다.',
         lines: [
-          '이미 가져온 자료는 자료함에 남아요.',
-          '같은 워크스페이스를 다시 연결하고 켜면 멈춘 자리부터 이어서 가져와요.',
-          '노션 쪽에 남은 이 연결(통합)은 노션에서 지울 수 있어요.',
+          '이미 가져온 자료는 자료함에 남습니다.',
+          '같은 워크스페이스를 다시 연결하고 켜면 멈춘 다음부터 이어서 가져옵니다.',
+          '노션 쪽에 남은 이 연결(통합)은 노션에서 지울 수 있습니다.',
         ],
       })) return;
       try {
         await api('/api/ui/org/notion/workspace/disconnect', { method: 'POST', body: JSON.stringify({ workspace_id: w.id }) });
-        toast(`'${wsName(w)}' 연결을 끊었어요 — 이미 가져온 자료는 남아 있어요`);
-      } catch (e: any) { toast((e && e.message) || '연결을 끊지 못했습니다', true); }
+        toast(`'${wsName(w)}' 연결을 끊었습니다. 이미 가져온 자료는 남아 있습니다`);
+      } catch (e: any) { toast('연결을 끊지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     };
     if (wsAll.length) {
@@ -1488,8 +1488,8 @@ function notionTeamCollectCard(onState: CollectState): CollectFace {
             c.disabled = true;
             try {
               await api('/api/ui/org/notion/collect', { method: 'POST', body: JSON.stringify({ enabled: c.checked, workspace_id: w.id }) });
-              toast(c.checked ? `'${wsName(w)}' 모으기를 켰어요` : `'${wsName(w)}' 모으기를 껐어요`);
-            } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+              toast(c.checked ? `'${wsName(w)}' 모으기를 켰습니다` : `'${wsName(w)}' 모으기를 껐습니다`);
+            } catch (e: any) { toast('모으기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
             await paint();
           };
           lead = el('label', { class: 'cn-toggle' }, c, el('span', { text: ' ' + wsName(w) + counted }));
@@ -1505,7 +1505,7 @@ function notionTeamCollectCard(onState: CollectState): CollectFace {
             const r: any = await api('/api/ui/org/notion/collect/connect', { method: 'POST' });
             if (r && r.authorization_url) openConsent(r.authorization_url, () => void paint());
             else toast('노션 화면을 열지 못했습니다', true);
-          } catch (e: any) { toast((e && e.message) || '노션 화면을 열지 못했습니다', true); }
+          } catch (e: any) { toast('노션 화면을 열지 못했습니다. ' + ((e && e.message) || ''), true); }
         } }));
       //  #1968 — 다시 고르러 가는 버튼 바로 아래에 같은 안내를 둔다(노션 화면엔 전체 선택이 없다).
       extra.push(el('span', { class: 'cn-set-hint', text: NOTION_PICK_TIP }));
@@ -1518,22 +1518,22 @@ function notionTeamCollectCard(onState: CollectState): CollectFace {
           // 동의가 먼저다 — 노션에서 페이지를 고르고 돌아오면 다시 켜서 수집기를 만든다(멱등).
           openConsent(r.authorization_url, () => {
             void api('/api/ui/org/notion/collect', { method: 'POST', body: JSON.stringify({ enabled: true }) })
-              .then((rr: any) => { if (rr && rr.ok) toast('자료 가져오기를 켰어요 — 첫 수집은 잠시 뒤 시작됩니다'); })
+              .then((rr: any) => { if (rr && rr.ok) toast('자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다'); })
               .catch(() => { /* 동의 전에 돌아옴 — 화면 갱신만 */ })
               .finally(() => void paint());
           });
         } else if (r && r.ok) {
-          toast(chk.checked ? '자료 가져오기를 켰어요 — 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐어요');
+          toast(chk.checked ? '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐습니다');
         }
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+      } catch (e: any) { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     };
     //  #2243 — 노션의 범위는 «노션 동의 화면에서 고른 페이지»다. 그래도 칸 이름은 다른 앱과 같아야 한다.
     panel.set(chk, (s && s.enabled) ? (on.length > 1 ? `켜짐 · ${on.length}곳` : '켜짐') : '꺼짐', notes, [
       setRow('무엇을', '고른 페이지와 그 하위', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
-        text: '노션은 종류를 나눠 고를 수 없어요 — 고른 페이지 아래의 문서를 함께 가져옵니다.' })]),
+        text: '노션은 가져올 종류를 따로 고를 수 없습니다. 고른 페이지 아래의 문서를 모두 가져옵니다.' })]),
       setRow('얼마나 자주', '다시 읽는 주기', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
-        text: '노션은 아직 주기를 고를 수 없어요 — 기본 주기로 돕니다.' })]),
+        text: '노션은 아직 가져오는 주기를 고를 수 없습니다. 기본 주기로 가져옵니다.' })]),
       setRow('어디서', '가져올 워크스페이스와 페이지', extra),
     ]);
   };
@@ -1553,7 +1553,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
   const body = panel.body;
   const openConsent = (url: string, after: () => void): void => {
     window.open(url, '_blank', 'noopener');
-    toast('구글 화면에서 «허용»을 누르세요. 돌아오면 이 화면이 갱신됩니다');
+    toast('구글 화면에서 [허용]을 누르세요. 돌아오면 이 화면이 바뀝니다');
     window.addEventListener('focus', () => after(), { once: true });
   };
   const paint = async (): Promise<void> => {
@@ -1595,10 +1595,10 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     const notes: string[] = [];
     if (anyOn) {
       const on = [drive.enabled ? 'Google Drive' : '', gmail.enabled ? 'Gmail' : ''].filter(Boolean).join(' · ');
-      notes.push(`${on} 에서 가져오고 있어요 — 켠 사람(${(s.connected && s.connected.kind) ? '내' : '내'}) 구글 연결로 돕니다.`);
-    } else if (connected) notes.push('연결은 돼 있어요 — 모을 서비스를 고르고 켜면 바로 시작합니다.');
-    else if (s && s.ready) notes.push('켜면 구글 화면이 열려요. «허용»만 누르면 바로 시작됩니다. 토큰이나 설정을 만질 일은 없어요.');
-    else notes.push('구글 연결 준비가 아직 안 됐어요 — 아래에 구글 OAuth 클라이언트 값 두 개를 넣으면 열립니다.');
+      notes.push(`${on}에서 가져오고 있습니다. 켠 사람(${(s.connected && s.connected.kind) ? '내' : '내'})의 구글 연결을 씁니다.`);
+    } else if (connected) notes.push('연결돼 있습니다. 가져올 서비스를 고르고 켜면 바로 시작합니다.');
+    else if (s && s.ready) notes.push('켜면 구글 화면이 열립니다. [허용]을 누르면 바로 시작합니다.');
+    else notes.push('구글 연결 준비가 끝나지 않았습니다. 아래에 구글 OAuth 클라이언트 값 두 개를 입력하면 켤 수 있습니다.');
 
     // ★ 비용 고지 — Gmail 을 고른 순간(또는 이미 켜진 순간) 무슨 대가가 붙는지 먼저 말한다.
     // ★ 여기서 거짓말을 하지 않는 것이 중요하다. Gmail 을 뺐다고 심사·한도가 0이 되는 게 아니다 —
@@ -1606,8 +1606,8 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     //  "제한 없음"으로 읽히면 그 오해의 대가를 나중에 치른다.
     const costLine = (): string =>
       gmailLegacy
-        ? 'Gmail 은 지금 새로 켤 수 없어요(구글 심사 범위라 준비 중입니다) — 이미 켜져 있어서 그대로 돌아갑니다.'
-        : '구글 심사를 마치기 전에는 회사 전체에서 100명까지 연결할 수 있어요(그 수는 되돌릴 수 없습니다). 연결할 때 구글이 "확인되지 않은 앱" 경고를 띄우는데, [고급] → [이동]으로 넘어가면 됩니다.';
+        ? 'Gmail은 구글 심사를 준비하고 있어 지금 새로 켤 수 없습니다. 이미 켜 두셨기 때문에 계속 가져옵니다.'
+        : '구글 심사가 끝날 때까지는 회사 전체에서 100명까지만 연결할 수 있고, 연결한 수는 줄일 수 없습니다. 연결할 때 "확인되지 않은 앱" 경고가 나오면 [고급], [이동]을 차례로 누르세요.';
     const cost = el('p', { class: 'cn-help' }, ...uiText(costLine()));
     const repaintCost = () => cost.replaceChildren(...uiText(costLine()));
     dChk.onchange = repaintCost; gChk.onchange = repaintCost; cChk.onchange = repaintCost;
@@ -1615,9 +1615,9 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     const svcRow = el('div', { class: 'cn-sec-form' },
       el('label', { class: 'cn-toggle' }, dChk, el('span', { text: ' Google Drive 문서' })),
       ...(calOffered ? [el('label', { class: 'cn-toggle' }, cChk,
-        el('span', { text: ' 캘린더 일정 — AI가 읽기만 합니다(자료로 모으지 않아요)' }))] : []),
+        el('span', { text: ' 캘린더 일정 (AI가 읽기만 하고 자료로 저장하지 않음)' }))] : []),
       ...(gmailOffered ? [el('label', { class: 'cn-toggle' }, gChk, el('span', { text: ' Gmail 메일' }))]
-        : gmailLegacy ? [el('p', { class: 'cn-help' }, ...uiText('· Gmail 메일 — 예전에 켜 두신 것이 그대로 돌고 있어요'))]
+        : gmailLegacy ? [el('p', { class: 'cn-help' }, ...uiText('· Gmail 메일 (예전에 켠 그대로 가져오는 중)'))]
         : []));
 
     const extra: HTMLElement[] = [];
@@ -1631,7 +1631,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
       // 캘린더는 '모으기'가 아니라 '읽기'다 — 문구가 하는 일과 어긋나면 사람이 다른 걸 기대한다.
       const onlyCal = missing.length === 1 && missing[0] === '캘린더';
       extra.push(el('p', { class: 'cn-help' }, ...uiText(
-        `${missing.join(' · ')} 는 아직 허용하지 않으셨어요 — [권한 넓히기]로 한 번 더 허용하면 ` +
+        `${missing.join(' · ')} 권한은 아직 허용하지 않았습니다. [권한 넓히기]를 눌러 허용하면 ` +
         (onlyCal ? 'AI가 일정을 읽을 수 있습니다.' : '바로 시작합니다.'))));
     }
     if (connected) {
@@ -1649,19 +1649,19 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
             const rest = [!drive.scope_ok ? 'Google Drive 문서' : '', gmailOffered && !gmail.scope_ok ? 'Gmail 메일' : '',
               calOffered && !cal.scope_ok ? '캘린더 일정' : '']
               .filter(Boolean).join(' · ');
-            toast(rest ? `위에서 ${rest} 을 체크한 뒤 눌러 주세요 — 지금은 넓힐 게 없어요` : '이미 다 허용돼 있어요', true);
+            toast(rest ? `위에서 ${rest}${eulReul(rest)} 고른 뒤 눌러 주세요. 지금은 추가할 권한이 없습니다` : '이미 모두 허용했습니다', true);
             return;
           }
           try {
             const r: any = await api('/api/ui/org/google/collect/connect', { method: 'POST', body: JSON.stringify({ services: picked() }) });
             if (r && r.authorization_url) openConsent(r.authorization_url, () => void paint());
             else toast('구글 화면을 열지 못했습니다', true);
-          } catch (e: any) { toast((e && e.message) || '구글 화면을 열지 못했습니다', true); }
+          } catch (e: any) { toast('구글 화면을 열지 못했습니다. ' + ((e && e.message) || ''), true); }
         } }));
     }
     //  (#4970) 클라이언트 등록은 위 «연결하는 길» 의 앱 등록 칸 한 곳에서 한다(종전 이 자리의 «클라이언트 값 저장» 칸을 그리로 모았다).
     //   ready 만 본다 — 조직에 클라이언트가 없는데 나는 예전 방식으로 연결돼 있어도 그 사실을 말해야 한다(2026-08-26 dev 실측).
-    if (!(s && s.ready)) extra.push(el('p', { class: 'cn-help', text: '구글 연결 준비가 아직 안 됐어요 — 위 «연결» 을 봐 주세요.' }));
+    if (!(s && s.ready)) extra.push(el('p', { class: 'cn-help', text: '구글 연결 준비가 끝나지 않았습니다. 위 [연결]에서 남은 단계를 확인하세요.' }));
 
     chk.onchange = async () => {
       chk.disabled = true;
@@ -1673,22 +1673,22 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
           // 동의가 먼저다 — 구글에서 허용하고 돌아오면 다시 켜서 수집기를 만든다(멱등).
           openConsent(r.authorization_url, () => {
             void api('/api/ui/org/google/collect', { method: 'POST', body: JSON.stringify({ enabled: true, services }) })
-              .then((rr: any) => { if (rr && rr.ok) toast('자료 가져오기를 켰어요 — 첫 수집은 잠시 뒤 시작됩니다'); })
+              .then((rr: any) => { if (rr && rr.ok) toast('자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다'); })
               .catch(() => { /* 동의 전에 돌아옴 — 화면 갱신만 */ })
               .finally(() => void paint());
           });
         } else if (r && r.ok) {
           const skipped = (r.skipped || []) as Array<{ service: string; reason: string }>;
-          if (skipped.length) toast(`${skipped.map((x) => x.service === 'gmail' ? 'Gmail' : 'Google Drive').join(' · ')} 는 아직 허용 전이라 켜지 못했어요 — [권한 넓히기]를 눌러 주세요`, true);
-          else toast(chk.checked ? '자료 가져오기를 켰어요 — 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐어요');
+          if (skipped.length) toast(`${skipped.map((x) => x.service === 'gmail' ? 'Gmail' : 'Google Drive').join(' · ')} 권한은 아직 허용하지 않아 켜지 못했습니다. [권한 넓히기]를 눌러 주세요`, true);
+          else toast(chk.checked ? '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐습니다');
         }
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+      } catch (e: any) { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     };
     panel.set(chk, anyOn ? '켜짐' : '꺼짐', notes, [
       setRow('무엇을', '가져올 구글 서비스', [svcRow, cost]),
       setRow('얼마나 자주', '다시 읽는 주기', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
-        text: '구글은 아직 주기를 고를 수 없어요 — 기본 주기로 돕니다.' })]),
+        text: '구글은 아직 가져오는 주기를 고를 수 없습니다. 기본 주기로 가져옵니다.' })]),
       ...(extra.length ? [setRow('어디서', '가져올 범위', extra)] : []),
     ]);
   };
@@ -1710,7 +1710,7 @@ async function startOAuth(svc: Svc, reload: () => void): Promise<void> {
     const ep = (svc as any).appConnect ? '/api/ui/org/github/connect' : '/api/ui/me/oauth/connect';
     const r: any = await api(ep, { method: 'POST', body: JSON.stringify((svc as any).appConnect ? { choose_repos: true } : { server: svc.oauth }) });
     const url = r && (r.authorization_url || r.url); // 서버는 authorization_url 을 준다(me-logins 와 동일) — r.url 만 보던 v2 는 늘 실패했다(#1881)
-    if (r && r.authorized) { toast('이미 연결돼 있어요'); reload(); return; }
+    if (r && r.authorized) { toast('이미 연결돼 있습니다'); reload(); return; }
     if (url) {
       window.open(url, '_blank', 'noopener');
       toast('새 탭에서 ' + svc.label + ' 로그인을 마치면 이 화면이 자동으로 갱신됩니다');
@@ -1723,7 +1723,7 @@ async function startOAuth(svc: Svc, reload: () => void): Promise<void> {
         }
       }, { once: true });
     } else { toast('연결 주소를 받지 못했습니다', true); }
-  } catch (e: any) { toast((e && e.message) || '연결을 시작하지 못했습니다', true); }
+  } catch (e: any) { toast('연결을 시작하지 못했습니다. ' + ((e && e.message) || ''), true); }
 }
 
 function openToken(svc: Svc, reload: () => void, initialImport = false): void {

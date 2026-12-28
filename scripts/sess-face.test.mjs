@@ -116,7 +116,7 @@ ok(!/'AI 세션'/.test(ENSURE()) && /\.\.\.\(opts\?\.title \? \{ title: opts\.ti
 
 // ══ 서버 — 정본을 실어 보내는 쪽 ═════════════════════════════════════════════
 const SUBJ = () => slice(CAP, "async function sessionSubjects(", "\nconst listInput = {");
-ok(/getSessionStates\(ids\)/.test(SUBJ()) && !/for \(const r of sessionRows\) \{[\s\S]{0,240}getSessionState\(/.test(SUBJ()),
+ok(/sessionListRowsFor\(ids\)/.test(SUBJ()) && !/for \(const r of sessionRows\) \{[\s\S]{0,240}getSessionState\(/.test(SUBJ()),
   "E17 desired-state 는 한 번의 일괄 조회로 읽는다(행마다 왕복하면 목록 하나가 세션 수만큼 쿼리를 낸다)");
 
 ok(/label !== id \? label : null/.test(SUBJ()),

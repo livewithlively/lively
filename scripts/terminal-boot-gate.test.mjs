@@ -48,7 +48,7 @@ run("G1 http: — 연결 한도(6개)와 «쓰지 않는 탭을 닫으면 저절
   const c = T.slowGateCopy("http:");
   assert.match(c.body, /6개/, "몇 개까지인지 말하지 않는다");
   assert.match(c.body, /탭/, "탭이 원인일 수 있다는 것을 말하지 않는다");
-  assert.match(c.body, /닫으면 저절로 이어/, "무엇을 하면 풀리는지 말하지 않는다");
+  assert.match(c.body, /닫으면 자동으로 연결됩니다/, "무엇을 하면 풀리는지 말하지 않는다");
   assert.ok(c.title && !/…$/.test(c.title), "제목이 비었거나 말줄임으로 끝난다");
 });
 run("G1 https: · 빈 값 — 연결 한도를 말하지 않고(HTTP/2 는 그 한도가 없다) 서버 응답을 기다린다고 말한다", () => {

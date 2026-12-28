@@ -6,7 +6,7 @@
 //  두 길(서버 칸 · 꼬리 조회)이 **같은 식**을 쓰게 여기 한 벌만 둔다. 잎 모듈인 이유는 past-sess 와 같다(시험할 데).
 
 /** 사람이 친 말이 아니라 하네스가 끼워 넣은 글인가 — 앞머리로 가른다. */
-export const INJECTED_RE = /^\s*(<command-name|<local-command-|<command-message|<command-args|<bash-|<task-notification|<system-reminder|<agent-message|<teammate-message|<channel-message|<user-prompt-submit-hook|\[Request interrupted|Caveat:|This session is being continued|Another Claude session sent a message|Permission granted for:|Your claude\.ai usage limit|\[라이블리 자동 확인\])/;
+export const INJECTED_RE = /^\s*(<command-name|<local-command-|<command-message|<command-args|<bash-|<task-notification|<system-reminder|<agent-message|<teammate-message|<channel-message|<cross-session-message|<user-prompt-submit-hook|\[Request interrupted|Caveat:|This session is being continued|Another Claude session sent a message|Permission granted for:|Your claude\.ai usage limit|\[라이블리 자동 확인\])/;
 
 export function isInjectedPrompt(t: string | null | undefined): boolean {
   return INJECTED_RE.test(String(t || ''));

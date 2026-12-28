@@ -30,11 +30,14 @@ const kinds = new Set();
 for (const [, s] of ALL) {
   for (const m of s.matchAll(/'data-ctx':\s*'([a-z-]+)'/g)) kinds.add(m[1]);
   for (const m of s.matchAll(/dataset\.ctx\s*=\s*'([a-z-]+)'/g)) kinds.add(m[1]);
-  for (const m of s.matchAll(/'data-ctx':\s*isFolder \? '([a-z-]+)' : '([a-z-]+)'/g)) { kinds.add(m[1]); kinds.add(m[2]); }
+  for (const m of s.matchAll(/'data-ctx':\s*(?:own \? null : )?isFolder \? '([a-z-]+)' : '([a-z-]+)'/g)) { kinds.add(m[1]); kinds.add(m[2]); }
 }
 ok(kinds.size >= 12, `E1a 표 종류 ${kinds.size}종(세션·프로젝트·앱·알림·위키·보드…)`);
 const registered = new Set();
-for (const [, s] of ALL) for (const m of s.matchAll(/registerCtx\('([a-z-]+)'/g)) registered.add(m[1]);
+for (const [, s] of ALL) {
+  for (const m of s.matchAll(/registerCtx\('([a-z-]+)'/g)) registered.add(m[1]);
+  for (const m of s.matchAll(/for \(const kind of \[([^\]]+)\]\) registerCtx\(kind, /g)) for (const k of m[1].matchAll(/'([a-z-]+)'/g)) registered.add(k[1]);
+}
 for (const k of kinds) ok(registered.has(k), `E1b data-ctx="${k}" 를 받는 registerCtx 가 있다`);
 
 // E2. 여섯 화면 전부에 표가 달렸다.
@@ -44,7 +47,8 @@ ok(/'data-ctx-surface':\s*'inbox'/.test(src["web/v2/views.ts"]), "E2 확인할 �
 ok(/'data-ctx':\s*'noti'/.test(src["web/v2/notifications.ts"]), "E2 확인할 것 — 알림 행");
 ok(/'data-ctx':\s*'session'/.test(src["web/session-chat.ts"]) && /head\.dataset\.sid = t\.id/.test(src["web/session-chat.ts"]), "E2 AI 세션 — 머리줄(대상이 바뀌면 sid 도 바뀐다)");
 ok(/door\.dataset\.ctx = 'project'/.test(src["web/v2/panes.ts"]) && /bindCtxSurface\(wrap/.test(src["web/v2/panes.ts"]), "E2 프로젝트 — 문패 + 곁칸 표면");
-ok(/'data-ctx':\s*'project'/.test(src["web/v2/side.ts"]) === false && /row\.dataset\.ctx = 'project'/.test(src["web/v2/side.ts"]), "E2 사이드바 — 프로젝트 행(인라인 메뉴는 걷었다)");
+ok(/row\.dataset\.ctx = 'project'/.test(src["web/v2/side.ts"]), "E2 사이드바 — 프로젝트 행(인라인 메뉴는 걷었다)");
+ok(/class: 'v2-pg-row'[^\n]*\.\.\.\(g\.id \? \{ 'data-ctx': 'project', 'data-pid': String\(g\.id\) \} : \{\}\)/.test(src["web/v2/side.ts"]), "E2 사이드바 홈 — 프로젝트 묶음 머리줄(#6565). 「프로젝트 없음」 묶음에는 없다");
 ok(/'data-ctx':\s*'session'/.test(src["web/v2/side.ts"]) && /'data-ctx':\s*'inst'/.test(src["web/v2/side.ts"]), "E2 사이드바 — 세션 행 + 열린 앱 행");
 ok(/'data-ctx':\s*'wikicat'/.test(src["web/v2/side.ts"]), "E2 위키 — 사이드바 분류");
 ok(/'data-ctx':\s*'wikidoc'/.test(src["web/wiki-side.ts"]) && /'wikidoc'/.test(src["web/wiki-table.ts"]) && /'data-ctx':\s*'wikipage'/.test(src["web/wiki-doc.ts"]), "E2 위키 — 트리 행·표 행·문서 본문");
@@ -76,15 +80,25 @@ ok(/dockMenu\(e\.clientX, e\.clientY/.test(src["web/v2/rail.ts"]), "E5c 레일 �
 // E6. 셸 부팅·클래식 부팅 둘 다 배선을 건다(액자 안은 다른 문서다).
 ok(/mountCtxMenus\(document\.body, \{ longPress: true, menuKey: true \}\)/.test(src["web/v2/main.ts"]) && /mountCtxShell\(\{/.test(src["web/v2/main.ts"]), "E6a 셸 부팅");
 ok(/mountClassicCtx\(\);/.test(src["web/main.ts"]) && /mountCtxMenus\(document\.body/.test(src["web/classic-ctx.ts"]), "E6b 클래식 부팅");
-ok(/'lively:open-route'/.test(src["web/v2/main.ts"]) && /'lively:open-route'/.test(src["web/v2/ctx-registry.ts"]), "E6c 액자 → 셸 「새 탭에서 열기」 통로");
+ok(/'lively:open-route'/.test(src["web/v2/main.ts"]) && /'lively:open-route'/.test(src["web/v2/ctx-registry.ts"]), "E6c 액자 → 셸 화면 옮기기 통로");
 
 // E7. 스타일 — 새 시트가 index.html 에 걸렸고, #v2-root 밖(body)에 뜨는 아이콘의 획 규칙이 있다(#2016 §8 함정).
 const HTML = read("public/index.html");
 ok(HTML.includes('styles/49-v2-ctx.css'), "E7a 49-v2-ctx.css 링크");
 ok(/\.pn-ctx-svg \{[^}]*fill: none;[^}]*stroke: currentColor/.test(read("public/styles/49-v2-ctx.css")), "E7b body 밑 아이콘 획 규칙");
 
-// E8. 공통 행의 중복 제거 — 세션 행은 링크이기도 해서 「새 탭에서 열기」가 두 번 서지 않게 이름으로 거른다.
-ok(/const seen = new Set<string>\(\);/.test(R) && /const fresh = add\.filter\(\(r\) => r\.sep \|\| !seen\.has\(r\.label\)\)/.test(R) && /if \(item\) put\(item\.rows\);\s*if \(surface\) put\(surface\.rows\);/.test(R), "E8 세 겹(항목·표면·공통) 이름 중복 제거 — 앞 겹이 이긴다");
+// E8. 메뉴는 누른 대상 하나의 것만(#6565) — 항목을 찾았으면 표면 · 빈 자리 행을 잇지 않는다. 실제 동작은 ctx-target-only-runtime.test.mjs 가 잰다.
+ok(/const seen = new Set<string>\(\);/.test(R) && /const fresh = add\.filter\(\(r\) => r\.sep \|\| !seen\.has\(r\.label\)\)/.test(R)
+  && /put\(item\.rows\);\s*return done\(item\.title, item\.sub\);\s*\}\s*const auto = autoItem\(target, ev\.root\);/.test(R) && /if \(surface\) put\(surface\.rows\);\s*put\(common\('blank'\)\);/.test(R), "E8 항목의 행을 냈으면 거기서 끝난다 — 표면 · 빈 자리 행은 항목이 없을 때만");
+//  줄에 [⋯] 가 있는 클래식 표는 그것을 대신 누른다 — 우클릭과 [⋯] 가 두 벌이 되지 않게.
+ok(/for \(const kind of \['pboard', 'ptask'\]\) registerCtx\(kind, \(hit\) => \(\{ rows: \[\], more: hit\.el\.querySelector<HTMLElement>\(':scope > \.pjv-trow \.pjv-trow-more'\) \}\)\);/.test(src["web/classic-ctx.ts"]), "E8c 보드의 프로젝트 · 태스크 줄 — 우클릭은 [⋯] 와 같은 메뉴");
+const SR = src["web/v2/side.ts"].slice(src["web/v2/side.ts"].indexOf("export function sessionCtxRows("), src["web/v2/side.ts"].indexOf("export function projectCtxRows("));
+ok(/const key = 'sess:' \+ s\.id;/.test(SR) && /isInstancePinned\(key\)/.test(SR) && /toggleInstancePin\(key\)/.test(SR) && !/togglePin\(/.test(SR), "E8d 세션의 「맨 위에 고정」 은 사이드바 목록이 읽는 열쇠(sess:)에 적는다");
+//  브라우저 기본 창(prompt · confirm)은 메뉴가 부르는 자리에 없다 — 우리 창만 쓴다.
+for (const f of ["web/v2/ctx-shell.ts", "web/v2/ctx-menu.ts", "web/v2/side.ts", "web/classic-ctx.ts", "web/wiki-doc-menu.ts", "web/wiki-data.ts", "web/wiki-doc.ts", "web/wiki-category.ts", "web/wiki-table.ts"]) {
+  const run = src[f].split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
+  ok(!/window\.(prompt|confirm)\(|(?<![\w.])(?:confirm|prompt)\(/.test(run), `E8e ${f} — 브라우저 기본 창을 안 쓴다`);
+}
 ok(/const sidFromId = id\.startsWith\('sess:'\) \? id\.slice\(5\) : '';/.test(src["web/v2/ctx-shell.ts"]), "E8b 열린 앱 행 — 'sess:' id 로 세션 메뉴를 붙인다(route 는 홈 목록만 채운다)");
 
 // E9. 엔진 — 구분선 정리(앞·뒤·연속) 규칙이 tidyRows 에 있다.
@@ -142,13 +156,13 @@ ok(/const dset = \(n: Element\): DOMStringMap \| undefined =>/.test(R), "E11c da
 // E12. 제공자가 던져도 네이티브로 떨어지지 않는다 — 던지면 preventDefault 가 안 돌아 브라우저 메뉴가 뜬다.
 ok(/try \{ item = norm\(p\(hit, ev\)\); \} catch \(_\) \{ item = null; \}/.test(R), "E12a 항목 제공자 예외 격리");
 ok(/try \{ got = collectCtx\(t, eventOf\(e, t, root, e\.clientX, e\.clientY\)\); \} catch \(_\) \{ got = null; \}/.test(R), "E12b 수집 전체 예외 격리");
-ok(/try \{ showCtxMenu\(e\.clientX, e\.clientY, got\.rows, \{ title: got\.title, sub: got\.sub \}\); \} catch/.test(R), "E12c 띄우기 예외 격리(이미 preventDefault 한 뒤)");
+ok(/try \{ present\(got, e\.clientX, e\.clientY\); \} catch/.test(R), "E12c 띄우기 예외 격리(이미 preventDefault 한 뒤)");
 
 
 // E13. 뿌리는 body — 런치패드·[나] 창·통합검색·팝오버·모달이 전부 #v2-root 밖(body)에 붙는다.
 //  #v2-root 에 걸면 그 위에서 우클릭이 네이티브로 떨어진다(원준님 실측 2026-09-12).
 ok(/document\.body\.dataset\.ctxSurface = 'shell';\s*mountCtxMenus\(document\.body, \{ longPress: true, menuKey: true \}\)/.test(src["web/v2/main.ts"]), "E13a 셸 배선은 document.body 에 건다");
-ok(/const FRAME_SEL = 'iframe, webview';/.test(R) && /const OWN_MENU_SEL = '\.pn-ctx, \.tctx';/.test(R), "E13b 우리 메뉴는 프레임 가드가 아니라 제 가드로 가른다");
+ok(/const FRAME_SEL = 'iframe, webview';/.test(R) && /const OWN_MENU_SEL = '\.pn-ctx, \.pn-ctx-scrim, \.tctx';/.test(R), "E13b 우리 메뉴는 프레임 가드가 아니라 제 가드로 가른다");
 ok(/if \(t\.closest\(OWN_MENU_SEL\)\) \{ e\.preventDefault\(\); return; \}/.test(R), "E13c 메뉴 위 우클릭은 네이티브도 안 띄운다");
 
 console.log(`\n${pass} passed`);

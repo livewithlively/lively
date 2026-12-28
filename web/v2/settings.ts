@@ -6,10 +6,11 @@
 //   (admin-shell sectionHidden)도 그쪽 것을 부른다. 여기 있는 것은 자리와 이름, 그리고 찾기뿐이다. 클래식 화면은 종전 관리 화면을 쓴다.
 //  정보구조와 옛 주소 풀이는 lib/settings-map.ts(순수)에 있다.
 import { el, errorNote, hasScope, state, sv, toast } from '../core.js';
-import { overlay, skeleton } from '../ui-primitives.js';
+import { openMemberModal } from '../admin-members.js';
+import { skeleton } from '../ui-primitives.js';
 import { SECTION_EXIT, SECTION_REMAP, V2_MOVED, sectionHidden } from '../admin-shell.js';
 import { loadAdmin, rerenderPanel } from '../admin-rerender.js';
-import { segTabs } from '../admin-widgets.js';
+import { mayLeave, pageHead, saveBar, tabs } from '../settings-ui.js';
 import {
   SETTINGS_GROUPS, resolveSettings, searchSettings, visibleSettings,
   type SettingsHit, type SettingsMenu, type SettingsMenuKey, type SettingsPart, type SettingsTarget,
@@ -18,7 +19,7 @@ import { SETTINGS_ICONS } from './settings-icons.js';
 import { autoPane } from './me-auto.js';
 import { openMeModal } from './me-modal.js';
 import { selfUpdateField } from './self-update-field.js';
-import { peopleSection } from './ws-people.js';
+import { inviteSection } from './ws-people.js';
 import { currentWsRow, workspaceLinksSec, workspaceProfileSec, workspaceTransferSec, type WsRowLike } from './ws-settings.js';
 import { listWorkspaces } from './switcher.js';
 
@@ -35,7 +36,7 @@ const CLOSE = ['M6 6l12 12', 'M18 6 6 18'];
 /** 구성원이 늘었다(admin-shell memberAddSection). 열려 있는 명부를 다시 그린다. */
 const MEMBERS_CHANGED = 'lively:members-changed';
 /** 이 창보다 뒤에 붙어 위에 떠 있는 창. 있으면 Esc 는 그쪽 것이다. */
-const ABOVE = '.ov-back, .v2me-back, .v2mem-back, .v2wss-back, .v2-omni, .pn-ctx, [aria-modal="true"]';
+const ABOVE = '.st-back, .st-pop, .ov-back, .v2me-back, .v2mem-back, .v2wss-back, .v2-omni, .pn-ctx, [aria-modal="true"]';
 
 interface Open { root: HTMLElement; go: (menu: SettingsMenuKey | null, part?: string, add?: boolean) => void; close: () => void }
 let open: Open | null = null;
@@ -63,7 +64,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   const root = el('div', { class: 'v2fs', role: 'dialog', 'aria-modal': 'true', 'aria-label': '전체 설정' },
     el('aside', { class: 'v2fs-side' }, top, nav),
     main,
-    el('button', { class: 'v2fs-x', type: 'button', 'aria-label': '닫기', title: '닫기 (Esc)', onclick: () => close() }, ic(CLOSE))) as HTMLElement;
+    el('button', { class: 'v2fs-x', type: 'button', 'aria-label': '닫기', title: '닫기 (Esc)', onclick: () => leave() }, ic(CLOSE))) as HTMLElement;
 
   let data: any = null;
   let menus: SettingsMenu[] = [];
@@ -74,6 +75,8 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   const btns = new Map<SettingsMenuKey, HTMLElement>();
 
   // ── 닫기 ──
+  /** 사람이 닫는다. 저장하지 않은 것이 있으면 한 번 묻는다. */
+  const leave = (): void => mayLeave(main, close);
   const close = (): void => {
     if (!open || open.root !== root) return;
     open = null;
@@ -91,7 +94,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
     //  적던 칸에서 누른 Esc 는 그 칸에서 나오는 것까지다. 한 번에 창까지 닫으면 적던 글을 잃는다.
     const a = document.activeElement as HTMLElement | null;
     if (a && root.contains(a) && a.matches('input:not([type="checkbox"],[type="radio"]), textarea, select, [contenteditable="true"]')) { a.blur(); return; }
-    close();
+    leave();
   };
   const onMembers = (): void => { if (cur === 'members' && membersHost?.isConnected) rerenderPanel(membersHost, 'members-list', state.admin.data); };
 
@@ -100,7 +103,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   const drawTop = (): void => {
     if (!finding) {
       top.replaceChildren(
-        el('button', { class: 'v2fs-back', type: 'button', title: '닫기 (Esc)', onclick: () => close() }, ic(BACK), el('span', { text: '전체 설정' })),
+        el('button', { class: 'v2fs-back', type: 'button', title: '닫기 (Esc)', onclick: () => leave() }, ic(BACK), el('span', { text: '전체 설정' })),
         el('button', { class: 'v2fs-fb', type: 'button', 'aria-label': '설정 찾기', title: '설정 찾기', onclick: () => find(true) }, ic(FIND)));
       return;
     }
@@ -130,42 +133,39 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
     });
     const row = (h: SettingsHit): HTMLElement => el('button', { class: 'v2fs-hit', type: 'button', onclick: () => pick(h.target) },
       el('b', { text: h.label }), el('span', { text: h.where })) as HTMLElement;
-    hits.replaceChildren(head('찾은 설정 ' + found.length + '개', ''),
+    hits.replaceChildren(pageHead('찾은 설정 ' + found.length + '개'),
       found.length ? el('div', { class: 'v2fs-hitlist' }, ...found.map(row)) : el('p', { class: 'admin-hint', text: '맞는 설정이 없습니다. 다른 낱말로 찾아 보세요.' }));
     main.scrollTop = 0;
   };
   const pick = (t: SettingsTarget): void => {
     if (t.kind === 'me') { openMeModal({ tab: t.tab }); return; }
-    find(false);
-    if (t.kind === 'route') { close(); location.hash = t.href; return; }
-    go(t.menu, t.part);
+    mayLeave(main, () => {
+      find(false);
+      if (t.kind === 'route') { close(); location.hash = t.href; return; }
+      go(t.menu, t.part);
+    });
   };
 
   // ── 화면 ──
-  const head = (title: string, hint: string): HTMLElement => el('header', { class: 'v2fs-h' }, el('h2', { text: title }), hint ? el('p', { text: hint }) : null) as HTMLElement;
   const current = (): Promise<WsRowLike> => (wsRow ??= listWorkspaces().then((rows) => currentWsRow(rows as unknown as WsRowLike[])));
   //  패널이 아니라 여기서 직접 놓는 칸. 부품은 각자의 주인(ws-settings · ws-people · me-auto)이 갖고 있다.
   const own: Record<string, (host: HTMLElement) => void> = {
     '@name': (h) => { h.replaceChildren(skeleton('워크스페이스를 불러오는 중')); void current().then((w) => h.replaceChildren(workspaceProfileSec(w).node)); },
-    '@update': (h) => { h.replaceChildren(el('div', { class: 'card' }, selfUpdateField())); },
+    '@update': (h) => { h.replaceChildren(selfUpdateField()); },
     '@transfer': (h) => { const s = workspaceTransferSec(); if (s) h.replaceChildren(s); else h.remove(); },
     '@links': (h) => { void current().then((w) => { const s = workspaceLinksSec(w); if (s) h.replaceChildren(s); else h.remove(); }); },
     '@inject': (h) => {
-      const p = autoPane({ close, pane: (title, hint, ...kids) => el('div', { class: 'v2me-pane' }, head(title, hint), ...kids) as HTMLElement });
+      const p = autoPane({ close, pane: (title, hint, ...kids) => el('div', { class: 'v2me-pane' }, pageHead(title, hint ? { help: hint } : null), ...kids) as HTMLElement });
       h.replaceChildren(p.node); p.init();
     },
     //  셀프호스트의 기본 워크스페이스는 계정을 만드는 것이 곧 초대라 명부의 [구성원 추가]가 그 일을 한다.
-    '@invite': (h) => { void current().then((w) => { if (w.is_primary || w.slug === 'primary') h.remove(); else h.replaceChildren(el('div', { class: 'card' }, peopleSection(w.slug))); }); },
+    '@invite': (h) => { void current().then((w) => { if (w.is_primary || w.slug === 'primary') h.remove(); else void inviteSection(h, w.slug); }); },
   };
   const draw = (host: HTMLElement, p: SettingsPart): void => {
     if (p.key === 'members-list') membersHost = host;
     if (own[p.key]) own[p.key](host); else rerenderPanel(host, p.key, state.admin.data);
   };
-  const addMember = (): void => {
-    const host = el('div', { class: 'admin-body v2fs-one' });
-    overlay('구성원 추가', host);
-    rerenderPanel(host, 'member-add', state.admin.data);
-  };
+  const addMember = (): void => openMemberModal(null, state.admin.data, membersHost);
 
   const go = (menu: SettingsMenuKey | null, part?: string, add?: boolean): void => {
     if (!data) { wanted = { menu, part, add }; return; }
@@ -178,17 +178,19 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
   const paint = (m: SettingsMenu, part?: string): void => {
     cur = m.key; membersHost = null;
     btns.forEach((b, k) => { b.classList.toggle('on', k === m.key); b.setAttribute('aria-current', k === m.key ? 'page' : 'false'); });
-    const one = m.parts.length === 1;
-    const body = el('div', { class: 'v2fs-in admin-body ' + (m.layout === 'stack' ? 'v2fs-stack' : one ? 'v2fs-one' : 'v2fs-tabs') }) as HTMLElement;
-    if (m.key !== 'inject') body.append(head(m.label, m.hint));
+    const body = el('div', { class: 'v2fs-in st-surface admin-body' + (m.key === 'audit' ? ' v2fs-wide' : '') }) as HTMLElement;
+    if (m.key !== 'inject') body.append(pageHead(m.label, { help: m.hint || null, note: m.group === 'space' && !data.canEdit ? '관리자만 바꿀 수 있음' : '' }));
     if (m.layout === 'stack') {
       for (const p of m.parts) { const h = el('section', { class: 'v2fs-part', 'data-part': p.key }) as HTMLElement; body.append(h); }
     } else {
       const id = 'settings.' + m.key;
       state.admin.tab = state.admin.tab || {};
       if (part) state.admin.tab[id] = part;
-      body.append(segTabs(id, m.parts.map((p) => ({ key: p.key, label: p.label, render: (h: HTMLElement) => draw(h, p) }))));
+      const cur = state.admin.tab[id];
+      const list = tabs(m.parts.map((p) => ({ key: p.key, label: p.label, render: (h: HTMLElement) => draw(h, p) })), cur, (k) => { state.admin.tab[id] = k; });
+      body.append(list);
     }
+    saveBar(body, body);
     main.replaceChildren(body, hits);
     main.scrollTop = 0;
     if (m.layout === 'stack') {
@@ -205,7 +207,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
       const items = menus.filter((m) => m.group === g.key);
       if (!items.length) return null;
       return el('section', { class: 'v2fs-g v2fs-g-' + g.key }, el('h3', { text: g.label, title: g.tip }), ...items.map((m) => {
-        const b = el('button', { class: 'v2fs-b', type: 'button', title: m.tip, onclick: () => { if (finding) find(false); go(m.key); } }, ic(SETTINGS_ICONS[m.key]), el('span', { text: m.label })) as HTMLElement;
+        const b = el('button', { class: 'v2fs-b', type: 'button', title: m.tip, onclick: () => mayLeave(main, () => { if (finding) find(false); go(m.key); }) }, ic(SETTINGS_ICONS[m.key]), el('span', { text: m.label })) as HTMLElement;
         btns.set(m.key, b);
         return b;
       }));

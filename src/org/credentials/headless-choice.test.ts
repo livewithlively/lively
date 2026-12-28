@@ -1,4 +1,4 @@
-// 자동 실행 업무의 AI 고르기 · 한도 읽기(#6657) — 순수 판정만. DB 배선은 _headless · headless-harness 가 부른다.
+// 사람 없이 도는 일의 AI 고르기 · 한도 읽기(#6657) — 순수 판정만. DB 배선은 _headless · headless-harness 가 부른다.
 //  걱정하는 두 방향: 계정을 바꿨는데도 지난 계정의 한도에 묶여 멈춰 있는 것 · 어림한 시각을 «그때 풀린다» 로 보이는 것.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -14,16 +14,21 @@ test("C1 고르지 않았으면 기본 AI 없음 · 넘어가기 켬", () => {
   for (const raw of [undefined, null, {}, [], "x", { default: "grok", fallback: "no" }]) assert.deepEqual(headlessPrefOf(raw), { default: null, fallback: true });
   assert.deepEqual(headlessPrefOf({ default: "codex", fallback: false, login_claude: "x" }), { default: "codex", fallback: false });
 });
-test("C2 화면이 보낸 값 — 준 칸만, 틀린 값은 통째로 거절", () => {
-  assert.deepEqual(headlessPrefPatch({ fallback: false }), { fallback: false });
-  assert.deepEqual(headlessPrefPatch({ default: "claude", login_claude: "2030" }), { default: "claude" });
-  for (const bad of [null, {}, { default: "grok" }, { default: null }, { fallback: "true" }, { default: "claude", fallback: 1 }]) assert.equal(headlessPrefPatch(bad), null);
+test("C2 화면이 보낸 값 — 한도 초과 시 다른 AI 를 쓸지만 받는다. 기본 AI 는 «내 계정» 의 차례로 정한다(#6830)", () => {
+  for (const v of [true, false]) assert.deepEqual(headlessPrefPatch({ fallback: v }), { fallback: v });
+  assert.deepEqual(headlessPrefPatch({ default: "codex", fallback: false, login_claude: "2030" }), { fallback: false }, "다른 칸은 싣지 않는다");
+  for (const bad of [null, {}, [], "x", { default: "claude" }, { fallback: "true" }, { fallback: null }, { fallback: 1 }]) assert.equal(headlessPrefPatch(bad), null);
 });
 test("C3 한도 — 풀리는 시각을 읽었으면 exact", () => {
   assert.deepEqual(limitOf(run(LIMIT), null, failedMs + H), { until: "2026-12-24T00:00:00.000Z", exact: true });
 });
 test("C4 ★ 시각을 못 읽은 한도는 exact 가 아니다(어림한 1시간을 풀리는 시각으로 보이지 않는다)", () => {
   assert.deepEqual(limitOf(run("You've hit your usage limit. Try again later."), null, failedMs + 1), { until: new Date(failedMs + H).toISOString(), exact: false });
+});
+test("C4b ★ Codex 는 풀리는 시각에 시간대를 적지 않는다 — 어느 컴퓨터의 글인지 알 때만 믿는다(#6830)", () => {
+  const text = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Dec 27th, 2026 5:26 AM.", finished_at = "2026-12-24T05:29:57Z", now = Date.parse("2026-12-24T05:35:00Z");
+  assert.deepEqual(limitOf({ status: "failed", text, finished_at, tz: "UTC" }, null, now), { until: "2026-12-27T05:26:00.000Z", exact: true });
+  assert.equal(limitOf({ status: "failed", text, finished_at }, null, now)?.exact, false);
 });
 test("C5 ★ 실패 뒤에 계정을 바꿨으면 한도가 아니다 · 그 전에 바꾼 것은 상관없다", () => {
   assert.equal(limitOf(run(LIMIT), failedMs + 1, failedMs + H), null);

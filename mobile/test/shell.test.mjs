@@ -1,6 +1,6 @@
 // 셸(src/shell/main.mjs)을 실제로 묶어(esbuild) 가짜 웹뷰에서 돌린다 — Capacitor 플러그인은 기록하는 가짜로 갈아 끼운다.
 //  판정 함수의 표(pages.test)가 아니라 **배선**을 본다: 어느 문서에서 무엇을 부르고 어디로 가는가.
-import { test } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
@@ -28,9 +28,13 @@ export const Preferences = {
   remove: async ({ key }) => { delete F.store[key]; },
 };`;
 
+//  시험마다 하는 일은 시계를 기다리는 것뿐이고 문서도 저마다 따로다 — 모아서 맨 끝에서 함께 돌린다(한 줄로 세우면 32초가 든다).
+const cases = [];
+const test = (name, fn) => cases.push([name, fn]);
+
 let bundled = null;
-async function shellSource() {
-  if (bundled) return bundled;
+const shellSource = () => (bundled ||= bundle());
+async function bundle() {
   const out = await build({
     entryPoints: [fileURLToPath(new URL("../src/shell/main.mjs", import.meta.url))],   // .pathname 은 윈도우에서 /C:/… 가 되어 못 찾는다
     bundle: true, format: "iife", platform: "browser", write: false, logLevel: "silent",
@@ -43,18 +47,20 @@ async function shellSource() {
       },
     }],
   });
-  bundled = out.outputFiles[0].text;
-  return bundled;
+  return out.outputFiles[0].text;
 }
 
 /** 가짜 문서 하나에서 셸을 돌린다. */
-async function runShell({ href, native = true, platform = "ios", store = {}, answers = {}, meta = false, local = null }) {
+async function runShell({ href, native = true, platform = "ios", store = {}, answers = {}, meta = false, local = null, page = null, fast = 1, online = true, bar = false }) {
   const u = new URL(href);
   const nav = [];
   const forms = [];
   const els = {
     status: { textContent: "" },
     login: { disabled: false, handlers: [], addEventListener(ev, cb) { this.handlers.push(cb); } },
+    retry: { handlers: [], addEventListener(ev, cb) { this.handlers.push(cb); } },
+    ...(/^(capacitor|https):\/\/localhost/.test(href) ? { opening: {} } : {}),   // 앱 자체 화면에만 있다
+    ...(page || {}),                                          // 워크스페이스 문서의 #app · #gate
   };
   const fake = { calls: [], listeners: {}, store: { ...store }, answers, native, platform };
   const docListeners = {};
@@ -67,13 +73,24 @@ async function runShell({ href, native = true, platform = "ios", store = {}, ans
     addEventListener(ev, cb) { (docListeners[ev] ||= []).push(cb); },
     createElement: (tag) => ({ tag, style: {}, children: [], appendChild(c) { this.children.push(c); }, submit() { forms.push(this); } }),
     body: { appendChild() {} },
-    documentElement: { appendChild() {} },
+    documentElement: { dataset: {}, appendChild() {} },
   };
   const location = { href, search: u.search, assign: (x) => nav.push(["assign", x]), replace: (x) => nav.push(["replace", x]) };
-  const window = { WEBVIEW_SERVER_URL: platform === "android" ? "https://localhost" : "capacitor://localhost" };
+  const winListeners = {};
+  const window = {
+    WEBVIEW_SERVER_URL: platform === "android" ? "https://localhost" : "capacitor://localhost",
+    addEventListener(ev, cb) { (winListeners[ev] ||= []).push(cb); },
+    ...(bar ? { webkit: { messageHandlers: { livelyPhoneChrome: {} } } } : {}),
+  };
+  const navigator = { userAgent: "Mozilla/5.0 (iPhone) LivelyMobile/1.0.0", onLine: online };
+  //  fast 배로 빨리 가는 시계 — 12초 · 10초 한도를 실제로 기다리지 않고 본다. 남은 타이머가 시험 프로세스를 붙들지 않게 unref 한다.
+  const born = Date.now();
+  const now = () => born + (Date.now() - born) * fast;
+  class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(now()); } static now() { return now(); } }
+  const later = (cb, ms = 0) => { const h = setTimeout(cb, ms / fast); h.unref?.(); return h; };
   const ctx = vm.createContext({
-    window, document, location, navigator: { userAgent: "Mozilla/5.0 (iPhone) LivelyMobile/1.0.0" }, history: { back() {} },
-    globalThis: null, crypto: globalThis.crypto, TextEncoder, URL, URLSearchParams, setTimeout, clearTimeout, btoa, console,
+    window, document, location, navigator, history: { back() {} }, Date: FakeDate, requestAnimationFrame: (cb) => later(cb, 16),
+    globalThis: null, crypto: globalThis.crypto, TextEncoder, URL, URLSearchParams, setTimeout: later, clearTimeout, btoa, console,
   });
   ctx.globalThis = ctx;
   ctx.__fake = fake;
@@ -86,7 +103,10 @@ async function runShell({ href, native = true, platform = "ios", store = {}, ans
   vm.runInContext(await shellSource(), ctx);
   await new Promise((r) => setTimeout(r, 450));               // 시작 화면의 «알림 먼저» 기다림(300ms)을 넘긴다
   const visibility = async (v) => { document.visibilityState = v; for (const cb of docListeners.visibilitychange || []) cb(); await new Promise((r) => setTimeout(r, 20)); };
-  return { fake, nav, forms, els, visibility, fire: async (name, payload) => { for (const cb of fake.listeners[name] || []) await cb(payload); await new Promise((r) => setTimeout(r, 20)); } };
+  const emit = async (ev, e = {}) => { for (const cb of winListeners[ev] || []) cb(e); await new Promise((r) => setTimeout(r, 20)); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const covered = () => !names(fake.calls).includes("LivelyLaunch.hide");
+  return { fake, nav, forms, els, visibility, emit, wait, covered, html: document.documentElement.dataset, navigator, fire: async (name, payload) => { for (const cb of fake.listeners[name] || []) await cb(payload); await new Promise((r) => setTimeout(r, 20)); } };
 }
 
 const names = (calls) => calls.map((c) => c[0]);
@@ -276,3 +296,163 @@ test("S10 계정 서버가 로그인 실패 화면을 주면 시작 화면으로
   const s = await runShell({ href: "https://app.lvly.io/app/v1/mobile-session", meta: true });
   assert.deepEqual(s.nav, [["replace", "capacitor://localhost/?login_failed=1"]]);
 });
+
+// ── 켤 때의 화면(#6916) — 로그인한 사람에게 로그인 화면이 보이지 않는다 ──
+//  덮개(네이티브)는 «걷어라» 만 듣는다. 여기서는 언제 그 말을 하나, 시작 화면이 무엇을 보이나를 본다.
+const LAST = { "lively.last": JSON.stringify({ slug: "lively-46e3", url: "https://lively-46e3.app.lvly.io/ui/" }) };
+const HOME = "https://lively-46e3.app.lvly.io/ui/";
+const booted = () => ({ app: { hidden: true }, gate: { hidden: true } });
+const BAR = { detail: { version: 1, headerVisible: true, terminal: false } };
+
+test("S18 로그인한 사람이 켰다 — 로고만 보인 채 워크스페이스로 가고, 덮개를 걷지 않는다", async () => {
+  const s = await runShell({ href: "capacitor://localhost/", store: LAST });
+  assert.deepEqual(s.nav, [["replace", HOME]]);
+  assert.equal(s.html.view, "opening");
+  assert.ok(s.covered(), "워크스페이스가 그려지기 전에 걷었다");
+});
+
+test("S19 로그인 전 · 로그아웃 뒤 — 로그인 화면을 세우고 덮개를 걷는다", async () => {
+  for (const href of ["capacitor://localhost/", "capacitor://localhost/?signed_out=1", "capacitor://localhost/?login_failed=1"]) {
+    const s = await runShell({ href, store: href.includes("?") ? LAST : {} });
+    assert.equal(s.html.view, "login", href);
+    assert.ok(!s.covered(), href);
+    assert.deepEqual(s.nav, [], href);
+  }
+});
+
+test("S20 워크스페이스를 열지 못하면 — 까닭을 말하고 덮개를 걷고, [다시 시도] 는 같은 곳으로 다시 간다", async () => {
+  const s = await runShell({ href: "capacitor://localhost/", store: LAST, fast: 40 });
+  assert.equal(s.html.view, "stuck");
+  assert.match(s.els.status.textContent, /열지 못했습니다\..*다시 시도하세요\.$/);
+  assert.ok(!s.covered());
+  s.els.retry.handlers[0]();
+  await s.wait(5);
+  assert.equal(s.html.view, "opening", "다시 여는 동안은 로고만");
+  await s.wait(20);
+  assert.deepEqual(s.nav, [["replace", HOME], ["replace", HOME]]);
+});
+
+test("S21 인터넷이 끊겨 있으면 — 12초를 기다리지 않고 바로 그렇게 말한다", async () => {
+  const s = await runShell({ href: "capacitor://localhost/", store: LAST, online: false });
+  assert.equal(s.html.view, "stuck");
+  assert.match(s.els.status.textContent, /^인터넷에 연결되어 있지 않습니다\./);
+  assert.ok(!s.covered());
+});
+
+test("S22 워크스페이스 — 화면이 드러나도 첫 화면을 다 그리고 상단 바가 설 때까지 기다렸다가 걷는다", async () => {
+  const page = booted();
+  const s = await runShell({ href: HOME, page, bar: true, answers: DENY });
+  assert.ok(s.covered(), "아직 부팅 중이다");
+  s.html.shell = "booting"; page.app.hidden = false;
+  await s.wait(150);
+  assert.ok(s.covered(), "껍데기만 섰다");
+  s.html.shell = "ready";
+  await s.wait(150);
+  assert.ok(s.covered(), "상단 바가 아직 없다");
+  await s.emit("lively:native-phone-ready", BAR);
+  await s.wait(150);
+  assert.ok(!s.covered());
+});
+
+test("S23 상단 바를 쓰지 않는 기기 — 첫 화면만 다 그리면 걷는다", async () => {
+  const page = booted();
+  const s = await runShell({ href: HOME, page, answers: DENY });
+  s.html.shell = "ready"; page.app.hidden = false;
+  await s.wait(150);
+  assert.ok(!s.covered());
+});
+
+test("S24 표시를 모르는 옛 웹 · 끝내 안 서는 상단 바 — 화면이 드러난 뒤 1.2초면 걷는다", async () => {
+  for (const shell of [undefined, "ready"]) {
+    const page = booted();
+    const s = await runShell({ href: HOME, page, bar: true, answers: DENY });
+    if (shell) s.html.shell = shell;
+    page.app.hidden = false;
+    await s.wait(600);
+    assert.ok(s.covered(), `${shell}: 너무 일찍 걷었다`);
+    await s.wait(1000);
+    assert.ok(!s.covered(), `${shell}: 걷지 않았다`);
+  }
+});
+
+test("S25 웹이 부팅에서 멈췄다 — 10초면 걷어 웹의 안내가 보이게 한다", async () => {
+  for (const [shell, hidden] of [[undefined, true], ["booting", false]]) {
+    const page = booted();
+    const s = await runShell({ href: HOME, page, bar: true, answers: DENY, fast: 10 });
+    s.html.shell = shell; page.app.hidden = hidden;           // 웹은 이 둘을 같은 순간에 바꾼다
+    assert.ok(s.covered(), "4.5초");
+    await s.wait(900);
+    assert.ok(!s.covered(), "13.5초");
+  }
+});
+
+test("S26 웹의 로그인 문 · 같은 주소로 온 서버 안내 — 곧바로 걷는다", async () => {
+  const gate = await runShell({ href: HOME, page: { app: { hidden: true }, gate: { hidden: false } }, bar: true, answers: DENY });
+  assert.ok(!gate.covered(), "로그인 문");
+  const notice = await runShell({ href: HOME, bar: true, answers: DENY });   // #app 이 없는 문서
+  assert.ok(!notice.covered(), "서버 안내");
+});
+
+test("S27 지나가는 주소 — 넘어가면 그대로, 1.5초 넘게 서 있으면 걷는다", async () => {
+  const s = await runShell({ href: "https://app.lvly.io/ws/x/enter" });
+  assert.ok(s.covered());
+  await s.wait(1300);
+  assert.ok(!s.covered());
+});
+
+test("S28 로그인에서 돌아오면 로고만 보이고, 서버에 닿지 못하면 로그인 화면으로 되돌린다", async () => {
+  const pending = () => ({ "lively.login": JSON.stringify({ verifier: "v".repeat(43), state: "s".repeat(24), at: Date.now() }) });
+  const back = { url: `lively://auth?code=${"c".repeat(43)}&state=${"s".repeat(24)}` };
+  const ok = await runShell({ href: "capacitor://localhost/?signed_out=1", store: pending() });
+  await ok.fire("App.appUrlOpen", back);
+  assert.equal(ok.forms.length, 1);
+  assert.equal(ok.html.view, "opening");
+  const lost = await runShell({ href: "capacitor://localhost/?signed_out=1", store: pending(), fast: 40 });
+  await lost.fire("App.appUrlOpen", back);
+  await lost.wait(300);
+  assert.equal(lost.html.view, "login");
+  assert.match(lost.els.status.textContent, /^로그인을 아직 마치지 못했습니다\./);
+});
+
+test("S29 로그인 주소가 앱을 깨웠다 — 폼을 보낸 뒤 지난번 워크스페이스로 새지 않는다", async () => {
+  const store = { ...LAST, "lively.login": JSON.stringify({ verifier: "v".repeat(43), state: "s".repeat(24), at: Date.now() }) };
+  const s = await runShell({ href: "capacitor://localhost/", store, fast: 40, answers: { "App.getLaunchUrl": () => ({ url: `lively://auth?code=${"c".repeat(43)}&state=${"s".repeat(24)}` }) } });
+  assert.equal(s.forms.length, 1);
+  assert.deepEqual(s.nav, []);
+});
+
+test("S30 알림을 눌러 켰다 — 그 화면으로 바로 가고, 못 열면 같은 곳으로 다시 시도한다", async () => {
+  const to = "https://app.lvly.io/ws/3f2b1a7c-0000-4000-8000-000000000000/enter?to=%23%2Fs%2Fbox-1";
+  const s = await runShell({ href: "capacitor://localhost/", store: LAST, online: false });
+  await s.fire("Push.pushNotificationActionPerformed", { notification: { data: { url: to } } });
+  assert.deepEqual(s.nav.at(-1), ["replace", to]);
+  await s.wait(400);
+  assert.equal(s.html.view, "stuck");
+  s.els.retry.handlers[0]();
+  await s.wait(20);
+  assert.deepEqual(s.nav.at(-1), ["replace", to]);
+});
+
+test("S31 안드로이드에는 덮개가 없다 — 시작 화면의 모습만 바꾼다", async () => {
+  const s = await runShell({ href: "https://localhost/", platform: "android" });
+  assert.equal(s.html.view, "login");
+  const w = await runShell({ href: HOME, platform: "android", page: { app: { hidden: false } }, answers: { "LivelyShell.pushSupport": () => ({ ready: false }) } });
+  assert.ok(names(w.fake.calls).includes("LivelyShell.pushSupport"), "배선: 워크스페이스 문서로 돌았다");
+  assert.ok(s.covered() && w.covered());
+});
+
+test("S32 뒤로 밀어 되살아난 시작 화면은 처음부터 다시 정한다", async () => {
+  const s = await runShell({ href: "capacitor://localhost/?signed_out=1" });
+  await s.emit("pageshow", { persisted: false });
+  assert.deepEqual(s.nav, []);
+  await s.emit("pageshow", { persisted: true });
+  assert.deepEqual(s.nav, [["replace", "capacitor://localhost/"]]);
+});
+
+test("S33 덮개를 모르는 옛 앱 — 걷는 부름이 실패해도 로그인 화면은 그대로 선다", async () => {
+  const s = await runShell({ href: "capacitor://localhost/?signed_out=1", answers: { "LivelyLaunch.hide": () => { throw new Error("not implemented"); } } });
+  assert.equal(s.html.view, "login");
+  assert.ok(!s.covered());
+});
+
+describe("셸", { concurrency: 8 }, () => { for (const [name, fn] of cases) it(name, fn); });

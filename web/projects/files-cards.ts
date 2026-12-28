@@ -3,6 +3,7 @@
 //  의존은 단방향: cards → {files-upload, files-icons, files-format}.
 import { TOKEN_KEY, api, apiUrl, el, toast } from '../core.js';
 import { overlayBox } from '../learn.js';
+import { confirmDialog } from '../ui-primitives.js';
 import { fmtFileDate, fmtFileDateFull, fmtSize } from './files-format.js';
 import { fileThumb } from './files-icons.js';
 import { authDownload, authUpload } from './files-upload.js';
@@ -50,9 +51,9 @@ async function openFileViewer(id, rel, name, reload, base, shareBase?) {
       // 편집·저장은 이 화면의 원래 장점 — 공용 렌더러의 옵션으로 남겨 홈 모달에도 같이 생겼다.
       save: async (text) => { await authUpload(url, new Blob([text])); },
       onSaved: () => { toast('저장했습니다'); if (reload) reload(); },
-      onError: (m) => toast(m, true),
+      onError: (m) => toast('저장하지 못했습니다. ' + m, true),
     });
-  } catch (e: any) { toast('파일을 열지 못했습니다 — ' + ((e && e.message) || e), true); return; }
+  } catch (e: any) { toast('파일을 열지 못했습니다. ' + ((e && e.message) || e), true); return; }
 
   const back = overlayBox(name, out.body);
   const box = back.querySelector('.ov-box');
@@ -60,7 +61,7 @@ async function openFileViewer(id, rel, name, reload, base, shareBase?) {
   box.append(el('div', { class: 'ov-actions' },
     ...out.tools,
     // ↗ 자료 보기 — 같은 파일을 자료 보기 화면(#/f, #4672 — 미리보기 · 정보 · 내려받기)으로 새 탭에 연다. 좌표를 모르면 버튼 없음(죽은 링크 금지).
-    shareRel ? el('a', { class: 'btn btn-ghost', href: fileLinkUrl('shared', shareRel), target: '_blank', rel: 'noopener', title: '자료 보기(새 탭) — 미리보기 · 정보 · 내려받기', text: '↗ 자료 보기' }) : null,
+    shareRel ? el('a', { class: 'btn btn-ghost', href: fileLinkUrl('shared', shareRel), target: '_blank', rel: 'noopener', title: '새 탭에서 자료 보기(미리보기, 정보, 내려받기)', text: '↗ 자료 보기' }) : null,
     shareRel ? el('button', { class: 'btn btn-ghost', type: 'button', text: '🔗 링크 복사', onclick: () => copyFileLink('shared', shareRel, 'file') }) : null,
     el('button', { class: 'btn btn-ghost', type: 'button', text: '다운로드', onclick: () => authDownload(url + '&download=1', name) }),
     el('button', { class: 'btn btn-ghost', type: 'button', text: '닫기', onclick: () => back.remove() })));
@@ -131,12 +132,12 @@ function fileIconBtn(glyph, title, onclick, danger?) {
   return el('button', { class: 'proj-file-iconbtn' + (danger ? ' danger' : ''), title, type: 'button', onclick }, glyph);
 }
 
-// 파일/폴더 이름 변경(같은 폴더 안).
+// 파일/폴더 이름 바꾸기(같은 폴더 안).
 function renameEntry(id, rel, name, isDir, reload, base) {
   const B = base || '/api/ui/projects/';
   const nameIn = el('input', { type: 'text', value: name, maxlength: '120' });
   const saveBtn = el('button', { class: 'btn btn-primary', text: '저장' });
-  const back = overlayBox('이름 변경',
+  const back = overlayBox('이름 바꾸기',
     el('div', { class: 'field' }, el('label', { class: 'field-label', text: '새 이름' }), nameIn),
     el('div', { class: 'ov-actions' }, saveBtn, el('button', { class: 'btn btn-ghost', text: '취소', onclick: () => back.remove() })));
   setTimeout(() => {
@@ -151,7 +152,7 @@ function renameEntry(id, rel, name, isDir, reload, base) {
     if (!nm || nm === name) { back.remove(); return; }
     saveBtn.disabled = true;
     try { await api(B + id + '/file/rename', { method: 'POST', body: JSON.stringify({ path: rel, name: nm }) }); back.remove(); toast('이름을 변경했습니다'); reload(); }
-    catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+    catch (e) { toast('이름을 바꾸지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
@@ -161,13 +162,16 @@ function renameEntry(id, rel, name, isDir, reload, base) {
 async function deleteEntry(id, rel, name, isDir, reload, base) {
   const B = base || '/api/ui/projects/';
   //  #3778 파일 휴지통 — 자료로 등록된 파일은 서버가 지우지 않고 보관한다(휴지통 ▸ 자료 탭). «되돌릴 수 없음» 은 이제 절반만 참이다.
-  if (!confirm((isDir ? '폴더' : '파일') + ' ‘' + name + '’을(를) 삭제할까요?' + (isDir ? '\n\n폴더 안 내용도 함께 삭제됩니다.' : '')
-    + '\n\n자료로 등록된 파일은 휴지통 ▸ 자료 탭에서 되살릴 수 있어요. 그 밖의 파일(압축·영상 등 자료가 아닌 것)과 빈 폴더는 되살릴 수 없어요.')) return;
+  if (!await confirmDialog({
+    title: '「' + name + '」 ' + (isDir ? '폴더를' : '파일을') + ' 삭제할까요?', danger: true, confirmText: '삭제',
+    message: isDir ? '폴더 안의 파일도 함께 삭제됩니다.' : undefined,
+    lines: ['자료로 등록된 파일은 휴지통의 [자료] 탭에서 되살릴 수 있습니다.', '압축 파일이나 영상처럼 자료로 등록되지 않은 파일과 빈 폴더는 되살릴 수 없습니다.'],
+  })) return;
   try {
     const r = await api(B + id + '/file?path=' + encodeURIComponent(rel), { method: 'DELETE' });
-    toast(Number(r && r.trashed) > 0 ? '휴지통으로 보냈어요 — 휴지통 ▸ 자료 탭에서 되살릴 수 있어요' : '삭제했습니다'); reload();
+    toast(Number(r && r.trashed) > 0 ? '휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다' : '삭제했습니다'); reload();
   }
-  catch (e) { toast('실패 — ' + e.message, true); }
+  catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
 }
 
 export { deleteEntry, openFileViewer, projFileCardEl, projFileRowEl, projUpCardEl, renameEntry };

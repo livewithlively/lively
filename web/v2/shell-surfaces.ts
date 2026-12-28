@@ -56,7 +56,7 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
   learn: { kind: "app", appId: "learn", note: "사용 가이드(#4179). 클래식 액자에서 셸이 직접 그리는 화면으로 옮겼다. 첫 화면 #/learn · 문서 #/learn/docs/<문서> · 절 ?h=<절>. project=global·single 빌트인. 코드는 apps/builtin/learn." },
   builder: { kind: "app", appId: "builder", note: "앱빌더(#4632). 내가 만든 앱 · 만들던 앱 · 새 앱 — 앱 만들기 여섯 단계(apps/builtin/builder/ui/studio.ts)가 이 안에 선다. project=global·single 빌트인. 딥링크 #/builder · #/builder/new · #/builder/s/<세션> · #/builder/app/<앱> 이 정본. 앱빌더 프로젝트(#/p/<id>)로 가는 길도 여기로 온다." },
   inbox: { kind: "os", why: "받은 알림 이력(#1891 → #4180 → #6578) — 홈 머리줄의 종(notify-bell.ts)이 여는 페이지이고 종의 [전체 보기] 다. 앱이 아니다: 종 · 안 읽은 수 · 배너와 한 벌인 셸의 알림 자리라, 끄거나 지우거나 프로젝트에 붙이거나 레일 · 런치패드에 세울 일이 없다(그래서 #6578 에 기본 앱 패키지를 빼고 시더가 회수한다). 재료는 앱이 아니라 알림 표(me_notifications) — 주소 #/inbox 는 그대로다." },
-  liv: { kind: "todo", plan: "리브 — 대화하는 화면이라 가장 앱다운 축에 든다. session subject 를 갖는 builtin 후보." },
+  liv: { kind: "todo", plan: "리브와 대화하는 화면이라 가장 앱다운 축에 든다. session subject 를 갖는 builtin 후보." },
   //  #5568(상민님 2026-11-16 «사이드바 하단 지난세션, 휴지통, 외부 앱 연결은 모두 앱 안에 넣고 사이드바에선 지워») — 셋을 앱으로 옮겼다. 종전엔 앱화 대상(todo)이었고 문은 사이드바 발치 도크였다.
   //   셋을 한 앱(보관함)으로 묶지 않았다 — 사람이 찾는 이름이 셋이고(지난 세션 · 휴지통 · 외부 앱 연결) 주소도 이미 셋이다. 화면은 apps/builtin/{archive,trash} · connect.ts.
   archive: { kind: "app", appId: "archive", note: "지난 세션(#1851 → #3778) — 멈춘 세션과 목록에서 치운 세션을 프로젝트로 묶어 보고 그대로 이어서 연다. project=global·single 빌트인. 딥링크 #/archive 가 정본이다." },

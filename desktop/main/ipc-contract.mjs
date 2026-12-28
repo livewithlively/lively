@@ -11,7 +11,7 @@ export const IPC = {
   // 렌더러 → 메인 (invoke, 응답 있음)
   GET_STATE: "lively:get-state",       // 창이 뜰 때 한 번 — { signin, appVersion }
   //  LOGIN_START   { mode:"cloud"|"gateway", url? } — 앱이 디바이스 코드 로그인을 직접 한다(device-login.mjs). 아무것도 안 깐다.
-  //                 cloud = [브라우저에서 로그인](계정 세션을 받는다) · gateway = [서버 주소로 연결](그 서버의 토큰을 받는다)
+  //                 cloud = [로그인하기](계정 세션을 받는다) · gateway = [회사 서버 주소로 연결](그 서버의 토큰을 받는다)
   //  LOGIN_CANCEL  기다리던 로그인을 멈춘다
   //  LOGIN_REOPEN  승인 주소를 브라우저로 다시 연다(주소는 메인이 기억한다 — 렌더러가 URL 을 넘기지 않는다)
   LOGIN_START: "lively:login-start",
@@ -23,7 +23,7 @@ export const IPC = {
   GATEWAY_ADVICE: "lively:gateway-advice",
 
   // 메인 → 렌더러 (send, 단방향)
-  SIGNIN: "lively:signin",             // 로그인 창의 화면 상태 — { screen:"start"|"server"|"wait", error, code, cloud, gw } (비밀 없음 — gw 는 브라우저가 넘긴 회사 서버 주소)
+  SIGNIN: "lively:signin",             // 로그인 창의 화면 상태 — { screen:"opening"|"start"|"server"|"wait", checking, error, failedAt, out, code, cloud, gw, own } (비밀 없음 — gw 는 브라우저가 넘긴 회사 서버 주소)
 };
 
 /**

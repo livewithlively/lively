@@ -1,17 +1,25 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-view="opening">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>Lively</title>
 <!--
-  앱 자체의 시작 화면 — 로그인 전과 로그아웃 뒤에만 보인다. 로그인한 사람은 켜자마자 지난번 워크스페이스로 간다.
+  앱 자체의 시작 화면. 글자 로고는 늘 있고, 나머지는 <html data-view> 로 가른다(#6916):
+    opening — 로고만. 켜면 늘 이 모습으로 선다. 로그인한 사람은 이대로 지난번 워크스페이스로 넘어간다(로그인 화면을 보지 않는다).
+    login   — 로그인 전과 로그아웃 뒤. 로고 아래에 소개 글이, 맨 아래에 단추가 나타난다.
+    stuck   — 워크스페이스를 열지 못했을 때. 다시 시도하거나 새로 로그인한다.
+  아이폰은 켜지는 동안 네이티브 덮개(LivelyLaunchCover.swift)가 이 화면까지 가린다. 로고의 크기와 바탕색, 점에서 원이 번지는 움직임이 덮개와 같다.
   이 화면은 글과 단추만 둔다. 무엇을 할지는 셸(lively-shell.js · 원본 mobile/src/shell/main.mjs)이 정한다 — 이 파일에 판단을 두지 않는다.
-  색은 브랜드 키트 v1(#4526): 민트 #16C79A(점·단추) · 잉크 #15233B(글자) · 슬레이트 #5A6B85.
+  색은 브랜드 키트 v1(#4526): 민트 #16C79A 는 로고의 점에만 쓴다 · 잉크 #15233B(글자 · 단추) · 슬레이트 #5A6B85. 어두운 바탕은 웹 화면과 같은 #111726, 민트는 #36E0A8.
+  로고 그림은 assets/launch-logo.svg 와 같다.
 -->
 <style>
-  :root { --ink: #15233B; --mint: #16C79A; --slate: #5A6B85; --line: #DCE6F5; }
+  :root { color-scheme: light dark; --bg: #FFFFFF; --ink: #15233B; --logo: #15233B; --mint: #16C79A; --key: #15233B; --on-key: #FFFFFF; --slate: #5A6B85; --line: #DCE6F5; --ring-1: .2; --ring-2: .1; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111726; --ink: #E8EDF6; --logo: #FFFFFF; --mint: #36E0A8; --key: #E8EDF6; --on-key: #0F1B2E; --slate: #9AA8BF; --line: #2A3448; --ring-1: .23; --ring-2: .11; }
+  }
   /* 한글은 한글 글꼴로 — 시스템 글꼴(-apple-system)이 한글을 다른 글꼴로 넘겨 주지 못하는 판이 있다(iOS 26.3 시뮬레이터 실측:
      -apple-system · system-ui 로 지정한 한글이 네모로 나오고, «Apple SD Gothic Neo» 로 지정하면 나온다 — 사파리에서도 같다).
      한글 범위에만 이 이름을 걸어 두면 영문은 그대로 시스템 글꼴이다(iOS 가 스스로 섞는 모양과 같다). 웹 화면은 Pretendard 를 먼저 둬서 이 일이 없다.
@@ -21,35 +29,63 @@
   @font-face { font-family: "Lively Hangul"; src: local("AppleSDGothicNeo-Bold"), local("Apple SD Gothic Neo Bold");
     font-weight: 700 900; unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7AF, U+D7B0-D7FF; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #FFFFFF; color: var(--ink);
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
     font-family: "Lively Hangul", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", Roboto, sans-serif;
     -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
-  main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    padding: calc(env(safe-area-inset-top) + 32px) 28px calc(env(safe-area-inset-bottom) + 32px); text-align: center; gap: 0; }
-  .mark { width: 104px; height: 104px; margin-bottom: 28px; }
-  h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.01em; margin: 0 0 10px; }
-  p.lead { font-size: 16px; line-height: 1.6; color: var(--slate); margin: 0 0 36px; max-width: 320px; word-break: keep-all; }
-  button { appearance: none; border: 0; border-radius: 14px; background: var(--mint); color: var(--ink);
-    font: inherit; font-size: 17px; font-weight: 700; padding: 16px 20px; width: 100%; max-width: 320px; }
+  /* 위아래로 나누고 로고를 그 경계에 건다 — 로고만 있을 때는 한가운데, 글과 단추가 있을 때는 조금 위다. 화면이 낮아 아래가 모자라면 위가 줄어 로고가 더 올라간다. */
+  main { height: 100%; display: flex; flex-direction: column; align-items: center; }
+  .top { flex: 0 1 38%; min-height: calc(env(safe-area-inset-top) + 44px); display: flex; align-items: flex-end; }
+  .logo { width: 168px; height: 46px; transform: translateY(50%); overflow: visible; }
+  .letters { fill: var(--logo); }
+  .dot circle { fill: var(--mint); }
+  .r1 { fill-opacity: var(--ring-1); }
+  .r2 { fill-opacity: var(--ring-2); }
+  /* 로고만 있는 모습 — 후광 두 겹이 점에서 번져 나가며 옅어지기를 되풀이한다. 가만히 선 로고가 그 움직임의 한 순간이다(LivelyLaunchCover.swift spread 와 같은 식).
+     --from · --to: 점의 크기(13.5)와 사라지는 크기(46)를 제 반지름으로 나눈 값. --past: 그 한 순간까지 이미 지난 몫. --glow: 번지기 시작할 때의 진하기. */
+  html[data-view="opening"] .r1, html[data-view="opening"] .r2 { --ripple: 2.2s; transform-origin: 50px 50px; animation: spread var(--ripple) cubic-bezier(.3333, .6667, .6667, 1) calc(var(--past) * var(--ripple) * -1) infinite, fade var(--ripple) cubic-bezier(.3333, 1, .6667, 1) calc(var(--past) * var(--ripple) * -1) infinite; }
+  .r1 { --from: .5385; --to: 1.8349; --past: .1975; --glow: calc(var(--ring-1) * 1.935); }
+  .r2 { --from: .4116; --to: 1.4024; --past: .3627; --glow: calc(var(--ring-2) * 3.864); }
+  @keyframes spread { from { transform: scale(var(--from)); } to { transform: scale(var(--to)); } }
+  @keyframes fade { from { fill-opacity: var(--glow); } to { fill-opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { html[data-view="opening"] .r1, html[data-view="opening"] .r2 { animation: none; } }
+  #panel { flex: 1 0 auto; width: 100%; max-width: 440px; padding: 43px 24px calc(env(safe-area-inset-bottom) + 20px); display: flex; flex-direction: column; text-align: center; }
+  html[data-view="opening"] .top { flex-basis: 50%; }
+  html[data-view="opening"] #panel, html:not([data-view="opening"]) .wait { display: none; }
+  .wait { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }   /* 화면을 읽어 주는 기능만 읽는다 */
+  html:not([data-view="stuck"]) #retry, html[data-view="stuck"] .lead { display: none; }
+  .lead, #status { margin: 0 auto; max-width: 320px; font-size: 16px; line-height: 1.55; word-break: keep-all; text-wrap: balance; }
+  .lead { color: var(--slate); }
+  #status { min-height: 1.55em; }
+  .lead + #status { margin-top: 12px; }
+  html[data-view="login"] #status { font-size: 15px; }
+  .acts { margin-top: auto; padding-top: 24px; display: grid; gap: 10px; }
+  button { appearance: none; border: 0; border-radius: 16px; background: var(--key); color: var(--on-key);
+    font: inherit; font-size: 17px; font-weight: 700; min-height: 54px; padding: 14px 20px; width: 100%; }
   button:active { opacity: .85; }
   button:disabled { opacity: .55; }
-  #status { min-height: 1.6em; margin: 18px 0 0; font-size: 14px; line-height: 1.6; color: var(--ink); max-width: 320px; }
-  footer { margin-top: 40px; font-size: 12px; color: var(--slate); }
-  footer a { color: var(--slate); }
+  html[data-view="stuck"] #login { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+  footer { margin-top: 8px; font-size: 13px; }
+  footer a { display: inline-block; padding: 8px 12px; color: var(--slate); text-decoration: none; }
 </style>
 </head>
 <body>
 <main>
-  <svg class="mark" viewBox="17.2 17.2 65.6 65.6" role="img" aria-label="Lively">
-    <circle cx="50" cy="50" r="32.8" fill="#16C79A" fill-opacity="0.1"/>
-    <circle cx="50" cy="50" r="25.07" fill="#16C79A" fill-opacity="0.2"/>
-    <circle cx="50" cy="50" r="13.5" fill="#16C79A"/>
-  </svg>
-  <h1>Lively</h1>
-  <p class="lead">팀의 AI 작업을 휴대폰에서 이어서 봅니다. AI 가 확인을 기다리거나 일을 마치면 알림으로 알려 드립니다.</p>
-  <button id="login" type="button">라이블리에 로그인</button>
-  <p id="status" role="status" aria-live="polite"></p>
-  <footer><a href="https://lvly.io/privacy" data-external>개인정보 처리방침</a></footer>
+  <div class="top"><svg class="logo" id="opening" viewBox="50 -1656.9 7807.9 2124.9" role="img" aria-label="Lively">
+    <g class="letters"><path d="M110 0H1058V-278H450V-1448H110Z"/><path transform="translate(-41 0)" d="M1234 0H1572V-1086H1234ZM1404 -1216C1500 -1216 1580 -1288 1580 -1378C1580 -1468 1500 -1540 1404 -1540C1308 -1540 1230 -1468 1230 -1378C1230 -1288 1308 -1216 1404 -1216Z"/><path transform="translate(-81.9 0)" d="M2834 -1086H2478L2274 -332H2262L2056 -1086H1702L2074 0H2460Z"/><path transform="translate(-122.9 0)" d="M3435 20C3717 20 3903 -116 3943 -328H3629C3601 -264 3533 -224 3441 -224C3305 -224 3219 -314 3219 -454V-460H3947V-546C3947 -906 3727 -1100 3423 -1100C3097 -1100 2887 -874 2887 -538C2887 -192 3095 20 3435 20ZM3219 -658C3224 -771 3311 -856 3431 -856C3547 -856 3631 -774 3633 -658Z"/><path transform="translate(-163.8 0)" d="M4459 -1448H4121V0H4459Z"/><path transform="translate(-204.8 0)" d="M4871 408C5125 408 5249 284 5309 106L5721 -1086H5365L5159 -306H5147L4941 -1086H4589L4975 38L4963 72C4933 144 4891 150 4835 150C4795 150 4747 150 4703 146V402C4747 406 4807 408 4871 408Z"/></g>
+    <g class="dot" transform="translate(5602.1 -2052.9) scale(26.5185)">
+      <circle class="r2" cx="50" cy="50" r="32.8"/><circle class="r1" cx="50" cy="50" r="25.07"/><circle cx="50" cy="50" r="13.5"/>
+    </g>
+  </svg></div>
+  <p class="wait">라이블리를 여는 중입니다.</p>
+  <div id="panel">
+    <p class="lead">팀의 AI 작업을 휴대폰에서 이어서 봅니다. AI가 확인을 기다리거나 일을 마치면 알림으로 알려 드립니다.</p>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div class="acts">
+      <button id="retry" type="button">다시 시도</button>
+      <button id="login" type="button">라이블리에 로그인</button>
+    </div>
+    <footer><a href="https://lvly.io/privacy" data-external>개인정보 처리방침</a></footer>
+  </div>
 </main>
 <!-- 셸은 네이티브가 문서 시작 때 넣는다. 그 주입을 못 하는 웹뷰를 위해 여기서도 한 번 부른다(두 번 들면 셸이 스스로 한 번만 돈다). -->
 <script src="lively-shell.js"></script>

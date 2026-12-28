@@ -18,6 +18,7 @@ import { pjvStatusIconStd } from './status.js';
 import { refreshNodes } from '../v2/run-picker.js';   // #6023 «실행 컴퓨터» 칸 — 홈 입력창과 같은 목록 · 같은 규칙
 import { nodeOptions, prefOption, resolveNodeChoice, runPrefs, type RunNode, type RunWant } from '../v2/run-prefs.js';
 import { nodePickNeeded } from '../v2/node-pick.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 할 일(선택) — 프로젝트 안의 하위태스크 리스트 UI를 가볍게 옮긴 인메모리 트리 에디터(생성 전이라 API 없이 메모리에만 담고, '만들기' 때 한 번에 생성).
 //  클릭업식 결: 상태점(할 일 점선 링) + 이름, [＋하위]로 한 단계 중첩, ×로 삭제. ＋할 일 추가행은 Enter=추가·계속, Esc/빈칸=닫기.
@@ -80,7 +81,7 @@ function npTaskEditor() {
   const showSubInput = (task) => {
     const existing = task.subBox.querySelector('.np-subadd');
     if (existing) { existing.querySelector('textarea, input').focus(); return; }
-    const input = mkGrowInput('하위 태스크 이름 후 Enter (Esc 취소)');
+    const input = mkGrowInput(touchText('하위 태스크 이름', '하위 태스크 이름을 적고 Enter (취소는 Esc)'));
     const addRow = el('div', { class: 'np-trow np-trow-sub np-subadd' }, dot(), input);
     task.subBox.append(addRow);
     setTimeout(() => { input.focus(); growTa(input); }, 0);
@@ -117,14 +118,14 @@ function npTaskEditor() {
   // 상위 ＋할 일 추가행 — 트리거(＋ 할 일 추가) ↔ 입력 토글. Enter=추가·계속, Esc/빈 blur=닫기. (pjvProjAddRow 의 인메모리·이름전용판)
   //  Tab(#663) = 바로 위(마지막) 태스크의 '하위'로 들여쓰기(클릭업식), Shift+Tab = 해제. 들여쓴 채 Enter 연타로 하위 연속 추가.
   const trigger = el('button', { class: 'np-add-trigger', type: 'button' }, el('span', { class: 'pjv-addrow-plus', text: '＋' }), el('span', { text: '태스크 추가' }));
-  const addInput = mkGrowInput('태스크 이름 후 Enter (여러 개면 계속, Tab 하위로, Esc 닫기)');
+  const addInput = mkGrowInput(touchText('태스크 이름', '태스크 이름을 적고 Enter (Tab은 하위 태스크, Esc는 닫기)'));
   const addRow = el('div', { class: 'np-addrow' }, trigger);
   let indentTask: any = null; // Tab 들여쓰기 대상(바로 위 태스크). null=상위 태스크로 추가.
   const applyIndent = () => {
     addRow.style.paddingLeft = indentTask ? '22px' : '';
     addInput.placeholder = indentTask
-      ? ('“' + (indentTask.name || '위 태스크') + '” 의 하위 — 이름 입력 후 Enter (Shift+Tab 해제)')
-      : '태스크 이름 후 Enter (여러 개면 계속, Tab 하위로, Esc 닫기)';
+      ? ('“' + (indentTask.name || '위 태스크') + touchText('”의 하위 태스크 이름', '”의 하위 태스크. 이름을 적고 Enter (Shift+Tab으로 해제)'))
+      : touchText('태스크 이름', '태스크 이름을 적고 Enter (Tab은 하위 태스크, Esc는 닫기)');
     addInput.focus();
   };
   const collapse = () => { addRow.classList.remove('editing'); indentTask = null; addRow.style.paddingLeft = ''; addRow.replaceChildren(trigger); };
@@ -172,7 +173,7 @@ function npTaskEditor() {
 export function openProjectV2Form(reload, prefill?: any) {
   prefill = prefill || {};
   const nameIn = el('input', { type: 'text', class: 'np-name', value: prefill.name || '', placeholder: '프로젝트 이름 (예: 6월 데모데이 준비)', maxlength: '200' });
-  const descIn = el('textarea', { class: 'np-desc', placeholder: '이 프로젝트로 무엇을, 왜 하려는지 적어주세요.\n여기 적은 설명은 나중에 AI 세션이 맥락으로 씁니다 — 길게 써도 좋아요.', maxlength: '5000' });
+  const descIn = el('textarea', { class: 'np-desc', placeholder: '이 프로젝트로 무엇을, 왜 하려는지 적어 주세요.\nAI 세션이 이 설명을 읽고 일합니다. 길게 써도 됩니다.', maxlength: '5000' });
   if (prefill.description) descIn.value = prefill.description;
   const growDesc = () => { descIn.style.height = 'auto'; descIn.style.height = Math.min(Math.max(descIn.scrollHeight, 132), Math.round((window.innerHeight || 800) * 0.5)) + 'px'; };
   descIn.addEventListener('input', growDesc);
@@ -201,8 +202,8 @@ export function openProjectV2Form(reload, prefill?: any) {
   //  새 프로젝트 공개 방식(기본 초대제). 프로젝트 공개범위를 안 쓰는 워크스페이스(enforced=false)에서는 줄을 세우지 않는다
   //  (가려지는 것이 없는데 «나만 봐요» 를 고르게 하면 거짓 안심이다) — 그때는 값을 안 보내 서버 기본값을 따른다.
   const accessSel = el('select', { class: 'np-access-sel', 'aria-label': '공개 범위' },
-    el('option', { value: 'invite', text: '초대한 사람만 — 나와 아래 팀원만 봐요' }),
-    el('option', { value: 'open', text: '전체 공개 — 구성원 모두가 봐요(잠긴 리스트 안이면 그 리스트 대상만)' })) as HTMLSelectElement;
+    el('option', { value: 'invite', text: '초대한 사람만. 나와 아래 팀원만 볼 수 있습니다' }),
+    el('option', { value: 'open', text: '전체 공개. 구성원 모두가 볼 수 있습니다. 잠긴 리스트 안이면 그 리스트를 볼 수 있는 사람만 볼 수 있습니다' })) as HTMLSelectElement;
   const accessRow = el('div', { class: 'cf-row np-access-row', hidden: '' }, el('span', { class: 'cf-label', text: '공개 범위' }), accessSel) as HTMLElement;
   void loadAccessConfig().then((cfg) => { if (!cfg.enforced) return; accessSel.value = cfg.mode; accessRow.hidden = false; });
   // 태스크(선택) — 설명 바로 아래, 프로젝트 안 하위태스크 리스트를 옮긴 인메모리 트리 에디터. '만들기' 때 태스크(+하위)로 생성.
@@ -210,14 +211,14 @@ export function openProjectV2Form(reload, prefill?: any) {
   const saveBtn = el('button', { class: 'btn btn-primary', text: '만들기', 'data-tour': 'pd-create-btn' });   // #853 '프로젝트 체험' 투어 앵커
   // #758 만들고 바로 이 프로젝트에 내 AI 세션 열기 + 그 세션 실행 기본값 편집(기본값 = pjvBulkRunDefaultsModal 의 __new__ 전역 스코프).
   const runBtn = el('button', { class: 'btn btn-primary np-run', text: '만들고 AI세션 실행', title: '프로젝트를 만들고 바로 이 프로젝트에 내 AI 세션을 열어 새 탭으로 입장' });
-  const defaultsBtn = el('button', { class: 'btn btn-ghost np-run-cfg', type: 'button', text: '기본값', title: 'AI세션 실행 기본값 — 실행기·모델·자동승인·워크트리 등' });
+  const defaultsBtn = el('button', { class: 'btn btn-ghost np-run-cfg', type: 'button', text: '기본값', title: 'AI 세션 실행 기본값(AI, 모델, 자동 승인 등)' });
   defaultsBtn.onclick = () => pjvBulkRunDefaultsModal({ projectId: '__new__' });
   // #6023 실행 컴퓨터 — «만들고 AI세션 실행» 으로 여는 세션이 뜰 자리. 고를 컴퓨터가 중앙뿐이면 줄을 세우지 않고 node 도 안 싣는다(서버 종전 규칙).
   let runNodes: RunNode[] = [];
   const runWant = (): RunWant => ({ ai: pjvRunDefaults('__new__', []).harness || 'claude', central: null });   // 그 AI 를 바로 쓸 수 있는 자리를 고른다(#6237 · #6707)
   const nodeSel = el('select', { class: 'np-node-sel', 'aria-label': '실행 컴퓨터' }) as HTMLSelectElement;
   const nodeRow = el('div', { class: 'cf-row np-node-row', hidden: '' }, el('span', { class: 'cf-label', text: '실행 컴퓨터' }),
-    el('div', { class: 'np-node-box' }, nodeSel, el('div', { class: 'np-meta-cap', text: '«만들고 AI세션 실행» 으로 여는 세션이 이 컴퓨터에서 떠요. 기본값은 홈 입력창과 같아요.' }))) as HTMLElement;
+    el('div', { class: 'np-node-box' }, nodeSel, el('div', { class: 'np-meta-cap', text: '[만들고 AI세션 실행]을 누르면 세션이 이 컴퓨터에서 열립니다. 기본값은 홈 입력창과 같습니다.' }))) as HTMLElement;
   void refreshNodes(5000).then((ns) => {
     runNodes = ns;
     if (!nodePickNeeded(ns)) return;
@@ -235,11 +236,11 @@ export function openProjectV2Form(reload, prefill?: any) {
         el('label', { class: 'np-hero-lbl', style: 'margin-top:14px', text: '설명' }), descIn,
         // 태스크(선택) — 설명 바로 아래에 얹되 '선택'임을 라벨 배지 + 안내로 분명히. 각 태스크 아래로 하위 태스크까지 넣을 수 있음.
         el('label', { class: 'np-hero-lbl np-hero-lbl-opt', style: 'margin-top:16px' }, el('span', { text: '태스크' }), el('span', { class: 'np-opt', text: '선택' })),
-        el('div', { class: 'np-tasks-hint', text: '지금 떠오르는 태스크가 있으면 여기에 적어두세요 — 각 태스크 아래로 하위 태스크까지 넣을 수 있어요. 비워둬도 되고, 나중에 프로젝트 안에서 얼마든지 추가·정리할 수 있어요.' }),
+        el('div', { class: 'np-tasks-hint', text: '지금 떠오르는 태스크가 있으면 여기에 적어 두세요. 각 태스크 아래에 하위 태스크도 적을 수 있습니다. 비워 두고 나중에 프로젝트에서 추가해도 됩니다.' }),
         taskEd.box),
       el('div', { class: 'np-meta' },
         el('div', { class: 'cf-row' }, el('span', { class: 'cf-label', text: '리스트' }), listPick.box),
-        el('div', { class: 'np-meta-cap', text: '카테고리는 소속 리스트에서 물려받아요. 레포·팀원은 비워둬도 되고 나중에 언제든 바꿀 수 있어요.' }),
+        el('div', { class: 'np-meta-cap', text: '카테고리는 소속 리스트에서 물려받습니다. 레포·팀원은 비워둬도 되고 나중에 언제든 바꿀 수 있습니다.' }),
         repoField.row, accessRow, memberField.row, knRow, nodeRow)),
     el('div', { class: 'ov-actions' }, saveBtn, runBtn, defaultsBtn, cancelBtn));
   setTimeout(() => { nameIn.focus(); nameIn.select(); growDesc(); }, 0); // 프리필된 이름 전체 선택 + 설명 높이 초기화
@@ -249,7 +250,7 @@ export function openProjectV2Form(reload, prefill?: any) {
     // 분류(영역) — 영역이 있는데 미선택이면 막는다(미분류는 '기타(미분류)'를 명시적으로 골라야 함, #337).
     await listPick.ready;
     const listChoice = listPick.getSelected();
-    if (!listChoice.ok) { toast('리스트를 선택하세요 — 미분류로 두려면 ‘기타(미분류)’를 고르세요', true); return; }
+    if (!listChoice.ok) { toast('리스트를 선택하세요. 리스트를 정하지 않으려면 [기타(미분류)]를 고르세요.', true); return; }
     saveBtn.disabled = true; runBtn.disabled = true;
     try {
       const r = await api('/api/ui/v6/projects', { method: 'POST', body: JSON.stringify({
@@ -285,7 +286,7 @@ export function openProjectV2Form(reload, prefill?: any) {
             for (const sn of dt.subs) await api('/api/ui/v6/projects/' + np.id + '/tasks', { method: 'POST', body: JSON.stringify({ name: sn, parent_task_id: parentId }) }).catch(() => { taskFail++; });
           }
         }
-        if (taskFail) toast(taskFail + '개 태스크 저장 실패 — 프로젝트 안에서 다시 추가해 주세요', true);
+        if (taskFail) toast(taskFail + '개 태스크를 저장하지 못했습니다. 프로젝트에서 다시 추가해 주세요', true);
       }
       // 선행/후속 엣지(#519) — 후속 피커에서 인라인 생성한 경우 현재 프로젝트와 연결. edgeDir='in'=새 프로젝트가 edgeWith 의 후속(new→follow_up→edgeWith),
       //  'out'=새 프로젝트가 edgeWith 의 선행(edgeWith→follow_up→new). (from --follow_up--> to = from 이 to 의 후속, #340.)
@@ -314,10 +315,10 @@ export function openProjectV2Form(reload, prefill?: any) {
         if (!nodeRow.hidden) sbody.node = resolveNodeChoice(runNodes, nodeSel.value, runWant()).id;
         let sid = '';
         try { const sr = await api('/api/ui/v6/projects/' + np.id + '/sessions', { method: 'POST', body: JSON.stringify(sbody) }); sid = (sr && sr.session && sr.session.id) || ''; }
-        catch (e) { toast('프로젝트는 만들었지만 세션 실행 실패 — ' + (e.message || e), true); }
+        catch (e) { toast('프로젝트는 만들었지만 세션을 실행하지 못했습니다. ' + (e.message || e), true); }
         back.remove();
         if (reload) reload();
-        toast(sid ? '프로젝트 생성 · AI세션을 새 탭에서 열었어요' : '프로젝트를 만들었어요');
+        toast(sid ? '프로젝트를 만들었습니다. AI 세션은 새 탭에서 열었습니다.' : '프로젝트를 만들었습니다.');
         if (sid) window.open(sessionTermUrl(sid, { label: name }), '_blank');
         return;
       }
@@ -327,7 +328,7 @@ export function openProjectV2Form(reload, prefill?: any) {
       if (prefill.stay) { if (reload) reload(); }
       else if (np && np.id) location.hash = '#/projects2/p/' + np.id;
       else if (reload) reload();
-    } catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; runBtn.disabled = false; }
+    } catch (e) { toast('프로젝트를 만들지 못했습니다. ' + e.message, true); saveBtn.disabled = false; runBtn.disabled = false; }
   };
   saveBtn.onclick = () => go(false);
   runBtn.onclick = () => go(true);
@@ -351,7 +352,7 @@ function repoPicker(selectedNames, opts?) {
     try { const r = await api('/api/ui/repos'); names = ((r && r.domainmapRepos) || []).filter((it) => it && it.name && !it.deprecated).map((it) => it.name); } catch (_) { /* */ }
     for (const n of sel) if (!names.includes(n)) names.push(n);  // 저장됐지만 목록에 없는 것도 노출
     names.sort();
-    if (!names.length) { box.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '등록된 레포가 없어요. 관리탭 ▸ 레포(git) 관리에서 먼저 추가하세요.' })); fire(); return; }
+    if (!names.length) { box.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '등록된 저장소가 없습니다. 관리 탭의 [레포(git) 관리]에서 먼저 추가하세요.' })); fire(); return; }
     // 디폴트 하나 선택 — 미리 선택된 게 없을 때만. 최근 사용 레포(있으면) → 없으면 첫 레포.
     if (opts.defaultOne && !sel.size) {
       let recents: any[] = [];
@@ -392,7 +393,7 @@ function listPicker(selectedListId) {
     const has = preferId != null && loaded.some((l) => String(l.id) === String(preferId));
     const opts: any[] = [];
     // 미리 선택할 영역이 없으면 placeholder — 영역이 있으면 '선택하세요'(검증에서 막힘), 없으면 '미분류로 생성'(허용).
-    if (!has) opts.push(el('option', { value: '', text: loaded.length ? '리스트를 선택하세요…' : '리스트 없음 — 미분류로 생성' }));
+    if (!has) opts.push(el('option', { value: '', text: loaded.length ? '리스트를 선택하세요…' : '리스트 없이 미분류로 만들기' }));
     for (const l of loaded) opts.push(el('option', { value: 'L' + l.id, text: l.name }));
     opts.push(el('option', { value: '__none__', text: '기타 (미분류)' }));
     opts.push(el('option', { value: '__new__', text: '＋ 새 리스트 만들기…' }));

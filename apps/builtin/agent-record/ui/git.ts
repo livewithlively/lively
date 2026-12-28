@@ -20,8 +20,8 @@ export function gitTile(key: string, run?: Parameters<typeof nodeGitNote>[0]): H
       c.kind === 'ssh' && c.ssh_public_key ? el('div', { class: 'ag-git-k' }, el('code', {}, c.ssh_public_key), copyButton(() => c.ssh_public_key, '공개키 복사'), el('p', { class: 'ag-mute' }, deployKeyHow(c.host))) : null);
   };
   const adder = (creds: GitCred[], ready: boolean): HTMLElement => {
-    if (!ready) return el('p', { class: 'ag-mute' }, '이 워크스페이스는 자격을 암호로 저장할 준비가 되지 않아 넣을 수 없어요. 관리자가 서버에 CONNECTOR_SECRET_KEY를 정해야 해요.');
-    const kind = sel([{ value: 'ssh', label: '레포 하나 — 키를 만들어 드려요' }, { value: 'https', label: '레포 여럿 — 토큰을 넣어요' }], 'ssh', '자격의 종류');
+    if (!ready) return el('p', { class: 'ag-mute' }, '이 서버에는 인증 정보를 암호화해 저장하는 설정이 없어 입력할 수 없어요. 관리자가 서버에 CONNECTOR_SECRET_KEY를 정해야 해요.');
+    const kind = sel([{ value: 'ssh', label: '저장소 하나: 키를 만들어 드려요' }, { value: 'https', label: '저장소 여럿: 토큰을 입력해요' }], 'ssh', '자격의 종류');
     const host = el('input', { class: 'ag-in', value: 'github.com', placeholder: 'github.com', 'aria-label': '저장소 주소' }) as HTMLInputElement;
     const name = el('input', { class: 'ag-in', placeholder: 'GitHub이면 비워 두세요', 'aria-label': '사용자 이름', autocomplete: 'off' }) as HTMLInputElement, token = secretInput({ placeholder: '토큰' }) as HTMLInputElement;
     const more = el('div', { class: 'ag-f-row' }, lab('사용자 이름(선택)', name), el('div', { class: 'ag-f' }, el('span', {}, '토큰'), secretRow(token))) as HTMLElement, note = el('p', { class: 'ag-mute' }) as HTMLElement;
@@ -37,20 +37,20 @@ export function gitTile(key: string, run?: Parameters<typeof nodeGitNote>[0]): H
       if (bad) { toast(bad, true); return; }
       const h = gitHostOf(host.value)!, old = creds.find((c) => c.host === h);
       if (old && !(await confirmDialog({ title: `${h}의 자격을 바꿀까요?`, danger: true, confirmText: '바꾸기', cancelText: '취소', message: replaceNote(old.kind) }))) return;
-      void send(add, base, { kind: k, host: h, ...(k === 'https' ? { token: token.value.trim(), ...(name.value.trim() ? { username: name.value.trim() } : {}) } : {}) }, k === 'ssh' ? '키를 만들었어요. 공개키를 레포에 등록해 주세요' : '토큰을 넣었어요', () => void draw());
+      void send(add, base, { kind: k, host: h, ...(k === 'https' ? { token: token.value.trim(), ...(name.value.trim() ? { username: name.value.trim() } : {}) } : {}) }, k === 'ssh' ? '키를 만들었어요. 공개키를 레포에 등록해 주세요' : '토큰을 저장했어요', () => void draw());
     });
     return el('div', { class: 'ag-acct-c' }, el('div', { class: 'ag-f-row' }, lab('자격의 종류', kind), lab('저장소 주소', host)), more, note, el('div', { class: 'ag-judge-f' }, add));
   };
   const draw = async (): Promise<void> => {
     let d: { credentials?: GitCred[]; encryption_ready?: boolean };
     try { d = await api(base); }
-    catch (e) { if ([403, 404].includes(Number((e as { status?: number } | null)?.status))) box.hidden = true; else replaceKids(slot, el('p', { class: 'ag-mute' }, errText(e))); return; }
+    catch (e) { if ([403, 404].includes(Number((e as { status?: number } | null)?.status))) box.hidden = true; else { box.hidden = false; replaceKids(slot, el('p', { class: 'ag-mute' }, errText(e))); } return; }
     const creds = d.credentials ?? []; box.hidden = false;
     replaceKids(slot, ...(creds.length ? creds.map(row) : [empty('넣은 자격이 없어요. 공개 레포는 자격 없이도 받을 수 있어요.')]), adder(creds, d.encryption_ready !== false));
   };
   const onNode = nodeGitNote(run);
   const box = tile('', head('코드 저장소 자격', 'cn-repo', ''),
-    el('p', { class: 'ag-mute' }, '이 에이전트가 비공개 레포를 받고 고친 것을 올릴 때 써요. 이 에이전트에게 일을 맡길 수 있는 사람은 이 자격으로 되는 일을 모두 시킬 수 있어요. 그러니 내 계정의 토큰 대신, 필요한 레포에만 되는 것을 넣어 주세요. 앱이 부탁한 일에는 쓰이지 않아요.'),
+    el('p', { class: 'ag-mute' }, '이 에이전트가 비공개 저장소를 받고 고친 것을 올릴 때 써요. 이 에이전트에게 일을 맡길 수 있는 사람은 이 인증 정보로 되는 일을 모두 시킬 수 있어요. 내 계정의 토큰 대신 필요한 저장소에만 되는 토큰을 입력해 주세요. 앱이 부탁한 일에는 쓰이지 않아요.'),
     onNode ? el('p', { class: 'ag-mute' }, onNode) : null, slot);
   box.hidden = true;   // 볼 수 있는 사람인지 알기 전에는 보이지 않는다
   void draw();

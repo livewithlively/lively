@@ -1,5 +1,7 @@
 // #6686. 옮길 대화의 원본이 온전한지 본다. 여기에는 계산만 있다.
 import { createHash } from "node:crypto";
+import { SWITCH_NOTE } from "../terminal/harness-io/transcript-convert.js";
+import { INJECTED_RE } from "../terminal/terminal-transcript.js";
 
 export { measureTransferFile, type FileDigest } from "./file-digest.js";
 export const sha256 = (data:Buffer|string) => createHash("sha256").update(data).digest("hex");
@@ -24,6 +26,14 @@ const LOCAL_ONLY=/^\s*<(?:local-command-(?:stdout|stderr|caveat)|command-(?:name
 const INTERRUPTED=/^\[Request interrupted by user/;
 // 도는 중에 멈춘 호출의 결과로 하네스가 적는 글. 백그라운드로 띄운 명령의 결과에는 이 글이 없다.
 const CUT=/^(?:The user doesn't want to proceed with this tool use|\[Request interrupted by user)/;
+const TURN_END=["stop_hook_summary","turn_duration"], STOPPED=["turn_aborted","task_aborted","turn_cancelled"];
+/** 원문 조각의 줄과 그 자리. 조각의 첫 줄은 잘려 있을 수 있어 읽지 못하는 줄은 건너뛴다. */
+function* rowsOf(part:Buffer):Generator<[number,any]> {
+  for (let at=0,stop;(stop=part.indexOf(10,at))>=0;at=stop+1) {
+    let row; try { row=JSON.parse(part.toString("utf8",at,stop)); } catch { continue; }
+    yield [at,row];
+  }
+}
 /** 원문에 남은 글을 사람이 친 글로 되돌린다. 명령은 «<command-name>/이름</command-name>…» 꼴로 남는다. 사람의 말이 아니면 빈 글이다. */
 function typed(text:string):string {
   const name=/<command-name>([^<]+)<\/command-name>/.exec(text);
@@ -32,16 +42,15 @@ function typed(text:string):string {
 }
 /**
  * 원문 조각에 사람이 멈춘 자국이 있나. 하네스는 멈췄다고 훅으로 알리지 않는다. at은 조각 안에서 그 줄의 자리, end면 그 뒤로 이어진 말이 없다.
- * asked는 멈춘 턴을 연 말이고 after는 멈춘 뒤에 이어진 말이다. 하네스가 스스로 연 턴이면 asked가 없다. 조각의 첫 줄은 잘려 있을 수 있어 읽지
- * 못하는 줄은 건너뛴다. last는 조각에 적힌 사람의 말 가운데 마지막 것이다. cut은 도는 중에 함께 멈춘 도구 호출의 번호다.
+ * asked는 멈춘 턴을 연 말이고 after는 멈춘 뒤에 이어진 말이다. 하네스가 스스로 연 턴이면 asked가 없다. last는 조각에 적힌 사람의 말 가운데 마지막
+ * 것이다. cut은 도는 중에 함께 멈춘 도구 호출의 번호다.
  */
 export interface StopMark { at:number; end:boolean; asked:string|null; after:string[]; last:string|null; cut:string[] }
 export function stoppedIn(harness:string,part:Buffer):StopMark|null {
   let mark:StopMark|null=null, asked:string|null=null, last:string|null=null, cut:string[]=[];
-  for (let at=0,stop;(stop=part.indexOf(10,at))>=0;at=stop+1) {
-    let row:any; try { row=JSON.parse(part.toString("utf8",at,stop)); } catch { continue; }
+  for (const [at,row] of rowsOf(part)) {
     if (harness==="claude") {
-      if (row?.isSidechain!==true && row?.type==="system" && ["stop_hook_summary","turn_duration"].includes(row.subtype)) asked=null; // 턴이 끝났다
+      if (row?.isSidechain!==true && row?.type==="system" && TURN_END.includes(row.subtype)) asked=null; // 턴이 끝났다
       if (row?.type!=="user" && row?.type!=="assistant" || row.isSidechain===true || row.isMeta===true) continue;
       const content=row.message?.content, said:string[]=typeof content==="string" ? [content] : Array.isArray(content) ? content.flatMap((x:any)=>x?.type==="text" && typeof x.text==="string" ? [x.text] : []) : [];
       if (row.type==="user" && Array.isArray(content)) for (const x of content) if (x?.type==="tool_result" && typeof x.tool_use_id==="string" && CUT.test(typeof x.content==="string" ? x.content : x.content?.[0]?.text ?? "")) cut.push(x.tool_use_id);
@@ -51,7 +60,7 @@ export function stoppedIn(harness:string,part:Buffer):StopMark|null {
       const text=row.type==="user" ? said.map(typed).filter(t=>t.trim()).join("\n") : "";
       if (text) { asked=last=text; cut=[]; mark?.after.push(text); }
     } else if (row?.type==="event_msg") {
-      if (["turn_aborted","task_aborted","turn_cancelled"].includes(row.payload?.type)) { mark={at,end:true,asked,after:[],last,cut:[]}; asked=null; }
+      if (STOPPED.includes(row.payload?.type)) { mark={at,end:true,asked,after:[],last,cut:[]}; asked=null; }
       else if (row.payload?.type==="task_complete") asked=null;
       else if (mark && row.payload?.type==="task_started") mark.end=false;
       else if (row.payload?.type==="user_message" && typeof row.payload.message==="string") { asked=last=row.payload.message; mark?.after.push(row.payload.message); }
@@ -83,6 +92,64 @@ export function unreadOf(given:readonly {id:number;text:string}[],said:readonly 
   return given.slice(next).map(g=>g.id);
 }
 const REMEMBERED=200;
+/**
+ * 일하는 사이에 보내 하네스의 줄에 서 있다가 읽히지 못한 말. 하네스가 꺼지면 줄도 사라지고, 이어 연 AI는 그 말이 있었는지 모른다. 클로드만 원문에
+ * 남긴다. 꺼낸 줄에는 글이 없을 수 있어 선 차례로 짝짓는데, 사람의 말이 작업 알림보다 먼저 나간다(클로드 2.1.303 실측). 하네스가 새로 떴으면 그 앞의
+ * 것은 지난 줄이다. 작업 알림이나 다른 AI의 보고처럼 사람이 하지 않은 말은 뺀다. 사람의 말로 다시 전하면 AI가 지시로 읽는다.
+ */
+export function waitingIn(harness:string,part:Buffer):string[] {
+  let line:string[]=[]; const later=(t:string)=>/^\s*<task-notification>/.test(t);
+  if (harness==="claude") for (const [,row] of rowsOf(part)) {
+    if (row?.type==="attachment" && /^SessionStart:(?:startup|resume)$/.test(row.attachment?.hookName)) line.length=0;
+    if (row?.type!=="queue-operation") continue;
+    if (row.operation==="enqueue") { line.push(typeof row.content==="string" ? row.content : ""); continue; }
+    if (row.operation==="popAll") { line=line.filter(t=>INJECTED_RE.test(t)); continue; } // 사람이 서 있던 말을 모두 입력칸으로 도로 꺼냈다
+    const i=typeof row.content==="string" ? line.indexOf(row.content) : Math.max(0,line.findIndex(t=>!later(t)));
+    if (i>=0) line.splice(i,1);
+  }
+  return line.filter(t=>t.trim() && !INJECTED_RE.test(t));
+}
+/**
+ * 마지막 말에 아직 답이 없으면 그 줄의 번호다. 답이 나왔거나 사람의 말이 아니면 빈 글이고, 알 수 있는 줄이 조각에 없으면 null이다. 줄을 서 있다가
+ * 멈춘 턴에 이어서 도는 말은 세지 않는다. 멈추기를 누른 때에는 아직 시작하지 않은 말이다. before를 주면 그 뒤로 아무 줄도 적히지 않은 말만 센다.
+ */
+export function unansweredIn(harness:string,part:Buffer,before?:number):string|null {
+  let word:string|null=null, next:string[]=[], wrote=NaN;
+  if (harness==="claude") for (const [at,row] of rowsOf(part)) {
+    const then=Date.parse(row?.timestamp); if (!(then<=wrote) && !isNaN(then)) wrote=then;
+    if (row?.type!=="user" && row?.type!=="assistant" || row.isSidechain===true || row.isMeta===true || row.isCompactSummary===true) continue;
+    const text=row.type==="user" ? wordsOf(row.message?.content)[0] : "", stop=INTERRUPTED.test(text);
+    if (stop) next=waitingIn(harness,part.subarray(0,at)); else if (row.type==="assistant") next=[];
+    word=text && !stop && !next.some(t=>text.includes(t)) ? String(row.uuid ?? "") : "";
+  }
+  return before===undefined || wrote<=before ? word : word && "";
+}
+/**
+ * 원문이 끝나지 않은 턴에서 끊겼나. 알 수 있는 줄이 조각에 없으면 null이다. 글로 끝난 답은 턴의 끝으로 본다. 글 뒤에 도구 호출이 이어질 답이면
+ * 하네스가 그 줄의 stop_reason에 적어 둔다. cancelled는 답이 나오기 전에 취소한 말의 번호다. 원문만 보면 방금 시작한 말과 같다.
+ */
+export function unfinishedIn(harness:string,part:Buffer,cancelled?:unknown):boolean|null {
+  let open:boolean|null=null;
+  for (const [,row] of rowsOf(part)) {
+    if (harness!=="claude") {
+      if (row?.type!=="event_msg") continue;
+      if (row.payload?.type==="task_started") open=true;
+      else if (row.payload?.type==="task_complete" || STOPPED.includes(row.payload?.type)) open=false;
+      continue;
+    }
+    if (row?.isMeta===true && String(row.message?.content).startsWith(SWITCH_NOTE)) open=false; // AI를 바꿔 옮겨 온 대화다. 끊긴 일이 있어도 새 AI는 다음 말을 기다린다
+    if (row?.isSidechain===true || row?.isMeta===true || row?.isCompactSummary===true) continue; // 하위 에이전트나 하네스가 적은 줄은 턴을 열지 않는다
+    if (row?.type==="system" && TURN_END.includes(row.subtype)) open=false;
+    if (row?.type!=="user" && row?.type!=="assistant") continue;
+    const content=row.message?.content, items=typeof content==="string" ? [{type:"text",text:content}] : Array.isArray(content) ? content : [];
+    for (const x of items) {
+      if (x?.type!=="text") open=true; // 생각, 도구 호출과 그 결과, 그림이다. 뒤에 답이 온다.
+      else if (typeof x.text==="string" && x.text.trim() && !LOCAL_ONLY.test(x.text)) open=row.type==="user" ? !INTERRUPTED.test(x.text) : row.message.stop_reason==="tool_use";
+    }
+    if (cancelled && row.uuid===cancelled) open=false;
+  }
+  return open;
+}
 /** 원문을 앞에서부터 조각째 받아 턴의 끝을 본다. 조각은 줄 가운데서 끊겨도 된다. */
 export class TurnReader {
   private pending=new Set<string>();
@@ -208,7 +275,7 @@ export class TurnReader {
       if (item?.type==="task_started") { this.turn=String(item.turn_id??""); this.asked=this.quiet=true; this.settled=false; this.pending.clear(); }
       else if (item?.type==="user_message") { this.asked=true; this.hear(at,typeof item.message==="string" ? item.message : "",[item.images,item.local_images].some(x=>Array.isArray(x) && x.length>0)); }
       else if (/^(?:agent|item)_/.test(String(item?.type))) this.quiet=false; // 모델이 다음 말을 쓰기 시작했다
-      else if (["task_complete","turn_aborted","task_aborted","turn_cancelled"].includes(item?.type)) {
+      else if (item?.type==="task_complete" || STOPPED.includes(item?.type)) {
         if (item.type==="task_complete" && item.turn_id!==undefined && this.turn!==null) valid(String(item.turn_id)===this.turn);
         this.turn=null; this.settled=this.quiet=true; this.pending.clear();
       }

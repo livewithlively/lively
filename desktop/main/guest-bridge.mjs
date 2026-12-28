@@ -22,24 +22,18 @@ export const parseMemory = (arg, choices = []) => (choices.includes(arg?.gb) ? a
 
 const toolLine = (h) => `· ${h.name}: ${h.vendor}에서 직접 약 ${mb(h.bytes)}를 내려받습니다. 사용에는 ${h.vendor}의 약관이 적용됩니다.`;
 export const toolSpec = (h) => spec("설치", `이 컴퓨터의 격리 실행에 ${h.name}를 설치할까요?`, toolLine(h));
+/** 받을 크기를 어림해 적는다 — 1GB 앞뒤는 GB 로, 작으면 100MB 단위로. */
+const about = (n) => (n >= 950_000_000 ? `약 ${(n / 1e9).toFixed(1).replace(/\.0$/, "")}GB` : `약 ${Math.max(1, Math.round(n / 1e8)) * 100}MB`);
 /**
- * 준비하기. 사람에게 묻는 것은 이 창 하나다(나머지는 뒤에서 한다). 그래서 무엇이 달라지는지, 무엇을 얼마나 어디서 받는지를 모두 적는다.
- *  direct 는 이 컴퓨터에서 직접 도는 노드가 있어, 세션을 열 때 직접 실행을 고를 수 있다는 뜻이다.
+ * 허용. 사람에게 묻는 것은 이 창 하나다(나머지는 뒤에서 한다). 묻는 말은 «이 컴퓨터에서 AI가 일해도 되는가» 이고, 어느 파일을 보는지와 설치하는 크기만 덧붙인다(원준 2026-12-27).
+ *  메모리, 적용되는 세션, 도구별 약관은 [나]의 격리 실행 칸(web/v2/me-guest.ts)이 말한다. 관리자 승인이 이어지는 윈도우만 한 줄을 더한다.
  */
-export function enableSpec({ state, harnesses, accounts = null, platform, autolaunch, direct = false }) {
-  const tools = state.harnesses.filter((h) => harnesses.includes(h.id)), after = accounts ? state.harnesses.filter((h) => !harnesses.includes(h.id) && !accounts.includes(h.id)) : [];
-  const lines = [
-    `· 앱과 웹에서 이 컴퓨터에 새로 여는 세션에 적용됩니다.${direct ? " 세션을 열 때 직접 실행을 고를 수도 있습니다." : ""}`,
-    `· 터미널에서 직접 켠 AI는 지금처럼 실행됩니다. ${platform === "win32" ? "쓰고 있는 WSL과 도커" : "쓰고 있는 개발 도구와 도커"} 설정은 바꾸지 않습니다.`,
-    state.bytes ? `· 라이블리의 전용 리눅스 환경 약 ${mb(state.bytes)}를 내려받습니다.` : "· 라이블리의 전용 리눅스 환경은 이 컴퓨터에 이미 받아 둔 것을 씁니다.",
-    ...tools.map(toolLine),
-    ...after.map((h) => `· 나중에 ${h.vendor} 계정을 연결하면 ${h.name}도 ${h.vendor}에서 약 ${mb(h.bytes)}를 내려받습니다.`),
-    `· 켜져 있는 동안 메모리를 최대 ${Math.round((state.size?.memoryMb ?? 0) / 1024)}GB까지 씁니다. 설정에서 바꿀 수 있습니다. 작업이 없으면 10분 뒤에 끕니다.`,
-    ...(autolaunch ? [] : ["· 컴퓨터를 켤 때 라이블리 앱을 함께 켭니다. 설정에서 끌 수 있습니다."]),
-    ...(state.reason === "platform-off" ? ["· «Windows 하이퍼바이저 플랫폼» 기능을 켭니다. 다음 창에서 관리자 승인이 필요합니다. 컴퓨터를 다시 시작해야 할 수 있지만 자동으로 다시 시작하지는 않습니다."] : []),
-  ];
-  return { ...spec("준비하기", "이 컴퓨터의 AI 세션을 격리해서 실행할까요?",
-    `AI가 이 컴퓨터 안의 전용 공간에서만 일합니다. 이 컴퓨터의 파일은 직접 연결한 폴더만 볼 수 있습니다.\n\n${lines.join("\n")}\n\n준비는 뒤에서 하므로 그동안 계속 일할 수 있습니다.`), buttons: ["준비하기", "나중에"] };
+export function enableSpec({ state, harnesses }) {
+  const bytes = state.harnesses.filter((h) => harnesses.includes(h.id)).reduce((n, h) => n + h.bytes, state.bytes || 0);
+  const lines = ["파일은 내가 고른 폴더만 볼 수 있어요.",
+    ...(bytes ? [`허용하면 필요한 프로그램(${about(bytes)})을 설치해요.`] : []),
+    ...(state.reason === "platform-off" ? ["다음 창에서 Windows 관리자 승인이 필요하고, 컴퓨터를 다시 시작해야 할 수 있어요."] : [])];
+  return { ...spec("허용", "이 컴퓨터에서 AI가 일하도록 허용할까요?", lines.join("\n")), buttons: ["허용", "나중에"] };
 }
 /** Windows 기능의 승인만 남았다. 묻지 않고 준비를 시작한 컴퓨터(quiet)에서는 이것이 처음 보는 창이라, 왜 필요하고 무엇을 받고 있는지도 말한다. */
 export const platformSpec = (state = {}) => spec("계속", "Windows의 가상화 기능을 켤까요?",
@@ -48,7 +42,7 @@ export const platformSpec = (state = {}) => spec("계속", "Windows의 가상화
     "· 컴퓨터를 다시 시작해야 할 수 있지만 자동으로 다시 시작하지는 않습니다.",
     ...(state.quiet && state.bytes ? ["· 필요한 파일은 뒤에서 받고 있습니다. 승인하지 않으면 멈춥니다."] : []),
     "\n승인하지 않으면 기능을 켜지 않습니다. 중앙 컴퓨터에서 계속 일할 수 있습니다."].join("\n"));
-/** 처음으로 준비가 끝났다는 알림. 앞선 알림(웹 QUIET_TEXT)처럼 «격리 실행» 이라고 하지 않는다. 아직 연결한 AI 계정이 없으면 세션을 열 수 있다고 하지 않는다. */
+/** 처음으로 준비가 끝났다는 알림. «격리 실행» 이라고 하지 않는다. 아직 연결한 AI 계정이 없으면 세션을 열 수 있다고 하지 않는다. */
 export const preparedBanner = ({ tools, autolaunch }) => ({ title: "준비가 끝났어요", body: [
   tools ? "이제 이 컴퓨터에서 여는 AI 세션은 직접 연결한 폴더만 볼 수 있어요." : "AI 계정을 연결하면 이 컴퓨터에서도 AI가 일해요.",
   ...(autolaunch ? ["컴퓨터를 켤 때 라이블리 앱도 함께 켜져요."] : [])].join(" ") });

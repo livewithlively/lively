@@ -205,7 +205,7 @@ check(R.t5 && R.t5.pressed && R.t5.prompts.length === 1 && /\[\[걸음 n\/4\]\]/
 same(R.t5 && R.t5.calls, ["prompt"], "T5 세션이 살아 있으면 되살리지 않고 글만 보낸다");
 check(R.t5 && !stalled(R.t5.after) && R.t5.after.spin && !stalled(R.t5.quiet), "T5 보낸 뒤엔 멈춤 표시를 걷고 60초 동안은 다시 말하지 않는다", R.t5 && [R.t5.after, R.t5.quiet]);
 same(R.t5 && R.t5.rec, 3, "T5 받은 걸음은 기록에 남아 있다");
-check(R.t6 && /LVLYui-MacBookAir\)가 꺼져 있거나 잠들어/.test(R.t6.now || "") && R.t6.btns.some(([t, d]) => t === "이어서 만들기" && d === true), "T6 세션이 돌던 컴퓨터가 꺼짐 — 그 컴퓨터 이름 · 「이어서 만들기」 는 잠김", R.t6);
+check(R.t6 && /LVLYui-MacBookAir\)가 꺼져 있거나 절전 상태/.test(R.t6.now || "") && R.t6.btns.some(([t, d]) => t === "이어서 만들기" && d === true), "T6 세션이 돌던 컴퓨터가 꺼짐 — 그 컴퓨터 이름 · 「이어서 만들기」 는 잠김", R.t6);
 check(R.t7 && /세션이 꺼져서/.test(R.t7.v.now || "") && R.t7.pressed, "T7 세션이 꺼짐(줄 없음) — 까닭과 「이어서 만들기」", R.t7);
 same(R.t7 && R.t7.calls, ["restore", "prompt"], "T7 「이어서 만들기」 — 세션을 되살린 뒤 글을 보낸다");
 check(R.t8 && /확인을 기다리고 있어요/.test(R.t8.now || "") && R.t8.btns.some(([t]) => t === "AI 세션 보기"), "T8 AI 가 확인을 기다림 — 「AI 세션 보기」", R.t8);

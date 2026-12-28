@@ -344,7 +344,7 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const BOTH = ["claude", "codex"];
 check(!!R.P1 && R.P1.shown === "codex" && R.P1.sent === "codex" && R.P1.hits >= 1, "P1 고른 적 없음 · ChatGPT 만 연결 → AI 칸 codex · [시키기] 값 codex(서버에 물었다)", R.P1);
 //  (#6237) P2 · P3 — 중앙에서 Claude 로 열리려는데 중앙에 Claude 로그인이 없다: 보내기 전에 창을 띄운다(종전엔 그대로 열어 세션 안에서 로그인을 물었다).
-check(!!R.P2 && R.P2.shown === "claude" && R.P2.out === null && !!R.P2.dialog && R.P2.dialog.title === "중앙 컴퓨터에 Claude 로그인이 필요해요"
+check(!!R.P2 && R.P2.shown === "claude" && R.P2.out === null && !!R.P2.dialog && R.P2.dialog.title === "중앙 컴퓨터에 Claude 로그인이 필요합니다"
   && eq(R.P2.dialog.buttons, ["취소", "중앙 컴퓨터에 로그인"]) && R.P2.opened.length === 0 && R.P2.left === false && R.P2.hits >= 1,
   "P2 고른 적 없음 · 연결 없음 → AI 칸 claude · [시키기] 는 중앙 로그인 창 · [취소] 면 보내지 않고 창이 닫힌다", R.P2);
 check(!!R.P3 && R.P3.shown === "claude" && R.P3.out === null && !!R.P3.dialog && R.P3.hits >= 1,

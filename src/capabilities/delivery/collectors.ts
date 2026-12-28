@@ -23,6 +23,7 @@ import { itemsPool } from "../../db/client.js";
 import { ensureWikiRepoCollector } from "../../org/wiki-repo.js";
 import { emitToApps } from "../../apps/builtin-servers.js";
 import { managedMode } from "../../org/tenancy/state.js";
+import { PIPELINE_ACTIONS } from "../../scheduler/registry.js";
 import { privateNetworkRefusal } from "../../connectors/generic/url-guard.js";
 import { logger } from "../../log.js";
 import { actorOf, restRead, restWork, str } from "./shared.js";
@@ -153,7 +154,7 @@ export const collectorsCapabilities: Capability[] = [
       const cids = Array.from(new Set(((input.collector_ids as number[]) || []).map(Number).filter((n) => n > 0)));
       const want = Array.from(new Set(((input.distill_job_ids as string[]) || []).map(String).filter(Boolean)));
       const jobs = want.length
-        ? (await itemsPool.query<{ id: string }>(`SELECT id FROM org_cron WHERE id = ANY($1::text[]) AND enabled=true`, [want])).rows.map((r) => String(r.id))
+        ? (await itemsPool.query<{ id: string }>(`SELECT id FROM org_cron WHERE id = ANY($1::text[]) AND enabled=true AND action = ANY($2::text[])`, [want, [...PIPELINE_ACTIONS]])).rows.map((r) => String(r.id))
         : [];
       const runs: Array<{ collector_id: number; run_id: number | null; already_running: boolean; error?: string }> = [];
       const waits: Array<Promise<unknown>> = [];
@@ -179,7 +180,7 @@ export const collectorsCapabilities: Capability[] = [
       return { runs, distill_after: jobs };
     }, {
       collector_ids: z.array(z.number().int().positive()).max(100).describe("지금 수집할 수집기 id"),
-      distill_job_ids: z.array(z.string()).max(10).optional().describe("수집이 모두 끝난 뒤 돌릴 증류 자동 실행(org_cron id). 꺼진 잡은 건너뛴다"),
+      distill_job_ids: z.array(z.string()).max(10).optional().describe("수집이 모두 끝난 뒤 돌릴 증류 자동 실행(org_cron id). 꺼진 잡과 증류가 아닌 잡은 건너뛴다"),
       lanes_only: z.boolean().optional().describe("true 면 이번 증류는 켜진 증류 업무 몫만 낸다 — 맡은 증류 업무가 없는 자료는 뺀다(cron_run_now 의 lanes_only 와 같다)"),
     }),
 

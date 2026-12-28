@@ -1,5 +1,6 @@
 // ClickUp HTTP·조회·쓰기 계층(#1313 R22 분할 — 구 clickup.ts 219·596-1054).
-import { resolveConnectorConfig } from "../config.js";
+import { perTenantState } from "../../org/tenant-context.js";
+import { boundCollector, resolveConnectorConfig } from "../config.js";
 import { CLICKUP_REQUEST_TIMEOUT_MS } from "../push-budget.js";
 import type {
   ClickUpComment, ClickUpCustomField, ClickUpFolder, ClickUpList, ClickUpSpace,
@@ -100,15 +101,16 @@ export async function clickupFetch<T>(path: string, init?: RequestInit): Promise
 
 // ── 팀/멤버 (run 단위 메모이즈 — 100/min 예산 절약) ──
 
-let teamMemo: { team: ClickUpTeam; at: number } | null = null;
+const teams = perTenantState(() => new Map<number, { team: ClickUpTeam; at: number }>());   // 수집기마다 팀이 다를 수 있다
 const TEAM_TTL_MS = 5 * 60 * 1000;
 
 export async function getTeam(): Promise<ClickUpTeam> {
-  if (teamMemo && Date.now() - teamMemo.at < TEAM_TTL_MS) return teamMemo.team;
+  const known = teams(), box = boundCollector()?.id ?? 0, hit = known.get(box);
+  if (hit && Date.now() - hit.at < TEAM_TTL_MS) return hit.team;
   const res = await clickupFetch<{ teams?: ClickUpTeam[] }>("/team");
   const team = res.teams?.[0];
   if (!team?.id) throw new Error("ClickUp 워크스페이스 없음 — 토큰 권한을 확인하세요");
-  teamMemo = { team, at: Date.now() };
+  known.set(box, { team, at: Date.now() });
   return team;
 }
 

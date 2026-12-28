@@ -66,6 +66,8 @@
 	<string>대화와 문서에 사진을 찍어 첨부할 때 카메라를 씁니다.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>대화와 문서에 사진을 첨부할 때 사진 보관함을 엽니다.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>라이블리에서 내려받은 그림을 사진 보관함에 저장합니다.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>

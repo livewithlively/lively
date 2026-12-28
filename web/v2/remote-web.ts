@@ -77,7 +77,7 @@ export function remoteWebPart(ctx: PartCtx, frame: () => Part): Part {
     if (remote) { remote.destroy(); remote = null; }
     if (!inner) {
       inner = frame();
-      const hint = el('p', { class: 'pn-web-note pn-fine pn-remote-hint', text: '데스크톱 앱이 켜져 있으면 이 칸이 그 앱 브라우저의 원격 화면으로 바뀝니다 — 사이트가 막지 않고, 로그인도 그 앱 것을 씁니다.' });
+      const hint = el('p', { class: 'pn-web-note pn-fine pn-remote-hint', text: '데스크톱 앱이 켜져 있으면 이 칸에 그 앱의 브라우저 화면이 보입니다. 막히는 사이트가 없고, 로그인도 그 앱의 것을 씁니다.' });
       root.replaceChildren(inner.root, hint);
     }
     scheduleProbe();
@@ -143,7 +143,7 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
   const tabNo = tabNoOfKey(key0);
 
   const root = el('div', { class: 'pn-part pn-web pn-web-remote' });
-  const input = el('input', { class: 'pn-web-in', type: 'text', placeholder: '주소 또는 검색어 — 데스크톱 앱의 탭에서 열립니다', 'aria-label': '주소' }) as HTMLInputElement;
+  const input = el('input', { class: 'pn-web-in', type: 'text', placeholder: '주소 또는 검색어. 데스크톱 앱의 탭에서 열립니다', 'aria-label': '주소' }) as HTMLInputElement;
   input.onfocus = () => input.select();
   const openTab = el('a', { class: 'pn-web-btn ic', target: '_blank', rel: 'noopener', title: '지금 주소를 이 브라우저의 새 탭에서 엽니다.', 'aria-label': '새 탭에서 열기', href: '#' }, pnIcon('ext', 'pn-i sm')) as HTMLAnchorElement;
   const btn = (label: string, title: string, icon: string, fn: () => void): HTMLButtonElement =>
@@ -151,13 +151,13 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
   const backBtn = btn('뒤로', '데스크톱 앱 탭에서 앞 화면으로 돌아갑니다.', 'chev', () => nav({ action: 'back' }));
   backBtn.classList.add('back');
   const fwdBtn = btn('앞으로', '데스크톱 앱 탭에서 뒤로 오기 전 화면으로 갑니다.', 'chev', () => nav({ action: 'forward' }));
-  const reloadBtn = btn('다시 불러오기', '데스크톱 앱 탭을 다시 불러옵니다 — ⌘R(윈도는 Ctrl+R)도 같습니다.', 'undo', () => nav({ action: 'reload' }));
+  const reloadBtn = btn('다시 불러오기', '데스크톱 앱 탭을 다시 불러옵니다. ⌘R(윈도우는 Ctrl+R)을 눌러도 됩니다.', 'undo', () => nav({ action: 'reload' }));
   const img = el('img', { class: 'pn-remote-img', alt: '데스크톱 앱 브라우저 화면', draggable: 'false' }) as HTMLImageElement;
   //  글을 받는 숨긴 입력칸 — 화면을 누르면 여기로 초점이 온다(머리말 ⚠).
   const sink = el('textarea', { class: 'pn-remote-sink', 'aria-label': '원격 화면 입력', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false' }) as HTMLTextAreaElement;
   const msg = el('div', { class: 'pn-remote-msg' });
   const stage = el('div', { class: 'pn-webstage pn-remote-stage' }, img, sink, msg);
-  const NOTE = '데스크톱 앱 브라우저의 원격 화면입니다 — 누르고 쓰는 것이 그 앱의 같은 탭으로 갑니다.';
+  const NOTE = '데스크톱 앱 브라우저의 화면입니다. 여기서 누르고 입력하면 그 앱의 같은 탭에 적용됩니다.';
   const note = el('p', { class: 'pn-web-note pn-fine pn-remote-note', text: NOTE });
   root.append(el('div', { class: 'pn-web-bar' }, el('span', { class: 'pn-web-navs' }, backBtn, fwdBtn, reloadBtn), input, openTab), stage, note);
 
@@ -193,11 +193,11 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
     const say: Record<State, string> = {
       connecting: '데스크톱 앱의 화면을 불러오는 중…',
       live: '',
-      empty: '데스크톱 앱에 이 칸의 탭이 아직 없습니다 — 위 주소칸에 주소를 넣으면 데스크톱 앱 이 세션의 [웹]에 열리고 여기에 보입니다.',
-      paused: '데스크톱 앱에서 이 탭에 [AI 멈춤]이 켜져 있어 원격 화면도 멈췄습니다 — 데스크톱 앱 그 칸에서 풀어 주세요.',
+      empty: '데스크톱 앱에 이 칸의 탭이 아직 없습니다. 위 주소칸에 주소를 입력하면 데스크톱 앱에서 이 세션의 [웹]에 열리고 여기에 보입니다.',
+      paused: '데스크톱 앱에서 이 탭에 [AI 멈춤]이 켜져 있어 이 화면도 멈췄습니다. 데스크톱 앱에서 [AI 멈춤]을 꺼 주세요.',
       //  데스크톱이 내는 문구는 AI 에게 쓴 것이다(«사람에게 창을 띄워 달라고 하세요») — 사람에겐 사람 말로.
-      stuck: '데스크톱 앱 화면을 찍지 못했습니다 — 데스크톱 앱 창이 지금 그려지지 않는 것 같습니다(다른 데스크톱 공간에 있거나 화면이 꺼졌거나 잠자기). 잠시 뒤 다시 시도합니다.',
-      error: text || '데스크톱 앱 화면을 받지 못했습니다 — 잠시 뒤 다시 시도합니다.',
+      stuck: '데스크톱 앱 화면을 가져오지 못했습니다. 데스크톱 앱 창이 가려져 있거나, 그 컴퓨터의 화면이 꺼졌거나 잠자기 상태일 수 있습니다. 잠시 뒤 자동으로 다시 시도합니다.',
+      error: text || '데스크톱 앱 화면을 받지 못했습니다. 잠시 뒤 자동으로 다시 시도합니다.',
     };
     msg.textContent = say[s];
     //  빈 탭 · 멈춤은 그림 위에 덮어 알린다. 불러오는 중 · 오류는 받아 둔 그림이 없을 때만 덮는다(있으면 그림을 두고 아래 줄에 적는다).
@@ -247,7 +247,7 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
       if (!(await desktopConnected(sessId))) { if (!dead) lost(); return; }
     }
     if (dead) return;
-    const m = e?.name === 'AbortError' ? `데스크톱 앱이 ${CALL_MS / 1000}초 동안 답하지 않았습니다 — 잠시 뒤 다시 시도합니다.` : String(e?.message || e || '');
+    const m = e?.name === 'AbortError' ? `데스크톱 앱이 ${CALL_MS / 1000}초 동안 응답하지 않았습니다. 잠시 뒤 자동으로 다시 시도합니다.` : String(e?.message || e || '');
     const kind = hostErrorKind(m);
     if (kind === 'empty') setState('empty');
     else if (kind === 'paused') setState('paused');
@@ -366,8 +366,8 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
   const refusing = (): boolean => refusedAt > 0 && Date.now() - refusedAt < 3_000 && behind();
   /** 거절 알림 — 그림이 안 오는 중(찍기 실패 · 오류)이면 «멈춘 뒤» 가 거짓 안내라 그 사정대로 말한다. */
   const refuseText = (): string => (root.dataset.state === 'stuck' || root.dataset.state === 'error'
-    ? '화면이 아직 오지 않아 누르기를 보내지 않았어요 — 화면이 다시 오면 눌러 주세요.'
-    : '화면이 아직 굴리기를 따라오는 중이에요 — 그림이 멈춘 뒤 다시 눌러 주세요.');
+    ? '화면이 아직 오지 않아 누른 것을 보내지 않았습니다. 화면이 다시 나오면 눌러 주세요.'
+    : '화면이 아직 스크롤되는 중입니다. 화면이 멈춘 뒤 다시 눌러 주세요.');
 
   // ── 글 · 키 ─────────────────────────────────────────────────────────────
   function queueInput(it: InputItem): void {
@@ -413,7 +413,7 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
    *  «곧 올 글»(Promise)을 넘겨 키 사건 안에서 시작한다. 고른 글이 없으면 조용히, 막히면 알린다. */
   function copySelection(): void {
     //  https 가 아닌 주소(셀프호스트 http)엔 클립보드 API 자체가 없다 — 원격 글을 읽으러 가지도 않고 알린다(격리 리뷰: 예전엔 조용히 던졌다).
-    if (!navigator.clipboard) { toast('복사하지 못했습니다 — 이 주소(https 아님)에선 브라우저가 클립보드를 열어 주지 않아요.', true); return; }
+    if (!navigator.clipboard) { toast('복사하지 못했습니다. https로 시작하지 않는 주소에서는 브라우저가 복사를 허용하지 않습니다.', true); return; }
     release();                                      // 고르는 두 번 누름 · 친 글이 먼저 가야 그 고른 글을 읽는다
     let got: (t: string) => void = () => { /* 아래 Promise 가 채운다 */ };
     const text = new Promise<string>((res) => { got = res; });
@@ -422,8 +422,8 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
       try { const r: any = await call('eval', { code: 'String(getSelection ? getSelection() : "")' }); got(String(r?.value ?? '')); }
       catch { got(''); }
     });
-    const ok = (): void => { toast('원격 화면에서 고른 글을 복사했어요'); };
-    const blocked = (): void => { toast('복사하지 못했습니다 — 브라우저가 클립보드 쓰기를 막았어요.', true); };
+    const ok = (): void => { toast('원격 화면에서 고른 글을 복사했습니다'); };
+    const blocked = (): void => { toast('복사하지 못했습니다. 브라우저가 클립보드 사용을 막았습니다.', true); };
     const viaWriteText = (): void => { void text.then((t) => (t ? navigator.clipboard.writeText(t).then(ok) : undefined)).catch(blocked); };
     const CI = (window as any).ClipboardItem;
     if (!CI || !navigator.clipboard?.write) { viaWriteText(); return; }

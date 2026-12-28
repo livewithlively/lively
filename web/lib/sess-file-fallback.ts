@@ -20,12 +20,12 @@ export function sessFallbackPath(a: { ok: boolean; alt: string | null | undefine
 /** 뷰어가 못 읽었을 때 보여 줄 한 줄. status 0 = 응답 자체를 못 받았다(연결 끊김 · 노드 무응답). */
 export function viewerFailText(a: { status: number; session: boolean }): string {
   if (!a.status) return a.session
-    ? '파일을 불러오지 못했어요 — 이 세션이 도는 컴퓨터가 답하지 않아요. 잠시 뒤 다시 눌러 보세요.'
-    : '파일을 불러오지 못했어요 — 연결을 확인하고 다시 눌러 보세요.';
+    ? '파일을 불러오지 못했습니다. 이 세션이 실행되는 컴퓨터가 응답하지 않습니다. 그 컴퓨터가 켜져 있는지 확인하고 다시 눌러 주세요.'
+    : '파일을 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.';
   if (a.session && (a.status === 404 || a.status === 410)) {
-    return '이 세션이 끝났거나 다시 이어져서 세션 폴더의 파일을 바로 읽을 수 없어요. 세션을 다시 연 뒤 눌러 보거나, [자료] 칸에서 파일을 찾아 여세요.';
+    return '이 세션이 끝났거나 다시 이어져서 세션 폴더의 파일을 바로 읽을 수 없습니다. 세션을 다시 연 뒤 눌러 보거나, [자료] 칸에서 파일을 찾아 여세요.';
   }
-  if (a.status === 401 || a.status === 403) return '이 파일을 볼 권한이 없어요.';
-  if (a.status === 404) return '이 파일이 그 자리에 없어요 — 지워졌거나 옮겨졌습니다.';
-  return '파일을 읽지 못했어요 (' + a.status + ').';
+  if (a.status === 401 || a.status === 403) return '이 파일을 볼 권한이 없습니다.';
+  if (a.status === 404) return '이 파일이 그 위치에 없습니다. 지웠거나 옮겼습니다.';
+  return '파일을 읽지 못했습니다 (' + a.status + ').';
 }

@@ -11,7 +11,7 @@
 //   R2 slowOnMissing · 기록 404 가 이어진다 → 위와 같다
 //   R3 slowOnMissing · 404 가 60초 이어지다 기록이 생긴다 → 그 뒤 안전망 주기 안에 대화가 보인다
 //   R2' 일반 세션 화면(slowOnMissing 없음) · 404 → 종전대로 촘촘히 묻는다(회귀 가드)
-//   U2 시험 세션 화면(.v2-try) 안의 빈 기록 안내 — «—» 없음 · 해요체 · 글자 간격 보통(letter-spacing normal) · 터미널 문법 화면(배선)
+//   U2 시험 세션 화면(.v2-try) 안의 빈 기록 안내 — «—» 없음 · 합니다체(#6915) · 글자 간격 보통(letter-spacing normal) · 터미널 문법 화면(배선)
 //
 //  가짜는 «서버»(기록 · 큐 · 중앙 기록)뿐이다. 세션 화면은 실제 모듈(web/session-chat.ts)을 싣는다.
 //  fail-first: `SRC_ROOT=<옛 트리>`(web/ · public/styles 가 있는 곳)로 옛 코드를 물린다. 옛 이름(stopOnMissing · #1585)도 함께 넘겨 그 동작을 문다.
@@ -114,7 +114,7 @@ check(late("box-a") >= 1 && late("box-a") <= 3, "R2 시험 세션 화면 · 404 
 check(R.d160, "R3 첫 부팅으로 60초 동안 404 였다가 기록이 생기면 대화가 보인다", { d100: R.d100, d160: R.d160, c });
 check(late("box-b") >= 10, "R2' 일반 세션 화면은 종전대로 촘촘히 묻는다", c);
 check(R.u2 && R.u2.tui, "U2 배선 — 터미널 문법 화면이다", R.u2);
-check(R.u2 && R.u2.text && !/—/.test(R.u2.text) && !/습니다/.test(R.u2.text) && /요\.$/.test(R.u2.text.trim()), "U2 안내 글 — «—» · 합니다체 없이 해요체", R.u2);
+check(R.u2 && R.u2.text && !/—/.test(R.u2.text) && /습니다\./.test(R.u2.text) && !/(어요|아요|해요|예요|이에요)\./.test(R.u2.text), "U2 안내 글 — «—» 없이 합니다체", R.u2);
 check(R.u2 && R.u2.ls === "normal", "U2 시험 세션 화면의 안내 글은 글자 간격 보통", R.u2);
 check(!(R.pageErrors || []).length, "W 페이지 예외 없음", R.pageErrors);
 console.log(`\n${pass} pass · ${fail} fail`);

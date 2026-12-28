@@ -66,7 +66,7 @@ window.fetch = async (u, init) => {
     if (sub === "/server") return j({ server_declared: !!a.server, installed: { deployed_to_cur: !a.server }, deploying: !!a.server });
     if (sub === "/server/deploy" || (sub === "/server" && method === "POST")) return j({ ok: true });
     if (sub === "/visibility" && method === "POST") {
-      if (a.pubFail) return j({ error: "3판을 나만 보는 앱으로 저장했습니다 — 공개는 하지 못했습니다: 기존 데이터가 새 표 규칙에 맞지 않아요" }, 409);
+      if (a.pubFail) return j({ error: "3판을 나만 보는 앱으로 저장했습니다. 공개는 하지 못했습니다: 기존 데이터가 새 표 규칙에 맞지 않아요" }, 409);
       a.vis = "all"; a.draft = false; a.pubNo = a.cur; return j({ version_no: a.cur });
     }
     if (!sub) { if (a.getFail) return j({ error: "잠시 오류" }, 500); return j({ app: { id: am[1], title: a.manifest.title, visibility: a.vis, published_version_no: a.pubNo || 0, draft: a.draft ? { by: "wonjoon-jang" } : null, can_publish: a.canPublish !== false, can_unpublish: true, made_by: a.madeBy || "wonjoon-jang", is_owner: a.isOwner !== false, build_session: a.buildSession || "", empty: !!a.empty, manifest: a.manifest } }); }
@@ -91,7 +91,7 @@ window.fetch = async (u, init) => {
   if ((p === "/api/ui/apps" || p.startsWith("/api/ui/apps?")) && window.__appsNull) return j({ apps: [null] });   // 이상한 목록 — 시작 길이 던지게(R9)
   if (p === "/api/ui/apps" || p.startsWith("/api/ui/apps?")) return j({ apps: window.__listApps ? Object.keys(window.__A).map((id) => ({ id, title: window.__A[id].manifest.title, status: "active", enabled: true, visibility: "me", manifest: { title: window.__A[id].manifest.title, ui: { pages: [{ key: "main", title: "앱", entry: "ui/index.html" }] } } })) : [] });
   //  세션 한 줄(멈춤 보기) — 시험이 window.__rows[sid] 로 정한다(없으면 빈 목록 = 세션 없음).
-  { const om = /sessions\?only=([^&]+)/.exec(p); if (om) { const r = (window.__rows || {})[decodeURIComponent(om[1])]; return j({ sessions: r ? [r] : [] }); } }
+  { const om = /sessions?only=([^&]+)/.exec(p); if (om) { const r = (window.__rows || {})[decodeURIComponent(om[1])]; return j({ sessions: r ? [r] : [] }); } }
   if (p.includes("sessions")) return j({ sessions: [] });
   return j({});
 };</script>`;
@@ -130,7 +130,7 @@ async function PAGE_MAIN() {
   await open(base("s-a1", { appId: "a1", stage: "check", reached: 4, check: { have: ["정리"], missing: [], ver: 2, card: CT } }));
   const ni = $(".v2-studio-name-in"); if (ni) { ni.value = "회의록 정리"; ni.dispatchEvent(new Event("input", { bubbles: true })); }
   const allB = btn(/워크스페이스 모두/); if (allB) allB.click(); await sleep(200);
-  const next1 = btn(/^다음 →$/); R.a1 = { next: !!next1 };
+  const next1 = btn(/^다음$/); R.a1 = { next: !!next1 };
   if (next1) next1.click();
   await sleep(1500);
   R.a1.saves = saves("a1"); R.a1.pubs = pubs("a1"); R.a1.put = !!$(".v2-studio-fin"); R.a1.name = nameTop();
@@ -140,7 +140,7 @@ async function PAGE_MAIN() {
   app("a2", { versions: [[1, "초안"], [2, "고침"], [3, "마무리 · 회의록"]], cur: 3 });
   const p2 = window.__prompts.length;
   await open(base("s-a2", { appId: "a2", stage: "check", reached: 4, check: { have: ["정리"], missing: [], ver: 2, card: CT } }));
-  const next2 = btn(/^다음 →$/); if (next2) next2.click();
+  const next2 = btn(/^다음$/); if (next2) next2.click();
   await sleep(1200);
   R.a2 = { next: !!next2, saves: saves("a2"), pubs: pubs("a2"), put: !!$(".v2-studio-fin"), asked: window.__prompts.length - p2 };
 
@@ -246,7 +246,7 @@ async function PAGE_MAIN() {
   await open(base("s-b3", { appId: "b3", stage: "fix", card: null, title: "메모" }));
   const tab2 = $$(".v2-studio-bar > *")[1]; if (tab2 && tab2.tagName === "BUTTON") tab2.click();
   await sleep(800);
-  R.b3 = { now: txt($(".v2-studio-now")), next: !!btn(/^다음 →$/), spin: !!$(".v2-studio-app-body .v2-studio-spin") };
+  R.b3 = { now: txt($(".v2-studio-now")), next: !!btn(/^다음$/), spin: !!$(".v2-studio-app-body .v2-studio-spin") };
 
   // ── B4 4-4 — ② 에 있는데(다시 기획을 청한 뒤) 첫 판이 저장된다
   window.__step = "B4";
@@ -506,7 +506,7 @@ async function PAGE_MAIN() {
   window.__step = "R8";
   app("r8", { server: true, manifest: { id: "r8", title: "회의록", studio: { place: "both", card } } });
   await open(base("s-r8", { appId: "r8", stage: "check", reached: 4, check: { have: ["정리"], missing: [], ver: 2, card: CT } }));
-  const n8 = btn(/^다음 →$/); if (n8) n8.click();
+  const n8 = btn(/^다음$/); if (n8) n8.click();
   await sleep(300);
   const tab5 = $$(".v2-studio-bar > *")[4];
   R.r8 = { next: !!n8, now: txt($(".v2-studio-now")), tab5: tab5 ? tab5.tagName : null };
@@ -579,7 +579,7 @@ same(R.b6, { buildStarts: 0, spawns: 0, open: false }, "B6 4-7 준비하는 사�
 same(R.b9 && [R.b9.tab, R.b9.done, R.b9.stage, R.b9.sent], [2, false, "draft", 0], "B9 4-10 기록 없이 이어 열기 · 이미 초안을 청한 세션 — 초안 기다림으로 연다(② 「완료」 로 또 청하지 않게)");
 same(R.c1, "새 앱", "C1 6-11 이름 없이 시작 · 카드 전 — 머리줄은 「새 앱」(설명 전체가 이름처럼 뜨지 않게)");
 check(R.c3 && R.c3.early === "" && /다섯 번째 버전이 나왔어요/.test(R.c3.late || ""), "C3 6-10 판 정보를 받기 전 ③ 제목은 비우고 · 받으면 그 판으로", JSON.stringify(R.c3));
-check(R.e1 && R.e1.btn && R.e1.toasts.some((t) => /^앱 화면을 열지 못했어요\(.+\)$/.test(t)) && plain(R.e1.toasts), "E1 6-15 「앱 화면으로 보기」 가 서버 오류로 못 열면 «앱 화면을 열지 못했어요(까닭)»", JSON.stringify(R.e1));
+check(R.e1 && R.e1.btn && R.e1.toasts.some((t) => /^앱 화면을 열지 못했어요\. .+$/.test(t)) && plain(R.e1.toasts), "E1 6-15 「앱 화면으로 보기」 가 서버 오류로 못 열면 «앱 화면을 열지 못했어요. 까닭»", JSON.stringify(R.e1));
 same(R.q1, { appId: "", stage: "plan" }, "Q1 B1 사람 코멘트 속 app_pull · (id 12) · AI 의 app_pull 읽기는 이 만들기의 앱이 아니다");
 same(R.q2, { appId: "" }, "Q2 B1 기록이 가리킨 앱이 남의 앱이면 잇지 않는다");
 check(R.q3 && R.q3.saved === false && !/쓰지 않았어요/.test(R.q3.now || "") && /쓰는 중/.test(R.q3.now || "") && R.q3.prev, "Q3 B2 되지은 표시는 기록에 안 남는다 · ① 다시 기획 뒤엔 «쓰는 중» · 지난 카드를 함께 보낸다", JSON.stringify(R.q3));

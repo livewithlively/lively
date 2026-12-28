@@ -64,6 +64,8 @@ test("복원 fresh — 피커 갈래만 새 대화로 접는다 · 대화를 아
   assert.deepEqual(freshInsteadOfPicker({ resumePick: true }, { fresh: true }), {});
   assert.deepEqual(freshInsteadOfPicker({ resume: "abc" }, { fresh: true }), { resume: "abc" });
   assert.deepEqual(freshInsteadOfPicker({}, { fresh: true }), {});
+  assert.deepEqual(freshInsteadOfPicker({ resumePick: true }, { fresh: true }, "abc"), { resume: "abc" }, "대화를 아는데 못 쟀을 뿐이면 그 대화로 연다(#6520)");
+  assert.deepEqual(freshInsteadOfPicker({}, { fresh: true }, "abc"), {}, "«없다» 확답은 그대로 새 대화다");
   assert.deepEqual(freshInsteadOfPicker({ resumePick: true }, {}), { resumePick: true });
   assert.deepEqual(freshInsteadOfPicker({ resumePick: true }, undefined), { resumePick: true });
   assert.deepEqual(freshInsteadOfPicker({ resumePick: true }, { fresh: "true" }), { resumePick: true }, "참(true)만 받는다");

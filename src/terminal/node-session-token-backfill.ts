@@ -103,7 +103,7 @@ const forgetters = new Set<(nodeId: string, id: string) => void>();
 /** #6704 — 그 세션이 다른 컴퓨터로 옮겨 갔다. 같은 번호로 새로 구운 토큰을 «사라진 세션의 것» 으로 읽어 거두지 않게 잊는다. */
 export function forgetMintedTokens(nodeId: string, id: string): void { for (const f of forgetters) f(nodeId, id); }
 
-/** 스냅샷 한 판을 처리하는 기계 — 프로세스에 하나(기억: 처리한 세션·실패 시각·여기서 심은 세션·직전 스냅샷). */
+/** 스냅샷 한 판을 처리하는 기계 — 워크스페이스에 하나(기억: 처리한 세션·실패 시각·여기서 심은 세션·직전 스냅샷). */
 export function createNodeSessionTokenBackfill(deps: BackfillDeps = defaultBackfillDeps()) {
   const doneAt = new Map<string, number>();               // `${nodeId}|${id}` → 확인한 시각(실었거나 건너뛰었다) — recheckMs 뒤 다시 판정
   const failedAt = new Map<string, number>();             // 같은 키 — 마지막 실패 시각(백오프)

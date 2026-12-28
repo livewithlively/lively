@@ -139,10 +139,10 @@ function builtinPage(data, onChange: () => void): HTMLElement {
         // 관리 데이터(state.admin.data)는 같은 객체다 — 다시 받지 않고 그 자리에서 맞춘다(470행 응답을 매번 받지 않게).
         const o = cur();
         if (o) Object.assign(o, body); else { const row = { ...body }; (data.tools = data.tools || []).push(row); over.set(name, row); }
-        toast('저장됨 — 구성원 다음 대화부터');
+        toast('저장했습니다. 구성원이 다음 대화를 열 때부터 적용됩니다');
         onChange();
       } catch (e) {
-        toast((e as Error).message, true);
+        toast('도구 설정을 저장하지 못했습니다. ' + (e as Error).message, true);
         sw.set(exposedNow()); aa.checked = aaNow();
       }
     };
@@ -167,7 +167,7 @@ function builtinPage(data, onChange: () => void): HTMLElement {
           nameBtn,
           c.description ? el('div', { class: 'dlv-tool-s', text: firstLine(c.description) }) : null),
         el('div', { class: 'dlv-tool-a' },
-          !def ? el('span', { class: 'dlv-tag', text: '기본 미노출', title: '코드 기본값은 꺼짐 — 여기서 켤 수 있습니다' }) : null,
+          !def ? el('span', { class: 'dlv-tag', text: '기본 미노출', title: '처음 설정은 꺼짐입니다. 여기서 켤 수 있습니다' }) : null,
           uses,
           al,
           el('label', { class: 'dlv-chk' }, aa, '자동승인'),
@@ -205,8 +205,8 @@ function apiPage(data, onChange: () => void): HTMLElement {
       };
       try {
         await api('/api/ui/org/tool', { method: 'POST', body: JSON.stringify(payload) });
-        t.enabled = sw.input.checked; toast('저장됨 — 구성원 다음 대화부터'); onChange();
-      } catch (e) { toast((e as Error).message, true); sw.set(t.enabled !== false); }
+        t.enabled = sw.input.checked; toast('저장했습니다. 구성원이 다음 대화를 열 때부터 적용됩니다'); onChange();
+      } catch (e) { toast('도구 설정을 저장하지 못했습니다. ' + (e as Error).message, true); sw.set(t.enabled !== false); }
     });
     const meta = [(t.method || 'GET'), t.level || 'L0', authWord(t)].join(' · ');
     const row = el('div', { class: 'dlv-tool' + (t.enabled === false ? ' off' : '') },
@@ -225,10 +225,10 @@ function apiPage(data, onChange: () => void): HTMLElement {
   const total = el('span', { class: 'dlv-n' });
   const list = el('div', { class: 'dlv-tools' }, ...rows.map((r) => r.row));
   return el('div', { class: 'dlv-page' },
-    dlvHead('사내 API 도구', '게이트웨이가 외부 서비스의 API 를 대신 불러 주는 도구입니다. 켜 두면 기본 제공 도구와 같은 방식으로 AI 에게 주어집니다.',
+    dlvHead('사내 API 도구', '라이블리 서버가 외부 서비스의 API를 대신 불러 주는 도구입니다. 켜 두면 기본 제공 도구와 같은 방식으로 AI가 쓸 수 있습니다.',
       { right: toAdmin('＋ 도구 등록', 'proxy', () => { state.admin.toolSel = '__new__'; }) }),
     dlvBox([el('span', { text: '도구' }), total],
-      '등록·인증 방식·외부 호출 안전범위(allowlist)는 관리 ▸ AI 도구에서 정합니다 — 바깥과 잇는 설정이라 거기 둡니다.',
+      '등록, 인증 방식, 접속할 수 있는 주소(allowlist)는 [관리]의 [AI 도구]에서 정합니다.',
       proxy.length ? listBar('도구 이름·설명·주소로 찾기', rows, list, total, !!data.canEdit) : null,
       proxy.length ? list : el('p', { class: 'dlv-empty', text: '등록된 사내 API 도구가 없습니다.' })));
 }
@@ -236,7 +236,7 @@ function apiPage(data, onChange: () => void): HTMLElement {
 // ── ③ 외부 도구 서버(MCP) — 목록(읽기). 등록·연결은 관리 화면(admin). ──
 function mcpPage(data): HTMLElement {
   const servers = (data.mcpServers || []).slice().sort((a, b) => Number(b.enabled !== false) - Number(a.enabled !== false) || String(a.name).localeCompare(String(b.name)));
-  const way = (s) => (s.mode === 'client' ? '구성원 PC 에 직접 연결' : '게이트웨이 경유');
+  const way = (s) => (s.mode === 'client' ? '구성원 PC 에 직접 연결' : '라이블리 서버를 거침');
   const rows = servers.map((s) => {
     const n = (s.tools_snapshot || []).length;
     const meta = [way(s), s.auth_mode === 'oauth' ? '구성원이 각자 로그인' : s.auth_env ? '조직 공용 자격' : null, n ? '도구 ' + n : null].filter(Boolean).join(' · ');
@@ -251,7 +251,7 @@ function mcpPage(data): HTMLElement {
   });
   return el('div', { class: 'dlv-page' },
     dlvHead('외부 도구 서버', '다른 회사가 만든 MCP 서버를 통째로 연결한 것입니다. 그 안의 도구 목록은 그 서버가 정하고, 구성원이 연결(로그인)한 뒤부터 AI 가 씁니다.',
-      { right: toAdmin('등록 · 편집 →', 'mcp') }),
+      { right: toAdmin('등록하고 편집하기', 'mcp') }),
     dlvBox(dlvTitleN('서버', servers.length), null,
       servers.length ? el('div', { class: 'dlv-tools' }, ...rows) : el('p', { class: 'dlv-empty', text: '연결된 외부 도구 서버가 없습니다.' })));
 }

@@ -10,6 +10,15 @@ name: mobile-share-e2e
 #  언제 도나: 손으로 돌릴 때만. 앱의 공유 창이나 웹의 시키는 칸(web/v2/share-*.ts)을 고쳤으면 QA 에 올린 뒤 한 번 돌린다.
 on:
   workflow_dispatch:
+    inputs:
+      only_downloads:
+        description: '앱 안의 내려받기(5 · 6번)만 본다. 자료는 앞서 돌린 3번 시험이 남긴 것을 쓴다.'
+        type: boolean
+        default: false
+      only_launch:
+        description: '앱을 켤 때의 화면(#6916)만 영상으로 남긴다.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,13 +29,9 @@ concurrency:
 
 jobs:
   ios:
-    #  애플 칩 맥은 배정이 안 되는 때가 있어(2026-12-22 밤 · 12-23 낮) 두 종류를 함께 걸고 먼저 끝나는 쪽을 본다.
-    #   인텔 맥은 바로 오지만 쓰지 않는다 — 시뮬레이터 안의 통신이 막혀 example.com 도 열리지 않았다(실행 51232481797).
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-26]
-    runs-on: ${{ matrix.os }}
+    #  release-mobile.yml 과 같은 맥 — 스토어에 올리는 앱과 같은 도구로 지어야 시험이 그 앱을 말한다.
+    #   인텔 맥은 쓰지 않는다 — 시뮬레이터 안의 통신이 막혀 example.com 도 열리지 않았다(실행 51232481797).
+    runs-on: xcode-27
     timeout-minutes: 110
     env:
       SHOTS: ${{ github.workspace }}/share-shots
@@ -40,10 +45,7 @@ jobs:
       - name: Xcode 고르기
         shell: bash
         run: |
-          #  release-mobile.yml 과 같은 고르기 — 가장 새 26.
-          X="$(printf '%s\n' /Applications/Xcode_26*.app | grep -v '\*' | sort -V | tail -1 || true)"
-          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
-          xcodebuild -version
+          bash mobile/scripts/pick-xcode.sh
           xcrun simctl list runtimes
           mkdir -p "$SHOTS"
 
@@ -81,7 +83,8 @@ jobs:
         run: |
           SDK="$(xcrun --sdk iphonesimulator --show-sdk-version)"
           RT="$(xcrun simctl list runtimes -j | SDK="$SDK" node -e '
-            const rs = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes.filter((r) => r.isAvailable && r.platform === "iOS");
+            const rs = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes.filter((r) => r.isAvailable && r.platform === "iOS"
+              && r.supportedDeviceTypes.some((d) => d.name === "iPhone 16 Pro"));   // 같은 27.2 에 접는 아이폰만 되는 런타임이 따로 있다
             const major = process.env.SDK.split(".")[0];
             const same = rs.filter((r) => r.version.split(".")[0] === major);
             const pick = (same.length ? same : rs).sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).pop();
@@ -104,11 +107,20 @@ jobs:
 
       - name: 1. 로그인 전 — 공유 창이 앱을 먼저 열라고 말한다
         id: t1
-        if: ${{ !cancelled() && env.UDID != '' }}
+        if: ${{ !cancelled() && env.UDID != '' && !inputs.only_downloads && !inputs.only_launch }}
         shell: bash
         env:
           TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
         run: bash mobile/e2e/ios-share/run-test.sh test1_signedOutSheetSaysOpenTheApp
+
+      - name: 켤 때의 화면 — 로그인 전
+        if: ${{ !cancelled() && env.UDID != '' && !inputs.only_downloads }}
+        shell: bash
+        run: |
+          #  첫 실행은 앱을 까는 몫이 섞여 느리다 — 한 번 켜 두고 찍는다.
+          xcrun simctl launch "$UDID" io.lvly.app; sleep 15
+          for L in light dark; do bash mobile/e2e/ios-share/record-launch.sh l0-signed-out "$L" 8; done
+          xcrun simctl ui "$UDID" appearance light
 
       - name: 2. 앱 로그인
         id: t2
@@ -120,8 +132,18 @@ jobs:
           TEST_RUNNER_QA_PASSWORD: ${{ secrets.MOBILE_E2E_QA_PASSWORD }}
         run: bash mobile/e2e/ios-share/run-test.sh test2_signInToTheApp
 
+      - name: 켤 때의 화면 — 로그인한 사람
+        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_downloads }}
+        shell: bash
+        env:
+          QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
+        run: |
+          if [ -z "$QA_EMAIL" ]; then echo "시험 계정이 없다 — 건너뛴다"; exit 0; fi
+          for L in light dark; do bash mobile/e2e/ios-share/record-launch.sh l1-signed-in "$L" 18; done
+          xcrun simctl ui "$UDID" appearance light
+
       - name: 3. 사진 공유 → 작은 홈 → 보내기
-        if: ${{ !cancelled() && steps.t2.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_downloads && !inputs.only_launch }}
         shell: bash
         env:
           TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
@@ -134,7 +156,7 @@ jobs:
           exit $RC
 
       - name: 4. 사파리 주소 공유
-        if: ${{ !cancelled() && steps.t2.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_downloads && !inputs.only_launch }}
         shell: bash
         env:
           TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
@@ -142,6 +164,22 @@ jobs:
         run: |
           xcrun simctl openurl "$UDID" https://example.com; sleep 4
           bash mobile/e2e/ios-share/run-test.sh test4_safariLinkFillsTheText
+
+      - name: 5. 자료 탭에서 내려받기 → 파일에 저장
+        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_launch }}
+        shell: bash
+        env:
+          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
+          TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
+        run: bash mobile/e2e/ios-share/run-save-test.sh test5_downloadFromSources
+
+      - name: 6. 세션 자료 칸에서 내려받기 → 파일에 저장
+        if: ${{ !cancelled() && steps.t2.outcome == 'success' && !inputs.only_launch }}
+        shell: bash
+        env:
+          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
+          TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
+        run: bash mobile/e2e/ios-share/run-save-test.sh test6_downloadFromSessionFiles
 
       - name: 기록 (키체인 상태 번호 · 확장 충돌)
         if: ${{ !cancelled() && env.UDID != '' }}
@@ -154,7 +192,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: share-shots-${{ matrix.os }}
+          name: share-shots
           path: share-shots
           if-no-files-found: warn
           retention-days: 7

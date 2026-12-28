@@ -230,7 +230,7 @@ type SourceDeleteInput = z.infer<z.ZodObject<typeof sourceDeleteInput>>;
 const sourceDelete: Capability = {
   name: "source_delete",
   title: "자료 삭제",
-  description: "자료를 삭제한다(감사 스냅샷 보존, knowledge_source 인용은 CASCADE 정리·지식은 생존). ⚠ 사람이 정한다 — AI 가 스스로 부르면 403. 메신저의 1:1 대화에서 도는 기본 에이전트가 부르면 본인에게 확인 단추가 가고, 누르면 지워진다.",
+  description: "자료를 삭제한다(감사 스냅샷 보존, knowledge_source 인용은 CASCADE 정리·지식은 생존). ⚠ 사람이 정한다 — AI 가 스스로 부르면 403. 에이전트가 메신저의 1:1 대화에서 부르면 부탁한 사람에게 확인 단추가 가고, 정해 둔 업무에서 부르면 책임자의 판정함에 남는다. 허락하면 지워진다.",
   scope: "memory",
   input: sourceDeleteInput,
   expose: {

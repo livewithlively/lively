@@ -161,7 +161,7 @@ const FRAME = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href=
   var end = Number(q.get('end') || -1);
   if (end >= 0) setTimeout(function () { say({ type: 'lively-term-status', text: '세션 종료됨', cls: 'end' }); }, end);
   var err = Number(q.get('err') || -1);
-  if (err >= 0) setTimeout(function () { say({ type: 'lively-term-status', text: '연결 끊김 — 재연결 중…', cls: 'err' }); }, err);
+  if (err >= 0) setTimeout(function () { say({ type: 'lively-term-status', text: '연결이 끊겼습니다. 다시 연결하는 중…', cls: 'err' }); }, err);
   var gone = Number(q.get('gone') || -1);
   if (gone >= 0) setTimeout(function () { parent.postMessage({ type: 'lively-term-gone', id: id, restorable: true, canRestore: true }, location.origin); }, gone);
 })();
@@ -566,7 +566,7 @@ async function PAGE_MAIN() {
     {
       const v = mount("box-w19", "ink=900", { firstPrompt: "첫 지시" });
       await sleep(300);
-      const r19 = row("box-w19", true); r19.label = "리브 — 처음 설정 점검";   // 이름으로 알아보는 옛 킥오프 세션(web/session-chat.ts LIV_KICKOFF_LABEL)
+      const r19 = row("box-w19", true); r19.label = "리브의 처음 설정 점검";   // 이름으로 알아보는 옛 킥오프 세션(web/session-chat.ts LIV_KICKOFF_LABEL)
       v.h.update(r19);
       await sleep(200);
       R.w19 = { afterUpdate: v.snap() };
@@ -731,7 +731,7 @@ async function PAGE_MAIN() {
       SC.setViewers("box-w35", [{ id: "jang", name: "장원준", term: true }]);   // 막 들은 얼굴 줄 — 장원준이 터미널로 보고 있다
       const v = mount("box-w35", "ink=300", { awaitViewers: true });
       await sleep(1500);
-      R.w35 = { before: v.snap(), note: v.box.textContent.includes("장원준님이 이 세션을 터미널로 보고 있어요") };
+      R.w35 = { before: v.snap(), note: v.box.textContent.includes("장원준님이 이 세션을 터미널로 보고 있어 대화 화면으로 보여 드립니다") };
       v.h.update(row("box-w35", true));                                  // 목록 갱신(20초 주기)이 비켜 선 화면을 터미널로 되돌리지 않는다
       await sleep(200);
       R.w35.beforeUpdate = v.snap();
@@ -743,7 +743,7 @@ async function PAGE_MAIN() {
       await sleep(400);
       R.w35.afterSend = v.snap();
       await sleep(2600);
-      R.w35.after = v.snap(); R.w35.noteAfter = v.box.textContent.includes("터미널로 보고 있어요");
+      R.w35.after = v.snap(); R.w35.noteAfter = v.box.textContent.includes("터미널로 보고 있");
       v.h.update(row("box-w35", true));                                  // 그 뒤 목록 갱신 — 터미널 그대로
       await sleep(200);
       R.w35.afterUpdate = v.snap();
@@ -778,10 +778,10 @@ async function PAGE_MAIN() {
       SC.setViewers("box-w35b", [{ id: "jang", name: "장원준", term: true }]);   // 비켜 섰다가 쥐고 있던 사람이 나간다
       const v = mount("box-w35b", "ink=300", { awaitViewers: true });
       await sleep(300);
-      R.w35b = { yielded: v.snap(), note: v.box.textContent.includes("터미널로 보고 있어요") };
+      R.w35b = { yielded: v.snap(), note: v.box.textContent.includes("터미널로 보고 있") };
       SC.setViewers("box-w35b", [{ id: "jang", name: "장원준", term: false }]);
       await sleep(300);
-      R.w35b.after = v.snap(); R.w35b.noteAfter = v.box.textContent.includes("터미널로 보고 있어요");
+      R.w35b.after = v.snap(); R.w35b.noteAfter = v.box.textContent.includes("터미널로 보고 있");
       v.done();
     }
     {
@@ -806,7 +806,7 @@ async function PAGE_MAIN() {
       R.w40.right = { s: v.snap(), view: v.h.viewMode(), evs: VIEW_EVS - ev0 };
       SC.setViewers("box-w40", [{ id: "jang", name: "장원준", term: true }]);   // 다시 켜며 찍은 도장의 응답
       await sleep(150);
-      R.w40.after = v.snap(); R.w40.note = v.box.textContent.includes("장원준님이 이 세션을 터미널로 보고 있어요"); R.w40.viewAfter = v.h.viewMode();
+      R.w40.after = v.snap(); R.w40.note = v.box.textContent.includes("장원준님이 이 세션을 터미널로 보고 있어 대화 화면으로 보여 드립니다"); R.w40.viewAfter = v.h.viewMode();
       v.h.reshown();                                                     // 비켜 선 화면을 다시 켜도 그대로
       await sleep(100);
       R.w40.again = v.snap();
@@ -870,7 +870,7 @@ async function PAGE_MAIN() {
       SC.setViewers("box-w40d", [{ id: "jang", name: "장원준", term: true }]);   // 떠나지 않은 채(곁칸 등) 밀려 온 줄 — 막 들었다
       await sleep(100);
       v.h.reshown();
-      R.w40d = { right: v.snap(), note: v.box.textContent.includes("장원준님이 이 세션을 터미널로 보고 있어요") };
+      R.w40d = { right: v.snap(), note: v.box.textContent.includes("장원준님이 이 세션을 터미널로 보고 있어 대화 화면으로 보여 드립니다") };
       v.done();
     }
     // W22 — 되살린 화면(매니지드 행) · 먼저 그리고 말은 2.6초에 들어간다
@@ -1215,7 +1215,7 @@ check((w16.after || {}).term && !(w16.after || {}).warm && w16.endAt != null && 
 const w17 = R.w17 || {};
 check((w17.after || {}).term && !w17.focusedFrame && w17.active === "outside", "W17 이 화면 밖에 초점이 있으면 넘기되 초점은 빼앗지 않는다", w17);
 const w18 = R.w18 || {};
-check((w18.after || {}).warm && !(w18.after || {}).term && /재연결/.test(String((w18.after || {}).chip || "")), "W18 연결 오류는 넘기지 않되 머리줄 칩으로 보인다", w18.after);
+check((w18.after || {}).warm && !(w18.after || {}).term && /다시 연결하는 중/.test(String((w18.after || {}).chip || "")), "W18 연결 오류는 넘기지 않되 머리줄 칩으로 보인다", w18.after);
 
 const w19 = R.w19 || {};
 check(!(w19.afterUpdate || {}).warm && !(w19.afterUpdate || {}).term && w19.ink && !(w19.after || {}).term && !w19.termAt,
@@ -1230,7 +1230,7 @@ check((w20b.during || {}).warm && w20b.n === 1 && !w20b.qstate, "W20b 기록에 
 const w21 = R.w21 || {};
 check(w21.hasInput && !(w21.duringRevive || {}).term,
   "W21 말로 되살리는 중 목록이 «살아 있다» 를 먼저 실어 와도 옛 화면을 빈 터미널로 넘기지 않는다", w21.duringRevive);
-check(w21.routed === null && w21.sameWrap && !/다시 띄웠|이어받기 세션을 열었/.test(String(w21.toasts || "")),
+check(w21.routed === null && w21.sameWrap && !/이전 대화 기록이 없어 새 대화로 열었습니다|이어받기 세션을 열었/.test(String(w21.toasts || "")),
   "W21 ★ 같은 id 로 되살아나면 옮겨 가지 않는다(onResumed 없음 · 같은 화면 · 알림 없음) — 종전엔 셸이 탭을 통째로 다시 그렸다(#4996)", { routed: w21.routed, sameWrap: w21.sameWrap, toasts: w21.toasts });
 check((w21.afterRestore || {}).warm && (w21.afterRestore || {}).frame && !(w21.afterRestore || {}).term && /전달 대기 중/.test(String(w21.qstate || "")) && w21.outboxAsked >= 1,
   "W21 되살린 뒤 같은 화면이 터미널을 숨겨 붙이고 보낸 말은 «전달 대기» 로 남는다 · 서버 큐를 묻는다(다시 마운트된 화면이 하던 일)", { afterRestore: w21.afterRestore, qstate: w21.qstate, outboxAsked: w21.outboxAsked });
@@ -1379,7 +1379,7 @@ check((w29b.after || {}).term && w29b.termAt >= w29b.echoAt && w29b.termAt <= w2
 {
   //  W44~W49 — #6165 되살리기가 새 세션 id 를 만들어도 화면을 다시 만들지 않는다
   const w44 = R.w44 || {}, w45 = R.w45 || {}, w46 = R.w46 || {}, w47 = R.w47 || {}, w48 = R.w48 || {}, w49 = R.w49 || {};
-  const moved = /이어받기 세션을 열었|다시 띄웠|옮겼습니다/;
+  const moved = /이어받기 세션을 열었|새 대화로 열었|옮겼습니다/;
   check(w44.hasInput && w44.idBefore === "box-w44" && w44.priorBefore === 1 && !(w44.before || {}).frame,
     "W44 전제(배선) — 꺼진 세션은 대화창으로 열리고(액자 없음) 이전 대화가 보인다", { before: w44.before, id: w44.idBefore, prior: w44.priorBefore });
   check(w44.routed === null && w44.sameWrap && w44.sameWrapMid && !moved.test(String(w44.toasts || "")),
@@ -1422,7 +1422,7 @@ check((w29b.after || {}).term && w29b.termAt >= w29b.echoAt && w29b.termAt <= w2
   const w52 = R.w52 || {}, w53 = R.w53 || {}, w54 = R.w54 || {}, w55 = R.w55 || {}, w56 = R.w56 || {};
   check(w52.hasBtn && w52.barBefore && w52.priorBefore === 1 && !(w52.before || {}).frame,
     "W52 전제(배선) — 복원할 좌표가 없는 꺼진 박스는 바닥에 [이어서 대화하기] 단추 줄이 서고 이전 대화가 보인다", { hasBtn: w52.hasBtn, bar: w52.barBefore, prior: w52.priorBefore });
-  check(w52.resumed === 1 && w52.routed === null && w52.sameWrap && Js(w52.rekeyed) === Js([["box-w52", "box-w52n", true]]) && w52.idAfter === "box-w52n" && !moved.test(String(w52.toasts || "")) && !/이어서 열었어요/.test(String(w52.toasts || "")),
+  check(w52.resumed === 1 && w52.routed === null && w52.sameWrap && Js(w52.rekeyed) === Js([["box-w52", "box-w52n", true]]) && w52.idAfter === "box-w52n" && !moved.test(String(w52.toasts || "")) && !/이 대화를 다시 열었습니다/.test(String(w52.toasts || "")),
     "W52 ★ 기록으로 이은 새 박스(mode=resume)를 같은 화면이 이어받는다(옮겨 가지 않음 · 알림 없음) — 종전엔 알림과 함께 다시 그렸다", { resumed: w52.resumed, routed: w52.routed, sameWrap: w52.sameWrap, rekeyed: w52.rekeyed, id: w52.idAfter, toasts: w52.toasts });
   check((w52.afterResume || {}).warm && (w52.afterResume || {}).frame && !(w52.afterResume || {}).term && /session=box-w52n(&|$)/.test(String(w52.frameSrc || "")) && w52.barAfter === false && w52.inputShown === true,
     "W52 이어받은 직후 — 새 박스의 터미널을 숨겨 붙이고 대화창에 머문다 · 바닥 단추 줄이 걷히고 입력칸이 선다", { afterResume: w52.afterResume, frameSrc: w52.frameSrc, bar: w52.barAfter, input: w52.inputShown });
@@ -1430,18 +1430,18 @@ check((w29b.after || {}).term && w29b.termAt >= w29b.echoAt && w29b.termAt <= w2
     "W52 ★ 기다릴 말이 없으니 하네스가 그린 순간 터미널로 넘어간다 · 이전 대화는 한 번만", { after: w52.after, termAt: w52.termAt, prior: w52.prior });
   check(w53.resumed === 1 && w53.routed === "box-w53n" && (w53.rekeyed || []).length === 0 && w53.idAfter === "box-w53",
     "W53 서버가 대화 없는 새 세션을 만들었으면(mode=fallback) 이어받지 않는다 — 화면의 대화가 그 세션 것이 아니다 · 종전대로 옮겨 간다", { routed: w53.routed, rekeyed: w53.rekeyed, id: w53.idAfter });
-  check(w54.hasBtn && w54.saidBefore === 1 && /못 닿고 있어요/.test(String(w54.qBefore || "")),
+  check(w54.hasBtn && w54.saidBefore === 1 && /연결되지 않습니다/.test(String(w54.qBefore || "")),
     "W54 전제(배선) — 오래 못 닿는 세션의 대기 말풍선에 [이어서 열기] 가 선다", { hasBtn: w54.hasBtn, said: w54.saidBefore, q: w54.qBefore });
   check(w54.routed === null && w54.sameWrap && Js(w54.rekeyed) === Js([["box-w54", "box-w54n", true]]) && w54.idAfter === "box-w54n" && !moved.test(String(w54.toasts || "")),
     "W54 ★ [이어서 열기] 가 새 id 를 만들어도 옮겨 가지 않는다(같은 화면 · 알림 없음 · onRekeyed 한 번)", { routed: w54.routed, sameWrap: w54.sameWrap, rekeyed: w54.rekeyed, id: w54.idAfter, toasts: w54.toasts });
-  check((w54.afterRestore || {}).frame && /session=box-w54n(&|$)/.test(String(w54.frameSrc || "")) && w54.saidAfter === 1 && /전달 대기 중/.test(String(w54.qAfter || "")) && !/못 닿고/.test(String(w54.qAfter || "")),
+  check((w54.afterRestore || {}).frame && /session=box-w54n(&|$)/.test(String(w54.frameSrc || "")) && w54.saidAfter === 1 && /전달 대기 중/.test(String(w54.qAfter || "")) && !/연결되지 않습니다/.test(String(w54.qAfter || "")),
     "W54 대기하던 말풍선은 그대로 한 번 · «전달 대기» 로 바뀐다 · 액자는 새 세션의 것", { afterRestore: w54.afterRestore, frameSrc: w54.frameSrc, said: w54.saidAfter, q: w54.qAfter });
   check((w54.after || {}).term && w54.said === 1 && w54.prior === 1,
     "W54 그 말이 들어간 뒤 터미널로 · 말도 이전 대화도 한 번씩", { after: w54.after, said: w54.said, prior: w54.prior });
   check(w55.hasBtn && w55.routed === null && w55.sameWrap && (w55.rekeyed || []).length === 0 && w55.idAfter === "box-w55" && !moved.test(String(w55.toasts || "")) && w55.revivedBefore === false && w55.revivedAfter === true,
     "W55 ★ [이어서 열기] 가 같은 id 로 다시 띄웠으면 옮겨 가지 않는다(알림 없음 · «방금 되살렸다» 를 셸에 알림) — 종전엔 «세션을 다시 띄웠어요» 와 함께 다시 그렸다", { routed: w55.routed, sameWrap: w55.sameWrap, rekeyed: w55.rekeyed, toasts: w55.toasts, revived: [w55.revivedBefore, w55.revivedAfter] });
   check((w55.after || {}).frame && w55.said === 1, "W55 같은 화면이 터미널을 다시 붙이고 대기하던 말은 한 번", { after: w55.after, said: w55.said });
-  check(w56.hasBtn && w56.routed === "box-w56n" && (w56.rekeyed || []).length === 0 && /새 대화로 열었어요/.test(String(w56.toasts || "")),
+  check(w56.hasBtn && w56.routed === "box-w56n" && (w56.rekeyed || []).length === 0 && /새 대화로 열었습니다/.test(String(w56.toasts || "")),
     "W56 [이어서 열기] 가 새 대화로 열렸으면(fresh) 이어받지 않는다 — 종전대로 알림과 함께 옮겨 간다", { routed: w56.routed, rekeyed: w56.rekeyed, toasts: w56.toasts });
   const w57 = R.w57 || {};
   check(w57.hasBtn && w57.routed === "box-w57n" && (w57.rekeyed || []).length === 0 && w57.idAfter === "box-w57",

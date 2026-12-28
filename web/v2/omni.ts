@@ -57,6 +57,7 @@ import { isOmniChordLike, OMNI_MSG, OMNI_CLOSED_MSG, type ChordLike } from '../l
 import { createPreview, type PvRef, type PvOpenMode } from './omni-preview.js';   // #4530 안 A — 고른 결과의 안을 옆 칸에
 import { canOpenInAside, openInAside } from './aside-slot.js';
 import { pinGuest } from '../lib/wiki-list.js';
+import { josa } from '../lib/studio-flow.js';
 import { projHitHref } from '../lib/proj-page.js';   // #3870 프로젝트 줄은 프로젝트 화면으로(사이드바 [→] 와 같은 문)
 
 type Kind = 'proj' | 'know' | 'src' | 'sess' | 'app';
@@ -298,6 +299,7 @@ const ME_TABS: Array<{ tab: string; title: string; aka: string }> = [
   { tab: 'notify', title: '알림 설정', aka: '알림 소리 배너 설정' },
   { tab: 'aiacct', title: 'AI 계정', aka: 'ai 계정 연결 클로드 코덱스 로그인 설정 자동 실행 팀 한도' },
   { tab: 'ai', title: 'AI 개인화', aka: 'ai 개인화 말투 설정' },
+  { tab: 'secret', title: '비밀값', aka: '비밀값 환경변수 시크릿 api 키 토큰 env 설정' },
 ];
 
 // ════════════════════════════════════════════
@@ -392,7 +394,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   const sortBtn = el('button', { type: 'button', class: 'v2-omni-opt v2-omni-sort', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => openSortMenu() }) as HTMLButtonElement;
   function paintSort(): void {
     sortBtn.dataset.sort = String(sortMode);
-    sortBtn.title = sortMode === 'rel' ? '가장 잘 맞는 것부터 종류별로 보여 줍니다 — 눌러서 바꿉니다' : '맨 위에 가장 맞는 결과를 두고, 그 아래는 최근 것부터 보여 줍니다 — 눌러서 바꿉니다';
+    sortBtn.title = sortMode === 'rel' ? '가장 잘 맞는 것부터 종류별로 보여 줍니다. 눌러서 바꿉니다' : '맨 위에 가장 맞는 결과를 두고, 그 아래는 최근 것부터 보여 줍니다. 눌러서 바꿉니다';
     sortBtn.replaceChildren(optIcon('M7 4v16 M3 8l4-4 4 4 M17 20V4 M13 16l4 4 4-4'), el('span', { text: SORT_LABEL[sortMode as OmniSort] }), optIcon(ICONS.chevD));
   }
   function openSortMenu(): void {
@@ -401,7 +403,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     showCtxMenu(r.left, r.bottom + 4, (['recent', 'rel'] as OmniSort[]).map((m) => ({
       label: SORT_LABEL[m], checked: sortMode === m,
       run: () => { if (sortMode === m) return; sortMode = m; saveSort(m); paintSort(); run(true); },
-    })), { minWidth: 150, onClose: () => { sortBtn.setAttribute('aria-expanded', 'false'); if (box) focusInput(); } });
+    })), { minWidth: 150, title: isNarrow() ? '정렬' : undefined, onClose: () => { sortBtn.setAttribute('aria-expanded', 'false'); if (box) focusInput(); } });
   }
   const periodBtn = el('button', {
     type: 'button', class: 'v2-omni-opt v2-omni-period', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
@@ -410,7 +412,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   function paintPeriod(): void {
     const on = period !== 'all';
     periodBtn.classList.toggle('on', on);
-    periodBtn.title = on ? `${periodLabel(period)} 안에서만 찾습니다 — 눌러서 바꿉니다` : '기간으로 좁힙니다';
+    periodBtn.title = on ? `${periodLabel(period)} 안에서만 찾습니다. 눌러서 바꿉니다` : '기간으로 좁힙니다';
     periodBtn.replaceChildren(optIcon(ICONS.clock), el('span', { text: on ? periodLabel(period) : '기간' }), optIcon(ICONS.chevD));
   }
   function openPeriodMenu(): void {
@@ -419,7 +421,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     showCtxMenu(r.left, r.bottom + 4, PERIODS.map((p) => ({
       label: p.label, checked: period === p.key,
       run: () => { if (period === p.key) return; period = p.key; paintPeriod(); run(true); },
-    })), { minWidth: 150, onClose: () => { periodBtn.setAttribute('aria-expanded', 'false'); if (box) focusInput(); } });
+    })), { minWidth: 150, title: isNarrow() ? '기간' : undefined, onClose: () => { periodBtn.setAttribute('aria-expanded', 'false'); if (box) focusInput(); } });
   }
   const tools = el('span', { class: 'v2-omni-tools', role: 'group', 'aria-label': '기간과 정렬' }, periodBtn, sortBtn);
   const filters = el('div', { class: 'v2-omni-filters' }, tabs, tools);
@@ -530,7 +532,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     //   그 전 판은 둘째 줄이 비면 key 를 보였는데 3차가 둘째 줄을 늘 채우면서 key 가 사라졌다. 번호(프로젝트·태스크·세션)는 이름 뒤에 선다(noEl).
     if (h.kind === 'know' && h.ident) {
       const id = identKind(h.ident, terms);
-      dot(); bits.push(el('code', { class: 'v2-omni-key kk' + (id === 'exact' ? ' exact' : ''), title: '지식 key — ' + h.ident }, ...hl(h.ident)));
+      dot(); bits.push(el('code', { class: 'v2-omni-key kk' + (id === 'exact' ? ' exact' : ''), title: '지식 이름: ' + h.ident }, ...hl(h.ident)));
     }
     //  번호로 온 세션 — 왜 떴는지(그 번호의 프로젝트·태스크의 세션이다)를 번호로 말한다. 그 세션이 이름 뒤에 단 번호와 같으면
     //   되풀이하지 않는다(이름 뒤 번호가 «친 번호» 표시로 이미 말한다).
@@ -651,7 +653,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
         shown.add(h.key);
         const i = rowNodes.length;
         const node = el('div', {
-          class: 'v2-omni-chip', role: 'option', id: 'v2-omni-opt-' + i, 'aria-selected': 'false', title: h.title + ' — 다시 찾기',
+          class: 'v2-omni-chip', role: 'option', id: 'v2-omni-opt-' + i, 'aria-selected': 'false', title: h.title + '. 다시 찾기',
           onmousemove: (e: MouseEvent) => { if ((e.movementX || e.movementY) && selKey !== h.key) { selKey = h.key; userMoved = true; mark(false); } },
           onclick: () => go(i, 'here'),
         }, icon(h.kind, 'v2-omni-chip-ic', h.icon), el('span', { class: 'v2-omni-chip-t', text: h.title })) as HTMLElement;
@@ -821,8 +823,8 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   const otherCount = (): number => (tab === 'all' ? 0 : hits.filter((h) => !h.sim && isReal(h) && h.kind !== 'src' && !kindShown(h.kind)).length);
   const emptyWhy = (): string => {
     const why: string[] = [];
-    if (tab !== 'all') why.push(otherCount() ? `«${tabLabel()}» 에는 없고 다른 종류에 있습니다.` : `«${tabLabel()}» 에서만 찾았습니다.`);
-    else why.push('자료는 «자료» 탭을 눌러야 찾습니다.');
+    if (tab !== 'all') why.push(otherCount() ? `[${tabLabel()}]에는 없고 다른 종류에 있습니다.` : `[${tabLabel()}]에서만 찾았습니다.`);
+    else why.push('자료는 [자료] 탭을 눌러야 찾습니다.');
     if (period !== 'all') why.push(`${periodLabel(period)} 안의 결과만 봤습니다. 기간을 넓히면 더 나올 수 있습니다.`);
     return why.join(' ');
   };
@@ -843,7 +845,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
       : showNone ? [el('b', { text: '결과가 없습니다' }), el('p', { text: emptyWhy() }),
         ...(other ? [el('button', { class: 'v2-omni-none-go', type: 'button', onclick: () => setTab('all') }, el('span', { text: `전체에서 ${fmtN(other)}개 보기` }))] : [])]
         : []));
-    if (q && convLoosened.length && kindShown('sess') && rowHits.some((h) => h.tier === 'weak')) parts.push(`«${convLoosened.join('» · «')}» 은(는) 글자 그대로는 없어 비슷한 글자로 찾았습니다.`);
+    if (q && convLoosened.length && kindShown('sess') && rowHits.some((h) => h.tier === 'weak')) parts.push(`"${convLoosened.join(', ')}" 그대로인 글이 없어 비슷한 글로 찾았습니다.`);
     if (q && convNoteText && kindShown('sess')) parts.push(convNoteText);
     if (q && simDegraded && kindShown('know')) parts.push('뜻이 비슷한 지식은 지금 가져오지 못했습니다.');
     note.hidden = !parts.length;
@@ -1034,17 +1036,17 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
       if (hooks!.openMe) {
         for (const m of ME_TABS.filter((x) => matchAllAcross([x.title, x.aka], terms)).slice(0, 3)) {
           out.push({ kind: 'app', key: 'me:' + m.tab, title: m.title, sub: '[나] 창에서 엽니다', label: '설정',
-            pv: { t: 'text', lines: [`[나] 창의 «${m.title}» 칸을 엽니다.`], act: '열기' },
+            pv: { t: 'text', lines: [`[나] 창의 [${m.title}] 칸을 엽니다.`], act: '열기' },
             run: () => { omniClose({ restoreFocus: false }); hooks!.openMe!(m.tab); } });
         }
       }
       //  명령 — 찾는 것이 없을 때 바로 할 수 있는 일. 늘 맨 아래(시각이 없어 «바로 가기» 묶음).
       const short = q.length > 40 ? q.slice(0, 40) + '…' : q;
-      if (q && hooks!.newSession) out.push({ kind: 'app', key: 'cmd:new-session', title: `«${short}» 로 새 세션 시작`, sub: '이 글을 첫 지시로 새 AI 세션을 엽니다', label: '명령',
-        pv: { t: 'text', lines: ['찾는 것이 없으면 바로 시킬 수 있습니다.', `새 탭에 홈을 열고 입력칸에 «${short}» 를 넣어 둡니다. 보내기 전에 고칠 수 있습니다.`], act: '새 세션 시작' },
+      if (q && hooks!.newSession) out.push({ kind: 'app', key: 'cmd:new-session', title: `${josa(`"${short}"`, '으로')} 새 세션 시작`, sub: '이 글을 첫 지시로 새 AI 세션을 엽니다', label: '명령',
+        pv: { t: 'text', lines: ['찾는 것이 없으면 바로 시킬 수 있습니다.', `새 탭에 홈을 열고 입력칸에 ${josa(`"${short}"`, '을')} 적어 둡니다. 보내기 전에 고칠 수 있습니다.`], act: '새 세션 시작' },
         run: () => { omniClose({ restoreFocus: false }); hooks!.newSession!(q); } });
-      if (q) out.push({ kind: 'app', key: 'cmd:new-know', title: `«${short}» 제목으로 새 지식 쓰기`, sub: '새 지식 문서를 엽니다', label: '명령', href: '#/knowledge/new?title=' + encodeURIComponent(q),
-        pv: { t: 'text', lines: [`제목이 «${short}» 인 새 지식 문서를 엽니다.`] } });
+      if (q) out.push({ kind: 'app', key: 'cmd:new-know', title: `"${short}" 제목으로 새 지식 쓰기`, sub: '새 지식 문서를 엽니다', label: '명령', href: '#/knowledge/new?title=' + encodeURIComponent(q),
+        pv: { t: 'text', lines: [`제목이 "${short}"인 새 지식 문서를 엽니다.`] } });
     }
     return out.filter((h) => !sinceMs || h.kind === 'app' || inPeriod(h.at, sinceMs));
   }
@@ -1110,8 +1112,8 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     const q = (xs: unknown): string[] => (Array.isArray(xs) ? xs.filter((x): x is string => typeof x === 'string' && !!x) : []);
     const missing = q(r.missing), loose = q(r.loose), marks = q(r.marks);
     const parts: string[] = [];
-    if (missing.length) parts.push(`«${missing.join('» · «')}» 없음`);
-    if (loose.length) parts.push(marks.length ? `«${marks.join('» · «')}» (으)로 찾음` : '비슷한 글자로 찾음');
+    if (missing.length) parts.push(`"${missing.join(', ')}" 없음`);
+    if (loose.length) parts.push(marks.length ? `"${marks.join(', ')}"(으)로 찾음` : '비슷한 글자로 찾음');
     //  글자로는 맞은 자리가 없고 뜻으로만 가까운 세션(서버가 세션 요약과 검색어의 뜻을 견줬다).
     if (!parts.length && typeof r.sem === 'number' && !(Array.isArray(r.fields) && r.fields.length)) return '뜻이 비슷함';
     return parts.join(' · ') || 'AI 가 잠깐 한 말';
@@ -1122,7 +1124,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   const full = (src: string, n: number, rows: unknown[]): void => { if (rows.length >= Math.min(50, n * moreFactor)) fullSrc.add(src); };
   const failOf = (src: string, my: number, signal: AbortSignal) => (e: any): void => {
     if (my !== seq || signal.aborted) return;
-    if (src === 'conv') convNoteText = '대화 결과를 가져오지 못했습니다 — ' + failText(e) + '.';
+    if (src === 'conv') convNoteText = '대화 결과를 가져오지 못했습니다. ' + failText(e) + '.';
     if (src === 'sim') simDegraded = true;
     if (src === 'proj' || src === 'know' || src === 'src') failedSrc.add(src);
     put(src, [], my);
@@ -1186,14 +1188,14 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
         const pend = r ? r.pending : 0;
         //  밀린 수를 서버가 못 셌으면(null) 그 사실을 말한다 — 0 으로 읽으면 «다 색인됐다» 는 거짓말이 된다(#4517 재검토).
         const notes: string[] = [];
-        if (pend === null) notes.push('대화 색인이 어디까지 됐는지 확인하지 못했습니다 — 최근 대화는 아직 찾지 못할 수 있습니다.');
-        else if (pend) notes.push(`대화 색인을 만드는 중입니다 — 세션 ${pend}개의 대화는 아직 찾지 못할 수 있습니다.`);
+        if (pend === null) notes.push('대화 검색이 어디까지 준비됐는지 확인하지 못했습니다. 최근 대화는 아직 찾지 못할 수 있습니다.');
+        else if (pend) notes.push(`대화 검색을 준비하고 있습니다. 세션 ${pend}개의 대화는 아직 찾지 못할 수 있습니다.`);
         //  후보는 «낱말을 더 많이 맞춘 세션 → 최근» 순으로 400개까지 모은다(conv-index-store). 드문 낱말을 넣으면 그 세션이 앞에 남는다.
         if (r && r.capped) {
           const cap = Number(r.cap) || 400;
           notes.push(terms.length > 1
-            ? `맞는 세션이 많아 낱말이 더 많이 맞은 세션 ${cap}개 안에서 골랐습니다 — 드문 낱말을 넣거나 기간을 좁히면 정확해집니다.`
-            : `맞는 세션이 많아 최근 세션 ${cap}개 안에서 골랐습니다 — 낱말을 하나 더 넣거나 기간을 좁히면 정확해집니다.`);
+            ? `맞는 세션이 많아 낱말이 더 많이 맞은 세션 ${cap}개 안에서 골랐습니다. 자주 쓰지 않는 낱말을 더 적거나 기간을 좁히면 정확해집니다.`
+            : `맞는 세션이 많아 최근 세션 ${cap}개 안에서 골랐습니다. 낱말을 하나 더 적거나 기간을 좁히면 정확해집니다.`);
         }
         convNoteText = notes.join(' ');
         const rows: any[] = (r && r.results) || [];
@@ -1366,7 +1368,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
 /** 채널 실패를 사람이 읽는 말로. */
 function failText(e: any): string {
   const msg = String((e && e.message) || '').trim();
-  if (!e || !e.status) return '서버에 닿지 못했습니다';
+  if (!e || !e.status) return '서버에 연결하지 못했습니다';
   if (!msg || msg === 'internal_error' || /^요청 실패 \(\d+\)$/.test(msg)) return e.status >= 500 ? '서버에 오류가 났습니다. 잠시 뒤 다시 찾아 주세요' : '요청이 거절됐습니다';
   return msg.replace(/[.。]\s*$/, '');
 }

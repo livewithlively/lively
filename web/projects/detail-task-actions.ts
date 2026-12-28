@@ -7,11 +7,17 @@ import { overlayBox } from '../learn.js';
 import { pjvPopover } from './popover.js';
 import { pjvReloadKeepScroll } from './state.js';
 import { pjvPatchTask } from './task-controls.js';
+import { pjvStatusMeta, pjvTaskStatusDefs } from './status.js';
+import { statusMenuRow } from './proj-menu.js';
+import { confirmDialog, promptDialog } from '../ui-primitives.js';
+import { showRowMenu, type CtxRow } from '../v2/ctx-menu.js';
+import { copyLinkRow, windowRow } from '../v2/ctx-registry.js';
 import { rememberFirstPrompt, spawnSession, takeFirstPrompt } from '../v2/quick-session.js';   // #4084 — 세션 생성은 한 곳(생성 캐시·첫 지시 규약이 거기 묶여 있다)
 import { openRouteMsg } from '../lib/open-route.js';
 import { pickRunNode } from '../v2/node-pick.js';
 import { runPrefs } from '../v2/run-prefs.js';
 import { runAi } from '../v2/ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
+import { touchText } from '../lib/touch-only.js';
 
 // #4084 세션 = 태스크 — 세션 화면으로 간다. 보드는 새 셸 안의 액자로 떠 있으므로 주소는 **바깥 셸**이 연다
 //  (context-map.ts 와 같은 'lively:open-route' 규약). 액자가 아니면(구 셸 단독) 제 주소를 바꾼다.
@@ -42,7 +48,7 @@ async function pjvOpenTaskSession(projectId, t, reload, anchor?, picked?: string
   if (node === null) return;                         // 창에서 그만뒀다
   const made = await spawnSession('', { projectId: Number(projectId), taskId: Number(t.id), ...(typeof node === 'string' ? { node } : {}) });
   if (!made) return;                                 // 이유는 spawnSession 이 toast 로 이미 말했다
-  toast('이 태스크를 맡은 세션을 열었어요.');
+  toast('이 태스크를 맡은 세션을 열었습니다.');
   pjvReloadKeepScroll(reload);
   pjvOpenSessionRoute(made.id);
 }
@@ -59,7 +65,7 @@ function pjvGoTaskWorkspace(projectId, t, reload, anchor?, picked?: string) {
 function pjvShowInlineSubtask(projectId, parentTask, subBox, reload) {
   const existing = subBox.querySelector('.pjv-subadd');
   if (existing) { const i = existing.querySelector('input'); if (i) i.focus(); return; }
-  const input = el('input', { type: 'text', class: 'pjv-addrow-input', placeholder: '하위 태스크 이름 입력 후 Enter (Esc 취소)', maxlength: '200' });
+  const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('하위 태스크 이름', '하위 태스크 이름을 적고 Enter (취소는 Esc)'), maxlength: '200' });
   const row = el('div', { class: 'pjv-subadd' }, input);
   subBox.append(row);
   setTimeout(() => input.focus(), 0);
@@ -71,36 +77,40 @@ function pjvShowInlineSubtask(projectId, parentTask, subBox, reload) {
     const name = input.value.trim(); if (!name || busy) return;
     busy = true; input.disabled = true;
     try { await api('/api/ui/v6/projects/' + projectId + '/tasks', { method: 'POST', body: JSON.stringify({ name, parent_task_id: parentTask.id }) }); pjvReloadKeepScroll(reload); /* 하위 추가 후 스크롤 보존(#459) */ }
-    catch (err) { toast('추가 실패 — ' + err.message, true); input.disabled = false; busy = false; }
+    catch (err) { toast('추가하지 못했습니다. ' + err.message, true); input.disabled = false; busy = false; }
   });
 }
 
-// 행 오른쪽 끝 ⋯ 더보기 메뉴(클릭업식) — 하위 태스크 추가(상위만)·이름 변경·삭제.
-function pjvRowMore(projectId, t, depth, reload, onAddSub) {
-  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '태스크 작업' , text: '⋯' });
+/** 태스크 하나의 메뉴(#6565) — 줄의 ⋯ · 우클릭 · 타임라인 줄이 같은 행을 쓴다. open = 상세를 여는 길(배럴을 물지 않게 부르는 쪽이 준다). */
+function pjvTaskMenuRows(projectId, t, o: { open: () => void; reload: () => void; addSub?: (() => void) | null; anchor?: HTMLElement | null }): CtxRow[] {
+  const SEP: CtxRow = { label: '', sep: true };
+  const name = String(t.name || t.title || '');
+  const href = '#/projects2/t/' + t.id;
+  const rows: CtxRow[] = [{ label: '상세 열기', icon: 'open', run: o.open }, ...windowRow(href), SEP];
+  // #4084 세션 = 태스크 — 맡은 세션이 있으면 그리로 가는 길, 그리고 새 세션으로 이어 하는 길. 하위 태스크는 세션을 맡지 않는다.
+  if (t.level !== 'subtask' && projectId != null) {
+    const sess = Array.isArray(t.sessions) ? t.sessions : [];
+    if (sess.length) rows.push({ label: '맡은 세션 열기', icon: 'term', hint: String(sess[0].label || '').slice(0, 18) || undefined, run: () => pjvOpenSessionRoute(String(sess[0].id)) });
+    rows.push({ label: '새 세션 열기', icon: 'sessNew', run: () => { void pjvOpenTaskSession(projectId, t, o.reload, o.anchor || undefined); } }, SEP);
+  }
+  if (o.addSub) rows.push({ label: '하위 태스크 추가', icon: 'plus', run: o.addSub });
+  rows.push({ label: '이름 바꾸기', icon: 'pen', run: () => { void promptDialog({ title: '태스크 이름', value: name }).then((v) => { if (v && v !== name) void pjvPatchTask(t.id, { name: v }, o.reload); }); } });
+  rows.push(statusMenuRow(pjvTaskStatusDefs(projectId), t.status_raw, pjvStatusMeta(t.status).bucket, (status, raw) => { void pjvPatchTask(t.id, { status, status_raw: raw }, o.reload); }));
+  rows.push(copyLinkRow(href), SEP, { label: '삭제', icon: 'trash', danger: true, run: () => { void pjvDeleteTask(t, o.reload); } });
+  return rows;
+}
+// 행 오른쪽 끝 ⋯ — 우클릭도 이 단추를 대신 누른다(classic-ctx 의 ptask).
+function pjvRowMore(projectId, t, depth, reload, onAddSub, open) {
+  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '더보기', 'aria-label': '태스크 메뉴' , text: '⋯' });
   btn.onclick = (e) => {
     e.stopPropagation();
-    const menu = el('div', { class: 'pjv-menu' });
-    const close = pjvPopover(btn, menu);
-    const mkItem = (label, onPick, danger?) => {
-      const b = el('button', { class: 'pjv-menu-item' + (danger ? ' danger' : ''), type: 'button' }, el('span', { text: label }));
-      b.onclick = () => { close(); onPick(); };
-      return b;
-    };
-    // #4084 세션 = 태스크 — 맡은 세션이 있으면 그리로 가는 길과 새 세션으로 이어 하는 길, 없으면 세션 열기.
-    const sess = Array.isArray(t.sessions) ? t.sessions : [];
-    if (depth === 0 && t.level !== 'subtask') {
-      if (sess.length) menu.append(mkItem('맡은 세션으로 가기' + (sess[0].label ? ` («${sess[0].label}»)` : ''), () => pjvOpenSessionRoute(String(sess[0].id))));
-      menu.append(mkItem(sess.length ? '새 세션으로 이어 하기' : '세션 열기', () => void pjvOpenTaskSession(projectId, t, reload, btn)));
-    }
-    if (depth === 0 && onAddSub) menu.append(mkItem('하위 태스크 추가', onAddSub));
-    menu.append(mkItem('이름 변경', () => pjvRenameTask(btn, t, reload)));
-    menu.append(mkItem('삭제', () => pjvDeleteTask(t, reload), true));
+    showRowMenu(btn, pjvTaskMenuRows(projectId, t, { open, reload, addSub: depth === 0 ? onAddSub : null, anchor: btn }),
+      { title: String(t.name || t.title || ''), sub: t.level === 'subtask' ? '하위 태스크' : '태스크' });
   };
   return btn;
 }
 
-// 이름 변경 — 앵커 아래 인라인 입력 팝오버. Enter 저장 / Esc·바깥클릭 취소.
+// 이름 바꾸기(줄의 연필 단추) — 앵커 아래 인라인 입력 팝오버. Enter 저장 / Esc·바깥클릭 취소.
 function pjvRenameTask(anchor, t, reload) {
   const cur = t.name || t.title || '';
   const input = el('input', { type: 'text', class: 'pjv-rename-input', value: cur, maxlength: '200' });
@@ -112,21 +122,21 @@ function pjvRenameTask(anchor, t, reload) {
 }
 
 // 삭제 — 확인 후 task_delete_v6. 하위 동반 삭제 경고. #/trash 복원 가능.
-function pjvDeleteTask(t, reload) {
+async function pjvDeleteTask(t, reload) {
   const nm = t.name || t.title || '이 태스크';
   const nSub = (t.subtasks || []).length;
   //  #3778 — «복원할 수 있습니다» 만으로는 거짓에 가깝다: 돌아오는 것은 **이름과 본문뿐**이다(체크리스트·댓글·시간 기록·태그·연결은
   //   지울 때 함께 사라지고 스냅샷이 없다). 무엇이 돌아오고 무엇이 안 돌아오는지를 그대로 말한다(#1582 — 잃는 것을 말한다).
-  const msg = "'" + nm + "' 태스크를 삭제할까요?" + (nSub ? '\n\n하위 ' + nSub + '개도 함께 삭제됩니다.' : '')
-    + '\n\n[휴지통] ▸ [프로젝트] 탭에서 이름과 본문은 되살릴 수 있어요.\n체크리스트·댓글·시간 기록·태그·연결은 함께 지워지고 돌아오지 않습니다.';
-  if (!confirm(msg)) return;
-  (async () => {
-    try {
-      await api('/api/ui/v6/tasks/' + t.id + '/delete', { method: 'POST', body: JSON.stringify({}) });
-      toast('삭제했습니다 — 휴지통에서 이름·본문을 되살릴 수 있어요');
-      pjvReloadKeepScroll(reload);  // 태스크 삭제 후 위로 튀지 않게 스크롤 보존(#459)
-    } catch (e) { toast('삭제 실패 — ' + e.message, true); }
-  })();
+  if (!await confirmDialog({
+    title: '「' + nm + '」 태스크를 삭제할까요?', danger: true, confirmText: '삭제',
+    message: '체크리스트, 댓글, 시간 기록, 태그, 연결이 함께 지워지고 되살릴 수 없습니다.' + (nSub ? ' 하위 태스크 ' + nSub + '개도 함께 삭제됩니다.' : ''),
+    lines: ['이름과 본문은 휴지통의 [프로젝트] 탭에서 되살릴 수 있습니다.'],
+  })) return;
+  try {
+    await api('/api/ui/v6/tasks/' + t.id + '/delete', { method: 'POST', body: JSON.stringify({}) });
+    toast('태스크를 삭제했습니다. 이름과 본문은 휴지통에서 되살릴 수 있습니다.');
+    pjvReloadKeepScroll(reload);  // 태스크 삭제 후 위로 튀지 않게 스크롤 보존(#459)
+  } catch (e) { toast('태스크를 삭제하지 못했습니다. ' + e.message, true); }
 }
 
 // 태스크/하위 추가 폼 — 이름(필수)·설명(선택). parentTaskId 있으면 하위로 생성(parent_task_id).
@@ -151,10 +161,10 @@ function pjvAddTask(projectId, parentTaskId, reload) {
       back.remove();
       toast(parentTaskId ? '하위 태스크를 추가했습니다' : '태스크를 추가했습니다');
       pjvReloadKeepScroll(reload);  // 태스크 추가 후 스크롤 보존(#459)
-    } catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('태스크를 추가하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
 }
 
-export { pjvAddTask, pjvGoTaskWorkspace, pjvPickTaskNode, pjvRenameTask, pjvRowMore, pjvShowInlineSubtask };
+export { pjvAddTask, pjvGoTaskWorkspace, pjvPickTaskNode, pjvRenameTask, pjvRowMore, pjvShowInlineSubtask, pjvTaskMenuRows };

@@ -26,6 +26,7 @@ import type { LivelyUser } from "../context.js";
 import type { CreateInput, SessionInfo } from "./catalog.js";
 import { sessionPrefix } from "./session-id.js";
 import { mintSessionHookToken, mintSessionMcpToken, revokeSessionHookToken, ownerId } from "./profiles.js";
+import { hasSessionSecrets } from "../org/credentials/session-secret.js";
 import { logger } from "../log.js";
 
 /** 바깥 의존(테스트 주입용) — 민팅·회수는 DB 다. `sessionId` 는 곧 만들 세션의 id(토큰 라벨). */
@@ -34,8 +35,19 @@ export interface PreissueDeps {
   mintMcp: (memberId: string, sessionId: string) => Promise<string | null>;
   /** 그 세션 id 로 구운 훅·MCP 토큰 **둘 다** 거둔다(profiles.revokeSessionHookToken — 이름과 달리 둘을 본다). */
   revoke: (sessionId: string) => Promise<unknown>;
+  /** 만든 사람이 세션에 넣을 비밀값을 저장해 두었나(#6811). */
+  hasSecrets: (memberId: string) => Promise<boolean>;
 }
-const defaultDeps = (): PreissueDeps => ({ mintHook: mintSessionHookToken, mintMcp: mintSessionMcpToken, revoke: revokeSessionHookToken });
+const defaultDeps = (): PreissueDeps => ({ mintHook: mintSessionHookToken, mintMcp: mintSessionMcpToken, revoke: revokeSessionHookToken, hasSecrets: hasSessionSecrets });
+
+/**
+ * 그 세션 id 로 노드에 실어 보낼 것 — 훅·MCP 토큰과 «비밀값을 저장해 두었나». 새 세션(아래)과 옮겨 가는 세션(agent-runtime/box-live)이 같이 쓴다.
+ *  차례로 굽는다(중앙 경로 createSession 과 같은 순서). 민터가 동기로 던지든 거부하든 그 토큰만 null 이고, 비밀값을 확인하지 못하면 없는 것으로 본다.
+ */
+export async function preissuedFor(member: string, id: string, deps: PreissueDeps = defaultDeps()): Promise<Required<NonNullable<CreateInput["preissued"]>>> {
+  const mint = async (fn: PreissueDeps["mintHook"]): Promise<string | null> => { try { return await fn(member, id); } catch { return null; } };
+  return { id, hookToken: await mint(deps.mintHook), mcpToken: await mint(deps.mintMcp), secrets: await deps.hasSecrets(member).catch(() => false) };
+}
 
 /**
  * relay 직전의 input → id·토큰이 실린 input. 민팅이 던지거나 null 이면 그 토큰만 null(세션은 뜬다 — 훅은 종전 신원으로 떨어진다).
@@ -43,13 +55,7 @@ const defaultDeps = (): PreissueDeps => ({ mintHook: mintSessionHookToken, mintM
  *  양쪽에서 같은 재료로 나온다. 클라이언트 본문에서 온 preissued 는 여기서 **덮인다**(사람이 id·토큰을 고를 수 없다).
  */
 export async function preissueNodeSession(user: LivelyUser, input: CreateInput, deps: PreissueDeps = defaultDeps()): Promise<CreateInput> {
-  const id = `${sessionPrefix(user)}${crypto.randomBytes(4).toString("hex")}`;
-  const member = ownerId(user);
-  //  차례로 굽는다(중앙 경로 createSession 과 같은 순서) — 민터가 동기로 던지든 거부하든 그 토큰만 null.
-  const mint = async (fn: PreissueDeps["mintHook"]): Promise<string | null> => { try { return await fn(member, id); } catch { return null; } };
-  const hookToken = await mint(deps.mintHook);
-  const mcpToken = await mint(deps.mintMcp);
-  return { ...input, preissued: { id, hookToken, mcpToken } };
+  return { ...input, preissued: await preissuedFor(ownerId(user), `${sessionPrefix(user)}${crypto.randomBytes(4).toString("hex")}`, deps) };
 }
 
 /**

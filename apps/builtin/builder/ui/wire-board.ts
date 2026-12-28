@@ -381,6 +381,6 @@ export function openWireBoard(o: WireBoardOpts): WireBoard {
     },
   };
   cur = api;
-  if (!fallback && !o.html.includes('<')) toast('와이어프레임을 읽지 못했어요. (' + WIREFRAME_PATH + ')');
+  if (!fallback && !o.html.includes('<')) toast('와이어프레임을 읽지 못했어요. 파일 위치는 ' + WIREFRAME_PATH + '이에요.');
   return api;
 }

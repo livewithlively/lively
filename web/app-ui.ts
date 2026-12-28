@@ -4,6 +4,7 @@
 import type { LivelyApp } from '../apps/sdk/lively-app.js';
 import './app-kit.js';   // 앱을 열 때 한 번 더 다녀오지 않게 셸과 함께 받아 둔다. 안의 것은 셸이 이미 쓰는 것들이다
 import './app-shell.js';
+import { TEAM_BOOT_CLASS } from './lib/team-boot-rules.js';
 import { errorNote } from './lib/widgets.js';
 import type { V2Data } from './v2/views.js';
 import { FILMS, openWelcomeFilm, type FilmSpec } from './v2/welcome-film.js';
@@ -203,5 +204,5 @@ export async function openAppScreen(root: HTMLElement, id: string, shell: ShellG
     const desk = shell.desk && { ...shell.desk, onData: (f: (asked: boolean) => void) => { onData.add(f); return () => { onData.delete(f); }; } };
     const off = ui.mount(box, { app: id, shell: { ...shell, desk, films: { list: FILMS, open: openWelcomeFilm } } });
     standing.set(root, { id, box, off, onData });
-  } catch (e) { if (mine()) root.replaceChildren(errorNote(e, '화면을 불러오지 못했습니다. 새로고침해 주세요')); }
+  } catch (e) { if (mine()) { root.replaceChildren(errorNote(e, '화면을 불러오지 못했습니다. 새로고침해 주세요')); document.body.classList.remove(TEAM_BOOT_CLASS); } }
 }

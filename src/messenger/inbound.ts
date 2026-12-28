@@ -11,7 +11,7 @@ import { currentWorkspaceId } from "../agent-runtime/ports.js";
 import type { OutPlace } from "./adapter.js";
 import { answerOf, decidePost, NOTHING_RUNNING, runToStop, type Decision } from "./decide.js";
 import type { Installation } from "./installation.js";
-import { linkByText, notLinkedText, offerText } from "./link.js";
+import { linkByText, notLinkedText, offerText, waitingText } from "./link.js";
 import { placeKeyOf } from "./keys.js";
 import type { Signal, SignalPlace } from "./signal.js";
 import * as store from "./store.js";
@@ -97,7 +97,8 @@ function admits(a: ActorRef, inst: Installation, outside: boolean): boolean {
 async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst: Installation, rt: RuntimePort, say: Say): Promise<Handled> {
   const actor = await inst.actor(s.sender.externalId);
   if (!admits(actor, inst, row.inbound.outside)) {
-    if (actor.kind === "person" && !row.inbound.byRoute) await say(await notLinkedText(actor, inst));
+    //  (#6783) 팀 온보딩이 끝나기 전에는 계정을 이어도 일을 시작하지 못한다 — 같은 팀 사람에게는 무엇을 기다리는지 말한다.
+    if (actor.kind === "person" && !row.inbound.byRoute) await say((actor.standing === "colleague" ? await waitingText(inst, rt) : null) ?? await notLinkedText(actor, inst));
     await store.forgetUnstarted(row);
     return done(`filtered:받지 않는 사람(${actor.standing})`);
   }

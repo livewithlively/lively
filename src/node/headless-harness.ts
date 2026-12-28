@@ -10,6 +10,7 @@
 //     — 둘 이상이면 **사람이 고른 기본 AI**(#6657 환경설정 «AI 계정») → claude → HEADLESS 표 순(로그인 나열 순이 아니다 — 결정적).
 //  ②' 고른 AI 가 사용 한도에 걸려 쉬는 중이면 연결된 다른 AI(claude · codex)로 넘어간다(#6657 — 그 사람이 넘어가기를 껐으면 안 넘어간다).
 //     명시(①)에는 적용하지 않는다 — 그 일은 그 AI 로 돌리기로 정한 것이다.
+//  ②'' 로그인이 하나도 안 보이는 맥락 잡은 맡겨 둔 로그인이나 이어서 쓸 워크스페이스 계정의 AI 로 낸다(#6830 — entrusted).
 //  ③ 아무것도 모르면 claude(종전 기본 — 프로브 실패·미프로비저닝·비격리 박스의 '모름'을 전부 여기로 접는다).
 //
 // ⚠ 게이트웨이 전용이다 — profiles(DB·drop-priv)를 읽는다. 노드 번들(tasks.ts 가 끌려가는 쪽)에서 import 하지 말 것.
@@ -94,6 +95,18 @@ async function defaultHasSandboxCred(memberId: string, harness: string): Promise
 }
 
 /**
+ * 도는 자리에 로그인이 없는 사람의 정리 업무를 어느 AI 로 낼까(#6830) — 그 사람이 맡겨 둔 로그인, 없으면 이어서 쓸 워크스페이스 계정의 AI.
+ *  첫 판은 로그인이 없어 바로 끝나고, 같은 AI 의 그 계정으로 이어진다(ai-accounts/delegate). 여기서 다른 AI 를 고르면 계정이 있는데도 영영 이어지지 않는다.
+ */
+async function entrusted(memberId: string): Promise<string[]> {
+  const { SANDBOX_CREDS } = await import("./sandbox-credentials.js"), own: string[] = [];
+  for (const h of Object.keys(SANDBOX_CREDS)) if (await defaultHasSandboxCred(memberId, h).catch(() => false)) own.push(h);
+  if (own.length) return own;
+  const spare = await (await import("../ai-accounts/duty-live.js")).spareHarness(memberId);
+  return spare ? [spare] : [];
+}
+
+/**
  * 의뢰자(멤버 id/이메일) 기준으로 실행 하네스를 정한다. 명시가 있으면 프로브 없이 검증만 한다(무효면 던진다).
  *  프로브(로그인 확인)가 실패해도 던지지 않는다 — 종전 기본(claude)으로 접어 잡이 멈추지 않게 한다.
  *  context — 맥락 잡(증류 · 분류 · 관리)인가. 한도를 같은 부류의 지난 실행으로 읽는다(headless-choice.readLimits).
@@ -108,6 +121,10 @@ export async function resolveHeadlessHarness(memberId: string, explicit?: string
     why = loggedIn.length ? `로그인 [${loggedIn.join(",")}]` : "로그인 확인된 하네스 없음 → 기본";
   } catch (e) {
     why = `로그인 프로브 실패(${(e as Error)?.message ?? String(e)}) → 기본`;
+  }
+  if (context && !loggedIn.length) {
+    loggedIn = await entrusted(memberId).catch(() => []);
+    if (loggedIn.length) why += ` · 이어서 쓸 계정 [${loggedIn.join(",")}]`;
   }
   const picked = pickHeadlessHarness({ loggedIn, ...await choiceFor(memberId, loggedIn, context, defaultLoadChoice) });
   logger.debug({ member: memberId, harness: picked, loggedIn }, `헤드리스 하네스 선택: ${picked} — ${why}`);

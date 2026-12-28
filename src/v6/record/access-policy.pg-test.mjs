@@ -27,9 +27,10 @@
 //   F1 금지로 배정한 도구는 에이전트의 작업 토큰이 REST 로 불러도 막힌다
 //   T1 토큰 — 실행이 닫히면 · 다른 워크스페이스에서 · 상한 밖 · 관리 권한 · 좁은 토큰(허용 하나)   T2 도는 중에 손발에서 빼면 · 금지로 배정하면 · 멈추면 · 동의를 거두면 다음 호출부터 거절
 //   T3 사람 구성원의 토큰에 실행 없이 상한만 거는 것은 종전대로 거절   R1 도는 실행의 기록은 그 에이전트로 · 끝난 실행은 못 적는다
+import "../../../scripts/test-apps-root.mjs";   // 앱 폴더 자리를 임시 폴더로
 import { D, J, policyWorld } from "./test-world.mjs";
 
-await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_COLLEAGUE, U4_EXTERNAL, W1, W2, access, ask, attempt, callIt, chk, decide, define, ensureDefaultAgent, inW, itemsPool, lively, mcp, mintToken, open, own, reads, requestAccess, rest, sameAudience, scopes, setAgentRecordEnabled, setHarnessRule, setPersonalUse, sql, token, upsertMember, verifyDbToken }) => {
+await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_COLLEAGUE, U4_EXTERNAL, W1, W2, access, ask, attempt, callIt, chk, decide, define, ensureDefaultAgent, inW, itemsPool, lively, mcp, mintToken, open, own, reads, record, requestAccess, rest, sameAudience, scopes, setAgentRecordEnabled, setHarnessRule, setPersonalUse, sql, token, upsertMember, verifyDbToken }) => {
   await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools();   // 애자일의 도구는 앱이 얹는다 — 사람의 목록과 리브의 목록을 같은 조건에서 견준다
   (await import(`${D}/mcp/mcp-surface.js`)).setToolCandidates((await import(`${D}/capabilities/index.js`)).buildToolCandidates());
   // ══════════ P 정책 ══════════
@@ -403,14 +404,18 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const stale = await decide(late.approvalId, lively("sp2"), "once"), afterClose = await rest(recTok, "GET", "/api/ui/record/agents/liv/brief");
   chk("★ R1 끝난 실행의 버튼은 지난 요청이다 · 끝난 실행은 기록도 못 읽고 못 적는다", stale.status === "expired" && afterClose.status === 401, [stale, afterClose.status]);
 
-  // ══════════ L 구성원과 같은 기본 도구 — 기본 에이전트는 새로 들어온 구성원의 AI 가 기본으로 쓰는 것을 함께 쓴다(member-tools.ts) ══════════
-  const { createProject } = await import(`${D}/v6/project-store.js`), { createProjectList } = await import(`${D}/v6/list-store.js`), { createCategory } = await import(`${D}/v6/category-store.js`);
-  const EVERYDAY = ["session_resources", "session_move", "project_list_v6", "project_get_v6", "project_create_v6", "task_create_v6", "task_set_status_v6", "knowledge_save", "source_list", "team_list", "org_members", "cron_list", "org_pipeline_overview"];
-  // #6685 자기 실행의 자원 조절과 #6706 자기 실행의 자리 옮기기만 허용한다. 사람의 작업 세션은 열어 주지 않는다.
-  const PERSON_ONLY = /^(me_|session_(?!(?:resources|move)$)|browser_|vault_|app_|store_|run_|delegate_|broker_|agent_job_|preview_env_|workspace_|bridge_|notify_|slack_)|(_delete|_purge|_trash|_restore|_remove|_upsert)(_v6)?$|^(cron_set|cron_run_now|category_create|category_update|nas_manage|project_set_(members|access)_v6|org_[a-z_]+_set)$/;
+  // ══════════ L 구성원과 같은 기본 도구 — 모든 에이전트는 새로 들어온 구성원의 AI 가 기본으로 쓰는 것을 함께 쓴다(member-tools.ts · #6818) ══════════
+  const { createProject } = await import(`${D}/v6/project-store.js`), { createProjectList } = await import(`${D}/v6/list-store.js`), { createCategory } = await import(`${D}/v6/category-store.js`), { CONFIRM_ONLY } = await import(`${D}/v6/record/confirm-tools.js`);
+  const EVERYDAY = ["session_resources", "session_move", "project_list_v6", "project_get_v6", "project_create_v6", "task_create_v6", "task_set_status_v6", "knowledge_save", "source_list", "team_list", "org_members", "cron_list", "org_pipeline_overview",
+    "file_url", "knowledge_set_wiki", "knowledge_set_lifecycle", "project_archive_v6", "category_create", "cron_set", "org_harness_assets", "me_credentials", "run_list"];
+  //  사람의 화면 · 열린 세션 · 알림에 붙은 것, 계정을 잇고 끊는 것, 다른 실행이나 워크스페이스로 넘어가는 것, 바깥 채널에 쓰는 것. #6685 자기 실행의 자원 조절과 #6706 자기 실행의 자리 옮기기만 된다.
+  const PERSON_ONLY = /^(me_(?!(?:credentials|credential_verify|git_credential_get|oauth_connectors)$)|session_(?!(?:resources|move)$)|browser_|vault_|run_(?!(?:get|list)$)|delegate_|broker_|agent_job_(?!limits$)|preview_env_(?!list$)|workspace_(?!(?:reclaim|registry_status)$)|bridge_|notify_|slack_)|(_delete|_purge|_trash|_restore)(_v6)?$|^(nas_manage|project_(list_)?set_(members|access|teams)_v6|org_[a-z_]+_(remove|collect_set)|org_member_.*|org_credential.*|org_token.*|app_visibility_set)$/;
+  //  맡기는 사람도 운영의 구성원처럼 역할을 준다 — 역할이 없는 옛 구성원은 하네스 설정을 보지 못하고, 에이전트는 맡긴 사람보다 넓게 하지 않는다.
+  const l0 = await open({ ws: W2, conv: "l0" }); await own.query(`UPDATE org_member SET role = 'member', grants = '{}'::jsonb WHERE id = 'u1'`);
   const rl1 = await open({ ws: W2, conv: "l1", run: "l1" });
-  chk("★ L1 켬이 기본이다 — 아무것도 하지 않은 워크스페이스의 리브가 프로젝트 · 태스크 · 지식 쓰기 · 자료 · 사람 목록 · 설정 보기까지 가진다", EVERYDAY.every((t) => rl1.r.policy.tools.includes(t)) && !["file_url", "knowledge_set_wiki", "knowledge_set_lifecycle", "project_archive_v6"].some((t) => rl1.r.policy.tools.includes(t)), EVERYDAY.filter((t) => !rl1.r.policy?.tools?.includes(t)));
-  chk("★ L1 지우기 · 누가 보는지 · 설정 바꾸기 · 본인의 것 · 바깥에 쓰기 · 다른 실행 띄우기는 없다", !rl1.r.policy.tools.some((t) => PERSON_ONLY.test(t)), rl1.r.policy.tools.filter((t) => PERSON_ONLY.test(t)));
+  chk("★ L1 맡긴 사람이 볼 수 없는 설정은 에이전트를 시켜도 보지 못한다", !l0.r.policy.tools.includes("org_harness_assets") && l0.r.policy.tools.includes("project_list_v6") && rl1.r.policy.tools.includes("org_harness_assets"), [l0.r.policy?.tools?.length, rl1.r.policy?.tools?.length]);
+  chk("★ L1 켬이 기본이다 — 아무것도 하지 않은 워크스페이스의 리브가 프로젝트 · 태스크 · 지식 쓰기 · 자료 · 사람 목록 · 설정까지 가진다", EVERYDAY.every((t) => rl1.r.policy.tools.includes(t)), EVERYDAY.filter((t) => !rl1.r.policy?.tools?.includes(t)));
+  chk("★ L1 채널에는 지우기 · 누가 보는지 바꾸기 · 관리자의 일 · 사람의 화면과 계정에 붙은 것 · 바깥에 쓰기 · 다른 실행 띄우기가 없다", !rl1.r.policy.tools.some((t) => PERSON_ONLY.test(t) || CONFIRM_ONLY.has(t)), rl1.r.policy.tools.filter((t) => PERSON_ONLY.test(t) || CONFIRM_ONLY.has(t)));
   await inW(W1, () => upsertMember({ id: "newbie", display_name: "새 사람" }, "pgt")); await inW(W1, () => upsertMember({ id: "visitor", display_name: "손님", role: "guest" }, "pgt"));
   await own.query(`UPDATE org_member SET role = 'guest', grants = '{}'::jsonb WHERE id = 'visitor'`);   // 이 시험은 구성원 표가 워크스페이스 공용이라 저장 함수가 역할 칸을 못 찾는다
   const peopleTok = (await inW(W1, () => mintToken({ userId: "newbie", memberId: "newbie", scopes: ["items", "context", "memory", "code", "db"], followMemberScopes: true, expiresInSec: 600, label: "새 사람의 세션" }, "pgt"))).token, theirs = await listed(peopleTok);
@@ -418,12 +423,14 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   //  session_move 는 사람의 세션에도 있지만, 옮기는 실행기를 묶지 않은 이 시험에서는 사람의 목록에 실리지 않는다(boot/mcp-transport).
   const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id), RUN_ONLY = ["access_request", "conversation_ask", "conversation_agent", "session_move"], over = rl2.r.policy.tools.filter((t) => !theirs.includes(t) && !RUN_ONLY.includes(t));
   chk("★ L1 새 구성원의 AI 에게 없는 도구는 하나도 갖지 않는다", theirs.length > 300 && over.length === 0, [theirs.length, over]);
+  const rlp = await open({ conv: "l1p", agent: "plain" }), differ = [rlp.r.policy.tools.filter((t) => !rl2.r.policy.tools.includes(t)), rl2.r.policy.tools.filter((t) => !rlp.r.policy.tools.includes(t))];
+  chk("★ L1 아무것도 정하지 않은 다른 에이전트도 기본 에이전트와 똑같이 갖는다(#6818)", rlp.r.ok && rlp.r.policy.agent.key === "plain" && rlp.r.policy.tools.length > 200 && J(differ) === "[[],[]]" && /구성원/.test(rlp.r.policy.instructions), [rlp.r.policy?.tools?.length, differ]);
   const area = await inW(W1, () => createProjectList({ name: "시험 영역" }, { actor: "boss" })); await inW(W1, () => createCategory({ key: "ltest", name: "시험" }, { actor: "boss" }));
   const listedP = await callIt(tl2, "project_list_v6", {}), madeP = await callIt(tl2, "project_create_v6", { name: "리브가 만든 것", list_id: area.id }), pid = Number(madeP.json?.project?.id), madeT = await callIt(tl2, "task_create_v6", { projectId: pid, name: "할 일 하나" });
   (await import(`${D}/v6/visibility.js`)).invalidateVisibilityCache();
   const seen2 = await inW(W1, async () => [(await access.resourceSeenBy(`project:${pid}`, "u1")).ok, (await access.resourceSeenBy(`project:${pid}`, "u2")).ok]), by2 = (await sql(W1, `SELECT created_by FROM project WHERE id = $1`, [pid]))[0]?.created_by;
-  const askArchive = await ask(rl2.id, "project_archive_v6", "");
-  chk("★ L1 저절로 주지 않는 것은 책임자에게 청할 수 있다", askArchive.effect === "approval_required" && J(askArchive.approvers.map((x) => x.memberId)) !== J(["u1"]), askArchive);
+  const askPost = await ask(rl2.id, "bridge_post", ""), askSelf = await ask(rl2.id, "me_credential_set", "");
+  chk("★ L1 저절로 주지 않는 것(바깥 채널에 쓰기)은 책임자에게 청할 수 있고 · 가질 수 없는 것은 까닭을 말한다", !rl2.r.policy.tools.includes("bridge_post") && askPost.effect === "approval_required" && J(askPost.approvers.map((x) => x.memberId)) !== J(["u1"]) && askSelf.effect === "deny" && askSelf.code === "not_delegable" && /책임자가 「에이전트」 화면에서 잇는다/.test(askSelf.message), [askPost, askSelf]);
   chk("★ L2 허락 없이 정말 된다 — 목록을 보고, 프로젝트와 태스크를 제 이름으로 만든다", listedP.ok && madeP.ok && madeT.ok && by2 === rl2.r.policy.agent.memberId, [listedP.ok, madeP.ok, madeT.text.slice(0, 300), by2]);
   chk("★ L2 에이전트가 만든 프로젝트는 맡긴 사람도 · 다른 구성원도 본다(#5827 — 에이전트가 한 일은 모두 본다)", J(seen2) === J([true, true]), seen2);
   const savedK = await callIt(tl2, "knowledge_save", { name: "liv-saved", title: "리브가 적은 것", body_md: "본문입니다", category: "ltest", type: "reference" });
@@ -447,14 +454,15 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   await sql(W1, `DELETE FROM org_tool WHERE name = 'project_search'`); for (const [t, k, i] of [["source_list", "people", ""], ["org_members", "agent", "liv"], ["task_create_v6", "agent", "liv"]]) await inW(W1, () => setHarnessRule({ kind: "tool", id: t, subject: { kind: k, id: i } }, null, null, { actor: "boss" }));
   chk("L6 되돌리면 다시 생긴다", (await has6())("task_create_v6") && (await has6())("source_list"));
 
-  // ── L7 바깥 앱 — 워크스페이스의 공용 자격으로 읽는 것만 ──
+  // ── L7 바깥 앱 — 사람의 세션과 같은 선이다: 공용 자격으로는 바깥에서 일을 벌이지 않는 것까지, 그 밖은 에이전트의 이름으로 등록한 자격이 있을 때 ──
   const { GATEWAY_OWNER: GW, deleteMemberSecret: dropSecret } = await import(`${D}/org/credentials/member-secret-store.js`), EXT = "github_list_issues";
   await inW(W1, () => dropSecret(memberOwner("u1"), "github_token", ""));
   const none7 = (await has6())(EXT); await inW(W1, () => setMemberSecret(GW, "github_token", "", { secret: "not-a-real-credential-shared" }, "boss"));
   const r7l = await open({ conv: "l7" }), tl7 = await token(r7l.id), call7 = await callIt(tl7, EXT, {}), ask7 = await ask(r7l.id, EXT, ""), priv7 = (await sql(W1, `SELECT private_owner FROM agent_run_policy WHERE run_id = $1`, [r7l.id]))[0].private_owner;
   chk("★ L7 워크스페이스에 바깥 앱이 이어지면 저절로 따라온다 — 공용 자격으로 나가고, 누구의 계정도 빌리지 않는다", !none7 && r7l.r.policy.tools.includes(EXT) && !/자격 없음|쓸 수 없습니다/.test(call7.text) && ask7.effect === "allow" && priv7 === null, [none7, call7.text, ask7, priv7]);
-  await sql(W1, `UPDATE org_tool SET level = 'L2' WHERE name = $1`, [EXT]); const w7 = (await has6())(EXT), late7 = await callIt(tl7, EXT, {}); await sql(W1, `UPDATE org_tool SET level = 'L0' WHERE name = $1`, [EXT]);
-  chk("★ L7 바깥에 쓰는 도구가 되면 빠지고, 이미 구운 토큰으로도 못 쓴다", !w7 && !late7.ok, [w7, late7.text]);
+  await sql(W1, `UPDATE org_tool SET level = 'L2' WHERE name = $1`, [EXT]); const w7 = (await has6())(EXT), late7 = await callIt(tl7, EXT, {}), its7 = memberOwner(r7l.r.policy.agent.memberId);
+  await inW(W1, () => setMemberSecret(its7, "github_token", "", { secret: "not-a-real-credential-agent" }, "sp")); const own7 = (await has6())(EXT); await inW(W1, () => dropSecret(its7, "github_token", "")); await sql(W1, `UPDATE org_tool SET level = 'L0' WHERE name = $1`, [EXT]);
+  chk("★ L7 바깥에서 일을 벌이는 도구가 되면 공용 자격으로는 빠지고 이미 구운 토큰으로도 못 쓴다 · 에이전트의 이름으로 등록한 계정이 있으면 쓴다", !w7 && !late7.ok && own7, [w7, late7.text, own7]);
   await inW(W1, async () => setPersonalUse(rl2.r.policy ? Number((await itemsPool.query(`SELECT id FROM agent WHERE key='liv'`)).rows[0].id) : 0, "u1", true));
   const mine7a = await open({ audience: D1, conv: "l7d" }); await inW(W1, () => setMemberSecret(memberOwner("u1"), "github_token", "", { secret: "not-a-real-credential-u1" }, "u1")); const mine7b = await open({ audience: D1, conv: "l7e" });
   chk("★ L7 본인 권한으로 도는 1:1 — 본인이 그 앱을 이어 두었으면 저절로 쓰지 않는다(본인 계정은 본인이 허락한 때만)", mine7a.r.policy.identity.kind === "member" && mine7a.r.policy.tools.includes(EXT) && !mine7b.r.policy.tools.includes(EXT), [mine7a.r.policy?.identity, mine7b.r.policy?.identity]);
@@ -464,17 +472,32 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
     ('mine', 'http', 'https://unreachable.invalid/mcp', true, 'proxy', 'items', 'L1', '[{"name":"list_things"}]', 'oauth', 'wiki_oauth'), ('off', 'http', 'https://unreachable.invalid/mcp', false, 'proxy', 'items', 'L1', '[{"name":"list_off"}]', NULL, NULL)`);
   await inW(W1, () => setMemberSecret(GW, "wiki_oauth", "", { secret: "not-a-real-credential-oauth" }, "boss"));   // 공용 칸에 자격이 있어도 사람마다 로그인하는 서버는 부를 때 그 칸을 쓰지 않는다
   const rl8 = await open({ conv: "l8" }), tl8 = await token(rl8.id), ext8 = rl8.r.policy.tools.filter((t) => t.startsWith("ext__")), call8 = await callIt(tl8, "ext__wiki__search_pages", {});
-  chk("★ L8 외부 도구 서버도 같다 — 켜진 서버의 읽는 도구만 · 사람마다 로그인하는 서버는 빼고", J(ext8) === J(["ext__wiki__search_pages"]) && /프록시 호출 실패/.test(call8.text), [ext8, call8.text]);
+  const its8 = memberOwner(rl8.r.policy.agent.memberId); await inW(W1, () => setMemberSecret(its8, "wiki_oauth", "", { secret: J({ access_token: "not-a-real-token", token_type: "bearer" }) }, "sp"));
+  const mine8 = (await open({ conv: "l8b" })).r.policy.tools.filter((t) => t.startsWith("ext__mine")), dm8 = (await open({ audience: D1, conv: "l8d" })).r.policy.tools.filter((t) => t.startsWith("ext__")); await inW(W1, () => dropSecret(its8, "wiki_oauth", ""));
+  chk("★ L8 외부 도구 서버도 같다 — 켜진 서버의 도구 · 사람마다 로그인하는 서버는 이 에이전트의 이름으로 로그인해 두었을 때만 · 본인 권한으로 도는 1:1 에서는 읽는 것만", J(ext8) === J(["ext__wiki__create_page", "ext__wiki__frobnicate", "ext__wiki__search_pages"]) && /프록시 호출 실패/.test(call8.text)
+    && J(mine8) === J(["ext__mine__list_things"]) && J(dm8) === J(["ext__wiki__search_pages"]), [ext8, call8.text, mine8, dm8]);
   await sql(W1, `DELETE FROM org_mcp_server WHERE name IN ('wiki','mine','off')`);
 
   // ── L9 켜고 끄기 ──
   const selfOff = await callIt(await token((await open({ conv: "l9a" })).id), "agent_define", { key: "liv", like_member: false, reason: "덜 쓰겠습니다" }), still9 = (await has6())("project_list_v6");
   chk("★ L9 에이전트가 스스로 바꾸지 못한다 — 책임자의 판정을 기다린다", selfOff.ok && selfOff.json?.status === "proposed" && still9, [selfOff.text.slice(0, 300), still9]);
-  const wrongOne = await attempt(() => define(W1, { key: "closed", like_member: true })), notBool = await attempt(() => define(W1, { key: "liv", like_member: "yes" }));
-  chk("L9 다른 에이전트에는 없다 · 켜고 끄는 값만 받는다", wrongOne.threw && /기본 에이전트에서만/.test(wrongOne.msg) && notBool.threw, [wrongOne.msg, notBool.msg]);
+  const otherOn = await define(W1, { key: "closed", like_member: true }), wide9 = await open({ conv: "l9c", agent: "closed" }); await define(W1, { key: "closed", like_member: false }); const notBool = await attempt(() => define(W1, { key: "liv", like_member: "yes" }));
+  chk("★ L9 어느 에이전트든 켜고 끈다 · 켜고 끄는 값만 받는다", otherOn.status === "applied" && wide9.r.policy.tools.includes("project_list_v6") && notBool.threw && /true · false/.test(notBool.msg), [otherOn, wide9.r.policy?.tools?.length, notBool.msg]);
   const closedRun = await open({ conv: "l9b", agent: "closed" }), offNow = await define(W1, { key: "liv", like_member: false }), off9 = await has6(), view9 = (await sql(W1, `SELECT payload FROM change_request WHERE kind = 'agent_change' AND payload->'patch' ? 'like_member' AND status = 'applied' ORDER BY id DESC LIMIT 1`))[0]?.payload;
-  chk("★ L9 끄면 손발에서 고른 것만 · 무엇을 바꿨는지 앞의 값과 함께 남는다 · 다른 에이전트는 늘 종전 그대로", offNow.status === "applied" && !off9("project_list_v6") && off9("knowledge_search") && view9?.before?.like_member === true && !closedRun.r.policy.tools.includes("project_list_v6"), [offNow, view9, closedRun.r.policy?.tools?.length]);
+  chk("★ L9 끄면 손발에서 고른 것만 · 무엇을 바꿨는지 앞의 값과 함께 남는다 · 다른 에이전트의 설정은 그대로다", offNow.status === "applied" && !off9("project_list_v6") && off9("knowledge_search") && view9?.before?.like_member === true && !closedRun.r.policy.tools.includes("project_list_v6"), [offNow, view9, closedRun.r.policy?.tools?.length]);
   await define(W1, { key: "liv", like_member: true });
+  //  하나씩 빼기 — 나머지는 그대로고, 뺀 것은 청할 수 있다. 저장한 목록을 그대로 다시 보내도 받는다(화면이 그렇게 한다).
+  const OFF = ["project_list_v6", "knowledge_delete", EXT], cut9 = await define(W1, { key: "liv", tools_off: OFF }), rl9 = await open({ conv: "l9d" }), has9 = (t) => rl9.r.policy.tools.includes(t), late9 = await callIt(await token(rl9.id), "project_list_v6", {}), ask9 = await ask(rl9.id, "project_list_v6", "");
+  const stored9 = (await sql(W1, `SELECT tools_off, jsonb_typeof(tools_off) AS t FROM agent WHERE key = 'liv'`))[0], badOff = await attempt(() => define(W1, { key: "liv", tools_off: ["no_such_tool"] })), page9 = await inW(W1, () => record.call("agent_overview", { surface: "web", member: "boss", admin: true }, { agent: "liv" }));
+  await sql(W1, `UPDATE org_tool SET enabled = false WHERE name = $1`, [EXT]); const resave = await attempt(() => define(W1, { key: "liv", tools_off: OFF.slice(1) })); await sql(W1, `UPDATE org_tool SET enabled = true WHERE name = $1`, [EXT]);
+  chk("★ L9 기본 도구에서 하나씩 뺀다 — 뺀 것만 없고 나머지는 그대로 · 바깥 앱과 확인받는 도구도 뺀다 · 뺀 것은 부르지 못하고 청할 수는 있다", cut9.status === "applied" && !has9("project_list_v6") && !has9(EXT) && has9("task_create_v6") && !late9.ok && ask9.effect === "approval_required", [cut9, late9.text, ask9]);
+  chk("★ L9 뺀 목록은 배열로 남고 설정 화면이 그대로 읽는다 · 없는 도구는 받지 않는다 · 그사이 꺼진 도구가 섞여 있어도 저장이 막히지 않는다", stored9.t === "array" && J(stored9.tools_off) === J(OFF) && J(page9.spec?.tools_off) === J(OFF) && page9.spec?.member_tools?.own?.includes("project_list_v6") && badOff.threw && /라이블리 도구가 아니다/.test(badOff.msg) && resave.out?.status === "applied", [stored9, page9.spec?.tools_off, badOff.msg, resave]);
+  await define(W1, { key: "liv", tools_off: [] }); chk("L9 비우면 모두 돌아온다", (await has6())("project_list_v6") && (await has6())(EXT));
+
+  // ── L10 다른 조직 사람이 보는 자리 — 넓히기 전 그대로다 ──
+  const OUTSIDE = { ...T1, placeKey: "slack:channel:CSHARED", hasExternal: true }, [n10, p10] = [await open({ conv: "l10", audience: OUTSIDE }), await open({ conv: "l10p", audience: OUTSIDE, agent: "plain" })];
+  const WIDE = ["cron_set", "file_url", "category_create", "project_archive_v6", "org_harness_assets", "store_query", "app_save", "me_credentials", "run_list"], in10 = (r, xs) => xs.filter((t) => r.r.policy.tools.includes(t));
+  chk("★ L10 다른 조직 사람이 보는 대화 — 기본 에이전트는 예전의 좁은 목록이고 · 다른 에이전트는 손발에서 고른 것만이다", n10.r.ok && p10.r.ok && in10(n10, ["project_list_v6", "task_create_v6", "knowledge_save"]).length === 3 && !in10(n10, WIDE).length && !in10(p10, [...WIDE, "project_list_v6", "knowledge_save"]).length, [in10(n10, WIDE), in10(p10, [...WIDE, "project_list_v6", "knowledge_save"]), n10.r.ok, p10.r.ok]);
 
   // ── L11 볼 수 없는 자료 — «없다» 고 답하게 두지 않는다 ──
   const secret11 = await inW(W1, () => createProject({ name: "하나의 비공개 일", invite_only: true }, { actor: "u1" })), rl11 = await open({ conv: "l11" }), tl11 = await token(rl11.id), sid = Number(secret11.id);

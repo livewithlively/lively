@@ -17,7 +17,7 @@ const KIND_LABEL: Record<string, string> = {
 const KIND_WHAT: Record<string, string> = {
   mismatch: '지금 분류보다 다른 분류 정의에 더 가까운 지식을 찾습니다. 계산만으로 판정해 비용이 들지 않습니다.',
   outdated: '근거 자료가 지식보다 더 최신인 것을 찾습니다. 계산만으로 판정해 비용이 들지 않습니다.',
-  contradiction: '서로 어긋나는 말을 하는 지식 쌍을 찾습니다. 닮은 쌍을 추린 뒤 AI 가 실제 상충인지 판정합니다.',
+  contradiction: '서로 다른 내용을 담은 지식 두 개를 찾습니다. 비슷한 지식을 추린 뒤 AI가 실제로 서로 맞지 않는지 확인합니다.',
   code_drift: '도메인 정의와 실제 코드가 어긋난 곳을 찾습니다. AI 가 코드를 읽고 판정합니다.',
 };
 const SEV_LABEL: Record<string, string> = { high: '중요', warn: '주의', note: '참고' };
@@ -32,7 +32,7 @@ export async function renderFindings(host: HTMLElement): Promise<void> {
     if (findingFilter.severity) qs.set('severity', findingFilter.severity);
     d = await api('/api/ui/org/manager-findings?' + qs);
   } catch (e) {
-    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message })));
+    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const findings: any[] = d.findings || [];
@@ -40,7 +40,7 @@ export async function renderFindings(host: HTMLElement): Promise<void> {
 
   const body = el('div', {});
   body.append(el('p', { class: 'admin-hint' },
-    ...uiText('관리기가 찾아낸 것들입니다. 확인해서 고치거나, 문제가 아니면 반려하세요 — 반려한 것은 다음 검사에서 다시 올라오지 않습니다.')));
+    ...uiText('점검에서 찾아낸 것입니다. 확인해서 고치거나, 문제가 아니면 반려하세요. 반려한 것은 다음 검사에서 다시 나오지 않습니다.')));
 
   // 필터 — 종류·심각도. 칩 형태(선택 상태가 보이게).
   const filters = el('div', { class: 'ctx-filters' });
@@ -87,9 +87,9 @@ export async function renderFindings(host: HTMLElement): Promise<void> {
       try {
         const r = await api('/api/ui/org/manager-findings/apply', {
           method: 'POST', body: JSON.stringify({ ids: proposed.map((f: any) => f.id) }) });
-        toast(`적용 ${r.applied}건${r.failed ? ` · 실패 ${r.failed}건` : ''}${r.skipped ? ` · 건너뜀 ${r.skipped}건` : ''}`);
+        toast(`${r.applied}건을 적용했습니다.${r.failed ? ` ${r.failed}건은 적용하지 못했습니다.` : ''}${r.skipped ? ` ${r.skipped}건은 건너뛰었습니다.` : ''}`);
         reload();
-      } catch (e) { toast((e as Error).message, true); (btn as HTMLButtonElement).disabled = false; }
+      } catch (e) { toast('적용하지 못했습니다. ' + (e as Error).message, true); (btn as HTMLButtonElement).disabled = false; }
     });
     bar.append(
       el('span', { class: 'ctx-bulk-t', text: '적용 대기' }),
@@ -143,21 +143,21 @@ function findingRow(f: any, reload: () => void) {
       try {
         const r = await api(`/api/ui/org/manager-findings/${f.id}/resolve`, {
           method: 'POST', body: JSON.stringify({ state: 'accepted', apply: true }) });
-        toast(r.applied ? '분류를 옮겼습니다 — 원래 분류는 이력에 남습니다' : '처리했지만 적용은 되지 않았습니다');
+        toast(r.applied ? '분류를 옮겼습니다. 원래 분류는 이력에 남습니다' : '처리했지만 적용은 되지 않았습니다');
         reload();
-      } catch (e) { toast((e as Error).message, true); (apply as HTMLButtonElement).disabled = false; }
+      } catch (e) { toast('적용하지 못했습니다. ' + (e as Error).message, true); (apply as HTMLButtonElement).disabled = false; }
     });
     acts.append(apply);
   }
   const done = el('button', { class: 'btn btn-ghost btn-sm', text: '직접 고침' });
   done.addEventListener('click', async () => {
     try { await api(`/api/ui/org/manager-findings/${f.id}/resolve`, { method: 'POST', body: JSON.stringify({ state: 'resolved' }) }); toast('처리했습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    catch (e) { toast('처리하지 못했습니다. ' + (e as Error).message, true); }
   });
   const reject = el('button', { class: 'btn-text', text: '문제 아님' });
   reject.addEventListener('click', async () => {
-    try { await api(`/api/ui/org/manager-findings/${f.id}/resolve`, { method: 'POST', body: JSON.stringify({ state: 'rejected' }) }); toast('반려했습니다 — 다시 올라오지 않습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    try { await api(`/api/ui/org/manager-findings/${f.id}/resolve`, { method: 'POST', body: JSON.stringify({ state: 'rejected' }) }); toast('반려했습니다. 다시 나오지 않습니다'); reload(); }
+    catch (e) { toast('반려하지 못했습니다. ' + (e as Error).message, true); }
   });
   acts.append(done, reject);
   card.append(acts);
@@ -170,7 +170,7 @@ export async function renderManagers(host: HTMLElement): Promise<void> {
   let d: any;
   try { d = await api('/api/ui/org/managers'); }
   catch (e) {
-    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message })));
+    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const list: any[] = d.managers || [];
@@ -179,7 +179,7 @@ export async function renderManagers(host: HTMLElement): Promise<void> {
 
   const body = el('div', {});
   body.append(el('p', { class: 'admin-hint' },
-    ...uiText('쌓인 지식이 낡거나 어긋나지 않게 자동으로 살핍니다. 찾아낸 것은 [발견]에 쌓이고, 사람이 확인해서 고치거나 반려합니다.')));
+    ...uiText('지식이 오래되거나 서로 맞지 않는지 자동으로 살핍니다. 찾아낸 것은 [발견]에 모이고, 사람이 확인해서 고치거나 반려합니다.')));
 
   // 종류별 현황 — 4종 중 무엇이 켜져 있는지 한눈에(안 켠 종류를 발견하는 자리).
   const kinds = el('div', { class: 'card ctx-cov' }, cardHead('종류별 현황'));
@@ -197,7 +197,7 @@ export async function renderManagers(host: HTMLElement): Promise<void> {
   if (!list.length && !creating) {
     body.append(el('div', { class: 'card ctx-empty' },
       el('p', { class: 'ctx-empty-t', text: '아직 관리기가 없습니다' }),
-      el('p', { class: 'admin-hint', text: '분류 어긋남·낡은 지식은 계산만으로 찾아낼 수 있어 비용이 들지 않습니다 — 그 둘부터 켜 보세요.' })));
+      el('p', { class: 'admin-hint', text: '분류가 맞지 않는 지식과 오래된 지식은 계산만으로 찾아 비용이 들지 않습니다. 이 두 가지부터 켜 보세요.' })));
   }
 
   for (const m of list) body.append(editingKey === m.key ? managerEditor(m, reload) : managerSummary(m, reload));
@@ -219,9 +219,9 @@ export async function renderManagers(host: HTMLElement): Promise<void> {
     create: {
       id: 'run-managers', label: '관리기 실행 (지식 유지보수)', action: 'run_managers', params: {},
       interval_sec: 21600,
-      note: '켜진 관리기를 순서대로 실행. 어긋남·아웃데이티드·사라진 경로는 계산만으로 판정하고(비용 0), 모순·코드괴리는 후보를 좁혀 AI 에 접수한다.',
+      note: '켜진 점검을 순서대로 실행합니다. 분류 어긋남, 오래된 지식, 사라진 경로는 계산만으로 찾아 비용이 들지 않고, 서로 맞지 않는 지식과 코드와 다른 지식은 후보를 추려 AI가 확인합니다.',
     },
-    missingLine: '관리 자동 실행이 없습니다 — 관리기를 켜 두어도 아무것도 찾지 않습니다.',
+    missingLine: '관리 자동 실행이 없습니다. 점검을 켜 두어도 아무것도 찾지 않습니다.',
     // usesAi 를 세우지 않는다: 기본 3종(어긋남·아웃데이티드·사라진 경로)은 결정적 SQL 이라 의뢰자가
     //  필요 없다. 모순·코드괴리를 켠 조직만 의뢰자가 필요한데, 그건 그 관리기를 켤 때 안내한다
     //  (여기서 전제로 못 박으면 비용 0인 3종만 쓰는 조직에게 없는 장벽을 세우게 된다).
@@ -252,7 +252,7 @@ function managerSummary(m: any, reload: () => void) {
   const toggle = el('button', { class: 'btn btn-ghost btn-sm', text: m.enabled ? '끄기' : '켜기' });
   toggle.addEventListener('click', async () => {
     try { await api('/api/ui/org/managers', { method: 'POST', body: JSON.stringify({ id: m.id, enabled: !m.enabled }) }); toast('저장했습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    catch (e) { toast('저장하지 못했습니다. ' + (e as Error).message, true); }
   });
   // 결정적 종류만 즉시 실행 — 판단이 필요한 종류는 배치라 여기서 못 끝낸다(버튼을 아예 안 만든다).
   const instant = m.kind === 'mismatch' || m.kind === 'outdated';
@@ -261,9 +261,9 @@ function managerSummary(m: any, reload: () => void) {
     (run as HTMLButtonElement).disabled = true;
     try {
       const r = await api('/api/ui/org/managers/run', { method: 'POST', body: JSON.stringify({ id: m.id }) });
-      toast(r.skipped ? r.skipped : `검사 완료 — 새로 ${r.created ?? 0}건, 다시 ${r.repeated ?? 0}건`);
+      toast(r.skipped ? r.skipped : r.created || r.repeated ? `검사를 마쳤습니다. 새로 찾은 문제는 ${r.created ?? 0}건, 전에도 찾았던 문제는 ${r.repeated ?? 0}건입니다.` : '검사를 마쳤습니다. 찾은 문제가 없습니다.');
       reload();
-    } catch (e) { toast((e as Error).message, true); (run as HTMLButtonElement).disabled = false; }
+    } catch (e) { toast('검사를 실행하지 못했습니다. ' + (e as Error).message, true); (run as HTMLButtonElement).disabled = false; }
   });
   const edit = el('button', { class: 'btn btn-ghost btn-sm', text: '설정 열기' });
   edit.addEventListener('click', () => { editingKey = m.key; creating = false; reload(); });
@@ -275,7 +275,7 @@ function managerSummary(m: any, reload: () => void) {
     });
     if (!ok) return;
     try { await api('/api/ui/org/managers/remove', { method: 'POST', body: JSON.stringify({ id: m.id }) }); toast('삭제했습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    catch (e) { toast('삭제하지 못했습니다. ' + (e as Error).message, true); }
   });
   acts.append(toggle, ...(instant && m.enabled ? [run] : []), edit, del);
   card.append(acts);
@@ -302,9 +302,9 @@ function managerEditor(m: any | null, reload: () => void) {
   enabledChk.checked = m ? !!m.enabled : true;
 
   const actionSel = el('select', { style: S }) as HTMLSelectElement;
-  actionSel.append(el('option', { value: 'report', text: '찾기만 함 — 목록에 쌓고 사람이 판단 (권장)' }));
-  actionSel.append(el('option', { value: 'propose', text: '조치안까지 제시 — 사람이 한 번에 적용' }));
-  actionSel.append(el('option', { value: 'auto', text: '자동으로 고침 — 되돌릴 수 있는 조치만' }));
+  actionSel.append(el('option', { value: 'report', text: '찾기만 하기. 목록에 남기고 사람이 정합니다 (권장)' }));
+  actionSel.append(el('option', { value: 'propose', text: '고칠 방법까지 제안하기. 사람이 한 번에 적용합니다' }));
+  actionSel.append(el('option', { value: 'auto', text: '자동으로 고치기. 되돌릴 수 있는 것만 고칩니다' }));
   actionSel.value = m?.action_level ?? 'report';
 
   const catsIn = el('input', { type: 'text', style: S, value: (m?.match_categories || []).join(', '), placeholder: '비우면 전체' }) as HTMLInputElement;
@@ -345,8 +345,8 @@ function managerEditor(m: any | null, reload: () => void) {
   //   «골랐는데 안 듣는다» 가 되므로 syncSensitivity 가 함께 숨긴다.
   const run = runConfig({ harness: m?.harness ?? null, model: m?.model ?? null, effort: m?.effort ?? null }, S);
   const runFields = el('div', {},
-    F('실행 계정', '모순·코드 비교는 AI 가 판정합니다 — 이 사람의 AI 계정으로 돌고, 비용도 그 계정에 붙습니다.', reqPick.el),
-    F('AI 제공자', '「자동」이면 실행 계정이 로그인한 AI 중에서 고릅니다(클로드 우선).', run.harnessSel),
+    F('실행 계정', '모순·코드 비교는 AI 가 판정합니다. 이 사람의 권한으로 자료를 읽습니다. AI 는 에이전트에 할당된 계정과 워크스페이스 계정, 이 사람의 계정을 씁니다.', reqPick.el),
+    F('AI 제공자', '「자동」이면 쓸 수 있는 AI 계정에 맞춰 고릅니다.', run.harnessSel),
     F('모델', '판단이 까다로우면 더 좋은 모델을 권합니다. 정확해지는 만큼 비쌉니다.', run.modelSel),
     F('추론 강도', '높일수록 정확하고 비쌉니다.', run.effortSel),
     run.hint) as HTMLElement;
@@ -371,15 +371,15 @@ function managerEditor(m: any | null, reload: () => void) {
       }) });
       toast(isNew ? '관리기를 만들었습니다' : '저장했습니다');
       editingKey = null; creating = false; reload();
-    } catch (e) { toast('실패 — ' + (e as Error).message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('저장하지 못했습니다. ' + (e as Error).message, true); saveBtn.disabled = false; }
   });
   const cancelBtn = el('button', { class: 'btn-text', text: '닫기' });
   cancelBtn.addEventListener('click', () => { editingKey = null; creating = false; reload(); });
 
   card.append(
-    el('div', { class: 'ctx-row-head' }, el('span', { class: 'ctx-row-title', text: isNew ? '새 관리기' : `설정 — ${m.label || m.key}` })),
+    el('div', { class: 'ctx-row-head' }, el('span', { class: 'ctx-row-title', text: isNew ? '새 관리기' : `설정: ${m.label || m.key}` })),
     F('무엇을 검사할까', null, el('div', {}, kindSel, kindWhat)),
-    isNew ? null : el('p', { class: 'admin-hint ctx-field-hint', text: '검사 종류는 만든 뒤 바꿀 수 없습니다 — 판정 기준이 통째로 달라 기존 발견이 섞입니다.' }),
+    isNew ? null : el('p', { class: 'admin-hint ctx-field-hint', text: '검사 종류는 만든 뒤 바꿀 수 없습니다. 검사마다 기준이 달라 이미 찾아낸 것과 섞입니다.' }),
     F('식별자', '영문·숫자 슬러그.', keyIn),
     F('이름', '목록에 보일 이름입니다.', labelIn),
     F('찾은 뒤 어떻게 할까', '자동으로 고치는 것은 되돌릴 수 있는 조치에만 적용됩니다. 처음에는 “찾기만 함”으로 두고 결과를 보세요.', actionSel),

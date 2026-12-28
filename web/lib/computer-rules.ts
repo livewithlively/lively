@@ -218,7 +218,7 @@ export function appFacingText(text: string): string {
   for (const line of text.split('\n')) {
     if (!CLI_LOGIN_CMD.test(line)) { out.push(line); continue; }
     const lead = /^\s*/.exec(line)?.[0] ?? '';
-    if (/^\s*→/.test(line)) { out.push(`${lead}→ 앱을 최신 버전으로 업데이트해 주세요.`); continue; }   // 점검의 «고치는 법» 줄
+    if (/^\s*→/.test(line)) { out.push(`${lead}앱을 최신 버전으로 업데이트해 주세요.`); continue; }   // 점검의 «고치는 법» 줄
     if (!said) { out.push(lead + OLD_APP_LOGIN_TEXT); said = true; }
   }
   return out.join('\n');

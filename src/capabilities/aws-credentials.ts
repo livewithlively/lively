@@ -16,7 +16,8 @@ const awsCredentials: Capability = {
   name: "me_aws_credentials",
   title: "내 AWS 단기자격 발급",
   description:
-    "게이트웨이가 조직 IAM role 을 나(요청자) 귀속으로 가정(sts:AssumeRole, RoleSessionName=내 id)해 15분 단기자격을 발급한다. 반환은 AWS credential_process 규격 JSON — aws cli/SDK/terraform 이 credential_process 로 소비한다. 장기키는 게이트웨이 밖으로 안 나간다. role·region 은 관리자가 org_credential(kind=aws_role_arn)로 등록. CloudTrail 에 내 id 로 귀속된다.",
+    "게이트웨이가 조직 IAM role 을 나(요청자) 귀속으로 가정(sts:AssumeRole, RoleSessionName=내 id)해 15분 단기자격을 발급한다. 반환은 AWS credential_process 규격 JSON — aws cli/SDK/terraform 이 credential_process 로 소비한다. 장기키는 게이트웨이 밖으로 안 나간다. role·region 은 관리자가 org_credential(kind=aws_role_arn)로 등록. CloudTrail 에 내 id 로 귀속된다. "
+    + "새로 연 샌드박스 세션의 ~/.aws/config 에는 이 자격을 받아 쓰는 프로필이 저절로 있다: `aws --profile lively …`(scope_key 가 있으면 lively-<scope_key>).",
   scope: null,
   input: {
     scope_key: z.string().optional().describe("여러 role 등록 시 대상 구분(org_credential scope_key). 단일이면 생략"),

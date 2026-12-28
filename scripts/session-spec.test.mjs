@@ -45,7 +45,7 @@ test("메모리가 모자라 종료한 프로그램과, 여유가 있는 다른 
   assert.deepEqual([killedText(central(), now), killedText(central({ lastKilled: null }), now)], ["", ""]);
   const place = [{ place: { kind: "central" }, cpus: 1.75, memMb: 5120 }];
   for (const r of [{ status: "capacity", reason: "node-memory" }, { status: "capacity", reason: "workspace-memory" }, { status: "limit" }]) {
-    assert.match(specOutcome({ ...r, alternatives: place }).text, /«사용하는 컴퓨터»를 바꾸면/); assert.doesNotMatch(specOutcome({ ...r, alternatives: [] }).text, /사용하는 컴퓨터/);
+    assert.match(specOutcome({ ...r, alternatives: place }).text, /\[사용하는 컴퓨터\]를 바꾸면/); assert.doesNotMatch(specOutcome({ ...r, alternatives: [] }).text, /사용하는 컴퓨터/);
   }
 });
 

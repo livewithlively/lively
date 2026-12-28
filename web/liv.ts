@@ -54,7 +54,7 @@ export async function renderLiv(view: HTMLElement | null, opts: RenderLivOpts = 
       })),
     el('p', { class: 'liv-top-say' },
       el('b', { text: '이 워크스페이스를 대신 손보는 담당자예요.' }),
-      document.createTextNode(' 설명서를 드리지 않습니다 — 말씀하시면 제가 직접 합니다.')));
+      document.createTextNode(' 말씀하시면 제가 직접 합니다.')));
 
   // ── 리브에게 가는 문 — 세션이 있으면 그 대화로, 없으면 시작(로그인한 AI 가 없으면 «쓰는 AI 에서 하기») ──
   const door = el('div', { class: 'liv-door' });
@@ -62,7 +62,7 @@ export async function renderLiv(view: HTMLElement | null, opts: RenderLivOpts = 
   const paintDoor = (): void => {
     if (sessionId) {
       door.replaceChildren(el('a', { class: 'btn btn-primary', href: '#/s/' + encodeURIComponent(sessionId), text: '리브와 대화 이어 가기' }),
-        el('span', { class: 'liv-door-note', text: '대화 화면 오른쪽 «리브» 칸에 이 내용이 함께 보입니다.' }));
+        el('span', { class: 'liv-door-note', text: '대화 화면 오른쪽 [리브] 칸에 이 내용이 함께 보입니다.' }));
       return;
     }
     const start = el('button', { class: 'btn btn-primary', type: 'button', text: '리브와 대화 시작' }) as HTMLButtonElement;
@@ -74,10 +74,10 @@ export async function renderLiv(view: HTMLElement | null, opts: RenderLivOpts = 
         ownAi.innerHTML = ownAiStepsHtml(SAY_LIV_IN_AI);
         wireOwnAiSteps(ownAi);
         ownAi.hidden = false;
-      } catch (e) { toast('리브를 열지 못했어요 — ' + ((e as Error)?.message ?? e), true); }
+      } catch (e) { toast('리브를 열지 못했습니다. ' + ((e as Error)?.message ?? e), true); }
       start.disabled = false; start.textContent = was;
     };
-    door.replaceChildren(start, el('span', { class: 'liv-door-note', text: '로그인된 AI 로 리브 세션을 엽니다. 첫 말은 «워크스페이스를 점검해 줘» 입니다.' }));
+    door.replaceChildren(start, el('span', { class: 'liv-door-note', text: '로그인한 AI로 리브 세션을 열고 "워크스페이스를 점검해 줘"를 보냅니다.' }));
   };
   paintDoor();
 
@@ -91,8 +91,8 @@ export async function renderLiv(view: HTMLElement | null, opts: RenderLivOpts = 
         el('div', { class: 'liv-apps-h' }, el('b', { text: '가져오기' }), el('a', { class: 'liv-apps-more', href: '#/connect', text: '현황판 →' })),
         apps)));
   view.append(wrapEl);
-  // #3784 빈 자리 우클릭 — 다시 확인
-  bindCtxSurface(wrapEl, () => [{ label: '다시 확인하기', icon: 'refresh', run: () => pokeLivStatus() }]);
+  // #3784 빈 자리 우클릭 — 새로고침
+  bindCtxSurface(wrapEl, () => [{ label: '새로고침', icon: 'refresh', run: () => pokeLivStatus() }]);
 
   /**
    * 카드가 리브에게 건네는 한 마디 — 리브 세션이 있으면 그 세션에 넣는다. 없으면(로컬 AI 를 쓰는 사람) 그 AI 에 전할 말을 알려 준다.
@@ -100,19 +100,19 @@ export async function renderLiv(view: HTMLElement | null, opts: RenderLivOpts = 
    *  못 넣었으면(멈춘 세션 — delivered:false) 그 세션 화면으로 간다 — 입력칸에 그 말이 돌아와 있고, 보내면 되살리며 넣는다.
    */
   const say = async (text: string): Promise<void> => {
-    if (!sessionId) { livToast(`쓰시는 AI 에 «${text}» 라고 전해 주세요.`); return; }
+    if (!sessionId) { livToast(`쓰시는 AI에게 "${text}"라고 전해 주세요.`); return; }
     try {
       const r = await openLiv({ text, onlyExisting: true });
-      if (!r.ai) { if (r.reason === 'no-session') { sessionId = null; paintDoor(); livToast(`쓰시는 AI 에 «${text}» 라고 전해 주세요.`); } return; }
+      if (!r.ai) { if (r.reason === 'no-session') { sessionId = null; paintDoor(); livToast(`쓰시는 AI에게 "${text}"라고 전해 주세요.`); } return; }
       sessionId = r.sessionId;
-      if (r.delivered) { livToast('리브 대화에 전했어요.'); return; }
-      livToast('리브 세션이 멈춰 있어요 — 대화 입력칸에 담아 뒀으니 보내 주세요.');
+      if (r.delivered) { livToast('리브 대화에 전했습니다.'); return; }
+      livToast('리브 세션이 멈춰 있어 대화 입력칸에 적어 두었습니다. 보내 주세요.');
       location.hash = r.href;
-    } catch (e) { toast('리브에게 전하지 못했어요 — ' + ((e as Error)?.message ?? e), true); }
+    } catch (e) { toast('리브에게 전하지 못했습니다. ' + ((e as Error)?.message ?? e), true); }
   };
   /** 담기만(보내지 않는다) — 리브 세션 입력칸에 돌려 두고 그 대화로 간다. 세션이 없으면 쓰는 AI 에 전할 말로 알려 준다. */
   const fill = (text: string): void => {
-    if (!sessionId) { livToast(`쓰시는 AI 에 «${text}» 라고 말해 보세요.`); return; }
+    if (!sessionId) { livToast(`쓰시는 AI에게 "${text}"라고 말해 보세요.`); return; }
     //  그 세션 화면이 어느 탭에든 떠 있으면 지금 그 입력칸에(열린 화면은 다시 그려지지 않아 남겨 둔 글을 안 읽는다), 아니면 다음에 열 때 돌아오게.
     if (!putIntoSession([sessionId], text)) rememberUnsentDraft(sessionId, text);
     location.hash = '#/s/' + encodeURIComponent(sessionId);

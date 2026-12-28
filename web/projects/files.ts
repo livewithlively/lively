@@ -31,7 +31,7 @@ function pjvTeamPicker(preselected, onChange?) {
       row.onclick = toggle;
       row.addEventListener('keydown', (e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
       return row;
-    }) : [el('div', { class: 'proj-mp-empty', text: '팀이 없어요 — 관리 ▸ 팀에서 먼저 만들어 주세요' })]));
+    }) : [el('div', { class: 'proj-mp-empty', text: '팀이 없습니다. [전체 설정]의 [팀]에서 먼저 만들어 주세요' })]));
   };
   paint();
   api('/api/ui/teams').then((d) => { all = (d && d.teams) || []; paint(); }).catch(() => { /* 조회 실패해도 폼은 살아있다 */ });
@@ -64,7 +64,7 @@ function memberPicker(preselected, opts?) {
     const cand = all.filter((m) => !q || (m.display_name || m.id).toLowerCase().includes(q));
     // 선택된 사람을 위로(선택 상태 한눈에), 그 안/밖은 이름순 유지.
     cand.sort((a, b) => (selected.has(b.id) ? 1 : 0) - (selected.has(a.id) ? 1 : 0));
-    if (!cand.length) { results.replaceChildren(el('div', { class: 'proj-mp-empty', text: q ? '일치하는 사람이 없어요.' : '구성원이 없습니다.' })); return; }
+    if (!cand.length) { results.replaceChildren(el('div', { class: 'proj-mp-empty', text: q ? '일치하는 사람이 없습니다.' : '구성원이 없습니다.' })); return; }
     results.replaceChildren(...cand.map((m) => {
       const on = selected.has(m.id);
       return el('div', { class: 'proj-mp-row' + (on ? ' on' : ''), role: 'button', 'aria-pressed': on ? 'true' : 'false',
@@ -165,7 +165,7 @@ function openFolderGrid(id, startPath, base, shareBase?) {
   const crumb = el('div', { class: 'proj-file-crumb' });
   const listBox = el('div', { class: 'proj-file-llist' });
   const progBox = el('div', { class: 'up-prog-box' });   // 업로드 진행·취소 바(배치별 한 줄, #797)
-  const back = overlayBox('공유 폴더 — 전체 보기',
+  const back = overlayBox('공유 폴더 전체 보기',
     el('div', { class: 'proj-fg-head' }, searchIn, el('div', { class: 'proj-fg-actions' }, mkdirBtn, up.btn, up.fileIn, up.dirIn)),
     crumb, progBox, listBox);
   const box = back.querySelector('.ov-box'); if (box) box.classList.add('ov-box-wide');
@@ -210,7 +210,7 @@ function openFolderGrid(id, startPath, base, shareBase?) {
       const nm = nameIn.value.trim(); if (!nm) { nameIn.focus(); return; }
       saveBtn.disabled = true;
       try { await api(B + id + '/folder?path=' + encodeURIComponent((st.path ? st.path + '/' : '') + nm), { method: 'POST' }); b2.remove(); toast('폴더를 만들었습니다'); load(); }
-      catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+      catch (e) { toast('폴더를 만들지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
     };
     saveBtn.onclick = go; nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   }
@@ -235,9 +235,9 @@ function openFolderGrid(id, startPath, base, shareBase?) {
       el('span', { class: 'proj-file-ldt' }, fileSortBtn('수정 일시', 'mtime', sort, setSort)),
       el('span', { class: 'proj-file-lacts' }));
     if (data.search !== undefined) {
-      crumb.replaceChildren(el('span', { text: '“' + data.search + '” 검색 — ' + items.length + '건' }));
+      crumb.replaceChildren(el('span', { text: '“' + data.search + '” 검색: ' + items.length + '건' }));
       const rows = items.map((it) => projFileRowEl(id, it, it.path, (t) => { st.q = ''; searchIn.value = ''; st.path = t; load(); }, load, B, shareBase));
-      listBox.replaceChildren(head, ...(rows.length ? rows : [el('div', { class: 'empty', text: '일치하는 파일이 없어요.' })]));
+      listBox.replaceChildren(head, ...(rows.length ? rows : [el('div', { class: 'empty', text: '일치하는 파일이 없습니다.' })]));
       return;
     }
     crumb.replaceChildren(

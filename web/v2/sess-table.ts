@@ -9,7 +9,7 @@ import { groupAllSess, nextSessSort, sortAllSess, type AllSessLike, type SessGro
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';
 import { SESS_STATES } from '../session-status.js';
 import { projIcon, sessDot, sessIcon, whenMs } from './bin-rows.js';
-import { showCtxMenu, type CtxRow } from './ctx-menu.js';
+import { showRowMenu, type CtxRow } from './ctx-menu.js';
 import { dotCls, type Sess } from './sess-merge.js';
 
 /** 표의 한 줄 — 거르기 잣대(AllSessLike) + 그릴 글. 부르는 쪽이 sessNameFace 로 이름을 정해 넘긴다. */
@@ -135,8 +135,8 @@ export interface SessTableOpts<T extends SessTableItem> {
   nameHead?: string;
   /** 둘째 열(「프로젝트」) 머리 글 — 프로젝트 줄만 그리는 자리는 이 칸에 세션 요약을 넣고 「세션」 으로 부른다. */
   projHead?: string;
-  /** ⋯ 메뉴의 줄 — 「세션 열기」 다음에 붙는다. */
-  menuRows?: (it: T) => CtxRow[];
+  /** ⋯ 메뉴의 행 전부(#6565) — 우클릭도 같은 것을 띄운다. 비면 ⋯ 를 안 세운다. btn 은 메뉴 옆에 설 창의 자리. */
+  menuRows?: (it: T, btn: HTMLElement) => CtxRow[];
   /** 줄에 붙는 클래스 · 이름 뒤 꼬리표(예: 「치움」). */
   rowClass?: (it: T) => string;
   rowTag?: (it: T) => HTMLElement | null;
@@ -162,7 +162,7 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
     const on = ui.sort && ui.sort.key === key ? ui.sort : null;
     return el('button', { class: 'hc' + (on ? ' on' : ''), type: 'button',
       'aria-sort': on ? (on.dir === 'asc' ? 'ascending' : 'descending') : 'none',
-      title: on ? (on.dir === 'asc' ? `${label} 오름차순 — 다시 누르면 내림차순` : `${label} 내림차순 — 다시 누르면 기본 순서로`) : `${label} 순으로 묶음 안 줄을 정렬합니다`,
+      title: on ? (on.dir === 'asc' ? `${label} 오름차순. 다시 누르면 내림차순` : `${label} 내림차순. 다시 누르면 기본 순서로`) : `${label} 순으로 묶음 안 줄을 정렬합니다`,
       onclick: () => { ui.sort = nextSessSort(ui.sort, key); ui.shown = SESS_TABLE_PAGE; o.repaint(); } },
       el('span', { text: label }),
       on ? svgI(on.dir === 'asc' ? IC_UP : IC_CHEV, 'v2-sa-ic sm') : null);
@@ -176,19 +176,17 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
     hc('state', '상태'), ...(pp ? [] : [hc('owner', '사람')]),
     hc('made', '생성 시각'), hc('seen', '마지막 활동'), el('span', {}));
   const rowOf = (it: T): HTMLElement => (it.pj ? projRowOf(it, it.pj) : sessRowOf(it));
+  const moreBtn = (it: T, title: string): HTMLElement | null => (o.menuRows ? el('button', { class: 'v2-sa-more', type: 'button', 'aria-label': '더 보기', title: '더 보기',
+    onclick: (ev: MouseEvent) => {
+      ev.stopPropagation();
+      const btn = ev.currentTarget as HTMLElement;
+      showRowMenu(btn, o.menuRows!(it, btn), { title });
+    } }, svgI(IC_MORE)) : null);
   //  프로젝트 줄 — 세션 줄과 같은 칸에 프로젝트 것을 넣는다: 이름(과녁) · 프로젝트 칸 비움(이름과 겹친다) · 상태 = 프로젝트 상태 · 사람 = 만든 사람.
   const projRowOf = (it: T, pj: NonNullable<SessTableItem['pj']>): HTMLElement => {
     const go = (): void => { if (o.openProj) o.openProj(it); };
     const href = '#/projects2/p/' + pj.id;
-    const more = el('button', { class: 'v2-sa-more', type: 'button', 'aria-label': '더 보기', title: '열기 · 그 밖의 일',
-      onclick: (ev: MouseEvent) => {
-        ev.stopPropagation();
-        const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-        showCtxMenu(r.right - 180, r.bottom + 4, [
-          { label: '프로젝트 열기', icon: 'open', run: go },
-          ...(o.menuRows ? o.menuRows(it) : []),
-        ], { title: it.name });
-      } }, svgI(IC_MORE));
+    const more = moreBtn(it, it.name);
     const who = o.peopleCell
       ? el('div', { class: 'c-who c-ppl' }, o.peopleCell(it))
       : el('div', { class: 'c-who' }, it.owner ? personFace(it.owner === 'me' ? o.meId : it.owner, 'v2-sall-face', o.ownerName(it.owner)) : null);
@@ -219,15 +217,7 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
       ev.preventDefault(); ev.stopPropagation(); o.open(s);
     };
-    const more = el('button', { class: 'v2-sa-more', type: 'button', 'aria-label': '더 보기', title: '열기 · 그 밖의 일',
-      onclick: (ev: MouseEvent) => {
-        ev.stopPropagation();
-        const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-        showCtxMenu(r.right - 180, r.bottom + 4, [
-          { label: '세션 열기', icon: 'open', run: () => o.open(s) },
-          ...(o.menuRows ? o.menuRows(it) : []),
-        ], { title: it.untitled ? '이름 없는 세션' : it.name });
-      } }, svgI(IC_MORE));
+    const more = moreBtn(it, it.untitled ? '이름 없는 세션' : it.name);
     const pn = o.projName(s.projectId);
     const row = el('div', { class: 'v2-sa-row' + (cols ? '' : ' np') + (o.rowClass ? o.rowClass(it) : ''),
       role: 'button', tabindex: '0', 'data-sid': s.id },

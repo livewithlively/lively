@@ -7,7 +7,7 @@ export const phoneSearchState: PhoneSearchState = { open: false, query: '', plac
 export const phoneNative = (window as Window & { webkit?: { messageHandlers?: { livelyPhoneChrome?: { postMessage(message: unknown): void } } } }).webkit?.messageHandlers?.livelyPhoneChrome;
 let headerReady = false;
 export let phoneKeyboardInset = 0;
-export function nativePhoneSearchAvailable(): boolean { return window.top === window && !!phoneNative && headerReady && matchMedia('(max-width: 640px)').matches && !document.querySelector('.v2-tabpane:not([hidden]) .sc-wrap.sc-mode-term'); }
+export function nativePhoneSearchAvailable(): boolean { return window.top === window && !!phoneNative && headerReady && !document.documentElement.classList.contains('v2-bars-side') && matchMedia('(max-width: 640px)').matches && !document.querySelector('.v2-tabpane:not([hidden]) .sc-wrap.sc-mode-term'); }
 export function setPhoneSearchState(next: Partial<PhoneSearchState>): void {
   let changed = false;
   for (const key of ['open', 'query', 'placeholder', 'focusSeq', 'editSeq'] as const) {

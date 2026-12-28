@@ -34,7 +34,7 @@ function pjvLocationField(currentId, opts?: any) {
   (async () => {
     let folders: any[] = [];
     try { folders = await api('/api/ui/v6/project-folders').then((d) => (d && d.folders) || []); }
-    catch (_) { sel.replaceChildren(el('option', { value: '', text: '불러오지 못했어요 — 다시 시도해 주세요' })); return; }
+    catch (_) { sel.replaceChildren(el('option', { value: '', text: '불러오지 못했습니다. 다시 시도해 주세요' })); return; }
     const byParent = new Map<any, any[]>();
     for (const f of folders) { const k = f.parent_id ?? null; if (!byParent.has(k)) byParent.set(k, []); byParent.get(k)!.push(f); }
     const roots = (byParent.get(null) || []).filter((f) => !pjvFolderIsArchive(f));
@@ -53,7 +53,7 @@ function pjvLocationField(currentId, opts?: any) {
       addUnder(r, 0, og);
       sel.append(og);
     }
-    if (!sel.options.length) sel.append(el('option', { value: '', text: '스페이스가 없어요 — 먼저 스페이스를 만들어 주세요' }));
+    if (!sel.options.length) sel.append(el('option', { value: '', text: '스페이스가 없습니다. 먼저 스페이스를 만들어 주세요' }));
     sel.disabled = false;
     loaded = true;
     setDefault();
@@ -61,7 +61,7 @@ function pjvLocationField(currentId, opts?: any) {
   const row = el('div', { class: 'field', style: 'margin-top:12px' },
     el('label', { class: 'field-label', text: opts.label || '위치 (스페이스 · 폴더)' }),
     sel,
-    el('div', { class: 'field-hint', text: opts.hint || '모든 리스트는 스페이스 안에 있어야 해요 — 어디에 둘지 골라 주세요.' }));
+    el('div', { class: 'field-hint', text: opts.hint || '리스트는 스페이스 안에 있어야 합니다. 어디에 둘지 골라 주세요.' }));
   return { row, select: sel, ready: () => loaded, getSelected: () => { const v = sel.value; return v ? Number(v) : null; } };
 }
 
@@ -89,18 +89,18 @@ function openFolderForm(reload, folder?, opts?) {
   const parentSel: any = el('select', { class: 'pjv-cat-select' });
   const parentField = el('div', { class: 'field', style: 'margin-top:12px' },
     el('label', { class: 'field-label', text: '상위 스페이스' }), parentSel,
-    el('div', { class: 'field-hint', text: '모든 폴더는 스페이스 안에 있어야 해요 — 어느 스페이스에 둘지 골라 주세요.' }));
+    el('div', { class: 'field-hint', text: '폴더는 스페이스 안에 있어야 합니다. 어느 스페이스에 둘지 골라 주세요.' }));
   if (!isSpace) {
     parentSel.append(el('option', { value: '', text: '불러오는 중…' }));
     parentSel.disabled = true;
     (async () => {
       let folders: any[] = [];
       try { folders = await api('/api/ui/v6/project-folders').then((d) => (d && d.folders) || []); }
-      catch (_) { parentSel.replaceChildren(el('option', { value: '', text: '불러오지 못했어요 — 다시 시도해 주세요' })); return; }
+      catch (_) { parentSel.replaceChildren(el('option', { value: '', text: '불러오지 못했습니다. 다시 시도해 주세요' })); return; }
       // 스페이스만 상위 후보(자기 자신 제외 — 편집 중 폴더는 스페이스가 아니므로 자동 제외됨).
       //  '없음(최상위)' 선택지 폐지(#1067) — 폴더도 반드시 스페이스 안에 있어야 한다(스페이스 미지정 금지).
       const spaces = folders.filter((f) => pjvFolderIsSpace(f) && !pjvFolderIsArchive(f));
-      if (!spaces.length) { parentSel.replaceChildren(el('option', { value: '', text: '스페이스가 없어요 — 먼저 스페이스를 만들어 주세요' })); return; }
+      if (!spaces.length) { parentSel.replaceChildren(el('option', { value: '', text: '스페이스가 없습니다. 먼저 스페이스를 만들어 주세요' })); return; }
       parentSel.replaceChildren(
         ...spaces.map((s) => { const o: any = el('option', { value: String(s.id), text: s.name }); if (initialParent != null && Number(initialParent) === Number(s.id)) o.selected = true; return o; }));
       parentSel.disabled = false;
@@ -112,13 +112,13 @@ function openFolderForm(reload, folder?, opts?) {
   const spaceVisSw = el('span', { class: 'pjv-switch' + (spaceVis === 'members' ? ' on' : '') }, el('span', { class: 'pjv-switch-knob' }));
   const spaceMemberPicker = compactPicker('공개 대상',
     (onChange) => memberPicker((editing && isSpace ? (folder.members || []) : []).map((m: any) => m.member_id), { includeMe: !editing, onChange }),
-    { emptyText: '대상 없음 — 관리자만 볼 수 있어요', avatars: true, maxChips: 6 });
+    { emptyText: '대상이 없습니다. 관리자만 볼 수 있습니다', avatars: true, maxChips: 6 });
   const spaceMemberField = el('div', { class: 'field', style: 'margin-top:12px' + (spaceVis === 'members' ? '' : ';display:none') }, spaceMemberPicker.row);
   const spaceVisRow = el('div', { class: 'pjv-visrow' + (spaceVis === 'members' ? ' on' : ''), role: 'switch', tabindex: '0',
     'aria-checked': spaceVis === 'members' ? 'true' : 'false' },
     el('span', { class: 'pjv-visrow-txt' },
       el('span', { class: 'pjv-visrow-title', text: '공개범위를 지정한 사람으로 제한' }),
-      el('span', { class: 'pjv-visrow-hint', text: '켜면 이 스페이스와 그 안의 리스트·프로젝트·파일·AI 세션이 대상 외에는 보이지 않아요.' })),
+      el('span', { class: 'pjv-visrow-hint', text: '켜면 이 스페이스와 그 안의 리스트·프로젝트·파일·AI 세션이 대상 외에는 보이지 않습니다.' })),
     spaceVisSw);
   const toggleSpaceVis = () => {
     spaceVis = spaceVis === 'members' ? 'open' : 'members';
@@ -142,7 +142,7 @@ function openFolderForm(reload, folder?, opts?) {
     isSpace ? spaceVisField : null,
     isSpace ? spaceMemberField : null,
     isSpace ? null : parentField,
-    el('div', { class: 'pjv-side-nav-hint', style: 'margin-top:10px', text: isSpace ? '스페이스는 최상위 구획이에요 — 안에 폴더·리스트를 담아요.' : '폴더는 정리용이에요 — 멤버·공개범위·상태는 리스트에서 설정해요.' }),
+    el('div', { class: 'pjv-side-nav-hint', style: 'margin-top:10px', text: isSpace ? '스페이스는 폴더와 리스트를 담는 가장 큰 단위입니다.' : '폴더는 리스트를 정리하는 데 씁니다. 멤버, 공개 범위, 상태는 리스트에서 설정합니다.' }),
     el('div', { class: 'ov-actions' }, saveBtn, cancelBtn));
   setTimeout(() => { nameIn.focus(); nameIn.select(); }, 0);
   let busy = false; // 재진입 가드 — Enter 키반복/Enter+클릭 이중 제출로 2개 생성되던 버그 방지.
@@ -171,7 +171,7 @@ function openFolderForm(reload, folder?, opts?) {
         // 생성 API 는 공개범위를 받지 않는다(리스트와 같은 계약) — 만든 뒤 한 번 더 보내 잠근다.
         if (newId != null && newSpaceVis) {
           try { await api('/api/ui/v6/project-folders/' + newId, { method: 'POST', body: JSON.stringify(newSpaceVis) }); }
-          catch (_) { toast('스페이스는 만들었지만 공개범위 설정에 실패했어요 — 설정에서 다시 시도해 주세요', true); }
+          catch (_) { toast('스페이스는 만들었지만 공개 범위를 설정하지 못했습니다. 설정에서 다시 시도해 주세요', true); }
         }
         if (newId != null) {
           try {
@@ -182,7 +182,7 @@ function openFolderForm(reload, folder?, opts?) {
         }
       }
       back.remove(); toast(editing ? (kindLabel + '를 수정했습니다') : (kindLabel + '를 만들었습니다')); if (reload) reload();
-    } catch (e) { toast('실패 — ' + e.message, true); busy = false; saveBtn.disabled = false; }
+    } catch (e) { toast('스페이스를 저장하지 못했습니다. ' + e.message, true); busy = false; saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });

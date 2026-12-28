@@ -7,6 +7,7 @@ import { SELF_SOURCE } from "./self-source.js";
 import { selfRlsReady } from "./self-rls.js";
 import { activeBreakGlass } from "../../v6/visibility.js";
 import { currentReadScope } from "../../v6/read-scope.js";   // #5100 앱 맥락 범위
+import { perTenantState } from "../../org/tenant-context.js";
 
 // #1291 — 내장 self 소스는 콘텐츠 테이블(project·knowledge·activity…)을 SQL 로 직접 읽는 창이다.
 //  여기가 열려 있으면 `SELECT * FROM project` 한 줄로 다른 표면의 공개범위가 전부 무의미해진다.
@@ -14,18 +15,18 @@ import { currentReadScope } from "../../v6/read-scope.js";   // #5100 앱 맥락
 //   조회를 뺏으면 "잠그기 전까지 달라지는 것 없음"이라는 전제가 깨진다(고객사 A 실측 61/66명이 db 스코프 보유).
 //   그래서 **잠긴 맥락이 하나라도 생기는 순간부터** 콘텐츠 테이블을 닫고, 긴급 열람 중에만 다시 연다.
 //   (행 단위로 걸러 주려면 비특권 롤 + RLS 가 필요하다 — 접속 롤이 소유자/슈퍼유저라 정책만으론 안 걸린다. 후속.)
-let lockedAt = 0, lockedAny = false;
+const state = perTenantState(() => ({ at: 0, any: false }));
 async function anyLockedContext(): Promise<boolean> {
-  const now = Date.now();
-  if (now - lockedAt < 30_000) return lockedAny;
+  const own = state(), now = Date.now();
+  if (now - own.at < 30_000) return own.any;
   try {
     const r = await itemsPool.query(
       `SELECT 1 WHERE EXISTS(SELECT 1 FROM project_list WHERE visibility='members')
                  OR EXISTS(SELECT 1 FROM project_folder WHERE visibility='members')
                  OR EXISTS(SELECT 1 FROM knowledge WHERE visibility='members') LIMIT 1`);
-    lockedAny = (r.rowCount ?? 0) > 0; lockedAt = now;
-  } catch { lockedAny = true; }   // 판정 불가면 닫는 쪽
-  return lockedAny;
+    own.any = (r.rowCount ?? 0) > 0; own.at = now;
+  } catch { own.any = true; }   // 판정 불가면 닫는 쪽
+  return own.any;
 }
 
 export async function requireSelfSourceAllowed(

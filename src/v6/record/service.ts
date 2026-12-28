@@ -432,7 +432,7 @@ async function narrowBeliefVisibility(q: Q, beliefId: unknown, candidateId: unkn
 const quote = (text: unknown, max = 60): string => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return `«${t.length > max ? `${t.slice(0, max)}…` : t}»`; };
 export const TIER_KO: Readonly<Record<string, string>> = { forbidden: "금지", pre_approval: "사전 승인", post_review: "사후 검증", sole: "단독 결정" };
 const CLOSED_KO: Readonly<Record<string, string>> = { superseded: "새 판으로 바뀜", refuted: "틀린 것으로 판정", stale: "낡음" };
-const SETTING_KO: Readonly<Record<string, string>> = { instructions_md: "일하는 방식", tools: "손발", like_member: "손발", routines: "리듬", run_setup: "모델 · 컴퓨터" };
+const SETTING_KO: Readonly<Record<string, string>> = { instructions_md: "일하는 방식", tools: "손발", like_member: "손발", tools_off: "손발", routines: "리듬", run_setup: "모델 · 컴퓨터" };
 export const STAGE_KO: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
 const GOAL_END_KO: Readonly<Record<string, string>> = { closed: "닫음", dropped: "버림", carried_over: "다음 기간으로 넘김" };
 /** 목적의 지표를 고칠 때 바꿀 수 있는 칸 — 도구 정의(measures_change)가 약속한 것만. 그 밖의 칸(goal_id · metric_id · status …)은 변경안에 실려도 쓰지 않는다. */
@@ -597,8 +597,8 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
     }
     case "agent_change": {
       //  설정 칸(일하는 방식 · 손발 · 리듬)도 여기서 반영한다 — 다음 실행부터 먹는다. 리듬은 정기 작업 행을 같은 트랜잭션에서 맞춘다(agent-run.syncRoutineCrons).
-      const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "routines", "requesters", "writes", "run_setup"];
-      let a: Row, routinesBefore: Row[] = [];
+      const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "like_member", "tools_off", "routines", "requesters", "writes", "run_setup"];
+      let a: Row, wasRetired = false, routinesBefore: Row[] = [];
       if (p.create) {
         //  롤 창 — 요청 관계 칸(requesters)이 아직 없으면 그 칸 없이 만든다. 단 «모두» 일 때만이다(null = 정하기 전 = 모두 · 같은 뜻 · #5827 1단계).
         //   좁힌 요청 관계를 버리고 만들면 말없이 «모두» 로 넓어진다 — 그때는 실패로 둔다(call 이 칸 자료형을 한 번 다시 읽고 다시 부른다).
@@ -619,6 +619,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         out.agent_id = a.id; msg = `에이전트를 만듦 — ${a.name}`;
       } else {
         const before = (await q.one(`SELECT * FROM agent WHERE id=$1`, [p.agent_id])) ?? fail("not_found", `에이전트 ${p.agent_id} 없음`);
+        wasRetired = before.stage === "retired";
         routinesBefore = Array.isArray(before.routines) ? before.routines : [];
         if (p.patch?.stage === "retired" && (await (await import("./default-agent.js")).isDefaultAgent(q, before.id))) fail("bad_state", DEFAULT_KEEPS);
         //  앱의 일을 맡은 채로는 물러나지 못한다(#6744) — 맡을 이가 없어진 일이 말없이 멈추거나 다른 길로 새지 않게.
@@ -626,9 +627,9 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
           const held = (await (await import("../../apps/builtin-servers.js")).emitToApps("agent.duties", { agent: String(before.key) })).flat().filter((d) => d.on);
           if (held.length) fail("bad_state", `맡은 일이 ${held.length}개 있다(${held.slice(0, 5).map((d) => d.label).join(" · ")}${held.length > 5 ? " …" : ""}). 다른 에이전트에게 넘기거나 끈 뒤에 물러나게 한다`);
         }
-        const likeMember = typeof p.patch?.like_member === "boolean" ? { like_member: p.patch.like_member } : null;
-        await setBefore({ ...pick(before, Object.keys(p.patch)), ...(likeMember ? pick(await q.one(`SELECT like_member FROM agent_default WHERE id = 1 AND agent_id = $1`, [before.id]), ["like_member"]) : {}) });
-        if (likeMember) await q.all(`UPDATE agent_default SET like_member = $1 WHERE id = 1 AND agent_id = $2`, [likeMember.like_member, before.id]);
+        await setBefore(pick(before, Object.keys(p.patch)));
+        //  앞 판의 게이트웨이는 기본 에이전트의 이 스위치를 agent_default 에서 읽는다 — 롤 창이나 판을 되돌렸을 때 꺼 둔 것이 다시 켜지지 않게 함께 맞춘다.
+        if (typeof p.patch?.like_member === "boolean") await q.all(`UPDATE agent_default SET like_member = $1 WHERE id = 1 AND agent_id = $2`, [p.patch.like_member, before.id]);
         a = await q.upd("agent", { id: before.id }, { ...pick(p.patch, COLS), ...("run_setup" in p.patch ? { run_setup: withChoice(before.run_setup, p.patch.run_setup) } : {}), updated_at: now });
         const what = Object.keys(p.patch);
         msg = p.patch.stage ? `단계: ${STAGE_KO[before.stage]} → ${STAGE_KO[p.patch.stage]}`
@@ -654,10 +655,12 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         const { syncRoutineCrons } = await import("./agent-run.js");
         await syncRoutineCrons(q, await q.one(`SELECT * FROM agent WHERE id=$1`, [a.id]), String(cr.proposed_by), schedule_only ? { before: routinesBefore as never[], self: schedule_only.self } : undefined);
       }
-      //  물러나면 그 에이전트의 코드 저장소 자격을 지운다(#6667) — 쓰지 않는 토큰 · 키가 남지 않게. 단계가 바뀌는 것과 한 트랜잭션이다. 다시 일하게 해도 돌아오지 않는다.
-      if (p.patch?.stage === "retired" && a.member_id) {
-        const gone = await q.all(`DELETE FROM git_credential WHERE owner = $1 RETURNING host, kind`, [`member:${a.member_id}`]);
-        for (const g of gone) c.after.push(async () => (await import("../../org/store/audit.js")).audit("agent_git_credential", `${a.key}/${g.host}`, "delete", { host: g.host, kind: g.kind }, null, c.member ?? undefined, "agent-record"));
+      //  물러나면 그 에이전트의 코드 저장소 자격(#6667)과 바깥 앱 계정(#6818)을 지운다 — 쓰지 않는 토큰 · 키가 남지 않게. 단계가 바뀌는 것과 한 트랜잭션이다. 다시 일하게 해도 돌아오지 않는다.
+      //   다시 일하게 할 때 한 번 더 지운다 — 바깥 앱의 로그인 창을 열어 둔 사이에 물러났으면 그 뒤에 토큰이 들어와 있을 수 있다(oauth-broker 의 state 는 10분 산다).
+      if (p.patch?.stage && a.member_id && (p.patch.stage === "retired" || wasRetired)) {
+        const owner = `member:${a.member_id}`, gone = async (entity: string, key: string, was: Row): Promise<void> => (await import("../../org/store/audit.js")).audit(entity, `${a.key}/${key}`, "delete", was, null, c.member ?? undefined, "agent-record");
+        for (const g of await q.all(`DELETE FROM git_credential WHERE owner = $1 RETURNING host, kind`, [owner])) c.after.push(() => gone("agent_git_credential", String(g.host), { host: g.host, kind: g.kind }));
+        for (const g of await q.all(`DELETE FROM member_secret WHERE owner = $1 RETURNING kind, scope_key`, [owner])) c.after.push(() => gone("agent_account", `${g.kind}${g.scope_key ? `/${g.scope_key}` : ""}`, { kind: g.kind, scope_key: g.scope_key }));
       }
       //  단계가 바뀌면 이 에이전트에게 일을 맡긴 앱에 알린다(#6744) — 멈춘 동안 그 일을 쉬게 하고, 다시 일하면 잇는다.
       if (p.patch?.stage) {

@@ -15,6 +15,8 @@ export const ROUTINES_MAX = 12;
 export const ROUTINE_TASK_MAX = 4000;
 export const ROUTINE_TITLE_MAX = 60;
 export const AGENT_TOOLS_MAX = 60;
+/** 기본 도구에서 뺄 수 있는 수 — 기본 도구 전부(약 400개)를 하나씩 끌 수 있게. 거의 다 뺄 것이면 «구성원과 같은 기본 도구» 를 끄고 고르는 편이 낫다. */
+export const AGENT_TOOLS_OFF_MAX = 600;
 export const INSTRUCTIONS_MAX = 12000;
 /** 맡은 역할의 상한 — 실행 지시의 맨 앞에 실리고, 기본 에이전트의 것은 구성원 모두의 세션 첫머리에도 실린다(#6666). */
 export const CHARTER_MAX = 4000;
@@ -29,19 +31,24 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
  * (순수) 손발(도구 이름 목록)을 받는다 — 비지 않은 글의 배열이고 · 아는 도구 이름이고 · 상한 안이어야 한다. 겹치면 한 번 · 차례는 받은 그대로.
  *  빈 배열은 «기본 기록 도구만» 이라는 뜻이다(빈 상한이 아니다 — policy.ceilingOf). 틀린 것은 모아서 돌려준다(하나씩 고치게 하지 않는다).
  */
-export function normalizeTools(v: unknown, known: (name: string) => boolean): { tools: string[]; errors: string[] } {
-  if (!Array.isArray(v)) return { tools: [], errors: ["tools 는 도구 이름의 목록이다"] };
+export function normalizeTools(v: unknown, known: (name: string) => boolean, { field = "tools", max = AGENT_TOOLS_MAX }: { field?: string; max?: number } = {}): { tools: string[]; errors: string[] } {
+  if (!Array.isArray(v)) return { tools: [], errors: [`${field} 는 도구 이름의 목록이다`] };
   const errors: string[] = [];
   const out: string[] = [];
   v.forEach((t, n) => {
-    if (typeof t !== "string" || !t.trim()) { errors.push(`tools[${n}] 이(가) 도구 이름(글)이 아니다`); return; }
+    if (typeof t !== "string" || !t.trim()) { errors.push(`${field}[${n}] 이(가) 도구 이름(글)이 아니다`); return; }
     const name = t.trim();
     if (!known(name)) { errors.push(`'${name}' 은(는) 라이블리 도구가 아니다`); return; }
     if (!out.includes(name)) out.push(name);
   });
-  if (out.length > AGENT_TOOLS_MAX) errors.push(`도구는 ${AGENT_TOOLS_MAX}개까지다(${out.length}개)`);
+  if (out.length > max) errors.push(`도구는 ${max}개까지다(${out.length}개)`);
   return { tools: out, errors };
 }
+
+/** (순수) 일반 구성원과 같은 기본 도구를 쓰나(#6818) — 정하지 않았으면 쓴다. 칸이 아직 없는 롤 창도 같다. */
+export const likesMember = (agent: { like_member?: unknown }): boolean => agent.like_member !== false;
+/** (순수) 그 기본 도구 가운데 이 에이전트에게서 뺀 것 — 지금 이름으로. */
+export const toolsOffOf = (agent: { tools_off?: unknown }): string[] => (Array.isArray(agent.tools_off) ? agent.tools_off.map((t) => currentToolName(String(t))) : []);
 
 /** (순수) 리듬 목록을 받는다 — key 꼴 · 겹침 · 이름 · cron · 할 일 · 개수. enabled 를 안 주면 켜짐. */
 export function normalizeRoutines(v: unknown, isCron: (expr: string) => boolean): { routines: Routine[]; errors: string[] } {
@@ -261,23 +268,34 @@ const NAMES_SHOWN = 6;
 const someOf = (xs: readonly string[], sep: string): string =>
   xs.length > NAMES_SHOWN ? `${xs.slice(0, NAMES_SHOWN).join(sep)} 외 ${xs.length - NAMES_SHOWN}개` : xs.join(sep);
 const strs = (v: unknown): string[] | null => (Array.isArray(v) ? v.map(String) : null);
-const toolsWord = (v: string[] | null): string => (v === null ? "고르지 않음" : v.length ? `${v.length}개` : "기록 도구만");
+const toolsWord = (v: string[] | null, like = false): string => (v?.length ? `${v.length}개` : like ? "없음" : v === null ? "고르지 않음" : "기록 도구만");
+const NOT_LIKE_MEMBER = "구성원과 같은 기본 도구를 쓰지 않는다(손발에서 고른 것만)";
 type RoutineLike = Record<string, unknown>;
 const routineList = (v: unknown): RoutineLike[] => (Array.isArray(v) ? v.filter(isObj) : []);
 const routineName = (r: RoutineLike): string => `«${String(r.title || r.key || "")}»`;
 
-/** 손발 — 둘 다 고른 목록이면 더하고 뺀 도구만(권한이라 판정의 핵심이다). 한쪽이 «고르지 않음 · 기록 도구만» 이면 무엇에서 무엇으로. 같으면 null. */
-function toolsChange(before: unknown, after: unknown, known: boolean): string | null {
-  const a = strs(after);
-  if (!known) return `손발 ${a && a.length ? someOf(a, ", ") : toolsWord(a)}`;
+/**
+ * 손발 — 둘 다 고른 목록이면 더하고 뺀 도구만(권한이라 판정의 핵심이다). 한쪽이 «고르지 않음 · 기록 도구만» 이면 무엇에서 무엇으로. 같으면 null.
+ *  like — 구성원과 같은 기본 도구를 쓰는 에이전트다. 고른 목록은 거기에 더하는 것이라, 비어 있으면 «더한 것 없음» 이지 «기록 도구만» 이 아니다.
+ */
+function toolsChange(before: unknown, after: unknown, known: boolean, like: boolean): string | null {
+  const a = strs(after), what = like ? "더한 손발" : "손발";
+  if (!known) return `${what} ${a && a.length ? someOf(a, ", ") : toolsWord(a, like)}`;
   const b = strs(before)?.map(currentToolName) ?? null;
   if (a && b && a.length && b.length) {
     const add = a.filter((x) => !b.includes(x)).map((x) => `+${x}`), drop = b.filter((x) => !a.includes(x)).map((x) => `−${x}`);
     if (!add.length && !drop.length) return null;
-    return `손발 ${[add.length ? someOf(add, " ") : "", drop.length ? someOf(drop, " ") : ""].filter(Boolean).join(" ")}`;
+    return `${what} ${[add.length ? someOf(add, " ") : "", drop.length ? someOf(drop, " ") : ""].filter(Boolean).join(" ")}`;
   }
-  if (JSON.stringify(a) === JSON.stringify(b)) return null;
-  return `손발 ${toolsWord(b)} → ${a && a.length ? someOf(a, ", ") : toolsWord(a)}`;
+  if (JSON.stringify(a) === JSON.stringify(b) || (like && !a?.length && !b?.length)) return null;
+  return `${what} ${toolsWord(b, like)} → ${a && a.length ? someOf(a, ", ") : toolsWord(a, like)}`;
+}
+
+/** 기본 도구에서 뺀 것 — 새로 뺀 도구와 다시 쓰게 한 도구. 같으면 null. */
+function toolsOffChange(before: unknown, after: unknown, known: boolean): string | null {
+  const a = toolsOffOf({ tools_off: after }), b = known ? toolsOffOf({ tools_off: before }) : [];
+  const cut = a.filter((x) => !b.includes(x)), back = b.filter((x) => !a.includes(x));
+  return [cut.length ? `기본 도구에서 뺌 ${someOf(cut, ", ")}` : "", back.length ? `다시 씀 ${someOf(back, ", ")}` : ""].filter(Boolean).join(" · ") || null;
 }
 
 /** 리듬 — key 로 맞춰 더함 · 뺌 · 고침(이름 · 시각 · 할 일) · 켬 · 끔. 같으면 null. */
@@ -345,7 +363,9 @@ export function agentChangeEffect(p: { create?: Record<string, unknown> | null; 
       c.sponsor_member ? `책임자 ${names.member(String(c.sponsor_member))}` : null,
       `단계 ${stageWord(c.stage ?? "learning")}`,
       c.app_id ? `돌리는 앱 ${appWord(c.app_id)}` : null,
-      tools ? `손발 ${tools.length ? someOf(tools, ", ") : "기록 도구만"}` : null,
+      likesMember(c) ? null : NOT_LIKE_MEMBER,
+      tools && (tools.length || !likesMember(c)) ? toolsChange(null, tools, false, likesMember(c)) : null,
+      c.tools_off ? toolsOffChange(null, c.tools_off, false) : null,
       routines.length ? `리듬 ${someOf(routines.map(routineName), ", ")}` : null,
       Array.isArray(c.requesters) ? requestersChange(null, c.requesters, false, names) : null,
       Array.isArray(c.writes) && c.writes.length ? writesChange(null, c.writes, false) : null,
@@ -366,8 +386,9 @@ export function agentChangeEffect(p: { create?: Record<string, unknown> | null; 
       case "app_id": parts.push(`돌리는 앱 ${arrow(k, appWord)}`); break;
       case "charter_md": parts.push("맡은 역할"); break;
       case "instructions_md": parts.push(String(patch[k] ?? "").trim() ? "일하는 방식" : "일하는 방식 비움"); break;
-      case "tools": { const x = toolsChange(b.tools, patch.tools, known); if (x) parts.push(x); break; }
-      case "like_member": parts.push(patch.like_member ? "구성원과 같은 기본 도구를 함께 쓴다" : "구성원과 같은 기본 도구를 쓰지 않는다(손발에서 고른 것만)"); break;
+      case "tools": { const x = toolsChange(b.tools, patch.tools, known, (known || "like_member" in patch) && likesMember({ ...b, ...patch })); if (x) parts.push(x); break; }
+      case "like_member": if (!known || likesMember(b) !== likesMember(patch)) parts.push(likesMember(patch) ? "구성원과 같은 기본 도구를 쓴다" : NOT_LIKE_MEMBER); break;
+      case "tools_off": { const x = toolsOffChange(b.tools_off, patch.tools_off, known); if (x) parts.push(x); break; }
       case "run_setup": { const x = choiceChange(b.run_setup, patch.run_setup, known, nodeWord); if (x) parts.push(x); break; }
       case "routines": { const x = routinesChange(b.routines, patch.routines, known); if (x) parts.push(x); break; }
       case "requesters": { const x = requestersChange(b.requesters, patch.requesters, known, names); if (x) parts.push(x); break; }

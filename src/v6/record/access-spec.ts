@@ -14,10 +14,11 @@
 //   personal        요청한 사람이 연결한 앱을 그 사람의 계정으로 읽기 → 요청한 본인
 //   publish         그 자료로 만든 답을 이 자리에     → 자료를 빌려준 본인
 //   external_write  바깥 앱의 새 자리에 쓰기         → 관리자
+//   sponsor         앞에 사람이 없는 실행이 하려는 되돌릴 수 없는 일 하나 → 책임자. 실행은 기다리지 않고, 허용하면 서버가 그 입력 그대로 한 번 한다(#6818)
 import { HttpError } from "../../http-error.js";
 import { runModeOf, type ActorRef, type ApprovalChoice, type Audience, type Requester } from "../../agent-runtime/contract.js";
 
-export type AccessKind = "tool" | "act" | "data" | "personal" | "external_write" | "publish";
+export type AccessKind = "tool" | "act" | "data" | "personal" | "external_write" | "publish" | "sponsor";
 /** 대상을 따로 가리지 않는다. */
 export const ANY = "*";
 /** 개인 자료로 만든 답을 이 자리에 보이기 — 도구가 아니라 답 자체에 대한 허용이다. */
@@ -44,6 +45,10 @@ export const REASON_MAX = 500;
 export const PENDING_MAX = 3;
 /** 답을 기다리는 시간 · «이 대화에서» 의 끝. 하루면 다음 날 출근한 사람이 답할 수 있고, 잊힌 허용은 그날로 끝난다. */
 export const REQUEST_TTL_MS = 24 * 3600e3;
+/** 책임자에게 남긴 일은 이만큼 기다린다 — 기다리는 실행이 없고, 책임자가 며칠 자리를 비울 수 있다. 거절한 같은 일을 다시 청하지 않는 기간도 이것이다. */
+export const SPONSOR_TTL_MS = 14 * 24 * 3600e3;
+/** 한 에이전트가 책임자에게 쌓아 둘 수 있는 수 — 잘못 든 업무가 판정함을 채우지 못하게. */
+export const SPONSOR_PENDING_MAX = 20;
 export const GRANT_TTL_MS = 24 * 3600e3;
 
 // ── 대상 ───────────────────────────────────────────────────────────────────────────────────
@@ -89,7 +94,7 @@ export const toolsOfCapability = (capability: string): readonly string[] => [cap
 
 // ── 판정 ───────────────────────────────────────────────────────────────────────────────────
 /**
- * 청한 것이 어느 종류인가. known 은 손발로 고를 수 있는 도구인가(agent-run.agentToolNames).
+ * 청한 것이 어느 종류인가. known 은 손발로 고를 수 있는 도구인가(agent-tools.agentToolNames).
  *  «안 되는 것» 은 null 이다 — 관리 도구 · 비밀번호 · 권한 바꾸기는 이 길로 열리지 않는다(그 일은 사람이 화면에서 한다).
  */
 export function kindOfAccess(capability: string, resource: string, known: (tool: string) => boolean): AccessKind | null {
@@ -123,10 +128,12 @@ export function choicesOf(kind: AccessKind, o: { conversation: boolean; external
  */
 export const confirmerOf = (run: { requester: Requester; requesterMember: string | null; audience: Audience }): string | null =>
   run.requesterMember && runModeOf(run.requester, run.audience) === "personal" ? run.requesterMember : null;
+/** 앞에 사람이 없는 실행인가 — 정해 둔 업무 · 신호 · 깨우기 · 앱의 부탁. 되돌릴 수 없는 일은 물을 사람이 없어, 책임자에게 남기고 넘어간다(access.askSponsor). */
+export const unattended = (r: Pick<Requester, "trigger">): boolean => r.trigger !== "message";
 export const DM_ONLY = "지우기와 누가 보는지 바꾸기는 부탁한 분과의 1:1 대화에서만 합니다. 거기서 확인 단추를 눌러야 하기 때문입니다. 지금 여기서는 하지 말고, 이 에이전트에게 1:1 대화로 다시 부탁해 달라고 답하세요";
 /** 확인을 청했다 — 아직 하지 않았다. 오류가 아니라 «여기서 멈추고 기다린다» 는 답이라, 도구를 싣는 쪽이 이것을 결과로 돌려준다(confirmAsked). */
 export class ConfirmAsked extends HttpError {
-  constructor(answer: Record<string, unknown>) { super(409, "본인에게 확인을 청했습니다. 아직 하지 않았습니다", { body: { code: "confirm_first", ...answer } }); }
+  constructor(answer: Record<string, unknown>) { super(409, "확인을 청했습니다. 아직 하지 않았습니다", { body: { code: "confirm_first", ...answer } }); }
 }
 export const confirmAsked = (e: unknown): Record<string, unknown> | null => (e instanceof ConfirmAsked ? e.body ?? {} : null);
 

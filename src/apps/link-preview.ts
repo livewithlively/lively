@@ -86,3 +86,28 @@ export function parseLinkMeta(html: string, base: string): LinkMeta {
     favicon: favicon || touch || abs("/favicon.ico", base),
   };
 }
+
+/**
+ * 사이트를 가리키는 그림의 후보(#6567) — 큰 것부터 절대 주소로. 파비콘 하나만 읽으면 16칸짜리가 걸려 크게 그리면 흐리다.
+ *  애플 터치 아이콘(보통 180) · 크기를 적은 icon · svg 를 먼저 보고, 맨 끝은 /favicon.ico 다. mask-icon(한 색 실루엣)은 뺀다.
+ */
+export function siteIconCandidates(html: string, base: string): string[] {
+  const src = String(html ?? "").slice(0, LINK_PREVIEW_HTML_MAX).replace(/<!--[\s\S]*?-->/g, "");
+  const found: Array<{ url: string; score: number }> = [];
+  for (const m of src.matchAll(/<link\b[^>]*>/gi)) {
+    const a = attrs(m[0]);
+    const rel = (a.rel || "").toLowerCase().split(/\s+/);
+    const touch = rel.some((r) => r === "apple-touch-icon" || r === "apple-touch-icon-precomposed");
+    if (!touch && !rel.includes("icon")) continue;
+    const url = abs(a.href, base);
+    if (!url) continue;
+    const path = new URL(url).pathname.toLowerCase();
+    const sized = Math.max(0, ...[...(a.sizes || "").matchAll(/(\d+)x\d+/gi)].map((x) => Number(x[1])));
+    //  .ico 는 적힌 크기를 믿지 않는다(프로톤은 favicon.ico 에 1025x1025 를 적는다).
+    const size = path.endsWith(".ico") ? 32 : path.endsWith(".svg") || /svg/i.test(a.type || "") ? 150 : sized || (touch ? 180 : 48);
+    found.push({ url, score: Math.min(size, 192) });
+  }
+  const out = found.sort((x, y) => y.score - x.score).map((x) => x.url);
+  const last = abs("/favicon.ico", base);
+  return [...new Set(last ? [...out, last] : out)];
+}

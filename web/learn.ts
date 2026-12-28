@@ -200,7 +200,7 @@ function webGuideNodes() {
   });
   const newWinBtn = el('a', {
     class: 'btn btn-ghost', href: '#/dashboard?tour=1', target: '_blank', rel: 'noopener',
-    text: '새 창으로 열기 ↗',
+    text: '새 창에서 열기 ↗',
   });
 
   const steps = el('div', { class: 'card' },

@@ -79,7 +79,7 @@ export function killedText(r: SpecReport, now: number): string {
 
 /** 바꾼 결과를 한두 문장으로. ok 가 거짓이면 사양이 요청대로 바뀌지 않은 것이다. */
 export function specOutcome(r: SpecReport): { text: string; ok: boolean } {
-  const elsewhere = r.alternatives?.length ? ' 다른 컴퓨터에는 여유가 있습니다. «사용하는 컴퓨터»를 바꾸면 이 대화를 이어서 쓸 수 있습니다.' : '';
+  const elsewhere = r.alternatives?.length ? ' 다른 컴퓨터에는 여유가 있습니다. [사용하는 컴퓨터]를 바꾸면 이 대화를 계속할 수 있습니다.' : '';
   if (r.status === 'applied') return { ok: true, text: `사양을 바꿨습니다. 지금 ${spec(r.memMb, r.cpus)}입니다.${creditText(r) ? ` ${creditText(r)}.` : ''}` };
   if (r.status === 'releasing' && r.targetMemMb && r.targetMemMb !== r.base?.memMb) return { ok: true, text: `메모리는 아직 쓰는 중이라 그대로입니다. 사용이 줄면 ${gb(r.targetMemMb)}로 자동으로 줄어듭니다.` };
   if (r.status === 'releasing') return { ok: true, text: r.appliesAt ? 'CPU를 돌려줬습니다. 메모리는 아직 쓰는 중이라, 사용이 줄면 자동으로 돌려줍니다.'

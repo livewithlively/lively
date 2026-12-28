@@ -71,7 +71,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
   // ⚠ 종전 placeholder 는 «프로젝트 없이 열리고, 소속은 나중에 세션에서 정해요» 였는데 **사실과 반대**였다
   //  (8/25 이후 서버가 늘 프로젝트를 만든다). 이제 어디에 열리는지는 **위 칸이 말하므로** 여기선 말하지 않는다.
   const phone = matchMedia('(max-width: 640px)').matches;
-  const ta = el('textarea', { class: 'v2-launch-in', rows: '2', placeholder: phone ? '무엇을 할까요?' : '무엇이든 시키세요\n@이름 을 적으면 그 사람을 이 세션에 초대해요', 'aria-label': '할 일' }) as HTMLTextAreaElement;
+  const ta = el('textarea', { class: 'v2-launch-in', rows: '2', placeholder: phone ? '무엇을 할까요?' : '무엇이든 시키세요\n@이름을 적으면 그 사람을 이 세션에 초대해요', 'aria-label': '할 일' }) as HTMLTextAreaElement;
   ta.value = draft?.text || o.text || '';   // 쓰다 만 지시를 되받는다(#2037) · 공유 시트는 받은 글(#6565)
 
   // ── 여는 곳(#3778) — 질문 창 **위** 두 칸: 왼쪽 「프로젝트」, 오른쪽 「선행」 ───────────────
@@ -109,7 +109,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
       } else {
         const isNew = next.kind === 'new';
         slot.replaceChildren(el('span', { class: 'v2-dest-chip' + (isNew ? ' new' : ''),
-          title: isNew ? `새 프로젝트를 «${next.name}» 이름으로 만듭니다` : (o.allowNew ? `${next.name} · #${next.id} 안에 세션을 엽니다` : `새 프로젝트가 ${next.name} · #${next.id} 을(를) 뒤따릅니다`) },
+          title: isNew ? `새 프로젝트를 "${next.name}" 이름으로 만듭니다` : (o.allowNew ? `${next.name} · #${next.id} 안에 세션을 엽니다` : `새 프로젝트가 ${next.name} · #${next.id} 을(를) 뒤따릅니다`) },
           el('span', { class: 't', text: isNew ? '＋ 새 프로젝트 · ' + next.name : next.name }),
           el('button', { class: 'x', type: 'button', 'aria-label': o.label + ' 지우기', title: o.label + ' 지우기', text: '✕',
             onclick: () => { set({ kind: 'none' }); input.focus(); } })));
@@ -235,7 +235,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
     // Enter 는 버튼이 잠겨도 들어온다. 실행 위치를 확인하는 동안에도 같은 지시는 한 번만 보낸다.
     if (!text || send.disabled || isCreatingQuickSession()) return;
     // 올리는 중 전송 금지 — 막지 않으면 아직 안 올라간 파일이 지시에서 조용히 빠진다.
-    if (att.busy()) { toast('파일을 올리는 중이에요 — 다 올라가면 보내주세요.'); return; }
+    if (att.busy()) { toast('파일을 올리고 있습니다. 다 올라가면 보내 주세요.'); return; }
     sending(true, viaKey);
     let ok = false;
     try {
@@ -253,7 +253,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
         predecessorId: pre.kind === 'proj' ? pre.id : null,
       });
     } catch (e) {
-      toast('세션을 열지 못했어요. ' + (e instanceof Error ? e.message : String(e)), true);
+      toast('세션을 열지 못했습니다. ' + (e instanceof Error ? e.message : String(e)), true);
     } finally {
       sending(false);
       if (!ok) {

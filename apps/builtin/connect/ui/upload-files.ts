@@ -23,8 +23,8 @@ export const UPF_COPY = {
   askDir: '폴더는 안에 든 파일까지 함께 지워져요.',
   askBack: '자료로 만든 파일은 휴지통에서 되살릴 수 있어요. 영상 · 압축처럼 자료가 아닌 파일은 되살릴 수 없어요.',
   askGo: '지우기',
-  done: (n: number): string => `${n.toLocaleString('ko-KR')}개를 지웠어요`,
-  fail: (n: number): string => ` · ${n.toLocaleString('ko-KR')}개는 못 지웠어요`,
+  done: (n: number): string => `${n.toLocaleString('ko-KR')}개를 지웠어요.`,
+  fail: (n: number): string => ` ${n.toLocaleString('ko-KR')}개는 지우지 못했어요.`,
   dirN: (n: number, more: boolean): string => `파일 ${n.toLocaleString('ko-KR')}${more ? '개 넘게' : '개'}`,
 } as const;
 

@@ -43,7 +43,7 @@ export function upgradeLoginButton(bridge: LoginBridge, onDone?: () => void): HT
     if (r && r.ok) { onDone?.(); return; }
     idle();
     if (r && r.cancelled) return;
-    toast((r && r.error) || '로그인하지 못했습니다. 다시 시도하세요.');
+    toast('로그인하지 못했습니다. ' + ((r && r.error) || '다시 시도하세요.'));
   };
   idle();
   return box;

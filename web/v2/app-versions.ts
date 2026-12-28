@@ -4,6 +4,7 @@
 //  원본으로도 돌아간다. 서버가 정본(app_versions · app_revert — SPEC §1-3)이고 여기는 그 자리에 뜨는 작은 메뉴와 호출뿐이다.
 //  판 이력 창을 따로 만들지 않고 우클릭 메뉴(ctx-menu)를 빌려 쓴다 — 줄마다 «N판 · 요지 / 누가 · 언제» 이고 누르면 그 판으로.
 import { api, toast } from '../core.js';
+import { confirmDialog } from '../ui-primitives.js';
 import { ctxMenu } from './panes-kit.js';
 import { originVersionNo, previousVersionNo, versionRows, type AppVersion } from '../lib/app-menu.js';
 import { verJ } from '../lib/studio-flow.js';
@@ -27,7 +28,7 @@ export async function revertApp(appId: string, versionNo: number, title?: string
     const out: any = await api(appPath(appId, '/revert'), { method: 'POST', body: JSON.stringify({ version_no: versionNo, ...(opts && opts.publish ? { publish: true } : {}) }) });
     const draft = out && out.state === 'draft';
     //  #4632 앱빌더에서도 부른다 — 판 번호는 앱빌더의 버전 이름으로(초안 · V2 …, lib/studio-flow verJ).
-    toast(`「${title || appId}」 앱을 ${verJ(versionNo, '으로')} 되돌렸어요. 앱 데이터는 그대로예요.` + (draft ? ' 이 버전은 나만 볼 수 있어요. 모두에게 공개하려면 「공개하기」를 눌러주세요.' : ''));
+    toast(`「${title || appId}」 앱을 ${verJ(versionNo, '으로')} 되돌렸어요. 앱 데이터는 그대로예요.` + (draft ? ' 이 버전은 나만 볼 수 있어요. 모두에게 공개하려면 [공개하기]를 눌러 주세요.' : ''));
     return versionNo;
   } catch (e: any) { toast('되돌리지 못했어요. ' + (e && e.message ? e.message : e), true); return null; }
 }
@@ -45,15 +46,20 @@ export async function revertToOrigin(appId: string, title?: string): Promise<num
   const versions = await fetchAppVersions(appId).catch(() => [] as AppVersion[]);
   const origin = originVersionNo(versions);
   if (origin == null) { toast('이 앱은 라이블리 원본에서 바뀐 버전이 없어요. 지금이 원본이에요.'); return null; }
+  if (!await askRevert(`「${title || appId}」 앱을 원본으로 되돌릴까요?`)) return null;
   return revertApp(appId, origin, title);
 }
 
-/** 판 이력 메뉴 — 그 자리(x, y)에 뜬다. 줄을 누르면 그 판으로 되돌리고, 되돌린 판 번호를 onReverted 로 알린다(부르는 쪽이 프레임을 다시 띄운다). */
+/** 메뉴에서 고른 되돌리기는 한 번 묻는다(#6565) — 줄 하나를 잘못 눌러 앱 화면이 바뀌는 일을 막는다. */
+const askRevert = (title: string): Promise<boolean> => confirmDialog({ title, lines: ['앱의 화면과 기능이 그 버전으로 바뀝니다.', '앱에 저장한 데이터는 그대로 남습니다.'], confirmText: '되돌리기' });
+
+/** 판 이력 메뉴 — 그 자리(x, y)에 뜬다. 줄을 누르면 물어본 뒤 그 판으로 되돌리고, 되돌린 판 번호를 onReverted 로 알린다(부르는 쪽이 프레임을 다시 띄운다). */
 export async function openVersionsMenu(x: number, y: number, app: { id: string; title: string }, onReverted?: (versionNo: number) => void): Promise<void> {
   let versions: AppVersion[] = [];
   try { versions = await fetchAppVersions(app.id); }
   catch (e: any) { toast('버전 이력을 불러오지 못했어요. ' + (e && e.message ? e.message : e), true); return; }
   if (!versions.length) { toast('아직 고친 버전이 없어요. 세션에 「이 앱을 이렇게 고쳐 줘」라고 말하면 새 버전이 생겨요.'); return; }
-  const rows = versionRows(versions, (n) => { void revertApp(app.id, n, app.title).then((v) => { if (v != null) onReverted?.(v); }); });
+  const rows = versionRows(versions, (n) => { void askRevert(`「${app.title}」 앱을 ${verJ(n, '으로')} 되돌릴까요?`)
+    .then((ok) => (ok ? revertApp(app.id, n, app.title) : null)).then((v) => { if (v != null) onReverted?.(v); }); });
   ctxMenu(x, y, rows, { title: `「${app.title}」 버전 이력`, sub: '누르면 그 버전으로 되돌려요. 데이터는 그대로예요.', minWidth: 260 });
 }

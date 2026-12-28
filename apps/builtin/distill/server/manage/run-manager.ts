@@ -67,6 +67,19 @@ function taskIdOf(summary: unknown): number | undefined {
   return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }
 
+/** (순수) 위탁 하나의 접수 결과를 관리기의 결과에 싣는다. */
+export function enqueueResult(base: ManagerRunResult, candidates: number, r: { status: string; summary: unknown }): ManagerRunResult {
+  const taskId = taskIdOf(r.summary);
+  //  접수 실패는 던지지 않고 status 로 돌아온다(_headless.enqueueHeadlessTask) — error 로 싣지 않으면
+  //   statusForManagerResults 와 크론 감시가 둘 다 ok 로 읽는다. 태스크가 이미 만들어졌으면(배정 단계 실패 — 큐에
+  //   남아 노드가 오면 돈다) id 도 함께 싣는다: 감시는 id 있는 error 를 확정하지 않고 그 위탁의 결과로 판정한다.
+  if (r.status === "error") return { ...base, candidates, error: errorOf(r.summary), ...(taskId ? { task_id: taskId } : {}) };
+  //  한도가 풀리기를 기다리거나 앞의 실행이 아직 도는 차례다(#6830) — 접수하지 않은 것을 «접수했다» 고 적지 않는다.
+  const waits = (r.summary as { skipped?: unknown } | null)?.skipped;
+  if (typeof waits === "string") return { ...base, candidates, skipped: waits, ...(taskId ? { task_id: taskId } : {}) };
+  return { ...base, candidates, enqueued: true, ...(taskId ? { task_id: taskId } : {}) };
+}
+
 /** 코드 비교 관리기의 레포 하나 접수 결과 — 후보 수와 접수 요약(task_id·error·reason …)을 펼쳐 싣는다. */
 export interface RepoEnqueue { repo?: string; status?: string; task_id?: unknown; error?: unknown; reason?: unknown; [k: string]: unknown }
 
@@ -146,12 +159,7 @@ export async function runManager(
         extra: { manager: m.key, candidates: cands.length },
       });
       await recordManagerRun(m.id, r.status, r.summary);
-      const taskId = taskIdOf(r.summary);
-      //  접수 실패는 던지지 않고 status 로 돌아온다(_headless.enqueueHeadlessTask) — error 로 싣지 않으면
-      //   statusForManagerResults 와 크론 감시가 둘 다 ok 로 읽는다. 태스크가 이미 만들어졌으면(배정 단계 실패 — 큐에
-      //   남아 노드가 오면 돈다) id 도 함께 싣는다: 감시는 id 있는 error 를 확정하지 않고 그 위탁의 결과로 판정한다.
-      if (r.status === "error") return { ...base, candidates: cands.length, error: errorOf(r.summary), ...(taskId ? { task_id: taskId } : {}) };
-      return { ...base, candidates: cands.length, enqueued: true, ...(taskId ? { task_id: taskId } : {}) };
+      return enqueueResult(base, cands.length, r);
     }
 
     // ⚠ **후보는 둘이다**(#3579). 종전엔 도메인 정의(category.should)만 봤는데, 이 종류의 이름은

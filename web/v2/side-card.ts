@@ -183,7 +183,7 @@ export function mountSideCard(h: SideCardHost): SideCardHandle {
   //  머리줄 두 번 누르기는 «크게» 다 — 작은 카드를 두 번 누르는 사람은 크게 보려는 것이다(종전엔 접기였다).
   const minBtn = el('button', { class: 'cm-ic cm-min-b', type: 'button', onclick: () => setFold(!fold) },
     pnIcon('minus', 'pn-i sm')) as HTMLButtonElement;
-  const maxBtn = el('button', { class: 'cm-ic cm-max-b', type: 'button', title: '크게 봅니다 — 세션을 가운데로 되돌립니다 (머리줄 두 번 누르기)', 'aria-label': '세션 크게 보기', onclick: () => leave() },
+  const maxBtn = el('button', { class: 'cm-ic cm-max-b', type: 'button', title: '크게 봅니다. 세션을 가운데로 되돌립니다 (위쪽 막대를 두 번 누르기)', 'aria-label': '세션 크게 보기', onclick: () => leave() },
     pnIcon('expand', 'pn-i sm')) as HTMLButtonElement;
   const ctl = el('div', { class: 'cm-ctl', hidden: true }, minBtn, maxBtn) as HTMLElement;
   // ── 크기 조절 손잡이 여덟 ──
@@ -192,7 +192,7 @@ export function mountSideCard(h: SideCardHost): SideCardHandle {
   body.append(hint);
 
   function paintFold(): void {
-    minBtn.title = fold ? '다시 폅니다 (알약을 눌러도 펴집니다)' : '최소화합니다 — 머리줄만 남습니다';
+    minBtn.title = fold ? '다시 폅니다 (알약을 눌러도 펴집니다)' : '최소화합니다. 위쪽 막대만 남습니다';
     minBtn.setAttribute('aria-label', fold ? '카드 다시 펴기' : '카드 최소화');
     minBtn.setAttribute('aria-expanded', String(!fold));
     minBtn.replaceChildren(pnIcon(fold ? 'window' : 'minus', 'pn-i sm'));
@@ -624,7 +624,7 @@ export function mountSideCard(h: SideCardHost): SideCardHandle {
   keyGrip.removeAttribute('aria-hidden');
   keyGrip.tabIndex = 0;
   keyGrip.setAttribute('role', 'button');
-  keyGrip.setAttribute('aria-label', '카드 크기와 자리. 화살표는 크기, Shift 와 화살표는 자리, Home 은 기본값');
+  keyGrip.setAttribute('aria-label', '카드 크기와 위치. 화살표는 크기, Shift와 화살표는 위치, Home은 기본값');
   keyGrip.addEventListener('keydown', (e: KeyboardEvent) => {
     if (!shown() || busy) return;
     const d: Record<string, [number, number]> = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] };
