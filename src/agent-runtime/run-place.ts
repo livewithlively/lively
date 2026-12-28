@@ -80,7 +80,7 @@ export async function nextPlace(db:Db,run:{id:number;conversation_id:number;requ
   if (Number(last!.run)===run.id) return {node:at.node,...(at.lost ? {lost:true as const} : {})};
   if (run.work || at.lost || (at.node && last!.open!==true)) return null;
   const by=await lastTransfer("r"+last!.run,db);
-  return by?.stage==="running" && by.lost && !by.request.chosen ? null : {node:at.node};
+  return by?.stage==="running" && by.lost && !by.request.chosen && !by.request.back ? null : {node:at.node};
 }
 
 /** 옮겨 온 판이 파일을 다 받고 일을 시작했나(run-saves의 ready). 그 전에는 도착한 것이 아니다. */

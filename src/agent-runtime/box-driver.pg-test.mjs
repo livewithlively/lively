@@ -510,6 +510,22 @@ const cases={
     const w=await world({at:"mac"}); knows(w); w.mac.skipped=[gone("app/api")]; await grantLease(itemsPool,await w.driver.resolve(w.id)); assert.equal(await w.driver.confirm(w.id),"confirmed"); w.mac.online=false; await w.lease(-60_000);
     await w.go(w.pc); await w.until(async()=>(await w.inbox()).length,"알림"); assert.match((await w.inbox())[0][1],/^\[라이블리\] mac의 연결이 끊겨 pc에서 이어갑니다\.[^]*저장소가 있습니다\(app\/api\)\. mac에 그대로 있고/);
   },
+  "옮기지 못하고 원래 컴퓨터로 돌아가면 AI가 청한 것일 때만 하던 일을 이으라고 알린다. 사람이 고른 쉬는 세션이면 말을 걸지 않는다":async()=>{
+    const refuse=()=>({state:"refused",code:"create"}), broken=w=>w.until(async()=>["starting","stopped"].includes(await w.stage()),"기동 실패"), told=async w=>{ await w.until(async()=>(await moveNote((await lastTransfer(w.id)).id)).told,"도착"); return (await w.inbox()).map(([,t])=>t); };
+    const back=/^\[라이블리\] 요청한 자리나 사양으로 열지 못해 mac에서 원래 사양으로 다시 열었습니다\.[^]*이어서 할 일: /;
+    for (const chosen of [undefined,true]) {
+      // 중앙이 받지 못해 떠나온 맥으로 돌아간다. 맥은 격리하지 않은 컴퓨터라 AI가 고를 수는 없지만 돌아갈 수는 있다.
+      const w=await world({at:"mac"}); await grantLease(itemsPool,await w.driver.resolve(w.id)); w.central.fail.start=refuse; await w.go(w.central,{chosen}); await broken(w); await giveUp(w,"맥으로 돌아감");
+      const m=await lastTransfer(w.id), said=await told(w); assert.deepEqual([w.where(),!!m.request.chosen,m.to.place.id],[["mac"],!!chosen,"pgt-mac"]);
+      if (chosen) assert.deepEqual(said,[],"사람이 고른 것이다"); else { assert.equal(said.length,1); assert.match(said[0],back); assert.match(said[0],/이어서$/); }
+      // 고른 PC가 받지 못해 중앙으로 돌린 것도 같다.
+      const v=await world({at:"mac"}); v.pc.isolated=true; await grantLease(itemsPool,await v.driver.resolve(v.id)); v.pc.fail.start=refuse; await v.go(v.pc,{chosen}); await broken(v); await giveUp(v,"중앙에서 재개"); const heard=await told(v); assert.deepEqual(v.where(),["central"]);
+      if (chosen) assert.deepEqual(heard,[]); else assert.match(heard[0],/^\[라이블리\] 실행하는 컴퓨터를 옮겼습니다\(mac → central\)[^]*이어서 할 일: 이어서$/);
+    }
+    // 노드에서 사양을 바꾸려다 안 된 것.
+    const r=await world({at:"mac"}); r.mac.isolated=true; await grantLease(itemsPool,await r.driver.resolve(r.id)); r.mac.fail.reserve=async a=>{ r.mac.want=a.need.memMb; }; r.mac.fail.start=async(a,run)=>r.mac.want ? refuse() : run();
+    assert.equal((await requestRespec(r.id,undefined,r.owner,{memMb:2304,reason:"memory-in-use"})).status,"reserved"); await broken(r); await giveUp(r,"원래 사양"); const [box,...more]=await told(r); assert.deepEqual([r.where(),more],[["mac"],[]]); assert.match(box,back);
+  },
   "하던 일을 이으라는 말을 넣는 이동이면 오래된 대화를 줄일지 묻지 않고 연다. 사람이 고른 이동이면 종전대로 묻는다":async()=>{
     const arrived=async(w,c)=>{ await w.until(async()=>await w.stage()==="running","도착"); return c.alive(w.id).asIs; };
     const picked=await world(); await picked.go(picked.mac); assert.equal(await arrived(picked,picked.mac),undefined);
@@ -527,7 +543,7 @@ const cases={
     await w.until(async()=>w.mac.log.includes("files"),"파일을 받는 중"); assert.equal(await w.stage(),"reserved"); assert.equal(await inputClosed(w.id),true,"실행권을 거두기 전이라도 원본은 이미 막혀 있다");
     open(); await pass; await w.until(async()=>await w.stage()==="running","재개"); assert.equal(await inputClosed(w.id),false);
     // AI가 청한 이동이면 하던 대로 바로 연다.
-    const v=await world(); v.mac.isolated=true; await v.say("치는 중","sending"); await v.go(v.mac,{chosen:undefined}); await v.until(async()=>(await placeStatus(v.id,v.owner)).move?.held?.code==="sending","보내는 중"); assert.equal(await inputClosed(v.id),false);
+    const v=await world(); v.mac.isolated=true; await v.say("치는 중","sending"); await v.go(v.mac,{chosen:undefined}); await v.until(async()=>(await placeStatus(v.id,v.owner)).move?.held?.code==="sending","보내는 중"); await v.until(async()=>!await inputClosed(v.id),"까닭을 적고 곧 연다",2);
   },
   "정비가 줄의 말을 집었다 놓는 사이와 겹쳐도 옛 자리로 보내지 않는다":async()=>{
     // 재는 동안 집혀 있던 말은 확정할 때 보인다. 놓은 다음 다시 해 보면 떠난다.

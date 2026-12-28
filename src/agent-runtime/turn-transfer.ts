@@ -14,6 +14,8 @@ export interface MoveRequest {
   requestMb?:number;
   /** 사람이 화면에서 직접 고른 자리다. 격리하지 않은 컴퓨터는 이때만 후보가 된다. */
   chosen?:true;
+  /** 고른 자리가 받지 못해 다른 노드에서 다시 여는 것이다. 격리하지 않은 컴퓨터여도 돌아갈 수 있다. 누가 청했는지는 chosen이 그대로 말한다. */
+  back?:true;
   /** 자리는 그대로 두고 사양만 바꾼다. 원본이 끝난 뒤 같은 자리에서 새 시도로 연다. */
   respec?:true;
   /** 원본이 기본보다 늘려 쓰던 사양. 청한 것이 아니므로 받을 여유가 없는 자리에서는 버린다. */
@@ -134,7 +136,7 @@ export function unfit(a:Attempt, q:MoveRequest, c:Candidate, back=false):Unfit|n
   if (!back && samePlace(a.place,c.place)!==!!q.respec) return "here";
   // 꽉 찼거나 로그인이 없다는 것은 새로 앉을 때의 이야기다. 지금까지 돌던 자리에서 다시 여는 것은 막지 않는다. 되는지는 예약이 정한다.
   if (!c.online || c.blocked && !(samePlace(a.place,c.place) && ["memory","login"].includes(c.blocked))) return "offline";
-  if (!c.isolated && (q.respec || !(q.chosen && q.destination))) return "not-isolated";
+  if (!c.isolated && (q.respec || !((q.chosen || q.back) && q.destination))) return "not-isolated";
   if (q.os && q.os!==c.os) return "os";
   if (!c.harnesses.includes(a.harness)) return "harness";
   if (!q.tools.every(t=>c.tools.includes(t))) return "tools";
@@ -337,8 +339,8 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
       if (await host.stop(m.to)!=="gone") return "waiting-stop";
     }
     // 어디서든 잇는 것이 먼저다. 바라던 사양은 이어진 다음 다시 청할 수 있다.
-    const {chosen:_chosen,respec:_respec,cpus:_cpus,memMb:_mem,requestMb:_request,grown:_grown,...need}=m.request;
-    const request:MoveRequest={...need,destination,...(destination.kind==="node"?{chosen:true as const}:{})};
+    const {respec:_respec,back:_back,cpus:_cpus,memMb:_mem,requestMb:_request,grown:_grown,...need}=m.request;
+    const request:MoveRequest={...need,destination,...(destination.kind==="node"?{back:true as const}:{})};
     const candidate=(await host.seats(m.from)).find(c=>!unfit(m.from,request,c,true));
     if (!candidate) return null;
     const to:Attempt={...m.from,attempt:nextAttempt,place:candidate.place};

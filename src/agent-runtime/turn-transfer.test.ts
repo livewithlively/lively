@@ -292,6 +292,17 @@ test("원본을 멈춘 뒤 목적지가 사라지면 같은 확정 지점을 다
   assert.equal(await s.svc.advance("key"),"aborted");
   assert.deepEqual(s.log.filter(x=>x.startsWith("start:")),["start:dst2"]);
 });
+test("다른 자리로 돌려도 누가 청한 이동이었는지는 그대로다. 격리하지 않은 노드로 돌아가는 허락은 따로 적는다",async()=>{
+  const cases:[true|undefined,Location][]=[[undefined,a],[true,a],[undefined,cloud],[true,cloud]];
+  for (const [chosen,home] of cases) {
+    const s=rerouting(), seats=s.host.seats;if (chosen) Object.assign(s.request,{chosen});await s.plan();
+    s.host.seats=async at=>[...await seats(at),row({place:a,isolated:false})];
+    s.host.stop=async()=>{s.host.valid=async seat=>seat.attempt!=="dst";return "gone";};
+    assert.equal(await s.svc.advance("key"),"waiting-destination");
+    const next=await s.svc.redirect("key","next","dst2",home);assert.ok(next && typeof next==="object",JSON.stringify([chosen,home]));
+    assert.deepEqual([next.request.chosen,next.request.back],[chosen,home===a ? true : undefined]);
+  }
+});
 test("이미 시작했을 수 있는 목적지는 끝난 것을 확인하기 전에 버리지 않는다",async()=>{
   const s=rerouting();await s.plan();
   s.host.start=async()=>"unknown";s.host.status=async()=>"unknown";
