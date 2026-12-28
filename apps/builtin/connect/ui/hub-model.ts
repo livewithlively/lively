@@ -40,8 +40,6 @@ export interface HubTile {
   aiRoutes?: AppAiRoutes;
   /** (AI 계정 길이 있는 앱 줄만 · #6749) 라이블리 자신의 길(라이블리 앱 · 토큰)만 본 연결 — 줄의 linked · direct 는 AI 계정 길로 이어진 것도 센다. */
   own?: OwnRoute;
-  /** (앱 줄만 · #6584) 권하는 길에서 도우미가 처음 여는 주소 — 도우미가 오기 전에 화면이 먼저 연다(helperFirstPage). */
-  page?: string;
   /** (앱 줄만 · #5999) AI 계정 길로 잇게 될 앱인데 그 AI 의 로그인이 라이블리(중앙)에 없다 — 차례에서 이 앱 앞에 로그인 칸이 선다. */
   login?: LoginNeed;
   /**
@@ -51,6 +49,8 @@ export interface HubTile {
   connectVia?: AppAiProvider;
   /** (연결 전용 앱 줄만 · #6531) 이을 수 있는 AI 계정이 둘이고 어느 쪽인지 정할 근거가 없다 — 가져오기 창에서 그 앱의 차례가 오면 고른다. */
   askVia?: true;
+  /** (앱 줄만 · #6584) 권하는 길에서 도우미가 처음 여는 주소 — 도우미가 오기 전에 화면이 먼저 연다(helperFirstPage). */
+  page?: string;
   /** (AI 줄만 · #5999) 라이블리(중앙)의 로그인 — 줄의 «연결됨»(tone)은 내 컴퓨터의 로그인도 세므로 따로 든다. null · 없음 = 모른다. */
   central?: boolean | null;
   /** (AI 줄만) 켜 둔 내 컴퓨터에는 로그인돼 있다. */
@@ -71,9 +71,9 @@ export function loginNeed(ai: string | null | undefined, aiTiles: ReadonlyArray<
 /** loggedIn — 중앙 또는 내 컴퓨터 가운데 하나라도. central — 라이블리(중앙)만 · pc — 내 컴퓨터(#5999 — 없으면 모른다). */
 export interface HubAiIn { key: string; label: string; loggedIn: boolean | null; central?: boolean | null; pc?: boolean }
 /** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. ai — AI 계정 길로 잇게 될 앱이면 그 AI(connect-routes-view aiRouteHarness). */
-export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; collectionOff?: true; direct?: boolean; ai?: string | null; aiRoutes?: AppAiRoutes; own?: OwnRoute; page?: string;
+export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; collectionOff?: true; direct?: boolean; ai?: string | null; aiRoutes?: AppAiRoutes; own?: OwnRoute;
   /** (#6539) 줄의 로고 · 상세가 앱 키와 다를 때만 — 구글을 나눈 세 줄은 저마다 로고가 있고 상세는 구글 상세 하나다(splitAppRows). */
-  icon?: string; pane?: string }
+  icon?: string; pane?: string; page?: string }
 /** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
 export interface HubDbIn { driver: string; host?: string | null; }
 export interface HubIn {
@@ -152,9 +152,9 @@ export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
   const mine = (a.routes ?? []).filter((r) => !!r && r.kind !== 'ai');
   const own = Object.keys(aiRoutes).length && mine.length
     ? { linked: appLinked({ ...a, routes: mine }), direct: mine.some((r) => r.kind === 'app' && (r.state === 'connect' || r.state === 'reconnect')) } : null;
-  return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a),
+  return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a), ...pageOf(routeOrder(a).first),
     ...(v.collectionOff ? { collectionOff: v.collectionOff, act: v.button ?? undefined } : {}),
-    direct: (a.app !== 'github' || browser) && directConnect(a), ai: aiRouteHarness(a), aiRoutes, ...(own ? { own } : {}), ...pageOf(routeOrder(a).first),
+    direct: (a.app !== 'github' || browser) && directConnect(a), ai: aiRouteHarness(a), aiRoutes, ...(own ? { own } : {}),
     ...(face ? { icon: face.icon, pane: GOOGLE_PANE } : {}) };
 }
 
@@ -307,14 +307,16 @@ export function hubTiles(i: HubIn): HubGroups {
     }));
   //  (#6531) 연결 전용 앱(아웃룩 · 원드라이브)은 이을 AI 계정을 여기서 정한다 — 하나로 정해지면 그 계정의 로그인을, 아니면 «차례에서 묻기» 를 싣는다.
   //   그 밖의 앱은 종전대로 서버가 권한 길의 AI 로그인을 본다.
-  const loginOf = (a: HubAppIn): Pick<HubTile, 'login' | 'connectVia' | 'askVia'> => {
+  //  (#6584) 도우미보다 먼저 열 첫 화면(page)도 함께 싣는다 — 어느 길로 잇나에 딸린 값이다.
+  const loginOf = (a: HubAppIn): Pick<HubTile, 'login' | 'connectVia' | 'askVia' | 'page'> => {
+    const page = a.page ? { page: a.page } : {};
     if (!a.direct && connectionOnlyApp(a) && connectorProviders(a).length) {
       const via = connectorPick(a, ai);
-      if (!via) return { askVia: true };
+      if (!via) return { ...page, askVia: true };
       const n = loginNeed(PROVIDER_AI[via], ai);
-      return { connectVia: via, ...(n ? { login: n } : {}) };
+      return { ...page, connectVia: via, ...(n ? { login: n } : {}) };
     }
-    const n = loginNeed(a.ai, ai); return n ? { login: n } : {};
+    const n = loginNeed(a.ai, ai); return { ...page, ...(n ? { login: n } : {}) };
   };
   const linkedOf = (a: HubAppIn): boolean => (typeof a.linked === 'boolean' ? a.linked : a.bucket === 'on');
   //  깃허브 · 깃랩은 코드 저장소 묶음에만 선다(CODE_APPS) — 외부 앱 묶음에서는 뺀다.
@@ -322,7 +324,7 @@ export function hubTiles(i: HubIn): HubGroups {
   const apps: HubTile[] = i.apps == null
     ? [{ key: 'app:_', kind: 'app', icon: '', label: '외부 앱', word: '상태를 불러오지 못했어요', tone: 'err', pane: '' }]
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
-      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.icon ?? a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.pane ?? a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...(a.own ? { own: a.own } : {}), ...(a.page ? { page: a.page } : {}), ...loginOf(a) }));
+      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.icon ?? a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.pane ?? a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...(a.own ? { own: a.own } : {}), ...loginOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
   //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 워크스페이스 저장소 수는 개인 연결 여부에 영향을 주지 않는다.
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
