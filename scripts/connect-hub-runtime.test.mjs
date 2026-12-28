@@ -4114,7 +4114,7 @@ async function PAGE_MAIN() {
       const D = mkDrive(); const steps = [];
       const start = D.api.start;
       D.api.start = (text, o) => { steps.push(o && o.step ? JSON.parse(JSON.stringify(o.step)) : null); return start(text, o); };
-      srv = base(); srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a)); srv.team = TEAM_ON;
+      srv = base(); srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a)); srv.team = TEAM_ON; srv.repos = srv.repos.slice(0, 1);
       await mount("onboarding", { drive: D, admin: true }); await sleep(400);
       const first = { plan: planNow(), start: D.start.map((x) => x.text), step: steps[0] ?? null, nowT: snap().sheet ? snap().sheet.nowT : null, face: teamFace() };
       const reads = () => (srv.turnQs || []).length;
@@ -4150,7 +4150,7 @@ async function PAGE_MAIN() {
       srv.chanSaveFail = true; await next(); end.chErr = { stage: chFace().stage, err: vis(".cnh-tpk-err"), skip: vis('.cnh-tend-skip[data-act="skip"]'), off: chFace().off };
       srv.chanSaveFail = false; await next(); end.chSaved = (srv.chanSaves || []).slice(-1)[0];
       const toolFace = () => ({ stage: q(".cnh-tend")?.dataset.stage ?? null, shown: qa(".cnh-ttl-c").filter((x) => !x.hidden).map((x) => x.dataset.key), more: vis(".cnh-ttl-more"), words: qa(".cnh-ttl-t").filter((x) => x.offsetParent).length, slack: q('.cnh-ttl-c[data-key="app:slack"]')?.dataset.state ?? null, on: qa('.cnh-ttl-c[aria-checked="true"]').map((x) => x.dataset.key), off: q('.cnh-tend-go[data-act="next"]')?.disabled ?? null, heights: new Set(qa(".cnh-ttl-c").filter((x) => !x.hidden).map((x) => Math.round(x.getBoundingClientRect().height))).size });
-      end.tools = toolFace();
+      end.tools = toolFace(); end.offs = qa('.cnh-ttl-c[data-state="off"]').map((x) => { const s = x.querySelector("small"); return [x.dataset.key, s?.textContent ?? "", !!s && s.scrollWidth <= s.clientWidth]; });
       q('.cnh-ttl-c[data-key="app:notion"]').click(); await sleep(20); end.toolPick = toolFace();
       //  (원준 2026-12-23 «그 연결을 저 창 위에서 하면서 보여주는 게 맞을 것 같은데?») [연결하기] — 같은 창에서 이어 연결한다. 끝나면 설문부터 잇는다.
       end.connectT = q('.cnh-tend-go[data-act="next"]')?.textContent ?? null;
@@ -4531,6 +4531,9 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
   //  (#6911 · 원준 2026-12-27 «공간 여백 저렇게 많은데 더보기로 숨겨») 다 들어가는 창(이 시험은 1280×900)에서는 모두 보인다. [더 보기] 는 작은 창에서만 선다.
   assert.ok(r.done.end.tools.shown.length > 8 && r.done.end.tools.shown.includes("app:slack"), "★ 큰 창에서 도구를 숨겼다: " + r.done.end.tools.shown);
   assert.equal(r.done.end.tools.heights, 1, "★ «연결됨» 이 붙은 칸의 높이가 다르다");
+  //  (#6894 9번) 고를 수 없는 칸은 저마다 까닭을 말하고, 그 글이 칸에서 잘리지 않는다.
+  assert.deepEqual(r.done.end.offs.find((x) => x[0] === "code:other"), ["code:other", "나중에 연결할 수 있어요", true], "★ 다른 Git 저장소 칸이 못 고르는 까닭을 말하지 않는다");
+  assert.deepEqual(r.done.end.offs.filter((x) => !x[1] || !x[2] || x[1] === "저장소"), [], "★ 까닭 없이 흐린 칸이 있다(또는 글이 잘렸다)");
   assert.deepEqual([r.done.end.toolPick.on, r.done.end.toolPick.off], [["app:notion"], false]);
   //  (원준 2026-12-23) 고른 도구는 같은 창에서 이어 연결한다 — 앞의 차례(리브 칸)는 끝난 채 두고 도구의 줄만 보인다. 끝나면 설문이다(사원증부터 다시 돌지 않는다).
   assert.equal(r.done.end.connectT, "연결하기");
