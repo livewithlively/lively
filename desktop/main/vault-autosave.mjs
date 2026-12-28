@@ -39,13 +39,16 @@ const sameUser = (a, b) => String(a || "").trim().toLowerCase() === String(b || 
 /**
  * 물을지 — { ask: false, why } | { ask: true, mode: "new" } | { ask: true, mode: "update", item }.
  *  items = 이 컴퓨터의 칸(값 포함 — 메인 안에서만) · never = 묻지 않기로 한 호스트 · recentFill = { host, at } 목록.
- *  change = 비밀번호 칸이 둘 이상이던 화면(비밀번호 바꾸기).
+ *  change = 비밀번호 칸이 둘 이상이던 화면(비밀번호 바꾸기) · via = 로그인이 된 것으로 본 까닭("navigated" 다른 페이지로 감 | "gone" 칸만 사라짐).
  */
-export function decide({ host, username, password, change = false, items, never = [], recentFill = [], now = Date.now() }) {
+export function decide({ host, username, password, change = false, via = "", items, never = [], recentFill = [], now = Date.now() }) {
   if (!host) return { ask: false, why: "no-host" };
   if (never.includes(host)) return { ask: false, why: "never" };
   if (recentFill.some((f) => f && f.host === host && now - Number(f.at) < RECENT_FILL_MS)) return { ask: false, why: "filled" };
   const here = (items || []).filter((it) => Array.isArray(it.hosts) && hostAllowed(host, it.hosts));
+  //  아이디 없이 비밀번호만 묻던 창이 같은 페이지에서 닫혔고 이 사이트의 로그인이 이미 있다(#6921 · 클릭업 토큰 만들기) — 로그인이 아니라 비밀번호 재확인이다.
+  //   틀려도 창을 닫는 사이트가 있어 맞았는지 모른다. 물으면 틀린 값이 하나 더 저장되거나 맞는 비밀번호를 덮는다.
+  if (!username && !change && via === "gone" && here.length) return { ask: false, why: "confirm" };
   const same = here.find((it) => sameUser(it.values?.username, username));
   if (same) {
     if (same.values?.password === password) return { ask: false, why: "same" };
@@ -53,12 +56,8 @@ export function decide({ host, username, password, change = false, items, never 
   }
   //  아이디 없이 비밀번호만 본 곳에 같은 비밀번호가 이미 있으면 묻지 않는다(아이디 칸을 못 찾은 사이트에서 매번 묻지 않게).
   if (!username && here.some((it) => it.values?.password === password)) return { ask: false, why: "same" };
-  //  아이디 칸이 없는 화면인데 이 사이트의 로그인이 이미 있다(#6921 · 클릭업 토큰 만들기) — 로그인이 아니라 비밀번호 재확인이다.
-  //   틀려도 창이 닫혀 «사라짐» 으로 보이는 사이트가 있어, 물으면 틀린 비밀번호가 아이디 없는 칸으로 하나 더 저장된다. 비밀번호를 바꾼 화면이면 있던 칸을 고친다.
-  if (!username && here.length) {
-    if (!change) return { ask: false, why: "confirm" };
-    if (here.length === 1) return { ask: true, mode: "update", item: here[0] };
-  }
+  //  비밀번호를 바꾼 화면에는 아이디가 없다 — 그 사이트의 로그인이 하나뿐이면 그 칸을 고친다(둘 이상이면 어느 것인지 몰라 새로 묻는다).
+  if (!username && change && here.length === 1) return { ask: true, mode: "update", item: here[0] };
   return { ask: true, mode: "new" };
 }
 
