@@ -1826,7 +1826,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     }
     // 수집만 꺼진 앱은 상세에서 범위를 보고 켠다. 다시 로그인이 필요한 앱은 도우미에게 맡길 수 있다.
     //  (#6531) 연결 전용 앱(아웃룩 · 원드라이브)도 같다 — 다시 로그인이 필요한 계정의 길로 맡긴다(어느 계정인지 모르면 차례에서 묻는다).
-    if (st === 'fix' && t.kind === 'app' && !t.collectionOff && drive) { void begin(t); return; }
+    //  (#6921) 토큰을 다시 넣거나 다시 확인하는 일은 상세에서 한다 — 넣는 창과 [다시 확인] 이 거기 있다.
+    if (st === 'fix' && t.kind === 'app' && !t.collectionOff && !t.tokenCheck && drive) { void begin(t); return; }
     openDetail(t);
   }
   const hit = (t: HubTile): boolean => { const q = query.toLowerCase(); return !q || `${t.label} ${t.icon} ${t.pane}`.toLowerCase().includes(q); };
@@ -2447,7 +2448,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const fix = f.state === 'fix' && pickable(t);
       const at = TEAM_TOOL_ORDER.indexOf(t.icon);
       return { key: t.key, label: t.label, sub: on ? '연결됨' : f.sub, state: on ? 'on' : fix || f.mark === 'check' ? 'pick' : 'off', icon: tileIcon(t),
-        say: on ? '연결됨' : fix ? '다시 로그인' : t.tone === 'soon' ? TEAM_UI_COPY.tlSoon : f.mark === 'check' ? undefined : f.sub, rank: at < 0 ? undefined : at };
+        say: on ? '연결됨' : fix ? (t.tokenCheck ? f.act : '다시 로그인') : t.tone === 'soon' ? TEAM_UI_COPY.tlSoon : f.mark === 'check' ? undefined : f.sub, rank: at < 0 ? undefined : at };
     };
     return [{ title: HUB_COPY.sApps, items: groups.apps.map(item) }, { title: HUB_COPY.sCode, items: groups.code.map(item) }, { title: HUB_COPY.sDb, items: groups.db.map(item) }];
   }

@@ -8,6 +8,7 @@
 - 어느 길이 오나: 이미 쓰는 길(모으는 중 · 연결됨) → 워크스페이스가 정한 길(`route_choice.pref`) → 지금 시작할 수 있는 앞선 길(GitHub App 이 준비됐으면 App · 준비 전이면 앱을 등록할 수 있는 사람에게는 앱 등록(`register`), 아니면 개인 토큰).
 - 길마다 절: `app` → 아래 «라이블리 앱(GitHub App)» · `token` → 아래 «개인 토큰».
 - 관리자(`route_choice.can_set`)가 워크스페이스의 길을 바꾸고 싶어 하면 `org_connect_route_set { app:"github", route:"app"|"token"|"auto" }`. 바꿔도 이미 다른 길로 모으고 있는 사람의 연결은 그대로다. 구성원에게는 이 설정을 꺼내지 않는다.
+- `reconnect`(개인 토큰 길) → 저장한 토큰이 연결로 세지지 않는다. `token_check` 가 `rejected` 면 깃허브가 그 토큰을 거절한 것이니 `token_note` 를 전하고 새 토큰을 만들어 넣는다. `unchecked` 면 토큰은 그대로 두고 `me_credential_verify { kind:"github_pat" }` 로 다시 확인한다. 둘 다 연결됐다고 말하지 않는다.
 - 상태를 더 자세히 볼 때는 `org_github_collect`(내 연결 `me_connected` · 켜짐 `enabled` · 누구 연결로 도는지 `member` · 범위 `scope` · 마지막 실행 `last_run`)와 `org_github_connect_status`(앱 준비 `app_ready`)다.
 
 ## 라이블리 앱(GitHub App)
@@ -43,7 +44,7 @@ GitHub App 이 없거나 사람이 원할 때. 저장소를 고르는 화면이 
 - 브라우저가 없으면:
 1. 사람에게: «깃허브 ▸ Settings ▸ Developer settings ▸ Personal access tokens 에서 토큰을 만들어 주세요.» classic 토큰이면 `repo` 권한이 필요하다.
 2. 토큰 넣기 — 라이블리 [가져오기] 화면의 깃허브 칸에 넣게 안내한다(공통 «지키는 것» 6 — 주소는 `whoami` 의 `org.gateway_url` 뒤에 `/ui/#/connect/github`). 사람이 대화에 붙이겠다고 하면 그 경고를 먼저 하고: `me_credential_set { kind:"github_pat", scope_key:"", secret:"<토큰>", meta:{ auth_header:"Authorization", token_prefix:"Bearer " } }`. `scope_key` 는 비워 둔다(호스트 이름을 넣으면 수집은 되지만 AI 도구가 토큰을 못 찾는다). 앱 연결과 개인 토큰은 같은 자리를 쓴다 — 나중에 앱으로 연결하면 토큰이 그 연결로 바뀐다.
-3. `org_github_collect` 로 `me_connected=true` 를 확인한다.
+3. `me_credential_verify { kind:"github_pat" }` 로 실제로 통하는지 확인한다. `token:"rejected"` 면 돌아온 말을 그대로 전하고 새 토큰을 만든다. `ok:null` 이면 아직 확인하지 못한 것이다 — 토큰이 틀렸다고 말하지 않고 한 번 더 확인한다. 통하면 `org_github_collect` 의 `me_connected` 가 true 다.
 
 ## 모을 저장소
 

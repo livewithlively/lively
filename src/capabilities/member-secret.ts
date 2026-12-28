@@ -7,10 +7,12 @@ import { HttpError } from "./rest-util.js";
 import { secretsEnabled } from "../org/credentials/secret-box.js";
 import {
   GATEWAY_OWNER, memberOwner, listMemberSecretsPublic, listSecretsByKindPublic,
-  setMemberSecret, deleteMemberSecret, getMemberSecret, type MemberSecretPublic,
+  setMemberSecret, deleteMemberSecret, getMemberSecret, getMemberSecretPublic, type MemberSecretPublic,
 } from "../org/credentials/member-secret-store.js";
 import { selfCredentialTargetVerdict, isReservedKind, RESERVED_KIND_MESSAGE } from "../org/credentials/member-secret-rules.js";
 import { verifyCredential, verifierExists } from "../org/credentials/credential-verify.js";
+import { TOKEN_CHECK_KEY, firstCheck, isCheckedToken, tokenCheckOf, withoutTokenCheck } from "../org/credentials/token-check.js";
+import { recheckToken } from "../org/credentials/token-recheck.js";
 import { CODEX_AUTH_KIND, CREDENTIAL_SECRET_MAX, parseCodexAuth } from "../org/credentials/codex-auth.js";
 import { lastAuthFailureFor } from "../node/auth-failure-response.js"; // #1675 ③ 자격 건강 상태
 import { ensureHttpToolPresetGroup } from "../org/delivery/http-tool-preset-apply.js";
@@ -111,7 +113,15 @@ export async function saveOwnCredential(
     throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
   }
   const owner = memberOwner(memberId);
-  const cred = await setMemberSecret(owner, v.kind, v.scope_key, { secret, meta: i.meta, label: i.label }, actor);
+  //  (#6921) 앱 토큰은 **저장하기 전에** 그 앱에 물어 결과를 함께 적는다 — 저장한 뒤에 적으면 그 사이의 연결 상태가 «연결됨» 이고,
+  //   가져오기 창은 그 한순간을 보고 다음 앱으로 넘어간다. 거절돼도 저장은 한다(#1881 F9). 값 없이 이름표만 고치면 앞의 결과를 잇는다.
+  const meta = withoutTokenCheck(i.meta);
+  if (isCheckedToken(v.kind, meta)) {
+    const check = secret?.trim() ? firstCheck(await verifyCredential(v.kind, secret.trim(), v.scope_key), new Date())
+      : tokenCheckOf((await getMemberSecretPublic(owner, v.kind, v.scope_key))?.meta);
+    if (check) meta[TOKEN_CHECK_KEY] = check;
+  }
+  const cred = await setMemberSecret(owner, v.kind, v.scope_key, { secret, meta, label: i.label }, actor);
   if (secret) await aiLoginChanged(memberId, v.kind, v.scope_key);
   //  키를 저장한 순간 그 키를 쓰는 AI 도구가 있게 한다 — Zotero 는 원격 MCP 가 없어 이 REST 묶음이 «내 계정으로 직접 사용»의 전부다.
   //   없으면 키 칸은 수집에만 쓰이는 반쪽 표면이 된다(피그마 #1881 이 한 번 겪은 «토큰 칸은 있는데 도구 0개»).
@@ -136,7 +146,7 @@ export async function saveOwnCredential(
     const who = await zoteroKeyOwner(secret).catch(() => null);
     if (who) {
       const again = await setMemberSecret(owner, v.kind, v.scope_key,
-        { secret, meta: { ...i.meta, user_id: who.user_id, username: who.username }, label: i.label }, actor);
+        { secret, meta: { ...meta, user_id: who.user_id, username: who.username }, label: i.label }, actor);
       return { credential: again };
     }
   }
@@ -192,7 +202,7 @@ const meCredentialVerify: Capability = {
   description:
     "저장해 둔 내 자격으로 상류에 **읽기 전용 호출을 한 번** 해서 실제로 통하는지 확인한다(부작용 없음). " +
     "성공하면 연결된 계정을, 실패하면 무엇을 어떻게 고쳐야 하는지 사람 말로 돌려준다(예: 빠진 허용범위 이름). " +
-    "확인 경로가 없는 종류는 ok=null 로 건너뛴다 — 저장은 정상이다.",
+    "token=rejected 면 그 앱이 토큰을 받지 않은 것이라 새 토큰을 넣어야 하고, 연결 상태도 연결로 세지 않는다. ok=null 이면 확인하지 못한 것이다(네트워크 · 요청 제한 · 확인 경로가 없는 종류) — 토큰이 틀렸다고 말하지 않는다.",
   scope: null,
   input: {
     kind: z.string().describe(KIND_DESC),
@@ -208,7 +218,7 @@ const meCredentialVerify: Capability = {
     if (!verifierExists(kind)) return { ok: null, supported: false, message: "이 종류는 자동 확인을 지원하지 않아요 — 저장은 정상입니다." };
     const cred = await getMemberSecret(memberOwner(user.userId), kind, s(i.scope_key) || "");
     if (!cred?.secret) return { ok: false, supported: true, message: "저장된 토큰이 없어요 — 먼저 토큰을 저장해 주세요." };
-    const r = await verifyCredential(kind, cred.secret);
+    const r = await recheckToken(cred);
     return { ...r, supported: true };
   },
 };

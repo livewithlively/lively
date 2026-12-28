@@ -148,7 +148,7 @@ const verify: Capability = {
     const a = await agentFor(input, user, ctx), app = await appOf(input), member = await memberOfAgentKey(a.key);
     if (!verifierExists(app.kind)) return { ok: null, supported: false, message: "이 종류는 자동으로 확인하지 못해요. 저장은 됐어요." };
     const cred = member ? await getMemberSecret(memberOwner(member), app.kind, app.scope_key) : null;
-    return cred?.secret ? { ...(await verifyCredential(app.kind, cred.secret)), supported: true } : { ok: false, supported: true, message: "저장된 열쇠가 없어요." };
+    return cred?.secret ? { ...(await verifyCredential(app.kind, cred.secret, app.scope_key)), supported: true } : { ok: false, supported: true, message: "저장된 열쇠가 없어요." };
   },
 };
 const drop: Capability = {

@@ -669,6 +669,21 @@ t("LK3 ★ 못 읽음 — 오류 · 길 없음(null) · 빈 값은 끝이 아니
   assert.equal(f({ routes: [R("app", "collecting")], error: "x" }), false);
   assert.equal(f({ routes: null }), false); assert.equal(f(null), false); assert.equal(f(undefined), false); assert.equal(f({}), false);
 });
+t("LK5 ★ (#6921) 앱이 거절했거나 확인하지 못한 토큰 — 유예가 지나도 차례가 끝나지 않는다 · 칸은 할 일을 말한다(깃허브 · 깃랩 줄도)", () => {
+  for (const [check, act, word] of [["rejected", "토큰 다시 넣기", "토큰을 다시 입력해 주세요"], ["unchecked", "다시 확인", "아직 확인하지 못했어요"]]) {
+    const row = (app) => need().hubAppIn({ app, label: app, app_ready: true, recommended: 0, blocked_before: [], routes: [{ kind: "token", state: "reconnect", token_check: check, token_note: "x" }] }, true);
+    const g = need().hubTiles(IN({ apps: ["figma", "clickup", "zotero", "github", "gitlab"].map(row), repos: ["https://github.com/a/b"] }));
+    const tiles = [...g.apps, ...g.code.filter((x) => x.kind === "app")];
+    assert.equal(tiles.length, 5, "다섯 앱이 모두 서야 한다");
+    for (const tile of tiles) {
+      assert.equal(tile.linked, false, `${tile.key} ${check}: 연결로 센다`);
+      assert.equal(need().planItemDone(P(tile.key), tiles, null, true), false, `★ ${tile.key} ${check}: 온보딩이 다음 앱으로 넘어간다`);
+      const f = need().tileFace(tile, { run: null, picked: false });
+      assert.deepEqual([f.state, f.sub, f.act], ["fix", word, act], `${tile.key} ${check}`);
+      assert.equal(need().pickable(tile), true, `${tile.key} ${check}: 다시 고를 수 있어야 한다`);
+    }
+  }
+});
 t("LK4 ★ 슬랙 OAuth 가 끝나 set_scope(«확인 필요» 묶음) — 곧바로 끝이 아니다(AI 가 범위를 정할 시간) · 유예가 지나면 끝 · 줄에 «연결 중» 을 영영 달지 않는다", () => {
   const g = need().hubTiles(IN({ apps: [{ app: "slack", label: "슬랙", bucket: "half", word: "연결됨 — 무엇을 모을지만 정하면 돼요", linked: true }] }));
   const slack = g.apps[0];

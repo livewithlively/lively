@@ -4,6 +4,7 @@ import { startTokenImport, tokenImports } from "../public/app/lib/import-collect
 import { parseFigmaFileKey } from "../dist/connectors/figma.js";
 const good = { supported: true, ok: true };
 const noProbe = { supported: false, ok: null };
+const rejected = { supported: true, ok: false, token: "rejected" };
 async function check(app, verdict, { host = "", file = "", list, response } = {}) {
   const calls = [];
   const message = await startTokenImport(async (path, options) => {
@@ -16,7 +17,7 @@ async function check(app, verdict, { host = "", file = "", list, response } = {}
 test("확인 실패·미응답은 수집하지 않는다", async () => {
   assert.equal(Object.keys(tokenImports).length, 5);
   for (const { app } of Object.values(tokenImports)) {
-    for (const verdict of [undefined, { supported: true, ok: null }, { supported: true, ok: false }]) {
+    for (const verdict of [undefined, { supported: true, ok: null }, { supported: true, ok: false }, rejected, noProbe]) {
       assert.deepEqual((await check(app, verdict)).calls, []);
     }
   }
@@ -33,11 +34,11 @@ test("클릭업·조테로는 처음만 켜고 기존 설정 유지와 예약 �
 test("저장소 앱은 실제 접근 가능한 목록부터 확인한다", async () => {
   for (const app of ["github", "gitlab"]) {
     const list = { freeform: false, options: [{ id: "project" }] };
-    assert.equal((await check(app, noProbe, { host: "example.invalid", list })).calls.length, 0);
+    assert.equal((await check(app, good, { host: "example.invalid", list })).calls.length, 0);
     for (const empty of [null, { freeform: true, options: list.options }, { freeform: false, options: [] }]) {
-      assert.equal((await check(app, noProbe, { list: empty })).calls.length, 1);
+      assert.equal((await check(app, good, { list: empty })).calls.length, 1);
     }
-    const { calls } = await check(app, noProbe, { list });
+    const { calls } = await check(app, good, { list });
     assert.deepEqual(calls.map(c => c[0]), [`/api/ui/org/${app}/collect/options`, `/api/ui/org/${app}/collect`]);
     assert.equal(calls[1][1].only_if_new, true);
   }
