@@ -14,7 +14,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { parseDeepLink, deepLinkFromArgv, parseInviteInput, externalLinkUrl, openLinkPlan, accountSwitchPlan, DEEP_LINK_SCHEME, takeHash, TAKE_MAX, TAKE_TTL_MS } from "./deep-link.mjs";
+import { parseDeepLink, deepLinkFromArgv, parseInviteInput, externalLinkUrl, openLinkPlan, accountSwitchPlan, sameAccount, DEEP_LINK_SCHEME, takeHash, TAKE_MAX, TAKE_TTL_MS } from "./deep-link.mjs";
+import { loginBouncePlan, REENTER_GAP_MS } from "./web-shell.mjs";
 import { exchangeCode, grantToken, sessionCookieExpiry, ACCOUNT_COOKIE, GRANT_POLL_MS, GRANT_WAIT_MS, GRANT_GLITCH_MAX, SESSION_FALLBACK_S, SESSION_MAX_S } from "./app-first.mjs";
 
 const CODE = "lvi-abcd-efgh-jkmn-pqrs";
@@ -509,7 +510,9 @@ test("W4 ★ 계정 세션을 심는 자리는 하나 — httpOnly · 유한한 
   assert.ok(sw.indexOf('dropCloudCookies(["lively_sess"])') >= 0 && sw.indexOf('dropCloudCookies(["lively_sess"])') < sw.indexOf("await plantAccountSession(ses)"), "앞 계정의 워크스페이스 세션을 지우기 전에 새 세션을 심는다");
   assert.match(sw, /enteredWorkspaces\.clear\(\);/);
   //  바꿔 심는 곳 — 넘겨받기(앱 주소)와 [브라우저에서 로그인] 둘뿐이다.
-  assert.match(fnBody("routeDeepLink"), /await switchAccountSession\(x\.session\);/);
+  assert.match(fnBody("routeDeepLink"), /await switchAccountSession\(x\.session, \{ same: sameAccount\(before, x\.account\.email\) \}\);/);
+  //  #6924 — 같은 계정이면 워크스페이스 세션을 지우지 않고, 바뀌면 싣던 화면 표시를 쿠키보다 먼저 비운다.
+  assert.match(sw, /if \(!same\) \{\s*\n\s*appLoaded = \{ url: null, token: null \};[^\n]*\n\s*await dropCloudCookies\(\["lively_sess"\]\);/);
   //  #6004 — [브라우저에서 로그인] 은 넘겨받은 세션(수명 포함)을, 기기 코드 길은 받은 값을 심는다. 한 자리에서 고른다.
   assert.match(fnBody("loginStart"), /await switchAccountSession\(r\.handoff \? r\.handoff\.session : \{ value: r\.accountSession, expiresIn: null \}\)/);
   //  #6238 — 토큰으로 열린 창의 [계정으로 로그인](upgradeLogin)이 넷째다. 넘겨받은 세션을 그대로 바꿔 심고, 그 전에 같은 사람인지 본다.
@@ -567,7 +570,7 @@ test("W7 ★ 앱 주소 처리 — 초대 · 재설정은 브라우저로, 열�
   for (const u of uses) assert.ok(allowed.some((re) => re.test(u)), `코드를 다른 데로 넘긴다: ${u}`);
   //  넘겨받은 세션 값도 바꿔 심기와 «이메일을 물은 세션» 표시 밖으로 나가지 않는다.
   const ses = [...route.matchAll(/x\.session\b[^\n]{0,30}/g)].map((m) => m[0]);
-  for (const u of ses) assert.match(u, /^x\.session\);|^x\.session\.value;/, `넘겨받은 세션을 다른 데로 넘긴다: ${u}`);
+  for (const u of ses) assert.match(u, /^x\.session, \{ same: |^x\.session\.value;/, `넘겨받은 세션을 다른 데로 넘긴다: ${u}`);
   assert.doesNotMatch(route, /logLine|webProgress|setSignin|dialog\./, "앱 주소 처리가 기록 · 화면 · 대화상자에 무언가를 싣는다(코드가 섞일 수 있는 자리)");
 });
 
@@ -575,7 +578,7 @@ test("W10 ★ 앱 주소로 다른 계정이 들어오면 — 바꿔 심기 전�
   const route = fnBody("routeDeepLink");
   const ask = route.indexOf('accountSwitchPlan({ signedIn: !!state.accountLoggedIn, current: accountEmail, next: x.account.email }) === "ask"');
   assert.ok(ask > 0, "계정을 바꾸기 전에 판정하지 않는다");
-  assert.ok(ask < route.indexOf("switchAccountSession(x.session)"), "판정보다 먼저 계정을 바꿔 심는다");
+  assert.ok(ask < route.indexOf("switchAccountSession(x.session,"), "판정보다 먼저 계정을 바꿔 심는다");
   assert.ok(route.indexOf("await refreshAccountEmail()") < ask, "지금 계정을 모르는 채로 판정한다(늘 묻게 되거나 · 같은 계정을 다르다고 본다)");
   assert.match(route, /&& !\(await confirmLink\(accountSwitchConfirmSpec\(\{ current: accountEmail, next: x\.account\.email \}\)\)\)\) \{ x = \{ ok: false \}; declined = true; \}/, "[취소] 해도 심는다");
   assert.equal(route.split("switchAccountSession(").length - 1, 1, "계정을 바꿔 심는 자리가 하나가 아니다");
@@ -639,4 +642,25 @@ test("EX7 (#6004) verifier 를 주면 함께 보낸다 — 앱의 브라우저 �
     await exchangeCode({ base: "https://cp.test", code: HC, verifier, fetchImpl: sv.fetchImpl });
     assert.deepEqual(sv.calls.at(-1).body, { code: HC }, `빈 verifier(${verifier}) 를 실었다`);
   }
+});
+
+// ── #6924 [라이블리 앱 열기]를 다시 누르면 브라우저에 앱 화면이 떴다 ──
+test("LB1 같은 계정 — 모르는 이메일끼리는 같다고 하지 않는다", () => {
+  assert.equal(sameAccount("Owner@x.com", " owner@x.com "), true);
+  for (const [a, b] of [["a@x.com", "b@x.com"], [null, null], ["", ""], [null, "a@x.com"], ["a@x.com", undefined]]) assert.equal(sameAccount(a, b), false);
+});
+test("LB2 ★ 화면이 로그인 화면으로 가려 할 때 — 다시 들어가기 · 무시 · 멈춤 · 종전대로", () => {
+  const gw = "https://acme.app.lvly.io", now = 1_000_000;
+  const p = (o) => loginBouncePlan({ account: true, gateway: gw, loaded: true, last: 0, now, ...o });
+  assert.equal(p(), "reenter");
+  assert.equal(p({ loaded: false }), "ignore", "계정을 바꾸는 중 옛 화면의 요청으로 앞 계정의 워크스페이스에 들어간다");
+  assert.equal(p({ gateway: null }), "ignore", "로그아웃하는 중에 브라우저를 연다");
+  assert.equal(p({ gateway: null, account: false }), "external");
+  assert.equal(p({ last: now - REENTER_GAP_MS + 1 }), "stop", "들어가기를 끝없이 되풀이한다");
+  assert.equal(p({ last: now - REENTER_GAP_MS }), "reenter");
+});
+test("LB3 이동 훅이 브라우저를 열기 전에 로그인 화면을 가른다", () => {
+  const hook = MAIN.slice(MAIN.indexOf("const accountWorkspaceNavigation ="), MAIN.indexOf('wc.on("will-redirect", accountWorkspaceNavigation)'));
+  const at = hook.indexOf("loginBounced(wc)");
+  assert.ok(at > 0 && at < hook.indexOf("shell.openExternal(url)"));
 });
