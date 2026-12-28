@@ -1014,7 +1014,7 @@ check(R.srcEnter?.tab === "src" && R.srcEnter.early === 0 && /결과가 다 오�
 check((R.navTabIndex || []).length === 2 && R.navTabIndex.every((x) => x === -1) && !(R.kb?.tabs || []).includes("v2-opv-navb"), "A19 ‹ › 는 Tab 길에 없다(키보드는 Shift+↑↓)", JSON.stringify({ idx: R.navTabIndex, tabs: R.kb?.tabs }));
 check(/자료에서 찾는 중입니다/.test(R.srcWait?.none || "") && !/결과가 없습니다/.test(R.srcWait?.none || "") && R.srcWait.bar === true && R.srcWait.nums.sess !== "",
   "A14 자료가 오는 동안 = «찾는 중»(«결과가 없습니다» 아님) · 다른 탭의 숫자는 그대로", JSON.stringify(R.srcWait));
-check((R.srcTab?.other || []).length === 0 && JSON.stringify(R.srcTab.rows) === JSON.stringify(["슬랙 수집 원문|Slack · general", "슬랙 연동 메모.md|올린 파일"]) && R.srcTab.nums.src === "2" && R.srcTab.none === false,
+check((R.srcTab?.other || []).length === 0 && JSON.stringify(R.srcTab.rows) === JSON.stringify(["슬랙 수집 원문|슬랙 · general", "슬랙 연동 메모.md|올린 파일"]) && R.srcTab.nums.src === "2" && R.srcTab.none === false,
   "A14 자료 탭은 자료만 묻는다(다른 채널 0) · 오면 줄과 숫자가 선다 — 둘째 줄은 출처를 사람 말로", JSON.stringify(R.srcTab));
 check(/프로젝트.*에는 없고 다른 종류에 있습니다/.test(R.noneGo?.text || "") && /전체에서 1개 보기/.test(R.noneGo.btn || "") && R.noneGo.after === "all" && (R.noneGo.rows || []).includes("다른말 문서"),
   "A16 이 탭이 비었고 다른 종류에 있으면 «전체에서 N개 보기» 로 건넌다", JSON.stringify(R.noneGo));

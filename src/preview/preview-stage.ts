@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ensureProvisionBase, clearStaleRegistrations, sharedRepoPath } from "../project/project-provision.js";
+import { lockArgs } from "../project/worktree-lock.js";
 // 공유 워크스페이스 루트는 **project-fs 의 것 하나만** 쓴다 — 여기서 따로 계산하면(구 코드가 그랬다)
 //  TERMINAL_ROOT_SHARED 를 다르게 잡은 설치에서 base 클론은 A 에, stage 워크트리는 B 에 생겨 서로 못 찾는다.
 import { PROJECT_SHARED_BASE as SHARED_BASE } from "../project/project-fs.js";
@@ -67,6 +68,7 @@ export async function ensureStageWorktree(id: string, repo: string, baseRef: str
     if (!a.ok) a = await git(["worktree", "add", wt, stageBranch], repoPath); // 브랜치 이미 있으면 attach
     if (!a.ok) throw new Error("stage 워크트리 생성 실패: " + a.err);
   }
+  await git(lockArgs(wt), repoPath);   // #6973
   await git(["fetch", "origin"], wt); // member 브랜치·base 최신
   const rs = await git(["reset", "--hard", ref], wt); // 깨끗한 base 로 리셋(재-merge 결정성)
   if (!rs.ok) throw new Error("stage base 리셋 실패(" + ref + "): " + rs.err);

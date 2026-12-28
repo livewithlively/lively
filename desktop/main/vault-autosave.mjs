@@ -54,6 +54,20 @@ export function existingFor({ host, username, items }) {
 }
 
 /**
+ * 새로 저장하는 창의 입력을 이미 있는 칸에 합친다. 사람은 그 칸의 내용을 보지 못했으므로, 입력한 것만 바꾸고 나머지(2단계 인증 키 · 다른 주소 · AI 권한)는 그대로 둔다.
+ *  이름과 AI 권한은 창이 미리 채워 둔 값이라 사람이 이 칸에 대해 정한 것인지 알 수 없다 — 있던 것을 지킨다.
+ */
+export function mergeInto(item, input) {
+  const typed = Object.fromEntries(Object.entries(input.values || {}).filter(([, v]) => v !== undefined && v !== null && v !== ""));
+  return {
+    title: item.title || input.title,
+    hosts: [...new Set([...(item.hosts || []), ...(input.hosts || [])])],
+    values: { ...(item.values || {}), ...typed },
+    ai_policy: item.ai_policy,
+  };
+}
+
+/**
  * 물을지 — { ask: false, why } | { ask: true, mode: "new" } | { ask: true, mode: "update", item, reason? }.
  *  reason = 저장 창이 까닭을 말할 때 쓴다: "retry"(같은 화면에 비밀번호를 다시 넣었다) | "fill"(아이디 없이 저장된 칸에 아이디를 채운다).
  *  items = 이 컴퓨터의 칸(값 포함 — 메인 안에서만) · never = 묻지 않기로 한 호스트 · recentFill = { host, at } 목록.

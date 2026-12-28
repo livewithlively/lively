@@ -300,7 +300,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     main.append(el('div', { class: 'pjv-tm-typebar' },
       el('span', { class: 'pjv-tm-typepill' },
         el('span', { class: 'pjv-tm-typedot' }),
-        el('span', { text: t.level === 'subtask' ? 'Subtask' : 'Task' })),
+        el('span', { text: t.level === 'subtask' ? '하위 태스크' : '태스크' })),
       subs.length ? el('span', { class: 'pjv-tm-subcount', title: subs.length + '개 하위', text: '⌥ ' + subs.length }) : null,
       extUrl ? el('a', { class: 'pjv-tm-extlink', href: extUrl, target: '_blank', rel: 'noopener',
         title: '원본 태스크로 이동(새 탭)',
@@ -385,7 +385,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     const sec = el('div', { class: 'pjv-tm-block pjv-tm-subtasks pjv-tasks-card' });
     sec.append(el('div', { class: 'pjv-tm-block-head' },
       el('span', { class: 'pjv-tm-block-title', text: '하위 태스크' }),
-      el('span', { class: 'pjv-tm-block-count', text: openCount + ' open' })));
+      el('span', { class: 'pjv-tm-block-count', text: '남은 일 ' + openCount })));
 
     // 컬럼 헤더 — 행 그리드와 동일 컬럼(이름/담당자/마감일/우선순위)으로 정렬(프로젝트 탭 thead 와 동형).
     const head = el('div', { class: 'pjv-tgroup-head pjv-tgroup-head-cols' },

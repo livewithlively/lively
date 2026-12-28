@@ -318,7 +318,8 @@ export interface StopRuleDeps {
   /** 이 배포(테넌트)에서 이 규칙을 도나 — 기본: 매니지드(세션 컨테이너 안 tmux)만 */
   enabled: () => boolean;
   loadPolicy: () => Promise<Partial<SessionReclaimPolicy>>;
-  listLive: () => Promise<SessionInfo[]>;
+  /** 지금 떠 있는 세션 — recent 면 조금 전에 읽은 목록이어도 된다(끌 것이 있나 거르는 첫 물음). */
+  listLive: (o?: { recent?: boolean }) => Promise<SessionInfo[]>;
   listStates: () => Promise<SessionState[]>;
   listManaged: () => Promise<Array<{ session_id: string | null }>>;
   view: (id: string) => ViewState;
@@ -491,7 +492,7 @@ function defaultDeps(): StopRuleDeps {
   return {
     enabled: () => tmuxInSessionContainer(tenantSlug()),
     loadPolicy: async () => (await getRuntimeConfig()).session_reclaim_policy,
-    listLive: () => listCentralSessions(),
+    listLive: (o) => listCentralSessions(o),
     listStates: () => listAllSessionStates(),
     listManaged: () => listManagedSessions(),
     view: (id) => viewState(id),
@@ -537,10 +538,14 @@ export async function sweepSessionStopRule(over: Partial<StopRuleDeps> = {}): Pr
       : await effectiveSessionReclaimPolicy(async () => normalizeSessionReclaimPolicy(await d.loadPolicy()));
     const mins = d.minutesOf ? d.minutesOf(policy) : stopMinutesOf(policy);
     if (!(mins.doneMin > 0) && !(mins.askingMin > 0) && !((mins.unknownMin ?? 0) > 0)) return { enabled: false, why: "policy-off", ...mins, scanned: 0, stopped: [], kept };
-    const [live, states, managed] = await Promise.all([d.listLive(), d.listStates(), d.listManaged()]);
+    const [recent, states, managed] = await Promise.all([d.listLive({ recent: true }), d.listStates(), d.listManaged()]);
     const byId = new Map(states.map((s) => [s.id, s]));
     const managedIds = new Set(managed.map((m) => m.session_id).filter((x): x is string => !!x));
-    const nowSec = Math.floor(d.now() / 1000);
+    //  #6820 — 정비가 함께 쓰는 목록으로 먼저 거르고, 끌 것이 보이면 새로 읽은 목록으로 처음부터 다시 판정한다.
+    let live = recent, nowSec = Math.floor(d.now() / 1000);
+    if (recent.some((s) => stopVerdict(stopFactsOf(s, byId.get(s.id), managedIds), d.view(s.id), mins, nowSec).act !== "keep")) {
+      live = await d.listLive(); nowSec = Math.floor(d.now() / 1000);
+    }
     const due: Array<{ s: SessionInfo; state: StopState; since: number; net: boolean; stale?: StaleWhy }> = [];
     let nextDue = Infinity;
     //  #4783 후속 — 관측한 실행 상태가 바뀌었으면 적는다(세션이 어떤 길로 꺼져도 이 값이 남는다). run 이 그대로면 안 쓴다(매 틱 전수 UPDATE 를 피한다).

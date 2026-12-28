@@ -252,7 +252,7 @@ check(R.m5?.labels?.length === 1 && R.m5.off, "M5 갈 폴더가 없으면 까닭
 check(same(R.m7?.wait, ["폴더를 불러오는 중입니다"]) && R.m7.off && same(R.m7.then, ["가", "다", "나"]) && R.m7.n === 1, "M7 받는 중이면 그렇게 적고, 오면 그 자리에서 목록이 된다", R.m7);
 check(same(R.m8?.l, ["가", "다", "새로고침"]) && R.m8.heads.some((h) => /불러오지 못했습니다/.test(h)) && same(R.m8.then, ["가", "다", "나"]), "M8 못 받으면 까닭과 새로고침", R.m8);
 check(same(R.m9, ["가", "라"]), "M9 파일을 바꾼 뒤에는 폴더 목록을 새로 받는다", R.m9);
-check(R.t1?.shown && R.t1.folded === 0 && ["붙여넣기", "아이콘 크기"].every((t) => R.t1.labels.includes(t)), "T1 도구 줄 [⋯] 는 접힌 것이 없어도 서고 폴더에 하는 일을 갖는다", R.t1);
+check(R.t1?.shown && R.t1.folded === 4 && ["새 폴더", "붙여넣기", "정렬 기준", "보기", "아이콘 크기"].every((t) => R.t1.labels.includes(t)), "T1 휴대폰의 도구 줄은 찾기 · 올리기 · [⋯] 한 줄이고, 접은 것은 모두 [⋯] 안에 있다", R.t1);
 check(R.c1?.strayKeeps, "C1 막에서 시작하지 않은 클릭은 못 닫는다", R.c1);
 check(R.c1?.downKeeps && R.c1.upCloses, "C2 막은 손을 뗄 때 닫힌다", R.c1);
 check(R.c3?.sameWidth && R.c3.turned, "C3 높이만 바뀌면 열린 채 · 폭이 바뀌면 닫힌다", R.c3);

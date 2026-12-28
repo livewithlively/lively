@@ -202,8 +202,8 @@ const deps:BoxDeps={
     if (!r || (projectFolderOfCoord(r.root_key,r.subpath) && !r.folder)) return false;
     if (to.place.kind==="central") return true;
     const n=await getNode(to.place.id);
-    // 격리하지 않은 컴퓨터는 그 사람이 직접 고른 이동만 받는다. 고른 뒤에 공유가 풀렸으면 여기서 멈춘다.
-    return !!n && n.enabled!==false && !isSelfNode(n.id) && nodeOpenTo(n,from.identity) && (need.chosen===true || need.respec===true || !!guestOf(n.guest));
+    // 격리하지 않은 컴퓨터는 그 사람이 직접 고른 이동과 되돌아가는 것만 받는다. 그 뒤에 공유가 풀렸으면 여기서 멈춘다.
+    return !!n && n.enabled!==false && !isSelfNode(n.id) && nodeOpenTo(n,from.identity) && (need.chosen===true || need.back===true || need.respec===true || !!guestOf(n.guest));
   },
   async arrived(m,r,dir) {
     const node=m.to.place.kind==="node" ? m.to.place.id : null;

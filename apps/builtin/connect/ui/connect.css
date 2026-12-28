@@ -1632,8 +1632,12 @@
 .cnh-tend-col .cnh-tend-t { margin: 26px 0 0; font-size: 28px; line-height: 1.28; font-weight: 800; letter-spacing: -.03em; text-align: left; text-wrap: balance; word-break: keep-all; }
 .cnh-tend-col .cnh-tend-t em { font-style: normal; color: color-mix(in srgb, var(--d3-mint) 62%, #06281f); }
 .cnh-tend-col .cnh-tend-s { margin: 10px 0 20px; font-size: 15px; line-height: 1.55; color: var(--d3-ink-3); text-align: left; }
-.cnh-tend-col .cnh-tend-go { display: grid; place-items: center; width: 100%; height: 52px; border-radius: 26px; background: #2b2f38; font-size: 15.5px; font-weight: 700; color: #fff; text-decoration: none; }
-.cnh-tend-col .cnh-tend-go:hover { background: #15181f; }
+/* 큰 단추의 색 — 밝은 화면은 짙은 회색 그대로. 어두운 화면에서는 배경에 묻혀 사원증 장의 [계속] 과 같은 흰 단추로 둔다(원준 2026-12-28 #6914). 되묻는 창의 [계속](.liv-pick-send)도 이 값을 쓴다. */
+.cnh-sheet[data-team="true"] { --go: #2b2f38; --go-hover: #15181f; --go-ink: #fff; }
+:root[data-theme="dark"] .cnh-sheet[data-team="true"] { --go: var(--d3-primary); --go-hover: var(--d3-primary-hover); --go-ink: var(--d3-on-primary); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cnh-sheet[data-team="true"] { --go: var(--d3-primary); --go-hover: var(--d3-primary-hover); --go-ink: var(--d3-on-primary); } }
+.cnh-tend-col .cnh-tend-go { display: grid; place-items: center; width: 100%; height: 52px; border-radius: 26px; background: var(--go); font-size: 15.5px; font-weight: 700; color: var(--go-ink); text-decoration: none; }
+.cnh-tend-col .cnh-tend-go:hover { background: var(--go-hover); }
 .cnh-tend-col .cnh-tend-skip { align-self: center; }
 .cnh-tend-col .cnh-tend-dots { align-self: center; }
 /* 설문 — 그림: 리브와 물음표, 떠 있는 낱말 넷 / 목록: 두 줄짜리 가는 줄 */
@@ -1690,7 +1694,7 @@
 .cnh-sheet[data-team="true"] .cnh-ask-rows .liv-pick-mk svg { width: 13px; height: 13px; }
 .cnh-sheet[data-team="true"] .cnh-ask-rows .liv-pick-add { color: var(--d3-ink-3); }
 .cnh-sheet[data-team="true"] .cnh-ask-none:not([hidden]) { display: block; margin: 0; padding: 18px 12px; border: 1px solid var(--d3-line); border-top: 0; border-radius: 0 0 12px 12px; font-size: 13px; color: var(--d3-ink-3); text-align: center; }
-.cnh-sheet[data-team="true"] .cnh-ask .liv-pick-send { min-width: 0; flex: 1; height: 46px; border-radius: 23px; background: #2b2f38; color: #fff; }
+.cnh-sheet[data-team="true"] .cnh-ask .liv-pick-send { min-width: 0; flex: 1; height: 46px; border-radius: 23px; background: var(--go); color: var(--go-ink); }
 .cnh-tlh-do { margin: 2px 0 0; font-size: 19px; line-height: 1.4; font-weight: 800; letter-spacing: -.02em; color: var(--d3-ink); }
 .cnh-sheet[data-team="true"] .ob-gs-en { display: none; }
 /* 누를 곳 — 손가락 화살표와 말풍선 */

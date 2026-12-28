@@ -193,6 +193,7 @@ export const sessionResourceCapabilities: Capability[] = [{
     + "enforced가 false면 걸린 상한이 없는 실행이다. host에 남은 양을 이미 쓸 수 있으니 늘릴 필요가 없다. "
     + "credit이 있으면 라이블리 서버의 실행이다. 늘린 만큼 컴퓨팅 크레딧이 빨리 줄어든다(credit.perHour가 1시간에 쓰는 크레딧, 기본 사양은 1). 필요한 만큼만 늘리고 일이 끝나면 바로 release한다. "
     + "small이 있으면 작은 사양으로 시작한 실행이다. heldMb가 small.memMb 안이면 크레딧을 덜 쓴다. 더 필요하면 상한(memMb)까지 그대로 쓰면 되고, 그만큼은 resize로 미리 늘리지 않는다. "
+    + "lastEnd가 있으면 이 세션이 앞서 통째로 꺼진 까닭이다(processes=한꺼번에 띄운 프로그램이 너무 많음, memory=메모리가 모자람, crash=격리 실행 프로그램의 오류). "
     + "늘린 뒤에도 프로그램에 보이는 총 메모리는 visibleMemMb 그대로다. 총량으로 크기를 정하는 프로그램에는 직접 알려 준다(예: NODE_OPTIONS=--max-old-space-size=4096).",
   // 읽기전용은 지식·프로젝트에 적지 않는다는 뜻이다. 자기 실행의 상한은 거기에 들지 않으므로 읽기전용 세션도 쓴다.
   // 같은 까닭으로 맥락 권한도 묻지 않는다. 그 권한이 없는 앱과 구성원의 실행도 쓰고, 누구의 실행인지는 resourceSeat이 가린다.

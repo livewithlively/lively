@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { foldedText, leftOf, movedRunText, movedText, recoveredText, whyNotMoved } from "./transfer-texts.js";
+import { foldedText, leftOf, movedRunText, movedText, recoveredText, REOPENED, reopenedText, suddenEnd, whyNotMoved } from "./transfer-texts.js";
 import type { MoveRequest, Transfer } from "./turn-transfer.js";
 
 test("끊긴 뒤의 안내 — 요청을 다시 전할 때만 기다리라고 하고, 사용자에게 다시 보내 달라고 하지 않게 한다(#6706)", () => {
@@ -23,6 +23,32 @@ test("git 정보가 망가져 두고 온 저장소가 있으면 어디에 남았
   assert.match(movedText(move(true), { ...who, left })!, kept); assert.equal(movedText(move(true), { ...who, left: others }), null); assert.doesNotMatch(movedText(move(true), { ...who, left })!, /다른 세션의 저장소/);
   assert.match(movedText(move(false), { ...who, left })!, new RegExp(kept.source + "[^]*이어서 할 일: 보고서 마무리$")); assert.match(movedRunText(move(true), { ...who, left }), kept);
   assert.match(recoveredText({ ...who, at: 0, replay: 0, effects: [], left }), kept); assert.doesNotMatch(recoveredText({ ...who, at: 0, replay: 0, effects: [], left: others }), /망가져/);
+});
+test("혼자 꺼진 세션을 다시 열 때, 그 컴퓨터가 적어 둔 까닭과 그에 맞는 할 일을 말한다. 모르면 모른다고 한다(#6975)", () => {
+  const unknown = /왜 꺼졌는지는 알 수 없습니다/, many = /한꺼번에 띄운 프로그램이 너무 많아 꺼졌습니다.*한 번에 띄우는 수를 줄이거나/, memory = /메모리가 모자라 꺼졌습니다.*session_resources로 메모리를 늘린 다음/, crash = /오류로 꺼졌습니다/;
+  for (const [end, want] of [[null, [true, false, false, false]], [{ why: "processes", line: "x" }, [false, true, false, false]], [{ why: "memory", line: null }, [false, false, true, false]], [{ why: "crash", line: null }, [false, false, false, true]]] as const) {
+    const said = reopenedText(end);
+    assert.deepEqual([unknown, many, memory, crash].map(r => r.test(said)), want, JSON.stringify(end));
+    assert.ok(said.startsWith(REOPENED) && /바깥에 이미 반영됐을 수 있는 일은 다시 하기 전에 결과를 확인하세요/.test(said), "첫 문장으로 센다. 확인하라는 말은 까닭과 상관없이 한다");
+  }
+  assert.match(reopenedText({ why: "crash", line: "panic: 고장" }), /꺼졌습니다\(panic: 고장\)\./); assert.doesNotMatch(reopenedText({ why: "crash", line: null }), /null|\(\)/);
+});
+test("이번에 꺼진 까닭만 읽는다. 앞서 꺼진 것이나 모르는 까닭, 까닭을 적지 않는 옛 게스트는 모르는 것으로 본다(#6975)", () => {
+  const end = (o: object = {}) => ({ why: "processes", at: 900, line: "panic: x", ...o }), read = (r: Record<string, unknown> | null) => suddenEnd(r, 100);
+  assert.deepEqual(read({ at: 1000, lastEnd: end() }), { why: "processes", line: "panic: x" }, "딱 그만큼 앞선 것까지");
+  assert.deepEqual(read({ at: 1000, lastEnd: end({ line: 5 }) }), { why: "processes", line: null });
+  for (const r of [{ at: 1001, lastEnd: end() }, { at: 1000, lastEnd: end({ why: "disk" }) }, { at: 1000, lastEnd: end({ why: "toString" }) }, { at: 1000, lastEnd: end({ at: undefined }) }, { lastEnd: end() }, { at: 1000 }, { at: 1000, lastEnd: null }, {}, null]) assert.equal(read(r), null, JSON.stringify(r));
+});
+test("고른 자리나 사양으로 열지 못해 돌렸으면 사람이 고른 것이어도 말한다. 쉬던 세션에 일을 시키지는 않는다(#6706)", () => {
+  const mac = { kind: "node", id: "mac" }, central = { kind: "central" }, who = { from: "맥", to: "맥" };
+  const say = (to: object, chosen: boolean, redirected = true) => movedText({ from: { place: mac }, to: { place: to }, ...(redirected ? { redirected: "앞" } : {}), request: { remaining: "보고서 마무리", ...(chosen ? { chosen } : {}) } } as unknown as Transfer, { ...who, to: to === mac ? "맥" : "중앙 컴퓨터" });
+  const told = /사용자에게 이 사실을 알려 주세요\. 하던 일이 없었으면 새로 시작하지 마세요\.$/, go = /이어서 할 일: 보고서 마무리$/;
+  assert.match(say(mac, true)!, /^\[라이블리\] 사용자가 고른 컴퓨터나 사양으로 열지 못해 맥에서 원래 사양으로 다시 열었습니다\./); assert.match(say(central, true)!, /열지 못해 중앙 컴퓨터에서 다시 열었습니다\./);
+  for (const to of [mac, central]) { assert.match(say(to, true)!, told); assert.doesNotMatch(say(to, true)!, /이어서 할 일/); assert.match(say(to, false)!, go); }
+  assert.equal(say(central, true, false), null, "고른 대로 옮겼다");
+  // 다른 자리도 안 되어 처음 고른 자리에서 결국 열렸으면 고른 대로 된 것이다. 사양만 바꾸려던 것은 자리가 같아도 아니다.
+  const late = (wanted: object | null) => movedText({ from: { place: mac }, to: { place: central }, redirected: "앞", request: { remaining: "보고서 마무리", chosen: true, wanted } } as unknown as Transfer, { from: "맥", to: "중앙 컴퓨터" });
+  assert.equal(late(central), null); assert.match(late(mac)!, told); assert.match(late(null)!, told);
 });
 test("떠나지 못한 까닭은 어느 저장소인지까지 말한다(#6895)", () => {
   const m = { request: { reason: "x", remaining: "보고서 마무리", tools: [] } } as never;

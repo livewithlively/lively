@@ -20,6 +20,9 @@ import { findPrevTranscript } from "../terminal-transcript.js";
 import { fileReader, prefetchReader, type ByteReader } from "./window.js";
 import { HttpError } from "../../http-error.js";   // 무의존 leaf — 저수준이 상태코드를 직접 던지라고 만든 자리(#1313 R9)
 
+/** 폴더 목록의 파일 하나 — size 는 stat() 과 같은 바이트 수. 끊어진 링크는 목록에 없거나(로컬) 0 이다(중계). */
+export interface DirFile { name: string; size: number; mtimeMs: number }
+
 export interface TranscriptFs {
   /** 일반 파일이면 크기, 아니면(없음·디렉터리·권한) null. */
   stat(file: string): Promise<number | null>;
@@ -27,10 +30,10 @@ export interface TranscriptFs {
   read<T>(file: string, size: number, fn: (r: ByteReader) => Promise<T>): Promise<T>;
   /** 이 파일이 맥락 압축(compact_boundary)으로 시작하면 압축 전 대화 uuid — claude 규약(terminal-transcript.findPrevTranscript). */
   prevTranscript(file: string): Promise<string | null>;
-  /** 이 폴더의 **일반 파일** 이름+mtime(ms). 못 읽으면 빈 배열 — '없다'와 '못 본다'를 구별하지 않는다(호출부가 폴백을 쓴다).
+  /** 이 폴더의 **일반 파일** 이름+크기(stat 과 같은 값)+mtime(ms). 못 읽으면 빈 배열 — '없다'와 '못 본다'를 구별하지 않는다(호출부가 폴백을 쓴다).
    *  왜 필요한가: 매핑(대화 id)이 아직 없는 갓 뜬 세션은 규약 경로를 만들 수 없어 **그 폴더에서 방금 자란 파일**을
    *  찾아야 한다(session-outbox 의 에코 확인). 중계 배포에선 그 폴더가 노드의 멤버 홈이라 로컬 readdir 이 빈손이다. */
-  listDir(dir: string): Promise<Array<{ name: string; mtimeMs: number }>>;
+  listDir(dir: string): Promise<DirFile[]>;
   /**
    * promptId 턴의 **첫 줄**(출처가 있는 사용자 줄)을 `before` 바이트 앞쪽으로 거슬러 찾아 그 출처를 준다 — origin.kind, 없으면 turnOrigin 의
    *  `_` 를 `-` 로 맞춘 것(«auto-continuation» · «human» …). 최대 maxBytes 만 거슬러 읽는다. 못 찾음 · 없는 파일 · 이상한 promptId = null.
@@ -74,9 +77,9 @@ export const localTranscriptFs: TranscriptFs = {
   async listDir(dir) {
     let names: string[] = [];
     try { names = await fsp.readdir(dir); } catch { return []; }
-    const out: Array<{ name: string; mtimeMs: number }> = [];
+    const out: DirFile[] = [];
     for (const name of names) {
-      try { const s = await fsp.stat(path.join(dir, name)); if (s.isFile()) out.push({ name, mtimeMs: s.mtimeMs }); }
+      try { const s = await fsp.stat(path.join(dir, name)); if (s.isFile()) out.push({ name, size: s.size, mtimeMs: s.mtimeMs }); }
       catch { /* 그새 사라짐 — 다음 */ }
     }
     return out;
@@ -204,8 +207,8 @@ export function memberTranscriptFs(osUser: string): TranscriptFs {
       return prev;
     },
     async listDir(dir) {
-      // memberLs 가 이미 그 멤버 uid 로 도는 한 줄(LS_JS)로 name·type·mtime 을 준다 — 여기서 왕복을 새로 만들지 않는다.
-      try { return (await memberLs(osUser, dir)).filter((e) => e.type === "file").map((e) => ({ name: e.name, mtimeMs: e.mtime })); }
+      // memberLs 가 이미 그 멤버 uid 로 도는 한 줄(LS_JS)로 name·type·size·mtime 을 준다 — 여기서 왕복을 새로 만들지 않는다.
+      try { return (await memberLs(osUser, dir)).filter((e) => e.type === "file").map((e) => ({ name: e.name, size: e.size, mtimeMs: e.mtime })); }
       catch { return []; }
     },
     async turnOpenerOrigin(file, promptId, before, maxBytes) {

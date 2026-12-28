@@ -63,6 +63,11 @@ export function installSelectionMotion(doc: Document): void {
       place(indicator, rect.x, rect.y, rect.width, rect.height);
       const moved = !!before && before.selection !== rect.selection;
       previous.set(key, rect);
+      //  옆으로 밀리는 묶음은 고른 것이 가운데 오게 민다. 새로 그린 묶음은 늘 왼쪽 끝에서 시작해 고른 탭이 화면 밖에 있을 수 있다.
+      if (group.classList.contains('is-long') && group.dataset.lvAt !== String(rect.selection)) {
+        group.dataset.lvAt = String(rect.selection);
+        group.scrollTo({ left: rect.x - (group.clientWidth - rect.width) / 2, behavior: moved && !reduce.matches ? 'smooth' : 'auto' });
+      }
       if (native.on && phone.matches && !group.classList.contains('is-long')) {
         alive.add(group);
         native.sync(group, list, rect.selection, moved ? before!.selection : null, (index) => { const node = items(group)[index]; if (node && !node.matches(ON)) node.click(); schedule(); });

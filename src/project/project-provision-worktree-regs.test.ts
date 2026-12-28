@@ -12,17 +12,24 @@
 //   S4 있는 워크트리가 다른 워크트리의 admin 을 잇고 있으면(사고 상태) 재사용하지 않고 거절한다 — 아무것도 고치지 않는다
 //   S2 목표 경로의 스테일 등록(디렉터리 삭제·부모 있음)은 치우고 다시 만든다(#932 유지 — 브랜치 영구잠금 없음)
 //   S3 base 에 gc.worktreePruneExpire=never
+//   S5 만든 등록을 잠근다(#6973) — 안 보이는 곳에서 친 prune 에도 남고, 폴더가 지워지면 다시 만든다. 사람이 잠근 것은 두고 까닭을 말한다
+//   S6 빈 폴더로 보이는 남의 자리는 지워진 것으로 보지 않는다
+//   S7 등록이 지워진 폴더는 되살리는 방법을 말한다
+//   S8 위탁과 미리보기가 만든 등록도 잠근다
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 delete process.env.ITEMS_DATABASE_URL;   // DB 미설정 = 노드 조건(inject 로만 레포를 안다)
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "prov-wt-regs-"));
 process.env.TERMINAL_ROOT_SHARED = ROOT;
 
-const { provisionProjectRepos } = await import("./project-provision.js");
+const { provisionProjectRepos, provisionTaskRepo, clearStaleRegistrations } = await import("./project-provision.js");
+const { ensureStageWorktree } = await import("../preview/preview-stage.js");
+const { LOCK } = await import(pathToFileURL(path.resolve(import.meta.dirname, "../../kit/cli/repo-worktree-core.mjs")).href) as { LOCK: string };
 
 let pass = 0;
 const ok = (n: string): void => { pass++; console.log(`ok  ${n}`); };
@@ -98,6 +105,62 @@ try {
   {
     assert.equal(git(["config", "--get", "gc.worktreePruneExpire"], base), "never", "gc 의 자동 prune 이 켜져 있다(3개월 넘게 index 를 안 건드린 남의 워크트리를 지운다)");
     ok("S3 base 에 gc.worktreePruneExpire=never");
+  }
+
+  // ── S5 — 만든 등록은 잠겨 있다. 글은 키트의 도구와 같다(둘 다 서로의 잠금을 알아봐야 한다) ──
+  const lockOf = (wt: string): string | null => { try { return fs.readFileSync(path.join(gitfileAdmin(wt), "locked"), "utf8").trim(); } catch { return null; } };
+  const wt5 = wtOf(5000);
+  {
+    await provision(5000);
+    assert.equal(lockOf(wt5), LOCK, "만든 등록이 잠겨 있지 않다");
+    const project = path.join(ROOT, "project", "5000"), hidden = path.join(ROOT, "hidden-5000");
+    fs.renameSync(project, hidden); git(["worktree", "prune"], base); fs.renameSync(hidden, project);
+    assert.equal(git(["rev-parse", "--abbrev-ref", "HEAD"], wt5), "project/5000", "안 보이는 곳에서 친 prune 이 등록을 지웠다");
+    git(["worktree", "unlock", wt5], base);
+    await provision(5000);
+    assert.equal(lockOf(wt5), LOCK, "잠그기 전에 만든 것을 다시 쓸 때 잠그지 않았다");
+    fs.rmSync(wt5, { recursive: true, force: true });
+    await provision(5000);
+    assert.equal(git(["rev-parse", "--abbrev-ref", "HEAD"], wt5), "project/5000", "우리가 건 잠금 때문에 지워진 폴더를 다시 만들지 못한다(#932)");
+    git(["worktree", "unlock", wt5], base); git(["worktree", "lock", "--reason", "usb disk", wt5], base);
+    fs.renameSync(wt5, wt5 + ".away");
+    await assert.rejects(() => provision(5000), /usb disk|locked/, "사람이 잠근 등록을 지우고 새로 만들었다");
+    fs.renameSync(wt5 + ".away", wt5);
+    await provision(5000);
+    assert.equal(lockOf(wt5), "usb disk", "사람이 적은 까닭을 덮었다");
+    ok("S5 만든 등록을 잠근다(#6973)");
+  }
+
+  // ── S6 — 컨테이너는 이미지의 바닥(/)을 함께 써서 다른 세션의 프로젝트 폴더가 빈 폴더로 보인다. 원본은 붙여 준 디스크에 있다 ──
+  const dev = (p: string): number | null => { try { return fs.statSync(p).dev; } catch { return null; } };
+  if (process.platform === "linux" && dev("/dev/shm") !== null && dev("/dev/shm") !== dev("/") && dev(ROOT) === dev("/")) {
+    const disk = fs.mkdtempSync("/dev/shm/prov-wt-regs-"), far = path.join(disk, "good-repo"), theirs = path.join(ROOT, "far", "7", "good-repo");
+    try {
+      git(["clone", "-q", bare, far]);
+      fs.mkdirSync(path.dirname(theirs), { recursive: true });
+      git(["worktree", "add", "-q", "-b", "project/7", theirs], far); fs.rmSync(theirs, { recursive: true, force: true });
+      assert.deepEqual(await clearStaleRegistrations(far, { paths: [path.join(ROOT, "elsewhere")], branch: "project/7" }), [], "빈 폴더로 보이는 남의 등록을 지웠다");
+      assert.ok(git(["worktree", "list", "--porcelain"], far).includes(theirs), "빈 폴더로 보이는 남의 등록이 사라졌다");
+      assert.equal((await clearStaleRegistrations(far, { paths: [theirs] })).length, 1, "지금 만들 자리의 등록까지 남기면 다시 만들지 못한다");
+      ok("S6 빈 폴더로 보이는 남의 자리는 지워진 것으로 보지 않는다");
+    } finally { fs.rmSync(disk, { recursive: true, force: true }); }
+  } else console.log("-- S6 건너뜀: 디스크가 둘인 리눅스가 아닙니다");
+
+  // ── S7 — 등록이 지워진 폴더에서 세션을 열면, 브랜치 점유가 아니라 되살리는 방법을 말한다 ──
+  {
+    git(["worktree", "unlock", wt5], base); fs.rmSync(gitfileAdmin(wt5), { recursive: true, force: true });
+    const [f] = (await provisionProjectRepos(5000, "project/5000", [REPO], { clone: true, memberId: null, failOpen: true })).failed;
+    assert.match(f?.reason ?? "", /등록.*지워졌습니다/, JSON.stringify(f));
+    assert.ok(f.hint?.includes("--branch") && f.hint.includes(wt5) && !f.hint.includes("점유"), "되살리는 방법이 아니라 다른 안내를 했다: " + f.hint);
+    ok("S7 등록이 지워진 폴더는 되살리는 방법을 말한다");
+  }
+
+  // ── S8 — 위탁과 미리보기가 만든 것도 잠근다 ──
+  {
+    assert.equal(lockOf(await provisionTaskRepo(path.join(ROOT, "delegated", "task-9"), 9, REPO.name, null, null, REPO.inject)), LOCK, "위탁이 만든 등록이 잠겨 있지 않다");
+    await ensureStageWorktree("env-1", REPO.name, "origin/main", []);
+    assert.equal(lockOf(path.join(ROOT, "stage", "env-1")), LOCK, "미리보기가 만든 등록이 잠겨 있지 않다");
+    ok("S8 위탁과 미리보기가 만든 등록도 잠근다");
   }
 
   console.log(`\n${pass} passed`);

@@ -3,7 +3,7 @@
    제품 토큰(--surface · --ink · --ink-sub · --muted · --line · --accent)을 그대로 쓰고, 이 카드에만 있는 색만 .sg-root 에 둔다. */
 .sg-root {
   --surface-2: var(--bg-tint, #F6F8FD);
-  --mine: var(--accent, #4558FF); --mine-ink: var(--phone-mint-ink, #3343E0); --mine-soft: var(--phone-mint-tint, #ECEFFF); --mine-glow: color-mix(in srgb, var(--phone-mint-pigment, rgb(69, 88, 255)) 22%, transparent);
+  --on-mine: #fff; --mine: var(--accent, #4558FF); --mine-ink: var(--phone-mint-ink, #3343E0); --mine-soft: var(--phone-mint-tint, #ECEFFF); --mine-glow: color-mix(in srgb, var(--phone-mint-pigment, rgb(69, 88, 255)) 22%, transparent);
   --team: #16C79A; --team-ink: var(--ink); --team-soft: #E4F7F1;
   --off: #A3ADC0; --off-soft: #EFF2F7; --hl: #C9F2E3; --bad: #E0517A;
   --sg-shadow: 0 40px 80px -30px rgba(20, 33, 58, .45), 0 2px 10px rgba(20, 33, 58, .08);
@@ -16,14 +16,14 @@
   color: var(--ink); line-height: 1.6; font-size: 15px;
 }
 :root[data-theme="dark"] .sg-root {
-  --mine: var(--phone-mint-bright, #8394FF); --mine-ink: var(--phone-mint-bright, #AEB9FF); --mine-soft: var(--phone-mint-panel, #1D2650); --mine-glow: color-mix(in srgb, var(--phone-mint-pigment, rgb(131, 148, 255)) 28%, transparent);
+  --on-mine: var(--on-mint-fill, #15233B); --mine: var(--phone-mint-bright, #8394FF); --mine-ink: var(--phone-mint-bright, #AEB9FF); --mine-soft: var(--phone-mint-panel, #1D2650); --mine-glow: color-mix(in srgb, var(--phone-mint-pigment, rgb(131, 148, 255)) 28%, transparent);
   --team: #39C79F; --team-ink: #6FDDBC; --team-soft: #10372E; --off: #5B6780; --off-soft: #1A2236; --hl: #154A3C;
   --sg-shadow: 0 40px 80px -30px rgba(0, 0, 0, .8); --win-shadow: 0 18px 40px -18px rgba(0, 0, 0, .7);
   --sky-a: var(--phone-mint-panel, #161F3A); --sky-b: #11282A; --term-bg: #070B14;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .sg-root {
-    --mine: var(--phone-mint-bright, #8394FF); --mine-ink: var(--phone-mint-bright, #AEB9FF); --mine-soft: var(--phone-mint-panel, #1D2650); --mine-glow: color-mix(in srgb, var(--phone-mint-pigment, rgb(131, 148, 255)) 28%, transparent);
+    --on-mine: var(--on-mint-fill, #15233B); --mine: var(--phone-mint-bright, #8394FF); --mine-ink: var(--phone-mint-bright, #AEB9FF); --mine-soft: var(--phone-mint-panel, #1D2650); --mine-glow: color-mix(in srgb, var(--phone-mint-pigment, rgb(131, 148, 255)) 28%, transparent);
     --team: #39C79F; --team-ink: #6FDDBC; --team-soft: #10372E; --off: #5B6780; --off-soft: #1A2236; --hl: #154A3C;
     --sg-shadow: 0 40px 80px -30px rgba(0, 0, 0, .8); --win-shadow: 0 18px 40px -18px rgba(0, 0, 0, .7);
     --sky-a: var(--phone-mint-panel, #161F3A); --sky-b: #11282A; --term-bg: #070B14;
@@ -56,8 +56,8 @@
 .sg-bd { display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px; border-radius: 99px; font-size: 12.5px; font-weight: 800; white-space: nowrap; }
 .sg-bd.sg-what { background: var(--surface); color: var(--ink); box-shadow: 0 4px 12px -6px rgba(20, 33, 58, .35); }
 .sg-bd.sg-what .sg-ic { color: var(--mine); }
-.sg-bd.sg-priv { background: var(--mine); color: #fff; }
-.sg-bd.sg-pub { background: var(--team); color: #fff; }
+.sg-bd.sg-priv { background: var(--mine); color: var(--on-mine); }
+.sg-bd.sg-pub { background: var(--team); color: var(--on-mint-fill, #15233B); }
 .sg-bd.sg-off { background: var(--ink); color: var(--surface); }
 
 /* 그림 부품 — 안내 팝업(2026-11-22): 장마다 개념 하나 · 그림은 한가운데 */
@@ -75,7 +75,7 @@
 .sg-tag { display: inline-flex; align-items: center; gap: .6cqw; padding: .5cqw 1.1cqw; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line); font-size: max(7.5px, 1.6cqw); font-weight: 700; color: var(--ink-sub); white-space: nowrap; }
 .sg-root .sg-tag .sg-lg { width: 2.2cqw; height: 2.2cqw; }
 .sg-msg { padding: .9cqw 1.5cqw; border-radius: 1.7cqw; max-width: 90%; }
-.sg-msg.sg-me { align-self: flex-end; background: var(--mine); color: #fff; border-bottom-right-radius: .5cqw; }
+.sg-msg.sg-me { align-self: flex-end; background: var(--mine); color: var(--on-mine); border-bottom-right-radius: .5cqw; }
 .sg-msg.sg-ai { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--line); border-bottom-left-radius: .5cqw; }
 
 /* 1장 — AI 세션: 왼쪽 세션 목록 · 오른쪽 대화창 */
@@ -151,8 +151,8 @@
 .sg-actions .sg-sp { flex: 1; }
 .sg-btn { border: 0; border-radius: 12px; padding: 11px 20px; cursor: pointer; font-weight: 700; font-size: 15px; background: transparent; color: var(--muted); }
 .sg-btn:hover:not(:disabled) { color: var(--ink); }
-.sg-btn.sg-pri { background: var(--mine); color: #fff; min-width: 120px; box-shadow: 0 8px 20px -10px var(--mine); }
-.sg-btn.sg-pri:hover { color: #fff; filter: brightness(1.06); }
+.sg-btn.sg-pri { background: var(--mine); color: var(--on-mine); min-width: 120px; box-shadow: 0 8px 20px -10px var(--mine); }
+.sg-btn.sg-pri:hover { color: var(--on-mine); filter: brightness(1.06); }
 .sg-replay { position: absolute; right: 12px; top: 12px; display: inline-flex; align-items: center; gap: 5px; border: 0; background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--muted); border-radius: 99px; padding: 4px 10px; font-size: 12px; cursor: pointer; z-index: 3; }
 .sg-replay:hover { color: var(--ink); }
 
@@ -178,7 +178,7 @@
 .sg-cmp-row .sg-sp { flex: 1; }
 .sg-cmp-gear, .sg-cmp-plus { width: 6cqw; height: 6cqw; border-radius: 1.6cqw; display: grid; place-items: center; color: var(--ink-sub); font-size: 3.6cqw; }
 .sg-cmp-gear { background: var(--surface-2); }
-.sg-cmp-send { background: var(--mine); color: #fff; font-weight: 800; font-size: 2.8cqw; border-radius: 1.8cqw; padding: 1.4cqw 3cqw; }
+.sg-cmp-send { background: var(--mine); color: var(--on-mine); font-weight: 800; font-size: 2.8cqw; border-radius: 1.8cqw; padding: 1.4cqw 3cqw; }
 .sg-cmp-tip { position: absolute; left: 66cqw; top: 25.5cqw; transform: translateX(-50%); background: var(--ink); color: var(--surface); font-size: 2.5cqw; font-weight: 700; border-radius: 1.4cqw; padding: 1cqw 2cqw; white-space: nowrap; }
 .sg-cmp-tip::after { content: ""; position: absolute; left: 50%; bottom: -.9cqw; width: 2cqw; height: 2cqw; background: var(--ink); transform: translateX(-50%) rotate(45deg); }
 /* 「새 세션 기본값」 창(실제: v2/session-defaults.sg-ts — 라이블리 모드 · 실행 승인 · 기록 범위 · [저장]) */
@@ -190,11 +190,11 @@
 .sg-mdl-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.2cqw; }
 .sg-mdl-seg span { border: 1px solid var(--line); border-radius: 1.8cqw; padding: 1.3cqw 1cqw; text-align: center; font-size: 2.7cqw; font-weight: 800; color: var(--ink); background: var(--surface); }
 .sg-mdl-seg small { display: block; font-size: 2.1cqw; font-weight: 500; color: var(--muted); }
-.sg-mdl-seg span.sg-sel { background: var(--mine); border-color: var(--mine); color: #fff; }
+.sg-mdl-seg span.sg-sel { background: var(--mine); border-color: var(--mine); color: var(--on-mine); }
 .sg-mdl-seg span.sg-sel small { color: rgba(255, 255, 255, .85); }
 .sg-mdl-dim { opacity: .4; }
 .sg-mdl-f { display: flex; justify-content: flex-end; }
-.sg-mdl-save { background: var(--mine); color: #fff; font-weight: 800; font-size: 2.8cqw; border-radius: 1.8cqw; padding: 1.3cqw 3.6cqw; }
+.sg-mdl-save { background: var(--mine); color: var(--on-mine); font-weight: 800; font-size: 2.8cqw; border-radius: 1.8cqw; padding: 1.3cqw 3.6cqw; }
 .sg-cursor2 { position: absolute; width: 5cqw; height: 5cqw; left: var(--sx); top: var(--sy); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); z-index: 3; }
 @keyframes sg-cur2 {
   0% { left: 96cqw; top: 54cqw; transform: scale(1); }
@@ -205,7 +205,7 @@
 @keyframes sg-mdl { 0%, 21% { opacity: 0; transform: translate(-50%, -48%) scale(.96); } 26%, 74% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 80%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(.98); } }
 @keyframes sg-ring { 0% { box-shadow: 0 0 0 0 var(--mine-glow); } 100% { box-shadow: 0 0 0 2.4cqw transparent; } }
 @keyframes sg-selon { from { background: var(--surface); border-color: var(--line); color: var(--ink); } }
-@keyframes sg-seloff { from { background: var(--mine); border-color: var(--mine); color: #fff; } }
+@keyframes sg-seloff { from { background: var(--mine); border-color: var(--mine); color: var(--on-mine); } }
 .sg-play .sg-cursor2 { animation: sg-cur2 5.6s cubic-bezier(.45, 0, .25, 1) .2s both; }
 .sg-play .sg-mdl { animation: sg-mdl 5.6s ease .2s both; }
 .sg-play .sg-cmp-gear { animation: sg-ring .6s ease-out 1.25s; }
@@ -233,7 +233,7 @@
 .sg-mterm .sg-cmd em { font-style: normal; color: var(--term-on); }
 .sg-mterm .sg-dim { color: var(--term-dim); }
 .sg-mterm .sg-cc { color: #E8916F; font-weight: 700; }
-.sg-mcap { position: absolute; left: 50%; bottom: 3.4cqw; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 1cqw; padding: 1.4cqw 2.6cqw; border-radius: 99px; background: var(--mine); color: #fff; font-size: 2.9cqw; font-weight: 800; white-space: nowrap; box-shadow: 0 1.4cqw 3cqw -1.4cqw var(--mine); }
+.sg-mcap { position: absolute; left: 50%; bottom: 3.4cqw; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 1cqw; padding: 1.4cqw 2.6cqw; border-radius: 99px; background: var(--mine); color: var(--on-mine); font-size: 2.9cqw; font-weight: 800; white-space: nowrap; box-shadow: 0 1.4cqw 3cqw -1.4cqw var(--mine); }
 .sg-mcap.sg-ic-mode { background: var(--ink); color: var(--surface); }
 @keyframes sg-capin { from { opacity: 0; transform: translate(-50%, 1.6cqw); } }
 .sg-play .sg-mcap { animation: sg-capin .45s ease var(--d, 0s) both; }

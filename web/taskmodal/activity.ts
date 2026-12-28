@@ -40,7 +40,7 @@ function pjvtmSide(d, t, refresh) {
     }
   };
   side.append(el('div', { class: 'pjv-tm-side-head' },
-    el('span', { text: 'Activity' }),
+    el('span', { text: '활동' }),
     el('div', { class: 'pjv-tm-side-tools' }, _searchBtn, _bellBtn, _filterBtn)), _searchWrap);
   const feedBox = el('div', { class: 'pjv-tm-feed' });
   const feed = d.feed || [];

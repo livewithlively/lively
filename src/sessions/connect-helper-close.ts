@@ -224,8 +224,8 @@ export interface HelperLive { row: SessionInfo; node: string }
 
 /** 시험 seam — 기본값은 전부 프로덕션 경로다. */
 export interface HelperCloseDeps {
-  /** 지금 떠 있는 세션 전부(중앙 + 켜져 있고 보고가 신선한 구성원 컴퓨터). */
-  list: () => Promise<HelperLive[]>;
+  /** 지금 떠 있는 세션 전부(중앙 + 켜져 있고 보고가 신선한 구성원 컴퓨터). recent 면 중앙은 조금 전에 읽은 목록이어도 된다(정비의 값싼 거르기). */
+  list: (o?: { recent?: boolean }) => Promise<HelperLive[]>;
   /** 세션 장부 행 — 주인 · 종류. */
   state: (id: string) => Promise<{ owner: string; kind?: string | null } | undefined>;
   /** 이 세션이 건 열린 물음 수. */
@@ -298,9 +298,9 @@ function defaultDeps(): HelperCloseDeps {
  *  게이트웨이 자신 · 선언된 세션 호스트의 스냅샷은 중앙 목록과 같은 tmux 라 건너뛴다(#2592 · #2600).
  *  ⚠ 대기 알림의 목록(`nodeSessionsInScope`)을 빌리지 않는다 — 그 안의 사유별 계수는 알림 스윕의 계기라 여기서 부르면 숫자가 섞인다.
  */
-async function liveHelperCandidates(): Promise<HelperLive[]> {
+async function liveHelperCandidates(o?: { recent?: boolean }): Promise<HelperLive[]> {
   const reg = await import("../node/registry.js");
-  const central = await reg.listCentralSessions();
+  const central = await reg.listCentralSessions(o);
   const out: HelperLive[] = central.map((row) => ({ row, node: "" }));
   const seen = new Set(central.map((r) => r.id));
   for (const n of reg.nodeSnapshotsInScope()) {
@@ -330,11 +330,10 @@ export const helperKey = (member: string, tenant: string = tenantKey()): string 
  *  ⚠ 종류 가드는 task 도 받는다(HELPER_SESSION_KINDS) — 위탁 워커 · 리브 세션도 task 다. 그것들을 걸러 주는 것은 «도우미 기록에 든 id» 라는
  *   앞단 가드 하나뿐이니, 기록 확인 없이 이 함수를 부르는 길을 만들지 않는다.
  *  던지지 않는다 — 결말을 돌려준다(닫기 실패는 failed · 판정 재료를 못 읽으면 unknown).
- *  @param opts.live 이미 읽은 목록 행과 그 자리(정비가 넘긴다). 안 주면 목록을 읽는다.
  */
 export async function closeHelperSession(
   member: string, id: string, mode: "done" | "idle", over: Partial<HelperCloseDeps> = {},
-  opts: { live?: HelperLive | null; key?: string; quietMin?: number } = {},
+  opts: { key?: string; quietMin?: number } = {},
 ): Promise<HelperCloseOutcome> {
   //  판정 재료를 읽다 던지면(DB · 중계 오류) 닫지 않는다 — 던지지 않고 «모른다» 로 돌려준다(정비가 한 사람의 실패로 남은 후보를 건너뛰지 않게).
   try { return await judgeAndClose(member, id, mode, over, opts); }
@@ -346,14 +345,14 @@ export async function closeHelperSession(
 
 async function judgeAndClose(
   member: string, id: string, mode: "done" | "idle", over: Partial<HelperCloseDeps>,
-  opts: { live?: HelperLive | null; key?: string; quietMin?: number },
+  opts: { key?: string; quietMin?: number },
 ): Promise<HelperCloseOutcome> {
   const d = await realDeps(over);
   const key = opts.key ?? helperKey(member);
   const nowMs = d.now();
   const nowSec = Math.floor(nowMs / 1000);
   const sent = d.sentAt(key, id);
-  const live = opts.live !== undefined ? opts.live : (await d.list()).find((x) => x.row.id === id) ?? null;
+  const live = (await d.list()).find((x) => x.row.id === id) ?? null;
   //  목록에 없다 — 방금 맡긴 세션이면 아직 목록에 안 올라온 것이다(새로 연 세션 · 스냅샷 지연).
   //   그 밖은 «없다» 는 확답을 받았을 때만 이미 멈춘 세션(gone)이다. 목록은 일시 오류로 빌 수 있고(비엄격 읽기) 끊긴 컴퓨터의 세션은 목록에서
   //   빠진다 — 살아 있는 세션을 «이미 멈췄다» 로 돌려주면 화면이 그 세션의 대화 · 브라우저를 걷는다. 확답이 없으면 unseen(닫지 않고 다시).
@@ -439,14 +438,14 @@ export interface HelperSweepResult {
 
 /**
  * B — 이 워크스페이스에서 조용한 연결 도우미를 닫는다. **테넌트 컨텍스트 안에서** 부른다(요청 정비표 · 하우스키핑).
- *  순서: 떠 있는 세션 → 값싼 거르기(일 · 물음 없음 ∧ 시계가 참) → 그 주인의 도우미 기록에 든 id 만 → 한 줄로 서서 판정 · 닫기.
+ *  순서: 떠 있는 세션 → 값싼 거르기(일 · 물음 없음 ∧ 시계가 참) → 그 주인의 도우미 기록에 든 id 만 → 한 줄로 서서 목록을 새로 읽고 판정 · 닫기.
  *  일반 세션은 도우미 기록에 없어 여기서 걸러진다. 실패는 던지지 않고 센다.
  */
 export async function sweepConnectHelperIdle(over: Partial<HelperCloseDeps> = {}): Promise<HelperSweepResult> {
   const d = await realDeps(over);
   const kept: HelperSweepResult["kept"] = {};
   const count = (k: keyof HelperSweepResult["kept"]): void => { kept[k] = (kept[k] ?? 0) + 1; };
-  const live = await d.list();
+  const live = await d.list({ recent: true });
   const nowMs = d.now();
   const nowSec = Math.floor(nowMs / 1000);
   const tenant = tenantKey();
@@ -472,14 +471,13 @@ export async function sweepConnectHelperIdle(over: Partial<HelperCloseDeps> = {}
     }
   };
   const closed: string[] = [];
-  for (const hit of quiet) {
-    const s = hit.row;
+  for (const { row: s } of quiet) {
     if (!(await idsOf(s.owner)).has(s.id)) { count("not-helper"); continue; }
     if (closed.length >= MAX_HELPER_CLOSES_PER_SWEEP) { count("capped"); continue; }
     const key = helperKey(s.owner, tenant);
     //  맡기기와 한 줄로 — 줄 안에서 «방금 맡김» 을 다시 본다(목록을 읽은 뒤 그새 말이 들어왔을 수 있다).
     //  한 세션의 실패가 이 판의 남은 후보를 막지 않는다(closeHelperSession 은 던지지 않지만 줄 서기까지 포함해 한 번 더 받는다).
-    const r = await helperGate.run(key, () => closeHelperSession(s.owner, s.id, "idle", over, { live: hit, key }))
+    const r = await helperGate.run(key, () => closeHelperSession(s.owner, s.id, "idle", over, { key }))
       .catch((err): HelperCloseOutcome => { logger.warn({ err, id: s.id, owner: s.owner }, "연결 도우미 정비 — 한 세션 판정 실패(다음 후보로)"); return { id: s.id, closed: false, why: "unknown" }; });
     if (r.closed) closed.push(s.id);
     else count(r.why ?? "failed");

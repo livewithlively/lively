@@ -1,10 +1,12 @@
 // #6827. 격리 실행(게스트)은 붙어 있는데 그 안의 세션만 혼자 사라졌을 때, 같은 자리에서 같은 번호로 다시 열고 하던 일을 잇게 한다.
 //
-// 게스트의 세션은 저마다 제 컨테이너에서 돈다. 컨테이너째 사라지면 안에서 까닭을 알릴 틈이 없다. 메모리가 모자랄 때도 그럴 수 있다. 대화 원문과
+// 게스트의 세션은 저마다 제 컨테이너에서 돈다. 컨테이너째 사라지면 안에서 까닭을 알릴 틈이 없다. 게스트가 밖에서 적어 둔 것을 읽는다. 대화 원문과
 // 파일은 그 컴퓨터에 그대로 있으므로 중앙이 확정한 지점으로 되감아 이어받는 것(#6706)보다 그 자리에서 다시 여는 쪽이 잃는 것이 적다.
 //
 // 다시 열지 못하면 임대를 그대로 둔다. 곧 끝나고 중앙이 이어받는다. 늦게 뜬 것이 있어도 이으라는 말을 듣지 못해 아무 일도 하지 않으므로, 그 사이
 // 같은 일이 두 곳에서 돌지 않는다. 하던 일이 없던 세션은 까닭만 적는다. 말을 걸면 이어서 열린다.
+import type { LivelyUser } from "../context.js";
+import { inspectSeat } from "../capabilities/session-resources.js";
 import { itemsPool, one, q, withTx } from "../db/client.js";
 import { logger } from "../log.js";
 import { isGuestNode, nodeOnline, nodeRpc, nodeSessionGone, onNodeVanished, stopWasAsked } from "../node/registry.js";
@@ -20,7 +22,7 @@ import { tell, type BoxRow } from "./box-driver.js";
 import { boxes, boxRow, deliverQueued, discarded, launch, listedAt, MOVABLE_HARNESSES, noteSeat, settledAt } from "./box-live.js";
 import { dropLease, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { holdConfirm, lastHeard, pendingWork, phaseState, restoreGate, stopReach } from "./execution-watch.js";
-import { REOPENED, reopenedText } from "./transfer-texts.js";
+import { REOPENED, reopenedText, suddenEnd, type SuddenEnd } from "./transfer-texts.js";
 import type { Attempt } from "./turn-transfer.js";
 
 export interface Reopening { did:"reopened"|"lost"|"none"; why:string }
@@ -104,8 +106,20 @@ const lately=async(id:string)=>Number((await one(itemsPool,
 async function open(node:string,r:BoxRow,conversation:string,flags:Record<string,string>):Promise<SessionInfo> {
   await requireCreatableNode(r.owner,node); // 새 세션과 같은 문이다. 그사이 쓸 수 없게 된 컴퓨터에는 열지 않는다. 중앙의 AI 로그인도 여기서 빌려준다.
   forgetMintedTokens(node,r.id); // 곧 같은 번호로 새로 굽는다. 사라진 세션의 것으로 알고 거두지 않게 한다.
-  const o=await launch(r,{place:{kind:"node",id:node}},conversation), input=await prepareRemoteAppSession({...o.input,flags},r.owner);
+  const o=await launch(r,{place:{kind:"node",id:node}},conversation), input=await prepareRemoteAppSession({...o.input,flags,resumeAsIs:true},r.owner); // 이으라는 말을 넣는다. 창 앞에서 사람을 기다리지 않는다.
   return nodeRpc<SessionInfo>(node,input.appId ? "createAppSession" : "create",{user:o.user,input,invites:o.invites});
+}
+
+/** 까닭을 기다려 주는 시간. 답이 늦다고 이으라는 말을 미루지 않는다. */
+const WHY_MS=5_000;
+/** 사라진 것을 안 때보다 이만큼 앞서 적힌 것까지 이번에 꺼진 까닭으로 본다. 치운 다음에 목록이 온다. */
+const EARLY_MS=60_000;
+/** 그 컴퓨터가 적어 둔 까닭. 세션 번호로 적어 두므로 다시 연 자리에 묻는다. */
+async function whyGone(node:string,r:BoxRow,since:number):Promise<SuddenEnd|null> {
+  let late:NodeJS.Timeout|undefined;
+  const said=await Promise.race([inspectSeat({session:r.id,node,run:null},{userId:r.owner} as LivelyUser),new Promise<null>(f=>{ late=setTimeout(f,WHY_MS,null); })])
+    .catch(()=>null).finally(()=>clearTimeout(late));
+  return suddenEnd(said,Date.now()-since+EARLY_MS);
 }
 
 /** 이 세션의 실행권. 접은 이동은 가려던 자리의 시도를 거둔 임대로 남긴다(banLease). 이 세션의 시도가 아니므로 없는 것으로 본다. */
@@ -162,13 +176,13 @@ async function reopen(node:string,seen:SessionInfo,since:number,quiet:(ms:number
   const hold=async()=>!l || (await renewLeases(node,[l])).has(l.attempt);
   if (!await hold()) return none("moved");
   // 돈다고 적는 것과 이으라는 말을 한꺼번에 남긴다. 마지막으로 살핀 다음에 사람이 끝냈으면 아무것도 고치지 않는다.
-  const goOn=(dir?:string)=>withTx(async c=>{
+  const goOn=(dir:string|undefined,end:SuddenEnd|null)=>withTx(async c=>{
     if (!await noteSeat(c,r,node,dir,true)) return false;
     if (l) await dropLease(l,c); // 새로 뜬 판은 이 임대를 모른다. 남겨 두면 곧 끝나 중앙이 이어받는다. 다음 단계 보고가 새로 맡긴다.
     // 앞서 다시 연 세션이 말을 다 듣기 전에 또 사라졌으면 그때 넣은 것이 아직 줄에 있다. 같은 말을 두 번 하지 않는다.
     await c.query("UPDATE org_session_outbox SET status='sent',delivered_at=now(),updated_at=now() WHERE session_id=$1 AND status='queued' AND starts_with(text,$2)",[id,REOPENED]);
     const inLine=new Set((await q(c,"SELECT text FROM org_session_outbox WHERE session_id=$1 AND status='queued'",[id])).map(x=>String(x.text)));
-    for (const said of [reopenedText(),...unread.filter(t=>!inLine.has(t))].reverse()) await tell(c,id,said); // 밀린 말의 앞에 하나씩 세우므로 뒤에서부터 넣는다
+    for (const said of [reopenedText(end),...unread.filter(t=>!inLine.has(t))].reverse()) await tell(c,id,said); // 밀린 말의 앞에 하나씩 세우므로 뒤에서부터 넣는다
     return true;
   });
   // 열고 나서 정말 있는지 본다. 답만 잃고 떠 있을 수 있고, 목록에 오르기 전에 또 사라졌을 수도 있다. 목록에 없던 세션이 사라진 것은 아무도 알리지 않는다.
@@ -185,13 +199,13 @@ async function reopen(node:string,seen:SessionInfo,since:number,quiet:(ms:number
     if (now.gone===null) return none("unreachable");
     const up=now.gone ? null : now.up;
     // 여는 사이에 사람이 끝냈거나 버렸거나, 다른 자리로 떠났다. 다른 번호로 뜬 것도 이 대화의 자리가 아니다.
-    const ok=up?.id===id, late=await over() ?? (ok && !await goOn(up.dir) ? "ended" : null);
+    const ok=up?.id===id, end=ok ? await whyGone(node,r,since) : null, late=await over() ?? (ok && !await goOn(up.dir,end) ? "ended" : null);
     if (up && (late || !ok)) await nodeRpc(node,"kill",{user:{userId:r.owner},id:up.id}).catch(()=>undefined);
     // 다른 자리로 떠났으면 그 자리의 토큰도 번호가 같다. 거기서 새로 구울 때 여기서 구운 것이 죽으므로 두고 간다.
     if (late!=="moved" && (late || !ok)) await revokeSessionHookToken(id).catch(()=>undefined);
     if (late) return none(late);
     if (!ok) return await lost(now.err ?? (up ? "other-id" : "gone-again"));
     await settledAt(r,node);
-    return {did:"reopened",why:s.end_note?.why ?? "vanished"};
+    return {did:"reopened",why:end?.why ?? s.end_note?.why ?? "vanished"};
   } finally { clearInterval(beat); }
 }

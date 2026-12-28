@@ -97,9 +97,9 @@ export function usernameAnchor(): HTMLInputElement {
 // ── 에러 표시 헬퍼 ──
 function errorNote(e, prefix) {
   if (e && e.status === 403) {
-    return el('div', { class: 'note', text: '이 토큰에 필요한 권한(memory)이 없습니다.' });
+    return el('div', { class: 'note err', text: '이 토큰에 필요한 권한(memory)이 없습니다.' });
   }
-  return el('div', { class: 'note', text: (prefix || '불러오지 못했습니다') + '. ' + (e && e.message ? e.message : '이유를 확인하지 못했습니다.') });
+  return el('div', { class: 'note err', text: (prefix || '불러오지 못했습니다') + '. ' + (e && e.message ? e.message : '이유를 확인하지 못했습니다.') });
 }
 
 // ── 공용: 상태 점 + 라벨(§0.5 — 채운 필 금지, 6px 점 + 무채 텍스트) ──

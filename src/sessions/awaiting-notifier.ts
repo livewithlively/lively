@@ -6,7 +6,7 @@
 //
 // ⚠ 이 스윕은 알림만 만든다. 배너를 띄우는 것은 화면(브라우저·데스크톱)의 몫이다 — 서버는 이력을 남길 뿐이다.
 import { logger } from "../log.js";
-import { listSessionsRaw } from "../terminal/terminal-sessions.js";
+import { listSessionsRaw, type SessionInfo } from "../terminal/terminal-sessions.js";
 import { pickAwaitingTransitions } from "../apps/notify-policy.js";
 import { mergeSessionViews } from "./session-merge.js";                    // #3741 — 목록 화면과 같은 병합·같은 우선순위
 import { notifyMember } from "../apps/notify.js";
@@ -54,8 +54,8 @@ async function defaultSessionList(): Promise<typeof listSessionsRaw> {
     //  주인이 노드로 옮겨간 테넌트에서만 게이트웨이 tmux 를 안 읽는다(d4 판정 — 목록 소유와 같은 술어).
     //   그 외에는 종전대로 읽고, **어느 쪽이든 노드 스냅샷을 보탠다**(#3741 — 위 머리말).
     const hostOwns = gatewayDefersHere();   // #2600 T2 d6 — 스코프+판정+계수 한 자리(registry)
-    return async () => {
-      const local = hostOwns ? [] : await listSessionsRaw();
+    return async (o) => {
+      const local = hostOwns ? [] : await listSessionsRaw(o);
       //  같은 id 가 양쪽에 있으면 **라이브 관측(local)이 이긴다** — 목록 화면과 같은 병합·같은 우선순위를
       //   쓴다(`session-merge` 머리말). 여기서 따로 접으면 그게 곧 두 번째 사본이다.
       return mergeSessionViews(local, nodeSessionsInScope());
@@ -83,14 +83,17 @@ export async function sweepAwaitingNotifications(deps?: {
   const list = deps?.list ?? await defaultSessionList();
   const notify = deps?.notify ?? notifyMember;
 
-  // 전체 세션(모든 주인)을 한 번 읽고, 알림은 **각 세션의 주인**에게만 보낸다.
-  const all = await list();
-  const observed = all
+  const observe = (rows: SessionInfo[]) => rows
     .filter((s) => s.owner)                     // 주인을 모르면 보낼 곳이 없다
     //  `lastActive` 를 함께 넘긴다 — **처음 보는** 대기 세션이 «놓친 알림» 인지 «원래 그 상태였던 것» 인지를
     //   가르는 유일한 재료다(#3741 · `pickAwaitingTransitions` 머리말). 전이 판정에는 안 쓰인다.
     .map((s) => ({ id: s.id, awaiting: !!s.awaiting, lastActive: s.lastActive }));
 
+  // 전체 세션(모든 주인)을 읽고, 알림은 **각 세션의 주인**에게만 보낸다.
+  //  #6820 — 정비가 함께 쓰는 목록으로 먼저 거르고, 알릴 것이 보이면 새로 읽어 다시 정한다. 그사이 사람이 답한 세션을 알리지 않게.
+  let all = await list({ recent: true });
+  if (pickAwaitingTransitions(lastSeen, observe(all)).notify.length) all = await list();
+  const observed = observe(all);
   const { notify: ids, next } = pickAwaitingTransitions(lastSeen, observed);
   lastSeen = next;
 

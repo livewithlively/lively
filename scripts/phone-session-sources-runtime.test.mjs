@@ -68,7 +68,8 @@ async function page() {
   $('.v2-srl-row').click(); await wait(() => $('.v2-src.has-selection')); await wait(()=>$('.v2-src-h1'));
   R.sourceDetail = !shown($('.v2-srl')) && shown($('.v2-src-reader')) && $('.v2-src-h1').textContent==='검토 자료';
   $('.v2-src-back').click(); await wait(()=>!$('.v2-src.has-selection')); R.sourceBack = location.hash==='#/sources' && shown($('.v2-srl'));
-  const sort=$('select[aria-label="자료 정렬"]');sort.value='title';sort.dispatchEvent(new Event('change'));await pause(40);
+  $('.v2-src-filter').click();await wait(()=>document.querySelector('.pn-ctx-i'));
+  const sortRow=[...document.querySelectorAll('.pn-ctx-i')].find(b=>b.querySelector('.pn-ctx-l').textContent==='이름순');sortRow.click();await wait(()=>location.hash.includes('sort=title'));await pause(60);
   R.sourceSort = reqs.some(u=>u.includes('/sources?')&&u.includes('sort=title')) && new URLSearchParams(location.hash.split('?')[1]).get('sort')==='title';
   const find=$('.v2-srl-search');find.focus();find.dispatchEvent(new CompositionEvent('compositionstart'));find.value='검';find.dispatchEvent(new Event('input'));await pause(350);
   R.noComposingSearch = !location.hash.includes('q=');

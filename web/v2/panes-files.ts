@@ -263,6 +263,8 @@ export function filesPart(ctx: FilesCtx): Part {
   //  판정은 **실제로 넘치나**(scrollWidth) — 글자 폭(정렬 이름이 «날짜»↔«종류»)·폰트가 바뀌어도 표를 고칠 일이 없다.
   const FOLD = [sizeIn, viewBtn, sortBtn, mkBtn];
   function fitTools(): void {
+    //  휴대폰은 [찾기 · ＋ 올리기 · ⋯] 한 줄이다(#6920) — 나머지는 모두 [⋯] 안에 있다.
+    if (phone.matches && handy()) { for (const n of FOLD) n.classList.add('pn-fold'); return; }
     if (!tools.isConnected) return;
     for (const n of FOLD) n.classList.remove('pn-fold');
     moreBtn.hidden = !handy();   // 손으로 쓰는 자리에선 폴더에 하는 일이 사는 자리라 늘 선다

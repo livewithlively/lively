@@ -19,7 +19,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { ASK_GAP_MS, DECLINE_SNOOZE_MS, GLOBAL_GAP_MS, NAV_WAIT_MS, RECENT_FILL_MS, SEEN_TTL_MS, createLoginWatch, decide, existingFor, hostsToSave, normalizeSeen, sameSite } from "./vault-autosave.mjs";
+import { ASK_GAP_MS, DECLINE_SNOOZE_MS, GLOBAL_GAP_MS, NAV_WAIT_MS, RECENT_FILL_MS, SEEN_TTL_MS, createLoginWatch, decide, existingFor, hostsToSave, mergeInto, normalizeSeen, sameSite } from "./vault-autosave.mjs";
 import { createLocalVault } from "./vault-local.mjs";
 import { IPC_WEB } from "./ipc-contract.mjs";
 
@@ -481,6 +481,11 @@ const T = (o) => ({ isTrusted: true, ...o });
   assert.equal(existingFor({ host: H, username: "me@X.com ", items })?.id, "a", "★ 사람이 적은 아이디가 이미 있으면 그 칸");
   assert.equal(existingFor({ host: H, username: "", items }), null, "아이디를 비웠으면 고르지 않는다");
   assert.equal(existingFor({ host: "x.com", username: "me@x.com", items }), null);
+  const had = { id: "a", title: "회사 계정", hosts: [H, "login.other.com"], values: { username: "me@x.com", password: "old", otp: "SEED" }, ai_policy: "never" };
+  assert.deepEqual(mergeInto(had, { title: H, hosts: [H], values: { username: "me@x.com", password: "new", otp: null }, ai_policy: "always" }),
+    { title: "회사 계정", hosts: [H, "login.other.com"], values: { username: "me@x.com", password: "new", otp: "SEED" }, ai_policy: "never" },
+    "★ 있던 칸에 합칠 때 2단계 인증 키 · 다른 주소 · 이름 · AI 권한을 잃지 않는다");
+  assert.deepEqual(mergeInto(had, { title: H, hosts: [H], values: { password: "new", otp: "NEW" }, ai_policy: "ask" }).values, { username: "me@x.com", password: "new", otp: "NEW" }, "새로 적은 값은 들어간다");
   assert.deepEqual(hostsToSave(H), [H, "login.live.com"], "★ 가입 화면에서 저장해도 로그인 화면에서 쓸 수 있다");
   assert.deepEqual(hostsToSave(H, [H]), [H, "login.live.com"]);
   assert.deepEqual(hostsToSave(H, [".live.com"]), [".live.com"], "이미 덮는 주소면 더하지 않는다");
@@ -522,7 +527,7 @@ const T = (o) => ({ isTrusted: true, ...o });
   assert.ok(web.includes(`"${IPC_WEB.VAULT_CONTEXT}"`) && web.includes(`"${IPC_WEB.VAULT_SAVED}"`), "다리 채널이 계약과 같다");
   assert.match(main, /host\.send\(IPC_WEB\.VAULT_SAVED, \{ \.\.\.signedLocalMeta\(out\.item\)/, "저장 뒤 화면에는 서명 메타(값 없음)만");
   assert.match(main, /autosaveDecide\(\{[^}]*change: cand\.change === true, fresh: cand\.fresh === true, guess: cand\.guess === true, retry: cand\.retry \|\| "", via: cand\.why/, "화면 표시와 까닭을 판정에 넘긴다(#6921)");
-  assert.match(ask, /const to = item \|\| existingFor\(\{ host: cand\.host, username: input\.values\?\.username, items: lv\.entries\(who\) \}\);/, "★ 새로 저장하는 창에서 적은 아이디가 이미 있으면 그 칸을 고친다");
+  assert.match(ask, /const same = existingFor\(\{ host: cand\.host, username: input\.values\?\.username, items: lv\.entries\(who\) \}\);\s*return same \? lv\.update\(same\.id, mergeInto\(same, input\), who\) : lv\.create\(input, who\);/, "★ 새로 저장하는 창에서 적은 아이디가 이미 있으면 그 칸에 합친다(덮지 않는다)");
   assert.match(ask, /if \(out\.outcome === "saved" && !wc\.isDestroyed\(\)\) loginWatch\.saved\(wc\.id, cand\.host, cand\.page \|\| "", out\.item\.id\);/, "★ 저장한 칸을 적어 둔다(다시 넣으면 그 칸)");
   assert.match(read("renderer/vault-save.js"), /const first = auto \? \(v\.username \? "save" : "username"\)/, "아이디를 못 본 로그인은 저장 창이 아이디 칸부터 연다(#6921)");
   ok("A6 배선 — preload 하나 · 게스트 맨 위 프레임만 · 실제 주소 · 꺼졌으면 안 듦 · 창 떠 있으면 둠 · 거절은 하루 · sweep · 게이트웨이만 · 채널 · 메타만");

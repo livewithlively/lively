@@ -86,7 +86,11 @@ export const fillBody: Fill = (ctx, f, body, foot, sub, acts) => {
   ], '본문');
   // «갱신 · 안내 칩 · 편집» 줄 — 1×1 은 바닥 단추가 그 역할(자리가 없다). 안내 칩은 1×1 이면 본문 위 한 줄.
   //  #5630 — 격자 위젯에는 이 줄이 없다: «갱신» 은 머리에 이미 있고(두 번 서던 것), [편집] 은 머리의 연필 아이콘, 안내 칩(«첫 지시로 자동 생성»)은 모달에서만 본다.
-  if (modal) textHost.append(el('div', { class: 'pjh-bh' }, el('span', { class: 'pjh-bh-l' }, notesRow()), editBtn));
+  if (modal) {   // 단추 하나가 한 줄을 차지하지 않게 머리에 세운다(#6920)
+    acts.append(editBtn);
+    const row = notesRow();
+    if (row) textHost.append(el('div', { class: 'pjh-bh' }, el('span', { class: 'pjh-bh-l' }, row)));
+  }
   else { editBtn.className = 'pjh-hbtn'; editBtn.setAttribute('aria-label', '본문 편집'); acts.prepend(editBtn); }
   textHost.append(contentHost);
   paintText();

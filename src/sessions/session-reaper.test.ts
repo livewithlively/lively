@@ -1319,11 +1319,11 @@ console.log("session-reaper(⑥ 퇴화 신호 가드): all passed");
   assert.deepEqual(reaped, ["box-free"], "맡는 세션은 옛 시계가 안 걷는다 · 안 맡는 세션은 걷는다");
   assert.equal(res.skipReasons?.stopRule, 1);
   assert.equal(res.skipped, 1, "손 뗀 세션도 «건너뜀» 에 든다(scanned = 걷음 + 건너뜀)");
-  assert.equal(seen.length, 1);
-  assert.deepEqual(seen[0]!.live, ["box-owned", "box-free"]);
-  assert.deepEqual(seen[0]!.states, [{ id: "box-owned", kind: "human", claude_session_id: "c-1" }, { id: "box-free" }], "장부 행(종류·대화 id)을 그대로 넘긴다");
-  assert.deepEqual(seen[0]!.managed, ["box-m"]);
-  assert.deepEqual([seen[0]!.done, seen[0]!.asking], [3, 60], "정책은 이 워크스페이스의 정규화된 것(N·M 기본값 포함)");
+  assert.equal(seen.length, 2, "거르기 한 번 · 새로 읽은 목록으로 판정 한 번(#6820)");
+  assert.deepEqual(seen[1]!.live, ["box-owned", "box-free"]);
+  assert.deepEqual(seen[1]!.states, [{ id: "box-owned", kind: "human", claude_session_id: "c-1" }, { id: "box-free" }], "장부 행(종류·대화 id)을 그대로 넘긴다");
+  assert.deepEqual(seen[1]!.managed, ["box-m"]);
+  assert.deepEqual([seen[1]!.done, seen[1]!.asking], [3, 60], "정책은 이 워크스페이스의 정규화된 것(N·M 기본값 포함)");
 }
 
 // T7-2 붙음 상한(240)·작업 상한(480)도 맡는 세션엔 안 선다 — 보는 중·질의는 규칙이 판정한다
@@ -1530,6 +1530,25 @@ async function holdRun(n: { jobs: number; unknown: number; none: number }): Prom
   });
   assert.ok(peak <= CONTAINER_PROBE_CONCURRENCY && peak > 1, `동시 프로브 ${peak}개`);
   assert.deepEqual([...r.jobs].sort(), ["box-c-17", "box-c-27", "box-c-7"], "줄을 세워도 전부 판정한다");
+}
+
+// #6820 정비가 함께 쓰는 목록(5초 안)은 거르는 데만 쓴다 — 걷을 것이 보이면 새로 읽은 목록으로 판정한다
+{
+  const sweep = async (recent: SessionInfo[], fresh: SessionInfo[]) => {
+    invalidateSessionReclaimPolicyCache();
+    const asked: string[] = [], reaped: string[] = [];
+    const res = await reapIdleSessions({
+      loadPolicy: async () => ({ idle_ttl_minutes: TTL }), listStates: async () => [{ id: "box-r" }], listManaged: async () => [], liveJobs: async () => new Set(),
+      listLive: async (o) => { asked.push(o?.recent ? "함께" : "새로"); return o?.recent ? recent : fresh; },
+      reap: async (id) => { reaped.push(id); }, now,
+    });
+    return { asked, reaped, skipped: res.skipped };
+  };
+  const old = [sess({ id: "box-r", lastActive: CUTOFF - 100 })], working = [sess({ id: "box-r", lastActive: NOW_SEC, working: true })];
+  assert.deepEqual(await sweep(working, old), { asked: ["함께"], reaped: [], skipped: 1 }, "걷을 것이 없는데 목록을 또 읽었다");
+  assert.deepEqual(await sweep(old, working), { asked: ["함께", "새로"], reaped: [], skipped: 1 }, "★ 묵은 목록만 믿고, 그사이 일을 시작한 세션을 걷었다(건너뛴 이유도 새 목록의 것만 센다)");
+  assert.deepEqual(await sweep(old, []), { asked: ["함께", "새로"], reaped: [], skipped: 0 }, "★ 묵은 목록만 믿고, 이미 없는 세션을 걷었다");
+  assert.deepEqual(await sweep(old, old), { asked: ["함께", "새로"], reaped: ["box-r"], skipped: 0 });
 }
 
 console.log("session-reaper(T7 #4697 — 하네스 종료 규칙과의 경계 · ⑥ 매니지드): all passed");

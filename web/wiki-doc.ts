@@ -88,7 +88,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
   // ── 폴리오 — mono 한 줄 러닝헤드: [카테고리] › [조상 폴더…] › 현재. 슬러그(파일명) 비노출. ──
   const cat = (Array.isArray(k.categories) ? k.categories : []).filter((c) => c.state !== 'rejected')[0] || null;
   const crumbs = el('nav', { class: 'wk-folio-crumbs', 'aria-label': '문서 위치' });
-  crumbs.append(el('a', { class: 'wk-crumb', href: '#/knowledge', text: 'WIKI' }));
+  crumbs.append(el('a', { class: 'wk-crumb', href: '#/knowledge', text: '위키' }));
   if (cat) {
     crumbs.append(el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
       el('a', { class: 'wk-crumb', href: '#/knowledge?category=' + encodeURIComponent(cat.category_id), text: cat.name || cat.key }));
@@ -853,7 +853,7 @@ async function renderWikiDraft(view, params) {
 
   // 폴리오 — '새 페이지'(생성되면 브레드크럼으로 교체) + 저장칩.
   const crumbs = el('nav', { class: 'wk-folio-crumbs' },
-    el('a', { class: 'wk-crumb', href: '#/knowledge', text: 'WIKI' }),
+    el('a', { class: 'wk-crumb', href: '#/knowledge', text: '위키' }),
     el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
     el('span', { class: 'wk-crumb wk-crumb-cur', text: '새 페이지' }));
 
@@ -968,7 +968,7 @@ async function renderWikiDraft(view, params) {
         // URL 승격 — 뒤로가기 히스토리 오염 없이 이 화면이 곧 문서 페이지가 된다.
         history.replaceState(null, '', '#/k/' + encodeURIComponent(created.name));
         crumbs.replaceChildren(
-          el('a', { class: 'wk-crumb', href: '#/knowledge', text: 'WIKI' }),
+          el('a', { class: 'wk-crumb', href: '#/knowledge', text: '위키' }),
           el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
           el('a', { class: 'wk-crumb', href: '#/knowledge?category=' + encodeURIComponent(String((created.categories && created.categories[0] && created.categories[0].category_id) || '')), text: catName || catKey }),
           el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
