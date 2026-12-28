@@ -275,7 +275,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
   if (hold) hold.cols = cols;
 
   const act = async (fn: () => Promise<unknown>, ok: string, after?: () => void): Promise<boolean> => {
-    try { await fn(); toast(ok); after?.(); reload(); return true; } catch (e: any) { toast((e && e.message) || '실패했습니다', true); return false; }
+    try { await fn(); toast(ok); after?.(); reload(); return true; } catch (e: any) { toast('분류를 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); return false; }
   };
   const post = (url: string, body: unknown): Promise<unknown> => api(url, { method: 'POST', body: JSON.stringify(body) });
   const groupsSorted = [...d.groups].sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0));
@@ -450,14 +450,14 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
         toast(isNew ? '분류를 만들었습니다' : '저장했습니다');
         if (isNew && cid) map.sel = cid;
         reload();
-      } catch (e: any) { toast((e && e.message) || '저장하지 못했습니다', true); btn.disabled = false; }
+      } catch (e: any) { toast('저장하지 못했습니다. ' + ((e && e.message) || ''), true); btn.disabled = false; }
     };
     const saveBtn = el('button', { class: 'v2-tx-btn pri', type: 'button', text: isNew ? '만들기' : '저장', onclick: (ev: MouseEvent) => void save(ev.currentTarget as HTMLButtonElement) }) as HTMLButtonElement;
     const del = async (): Promise<void> => {
       if (!c) return;
       if (!await confirmDialog({ title: `「${c.name}」 분류를 지울까요?`, lines: ['이 분류와 분류 사이 연결이 함께 지워집니다. 되돌릴 수 없습니다.'], confirmText: '지우기', danger: true })) return;
       try { await api('/api/ui/categories/' + id + '/delete', { method: 'POST' }); toast('지웠습니다'); map.sel = null; reload(); }
-      catch (e: any) { toast((e && e.message) || '실패했습니다', true); }
+      catch (e: any) { toast('분류를 지우지 못했습니다. ' + ((e && e.message) || ''), true); }
     };
     setTimeout(() => { if (isNew && nameIn.isConnected && !nameIn.value) nameIn.focus(); }, 0);
     return el('div', { class: 'v2-tx-drawer', 'data-drawer': isNew ? 'new' : String(id) },
@@ -601,7 +601,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
       { title: '묶음 옮기기', sub: c.name });
   }) : null;
   const act = async (fn: () => Promise<unknown>, ok: string): Promise<void> => {
-    try { await fn(); toast(ok); reload(); } catch (e: any) { toast((e && e.message) || '실패했습니다', true); }
+    try { await fn(); toast(ok); reload(); } catch (e: any) { toast('분류를 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
   };
   const deletable = canDeleteCat(c, d.counts);
   const setState = (): void => void act(() => api('/api/ui/categories/' + id, { method: 'POST', body: JSON.stringify({ state: archived ? 'active' : 'deprecated' }) }), archived ? '되살렸습니다' : '치웠습니다. 분류 후보에서 빠집니다');
@@ -619,7 +619,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
   const del = async (): Promise<void> => {
     if (!await confirmDialog({ title: `「${c.name}」 분류를 지울까요?`, lines: ['이 분류와 분류 사이 연결이 함께 지워집니다. 되돌릴 수 없습니다.'], confirmText: '지우기', danger: true })) return;
     try { await api('/api/ui/categories/' + id + '/delete', { method: 'POST' }); toast('지웠습니다'); location.hash = '#/taxonomy'; reload(); }
-    catch (e: any) { toast((e && e.message) || '실패했습니다', true); }
+    catch (e: any) { toast('분류를 지우지 못했습니다. ' + ((e && e.message) || ''), true); }
   };
   const tools = [
     el('a', { class: 'v2-tx-tb', href: '#/knowledge?category=' + id, title: '위키에서 이 분류의 지식을 봅니다' }, icon('wiki', 'v2-tx-ic'), el('span', { text: '위키에서 보기' })),
@@ -749,7 +749,7 @@ export function openGroupManager(onDone: () => void): void {
   const list = el('div', { class: 'v2-tx-gm-list' });
   const close = (): void => { back.remove(); document.removeEventListener('keydown', onKey); if (changed) onDone(); };
   const run = async (fn: () => Promise<unknown>, ok: string): Promise<boolean> => {
-    try { await fn(); changed = true; toast(ok); return true; } catch (e: any) { toast((e && e.message) || '실패했습니다', true); return false; }
+    try { await fn(); changed = true; toast(ok); return true; } catch (e: any) { toast('묶음을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); return false; }
   };
   const save = (): Promise<unknown> => Promise.all(groups.map((g, i) => (Number(g.sort) === i ? null
     : api('/api/ui/category-groups', { method: 'POST', body: JSON.stringify({ key: g.key, name: g.name, sort: i }) }).then(() => { g.sort = i; }))));

@@ -5,6 +5,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import net from "node:net";
 import http from "node:http";
 import { perTenantState } from "../org/tenant-context.js";
+import { assertPreviewHere } from "./preview-scope.js";
 
 interface Proc { child: ChildProcess; port: number; pid: number; }
 const allProcs = perTenantState(() => new Map<string, Proc>());   // 미리보기 환경 id 는 워크스페이스마다 겹친다
@@ -35,6 +36,7 @@ export function portOf(id: string): number | null { return isAlive(id) ? (allPro
 export async function startProc(
   id: string, cwd: string, cmd: string, portEnv: string, extraEnv: Record<string, string>, healthPath: string | null,
 ): Promise<{ port: number; pid: number; action: string; healthy: boolean }> {
+  assertPreviewHere();
   const procs = allProcs(), cur = procs.get(id);
   if (cur && isAlive(id)) return { port: cur.port, pid: cur.pid, action: "alive", healthy: true };
   const port = await pickPort();

@@ -217,7 +217,7 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
     const next = Number(sel.value);
     sel.disabled = true;
     try { await patch(job.id, { interval_sec: next }); toast(`주기를 ${intervalText(next)}로 바꿨습니다`); rerender(); }
-    catch (e) { toast((e as Error).message, true); sel.disabled = false; sel.value = String(cur); }
+    catch (e) { toast('주기를 바꾸지 못했습니다. ' + (e as Error).message, true); sel.disabled = false; sel.value = String(cur); }
   });
 
   // '지금 실행' — 설정 직후 "이게 진짜 도나"를 그 자리에서 확인하는 길. 이게 없으면 다음 주기까지
@@ -248,11 +248,11 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
     const targets = next ? [job] : stageOffTargets(found, job);
     try {
       for (const t of targets) await patch(t.id, { enabled: next });
-      toast(`${spec.stage} 자동 실행을 ${next ? '켰' : '껐'}습니다` + (targets.length > 1 ? ` (자동 실행 ${targets.length}개)` : ''));
+      toast(targets.length > 1 ? `${spec.stage} 자동 실행 ${targets.length}개를 ${next ? '켰' : '껐'}습니다.` : `${spec.stage} 자동 실행을 ${next ? '켰' : '껐'}습니다.`);
       rerender();
     } catch (e) {
       //  여럿을 끄다 중간에 실패하면 일부만 꺼졌다 — 추측으로 되돌리지 말고 다시 그려 실제 상태를 보인다.
-      toast((e as Error).message, true); sw.checked = !next; sw.disabled = false;
+      toast('자동 실행 설정을 바꾸지 못했습니다. ' + (e as Error).message, true); sw.checked = !next; sw.disabled = false;
       if (targets.length > 1) rerender();
     }
   });
@@ -319,7 +319,7 @@ async function runnerNote(stage: string, job: any, rerender: () => void): Promis
           : fallback && known(fallback) ? `이 자동 실행의 실행 계정을 비웠습니다. ${nameOf(fallback)} 님의 권한으로 실행합니다`
           : '실행 계정을 비웠습니다');
         rerender();
-      } catch (e) { toast((e as Error).message, true); pick.set(explicit); }
+      } catch (e) { toast('실행 계정을 바꾸지 못했습니다. ' + (e as Error).message, true); pick.set(explicit); }
     },
   });
 

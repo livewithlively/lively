@@ -500,7 +500,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
       try { const u = new URL(raw); ok = u.protocol === 'https:' || u.protocol === 'http:'; } catch { ok = false; }
       if (!ok) { reply({ jsonrpc: '2.0', id: msg.id ?? null, error: { code: -32602, message: 'http(s) 주소가 아닙니다' } }); return; }
       const w = window.open(raw, '_blank', 'noopener');
-      if (!w) toast('새 탭이 팝업 차단으로 막혔습니다. 주소창 옆의 차단 아이콘에서 허용해 주세요.', true);
+      if (!w) toast('브라우저가 새 탭을 막았습니다. 주소창에서 이 사이트의 팝업을 허용한 뒤 다시 시도하세요.', true);
       reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { opened: !!w } });
     }
     // 그 밖(ui/message 등)은 v1 에선 무시.

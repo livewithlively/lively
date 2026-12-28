@@ -142,7 +142,7 @@ function builtinPage(data, onChange: () => void): HTMLElement {
         toast('저장했습니다. 구성원이 다음 대화를 열 때부터 적용됩니다');
         onChange();
       } catch (e) {
-        toast((e as Error).message, true);
+        toast('도구 설정을 저장하지 못했습니다. ' + (e as Error).message, true);
         sw.set(exposedNow()); aa.checked = aaNow();
       }
     };
@@ -206,7 +206,7 @@ function apiPage(data, onChange: () => void): HTMLElement {
       try {
         await api('/api/ui/org/tool', { method: 'POST', body: JSON.stringify(payload) });
         t.enabled = sw.input.checked; toast('저장했습니다. 구성원이 다음 대화를 열 때부터 적용됩니다'); onChange();
-      } catch (e) { toast((e as Error).message, true); sw.set(t.enabled !== false); }
+      } catch (e) { toast('도구 설정을 저장하지 못했습니다. ' + (e as Error).message, true); sw.set(t.enabled !== false); }
     });
     const meta = [(t.method || 'GET'), t.level || 'L0', authWord(t)].join(' · ');
     const row = el('div', { class: 'dlv-tool' + (t.enabled === false ? ' off' : '') },

@@ -49,8 +49,8 @@ export function byCard(v: ByView | null, rerender: () => void): HTMLElement | nu
     try {
       if (by === 'lively' && !(await agree('증류를', use.priced))) { pick.value = v.workspace ?? 'account'; return; }
       await setBy(by);
-      toast(`이제 ${BY_LABEL[by]}${by === 'lively' ? '가' : '으로'} 증류합니다. 다음 배치부터 바뀝니다`); rerender();
-    } catch (e) { pick.value = v.workspace ?? 'account'; toast((e as Error).message, true); }
+      toast(`이제 ${BY_LABEL[by]}${by === 'lively' ? '가' : '으로'} 증류합니다. 다음 증류부터 적용됩니다.`); rerender();
+    } catch (e) { pick.value = v.workspace ?? 'account'; toast('증류 방식을 바꾸지 못했습니다. ' + (e as Error).message, true); }
     finally { pick.disabled = !hasScope('admin'); }
   });
   const own = v.duties.filter((d) => d.chosen && d.chosen !== (v.workspace ?? 'account')).length;

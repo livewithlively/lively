@@ -28,7 +28,7 @@ export async function revertApp(appId: string, versionNo: number, title?: string
     const out: any = await api(appPath(appId, '/revert'), { method: 'POST', body: JSON.stringify({ version_no: versionNo, ...(opts && opts.publish ? { publish: true } : {}) }) });
     const draft = out && out.state === 'draft';
     //  #4632 앱빌더에서도 부른다 — 판 번호는 앱빌더의 버전 이름으로(초안 · V2 …, lib/studio-flow verJ).
-    toast(`「${title || appId}」 앱을 ${verJ(versionNo, '으로')} 되돌렸어요. 앱 데이터는 그대로예요.` + (draft ? ' 이 버전은 나만 볼 수 있어요. 모두에게 공개하려면 「공개하기」를 눌러주세요.' : ''));
+    toast(`「${title || appId}」 앱을 ${verJ(versionNo, '으로')} 되돌렸어요. 앱 데이터는 그대로예요.` + (draft ? ' 이 버전은 나만 볼 수 있어요. 모두에게 공개하려면 [공개하기]를 눌러 주세요.' : ''));
     return versionNo;
   } catch (e: any) { toast('되돌리지 못했어요. ' + (e && e.message ? e.message : e), true); return null; }
 }

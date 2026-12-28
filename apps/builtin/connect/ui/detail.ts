@@ -88,7 +88,7 @@ async function cutSlack(off: SlackOff): Promise<boolean> {
     if (svc) await removeAppCredential(svc, cred?.has_secret ? cred : null);
     toast(slackOffToast(off));
     return true;
-  } catch (e: any) { toast((e && e.message) || '연결을 끊지 못했습니다', true); return false; }
+  } catch (e: any) { toast('연결을 끊지 못했습니다. ' + ((e && e.message) || ''), true); return false; }
 }
 
 async function credDisconnector(key: string): Promise<(() => Promise<boolean>) | null> {
@@ -123,7 +123,7 @@ async function credDisconnector(key: string): Promise<(() => Promise<boolean>) |
       await removeAppCredential(svc, viaToken ? cred : null);
       toast('연결을 해제했습니다');
       return true;
-    } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); return false; }
+    } catch (e: any) { toast('연결을 해제하지 못했습니다. ' + ((e && e.message) || ''), true); return false; }
   };
 }
 
@@ -560,7 +560,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
       if (viaOAuth) await api('/api/ui/me/oauth/disconnect', { method: 'POST', body: JSON.stringify({ server: svc.oauth }) });
       await removeAppCredential(svc, viaToken ? cred : null);
       toast('연결을 해제했습니다'); reload();
-    } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); reload(); }
+    } catch (e: any) { toast('연결을 해제하지 못했습니다. ' + ((e && e.message) || ''), true); reload(); }
   };
 
   // ══ 화면 — 세 부분(#2243 3차) ═════════════════════════════════════════════════════════
@@ -587,7 +587,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     try {
       await api('/api/ui/me/connect/tools', { method: 'POST', body: JSON.stringify({ app: svc.key, enabled: on }) });
       toast(on ? `이제 AI가 내 ${svc.label} 계정으로 직접 일합니다` : `껐습니다. AI가 내 ${svc.label} 계정을 직접 쓰지 않습니다. 연결과 자료 가져오기는 그대로입니다.`);
-    } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+    } catch (e: any) { toast('AI가 계정을 직접 쓰는 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
     reload();
   };
   sw.onchange = () => {
@@ -675,7 +675,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
       try {
         await api(`/api/ui/org/${encodeURIComponent(svc.key)}/tools/write`, { method: 'POST', body: JSON.stringify({ enabled: off }) });
         toast(off ? '쓰기를 켰습니다' : `쓰기를 껐습니다. AI가 ${svc.label}에 아무것도 남기지 않습니다`);
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); btn.disabled = false; return; }
+      } catch (e: any) { toast('쓰기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); btn.disabled = false; return; }
       await paintWrite();
     };
     writeBox.replaceChildren(el('div', { class: 'cn-write' + (off ? ' off' : '') },
@@ -901,9 +901,9 @@ async function paintDistillRow(host: HTMLElement, app: string, label: string, ca
       try {
         const result = await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ key: spec.key, enabled: sw.checked }) });
         if (sw.checked && appOff) toast('규칙을 켰습니다. 증류 앱이 꺼져 있습니다. 증류 앱을 켜면 정리를 시작합니다.');
-        else if (sw.checked && result?.job_plan?.uncovered) toast('규칙을 켰지만 실행 예약이 없습니다. 수집 · 증류에서 예약을 확인해 주세요.');
+        else if (sw.checked && result?.job_plan?.uncovered) toast('규칙을 켰지만 실행 예약이 없습니다. [수집 · 증류]에서 예약을 확인해 주세요.');
         else toast(sw.checked ? '워크스페이스의 정리 규칙을 켰습니다' : '이 정리 규칙만 껐습니다. 자료는 계속 가져옵니다.');
-      } catch (e: any) { sw.checked = on; toast(e?.message || '바꾸지 못했습니다', true); }
+      } catch (e: any) { sw.checked = on; toast('규칙을 켜거나 끄지 못했습니다. ' + (e?.message || ''), true); }
       sw.disabled = !canManage;
       await paintDistillRow(host, app, label, canManage, current);
     };
@@ -961,7 +961,7 @@ function linkCardRow(b: any, repaint: () => void): HTMLElement {
     try {
       await api('/api/ui/org/bridge', { method: 'POST', body: JSON.stringify({ id: b.id, enabled: sw.checked }) });
       toast(sw.checked ? '링크 미리보기를 켰습니다' : '링크 미리보기를 껐습니다. 이미 보낸 미리보기는 남습니다');
-    } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+    } catch (e: any) { toast('링크 미리보기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
     repaint();
   };
   return el('div', { class: 'cn-act-row' },
@@ -1006,7 +1006,7 @@ function slackTeamCollectCard(onState: CollectState): CollectFace {
       try {
         await api('/api/ui/org/slack/collect', { method: 'POST', body: JSON.stringify({ enabled: chk.checked }) });
         toast(chk.checked ? '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐습니다');
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+      } catch (e: any) { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     };
     //  #2243 — 채널도 여기서 고른다. 종전엔 관리탭 수집기 설정에만 있었고, 검색 모드(개인 연결)에는 포함 지정 자체가 없었다.
@@ -1014,7 +1014,7 @@ function slackTeamCollectCard(onState: CollectState): CollectFace {
       try {
         await api('/api/ui/org/slack/collect', { method: 'POST', body: JSON.stringify({ enabled: true, channels: sc.channels ?? '' }) });
         toast(String(sc.channels ?? '').trim() ? '가져올 채널을 저장했습니다' : '전체 공개 채널을 가져옵니다');
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+      } catch (e: any) { toast('가져올 채널을 저장하지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     });
     const chanExtra = collectSettings({
@@ -1026,7 +1026,7 @@ function slackTeamCollectCard(onState: CollectState): CollectFace {
         try {
           await api('/api/ui/org/slack/collect', { method: 'POST', body: JSON.stringify({ enabled: !!s.search?.enabled, ...patch }) });
           toast('저장했습니다');
-        } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+        } catch (e: any) { toast('저장하지 못했습니다. ' + ((e && e.message) || ''), true); }
         await paint();
       },
     });
@@ -1065,15 +1065,15 @@ const NEEDS_APP: ReadonlySet<string> = new Set(['linear', 'outlook']);
 /** 범위 칸 — 앱마다 «무엇을 적는가»만 다르다. parse 가 입력 문자열을 서버 scope 로 바꾼다. */
 const SCOPE_FIELD: Record<string, { ph: string; keys: string[]; parse: (t: string) => Record<string, string>; missing: string; note: string }> = {
   figma: { ph: '피그마 파일 링크. 여러 개면 띄어 쓰세요. 팀 전체를 가져오려면 팀 ID를 입력하세요', keys: ['file_keys', 'team_ids'], parse: (t) => figmaScopeOf(t) as Record<string, string>,
-    missing: '파일 링크나 팀 id 를 하나는 넣어 주세요', note: '가져올 파일을 아직 정하지 않았습니다. 아래에 파일 링크나 팀 ID를 입력하고 켜 주세요. 피그마에서는 목록을 불러올 수 없어 링크로 정합니다.' },
+    missing: '파일 링크나 팀 ID를 하나 이상 입력하세요.', note: '가져올 파일을 아직 정하지 않았습니다. 아래에 파일 링크나 팀 ID를 입력하고 켜 주세요. 피그마에서는 목록을 불러올 수 없어 링크로 정합니다.' },
   linear: { ph: '팀 키 (예: ENG PRD). 비우면 워크스페이스 전체를 가져옵니다', keys: ['teams'], parse: (t): Record<string, string> => ({ teams: t.trim() }),
     missing: '', note: '' },
   gitlab: { ph: 'group/project. 여러 개면 띄어 쓰세요. GitLab 주소를 그대로 붙여넣어도 됩니다', keys: ['projects'], parse: (t): Record<string, string> => (t.trim() ? { projects: t.trim() } : {}),
-    missing: '프로젝트 경로를 하나는 넣어 주세요(group/project)', note: '가져올 프로젝트를 아직 정하지 않았습니다. 아래에 프로젝트 경로(group/project)를 입력하고 켜 주세요.' },
+    missing: '프로젝트 경로를 하나 이상 입력하세요. 예: group/project', note: '가져올 프로젝트를 아직 정하지 않았습니다. 아래에 프로젝트 경로(group/project)를 입력하고 켜 주세요.' },
   zotero: { ph: 'users/<id>, groups/<id> 또는 컬렉션 key(8자). 비우면 이 키로 읽을 수 있는 라이브러리를 모두 가져옵니다', keys: ['libraries', 'collections'], parse: (t) => zoteroScopeOf(t) as Record<string, string>,
     missing: '', note: '' },
   github: { ph: 'owner/repo. 여러 개면 띄어 쓰세요. GitHub 주소를 그대로 붙여넣어도 됩니다', keys: ['repos'], parse: (t): Record<string, string> => (t.trim() ? { repos: t.trim() } : {}),
-    missing: '저장소를 하나는 넣어 주세요(owner/repo)', note: '가져올 저장소를 아직 정하지 않았습니다. 아래에 저장소(owner/repo)를 입력하고 켜 주세요. [계정으로 연결]에서 저장소를 골랐다면 켤 때 그 저장소가 기본값으로 들어갑니다.' },
+    missing: '저장소를 하나 이상 입력하세요. 예: owner/repo', note: '가져올 저장소를 아직 정하지 않았습니다. 아래에 저장소(owner/repo)를 입력하고 켜 주세요. [계정으로 연결]에서 저장소를 골랐다면 켤 때 그 저장소가 기본값으로 들어갑니다.' },
 };
 /** Zotero 범위 입력 → 서버 scope. 8자 영숫자(또는 collections/<8자> 주소)는 컬렉션, 나머지는 라이브러리(users/<id> · groups/<id> · 그룹 주소). */
 export function zoteroScopeOf(text: string): { libraries?: string; collections?: string } {
@@ -1296,7 +1296,7 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
         el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '지금 전부 다시 읽기', onclick: async (ev: Event) => {
           const b2 = ev.currentTarget as HTMLButtonElement; b2.disabled = true;
           try { await api(`/api/ui/org/collectors/${c.s.collector_id}/sync`, { method: 'POST', body: JSON.stringify({ full: true }) }); toast('처음부터 다시 읽기 시작했습니다'); }
-          catch (e: any) { toast((e && e.message) || '시작하지 못했습니다', true); b2.disabled = false; }
+          catch (e: any) { toast('다시 읽기를 시작하지 못했습니다. ' + ((e && e.message) || ''), true); b2.disabled = false; }
         } }))] : []),
     ], '이미 모은 것은 그대로 둡니다. 범위를 넓혔으면 [지금 전부 다시 읽기]를 눌러야 과거가 들어옵니다.'));
   } else if (c.key === 'zotero' && c.s.collector_id) {
@@ -1305,7 +1305,7 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
       el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '지금 전부 다시 읽기', onclick: async (ev: Event) => {
         const b2 = ev.currentTarget as HTMLButtonElement; b2.disabled = true;
         try { await api(`/api/ui/org/collectors/${c.s.collector_id}/sync`, { method: 'POST', body: JSON.stringify({ full: true }) }); toast('처음부터 다시 읽기 시작했습니다'); }
-        catch (e: any) { toast((e && e.message) || '시작하지 못했습니다', true); b2.disabled = false; }
+        catch (e: any) { toast('다시 읽기를 시작하지 못했습니다. ' + ((e && e.message) || ''), true); b2.disabled = false; }
       } })], '처음에는 내 라이브러리 전체를 가져오고, 그 뒤로는 바뀐 논문만 가져옵니다. 가져올 종류나 범위를 바꿨으면 눌러 주세요.'));
   } else {
     rows.push(setRow('언제부터', '', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
@@ -1352,9 +1352,9 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
       : scopeChooser(key, (s.scope ?? {}) as Record<string, string>, !!s.enabled, async (sc) => {
       try {
         const r: any = await post({ enabled: true, scope: sc });
-        if (!r?.ok) { toast(r?.message || '바꾸지 못했습니다', true); return; }
+        if (!r?.ok) { toast('가져올 범위를 저장하지 못했습니다. ' + (r?.message || ''), true); return; }
         toast(s.enabled ? '범위를 저장했습니다' : '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다');
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); return; }
+      } catch (e: any) { toast('가져올 범위를 저장하지 못했습니다. ' + ((e && e.message) || ''), true); return; }
       await paint();
     });
     //  #2243 3차 — «무엇을·얼마나 자주·언제부터» 는 켜기와 무관하게 저장된다(꺼져 있어도 미리 정해 둘 수 있다).
@@ -1365,8 +1365,8 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
         try {
           const r: any = await post({ enabled: !!s.enabled, ...patch });
           if (r && r.ok) toast('저장했습니다');
-          else toast((r && r.message) || '바꾸지 못했습니다', true);
-        } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+          else toast('저장하지 못했습니다. ' + ((r && r.message) || ''), true);
+        } catch (e: any) { toast('저장하지 못했습니다. ' + ((e && e.message) || ''), true); }
         await paint();
       },
     });
@@ -1408,8 +1408,8 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
         const r: any = await post({ enabled: chk.checked });
         if (r && r.ok) toast(chk.checked ? '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐습니다');
         else if (await consentThen(r)) { /* 동의 창을 열었다 — 폴링이 켠다 */ }
-        else { toast((r && r.message) || '바꾸지 못했습니다', true); }
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+        else { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((r && r.message) || ''), true); }
+      } catch (e: any) { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     };
     if (REG && s.app_ready === false) chk.disabled = true;   // 앱이 없으면 켤 수 없다 — 등록 칸이 먼저
@@ -1471,7 +1471,7 @@ function notionTeamCollectCard(onState: CollectState): CollectFace {
       try {
         await api('/api/ui/org/notion/workspace/disconnect', { method: 'POST', body: JSON.stringify({ workspace_id: w.id }) });
         toast(`'${wsName(w)}' 연결을 끊었습니다. 이미 가져온 자료는 남아 있습니다`);
-      } catch (e: any) { toast((e && e.message) || '연결을 끊지 못했습니다', true); }
+      } catch (e: any) { toast('연결을 끊지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     };
     if (wsAll.length) {
@@ -1489,7 +1489,7 @@ function notionTeamCollectCard(onState: CollectState): CollectFace {
             try {
               await api('/api/ui/org/notion/collect', { method: 'POST', body: JSON.stringify({ enabled: c.checked, workspace_id: w.id }) });
               toast(c.checked ? `'${wsName(w)}' 모으기를 켰습니다` : `'${wsName(w)}' 모으기를 껐습니다`);
-            } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+            } catch (e: any) { toast('모으기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
             await paint();
           };
           lead = el('label', { class: 'cn-toggle' }, c, el('span', { text: ' ' + wsName(w) + counted }));
@@ -1505,7 +1505,7 @@ function notionTeamCollectCard(onState: CollectState): CollectFace {
             const r: any = await api('/api/ui/org/notion/collect/connect', { method: 'POST' });
             if (r && r.authorization_url) openConsent(r.authorization_url, () => void paint());
             else toast('노션 화면을 열지 못했습니다', true);
-          } catch (e: any) { toast((e && e.message) || '노션 화면을 열지 못했습니다', true); }
+          } catch (e: any) { toast('노션 화면을 열지 못했습니다. ' + ((e && e.message) || ''), true); }
         } }));
       //  #1968 — 다시 고르러 가는 버튼 바로 아래에 같은 안내를 둔다(노션 화면엔 전체 선택이 없다).
       extra.push(el('span', { class: 'cn-set-hint', text: NOTION_PICK_TIP }));
@@ -1525,7 +1525,7 @@ function notionTeamCollectCard(onState: CollectState): CollectFace {
         } else if (r && r.ok) {
           toast(chk.checked ? '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐습니다');
         }
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+      } catch (e: any) { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     };
     //  #2243 — 노션의 범위는 «노션 동의 화면에서 고른 페이지»다. 그래도 칸 이름은 다른 앱과 같아야 한다.
@@ -1656,7 +1656,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
             const r: any = await api('/api/ui/org/google/collect/connect', { method: 'POST', body: JSON.stringify({ services: picked() }) });
             if (r && r.authorization_url) openConsent(r.authorization_url, () => void paint());
             else toast('구글 화면을 열지 못했습니다', true);
-          } catch (e: any) { toast((e && e.message) || '구글 화면을 열지 못했습니다', true); }
+          } catch (e: any) { toast('구글 화면을 열지 못했습니다. ' + ((e && e.message) || ''), true); }
         } }));
     }
     //  (#4970) 클라이언트 등록은 위 «연결하는 길» 의 앱 등록 칸 한 곳에서 한다(종전 이 자리의 «클라이언트 값 저장» 칸을 그리로 모았다).
@@ -1682,7 +1682,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
           if (skipped.length) toast(`${skipped.map((x) => x.service === 'gmail' ? 'Gmail' : 'Google Drive').join(' · ')} 권한은 아직 허용하지 않아 켜지 못했습니다. [권한 넓히기]를 눌러 주세요`, true);
           else toast(chk.checked ? '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐습니다');
         }
-      } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+      } catch (e: any) { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
       await paint();
     };
     panel.set(chk, anyOn ? '켜짐' : '꺼짐', notes, [
@@ -1723,7 +1723,7 @@ async function startOAuth(svc: Svc, reload: () => void): Promise<void> {
         }
       }, { once: true });
     } else { toast('연결 주소를 받지 못했습니다', true); }
-  } catch (e: any) { toast((e && e.message) || '연결을 시작하지 못했습니다', true); }
+  } catch (e: any) { toast('연결을 시작하지 못했습니다. ' + ((e && e.message) || ''), true); }
 }
 
 function openToken(svc: Svc, reload: () => void, initialImport = false): void {

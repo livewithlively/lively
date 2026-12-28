@@ -59,7 +59,9 @@ const OWN_LOGO: Readonly<Record<string, string>> = Object.fromEntries([
 const KEY_KIND = 'anthropic_api_key';
 
 /** 줄 아래에 한 번에 하나만 펼쳐지는 칸(로그인 · 확인). 다시 그려도 같은 노드를 붙인다 — 받은 주소와 치던 코드를 지키려고. */
-interface Open { id: string; node: HTMLElement; stop(): void }
+interface Open { id: string; node: HTMLElement; stop(): void; who?: Who }
+/** 칸의 계정. 제 줄이 없는 맨 아래의 단추(계정 추가 · 내 계정 승격 · API 키 추가)에서 열면 칸 위에 이 줄을 그린다 — 없으면 바로 윗줄의 계정을 묻는 것처럼 보인다. */
+interface Who { key: string; name: string; mail?: HTMLElement }
 
 export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } = {}): { show(tab: AiAccountTab): void } {
   let tab: AiAccountTab = o.tab ?? 'mine';
@@ -119,7 +121,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   }
   /** 바꾸고, 서버가 준 새 목록으로 다시 그린다. */
   const change = async (path: string, body: unknown, focus: string): Promise<void> => { view = await api(ACCOUNTS + path, { method: 'POST', body: JSON.stringify(body) }) as AccountsView; closeOpen(); if (alive()) draw(focus); };
-  const tryChange = (path: string, body: unknown, focus: string): void => { void change(path, body, focus).catch((e) => { toast(errText(e), true); void reload(focus); }); };
+  const tryChange = (path: string, body: unknown, focus: string): void => { void change(path, body, focus).catch((e) => { toast('계정 설정을 바꾸지 못했습니다. ' + errText(e), true); void reload(focus); }); };
   /** kept = 중앙 컴퓨터의 로그인이 아니라 따로 연결해 둔 것의 이메일. */
   function readMail(d: ImportDevice, key: PaneAi, to: HTMLElement | ((v: string) => void), kept = false): void {
     const say = (v: string): void => { if (typeof to === 'function') to(v); else to.textContent = v; };
@@ -137,24 +139,25 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   }
 
   // ── 펼침 칸 ──────────────────────────────────────────────────────────────
-  function openAs(id: string, node: HTMLElement, stop: () => void = () => { /* 멈출 것 없음 */ }): void {
+  function openAs(id: string, node: HTMLElement, stop: () => void = () => { /* 멈출 것 없음 */ }, who?: Who): void {
     closeOpen(); menu = '';
-    open = { id, node, stop };
+    open = { id, node, stop, ...(who ? { who } : {}) };
     draw();
     node.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled), a')?.focus({ preventScroll: true });
+    node.scrollIntoView({ block: 'nearest' });   // 창의 맨 아래에서 열면 단추가 화면 밖에 있다
   }
   const cancel = (focus: string): HTMLButtonElement => btn('취소', () => { closeOpen(); draw(focus); });
   /** 확인 한 번 — 묻는 말, (있으면) 달라지는 것 한 줄, 단추 둘. */
-  function ask(id: string, focus: string, title: string, note: string, yes: string, run: () => Promise<unknown>, danger = true, o: { no?: string; onNo?: () => void; body?: HTMLElement; /** run 이 새 목록까지 그린다(change) — 다시 읽지 않는다. */ drawn?: true } = {}): void {
+  function ask(id: string, focus: string, title: string, note: string, yes: string, run: () => Promise<unknown>, danger = true, o: { no?: string; onNo?: () => void; body?: HTMLElement; /** run 이 새 목록까지 그린다(change) — 다시 읽지 않는다. */ drawn?: true; who?: Who } = {}): void {
     const go = btn(yes, () => {
       if (busy) return;
       busy = true; go.disabled = true;
-      run().then(() => { if (o.drawn) return; closeOpen(); return reload(focus); }, (e) => { go.disabled = false; toast(errText(e), true); }).finally(() => { busy = false; });
+      run().then(() => { if (o.drawn) return; closeOpen(); return reload(focus); }, (e) => { go.disabled = false; toast('처리하지 못했습니다. ' + errText(e), true); }).finally(() => { busy = false; });
     }, danger ? 'btn-danger' : 'btn-primary');
     const no = cancel(focus);
     if (o.no) no.textContent = o.no;
     if (o.onNo) no.addEventListener('click', o.onNo);
-    openAs(id, el('div', { class: 'v2ac-sub' }, el('b', { text: title }), o.body ?? null, note ? el('p', { text: note }) : null, el('div', { class: 'v2ac-end' }, no, go)));
+    openAs(id, el('div', { class: 'v2ac-sub' }, el('b', { text: title }), o.body ?? null, note ? el('p', { text: note }) : null, el('div', { class: 'v2ac-end' }, no, go)), undefined, o.who);
   }
   /**
    * 로그인 한 줄 — Claude 는 받아 온 코드를 넣고, ChatGPT 는 보여 준 코드를 브라우저에 넣는다. start 가 절차를 돌리고 이 칸의 자리를 채운다.
@@ -192,7 +195,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       });
     }
     const line = key === 'claude' ? [page, code, put] : [shown, copy, page];
-    openAs(id, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, ...line, cancel(focus)), el('div', { class: 'v2ac-fl' }, say, retry, another)), () => (handle?.leave ? handle.leave() : handle?.stop()));
+    openAs(id, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, ...line, cancel(focus)), el('div', { class: 'v2ac-fl' }, say, retry, another)), () => (handle?.leave ? handle.leave() : handle?.stop()), brand(key));
     run();
   }
 
@@ -211,6 +214,13 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const on = !!id && open?.id === id;
     return el('li', {}, el('div', { class: 'v2ac-rw' }, logo(key), el('div', { class: 'v2ac-tx' }, el('div', {}, el('b', { text: name }), sub), st),
       el('div', { class: 'v2ac-ac' }, ...(on ? [] : acts))), on ? open!.node : null);
+  }
+  const brand = (key: PaneAi): Who => ({ key, name: AI_BRAND[key]! });
+  /** 상자의 맨 아래 — 평소에는 단추들. 그 단추로 연 칸이 있으면 단추 대신 그 계정의 줄과 칸을 둔다. 어느 계정인지 고르는 중이면 칸만 선다. */
+  function footRow(id: string, ...foot: (HTMLElement | null)[]): HTMLElement {
+    if (open?.id !== id) return el('li', {}, el('div', { class: 'v2ac-ft' }, ...foot));
+    const who = open.who;
+    return who ? row(who.key, who.name, who.mail ?? null, null, [], id) : el('li', { class: 'v2ac-new' }, open.node);
   }
 
   // ── 내 계정(#6745) ────────────────────────────────────────────────────────
@@ -251,16 +261,16 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const put = btn('연결', () => {
       if (!token.value.trim()) { token.focus(); return; }
       put.disabled = true;
-      api(ACCOUNTS + '/login/token', { method: 'POST', body: JSON.stringify({ id: at.id, token: token.value.trim() }) }).then(() => { closeOpen(); toast(AI_BRAND[key] + '에 로그인했습니다.'); done(); }, (e) => { put.disabled = false; toast(errText(e), true); });
+      api(ACCOUNTS + '/login/token', { method: 'POST', body: JSON.stringify({ id: at.id, token: token.value.trim() }) }).then(() => { closeOpen(); toast(AI_BRAND[key] + '에 로그인했습니다.'); done(); }, (e) => { put.disabled = false; toast('로그인하지 못했습니다. ' + errText(e), true); });
     }, 'btn-primary');
     const how = claude ? ['터미널에서 ', el('code', { text: 'claude setup-token' }), '을 실행해 나온 토큰을 넣어 주세요.'] : ['터미널에서 ', el('code', { text: 'codex login' }), '을 마친 뒤 ', el('code', { text: '~/.codex/auth.json' }), '의 내용을 붙여넣어 주세요.'];
-    openAs(box, el('div', { class: 'v2ac-sub' }, el('p', {}, ...how), el('div', { class: 'v2ac-fl' }, token, put, cancel(focus))));
+    openAs(box, el('div', { class: 'v2ac-sub' }, el('p', {}, ...how), el('div', { class: 'v2ac-fl' }, token, put, cancel(focus))), undefined, brand(key));
   }
   const addLogin = (key: PaneAi, box: string): void => { if (ownCentral(key) && !view?.mine.some((x) => x.primary && aiOf(x.provider) === key && x.state !== 'none')) centralLogin(key, box); else extraLogin(key, box, box); };
   function rename(x: Pick<AccountItem, 'id' | 'provider' | 'name'>, fresh = false, id = 'a:' + x.id): void {
     const focus = 'menu:' + id;
     const name = el('input', { class: 'input', type: 'text', maxlength: '60', placeholder: '예: 개인 Max', 'aria-label': BRAND[x.provider] + ' 계정의 이름', autocomplete: 'off', value: x.name ?? '' }) as HTMLInputElement;
-    const save = btn('이름 저장', () => { save.disabled = true; change('/rename', { id: x.id, name: name.value }, focus).catch((e) => { save.disabled = false; toast(errText(e), true); }); }, 'btn-primary');
+    const save = btn('이름 저장', () => { save.disabled = true; change('/rename', { id: x.id, name: name.value }, focus).catch((e) => { save.disabled = false; toast('이름을 바꾸지 못했습니다. ' + errText(e), true); }); }, 'btn-primary');
     name.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save.click(); } };
     const no = cancel(focus);
     if (fresh) no.textContent = '나중에';
@@ -268,9 +278,10 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   }
   /** 승격 — 누르는 순간이 동의다. first = 워크스페이스 계정이 하나도 없어 로그인한 김에 묻는다. */
   function promote(x: AccountItem, first = false, then?: () => void, at = 'a:' + x.id): void {
-    const ai = BRAND[x.provider], focus = at.startsWith('a:') ? 'menu:' + at : at;
+    const ai = BRAND[x.provider], focus = at.startsWith('a:') ? 'menu:' + at : at, mail = el('span', { class: 'v2ac-ml' });
+    if (!at.startsWith('a:')) readWhose(x, (t) => { mail.textContent = t; });
     ask(at, focus, first ? `이 ${ai}를 워크스페이스 계정으로도 쓸까요?` : `내 ${ai}를 워크스페이스 계정으로 승격할까요?`, promoteNote(x.provider), '승격',
-      () => change('/share', { id: x.id }, focus).then(() => { toast(`내 ${ai}를 워크스페이스 계정으로 승격했습니다.`); then?.(); }), false, { drawn: true, ...(first ? { no: '나만 쓰기', ...(then ? { onNo: then } : {}) } : {}) });
+      () => change('/share', { id: x.id }, focus).then(() => { toast(`내 ${ai}를 워크스페이스 계정으로 승격했습니다.`); then?.(); }), false, { drawn: true, who: { key: aiOf(x.provider), name: x.name || ai, mail }, ...(first ? { no: '나만 쓰기', ...(then ? { onNo: then } : {}) } : {}) });
   }
   const picker = (label: string, list: ReadonlyArray<{ value: string; text: string }>): HTMLSelectElement => el('select', { class: 'input', 'aria-label': label }, ...list.map((x) => el('option', { value: x.value, text: x.text }))) as HTMLSelectElement;
   function assign(x: AccountItem, agents: AccountsView['agents']): void {
@@ -282,6 +293,11 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   function readKept(key: PaneAi, say: (v: string) => void): void {
     const since = connectedText(work?.harnesses.find((h) => h.key === key)?.connected_at);
     if (key === 'claude') say(since); else readMail(CENTRAL, key, (v) => say(v || since), true);
+  }
+  /** 이름 옆에 붙는 말 — 이름을 지은 계정이면 어느 AI 인지, 아니면 그 로그인의 이메일. */
+  function readWhose(x: AccountItem, say: (v: string) => void): void {
+    const key = aiOf(x.provider);
+    if (x.name) say(BRAND[x.provider]); else if (x.via === 'stored') readKept(key, say); else if (x.primary && x.state !== 'none') readMail(CENTRAL, key, say);
   }
   /** 따로 해 두는 로그인만 새로 한다. */
   const keptLogin = (key: PaneAi, box: string, focus: string, done?: () => void): void => flow(box, focus, key, (v) => startInlineAiLogin(key, v, { restart: true, purpose: 'headless', alive }), undefined, done);
@@ -314,8 +330,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const kept = x.via === 'stored', central = ownCentral(key);
     const login = (): void => { if (!x.primary) extraLogin(key, id, focus, x); else if (central && !kept) centralLogin(key, id); else keptLogin(key, id, focus); };
     const mail = el('span'), sub = el('span', { class: 'v2ac-ml' }, n > 1 ? `${i + 1}순위` : '', mail);
-    const put = (t: string): void => { mail.textContent = t ? (n > 1 ? ' · ' : '') + t : ''; };
-    if (x.name) put(BRAND[x.provider]); else if (kept) readKept(key, put); else if (x.primary && x.state !== 'none') readMail(CENTRAL, key, put);
+    readWhose(x, (t) => { mail.textContent = t ? (n > 1 ? ' · ' : '') + t : ''; });
     const s = mineStatus(x, using), out = x.state === 'login' || x.state === 'none', free = view!.agents.filter((a) => a.provider === x.provider && !x.agents.some((b) => b.key === a.key && !b.changed));
     const items: Item[] = [];
     if (i > 0) items.push(['순서 올리기', () => tryChange('/order', { list: 'mine', ids: movedIds(ids, i, -1) }, focus)]);
@@ -339,7 +354,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const other = AI_BRAND[otherAi(m.default)];
     const sw = el('button', { type: 'button', role: 'switch', class: 'v2a-sw off', 'data-f': 'fall', 'aria-checked': 'false', 'aria-labelledby': 'v2ac-fall', onclick: () => {
       sw.disabled = true;
-      void api('/api/ui/me/headless/prefs', { method: 'POST', body: JSON.stringify({ fallback: true }) }).then(() => { toast(`이제 자료 정리 중 한도가 차면 ${other}를 씁니다.`); return reload('tab:mine'); }, (e) => { toast(errText(e), true); draw('fall'); });
+      void api('/api/ui/me/headless/prefs', { method: 'POST', body: JSON.stringify({ fallback: true }) }).then(() => { toast(`이제 자료 정리 중 한도가 차면 ${other}(으)로 바꿔 계속합니다.`); return reload('tab:mine'); }, (e) => { toast('설정을 저장하지 못했습니다. ' + errText(e), true); draw('fall'); });
     } }) as HTMLButtonElement;
     return el('div', { class: 'v2ac-swr' }, el('b', { id: 'v2ac-fall', text: `자료 정리 중 한도 초과 시 ${other} 사용` }), sw);
   }
@@ -356,9 +371,8 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const rows = list.map((x, i) => mineRow(x, i, list.length, i === using));
     //  로그인한 적이 없는 AI — 줄에서 바로 로그인한다.
     none.forEach((k, i) => { const id = 'new:' + k; rows.push(row(k, AI_BRAND[k]!, null, null, [btn('로그인', () => addLogin(k, id), !list.length && i === 0 && !open ? 'btn-primary' : 'btn-ghost', id)], id)); });
-    const on = open?.id === 'add';
     const choose = (): void => openAs('add', el('div', { class: 'v2ac-sub' }, el('b', { text: '어느 계정을 추가할까요?' }), el('div', { class: 'v2ac-end' }, cancel('add'), ...PANE_AIS.map((k) => btn(AI_BRAND[k]!, () => addLogin(k, 'add'))))));
-    const foot = list.length ? el('li', {}, on ? null : el('div', { class: 'v2ac-ft' }, btn('계정 추가', choose, 'btn-ghost', 'add')), on ? open!.node : null) : null;
+    const foot = list.length ? footRow('add', btn('계정 추가', choose, 'btn-ghost', 'add')) : null;
     return el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows, separateRow(), foot), fallRow());
   }
 
@@ -400,7 +414,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       const a = accounts.find((r) => r.key === key) ?? { key, label: AI_BRAND[key]!, loggedIn: null } as AiAccountRow;
       if (!confirmSharedLogin(a)) return;
       //  화면 안 로그인이 막히면(주소가 안 옴 · 이 서버에서 못 돌림) 터미널까지 있는 종전 칸으로 옮긴다 — 막다른 자리를 만들지 않는다.
-      const classic = (): void => { const p = aiLoginPanel(a, () => { closeOpen(); if (done) { done(); return Promise.resolve(); } return reload(focus); }, { guide: true, central: true }); openAs(id, el('div', { class: 'v2ac-sub' }, p.panel, el('div', { class: 'v2ac-end' }, cancel(focus)))); p.run(true); };
+      const classic = (): void => { const p = aiLoginPanel(a, () => { closeOpen(); if (done) { done(); return Promise.resolve(); } return reload(focus); }, { guide: true, central: true }); openAs(id, el('div', { class: 'v2ac-sub' }, p.panel, el('div', { class: 'v2ac-end' }, cancel(focus))), undefined, brand(key)); p.run(true); };
       flow(id, focus, key, (v) => startInlineAiLogin(key, v, { restart: true, purpose: 'login', alive }), classic, done);
       return;
     }
@@ -417,9 +431,9 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       pc.aiPcLogin!({ harness: key }).then((r) => {
         if (stopped) return;
         stopped = true; open = null;
-        if (r.ok) toast(AI_BRAND[key] + '에 로그인했습니다.'); else if (!r.cancelled) toast(r.error || '로그인하지 못했습니다.', true);
+        if (r.ok) toast(AI_BRAND[key] + '에 로그인했습니다.'); else if (!r.cancelled) toast('로그인하지 못했습니다. ' + (r.error || ''), true);
         void reload(focus);
-      }, (e) => { if (!stopped) { stopped = true; open = null; toast(errText(e), true); void reload(focus); } });
+      }, (e) => { if (!stopped) { stopped = true; open = null; toast('로그인하지 못했습니다. ' + errText(e), true); void reload(focus); } });
       return;
     }
     void (async () => {
@@ -435,7 +449,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     let on = true;
     openAs(id, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, el('p', { class: 'v2ac-say', role: 'status', text: '설치하고 있습니다.' }), cancel(focus))), () => { on = false; });
     runOnDevice(d, key, 'install', () => on && alive()).then(() => reload().then(() => { if (on && alive()) deviceLoginFlow(d, key, id); }),
-      (e) => { if (!on) return; closeOpen(); toast(errText(e), true); draw(focus); });
+      (e) => { if (!on) return; closeOpen(); toast('설치하지 못했습니다. ' + errText(e), true); draw(focus); });
   }
   function deviceLoginFlow(d: ImportDevice, key: PaneAi, id: string): void {
     flow(id, 'menu:' + id, key, (v) => {
@@ -495,10 +509,10 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
         //  저장은 이름과 덧붙은 값(Anthropic 워크스페이스 ID)까지 통째로 바꾼다 — 키만 바꾸는 것이라 적혀 있던 것을 다시 싣는다.
         const old = has ? ((await api('/api/ui/org/credentials') as { credentials?: Array<{ kind: string; scope_key?: string; member?: string | null; label?: string | null; meta?: unknown }> }).credentials ?? []).find((c) => c.kind === KEY_KIND && !c.scope_key && !c.member) : null;
         await api('/api/ui/org/credential', { method: 'POST', body: JSON.stringify({ kind: KEY_KIND, scope_key: '', secret: key.value.trim(), ...(old ? { label: old.label ?? '', meta: old.meta ?? {} } : {}) }) });
-      })().then(() => { closeOpen(); toast(has ? 'API 키를 바꿨습니다.' : 'API 키를 추가했습니다.'); return reload(focus); }, (e) => { put.disabled = false; toast(errText(e), true); });
+      })().then(() => { closeOpen(); toast(has ? 'API 키를 바꿨습니다.' : 'API 키를 추가했습니다.'); return reload(focus); }, (e) => { put.disabled = false; toast('API 키를 저장하지 못했습니다. ' + errText(e), true); });
     }, 'btn-primary');
     key.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); put.click(); } };
-    openAs(box, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, key, put, cancel(focus))));
+    openAs(box, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, key, put, cancel(focus))), undefined, { key: 'key', name: 'API 키' });
   }
   function workspaceRow(x: WorkspaceItem, i: number, v: AccountsView, using: boolean): HTMLElement {
     const icon = x.kind === 'key' ? 'key' : aiOf(x.provider);
@@ -524,13 +538,13 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     if (!view) return wrap(skeleton('AI 계정을 불러오는 중'));
     const v = view, list = v.workspace, using = inUse(list), rows = list.map((x, i) => workspaceRow(x, i, v, i === using));
     if (!v.is_admin) return wrap(el('div', { class: 'v2ac-bx' }, el('ul', {}, ...(rows.length ? rows : [row('', '없음', null, null, [])]))));
-    const free = v.mine.filter((x) => !x.shared && x.state === 'ready'), box = 'ws:add', on = open?.id === box, label = (x: AccountItem): string => `내 ${x.name || BRAND[x.provider]}`;
+    const free = v.mine.filter((x) => !x.shared && x.state === 'ready'), box = 'ws:add', label = (x: AccountItem): string => `내 ${x.name || BRAND[x.provider]}`;
     const mine = (): void => {
       if (free.length === 1) { promote(free[0]!, false, undefined, box); return; }
       openAs(box, el('div', { class: 'v2ac-sub' }, el('b', { text: '어느 계정을 승격할까요?' }), el('div', { class: 'v2ac-end' }, cancel(box), ...free.map((x) => btn(label(x), () => promote(x, false, undefined, box))))));
     };
     const foot = [free.length ? btn('내 계정 승격', mine, 'btn-ghost', box) : null, hasScope('admin') && !list.some((x) => x.kind === 'key') ? btn('API 키 추가', () => keyForm(false, box, box)) : null].filter((b): b is HTMLButtonElement => !!b);
-    return wrap(el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows, list.length && !foot.length ? null : el('li', {}, on ? null : el('div', { class: 'v2ac-ft' }, list.length ? null : el('b', { text: '워크스페이스 계정 없음' }), ...foot), on ? open!.node : null))));
+    return wrap(el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows, list.length && !foot.length ? null : footRow(box, list.length ? null : el('b', { text: '워크스페이스 계정 없음' }), ...foot))));
   }
   function workspaceTab(): HTMLElement {
     return el('div', {}, workspaceSection(), workErr ? errorNote(workErr, '자료 정리 담당을 불러오지 못했습니다') : work ? dutySection(work) : skeleton('자료 정리 담당을 불러오는 중'));
@@ -586,8 +600,7 @@ async function connectedApps(host: HTMLElement): Promise<void> {
   const policy = r.policy?.state ?? (r.policy?.allowed === false ? 'blocked' : 'allowed');
   const check = button('새로 확인', async () => {
     const out = await api('/api/ui/me/ai-connectors/refresh', { method: 'POST', body: '{}' }) as { skipped?: string; record?: { scan?: { ok?: boolean; error?: string } } }, s = out?.record?.scan;
-    toast(out?.skipped === 'recent' ? '조금 전에 확인한 결과입니다.' : out?.skipped ? '설정을 읽지 못해 확인하지 않았습니다. 잠시 뒤 다시 해 주세요.'
-      : s?.ok === false ? scanErrorText(s.error) : '연결한 앱을 새로 확인했습니다.', s?.ok === false);
+    toast(out?.skipped === 'recent' ? '조금 전에 확인한 결과입니다.' : out?.skipped ? '설정을 읽지 못해 확인하지 않았습니다. 잠시 뒤 다시 시도하세요.' : s?.ok === false ? scanErrorText(s.error) : '연결한 앱을 새로 확인했습니다.', s?.ok === false);
     await connectedApps(host);
   }, '', { disabled: policy !== 'allowed' });
   paint(host, group('Claude에 연결한 앱', { note: scan?.scanned_at ? relTime(scan.scanned_at) + ' 확인' : null, right: check, help: policy === 'blocked' ? '관리자가 Claude에 연결한 앱을 쓰지 않도록 설정했습니다.' : null },

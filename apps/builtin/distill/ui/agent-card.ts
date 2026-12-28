@@ -50,7 +50,7 @@ async function changeAgent(now: InCharge, rerender: () => void): Promise<void> {
   if (!ok || picked === now.key) return;
   try {
     const r = await api('/api/ui/org/distillers/agent', { method: 'POST', body: JSON.stringify({ key: picked }) });
-    toast(`증류 담당을 ${r.agent?.name || picked}(으)로 바꿨습니다`);
+    toast(`증류 담당을 [${r.agent?.name || picked}](으)로 바꿨습니다.`);
     rerender();
-  } catch (e) { toast((e as Error).message, true); }
+  } catch (e) { toast('증류 담당을 바꾸지 못했습니다. ' + (e as Error).message, true); }
 }

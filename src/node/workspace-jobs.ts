@@ -20,6 +20,9 @@ const folders=createKeyedSerializer();
 /** 한 폴더에서는 한 번에 하나만 재거나 푼다. */
 export const oneAtATime=<T>(folder:string,work:()=>Promise<T>)=>folders.run(folder,work);
 
+/** 저장소의 주인 표시에 적혀 있을 수 있는 이 세션의 이름. was는 다시 열기 전의 번호들이다. */
+export const ownersOf=(a:Reply):string[]=>[str(a.session),...(Array.isArray(a.was) ? a.was.map(str) : [])];
+
 type Work=(a:Reply)=>Promise<Reply>;
 /** 이 프로세스의 계정으로 돌린다. */
 export async function ownFiles(a:Reply):Promise<Reply> {
@@ -28,7 +31,7 @@ export async function ownFiles(a:Reply):Promise<Reply> {
   const top=str(a.subpath).replace(/^\/+|\/+$/g,""), cwd=str(a.cwd).replace(/^\/+|\/+$/g,"");
   const base={root,url:a.url,headers:a.headers,api:a.api,tmp:path.join(execDir(),"pack"),cacheFile:path.join(execDir(),"pack",str(a.session)+".json"),
     session:a.session,cwd:cwd.startsWith(top+"/") ? cwd.slice(top.length+1) : ""};
-  if (a.action==="push") return runPackJob({op:"push",...base,origins:a.origins,lane:(work:()=>Promise<unknown>)=>oneAtATime(root,work)});
+  if (a.action==="push") return runPackJob({op:"push",...base,origins:a.origins,owners:ownersOf(a),lane:(work:()=>Promise<unknown>)=>oneAtATime(root,work)});
   // 새 컴퓨터에는 저장소의 원본이 없을 수 있다. 등록된 저장소만, 그 사람의 자격으로 받아 둔다.
   const repos:Record<string,string>={};
   for (const [at,r] of Object.entries((a.repos ?? {}) as Record<string,{name:string;inject?:RepoProvisionAuth}>)) {

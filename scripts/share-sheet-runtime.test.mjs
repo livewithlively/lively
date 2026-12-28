@@ -33,7 +33,7 @@ async function exercise(GB) {
   const share = detail => window.dispatchEvent(new CustomEvent("lively:share", { detail }));
   const toasts = () => document.getElementById("toasts").textContent;
   let missedNotes = 0;
-  new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (/받지 못했어요/.test(n.textContent)) missedNotes++; }).observe(document.getElementById("toasts"), { childList: true });
+  new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (/받지 못했습니다/.test(n.textContent)) missedNotes++; }).observe(document.getElementById("toasts"), { childList: true });
   const chipsOf = root => [...root.querySelectorAll(".att-tile")].map(t => { const g = t.querySelector(".att-ring"); return t.querySelector(".att-n").textContent + (g.hidden ? "" : " · " + g.getAttribute("aria-valuenow") + "%"); });
   const mount = () => { const r = document.createElement("div"); document.body.append(r); Share.renderShareSheet(r); return r; };
 
@@ -186,9 +186,9 @@ for (const u of r.uploads) {
 }
 assert.equal(new Set(names).size, 3, "겹친 이름은 다른 이름으로: " + JSON.stringify(names));
 assert.ok(names.every(n => n.startsWith("uploads/")));
-assert.match(r.toastBig, /넘침\.mov[\s\S]*너무 커요/);
+assert.match(r.toastBig, /넘침\.mov[\s\S]*너무 큽니다/);
 // W17 — 앱이 못 받은 파일은 말없이 빠지지 않는다
-assert.match(r.toastBig, /파일 2개는 받지 못했어요/);
+assert.match(r.toastBig, /파일 2개는 받지 못했습니다/);
 // W6
 assert.deepEqual(r.afterCancel.cancels, [{ op: "cancel-upload", id: "max" }]);
 assert.equal(r.afterCancel.chips.length, 2);
@@ -199,14 +199,14 @@ assert.equal(r.progress.length, 2);
 assert.equal(r.sessionsWhileBusy, 0);
 // W10
 assert.equal(r.afterFail.chips.length, 1);
-assert.match(r.afterFail.toast, /파일을 올리지 못했어요\. 서버가 받지 않았어요\(500\)/);
+assert.match(r.afterFail.toast, /파일을 올리지 못했습니다\. 서버가 받지 않았어요\(500\)/);
 // W11
 assert.deepEqual(r.doneChips, ["사진.png"]);
 assert.equal(r.sent.sessions.length, 1, "세션을 한 번 만들었다(배선)");
 assert.match(r.sent.sessions[0], /^이 사진 정리해 줘[\s\S]*\[lively:f:123\]/);
 assert.ok(!/nope/.test(r.sent.sessions[0]), "모르는 id 의 결과는 실리지 않는다");
 assert.equal(r.sent.ops.filter(o => o === "sent").length, 1);
-assert.match(r.sent.page, /보냈어요/);
+assert.match(r.sent.page, /보냈습니다/);
 assert.equal(r.sent.link, false, "앱 안에서는 앱이 창을 닫는다 — 세션 보기 길을 주지 않는다");
 // W12
 assert.deepEqual(r.closeOps, ["close"]);
@@ -216,7 +216,7 @@ assert.deepEqual(r.android.ops.map(o => o.op), ["upload", "ready"], "안드로�
 assert.equal(r.android.ops[0].op, "upload");
 assert.equal(r.android.ops[0].id, "d1");
 // W14
-assert.match(r.browser.page, /보냈어요/);
+assert.match(r.browser.page, /보냈습니다/);
 assert.equal(r.browser.sessions, 2);
 assert.equal(r.missedNotes, 1, "못 받은 파일이 없는 창에서는 말하지 않는다");
 assert.match(r.browser.href || "", /#\/s\/s2$/);
@@ -227,7 +227,7 @@ assert.equal(nl.text, "쓰던 글"); assert.equal(nl.alive, true, "쓰던 칸이
 assert.equal(nl.hash, ""); assert.equal(nl.sessions, 0);
 assert.ok(!nl.ops.includes("sent") && !nl.ops.includes("close"), "보내지도 닫지도 않는다: " + nl.ops);
 // W16
-assert.match(so.title, /로그인이 필요해요/);
+assert.match(so.title, /로그인이 필요합니다/);
 assert.equal(so.seen, true, "로그인 안내가 감춰진 칸 안에 그려지면 빈 창만 보인다");
 assert.deepEqual(so.ops, ["ready"]);
 console.log("ok  공유 창 — 받은 것 싣기 · 앱에 올리기 맡기기 · 진행 · 실패 · 취소 · 보내기 · 안드로이드 · 브라우저");

@@ -1755,10 +1755,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         if (!await confirmSessionTrashLive({ title: `「${name}」${eulReul(name)} 멈추고 휴지통으로 보낼까요?` })) return;
         r = await sessionTrashOp('trash', sessionNames({ id: target.id, logId: target.logId || null }), { stopLive: true });
       }
-      if (!r.done.length) { toast(r.skipped[0]?.why || '휴지통으로 보내지 못했습니다.'); return; }
+      if (!r.done.length) { toast('휴지통으로 보내지 못했습니다. ' + (r.skipped[0]?.why || '')); return; }
       toast('휴지통으로 보냈습니다. 휴지통에서 되돌릴 수 있습니다');
       window.dispatchEvent(new CustomEvent('lively:session-purged', { detail: { id: target.id } }));   // 목록을 다시 받게 하는 같은 신호(v2/main.ts v2Refresh)
-    } catch (e: any) { toast(e?.message || '휴지통으로 보내지 못했습니다.'); }
+    } catch (e: any) { toast('휴지통으로 보내지 못했습니다. ' + (e?.message || '')); }
   }
 
   // ── [⋯] = 이 세션의 설정 창 (#3778, 원준 2026-09-10) ────────────────────────
@@ -1906,7 +1906,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
           try {
             const next = await api(url, { method: 'POST', body: JSON.stringify(pick.need ? { action: 'resize', version: r.version, ...pick.need } : { action: 'release', version: r.version }) }) as SpecReport;
             const said = specOutcome(next); toast(said.text, !said.ok);
-          } catch (e) { toast((e as Error)?.message || '사양을 바꾸지 못했습니다.', true); }
+          } catch (e) { toast('사양을 바꾸지 못했습니다. ' + ((e as Error)?.message || ''), true); }
           //  화면의 값은 요청이 아니라 다시 물은 실제 값이다.
           void load();
         });
@@ -1975,7 +1975,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       row('글자 크기', '', '다음 크기', () => {
         fontStep = nextFontStep(fontStep);
         view.setFontStep(fontStep);
-        toast(`글자 크기: ${CHAT_FONT_LABELS[fontStep]}`);
+        toast(`글자 크기를 [${CHAT_FONT_LABELS[fontStep]}](으)로 바꿨습니다.`);
       }, false, CHAT_FONT_LABELS[fontStep] ?? '보통'),
     ];
     secs.push({ key: 'view', label: '화면', icon: ['M4 5.5h16v10H4z', 'M9 19.5h6', 'M12 15.5v4'], kids: [], subs: [
@@ -2505,7 +2505,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         restoreTo = RESTORE_FORCE_LABEL;
         toast('이 세션이 있는 곳의 상태를 확인할 수 없습니다. 한 번 더 누르면 대화를 이어받아 새 세션으로 엽니다.');
       } else {
-        toast(e?.message || '세션을 열지 못했습니다.');
+        toast('세션을 열지 못했습니다. ' + (e?.message || ''));
       }
     } finally {
       pd.restoring = false;
@@ -2522,7 +2522,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         if (cur?.t === pd.t) cur = null;                         // 지운 턴에 다음 줄이 붙지 않게 — 다음 답은 새 턴을 연다
       } else { pd.state.textContent = QSTATE_TEXT.queued; if (!waitingBehind(pd)) view.running(pd.t); }   // #4850 — 도는 턴 뒤에서 기다리면 그 턴의 표시는 그대로
       void syncOutbox();
-    } catch (e: any) { toast(e?.message || '처리하지 못했습니다.'); }
+    } catch (e: any) { toast('보낸 글을 처리하지 못했습니다. ' + (e?.message || '')); }
   }
   /** 서버 큐와 화면을 맞춘다 — 몰랐던 행(다른 탭·홈 첫 지시)은 턴으로 올리고, 아는 행은 상태 줄만 갱신. */
   async function syncOutbox(): Promise<void> {
@@ -3621,7 +3621,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       return true;
     } catch (e: any) {
       if (waitForPlace(e)) { if (btn) { btn.disabled = false; btn.textContent = orig; } return false; }
-      toast(e?.message || '이어받기 세션을 만들지 못했습니다.');
+      toast('이어서 대화할 세션을 만들지 못했습니다. ' + (e?.message || ''));
       //  #6089 — 그 대화가 있던 컴퓨터에서 못 열었고(꺼짐 · 열려 있음 · 파일 없음 …) 같은 프로젝트에 새 세션을 둘 자리가 있으면,
       //   [대화 없이 새 세션 열기]를 옆에 둔다. 종전엔 서버가 이걸 묻지 않고 만들었다 — 이제 사람이 고른다.
       if (btn && !hint?.newSession && e?.body?.canNewSession === true) offerNewSession(btn);
@@ -3772,19 +3772,19 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     } catch (e: any) {
       const why = e?.message || '잠시 뒤 다시 해 주세요.';
       if (pick && placePick === pick) { placePick = null; movingTurned(true); }
-      if (waking) sayPlace(failLine(why)); else { paintPlace(); toast(why, true); }
+      if (waking) sayPlace(failLine(why)); else { paintPlace(); toast('컴퓨터를 바꾸지 못했습니다. ' + why, true); }
     }
     await askPlace();
   }
   /** 양쪽에서 고친 파일은 받는 쪽의 것을 두고, 이 대화의 것은 새 폴더에 담아 바꾼다. 합치는 일은 옮긴 뒤 AI에게 알려 준다. */
   async function besidePlace(): Promise<void> {
     try { await api(placeUrl(), { method: 'POST', body: JSON.stringify({ beside: true }) }); placeUntil = Date.now() + PLACE_SOON_MS; }
-    catch (e: any) { toast(e?.message || '컴퓨터를 바꾸지 못했습니다.', true); }
+    catch (e: any) { toast('컴퓨터를 바꾸지 못했습니다. ' + (e?.message || ''), true); }
     await askPlace();
   }
   async function cancelPlace(): Promise<void> {
     try { await api(placeUrl(), { method: 'DELETE' }); }
-    catch (e: any) { toast(e?.message || '취소하지 못했습니다.', true); }
+    catch (e: any) { toast('컴퓨터 바꾸기를 취소하지 못했습니다. ' + (e?.message || ''), true); }
     await askPlace();
   }
   /**

@@ -562,8 +562,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
     const sent0 = await delOnce(m11, { deleted: 0, app_ready: false });
     const said0 = !!(await until(() => /지울 앱 등록이 없었습니다/.test(document.body.innerText)));
     const sentEnv = await delOnce(m11, { deleted: 1, app_ready: true });
-    //  ⚠ 이 줄은 템플릿 문자열 안이라 정규식의 \( 가 ( 로 풀린다 — 괄호가 든 글은 includes 로 본다.
-    const saidEnv = !!(await until(() => document.body.innerText.includes('서버 설정(환경 변수)의 앱으로 계속 연결합니다')));
+    const saidEnv = !!(await until(() => document.body.innerText.includes('앞으로는 서버 설정에 있는 앱으로 연결합니다')));
     R.g11_toasts = sent0 && said0 && sentEnv && saidEnv;
     R.g11_parts = [sent0, said0, sentEnv, saidEnv];
     window.__unregResult = null;

@@ -111,7 +111,7 @@ function render(data: any, reload: () => void, goDeep: HTMLElement, tab: string,
   async function move(s: Sec, to: Sec): Promise<void> {
     const order = secs.map((x) => (x === s ? to.name : x === to ? s.name : x.name));
     try { await api('/api/ui/org/sections/order', { method: 'POST', body: JSON.stringify({ order }) }); reload(); }
-    catch (e: any) { toast((e && e.message) || '순서를 바꾸지 못했습니다.', true); }
+    catch (e: any) { toast('순서를 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
   }
 
   // ── 실행되는 동안 ──

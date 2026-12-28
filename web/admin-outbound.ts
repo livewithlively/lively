@@ -31,8 +31,8 @@ async function feedTargetsEditor(detail, data) {
   const drainAll = el('button', { class: 'btn btn-ghost btn-sm', text: '지금 전체 발행' });
   drainAll.addEventListener('click', async () => {
     drainAll.disabled = true;
-    try { await api('/api/ui/feed-targets/drain', { method: 'POST', body: '{}' }); toast('발행 시작 — 잠시 후 노션 피드에 반영됩니다(멱등 · 변경분만).'); }
-    catch (e) { toast(e.message, true); }
+    try { await api('/api/ui/feed-targets/drain', { method: 'POST', body: '{}' }); toast('노션으로 내보내기를 시작했습니다. 바뀐 지식만 보냅니다.'); }
+    catch (e) { toast('노션으로 내보내기를 시작하지 못했습니다. ' + e.message, true); }
     drainAll.disabled = false;
   });
   //  #2556 — 이 칸이 노션 앱 상세에도 뜨면서 관리자 말(투영·정본·authored·인바운드)이 그대로 사용자 앞에 왔다.
@@ -64,8 +64,8 @@ function feedTargetCard(t, categories, rerender) {
   const allChk = el('input', { type: 'checkbox' });
   allChk.checked = !!t.all_categories;
   allChk.addEventListener('change', async () => {
-    try { await api('/api/ui/feed-targets/' + t.id, { method: 'POST', body: JSON.stringify({ all_categories: allChk.checked }) }); toast('저장됨'); rerender(); }
-    catch (e) { toast(e.message, true); allChk.checked = !allChk.checked; }
+    try { await api('/api/ui/feed-targets/' + t.id, { method: 'POST', body: JSON.stringify({ all_categories: allChk.checked }) }); toast('저장했습니다.'); rerender(); }
+    catch (e) { toast('저장하지 못했습니다. ' + e.message, true); allChk.checked = !allChk.checked; }
   });
   card.append(el('label', { class: 'field-label', style: 'display:block;margin-top:10px' }, allChk, el('span', { text: ' 모든 카테고리 발행(매핑 무시 · 새 카테고리 자동 포함)' })));
 
@@ -83,8 +83,8 @@ function feedTargetCard(t, categories, rerender) {
     saveMap.addEventListener('click', async () => {
       const ids = boxes.filter((b) => b.checked).map((b) => Number(b.value));
       saveMap.disabled = true;
-      try { await api('/api/ui/feed-targets/' + t.id + '/categories', { method: 'POST', body: JSON.stringify({ category_ids: ids }) }); toast('매핑 저장됨 — 다음 발행부터 반영'); rerender(); }
-      catch (e) { toast(e.message, true); saveMap.disabled = false; }
+      try { await api('/api/ui/feed-targets/' + t.id + '/categories', { method: 'POST', body: JSON.stringify({ category_ids: ids }) }); toast('내보낼 카테고리를 저장했습니다. 다음에 내보낼 때부터 적용됩니다.'); rerender(); }
+      catch (e) { toast('내보낼 카테고리를 저장하지 못했습니다. ' + e.message, true); saveMap.disabled = false; }
     });
     card.append(el('div', { class: 'field-label', text: '발행할 카테고리' }), grid, saveMap);
   }
@@ -92,8 +92,8 @@ function feedTargetCard(t, categories, rerender) {
   const del = el('button', { class: 'btn-text', text: '삭제' });
   del.addEventListener('click', async () => {
     if (!confirm('이 피드 등록을 삭제할까요? (노션 DB와 이미 발행된 카드는 남습니다)')) return;
-    try { await api('/api/ui/feed-targets/' + t.id + '/delete', { method: 'POST', body: '{}' }); toast('삭제됨'); rerender(); }
-    catch (e) { toast(e.message, true); }
+    try { await api('/api/ui/feed-targets/' + t.id + '/delete', { method: 'POST', body: '{}' }); toast('피드를 삭제했습니다.'); rerender(); }
+    catch (e) { toast('피드를 삭제하지 못했습니다. ' + e.message, true); }
   });
   card.append(el('div', { style: 'margin-top:10px' }, del));
   return card;
@@ -115,9 +115,9 @@ function newFeedForm(rerender) {
     create.disabled = true;
     try {
       const r = await api('/api/ui/feed-targets', { method: 'POST', body: JSON.stringify(payload) });
-      toast('피드 생성됨' + (r && r.exclude_registered ? ' · 인바운드 제외 등록됨' : ' · ⚠ 인바운드 제외 수동 등록 필요'));
+      toast('피드를 만들었습니다.' + (r && r.exclude_registered ? ' 이 피드는 수집하지 않도록 설정했습니다.' : ' 이 피드를 다시 수집하지 않도록 노션 수집 설정에서 직접 제외해 주세요.'));
       rerender();
-    } catch (e) { toast(e.message, true); create.disabled = false; }
+    } catch (e) { toast('피드를 만들지 못했습니다. ' + e.message, true); create.disabled = false; }
   });
   wrap.append(el('div', { class: 'field-label', text: '＋ 새 피드 만들기' }),
     el('div', { class: 'field' }, el('label', { class: 'field-label', text: '제목' }), titleIn),
@@ -160,8 +160,8 @@ async function projectOutboundEditor(detail, data) {
     toggle.disabled = true;
     try {
       await api('/api/ui/cron', { method: 'POST', body: JSON.stringify({ id: 'push-clickup', action: 'connector_push', interval_sec: (pushClickup && pushClickup.interval_sec) || 120, params: { system: 'clickup' }, enabled: !enabled }) });
-      toast(!enabled ? 'ClickUp push 켜짐 — 로컬 편집이 미러에 반영됩니다' : 'ClickUp push 꺼짐'); rerender();
-    } catch (e) { toast(e.message, true); toggle.disabled = false; }
+      toast(!enabled ? 'ClickUp으로 보내기를 켰습니다. 라이블리에서 고친 내용이 ClickUp에도 반영됩니다.' : 'ClickUp으로 보내기를 껐습니다.'); rerender();
+    } catch (e) { toast('ClickUp으로 보내기 설정을 바꾸지 못했습니다. ' + e.message, true); toggle.disabled = false; }
   });
   table.append(el('tr', {},
     el('td', {}, el('span', { class: 'mini-title', text: 'ClickUp' })),

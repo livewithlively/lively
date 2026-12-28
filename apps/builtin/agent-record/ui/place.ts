@@ -20,7 +20,7 @@ export function runPlace(ref: string): HTMLElement {
     if (v?.move) look = setTimeout(() => { if (slot.isConnected) void ask(); }, LOOK_MS);
   };
   const tell = async (body: Record<string, unknown>): Promise<void> => {
-    try { await api(url, { method: 'POST', body: JSON.stringify(body) }); } catch (e) { toast((e as Error)?.message || '컴퓨터를 바꾸지 못했어요.', true); }
+    try { await api(url, { method: 'POST', body: JSON.stringify(body) }); } catch (e) { toast('컴퓨터를 바꾸지 못했어요. ' + ((e as Error)?.message || ''), true); }
     await ask();
   };
   const change = async (b: HTMLElement): Promise<void> => {

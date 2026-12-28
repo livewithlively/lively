@@ -344,7 +344,7 @@ function archivedProjects(tblWrap: HTMLElement, barEl: HTMLElement, countEl: HTM
       catch (e: any) { failed++; why = e?.message || String(e); }
     }
     if (!done) { toast('보관을 해제하지 못했어요. ' + (why || '처리된 프로젝트가 없어요'), true); return; }
-    toast((list.length === 1 ? `「${list[0].name}」 보관을 해제했어요. 사이드바에 다시 보여요.` : `프로젝트 ${done}개의 보관을 해제했어요.`) + (failed ? ` (${failed}개 실패: ${why})` : ''), failed > 0);
+    toast((list.length === 1 ? `「${list[0].name}」 보관을 해제했어요. 사이드바에 다시 보여요.` : `프로젝트 ${done}개의 보관을 해제했어요.`) + (failed ? ` ${failed}개는 해제하지 못했어요. ${why}` : ''), failed > 0);
     ui.sel.clear(); changed();
   });
   // 휴지통으로 — 어느 화면이든 같은 길(session-actions.trashProjectsFlow, #3778).

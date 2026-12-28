@@ -8,9 +8,9 @@ import { arrived, jobOfAttempt, leaving, mayRun, nodeOf, runAttempt, runSeat, ty
 import { carriedPoint, restoreTalk } from "./run-saves.js";
 import type { Runtime } from "./runtime.js";
 import type { TransferBackend } from "./transfer-control.js";
-import { leftRepos } from "./transfer-files.js";
+import { filesByDigest } from "./transfer-files.js";
 import { NO_TALK } from "./transfer-checkpoint.js";
-import { foldedText, movedRunText, recoveredText } from "./transfer-texts.js";
+import { foldedText, leftOf, movedRunText, recoveredText } from "./transfer-texts.js";
 import { lastTransfer, moveNote, noteMove, replayedEffects } from "./turn-transfer-store.js";
 import type { Attempt, Candidate, Location, MoveRequest } from "./turn-transfer.js";
 
@@ -93,7 +93,7 @@ export function runDriver(d:RunDeps):TransferBackend {
       await restoreTalk(from.job,p);
       const [a,b]=await Promise.all([d.name(m.from.place),d.name(m.to.place)]), result=(await one(itemsPool,"SELECT result FROM org_agent_job WHERE id=$1",[from.job]))?.result as {answers?:unknown;text?:unknown}|null;
       const answers=!p.seal?.last ? [] : Array.isArray(result?.answers) ? result.answers.map(String) : typeof result?.text==="string" && result.text ? [result.text] : [];
-      const left=await leftRepos(m.from.run,p.files);
+      const left=leftOf((await filesByDigest(m.from.run,p.files))?.manifest?.skipped ?? []);
       const say=m.lost ? recoveredText({from:a,to:b,at:(await lastConfirmed(m.from))?.at ?? m.lost.at,replay:0,effects:await replayedEffects(m.id),left}) : movedRunText(m,{from:a,to:b,left});
       const place:Placement={node:nodeOf(m.to.place),attempt:m.to.attempt,say};
       await d.carry(s.id,{from:from.segment,outcome:{status:"moved",touched:p.transcript!==NO_TALK,...(answers.length ? {answers} : {})},read:p.seal?.read ?? [],at:place,

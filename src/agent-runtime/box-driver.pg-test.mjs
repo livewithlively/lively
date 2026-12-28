@@ -86,7 +86,7 @@ class Computer {
         if (a.action==="push") {
           const files=[];
           for (const [path,text] of [...this.disk].sort()) { const b=Buffer.from(text); await putBlob(sha256(b),b); files.push({path,size:b.length,sha256:sha256(b),exec:false}); }
-          await saveManifest(t,{v:1,digest:this.digest(),files,dirs:[],repos:[],skipped:(this.broken??[]).map(path=>({path,reason:"broken-repo"}))});
+          await saveManifest(t,{v:1,digest:this.digest(),files,dirs:[],repos:[],skipped:this.skipped ?? []});
           return {state:"done",result:{ok:true,digest:this.digest()}};
         }
         // 컨테이너로 띄우는 컴퓨터는 앞 시도의 컨테이너가 있는 동안 새 시도의 것을 열지 않는다(lvly-cloud sessiontenure assertAlone).
@@ -123,7 +123,7 @@ async function world(o={}) {
   const driver=boxDriver({
     now:Date.now, get talkMax() { return o.talkMax; }, seat:p=>seatCall(at(p).call), online:p=>at(p).online, wake:async p=>{ const c=at(p); if (!c.asleep) return c.online; c.woken=(c.woken??0)+1; if (c.asleep!=="stuck") c.online=true; return c.online; }, sleep:async()=>{},
     row:async sid=>{ const r=await one(itemsPool,`SELECT id,owner,harness,node_id,COALESCE(claude_session_id,(SELECT conv_uuid FROM org_node_session_map WHERE box_id=org_session_state.id)) AS conversation,transcript_path,project_id,root_key,subpath,dir,kind,incognito,read_only,
-      exited_at IS NOT NULL AS exited,superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1`,[sid]); return r?{...r,project_id:r.project_id===null?null:Number(r.project_id),folder:r.subpath||null}:null; },
+      exited_at IS NOT NULL AS exited,superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1`,[sid]); return r?{...r,was:o.was,project_id:r.project_id===null?null:Number(r.project_id),folder:r.subpath||null}:null; },
     keeps:async()=>keep.on,
     candidates:async a=>all.map(c=>({workspace:a.workspace,place:c.place,os:"linux",tools:[],harnesses:["claude"],online:c.online || !!c.asleep,isolated:c===central || c.isolated===true,availableCpus:8,availableMb:8192,...(blocked[c.name]?{blocked:blocked[c.name]}:{})})),
     allowed:async(a,b)=>!deny.has(at(b.place).name),
@@ -178,6 +178,13 @@ const moves=async w=>Number((await one(itemsPool,"SELECT count(*) AS n FROM org_
 const beside=async(w,o={})=>world({...o,with:w,folder:(await one(itemsPool,"SELECT subpath FROM org_session_state WHERE id=$1",[w.id])).subpath});
 
 const cases={
+  "다시 열기 전의 번호로 만든 저장소도 담게 하고, 두고 온 저장소는 도착한 뒤에 알린다":async()=>{
+    const w=await world({at:"mac",was:["box-앞"]}), asked=[]; w.mac.skipped=[{path:".lively",reason:"local-state"},{path:"lively",reason:"other-session"}];
+    w.mac.fail.files=a=>{ asked.push(a.was); };
+    await w.go(w.central,{chosen:undefined}); await w.until(async()=>await w.stage()==="running" && (await w.inbox()).length>0,"중앙에서 재개");
+    assert.deepEqual(asked,[["box-앞","claude-"+w.conv]]);
+    assert.match((await w.inbox())[0][1],/함께 왔습니다\. 이 폴더를 함께 쓰는 다른 세션의 저장소는 가져오지 않았습니다\(lively\)\. 셸은/);
+  },
   "쉬는 세션을 고르면 곧바로 옮기고, 세 자리를 돌아 중앙으로 와도 같은 대화와 파일이다":async()=>{
     const w=await world();
     assert.equal((await w.go(w.mac)).status,"reserved");
@@ -494,13 +501,14 @@ const cases={
     }
   },
   "git 정보가 망가져 두고 온 저장소가 있으면 옮긴 자리의 AI에게 알린다. 없으면 말을 걸지 않는다 (#6895)":async()=>{
+    const gone=path=>({path,reason:"broken-repo"});
     for (const broken of [["app/api"],[]]) {
-      const w=await world(); w.central.broken=broken; await w.go(w.mac); await w.until(async()=>(await lastTransfer(w.id))?.stage==="running" && (await moveNote((await lastTransfer(w.id)).id)).told,"도착"); const said=await w.inbox();
-      if (broken.length) assert.match(said[0][1],/^\[라이블리\] 실행하는 컴퓨터를 옮겼습니다\(central → mac\)[^]*다음 저장소는 git 정보가 망가져 옮기지 못했습니다\. central에 그대로 있고[^]*\n- app\/api$/); else assert.deepEqual(said,[]);
+      const w=await world(); w.central.skipped=broken.map(gone); await w.go(w.mac); await w.until(async()=>(await lastTransfer(w.id))?.stage==="running" && (await moveNote((await lastTransfer(w.id)).id)).told,"도착"); const said=await w.inbox();
+      if (broken.length) assert.match(said[0][1],/^\[라이블리\] 실행하는 컴퓨터를 옮겼습니다\(central → mac\)[^]*git 정보가 망가져 옮기지 못한 저장소가 있습니다\(app\/api\)\. central에 그대로 있고/); else assert.deepEqual(said,[]);
     }
     // 끊긴 컴퓨터에서 쉬던 세션을 이어받을 때도 같다.
-    const w=await world({at:"mac"}); knows(w); w.mac.broken=["app/api"]; await grantLease(itemsPool,await w.driver.resolve(w.id)); assert.equal(await w.driver.confirm(w.id),"confirmed"); w.mac.online=false; await w.lease(-60_000);
-    await w.go(w.pc); await w.until(async()=>(await w.inbox()).length,"알림"); assert.match((await w.inbox())[0][1],/^\[라이블리\] mac의 연결이 끊겨 pc에서 이어갑니다\.[^]*mac에 그대로 있고[^]*\n- app\/api/);
+    const w=await world({at:"mac"}); knows(w); w.mac.skipped=[gone("app/api")]; await grantLease(itemsPool,await w.driver.resolve(w.id)); assert.equal(await w.driver.confirm(w.id),"confirmed"); w.mac.online=false; await w.lease(-60_000);
+    await w.go(w.pc); await w.until(async()=>(await w.inbox()).length,"알림"); assert.match((await w.inbox())[0][1],/^\[라이블리\] mac의 연결이 끊겨 pc에서 이어갑니다\.[^]*저장소가 있습니다\(app\/api\)\. mac에 그대로 있고/);
   },
   "원본의 입력을 막은 다음 온 말은 원본에 치지 않고, 치는 중인 말이 있으면 떠나지 않는다":async()=>{
     const w=await world(); let open; const gate=new Promise(r=>{ open=r; }); w.mac.fail.files=async()=>{ await gate; };

@@ -66,7 +66,7 @@ async function offer(): Promise<void> {
     //  NotAllowedError = 누른 지 오래됐다 · InvalidStateError = 앞의 공유 창이 아직 떠 있다 → 단추로 남긴다.
     //  AbortError = 사람이 공유 창을 닫았다 → 카드에서 열었으면 카드는 그대로 둔다(버리는 단추는 [닫기]다).
     if (e?.name === 'NotAllowedError' || e?.name === 'InvalidStateError' || (e?.name === 'AbortError' && card)) { draw(true); return; }
-    if (e?.name !== 'AbortError') toast('파일을 저장하지 못했어요. ' + (e?.message || e), true);
+    if (e?.name !== 'AbortError') toast('파일을 저장하지 못했습니다. ' + (e?.message || e), true);
   }
   ready = ready.filter((f) => !files.includes(f));
   draw(!!card);
@@ -100,16 +100,16 @@ function hand(name: string, blob: Blob): void {
 }
 
 async function grab(href: string, name: string): Promise<void> {
-  const wait = /^https?:/.test(href) ? toast('파일을 받고 있어요.', { loading: true }) : null;
+  const wait = /^https?:/.test(href) ? toast('파일을 받고 있습니다.', { loading: true }) : null;
   coming++;
   try {
     const res = await fetch(href);
-    if (!res.ok) throw new Error(`서버가 ${res.status}로 답했어요.`);
+    if (!res.ok) throw new Error(`서버가 오류 번호 ${res.status}로 답했습니다.`);
     const blob = await res.blob();
     wait?.dismiss();
     hand(name || nameOf(res, href), blob);
   } catch (e: any) {
-    const said = '파일을 받지 못했어요. ' + (e?.message || e);
+    const said = '파일을 받지 못했습니다. ' + (e?.message || e);
     if (wait) wait.fail(said); else toast(said, true);
   } finally { coming--; }
 }

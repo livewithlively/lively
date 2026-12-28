@@ -345,7 +345,7 @@ export const HUB_COPY = {
   //  파일 칸
   sFiles: '파일', filesPd: '내 파일과 폴더를 AI가 읽게 합니다.',
   filesDrop: touchText('올릴 파일을 고르세요', '파일을 여기로 끌어다 놓으세요'),
-  filesPick: '파일 고르기', dirPick: '폴더째 올리기', filesNone: '올릴 파일을 찾지 못했습니다.',
+  filesPick: '파일 고르기', dirPick: '폴더째 올리기', filesNone: '올릴 파일을 찾지 못했어요.',
   filesMore: touchText('파일을 더 올리려면', '파일을 더 끌어다 놓거나'), filesUp: '올리는 중', filesN: '개', filesSee: '올린 파일 보기',
   fWait: '대기', fOk: '올렸어요', fFail: '못 올렸어요',
   //  자동으로 가져올 폴더(데스크톱 앱만) — 2026-12-10 원준 «내 컴퓨터의 특정 경로를 정해놓고 지속적으로 가져온다는 느낌 · 사용자는 일반인».
@@ -494,14 +494,14 @@ export const HUB_COPY = {
   nowDirectBack: ' 연결 확인 중', nowDirectBackS: '허용했는지 확인하고 있어요.',
   nowDirectErr: ' 연결을 열지 못했어요', directSkipHint: '[건너뛰기]로 다음 앱으로 넘어갈 수 있어요.',
   directRetry: '다시 열기', needAiRest: 'AI 없이 되는 앱부터 연결할게요. 나머지는 AI 계정을 연결하면 이어서 해요.',
-  qNextUp: '다음', connected: ' 연결됨',
+  qNextUp: '다음', connected: ' 연결을 마쳤어요.',
   //  연결된 앱의 서랍
   dOk: '연결됨', dGot: '가져옴', dWhere: '모으는 곳', dWay: '가져오는 길', dLast: '마지막으로 가져온 때', dNone: '아직 가져온 것이 없어요',
   dScope: '범위를 바꾸려면 말로 하세요.', dScopeGo: 'AI에게 바꿔 달라고 하기', dScopeEx: '예: 비공개 채널도 모아 줘',
   pageBack: '가져오기', aiPageT: 'AI 계정', aiPageD: '로그인은 자리마다 따로예요. 내 컴퓨터에서 연 세션은 그 컴퓨터의 로그인을, 중앙 컴퓨터에서 연 세션은 중앙 컴퓨터의 로그인을 씁니다.',
   dAdv: '수집 · 지식 설정 (고급)', dRe: '다시 로그인', dOff: '연결 끊기', dMore: '연결 방법 자세히', dBack: '‹ 요약으로',
   qbar: '가져오는 중', qNext: '다음',
-  needAi: 'AI 계정을 먼저 연결해 주세요. 앱 가져오기는 AI가 합니다.',
+  needAi: 'AI 계정을 먼저 연결해 주세요. 앱 가져오기는 AI가 해요.',
   openFail: '가져오기를 시작하지 못했어요',
   aiNone: '이 서버에는 아직 연결할 수 있는 AI가 없어요. 컴퓨터에 설치해 쓰시는 AI 프로그램(Cursor·Claude Code 등)으로 하시면 됩니다.',
   //  처음 설정 띠
@@ -3506,7 +3506,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       booting = false;
       if (helperSeat(it) && curItem() === it) { approveDirectly(it); return; }
       if (teamHold(it, was, `${HUB_COPY.openFail}. ${(e && e.message) || '알 수 없는 오류'}`, TEAM_UI_COPY.tlFail)) return;
-      toast(`${HUB_COPY.openFail}. ${(e && e.message) || '알 수 없는 오류'}`, true);
+      toast(`${HUB_COPY.openFail}. ${(e && e.message) || ''}`, true);
       if (first) { resetPlan(); sheet = null; paint(); } else RUN.sent = was;
     } finally {
       sending = false; booting = false;
@@ -3977,7 +3977,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       RUN.restErr = ''; quietAt = 0;
       openSheet();
     } catch (e: any) {
-      if (!gone) toast(`${HUB_COPY.openFail}. ${(e && e.message) || '알 수 없는 오류'}`, true);
+      if (!gone) toast(`${HUB_COPY.openFail}. ${(e && e.message) || ''}`, true);
     } finally {
       starting.delete(key); helpBtn.disabled = false;
       trackQuiet();   // 맡긴 때부터 조용함을 잰다(다음 살핌을 기다리지 않는다)
@@ -4150,7 +4150,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       ownAi.hidden = false;
       try { ownAi.scrollIntoView({ block: 'nearest' }); } catch (_) { /* 비치명 */ }
     } catch (e: any) {
-      if (!gone) toast(`${HUB_COPY.openFail}. ${(e && e.message) || '알 수 없는 오류'}`, true);
+      if (!gone) toast(`${HUB_COPY.openFail}. ${(e && e.message) || ''}`, true);
     } finally { helpBtn.disabled = false; }
   };
   helpBtn.onclick = () => { askFind(); };
@@ -4343,7 +4343,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       opts.onDone?.();
       location.hash = '#/';
     } catch (e: any) {
-      toast(`마무리하다 막혔어요. ${(e && e.message) || '알 수 없는 오류'} — 잠시 뒤 다시 눌러 주세요.`, true);
+      toast(`연결을 마무리하지 못했어요. ${(e && e.message) || ''} 잠시 뒤 다시 눌러 주세요.`, true);
     } finally {
       busy = false; wBtn.disabled = false;
       if (!gone) paintWelcome();

@@ -268,7 +268,7 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
   eq(V.chatgptScanErrorText("no-such-code"), "확인하지 못했습니다.", "X5 모르는 사유는 뭉뚱그린다");
   eq(V.chatgptSkipText("switch-off"), "이 워크스페이스는 아직 ChatGPT 연결 방법을 쓰지 않습니다.", "X5 건너뜀 — 스위치 꺼짐");
   ok(/누구의 것인지/.test(V.chatgptSkipText("shared-home")), "X5 건너뜀 — 여럿이 쓰는 자리");
-  ok(!/관리자 설정/.test(V.chatgptSkipText("policy-unknown")) && /관리자 설정/.test(V.chatgptSkipText("policy-off")), "X5 설정을 못 읽은 것을 «관리자가 껐다» 고 말하지 않는다");
+  ok(!/관리자가 정한 설정/.test(V.chatgptSkipText("policy-unknown")) && /관리자가 정한 설정/.test(V.chatgptSkipText("policy-off")), "X5 설정을 못 읽은 것을 «관리자가 껐다» 고 말하지 않는다");
   eq([V.chatgptSkipText(null), V.chatgptSkipText(""), V.chatgptSkipText("busy")], [null, null, null], "X5 건너뛰지 않았으면 말이 없다");
 
   // X6

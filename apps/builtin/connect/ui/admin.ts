@@ -84,9 +84,9 @@ async function openForOrg(preset: any, clientId: string, clientSecret: string): 
   // 발행 = 상류 tools/list 캡처. 여기서 막히는 건 대개 콘솔 설정이 덜 된 경우라, 실패해도 등록 자체는 살려 둔다.
   try {
     const r: any = await api('/api/ui/org/mcp-server/refresh', { method: 'POST', body: JSON.stringify({ name: preset.name }) });
-    toast(`조직의 모든 구성원이 쓸 수 있게 했습니다. 도구 ${r && r.tool_count != null ? r.tool_count : '?'}개를 발행했습니다. 이제 [계정으로 연결]을 누르세요`);
+    toast(`조직의 모든 구성원이 쓸 수 있게 했습니다.${r && r.tool_count != null ? ` AI 도구 ${r.tool_count}개를 추가했습니다.` : ''} 이제 [계정으로 연결]을 누르세요.`);
   } catch (e: any) {
-    toast('조직의 모든 구성원이 쓸 수 있게 했지만 도구를 발행하지 못했습니다. ' + ((e && e.message) || e) + ' (아래 절차대로 설정했는지 확인하세요)', true);
+    toast('조직의 모든 구성원이 쓸 수 있게 했지만 AI 도구를 추가하지 못했습니다. ' + ((e && e.message) || e) + ' 아래 절차대로 설정했는지 확인하세요.', true);
   }
 }
 
@@ -141,7 +141,7 @@ export function orgAdminSection(svc: any, org: OrgMcp | null, reload: () => void
         onclick: async (e: any) => {
           const b = e.currentTarget as HTMLButtonElement; b.disabled = true;
           try { const r: any = await api('/api/ui/org/mcp-server/refresh', { method: 'POST', body: JSON.stringify({ name: server.name }) }); toast(`도구 ${r && r.tool_count != null ? r.tool_count : '?'}개를 불러왔습니다`); reload(); }
-          catch (err: any) { toast((err && err.message) || '받지 못했습니다', true); b.disabled = false; }
+          catch (err: any) { toast('도구 목록을 불러오지 못했습니다. ' + ((err && err.message) || ''), true); b.disabled = false; }
         },
       }),
       el('button', {
@@ -153,7 +153,7 @@ export function orgAdminSection(svc: any, org: OrgMcp | null, reload: () => void
             note: '이미 연결한 구성원의 로그인도 쓸 수 없게 됩니다. 다시 켜면 각자 다시 연결해야 합니다.',
           })) return;
           try { await api('/api/ui/org/mcp-server/remove', { method: 'POST', body: JSON.stringify({ name: server.name }) }); toast('조직에서 쓸 수 없게 했습니다'); reload(); }
-          catch (e: any) { toast((e && e.message) || '닫지 못했습니다', true); }
+          catch (e: any) { toast('조직 공유를 끄지 못했습니다. ' + ((e && e.message) || ''), true); }
         },
       }));
     return el('section', { class: 'cn-sec cn-adm' }, head,
@@ -180,7 +180,7 @@ export function orgAdminSection(svc: any, org: OrgMcp | null, reload: () => void
     if (!dcr && !idIn.value.trim()) { toast('이 앱은 콘솔에서 만든 client_id가 필요합니다', true); idIn.focus(); return; }
     openBtn.disabled = true;
     try { await openForOrg(preset, dcr ? '' : idIn.value, dcr ? '' : secIn.value); reload(); }
-    catch (e: any) { toast((e && e.message) || '열지 못했습니다', true); openBtn.disabled = false; }
+    catch (e: any) { toast('조직에 공유하지 못했습니다. ' + ((e && e.message) || ''), true); openBtn.disabled = false; }
   });
 
   return el('section', { class: 'cn-sec cn-adm' }, head,

@@ -210,7 +210,7 @@ function openFolderGrid(id, startPath, base, shareBase?) {
       const nm = nameIn.value.trim(); if (!nm) { nameIn.focus(); return; }
       saveBtn.disabled = true;
       try { await api(B + id + '/folder?path=' + encodeURIComponent((st.path ? st.path + '/' : '') + nm), { method: 'POST' }); b2.remove(); toast('폴더를 만들었습니다'); load(); }
-      catch (e) { toast('실패했습니다. ' + e.message, true); saveBtn.disabled = false; }
+      catch (e) { toast('폴더를 만들지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
     };
     saveBtn.onclick = go; nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   }

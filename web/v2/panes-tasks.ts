@@ -396,7 +396,7 @@ export function tasksPart(ctx: PartCtx): Part {
       size.textContent = '';
       const settle = (): void => { chip.textContent = ''; chip.classList.remove('warn'); count(); replaceKids(acts, ...baseActs()); };
       replaceKids(acts,
-        linkBtn('내 글 복사', () => void copyText(lost).then((ok) => { if (ok) toast('그때 쓰던 글을 복사했습니다. 필요한 곳에 붙여 넣으세요.'); }), '그때 쓰던 본문 전체를 복사합니다(지금 본문은 그대로 둡니다)'),
+        linkBtn('내 글 복사', () => void copyText(lost).then((ok) => { if (ok) toast('쓰던 글을 복사했습니다. 필요한 곳에 붙여넣으세요.'); }), '그때 쓰던 본문 전체를 복사합니다(지금 본문은 그대로 둡니다)'),
         linkBtn('버리기', () => { clearUnsaved(ctx.id, 'body'); settle(); }));
     } else if (lost !== null) clearUnsaved(ctx.id, 'body');
     ta.focus();
@@ -512,7 +512,7 @@ export function tasksPart(ctx: PartCtx): Part {
   function putPrompt(t: any): void {
     const text = taskPromptText(t);
     if (putIntoSession(myIds(), text)) { toast('입력칸에 추가했습니다. 읽어 보고 보내세요.'); return; }
-    void copyText(text).then((ok) => toast(ok ? '세션 입력칸을 찾지 못해 복사했습니다. 붙여 넣으세요.' : '추가하지 못했습니다.', !ok));
+    void copyText(text).then((ok) => toast(ok ? '세션 입력칸을 찾지 못해 복사했습니다. 입력칸에 붙여넣으세요.' : '추가하지 못했습니다.', !ok));
   }
   /** [이 세션에 추가] — 이 세션의 다음 번호로 붙이고, 이름·본문을 입력칸에 넣는다. */
   async function takeIntoThis(t: any): Promise<void> {

@@ -234,7 +234,7 @@ function tsessRow(s, ctx) {
       if (r && r.already) { doOpen(); toast('세션이 이미 살아있어 그대로 엽니다'); reRender(); return; }
       const ns = r && r.session;
       if (ns && ns.id) window.open(termUrl(ns.id, ns.label || s.label, ns.node && ns.node.id), '_blank');
-      toast('열었습니다. 새 터미널에서 대화를 이어서 합니다(정확한 대화를 못 찾으면 목록에서 고르세요).'); reRender();
+      toast('새 터미널에서 열었습니다. 이전 대화를 찾지 못하면 목록이 나옵니다. 거기서 이어서 할 대화를 고르세요.'); reRender();
     } catch (e: any) {
       btn.disabled = false; btn.textContent = keep;
       //  #3870 — 서버가 «모름이라 멈췄다(force 로 풀린다)» 고 하면 그 선택지를 여기서 준다(종전엔 «화면의
@@ -255,7 +255,7 @@ function tsessRow(s, ctx) {
       : await tsessConfirmEnd('‘' + nm + '’ 세션을 종료할까요?', [], [s]);
     if (!ok) return;
     try { const how = await retireSession(s); toast(how === 'trashed' ? '휴지통으로 보냈습니다. 휴지통에서 되돌릴 수 있습니다' : await endedToast(1, [s])); reRender(); }
-    catch (e) { toast('실패했습니다. ' + e.message, true); }
+    catch (e) { toast('세션을 종료하지 못했습니다. ' + e.message, true); }
   };
 
   // ── 제목 셀: [체크] 상태점 · 이름 · 지금 하는 일 · 사실 칩 · (hover) 액션 ──

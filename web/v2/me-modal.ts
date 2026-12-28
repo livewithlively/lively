@@ -265,7 +265,7 @@ function profilePane(data: any, onSaved: () => void, edits: Draft<any>[]): HTMLE
   file.addEventListener('change', async () => {
     const f = file.files?.[0];
     if (!f) return;
-    try { d.set({ img: await fileToAvatarDataUrl(f) }); draw(); } catch (e: any) { toast((e && e.message) || '이미지를 처리하지 못했습니다.', true); }
+    try { d.set({ img: await fileToAvatarDataUrl(f) }); draw(); } catch (e: any) { toast('이미지를 처리하지 못했습니다. ' + ((e && e.message) || ''), true); }
     file.value = '';
   });
   const drawFace = (): void => {
@@ -423,8 +423,8 @@ function lookPane(close: () => void): HTMLElement {
       const ids = v2OpenSessionIds();
       if (!ids.length) return;
       const r = await pushThemeToOpenTabs(ids);
-      toast([r.applied ? `AI 세션 ${r.applied}개의 테마를 바꿨습니다` : '테마를 바꾼 AI 세션이 없습니다', ...r.notes].join(' · '));
-    } catch (e: any) { toast((e && e.message) || '열린 탭에 적용하지 못했습니다', true); }
+      toast([r.applied ? `AI 세션 ${r.applied}개의 테마를 바꿨습니다.` : '테마를 바꾼 AI 세션이 없습니다.', ...r.notes.map((n: string) => n.replace(/\.?$/, '.'))].join(' '));
+    } catch (e: any) { toast('열린 세션의 테마를 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }
   };
 
   //  #1898 — 셸을 바꾸면 페이지가 통째로 다시 뜨고 이 창은 사라진다. 도장을 찍어 **클래식 쪽 부팅이

@@ -157,7 +157,7 @@ async function drawLookup(slot: any, raw: string, frame: ActivateFrame): Promise
       void showShareGuideAfterApprove(slot);
     } catch (e: any) {
       approveBtn.disabled = false; denyBtn.disabled = false;
-      toast(e?.message || '승인하지 못했습니다. 다시 시도하세요.', true);
+      toast('승인하지 못했습니다. ' + (e?.message || '다시 시도하세요.'), true);
     }
   });
   denyBtn.addEventListener('click', async () => {

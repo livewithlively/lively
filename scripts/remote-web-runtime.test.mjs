@@ -644,7 +644,7 @@ async function PAGE_MAIN() {
     const toastText = document.getElementById("toasts").textContent || "";
     await settle(800, 5000);
     delete navigator.clipboard;
-    R.r17 = { ok, toast: /https 아님/.test(toastText), evals: since(t, (c) => c.op === "eval").length, errs: pageErrors.slice(errs0) };
+    R.r17 = { ok, toast: /https로 시작하지 않는/.test(toastText), evals: since(t, (c) => c.op === "eval").length, errs: pageErrors.slice(errs0) };
   } catch (e) { R.errR17 = String(e && e.stack || e); try { delete navigator.clipboard; } catch (_) { /* 이미 */ } }
 
   // ── R18 · 늦게 온 옛 «없음» 답이 방금 선 원격 화면을 되돌리지 않는다 ─────────────────

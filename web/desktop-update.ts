@@ -152,7 +152,7 @@ async function apply(): Promise<void> {
   try {
     const r = await b.apply();
     // 성공이면 이 창은 곧 사라진다(설치기가 앱을 닫고 새 버전을 띄운다) — 되돌릴 화면이 없다.
-    if (r && r.ok === false) { applying = false; paint(); toast(r.error || '업데이트를 적용하지 못했습니다.', true); }
+    if (r && r.ok === false) { applying = false; paint(); toast('업데이트를 적용하지 못했습니다. ' + (r.error || ''), true); }
   } catch (e: any) {
     applying = false; paint();
     toast('업데이트를 적용하지 못했습니다. ' + (e && e.message ? e.message : e), true);

@@ -579,7 +579,7 @@ same(R.b6, { buildStarts: 0, spawns: 0, open: false }, "B6 4-7 준비하는 사�
 same(R.b9 && [R.b9.tab, R.b9.done, R.b9.stage, R.b9.sent], [2, false, "draft", 0], "B9 4-10 기록 없이 이어 열기 · 이미 초안을 청한 세션 — 초안 기다림으로 연다(② 「완료」 로 또 청하지 않게)");
 same(R.c1, "새 앱", "C1 6-11 이름 없이 시작 · 카드 전 — 머리줄은 「새 앱」(설명 전체가 이름처럼 뜨지 않게)");
 check(R.c3 && R.c3.early === "" && /다섯 번째 버전이 나왔어요/.test(R.c3.late || ""), "C3 6-10 판 정보를 받기 전 ③ 제목은 비우고 · 받으면 그 판으로", JSON.stringify(R.c3));
-check(R.e1 && R.e1.btn && R.e1.toasts.some((t) => /^앱 화면을 열지 못했어요\(.+\)$/.test(t)) && plain(R.e1.toasts), "E1 6-15 「앱 화면으로 보기」 가 서버 오류로 못 열면 «앱 화면을 열지 못했어요(까닭)»", JSON.stringify(R.e1));
+check(R.e1 && R.e1.btn && R.e1.toasts.some((t) => /^앱 화면을 열지 못했어요\. .+$/.test(t)) && plain(R.e1.toasts), "E1 6-15 「앱 화면으로 보기」 가 서버 오류로 못 열면 «앱 화면을 열지 못했어요. 까닭»", JSON.stringify(R.e1));
 same(R.q1, { appId: "", stage: "plan" }, "Q1 B1 사람 코멘트 속 app_pull · (id 12) · AI 의 app_pull 읽기는 이 만들기의 앱이 아니다");
 same(R.q2, { appId: "" }, "Q2 B1 기록이 가리킨 앱이 남의 앱이면 잇지 않는다");
 check(R.q3 && R.q3.saved === false && !/쓰지 않았어요/.test(R.q3.now || "") && /쓰는 중/.test(R.q3.now || "") && R.q3.prev, "Q3 B2 되지은 표시는 기록에 안 남는다 · ① 다시 기획 뒤엔 «쓰는 중» · 지난 카드를 함께 보낸다", JSON.stringify(R.q3));

@@ -5062,7 +5062,7 @@ t("SP2 ★ 건너뛴 앱을 도우미가 마저 연결하면 그 줄은 «완료
   assert.ok(r.before.note.includes("슬랙 건너뜀"));
   assert.equal(r.after.rows[0], "app:slack:done", "★ 연결됐는데 차례에는 «건너뜀» 으로 남았다");
   assert.equal(r.after.note, "슬랙 연결 끝 · 다음은 노션", "★ 연결됐는데 한 줄은 아직 «건너뜀» 이라 한다");
-  assert.ok(r.after.toast.includes("슬랙 연결됨"), `알림: ${r.after.toast}`);
+  assert.ok(r.after.toast.includes("슬랙 연결을 마쳤어요"), `알림: ${r.after.toast}`);
   assert.equal(r.after.starts.length, 2, "«완료» 로 올리면서 도우미에게 말을 더 넣었다");
 });
 t("SP3 맡긴 적 없는 칸(바로 연결)을 건너뛴 뒤의 말에는 머리가 없다 (#6505)", () => {
@@ -5303,7 +5303,7 @@ t("S32 ★ AI가 없어 예약해도 로그인용 전체 화면 가림은 만들
   assert.equal(r.on.flash, true, "로그인 칸을 밝혔는데 AI 칸 전체도 깜빡인다");
   assert.deepEqual({ go: r.on.go, start: r.on.start }, { go: "1개 예약됨", start: 0 }, "예약이 안 됐다 — 로그인이 끝나도 이어서 가져오지 않는다");
   assert.deepEqual(r.esc, { lspot: false, root: false }, "Esc 로 밝힘이 안 걷힌다");
-  assert.deepEqual(r.none, { lspot: false, toast: "AI 계정을 먼저 연결해 주세요. 앱 가져오기는 AI가 합니다.", flash: true }, `기다리는 로그인이 없는데 종전대로가 아니다: ${JSON.stringify(r.none)}`);
+  assert.deepEqual(r.none, { lspot: false, toast: "AI 계정을 먼저 연결해 주세요. 앱 가져오기는 AI가 해요.", flash: true }, `기다리는 로그인이 없는데 종전대로가 아니다: ${JSON.stringify(r.none)}`);
 });
 t("S3 ★ AI 0 — 예약 → AI 가 연결되면 이어서 시작", () => {
   const r = got("s3");
@@ -5624,7 +5624,7 @@ t("L3 ★ 확인 → 로그아웃 문으로 보내고 칸을 다시 그린다(�
   assert.deepEqual(r.logouts, [{ harness: "claude" }]);
   assert.deepEqual(r.after, [["Claude", ["로그인"]], ["ChatGPT", ["로그인"]]], "★ 로그아웃했는데 칸이 그대로다(다시 그리지 않았다)");
   assert.ok(r.aiReads >= 2, `표와 이 화면의 AI 줄을 다시 읽어야 한다 — 다시 읽은 횟수 ${r.aiReads}`);
-  assert.match(r.toast, /Claude Code 로그아웃됨/);
+  assert.match(r.toast, /Claude Code에서 로그아웃했습니다/);
 });
 const q0 = (x) => String(x ?? "");
 //  원준 2026-12-11 — [폴더 고르기] 는 «파일이냐 폴더냐» 로 읽힌다. 한 번 올리기는 [폴더째 올리기], 계속 가져오기는 따로 선 «자동으로 가져올 폴더» 줄의 [폴더 경로 정하기].
@@ -5666,7 +5666,7 @@ t("H1 ★ 차례가 다 끝나고 조용하면 닫기 문을 한 번 부른다 �
   const r = got("h1");
   assert.deepEqual(r.before, { calls: 0, term: true }, "차례가 도는 중인데 닫기를 불렀다");
   assert.deepEqual(r.first, [{ session_id: "box-1" }], "★ 차례가 끝났는데 닫기 문을 부르지 않았다(또는 이번 차례의 세션 id 가 아니다)");
-  assert.deepEqual(r.after, { s: 1, b: 1, term: false, end: "다 가져왔어요", sheet: true, toast: "슬랙 연결됨" }, "닫힌 뒤 그 세션의 대화 · 브라우저를 걷지 않았거나, 끝 칸이 바뀌었다");
+  assert.deepEqual(r.after, { s: 1, b: 1, term: false, end: "다 가져왔어요", sheet: true, toast: "슬랙 연결을 마쳤어요." }, "닫힌 뒤 그 세션의 대화 · 브라우저를 걷지 않았거나, 끝 칸이 바뀌었다");
   assert.equal(r.later.calls, 1, "★ 닫힌 세션에 닫기를 두 번 불렀다");
   assert.deepEqual([r.later.sheet, r.later.end, r.later.session, r.later.browser, r.later.term], [true, true, 1, 1, false], "★ 닫은 세션의 대화 · 브라우저를 다시 세웠다");
 });
@@ -6076,7 +6076,7 @@ t("LG7 ★ 로그인을 건너뛰면 그 AI 의 앱만 «로그인하면 이어�
   assert.match(r.a.item, /로그인하면 이어서 할 수 있어요/);
   assert.deepEqual([r.a.errs, r.a.box], [0, false], "오류처럼 보이거나 로그인 자리가 남았다");
   assert.deepEqual(r.b.plan, ["app:clickup:doing", "login:claude:wait", "app:google:wait"], "★ 다시 골랐는데 로그인 차례가 다시 서지 않는다");
-  assert.deepEqual(r.c, { sheet: false, qbar: false, starts: 0, sub: "pick:로그인하면 이어서 할 수 있어요", toast: "Claude에 로그인하면 이어서 할 수 있어요" }, "구글뿐인 차례 — 가져온 것이 없는데 «다 가져왔어요» 를 보이거나 창이 남는다");
+  assert.deepEqual(r.c, { sheet: false, qbar: false, starts: 0, sub: "pick:로그인하면 이어서 할 수 있어요", toast: "Claude에 로그인하면 이어서 할 수 있어요." }, "구글뿐인 차례 — 가져온 것이 없는데 «다 가져왔어요» 를 보이거나 창이 남는다");
   assert.deepEqual([r.d.plan, lpick(r.d).box], [["login:claude:turn", "app:google:wait"], true]);
 });
 t("LG8 ★ 다른 화면에 갔다 와도 차례가 이어진다 — 접힌 띠 · 하던 로그인을 잇는다(새로 띄우지 않는다) / 그사이 로그인했으면 곧바로 구글", () => {
@@ -6363,7 +6363,7 @@ t("FL16 ★ 뒤로 가기로 방금 마친 로그인을 또 시키지 않는다 
 t("FL17 ★ ChatGPT — 아직 모으지 않으니 «모으기» 를 말하지 않는다", () => assert.equal(got("fl17").s, "ChatGPT 로그인이 12월 12일에 만료됐어요. 다시 로그인하면 계속 쓸 수 있어요."));
 t("FL13 건너뛰기 — 로그인을 미루면 «다 됐어요» 라 하지 않고 닫힌다 · 승인만 미루면 나중에 해도 된다고 말한다", () => {
   const r = got("fl13");
-  assert.deepEqual([r.a.sheet, r.a.toast, r.b.sheet, r.b.toast], [false, "Claude에 로그인하면 이어서 할 수 있어요", false, "Claude 자료 정리는 나중에 허용해도 돼요"]);
+  assert.deepEqual([r.a.sheet, r.a.toast, r.b.sheet, r.b.toast], [false, "Claude에 로그인하면 이어서 할 수 있어요.", false, "Claude 자료 정리는 나중에 허용해도 돼요."]);
 });
 t("LG14 웹 — 고른 앱은 종전대로 데스크톱 앱으로 넘긴다(로그인 차례는 앱이 세운다)", () => {
   const r = got("lg14");

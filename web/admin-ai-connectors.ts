@@ -26,9 +26,7 @@ export async function memberAiConnectorsPanel(host: HTMLElement, data: any): Pro
   };
   const refresh = async (): Promise<void> => {
     const out: any = await api('/api/ui/me/ai-connectors/refresh', { method: 'POST', body: '{}' }), s = out?.record?.scan;
-    toast(out?.skipped === 'recent' ? '조금 전에 확인한 결과입니다.'
-      : out?.skipped === 'policy-unknown' ? '설정을 읽지 못해 확인하지 않았습니다. 잠시 뒤 다시 해 주세요.'
-        : s && s.ok === false ? scanErrorText(s.error) : '내 연결을 다시 확인했습니다.', s?.ok === false);
+    toast(out?.skipped === 'recent' ? '조금 전에 확인한 결과입니다.' : out?.skipped === 'policy-unknown' ? '설정을 읽지 못해 확인하지 않았습니다. 잠시 뒤 다시 시도하세요.' : s && s.ok === false ? scanErrorText(s.error) : '내 연결을 다시 확인했습니다.', s?.ok === false);
     void again();
   };
   const line = (m: any): HTMLElement => {

@@ -154,7 +154,7 @@ try {
   //  일괄은 force 를 **대신 고르지 않는다**(건별 선언이라) — 대신 몇 건이 그랬는지 말한다.
   for (const [name, file] of [["C6b", "web/terminal/routes.ts"], ["C7 대시보드 일괄", "web/dash/widget-sessions.ts"]]) {
     const s = srcOf(file);
-    ok(s.includes("상태 확인 못함"), `${name} 일괄 복원이 «상태 확인 못함» 을 실패와 따로 센다`);
+    ok(/canForceRestore\(e\)\) unknown\+\+; else fail(ed)?\+\+/.test(s) && /개는 상태를 확인하지 못했/.test(s.includes("restoredToastText(") ? srcOf("web/session-actions.ts") : s), `${name} 일괄 복원이 «상태를 확인하지 못했다» 를 실패와 따로 센다`);
   }
   ok(!/restorePath\([^)]*,\s*true\)/.test(srcOf("web/terminal/routes.ts")),
     "C6c 일괄 복원은 force 를 자동으로 붙이지 않는다");

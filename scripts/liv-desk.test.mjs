@@ -150,7 +150,7 @@ check(/return e\.send \? e\.send\(text\) : false;/.test(SESSIN), "W3 보내기 �
 check(/if \(destroyed \|\| mode !== 'chat' \|\| view\.input\.disabled \|\| view\.input\.value\.trim\(\) \|\| attachments\.busy\(\) \|\| attachments\.tail\(\)\) return false;/.test(CHAT),
   "W3 ★ 터미널 쪽이거나 사람이 쓰던 글이 있어도 보낸다(쓰던 글이 사라진다 · 사람이 고칠 틈 없이 Enter)");
 //  (#5713) 요청 카드의 한 마디 — 그 세션 대화창이 떠 있으면 거기로(사람이 보낸 말과 같은 길), 아니면 서버가 그 세션에 넣는다. 둘 다 못 하면 사람에게 알린다.
-check(/if \(ask\.session_id && sendIntoSession\(\[ask\.session_id\], say\)\) \{/.test(ASK_REG) && /const t = await tellAsk\(ask\.id\);\s*if \(t\.delivered\)/.test(ASK_REG) && /else askToast\(manualSay\(say\), 15000\);/.test(ASK_REG),
+check(/if \(ask\.session_id && sendIntoSession\(\[ask\.session_id\], say\)\) \{/.test(ASK_REG) && /const t = await tellAsk\(ask\.id\);\s*if \(t\.delivered\)/.test(ASK_REG) && /else toast\(manualSay\(say\), \{ sticky: true/.test(ASK_REG),
   "W9 요청 카드의 한 마디 — 대화창이 떠 있으면 거기로 · 아니면 서버로 · 둘 다 안 되면 사람에게 «AI 에게 전해 주세요»");
 check(/if \(id && sendIntoSession\(\[id\], text\)\) return true;[\s\S]*?const r = await openLiv\(\{ text, onlyExisting: true \}\);/.test(DESK), "W3 오른쪽 칸의 말 — 대화창이 있으면 거기로, 없으면 서버가 리브 세션에 넣는다");
 check(/const r = await openLiv\(\{ text, onlyExisting: true \}\);/.test(DESK), "W9 ★ 곁칸 카드의 맞장구가 리브 세션이 사라진 사이 새 리브 세션의 첫 지시가 된다");

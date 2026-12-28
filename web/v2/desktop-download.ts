@@ -56,10 +56,10 @@ export function desktopDownloader(): () => void {
     if (url) {
       const a = document.createElement('a'); a.href = url; a.rel = 'noopener';
       document.body.appendChild(a); a.click(); a.remove();
-      toast('내려받기를 시작했어요.');
+      toast('내려받기를 시작했습니다.');
     } else {
       window.open(DL_PAGE, '_blank', 'noopener');
-      toast('받는 곳을 새 창으로 열었어요.');
+      toast('받는 곳을 새 창으로 열었습니다.');
     }
   };
 }

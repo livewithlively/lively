@@ -227,7 +227,7 @@ function identityTile(o: J, teams: J[], after: () => void): HTMLElement {
       await api(`/api/ui/teams/${encodeURIComponent(teamId)}/members`, { method: 'POST', body: JSON.stringify({ members: next }) });
       toast(on ? '팀에 추가했어요. 이제 그 팀이 보는 자료를 이 에이전트도 볼 수 있어요' : '팀에서 뺐어요');
       after();
-    } catch (e) { b.checked = !on; toast(errText(e), true); }
+    } catch (e) { b.checked = !on; toast('팀을 바꾸지 못했어요. ' + errText(e), true); }
     finally { b.disabled = false; }
   };
   const adminBox = hasScope('admin') && teams.length
@@ -283,7 +283,7 @@ function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
           });
           return el('label', { class: 'ag-tool' }, box, el('span', {}, el('strong', {}, `${pl.private ? '🔒 ' : '#'}${pl.name}`)));
         }));
-      } catch (e) { toast(errText(e), true); }
+      } catch (e) { toast('대화 장소를 불러오지 못했어요. ' + errText(e), true); }
       finally { load.disabled = false; }
     });
     return el('div', { class: 'ag-tool-g' }, el('small', { class: 'ag-mute' }, `봇 연결 ${b.id}${b.note ? ` · ${b.note}` : ''}`), load, list);
@@ -335,7 +335,7 @@ function newAgentDrawer(onClose: () => void): HTMLElement {
       const r = await api('/api/ui/record/agents/define', { method: 'POST', body: JSON.stringify({ key, name: n, charter_md: c, sponsor_member: sponsor.value || meId(), requesters, reason: '「에이전트」 화면에서 만듦', apply: true }) });
       if (r?.status === 'applied') { toast('만들었어요. 일하는 방식과 실행 시간을 정해 주세요'); go(`#/agents/${encodeURIComponent(key)}?tab=settings`); }
       else { toast('관리자가 확인하면 만들어져요'); onClose(); }
-    } catch (e) { make.disabled = false; toast(errText(e), true); }
+    } catch (e) { make.disabled = false; toast('에이전트를 만들지 못했어요. ' + errText(e), true); }
   });
   setTimeout(() => name.focus(), 0);
   return drawer('새 에이전트', '목표 하나를 맡을 팀원', onClose,
@@ -350,8 +350,9 @@ function newAgentDrawer(onClose: () => void): HTMLElement {
 const runRow = (r: J): HTMLElement => el('div', { class: 'ag-li' }, dot(runTone(r.status)),
   el('span', {}, el('strong', {}, r.label ?? '실행'), el('small', { class: r.status === 'failed' ? 'bad' : '' },
     [RUN_STATUS[r.status] ?? r.status, whenLabel(r.at), runCost(r), runAccountText(r.account), r.status === 'failed' ? r.error : null].filter(Boolean).join(' · ')),
-    r.ref && ['queued', 'running', 'waiting'].includes(r.status) ? runPlace(r.ref) : null,
-    //  맡긴 일의 결과 — 책임자와 관리자에게만 서버가 싣는다. 대화의 내용은 오지 않는다.
+    //  위탁(source 'delegate')은 맡길 때 정한 컴퓨터에서 끝까지 돈다 — 도중에 바꾸지 않는다.
+    r.ref && r.source !== 'delegate' && ['queued', 'running', 'waiting'].includes(r.status) ? runPlace(r.ref) : null,
+    //  맡긴 일의 결과 — 볼 수 있는 사람에게만 서버가 싣는다. 대화의 내용은 오지 않는다.
     r.result ? el('details', { class: 'ag-run-r' }, el('summary', {}, '결과 보기'), el('p', {}, String(r.result))) : null));
 
 /** 피드백 — 누구나 남긴다. 다음 실행의 지시에 실리고, 실리면 «전달됨». */
@@ -476,12 +477,14 @@ function tabOverview(o: J, mine: J[], openD: (id: number) => void, redraw: () =>
         : empty('정해 둔 한도가 없어요.')));
 }
 
-/** 앱에서 맡은 일(#6744 — 증류 업무처럼). 누르면 그 일을 고치는 화면으로 간다. 맡은 일이 없으면 그리지 않는다. */
+/** 앱에서 맡은 일(#6744 — 증류 업무처럼)과 맡기로 정한 예약 작업(#6830). 누르면 그 일을 고치는 화면으로 간다. 맡은 일이 없으면 그리지 않는다. */
 function dutyTile(o: J): HTMLElement | null {
   const duties: J[] = o.duties ?? [], on = duties.filter((d) => d.on), paused = o.agent.stage === 'paused';
   if (!duties.length) return null;
+  const jobs = duties.every((d) => String(d.key).startsWith('cron:'));   // 예약 작업뿐이면 기다리는 자료가 없다
   return tile('w3 duties', head('맡은 업무', 'layers', 'mint', on.length === duties.length ? `${on.length}개` : `${duties.length}개 가운데 ${on.length}개 켜짐`),
-    el('p', { class: 'ag-mute' }, paused ? '에이전트가 멈춰 있어 업무도 기다리고 있어요. 다시 일하게 하면 쌓인 자료부터 이어서 해요.' : '에이전트를 멈추면 업무도 멈추고, 자료는 사라지지 않고 기다려요.'),
+    el('p', { class: 'ag-mute' }, jobs ? (paused ? '에이전트가 멈춰 있어 예약 작업을 실행하지 않아요. 다시 일하게 하면 다음 예약 시각부터 실행해요.' : '에이전트를 멈추면 예약 작업도 실행하지 않아요.')
+      : paused ? '에이전트가 멈춰 있어 업무도 기다리고 있어요. 다시 일하게 하면 쌓인 자료부터 이어서 해요.' : '에이전트를 멈추면 업무도 멈추고, 자료는 사라지지 않고 기다려요.'),
     el('div', { class: 'ag-list cols' }, [...on, ...duties.filter((d) => !d.on)].map((d) => {
       const body = [dot(!d.on ? 'off' : paused || d.stopped ? 'watch' : 'live'), el('span', {}, el('strong', {}, d.label), el('small', {}, [d.note, d.stopped ?? (!d.on ? '꺼짐' : paused ? '기다리는 중' : '켜짐')].filter(Boolean).join(' · ')))];
       return d.href ? el('a', { class: 'ag-li', href: d.href }, body) : el('div', { class: 'ag-li' }, body);
@@ -644,7 +647,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   drawRoutines();
   const add = el('button', { class: 'ag-btn', type: 'button' }, icon('plus'), '리듬 더하기') as HTMLButtonElement;
   add.addEventListener('click', () => {
-    if ((now.routines ?? []).length >= 12) { toast('리듬은 12개까지예요', true); return; }
+    if ((now.routines ?? []).length >= 12) { toast('실행 시간은 12개까지 정할 수 있어요.', true); return; }
     now.routines = [...(now.routines ?? []), { key: nextRoutineKey((now.routines ?? []).map((r) => r.key)), title: '', cron: CRON_PRESETS[0].cron, task_md: '', enabled: true }];
     drawRoutines(); dirty();
     (list.lastElementChild?.querySelector('input.ag-in') as HTMLInputElement | null)?.focus();
@@ -661,7 +664,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
       const r = await api('/api/ui/record/agents/define', { method: 'POST', body: JSON.stringify({ key: a.key, ...patch, reason: reason.value.trim() || '「에이전트」 화면에서 설정을 바꿈', apply: true }) });
       toast(r?.status === 'applied' ? '저장했어요. 다음 실행부터 적용돼요' : r?.judge === 'role:admin' ? '관리자가 확정하면 바뀌어요' : `${who(r?.judge)} 님이 확정하면 바뀌어요`);
       redraw();
-    } catch (e) { save.disabled = false; toast(errText(e), true); }
+    } catch (e) { save.disabled = false; toast('저장하지 못했어요. ' + errText(e), true); }
   });
 
   return el('div', { class: 'ag-set' },
@@ -793,7 +796,7 @@ function sessionApplyCard(redraw: () => void): HTMLElement | null {
       redraw();
     } catch (e) {
       btn.disabled = false;
-      toast(String((e as Error)?.message || e), true);
+      toast('설정을 바꾸지 못했어요. ' + String((e as Error)?.message || e), true);
     }
   });
   return el('article', { class: 'ag-judge ag-session-apply' },

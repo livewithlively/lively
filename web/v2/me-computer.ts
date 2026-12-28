@@ -118,14 +118,14 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     running = null;
     if (!r.cancelled) {
       if (done) done(r);
-      else if (!r.ok) toast(r.text || `${name}을(를) 하지 못했습니다.`, true);
+      else if (!r.ok) toast(`${name}을(를) 하지 못했습니다. ` + r.text, true);
     }
     await refresh();
   }
   function workspace(action: 'add' | 'unlink' | 'folder'): void {
     if (!bridge?.workspace) { toast('데스크톱 앱을 업데이트해 주세요.', true); return; }
     const result = { add: '이 워크스페이스에 연결했습니다.', unlink: '이 워크스페이스에서 연결을 해제했습니다.', folder: '선택한 폴더에서 새로 여는 세션에 적용됩니다.' };
-    void run('워크스페이스 연결', () => bridge!.workspace!(action), r => toast(r.ok ? result[action] : r.text || '설정을 저장하지 못했습니다.', !r.ok));
+    void run('워크스페이스 연결', () => bridge!.workspace!(action), r => toast(r.ok ? result[action] : '설정을 저장하지 못했습니다. ' + r.text, !r.ok));
   }
   const act = (a: ComputerAction): void => {
     if (!bridge) return;
@@ -216,7 +216,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       const r = await api('/api/ui/nodes/' + encodeURIComponent(id) + '/name', { method: 'POST', body: JSON.stringify({ name: v }) });
       was.name = typeof r?.name === 'string' ? r.name : v;
       toast('이름을 바꿨습니다.');
-    } catch (e) { toast(String((e as { message?: string })?.message || '이름을 바꾸지 못했습니다.'), true); }
+    } catch (e) { toast('이름을 바꾸지 못했습니다. ' + String((e as { message?: string })?.message || '이름을 바꾸지 못했습니다.'), true); }
     paint();
   }
   async function setEnabled(p: MyComputer, enabled: boolean): Promise<void> {
@@ -232,7 +232,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       await api('/api/ui/nodes/' + encodeURIComponent(p.id) + '/enable', { method: 'POST', body: JSON.stringify({ enabled }) });
       p.enabled = enabled;
       toast(enabled ? '다시 연결할 수 있습니다.' : '연결을 끊었습니다.');
-    } catch (e) { toast(String((e as { message?: string })?.message || '바꾸지 못했습니다.'), true); }
+    } catch (e) { toast('연결 설정을 바꾸지 못했습니다. ' + String((e as { message?: string })?.message || '바꾸지 못했습니다.'), true); }
     paint();
   }
 
@@ -260,7 +260,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       if (setting.failed) toast('설정을 저장했지만 잠자기 방지를 시작하지 못했습니다. 다시 시도해 주세요.', true);
       else toast('잠자기 설정을 저장했습니다.');
     } catch (e) {
-      toast((e as Error).message || '잠자기 설정을 바꾸지 못했습니다.', true);
+      toast('잠자기 설정을 바꾸지 못했습니다. ' + ((e as Error).message || ''), true);
       await loadPcs();
     } finally {
       changingPower.delete(p.id);

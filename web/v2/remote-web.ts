@@ -413,7 +413,7 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
    *  «곧 올 글»(Promise)을 넘겨 키 사건 안에서 시작한다. 고른 글이 없으면 조용히, 막히면 알린다. */
   function copySelection(): void {
     //  https 가 아닌 주소(셀프호스트 http)엔 클립보드 API 자체가 없다 — 원격 글을 읽으러 가지도 않고 알린다(격리 리뷰: 예전엔 조용히 던졌다).
-    if (!navigator.clipboard) { toast('복사하지 못했습니다. 이 주소(https 아님)에서는 브라우저가 복사를 허용하지 않습니다.', true); return; }
+    if (!navigator.clipboard) { toast('복사하지 못했습니다. https로 시작하지 않는 주소에서는 브라우저가 복사를 허용하지 않습니다.', true); return; }
     release();                                      // 고르는 두 번 누름 · 친 글이 먼저 가야 그 고른 글을 읽는다
     let got: (t: string) => void = () => { /* 아래 Promise 가 채운다 */ };
     const text = new Promise<string>((res) => { got = res; });

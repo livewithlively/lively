@@ -67,7 +67,7 @@ export function wireOwnAiSteps(root: ParentNode): void {
       //  클립보드가 막힌 자리(비 HTTPS·권한 거부) — 글자를 선택해 준다(조용히 실패하지 않는다).
       const code = b.parentElement && b.parentElement.querySelector('code');
       if (code) { const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); if (sel) { sel.removeAllRanges(); sel.addRange(r); } }
-      toast(touchText('복사하지 못했어요. 선택된 글을 길게 눌러 복사해 주세요.', '복사하지 못했어요. 선택된 글을 ⌘C(윈도우는 Ctrl+C)로 복사해 주세요.'));
+      toast(touchText('복사하지 못했습니다. 선택된 글을 길게 눌러 복사해 주세요.', '복사하지 못했습니다. 선택된 글을 ⌘C(윈도우는 Ctrl+C)로 복사해 주세요.'));
     }
   });
   const doGet = desktopDownloader();

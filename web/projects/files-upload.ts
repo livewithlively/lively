@@ -65,7 +65,7 @@ async function authDownload(url: string, filename: string): Promise<void> {
     document.body.append(a);
     try { a.click(); } finally { a.remove(); setTimeout(() => URL.revokeObjectURL(href), 60_000); }
   } catch (e) {
-    if (!ctrl.signal.aborted) toast('다운로드에 실패했습니다. ' + e.message, true);
+    if (!ctrl.signal.aborted) toast('내려받지 못했습니다. ' + e.message, true);
   } finally {
     downloading.delete(key.href);
     row.remove();
@@ -334,7 +334,7 @@ async function upSend(o: {
     } catch (e) {
       if (upIsAbort(e)) return { ok, fail, made, over, canceled: true };   // 전송 중이던 파일이 끊김 = 취소
       fail += 1;
-      toast(u.rel + ' 실패: ' + e.message, true);
+      toast(`${u.rel} 파일을 올리지 못했습니다. ` + e.message, true);
     }
   }
   // 빈 폴더는 올릴 파일이 없으니 mkdir 로 만들어 준다(구조 보존).
@@ -352,9 +352,9 @@ async function upSend(o: {
 //   파일이 1개 더 있을 수 있다(끊는 쪽은 상대가 끝냈는지 알 길이 없다 — HTTP 취소의 본질적 모호성). 그래서 호출부는 취소
 //   뒤에도 목록을 다시 읽어 사용자가 '진짜 상태'를 보게 한다. 어느 경우든 파일 자체는 온전하다(부분 파일 X — src/terminal/upload-file.ts).
 function upToast(r: UpResult) {
-  const over = r.over ? ' · ' + r.over + '개 덮어씀' : '';   // #877 — 덮어쓴 개수를 결과에도 명시(사전확인과 짝)
-  if (r.canceled) { toast(r.ok ? (r.ok + '개까지 올리고 취소했습니다' + over) : '업로드를 취소했습니다'); return; }
-  if (r.ok || r.made) toast((r.ok ? r.ok + '개 업로드 완료' : r.made + '개 폴더 생성') + over + (r.fail ? (' · ' + r.fail + '개 실패') : ''));
+  const over = r.over ? ` 이 가운데 ${r.over}개는 같은 이름의 파일을 바꿨습니다.` : '';   // #877 — 덮어쓴 개수를 결과에도 명시(사전확인과 짝)
+  if (r.canceled) { toast(r.ok ? `올리기를 취소했습니다. 그 전에 ${r.ok}개를 올렸습니다.` + over : '올리기를 취소했습니다.'); return; }
+  if (r.ok || r.made) toast((r.ok ? `파일 ${r.ok}개를 올렸습니다.` : `폴더 ${r.made}개를 만들었습니다.`) + over + (r.fail ? ` ${r.fail}개는 올리지 못했습니다.` : ''));
 }
 
 // 업로드 진행 + 취소 바 — 배치 하나당 한 줄. 배치가 동시에 여러 개 돌면 줄도 여러 개라 '어느 업로드를 끊는지' 헷갈리지 않는다.

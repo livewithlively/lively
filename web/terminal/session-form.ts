@@ -83,10 +83,10 @@ async function openLoginSession(view, harnessKey = 'claude', harnessLabel = '') 
       harness: viaShell ? 'shell' : harnessKey, loginFor: viaShell ? harnessKey : undefined,
       flags: {}, autoApprove: false, loginProfile: true,
     }) });
-    toast('로그인 터미널을 열었습니다 — ' + (LOGIN_HINT[harnessKey] || '그 세션에서 로그인하세요'));
+    toast('로그인할 터미널을 열었습니다. ' + (LOGIN_HINT[harnessKey] || '그 세션에서 로그인하세요.'));
     if (out && out.session) window.open(sessionTermUrl(out.session.id, { label: out.session.label }), '_blank');
     renderTerminal(view);
-  } catch (e) { toast('로그인 터미널 열기 실패 — ' + e.message, true); }
+  } catch (e) { toast('로그인할 터미널을 열지 못했습니다. ' + e.message, true); }
 }
 
 // 아직 로그인 안 된 AI 들 — 카탈로그의 login 플래그(서버 HARNESS_CRED 표)와 os.loggedInHarnesses 의 차집합.
@@ -479,7 +479,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
     const name = prompt('새 폴더 이름'); if (!name || !name.trim()) return;
     const rel = (pickerPath ? pickerPath + '/' : '') + name.trim();
     try { await api('/api/ui/terminal/browse/mkdir?root=' + encodeURIComponent(rootKey) + '&path=' + encodeURIComponent(rel), { method: 'POST' }); pickerPath = rel; loadPicker(); }
-    catch (e) { toast('폴더 생성 실패 — ' + e.message, true); }
+    catch (e) { toast('폴더를 만들지 못했습니다. ' + e.message, true); }
   }
   paintPicker(); // 스냅샷으로 노드가 복원됐으면 원격 경로 입력, 아니면 폴더 브라우저(#1145)
   paintHarnesses(); // 그 노드에 없는 AI 는 목록에서 뺀다(#1713) — nodeSel.change 와 같은 짝이라 복원 경로도 새지 않는다
@@ -607,7 +607,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
     bodyHost,
     el('div', { class: 'ov-actions' },
       el('button', { class: 'btn btn-primary', 'data-tour': 'create', text: '생성하기', onclick: async (ev) => {
-        if (openWhere === 'local') { toast('위 명령을 내 PC 터미널에 붙여넣어 실행하세요'); return; }
+        if (openWhere === 'local') { toast('복사했습니다. 내 컴퓨터의 터미널에 붙여넣어 실행하세요.'); return; }
         const btn = ev.currentTarget; btn.disabled = true;
         const fromTour = isTourActive(); // 클릭 순간(투어 종료 전)에 캡처 — 따라하기면 완료 안내를 새 터미널 탭에 띄운다(#673)
         const flags = {};
@@ -638,10 +638,10 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
               : undefined,
           });
           back.remove();
-          toast('세션 생성됨');
+          toast('세션을 만들었습니다.');
           if (out && out.session) window.open(termUrl(out.session.id, out.session.label, at, { welcome: !!fromTour }), '_blank');
           if (onCreated) onCreated(out); else renderTerminal(view);
-        } catch (e) { btn.disabled = false; toast('생성 실패 — ' + e.message, true); }
+        } catch (e) { btn.disabled = false; toast('세션을 만들지 못했습니다. ' + e.message, true); }
       } })));
   // pill 모드 — 제목 줄(.ov-head)의 [닫기] 앞에 끼운다. overlay() 가 헤더를 만들어 주므로 만든 뒤 옮긴다.
   //  헤더에 두면 가장 짧지만(모달 −77px) 좁은 폭에서 헤더가 2줄로 접힌다 — CSS 가 그때 전체폭으로 떨어뜨린다.
@@ -675,7 +675,7 @@ function openNodeManager(view) {
       el('div', { class: 'caption', text: '내 PC·서버(macOS·Linux)를 노드로 붙이면 그 머신의 터미널 세션을 여기서 만들고 관리하며, 위탁 워커로도 씁니다. 붙인 노드는 기본적으로 나만 쓸 수 있고, 관리자가 공유 노드로 지정한 노드만 조직 전체가 함께 씁니다.' }),
       codeEl,
       el('div', {},
-        el('button', { class: 'btn btn-ghost btn-sm', text: '명령 복사', onclick: () => { try { navigator.clipboard.writeText(cmd).then(() => toast('명령 복사됨')).catch(() => toast('복사 실패', true)); } catch (_) { toast('복사 실패', true); } } }),
+        el('button', { class: 'btn btn-ghost btn-sm', text: '명령 복사', onclick: () => { try { navigator.clipboard.writeText(cmd).then(() => toast('명령을 복사했습니다.')).catch(() => toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요.', true)); } catch (_) { toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요.', true); } } }),
         el('span', { class: 'caption', text: '  tmux 는 없으면 자동 설치됩니다. 등록되면 아래 목록에 나타납니다(새로고침).' })));
     const howToggle = el('button', { class: 'btn btn-ghost btn-sm', text: '＋ 내 PC를 노드로 추가하는 법',
       onclick: () => { howBody.style.display = howBody.style.display === 'none' ? '' : 'none'; } });
@@ -716,17 +716,17 @@ function openNodeManager(view) {
   }
   async function del(n) {
     if (!confirm('노드 "' + (n.name || n.id) + '" 를 삭제할까요?\n접속 열쇠가 해제되고 그 머신의 노드 연결이 끊깁니다(다시 붙이려면 lively node --daemon 재실행).')) return;
-    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id), { method: 'DELETE' }); toast('노드 삭제됨'); load(); renderTerminal(view); }
+    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id), { method: 'DELETE' }); toast('컴퓨터를 삭제했습니다.'); load(); renderTerminal(view); }
     catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
   }
   async function toggle(n) {
-    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/enable', { method: 'POST', body: JSON.stringify({ enabled: n.enabled === false }) }); toast(n.enabled === false ? '활성화됨' : '비활성화됨'); load(); }
-    catch (e) { toast('변경 실패 — ' + e.message, true); }
+    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/enable', { method: 'POST', body: JSON.stringify({ enabled: n.enabled === false }) }); toast(n.enabled === false ? '이 컴퓨터를 다시 사용합니다.' : '이 컴퓨터의 사용을 껐습니다.'); load(); }
+    catch (e) { toast('설정을 바꾸지 못했습니다. ' + e.message, true); }
   }
   async function rotate(n) {
     if (!confirm('노드 "' + (n.name || n.id) + '" 의 토큰을 회전할까요?\n현재 토큰이 폐기돼 연결이 끊기고, 그 머신에서 lively node --daemon 을 다시 실행해야 합니다.')) return;
-    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/rotate', { method: 'POST', body: '{}' }); toast('토큰 회전됨 — 그 머신에서 lively node --daemon 재실행'); load(); }
-    catch (e) { toast('회전 실패 — ' + e.message, true); }
+    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/rotate', { method: 'POST', body: '{}' }); toast('토큰을 새로 만들었습니다. 그 컴퓨터에서 lively node --daemon을 다시 실행하세요.'); load(); }
+    catch (e) { toast('토큰을 새로 만들지 못했습니다. ' + e.message, true); }
   }
   load();
   return back;
@@ -769,7 +769,7 @@ function openTermEdit(s, cfg, view) {
     el('div', { class: 'ov-actions' },
       el('button', { class: 'btn btn-primary', text: '저장', onclick: async (ev) => {
         ev.currentTarget.disabled = true;
-        try { await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id), { method: 'POST', body: JSON.stringify({ label: labelI.value, invites: inviteBox.selected(), node: (s.node && s.node.id) || undefined }) }); back.remove(); toast('수정됨'); renderTerminal(view); }
+        try { await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id), { method: 'POST', body: JSON.stringify({ label: labelI.value, invites: inviteBox.selected(), node: (s.node && s.node.id) || undefined }) }); back.remove(); toast('저장했습니다.'); renderTerminal(view); }
         catch (e) { ev.currentTarget.disabled = false; toast('수정하지 못했습니다. ' + e.message, true); }
       } })));
 }

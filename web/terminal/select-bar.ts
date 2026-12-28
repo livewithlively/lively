@@ -119,8 +119,8 @@ export function openGridPicker(items) {
     let blocked = 0;
     for (const it of items) { if (!window.open(termUrl(it.id, it.label, it.node), '_blank')) blocked++; }
     back.remove();
-    if (blocked) toast(blocked + '개 탭이 브라우저 팝업 차단에 막혔어요 — 주소창의 팝업 차단을 이 사이트에 허용한 뒤 다시 시도하세요', true);
-    else toast(n + '개 탭으로 열었어요');
+    if (blocked) toast(`브라우저가 새 탭 ${blocked}개를 막았습니다. 주소창에서 이 사이트의 팝업을 허용한 뒤 다시 시도하세요.`, true);
+    else toast(n + '개 탭으로 열었습니다');
   };
   // 탭 도식 — 위 탭 스트립 + 아래 본문(브라우저 창 하나에 탭 여러 개). 그리드 미리보기와 같은 크기라 나란히 읽힌다.
   const tabsPrev = el('div', { class: 'tgrid-prev tgrid-prev--tabs' },

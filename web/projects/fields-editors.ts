@@ -16,7 +16,7 @@ function pjvFieldControl(t, field, reload) {
   const persist = (v) => {
     // ClickUp 리스트 컬럼(#541): 정의가 프로젝트별 복제라 POST 는 행별 내부 field id(cuIds 맵)로 해소.
     const postId = field.cuIds ? field.cuIds[t.id] : field.id;
-    if (field.cuIds && !postId) { toast('이 항목의 ClickUp 필드 정보를 아직 받지 못했습니다. 다음 동기화가 끝나면 고칠 수 있습니다', true); return; }
+    if (field.cuIds && !postId) { toast('지금은 이 항목을 고칠 수 없습니다. ClickUp에서 필드 정보를 받아 오면 고칠 수 있습니다.', true); return; }
     const prev = value; value = v;
     render();
     api('/api/ui/v6/tasks/' + t.id + '/fields/' + postId, { method: 'POST', body: JSON.stringify({ value: v }) })

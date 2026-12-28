@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { foldedText, movedRunText, movedText, recoveredText } from "./transfer-texts.js";
+import { foldedText, leftOf, movedRunText, movedText, recoveredText, whyNotMoved } from "./transfer-texts.js";
+import type { MoveRequest, Transfer } from "./turn-transfer.js";
 
 test("끊긴 뒤의 안내 — 요청을 다시 전할 때만 기다리라고 하고, 사용자에게 다시 보내 달라고 하지 않게 한다(#6706)", () => {
   const say = (o: { replay?: number; dropped?: number }) => recoveredText({ from: "맥", to: "중앙 컴퓨터", at: 0, replay: 0, effects: [], ...o });
@@ -14,23 +15,38 @@ test("답을 하던 도중에 저장한 데서 이으면 하던 일을 계속하
   for (const [o, want] of [[{}, [true, false, false, false, false]], [{ replay: 1 }, [true, true, false, false, false]], [{ over: "stopped" }, [false, false, true, false, false]], [{ over: "stopped", replay: 1 }, [false, true, true, false, false]], [{ over: "ended" }, [false, false, false, false, true]], [{ replay: 1, dropped: 1 }, [true, true, false, false, false]]] as const)
     assert.deepEqual([go, later, halt, wait, rest].map(r => r.test(say(o))), want, JSON.stringify(o));
 });
-test("git 정보가 망가져 두고 온 저장소가 있으면 어디에 남았는지 알린다. 사람이 옮긴 쉬는 세션도 이때만 말을 걸고, 자리를 옮기지 않았으면 두고 온 것이 없다(#6895)", () => {
-  const at = (id: string) => ({ workspace: "w", run: "r", attempt: id, place: { kind: "node" as const, id }, identity: "i", harness: "claude" });
-  const move = (chosen: boolean, to = "b") => ({ from: at("a"), to: at(to), request: { reason: "x", remaining: "보고서 마무리", tools: [], ...(chosen ? { chosen: true as const } : {}) } }) as never;
-  const who = { from: "맥", to: "중앙 컴퓨터" }, left = ["app/api"], many = Array.from({ length: 21 }, (_, i) => "r" + i);
-  const kept = /git 정보가 망가져 옮기지 못했습니다\. 맥에 그대로 있고, 커밋하지 않은 수정이 거기에만 있을 수 있습니다\.[^]*\n- app\/api(\n|$)/;
-  assert.match(movedText(move(true), { ...who, left })!, kept);
-  assert.equal(movedText(move(true), { ...who, left: [] }), null);
-  assert.match(movedText(move(false), { ...who, left })!, new RegExp(kept.source + "[^]*이어서 할 일: 보고서 마무리$"));
-  assert.match(movedRunText(move(true), { ...who, left }), kept);
-  assert.doesNotMatch(movedText(move(false, "a"), { ...who, left })!, /망가져/);
-  assert.match(recoveredText({ ...who, at: 0, replay: 0, effects: [], left }), kept);
-  assert.doesNotMatch(recoveredText({ ...who, at: 0, replay: 0, effects: [] }), /망가져/);
-  assert.match(movedText(move(true), { ...who, left: many })!, /\n- r19\n- …$/);
+test("git 정보가 망가져 두고 온 저장소가 있으면 어디에 남았는지 알린다. 사람이 옮긴 쉬는 세션도 이때는 말을 걸고, 다른 세션의 저장소뿐이면 걸지 않는다(#6895)", () => {
+  const skip = (reason: string, ...paths: string[]) => paths.map(path => ({ path, reason })), left = leftOf(skip("broken-repo", "app/api"))!, others = leftOf(skip("other-session", "web"))!;
+  assert.deepEqual([left, leftOf([...skip("other-session", "web"), ...skip("broken-repo", "app/api")])], [{ count: 0, paths: [], broken: { count: 1, paths: ["app/api"] } }, { ...others, broken: left.broken }]);
+  const move = (chosen: boolean) => ({ from: { place: { kind: "node", id: "pc" } }, to: { place: { kind: "central" } }, request: { remaining: "보고서 마무리", ...(chosen ? { chosen } : {}) } }) as unknown as Transfer;
+  const who = { from: "맥", to: "중앙 컴퓨터" }, kept = /git 정보가 망가져 옮기지 못한 저장소가 있습니다\(app\/api\)\. 맥에 그대로 있고, 커밋하지 않은 수정이 거기에만 있을 수 있습니다/;
+  assert.match(movedText(move(true), { ...who, left })!, kept); assert.equal(movedText(move(true), { ...who, left: others }), null); assert.doesNotMatch(movedText(move(true), { ...who, left })!, /다른 세션의 저장소/);
+  assert.match(movedText(move(false), { ...who, left })!, new RegExp(kept.source + "[^]*이어서 할 일: 보고서 마무리$")); assert.match(movedRunText(move(true), { ...who, left }), kept);
+  assert.match(recoveredText({ ...who, at: 0, replay: 0, effects: [], left }), kept); assert.doesNotMatch(recoveredText({ ...who, at: 0, replay: 0, effects: [], left: others }), /망가져/);
 });
 test("떠나지 못한 까닭은 어느 저장소인지까지 말한다(#6895)", () => {
   const m = { request: { reason: "x", remaining: "보고서 마무리", tools: [] } } as never;
   assert.match(foldedText(m, { code: "files", detail: { code: "broken-repo", path: "app/api" } }), /옮기지 못했습니다\(지금 일하는 저장소의 git 정보가 망가져 있습니다: app\/api\)\./);
   assert.match(foldedText(m, { code: "files", detail: { code: "too-large" } }), /\(폴더가 너무 큽니다\)\./);
   assert.match(foldedText(m, null), /옮기지 못했습니다\. 지금 자리에서/);
+});
+
+test("함께 쓰는 폴더에서 다른 세션의 저장소를 두고 왔으면 그렇다고 알린다", () => {
+  const skipped = [{ path: ".lively", reason: "local-state" }, ...["a", "b", "c", "d", "e", "f"].map(path => ({ path, reason: "other-session" }))], left = leftOf(skipped)!;
+  assert.deepEqual([left, leftOf(skipped.slice(0, 1))], [{ count: 6, paths: ["a", "b", "c", "d", "e"] }, null]);
+  const m = { from: { place: { kind: "node", id: "pc" } }, to: { place: { kind: "central" } }, request: { remaining: "이어서" } } as unknown as Transfer, p = { from: "맥", to: "중앙 컴퓨터" };
+  const some = /다른 세션의 저장소는 가져오지 않았습니다\(a, b, c, d, e 외 1개\)/, none = /다른 세션의 저장소/;
+  assert.match(movedText(m, { ...p, left })!, some); assert.doesNotMatch(movedText(m, p)!, none);
+  assert.match(recoveredText({ ...p, at: 0, replay: 0, effects: [], left }), some); assert.doesNotMatch(recoveredText({ ...p, at: 0, replay: 0, effects: [] }), none);
+  assert.match(recoveredText({ ...p, at: 0, replay: 0, effects: [], left: leftOf(skipped.slice(0, 2)) }), /가져오지 않았습니다\(a\)\. 셸은/);
+});
+
+test("에이전트가 청한 이동을 예약하지 못하면 까닭을 말한다", () => {
+  const seat = { place: { kind: "central" as const }, why: null as string | null, os: "linux", isolated: true, cpus: 4, memMb: 8192 }, pc = { ...seat, place: { kind: "node" as const, id: "pc" } };
+  const say = (q: Partial<MoveRequest>, ...choices: (typeof seat | typeof pc)[]) => whyNotMoved({ reason: "r", remaining: "m", tools: [], destination: { kind: "central" }, ...q }, { choices }), at = { destination: pc.place };
+  assert.match(whyNotMoved({ reason: "r", remaining: "m", tools: [] }, null), /기록을 남기지 않는 세션이거나 .*한 번 더 하세요/);
+  assert.match(say({ destination: undefined }, seat), /조건에 맞으면서/); assert.match(say(at, seat), /쓸 수 있는 컴퓨터가 아닙니다/);
+  assert.match(say(at, { ...pc, why: "offline" }), /꺼져 있어요/); assert.match(say({}, { ...seat, why: "login" }), /중앙 컴퓨터에 AI 로그인이 없어/);
+  assert.match(say({ cpus: 8 }, seat), /CPU가 부족/); assert.match(say({ memMb: 9000 }, seat), /메모리가 부족/); assert.match(say({ os: "win32" }, seat), /운영체제가 아닙니다/);
+  assert.match(say({ tools: ["x"] }, seat), /도구를 빼고/); assert.match(say(at, { ...pc, isolated: false }), /사람이 화면에서/); assert.match(say({}, seat), /자리를 잡지 못했습니다\. 잠시 뒤/);
 });

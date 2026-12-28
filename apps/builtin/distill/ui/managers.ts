@@ -87,9 +87,9 @@ export async function renderFindings(host: HTMLElement): Promise<void> {
       try {
         const r = await api('/api/ui/org/manager-findings/apply', {
           method: 'POST', body: JSON.stringify({ ids: proposed.map((f: any) => f.id) }) });
-        toast(`적용 ${r.applied}건${r.failed ? ` · 실패 ${r.failed}건` : ''}${r.skipped ? ` · 건너뜀 ${r.skipped}건` : ''}`);
+        toast(`${r.applied}건을 적용했습니다.${r.failed ? ` ${r.failed}건은 적용하지 못했습니다.` : ''}${r.skipped ? ` ${r.skipped}건은 건너뛰었습니다.` : ''}`);
         reload();
-      } catch (e) { toast((e as Error).message, true); (btn as HTMLButtonElement).disabled = false; }
+      } catch (e) { toast('적용하지 못했습니다. ' + (e as Error).message, true); (btn as HTMLButtonElement).disabled = false; }
     });
     bar.append(
       el('span', { class: 'ctx-bulk-t', text: '적용 대기' }),
@@ -145,19 +145,19 @@ function findingRow(f: any, reload: () => void) {
           method: 'POST', body: JSON.stringify({ state: 'accepted', apply: true }) });
         toast(r.applied ? '분류를 옮겼습니다. 원래 분류는 이력에 남습니다' : '처리했지만 적용은 되지 않았습니다');
         reload();
-      } catch (e) { toast((e as Error).message, true); (apply as HTMLButtonElement).disabled = false; }
+      } catch (e) { toast('적용하지 못했습니다. ' + (e as Error).message, true); (apply as HTMLButtonElement).disabled = false; }
     });
     acts.append(apply);
   }
   const done = el('button', { class: 'btn btn-ghost btn-sm', text: '직접 고침' });
   done.addEventListener('click', async () => {
     try { await api(`/api/ui/org/manager-findings/${f.id}/resolve`, { method: 'POST', body: JSON.stringify({ state: 'resolved' }) }); toast('처리했습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    catch (e) { toast('처리하지 못했습니다. ' + (e as Error).message, true); }
   });
   const reject = el('button', { class: 'btn-text', text: '문제 아님' });
   reject.addEventListener('click', async () => {
     try { await api(`/api/ui/org/manager-findings/${f.id}/resolve`, { method: 'POST', body: JSON.stringify({ state: 'rejected' }) }); toast('반려했습니다. 다시 나오지 않습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    catch (e) { toast('반려하지 못했습니다. ' + (e as Error).message, true); }
   });
   acts.append(done, reject);
   card.append(acts);
@@ -252,7 +252,7 @@ function managerSummary(m: any, reload: () => void) {
   const toggle = el('button', { class: 'btn btn-ghost btn-sm', text: m.enabled ? '끄기' : '켜기' });
   toggle.addEventListener('click', async () => {
     try { await api('/api/ui/org/managers', { method: 'POST', body: JSON.stringify({ id: m.id, enabled: !m.enabled }) }); toast('저장했습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    catch (e) { toast('저장하지 못했습니다. ' + (e as Error).message, true); }
   });
   // 결정적 종류만 즉시 실행 — 판단이 필요한 종류는 배치라 여기서 못 끝낸다(버튼을 아예 안 만든다).
   const instant = m.kind === 'mismatch' || m.kind === 'outdated';
@@ -261,9 +261,9 @@ function managerSummary(m: any, reload: () => void) {
     (run as HTMLButtonElement).disabled = true;
     try {
       const r = await api('/api/ui/org/managers/run', { method: 'POST', body: JSON.stringify({ id: m.id }) });
-      toast(r.skipped ? r.skipped : `검사를 마쳤습니다. 새로 ${r.created ?? 0}건, 다시 ${r.repeated ?? 0}건`);
+      toast(r.skipped ? r.skipped : r.created || r.repeated ? `검사를 마쳤습니다. 새로 찾은 문제는 ${r.created ?? 0}건, 전에도 찾았던 문제는 ${r.repeated ?? 0}건입니다.` : '검사를 마쳤습니다. 찾은 문제가 없습니다.');
       reload();
-    } catch (e) { toast((e as Error).message, true); (run as HTMLButtonElement).disabled = false; }
+    } catch (e) { toast('검사를 실행하지 못했습니다. ' + (e as Error).message, true); (run as HTMLButtonElement).disabled = false; }
   });
   const edit = el('button', { class: 'btn btn-ghost btn-sm', text: '설정 열기' });
   edit.addEventListener('click', () => { editingKey = m.key; creating = false; reload(); });
@@ -275,7 +275,7 @@ function managerSummary(m: any, reload: () => void) {
     });
     if (!ok) return;
     try { await api('/api/ui/org/managers/remove', { method: 'POST', body: JSON.stringify({ id: m.id }) }); toast('삭제했습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    catch (e) { toast('삭제하지 못했습니다. ' + (e as Error).message, true); }
   });
   acts.append(toggle, ...(instant && m.enabled ? [run] : []), edit, del);
   card.append(acts);

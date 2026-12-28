@@ -211,9 +211,6 @@ const version=(r:Record<string,any>|undefined):FilesVersion|null => r ? {id:Numb
 export async function filesByDigest(run:string,digest:string) {
   return version(await one(itemsPool,"SELECT id,digest,manifest,side FROM org_execution_files WHERE run_ref=$1 AND digest=$2 ORDER BY id DESC LIMIT 1",[run,digest]));
 }
-/** 그 판을 담을 때 git 정보가 망가져 빼 둔 저장소(workspace-pack.ts). 떠나온 컴퓨터에만 있다. */
-export const leftRepos=async(run:string,digest="")=>(await q(itemsPool,`SELECT s->>'path' AS path FROM (SELECT manifest FROM org_execution_files WHERE run_ref=$1 AND digest=$2 ORDER BY id DESC LIMIT 1) f,
-  jsonb_array_elements(f.manifest->'skipped') s WHERE s->>'reason'='broken-repo'`,[run,digest])).map(r=>String(r.path));
 export async function latestFiles(a:Pick<Attempt,"run"|"attempt">,digest:string|null=null) {
   return version(await one(itemsPool,`SELECT id,digest,manifest,side FROM org_execution_files WHERE run_ref=$1 AND attempt=$2
     AND ($3::text IS NULL OR digest=$3) ORDER BY id DESC LIMIT 1`,[a.run,a.attempt,digest]));

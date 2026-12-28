@@ -21,7 +21,7 @@
   }
   function say() {
     var t = document.getElementById('share-wait-t'); if (!t) return;
-    t.textContent = '라이블리를 열지 못했어요. 인터넷 연결을 확인한 뒤 다시 공유해 주세요.';
+    t.textContent = '라이블리를 열지 못했습니다. 인터넷 연결을 확인한 뒤 다시 공유해 주세요.';
     app('ready');
   }
   window.addEventListener('error', function (e) {
@@ -44,7 +44,7 @@
 </head>
 <body data-ui="v2">
 <div id="app"><div id="v2-root" class="v2-share-root"><div class="v2-relay-page v2-share-notice"><div class="v2-relay-card" role="status">
-<p class="v2-relay-sub" id="share-wait-t">여는 중이에요</p>
+<p class="v2-relay-sub" id="share-wait-t">여는 중입니다</p>
 <button type="button" class="btn btn-primary v2-relay-close" id="share-wait-x">닫기</button>
 </div></div></div></div>
 <div id="toasts" aria-live="polite"></div>

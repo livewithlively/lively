@@ -193,7 +193,7 @@ export function openSharePopover(anchor: HTMLElement, s: ShareSess, onSaved?: (i
             + sessionInviteProjectToast(proj, projCfg)   // #5598 — 닫힌 프로젝트면 «프로젝트 «…»도 함께 볼 수 있어요.»
           : invites.length ? `${invites.length}명이 이 세션을 볼 수 있습니다.` : '비공개로 바꿨습니다. 이제 나만 볼 수 있습니다.');
         close();
-      } catch (e: any) { saving = false; paintAct(); toast('공유하지 못했습니다. ' + (e?.message || '알 수 없는 오류'), true); }
+      } catch (e: any) { saving = false; paintAct(); toast('공유하지 못했습니다. ' + (e?.message || ''), true); }
     };
 
     body.replaceChildren(...[

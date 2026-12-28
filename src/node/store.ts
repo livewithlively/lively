@@ -36,6 +36,8 @@ export interface OrgNode {
   guest?: unknown;
   /** #6707 — 같은 기기에서 직접 도는 노드의 id. */
   host_node?: string | null;
+  /** #6830 — 한꺼번에 맡는 위탁의 수. null = 기본값(읽을 때는 task-slots.taskSlotsOf 를 거친다). */
+  task_slots?: number | null;
   last_seen: string | null; created_by: string | null; created_at: string; updated_at: string;
 }
 
@@ -156,6 +158,14 @@ export async function setNodeEnabled(id: string, enabled: boolean): Promise<void
 //  중단시키면 결과를 잃는다). 즉시 끊어야 하면 enabled=false(연결 차단) 또는 태스크 취소를 쓴다.
 export async function setNodeShared(id: string, shared: boolean): Promise<void> {
   await itemsPool.query(`UPDATE org_node SET shared=$2, updated_at=now() WHERE id=$1`, [id, shared]);
+}
+
+/** #6830 — 한꺼번에 맡는 위탁의 수. null = 기본값을 따른다. 배포 중에는 새 게이트웨이가 이 칸보다 먼저 떠서 저장하지 못할 때가 있다. */
+export async function setNodeTaskSlots(id: string, slots: number | null): Promise<void> {
+  await itemsPool.query(`UPDATE org_node SET task_slots=$2, updated_at=now() WHERE id=$1`, [id, slots]).catch((e) => {
+    if ((e as { code?: string })?.code === "42703") throw new HttpError(503, "새 버전을 준비하는 중입니다. 잠시 뒤에 다시 저장해 주세요.");
+    throw e;
+  });
 }
 
 /** #5043 — 이 컴퓨터의 하네스 종료 규칙 값. null = 전부 워크스페이스 기본값을 따른다. 합치기·검증은 부르는 쪽(node-stop-rule-policy.ts)이 끝냈다. */

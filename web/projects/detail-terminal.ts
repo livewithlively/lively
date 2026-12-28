@@ -196,7 +196,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
         const r = await api(base + id + '/my-status', { method: 'POST', body: JSON.stringify({ message: input.value.trim() }) });
         m.status_message = r.status_message;
         back.remove(); toast('상태를 저장했습니다'); render();
-      } catch (e) { toast('실패했습니다. ' + e.message, true); saveBtn.disabled = false; }
+      } catch (e) { toast('상태를 저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
     };
     saveBtn.onclick = go;
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
@@ -236,7 +236,7 @@ function openSessionRename(s, reload) {
       // 노드 세션(#905 C4)은 node 를 함께 보내야 편집이 그 노드에 릴레이된다(안 보내면 게이트웨이 로컬 편집→소유권 오판 403).
       await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id), { method: 'POST', body: JSON.stringify({ label, node: (s.node && s.node.id) || undefined }) });
       back.remove(); toast('이름을 변경했습니다'); reload();
-    } catch (e) { toast('실패했습니다. ' + e.message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('이름을 바꾸지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
@@ -257,7 +257,7 @@ async function removeSession(s, reload) {
   try {
     const how = await retireSession(s);
     toast(how === 'trashed' ? '휴지통으로 보냈습니다. 휴지통에서 되돌릴 수 있습니다' : await endedToast(1, [s])); reload();
-  } catch (e) { toast('실패했습니다. ' + e.message, true); }
+  } catch (e) { toast('세션을 종료하지 못했습니다. ' + e.message, true); }
 }
 
 export { openProjectSessionForm, projectTerminalSection };

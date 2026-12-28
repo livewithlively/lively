@@ -458,7 +458,7 @@ export async function openEditPolicyDialog(app: { id: string; title: string; edi
     if (mode === 'members' && !chosen.size && !(await confirmEmpty())) return;
     try {
       await api('/api/ui/apps/' + encodeURIComponent(app.id) + '/edit-policy', { method: 'POST', body: JSON.stringify({ mode, members: [...chosen] }) });
-      toast(mode === 'all' ? `「${app.title}」은(는) 이제 구성원 누구나 고칠 수 있습니다.` : `「${app.title}」은(는) 이제 지정한 ${chosen.size}명(과 관리자)만 고칠 수 있습니다.`);
+      toast(mode === 'all' ? `이제 구성원 누구나 「${app.title}」을(를) 고칠 수 있습니다.` : `이제 관리자와 지정한 ${chosen.size}명만 「${app.title}」을(를) 고칠 수 있습니다.`);
       close(); onSaved?.();
     } catch (e: any) { toast('저장하지 못했습니다. ' + (e && e.message ? e.message : e), true); }
   })() }, el('span', { text: '저장' }));

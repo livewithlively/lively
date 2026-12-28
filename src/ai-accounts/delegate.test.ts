@@ -1,8 +1,8 @@
-// 위탁의 계정 이어 가기(#6830) — 언제 넘어가고 누구의 계정으로 가나. 틀렸을 때 나쁜 세 방향: 이미 일을 한 위탁을 처음부터 되풀이하는 것 · 쓰라고 한 적 없는 계정을 쓰는 것 · 남의 로그인을 다른 사람의 컴퓨터로 보내는 것.
+// 위탁의 계정 이어 가기(#6830) — 언제 넘어가고 누구의 계정으로 가나. 틀렸을 때 나쁜 세 방향: 이미 일을 한 위탁을 안내 없이 처음부터 되풀이하는 것 · 쓰라고 한 적 없는 계정을 쓰는 것 · 남의 로그인을 다른 사람의 컴퓨터로 보내는 것.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { accountId, type Account, type Assigned, type Listed, type Pools } from "./choose.js";
-import { canMove as canMoveAt, delegateCandidates, MAX_MOVES, moveCause, movesOf, type DelegateAsk } from "./delegate.js";
+import { canMove as canMoveAt, delegateCandidates, MAX_MOVES, moveCause, movesOf, resumeNote, workedIn, type DelegateAsk, type Move } from "./delegate.js";
 
 const NOW = Date.UTC(2026, 11, 24, 6), UNTIL = NOW + 40 * 3_600_000;
 const LIMIT = { limitedUntil: UNTIL, refusedAt: null }, REFUSED = { limitedUntil: null, refusedAt: NOW };
@@ -25,16 +25,36 @@ test("M2 · M3 ★ 도구를 하나도 쓰지 못하고 한도나 로그인 때�
   assert.deepEqual(moveCause({ block: LIMIT, tools: 0, summary: "You've hit your usage limit" }), { code: "limit", until: new Date(UNTIL).toISOString() });
   assert.deepEqual(moveCause({ block: REFUSED, tools: 0, summary: "401" }), { code: "login", until: null });
 });
-test("M5 ★ 도구를 하나라도 썼으면 넘어가지 않는다 — 이미 한 일을 되풀이한다", () => {
-  assert.equal(moveCause({ block: LIMIT, tools: 1, summary: "You've hit your usage limit" }), null);
+test("M5 ★ 도구를 하나라도 쓴 뒤에 끊겼으면 넘어가되 «일을 하다 끊겼다»고 적는다 — 다음 판이 처음부터 되풀이하지 않게", () => {
+  assert.deepEqual(moveCause({ block: LIMIT, tools: 1, summary: "You've hit your usage limit" }), { code: "limit", until: new Date(UNTIL).toISOString(), midway: true });
+  assert.deepEqual(moveCause({ block: REFUSED, tools: 7, summary: "커밋까지 했습니다" }), { code: "login", until: null, midway: true });
 });
 test("M6 ★ 하네스가 한 줄도 내지 않았으면 아무 일도 하지 않은 것이다 — 로그인하지 않은 Codex 는 까닭을 stderr 에만 적는다", () => {
   assert.deepEqual(moveCause({ block: REFUSED, tools: null, summary: "" }), { code: "login", until: null });
 });
-test("M7 · M8 ★ 무엇을 했는지 모르면 넘어가지 않는다 — 옛 컴퓨터의 보고 · 시간 상한 · 무출력 · 노드 유실", () => {
-  assert.equal(moveCause({ block: LIMIT, tools: null, summary: "You've hit your usage limit" }), null);
-  assert.equal(moveCause({ block: LIMIT, tools: null, summary: undefined }), null);
-  assert.equal(moveCause({ block: LIMIT, tools: null, summary: null }), null);
+test("M7 ★ 도구를 몇 번 썼는지 모르는 판이 한 줄이라도 냈으면 일을 한 것으로 본다", () => {
+  assert.deepEqual(moveCause({ block: LIMIT, tools: null, summary: "You've hit your usage limit" }), { code: "limit", until: new Date(UNTIL).toISOString(), midway: true });
+  assert.deepEqual([workedIn({ tools: null, summary: "x" }), workedIn({ tools: null, summary: "" }), workedIn({ tools: 0, summary: "x" }), workedIn({ tools: 1, summary: "" })], [true, false, false, true]);
+});
+test("M8 ★ 하네스가 끝낸 판이 아니면 넘어가지 않는다 — 시간 상한 · 무출력 · 노드 유실은 요약이 아예 없다", () => {
+  for (const summary of [undefined, null]) { assert.equal(workedIn({ tools: null, summary }), null); assert.equal(moveCause({ block: LIMIT, tools: null, summary }), null); }
+});
+
+const ID1 = "0199f0e1-aaaa-7bbb-8ccc-000000000001", ID2 = "0199f0e1-aaaa-7bbb-8ccc-000000000002", mv = (o: Partial<Move> = {}): Move => ({ code: "limit", until: null, said: null, ...o });
+test("R1 ★ 시작도 못 한 판만 있으면 안내가 없다 — 받은 지시로 처음부터 돈다", () => {
+  assert.equal(resumeNote([], "codex"), null); assert.equal(resumeNote([mv(), mv({ code: "login" })], "claude"), null);
+});
+test("R2 ★ 일을 하다 끊겼으면 까닭 · 앞 대화의 기록 자리 · 되풀이하지 말 것을 알려 준다 — 하네스마다 기록의 자리가 다르다", () => {
+  const codex = resumeNote([mv({ midway: true, conversation: ID1 })], "codex")!, claude = resumeNote([mv({ code: "login", midway: true, conversation: ID1 })], "claude")!;
+  assert.match(codex, /한도가 차서/); assert.ok(codex.includes(`$HOME/.codex/sessions/*/*/*/rollout-*-${ID1}.jsonl`)); assert.match(codex, /되풀이하지 마세요/);
+  assert.match(claude, /로그인이 끊겨서/); assert.ok(claude.includes(`\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/*/${ID1}.jsonl`)); assert.ok(!claude.includes(".codex"));
+});
+test("R3 ★ 여러 번 끊겼으면 끊긴 대화를 모두 적는다 — 시작도 못 한 판은 적지 않는다", () => {
+  const t = resumeNote([mv({ midway: true, conversation: ID1 }), mv({ said: "시작 못 함" }), mv({ code: "login", midway: true, conversation: ID2 })], "codex")!;
+  assert.deepEqual([...t.matchAll(/rollout-\*-([0-9a-f-]+)\.jsonl/g)].map((m) => m[1]), [ID1, ID2]); assert.match(t, /로그인이 끊겨서/, "마지막에 끊긴 까닭");
+});
+test("R4 대화 번호를 모르면 그렇다고 하고 폴더를 보게 한다", () => {
+  for (const conversation of [null, undefined, ""]) { const t = resumeNote([mv({ midway: true, conversation: conversation as string | null })], "codex")!; assert.match(t, /찾지 못했습니다/); assert.ok(!t.includes("rollout")); }
 });
 test("X4 ★ 정리 업무도 잇는다 — 중앙 샌드박스에서 돈 판은 아니다(접수할 때 계정을 고르므로 다음 차례가 다시 고른다)", () => {
   assert.equal(canMove(row({ exec_profile: "context" })), true);

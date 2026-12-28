@@ -385,7 +385,7 @@ function dropPlan() { try { sessionStorage.removeItem(PLAN_KEY); } catch (_) { /
 function foldGuideTour(say: boolean) {
   if (!loadPlan()) return;
   dropPlan();
-  if (say) toast('둘러보기를 닫았어요 — 사용 가이드 › Lively 둘러보기에서 원하는 섹션부터 다시 시작할 수 있어요.');
+  if (say) toast('둘러보기를 닫았습니다. [사용 가이드]의 [Lively 둘러보기]에서 원하는 섹션부터 다시 볼 수 있습니다.');
 }
 // j 번째 장면 뒤에 '다른 탭'의 장면이 남았으면 그 탭(다음 이동처), 없으면 null(=이 장면에서 마무리).
 function nextTabAfter(plan: any, j: number) {
@@ -483,14 +483,12 @@ function finishGuideTour(courses: string[]) {
   markSectionsDone(courses);
   // #853 '프로젝트 체험'은 둘러보기와 별개 — 완주 시 시작하기 화면으로 복귀(둘러보기 랜딩·완주 문구 안 씀).
   if (courses.length === 1 && courses[0] === 'project-do') {
-    toast('프로젝트 체험 완료 — 방금 만든 프로젝트에서 이어서 일해 보세요!');
+    toast('프로젝트 체험을 마쳤습니다. 방금 만든 프로젝트에서 이어서 일할 수 있습니다.');
     location.hash = '#/start/project';
     return;
   }
   const rest = COURSES.filter(TOUR_ONLY).filter((c) => !isSectionDone(c.key));
-  toast(rest.length
-    ? courses.map(courseLabel).join(' · ') + ' 섹션 완료 — 남은 ' + rest.map((c) => c.label).join(' · ') + ' 섹션도 골라 볼 수 있어요.'
-    : 'Lively 둘러보기 완주 — 수고했어요!');
+  toast(rest.length ? `${courses.map(courseLabel).join(', ')} 섹션을 마쳤습니다. ${rest.map((c) => c.label).join(', ')} 섹션이 남아 있습니다.` : 'Lively 둘러보기를 모두 마쳤습니다.');
   location.hash = '#/learn/tour'; // 랜딩으로 복귀(섹션 ✓ · 완주 배지)
 }
 
