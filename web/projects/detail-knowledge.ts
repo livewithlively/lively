@@ -20,7 +20,7 @@ function projectKnowledgeSection(id, p, reload) {
   const card = el('div', { class: 'card', style: 'margin-bottom:18px' });
   // 연결 액션 — 섹션 우상단이 아니라 **필요 지식 칼럼 머리**에 둔다(#1133 피드백: 버튼이 연결 대상(필요지식 박스)과
   //  떨어져 있어 눈에 안 들어옴). 관계(필요/산출)는 여전히 픽커 라디오에서 고른다(#317 단일 픽커 유지).
-  const knAddBtn = el('button', { class: 'btn btn-ghost btn-sm pjk-add-btn', type: 'button', text: '＋ 지식 연결', 'data-tour': 'pd-link-kn',   // #853 '프로젝트 체험' 투어 앵커
+  const knAddBtn = el('button', { class: 'btn btn-ghost btn-sm pjk-add-btn', type: 'button', glyph: '＋ 지식 연결', 'data-tour': 'pd-link-kn',   // #853 '프로젝트 체험' 투어 앵커
     title: '관련 지식을 추천받거나 검색해 연결합니다. 필요한 지식인지 만든 지식인지는 고를 때 정합니다. 없으면 직접 작성할 수 있습니다',
     onclick: () => openKnowledgePicker(id, 'required',
       { required: cur.required.map(knName), produced: cur.produced.map(knName) }, refresh) });  // 관계별 연결 상태(#1133)
@@ -61,7 +61,7 @@ function projectKnowledgeSection(id, p, reload) {
       catch (e) { addBtn.disabled = false; toast('연결하지 못했습니다. ' + e.message, true); } };
     return el('div', { class: 'pjk-rec-row' },
       el('a', { class: 'pjk-rec-title', href: '#/k/' + encodeURIComponent(name), ...KN_NEW_TAB, text: m.title || name }),
-      m.shares_category ? el('span', { class: 'kn-chip', title: '프로젝트와 같은 분류', text: '📁' }) : null,
+      m.shares_category ? el('span', { class: 'kn-chip', title: '프로젝트와 같은 분류', glyph: '📁' }) : null,
       pct > 0 ? el('span', { class: 'admin-hint pjk-rec-pct', title: '의미 유사도', text: pct + '%' }) : null,
       addBtn);
   }
@@ -110,7 +110,7 @@ function projectKnowledgeSection(id, p, reload) {
         (k.injection && k.injection !== 'recalled') ? knInjectChip(k.injection) : null,
         (k.provenance && k.provenance !== 'authored') ? knProvChip(k.provenance) : null,
         (k.lifecycle && k.lifecycle !== 'active') ? lifecycleDot(k.lifecycle) : null));
-    const x = el('button', { class: 'pjk-row-x', type: 'button', title: '연결 해제', text: '✕' });
+    const x = el('button', { class: 'pjk-row-x', type: 'button', title: '연결 해제', glyph: '✕' });
     x.onclick = async (ev) => { ev.preventDefault();
       try { await api('/api/ui/v6/projects/' + id + '/knowledge', { method: 'POST', body: JSON.stringify({ name, relation, unlink: true }) }); toast('연결을 해제했습니다'); refresh(); }
       catch (e) { toast('연결을 해제하지 못했습니다. ' + e.message, true); } };
@@ -149,15 +149,15 @@ function projectKnowledgeSection(id, p, reload) {
 
   const flow = el('div', { class: 'pjk-flow' },
     reqCol,
-    el('div', { class: 'pjk-arrow', 'aria-hidden': 'true', text: '→' }),
+    el('div', { class: 'pjk-arrow', 'aria-hidden': 'true', glyph: '→' }),
     node,
-    el('div', { class: 'pjk-arrow', 'aria-hidden': 'true', text: '→' }),
+    el('div', { class: 'pjk-arrow', 'aria-hidden': 'true', glyph: '→' }),
     prodCol);
 
   // 길면(특정 높이 초과) 접기 — 본문 섹션과 동일한 펼침 알약(.proj-detail-body-expand). 짧으면 컨트롤 숨기고 펼쳐 둔다.
   const collapseBox = el('div', { class: 'pjk-collapse collapsed' }, flow);
   const exLbl = el('span', { class: 'lbl', text: '더 보기' });
-  const exCaret = el('span', { class: 'caret', text: '⌄' });
+  const exCaret = el('span', { class: 'caret', glyph: '⌄' });
   const exBtn = el('button', { class: 'proj-detail-body-expand', type: 'button' }, exLbl, exCaret);
   const exRow = el('div', { class: 'proj-detail-body-expand-row pjk-expand-row' }, exBtn);
   let userExpanded = false;  // 사용자가 펼쳤는지 기억 — 재측정 후에도 상태 보존.

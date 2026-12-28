@@ -502,7 +502,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //  자주 바뀌는 **상태**(점+라벨)와, 잘 안 바뀌는 **무엇으로 도는가**(이 알약).
   // 살아 있지 않거나 남의 세션이면 읽기 전용으로 남고, 내가 만든 라이브 세션은 바로 아래 실행 설정 선택기가 대신한다.
   const runEl = el('span', { class: 'sc-run', hidden: true });
-  const moreBtn = el('button', { class: 'btn-text sc-act', type: 'button', text: '⋯', title: '이 세션에 할 수 있는 것들', 'aria-label': '더 보기', onclick: () => openMore() }) as HTMLButtonElement;
+  const moreBtn = el('button', { class: 'btn-text sc-act', type: 'button', glyph: '⋯', title: '이 세션에 할 수 있는 것들', 'aria-label': '더 보기', onclick: () => openMore() }) as HTMLButtonElement;
   //  #4229 후속(원준 2026-09-26) — 폰의 세션 화면은 맨 위 줄(≡·검색)을 걷고 터미널이 화면을 다 쓴다. 사이드바는 이 단추로 연다
   //   (셸의 ☰ 과 같은 서랍 — 셸이 준 onOpenSidebar). 사이드바가 없는 화면(팝아웃·클래식)엔 단추가 없다. 데스크톱에선 CSS 가 숨긴다.
   const openSidebar = opts.onOpenSidebar;
@@ -550,7 +550,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     replaceKids(facesEl,
       ...shown.map((v) => personFace(v.id, v.here ? 'sc-face' : 'sc-face sc-face-off', v.name)),
       rest > 0 ? el('span', { class: 'sc-face sc-face-more', text: '+' + rest }) : null,
-      el('span', { class: 'sc-face sc-face-add', text: '＋' }));
+      el('span', { class: 'sc-face sc-face-add', glyph: '＋' }));
     facesEl.hidden = false;
   }
   //  저장하면 명단을 바로 줄에 반영한다 — 사이드바 목록을 다시 받을 때까지 옛 명단이 남지 않게.
@@ -1813,7 +1813,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       };
       return el('div', { class: 'v2set-step', role: 'group', 'aria-label': aria },
         el('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-label': aria + ' 낮추기', text: '−', onclick: () => go(-1) }), vEl,
-        el('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-label': aria + ' 높이기', text: '+', onclick: () => go(1) }));
+        el('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-label': aria + ' 높이기', glyph: '+', onclick: () => go(1) }));
     };
     //  순서(원준 2026-12-18): 색상 테마 · 커서 모양 · 글꼴 · 글자 크기 · 마우스 휠 속도 · 트랙패드 민감도.
     return [

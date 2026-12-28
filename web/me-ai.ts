@@ -178,7 +178,7 @@ export function headlessLoginPanel(h: { key: string; label: string; kind?: strin
 
   const paint = () => {
     const addr = el('code', { class: 'aiacct-addr', text: '주소를 받는 중입니다…' });
-    const open = el('a', { class: 'btn btn-primary btn-sm', target: '_blank', rel: 'noopener', text: '열기 ↗', hidden: true });
+    const open = el('a', { class: 'btn btn-primary btn-sm', target: '_blank', rel: 'noopener', glyph: '열기 ↗', hidden: true });
     const code = aiLoginCodeRow();
     const pasteRow = el('div', { class: 'aiacct-paste', hidden: true });
     const inp = el('input', { class: 'input', type: 'text', placeholder: '브라우저에서 받은 코드', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;

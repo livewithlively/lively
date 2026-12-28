@@ -25,12 +25,12 @@ export function installSelectionMotion(doc: Document): void {
   const items = (group: HTMLElement): HTMLElement[] => ([...group.children] as HTMLElement[]).filter((n) => !n.classList.contains('lv-selection-indicator') && n.matches('button,a,[role="tab"],[role="radio"]') && n.offsetWidth > 0);
   const mark = (group: HTMLElement): HTMLElement | null => group.querySelector<HTMLElement>(':scope > .lv-selection-indicator');
   const place = (el: HTMLElement, left: number, top: number, width: number, height: number): void => { el.style.cssText = `left:${left}px;top:${top}px;width:${width}px;height:${height}px`; };
-  //  글이 길어 넘치면 먼저 여백을 줄이고, 그래도 넘치면 개수를 접는다. 옆으로 밀려 잘리는 선택지가 없게 한다.
+  //  글이 길어 넘치면 먼저 여백을 줄이고, 그다음 글자를 줄인다. 그래도 넘치면(선택지가 아주 많을 때) 그 묶음만 옆으로 밀린다.
   function fit(group: HTMLElement): void {
     const key = group.clientWidth + ':' + group.textContent;
     if (group.dataset.lvFit === key) return;
-    group.classList.remove('is-tight', 'is-tighter');
-    for (const step of ['is-tight', 'is-tighter']) if (group.scrollWidth > group.clientWidth + 1) group.classList.add(step);
+    group.classList.remove('is-tight', 'is-tighter', 'is-long');
+    for (const step of ['is-tight', 'is-tighter', 'is-long']) if (group.scrollWidth > group.clientWidth + 1) group.classList.add(step);
     group.dataset.lvFit = key;
   }
   function paint(): void {
@@ -43,7 +43,8 @@ export function installSelectionMotion(doc: Document): void {
       let indicator = mark(group);
       if (!selected || list.length < 2) {
         if (indicator && !indicator.hidden) indicator.hidden = true;
-        group.classList.remove('lv-selection-motion');
+        //  없는 클래스를 빼도 class 속성은 다시 쓰인다 — 관찰이 그걸 변화로 보고 매 프레임 다시 그리게 된다.
+        if (group.classList.contains('lv-selection-motion')) group.classList.remove('lv-selection-motion');
         continue;
       }
       if (!group.classList.contains('lv-selection-motion')) group.classList.add('lv-selection-motion');

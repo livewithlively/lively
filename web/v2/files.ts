@@ -89,7 +89,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
     for (const p of parts) {
       acc = acc ? acc + '/' + p : p;
       const to = acc;
-      kids.push(el('span', { class: 'fx-crumb-sep', text: '›', 'aria-hidden': 'true' }));
+      kids.push(el('span', { class: 'fx-crumb-sep', glyph: '›', 'aria-hidden': 'true' }));
       kids.push(el('button', { class: 'fx-crumb', type: 'button', text: p, title: '/' + to, onclick: () => { void loadDir(to); } }));
     }
     pathEl.replaceChildren(...kids);
@@ -152,7 +152,7 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
     const dlUrl = sUrl('/file?path=' + encodeURIComponent(rel) + '&download=1');
     const mkBtn = (label: string, onClick: () => void): HTMLElement => el('button', { class: 'fx-hbtn', type: 'button', text: label, onclick: onClick });
     const bar = el('div', { class: 'fx-pbar' },
-      el('button', { class: 'fx-hbtn', type: 'button', text: '← 뒤로', onclick: () => { void loadDir(curDir); } }),
+      el('button', { class: 'fx-hbtn', type: 'button', glyph: '← 뒤로', onclick: () => { void loadDir(curDir); } }),
       el('span', { class: 'fx-pname', title: name, text: name }));
     const stage = el('div', { class: 'fx-pstage' }, el('p', { class: 'v2-empty', text: '불러오는 중…' }));
     scroll.replaceChildren(bar, stage);
@@ -180,8 +180,8 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
     }
     if (destroyed || mine !== seq) return;
     bar.append(...out.tools,
-      shareRel ? el('a', { class: 'fx-hbtn', href: fileLinkUrl(shareRoot as string, shareRel), target: '_blank', rel: 'noopener', title: '자료 보기(새 탭) — 미리보기 · 정보 · 내려받기', 'aria-label': '자료 보기(새 탭)', text: '↗' }) : null,
-      el('button', { class: 'fx-hbtn', type: 'button', title: '다운로드', text: '⬇', onclick: () => { void download(rel, name); } }));
+      shareRel ? el('a', { class: 'fx-hbtn', href: fileLinkUrl(shareRoot as string, shareRel), target: '_blank', rel: 'noopener', title: '자료 보기(새 탭) — 미리보기 · 정보 · 내려받기', 'aria-label': '자료 보기(새 탭)', glyph: '↗' }) : null,
+      el('button', { class: 'fx-hbtn', type: 'button', title: '다운로드', glyph: '⬇', onclick: () => { void download(rel, name); } }));
     stage.replaceChildren(out.body);
   }
 

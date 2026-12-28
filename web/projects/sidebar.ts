@@ -104,7 +104,7 @@ function pjvListGroup(g, reload, canDelete, fields, anchorId, meId, taskCtx, nes
   }
 
   let open = !!g.open;
-  const gcaret = el('button', { class: 'pjv-tgroup-caret', type: 'button', text: open ? '▾' : '▸', 'aria-expanded': String(open) });
+  const gcaret = el('button', { class: 'pjv-tgroup-caret', type: 'button', glyph: open ? '▾' : '▸', 'aria-expanded': String(open) });
   bodyEl.hidden = !open;
   const setOpen = (o) => { open = o; pjvListOpen.set(g.key, o); setGlyph(gcaret, o ? '▾' : '▸'); gcaret.setAttribute('aria-expanded', String(o)); bodyEl.hidden = !o; };
   gcaret.onclick = (e) => { e.stopPropagation(); setOpen(!open); };
@@ -204,7 +204,7 @@ function pjvWireMore(btn: HTMLElement, host: HTMLElement | null, title: string, 
 
 // 인라인 리스트 그룹 헤더의 ⋯ — 왼쪽 목록의 리스트 메뉴와 같다.
 function pjvListMore(list, reload) {
-  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '리스트 메뉴', 'aria-label': '리스트 메뉴', text: '⋯' });
+  const btn = el('button', { class: 'pjv-trow-more', type: 'button', title: '리스트 메뉴', 'aria-label': '리스트 메뉴', glyph: '⋯' });
   pjvWireMore(btn, null, String(list.name || ''), '리스트', () => pjvListMenuRows(list, reload));
   return btn;
 }
@@ -275,7 +275,7 @@ function pjvManageFolderProjects(list, reload) {
       ? others.slice(0, 50).map((p) => el('div', { class: 'pjv-foldman-row' },
           el('span', { class: 'pjv-foldman-name' + (p.status === 'done' ? ' done' : ''), text: p.name }),
           p.list_id != null ? el('span', { class: 'pjv-foldman-cur', text: '다른 리스트' }) : null,
-          el('button', { class: 'pjv-foldman-btn add', type: 'button', text: '＋ 추가', onclick: () => move(p, list.id) })))
+          el('button', { class: 'pjv-foldman-btn add', type: 'button', glyph: '＋ 추가', onclick: () => move(p, list.id) })))
       : [el('div', { class: 'pjv-menu-empty', text: q ? '일치하는 프로젝트가 없습니다.' : '추가할 프로젝트가 없습니다.' })]));
   };
   searchIn.addEventListener('input', paint);

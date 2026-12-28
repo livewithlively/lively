@@ -35,7 +35,7 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
     return el('label', { class: 'pjk-rel-opt' }, inp, el('span', { text: label }));
   };
   // '직접 작성'은 칼럼 버튼에서 빼 픽커 안으로 옮김(#317 정리) — 찾는 지식이 없을 때 그 관계 그대로 새 작성 페이지로.
-  const createLink = el('a', { href: '#', style: 'margin-left:auto; font-size:12.5px; color:var(--blue); text-decoration:none; white-space:nowrap;', text: '＋ 직접 작성' });
+  const createLink = el('a', { href: '#', style: 'margin-left:auto; font-size:12.5px; color:var(--blue); text-decoration:none; white-space:nowrap;', glyph: '＋ 직접 작성' });
   createLink.onclick = (e) => { e.preventDefault(); location.hash = '#/knowledge/new?project=' + id + '&relation=' + curRel; };
   const relRow = el('div', { class: 'pjk-rel-row' },
     el('span', { class: 'admin-hint', text: '연결 관계' }), mkRadio('required', '필요'), mkRadio('produced', '산출'), createLink);
@@ -46,7 +46,7 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
   // 한 줄(추천·검색 공용). isRec 면 유사도/분류 뱃지를 제목 옆에.
   function pickRow(m, isRec) {
     const pct = Math.round((Number(m.similarity) || 0) * 100);
-    const addBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '＋ 연결' });
+    const addBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '＋ 연결' });
     addBtn.onclick = async () => {
       addBtn.disabled = true;
       try { await api('/api/ui/v6/projects/' + id + '/knowledge', { method: 'POST', body: JSON.stringify({ name: m.name, relation: curRel }) });
@@ -54,7 +54,7 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
       catch (e) { addBtn.disabled = false; toast('연결하지 못했습니다. ' + e.message, true); }
     };
     const tags = isRec ? el('span', { style: 'flex:none; display:inline-flex; gap:6px; align-items:baseline;' },
-      m.shares_category ? el('span', { class: 'kn-chip', title: '프로젝트와 같은 분류', text: '📁 같은 분류' }) : null,
+      m.shares_category ? el('span', { class: 'kn-chip', title: '프로젝트와 같은 분류', glyph: '📁 같은 분류' }) : null,
       pct > 0 ? el('span', { class: 'admin-hint', title: '의미 유사도(코사인)', text: pct + '%' }) : null) : null;
     const titleEl = isRec
       ? el('div', { class: 'row-title', style: 'display:flex; justify-content:space-between; gap:8px; align-items:baseline;' }, el('span', { text: m.title || m.name }), tags)

@@ -360,7 +360,7 @@ function pjvStdColHead(surface, key, label) {
   const nameEl = el('span', { class: 'pjv-thcol-name', text: label, title: label });
   if (surface === 'proj' && key !== 'sess') pjvHeadSortable(nameEl, key); // 클릭 정렬(#541) — 내 세션 제외
   const cell = el('div', { class: 'pjv-tcell pjv-colhead pjv-stdcol', 'data-col': key }, nameEl); // data-col: 열 순서 드래그(#611)
-  const menuBtn = el('button', { class: 'pjv-thcol-menu', type: 'button', text: '⋯', 'aria-label': label + ' 컬럼 옵션' });
+  const menuBtn = el('button', { class: 'pjv-thcol-menu', type: 'button', glyph: '⋯', 'aria-label': label + ' 컬럼 옵션' });
   menuBtn.onclick = (e) => {
     e.stopPropagation();
     showRowMenu(menuBtn, [{ label: '이 컬럼 숨기기', icon: 'x', run: () => {
@@ -444,7 +444,7 @@ function pjvHeadSortable(labelEl, colKey) {
   if (!pjvSortCtx) return;
   const ctx = pjvSortCtx;
   const cur = ctx.colSort;
-  if (cur && cur.key === colKey) labelEl.append(el('span', { class: 'pjv-sort-ind', text: cur.dir === -1 ? '↓' : '↑', 'aria-hidden': 'true' }));
+  if (cur && cur.key === colKey) labelEl.append(el('span', { class: 'pjv-sort-ind', glyph: cur.dir === -1 ? '↓' : '↑', 'aria-hidden': 'true' }));
   labelEl.classList.add('pjv-sortable'); // 커서/호버 어포던스는 실제 리스너가 붙은 헤더만(#541 리뷰 — 거짓 어포던스 방지)
   labelEl.title = '클릭해서 정렬 (오름차순, 내림차순, 해제 순서)';
   labelEl.addEventListener('click', (e) => {

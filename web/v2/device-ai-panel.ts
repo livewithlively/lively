@@ -84,7 +84,7 @@ export function devicePanel(d: ImportDevice, ai: string, install: boolean, close
     const list = steps();
     const paste = ai === 'claude';
     const wait = el('span', { class: 'ob-gs-wait', text: '로그인 주소를 받는 중이에요…' });
-    const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener noreferrer', text: '브라우저 열기 ↗', hidden: true });
+    const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener noreferrer', glyph: '브라우저 열기 ↗', hidden: true });
     const code = aiLoginCodeRow();
     const inp = el('input', { class: 'input ob-gs-in', type: 'text', placeholder: '인증 코드', 'aria-label': label + ' 인증 코드', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
     const clip = el('button', { type: 'button', class: 'btn btn-ghost btn-sm ob-gs-clip', text: '붙여넣기' }) as HTMLButtonElement;

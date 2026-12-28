@@ -247,7 +247,7 @@ function projectTimelineSection(id, members, base) {
     body.replaceChildren(list);
     if (acts.length > LIMIT) {
       const rest = acts.slice(LIMIT);
-      const moreBtn = el('button', { class: 'btn btn-ghost btn-sm proj-tl-more', text: '＋ ' + rest.length + '개 더 보기' });
+      const moreBtn = el('button', { class: 'btn btn-ghost btn-sm proj-tl-more', glyph: ['＋', rest.length + '개 더 보기'] });
       moreBtn.onclick = () => { for (const a of rest) list.append(actRow(a)); moreBtn.remove(); };
       body.append(moreBtn);
     }

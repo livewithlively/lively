@@ -96,7 +96,7 @@ function openLocalWorkModal(id, p, opts?) {
     rmBtn.onclick = () => { rowEl.remove(); rows = rows.filter((r) => r !== rowObj); regen(); };
     branchVis(); reposWrap.append(rowEl); regen();
   };
-  const addRepoBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '+ 레포 추가', onclick: () => addRow() });
+  const addRepoBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '+ 레포 추가', onclick: () => addRow() });
 
   // 카탈로그(모델·자동승인) 로드
   (async () => {

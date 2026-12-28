@@ -82,7 +82,7 @@ function pjvFilterFieldMenu(anchor, current, onPick) {
       const on = current === f.key;
       const it = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
         pjvFilterFieldIcon(f.key), el('span', { class: 'pjv-fieldpick-name', text: f.label }),
-        el('span', { class: 'pjv-menu-check', text: on ? '✓' : '' }));
+        el('span', { class: 'pjv-menu-check', glyph: on ? '✓' : '' }));
       it.onclick = (e) => { e.stopPropagation(); close(); onPick(f.key); };
       return it;
     }));

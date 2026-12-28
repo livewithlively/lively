@@ -73,7 +73,7 @@ export async function collectorPresetEditor(detail: HTMLElement, _data?: unknown
 
   if (creating && canEdit) body.append(presetForm(null, builtin, reload, privateNet));
   else if (canEdit) {
-    const add = el('button', { class: 'btn btn-primary', text: '+ 수집 방식 만들기' });
+    const add = el('button', { class: 'btn btn-primary', glyph: '+ 수집 방식 만들기' });
     add.addEventListener('click', () => { creating = true; editingKey = null; reload(); });
     body.append(el('div', { class: 'ctx-actions' }, add));
   } else {

@@ -86,7 +86,7 @@ export function switcherTop(opts?: { people?: Record<string, any>; faces?: strin
     faceIds.length ? el('span', { class: 'v2-wscard-faces', 'aria-hidden': 'true' },
       ...faceIds.map((id) => personFace(id, 'v2-wscard-face', String(people[id]?.display_name || id))),
       more ? el('i', { class: 'v2-wscard-more', text: '+' + more }) : null) : null,
-    el('span', { class: 'v2-ws-car', 'aria-hidden': 'true', text: '▾' })) as HTMLButtonElement;
+    el('span', { class: 'v2-ws-car', 'aria-hidden': 'true', glyph: '▾' })) as HTMLButtonElement;
   btn.onclick = (e) => { e.preventDefault(); openWorkspaceMenu(btn); };
   return el('div', { class: 'v2-side-top' }, btn);
 }
@@ -111,7 +111,7 @@ async function openMenu(anchor: HTMLElement): Promise<void> {
     panel.append(mineWrap);
     const createForm = el('div', { class: 'v2-ws-linkform', hidden: true }) as HTMLElement;
     panel.append(
-      el('button', { class: 'v2-ws-item add', type: 'button', text: '＋ 워크스페이스 만들기', onclick: () => { createForm.hidden = !createForm.hidden; if (!createForm.hidden) (createForm.querySelector('input') as HTMLInputElement)?.focus(); } }),
+      el('button', { class: 'v2-ws-item add', type: 'button', glyph: '＋ 워크스페이스 만들기', onclick: () => { createForm.hidden = !createForm.hidden; if (!createForm.hidden) (createForm.querySelector('input') as HTMLInputElement)?.focus(); } }),
       createForm);
     buildCreateForm(createForm);
     void refreshMine(mineWrap);
@@ -148,7 +148,7 @@ async function openMenu(anchor: HTMLElement): Promise<void> {
   const teamWrap = el('div', { class: 'v2-ws-team' }, sectionLabel('개인의 것을 올릴 팀'), el('p', { class: 'v2-ws-loading', text: '불러오는 중…' }));
   const linkForm = el('div', { class: 'v2-ws-linkform', hidden: true }) as HTMLElement;
   teamSection.append(teamWrap,
-    el('button', { class: 'v2-ws-item add', type: 'button', text: '＋ 팀 워크스페이스 연결', onclick: () => { linkForm.hidden = !linkForm.hidden; if (!linkForm.hidden) (linkForm.querySelector('input') as HTMLInputElement)?.focus(); } }),
+    el('button', { class: 'v2-ws-item add', type: 'button', glyph: '＋ 팀 워크스페이스 연결', onclick: () => { linkForm.hidden = !linkForm.hidden; if (!linkForm.hidden) (linkForm.querySelector('input') as HTMLInputElement)?.focus(); } }),
     linkForm);
   panel.append(teamSection);
   buildLinkForm(linkForm, () => refreshTeam(teamWrap));
@@ -304,7 +304,7 @@ export function switcherName(): HTMLElement {
   const btn = el('button', { class: 'v2-ws v2-side-wsn', type: 'button', 'aria-haspopup': 'menu',
     title: `${w.name} (${kindText} 워크스페이스). 누르면 워크스페이스 메뉴가 열립니다` },
     el('span', { class: 'v2-side-wsn-t', text: w.name }),
-    el('span', { class: 'v2-ws-car', 'aria-hidden': 'true', text: '▾' })) as HTMLButtonElement;
+    el('span', { class: 'v2-ws-car', 'aria-hidden': 'true', glyph: '▾' })) as HTMLButtonElement;
   btn.onclick = (e) => { e.preventDefault(); openWorkspaceMenu(btn); };
   return btn;
 }
@@ -409,12 +409,12 @@ function mineRow(w: any, active: boolean, wrap: HTMLElement): HTMLElement {
     active ? el('span', { class: 'v2-ws-check', 'aria-hidden': 'true', text: '✓ 지금 여기' }) : null) as HTMLButtonElement;
   const acts: HTMLElement[] = [];
   if (w.role === 'owner' && !w.is_primary) {
-    acts.push(el('button', { class: 'v2-ws-auto', type: 'button', title: '이름 바꾸기', 'aria-label': '이름 바꾸기', text: '✎', onclick: async () => {
+    acts.push(el('button', { class: 'v2-ws-auto', type: 'button', title: '이름 바꾸기', 'aria-label': '이름 바꾸기', glyph: '✎', onclick: async () => {
       const name = await promptDialog({ title: '워크스페이스 이름 바꾸기', value: String(w.name || ''), confirmText: '바꾸기' });
       if (!name || !name.trim() || name.trim() === String(w.name || '')) return;
       try { await api('/api/ui/me/workspaces/update', { method: 'POST', body: JSON.stringify({ slug: w.slug, name: name.trim() }) }); await refreshMine(wrap); }
       catch (e: any) { toast('바꾸지 못했습니다. ' + (e?.message || e), true); } } }) as HTMLElement);
-    acts.push(el('button', { class: 'v2-ws-del', type: 'button', title: '보관. 이 목록에서 숨기고 데이터는 남깁니다', 'aria-label': '보관', text: '✕', onclick: async () => {
+    acts.push(el('button', { class: 'v2-ws-del', type: 'button', title: '보관. 이 목록에서 숨기고 데이터는 남깁니다', 'aria-label': '보관', glyph: '✕', onclick: async () => {
       if (!await confirmDialog({ title: `'${w.name || w.slug}' 워크스페이스를 보관할까요?`, message: '이 목록에서 사라집니다. 데이터는 지워지지 않습니다.', confirmText: '보관' })) return;
       try { await api('/api/ui/me/workspaces/delete', { method: 'POST', body: JSON.stringify({ slug: w.slug }) });
         if (active) { switchTo('primary'); return; }
@@ -470,7 +470,7 @@ function teamRow(l: any, wrap: HTMLElement): HTMLElement {
     onclick: async () => {
       try { await api('/api/ui/me/linked-workspaces', { method: 'POST', body: JSON.stringify({ url: l.base_url, auto_promote: !l.auto_promote }) }); await refreshTeam(wrap); }
       catch (e: any) { toast('바꾸지 못했습니다. ' + (e?.message || e), true); } } });
-  const del = el('button', { class: 'v2-ws-del', type: 'button', title: '연결 해제', text: '✕',
+  const del = el('button', { class: 'v2-ws-del', type: 'button', title: '연결 해제', glyph: '✕',
     onclick: async () => { try { await api('/api/ui/me/linked-workspaces/remove', { method: 'POST', body: JSON.stringify({ scope_key: l.scope_key }) }); await refreshTeam(wrap); } catch (e: any) { toast('해제하지 못했습니다. ' + (e?.message || e), true); } } });
   return el('div', { class: 'v2-ws-team-row' }, open, auto, del);
 }

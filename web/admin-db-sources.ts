@@ -15,7 +15,7 @@ function dbSourceEditor(detail, data) {
   const envSources = data.envSources || [];
   const sel = state.admin.dbSrcSel;
   const listCol = el('div', { class: 'admin-sublist' });
-  listCol.append(el('button', { class: 'btn btn-ghost btn-sm admin-add', text: '+ DB 소스 추가',
+  listCol.append(el('button', { class: 'btn btn-ghost btn-sm admin-add', glyph: '+ DB 소스 추가',
     onclick: () => { state.admin.dbSrcSel = '__new__'; rerenderPanel(detail, 'db-sources', data); } }));
   for (const s of sources) {
     listCol.append(el('div', { class: 'mini-row' + (s.name === sel ? ' sel' : ''),
@@ -185,7 +185,7 @@ async function renderDbPolicyPanel(panel, source) {
     const toggle = el('button', { class: 'btn btn-ghost btn-sm', text: allowed ? '허용' : '차단',
       onclick: async () => { await setTablePolicy(source, t.name, allowed ? 'deny' : 'allow'); void renderDbPolicyPanel(panel, source); } });
     const isOpen = t.name === openT;
-    const colsBtn = el('button', { class: 'btn-text', text: (isOpen ? '▾ 컬럼' : '▸ 컬럼') + (t.maskedCount ? ` (${t.maskedCount})` : '') });
+    const colsBtn = el('button', { class: 'btn-text', glyph: [isOpen ? '▾' : '▸', '컬럼' + (t.maskedCount ? ` (${t.maskedCount})` : '')] });
     colsBtn.addEventListener('click', () => { state.admin.dbPolTable = isOpen ? null : t.name; void renderDbPolicyPanel(panel, source); });
     tbl.append(el('tr', { class: allowed ? '' : 'mini-ro' },
       el('td', { text: t.name }), el('td', {}, toggle),
@@ -255,7 +255,7 @@ async function renderDbAccessPanel(panel, source, data) {
   const drawChips = () => {
     chips.replaceChildren(...(chosen.size
       ? [...chosen].map((id) => el('span', { class: 'pill' }, nameOf(id) + ' ',
-          el('button', { class: 'btn-link', type: 'button', 'aria-label': nameOf(id) + ' 빼기', text: '×', onclick: () => { chosen.delete(id); drawChips(); } })))
+          el('button', { class: 'btn-link', type: 'button', 'aria-label': nameOf(id) + ' 빼기', glyph: '×', onclick: () => { chosen.delete(id); drawChips(); } })))
       : [el('span', { class: 'admin-hint', text: '지정된 구성원이 없습니다.' })]));
   };
   drawChips();

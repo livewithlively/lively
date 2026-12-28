@@ -455,7 +455,7 @@ function pjvTimelineView(projects, ctx) {
     });
     // caret — 하위가 있을 때만 누를 수 있다. 없으면 같은 폭의 자리표시자를 둬 이름 시작선이 층마다 흔들리지 않게.
     const caret: any = n.children.length
-      ? el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', 'aria-label': collapsed ? '펼치기' : '접기', text: '▾' })
+      ? el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', 'aria-label': collapsed ? '펼치기' : '접기', glyph: '▾' })
       : el('span', { class: 'pjv-gt-caret ghost', 'aria-hidden': 'true' });
     if (n.children.length) {
       caret.onclick = (e) => {
@@ -538,7 +538,7 @@ function pjvTimelineView(projects, ctx) {
   for (const g of groups) {
     const collapsed = pjvTlState.collapsed.has(g.key);
     const gr = el('div', { class: 'pjv-gt-row group' });
-    const caret = el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', 'aria-label': collapsed ? '펼치기' : '접기', text: '▾' });
+    const caret = el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', 'aria-label': collapsed ? '펼치기' : '접기', glyph: '▾' });
     caret.onclick = (e) => {
       e.stopPropagation();
       if (collapsed) pjvTlState.collapsed.delete(g.key); else pjvTlState.collapsed.add(g.key);
@@ -567,7 +567,7 @@ function pjvTimelineView(projects, ctx) {
     const key = '__unscheduled__';
     const collapsed = pjvTlState.collapsed.has(key);
     const hr = el('div', { class: 'pjv-gt-row group unsched' });
-    const caret = el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', 'aria-label': collapsed ? '펼치기' : '접기', text: '▾' });
+    const caret = el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', 'aria-label': collapsed ? '펼치기' : '접기', glyph: '▾' });
     caret.onclick = (e) => {
       e.stopPropagation();
       if (collapsed) pjvTlState.collapsed.delete(key); else pjvTlState.collapsed.add(key);

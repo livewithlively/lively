@@ -39,7 +39,7 @@ export async function renderActivate(view: any): Promise<void> {
   const goBtn = el('button', { class: 'btn btn-ghost', text: '확인' });
   const entry = el('div', { class: 'dauth-entry' }, codeInput, goBtn);
   const frame: ActivateFrame = {
-    icon: el('span', { class: 'dauth-done-ic', 'aria-hidden': 'true', text: '✓' }),
+    icon: el('span', { class: 'dauth-done-ic', 'aria-hidden': 'true', glyph: '✓' }),
     title: el('h2', { class: 'dauth-title', text: '이 컴퓨터를 연결할까요?' }),
     sub: el('p', { class: 'dauth-sub', text: '본인이 방금 앱이나 터미널에서 시작한 연결만 승인하세요.' }),
     // 피싱 경고 — 양방향(① 남이 보낸 코드 ② 남의 연결을 대신). 차분한 안내 상자로 둔다.

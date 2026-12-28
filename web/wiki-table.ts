@@ -89,7 +89,7 @@ export function wkTableRow(e: any, opts: WkRowOpts) {
   const cells = opts.cols.map((c) => el('div', { class: 'pjv-tcell wk-tcell' + (c.align === 'left' ? ' wk-col-left' : ''), 'data-col': c.key }, c.render(e)));
   //  ⋯ 와 우클릭은 문서 메뉴 한 벌(wiki-doc-menu.ts, #6565)이다. 제 행을 준 표(검토할 것)는 그것만, 빈 목록을 준 표(휴지통)는 ⋯ 를 안 세운다.
   const own = opts.menu ? opts.menu(e) : null;
-  const more = own && !own.length ? null : el('button', { class: 'pjv-trow-more', type: 'button', title: '더 보기', 'aria-label': '더 보기', text: '⋯' });
+  const more = own && !own.length ? null : el('button', { class: 'pjv-trow-more', type: 'button', title: '더 보기', 'aria-label': '더 보기', glyph: '⋯' });
   if (more) more.onclick = (ev) => {
     ev.stopPropagation();
     showRowMenu(more, own || wikiDocMenu(e, { peek: opts.open && !isFolder ? () => opts.open!(e, row) : null, after: opts.after }).rows, { title: e.title || e.name });
@@ -114,7 +114,7 @@ export function wkTableGroup(label: string | null, entries: any[], opts: WkRowOp
   const body = el('div', { class: 'pjv-tgroup-body wk-tbody' }, wkColHead(opts.cols, opts.titleLabel));
   for (const e of entries) body.append(wkTableRow(e, opts));
   if (!label) return el('div', { class: 'pjv-tgroup wk-tgroup' }, body);
-  const caret = el('button', { class: 'pjv-tgroup-caret', type: 'button', text: '▾', 'aria-expanded': 'true', title: '접기' });
+  const caret = el('button', { class: 'pjv-tgroup-caret', type: 'button', glyph: '▾', 'aria-expanded': 'true', title: '접기' });
   const head = el('div', { class: 'pjv-tgroup-head wk-tgroup-head' },
     el('span', { class: 'pjv-row-check-spacer', 'aria-hidden': 'true' }), caret,
     el('span', { class: 'pjv-tgroup-label', text: label }),

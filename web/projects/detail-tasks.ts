@@ -64,7 +64,7 @@ function pjvTasksSection(projectId, tasks, members, reload, fields, opts?: PjvTa
     if (!tasks.length) {
       body.append(el('div', { class: 'pjv-empty-hint' },
         el('b', { text: '아직 태스크가 없습니다.' }),
-        ' 아래 ', el('span', { class: 'pjv-empty-chip', text: '＋ 태스크' }),
+        ' 아래 ', el('span', { class: 'pjv-empty-chip', glyph: '＋ 태스크' }),
         '를 누르고 이름을 적은 뒤 ' + touchText('[완료]를', 'Enter를') + ' 누르면 첫 할 일이 추가됩니다.'));
     }
     // 별도 컬럼헤더 행 없음 — 컬럼 라벨은 첫(맨 위) 그룹 헤더에 합친다(withCols).
@@ -143,7 +143,7 @@ function pjvStatusGroup(projectId, key, list, members, reload, fields, withCols,
   // 태스크 상태 그룹 접힘도 새로고침에 유지(#req) — 프로젝트 스코프('p'+id 로 리스트 id 와 네임스페이스 분리). 기본 펼침.
   let gopen = pjvGrpOpenGet('p' + projectId, key);
   body.hidden = !gopen;
-  const gcaret = el('button', { class: 'pjv-tgroup-caret', type: 'button', text: gopen ? '▾' : '▸', 'aria-expanded': String(gopen) });
+  const gcaret = el('button', { class: 'pjv-tgroup-caret', type: 'button', glyph: gopen ? '▾' : '▸', 'aria-expanded': String(gopen) });
   gcaret.onclick = () => {
     gopen = !gopen; setGlyph(gcaret, gopen ? '▾' : '▸');
     gcaret.setAttribute('aria-expanded', gopen ? 'true' : 'false'); body.hidden = !gopen;
@@ -179,7 +179,7 @@ function pjvAddRow(projectId, status, members, reload, body, countEl, fields) {
   const row = el('div', { class: 'pjv-addrow' });
   let indentParent: any = null; // Tab 들여쓰기 — 바로 위 상위태스크의 하위로 만들 때 그 부모 {id,name}. Shift+Tab 으로 해제.
   const trigger = el('button', { class: 'pjv-addrow-trigger', type: 'button', 'data-tour': 'pd-add-task' },   // #853 '프로젝트 체험' 투어 앵커
-    el('span', { class: 'pjv-addrow-plus', text: '＋' }), el('span', { text: '태스크' }));
+    el('span', { class: 'pjv-addrow-plus', glyph: '＋' }), el('span', { text: '태스크' }));
   const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('태스크 이름', '태스크 이름을 적고 Enter (취소는 Esc)'), maxlength: '200' });
   // 생성 전 드래프트 — 담당자·마감·우선순위를 미리 지정해 생성 직후 한 번에 적용(클릭업식). 셀은 행과 동일.
   const draft = { assignee: null, due_date: null, priority: null };
@@ -306,7 +306,7 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
 
   let open = false;
   const caret = subs.length
-    ? el('button', { class: 'pjv-trow-caret', type: 'button', 'aria-expanded': 'false', text: '▸' })
+    ? el('button', { class: 'pjv-trow-caret', type: 'button', 'aria-expanded': 'false', glyph: '▸' })
     : el('span', { class: 'pjv-trow-caret empty', 'aria-hidden': 'true' });
 
   // el() 로 구성 — null 자식을 건너뛴다(네이티브 .append(null) 은 "null" 텍스트를 삽입하므로 금지).

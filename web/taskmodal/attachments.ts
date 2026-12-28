@@ -33,15 +33,15 @@ function pjvtmAttachments(d, t, refresh) {
     for (const f of files) {
       const rel = dir + '/' + f.name;
       listBox.append(el('div', { class: 'pjv-tm-att' },
-        el('span', { class: 'pjv-tm-att-ico', 'aria-hidden': 'true', text: '📎' }),
+        el('span', { class: 'pjv-tm-att-ico', 'aria-hidden': 'true', glyph: '📎' }),
         el('button', { class: 'pjv-tm-att-name', type: 'button', text: f.name,
           // shareBase(=프로젝트 폴더 경로)를 넘겨야 뷰어에 [↗ 자료 보기]·[🔗 링크 복사]가 생긴다(#1436 · #4672).
           //  첨부도 프로젝트 폴더 안의 실제 파일이라 같은 주소축(root=shared + path)으로 가리킬 수 있다.
           onclick: () => openFileViewer(pid, rel, f.name, refresh, base, d.project && d.project.folder) }),
         el('span', { class: 'pjv-tm-att-size', text: fmtSize(f.size) }),
-        el('button', { class: 'pjv-tm-att-act', type: 'button', title: '다운로드', text: '↓',
+        el('button', { class: 'pjv-tm-att-act', type: 'button', title: '다운로드', glyph: '↓',
           onclick: () => authDownload(base + pid + '/file?download=1&path=' + encodeURIComponent(rel), f.name) }),
-        el('button', { class: 'pjv-tm-att-act danger', type: 'button', title: '삭제', text: '✕',
+        el('button', { class: 'pjv-tm-att-act danger', type: 'button', title: '삭제', glyph: '✕',
           onclick: async () => {
             if (!confirm('첨부 ‘' + f.name + '’을(를) 삭제할까요?\n\n자료로 등록된 파일이면 [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.')) return;
             try {
@@ -53,7 +53,7 @@ function pjvtmAttachments(d, t, refresh) {
     }
   })();
   const fileInput = el('input', { type: 'file', multiple: 'true', style: 'display:none' });
-  const addBtn = el('button', { class: 'pjv-tm-block-add', type: 'button', text: '📎 파일 첨부' });
+  const addBtn = el('button', { class: 'pjv-tm-block-add', type: 'button', glyph: '📎 파일 첨부' });
   const progBox = el('div', { class: 'up-prog-box' });   // 업로드 진행·취소 바(#807 — 공유 폴더와 같은 프리미티브)
   // 첨부 업로드 — 전송 루프·진행바·취소는 공유 폴더에서 검증된 프리미티브 그대로(#797).
   //  취소하면 남은 파일을 안 보낼 뿐 아니라 전송 중인 파일도 끊긴다. 서버가 임시파일→rename 이라 끊겨도 목적지는 무손상.
@@ -99,7 +99,7 @@ function pjvtmAttachments(d, t, refresh) {
       if (!items.length) { rowsBox.append(el('div', { class: 'pjv-files-empty', text: '빈 폴더입니다' })); return; }
       for (const it of items) {
         const childPath = curPath ? curPath + '/' + it.name : it.name;
-        if (it.type === 'dir') { rowsBox.append(el('button', { class: 'pjv-files-row dir', type: 'button', onclick: () => { curPath = childPath; load(); } }, fileIconSvg(it.name, true), el('span', { class: 'pjv-files-name', text: it.name }), el('span', { class: 'pjv-files-chev', text: '›' }))); continue; }
+        if (it.type === 'dir') { rowsBox.append(el('button', { class: 'pjv-files-row dir', type: 'button', onclick: () => { curPath = childPath; load(); } }, fileIconSvg(it.name, true), el('span', { class: 'pjv-files-name', text: it.name }), el('span', { class: 'pjv-files-chev', glyph: '›' }))); continue; }
         rowsBox.append(el('button', { class: 'pjv-files-row file', type: 'button', onclick: async () => {
           close();
           // 원본을 브라우저로 내려받아 첨부 폴더로 다시 올린다(서버 내부 복사가 아니라 왕복) — 큰 파일이면 오래 걸리므로

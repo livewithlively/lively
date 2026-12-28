@@ -238,7 +238,7 @@ export function mountSideSwap(h: SideSwapHost): SideSwapHandle {
     const pane = (cls: string, label: string) => el('div', { class: 'sw-fig-pane ' + cls }, el('span', { text: label }));
     return el('div', { class: 'sw-fig' },
       el('div', { class: 'sw-fig-box' }, pane('sess', '세션'), pane('side big', '사이드바')),
-      el('div', { class: 'sw-fig-arrow', 'aria-hidden': 'true' }, el('span', { text: '→' })),
+      el('div', { class: 'sw-fig-arrow', 'aria-hidden': 'true' }, el('span', { glyph: '→' })),
       el('div', { class: 'sw-fig-box' }, pane('side big', '사이드바'), pane('sess', '세션'))) as HTMLElement;
   }
 

@@ -63,7 +63,7 @@ async function openFileViewer(id, rel, name, reload, base, shareBase?) {
     ...out.tools,
     // ↗ 자료 보기 — 같은 파일을 자료 보기 화면(#/f, #4672 — 미리보기 · 정보 · 내려받기)으로 새 탭에 연다. 좌표를 모르면 버튼 없음(죽은 링크 금지).
     shareRel ? el('a', { class: 'btn btn-ghost', href: fileLinkUrl('shared', shareRel), target: '_blank', rel: 'noopener', title: '새 탭에서 자료 보기(미리보기, 정보, 내려받기)', text: '↗ 자료 보기' }) : null,
-    shareRel ? el('button', { class: 'btn btn-ghost', type: 'button', text: '🔗 링크 복사', onclick: () => copyFileLink('shared', shareRel, 'file') }) : null,
+    shareRel ? el('button', { class: 'btn btn-ghost', type: 'button', glyph: '🔗 링크 복사', onclick: () => copyFileLink('shared', shareRel, 'file') }) : null,
     el('button', { class: 'btn btn-ghost', type: 'button', text: '다운로드', onclick: () => authDownload(url + '&download=1', name) }),
     el('button', { class: 'btn btn-ghost', type: 'button', text: '닫기', onclick: () => back.remove() })));
 }
@@ -89,7 +89,7 @@ function projFileCardEl(id, it, rel, onDir, reload, base, select, shareBase?) {
     const ids = select.ids;
     const on0 = ids.has(rel);
     if (on0) c.classList.add('selected');
-    const cb = el('span', { class: 'proj-file-check', 'aria-hidden': 'true', text: on0 ? '✓' : '' });
+    const cb = el('span', { class: 'proj-file-check', 'aria-hidden': 'true', glyph: on0 ? '✓' : '' });
     c.append(cb);
     c.setAttribute('role', 'checkbox'); c.setAttribute('tabindex', '0'); c.setAttribute('aria-checked', on0 ? 'true' : 'false');
     const toggle = () => { const v = !ids.has(rel); if (v) ids.add(rel); else ids.delete(rel); c.classList.toggle('selected', v); setGlyph(cb, v ? '✓' : ''); c.setAttribute('aria-checked', v ? 'true' : 'false'); select.onToggle(); };

@@ -334,7 +334,7 @@ export function stackTile(opts?: { small?: boolean; label?: boolean }): HTMLElem
   },
     el('span', { class: 'v2-rail-stack-t' }, wsTile(w, 'v2-wscard-big')),
     opts && opts.label ? el('span', { class: 'v2-side-wsbtn-n', text: w.name }) : null,
-    opts && opts.label ? el('span', { class: 'v2-ws-car', 'aria-hidden': 'true', text: '▾' }) : null);
+    opts && opts.label ? el('span', { class: 'v2-ws-car', 'aria-hidden': 'true', glyph: '▾' }) : null);
 }
 
 let popEl: HTMLElement | null = null;
@@ -482,7 +482,7 @@ function row(ic: string, label: string, sub: string, run: () => void, extra?: { 
 /** 하위 판 머리 — ‹ 로 메뉴로 돌아간다. 판이 바뀌어도 '같은 메뉴 안'이라는 감각이 남게. */
 function panelHead(title: string, anchor: HTMLElement): HTMLElement {
   return el('div', { class: 'v2-wspop-head' },
-    el('button', { class: 'v2-wspop-back', type: 'button', title: '워크스페이스 메뉴로', 'aria-label': '뒤로', text: '‹', onclick: () => { closePopover(); openPopover(anchor); } }),
+    el('button', { class: 'v2-wspop-back', type: 'button', title: '워크스페이스 메뉴로', 'aria-label': '뒤로', glyph: '‹', onclick: () => { closePopover(); openPopover(anchor); } }),
     el('b', { text: title }));
 }
 function field(ph: string, opts?: { type?: string; value?: string; autocomplete?: string }): HTMLInputElement {

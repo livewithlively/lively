@@ -64,7 +64,7 @@ function knSetGroupCollapsed(key: string, off: boolean): void {
 function knCatGroup(label: string, countEl?: any, opts?: { key?: string; title?: string; fix?: boolean }) {
   const key = (opts && opts.key) || '';
   const open = !knCollapsedGroups().has(key);
-  const caret = el('span', { class: 'pjv-side-folder-caret kn-space-caret', 'aria-hidden': 'true', text: open ? '▾' : '▸' });
+  const caret = el('span', { class: 'pjv-side-folder-caret kn-space-caret', 'aria-hidden': 'true', glyph: open ? '▾' : '▸' });
   const head = el('summary', { class: 'pjv-side-navitem pjv-side-navfolder pjv-side-navspace kn-space-head',
     ...(opts && opts.title ? { title: opts.title } : {}) },
     el('span', { class: 'pjv-side-navlabel', text: label }),
@@ -90,7 +90,7 @@ function knFavStar(isFav: boolean, onToggle: (next: boolean) => void) {
 // 카테고리 노드 — 행(▸ 셰브런 + 이름 + 지식 수, data-cat-val 위임) + 인라인 자식 목록(지연 로드 + 세션 캐시).
 function knNavCatNode(c, on, onOpen, isMine?: boolean, favOpts?: any) {
   const tw = el('button', { class: 'kn-nav-tw', type: 'button', 'aria-expanded': 'false',
-    title: '이 카테고리의 지식 펼치기', text: '▸' });
+    title: '이 카테고리의 지식 펼치기', glyph: '▸' });
   const cnt = Number(c.knowledge_count);
   const favCatIds: Set<string> = (favOpts && favOpts.favCatIds) || new Set();
   const isFav = favCatIds.has(String(c.id));
@@ -146,7 +146,7 @@ function knNavDocNode(r, depth, onOpen, childN?: Map<string, number>) {
     row.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); onOpen(r.name); });
     return row;
   }
-  const tw = el('button', { class: 'kn-nav-tw', type: 'button', 'aria-expanded': 'false', title: '폴더 펼치기', text: '▸' });
+  const tw = el('button', { class: 'kn-nav-tw', type: 'button', 'aria-expanded': 'false', title: '폴더 펼치기', glyph: '▸' });
   const folderCnt = childN ? (childN.get(r.name) || 0) : null;
   const row = el('div', { class: 'tree-item kn-nav-doc kn-nav-folder', role: 'button', tabindex: '0',
     style: 'padding-left:' + Math.max(4, pad - 16) + 'px', title: r.title || r.name },
@@ -297,7 +297,7 @@ async function knSideFilterNav(nav: any, q: string) {
     for (const r of hits.slice(0, CAP)) {
       const it = el('a', { class: 'pjv-side-navitem kn-side-hitdoc' + (r.lifecycle === 'archived' ? ' kn-tree-archived' : ''),
         href: '#/k/' + encodeURIComponent(r.name), title: r.title || r.name },
-        el('span', { class: 'kn-side-glyph', 'aria-hidden': 'true', text: '📄' }),
+        el('span', { class: 'kn-side-glyph', 'aria-hidden': 'true', glyph: '📄' }),
         el('span', { class: 'pjv-side-navlabel', text: r.title || r.name }));
       it.addEventListener('click', (ev: any) => { ev.preventDefault(); ev.stopPropagation(); onOpen(r.name); });
       box.append(it);
@@ -315,7 +315,7 @@ function knSideSearchIcon() {
 }
 function knMakeSideSearch(nav: any, st: any) {
   const input = el('input', { class: 'pjv-side-search-input', type: 'text', placeholder: '카테고리·지식 검색', 'aria-label': '카테고리·지식 검색', value: st.q || '' }) as HTMLInputElement;
-  const clear = el('button', { class: 'pjv-side-search-clear', type: 'button', title: '지우기', 'aria-label': '검색어 지우기', text: '×' });
+  const clear = el('button', { class: 'pjv-side-search-clear', type: 'button', title: '지우기', 'aria-label': '검색어 지우기', glyph: '×' });
   const box = el('div', { class: 'pjv-side-search' + (st.q ? ' has-q' : '') }, knSideSearchIcon(), input, clear);
   input.addEventListener('input', () => { st.q = input.value; box.classList.toggle('has-q', !!String(st.q).trim()); knSideFilterNav(nav, st.q); });
   input.addEventListener('keydown', (e: any) => { if (e.key === 'Escape') { st.q = ''; input.value = ''; box.classList.remove('has-q'); knSideFilterNav(nav, ''); } });
@@ -345,7 +345,7 @@ function knSideTools() {
   //  워킹레벨(memory)인데 관리탭에 있어 정작 검토할 사람이 못 보고 방치됐다. 배지는 대기가 0보다 클 때만 뜬다.
   const reviewBtn = el('a', { class: 'kn-side-toolitem', href: '#/knowledge/review',
     title: '자동 인입 게이트에 걸린 지식·수정 제안 — 승인하거나 반려합니다', text: '📥 검토 대기' }, reviewNavBadge());
-  const trashBtn = el('a', { class: 'kn-side-toolitem', href: '#/trash', title: '삭제한 지식·카테고리 복원', text: '🗑 휴지통' });
+  const trashBtn = el('a', { class: 'kn-side-toolitem', href: '#/trash', title: '삭제한 지식·카테고리 복원', glyph: '🗑 휴지통' });
   return el('div', { class: 'kn-side-tools' },
     el('div', { class: 'eyebrow kn-side-tools-eyebrow', text: '도구' }),
     graphBtn, sourcesBtn, reviewBtn, trashBtn);

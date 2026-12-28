@@ -673,7 +673,7 @@ export function fadeWhenIdle(target: HTMLElement): { wake: () => void; destroy: 
 function makeZoom(o: ZoomOpts): Zoom {
   const zooms = new Map<string, number | null>();      // null = 맞춤(칸 폭에 맞춰 자동)
   const less = el('button', { class: 'pn-zoom-b', type: 'button', 'aria-label': '축소', title: '축소합니다 (⌘−)', text: '−' }) as HTMLButtonElement;
-  const more = el('button', { class: 'pn-zoom-b', type: 'button', 'aria-label': '확대', title: '확대합니다 (⌘+)', text: '+' }) as HTMLButtonElement;
+  const more = el('button', { class: 'pn-zoom-b', type: 'button', 'aria-label': '확대', title: '확대합니다 (⌘+)', glyph: '+' }) as HTMLButtonElement;
   const lbl = el('button', { class: 'pn-zoom-lbl', type: 'button' }) as HTMLButtonElement;
   const box = el('div', { class: 'pn-zoom', role: 'group', 'aria-label': '배율' }, less, lbl, more);
   const idle = o.fade === false ? null : fadeWhenIdle(box);
@@ -1641,7 +1641,7 @@ function viewerPart(ctx: PartCtx): Part {
     if (ed) {
       ed.mark = dirty();   // 막대가 곧 정본이다 — 아래 입력 감시가 이 값과 견준다
       bar.replaceChildren(
-        el('button', { class: 'pn-web-btn', type: 'button', text: '← 보기', title: '고치기를 끝내고 보던 화면으로 돌아갑니다',
+        el('button', { class: 'pn-web-btn', type: 'button', glyph: '← 보기', title: '고치기를 끝내고 보던 화면으로 돌아갑니다',
           onclick: () => { void endEdit(); } }),
         el('b', { class: 'pn-ed-name ell', text: base(path), title: path }),
         el('span', { class: 'pn-fine' + (dirty() ? ' warn' : ''), text: dirty() ? '● 저장 안 함' : '저장됨' }),

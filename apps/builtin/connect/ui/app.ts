@@ -850,7 +850,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   upMore.hidden = true;
   //  처음 설정의 파일 걸음을 마치는 단추 — 파일을 올렸거나 폴더를 정한 뒤에만 선다(그 전에는 말풍선의 [건너뛰기]).
   const filesNext = el('button', { class: 'btn btn-primary cnh-next-go', type: 'button', 'data-up': 'next' },
-    el('span', { text: HUB_COPY.tourNext }), el('span', { 'aria-hidden': 'true', text: '→' })) as HTMLButtonElement;
+    el('span', { text: HUB_COPY.tourNext }), el('span', { 'aria-hidden': 'true', glyph: '→' })) as HTMLButtonElement;
   const filesNextRow = el('div', { class: 'cnh-next' }, filesNext) as HTMLElement;
   filesNextRow.hidden = true;
   const filesR = el('span', { class: 'cnh-ph-r', text: HUB_COPY.wOpt }) as HTMLElement;
@@ -908,7 +908,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   //  상세 — 한 페이지(원준 2026-12-11 «오른쪽에서 튀어나오는 칸 말고, 가져오기 전 외부 앱 연결 화면처럼»).
   //   앱을 누르면 이 화면 자리에 그 앱의 상세(옛 외부 앱 연결의 앱 상세 그대로)가 서고, 맨 위 [← 가져오기] 로 돌아온다.
   //   연결한 AI 를 누르면 AI 계정 표(내 컴퓨터 · 중앙 컴퓨터의 로그인)가 선다.
-  const pageBack = el('button', { class: 'cnh-page-back', type: 'button' }, el('span', { 'aria-hidden': 'true', text: '←' }), el('span', { text: HUB_COPY.pageBack })) as HTMLButtonElement;
+  const pageBack = el('button', { class: 'cnh-page-back', type: 'button' }, el('span', { 'aria-hidden': 'true', glyph: '←' }), el('span', { text: HUB_COPY.pageBack })) as HTMLButtonElement;
   const detailBox = el('div', { class: 'cnh-page-body' }) as HTMLElement;
   const page = el('div', { class: 'cnh-page' }, pageBack, detailBox) as HTMLElement;
   page.hidden = true;
@@ -955,7 +955,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let noteSeen = false;
   //  기록이 마지막으로 자란 때(화면 시계) — «말 뒤 조용함» 은 이 값으로 잰다(줄의 시각과 화면 시계를 빼지 않는다).
   let noteGrewAt = 0;
-  const talkX = el('button', { class: 'cnh-talk-x', type: 'button', 'aria-label': HUB_COPY.showPlan, text: '✕' }) as HTMLButtonElement;
+  const talkX = el('button', { class: 'cnh-talk-x', type: 'button', 'aria-label': HUB_COPY.showPlan, glyph: '✕' }) as HTMLButtonElement;
   const talkHead = el('div', { class: 'cnh-talk-h' }, el('b', { text: HUB_COPY.talkHead }), talkX) as HTMLElement;
   const termHost = el('div', { class: 'cnh-term' }) as HTMLElement;
   const webTabs = el('div', { class: 'cnh-tabs', role: 'group', 'aria-label': '가져오기 브라우저 탭' }) as HTMLElement;
@@ -1749,7 +1749,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       el('div', { class: 'cnh-auto-m' },
         el('span', { class: 'cnh-auto-txt', title: f.path }, el('b', { text: f.name }), ` · ${f.path.replace(/^\/Users\/[^/]+/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~')}`),
         el('span', { class: 'cnh-auto-on', text: f.line || HUB_COPY.autoOn })),
-      el('button', { class: 'cnh-auto-stop', type: 'button', title: HUB_COPY.autoStop, 'aria-label': `${f.name} ${HUB_COPY.autoStop}`, text: '✕', onclick: () => { void stopFolder(f); } }))));
+      el('button', { class: 'cnh-auto-stop', type: 'button', title: HUB_COPY.autoStop, 'aria-label': `${f.name} ${HUB_COPY.autoStop}`, glyph: '✕', onclick: () => { void stopFolder(f); } }))));
     syncGo.textContent = auto.length ? '관리' : folders ? HUB_COPY.syncGo : '앱에서 정하기';
     syncRow.dataset.enabled = String(auto.length > 0);
     syncRow.querySelector('b')!.textContent = auto.length ? '폴더 동기화 · 켜짐' : '폴더 동기화';
@@ -2013,7 +2013,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const nums = el('div', { class: 'cnh-d-nums' }) as HTMLElement;
     const kv = el('dl', { class: 'cnh-d-kv' }, el('dt', { text: HUB_COPY.dWay }), el('dd', { text: t.word })) as HTMLElement;
     const extra = hubActions.map((fn) => { try { return fn(t); } catch (_) { return null; } }).filter(Boolean) as HTMLElement[];
-    const arrow = (): HTMLElement => el('span', { class: 'cnh-d-arr', 'aria-hidden': 'true', text: '›' }) as HTMLElement;
+    const arrow = (): HTMLElement => el('span', { class: 'cnh-d-arr', 'aria-hidden': 'true', glyph: '›' }) as HTMLElement;
     const offLink = el('button', { class: 'cnh-d-link cnh-d-red', type: 'button', text: HUB_COPY.dOff }) as HTMLButtonElement;
     offLink.hidden = true;
     const summary = (): HTMLElement[] => [

@@ -188,9 +188,9 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
   const actions = el('div', { class: 'wk-cat-actions' });
   if (canDoc) {
     actions.append(el('a', { class: 'btn btn-primary btn-sm', href: '#/knowledge/new?category=' + encodeURIComponent(cat.key) + (f.folder ? '&folder=' + encodeURIComponent(f.folder) : ''),
-      title: '이 카테고리에 새 페이지를 씁니다 — 제목을 쓰면 바로 저장', text: '＋ 새 페이지' }));
+      title: '이 카테고리에 새 페이지를 씁니다 — 제목을 쓰면 바로 저장', glyph: '＋ 새 페이지' }));
   }
-  const moreBtn = el('button', { class: 'wk-folio-btn wk-more', type: 'button', title: '더 보기', 'aria-label': '더 보기', text: '⋯' });
+  const moreBtn = el('button', { class: 'wk-folio-btn wk-more', type: 'button', title: '더 보기', 'aria-label': '더 보기', glyph: '⋯' });
   moreBtn.hidden = !canDoc && !canCat;   // 할 수 있는 일이 없는 사람에게는 빈 메뉴가 떴다(#6565)
   actions.append(moreBtn);
   moreBtn.onclick = () => { showRowMenu(moreBtn, [
@@ -221,7 +221,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
     bulkBar.hidden = false;
     const n = sel.names.size;
     const info = el('span', { class: 'wk-bulk-info', text: n ? n + '개 선택' : '문서를 선택하세요' });
-    const linkBtn = hasMemoryScope() ? el('button', { class: 'btn btn-ghost btn-sm', text: '＋ 프로젝트 연결',
+    const linkBtn = hasMemoryScope() ? el('button', { class: 'btn btn-ghost btn-sm', glyph: '＋ 프로젝트 연결',
       onclick: () => openProjectChooser({
         title: '선택한 지식 ' + n + '건을 프로젝트에 연결', actionLabel: '＋ 연결', doneLabel: '연결됨',
         onPick: async (proj, relation) => {
@@ -263,9 +263,9 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
           // 드릴 탈출 = 대문으로 복귀. paintLibrary 만으론 v4 구역(정의·피드·레일·색인)이 안 살아나므로 전체 재조립.
           onclick: () => { f.folder = ''; ctx.syncHash(); ctx.repaint(); } }));
       chain.forEach((fd, i) => {
-        crumb.append(el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', text: '›' }));
-        if (i === chain.length - 1) crumb.append(el('span', { class: 'wk-crumb wk-crumb-cur', text: '📁 ' + (fd.title || fd.name) }));
-        else crumb.append(el('button', { class: 'wk-crumb clickable', type: 'button', text: '📁 ' + (fd.title || fd.name),
+        crumb.append(el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }));
+        if (i === chain.length - 1) crumb.append(el('span', { class: 'wk-crumb wk-crumb-cur', glyph: ['📁', fd.title || fd.name] }));
+        else crumb.append(el('button', { class: 'wk-crumb clickable', type: 'button', glyph: ['📁', fd.title || fd.name],
           onclick: () => { f.folder = fd.name; ctx.syncHash(); paintLibrary(); } }));
       });
       const kids = rows.filter((r) => r.parent_name === f.folder && !isCategoryHomeDoc(r.name)).slice().sort(knFolderFirstSort);
@@ -282,7 +282,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
     // 빈 카테고리 — 섹션 나열 금지, 초대 한 줄.
     if (!allDocs.length && !topFolders.length) {
       library.append(wkEmpty('아직 문서가 없습니다. 첫 페이지로 이 카테고리를 시작해 보세요.',
-        canDoc ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge/new?category=' + encodeURIComponent(cat.key), text: '＋ 첫 페이지' }) : null));
+        canDoc ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge/new?category=' + encodeURIComponent(cat.key), glyph: '＋ 첫 페이지' }) : null));
       return;
     }
 
@@ -296,7 +296,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
         const kids = rows.filter((r) => r.parent_name === fd.name && !r.is_folder);
         const preview = kids.slice(0, 2).map((r) => r.title || r.name).join(' · ');
         const tile = el('div', { class: 'wk-folder-tile', role: 'link', tabindex: '0', title: fd.title || fd.name },
-          el('span', { class: 'wk-folder-tile-ic', 'aria-hidden': 'true', text: fd.icon || '📁' }),
+          el('span', { class: 'wk-folder-tile-ic', 'aria-hidden': 'true', ...(fd.icon ? { text: fd.icon } : { glyph: '📁' }) }),
           el('div', { class: 'wk-folder-tile-main' },
             el('div', { class: 'wk-folder-tile-name', text: fd.title || fd.name }),
             preview ? el('div', { class: 'wk-folder-tile-prev', text: preview }) : null),
@@ -347,7 +347,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
     const topicCrumb = topicFilter ? el('div', { class: 'wk-topic-crumb' },
       el('span', { class: 'wk-row-m', text: '주제' }),
       el('span', { class: 'wk-topic-crumb-name', text: '「' + topicFilter.label + '」' }),
-      el('button', { class: 'wk-topic-crumb-x', type: 'button', 'aria-label': '주제 필터 해제', title: '주제 필터 해제', text: '×',
+      el('button', { class: 'wk-topic-crumb-x', type: 'button', 'aria-label': '주제 필터 해제', title: '주제 필터 해제', glyph: '×',
         onclick: () => { topicFilter = null; paintLibrary(); } })) : null;
     const wrap = el('div', { class: 'wk-doclist-wrap' }, ...[topicCrumb, typeRow, secHead, docBox].filter(Boolean));
     library.append(wrap);
@@ -547,7 +547,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
     canvas.replaceChildren();
     if (!blocks.length && !(editing && canDoc)) {
       if (!allDocs.length) canvas.append(wkEmpty('이 카테고리엔 아직 문서가 없습니다. 첫 페이지로 시작해 보세요.',
-        canDoc ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge/new?category=' + encodeURIComponent(cat.key), text: '＋ 첫 페이지' }) : null));
+        canDoc ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge/new?category=' + encodeURIComponent(cat.key), glyph: '＋ 첫 페이지' }) : null));
       else canvas.append(wkEmpty('대문이 비어 있습니다.', canDoc ? addBtnEl('＋ 블록 추가') : null));
       return;
     }
@@ -647,7 +647,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
   // 편집/읽기 토글 — canDoc 만.
   const modeToggle = canDoc ? el('button', { class: 'wk-bld-mode btn btn-ghost btn-sm', type: 'button' }) : null;
   const editHint = el('div', { class: 'wk-bld-hint' },
-    el('span', { text: '✎ 편집 모드 — 블록을 끌어 옮기고, ⚙로 어떤 지식을 담을지 바꾸고, ⤢로 크기를, 아래 ＋로 새 블록을. 원하는 모양으로.' }));
+    el('span', { glyph: '✎ 편집 모드 — 블록을 끌어 옮기고, ⚙로 어떤 지식을 담을지 바꾸고, ⤢로 크기를, 아래 ＋로 새 블록을. 원하는 모양으로.' }));
 
   const inDrill = !!f.folder;   // 폴더 드릴다운은 작업 모드 — 캔버스 생략(빵부스러기+폴더 내용만)
   library.id = 'wk-ch-docs';

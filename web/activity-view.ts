@@ -183,7 +183,7 @@ function activityTimelineRow(a, nameOf) {
   const when = a.committed_at || a.created_at;
   const hasDetail = activityHasDetail(a);
 
-  const caret = el('span', { class: 'act-row-caret' + (hasDetail ? '' : ' act-row-caret-empty'), 'aria-hidden': 'true', text: hasDetail ? '▸' : '' });
+  const caret = el('span', { class: 'act-row-caret' + (hasDetail ? '' : ' act-row-caret-empty'), 'aria-hidden': 'true', glyph: hasDetail ? '▸' : '' });
 
   // 변경 태그 — 이번 작업이 코드구조(is)/도메인 의도(should)를 바꾼 경우만 작게 표기.
   const tags: any[] = [];

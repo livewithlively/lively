@@ -112,8 +112,8 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
         const isNew = next.kind === 'new';
         slot.replaceChildren(el('span', { class: 'v2-dest-chip' + (isNew ? ' new' : ''),
           title: isNew ? `새 프로젝트를 "${next.name}" 이름으로 만듭니다` : (o.allowNew ? `${next.name} · #${next.id} 안에 세션을 엽니다` : `새 프로젝트가 ${next.name} · #${next.id} 을(를) 뒤따릅니다`) },
-          el('span', { class: 't', text: isNew ? '＋ 새 프로젝트 · ' + next.name : next.name }),
-          el('button', { class: 'x', type: 'button', 'aria-label': o.label + ' 지우기', title: o.label + ' 지우기', text: '✕',
+          el('span', { class: 't', glyph: isNew ? ['＋', '새 프로젝트 · ' + next.name] : [next.name] }),
+          el('button', { class: 'x', type: 'button', 'aria-label': o.label + ' 지우기', title: o.label + ' 지우기', glyph: '✕',
             onclick: () => { set({ kind: 'none' }); input.focus(); } })));
         input.hidden = true;
       }
@@ -138,7 +138,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
       // projects; new projects remain available in Projects → + 프로젝트.
       if (o.allowNew && !matchMedia('(max-width: 640px)').matches) kids.push(el('button', { class: 'v2-dest-row mk', type: 'button', role: 'option',
         onclick: () => set(q ? { kind: 'new', name: q } : { kind: 'none' }) },
-        el('span', { class: 'n', text: q ? `「${q}」 이름으로 새 프로젝트 만들기` : '＋ 이름 없이 새 프로젝트로 열기' })));
+        el('span', { class: 'n', glyph: q ? [`「${q}」 이름으로 새 프로젝트 만들기`] : ['＋', '이름 없이 새 프로젝트로 열기'] })));
       list.replaceChildren(...kids.filter(Boolean) as HTMLElement[]);
       const was = pop.hidden || pop.classList.contains('pop-out');
       pop.hidden = false;

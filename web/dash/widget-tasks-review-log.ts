@@ -28,7 +28,7 @@ const DASH_ACT_LABEL = { feature: '기능', fix: '수정', decision: '결정', d
 // opts.resizable: 모달 우하단 드래그로 크기 조절(공유 폴더/미리보기 창을 키워 크게 보기).
 function dashModal(title, content, wide?, opts?) {
   document.querySelectorAll('.dash-modal-ov').forEach((n) => n.remove());
-  const closeBtn = el('button', { class: 'dash-modal-x', type: 'button', 'aria-label': '닫기', text: '✕' });
+  const closeBtn = el('button', { class: 'dash-modal-x', type: 'button', 'aria-label': '닫기', glyph: '✕' });
   const cls = 'dash-modal' + (wide ? ' dash-modal--wide' : '') + (opts && opts.resizable ? ' dash-modal--resizable' : '');
   const box = el('div', { class: cls, role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     el('div', { class: 'dash-modal-head' }, el('strong', { text: title }), closeBtn),
@@ -215,7 +215,7 @@ async function fillActivity(zone) {
     panel.append(el('div', { class: 'dash-pop-head' }, el('strong', { text: '유형 필터' })));
     let closeM = () => { /* 대체됨 */ };
     for (const [k, label] of typeOpts) {
-      const b = el('button', { class: 'dash-pop-opt' + (k === typeF ? ' sel' : ''), type: 'button' }, el('span', { class: 'dash-pop-name', text: label }), k === typeF ? el('span', { class: 'dash-pop-check', text: '✓' }) : null);
+      const b = el('button', { class: 'dash-pop-opt' + (k === typeF ? ' sel' : ''), type: 'button' }, el('span', { class: 'dash-pop-name', text: label }), k === typeF ? el('span', { class: 'dash-pop-check', glyph: '✓' }) : null);
       b.onclick = () => { closeM(); typeF = k; draw(); };
       panel.append(b);
     }
@@ -228,7 +228,7 @@ async function fillActivity(zone) {
     zone.countEl.textContent = String(shown.length);
     const curLabel = (typeOpts.find(([k]) => k === typeF) || ['', '전체'])[1];
     const dd = el('button', { class: 'dash-chip dash-chip-dd' + (typeF ? ' on' : ''), type: 'button', 'aria-haspopup': 'true', title: '작업 유형 필터' },
-      el('span', { text: curLabel }), el('span', { class: 'dash-chip-caret', 'aria-hidden': 'true', text: '▾' }));
+      el('span', { text: curLabel }), el('span', { class: 'dash-chip-caret', 'aria-hidden': 'true', glyph: '▾' }));
     dd.onclick = () => openTypeMenu(dd);
     zone.chipsEl.replaceChildren(dd);
     if (!shown.length) { zone.body.replaceChildren(dashEmpty(typeF ? '이 유형의 작업이 없어요.' : '아직 기록된 작업이 없어요.')); return; }

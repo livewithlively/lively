@@ -995,7 +995,7 @@ function toast(msg, isErr?) {
   const t = el('div', { class: 'tnote', role: kind === 'error' ? 'alert' : 'status', 'data-kind': kind, style: toastAt() });
   t.innerHTML = '<svg class="tnote-i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="' + mark + '"/></svg>';
   t.append(el('span', { class: 'tnote-t' + (body ? ' tnote-two' : '') }, el('span', { class: 'tnote-h', text: plain(/[^.]\.$/.test(title) ? title.slice(0, -1) : title) }), body ? el('span', { class: 'tnote-d', text: plain(body) }) : null),
-    el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', text: '✕', onclick: () => toastBye(t, 'off') }));
+    el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', glyph: '✕', onclick: () => toastBye(t, 'off') }));
   document.body.append(t); toastEl = t;
   void t.offsetHeight; t.className += ' on';   // 시작 자리를 한 번 계산하게 한 뒤 들어온 상태로
   setTimeout(() => { if (toastEl === t) toastBye(t, 'off'); }, toastLife(text, { error: kind === 'error' }));
@@ -4606,7 +4606,7 @@ function renderTabbar() {
   tabbarEl.replaceChildren();
   for (const t of tabs) {
     const btn = el('button', { class: 'tab' + (t.id === activeId ? ' active' : ''), 'data-id': t.id, onclick: () => setActive(t.id) }, t.label);
-    if (t.closable) btn.append(el('span', { class: 'x', text: '×', onclick: (e) => { e.stopPropagation(); closeTab(t.id); } }));
+    if (t.closable) btn.append(el('span', { class: 'x', glyph: '×', onclick: (e) => { e.stopPropagation(); closeTab(t.id); } }));
     tabbarEl.append(btn);
   }
 }
@@ -4679,8 +4679,8 @@ async function loadDir(p) {
       // .sz 는 폴더에서도(빈 값으로) 항상 그린다 — 이 span 의 margin-left:auto 가 오른쪽 액션들을 끝으로 밀기
       //  때문이다(terminal.html .exp-item .sz). 폴더에서 빼면 🔗 가 이름 바로 옆에 붙어 열이 어긋난다.
       el('span', { class: 'sz', text: isDir ? '' : fmtSize(it.size) }),
-      shareRel ? el('span', { class: 'exp-dl exp-share', text: '🔗', title: '링크 복사', onclick: (e) => { e.stopPropagation(); copyShareLink(shareRel, isDir); } }) : null,
-      it.type === 'file' ? el('span', { class: 'exp-dl', text: '⬇', title: '다운로드', onclick: (e) => { e.stopPropagation(); downloadFile(childPath, it.name); } }) : null);
+      shareRel ? el('span', { class: 'exp-dl exp-share', glyph: '🔗', title: '링크 복사', onclick: (e) => { e.stopPropagation(); copyShareLink(shareRel, isDir); } }) : null,
+      it.type === 'file' ? el('span', { class: 'exp-dl', glyph: '⬇', title: '다운로드', onclick: (e) => { e.stopPropagation(); downloadFile(childPath, it.name); } }) : null);
     list.append(row);
   }
 }
@@ -4800,8 +4800,8 @@ async function openPreview(p, name, shareRel?) {
     el('span', { class: 'preview-bar-nm', title: name, text: name }),
     el('span', { class: 'preview-bar-sp' }),
     shareRel ? el('a', { class: 'tbtn', href: shareUrlFor(shareRel), target: '_blank', rel: 'noopener', title: '새 탭에서 자료 보기(미리보기, 정보, 내려받기)', text: '↗ 자료 보기' }) : null,
-    shareRel ? el('button', { class: 'tbtn', text: '🔗 링크', title: '링크 복사', onclick: () => copyShareLink(shareRel, false) }) : null,
-    el('button', { class: 'tbtn', text: '⬇ 다운로드', onclick: () => downloadFile(p, name) }));
+    shareRel ? el('button', { class: 'tbtn', glyph: '🔗 링크', title: '링크 복사', onclick: () => copyShareLink(shareRel, false) }) : null,
+    el('button', { class: 'tbtn', glyph: '⬇ 다운로드', onclick: () => downloadFile(p, name) }));
   const pane = el('div', { class: 'preview-pane' }, bar, body);
   addPane(id, name, true, pane);
   if (IMG_RE.test(name)) { renderImage(body, p, name); return; }
@@ -4889,7 +4889,7 @@ function openSettingsMobile() {
   const step = (d) => { np.fontSize = Math.max(9, Math.min(30, (Number(np.fontSize) || 14) + d)); sizeV.textContent = String(np.fontSize); commit(); };
   const sizeCtl = el('div', { class: 'mstep' },
     el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 작게', text: '−', onclick: () => step(-1) }), sizeV,
-    el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 크게', text: '+', onclick: () => step(1) }));
+    el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 크게', glyph: '+', onclick: () => step(1) }));
   const sel = (opts, cur, on) => { const s2 = el('select', { class: 'mset-sel' }, ...opts.map(([v, t]) => el('option', { value: v, selected: v === cur ? '' : null }, t))); s2.addEventListener('change', () => on(s2.value)); return s2; };
   const fontSel = sel(FONTS.map((f) => [f.v, f.label]), np.fontFamily, (v) => { np.fontFamily = v; commit(); });
   const themeSel = sel(Object.entries(THEMES).map(([k, v]) => [k, themeName(k, v.name)]), np.theme, (v) => { np.theme = v; commit(); });
@@ -4996,7 +4996,7 @@ function openHelp() {
     el('div', { class: 'help-sec-t', text: title }),
     el('div', { class: 'help-list' }, ...items));
   const pop = el('div', { class: 'pop pop-help' },
-    el('button', { class: 'help-x', title: '닫기', text: '✕', onclick: () => back.remove() }),
+    el('button', { class: 'help-x', title: '닫기', glyph: '✕', onclick: () => back.remove() }),
     el('div', { class: 'help-head' },
       el('h3', { text: '사용법 안내' }),
       el('p', { class: 'help-intro', text: '터미널이 처음이어도 이것만 알면 입력이 훨씬 빨라집니다.' })),
@@ -5038,7 +5038,7 @@ function openHelp() {
         tool('보낼 때', '경로 뒤에 설명을 적고 Enter를 눌러야 클로드가 읽습니다. 자동으로 보내지 않습니다')),
       sec('문제가 생겼을 때',
         tool('입력 진단 복사', '입력이 이상하면(예: 아무 키나 눌러도 같은 글자가 들어감) 아래 버튼으로 최근 입력 기록을 복사해 제보에 붙여 주세요. 서버로는 보내지 않습니다'),
-        el('button', { class: 'tbtn', text: '🔍 입력 진단 복사', onclick: () => copyText(diagText(), false, true) }),
+        el('button', { class: 'tbtn', glyph: '🔍 입력 진단 복사', onclick: () => copyText(diagText(), false, true) }),
         tool('실행 중 빌드', TERMJS_BUILD + '. 제보할 때 이 값을 함께 알려 주세요')),
       sec('도구 (오른쪽 위 버튼)',
         tool('질문', '이 세션에서 AI에게 보낸 모든 질문입니다. 누르면 그 위치로 이동합니다'),
@@ -5176,7 +5176,7 @@ function openMyPrompts() {
     el('p', { class: 'help-intro', text: '이 세션에서 AI에게 보낸 모든 질문입니다. 최신 순이고, 누르면 그 위치로 이동합니다.' }));
   const body = el('div', { class: 'help-body' }, el('div', { class: 'q-empty', text: '불러오는 중…' }));
   const pop = el('div', { class: 'pop pop-help' },
-    el('button', { class: 'help-x', title: '닫기', text: '✕', onclick: () => back.remove() }),
+    el('button', { class: 'help-x', title: '닫기', glyph: '✕', onclick: () => back.remove() }),
     head, body);
   const back = el('div', { class: 'pop-back', onclick: (e) => { if (e.target === back) back.remove(); } }, pop);
   document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { back.remove(); document.removeEventListener('keydown', esc); } });
@@ -5568,9 +5568,9 @@ export async function boot() {
   // 셸 구성
   explorerEl = el('aside', { id: 'explorer' },
     el('div', { class: 'exp-head' }, el('span', { text: '파일' }), el('span', { class: 'spacer' }),
-      el('button', { class: 'tbtn', text: '＋폴더', title: '새 폴더', onclick: newFolder }),
-      el('button', { class: 'tbtn', text: '⬆', title: '업로드', onclick: startUpload }),
-      el('button', { class: 'tbtn', text: '⟳', title: '새로고침', onclick: () => loadDir(curDir) })),
+      el('button', { class: 'tbtn', glyph: '＋폴더', title: '새 폴더', onclick: newFolder }),
+      el('button', { class: 'tbtn', glyph: '⬆', title: '업로드', onclick: startUpload }),
+      el('button', { class: 'tbtn', glyph: '⟳', title: '새로고침', onclick: () => loadDir(curDir) })),
     el('div', { id: 'exp-path', class: 'exp-path' }), el('div', { id: 'exp-list' }));
   statusEl = el('span', { class: 'status', text: '연결 중…' });
   // 제목 = 세션 이름(라벨). URL ?label= 이 있으면 즉시 그 이름, 없으면 '터미널' → loadSessionMeta 가 보정. id 는 tooltip.
@@ -5581,7 +5581,7 @@ export async function boot() {
     text: '🗂 프로젝트 페이지', title: '이 세션이 속한 프로젝트 페이지 열기(새 탭)',
     style: 'display:none; text-decoration:none' });
   const toolbar = el('div', { class: 'toolbar' },
-    el('button', { class: 'tbtn', text: '📁 파일 탐색기', title: '파일 탐색기 열기/닫기 (업로드·다운로드)', onclick: toggleExplorer }),
+    el('button', { class: 'tbtn', glyph: '📁 파일 탐색기', title: '파일 탐색기 열기/닫기 (업로드·다운로드)', onclick: toggleExplorer }),
     projectBtnEl, titleEl,
     el('span', { class: 'spacer' }), statusEl,
     // #1018 로 임시로 숨겼던 버튼을 #1062 에서 되살렸다 — 당시 '제대로 작동하지 않던' 원인은 목록 수집이었다:
@@ -5590,8 +5590,8 @@ export async function boot() {
     //  '그 위치로 이동'은 여전히 화면 탐색 휴리스틱이라 못 찾을 수 있는데, 그 경우엔 조용히 실패하지 않고 토스트로 알린다.
     //  ⚠ 이 버튼은 그리드 각 셀(iframe=이 페이지)마다 하나씩 있어야 한다 — 그리드 상단 통합검색은 대체재가 아니다.
     el('button', { class: 'tbtn', text: '💬 질문', title: '이 세션에서 AI에게 보낸 모든 질문입니다(다른 사람이 보낸 것 포함). 누르면 그 위치로 이동합니다', onclick: openMyPrompts }),
-    el('button', { class: 'tbtn', text: '⟳ 화면 복구', title: '화면이 깨지거나 어긋났을 때 재연결로 복구(소프트 새로고침)', onclick: softReconnect }),
-    el('button', { class: 'tbtn', text: '⚙ 환경 설정', onclick: openSettings }),
+    el('button', { class: 'tbtn', glyph: '⟳ 화면 복구', title: '화면이 깨지거나 어긋났을 때 재연결로 복구(소프트 새로고침)', onclick: softReconnect }),
+    el('button', { class: 'tbtn', glyph: '⚙ 환경 설정', onclick: openSettings }),
     el('button', { class: 'tbtn', text: 'ⓘ 사용법 안내', title: '터미널·단축키 간단 사용법', onclick: openHelp }));
   const host = el('div', { id: 'term-host' });
   termPane = el('div', { class: 'pane active' }, host);

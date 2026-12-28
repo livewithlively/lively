@@ -3,7 +3,7 @@
 //  ⚠ revealUsed(입장 리빌 1회 플래그)는 모듈 전역 mutable 이라 소유자인 applyReveal 과 **같은 모듈**에 있어야 한다.
 //  소비 파일은 종전대로 './core.js' 에서 받는다(core 의 배럴 재수출).
 
-import { drawGlyphs } from './glyph-icon.js';
+import { setGlyph } from './glyph-icon.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -42,11 +42,13 @@ function el(tag: string, attrs?: any, ...children: any[]): any {
       if (v == null) continue;
       if (k === 'class') n.className = v;
       else if (k === 'text') n.textContent = v;
+      else if (k === 'glyph') continue;   // 아래에서 — 읽는 이름을 정하려면 title · aria-label 이 먼저 서야 한다
       else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
       else if (EL_BOOL_ATTRS.has(k)) { if (v !== false) n.setAttribute(k, ''); } // false 만 끔('' / true 는 켬)
       else n.setAttribute(k, v);
     }
   }
+  if (attrs?.glyph != null) setGlyph(n, attrs.glyph);   // 글자로 적은 아이콘은 선 아이콘으로 그린다(#6920)
   // autocomplete 를 명시하지 않은 입력칸 = 자격증명 칸이 아니다 → 자동완성 대상에서 뺀다(위 주석).
   if (!n.hasAttribute('autocomplete')
       && (tag === 'textarea' || (tag === 'input' && AUTOFILLABLE_TYPES.has(n.getAttribute('type') || ''))))
@@ -55,7 +57,6 @@ function el(tag: string, attrs?: any, ...children: any[]): any {
     if (c == null) continue;
     n.append((c as any).nodeType ? c : document.createTextNode(String(c)));
   }
-  drawGlyphs(n, tag);   // 글자로 적은 아이콘은 선 아이콘으로 그린다(#6920)
   return n;
 }
 

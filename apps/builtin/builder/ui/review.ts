@@ -99,10 +99,10 @@ export function openReview(host: ReviewHost): ReviewApi {
     onEnter: () => { void say(); }, onEscape: () => { closeTalk(); gen.blur(); } });
   gen.addEventListener('focus', () => openTalk());
   const note = el('span', { class: 'v2-review-note', hidden: true });
-  const flip = el('button', { class: 'btn btn-ghost btn-sm v2-review-flip', type: 'button', text: '↑', title: '막대를 위나 아래로 옮겨요', 'aria-label': '막대 자리 바꾸기', onclick: () => { S.top = !S.top; bar.classList.toggle('v2-review-bar--top', S.top); flip.textContent = S.top ? '↓' : '↑'; } });
+  const flip = el('button', { class: 'btn btn-ghost btn-sm v2-review-flip', type: 'button', glyph: '↑', title: '막대를 위나 아래로 옮겨요', 'aria-label': '막대 자리 바꾸기', onclick: () => { S.top = !S.top; bar.classList.toggle('v2-review-bar--top', S.top); flip.textContent = S.top ? '↓' : '↑'; } });
   //  좁은 화면(40-v2.css ≤760px)의 「⋯」 — 「완료 · 다음 단계로」 · 막대 자리 바꾸기를 접어 둔다(점검 5-6 · 막대가 여러 줄로 앱을 덮었다).
   //   누르면 원래 단추를 누른 것과 같다(할 일은 한 벌) · 잠긴 단추는 여기서도 잠겨 있다.
-  const more = el('button', { class: 'btn btn-ghost btn-sm v2-review-more', type: 'button', text: '⋯', title: '더 보기', 'aria-label': '더 보기', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }) as HTMLButtonElement;
+  const more = el('button', { class: 'btn btn-ghost btn-sm v2-review-more', type: 'button', glyph: '⋯', title: '더 보기', 'aria-label': '더 보기', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }) as HTMLButtonElement;
   let menu: HTMLElement | null = null;
   const closeMenu = (): void => { if (menu) { menu.remove(); menu = null; document.removeEventListener('pointerdown', offMenu, true); document.removeEventListener('keydown', keyMenu, true); more.setAttribute('aria-expanded', 'false'); } };
   const offMenu = (e: Event): void => { if (menu && !menu.contains(e.target as Node) && !more.contains(e.target as Node)) closeMenu(); };
@@ -122,7 +122,7 @@ export function openReview(host: ReviewHost): ReviewApi {
     setTimeout(() => { if (menu === m) { document.addEventListener('pointerdown', offMenu, true); document.addEventListener('keydown', keyMenu, true); } }, 0);
   };
   bar.append(
-    el('button', { class: 'btn btn-ghost btn-sm v2-review-back', type: 'button', text: '‹ 앱빌더', title: '앱빌더로 돌아가요. 적은 코멘트는 그대로 남아요.', onclick: () => host.onBack() }),
+    el('button', { class: 'btn btn-ghost btn-sm v2-review-back', type: 'button', glyph: '‹ 앱빌더', title: '앱빌더로 돌아가요. 적은 코멘트는 그대로 남아요.', onclick: () => host.onBack() }),
     el('span', { class: 'v2-review-name' }, name, ver), mode, el('i', { class: 'v2-review-sep' }),
     tools, count, gen, el('span', { class: 'v2-studio-sp' }), note, like, send, flip, more,
     hint);
@@ -364,7 +364,7 @@ export function openReview(host: ReviewHost): ReviewApi {
       //  ✕ · 번호는 그 코멘트(객체)로 찾는다 — 다른 데서 하나가 지워져도 엉뚱한 것을 지우지 않는다.
       const row = el('div', { class: 'v2-studio-tray-row' + (p.sent ? ' sent' : '') }, el('button', { type: 'button', class: 'n', text: String(i + 1), title: wire ? '와이어프레임에 남긴 코멘트예요. 앱빌더의 「와이어프레임(화면 흐름) 보기」에서 볼 수 있어요.' : '앱에서 그 자리 보기', disabled: wire, onclick: () => mark(host.pins.indexOf(p)) }),
         el('span', { class: 'w', text: (p.sent ? '반영 중 · ' : '') + (wire ? '와이어프레임 · ' : '') + (p.kind === 'pick' ? '요소 ' : p.kind === 'box' ? '영역 ' : '핀 ') + (p.where || '') }), inp,
-        p.sent ? null : el('button', { type: 'button', class: 'x', text: '✕', title: '이 코멘트 지우기', onclick: () => { removePin(p); openTray(); } }));
+        p.sent ? null : el('button', { type: 'button', class: 'x', glyph: '✕', title: '이 코멘트 지우기', onclick: () => { removePin(p); openTray(); } }));
       row.addEventListener('pointerenter', () => mark(host.pins.indexOf(p)));
       return row;
     });

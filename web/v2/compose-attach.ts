@@ -110,7 +110,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
 
   function add(f: Picked, name: string): Att {
     const ring = el('span', { class: 'att-ring', role: 'progressbar', 'aria-label': name + ' 올리는 중', 'aria-valuemin': '0', 'aria-valuemax': '100' });
-    const x = el('button', { class: 'att-x', type: 'button', text: '✕' });
+    const x = el('button', { class: 'att-x', type: 'button', glyph: '✕' });
     const tile = el('span', { class: 'att-tile' }, ring, x);
     const a: Att = {
       name, file: f, at: '', ref: '', abs: '', pct: 0, ctl: new AbortController(), url: f instanceof Blob && VIEWABLE.test(f.type) ? URL.createObjectURL(f) : '', tile,
@@ -199,7 +199,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
   const fileIn = el('input', { type: 'file', multiple: '', hidden: true, 'aria-hidden': 'true', tabindex: '-1' }) as HTMLInputElement;
   fileIn.addEventListener('change', () => { void attachFiles(Array.from(fileIn.files || [])); fileIn.value = ''; });
   const btn = el('button', { class: 'v2-launch-att', type: 'button', title: '파일 첨부', 'aria-label': '파일 첨부', onclick: () => fileIn.click() },
-    el('span', { 'aria-hidden': 'true', text: '＋' }));
+    el('span', { 'aria-hidden': 'true', glyph: '＋' }));
 
   return {
     chips, btn, fileIn,

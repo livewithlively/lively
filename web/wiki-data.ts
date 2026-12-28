@@ -298,7 +298,7 @@ function knPropValue(k, key) {
         const safe = safeHref(k.external_url);   // P4b: 데이터 href 는 safeHref 경유(위험 스킴 → 평문 폴백)
         parts.push(safe
           ? el('a', { class: 'md-link', href: safe, target: '_blank', rel: 'noopener noreferrer',
-              text: (k.external_system === 'notion' ? 'Notion에서 열기' : '원본에서 열기') + ' ↗' })
+              glyph: [k.external_system === 'notion' ? 'Notion에서 열기' : '원본에서 열기', '↗'] })
           : el('span', { text: k.external_url }));
       }
       return { node: el('span', { class: 'kn-prop-ext' }, ...parts) };
@@ -414,7 +414,7 @@ function openKnMetaPicker(anchor: HTMLElement, field: string, k: any, save: (f: 
   const close = () => { pop.remove(); document.removeEventListener('mousedown', onDoc, true); };
   const opt = (label: string, value: string, on: boolean) => {
     const b = el('button', { class: 'kn-metapop-item' + (on ? ' on' : ''), type: 'button' },
-      el('span', { text: label }), on ? el('span', { class: 'kn-metapop-check', 'aria-hidden': 'true', text: '✓' }) : null);
+      el('span', { text: label }), on ? el('span', { class: 'kn-metapop-check', 'aria-hidden': 'true', glyph: '✓' }) : null);
     b.onclick = async () => { close(); if (!on) { try { await save(field, value); } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); } } };
     return b;
   };
@@ -453,7 +453,7 @@ function buildKnPropsBlock(k, hidden: string[], opts) {
   const foot = el('div', { class: 'kn-props-foot' });
   const gear = opts.canEdit
     ? el('button', { class: 'kn-props-gear', type: 'button', title: '속성 노출을 문서/전체 단위로 설정합니다',
-        text: '⚙ 속성 설정', onclick: () => openKnPropsSettings(foot, gear, k, hidden, opts.onChanged) })
+        glyph: '⚙ 속성 설정', onclick: () => openKnPropsSettings(foot, gear, k, hidden, opts.onChanged) })
     : null;
   const mkRow = ({ p, v }, dim?: boolean) => {
     const r = knPropRow(p.label, v.node, v.hint);
@@ -477,7 +477,7 @@ function buildKnPropsBlock(k, hidden: string[], opts) {
       ...(revealed ? hiddenRows.map((rv) => mkRow(rv, true)) : []));
     const footKids: any[] = [];
     if (hiddenRows.length) footKids.push(el('button', { class: 'kn-props-more', type: 'button',
-      text: revealed ? '숨긴 속성 접기 ▴' : '속성 ' + hiddenRows.length + '개 숨김 ▾',
+      glyph: revealed ? ['숨긴 속성 접기', '▴'] : ['속성 ' + hiddenRows.length + '개 숨김', '▾'],
       onclick: () => { revealed = !revealed; paint(); } }));
     if (gear) footKids.push(gear);
     foot.replaceChildren(...footKids);
@@ -497,7 +497,7 @@ function knChildrenPanel(k) {
   const rows = children.map((c) => el('a', {
     class: 'kn-linkrow' + (c.lifecycle === 'archived' ? ' kn-row-archived' : ''),
     href: '#/k/' + encodeURIComponent(c.name) },
-    el('span', { class: 'kn-link-rel kn-link-child', text: c.icon || (c.is_folder ? '📁' : knTreeIcon(c.notion_kind)) }),
+    el('span', { class: 'kn-link-rel kn-link-child', ...(!c.icon && c.is_folder ? { glyph: '📁' } : { text: c.icon || knTreeIcon(c.notion_kind) }) }),
     el('span', { class: 'kn-linkrow-title', text: (c.title || c.name) + (c.lifecycle === 'archived' ? ' (보관됨)' : '') })));
   return el('div', { class: 'kn-links' },
     el('div', { class: 'sec-label sec-label-row' }, el('span', { text: '하위 페이지' }),
@@ -539,7 +539,7 @@ function knLinkRow(e, k, reload, incoming) {
     return row;
   }
   if (hasMemoryScope()) {
-    const x = el('button', { class: 'kn-linkrow-x', type: 'button', title: '연결 해제', text: '✕' });
+    const x = el('button', { class: 'kn-linkrow-x', type: 'button', title: '연결 해제', glyph: '✕' });
     x.onclick = async (ev) => {
       ev.preventDefault(); ev.stopPropagation();
       const from = incoming ? e.name : k.name, to = incoming ? k.name : e.name;
@@ -558,7 +558,7 @@ function knLinksPanel(k, reload) {
   const links = k.links || { outgoing: [], incoming: [] };
   const out = links.outgoing || [], inc = links.incoming || [], sources = k.sources || [];
   const head = el('div', { class: 'sec-label sec-label-row' }, el('span', { text: '연결된 지식' }),
-    hasMemoryScope() ? el('button', { class: 'btn btn-ghost btn-sm', text: '＋ 지식 연결',
+    hasMemoryScope() ? el('button', { class: 'btn btn-ghost btn-sm', glyph: '＋ 지식 연결',
       title: '교차주제는 카테고리 복수태깅 대신 지식끼리 연결로 잇습니다', onclick: () => openKnowledgeLinkPicker(k, reload) }) : null);
   const bodyEl = el('div', { class: 'kn-links-body' });
   const dirGroup = (label, arr, incoming) => el('div', { class: 'kn-linkdir' },
@@ -662,7 +662,7 @@ function openProjectChooser(opts) {
     const rel = relSel.value;
     results.replaceChildren(...cand.map((p) => {
       const done = picked.has(p.id + ':' + rel);
-      const btn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: done ? (opts.doneLabel || '연결됨') : (opts.actionLabel || '＋ 연결') });
+      const btn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: done ? (opts.doneLabel || '연결됨') : (opts.actionLabel || '＋ 연결') });
       (btn as any).disabled = done;
       btn.onclick = async () => {
         const relation = relSel.value;
@@ -693,7 +693,7 @@ function knProjectLinks(knowledgeName) {
   function linkedKeys() { return cur.map((p) => p.project_id + ':' + p.relation); }
   function projChip(p) {
     const link = el('a', { class: 'kn-projchip-link', href: '#/projects2/p/' + p.project_id, text: p.project_name || ('#' + p.project_id) });
-    const x = el('button', { class: 'kn-projchip-x', type: 'button', title: '연결 해제', text: '✕' });
+    const x = el('button', { class: 'kn-projchip-x', type: 'button', title: '연결 해제', glyph: '✕' });
     x.onclick = async (ev) => { ev.preventDefault();
       try { await api('/api/ui/v6/projects/' + p.project_id + '/knowledge', { method: 'POST', body: JSON.stringify({ name: knowledgeName, relation: p.relation, unlink: true }) });
         toast('연결을 해제했습니다'); refresh(); }
@@ -718,7 +718,7 @@ function knProjectLinks(knowledgeName) {
     paint();
   }
   const addBtn = canEdit
-    ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '＋ 프로젝트 연결',
+    ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '＋ 프로젝트 연결',
         onclick: () => openProjectChooser({
           title: '프로젝트에 연결', actionLabel: '＋ 연결', doneLabel: '연결됨', initialPicked: linkedKeys(),
           onPick: async (proj, relation) => {
@@ -778,7 +778,7 @@ function openKnowledgeMoveTo(k, reload) {
         reload();
       } catch (e) { toast('옮기지 못했습니다. ' + e.message, true); }
     } },
-    el('div', { class: 'row-title', text: (parentName ? '📁 ' : '⌂ ') + label }));
+    el('div', { class: 'row-title', glyph: [parentName ? '📁' : '⌂', label] }));
   (async () => {
     let folders: any[] = [];
     if (catId != null) {
@@ -953,7 +953,7 @@ async function knFolderChildrenBlock(k) {
   const rows = children.map((c) => el('a', {
     class: 'kn-linkrow' + (c.lifecycle === 'archived' ? ' kn-row-archived' : ''),
     href: '#/k/' + encodeURIComponent(c.name) },
-    el('span', { class: 'kn-link-rel kn-link-child', text: c.icon || (c.is_folder ? '📁' : knTreeIcon(c.notion_kind)) }),
+    el('span', { class: 'kn-link-rel kn-link-child', ...(!c.icon && c.is_folder ? { glyph: '📁' } : { text: c.icon || knTreeIcon(c.notion_kind) }) }),
     el('span', { class: 'kn-linkrow-title', text: (c.title || c.name) + (c.lifecycle === 'archived' ? ' (보관됨)' : '') })));
   return el('div', { class: 'kn-links kn-folder-children' },
     el('div', { class: 'sec-label sec-label-row' }, el('span', { text: '폴더 항목' }),

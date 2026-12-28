@@ -73,7 +73,7 @@ export function renderSessionListInto(container: any, sessions: SessRow[], empty
     })));
     const pages = Math.ceil(rows.length / PAGE_SIZE);   // 삭제로 줄어들 수 있다 — 그릴 때마다 다시 센다
     if (pages <= 1) { pager.replaceChildren(); return; }
-    const prev = el('button', { class: 'btn btn-ghost btn-sm', text: '← 이전' }) as HTMLButtonElement;
+    const prev = el('button', { class: 'btn btn-ghost btn-sm', glyph: '← 이전' }) as HTMLButtonElement;
     const next = el('button', { class: 'btn btn-ghost btn-sm', text: '다음' }) as HTMLButtonElement;
     prev.disabled = page === 0; next.disabled = page >= pages - 1;
     prev.addEventListener('click', () => { if (page > 0) { page--; draw(); } });

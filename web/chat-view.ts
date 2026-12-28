@@ -1308,7 +1308,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     let group: HTMLElement | null = last && last.classList.contains('dt-tools') ? (last as HTMLElement) : null;
     if (!group) {
       const g = el('details', { class: 'dt-tools' },
-        el('summary', { class: 'dt-tools-sum' }, el('span', { class: 'dt-tools-mark', 'aria-hidden': 'true' }), el('span', { class: 'dt-tools-t' }), el('span', { class: 'dt-tools-chev', 'aria-hidden': 'true', text: '›' })),
+        el('summary', { class: 'dt-tools-sum' }, el('span', { class: 'dt-tools-mark', 'aria-hidden': 'true' }), el('span', { class: 'dt-tools-t' }), el('span', { class: 'dt-tools-chev', 'aria-hidden': 'true', glyph: '›' })),
         el('div', { class: 'dt-tools-body' })) as HTMLElement;
       appendWork(t, g);
       group = g;

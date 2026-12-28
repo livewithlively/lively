@@ -185,7 +185,7 @@ function drawFor(host: HTMLElement, hash: string): void {
   const moreBox = el('div', { class: 'v2-srl-more' });
   const readHost = el('div', { class: 'v2-srd' });
   const listPane = el('div', { class: 'v2-srl' }, listHead(at.sel), listBox, moreBox);
-  const back = el('a', { class: 'v2-src-back', href: sourcesHref(at.sel), text: '‹ 자료 목록' });
+  const back = el('a', { class: 'v2-src-back', href: sourcesHref(at.sel), glyph: '‹ 자료 목록' });
   host.replaceChildren(el('div', { class: 'v2-src' }, listPane, el('div', { class: 'v2-src-reader' }, back, readHost)));
   view = { key: selKey(at.sel), listBox, readHost, moreBox, selId: at.id, sel: at.sel, noiseN: 0, noiseOpen: false, noiseBtn: null };
   paintPhonePage();
@@ -506,7 +506,7 @@ function crumbParts(sel: SrcSel): Node[] {
     return uploaderLabel(name, u?.id);
   });
   const out: Node[] = [];
-  for (const d of c.dim) out.push(el('span', { class: 'dim', text: d }), el('span', { class: 'sep', text: '›' }));
+  for (const d of c.dim) out.push(el('span', { class: 'dim', text: d }), el('span', { class: 'sep', glyph: '›' }));
   out.push(el('b', { text: c.last }));
   return out;
 }

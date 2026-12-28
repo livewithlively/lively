@@ -82,6 +82,24 @@ const run=async()=>{
  all.dispatchEvent(new w.PointerEvent('pointerup',at(all)));
  if(picks!==1)throw Error('누르기만 했는데 또 골라짐');
  if(writes===0)throw Error('숨김 변경을 한 번도 관측하지 못함');
+ // 고른 것이 없는 묶음 · 접힌 묶음 · 컴퓨터의 밑줄 탭이 있어도, 아무 일이 없으면 다시 그리지 않는다.
+ const idle=async why=>{
+   await new Promise(resolve=>setTimeout(resolve,450));   // 미끄러짐이 끝나기를 기다린다
+   const real=w.requestAnimationFrame;let frames=0;
+   w.requestAnimationFrame=fn=>{frames++;return real.call(w,fn);};
+   await new Promise(resolve=>setTimeout(resolve,250));
+   w.requestAnimationFrame=real;
+   if(frames)throw Error(why+' — 입력 없이 '+frames+'번 다시 그림');
+ };
+ await idle('보통');
+ all.classList.remove('on');active.classList.remove('on');await idle('고른 것이 없는 묶음');
+ active.classList.add('on');g.hidden=true;await idle('접힌 묶음');
+ g.hidden=false;await resize(641);await idle('컴퓨터의 밑줄 탭');
+ // 선택지가 아주 많으면 그 묶음 안에서만 옆으로 밀린다.
+ await resize(402);
+ for(let i=0;i<14;i++){const b=d.createElement('button');b.textContent='선택지 '+i;g.append(b);}
+ g.style.width='300px';await afterPaint();await afterPaint();
+ if(!g.classList.contains('is-long'))throw Error('넘치는 묶음에 표시가 없음');
 };
 frame.addEventListener('load',async()=>{
  let result;
@@ -97,4 +115,6 @@ const result = readOut(await dumpDom(chrome, { html, prefix: 'selection-motion-'
 assert.ok(result.text, result.out);
 const value = JSON.parse(result.text);
 assert.equal(value.ok, true, JSON.stringify(value));
+assert.match(css, /\.is-long \{[^}]*overflow-x: auto/);
+assert.match(css, /@media \(max-width: 1200px\) \{ :is\(#lv-ctl, \.cnh-fchips\) \{ display: none; \}/, '가져오기의 거르기 칩은 넓은 화면에서만 선다');
 console.log('선택 표시: 숨김·복귀·화면 폭 전환 후 반복 갱신 없음');

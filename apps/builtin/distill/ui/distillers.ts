@@ -110,7 +110,7 @@ export async function distillersPanel(detail) {
       el('h3', { class: 'cxc-title' }, el('span', { text: CTX_TAB.distill }), el('span', { class: 'cxc-title-n num', text: '증류 업무 ' + (distillers.length + lanes.length) + '개' }),
         livSum(distillers.length + lanes.length, countLiv(distillers, isLivMadeDistiller))),
       el('p', { class: 'cxc-lead', text: '증류는 쌓인 자료를 읽고 남길 가치가 있는 것만 지식으로 씁니다. 어떤 자료를 어떤 기준으로 읽을지는 업무마다 정합니다. 자료 하나는 업무 하나에만 갑니다. 위에서부터 조건에 맞는 첫 업무가 맡고, 어느 것에도 맞지 않는 자료는 맨 아래 「안전망」이 맡습니다.' })),
-    el('div', { class: 'cxc-head-acts' }, el('a', { class: 'btn btn-primary', href: pageHref(NEW_KEY), text: '+ 증류 업무 만들기' }))));
+    el('div', { class: 'cxc-head-acts' }, el('a', { class: 'btn btn-primary', href: pageHref(NEW_KEY), glyph: '+ 증류 업무 만들기' }))));
 
   if (res.app_off) body.append(el('div', { class: 'cxc-issue cxc-issue-block dsl-off' }, el('b', { text: '증류 앱이 꺼져 있습니다' }),
     el('span', { text: '. 켜진 증류 업무도 자동으로 실행되지 않습니다. 자료 수집과 검색은 그대로 됩니다. 앱을 다시 켜면 그동안 모인 자료부터 읽습니다.' })));
@@ -450,7 +450,7 @@ function settable(d) {
 
 /** 위치 + 되돌아갈 자리. 이 페이지엔 좌측 단계 내비(.ctx-side)를 그리지 않으므로 이 한 줄이 그 몫을 한다. */
 function crumb(): { nav: HTMLElement; back: HTMLElement } {
-  const back = el('a', { href: LIST_HREF, text: '← 증류 업무 목록' });
+  const back = el('a', { href: LIST_HREF, glyph: '← 증류 업무 목록' });
   return {
     back,
     nav: el('nav', { class: 'dst-crumb', 'aria-label': '위치' }, back,
@@ -506,7 +506,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
   // 접이식 — 세부 옵션을 숨기되 막지는 않는다(커스텀 상한 없음). 폼이 넓어졌어도 '늘 필요하진 않은' 축은 접는다.
   const fold = (title, ...kids) => {
     const wrap = el('div', { class: 'dst-fold' });
-    const btn = el('button', { type: 'button', class: 'btn-text', text: '▸ ' + title, 'aria-expanded': 'false' });
+    const btn = el('button', { type: 'button', class: 'btn-text', glyph: ['▸', title], 'aria-expanded': 'false' });
     btn.addEventListener('click', () => {
       const open = wrap.classList.toggle('open');
       btn.textContent = (open ? '▾ ' : '▸ ') + title;

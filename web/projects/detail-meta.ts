@@ -68,7 +68,7 @@ function pjvProjDatesField(p, reload) {
     };
     return b;
   };
-  wrap.append(mk('start_date', 'Start'), el('span', { class: 'pjv-tm-datearrow', text: '→' }), mk('due_date', 'Due'));
+  wrap.append(mk('start_date', 'Start'), el('span', { class: 'pjv-tm-datearrow', glyph: '→' }), mk('due_date', 'Due'));
   return wrap;
 }
 // 태그 팝오버 헬퍼 — 태스크 모달과 동일한 아이콘/색 팔레트(프로젝트도 같은 /tags 엔드포인트·CSS 공유).
@@ -83,13 +83,13 @@ function pjvProjTagsField(p, reload) {
   };
   const tagChip = (tg, onRemove) => {
     const chip = el('span', { class: 'pjv-tm-tag', style: '--tag:' + (tg.color || PJV_TAG_NONE) }, el('span', { class: 'pjv-tm-tag-name', text: tg.name }));
-    if (onRemove) { const x = el('button', { class: 'pjv-tm-tag-x', type: 'button', title: '제거', text: '✕' }); x.onclick = (e) => { e.stopPropagation(); onRemove(); }; chip.append(x); }
+    if (onRemove) { const x = el('button', { class: 'pjv-tm-tag-x', type: 'button', title: '제거', glyph: '✕' }); x.onclick = (e) => { e.stopPropagation(); onRemove(); }; chip.append(x); }
     return chip;
   };
   const render = () => {
     wrap.replaceChildren();
     for (const tg of (p.tags || [])) wrap.append(tagChip(tg, async () => { if (await save({ tag_id: tg.id, remove: true })) render(); }));
-    const add = el('button', { class: 'pjv-tm-valbtn' + ((p.tags || []).length ? '' : ' empty'), type: 'button', text: (p.tags || []).length ? '＋' : 'Empty' });
+    const add = el('button', { class: 'pjv-tm-valbtn' + ((p.tags || []).length ? '' : ' empty'), type: 'button', glyph: (p.tags || []).length ? '＋' : 'Empty' });
     add.onclick = (e) => { e.stopPropagation(); openPop(add); };
     wrap.append(add);
   };
@@ -260,7 +260,7 @@ function pjvProjListField(p, reload) {
         const item = el('button', { class: 'pjv-menu-item' + (isCur ? ' sel' : ''), type: 'button' },
           el('span', { class: 'pjv-list-dot sm', style: 'background:' + (color || 'var(--line)') }),
           el('span', { class: 'pjv-asg-mname', text: label }),
-          el('span', { class: 'pjv-asg-check', text: isCur ? '✓' : '' }));
+          el('span', { class: 'pjv-asg-check', glyph: isCur ? '✓' : '' }));
         item.onclick = async (ev) => {
           ev.stopPropagation(); close();
           if (isCur) return;
@@ -272,7 +272,7 @@ function pjvProjListField(p, reload) {
       menu.append(mkItem('기타 (미분류)', null, null));
       for (const l of lists) menu.append(mkItem(l.name, l.id, l.color || avatarColor('list' + l.id)));
       const addNew = el('button', { class: 'pjv-menu-item pjv-sess-add', type: 'button' },
-        el('span', { class: 'pjv-sess-add-ico', text: '＋' }), el('span', { text: '새 리스트…' }));
+        el('span', { class: 'pjv-sess-add-ico', glyph: '＋' }), el('span', { text: '새 리스트…' }));
       addNew.onclick = (ev) => { ev.stopPropagation(); close(); openListForm(reload); };
       menu.append(el('div', { class: 'pjv-bulk-sep-h' }), addNew);
     }).catch((err) => menu.replaceChildren(headEl, el('div', { class: 'pjv-menu-empty', text: '리스트를 불러오지 못했습니다. ' + err.message })));
@@ -335,7 +335,7 @@ function pjvProjEdgesField(p, reload, dir) {
       pjvOpenProjectModal(e.project_id, pm.pageReload);
     };
     const chip = el('span', { class: 'pjv-edge-chip' }, link);
-    const x = el('button', { class: 'pjv-edge-chip-x', type: 'button', title: '관계 해제', text: '✕' });
+    const x = el('button', { class: 'pjv-edge-chip-x', type: 'button', title: '관계 해제', glyph: '✕' });
     x.onclick = async (ev) => {
       ev.preventDefault(); ev.stopPropagation();
       const fromId = dir === 'out' ? p.id : e.project_id;
@@ -350,7 +350,7 @@ function pjvProjEdgesField(p, reload, dir) {
   }
   const addBtn = el('button', { class: 'pjv-edge-add' + (list.length ? '' : ' empty'), type: 'button',
     title: dir === 'out' ? '선행 프로젝트 추가' : '후속 프로젝트 추가',
-    text: list.length ? '＋' : ('＋ ' + (dir === 'out' ? '선행' : '후속')) });
+    glyph: list.length ? '＋' : ['＋', dir === 'out' ? '선행' : '후속'] });
   addBtn.onclick = (e) => { e.stopPropagation(); pjvProjEdgePicker(addBtn, p, dir, reload); };
   wrap.append(addBtn);
   return wrap;
@@ -369,7 +369,7 @@ function pjvProjEdgePicker(anchor, p, dir, reload) {
   // 기존 프로젝트를 고르는 것 외에, '새 프로젝트 만들기'(#519) — 새 프로젝트 폼을 열되 현재 프로젝트를 선행/후속으로 프리필하고,
   //  현재 프로젝트의 본문(설명)·연결된 지식도 새 폼에 이어받게(#519/C). dir='in'=현재가 새 프로젝트의 선행이 됨.
   const createNew = el('button', { class: 'pjv-menu-item pjv-edge-pick-new', type: 'button' },
-    el('span', { class: 'pjv-edge-pick-name', text: '＋ 새 프로젝트 만들기' }),
+    el('span', { class: 'pjv-edge-pick-name', glyph: '＋ 새 프로젝트 만들기' }),
     el('span', { class: 'pjv-edge-pick-id', text: dir === 'out' ? '이 프로젝트의 선행으로' : '이 프로젝트의 후속으로' }));
   createNew.onclick = () => {
     close();

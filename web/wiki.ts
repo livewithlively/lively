@@ -161,7 +161,7 @@ async function renderFilterList(box: HTMLElement, ctx: any) {
     wkTbPill(label as string, { active: (f.type || '') === k, title: k ? (label + ' 유형만') : '모든 유형', onClick: () => { f.type = k; ctx.syncHash(); ctx.repaint(); } }));
   const left: any[] = [...typePills];
   if (uncat) left.push(el('button', { class: 'wk-filter-chip', type: 'button', title: '미분류 필터 지우기', text: '미분류 ×', onclick: () => { f.category = ''; f.folder = ''; ctx.syncHash(); ctx.repaint(); } }));
-  if (cat) left.push(el('button', { class: 'wk-filter-chip', type: 'button', title: '카테고리 필터 지우기', text: (cat.name || cat.key) + ' ×', onclick: () => { f.category = ''; f.folder = ''; ctx.syncHash(); ctx.repaint(); } }));
+  if (cat) left.push(el('button', { class: 'wk-filter-chip', type: 'button', title: '카테고리 필터 지우기', glyph: [cat.name || cat.key, '×'], onclick: () => { f.category = ''; f.folder = ''; ctx.syncHash(); ctx.repaint(); } }));
   const right: any[] = [
     wkTbSearch(f.q || '', '제목·본문 검색…', (q) => { if (q === (f.q || '')) return; f.q = q; ctx.syncHash(); ctx.repaint(); }),
     el('span', { class: 'pjv-tb-sep', 'aria-hidden': 'true' }),

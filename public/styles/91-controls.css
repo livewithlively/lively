@@ -22,6 +22,7 @@
   color: var(--ink); background: var(--seg-thumb); box-shadow: 0 1px 3px rgba(var(--shadow-ink), .1), 0 3px 8px rgba(var(--shadow-ink), .08);
 }
 :is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav)[hidden] { display: none; }
+@media (max-width: 1200px) { :is(#lv-ctl, .cnh-fchips) { display: none; } }   /* 가져오기의 거르기 칩은 넓은 화면에서만 선다(connect.css) */
 /* 휴대폰에서만 선택 탭 — 컴퓨터에서는 쪽을 가르는 밑줄 탭이다 */
 @media (max-width: 640px) {
   :is(#lv-ctl, .aj-tabs, .st-tabs, .seg-tabs) {
@@ -55,12 +56,14 @@
 :is(#lv-ctl, .lv-selection-motion).is-tight > :is(button, a, [role="tab"], [role="radio"]) { flex: 1 1 auto; padding: 0 6px; gap: 3px; }
 :is(#lv-ctl, .lv-selection-motion).is-tighter > :is(button, a, [role="tab"], [role="radio"]) { padding: 0 3px; font-size: 13px; letter-spacing: -.03em; }
 :is(#lv-ctl, .lv-selection-motion).is-tighter > :is(button, a, [role="tab"], [role="radio"]) > svg { display: none; }
+:is(#lv-ctl, .lv-selection-motion).is-long { justify-content: flex-start; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; touch-action: pan-x pan-y; }
+:is(#lv-ctl, .lv-selection-motion).is-long > :is(button, a, [role="tab"], [role="radio"]) { flex: none; padding: 0 9px; }
 /* 폭을 채우는 자리 */
 @media (max-width: 640px) {
-  :is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-fchips, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .v2set-seg, .pn-tk-seg) { display: flex; width: 100%; }
+  :is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-fchips, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .v2set-seg, .pn-tk-seg) { display: flex; width: 100%; }
 }
 /* 제목 줄에 붙는 작은 것 */
-:is(#lv-ctl, .dash-wh-chips, .pjv-gt-scales) { --seg-h: 28px; --seg-fs: 12.5px; --seg-px: 10px; flex: none; }
+:is(#lv-ctl, .dash-wh-chips, .pjv-gt-scales) { --seg-h: 28px; --seg-fs: 12.5px; --seg-px: 10px; flex: 0 1 auto; }
 @media (max-width: 640px) { :is(#lv-ctl, .dash-wh-chips, .pjv-gt-scales) { --seg-h: 36px; --seg-fs: 13.5px; } }
 
 /* 2) 드롭다운 ─────────────────────────────── */

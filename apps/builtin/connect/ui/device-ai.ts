@@ -104,7 +104,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       //   오가므로 단추는 그대로 두고 보이기만 가른다(창에서 돌아온 팝업에 ✕ 가 없지 않게).
       const addClose = (): void => {
         const panel = listHost.querySelector<HTMLElement>('.ob-ai-open > .aiacct-login');
-        if (panel && !panel.querySelector('.cnh-ai-close')) panel.prepend(el('button', { type: 'button', class: 'cnh-ai-close', 'aria-label': '연결 창 닫기', text: '✕', onclick: () => list.close?.() }));
+        if (panel && !panel.querySelector('.cnh-ai-close')) panel.prepend(el('button', { type: 'button', class: 'cnh-ai-close', 'aria-label': '연결 창 닫기', glyph: '✕', onclick: () => list.close?.() }));
       };
       const list = mountAiList(listHost, { ...hooks, fixedCards: true, probe: d.central, alive,
         onOpen: (key) => {
