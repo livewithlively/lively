@@ -2812,9 +2812,7 @@ async function tidyArchive(): Promise<void> {
     } catch (e: any) { failed.push(p.name); }
   }
   // ⚠ 단건과 달리 **[아카이브] 화면으로 데려가지 않는다** — 정리는 이어서 하는 일이라, 여기 남아야 다음 것을 고른다.
-  toast(failed.length
-    ? `${done}개를 보냈고 ${failed.length}개는 보내지 못했어요. ${failed[0]}${failed.length > 1 ? ' 외' : ''}`
-    : `${done}개를 보관했어요. 사이드바 아래 [지난 세션]의 [보관한 프로젝트]에서 볼 수 있어요`, failed.length > 0);
+  toast(failed.length ? `${done}개를 보관했고 ${failed.length}개는 보관하지 못했습니다. ${failed[0]}` : `${done}개를 보관했습니다. 사이드바 아래 [지난 세션]의 [보관한 프로젝트]에서 볼 수 있습니다.`, failed.length > 0);
   setTidy(false);
   hooks.onArchived?.();
 }
@@ -2949,7 +2947,7 @@ function newProjRow(): HTMLElement {
           try {
             await api('/api/ui/v6/project-lists/' + made.id + '/folder', { method: 'POST', body: JSON.stringify({ folder_id: plan.moveTo }) });
             made.folder_id = plan.moveTo;
-          } catch (_) { toast('리스트는 만들었지만 폴더로 옮기지 못했어요. 리스트 설정에서 폴더를 골라 주세요.', true); }
+          } catch (_) { toast('리스트는 만들었지만 폴더로 옮기지 못했습니다. 리스트 설정에서 폴더를 골라 주세요.', true); }
         }
         if (last) {
           if (isList) { const ls = last.data.lists || (last.data.lists = []); if (!ls.some((l) => l.id === made.id)) ls.push(made); }
@@ -3510,7 +3508,7 @@ function inlineRename(nameEl: HTMLElement, cfg: { value: string; label: string; 
     if (!save || !next || next === cfg.value) { nameEl.replaceChildren(document.createTextNode(shown)); renaming.end(input, redraw); return; }
     nameEl.replaceChildren(document.createTextNode(next));
     try { await cfg.save(next); }
-    catch (e: any) { toast((e && e.message) || '이름을 바꾸지 못했습니다', true); nameEl.replaceChildren(document.createTextNode(shown)); }
+    catch (e: any) { toast('이름을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); nameEl.replaceChildren(document.createTextNode(shown)); }
     renaming.end(input, redraw);
   };
   input.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -3569,8 +3567,8 @@ function trashBtn(s: Sess): HTMLElement {
 function doDone(s: Sess): void {
   hooks.onCloseInstance?.('sess:' + s.id);
   void completeSessionTask(s.id).then(
-    (had) => { toast(had ? '완료했어요. 태스크를 끝내고 목록에서 내렸어요' : '목록에서 내렸어요. [지난 세션]에서 다시 열 수 있어요'); },
-    (e: any) => { toast('목록에서는 내렸지만 태스크를 완료로 바꾸지 못했어요. ' + ((e && e.message) || '다시 시도해 주세요'), true); });
+    (had) => { toast(had ? '완료했습니다. 태스크를 끝내고 목록에서 내렸습니다' : '목록에서 내렸습니다. [지난 세션]에서 다시 열 수 있습니다'); },
+    (e: any) => { toast('목록에서는 내렸지만 태스크를 완료로 바꾸지 못했습니다. ' + ((e && e.message) || '다시 시도해 주세요'), true); });
 }
 
 async function doTrash(s: Sess): Promise<void> {
@@ -3587,10 +3585,10 @@ async function doTrash(s: Sess): Promise<void> {
       if (!await confirmSessionTrashLive({ title: `「${name}」${eulReul(name)} 멈추고 휴지통으로 보낼까요?` })) return;
       r = await sessionTrashOp('trash', sessionNames(s), { stopLive: true });
     }
-    if (r.skipped.length && !r.done.length) { toast(r.skipped[0].why || '휴지통으로 보내지 못했습니다', true); return; }
+    if (r.skipped.length && !r.done.length) { toast('휴지통으로 보내지 못했습니다. ' + (r.skipped[0].why || ''), true); return; }
     toast('휴지통으로 보냈습니다. 휴지통에서 되돌릴 수 있습니다');
     hooks.onArchived?.();
-  } catch (e: any) { toast((e && e.message) || '휴지통으로 보내지 못했습니다', true); }
+  } catch (e: any) { toast('휴지통으로 보내지 못했습니다. ' + ((e && e.message) || ''), true); }
 }
 
 // ── 우클릭 메뉴 행(#3784) — 사이드바 밖(홈·확인할 것·문패·곁칸 세션 목록)에서도 **같은 메뉴**가 뜨도록 한 벌로 export ──
@@ -3701,10 +3699,10 @@ export async function trashProject(p: Proj, r?: { live: Sess[]; past: Sess[] }):
   try {
     const res: any = await api('/api/ui/v6/projects/' + p.id + '/trash', { method: 'POST', body: JSON.stringify({ trashed: true }) });
     const sk = Array.isArray(res?.sessions?.skipped) ? res.sessions.skipped : [];
-    toast('휴지통으로 보냈습니다. 휴지통에서 [복원]하면 세션도 함께 돌아옵니다' + (sk.length ? ` (세션 ${sk.length}개는 건너뜀: ${sk[0].why})` : ''));
+    toast('휴지통으로 보냈습니다. 휴지통에서 [복원]을 누르면 세션도 함께 돌아옵니다.' + (sk.length ? ` 세션 ${sk.length}개는 보내지 못했습니다. ${sk[0].why}` : ''));
     hooks.onArchived?.();
     location.hash = '#/trash';
-  } catch (e: any) { toast((e && e.message) || '휴지통으로 보내지 못했습니다', true); }
+  } catch (e: any) { toast('휴지통으로 보내지 못했습니다. ' + ((e && e.message) || ''), true); }
 }
 
 // ── 프로젝트 아카이브(#1851) — 통째로 보관. 내 도는 세션은 먼저 멈춘다(지난 세션으로). 남의 세션은 건드릴 수 없어 그대로 두고,
@@ -3717,12 +3715,12 @@ async function setArchived(p: Proj, archived: boolean, myLiveN: number): Promise
       for (const s of mine) {
         const q = '?reclaim=1' + (s.node ? '&node=' + encodeURIComponent(s.node) : '');
         try { await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id) + q, { method: 'DELETE' }); }
-        catch (e: any) { toast(`「${sessText(s, p.name).main}」을(를) 멈추지 못했어요. ${(e && e.message) || e}`, true); }
+        catch (e: any) { toast(`「${sessText(s, p.name).main}」 세션을 멈추지 못했습니다. ${(e && e.message) || e}`, true); }
       }
     }
     await api('/api/ui/v6/projects/' + p.id + '/archive', { method: 'POST', body: JSON.stringify({ archived }) });
-    toast(archived ? '아카이브로 보냈어요. 사이드바 아래 [아카이브]에서 볼 수 있어요' : '보관을 해제했어요. 원래 위치로 돌아왔어요');
+    toast(archived ? '아카이브로 보냈습니다. 사이드바 아래 [아카이브]에서 볼 수 있습니다' : '보관을 해제했습니다. 원래 위치로 돌아왔습니다');
     hooks.onArchived?.();
     if (archived) location.hash = '#/archive';
-  } catch (e: any) { toast((e && e.message) || (archived ? '아카이브로 보내지 못했습니다' : '보관을 해제하지 못했습니다'), true); }
+  } catch (e: any) { toast((archived ? '프로젝트를 보관하지 못했습니다. ' : '보관을 해제하지 못했습니다. ') + ((e && e.message) || ''), true); }
 }

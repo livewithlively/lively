@@ -244,9 +244,14 @@ export async function retireSessions(list: RetireTarget[]): Promise<{ ended: num
 }
 /** 결과 한 줄 — 「3개 종료 · 2개 휴지통으로 · 1개 실패」. 하나도 못 했으면 이유를 말한다. */
 export function retiredToastText(r: { ended: number; trashed: number; failed: number; why: string }): string {
-  const parts = [r.ended ? `${r.ended}개 종료` : '', r.trashed ? `${r.trashed}개 휴지통으로` : '', r.failed ? `${r.failed}개 실패` : ''].filter(Boolean);
-  if (!r.ended && !r.trashed) return '처리하지 못했습니다. ' + (r.why || '알 수 없는 오류');
-  return parts.join(' · ') + (r.trashed ? '. 휴지통에서 되돌릴 수 있습니다' : '') + (r.failed && r.why ? ` (${r.why})` : '');
+  if (!r.ended && !r.trashed) return '세션을 종료하지 못했습니다. ' + (r.why || '');
+  return [r.ended ? `세션 ${r.ended}개를 종료했습니다.` : '', r.trashed ? `세션 ${r.trashed}개를 휴지통으로 보냈습니다. 휴지통에서 되돌릴 수 있습니다.` : '',
+    r.failed ? `${r.failed}개는 종료하지 못했습니다. ${r.why || ''}` : ''].filter(Boolean).join(' ');
+}
+/** 여러 세션을 다시 연 결과. 상태를 확인하지 못한 것은 실패와 다르다 — 무엇을 하면 되는지 말한다(#3870). */
+export function restoredToastText(done: number, unknown: number, fail: number): string {
+  return [done || !(unknown || fail) ? `세션 ${done}개를 다시 열었습니다. 대화도 이어서 할 수 있습니다.` : '세션을 다시 열지 못했습니다.',
+    unknown ? `${unknown}개는 상태를 확인하지 못했습니다. 그 세션을 열어 [강제로 되살리기]를 누르세요.` : '', fail && done ? `${fail}개는 열지 못했습니다.` : ''].filter(Boolean).join(' ');
 }
 /** 휴지통에 있는 세션을 뺀 목록 — 클래식 목록은 휴지통을 그리지 않는다(서버가 trashedAt 을 얹어 준다). */
 export function notTrashed<T>(rows: T[]): T[] { return rows.filter((s) => !(s && (s as { trashedAt?: string | null }).trashedAt)); }
@@ -275,7 +280,7 @@ export async function archiveProjectFlow(p: { id: number; name: string }, on: bo
       const live = ((r && r.sessions) || []).filter((s: any) => s && s.owned && !s.restorable);
       if (!await confirmProjectArchive({ name: p.name, liveN: live.length })) return false;
       const out = await retireSessions(live);
-      if (out.failed) toast(`세션 ${out.failed}개를 멈추지 못했습니다. (${out.why})`, true);
+      if (out.failed) toast(`세션 ${out.failed}개를 멈추지 못했습니다. ${out.why}`, true);
     }
     await api('/api/ui/v6/projects/' + p.id + '/archive', { method: 'POST', body: JSON.stringify({ archived: on }) });
     toast(on ? '프로젝트를 보관했습니다.' : '보관을 해제했습니다.');
@@ -324,7 +329,7 @@ export async function trashProjectFlow(p: { id: number; name: string }): Promise
   try {
     const res: any = await api('/api/ui/v6/projects/' + p.id + '/trash', { method: 'POST', body: JSON.stringify({ trashed: true }) });
     const sk = Array.isArray(res?.sessions?.skipped) ? res.sessions.skipped : [];
-    toast('휴지통으로 보냈습니다. 휴지통에서 [복원]하면 세션도 함께 돌아옵니다' + (sk.length ? ` (세션 ${sk.length}개는 건너뜀: ${sk[0].why})` : ''));
+    toast('휴지통으로 보냈습니다. 휴지통에서 [복원]을 누르면 세션도 함께 돌아옵니다.' + (sk.length ? ` 세션 ${sk.length}개는 보내지 못했습니다. ${sk[0].why}` : ''));
     return true;
   } catch (e: any) { toast('휴지통으로 보내지 못했습니다. ' + (e?.message || e), true); return false; }
 }
@@ -365,8 +370,8 @@ export async function confirmSessionArchive(opts: { title: string; working: bool
 //  누른 사람에게 남는 유일한 안내라서). 중앙에 안 남는 경우엔 그 약속을 하지 않는다.
 export async function endedToast(n: number, sessions?: Array<{ harness?: string }>): Promise<string> {
   const policy = await sessionLogPolicy();
-  const head = n === 1 ? '세션을 종료했습니다' : `${n}개 세션을 종료했습니다`;
-  return logFate(policy, harnessesOf(sessions)) === 'all' ? `${head}. 대화는 세션 기록에 남아 있습니다` : head;
+  const head = n === 1 ? '세션을 종료했습니다' : `세션 ${n}개를 종료했습니다`;
+  return logFate(policy, harnessesOf(sessions)) === 'all' ? `${head}. 대화는 세션 기록에 남아 있습니다.` : head + '.';
 }
 
 // 「📜 세션 기록」으로 가는 링크 — 확인창에서 '정말 남나?'를 그 자리에서 확인하고 싶은 사람을 위해
@@ -652,18 +657,13 @@ export async function purgeSessionRecord(sid: string, node: string, choice?: Pur
 // 완전 삭제 뒤 토스트 — 실제로 일어난 일만. 못 한 것(되돌리기 실패·원격 파일)도 숨기지 않는다.
 export function purgedToast(r: PurgeResult): string {
   const kb = r.bytes >= 1024 ? `${Math.round(r.bytes / 1024).toLocaleString()}KB` : `${r.bytes}B`;
-  const parts = [`대화 기록을 완전히 지웠습니다 (${kb}${r.subagents ? ` · 서브에이전트 ${r.subagents}개` : ''})`];
-  if (r.knowledge_deleted) parts.push(`지식 ${r.knowledge_deleted}건 삭제`);
-  if (r.knowledge_reverted) parts.push(`지식 ${r.knowledge_reverted}건 되돌림`);
-  if (r.projects_deleted) parts.push(`프로젝트 ${r.projects_deleted}건 삭제` + (r.folders_deleted ? ` (폴더 ${r.folders_deleted}개 포함)` : ''));
-  if (r.sources_deleted) parts.push(`자료 ${r.sources_deleted}건 삭제`);
-  if (r.tasks_deleted) parts.push(`태스크 ${r.tasks_deleted}건 삭제`);
-  if (r.categories_deleted) parts.push(`분류 ${r.categories_deleted}건 삭제`);
-  if (r.activities_deleted) parts.push(`작업 기록 ${r.activities_deleted}건 삭제`);
-  if (r.localFiles) parts.push(`이 박스의 대화 파일 ${r.localFiles}개도 삭제`);
-  if (r.knowledge_revert_failed.length) parts.push(`⚠ 되돌릴 버전을 찾지 못한 지식 ${r.knowledge_revert_failed.length}건은 그대로입니다`);
-  if (r.localPending) parts.push(`⚠ ${r.localPending} 컴퓨터의 파일은 그대로입니다`);
-  return parts.join(' · ');
+  const gone = [r.knowledge_deleted ? `지식 ${r.knowledge_deleted}건` : '', r.projects_deleted ? `프로젝트 ${r.projects_deleted}건` : '', r.folders_deleted ? `폴더 ${r.folders_deleted}개` : '',
+    r.sources_deleted ? `자료 ${r.sources_deleted}건` : '', r.tasks_deleted ? `태스크 ${r.tasks_deleted}건` : '', r.categories_deleted ? `분류 ${r.categories_deleted}건` : '',
+    r.activities_deleted ? `작업 기록 ${r.activities_deleted}건` : '', r.localFiles ? `대화 파일 ${r.localFiles}개` : '', r.subagents ? `서브에이전트 기록 ${r.subagents}개` : ''].filter(Boolean);
+  return [`대화 기록 ${kb}를 완전히 지웠습니다.`, gone.length ? `${gone.join(', ')}도 함께 지웠습니다.` : '',
+    r.knowledge_reverted ? `지식 ${r.knowledge_reverted}건은 이 대화 전의 내용으로 되돌렸습니다.` : '',
+    r.knowledge_revert_failed.length ? `지식 ${r.knowledge_revert_failed.length}건은 되돌릴 버전을 찾지 못해 그대로 두었습니다.` : '',
+    r.localPending ? `${r.localPending} 컴퓨터에 있는 파일은 지우지 못했습니다.` : ''].filter(Boolean).join(' ');
 }
 
 // ── 초대받은 세션에서 나가기(#3870, 원준 2026-10-14) ───────────────────────────────────────────────
@@ -685,7 +685,7 @@ export async function leaveInvitedSession(s: { id: string; label?: string | null
   if (!ok) return false;
   try {
     await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id) + '/leave-invite', { method: 'POST', body: '{}' });
-  } catch (e: any) { toast(e?.message || '세션에서 나가지 못했습니다.', true); return false; }
+  } catch (e: any) { toast('세션에서 나가지 못했습니다. ' + (e?.message || ''), true); return false; }
   toast('세션에서 나왔습니다.');
   window.dispatchEvent(new CustomEvent(SESSION_LEFT_EVENT, { detail: { id: s.id } }));
   return true;

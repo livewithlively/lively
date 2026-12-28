@@ -228,7 +228,7 @@ test("W4 폴더 옮기기가 실패하면 오류 표시를 단 토스트가 뜬�
   const at = SIDE.indexOf("await api('/api/ui/v6/project-lists/' + made.id + '/folder'");
   assert.ok(at > 0, "옮기기 요청이 있다");
   const tail = SIDE.slice(at, at + 600);
-  assert.match(tail, /\} catch \(_\) \{ toast\('리스트는 만들었지만 폴더로 옮기지 못했어요\.[^']*', true\); \}/);
+  assert.match(tail, /\} catch \(_\) \{ toast\('리스트는 만들었지만 폴더로 옮기지 못했습니다\.[^']*', true\); \}/);
 });
 
 test("W5 만들기 실패 때 이름칸이 이미 다시 그려졌으면(떨어진 노드) 고치지 않고 새로 그린다", () => {

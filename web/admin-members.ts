@@ -135,7 +135,7 @@ function openMemberModal(m, data, detail) {
     const r = await post('/api/ui/org/member', { id: m.id, ...body });
     Object.assign(now(), r?.member || {});
     title.textContent = nameOf(now());
-    refresh().catch((e) => toast(e.message, true));
+    refresh().catch((e) => toast('구성원 목록을 다시 불러오지 못했습니다. ' + e.message, true));
   };
   const mk = (draw: (host: HTMLElement) => void) => (): Kid => { const host = el('div') as HTMLElement; draw(host); return host; };
 
@@ -217,7 +217,7 @@ function memberForm(root, m, data, _detail, isNew, opts: any = {}): () => Promis
     opts.onSaved?.({ ...payload, id: res?.member?.id || payload.id });
     if (res?.initialPassword) loginInfo(payload.email, res.initialPassword, data);
     //  창 뒤의 명부(v2/settings.ts)가 이 신호를 듣고 새 사람을 보인다.
-    loadAdmin(true).then(() => window.dispatchEvent(new Event('lively:members-changed')), (e) => toast(e.message, true));
+    loadAdmin(true).then(() => window.dispatchEvent(new Event('lively:members-changed')), (e) => toast('구성원 목록을 다시 불러오지 못했습니다. ' + e.message, true));
   };
   const draw = (): void => paint(root, group('', null, baseRows(v, (p) => { v = { ...v, ...p }; })), ...accessRows(m, v, isNew, (p) => { v = { ...v, ...p }; draw(); }),
     opts.foot === false ? null : el('div', { class: 'st-act' }, button(opts.saveLabel || '저장', save, 'primary')));

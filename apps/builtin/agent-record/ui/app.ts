@@ -227,7 +227,7 @@ function identityTile(o: J, teams: J[], after: () => void): HTMLElement {
       await api(`/api/ui/teams/${encodeURIComponent(teamId)}/members`, { method: 'POST', body: JSON.stringify({ members: next }) });
       toast(on ? '팀에 추가했어요. 이제 그 팀이 보는 자료를 이 에이전트도 볼 수 있어요' : '팀에서 뺐어요');
       after();
-    } catch (e) { b.checked = !on; toast(errText(e), true); }
+    } catch (e) { b.checked = !on; toast('팀을 바꾸지 못했어요. ' + errText(e), true); }
     finally { b.disabled = false; }
   };
   const adminBox = hasScope('admin') && teams.length
@@ -283,7 +283,7 @@ function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
           });
           return el('label', { class: 'ag-tool' }, box, el('span', {}, el('strong', {}, `${pl.private ? '🔒 ' : '#'}${pl.name}`)));
         }));
-      } catch (e) { toast(errText(e), true); }
+      } catch (e) { toast('대화 장소를 불러오지 못했어요. ' + errText(e), true); }
       finally { load.disabled = false; }
     });
     return el('div', { class: 'ag-tool-g' }, el('small', { class: 'ag-mute' }, `봇 연결 ${b.id}${b.note ? ` · ${b.note}` : ''}`), load, list);
@@ -335,7 +335,7 @@ function newAgentDrawer(onClose: () => void): HTMLElement {
       const r = await api('/api/ui/record/agents/define', { method: 'POST', body: JSON.stringify({ key, name: n, charter_md: c, sponsor_member: sponsor.value || meId(), requesters, reason: '「에이전트」 화면에서 만듦', apply: true }) });
       if (r?.status === 'applied') { toast('만들었어요. 일하는 방식과 실행 시간을 정해 주세요'); go(`#/agents/${encodeURIComponent(key)}?tab=settings`); }
       else { toast('관리자가 확인하면 만들어져요'); onClose(); }
-    } catch (e) { make.disabled = false; toast(errText(e), true); }
+    } catch (e) { make.disabled = false; toast('에이전트를 만들지 못했어요. ' + errText(e), true); }
   });
   setTimeout(() => name.focus(), 0);
   return drawer('새 에이전트', '목표 하나를 맡을 팀원', onClose,
@@ -644,7 +644,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   drawRoutines();
   const add = el('button', { class: 'ag-btn', type: 'button' }, icon('plus'), '리듬 더하기') as HTMLButtonElement;
   add.addEventListener('click', () => {
-    if ((now.routines ?? []).length >= 12) { toast('리듬은 12개까지예요', true); return; }
+    if ((now.routines ?? []).length >= 12) { toast('실행 시간은 12개까지 정할 수 있어요.', true); return; }
     now.routines = [...(now.routines ?? []), { key: nextRoutineKey((now.routines ?? []).map((r) => r.key)), title: '', cron: CRON_PRESETS[0].cron, task_md: '', enabled: true }];
     drawRoutines(); dirty();
     (list.lastElementChild?.querySelector('input.ag-in') as HTMLInputElement | null)?.focus();
@@ -661,7 +661,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
       const r = await api('/api/ui/record/agents/define', { method: 'POST', body: JSON.stringify({ key: a.key, ...patch, reason: reason.value.trim() || '「에이전트」 화면에서 설정을 바꿈', apply: true }) });
       toast(r?.status === 'applied' ? '저장했어요. 다음 실행부터 적용돼요' : r?.judge === 'role:admin' ? '관리자가 확정하면 바뀌어요' : `${who(r?.judge)} 님이 확정하면 바뀌어요`);
       redraw();
-    } catch (e) { save.disabled = false; toast(errText(e), true); }
+    } catch (e) { save.disabled = false; toast('저장하지 못했어요. ' + errText(e), true); }
   });
 
   return el('div', { class: 'ag-set' },
@@ -793,7 +793,7 @@ function sessionApplyCard(redraw: () => void): HTMLElement | null {
       redraw();
     } catch (e) {
       btn.disabled = false;
-      toast(String((e as Error)?.message || e), true);
+      toast('설정을 바꾸지 못했어요. ' + String((e as Error)?.message || e), true);
     }
   });
   return el('article', { class: 'ag-judge ag-session-apply' },

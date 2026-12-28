@@ -150,7 +150,7 @@ export function button(text: string, run: Do, kind: '' | 'primary' | 'danger' | 
   b.addEventListener('click', async (e) => {
     e.stopPropagation();
     if (b.disabled) return;
-    try { const r = run(b); if (r instanceof Promise) { b.disabled = true; await r; } } catch (x) { toast(said(x), true); } finally { b.disabled = !!opts?.disabled; }
+    try { const r = run(b); if (r instanceof Promise) { b.disabled = true; await r; } } catch (x) { toast('저장하지 못했습니다. ' + said(x), true); } finally { b.disabled = !!opts?.disabled; }
   });
   return b;
 }
@@ -185,7 +185,7 @@ export function menu(items: Array<MenuItem | null>, text = '', name = ''): HTMLE
     e.stopPropagation();
     if (pop) { shut(); return; }
     pop = el('div', { class: 'st-pop', role: 'menu' }, ...live.map((x) => el('button', { type: 'button', role: 'menuitem', class: x.danger ? 'st-red' : null, text: x.label, disabled: !!x.disabled,
-      onclick: async (ev: Event) => { ev.stopPropagation(); shut(true); try { await x.run(); } catch (err) { toast(said(err), true); } } }))) as HTMLElement;
+      onclick: async (ev: Event) => { ev.stopPropagation(); shut(true); try { await x.run(); } catch (err) { toast('저장하지 못했습니다. ' + said(err), true); } } }))) as HTMLElement;
     document.body.append(pop);
     const r = b.getBoundingClientRect(), h = pop.offsetHeight, w = pop.offsetWidth;
     pop.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
@@ -205,7 +205,7 @@ export function toggle(on: boolean, change: (on: boolean) => unknown, o: CtlOpts
     e.stopPropagation();
     const next = b.getAttribute('aria-checked') !== 'true', set = (v: boolean): void => b.setAttribute('aria-checked', String(v));
     set(next);
-    try { const r = change(next); if (r instanceof Promise) { b.disabled = true; if ((await r) === false) set(!next); } } catch (x) { set(!next); toast(said(x), true); } finally { b.disabled = !!o.disabled; }
+    try { const r = change(next); if (r instanceof Promise) { b.disabled = true; if ((await r) === false) set(!next); } } catch (x) { set(!next); toast('설정을 바꾸지 못했습니다. ' + said(x), true); } finally { b.disabled = !!o.disabled; }
   });
   return b;
 }
@@ -215,7 +215,7 @@ export function select(opts: readonly Opt[], cur: string, change: (v: string) =>
   s.value = cur;
   let was = cur;
   s.addEventListener('change', async () => {
-    try { const r = change(s.value); if (r instanceof Promise) { s.disabled = true; if ((await r) === false) s.value = was; } was = s.value; } catch (x) { s.value = was; toast(said(x), true); } finally { s.disabled = !!o.disabled; }
+    try { const r = change(s.value); if (r instanceof Promise) { s.disabled = true; if ((await r) === false) s.value = was; } was = s.value; } catch (x) { s.value = was; toast('설정을 바꾸지 못했습니다. ' + said(x), true); } finally { s.disabled = !!o.disabled; }
   });
   return s;
 }
@@ -226,7 +226,7 @@ export function segment(opts: readonly Opt[], cur: string, change: (v: string) =
   g.append(...opts.map(([v, t]) => el('button', { type: 'button', text: t, 'data-v': v, disabled: !!o.disabled, onclick: async () => {
     if (v === was) return;
     const before = was; was = v; paint(v);
-    try { if ((await change(v)) === false) { was = before; paint(before); } } catch (x) { was = before; paint(before); toast(said(x), true); }
+    try { if ((await change(v)) === false) { was = before; paint(before); } } catch (x) { was = before; paint(before); toast('설정을 바꾸지 못했습니다. ' + said(x), true); }
   } })));
   paint(cur);
   return g;
@@ -394,7 +394,7 @@ export function draft<T extends object>(host: HTMLElement, from: T, o: DraftOpts
     save: async () => {
       const why = o.check?.(cur);
       if (why) { toast(why, true); return false; }
-      try { if ((await o.save(patch(), cur)) === false) return false; } catch (e) { toast(said(e), true); return false; }
+      try { if ((await o.save(patch(), cur)) === false) return false; } catch (e) { toast('저장하지 못했습니다. ' + said(e), true); return false; }
       base = structuredClone(cur); o.redraw(); tell();
       return true;
     },

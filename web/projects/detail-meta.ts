@@ -169,7 +169,7 @@ function pjvProjTagsField(p, reload) {
       const applyColor = async (c) => {
         tag.color = c; renderGrid(); syncLocal(); render();
         try { await api('/api/ui/v6/tags/' + tag.id, { method: 'POST', body: JSON.stringify({ color: c }) }); }
-        catch (e) { toast('실패했습니다. ' + e.message, true); }
+        catch (e) { toast('태그 색을 바꾸지 못했습니다. ' + e.message, true); }
       };
       const rename = async () => {
         const v = nameIn.value.trim(); if (!v || v === tag.name) return;

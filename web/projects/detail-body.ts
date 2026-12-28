@@ -340,7 +340,7 @@ function openProjectComments(id, members) {
     const REACT_EMOJIS = ['👍', '❤️', '😄', '🎉', '👀', '🙏'];
     const actions = el('div', { class: 'cmt-actions' },
       act('반응', emojiIco, (b) => { const pop = el('div', { class: 'cmt-emoji-pop' }); const closePop = pjvPopover(b, pop); REACT_EMOJIS.forEach((em) => { const eb = el('button', { class: 'cmt-emoji-opt', type: 'button', text: em }); eb.onclick = () => { closePop(); reactTo(c, em); }; pop.append(eb); }); }),
-      act('링크 복사', linkIco, () => { const url = location.origin + location.pathname + location.search + '#cmt-' + c.id; try { if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast('링크를 복사했습니다')).catch(() => toast('복사 실패', true)); else toast('복사 실패', true); } catch (_) { toast('복사 실패', true); } }),
+      act('링크 복사', linkIco, () => { const url = location.origin + location.pathname + location.search + '#cmt-' + c.id; try { if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast('링크를 복사했습니다.')).catch(() => toast('링크를 복사하지 못했습니다. 다시 시도하세요.', true)); else toast('링크를 복사하지 못했습니다. 이 브라우저가 복사를 허용하지 않습니다.', true); } catch (_) { toast('링크를 복사하지 못했습니다. 다시 시도하세요.', true); } }),
       act('답글', replyIco, () => replyBtn.onclick()));
     return el('div', { class: 'cmt-card' + (isReply ? ' cmt-reply-card' : '') },
       personFace(c.actor || who, 'cmt-ava', who),

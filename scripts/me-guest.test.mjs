@@ -239,7 +239,7 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
     assert.deepEqual(R.quiet, ["none", 0, ""]); assert.deepEqual(R.loud, ["none", 0, ""]);
   });
   t("D9d ★ 사람이 할 일이 있으면 무엇을 하면 되는지 말한다 — 다시 시작 · 시작하지 못함", () => {
-    assert.match(R.reboot, /^컴퓨터를 다시 시작해 주세요\. 그 전까지 계속 쓰셔도 됩니다\./); assert.match(R.notStarted, /^준비를 시작하지 못했습니다\. 진행 보기에서 다시 해 주세요\./);
+    assert.match(R.reboot, /^컴퓨터를 다시 시작해 주세요\. 그 전까지 계속 쓰셔도 됩니다\./); assert.match(R.notStarted, /^준비를 시작하지 못했습니다\. 진행 보기에서 다시 시도하세요\./);
   });
   t("D9c ★ Windows 기능의 승인이 남았으면 그것만 묻는다 · 미루면 다시 묻지 않는다 · 승인이 필요한 것이 늦게 드러나도 묻는다", () => {
     assert.deepEqual(R.platform, ["started", [["platform"]]]); assert.deepEqual(R.platformNo, ["later", [["platform"]], "none", []]); assert.deepEqual(R.lateOff, [0, "", "started", [["platform"]]]);

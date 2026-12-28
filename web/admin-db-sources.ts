@@ -126,11 +126,11 @@ function dbSourceForm(root, s, data, detail, isNew) {
   const saveBtn = el('button', { class: 'btn btn-primary', text: isNew ? '추가' : '저장' });
   const status = el('span', { class: 'admin-status' });
   saveBtn.addEventListener('click', async () => {
-    if (!nameIn.value.trim()) { toast('이름 필수', true); return; }
+    if (!nameIn.value.trim()) { toast('이름을 입력하세요.', true); return; }
     saveBtn.disabled = true;
     try {
       const urlV = urlIn.value.trim();
-      if (isNew && !urlV) { toast('접속 URL 필수', true); saveBtn.disabled = false; return; }
+      if (isNew && !urlV) { toast('접속 주소를 입력하세요.', true); saveBtn.disabled = false; return; }
       const payload: any = {
         name: nameIn.value.trim(), driver: drvSel.value, auth_mode: modeSel.value,
         auth_ref: refIn.value.trim() || null,
@@ -141,14 +141,14 @@ function dbSourceForm(root, s, data, detail, isNew) {
       };
       if (urlV) payload.url = urlV; // 빈칸 = url 미변경(수정 시)
       await api('/api/ui/org/db-source', { method: 'POST', body: JSON.stringify(payload) });
-      await loadAdmin(true); state.admin.dbSrcSel = payload.name; toast('저장됨 — 즉시 조회 가능'); rerenderPanel(detail, 'db-sources', state.admin.data);
-    } catch (e) { toast(e.message, true); saveBtn.disabled = false; }
+      await loadAdmin(true); state.admin.dbSrcSel = payload.name; toast('저장했습니다. 이제 이 데이터베이스를 조회할 수 있습니다.'); rerenderPanel(detail, 'db-sources', state.admin.data);
+    } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   });
   const actions = el('div', { class: 'admin-actions' }, saveBtn, status);
   if (!isNew) actions.append(el('button', { class: 'btn-text', text: '제거', onclick: async () => {
     if (!confirm(`DB 소스 '${s.name}' 제거?`)) return;
-    try { await api('/api/ui/org/db-source/remove', { method: 'POST', body: JSON.stringify({ name: s.name }) }); await loadAdmin(true); state.admin.dbSrcSel = null; toast('제거됨'); rerenderPanel(detail, 'db-sources', state.admin.data); }
-    catch (e) { toast(e.message, true); }
+    try { await api('/api/ui/org/db-source/remove', { method: 'POST', body: JSON.stringify({ name: s.name }) }); await loadAdmin(true); state.admin.dbSrcSel = null; toast('데이터베이스 연결을 삭제했습니다.'); rerenderPanel(detail, 'db-sources', state.admin.data); }
+    catch (e) { toast('데이터베이스 연결을 삭제하지 못했습니다. ' + e.message, true); }
   } }));
   root.replaceChildren(
     field('이름', nameIn), field('드라이버 (driver)', drvSel), field('접속 URL (비밀번호 제외)', urlIn), field('인증 방식 (auth_mode)', modeSel),
@@ -221,14 +221,14 @@ async function renderColumnMasks(cell, panel, source, table) {
 }
 
 async function setTablePolicy(source, table, mode) {
-  try { await api('/api/ui/org/db-source/table-policy', { method: 'POST', body: JSON.stringify({ source, table, mode }) }); toast(mode === 'allow' ? '허용됨' : '차단됨'); }
-  catch (e) { toast(e.message, true); }
+  try { await api('/api/ui/org/db-source/table-policy', { method: 'POST', body: JSON.stringify({ source, table, mode }) }); toast(mode === 'allow' ? '이 표를 조회할 수 있게 했습니다.' : '이 표를 조회할 수 없게 했습니다.'); }
+  catch (e) { toast('표의 조회 설정을 바꾸지 못했습니다. ' + e.message, true); }
 }
 async function setColumnMask(source, table, column, style) {
   try {
     await api('/api/ui/org/db-source/column-mask', { method: 'POST', body: JSON.stringify(style ? { source, table, column, style } : { source, table, column, remove: true }) });
-    toast(style ? ('마스킹: ' + style) : '마스킹 해제');
-  } catch (e) { toast(e.message, true); }
+    toast(style ? '값을 가려서 보여 줍니다.' : '값을 가리지 않고 보여 줍니다.');
+  } catch (e) { toast('값 가리기 설정을 바꾸지 못했습니다. ' + e.message, true); }
 }
 
 // 조회 대상(#5799 새 권한 체계의 «대상 지정») — 이 DB 소스를 조회할 수 있는 사람 · 팀. 서버: /api/ui/org/db-source/access.
@@ -278,9 +278,9 @@ async function renderDbAccessPanel(panel, source, data) {
     saveBtn.disabled = true;
     try {
       await api('/api/ui/org/db-source/access', { method: 'POST', body: JSON.stringify({ name: source, members: [...chosen], teams: teamChks.filter((x) => x.chk.checked).map((x) => x.id) }) });
-      toast('저장됨 — 지정된 사람과 팀만 조회합니다');
+      toast('저장했습니다. 지정한 사람과 팀만 조회할 수 있습니다.');
       renderDbAccessPanel(panel, source, data);
-    } catch (e: any) { toast(e.message, true); saveBtn.disabled = false; }
+    } catch (e: any) { toast('조회할 수 있는 사람을 저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   } });
   //  «모든 소스»(source = '*') — 지금 있는 소스와 앞으로 등록될 소스를 전부 조회하는 사람 · 팀. 옛 방식에서 DB 권한이 있던 사람은 역할로 옮길 때 여기에 들어온다.
   const all = source === ALL_DB_SOURCES;
@@ -310,8 +310,8 @@ async function renderSubjectKeyPanel(panel, source, data) {
       rows.push(el('div', { class: 'item' },
         el('span', { class: 'pill', text: k.table_name + '.' + k.column_name }),
         el('button', { class: 'btn btn-ghost btn-sm spacer', text: '해제', onclick: async () => {
-          try { await api('/api/ui/org/db-source/subject-key', { method: 'POST', body: JSON.stringify({ source, table: k.table_name, column: k.column_name, remove: true }) }); toast('해제됨'); renderSubjectKeyPanel(panel, source, data); }
-          catch (e: any) { toast(e.message, true); }
+          try { await api('/api/ui/org/db-source/subject-key', { method: 'POST', body: JSON.stringify({ source, table: k.table_name, column: k.column_name, remove: true }) }); toast('지정을 해제했습니다.'); renderSubjectKeyPanel(panel, source, data); }
+          catch (e: any) { toast('지정을 해제하지 못했습니다. ' + e.message, true); }
         } })));
     }
   } else rows.push(el('p', { class: 'admin-hint' }, ...uiText('지정된 식별자 컬럼이 없습니다.')));
@@ -321,8 +321,8 @@ async function renderSubjectKeyPanel(panel, source, data) {
   const addBtn = el('button', { class: 'btn btn-primary btn-sm', text: '식별자로 지정', onclick: async () => {
     const table = (tableSel as any).value.trim(); const column = colInput.value.trim();
     if (!table || !column) { toast('테이블·컬럼을 입력하세요', true); return; }
-    try { await api('/api/ui/org/db-source/subject-key', { method: 'POST', body: JSON.stringify({ source, table, column }) }); toast('지정됨'); renderSubjectKeyPanel(panel, source, data); }
-    catch (e: any) { toast(e.message, true); }
+    try { await api('/api/ui/org/db-source/subject-key', { method: 'POST', body: JSON.stringify({ source, table, column }) }); toast('지정했습니다.'); renderSubjectKeyPanel(panel, source, data); }
+    catch (e: any) { toast('지정하지 못했습니다. ' + e.message, true); }
   } });
   rows.push(el('div', { class: 'addbox', style: 'margin-top:10px' },
     el('div', { class: 'admin-actions', style: 'gap:8px; flex-wrap:wrap' }, tableSel, colInput, addBtn)));
@@ -355,8 +355,8 @@ async function renderUnmaskGrantPanel(panel, source, data) {
         g.reason ? el('span', { class: 'mini-meta', text: '· ' + g.reason }) : null,
         el('button', { class: 'btn btn-ghost btn-sm spacer', text: '권한 해제', onclick: async () => {
           if (!confirm(`${g.member_id} 의 ${g.table_name}.${g.column_name} 언마스크 권한을 해제할까요?`)) return;
-          try { await api('/api/ui/org/db-source/unmask-grant/revoke', { method: 'POST', body: JSON.stringify({ id: g.id }) }); toast('권한 해제됨'); renderUnmaskGrantPanel(panel, source, data); }
-          catch (e: any) { toast(e.message, true); }
+          try { await api('/api/ui/org/db-source/unmask-grant/revoke', { method: 'POST', body: JSON.stringify({ id: g.id }) }); toast('원래 값을 볼 수 있는 권한을 해제했습니다.'); renderUnmaskGrantPanel(panel, source, data); }
+          catch (e: any) { toast('권한을 해제하지 못했습니다. ' + e.message, true); }
         } })));
     }
   } else rows.push(el('p', { class: 'admin-hint' }, ...uiText('부여된 언마스크 권한이 없습니다 (전원 마스킹).')));
@@ -388,8 +388,8 @@ async function renderUnmaskGrantPanel(panel, source, data) {
     if (expSel.value) payload.expires = expSel.value;
     if (approverC.value()) payload.approved_by = approverC.value();
     if (reasonIn.value.trim()) payload.reason = reasonIn.value.trim();
-    try { await api('/api/ui/org/db-source/unmask-grant', { method: 'POST', body: JSON.stringify(payload) }); toast('부여됨'); renderUnmaskGrantPanel(panel, source, data); }
-    catch (e: any) { toast(e.message, true); }
+    try { await api('/api/ui/org/db-source/unmask-grant', { method: 'POST', body: JSON.stringify(payload) }); toast('원래 값을 볼 수 있는 권한을 주었습니다.'); renderUnmaskGrantPanel(panel, source, data); }
+    catch (e: any) { toast('권한을 주지 못했습니다. ' + e.message, true); }
   } });
   rows.push(el('div', { class: 'addbox', style: 'margin-top:10px' },
     el('div', { class: 'addbox-h', text: '+ 언마스크 권한 부여' }),

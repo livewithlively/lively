@@ -11,7 +11,7 @@
 //  ── 판정은 여기서 하지 않는다 ──
 //  무엇이 덜 됐는지(카드)는 서버가 이미 정해서 준다(GET /api/ui/me/liv). 화면이 자기 판정을 가지면 리브와 다른 답을 하고,
 //  그게 #1618 이 잡아낸 실패다. 여기는 그리기만 한다.
-import { api, el, state } from './core.js';
+import { api, el, state, toast } from './core.js';
 import { bindCtx } from './v2/ctx-registry.js';   // #3784 리브 카드 우클릭
 import { copyText } from './v2/ctx-menu.js';
 import { rowView, type ConnectAppIn } from './lib/connect-routes-view.js';   // #4970 — 앱 한 줄 말은 [외부 앱 연결] 목록과 한 벌
@@ -162,7 +162,7 @@ function livPara(f: LivFinding, i: number, total: number, hooks: LivHooks, host:
       ...(f.href ? [{ label: f.prompt ? '직접 볼게요' : '보러 가기', icon: 'open', run: () => { location.hash = f.href!; } }] : []),
       { label: '리브에게 이 건 묻기', icon: 'ask', run: () => fill(`「${f.title}」 이건 어떻게 하면 좋을까요?`) },
       { sep: true, label: '' },
-      { label: '내용 복사', icon: 'copy', run: () => void copyText([f.title, f.detail || ''].filter(Boolean).join('\n')).then((ok) => { if (ok) livToast('복사했어요'); }) },
+      { label: '내용 복사', icon: 'copy', run: () => void copyText([f.title, f.detail || ''].filter(Boolean).join('\n')).then((ok) => { if (ok) livToast('복사했습니다.'); }) },
       { sep: true, label: '' },
       { label: '나중에', icon: 'clock', run: () => { (acts.querySelector('.btn-ghost') as HTMLButtonElement | null)?.click(); } },
     ],
@@ -199,11 +199,8 @@ function livDelegate(btn: HTMLButtonElement, f: LivFinding, hooks: LivHooks): vo
   btn.closest('.liv-card')?.classList.add('liv-card-done');
 }
 
-export function livToast(msg: string): void {
-  const t = el('div', { class: 'liv-toast', text: msg });
-  document.body.append(t);
-  setTimeout(() => t.remove(), 4000);
-}
+/** 리브 화면의 알림 — 셸과 같은 알림이다(#6919). */
+export function livToast(msg: string): void { toast(msg); }
 
 // ── 외부 앱 연결 상태 한 줄씩 — 서버 org_connect_status 그대로(화면이 판정하지 않는다). 말은 [외부 앱 연결] 목록과 한 벌 ──
 type ConnectApp = ConnectAppIn;

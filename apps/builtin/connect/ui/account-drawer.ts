@@ -100,11 +100,11 @@ export function accountDrawer(opts: {
           const result = await bridge!.aiPcLogin!({ harness: key });
           if (disposed) return;
           if (!result.ok) {
-            close(); toast('로그아웃했어요. 다시 연결하려면 로그인을 눌러 주세요.'); return;
+            close(); toast('로그아웃했습니다. 다시 연결하려면 로그인을 눌러 주세요.'); return;
           }
         }
       }
-      if (!disposed) { close(); toast(change ? '로그인을 마쳤어요.' : brand + '에서 로그아웃했어요.'); }
+      if (!disposed) { close(); toast(change ? '로그인을 마쳤습니다.' : brand + '에서 로그아웃했습니다.'); }
     } catch {
       note.textContent = waiting ? '로그인을 마치지 못했어요. 창을 닫고 다시 로그인해 주세요.' : '계정 상태를 확인하지 못했어요. 다시 시도해 주세요.';
     } finally {

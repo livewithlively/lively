@@ -221,7 +221,7 @@ async function sendPrompt(rec: StudioRec, text: string): Promise<boolean> {
     const end = await logEnd(rec.sid); if (end != null) rec.from = end; saveRec(rec);
     await api('/api/ui/terminal/sessions/' + encodeURIComponent(rec.sid) + '/prompt', { method: 'POST', body: JSON.stringify({ text }) });
     return true;
-  } catch (e: any) { toast('AI에게 보내지 못했어요. 잠시 후 다시 시도해주세요. (' + (e && e.message ? e.message : e) + ')', true); return false; }
+  } catch (e: any) { toast('AI에게 보내지 못했어요. 잠시 뒤 다시 시도해 주세요. ' + (e && e.message ? e.message : e), true); return false; }
 }
 /** 앱빌딩 세션 이름을 못 박는다(사람이 지은 이름 — 에이전트의 session_rename 이 덮지 못한다). 실패해도 만들기는 간다. */
 async function relabel(sid: string, name: string | undefined, mode: 'new' | 'copy' | 'edit'): Promise<void> {
@@ -275,16 +275,16 @@ export async function ensureAppServer(appId: string, onProgress?: (text: string)
     if (st && st.installed && st.installed.deployed_to_cur && !st.deploying) { toast('서버를 올렸어요'); return true; }
     if (st && !st.deploying) {
       //  일이 끝났는데 올라가지 않았다 — 빌드 실패 · 올리기 실패(시험 호출 등) · 그 밖. 기록은 서버가 만들기 세션에 넣었다.
-      const why = b && b.status === 'failed' ? '서버 빌드가 실패했어요(' + (b.stage || '?') + '). ' + (b.error || '')
+      const why = b && b.status === 'failed' ? '서버를 만들지 못했어요. ' + (b.error || '')
         : st.function && st.function.last_error ? '서버를 올리지 못했어요. ' + st.function.last_error
-          : '서버를 올리지 못했어요. 앱빌더의 상태에서 까닭을 볼 수 있어요.';
+          : '서버를 올리지 못했어요. 앱빌더의 상태에서 이유를 볼 수 있어요.';
       toast(why + ' 기록은 만들기 세션의 AI에게 보냈어요.', true);
       return false;
     }
-    const line = '서버를 빌드하고 있어요(' + Math.round((Date.now() - t0) / 1000) + '초).' + (b && b.now ? ' 지금 하는 일: ' + String(b.now).slice(0, 80) : '');   // «·» 로 잇지 않는다(점검 7-2)
+    const line = '서버를 만들고 있어요. ' + Math.round((Date.now() - t0) / 1000) + '초 지났어요.' + (b && b.now ? ' 지금 하는 일: ' + String(b.now).slice(0, 80) : '');   // «·» 로 잇지 않는다(점검 7-2)
     if (onProgress) onProgress(line);
     else if (Date.now() - told >= 30_000) { told = Date.now(); toast(line); }
-    if (late()) { toast('서버 빌드가 12분 넘게 끝나지 않아 기다리기를 멈췄어요. 상태는 앱빌더에서 다시 볼 수 있어요.', true); return false; }
+    if (late()) { toast('서버를 만드는 일이 12분 넘게 끝나지 않아 기다리기를 멈췄어요. 상태는 앱빌더에서 다시 볼 수 있어요.', true); return false; }
   }
 }
 /** 매니페스트 studio 칸에서 서버가 기록하는 것(만든 사람 · 만들기 세션 · 원본)을 걷는다 — #4667 그건 앱 코드가 아니라 서버 칸이 정본이다. 자리 · 기획 카드는 남긴다. */
@@ -1240,7 +1240,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
         const found = await openAppById(rec.appId, (h) => { got = h; }, (why) => { failed = why; });
         if (!found) { toast('앱 찾기에 「' + S.title + '」 앱이 아직 안 보여요. 잠시 후 다시 시도해주세요.', true); return; }
         //  열지 못했다 — 서버 오류 · 이상한 답이면 까닭을 말한다(종전엔 화면이 그대로고 아무 말이 없었다 · 점검 6-15). 동의를 거절했으면 조용히.
-        if (!got) { if (failed) toast('앱 화면을 열지 못했어요(' + plainNote(failed) + ')', true); return; }
+        if (!got) { if (failed) toast('앱 화면을 열지 못했어요. ' + plainNote(failed), true); return; }
         route = got;
         const m = /^#\/i\/([^?/]+)/.exec(got); if (m) { rec.appInst = decodeURIComponent(m[1]); saveRec(rec); }
       }
@@ -1428,7 +1428,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
     const lim = parseLimit(t); if (lim) { S.limit = lim; if (runKind()) setStall('limit'); return; }
     //  ⑤ 「팀에 알리기」 의 답 — 답이 와야 «알렸어요» 로 굳힌다(점검 2-9). 못 했으면 까닭을 알리고 다시 누를 수 있게.
     const nt = rec.notifySent ? parseNotify(t) : null;
-    if (nt) { delete rec.notifySent; if (nt.ok) { rec.notified = true; toast('팀에 알렸어요.'); } else toast('팀에 알리지 못했어요. ' + (nt.why || 'AI 세션에서 까닭을 볼 수 있어요.'), true); saveRec(rec); if (rec.stage === 'put') paintPut(); }
+    if (nt) { delete rec.notifySent; if (nt.ok) { rec.notified = true; toast('팀에 알렸어요.'); } else toast('팀에 알리지 못했어요. ' + (nt.why || 'AI 세션에서 이유를 볼 수 있어요.'), true); saveRec(rec); if (rec.stage === 'put') paintPut(); }
     //  기획 카드 — ② 에 있을 때, 또는 카드를 청해 두고(다시 기획 · 카드 고침) 다른 단계로 가 있을 때도 받는다. ② 에서만 받으면 ③ · ④ 에 가 있는 사이 온 답이
     //   버려지고 ② 는 «고치고 있어요» 에 영영 잠겼다(격리 리뷰 #1583 · 2). 화면은 ② 일 때만 다시 그린다.
     const cardC = rec.stage === 'plan' || rec.cardFix || rec.planAt ? parseCard(t) : null;
@@ -1568,7 +1568,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       const restored = S.stall === 'ended';
       if (restored) {
         try { await api(restorePath(rec.sid), { method: 'POST', body: '{}' }); }
-        catch (e: any) { toast('세션을 다시 켜지 못했어요. 잠시 후 다시 시도해주세요. (' + (e && e.message ? e.message : e) + ')', true); return; }
+        catch (e: any) { toast('세션을 다시 켜지 못했어요. 잠시 뒤 다시 시도해 주세요. ' + (e && e.message ? e.message : e), true); return; }
         S.stall = 'idle';   // 세션은 켜졌다 — 글이 못 가도 다음 누름은 되살리지 않고 글만
       }
       //  막 되살린 세션은 글을 받을 준비가 늦을 수 있다 — 3초 간격으로 세 번까지(마지막 실패만 알린다).
@@ -1832,7 +1832,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       if (rec.place === 'side') { tryBtn.disabled = false; tryNote.hidden = false; tryNote.textContent = '세션 위젯 앱은 AI 세션에 붙여 써요. 쓰고 싶은 세션을 열고, 세션 오른쪽 위 +에서 「' + title + '」 앱을 고르면 추가돼요.'; return; }
       closeAppStudio();
       //  앱 찾기에서 그 앱을 누른 것과 같은 길(원준 2026-10-28) — 옛 「앱 UI」 덮개 창(openAppUi)은 레일 · 사이드바가 빠진 다른 화면이었다.
-      if (!(await openAppById(rec.appId))) toast('앱 찾기(왼쪽 「앱」)에서 「' + title + '」 앱을 열어 보세요.');
+      if (!(await openAppById(rec.appId))) toast('왼쪽 [앱]에서 「' + title + '」 앱을 열어 보세요.');
     };
     h.replaceChildren(el('div', { class: 'v2-studio-fin' },
       el('h2', { text: '「' + title + '」 앱이 만들어졌어요' }),

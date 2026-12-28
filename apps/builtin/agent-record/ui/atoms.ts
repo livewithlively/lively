@@ -28,5 +28,5 @@ export async function send(btn: HTMLButtonElement, path: string, body: Record<st
     await api(path, { method: 'POST', body: JSON.stringify(body) });
     toast(done);
     redraw();
-  } catch (e) { btn.disabled = false; toast(errText(e), true); }
+  } catch (e) { btn.disabled = false; toast('처리하지 못했어요. ' + errText(e), true); }
 }

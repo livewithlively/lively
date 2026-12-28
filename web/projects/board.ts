@@ -1551,9 +1551,9 @@ function pjvListColHead(fields, anchorId, reload, listId?) {
 async function pjvSetProjStatusCustom(id, def, reload) {
   try {
     await api('/api/ui/v6/projects/' + id + '/status', { method: 'POST', body: JSON.stringify({ status: pjvNativeStatusOf(def.category), status_raw: def.key }) });
-    toast('‘' + def.label + '’(으)로 옮겼습니다');
+    toast(`[${def.label}](으)로 옮겼습니다.`);
     pjvReloadKeepScroll(reload);
-  } catch (e) { toast('실패했습니다. ' + e.message, true); }
+  } catch (e) { toast('옮기지 못했습니다. ' + e.message, true); }
 }
 
 // '그룹' 버튼 라벨/강조 동기 — 그룹: <필드> (↑/↓). 리스트 미선택 스코프에선 비활성 표시.

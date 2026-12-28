@@ -2066,7 +2066,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (!sid) return;
     if (await attachAppToSession(sid, a.id, a.title)) {
       wrap.dispatchEvent(new CustomEvent(SHOW_SESSAPP_EVT, { detail: { app_id: a.id } }));
-      toast(`「${a.title}」을(를) 이 세션에 추가했습니다. 사이드바에서 AI와 함께 씁니다.`);
+      toast(`「${a.title}」을(를) 이 세션에 추가했습니다. 사이드바에서 AI와 함께 쓸 수 있습니다.`);
     }
   }
 

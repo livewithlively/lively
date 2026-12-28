@@ -37,7 +37,7 @@ async function teamsPanel(detail, data, opts: any = {}) {
     right: [t.kind === 'group' ? tag('권한 그룹') : null, t.state === 'archived' ? tag('보관됨') : null,
       el('span', { class: 'st-tg st-x-a-hm', title: gives(t) || null, text: t.access_role ? (ROLE_INFO[t.access_role]?.label || t.access_role) + ' 역할' : gives(t) ? '권한 직접 정함' : '주는 권한 없음' }),
       value((t.member_count || 0) + '명', 'num')],
-    open: () => { openTeam(t.id, teams, data, reload).catch((e) => toast(e.message, true)); },
+    open: () => { openTeam(t.id, teams, data, reload).catch((e) => toast('팀을 열지 못했습니다. ' + e.message, true)); },
   })) : none('아직 팀이 없습니다')));
   actions(detail, state.admin.canContext ? button('팀 추가', () => addTeam(teams, data, reload), 'primary') : null);
 }

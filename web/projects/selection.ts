@@ -98,7 +98,7 @@ async function pjvBulkApply(perId, okMsg) {
   const res = await Promise.allSettled(ids.map(perId));
   const ok = res.filter((r) => r.status === 'fulfilled').length;
   const fail = res.length - ok;
-  toast(fail ? (ok + '개 적용 · ' + fail + '개 실패') : (okMsg || (ok + '개 적용됨')), fail > 0);
+  toast(fail ? `${ok}개를 바꿨고 ${fail}개는 바꾸지 못했습니다.` : (okMsg || `${ok}개를 바꿨습니다.`), fail > 0);
   pjvSelReloadAfter();
 }
 
@@ -246,7 +246,7 @@ async function pjvBulkRunClaude(btn?) {
     if (btn) btn.disabled = false; if (labelSpan) labelSpan.textContent = origLabel || '클로드로 실행';
     openLocalWorkModal(pid, { id: pid, name: projName || (proj0 && proj0.name) || '', repos: chosenRepos },
       { harness: rd.harness, model: rd.model, autoApprove: rd.autoApprove, worktree: rd.worktree, branch: rd.branch, repos: chosenRepos });
-    toast('태스크 내용을 복사했습니다. 안내대로 내 컴퓨터에서 세션을 열고 붙여넣어 실행하세요');
+    toast('태스크 내용을 복사했습니다. 내 컴퓨터에서 세션을 열고 붙여넣어 실행하세요.');
     pjvSelReset();
     return;
   }
@@ -283,7 +283,7 @@ async function pjvBulkRunClaude(btn?) {
     pjvSelReset();
   } catch (e) {
     if (btn) btn.disabled = false; if (labelSpan) labelSpan.textContent = origLabel || '클로드로 실행';
-    toast('실패했습니다. ' + e.message, true);
+    toast('태스크를 맡기지 못했습니다. ' + e.message, true);
   }
 }
 // ── '클로드로 실행' 기본값(실행 위치·실행기·모델·자동승인·워크트리·레포) — 프로젝트별 localStorage. 플로팅바 원클릭(pjvBulkRunClaude)이 읽는다. ──

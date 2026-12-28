@@ -493,12 +493,12 @@ function refreshBtn(reload: () => void, provider?: 'chatgpt'): HTMLButtonElement
         const skip = chatgptSkipText(r?.skipped);
         if (skip) toast(skip);
         else if (r?.record?.scan && !r.record.scan.ok) toast(chatgptScanErrorText(r.record.scan.error));
-        else toast('새로 확인했습니다.');
+        else toast('연결한 앱을 새로 확인했습니다.');
       }
-      else if (r?.skipped === 'policy-off') toast('이 워크스페이스는 구성원 Claude 커넥터를 쓰지 않습니다(관리자 설정).');
+      else if (r?.skipped === 'policy-off') toast('이 워크스페이스는 구성원의 Claude 커넥터를 쓰지 않습니다. 관리자가 정한 설정입니다.');
       else if (r?.skipped === 'recent') toast('방금 확인한 값입니다. 잠시 뒤 다시 눌러 주세요.');
       else if (r?.record?.scan && !r.record.scan.ok) toast(scanErrorText(r.record.scan.error));
-      else toast('새로 확인했습니다.');
+      else toast('연결한 앱을 새로 확인했습니다.');
     } catch (e: any) { toast(`확인하지 못했습니다. ${(e && e.message) || e}`, true); }
     reload();
   });
@@ -567,7 +567,7 @@ function stepLink(link: NonNullable<RegistrationIn['steps'][number]['link']>): H
       const r: any = await api('/api/ui/org/slack/app-manifest');
       if (!r?.create_url) throw new Error('앱 만들기 링크를 받지 못했습니다');
       window.open(r.create_url, '_blank', 'noopener');
-    } catch (e: any) { toast((e && e.message) || '앱 만들기 링크를 받지 못했습니다', true); }
+    } catch (e: any) { toast('앱 만들기 링크를 받지 못했습니다. ' + ((e && e.message) || ''), true); }
     b.disabled = false;
   }, true);
   return b;
@@ -586,13 +586,13 @@ function addressFirst(ctx: RoutesCtx): HTMLElement {
   check();
   const save = btn('주소 저장', async () => {
     const v = inp.value.trim().replace(/\/+$/, '');
-    if (!/^https?:\/\/[^/\s]+/.test(v)) { toast('http:// 또는 https:// 로 시작하는 주소를 넣어 주세요', true); inp.focus(); return; }
+    if (!/^https?:\/\/[^/\s]+/.test(v)) { toast('http:// 또는 https://로 시작하는 주소를 입력하세요.', true); inp.focus(); return; }
     save.disabled = true;
     try {
       await api('/api/ui/org/profile', { method: 'POST', body: JSON.stringify({ gateway_url: v }) });
       toast('공개 주소를 저장했습니다.');
       ctx.reload();
-    } catch (e: any) { toast((e && e.message) || '저장하지 못했습니다', true); save.disabled = false; }
+    } catch (e: any) { toast('저장하지 못했습니다. ' + ((e && e.message) || ''), true); save.disabled = false; }
   }, true);
   return el('div', { class: 'cn-reg-addr' },
     el('p', { class: 'cn-reg-t', text: '먼저 이 워크스페이스의 공개 주소를 입력하세요. 외부 앱이 연결을 마치고 돌아올 주소를 만드는 데 씁니다. 보통은 지금 브라우저 주소창에 보이는 주소의 앞부분입니다.' }),
@@ -635,7 +635,7 @@ function regForm(a: ConnectAppStatus, reg: RegistrationIn, ctx: RoutesCtx, mode:
       toast(mode === 'replace' ? `${a.label} 앱 등록 값을 바꿨습니다.` : `${a.label} 앱을 등록했습니다. 위 [연결]의 다음 단추를 누르세요.`);
       ctx.reload();
     } catch (e: any) {
-      toast((e && e.message) || (mode === 'replace' ? '바꾸지 못했습니다' : '등록하지 못했습니다'), true);
+      toast((mode === 'replace' ? '앱 등록 값을 바꾸지 못했습니다. ' : '앱을 등록하지 못했습니다. ') + ((e && e.message) || ''), true);
       go.disabled = false; go.textContent = verb;
     }
   }, true);
@@ -739,8 +739,8 @@ async function removeRegistration(a: ConnectAppStatus, loaded: RegistrationInfo,
   try {
     const r: any = await api('/api/ui/org/connect/unregister', { method: 'POST', body: JSON.stringify({ app: a.app }) });
     if (!r?.deleted) toast('지울 앱 등록이 없었습니다.');
-    else if (r.app_ready) toast(`${a.label} 앱 등록을 지웠습니다. 서버 설정(환경 변수)의 앱으로 계속 연결합니다.`);
+    else if (r.app_ready) toast(`${a.label} 앱 등록을 지웠습니다. 앞으로는 서버 설정에 있는 앱으로 연결합니다.`);
     else toast(`${a.label} 앱 등록을 지웠습니다. 위 [연결]에서 다시 등록할 수 있습니다.`);
-  } catch (e: any) { toast((e && e.message) || '지우지 못했습니다', true); }
+  } catch (e: any) { toast('앱 등록을 지우지 못했습니다. ' + ((e && e.message) || ''), true); }
   ctx.reload();
 }

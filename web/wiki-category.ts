@@ -43,7 +43,7 @@ function openFolderForm(cat: any, parentFolder: string, done: () => void) {
       toast('폴더를 만들었습니다');
       back.remove();
       done();
-    } catch (e) { toast('실패했습니다. ' + e.message, true); makeBtn.disabled = false; }
+    } catch (e) { toast('폴더를 만들지 못했습니다. ' + e.message, true); makeBtn.disabled = false; }
   };
   makeBtn.onclick = go;
   nameIn.addEventListener('keydown', (e: any) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) go(); });   // IME 조합 확정 Enter 가드(#505)

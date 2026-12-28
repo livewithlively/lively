@@ -613,9 +613,7 @@ function pjvDeleteList(list, reload) {
       const sent = Number(res && res.trashed_projects) || 0; const skipped = Array.isArray(res && res.skipped_projects) ? res.skipped_projects.length : 0;
       //  이유는 서버가 말한 그대로 — 화면이 짐작해 적지 않는다(건너뛰는 것은 서버가 409 로 거절한 것뿐이다).
       const skipWhy = String((skipped && res.skipped_projects[0] && res.skipped_projects[0].why) || '다른 사람의 세션이 실행 중입니다');
-      toast((cascade && count > 0)
-        ? '리스트를 삭제하고 프로젝트 ' + sent + '개를 휴지통으로 보냈습니다' + (skipped ? ' — ' + skipped + '개는 ‘기타(미분류)’에 남았습니다(' + skipWhy + ')' : '')
-        : '리스트를 삭제했습니다', skipped > 0);
+      toast((cascade && count > 0) ? `리스트를 삭제하고 프로젝트 ${sent}개를 휴지통으로 보냈습니다.` + (skipped ? ` ${skipped}개는 [기타(미분류)]에 남아 있습니다. ${skipWhy}` : '') : '리스트를 삭제했습니다.', skipped > 0);
       if (reload) reload();
     } catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); busy = false; delBtn.disabled = false; cancelBtn.disabled = false; }
   };

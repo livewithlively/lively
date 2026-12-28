@@ -116,14 +116,14 @@ function stepText(r: NonNullable<typeof pairRun>): [string, string] {
   }
 }
 function pairToast(r: PairResult, kind: 'new' | 'old', label: string): void {
-  if (r.ok) { toast(kind === 'new' ? `내 로그인 ${r.count}개를 이 컴퓨터로 가져왔습니다` : `${label}로 내 로그인 ${r.count}개를 암호화해 보냈습니다`); return; }
+  if (r.ok) { toast(kind === 'new' ? `내 로그인 ${r.count}개를 이 컴퓨터로 가져왔습니다.` : `${label}(으)로 내 로그인 ${r.count}개를 암호화해 보냈습니다`); return; }
   const msg: Record<string, string> = {
-    wrong: '번호가 맞지 않아 멈췄습니다. 새 컴퓨터에서 처음부터 다시 하세요',
-    expired: '10분이 지나 멈췄습니다. 새 컴퓨터에서 처음부터 다시 하세요',
+    wrong: '번호가 맞지 않아 멈췄습니다. 새 컴퓨터에서 처음부터 다시 하세요.',
+    expired: '10분이 지나 멈췄습니다. 새 컴퓨터에서 처음부터 다시 하세요.',
     aborted: kind === 'new' ? '원래 컴퓨터에서 승인을 멈췄습니다' : '새 컴퓨터에서 승인을 멈췄습니다',
     declined: '승인을 그만두었습니다',
   };
-  toast(r.why === 'error' ? (r.error || '승인을 끝내지 못했습니다') : msg[r.why], r.why !== 'declined');
+  toast(r.why === 'error' ? '승인을 끝내지 못했습니다. ' + (r.error || '') : msg[r.why], r.why !== 'declined');
 }
 /** 새 컴퓨터 — [다른 컴퓨터에서 가져오기]. */
 function startImport(st: VState): void {
@@ -199,14 +199,14 @@ function computerName(st: VState, it: Item): string {
 async function afterLocalSave(st: VState, r: LocalSaveResult, verb: string): Promise<boolean> {
   if (r.outcome === 'saved' && r.meta && r.sig) {
     try { await registerLocalMeta(r.meta, r.sig); }
-    catch (e) { toast(`이 컴퓨터에는 ${verb}만 목록에 올리지 못했습니다. 다음에 이 화면을 열면 다시 올립니다. (${errMsg(e)})`, true); }
+    catch (e) { toast(`이 컴퓨터에는 ${verb}만 목록에 올리지 못했습니다. 다음에 이 화면을 열면 다시 올립니다. ${errMsg(e)}`, true); }
     toast(verb);   // 저장한 곳은 앱의 저장 창이 이미 보였다
     ui.view = 'items'; ui.mode = 'view'; ui.sel = r.meta.id; ui.q = ''; ui.filter = '';
     if (!inScope({ owner: ownerKey(st), fields: r.meta.fields, ai_policy: r.meta.ai_policy } as unknown as Item, st, ui.scope)) ui.scope = 'all';
     reload();
     return true;
   }
-  if (r.outcome === 'refused' || r.outcome === 'failed') toast(r.reason || '하지 못했습니다', true);
+  if (r.outcome === 'refused' || r.outcome === 'failed') toast('저장하지 못했습니다. ' + (r.reason || ''), true);
   return false;
 }
 /** 새 개인 로그인 — 앱이 저장 창을 띄운다. hosts · title 은 미리 채울 뿐(사람이 고친다). */
@@ -214,13 +214,13 @@ async function saveOnThisComputer(st: VState, prefill: { title?: string; hosts?:
   const v = localVault();
   if (!v?.save) return false;
   try { return await afterLocalSave(st, await v.save({ member: st.me, title: prefill.title, ...(prefill.hosts ? { hosts: prefill.hosts, icon: iconNow(iconHost(prefill.hosts))?.src } : {}) }), '저장했습니다'); }
-  catch (e) { toast(errMsg(e), true); return false; }
+  catch (e) { toast('저장하지 못했습니다. ' + errMsg(e), true); return false; }
 }
 async function editOnThisComputer(st: VState, it: Item): Promise<void> {
   const v = localVault();
   if (!v?.edit) return;
   try { await afterLocalSave(st, await v.edit({ item: it.id, member: st.me, icon: iconNow(iconHost(it.hosts))?.src }), '고쳤습니다'); }
-  catch (e) { toast(errMsg(e), true); }
+  catch (e) { toast('저장하지 못했습니다. ' + errMsg(e), true); }
 }
 /** 옛 개인 로그인 — 2026-12-06 전에 라이블리 서버에 저장한 내 로그인. 새 값은 넣지 못하고(서버가 거절) 옮기거나 지운다. */
 const legacyPersonal = (st: VState, it: Item): boolean => it.store !== 'device' && it.owner === ownerKey(st);
@@ -231,10 +231,10 @@ async function removeDeviceItem(st: VState, it: Item): Promise<void> {
     if (!(await confirmDialog({ title: `${it.title} 로그인을 지울까요?`, message: '라이블리 서버에 저장된 값을 지웁니다. 되돌릴 수 없습니다. AI 사용 기록은 남습니다.', confirmText: '지우기', danger: true }))) return;
   } else if (onThisComputer(st, it)) {
     const r = await localVault()!.remove!({ item: it.id, member: st.me }).catch((e: unknown) => ({ ok: false, error: errMsg(e) } as { ok: boolean; declined?: boolean; error?: string }));
-    if (!r.ok) { if (!r.declined) toast(r.error || '지우지 못했습니다', true); return; }
+    if (!r.ok) { if (!r.declined) toast('지우지 못했습니다. ' + (r.error || ''), true); return; }
   } else if (!(await confirmDialog({ title: `${it.title} 로그인을 지울까요?`, message: `값은 ${computerName(st, it)}에만 있습니다. 그 컴퓨터에서 암호 관리를 열면 그 컴퓨터에서도 지울지 묻습니다.`, confirmText: '지우기', danger: true }))) return;
   try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/delete`, 'POST', {}); toast('지웠습니다'); ui.sel = null; ui.mode = 'view'; reload(); }
-  catch (e) { toast(errMsg(e), true); }
+  catch (e) { toast('지우지 못했습니다. ' + errMsg(e), true); }
 }
 /** 새 로그인 — 공유 그룹을 보고 있으면 그 그룹 양식, 아니면 개인(이 컴퓨터) — 앱이 없으면 왜 안 되는지 보이는 자리. */
 function startNew(): void {
@@ -489,7 +489,7 @@ function registerButton(me: string | null, again: () => void, label = '이 컴�
       const r = await vapi('/api/ui/vault/devices', 'POST', { label: id.label, enc_pub: id.enc_pub, sign_pub: id.sign_pub, ts, proof: s.sig });
       toast(r?.existed ? '이미 연결된 컴퓨터입니다' : '이 컴퓨터를 연결했습니다');
       again();
-    } catch (e) { toast(errMsg(e), true); b.disabled = false; }
+    } catch (e) { toast('이 컴퓨터를 연결하지 못했습니다. ' + errMsg(e), true); b.disabled = false; }
   });
   return b;
 }
@@ -610,7 +610,7 @@ function openPeoplePicker(anchor: HTMLElement, st: VState, it: Item, after: () =
         if (mine === seq) { it.people = [...saved]; }
       } catch (e) {
         if (mine === seq) { it.people = [...saved]; if (box.isConnected) draw(); after(); }
-        toast(errMsg(e), true);
+        toast('함께 쓰는 사람을 바꾸지 못했습니다. ' + errMsg(e), true);
       }
     });
   };
@@ -654,7 +654,7 @@ function openPeoplePicker(anchor: HTMLElement, st: VState, it: Item, after: () =
   };
   draw(); app.append(box); place(); input.focus({ preventScroll: true });
   document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', esc, true); window.addEventListener('resize', place);
-  void groupCandidates().then((l) => { members = l; if (box.isConnected) { draw(); place(); } }).catch((e) => toast(errMsg(e), true));
+  void groupCandidates().then((l) => { members = l; if (box.isConnected) { draw(); place(); } }).catch((e) => toast('구성원 목록을 불러오지 못했습니다. ' + errMsg(e), true));
 }
 
 
@@ -849,12 +849,12 @@ const iconBtn = (ic: string, label: string, act: () => void): HTMLButtonElement 
 
 async function reveal(it: Item, f: Field): Promise<{ value: string; seconds_left?: number } | null> {
   try { const r = await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/reveal`, 'POST', { field: f }); return { value: String(r?.value ?? ''), seconds_left: r?.seconds_left }; }
-  catch (e) { toast(errMsg(e), true); return null; }
+  catch (e) { toast('값을 불러오지 못했습니다. ' + errMsg(e), true); return null; }
 }
 async function copyField(it: Item, f: Field): Promise<void> {
   const v = f === 'username' && it.username ? it.username : (await reveal(it, f))?.value;
   if (v == null) return;
-  toast((await copyText(v)) ? `${FIELD_LABEL[f]} 복사됨` : '복사하지 못했습니다', !v);
+  toast((await copyText(v)) ? `${FIELD_LABEL[f]}을(를) 복사했습니다.` : '복사하지 못했습니다.', !v);
 }
 
 function itemView(st: VState, it: Item, group: Grouped<Item> | null): HTMLElement {
@@ -944,7 +944,7 @@ function itemView(st: VState, it: Item, group: Grouped<Item> | null): HTMLElemen
         ? el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: '이 컴퓨터에 다시 저장', onclick: async () => {
           if (!(await saveOnThisComputer(st, { title: it.title, hosts: it.hosts }))) return;
           if (await confirmDialog({ title: `서버에 있던 ${it.title} 로그인을 지울까요?`, message: '이 컴퓨터에 새로 저장했습니다. 서버에 남은 옛 로그인은 지우는 것이 안전합니다.', confirmText: '지우기', danger: true })) {
-            try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/delete`, 'POST', {}); toast('서버의 옛 로그인을 지웠습니다'); reload(); } catch (e) { toast(errMsg(e), true); }
+            try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/delete`, 'POST', {}); toast('서버에 저장돼 있던 옛 로그인을 지웠습니다.'); reload(); } catch (e) { toast('지우지 못했습니다. ' + errMsg(e), true); }
           }
         } })
         : null)
@@ -1008,15 +1008,15 @@ function policyCard(st: VState, it: Item): HTMLElement {
     if (device) {
       if (!onThisComputer(st, it)) { toast(`이 로그인의 권한은 ${computerName(st, it)}의 데스크톱 앱에서 바꿉니다`, true); return; }
       const r = await localVault()!.policy!({ item: it.id, member: st.me, ai_policy: p }).catch((e: unknown): LocalSaveResult => ({ outcome: 'failed', reason: errMsg(e) }));
-      if (r.outcome !== 'saved' || !r.meta || !r.sig) { if (r.outcome !== 'declined') toast(r.reason || '바꾸지 못했습니다', true); return; }
-      try { await registerLocalMeta(r.meta, r.sig); } catch (e) { toast(errMsg(e), true); }
+      if (r.outcome !== 'saved' || !r.meta || !r.sig) { if (r.outcome !== 'declined') toast('AI 사용 설정을 바꾸지 못했습니다. ' + (r.reason || ''), true); return; }
+      try { await registerLocalMeta(r.meta, r.sig); } catch (e) { toast('목록에 올리지 못했습니다. ' + errMsg(e), true); }
       it.ai_policy = p; paintSeg(); toast(policyToast(p)); paintListQuiet();
       return;
     }
     const before = it.ai_policy;
     it.ai_policy = p; paintSeg();
     try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}`, 'POST', { ai_policy: p }); toast(policyToast(p)); paintListQuiet(); }
-    catch (e) { it.ai_policy = before; paintSeg(); toast(errMsg(e), true); }
+    catch (e) { it.ai_policy = before; paintSeg(); toast('AI 사용 설정을 바꾸지 못했습니다. ' + errMsg(e), true); }
   };
   paintSeg();
   const where = it.hosts.map(hostText).join(' · ');
@@ -1143,7 +1143,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
   del?.addEventListener('click', async () => {
     if (!it || !(await confirmDialog({ title: `${it.title} 로그인을 지울까요?`, message: '저장한 값은 되돌릴 수 없습니다. AI 사용 기록은 남습니다.', confirmText: '지우기', danger: true }))) return;
     try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/delete`, 'POST', {}); toast('지웠습니다'); ui.sel = null; ui.mode = 'view'; reload(); }
-    catch (e) { toast(errMsg(e), true); }
+    catch (e) { toast('지우지 못했습니다. ' + errMsg(e), true); }
   });
   save.addEventListener('click', async () => {
     const b: Record<string, unknown> = { title: title.value, hosts: hosts.value, username: user.value, note: note.value, ai_policy: policy };
@@ -1288,7 +1288,7 @@ function renderDevices(main: HTMLElement, st: VState): void {
     cut?.addEventListener('click', async () => {
       if (!(await confirmDialog({ title: `${d.label} 연결을 끊을까요?`, message: '그 컴퓨터로는 더 이상 로그인 값을 보내지 않습니다. 다시 쓰려면 그 컴퓨터에서 다시 연결합니다.', confirmText: '연결 끊기', danger: true }))) return;
       try { await vapi(`/api/ui/vault/devices/${encodeURIComponent(d.id)}/revoke`, 'POST', {}); toast('연결을 끊었습니다'); reload(); }
-      catch (e) { toast(errMsg(e), true); }
+      catch (e) { toast('컴퓨터 연결을 끊지 못했습니다. ' + errMsg(e), true); }
     });
     return el('div', { class: 'pw-dev' + (d.revoked_at ? ' off' : '') },
       el('span', { class: 'pw-dev-ic' }, icon('window', 'pw-ic')),
@@ -1386,13 +1386,13 @@ async function renderGroupForm(main: HTMLElement, st: VState): Promise<void> {
   leave?.addEventListener('click', async () => {
     if (!g || !(await confirmDialog({ title: `${g.name} 그룹에서 나갈까요?`, message: '이 그룹의 로그인을 더는 볼 수 없고, 내 AI도 쓸 수 없습니다. 다시 들어가려면 그룹 사람이 추가해 줘야 합니다.', confirmText: '나가기', danger: true }))) return;
     try { await vapi(`/api/ui/vault/groups/${encodeURIComponent(g.id)}`, 'POST', { leave: true }); toast('그룹에서 나왔습니다'); Object.assign(ui, { view: 'items', scope: 'all', gid: null }); reload(); }
-    catch (e) { toast(errMsg(e), true); }
+    catch (e) { toast('그룹에서 나가지 못했습니다. ' + errMsg(e), true); }
   });
   const del = g ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-danger', disabled: count > 0 || null, title: count > 0 ? `로그인 ${count}개를 먼저 지워야 합니다` : '' }, icon('trash', 'pw-ic'), el('span', { text: '그룹 지우기' })) as HTMLButtonElement : null;
   del?.addEventListener('click', async () => {
     if (!g || !(await confirmDialog({ title: `${g.name} 그룹을 지울까요?`, message: '그룹에 로그인이 없을 때만 지웁니다. 되돌릴 수 없습니다.', confirmText: '지우기', danger: true }))) return;
     try { await vapi(`/api/ui/vault/groups/${encodeURIComponent(g.id)}/delete`, 'POST', {}); toast('그룹을 지웠습니다'); Object.assign(ui, { view: 'items', scope: 'all', gid: null }); reload(); }
-    catch (e) { toast(errMsg(e), true); }
+    catch (e) { toast('그룹을 지우지 못했습니다. ' + errMsg(e), true); }
   });
 
   const title = g ? `${g.name} 관리` : team ? '공유 그룹으로 옮기기' : '공유 그룹 만들기';

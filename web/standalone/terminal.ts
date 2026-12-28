@@ -18,6 +18,7 @@ import {                                  // #4406 Claude Code 입력칸 선택 
 } from './app-select.js';
 import type { Screen as AsScreen, Box as AsBox, Pos as AsPos, Motion as AsMotion } from './app-select.js';
 import { EnterHold, UploadBook, clipboardImageName, fmtBytes, isClipboardName, joinUploadPath, upPercent, upStatusText } from './upload-queue.js';   // #5361 올리기 진행 표시 — 같은 파일·이름 예약(순수 판정)
+import { toastKind, toastLife, toastSplit, toastTidy } from './toast-text.js';   // #6919 알림 글 다듬기(정본 web/lib/toast-text.ts 의 사본)
 import { uiPaneLink } from './ui-link.js';   // #5583 우리 화면의 자료 링크(#/f · #/k/)는 새 탭이 아니라 곁칸에서(정본 web/lib/ui-link.ts 의 사본)
 import { pathMatches as pathMatchesPure, pathLinkTarget, isPathLink, knowledgeCandidates, knowledgeMatches } from './path-link.js';   // #5650 경로·지식 이름 판정 — 대화 화면(web/lib/path-link.ts 사본)과 한 규칙
 import type { UpJob } from './upload-queue.js';
@@ -970,6 +971,7 @@ function noticeSide(): 'top' | 'bottom' {
   if (mdockEl && !mdockEl.hidden) return 'bottom';
   try { return term.buffer.active.cursorY * 2 >= term.rows ? 'top' : 'bottom'; } catch (_) { return 'top'; }
 }
+(window as any).livelyNoticeSide = noticeSide;   // 셸의 알림(web/lib/overlay.ts tPlace)도 같은 쪽에 선다
 //  판(#panes)의 그쪽 끝에서 띄운다 — 창 끝에서 재면 폰의 글 상자를 덮는다. 올리기 칸이 떠 있으면 그만큼 비킨다.
 function toastAt(): string {
   const box = panesEl && panesEl.getBoundingClientRect ? panesEl.getBoundingClientRect() : null;
@@ -978,9 +980,19 @@ function toastAt(): string {
   const gap = 12 + (card ? card + 8 : 0);
   return noticeSide() === 'top' ? 'top:' + (box.top + gap) + 'px' : 'bottom:' + (window.innerHeight - box.bottom + gap) + 'px';
 }
+//  꼴은 셸의 알림(web/lib/overlay.ts · 03-components.css .toast)과 같다 — 상태 그림 · 제목 · 본문 · 닫기(#6919). 한 번에 하나만 띄운다.
+let toastEl: any = null;
 function toast(msg, isErr?) {
-  const t = el('div', { text: msg, style: 'position:fixed;' + toastAt() + ';left:50%;transform:translateX(-50%);background:' + (isErr ? '#c0392b' : '#333') + ';color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;z-index:100;box-shadow:0 4px 16px rgba(0,0,0,.3)' });
-  document.body.append(t); setTimeout(() => t.remove(), 2800);
+  if (toastEl) toastEl.remove();
+  const text = toastTidy(msg), { title, body } = toastSplit(text), kind = toastKind(title, !!isErr);
+  const mark = { ok: 'M6.2 10.3l2.5 2.5 5.1-5.4', info: 'M10 9.2v4.6M10 6.4h.01', error: 'M10 5.9v5M10 13.9h.01' }[kind as string];
+  const plain = (s) => s.replace(/\[([^\]\n]{1,40})\]/g, '$1');   // 단추 이름의 대괄호는 떼고 보인다(셸은 굵은 글자)
+  const t = el('div', { class: 'tnote', role: kind === 'error' ? 'alert' : 'status', 'data-kind': kind, style: toastAt() });
+  t.innerHTML = '<svg class="tnote-i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="' + mark + '"/></svg>';
+  t.append(el('span', { class: 'tnote-t' + (body ? ' tnote-two' : '') }, el('span', { class: 'tnote-h', text: plain(/[^.]\.$/.test(title) ? title.slice(0, -1) : title) }), body ? el('span', { class: 'tnote-d', text: plain(body) }) : null),
+    el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', text: '✕', onclick: () => t.remove() }));
+  document.body.append(t); toastEl = t;
+  setTimeout(() => t.remove(), toastLife(text, { error: kind === 'error' }));
   return t;
 }
 
@@ -1751,7 +1763,7 @@ export function copyText(text, silent?, gesture?) {
       () => dlog('copy-ok', 'api len=' + text.length),
       () => { dlog('copy-fail', 'api len=' + text.length); stashPendingCopy(text); });
   } else if (!execCopy(text)) stashPendingCopy(text);
-  if (!silent) toast('복사됨');
+  if (!silent) toast('복사했습니다.');
 }
 // 사파리 OSC52 사전 커밋(#1117 버그C): 사파리는 제스처 밖 클립보드 쓰기를 거부해 OSC52(앱 복사 신호) 자동 쓰기가
 //  조용히 실패한다. 그래서 '복사 의도가 확실한 제스처'(마우스모드 앱 화면의 Ctrl/Cmd+C)에서 ClipboardItem 에
@@ -2046,7 +2058,7 @@ export function pasteText(t) {
   dlog('paste', 'len=' + t.length + (/\n/.test(t) ? ' multiline' : ''));
   if (/\n/.test(t)) {
     pastedTextNo++;
-    toast('[붙여넣은 텍스트 #' + pastedTextNo + ' +' + (t.split('\n').length - 1) + '줄]');
+    toast(`붙여넣은 글이 길어 입력칸에는 [붙여넣은 텍스트 #${pastedTextNo}]로 표시합니다. AI에게는 전체 ${t.split('\n').length}줄이 전달됩니다.`);
   }
   //  #5332 — 붙여넣기 뭉치를 보는 앱(codex)은 한 줄도 괄호 표지로 감싼다: 맨 글로 보내면 한 번에 읽힌 덩어리를 붙여넣기로 치고
   //   1024B 마다 쪼개 접거나(0.157.1 실측 «[Pasted Content 1024 chars]» + 나머지), 바로 뒤의 Enter 를 줄바꿈으로 삼켰다.
@@ -2888,7 +2900,7 @@ async function extendSelToInput(dir: -1 | 1): Promise<void> {
   drawSel();
   let net: number | null = null;
   try { net = await walkCursor(goal); } finally { selBusy = null; }
-  if (net === null) { toast('입력의 끝을 찾지 못했습니다', true); dlog('sel-walk', 'input-fail dir=' + dir); }
+  if (net === null) { toast('입력한 글의 끝을 찾지 못했습니다.', true); dlog('sel-walk', 'input-fail dir=' + dir); }
   drawSel();
 }
 /** ⌘A — 입력이 여러 행이면 입력 전체(앵커=끝, 커서를 처음까지 걷는다). 한 행이면 종전 그대로(Home/End). */
@@ -3416,7 +3428,7 @@ function doUndo(): void {
     sendInput(SEQ.undo); dlog('undo', 'app cmd=' + cmd); return;
   }
   const e = undoStack.pop();
-  if (!e) { toast('되돌릴 것이 없습니다'); return; }
+  if (!e) { toast('되돌릴 작업이 없습니다.'); return; }
   undoBusy = true;
   try {
     if (e.k === 'yank') sendInput(SEQ.yank);                 // 앱의 kill-ring 에서 되붙인다
@@ -3428,10 +3440,10 @@ function doUndo(): void {
 function doRedo(): void {
   // Claude의 네이티브 undo는 그 앱의 자체 이력을 쓰므로 웹이 안전하게 역연산할 근거가 없다.
   // Codex와 구 Claude의 웹 합성 경로는 아래에서 실제 텍스트를 재적용한다.
-  if (nativeUndoOk(lastKnownState ? lastKnownState.cmd : '')) { toast('이 버전의 Claude 입력창은 다시하기를 제공하지 않습니다', true); return; }
+  if (nativeUndoOk(lastKnownState ? lastKnownState.cmd : '')) { toast('이 버전의 Claude에서는 되돌린 글을 다시 살릴 수 없습니다.', true); return; }
   const next = undoStack.peekRedo();
-  if (!next) { toast('다시할 것이 없습니다'); return; }
-  if (next.k === 'yank' || (next.k === 'typed' && !next.text)) { toast('이 삭제는 안전하게 다시할 수 없습니다', true); return; }
+  if (!next) { toast('다시 실행할 작업이 없습니다.'); return; }
+  if (next.k === 'yank' || (next.k === 'typed' && !next.text)) { toast('이 작업은 다시 실행할 수 없습니다. 글을 직접 지워 주세요.', true); return; }
   const e = undoStack.redo();
   if (!e) return;
   undoBusy = true;
@@ -4340,15 +4352,15 @@ export async function switchModeTo(target, deps?) {
   } finally { modeSwitching = false; }
 }
 function openModeSheet() {
-  if (!TERM_UI.permModes) { toast(TERM_UI.label + ' 에는 고를 수 있는 작업 방식이 없습니다', true); return; }   // #5332 — 단추가 감춰지기 전 눌린 경우
+  if (!TERM_UI.permModes) { toast(TERM_UI.label + '에는 고를 수 있는 작업 방식이 없습니다.', true); return; }   // #5332 — 단추가 감춰지기 전 눌린 경우
   if (modeSwitching) { toast(MODE_BUSY_MSG); return; }
   const cur = detectMode(screenTail(8));
   const pick = async (k) => {
     close();
     const r = await switchModeTo(k);
-    if (r === 'ok') toast('일하는 방식: ' + modeName(k));
+    if (r === 'ok') toast(`작업 방식을 [${modeName(k)}](으)로 바꿨습니다.`);
     else if (r === 'busy') toast(MODE_BUSY_MSG);
-    else if (r === 'unknown') toast('지금 방식을 읽지 못했습니다. 화면 맨 아래 상태 줄이 보일 때 다시 해 주세요.', true);
+    else if (r === 'unknown') toast('지금 작업 방식을 읽지 못했습니다. 화면 맨 아래에 상태 줄이 보일 때 다시 시도하세요.', true);
     else if (r === 'stuck') toast('바뀐 것을 확인하지 못해 멈췄습니다. 화면 맨 아래 상태 줄을 확인해 주세요.', true);
     else toast('이 세션에서는 [' + modeName(k) + '] 방식을 쓸 수 없습니다.', true);
   };
@@ -4630,7 +4642,7 @@ async function copyShareLink(rel, isDir) {
   try {
     if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error('no clipboard');
     await navigator.clipboard.writeText(url);
-    toast((isDir ? '폴더' : '파일') + ' 링크 복사: ' + who);
+    toast((isDir ? '폴더' : '파일') + ' 링크를 복사했습니다. ' + who);
   } catch (_) {
     // 자동 복사가 막혔으면(비보안 컨텍스트 등) 주소를 보여준다 — 아무 일도 안 일어나면 고장으로 읽힌다.
     window.prompt('아래 주소를 복사해 보내세요', url);
@@ -4673,7 +4685,7 @@ async function downloadFile(p, name) {
     const url = URL.createObjectURL(blob);
     const a = el('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
-  } catch (e) { toast('다운로드 실패: ' + e.message, true); }
+  } catch (e) { toast('내려받지 못했습니다. ' + e.message, true); }
 }
 // 파일 탐색기의 [업로드]·끌어놓기 — 지금 보는 폴더로 원래 이름 그대로 올린다(같은 이름의 파일은 덮어쓴다 — 종전 그대로).
 //  진행은 터미널 끌어놓기와 같은 칸이 보여 준다(#5361 — 종전엔 다 올라간 뒤에야 «업로드: 이름» 알림 하나뿐이었다).
@@ -4697,8 +4709,8 @@ function startUpload() {
 async function newFolder() {
   const name = prompt('새 폴더 이름'); if (!name || !name.trim()) return;
   const rel = (curDir ? curDir + '/' : '') + name.trim();
-  try { await api(sUrl('/mkdir?path=' + encodeURIComponent(rel)), { method: 'POST' }); toast('폴더 생성: ' + name.trim()); loadDir(curDir); }
-  catch (e) { toast('생성 실패: ' + e.message, true); }
+  try { await api(sUrl('/mkdir?path=' + encodeURIComponent(rel)), { method: 'POST' }); toast(`「${name.trim()}」 폴더를 만들었습니다.`); loadDir(curDir); }
+  catch (e) { toast('폴더를 만들지 못했습니다. ' + e.message, true); }
 }
 // 끌기가 드롭존을 벗어났나(#3948). dragleave 의 target 은 «포인터가 떠난 요소» 라서, 존을 덮은 자식(xterm 캔버스·
 //  스크롤 영역·목록 줄) 위에서 존이나 프레임 밖으로 나가면 target 은 존 자신이 아니다. 종전 판정 `e.target === 존` 은
@@ -5119,7 +5131,7 @@ function seekPromptInApp(needles) {
       step(iter + 1);
     }, WAIT);
   };
-  toast('질문 위치로 이동 중… (아무 키나 누르면 중단)');
+  toast('질문한 위치로 이동하고 있습니다. 아무 키나 누르면 멈춥니다.');
   step(0);
 }
 function jumpToPrompt(text) {
@@ -5139,7 +5151,7 @@ function jumpToPrompt(text) {
   if (!mouseOn || sessionEnded || !ws || ws.readyState !== 1) { // alt 인데 휠 전달 불가(연결 끊김 등) — 보이는 화면만 확인
     const b = term.buffer.active;
     const y = findRowIn(b.baseY, term.rows, needles);
-    if (y >= 0) flashRow(y); else toast('지금 화면에서 이 질문을 찾지 못했습니다(세션에 연결되지 않아 위로 찾아 올라갈 수 없습니다)', true);
+    if (y >= 0) flashRow(y); else toast('지금 화면에서 이 질문을 찾지 못했습니다. 세션이 연결돼 있지 않아 지난 기록은 찾을 수 없습니다.', true);
     return;
   }
   seekPromptInApp(needles);
@@ -6212,7 +6224,7 @@ function wireTermCtxMenu(host: HTMLElement): void {
       const v = Math.max(9, Math.min(30, n));
       const p = prefs(); p.fontSize = v; savePrefs(p);
       term.options.fontSize = v; try { fitTerm(); } catch (_) { /* noop */ }
-      toast('글자 크기 ' + v);
+      toast('글자 크기를 ' + v + '(으)로 바꿨습니다.');
     };
     e.preventDefault(); e.stopPropagation();
     dlog('ctx-copy', plan.copy === 'sel' ? 'xterm len=' + sel.length : plan.copy === 'link' ? 'link len=' + link.length : (plan.copy || 'none'));

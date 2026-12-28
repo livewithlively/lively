@@ -372,7 +372,7 @@ async function opSaveLogin(S: string, a: Record<string, any>): Promise<Record<st
   try { id = Number(t.view.getWebContentsId()); } catch { /* 아직 안 붙은 탭 */ }
   if (!id) return { outcome: 'failed', reason: '탭이 아직 준비되지 않았습니다 — 잠시 뒤 다시 하세요.' };
   const message = String(a.message || '').slice(0, 400);
-  notifyHuman(S, message || 'AI 가 이 사이트의 로그인을 저장할지 묻습니다');
+  notifyHuman(S, 'AI가 로그인을 저장할지 묻고 있습니다', message || '열린 창에서 저장할지 골라 주세요.');
   const r = await askAppUi('saveLogin', { id, member: String(a.member || ''), title: String(a.title || '').slice(0, 120), message, connected })
     .catch((e) => ({ outcome: 'failed', reason: (e as Error)?.message || String(e) }));
   if (r.outcome === 'declined') saveDeclinedAt.set(hold, Date.now());
@@ -1135,7 +1135,7 @@ function noticeDialog(key: string): void {
   if (Date.now() - (noticedAt.get(key) || 0) < NOTICE_EVERY_MS) return;
   if (noticedAt.size > 200) noticedAt.clear();   // 탭 열쇠마다 하나 — 닫힌 탭의 것까지 끝없이 쌓이지 않게
   noticedAt.set(key, Date.now());
-  toast(`웹 칸의 페이지가 답을 기다립니다 — ${dialogHeadText(d)}. 그 세션의 [웹] 칸에서 확인해 주세요.`);
+  toast(`웹 페이지가 답을 기다리고 있습니다. ${dialogHeadText(d)}`, { kind: 'ask', action: { label: '웹 페이지 보기', run: () => openWeb(sessionOfKey(key), t) } });
   requestReveal(t);
 }
 
@@ -1165,8 +1165,9 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
   let p: Promise<HandoffEnd>;
   if (was) p = was;
   else {
-    notifyHuman(S, msg);
+    const told = notifyHuman(S, 'AI가 브라우저에서 도움을 요청했습니다', msg, t);
     p = requestHandoff(t, msg);
+    dismissWhenSeen(t, told);
     handoffWaits.set(t.key, p);
     void p.finally(() => { if (handoffWaits.get(t.key) === p) handoffWaits.delete(t.key); });
     //  (#5999) 답이 오면 적어 두고, 그때 기다리는 AI 가 없으면 잠시 뒤에도 아무도 안 가져갔을 때 세션에 말을 넣어 깨운다 —
@@ -1212,18 +1213,31 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
   return { ...summary(t), done: r.done, ...handoffDeclineFields(r) };
 }
 
-/** 사람에게 알린다 — OS 알림(누르면 그 세션으로) + 셸 토스트. */
-function notifyHuman(S: string, msg: string): void {
-  toast('AI 가 브라우저에서 도움을 요청합니다 — ' + msg);
+/** 사람에게 알린다 — OS 알림(누르면 그 세션으로) + 셸 토스트. t 를 주면 그 탭의 일이 끝날 때까지 두는 알림이다(부르는 쪽이 dismiss 로 닫는다). */
+function notifyHuman(S: string, title: string, msg: string, t?: BTab): { dismiss(): void } {
+  const h = toast(`${title}. ${msg}`, { kind: 'ask', sticky: !!t, ...(t ? { action: { label: '브라우저 열기', run: () => openWeb(S, t) } } : {}) });
   try {
     if (typeof Notification === 'function') {
-      const n = new Notification('AI 가 브라우저에서 도움을 요청합니다', { body: msg, silent: false });
+      const n = new Notification(title, { body: msg, silent: false });
       n.onclick = () => {
         try { window.focus(); } catch { /* noop */ }
-        if (S !== SESSIONLESS) location.hash = sessionRoute(S);   // (#5999) 연결 도우미면 가져오기 창으로
+        openWeb(S);
       };
     }
   } catch { /* 알림 권한 없음 — 토스트는 이미 떴다 */ }
+  return h;
+}
+
+/** 그 세션으로 가서 웹 페이지를 보인다. (#5999) 연결 도우미의 세션이면 가져오기 창으로 간다. */
+function openWeb(S: string, t?: BTab): void {
+  if (S && S !== SESSIONLESS) location.hash = sessionRoute(S);
+  if (t) requestReveal(t);
+}
+/** 부탁 알림을 언제 닫나 — 그 부탁이 끝났거나(답함 · 시간 지남 · 탭 닫힘) 사람이 그 웹 페이지를 보고 있으면 닫는다(페이지 위에 같은 글과 [완료]가 있다). */
+function dismissWhenSeen(t: BTab, told: { dismiss(): void }): void {
+  const mine = t.handoff;
+  const look = (): void => { if (t.handoff !== mine || tabVisible(t)) told.dismiss(); else window.setTimeout(look, 1000); };
+  window.setTimeout(look, 4000);
 }
 
 /** 시험·진단 — 이 화면의 호스트 id(없으면 ''). */

@@ -107,7 +107,7 @@ async function pjvSavedViewMenu(anchor, rerender) {
       const mapped = sf ? pjvMapClickUpSortField(String(sf.field)) : null;
       pjvSavedView.sort = mapped ? { field: mapped, dir: Number(sf && sf.dir) === -1 ? -1 : 1 } : null;
       close(); rerender();
-      toast('뷰 적용: ' + v.name + (fc ? '. 필터 조건은 저장되지만 아직 적용되지 않습니다' : ''));
+      toast(`「${v.name}」 뷰를 적용했습니다.` + (fc ? ' 필터 조건은 저장되지만 아직 화면에 적용되지 않습니다.' : ''));
     };
     menu.append(row);
   }

@@ -1722,7 +1722,7 @@ function routeRetro(ctx?: any, lines?: any) {
     var arr = got[k]; if (arr.length && arr.every(function (x) { return x.l === 1; })) arr.forEach(function (x) { x.l = 0; });
     if (arr.length) ctx.eds[k].append(arr);
   });
-  toast('붙여 넣은 회고를 Keep · Problem · Try 로 나눠 담았습니다.');
+  toast('붙여 넣은 회고를 Keep, Problem, Try로 나눠 담았습니다.');
   return true;
 }
 // ───────── 회고 — 팀 회고(읽기): Keep · Problem · Try 세 칸, 칸 안에서 사람별로

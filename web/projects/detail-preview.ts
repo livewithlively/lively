@@ -86,13 +86,13 @@ function openProjectPreviewModal(id, projectName, repos0) {
       if (suffix === '/stop') toast('껐습니다');
       else if (r && r.status === 'running') toast('준비됐습니다. ‘화면 열기’를 누르면 우측 사이드바에 뜹니다.');
       else if (r && r.status === 'preparing') toast('준비를 시작했습니다. 끝나면 여기에 표시됩니다');
-      else toast((r && r.error) || '띄우지 못했습니다', true);
-    } catch (e) { toast('실패했습니다. ' + e.message, true); }
+      else toast('미리보기를 띄우지 못했습니다. ' + ((r && r.error) || ''), true);
+    } catch (e) { toast('미리보기 상태를 바꾸지 못했습니다. ' + e.message, true); }
     load();
   }
 
   function pickRepoThenCreate() {
-    if (!repos.length) { toast('먼저 ⚙ 프로젝트 세부 설정에서 관련 레포를 연결해 주세요', true); return; }
+    if (!repos.length) { toast('연결된 저장소가 없습니다. 프로젝트 세부 설정에서 관련 저장소를 먼저 연결해 주세요.', true); return; }
     create(repoSel ? repoSel.value : repos[0]);
   }
 
@@ -103,7 +103,7 @@ function openProjectPreviewModal(id, projectName, repos0) {
       const envId = saved && saved.env && saved.env.id;
       if (envId) await api('/api/ui/preview-envs/' + encodeURIComponent(envId) + '/ensure', { method: 'POST' }).catch(() => { /* 목록에서 다시 시도할 수 있다 */ });
       toast('만들었습니다. 화면을 준비하고 있습니다');
-    } catch (e) { toast('실패했습니다. ' + e.message, true); }
+    } catch (e) { toast('미리보기를 만들지 못했습니다. ' + e.message, true); }
     addBtn.disabled = false;
     load();
   }

@@ -113,8 +113,8 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
       try {
         await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/wiki', { method: 'POST', body: JSON.stringify({ is_wiki: !k.is_wiki }) });
         k.is_wiki = !k.is_wiki;
-        toast(k.is_wiki ? '인덱스에 핀했습니다' : '핀을 해제했습니다');
-      } catch (e) { toast('실패했습니다. ' + e.message, true); }
+        toast(k.is_wiki ? '인덱스에 고정했습니다. AI가 대화를 시작할 때 이 문서의 제목을 읽습니다.' : '인덱스에서 내렸습니다.');
+      } catch (e) { toast('고정 상태를 바꾸지 못했습니다. ' + e.message, true); }
       pinBtn.disabled = false;
       pinBtn.classList.toggle('on', !!k.is_wiki);
       paintPin();
@@ -326,7 +326,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
           try {
             await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/lifecycle', { method: 'POST', body: JSON.stringify({ lifecycle: 'active' }) });
             toast('승인했습니다. 지식으로 반영했습니다'); reload();
-          } catch (e: any) { toast('실패했습니다. ' + e.message, true); }
+          } catch (e: any) { toast('승인하지 못했습니다. ' + e.message, true); }
         },
       }));
       acts.push(el('button', {
@@ -335,8 +335,8 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
           if (!(await confirmDialog({ title: '이 지식을 반려할까요?', note: '반려하면 휴지통으로 갑니다. 휴지통에서 복원할 수 있습니다.', confirmText: '반려', danger: true }))) return;
           try {
             await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/delete', { method: 'POST' });
-            toast('반려했습니다(휴지통)'); location.hash = '#/knowledge';
-          } catch (e: any) { toast('실패했습니다. ' + e.message, true); }
+            toast('반려하고 휴지통으로 보냈습니다.'); location.hash = '#/knowledge';
+          } catch (e: any) { toast('반려하지 못했습니다. ' + e.message, true); }
         },
       }));
     }
@@ -360,7 +360,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
           try {
             await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/lifecycle', { method: 'POST', body: JSON.stringify({ lifecycle: 'active' }) });
             toast('복원했습니다. 다시 지식으로 반영했습니다'); reload();
-          } catch (e: any) { toast('실패했습니다. ' + e.message, true); }
+          } catch (e: any) { toast('복원하지 못했습니다. ' + e.message, true); }
         },
       }));
     }
@@ -981,7 +981,7 @@ async function renderWikiDraft(view, params) {
             .then(() => toast('프로젝트에 연결했습니다')).catch(() => { /* 비치명 */ });
         }
         if (r && r.similar && r.similar.length) {
-          toast('비슷한 지식이 이미 있습니다: "' + (r.similar[0].title || r.similar[0].name) + '"');
+          toast(`비슷한 지식이 이미 있습니다. 「${r.similar[0].title || r.similar[0].name}」을 먼저 확인해 주세요.`);
         }
         wkSeedWarn(r);   // #846 시딩 지식이면 seed 파일도 갱신하라고 안내
         wkRecordVisit(created);

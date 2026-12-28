@@ -9,7 +9,7 @@ export interface LaneJobNote { text: string; warn: boolean }
 
 export function laneJobNote(plan: LaneJobPlan | null | undefined): LaneJobNote | null {
   if (!plan) return null;   // 옛 게이트웨이 · 꺼진 채 저장
-  if (plan.uncovered) return { text: '이 증류 업무를 돌릴 자동 실행이 없습니다. 자동 실행을 켜기 전에는 자료를 읽지 않습니다', warn: true };
+  if (plan.uncovered) return { text: '이 증류 업무를 실행할 자동 실행이 없습니다. 자동 실행을 켜기 전에는 자료를 읽지 않습니다', warn: true };
   const rest = '맡은 증류 업무가 없는 자료도 기본 기준으로 함께 나갑니다';
   if (plan.action === 'create') {
     const min = Math.round((Number(plan.interval_sec) || 600) / 60);

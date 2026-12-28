@@ -169,10 +169,10 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
         mkBtn,
         save: async (text: string) => {
           const res = await authFetch(viewUrl, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([text]) });
-          if (!res.ok) throw new Error('저장 실패 (' + res.status + ')');
+          if (!res.ok) throw new Error('서버 오류 번호는 ' + res.status + '입니다.');
         },
         onSaved: () => toast('저장했습니다.'),
-        onError: (m: string) => toast(m, true),
+        onError: (m: string) => toast('저장하지 못했습니다. ' + m, true),
       });
     } catch (e: any) {
       if (mine === seq) stage.replaceChildren(el('p', { class: 'v2-empty', text: '미리보기를 열지 못했어요. ' + (e?.message || e) }));
@@ -196,8 +196,8 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
       try {
         const res = await authFetch(sUrl('/file?path=' + encodeURIComponent(rel)), { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
         if (!res.ok) { const d = await res.json().catch(() => null); throw new Error((d && d.error) || String(res.status)); }
-        toast('업로드: ' + f.name);
-      } catch (e: any) { toast('업로드 실패: ' + f.name + ' — ' + (e?.message || e), true); }
+        toast(`「${f.name}」 파일을 올렸습니다.`);
+      } catch (e: any) { toast(`「${f.name}」 파일을 올리지 못했습니다. ` + (e?.message || e), true); }
     }
     void loadDir(curDir);
   }
@@ -228,8 +228,8 @@ export function createSessionFiles(host: HTMLElement, opts: FilesOpts): FilesHan
     const name = await promptDialog({ title: '새 폴더', label: '폴더 이름', confirmText: '만들기' });
     if (!name || !name.trim()) return;
     const rel = (curDir ? curDir + '/' : '') + name.trim();
-    try { await api(sUrl('/mkdir?path=' + encodeURIComponent(rel)), { method: 'POST', body: '{}' }); toast('폴더를 만들었어요: ' + name.trim()); void loadDir(curDir); }
-    catch (e: any) { toast('폴더를 만들지 못했어요. ' + (e?.message || e), true); }
+    try { await api(sUrl('/mkdir?path=' + encodeURIComponent(rel)), { method: 'POST', body: '{}' }); toast(`「${name.trim()}」 폴더를 만들었습니다.`); void loadDir(curDir); }
+    catch (e: any) { toast('폴더를 만들지 못했습니다. ' + (e?.message || e), true); }
   }
 
   void loadDir('');

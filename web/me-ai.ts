@@ -75,7 +75,7 @@ function aiAccountParts(a, mySessions, reload, opts: { grid?: boolean; onLogout?
     const btn = ev.currentTarget as HTMLButtonElement;
     if (!await confirmDialog({ ...aiLogoutConfirm(a, live.length), danger: true })) return;
     btn.disabled = true;
-    try { await api('/api/ui/me/ai-accounts/logout', { method: 'POST', body: JSON.stringify({ harness: a.key }) }); toast(a.label + ' 로그아웃됨'); }
+    try { await api('/api/ui/me/ai-accounts/logout', { method: 'POST', body: JSON.stringify({ harness: a.key }) }); toast(`${a.label}에서 로그아웃했습니다.`); }
     catch (e: any) { toast('로그아웃하지 못했습니다. ' + ((e && e.message) || e), true); }
     void reload();
     //  이 표를 품은 화면(가져오기)이 제 AI 칸도 다시 읽게 — 표만 다시 그리면 그 화면의 «연결됨» 이 그대로 남는다.
@@ -101,9 +101,9 @@ function aiAccountParts(a, mySessions, reload, opts: { grid?: boolean; onLogout?
           try {
             const r: any = await api('/api/ui/me/ai-accounts/check', { method: 'POST', body: JSON.stringify({ harness: a.key }) });
             //  ⚠ null 은 통과가 아니다 — «모름» 을 «연결됨» 으로 접지 않는다(이 화면의 교리).
-            toast(r && r.loggedIn === true ? a.label + ' 에 연결돼 있습니다.'
-              : r && r.loggedIn === false ? a.label + ' 에 아직 로그인하지 않았습니다.'
-              : a.label + ' 로그인했는지 확인하지 못했습니다. 그 컴퓨터에서 AI 프로그램을 실행하지 못했습니다.');
+            toast(r && r.loggedIn === true ? a.label + '에 연결되어 있습니다.'
+              : r && r.loggedIn === false ? a.label + '에 아직 로그인하지 않았습니다.'
+              : a.label + '에 로그인했는지 확인하지 못했습니다. 그 컴퓨터에서 AI 프로그램이 실행되지 않았습니다.');
           } catch (e: any) { toast('확인하지 못했습니다. ' + ((e && e.message) || e), true); }
           b2.disabled = false; b2.textContent = was;
         } }) : null,

@@ -76,7 +76,7 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
     const r = await ask(fn);
     busy = false;
     if (r.ok && done) toast(done);
-    else if (!r.ok && !r.cancelled) toast(r.text || `${what}을(를) 하지 못했습니다.`, true);
+    else if (!r.ok && !r.cancelled) toast(`${what}을(를) 하지 못했습니다. ` + r.text, true);
     await refresh();
   }
   const btn = (text: string, onclick: () => void, cls = 'btn btn-ghost btn-sm', key = ''): HTMLButtonElement => {
@@ -220,7 +220,7 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
     const action = o.openComputer ? { label: '진행 보기', run: o.openComputer } : undefined;
     const asked = Date.now(), r = await ask(() => (platform ? bridge.platform() : bridge.enable({ harnesses: defaultTools(guest, connected), accounts: accountsOf(guest, connected) })));
     if (r.cancelled) { if (Date.now() - asked >= GLANCE_MS || ++glances > 2) return later(); continue; }
-    if (!r.ok) { toast(r.text || (action ? '준비를 시작하지 못했습니다. 「진행 보기」에서 다시 해 주세요.' : '준비를 시작하지 못했습니다.'), { error: true, ...(action ? { action } : {}) }); return 'none'; }
+    if (!r.ok) { toast('준비를 시작하지 못했습니다. ' + (r.text || (action ? '[진행 보기]에서 다시 시도하세요.' : '')), { error: true, ...(action ? { action } : {}) }); return 'none'; }
     const reboot = readGuestState(await bridge.state().catch(() => null))?.state === 'needs-reboot';
     toast(reboot ? `컴퓨터를 다시 시작해 주세요. 그 전까지 ${KEEP_USING}` : `준비하고 있습니다. ${KEEP_USING}`, action ? { action } : {});
     return 'started';

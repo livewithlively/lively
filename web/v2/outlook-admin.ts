@@ -26,8 +26,8 @@ export function outlookAdminConsentBox(url: string | null | undefined, opts: { s
     const link = el('a', { href: u, target: '_blank', rel: 'noopener noreferrer', text: '관리자로 직접 열기 ↗', class: 'btn btn-ghost btn-sm' });
     const copy = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '관리자에게 보낼 링크 복사' });
     copy.addEventListener('click', async () => {
-      if (await copyText(u)) toast('링크를 복사했어요. 회사 관리자에게 보내 주세요');
-      else toast('복사하지 못했어요. [관리자로 직접 열기]의 주소를 보내 주세요', true);
+      if (await copyText(u)) toast('링크를 복사했습니다. 회사 관리자에게 보내 주세요');
+      else toast('복사하지 못했습니다. [관리자로 직접 열기]의 주소를 보내 주세요', true);
     });
     host.replaceChildren(
       el('span', { text: opts.strong ? `회사 관리자의 허용이 먼저 필요해요. ${OUTLOOK_ADMIN_AFTER}` : OUTLOOK_ADMIN_TIP }),

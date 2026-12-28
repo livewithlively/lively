@@ -90,7 +90,7 @@ async function fillFolders(zone) {
     zone.box.removeAttribute('data-uploading');
     // 위젯은 '폴더'만 보여 준다 → 루트로 올린 파일은 목록에 안 나타난다. 어디로 갔는지 토스트가 말해 준다(파일은 ⤢ 전체 보기에서 확인).
     if (r.canceled) toast(r.ok ? ('팀 공유 폴더에 ' + r.ok + '개까지 올리고 취소했습니다') : '업로드를 취소했습니다');
-    else if (r.ok || r.made) toast('팀 공유 폴더에 ' + (r.ok ? r.ok + '개 업로드 완료' : r.made + '개 폴더 생성') + (r.fail ? (' · ' + r.fail + '개 실패') : ''));
+    else if (r.ok || r.made) toast((r.ok ? `팀 공유 폴더에 파일 ${r.ok}개를 올렸어요.` : `팀 공유 폴더에 폴더 ${r.made}개를 만들었어요.`) + (r.fail ? ` ${r.fail}개는 올리지 못했어요.` : ''));
     await reload();
   }
   upDropZone(zone.box, zone.box, (items, emptyDirs) => uploadItems(items, emptyDirs));   // 박스가 곧 드롭존 + 하이라이트(.dash-zone.drop-active)
@@ -304,7 +304,7 @@ function dashFolderBrowser(root, startPath) {
     try {
       const r: any = await api('/api/ui/terminal/browse?' + qp(relOf(name)), { method: 'DELETE' });
       const kept = Number(r && r.trashed) || 0;
-      toast(kept ? '휴지통으로 보냈어요. [휴지통]의 [자료] 탭에서 되살릴 수 있어요' + (isDir ? ` (자료 ${kept}건)` : '') : '삭제했어요');
+      toast(kept ? '휴지통으로 보냈어요.' + (isDir ? ` 자료 ${kept}건을 함께 보냈어요.` : '') + ' [휴지통]의 [자료] 탭에서 되살릴 수 있어요.' : '삭제했어요.');
       await load();
     }
     catch (e) { if (await goneReload(e)) return; toast('삭제하지 못했어요. ' + e.message, true); setBusy(false); }
@@ -353,10 +353,10 @@ function dashFolderBrowser(root, startPath) {
         mkBtn,
         save: async (text) => {
           const res = await browsePutFile(viewUrl, text);
-          if (!res.ok) throw new Error('저장 실패 (' + res.status + ')');
+          if (!res.ok) throw new Error('서버 오류 번호는 ' + res.status + '입니다.');
         },
         onSaved: () => toast('저장했습니다'),
-        onError: (m) => toast(m, true),
+        onError: (m) => toast('저장하지 못했습니다. ' + m, true),
       });
     } catch (e) {
       stage.replaceChildren(el('div', { class: 'dash-fp-msg' }, '미리보기를 열지 못했어요. ' + ((e && e.message) || e)));

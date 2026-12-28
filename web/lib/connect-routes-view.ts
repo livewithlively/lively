@@ -453,7 +453,7 @@ export function chatgptSkipText(skipped: string | null | undefined): string | nu
   switch (String(skipped || '')) {
     case 'switch-off': return '이 워크스페이스는 아직 ChatGPT 연결 방법을 쓰지 않습니다.';
     case 'shared-home': return '여러 사람이 함께 쓰는 컴퓨터라 ChatGPT 연결이 누구의 것인지 알 수 없어 확인하지 않았습니다.';
-    case 'policy-off': return '이 워크스페이스는 구성원이 AI 계정에 연결한 앱을 쓰지 않습니다(관리자 설정).';
+    case 'policy-off': return '이 워크스페이스는 구성원이 AI 계정에 연결한 앱을 쓰지 않습니다. 관리자가 정한 설정입니다.';
     case 'policy-unknown': return '이 연결 방법의 설정을 확인하지 못했습니다. 잠시 뒤 다시 눌러 주세요.';
     case 'recent': return '방금 확인한 값입니다. 잠시 뒤 다시 눌러 주세요.';
     default: return null;

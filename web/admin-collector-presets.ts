@@ -104,14 +104,14 @@ function presetSummary(p: any, used: number, reload: () => void, canEdit = true)
   edit.addEventListener('click', () => { editingKey = p.key; creating = false; reload(); });
   const del = el('button', { class: 'btn-text btn-text-danger', text: '삭제' });
   del.addEventListener('click', async () => {
-    if (used) { toast(`이 방식으로 만든 수집기가 ${used}개 있습니다 — 먼저 정리하세요`, true); return; }
+    if (used) { toast(`이 방식으로 만든 수집기가 ${used}개 있습니다. 그 수집기를 먼저 삭제하세요.`, true); return; }
     const ok = await confirmDialog({
       title: `‘${p.label}’ 수집 방식을 삭제할까요?`,
       lines: ['이 방식으로 새 수집기를 만들 수 없게 됩니다.'], confirmText: '삭제', danger: true,
     });
     if (!ok) return;
     try { await api(`/api/ui/org/collector-presets/${p.id}/remove`, { method: 'POST', body: '{}' }); toast('삭제했습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    catch (e) { toast('가져오는 방식을 삭제하지 못했습니다. ' + (e as Error).message, true); }
   });
   acts.append(edit, del);
   if (canEdit) card.append(acts);
@@ -269,7 +269,7 @@ function presetForm(p: any | null, builtin: any[], reload: () => void, privateNe
     }
     // 고유 id 매핑은 http·webhook 에서 사실상 필수 — 비면 수집은 도는데 0건이 된다(가장 흔한 함정).
     if ((driver === 'http' || driver === 'webhook') && !mapIn.external_id.value.trim()) {
-      toast('고유 id 경로를 입력하세요 — 비우면 가져온 항목이 전부 버려집니다', true); return;
+      toast('고유 id 경로를 입력하세요. 비워 두면 가져온 항목이 모두 버려집니다.', true); return;
     }
 
     const buildMap = () => {
@@ -331,7 +331,7 @@ function presetForm(p: any | null, builtin: any[], reload: () => void, privateNe
       }) });
       toast(isNew ? '가져오는 방식을 만들었습니다. ' + ctxPath('sources') + '에서 수집기를 만들 수 있습니다' : '저장했습니다');
       editingKey = null; creating = false; reload();
-    } catch (e) { toast('실패 — ' + (e as Error).message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('저장하지 못했습니다. ' + (e as Error).message, true); saveBtn.disabled = false; }
   });
   const cancelBtn = el('button', { class: 'btn-text', text: '닫기' });
   cancelBtn.addEventListener('click', () => { editingKey = null; creating = false; reload(); });

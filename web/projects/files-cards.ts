@@ -51,7 +51,7 @@ async function openFileViewer(id, rel, name, reload, base, shareBase?) {
       // 편집·저장은 이 화면의 원래 장점 — 공용 렌더러의 옵션으로 남겨 홈 모달에도 같이 생겼다.
       save: async (text) => { await authUpload(url, new Blob([text])); },
       onSaved: () => { toast('저장했습니다'); if (reload) reload(); },
-      onError: (m) => toast(m, true),
+      onError: (m) => toast('저장하지 못했습니다. ' + m, true),
     });
   } catch (e: any) { toast('파일을 열지 못했습니다. ' + ((e && e.message) || e), true); return; }
 
@@ -152,7 +152,7 @@ function renameEntry(id, rel, name, isDir, reload, base) {
     if (!nm || nm === name) { back.remove(); return; }
     saveBtn.disabled = true;
     try { await api(B + id + '/file/rename', { method: 'POST', body: JSON.stringify({ path: rel, name: nm }) }); back.remove(); toast('이름을 변경했습니다'); reload(); }
-    catch (e) { toast('실패했습니다. ' + e.message, true); saveBtn.disabled = false; }
+    catch (e) { toast('이름을 바꾸지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
@@ -171,7 +171,7 @@ async function deleteEntry(id, rel, name, isDir, reload, base) {
     const r = await api(B + id + '/file?path=' + encodeURIComponent(rel), { method: 'DELETE' });
     toast(Number(r && r.trashed) > 0 ? '휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다' : '삭제했습니다'); reload();
   }
-  catch (e) { toast('실패했습니다. ' + e.message, true); }
+  catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
 }
 
 export { deleteEntry, openFileViewer, projFileCardEl, projFileRowEl, projUpCardEl, renameEntry };

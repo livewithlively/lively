@@ -34,7 +34,7 @@ function pjvListStatusEditor(list, reload) {
   const delDef = (d) => {
     const sameCat = defs.filter((x) => x.category === d.category);
     // Closed 는 비워도 됨(선택), Active·Done 은 최소 1개.
-    if (d.category !== 'closed' && sameCat.length <= 1) { toast('Active·Done 버킷엔 최소 1개 상태가 필요합니다', true); return; }
+    if (d.category !== 'closed' && sameCat.length <= 1) { toast('이 상태는 지울 수 없습니다. Active와 Done에는 상태가 하나 이상 있어야 합니다.', true); return; }
     defs = defs.filter((x) => x !== d); paint();
   };
   const addDef = (category) => {
@@ -179,7 +179,7 @@ function pjvSaveStatusTemplate(defs, reload, refreshSelect) {
       await pjvLoadStatusTemplates();
       if (refreshSelect) refreshSelect();
       back.remove();
-      toast(defChk.checked ? '템플릿 저장 + 스페이스 기본으로 지정했습니다' : '템플릿을 저장했습니다');
+      toast(defChk.checked ? '템플릿을 저장하고 이 스페이스의 기본으로 정했습니다.' : '템플릿을 저장했습니다.');
       if (defChk.checked && reload) reload(); // 스페이스 기본 변경 → inherit 리스트 재렌더
     } catch (e) { toast('저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };

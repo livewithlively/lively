@@ -250,7 +250,7 @@ export function openProjectV2Form(reload, prefill?: any) {
     // 분류(영역) — 영역이 있는데 미선택이면 막는다(미분류는 '기타(미분류)'를 명시적으로 골라야 함, #337).
     await listPick.ready;
     const listChoice = listPick.getSelected();
-    if (!listChoice.ok) { toast('리스트를 선택하세요. 미분류로 두려면 [기타(미분류)]를 고르세요', true); return; }
+    if (!listChoice.ok) { toast('리스트를 선택하세요. 리스트를 정하지 않으려면 [기타(미분류)]를 고르세요.', true); return; }
     saveBtn.disabled = true; runBtn.disabled = true;
     try {
       const r = await api('/api/ui/v6/projects', { method: 'POST', body: JSON.stringify({
@@ -318,7 +318,7 @@ export function openProjectV2Form(reload, prefill?: any) {
         catch (e) { toast('프로젝트는 만들었지만 세션을 실행하지 못했습니다. ' + (e.message || e), true); }
         back.remove();
         if (reload) reload();
-        toast(sid ? '프로젝트 생성 · AI세션을 새 탭에서 열었습니다' : '프로젝트를 만들었습니다');
+        toast(sid ? '프로젝트를 만들었습니다. AI 세션은 새 탭에서 열었습니다.' : '프로젝트를 만들었습니다.');
         if (sid) window.open(sessionTermUrl(sid, { label: name }), '_blank');
         return;
       }
@@ -328,7 +328,7 @@ export function openProjectV2Form(reload, prefill?: any) {
       if (prefill.stay) { if (reload) reload(); }
       else if (np && np.id) location.hash = '#/projects2/p/' + np.id;
       else if (reload) reload();
-    } catch (e) { toast('실패했습니다. ' + e.message, true); saveBtn.disabled = false; runBtn.disabled = false; }
+    } catch (e) { toast('프로젝트를 만들지 못했습니다. ' + e.message, true); saveBtn.disabled = false; runBtn.disabled = false; }
   };
   saveBtn.onclick = () => go(false);
   runBtn.onclick = () => go(true);

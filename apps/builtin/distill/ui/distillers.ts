@@ -274,7 +274,7 @@ function distillerCard(d, st, catName, rerender, runs: AutoRun[] = [], resting: 
   sw.addEventListener('change', async () => {
     const next = sw.checked; sw.disabled = true;
     try { savedToast(await saveDuty('/api/ui/org/distillers', d, { ...settable(d), enabled: next }), next ? '켰습니다' : '껐습니다'); rerender(); }
-    catch (e) { toast(e.message, true); sw.checked = !next; sw.disabled = false; }
+    catch (e) { toast('증류 설정을 바꾸지 못했습니다. ' + e.message, true); sw.checked = !next; sw.disabled = false; }
   });
   acts.append(sw, el('a', { class: 'btn btn-ghost btn-sm', href: pageHref(d.key), text: '설정' }));
   card.append(el('div', { class: 'dsl-head' }, faceStack(d), main, acts));
@@ -345,7 +345,7 @@ function fillLaneCard(c, st, rerender, runs: AutoRun[] = []): HTMLElement[] {
     const next = sw.checked; sw.disabled = true;
     //  ⚠ 쓰기는 /org/classifiers 로(distill-fill.ts 머리말 — 옛 코어와 섞여도 자료 증류기를 건드리지 않는다).
     try { await api('/api/ui/org/classifiers', { method: 'POST', body: JSON.stringify({ id: c.id, enabled: next }) }); toast(next ? '켰습니다' : '껐습니다'); rerender(); }
-    catch (e) { toast(e.message, true); sw.checked = !next; sw.disabled = false; }
+    catch (e) { toast('설정을 바꾸지 못했습니다. ' + e.message, true); sw.checked = !next; sw.disabled = false; }
   });
   const edit = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: laneEditing === c.key ? '닫기' : '설정', 'aria-expanded': String(laneEditing === c.key) });
   edit.addEventListener('click', () => { laneEditing = laneEditing === c.key ? null : c.key; rerender(); });
@@ -397,7 +397,7 @@ function distillerRowCompact(d, st, catName, rerender) {
   sw.addEventListener('change', async () => {
     sw.disabled = true;
     try { savedToast(await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ ...settable(d), enabled: true }) }), '켰습니다'); rerender(); }
-    catch (e) { toast(e.message, true); sw.checked = false; sw.disabled = false; }
+    catch (e) { toast('증류기를 켜지 못했습니다. ' + e.message, true); sw.checked = false; sw.disabled = false; }
   });
   acts.append(sw, el('a', { class: 'btn btn-ghost btn-sm', href: pageHref(d.key), text: '설정' }));
   row.append(acts);
@@ -424,8 +424,8 @@ async function removeDistiller(d, after: () => void) {
     confirmText: '삭제', danger: true,
   });
   if (!ok) return;
-  try { await api('/api/ui/org/distillers/remove', { method: 'POST', body: JSON.stringify({ id: d.id }) }); toast('삭제됨'); after(); }
-  catch (e) { toast(e.message, true); }
+  try { await api('/api/ui/org/distillers/remove', { method: 'POST', body: JSON.stringify({ id: d.id }) }); toast('삭제했습니다.'); after(); }
+  catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
 }
 
 // upsert 는 전 필드 교체라, 부분 저장 시 나머지가 날아가지 않게 현재 값을 그대로 되보낸다.
