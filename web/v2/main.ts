@@ -2707,7 +2707,7 @@ function sideRowFace(route: string, draft?: string): Omit<SideInstance, 'id' | '
   else if (page === 'taxonomy') { icon = 'tags'; meta = '분류와 묶음'; }
   else if (page === 'agents') { icon = 'agent'; meta = '목표를 맡은 에이전트'; }
   else if (page === 'agile') { icon = 'agile'; meta = '계획 · 스크럼 · 회고'; }
-  else if (page === 'learn') { icon = 'learn'; meta = '화면별 사용법'; }
+  else if (page === 'learn') { icon = 'learn'; meta = '시작하기 · 원리 · 설명서'; }
   else if (page === 'builder') { icon = 'builder'; meta = '내가 만든 앱 · 만들던 앱 · 새 앱'; }
   else if (page === 'connect') { icon = 'import'; meta = '가져오기'; }   // #6559 가져오기 그림 = import(앱 표 · 사이드바와 같은 그림)
   else if (page === 'automation') { icon = 'clock'; meta = '예약 · 항상 켜 두는 AI'; }
