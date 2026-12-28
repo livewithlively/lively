@@ -15,7 +15,7 @@ import { bindCtx } from './ctx-registry.js';
 import { wikiDocMenu } from '../wiki-doc-menu.js';   // #6565 — 문서 메뉴 한 벌(클래식 목록 · 문서 화면과 같은 것)
 import { openInAside } from './aside-slot.js';
 import { embedUrl } from './apps.js';
-import { PHONE_MQ } from '../lib/phone-layout.js';
+import { PHONE_MQ, phoneWidth } from '../lib/phone-layout.js';
 import { WIKI_GROUP_BYS, WIKI_TYPE_LABEL, groupWikiDocs, peekBody, pickNewDocs, pinGuest, visibleDocs, weekNewCount, wikiScopeOf,
   type WikiDocLike, type WikiGroupBy, type WikiScope } from '../lib/wiki-list.js';
 
@@ -184,7 +184,7 @@ function paint(host: HTMLElement, route: string): void {
     : el('button', { class: 'v2-sa-tb ic', type: 'button', 'aria-label': '찾기', title: '문서 찾기', onclick: () => { ui.searching = true; repaint(); host.querySelector<HTMLElement>('[data-pick="q"]')?.focus(); } }, icon('search', 'v2-sa-ic'));
   const newHref = '#/knowledge/new' + (cat ? '?category=' + encodeURIComponent(cat.key) : '');
   //  휴대폰(#6920) — 찾기 · 새 문서는 제목 줄 오른쪽에 선다(세션 목록과 같은 자리).
-  const phone = matchMedia('(max-width: 640px)').matches;
+  const phone = phoneWidth(host, () => repaintIfShown(host));
   const finding = ui.searching || !!ui.q;
   const acts = [search,
     phone && finding ? el('button', { class: 'v2-sa-cancel', type: 'button', text: '취소', onclick: () => { const had = !!ui.q; ui.q = ''; ui.searching = false; if (had) fetchList(host, sc, ui); repaint(); } }) : null,

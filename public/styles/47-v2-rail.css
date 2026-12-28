@@ -634,7 +634,7 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-sa-cmp .send { margin-left: auto; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 8px; background: var(--blue-fill); color: var(--on-blue-fill); cursor: pointer; }
 .v2-sa-cmp .send:disabled { opacity: .4; cursor: default; }
 @media (max-width: 1280px) {
-  .v2-sa-head, .v2-sa-gh, .v2-sa-row { grid-template-columns: minmax(0, 1fr) 150px 108px 40px 84px 88px 32px; }
+  .v2-sa-head, .v2-sa-gh, .v2-sa-row { grid-template-columns: minmax(0, 1fr) 150px 108px 40px 94px 84px 32px; }
   .v2-sa-head.pp, .v2-sa-gh.pp, .v2-sa-row.pp { grid-template-columns: minmax(0, 1fr) 104px 136px 84px 104px 84px 32px; }
 }
 /* 좁은 창(태블릿) — 이름이 다섯 글자에서 잘렸다. 만든 때는 접고 이름에 자리를 준다(#6920). */

@@ -469,7 +469,7 @@
 .aj-page .aj-wk-c .aj-chip{margin-top:10px}
 @media (hover:hover) and (pointer:fine){.aj-page .aj-wk-c .aj-more{opacity:0;transition:opacity .12s}.aj-page .aj-wk-c:hover .aj-more,.aj-page .aj-wk-c:focus-within .aj-more,.aj-page .aj-wk-c.aj-menu-on .aj-more,.aj-page .aj-wk-c .aj-more:focus-visible{opacity:1}}
 .aj-page .aj-wk-c.aj-menu-on{box-shadow:inset 0 0 0 1.5px var(--mint)}
-@container aj (max-width:1099px){
+@container aj (max-width:899px){
   .aj-page .aj-wk-scroll{overflow-x:auto;scroll-snap-type:x proximity;overscroll-behavior-x:contain}
   .aj-page .aj-wk{grid-template-columns:repeat(var(--n,5),minmax(232px,1fr))}
   .aj-page .aj-wk-dh{position:static}

@@ -310,9 +310,10 @@ select.ag-in { padding-right: 28px; }
 .ag-save-n { flex: none; color: var(--d3-amber-ink); }
 .ag-save-n:empty { display: none; }
 
-@media (max-width: 1180px) {
-  .ag-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ag-tile.w2, .ag-tile.w3 { grid-column: 1 / -1; }
+/* 좁은 창 — 세 칸을 두 칸으로 접으면 한 칸짜리 카드 옆이 비었다. 세 칸이 설 수 없으면 한 줄에 하나씩 세운다. */
+@media (max-width: 1000px) {
+  .ag-grid { grid-template-columns: minmax(0, 1fr); }
+  .ag-tile.w1, .ag-tile.w2, .ag-tile.w3 { grid-column: 1 / -1; }
 }
 @media (min-width: 640.02px) and (max-width: 1180px) { .ag-now { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 640.02px) and (max-width: 900px) { .ag-now { grid-template-columns: minmax(0, 1fr); } html.v2-fold .ag-now { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -327,6 +328,7 @@ select.ag-in { padding-right: 28px; }
   .ag-list.cols { grid-template-columns: minmax(0, 1fr); }
   .ag-sponsor > small { display: none; }
   html.v2-fold .ag-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html.v2-fold .ag-tile.w1 { grid-column: span 1; }
   .ag-gl, .ag-gl.d1, .ag-gl.d2 { grid-template-columns: 24px minmax(0, 1fr); }
   .ag-gl-m { grid-column: 2; }
   .ag-gl.d1, .ag-gl.d2 { padding-left: 18px; }

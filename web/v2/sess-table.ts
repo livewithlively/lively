@@ -86,9 +86,8 @@ export function sessFilterPicks(ui: SessPickUi & { shown: number }, o: {
   repaint: () => void;
 }): Array<HTMLElement | null> {
   //  휴대폰(#6920) — 아무것도 고르지 않은 칸은 «기간» «사람» 두 글자로 줄여, 상태 칩까지 한 줄에 선다. 고르면 그 값이 보인다.
-  const phone = matchMedia('(max-width: 640px)').matches;
+  //   넓은 창에서는 껍데기를 스타일이 걷는다(91-controls.css). 그릴 때 폭을 재면, 틀이 아직 좁을 때 그린 컴퓨터 화면에 두 글자가 남는다.
   const pick = (sel: HTMLSelectElement, name: string): HTMLElement => {
-    if (!phone) return sel;
     const now = sel.selectedOptions[0]?.textContent || name;
     return el('span', { class: 'v2-sa-pickw' + (sel.selectedIndex > 0 ? ' set' : '') }, el('span', { class: 't', 'aria-hidden': 'true', text: sel.selectedIndex > 0 ? now : name }), svgI(IC_CHEV, 'v2-sa-ic sm'), sel);
   };

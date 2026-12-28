@@ -82,6 +82,7 @@
 /* 3) 도구 줄 ─────────────────────────────── */
 :is(#lv-ctl, .v2-sa-pick, .v2-bin-pick, .v2-src-who, .v2-omni-opt, .shx-pick) { box-sizing: border-box; height: var(--ctl-h); min-height: 0; margin: 0; border: 1px solid var(--line-net-2); border-radius: 999px; background-color: var(--surface); color: var(--ink-sub); font: inherit; font-size: var(--ctl-fs); font-weight: 600; line-height: 1.2; }
 :is(#lv-ctl, .v2-sa-pick, .v2-bin-pick, .v2-src-who) { padding: 0 30px 0 13px; background-position: right 11px center; }
+@media (min-width: 641px) { .v2-sa-pickw { display: contents; } .v2-sa-pickw > :not(select) { display: none; } }
 :is(#lv-ctl, .v2-sa-pick, .v2-bin-pick, .v2-src-who, .v2-omni-opt, .shx-pick):hover { background-color: var(--bg-tint); }
 
 .v2-sa-chip { box-sizing: border-box; height: var(--ctl-h); font-size: var(--ctl-fs); font-weight: 600; }
@@ -95,7 +96,7 @@
   .pjv-sl .v2-sa-tools { padding: 8px 0; }
   .v2-sa:not(.v2-wk) > .v2-sa-tools > * { position: static; box-shadow: none; }
   .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-session-manage-menu { position: relative; }
-  .v2-sa .v2-sa-tools > .v2-sa-pick, .pjv-sl .v2-sa-tools > .v2-sa-pick { flex: 0 1 auto; min-width: 0; }
+  :is(.v2-sa, .pjv-sl) .v2-sa-tools .v2-sa-pick { flex: 0 1 auto; min-width: 0; }
   .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-tb.ic { margin-left: auto; }
   .v2-sa:not(.v2-wk) > .v2-sa-tools:has(> .v2-sa-q) > .v2-sa-new { margin-left: auto; }
   .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-q { order: 2; flex: 1 0 100%; width: 100%; font-size: 16px; }
@@ -946,15 +947,23 @@ input[type="search"]::-webkit-search-cancel-button {
 .liv-apps > .liv-app { margin-inline: -8px; }
 /* 에이전트 — 어두운 카드의 «건» 이 바탕에 묻혔다 */
 .h3-num > small { color: inherit; opacity: .72; }
+/* 넓은 창 — 탭과 한 줄에 서면 묶기 · 하위 · 열도 다른 도구와 함께 오른쪽에 모은다(탭 옆에 붙으면 탭으로 읽힌다). */
+@media (min-width: 1120px) {
+  .pjv-has-side .pjv-board-header:has(> .pjv-vtabs) > .pjv-board-toolbar { justify-content: flex-end; }
+  .pjv-has-side .pjv-board-header:has(> .pjv-vtabs) > .pjv-board-toolbar > .pjv-tasks-head-left { flex: 0 1 auto; }
+}
 @media (min-width: 641px) {
   /* 프로젝트 — 제목 · 탭 · 도구 · 거르개 · 열 이름이 다섯 줄이었다. 자리가 있으면 도구를 탭 줄 오른쪽에 둔다. */
-  .pjv-has-side .pjv-board-header:has(> .pjv-vtabs) { flex-flow: row wrap; align-items: center; margin-bottom: 10px; border-bottom: 1px solid var(--line);
+  .pjv-has-side .pjv-board-header:has(> .pjv-vtabs) { flex-flow: row wrap; align-items: center; row-gap: 6px; margin-bottom: 10px; overflow-x: clip;
     margin-inline: calc(var(--pjv-main-padl, 0px) * -1) calc(var(--pjv-main-padr, 0px) * -1); padding-inline: var(--pjv-main-padl, 0px) var(--pjv-main-padr, 0px); }
-  .pjv-has-side .pjv-board-header > .pjv-crumbbar { flex: 1 0 100%; }
-  .pjv-has-side .pjv-board-header > .pjv-vtabs { flex: 0 1 auto; margin-inline: 0; padding-inline: 0; border-bottom: 0; }
+  .pjv-has-side .pjv-board-header > .pjv-crumbbar { flex: 1 0 100%; margin-bottom: -6px; }
+  .pjv-has-side .pjv-board-header > .pjv-vtabs { position: relative; align-self: flex-end; flex: 0 1 auto; margin-inline: 0; padding-inline: 0; border-bottom: 0; }
+  /* 구분선은 늘 탭 바로 아래 — 자리가 모자라 도구가 아랫줄로 가도 도구가 두 선 사이에 끼지 않는다 */
+  .pjv-has-side .pjv-board-header > .pjv-vtabs::after { content: ""; position: absolute; inset: auto -100vw -1px; height: 1px; background: var(--line); pointer-events: none; }
   .pjv-has-side .pjv-board-header > .pjv-vtabs > .pjv-vtab { margin-bottom: -2px; }
-  .pjv-has-side .pjv-board-header > .pjv-board-toolbar { flex: 1 1 auto; min-height: 0; margin: 0; padding: 4px 0; border: 0; }
+  .pjv-has-side .pjv-board-header > .pjv-board-toolbar { flex: 1 1 auto; min-height: 0; margin: 0; padding: 2px 0 6px; border: 0; }
   .pjv-crumb.is-leaf { font-size: 18px; }
+  .pjv-gt-todaybadge.back { transform: translateX(-100%) translateX(1px); }
   /* 세션의 자료 칸 — 넓히기 단추가 한 줄을 혼자 썼다 */
   .pn-fhead:has(> .pn-frow1 > .pn-fapp) { flex-flow: row wrap; align-items: center; gap: 6px 4px; }
   .pn-fhead:has(> .pn-frow1 > .pn-fapp) > .pn-frow1 { display: contents; }
@@ -1164,3 +1173,29 @@ input[type="search"]::-webkit-search-cancel-button {
   .v2-wspop-form > .v2-wspop-actions > .btn { flex: 1 1 100%; justify-content: center; height: 44px; border-radius: 999px; font-size: 16px; }
 }
 
+/* 21) 좁은 컴퓨터 창(1100 안팎)에서 겹치거나 잘리던 자리 — 1440 에서만 봐서 놓쳤다(#6920) */
+input.pn-ffind:placeholder-shown::-webkit-search-cancel-button { display: none; }   /* 안 보이는 지우기 단추 자리가 「자료 찾기」를 잘랐다 */
+.v2-wk-row .c-name { padding-right: 16px; }   /* 잘린 제목의 … 이 분류 점에 닿았다 */
+@media (min-width: 861px) {
+  /* 전체 설정 — 오른쪽 위 닫기(×)가 제목 줄의 단추 위에 겹쳤다. 본문 폭은 그대로 두고 옆 여백만 × 자리만큼 넓힌다. */
+  .v2fs-in, .v2fs-in.admin-body { max-width: 968px; padding-inline: 64px; }
+  .v2fs-in.v2fs-wide { max-width: 1208px; }
+}
+@media (min-width: 641px) and (max-width: 860px) { .v2fs-in > .st-phr, .v2fs-in > :first-child .st-phr { padding-right: 44px; } }
+@media (min-width: 641px) and (max-width: 900px) {
+  /* 프로젝트 — 한 줄로 세울 때도 줄 높이가 292 로 굳어 짧은 카드 아래가 비었다 */
+  .h3-page .pjh-grid { grid-auto-rows: auto; }
+  .h3-page .pjh-grid > .pjh-w { max-height: 420px; min-height: 0; }
+  /* 크게 보기의 요약 — 자리가 있는데도 한 줄로 밀게 해 「마감」이 잘렸다 */
+  .pjh-modal .pjh-sum { flex-wrap: wrap; overflow: visible; }
+  .pjh-modal .pjh-sum-g:not(.prog) { flex: 1 1 auto; }
+}
+@container wkmain (max-width: 820px) { .v2-wk .v2-sa-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }   /* 넉 장이 3+1 로 떨어졌다 */
+@media (min-width: 641px) and (max-width: 900px) { .pjv-gt-toolbar > .pjv-gt-legend { display: none; } }   /* 색 설명이 「오늘」을 아랫줄로 밀어냈다. 막대에 올리면 뜻이 나온다 */
+/* 대시보드의 좁은 카드 — 기간 세 칸이 「간 7일 3」으로 잘렸다. 제목 아랫줄에 온전히 세운다. */
+.dash-col { container-type: inline-size; container-name: dashcol; }
+@container dashcol (max-width: 330px) {
+  .dash-wh:has(> .dash-wh-chips > :nth-child(3)) { flex-wrap: wrap; }
+  .dash-wh > .dash-wh-chips:has(> :nth-child(3)) { order: 9; flex: 1 1 100%; margin-left: 0; }
+  .dash-wh > .dash-wh-chips:has(> :nth-child(3)) > * { flex: 1 1 0; }
+}
