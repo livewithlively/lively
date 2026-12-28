@@ -1024,6 +1024,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     teamNoticeSeen = true;
     try { localStorage.setItem(TEAM_NOTICE_STORE, hubWho()); } catch (_) { /* 비치명 */ }
     teamNotice.hidden = true;
+    paintCover();   // 가려 둔 페이지를 보인다
   });
   teamNotice.hidden = true;
   webFrame.append(teamNotice);
@@ -3028,7 +3029,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     webTag.textContent = me ? HUB_COPY.tagMe : HUB_COPY.tagAi;
     webTag.dataset.who = me ? 'me' : 'ai';
     //  로그인을 넘겨받은 동안은 브라우저의 파란 띠(내 차례 · [완료])가 같은 말을 한다 — 꼬리표는 걷는다.
-    webTag.hidden = handoff;
+    //  (#6584) 미리 연 로그인 화면에서는 사람이 먼저 로그인해도 된다 — «AI가 조작 중» 이라고 말리지 않는다.
+    webTag.hidden = handoff || (!!it && primedFor === it.key && isAuthPage(webUrl));
     askDock.hidden = !asking;
     //  지금 할 일 — 맨 위 한 칸. 내 차례면 사람이 할 것을(채운 파랑), 아니면 AI 가 하는 것을(옅은 파랑).
     //  차례 없는 연결의 진행 화면(chatOff) — 맡긴 일의 이름 · 지금 누구 차례인가. 이어받은 도우미는 맡긴 일을 모른다(«AI에게 부탁한 일»).
@@ -3159,7 +3161,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       else if (rr) say = rr.app === it.icon || rr.app === it.key || rr.label === it.label ? HUB_COPY.coverCheck(it.label) : HUB_COPY.coverOpen(it.label);
     } else if (booting && !stood) say = HUB_COPY.coverWait;   // 자료 정리 승인 · 로그인 뒤 이어서 맡기는 중(차례 칸 없음) — 세션이 서기 전 빈 브라우저 대신
     webCover.hidden = !say;
-    webFrame.dataset.cover = say ? 'true' : 'false';
+    //  (#6584) 처음 안내 카드가 서 있는 동안에도 페이지를 뒤로 숨긴다 — 웹 페이지는 늘 맨 위에 그려져, 먼저 열린 로그인 화면이 카드를 가렸다.
+    webFrame.dataset.cover = say || !teamNotice.hidden ? 'true' : 'false';
     if (say) coverT.textContent = say;
     //  세션이 서기 전 — 브라우저가 아직 없다. «AI가 준비하고 있어요».
     coverS.textContent = booting && !stood ? HUB_COPY.coverBoot : it && RUN.codeWait.has(it.key) ? HUB_COPY.coverCodeS : it && it.askVia ? HUB_COPY.coverAskViaS : HUB_COPY.coverS;
