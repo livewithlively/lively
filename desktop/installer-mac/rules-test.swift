@@ -24,6 +24,19 @@ import Foundation
     eq(Rules.dmg(inManifest: yml(H, "Lively.pkg")), nil, "dmg 가 없음")
     eq(Rules.dmg(inManifest: "Not Found"), nil, "매니페스트가 아님")
 
+    let rel = { (tag: String, at: String, names: [String], pre: Bool, draft: Bool, state: String) -> [String: Any] in
+      ["tag_name": tag, "published_at": at, "prerelease": pre, "draft": draft, "assets": names.map { ["name": $0, "state": state] }] }
+    let full = ["latest-mac.yml", "Lively-1.2.3-universal.dmg"]
+    let ready = { (a: [[String: Any]]) in Rules.readyTag(inReleases: try! JSONSerialization.data(withJSONObject: a)) }
+    let old = rel("v1.2.3", "2026-12-26T00:00:00Z", full, false, false, "uploaded"), older = rel("v1.2.2", "2026-12-24T00:00:00Z", full, false, false, "uploaded")
+    eq(ready([rel("v1.2.4", "2026-12-28T00:00:00Z", ["lively.tgz"], false, false, "uploaded"), older, old]), "v1.2.3", "새 버전에 맥 파일이 아직 없다 — 바로 앞 버전")
+    eq(ready([rel("v1.2.4", "2026-12-28T00:00:00Z", ["Lively-1.2.4-universal.dmg"], false, false, "uploaded"), old]), "v1.2.3", "해시 파일이 아직 없다")
+    eq(ready([rel("v1.2.4", "2026-12-28T00:00:00Z", full, false, false, "starter"), old]), "v1.2.3", "올리는 중인 파일")
+    eq(ready([rel("v1.2.4", "2026-12-28T00:00:00Z", full, false, false, "uploaded"), old]), "v1.2.4", "그 사이 다 올라왔다")
+    eq(ready([rel("desktop-qa", "2026-12-28T00:00:00Z", full, true, false, "uploaded"), rel("v1.2.5", "2026-12-28T00:00:00Z", full, false, true, "uploaded"), old]), "v1.2.3", "시험용과 공개 전 릴리스는 빼고")
+    eq(ready([rel("v1.2.4/../x", "2026-12-28T00:00:00Z", full, false, false, "uploaded")]), nil, "태그가 아닌 이름")
+    eq(Rules.readyTag(inReleases: Data("{\"message\":\"rate limit\"}".utf8)), nil, "목록이 아닌 답")
+
     eq(Rules.percent(downloaded: 0, of: 100), 0, "받기 0"); eq(Rules.percent(downloaded: 100, of: 100), 80, "받기 끝")
     eq(Rules.percent(downloaded: 300, of: 100), 80, "크기를 넘김"); eq(Rules.percent(downloaded: 5, of: 0), 0, "크기를 모름")
     eq(Rules.percent(copied: 0, of: 100), 80, "복사 0"); eq(Rules.percent(copied: 200, of: 100), 98, "복사 끝")
