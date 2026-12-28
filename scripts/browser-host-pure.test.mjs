@@ -898,4 +898,47 @@ const settle = async (p) => { const t0 = Date.now(); try { return { v: await p, 
   ok(true, "ED-C 배선 W1~W3");
 }
 
+// ── RD. 읽기는 크기가 0 인 껍데기 안도 본다(#6921 · 2026-12-28 클릭업 «Enter your password to create an API token») ──────
+//  클릭업은 창을 <cu-modal>(display:inline · 0x0) 안에 position:fixed 로 그린다. 껍데기에서 멈추면 창 안의 비밀번호 칸 · 단추가
+//  목록에 없어, AI 가 ref 를 못 받고 볼트 값도 넣을 수 없었다.
+//  RD1 ★ 0x0 inline 껍데기(두 겹) 안의 칸 · 단추가 나온다 · 껍데기 자신은 안 나온다
+//  RD2 display:none · visibility:hidden 안은 그대로 안 본다 · RD3 넘침을 자르는(overflow:hidden) 0x0 상자 안도 안 본다
+//  RD4 display:contents 안은 전과 같이 본다 · RD5 checkVisibility 가 없는 구형에서도 같다 · RD6 query 로도 찾는다
+{
+  const { pageRead } = await import(join(root, "public/app/lib/browser-page.js"));
+  const run = (tree, opts = {}, legacy = false) => {
+    const mk = (n, parent) => {
+      const el = { tagName: n.tag.toUpperCase(), id: n.id || "", type: n.type, value: n.value || "", parentElement: parent, shadowRoot: null, isContentEditable: false, isConnected: true,
+        textContent: n.text || "", innerText: n.text || "", _s: { display: "block", visibility: "visible", overflowX: "visible", overflowY: "visible", cursor: "auto", ...n.style },
+        getAttribute: (k) => (n.attrs && k in n.attrs ? n.attrs[k] : null), closest: () => null, querySelector: () => null,
+        getBoundingClientRect: () => { const [w, h] = n.size || [100, 20]; return { left: 0, top: 0, width: w, height: h, right: w, bottom: h }; } };
+      const up = (e, f) => { for (let x = e; x; x = x.parentElement) if (f(x)) return true; return false; };
+      if (!legacy) el.checkVisibility = () => el._s.display !== "contents" && !up(el, (x) => x._s.display === "none") && el._s.visibility !== "hidden";
+      el.children = (n.kids || []).map((k) => mk(k, el));
+      return el;
+    };
+    const body = mk({ tag: "body", size: [800, 600], kids: tree }, null);
+    const keep = {}; const set = { window: { innerWidth: 800, innerHeight: 600 }, document: { body, title: "t", documentElement: { scrollHeight: 600 }, querySelector: () => null }, location: { href: "https://x.test/" }, getComputedStyle: (e) => e._s, scrollX: 0, scrollY: 0 };
+    for (const k of Object.keys(set)) { keep[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: set[k], configurable: true, writable: true }); }
+    try { return pageRead({ filter: "interactive", max: 100, ...opts }).tree; }
+    finally { for (const k of Object.keys(set)) { if (keep[k]) Object.defineProperty(globalThis, k, keep[k]); else delete globalThis[k]; } }
+  };
+  const pw = { tag: "input", type: "password", attrs: { "aria-label": "Password" } };
+  const go = { tag: "button", type: "submit", text: "Confirm Password" };
+  const shell = (style, kids, size = [0, 0]) => ({ tag: "cu-modal", size, style, kids });
+  const both = /textbox "Password" \[e\d+\][^\n]*\(password\)\n- button "Confirm Password"/;
+  for (const legacy of [false, true]) {
+    const at = legacy ? " · RD5 구형" : "";
+    const open = run([shell({ display: "inline" }, [shell({ display: "inline" }, [{ tag: "div", size: [448, 215], kids: [pw, go] }])])], {}, legacy);
+    assert.match(open, both, `RD1${at} ★ 0x0 껍데기 안의 비밀번호 칸과 단추가 나온다`);
+    assert.equal(open.split("\n").length, 2, `RD1${at} 껍데기 자신은 싣지 않는다`);
+    assert.equal(run([shell({ display: "none" }, [pw, go])], {}, legacy), "", `RD2${at} display:none 안은 안 본다`);
+    assert.equal(run([shell({ display: "block", visibility: "hidden" }, [pw, go])], {}, legacy), "", `RD2${at} visibility:hidden 안은 안 본다`);
+    assert.equal(run([shell({ display: "block", overflowX: "hidden", overflowY: "hidden" }, [pw, go])], {}, legacy), "", `RD3${at} 넘침을 자르는 0x0 상자 안은 안 본다`);
+    assert.match(run([shell({ display: "contents" }, [pw, go])], {}, legacy), both, `RD4${at} display:contents 안은 본다`);
+  }
+  assert.match(run([shell({ display: "inline" }, [pw, go])], { query: "confirm" }), /^- button "Confirm Password" \[e\d+\]$/, "RD6 query 로도 찾는다");
+  ok(true, "RD 읽기 — 크기 0 껍데기 안의 칸 · 단추(RD1~RD6)");
+}
+
 console.log(`\n${pass} 통과`);
