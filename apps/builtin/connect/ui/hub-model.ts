@@ -34,12 +34,16 @@ export interface HubTile {
   /** (앱 줄만) 손볼 것일 때 누를 단추 말(다시 연결 · 수집 설정 · 원인 보기). */
   act?: string;
   collectionOff?: true;
+  /** (앱 줄만 · #6921) 저장한 토큰을 앱이 거절했거나 아직 확인하지 못했다. */
+  tokenCheck?: 'rejected' | 'unchecked';
   /** (앱 줄만 · #5999) AI 없이 허용 화면을 바로 열 수 있다(connect-routes-view directConnect) — 차례에서 «바로 연결» 칸이 된다. */
   direct?: boolean;
   /** 추천 경로와 별개로 상세에서 선택한 AI 연결의 상태. */
   aiRoutes?: AppAiRoutes;
   /** (AI 계정 길이 있는 앱 줄만 · #6749) 라이블리 자신의 길(라이블리 앱 · 토큰)만 본 연결 — 줄의 linked · direct 는 AI 계정 길로 이어진 것도 센다. */
   own?: OwnRoute;
+  /** (앱 줄만 · #6921) AI 가 내 계정으로 직접 쓰려면 허용이 한 번 더 필요한 앱 — 그 허용을 마쳤나. 없으면 따로 할 것이 없다. */
+  use?: DirectUseTile;
   /** (앱 줄만 · #5999) AI 계정 길로 잇게 될 앱인데 그 AI 의 로그인이 라이블리(중앙)에 없다 — 차례에서 이 앱 앞에 로그인 칸이 선다. */
   login?: LoginNeed;
   /**
@@ -71,7 +75,9 @@ export function loginNeed(ai: string | null | undefined, aiTiles: ReadonlyArray<
 /** loggedIn — 중앙 또는 내 컴퓨터 가운데 하나라도. central — 라이블리(중앙)만 · pc — 내 컴퓨터(#5999 — 없으면 모른다). */
 export interface HubAiIn { key: string; label: string; loggedIn: boolean | null; central?: boolean | null; pc?: boolean }
 /** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. ai — AI 계정 길로 잇게 될 앱이면 그 AI(connect-routes-view aiRouteHarness). */
-export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; collectionOff?: true; direct?: boolean; ai?: string | null; aiRoutes?: AppAiRoutes; own?: OwnRoute;
+export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; collectionOff?: true; direct?: boolean; ai?: string | null; aiRoutes?: AppAiRoutes; own?: OwnRoute; use?: DirectUseTile;
+  /** (#6921) 저장한 토큰을 앱이 거절했거나 아직 확인하지 못했다 — 연결로 세지 않는다. */
+  tokenCheck?: 'rejected' | 'unchecked';
   /** (#6539) 줄의 로고 · 상세가 앱 키와 다를 때만 — 구글을 나눈 세 줄은 저마다 로고가 있고 상세는 구글 상세 하나다(splitAppRows). */
   icon?: string; pane?: string; page?: string }
 /** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
@@ -154,7 +160,8 @@ export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
     ? { linked: appLinked({ ...a, routes: mine }), direct: mine.some((r) => r.kind === 'app' && (r.state === 'connect' || r.state === 'reconnect')) } : null;
   return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a), ...pageOf(routeOrder(a).first),
     ...(v.collectionOff ? { collectionOff: v.collectionOff, act: v.button ?? undefined } : {}),
-    direct: (a.app !== 'github' || browser) && directConnect(a), ai: aiRouteHarness(a), aiRoutes, ...(own ? { own } : {}),
+    ...(v.tokenCheck ? { tokenCheck: v.tokenCheck, act: v.button ?? undefined } : {}),
+    direct: (a.app !== 'github' || browser) && directConnect(a), ai: aiRouteHarness(a), aiRoutes, ...(own ? { own } : {}), ...directUseIn(a),
     ...(face ? { icon: face.icon, pane: GOOGLE_PANE } : {}) };
 }
 
@@ -324,14 +331,14 @@ export function hubTiles(i: HubIn): HubGroups {
   const apps: HubTile[] = i.apps == null
     ? [{ key: 'app:_', kind: 'app', icon: '', label: '외부 앱', word: '상태를 불러오지 못했어요', tone: 'err', pane: '' }]
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
-      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.icon ?? a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.pane ?? a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...(a.own ? { own: a.own } : {}), ...loginOf(a) }));
+      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.icon ?? a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.pane ?? a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.tokenCheck ? { tokenCheck: a.tokenCheck } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...(a.own ? { own: a.own } : {}), ...(a.use ? { use: a.use } : {}), ...loginOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
   //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 워크스페이스 저장소 수는 개인 연결 여부에 영향을 주지 않는다.
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
     const a = codeApp.get(h.id);
     if (!a) return n == null ? null : { key: 'code:' + h.id, kind: 'data', icon: h.icon, label: h.label, pane: PANE_GIT, ...count(n, '개') };
     const has = (n ?? 0) > 0;
-    const showCount = has && !a.collectionOff;
+    const showCount = has && !a.collectionOff && !a.tokenCheck;
     const linked = linkedOf(a);
     // 수집을 꺼도 이미 연결한 사람의 등록된 저장소는 집계에 남기고, 타일에는 수집 설정을 안내한다.
     const tone = has && linked && a.collectionOff ? 'on' : a.bucket as HubTone;
@@ -339,7 +346,7 @@ export function hubTiles(i: HubIn): HubGroups {
     return { key: 'code:' + h.id, kind: 'app', icon: h.icon, label: h.label, pane: a.app,
       word: showCount ? `${a.word} · 등록 ${n}개` : a.word, tone, linked,
       ...(a.direct ? { direct: true } : {}), ...(page ? { page } : {}),
-      ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}) };
+      ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.tokenCheck ? { tokenCheck: a.tokenCheck } : {}) };
   };
   const code: HubTile[] = i.repos == null
     ? [...CODE_HOSTS.map((h) => codeTile(h, null)).filter((t): t is HubTile => !!t),
@@ -647,6 +654,33 @@ export function appViaItem(t: Pick<HubTile, 'key' | 'icon' | 'label' | 'aiRoutes
     ...(t.aiRoutes?.[provider]?.connectionOnly ? { connectionOnly: true } : {}),
     ai: provider === 'chatgpt' ? 'codex' : 'claude', via: { provider, tileKey: t.key } };
 }
+/** (#6921) AI 직접 사용의 허용 하나 — linked: 이 사람이 허용을 마쳤고 AI 에게 도구가 보인다. */
+export interface DirectUseTile { linked: boolean }
+const USE_KEY = 'use:';
+/** AI 직접 사용의 허용 화면 — 앱마다 그 서비스의 공식 도구 서버가 여는 승인 시작 주소. 여기 있는 앱만 그 칸이 선다. */
+const USE_PAGES: ReadonlyMap<string, string> = new Map([
+  ['notion', 'https://mcp.notion.com/authorize'],
+  ['linear', 'https://mcp.linear.app/authorize'],
+]);
+/** 연결 상태의 direct_use → 줄에 싣는 값. 사람이 직접 사용을 꺼 두었거나(tools_on) 서버가 지금 켤 수 없다고 하면(null) 싣지 않는다. */
+export function directUseIn(a: Pick<ConnectAppIn, 'app' | 'direct_use' | 'tools_on'>): { use?: DirectUseTile } {
+  const u = a.direct_use;
+  if (!u || a.tools_on === false || !USE_PAGES.has(a.app)) return {};
+  return { use: { linked: u.connected === true && u.tools > 0 } };
+}
+/** 차례에 세울 «AI 직접 사용» 칸 — 허용이 아직이면 그 칸, 할 것이 없으면 null. */
+export function directUseItem(t: Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'use'>>): PlanItem | null {
+  if (!t.use || t.use.linked || !t.key.startsWith('app:')) return null;
+  return { key: USE_KEY + t.key.slice(4), kind: 'app', label: `${t.label} 직접 사용`, icon: t.icon, way: 'direct' };
+}
+/** «AI 직접 사용» 칸인가 — 맞으면 그 앱의 줄 열쇠(app:notion), 아니면 null. */
+export function directUseTileKey(key: string): string | null {
+  return key.startsWith(USE_KEY) ? 'app:' + key.slice(USE_KEY.length) : null;
+}
+/** 앱 연결을 건너뛰면 함께 건너뛸 «AI 직접 사용» 칸 — 로그인하지 않은 서비스의 허용을 이어서 묻지 않는다. */
+export function directUseSkips(plan: ReadonlyArray<PlanItem>, c: Pick<PlanItem, 'key'>): string[] {
+  return plan.filter((x) => directUseTileKey(x.key) === c.key).map((x) => x.key);
+}
 /** (#5999) 로그인 칸을 건너뛸 때 함께 건너뛸 칸 — 그 AI 로 이어야 하는 앱들(로그인 없이는 이을 수 없다). 다른 앱은 그대로 간다. */
 export function loginSkips(plan: ReadonlyArray<PlanItem>, login: Pick<PlanItem, 'icon'>): string[] {
   return plan.filter((x) => x.kind === 'app' && x.ai === login.icon).map((x) => x.key);
@@ -773,7 +807,7 @@ export function seatAtFinish<T extends { harness: string; label: string }>(seat:
  *   그 앱들만 쓰는 로그인 칸은 «연결 확인용» 이라 표시한다(connectionOnly — 까닭 한 줄과 자료 정리 승인 확인이 다르다).
  */
 export function runPlan(seat: { harness: string; label: string } | null,
-  picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'kind' | 'pane' | 'word' | 'direct' | 'login' | 'aiRoutes' | 'connectVia' | 'askVia'>>>): PlanItem[] {
+  picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'kind' | 'pane' | 'word' | 'direct' | 'use' | 'login' | 'aiRoutes' | 'connectVia' | 'askVia'>>>): PlanItem[] {
   //  (#5999) «바로 연결» 칸이 맨 앞이다 — AI 를 기다리지 않고 사람이 로그인 · 허용만 하면 끝나는 칸부터. 그 뒤에 승인 칸 · AI 가 맡는 칸.
   //   고른 순서는 묶음 안에서 지킨다.
   const direct: PlanItem[] = [];
@@ -785,7 +819,12 @@ export function runPlan(seat: { harness: string; label: string } | null,
     seen.add(t.key);
     const dk = t.kind ? dataKindOf({ kind: t.kind, pane: t.pane ?? '' }) : null;
     if (dk) rest.push({ key: t.key, kind: dk, label: t.label, icon: t.icon, from: t.word ?? '' });
-    else if (t.direct) direct.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, way: 'direct' });
+    else if (t.direct) {
+      direct.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, way: 'direct' });
+      //  (#6921) 수집의 허용 바로 뒤에 AI 직접 사용의 허용 — 방금 로그인한 그 브라우저라 다시 로그인하지 않는다.
+      const use = directUseItem(t);
+      if (use) direct.push(use);
+    }
     else if (t.askVia) rest.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, connectionOnly: true, askVia: true });
     else {
       const n = t.login;
@@ -873,7 +912,8 @@ function slackRelayStart(u: URL): boolean {
 export function browserAuthorization(app: string, address: string): boolean {
   try {
     const u = new URL(address);
-    return !u.username && !u.password && !u.hash && (u.origin + u.pathname === AUTHORIZATION_PAGES.get(app) || (app === 'slack' && slackRelayStart(u)))
+    const at = u.origin + u.pathname;
+    return !u.username && !u.password && !u.hash && (at === AUTHORIZATION_PAGES.get(app) || at === USE_PAGES.get(app) || (app === 'slack' && slackRelayStart(u)))
       && !!u.searchParams.get('state') && !u.searchParams.has('code') && !u.searchParams.has('access_token');
   } catch { return false; }
 }
@@ -883,6 +923,8 @@ export function directStartOf(it: Pick<PlanItem, 'key' | 'way' | 'unifiedSlack'>
   if (it.way !== 'direct') return null;
   if (it.key === 'app:slack' && it.unifiedSlack) return { app: 'slack', path: '/api/ui/org/messenger/install', body: { with_data: true } };
   if (it.key === 'code:github') return { app: 'github', path: '/api/ui/org/github/connect', body: { choose_repos: true } };
+  const useOf = directUseTileKey(it.key);
+  if (useOf) { const app = useOf.slice(4); return USE_PAGES.has(app) ? { app, path: '/api/ui/me/oauth/connect', body: { server: app } } : null; }
   if (!it.key.startsWith('app:')) return null;
   const app = it.key.slice(4);
   const d = Object.prototype.hasOwnProperty.call(DIRECT_START, app) ? DIRECT_START[app] : undefined;
@@ -1098,11 +1140,13 @@ export function primedWords(page: string): string {
  *    하나를 더 맡기면, 수가 그대로인 동안은 끝이 아니다. 줄어든 것(누가 하나를 지웠다)은 끝이 아니다.
  *    코드 저장소 줄은 저장소가 등록돼야 수가 는다 — 열쇠만 등록되고 사람이 주소를 넣지 않으면 끝나지 않는다(그 칸은 [건너뛰기] 로 넘긴다).
  */
-export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes' | 'own'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
+export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes' | 'own' | 'use'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   if (it.kind === 'login') return tiles.find((x) => x.key === 'ai:' + it.icon)?.central === true;
   //  (#6584) AI 팀원 칸은 줄(칸 목록)로 끝을 재지 않는다 — 도우미가 끝을 알리면 창이 서버의 온보딩 상태(done)를 읽어 끝낸다(app.ts readStep).
   if (it.kind === 'agent') return false;
+  const useOf = directUseTileKey(it.key);
+  if (useOf) return tiles.find((x) => x.key === useOf)?.use?.linked === true;
   const t = tiles.find((x) => x.key === (it.via?.tileKey ?? it.key));
   if (it.ownRoute && t?.own) return t.own.linked;
   if (it.via) {
@@ -1127,7 +1171,7 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
  *  · 앱 · 데이터 칸만 — 로그인 · 승인 칸은 사람이 미룬 것이다(로그인을 미뤄 함께 남긴 앱은 앱 칸이라 연결되면 끝이다).
  *  · «반쯤 됨» 유예(halfOk)는 주지 않는다 — 건너뛴 채 범위를 못 정한 칸이 시간만 지나 «완료» 가 되지 않게.
  */
-export function skippedDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes' | 'own'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
+export function skippedDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes' | 'own' | 'use'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
   return (it.kind === 'app' || it.kind === 'db' || it.kind === 'git') && planItemDone(it, tiles, hl, false);
 }
 

@@ -8,6 +8,7 @@
 //  두 축(read/write)이 아니라 '호출자가 그 작업의 성격으로 allowFallback 을 정한다'가 규약.
 import { itemsPool, type Db, withTx } from "../../db/client.js";
 import { encryptSecret, decryptSecret, tryDecryptSecret } from "./secret-box.js";
+import { TOKEN_CHECK_KEY } from "./token-check.js";
 import { KIND_RE, SCOPE_RE, RESERVED_KINDS, isReservedKind, RESERVED_KIND_MESSAGE } from "./member-secret-rules.js";
 
 export const GATEWAY_OWNER = "gateway";
@@ -167,6 +168,21 @@ export async function updateGithubGrant(previous: MemberSecretResolved, secret: 
     }
     await db.query(`UPDATE member_secret SET secret_enc=$4,meta=$5::jsonb,updated_at=now(),updated_by='oauth-refresh'
       WHERE owner=$1 AND kind=$2 AND scope_key=$3`, [...values, encryptSecret(secret), JSON.stringify(meta)]);
+  });
+}
+
+/**
+ * (#6921) 확인 결과만 고쳐 쓴다 — 토큰 · 이름표 · 저장한 때(updated_at)는 그대로.
+ *  확인하는 사이 사람이 새 토큰을 넣었으면 적지 않는다: 옛 토큰의 «거절» 이 새 토큰에 붙으면 안 된다(updateGithubGrant 와 같은 견줌).
+ */
+export async function recordTokenCheck(checked: MemberSecretResolved, check: unknown): Promise<boolean> {
+  return withTx(async (db) => {
+    const at = [checked.owner, checked.kind, checked.scope_key];
+    const { rows } = await db.query("SELECT secret_enc FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3 FOR UPDATE", at);
+    if (!checked.secret || !rows[0]?.secret_enc || tryDecryptSecret(rows[0].secret_enc) !== checked.secret) return false;
+    await db.query("UPDATE member_secret SET meta=COALESCE(meta,'{}'::jsonb) || jsonb_build_object($4::text,$5::jsonb) WHERE owner=$1 AND kind=$2 AND scope_key=$3",
+      [...at, TOKEN_CHECK_KEY, JSON.stringify(check)]);
+    return true;
   });
 }
 

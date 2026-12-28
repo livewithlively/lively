@@ -23,6 +23,19 @@ export type RouteState =
 export interface RouteIn {
   kind: RouteKind; state: RouteState; ai_app?: string; connection_only?: boolean; provider?: 'chatgpt'; ai_collect?: true; needs?: 'claude_login' | 'chatgpt_login';
   off_reason?: 'blocked' | 'unknown' | 'member'; stalled?: true; ai_connect_url?: string;
+  /** (#6921) 토큰 길이 reconnect 인 까닭 — 앱이 거절함 · 아직 확인하지 못함. token_note 는 서버가 준 한 문장(무엇을 어떻게). */
+  token_check?: TokenCheckIn; token_note?: string;
+}
+export type TokenCheckIn = 'rejected' | 'unchecked';
+/** 저장했지만 연결로 세지 않는 토큰의 말과 단추 — 목록 · 상세 · 온보딩 · [나] 창이 같은 말을 쓴다. */
+export const TOKEN_CHECK_WORD: Readonly<Record<TokenCheckIn, { word: string; button: string }>> = {
+  rejected: { word: '토큰을 다시 입력해 주세요', button: '토큰 다시 넣기' },
+  unchecked: { word: '아직 확인하지 못했어요', button: '다시 확인' },
+};
+/** 토큰 칸의 meta(서버 credentials/token-check.ts 가 적는다)에서 — 연결로 세는 토큰이면 null. */
+export function tokenCheckOf(meta: unknown): TokenCheckIn | null {
+  const st = (meta as { token_check?: { state?: unknown } } | null | undefined)?.token_check?.state;
+  return st === 'rejected' || st === 'unchecked' ? st : null;
 }
 
 export interface RegistrationIn {
@@ -45,6 +58,10 @@ export interface ConnectAppIn {
   recommended: number | null;
   blocked_before: number[] | null;
   registration?: RegistrationIn | null;
+  /** (#5999 결정 4) 이 사람이 «AI 가 내 계정으로 직접 사용» 을 켜 두었나 — 없으면 켜짐. */
+  tools_on?: boolean;
+  /** (#6921) AI 가 직접 쓰려면 허용이 한 번 더 필요한 앱(노션 · 리니어)의 그 허용 — 없거나 null 이면 따로 할 것이 없다. */
+  direct_use?: { server: string; connected: boolean; tools: number } | null;
   error?: string;
 }
 
@@ -59,6 +76,8 @@ export interface RowView {
   bucket: RowBucket;
   /** 연결은 끝났고 사용자가 수집을 켤 수 있다. */
   collectionOff?: true;
+  /** (#6921) 토큰은 저장돼 있지만 앱이 거절했거나 아직 확인하지 못했다. */
+  tokenCheck?: TokenCheckIn;
   /** 권하는 길보다 앞의 막힌 길 — 한 줄(없으면 null). «더 좋은 길이 왜 아닌가» 를 말한다. */
   blockedNote: string | null;
 }
@@ -298,6 +317,7 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
     case 'set_scope':
       return { blockedNote, word: '연결됨 · 수집 꺼짐', button: '수집 설정', bucket: 'half', collectionOff: true };
     case 'reconnect':
+      if (r.token_check) return { blockedNote, ...TOKEN_CHECK_WORD[r.token_check], bucket: 'half', tokenCheck: r.token_check };
       return { blockedNote, word: `${name}: 다시 로그인해야 합니다`, button: '다시 연결', bucket: 'half' };
     case 'register': {
       const min = a.registration?.minutes;
@@ -377,7 +397,7 @@ export function routeBlurb(r: RouteIn, label: string, app?: string): string {
 export function connectHeadWord(r: RouteIn): string {
   switch (r.state) {
     case 'collecting': case 'set_scope': case 'connected': return '연결됨';
-    case 'reconnect': return '다시 연결이 필요합니다';
+    case 'reconnect': return r.token_check ? TOKEN_CHECK_WORD[r.token_check].word : '다시 연결이 필요합니다';
     case 'register': return '앱 등록부터 합니다';
     case 'ask_admin': return '관리자가 먼저 해야 합니다';
     case 'preparing': return '준비 중';
@@ -398,7 +418,7 @@ export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_
     case 'collecting': return r.stalled ? '자동 수집이 멈췄습니다. 같은 오류가 반복되어 자동으로 껐습니다.' : '모으고 있습니다.';
     case 'connected': return `Claude에 ${aiName(r, L)} 커넥터가 연결돼 있습니다.`;
     case 'set_scope': return '수집이 꺼져 있습니다.';
-    case 'reconnect': return r.kind === 'ai' ? `Claude에서 ${aiName(r, L)} 커넥터에 다시 로그인해야 합니다.` : '다시 로그인해야 합니다.';
+    case 'reconnect': return r.token_check ? (r.token_note ?? '') : r.kind === 'ai' ? `Claude에서 ${aiName(r, L)} 커넥터에 다시 로그인해야 합니다.` : '다시 로그인해야 합니다.';
     case 'register': {
       const g = a.registration;
       return g ? `회사 앱을 라이블리에 한 번 등록하면 연결할 수 있습니다. 약 ${g.minutes}분 걸립니다.` : '회사 앱을 라이블리에 한 번 등록하면 연결할 수 있습니다.';

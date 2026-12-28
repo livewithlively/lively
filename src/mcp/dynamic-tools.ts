@@ -11,7 +11,7 @@ import { scrubPii } from "../org/ingest/pii-scrub.js";
 import { markExternalTool } from "../org/policies/tool-log.js";
 import { googleToolAuthHint } from "../org/credentials/google-oauth.js";
 import { microsoftToolAuthHint } from "../org/credentials/microsoft-oauth.js";
-import { resolveProxyBearer, resolveOAuthMemberSecret } from "../org/credentials/oauth-proxy-auth.js";
+import { gitlabCom, resolveProxyBearer, resolveToolSecret } from "../org/credentials/oauth-proxy-auth.js";
 import { GATEWAY_OWNER } from "../org/credentials/member-secret-store.js";
 import { channelSystemOf, channelPreCheck, channelPostFilter } from "../org/channels/channel-enforce.js";
 import { appOfToolName, memberToolsAllowed, toolsOffMessage } from "../org/store/connect-pref.js";
@@ -211,7 +211,7 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
     //  L2(집행/외부발신)=per-user 필수(통합 폴백 금지 — 사칭 방지) / 그 외=통합(gateway) 폴백 허용(비-PII read, 온보딩 0).
     const allowFallback = proxyAuthFallback(tool.level);
     // #1881 G2: 구글 구 kind 3종은 통합 슬롯(google_oauth)으로 폴백한다 — 구 슬롯이 있으면 그게 먼저다(무회귀).
-    const resolved = await resolveOAuthMemberSecret(callerId, tool.auth_kind, { scopeKey: tool.auth_scope_key ?? "", allowFallback });
+    const resolved = await resolveToolSecret(callerId, { ...tool, auth_kind: tool.auth_kind }, allowFallback);
     if (!resolved || !resolved.secret) {
       // 구글은 붙여넣기 경로를 없앴으므로(#1881) 그쪽으로 안내하면 사람이 갈 곳이 없다 — 눌러야 할 버튼을 말해 준다.
       throw new Error(
@@ -290,7 +290,7 @@ export async function personalToolFor(name: string, memberId: string): Promise<{
   const tool = (await listEnabledProxyTools()).find((t) => t.name === name && t.level === "L0");
   if (!tool?.url || !tool.auth_kind) return "absent";
   if (!(await memberToolsAllowed(memberId, appOfToolName(tool.name)))) return "not_connected";
-  const secret = await resolveOAuthMemberSecret(memberId, tool.auth_kind, { scopeKey: tool.auth_scope_key ?? "", allowFallback: false });
+  const secret = await resolveToolSecret(memberId, { ...tool, auth_kind: tool.auth_kind }, false);
   return secret?.secret ? { title: tool.title || tool.name } : "not_connected";
 }
 
@@ -305,10 +305,10 @@ export async function sharedAppTools(as: { kind: "member" | "agent"; memberId: s
   const usable = new Map<string, boolean>(), out: SharedTool[] = [];
   for (const t of await listEnabledProxyTools()) {
     if ((o.only && t.name !== o.only) || !t.url || (o.reads && t.level !== "L0") || !t.scope || !isScope(t.scope) || !CALLABLE_SCOPES.has(t.scope)) continue;
-    const allowFallback = proxyAuthFallback(t.level), slot = `${t.auth_kind ?? ""} ${t.auth_scope_key ?? ""} ${allowFallback}`;
+    const allowFallback = proxyAuthFallback(t.level), slot = `${t.auth_kind ?? ""} ${t.auth_scope_key ?? ""} ${allowFallback} ${t.auth_kind === "gitlab_pat" && gitlabCom(t.url)}`;
     if (!usable.has(slot)) {
       //  자격 하나를 읽지 못했다고 실행 전체가 멈추지 않게 — 그 앱의 도구만 빠진다.
-      const s = t.auth_kind ? await resolveOAuthMemberSecret(as.memberId, t.auth_kind, { scopeKey: t.auth_scope_key ?? "", allowFallback }).catch((err: unknown) => { logger.warn({ tool: t.name, err: (err as Error)?.message }, "바깥 앱의 자격을 읽지 못해 이 실행의 도구에서 뺀다"); return null; }) : null;
+      const s = t.auth_kind ? await resolveToolSecret(as.memberId, { ...t, auth_kind: t.auth_kind }, allowFallback).catch((err: unknown) => { logger.warn({ tool: t.name, err: (err as Error)?.message }, "바깥 앱의 자격을 읽지 못해 이 실행의 도구에서 뺀다"); return null; }) : null;
       usable.set(slot, !t.auth_kind || (!!s?.secret && (as.kind === "agent" || s.owner === GATEWAY_OWNER)));
     }
     if (usable.get(slot)) out.push({ name: t.name, title: t.title || t.name, scope: t.scope, need: needForExternalTool(t.scope, t.level), reads: t.level === "L0" });
