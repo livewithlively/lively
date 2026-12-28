@@ -15,6 +15,7 @@ import { decideKey, UndoStack, countTyped, isCaretMove, SEQ, nativeUndoOk } from
 import {                                  // #4406 Claude Code 입력칸 선택 — 범위는 웹, 지우기는 앱(순수 판정)
   findBox, move, rangeCells, cellsToRange, selText as appSelText, dragSeq, clickSeq, pressPlan, highlightMatches, scanHighlight,
   boxFingerprint, cmpPos as asCmp, lineEnd, decideAppSelKey, isTypingKey, versionAtLeast, APP_SELECT_MIN, // asCmp — #1155 의 cmpPos({x,y})와 다른 자리 모양({row,col})
+  inputEdge,
 } from './app-select.js';
 import type { Screen as AsScreen, Box as AsBox, Pos as AsPos, Motion as AsMotion } from './app-select.js';
 import { EnterHold, UploadBook, clipboardImageName, fmtBytes, isClipboardName, joinUploadPath, upPercent, upStatusText } from './upload-queue.js';   // #5361 올리기 진행 표시 — 같은 파일·이름 예약(순수 판정)
@@ -965,26 +966,59 @@ async function api(path, opts: any = {}) {
 function fetchAuth(path, opts: any = {}) { return fetch(apiUrl(path), Object.assign({}, opts, { headers: authHeaders(opts.headers) })); }
 const sUrl = (suffix) => '/api/ui/terminal/sessions/' + encodeURIComponent(SESSION_ID) + suffix + nodeQ(suffix.indexOf('?') >= 0 ? '&' : '?');
 
-//  알림과 올리기 칸이 설 쪽(#6694) — 글을 치는 줄(커서)의 반대쪽이다. 아래에 박아 두면 AI 의 입력칸이 바로 그 자리라 치던 글을 덮는다
-//   (신고 원준 2026-12-22). 폰의 글 상자는 판 아래에 따로 있어 판 안에서는 아래쪽이 비어 있다.
+//  알림과 올리기 칸이 설 자리(#6694 · #6919) — 글을 치는 칸의 **바로 위, 오른쪽 끝**이다(원준 2026-12-28: 오른쪽 위 구석에 뜨면 못 본다).
+//   Claude Code 는 입력칸 위 가로줄, 그 밖은 글을 치는 첫 행 위. 치던 글은 덮지 않는다(신고 원준 2026-12-22).
+//   그럴 자리가 없으면(막 연 셸처럼 커서가 위쪽) 비어 있는 판 아래쪽이다. 폰의 글 상자는 판 아래에 따로 있어 판의 아래 끝이 곧 «입력칸 위»다.
+type NoticeSpot = { side: 'input' | 'top' | 'bottom'; y: number; right: number; gap: number; line: boolean };
+const NOTICE_ROOM = 120;   // 두 줄짜리 알림이 들어갈 높이
 function noticeSide(): 'top' | 'bottom' {
   if (mdockEl && !mdockEl.hidden) return 'bottom';
   try { return term.buffer.active.cursorY * 2 >= term.rows ? 'top' : 'bottom'; } catch (_) { return 'top'; }
 }
-(window as any).livelyNoticeSide = noticeSide;   // 셸의 알림(web/lib/overlay.ts tPlace)도 같은 쪽에 선다
-//  판(#panes)의 그쪽 끝에서 띄운다 — 창 끝에서 재면 폰의 글 상자를 덮는다. 올리기 칸이 떠 있으면 그만큼 비킨다.
-function toastAt(): string {
+function noticeSpot(extra = 0): NoticeSpot | null {
   const box = panesEl && panesEl.getBoundingClientRect ? panesEl.getBoundingClientRect() : null;
-  if (!box || !box.height) return 'bottom:18px';
-  const card = upqEl && upqEl.getBoundingClientRect ? upqEl.getBoundingClientRect().height : 0;
-  const gap = 12 + (card ? card + 8 : 0);
-  return noticeSide() === 'top' ? '--from:-100%;top:' + (box.top + gap) + 'px' : 'bottom:' + (window.innerHeight - box.bottom + gap) + 'px';
+  if (!box || !box.height) return null;
+  const flat = (side: 'top' | 'bottom'): NoticeSpot => ({ side, y: side === 'top' ? box.top : box.bottom, right: box.right, gap: 12, line: false });
+  if (mdockEl && !mdockEl.hidden) return flat('bottom');
+  try {
+    const scr = term.element.querySelector('.xterm-screen').getBoundingClientRect(), b = term.buffer.active;
+    const hit = inputEdge(termScreen()!, { row: b.cursorY, col: b.cursorX }), row = hit.row + b.baseY - b.viewportY;
+    if (row >= term.rows) return flat('bottom');   // 지난 대화를 올려 보는 중이라 입력칸이 화면에 없다
+    const y = scr.top + (row + (hit.line ? .5 : 0)) * scr.height / term.rows;
+    if (y - box.top < NOTICE_ROOM + extra || (!hit.line && b.cursorY * 2 < term.rows)) return flat('bottom');
+    return { side: 'input', y, right: Math.min(scr.right, box.right), gap: 8, line: hit.line };
+  } catch (_) { return flat(noticeSide()); }       // 화면을 읽지 못한다 — 커서의 반대쪽
+}
+//  입력칸은 글이 늘면 위로 자란다 — 알림이 떠 있는 동안 화면이 그려질 때마다 다시 잰다.
+const noticeHears = new Set<() => void>();
+let noticeTap: { dispose(): void } | null = null;
+function noticeWatch(fn: () => void): () => void {
+  noticeHears.add(fn);
+  if (!noticeTap && term && term.onWriteParsed) noticeTap = term.onWriteParsed(() => noticeHears.forEach((f) => f()));
+  return () => { noticeHears.delete(fn); if (!noticeHears.size && noticeTap) { noticeTap.dispose(); noticeTap = null; } };
+}
+/** 다시 잰 자리로 옮길까 — 입력칸을 따라 오르내리기만 한다. 앱이 화면을 다시 그리는 사이 가로줄이 잠깐 없는 것은 따르지 않는다. */
+const noticeMoves = (was: NoticeSpot | null, now: NoticeSpot | null): boolean => !!now && now.side !== 'bottom' && !(was && was.line && !now.line);
+//  셸의 알림(web/lib/overlay.ts tPlace)도 같은 자리에 선다
+Object.assign(window as any, { livelyNoticeSpot: noticeSpot, livelyNoticeWatch: noticeWatch });
+/** 올리기 칸이 떠 있으면 그 위에 선다. */
+const cardRoom = (): number => { const h = upqEl && upqEl.getBoundingClientRect ? upqEl.getBoundingClientRect().height : 0; return h ? h + 8 : 0; };
+function toastStyle(at: NoticeSpot | null): string {
+  if (!at) return 'bottom:18px';
+  const gap = at.gap + cardRoom(), up = 'bottom:' + (window.innerHeight - at.y + gap) + 'px';
+  if (at.side === 'top') return '--from:-100%;top:' + (at.y + gap) + 'px';
+  return at.side === 'bottom' ? up : up + ';--cut:-' + at.gap + 'px;left:auto;width:380px;max-width:calc(100% - 24px);right:' + (window.innerWidth - at.right) + 'px';
 }
 //  꼴은 셸의 알림(web/lib/overlay.ts · 03-components.css .toast)과 같다 — 상태 그림 · 제목 · 본문 · 닫기(#6919). 한 번에 하나만 띄운다.
-let toastEl: any = null;
+let toastEl: any = null;      // 자리를 잡는 상자(.tnote-at). 안의 .tnote 가 움직인다 — 상자가 입력칸 쪽을 잘라, 드나드는 동안에도 치던 글을 덮지 않는다
+let toastSpot: NoticeSpot | null = null, toastDeaf: (() => void) | null = null;
+function toastFollow(): void {
+  const now = noticeSpot(cardRoom());
+  if (toastEl && noticeMoves(toastSpot, now)) { toastSpot = now; toastEl.setAttribute('style', toastStyle(now)); }
+}
 /** how — off: 들어온 길로 나간다 · swap: 다음 알림에 자리를 내주며 그 자리에서 옅어진다. 다 옅어진 뒤에 지운다. */
 function toastBye(t: any, how: 'off' | 'swap'): void {
-  if (toastEl === t) toastEl = null;
+  if (toastEl === t) { toastEl = null; if (toastDeaf) toastDeaf(); toastDeaf = null; }
   t.className += ' ' + how; setTimeout(() => t.remove(), 200);
 }
 function toast(msg, isErr?) {
@@ -992,11 +1026,12 @@ function toast(msg, isErr?) {
   const text = toastTidy(msg), { title, body } = toastSplit(text), kind = toastKind(title, !!isErr);
   const mark = { ok: 'M6.2 10.3l2.5 2.5 5.1-5.4', info: 'M10 9.2v4.6M10 6.4h.01', error: 'M10 5.9v5M10 13.9h.01' }[kind as string];
   const plain = (s) => s.replace(/\[([^\]\n]{1,40})\]/g, '$1');   // 단추 이름의 대괄호는 떼고 보인다(셸은 굵은 글자)
-  const t = el('div', { class: 'tnote', role: kind === 'error' ? 'alert' : 'status', 'data-kind': kind, style: toastAt() });
-  t.innerHTML = '<svg class="tnote-i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="' + mark + '"/></svg>';
-  t.append(el('span', { class: 'tnote-t' + (body ? ' tnote-two' : '') }, el('span', { class: 'tnote-h', text: plain(/[^.]\.$/.test(title) ? title.slice(0, -1) : title) }), body ? el('span', { class: 'tnote-d', text: plain(body) }) : null),
+  toastSpot = noticeSpot(cardRoom());
+  const note = el('div', { class: 'tnote', role: kind === 'error' ? 'alert' : 'status', 'data-kind': kind }), t = el('div', { class: 'tnote-at', 'data-side': toastSpot ? toastSpot.side : 'bottom', style: toastStyle(toastSpot) }, note);
+  note.innerHTML = '<svg class="tnote-i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="' + mark + '"/></svg>';
+  note.append(el('span', { class: 'tnote-t' + (body ? ' tnote-two' : '') }, el('span', { class: 'tnote-h', text: plain(/[^.]\.$/.test(title) ? title.slice(0, -1) : title) }), body ? el('span', { class: 'tnote-d', text: plain(body) }) : null),
     el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', glyph: '✕', onclick: () => toastBye(t, 'off') }));
-  document.body.append(t); toastEl = t;
+  document.body.append(t); toastEl = t; toastDeaf = noticeWatch(toastFollow);
   void t.offsetHeight; t.className += ' on';   // 시작 자리를 한 번 계산하게 한 뒤 들어온 상태로
   setTimeout(() => { if (toastEl === t) toastBye(t, 'off'); }, toastLife(text, { error: kind === 'error' }));
   return t;
@@ -2216,7 +2251,7 @@ function showDropHint() {
 //   · 같은 파일(이름·크기·수정 시각)이 올라가는 중이면 다시 올리지 않고 알린다 · 함께 올라가는 같은 이름은 번호를 달리 준다
 //     (판정은 upload-queue.ts — 순수, 시험이 직접 부른다).
 //   · 올리는 동안 창을 닫거나 새로고침하려 하면 브라우저가 묻는다(guardUploadUnload).
-//  칸은 터미널 판(#panes) 오른쪽 끝, 글을 치는 줄의 반대쪽에 둔다(noticeSide · #6694) — 폰에선 입력 바(#mdock)가 #panes 아래의 형제라
+//  칸은 터미널 판(#panes) 오른쪽 끝, 글을 치는 칸 바로 위에 둔다(noticeSpot · #6694 · #6919) — 폰에선 입력 바(#mdock)가 #panes 아래의 형제라
 //   판의 오른쪽 아래가 곧 «입력 바 바로 위»다(화면 고정 자리면 바를 덮는다). 세션 그리드의 칸(iframe)에서도 그 칸 안에 선다.
 //  끊겨도 반쯤 쓴 파일은 남지 않는다 — 서버는 임시 파일에 받다가 다 받은 뒤에야 이름을 바꾼다(src/terminal/upload-file.ts).
 const upBook = new UploadBook();
@@ -2225,17 +2260,25 @@ const enterHold = new EnterHold();
 const placedJobs = new Map<number, UpJob>();
 const upUi = new Map<number, { row: any; nameEl: any; pctEl: any; bar: any; fill: any; sub: any; btn: any; ctl: AbortController | null }>();
 let upqEl: any = null;
-let upqWatch: { dispose(): void } | null = null;   // 칸이 떠 있는 동안 입력 줄이 내려왔는지 본다(화면에 글이 그려질 때마다)
+let upqDeaf: (() => void) | null = null, upqSpot: NoticeSpot | null = null;   // 칸이 떠 있는 동안 입력칸을 따라간다
+function placeUpq(first: boolean): void {
+  const now = noticeSpot(), host = panesEl || document.body;
+  if (!first && !noticeMoves(upqSpot, now)) return;   // 한번 위로 비킨 칸은 아래로 돌아가지 않는다(오르내리지 않게)
+  upqSpot = now;
+  upqEl.setAttribute('data-side', now ? now.side : 'bottom');
+  if (!now || now.side !== 'input') { upqEl.setAttribute('style', ''); return; }
+  const box = host.getBoundingClientRect();
+  upqEl.setAttribute('style', 'bottom:' + (box.bottom - now.y + now.gap) + 'px;right:' + (box.right - now.right) + 'px;max-height:' + (now.y - box.top - 20) + 'px');
+}
 
 function upqPanel() {
   const host = panesEl || document.body;
   if (!upqEl) upqEl = el('div', { class: 'upq', role: 'region', 'aria-label': '파일 올리기' });
   if (!host.contains(upqEl)) {
     host.append(upqEl);
-    upqEl.setAttribute('data-side', noticeSide());
-    //  못 올린 줄은 사람이 닫을 때까지 남는다 — 그 사이 화면이 차서 입력 줄이 내려오면 위로 비킨다. 다시 내려오지는 않는다(칸이 오르내리지 않게).
-    if (upqWatch) upqWatch.dispose();
-    upqWatch = term && term.onWriteParsed ? term.onWriteParsed(() => { if (noticeSide() === 'top') upqEl.setAttribute('data-side', 'top'); }) : null;
+    placeUpq(true);
+    //  못 올린 줄은 사람이 닫을 때까지 남는다 — 그 사이 입력칸이 내려오거나 자라면 그 위로 비킨다.
+    if (!upqDeaf) upqDeaf = noticeWatch(() => placeUpq(false));
   }
   return upqEl;
 }
@@ -2276,7 +2319,7 @@ function dropUpRow(job: UpJob) {
   if (!u) return;
   u.row.remove();
   upUi.delete(job.id);
-  if (!upUi.size && upqEl) { upqEl.remove(); if (upqWatch) { upqWatch.dispose(); upqWatch = null; } }
+  if (!upUi.size && upqEl) { upqEl.remove(); if (upqDeaf) upqDeaf(); upqDeaf = null; }
 }
 function upButton(job: UpJob) {
   if (job.state === 'wait') { job.state = 'cancel'; upBook.release(job); dropUpRow(job); guardUploadUnload(); toast(job.name + ' 파일 올리기를 취소했습니다.' + unplace(job)); return; }

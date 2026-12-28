@@ -29,7 +29,7 @@
 import path from "node:path";
 import type { HarnessSessionAdapter } from "./adapter.js";
 import { reportedPathOk } from "./locate.js";
-import type { TranscriptFs } from "./transcript-fs.js";
+import type { DirFile, TranscriptFs } from "./transcript-fs.js";
 import { readAlignedWindow } from "./window.js";
 import { parseWindow } from "./parse-cache.js";
 import { toThinNdjson } from "./chat-line.js";
@@ -142,10 +142,12 @@ export async function resolveConvChain(
 
   // 폴더에 무엇이 있나 — 이름은 어댑터 규약을 통과하고 **대화 id 를 읽을 수 있는** 것만(claude `<uuid>.jsonl` · codex `rollout-<시각>-<uuid>.jsonl`).
   //  #6302 — 형제를 모르는 하네스(siblings=null)면 폴더 이름으로는 아무것도 잇지 않는다(기록된 경로만 쓴다).
-  const listings = new Map<string, Map<string, number>>();       // 폴더 → (이름 → mtime) — 기록된 경로의 mtime 도 여기서 읽는다
-  const listing = async (d: string): Promise<Map<string, number>> => {
+  //  ⚠ 크기와 mtime 은 **이 목록이 준 값**을 쓴다. 파일마다 stat 을 부르지 마라 — 중계 배포에선 물음 하나가 프로세스 하나다.
+  //   종전엔 담을 것(최대 12개)을 고르기 전에 전부 재서, 대화가 215개인 폴더면 이 함수 하나가 214번을 물었다(#6820).
+  const listings = new Map<string, Map<string, DirFile>>();      // 폴더 → (이름 → 파일) — 기록된 경로의 크기 · mtime 도 여기서 읽는다
+  const listing = async (d: string): Promise<Map<string, DirFile>> => {
     let m = listings.get(d);
-    if (!m) { m = new Map((await tfs.listDir(d).catch(() => [])).map((e) => [e.name, e.mtimeMs] as const)); listings.set(d, m); }
+    if (!m) { m = new Map((await tfs.listDir(d).catch(() => [])).map((e) => [e.name, e] as const)); listings.set(d, m); }
     return m;
   };
   const idOf = io.siblings?.idOf ?? null;
@@ -181,11 +183,9 @@ export async function resolveConvChain(
     const foreign = name || opts.knownFiles?.has(uuid) ? undefined : opts.foreignFiles?.get(uuid);
     const file = name ? path.join(dir, name) : opts.knownFiles?.get(uuid) ?? foreign?.file;
     if (!file || file === opts.curFile) continue;
-    const mtimeMs = (await listing(path.dirname(file))).get(path.basename(file));
-    if (mtimeMs === undefined) continue;                // 그 폴더에 없다
-    const size = await tfs.stat(file).catch(() => null);
-    if (!size) continue;                                // 0바이트·없음
-    olders.push({ uuid, file, size, mtimeMs, ...(foreign ? { io: foreign.io } : {}) });
+    const found = (await listing(path.dirname(file))).get(path.basename(file));
+    if (!found?.size) continue;                         // 그 폴더에 없다 · 0바이트
+    olders.push({ uuid, file, size: found.size, mtimeMs: found.mtimeMs, ...(foreign ? { io: foreign.io } : {}) });
   }
   olders.sort((a, b) => a.mtimeMs - b.mtimeMs);
 
@@ -215,7 +215,7 @@ export async function resolveConvChain(
       if (!uuid || uuid === opts.curUuid) continue;
       if (readable.has(uuid)) break;
       const name = nameOfUuid.get(uuid);
-      const takenOnDisk = !!name && taken.has(uuid) && !!(await tfs.stat(path.join(dir, name)).catch(() => null));
+      const takenOnDisk = !!name && taken.has(uuid) && !!(await listing(dir)).get(name)?.size;
       if (takenOnDisk || await opts.hasArchivedLog?.(uuid).catch(() => false)) {
         opts.report.omittedHead = uuid;
         break;

@@ -715,13 +715,27 @@ t("N6 올리는 중 Enter — 맡아 두고 알린다 · 그 뒤 친 글은 줄 
 });
 //  입력 줄이 놓인 자리(커서 줄)를 바꾼다 — 24줄 화면. 판은 창의 40..740 에 있다.
 let drawn: Array<() => void> = [];   // 화면에 글이 그려질 때를 듣는 것들
-const caretAt = (h: Harness, row: number, mdock: any = null): void => {
+const caretAt = (h: Harness, row: number, mdock: any = null, more: any = {}): void => {
   (h.zone as any).getBoundingClientRect = () => ({ top: 40, bottom: 740, height: 700, left: 0, right: 900, width: 900 });
   (globalThis as any).innerHeight = 800;
-  h.mod.__injectRefsForTest({ mdockEl: mdock, term: { cols: 80, rows: 24, onWriteParsed: (f: () => void) => { drawn.push(f); return { dispose: () => { drawn = drawn.filter((x) => x !== f); } }; }, textarea: new FakeNode("textarea"), modes: {}, buffer: { active: { type: "normal", length: 0, baseY: 0, cursorX: 0, cursorY: row, getLine: () => null } } } });
+  h.mod.__injectRefsForTest({ mdockEl: mdock, term: { cols: 80, rows: 24, onWriteParsed: (f: () => void) => { drawn.push(f); return { dispose: () => { drawn = drawn.filter((x) => x !== f); } }; }, textarea: new FakeNode("textarea"), modes: {}, buffer: { active: { type: "normal", length: 0, baseY: 0, cursorX: 0, cursorY: row, getLine: () => null } }, ...more } });
 };
+//  글이 있는 화면 — 80칸 24줄을 800x680 으로 그린다(한 줄 28.33px · 판 위쪽 50 에서 시작, 오른쪽 끝 890).
+const drawnScreen = (lines: string[], row: number, view = 0): any => {
+  const cell = (ch: string) => ({ getChars: () => ch, getWidth: () => 1, isBgDefault: () => true, isInverse: () => 0, isDim: () => 0 });
+  return {
+    element: { querySelector: () => ({ getBoundingClientRect: () => ({ top: 50, bottom: 730, height: 680, left: 90, right: 890, width: 800 }) }) },
+    buffer: { active: { type: "alternate", length: 24, baseY: view, viewportY: 0, cursorX: 2, cursorY: row, getLine: (y: number) => ({ getCell: (x: number) => cell((lines[y - view] || "")[x] || " ") }) } },
+  };
+};
+const RULE = "─".repeat(80);
+/** Claude Code 화면 — 입력칸(가로줄 두 개 사이)이 top 행의 가로줄에서 시작하고 글이 n 줄이다. */
+const claudeAt = (top: number, n = 1): string[] => { const l: string[] = []; l[top] = RULE; for (let i = 0; i < n; i++) l[top + 1 + i] = (i ? "  " : "❯ ") + "글"; l[top + 1 + n] = RULE; l[top + 2 + n] = "  ? for shortcuts"; return l; };
+const ruleY = (row: number): number => 50 + (row + .5) * 680 / 24;
+const toastBox = (h: Harness): FakeNode => h.body.children.filter((c: any) => c instanceof FakeNode && c.className !== "upq").at(-1) as FakeNode;
+const num = (style: any, key: string): number => Number((String(style).match(new RegExp("(?:^|;)" + key + ":(-?[0-9.]+)px")) || [])[1]);
 const lastToast = (h: Harness): string => { const n = h.body.children.filter((c: any) => c instanceof FakeNode && c.className !== "upq").at(-1); return String(n.attrs.style || n.style.cssText || ""); };
-t("V1 입력 줄이 아래에 있으면 칸과 알림은 위에 선다 — 치던 글을 덮지 않는다", async () => {
+t("V1 화면을 읽지 못하는데 입력 줄이 아래에 있으면 칸과 알림은 위에 선다 — 치던 글을 덮지 않는다", async () => {
   for (const row of [23, 12]) {
     const h = await warm(); caretAt(h, row);
     h.zone.fire("paste", pasteEv(clip()));
@@ -758,7 +772,44 @@ t("V3 못 올린 줄이 남은 동안 입력 줄이 내려오면 위로 비킨�
   assert.equal(panel(h)!.attrs["data-side"], "top", "다시 내려오지 않는다");
   btnOf(rows(h)[0]).fire("click", {});
   assert.equal(panel(h), null);
-  assert.equal(drawn.length, 0, "칸을 걷으면 듣기도 멈춘다");
+  toastBox(h).find((n) => n.className === "tnote-x")!.click();
+  assert.equal(drawn.length, 0, "칸과 알림을 걷으면 듣기도 멈춘다");
+});
+t("V4 입력칸이 있으면 칸과 알림은 그 위 가로줄 바로 위, 오른쪽 끝에 선다", async () => {
+  const h = await warm(); (globalThis as any).innerWidth = 1000; caretAt(h, 20, null, drawnScreen(claudeAt(19), 20));
+  h.zone.fire("paste", pasteEv(clip()));
+  await until(() => h.xhrs.length === 1, "XHR");
+  const p = panel(h)!; assert.equal(p.attrs["data-side"], "input");
+  assert.equal(num(p.attrs.style, "bottom"), 740 - ruleY(19) + 8); assert.equal(num(p.attrs.style, "right"), 10);
+  (p as any).getBoundingClientRect = () => ({ height: 80 });
+  key(h, "\r");
+  assert.equal(num(lastToast(h), "bottom"), 800 - ruleY(19) + 8 + 88, "올리는 칸 위에 선다"); assert.equal(num(lastToast(h), "right"), 110);
+  assert.match(lastToast(h), /--cut:-8px/, "가로줄 아래는 잘라 낸다"); assert.doesNotMatch(lastToast(h), /top:/);
+  okAll(h, 0); await until(() => !panel(h), "끝");
+});
+t("V5 떠 있는 동안 입력칸이 자라면 따라 올라간다 · 다시 그리는 사이 가로줄이 없는 것은 따르지 않는다", async () => {
+  drawn = [];
+  const h = await warm(); (globalThis as any).innerWidth = 1000; caretAt(h, 20, null, drawnScreen(claudeAt(19), 20));
+  h.zone.fire("paste", pasteEv(clip())); await until(() => h.xhrs.length === 1, "XHR"); key(h, "\r");
+  caretAt(h, 20, null, drawnScreen(claudeAt(15, 5), 20)); drawn[0]();
+  assert.equal(num(lastToast(h), "bottom"), 800 - ruleY(15) + 8); assert.equal(num(panel(h)!.attrs.style, "bottom"), 740 - ruleY(15) + 8);
+  caretAt(h, 23, null, drawnScreen([], 23)); drawn[0]();
+  assert.equal(num(lastToast(h), "bottom"), 800 - ruleY(15) + 8, "그대로 있는다");
+  okAll(h, 0); await until(() => !panel(h), "끝");
+});
+t("V6 입력칸 위에 자리가 없거나 지난 대화를 올려 보는 중이면 판 아래쪽이다 · 가로줄이 없는 앱은 글을 치는 첫 행 위다", async () => {
+  const place = async (lines: string[], row: number, view = 0, viewportY = 0): Promise<any> => {
+    const h = await warm(), scr = drawnScreen(lines, row, view); scr.buffer.active.viewportY = viewportY; (globalThis as any).innerWidth = 1000; caretAt(h, row, null, scr);
+    h.zone.fire("paste", pasteEv(clip())); await until(() => h.xhrs.length === 1, "XHR");
+    const at = { side: panel(h)!.attrs["data-side"], bottom: num(panel(h)!.attrs.style, "bottom") }; okAll(h, 0); await until(() => !panel(h), "끝"); return at;
+  };
+  assert.equal((await place(claudeAt(2), 3)).side, "bottom", "위에 두 줄뿐이다");
+  assert.equal((await place(claudeAt(19), 20, 30, 0)).side, "bottom", "30줄 위를 보고 있다");
+  assert.equal((await place(claudeAt(19), 20, 30, 30)).side, "input");
+  const codex: string[] = []; codex[18] = "› 첫 줄"; codex[19] = "  둘째 줄";
+  assert.deepEqual(await place(codex, 19), { side: "input", bottom: 740 - (50 + 18 * 680 / 24) + 8 }, "여러 줄이면 첫 줄 위");
+  assert.deepEqual(await place(["$ ls"], 23), { side: "input", bottom: 740 - (50 + 23 * 680 / 24) + 8 }, "셸은 커서 줄 위");
+  assert.equal((await place(["$ "], 0)).side, "bottom", "막 연 셸");
 });
 t("N7 경계 — 올리기가 끝난 뒤 · 경로를 먼저 넣지 않은 올리기(탐색기) 중의 Enter 는 맡지 않는다", async () => {
   const h = await warm();
