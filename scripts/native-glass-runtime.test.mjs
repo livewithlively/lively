@@ -13,13 +13,16 @@ assert.match(swift, /lively:native-glass/);
 assert.match(web, /messageHandlers\?: \{ livelyGlass/);
 assert.match(read('mobile/ios/App/App.xcodeproj/project.pbxproj'), /LivelyGlass\.swift in Sources \*\/,/, '앱 묶음에 실린다');
 assert.match(read('mobile/ios/App/App/LivelyBridgeViewController.swift'), /LivelyGlass\(webView: webView, acceptsURL: accepts\)/);
-const pad = Number(/const PAD = (\d+)/.exec(web)[1]);
-assert.match(css, new RegExp(`\\.lv-native-glass\\s*\\{[^}]*inset:\\s*-${pad}px`), '상자를 넓힌 만큼이 웹과 CSS 에서 같다');
+const [padX, padY] = /const PAD_X = (\d+), PAD_Y = (\d+)/.exec(web).slice(1).map(Number);
+assert.match(css, new RegExp(`\\.lv-native-glass\\s*\\{[^}]*inset:\\s*-${padY}px -${padX}px`), '상자를 넓힌 만큼이 웹과 CSS 에서 같다');
+
+for (const at of [':root[data-theme="dark"] .v2-home-launch {', '@media (prefers-color-scheme: dark) { :root:not([data-theme]) .v2-home-launch {'])
+  assert.ok(css.includes(at + ' --glass:'), '다크의 유리 색은 직접 고른 다크와 시스템을 따르는 다크 둘 다에 있다');
 
 const chrome = findChrome();
 assert.ok(chrome, '실제 브라우저 검증에는 크롬이 필요합니다.');
 const code = buildSync({ stdin: { resolveDir: process.cwd(), contents: "export {nativeGlass} from './web/lib/native-glass.ts'" }, bundle: true, format: 'iife', globalName: 'M', write: false }).outputFiles[0].text.replaceAll('</script', '<\\/script');
-const html = `<!doctype html><html data-theme="light"><meta charset="utf-8"><style>.lv-native-glass{position:absolute;inset:-${pad}px;overflow-y:scroll;z-index:-1}.card{position:relative;isolation:isolate;width:300px;height:120px;border-radius:22px}</style><img src="${WAIT_FOR_PAGE_RESULT_PATH}" id="pending" alt="" hidden><div class="card" id="a"><p>글</p></div><div class="card" id="b"></div><pre id="out">PENDING</pre><script>${code}</script><script>
+const html = `<!doctype html><html data-theme="light"><meta charset="utf-8"><style>.lv-native-glass{position:absolute;inset:-${padY}px -${padX}px;overflow-y:scroll;z-index:-1}.card{position:relative;isolation:isolate;width:300px;height:120px;border-radius:22px}</style><img src="${WAIT_FOR_PAGE_RESULT_PATH}" id="pending" alt="" hidden><div class="card" id="a"><p>글</p></div><div class="card" id="b"></div><pre id="out">PENDING</pre><script>${code}</script><script>
 const wait=ms=>new Promise(r=>setTimeout(r,ms)),until=async ok=>{for(let i=0;i<250&&!ok();i++)await wait(20)};
 (async()=>{const out={};try{
  const a=document.getElementById('a'),b=document.getElementById('b'),sent=[];
@@ -42,7 +45,7 @@ assert.ok(result.text, result.out);
 const v = JSON.parse(result.text);
 assert.equal(v.error, undefined, v.error);
 assert.equal(v.plain, 0, '통로가 없으면 CSS 유리 그대로다');
-assert.deepEqual([v.first.version, v.first.type, v.first.pad, v.first.width, v.first.height, v.first.radius, v.first.dark], [1, 'set', pad, 300, 120, 22, false]);
+assert.deepEqual([v.first.version, v.first.type, v.first.padX, v.first.padY, v.first.width, v.first.height, v.first.radius, v.first.dark], [1, 'set', padX, padY, 300, 120, 22, false]);
 assert.equal(v.height, v.first.code, '앱은 상자 속 높이로 자리를 찾는다');
 assert.equal(v.under, true, '판은 글과 단추 뒤에 깔린다');
 assert.deepEqual([v.before, v.other, v.ready], [false, false, true], '앱이 이 칸의 판을 깔았다고 답한 뒤에만 CSS 유리를 끈다');

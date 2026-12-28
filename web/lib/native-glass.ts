@@ -6,8 +6,8 @@ import { nextCode } from './native-segment.js';
 
 type Channel = { postMessage(message: unknown): void };
 const channel = (win: Window): Channel | undefined => (win as Window & { webkit?: { messageHandlers?: { livelyGlass?: Channel } } }).webkit?.messageHandlers?.livelyGlass;
-/** 판의 그림자가 잘리지 않게 상자를 칸보다 이만큼 넓게 둔다. styles/91-controls.css 의 .lv-native-glass 와 같다. */
-const PAD = 14;
+/** 판의 그림자가 잘리지 않게 상자를 칸보다 이만큼 넓게 둔다(옆은 화면 끝까지). styles/91-controls.css 의 .lv-native-glass 와 같다. */
+const PAD_X = 16, PAD_Y = 40;
 
 /** 칸마다 유리판을 깐다. 칸이 화면에서 빠지면 저절로 거둔다. */
 export function nativeGlass(cards: HTMLElement[]): void {
@@ -23,7 +23,7 @@ export function nativeGlass(cards: HTMLElement[]): void {
       if (box.width < 20 || box.height < 20) return;   // 숨은 탭
       const theme = doc.documentElement.dataset.theme;
       const dark = theme ? theme === 'dark' : win.matchMedia('(prefers-color-scheme: dark)').matches;
-      const message = { version: 1, type: 'set', code, pad: PAD, width: Math.round(box.width * 2) / 2, height: Math.round(box.height * 2) / 2, radius: parseFloat(win.getComputedStyle(card).borderTopLeftRadius) || 0, dark };
+      const message = { version: 1, type: 'set', code, padX: PAD_X, padY: PAD_Y, width: Math.round(box.width * 2) / 2, height: Math.round(box.height * 2) / 2, radius: parseFloat(win.getComputedStyle(card).borderTopLeftRadius) || 0, dark };
       const next = JSON.stringify(message);
       if (next !== sent) { sent = next; out.postMessage(message); }
     };

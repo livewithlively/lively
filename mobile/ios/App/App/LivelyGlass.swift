@@ -17,11 +17,11 @@ final class LivelyGlass: NSObject, WKScriptMessageHandler {
                 guard let value = (raw[key] as? NSNumber)?.doubleValue, value.isFinite, range.contains(value) else { return nil }
                 return CGFloat(value)
             }
-            guard let code = raw["code"] as? Int, LivelyWebSlot.codes.contains(code), let pad = number("pad", 0...40),
+            guard let code = raw["code"] as? Int, LivelyWebSlot.codes.contains(code), let padX = number("padX", 0...60), let padY = number("padY", 0...60),
                   let width = number("width", 20...2000), let height = number("height", 20...1200),
                   let radius = number("radius", 0...200), let dark = raw["dark"] as? Bool else { return nil }
             self.code = code; self.dark = dark
-            frame = CGRect(x: pad, y: pad, width: width, height: height)
+            frame = CGRect(x: padX, y: padY, width: width, height: height)
             self.radius = min(radius, min(width, height) / 2)
         }
     }
