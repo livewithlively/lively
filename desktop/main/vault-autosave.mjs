@@ -31,7 +31,7 @@ export function normalizeSeen(raw) {
   if (step !== "login") return null;
   const password = typeof raw.password === "string" ? raw.password : "";
   if (!password || password.length > 1000 || /[\r\n]/.test(password)) return null;
-  return { step, username, password };
+  return raw.change === true ? { step, username, password, change: true } : { step, username, password };
 }
 
 const sameUser = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
@@ -39,8 +39,9 @@ const sameUser = (a, b) => String(a || "").trim().toLowerCase() === String(b || 
 /**
  * 물을지 — { ask: false, why } | { ask: true, mode: "new" } | { ask: true, mode: "update", item }.
  *  items = 이 컴퓨터의 칸(값 포함 — 메인 안에서만) · never = 묻지 않기로 한 호스트 · recentFill = { host, at } 목록.
+ *  change = 비밀번호 칸이 둘 이상이던 화면(비밀번호 바꾸기).
  */
-export function decide({ host, username, password, items, never = [], recentFill = [], now = Date.now() }) {
+export function decide({ host, username, password, change = false, items, never = [], recentFill = [], now = Date.now() }) {
   if (!host) return { ask: false, why: "no-host" };
   if (never.includes(host)) return { ask: false, why: "never" };
   if (recentFill.some((f) => f && f.host === host && now - Number(f.at) < RECENT_FILL_MS)) return { ask: false, why: "filled" };
@@ -52,6 +53,12 @@ export function decide({ host, username, password, items, never = [], recentFill
   }
   //  아이디 없이 비밀번호만 본 곳에 같은 비밀번호가 이미 있으면 묻지 않는다(아이디 칸을 못 찾은 사이트에서 매번 묻지 않게).
   if (!username && here.some((it) => it.values?.password === password)) return { ask: false, why: "same" };
+  //  아이디 칸이 없는 화면인데 이 사이트의 로그인이 이미 있다(#6921 · 클릭업 토큰 만들기) — 로그인이 아니라 비밀번호 재확인이다.
+  //   틀려도 창이 닫혀 «사라짐» 으로 보이는 사이트가 있어, 물으면 틀린 비밀번호가 아이디 없는 칸으로 하나 더 저장된다. 비밀번호를 바꾼 화면이면 있던 칸을 고친다.
+  if (!username && here.length) {
+    if (!change) return { ask: false, why: "confirm" };
+    if (here.length === 1) return { ask: true, mode: "update", item: here[0] };
+  }
   return { ask: true, mode: "new" };
 }
 
@@ -73,7 +80,7 @@ export function createLoginWatch() {
     if (now - t.askedAt < ASK_GAP_MS || now - lastAskAt < GLOBAL_GAP_MS) return null;
     if ((snoozed.get(c.host) ?? -Infinity) > now) return null;
     t.user = null;
-    return { host: c.host, username: c.username, password: c.password, why };
+    return { host: c.host, username: c.username, password: c.password, why, ...(c.change ? { change: true } : {}) };
   }
   return {
     seen(tab, host, p, now = Date.now()) {
@@ -83,7 +90,7 @@ export function createLoginWatch() {
       if (p.step !== "login" || !host) return;
       //  두 화면 로그인 — 비밀번호 화면에 아이디 칸이 없으면 같은 사이트의 첫 화면 아이디를 쓴다.
       const remembered = t.user && now - t.user.at < USER_TTL_MS && sameSite(t.user.host, host) ? t.user.username : "";
-      t.cand = { host, username: p.username || remembered, password: p.password, at: now, navAt: null };
+      t.cand = { host, username: p.username || remembered, password: p.password, change: p.change === true, at: now, navAt: null };
     },
     /** 그 탭이 다른 페이지로 갔다 — 새 페이지가 비밀번호 칸이 있는지 알려 올 때(page)까지 기다린다. */
     navigated(tab, now = Date.now()) {

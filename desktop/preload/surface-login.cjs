@@ -65,7 +65,8 @@ function pick(doc, target) {
     const before = pool.slice(0, pool.indexOf(first)).filter((i) => isUserField(i) && val(i).trim() && shown(i));
     const named = pool.filter((i) => isUserField(i) && val(i).trim() && /username|email/i.test(attr(i, "autocomplete")));
     const user = named[0] || before[before.length - 1] || null;
-    return { step: "login", username: user ? val(user).trim().slice(0, 200) : "", password: val(pw).slice(0, MAX) };
+    const p = { step: "login", username: user ? val(user).trim().slice(0, 200) : "", password: val(pw).slice(0, MAX) };
+    return pws.length > 1 ? { ...p, change: true } : p;   // 비밀번호 칸이 여럿 — 바꾸기 · 가입 화면
   }
   //  비밀번호 칸이 없는 첫 화면(구글 · 마이크로소프트 등) — 아이디만.
   const users = pool.filter((i) => isUserField(i) && val(i).trim() && shown(i));
