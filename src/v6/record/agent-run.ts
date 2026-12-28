@@ -183,7 +183,7 @@ async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: st
     const rows = await q.all(
       `SELECT r.id, r.state, r.mode, r.audience->>'scope' AS scope, r.audience->>'placeKey' LIKE 'lively:work:%' AS own_place, r.work, r.created_at, r.ended_at, r.error_message, left(r.result_text, 2000) AS result_text, u.*,
               (SELECT s.account FROM org_agent_run_segment s WHERE s.run_id = r.id AND s.account IS NOT NULL ORDER BY s.n DESC LIMIT 1) AS picked
-         FROM (SELECT * FROM org_agent_run WHERE COALESCE(agent->>'key', asked_agent, work->>'agentKey') = $1 ORDER BY id DESC LIMIT $2) r LEFT JOIN LATERAL (${SPENT}) u ON true ORDER BY r.id DESC`, [agent.key, limit]);
+         FROM (SELECT * FROM org_agent_run WHERE COALESCE(agent->>'key', asked_agent, work->>'agentKey') = $1 AND work->>'delegated' IS NULL ORDER BY id DESC LIMIT $2) r LEFT JOIN LATERAL (${SPENT}) u ON true ORDER BY r.id DESC`, [agent.key, limit]);
     await q.all(`RELEASE SAVEPOINT core_runs_of_agent`);
     const responsible = viewer.admin === true || (!!viewer.member && viewer.member === String(agent.sponsor_member));
     const spent = (r: Row): { tokens: number | null; cost_usd: number | null } => (r.work || responsible

@@ -136,7 +136,7 @@ function world(): World {
       });
     },
     async getAgentJob(id) { const r = rows.get(id); return r ? { ...r } : null; },
-    async getAgentJobAuth(id) { const r = rows.get(id); return r ? { id: r.id, status: r.status, boot_hash: r.boot_hash, fail_hash: r.fail_hash, secret_hash: r.secret_hash, account_kind: r.account_kind } : null; },
+    async getAgentJobAuth(id) { const r = rows.get(id); return r ? { id: r.id, status: r.status, boot_hash: r.boot_hash, fail_hash: r.fail_hash, secret_hash: r.secret_hash, account_kind: r.account_kind, session_id: r.session_id } : null; },
     async requeueAgentJob(id, why, maxAttempts) {
       const r = rows.get(id);
       if (!r || r.status !== "starting" || r.cancel_requested || r.attempts >= maxAttempts) return false;
@@ -184,11 +184,11 @@ function world(): World {
       return { ...r };
     },
     //  실 SQL(store.failBootAgentJob)의 조건을 흉내 낸다 — 비밀이 맞고 열린(띄우는 중 · 도는 중) 작업만. 첫 박동이 비밀을 지운다(조건 자체는 store.pg-test 블록 BF).
-    async failBootAgentJob(id, failHash, error) {
+    async failBootAgentJob(id, failHash, error, result = null) {
       w.beforeFailBoot?.(id);
       const r = rows.get(id);
       if (!r || r.fail_hash !== failHash || !(r.status === "starting" || r.status === "running")) return null;
-      Object.assign(r, { status: "failed", error, ended_at: new Date(now), boot_hash: null, fail_hash: null, reaped: r.session_id === null && r.mcp_token_hash === null });
+      Object.assign(r, { status: "failed", error, result: result ?? r.result, ended_at: new Date(now), boot_hash: null, fail_hash: null, reaped: r.session_id === null && r.mcp_token_hash === null });
       return { ...r };
     },
     async requestCancelAgentJob(id, reason = null) {
@@ -973,14 +973,133 @@ await t("R2 걷기를 10분 동안 못 하면 놓는다 — 영구 실패가 감
   assert.ok(w.revoked.includes(tokHash(id)));
 });
 
-await t("R3 사람 세션(`box-`) id 가 실린 끝난 행 — kill 을 보내지 않는다(토큰은 폐기하고 걷음으로 적는다)", async () => {
+await t("R3 작업의 것이 아닌 세션 id 가 실린 끝난 행 — kill 을 보내지 않는다(토큰은 폐기하고 걷음으로 적는다)", async () => {
   const w = world();
   const { id, boot } = await startedJob(w);
   await onBoot(id, boot, w.deps);
   const ended = (await w.deps.store.finishAgentJob(id, { status: "failed", error: "x" }))!;
-  assert.equal(await reapJob({ ...ended, session_id: "box-alice-1" }, w.deps), true);
+  assert.equal(await reapJob({ ...ended, session_id: "alice-main" }, w.deps), true);
   assert.deepEqual(w.killed, [], "사람 세션을 끄는 길이 열리면 안 된다");
   assert.ok(w.revoked.includes(tokHash(id)));
+  //  위탁의 판(box-)은 사람의 세션과 id 의 꼴이 같다 — 그 배선(seat)이 없는 곳에서는 끄지도, 걷음으로 적지도 않는다. 위탁의 실행에 이어진 작업인지는 closePane 이 본다(delegated-live.pg-test).
+  assert.equal(await reapJob({ ...ended, session_id: "box-alice-0a1b2c3d" }, w.deps), false);
+  assert.deepEqual(w.killed, []);
+});
+
+// ── #6830 위탁의 판(box-) ── 여기서는 적고 넘기는 것만 본다. 넘겨받은 쪽(접수 기록 · 실행)은 agent-runtime/delegated-live.pg-test 가 실제 DB 로 본다.
+interface Seat { said: unknown[]; ended: number[]; endThrows: boolean; keep: boolean; refuse: string | null }
+/** 위탁의 판이 자리를 잡은 작업 — 도는 중이면 콜백 비밀은 "cb" 다. */
+function workWorld(status: "starting" | "running"): { w: World; id: number; seat: Seat; row: () => AgentJobRow } {
+  const w = world(), id = 77, seat: Seat = { said: [], ended: [], endThrows: false, keep: false, refuse: null }, at = new Date(1_000_000_000_000), run = status === "running";
+  w.rows.set(id, {
+    id, status, requester: "lively:alice", account_kind: "subscription", account_member: "alice", app_id: null, project_id: null, cwd: "", harness: "claude", model: null, label: "위탁 #5", prompt: "",
+    resume_conversation: null, resume_job_id: null, timeout_sec: 600, bare: false, homeless: false, session_id: "box-alice-0a1b2c3d", boot_hash: run ? null : hashJobSecret("bt"), fail_hash: hashJobSecret("bt"),
+    secret_hash: run ? hashJobSecret("cb") : null, mcp_token_hash: null, conversation_id: null, output_tail: "", result: null, exit_code: null, error: null, cancel_requested: false, cancel_reason: null,
+    attempts: 1, created_at: at, claimed_at: at, started_at: run ? at : null, last_tick_at: run ? at : null, ended_at: null, reaped: false,
+  } as AgentJobRow);
+  w.deps.seat = {
+    boot: async (job, said) => { seat.said.push([job.id, said]); return { id: job.id } as never; },
+    ended: async (n) => { seat.ended.push(n); if (seat.endThrows) throw new Error("db 가 잠깐 막혔다"); },
+    keeps: async () => seat.keep,
+    refusal: async () => seat.refuse,
+  };
+  return { w, id, seat, row: () => w.rows.get(id)! };
+}
+
+await t("K1 위탁의 첫 말 — 판이 알린 제 자리와 함께 그대로 넘긴다. 비밀이 틀리면 넘기지 않고, 작업의 신원(라이블리 토큰)은 만들지 않는다", async () => {
+  const { w, id, seat, row } = workWorld("starting");
+  await assert.rejects(onBoot(id, "틀린 비밀", w.deps, {}), httpErr(401));
+  assert.deepEqual(seat.said, []);
+  assert.deepEqual(await onBoot(id, "bt", w.deps, { task_dir: "/w/t" }), { id });
+  assert.deepEqual(seat.said, [[id, { task_dir: "/w/t" }]]);
+  assert.deepEqual(w.minted, [], "시킨 사람의 컴퓨터에서 그 사람의 설정으로 돈다");
+  assert.equal(row().status, "starting", "비밀을 쓰는 것은 넘겨받은 쪽의 한 거래다");
+});
+
+await t("K2 위탁의 결과 — 끝난 모양마다 상태를 적고 보고는 통째로 남긴다. 접수 기록은 곧바로 맞추고 판은 조금 뒤 걷는다", async () => {
+  for (const [work, status] of [[{ exit: 0 }, "done"], [{ exit: 3 }, "failed"], [{ exit: 0, stop: "stall" }, "failed"], [{ exit: 143, stop: "timeout" }, "timeout"], [{ exit: 143, stop: "canceled" }, "canceled"], [{}, "failed"]] as const) {
+    const { w, id, seat, row } = workWorld("running");
+    await onResult(id, "cb", { exit_code: 0, conversation_id: null, work }, w.deps);
+    assert.equal(row().status, status, JSON.stringify(work));
+    assert.equal((row().result as { work: { exit: number } }).work.exit, (work as { exit?: number }).exit ?? 1, "종료 코드를 못 읽었으면 실패다");
+    await w.drain(0);
+    assert.deepEqual([seat.ended, w.killed], [[id], []], "걷기는 아직이다");
+    await w.drain();
+    assert.deepEqual([w.killed, row().reaped], [["box-alice-0a1b2c3d"], true]);
+    await assert.rejects(onResult(id, "cb", { work }, w.deps), httpErr(410), "같은 보고가 또 오면 받지 않는다");
+  }
+});
+
+await t("K3 밖에서 닫힌 판 — 그 컴퓨터가 꺼지는 중인지 보려고 걷을 때까지 판정을 미룬다", async () => {
+  const { w, id, seat } = workWorld("running");
+  await onResult(id, "cb", { work: { exit: 143, stop: "closed" } }, w.deps);
+  await w.drain(0);
+  assert.deepEqual(seat.ended, []);
+  await w.drain();
+  assert.deepEqual(seat.ended, [id]);
+});
+
+await t("K4 접수 기록을 못 맞췄으면 걷지 않는다 — 다음 감시가 다시 한다. 실패한 판의 세션은 닫지 않고 걷음으로만 적는다", async () => {
+  const { w, id, seat, row } = workWorld("running");
+  seat.endThrows = seat.keep = true;
+  await onResult(id, "cb", { work: { exit: 1 } }, w.deps);
+  await w.drain(REAP_DELAY_MS - 1).catch(() => undefined);
+  await w.drain();
+  assert.equal(row().reaped, false, "걷음으로 적으면 다시 볼 사람이 없다");
+  seat.endThrows = false;
+  w.setNow(+row().ended_at! + REAP_DELAY_MS);
+  assert.equal((await sweepAgentJobs(w.deps)).reaped, 1);
+  assert.deepEqual([w.killed, row().reaped], [[], true]);
+});
+
+await t("K5 위탁의 감시 — 뜨는 중이면 오래 걸려도 두고(저장소를 받는 중), 도는 판이 조용하면 «답이 끊김» 으로 끝낸다. 상한 안이면 둔다", async () => {
+  const a = workWorld("starting");
+  a.w.setNow(1_000_000_000_000 + 3_600_000);
+  await sweepAgentJobs(a.w.deps);
+  assert.equal(a.row().status, "starting");
+  const { w, seat, id, row } = workWorld("running");
+  w.setNow(1_000_000_000_000 + w.policy.silent_sec * 1000);
+  await sweepAgentJobs(w.deps);
+  assert.equal(row().status, "running", "정확히 상한이면 아직이다");
+  w.setNow(1_000_000_000_000 + w.policy.silent_sec * 1000 + 1);
+  await sweepAgentJobs(w.deps);
+  assert.deepEqual([row().status, row().result, seat.ended], ["failed", { lost: true }, [id]]);
+  //  시간 상한을 넘긴 판은 답이 끊긴 것이 아니다 — 다시 돌리지 않는다.
+  const c = workWorld("running");
+  c.w.setNow(1_000_000_000_000 + 3_600_000);
+  c.row().last_tick_at = new Date(1_000_000_000_000 + 3_600_000);
+  await sweepAgentJobs(c.w.deps);
+  assert.deepEqual([c.row().status, c.row().result], ["timeout", null]);
+});
+
+await t("K6 시킨 사람이 비활성이 되면 멈춘다 — 앱 · 실행 계정의 판정은 쓰지 않는다", async () => {
+  const { w, seat, row } = workWorld("running");
+  w.inactive.add("alice");
+  await sweepAgentJobs(w.deps);
+  assert.equal(row().cancel_requested, false);
+  seat.refuse = "시킨 사람이 활성 구성원이 아닙니다";
+  await sweepAgentJobs(w.deps);
+  assert.deepEqual([row().cancel_requested, row().cancel_reason], [true, stoppedReason(seat.refuse)]);
+});
+
+await t("K7 뜨지 못한 판 — 다시 띄워도 되는지와 답이 끊긴 것인지를 함께 적는다", async () => {
+  for (const [status, body, mark] of [
+    ["starting", { stage: "prepare", status: 401, message: "저장소 인증 실패" }, { unlaunched: { code: "spawn_error", fatal: true } }],
+    ["starting", { stage: "prepare", status: 502, message: "받지 못함" }, { unlaunched: { code: "spawn_error" } }],
+    ["starting", { stage: "prepare", status: 0, message: "tmux 없음" }, { unlaunched: { code: "spawn_error" } }],
+    ["running", { stage: "boot", status: 401, message: "답을 못 받음" }, { lost: true }],
+    ["running", { stage: "runner", status: 0, message: "본체가 뜨지 못함" }, {}],
+  ] as const) {
+    const { w, id, seat, row } = workWorld(status);
+    await onBootFailed(id, "bt", body, w.deps);
+    assert.deepEqual([row().status, row().result], ["failed", mark], JSON.stringify(body));
+    await w.drain(0);
+    assert.deepEqual(seat.ended, [id]);
+  }
+  //  작업 컨테이너의 판에는 적지 않는다(종전 그대로).
+  const w = world(), { id, boot } = await startedJob(w);
+  await onBootFailed(id, boot, { stage: "boot", status: 500, message: "x" }, w.deps);
+  assert.equal(w.rows.get(id)!.result, null);
 });
 
 await t("R4 토큰 폐기 실패 — 걷음으로 적지 않는다(다음 감시가 다시 폐기한다)", async () => {

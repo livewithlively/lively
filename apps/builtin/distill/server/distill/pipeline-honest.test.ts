@@ -162,10 +162,10 @@ test("⑳-b 자격 실패 대응이 취소한 대기 위탁의 판정 기록을 
   //  레인 격리판은 **그 크론 · 그 계정** 의 대기만 걷는다 — 계정 조건이 빠지면 같은 크론의 멀쩡한 계정 위탁까지 날아간다.
   assert.match(body("cancelQueuedForRequester"), /WHERE status='queued' AND split_part\(requester_session, '#', 1\) = \$1 AND requester = \$2 RETURNING id`/,
     "레인 격리판 취소 범위가 «그 크론 · 그 계정» 이 아니다");
-  //  되돌리는 표 = 실패 종결(markFinished)이 되돌리는 표 = 스키마에서 task_id 를 가진 판정 표 전부.
-  const fin = TASK_STORE.slice(TASK_STORE.indexOf("export async function markFinished("));
+  //  되돌리는 표 = 실패 종결(afterClosed)이 되돌리는 표 = 스키마에서 task_id 를 가진 판정 표 전부.
+  const fin = TASK_STORE.slice(TASK_STORE.indexOf("export async function afterClosed("));
   const finTables = [...fin.slice(0, fin.indexOf("\n}\n")).matchAll(/DELETE FROM (\w+_seen) WHERE task_id=/g)].map((m) => m[1]).sort();
-  assert.deepEqual([...TASK_SEEN_TABLES].sort(), finTables, "취소 경로와 실패 종결(markFinished)이 되돌리는 판정 표가 다르다");
+  assert.deepEqual([...TASK_SEEN_TABLES].sort(), finTables, "취소 경로와 실패 종결(afterClosed)이 되돌리는 판정 표가 다르다");
   const ddl = readdirSync(`${repoRoot}/src/org/schema`).filter((f) => f.endsWith(".ts")).map((f) => repoFile(`src/org/schema/${f}`)).join("\n");
   const seenWithTask = [...ddl.matchAll(/CREATE TABLE IF NOT EXISTS (\w+_seen)\(([\s\S]*?)\);/g)]
     .filter((m) => /\btask_id\b/.test(m[2])).map((m) => m[1]).sort();

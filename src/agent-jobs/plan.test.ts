@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   planClaims, sweepDecision, timeoutSecOf, finalOutcome, parseRunnerReport, jobSessionId, appFolderCwd, projectFolderCwd,
   convIdOf, parseBootFailure, bootFailureError, appServerOwnJobRefusal, homelessJobRefusal, jobAppTokenOpts, jobIdentityMember, sharedSeatJobRefusal, HOMELESS_OS_USER, JOB_SESSION_ID_RE,
+  bootMark, isWorkSession, parseWorkReport,
   TIMEOUT_GRACE_SEC, RESULT_TEXT_MAX, TAIL_MAX, type RunnerReport, type SharedSeatJobFacts, type SweepFacts, TRANSCRIPT_NOTE_MAX, parseSteps, STEP_INPUT_MAX, STEPS_MAX,
 } from "./plan.js";
 import { memberSlug, osUsername } from "../terminal/terminal-isolation.js";
@@ -423,6 +424,33 @@ t("HL2 전용 계정 이름은 어떤 구성원 계정과도 겹치지 않는다
 t("HL3 작업 AI 의 앱 토큰 — 홈 없는 작업이면 앱 서버 급 주체(능력 API · /mcp 만 · EXEMPT 없음) · 사람 자리는 종전 꼴(그 칸 없음)", () => {
   assert.deepEqual(jobAppTokenOpts({ homeless: true }, 900), { ttlSec: 900, appServerPrincipal: true });
   assert.deepEqual(jobAppTokenOpts({ homeless: false }, 900), { ttlSec: 900 });
+});
+
+// ── #6830 위탁의 판 ──
+t("WK1 위탁의 판인가 — 세션 번호로 가른다. 모르는 것은 아니다", () => {
+  assert.deepEqual(["box-alice-0a1b2c3d", "job-12-0a1b2c3d", "alice-main", "", null, undefined].map(isWorkSession), [true, false, false, false, false, false]);
+});
+t("WK2 자리를 준비하지 못했다는 보고 — 판이 말한 까닭을 그대로 오류로 쓴다. 비었으면 채운다", () => {
+  const f = parseBootFailure({ stage: "prepare", status: 401, message: "저장소\n인증 실패" });
+  assert.deepEqual(f, { stage: "prepare", status: 401, message: "저장소 인증 실패" });
+  assert.equal(bootFailureError(f, "starting"), "저장소 인증 실패");
+  assert.ok(bootFailureError({ stage: "prepare", status: 0, message: "" }, "starting"));
+  assert.equal(parseBootFailure({ stage: "prepare", message: "가".repeat(900) }).message.length, 500);
+});
+t("WK3 뜨지 못한 모양 — 4xx 로 막힌 준비만 다시 하지 않는다. 뜬 뒤라면 첫 답을 못 받은 것과 본체가 멈춘 것을 가른다", () => {
+  const mark = (stage: "boot" | "runner" | "prepare", status: number | null, job: "starting" | "running" = "starting") => bootMark({ stage, status, message: "x" }, job), un = { unlaunched: { code: "spawn_error" } };
+  assert.deepEqual([399, 400, 401, 499, 500, 502, 0, null].map((s) => JSON.stringify(mark("prepare", s)).includes("fatal")), [false, true, true, true, false, false, false, false]);
+  assert.deepEqual([mark("boot", 401), mark("runner", 0)], [un, un], "뜨기 전이면 무엇이든 못 뜬 것이다");
+  assert.deepEqual([mark("boot", 401, "running"), mark("runner", 0, "running")], [{ lost: true }, {}]);
+});
+t("WK4 위탁의 마지막 보고 — 모르는 것은 실패로 읽고, 길이를 자르고, 자격의 꼴을 가린다", () => {
+  assert.deepEqual(parseWorkReport(null), { exit: 1, stop: null, summary: "", failure: "", said: "", conversation: null, error: "", metrics: null, tz: null });
+  assert.deepEqual([{ exit: "0" }, { exit: 0.5 }, { exit: 0 }, { exit: 143 }].map((work) => parseWorkReport({ work }).exit), [1, 1, 0, 143]);
+  assert.deepEqual(["timeout", "stall", "canceled", "closed", "done", 1].map((stop) => parseWorkReport({ work: { stop } }).stop), ["timeout", "stall", "canceled", "closed", null, null]);
+  const token = `sk-ant-oat01-${"a".repeat(90)}`, r = parseWorkReport({ work: { summary: `${"가".repeat(9000)}`, error: `토큰 ${token}`, failure: `f ${token}`, said: `s ${token}`, tz: "Asia/Seoul" } });
+  assert.equal(r.summary.length, 8192);
+  assert.ok(![r.error, r.failure, r.said, parseWorkReport({ work: { summary: `요약 ${token}` } }).summary].some((x) => x.includes(token)));
+  assert.deepEqual([r.tz, parseWorkReport({ work: { tz: "Nowhere/City" } }).tz], ["Asia/Seoul", null]);
 });
 
 console.log(`# ${pass} pass`);

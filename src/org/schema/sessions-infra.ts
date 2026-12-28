@@ -552,6 +552,17 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  이 위탁을 맡은 에이전트. 다음 계정으로 이을 때 이 에이전트에 할당된 계정을 보고, 그 에이전트의 실행 기록에 실린다. 매니지드의 정리 업무는 배정할 때 위 계정이 아직 이 에이전트의 것인지 다시 본다.
   //   NULL = 맡은 에이전트를 모른다(에이전트 기록을 끈 워크스페이스 · 노드 작업 · 앱의 실행 · 이 칸이 생기기 전에 접수된 행).
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_key TEXT`);
+  // #6830 — 이 위탁을 실제로 하는 에이전트의 실행(org_agent_run.id). 값이 있으면 이 행은 «무엇을 시켰나» 와 결과를 적는 접수 기록이고, 띄우고 지켜보고 끝내는 일은 agent-runtime/delegated-live 가 한다.
+  //   NULL = 위탁 스케줄러(node/task-scheduler)가 직접 띄운다. 실행 하나에 접수 기록은 하나다.
+  await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_run BIGINT`);
+  await pool.query(`
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='org_task' AND column_name='tenant_id' AND table_schema = current_schema()) THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS org_task_agent_run_uniq ON org_task(tenant_id, agent_run) WHERE agent_run IS NOT NULL;
+      ELSE
+        CREATE UNIQUE INDEX IF NOT EXISTS org_task_agent_run_uniq ON org_task(agent_run) WHERE agent_run IS NOT NULL;
+      END IF;
+    END $$;`);
   // #6097 — 노드 작업(exec_profile='action')은 노드당 동시에 하나. 메모리 카운터·잡당 SELECT→INSERT 가드는 수동 [정리]·자동 잡·
   //  청/녹 이중 발사를 서로 못 보므로 DB 가 지킨다. **tenant_id 를 선두에** — 부팅마다 도는 ensureTenantColumn 이 tenant_id 없는
   //  부분 유니크를 DROP→재생성으로 바꿔 쓰며 org_task 를 잠근다(db/tenant-column.ts). 다만 새 DB 의 첫 부팅엔 tenant_id 가

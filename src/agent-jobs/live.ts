@@ -23,7 +23,7 @@ import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import { MCP_TOKEN_SLACK_SEC, assertSharedSeatJob, type AgentJobDeps } from "./service.js";
-import { appServerOwnJobRefusal, jobAppTokenOpts, jobIdentityMember, jobSeatMember } from "./plan.js";
+import { appServerOwnJobRefusal, isWorkSession, jobAppTokenOpts, jobIdentityMember, jobSeatMember } from "./plan.js";
 import type { AgentJobRow } from "./store.js";
 
 /** 이 작업이 공용 시트로 도는 작업인가(#5081) — 구독 작업만 표시를 읽는다(API 키 작업은 그 표시가 생기지 않는다). */
@@ -178,6 +178,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       return surface.launch(job, boot, { sharedSeat: await sharedSeatJob(job), appServerOwn: await appServerOwnJob(job), agent });
     },
     kill: async (sid) => {
+      if (isWorkSession(sid)) return (await import("../agent-runtime/delegated-live.js")).closePane(sid);
       const nodeId = await store.agentJobNode(Number(/^job-([0-9]+)-/.exec(sid)?.[1] ?? NaN));
       return nodeId ? (await import("./launch-node.js")).killNodeJob(sid, nodeId, await nodeLaunchDeps()) : surface.kill(sid);
     },
@@ -244,6 +245,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     //  #6745 도는 중에 토큰이 끝나 간다 — Claude 만이다(Codex 는 일이 끝날 때까지 버티는 토큰으로만 띄운다).
     renewToken: async (id) => {
       const job = await store.getAgentJob(id);
+      if (isWorkSession(job?.session_id)) return (await import("../agent-runtime/delegated-live.js")).renewDelegated(id);
       if (!job?.homeless || job.account_kind !== "subscription" || !job.account_member || job.harness === "codex") return null;
       const got = await leaseForJob(job, (await store.agentJobRunSegment(job.id)) !== null, (await import("../ai-accounts/logins.js")).TICK_WAIT_MS);
       return got?.env.CLAUDE_CODE_OAUTH_TOKEN ? { token: got.env.CLAUDE_CODE_OAUTH_TOKEN, until: got.until } : null;
@@ -279,6 +281,13 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       is: async (id) => (await store.agentJobRunSegment(id)) !== null,
       kit: async (id, can) => (await import("../agent-runtime/job-bridge.js")).conversationKit(id, can),
       tick: async (id, t) => { const [{ tickConversation }, live] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]); return tickConversation(id, t, await live.agentRuntime()); },
+    },
+    //  #6830 위탁의 판 — 시킨 사람의 컴퓨터에서 돈다.
+    seat: {
+      boot: async (job, said) => (await import("../agent-runtime/delegated-live.js")).bootDelegated(job, said),
+      ended: async (id) => (await import("../agent-runtime/delegated-live.js")).delegatedEnded(id),
+      keeps: async (id) => (await import("../agent-runtime/delegated-live.js")).keepsPane(id),
+      refusal: async (job) => (await import("../agent-runtime/delegated-live.js")).refusal(job),
     },
     listeningSince: () => LISTENING_SINCE,
     //  #5806 작업의 권한 상한 — 작업 행에 실려 있다(좁힌 주체가 보낸 작업만). 판이 뜰 때 작업 토큰을 이 범위로 굽는다.

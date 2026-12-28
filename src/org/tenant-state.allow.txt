@@ -16,6 +16,8 @@ src/agent-jobs/launch-host.ts cgProbe
 src/agent-jobs/launch-host.ts warnedGatewayAccount
 src/agent-jobs/live.ts cached
 src/agent-jobs/surface.ts cached
+src/agent-runtime/delegated-live.ts code
+src/agent-runtime/delegated-live.ts ready
 src/agent-runtime/execution-watch.ts bound
 src/agent-runtime/live.ts accountsOnce
 src/agent-runtime/live.ts defaultAgent
@@ -485,6 +487,7 @@ src/v6/visibility-axes.ts cache
 # 열쇠가 배포 전체에서 하나뿐이다 — 세션 id · 무작위 값 · 기본 키가 번호 하나인 표의 번호 · 이 컴퓨터의 폴더와 계정
 src/agent-runtime/box-live.ts delivering
 src/agent-runtime/box-live.ts quieted
+src/agent-runtime/delegated-live.ts settling
 src/agent-runtime/execution-watch.ts adopting
 src/agent-runtime/execution-watch.ts booked
 src/agent-runtime/execution-watch.ts confirming
@@ -515,6 +518,7 @@ src/node/sandbox-task.ts lastStatusAt
 src/node/task-scheduler.ts assignBackoff
 src/node/task-scheduler.ts assigning
 src/node/task-scheduler.ts liveSeen
+src/node/work-pane.ts works
 src/node/workspace-jobs.ts folders
 src/node/workspace-jobs.ts jobs
 src/org/credentials/oauth-proxy-auth.ts refreshFlights

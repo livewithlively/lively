@@ -18,6 +18,8 @@ export async function fakeComputers({ at, inT, T1 }) {
     n.ws.on("message", async (raw) => {
       const m = JSON.parse(String(raw)); if (m.t !== "req") return;
       if (m.op === "tailTask" && n.onTail) await n.onTail();
+      if (m.op === "kill" && n.onKill) await n.onKill(m);
+      if (m.op === "runWork" && n.onWork) { const said = await n.onWork(m); if (said) { n.got.push(m); if (said.error) n.ws.send(J({ t: "res", id: m.id, ok: false, error: said.error })); return; } }
       n.got.push(m); const k = n.got.filter((x) => x.op === "runTask").length;
       if (m.op === "tailTask" && n.log === null) { n.ws.send(J({ t: "res", id: m.id, ok: false, error: "읽지 못했다" })); return; }
       const data = m.op === "runTask" ? { sessionId: `box-${n.id}-${k}`, taskDir: `/w/${n.id}/t${m.args.taskId}`, workspace: "/w" } : m.op === "tailTask" ? n.log ? cut(n.log, m.args.from) : n.tail : { ok: true };
@@ -29,11 +31,13 @@ export async function fakeComputers({ at, inT, T1 }) {
   };
   return {
     OPS, join,
-    /** 새 컴퓨터 — log = 판이 남긴 기록(글이면 진짜처럼 잘라 주고, null 이면 읽지 못한다). 비워 두면 tail 을 그대로 준다. */
+    /** 새 컴퓨터 — onWork = 에이전트의 실행으로 도는 위탁을 부탁받았을 때({error} 면 거절 · {} 면 답하지 않는다 · 없으면 받았다고 한다) · log = 판이 남긴 기록(글이면 진짜처럼 잘라 주고, null 이면 읽지 못한다). 비워 두면 tail 을 그대로 준다. */
     add: async (id, owner, caps = [...OPS, CODEX_LEASE_CAP]) => {
       const { token } = await inT(() => nodes.createNode({ id, owner, shared: true })), n = { id, token, caps, got: [], log: undefined, tail: { chunk: "", next: 0, done: false, exit: null } };
       await join(n); all.push(n); return n;
     },
+    /** 그 컴퓨터가 그 위탁으로 받은 판들 — 에이전트의 실행으로 도는 것(agent-runtime/delegated-live). */
+    works: (n, id) => n.got.filter((m) => m.op === "runWork" && Number(m.args.taskId) === Number(id)).map((m) => m.args),
     /** 그 컴퓨터가 그 위탁으로 받은 판들. */
     runs: (n, id) => n.got.filter((m) => m.op === "runTask" && Number(m.args.taskId) === Number(id)).map((m) => m.args),
     close: async () => { for (const n of all) n.ws.terminate(); await new Promise((ok) => server.close(ok)); },
