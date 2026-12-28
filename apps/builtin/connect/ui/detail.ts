@@ -528,7 +528,8 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   const pickRepos = () => { if (codeApp) openRepoChoices(codeApp, reload); };
   //  (#6921) 토큰은 있는데 앱이 거절했거나 아직 확인하지 못했다 — «연결됨» 이 아니다. 거절됐으면 처음 넣을 때와 같은 창으로 새로 넣는다.
   const badToken = tokenCheckOf(cred?.meta);
-  const registerToken = () => openToken(svc, (v) => { reload(); if (v?.token !== 'rejected') pickRepos(); }, !codeApp && isAdmin && (!viaToken || badToken === 'rejected') && !viaOAuth);
+  //   저장소를 고르는 창은 확인이 끝났을 때만 이어서 연다. 못 물어본 채로 열면 방금 토큰을 넣은 사람에게 «먼저 계정을 연결하세요» 라고 한다.
+  const registerToken = () => openToken(svc, (v) => { reload(); if (v?.token === 'accepted') pickRepos(); }, !codeApp && isAdmin && (!viaToken || badToken === 'rejected') && !viaOAuth);
   const recheckToken = async (): Promise<void> => {
     try {
       const r: any = await api('/api/ui/me/credential/verify', { method: 'POST', body: JSON.stringify({ kind: svc.token, scope_key: cred?.scope_key || '' }) });

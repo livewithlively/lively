@@ -2,7 +2,9 @@ export type CodeApp = 'github' | 'gitlab';
 export type Choice = { id: string; default_branch?: string; hint?: string };
 export type Listing = { host: string; transport?: string; options: Choice[]; truncated?: boolean; note?: string };
 export type Registration = { name: string; clone_url?: string | null };
-export type Collection = { enabled: boolean; scope: Record<string, string>; me_connected: boolean };
+export type Collection = { enabled: boolean; scope: Record<string, string>; me_connected: boolean;
+  /** (#6921) 토큰은 있는데 앱이 거절했거나(rejected) 아직 확인하지 못했다(unchecked). 쓸 수 있거나 토큰이 없으면 null. */
+  me_token_check?: { state: string } | null };
 export type RepoRow = { path: string; name: string; url: string; branch: string; hint?: string; registered: boolean; code: boolean; collect: boolean };
 
 // 호스트와 전체 경로가 같으면 전송 방식이 달라도 같은 저장소다.
