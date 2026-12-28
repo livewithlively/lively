@@ -132,7 +132,7 @@ try {
   const g=await computer(), pc=await computer(P+"-mac");
   test("V1 일하던 중 사라지면 같은 번호로 다시 열고 이으라고 한 번 말한다",async()=>{
     const s=await live(g); assert.ok(await leaseOf(s.id)); vanish(s); await reopened(s); await wait(2_500);
-    const [made,...more]=heard(s,"create"); assert.equal(more.length,0,"한 번만 연다"); assert.equal(made.args.input.preissued.id,s.id); assert.equal(made.args.input.resume,s.conv);
+    const [made,...more]=heard(s,"create"); assert.equal(more.length,0,"한 번만 연다"); assert.equal(made.args.input.preissued.id,s.id); assert.equal(made.args.input.resume,s.conv); assert.equal(made.args.input.resumeAsIs,true,"줄여서 열지 묻는 창을 띄우지 않는다");
     assert.ok(made.args.input.preissued.hookToken,"훅이 쓸 토큰을 새로 굽는다"); assert.equal(made.args.input.subpath,folder); assert.deepEqual((await box(s)).map(r=>r.status),["delivered"]);
     const now=await state(s); assert.equal(now.why,null); assert.equal(now.node_id,g.id); assert.equal(now.dir,"/다시/"+s.id); assert.equal(now.claude_session_id,s.conv);
   });

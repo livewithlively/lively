@@ -49,7 +49,7 @@ export const runs=runDriver({
   async allowed(s,place,need) {
     if (place.kind==="central") return true;
     const n=await getNode(place.id);
-    return !!n && n.enabled!==false && !isSelfNode(n.id) && (need.chosen===true || n.id===await homeNode(s.agent)) && !await refusedBy(s,n.id);
+    return !!n && n.enabled!==false && !isSelfNode(n.id) && (need.chosen===true || need.back===true || n.id===await homeNode(s.agent)) && !await refusedBy(s,n.id);
   },
   name:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id,
   stopOnNode:(node,q)=>nodeRpc<{state?:string}>(node,"exec",{op:"stop",...q},30_000).then(r=>r.state==="gone" || r.state==="still" ? r.state : "unknown",()=>null),
