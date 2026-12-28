@@ -714,7 +714,11 @@ function adminOf(wt) {
   if (!st.isFile()) return null;
   return readGitdirLine(f, wt);
 }
-const onBranch = (admin) => { try { return readFileSync(join(admin, "HEAD"), "utf8").startsWith("ref:"); } catch { return false; } };
+//  rebase·bisect 중에는 HEAD 가 커밋을 가리키지만 브랜치를 쥐고 있다.
+const onBranch = (admin) => {
+  if (["rebase-merge", "rebase-apply", "BISECT_START"].some((f) => existsSync(join(admin, f)))) return true;
+  try { return readFileSync(join(admin, "HEAD"), "utf8").startsWith("ref:"); } catch { return false; }
+};
 // admin → 그 admin 이 «자기 워크트리» 라고 적어 둔 gitfile 경로(`<admin>/gitdir` — 접두 없이 `<wt>/.git` 경로 한 줄). 없으면 "".
 const adminBackref = (admin) => {
   let txt; try { txt = readFileSync(join(admin, "gitdir"), "utf8"); } catch { return ""; }
@@ -1066,9 +1070,13 @@ export function repoWorktreeRemove(ctx, args) {
   const base = join(reposDir(), repo);
   const asked = args.path && String(args.path).trim();
   const wt = resolveWtPath(ctx.cwd, repo, asked);
-  if (!existsSync(wt) && !provablyGone(wt, asked && !madeBy(base, wt, sessionKey()) ? base : null) && listWorktrees(ctx, base).some((w) => samePath(w.path, wt))) {
-    throw new Error(`'${wt}' 는 여기서 보이지 않습니다. 다른 세션이 쓰는 폴더일 수 있어 등록을 지우지 않았습니다. 그 폴더가 보이는 세션에서 지우세요.`
-      + ` 그 폴더를 쓰던 세션이 끝난 것이 확실하면 git -C '${base}' worktree unlock '${wt}' 와 git -C '${base}' worktree remove '${wt}' 를 차례로 실행하세요.`);
+  const unseen = !existsSync(wt) && !provablyGone(wt, asked && !madeBy(base, wt, sessionKey()) ? base : null)
+    && listWorktrees(ctx, base).find((w) => samePath(w.path, wt));
+  if (unseen) {
+    throw new Error(`'${wt}' 는 여기서 보이지 않습니다. ` + (unseen.locked
+      ? `사람이 잠가 둔 등록이라 지우지 않았습니다(잠근 까닭: ${unseen.locked}).`
+      : "다른 세션이 쓰는 폴더일 수 있어 등록을 지우지 않았습니다. 그 폴더가 보이는 세션에서 지우세요."
+        + ` 그 폴더를 쓰던 세션이 끝난 것이 확실하면 git -C '${base}' worktree unlock '${wt}' 와 git -C '${base}' worktree remove '${wt}' 를 차례로 실행하세요.`));
   }
   // 우리가 건 잠금만 푼다. 사람이 잠근 것은 git 이 거절하면서 그 사람이 적은 까닭을 보여 준다. 지우지 못했으면 다시 잠근다.
   const git = (...a) => ctx.sh("git", ["-C", base, "worktree", ...a, wt], { allowFail: true });

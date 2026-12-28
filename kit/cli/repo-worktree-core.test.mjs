@@ -525,6 +525,10 @@ const sh = (cmd, args = [], { cwd = SB, allowFail = false } = {}) => {
   g(BASE, "worktree", "add", "-q", byHand, "-b", "byhand", "origin/main");
   await repoWorktree(ctx(contB), { repo: "base" });
   check("M2: 프로젝트 폴더에 손으로 만든 작업 폴더는 잠근다", /^lively:/.test(lockAt(gitfileAdmin(byHand)) || ""), String(lockAt(gitfileAdmin(byHand))));
+  g(byHand, "commit", "-q", "--allow-empty", "-m", "wip"); g(byHand, "rebase", "-q", "--exec", "false", "HEAD~1"); unlockAt(gitfileAdmin(byHand));
+  await repoWorktree(ctx(contB), { repo: "base" });
+  check("M2: 그 폴더가 rebase 하는 중이어도 잠근다", branchAt(byHand) === "HEAD" && /^lively:/.test(lockAt(gitfileAdmin(byHand)) || ""), `${branchAt(byHand)} ${lockAt(gitfileAdmin(byHand))}`);
+  g(byHand, "rebase", "--abort");
 
   // ── M3: 이 도구로는 그대로 지워진다. 지우지 못했으면 잠긴 채로 둔다 ──
   const remove = (cwd, args) => { try { return { ok: repoWorktreeRemove(ctx(cwd), { repo: "base", ...args }).removed }; } catch (e) { return { err: String(e.message) }; } };
@@ -543,6 +547,9 @@ const sh = (cmd, args = [], { cwd = SB, allowFail = false } = {}) => {
   await repoWorktree(ctx(proj), { repo: "base", path: wtP });
   check("M4: 사람이 적은 까닭을 덮지 않는다", (lockAt(adminP) || "").trim() === "usb disk", String(lockAt(adminP)));
   gone = remove(proj, { path: wtP, force: true });
+  unlockAt(gitfileAdmin(byHand)); g(BASE, "worktree", "lock", "--reason", "usb disk", byHand);
+  hide("boxM"); const unseen = remove(proj, { path: byHand }); show("boxM");
+  check("M4: 보이지 않는 자리여도 사람이 적은 까닭을 말하고, 잠금을 풀라고 하지 않는다", /usb disk/.test(unseen.err || "") && !/unlock/.test(unseen.err || ""), JSON.stringify(unseen));
   check("M4: 사람이 잠근 것은 강제로도 지우지 않는다", /usb disk|locked/.test(gone.err || "") && existsSync(join(wtP, ".git")) && (lockAt(adminP) || "").trim() === "usb disk", JSON.stringify(gone));
 
   // ── M5: 기본 이름의 가지가 남아 있어도 묵은 코드나 남의 커밋에서 시작하지 않는다 ──
@@ -605,12 +612,12 @@ const sh = (cmd, args = [], { cwd = SB, allowFail = false } = {}) => {
   check("R5: .git이 다른 곳을 가리키면 거기에 등록을 만들지 않는다", !!v.err && !existsSync(outsideAdmin), JSON.stringify(v));
   //  작업 폴더가 하나도 없는 원본에서는 worktrees 폴더도 없다. 거기서 .. 로 원본의 .git 을 가리켜도 만지지 않는다.
   const bare1 = join(SB, "scratch", "alone"), head1 = () => readFileSync(join(bare1, ".git", "HEAD"), "utf8"), prevDir = process.env.LIVELY_REPOS_DIR;
-  sh("git", ["clone", "-q", join(SB, "origin-repo"), bare1]); const was1 = head1();
+  sh("git", ["clone", "-q", join(SB, "origin-repo"), bare1]); sh("git", ["-C", bare1, "branch", "spare"]); const was1 = head1();
   const lone = join(SB, "scratch", "lone"); mkdirSync(lone); writeFileSync(join(lone, ".git"), `gitdir: ${join(bare1, ".git")}/worktrees/..\n`);
   process.env.LIVELY_REPOS_DIR = dirname(bare1);
-  try { v = await repoWorktree(ctx(proj), { repo: "alone", path: lone, branch: "main" }); } catch (e) { v = { err: String(e.message) }; }
+  try { v = await repoWorktree(ctx(proj), { repo: "alone", path: lone, branch: "spare" }); } catch (e) { v = { err: String(e.message) }; }
   process.env.LIVELY_REPOS_DIR = prevDir;
-  check("R5: .git이 ..로 원본을 가리켜도 원본을 건드리지 않는다", !!v.err && existsSync(join(bare1, ".git", "HEAD")) && head1() === was1 && !existsSync(join(bare1, ".git", "gitdir")), JSON.stringify(v));
+  check("R5: .git이 ..로 원본을 가리켜도 원본을 건드리지 않는다", /등록 자리가 아닌/.test(v.err || "") && existsSync(join(bare1, ".git", "HEAD")) && head1() === was1 && !existsSync(join(bare1, ".git", "gitdir")), JSON.stringify(v));
   writeGitfile(wtR, before);
   //  기본 자리가 깨져 있으면 옆자리로 비켜서면서 되살리는 방법을 알린다.
   const cwdR = join(SB, "elsewhere-broken"); mkdirSync(cwdR, { recursive: true });
