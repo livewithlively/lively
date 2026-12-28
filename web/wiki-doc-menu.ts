@@ -3,6 +3,7 @@
 import { api, hasScope, toast } from './core.js';
 import { copyLinkRow, copyRow, windowRow } from './v2/ctx-registry.js';
 import type { CtxRow } from './v2/ctx-menu.js';
+import { PHONE_MQ } from './lib/phone-layout.js';
 import { knDelete, openKnowledgeMoveTo } from './wiki-data.js';
 import { openKnHistory } from './wiki-history.js';
 
@@ -12,7 +13,7 @@ export interface WikiDocMenuItem {
 export interface WikiDocMenuOpts {
   /** 그 자리에서 읽기 — 문서 화면에서는 이미 읽고 있어 안 준다. */
   peek?: (() => void) | null;
-  /** 우측 사이드바에 고정 — 셸 화면에서만 된다. */
+  /** 우측 사이드바에 고정 — 셸 화면에서만 된다. 휴대폰에는 그 자리가 없어 행도 없다(누르면 화면을 통째로 덮었다). */
   pin?: (() => void) | null;
   /** 옮기거나 되돌린 뒤 그 화면을 다시 그린다. */
   after?: () => void;
@@ -41,7 +42,7 @@ export function wikiDocMenu(d: WikiDocMenuItem, o: WikiDocMenuOpts = {}): { rows
   const rows: CtxRow[] = [
     ...(o.peek ? [{ label: '미리보기', icon: 'eye', run: o.peek }] : []),
     ...windowRow(href),
-    ...(o.pin ? [{ label: '우측 사이드바에 고정', icon: 'pin', run: o.pin }] : []),
+    ...(o.pin && !window.matchMedia(PHONE_MQ).matches ? [{ label: '우측 사이드바에 고정', icon: 'pin', run: o.pin }] : []),
     { sep: true, label: '' },
     //  옮길 폴더 목록은 그 문서의 분류가 정한다 — 목록 줄은 분류 이름만 들고 있어 누를 때 문서를 받는다.
     ...(canMove ? [{ label: '폴더 옮기기', icon: 'moveto', run: () => { void move(); } }] : []),

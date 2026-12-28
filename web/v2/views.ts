@@ -164,7 +164,8 @@ function homePhoneRecents(data: V2Data, busy: number, waiting: number, now: numb
       toggle),
     el('div', { class: 'v2-phone-home-session-list' }, ...recents.map((session) => {
       const project = projects.get(session.projectId ?? 0);
-      return el('a', { class: 'v2-phone-home-session', href: '#/s/' + encodeURIComponent(session.id) },
+      //  data-ctx — 길게 누르면 사이드바 · 세션 목록의 줄과 같은 세션 메뉴(ctx-shell). 빠지면 «링크 복사» 하나만 뜬다(#6565).
+      return el('a', { class: 'v2-phone-home-session', href: '#/s/' + encodeURIComponent(session.id), 'data-ctx': 'session', 'data-sid': session.id },
         dot(session.stateKey), el('span', { class: 'v2-phone-home-session-title', text: sessDisplayName(session, project?.name || '') }),
         el('time', { text: whenLabel(recentAt(session) || undefined, now) }));
     })),

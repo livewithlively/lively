@@ -28,6 +28,8 @@
 //  T21 켜고 끄는 스위치 · 줄 이름을 그대로 되풀이한 그림 단추 → 하는 일이 이름에 없으니 행이 없다
 //  T22 마우스를 올려야 보이는(visibility) 단추 → 행이 된다 · 감춘(hidden, display:none) 단추 → 행이 없다
 //  T24 이름이 긴 줄의 화살표 단추(data-ctx-name)  → 단추가 정한 짧은 이름이 행이 된다
+//  T25 단추가 이름을 비워 두었다(data-ctx-name="") → 행이 없다. 켜진 워크스페이스처럼 눌러도 할 일이 없는 단추다
+//  T26 위키 문서 메뉴의 «우측 사이드바에 고정» → 넓은 화면에만 있다. 휴대폰에는 그 자리가 없다
 //  T23 한 줄짜리 목록을 담은 카드의 머리     → 그 줄의 [⋯] 를 대신 누르지 않는다. 카드 제 머리의 [⋯] 는 누른다(경계)
 //  W1  페이지 오류 0
 //
@@ -43,8 +45,8 @@ const SRC_ROOT = process.env.SRC_ROOT ? path.resolve(process.env.SRC_ROOT) : ROO
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정) — 우클릭 대상 런타임 검증 미실행"); process.exit(0); }
 const bundle = buildSync({
-  stdin: { contents: "export * as REG from './web/v2/ctx-registry.ts'; export * as MENU from './web/v2/ctx-menu.ts';", resolveDir: SRC_ROOT, loader: "ts" },
-  bundle: true, format: "iife", globalName: "CTX", write: false, platform: "browser", target: "es2020", logLevel: "silent",
+  stdin: { contents: "export * as REG from './web/v2/ctx-registry.ts'; export * as MENU from './web/v2/ctx-menu.ts'; export { wikiDocMenu } from './web/wiki-doc-menu.ts';", resolveDir: SRC_ROOT, loader: "ts" },
+  bundle: true, format: "iife", globalName: "CTX", write: false, platform: "browser", target: "es2020", logLevel: "silent", define: { "import.meta.url": "location.href" },
 }).outputFiles[0].text;
 
 async function PAGE_MAIN() {
@@ -112,6 +114,11 @@ async function PAGE_MAIN() {
   R.t21 = await rclick("#t21 span");
   R.t22 = await rclick("#t22 b");
   R.t24 = await rclick("#t24 span");
+  R.t25 = await rclick("#t25 b");
+  const pins = () => CTX.wikiDocMenu({ name: "a", provenance: "authored" }, { pin() {}, peek() {} }).rows.filter((r) => /사이드바/.test(r.label)).length, wide = window.matchMedia;
+  R.t26 = [pins()];
+  window.matchMedia = (q) => ({ matches: /max-width: 640px/.test(q), media: q, addEventListener() {}, removeEventListener() {} });
+  R.t26.push(pins()); window.matchMedia = wide;
   R.t23 = await rclick("#t23 h4");
   R.t23b = await rclick("#t23b p");
   R.t15 = REG.shareUrl ? REG.shareUrl("https://a.test/ui/?embed=1&ui=classic#/k/x") : null;
@@ -144,6 +151,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><style>
 <div class="row" id="t21"><span>리니어 받아 오기</span><button role="switch" aria-label="리니어 켜기"></button><button aria-label="리니어 받아 오기"><svg width="9" height="9"></svg></button><button>지금 실행</button></div>
 <div class="row" id="t22"><b>버린 세션</b><button style="visibility:hidden" title="지난 세션으로 되돌립니다">되돌리기</button><button hidden>권한 바꾸기</button><button style="display:none">잠그기</button></div>
 <div class="st-rw st-li" id="t24"><div><span>워크스페이스 이슈와 문서를 자동으로 가져오는 작업</span></div><button data-ctx-name="열기" aria-label="워크스페이스 이슈와 문서를 자동으로 가져오는 작업 열기"><svg width="8" height="8"></svg></button></div>
+<div class="row" id="t25"><button data-ctx-name=""><i>N</i> <b>엔씨 팀 워크스페이스</b> 온라인</button><button>나가기</button></div>
 <div class="card" id="t23"><h4>찾은 문서</h4><ul><li><b>하나</b><button class="dots" aria-label="더 보기" data-log="t23">⋯</button></li></ul></div>
 <div class="card" id="t23b"><div class="head"><h4>카드</h4><button class="dots" aria-label="더 보기" data-log="t23b">⋯</button></div><p>본문</p></div>
 <pre id="out">PENDING</pre>
@@ -183,6 +191,8 @@ same(R.t20.rows, ["범위 풀기", "정렬"], "T20 이름의 설명과 ▾ 를 �
 same(R.t21.rows, ["지금 실행"], "T21 스위치와 줄 이름을 되풀이한 그림 단추는 행이 아니다");
 same(R.t22.rows, ["되돌리기"], "T22 마우스를 올려야 보이는 단추는 행이고, 감춘 단추는 행이 아니다");
 same(R.t24.rows, ["열기"], "T24 이름이 긴 줄의 화살표 단추는 단추가 정한 이름으로 선다");
+same(R.t25.rows, ["나가기"], "T25 단추가 이름을 비워 두면 행이 아니다");
+same(R.t26, [1, 0], "T26 «우측 사이드바에 고정» 은 넓은 화면에만 있다");
 same([R.t23.rows, R.t23.clicks], [SURF, []], "T23 한 줄짜리 목록을 담은 카드의 머리 — 그 줄의 [⋯] 를 누르지 않는다");
 same([R.t23b.rows, R.t23b.clicks], [["카드 메뉴"], ["t23b"]], "T23 카드 제 머리의 [⋯] 는 대신 누른다(경계)");
 same(R.t15, "https://a.test/ui/?ui=classic#/k/x", "T15 액자 표식이 빠진 주소");
