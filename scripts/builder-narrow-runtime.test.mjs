@@ -215,7 +215,7 @@ const check = (cond, n, why) => (cond ? ok(n) : bad(n, JSON.stringify(why)));
 const N = await run(500, 844);
 check(N.w === 500, "창 폭 500 으로 떴다", N.w);
 check(N.n1 && N.n1.cards >= 2 && N.n1.list && !N.n1.panel, "N1 500 · 고른 카드 없음 — 배포 설정 칸 없이 목록만", N.n1);
-check(N.n2 && N.n2.pushed === 1 && /sel=notes/.test(N.n2.hash) && N.n2.panel && !N.n2.list && N.n2.back && N.n2.first && N.n2.backText === "‹ 목록", "N2 500 · 카드를 누르면 뒤로 가기 한 칸 · 배포 설정만 · 맨 위 「‹ 목록」", N.n2);
+check(N.n2 && N.n2.pushed === 1 && /sel=notes/.test(N.n2.hash) && N.n2.panel && !N.n2.list && N.n2.back && N.n2.first && N.n2.backText === "목록", "N2 500 · 카드를 누르면 뒤로 가기 한 칸 · 배포 설정만 · 맨 위 「‹ 목록」", N.n2);
 check(N.n3 && N.n3.hash === "#/builder" && N.n3.list && !N.n3.panel, "N3 500 · 「‹ 목록」 — 쌓은 칸을 되돌려 목록으로", N.n3);
 check(N.n5 && N.n5.inStudio && /sel=notes/.test(N.n5.before) && N.n5.hash === "#/builder" && !N.n5.studio && N.n5.list, "N5 500 · 고른 뒤 만들기를 열었다 닫고 「‹ 목록」 — 목록으로(만들기가 다시 열리지 않는다)", N.n5);
 check(N.n6 && /sel=notes/.test(N.n6.before) && N.n6.hash === "#/builder" && !N.n6.studio && !N.n6.spec && N.n6.list, "N6 500 · 고른 뒤 개발 정보를 다녀와 「‹ 목록」 — 목록으로", N.n6);

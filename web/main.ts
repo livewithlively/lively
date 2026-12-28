@@ -36,6 +36,7 @@ import { installGlobalUndo } from './undo.js';
 import { setUnauthorizedHandler } from './lib/net.js';
 import { relayReturnOf, renderPublicRelayLanding } from './lib/relay-return.js';   // #5965 [허용] 뒤 돌아온 탭 — 로그인 없이 결과 한 장
 import { DESKTOP_LOGIN_RESUME, desktopLoginPending, oidcReturnTo } from './lib/desktop-login-return.js';   // #6238 앱 넘겨받기 도중의 로그인 — 마치면 넘김 입구로
+import { installSelectionMotion } from './lib/selection-motion.js';   // #6920 선택 탭의 움직이는 표시 — 셸 · 액자 · 클래식이 같은 것을 쓴다
 import { installPhoneSave } from './lib/phone-save.js';   // #6565 아이폰 앱의 내려받기 → 공유 창
 import { initScreenLang } from './lib/screen-lang.js';   // #5141 화면 영어 보기 — 켜져 있으면 셸·액자 모두 영어로
 import { takeShellSwitch, uiMode } from './lib/state.js';
@@ -74,6 +75,7 @@ function gateOrRelayLanding(message?: string): void {
 //  pre-paint(index.html)가 이미 첫 페인트 전에 data-theme 을 찍었고, 여기는 런타임 전환·다른 탭 동기화 담당.
 applyTheme();
 watchTheme();
+installSelectionMotion(document);
 installPhoneSave();   // #6565 로그인 화면 · 액자(?embed=1)까지 모든 판에 — 아이폰 앱이 아니면 아무것도 하지 않는다
 {
   // 클래식 상단바 순환 버튼(시스템→라이트→다크). v2 셸은 사이드바에 자체 토글(web/v2/side.ts).

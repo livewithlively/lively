@@ -595,7 +595,7 @@ function originCell(r: SrcRow): HTMLElement {
   const lead = o.kind === 'person' && o.id ? personFace(String(f.author_external_id || o.id), 'pava v2-srl-ava', String(f.author_name || ''))
     : (o.kind === 'app' && appLogo(o.sys || '', 'v2-srl-sic v2-srl-logo'))
       || el('span', { class: 'v2-srl-sic' }, treeIcon(o.kind === 'ai' ? 'spark' : o.kind === 'note' ? 'note' : o.kind === 'app' ? sysIconKey(o.sys || '') : 'up'));
-  return el('span', { class: 'v2-srl-src ' + o.kind, title: o.text }, lead, el('span', { class: 't', text: o.text }));
+  return el('span', { class: 'v2-srl-src ' + (o.kind === 'note' ? 'memo' : o.kind),   /* «note» 는 공통 안내 상자(파란 바탕)의 이름이라 이 줄만 파란 상자로 섰다(#6920) */ title: o.text }, lead, el('span', { class: 't', text: o.text }));
 }
 
 function rowOf(r: SrcRow, sel: SrcSel): HTMLElement {

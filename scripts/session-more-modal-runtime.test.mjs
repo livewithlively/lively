@@ -152,8 +152,8 @@ async function PAGE_MAIN() {
       const p = panel();
       const wheelRow = [...p.querySelectorAll(".v2me-pane:not([hidden]) .v2set-row")].find((r) => txt(r.querySelector(".n")) === "마우스 휠 속도");
       const padRow = [...p.querySelectorAll(".v2me-pane:not([hidden]) .v2set-row")].find((r) => txt(r.querySelector(".n")) === "트랙패드 민감도");
-      if (wheelRow) { const plus = [...wheelRow.querySelectorAll("button")].find((b) => b.textContent === "+"); for (let i = 0; i < 20; i++) plus.click(); R.wheelMax = txt(wheelRow.querySelector(".v2set-stepv")); }
-      if (padRow) { const before = Number(txt(padRow.querySelector(".v2set-stepv"))); [...padRow.querySelectorAll("button")].find((b) => b.textContent === "+").click(); R.padStep = Math.round((Number(txt(padRow.querySelector(".v2set-stepv"))) - before) * 100) / 100; }
+      if (wheelRow) { const plus = [...wheelRow.querySelectorAll("button")].find((b) => b.getAttribute("aria-label")?.endsWith("높이기")); for (let i = 0; i < 20; i++) plus.click(); R.wheelMax = txt(wheelRow.querySelector(".v2set-stepv")); }
+      if (padRow) { const before = Number(txt(padRow.querySelector(".v2set-stepv"))); [...padRow.querySelectorAll("button")].find((b) => b.getAttribute("aria-label")?.endsWith("높이기")).click(); R.padStep = Math.round((Number(txt(padRow.querySelector(".v2set-stepv"))) - before) * 100) / 100; }
     }
     await clickTab("사람"); R.share = snap();
     await clickTab("정리"); R.tidy = snap();
@@ -291,7 +291,7 @@ const ROWS = ["세션 이름", "프로젝트", "사용하는 AI", "사용하는 
 const vd = R.viewD || {}, pd = R.pickD || {}, ve = R.viewE || {};
 check(eq(vd.rows, ROWS) && (vd.btns || [])[3] === "바꾸기" && (vd.vals || [])[3] === "중앙 컴퓨터" && flat(vd.plainH) && (vd.overflow || [1]).length === 0,
   "M19 바꿀 수 있는 세션 → 줄은 그대로 · «사용하는 컴퓨터» 줄에 [바꾸기] · 줄 높이와 폭도 그대로", { rows: vd.rows, btns: vd.btns, vals: vd.vals, h: vd.plainH, over: vd.overflow });
-check(pd.modal === false && pd.title === "컴퓨터 바꾸기" && eq(pd.names, ["중앙 컴퓨터", "🖥 맥북"]) && pd.closed === true && R.placePosts === 0,
+check(pd.modal === false && pd.title === "컴퓨터 바꾸기" && eq(pd.names, ["중앙 컴퓨터", "맥북"]) && pd.closed === true && R.placePosts === 0,
   "M19 [바꾸기] → 설정 창이 닫히고 «컴퓨터 바꾸기» 창이 뜬다 · Esc 로 그만두면 요청이 없다", { pick: pd, posts: R.placePosts });
 check((f.btns || [1])[3] === "" && eq(ve.rows, ROWS) && (ve.btns || [1])[3] === "" && (ve.vals || [])[3] === "중앙 컴퓨터",
   "M20 바꿀 수 없는 세션(404) · 다른 컴퓨터가 없는 세션 → 이름만 있고 [바꾸기] 없음", { a: f.btns, e: ve.btns });

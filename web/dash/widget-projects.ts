@@ -27,6 +27,7 @@ import { dashChips, dashCtl, dashEmpty, dashPopover } from './chrome.js';
 import { projListAddCard, projOpenListFilter, projOpenOvPrefs } from './widget-projects-popovers.js';
 import { dashOpenSessionTab } from './widget-sessions.js';
 import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // 위젯 한 벌의 지역 상태 — 종전 fillProjects 클로저의 let/const 를 그대로 옮겨 담은 것(이름·의미 무변경).
 type ProjCtx = {
@@ -222,7 +223,7 @@ function projGroup(ctx: ProjCtx, listId, l, rawAll) {
   const body = el('div', { class: 'pjv-tgroup-body' });
   let open = true;
   const caret = el('button', { class: 'pjv-tgroup-caret', type: 'button', text: '▾', 'aria-expanded': 'true' });
-  const setOpen = (o) => { open = o; caret.textContent = o ? '▾' : '▸'; caret.setAttribute('aria-expanded', String(o)); body.hidden = !o; };
+  const setOpen = (o) => { open = o; setGlyph(caret, o ? '▾' : '▸'); caret.setAttribute('aria-expanded', String(o)); body.hidden = !o; };
   caret.onclick = (e) => { e.stopPropagation(); setOpen(!open); };
   const dot = isUn
     ? el('span', { class: 'pjv-list-dot', style: 'background:' + ((l && l.color) || 'var(--muted-3)'), 'aria-hidden': 'true' })

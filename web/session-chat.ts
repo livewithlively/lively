@@ -899,12 +899,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     }
     //  #6520 — 꺼진 세션에서도 고른다(한도가 끝나 멈춘 AI 의 대화를 다른 AI 로 잇는 것이 이 선택기의 첫째 쓸모다). 내는 AI 는 offeredAis 가 정한다.
     const others = offeredAis(hcats, hcat?.key, canType());
+    //  지금 도는 것은 늘 목록에 있어야 한다(#6920) — 셸로 연 세션은 offeredAis 가 셸을 빼서, 고른 값이 없는 빈 칸에 화살표만 남았다.
+    const listed = hcat && !others.some((h) => h.key === hcat!.key) ? [hcat, ...others] : others;
     const canHandoff = target.owned && !!hcat && (canType() || canRevive()) && others.length > 1;
     if (canHandoff) {
       const keep = selHarness.value || hcat?.key || '';
-      selHarness.replaceChildren(...others.map((h) => el('option', { value: h.key }, runInModal ? `${providerLabel(h)} ${h.label}` : h.label)));
+      selHarness.replaceChildren(...listed.map((h) => el('option', { value: h.key }, runInModal && h.key !== 'shell' ? `${providerLabel(h)} ${h.label}` : h.label)));
       selHarness.title = `지금 이 세션의 AI는 ${hcat!.label}입니다. 골라서 바꿉니다.`;
-      selHarness.value = hcats.some((h) => h.key === keep) ? keep : (hcat?.key || '');
+      selHarness.value = listed.some((h) => h.key === keep) ? keep : (hcat?.key || '');
       selHarness.hidden = false; chipProv.hidden = true;
     } else {
       selHarness.hidden = true; chip(chipProv, hcat ? (runInModal ? `${providerLabel(hcat)} ${hcat.label}` : hcat.label) : '');
@@ -1887,7 +1889,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //  #6705 — 이 세션의 CPU와 메모리. 창을 열 때 한 번 묻고, 답이 온 뒤에 줄을 채운다. 못 물으면 줄을 걷는다(모르는 값을 보이지 않는다).
     const specRow = (): HTMLElement => {
       const value = el('span', { class: 'v2set-v', text: '확인 중' });
-      const box = el('div', { class: 'v2set-row' }, el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: 'CPU와 메모리' })), value);
+      const box = el('div', { class: 'v2set-row v2set-row-spec' }, el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: 'CPU와 메모리' })), value);
       const url = `/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/resources`;
       const paint = (r: SpecReport): void => {
         const { choices, current } = specChoices(r);
@@ -1938,7 +1940,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       opts.onFork && phoneHeadMq.matches && opts.canFork?.(target) ? row('세션 복제', '', '복제', () => opts.onFork!(moreBtn)) : null,
       //  세션 카드(#3870) 상태에서는 머리줄이 좁아 [자료] 단추를 숨긴다(45-v2-side-swap.css). 같은 입구를 여기 둔다.
       opts.onOpenFiles && wrap.closest('.pn-body.cm') ? row(opts.filesLabel || '자료', '', '열기', () => opts.onOpenFiles!()) : null,
-      el('div', { class: 'v2set-row' }, el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '사용하는 AI' })), runHost),
+      el('div', { class: 'v2set-row v2set-row-run' }, el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '사용하는 AI' })), runHost),
       //  이 세션이 도는 컴퓨터 — 이 사실을 말하는 유일한 자리다(머리줄엔 싣지 않는다 · #5577). 그래서 모든 세션에 선다.
       //   멤버 PC 세션은 그 컴퓨터 이름, 아니면 «중앙 컴퓨터»(web/v2/run-prefs.ts 의 실행 위치 이름 그대로).
       info('사용하는 컴퓨터', computerLabel(target.node, (target.raw?.node as { name?: string } | null | undefined)?.name), placeBtn),
@@ -2005,7 +2007,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     if (tidy.some(Boolean)) secs.push({ key: 'tidy', label: '정리', icon: [ICONS.trash], kids: tidy, danger: true });
 
     // ── 셸 ──
-    const navEl = el('nav', { class: 'v2me-nav', 'aria-label': '설정 항목' });
+    //  폰(#6920) — 탭은 공통 선택 탭(v2set-nav) 한 줄로 서고, 하위 분류는 탭 줄에 끼지 않고 본문 맨 위에 선다.
+    //   종전엔 하위 분류가 탭 줄 가운데로 끼어들어 [화면] 을 누르면 머리가 세 줄로 깨졌다.
+    const phone = phoneHeadMq.matches;
+    const navEl = el('nav', { class: 'v2me-nav' + (phone ? ' v2set-nav' : ''), 'aria-label': '설정 항목' });
     const contEl = el('div', { class: 'v2me-cont' });
     const btns = new Map<string, HTMLElement>();
     const panes = new Map<string, HTMLElement>();
@@ -2015,8 +2020,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       const top = parentOf.get(k) || k;
       btns.forEach((b, key) => {
         const on = key === k;
-        b.classList.toggle('on', on); b.setAttribute('aria-current', String(on));
-        b.classList.toggle('pa', key === top && key !== k);   // 하위 분류를 보는 동안 그 탭은 굵게만
+        //  폰은 두 줄이 따로 서므로 위 탭도 켜진 채 둔다. 컴퓨터의 세로 목록은 하위 분류를 보는 동안 그 탭을 굵게만 한다.
+        const lit = on || (phone && key === top);
+        b.classList.toggle('on', lit); b.setAttribute('aria-current', String(lit));
+        b.classList.toggle('pa', !phone && key === top && key !== k);
       });
       subBoxes.forEach((box, key) => { box.hidden = key !== top; });
       panes.forEach((pn, key) => { pn.hidden = key !== k; });
@@ -2035,10 +2042,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       const b = el('button', { class: 'v2me-nav-b' + (sec.danger ? ' v2me-nav-out' : ''), type: 'button', onclick: () => show(first) },
         ic(sec.icon), el('span', { text: sec.label }), many ? el('i', { class: 'v2me-nav-chev', 'aria-hidden': 'true' }) : null);
       btns.set(sec.key, b);
-      if (sec.danger) navEl.append(el('div', { class: 'v2me-nav-sp' }));
+      if (sec.danger && !phone) navEl.append(el('div', { class: 'v2me-nav-sp' }));
       navEl.append(b);
       if (many) {
-        const box = el('div', { class: 'v2me-nav-subs', hidden: true });
+        const box = el('div', { class: phone ? 'v2set-seg' : 'v2me-nav-subs', role: 'group', 'aria-label': sec.label + ' 하위 항목', hidden: true });
+        if (phone) contEl.append(box);
         for (const sub of subs) {
           const sb = el('button', { class: 'v2me-nav-b v2me-nav-sub', type: 'button', onclick: () => show(sub.key) }, el('span', { text: sub.label }));
           btns.set(sub.key, sb);
@@ -2047,7 +2055,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
           const pane = paneOf(sub.kids); panes.set(sub.key, pane); contEl.append(pane);
         }
         subBoxes.set(sec.key, box);
-        navEl.append(box);
+        if (!phone) navEl.append(box);
       } else {
         const pane = paneOf(subs.length ? subs[0].kids : sec.kids); panes.set(sec.key, pane); contEl.append(pane);
       }

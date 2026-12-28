@@ -6,6 +6,7 @@ import { overlayBox } from '../learn.js';
 import { openEmojiPicker } from '../page-decor.js';
 import { CALLOUT_COLORS } from './model.js';
 import type { EditorCtx } from './context.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 export function createRender(ctx: EditorCtx) {
   // 늦은 바인딩 별칭(context.ts 참조) — 다른 모듈이 ctx 에 나중에 채우므로 호출 시점에 해석한다.
@@ -167,7 +168,7 @@ export function createRender(ctx: EditorCtx) {
         caret.onclick = () => {
           const open = block.dataset.open !== '1';
           block.dataset.open = open ? '1' : '';
-          caret.textContent = open ? '▾' : '▸';
+          setGlyph(caret, open ? '▾' : '▸');
         };
         main.append(el('div', { class: 'be-toggle' },
           el('div', { class: 'be-toggle-row' }, caret, textDiv('be-togglesum', d.summary || '', '토글 제목')),

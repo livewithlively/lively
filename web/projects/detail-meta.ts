@@ -23,6 +23,7 @@ import { pjvReloadKeepScroll } from './state.js';
 import { pjvFmtDate, pjvIsOverdue, pjvProjStatusMeta, pjvStatusIconStd } from './status.js';
 import { pjvPriorityControl, pjvSaveProjMembers } from './task-controls.js';
 import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // ── 프로젝트 클릭업식 메타데이터 패널 (상세 헤더, 이름 아래) — 태스크 모달의 pjv-tm-fields 동형 ──
 //  상태·담당자·기간·우선순위는 /api/ui/v6/projects/:id(updateProject) 로, 태그·시간추적은 /tasks/:id/(tags|time) 를
@@ -430,7 +431,7 @@ function pjvProjFactsStrip(p, members, reload) {
   // 태그 컨트롤의 빈 표식은 'Empty'(태스크 모달 어휘) — 칩엔 이름표 «태그»가 있으니 ＋ 만 남긴다.
   const tagsCtl = pjvProjTagsField(p, reload);
   const tagsEmpty = tagsCtl.querySelector('.pjv-tm-valbtn.empty');
-  if (tagsEmpty) tagsEmpty.textContent = '＋';
+  if (tagsEmpty) setGlyph(tagsEmpty, '＋');
   const chip = (glyph: string | null, label: string | null, control, empty = false, extra = '') =>
     el('div', { class: 'pjh-fact' + (empty ? ' empty' : '') + (extra ? ' ' + extra : '') }, glyph ? factGlyph(glyph) : null, label ? el('span', { class: 'pjh-fact-k', text: label }) : null, control);
   const has = (a: unknown[] | undefined) => !!(a && a.length);
@@ -470,7 +471,7 @@ function pjvProjFactsStrip(p, members, reload) {
     const more = el('button', { class: 'pjh-fact-more', type: 'button', 'aria-expanded': String(strip.classList.contains('all')) }) as HTMLButtonElement;
     const paint = (): void => {
       const open = strip.classList.contains('all');
-      more.textContent = open ? '접기' : '＋ 속성';
+      setGlyph(more, open ? '접기' : '＋ 속성');
       more.title = open ? '빈 속성 접기' : '리스트 · 기간 · 우선순위 · 태그 · 선행 · 후속 가운데 아직 비어 있는 ' + emptyN + '개를 펴서 채웁니다';
       more.setAttribute('aria-expanded', String(open));
     };

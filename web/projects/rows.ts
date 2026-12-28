@@ -36,6 +36,7 @@ import { pjvFolderDrag, pjvLocalSortOverride, pjvProjClosedView, pjvReloadKeepSc
 import { PJV_STATUS_CATS, pjvCatMeta, pjvCustomStatusDot, pjvFmtDate, pjvListIsCustomStatus, pjvListStatusDefs, pjvNativeStatusColor, pjvNativeStatusOf, pjvProjStatusMeta, pjvRegisterProjList, pjvResolveProjStatus, pjvStatusIcon, pjvStatusIconBtn, pjvStatusIconStd, pjvStatusReg } from './status.js';
 import { pjvAssigneeControl, pjvDueControl, pjvMemberDirectory, pjvPatchTask, pjvPriorityControl, pjvSaveProjMembers, pjvSaveTask, pjvStatusControl } from './task-controls.js';
 import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // 상태 그룹 렌더(사이드바 본문) — 단일 리스트 선택이고 커스텀 상태면 각 상태를 그룹으로(스크린샷),
 //  아니면(전체/폴더/미분류/기본 리스트) 표준 3버킷. #475.
@@ -482,7 +483,7 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
   if (select) {
     if (selectable) {
       const cb = el('button', { class: 'pjv-proj-check', type: 'button', 'aria-label': '선택', 'aria-checked': 'false' });
-      const apply = (on) => { cb.classList.toggle('on', on); cb.textContent = on ? '✓' : ''; cb.setAttribute('aria-checked', on ? 'true' : 'false'); };
+      const apply = (on) => { cb.classList.toggle('on', on); setGlyph(cb, on ? '✓' : ''); cb.setAttribute('aria-checked', on ? 'true' : 'false'); };
       apply(select.ids.has(p.id));
       cb.onclick = (e) => {
         e.stopPropagation();
@@ -574,7 +575,7 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
       loading = false;
     };
     const setOpen = (o) => {
-      open = o; caret.textContent = o ? '▾' : '▸'; caret.setAttribute('aria-expanded', o ? 'true' : 'false'); subBox.hidden = !o;
+      open = o; setGlyph(caret, o ? '▾' : '▸'); caret.setAttribute('aria-expanded', o ? 'true' : 'false'); subBox.hidden = !o;
       if (o && !loaded) doLoad();
     };
     caret.onclick = (e) => { e.stopPropagation(); setOpen(!open); };
@@ -627,7 +628,7 @@ function pjvProjTaskRow(projectId, t, members, reload, depth, boardFields) {
   subBox.hidden = true;
   if (subs.length && depth < 4) {
     for (const s of subs) subBox.append(pjvProjTaskRow(projectId, s, members, reload, depth + 1, boardFields));
-    const toggle = () => { open = !open; caret.textContent = open ? '▾' : '▸'; caret.setAttribute('aria-expanded', open ? 'true' : 'false'); subBox.hidden = !open; };
+    const toggle = () => { open = !open; setGlyph(caret, open ? '▾' : '▸'); caret.setAttribute('aria-expanded', open ? 'true' : 'false'); subBox.hidden = !open; };
     caret.onclick = toggle;
     if (subcountEl) {
       subcountEl.onclick = (e) => { e.stopPropagation(); toggle(); };
@@ -683,7 +684,7 @@ function pjvProjGroup(label, statusKey, list, reload, select, canDelete, withCol
   body.hidden = !gopen;   // 저장된 상태가 접힘이면 로드 시점부터 접혀 보이게
   const gcaret = el('button', { class: 'pjv-tgroup-caret', type: 'button', text: gopen ? '▾' : '▸', 'aria-expanded': String(gopen) });
   gcaret.onclick = () => {
-    gopen = !gopen; gcaret.textContent = gopen ? '▾' : '▸';
+    gopen = !gopen; setGlyph(gcaret, gopen ? '▾' : '▸');
     gcaret.setAttribute('aria-expanded', gopen ? 'true' : 'false'); body.hidden = !gopen;
     pjvGrpOpenSet(listId, gid, gopen);   // 접힘/펼침 저장 → 다음 새로고침에 반영
   };

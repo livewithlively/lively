@@ -38,7 +38,7 @@ export function nodePickRows(nodes: RunNode[], o: { harness?: string; here?: str
   };
   const row = (n: RunNode): NodePickRow => {
     const ok = nodeRunsHarness(n, o.harness);
-    return { v: n.id, name: '🖥 ' + nodeLabel(nodes, n), tag: tagOf(n), ok, off: !ok };
+    return { v: n.id, name: nodeLabel(nodes, n), tag: tagOf(n), ok, off: !ok };
   };
   const live = nodesInOrder(nodes).filter((n) => nodeRunsHarness(n, o.harness));
   const rank = (n: RunNode): number => (n.id === here ? 0 : isMine(n) ? 1 : 2);

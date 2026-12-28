@@ -3,7 +3,7 @@ import {
   computerKind, type ComputerState, deviceLogin, devicePanel, firstImportDevice, type ImportDevice, mountAiList, openMeModal, readComputerState, readImportDevices, showAiLogout,
   visibleImportDevices,
 } from '@lively/shell';
-import { el } from '@lively/ui';
+import { el, icon } from '@lively/ui';
 import { accountDrawer, type AccountUsage } from './account-drawer.js';
 import { deviceTabSlider } from './device-slider.js';
 
@@ -283,7 +283,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       const nextFocus = buttons.find(button => button === focused) || selectedTab;
       nextFocus?.focus({ preventScroll: true });
     }
-    more.textContent = hidden.length ? `+${hidden.length}대 더` : '+';
+    if (hidden.length) more.textContent = `+${hidden.length}대 더`; else more.replaceChildren(icon('plus'));
     more.setAttribute('aria-label', hidden.length ? `다른 기기 ${hidden.length}대 보기` : '다른 컴퓨터 추가');
     more.onclick = () => {
       if (menu) { closeMenu(true); return; }

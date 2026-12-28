@@ -3,6 +3,7 @@
 import { api, el, lifecycleDot, toast } from '../core.js';
 import { knInjectChip, knProvChip } from '../wiki-data.js';
 import { openKnowledgePicker } from './knowledge-picker.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 function projectKnowledgeSection(id, p, reload) {
   const knName = (k) => k.name || k.knowledge_name;
@@ -162,7 +163,7 @@ function projectKnowledgeSection(id, p, reload) {
   let userExpanded = false;  // 사용자가 펼쳤는지 기억 — 재측정 후에도 상태 보존.
   const applyExpanded = (expanded) => {
     collapseBox.classList.toggle('collapsed', !expanded);
-    exCaret.textContent = expanded ? '⌃' : '⌄';
+    setGlyph(exCaret, expanded ? '⌃' : '⌄');
     exLbl.textContent = expanded ? '접기' : '더 보기';
   };
   exBtn.onclick = () => { userExpanded = collapseBox.classList.contains('collapsed'); applyExpanded(userExpanded); };

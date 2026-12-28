@@ -430,7 +430,7 @@ function aiLogo(key: string): HTMLElement {
 function pcCell(a: any, cell: (badge: HTMLElement | null, meta: string, extra: HTMLElement | null, acts: HTMLElement | null) => HTMLElement): HTMLElement {
   const pc = a && a.pc && typeof a.pc === 'object' ? a.pc : null;
   if (!pc) return cell(el('span', { class: 'pill pill-na', text: '없음' }), '켜 둔 내 컴퓨터에 이 AI가 없습니다', null, null);
-  const at = typeof pc.node === 'string' && pc.node ? '🖥 ' + pc.node : '';
+  const at = typeof pc.node === 'string' && pc.node ? pc.node : '';
   if (pc.loggedIn === true) return cell(el('span', { class: 'pill pill-ok', text: '로그인됨' }), at, null, null);
   if (pc.loggedIn === false) return cell(el('span', { class: 'pill pill-warn', text: '로그인 전' }), [at, '그 컴퓨터에서 세션을 열면 먼저 로그인을 묻습니다'].filter(Boolean).join(' · '), null, null);
   return cell(el('span', { class: 'pill', text: '확인 중' }), at, null, null);

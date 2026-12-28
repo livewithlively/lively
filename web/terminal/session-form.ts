@@ -11,6 +11,7 @@ import { field, overlay } from '../admin.js';
 import { isTourActive } from '../tour.js';
 import { termUrl } from './select-bar.js';
 import { openWithRoom } from '../v2/computer-full.js';   // #6824 고른 컴퓨터가 꽉 찼으면 고르게 한다
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // ── 목록 재렌더 훅 — 폼·다이얼로그가 끝난 뒤 세션 목록을 다시 그리는 통로 ──
 //  renderTerminal(terminal/routes.ts)을 여기서 import 하면 routes→session-form→routes 순환이 된다(게이트가 막는다).
@@ -194,7 +195,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   const nodeSel = el('select', { class: 'term-input ig-sel' },
     el('option', { value: '' }, '중앙 컴퓨터 (기본)'),
     ...nodes.map((n) => {
-      const o = el('option', { value: n.id }, '🖥 ' + (n.name || n.id) + (n.shared ? ' (공유)' : '') + (n.online ? '' : ' — 오프라인'));
+      const o = el('option', { value: n.id }, (n.name || n.id) + (n.shared ? ' (공유)' : '') + (n.online ? '' : ' — 오프라인'));
       if (!n.online) o.disabled = true;
       return o;
     }));
@@ -554,10 +555,10 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
     nodeHint,
     profileNoteEl(cfg),
     el('div', { class: 'term-checks', 'data-tour': 'options' }, autoWrap));
-  const advOpen = () => { advBody.removeAttribute('hidden'); advCaret.textContent = '▾'; };
+  const advOpen = () => { advBody.removeAttribute('hidden'); setGlyph(advCaret, '▾'); };
   advToggle.onclick = () => {
     if (advBody.hasAttribute('hidden')) advOpen();
-    else { advBody.setAttribute('hidden', ''); advCaret.textContent = '▸'; }
+    else { advBody.setAttribute('hidden', ''); setGlyph(advCaret, '▸'); }
   };
   advSummary();
   syncWriteVis(); // 초기 상태(일반=카드 노출)를 그려 둔다 — 요약줄도 여기서 함께 채워진다
@@ -658,7 +659,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
 //  `lively node --daemon` 이 self-register 하므로, 여기선 '추가하는 법' 안내 + 이미 붙은 노드의 관리를 제공한다.
 function openNodeManager(view) {
   const body = el('div', {});
-  const back = overlay('🖥 노드 관리', body);
+  const back = overlay('노드 관리', body);
   const gw = location.origin;
   const codeStyle = 'background:var(--code-surface);color:#c9d1d9;padding:10px 12px;border-radius:8px;white-space:pre;overflow-x:auto;font-size:12px;line-height:1.6;margin:6px 0';
 

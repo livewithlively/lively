@@ -205,7 +205,7 @@ function boardView(items: PlanItem[], cycle: Cycle): HTMLElement {
         open && (g.key === 'planned' || g.key === 'active') ? el('button', { type: 'button', class: 'aj-mini aj-pl-colnew', title: `${g.label} 칸에 추가할 항목을 자세히 적어요`, onclick: () => openNewItem({ st: g.key }) }, icon('plus'), '자세히 적기') : null),
       el('div', { class: 'aj-pl-list' }, g.items.map((x) => itemCard(x, open)),
         !g.items.length ? el('p', { class: 'aj-empty aj-pl-colempty' }, g.drop && open ? touchText('아직 없어요', '여기로 끌어다 놓아요') : '없어요') : null,
-        g.key === 'planned' && open ? quickAdd(cycle.id, touchText('이번 주기에 끝낼 일을 적고 [완료]를 누르세요', '이번 주기에 끝낼 일을 적고 Enter를 누르세요'), {}, '', (statement) => openNewItem({ st: 'planned', statement })) : null)) as HTMLElement;
+        g.key === 'planned' && open ? quickAdd(cycle.id, touchText('끝낼 일을 적고 [완료]를 누르세요', '끝낼 일을 적고 Enter를 누르세요'), {}, '', (statement) => openNewItem({ st: 'planned', statement })) : null)) as HTMLElement;
     if (g.drop && open) {
       col.addEventListener('dragover', (e: DragEvent) => { e.preventDefault(); col.classList.add('aj-over'); });
       col.addEventListener('dragleave', () => col.classList.remove('aj-over'));
@@ -1024,7 +1024,7 @@ async function renderPlan(host: HTMLElement, params: URLSearchParams, quiet = fa
       kpi(`${s.unlinked ?? 0}개`, '연결된 프로젝트나 태스크가 없는 일', null))));
     kids.push(el('div', { class: 'aj-pl-viewbar' }, seg(VIEWS, view, (k) => { localStorage.setItem(VIEW_KEY, k); go(href({ v: k })); }, '계획 보기 방식', 'aj-modes')));
     kids.push(view === 'table' ? tableView(items) : view === 'people' ? groupedView(peopleGroups(items), true, cycle.status !== 'closed') : view === 'goals' ? groupedView(goalGroups(items), false) : boardView(items, cycle));
-    if (view !== 'board' && cycle.status !== 'closed') kids.push(el('div', { class: 'aj-card aj-pl-addcard' }, quickAdd(cycle.id, touchText('이번 주기에 끝낼 일을 적고 [완료]를 누르세요', '이번 주기에 끝낼 일을 적고 Enter를 누르세요'), {}, '', (statement) => openNewItem({ st: 'planned', statement }))));
+    if (view !== 'board' && cycle.status !== 'closed') kids.push(el('div', { class: 'aj-card aj-pl-addcard' }, quickAdd(cycle.id, touchText('끝낼 일을 적고 [완료]를 누르세요', '끝낼 일을 적고 Enter를 누르세요'), {}, '', (statement) => openNewItem({ st: 'planned', statement }))));
     kids.push(unlinkedSection(cycle));
   }
   kids.push(el('section', { class: 'aj-card aj-scard aj-pl-backlog', 'aria-label': '백로그' },

@@ -9,6 +9,7 @@ import { fileThumb } from './files-icons.js';
 import { authDownload, authUpload } from './files-upload.js';
 import { copyFileLink, fileLinkUrl, joinRel, shareLinkIcon } from '../lib/sharelink.js';
 import { buildFilePreview } from '../lib/file-preview.js';   // #1436 후속 — 미리보기 판정·렌더의 단일 소유
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // 프로젝트 폴더의 공유 링크 좌표(#1436) — 프로젝트 폴더는 **공유 워크스페이스의 한 경로**(project/<id>/…,
 //  src/project/project-fs.ts)라 홈 탐색기가 만드는 링크와 같은 주소축(root=shared + path)을 쓴다.
@@ -91,7 +92,7 @@ function projFileCardEl(id, it, rel, onDir, reload, base, select, shareBase?) {
     const cb = el('span', { class: 'proj-file-check', 'aria-hidden': 'true', text: on0 ? '✓' : '' });
     c.append(cb);
     c.setAttribute('role', 'checkbox'); c.setAttribute('tabindex', '0'); c.setAttribute('aria-checked', on0 ? 'true' : 'false');
-    const toggle = () => { const v = !ids.has(rel); if (v) ids.add(rel); else ids.delete(rel); c.classList.toggle('selected', v); cb.textContent = v ? '✓' : ''; c.setAttribute('aria-checked', v ? 'true' : 'false'); select.onToggle(); };
+    const toggle = () => { const v = !ids.has(rel); if (v) ids.add(rel); else ids.delete(rel); c.classList.toggle('selected', v); setGlyph(cb, v ? '✓' : ''); c.setAttribute('aria-checked', v ? 'true' : 'false'); select.onToggle(); };
     c.onclick = toggle;
     c.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); } });
   } else {

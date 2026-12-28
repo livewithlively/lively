@@ -17,6 +17,7 @@ import { pjvtmComposerToolbar } from '../taskmodal/composer.js';
 import { authUpload } from './files.js';
 import { pjvPopover } from './popover.js';
 import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // ── 본문 섹션 — 태스크 위, 다른 섹션(공유 폴더·터미널 세션·작업 타임라인)과 동일 위계·디자인(.card + .card-head). ──
 //  마크다운 렌더 + 본문 클릭/✎ 편집 버튼으로 그 자리 편집(Enter 저장·Shift+Enter 줄바꿈·Esc 취소). 길면 접힘+Expand.
@@ -130,7 +131,7 @@ function projectBodyCollapse(card, bodyWrap, onWide?) {
   let userExpanded = false;
   const apply = (expanded) => {
     box.classList.toggle('collapsed', !expanded);
-    caret.textContent = expanded ? '⌃' : '⌄';
+    setGlyph(caret, expanded ? '⌃' : '⌄');
     lbl.textContent = expanded ? '접기' : '더 보기';
   };
   //  [더 보기]로 펼친 것만 '전폭'이다 — 짧아서 캡이 필요 없는 본문은 접힌 것과 같은 취급(옆에 코멘트를 둔다).

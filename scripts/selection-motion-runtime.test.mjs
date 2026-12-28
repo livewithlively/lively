@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { buildSync } from 'esbuild';
 import { dumpDom, findChrome, readOut, WAIT_FOR_PAGE_RESULT_PATH } from './headless-chrome.mjs';
+
+//  모양(CSS)과 움직임(TS)의 목록이 어긋나면, 표시가 두 겹으로 겹치거나 아예 서지 않는다(#6920).
+const css = readFileSync(new URL('../public/styles/91-controls.css', import.meta.url), 'utf8');
+const ts = readFileSync(new URL('../web/lib/selection-motion.ts', import.meta.url), 'utf8');
+const inTs = (name) => [...new RegExp(`export const ${name} = \\[([^\\]]+)\\]`).exec(ts)[1].matchAll(/'([\w-]+)'/g)].map((m) => m[1]).sort();
+const inCss = (first) => [...new Set([...css.matchAll(new RegExp(`:is\\(#lv-ctl, (\\.${first}[^)]*)\\)\\s*\\{\\s*\\n\\s*position: relative; isolation`, 'g'))].flatMap((m) => m[1].split(',').map((c) => c.trim().slice(1))))].sort();
+assert.deepEqual(inCss('v2-omni-tabs'), inTs('SEGMENTS'), '선택 탭 목록 — 91-controls.css 와 selection-motion.ts');
+assert.deepEqual(inCss('aj-tabs'), inTs('PHONE_SEGMENTS'), '휴대폰 선택 탭 목록 — 91-controls.css 와 selection-motion.ts');
 
 const chrome = findChrome();
 assert.ok(chrome, '선택 표시의 실제 브라우저 검증에는 크롬이 필요합니다.');
@@ -9,7 +18,7 @@ const html = `<!doctype html><meta charset="utf-8"><img id="pending" src="${WAIT
 <iframe style="width:402px;height:300px"></iframe><pre id="out">PENDING</pre><script>
 const frame=document.querySelector('iframe');
 const run=async()=>{
- const w=frame.contentWindow,d=frame.contentDocument,g=d.querySelector('.v2-seg');
+ const w=frame.contentWindow,d=frame.contentDocument,g=d.querySelector('.v2set-seg'),phoneOnly=d.querySelector('.aj-tabs');
  const [all,active]=g.querySelectorAll('button');
  const afterPaint=()=>new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve)));
  const isShown=indicator=>indicator&&!indicator.hidden&&indicator.offsetWidth>0&&indicator.offsetHeight>0
@@ -45,10 +54,11 @@ const run=async()=>{
  await assertQuiet();
 
  await resize(641);
- if(!indicator.hidden)throw Error('데스크톱에 표시가 남음');
+ if(!isShown(indicator))throw Error('컴퓨터 폭에서 표시가 사라짐');
+ if(!phoneOnly.querySelector('.lv-selection-indicator').hidden)throw Error('컴퓨터의 밑줄 탭에 표시가 남음');
  await assertQuiet();
  await resize(640);
- if(!isShown(indicator))throw Error('모바일 복귀 표시 없음');
+ if(!isShown(indicator)||!isShown(phoneOnly.querySelector('.lv-selection-indicator')))throw Error('모바일 복귀 표시 없음');
  await assertQuiet();
 
  all.classList.remove('on');
@@ -59,6 +69,18 @@ const run=async()=>{
  const shown=indicator.getBoundingClientRect();
  const selected=active.getBoundingClientRect();
  if(['left','top','width','height'].some(key=>Math.abs(shown[key]-selected[key])>0.5))throw Error('새 선택에 표시가 옮겨오지 않음');
+ // 표시를 쥐고 옆으로 끌어 놓으면 놓은 자리의 것이 한 번만 골라진다.
+ let picks=0;all.addEventListener('click',()=>{picks++;active.classList.remove('on');all.classList.add('on');});
+ const at=el=>{const r=el.getBoundingClientRect();return {clientX:r.left+r.width/2,clientY:r.top+r.height/2,pointerId:7,isPrimary:true,button:0,bubbles:true};};
+ active.dispatchEvent(new w.PointerEvent('pointerdown',at(active)));
+ if(!g.classList.contains('is-pressing'))throw Error('쥔 표시가 없음');
+ active.dispatchEvent(new w.PointerEvent('pointermove',at(all)));
+ active.dispatchEvent(new w.PointerEvent('pointerup',at(all)));
+ if(picks!==1||g.classList.contains('is-pressing'))throw Error('끌어 고르기 '+picks);
+ // 끌지 않고 누르기만 하면 대신 누르지 않는다(원래 클릭이 그대로 간다).
+ all.dispatchEvent(new w.PointerEvent('pointerdown',at(all)));
+ all.dispatchEvent(new w.PointerEvent('pointerup',at(all)));
+ if(picks!==1)throw Error('누르기만 했는데 또 골라짐');
  if(writes===0)throw Error('숨김 변경을 한 번도 관측하지 못함');
 };
 frame.addEventListener('load',async()=>{
@@ -67,7 +89,7 @@ frame.addEventListener('load',async()=>{
  document.getElementById('out').textContent=JSON.stringify(result)+'END'+'RESULT';
  document.getElementById('pending').removeAttribute('src');
 },{once:true});
-frame.srcdoc=${JSON.stringify('<style>[hidden]{display:none!important}.v2-seg{display:flex;position:relative}.v2-seg button{width:80px;height:44px}.lv-selection-indicator{position:absolute;pointer-events:none}</style><div class="v2-seg"><button class="on">전체</button><button>진행 중</button></div><script>'+code+'</script>').replace(/</g,'\\u003c')};
+frame.srcdoc=${JSON.stringify('<style>[hidden]{display:none!important}.v2set-seg{display:flex;position:relative}.v2set-seg button{width:80px;height:44px}.lv-selection-indicator{position:absolute;pointer-events:none}</style><div class="v2set-seg"><button class="on">전체</button><button>진행 중</button></div><div class="aj-tabs" style="position:relative;display:flex"><button class="on">계획</button><button>스크럼</button></div><script>'+code+'</script>').replace(/</g,'\\u003c')};
 </script>`;
 
 // 가상 시간으로는 액자의 프레임과 화면 폭 변경이 제때 전달되지 않는다.

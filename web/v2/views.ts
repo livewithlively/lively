@@ -304,11 +304,11 @@ async function paintNotifications(host: HTMLElement): Promise<void> {
 
   const head = el('div', { class: 'v2-now-h' },
     el('span', { class: 'v2-k', text: `받은 알림 · ${feed.notifications.length}${feed.unread ? ` (안 읽음 ${feed.unread})` : ''}` }),
-    permBtn,
-    feed.unread
-      ? el('button', { class: 'btn btn-sm', type: 'button', text: '모두 읽음',
-          onclick: () => { void markNotificationsRead(undefined, 'inbox').then(() => paintNotifications(host)); } })
-      : null);
+    el('span', { class: 'v2-now-acts' }, permBtn,
+      feed.unread
+        ? el('button', { class: 'btn btn-sm', type: 'button', text: '모두 읽음',
+            onclick: () => { void markNotificationsRead(undefined, 'inbox').then(() => paintNotifications(host)); } })
+        : null));
 
   host.replaceChildren(el('div', { class: 'v2-now' },
     el('section', {}, head, ...feed.notifications.map((n) => notificationRow(n)))));

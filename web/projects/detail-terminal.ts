@@ -152,7 +152,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
       el('div', { class: 'proj-sess-main' },
         el('div', { class: 'proj-sess-name' }, (s.label || s.id),
           s.attached ? el('span', { class: 'proj-sess-live', text: '● 사용 중' }) : null),
-        el('div', { class: 'proj-sess-meta', text: (s.harness || 'shell') + ' · 만든이 ' + ownerName(s.owner) + (s.node ? ' · 🖥 ' + (s.node.name || s.node.id) + (s.node.online ? '' : ' (끊김)') : '') })),
+        el('div', { class: 'proj-sess-meta', text: (s.harness || 'shell') + ' · 만든이 ' + ownerName(s.owner) + (s.node ? ' · ' + (s.node.name || s.node.id) + (s.node.online ? '' : ' (끊김)') : '') })),
       el('div', { class: 'proj-sess-acts' }, ...acts));
   }
   // 세션 메타 팝업(#480 요청2) — 목록이 이미 담아 보내는 값만으로 구성(추가 백엔드 없음). 실시간 상태는 미포함(요청).
@@ -164,7 +164,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
     const rows: any[] = [
       ['이름', s.label || s.id],
       ['종류', harnessTxt],
-      ...(s.node ? [['실행 노드', '🖥 ' + (s.node.name || s.node.id) + (s.node.online ? '' : ' (연결 끊김)')]] : []),  // #905 C4
+      ...(s.node ? [['실행 노드', (s.node.name || s.node.id) + (s.node.online ? '' : ' (연결 끊김)')]] : []),  // #905 C4
       ['자동 승인', s.autoApprove ? '켜짐(권한을 묻지 않고 실행)' : '꺼짐'],
       ['사용 중', s.attached ? '예(지금 열려 있음)' : '아니오'],
       ['만든이', ownerName(s.owner)],

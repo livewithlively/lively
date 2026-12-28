@@ -27,6 +27,7 @@ import { PJV_TASK_STATUS, pjvStatusIconStd, pjvStatusMeta } from './status.js';
 import { pjvAssigneeControl, pjvDueControl, pjvPatchTask, pjvPriorityControl, pjvSaveTask, pjvStatusControl } from './task-controls.js';
 import { pjvGoTaskWorkspace, pjvRenameTask, pjvRowMore, pjvShowInlineSubtask } from './detail-task-actions.js';
 import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // 태스크 섹션 — [태스크 N개][Closed 토글] 헤더 + 컬럼헤더 + 상태 그룹(할 일/진행 중/Closed). 클릭업식 리스트뷰.
 //  할 일·진행 중은 비어도 항상 표시(인라인 추가행). Closed(완료) 그룹은 기본 숨김 — 헤더의 Closed 토글로만 노출.
@@ -144,7 +145,7 @@ function pjvStatusGroup(projectId, key, list, members, reload, fields, withCols,
   body.hidden = !gopen;
   const gcaret = el('button', { class: 'pjv-tgroup-caret', type: 'button', text: gopen ? '▾' : '▸', 'aria-expanded': String(gopen) });
   gcaret.onclick = () => {
-    gopen = !gopen; gcaret.textContent = gopen ? '▾' : '▸';
+    gopen = !gopen; setGlyph(gcaret, gopen ? '▾' : '▸');
     gcaret.setAttribute('aria-expanded', gopen ? 'true' : 'false'); body.hidden = !gopen;
     pjvGrpOpenSet('p' + projectId, key, gopen);
   };
@@ -328,7 +329,7 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
   if (subs.length && depth < 4) {
     for (const s of subs) subBox.append(pjvTaskRow(projectId, s, members, reload, depth + 1, fields, rowOpts));
     const toggle = () => {
-      open = !open; caret.textContent = open ? '▾' : '▸';
+      open = !open; setGlyph(caret, open ? '▾' : '▸');
       caret.setAttribute('aria-expanded', open ? 'true' : 'false'); subBox.hidden = !open;
     };
     caret.onclick = toggle;
@@ -337,14 +338,14 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
       subcountEl.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); toggle(); } };
     }
     // 펼침 모드 — 모든 하위를 처음부터 펼쳐 보여준다(개별 caret 으로 다시 접을 수 있음).
-    if (pjvSubtaskMode.mode === 'expanded') { open = true; subBox.hidden = false; caret.textContent = '▾'; caret.setAttribute('aria-expanded', 'true'); }
+    if (pjvSubtaskMode.mode === 'expanded') { open = true; subBox.hidden = false; setGlyph(caret, '▾'); caret.setAttribute('aria-expanded', 'true'); }
   }
 
   // ⋯메뉴 '하위 태스크 추가'(상위 depth 0 만) → 부모 아래 인라인 입력행 펼치고 포커스. 모달/박스 없음.
   let subAddRow: any = null;
   const startAddSub = () => {
     subBox.hidden = false; open = true;
-    if (caret.tagName === 'BUTTON') { caret.textContent = '▾'; caret.setAttribute('aria-expanded', 'true'); }
+    if (caret.tagName === 'BUTTON') { setGlyph(caret, '▾'); caret.setAttribute('aria-expanded', 'true'); }
     if (!subAddRow) {
       const input = el('input', { type: 'text', class: 'pjv-addrow-input', enterkeyhint: 'done', placeholder: touchText('하위 태스크 이름', '하위 태스크 이름을 적고 Enter (취소는 Esc)'), maxlength: '200' });
       const tcell = el('div', { class: 'pjv-trow-title-cell' }, input);
@@ -457,7 +458,7 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
               clearTimeout(timer); clicks = 0;
               subBox.hidden = false;
               const car = rowEl.querySelector('.pjv-trow-caret');
-              if (car && car.tagName === 'BUTTON') { car.textContent = '▾'; car.setAttribute('aria-expanded', 'true'); }
+              if (car && car.tagName === 'BUTTON') { setGlyph(car, '▾'); car.setAttribute('aria-expanded', 'true'); }
               pjvShowInlineSubtask(projectId, t, subBox, reload);
             }
           }, true); // 캡처 — 제목 자체 click(모달) 리스너보다 먼저

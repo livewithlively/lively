@@ -32,6 +32,7 @@ import { effortKo, flagChoices, providerLabel, refreshNodes, runCatalog, type Ru
 import { nodePickDefault, nodePickNeeded, pickRunNode } from '../v2/node-pick.js';   // #6023 «클로드로 실행» 의 컴퓨터 칩
 import { runPrefs, type RunNode } from '../v2/run-prefs.js';   // #1758 — 제공자·모델·추론강도(홈 입력창과 같은 말·같은 표)
 import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // ════════════════════════════════════════════════════════════════════════════
 // 클릭업식 다중선택 — 행 호버 시 좌측 체크박스 + 제목 우측 아이콘 3개(추가·태그·이름변경),
@@ -73,7 +74,7 @@ function pjvBulkNodeChip() {
       const got = await pickRunNode(b, { title: '클로드로 실행할 컴퓨터', name: pjvSel.ids.size + '개 태스크', go: '이 컴퓨터로', harness });
       if (typeof got === 'string') { pjvBulkNode = got; pjvSelRenderBar(); }
     } },
-    el('span', { text: '🖥 ' + name + ' ▾' }));
+    el('span', { text: name + ' ▾' }));
 }
 function pjvSelReset() {
   pjvBulkNode = undefined;
@@ -340,7 +341,7 @@ async function pjvBulkRunDefaultsModal(ctx) {
   let whereVal: 'web' | 'local' = d.where === 'local' ? 'local' : 'web';
   const whereBtns: Record<string, any> = {};
   const whereSeg = el('div', { class: 'where-pill' }, ...[
-    { k: 'web', t: '☁️ 웹' }, { k: 'local', t: '💻 내 PC' },
+    { k: 'web', t: '웹' }, { k: 'local', t: '내 PC' },
   ].map((w) => {
     const b = el('button', { class: 'where-pill-btn' + (w.k === whereVal ? ' on' : ''), type: 'button', text: w.t });
     b.onclick = (e: any) => {
@@ -428,7 +429,7 @@ async function pjvBulkRunDefaultsModal(ctx) {
     e.preventDefault();
     const o = repoBody.hasAttribute('hidden');
     if (o) repoBody.removeAttribute('hidden'); else repoBody.setAttribute('hidden', '');
-    repoCaret.textContent = o ? '▾' : '▸';
+    setGlyph(repoCaret, o ? '▾' : '▸');
   };
   const repoField = el('div', {}, repoToggle, repoBody);
   const syncRepoField = () => { repoField.style.display = whereVal === 'local' ? '' : 'none'; };

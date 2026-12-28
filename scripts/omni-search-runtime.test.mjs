@@ -942,7 +942,7 @@ check(/상민의 세션/.test(row(R.def, "슬랙 팀원 세션")?.ctx || ""), "G
 // G7
 {
   const task = row(R.def, "슬랙 토큰 갱신");
-  check(!!task && task.badge === "태스크" && /슬랙 연동 ›/.test(task.ctx), "G7 태스크 줄 = 태스크 배지 · 상위 이름 ›", JSON.stringify(task));
+  check(!!task && task.badge === "태스크" && /슬랙 연동/.test(task.ctx), "G7 태스크 줄 = 태스크 배지 · 상위 이름", JSON.stringify(task));
   check(row(R.def, "슬랙 연동")?.st === "완료", "G7 완료 프로젝트는 «완료» 표시", JSON.stringify(row(R.def, "슬랙 연동")));
   check(titles(R.def).filter((t) => t === "새 작업").length === 2, "G7 이름이 같은 다른 프로젝트 둘은 둘 다 보인다", JSON.stringify(titles(R.def)));
   check(!/자동 생성|첫 지시|>|##/.test(row(R.def, "슬랙 연동")?.sub || "") && /슬랙 연동 붙여 줘/.test(row(R.def, "슬랙 연동")?.sub || ""), "G7 자동 생성 안내문 대신 첫 지시 글", JSON.stringify(row(R.def, "슬랙 연동")));

@@ -10,6 +10,7 @@ import { pjvTabIcon, pjvTbIcon } from './projects/icons.js';
 import { pjvPopover } from './projects/popover.js';
 import { showRowMenu, type CtxRow } from './v2/ctx-menu.js';
 import { wikiDocMenu } from './wiki-doc-menu.js';
+import { setGlyph } from './lib/glyph-icon.js';
 
 // ── 열 정의 — 제목 칸은 고정, 나머지는 호출부가 고른다. 트랙은 한 곳에서 계산한다(헤더·행 동일). ──
 export interface WkCol { key: string; label: string; width: string; render: (e: any) => any; align?: 'left' | 'center' }
@@ -119,7 +120,7 @@ export function wkTableGroup(label: string | null, entries: any[], opts: WkRowOp
     el('span', { class: 'pjv-tgroup-label', text: label }),
     el('span', { class: 'pjv-tgroup-count', text: String(opts.count ?? entries.length) }));
   let open = true;
-  const toggle = () => { open = !open; body.hidden = !open; caret.textContent = open ? '▾' : '▸'; caret.setAttribute('aria-expanded', String(open)); caret.title = open ? '접기' : '펼치기'; };
+  const toggle = () => { open = !open; body.hidden = !open; setGlyph(caret, open ? '▾' : '▸'); caret.setAttribute('aria-expanded', String(open)); caret.title = open ? '접기' : '펼치기'; };
   caret.onclick = (ev) => { ev.stopPropagation(); toggle(); };
   head.onclick = () => toggle();
   return el('div', { class: 'pjv-tgroup wk-tgroup' }, head, body);

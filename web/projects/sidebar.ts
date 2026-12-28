@@ -21,6 +21,7 @@ import { showRowMenu, type CtxRow } from '../v2/ctx-menu.js';
 import { bindCtx, copyLinkRow, windowRow } from '../v2/ctx-registry.js';
 import { pjvContainerCmp, pjvProjAddRow, pjvProjDelete, pjvProjRow, pjvProjTeamControl, pjvRenderStatusGroups } from './rows.js';
 import { pjvBoardMineOnly, pjvFolderDrag, pjvListOpen, pjvProjClosedView, pjvSideDrag } from './state.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 const MENU_SEP: CtxRow = { label: '', sep: true };
 
@@ -105,7 +106,7 @@ function pjvListGroup(g, reload, canDelete, fields, anchorId, meId, taskCtx, nes
   let open = !!g.open;
   const gcaret = el('button', { class: 'pjv-tgroup-caret', type: 'button', text: open ? '▾' : '▸', 'aria-expanded': String(open) });
   bodyEl.hidden = !open;
-  const setOpen = (o) => { open = o; pjvListOpen.set(g.key, o); gcaret.textContent = o ? '▾' : '▸'; gcaret.setAttribute('aria-expanded', String(o)); bodyEl.hidden = !o; };
+  const setOpen = (o) => { open = o; pjvListOpen.set(g.key, o); setGlyph(gcaret, o ? '▾' : '▸'); gcaret.setAttribute('aria-expanded', String(o)); bodyEl.hidden = !o; };
   gcaret.onclick = (e) => { e.stopPropagation(); setOpen(!open); };
 
   const dot = isUn

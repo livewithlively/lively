@@ -123,7 +123,8 @@ export function openMeModal(opts: MeModalOpts = {}): void {
   const opener = document.activeElement as HTMLElement | null;
 
   const back = el('div', { class: 'v2me-back' });
-  const panel = el('section', { class: 'v2me is-me', role: 'dialog', 'aria-modal': 'true', 'aria-label': '나' }) as HTMLElement;
+  //  휴대폰(#6920) — 항목이 열 개라 탭 줄로 두면 네 줄로 접힌다. 아이폰 설정처럼 목록을 먼저 보이고, 고르면 그 칸(at-pane)으로 들어간다.
+  const panel = el('section', { class: 'v2me is-me' + (opts.tab ? ' at-pane' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': '나' }) as HTMLElement;
   const close = (): void => {
     if (!openBack) return;
     openBack = null; showOpen = null; showAiTab = null;
@@ -170,6 +171,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
   // 처음 펼 때 한 번만 그리는 화면 — 서버를 더 부르는 것만 담긴다(위 ⚠ 참고).
   const lazy = new Map<SecKey, () => void>();
   const show = (k: SecKey): void => {
+    panel.classList.add('at-pane');
     if (k === cur && panes.get(k)?.hidden === false) return;   // 이미 보고 있는 칸
     leave(() => open(k));
   };
@@ -184,7 +186,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
   };
   secs.forEach((s) => {
     const b = el('button', { class: 'v2me-nav-b', type: 'button', onclick: () => show(s.key) },
-      ic(s.icon, 'v2me-nav-ic'), el('span', { text: s.label }));
+      ic(s.icon, 'v2me-nav-ic'), el('span', { text: s.label }), ic([ICONS.chevR], 'v2me-nav-go'));
     navBtns.set(s.key, b);
     navEl.append(b);
   });
@@ -199,13 +201,16 @@ export function openMeModal(opts: MeModalOpts = {}): void {
       el('span', { text: '로그아웃' })));
   //  #5965 — 사용량이 한도를 넘었으면 사이드바의 «사용량» 옆에 빨간 점. 앱이 곧장 워크스페이스로 들어가 계정 홈의 경고를 못 보는 자리를 메운다.
   if (navBtns.has('usage')) void fetchUsage().then((u) => { if (u && (u.status === 'over' || planOver(u.plan))) navBtns.get('usage')?.append(el('span', { class: 'v2me-nav-dot', 'aria-label': '한도 넘음' })); }).catch(() => { /* 칸이 말한다 */ });
-  panel.append(el('div', { class: 'v2me-body' }, navEl, contEl, shut));
+  const toList = el('button', { class: 'v2me-bk', type: 'button', onclick: () => leave(() => { panel.classList.remove('at-pane'); panel.focus({ preventScroll: true }); }) },
+    ic([ICONS.chevL], 'v2me-x-ic'), el('span', { text: '내 설정' }));
+  panel.append(el('div', { class: 'v2me-body' }, navEl, toList, contEl, shut));
   back.append(panel);
   openOverlay(back);
   document.body.append(back);
   openBack = back;
   // 초점을 창 안으로 — 첫 항목(프로필)에 둔다. 키보드만 쓰는 사람이 Tab 한 번에 목록을 훑을 수 있는 자리다.
-  navBtns.get(cur)?.focus();
+  //  휴대폰은 창 자체에 둔다(#6920) — 손으로 여는 화면에서 첫 항목만 초록 테두리로 떠 고른 줄처럼 보였다.
+  if (window.matchMedia('(max-width: 760px)').matches) panel.focus({ preventScroll: true }); else navBtns.get(cur)?.focus();
 
   // ── 데이터 한 번 — [프로필]과 [AI 개인화]가 같은 레코드를 나눠 쓴다(GET /api/ui/me/profile). ──
   void (async () => {
@@ -231,7 +236,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
     if (secs.includes(USAGE_SEC)) { const us = usagePane(pane); panes.set('usage', us.node); lazy.set('usage', us.init); }
     contEl.replaceChildren(...panes.values());
     saveBar(panel, contEl);
-    show(cur);
+    open(cur);
     showOpen = (k) => { if (panes.has(k)) show(k); };
   })();
 }

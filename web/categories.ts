@@ -18,6 +18,7 @@ import { skeleton } from './learn.js';
 import { confirmDialog, hasScope } from './admin.js';
 import { copyText } from './ui-primitives.js';
 import { catGroupName, categoryGroupSelect, fetchCategoryGroups, openCategoryForm, type CatGroup } from './category-form.js';
+import { setGlyph } from './lib/glyph-icon.js';
 
 // 분류축이 0개인 조직에 줄 착지점(#1618) — AI 에게 맡기는 프롬프트.
 //  스킬 이름을 문장에 박는 이유: 하네스가 그 이름으로 절차(정의 규격·경계 문장·이동 규칙)를 찾아간다.
@@ -330,7 +331,7 @@ function bundleSection(g: CatGroup | null, items: any[], collapsed: Set<string>,
   const setOpen = (open: boolean) => {
     rows.hidden = !open;
     if (note) note.hidden = !open;
-    tw.textContent = open ? '▾' : '▸';
+    setGlyph(tw, open ? '▾' : '▸');
     tw.setAttribute('aria-expanded', String(open));
   };
   setOpen(!collapsed.has(key));

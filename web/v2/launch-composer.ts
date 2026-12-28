@@ -17,15 +17,17 @@ import type { Proj } from './views.js';   // 모양만 — 값을 들이면 위 
 export interface HomeDest { proj: Proj; done: boolean }
 
 function homeRunControl(run: HTMLElement): { el: HTMLElement; disable(on: boolean): void } {
-  const caption = el('span', { text: '실행 설정' });
+  //  컴퓨터 이름이 길면 그쪽만 말줄임하고 AI 이름은 늘 다 보인다(#6920 — 종전엔 한 덩어리라 AI 이름이 통째로 «…» 이 됐다).
+  const where = el('span', { class: 'where', text: '실행 설정' }), which = el('span', { class: 'which' });
   const button = el('button', { class: 'v2-phone-home-run-toggle', type: 'button', 'aria-expanded': 'false', 'aria-label': '실행 설정' },
-    caption, sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'm6 9 6 6 6-6' }))) as HTMLButtonElement;
+    where, which, sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'm6 9 6 6 6-6' }))) as HTMLButtonElement;
   const wrap = el('div', { class: 'v2-launch-ctl' }, button, run);
   const update = (): void => {
     const node = run.querySelector<HTMLSelectElement>('.v2-run-node')?.selectedOptions[0];
     const ai = run.querySelector<HTMLSelectElement>('.v2-run-prov')?.selectedOptions[0];
     const provider = ai?.value ? ai.text.split(' · ').at(-1) : '';
-    caption.textContent = [node?.value ? node.text.trim() : '자동', provider].filter(Boolean).join(' · ');
+    where.textContent = node?.value ? node.text.replace(/ \(공유\)$/, '').trim() : '자동';
+    which.textContent = provider ? '· ' + provider : '';
   };
   const expand = (on: boolean): void => { button.setAttribute('aria-expanded', String(on)); };
   button.addEventListener('click', () => expand(button.getAttribute('aria-expanded') !== 'true'));
@@ -210,8 +212,9 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
   //  한 덩어리로 묶는다.
   const card = el('div', { class: 'v2-launch' }, att.chips, ta, mention.chips, mention.menu,
     el('div', { class: 'v2-launch-row' },
-      runControl.el,
-      el('div', { class: 'v2-launch-act' }, runPicker.gear, att.btn, send)), att.fileIn);
+      //  폰은 [＋] 가 줄 맨 앞에 선다(#6920) — 붙이는 일은 왼쪽, 보내는 일은 오른쪽 끝.
+      phone ? att.btn : null, runControl.el,
+      el('div', { class: 'v2-launch-act' }, runPicker.gear, phone ? null : att.btn, send)), att.fileIn);
   att.wirePaste(ta);
   mention.wire(ta);
   att.wireDrop(card, card);

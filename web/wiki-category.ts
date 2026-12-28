@@ -20,6 +20,7 @@ import { wkColHead, wkDocCols, wkTableRow } from './wiki-table.js';   // #1841 �
 import { confirmDialog } from './ui-primitives.js';
 import { showRowMenu } from './v2/ctx-menu.js';
 import { openTaxonomyApp } from './taxonomy-link.js';   // #4233 분류 정의는 분류체계 앱에서 고친다
+import { setGlyph } from './lib/glyph-icon.js';
 
 // ── 폴더 만들기 — 트리 그룹 노드(is_folder). 현재 폴더 안이면 그 아래로. ──
 function openFolderForm(cat: any, parentFolder: string, done: () => void) {
@@ -661,7 +662,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
   const libSec = el('section', { class: 'wk-lib-sec' });
   function paintLibSec() {
     if (inDrill) { libSec.replaceChildren(library); return; }
-    libToggle.textContent = (libOpen ? '▾ ' : '▸ ') + '전체 문서 ' + allDocs.length;
+    setGlyph(libToggle, (libOpen ? '▾ ' : '▸ ') + '전체 문서 ' + allDocs.length);
     libSec.replaceChildren(...[libToggle, libOpen ? library : null].filter(Boolean));
   }
   libToggle.onclick = () => { libOpen = !libOpen; paintLibSec(); };

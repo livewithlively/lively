@@ -135,6 +135,10 @@
   --v2-pad-field: rgba(26, 36, 54, .62);
   --v2-pad-field-line: rgba(234, 240, 250, .15);
   --tint-ink: 234, 240, 250;
+  --seg-track: rgba(118, 118, 128, .26);
+  --seg-thumb: #4A5468;
+  --seg-edge: rgba(255, 255, 255, .34);
+  --ctl-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A9B4C8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   --rail-bg: #1B2944;
 
   color-scheme: dark;
@@ -268,6 +272,10 @@
   --v2-pad-field: rgba(26, 36, 54, .62);
   --v2-pad-field-line: rgba(234, 240, 250, .15);
   --tint-ink: 234, 240, 250;
+  --seg-track: rgba(118, 118, 128, .26);
+  --seg-thumb: #4A5468;
+  --seg-edge: rgba(255, 255, 255, .34);
+  --ctl-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A9B4C8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   --rail-bg: #1B2944;
 
   color-scheme: dark;

@@ -4240,6 +4240,8 @@ function scanScreen() {
     }
     mpicksEl.replaceChildren(...btns);
     mpicksEl.hidden = n === 0;
+    mpicksEl.setAttribute('style', '--n:' + (n || 1));
+    mkeysEl.classList.toggle('picking', n > 0); mkeysEl.classList.toggle('many', n > 5);
     //  줄을 옆으로 밀어 둔 채였으면 번호가 화면 밖 맨 앞에 붙는다 — 번호가 새로 서면 줄을 처음으로 되돌린다.
     if (n > 0) mkeysEl.scrollLeft = 0;
   }
@@ -4452,6 +4454,7 @@ export function setupMobileDock(mainEl) {
     modeKey,
     iconKey('화면 글자 고르기·복사', ['M9 8h11v12H9zM5 16H3V3h12v2'], openCopySheet),
     iconKey('붙여넣기', ['M9 4H5v17h14V4h-4M9 2h6v5H9z'], mobilePasteIn));
+  for (const b of [...mkeysEl.children].slice(-3)) b.classList.add('idle');   // 번호를 고르는 동안 접는 셋(terminal.html .mkeys.picking)
   mcompEl = el('textarea', { class: 'mcomp', rows: '1', placeholder: '여기에 쓰고 보내기',
     autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'enter', 'aria-label': '터미널에 보낼 글' });
   msendEl = tbtn('', '보내기', mobileSend);

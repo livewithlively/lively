@@ -11,6 +11,7 @@ import { ACTIVITY_TYPE_LABEL, api, el, fmtNum, relTime, renderMarkdown, sv } fro
 import { ICONS } from './lib/icon-paths.js';   // #4233 — 「진척시킨 프로젝트」는 프로젝트 그림(과녁)
 import { sessionTermUrl } from './lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
 import { fmtDateTime } from './projects.js';
+import { setGlyph } from './lib/glyph-icon.js';
 
 
 // ════════════════════════════════════════════
@@ -210,7 +211,7 @@ function activityTimelineRow(a, nameOf) {
   const toggle = () => {
     if (!built) { built = true; detail.append(activityDetailView(a, nameOf)); }
     open = !open; detail.hidden = !open; row.classList.toggle('open', open);
-    caret.textContent = open ? '▾' : '▸';
+    setGlyph(caret, open ? '▾' : '▸');
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
   };
   head.addEventListener('click', toggle);

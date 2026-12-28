@@ -7,6 +7,7 @@ import { reviewNavBadge } from './review.js';   // #837 검토 대기 배지(대
 //  카테고리 묶음(#1631) — 계약(타입·조회·이름)은 category-form.ts 한 벌뿐이다(그쪽 머리말 참조).
 import { catGroupName, fetchCategoryGroups, type CatGroup } from './category-form.js';
 import { isCategoryHomeDoc, KN_UNCAT, knFetchAuthoredTree, knFetchCategoryIndex, knFetchUncategorizedCount, knFolderFirstSort, knPageIcon } from './wiki-data.js';
+import { setGlyph } from './lib/glyph-icon.js';
 
 // WIKI 인덱스(#336) — '전체' 하위 '인덱스(핀)' 필터의 가짜 카테고리 센티넬. data-cat-val 위임에 실린다.
 const KN_INDEXED = '__indexed__';
@@ -70,7 +71,7 @@ function knCatGroup(label: string, countEl?: any, opts?: { key?: string; title?:
     countEl || null, caret);
   const grp = el('details', { class: 'kn-space-group' + (opts && opts.fix ? ' kn-space-fix' : ''),
     'data-grp': key, open }, head);
-  grp.addEventListener('toggle', () => { caret.textContent = (grp as any).open ? '▾' : '▸'; });
+  grp.addEventListener('toggle', () => { setGlyph(caret, (grp as any).open ? '▾' : '▸'); });
   //  접힘은 **사람이 머리를 눌렀을 때만** 기억한다 — 검색이 강제로 펴는 것(knSideFilterNav)은 사람의
   //   결정이 아니라서 기억을 덮으면 안 된다. 클릭 시점의 open 은 아직 뒤집히기 전이라 «지금 열림 = 곧 닫힘» 이다.
   head.addEventListener('click', () => { knSetGroupCollapsed(key, (grp as any).open); });
@@ -108,7 +109,7 @@ function knNavCatNode(c, on, onOpen, isMine?: boolean, favOpts?: any) {
     ev.preventDefault(); ev.stopPropagation();   // 행 클릭(카테고리 필터 위임)과 분리
     opened = !opened;
     kids.hidden = !opened;
-    tw.textContent = opened ? '▾' : '▸';
+    setGlyph(tw, opened ? '▾' : '▸');
     tw.setAttribute('aria-expanded', String(opened));
     if (!opened || loaded) return;
     busy(kids, el('div', { class: 'kn-nav-note', text: '불러오는 중…' }));
@@ -159,7 +160,7 @@ function knNavDocNode(r, depth, onOpen, childN?: Map<string, number>) {
     ev.preventDefault(); ev.stopPropagation();
     opened = !opened;
     kids.hidden = !opened;
-    tw.textContent = opened ? '▾' : '▸';
+    setGlyph(tw, opened ? '▾' : '▸');
     tw.setAttribute('aria-expanded', String(opened));
     if (!opened || loaded) return;
     busy(kids, el('div', { class: 'kn-nav-note', text: '불러오는 중…' }));

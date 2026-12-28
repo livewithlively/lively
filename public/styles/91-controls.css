@@ -1,0 +1,311 @@
+/* ── 공통 조작부(#6920) ────────────────────────────────────────────────────────────────────────
+   화면마다 따로 그리던 선택 탭 · 드롭다운 · 알약 단추를 여기 한 벌로 맞춘다. 새 화면도 이 묶음의 클래스를 목록에 더해 쓴다.
+     1) 선택 탭   : 여럿 중 하나를 고른다. 회색 홈 안에서 흰 손잡이가 미끄러진다(web/lib/selection-motion.ts 가 움직인다).
+     2) 드롭다운  : 화살표의 모양 · 크기 · 자리가 어디서나 같다.
+     3) 도구 줄   : 한 줄에 선 단추 · 칩 · 칸은 높이와 글자 크기가 같다.
+   크기와 모양은 애플 iOS 27 의 선택 탭(작은 것 32 · 손가락용 44)을 따른다.
+   :is(#lv-ctl, …) 의 #lv-ctl 은 실제 요소가 아니다. 앱 스타일이 뒤늦게 붙어도 이 규칙이 이기게 하는 자리다.
+   선택 탭의 목록은 selection-motion.ts 의 두 목록과 같아야 한다(시험이 맞춰 본다). */
+:root { --ctl-h: 32px; --ctl-fs: 13.5px; --seg-h: 32px; --seg-fs: 13.5px; --seg-px: 13px; }
+@media (max-width: 640px) { :root { --ctl-h: 40px; --ctl-fs: 15px; --seg-h: 44px; --seg-fs: 15px; --seg-px: 12px; } }
+
+/* 1) 선택 탭 ─────────────────────────────── */
+:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav) {
+  position: relative; isolation: isolate; display: inline-flex; flex-wrap: nowrap; align-items: stretch; gap: 0; box-sizing: border-box; width: auto; max-width: 100%; min-width: 0;
+  height: var(--seg-h); min-height: 0; padding: 2px; border: 0; border-radius: 999px; background: var(--seg-track); box-shadow: none; overflow: visible; touch-action: pan-y;
+}
+:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav) > :is(button, a, [role="tab"], [role="radio"]) {
+  position: relative; z-index: 1; display: inline-flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: 5px; box-sizing: border-box; width: auto; min-width: 0; height: auto; min-height: 0; margin: 0;
+  padding: 0 var(--seg-px); border: 0; border-radius: 999px; background: none; box-shadow: none; color: var(--ink-sub); font: inherit; font-size: var(--seg-fs); font-weight: 600; line-height: 1; letter-spacing: -.01em; white-space: nowrap; cursor: pointer;
+}
+:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav) > :is(button, a, [role="tab"], [role="radio"]):is(.on, .is-on, .active, [aria-selected="true"], [aria-checked="true"], [aria-pressed="true"], [aria-current="true"]) {
+  color: var(--ink); background: var(--seg-thumb); box-shadow: 0 1px 3px rgba(var(--shadow-ink), .1), 0 3px 8px rgba(var(--shadow-ink), .08);
+}
+:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav)[hidden] { display: none; }
+/* 휴대폰에서만 선택 탭 — 컴퓨터에서는 쪽을 가르는 밑줄 탭이다 */
+@media (max-width: 640px) {
+  :is(#lv-ctl, .aj-tabs, .st-tabs, .seg-tabs) {
+    position: relative; isolation: isolate; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: stretch; gap: 0; box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; height: var(--seg-h); min-height: 0;
+    padding: 2px; border: 0; border-radius: 999px; background: var(--seg-track); box-shadow: none; overflow: visible; touch-action: pan-y;
+  }
+  :is(#lv-ctl, .aj-tabs, .st-tabs, .seg-tabs) > :is(button, a, [role="tab"]) {
+    position: relative; z-index: 1; display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 5px; box-sizing: border-box; width: auto; min-width: 0; height: auto; min-height: 0; margin: 0;
+    padding: 0 10px; border: 0; border-radius: 999px; background: none; box-shadow: none; color: var(--ink-sub); font: inherit; font-size: var(--seg-fs); font-weight: 600; line-height: 1; letter-spacing: -.01em; white-space: nowrap; text-align: center; cursor: pointer;
+  }
+  :is(#lv-ctl, .aj-tabs, .st-tabs, .seg-tabs) > :is(button, a, [role="tab"]):is(.on, .is-on, .active, [aria-selected="true"], [aria-current="true"]) {
+    color: var(--ink); background: var(--seg-thumb); box-shadow: 0 1px 3px rgba(var(--shadow-ink), .1), 0 3px 8px rgba(var(--shadow-ink), .08);
+  }
+  :is(#lv-ctl, .aj-tabs, .st-tabs, .seg-tabs) > :is(button, a, [role="tab"])::after { display: none; }
+}
+/* 움직이는 손잡이가 서면 단추의 바탕은 비운다 — 두 겹이 어긋나 겹쳐 보이던 자리다. */
+:is(#lv-ctl, .lv-selection-motion) > :is(button, a, [role="tab"], [role="radio"]):is(.on, .is-on, .active, [aria-selected="true"], [aria-checked="true"], [aria-pressed="true"], [aria-current="true"]) { background: none; border-color: transparent; box-shadow: none; }
+:is(#lv-ctl, .lv-selection-motion) > .lv-selection-indicator {
+  position: absolute; z-index: 0; box-sizing: border-box; margin: 0; border: 0; border-radius: 999px; pointer-events: none; background: var(--seg-thumb);
+  box-shadow: 0 1px 3px rgba(var(--shadow-ink), .1), 0 3px 8px rgba(var(--shadow-ink), .08); transition: scale .22s cubic-bezier(.2, .8, .2, 1), background-color .18s, box-shadow .18s;
+}
+:is(#lv-ctl, .lv-selection-motion) > .lv-selection-indicator[hidden] { display: none; }
+/* 쥐거나 옮기는 동안은 유리가 된다 — 뒤가 비치고 가장자리에 빛이 돈다. */
+:is(#lv-ctl, .lv-selection-motion).is-pressing > .lv-selection-indicator { scale: 1.05 1.14; }
+:is(#lv-ctl, .lv-selection-motion).is-pressing > .lv-selection-indicator, :is(#lv-ctl, .lv-selection-motion) > .lv-selection-indicator.is-moving {
+  background: color-mix(in srgb, var(--seg-thumb) 34%, transparent); -webkit-backdrop-filter: blur(3px) saturate(180%); backdrop-filter: blur(3px) saturate(180%);
+  box-shadow: inset 0 0 0 .75px var(--seg-edge), inset 0 3px 4px -2px var(--seg-edge), inset 0 -3px 5px -3px rgba(var(--shadow-ink), .28), 0 3px 10px rgba(var(--shadow-ink), .16);
+}
+:is(#lv-ctl, .lv-selection-motion) > :is(button, a, [role="tab"], [role="radio"]):focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+/* 자리가 모자라면 여백, 그다음 개수를 줄인다(selection-motion.ts 의 fit) */
+:is(#lv-ctl, .lv-selection-motion).is-tight > :is(button, a, [role="tab"], [role="radio"]) { flex: 1 1 auto; padding: 0 6px; gap: 3px; }
+:is(#lv-ctl, .lv-selection-motion).is-tighter > :is(button, a, [role="tab"], [role="radio"]) { padding: 0 3px; font-size: 13px; letter-spacing: -.03em; }
+:is(#lv-ctl, .lv-selection-motion).is-tighter > :is(button, a, [role="tab"], [role="radio"]) > svg { display: none; }
+/* 폭을 채우는 자리 */
+@media (max-width: 640px) {
+  :is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-fchips, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .v2set-seg, .pn-tk-seg) { display: flex; width: 100%; }
+}
+/* 제목 줄에 붙는 작은 것 */
+:is(#lv-ctl, .dash-wh-chips, .pjv-gt-scales) { --seg-h: 28px; --seg-fs: 12.5px; --seg-px: 10px; flex: none; }
+@media (max-width: 640px) { :is(#lv-ctl, .dash-wh-chips, .pjv-gt-scales) { --seg-h: 36px; --seg-fs: 13.5px; } }
+
+/* 2) 드롭다운 ─────────────────────────────── */
+:is(#lv-ctl, select):not([multiple], [size], .shx-select) {
+  -webkit-appearance: none; appearance: none; background-image: var(--ctl-chev); background-repeat: no-repeat; background-size: 14px 14px; background-position: right 9px center; padding-right: 28px; text-overflow: ellipsis;
+}
+:is(#lv-ctl, .v2-run-sel, .dt-chip-sel):not(.shx-select) { background-size: 13px 13px; background-position: right 5px center; padding-right: 21px; }
+
+/* 3) 도구 줄 ─────────────────────────────── */
+:is(#lv-ctl, .v2-sa-pick, .v2-bin-pick, .v2-src-who, .v2-omni-opt, .shx-pick) { box-sizing: border-box; height: var(--ctl-h); min-height: 0; margin: 0; border: 1px solid var(--line-net-2); border-radius: 999px; background-color: var(--surface); color: var(--ink-sub); font: inherit; font-size: var(--ctl-fs); font-weight: 600; line-height: 1.2; }
+:is(#lv-ctl, .v2-sa-pick, .v2-bin-pick, .v2-src-who) { padding: 0 30px 0 13px; background-position: right 11px center; }
+:is(#lv-ctl, .v2-sa-pick, .v2-bin-pick, .v2-src-who, .v2-omni-opt, .shx-pick):hover { background-color: var(--bg-tint); }
+
+.v2-sa-chip { box-sizing: border-box; height: var(--ctl-h); font-size: var(--ctl-fs); font-weight: 600; }
+.v2-sa-tools > .v2-sa-tb { height: var(--ctl-h); font-size: var(--ctl-fs); font-weight: 600; }
+.v2-sa-tools > .v2-sa-tb.ic { width: var(--ctl-h); border-radius: 999px; }
+.v2-sa-tools > .v2-sa-new { box-sizing: border-box; border-radius: 999px; height: var(--ctl-h); font-size: var(--ctl-fs); }
+.v2-sa-tools > .v2-sa-q { box-sizing: border-box; height: var(--ctl-h); font-size: var(--ctl-fs); }
+@media (max-width: 640px) {
+  /* 고르는 칸과 오른쪽 단추가 첫 줄, 상태 칩은 다음 줄. 찾기를 열면 찾는 칸이 한 줄을 다 쓴다. */
+  .v2-sa .v2-sa-tools, .pjv-sl .v2-sa-tools { height: auto; min-height: 56px; flex-wrap: wrap; gap: 8px; padding: 8px 12px; overflow: visible; }
+  .pjv-sl .v2-sa-tools { padding: 8px 0; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > * { position: static; box-shadow: none; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-session-manage-menu { position: relative; }
+  .v2-sa .v2-sa-tools > .v2-sa-pick, .pjv-sl .v2-sa-tools > .v2-sa-pick { flex: 0 1 auto; min-width: 0; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-tb.ic { margin-left: auto; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools:has(> .v2-sa-q) > .v2-sa-new { margin-left: auto; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-q { order: 2; flex: 1 0 100%; width: 100%; font-size: 16px; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-chip { order: 3; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-new { width: var(--ctl-h); padding: 0; justify-content: center; }
+  .pjv-sl .v2-sa-tools > .sp { display: none; }
+  .pjv-sl .v2-sa-tools > .pjv-sl-count { margin-left: auto; }
+  .pjv-sl .v2-sa-tools > .v2-sa-chip { order: 1; }
+  .pjv-sl .v2-sa-tools > .pjv-sl-count { order: 2; }
+  /* 프로젝트 보드의 도구 줄 — 왼쪽 묶음(묶기 · 보기)과 오른쪽 묶음(거르기 · 찾기)이 넘치면 두 줄로 선다. */
+  .pjv-board-toolbar.card-head { flex-wrap: wrap; row-gap: 0; overflow: visible; }
+  .pjv-board-toolbar .card-head-actions { margin-left: 0; }
+  /* 암호 관리의 묶음 — 줄을 바꿔 다 보인다. */
+  .pw-app > .pw-nav { flex-wrap: wrap; overflow: visible; }
+  .pw-app > .pw-nav > .pw-nav-g { flex-wrap: wrap; }
+}
+:is(#lv-ctl, .v2-bin-tools) > :is(.v2-bin-pick, .v2-bin-tgl, button:not([role="tab"])) { box-sizing: border-box; height: var(--ctl-h); min-height: 0; border-radius: 999px; font-size: var(--ctl-fs); font-weight: 600; }
+.v2-bin-tools > .v2-bin-sort { min-height: 0; font-size: var(--ctl-fs); }
+.v2-tx-page .v2-tx-tools > *, .v2-tx .v2-tx-tools > :is(button, label) { box-sizing: border-box; height: 36px; font-size: 13.5px; }
+.wk-folio-actions > .wk-folio-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box; height: 30px; padding: 0 10px; font-size: 12.5px; line-height: 1; }
+.wk-folio-actions > .wk-more { width: 32px; padding: 0; }
+.wk-propline { align-items: center; font-size: 12.5px; }
+.wk-propline > * { font-size: 12.5px; line-height: 18px; }
+@media (max-width: 640px) { .wk-folio-actions > .wk-folio-btn { height: 40px; font-size: 15px; } .wk-folio-actions > .wk-more { width: 40px; } }
+.aj-page .aj-c-acts > * { box-sizing: border-box; height: var(--ctl-h); min-height: 0; padding: 0 13px; font-size: 13.5px; line-height: 1; }
+.aj-page .aj-c-acts svg { display: block; flex: none; width: 15px; height: 15px; margin: 0; }
+.v2-studio-intro-act > * { box-sizing: border-box; height: 44px; min-height: 0; font-size: 15px; }
+.v2-studio-top > :is(button, a) { font-size: 13px; }
+.v2-app-space-head > * { line-height: 20px; }
+
+/* 4) 화면별 자리 ─────────────────────────────── */
+/* 세션 정보 창(session-chat.ts openMore) — 좁은 화면. 줄마다 이름은 왼쪽, 값과 단추는 오른쪽 한 줄이고 단추의 폭이 같다. */
+@media (max-width: 760px) {
+  .v2me.v2set { border-radius: 16px; overflow: hidden; }
+  .v2me.v2set .v2me-h { padding: 14px 10px 10px 16px; border-bottom: 0; }
+  .v2me.v2set .v2set-nav { flex: none; align-self: stretch; margin: 0 16px 6px; }
+  .v2me.v2set .v2set-nav > .v2me-nav-b > .v2me-nav-ic { display: none; }
+  .v2me.v2set .v2me-cont { padding: 0 16px 24px; }
+  .v2me.v2set .v2set-seg { --seg-h: 36px; --seg-fs: 14px; margin: 8px 0 4px; }
+  .v2me.v2set .v2set-row { flex-wrap: nowrap; gap: 12px; min-height: 60px; padding: 8px 0; }
+  .v2me.v2set .v2set-row > .v2set-t { flex: 1 1 0; min-width: 0; max-width: none; }
+  .v2me.v2set .v2set-row:has(> .v2set-v) > .v2set-t { flex: 1 0 auto; }
+  .v2me.v2set .v2set-t .n { font-size: 15px; line-height: 20px; }
+  .v2me.v2set .v2set-t .m { font-size: 13px; line-height: 18px; }
+  .v2me.v2set .v2set-v { flex: 0 1 auto; min-width: 0; max-width: none; font-size: 15px; line-height: 20px; }
+  .v2me.v2set .v2set-row > .btn { box-sizing: border-box; min-width: 72px; height: 36px; min-height: 36px; padding: 0 12px; border-radius: 999px; font-size: 15px; justify-content: center; }
+  .v2me.v2set .v2set-row > .btn::after { content: ""; position: absolute; inset: -4px 0; }   /* 보이는 높이는 36, 누르는 높이는 44 */
+  .v2me.v2set .v2set-row > .btn { position: relative; }
+  /* 고르는 칸이 있는 줄 — 이름 아래에 칸이 전체 폭으로 선다. 글자가 잘리던 자리다. */
+  .v2me.v2set .v2set-row:is(.v2set-row-run, .v2set-row-spec) { flex-wrap: wrap; row-gap: 8px; padding: 12px 0; }
+  .v2me.v2set .v2set-row-run > .v2set-t { flex: 1 0 100%; }
+  .v2me.v2set .v2set-row > .v2set-sel { flex: 0 1 58%; width: 58%; min-width: 0; }
+  .v2me.v2set .v2set-row-spec > .v2set-sel { flex: 1 0 100%; width: 100%; max-width: none; }
+  .v2me.v2set .v2set-run { display: grid; grid-template-columns: 1fr 1fr; flex: 1 0 100%; gap: 8px; }
+  .v2me.v2set .v2set-run > :is(.dt-chip-sel, .dt-chip):first-of-type, .v2me.v2set .v2set-run > .dt-chip-sel:not([hidden]):nth-child(2) { grid-column: 1 / -1; }
+  .v2me.v2set .v2set-run > .dt-chip-sel { width: 100%; }
+  .v2me.v2set .v2set-step > .btn { box-sizing: border-box; width: 44px; height: 40px; min-height: 40px; padding: 0; justify-content: center; border-radius: 11px; }
+  .v2me.v2set .v2set-run > .dt-chip { font-size: 15px; line-height: 20px; }
+}
+.v2set .v2set-sel, .v2set-pane .v2set-run > .dt-chip-sel { box-sizing: border-box; height: 32px; padding: 0 30px 0 11px; border: 1px solid var(--line-net-2); border-radius: 9px; background-color: var(--surface); background-size: 14px 14px; background-position: right 10px center; color: var(--ink); font-size: 13px; line-height: 1.2; }
+@media (max-width: 760px) { .v2set .v2set-pane :is(.v2set-sel, .v2set-run > .dt-chip-sel) { max-width: none; height: 44px; min-height: 44px; padding-left: 13px; border-radius: 11px; font-size: 16px; } }
+
+/* 내 설정(v2/me-modal.ts) — 휴대폰은 목록에서 골라 들어간다. */
+.v2me-bk, .v2me-nav-go { display: none; }
+@media (max-width: 760px) {
+  .v2me.is-me:not(.at-pane) :is(.v2me-cont, .st-svb), .v2me.is-me.at-pane .v2me-nav { display: none; }
+  .v2me.is-me .v2me-nav { flex: 1; min-height: 0; flex-flow: column nowrap; gap: 0; padding: 12px 0 16px; border: 0; background: var(--surface); overflow-y: auto; }
+  .v2me.is-me .v2me-id { flex: none; padding: 4px 60px 14px 16px; border-bottom: 1px solid var(--line); }
+  .v2me.is-me .v2me-id .v2me-ava { width: 44px; height: 44px; }
+  .v2me.is-me .v2me-nav-b { box-sizing: border-box; flex: none; width: 100%; min-height: 50px; gap: 13px; padding: 0 16px; border-radius: 0; background: none; color: var(--ink); font-size: 16px; font-weight: 500; }
+  .v2me.is-me .v2me-nav-b:active { background: var(--bg-tint-2); }
+  .v2me.is-me .v2me-nav-b > .v2me-nav-ic { width: 21px; height: 21px; color: var(--ink-sub); }
+  .v2me.is-me .v2me-nav-b > .v2me-nav-dot { margin-left: 0; }
+  .v2me.is-me .v2me-nav-go { display: block; flex: none; order: 9; width: 17px; height: 17px; margin-left: auto; fill: none; stroke: var(--muted-2); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .v2me.is-me .v2me-nav-sp { display: block; flex: none; height: 1px; min-height: 0; margin: 8px 16px; background: var(--line); }
+  .v2me.is-me .v2me-nav-out { color: var(--danger-ink); }
+  .v2me.is-me .v2me-nav-out > .v2me-nav-ic { color: inherit; }
+  .v2me.is-me.at-pane .v2me-bk { display: flex; align-items: center; gap: 4px; flex: none; align-self: flex-start; height: 44px; margin: 8px 0 0 6px; padding: 0 10px 0 4px; border: 0; border-radius: 999px; background: none; color: var(--ink-sub); font: inherit; font-size: 16px; font-weight: 500; }
+  .v2me.is-me .v2me-bk > .v2me-x-ic { width: 22px; height: 22px; }
+  .v2me.is-me .v2me-x { top: 8px; right: 8px; width: 44px; height: 44px; }
+  .v2me.is-me .v2me-pane { padding-top: 6px; }
+}
+
+/* 홈의 시키는 칸(v2/launch-composer.ts) — 휴대폰. 글은 16 안쪽에서 시작하고, 아랫줄의 단추 넷은 높이 36 으로 같다. */
+@media (max-width: 640px) {
+  .v2-home-launch .v2-launch { padding: 14px 12px 12px; border-radius: 24px; }
+  .v2-home-launch .v2-launch-in { box-sizing: border-box; min-height: 58px; padding: 0 4px; }
+  .v2-home-launch .v2-launch-row { flex-wrap: nowrap; align-items: center; gap: 8px; margin-top: 8px; }
+  .v2-home-launch .v2-launch-row :is(.v2-launch-att, .v2-launch-gear, .v2-launch-send) {
+    position: relative; box-sizing: border-box; flex: none; width: 36px; height: 36px; min-width: 0; min-height: 0; padding: 0; justify-content: center; border: 0; border-radius: 50%; background: var(--seg-track); color: var(--ink-sub); align-self: center; box-shadow: none;
+  }
+  .v2-home-launch .v2-launch-row :is(.v2-launch-att, .v2-launch-gear) svg { width: 19px; height: 19px; }
+  .v2-home-launch .v2-launch-row :is(.v2-launch-att, .v2-launch-gear, .v2-launch-send, .v2-phone-home-run-toggle)::after { content: ""; position: absolute; inset: -4px; }   /* 보이는 높이는 36, 누르는 높이는 44 */
+  .v2-home-launch .v2-phone-home-pulse { width: 28px; height: 28px; }
+  .v2-home-launch .v2-launch-act { gap: 8px; margin: 0; align-self: center; }
+  .v2-home-launch .v2-launch-ctl { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; }
+  .v2-home-launch .v2-phone-home-run-toggle { position: relative; box-sizing: border-box; min-width: 0; height: 36px; min-height: 0; margin: 0; gap: 4px; padding: 0 10px 0 13px; border-radius: 999px; background: var(--seg-track); color: var(--ink-sub); font-size: 14px; font-weight: 600; line-height: 1; }
+  .v2-home-launch .v2-phone-home-run-toggle > .where { flex: 0 1 auto; min-width: 0; line-height: 1.3; }
+  .v2-home-launch .v2-phone-home-run-toggle > .which { flex: none; line-height: 1.3; }
+  .v2-home-launch .v2-phone-home-run-toggle > svg { width: 14px; height: 14px; margin-left: 1px; stroke-width: 2.2; }
+}
+/* 통합 검색(v2/omni.ts) — 휴대폰은 종류 고르기 한 줄, 기간 · 차례 한 줄. 옆으로 밀어야 보이던 것이 없어진다. */
+@media (max-width: 640px) {
+  .v2-omni-filters { flex-wrap: wrap; height: auto; gap: 8px; padding: 10px 16px; overflow: visible; }
+  .v2-omni-filters > .v2-omni-tools { flex: 1 0 100%; margin: 0; gap: 8px; }
+}
+:is(#lv-ctl, .v2-omni-opt) { gap: 6px; padding: 0 11px 0 12px; }
+:is(#lv-ctl, .v2-omni-opt).on { border-color: var(--line-net-2); background-color: var(--bg-tint-2); color: var(--ink); }
+:is(#lv-ctl, .v2-omni-opt) > .v2-omni-opt-ic { width: 15px; height: 15px; opacity: 1; }
+:is(#lv-ctl, .v2-omni-opt) > .v2-omni-opt-ic:last-child { width: 14px; height: 14px; stroke-width: 2.2; }
+
+/* 세션 자료 칸(v2/panes.ts · panes-files.ts) — 휴대폰. 탭 · 더하기 · 닫기와 도구 줄의 높이와 글자 크기를 하나로 맞춘다. */
+@media (max-width: 640px) {
+  .pn-tabbar > .pn-tabs { gap: 4px; padding: 0 4px 0 8px; }
+  .pn-tabbar .pn-tabwrap { height: 38px; border-radius: 10px; }
+  .pn-tabbar .pn-tab { font-size: 15px; line-height: 20px; }
+  .pn-tabbar .pn-tab-lead { width: 24px; height: 24px; }
+  .pn-tabtail { gap: 0; }
+  .pn-tabtail > :is(.pn-tab-add, .pn-pane-hide, .pn-tab-more) { width: 40px; min-width: 40px; color: var(--ink-sub); }
+  .pn-fhead .pn-ftools { gap: 6px; }
+  .pn-ftools :is(.btn-text, .pn-fbtn, input.pn-ffind) { box-sizing: border-box; height: 40px; min-height: 40px; min-width: 40px; border-radius: 10px; font-size: 15px; line-height: 20px; font-weight: 500; }
+  .pn-ftools > .btn-text, .pn-ftools > .pn-upgrp { border: 1px solid var(--line-net); background: var(--bg); }
+  .pn-ftools > .pn-upgrp { border-radius: 10px; overflow: hidden; }
+  .pn-ftools > .pn-upgrp > .btn-text { height: 38px; min-height: 38px; }
+  .pn-ftools > .pn-upgrp > .pn-up-main { padding: 0 6px 0 10px; }
+  .pn-ftools > .pn-upgrp > .pn-up-car { min-width: 30px; width: 30px; }
+  .pn-ftools > .btn-text { padding: 0 11px; }
+  .pn-fhead .pn-ftools { flex-wrap: wrap; }
+  .pn-ftools > input.pn-ffind { order: -1; flex: 1 0 100%; font-size: 16px; }   /* 찾는 칸이 한 줄, 나머지 단추가 한 줄 */
+}
+
+/* 꺼진 세션의 입력 줄(chat-view.ts) — 켜진 세션의 입력 줄(terminal.html #mdock)과 같은 단추다. */
+@media (max-width: 640px) {
+  .sc-chat .livc-tui .tui-box { gap: 8px; }
+  .sc-chat .livc-tui .tui-box-acts { margin: 0; align-self: flex-end; }
+  .sc-chat .livc-tui .tui-box :is(.v2-launch-att, .tui-send) { flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 40px; height: 40px; min-width: 0; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--muted) 16%, var(--bg)); color: var(--ink); }
+  .sc-chat .livc-tui .tui-box .tui-send { background: var(--brand-mint, #16C79A); color: var(--on-fill); }
+  .sc-chat .livc-tui .tui-box .tui-stop { background: var(--danger-bg); color: var(--danger-ink); }
+  .sc-chat .livc-tui .tui-box .tui-send[hidden] { display: none; }
+  .sc-chat .livc-tui .tui-box :is(.v2-launch-att, .tui-send) svg { width: 20px; height: 20px; }
+}
+/* 애자일의 탭 줄 — 민트 머리줄 위에 서는 선택 탭. 홈과 손잡이를 머리줄 글자색에서 섞는다. */
+@media (max-width: 640px) {
+  :is(#lv-ctl, .aj-page > .aj-top) { height: auto; min-height: 0; padding: 8px 14px; border-bottom: 0; }
+  :is(#lv-ctl, .aj-page > .aj-top) > .aj-tabs { flex: 1 1 100%; margin: 0; }
+}
+
+/* 5) 컴퓨터 화면에서 어긋나 있던 자리 */
+.v2-car:not(.none) { display: inline-grid; place-items: center; }
+.v2-car > svg { display: block; }
+.v2-frame-pop svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
+.v2-now-h { align-items: center; gap: 12px; margin-bottom: 6px; }
+.v2-now-h > .v2-k { margin-bottom: 0; }
+.v2-now-acts { display: inline-flex; align-items: center; gap: 6px; }
+.cnh-find { width: 290px; }
+.cnh-device-more svg { width: 16px; height: 16px; }
+@media (min-width: 641px) { .v2-bin-tools > .v2-bin-search { flex: 0 1 240px; min-width: 220px; } }
+.pjv-tgroup-head-cols > .pjv-tcell > .pjv-addcol-btn, .pjv-list-colhead > .pjv-tcell > .pjv-addcol-btn { padding: 1px; }
+/* 셸이 액자 오른쪽 위에 얹는 «새 창에서 열기»(24×24) 자리 — 프로젝트 상세의 단추 줄이 그 밑에 깔리지 않게 비운다. */
+body.embed .proj-detail-back { padding-right: 34px; }
+@media (max-width: 640px) {
+  .v2-frame-pop { display: none; }   /* 휴대폰에는 새 창이 없다 — 화면 오른쪽 위 단추와 겹치기만 했다 */
+  body.embed .proj-detail-back { padding-right: 0; }
+}
+
+/* 6) 휴대폰 화면의 왼쪽 시작선 — 화면마다 8 · 12 · 24 · 26 · 39 로 달랐다. 어느 화면이든 16 에서 시작한다. */
+@media (max-width: 640px) {
+  body.embed main { padding-inline: 16px; }
+  body.embed main.doc-mode { padding-inline: 0; }
+  body.embed :is(.pjv-proj-card, .pjv-listboard.pjv-has-side) { margin-inline: 0; }
+  body.embed .card.pjv-proj-card { padding-inline: 0; }
+  body.embed .pjv-has-side .pjv-side-main { --pjv-main-padl: 0px; --pjv-main-padr: 0px; }
+  body.embed .pjv-proj-card .pjv-board-header { padding-inline: 0; }
+  body.embed .pjv-board-toolbar .pjv-tasks-head-left { margin-left: -8px; }   /* 단추 안쪽 여백만큼 당겨 그림이 시작선에 선다 */
+  body.embed .pjv-crumb-leaf > .pjv-crumb { padding-inline: 0; }
+  body.embed .proj-detail-title { padding-inline: 0; }
+  .v2-livpage { padding-inline: 16px; }
+  .v2-app > .v2-frame-h, .v2-app:has(> .v2-frame[data-app-key="system"]) > .v2-frame-h { padding-inline: 16px; }
+  .v2-sa .v2-sa-top, .v2-sa .v2-sa-tools, .v2-tx .v2-tx-top, .v2-tx .v2-tx-tools { padding-inline: 16px; }
+  .v2-sa .v2-sa-body { padding-inline: 4px; }
+  .v2-past-page.v2-binpage, .v2-center.v2-binpage { padding-inline: 16px; }
+  .v2-binpage .v2-bin-tools { padding-inline: 0; }
+  .v2-binpage .v2-bin-tools > .v2-bin-search { flex: 1 1 100%; width: 100%; }
+  .v2-src .v2-src-chip { min-height: var(--ctl-h); padding: 0 14px; font-size: var(--ctl-fs); font-weight: 600; }
+  .st-bar input[type="search"], .st-bar .st-search { flex: 1 1 100%; width: 100%; max-width: none; }
+  /* 전체 설정의 목차 — 두 열이 줄마다 다른 자리에서 시작했다. */
+  body.embed .docs-side { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; padding-inline: 0; }
+  body.embed .docs-side .docs-side-group { margin: 0; min-width: 0; }
+  body.embed .docs-side .docs-side-title { padding-inline: 0; }
+  body.embed .docs-side .docs-item { padding-inline: 10px; margin-inline: -10px 0; }
+  /* 사이드바의 «이전 날짜» — 꺾쇠와 이름이 떨어져 있었다. */
+  .v2-home-cards .v2-older { display: flex; align-items: center; gap: 8px; }
+  .v2-home-cards .v2-older > * { margin: 0; padding: 0; line-height: 20px; }
+  .proj-detail-backlink { margin-left: -12px; }
+  .v2-trash-page .v2-bin-search, #v2-trash-q, .v2-main input.st-find { width: 100%; max-width: none; }
+  /* 스크럼 탭의 «아직 안 적음» 점은 이름 바로 곁에 */
+  :is(#lv-ctl, .aj-page .aj-tabs) .aj-nudge { top: 9px; right: auto; left: calc(50% + 1.65em); }
+}
+/* 7) 휴대폰 하단 막대 자리 — 본문이 막대 위에서 칼로 자른 듯 끊기고, 회색 화면 밑에는 흰 띠가 섰다.
+   바탕색을 그 화면의 색으로 잇고 끝을 20px 옅게 풀어, 유리 막대 밑으로 이어지는 것처럼 보이게 한다. */
+@media (max-width: 760px) {
+  #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]) { --pane-bg: var(--bg); background: var(--pane-bg); }
+  #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]):has(.aj-page, .ag-page, .v2-bld) { --pane-bg: var(--gray-bg-2); }
+  #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]):has(> .v2-app > .v2-frame) { --pane-bg: var(--frame-bg, var(--bg)); }
+  #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]):not(:has(.sc-wrap))::after {
+    --fade: min(20px, var(--phone-dock-space)); position: relative; z-index: 1; flex-basis: calc(var(--phone-dock-space) + var(--fade)); margin-top: calc(-1 * var(--fade));
+    background: linear-gradient(to bottom, color-mix(in srgb, var(--pane-bg) 0%, transparent), var(--pane-bg) max(1px, var(--fade)));
+  }
+}
+/* 8) 한 줄에 선 단추의 높이와 글자 */
+.v2-nav-core > button { height: 32px; }
+.v2-app-space-head > :is(.v2-k, button) { min-height: 26px; line-height: 26px; }
+:is(#lv-ctl, .wk-propline) :is(span, button, a) { font-size: 12.5px; line-height: 18px; }
+:is(#lv-ctl, .v2-bin-tools) > .v2-bin-search { box-sizing: border-box; height: var(--ctl-h); font-size: var(--ctl-fs); }
+:is(#lv-ctl, .v2-studio-intro-act) > * { box-sizing: border-box; height: 44px; min-height: 0; }
+.pjv-tm-top-r > * { box-sizing: border-box; height: 30px; }
+.pjv-tm-toolbar > button { box-sizing: border-box; height: 30px; min-width: 30px; }
+.v2-omni-top > .v2-omni-close { font-size: 13px; }
+@media (min-width: 641px) { .pjv-board-toolbar .pjv-tb-primary { font-size: 13.5px; } }
+@media (max-width: 640px) {
+  .pjh-wh > .pjh-wh-acts > * { box-sizing: border-box; height: 40px; min-height: 0; }
+  :is(#lv-ctl, .v2-bin-tools) > .v2-bin-search { font-size: 16px; }
+}
