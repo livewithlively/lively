@@ -678,6 +678,7 @@ t('GQ1 ★ 배선(#6922) — 앱을 끝내는 길은 모두 quitter 를 거치�
   assert.match(clear, /app\.dock\?\.hide\(\)[\s\S]*restore:[\s\S]*app\.dock\?\.show\(\)/, '독 아이콘을 치우거나 되돌리지 않는다');
   const ap = main.slice(main.indexOf('async function applyUpdate'), main.indexOf('function scheduleAutoApply'));
   assert.ok(ap.indexOf('guest.handOver()') > 0 && ap.indexOf('guest.handOver()') < ap.indexOf('u.quitAndInstall('), '가상 머신을 넘겨 두지 않고 다시 시작한다');
+  assert.equal(ap.match(/quitting = false;[^\n]*void guest\?\.comeBack\(\);/g)?.length, 2, '적용하지 못하고 남은 앱이 켜 둔 가상 머신을 다시 맡지 않는다');
   assert.match(main, /busy: [^\n]*guest\?\.busy\(\) \|\| quitter\.staying\(\)/, '종료를 누르고 남아 있는 앱이 업데이트하며 다시 뜬다');
 });
 

@@ -8,6 +8,11 @@ runs:
       with:
         go-version-file: desktop/guest-win/go.mod
         cache-dependency-path: desktop/guest-win/go.sum
+    # 윈도우 실행기의 시험은 고가 있는 여기에서만 돈다. 앱이 떠나고 다시 붙는 통로(link.go)는 윈도우의 유닉스 소켓을 쓰므로 윈도우에서 돌려야 뜻이 있다(#6922).
+    - if: runner.os == 'Windows'
+      shell: bash
+      working-directory: desktop/guest-win
+      run: go vet ./... && go test ./...
     - shell: bash
       working-directory: desktop
       run: node guest-build.mjs

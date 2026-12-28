@@ -642,13 +642,13 @@ async function applyUpdate() {
     // 다른 OS 는 종전처럼 quit 플래그를 되돌려 창 닫기 규약을 지킨다.
     const guard = setTimeout(() => {
       if (process.platform === "darwin") app.exit(0);
-      else { quitting = false; rmSync(REOPEN_FILE, { force: true }); void guest?.sync(); }
+      else { quitting = false; rmSync(REOPEN_FILE, { force: true }); void guest?.comeBack(); }
     }, process.platform === "darwin" ? 5_000 : 20_000);
     if (guard.unref) guard.unref();
     return { ok: true };
   } catch (e) {
     if (process.platform === "darwin") rmSync(MAC_UPDATE_HANDOFF_FILE, { force: true });
-    quitting = false; rmSync(REOPEN_FILE, { force: true }); void guest?.sync();
+    quitting = false; rmSync(REOPEN_FILE, { force: true }); void guest?.comeBack();
     const line = `업데이트 적용 실패: ${String(e?.message || e).slice(0, 200)}`;
     logLine({ stream: "raw", line }); updateNote = line; void refreshState();
     return { ok: false, error: line };

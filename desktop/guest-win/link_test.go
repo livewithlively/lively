@@ -142,6 +142,59 @@ func TestGivesUp(t *testing.T) {
 	}
 }
 
+// 앞의 실행기가 갑자기 죽어 소켓 파일만 남은 컴퓨터에서도 문을 연다. 열지 못하면 앱을 업데이트할 때마다 도는 작업이 끊긴다.
+func TestDoorAfterCrash(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("run", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dead := openDoor()
+	dead.SetUnlinkOnClose(false)
+	dead.Close()
+	if _, err := os.Lstat(appSocket); err != nil {
+		t.Fatalf("남은 파일을 만들지 못했다: %v", err)
+	}
+	l := openDoor()
+	if l == nil {
+		t.Fatal("남은 파일 때문에 문을 열지 못한다")
+	}
+	l.Close()
+}
+
+// 떠난 앱에게는 말하지 않는다. 처음 앱도, 다시 붙었던 앱도 같다.
+func TestSaysNothingToTheAppThatLeft(t *testing.T) {
+	b := start(t, time.Minute)
+	alone := func() {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			appMu.Lock()
+			none := app == nil
+			appMu.Unlock()
+			if none {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatal("떠난 앱을 붙들고 있다")
+			}
+		}
+	}
+	b.first.Close()
+	alone()
+	emit(map[string]any{"event": "ok"}) // 들을 앱이 없어도 멈추지 않는다
+	c := join(t)
+	c.Write([]byte("안녕\n"))
+	<-b.lines
+	c.Close()
+	alone()
+}
+
+// 컴퓨터가 잠든 동안에도 가는 시계여야 한다. 고의 시계는 잠든 동안 멈추는 값도 함께 들고 있어, 그대로 빼면 그 값으로 잰다.
+func TestWallClockSeesSleep(t *testing.T) {
+	if s := wallClock().String(); strings.Contains(s, " m=") {
+		t.Fatalf("잠든 시간을 재지 못한다: %s", s)
+	}
+}
+
 func TestNoDoorMeansNoWaiting(t *testing.T) {
 	for _, k := range []*keeper{{linger: time.Hour}, {linger: 0, door: &net.UnixListener{}}} {
 		if k.next() != nil {

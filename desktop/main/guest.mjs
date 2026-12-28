@@ -57,6 +57,35 @@ export function runnerLink(child, { onEvent = () => {} } = {}) {
   };
 }
 
+/**
+ * 앞의 앱이 켠 가상 머신과의 통로(#6922). 잇는 프로세스만 끝나면 다시 잇는다. 그 사이에 보낸 말은 이은 다음에 가므로 쓰는 쪽은 끊긴 것을 모른다.
+ *  붙을 곳이 없어졌을 때 비로소 끝난 것이다(exited). 통로가 끊긴 것을 꺼진 것으로 다루면 서버가 그 안의 세션을 끝난 것으로 적는다.
+ *  open 은 한 번 붙어 { link, hello } 를 준다. 켜져 있는 것이 없으면 null 이고, 있는데 답이 없으면 던진다.
+ */
+export async function steadyLink(open) {
+  const first = await open(); if (!first) return null;
+  let at = first.link, next = null, left = false, end; const exited = new Promise((ok) => { end = ok; });
+  const ready = async () => { while (next) await next.catch(() => {}); return at; };
+  const within = (ms, what, job) => { let t; return Promise.race([job, new Promise((_, no) => { t = setTimeout(() => no(Error(`timeout: ${what}`)), ms); })]).finally(() => clearTimeout(t)); };
+  const watch = () => void at.exited.then(async (x) => {
+    while (!left) {
+      let got; try { got = await (next = open()); } catch { continue; } finally { next = null; }   // 붙을 곳은 있는데 답이 늦다. 또 해 본다
+      if (!got) break;
+      at = got.link; if (!left) return watch(); at.leave();
+    }
+    end(x);
+  });
+  watch();
+  return { hello: first.hello, link: {
+    stays: true, exited, get heard() { return at.heard; },
+    send: (o) => { if (next) void ready().then((l) => l.send(o)); else at.send(o); },
+    call: (op, args, ms = 30_000) => (next ? within(ms, op, ready().then((l) => l.call(op, args, ms))) : at.call(op, args, ms)),
+    host: (command, event, ms = 20_000) => (next ? within(ms, event, ready().then((l) => l.host(command, event, ms))) : at.host(command, event, ms)),
+    leave: () => { left = true; at.leave(); },
+    kill: () => { at.kill(); try { process.kill(first.hello.pid); } catch { /* 벌써 끝났다 */ } },
+  } };
+}
+
 /** 실행기를 한 번 불러 답 하나를 받는다(준비 확인, 폴더 확인, 윈도우 기능 켜기). */
 export function askRunner(runner, args, input, { ms = 30_000, run = spawn, signal } = {}) {
   return new Promise((ok, no) => {
@@ -91,9 +120,11 @@ export function createGuest(o) {
   const save = () => { const t = `${settingsFile}.tmp`; writeFileSync(t, JSON.stringify(settings, null, 1), { mode: 0o600 }); renameSync(t, settingsFile); };
 
   let account = null, link = null, starting = null, abort = null, phase = "off";
+  let over = false;   // 앱이 끝나는 중이다. 이제 맡지도 켜지도 알리지도 않는다. 꺼졌다고 알린 다음에 쉬는 중이라고 하면 서버가 없는 앱을 기다린다
   let view = { state: "off", reason: "signed-out" }, readiness = null, lastStatus = null, busySince = now(), crashes = [], shares = new Map(), installing = new Set(), reportedAt = 0, asleep = false, tries = 0, retryAt = 0, toldNetwork = null, current = null, mute = 0, offline = 0, toolTries = {};
   const mine = () => account && (settings.accounts[account.key] ??= { enabled: false, lan: false, folders: [], harnesses: [] });
   function set(state, reason = null, percent) {
+    if (over) return;
     if (view.state === state && view.reason === reason && view.percent === percent) return;
     const quiet = view.state === state && view.reason === reason;   // 진행률만 바뀌었다
     view = { state, reason, ...(percent === undefined ? {} : { percent }) };
@@ -138,6 +169,7 @@ export function createGuest(o) {
 
   // ── 켜기 ──
   function start() {
+    if (over) return Promise.resolve(false);
     starting ??= boot().catch(async (e) => {
       log(`켜기 실패: ${e.stack ?? e}`);
       await halt();
@@ -272,25 +304,29 @@ export function createGuest(o) {
     return null;
   }
   const hear = (e) => { if (e.event === "failed" || e.event === "stopped") log(`실행기 ${e.event}: ${refused = String(e.reason ?? e.error ?? "")}`); else if (e.guest && e.event === "agent") log(`에이전트 ${e.version}`); };
+  /** 켜져 있는 실행기에 붙어 무엇이 도는지 묻는다. 켜져 있는 것이 없으면 붙는 프로세스가 곧바로 끝난다. 있으면 넉넉히 기다린다. 업데이트 직후에는 백신이 새 파일을 살피느라 늦다. */
+  async function openAttached() {
+    let l = null;
+    try { l = runnerLink(run(runner, ["attach"], { cwd: dir, stdio: ["pipe", "pipe", "ignore"], windowsHide: true }), { onEvent: hear }); return { link: l, hello: await l.host({ host: "hello" }, "hello", 30_000) }; }
+    catch (e) { l?.kill(); if (/^timeout/.test(e.message)) throw Error("켜져 있는 실행기가 답하지 않는다"); return null; }
+  }
   /**
    * 앞의 앱이 켜 둔 가상 머신이 있으면 다시 붙는다(#6922). 앱을 업데이트했거나, 앱이 오류로 꺼졌다가 다시 뜬 때다. 도는 세션은 앱이 없던 것을 모른다.
    *  그 가상 머신의 계정을 따라간다. 맡을 수 없는 것이면(설정을 마치지 못했거나, 그 계정에서 껐거나, 다른 계정으로 켜려는 참이면) 끄고 false 를 준다.
+   *  켜져 있는데 답이 없으면 던진다. 없는 것으로 치면 하나를 더 켜게 된다.
    */
   async function rejoin() {
     if (!Object.values(settings.accounts).some((x) => x.node)) return false;   // 켠 적이 없는 컴퓨터다
-    const child = run(runner, ["attach"], { cwd: dir, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
-    const l = runnerLink(child, { onEvent: hear });
-    const hello = await l.host({ host: "hello" }, "hello", 30_000).catch(() => null);   // 켜져 있는 것이 없으면 곧바로 끝난다. 있으면 넉넉히 기다린다. 업데이트 직후에는 백신이 새 파일을 살피느라 늦다
-    if (!hello) { l.kill(); return false; }
+    const me = account, got = await steadyLink(openAttached); if (!got) return false;
+    const { link: l, hello } = got;
     if (!readiness) await check();
-    l.kill = () => { child.kill(); try { process.kill(hello.pid); } catch { /* 벌써 끝났다 */ } };
-    l.stays = l.attached = true;
     const { gateway, member, version } = hello.spec?.app ?? {}, key = gateway && member && accountKey(gateway, member), a = settings.accounts[key], spec = a && await haveRelease(files, version);
     const s = await l.call("status").catch((e) => { log(`다시 붙은 뒤 상태 확인: ${e.message}`); return null; });   // 바빠서 답이 늦은 것은 tick 이 가린다
-    if (over || !spec || !a.node || !a.enabled || a.off || s?.configured === false || (account && account.key !== key)) { log("켜져 있던 가상 머신을 맡을 수 없어 끈다"); await stop(l); return false; }
+    if (account !== me || (me && me.key !== key) || !spec || !a.node || !a.enabled || a.off || s?.configured === false) { log("켜져 있던 가상 머신을 맡을 수 없어 끈다"); await stop(l); return false; }
     account ??= { gateway, member, key }; link = l; phase = "running"; void l.exited.then((x) => ended(l, x));
     current = { spec, memoryMb: hello.spec.memoryMb, config: null };
-    lastStatus = s && { ...s, sandboxes: s.sandboxes ?? 1 }; busySince = now(); shares = new Map(); toldNetwork = null; mute = 0; offline = 0; toolTries = {}; tries = 0; keepTools();
+    lastStatus = { ...s, sandboxes: s?.sandboxes ?? 1 };   // 세지 못했으면 도는 것으로 친다. 없다고 치면 앱을 종료할 때 도는 세션까지 꺼진다
+    busySince = now(); shares = new Map(); toldNetwork = null; mute = 0; offline = 0; toolTries = {}; tries = 0; if (s) keepTools();
     log(`켜져 있던 가상 머신에 다시 붙었다: ${version}, 세션 ${s?.sandboxes ?? "?"}개`);
     await syncNetwork(l).catch((e) => log(`네트워크 설정: ${e.message}`)); await syncFolders().catch((e) => log(`폴더 연결: ${e.message}`));
     if (link !== l) return false;
@@ -362,10 +398,7 @@ export function createGuest(o) {
     const had = (lastStatus?.sandboxes ?? 0) > 0, was = phase;
     link = null; lastStatus = null; current = null; shares = new Map();
     if (was !== "running") return;
-    phase = "off";
-    if (!l.attached) return fell(had);
-    //  앞의 앱이 켠 가상 머신과 잇는 통로만 끊겼을 수 있다. 다시 붙어 보고, 정말 꺼졌을 때만 꺼졌다고 알린다. 서버는 그 말을 들으면 그 안의 세션을 끝난 것으로 적는다.
-    starting = rejoin().catch(() => false).finally(() => { starting = null; }).then((ok) => ok || void fell(had));
+    phase = "off"; fell(had);
   }
   function fell(had) {
     crashes = [...crashes.filter((t) => now() - t < 10 * 60_000), now()];
@@ -509,11 +542,14 @@ export function createGuest(o) {
     if (!account) return set("off", "signed-out");
     await settle();
   }
-  /** 앞의 앱이 켜 둔 가상 머신이 있으면 맡는다. 앱이 막 떴거나, 켜 둔 채 떠나려다 그대로 남았을 때 한 번 한다. 서버에 묻지 않는다. 서버가 잠깐 답하지 않아도 도는 작업을 놓치지 않는다. */
-  let left = true, joining = null, over = false;   // over 는 앱이 끝나는 중이다. 이제 아무것도 맡거나 켜거나 알리지 않는다. 꺼졌다고 알린 다음에 쉬는 중이라고 하면 서버가 없는 앱을 기다린다
-  function adopt() {
-    if (left && !account && !link && !over) { left = false; joining = rejoin().catch((e) => log(`다시 붙기: ${e.message}`)).finally(() => { joining = null; }); }
-    return joining;
+  /**
+   * 앞의 앱이 켜 둔 가상 머신이 있으면 맡는다. 앱이 막 떴거나, 켜 둔 채 떠나려다 그대로 남았을 때 한 번 한다. 서버에 묻지 않는다. 서버가 잠깐 답하지 않아도 도는 작업을 놓치지 않는다.
+   *  false 를 주면 켜져 있는 것이 있는데 답이 없는 것이다. 아직 아무것도 정하지 말고 다음에 다시 부른다. 그 안에서 세션이 돌고 있을 수 있다.
+   */
+  let left = true, joining = null;
+  async function adopt() {
+    if (left && !account && !link && !over) await (joining ??= rejoin().then(() => { left = false; }, (e) => log(`다시 붙기: ${e.message}`)).finally(() => { joining = null; }));
+    return !left || !!account;
   }
   /** 켜지 않은 채로 지금 형편을 정한다. */
   async function settle() {
@@ -614,9 +650,9 @@ export function createGuest(o) {
       await settle();
       return r.state;
     },
-    async suspend() { asleep = true; if (phase === "running") await link.call("suspend", {}, 4000).catch((e) => log(`절전: ${e.message}`)); if (mine()?.node && view.state === "ready") { view = { state: "off", reason: "sleeping" }; await report(); } },
+    async suspend() { asleep = true; await joining; if (phase === "running") await link.call("suspend", {}, 4000).catch((e) => log(`절전: ${e.message}`)); if (mine()?.node && view.state === "ready") { view = { state: "off", reason: "sleeping" }; await report(); } },
     async resume() {
-      asleep = false;
+      asleep = false; await joining;
       //  켜는 중이었으면 하던 일이 끝나며 상태를 정한다. 여기서 «쉬는 중» 이라고 알리면 서버가 막 붙은 노드를 끊는다.
       if (phase !== "running") return account && !starting ? settle() : undefined;
       await syncNetwork(link).catch((e) => log(`네트워크 설정: ${e.message}`));   // 통신을 열기 전에. 잠든 사이 다른 곳으로 옮겼을 수 있다
@@ -629,7 +665,7 @@ export function createGuest(o) {
     /** 가상 머신을 켜 둔 채 떠난다. 앱이 새 버전으로 다시 시작하기 직전에 부른다. 새로 뜬 앱이 다시 붙는다(rejoin). 켜 둘 수 없으면 아무것도 하지 않고 false. */
     leave() {
       const l = link; if (phase !== "running" || starting || !l?.stays) return false;
-      log("가상 머신을 켜 둔 채 떠난다"); left = true; link = null; phase = "off"; account = null; waiting = null; lastStatus = null; current = null; shares = new Map(); l.leave();
+      log("가상 머신을 켜 둔 채 떠난다"); left = true; link = null; phase = "off"; account = null; lastStatus = null; current = null; shares = new Map(); l.leave();
       return true;
     },
     /** 지금 도는 세션 수를 새로 센다. 20초마다 세어 둔 값은 방금 연 세션을 모른다. */

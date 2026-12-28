@@ -5,7 +5,8 @@ import { createQuitter } from "./guest-quit.mjs";
 import { STOP_ALL, stayBanner } from "./guest-bridge.mjs";
 import { trayMenuModel } from "./tray-menu.mjs";
 
-const tick = () => new Promise((r) => setTimeout(r, 5));
+/** 앱을 끝내라는 말은 setImmediate 로 나간다. 컴퓨터가 바빠도 그것까지 끝난 다음에 본다. */
+const tick = () => new Promise((r) => setTimeout(() => setImmediate(() => setImmediate(r)), 2));
 /** 앱과 격리 실행을 흉내 낸다. on 이면 가상 머신이 켜져 있고 n 은 도는 작업 수다. log 에 앱이 한 일이 순서대로 쌓인다. */
 function bench({ on = true, n = 0 } = {}) {
   const b = { on, n, starting: false, log: [], left: false, at: 0 };
@@ -38,6 +39,9 @@ test("★ 작업까지 멈추라고 했거나, 컴퓨터를 끄는 중이거나,
   const off = bench({ n: 2 }); off.q.shutdown(); off.at = 60_000; off.press(); await tick(); assert.deepEqual(off.log, ["작업 멈춤", "앱 끝"]);
   const cancelled = bench({ n: 2 }); cancelled.q.shutdown(); cancelled.at = 180_000; cancelled.press(); await tick(); assert.deepEqual(cancelled.log, ["창 치움", "알림 2"], "컴퓨터 끄기를 취소했는데 한참 뒤의 종료가 작업을 멈춘다");
   for (const again of ["press", "stopAll"]) { const b = bench({ n: 2 }); b.press(); await tick(); b.log.length = 0; again === "press" ? b.press() : b.q.stopAll(); await tick(); assert.deepEqual(b.log, ["작업 멈춤", "앱 끝"], again); }
+});
+test("★ 도는 작업을 세는 사이에 작업까지 멈추라고 하거나 컴퓨터를 끄면 그 말을 따른다", async () => {
+  for (const say of [(b) => b.q.stopAll(), (b) => { b.q.shutdown(); b.press(); }]) { let go; const b = bench({ n: 2 }); b.slow = new Promise((ok) => { go = ok; }); b.press(); say(b); go(); await tick(); assert.deepEqual(b.log, ["작업 멈춤", "앱 끝"]); }
 });
 test("★ 앱을 끝내라는 말은 지금의 종료 처리가 다 끝난 다음에 한다 — Electron 은 처리가 끝날 때 «끝내는 중» 을 거짓으로 되돌려, 그 안에서 한 말을 잊고 창 없이 남는다", async () => {
   for (const set of [() => {}, (b) => { b.breaks = true; }]) {
