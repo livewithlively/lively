@@ -708,14 +708,48 @@ export const HTTP_TOOL_PRESETS: HttpToolPresetGroup[] = [
         name: "gitlab_search",
         title: "GitLab 전체 검색",
         description:
-          "GitLab 인스턴스 전체에서 검색한다. scope 는 필수 — projects | issues | merge_requests | milestones | " +
-          "users | blobs(코드) | commits | wiki_blobs 중 하나.",
+          "GitLab.com 전체에서 공개된 것을 검색한다. ⚠ **우리 비공개 프로젝트의 이슈 · MR · 코드는 여기서 나오지 않는다**(빈 목록이나 403) — " +
+          "그건 gitlab_search_group(그룹 전체) 이나 gitlab_search_project(프로젝트 하나) 로 찾는다. " +
+          "scope 는 필수 — projects | issues | merge_requests | milestones | users | blobs(코드) | commits | wiki_blobs 중 하나.",
         url: `${GL}/search?per_page=20`,
         input_schema: obj({
           scope: S("검색 대상: projects | issues | merge_requests | blobs | commits | wiki_blobs | users"),
           search: S("검색어"),
           per_page: I("개수(기본 20)"),
         }, ["scope", "search"]),
+        pii_scrub: true,
+      },
+      //  전체 검색은 비공개 프로젝트의 이슈를 돌려주지 않는다(실측 2026-12-29: 같은 낱말이 전체 0건 · 그룹 3건, 코드는 403). 자리를 좁힌 검색이 있어야 자기 자료를 찾는다.
+      {
+        name: "gitlab_search_group",
+        title: "GitLab 그룹 안에서 검색",
+        description:
+          "그룹(하위 그룹 포함)의 모든 프로젝트에서 이슈 · MR 등을 찾는다. 비공개 프로젝트도 나온다. " +
+          "group_id 는 gitlab_search_projects 가 준 path_with_namespace 에서 프로젝트 이름을 뺀 앞부분이다. " +
+          "개인 이름 아래의 프로젝트는 그룹이 아니다 — gitlab_search_project 를 쓴다. 코드 찾기도 gitlab_search_project 다.",
+        url: `${GL}/groups/{group_id}/search?per_page=20`,
+        input_schema: obj({
+          group_id: S("그룹 id(숫자) 또는 전체 경로(group/subgroup)"),
+          scope: S("검색 대상: issues | merge_requests | milestones | projects | users"),
+          search: S("검색어"),
+          per_page: I("개수(기본 20)"),
+          page: I("쪽 번호"),
+        }, ["group_id", "scope", "search"]),
+        pii_scrub: true,
+      },
+      {
+        name: "gitlab_search_project",
+        title: "GitLab 프로젝트 안에서 검색",
+        description: "프로젝트 하나에서 이슈 · MR · 댓글 · 코드 · 커밋 · 위키를 찾는다. 비공개 프로젝트도 나온다. project_id 는 gitlab_search_projects 에서 얻는다.",
+        url: `${GL}/projects/{project_id}/search?per_page=20`,
+        input_schema: obj({
+          project_id: S("프로젝트 id(숫자) 또는 전체 경로(group/project)"),
+          scope: S("검색 대상: issues | merge_requests | notes(댓글) | blobs(코드) | commits | wiki_blobs | milestones"),
+          search: S("검색어"),
+          ref: S("코드 · 커밋을 찾을 브랜치(기본 기본브랜치)"),
+          per_page: I("개수(기본 20)"),
+          page: I("쪽 번호"),
+        }, ["project_id", "scope", "search"]),
         pii_scrub: true,
       },
     ],
