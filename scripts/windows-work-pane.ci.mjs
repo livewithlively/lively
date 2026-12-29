@@ -1,7 +1,7 @@
 // 윈도우 컴퓨터에서 위탁의 판과 에이전트의 판이 진짜 psmux 로 뜨고, 보고하고, 멈추는지 본다(#6830 · #5366). 가짜는 게이트웨이와 하네스뿐이다.
 //  단위 시험(src/node/work-pane.test.ts)은 가짜 tmux 와 sh 스크립트로 돌아 윈도우를 건너뛴다 — 그래서 psmux 가 판의 명령을 다시 쪼개 판이 곧바로 끝나던 것을 시험이 보지 못했다.
 //  엣지 표: W1 보통 위탁(폴더와 node 의 경로에 빈칸 · 대괄호 · 한글이 있다) | W2 하네스가 실패로 끝남 | W3 도는 판의 표시 · 세션을 닫으면 하네스까지 끝난다
-//   W4 게이트웨이가 취소 | W5 하네스가 없다 | W6 에이전트의 판(job-pane)
+//   W4 게이트웨이가 취소 | W5 하네스가 없다 | W6 에이전트의 판(job-pane) | W7 빌린 Claude 토큰 — 위탁의 판과 에이전트의 판
 //  windows-workspace.ci.mjs 가 받아 둔 psmux 로 부른다: node scripts/windows-work-pane.ci.mjs <psmux.exe>
 //  1부가 자리를 만들고, 빈칸이 든 경로로 옮긴 node 로 2부를 돌린다(Program Files 의 node 와 같은 꼴). 세션은 이 시험만의 폴더에 등록해 다른 psmux 세션과 섞이지 않는다.
 import assert from "node:assert/strict";
@@ -45,13 +45,14 @@ fs.writeFileSync(at("bin", "claude"), "#!/bin/sh\nexit 9\n");
 fs.writeFileSync(at("bin", "claude.cmd"), ["@ECHO off", "SETLOCAL", "SET dp0=%~dp0", 'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ") ELSE (", '  SET "_prog=node"', ")", '"%_prog%"  "%dp0%\\node_modules\\fake\\cli.js" %*', ""].join("\r\n"));
 fs.writeFileSync(at("bin", "node_modules", "fake", "cli.js"), `
 const fs = require("fs"); let said = ""; process.stdin.on("data", (d) => { said += d; }).on("end", () => {
-  fs.appendFileSync(${JSON.stringify(at("harness.log"))}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), said, pid: process.pid, session: process.env.LIVELY_SESSION_ID, gateway: process.env.LIVELY_GATEWAY_URL,
+  fs.appendFileSync(${JSON.stringify(at("harness.log"))}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), said, pid: process.pid, session: process.env.LIVELY_SESSION_ID, gateway: process.env.LIVELY_GATEWAY_URL, token: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null,
     leak: /BOOT-SECRET|CALLBACK-SECRET/.test(JSON.stringify(process.env)) }) + "\\n");
   if (said.includes("오래")) return setInterval(() => {}, 1000);
   console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "했습니다" })); process.exit(said.includes("실패") ? 3 : 0);
 });`);
 await import(hooks);
 const { startWork, stopWork, worksSettled } = await import(src("node/work-pane.ts")), { spawnJobPane, stopJobPane } = await import(src("node/job-pane.ts"));
+const { CONFIG_DIR_PLACEHOLDER, JOB_DIR_PLACEHOLDER, RUNNER_SOURCE } = await import(src("agent-jobs/runner.ts"));
 //  게이트웨이는 묶은 본체(dist/work-runner.js)를 준다. 여기서는 같은 소스를 그 자리에서 읽어 돌린다.
 const RUNNER = `import(${JSON.stringify(hooks)}).then(() => import(${JSON.stringify(src("agent-jobs/work-runner.ts"))})).then((m) => m.runWork(job))`;
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -69,7 +70,7 @@ async function world(prompt, o = {}) {
   const srv = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }); q.on("end", () => {
     const kind = String(q.url).split("/").pop(); said.push({ kind, auth: q.headers.authorization, ws: q.headers["x-lively-workspace"], body: JSON.parse(b) });
     r.writeHead(200, { "content-type": "application/json" });
-    r.end(JSON.stringify(kind === "boot" ? { id: n, secret: "CALLBACK-SECRET", code: o.code ?? RUNNER, tickMs: 300, work: { harness: o.harness ?? "claude", flags: ["--model", "haiku"], prompt, timeoutMs: 120_000, stallMs: 0, env: {} } } : { cancel: w.cancel }));
+    r.end(JSON.stringify(kind === "boot" ? { id: n, secret: "CALLBACK-SECRET", code: o.code ?? RUNNER, tickMs: 300, work: { harness: o.harness ?? "claude", flags: ["--model", "haiku"], prompt, timeoutMs: 120_000, stallMs: 0, env: {}, ...o.work }, ...o.boot } : { cancel: w.cancel }));
   }); });
   await new Promise((ok) => { srv.listen(0, "127.0.0.1", ok); });
   w.report = `http://127.0.0.1:${srv.address().port}`; opened.push(sessionId);
@@ -120,6 +121,12 @@ try {
     const { dir } = await spawnJobPane({ jobId: w.n, sessionId, boot: "BOOT-SECRET", gatewayUrl: w.report, workspace: "acme", agentKey: "liv" });
     await w.until("첫 보고", () => w.of("result").length === 1); const { cwd, pid } = w.of("result")[0].body; assert.equal(cwd, dir); assert.equal(up(sessionId), true);
     await stopJobPane(sessionId); assert.equal(up(sessionId), false); await w.until("판이 끝남", () => !alive(pid), 20_000); w.close();
+  });
+  await t("W7 빌린 Claude 토큰은 두 판 모두 환경으로 간다 — 윈도우의 하네스는 파일 번호로 받지 못해 «Not logged in» 으로 끝나고, 멀쩡한 계정이 거절로 적힌다", async () => {
+    const a = await world("지시", { work: { claude: { token: "SEAT-1", until: null } } }); a.start(); await a.until("위탁의 결과", () => a.of("result").length === 1); assert.equal(runs().at(-1).token, "SEAT-1"); a.close();
+    const boot = { argv: ["claude", "-p"], prompt: "지시", mcp: null, computer: {}, cwd: JOB_DIR_PLACEHOLDER, env: { CLAUDE_CODE_OAUTH_TOKEN: "SEAT-2", CLAUDE_CONFIG_DIR: CONFIG_DIR_PLACEHOLDER }, timeoutMs: 60_000, tailMax: 4000, resultMax: 1000, stderrMax: 500 };
+    const b = await world("", { job: true, code: RUNNER_SOURCE, boot }), { dir } = await spawnJobPane({ jobId: b.n, sessionId: b.sessionId, boot: "BOOT-SECRET", gatewayUrl: b.report, workspace: "acme", agentKey: "liv" });
+    await b.until("에이전트의 결과", () => b.of("result").length === 1); const run = runs().at(-1); assert.deepEqual([run.cwd, run.said, run.token], [dir, "지시", "SEAT-2"]); await b.until("판이 닫힘", () => !up(b.sessionId)); b.close();
   });
 } finally {
   for (const id of opened) if (up(id)) mux("kill-session", "-t", id);
