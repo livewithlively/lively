@@ -46,6 +46,7 @@ const MEM = { usual: 8, gb: 8, choices: [4, 6, 8, 10, 12] };
 t("M ★ 메모리 고르기 — 옛 앱이거나 이상한 값이면 없다 · 켜져 있는 크기와 다르면 언제 바뀌는지 말한다", () => {
   assert.deepEqual(st({ memory: MEM }).memory, MEM); for (const memory of [undefined, null, 8, {}, { ...MEM, gb: 7 }, { ...MEM, choices: "8" }, { gb: 8 }]) assert.equal(st({ memory }).memory, null, JSON.stringify(memory));
   const note = (o) => G.memoryNote(st({ memory: { ...MEM, gb: 12 }, size: { cpus: 6, memoryMb: 8192 }, ...o }));
+  assert.match(note({ memory: MEM }).text, /최대 메모리/);
   assert.deepEqual(note({}), { later: true, text: "지금은 8GB로 켜져 있습니다. 다음에 켤 때 12GB로 바뀝니다." });
   for (const o of [{ state: "idle", size: { cpus: 6, memoryMb: 12288 } }, { memory: MEM }, { memory: undefined }]) assert.equal(note(o).later, false, JSON.stringify(o));
 });

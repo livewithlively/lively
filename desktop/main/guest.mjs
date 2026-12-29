@@ -4,10 +4,10 @@
 //  지키는 것
 //   - 사람이 준비를 허락한 계정에서만 켠다. 계정마다 설정과 디스크가 따로다.
 //   - 준비가 끝나지 않았으면 끝났다고 알리지 않는다. 그동안 새 대화는 중앙에서 열린다.
-//   - 쓰지 않으면 끈다. 메모리는 끌 때 돌아온다. 세션을 열 일이 생기면 서버가 깨운다.
+//   - 실행 중에 빈 메모리를 돌려주고 쓰지 않으면 끈다. 세션을 열 일이 생기면 서버가 깨운다.
 //   - 폴더를 끊으면 실행기가 먼저 막는다. 게스트가 협조하지 않아도 더는 읽거나 쓸 수 없다.
 //   - 앱이 업데이트로 다시 시작하거나 오류로 꺼져도 도는 세션을 끊지 않는다(#6922). 실행기가 LINGER_S 동안 켜 둔 채 기다리고, 새로 뜬 앱이 다시 붙는다(rejoin).
-import { readHostMemory, startupMemoryMb } from "./guest-memory.mjs";
+import { memoryReclaimer, readHostMemory, startupMemoryMb } from "./guest-memory.mjs";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -316,7 +316,15 @@ export function createGuest(o) {
     const child = run(runner, [], { cwd: dir, detached: true, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     child.stderr?.on("data", (d) => log(`실행기: ${String(d).trim().slice(0, 300)}`));
     let ready; const booted = new Promise((ok) => { ready = ok; });
-    const l = runnerLink(child, { onEvent: (e) => { if (e.guest && e.event === "ready") ready(true); else if (e.guest && e.event === "failed") ready({ failed: e.reason }); else { if (e.event === "started") l.stays = e.stays === true; hear(e); } } });
+    const l = runnerLink(child, { onEvent: (e) => {
+      if (e.guest && e.event === "ready") return ready(true);
+      if (e.guest && e.event === "failed") return ready({ failed: e.reason });
+      if (!e.guest && e.event === "started") {
+        l.stays = e.stays === true;
+        if (e.reclaim === true) l.reclaim = memoryReclaimer(what.memoryMb);
+      }
+      hear(e);
+    } });
     link = l;
     void l.exited.then((x) => ended(l, x));
     l.send(what);
@@ -353,6 +361,7 @@ export function createGuest(o) {
     //  붙는 프로세스를 띄우지도 못하는 컴퓨터(보안 프로그램이 막았다)에서는 가상 머신도 켤 수 없다. 켜져 있는 것이 없는 것으로 보고, 왜 쓸 수 없는지는 준비 확인(check)이 말한다.
     const me = account, got = await steadyLink(openAttached, { pause }).catch((e) => { if (e.silent) throw e; log(`다시 붙기: ${e.message}`); return null; }); if (!got) return false;
     const { link: l, hello } = got;
+    if (hello.reclaim === true) l.reclaim = memoryReclaimer(hello.spec?.memoryMb);
     if (!readiness) await check();
     const { gateway, member, version } = hello.spec?.app ?? {}, key = gateway && member && accountKey(gateway, member), a = settings.accounts[key], spec = a && await haveRelease(files, version);
     const s = await l.call("status").catch((e) => { log(`다시 붙은 뒤 상태 확인: ${e.message}`); return null; });   // 바빠서 답이 늦은 것은 tick 이 가린다
@@ -530,13 +539,13 @@ export function createGuest(o) {
     if (!safe()) return false;
     const elapsed = shouldStop({ sandboxes: 0, busySince, now: now(), idleMs });
     if (!elapsed && (await hostMemory())?.pressure !== true) return false;
-    if (!safe()) return false;
+    if (!safe()) return "changed";
     const latest = await l.call("status", {}, 3000).catch(() => null);
-    if (!safe()) return false;
+    if (!safe()) return "changed";
     if (latest?.sandboxes !== 0) {
       busySince = now();
       if (latest?.sandboxes > 0) lastStatus = latest;
-      return false;
+      return "changed";
     }
     if (!elapsed) log("메모리가 부족하고 진행 중인 작업이 없어 격리 환경을 끈다");
     // 끄는 도중 온 깨움은 디스크를 놓고 쉬는 상태로 돌아간 뒤 처리한다.
@@ -546,13 +555,13 @@ export function createGuest(o) {
       set("idle"); await settle();
     }).finally(() => { idleStopping = null; });
     await idleStopping;
-    return true;
+    return "stopped";
   }
   async function tick() {
     if (now() - reportedAt >= REPORT_MS) void report();
     if (phase === "off" && !starting && !asleep && view.state === "off" && RETRY_REASONS.includes(view.reason) && wanted() && now() >= retryAt) return void start();
     if (phase !== "running" || starting || asleep) return;
-    const l = link;
+    const l = link, sampledAt = now();
     let s;
     try { s = await l.call("status", {}, 15_000); mute = 0; }
     catch (e) {
@@ -573,9 +582,10 @@ export function createGuest(o) {
       if (view.state === "ready" && s.network === "closed") await reopen(l);
       if (Math.abs(s.at - now()) > 1000) await l.call("clock", { at: now() });
       if (waiting && s.sandboxes === 0 && !installing.size) { const to = waiting; await setAccount(to); return; }
+      let idle;
       if (s.sandboxes !== 0 || installing.size) busySince = now();
-      else if (await restIfIdle(l)) return;
-      if (link !== l || starting || asleep) return;
+      else idle = await restIfIdle(l);
+      if (idle === "stopped" || link !== l || starting || asleep) return;
       //  켜 둔 채로 빠진 도구를 다시 받는다. 몇 번 해도 안 되면 사람이 누를 때까지 둔다.
       for (const id of missing()) {
         const t = toolTries[id] ??= { n: 0, at: 0 };
@@ -583,6 +593,16 @@ export function createGuest(o) {
       }
       await syncNetwork(l);
       await syncFolders();
+      // 게스트는 메모리를 먼저 읽고 응답할 때 시각을 찍는다. 수집과 폴더 확인에 걸린 시간까지 본다.
+      if (l.reclaim && link === l) {
+        const at = now(), expiresAt = sampledAt + 3000;
+        const fresh = idle !== "changed" && !l.cut && !starting && !asleep && !over && !waiting && !installing.size &&
+          view.state === "ready" && s.configured !== false && s.network !== "closed" &&
+          Number.isInteger(s.sandboxes) && s.sandboxes >= 0 &&
+          at >= sampledAt && at < expiresAt && Math.abs(s.at - at) <= 3000;
+        const mb = l.reclaim(fresh ? s.memMb : null, s.at);
+        if (mb) l.send({ host: "reclaim", mb, expiresAt });
+      }
       onChange();
     } catch (e) { log(`점검: ${e.message}`); }
   }

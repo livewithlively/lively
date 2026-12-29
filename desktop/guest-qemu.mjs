@@ -1,5 +1,5 @@
 // 윈도우 격리 실행이 쓰는 QEMU(#6707). 앱을 묶을 때(guest-build.mjs)와 묶인 앱을 확인할 때(guest-verify.mjs)만 쓴다.
-//  받는 것은 둘이다. 이미지와 함께 고객이 받는 묶음(main/guest-release.json)과, 연결 수의 한도를 늘려 우리가 빌드한 프로그램(guest-sandbox.json, #6837).
+//  받는 것은 둘이다. 이미지와 함께 고객이 받는 묶음(main/guest-release.json)과, 연결 수의 한도를 늘리고 빈 메모리를 윈도우에 돌려주도록 빌드한 프로그램(guest-sandbox.json, #6837).
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -38,7 +38,7 @@ export async function unpackQemu(dir) {
 
 /**
  * 앱에 넣을 QEMU 의 자리. MSYS2 가 배포하는 것은 윈도우에서 연결을 한 번에 64개까지만 살핀다. 세션을 여럿 열어 그 수를 넘으면 이름 찾기와 오래된 연결이 말없이 멈춘다(#6837).
- *  그래서 같은 판의 소스를 그 수만 늘려 빌드한 것을 쓴다. DLL 은 이미지의 묶음에 있는 것을 쓰므로, 함께 시험한 묶음(bundles)이 아니면 멈춘다.
+ *  같은 판의 소스에서 그 수를 늘리고, 리눅스가 더 쓰지 않는다고 보고한 메모리의 반환을 지원한다. DLL 은 이미지의 묶음에 있는 것을 쓰므로, 함께 시험한 묶음(bundles)이 아니면 멈춘다.
  */
 export function sandboxFor(pack = bundle(), spec = pinned("guest-sandbox.json")) {
   if (/^0+$/.test(spec.sha256)) throw Error("guest-sandbox.json 에 빌드한 파일의 해시를 아직 적지 않았다");
