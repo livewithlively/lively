@@ -1025,6 +1025,8 @@ try {
       const walk = (n) => { if (n["Relation Name"] === "session_msg" && n.Alias === "m") scans.push(n["Node Type"]); for (const c of n.Plans ?? []) walk(c); };
       for (const [q, p] of seen) walk((await itemsPool.query(`EXPLAIN (FORMAT JSON) ${q}`, p)).rows[0]["QUERY PLAN"][0].Plan);
       chk("D65 ⌘K 와 대화 찾기의 세 문장이 말을 디스크에 놓인 차례로 읽는다", scans.length === 3 && scans.every((t) => t === "Bitmap Heap Scan" || t === "Seq Scan"), JSON.stringify(scans));
+      //  이만한 자료에서는 목록과 조인해도 위가 맞는다. 자료가 크면 조인은 남의 말까지 표 전체를 훑는다.
+      chk("D65 세션 목록을 조건의 값으로 넘긴다", seen.length === 3 && seen.every(([q]) => /m\.session_id = ANY\(/.test(q)), String(seen.length));
     } finally {
       for (const t of ["session_msg", "session_log", "session"]) await itemsPool.query(`DELETE FROM ${t} WHERE session_id = ANY($1::text[])`, [many]);
     }
