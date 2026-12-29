@@ -1762,7 +1762,9 @@ function applyTabChrome(tab: ShellTab): void {
   //   mountProjectShell 끝에서 이 함수를 한 번 더 부른다.
   //  앱빌더 안의 시험 세션 화면(#4632 · .v2-try)은 제 우측 사이드바를 세션 아래에 쌓아 늘 보인다 — 셸의 서랍 대상이 아니다.
   const paneSide = [...tab.center.querySelectorAll('.pn-pane[data-zone="side"]')].find((n) => !n.closest('.v2-try')) as HTMLElement | undefined || null;
-  if (mobile) mobile.setAside(!tab.noAside || !!shown || (mobile.isMobile() && !!paneSide));
+  //  좁은 폭의 「지난 세션」에는 이 단추를 두지 않는다(#6920) — 곁칸은 줄을 고르기 전엔 안내 한 줄뿐이고, 할 일은 줄의 ⋯ 가 이미 다 갖고 있다.
+  const emptyAside = mobile?.isMobile() && !shown && parseRoute(tab.route).segs[0] === 'archive';
+  if (mobile) mobile.setAside((!tab.noAside && !emptyAside) || !!shown || (mobile.isMobile() && !!paneSide));
   //  단추의 얼굴도 서랍의 정체를 따른다(#4088 후속): 칸 셸이면 폴더 아이콘·«자료·곁칸 열기», 그 밖은 타임라인. 초점도 그 곁칸으로.
   if (mobile) { mobile.setAsideKind(paneSide ? 'panes' : 'timeline'); mobile.setAsideTarget(paneSide); }
   // 리브 페이지를 떠나면 그 폴링이 멈추게(liv.ts 는 body.dataset.route==='liv' 동안만 폴링).
