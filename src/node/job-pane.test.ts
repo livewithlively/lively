@@ -76,6 +76,10 @@ await t("P4 판을 끊으면 하네스와 그것이 켜 둔 프로그램까지 �
   const w = await world("hang"); await spawnJobPane(w.input(), w.d); assert.ok(await until(w.ready)); const rec = w.rec(); assert.ok(alive(rec.me) && alive(rec.left)); await stopJobPane("job-7-0a1b2c3d", w.d); assert.ok(await until(() => !alive(rec.me) && !alive(rec.left)), "남았다"); assert.equal(w.results.length, 0); w.close();
 });
 await t("P5 띄우지 못하면 비밀 파일을 남기지 않고 던진다", async () => { const w = await world(); await assert.rejects(spawnJobPane(w.input(), { ...w.d, tmux: async () => { throw new Error("no space"); } }), /no space/); assert.deepEqual(fs.readdirSync(path.join(w.home, ".lively", "agent-jobs")), ["pane.cjs"]); w.close(); });
+await t("P7 윈도우에서는 명령 앞에 경계를 둔다 — 없으면 psmux 가 PowerShell 글로 합쳐 다시 쪼갠다(진짜 psmux 로는 scripts/windows-work-pane.ci.mjs 의 W6)", async () => {
+  const w = await world(), calls: string[][] = [], run = path.join(w.home, ".lively", "agent-jobs"); await spawnJobPane(w.input(), { ...w.d, platform: "win32", node: "C:\\Program Files\\nodejs\\node.exe", tmux: async (a) => { calls.push(a); } });
+  assert.deepEqual(calls[0]!.slice(-4), ["--", "C:\\Program Files\\nodejs\\node.exe", path.join(run, "pane.cjs"), path.join(run, "job-7-0a1b2c3d.json")]); w.close();
+});
 await t("P6 이미 없는 판을 끊는 것은 조용히, 모르는 오류는 던진다 · 작업이 아닌 세션은 건드리지 않는다", async () => {
   const w = await world(); await stopJobPane("job-9-0a1b2c3d", w.d); await assert.rejects(stopJobPane("job-9-0a1b2c3d", { tmux: async () => { throw new Error("permission denied"); } }), /permission/); const n = w.calls.length; await assert.rejects(stopJobPane("box-sangmin-1", w.d)); assert.equal(w.calls.length, n); w.close();
 });
