@@ -28,10 +28,23 @@ export const agentsRoot = (home: string = os.homedir()): string => path.join(hom
 export const jobDirOf = (agentKey: string, conversation: string | null, root: string = agentsRoot()): string =>
   (conversation ? path.join(root, ".conversations", `${agentKey}-${conversation}`) : path.join(root, agentKey));
 
-/** 판 프로그램 — 받은 것(argv[2] 의 파일)을 읽고 지운 뒤, 중계를 열고 부트를 같은 프로세스에서 돌린다. */
-export const JOB_PANE_SOURCE = `"use strict";
+/** 판 프로그램이 연 중계의 포트가 들어갈 자리표 — 포트는 판이 떠야 정해진다. */
+export const PANE_PORT = "{{LVLY_PORT}}";
+export interface PaneConf {
+  jobId: number;
+  /** 보고를 받을 게이트웨이 — 이 작업의 보고만 잇는다. */
+  gateway: string;
+  /** 부트에 줄 환경. 빈 값은 싣지 않는다. */
+  env: Record<string, string | null>;
+  /** 부트(BOOT_SOURCE). */
+  source: string;
+  /** 이 파일 말고도 읽자마자 지울 것. */
+  drop?: string[];
+}
+/** 판 프로그램 — 받은 것(argv[2] 의 PaneConf)을 읽고 지운 뒤, 중계를 열고 부트를 같은 프로세스에서 돌린다. 위탁의 판(work-pane)도 쓴다. */
+export const PANE_SOURCE = `"use strict";
 const fs = require("fs"), http = require("http"), https = require("https");
-const C = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); fs.rmSync(process.argv[2], { force: true });
+const C = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); for (const f of [process.argv[2], ...(C.drop || [])]) fs.rmSync(f, { force: true });
 const to = new URL(C.gateway), lib = to.protocol === "https:" ? https : http, mine = new RegExp("^/api/agent-jobs/" + Number(C.jobId) + "/[a-z-]+$");
 const srv = http.createServer((q, r) => {
   if (!mine.test(String(q.url))) { r.writeHead(404); return r.end(); }
@@ -40,7 +53,7 @@ const srv = http.createServer((q, r) => {
 });
 srv.listen(0, "127.0.0.1", () => {
   // 이 판 프로세스의 환경이다(노드 에이전트의 것이 아니다) — 부트가 읽고 지운다. 명령줄 · 처음 환경에 없으니 프로세스 목록에도 보이지 않는다.
-  for (const [k, v] of [["${JOB_ID_ENV}", String(C.jobId)], ["${JOB_BOOT_ENV}", C.boot], ["${JOB_PORT_ENV}", String(srv.address().port)], ["${JOB_DIR_ENV}", C.dir], ["${JOB_WS_ENV}", C.workspace], ["${JOB_HARNESS_ENV}", C.harness && JSON.stringify(C.harness)]]) if (v) process.env[k] = v;
+  for (const [k, v] of Object.entries(C.env)) if (v) process.env[k] = v.split("${PANE_PORT}").join(String(srv.address().port));
   new Function("require", C.source)(require);
 });
 `;
@@ -73,8 +86,9 @@ export async function spawnJobPane(i: JobPaneInput, d: JobPaneDeps = live()): Pr
   await fs.mkdir(dir, { recursive: true }); await fs.mkdir(run, { recursive: true, mode: 0o700 });
   if (conversation) { const t = new Date(d.now()); await fs.utimes(dir, t, t); void pruneIdle(path.dirname(dir), d.now()); }
   const program = path.join(run, "pane.cjs"), conf = path.join(run, `${i.sessionId}.json`);
-  await fs.writeFile(program, JOB_PANE_SOURCE, { mode: 0o600 });
-  await fs.writeFile(conf, JSON.stringify({ jobId: i.jobId, boot: i.boot, gateway, dir, workspace: i.workspace ?? null, harness: d.harness?.() ?? null, source: BOOT_SOURCE }), { mode: 0o600 });
+  await fs.writeFile(program, PANE_SOURCE, { mode: 0o600 });
+  const harness = d.harness?.() ?? null, env = { [JOB_ID_ENV]: String(i.jobId), [JOB_BOOT_ENV]: i.boot, [JOB_PORT_ENV]: PANE_PORT, [JOB_DIR_ENV]: dir, [JOB_WS_ENV]: i.workspace ?? null, [JOB_HARNESS_ENV]: harness && JSON.stringify(harness) };
+  await fs.writeFile(conf, JSON.stringify({ jobId: i.jobId, gateway, env, source: BOOT_SOURCE } satisfies PaneConf), { mode: 0o600 });
   const q = (v: string): string => `'${v.replaceAll("'", "'\"'\"'")}'`;
   const args = ["new-session", "-d", "-s", i.sessionId, "-x", "200", "-y", "50", "-e", `LANG=${PANE_LOCALE}`, "-e", `LC_CTYPE=${PANE_LOCALE}`, "-e", `LC_ALL=${PANE_LOCALE}`,
     //  사람의 작업 세션이 아니다 — 사람 세션만 보는 훅 · 이름 짓기가 스스로 비켜선다(모르는 값은 사람으로 읽히므로 있는 값만 쓴다 — sessions/session-kind).

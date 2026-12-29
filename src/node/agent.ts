@@ -55,6 +55,7 @@ import { RENEW_MS } from "../agent-runtime/lease-terms.js";
 import { statePushKind, pushesStateAfter, singleFlightPush } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
 import { reportNodeModels } from "./model-report.js";
+import type { WorkPaneInput } from "./work-pane.js";
 import { sampleResources, detectDocker, detectHarnesses, detectLogins, spawnTaskSession, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch, type RunTaskInput } from "./tasks.js";
 import { provisionProjectRepos, markProvisionPending, type RepoSpec as ProvisionRepoSpec } from "../project/project-provision.js";
 import { logger } from "../log.js";
@@ -166,6 +167,7 @@ async function maybeSelfUpdate(latest: string | null | undefined): Promise<void>
           "받은 번들은 tmux 세대를 모른다 — 전용 세대(tmux -L lively-mux-*)에 세션이 살아 있어 교체하지 않는다(그 세션들이 끝나면 다음 연결에 받는다)");
         return;
       }
+      await (await import("./work-pane.js")).worksSettled(5 * 60_000);   // #6830 — 저장소를 받는 중인 위탁을 끊지 않는다
       fs.renameSync(got, self);   // 같은 파일시스템 → 원자적
       logger.info({ ver }, "노드 프로그램 갱신 완료 — 다시 시작한다(런처가 되살린다)");
       setTimeout(() => { void nodeWorkerHost.shutdown().finally(() => process.exit(0)); }, 300); // worker 회수 뒤 런처가 되살린다
@@ -456,7 +458,9 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       if (!knows()) throw new Error(`kit_outdated: 이 컴퓨터의 lively 가 노드 작업 ${action} 을 모릅니다 — lively update`);
       const params = args.params && typeof args.params === "object" ? args.params as Record<string, unknown> : {};
       //  이 노드에 배정돼 도는 위탁의 폴더 — 러너가 작업 중으로 본다(위탁 워크트리의 바로 위 폴더 = 작업 폴더의 할아버지).
-      const openTaskDirs = [...trackedTasks.values()].flatMap((w) => (w.taskDir ? [w.taskDir, path.dirname(path.dirname(w.taskDir))] : []));
+      //   스스로 보고하는 위탁(runWork)은 여기서 지켜보지 않으므로 그 폴더를 게이트웨이가 실어 보낸다(#6830).
+      const dirs = [...[...trackedTasks.values()].map((w) => w.taskDir), ...(Array.isArray(args.taskDirs) ? args.taskDirs.map(String) : [])];
+      const openTaskDirs = dirs.flatMap((d) => (d ? [d, path.dirname(path.dirname(d))] : []));
       const r = await spawnActionSession({
         user: args.user as LivelyUser, taskId, action, params, openTaskDirs,
         gatewayUrl: typeof args.gatewayUrl === "string" ? args.gatewayUrl : GW_URL, tenantSlug: typeof args.tenantSlug === "string" ? args.tenantSlug : null,
@@ -471,6 +475,12 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       if (guest) return (await import("./guest-job.js")).spawnGuestJob(input);   // #6707 격리 실행에서는 작업 컨테이너로 돈다
       return (await import("./job-pane.js")).spawnJobPane(input);
     }
+    //  #6830 위탁 · 정기 작업 — 판이 스스로 게이트웨이에 말한다. 하네스의 훅은 게이트웨이가 정한 주소로, 판의 보고는 지금 붙어 있는 주소로 간다.
+    case "runWork": {
+      const i = args as unknown as WorkPaneInput;
+      return (await import("./work-pane.js")).startWork({ ...i, gatewayUrl: i.gatewayUrl || GW_URL, report: GW_URL.replace(/\/+$/, "") });
+    }
+    case "stopWork": return (await import("./work-pane.js")).stopWork(String(args.sessionId ?? ""));
     //  #6704 — 세션을 다른 컴퓨터로 옮기거나 이 컴퓨터가 끊겼을 때 멈추는 연산(exec@1). 판정은 게이트웨이, 여기는 실행만 한다.
     case "exec": return runExec(args);
     case "stopJob": { if (guest) return (await import("./guest-job.js")).stopGuestJob(String(args.sessionId ?? "")); const { stopJobPane } = await import("./job-pane.js"); return stopJobPane(String(args.sessionId ?? "")); }

@@ -153,10 +153,10 @@ async function defaultDeps(): Promise<LeaseDeps> {
 }
 
 /**
- * 빌려 달라는 말의 답. 토큰이 없으면 까닭이 있다 — none 로그인이 없다 · failed 갱신해 봤는데 새 토큰을 받지 못했다(둘 다 다시 로그인해야 한다) ·
+ * 빌려 달라는 말의 답. until = 그 토큰이 끝나는 때(ms · 모르면 null). 토큰이 없으면 까닭이 있다 — none 로그인이 없다 · failed 갱신해 봤는데 새 토큰을 받지 못했다(둘 다 다시 로그인해야 한다) ·
  *  wait 갱신하는 중이거나, 갱신할 때가 아직 아니거나, 지금 읽지 못했거나, 갱신을 해 보지도 못했다(조금 뒤 다시 보면 된다).
  */
-export type SessionLease = { token: string } | { token: null; why: "none" | "failed" | "wait" };
+export type SessionLease = { token: string; until: number | null } | { token: null; why: "none" | "failed" | "wait" };
 /** 사람마다 한 번에 하나 — 같은 사람의 판 여럿이 겹쳐도 갱신을 두 번 돌리지 않는다. */
 const inflight = new Map<string, Promise<SessionLease>>();
 /** 뒤에서 도는 갱신 — 배차 경로가 기다리지 않는 갱신이다(background). 끝나면 지운다. */
@@ -211,8 +211,9 @@ export async function claudeSessionLease(
   if (pending) return pending;
   const p = (async (): Promise<SessionLease> => {
     const no = (why: "none" | "failed" | "wait"): SessionLease => ({ token: null, why });
+    const yes = (t: ClaudeLogin): SessionLease => ({ token: t.accessToken, until: t.expiresAt });
     /** 살아 있는 토큰이다 — 앞의 갱신 실패는 지난 로그인의 일이다. */
-    const alive = (t: ClaudeLogin): SessionLease => { refreshFailed.delete(key); return { token: t.accessToken }; };
+    const alive = (t: ClaudeLogin): SessionLease => { refreshFailed.delete(key); return yes(t); };
     const failed = (at: number, ran: boolean): void => { refreshFailed.set(key, { at, dead: ran || !!refreshFailed.get(key)?.dead }); };
     const notYet = (): SessionLease => no(refreshFailed.get(key)?.dead ? "failed" : "wait");
     try {
@@ -241,7 +242,7 @@ export async function claudeSessionLease(
         return null;
       };
       /** 갱신하지 않고도 아직 판 하나를 버티는 토큰이면 빌려 준다. */
-      const still = (): SessionLease => (leaseVerdict(first, d.now(), LEASE_MIN_MS) === "ok" ? { token: first!.accessToken } : notYet());
+      const still = (): SessionLease => (leaseVerdict(first, d.now(), LEASE_MIN_MS) === "ok" ? yes(first!) : notYet());
       if (opts.background) {
         if (rested && !refreshing.has(key)) {
           refreshing.set(key, renew().then((t) => { if (t) refreshFailed.delete(key); }, () => failed(d.now(), false)).finally(() => { refreshing.delete(key); }));

@@ -43,8 +43,11 @@ async function unrecorded(a: Account): Promise<LoginSource | null> {
   return seen ? logins.sourceOf(a) : null;
 }
 
-/** harvest = 갱신 토큰까지 주었나 — 그런 판은 로그인마다 하나씩 돌고, 갱신한 것을 되받는다(node/sandbox-credentials.harvestSandboxReturn). */
-export type DutyLease = { state: "ready"; env: Record<string, string>; harvest: boolean } | { state: "later" | "login" };
+/**
+ * harvest = 갱신 토큰까지 주었나 — 그런 판은 로그인마다 하나씩 돌고, 갱신한 것을 되받는다(node/sandbox-credentials.harvestSandboxReturn).
+ *  until = 곧 끝나는 Claude 토큰이 끝나는 때(ms). 없으면 오래가거나, 판의 시간 상한만큼 버티는 것만 준 것이다.
+ */
+export type DutyLease = { state: "ready"; env: Record<string, string>; harvest: boolean; until?: number | null } | { state: "later" | "login" };
 /** 접수할 때 고른 계정으로 판 하나를 돌릴 자격. 큐에서 기다리는 동안 바뀐 것을 다시 본다. 던지지 않는다. */
 export async function leaseDuty(account: string, q: Pick<DutyAsk, "runner" | "agentKey">): Promise<DutyLease> {
   const a = parseAccount(account);
@@ -64,7 +67,7 @@ export async function lease(a: Account, src: LoginSource, own: boolean, o: { wai
     if (src === "stored") return raw ? { state: "ready", env: { CLAUDE_CODE_OAUTH_TOKEN: raw }, harvest: false } : { state: "login" };
     const [{ claudeSessionLease }, { sessionLeaseKey }] = await Promise.all([import("../terminal/session-login-lease.js"), import("../node/sandbox-credentials.js")]);
     const l = await claudeSessionLease(a.id, undefined, await sessionLeaseKey(a.id), { background: true });
-    return l.token !== null ? { state: "ready", env: { CLAUDE_CODE_OAUTH_TOKEN: l.token }, harvest: false } : { state: l.why === "wait" ? "later" : "login" };
+    return l.token !== null ? { state: "ready", env: { CLAUDE_CODE_OAUTH_TOKEN: l.token }, harvest: false, until: l.until } : { state: l.why === "wait" ? "later" : "login" };
   }
   //  의뢰자가 이 업무에 쓰라고 따로 연결해 둔 자기 ChatGPT 는 종전처럼 파일째 준다 — 갱신은 판 안의 Codex 가 하고, 갱신한 것을 되받는다.
   if (src === "stored" && own) return raw ? { state: "ready", env: { CODEX_AUTH_JSON: raw }, harvest: parseCodexAuth(raw)?.mode === "chatgpt" } : { state: "login" };

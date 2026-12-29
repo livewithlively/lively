@@ -362,6 +362,14 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
   { const a = await give({ by: "sang" }); await sql(`UPDATE org_task SET result = $2::jsonb WHERE id=$1`, [a.id, J({ account_moves: Array.from({ length: 4 }, () => ({ code: "limit", until: null, said: "x" })) })]); const b = await end(mini, a, LIMIT);
     chk("M12 네 번 넘어간 위탁은 더 넘어가지 않는다", b.status === "failed" && b.result.account_moves.length === 4, b); }
 
+  // ── C 취소 ──
+  { const cancel = delegateCapabilities.find((c) => c.name === "delegate_cancel"), stop = (t) => inT(() => cancel.handler({ id: Number(t.id) }, { userId: "sang", scopes: [] })).catch((e) => e.status), start = () => give({ by: "sang", harness: "grok" });
+    const a = await start(); mini.onKill = async () => { mini.onKill = null; mini.ws.send(J({ t: "taskdone", taskId: Number(a.id), ok: false, exit: 143, summary: "", error: "killed", metrics: M(0), sessionId: a.session_id })); await until(async () => (await task(a.id)).status !== "running"); };
+    const r = await stop(a), b = await task(a.id); chk("C1 ★ 취소로 멈춘 판이 먼저 끝났다고 알려도 취소는 취소로 남는다", r?.ok === true && b.status === "canceled" && killed(mini).includes(a.session_id), { r, b });
+    const c = await start(), was = await inT(() => tasks.getTask(c.id)); await stop(c); await inT(() => sched.finish(was, false, 1, "", "빌드 실패")); const d = await task(c.id);
+    chk("C2 ★ 취소한 뒤에 늦게 온 끝은 취소를 덮지 않는다", d.status === "canceled" && d.error === null, d);
+    const e = await end(mini, await start(), OK), again = await stop(e), f = await task(e.id); chk("C3 끝난 위탁은 취소되지 않는다 — 결과가 남는다", again === 409 && f.status === "done" && f.result.summary === "끝", { again, f }); }
+
   // ── L 로그를 따라 읽는 쪽 ──
   { const logs = delegateCapabilities.find((c) => c.name === "delegate_logs"), read = async (t) => { const r = await inT(() => logs.handler({ id: Number(t.id), from: 0 }, { userId: "sang", scopes: [] })); return [r.status, r.done, r.exit]; };
     const a = await give({ by: "sang" }), row = await task(a.id); mini.tail = { chunk: "x", next: 1, done: true, exit: 1 };

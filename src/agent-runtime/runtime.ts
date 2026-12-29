@@ -844,7 +844,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       await st.reopenStuckDecisions();
       await import("./transfer-control.js").then(m => m.recoverTransfers()).catch(() => logger.warn("이동 복구를 다음 정비로 미룹니다"));
       await each("질문 기한", await st.overdueWaits(), expire);
-      await each("구간", await st.openSegments(), (s) => (s.state === "starting" ? relaunch(s.id) : reconcile(s)));
+      await each("구간", await st.openSegments(d.executor.name), (s) => (s.state === "starting" ? relaunch(s.id) : reconcile(s)));
       await each("줄", await st.stalledConversations(), startNext);
       await each("사건", await st.undeliveredConversations(), flush);
       await each("정책 닫기", await st.unclosedPolicies(), closePolicy);

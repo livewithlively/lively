@@ -42,7 +42,8 @@ const fn = (s: string, name: string): string => {
 // W2 배정 — node_pref 무시 · 자격 없으면 즉시 실패 · busy 는 배압.
 {
   const f = fn(SCHED, "assignOne");
-  assert.match(f, /matchNode\(sandboxJob \? \{ \.\.\.t, node_pref: null \} : on, nodes\)/, "W2 맥락 잡은 고정 노드를 따르지 않는다");
+  assert.match(f, /on = sandboxJob \? \{ \.\.\.t, node_pref: null \} : /, "W2 맥락 잡은 고정 노드를 따르지 않는다");
+  assert.match(f, /matchNode\(on, nodes\)/, "W2 고를 때"); assert.match(f, /capacityReason\(on, nodes\)/, "W2 못 고른 까닭을 말할 때도");
   const gate = f.slice(f.indexOf("if (!env)"), f.indexOf("spawnSandboxTask("));
   assert.match(gate, /markFinished\(t\.id, false/, "W2 자격 없음 → 접수에서 실패로 닫는다");
   assert.match(gate, /code: "no_credential"/, "W2 코드");
@@ -58,9 +59,9 @@ const fn = (s: string, name: string): string => {
   const reap = fn(SCHED, "reapKill");
   assert.match(reap, /reapSandboxTask\(String\(t\.task_dir\), false\)/, "W3 회수는 치우기");
   assert.match(reap, /revokeSessionHookToken/, "W3 회수기가 토큰도 회수(취소 경로)");
-  const fin = fn(SCHED, "finish");
-  assert.match(fin, /reapSandboxTask\(String\(t\.task_dir\), !ok\)/, "W3 실패 판은 폴더를 남긴다");
-  assert.match(fin, /revokeSessionHookToken\(t\.session_id\)/, "W3 종결 때 토큰 회수");
+  const clear = fn(SCHED, "clearTask");
+  assert.match(clear, /reapSandboxTask\(String\(t\.task_dir\), !ok\)/, "W3 실패 판은 폴더를 남긴다");
+  assert.match(clear, /revokeSessionHookToken\(t\.session_id\)/, "W3 종결 때 토큰 회수");
   const watch = fn(SCHED, "watchRunning");
   assert.match(watch, /isSandboxTaskDir\(t\.task_dir\)\s*\?\s*await checkSandboxTask/, "W3 감시는 종료 줄 판정");
   assert.match(DELEGATE, /sandboxed = [^;]*\.isSandboxTaskDir\(t\.task_dir\);\s*if \(t\.node_id === CENTRAL_NODE_ID\) \{\s*if \(sandboxed\) \{\s*[^}]*tailTask\(t\.task_dir, from, null\)/, "W3 로그 tail 은 직접 읽기");
@@ -88,8 +89,8 @@ const fn = (s: string, name: string): string => {
   const reap = fn(SCHED, "reapKill");
   assert.ok(reap.indexOf("harvestSandboxReturn(") >= 0 && reap.indexOf("harvestSandboxReturn(") < reap.indexOf("reapSandboxTask("),
     "W6 회수기: 수확이 치우기보다 먼저");
-  const fin = fn(SCHED, "finish");
-  assert.ok(fin.indexOf("harvestSandboxReturn(t)") >= 0 && fin.indexOf("harvestSandboxReturn(t)") < fin.indexOf("reapSandboxTask("),
+  const clear = fn(SCHED, "clearTask");
+  assert.ok(clear.indexOf("harvestSandboxReturn(t)") >= 0 && clear.indexOf("harvestSandboxReturn(t)") < clear.indexOf("reapSandboxTask("),
     "W6 종결: 수확이 치우기보다 먼저");
   assert.match(REAPER, /task_dir, harness, finished_at/, "W6 회수기가 하네스를 읽는다");
   const assign = fn(SCHED, "assignOne");
@@ -112,7 +113,7 @@ const fn = (s: string, name: string): string => {
 // W10 — 고른 AI 계정(#6830). 움직임은 ai-accounts/duty.pg-test 가 본다. 여기서는 실 데이터베이스 없이 순서와 갈래만 못박는다.
 {
   const fin = fn(SCHED, "finish");
-  assert.ok(fin.indexOf("noteDuty(") >= 0 && fin.indexOf("noteDuty(") < fin.indexOf("markFinished("), "W10 ★ 계정의 막힘을 종결보다 먼저 적는다 — 뒤면 다음 차례가 막힌 계정을 또 고른다");
+  assert.ok(fin.indexOf("noteDuty(") >= 0 && fin.indexOf("noteDuty(") < fin.indexOf("by.close("), "W10 ★ 계정의 막힘을 종결보다 먼저 적는다 — 뒤면 다음 차례가 막힌 계정을 또 고른다");
   assert.match(fin, /broken = !account \? auth : auth && stuck && first && first\.code !== "limit" \? movedFailure\(/, "W10 고른 계정이 거절된 것은 첫 판의 로그인이 풀렸거나 구독이 막혀 넘어온 위탁이 아니면 자격 실패로 다루지 않는다");
   assert.match(fin, /if \(broken && isContextJob\(t\)\) await notifyHeadless/, "W10 남의 계정이 거절된 것을 의뢰자에게 알리지 않는다");
   assert.match(fin, /if \(broken\) \{/, "W10 정기 작업을 끄지 않는다");

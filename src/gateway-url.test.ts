@@ -4,7 +4,9 @@
 //  이 값은 실행되는 셸/PowerShell 스크립트의 문자열 리터럴로 굽힌다(gateway-url.ts §주석) →
 //  형태검증(SAFE_GATEWAY_URL)과 정규화(normalizeGatewayUrl)는 신뢰경계다. 순수 함수라 DB 불요.
 import assert from "node:assert/strict";
-import { normalizeGatewayUrl, SAFE_GATEWAY_URL } from "./gateway-url.js";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { loopbackUrl, normalizeGatewayUrl, SAFE_GATEWAY_URL } from "./gateway-url.js";
 
 // ── normalizeGatewayUrl: '/mcp' 꼬리와 말미 슬래시를 순서 무관하게 흡수해야 한다 ──
 const norm: Array<[string, string]> = [
@@ -62,5 +64,32 @@ assert.ok(SAFE_GATEWAY_URL.test(normalizeGatewayUrl(" https://gw.example.com/mcp
 // 반대 방향: 공백뿐인 값은 정규화가 비우고 SAFE 가 거부해 **base 없음**으로 떨어져야 한다(엉뚱한 base 금지).
 assert.ok(!SAFE_GATEWAY_URL.test(normalizeGatewayUrl("   ")),
   "normalize+SAFE must reject a whitespace-only value (no base, not a bogus one)");
+
+// ── loopbackUrl(#6830): 같은 컴퓨터의 판이 보고할 주소. 고정 진입점에 우리가 있으면 그리로, 없으면 이 게이트웨이의 포트로 ──
+{
+  let asked = 0, answer: (r: http.ServerResponse) => void = () => undefined;
+  const server = http.createServer((q, r) => { asked += q.url === "/healthz" ? 1 : 100; answer(r); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const fixed = (server.address() as AddressInfo).port, own = fixed === 65_000 ? 65_001 : 65_000, url = (p: number): string => `http://127.0.0.1:${p}`, says = (code: number, body: string) => (r: http.ServerResponse): void => { r.writeHead(code); r.end(body); };
+  answer = says(200, '{"ok":true}');
+  assert.equal(await loopbackUrl(fixed, own), url(fixed), "고정 진입점에 우리가 있으면 그 주소다 — 배포로 포트가 바뀌어도 판이 닿는다");
+  assert.equal(asked, 1);
+  assert.equal(await loopbackUrl(fixed, fixed), url(fixed));
+  assert.equal(asked, 1, "같은 포트면 묻지 않는다");
+  for (const [code, body] of [[404, '{"ok":true}'], [200, "<html>"], [200, '{"ok":false}'], [200, "null"], [200, ""]] as Array<[number, string]>) {
+    answer = says(code, body);
+    assert.equal(await loopbackUrl(fixed, own), url(own), `다른 프로그램이 듣는 포트로는 보내지 않는다: ${code} ${body}`);
+  }
+  answer = () => undefined;
+  const at = Date.now();
+  assert.equal(await loopbackUrl(fixed, own, 200), url(own), "답이 없으면 기다리지 않는다");
+  assert.ok(Date.now() - at < 5_000);
+  server.closeAllConnections(); await new Promise((ok) => server.close(ok));
+  assert.equal(await loopbackUrl(fixed, own), url(own), "아무도 듣지 않으면 이 게이트웨이의 포트다");
+  const was = process.env.PORT;
+  process.env.PORT = "9443"; assert.equal(await loopbackUrl(fixed), url(9443));
+  delete process.env.PORT; assert.equal(await loopbackUrl(8080), url(8080), "포트를 정하지 않은 설치는 8080 으로 듣는다");
+  if (was !== undefined) process.env.PORT = was;
+}
 
 console.log("gateway-url.test.ts OK");
