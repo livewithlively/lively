@@ -1865,6 +1865,15 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     if (!v) throw new HttpError(404, NO_PLACE);
     res.json(v);
   }));
+  // #6999 — 이 세션의 AI 로그인이 살아 있나와, 로그인할 자리. 세션 화면이 AI 가 꺼진 것을 보고 묻는다. 확인하려고 그 AI 를 한 번 띄우므로 GET 이 아니다.
+  app.post("/api/ui/terminal/sessions/:id/ai-login", auth, wrap(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const id = String(req.params.id), st = await getSessionState(id);
+    if (!st) throw new HttpError(404, "세션을 찾지 못했습니다.");
+    if (st.owner !== idOf(userOf(req))) throw new HttpError(403, "이 세션을 시작한 본인만 확인할 수 있습니다.");
+    const { sessionLogin } = await import("../ai-accounts/login-state.js");
+    res.json(await sessionLogin({ id, harness: st.harness, node: relayNodeId(st.node_id, isSelfNode) || null }, userOf(req)));
+  }));
   // #6704 — 바깥에 쓰는 도구를 부르기 직전(begin)과 직후(end)의 보고(kit/hooks/effect-gate.mjs). 중앙이 이어받은 뒤 같은 동작이 두 번 나가지 않게 한다.
   app.post("/api/ui/terminal/sessions/:id/effect", auth, wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
