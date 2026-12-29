@@ -9,6 +9,7 @@ import { resolveDeclarations } from "../../apps/app-contributions.js";
 import { editTrigger, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { appMayCall, effectiveRequesters, type Routine } from "./agent-spec.js";
 import { applyWorkSettings } from "../../agent-runtime/work-settings.js";
+import { settingsRevision } from "../../agent-runtime/settings-report.js";
 import { PLAIN_SETUP } from "../../agent-runtime/contract.js";
 import { runChoiceOf } from "./run-setup.js";
 import { managedAgent, dutyRevision } from "./self-duty.js";
@@ -38,6 +39,11 @@ function inheritedSettings(a: Row, spec: TriggerSpec) {
   const duty = ((a.routines ?? []) as Routine[]).find(d => d.key === spec.duty);
   if (!duty) return fail("not_found", "호출할 업무를 찾지 못했습니다.");
   return applyWorkSettings({ ...PLAIN_SETUP, ...runChoiceOf(a.run_setup) }, duty.key, duty.execution, duty.timeout_min, spec.execution).effective;
+}
+
+function previewSettings(agent: Row, spec: TriggerSpec) {
+  const effective=inheritedSettings(agent,spec);
+  return {effective,...(effective ? {settings_revision:settingsRevision(effective)} : {})};
 }
 
 async function validated(q: Q, agent: Row, before: Entry | null, i: Input): Promise<Change> {
@@ -102,7 +108,7 @@ export async function planDutyTriggers(q:Q, agent:Row, duty:string, raw:unknown,
   const changes:Change[] = [], preview:Row[] = [], requests=new Set<string>();
   let locked=false;
   for (const item of raw) {
-    if (!item || typeof item!=="object" || typeof item.trigger!=="string" || changes.some(x=>x.key===item.trigger) ||
+    if (!item || typeof item!=="object" || typeof item.trigger!=="string" || preview.some(x=>x.trigger===item.trigger) ||
         (!restoring && Object.keys(item).some(k=>!["trigger","revision","patch"].includes(k)))) {
       return fail("invalid","함께 바꿀 호출 규칙마다 한 번씩 설정을 적어 주세요.");
     }
@@ -121,7 +127,7 @@ export async function planDutyTriggers(q:Q, agent:Row, duty:string, raw:unknown,
     const same=before && before.archived===next.archived && before.app_install===next.app_install && isDeepStrictEqual(before.spec,next.spec);
     if (!same) changes.push(next);
     preview.push({ trigger:next.key,revision:next.revision,changed:!same,before:before?.spec ?? null,
-      after:next.archived ? null : next.spec,effective:inheritedSettings(agent,next.spec) });
+      after:next.archived ? null : next.spec,...previewSettings(agent,next.spec) });
   }
   return {changes,preview,locked};
 }
@@ -142,7 +148,7 @@ async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean) {
   await checkReceiver(q,agent,next,false);
   const by = c.agent && !why ? self ? OWN_SCHEDULE_REVIEWER : String(agent.sponsor_member) : null;
   if (preview) return { decision: by || (!c.agent && c.surface === "web" && i.apply) ? "apply" : "review",
-    effective: inheritedSettings(agent,next.spec), reason: why, before: before?.spec ?? null, after: next.archived ? null : next.spec, revision: next.revision };
+    ...previewSettings(agent,next.spec), reason: why, before: before?.spec ?? null, after: next.archived ? null : next.spec, revision: next.revision };
   if (typeof i.reason !== "string" || !i.reason.trim()) return fail("reason_required", "호출 규칙을 바꾸는 이유를 적어 주세요.");
   const response = await propose(q,c,{
     kind:"agent_change", target_kind:"agent", target_id:agent.id, reason:i.reason, agent, apply:i.apply,

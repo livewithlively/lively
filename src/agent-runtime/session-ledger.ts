@@ -10,6 +10,8 @@ import { entrySource, conversationPlan, type ConversationStart } from "./admissi
 import { PURPOSES, type Purpose } from "./guidance.js";
 import { readGuide } from "./guide-store.js";
 import type { LaunchPlan, LaunchSource } from "./launch-plan.js";
+import { settingsReport } from "./settings-report.js";
+import { getStored } from "./session-asset-access.js";
 import { currentWorkspaceId } from "./ports.js";
 import { transferNotice, turnTransition, type RunningTurn, type TurnNotice } from "./turn-life.js";
 import type { Transfer } from "./turn-transfer.js";
@@ -149,6 +151,8 @@ export async function applyNotice(session: string, owner: string, notice: TurnNo
   const submitted = notice.action === "submit" || notice.action === "move" || notice.action === "retry";
   if (notice.action === "submit" && (!plan || plan.sessionId !== session || plan.workspaceId !== currentWorkspaceId()
     || plan.identity.memberId !== owner || plan.agentKey !== notice.agent)) throw new Error("다른 실행의 판정입니다.");
+  // 세션에서 고른 항목의 출처와 적용 개수만 보존한다. 권한 판정에는 쓰지 않는다.
+  const stored = notice.action === "submit" ? await getStored(session) : null;
   await withTx(async c => {
     const entry = await single(c, "SELECT origin_id,continued_by,owner FROM session_entry WHERE session_id=$1",[session]);
     if (entry && (entry.owner !== owner || entry.continued_by)) return;
@@ -176,9 +180,22 @@ export async function applyNotice(session: string, owner: string, notice: TurnNo
     if (transition === "replace" || transition === "start") {
       if (!plan || notice.action !== "submit") return;
       if (row) await finish(c,run,row.state === "finishing" ? "done" : "interrupted");
+      const settings = settingsReport(plan);
+      if (stored && !stored.ended && stored.memberId === owner && stored.agentKey === plan.agentKey) {
+        const {selection,applied} = stored;
+        for (const k of ["apps","skills","hooks","commands","subagents","tools"] as const)
+          if (selection[k] !== undefined) settings.sources[k]="session";
+        settings.applied = {
+          apps:applied.apps?.filter(a=>a.state==="connected").length ?? 0,
+          skills:applied.active.filter(a=>a.kind==="skill").length,
+          hooks:applied.active.filter(a=>a.kind==="hook").length,
+          commands:applied.active.filter(a=>a.kind==="command").length,
+          subagents:applied.active.filter(a=>a.kind==="subagent").length,
+        };
+      }
       const fresh = await single(c,`INSERT INTO session_run(session_id,owner,agent_key,source,revision,event_key,current_event,
-        audience,parent_run,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'running') RETURNING id`,
-        [root,owner,plan.agentKey,plan.source,plan.revision,plan.eventKey,event,notice.audience,plan.parentRunId]);
+        audience,parent_run,state,settings) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'running',$10::jsonb) RETURNING id`,
+        [root,owner,plan.agentKey,plan.source,plan.revision,plan.eventKey,event,notice.audience,plan.parentRunId,JSON.stringify(settings)]);
       run = fresh.id;
       n = 0;
     } else if (transition === "cancel" || transition === "done" || transition === "failed") {

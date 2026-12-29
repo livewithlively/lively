@@ -5,6 +5,9 @@ import { applyDataSteps, appStorePolicy, dataPolicy, registeredTables, tablePoli
 assert.equal(new Set(registeredTables().map(t => t.table)).size, Object.values(definitions).flat().length);
 assert.equal(dataPolicy("project")?.owner, "projects");
 assert.equal(dataPolicy("org_task")?.owner, "agent-record");
+assert.equal(dataPolicy("org_app_grant")?.owner, "core:auth");
+assert.equal(dataPolicy("org_agent_app_grant")?.owner, "agent-record");
+assert.equal(dataPolicy("org_agent_app_grant")?.restore, "original");
 assert.equal(dataPolicy("lively_vis_scope")?.storage, "access-scope");
 assert.equal(dataPolicy("source")?.files, "original-acl");
 assert.equal(dataPolicy("app:browser/bookmarks")?.restore, "prior-columns");

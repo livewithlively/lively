@@ -888,15 +888,16 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //   구 sudoers 면 미보존 → 헤더 빈 값 → 미기록 = 종전 동작(무회귀).
   args.push("-e", `LIVELY_SESSION_ID=${id}`);
   if (assetScope) {
-    args.push("-e", "LIVELY_ASSET_SCOPE=" + JSON.stringify(assetScope));
     if (osUser) {
-      // sudo가 환경 변수를 지워도 하네스가 이 대화에 발급한 자격만 읽게 한다.
+      // 격리 세션은 자격과 실행 범위를 같은 파일에서만 읽는다.
       const hook = input.preissued?.hookToken ?? await mintSessionHookToken(ownerId(user), id);
       const mcp = input.preissued?.mcpToken ?? await mintSessionMcpToken(ownerId(user), id);
       const file = sessionTokenFilePath(id, `${MEMBER_HOME_BASE}/${osUser}`);
       if (!hook || !mcp || !file) throw new Error("이 대화의 실행 자격을 확인할 수 없습니다.");
       await memberMkdir(osUser, path.dirname(file));
       await memberWriteFile(osUser, file, JSON.stringify({ hook, mcp, assetScope, at: Date.now() }), 0o600);
+    } else {
+      args.push("-e", "LIVELY_ASSET_SCOPE=" + JSON.stringify(assetScope));
     }
   }
   if (onNode() && process.env.LIVELY_GATEWAY_URL) {

@@ -97,7 +97,11 @@ test("제어 서버가 완료한 각 파일만 집계하고 개인 정보가 있
     event("이름이 들어간 시험", file, true),
     { type: "test:summary", data: { file, counts } },
     event("dist/task.test.js", file, false),
+    // 다른 파일과 동시에 실행하면 파일 완료가 요약보다 먼저 넘어올 수 있다.
+    event("dist/early.test.js", process.cwd() + "/dist/early.test.js", true),
     event("dist/simple.test.js", process.cwd() + "/dist/simple.test.js", true),
+    { type: "test:summary", data: { file: process.cwd() + "/dist/early.test.js",
+      counts: { ...counts, passed: 2, failed: 0 } } },
     { type: "test:summary", data: { counts } },
   ];
   let log = "";
@@ -106,6 +110,8 @@ test("제어 서버가 완료한 각 파일만 집계하고 개인 정보가 있
   const result = controlResults(log);
   assert.equal(result["control/src/task.test.ts"].passed, false);
   assert.equal(result["control/src/task.test.ts"].tap.skipped, 1);
+  assert.equal(result["control/src/early.test.ts"].tap?.pass, 2);
+  assert.equal(result["control/src/early.test.ts"].tap?.skipped, 1);
   assert.equal(result["control/src/simple.test.ts"].tap, null);
   assert.throws(() => controlResults(log + log), /중복/);
   assert.throws(() => controlResults(log.replace('"tests":3', '"tests":4')), /합/);

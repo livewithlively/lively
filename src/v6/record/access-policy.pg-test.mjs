@@ -102,6 +102,12 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const names = (tl.result?.tools ?? []).map((t) => t.name);
   const human = (await inW(W1, () => mintToken({ userId: "u1", memberId: "u1", scopes, label: "device-cli" }, "pgt"))).token;
   const humanNames = ((await mcp(human, "tools/list", {})).result?.tools ?? []).map((t) => t.name);
+  const ownSession = ["agent_access","agent_access_revoke","agent_personal_use","agent_personal_use_set","agent_assets","agent_account"];
+  chk("T1 권한·동의·개인 계정은 사람·에이전트의 대화 도구에 자동 노출하지 않는다",
+    ownSession.every(x=>!humanNames.includes(x) && !names.includes(x)) &&
+    !humanNames.includes("agent_access_decide") && !humanNames.includes("agent_account_keys"));
+  const ownCalls=await Promise.all(ownSession.map(name=>callIt(human,name,{agent:"liv",on:false})));
+  chk("T1 목록에 없는 설정 이름을 직접 보내도 실행되지 않는다",ownCalls.every(r=>!r.ok));
   chk("T1 도구 목록 — 실행 토큰은 정책의 도구만 · 사람의 세션에는 권한 청하기가 없다", names.length > 0 && names.every((x) => run.r.policy.tools.includes(x)) && names.includes("access_request") && !humanNames.includes("access_request") && humanNames.includes("knowledge_save"), names.filter((x) => !run.r.policy.tools.includes(x)));
   const outOf = await mcp(tok, "tools/call", { name: "knowledge_save", arguments: { name: "x", title: "x", body_md: "x" } }), outRest = await rest(tok, "POST", "/api/ui/knowledge", { name: "x", title: "x", body_md: "x" });
   chk("T1 상한 밖의 도구 — MCP 로도 REST 로도 안 된다", (outOf.result?.isError || !outOf.result) && outRest.status === 403, [outOf, outRest]);
@@ -142,11 +148,18 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const g1 = (await inW(W1, () => access.grantsFor("u1")))[0];
   const bossSees = (await inW(W1, () => access.grantsFor("boss")))[0], spSees = (await inW(W1, () => access.grantsFor("sp")))[0];
   chk("A2 거둘 수 있는 사람 — 빌려준 본인 · 책임자 · 관리자. 자료 이름은 본인에게만 보인다", !!g1 && /하나의 메모/.test(g1.title) && bossSees?.id === g1.id && spSees?.id === g1.id && !/하나의 메모/.test(J([bossSees, spSees])) && (await inW(W1, () => access.grantsFor("u2"))).length === 0, [g1, bossSees]);
+  const viaBot=await callIt(tok,"agent_access_revoke",{grant_id:g1.id});
+  const viaMe=await callIt(human,"agent_access_revoke",{grant_id:g1.id});
+  const viaApi=await rest(human,"GET","/api/ui/record/access?agent=liv");
+  chk("A2 기존 본인 화면에서 확인한 허용은 대화 도구에서 변경할 수 없다",
+    !viaBot.ok && !viaMe.ok && viaApi.json?.grants?.some(x=>x.id===g1.id) && (await reads(liveTok,"doc-u1"))==="W1 의 비공개 본문",viaApi.status);
   const badRevoke = [await inW(W1, () => access.revokeGrant(g1.id, "u2")), await inW(W2, () => access.revokeGrant(g1.id, "u1"))];
   chk("A2 거둘 수 없는 사람 · 다른 워크스페이스 — 없는 허용이라 답한다", badRevoke.every((x) => x === "not_found"), badRevoke);
   chk("A2 거두기", (await inW(W1, () => access.revokeGrant(g1.id, "u1"))) === "revoked");
   chk("★ A2 거둔 직후의 다음 호출부터 못 읽는다(같은 토큰 · 다른 실행 모두)", (await reads(liveTok, "doc-u1")) === null && (await reads(nextTok, "doc-u1")) === null);
   chk("A2 두 번 거둬도 같다", (await inW(W1, () => access.revokeGrant(g1.id, "u1"))) === "already");
+  chk("A2 허용을 거둔 뒤에는 기존 조회 결과에서도 빠진다",
+    !(await rest(human,"GET","/api/ui/record/access?agent=liv")).json?.grants?.some(x=>x.id===g1.id));
   const a2 = await ask(next.id, "knowledge_get", "knowledge:doc-u1");
   await decide(a2.approvalId, U1, "conversation");
   await sql(W1, `UPDATE agent_access_grant SET expires_at = now() - interval '1 second' WHERE ended_at IS NULL`);

@@ -22,11 +22,13 @@ import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";
 import { ACCESS_TOOL, ALWAYS_TOOLS, actorKey, isPersonalCapability, josa, plainText, provenMember, toolsOfCapability, unattended } from "./access-spec.js";
 import { applyWorkSettings, carryChosen, selectedTools, type WorkScope } from "../../agent-runtime/work-settings.js";
+import { settingsReport } from "../../agent-runtime/settings-report.js";
 import type { Routine } from "./agent-spec.js";
 import { askConfirm, authorize, decide, endRunAccess, liveGrantById } from "./access.js";
 import { appMayCall, effectiveRequesters, externalMayRequest, likesMember, personMayRequest, RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 import { AgentIdentityNotReady, ensureAgentMember } from "./agent-member.js";
 import { ceilingOf, readOnlyTools } from "./ceiling.js";
+import { selectApplications } from "./assigned-tools.js";
 import { CONFIRM_ONLY, type ConfirmCard } from "./confirm-tools.js";
 import { chosenTexts, ensureDefaultAgent, readDefaultAgent } from "./default-agent.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
@@ -146,7 +148,7 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const requesterKey = actorKey(i.requester.actor);
   const requesterMember = me !== null && (await livePerson(me)) ? me : null;
   const facts = { runId: i.runId, conversationId: i.conversationId ?? null, agentId: Number(agent.id), requesterKey, identity, requesterMember, requester: i.requester, audience: i.audience };
-  const [{ tools, confirm, borrows }, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
+  const [{ tools, confirm, borrows, applications }, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
   const key = String(agent.key), likePeople = await likesPeople(agent, i.requester, i.audience);
   const duty = i.dutyId ? ((agent.routines ?? []) as Routine[]).find(r => r.key === i.dutyId) : null;
   if (i.dutyId && (!duty || (!duty.enabled && i.requester.trigger !== "manual"))) {
@@ -164,18 +166,13 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
     amongMembers(key, i.requester, i.audience) ? readGuide() : defaultGuide(true),
     runOpenings(assets.filter((a) => a.kind === "opening"), identity.memberId, likePeople),
   ]);
+  selectApplications(applications,scope,tools);
   const selected = selectedTools(tools, scope, ALWAYS_TOOLS);
-  const allowedTools = (scope.readOnly ? await readOnlyTools(selected) : selected).sort();
+  const allowedTools = (scope.readOnly ? await readOnlyTools(selected,scope) : selected).sort();
   const decision = admittedWork({
     i, workspaceId: currentWorkspaceId(), key, agentMember, identity, guide, setup,
     tools: allowedTools, revision: guide.revision, previous: run ?? undefined,
-    overrides: {
-      duty: { ...(duty?.timeout_min ? { timeoutSec: duty.timeout_min * 60 } : {}),
-        ...(duty?.execution?.model ? { model:duty.execution.model } : {}),
-        ...(duty?.execution?.effort ? { effort:duty.execution.effort } : {}) },
-      trigger: { ...(condition?.timeoutSec ? { timeoutSec:condition.timeoutSec } : {}),
-        ...(work.effective.values.purpose ? { purpose: work.effective.values.purpose } : {}) },
-    },
+    overrides: work.layers,
   });
   if (!decision.ok) return no("policy_denied", decision.code === "new_session"
     ? "실행 신원이나 대화의 공개 범위가 바뀌었습니다. 새 대화에서 부탁해 주세요."
@@ -199,7 +196,12 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const pub = assets.map(({ kind, id, version }) => ({ kind, id, version }));
   const version = sha({ agent: agent.id, identity, instructions, tools: list, assets: pub, mode: i.mode, setup,
     source: plan.source, duty: plan.dutyId, guide: plan.revision, scope }).slice(0, 24);
-  const saved = await saveRun({ ...facts, execution:scope, mode: i.mode, requester: i.requester, audience: i.audience, version });
+  const settings = settingsReport(plan,work.effective,{
+    apps:scope.assigned?.length ?? 0,tools:list.length,skills:pub.filter(a=>a.kind==="skill").length,
+    hooks:pub.filter(a=>a.kind==="hook").length,commands:pub.filter(a=>a.kind==="command").length,
+    subagents:pub.filter(a=>a.kind==="subagent").length,
+  });
+  const saved = await saveRun({ ...facts, execution:scope, settings, mode: i.mode, requester: i.requester, audience: i.audience, version });
   if (!saved) return no("no_such_run", "실행이 끝났거나 실행 범위가 바뀌었습니다. 새로 부탁해 주세요.");
   return { ok: true, policy: {
     agent: { key, name: String(agent.name), memberId: agentMember, sponsor: String(agent.sponsor_member) },
@@ -224,7 +226,7 @@ export async function mintRunToken(i: Parameters<PolicyPort["mintRunToken"]>[0])
     if (run.identity.kind === "member" && !(await hasPersonalUse(run.agentId, member))) throw new Error("본인이 개인 권한 사용을 거둬 토큰을 굽지 않습니다");
     ceiling = selectedTools((await ceilingOf(agent, run)).tools, run.execution ?? {}, ALWAYS_TOOLS);
   }
-  if (run.execution?.readOnly) ceiling = await readOnlyTools(ceiling);
+  if (run.execution?.readOnly) ceiling = await readOnlyTools(ceiling,run.execution);
   const m = await getMember(member);
   if (!m || m.state !== "active") throw new Error("실행의 신원이 활성이 아니라 토큰을 굽지 않습니다");
   const ttl = Math.min(TOKEN_TTL_MAX, Math.max(60, Math.floor(Number(i.ttlSec) || 0)));

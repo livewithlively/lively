@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // #7051. 실제 앱과 로그인 세션, 화면에서 최초 담당과 앱의 추천을 따로 확인한다.
 // 전용 시험 Postgres(ITEMS_DATABASE_URL), 서버와 기본 앱 빌드, playwright 및 크로미엄이 필요하다.
+import './test-apps-root.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -9,12 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
 import { D, policyWorld } from '../src/v6/record/test-world.mjs';
 import { LIVELY_NAMES } from './app-ui-load.mjs';
+import { checkInstalledTools, grantPath } from './agent-admin-installed-tools.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const root = fileURLToPath(new URL('../', import.meta.url));
 const script = buildSync({
   stdin: { resolveDir: root, loader: 'ts', contents: [
     "export { distillersPanel } from './apps/builtin/distill/ui/distillers.ts'",
+    "export { renderAgentsApp } from './apps/builtin/agent-record/ui/app.ts'",
     "export { openLaunchpad } from './web/v2/apps.ts'",
     "export { openSessionDefaults } from './web/v2/session-defaults.ts'",
     "export { sessionAssetEditor, openSessionAssets } from './web/v2/session-assets.ts'",
@@ -25,11 +28,11 @@ const script = buildSync({
 }).outputFiles[0].text;
 const read = path => readFileSync(resolve(root, path), 'utf8');
 const sheets = [...read('public/index.html').matchAll(/<link rel="stylesheet" href="\.\/(styles\/[^"]+)">/g)]
-  .map(x => read('public/' + x[1])).concat(read('apps/builtin/distill/ui/distill.css')).join('\n');
+  .map(x => read('public/' + x[1])).concat(read('apps/builtin/distill/ui/distill.css'), read('apps/builtin/agent-record/ui/agents.css')).join('\n');
 const html = '<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
   '<style>' + sheets + '</style><body><main id="detail" style="max-height:100dvh;overflow:auto"></main><script src="/app.js"></script></body></html>';
 const assign = '/api/ui/org/distillers/agent', recommend = '/api/ui/record/recommendations/distill';
-await policyWorld('agent_management_ui', async ({ W1, W2, at, chk, inW, sql, define, verifyDbToken }) => {
+await policyWorld('agent_management_ui', async ({ W1, W2, at, chk, inW, sql, define, verifyDbToken, scopes }) => {
   const { createSession, revokeSession, sessionCookie } = await import(D + '/auth/sessions.js');
   const { seedBuiltinApps } = await import(D + '/apps/seed.js');
   await inW(W1, () => seedBuiltinApps(undefined, undefined, { only: ['agent-record','distill'] }));
@@ -74,7 +77,7 @@ await policyWorld('agent_management_ui', async ({ W1, W2, at, chk, inW, sql, def
     if (url.pathname === '/app.js') return route.fulfill({ contentType: 'text/javascript', body:script });
     if (!url.pathname.startsWith('/api/ui/')) return route.abort();
     if (req.method() !== 'GET') {
-      if (req.method() !== 'POST' || ![assign,recommend].includes(url.pathname)) {
+      if (req.method() !== 'POST' || ![assign,recommend,grantPath].includes(url.pathname)) {
         errors.push('허용하지 않은 요청 ' + url.pathname);
         return route.abort();
       }
@@ -206,6 +209,7 @@ await policyWorld('agent_management_ui', async ({ W1, W2, at, chk, inW, sql, def
     chk('추천으로 새 에이전트를 만들어도 증류의 기존 담당을 바꾸지 않는다', created?.stage==='learning'
       && created.sponsor_member==='boss' && created.name==='지식 정리' && await current() === initial);
     chk('다른 웍스의 담당을 바꾸거나 에이전트를 만들지 않는다', !(await sql(W2,'SELECT key FROM agent WHERE key=ANY($1)',[[initial,fresh]])).length);
+    await checkInstalledTools({ W1, W2, at, scopes, inW, sql, chk, page, ctx, signIn, click, confirm, waitForWrite, writes });
     assert.deepEqual(errors,[]);
   } catch (e) {
     console.error('최근 요청 경로와 상태',requests.slice(-12));

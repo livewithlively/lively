@@ -116,6 +116,10 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, open, 
       added.json?.triggers?.[0]?.revision===1 && inserted.reviews===1 && inserted.cron===1 && inserted.triggers===1,
       [added.json?.status,inserted]);
     if (added.json?.triggers?.length) {
+       const repeated={trigger:"joined-post",revision:1,patch:{delay_seconds:12}};
+       const sameTwice=await act("agent_duty_preview",{...draft,revision:(await readDuties()).revision,
+         patch:{title:"중복 확인"},triggers:[repeated,{...repeated,patch:{delay_seconds:45}}]});
+       chk("첫 변경이 기존 값과 같아도 한 업무 요청에서 같은 트리거를 두 번 쓰지 못한다",!sameTwice.ok,sameTwice.text.slice(0,125));
       const swap={...draft,patch:{title:"내용 변경"},triggers:[{trigger:"joined-post",revision:1,patch:{delay_seconds:25}}],
         revision:(await readDuties()).revision};
       const newer=await submit(swap);

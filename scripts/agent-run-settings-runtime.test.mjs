@@ -238,10 +238,66 @@ async function run() {
   click('미리보기', host);
   await wait();
   check(last().body.patch.execution === null, '마지막 업무별 선택을 지우면 전체 기본값으로 복원');
+  check(!byLabel('업무 설치 앱'), '이전 서버에는 설치 앱을 고르는 칸을 열지 않음');
+  duties.app_tools = [];
+  host = await mount();
+  set('업무 설치 앱', 'pick');
+  click('미리보기', host);
+  await wait();
+  check(last().body.patch.execution.apps.length === 0, '아직 허용한 앱이 없어도 이후 허용하는 앱을 업무에서 모두 제외할 수 있음');
+  duties.app_tools = [
+    { id: 'reports', title: '보고서', tools: [{ name: 'report_read', title: '보고서 읽기', write: false }] },
+    { id: 'notes', title: '메모', tools: [{ name: 'note_write', title: '메모 남기기', write: true }] },
+  ];
+  duties.duties[0].execution = { tools: ['knowledge_get'], skills: ['summary'], feedback: false };
+  host = await mount();
+  check(byLabel('업무 설치 앱').value === 'default' && byLabel('report_read') && byLabel('note_write'),
+    '앱은 에이전트에게 허용된 범위에서 시작하며 사람의 앱을 조회하지 않음');
+  byLabel('업무 읽기 전용').click();
+  check(byLabel('note_write').disabled && !byLabel('report_read').disabled, '읽기 전용 업무에서는 설치 앱의 쓰기 도구 선택을 막음');
+  byLabel('업무 읽기 전용').click();
+  check(!byLabel('note_write').disabled, '읽기 전용을 풀면 허용된 앱의 쓰기 도구를 다시 고를 수 있음');
+  set('업무 설치 앱', 'pick');
+  click('미리보기', host);
+  await wait();
+  check(last().body.patch.execution.apps.length === 0 && !byLabel('report_read') && !byLabel('note_write'),
+    '직접 고른 앱이 없으면 설치 앱의 도구를 빼고 빈 목록을 보냄');
+  byLabel('업무 앱 · 보고서').click();
+  byLabel('report_read').click();
+  click('미리보기', host);
+  await wait();
+  const withApp = last().body.patch.execution;
+  check(withApp.apps.join() === 'reports' && withApp.tools.join() === 'knowledge_get,report_read' &&
+    withApp.skills[0] === 'summary' && !withApp.feedback && !byLabel('note_write'), '허용 앱 안에서 선택한 도구만 추가하고 다른 설정 유지');
+  byLabel('업무 앱 · 보고서').click();
+  click('미리보기', host);
+  await wait();
+  check(!last().body.patch.execution.apps.length && last().body.patch.execution.tools.join() === 'knowledge_get',
+    '연결에서 뺀 앱의 선택 도구는 보내지 않음');
+  duties.duties[0].execution = withApp;
+  host = await mount();
+  check(byLabel('업무 앱 · 보고서').checked && byLabel('report_read').checked, '저장된 업무별 앱과 도구 복원');
+  set('업무 설치 앱', 'default');
+  click('미리보기', host);
+  await wait();
+  check(!('apps' in last().body.patch.execution) && last().body.patch.execution.tools.includes('report_read'),
+    '앱만 기본값으로 복원해도 도구 선택은 유지');
   host.replaceChildren(RS.triggerManager('agent-a', spec));
   click('열기', host);
   await wait();
   check(byLabel('앱과 호출').options.length === 2 && byLabel('실행할 업무').options.length === 3, '허용된 사건과 업무 요청에서 앱 호출을 선택');
+  set('호출 설치 앱', 'pick');
+  check(!!byLabel('호출 앱 · 보고서') && !byLabel('호출 앱 · 메모'), '호출이 업무에서 제외된 앱을 다시 켜지 못함');
+  byLabel('호출 앱 · 보고서').click();
+  set('호출 도구', 'pick');
+  byLabel('report_read').click();
+  click('미리보기', host);
+  await wait();
+  check(last().body.patch.execution.apps.join() === 'reports' && last().body.patch.execution.tools.join() === 'report_read',
+    '호출을 보낸 앱과 실제 업무에서 쓰는 설치 앱을 구분');
+  byLabel('report_read').click();
+  set('호출 설치 앱', 'default');
+  set('호출 도구', 'default');
   set('앱과 호출', '1');
   set('실행할 업무', 'r3');
   set('호출 규칙 변경 이유', '요청 받을 때 실행');

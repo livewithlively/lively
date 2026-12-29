@@ -231,8 +231,18 @@ export function mineFor<T extends InboxItem>(inbox: { to_judge?: T[] | null; oth
 // ── 설정 · 실행(#5827 동적 설정 — 대표 결정 2026-12-01 «앱 판을 올리지 않고 에이전트 설정을 바꾼다») ──────────────────────────
 /** 편집하는 실행값만 명시한다. 나머지는 서버의 원래 값을 보존한다. */
 export interface WorkOptions {
-  model?: string; effort?: string; completion?: string; readOnly?: true; tools?: string[];
+  model?: string; effort?: string; completion?: string; readOnly?: true; tools?: string[]; apps?: string[];
   [key: string]: unknown;
+}
+export interface WorkApp {
+  id: string; title: string;
+  tools: { name: string; title: string; write: boolean }[];
+}
+/** 이름이 같은 설치 앱은 허용을 결정하기 전부터 앱 번호로 구분한다. */
+export function distinctAppTitles<T extends WorkApp>(apps: T[]): T[] {
+  const seen = new Set<string>(), repeated = new Set<string>();
+  for (const app of apps) { if (seen.has(app.title)) repeated.add(app.title); seen.add(app.title); }
+  return apps.map(app => repeated.has(app.title) ? { ...app, title: app.title + ' (' + app.id + ')' } : app);
 }
 /** 리듬 한 줄 — 서버(v6/record/agent-spec.Routine)와 같은 꼴. */
 export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean; execution?: WorkOptions; /** 한 번 실행의 시간 상한(분) */ timeout_min?: number; /** 이 예약을 부탁한 사람(#6745) — 그 사람의 AI 계정부터 쓴다. 없으면 null */ asked_by?: string | null }

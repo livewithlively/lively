@@ -707,7 +707,10 @@ export async function revokeGrant(appId: string, memberId: string): Promise<bool
  */
 export async function revokeAllGrantsForMember(memberId: string): Promise<number> {
   const r = await itemsPool.query(`UPDATE org_app_grant SET revoked_at=now() WHERE member_id=$1 AND revoked_at IS NULL`, [memberId]);
-  return r.rowCount ?? 0;
+  // 비활성 구성원이 돌아와도 이전 담당 배정을 물려받지 않는다. 이전 판의 초기화 중에는 표가 없다.
+  if (!(await itemsPool.query("SELECT to_regclass('org_agent_app_grant') AS grants")).rows[0]?.grants) return r.rowCount ?? 0;
+  const a = await itemsPool.query(`UPDATE org_agent_app_grant SET revoked_at=now() WHERE member_id=$1 AND revoked_at IS NULL`, [memberId]);
+  return (r.rowCount ?? 0) + (a.rowCount ?? 0);
 }
 
 /**

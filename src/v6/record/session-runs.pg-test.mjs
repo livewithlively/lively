@@ -48,11 +48,15 @@ await policyWorld("session_runs", async ({ W1, W2, inW, sql, chk, scopes, mintTo
   chk("기록하지 않는 대화와 셸은 실행을 만들지 않는다",(await runs()).length===0);
   await Promise.all([submit("first"),submit("first"),submit("first")]);
   const a=await runs();
+  chk("시작 판정의 출처와 목적만 남기고 안내 원문·도구 이름은 기록하지 않는다",
+    a[0]?.settings?.purpose==="conversation" && a[0]?.settings?.sources?.harness==="session" &&
+    a[0].settings.sources?.workspaceGuide==="product" && !/필요한 맥락|확인한 결과|knowledge_get/.test(JSON.stringify(a[0].settings)),a[0]?.settings);
   chk("실제 동시 요청 세 건은 실행 하나, 구간 하나",a.length===1&&a[0].segments.length===1&&a[0].source==="project"&&a[0].identity==="member"&&a[0].supplements===0);
   chk("같은 구성원 번호의 다른 웍스와 같은 웍스의 다른 구성원은 읽지 못한다",
     (await runs(other)).length===0&&(await runs(there,W2)).length===0);
   const m=await callIt(owner,"session_runs",{session});
   chk("API와 도구가 같은 실행을 응답하며 원문·계정·권한을 노출하지 않는다",m.ok&&m.json.runs[0].run===a[0].run&&!/prompt|account|credential|tools/.test(m.text));
+  chk("실행 상세의 설정 출처도 두 입구에서 같다",!!a[0]?.settings && JSON.stringify(m.json?.runs?.[0]?.settings)===JSON.stringify(a[0].settings));
   await submit("supplement");await post({action:"phase",phase:"waiting",event:"supplement"});await submit("approved");
   let r=await runs();
   chk("승인·보충은 실행 수를 늘리지 않는다",r.length===1&&r[0].approvals===1&&r[0].supplements===1&&r[0].segments.length===1);

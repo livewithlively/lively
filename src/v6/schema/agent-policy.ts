@@ -28,6 +28,7 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       supplements INT NOT NULL DEFAULT 0, approvals INT NOT NULL DEFAULT 0,
       started_at TIMESTAMPTZ NOT NULL DEFAULT now(), ended_at TIMESTAMPTZ,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    ALTER TABLE session_run ADD COLUMN IF NOT EXISTS settings JSONB;
     CREATE INDEX IF NOT EXISTS session_run_owner_idx ON session_run(owner,started_at DESC,id DESC);
     CREATE INDEX IF NOT EXISTS session_run_session_idx ON session_run(session_id,id DESC);
     CREATE UNIQUE INDEX IF NOT EXISTS session_run_active_idx ON session_run(session_id) WHERE ended_at IS NULL;
@@ -100,6 +101,7 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       agent_run_policy_identity_chk: "identity_kind IN ('member','agent')",
     })}
     ALTER TABLE agent_run_policy ADD COLUMN IF NOT EXISTS execution JSONB;
+    ALTER TABLE agent_run_policy ADD COLUMN IF NOT EXISTS settings JSONB;
     CREATE INDEX IF NOT EXISTS agent_run_policy_agent_idx ON agent_run_policy(agent_id, opened_at DESC);
   `);
 

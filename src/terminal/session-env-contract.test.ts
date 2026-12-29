@@ -254,6 +254,13 @@ assert.deepEqual(undeclared.map(([n]) => n), [],
   + "  이 이름들은 격리 세션에서 sudo 가 오류 없이 지운다 — 기능이 조용히 빠진다.\n"
   + `  keep / sudo-default / never 중 하나로 선언하라. ${REGEN}`);
 
+// 격리 세션은 다른 프로세스에서 물려받은 환경값을 쓰지 않고, 이번 세션의 자격 파일 한 곳만 읽는다.
+assert.equal(envKeepPolicy("LIVELY_ASSET_SCOPE"), "never", "격리 세션의 자산 범위는 환경 변수로 보존하지 않는다");
+const sessionSource = src(SESSIONS_TS);
+assert.equal(sessionSource.match(/"LIVELY_ASSET_SCOPE="/g)?.length, 1, "환경 변수는 비격리 분기에서만 만든다");
+assert.match(sessionSource, /if \(assetScope\) \{\s+if \(osUser\) \{[\s\S]*?sessionTokenFilePath\(id,[\s\S]*?memberWriteFile\(osUser, file, JSON\.stringify\(\{ hook, mcp, assetScope,[\s\S]*?0o600\);\s*\} else \{\s*args\.push\("-e", "LIVELY_ASSET_SCOPE="/,
+  "격리 세션은 그 대화에 발급한 자격 파일에만, 비격리 세션은 그 대화의 환경에 범위를 싣는다");
+
 // ─────────────────────────────────────────────────────────────────────────────
 // B. 허용목록 일치 — 계약과 체크인된 sudoers 의 보존 줄이 서로 맞는가.
 // ─────────────────────────────────────────────────────────────────────────────

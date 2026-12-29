@@ -2,13 +2,14 @@
 import { api } from '@lively/shell';
 import { confirmDialog, el, replaceKids, toast } from '@lively/ui';
 import { empty, head, lab, meId, sel, tile, who } from './atoms.js';
-import { CRON_PRESETS, cronLabel, nextRoutineKey, type Routine, type SpecLike } from './model.js';
+import { CRON_PRESETS, cronLabel, nextRoutineKey, type Routine, type SpecLike, type WorkApp } from './model.js';
 import { executionSummary, workOptions, type Preview } from './work-options.js';
 
 interface DutyList {
   agent: string;
   revision: string;
   duties: Routine[];
+  app_tools?: WorkApp[];
   editable: boolean;
   apply_allowed: boolean;
 }
@@ -92,7 +93,7 @@ export function dutyManager(agent: string, spec?: SpecLike): HTMLElement {
     const timeout = input('실행 시간 상한(분)', current?.timeout_min == null ? '' : String(current.timeout_min), 'number');
     timeout.min = '1'; timeout.max = '180'; task.maxLength = 4000;
     const reason = input('업무 변경 이유', '');
-    const options = workOptions('업무', current?.execution, spec);
+    const options = workOptions('업무', current?.execution, spec, data.app_tools);
     const note = el('small', { class: 'ag-rt-s', role: 'status' }) as HTMLElement;
     const feedback = el('div', { class: 'ag-rt-s', role: 'status' }) as HTMLElement;
     const preview = action('미리보기'), save = action(data.apply_allowed ? '저장' : '승인 요청', true), remove = action('보관');

@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isValidCron, parseCron } from "../../scheduler/cron-expr.js";
 import { normalizeRoutines, settleAskers, type Routine } from "./agent-spec.js";
 import { applyWorkSettings } from "../../agent-runtime/work-settings.js";
+import { settingsRevision } from "../../agent-runtime/settings-report.js";
 import { PLAIN_SETUP } from "../../agent-runtime/contract.js";
 import { runChoiceOf } from "./run-setup.js";
 import { fail, gate, OWN_SCHEDULE_REVIEWER, propose, sha256, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
@@ -115,7 +116,13 @@ async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promi
   if (i.remove && i.triggers !== undefined) return fail("invalid","업무를 보관할 때는 호출을 함께 변경하지 않습니다.");
   const group = change.triggers === undefined ? null :
     await (await import("./self-trigger.js")).planDutyTriggers(q,{...a,routines:next},i.duty,change.triggers,self,i.undo!==undefined);
-  if (old && isDeepStrictEqual(old, item) && !group?.changes.length) return { status: "unchanged", decision: "unchanged", revision };
+  const view = item ? applyWorkSettings({ ...PLAIN_SETUP, ...runChoiceOf(a.run_setup) }, item.key, item.execution, item.timeout_min) : null;
+  const inspected = preview ? { effective:view?.effective ?? null,
+    ...(view ? {settings_revision:settingsRevision(view.effective)} : {}),
+    ...(group ? {triggers:group.preview} : {}) } : {};
+  if (old && isDeepStrictEqual(old, item) && !group?.changes.length) {
+    return { status:"unchanged",decision:"unchanged",revision,...inspected };
+  }
   const check = c.agent ? await gate(q, a, "authority", { change: true }) : null;
   if (check?.tier === "forbidden") fail("forbidden", "이 에이전트의 업무 설정 변경이 금지되어 있습니다.");
   let why: string | null = group?.locked ? "사람이 중지한 호출입니다." : null;
@@ -138,9 +145,7 @@ async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promi
   }
   const by = c.agent && !why ? self ? OWN_SCHEDULE_REVIEWER : String(a.sponsor_member) : null;
   const decision = by || (!c.agent && c.surface === "web" && i.apply) ? "apply" : "review";
-  const view = item ? applyWorkSettings({ ...PLAIN_SETUP, ...runChoiceOf(a.run_setup) }, item.key, item.execution, item.timeout_min) : null;
-  if (preview) return { decision, reason: why, revision, before: old ?? null, after: item ?? null, effective: view?.effective ?? null,
-    ...(group ? {triggers:group.preview} : {}) };
+  if (preview) return { decision, reason: why, revision, before: old ?? null, after: item ?? null, ...inspected };
   if (typeof i.reason !== "string" || !i.reason.trim()) fail("reason_required", "업무를 바꾸는 이유를 적어 주세요.");
   const out = await propose(q, c, {
     kind: "agent_change", target_kind: "agent", target_id: a.id, agent: a, reason: i.reason, apply: i.apply,
@@ -158,7 +163,9 @@ export function registerDutyTools(def: Def): void {
     const a = await managedAgent(q, c, i.agent, false);
     const editable = a.stage !== "paused" && a.stage !== "retired";
     const rights = c.agent ? await gate(q, a, "authority", { change: true }) : null;
-    return { agent: a.key, revision: dutyRevision(a), duties: a.routines ?? [], editable: editable && rights?.tier !== "forbidden",
+    const apps = editable && a.member_id ? await (await import("../../apps/agent-assignment.js")).assignedApps(a.member_id,a.key) : [];
+    const app_tools = apps.map(({ id,title,tools })=>({ id,title,tools }));
+    return { app_tools, agent: a.key, revision: dutyRevision(a), duties: a.routines ?? [], editable: editable && rights?.tier !== "forbidden",
       apply_allowed: editable && (c.agent ? rights?.tier !== "forbidden" && rights?.right?.tier !== "pre_approval" : c.surface === "web") };
   });
   def("agent_duty_preview", read, (q, c, i) => dutyChange(q, c, i, true));

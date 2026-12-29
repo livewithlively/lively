@@ -22,7 +22,10 @@ export const triggerOptions = z.object({
 export type DutyOptions = z.infer<typeof dutyOptions>;
 export type TriggerOptions = z.infer<typeof triggerOptions>;
 type Choosable = keyof typeof selections;
-export type WorkScope = Partial<Record<Choosable,string[]>> & { readOnly?: boolean; dutyId?: string | null };
+export type WorkScope = Partial<Record<Choosable,string[]>> & { readOnly?: boolean; dutyId?: string | null;
+  /** 접수 시 서버가 확정한다. 설정 API로 허용 번호를 적을 수 없다. */
+  assigned?: Array<{ id:string; approval:string; release:string; reads:string[] }>;
+};
 
 export function applyWorkSettings(base: Readonly<RunSetup>, dutyId: string | null, options?: DutyOptions, timeout?: number | null,
   condition?: TriggerOptions) {

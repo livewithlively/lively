@@ -84,11 +84,23 @@ await flowTest("delege2e", ({ chk, T1, withTenant }) => withTenant(T1, async () 
   chk("G0 ★ 진짜 노드 프로그램이 붙어 새 연산을 알린다", await until(async () => nodeOnline("mini") && !!(await nodes.getNode("mini"))?.agent_caps?.includes("runWork"), 60_000), say(await nodes.getNode("mini"))); if (!nodeOnline("mini")) return;
 
   // ── 연결한 컴퓨터에서 ──
+  // 새 웍스와 이전 웍스를 각각 끝까지 실행한다. 원래 신원·장소와 원문 비교는 그대로 둔다.
+  {
+    const t=await give("주간 결산 부탁해"),x=await done(t),run=await runOf(x),hs=seen("주간 결산 부탁해");
+    const {defaultGuide}=await mod("agent-runtime/guidance.js"),guide=defaultGuide(true);
+    const expected="## 공통 안내\n"+guide.common+"\n\n## 이번 실행 안내\n"+guide.purposes.delegate+"\n\n주간 결산 부탁해";
+    chk("G0a 새 웍스의 위탁은 공통 안내와 위탁 문구 한 벌 뒤에 원문을 그대로 넣는다",
+      x.status==="done" && x.node_id==="mini" && x.attempt===1 && run.segs.length===1 &&
+      run.segs[0].identity.memberId==="sang" && hs.length===1 && hs[0].said===expected &&
+      hs[0].session===x.session_id && hs[0].cwd.startsWith(at("mini","shared")) && hs[0].home===at("mini","home"),say({x,run,hs}));
+  }
+  await itemsPool.query("UPDATE org_runtime_config SET use_run_guide=false WHERE id=1");
   { const t = await give("보고서 써 줘"), x = await done(t), run = await runOf(x), [h] = seen("보고서"), log = await call("delegate_logs", { id: Number(t.id) });
     chk("G1 ★ 접수부터 결과까지 — 그 컴퓨터의 제 자리에서 제 신원으로 돈다", x.status === "done" && x.node_id === "mini" && x.attempt === 1 && x.result.summary === "했습니다" && x.result.exit === 0 && run.state === "done" && run.segs.length === 1 && h.cwd.startsWith(at("mini", "shared")) && h.session === x.session_id && h.home === at("mini", "home") && h.said === "보고서 써 줘", say({ x, run, h }));
     chk("G1' 작업의 비밀은 하네스의 환경에 없다", h.env.length > 5 && !h.env.some((k) => /^(LVLY_JOB_(?!MARK$)|LV_|LIVELY_NODE_TOKEN|ITEMS_DATABASE|CONNECTOR_SECRET)/.test(k)), h.env);
     chk("G1'' ★ 진행 기록을 그 컴퓨터에서 읽는다", log.done === true && log.exit === 0 && log.chunk.includes("했습니다") && log.attempt === 1, log);
     chk("G1‴ 잘 끝난 판은 조금 뒤 닫힌다", await until(async () => !pane(x.session_id) && (await rows(`SELECT reaped FROM org_agent_job WHERE session_id=$1`, [x.session_id]))[0].reaped, 30_000)); }
+  await itemsPool.query("UPDATE org_runtime_config SET use_run_guide=true WHERE id=1");
   { const t = await give("실패 해 줘"), x = await done(t); await until(async () => (await rows(`SELECT reaped FROM org_agent_job WHERE session_id=$1`, [x.session_id]))[0].reaped, 30_000);
     chk("G2 ★ 실패한 위탁의 세션은 남는다", x.status === "failed" && x.error === "exit=3" && x.result.exit === 3 && pane(x.session_id), say(x)); }
   { const t = await give("오래 걸리는 일"); await until(() => seen("오래").length === 1, 30_000); const [h] = seen("오래"); await call("delegate_cancel", { id: Number(t.id) }); const dead = await until(() => !alive(h.pid), 30_000); await until(async () => !!(await runOf(t)).ended_at, 30_000);

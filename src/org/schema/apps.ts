@@ -116,6 +116,22 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
       PRIMARY KEY (app_id, member_id)
     );
   `);
+  // 개인 동의와 별도다. 구판 복귀 때도 일반 앱 권한으로 인식되지 않는다.
+  // 기존 웍스는 org_app의 기본키가 이미 복합키다. 테넌트 열을 붙인 뒤 복합 외래키를 건다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_agent_app_grant(
+      app_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      scopes JSONB NOT NULL DEFAULT '[]'::jsonb,
+      tools JSONB NOT NULL DEFAULT '[]'::jsonb,
+      granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      granted_by TEXT NOT NULL,
+      agent_assignment JSONB NOT NULL,
+      revoked_at TIMESTAMPTZ,
+      PRIMARY KEY (app_id,member_id)
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_app_grant_member_idx ON org_agent_app_grant(member_id) WHERE revoked_at IS NULL;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_app_grant_member_idx ON org_app_grant(member_id) WHERE revoked_at IS NULL;`);
 
   // ── org_app_ui_asset — 앱 UI 페이지/위젯 entry HTML 보존(#1780 PR5) ──

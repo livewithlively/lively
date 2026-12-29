@@ -7,7 +7,7 @@ const read = path => readFileSync(path, "utf8");
 const json = path => JSON.parse(read(path));
 const extraProvider = /^(?:src\/ee\/capabilities\/|src\/tools\/db\.ts$|src\/org\/delivery\/http-tool-presets\.ts$)/;
 
-function walk(root, dir, visit) {
+export function walk(root, dir, visit) {
   for (const entry of readdirSync(join(root, dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (["fixtures", "fixture", "node_modules", "__tests__", "tests"].includes(entry.name)) continue;
     const file = dir + "/" + entry.name;

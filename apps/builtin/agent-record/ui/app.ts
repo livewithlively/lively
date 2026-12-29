@@ -17,6 +17,7 @@ import { confirmDialog, el, icon, replaceKids, sv, toast } from '@lively/ui';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './atoms.js';
 import { josa } from './access-model.js';
 import { handsTile } from './hands.js';
+import { appToolsTile } from './app-tools.js';
 import { runTile } from './run.js';
 import { dutyManager } from './duties.js';
 import { triggerManager } from './triggers.js';
@@ -682,6 +683,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     tile('', head('요청할 수 있는 사람', 'people', ''), reqPicker, exp.node),
     tile('', head('일하는 방식', 'note', ''), lab('', instr, '실행할 때마다 지시에 포함돼요. 사람이 남긴 피드백은 따로 추가돼요.')),
     handsTile(spec, now, dirty),
+    appToolsTile(String(a.key), String(a.name)),
     identityTile(o, teams, redraw),
     grantsTile(o),
     personalUseTile(o),

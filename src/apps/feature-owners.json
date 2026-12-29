@@ -523,6 +523,8 @@
       "agent_memory_leader",
       "agent_memory_review",
       "agent_recommendations",
+      "agent_app_tools",
+      "agent_app_tools_set",
       "agent_from_app",
       "agent_triggers",
       "agent_trigger_preview",

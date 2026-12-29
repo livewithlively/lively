@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 
 export default async function* report(source) {
   const counts = new Map();
+  const done = new Map();
+  const row = file => JSON.stringify({ file, passed: done.get(file), tap: counts.get(file) ?? null }) + "\n";
   for await (const { type, data } of source) {
     if (!data.file) continue;
     const file = relative(process.cwd(), data.file).replaceAll("\\", "/");
@@ -12,11 +14,20 @@ export default async function* report(source) {
     if (type === "test:summary") {
       const { tests, passed: pass, failed: fail, cancelled, skipped, todo } = data.counts;
       counts.set(file, { tests, pass, fail, cancelled, skipped, todo });
+    } else if (type === "test:complete" && data.nesting === 0 && resolve(data.name) === resolve(data.file)) {
+      // 개별 항목의 완료와 구분한다. 파일 자체는 테스트 러너가 준 절대 경로와 이름이 같다.
+      if (done.has(file)) throw Error("파일 완료 중복 " + file);
+      done.set(file, data.details.passed);
+    } else continue;
+    // 병렬 시험의 완료와 집계는 순서가 정해져 있지 않다. 두 쪽을 모두 받아야 결과를 확정한다.
+    if (done.has(file) && counts.has(file)) {
+      yield row(file);
+      done.delete(file);
+      counts.delete(file);
     }
-    // 파일 전체 완료는 같은 파일 안에서 발생하는 개별 시험의 완료와 다르다.
-    if (type !== "test:complete" || data.nesting !== 0 || resolve(data.name) !== resolve(data.file)) continue;
-    yield JSON.stringify({ file, passed: data.details.passed, tap: counts.get(file) ?? null }) + "\n";
   }
+  // 불러오지 못한 파일이나 파일 자체로 끝나는 시험은 집계가 없다.
+  for (const file of done.keys()) yield row(file);
 }
 
 async function storage({ runStorageSnapshot, StorageSnapshotError }) {

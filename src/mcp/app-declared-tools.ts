@@ -121,13 +121,16 @@ export async function availableAppTools(user: LivelyUser | undefined, readOnly: 
   const listed = listedAppsFor(rows,viewer,readOnly);
   if (!listed.length) return [];
   const { sessionToolFilter } = await import("../agent-runtime/session-assets.js");
-  const [grants, forbidden, permitted] = await Promise.all([listActiveGrants(user.userId),forbiddenToolsFor(user),sessionToolFilter(user)]);
-  const consented = new Set(grants.map(g => g.app_id));
+  const [grants, forbidden, permitted] = await Promise.all([
+    user.run ? (await import("../v6/record/assigned-tools.js")).currentAppGrants(user) : listActiveGrants(user.userId),
+    forbiddenToolsFor(user), sessionToolFilter(user),
+  ]);
+  const consented = new Set(Array.isArray(grants) ? grants.map(g=>g.app_id) : grants.keys());
   return listed.map(a => ({
     ...a, agreed:consented.has(a.row.id), release:releaseOf(a.row,appViewFor(a.row,viewer) === "published"),
     decls: a.decls.filter(d => !forbidden.includes(d.name) && permitted(d.name,a.row.id) &&
       (user.toolCeiling == null || toolAllowed(user.toolCeiling,d.name))),
-  })).filter(a => a.decls.length > 0);
+  })).filter(a => a.decls.length > 0 && (!user.run || a.agreed));
 }
 
 /** 도구 목록은 호출 권한이 아니다. 호출할 때 동의와 적용 판을 다시 확인한다. */
@@ -184,7 +187,9 @@ export async function callAppDeclaredTool(ref: CallRef, rawArgs: unknown, extra:
   if (!executor) return toolError(`이 게이트웨이는 실행기 '${decl.run.kind}' 를 모릅니다 — 관리자에게 알려 주세요`, "executor_unavailable");
 
   const variant = addressVariantFor(installed, who);
-  const grant = await getActiveGrant(ref.appId, user.userId);
+  const assigned = user.run ? (await (await import("../v6/record/assigned-tools.js")).currentAppGrants(user)).get(ref.appId) : null;
+  if (user.run && (!assigned || assigned.assignment.release!==releaseOf(installed,seen.view==="published"))) return gone();
+  const grant = user.run ? assigned : await getActiveGrant(ref.appId, user.userId);
   if (!grant) {
     const url = appConsentUrl(await gatewayUrl().catch(() => null), ref.appId, variant);
     return toolError(

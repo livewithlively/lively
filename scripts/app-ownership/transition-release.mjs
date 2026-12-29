@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { seedAgentApp, checkAgentApp, checkAgentAppIsolation } from "./transition-agent-app.mjs";
 
 const [root, action, mode, consumer] = process.argv.slice(2);
 assert.ok(process.send);
 const target = new URL(process.env.ITEMS_DATABASE_URL);
 assert.match(target.pathname, /^\/lively_pgt_transition_[a-f0-9]{32}$/);
 const fresh = mode === "true";
-const current = ["upgrade", "resume", "interrupt", "pending"].includes(action) || (fresh && action !== "rollback");
+const current = ["upgrade", "resume", "interrupt", "interrupt-isolated", "pending"].includes(action) || (fresh && action !== "rollback");
 const load = (name, folder = root) => import(pathToFileURL(join(folder, "dist", name + ".js")).href);
 const { itemsPool: pool } = await load("db/client");
 const rows = async (sql, args = []) => (await pool.query(sql, args)).rows;
@@ -28,8 +29,9 @@ async function boot() {
   const { initAllSchemas } = await load("boot/schemas");
   await initAllSchemas({ quiet: true, onDataStep: s => {
     if (action === "interrupt" && s.phase === "schema" && s.name === "servers") process.exit(86);
+    if (action === "interrupt-isolated" && s.phase === "isolate") process.exit(88);
   } });
-  assert.notEqual(action, "interrupt", "중단 지점에 도달하지 않았습니다.");
+  assert.ok(!action.startsWith("interrupt"), "중단 지점에 도달하지 않았습니다.");
   const { seedBuiltinApps } = await load("apps/seed");
   // 별도 새 웍스 표시를 받지 않는 자체 설치 첫 부팅과 주기 정비도 같은 기본값을 따라야 한다.
   await seedBuiltinApps(join(root, "apps/builtin"));
@@ -99,6 +101,7 @@ async function source() {
     await choose("previews", true);
     await choose("previews", false);
   }
+  await seedAgentApp(rows, owner);
   const result = await notify("pgt-before");
   assert.ok(result.ok && result.notification, "기준판 알림을 저장하지 못했습니다.");
 }
@@ -152,8 +155,8 @@ async function legacy() {
   await checks();
   const state = await snapshot({
     config: "SELECT tenant_id,id,hooks,agile,vault,agent_record FROM org_runtime_config WHERE id=1",
-    people: "SELECT id,scopes,state FROM org_member WHERE id IN ('pgt-owner','pgt-other') ORDER BY id",
-    agents: "SELECT id,key,sponsor_member,stage,charter_md FROM agent WHERE key LIKE 'pgt-%' ORDER BY id",
+    people: "SELECT id,kind,scopes,state FROM org_member WHERE id IN ('pgt-owner','pgt-other','pgt-assignee') ORDER BY id",
+    agents: "SELECT id,key,member_id,sponsor_member,stage,charter_md FROM agent WHERE key LIKE 'pgt-%' ORDER BY id",
     memory: "SELECT name,title,body_md,visibility FROM knowledge WHERE name='pgt-memory'",
     access: "SELECT name,subject_kind,member_id FROM knowledge_member WHERE name='pgt-memory' ORDER BY member_id",
     source: "SELECT s.id,s.visibility,m.subject_kind,m.member_id FROM source s JOIN source_member m ON s.id=m.source_id WHERE s.title='비공개 자료' ORDER BY member_id",
@@ -163,7 +166,7 @@ async function legacy() {
     tools: "SELECT name,kind,enabled,auto_approve FROM org_tool WHERE name IN ('org_distiller_list','org_distill_duty_list') ORDER BY name",
     apps: "SELECT id,enabled,status,visibility,owner_member FROM org_app ORDER BY id",
     override: "SELECT id,version,source FROM org_app WHERE id='browser'",
-    consent: "SELECT app_id,member_id,scopes,tools,revoked_at FROM org_app_grant WHERE app_id='pgt-private' ORDER BY member_id",
+    consent: "SELECT * FROM org_app_grant WHERE app_id IN ('pgt-private','pgtnotes') ORDER BY app_id,member_id",
     paused: "SELECT id,params,enabled,run_once,last_run_at FROM org_cron WHERE id='transition-off'",
     pending: "SELECT id,run_id,agent_id,approver,capability,resource,input,status,choice,decided_by,expires_at FROM agent_access_request WHERE run_id='pgt-run'",
     task: "SELECT id,requester,agent_key,prompt,status FROM org_task WHERE requester='pgt-owner'",
@@ -310,6 +313,8 @@ async function run() {
   if (action === "source") await source();
   if (action === "upgrade") await addCurrentData();
   const active = ["upgrade", "resume", "rollback"].includes(action);
+  if (active) await checkAgentApp({ load, owner, current, grant: action === "upgrade" });
+  if (action === "upgrade") await checkAgentAppIsolation({ load, pool, consumer: fresh ? "" : consumer });
   if (action === "resume" || action === "rollback") await checkInterruptedRequest();
   if (active) await runOnce(action === "upgrade");
   const state = async () => {
@@ -320,6 +325,7 @@ async function run() {
       memory: "SELECT * FROM knowledge_agent_memory WHERE personal_member='pgt-owner'",
       review: "SELECT * FROM agent_memory_review WHERE actor='pgt-owner'",
       settings: "SELECT * FROM agent_run_settings WHERE subject='pgt-worker'",
+      assignedApp: "SELECT * FROM org_agent_app_grant WHERE app_id='pgtnotes' AND member_id='pgt-assignee'",
       privateHook: "SELECT id,enabled,app_id,app_installed_at,app_enabled FROM org_hook WHERE id='pgt-private-hook'",
       done: "SELECT id,enabled,last_run_at,last_status,last_summary FROM org_cron WHERE id='transition-once'",
       sent: "SELECT id,member_id,dedupe_key FROM org_app_notification WHERE dedupe_key='pgt-fired'",
@@ -334,6 +340,7 @@ async function run() {
   const result = await state();
   if (action === "upgrade" || action === "resume") {
     await boot();
+    await checkAgentApp({ load, owner, current, grant: false });
     await runOnce(false);
     assert.deepEqual(await state(), result, "같은 판에서 초기화를 반복한 뒤 달라졌습니다.");
   }

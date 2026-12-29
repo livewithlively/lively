@@ -32,6 +32,7 @@ import { statusTemplateV6Capabilities } from "./status-templates-v6.js";
 import { favoritesCapabilities } from "./favorites.js";
 import { appCapabilities } from "./apps.js";
 import { appPropertiesCapability } from "./app-properties.js";
+import { agentAppTools } from "./agent-app-tools.js";
 import { pairedCapability } from "./operation-pair.js";
 import { operationCatalog, installedOperation } from "./operation-catalog.js";
 import { requestKeyFromMcp, withRequestKey } from "./request-once.js";
@@ -223,6 +224,7 @@ const all: Capability[] = [
   ...brokerCapabilities, // #746 T4: broker_run(scope=code) — per-member 브로커에서 D-도구(git·kubectl·terraform) 실행. 첫 호출에 자동 기동, 전용 uid 격리.
   ...appCapabilities, // #1780: 앱 레지스트리 — org_apps/org_app_get(조회 scope=null)·org_app_set_enabled(admin)·me_app_grant/revoke(동의 scope=null)·install/remove/activity/ui.
   appPropertiesCapability(() => registry),
+  ...agentAppTools,
   operationCatalog(() => registry, toInputSchema), installedOperation(false), installedOperation(true),
   ...runSettingsCapabilities,
   ...agentMemoryCapabilities,

@@ -2,7 +2,7 @@
 import { api } from '@lively/shell';
 import { confirmDialog, el, replaceKids, toast } from '@lively/ui';
 import { empty, head, lab, sel, tile } from './atoms.js';
-import { type SpecLike, type WorkOptions } from './model.js';
+import { type SpecLike, type WorkApp, type WorkOptions } from './model.js';
 import { executionSummary, workOptions, type Preview } from './work-options.js';
 
 type Condition = string | number | boolean;
@@ -16,7 +16,11 @@ interface Registry {
   agent: string; editable: boolean; triggers: Rule[];
   sources: { app: string; events: { key: string }[]; requests: { key: string }[] }[];
 }
-interface Duties { agent: string; editable: boolean; apply_allowed: boolean; duties: { key: string; title: string; enabled: boolean }[] }
+interface Duties {
+  agent: string; editable: boolean; apply_allowed: boolean;
+  duties: { key: string; title: string; enabled: boolean; execution?: WorkOptions }[];
+  app_tools?: WorkApp[];
+}
 interface Result { decision: 'apply' | 'review' | 'unchanged'; reason?: string; change_request_id?: number; after?: Spec; revision: number; effective?: Preview | null }
 const button = (text: string, primary = false) =>
   el('button', { class: 'ag-btn' + (primary ? ' primary' : ''), type: 'button' }, text) as HTMLButtonElement;
@@ -143,7 +147,9 @@ export function triggerManager(agent: string, spec?: SpecLike): HTMLElement {
         const undo = button('되돌리기'), reload = button('다시 불러오기');
         const status = el('div', { class: 'ag-rt-s', role: 'status' });
         const match = conditions(before?.match ?? {}, () => { changed = true; update(); });
-        const options = workOptions('호출', before?.execution, spec);
+        const options = workOptions('호출', before?.execution, spec, tasks.app_tools,
+          () => tasks.duties.find(d => d.key === duty.value)?.execution);
+        duty.onchange = options.changeDuty;
         const patch = (): Partial<Spec> | null => {
           const event = events[Number(source.value)], values = match.read();
           if (!values || ![delay, retries, limit].every(e => e.validity.valid)) return null;

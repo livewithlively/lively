@@ -193,6 +193,7 @@
     "metric_point",
     "open_question",
     "org_agent_account",
+    "org_agent_app_grant",
     "org_agent_conversation",
     "org_agent_event",
     "org_agent_inbound",

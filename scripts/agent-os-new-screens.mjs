@@ -12,6 +12,7 @@ import { LIVELY_NAMES } from './app-ui-load.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const root = fileURLToPath(new URL('../', import.meta.url));
 const out = process.argv[2];
+const installedTools = process.argv[3] === '--installed-tools';
 assert(out, '새 화면을 쓸 폴더를 지정해 주세요.');
 mkdirSync(out, { recursive: true });
 const script = buildSync({
@@ -38,13 +39,26 @@ const duty = { key: 'review', title: '주간 보고', cron: '0 9 * * 1', enabled
   execution: { model: 'claude-sonnet-5-5', effort: 'medium', completion: '월요일 회의 전까지 보고서를 등록합니다.', readOnly: true } };
 const app = { id: 'reports', title: '보고서', version: '1.2' };
 const checkbox = { kind: 'skill', source: 'app:reports', id: 'reports.summary', label: '요약', required: false, supported: true, version: '2' };
+const allowed = { ...app, tools: [{ name: 'report_read', title: '보고서 읽기', write: false }] };
+const candidate = { id: 'bulletin', title: '게시물', release: 'v2', available: true, allowed: false,
+  tools: [{ name: 'post_list', title: '게시물 목록', write: false }, { name: 'post_add', title: '게시물 올리기', write: true }],
+  permissions: { scopes: ['memory'], tools: ['knowledge_list'] } };
 const data = {
   '/api/ui/org/distillers': { agent: null, distillers: [] },
   '/api/ui/org/distillers/by': { workspace: null, others: 'account', use: { state: 'none' }, duties: [] },
   '/api/ui/record/agents': { agents: [agent] },
   '/api/ui/record/agents/qa': { agent, goals: [], decisions: [], runs: [], rights: [], spec: { routines: [duty], tools: ['knowledge_search'],
-    tool_choices: [{ name: 'knowledge_search' }], requesters: [{ kind: 'all' }] } },
-  '/api/ui/record/agents/qa/duties': { agent: agent.key, editable: true, apply_allowed: true, revision: '1', duties: [duty] },
+    ...(installedTools ? { identity: { member_id: 'agent-qa', role: 'member', teams: [], db_sources: [] } } : {}),
+    tool_choices: [{ name: 'knowledge_search', title: '지식 찾기' }], requesters: [{ kind: 'all' }] } },
+  '/api/ui/record/agents/qa/duties': { agent: agent.key, editable: true, apply_allowed: true, revision: '1',
+    ...(installedTools ? { app_tools: [allowed], duties: [{ ...duty, execution: {
+      ...duty.execution, apps: ['reports'], tools: ['report_read'] } }] } : { duties: [duty] }) },
+  '/api/ui/record/agents/qa/app-tools': { agent: agent.key, editable: true, revision: '1', apps: [
+    { ...allowed, allowed: true, available: true, release: 'v1', permissions: { scopes: [], tools: [] } },
+    candidate, { ...candidate, id: 'notes', title: '회의록', stale: true, permissions: { scopes: ['memory'], tools: ['knowledge_save'] },
+      tools: [{ name: 'note_add', title: '회의록 남기기', write: true }] },
+    { id: 'archive', title: '보관함', allowed: false, available: false, stale: true, release: 'v1', tools: [], permissions: { scopes: [], tools: [] } },
+  ] },
   '/api/ui/record/agents/qa/triggers': { agent: agent.key, editable: true, sources: [{ app: 'reports', events: [{ key: 'created' }], requests: [] }],
     triggers: [{ key: 'notify', revision: 1, spec: { duty: duty.key, app: 'reports', kind: 'event', name: 'created', enabled: true,
       match: { type: 'summary' }, daily_limit: 4, retries: 1, delay_seconds: 60 } }] },
@@ -140,6 +154,41 @@ async function check(width, theme) {
     }, { member, theme });
     const duty = page.locator('.ag-tile').filter({ has: page.getByText('업무 설정', { exact: true }) });
     const trigger = page.locator('.ag-tile').filter({ has: page.getByText('앱 호출 규칙', { exact: true }) });
+    if (installedTools) {
+      await duty.getByRole('button', { name: '열기' }).click();
+      await duty.getByText('고급 실행 옵션', { exact: true }).click();
+      assert.ok(await duty.getByLabel('업무 앱 · 보고서').isChecked());
+      assert.ok(await duty.getByLabel('report_read').isChecked());
+      await duty.locator('.ag-work-options').evaluate(e => e.scrollIntoView({ block: 'center' }));
+      await save('work-apps');
+      await duty.getByRole('button', { name: '닫기' }).click();
+      await trigger.getByRole('button', { name: '열기' }).click();
+      await trigger.getByText('고급 실행 옵션', { exact: true }).click();
+      await trigger.getByLabel('호출 설치 앱').selectOption('pick');
+      await trigger.getByLabel('호출 앱 · 보고서').check();
+      await trigger.getByLabel('호출 도구').selectOption('pick');
+      await trigger.getByLabel('report_read').check();
+      await trigger.locator('.ag-work-options').evaluate(e => e.scrollIntoView({ block: 'center' }));
+      await save('trigger-apps');
+      await page.evaluate(() => ui.renderAgentsApp(document.querySelector('#agents'), ['agents','qa'], new URLSearchParams('tab=settings')));
+      const grants = page.locator('.ag-app-grants');
+      await grants.getByRole('button', { name: '게시물 권한 확인' }).click();
+      await grants.evaluate(e => e.scrollIntoView({ block: 'center' }));
+      await save('grant');
+      await grants.getByRole('button', { name: '허용', exact: true }).click();
+      await page.locator('.ov-confirm').getByRole('button', { name: '허용', exact: true }).waitFor();
+      await save('grant-confirm');
+      await page.locator('.ov-confirm').getByRole('button', { name: '취소' }).click();
+      await page.locator('.ov-confirm').waitFor({ state: 'detached' });
+      await grants.getByRole('button', { name: '게시물 권한 확인' }).click();
+      await grants.getByRole('button', { name: '회의록 권한 확인' }).click();
+      await grants.getByRole('button', { name: '다시 허용' }).waitFor();
+      await grants.evaluate(e => e.scrollIntoView({ block: 'center' }));
+      await save('grant-stale');
+      assert.deepEqual(errors, []);
+      assert.deepEqual(writes, []);
+      return;
+    }
     await duty.getByRole('button', { name: '열기' }).click();
     await duty.getByText('고급 실행 옵션', { exact: true }).click();
     await duty.evaluate(e => e.scrollIntoView({ block: 'start' }));

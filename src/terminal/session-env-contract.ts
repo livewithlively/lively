@@ -292,6 +292,12 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
     why: "공유 기기에서 멤버별 Codex 폴더를 지정하고 호스트의 인증 환경 변수는 빈 값으로 가린다. 격리 세션으로 전달하지 않는다.",
   },
   {
+    title: "대화별 도구 적용 범위",
+    names: ["LIVELY_ASSET_SCOPE"],
+    keep: "never",
+    why: "비격리 세션에만 싣는다. 격리 세션은 그 대화의 자격 파일에서 같은 대화의 실행 번호와 판, 필수 훅을 읽는다.",
+  },
+  {
     title: "비격리 전용 — 보존 금지",
     names: ["CLAUDE_CONFIG_DIR", "LIVELY_TOKEN", "LIVELY_MCP_TOKEN"],
     keep: "never",

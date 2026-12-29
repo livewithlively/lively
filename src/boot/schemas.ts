@@ -47,6 +47,7 @@ export async function initAllSchemas(opts?: { quiet?: boolean; onDataStep?: Data
     { phase: "schema", owner: "core:storage", name: "shared", tables: [], apply: () => initSharedSchemas(note) },
     { phase: "schema", owner: "core:apps", name: "servers", tables: [], apply: () => runAppBoot("schema", progress) },
     { phase: "isolate", owner: "core:storage", name: "tenant", tables: [], apply: () => isolateTables(note) },
+    { phase: "migrate", owner: "agent-record", name: "app-reference", tables: ["org_agent_app_grant"], apply: ensureAgentAppReference },
     { phase: "migrate", owner: "agent-record", name: "runtime-defaults", tables: ["org_runtime_config"], apply: async () => {
       await migrateVaultDefault(itemsPool);
       await migrateAgentRecordDefault(itemsPool);
@@ -84,6 +85,23 @@ async function initSharedSchemas(note: (msg: string) => void): Promise<void> {
 async function isolateTables(note: (msg: string) => void): Promise<void> {
   const tc = await ensureTenantColumn();
   if (tc.ddl) note("tenant column ready (테이블 " + tc.tables + " · DDL " + tc.ddl + ")");
+}
+
+// 구판의 org_app은 이미 (tenant_id, id)가 기본키다. 새 설치에서도 두 표에 웍스별 키를
+// 만든 뒤 참조를 연결해야 같은 설치 경로로 갱신·재시작할 수 있다. 앱 제거는 그 웍스에만 적용한다.
+async function ensureAgentAppReference(): Promise<void> {
+  await itemsPool.query(`
+    DO $$ BEGIN
+      PERFORM pg_advisory_xact_lock(hashtext('org_agent_app_grant_app_fk'));
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'org_agent_app_grant'::regclass AND conname = 'org_agent_app_grant_app_fk'
+           AND contype = 'f' AND confrelid = 'org_app'::regclass AND confdeltype = 'c' AND convalidated
+      ) THEN
+        ALTER TABLE org_agent_app_grant ADD CONSTRAINT org_agent_app_grant_app_fk
+          FOREIGN KEY (tenant_id, app_id) REFERENCES org_app(tenant_id, id) ON DELETE CASCADE;
+      END IF;
+    END $$`);
 }
 
 async function reconcileTenants(note: (msg: string) => void): Promise<void> {

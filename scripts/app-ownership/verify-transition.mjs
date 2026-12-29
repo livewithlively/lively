@@ -15,7 +15,10 @@ const previous = await realpath(process.argv[2]);
 const consumer = process.argv[3] ? await realpath(process.argv[3]) : "";
 assert.notEqual(previous, current);
 for (const root of [current, previous]) await stat(join(root, "dist/boot/schemas.js"));
-if (consumer) await stat(join(consumer, "dist/workspace-metrics.js"));
+if (consumer) {
+  await stat(join(consumer, "dist/workspace-metrics.js"));
+  await stat(join(consumer, "dist/tenantrls.js"));
+}
 const base = new URL(process.env.ITEMS_DATABASE_URL);
 assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(base.hostname));
 assert.match(base.pathname, /^\/[a-z0-9_]*_test$/);
@@ -78,6 +81,9 @@ async function exercise(fresh) {
     await step(copy, current, "interrupt", fresh, 86);
     const stopped = await step(copy, previous, "inspect", fresh);
     assert.deepEqual(stopped.legacy, reference.legacy, "중단 직후 기존 정보가 바뀌었습니다.");
+    await step(copy, current, "interrupt-isolated", fresh, 88);
+    const isolated = await step(copy, previous, "inspect", fresh);
+    assert.deepEqual(isolated.legacy, reference.legacy, "웍스별 키 생성 직후 기존 정보가 바뀌었습니다.");
   }
   const upgraded = await step(copy, current, "upgrade", fresh);
   assert.deepEqual(upgraded.legacy, reference.legacy, "기존 정보가 달라졌습니다.");

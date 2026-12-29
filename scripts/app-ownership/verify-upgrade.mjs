@@ -9,11 +9,23 @@ const rows = async (sql, values) => (await itemsPool.query(sql, values)).rows;
 async function tables() {
   return (await rows("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")).map(r => r.tablename).sort();
 }
+async function agentAppReference() {
+  return rows(`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+    WHERE conrelid='org_agent_app_grant'::regclass AND contype='f'`);
+}
 async function run() {
   assert.ok(process.env.ITEMS_DATABASE_URL, "시험용 연결을 지정하세요.");
   assert.deepEqual(await tables(), [], "빈 시험 데이터베이스에서만 실행할 수 있습니다.");
+  const isolated = new Error("웍스별 키 생성 직후 중단");
+  await assert.rejects(initAllSchemas({ quiet: true, onDataStep: s => {
+    if (s.phase === "isolate") throw isolated;
+  } }), e => e === isolated);
+  assert.deepEqual(await agentAppReference(), []);
   const steps = [];
   await initAllSchemas({ quiet: true, onDataStep: event => steps.push(event) });
+  assert.ok(steps.some(s => s.phase === "migrate" && s.owner === "agent-record" && s.tables.includes("org_agent_app_grant")));
+  const fk = [{ definition: "FOREIGN KEY (tenant_id, app_id) REFERENCES org_app(tenant_id, id) ON DELETE CASCADE" }];
+  assert.deepEqual(await agentAppReference(), fk);
   const expected = registeredTables().filter(t => t.storage === "public").map(t => t.table).sort();
   assert.deepEqual(await tables(), expected);
   const isolation = steps.findIndex(s => s.phase === "isolate");
@@ -48,6 +60,7 @@ async function run() {
     await initAllSchemas({ quiet: true, onDataStep: event => resumed.push(event) });
     assert.deepEqual(resumed, steps);
     assert.deepEqual(await tables(), expected);
+    assert.deepEqual(await agentAppReference(), fk);
     assert.deepEqual(await previous(), baseline);
   }
   console.log("일반 표 %d개 설치, 열 갱신, 중단 후 재개·반복, 이전 판의 참조·첨부·접근·비활성 상태 확인", expected.length);

@@ -89,3 +89,21 @@ test("독립 실행의 앱 요청·수집·수동·사건·예약에서 목적�
     assert.equal(admittedWork({ ...sample, i: { ...sample.i, mode: "autonomous", requester } }).ok, false);
   }
 });
+
+test("업무와 호출의 적용값 출처를 지키고 금지한 도구는 되살리지 않는다", () => {
+  const duty = {purpose:"manual",readOnly:true,tools:["read","blocked"],apps:["a","b"],goals:["분류"]};
+  const base = {...sample,overrides:{duty}};
+  const r = admittedWork(base);
+  assert.ok(r.ok);
+  assert.equal(r.plan.settings.values.purpose,"manual");
+  assert.equal(r.plan.settings.sources.purpose,"duty");
+  assert.equal(r.plan.settings.sources.readOnly,"duty");
+  assert.deepEqual(r.plan.settings.values.tools,sample.tools);
+  const t = admittedWork({...base,overrides:{duty,trigger:{purpose:"event",apps:["a"],tools:["read"]}}});
+  assert.ok(t.ok);
+  assert.equal(t.plan.settings.values.purpose,"event");
+  assert.equal(t.plan.settings.sources.purpose,"trigger");
+  assert.deepEqual(t.plan.settings.values.apps,["a"]);
+  assert.deepEqual(t.plan.settings.values.tools,sample.tools);
+  assert.equal(admittedWork({...base,overrides:{duty,trigger:{apps:["c"]}}}).ok,false);
+});

@@ -149,6 +149,10 @@ lively ALL=(LIVELY_BOX_MEMBERS,LIVELY_BROKERS) NOPASSWD: /opt/lively/libexec/box
 #      CODEX_HOME ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY CODEX_API_KEY
 #      공유 기기에서 멤버별 Codex 폴더를 지정하고 호스트의 인증 환경 변수는 빈 값으로 가린다. 격리 세션으로 전달하지 않는다.
 #
+#  ✖ 대화별 도구 적용 범위  [never]
+#      LIVELY_ASSET_SCOPE
+#      비격리 세션에만 싣는다. 격리 세션은 그 대화의 자격 파일에서 같은 대화의 실행 번호와 판, 필수 훅을 읽는다.
+#
 #  ✖ 비격리 전용 — 보존 금지  [never]
 #      CLAUDE_CONFIG_DIR LIVELY_TOKEN LIVELY_MCP_TOKEN
 #      셋 다 코어가 **비격리 분기에서만** 싣는다(sessions.ts else). 격리 세션은 uid 로 홈이 갈려 이 값들이 필요 없다 — CLAUDE_CONFIG_DIR 은 멤버 자기

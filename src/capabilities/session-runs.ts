@@ -28,7 +28,7 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
     WITH mine AS (
       SELECT 's' AS kind,r.id, 's'||r.id AS run,r.session_id AS session,r.state,r.agent_key AS agent,
         r.source,'member' AS identity,r.revision,r.supplements,r.approvals,
-        's'||r.parent_run AS parent,r.started_at,r.ended_at
+        's'||r.parent_run AS parent,r.started_at,r.ended_at,r.settings
       FROM session_run r WHERE r.owner=$1 AND $2::text IS NULL
         AND ($3::text IS NULL OR r.session_id=COALESCE(
           (SELECT origin_id FROM session_entry e WHERE e.session_id=$3 AND e.owner=$1),$3))
@@ -41,7 +41,8 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
           ELSE r.requester->>'trigger' END,
         CASE WHEN r.work->>'delegated' IS NOT NULL THEN 'member' ELSE r.identity->>'kind' END,
         r.policy_version, (SELECT count(*)::int FROM org_agent_run_input i WHERE i.run_id=r.id AND i.kind='followup'),
-        r.approvals,NULL,COALESCE(r.started_at,r.created_at),r.ended_at
+        r.approvals,NULL,COALESCE(r.started_at,r.created_at),r.ended_at,
+        (SELECT p.settings FROM agent_run_policy p WHERE p.tenant_id=r.tenant_id AND p.run_id='r'||r.id)
       FROM org_agent_run r WHERE
         (($2::text IS NULL AND ((r.requester_member=$1 AND r.requester->'actor'->>'assurance'='proven')
           OR (r.mode='autonomous' AND r.audience->>'placeKey' LIKE 'lively:work:%'
@@ -51,7 +52,7 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
         AND ($4::text IS NULL OR 'r'||r.id=$4)
       ORDER BY started_at DESC, kind, id DESC LIMIT $5 OFFSET $6
     )
-    SELECT run,session,state,agent,source,identity,revision,supplements,approvals,parent,started_at,ended_at,
+    SELECT run,session,state,agent,source,identity,revision,supplements,approvals,parent,started_at,ended_at,settings,
       COALESCE(CASE WHEN kind='s' THEN (SELECT jsonb_agg(jsonb_build_object(
           'n',s.n,'reason',s.reason,'harness',s.harness,'node',s.node_id,'started_at',s.started_at,
           'ended_at',s.ended_at) ORDER BY s.n) FROM session_run_segment s WHERE s.run_id=mine.id)
