@@ -147,6 +147,19 @@ async function world(o={}) {
     inbox:async()=>(await q(itemsPool,"SELECT text,status FROM org_session_outbox WHERE session_id=$1 ORDER BY seq,id",[id])).map(r=>[r.status,r.text])};
 }
 
+// #7072. 대화의 마지막 줄까지 중앙에 닿은 뒤 폴더를 묶는 단계만 실패했다.
+async function lostFolder() {
+  const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); knows(w);
+  await grantLease(itemsPool,a);
+  w.mac.fail.files=()=>({state:"done",result:{ok:false,code:"root-repo"}});
+  const held=await w.driver.confirm(w.id);
+  assert.deepEqual(held,{code:"files",detail:{code:"root-repo"}});
+  await noteLease(w.id,w.id,{phase:"idle",phaseAt:Date.now(),settled:true,missed:3,confirmHeld:held,talk:w.conv});
+  w.mac.online=false; await w.lease(-60_000);
+  w.backend.pendingWork=async()=>!!(await w.inbox()).some(([status])=>status==="queued");
+  return w;
+}
+
 /** 폴더 하나와 자리 둘. 판을 직접 적고 받는다. */
 function folders() {
   const folder="project/"+randomUUID(), mac={place:{kind:"node",id:"pgt-mac"},mark:randomUUID()}, central={place:{kind:"central"},mark:randomUUID()};
@@ -874,6 +887,80 @@ const lost={
     const v=await cutOff(); await noteLease(v.id,v.id,{missed:2}); await v.go(v.pc); await v.until(async()=>await v.stage()==="running","저장된 곳부터 잇는다"); assert.ok(v.pc.alive(v.id));
     // 저장한 적이 없으면 고른 다음에도 지어내지 않는다.
     const u=await world({at:"mac"}); knows(u); await grantLease(itemsPool,await u.driver.resolve(u.id)); u.mac.online=false; await u.lease(-60_000); await u.go(u.pc); await u.until(async()=>(await leaseOf(u.id)).state.waiting==="unconfirmed","저장된 것이 없다"); assert.equal(await u.stage(),"reserved");
+  },
+  "폴더 저장 실패 뒤 꺼진 컴퓨터에 보낸 말은 끝난 대화 원문과 함께 한 번만 이어진다":async()=>{
+    const w=await lostFolder(), a=await w.driver.resolve(w.id);
+    assert.equal(await lastConfirmed(a),null);
+    assert.equal(await takeOver(await leaseOf(w.id)),"idle","새 말이 없으면 열지 않는다");
+    await w.say("새 부탁","queued");
+    await noteLease(w.id,w.id,{waiting:"unconfirmed"});
+    assert.ok((await overdueLeases()).some(l=>l.run===w.id),"이미 기다리던 말도 정비가 다시 본다");
+    assert.equal(await takeOver(await leaseOf(w.id)),"started");
+    await carried(w);
+    assert.deepEqual(w.central.homes.get(w.id),w.mac.homes.get(w.id));
+    assert.equal(w.central.log.filter(op=>op==="start").length,1);
+    assert.deepEqual(got(w),["central"]);
+    assert.ok(!w.central.log.includes("files"));
+    assert.equal(w.mac.disk.get("notes.md"),"첫 판");
+    const inbox=await w.inbox();
+    assert.equal(inbox.length,2); assert.match(inbox[0][1],/파일.*옮기지 못/);
+    assert.deepEqual(inbox[1],["queued","새 부탁"]);
+    assert.equal((await leaseOf(w.id)).revoked,true);
+    assert.equal(await lastConfirmed(a),null,"파일까지 저장한 지점으로 남기지 않는다");
+  },
+  "폴더 저장 실패 뒤 중앙이 꽉 차면 격리된 컴퓨터에서 잇는다":async()=>{
+    const w=await lostFolder(); w.blocked.central="memory"; w.pc.isolated=true;
+    await w.say("이어서","queued");
+    assert.equal(await takeOver(await leaseOf(w.id),true),"started"); await carried(w);
+    assert.deepEqual(got(w),["pc"]);
+  },
+  "폴더 저장 실패 뒤 코덱스의 대기 요청이 둘이어도 한 자리에서 순서대로 잇는다":async()=>{
+    const w=await world({at:"mac"}); knows(w);
+    await sql("UPDATE org_session_state SET harness='codex' WHERE id=$1",[w.id]);
+    const a=await w.driver.resolve(w.id), text=Buffer.from([
+      {type:"session_meta",payload:{id:w.conv}},
+      {type:"event_msg",payload:{type:"task_started",turn_id:"one"}},
+      {type:"response_item",payload:{type:"message",role:"user"}},
+      {type:"event_msg",payload:{type:"task_complete",turn_id:"one"}},
+      {type:"event_msg",payload:{type:"item_completed"}},
+    ].map(x=>JSON.stringify(x)+"\n").join(""));
+    await appendSessionLog({nodeId:w.mac.place.id,sessionId:w.conv,atOffset:0,data:text,harness:"codex",owner:w.owner});
+    await grantLease(itemsPool,a,-60_000,{phase:"idle",phaseAt:Date.now(),settled:true,missed:2,talk:w.conv,confirmHeld:{code:"files",detail:{code:"root-repo"}}});
+    w.mac.online=false; w.phases.idle=false;
+    const seats=w.backend.seats; w.backend.seats=async x=>(await seats(x)).map(c=>({...c,harnesses:["codex"]}));
+    await w.say("첫 말","queued"); await w.say("둘째 말","queued");
+    const l=await leaseOf(w.id);
+    await Promise.all([takeOver(l),takeOver(l)]);
+    await carried(w);
+    assert.deepEqual(w.central.homes.get(w.id),text);
+    assert.equal(w.central.log.filter(op=>op==="start").length,1);
+    assert.deepEqual((await w.inbox()).slice(1),[["queued","첫 말"],["queued","둘째 말"]]);
+  },
+  "폴더 저장 실패 뒤 재개 직전에 원래 컴퓨터가 돌아오면 그곳에 둔다":async()=>{
+    const w=await lostFolder(); await w.say("이어서","queued");
+    const release=paused(w), moving=takeOver(await leaseOf(w.id));
+    await w.until(async()=>await w.stage()==="reserved","자리 예약");
+    w.mac.online=true;
+    await renewLeases(w.mac.place.id,[{run:w.id,attempt:w.id}]);
+    release(); await moving; await recoverTransfers();
+    assert.equal((await leaseOf(w.id)).revoked,false); assert.deepEqual(w.where(),["mac"]);
+    assert.deepEqual(await w.inbox(),[["queued","이어서"]]);
+  },
+  "폴더 저장 실패만으로 끝나지 않은 대화나 취소한 말을 다시 실행하지 않는다":async()=>{
+    for (const reason of ["cancelled","busy","deleted","incomplete","sending","different","renew"]) {
+      const w=await lostFolder(); await w.say("다음",reason==="cancelled"?"cancelled":"queued");
+      if (reason==="busy") await noteLease(w.id,w.id,{phase:"busy",settled:false});
+      if (reason==="different") await noteLease(w.id,w.id,{talk:randomUUID()});
+      if (reason==="deleted") await purgeSessionLog(w.mac.place.id,w.conv,w.owner);
+      if (reason==="incomplete") {
+        w.mac.type(w.id,line(w.conv,"user","미완료"));
+        await w.mac.hook({conversation:w.conv,owner:w.owner},w.mac.homes.get(w.id));
+      }
+      if (reason==="sending") await w.say("아직 전송 중","sending");
+      if (reason==="renew") await w.lease(60_000);
+      assert.notEqual(await takeOver(await leaseOf(w.id),true),"started",reason);
+      assert.equal(await w.stage(),undefined,reason); assert.equal((await leaseOf(w.id)).revoked,false);
+    }
   },
   "한 번도 확정하지 못했으면 지어내지 않고 기다린다":async()=>{
     const w=await world({at:"mac"}); await grantLease(itemsPool,await w.driver.resolve(w.id)); w.phases.idle=false; w.mac.online=false; await w.lease(-60_000);
