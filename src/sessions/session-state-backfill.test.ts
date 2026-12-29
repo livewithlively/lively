@@ -164,6 +164,7 @@ async function run(opts: { live: SessionInfo[]; states?: string[]; managed?: str
       listManaged: async () => [],
       resolveRoot: (async (_u: unknown, key: string) => ({ base: BASES.find((x) => x.key === key)!.base, abs: "" })) as never,
       upsert: (async (row: { id: string }) => { upserts.push(row.id); }) as never,
+      readKind: async () => "",
     });
     return { log, upserts };
   };
