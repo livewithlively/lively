@@ -12,9 +12,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 65
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: 이 커밋에서 실행기를 만드는 세 파일만 받는다
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p desktop/guest-win/qemu
+          for name in build.sh discard-win32.h prepare-win32.sh; do
+            curl -fsSL --max-time 70 --retry 4 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/desktop/guest-win/qemu/$name" -o "desktop/guest-win/qemu/$name"
+          done
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
         with:
           msystem: UCRT64
@@ -41,3 +46,41 @@ jobs:
           if-no-files-found: error
           retention-days: 10
           compression-level: 0
+  verify:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: desktop
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/guest-win/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: guest-qemu
+          path: dist-guest
+      - name: 실제 윈도우 가상 머신에 할당하고 반환하는 시험
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p t/qemu
+          cp dist-guest/qemu-system-x86_64.exe LivelySandbox.exe
+          (
+            cd t
+            url=$(node -p 'require("../desktop/main/guest-release.json").base')
+            for f in vmlinuz initrd.img system.squashfs session.squashfs qemu.tar.gz; do
+              curl -fsSL --retry 4 -o "$f" "${url}win32-x64-$f"
+            done
+            node -p 'require("../desktop/main/guest-release.json").platforms["win32-x64"].files.map(f => f.sha256+"  "+f.name).join("\n")' | sha256sum -c -
+            tar -xzf qemu.tar.gz -C qemu
+          )
+          from=$(sha256sum t/qemu/qemu-system-x86_64.exe | cut -d' ' -f1)
+          (cd desktop/guest-win && go test ./... && go build -trimpath -ldflags "-s -w -X main.sandboxFrom=$from" -o ../../runner.exe .)
+          node desktop/windows-memory-smoke.mjs t runner.exe LivelySandbox.exe
