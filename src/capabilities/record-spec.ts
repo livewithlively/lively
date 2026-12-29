@@ -42,6 +42,10 @@ const dutyEdit = {
     enabled: bool("업무 활성화 여부"), timeout_min: z.number().int().nullable().optional().describe("실행 제한 시간(분), null은 기본값"),
     execution: dutyOptions.nullable().optional().describe("모델·추론 강도·도구와 자산 선택, 읽기 전용, 완료 조건과 응답 방식을 지정합니다. null은 전체 초기화입니다."),
   }).strict().optional(),
+  triggers: z.array(z.object({
+    trigger: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/), revision:z.number().int().min(0),
+    patch: triggerPatch,
+  }).strict()).min(1).max(24).optional().describe("함께 만들거나 변경할 앱 호출 규칙입니다. trigger는 규칙 이름, revision은 첫 등록 시 0, patch에 kind·app·name·조건을 적습니다. 이 업무에만 연결하며 한 건이라도 실패하면 모두 적용하지 않습니다."),
   remove: bool("이 업무와 연결된 일정을 함께 보관합니다. patch와 함께 쓸 수 없습니다."),
   apply: bool("책임자가 직접 확정할 때 씁니다. 에이전트의 자기 업무에는 필요 없습니다."),
 };
@@ -492,7 +496,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "agent_duty_set", tool: "agent_duty_set", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/agents/:agent/duty" },
     title: "업무 변경",
-    description: "agent_duties에서 받은 revision과 업무 이름 duty로 업무 하나를 추가·수정·중지·재개·보관합니다. 자기 업무는 기본으로 바로 적용됩니다. 다른 업무는 유지됩니다.",
+    description: "agent_duties에서 받은 revision과 업무 이름 duty로 업무 하나를 추가·수정·중지·재개·보관합니다. 자기 업무는 기본으로 바로 적용됩니다. triggers를 함께 보내면 예약과 앱 호출도 한 번에 저장합니다. 다른 업무는 유지됩니다.",
     input: { ...dutyEdit, op_key: str("재시도 시 같은 요청임을 식별할 값") },
   },
   {

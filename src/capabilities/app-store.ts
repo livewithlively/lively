@@ -64,9 +64,8 @@ async function resolveStoreApp(user: LivelyUser | undefined, input: Record<strin
   if (user.run || user.confirmed) return runStoreApp(user, want, tool);
   const sessionId = String(ctx?.session ?? user.sessionCredential?.sessionId ?? "").trim();
   if (!sessionId) throw new HttpError(400, "store_* 는 앱 화면·앱 세션, 또는 앱이 붙은 세션에서만 쓸 수 있습니다 — 세션 오른쪽에 앱을 붙이세요");
-  const appId = await requireAttachedApp({ sessionId, member: user.userId, appId: want || null, tool, scopes: user.scopes });
-  await requireSessionAssetAccess(user, sessionId, appId, tool);
-  return appId;
+  const selectedApps = await requireSessionAssetAccess(user, sessionId, want || undefined, tool);
+  return requireAttachedApp({ sessionId, member: user.userId, appId: want || null, tool, scopes: user.scopes, selectedApps });
 }
 
 /** 쓰기 뒤 — 그 사람의 스트림에 «이 앱의 이 테이블이 바뀌었다». 비치명(publishAppEvent 가 삼킨다). */

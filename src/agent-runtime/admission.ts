@@ -43,11 +43,12 @@ export interface ConversationStart {
   ceilings?: SettingCeilings;
   parentRunId?: string;
 }
-export const SESSION_SELECTIONS = ["skills", "subagents", "commands", "hooks", "apps"] as const;
+export const SESSION_SELECTIONS = ["skills", "subagents", "commands", "hooks", "apps", "tools"] as const;
 export function conversationPlan(a: ConversationStart): LaunchDecision {
   const { workspaceId, sessionId, member, agentKey, source, revision } = a;
   const unsupported = Object.keys(a.session ?? {}).find(k => !SESSION_SELECTIONS.some(s => s === k));
   if (unsupported) return { ok: false, code: "settings", field: unsupported };
+  if (a.session?.tools !== undefined && !a.ceilings?.tools?.allowed) return { ok:false, code:"settings", field:"tools" };
   const purpose = source === "app_call" ? "app" : source === "collect" || source === "schedule" || source === "delegate" ? source : "conversation";
   const requester: Requester = {
     actor: { kind: "person", system: "lively", externalId: member, memberId: member, standing: "member", assurance: "proven" },

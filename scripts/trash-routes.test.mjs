@@ -158,7 +158,9 @@ ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으
   ok((side.match(/trashBadgeN\(/g) || []).length === 1 && (side.match(/, trashExtraCounts\(\)\)/g) || []).length === 1, "W10 ★트리 행이 네 탭의 합을 그린다(발치 도크는 #5568 에서 걷었다)");
   ok(/watchTrashCounts\(redraw\)/.test(side), "W10b 서버 몫이 도착하면 다시 그린다");
   const trash = read("apps/builtin/trash/ui/app.ts");
-  ok(/if \(!failed\.size\) setTrashCounts\(extraCountsOf\(extras\.deleted, extras\.files\)\)/.test(trash) && /failed\.set\(origin,/.test(trash) && /entries<TrashedFile>\('file',/.test(trash) && /invalidateTrashCounts\(\)/.test(trash), "W10c 파일이나 다른 원본의 목록을 못 받았으면 일부만 센 값을 배지에 주지 않는다");
+  const sources = read("apps/builtin/trash/ui/sources.ts");
+  ok(/createTrashSources\(api, setTrashCounts\)/.test(trash) && /sources\.invalidate\(\)/.test(trash), "W10b-2 화면이 공용 배지 갱신과 목록 무효화를 원본별 조회에 연결한다");
+  ok(/if \(!failed\.size\) setTrashCounts\(extraCountsOf\(extras\.deleted, extras\.files\)\)/.test(sources) && /failed\.set\(origin,/.test(sources) && /entries<TrashedFile>\('file',/.test(sources) && /invalidateTrashCounts\(\)/.test(trash), "W10c 파일이나 다른 원본의 목록을 못 받았으면 일부만 센 값을 배지에 주지 않는다");
 }
 //  W12 — 클래식 다섯 화면이 공용 흐름을 탄다.
 {

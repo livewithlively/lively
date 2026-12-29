@@ -168,11 +168,13 @@ try {
 
   const mcp = async (t, headers = {}) => {
     const c = new Client({ name: "pgt", version: "0" });
-    await c.connect(new StreamableHTTPClientTransport(new URL(`${GW}/mcp`), { requestInit: { headers: { authorization: `Bearer ${t}`, ...headers } } }));
+    const transport=new StreamableHTTPClientTransport(new URL(`${GW}/mcp`), { requestInit: { headers: { authorization: `Bearer ${t}`, ...headers } } });
+    await c.connect(transport);
     return {
       //  도구가 하나도 없는 서버(인코그니토 — 빈 표면)는 tools 기능 자체를 알리지 않아 tools/list 가 -32601 이다 — 빈 목록으로 읽는다.
       list: async () => { try { return (await c.listTools()).tools; } catch (e) { if (/-32601/.test(String(e?.message))) return []; throw e; } },
       call: async (name, args = {}, _meta) => { try { return await c.callTool({ name, arguments: args, _meta }); } catch (e) { return { thrown: String(e?.message ?? e) }; } },
+      session: () => transport.sessionId,
       close: () => c.close().catch(() => undefined),
     };
   };
@@ -601,6 +603,51 @@ try {
     const gone = await api("/apps/read",lookup);
     chk("O10 없어진 기능은 전에 받은 번호로 실행할 수 없다",gone.status===404 && calls.length===n+1,gone.status);
     await ops.close();
+    // 연결을 오래 유지해도 예전 등록부로 동작하지 않는다. 일반 사용자용 API는 여전히 동작한다.
+    process.env.LIVELY_MCP_SESSIONED = "1";
+    const live = await mcp(owner);
+    try {
+      const before = (await live.list()).some(t=>t.name==="run_settings");
+      await itemsPool.query(`INSERT INTO org_tool(name,kind,enabled,scope,updated_by)
+        VALUES('run_settings','builtin',false,'memory','boss') ON CONFLICT (tenant_id,name) DO UPDATE SET enabled=false,updated_by='boss'`);
+      const after = (await live.list()).some(t=>t.name==="run_settings");
+      const denied = await live.call("run_settings");
+      const catalog = await live.call("app_operations",{ name:"run_settings" });
+      chk("O11 이미 열린 도구 연결에서도 꺼진 기본 도구는 표시·호출하지 않는다",
+        before && !after && !!(denied.isError || denied.thrown) && JSON.parse(textOf(catalog)).total===0,
+        [before,after,!!denied.isError,!!denied.thrown]);
+      await itemsPool.query("UPDATE org_tool SET enabled=true WHERE name='run_settings' AND kind='builtin'");
+      const again = await live.call("run_settings");
+      chk("O12 다시 켠 기본 도구를 같은 연결에서 쓸 수 있다",!again.isError && !again.thrown);
+      const stranger = await fetch(GW+"/mcp",{method:"POST",headers:{"mcp-session-id":live.session(),authorization:"Bearer "+tok.bob,
+        "content-type":"application/json",accept:"application/json, text/event-stream"},body:J({jsonrpc:"2.0",id:81,method:"tools/list",params:{}})});
+      chk("O12b 다른 사람의 연결은 재사용하지 않는다",!!live.session() && stranger.status===404,stranger.status);
+      await stranger.body?.cancel();
+    } finally { await live.close();delete process.env.LIVELY_MCP_SESSIONED; }
+
+    const { mintSessionHookToken, mintSessionMcpToken } = await import(`${D}/terminal/profiles.js`);
+    const { prepareSessionAssets, endSessionAssets } = await import(`${D}/agent-runtime/session-assets.js`);
+    const memberId="alice", id="box-alice-20c104a1", runId="session:"+id;
+    await itemsPool.query("INSERT INTO org_session_state(id,owner,label,dir) VALUES($1,$2,$1,'/tmp')",[id,memberId]);
+    const preissued={id,hookToken:await mintSessionHookToken(memberId,id),mcpToken:await mintSessionMcpToken(memberId,id)};
+    const plan={sessionId:id,workspaceId:TA,agentKey:null,revision:"r1",settings:{values:{tools:["app_operations","run_settings"]}}};
+    await prepareSessionAssets({plan,runId,memberId,preissued,harness:"claude"});
+    const restricted=await mcp(preissued.mcpToken,{"x-lively-session":id});
+    try {
+      const names=(await restricted.list()).map(t=>t.name).sort();
+      const subset=await restricted.call("app_operations"), allowed=await restricted.call("run_settings");
+      chk("O13 같은 대화의 도구 목록과 등록부 검색·호출은 선택 범위가 같다",J(names)===J(["app_operations","run_settings"])
+        && J(JSON.parse(textOf(subset)).operations.map(x=>x.name))===J(names) && !allowed.isError && !allowed.thrown,names.length);
+      const web=async (path,sid=id)=>fetch(GW+"/api/ui/"+path,{headers:{authorization:"Bearer "+preissued.mcpToken,"x-lively-session":sid}});
+      const ok=await web("run-settings"), notChosen=await web("operations?name=app_properties"),
+        wrong=await web("run-settings","box-alice-20c104a2"), denied=await web("session-agents");
+      chk("O14 대화 자격으로 API를 부를 때 다른 대화 번호나 선택 밖 도구를 받아들이지 않는다",
+        ok.status===200 && (await notChosen.json()).total===0 && wrong.status===403 && denied.status===403,
+        [ok.status,wrong.status,denied.status]);
+      await endSessionAssets(id);
+      const ended=await web("run-settings");
+      chk("O15 대화가 끝나면 예전 자격이 가리키던 도구도 호출하지 못한다",ended.status===403 || ended.status===401,ended.status);
+    } finally {await restricted.close();}
   }
   chk("G2 배선 — 시험 실행기가 실제로 불렸다(HTTP 경로 · OAuth 클라이언트 표지)", calls.length >= 8 && calls.some((c) => c.caller.oauthClientId === CID), `calls=${calls.length}`);
   for (const c of [A, B, B2, Dn, O, Bs, RO, IN, AT, A14, NS, A20]) await c.close();

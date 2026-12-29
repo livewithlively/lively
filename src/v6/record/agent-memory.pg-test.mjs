@@ -139,6 +139,21 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
   await sql(W1, "INSERT INTO org_session_state(id,owner,harness,dir) VALUES ($1,'u1','codex','/tmp')", [sid]);
   const attach = key => inW(W1, () => attachSessionAgent(sid,"u1",key));
   const recall = () => rest(member,"POST","/api/ui/knowledge/recall",{text:"아침마감"},W1,sid);
+  async function checkPrivateAccess(label, allowed) {
+    const base = "/api/ui/knowledge";
+    const read = path => rest(member,"GET",base+path,null,W1,sid);
+    const direct = await read("/"+encodeURIComponent(mine));
+    const listed = await read("?memory=true");
+    const searched = await read("/semantic?memory=true&q="+encodeURIComponent("아침마감"));
+    const saved = await rest(member,"POST",base,
+      { name:mine, memory:true, expected_version:1, title:"개인 대화", body_md:body },W1,sid);
+    const ok = allowed
+      ? direct.json?.knowledge?.body_md === body && listed.json?.entries?.some(x=>x.name===mine)
+        && searched.json?.entries?.some(x=>x.name===mine) && saved.json?.unchanged === true
+      : direct.status === 404 && listed.json?.total === 0 && searched.json?.entries?.length === 0 && saved.status === 403;
+    chk("20 "+label+"의 이름 조회·목록·검색·수정 권한도 소환과 같다",ok,
+      [direct.status,listed.status,searched.status,saved.status]);
+  }
   await attach("plain");
   const own = await recall();
   await attach("liv");
@@ -151,9 +166,11 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
   const machine = await recall();
   chk("20 앱 번호가 없는 앱 전용 세션에도 사람의 기억을 싣지 않는다",
     machine.json?.entries?.every(x=>x.name!==mine), machine.status);
+  await checkPrivateAccess("앱 전용 세션", false);
   await sql(W1, "UPDATE org_session_state SET kind='human' WHERE id=$1", [sid]);
   chk("20 사람이 직접 시작한 대화에서는 같은 담당의 기억을 다시 찾는다",
     (await recall()).json?.entries?.some(x=>x.name===mine));
+  await checkPrivateAccess("본인 대화", true);
   // 구성원 연결 전의 앱 담당은 일반 기록에 쓸 수 있다. 대화 담당 권한이 끝나면 그 경로로 기억을 다시 읽을 수 없다.
   const [prior] = await sql(W1,"SELECT member_id, app_id, requesters::text FROM agent WHERE key='plain'");
   await sql(W1,"INSERT INTO org_session_app(session_id,app_id,member_id) VALUES ($1,'old-role','u1')",[sid]);
@@ -162,6 +179,7 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
   const stale = await recall();
   chk("20 대화 담당 요청권을 거두면 예전 앱에 같은 담당이 남아도 기억을 싣지 않는다",
     stale.json?.entries?.every(x=>x.name!==mine), stale.status);
+  await checkPrivateAccess("담당 요청권을 잃은 세션", false);
   await sql(W1,"UPDATE agent SET member_id=$1, app_id=$2, requesters=$3::jsonb WHERE key='plain'",
     [prior.member_id,prior.app_id,prior.requesters]);
   await sql(W1,"DELETE FROM org_session_app WHERE session_id=$1 AND app_id='old-role'",[sid]);
@@ -169,6 +187,7 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
   const sharedAgain = await recall();
   chk("20 세션을 공유한 뒤에는 앞서 찾았던 기억도 다시 소환하지 않는다",
     sharedAgain.json?.entries?.every(x=>x.name!==mine));
+  await checkPrivateAccess("공유한 세션", false);
   const { knowledgeList, knowledgeGet } = await import(`${D}/capabilities/knowledge/read.js`);
   const user = { userId:"u1", tokenSource:"session", scopes };
   const screen = (who, cap, data) => inW(W1, () => cap.handler(data, who, { source:"rest", viewer:who.userId }));

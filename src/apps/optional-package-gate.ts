@@ -36,7 +36,13 @@ export function createOptionalAppGate(on: Switch) {
   // 사용자 로그인 정보를 다루는 브라우저 도구만 두 앱을 함께 요구한다.
   bind("passwords", "browser_fill_secret");
   bind("passwords", "browser_capture_secret");
+  async function assertEnabled(name: string) {
+    for (const id of required.get(name) ?? []) {
+      if (!(await on(id))) throw new HttpError(409, "필요한 앱이 꺼져 있습니다. 웍스에서 앱을 켠 다음 다시 시도해 주세요.");
+    }
+  }
   return {
+    assertEnabled,
     register(add: Register) {
       for (const [key, names] of groups) add([...names], () => on(key));
     },
@@ -55,9 +61,7 @@ export function createOptionalAppGate(on: Switch) {
       const dependencies = required.get(cap.name);
       if (!dependencies) return cap;
       const handler: Capability["handler"] = async (input, user, ctx) => {
-        for (const id of dependencies) {
-          if (!(await on(id))) throw new HttpError(409, "필요한 앱이 꺼져 있습니다. 웍스에서 앱을 켠 다음 다시 시도해 주세요.");
-        }
+        await assertEnabled(cap.name);
         return cap.handler(input, user, ctx);
       };
       protectedHandlers.set(handler, protectedHandlers.get(cap.handler) ?? cap.handler);

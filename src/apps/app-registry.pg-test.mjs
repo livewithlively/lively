@@ -43,6 +43,32 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
     const optional = ["builder", "browser", "passwords", "previews"];
     const main = ["learn", "sources", "agent-record", "agile", "connect"];
 
+    await t.test("빈 설치 목록에서 새 웍스·구판과 타 웍스의 선택을 혼동하지 않는다", async () => {
+      const foreign = randomUUID();
+      await pool.query(`INSERT INTO org_app(tenant_id,id,title,manifest,source,status,enabled)
+        VALUES ($1,'browser','다른 웍스의 앱','{}','{"kind":"builtin"}','active',true)`, [foreign]);
+      try {
+        assert.equal(await appIsOn("browser"), false);
+      } finally {
+        await pool.query("DELETE FROM org_app WHERE tenant_id=$1 AND id='browser'", [foreign]);
+      }
+      const { rows: [config] } = await pool.query("SELECT tenant_id FROM org_runtime_config WHERE id=1");
+      await pool.query("UPDATE org_runtime_config SET tenant_id=$1,optional_apps_start_disabled=false WHERE tenant_id=$2",
+        [foreign, config.tenant_id]);
+      try {
+        assert.equal(await appIsOn("browser"), false, "신규 웍스의 설정이 아직 도착하지 않았다.");
+      } finally {
+        await pool.query("UPDATE org_runtime_config SET tenant_id=$1,optional_apps_start_disabled=true WHERE tenant_id=$2",
+          [config.tenant_id, foreign]);
+      }
+      await pool.query("ALTER TABLE org_runtime_config RENAME COLUMN optional_apps_start_disabled TO before_install_default");
+      try {
+        assert.equal(await appIsOn("browser"), true, "구판에서는 종전의 기본값을 쓴다.");
+      } finally {
+        await pool.query("ALTER TABLE org_runtime_config RENAME COLUMN before_install_default TO optional_apps_start_disabled");
+      }
+    });
+
     await t.test("실제 배포 묶음은 첫 설치 이후 정비해도 웍스의 선택을 보존한다", async () => {
       for (const id of optional) assert.equal(await appIsOn(id), false, "등록 전 " + id);
       await seedBuiltinApps(undefined, undefined, { newWorkspace: true });

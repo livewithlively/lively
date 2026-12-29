@@ -51,6 +51,8 @@ export async function managedAgent(q: Q, c: RecordCtx, key: unknown, write: bool
   return a;
 }
 
+const sameInstruction = (a:string,b:string) => a.normalize("NFKC").trim().replace(/\s+/g," ") === b.normalize("NFKC").trim().replace(/\s+/g," ");
+
 const editFields = new Set(["title", "task_md", "cron", "enabled", "timeout_min", "execution"]);
 function changedDuty(before: Routine[], c: RecordCtx, i: Input): { next: Routine[]; old?: Routine; item?: Routine } {
   if (typeof i.duty !== "string" || !/^[a-z][a-z0-9-]{1,39}$/.test(i.duty)) return fail("invalid", "업무 이름은 영문 소문자로 시작하는 2~40자 식별자입니다.");
@@ -81,7 +83,7 @@ function changedDuty(before: Routine[], c: RecordCtx, i: Input): { next: Routine
 // 다른 업무를 덮어쓰지 않도록 해당 변경 직후와 지금 상태가 같은 경우만 되돌린다.
 // 청구 신원은 과거 행에서 가져오지 않고 현재의 변경과 같은 판정을 거친다.
 async function restoreDuty(q: Q, a: Row, before: Routine[], i: Input): Promise<Input> {
-  if (!Number.isSafeInteger(i.undo) || i.undo <= 0 || i.patch !== undefined || i.remove !== undefined) {
+  if (!Number.isSafeInteger(i.undo) || i.undo <= 0 || i.triggers !== undefined || i.patch !== undefined || i.remove !== undefined) {
     return fail("invalid", "되돌릴 업무 변경 번호만 지정해 주세요.");
   }
   const cr = await q.one(`SELECT payload FROM change_request WHERE kind='agent_change' AND target_kind='agent'
@@ -93,8 +95,13 @@ async function restoreDuty(q: Q, a: Row, before: Routine[], i: Input): Promise<I
     return fail("stale", "그 뒤에 업무를 다시 바꿨습니다. 변경 내역을 확인해 주세요.");
   }
   const was = p.before.routines.find(same);
-  return was ? { ...i, patch: { title: was.title, task_md: was.task_md, cron: was.cron, enabled: was.enabled, timeout_min: was.timeout_min ?? null, execution: was.execution ?? null } }
-    : { ...i, remove: true };
+  // 설정 묶음에 들어 있던 호출만 복원한다. 한 규칙이라도 따로 수정됐다면 판 비교에서 전체가 거절된다.
+  const triggers = p.duty_triggers?.map((change:Row)=>{
+    const origin=p.before.duty_triggers?.find((row:Row)=>row.key===change.key);
+    return {trigger:change.key,revision:change.revision+1,...(origin ? {patch:origin.spec} : {remove:true})};
+  });
+  return was ? { ...i, triggers, patch: { title: was.title, task_md: was.task_md, cron: was.cron, enabled: was.enabled,
+    timeout_min: was.timeout_min ?? null, execution: was.execution ?? null } } : { ...i, triggers, remove: true };
 }
 
 async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promise<Row> {
@@ -102,30 +109,43 @@ async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promi
   const revision = dutyRevision(a);
   if ((!preview || i.revision !== undefined) && i.revision !== revision) fail("stale", "업무가 변경되었습니다. agent_duties에서 최신 판을 확인해 주세요.");
   const before: Routine[] = Array.isArray(a.routines) ? a.routines : [];
-  const { old, item, next } = changedDuty(before, c, i.undo === undefined ? i : await restoreDuty(q, a, before, i));
-  if (old && isDeepStrictEqual(old, item)) return { status: "unchanged", decision: "unchanged", revision };
+  const change = i.undo === undefined ? i : await restoreDuty(q,a,before,i);
+  const { old, item, next } = changedDuty(before,c,change);
   const self = !!c.agent && c.self_run === true && !c.steered_by;
+  if (i.remove && i.triggers !== undefined) return fail("invalid","업무를 보관할 때는 호출을 함께 변경하지 않습니다.");
+  const group = change.triggers === undefined ? null :
+    await (await import("./self-trigger.js")).planDutyTriggers(q,{...a,routines:next},i.duty,change.triggers,self,i.undo!==undefined);
+  if (old && isDeepStrictEqual(old, item) && !group?.changes.length) return { status: "unchanged", decision: "unchanged", revision };
   const check = c.agent ? await gate(q, a, "authority", { change: true }) : null;
   if (check?.tier === "forbidden") fail("forbidden", "이 에이전트의 업무 설정 변경이 금지되어 있습니다.");
-  let why: string | null = null;
+  let why: string | null = group?.locked ? "사람이 중지한 호출입니다." : null;
   if (check?.right?.tier === "pre_approval") why = "책임자가 사전 승인을 설정했습니다.";
   else if (item && item.cron !== old?.cron && (oftenerThanHourly(item.cron) || growsPastDailyCap(before, next) !== null)) why = "스스로 실행할 수 있는 횟수를 넘습니다.";
   if (self) {
+    if (old?.cron && !item?.cron) {
+      // 예약을 떼어 중지 사유까지 지우고, 새 예약으로 다시 시작하는 일을 막는다.
+      const paused = await q.one(`SELECT 1 FROM org_cron WHERE id=$1 AND action='agent_routine'
+        AND (auto_disabled_at IS NOT NULL OR ($2 AND NOT enabled))${preview ? "" : " FOR NO KEY UPDATE"}`,
+        ["agent:"+a.key+":"+old.key,old.enabled]);
+      if (paused) why="관리자가 중지했거나 연속 실패로 멈춘 예약입니다.";
+    }
     if (old?.enabled === false && (!item || item.enabled) && !await turnedOffByItself(q, a, old.key)) why = "사람이 중지한 업무입니다.";
     if (item?.enabled) {
       for (const r of before) {
-        if (r.key !== item.key && !r.enabled && r.task_md.trim() === item.task_md.trim() && !await turnedOffByItself(q, a, r.key)) why = "사람이 중지한 업무와 같습니다.";
+        if (r.key !== item.key && !r.enabled && sameInstruction(r.task_md,item.task_md) && !await turnedOffByItself(q, a, r.key)) why = "사람이 중지한 업무와 같습니다.";
       }
     }
   }
   const by = c.agent && !why ? self ? OWN_SCHEDULE_REVIEWER : String(a.sponsor_member) : null;
   const decision = by || (!c.agent && c.surface === "web" && i.apply) ? "apply" : "review";
   const view = item ? applyWorkSettings({ ...PLAIN_SETUP, ...runChoiceOf(a.run_setup) }, item.key, item.execution, item.timeout_min) : null;
-  if (preview) return { decision, reason: why, revision, before: old ?? null, after: item ?? null, effective: view?.effective ?? null };
+  if (preview) return { decision, reason: why, revision, before: old ?? null, after: item ?? null, effective: view?.effective ?? null,
+    ...(group ? {triggers:group.preview} : {}) };
   if (typeof i.reason !== "string" || !i.reason.trim()) fail("reason_required", "업무를 바꾸는 이유를 적어 주세요.");
   const out = await propose(q, c, {
     kind: "agent_change", target_kind: "agent", target_id: a.id, agent: a, reason: i.reason, apply: i.apply,
-    payload: { agent_id: a.id, duty: i.duty, duty_revision: revision, ...(i.undo ? { undo: i.undo } : {}), patch: { routines: next } },
+    payload: { agent_id: a.id, duty: i.duty, duty_revision: revision, ...(i.undo ? { undo: i.undo } : {}),
+      ...(group?.changes.length ? {duty_triggers:group.changes} : {}), patch: { routines: next } },
     own_schedule: c.agent ? { by, self, duty: i.duty, why: why ?? (self ? "에이전트가 자기 업무를 변경했습니다." : "책임자가 요청한 업무 변경입니다.") } : null,
   });
   const saved = out.status === "applied" ? await q.one("SELECT id, updated_at, routines FROM agent WHERE id=$1", [a.id]) : null;

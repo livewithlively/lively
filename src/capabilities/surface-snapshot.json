@@ -7274,7 +7274,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/duty/preview"
   ],
-  "input_hash": "46439c3b745746c5"
+  "input_hash": "9244bd492b362cbd"
  },
  {
   "name": "agent_duty_set",
@@ -7284,7 +7284,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/duty"
   ],
-  "input_hash": "e2e19306ceb3c70b"
+  "input_hash": "7d0e89c5e3db6b3b"
  },
  {
   "name": "agent_define",

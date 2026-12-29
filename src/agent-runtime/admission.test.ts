@@ -52,6 +52,12 @@ test("실제 배정과 다른 사용자 설정으로 담당·공통 안내·도�
     assert.equal(conversationPlan({ ...chat, session }).ok, false);
   }
   assert.equal(conversationPlan({ ...chat, session: { hooks: ["s"] }, ceilings: { hooks: { allowed: [] } } }).ok, false);
+  const choose = (tools:string[]) => conversationPlan({ ...chat, session:{ tools }, ceilings:{ tools:{ allowed:["read"] } } });
+  const some=choose(["read"]), none=choose([]);
+  assert.ok(some.ok && none.ok);
+  assert.deepEqual(some.plan.settings.values.tools,["read"]);
+  assert.deepEqual(none.plan.settings.values.tools,[]);
+  assert.equal(choose(["admin"]).ok,false);
 });
 test("슬랙용 개인 대화의 실제 권한·도구 상한·모델·시간을 적용한다", () => {
   const result = admittedWork(sample);

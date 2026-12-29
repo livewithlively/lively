@@ -15,18 +15,37 @@ export function serverURL(script, root) {
   return pathToFileURL(file).href;
 }
 
+/** 원문 일부에 환경 정보가 담길 수 있으므로 JSON 해석 오류에 본문을 싣지 않는다. */
+export function parseReport(name, raw, incomplete) {
+  let report;
+  try { report = JSON.parse(raw); }
+  catch (error) {
+    if (!incomplete || !(error instanceof SyntaxError)) throw Error("V8 원본을 읽지 못했습니다. " + name);
+    incomplete({ name, bytes: raw.length });
+    return null;
+  }
+  if (!Array.isArray(report?.result)) throw Error("V8 원본 형식을 확인하세요. " + name);
+  return report;
+}
+
 // 매 묶음 안에서는 c8과 동일한 경로로 정규화한다. 실행되지 않은 파일은 마지막 c8 --all에서 추가한다.
-export function reduceV8({ root, raw, output, c8, batchBytes = 48 * 1024 * 1024 }) {
+export function reduceV8({ root, raw, output, c8, incompleteLog, batchBytes = 48 * 1024 * 1024 }) {
   const { mergeProcessCovs } = createRequire(resolve(c8))("@bcoe/v8-coverage");
   const files = readdirSync(raw).filter(n => /^coverage-.*\.json$/.test(n)).sort();
   if (!files.length) throw Error("측정 원본이 없습니다.");
+  // 중단된 수집을 조사할 때만 명시한 별도 파일에 누락을 기록한다. 보통 수집은 첫 손상에서 중단한다.
+  if (incompleteLog) writeFileSync(incompleteLog, "", { flag: "wx", mode: 0o600 });
   mkdirSync(output, { mode: 0o700 });
   // 서로 다른 실행에서 같은 소스를 여러 번에 나눠 병합하면 c8이 세는 분기 수가 달라진다.
   // 파일별로 모든 실행을 한 번에 병합한다. 본문은 임시 폴더에 모아서 한 소스 분량만 메모리에 올린다.
   const groups = new Map();
   const pending = new Map();
   const stage = mkdtempSync(join(dirname(output), "v8-stage-"));
-  let scripts = 0, bytes = 0;
+  let scripts = 0, bytes = 0, skipped = 0;
+  const incomplete = !incompleteLog ? undefined : info => {
+    appendFileSync(incompleteLog, JSON.stringify(info) + "\n");
+    skipped++;
+  };
   const flush = () => {
     for (const [file, content] of pending) appendFileSync(file, content.join(""), { mode: 0o600 });
     bytes = 0;
@@ -40,7 +59,8 @@ export function reduceV8({ root, raw, output, c8, batchBytes = 48 * 1024 * 1024 
     for (const name of files) {
       const rawReport = readFileSync(join(raw, name));
       bytes += rawReport.length;
-      const report = JSON.parse(rawReport);
+      const report = parseReport(name, rawReport, incomplete);
+      if (!report) continue;
       for (const script of report.result) {
         const url = serverURL(script.url, root);
         if (!url) continue;
@@ -66,14 +86,16 @@ export function reduceV8({ root, raw, output, c8, batchBytes = 48 * 1024 * 1024 
         JSON.stringify(result), { mode: 0o600, flag: "wx" });
     }
     if (!scripts) throw Error("서버 실행 파일이 측정되지 않았습니다.");
-    return { files: files.length, scripts, batches };
+    return { files: files.length - skipped, scripts, batches, skipped };
   } finally {
     rmSync(stage, { force: true, recursive: true });
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , root, raw, output, c8] = process.argv;
+  const [, , root, raw, output, c8, incompleteLog] = process.argv;
   if (!root || !raw || !output || !c8) throw Error("저장소, 측정 원본, 새 폴더, c8/package.json 경로를 차례로 주세요.");
-  console.log(JSON.stringify(reduceV8({ root: resolve(root), raw, output, c8 })));
+  const result = reduceV8({ root: resolve(root), raw, output, c8, incompleteLog });
+  console.log(JSON.stringify(result));
+  if (result.skipped) process.exitCode = 2;
 }

@@ -4,7 +4,7 @@ import { compare, controlResults, coverage, runnerResults, tapCounts, totals } f
 import controlReport from "./os-regression-baseline-control.mjs";
 import { serialLog } from "./os-regression-baseline-serial.mjs";
 import { collectionMethod, isolatedEnv } from "./os-regression-baseline-measure.mjs";
-import { serverURL } from "./os-regression-baseline-v8.mjs";
+import { parseReport, serverURL } from "./os-regression-baseline-v8.mjs";
 import { collectEffects } from "./os-regression-baseline-effects.mjs";
 
 const tap = "# tests 4\n# pass 3\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n";
@@ -36,6 +36,17 @@ test("직렬 러너의 실제 출력 구간만 구분해 여러 바이트의 글
   assert.equal(results["src/ng.test.ts"].passed, false);
   assert.throws(() => serialLog(bytes.subarray(0, -1), report));
   assert.throws(() => serialLog(bytes, report + "\n" + report));
+});
+
+test("측정 원본 누락은 중단하고, 별도 조사에서만 파일명과 잘린 길이를 기록한다", () => {
+  const reports = [];
+  const broken = Buffer.from('{"result":[{"url":"unfinished');
+  assert.throws(() => parseReport("a", broken), e => !e.message.includes("unfinished"));
+  assert.equal(parseReport("a", broken, row => reports.push(row)), null);
+  assert.equal(parseReport("b", Buffer.alloc(0), row => reports.push(row)), null);
+  assert.deepEqual(reports, [{ name: "a", bytes: broken.length }, { name: "b", bytes: 0 }]);
+  assert.throws(() => parseReport("a", Buffer.from("{}")), /형식/);
+  assert.deepEqual(parseReport("c", Buffer.from('{"result":[]}')), { result: [] });
 });
 
 test("대상 밖 소스와 개인 환경은 수집에서 제외한다", () => {

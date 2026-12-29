@@ -10,6 +10,7 @@ import { runSchedulerTickOnce } from "./scheduler/engine.js";
 import { seedDefaultContent } from "./org/delivery/seed-content.js";
 import { requireAppTool } from "./apps/principal.js";
 import { withRequestKey } from "./capabilities/request-once.js";
+import { boundSession, currentTools } from "./mcp/current-tools.js";
 import { lentCall, lentView } from "./v6/record/access-spec.js";
 import { appRegrantError } from "./apps/app-consent-gap.js";   // #1644 — 앱 주체의 scope 가 예전 범위 동의라 막힌 것이면 «다시 동의»
 import { pruneCallLog } from "./org/policies/call-log-prune.js";
@@ -447,6 +448,12 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
       }
       // #1780: 앱 세션 토큰이면 그 앱 grant 의 도구 allowlist 로 축소(MCP 핸들러와 같은 판정 — 표면 간 일관). 일반 세션은 통과.
       //  #6666: 실행 토큰이면 실행 · 허용을 지금 다시 본다. 본인이 빌려준 자료를 여는 호출만 주체가 그 사람으로 바뀐다(그때는 그 사람의 권한으로 다시 잰다).
+      const session = boundSession(caller,sessionFromHeaders(req.headers));
+      // 화면 로그인과 훅 전용 배관은 기존 정책을 쓴다. 대화 도구 자격으로는 주소를 직접 호출해도 상한이 같다.
+      if (caller.sessionCredential?.purpose === "mcp" && !(await currentTools(caller))(cap.name)) {
+        await (await import("./apps/optional-package-gate.js")).optionalAppGate.assertEnabled(cap.name);
+        throw new HttpError(403,"이 대화에서 허용한 도구를 확인해 주세요.",{body:{code:"tool_forbidden"}});
+      }
       user = await requireAppTool(user, cap.name, { args: input, writes: isReadOnlyBlocked(cap) });
       if (user !== caller && !capAllowed(user, cap)) throw new HttpError(403, capDenialText(user, cap, "rest"));
       //  #5100: 맥락 범위를 선언한 앱 토큰이면 범위를 못 지키는 도구(휴지통 · 실행 취소 · 사용 내역 등)는 핸들러 전에 403 — 거절 기록은 여기서(source web).
@@ -454,10 +461,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
       // #4135 — 기록의 주인은 세션을 연 사람이다. MCP 어댑터와 **같은 판정**을 REST 에도 건다(리뷰 지적): 스크립트는 토큰과
       //  x-lively-session 을 실어 작업 기록을 REST 로 남기는데(activity_log 가 그 용도로 두 표면에 열려 있다), 공용 컴퓨터의
       //  로그인으로 남의 세션을 말하면 MCP 와 똑같이 틀린 이름이 남는다. 헤더가 없는 요청(웹 화면 등)은 판정하지 않는다.
-      {
-        const claimed = sessionFromHeaders(req.headers);
-        if (claimed && isReadOnlyBlocked(cap)) await requireSessionWriter(user.userId, claimed);
-      }
+      if (session && isReadOnlyBlocked(cap)) await requireSessionWriter(user.userId, session);
       // /api/ui 응답은 전부 비공개(토큰 발급 평문 포함) — 프록시/브라우저 캐시 금지.
       res.setHeader("Cache-Control", "no-store");
       //  #5100 앱 맥락 범위 — 앱 토큰(앱 서버 · 앱 작업이 부르는 REST)이면 그 앱의 읽기 범위 안에서 돌린다. 앱 토큰이 아니면 그대로.
@@ -468,7 +472,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
         // 세션(#852) — REST(스크립트)도 x-lively-session 을 실으면 MCP 와 같은 규칙으로 기록된다(형식 검증 + 소비처 canAttach).
         //  ⚠ agent 는 일부러 안 채운다 — 여기서 User-Agent 를 읽으면 curl/스크립트의 UA("curl/8.4.0")가
         //   author_agent 를 이겨 버린다(normalizeHarness 는 모르는 값을 원문 보존). REST 는 body.author_agent 폴백 유지.
-        session: sessionFromHeaders(req.headers) ?? undefined,
+        session,
         nested: String(req.headers["x-lively-nested"] ?? "").trim() === "1" || undefined,
         requestKey: req.headers["idempotency-key"],
         tokenHashPrefix: user.tokenHashPrefix,

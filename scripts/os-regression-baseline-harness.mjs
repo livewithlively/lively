@@ -1,5 +1,6 @@
 // #7045 설치된 두 실행기의 실제 입력을 확인한다. 임시 홈과 루프백 시험 서버만 쓴다.
 // node scripts/os-regression-baseline-harness.mjs [all|claude|codex] [native|file|isolated]
+// node scripts/os-regression-baseline-harness.mjs claude job (빌드한 업무 실행기의 훅·플러그인 인자, 격리 실행)
 // isolated는 Linux의 파일·프로세스 격리와 파일 자격을 함께 쓴다. 루프백 시험 서버에 접속할 네트워크는 공유한다.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -109,6 +110,28 @@ function run(binary, args, env, mode) {
   });
 }
 
+async function jobArguments(state, plugin, env) {
+  const { kitOf } = await import("../dist/v6/record/run-kit.js");
+  const { claudeJobArgv, PLUGIN_DIR_PLACEHOLDER } = await import("../dist/agent-jobs/runner.js");
+  const kit = kitOf(["SessionStart", "UserPromptSubmit"].map(event => ({
+    id: "probe-" + event.toLowerCase(), kind: "hook", source: { hook: {
+      event, timeout_sec: 10, source_code: "process.stdout.write(" + JSON.stringify(state.marker + event) + ");",
+    } },
+  })));
+  assert.ok(kit.hooks?.SessionStart && kit.hooks?.UserPromptSubmit);
+  for (const file of kit.files) write(join(env.CLAUDE_CONFIG_DIR, file.path), file.text);
+  env.LVLY_NODE = process.execPath;
+  env.LIVELY_SESSION_KIND = "job";
+  const [cli, ...args] = claudeJobArgv({
+    mcp: false, model: "claude-sonnet-4-5", skills: true, computer: { hooks: kit.hooks },
+  });
+  assert.equal(cli, "claude");
+  assert.ok(args.includes(PLUGIN_DIR_PLACEHOLDER));
+  // 실제 업무 인자를 쓰되 시험 서버는 도구를 실행하지 않으며 허용할 내장 도구를 스킬 하나로 좁힌다.
+  return [...args.map(arg => arg === PLUGIN_DIR_PLACEHOLDER ? plugin : arg),
+    "--no-session-persistence", "--tools", "Skill", "--", state.prompt];
+}
+
 async function probe(harness, mode, home) {
   const claude = harness === "claude";
   const tag = randomUUID().replaceAll("-", "").slice(0, 8);
@@ -138,7 +161,7 @@ async function probe(harness, mode, home) {
   };
   if (mode === "file" || mode === "isolated") write(join(home, ".lively/session-tokens", sessionId + ".json"),
     JSON.stringify({ assetScope: scope, hook: state.token }));
-  else Object.assign(env, { LIVELY_ASSET_SCOPE: JSON.stringify(scope), LIVELY_TOKEN: state.token });
+  else if (mode === "native") Object.assign(env, { LIVELY_ASSET_SCOPE: JSON.stringify(scope), LIVELY_TOKEN: state.token });
   const hooks = join(config, "hooks.json");
   if (!claude && mode === firstMode) {
     write(hooks, settings);
@@ -147,9 +170,11 @@ async function probe(harness, mode, home) {
       'base_url = "' + local + '/v1"', 'wire_api = "responses"', 'env_key = "STUB_API_KEY"', 'requires_openai_auth = false',
     ].join("\n"));
   }
-  const result = await run(harness, claude ? ["-p", "--no-session-persistence", "--setting-sources", "", "--settings", settings,
+  const args = mode === "job" ? await jobArguments(state, plugin, env) : claude ? ["-p", "--no-session-persistence", "--setting-sources", "", "--settings", settings,
     "--plugin-dir", plugin, "--model", "claude-sonnet-4-5", "--tools", "Skill", "--", state.prompt]
-    : ["exec", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-hook-trust", "-s", "read-only", state.prompt], env, mode);
+    : ["exec", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-hook-trust", "-s", "read-only", state.prompt];
+  const result = await run(harness, args, env, mode === "job" ? "isolated" : mode);
+  if (mode === "job") assert.equal(state.events.size, 0, "업무의 훅은 게이트웨이 요청 없이 실행 폴더에서 가져옵니다.");
   if (!claude) assert.equal(readFileSync(hooks, "utf8"), settings);
   const hit = hits.get(sessionId);
   console.log(JSON.stringify({ harness, mode, ...result, events: [...state.events], ...hit }));
@@ -165,7 +190,7 @@ try {
     mkdirSync(join(home, ".lively"), { recursive: true, mode: 0o700 });
     mkdirSync(join(home, ".claude"), { mode: 0o700 });
     for (const mode of modes) {
-      assert.ok(["native", "file", "isolated"].includes(mode));
+      assert.ok((harness === "claude" && mode === "job") || ["native", "file", "isolated"].includes(mode));
       if (!await probe(harness, mode, home)) process.exitCode = 1;
     }
   }

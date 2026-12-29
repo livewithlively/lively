@@ -151,9 +151,10 @@ const sessionApps: Capability = {
   },
   handler: async (input: { session_id?: string }, user: LivelyUser, ctx?: CapabilityCtx) => {
     const sid = sidOf(input, ctx, user);
-    await requireSessionAssetAccess(user, sid);
+    const ids = await requireSessionAssetAccess(user, sid);
     if (!(await canAttach(sid, me(user)))) throw new HttpError(403, "이 세션에 들어갈 수 있는 사람만 붙은 앱을 볼 수 있습니다");
-    const apps = await describeAll(await listAttachedApps(sid), viewerOf(user));
+    const rows = await listAttachedApps(sid);
+    const apps = await describeAll(ids ? rows.filter(row => ids.includes(row.app_id)) : rows, viewerOf(user));
     const sessionAssets = await sessionAssetsFor(user, sid);
     return { session_id: sid, apps, ...(sessionAssets ? { session_assets: sessionAssets } : {}), ...(apps.length ? { hint: HINT } : {}) };
   },
@@ -216,7 +217,7 @@ const sessionAppDetach: Capability = {
     const appId = String(input.app_id ?? "").trim();
     if (!appId) throw new HttpError(400, "app_id 가 필요합니다");
     await requireSessionParticipant(sid, member);
-    await requireSessionAssetAccess(user, sid);
+    await requireSessionAssetAccess(user, sid, appId);
     const detached = await detachAppRow(sid, appId);
     if (detached) publishAppEventToSession(member, sid, { kind: "detach", app_id: appId, session: sid, source: ctx?.source });
     //  #4684 — 앱 폴더도 뗀다(그 순간부터 경로로는 안 보인다).

@@ -71,6 +71,61 @@ async function validated(q: Q, agent: Row, before: Entry | null, i: Input): Prom
   }
 }
 
+async function triggerLocked(q:Q, agent:Row, before:Entry | null, next:Change) {
+  if (before?.locked) return true;
+  if (!next.spec.enabled) return false;
+  return !!(await q.one(`SELECT 1 FROM agent_work_trigger
+    WHERE agent_key=$1 AND locked AND spec->>'app'=$2 AND spec->>'kind'=$3 AND spec->>'name'=$4 AND spec->>'duty'=$5 LIMIT 1`,
+    [agent.key,next.spec.app,next.spec.kind,next.spec.name,next.spec.duty]));
+}
+
+function requestIdentity(next: Change): string | null {
+  return next.spec.kind === "request" && next.spec.enabled && !next.archived
+    ? "app-request:" + next.spec.app + ":" + next.spec.name : null;
+}
+
+async function checkReceiver(q:Q, agent:Row, next:Change, lock:boolean) {
+  const id=requestIdentity(next);
+  if (!id) return;
+  if (lock) await q.all("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[id]);
+  if (await q.one(`SELECT 1 FROM agent_work_trigger WHERE NOT archived AND spec->>'enabled'='true'
+    AND spec->>'kind'='request' AND spec->>'app'=$1 AND spec->>'name'=$2
+    AND NOT (agent_key=$3 AND key=$4) LIMIT 1`,[next.spec.app,next.spec.name,agent.key,next.key])) {
+    fail("exists","이 요청에 이미 담당 업무가 있습니다. 그 규칙을 먼저 중지해 주세요.");
+  }
+}
+
+// 미리보기와 실제 등록은 가상의 변경 후 업무에서 똑같이 계산한다. 다른 업무의
+// 호출을 가져오거나 같은 규칙을 두 번 쓰는 것은 업무를 기록하기 전에 거절한다.
+export async function planDutyTriggers(q:Q, agent:Row, duty:string, raw:unknown, self:boolean, restoring:boolean) {
+  if (!active(agent) || !Array.isArray(raw) || !raw.length || raw.length>24) return fail("invalid","함께 바꿀 호출 규칙을 확인해 주세요.");
+  const changes:Change[] = [], preview:Row[] = [], requests=new Set<string>();
+  let locked=false;
+  for (const item of raw) {
+    if (!item || typeof item!=="object" || typeof item.trigger!=="string" || changes.some(x=>x.key===item.trigger) ||
+        (!restoring && Object.keys(item).some(k=>!["trigger","revision","patch"].includes(k)))) {
+      return fail("invalid","함께 바꿀 호출 규칙마다 한 번씩 설정을 적어 주세요.");
+    }
+    const before=await get(q,agent.key,item.trigger);
+    if ((before && before.spec.duty!==duty) || (item.patch?.duty !== undefined && item.patch.duty!==duty)) {
+      return fail("invalid","한 번에 한 업무와 해당 업무의 호출만 바꿀 수 있습니다.");
+    }
+    const patch=item.remove ? undefined : {...item.patch,duty};
+    const next=await validated(q,agent,before,{trigger:item.trigger,revision:item.revision,patch,remove:item.remove});
+    if (next.spec.duty!==duty) return fail("invalid","이 업무의 호출을 지정해 주세요.");
+    const request=requestIdentity(next);
+    if (request && requests.has(request)) return fail("exists","한 요청을 받을 규칙을 하나만 지정해 주세요.");
+    if (request) requests.add(request);
+    await checkReceiver(q,agent,next,false);
+    if (self && await triggerLocked(q,agent,before,next)) locked=true;
+    const same=before && before.archived===next.archived && before.app_install===next.app_install && isDeepStrictEqual(before.spec,next.spec);
+    if (!same) changes.push(next);
+    preview.push({ trigger:next.key,revision:next.revision,changed:!same,before:before?.spec ?? null,
+      after:next.archived ? null : next.spec,effective:inheritedSettings(agent,next.spec) });
+  }
+  return {changes,preview,locked};
+}
+
 async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean) {
   const agent = await managedAgent(q,c,i.agent,!preview);
   if (!active(agent)) return fail("agent_stopped", "이 에이전트는 지금 일하지 않습니다.");
@@ -83,12 +138,8 @@ async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean) {
   if (check?.tier === "forbidden") return fail("forbidden", "호출 규칙을 변경할 수 없습니다.");
   const self = !!c.agent && !!c.self_run && !c.steered_by;
   let why = check?.right?.tier === "pre_approval" ? "책임자가 사전 승인을 설정했습니다." : null;
-  if (self && (before?.locked || next.spec.enabled)) {
-    const locked = before?.locked || await q.one(`SELECT 1 FROM agent_work_trigger
-      WHERE agent_key=$1 AND locked AND spec->>'app'=$2 AND spec->>'kind'=$3 AND spec->>'name'=$4 AND spec->>'duty'=$5 LIMIT 1`,
-      [agent.key,next.spec.app,next.spec.kind,next.spec.name,next.spec.duty]);
-    if (locked) why = "사람이 중지한 호출입니다.";
-  }
+  if (self && await triggerLocked(q,agent,before,next)) why="사람이 중지한 호출입니다.";
+  await checkReceiver(q,agent,next,false);
   const by = c.agent && !why ? self ? OWN_SCHEDULE_REVIEWER : String(agent.sponsor_member) : null;
   if (preview) return { decision: by || (!c.agent && c.surface === "web" && i.apply) ? "apply" : "review",
     effective: inheritedSettings(agent,next.spec), reason: why, before: before?.spec ?? null, after: next.archived ? null : next.spec, revision: next.revision };
@@ -104,9 +155,31 @@ async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean) {
 export async function applyTriggerChange(q: Q, cr: Row, by: string) {
   const agent = await q.one("SELECT * FROM agent WHERE id=$1 FOR NO KEY UPDATE",[cr.target_id]);
   if (!agent || !active(agent)) return fail("agent_stopped", "이 에이전트는 지금 일하지 않습니다.");
-  const next: Change = cr.payload.work_trigger;
+  if (dutyRevision(agent) !== cr.payload.duty_revision) return fail("stale", "신청 뒤에 업무가 바뀌었습니다.");
+  return persistTrigger(q,agent,cr.payload.work_trigger,by,cr.proposed_by);
+}
+
+// 규칙마다 그 시점의 설치 상태와 판을 다시 본다. 업무와 트리거는 같은 트랜잭션이다.
+export async function applyDutyTriggers(q:Q, agent:Row, cr:Row, by:string) {
+  const changes:Change[]=cr.payload.duty_triggers;
+  if (!active(agent) || !Array.isArray(changes) || !changes.length || changes.some(x=>x.spec.duty!==cr.payload.duty)) {
+    return fail("invalid","업무와 함께 바뀌는 호출 규칙을 확인해 주세요.");
+  }
+  const before:Row[]=[], after:Row[]=[];
+  // 두 업무가 같은 요청들을 서로 반대 순서로 변경해도 항상 같은 순서로 잠근다.
+  const ids=changes.map(requestIdentity).filter((id):id is string=>!!id).sort();
+  for (const id of ids) await q.all("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[id]);
+  for (const next of changes) {
+    const saved=await persistTrigger(q,agent,next,by,cr.proposed_by);
+    if (saved.before) before.push(saved.before);
+    after.push(saved.after);
+  }
+  return {before,after};
+}
+
+async function persistTrigger(q:Q,agent:Row,next:Change,by:string,author:string) {
   const before = await get(q,agent.key,next.key);
-  if ((before?.revision ?? 0) !== next.revision || dutyRevision(agent) !== cr.payload.duty_revision) return fail("stale", "신청 뒤에 업무나 호출 설정이 바뀌었습니다.");
+  if ((before?.revision ?? 0) !== next.revision) return fail("stale","신청 뒤에 호출 설정이 바뀌었습니다.");
   if (next.spec.enabled && !next.archived) {
     const app = await publishedSource(next.spec.app,q);
     if (!app || app.installed_at !== next.app_install) return fail("stale", "앱이 중지되었거나 다시 설치되었습니다.");
@@ -114,36 +187,30 @@ export async function applyTriggerChange(q: Q, cr: Row, by: string) {
       editTrigger(null,next.spec,{ app, allowed: appMayCall(requesters(agent),app.id), duties:agent.routines ?? [] });
       inheritedSettings(agent,next.spec);
     } catch (e) { return fail("invalid",(e as Error).message); }
-    if (next.spec.kind === "request") {
-      await q.all("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["app-request:" + next.spec.app + ":" + next.spec.name]);
-      if (await q.one(`SELECT 1 FROM agent_work_trigger WHERE NOT archived AND spec->>'enabled'='true'
-        AND spec->>'kind'='request' AND spec->>'app'=$1 AND spec->>'name'=$2
-        AND NOT (agent_key=$3 AND key=$4) LIMIT 1`,[next.spec.app,next.spec.name,agent.key,next.key])) {
-        return fail("exists","이 요청에 이미 담당 업무가 있습니다. 그 규칙을 먼저 중지해 주세요.");
-      }
-    }
+    await checkReceiver(q,agent,next,true);
   }
   const lock = !next.spec.enabled && by !== OWN_SCHEDULE_REVIEWER;
   const after = await q.one(`INSERT INTO agent_work_trigger(agent_key,key,revision,spec,app_install,locked,archived,updated_by)
     VALUES($1,$2,$3,$4::jsonb,$5,$6,$7,$8) ON CONFLICT(tenant_id,agent_key,key) DO UPDATE SET
     revision=EXCLUDED.revision,spec=EXCLUDED.spec,app_install=EXCLUDED.app_install,locked=EXCLUDED.locked,
     archived=EXCLUDED.archived,updated_by=EXCLUDED.updated_by,updated_at=now()
-    RETURNING key,revision,spec,locked,archived`,[agent.key,next.key,next.revision+1,JSON.stringify(next.spec),next.app_install,lock,next.archived,cr.proposed_by]);
+    RETURNING key,revision,spec,locked,archived`,[agent.key,next.key,next.revision+1,JSON.stringify(next.spec),next.app_install,lock,next.archived,author]);
   await q.all(`UPDATE agent_event_queue SET state='canceled',reason='changed',updated_at=now()
     WHERE agent_key=$1 AND trigger_key=$2 AND state='queued'`,[agent.key,next.key]);
-  return { before: before ?? null, after };
+  return { before: before ?? null, after:after ?? fail("invalid","호출 규칙을 저장하지 못했습니다.") };
 }
 
 // 있어도 켜져 있지 않은 업무로 대기 신호를 넘기지 않는다. 보관한 업무가 같은 이름으로 새로 생겨도 예전 호출은 켜지지 않는다.
 export async function suspendTriggers(q: Q, agent: Row, retired: boolean) {
   const duties = ((agent.routines ?? []) as Routine[]).map(d => d.key);
+  const running = !active(agent) ? [] : ((agent.routines ?? []) as Routine[]).filter(d=>d.enabled!==false).map(d=>d.key);
   await q.all("SAVEPOINT stop_agent_triggers");
   try {
     await q.all(`UPDATE agent_work_trigger SET locked=locked OR $2, revision=revision+1, updated_at=now(),
       spec=jsonb_set(spec,'{enabled}','false'::jsonb) WHERE agent_key=$1 AND NOT archived AND spec->>'enabled'='true'
       AND ($2 OR NOT (spec->>'duty'=ANY($3::text[])))`,[agent.key,retired,duties]);
     await q.all(`UPDATE agent_event_queue SET state='canceled',reason='removed',updated_at=now()
-      WHERE agent_key=$1 AND state='queued' AND ($2 OR NOT (duty_key=ANY($3::text[])))`,[agent.key,retired,duties]);
+      WHERE agent_key=$1 AND state='queued' AND ($2 OR NOT (duty_key=ANY($3::text[])))`,[agent.key,retired,running]);
     await q.all("RELEASE SAVEPOINT stop_agent_triggers");
   } catch (e) {
     if ((e as {code?:string}).code !== "42P01") throw e;

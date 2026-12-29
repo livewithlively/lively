@@ -32,11 +32,11 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     const issue = async (id, who = memberId) => ({
       id, hookToken: await mintSessionHookToken(who, id), mcpToken: await mintSessionMcpToken(who, id),
     });
-    const start = async (id, name, runtime = harness, hookNames = [name]) => {
+    const start = async (id, name, runtime = harness, hookNames = [name], tools = ["store_query"]) => {
       await sql(`INSERT INTO org_session_state(id,owner,label,dir) VALUES ($1,$2,$1,'/tmp')`, [id, memberId]);
       const preissued = await issue(id);
       const plan = { sessionId: id, revision: "r1", workspaceId: A.id, agentKey: null,
-        settings: { values: { hooks: hookNames ?? undefined, skills: name === "alpha" ? ["app:alpha/alpha-greet"] : [], apps: [name], tools: ["store_query"] } } };
+        settings: { values: { hooks: hookNames ?? undefined, skills: name === "alpha" ? ["app:alpha/alpha-greet"] : [], apps: [name], tools } } };
       const scope = await prepareSessionAssets({ plan, runId: "session:" + id, preissued, memberId, harness: runtime });
       const hook = await verifyDbToken(preissued.hookToken), mcp = await verifyDbToken(preissued.mcpToken);
       assert.equal(hook.sessionCredential.sessionId, id);
@@ -121,6 +121,40 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     assert.equal((await sessionToolFilter(one.hook))("store_query", "alpha"), false);
     assert.equal((await sessionToolFilter({ ...one.mcp, userId: "other" }))("store_query"), false);
     await withTenant(B, async () => assert.equal((await sessionToolFilter(one.mcp))("store_query"), false));
+    const limited = await start("box-one-88c9dd11", "alpha", "claude", ["alpha"], ["store_tables", "file_address"]);
+    const limitedId = limited.scope.sessionId;
+    const { attachAppRow } = await import("../../dist/apps/session-apps.js");
+    const { folderAppsFor } = await import("../../dist/apps/session-app-folders.js");
+    // 같은 대화에서 사람이 별도로 연 앱은 화면에 남지만, 선택 밖의 지침·폴더가 AI에 전달되면 안 된다.
+    await attachAppRow(limitedId, "beta", memberId);
+    const appCap = name => sessionAppsCapabilities.find(c => c.name === name).handler;
+    const visibleApps = async user => (await appCap("session_apps")({ session_id: limitedId }, user)).apps.map(a => a.app_id).sort();
+    assert.deepEqual(await visibleApps({ userId: memberId }), ["alpha", "beta"]);
+    assert.deepEqual(await visibleApps(limited.hook), ["alpha"]);
+    assert.deepEqual(await visibleApps(limited.mcp), ["alpha"]);
+    assert.deepEqual(await folderAppsFor(limitedId), ["alpha"]);
+    const { fileCapabilities } = await import("../../dist/capabilities/files.js");
+    const address = async id => (await fileCapabilities.find(c => c.name === "file_address").handler(
+      { path: "/tmp/.lively/apps/" + id + "/test.md" }, limited.mcp, { source: "mcp", session: limitedId })).address;
+    assert.equal(await address("alpha"), "apps/alpha/test.md");
+    assert.equal(await address("beta"), null);
+    console.log("ok  세션 경로를 주소로 바꿀 때도 이 세션에서 보이는 앱 폴더만 처리한다");
+    const { appStoreCapabilities } = await import("../../dist/capabilities/app-store.js");
+    const tables = appStoreCapabilities.find(c => c.name === "store_tables").handler;
+    assert.deepEqual((await tables({}, limited.mcp)).tables, []);
+    await r(tables({ app_id: "beta" }, limited.mcp));
+    const appliedToLimited = async id => (await reading.handler({
+      id, kind: "installed", session_id: limitedId,
+    }, limited.mcp, { source: "mcp" })).groups.some(group =>
+      group.kind === "sessions" && group.items.some(item => item.name === limitedId));
+    assert.equal(await appliedToLimited("alpha"), true);
+    assert.equal(await appliedToLimited("beta"), false);
+    console.log("ok  앱 속성은 사람이 따로 연 화면과 대화에 선택한 앱을 구분한다");
+    const outside = { session_id: limitedId, app_id: "beta" };
+    await r(appCap("session_app_detach")(outside, limited.mcp));
+    await r(appCap("session_app_attach")(outside, limited.mcp));
+    assert.deepEqual(await visibleApps({ userId: memberId }), ["alpha", "beta"]);
+    console.log("ok  사람이 추가로 연 앱은 화면에 남고 AI의 지침·도구·폴더·연결 변경은 선택한 앱으로 제한한다");
     const { handoffSessionAssets } = await import("../../dist/agent-runtime/session-assets.js");
     const switchTo = async (source, id, values = {}, runtime = "codex") => {
       await sql("INSERT INTO org_session_state(id,owner,label,dir) VALUES($1,$2,$1,'/tmp')", [id, memberId]);

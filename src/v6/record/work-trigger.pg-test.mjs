@@ -89,6 +89,55 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, open, 
   chk("일시적인 혼잡은 같은 접수 번호로 재시도한다",queued.every(x=>x.state==="queued"&&x.attempts===1));
   await ready(); await sweep();
   chk("재시도는 최초 사건 번호 유지",sent.length===5 && sent.slice(3).every(x=>retry.ids.includes(x.eventId)));
+  {
+    const readDuties = async()=>(await act("agent_duties",{agent:key})).json;
+    const status = async()=> (await sql(W1,`SELECT (SELECT count(*)::int FROM agent_work_trigger WHERE NOT archived AND spec->>'duty'='joined') AS triggers,
+      (SELECT count(*)::int FROM org_cron WHERE id='agent:editor:joined') AS cron,
+      (SELECT count(*)::int FROM change_request WHERE payload->>'duty'='joined') AS reviews`))[0];
+    const start = await readDuties();
+    const draft = { agent:key,duty:"joined",revision:start.revision,reason:"콘텐츠를 매주 확인하고 사건 때도 실행한다",
+      patch:{title:"연결",task_md:"게시한 글을 훑는다",enabled:true,cron:"0 9 * * 3"},
+      triggers:[{trigger:"joined-post",revision:0,patch:{kind:"event",app,name:"post",match:{tag:"books"},delay_seconds:12}}] };
+    const preview = await act("agent_duty_preview",draft), beforeApply=await status();
+    chk("업무·예약·호출을 함께 검토해도 변경안과 행을 만들지 않는다",
+      preview.json?.decision==="apply" && preview.json?.triggers?.[0]?.after?.duty==="joined"
+      && preview.json?.triggers?.[0]?.after?.delay_seconds===12 && !beforeApply.reviews && !beforeApply.cron && !beforeApply.triggers);
+    const submit=(body={})=>act("agent_duty_set",{...draft,...body});
+    const invalid=await submit({triggers:[...draft.triggers,{trigger:"bad-input",revision:0,patch:{...spec,duty:"check"}}]});
+    const occupied=await submit({triggers:[...draft.triggers,{trigger:"old-request",revision:0,patch:{...call,duty:"joined"}}]});
+    const afterFailed=await status();
+    chk("묶은 업무에서 다른 업무를 바꾸거나 이미 담당이 있는 요청을 가져오지 않는다",
+      !invalid.ok && !occupied.ok && (await readDuties()).revision===start.revision &&
+      !afterFailed.triggers && !afterFailed.cron && !afterFailed.reviews);
+    const added=await submit({op_key:"combined-join"}), repeated=await submit({op_key:"combined-join"});
+    const inserted=await status();
+    chk("기본은 무승인이고 한 변경 번호로 업무·일정·규칙을 같이 적용한다",
+      added.json?.status==="applied" && added.json?.change_request_id===repeated.json?.change_request_id &&
+      added.json?.triggers?.[0]?.revision===1 && inserted.reviews===1 && inserted.cron===1 && inserted.triggers===1,
+      [added.json?.status,inserted]);
+    if (added.json?.triggers?.length) {
+      const swap={...draft,patch:{title:"내용 변경"},triggers:[{trigger:"joined-post",revision:1,patch:{delay_seconds:25}}],
+        revision:(await readDuties()).revision};
+      const newer=await submit(swap);
+      const reverse=async undo => act("agent_duty_set",{agent:key,duty:"joined",reason:"직전 설정 복구",revision:(await readDuties()).revision,undo});
+      const back=await reverse(newer.json?.change_request_id);
+      const restored=(await rules()).triggers.find(x=>x.key==="joined-post");
+      chk("묶음 변경과 되돌리기가 같은 호출 규칙의 앞 판만 복원한다",newer.json?.status==="applied" &&
+        back.json?.status==="applied" && restored?.revision===3 && restored.spec.delay_seconds===12 &&
+        (await readDuties()).duties.find(x=>x.key==="joined")?.title==="연결");
+      const changed=await make("joined-post",{delay_seconds:20},restored.revision);
+      const stale=await reverse(added.json.change_request_id);
+      chk("먼저 바뀐 규칙이 있으면 업무 쪽만 되돌리지 않는다",changed.ok && !stale.ok && (await status()).cron===1);
+    }
+  }
+  const pending=await emit("p5");
+  const pause=async enabled=>act("agent_duty_set",{agent:key,duty:"digest",reason:"호출 대기 확인",
+    revision:(await act("agent_duties",{agent:key})).json.revision,patch:{enabled}});
+  const stop=await pause(false), resume=await pause(true);
+  const states=await sql(W1,"SELECT duty_key,state FROM agent_event_queue WHERE id=ANY($1) ORDER BY duty_key",[pending.ids]);
+  chk("맡은 일을 잠시 멈췄다가 재개해도 중지 당시의 요청은 다른 업무에 영향 없이 취소된다",
+    stop.json?.status==="applied" && resume.json?.status==="applied" &&
+    states.some(r=>r.duty_key==="digest"&&r.state==="canceled") && states.some(r=>r.duty_key==="check"&&r.state==="queued"),states);
   const human=(await inW(W1,()=>mintToken({userId:"u1",memberId:"u1",scopes,label:"device-cli"},"pgt"))).token;
   chk("사람이 앱 이름을 입력해서 대신 호출하지 못한다",(await rest(human,"POST","/api/ui/app-signal",msg)).status===403);
   await define(W1,{key, routines:duties.slice(1)});

@@ -2367,6 +2367,16 @@ input.v2-pad-search::-webkit-search-cancel-button { -webkit-appearance: none; ap
 .v2-session-asset-mode .v2-def-sel { width: 8.5em; max-width: 62%; margin: 0; }
 .v2-session-asset-item span { min-width: 0; overflow-wrap: anywhere; }
 .v2-session-asset-item small { display: block; color: var(--ink-sub); }
+.v2-session-tool-line { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.v2-session-tool-line:empty, .v2-session-asset-list:empty { display: none; }
+.v2-session-tool-line input { flex: 1; min-width: 0; margin: 0; }
+.v2-session-tool-line button { flex-shrink: 0; }
+/* 도구 선택을 펼치면 긴 결과 목록만 내리고 닫기와 저장은 유지한다. */
+@media (min-width: 641px) {
+  .ov-box.v2-def-box:has(.v2-session-assets[open]) { display: flex; flex-direction: column; max-height: 100%; overflow: hidden; }
+  .v2-def-box:has(.v2-session-assets[open]) > :is(.ov-head, .v2-def-acts) { flex: none; }
+  .v2-def-body:has(.v2-session-assets[open]) { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+}
 .v2-launch-gear.has-assets { color: var(--mint-deep); }
 @media (pointer: coarse) {
   .v2-session-asset-item { min-height: 44px; }

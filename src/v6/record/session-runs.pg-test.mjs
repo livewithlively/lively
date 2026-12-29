@@ -29,7 +29,21 @@ await policyWorld("session_runs", async ({ W1, W2, inW, sql, chk, scopes, mintTo
     try{sessionChoices(raw);}catch{bad++;}
   }
   chk("세션 설정은 항목·빈 목록·미지정을 가른다",bad===5&&sessionChoices(undefined)===undefined&&sessionChoices({hooks:[]}).hooks.length===0);
+  chk("도구를 고르지 않은 대화와 도구를 사용하지 않기로 한 대화를 나눈다",
+    sessionChoices({tools:[]}).tools.length===0 && sessionChoices({tools:["run_settings"]}).tools[0]==="run_settings");
+  let arbitrary=0;
+  for(const v of [["*"],["session_*"],[""],["abc\n123"],[1]]) { try{sessionChoices({tools:v});}catch{arbitrary++;} }
+  chk("목록 밖 도구를 포괄하는 이름이나 잘못된 입력은 거절한다",arbitrary===5);
   chk("세션별 최초 경로에서 목적 선택",await entry(session,"project")==="conversation");
+  // 위탁은 실행기에 직접 넣은 안내와 세션 훅의 안내가 겹치지 않아야 한다.
+  const delegated="box-u1-55aa44bb";
+  await sql(W1,`INSERT INTO org_task(requester,prompt,harness,status,session_id) VALUES($1,'시험','claude','running',$2)`,[me,delegated]);
+  chk("위탁을 실제로 맡긴 사람의 세션만 이미 받은 안내를 건너뛴다",
+    await inW(W1,()=>sessionPurpose(delegated,me))===null &&
+    await inW(W1,()=>sessionPurpose(delegated,"u2"))==="conversation" &&
+    await inW(W2,()=>sessionPurpose(delegated,me))==="conversation");
+  chk("프로젝트가 없는 직접 실행도 일반 대화의 안내를 받는다",
+    await inW(W1,()=>sessionPurpose("cli-local-127355abc",me))==="conversation");
   await Promise.all([submit("no1",{incognito:true}),submit("no2",{read_only:true}),submit("no3",{harness:"shell"})]);
   chk("기록하지 않는 대화와 셸은 실행을 만들지 않는다",(await runs()).length===0);
   await Promise.all([submit("first"),submit("first"),submit("first")]);

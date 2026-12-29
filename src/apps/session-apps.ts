@@ -279,11 +279,13 @@ export function requireUsableApp(app: OrgApp | null, appId: string): OrgApp {
  *  ⚠ 캐시하지 않는다 — 떼는 순간 막혀야 한다(머리말).
  */
 export async function requireAttachedApp(
-  q: { sessionId: string; member: string; appId?: string | null; tool: string; scopes?: readonly string[] },
+  q: { sessionId: string; member: string; appId?: string | null; tool: string; scopes?: readonly string[]; selectedApps?: readonly string[] },
   deps: AttachDeps = liveDeps,
 ): Promise<string> {
   await requireSessionParticipant(q.sessionId, q.member, deps);
-  const attached = await deps.listAttached(q.sessionId);
+  const rows = await deps.listAttached(q.sessionId);
+  const { selectedApps } = q;
+  const attached = selectedApps ? rows.filter(row => selectedApps.includes(row.app_id)) : rows;
   const want = String(q.appId ?? "").trim();
   let appId: string;
   if (want) {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { LivelyUser } from "../context.js";
+import { resolveUser, type LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import { conversationPlan, entrySource } from "../agent-runtime/admission.js";
@@ -14,6 +14,7 @@ import type { CreateInput, SessionInfo } from "./catalog.js";
 const ids = z.array(z.string().trim().min(1).max(128).regex(/^[^\x00-\x1f]+$/)).max(256).optional();
 const choices = z.object({
   hooks: ids, skills: ids, subagents: ids, commands: ids, apps: ids,
+  tools: z.array(z.string().trim().regex(/^[a-zA-Z0-9_.-]{1,160}$/)).max(256).optional(),
 }).strict();
 
 export function sessionChoices(raw: unknown): CreateInput["sessionAssets"] {
@@ -52,10 +53,20 @@ export async function openConversationSession(input: CreateInput, member: string
   }
   return withInitialAgent(input,member,node,async () => {
     const [guide, agentKey] = await Promise.all([readGuide(),input.agentKey ?? conversationAgent(pre.id,member)]);
+    let ceilings;
+    if (input.sessionAssets?.tools !== undefined) {
+      const { BearerVerifier } = await import("../auth/bearer.js");
+      const user = pre.mcpToken && resolveUser({ authInfo: await new BearerVerifier().verifyAccessToken(pre.mcpToken) });
+      if (!user || user.userId !== member || user.sessionCredential?.sessionId !== pre.id) {
+        throw new HttpError(403,"이 대화에 발급한 자격을 확인해 주세요.");
+      }
+      const { sessionToolNames } = await import("../capabilities/operation-catalog.js");
+      ceilings = { tools: { allowed: await sessionToolNames(user,input.readOnly ?? false,input.sessionAssets.apps) } };
+    }
     const decision = conversationPlan({
       workspaceId: currentWorkspaceId(), member, sessionId: pre.id, agentKey,
       source: source ?? entrySource({ ...input, viaToken: !!input.creationOrigin }), harness: input.harness,
-      node, guide, revision: guide.revision, appId: input.appId, session: input.sessionAssets,
+      node, guide, ceilings, revision: guide.revision, appId: input.appId, session: input.sessionAssets,
     });
     if (!decision.ok) throw new HttpError(400, "이 대화에 적용할 실행 설정을 확인해 주세요.");
     const runId = "session:" + pre.id;

@@ -40,6 +40,7 @@ const app = { id: 'reports', title: '보고서', version: '1.2' };
 const checkbox = { kind: 'skill', source: 'app:reports', id: 'reports.summary', label: '요약', required: false, supported: true, version: '2' };
 const data = {
   '/api/ui/org/distillers': { agent: null, distillers: [] },
+  '/api/ui/org/distillers/by': { workspace: null, others: 'account', use: { state: 'none' }, duties: [] },
   '/api/ui/record/agents': { agents: [agent] },
   '/api/ui/record/agents/qa': { agent, goals: [], decisions: [], runs: [], rights: [], spec: { routines: [duty], tools: ['knowledge_search'],
     tool_choices: [{ name: 'knowledge_search' }], requesters: [{ kind: 'all' }] } },
@@ -58,8 +59,14 @@ const data = {
     version: '1.0', origin: 'builtin', session_id: null, recommendations, groups: [{ kind: 'tools', items: [{ name: '자료 읽기' }] }] },
   '/api/ui/terminal/session-assets': { harness: 'codex', apps: [app], assets: [checkbox,
     { kind: 'hook', source: 'workspace', id: 'check', label: '권한 확인', required: true, supported: true, version: '4' }] },
+  '/api/ui/operations': { operations: [
+    { name: 'knowledge_search', title: '지식 찾기', app: 'company-brain', write: false },
+    { name: 'reports.search', title: '보고서에서 지식 찾기', app: 'reports', write: false, consent: true },
+    { name: 'letters.add', title: '지식으로 등록', app: 'letters', write: true, consent: false },
+  ], next: null },
   '/api/ui/terminal/sessions/example/apps': { apps: [{ app_id: app.id, title: app.title }],
-    session_assets: { sessionId: 'example', harness: 'codex', ended: false, appsRestricted: true, restartRequired: true, active: [checkbox],
+    session_assets: { sessionId: 'example', harness: 'codex', ended: false, appsRestricted: true, restartRequired: true,
+      tools: ['knowledge_search'], active: [checkbox],
       apps: [{ ...app, state: 'connected', tools: ['reports.read'] }], excluded: [{ kind: 'hook', id: 'notice', source: 'workspace', reason: 'changed' }] } },
   '/api/ui/run-settings': { editable: true, revision: '1', common: '응답은 한국어로 작성합니다.', purposes: { conversation: '요청한 결과를 먼저 제시합니다.' } },
 };
@@ -87,6 +94,14 @@ async function check(width, theme) {
   const save = async scene => {
     await page.evaluate(async () => { await document.fonts.ready; await new Promise(end => requestAnimationFrame(() => requestAnimationFrame(end))); });
     const name = width + '-' + theme + '-' + scene;
+    if (scene === 'assets' || scene === 'tools') {
+      const controls = await page.evaluate(() => ['.v2-def-x', '.v2-def-acts .btn-primary'].map(selector => {
+        const button = document.querySelector(selector);
+        const r = button.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight && button.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+      }));
+      assert.deepEqual(controls, [true, true], name + '을 내린 뒤에도 닫기와 저장 단추에 닿아야 한다');
+    }
     const overflow = await page.evaluate(() => [...document.querySelectorAll('.ag-tile, .ag-wrap, .st-dbx, .v2-def-body, .v2-session-assets, .ov-confirm, .ov-confirm-extra, .dsl-ag-list')]
       .filter(e => e.clientWidth > 0 && e.scrollWidth - e.clientWidth > 2).map(e => e.className));
     const clipped = await page.evaluate(() => {
@@ -173,10 +188,17 @@ async function check(width, theme) {
     await page.getByLabel('이번 대화의 훅').selectOption('pick');
     await page.locator('summary[data-session-assets]').evaluate(e => e.scrollIntoView({ block: 'start' }));
     await save('assets');
+    await page.getByLabel('이번 대화의 라이블리 도구').selectOption('pick');
+    await page.getByLabel('라이블리 도구 찾기').fill('지식');
+    await page.getByLabel('라이블리 도구 찾기').press('Enter');
+    await page.getByLabel('라이블리 도구 · knowledge_search').check();
+    assert.ok(await page.getByLabel('라이블리 도구 · letters.add').isDisabled());
+    await page.getByLabel('이번 대화의 라이블리 도구').evaluate(e => e.scrollIntoView({ block: 'start' }));
+    await save('tools');
     await page.keyboard.press('Escape');
     await page.evaluate(() => ui.openSessionAssets('example'));
-    await page.locator('.st-fb').first().click();
-    await page.locator('.st-fb').last().click();
+    for (const fold of await page.locator('.st-fb').all()) await fold.click();
+    await page.getByText('knowledge_search', { exact: true }).evaluate(e => e.scrollIntoView({ block: 'nearest' }));
     await save('applied');
     await page.keyboard.press('Escape');
     await page.evaluate(() => {

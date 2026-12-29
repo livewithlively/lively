@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, realpath, stat } from "node:fs/promises";
+import { mkdtemp, realpath, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,6 +56,12 @@ async function step(db, root, action, fresh, expectedExit = 0) {
   const code = await new Promise((resolve, reject) => {
     worker.once("error", reject);
     worker.once("close", resolve);
+  }).finally(async () => {
+    // 이 단계가 방금 만든 빈 시험 폴더만 반납한다. 파일이 생긴 경우에는 보존한다.
+    await rmdir(home).catch(e => {
+      if (e.code !== "ENOTEMPTY") throw e;
+      console.warn("확인할 파일이 남은 시험 폴더", home);
+    });
   });
   assert.equal(code, expectedExit, label);
   if (!expectedExit) assert.ok(result, label);
@@ -92,9 +98,11 @@ try {
   await exercise(true);
   console.log("새 웍스·기존 웍스 전환과 복귀를 검증했습니다." + (consumer ? " 집계도 비교했습니다." : " 소비자 비교는 생략했습니다."));
 } finally {
+  const errors = [];
   for (const db of [...created].reverse()) {
     assert.match(db, /^lively_pgt_transition_[a-f0-9]{32}$/);
-    await admin.query("DROP DATABASE " + db);
+    await admin.query("DROP DATABASE " + db).catch(e => errors.push(e));
   }
   await admin.end();
+  if (errors.length) throw new AggregateError(errors, "시험 데이터베이스 반납 실패");
 }

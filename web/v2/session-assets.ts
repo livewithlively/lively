@@ -1,13 +1,14 @@
 // 선택은 현재 입력칸에만 남긴다. 직접 비운 []와 상속받는 필드 생략을 구분한다.
 import { api, el } from '../core.js';
-import { dialog, fold, group, loading, none, notice, row, value } from '../settings-ui.js';
+import { dialog, fold, group, loading, none, notice, row, search, value } from '../settings-ui.js';
+import { sessionTools } from './session-tools.js';
 
-const labels = { apps: '앱', skills: '스킬', hooks: '훅', subagents: '하위 에이전트', commands: '명령' };
+const labels = { apps: '앱', skills: '스킬', hooks: '훅', subagents: '하위 에이전트', commands: '명령', tools: '라이블리 도구' };
 type Field = keyof typeof labels;
 type Kind = 'skill' | 'hook' | 'subagent' | 'command';
 const fields: Record<Kind,Field> = { skill: 'skills', hook: 'hooks', command: 'commands', subagent: 'subagents' };
 export type SessionAssets = Partial<Record<Field, string[]>>;
-export type AssetChoice = { harness: string; agent: string; values: SessionAssets };
+export type AssetChoice = { harness: string; agent: string; values: SessionAssets; toolApps?: Record<string, string> };
 type Asset = { id: string; kind: Kind; label: string; source: string; version?: string; required: boolean; supported: boolean; pairedHook?: string };
 type Catalog = { harness: string; assets: Asset[]; apps: { id: string; title: string; version?: string }[] };
 const fromApp = (a: Asset): string | null => a.source?.startsWith('app:') ? a.source.slice(4) : null;
@@ -32,12 +33,18 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
   const view = el('details', { class: 'v2-session-assets' }, el('summary', { 'data-session-assets': '1' },
     '이번 대화의 앱과 도구', label), message, reset, list) as HTMLDetailsElement;
   let catalog: Catalog | undefined, fetching = false, touched = false;
+  // 출처는 설정 창을 다시 열 때 연결 여부를 확인하는 데만 쓴다. 요청에는 도구 이름만 보낸다.
+  const owners = new Map(Object.entries(same ? previous.toolApps ?? {} : {}));
+  let tools: ReturnType<typeof sessionTools> | undefined;
   const mark = (): void => { label.textContent = previous && !same && !touched ? '다시 선택' : explicit.size ? '직접 선택' : '기본값'; };
   mark();
   reset.onclick = () => {
     touched = true;
     explicit.clear();
     for (const k of keys) custom(k).clear();
+    tools?.cancel();
+    tools = undefined;
+    owners.clear();
     reset.hidden = true;
     mark();
     if (catalog) draw();
@@ -71,6 +78,14 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
       mode.onchange = () => { touched = true; if (mode.value === 'pick') explicit.add(k); else explicit.delete(k); draw(); };
       list.append(el('label', { class: 'v2-session-asset-mode' }, labels[k], mode));
       if (!pick) continue;
+      if (k === 'tools') {
+        tools ??= sessionTools(custom(k), owners, app => !explicit.has('apps') ||
+          (custom('apps').has(app) && !!catalog?.apps.some(a => a.id === app)),
+          controller.signal, () => { touched = true; message.textContent = ''; });
+        tools.draw();
+        list.append(tools.view);
+        continue;
+      }
       const visible = candidates(k);
       if (!visible.length) list.append(el('div', { class: 'v2-def-hint' }, '고를 수 있는 항목이 없습니다.'));
       for (const a of visible) {
@@ -124,15 +139,22 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
         view.open = true;
         return false;
       }
+      if (explicit.has('tools') && tools?.invalid()) {
+        message.textContent = '동의하거나 연결하지 않은 앱의 도구가 있습니다. 앱을 확인하거나 해당 도구를 해제하세요.';
+        view.open = true;
+        return false;
+      }
       if (!touched) return true;
       if (!catalog && explicit.size) { view.open = true; return false; }
       const values: SessionAssets = {};
       for (const k of explicit) {
+        if (k === 'tools') { values.tools = [...custom(k)]; continue; }
         // 직접 고른 목록은 서버에서 상한으로 쓴다. 필수 항목과 함께 실행해야 하는 훅도 넣는다.
         values[k] = candidates(k).filter(a => a.supported && (a.required || custom(k).has(optionKey(k, a)) ||
           (k === 'hooks' && paired(a.id)))).map(a => optionKey(k, a));
       }
-      commit(explicit.size ? { harness, agent, values } : undefined);
+      const linked = [...owners].filter(([name]) => values.tools?.includes(name));
+      commit(explicit.size ? { harness, agent, values, ...(linked.length ? { toolApps: Object.fromEntries(linked) } : {}) } : undefined);
       return true;
     },
   };
@@ -140,12 +162,35 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
 
 type Applied = {
   sessionId: string; harness: string; restartRequired: boolean; ended: boolean; appsRestricted?: boolean;
+  tools?: string[];
   apps: { id: string; state: 'connected' | 'revoked' | 'disabled' | 'hidden' | 'detached'; tools: string[]; version?: string }[];
   active: Asset[]; excluded: (Asset & { reason: string })[];
 };
 const appStatus = { connected: '연결됨', revoked: '동의 철회', disabled: '앱 꺼짐', hidden: '', detached: '연결 해제' };
 const reasons = new Map([['changed','버전 변경'], ['disconnected','연결 해제'], ['unsupported','지원 안 함'],
   ['not_selected','선택 안 함'], ['unapproved','승인 전'], ['paired_hook','연결된 훅 없음']]);
+
+function selectedTools(names: string[]): HTMLElement {
+  if (!names.length) return none('선택한 도구가 없습니다.');
+  const list = document.createElement('div');
+  function draw(query: string) {
+    list.replaceChildren();
+    const q = query.trim().toLowerCase();
+    const filtered = q ? names.filter(x => x.toLowerCase().includes(q)) : names;
+    if (!filtered.length) { list.append(none('일치하는 도구가 없습니다.')); return; }
+    let offset = 0;
+    function more() {
+      list.append(...filtered.slice(offset, offset + 12).map(name => row(name, null)));
+      offset += 12;
+      if (offset < filtered.length) list.append(el('button', { class: 'st-rst', type: 'button', text: '더 보기',
+        onclick: (e: Event) => { (e.currentTarget as HTMLElement).remove(); more(); } }));
+    }
+    more();
+  }
+  draw('');
+  return el('div', {}, row('앱 연결·동의·권한', null, value('사용할 때 확인')),
+    names.length > 12 ? row('', { wide: true }, search('도구 이름으로 찾기', draw)) : null, list);
+}
 
 /** 대화를 보는 사람에게 서버가 돌려준 항목만 표시한다. 앱의 탭과 AI 도구 범위는 다를 수 있다. */
 export async function openSessionAssets(session: string): Promise<void> {
@@ -163,6 +208,7 @@ export async function openSessionAssets(session: string): Promise<void> {
     const lines = (asset: Asset, reason?: string) => row(asset.label || asset.id,
       { sub: [labels[fields[asset.kind]], sourceLabel(asset.source, names.get(fromApp(asset) ?? '')),
         versionLabel(asset.version), reason].filter(Boolean).join(' · ') });
+    const tools = info.tools;
     const sections = [
       group('적용 상태', null, row('AI', null, value(info.harness)), row('실행 상태', null, value(info.ended ? '종료됨' : info.restartRequired ? '다시 시작해야 함' : '실행 중')),
         info.appsRestricted === undefined ? null : row('앱 범위', null, value(info.appsRestricted ? '직접 선택' : '기본값'))),
@@ -172,6 +218,7 @@ export async function openSessionAssets(session: string): Promise<void> {
           .map(([,name]) => row(name, null, value('화면만 연결됨')))),
       info.active.length ? fold('적용 항목', info.active.length + '개', () => info.active.map(a => lines(a))) : null,
       info.excluded.length ? fold('제외 사유', info.excluded.length + '개', () => info.excluded.map(a => lines(a, reasons.get(a.reason) ?? '적용되지 않음'))) : null,
+      Array.isArray(tools) ? fold('선택한 라이블리 도구', tools.length + '개', () => selectedTools(tools)) : null,
     ];
     win.body.replaceChildren(...sections.filter((s): s is HTMLElement => !!s));
   } catch {

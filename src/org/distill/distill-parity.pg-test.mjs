@@ -194,7 +194,7 @@ async function snapshot() {
       if (sent) {
         //  실행 인자는 통째로 견준다. 빼는 것은 이 시험을 돌린 자리에 달린 값(위탁 번호 · 주소 · 워크스페이스)뿐이다.
         const { taskId, gatewayUrl, tenantSlug, prompt: typedPrompt, ...rest } = sent;
-        launch = { launch: { ...filled(rest), same_prompt: typedPrompt === expectedPrompt(prompt) } };
+        launch = { launch: { ...filled(rest), same_prompt: typedPrompt === expectedPrompt(prompt,marker) } };
       }
       return { task: label(id), marker, ...filled(row), status, node, ...launch, prompt: lines(masked(prompt)) };
     }),
@@ -217,10 +217,13 @@ async function snapshot() {
 /** 업무를 담당 에이전트에게 잇는다(둘째 바퀴에서만). 증류가 달라져 되돌렸거나 담당이 빈 업무가 남았으면 던진다. */
 let withAgent = false, handed = 0;
 let freshGuide = false;
-// 기존 두 바퀴는 한 글자도 바뀌면 실패한다. 새 웍스는 공통·증류 안내만 앞에 한 번 붙는다.
-const expectedPrompt = prompt => !freshGuide ? prompt : [
+// 기존 두 바퀴는 한 글자도 바뀌면 실패한다. 새 웍스는 공통 안내 한 번과 실행 목적 하나를 확인한다.
+// 관리기가 저장소에서 직접 수행하는 코드 대조만 일반 예약 위탁이고 다른 판정은 수집 전용이다.
+const expectedPrompt = (prompt,marker) => !freshGuide ? prompt : [
   "## 공통 안내\n필요한 맥락을 먼저 확인하고 맡은 일을 검증까지 마친다. 확인한 사실과 판단을 구분하고 근거를 남긴다.",
-  "## 이번 실행 안내\n원문과 출처를 보존하고, 원문을 볼 수 있는 범위를 지킨다.",prompt,
+  marker === "cron:manage#code@app" ? "## 이번 실행 안내\n예약된 업무를 처리하고 결과와 다음 실행에 필요한 내용을 남긴다."
+    : "## 이번 실행 안내\n원문과 출처를 보존하고, 원문을 볼 수 있는 범위를 지킨다.",
+  prompt,
 ].join("\n\n");
 async function handOver() {
   if (!withAgent) return;
@@ -264,7 +267,7 @@ async function sandboxed() {
     const { "prompt.txt": prompt, "mcp.json": mcp, ...rest } = files;
     out.push({
       marker: row.requester_session, ...header, same_task: String(task_id) === id && env.LIVELY_TASK_ID === id, env_names: Object.keys(env).sort(), creds: sent.creds.map((c) => c.name),
-      same_prompt: prompt === expectedPrompt(row.prompt), ...(mcp ? { "mcp.json": JSON.parse(mcp) } : {}), ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, lines(v)])),
+      same_prompt: prompt === expectedPrompt(row.prompt,row.requester_session), ...(mcp ? { "mcp.json": JSON.parse(mcp) } : {}), ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, lines(v)])),
     });
   }
   return out;

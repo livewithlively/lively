@@ -81,4 +81,14 @@ await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, s
   chk("사람이 멈춘 업무의 재가동은 승인을 기다린다", stopped.ok && stopped.json?.status !== "applied" && (await query())[1].enabled === false, stopped.text?.slice(0,140));
   const high = await set({ cron: "*/10 * * * *" }, { revision: (await list()).revision });
   chk("기본 실행 빈도를 넘으면 즉시 실행하지 않는다", high.ok && high.json?.status !== "applied" && (await jobs()).length === 1, high.text?.slice(0,160));
+  // 업무를 보관하거나 예약을 떼어 자동 정지 상태까지 지우지 않는다.
+  const audit="agent:writer:audit";
+  await sql(W1,"UPDATE org_cron SET enabled=false,fail_streak=5,auto_disabled_at=now() WHERE id=$1",[audit]);
+  const hold=await set({cron:""},{duty:"audit",revision:(await list()).revision});
+  const blocked=await sql(W1,"SELECT enabled,auto_disabled_at IS NOT NULL AS stopped FROM org_cron WHERE id=$1",[audit]);
+  chk("실패로 멈춘 예약을 떼었다 붙여 다시 켤 때는 담당자의 확인을 기다린다",
+    hold.json?.decision==="review" && blocked.length===1 && !blocked[0].enabled && blocked[0].stopped);
+  const copy=await set({title:"중복한 일",task_md:"  "+edited.task_md+"  ",enabled:true,cron:""},{duty:"again",revision:(await list()).revision});
+  chk("사람이 멈춘 업무의 복제는 다른 이름을 써도 즉시 적용되지 않는다",copy.json?.decision==="review" &&
+    !(await query()).some(x=>x.key==="again"));
 });

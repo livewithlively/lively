@@ -16,6 +16,8 @@ const script = buildSync({
   stdin: { resolveDir: root, loader: 'ts', contents: [
     "export { distillersPanel } from './apps/builtin/distill/ui/distillers.ts'",
     "export { openLaunchpad } from './web/v2/apps.ts'",
+    "export { openSessionDefaults } from './web/v2/session-defaults.ts'",
+    "export { sessionAssetEditor, openSessionAssets } from './web/v2/session-assets.ts'",
     "export { state, api } from './web/core.ts'",
   ].join('\n') },
   alias: LIVELY_NAMES, loader: { '.css': 'empty' }, bundle: true, write: false, format: 'iife', globalName: 'ui',
@@ -27,7 +29,7 @@ const sheets = [...read('public/index.html').matchAll(/<link rel="stylesheet" hr
 const html = '<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
   '<style>' + sheets + '</style><body><main id="detail" style="max-height:100dvh;overflow:auto"></main><script src="/app.js"></script></body></html>';
 const assign = '/api/ui/org/distillers/agent', recommend = '/api/ui/record/recommendations/distill';
-await policyWorld('agent_management_ui', async ({ W1, W2, at, chk, inW, sql, define }) => {
+await policyWorld('agent_management_ui', async ({ W1, W2, at, chk, inW, sql, define, verifyDbToken }) => {
   const { createSession, revokeSession, sessionCookie } = await import(D + '/auth/sessions.js');
   const { seedBuiltinApps } = await import(D + '/apps/seed.js');
   await inW(W1, () => seedBuiltinApps(undefined, undefined, { only: ['agent-record','distill'] }));
@@ -95,6 +97,46 @@ await policyWorld('agent_management_ui', async ({ W1, W2, at, chk, inW, sql, def
     await click('이 에이전트에게 맡기기',confirm());
     await confirm().getByText('지식 정리 담당을 만들까요?').waitFor();
   }
+  async function chooseTools() {
+    const path = '/api/ui/operations';
+    const start = writes.length;
+    await page.evaluate(() => {
+      const tools = ui.sessionAssetEditor('claude','',undefined, chosen => { window.chosen = chosen?.values; });
+      void ui.openSessionDefaults({ caps: {}, tools });
+    });
+    await page.locator('summary[data-session-assets]').click();
+    await page.getByLabel('이번 대화의 라이블리 도구').selectOption('pick');
+    chk('대화의 도구 선택을 열 때 전체 도구 목록을 불러오지 않는다', !requests.some(([p])=>p===path));
+    await page.getByLabel('라이블리 도구 찾기').fill('knowledge_list');
+    const [response] = await Promise.all([page.waitForResponse(r => new URL(r.url()).pathname === path),
+      page.getByLabel('라이블리 도구 찾기').press('Enter')]);
+    const query = new URL(response.url()).searchParams;
+    assert.equal(response.status(),200);
+    await page.getByLabel('라이블리 도구 · knowledge_list', { exact:true }).check();
+    await page.locator('.v2-def-acts .btn-primary').click();
+    const selection = await page.evaluate(() => window.chosen);
+    assert.deepEqual(selection, { tools:['knowledge_list'] });
+    chk('내 권한으로 찾은 도구 한 개의 이름만 고르고 기존 대화를 바꾸지 않는다',
+      query.get('query') === 'knowledge_list' && query.get('limit') === '30' && writes.length === start);
+    // 실제 대화를 띄우지 않고, 시험 DB 안에서만 대화 자격을 발급하고 실행 시 검사하는 도구 필터를 확인한다.
+    const { prepareSessionAssets, sessionToolFilter, sessionAssetsFor } = await import(D + '/agent-runtime/session-assets.js');
+    const { mintSessionHookToken, mintSessionMcpToken } = await import(D + '/terminal/profiles.js');
+    const id = 'box-boss-08317051', memberId = 'boss';
+    await sql(W1, "INSERT INTO org_session_state(id,owner,label,dir,kind) VALUES ($1,$2,$1,'/tmp','human')",[id,memberId]);
+    await inW(W1, async () => {
+      const preissued = { id, hookToken: await mintSessionHookToken(memberId,id), mcpToken: await mintSessionMcpToken(memberId,id) };
+      const plan = { sessionId:id, revision:'r1', workspaceId:W1, agentKey:null, settings:{values:selection} };
+      await prepareSessionAssets({ plan, runId:'session:'+id, preissued, memberId, harness:'claude' });
+      const mayUse = await sessionToolFilter(await verifyDbToken(preissued.mcpToken));
+      chk('대화 자격에는 직접 고른 도구만 허용한다', mayUse('knowledge_list') && !mayUse('knowledge_get'));
+      chk('다른 구성원에게 도구 선택 내역을 넘기지 않는다', !await sessionAssetsFor({ userId:'u1' },id));
+    });
+    await page.evaluate(id => ui.openSessionAssets(id),id);
+    await page.getByText('선택한 라이블리 도구', { exact:true }).click();
+    chk('본인 화면에는 직접 선택한 이름과 호출할 때의 권한 확인을 구분한다',
+      await page.getByText('knowledge_list', { exact:true }).isVisible() && await page.getByText('사용할 때 확인').isVisible());
+    await page.keyboard.press('Escape');
+  }
   async function review(kind) {
     await click('지식 정리 검토');
     await page.getByLabel('담당 선택 방식').selectOption(kind);
@@ -127,6 +169,7 @@ await policyWorld('agent_management_ui', async ({ W1, W2, at, chk, inW, sql, def
     const denied = await ctx.request.post(at + assign, { data: { initial_setup: true }, headers: { 'x-lively-client': 'web-ui' } });
     chk('일반 구성원의 로그인으로 직접 요청해도 최초 담당을 만들 수 없다', denied.status() === 403 && !await current(), denied.status());
     await signIn('boss');
+    await chooseTools();
     await show();
     await setup();
     await click('취소',confirm());

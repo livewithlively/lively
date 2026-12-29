@@ -152,15 +152,15 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
         return { ...info, checked_at };
       }
       const { app, view } = active;
-      const session = session_id && view === "installed"
+      const session = session_id
         ? await (await import("../agent-runtime/session-assets.js")).sessionAssetsFor(user, session_id) : null;
       const [grant, components, linked, server] = await Promise.all([
         getActiveGrant(app.id, who.userId), view === "installed" ? visibleInstalledComponents(app.id, who.userId, session) : [],
-        session_id ? listAttachedApps(session_id).then(rows => rows.some(a => a.app_id === app.id)) : null,
+        session_id && !session ? listAttachedApps(session_id).then(rows => rows.some(a => a.app_id === app.id)) : null,
         serverDeclOf(app.manifest) ? getServerRow(app.id) : null,
       ]);
-      const state = session?.apps.find(a => a.id === app.id)?.state;
-      const attached = state ? state === "connected" : linked;
+      // 실행 기록이 있으면 그 대화에 실제로 선택한 앱만 적용된다. 사람이 따로 연 화면과 구분한다.
+      const attached = session ? session.apps.some(a => a.id === app.id && a.state === "connected") : linked;
       const info = describeApp({ app, view, components, grant, scopes: user.scopes, sessionId: session_id ?? null, attached, server, session });
       info.kind = kind;
       info.id = id;

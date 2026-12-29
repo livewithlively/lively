@@ -26,7 +26,8 @@ const bundle = buildSync({
 
 async function run() {
   const failures = [], sent = [], writes = [];
-  const catalogs = [];
+  const catalogs = [], searches = [];
+  let finishSearch;
   let checks = 0, mode = 'normal', nextFails = true, assigned = false, rejectChange = false;
   const pause = () => new Promise(resolve => setTimeout(resolve, 20));
   const check = (ok, msg) => { checks++; if (!ok) failures.push(msg); };
@@ -45,6 +46,25 @@ async function run() {
   SA.state.me = { userId: 'demo', scopes: [], agent_record: true };
   window.fetch = async (input, opts) => {
     const path = new URL(input, location.href).pathname;
+    if (path === '/api/ui/operations') {
+      const query = new URL(input, location.href).searchParams;
+      searches.push(query);
+      if (query.get('query') === '이전') return new Promise(end => {
+        finishSearch = () => end(reply({ operations:[{name:'stale',title:'지난 결과'}] }));
+      });
+      if (query.get('query') === '거절') return reply({ error:'숨긴 업무' }, 403);
+      if (query.get('query') === '긴 목록') return reply({ operations:Array.from({ length:600 }, (_, i) =>
+        ({ name:'list_'+i, title:'긴 목록 '+i, app:'core:works', write:false })), next:30 });
+      if (query.get('offset') === '30') return reply({ operations:[
+        { name:'second', title:'다음 검색 결과', app:'core:works', write:false },
+      ], next:null });
+      return reply({ operations:[
+        { name:'knowledge_search', title:'지식 찾기', app:'company-brain', write:false },
+        { name:'reports.post', title:'보고서 쓰기', app:'reports', write:true, consent:true },
+        { name:'helper.read', title:'도우미', app:'helper', write:false, consent:false },
+        { name:'mail.read', title:'메일 읽기', app:'mail', write:false, consent:true },
+      ], next:30 });
+    }
     if (path === '/api/ui/terminal/session-assets') {
       catalogs.push(new URL(input, location.href).searchParams);
       if (mode === 'catalog-denied') return reply({}, 403);
@@ -60,7 +80,7 @@ async function run() {
     }
     if (path === '/api/ui/terminal/sessions/my-session/apps') return reply({
       apps: [{ app_id: 'reports', title: '보고서' }], session_assets: { sessionId: 'my-session', harness: 'codex', appsRestricted: true,
-        apps: [{ id: 'hidden-app', state: 'hidden' }], active: [{ source: 'workspace', kind: 'hook', id: 'check', version: '1' }],
+        tools: ['knowledge_search'], apps: [{ id: 'hidden-app', state: 'hidden' }], active: [{ source: 'workspace', kind: 'hook', id: 'check', version: '1' }],
         excluded: [{ kind: 'skill', id: 'lost', reason: 'changed' }], restartRequired: true },
     });
     if (opts?.method && opts.method !== 'GET') writes.push(path);
@@ -146,6 +166,38 @@ async function run() {
   check(control('하위 에이전트 · 기록').disabled, '지원하지 않는 기능 선택 차단');
   change('이번 대화의 하위 에이전트', 'default');
   change('이번 대화의 명령', 'pick');
+  const tool = '이번 대화의 라이블리 도구';
+  const search = q => {
+    const input = control('라이블리 도구 찾기');
+    input.value = q;
+    input.dispatchEvent(new Event('input', { bubbles:true }));
+    control('라이블리 도구 검색').click();
+  };
+  check(!searches.length && control(tool)?.value === 'default', '도구 목록은 기본값을 쓰고 처음에 조회하지 않음');
+  change(tool, 'pick');
+  check(!searches.length && control('라이블리 도구 찾기'), '직접 선택을 펼쳐도 검색 전에는 도구를 불러오지 않음');
+  search('이전');
+  search('지식');
+  const found = name => control('라이블리 도구 · ' + name);
+  await until(() => found('knowledge_search'), '도구 검색 결과');
+  check(searches[1].get('limit') === '30' && searches[1].get('offset') === '0' && searches[1].get('query') === '지식',
+    '이름과 제목으로 첫 30개만 검색');
+  finishSearch();
+  await pause();
+  check(!found('stale') && found('knowledge_search'), '늦은 검색 응답을 무시함');
+  check(found('helper.read').disabled && found('helper.read').closest('label').textContent.includes('동의 필요'),
+    '동의하지 않은 앱 도구는 동의가 필요함을 안내하며 선택 불가');
+  check(found('mail.read').disabled && found('mail.read').closest('label').textContent.includes('연결'),
+    '앱을 직접 선택한 경우 연결 목록 밖의 앱 도구는 선택 불가');
+  found('knowledge_search').click();
+  found('reports.post').click();
+  control('라이블리 도구 다음 결과').click();
+  await until(() => found('second'), '두 번째 목록');
+  check(searches.at(-1).get('offset') === '30' && found('knowledge_search').checked && !found('helper.read'),
+    '다른 검색 페이지에서도 선택한 도구만 유지');
+  search('거절');
+  await until(() => document.querySelector('.v2-session-assets').textContent.includes('검색할 권한'), '검색 권한 거절');
+  check(!document.querySelector('.v2-session-assets').textContent.includes('숨긴 업무') && found('reports.post').checked, '권한 오류 때 도구 선택 보존과 내부 문구 숨김');
   document.querySelector('.v2-def-acts .btn-primary').click();
   await pause();
   check(!JSON.stringify(localStorage).includes('summarize'), '이번 대화의 선택을 다음 대화의 기본값에 저장하지 않음');
@@ -156,6 +208,8 @@ async function run() {
   check(sent[0].session_assets.apps.join(',') === 'reports' && sent[0].session_assets.skills.join(',') === 'summarize' &&
     sent[0].session_assets.hooks.join(',') === 'required' && sent[0].session_assets.commands.length === 0 &&
     !('subagents' in sent[0].session_assets), '필수 항목, 선택, 모두 해제, 기본값을 구분');
+  check(sent[0].session_assets.tools.join(',') === 'knowledge_search,reports.post' && !JSON.stringify(localStorage).includes('knowledge_search'),
+    '직접 선택한 도구 이름만 세션 요청에 포함하고 브라우저 기억에는 남기지 않음');
   check(select.value === 'reviewer' && draft.value === '초안 유지' && !location.hash, '실패 시 다른 담당으로 자동 전환 금지');
   send.click();
   await until(() => sent.length === 2 && !draft.value, '보내기 완료');
@@ -223,6 +277,38 @@ async function run() {
   check(paired.save('default') && changed.values.skills.join(',') === 'workspace/summarize'
     && changed.values.hooks.includes('notice'), '같은 이름의 앱과 웍스 스킬을 구분하고 함께 선택해야 할 훅을 보냄');
   paired.dispose();
+  const limited = await editor();
+  change(tool, 'pick');
+  check(limited.save('default') && changed.values.tools.length === 0, '도구 전체 해제는 빈 목록');
+  change(tool, 'default');
+  check(limited.save('default') && !changed, '기본값 복귀는 tools 생략');
+  change(tool, 'pick');
+  search('긴 목록');
+  await until(() => found('list_29'), '도구 30개 표시');
+  check(!found('list_30') && !found('list_599') && control('라이블리 도구 다음 결과'),
+    '응답이 요청보다 길어도 한 번에 30개만 표시');
+  search('reports.post');
+  await until(() => found('reports.post'), '도구 식별자로 검색');
+  found('reports.post').click();
+  check(limited.save('default') && changed.values.tools.join(',') === 'reports.post'
+    && !('toolApps' in changed.values), '서버로 보내는 범위에는 도구의 출처를 넣지 않음');
+  const prior = changed;
+  change('이번 대화의 앱', 'pick');
+  check(!limited.save('default') && found('reports.post').checked && !found('reports.post').disabled,
+    '연결할 앱이 바뀌면 이전 도구를 보존하고 잘못된 선택은 저장하지 않음');
+  found('reports.post').click();
+  check(limited.save('default') && !changed.values.tools.length, '연결을 거둔 앱의 선택도 직접 해제 가능');
+  limited.dispose();
+  const reopened = SA.sessionAssetEditor('codex', '', prior, next => { changed = next; });
+  host.replaceChildren(reopened.view);
+  reopened.view.open = true;
+  await until(() => found('reports.post'), '다시 연 창에서 이전 선택 유지');
+  change('이번 대화의 앱','pick');
+  check(!reopened.save('default') && found('reports.post').checked, '설정 창을 다시 열어도 설치 앱의 도구 제한을 지킴');
+  control('앱 · 보고서').click();
+  check(reopened.save('default') && changed.values.tools.join(',') === 'reports.post'
+    && changed.values.apps.join(',') === 'reports', '같은 앱을 연결하면 선택한 도구를 다시 저장할 수 있음');
+  reopened.dispose();
   for (mode of ['old', 'denied', 'empty']) {
     const p = SA.createRunPicker({ chooseAgent: true });
     host.replaceChildren(p.el);
@@ -258,6 +344,8 @@ async function run() {
   await until(() => control('대화의 앱과 도구')?.querySelector('.st-fb'), '이 대화에 적용한 항목 확인');
   const actual = control('대화의 앱과 도구');
   actual.querySelectorAll('.st-fb').forEach(btn => btn.click());
+  check(actual.textContent.includes('선택한 라이블리 도구') && actual.textContent.includes('knowledge_search'),
+    '대화에서 선택한 도구를 표시하고 현재 권한과 구분');
   check(actual.textContent.includes('다시 시작해야 함') && actual.textContent.includes('버전 변경') &&
     actual.textContent.includes('화면만 연결됨') && !actual.textContent.includes('hidden-app'), '화면 연결만 된 앱과 AI의 적용·제외·재시작 구분');
   document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));

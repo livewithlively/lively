@@ -1,0 +1,104 @@
+// 대화가 선택한 앱·도구 범위를 읽는다. 목록, 파일, 호출에서 같은 상태를 확인한다.
+import type { LivelyUser } from "../context.js";
+import { boundTenantId, itemsPool } from "../db/client.js";
+import { SINGLE_TENANT_ID } from "../db/tenant-column.js";
+import { HttpError } from "../http-error.js";
+import { getAppsByIds, listActiveGrants } from "../org/store/apps.js";
+import { getMember } from "../org/store/members.js";
+import { canSeeApp } from "../apps/visibility.js";
+import { toolAllowed } from "../apps/grant.js";
+import { listAttachedApps, sessionOwnerStrict } from "../apps/session-apps.js";
+import type { AssetSelection, SessionAssetChoice, SessionBinding } from "./session-asset-plan.js";
+
+export const workspace = () => boundTenantId() ?? SINGLE_TENANT_ID;
+export const denied = () => new HttpError(403, "이 대화의 실행 정보와 설정이 맞지 않습니다. 대화를 다시 시작해 주세요.");
+export const absentTable = (e: unknown) => (e as { code?: string })?.code === "42P01";
+export interface Stored extends SessionBinding {
+  selection: AssetSelection;
+  applied: SessionAssetChoice & { apps?: SessionAppState[] };
+  agentKey: string | null;
+  appId: string | null;
+  ended: boolean;
+}
+export interface SessionAppState {
+  id: string;
+  version: string | null;
+  source: string | null;
+  tools: string[];
+  state: "connected" | "revoked" | "disabled" | "hidden" | "detached";
+}
+
+export async function getStored(sessionId: string): Promise<Stored | null> {
+  try {
+    const { rows } = await itemsPool.query<Stored>(`
+      SELECT tenant_id::text AS "workspaceId", session_id AS "sessionId", member_id AS "memberId", run_id AS "runId",
+        revision, harness, agent_key AS "agentKey", app_id AS "appId", selection, applied, ended_at IS NOT NULL AS ended
+        FROM org_session_assets WHERE session_id=$1 AND tenant_id=$2`, [sessionId, workspace()]);
+    return rows[0] ?? null;
+  } catch (e) {
+    if (absentTable(e)) return null;   // 이전 판에서 시작한 일반 대화
+    throw e;
+  }
+}
+
+/** 동적 도구 목록 한 번 또는 호출 한 번의 판정이다. 연결 해제·동의 회수를 반영하도록 다음 요청에서 다시 만든다. */
+export async function sessionToolFilter(user: LivelyUser): Promise<(name: string, appId?: string) => boolean> {
+  const credential = user.sessionCredential;
+  const legacy = (_name: string, id?: string) => !user.appId || user.appId === id;
+  const reject = () => false;
+  if (!credential) return legacy;
+  if (credential.purpose !== "mcp" || credential.workspaceId !== workspace() || !user.userId) return reject;
+  const row = await getStored(credential.sessionId);
+  if (!row) return legacy;
+  if (row.ended || row.memberId !== user.userId || row.appId && user.appId && row.appId !== user.appId) return reject;
+  const member = await getMember(row.memberId);
+  if (member?.state !== "active" || (await sessionOwnerStrict(row.sessionId)) !== row.memberId) return reject;
+  const dedicated = user.appId ?? row.appId;
+  const tool = (name: string) => !row.selection.tools || toolAllowed(row.selection.tools, name);
+  // 스킬·훅만 고른 대화에서는 기존 앱 목록의 별도 권한 판정을 유지한다.
+  if (!dedicated && row.selection.apps === undefined) return tool;
+  const attached = dedicated ? [dedicated] : (await listAttachedApps(row.sessionId)).map(item => item.app_id);
+  const ids = attached.filter(id => !row.selection.apps || row.selection.apps.includes(id));
+  const allowed = new Set<string>();
+  if (ids.length) {
+    const [apps, grants] = await Promise.all([getAppsByIds(ids), listActiveGrants(row.memberId)]);
+    const approved = new Set(grants.map(grant => grant.app_id));
+    for (const app of apps) {
+      if (approved.has(app.id) && app.enabled && app.status === "active" && canSeeApp(app, user)) allowed.add(app.id);
+    }
+  }
+  return (name, id) => tool(name) && (id === undefined ? !dedicated : allowed.has(id));
+}
+
+// 미지정(기존 연결을 모두 따름)과 명시한 빈 목록을 구분한다. 전용 세션은 자기 앱만 연결한다.
+function sessionAppIds(row: Stored): readonly string[] | undefined {
+  if (!row.appId) return row.selection.apps;
+  return !row.selection.apps || row.selection.apps.includes(row.appId) ? [row.appId] : [];
+}
+
+/** 같은 컨테이너의 폴더는 웹 화면에서 따로 연 앱이 아니라 이 대화에 허용한 앱만 전달한다. */
+export async function sessionFolderAppIds(sessionId: string, owner: string): Promise<readonly string[] | undefined> {
+  const row = await getStored(sessionId);
+  if (!row) return;
+  if (row.ended || row.memberId !== owner) return [];
+  return sessionAppIds(row);
+}
+
+/** 연결 변경과 데이터 도구는 매번 재검사한다. 반환한 범위를 목록과 앱 번호 생략 판정에도 적용한다. */
+export async function requireSessionAssetAccess(
+  user: LivelyUser, sessionId: string, appId?: string, tool?: string,
+): Promise<readonly string[] | undefined> {
+  const credential = user.sessionCredential;
+  if (!credential) return;
+  if (credential.sessionId !== sessionId || credential.workspaceId !== workspace()
+    || (credential.purpose !== "mcp" && (appId || tool))) throw denied();
+  const row = await getStored(sessionId);
+  if (!row) return;
+  const ids = sessionAppIds(row);
+  if (row.ended || row.memberId !== user.userId || (appId && ids && !ids.includes(appId))
+    || (tool && row.selection.tools && !toolAllowed(row.selection.tools, tool))
+    || (await getMember(row.memberId))?.state !== "active" || (await sessionOwnerStrict(sessionId)) !== row.memberId) {
+    throw denied();
+  }
+  return ids;
+}

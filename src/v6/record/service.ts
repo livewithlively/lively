@@ -667,7 +667,14 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
       //  리듬 · 단계가 바뀌었거나 새로 만들 때만 정기 작업 행을 맞춘다 — 이름 · 역할만 고친 저장이 운영자가 끈 행 · 멈춘 행을 건드리지 않게(격리 리뷰 2026-12-01).
       if (p.create || (p.patch && ("routines" in p.patch || "stage" in p.patch))) {
         const { syncRoutineCrons } = await import("./agent-run.js");
-        if (p.patch && (p.patch.stage === "retired" || "routines" in p.patch)) {
+        if (p.duty_triggers) {
+          const { applyDutyTriggers } = await import("./self-trigger.js");
+          const changed = await applyDutyTriggers(q,a,cr,by);
+          await setBefore({ routines:routinesBefore, duty_triggers:changed.before });
+          out.triggers=changed.after;
+          msg="업무와 연결된 호출 규칙을 함께 변경했습니다.";
+        }
+        if (p.patch && (p.patch.stage === "retired" || p.patch.stage === "paused" || "routines" in p.patch)) {
           const { suspendTriggers } = await import("./self-trigger.js");
           await suspendTriggers(q, a, p.patch.stage === "retired");
         }

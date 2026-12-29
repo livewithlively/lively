@@ -61,7 +61,7 @@ async function changeAgent(now: InCharge | null | undefined, rerender: () => voi
       el('small', { text: '새 에이전트가 이 웍스의 증류 업무를 맡습니다.' }))));
   const create = el('a', { class: 'cxc-name', href: '#/agents', text: '에이전트 앱에서 새 담당 만들기' }) as HTMLAnchorElement;
   create.onclick = () => create.closest('.ov-confirm')?.querySelector<HTMLButtonElement>('.ov-confirm-acts .btn-ghost')?.click();
-  const extra = el('div', {}, list, create);
+  const extra = el('div', { class: 'dsl-ag-choice' }, list, create);
   const ok = await confirmDialog({ title: '증류를 맡을 에이전트',
     message: !current ? '고른 에이전트가 아래 증류 업무를 모두 맡습니다. 업무의 기준과 실행 계정, 자동 실행 설정은 유지됩니다.'
       : agents.some(a => a.stage !== 'paused') ? '맡은 업무가 모두 고른 에이전트에게 넘어갑니다. 업무의 기준과 실행 계정, 자동 실행은 그대로라 증류 결과는 달라지지 않습니다.'

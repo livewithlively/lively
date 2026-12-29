@@ -5,11 +5,9 @@ import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import type { Capability } from "./types.js";
 import { capAllowed, capMutates } from "./cap-permission.js";
-import { toolAllowed } from "../apps/grant.js";
+import { currentTools } from "../mcp/current-tools.js";
 import { featureOwner } from "../apps/property-model.js";
-import { forbiddenToolsFor } from "../org/store/harness-rules.js";
-import { listBuiltinOverrides } from "../org/store/tools.js";
-import { gatedOffToolNames, withToolsOff } from "../mcp/mcp-surface.js";
+
 import { appMcpToolContract, consentPresentation } from "../apps/app-mcp-decl.js";
 import { availableAppTools, callAppDeclaredTool } from "../mcp/app-declared-tools.js";
 
@@ -35,6 +33,31 @@ const memberOnly = (u:LivelyUser) => {
   if (!u.userId || u.appId || u.appServer) throw mismatch();
 };
 
+// 화면에서 고를 수 있는 것과 실제 시작 시 허용하는 대상을 한 번에 다시 센다.
+// 서버가 검증한 자격과 앱 동의만 쓴다. 설치 앱의 이름이 기본 이름과 겹치면 기본 기능을 유지한다.
+async function candidates(user:LivelyUser,only:boolean,caps:ReadonlyMap<string,Capability>) {
+  memberOnly(user);
+  const [permitted,installed,{ isReadOnlyBlocked }] = await Promise.all([
+    currentTools(user),availableAppTools(user,only),import("./index.js"),
+  ]);
+  const builtin = [...caps.values()].filter(cap=>cap.expose.mcp && cap.expose.rest && cap.expose.rest.length && capAllowed(user,cap) &&
+    permitted(cap.name) && !(only && isReadOnlyBlocked(cap)));
+  const claimed = new Set(caps.keys());
+  const apps = installed.map(a=>({...a,decls:a.decls.filter(d=>{
+    if (claimed.has(d.name) || !permitted(d.name,a.row.id)) return false;
+    claimed.add(d.name);
+    return true;
+  })}));
+  return { builtin,apps };
+}
+
+export async function sessionToolNames(user:LivelyUser,readOnly:boolean,selectedApps?:readonly string[]) {
+  const { registry } = await import("./index.js");
+  const { builtin,apps } = await candidates(user,readOnly,registry);
+  return [...builtin.map(c=>c.name),...apps.flatMap(a=>a.agreed &&
+    (!selectedApps || selectedApps.includes(a.row.id)) ? a.decls.map(d=>d.name) : [])];
+}
+
 export function operationCatalog(registry:()=>ReadonlyMap<string,Capability>, schema:(input:unknown)=>unknown):Capability {
   return {
     name:"app_operations", title:"앱 기능 찾기", scope:"memory", mutates:false, strictInput:true,
@@ -48,28 +71,19 @@ export function operationCatalog(registry:()=>ReadonlyMap<string,Capability>, sc
       const only = !!ctx?.readOnly, q = query?.toLowerCase();
       const matches = (key:string,id:string,title:string) => (!app || app === key) && (!name || name === id)
         && (!q || (id+" "+title).toLowerCase().includes(q));
-      const { sessionToolFilter } = await import("../agent-runtime/session-assets.js");
-      const [override,off,forbidden,permitted,installed] = await Promise.all([
-        listBuiltinOverrides(),gatedOffToolNames(),forbiddenToolsFor(user),sessionToolFilter(user),availableAppTools(user,only),
-      ]);
-      const current = withToolsOff(override,off), caps = registry();
+      const { builtin,apps } = await candidates(user,only,registry());
       const results:Operation[] = [];
-      for (const cap of caps.values()) {
-        if (!cap.expose.mcp || !cap.expose.rest || !capAllowed(user,cap)) continue;
+      for (const cap of builtin) {
         const title = cap.title || cap.name, owner = featureOwner(cap.name) ?? "core:apps";
-        if (!matches(owner,cap.name,title) || current?.get(cap.name) === false || forbidden.includes(cap.name)
-          || !permitted(cap.name) || (user.toolCeiling && !toolAllowed(user.toolCeiling,cap.name))) continue;
+        if (!cap.expose.rest || !matches(owner,cap.name,title)) continue;
         const write = capMutates(cap);
-        if (only && write) continue;
+
         results.push({ app:owner,name:cap.name,title,write,mcp:cap.name,
           api:cap.expose.rest.flatMap(m => m.paths.map(path => m.method+" "+path)),
           ...(name ? {description:cap.description,input:schema(cap.input),output:cap.mcpContent ? "content" : "json"} : {}),
         });
       }
-      const claimed = new Set(caps.keys());
-      for (const offered of installed) for (const d of offered.decls) {
-        if (claimed.has(d.name)) continue;
-        claimed.add(d.name);
+      for (const offered of apps) for (const d of offered.decls) {
         const shown = offered.agreed ? { title:d.title ?? d.name, description:d.description } : consentPresentation(offered.title,d);
         if (!matches(offered.row.id,d.name,shown.title)) continue;
         const write = d.level !== "L0";
