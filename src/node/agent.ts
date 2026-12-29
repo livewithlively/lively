@@ -12,7 +12,7 @@ import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
 import { guestFiles, guestOps } from "./guest-files.js";
 import { lendLogin, launchOnGuest } from "./guest-login.js";   // #6745 중앙이 빌려준 로그인
-import { guestMember, guestLogins, dropGuestSeat, isGuestSeat, sweepGuestSeats, warmGuest } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
+import { guestMember, guestLogins, guestModelPoll, dropGuestSeat, isGuestSeat, sweepGuestSeats, warmGuest } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
 import { guestKitDeps } from "./guest-kit.js";   // #6707 — 게스트의 구성원 홈에 심을 키트
 import { registerGatewayCapabilities } from "../sessions/gateway-capabilities.js";
 import { pcAccountIdentity } from "./ai-account-identity.js";
@@ -859,8 +859,8 @@ function connect(): void {
       //   손으로 적는 카탈로그가 늘 뒤처졌다(원준 «맥미니 기준 또 안뜬다 6.2sol»). 못 읽으면 안 보낸다 → 게이트웨이·화면은 카탈로그.
       const modelsFile = codexModelsCacheFile();
       const statMs = (): number => { try { return fs.statSync(modelsFile).mtimeMs; } catch { return 0; } };
-      let modelsAt = statMs();
-      const models = await readModelMenus((f) => fsp.readFile(f, "utf8"));
+      let modelsAt = guest ? 0 : statMs();
+      const models = guest ? null : await readModelMenus((f) => fsp.readFile(f, "utf8"));
       actionCaps = await probeActionCaps();   // #6097 — 이 PC 의 kit 이 아는 노드 작업
       ws.send(JSON.stringify({
         t: "hello", ver: PROTO_VER, node: NODE_ID, platform: process.platform, host: os.hostname(), hasDocker,
@@ -875,7 +875,16 @@ function connect(): void {
       //  codex 는 켤 때마다 목록을 새로 받는다(etag) — 파일이 바뀌면 그 목록을 다시 보낸다. 1분에 stat 한 번이라 값싸다.
       //  ⚠ 링크가 이미 닫혔으면 걸지 않는다 — teardown 이 먼저 돌았으면 아무도 이 타이머를 걷지 않는다.
       if (modelsWatch) clearInterval(modelsWatch);
-      if (ws.readyState === WebSocket.OPEN) modelsWatch = setInterval(() => {
+      if (guest && ws.readyState === WebSocket.OPEN) {
+        // 파일 도우미가 늦어져도 연결은 먼저 맺는다. 첫 확인은 1분을 기다리지 않는다.
+        const poll = guestModelPoll();
+        const refresh = async () => {
+          const next = await poll();
+          if (next && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "models", models: next } satisfies NodeToGwMsg));
+        };
+        void refresh();
+        modelsWatch = setInterval(refresh, 60_000);
+      } else if (ws.readyState === WebSocket.OPEN) modelsWatch = setInterval(() => {
         if (ws.readyState !== WebSocket.OPEN) return;
         const at = statMs();
         if (at === modelsAt) return;
