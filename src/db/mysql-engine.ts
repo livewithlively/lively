@@ -10,7 +10,7 @@
 //  스키마 일치 가드: 필드 schema(db)가 소스 database 와 다르면 srcKey=null(fail-closed 기여) — 게이트1의
 //   크로스-스키마 거부(firewall)와 이중 방어.
 //
-//  타임아웃 2중: SET SESSION max_execution_time(서버 — SELECT 행처리 루프에서 체크, 스캔형 폭주에 유효.
+//  타임아웃 2중: SET SESSION max_execution_time(서버, MariaDB 는 max_statement_time — SELECT 행처리 루프에서 체크, 스캔형 폭주에 유효.
 //   ⚠ SLEEP() 류 논-스캔은 안 잡힘: spike 실측 → SLEEP/BENCHMARK 는 firewall 이 차단) + mysql2 query
 //   timeout(클라이언트 백스톱 — 초과·오류 시 커넥션 파기로 서버측 중단 유도).
 //  읽기전용 4중: START TRANSACTION READ ONLY(InnoDB 쓰기 거부 ER1792 — spike 실측) + 단일 SELECT 게이트
@@ -294,7 +294,24 @@ function readCapped(
   }).finally(() => conn.connection.off("error", lost));
 }
 
-// 읽기 전용 트랜잭션 한 사이클: SET SESSION max_execution_time → START TRANSACTION READ ONLY → 사용자 SELECT
+// ── 서버 쪽 제한 시간 — MySQL 은 max_execution_time(ms), MariaDB 는 max_statement_time(초). ──
+//  MariaDB 는 같은 프로토콜로 붙지만 앞의 변수를 몰라 1193(ER_UNKNOWN_SYSTEM_VARIABLE)을 낸다(실측 11.4 · 11.8). 버전 문자열을 해석하지 않고
+//   서버의 답으로 가른다 — 프록시가 버전을 바꿔 알려도 맞는다. 1193 이 아닌 실패는 그대로 던진다: 제한 없이 조회하지 않는다.
+const mariadbPools = new WeakSet<object>();
+async function setStatementTimeout(pool: MysqlPoolLike, conn: MysqlConnLike, ms: number): Promise<void> {
+  if (!mariadbPools.has(pool)) {
+    try {
+      await conn.query(`SET SESSION max_execution_time=${ms}`);
+      return;
+    } catch (e) {
+      if ((e as { errno?: unknown } | null)?.errno !== 1193) throw e;
+    }
+  }
+  await conn.query(`SET SESSION max_statement_time=${ms / 1000}`);
+  mariadbPools.add(pool);
+}
+
+// 읽기 전용 트랜잭션 한 사이클: 제한 시간 → START TRANSACTION READ ONLY → 사용자 SELECT
 //  (rowsAsArray + 클라 timeout) → ROLLBACK. 오류(타임아웃 포함)거나 결과가 상한에서 잘리면 커넥션 destroy — tx 상태
 //  불명이거나 남은 행이 아직 오는 커넥션을 풀로 되돌리지 않고, 소켓 종료로 서버측 실행 중단을 유도한다.
 export async function execReadQueryMysql(
@@ -306,7 +323,7 @@ export async function execReadQueryMysql(
   let ok = false;
   try {
     const ms = Math.max(1, Math.floor(cfg.timeoutMs));
-    await conn.query(`SET SESSION max_execution_time=${ms}`);
+    await setStatementTimeout(pool, conn, ms);
     await conn.query("START TRANSACTION READ ONLY");
     const capped = new CappedRows(cfg.maxRows);
     const rawFields = await readCapped(conn, { sql, rowsAsArray: true, timeout: ms + 1000 }, capped);
