@@ -113,6 +113,7 @@ await t("H8 모르는 모양의 답 → channel-changed · Codex 의 «그런 �
   assert.equal(await refused("Invalid request: unknown variant `mcpServer/tool/call`, expected one of `initialize`, `thread/start`", -32600), "channel-changed");
   assert.equal(await refused("Invalid request: missing field `tool`", -32600), "channel-changed");
   assert.equal(await refused("thread not found: 01a2c0b9-5178-7862-acad-ff69acd878ac", -32600), "other");
+  assert.equal(await refused("Invalid request: bad query", -32600), "other");   // 도구 서버가 낸 오류 — 판을 멈추지 않는다
 });
 
 // ═══ A ═══

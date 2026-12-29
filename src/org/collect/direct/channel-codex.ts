@@ -9,9 +9,10 @@ const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 const ARGS = ["-c", "features.apps=true", "-c", "apps._default.enabled=true", "app-server"];
 
 /** codex 가 요청을 알아듣지 못했다는 오류인가 — 메서드가 없거나 인자의 모양이 다르다. 0.180.0 은 둘 다 -32601 이 아니라 -32600 «Invalid request: …»
- *  로 답한다. 스레드가 없다는 답도 -32600 이라 번호만으로는 가르지 못한다. */
-export const notUnderstood = (e: Record<string, unknown>): boolean =>
-  e.code === -32601 || (e.code === -32600 && /^Invalid request: /.test(String(e.message ?? "")));
+ *  로 답한다. 스레드가 없다는 답도 -32600 이고, 도구 서버가 낸 오류는 번호와 글이 그대로 지나온다. 판을 멈추는 판정이라 codex 가 요청을
+ *  해석하다 내는 글(serde)만 받는다. */
+export const notUnderstood = (e: Record<string, unknown>): boolean => e.code === -32601 || (e.code === -32600
+  && /^Invalid request: (?:unknown (?:variant|field)|missing field|invalid (?:type|value|length)|data did not match)/.test(String(e.message ?? "")));
 
 export class CodexChannel implements HarnessChannel {
   private n = 0;
