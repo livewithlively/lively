@@ -3,9 +3,8 @@
 import { itemsPool, lively, PUBLIC_VIEWER } from "../core.js";
 import { countDistillerBacklog, countStrandedSources, listDistillerInbox, listStrandedSources, oneAudienceGroup, type DistillerRow } from "../distill/distiller.js";
 import { TRIES } from "./batch.js";
-import { byOf, choice, tell, useNow } from "./use.js";
+import { byOf, choice, foretell, keepBase, RECENT_DAYS, tell, useNow, usesLively } from "./use.js";
 
-const RECENT_DAYS = 90;
 /** 맡은 업무가 없는 자료를 한 번에 보는 수. AI 계정으로 돌릴 때와 같다(jobs/distill.ts). */
 const STRANDED = 50;
 
@@ -21,18 +20,23 @@ export interface Turn {
 
 /** ask = 계정 서버에 쓸 수 있는지 묻는다. 내지 않고 무엇이 나갈지만 볼 때는 묻지 않는다. */
 export async function turnOf(ask: boolean): Promise<Turn> {
-  const c = await choice(), used = c.workspace === "lively" || [...c.duties.values()].includes("lively");
+  const c = await choice();
   let waiting: string | null = null;
-  if (used && ask) {
+  //  워크스페이스가 고르지 않았으면 그 몫을 누가 맡는지도 계정 서버가 말한다(#6131).
+  if (ask && (c.workspace === null || usesLively(c))) {
     //  여기서 던지면 AI 계정으로 도는 업무까지 멈춘다. 확인하지 못했으면 라이블리 AI가 맡은 업무만 쉰다.
     try {
       const u = await useNow();
-      await tell(u).catch((err: unknown) => lively.log.warn("증류 크레딧 알림을 보내지 못했다", { err }));
-      //  새 지식에는 카테고리가 하나 있어야 한다. 처음 설정이 끝나지 않은 워크스페이스에서 돌리면 저장하지 못할 글에 크레딧만 쓴다.
-      waiting = u.message ?? ((await itemsPool.query(`SELECT 1 FROM category WHERE state = 'active' LIMIT 1`)).rows.length ? null : "카테고리가 하나도 없어 쉽니다. 카테고리를 만들면 이어서 증류합니다");
+      if (u.base) await keepBase(c, u.base);
+      if (u.from) await foretell(c, u.from);
+      if (usesLively(c)) {
+        await tell(u).catch((err: unknown) => lively.log.warn("증류 크레딧 알림을 보내지 못했다", { err }));
+        //  새 지식에는 카테고리가 하나 있어야 한다. 처음 설정이 끝나지 않은 워크스페이스에서 돌리면 저장하지 못할 글에 크레딧만 쓴다.
+        waiting = u.message ?? ((await itemsPool.query(`SELECT 1 FROM category WHERE state = 'active' LIMIT 1`)).rows.length ? null : "카테고리가 하나도 없어 쉽니다. 카테고리를 만들면 이어서 증류합니다");
+      }
     } catch (err) {
       lively.log.warn("라이블리 AI가 증류할 차례인지 확인하지 못했다", { err });
-      waiting = "라이블리 AI를 쓸 수 있는지 확인하지 못했습니다";
+      waiting = usesLively(c) ? "라이블리 AI를 쓸 수 있는지 확인하지 못했습니다" : null;
     }
   }
   return { does: (duty) => byOf(c, duty) === "lively", waiting, pick };
