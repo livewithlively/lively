@@ -14,7 +14,7 @@ struct Spec: Decodable {
   let append: String?
   let linger: Double?
 }
-struct Command: Decodable { let host: String; let shares: [Folder]? }
+struct Command: Decodable { let host: String; let shares: [Folder]?; let mb: UInt64? }
 
 // ── 앱과의 통로 ──
 // 처음에는 앱이 띄운 표준 입출력이고, 앱이 새로 떠서 다시 붙으면 appSocket 의 연결이다. 한 번에 하나만 붙는다.
@@ -154,6 +154,7 @@ func identity(_ path: String) -> String? {
 final class Runner: NSObject, VZVirtualMachineDelegate {
   let queue = DispatchQueue(label: "io.lvly.guest")
   var machine: VZVirtualMachine!
+  private var fullMemory: UInt64 = 0
   let toGuest = Pipe(), fromGuest = Pipe()
   var stopping = false
 
@@ -175,6 +176,7 @@ final class Runner: NSObject, VZVirtualMachineDelegate {
     c.platform = VZGenericPlatformConfiguration()
     c.cpuCount = max(VZVirtualMachineConfiguration.minimumAllowedCPUCount, min(s.cpus, VZVirtualMachineConfiguration.maximumAllowedCPUCount))
     c.memorySize = max(VZVirtualMachineConfiguration.minimumAllowedMemorySize, min(s.memoryMb << 20, VZVirtualMachineConfiguration.maximumAllowedMemorySize))
+    c.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
     c.storageDevices = [try disk(s.system, "livsystem", readOnly: true), try disk(s.data, "livdata", readOnly: false), try disk(s.session, "livsession", readOnly: true)]
     let net = VZVirtioNetworkDeviceConfiguration()
     net.attachment = VZNATNetworkDeviceAttachment()
@@ -203,14 +205,18 @@ final class Runner: NSObject, VZVirtualMachineDelegate {
   func start(_ s: Spec) {
     do {
       let c = try configure(s)
-      queue.sync { machine = VZVirtualMachine(configuration: c, queue: queue); machine.delegate = self }
+      queue.sync {
+        fullMemory = c.memorySize
+        machine = VZVirtualMachine(configuration: c, queue: queue)
+        machine.delegate = self
+      }
     } catch { fail("configuration: \(error.localizedDescription)") }
     Thread.detachNewThread { self.relayFromGuest() }
     queue.async {
       self.machine.start { r in
         switch r {
         // stays 는 앱이 떠나도 켜 둔 채 기다릴 수 있다는 뜻이다. 앱은 이것을 보고 세션을 둔 채 업데이트한다.
-        case .success: emit(["event": "started", "cpus": self.machine.canStop ? s.cpus : 0, "memoryMb": s.memoryMb, "stays": door >= 0])
+        case .success: emit(["event": "started", "cpus": self.machine.canStop ? s.cpus : 0, "memoryMb": s.memoryMb, "stays": door >= 0, "reclaim": true])
         case .failure(let e): fail("start: \((e as NSError).domain) \((e as NSError).code) \(e.localizedDescription)")
         }
       }
@@ -234,6 +240,25 @@ final class Runner: NSObject, VZVirtualMachineDelegate {
         pending = Data(pending[pending.index(after: nl)...])
       }
       if pending.count > 1 << 20 { pending = Data(); skipping = true }
+    }
+  }
+
+  // 일시적으로 비운 쪽은 다시 수요가 생길 때 바로 쓸 수 있게 한다.
+  // 앱과의 연결이 끊어져도 실행기 자체가 원래 크기로 되돌린다.
+  private var reclaiming = false
+  func reclaim(_ mb: UInt64) {
+    queue.async {
+      guard !self.stopping, !self.reclaiming, self.machine.state == .running,
+            let balloon = self.machine.memoryBalloonDevices.first as? VZVirtioTraditionalMemoryBalloonDevice,
+            mb >= 256, mb <= 1024 else { return }
+      let full = self.fullMemory
+      guard (mb << 20) <= full / 3 else { return }
+      self.reclaiming = true
+      balloon.targetVirtualMachineMemorySize = full - (mb << 20)
+      self.queue.asyncAfter(deadline: .now() + 2) {
+        if !self.stopping { balloon.targetVirtualMachineMemorySize = full }
+        self.reclaiming = false
+      }
     }
   }
 
@@ -317,9 +342,10 @@ func hear(_ app: Lines) {
   while let line = app.next() {
     if line.starts(with: Data("{\"host\":".utf8)), let c = try? JSONDecoder().decode(Command.self, from: line) {
       switch c.host {
+      case "reclaim": if let mb = c.mb { runner.reclaim(mb) }
       case "share": runner.share(c.shares ?? [])
       // 다시 붙은 앱이 무엇이 도는지 묻는다. 앞의 앱이 준 구성을 그대로 돌려준다.
-      case "hello": emit(["event": "hello", "v": 1, "pid": getpid(), "spec": (try? JSONSerialization.jsonObject(with: head)) ?? [:]])
+      case "hello": emit(["event": "hello", "v": 1, "reclaim": true, "pid": getpid(), "spec": (try? JSONSerialization.jsonObject(with: head)) ?? [:]])
       case "stop": stopGuest()
       default: emit(["event": "unknown-command"])
       }

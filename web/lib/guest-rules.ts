@@ -94,7 +94,7 @@ export function memoryNote(s: GuestState): { text: string; later: boolean } {
     return { later: false, text: `컴퓨터의 메모리가 부족해 이번에는 ${now}GB로 켰습니다. 설정은 ${gb}GB로 유지됩니다.` };
   }
   return now && gb && now !== gb ? { later: true, text: `지금은 ${now}GB로 켜져 있습니다. 다음에 켤 때 ${gb}GB로 바뀝니다.` }
-    : { later: false, text: '크게 잡을수록 세션을 더 많이 열 수 있습니다. 쓴 메모리는 작업이 모두 끝나 꺼질 때 돌려줍니다.' };
+    : { later: false, text: '격리 환경에서 쓸 수 있는 최대 메모리를 정합니다. 용량을 늘리면 세션을 더 많이 열 수 있습니다.' };
 }
 
 export const folderNote = (f: GuestFolder): string => (f.ok ? (f.write ? '읽기와 쓰기' : '읽기만')
