@@ -22,6 +22,7 @@ import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeCutEffect
 import type { Pause } from "./box-driver.js";
 import type { StopMark } from "./transfer-artifacts.js";
 import { REOPENED } from "./transfer-texts.js";
+import { canTryTalk } from "./transfer-checkpoint.js";
 import type { LeaseSeat } from "../node/protocol.js";
 import type { Attempt } from "./turn-transfer.js";
 
@@ -582,12 +583,12 @@ export async function promptForLost(session:string):Promise<"started"|"soon"|"un
   if (!l || l.revoked || nodeOnline(l.node)) return "no";
   const a=await boxes.resolve(session);
   if (!a || a.attempt!==l.attempt) return "no";
-  if (!await sessionPoint(a)) return "unconfirmed";
+  const point=await sessionPoint(a);
+  if (!point && !canTryTalk(l)) return "unconfirmed";
   const last=await lastTransfer(session), open=last?.stage==="reserved" && last.from.attempt===a.attempt && !last.request.respec ? last : null; // 옮기기로 한 곳
-  if (behind(l) && !(open && await knewCut(open,l))) { await noteLease(session,l.attempt,{waiting:"behind"}); return "behind"; }
-  if (open?.to.place.kind!=="node" && await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
+  if (point && behind(l) && !(open && await knewCut(open,l))) { await noteLease(session,l.attempt,{waiting:"behind"}); return "behind"; }
   const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
-  const go=async()=>{ const now=await leaseOf(session); return now && !now.revoked && now.expired ? takeOver(now,true) : "stale"; };
+  const go=async()=>{ const now=await leaseOf(session); return now && now.attempt===l.attempt && !now.revoked && now.expired ? takeOver(now,!!point) : "stale"; };
   if (left<=0) { const got=await go(); return got==="login" || got==="unavailable" || got==="unconfirmed" ? got : "started"; }
   const tenant=currentTenant();
   setTimeout(()=>{ const run=()=>void go().catch(()=>undefined); tenant ? withTenant(tenant,run) : run(); },left+500).unref();

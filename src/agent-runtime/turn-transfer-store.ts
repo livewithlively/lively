@@ -103,7 +103,7 @@ export const arrivedAs = async (a:Pick<Attempt,"run"|"attempt">, db:Db=itemsPool
  */
 export async function sessionPoint(a:Attempt):Promise<Confirmed|null> {
   const have=await lastConfirmed(a), m=!have && a.run.startsWith("box-") ? await arrivedAs(a) : null;
-  if (!m?.checkpoint?.seal) return have;
+  if (!m?.checkpoint?.seal || m.lost && typeof m.lost.confirmed!=="number") return have;
   const {id:_id,...fields}={...m.checkpoint,attempt:a.attempt};
   const at=(await one(itemsPool,"SELECT (extract(epoch FROM updated_at)*1000)::float8 AS at FROM org_execution_transfer WHERE move_id=$1",[m.id]))?.at;
   await saveConfirmed(itemsPool,a,{...fields,id:versionOf([a,fields])},Number(at));
