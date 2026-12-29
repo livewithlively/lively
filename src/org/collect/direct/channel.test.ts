@@ -107,7 +107,12 @@ await t("H8 모르는 모양의 답 → channel-changed · Codex 의 «그런 �
     await ready(ch);
     for (let i = 0; i < 2; i++) { const r = await call(ch); assert.equal(r.ok ? "ok" : r.code, "channel-changed", k); }
   });
-  await withChannel("codex", { tools: { read_email: { fail: "Method not found", code: -32601 } } }, async (ch) => { await ready(ch); const r = await call(ch); assert.equal(r.ok ? "ok" : r.code, "channel-changed"); });
+  const refused = (fail: string, code: number) => withChannel("codex", { tools: { read_email: { fail, code } } }, async (ch) => { await ready(ch); const r = await call(ch); return r.ok ? "ok" : r.code; });
+  assert.equal(await refused("Method not found", -32601), "channel-changed");
+  //  codex 0.180.0 의 답 — 없는 메서드도 인자의 모양이 다른 것도 -32600 이다. 스레드가 없다는 답도 같은 번호라 글로 가른다.
+  assert.equal(await refused("Invalid request: unknown variant `mcpServer/tool/call`, expected one of `initialize`, `thread/start`", -32600), "channel-changed");
+  assert.equal(await refused("Invalid request: missing field `tool`", -32600), "channel-changed");
+  assert.equal(await refused("thread not found: 01a2c0b9-5178-7862-acad-ff69acd878ac", -32600), "other");
 });
 
 // ═══ A ═══

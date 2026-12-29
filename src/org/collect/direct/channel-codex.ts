@@ -8,6 +8,11 @@ const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 //  사용자 설정이 앱을 꺼 두었어도 켠다(확인 스크립트 APPS_ON_FLAGS 와 같다).
 const ARGS = ["-c", "features.apps=true", "-c", "apps._default.enabled=true", "app-server"];
 
+/** codex 가 요청을 알아듣지 못했다는 오류인가 — 메서드가 없거나 인자의 모양이 다르다. 0.180.0 은 둘 다 -32601 이 아니라 -32600 «Invalid request: …»
+ *  로 답한다. 스레드가 없다는 답도 -32600 이라 번호만으로는 가르지 못한다. */
+export const notUnderstood = (e: Record<string, unknown>): boolean =>
+  e.code === -32601 || (e.code === -32600 && /^Invalid request: /.test(String(e.message ?? "")));
+
 export class CodexChannel implements HarnessChannel {
   private n = 0;
   private threadId = "";
@@ -97,8 +102,7 @@ export class CodexChannel implements HarnessChannel {
     if (r.kind !== "reply") return r.kind === "gone" ? { ok: false, code: "harness-gone", error: "harness-gone" } : { ok: false, code: "timeout", error: "timeout" };
     if (r.msg.error != null) {
       const e = isRec(r.msg.error) ? r.msg.error : {};
-      //  그런 메서드가 없다 = 내부 통로의 이름이 바뀌었다.
-      if (e.code === -32601) return { ok: false, code: "channel-changed", error: "mcpServer/tool/call" };
+      if (notUnderstood(e)) return { ok: false, code: "channel-changed", error: "mcpServer/tool/call" };
       return failed(String(e.message ?? ""), this.o.secrets);
     }
     return callResultOf(r.msg.result, this.o.secrets);
