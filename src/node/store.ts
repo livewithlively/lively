@@ -48,7 +48,7 @@ export interface OrgNode {
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 export function normalizeNodeId(raw: string): string {
   const id = (raw || "").toLowerCase().trim().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
-  if (!ID_RE.test(id)) throw new HttpError(400, "노드 id 형식이 잘못되었습니다(소문자·숫자·하이픈 2~64자)");
+  if (!ID_RE.test(id)) throw new HttpError(400, "컴퓨터의 영문 이름은 소문자, 숫자, 하이픈으로 2~64자여야 합니다.");
   return id;
 }
 
@@ -71,7 +71,7 @@ export async function createNode(input: { id: string; name?: string; kind?: stri
   const id = normalizeNodeId(input.id);
   const kind = input.kind === "worker" ? "worker" : "member";
   if (!(await getMember(input.owner))) throw new HttpError(400, `존재하지 않는 구성원입니다: ${input.owner}`);
-  if (await getNode(id)) throw new HttpError(409, `이미 존재하는 노드입니다: ${id}`);
+  if (await getNode(id)) throw new HttpError(409, `이미 등록된 컴퓨터입니다: ${id}`);
   try {
     return await withTx(async (client) => {
       const { token, tokenHash } = await mintToken(
@@ -90,7 +90,7 @@ export async function createNode(input: { id: string; name?: string; kind?: stri
   } catch (e) {
     // 위 getNode 체크와 INSERT 사이의 경합(같은 노드를 두 번 등록) — PK 위반은 '이미 있다'가 맞는 답이다.
     //  종전엔 이게 500 으로 나가 호출부(CLI)가 rotate 폴백을 못 타고 죽었다.
-    if ((e as { code?: string } | null)?.code === "23505") throw new HttpError(409, `이미 존재하는 노드입니다: ${id}`);
+    if ((e as { code?: string } | null)?.code === "23505") throw new HttpError(409, `이미 등록된 컴퓨터입니다: ${id}`);
     throw e;
   }
 }
@@ -102,7 +102,7 @@ export async function createNode(input: { id: string; name?: string; kind?: stri
 //   중간 실패 시 구 토큰이 살아 있게 한다 — 회전에 실패하면 **아무 일도 없었던 것**이어야 한다.
 export async function rotateNodeToken(id: string, actor?: string): Promise<{ node: OrgNode; token: string }> {
   const node = await getNode(id);
-  if (!node) throw new HttpError(404, `노드 없음: ${id}`);
+  if (!node) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
   return withTx(async (client) => {
     const { token, tokenHash } = await mintToken(
       { userId: node.owner_member, memberId: node.owner_member, scopes: [], label: `node:${id}` },
@@ -112,8 +112,8 @@ export async function rotateNodeToken(id: string, actor?: string): Promise<{ nod
     //   앞 호출자는 붙지 못하는 토큰을 받는다. 겹친 쪽은 롤백(새 토큰도 함께)하고 409 로 다시 하게 한다.
     const r = await client.query(`UPDATE org_node SET token_hash=$2, updated_at=now() WHERE id=$1 AND token_hash IS NOT DISTINCT FROM $3 RETURNING *`, [id, tokenHash, node.token_hash]);
     if (r.rowCount !== 1) {
-      if (!(await client.query(`SELECT 1 FROM org_node WHERE id=$1`, [id])).rowCount) throw new HttpError(404, `노드 없음: ${id}`);   // 회전 도중 삭제됐다 — 새 토큰도 롤백된다.
-      throw new HttpError(409, `노드 토큰이 그 사이 바뀌었습니다(다른 회전과 겹침) — 다시 시도하세요: ${id}`);
+      if (!(await client.query(`SELECT 1 FROM org_node WHERE id=$1`, [id])).rowCount) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");   // 회전 도중 삭제됐다 — 새 토큰도 롤백된다.
+      throw new HttpError(409, `그사이 이 컴퓨터의 접속 토큰이 바뀌었습니다. 다시 시도해 주세요: ${id}`);
     }
     // 구 토큰 회수는 **교체가 확정된 뒤**(같은 트랜잭션 안에서) — 순서가 뒤집히면 위 사고가 난다.
     if (node.token_hash) await revokeToken(node.token_hash, actor, "node-store", client).catch(() => { /* 이미 회수됐어도 계속 */ });
@@ -134,7 +134,7 @@ export async function rotateNodeToken(id: string, actor?: string): Promise<{ nod
  */
 export async function revokeNodeToken(id: string, actor?: string): Promise<{ revoked: boolean; outcome: RevokeOutcome | "no-token"; node: string }> {
   const node = await getNode(id);
-  if (!node) throw new HttpError(404, `노드 없음: ${id}`);
+  if (!node) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
   // #2646 — 종전엔 token_hash 가 있기만 하면 무조건 {revoked:true} 였다. 그 토큰이 이미 죽었든 auth_token 에
   //  아예 없든 같은 답이 나갔다. 두 경우 다 그 기계는 어차피 못 붙지만(authNodeTokenDetailed 가 조인으로 거른다),
   //  **이번 호출이 무엇을 했는지**는 다르다 — 로그와 응답이 그걸 그대로 말해야 한다.

@@ -123,7 +123,7 @@ export interface AppFolderArchiveOutcome {
 export async function archiveAppFolder(appId: string, opts: { by: string | null; entry: AppFolderArchiveEntry; now?: Date; area?: AppsArea | null }): Promise<AppFolderArchiveOutcome> {
   if (!APP_ID_RE.test(appId)) return { archived: null, skipped: "앱 id 꼴이 아니라 앱 폴더가 없습니다" };
   const area = opts.area !== undefined ? opts.area : appsAreaFor(opts.by);
-  if (!area) return { archived: null, skipped: "앱 폴더 자리가 없습니다" };
+  if (!area) return { archived: null, skipped: "앱 폴더를 저장할 위치가 없습니다." };
   const now = opts.now ?? new Date();
   const name = archiveNameFor(appId, now);
   const r = await area.run<{ moved: boolean; kind?: Row["kind"]; files?: number; bytes?: number; truncated?: boolean }>(
@@ -147,7 +147,7 @@ export async function archiveLeftoverAppFolder(appId: string, by: string | null)
     return (await archiveAppFolder(appId, { by, entry: "create" })).archived;
   } catch (err) {
     logger.warn({ err, app: appId }, "[app-folder] 새 앱의 앱 폴더 자리를 확인하지 못해 만들기를 멈춘다");
-    throw new HttpError(503, `앱 '${appId}' 의 앱 폴더 자리를 확인하지 못해 만들지 않았습니다 — 잠시 뒤 다시 해 주세요(새 앱이 빈 앱 폴더로 시작하도록 먼저 확인합니다)`, { cause: err });
+    throw new HttpError(503, `${appId} 앱의 폴더를 확인하지 못해 앱을 만들지 않았습니다. 잠시 뒤 다시 시도해 주세요.`, { cause: err });
   }
 }
 
@@ -246,7 +246,7 @@ export async function clearAppFolderArchives(names: string[], by: string | null 
   out.missing.push(...want.filter((n) => !parseArchiveName(n)));
   if (!valid.length) return out;
   const area = appsAreaFor(by);
-  if (!area) throw new HttpError(503, "앱 폴더 자리가 없습니다");
+  if (!area) throw new HttpError(503, "앱 폴더를 저장할 위치가 없습니다.");
   const rows = new Map((await rowsByNames(valid)).map((r) => [r.name, r]));
   const r = await removeArchives(area, valid);
   const appOf = (n: string): string => rows.get(n)?.app_id ?? parseArchiveName(n)!.app_id;
@@ -279,20 +279,20 @@ export async function restoreAppFolderArchive(name: string, by: string | null = 
       throw new HttpError(409, `보관 '${name}' 은(는) 보관 기간이 지나 지우는 중이라 되돌리지 않습니다`);
     }
     if (row?.last_try_at) {
-      throw new HttpError(409, `보관 '${name}' 은(는) 지우다 멈춘 보관이라 되돌리지 않습니다 — 일부 파일이 이미 지워졌을 수 있습니다(다시 비우면 이어서 지웁니다)`);
+      throw new HttpError(409, `${name}은(는) 지우는 도중에 멈춘 보관이라 되돌릴 수 없습니다. 일부 파일이 이미 지워졌을 수 있습니다. 다시 비우면 나머지도 지웁니다.`);
     }
     if (!(await getApp(appId))) {
       const until = expiresAt(archivedAt).slice(0, 10);
-      throw new HttpError(409, `앱 '${appId}' 이(가) 지금 없습니다 — 같은 id 로 앱을 다시 만든 뒤 되돌리세요(보관은 ${until} 무렵까지 남습니다)`);
+      throw new HttpError(409, `${appId} 앱이 지금 없습니다. 같은 id로 앱을 다시 만든 뒤 되돌려 주세요. 보관한 파일은 ${until} 무렵까지 남아 있습니다.`);
     }
     const area = appsAreaFor(by);
-    if (!area) throw new HttpError(503, "앱 폴더 자리가 없습니다");
+    if (!area) throw new HttpError(503, "앱 폴더를 저장할 위치가 없습니다.");
     const r = await area.run<{ ok: boolean; why?: "missing" | "occupied" }>({ op: "restore", name, app: appId });
     if (!r?.ok && r?.why === "missing") {
       await deleteRows([name]);
-      throw new HttpError(410, `보관 '${name}' 이(가) 없습니다 — 이미 지워졌습니다`);
+      throw new HttpError(410, `보관한 ${name}은(는) 이미 지워졌습니다.`);
     }
-    if (!r?.ok) throw new HttpError(409, `앱 '${appId}' 의 앱 폴더에 지금 파일이 있어 되돌리지 않았습니다 — 아무것도 바꾸지 않았습니다(새 앱의 파일을 덮지 않습니다)`);
+    if (!r?.ok) throw new HttpError(409, `${appId} 앱의 폴더에 이미 파일이 있어 되돌리지 않았습니다. 바뀐 파일은 없습니다.`);
     await deleteRows([name]);
     logger.info({ app: appId, name }, "[app-folder] 보관을 앱 폴더로 되돌림");
     return { app_id: appId, name };
@@ -352,7 +352,7 @@ export async function pruneAppFolderArchives(now: Date = new Date(), keepDays: n
       ORDER BY (last_try_at IS NOT NULL), COALESCE(last_try_at, archived_at), name`, [cutoff])).rows.map(rowOf);
   if (!due.length) return { pruned: [], kept: [], due: 0 };
   const area = appsAreaFor(null);
-  if (!area) return { pruned: [], kept: due.map((r) => ({ name: r.name, why: "앱 폴더 자리가 없습니다" })), due: due.length };
+  if (!area) return { pruned: [], kept: due.map((r) => ({ name: r.name, why: "앱 폴더를 저장할 위치가 없습니다." })), due: due.length };
   const r = await removeArchives(area, due.slice(0, Math.max(1, Math.floor(batch))).map((x) => x.name));
   const pruned = [...r.removed, ...r.absent];   // 파일이 이미 없던 것은 기록만 걷는다
   await deleteRows(pruned);

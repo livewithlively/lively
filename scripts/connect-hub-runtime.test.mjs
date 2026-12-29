@@ -4603,8 +4603,8 @@ t("TL3E ★ 끝 흐름의 어느 장에서 새로고침해도 같은 장이 같�
 });
 t("TL3F ★ 연결을 맡기지 못해도 온보딩 창이 닫히지 않는다 — 고른 도구를 켠 채 까닭을 말하고 다시 누를 수 있다 · 리브 칸은 다음 읽기에 이어진다", () => {
   const r = got("tl3f"); const on = { sheet: true, stage: "tools", on: ["app:notion"], off: false };
-  assert.deepEqual(r.noai.held, { ...on, why: "리브가 쓸 AI 계정을 확인하지 못했습니다. [연결하기]를 다시 누르거나 [건너뛰기]를 누르세요.", toasts: "" }, "★ 서버가 AI 가 없다고 하자 온보딩 밖으로 나갔거나 고른 것이 사라졌다");
-  assert.deepEqual(r.fail.held, { ...on, why: "도구 연결을 시작하지 못했습니다. [연결하기]를 다시 누르거나 [건너뛰기]를 누르세요.", toasts: "" }, "★ 서버가 실패하자 온보딩 밖으로 나갔거나 고른 것이 사라졌다");
+  assert.deepEqual(r.noai.held, { ...on, why: "리브가 쓸 AI 계정을 확인하지 못했습니다. 연결하기를 다시 누르거나 건너뛰기를 누르세요.", toasts: "" }, "★ 서버가 AI 가 없다고 하자 온보딩 밖으로 나갔거나 고른 것이 사라졌다");
+  assert.deepEqual(r.fail.held, { ...on, why: "도구 연결을 시작하지 못했습니다. 연결하기를 다시 누르거나 건너뛰기를 누르세요.", toasts: "" }, "★ 서버가 실패하자 온보딩 밖으로 나갔거나 고른 것이 사라졌다");
   assert.deepEqual(r.fail.back, on, "★ 실패한 뒤 새로고침하자 고른 것이 사라졌다");
   assert.deepEqual([r.noai.again, r.fail.again], [[true, ["app:notion:doing"]], [true, ["app:notion:doing"]]], "★ 다시 눌러도 연결이 시작되지 않는다");
   assert.equal(r.liv.held.sheet, true, "★ 리브 칸을 맡기지 못하자 가져오기 화면이 드러났다");
@@ -4652,7 +4652,7 @@ t("TL2D4 서버가 거절하거나 끝나지 않았다고 하면 끝났다고 �
 t("TL2APP ★ 슬랙 앱 추가는 평소 브라우저에서 연다 — 안내가 서고 · 이 창의 브라우저 칸은 없고 · 실제 연결된 뒤에만 다음으로 간다", () => {
   const r = got("tl2app");
   assert.deepEqual(r.before, { on: true, phase: "ask", go: "슬랙에 추가하기", more: [], frame: false, nowT: "슬랙에 Lively를 추가해 주세요", calls: 0, pages: 0, starts: 0 }, "★ 누르기 전에 주소를 받거나 화면을 열었다");
-  assert.deepEqual(r.open, { on: true, phase: "wait", go: null, more: ["이전", "브라우저 다시 열기"], frame: false, nowT: "브라우저에서 [허용]을 누르세요", outs: [SLACK_RELAY], pages: 0, calls: ["slack"], extra: 0 }, "★ 평소 브라우저가 아니라 이 창에서 열렸다");
+  assert.deepEqual(r.open, { on: true, phase: "wait", go: null, more: ["이전", "브라우저 다시 열기"], frame: false, nowT: "브라우저에서 허용을 누르세요", outs: [SLACK_RELAY], pages: 0, calls: ["slack"], extra: 0 }, "★ 평소 브라우저가 아니라 이 창에서 열렸다");
   assert.deepEqual(r.again, [SLACK_RELAY], "다시 열기가 브라우저를 다시 열지 않는다");
   assert.equal(r.unverified, 0, "★ 연결되기 전에 다음 일을 시작했다");
   assert.deepEqual(r.after, { on: false, calls: 2, start: [TEAMMATE], plan: ["app:slack:done", "agent:slack:doing"] }, "★ 앱으로 돌아왔는데 다음 단계로 넘어가지 않았다");
@@ -5031,7 +5031,7 @@ t("S17 ★ 바로 연결만 고른 차례 — 승인 칸을 얹지 않고 · 시
   const r = got("s17");
   assert.deepEqual(r.plan, ["app:slack:turn"], "★ 바로 연결만 골랐는데 AI 가 하는 승인 칸을 얹었다");
   assert.equal(r.start, 0);
-  assert.deepEqual(r.pts, ["앱의 허용 화면이 바로 열려요", "로그인하고 [허용]을 눌러 주세요"], "★ AI 가 하지 않는 차례인데 시작 전 창이 «AI가 페이지를 열고 …» 라고 한다");
+  assert.deepEqual(r.pts, ["앱의 허용 화면이 바로 열려요", "로그인하고 허용을 눌러 주세요"], "★ AI 가 하지 않는 차례인데 시작 전 창이 «AI가 페이지를 열고 …» 라고 한다");
 });
 t("S18 ★ 떠났다 돌아온다 — 허용 화면 탭은 떠날 때 닫히고 · 세션 없는 차례도 접힌 띠로 서고 · 펴면 허용 화면이 다시 선다", () => {
   const r = got("s18");
@@ -6528,7 +6528,7 @@ t("TK1 ★ 차례 없는 연결 — 대화 머리에 ✕ · 누르면 진행 화
   assert.deepEqual([r.open.talk, r.open.x, r.open.term], [true, true, true], "★ 차례 없는 연결의 대화에 ✕ 가 없다 — 진행 화면으로 바꿀 길이 없다(상민 신고)");
   assert.deepEqual({ talk: r.closed.talk, term: r.closed.term, now: r.closed.now, help: r.closed.help, who: r.closed.who, nowT: r.closed.nowT, nowS: r.closed.nowS },
     { talk: false, term: false, now: true, help: true, who: "ai", nowT: "지라 연결", nowS: r.want.ai }, "★ ✕ 를 눌러도 진행 화면(지금 할 일)으로 바뀌지 않는다");
-  assert.deepEqual({ talk: r.hand.talk, who: r.hand.who, nowT: r.hand.nowT, nowS: r.hand.nowS }, { talk: false, who: "me", nowT: "지라 연결", nowS: r.want.me }, "진행 화면에서 넘김이 내 차례로 보이지 않는다");
+  assert.deepEqual({ talk: r.hand.talk, who: r.hand.who, nowT: r.hand.nowT, nowS: r.hand.nowS }, { talk: false, who: "me", nowT: "지라 연결", nowS: r.want.me.replace(/\[([^\]]+)\]/g, "$1") }, "진행 화면에서 넘김이 내 차례로 보이지 않는다");
   assert.deepEqual({ talk: r.asked.talk, who: r.asked.who, nowT: r.asked.nowT, ask: r.asked.ask }, { talk: false, who: "me", nowT: "지라 연결: 골라 주세요", ask: true }, "진행 화면에서 물음이 «골라 주세요» 로 보이지 않는다");
   assert.deepEqual([r.reopened.talk, r.reopened.term, r.reopened.now], [true, true, false], "[AI에게 물어보기] 가 대화를 다시 열지 않는다");
   assert.deepEqual([r.remount.talk, r.remount.x], [true, true], "창을 새로 세웠을 때의 기본(대화가 먼저)이 바뀌었다");

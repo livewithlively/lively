@@ -67,10 +67,10 @@ export const runPlaceCapabilities: Capability[] = [{
     if (central && now.place.kind === "node" && !(await import("../node/registry.js")).nodeOnline(now.place.id)) {
       const got = await (await import("../agent-runtime/execution-watch.js")).runs.recover(run);
       if (got === "started" || got === "soon") return { status: got === "soon" ? "recovering" : "reserved" };
-      throw refuse(409, got, "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요.");
+      throw refuse(409, got, "중앙 컴퓨터에 저장된 내용이 없어 다른 컴퓨터에서 계속할 수 없습니다. 원래 컴퓨터가 다시 연결되면 이어집니다.");
     }
     const pick = now.choices.find((x) => (x.place.kind === "node" ? x.place.id === to : central));
-    if (!pick) throw refuse(404, "no_such_node", "고른 컴퓨터를 찾지 못했어요");
+    if (!pick) throw refuse(404, "no_such_node", "선택한 컴퓨터를 찾지 못했습니다.");
     if (!pick.fit) throw refuse(409, pick.why ?? "unfit", t.cannotPick(pick.why, central));
     const human = await isHumanSurface(user, ctx);
     if (!human && !pick.isolated) throw refuse(403, "human_only", "이 컴퓨터는 사람이 화면에서 골라야 합니다");

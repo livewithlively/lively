@@ -555,7 +555,7 @@ const meConnectToolsSet: Capability = {
   handler: async (input: ToolsSetInput, user: LivelyUser) => {
     if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
     const app = String(input.app ?? "").trim().toLowerCase();
-    if (!TOGGLE_APPS.has(app)) throw new HttpError(404, `이 앱에는 «내 계정으로 직접 사용» 스위치가 없습니다: ${app}`);
+    if (!TOGGLE_APPS.has(app)) throw new HttpError(404, `이 앱에서는 AI가 내 계정으로 직접 쓰는 기능을 켜거나 끌 수 없습니다: ${app}`);
     if (typeof input.enabled !== "boolean") throw new HttpError(400, "enabled 는 true 또는 false 여야 합니다");
     const changed = await setMemberTools(user.userId, app, input.enabled);
     return { ok: true, app, tools_on: input.enabled, changed };

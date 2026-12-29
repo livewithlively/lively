@@ -73,7 +73,7 @@ export function slackServerPayload(): Record<string, unknown> {
 /** 등록·보기·지우기 권한은 org_connect_status의 registerBy와 같다. */
 function assertCanRegister(user: LivelyUser, save: { by: "admin" | "manage" }, verb: string): void {
   if (save.by === "admin") {
-    if (!isAdmin(user)) throw new HttpError(403, `라이블리 관리자만 ${verb} 수 있습니다 — 관리자에게 이 화면을 열어 달라고 부탁해 주세요`);
+    if (!isAdmin(user)) throw new HttpError(403, `라이블리 관리자만 ${verb} 수 있습니다. 관리자에게 요청해 주세요.`);
   } else if (!canManageWorkspace(user)) throw new HttpError(403, `워크스페이스 관리 권한이 있어야 ${verb} 수 있습니다`);
 }
 
@@ -101,13 +101,13 @@ const orgConnectRegister: Capability = {
     if (!save || !reg) throw new HttpError(400, `앱 등록을 받지 않는 앱입니다: ${app}`);
     assertCanRegister(user, save, "앱을 등록할");
     //  (#4991) 매니지드·릴레이는 라이블리 클라우드가 앱을 쥔다 — 이 서버 금고의 값은 쓰이지 않고(릴레이·플랫폼 값이 먼저다) 사람만 헷갈린다.
-    if (connectVariant() === "managed") throw new HttpError(409, "이 워크스페이스는 라이블리가 앱을 쥐고 있어요 — 앱을 등록할 필요가 없습니다");
-    if (relayHeld(app)) throw new HttpError(409, "이 앱은 라이블리 클라우드로 연결해요 — 이 서버에 앱을 등록할 필요가 없습니다");
+    if (connectVariant() === "managed") throw new HttpError(409, "이 워크스페이스는 라이블리가 준비한 앱으로 연결합니다. 앱을 따로 등록하지 않아도 됩니다.");
+    if (relayHeld(app)) throw new HttpError(409, "이 앱은 라이블리 클라우드를 통해 연결합니다. 이 서버에 앱을 등록하지 않아도 됩니다.");
     const raw = (i.values && typeof i.values === "object" ? i.values : {}) as Record<string, unknown>;
     const values: Record<string, string> = {};
     for (const f of reg.fields) {
       const v = typeof raw[f.key] === "string" ? String(raw[f.key]).trim() : "";
-      if (!v && !f.optional) throw new HttpError(400, `«${f.label}» 칸을 채워 주세요`);
+      if (!v && !f.optional) throw new HttpError(400, `[${f.label}] 칸을 입력해 주세요.`);
       if (v) values[f.key] = v;
     }
     if (save.github) {
@@ -211,7 +211,7 @@ function gate(input: unknown, user: LivelyUser, verb: string): { app: string; la
   const save = REGISTER_SAVE[app];
   if (!save || !REGISTRATION_SLOTS[app]) throw new HttpError(400, `앱 등록이 없는 앱입니다: ${app}`);
   assertCanRegister(user, save, verb);
-  if (connectVariant() === "managed") throw new HttpError(409, "이 워크스페이스는 라이블리가 앱을 쥐고 있어요 — 바꾸거나 지울 앱 등록이 없습니다");
+  if (connectVariant() === "managed") throw new HttpError(409, "이 워크스페이스는 라이블리가 준비한 앱으로 연결합니다. 바꾸거나 지울 앱 등록이 없습니다.");
   return { app, label: CONNECT_APPS.find((a) => a.app === app)?.label ?? app };
 }
 
@@ -254,7 +254,7 @@ const orgConnectUnregister: Capability = {
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/connect/unregister"], parse: (req) => req.body ?? {} }] },
   handler: async (input, user: LivelyUser) => {
     const { app } = gate(input, user, "앱 등록을 지울");
-    if (relayHeld(app)) throw new HttpError(409, "이 앱은 라이블리 클라우드로 연결해요 — 이 서버에는 지울 앱 등록이 없습니다");
+    if (relayHeld(app)) throw new HttpError(409, "이 앱은 라이블리 클라우드를 통해 연결합니다. 이 서버에는 지울 앱 등록이 없습니다.");
     let deleted = 0;
     for (const s of REGISTRATION_SLOTS[app]!) if (await deleteMemberSecret(GATEWAY_OWNER, s.kind, s.scope_key)) deleted++;
     const appReady = await APP_READY[app]!().catch(() => false);

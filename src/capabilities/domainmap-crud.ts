@@ -24,7 +24,7 @@ import { HttpError } from "./rest-util.js";
 const REPO_RE = /^[A-Za-z0-9._-]+$/;
 
 function parseRepo(v: unknown): string {
-  if (typeof v !== "string" || !v.trim()) throw new HttpError(400, "repo 필수 — 레포를 선택하세요");
+  if (typeof v !== "string" || !v.trim()) throw new HttpError(400, "저장소를 선택해 주세요.");
   const s = v.trim();
   if (s.length > 100 || !REPO_RE.test(s)) throw new HttpError(400, "repo 형식이 잘못되었습니다");
   return s;

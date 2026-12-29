@@ -595,7 +595,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     const input = el('input', { class: 'apg-chip-in', type: 'text', inputmode: 'email', autocomplete: 'off', spellcheck: 'false', 'aria-label': AG_COPY.inviteInputLabel, 'data-autofocus': '' }) as HTMLInputElement;
     const list = el('ul', { class: 'apg-chip-list', 'aria-label': AG_COPY.inviteListLabel }) as HTMLElement;
     const field = el('div', { class: 'apg-chips' }, list, input) as HTMLElement;
-    const hint = el('p', { class: 'apg-hint', text: AG_COPY.inviteHint }) as HTMLElement;
+    const hint = el('p', { class: 'apg-hint', say: AG_COPY.inviteHint }) as HTMLElement;
     const note = el('p', { class: 'apg-note', 'aria-live': 'polite' }) as HTMLElement;
     const sent = el('ul', { class: 'apg-sent' }) as HTMLElement;
     const send = el('button', { class: 'btn btn-primary', type: 'button', text: AG_COPY.inviteGo }) as HTMLButtonElement;

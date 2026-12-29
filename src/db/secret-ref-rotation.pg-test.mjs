@@ -118,7 +118,7 @@ try {
     const e = await errOf(cap("org_db_source_upsert").handler({ name: SRC, driver: "postgres", url: urlFor(ROLE), auth_ref: "gcp-sm:Bad/x" }, admin, { source: "web" }));
     chk("R6 등록: 형식이 틀린 참조는 400", e?.status === 400 && /auth_ref/.test(e.message), `${e?.status} ${e?.message}`);
     const e2 = await errOf(cap("org_db_source_upsert").handler({ name: SRC, driver: "postgres", url: urlFor(ROLE), auth_ref: REF_DENY }, admin, { source: "web" }));
-    chk("R6 등록: 허용 목록 밖 참조는 400", e2?.status === 400 && /허용목록/.test(e2.message), `${e2?.status} ${e2?.message}`);
+    chk("R6 등록: 허용 목록 밖 참조는 400", e2?.status === 400 && /허용 목록에 없습니다/.test(e2.message), `${e2?.status} ${e2?.message}`);
     chk("R6 거절된 등록은 행을 만들지 않는다", (await store.getDbSource(SRC)) === null);
   }
   const before0 = smCalls;

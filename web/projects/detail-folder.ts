@@ -199,7 +199,7 @@ function projectFolderSection(id, base, shareBase?) {
       if (data.path) crumb.append(el('span', { text: ' / ' + data.path }));
       frag.push(crumb);
       pairs = data.items.map((it) => ({ it, rel: join(st.path, it.name) }));
-      if (!data.items.length && !data.path) frag.push(el('div', { class: 'empty', text: touchText('빈 폴더입니다. [＋ 업로드]를 눌러 파일을 올리세요.', '빈 폴더입니다. [＋ 업로드]를 누르거나, 파일이나 폴더를 끌어다 놓으세요.') }));
+      if (!data.items.length && !data.path) frag.push(el('div', { class: 'empty', say: touchText('빈 폴더입니다. [＋ 업로드]를 눌러 파일을 올리세요.', '빈 폴더입니다. [＋ 업로드]를 누르거나, 파일이나 폴더를 끌어다 놓으세요.') }));
     }
     const cards: any[] = [];
     for (const u of uploading) cards.push(uploadingCard(u)); // 업로드 중 카드 먼저(비활성 + 실시간 %)

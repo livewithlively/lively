@@ -235,7 +235,7 @@ const collectSessionPolicySet: Capability = {
     const actor = String(user.userId || user.email || "") || undefined;
     if (input.runner) {
       if (input.max_mb != null || input.request_mb != null || input.reset) throw new HttpError(400, "수집 방식과 세션 크기는 따로 설정해 주세요");
-      if (input.runner === "direct" && !directCollectionAvailable()) throw new HttpError(403, "직접 수집을 실행할 자리가 없습니다");
+      if (input.runner === "direct" && !directCollectionAvailable()) throw new HttpError(403, "이 서버에서는 직접 수집을 실행할 수 없습니다.");
       await setClaudeCollectRunner(input.runner, { actor, source: ctx?.source ?? "web" });
       return { ok: true, runner: await getClaudeCollectRunner(), policy: await getCollectSessionPolicyView() };
     }

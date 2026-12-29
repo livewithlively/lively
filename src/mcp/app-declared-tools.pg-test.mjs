@@ -356,7 +356,7 @@ try {
   const e12f = await errOf(install("crm", "고객 관리", CRM));
   chk("E12 설치 거부 — 남 앱 이름 409 · 조직 도구 이름 409 · 빌트인 이름 400 · 모르는 실행기 400 · 구성원 저장(app_save)도 409 · 아무 앱도 안 생김 · 자기 재설치는 통과",
     e12a?.status === 409 && /'lookup'/.test(e12a.message) && e12b?.status === 409 && /'proxy_name'/.test(e12b.message)
-      && e12c?.status === 400 && /빌트인/.test(e12c.message) && e12d?.status === 400 && /모르는 실행기/.test(e12d.message)
+      && e12c?.status === 400 && /기본 도구의 이름/.test(e12c.message) && e12d?.status === 400 && /모르는 실행기/.test(e12d.message)
       && e12e?.status === 409 && /'shared_q'/.test(e12e.message) && gone12.length === 0 && e12f === null,
     J({ a: [e12a?.status, e12a?.message], b: [e12b?.status, e12b?.message], c: [e12c?.status, e12c?.message], d: [e12d?.status, e12d?.message], e: [e12e?.status, e12e?.message], gone12, f: e12f?.message }));
 
@@ -390,7 +390,7 @@ try {
   // ── E12d 반대 방향 — 조직 도구(http_proxy)를 앱 도구 이름으로 ──
   const eTool = await errOf(toolsCapabilities.find((c) => c.name === "org_tool_upsert").handler({ name: "lookup", kind: "http_proxy", url: "https://example.invalid/api" }, P("boss", true), ctx));
   const eToolOk = await errOf(toolsCapabilities.find((c) => c.name === "org_tool_upsert").handler({ name: "free_proxy_name", kind: "http_proxy", url: "https://example.invalid/api" }, P("boss", true), ctx));
-  chk("E12d 앱이 선언한 이름으로 조직 도구를 만들면 409(앱 도구가 말없이 가려지지 않게) · 겹치지 않는 이름은 된다", eTool?.status === 409 && /'lookup'/.test(eTool.message) && eToolOk === null, J({ eTool: eTool && [eTool.status, eTool.message], eToolOk: eToolOk?.message }));
+  chk("E12d 앱이 선언한 이름으로 조직 도구를 만들면 409(앱 도구가 말없이 가려지지 않게) · 겹치지 않는 이름은 된다", eTool?.status === 409 && /^lookup은\(는\)/.test(eTool.message) && eToolOk === null, J({ eTool: eTool && [eTool.status, eTool.message], eToolOk: eToolOk?.message }));
 
   // ── E12e 도구 묶음(프리셋) 이름 — 아직 심지 않았어도 앱이 못 쓴다 ──
   const presetTools = (await itemsPool.query(`SELECT name FROM org_tool WHERE name IN ('github_get_issue','slack_send_message')`)).rows;

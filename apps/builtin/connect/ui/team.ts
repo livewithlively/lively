@@ -6,7 +6,7 @@
 //   · «끝 화면이 빅터에 비해 너무 구리다 — 한국 사원증 디자인을 참고 · 내가 뭘 완료했는지 리스트가 왜 필요한가»
 //   · «유입 설문도 넣어 줘 · 기본 제공 크레딧을 적는 창도 하나»
 //  차례 · 상태 판정은 app.ts 에 있다. 여기는 그림과 그 안의 걸음(끝 흐름의 세 장)만 안다.
-import { el, svcTile } from '@lively/ui';
+import { el, sayInto, svcTile } from '@lively/ui';
 import { demoStage, slackDemo } from './demo.js';
 import { LIV_FACE_SRC, livFace } from './liv-face.js';
 
@@ -98,14 +98,14 @@ export function teamSlackGuide(o: { open(): void; prev(): void }): SlackGuide {
     if (!playing) { playing = true; stage.play(); }
     const waiting = s.phase === 'wait';
     node.dataset.phase = s.phase; node.dataset.demo = 'do';
-    title.textContent = waiting ? C.slackWaitT : C.slackAskT;
+    sayInto(title, waiting ? C.slackWaitT : C.slackAskT);
     goT.textContent = s.phase === 'opening' ? C.slackOpening : s.err ? C.slackRetry : C.slackAdd;
     go.disabled = s.phase === 'opening';
     go.hidden = waiting;
     prev.hidden = !s.prev;
     notes.hidden = waiting || s.unified;    // 대화용 리브를 따로 초대하는 워크스페이스에서만 다음 단계를 알린다
     again.hidden = !waiting;
-    err.hidden = !s.err; err.textContent = s.err;
+    err.hidden = !s.err; sayInto(err, s.err);
   }
   return { node, paint };
 }
@@ -288,7 +288,7 @@ export function teamEndFlow(o: {
     const n = el('b', { 'aria-live': 'polite' }) as HTMLElement;
     const all = el('button', { class: 'cnh-tpk-all', type: 'button', role: 'checkbox' }, el('span', { text: C.chAll }), box()) as HTMLButtonElement;
     const none = el('p', { class: 'cnh-tpk-none', text: C.chNone, hidden: true }) as HTMLElement;
-    const err = el('p', { class: 'cnh-tpk-err', role: 'alert', hidden: true, text: C.chSaveFail }) as HTMLElement;
+    const err = el('p', { class: 'cnh-tpk-err', role: 'alert', hidden: true, say: C.chSaveFail }) as HTMLElement;
     const go1 = el('button', { class: 'cnh-tend-go', type: 'button', 'data-act': 'next', text: C.chGo }) as HTMLButtonElement;
     const rows = list.map((c) => {
       const r = el('button', { class: 'cnh-tpk-r', type: 'button', role: 'checkbox', 'data-id': c.id, 'data-find': c.label.toLowerCase() },
@@ -332,7 +332,7 @@ export function teamEndFlow(o: {
     } }) as HTMLButtonElement;
     const n = el('p', { class: 'cnh-ttl-n', 'aria-live': 'polite' }) as HTMLElement;
     const names = new Map<string, string>();
-    const sync = (): void => { go1.disabled = tools.size === 0; n.dataset.bad = String(!!toolErr); n.textContent = toolErr || (tools.size ? `${C.chCount(tools.size)} · ${[...tools].map((k) => names.get(k) ?? '').filter(Boolean).join(' · ')}` : ''); };
+    const sync = (): void => { go1.disabled = tools.size === 0; n.dataset.bad = String(!!toolErr); sayInto(n, toolErr || (tools.size ? `${C.chCount(tools.size)} · ${[...tools].map((k) => names.get(k) ?? '').filter(Boolean).join(' · ')}` : '')); };
     //  (원준 2026-12-27 «깃이랑 데이터베이스랑 생산성 툴이랑 나누어져 있는데 그런 것도 다 사라짐») 도구는 늘 갈래별로 나눠 보인다. 칸의 높이는 한마디(연결됨 · 다시 로그인)가 있든 없든 같다.
     //   갈래 안에서는 고를 수 있는 것이 먼저다. 작은 창에서는 갈래마다 한 줄만 보이고 나머지는 [더 보기] 와 검색에 있다.
     const seat = { pick: 0, on: 1, off: 2 };

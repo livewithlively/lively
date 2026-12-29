@@ -405,6 +405,8 @@ export const AUTH_FAIL_RE = /(not logged in|\brun \/login(?![\w./-])|login (?:ex
  *  2026-12-27~28 에 정리 업무 339건이 앞의 말로 몇 초 만에 실패했는데, 계정 탓으로 읽지 못해 다음 계정으로 넘어가지 않았고 아무에게도 알리지 않았다.
  */
 export const PLAN_FAIL_RE = /(can.t use your claude subscription|organization has disabled claude subscription access|doesn.t allow claude code for this account|to use codex with your chatgpt plan)/i;
+/** 실행 계정의 로그인을 받지 못해 시작하지 못한 작업의 오류 — account-plan 이 이 말로 로그인 문제를 알아본다. */
+export const LOGIN_UNAVAILABLE = "이 작업에 쓸 AI 계정의 로그인을 쓸 수 없습니다. AI 계정을 다시 연결해 주세요.";
 /** 구독을 쓸 수 없어 끝난 작업의 오류. */
 export const PLAN_STOPPED = "AI 연결 필요 — 실행 계정의 구독을 쓸 수 없습니다. 구독이 끝났거나, 결제가 밀렸거나, 조직에서 사용을 껐습니다";
 

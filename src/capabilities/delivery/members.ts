@@ -118,7 +118,7 @@ export const membersCapabilities: Capability[] = [
       // 이메일 = 로그인 키 → 유일해야 한다(다른 멤버가 같은 이메일이면 거부, 대소문자 무시). 본인(편집)은 허용.
       if (email) {
         const taken = await memberIdByEmail(email);
-        if (taken && taken !== id) throw new HttpError(400, "이미 사용 중인 이메일입니다 — 다른 이메일을 쓰세요");
+        if (taken && taken !== id) throw new HttpError(400, "이미 쓰고 있는 이메일입니다. 다른 이메일을 입력해 주세요.");
       }
       let scopes: string[] | undefined;
       if (input.scopes !== undefined) {
@@ -234,7 +234,7 @@ export const membersCapabilities: Capability[] = [
       const m = await getMember(id);
       if (!m) throw new HttpError(404, "구성원을 찾을 수 없습니다");
       if (m.kind !== "human") throw new HttpError(400, "사람(human) 구성원만 로그인 계정을 가질 수 있습니다");
-      if (!m.email) throw new HttpError(400, "이메일이 없어 로그인 계정을 만들 수 없습니다 — 먼저 구성원에 이메일을 설정하세요");
+      if (!m.email) throw new HttpError(400, "이메일이 없어 로그인 계정을 만들 수 없습니다. 먼저 구성원의 이메일을 입력해 주세요.");
       const { password, echo } = chooseTempPassword(input.password, generateInitialPassword);
       await setMemberPassword(id, password, { mustChange: true, actor: actorOf(user) });
       return echo ? { id, password } : { id, mustChange: true };

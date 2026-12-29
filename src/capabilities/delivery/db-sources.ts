@@ -111,7 +111,7 @@ export const dbSourcesCapabilities: Capability[] = [
       }
       const authMode = input.auth_mode === undefined ? "password" : str(input.auth_mode, "auth_mode", 12);
       if (!["password", "iam", "mtls", "vault"].includes(authMode)) throw new HttpError(400, "auth_mode 는 password|iam|mtls|vault");
-      if (authMode !== "password") throw new HttpError(400, `auth_mode '${authMode}' 는 아직 지원되지 않습니다(1차 password 만 — iam/mtls/vault 후속)`);
+      if (authMode !== "password") throw new HttpError(400, `${authMode} 방식은 아직 지원하지 않습니다. 비밀번호(password) 방식을 선택해 주세요.`);
 
       // url — 비번 인라인 hard-block + SSRF(외부 host 만 — 사설/메타데이터 IP 차단).
       let url: string | null | undefined;
@@ -129,12 +129,12 @@ export const dbSourcesCapabilities: Capability[] = [
           } else {
             // pg 파서 기준 검사(검증=접속 일치) — new URL 이 못 보는 ?host=/?password=/?hostaddr= 쿼리파라미터 우회 차단.
             const ins = inspectConnString(url);
-            if (ins.hasPassword) throw new HttpError(400, "url 에 비밀번호를 넣지 마세요(?password= 포함) — auth_ref(환경변수 이름 또는 시크릿 저장소 참조)로 참조하세요");
+            if (ins.hasPassword) throw new HttpError(400, "접속 주소에 비밀번호를 넣지 마세요. 비밀번호는 비밀번호 참조(auth_ref) 칸에 따로 지정해 주세요.");
             if (ins.hasHostAddr) throw new HttpError(400, "url 에 hostaddr 파라미터는 허용되지 않습니다");
             if (!ins.host) throw new HttpError(400, "url 이 올바른 접속문자열이 아닙니다(host 없음)");
             host = ins.host;
           }
-          if (await isHostBlocked(host, cfg.allowed_db_hosts)) throw new HttpError(400, `차단된 host(사설/메타데이터 IP): ${host} — 외부 DB host 만 허용됩니다(사설/localhost 는 런타임설정 allowed_db_hosts 에 먼저 등록하세요)`);
+          if (await isHostBlocked(host, cfg.allowed_db_hosts)) throw new HttpError(400, `사내망이나 서버 내부 주소에는 연결할 수 없습니다: ${host}. 연결해야 한다면 [허용 DB host]에 먼저 추가해 주세요.`);
         }
       }
       // auth_ref — 참조 꼴(환경변수 이름 · gcp-sm: · aws-sm:, #1764 secret-ref.ts · lively:<소스 이름>, #5999) + 화이트리스트(인프라 시크릿 차단).
@@ -149,17 +149,17 @@ export const dbSourcesCapabilities: Capability[] = [
           if (!pr.ok) throw new HttpError(400, `auth_ref — ${pr.error}`);
           const verdict = secretRefVerdict(name, authRef, cfg.allowed_db_secret_refs);
           if (!verdict.ok && verdict.reason === "name-mismatch") {
-            throw new HttpError(400, `auth_ref '${authRef}' 는 다른 소스의 금고 칸을 가리킵니다 — 소스 '${name}' 은 ${livelyRefOf(name)} 만 쓸 수 있습니다`);
+            throw new HttpError(400, `${authRef}은(는) 다른 데이터베이스의 비밀번호입니다. ${name}에는 ${livelyRefOf(name)}만 쓸 수 있습니다.`);
           }
-          if (!verdict.ok && verdict.reason === "bad-ref") throw new HttpError(400, "auth_ref — lively:<소스 이름> 꼴이어야 합니다");
+          if (!verdict.ok && verdict.reason === "bad-ref") throw new HttpError(400, "비밀번호 참조(auth_ref)는 lively:소스이름 형식으로 입력해 주세요.");
           if (!verdict.ok) {
             throw new HttpError(400, managedMode()
               ? `이 라이블리에서는 서버의 환경변수나 시크릿 저장소를 비밀번호로 쓸 수 없습니다. auth_ref 를 ${livelyRefOf(name)} 로 적고 비밀번호는 안전 입력칸에 넣어 주세요.`
-              : `auth_ref '${authRef}' 는 허용목록(allowed_db_secret_refs)에 없습니다 — 런타임 설정에 먼저 추가하세요`);
+              : `비밀번호 참조 ${authRef}이(가) 허용 목록에 없습니다. [허용 비밀번호 참조]에 먼저 추가해 주세요.`);
           }
           // 금고가 꺼진 배포에서는 lively: 를 받지 않는다 — 받아 두면 접속할 때마다 실패하는 소스가 «등록됨» 으로 보인다.
           if (verdict.vault && !dbSourceVaultReady()) {
-            throw new HttpError(400, "이 게이트웨이는 금고가 꺼져 있어(암호화 키 CONNECTOR_SECRET_KEY 미설정) lively: 참조를 쓸 수 없습니다 — 운영자에게 알리거나 다른 참조 꼴을 쓰세요");
+            throw new HttpError(400, "이 서버에는 암호화 키(CONNECTOR_SECRET_KEY)가 설정되지 않아 lively: 참조를 쓸 수 없습니다. 관리자에게 서버 설정을 요청하거나 다른 참조 방식을 써 주세요.");
           }
         }
       }
@@ -168,7 +168,7 @@ export const dbSourcesCapabilities: Capability[] = [
       // mysql 은 RLS(GUC set_config) 등가가 없다(#715) — 유효값(rls 미전송이면 기존값)이 남으면 명시적으로 거부.
       if (driver === "mysql") {
         const effectiveRls = rls !== undefined ? rls : (existing?.rls ?? null);
-        if (effectiveRls) throw new HttpError(400, "mysql 소스는 rls(행수준 격리)를 지원하지 않습니다 — rls 를 비워두세요");
+        if (effectiveRls) throw new HttpError(400, "MySQL은 행수준 격리(RLS)를 지원하지 않습니다. RLS 칸을 비워 주세요.");
       }
       // 선택 양의정수(미지정=undefined 유지 · null/""=지움) — 정수 판정·문구는 rest-util 의 parsePosInt 로 수렴(#1313 R46).
       const posIntOpt = (v: unknown, label: string): number | null | undefined => {
@@ -201,7 +201,7 @@ export const dbSourcesCapabilities: Capability[] = [
       if (!existing || oldHost !== newHost) {
         passwordCleared = await deleteDbSourcePassword(name).catch((e) => {
           //  못 지웠으면 저장하지 않는다 — 옛 비밀번호가 새 주소로 실려 가는 것보다 등록이 실패하는 쪽이 낫다.
-          throw new HttpError(503, `금고의 옛 비밀번호를 비우지 못해 저장하지 않았습니다 — 잠시 뒤 다시 시도하세요(${(e as Error)?.name ?? "오류"})`);
+          throw new HttpError(503, `저장해 둔 옛 비밀번호를 지우지 못해 변경 내용을 저장하지 않았습니다. 잠시 뒤 다시 시도해 주세요. (${(e as Error)?.name ?? "오류"})`);
         });
         if (passwordCleared) forgetDbSecret(livelyRefOf(name));
       }
@@ -344,7 +344,7 @@ export const dbSourcesCapabilities: Capability[] = [
       const source = slug(input.source, "source");
       const table = str(input.table, "table", 200).trim();
       if (!table) throw new HttpError(400, "table 필수");
-      if (isSystemDeniedTable(table)) throw new HttpError(400, "게이트웨이 내부 테이블은 항상 차단(시스템)이라 정책 대상이 아닙니다");
+      if (isSystemDeniedTable(table)) throw new HttpError(400, "라이블리 내부 테이블은 항상 조회할 수 없게 막혀 있어 여기서 설정할 수 없습니다.");
       if (input.remove) {
         await removeTablePolicy(source, table, actorOf(user));
       } else {
@@ -369,7 +369,7 @@ export const dbSourcesCapabilities: Capability[] = [
       const table = str(input.table, "table", 200).trim();
       const column = str(input.column, "column", 200).trim();
       if (!table || !column) throw new HttpError(400, "table·column 필수");
-      if (isSystemDeniedTable(table)) throw new HttpError(400, "게이트웨이 내부 테이블은 항상 차단(시스템)이라 마스킹 대상이 아닙니다");
+      if (isSystemDeniedTable(table)) throw new HttpError(400, "라이블리 내부 테이블은 항상 조회할 수 없게 막혀 있어 여기서 설정할 수 없습니다.");
       if (input.remove) {
         await removeColumnMask(source, table, column, actorOf(user));
       } else {

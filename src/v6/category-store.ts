@@ -304,8 +304,7 @@ async function assertDeprecatable(db: Db, id: number, key: string): Promise<void
     //  ⚠ HttpError(400) 로 던진다 — 평범한 Error 면 rest-util 이 500 «internal_error» 로 뭉개서
     //   «몇 건이 남았는지» 가 통째로 사라진다(dev 실측 2026-09-04: 실제로 그렇게 나갔다).
     //   막는 것보다 **무엇을 먼저 옮겨야 하나** 가 이 검사의 값어치다.
-    throw new HttpError(400, `'${key}' 에 지식 ${n}건이 남아 있어 비활성으로 바꿀 수 없습니다 — 먼저 다른 축으로 옮기세요`
-      + "(미분류 지식은 소환에 안 잡힙니다).");
+    throw new HttpError(400, `${key}에 지식 ${n}건이 남아 있어 치울 수 없습니다. 먼저 다른 분류로 옮겨 주세요. 분류가 없는 지식은 AI가 불러오지 못합니다.`);
   }
 }
 

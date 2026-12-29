@@ -7,7 +7,7 @@ export const meId = (): string => String((state.me as { userId?: string } | null
 export const who = (id: string | null | undefined): string => actorLabel(id, (x) => personDisplayName(x) || x);
 export const dot = (tone: string): HTMLElement => el('i', { class: `ag-dot ${tone}` });
 export const chip = (text: string, tone = ''): HTMLElement => el('span', { class: `ag-chip ${tone}` }, text);
-export const empty = (text: string): HTMLElement => el('p', { class: 'ag-empty' }, text);
+export const empty = (text: string): HTMLElement => el('p', { class: 'ag-empty', say: text });
 export const head = (name: string, ic: string, tone: string, right?: unknown): HTMLElement =>
   el('header', { class: 'ag-th' }, el('span', { class: `ag-tic ${tone}` }, icon(ic)), el('h3', {}, name), right ? el('span', { class: 'ag-th-r' }, right) : null);
 export const tile = (cls: string, ...kids: unknown[]): HTMLElement => el('section', { class: `ag-tile ${cls}` }, ...kids);

@@ -451,7 +451,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
       }),
       el('div', { class: 'dlv-col' },
         dlvBox('언제 뜨나', null, el('ol', { class: 'dlv-steps dlv-steps-row' },
-          el('li', { text: '[작업 중] 감지가 이 세션을 라이블리 작업으로 표시했고' }),
+          el('li', { say: '[작업 중] 감지가 이 세션을 라이블리 작업으로 표시했고' }),
           el('li', { text: '기록으로 치는 툴을 한 번도 쓰지 않았으면' }),
           el('li', { text: '세션이 끝날 때 아래 문구를 한 번 보여 줍니다.' }))),
         writebackEditor(),
@@ -484,7 +484,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
         }),
         other.length
           ? el('div', { class: 'dlv-box dlv-hooks' }, ...other.map((h) => hookRow(h, locked, true)))
-          : el('div', { class: 'dlv-box' }, el('p', { class: 'dlv-empty', text: '세 시점 밖의 커스텀 훅은 없습니다. 필요하면 [스킬 · 훅]에서 정의합니다.' })));
+          : el('div', { class: 'dlv-box' }, el('p', { class: 'dlv-empty', say: '세 시점 밖의 커스텀 훅은 없습니다. 필요하면 [스킬 · 훅]에서 정의합니다.' })));
     },
   };
 

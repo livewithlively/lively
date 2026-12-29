@@ -507,7 +507,7 @@ export const knowledgeSave: Capability = {
           });
         } catch (e) {
           if (e instanceof KnowledgeExistsError) {
-            throw new HttpError(409, `지식 '${e.knowledgeName}' 이(가) 방금 다른 저장으로 생겼습니다 — 아무것도 저장하지 않았습니다. knowledge_get 으로 그 지식을 보고, 고칠 거면 같은 이름으로 다시 저장하세요.`);
+            throw new HttpError(409, `같은 이름의 지식(${e.knowledgeName})이 방금 저장되어 이번 내용은 저장하지 않았습니다. 그 지식을 확인한 뒤 다시 저장해 주세요.`);
           }
           throw e;
         }
@@ -574,7 +574,7 @@ export const knowledgeSave: Capability = {
         if (Number(cur.rows[0]?.version) !== Number(before.version)) {
           //  expected_version 을 보낸 호출엔 미리 한 대조와 같은 409(conflict·current_version)로 답한다.
           if (input.expected_version != null) throw versionConflictError(input.expected_version, cur.rows[0] ? Number(cur.rows[0].version) : null);
-          throw new HttpError(409, `지식 '${before.name}' 이(가) 그 사이 다른 저장으로 바뀌었습니다(판 ${before.version} → ${cur.rows[0]?.version}) — 아무것도 저장하지 않았습니다. knowledge_get 으로 지금 본문을 보고 다시 저장하세요.`);
+          throw new HttpError(409, `고치는 사이 ${before.name} 지식이 다른 곳에서 바뀌어 저장하지 않았습니다. 최신 내용을 확인한 뒤 다시 저장해 주세요.`);
         }
         const row = gate.update === "stage" ? null
           : await upsertKnowledge(saveInput, writeCtx, { db: c, deferPost: true, nameResolved: true, expectedVersion: input.expected_version });

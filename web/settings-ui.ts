@@ -4,7 +4,7 @@
 //  이름이 있는 것(사람 · 컴퓨터 · 도구)은 한 줄로 보이고, 줄을 누르면 오른쪽 옆 창(sheet)이 열린다.
 //  저장은 고친 것이 있을 때만 화면 아래에 줄 하나로 선다(draft). 스위치처럼 바로 반영되는 것은 toggle 이 직접 부른다.
 //  여기 있는 것은 잎이다: core.js 와 ui-primitives.js 말고는 부르지 않는다(패널 → 셸 순환 방지, admin-widgets 와 같은 약속).
-import { el, relTime, sv, toast } from './core.js';
+import { el, relTime, sayNode, sv, toast } from './core.js';
 import { confirmDialog } from './ui-primitives.js';
 
 export type Kid = Node | string | number | null | undefined | Kid[];
@@ -20,13 +20,15 @@ const P = {
   warn: ['M12 8.5v4.5', 'M12 16.6v.1', 'M10.3 4.2 2.9 17.4A2 2 0 0 0 4.6 20.4h14.8a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0Z'],
 } as const;
 const words = (k: Kid): string => (k == null ? '' : Array.isArray(k) ? k.map(words).join('') : typeof k === 'object' ? (k.textContent || '') : String(k)).trim();
+/** 설명과 알림에 적힌 우리 글 — [단추 이름]은 굵은 글자로. 사람이 지은 이름은 노드(el text)로 넘긴다. */
+const told = (k: Kid): Kid => (Array.isArray(k) ? k.map(told) : typeof k === 'string' ? sayNode(k) : k);
 const said = (e: unknown): string => (e instanceof Error && e.message) || '저장하지 못했습니다.';
 
 // ── 이름 옆 ? ──
 /** 이름과 ? 단추, 그리고 눌렀을 때 펼칠 설명. 설명이 없으면 이름뿐이다. */
 function named(cls: string, name: Kid, help?: Kid): { name: HTMLElement; box: HTMLElement | null } {
   if (help == null) return { name: el('div', { class: cls }, name), box: null };
-  const box = el('div', { class: 'st-help', hidden: true }, help) as HTMLElement;
+  const box = el('div', { class: 'st-help', hidden: true }, told(help)) as HTMLElement;
   const q = el('button', { class: 'st-q', type: 'button', text: '?', 'aria-expanded': 'false', 'aria-label': words(name) + ' 설명' }) as HTMLElement;
   q.addEventListener('click', (e: Event) => {
     e.stopPropagation(); e.preventDefault();
@@ -124,9 +126,9 @@ export function paint(host: HTMLElement, ...kids: Kid[]): void {
 }
 export const loading = (text = '불러오는 중'): HTMLElement => el('div', { class: 'st-gp st-ld', role: 'status', text });
 export const failed = (e: unknown, what: string, retry?: () => void): HTMLElement =>
-  notice('bad', what, e instanceof Error && e.message ? ' (' + e.message + ')' : '', retry ? [' ', button('다시 불러오기', () => retry(), 'link')] : null);
+  notice('bad', what, e instanceof Error && e.message ? sayNode(' (' + e.message + ')') : '', retry ? [' ', button('다시 불러오기', () => retry(), 'link')] : null);
 export const notice = (tone: 'warn' | 'bad' | '', ...kids: Kid[]): HTMLElement =>
-  el('div', { class: 'st-nt' + (tone ? ' ' + tone : ''), role: tone ? 'alert' : null }, tone ? ico(P.warn) : null, el('div', {}, kids));
+  el('div', { class: 'st-nt' + (tone ? ' ' + tone : ''), role: tone ? 'alert' : null }, tone ? ico(P.warn) : null, el('div', {}, told(kids)));
 
 // ── 값과 상태 ──
 export const value = (text: Kid, cls = ''): HTMLElement => el('span', { class: 'st-tx' + (cls ? ' ' + cls : '') }, text);

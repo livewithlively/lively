@@ -180,7 +180,7 @@ export function pjvSessionListView(ctx: SessListCtx): HTMLElement {
   p.then((all) => { freshDone = true; paintWith(all); }).catch((e: any) => {
     freshDone = true;
     if (host.querySelector('.v2-sa-list')) return;   // 지난 판이 서 있다 — 그 화면을 오류로 덮지 않는다
-    host.replaceChildren(el('p', { class: 'v2-bin-empty', text: '세션을 불러오지 못했습니다. ' + ((e && e.message) || e) }));
+    host.replaceChildren(el('p', { class: 'v2-bin-empty', say: '세션을 불러오지 못했습니다. ' + ((e && e.message) || e) }));
   });
   return host;
 }

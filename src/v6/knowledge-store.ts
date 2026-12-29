@@ -893,7 +893,7 @@ export async function deleteKnowledge(name: string, ctx?: WriteCtx): Promise<Kno
     const refs = Number((await one(client,
       `SELECT count(*)::int AS n FROM knowledge WHERE superseded_by=$1 AND lifecycle='superseded'`, [name]))?.n ?? 0);
     if (refs > 0) {
-      throw new HttpError(409, `이 지식을 후속으로 가리키는 대체된 지식이 ${refs}건 있어 지울 수 없습니다 — 그 지식들의 후속을 다른 지식으로 바꾸거나 archived 로 보관한 뒤 지우세요.`);
+      throw new HttpError(409, `이 지식으로 대체된 지식이 ${refs}건 있어 지울 수 없습니다. 그 지식들을 대체할 지식을 다른 것으로 바꾸거나 그 지식들을 보관한 뒤 지워 주세요.`);
     }
     await client.query(`DELETE FROM knowledge WHERE name=$1`, [name]);
     await auditKnowledge(name, "delete", before, null, ctx, client);
@@ -951,7 +951,7 @@ export async function linkKnowledgeCategory(name: string, categoryId: number, st
   //   세지 않으므로, 허용하면 rejected 로 걸어 두고 전환한 뒤 confirmed 로 다시 거는 두 번의 호출로 비활성 분류에 지식이
   //   들어간다(pg-test L5). rejected 를 그대로 두는 재호출(되돌리기 포함)은 새로 받는 것이 아니라 막지 않는다(L6).
   const cat = await one(db, `SELECT key, state FROM category WHERE id=$1 FOR KEY SHARE`, [categoryId]) as { key: string; state: string } | undefined;
-  if (!cat) throw new HttpError(404, `category id ${categoryId} 가 없습니다(삭제됐을 수 있습니다) — category_list 에서 활성 분류를 골라 연결하세요.`);
+  if (!cat) throw new HttpError(404, "분류를 찾을 수 없습니다. 지워졌을 수 있습니다. 다른 분류를 선택해 주세요.");
   const alreadyIn = prev && Number(prev.category_id) === categoryId && (prev.state !== "rejected" || state === "rejected");
   if (cat.state !== "active" && !alreadyIn) {
     throw new HttpError(400, inactiveCategoryMessage(cat.key, cat.state));

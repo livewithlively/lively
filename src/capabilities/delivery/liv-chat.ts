@@ -125,7 +125,7 @@ export async function openLiv(user: LivelyUser, input: { job?: unknown; text?: u
     } catch (e) {
       if (e instanceof HttpError) throw e;
       //  세션을 못 연 이유를 사람에게 그대로 말한다 — 이 자리의 실패가 500 «internal_error» 로 뭉개져 원인을 못 찾은 것이 #4032 였다.
-      throw new HttpError(503, `리브를 열지 못했습니다 — ${(e as Error)?.message ?? e}`, { cause: e });
+      throw new HttpError(503, `리브를 열지 못했습니다. (${(e as Error)?.message ?? e})`, { cause: e });
     }
   }
   if (!r) return { ai: false, reason: "ai-not-connected" };
