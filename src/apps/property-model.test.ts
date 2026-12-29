@@ -49,6 +49,19 @@ test("연결은 설치된 스킬의 로드 증거가 아니다. 공개 판에는
   const published = describeApp(sample({ view: "published" }));
   assert.equal(group(published.groups,"skills").length, 0);
 });
+test("별도 서버가 없는 앱, 서버 상태가 없는 앱, 실제 실행을 구분한다", () => {
+  const { app } = sample();
+  const plain = describeApp(sample());
+  assert.equal(plain.has_server, false);
+  const declared: OrgApp = { ...app, manifest: { web: { server: true } } };
+  const pending = describeApp(sample({ app: declared }));
+  assert.equal(pending.has_server, true);
+  assert.equal(pending.running, null);
+  const server = { stopped_at: null, last_error: null, cur_version_no: 1 };
+  const live = describeApp(sample({ app: declared, server }));
+  assert.ok(live.has_server && live.running);
+});
+
 test("실패한 설치와 서버가 멈춘 경우에도 오류 원문·개인 정보 없이 속성이 열린다", () => {
   const { app } = sample();
   const server = { stopped_at: "now", last_error: "sensitive-value", cur_version_no: 4 };

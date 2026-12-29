@@ -87,8 +87,10 @@ try {
     assert.ok(a.includes("alpha") && !a.includes("beta"), "첫 대화가 선택한 훅만 돌았다");
     assert.ok(b.includes("beta") && !b.includes("alpha"), "격리된 자격은 두 번째 대화에만 적용한다");
     const init = await run(one, harness, "SessionStart");
-    assert.equal(init.includes("alpha/SKILL.md"), harness === "codex");
-    assert.ok(!init.includes("bad"));
+    const context = harness === "codex" ? JSON.parse(init).hookSpecificOutput.additionalContext : init;
+    if (harness === "codex") assert.ok(context.split("\n").includes(join(HOME, "skills", "alpha", "SKILL.md")));
+    else assert.ok(!context.includes("SKILL.md"));
+    assert.ok(!context.includes("bad"));
     off = true;
     assert.equal(await run(one, harness, "SessionStart"), "");
     assert.equal(await run(one, harness), "");

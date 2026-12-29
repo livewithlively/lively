@@ -5,7 +5,7 @@
 //   그래서 src/apps/session-apps.ts 의 SQL — 뗀 행(detached_at) 거르기 · 붙인 사람 거르기 · 승계의 충돌 키 · 앱 제거가 돌려주는 세션 —
 //   은 실제 Postgres 에서 돈 적이 없다. 조건 하나를 지워도 가짜 위에서는 초록이다.
 //
-//  ★ 워크스페이스 격리는 함수가 아니라 **행 격리 정책**이 한다 — 함수의 SQL 은 tenant_id 를 적지 않는다(ON CONFLICT 키만 예외).
+//  ★ 워크스페이스 격리는 **행 격리 정책**이 한다 — 승계를 되돌릴 때는 INSERT가 돌려준 tenant_id도 대조한다.
 //   매니지드(lvly-cloud tenantrls)와 셀프호스트 다중 워크스페이스(org/tenancy/activate.ts ensureTenantPolicies)가 둘 다
 //   org_session_app · org_session_state · org_app · org_app_grant 에 `tenant_id = current_setting('app.tenant_id')` 를 건다.
 //   그래서 여기서는 정책을 **실제로 켠** DB 에 앱 역할(NOSUPERUSER · NOBYPASSRLS)로 붙어 «워크스페이스 A» 컨텍스트에서 함수를 부르고,
@@ -19,6 +19,7 @@
 //  B1 이 사람이 붙인 세션 — 같은 세션 둘이면 한 번 · 뗀 것 · B 제외
 //  C1~C6 새 id 복원 승계 — 붙은 것만 · 붙인 사람·시각 그대로 · 옛 행 남김 · 두 번 해도 한 벌 · 이미 있는 행(붙음 · 뗌)은 그대로 ·
 //        같은 id · 빈 id · B 의 행은 안 넘어오고 B 에 있는 같은 키가 A 의 승계를 막지 않는다(충돌 키에 tenant_id)
+//  C7~C11 실패한 승계만 되돌리기 — 담당만 · 같은 번호 · 기존 행 · 나중에 바뀐 행 · 다른 웍스 · 노드의 앱만 승계
 //  X1 한 번도 안 뜬 세션 행 지우기 — 붙음 · 뗌 모두 · B 그대로
 //  P1 앱 제거 — 그때 «붙어 있던» 세션만(뗀 것 · 중복 없음) · 그 앱 행만 지움 · B 그대로
 //  O1~O6 세션 주인(엄격) — 행 · 행 없으면 tmux 표식 · 둘 다 없으면 null · DB 오류는 던짐(느슨한 쪽은 폴백) · B 의 주인 안 줌 · 컨텍스트 없음은 던짐
@@ -128,13 +129,13 @@ try {
 
   // ── G1 배선 — 아래 격리 시험들이 장식이 아니려면 ──
   const role = (await itemsPool.query(`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`)).rows[0];
-  const ISOLATED = ["org_session_app", "org_session_state", "org_app", "org_app_grant", "org_session_app_folder"];
+  const ISOLATED = ["org_session_app", "org_session_agent", "org_session_state", "org_app", "org_app_grant", "org_session_app_folder"];
   const relOf = async (t) => ({
     t, ...(await dbc.query(`SELECT relrowsecurity AS on, relforcerowsecurity AS forced FROM pg_class WHERE relname=$1 AND relkind='r'`, [t])).rows[0],
     pols: (await dbc.query(`SELECT polname FROM pg_policy WHERE polrelid=$1::regclass`, [t])).rows.map((r) => r.polname),
   });
   const rels = await Promise.all(ISOLATED.map(relOf));
-  chk("G1 앱 역할은 슈퍼유저 · BYPASSRLS 가 아니고, 이 시험이 쓰는 다섯 표 모두 FORCE RLS · tenant_isolation 정책",
+  chk("G1 앱 역할은 슈퍼유저 · BYPASSRLS 가 아니고, 이 시험이 쓰는 여섯 표 모두 FORCE RLS · tenant_isolation 정책",
     role && role.rolsuper === false && role.rolbypassrls === false && rels.every((r) => r.on === true && r.forced === true && r.pols.includes("tenant_isolation")), J({ role, rels }));
 
   // ── L1 ──
@@ -243,6 +244,69 @@ try {
   const c5 = [await SA.carrySessionApps(CF, CF), await SA.carrySessionApps("", CT), await SA.carrySessionApps(CF, "")];
   const after5 = (await dbc.query(`SELECT count(*)::int AS n FROM org_session_app`)).rows[0].n;
   chk("C5 같은 id · 빈 id 는 0 · 행 변화 없음", J(c5) === J([0, 0, 0]) && before5 === after5, J({ c5, before5, after5 }));
+
+  // ── C7~C11 ──
+  const { carrySessionAgents } = await import(`${D}/v6/record/session-agent.js`);
+  const { stageSessionCarry } = await import(`${D}/sessions/gateway-capabilities.js`);
+  const seedAgent = (t, sid, by, key, off = null) => dbc.query(
+    `INSERT INTO org_session_agent(tenant_id,session_id,member_id,agent_key,detached_at) VALUES($1,$2,$3,$4,$5)`, [t, sid, by, key, off]);
+  const agentsOf = async sid => (await dbc.query(
+    `SELECT tenant_id, id, member_id, agent_key, detached_at FROM org_session_agent WHERE session_id=$1 ORDER BY id`, [sid])).rows;
+  const linksOf = async sid => J([await rowsOf(sid), await agentsOf(sid)]);
+  const from = "box-pgt-cf7-0000dd07", to = "box-pgt-ct7-0000dd08";
+  await seedAgent(TA, from, "pgt-one", "pgt-carry");
+  await seedAgent(TA, from, "pgt-two", "pgt-skip");
+  await seedAgent(TA, from, "pgt-old", "pgt-detached", T2);
+  await seedAgent(TA, to, "pgt-two", "pgt-keep");
+  await seedAgent(TA, to, "pgt-other", "pgt-keep");
+  await seedAgent(TA, to, "pgt-one", "pgt-old", T2);
+  await seedAgent(TB, to, "pgt-one", "pgt-another-workspace");
+  await seedAgent(TB, from, "pgt-foreign", "pgt-never");
+  const beforeAgent = await linksOf(to), originalAgent = await linksOf(from);
+  const onlyAgent = await stageSessionCarry(from, to, SA.carrySessionApps, carrySessionAgents);
+  const withAgent = await agentsOf(to);
+  await onlyAgent.rollback();
+  await onlyAgent.rollback();
+  chk("C7 앱 없이 담당만 승계하고 되돌리기를 두 번 해도 기존 담당·지난 기록·다른 웍스·원본이 그대로다",
+    onlyAgent.count === 1 && withAgent.some(r => r.tenant_id === TA && r.member_id === "pgt-one" && r.agent_key === "pgt-carry")
+    && await linksOf(to) === beforeAgent && await linksOf(from) === originalAgent);
+
+  await seedApp(TA, from, "carry-new", "pgt-one");
+  await seedApp(TA, from, "carry-existing", "pgt-one");
+  await seedApp(TA, from, "carry-off", "pgt-one");
+  await seedApp(TA, to, "carry-existing", "pgt-other");
+  await seedApp(TA, to, "carry-off", "pgt-other", T0, T2);
+  await seedApp(TB, to, "carry-new", "pgt-other");
+  const original = await linksOf(from), beforeMixed = await linksOf(to);
+  const sameId = await stageSessionCarry(from, from, SA.carrySessionApps, carrySessionAgents);
+  await sameId.rollback();
+  chk("C8 같은 번호의 복원은 되돌릴 앱도 담당도 없다", sameId.count === 0 && await linksOf(from) === original);
+  const mixed = await stageSessionCarry(from, to, SA.carrySessionApps, carrySessionAgents);
+  const mixedRows = await linksOf(to);
+  const second = await stageSessionCarry(from, to, SA.carrySessionApps, carrySessionAgents);
+  await second.rollback();
+  const firstKept = await linksOf(to) === mixedRows;
+  await mixed.rollback();
+  chk("C9 중복 복원의 실패는 첫 승계를 보존하고, 첫 복원도 실패하면 이번 앱과 담당만 되돌린다",
+    mixed.count === 2 && second.count === 0 && firstKept && await linksOf(to) === beforeMixed && await linksOf(from) === original);
+
+  const remote = await stageSessionCarry(from, to, SA.carrySessionApps);
+  const remoteAgents = await agentsOf(to);
+  await remote.rollback();
+  chk("C10 노드 복원의 앱만 승계할 때도 기존 연결과 담당은 유지된다",
+    remote.count === 1 && J(remoteAgents) === J(await agentsOf(to)) && await linksOf(to) === beforeMixed);
+  const changed = await stageSessionCarry(from, to, SA.carrySessionApps, carrySessionAgents);
+  await SA.attachAppRow(to, "carry-new", "pgt-other");
+  const updated = await dbc.query(
+    `UPDATE org_session_agent SET agent_key='pgt-changed' WHERE tenant_id=$1 AND session_id=$2 AND member_id='pgt-one' AND detached_at IS NULL`, [TA, to]);
+  await seedAgent(TA, to, "pgt-after", "pgt-later");
+  const changedRows = await linksOf(to);
+  await changed.rollback();
+  chk("C11 뒤늦은 실패가 같은 키의 새 판본과 나중에 붙인 담당을 지우지 않는다",
+    changed.count === 2 && updated.rowCount === 1 && await linksOf(to) === changedRows && await linksOf(from) === original);
+  const legacy = "box-pgt-ct7-0000dd09";
+  chk("C11b 기존 두 인자 호출은 계속 추가한 담당 수를 돌려준다",
+    await carrySessionAgents(from, legacy) === 2 && await carrySessionAgents(from, legacy) === 0);
 
   // ── X1 ──
   const X = "box-pgt-x1-0000ee01";

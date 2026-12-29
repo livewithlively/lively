@@ -389,6 +389,8 @@ try {
       ASSETS["team-a"] = [skill("guard22", "교체한 새 본문")];
       await sync("team-a");
       eq("W22d 이미 읽고 있던 사본을 중간에 바꾸지 않는다", [readFileSync(fd, "utf8") === old, readSkill("guard22").includes("교체한 새 본문")], [true, true]);
+      eq("W22d 교체한 판과 목록이 일치한다", [claudeList().guard22?.hash, claudeList().guard22?.materializedHash],
+        [ASSETS["team-a"][0].content_hash, hash(readFileSync(installed, "utf8"))]);
     } finally { closeSync(fd); }
     const other = join(HOME, "my-file");
     linkSync(installed, other);

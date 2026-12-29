@@ -50,27 +50,36 @@ import type { SessionAssetScope } from "../agent-runtime/session-asset-plan.js";
 import { logger } from "../log.js";
 
 // 실행 노드와 사용자 설치본은 별도로 갱신된다. 캐시나 설치 시각은 지원 여부의 근거가 아니다.
-// 실행할 사용자의 홈에서 설치기가 기록한 다섯 파일을 확인한다. 설치본 자체의 코드는 실행하지 않는다.
-const SESSION_KIT_PROBE = String.raw`
+// 설치 직후와 실행 직전에 같은 여섯 파일을 대조한다. 설치본 자체의 코드는 실행하지 않는다.
+const SESSION_KIT_FILES = String.raw`
 const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
+function verifyFiles(home) {
+  const root = path.join(home, ".lively");
+  function read(name, base = root) {
+    const file = path.join(base, name);
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > 4 * 1024 * 1024) throw Error();
+    return fs.readFileSync(file);
+  }
+  const meta = JSON.parse(read("lib/session-kit.json").toString("utf8"));
+  const names = ["hooks/run-custom.mjs", "hooks/work-flag.mjs", "hooks/sync-harness-assets.mjs", "lib/session-mcp.mjs",
+    "lib/lively-mcp-gateway.mjs", "lib/lively-mcp-local.mjs"];
+  const ok = meta.version === 2 && names.every(name =>
+    meta.files[name] === crypto.createHash("sha256").update(read(name)).digest("hex"));
+  if (!ok) throw Error();
+  return { meta, read };
+}
+`;
+const SESSION_KIT_PROBE = String.raw`
+${SESSION_KIT_FILES}
 const input = require("node:readline").createInterface({ input: process.stdin });
 input.once("line", line => {
   input.close();
   let ok = false;
   try {
     const { home, profile } = JSON.parse(line);
-    const root = path.join(home, ".lively");
-    function read(name, base = root) {
-      const file = path.join(base, name);
-      const stat = fs.statSync(file);
-      if (!stat.isFile() || stat.size > 4 * 1024 * 1024) throw Error();
-      return fs.readFileSync(file);
-    }
-    const meta = JSON.parse(read("lib/session-kit.json").toString("utf8"));
-    const names = ["hooks/run-custom.mjs", "hooks/sync-harness-assets.mjs", "lib/session-mcp.mjs",
-      "lib/lively-mcp-gateway.mjs", "lib/lively-mcp-local.mjs"];
-    ok = meta.version === 2 && names.every(name =>
-      meta.files[name] === crypto.createHash("sha256").update(read(name)).digest("hex"));
+    const { meta, read } = verifyFiles(home);
+    ok = true;
     // 공용 파일은 여러 프로필에서 공유한다. 실제로 읽을 설정에 같은 실행기가 연결되어 있어야 한다.
     const events = new Set(["SessionStart", "SessionEnd", ...(profile.events || [])]);
     const runners = meta.runners[profile.harness];
@@ -110,8 +119,9 @@ export async function sessionKitReady(home: string, at: ExecAt | null,
   });
 }
 
-// 대상 하네스가 늘어나면 옛 마커를 가진 홈도 한 번 다시 배선해야 한다.
-const MARKER = ".lively/.kit-seeded-v2";
+// 실행별 종료 보고 번호와 대화별 설정을 지원하는 실행기를 기존 홈에도 한 번 설치한다.
+const MARKER = ".lively/.kit-seeded-v3";
+const PREVIOUS_MARKER = ".lively/.kit-seeded-v2";
 const BUNDLE_TMP = ".lively/kit-bundle.tgz";
 const BUNDLE_MAX_BYTES = 64 * 1024 * 1024;
 const SEED_TIMEOUT_MS = 90_000;
@@ -163,20 +173,35 @@ function registryDeps(): KitSeedDeps | null {
  *  적어도 설치기는 설정 파일만 쓰므로 해가 없지만(그 하네스를 띄우면 그때 catalog 의 미설치 안내), 있는 하네스를 빠뜨리면 조용히 반쪽이다. */
 export const SEED_HARNESSES = "claude,codex,antigravity,cursor";
 
+// 기존 키트가 쓰는 주소를 같은 사용자·세션에서만 읽는다. 서버로 돌려주거나 명령문에 끼워 넣지 않는다.
+// user-install.mjs의 gatewayMcpUrl과 같은 파일이며 허용할 주소 형식은 gateway-url.ts와 같다.
+const INSTALLED_STORE_URL = String.raw`
+const fs = require("node:fs");
+let base = "http://localhost:8080";
+try {
+  const value = fs.readFileSync(process.env.HOME + "/.lively/gateway-url", "utf8");
+  base = value.trim().replace(/\/+$/, "").replace(/\/mcp$/, "").replace(/\/+$/, "");
+} catch (e) { if (e.code !== "ENOENT") throw e; }
+if (!/^https?:\/\/[A-Za-z0-9._-]+(:\d{1,5})?$/.test(base)) throw Error("설치한 게이트웨이 주소를 확인하세요.");
+process.stdout.write(base + "/mcp");
+`;
+
 // 설치 스크립트 — 고정 리터럴(값은 홈 경로뿐, osUser 는 slug 문자셋). tar·node·claude(·codex) 는 테넌트 이미지에 있다.
 //  실패 시 어떤 단계였는지 stderr 로 남긴다(memberSh 가 에러 메시지로 전달).
-export function installScript(home: string): string {
+export function installScript(home: string, keepLogin = false): string {
   return [
     `set -e`,
     `H="${home}"`,
     `export HOME="$H"`,
-    `export LIVELY_TOKEN="$(cat "$H/.lively/token")"`,
+    `LIVELY_TOKEN="$(cat "$H/.lively/token")"`,
+    `[ -n "$LIVELY_TOKEN" ] && export LIVELY_TOKEN || exit 1`,
+    keepLogin ? `STORE_URL="$(node -e '${INSTALLED_STORE_URL}')"` : `STORE_URL="http://localhost:8080/mcp"`,
     `K="$(mktemp -d)"`,
     `trap 'rm -rf "$K"' EXIT`,
     `tar -xzf "$H/${BUNDLE_TMP}" -C "$K"`,
     `[ -f "$K/setup/user-install.mjs" ] || { echo "번들에 user-install 없음" >&2; exit 1; }`,
     `node "$K/setup/user-install.mjs" --allow-host-effects --harness ${SEED_HARNESSES} >/dev/null`,
-    `STORE_URL="http://localhost:8080/mcp" bash "$K/setup/register-clients.sh" >/dev/null`,
+    `STORE_URL="$STORE_URL" bash "$K/setup/register-clients.sh" >/dev/null`,
     `rm -f "$H/${BUNDLE_TMP}"`,
     // claude 첫 실행 안내를 미리 넘긴다 — **로그인과 별개의 화면**인데 사람에겐 «또 로그인하라» 로 보인다.
     //  실측 2026-08-28(매니지드, dabetai-68ca): 화면에서 인라인 로그인을 끝내(oauthAccount 바인딩 · 자격 유효)
@@ -185,6 +210,9 @@ export function installScript(home: string): string {
     //  ⚠ 있는 값은 덮지 않는다(사람이 고른 테마·계정 정보를 건드리면 안 된다). 폴더 신뢰는 **손대지 않는다** —
     //   그건 사람이 할 보안 판단이라 첫 세션에서 한 번 묻는 게 맞다.
     `node -e 'const fs=require("fs"),p=process.env.HOME+"/.claude.json";let d={};try{d=JSON.parse(fs.readFileSync(p,"utf8"))}catch(_){};let ch=0;if(d.hasCompletedOnboarding===undefined){d.hasCompletedOnboarding=true;ch++}if(d.theme===undefined){d.theme="dark";ch++}if(ch)fs.writeFileSync(p,JSON.stringify(d))' || true`,
+    // 구판 서버가 보내 준 설치본은 다음 세션에서 다시 받는다. 이미 설치한 로그인은 그대로 쓴다.
+    `printf %s ok > "$H/${PREVIOUS_MARKER}"`,
+    `node -e '${SESSION_KIT_FILES} try { verifyFiles(process.env.HOME); } catch { process.exit(1); }'`,
     `printf %s ok > "$H/${MARKER}"`,
   ].join("\n");
 }
@@ -206,22 +234,39 @@ export async function ensureMemberKitSeeded(user: LivelyUser, at: ExecAt, inject
     p = (async (): Promise<void> => {
       const home = homeOf(osUser);
       // 빠른 경로 — 이미 심겼다(재기동 후 첫 세션도 stat 1회로 끝).
-      const mk = await memberStat(osUser, `${home}/${MARKER}`).catch(() => null);
+      // 발급은 기존 로그인을 회수한다. 읽기 실패는 파일 부재나 토큰 거절이 아니므로 다음 세션에 다시 확인한다.
+      const installed = (file: string) => memberStat(osUser, `${home}/${file}`, { strictFile: true });
+      const mk = await installed(MARKER);
+      const usableLogin = async (): Promise<boolean> => {
+        const file = await installed(".lively/token");
+        if (!file) return false;
+        if (!file.size) throw new Error("설치한 로그인 파일이 비어 있습니다.");
+        if (!deps.alive) return true;
+        const token = await memberShOut(osUser, `cat "${home}/.lively/token"`);
+        if (!token.trim() || Buffer.byteLength(token) !== file.size) throw new Error("설치한 로그인을 읽지 못했습니다.");
+        return deps.alive(token);
+      };
       //  게스트(#6707)는 연결을 끊었다가 다시 허용하면 심어 둔 토큰이 회수돼 있다. 그때는 새로 심는다.
-      if (mk?.file && (!deps.alive || await deps.alive(await memberShOut(osUser, `cat "${home}/.lively/token"`).catch(() => "")))) { seeded.add(key); return; }
+      if (mk && (!deps.alive || await usableLogin())) { seeded.add(key); return; }
       const member = await deps.getMember(memberId);
       if (!member) return; // 에이전트/비멤버 — 키트 대상 아님(로컬 lazy provision 과 같은 판정)
       logger.info({ osUser, tenant: currentTenant()?.slug }, "멤버 홈 키트 시딩 시작(중계 배포 첫 세션)");
-      // ① 토큰 — stdin 으로만. umask 077 → .lively 700 · token 600 (provision-member 와 동일 권한).
-      const token = await deps.mintToken(memberId, member.scopes || [], userSlug(user));
-      await memberSh(osUser, `umask 077; mkdir -p "${home}/.lively"; cat > "${home}/.lively/token"`, token);
-      // ② gateway-url — 훅이 도는 세션 컨테이너의 loopback 포워더 주소(머리말 ②).
-      await memberSh(osUser, `umask 077; printf %s "http://localhost:8080" > "${home}/.lively/gateway-url"`);
+      // v2 홈은 로그인·주소를 바꾸지 않고 설치 파일만 갱신한다. 연결을 끊은 게스트는
+      // 기존 로그인으로 갱신하지 않는다. 파일 내용은 검증이 필요한 게스트에서만 읽는다.
+      const keep = !mk && !!(await installed(PREVIOUS_MARKER)) && await usableLogin();
+      if (!keep) {
+        // ① 토큰 — stdin 으로만. umask 077 → .lively 700 · token 600 (provision-member 와 동일 권한).
+        const token = await deps.mintToken(memberId, member.scopes || [], userSlug(user));
+        if (mk?.file) await memberSh(osUser, `rm -f "${home}/${MARKER}"`);
+        await memberSh(osUser, `umask 077; mkdir -p "${home}/.lively"; cat > "${home}/.lively/token"`, token);
+        // ② gateway-url — 훅이 도는 세션 컨테이너의 loopback 포워더 주소(머리말 ②).
+        await memberSh(osUser, `umask 077; printf %s "http://localhost:8080" > "${home}/.lively/gateway-url"`);
+      }
       // ③ 번들을 바이트로 밀어 넣고 멤버 uid 로 설치.
       const buffer = await deps.buildBundle();
       await memberWriteFrom(osUser, `${home}/${BUNDLE_TMP}`, Readable.from(buffer), BUNDLE_MAX_BYTES);
       //  ★ 여기만 세션 컨테이너다 — 이 한 줄이 조직 번들의 코드를 실행한다(위 «자리가 둘이다»).
-      await memberSh(at, installScript(home));
+      await memberSh(at, installScript(home, keep));
       seeded.add(key);
       logger.info({ osUser, tenant: currentTenant()?.slug }, "멤버 홈 키트 시딩 완료(settings.json 훅 + lively MCP=멤버 토큰)");
     })();

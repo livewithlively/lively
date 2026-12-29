@@ -404,6 +404,21 @@ function isOurCopy(file) {
   } catch { return false; }
 }
 
+// 윈도우는 읽는 중인 파일 위로 rename을 거부할 수 있다. 열린 파일은 그대로 옮기고 완성된 새 판만 연결한다.
+// 그 사이 다른 파일이 생겼으면 설치와 복구 모두 덮어쓰지 않는다. 복구도 실패하면 이전 판은 임시 이름으로 보존한다.
+function replaceOpenAsset(pending, file) {
+  const previous = pending + ".old";
+  renameSync(file, previous);
+  let installed = false;
+  try {
+    linkSync(pending, file);
+    installed = true;
+  } finally {
+    if (!installed) linkSync(previous, file);
+    try { rmSync(previous); } catch { /* 읽고 있는 이전 판이 잠겨 있을 수 있다. */ }
+  }
+}
+
 // 자산 1개 materialize(변경 시에만 write). prevEntry=이전에 lively 가 심은 매니페스트 엔트리(있으면). 반환: {ok, changed, entry} | {ok:false}(skip).
 function writeAsset(asset, prevEntry) {
   const id = String(asset.id || "").trim().toLowerCase();
@@ -440,13 +455,22 @@ function writeAsset(asset, prevEntry) {
     if (anySymlink(chain)) return { ok: false };
     writeFileSync(pending, content, { mode: 0o644, flag: "wx" });
     written = true;
-    const now = inspect();
     if (anySymlink(chain)) return { ok: false };
     if (!before) linkSync(pending, file);
     else {
-      if (!now || now.dev !== before.dev || now.ino !== before.ino || now.ctimeNs !== before.ctimeNs) return { ok: false };
-      renameSync(pending, file);
-      written = false;
+      const unchanged = () => {
+        const now = inspect();
+        return now && now.dev === before.dev && now.ino === before.ino && now.ctimeNs === before.ctimeNs && now.nlink === 1n;
+      };
+      if (!unchanged()) return { ok: false };
+      try {
+        renameSync(pending, file);
+        written = false;
+      } catch (error) {
+        if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+        if (anySymlink(chain) || !unchanged()) return { ok: false };
+        replaceOpenAsset(pending, file);
+      }
     }
     return { ok: true, changed: true, entry };
   } catch { return { ok: false }; }

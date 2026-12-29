@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import type { SessionAssetScope } from "../agent-runtime/session-asset-plan.js";
 import { harnessLaunchArgv } from "./catalog.js";
 import { sessionHarnessHome, sessionHomeLaunch, hookReportId, bindSessionHomeExit, prepareSessionHome, openSessionHome, closeSessionHome, closeEndedPsmuxHomes, expireMissingSessionHomes } from "./session-harness-home.js";
 
@@ -17,6 +18,10 @@ const write = (file: string, contents: string) => {
 };
 const skill = (source: string, name: string) => join(source, "skills", name, "SKILL.md");
 const managed = "<!-- 라이블리가 materialize 한 사본입니다. -->";
+const requiredPair = {
+  activeHookIds: ["check"], requiredHooks: ["check"], requiredEvents: ["PreToolUse"],
+  requiredByEvent: { PreToolUse: ["check"] },
+};
 const root = () => mkdtempSync(join(tmpdir(), "lively-harness-scope-"));
 function fixture(home: string, harness: string, profile?: string, ws = "primary") {
   const source = profile || join(home, "." + harness);
@@ -161,15 +166,45 @@ for (const harness of ["claude", "codex"]) {
     assert.ok(existsSync(f.per));
   });
 
-  test(harness + " · 프로필에서 훅만 선택할 때 같은 웍스에서 짝훅이 확인된 스킬만 남긴다", async t => {
+  test(harness + " · 도구만 고른 대화에 필수임을 확인할 수 없는 짝훅의 스킬은 복제하지 않는다", async t => {
+    const home = root();
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const f = fixture(home, harness, undefined, "other");
+    const scopes: Partial<SessionAssetScope>[] = [
+      { activeHookIds: ["check"], requiredHooks: [], requiredEvents: [], requiredByEvent: {} },
+      { activeHookIds: ["check"] },
+      { ...requiredPair, activeHookIds: [] },
+      { ...requiredPair, requiredHooks: ["other"], requiredByEvent: { PreToolUse: ["other"] } },
+      { ...requiredPair, requiredByEvent: { PreToolUse: ["other"] } },
+      { ...requiredPair, requiredByEvent: undefined, requiredEvents: ["PreToolUse", "Stop"], requiredHooks: ["check", "finish"] },
+    ];
+    for (const scope of scopes) {
+      const view = sessionHarnessHome({ ...f, workspace: "other", scope })!;
+      const close = await prepareSessionHome(view, null);
+      assert.ok(!existsSync(skill(view.dir, "paired")), JSON.stringify(scope));
+      assert.equal(readFileSync(skill(view.dir, "normal"), "utf8"), managed);
+      assert.equal(readFileSync(skill(view.dir, "personal"), "utf8"), "내 스킬");
+      await close();
+    }
+  });
+
+  test(harness + " · 프로필에서 필수 짝훅을 선택할 때 같은 웍스의 해당 스킬만 남긴다", async t => {
     const home = root();
     t.after(() => rmSync(home, { recursive: true, force: true }));
     const profile = join(home, ".lively", "profiles", "다른 사람", harness);
     const f = fixture(home, harness, profile);
-    const view = sessionHarnessHome({ ...f, workspace: "other", scope: { activeHookIds: ["check"] } })!;
+    const view = sessionHarnessHome({ ...f, workspace: "other", scope: requiredPair })!;
     const close = await prepareSessionHome(view, null);
     assert.deepEqual(readdirSync(join(view.dir, "skills")).sort(), ["paired", "personal"]);
-    const fresh = sessionHarnessHome({ ...f, workspace: "primary", scope: { activeHookIds: ["check"], fileKinds: ["subagent", "command"] } })!;
+    const old = sessionHarnessHome({ ...f, workspace: "other", scope: { ...requiredPair, requiredByEvent: undefined } })!;
+    const closeOld = await prepareSessionHome(old, null);
+    assert.equal(readFileSync(skill(old.dir, "paired"), "utf8"), managed);
+    await closeOld();
+    const empty = sessionHarnessHome({ ...f, workspace: "other", scope: { ...requiredPair, fileKinds: ["skill"] } })!;
+    const closeEmpty = await prepareSessionHome(empty, null);
+    assert.deepEqual(readdirSync(join(empty.dir, "skills")), ["personal"]);
+    await closeEmpty();
+    const fresh = sessionHarnessHome({ ...f, workspace: "primary", scope: { ...requiredPair, fileKinds: ["subagent", "command"] } })!;
     const closeFresh = await prepareSessionHome(fresh, null);
     assert.deepEqual(readdirSync(join(fresh.dir, "skills")).sort(), ["normal", "personal"]);
     assert.deepEqual(readdirSync(join(fresh.dir, "agents")), []);
@@ -280,6 +315,27 @@ function restartCase(t: { after: (fn: () => void) => void }) {
   const open = () => openSessionHome(id, view, null, ok, recovery);
   return { home, f, id, view, newView, recovery, open, ok, control };
 }
+
+test("같은 홈에서 같은 번호를 다시 써도 다른 웍스의 실행 설정과 종료 기록은 유지한다", { skip: process.platform === "win32" }, async t => {
+  const { f, id, view, recovery, open, ok } = restartCase(t);
+  const workspace = "another-workspace";
+  const second = sessionHarnessHome({ ...f, sessionId: id, workspace, scope: { fileKinds: ["skill"] } })!;
+  let observed = "";
+  const elsewhere = { ...recovery, workspace, observe: async (nonce?: string) => {
+    if (nonce) observed = id + ":14:$7:1234567891:" + nonce;
+    return observed;
+  } };
+  await open();
+  await openSessionHome(id, second, null, ok, elsewhere);
+  assert.notEqual(second.dir, view.dir);
+  await expireMissingSessionHomes(workspace, new Set([id]));
+  assert.ok(existsSync(view.dir) && existsSync(second.dir));
+  await closeSessionHome(id, ok, recovery);
+  assert.ok(!existsSync(view.dir));
+  assert.ok(existsSync(second.dir));
+  await closeSessionHome(id, ok, elsewhere);
+  assert.ok(!existsSync(second.dir));
+});
 
 test("재시작 · 확인된 실행의 종료 후에만 자기 설정을 정리한다", { skip: process.platform === "win32" }, async t => {
   const { f, id, view, newView, recovery, open, ok } = restartCase(t);
@@ -431,7 +487,7 @@ for (const harness of ["claude", "codex"]) {
   test("설치본 고정 · " + harness + " · 다음 일반 동기화로 바뀌는 스킬과 명령·에이전트를 읽지 않는다", { skip: process.platform === "win32" }, async t => {
     const { id, recovery, ok, home } = restartCase(t);
     const f = fixture(home, harness, undefined, "other");
-    const plan = () => sessionHarnessHome({ ...f, sessionId: id, workspace: "other", scope: { activeHookIds: ["check"] } })!;
+    const plan = () => sessionHarnessHome({ ...f, sessionId: id, workspace: "other", scope: requiredPair })!;
     const first = plan();
     const command = harness === "codex" ? "skills/run/SKILL.md" : "commands/run.md";
     const agent = harness === "codex" ? "agents/worker.toml" : "agents/worker.md";
@@ -474,7 +530,7 @@ for (const harness of ["claude", "codex"]) {
     const original = join(f.source, command);
     renameSync(original, original + ".old");
     linkSync(outer, original);
-    const view = sessionHarnessHome({ ...f, workspace: "other", scope: { activeHookIds: ["check"] } })!;
+    const view = sessionHarnessHome({ ...f, workspace: "other", scope: requiredPair })!;
     const clear = await prepareSessionHome(view, null);
     assert.equal(existsSync(skill(view.dir, "paired")), false);
     assert.equal(existsSync(skill(view.dir, "normal")), false);

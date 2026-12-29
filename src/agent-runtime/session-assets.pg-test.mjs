@@ -84,7 +84,7 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
       const profile = fs.mkdtempSync(path.join((await import("node:os")).tmpdir(), "lively-paired-"));
       try {
         const kit = path.join(profile, ".lively"), files = {};
-        for (const name of ["hooks/run-custom.mjs","hooks/sync-harness-assets.mjs","lib/session-mcp.mjs",
+        for (const name of ["hooks/run-custom.mjs","hooks/work-flag.mjs","hooks/sync-harness-assets.mjs","lib/session-mcp.mjs",
           "lib/lively-mcp-gateway.mjs","lib/lively-mcp-local.mjs"]) {
           fs.mkdirSync(path.dirname(path.join(kit,name)), { recursive:true });
           fs.writeFileSync(path.join(kit,name), body);

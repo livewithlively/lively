@@ -24,6 +24,7 @@ esac
   process.once("exit",()=>rmSync(terminal,{recursive:true,force:true}));
 }
 const D=new URL("../../dist",import.meta.url).href;
+const {stampForNew}=await import(D+"/terminal/legacy-chat-session.js");
 const [{itemsPool},{setupNodeUpgrade,nodeRpc,nodeSessionGone,nodeSupports},{NODE_OPS,NODE_WS_PATH,PROTO_VER},watch,{banLease,leaseOf,revokeLease},{appendSessionLog},{bindReopening},{restoreKey,restoreSerial},{REOPENED},{registerTerminal},{takeOver},{boxes,deliverQueued},{registerGatewayCapabilities},{kickOutbox}]=
   await Promise.all(["/db/client.js","/node/registry.js","/node/protocol.js","/agent-runtime/execution-watch.js","/agent-runtime/execution-lease.js","/v6/session-log-store.js",
     "/agent-runtime/reopen-in-place.js","/terminal/restore-line.js","/agent-runtime/transfer-texts.js","/terminal/routes.js","/agent-runtime/transfer-control.js",
@@ -61,7 +62,7 @@ async function computer(id="guest-"+randomBytes(8).toString("hex"), scoped=true)
   await sql("INSERT INTO org_node(id,name,owner_member,token_hash,guest) VALUES ($1,$1,$2,$3,$4::jsonb)",[id,P,sha(token),id.startsWith("guest-") ? JSON.stringify({state:"ready",at:new Date().toISOString()}) : null]);
   const start=a=>{
     if (c.rejectCreate) throw Error("열기 거절");
-    const at=a.input.preissued.id, row=shown(at,{harness:a.input.harness});
+    const at=a.input.preissued.id, row=shown(at,{harness:a.input.harness,runtimeRaw:stampForNew(a.input.harness)});
     c.rows.set(at,row); c.push(); return {...row,dir:"/다시/"+at};
   };
   const usual={gone:a=>!c.rows.has(a.id),list:()=>[...c.rows.values()],create:start,createAppSession:start,kill:a=>{ c.rows.delete(a.id); c.push(); return {}; },
@@ -248,7 +249,13 @@ try {
     const s=await live(g); let at=null; g.said.set(s.id,{create:async()=>{ at=(await leaseOf(s.id)).leaseUntil-Date.now(); g.rows.set(s.id,shown(s.id)); g.push(); return shown(s.id); }});
     await sql("UPDATE org_execution_lease SET lease_until=now()+interval '3 seconds' WHERE run_ref=$1",[s.id]); vanish(s); await reopened(s); assert.ok(at>50_000,"여는 때 남은 임대: "+at);
   });
-  test("N10 codex는 대화에 적힌 모델로 이어 연다",async()=>{ const s=await live(g,{cols:{harness:"codex",flags:{"--model":"옛 모델","--sandbox":"x"}},recorded:false}); vanish(s); await reopened(s); assert.deepEqual(heard(s,"create")[0].args.input.flags,{"--sandbox":"x"}); });
+  test("N10 codex는 대화에 적힌 모델로 이어 연다",async()=>{
+    const s=await live(g,{cols:{harness:"codex",flags:{"--model":"옛 모델","--sandbox":"x"}},recorded:false});
+    vanish(s); await reopened(s);
+    assert.equal(g.rows.get(s.id).runtimeRaw,"terminal");
+    assert.equal(heard(s,"sendKeys").length,1,"복원 안내를 터미널로 딱 한 번 보낸다");
+    assert.deepEqual(heard(s,"create")[0].args.input.flags,{"--sandbox":"x"});
+  });
   test("N11 기록은 남아도 이어 열 줄 모르는 AI는 까닭만 적는다",async()=>{ const s=await live(g,{cols:{harness:"antigravity"},recorded:false}); vanish(s); await lost(s); });
   test("N12 여럿이 한꺼번에 사라져도 저마다 한 번씩 연다",async()=>{ const c=await computer(), all=await Promise.all([live(c),live(c),live(c)]); c.rows.clear(); c.push(); await Promise.all(all.map(reopened)); for (const s of all) assert.equal(heard(s,"create").length,1); });
   const crash=s=>set(s.id,"end_note",{v:1,why:"harness_crash",at:1,code:137});
@@ -495,6 +502,28 @@ try {
       await assert.rejects(sessionHooks(user,{...nextClaim,harness}),e=>e.status===403);
       await assert.rejects(sessionHooks(user,sw.claim),e=>e.status===403);
       await verifyEnded(sw,true);
+      // 새 AI로 기록을 옮긴 직후 컴퓨터에서 열지 못해도 원래 AI로 돌아올 수 있다.
+      const back=await configured();
+      pc.said.set(back.id,pc.said.get(sw.id));
+      const change=harness=>press("POST","sessions/"+back.id+"/switch-ai",{harness});
+      await change("codex");
+      pc.rejectCreate=true;
+      try { await assert.rejects(restore(back)); } finally { pc.rejectCreate=false; }
+      await verifyEnded(back,true);
+      assert.equal((await state(back)).harness,"codex");
+      const {checkSessionHarnessSwitch}=await import(D+"/agent-runtime/session-assets.js");
+      await assert.rejects(checkSessionHarnessSwitch(back.id,P,"other",harness,true),e=>e.status===403);
+      const converted=Buffer.from(["user","assistant"].map(role=>JSON.stringify({type:"response_item",payload:{
+        type:"message",role,content:[{type:role==="user"?"input_text":"output_text",text:role==="user"?"질문":"응답"}]}})+"\n").join(""));
+      pc.said.set(back.id,{chatTranscriptStored:({offset,len})=>({found:true,size:converted.length,offset,
+        data:converted.subarray(offset,offset+len).toString("base64"),eof:offset+len>=converted.length})});
+      await change(harness);
+      const returned=(await restore(back)).session;
+      const reopenedInput=pc.heard.find(r=>r.at===returned.id && r.op==="create").args.input;
+      assert.equal(reopenedInput.harness,harness);
+      assert.equal(reopenedInput.assetScope.sessionId,returned.id);
+      const restoredUser=await verifyDbToken(reopenedInput.preissued.hookToken);
+      assert.deepEqual((await sessionHooks(restoredUser,{...reopenedInput.assetScope,harness,event:"SessionEnd"})).hooks.map(h=>h.id).sort(),[other,end].sort());
       const previous=await configured();
       await shelve(previous);
       await assert.rejects(resumeSessionAssets(previous.id,P,"codex"),e=>e.status===403);
@@ -545,6 +574,29 @@ try {
       }
     } finally {
       await sql("DELETE FROM org_hook WHERE id=ANY($1::text[])",[added]);
+    }
+  });
+  test("N41 원격 웍스 연결 실패 때 해당 시도에서 발급한 두 자격만 회수한다",async()=>{
+    const {withPreissuedIdentity}=await import(D+"/terminal/node-session-preissue.js");
+    const {verifyDbToken}=await import(D+"/org/store/tokens.js");
+    const {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
+    for (const replace of [false,true]) {
+      let issued, release;
+      await withPreissuedIdentity({userId:P},{kind:"human",harness:"claude"},async (created,revoke)=>{
+        issued=created.preissued;
+        release=revoke;
+        return {id:issued.id};
+      });
+      const {id,hookToken,mcpToken}=issued;
+      const same=async tok=>(await verifyDbToken(tok))?.sessionCredential?.sessionId===id;
+      assert.equal(await same(hookToken),true);
+      assert.equal(await same(mcpToken),true);
+      const later=replace && [await mintSessionHookToken(P,id),await mintSessionMcpToken(P,id)];
+      assert.equal(typeof release,"function");
+      await release();
+      assert.equal(!!await verifyDbToken(hookToken),false);
+      assert.equal(!!await verifyDbToken(mcpToken),false);
+      if (later) for (const token of later) assert.equal(await same(token),true,"늦게 온 종료 확인이 새 자격을 회수했다");
     }
   });
   test("N40 같은 번호로 다시 연 직후, 이전 실행에서 인증을 마친 종료 보고는 두 경로 모두 버린다",async()=>{
@@ -623,6 +675,13 @@ try {
     const first=randomBytes(16).toString("hex"), second=randomBytes(16).toString("hex");
     const {noteSeat}=await import(D+"/agent-runtime/box-live.js");
     const moved={id:unissued,owner:P,conversation:null};
+    // 별도 자격과 선택표가 없는 공용 대화도 같은 초에 다시 열면 이전 삭제는 거부한다.
+    const {prepareSessionTermination}=await import(D+"/agent-runtime/session-termination.js");
+    await start(first);
+    const stale=await prepareSessionTermination(unissued,{owner:P,created:t0});
+    await start(second);
+    await assert.rejects(stale({forget:true}),{status:409});
+    assert.equal((await state(moved)).end_note?.reportId,second);
     await start(first);
     assert.equal(await noteSeat(itemsPool,moved,g.id,"/node"),true);
     assert.equal((await state(moved)).end_note,null,"원격으로 가면 옛 중앙 보고 번호를 걷는다");

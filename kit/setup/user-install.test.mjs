@@ -317,7 +317,7 @@ bashKept ? ok("⑤ 다른 matcher 의 동일 스크립트 항목 보존") : bad(
   install(homeA, member);
   const { createHash } = await import("node:crypto");
   const installed = existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")) : null;
-  const parts = ["hooks/run-custom.mjs", "hooks/sync-harness-assets.mjs", "lib/session-mcp.mjs",
+  const parts = ["hooks/run-custom.mjs", "hooks/work-flag.mjs", "hooks/sync-harness-assets.mjs", "lib/session-mcp.mjs",
     "lib/lively-mcp-gateway.mjs", "lib/lively-mcp-local.mjs"];
   installed?.version === 2 && parts.every(f => installed.files[f] ===
     createHash("sha256").update(readFileSync(join(homeA, ".lively", f))).digest("hex"))

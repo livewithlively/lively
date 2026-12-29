@@ -395,11 +395,31 @@ async function switchSelection(source: Stored, harness: string) {
   return { row: next, available };
 }
 
+// AI 전환은 먼저 대화 기록을 옮기고 복원할 때 실행 설정을 넘긴다. 복원에 실패한 동안에는
+// 두 AI가 다를 수 있다. 마지막 실행이 끝난 뒤 중앙이 같은 소유자의 기록을 옮긴 경우만 인정한다.
+async function verifySwitch(db: Db, source: Stored, harness: string) {
+  if (!source.ended || !source.applied.endOwnerVerified) throw denied();
+  const changed = await db.query(`SELECT 1 FROM org_session_state s JOIN org_session_conv c
+      ON c.tenant_id=s.tenant_id AND c.box_id=s.id AND c.conv_uuid=s.claude_session_id AND c.owner=s.owner
+    JOIN org_session_assets a ON a.session_id=s.id AND a.tenant_id=s.tenant_id
+    WHERE s.tenant_id=$1 AND s.id=$2 AND s.owner=$3 AND s.harness=$4 AND s.superseded_by IS NULL
+      AND a.member_id=s.owner AND a.run_id=$5 AND a.revision=$6 AND a.harness=$7
+      AND a.selection=$8::jsonb AND a.applied=$9::jsonb
+      AND c.continues IS NOT NULL AND c.first_seen>=a.ended_at FOR SHARE OF s`,
+    [workspace(), source.sessionId, source.memberId, harness, source.runId, source.revision, source.harness,
+      source.selection, source.applied]);
+  if (!changed.rowCount) throw denied();
+}
+
 export async function checkSessionHarnessSwitch(sessionId: string, memberId: string, from: string, to: string, supported: boolean) {
   const source = await getStored(sessionId);
   if (!source) return;
   if (!supported) throw new HttpError(409, "이 컴퓨터의 라이블리를 업데이트해야 대화별 설정을 이어갈 수 있습니다.");
-  if (source.memberId !== memberId || source.harness !== from) throw denied();
+  if (source.memberId !== memberId) throw denied();
+  if (source.harness !== from) {
+    if (source.harness !== to) throw denied();
+    await verifySwitch(itemsPool, source, from);
+  }
   const { row, available } = await switchSelection(source, to);
   prepared(row, available, liveAssets(row, available, true));
 }
@@ -426,15 +446,7 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
   delete applied.endOwnerVerified;
   const runId = targetId === sessionId ? source.runId : "session:" + targetId;
   await withTx(async db => {
-    if (switching) {
-      // 클라이언트가 보낸 이름만으로 바꾸지 않는다. 종료한 바로 그 판 뒤에 중앙이 기록한 전환인지 확인한다.
-      const changed = await db.query(`SELECT 1 FROM org_session_state s JOIN org_session_conv c
-          ON c.tenant_id=s.tenant_id AND c.box_id=s.id AND c.conv_uuid=s.claude_session_id AND c.owner=s.owner
-        JOIN org_session_assets a ON a.session_id=s.id AND a.tenant_id=s.tenant_id
-        WHERE s.tenant_id=$1 AND s.id=$2 AND s.owner=$3 AND s.harness=$4 AND s.superseded_by IS NULL
-          AND c.continues IS NOT NULL AND c.first_seen>=a.ended_at FOR SHARE OF s`, [workspace(), sessionId, memberId, harness]);
-      if (!changed.rowCount) throw denied();
-    }
+    if (switching) await verifySwitch(db, source, harness);
     // 설정을 읽은 뒤 같은 번호가 다시 열렸거나 소유·판·선택이 바뀌었다면 덮어쓰지 않는다.
     const same = await db.query(`SELECT 1 FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2
         AND member_id=$3 AND run_id=$4 AND revision=$5 AND harness=$6 AND (ended_at IS NOT NULL)=$7

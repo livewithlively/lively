@@ -35,6 +35,7 @@ export interface AppProperties extends AppSummary {
   provider: string | null;
   origin: 'builtin' | 'custom' | 'modified' | null;
   version: string | null;
+  has_server?: boolean;
   running: boolean | null;
   error: string | null;
   checked_at: string | null;
@@ -140,7 +141,7 @@ function render(p: AppProperties, navigate: (href: string) => void, signal: Abor
   return el('div', {},
     group(p.title, { right: settings ? button('설정 열기', () => navigate(settings)) : null },
       row('설치 상태', null, status(appState(p), p.status === 'failed' ? 'bad' : p.status === 'active' ? 'ok' : '')),
-      row('실행 상태', null, value(p.running == null ? '확인하지 못함' : p.running ? '실행 중' : '실행 중지')),
+      row('실행 상태', null, value(p.has_server === false ? '별도 서버 없음' : p.running == null ? '확인하지 못함' : p.running ? '실행 중' : '실행 중지')),
       p.provider ? row('제공자', null, value(p.provider)) : null,
       p.origin ? row('출처', null, value(origins[p.origin])) : null,
       row('버전', null, value(p.version || '확인하지 못함')),

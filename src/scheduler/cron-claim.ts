@@ -16,14 +16,18 @@ const HEARTBEAT_MS = 30_000;
 export async function claimCron(job: StoredCron, manual: boolean) {
   const token = randomUUID();
   const key = [job.id, job.tenant_id, token];
+  // 앞선 위탁의 결과가 도착하면 상태와 updated_at만 바뀐다. 수동 요청은 그 사이에도
+  // 같은 설정·같은 마지막 실행이라면 진행한다. 시계는 예약 시각 판정에 쓴 updated_at도 대조한다.
   const acquired = await itemsPool.query(
     `UPDATE org_cron SET claim_id=$3, claim_until=clock_timestamp()+$4*interval '1 second'
        WHERE id=$1 AND tenant_id=$2 AND tenant_id=${TENANT_DEFAULT_EXPR}
          AND (claim_until IS NULL OR claim_until<=clock_timestamp())
          AND (enabled OR $5::boolean) AND ${CRON_DEFINITION}=$6::jsonb
-         AND date_trunc('milliseconds',updated_at)=$7::timestamptz
+         AND ($5::boolean OR date_trunc('milliseconds',updated_at)=$7::timestamptz)
+         AND interval_sec=$9 AND max_fail_streak IS NOT DISTINCT FROM $10::integer
          AND date_trunc('milliseconds',last_run_at) IS NOT DISTINCT FROM $8::timestamptz`,
-    [...key, LEASE_SECONDS, manual, cronDefinition(job), job.updated_at, job.last_run_at]);
+    [...key, LEASE_SECONDS, manual, cronDefinition(job), job.updated_at, job.last_run_at,
+      job.interval_sec, job.max_fail_streak ?? null]);
   if (acquired.rowCount !== 1) return null;
   let pending = false;
   const renew = async () => {

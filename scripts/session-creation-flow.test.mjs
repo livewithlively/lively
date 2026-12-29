@@ -108,3 +108,96 @@ for (const kind of ['auxiliary', 'human', null]) {
     });
   }
 }
+
+// /restore의 실제 생성·소속 기록 구간을 실행한다. 서로 다른 번호와 반환값을 사용해
+// 원본이나 다른 노드가 돌려준 번호를 정리하는 실수도 검출한다.
+const routes = fs.readFileSync(new URL('../src/terminal/routes.ts', import.meta.url), 'utf8');
+const restoreAt = routes.indexOf('app.post("/api/ui/terminal/sessions/:id/restore"');
+function restorePart(start, stop) {
+  const i = routes.indexOf(start, restoreAt), j = routes.indexOf(stop, i);
+  assert.ok(restoreAt >= 0 && i > restoreAt && j > i, '복원 구간을 찾지 못했다');
+  return routes.slice(i, j)
+    .replace('await import("../agent-runtime/session-assets.js")', 'assets')
+    .replace('await import("../apps/session-apps.js")', 'apps');
+}
+const restoreSteps = {
+  node: restorePart('const remoteInput = await prepareRemoteAppSession(input, owner)', 'await mirrorNodeSession({ ...session, invites }'),
+  box: restorePart('const sameId = await sameIdRestoreOn(goneVerdict)', 'const inRow = mappedId'),
+};
+const tenantFn = source.statements.find(s => ts.isVariableStatement(s) &&
+  s.declarationList.declarations.some(d => d.name.getText(source) === 'recordSessionTenant'));
+const restoreHelpers = [tenantFn.getText(source).replace(/^export /, ''),
+  ...guards('../node/provision-remote', ['bindNodeSessionProjectOrKill']),
+  ...guards('../sessions/gateway-capabilities', ['stageSessionCarry'])].join('\n');
+for (const [host, body] of Object.entries(restoreSteps)) {
+  const js = ts.transpileModule(restoreHelpers + '\nasync function restore() {\n' + body + '\n}', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText;
+  test(`복원 직후 ${host} 소속 기록 실패 시 종료 확인과 이번 승계만 연결한다`, async () => {
+    const original = 'box-m-11111111', next = 'box-m-22222222', member = 'm';
+    for (const failure of host === 'node' ? ['tenant', 'project', 'none'] : ['tenant', 'reuse', 'none']) {
+      for (const reply of failure === 'none' ? ['ok'] : host === 'node' ? ['ok', 'timeout', 'negative'] : ['ok', 'timeout']) {
+        const calls = [], same = failure === 'reuse', target = same ? original : next;
+        const kill = async sid => {
+          calls.push(['kill', sid]);
+          if (reply === 'timeout') throw Error('no confirmation');
+          return { ok: reply === 'ok' };
+        };
+        const pickup = async (from, to, undo) => {
+          calls.push(['carry', from, to]);
+          undo.push(async () => { calls.push(['rollback', to]); });
+          return 1;
+        };
+        const input = { projectId: 6933, harness: 'claude' };
+        const deps = {
+          HttpError, id: original, owner: member, input, nodeId: 'node', invites: [], hostProfile: false,
+          home: {}, st: {}, projRef: {}, modelPlan: {}, boxPlan: {}, mappedId: null, goneVerdict: true,
+          logger: { error() {}, warn() {} }, currentTenant: () => ({ id: 'w' }), PRIMARY_TENANT_ID: 'primary',
+          setSessionWorkspace: async sid => {
+            calls.push(['tenant', sid]);
+            if (failure === 'tenant' || same) throw Error('tenant failed');
+          },
+          setExecutionSessionProject: async ({ id }) => {
+            calls.push(['project', id]);
+            return failure === 'project' ? null : { desired_revision: 1 };
+          },
+          markExecutionSessionApplied: async () => {}, revokeSessionHookToken: async () => {},
+          nodeSupports: () => true, lendLogins: async () => {}, registerSessionInstance: async () => {},
+          prepareRemoteAppSession: async i => i, apps: { carrySessionApps: pickup },
+          assets: { resumeSessionAssets: async () => ({ runId: 'run' }), endSessionAssets: async (sid, run) => { calls.push(['end', sid, run]); } },
+          withPreissuedIdentity: async (_user, i, open) => open({ ...i, preissued: { id: next } }, async () => { calls.push(['revoke', next]); }),
+          relayNodeOp: async (_node, op, args) => op === 'create' ? { id: next } : kill(args.id),
+          nodeRpc: async (_node, op, args) => { assert.equal(op, 'kill'); return kill(args.id); },
+          sameIdRestoreOn: async () => same, normalizeSessionKind: () => 'human', carriedSourceOf: () => 'human',
+          createSession: async (_user, i, ready) => {
+            if (i.carryAppsFrom) {
+              const undo = [];
+              await pickup(i.carryAppsFrom, target, undo);
+              ready?.(undo[0]);
+            }
+            return { id: target };
+          },
+          killSession: async (_user, sid) => { await kill(sid); },
+        };
+        const run = new Function(...Object.keys(deps), js + '\nreturn restore;')(...Object.values(deps));
+        if (failure === 'none') await run();
+        else await assert.rejects(run(), { status: failure === 'project' ? 503 : 500 });
+        const expected = same ? [] : [['carry', original, target]];
+        expected.push(['tenant', target]);
+        if (host === 'node' && (failure === 'project' || failure === 'none')) expected.push(['project', target]);
+        if (failure !== 'none') {
+          expected.push(['kill', target]);
+          if (host === 'node' && failure === 'tenant' && reply === 'ok') expected.push(['revoke', target]);
+          if (!same && reply === 'ok') {
+            if (host === 'node') expected.push(['end', target, 'run']);
+            expected.push(['rollback', target]);
+          }
+          if (host === 'node' && failure === 'project') {
+            expected.push(['revoke', target]);
+          }
+        }
+        assert.deepEqual(calls, expected, `${host}/${failure}/${reply}`);
+      }
+    }
+  });
+}

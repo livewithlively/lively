@@ -11,10 +11,6 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { sandboxEnv, WIN } from "../testlib/os-sandbox.mjs";
-import { sessionHarnessHome, prepareSessionHome, sessionHomeEnv } from "../../dist/terminal/session-harness-home.js";
-import { ensureCodexHooksTrusted } from "../../dist/terminal/codex-hook-trust-apply.js";
-import { CodexAppServer, stdioTransport } from "../../dist/terminal/harness-io/codex-app-server.js";
-import { appPluginArgs, materializePreparedAppAssets } from "../../dist/apps/session-assets.js";
 
 const exec = promisify(execFile);
 const sync = fileURLToPath(new URL("./sync-harness-assets.mjs", import.meta.url));
@@ -46,6 +42,7 @@ const mock = (req, res, current) => {
 };
 
 async function codexState(env, cwd) {
+  const { CodexAppServer, stdioTransport } = await import("../../dist/terminal/harness-io/codex-app-server.js");
   const transport = stdioTransport({ env, cwd });
   const { onClose } = transport;
   const closed = new Promise(resolve => { transport.onClose = cb => onClose(why => { cb(why); resolve(); }); });
@@ -60,10 +57,9 @@ async function codexState(env, cwd) {
   } finally { server.close(); await closed; }
 }
 
-async function claudeState(env, cwd, home, app) {
+async function claudeState(env, cwd, home, plugin = []) {
   const marker = join(home, "hook");
   write(marker, "");
-  const plugin = app ? appPluginArgs("claude", app) : [];
   const { stdout } = await exec("claude", ["-p", "--verbose", "--output-format", "stream-json",
     "--model", "claude-sonnet-4-6", "--no-session-persistence", ...plugin, "test"], { cwd, env, timeout: 70_000 });
   const rows = stdout.trim().split("\n").map(line => JSON.parse(line));
@@ -74,6 +70,9 @@ async function claudeState(env, cwd, home, app) {
 
 for (const harness of ["claude", "codex"]) {
   test(harness + " · 설치된 웍스 스킬은 대화별로 가리고 개인 스킬과 훅을 유지한다", { skip: WIN }, async t => {
+    // 윈도우의 키트 시험은 게이트웨이를 빌드하지 않는다. 실행 시험 안에서만 빌드한 모듈을 읽는다.
+    const { sessionHarnessHome, prepareSessionHome, sessionHomeEnv } = await import("../../dist/terminal/session-harness-home.js");
+    const { appPluginArgs, materializePreparedAppAssets } = await import("../../dist/apps/session-assets.js");
     const tmp = realpathSync(mkdtempSync(join(tmpdir(), "lively-session-home-")));
     t.after(() => rmSync(tmp, { recursive: true, force: true }));
     const home = join(tmp, "home"), source = join(home, "." + harness), cwd = join(tmp, "workspace");
@@ -102,6 +101,7 @@ for (const harness of ["claude", "codex"]) {
       write(join(home, ".claude.json"), '{"hasCompletedOnboarding":true}');
       write(join(source, "settings.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: 'echo start >> "$HOME/hook"' }] }] } }));
     } else {
+      const { ensureCodexHooksTrusted } = await import("../../dist/terminal/codex-hook-trust-apply.js");
       env.CODEX_HOME = source;
       const configFile = join(source, "config.toml");
       write(configFile, 'cli_auth_credentials_store = "file"\n[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "node ' + home + '/.lively/hooks/none.mjs"\n');
@@ -128,10 +128,17 @@ for (const harness of ["claude", "codex"]) {
         { path: "plugin/.claude-plugin/plugin.json", body: '{"name":"sample"}' },
         { path: "plugin/skills/scope-new/SKILL.md", body: personal.replace("scope-personal", "scope-new") },
       ]);
-      assert.deepEqual(await state(isolated, cwd, home, app), ["sample:scope-new", "scope-personal"]);
+      assert.deepEqual(await state(isolated, cwd, home, appPluginArgs("claude", app)), ["sample:scope-new", "scope-personal"]);
     }
     assert.equal(readFileSync(old, "utf8"), contents);
-    const selected = () => sessionHarnessHome({ home, harness, scope: { activeHookIds: ["scope-check"] } });
+    const activeHookIds = ["scope-check"];
+    const optional = sessionHarnessHome({ home, harness, scope: { activeHookIds, requiredHooks: [], requiredEvents: [] } });
+    const clearOptional = await prepareSessionHome(optional, null);
+    assert.ok(!existsSync(join(optional.dir, "skills", name, "SKILL.md")));
+    await clearOptional();
+    const selected = () => sessionHarnessHome({ home, harness, scope: {
+      activeHookIds, requiredHooks: ["scope-check"], requiredEvents: ["PreToolUse"], requiredByEvent: { PreToolUse: ["scope-check"] },
+    } });
     const kept = selected(), release = await prepareSessionHome(kept, null);
     // 같은 사용자의 일반 대화가 다른 짝훅을 요구하는 새 판을 받은 뒤에도 먼저 연 대화는 그대로다.
     current = { ...asset, paired_hook_id: "changed", content_hash: "2", body: "changed immediately after launch" };

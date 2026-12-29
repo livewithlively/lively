@@ -35,6 +35,11 @@ try {
   assert.equal(await ready("codex"), true, "코덱스 프로필을 설치했다");
   assert.equal(await ready("claude"), false, "코덱스에만 연결한 설치본이다");
   install("claude");
+  const flag = join(home, ".lively","hooks","work-flag.mjs");
+  const installed = readFileSync(flag);
+  writeFileSync(flag, "// 이전 판은 실행별 종료 보고 번호를 보내지 않는다.\n");
+  for (const key of ["claude","codex"]) assert.equal(await ready(key), false, "오래된 종료 보고 파일을 거절한다");
+  writeFileSync(flag, installed);
   for (const harness of ["claude","codex"]) {
     const source = profile(harness);
     assert.equal(await ready(harness), true, harness + " 실제 실행 프로필에 연결했다");
@@ -49,7 +54,7 @@ try {
       assert.equal(await ready(harness,view.dir), true, "이미 연 대화의 설정은 유지한다");
     } finally { await release(); }
   }
-  console.log("사용자별 설치본 및 대화별 설정 14건 통과");
+  console.log("사용자별 설치본 및 대화별 설정 16건 통과");
 } finally {
   rmSync(tmp,{recursive:true,force:true});
 }

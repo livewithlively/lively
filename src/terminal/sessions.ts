@@ -46,7 +46,7 @@ import { memberModelMenus } from "./member-model-menus.js";
 import { ensureCodexHooksTrusted } from "./codex-hook-trust-apply.js";   // #4135 후속 — «Hooks need review» 를 미리 지운다   // #1631·#2478 — 첫 실행 «폴더 신뢰» 물음이 첫 지시를 삼키던 것
 import { autoTrustWorkspace } from "./session-create-guards.js";
 import { ensureGitHome } from "../org/credentials/git-credential-materialize.js";
-import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #2165 — DB 를 타는 자격 주입은 게이트웨이 능력이다
+import { gatewayCapability, type SessionCarry } from "../sessions/gateway-capabilities.js";   // #2165 — DB 를 타는 자격 주입은 게이트웨이 능력이다
 import { sessionTokenFilePath } from "./session-token-file.js";
 import { sessionHarnessHome, sessionHomeLaunch, hookReportId, bindSessionHomeExit, openSessionHome, closeSessionHome, expireMissingSessionHomes, sessionHomeRefArgv, type SessionHomeRecovery } from "./session-harness-home.js";
 import { memberAiConnectorsBlocked } from "./claude-ai-connectors-policy.js";   // #4427 · #6302 — 판(claude·codex)·대화 런타임 한 벌 판정
@@ -603,7 +603,8 @@ export async function prepareMemberHome(user: LivelyUser, at: ExecAt): Promise<v
   }
 }
 
-export async function createSession(user: LivelyUser, input: CreateInput): Promise<SessionInfo> {
+// 웍스 기록은 호출자가 마친다. 복원 승계를 되돌릴 함수는 통신용 입력·응답에 싣지 않는다.
+export async function createSession(user: LivelyUser, input: CreateInput, onCarry?: (rollback: SessionCarry["rollback"]) => void): Promise<SessionInfo> {
   // 디스크 가드(#813 T5) — **맨 앞**에서 막는다. 세션은 워크트리 체크아웃 + 의존성 설치로 디스크를 크게 먹는데,
   //  꽉 차면 Postgres 가 죽어 전 기능이 500 이 되고 공간을 비워도 수동 재시작이 필요하다(2026-07-13 실증).
   //  기존 세션·읽기는 막지 않는다 — 더 붓지만 못하게 할 뿐이다. 임계치는 관리탭 저장소 정책(사용률 + 여유 바닥 #4780).
@@ -965,14 +966,20 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //   (앱 칸·store_* 가 이 기록을 본다 — 컨테이너 안 tmux 든 아니든 같다). 검증을 다 지난 **뒤**, 만들기 직전이다 — 검증에서 막힌
   //   복원(잠긴 폴더 등)이 한 번도 안 뜬 id 에 붙은 앱을 남기지 않게. 만들기가 실패하면 되돌린다(dropCarried). 실패해도 세션은 뜬다.
   const appFolders = gatewayCapability("sessionAppFolders");
-  let carried = false;
-  if (appFolders && input.carryAppsFrom && input.carryAppsFrom !== id) {
-    carried = (await appFolders.carry(input.carryAppsFrom, id).catch((e) => {
-      console.warn(`[terminal] 붙은 앱 승계 실패(${input.carryAppsFrom} → ${id}) — 세션은 계속:`, (e as Error)?.message ?? e);
-      return 0;
-    })) > 0;
-  }
-  const dropCarried = (): Promise<void> => (carried && appFolders ? appFolders.drop(id).then(() => undefined, () => undefined) : Promise.resolve());
+  let carried: SessionCarry | undefined;
+  const carryFolders = async () => {
+    if (appFolders && input.carryAppsFrom && input.carryAppsFrom !== id) {
+      carried = await appFolders.carry(input.carryAppsFrom, id).catch((e) => {
+        console.warn(`[terminal] 붙은 앱 승계 실패(${input.carryAppsFrom} → ${id}) — 세션은 계속:`, (e as Error)?.message ?? e);
+        return undefined;
+      });
+    }
+  };
+  // 컨테이너를 요청할 때는 붙일 폴더를 이미 알아야 한다. 네이티브의 전용 자격과 설정은
+  // 판을 열기 직전까지 검사하므로, 검사를 통과한 뒤에만 새 번호로 앱과 담당을 옮긴다.
+  const deferNativeCarry = !osUser && !!assetScope;
+  if (!deferNativeCarry) await carryFolders();
+  const dropCarried = (): Promise<void> => carried?.rollback().catch(() => undefined) ?? Promise.resolve();
   // 실행 모드 세션(#1007+) — 이 pane 의 하네스만 그 모드로. MCP 헤더 `x-lively-mode: ${LIVELY_MODE:-}` 가 이 env 를 확장해
   //  게이트웨이가 이 세션의 요청에만 모드를 강제한다(readonly=쓰기 툴 소거 · incognito=lively 전체 차단). **per-session env 라 동시 실행 세션 중 이것만, 나머지는 정상**(사용자 요구).
   //  ⚠ pane env 는 exec 시점 고정 → **새 세션부터** 적용(LANG #633·TZ #778·SESSION_ID #852 와 동일 성질).
@@ -1173,7 +1180,6 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //  #4135 — 노드 세션은 여기가 노드라 굽지 못한다(DB 없음 → 늘 null 이었다). 게이트웨이가 relay 전에 이 id 로 구워 보낸 것
     //   (input.preissued, id 가 위에서 받아 준 그것일 때만)을 그대로 싣는다. 중앙 경로는 종전대로 여기서 굽는다.
     if (assetScope && !await checkKit(null)) {
-      await dropCarried();
       throw new HttpError(409, "이 컴퓨터에 설치된 라이블리에서 대화별 설정을 확인하지 못했습니다. 라이블리를 업데이트한 뒤 다시 열어 주세요.");
     }
     const pre = input.preissued && input.preissued.id === id ? input.preissued : null;
@@ -1298,6 +1304,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       if (assetScope && !await checkKit(launchAt, true)) {
         throw new HttpError(409, "대화 준비 중 훅 설정이 달라졌습니다. 다시 열어 주세요.");
       }
+      if (deferNativeCarry) await carryFolders();
       return tmux(bindSessionHomeExit(args, launch, id, view, created));
     }, sessionHomeRecovery(id));
   }
@@ -1368,7 +1375,10 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
         await markExecutionSessionApplied(id, ownerId(user), cur.desired_revision).catch(() => { /* desired가 정본이고 applied는 진단값 */ });
       } catch (e) {
         // 방금 만든 세션만 롤백한다. 사용자 작업이 시작되기 전이며 첫 지시도 아직 큐에 넣지 않았다.
-        await tmuxKill(id).catch(() => undefined);
+        // 종료가 확인되지 않으면 실행 중인 판의 앱과 담당을 유지한다.
+        const gone = await tmuxKill(id).then(() => true, () => false);
+        if (gone && inside) await dropOwnRow();
+        if (gone) await dropCarried();
         throw new HttpError(503, `프로젝트 소속을 기록하지 못해 세션 생성을 취소했습니다: ${(e as Error)?.message ?? e}`);
       }
     }
@@ -1438,6 +1448,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //   (v2/main.ts — `have !== want` → renderRoute). 그 재렌더는 터미널 iframe 을 파괴·재생성하므로 사람 눈에는
   //   «클로드 코드가 떴다가 하얘졌다가 다시 뜬다» 로 보인다(원준·상민 신고 2026-09-04, 실측으로 확인).
   //   서버는 이 값을 **이미 알고 있다**(위에서 프로젝트를 선생성하고 @box_project 까지 박았다) — 안 실을 이유가 없었다.
+  if (carried) onCarry?.(dropCarried);
   return { id, label, labelSource, harness: harness.key, dir: target, autoApprove: !!input.autoApprove, owner: ownerId(user), owned: true, created: createdSec, attached: false, invites, flags: appliedFlags,
     ...(input.projectId ? { projectId: Number(input.projectId) } : {}),
     ...(input.appId ? { appId: String(input.appId) } : {}),

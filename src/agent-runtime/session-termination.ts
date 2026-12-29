@@ -16,8 +16,8 @@ const changed = () => new HttpError(409, "이 대화가 다른 자리에서 열�
 async function generation(id: string, tenant: string, remote: boolean, db: Db, lock: boolean) {
   const guard = lock ? " FOR UPDATE" : "";
   const args = [id, tenant];
-  const state = (await db.query<{ owner: string; node_id: string | null; created: string | null }>(
-    `SELECT owner,node_id,created,harness,superseded_by FROM org_session_state
+  const state = (await db.query<{ owner: string; node_id: string | null; created: string | null; report_id: string | null }>(
+    `SELECT owner,node_id,created,harness,superseded_by,end_note->>'reportId' AS report_id FROM org_session_state
       WHERE id=$1 AND tenant_id=$2${guard}`, args)).rows[0];
   // 이전 판에서 연 일반 세션은 선택 표나 세션 자격 칸이 없어도 보관할 수 있다.
   const present = (await db.query("SELECT to_regclass('org_session_assets') IS NOT NULL AS present")).rows[0].present;
@@ -51,6 +51,7 @@ export async function prepareSessionTermination(id: string, expected: Target = {
     await withTx(async client => {
       const now = await generation(id, tenant, !!expected.nodeId, client, true);
       // 같은 실행 번호와 설정 판으로 복원할 때도 자격과 자산 행은 새로 발급한다.
+      // 공용 로그인 대화는 별도 자격·자산이 없어도 같은 초에 다시 열면 종료 보고 번호가 바뀐다.
       if (!isDeepStrictEqual(first.state, now.state) ||
           !isDeepStrictEqual(first.assets, now.assets) ||
           now.tokens.some(t => !first.tokens.some(p => p.token_hash === t.token_hash)) ||

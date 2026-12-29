@@ -76,6 +76,7 @@ async function run() {
     return reply({
       kind, id, title: found?.title || '위키', status: found?.status || 'active',
       provider: '시험', origin: id === 'distill' ? distill : found ? 'modified' : 'builtin', version: '1.0', running: null,
+      ...(id === 'knowledge' && kind === 'screen' ? { has_server:false } : {}),
       checked_at: null, session_id: session, error: id === 'bad' ? '기동에 실패했습니다.' : null,
       settings: id === 'bad' ? 'https://forbidden.test/' : '#/system/tools',
       recommendations: id === 'news' ? [...recommendations, { ...recommendations[0], app: 'wrong', title: '다른 앱' }]
@@ -99,10 +100,15 @@ async function run() {
     props[0].click();
   };
   check(!tile('꺼진 앱') && !tile('실패한 앱'), '중지 앱을 실행용 목록에서 제외');
+  for (const alias of ['컴퍼니 브레인', '컴퍼니브레인', 'Company Brain']) {
+    search(alias);
+    check(tile('WIKI') && tile('자료') && tile('수집 · 증류'), alias + '으로 관련 앱을 함께 찾는다');
+  }
   search('위키');
   openTile('WIKI');
   await wait();
   check(last().kind === 'screen' && last().id === 'knowledge' && !last().session, '기본 화면 식별');
+  check(detailText().includes('별도 서버 없음'), '서버가 필요 없는 기본 화면');
   check(detailText().includes('선택 안 함') && !detailText().includes('도구 1'), '세션 미선택과 접힌 목록');
   find('.st-fb', selection()).click();
   check(detailText().includes('도구 12') && !detailText().includes('도구 13'), '첫 열두 개만 읽기');
@@ -120,6 +126,7 @@ async function run() {
   openTile('회사 위키');
   await wait();
   check(last().kind === 'installed' && last().id === 'knowledge' && detailText().includes('수정한 앱'), '같은 키의 수정 앱 구분');
+  check(!detailText().includes('별도 서버 없음') && detailText().includes('확인하지 못함'), '서버 정보가 없는 구판은 미확인');
   press('Escape');
   search('');
   for (const a of apps.slice(0, 3)) {
