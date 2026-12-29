@@ -943,8 +943,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     res.json(await sessionFootprint(nodeId, sessionId, owner));
   }));
 
-  // 고른 범위까지 함께 지운다(#1850 P2) — 대화 기록 + 이 세션이 만든 지식·프로젝트·작업 기록,
-  //  그리고 이 세션이 **고친** 지식은 세션 직전 판으로 되돌린다.
+  // 세션을 지울 때 이전 화면이 보낸 knowledge와 revert는 무시한다.
   //  ⚠ DELETE(대화만)와 나눠 둔 이유: 지울 목록이 본문에 실려야 하고, 대화만 지우는 종전 경로를 깨지 않기 위해.
   app.post("/api/ui/v6/sessions/:id/purge", auth, wrap(async (req, res) => {
     const requester = idOf(userOf(req));
@@ -957,29 +956,15 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (denied) throw new HttpError(denied.status, denied.message);
 
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const strArr = (v: unknown): string[] => Array.isArray(v) ? v.map(String).filter((x) => x.length > 0 && x.length <= 200).slice(0, 500) : [];
     const numArr = (v: unknown): number[] => Array.isArray(v) ? v.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500) : [];
 
-    // ⚠ 사람이 고른 것만 지운다 — 그런데 그 목록을 **그대로 믿지 않는다**. 지금 다시 발자국을 조회해
-    //  '이 세션이 실제로 남긴 것' 안에 있는 이름만 남긴다. 안 그러면 이 엔드포인트가 임의의 지식·프로젝트를
-    //  지우는 통로가 된다(자기 세션 하나만 있으면 남의 지식 이름을 실어 보낼 수 있다).
-    //  규칙 B(원준 2026-08-24) 도 여기서 **서버가** 지킨다 — 그 뒤에 남이 손댄 지식·프로젝트, 다른 세션이 붙은 프로젝트는
-    //  화면이 못 고르게 하지만, 화면을 믿지 않고 한 번 더 거른다. 세션 하나를 버리며 남의 작업을 날릴 수는 없다.
+    // 세션에 속한 항목인지 다시 확인한다. 다른 세션이 붙거나 이후 수정된 프로젝트는 보존한다.
     const fp = await sessionFootprint(nodeId, sessionId, owner);
-    //  '만든 것'은 첫 감사 행의 actor 가 주인인 것만 온다(sessionFootprint) — 남의 문서는 애초에 이 집합에 없다(#1850 P4).
-    //  others_during(창 안에 다른 사람 손이 닿은 것)은 규칙 B 의 반쪽 — 되돌리기·삭제 어느 쪽도 하지 않는다.
-    const okCreated = new Set(fp.knowledge_created.filter((k) => !k.touched_after && !k.others_during).map((k) => k.name));
-    const okEdited = new Set(fp.knowledge_edited.filter((k) => !k.touched_after && !k.others_during).map((k) => k.name));
     const okProjects = new Set(fp.projects.filter((p) => p.created_here && !p.touched_after && p.other_sessions === 0).map((p) => p.id));
-    const knowledge = strArr(b.knowledge).filter((n) => okCreated.has(n));
-    //  자료는 지식에 묶인다 — 지식에 붙은 자료(linked)는 **그 지식을 실제로 지울 때만** 함께 지운다. 종전엔 "만든 지식 지우기"를
-    //  풀어도 자료가 지워져 인용은 남고 근거가 사라졌다. 안 붙은 자료(linked=false)는 그 자체로 대상.
-    const okSources = new Set(fp.sources.filter((x) => !x.linked || knowledge.length > 0).map((x) => x.id));
+    const okSources = new Set(fp.sources.map((x) => x.id));
     const okTasks = new Set(fp.tasks.map((t) => t.id));
     const okCategories = new Set(fp.categories.map((c) => c.id));
     const sel: PurgeSelection = {
-      knowledge,
-      revert: strArr(b.revert).filter((n) => okEdited.has(n)),
       projects: numArr(b.projects).filter((i) => okProjects.has(i)),
       sources: numArr(b.sources).filter((i) => okSources.has(i)),
       tasks: numArr(b.tasks).filter((i) => okTasks.has(i)),
@@ -987,7 +972,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
       activities: b.activities === true,
     };
 
-    const footprint = await purgeFootprint(sel, fp.tmux_session_id, fp.window?.from ?? null, requester);
+    const footprint = await purgeFootprint(sel, fp.tmux_session_id, requester);
 
     // 지운 프로젝트의 폴더 — DB 가 확정된 **뒤에** 디스크를 지운다(디스크는 롤백이 없다). 이 호스트에 없으면(원격 노드·
     //  이미 없음) 건너뛰고 개수로 말한다. 워크스페이스 밖 경로는 projectDirOnThisHost 가 null 을 준다(밖은 절대 안 지운다).
