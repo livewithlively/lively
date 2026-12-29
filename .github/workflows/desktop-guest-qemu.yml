@@ -1,0 +1,43 @@
+name: desktop-guest-qemu
+# 공개된 직전 판의 라이브러리 명세로 앱용 실행기를 만든다. 서명·공개 없이 시험할 파일만 남긴다.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['build/guest-qemu-*']
+    paths: ['desktop/guest-win/qemu/**', '.github/workflows/desktop-guest-qemu.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make tar xz bison flex diffutils
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pip
+            mingw-w64-ucrt-x86_64-python-setuptools mingw-w64-ucrt-x86_64-python-wheel
+            mingw-w64-ucrt-x86_64-glib2 mingw-w64-ucrt-x86_64-libslirp mingw-w64-ucrt-x86_64-zlib-ng-compat
+      - name: 공개된 명세 확인과 윈도우 실행기 빌드
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cd desktop/guest-win/qemu
+          curl -fsSL --retry 4 https://github.com/livewithlively/lively/releases/download/guest-qemu-11.2.0-1/inputs.json -o inputs.json
+          echo 'ede7a8bfe921130e62c7841d7fff97dd0405281659dc65c62b865a0c2be48c1d  inputs.json' | sha256sum -c -
+          bash build.sh /d/q ./out
+          sha256sum out/qemu-system-x86_64.exe out/source/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-qemu
+          path: desktop/guest-win/qemu/out
+          if-no-files-found: error
+          retention-days: 10
+          compression-level: 0
