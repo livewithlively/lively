@@ -816,8 +816,8 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.equal(ids.indexOf("liv-connect-dropbox"), ids.indexOf("liv-connect-onedrive") + 1, "S16a 원드라이브 바로 뒤");
   assert.deepEqual({ source: spec!.source, label: spec!.label, summary: spec!.summary, description: spec!.description }, {
     source: "dropbox", label: "드롭박스 연결",
-    summary: "클로드나 챗지피티 계정에 드롭박스를 연결합니다.",
-    description: "드롭박스(Dropbox)를 Claude의 Dropbox 커넥터 또는 ChatGPT의 Dropbox 앱에 연결하고 상태를 확인한다. 트리거 «드롭박스 연결» / «Dropbox 연결».",
+    summary: "드롭박스를 라이블리나 내 AI 계정에 연결합니다.",
+    description: "드롭박스(Dropbox)를 라이블리에 연결해 파일을 모으거나, Claude의 Dropbox 커넥터 · ChatGPT의 Dropbox 앱에 연결한다. 트리거 «드롭박스 연결» / «Dropbox 연결».",
   }, "S16a 카탈로그 줄");
   assert.ok(!CONNECT_NON_APP_SKILLS.has("liv-connect-dropbox"), "S16a 앱 스킬이다");
   const appSkills = CONNECT_SKILL_SPECS.filter((x) => /^liv-connect-/.test(x.id) && !CONNECT_NON_APP_SKILLS.has(x.id)).map((x) => x.id.slice("liv-connect-".length));
@@ -826,9 +826,9 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   // S16b
   const src = fs.readFileSync(path.join(SRC_DIR, "dropbox.md"), "utf8");
   assert.equal(CONNECT_SKILL_SOURCES.dropbox, src, "S16b 생성물이 원본과 같다(sync)");
-  assert.deepEqual(src.match(/^## .+$/gm), ["## 길 고르기", "## 확인"], "S16b 절은 «길 고르기» · «확인» 둘");
-  const pick = src.slice(src.indexOf("## 길 고르기"), src.indexOf("## 확인"));
-  const check = src.slice(src.indexOf("## 확인"));
+  assert.deepEqual(src.match(/^## .+$/gm), ["## 길 고르기", "## 라이블리 앱", "## AI 계정으로 연결했을 때 확인"], "S16b 절 셋(#6921 라이블리 앱)");
+  const pick = src.slice(src.indexOf("## 길 고르기"), src.indexOf("## 라이블리 앱"));
+  const check = src.slice(src.indexOf("## AI 계정으로 연결했을 때 확인"));
   assert.match(pick, /`org_connect_status` 의 `dropbox` 줄의 `routes`/, "S16b 서버의 드롭박스 줄을 읽는다");
   assert.match(pick, /Claude는 `liv-connect-claude` 로 Claude의 Dropbox 커넥터를 연결한다/, "★ S16b Claude 길");
   assert.match(pick, /ChatGPT는 `liv-connect-chatgpt` 로 ChatGPT의 Dropbox 앱을 연결한다/, "★ S16b ChatGPT 길");

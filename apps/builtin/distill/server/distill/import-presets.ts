@@ -26,6 +26,10 @@ const DATABASE = `데이터베이스에서 모은 자료다. 구조(표의 설�
 줄과 조회 결과에서는 요금, 기준값, 담당 구역처럼 다음에도 쓰는 값을 남기고 확인한 날짜를 적는다. 상한까지만 담긴 자료로 합계나 전체 건수를 계산하지 않는다.
 사람 한 명의 정보, 날마다 쌓이는 측정값과 거래 한 건씩의 기록은 옮기지 않는다. 가린 값은 추측하지 않는다.
 「더는 모으지 않는 자료」로 바뀐 자료는 새 지식으로 만들지 않는다. 그 자료를 근거로 적은 지식을 찾아 원본에서 지워졌거나 수집에서 빠진 부분을 고친다. 다른 근거가 없는 내용은 지금도 맞다고 쓰지 않는다.`;
+const CALENDAR = `일정 하나하나를 옮기지 않는다. 일정의 설명과 참석자에서 확인되는 사실만 읽는다.
+정기 회의의 목적과 참석하는 팀, 설명에 적힌 안건 · 결정 · 준비할 것, 외부 업체와의 약속과 마감, 출시 · 점검처럼 여럿이 지켜야 하는 날짜를 남긴다.
+일정이 잡혔다는 것만으로 열렸거나 합의했다고 쓰지 않는다. 취소되거나 시각이 바뀐 일정은 최신 내용만 쓴다.
+제목만 있는 일정, 개인 용무, 휴가 · 병원 · 가족 일정, 자리 비움 표시, 회의실 예약은 건너뛴다. 참석자의 연락처와 회의 접속 주소를 옮기지 않는다.`;
 
 const COMMON = `백분위나 순위로 거르지 않는다. 위 근거가 하나라도 있으면 후보로 삼는다. 키워드가 없어도 문제 → 조치 → 결과가 확인되면 남긴다.
 근거가 부족하면 건너뛴다. 검토 여부는 조직 정책에 맡기고 lifecycle 을 직접 지정하지 마라.
@@ -53,6 +57,9 @@ export function importDraft(app: string, via: "collector" | "member_ai"): Distil
     case "gmail": return communication(app, "gmail-threads", "지메일 업무 대화", MAIL, true);
     case "outlook": return communication(app, "outlook-threads", "아웃룩 업무 대화", MAIL, true);
     case "gdrive": return communication(app, "gdrive-documents", "구글 드라이브 문서", DOCUMENT, false);
+    case "onedrive": return communication(app, "onedrive-documents", "원드라이브 문서", DOCUMENT, false);
+    case "dropbox": return communication(app, "dropbox-documents", "드롭박스 문서", DOCUMENT, false);
+    case "gcalendar": return communication(app, "gcalendar-events", "구글 캘린더 일정", CALENDAR, false);
     case "notion": return via === "member_ai" ? communication(app, "notion-documents", "노션 문서", DOCUMENT, false) : null;
     case "github": case "gitlab": case "linear": return githubIssuesDistillerDraft();
     case "figma": return figmaCommentsDistillerDraft();

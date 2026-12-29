@@ -18,7 +18,7 @@ import type { Connector, RawItem, BackfillOpts } from "./types.js";
 import { boundCollector, resolveConnectorConfig } from "./config.js";
 import { perTenantState } from "../org/tenant-context.js";
 import { googleAccessToken } from "./google-auth.js";
-import { extractOoxml, printableRatio, ooxmlKindFromMime } from "./ooxml.js";
+import { binaryStub, fileBody, textOf } from "./resumable/file-body.js";
 import { makeProgressLogger } from "./progress-log.js";
 
 // ── 상수 ───────────────────────────────────────────────────────────────────
@@ -29,7 +29,6 @@ const PAGE_SIZE = 1000; // files.list 최대 페이지 크기
 const MAX_PAGES = 20; // 페이지네이션 상한(무한 루프/폭주 방지) — 초과 시 truncation 경고
 const REQ_INTERVAL_MS = 50; // 자발적 스로틀 — Drive 쿼터는 넉넉하나 100초창(per-user) 버스트 선제 회피
 const MAX_RETRY = 5; // 429/일시 오류 재시도 횟수
-const MAX_BODY_CHARS = 1_000_000; // 본문 저장 상한(~1MB) — 병적으로 큰 텍스트/export 로부터 메모리 보호
 // 파일 하나의 본문 추출(재시도·본문 수신 포함)에 쓰는 시간 상한. 넘기면 본문만 비우고 메타는 남긴다.
 //  ⚠ 없으면 export 가 응답 없이 매달릴 때 러너의 무출력 정체 감지(15분)가 run 을 죽이고, 커서가 그 파일 앞에 묶여
 //  매 run 이 같은 파일에서 다시 죽는다 — 자주 편집되는 대형 Sheets 의 csv export 가 5xx·수 분 지연을 반복한 실제 사례.
@@ -38,14 +37,6 @@ const BODY_TIMEOUT_MS_DEFAULT = 120_000;
 function bodyTimeoutMs(): number {
   const v = Number(process.env.GDRIVE_BODY_TIMEOUT_MS);
   return Number.isFinite(v) && v > 0 ? v : BODY_TIMEOUT_MS_DEFAULT;
-}
-const MAX_BINARY_BYTES = 30_000_000; // OOXML 텍스트 추출용 바이너리 다운로드 상한(~30MB) — 메모리 보호(초과 시 메타만)
-const BINARY_MARKER = "[BINARY]"; // 통합 distill 프롬프트가 이 마커를 감지해 source_artifact(source_id) 로 on-demand 페치(slack 과 공용 계약).
-
-// distill 이 on-demand 로 페치해 볼 가치가 있는 바이너리(Claude Read 네이티브 파싱: PDF·이미지). 그 외(zip/video/audio 등)는
-//  Read 로도 텍스트가 안 나오므로 [BINARY] 스텁조차 남기지 않고 메타만(페치해도 무의미).
-function isVisionBinary(mime: string): boolean {
-  return mime === "application/pdf" || mime.startsWith("image/");
 }
 
 // files.list fields — 우리가 실제로 읽는 필드만 요청(응답 최소화). ⚠ 여기 없는 필드는 응답에 안 온다.
@@ -64,9 +55,6 @@ const EXPORT_MIME: Record<string, string> = {
   "application/vnd.google-apps.spreadsheet": "text/csv",
   "application/vnd.google-apps.presentation": "text/plain",
 };
-
-// 업로드된 Office Open XML(.docx/.pptx/.xlsx) 판정·추출은 공용 유틸(./ooxml.js)로 위임 — slack 등과 공유.
-//  결정적 텍스트(본문이 XML 유니코드)라 sync 시점에 뽑아 body_md 로 넣는다(검색가능·distill 이 fetch 없이 판단).
 
 // ── Drive API 타입(부분) — 실제 읽는 필드만 좁게 선언. 나머지는 raw 로 보존. ──
 interface DriveOwner {
@@ -181,43 +169,19 @@ async function listFilesPage(url: string): Promise<DriveListResponse> {
   return (await res.json()) as DriveListResponse;
 }
 
-// Content-Length 선검사 — 헤더가 있고 cap 초과면 body 를 버퍼링(arrayBuffer)하기 전에 조기 거부(메모리 보호).
-//  헤더 부재(청크 전송 등)면 통과 → 다운로드 후 바이트 캡이 최종 방어선. 초과 시 스트림 취소해 소켓 해제.
-async function exceedsContentLength(res: Response, cap: number): Promise<boolean> {
-  const cl = Number(res.headers.get("content-length"));
-  if (Number.isFinite(cl) && cl > cap) {
-    await res.body?.cancel().catch(() => {});
-    return true;
-  }
-  return false;
-}
-
-// [BINARY] 메타-only 스텁 — 커넥터는 바이너리를 저장하지 않는다(on-demand). distill 이 이 메타로 볼 가치를 판단하고,
-//  가치 있으면 source_artifact(source_id) 로 게이트웨이가 원본을 신선하게 페치해 Read 한다(slack 등과 공용 계약).
-//  ⚠ 마커/필드(filename·mime·size·url) 포맷은 통합 distill 프롬프트·slack 커넥터와의 계약 — 바꾸면 함께 갱신(gdrive.test 잠금).
+/** 스텁 포맷은 파일 앱 공통(resumable/file-body.ts binaryStub) — 여기는 드라이브의 칸 이름만 옮긴다. */
 export function buildBinaryStub(file: DriveFile): string {
-  const url = file.webViewLink || `https://drive.google.com/file/d/${file.id}`;
-  const parts = [
-    `${BINARY_MARKER} filename=${file.name || file.id}`,
-    `mime=${file.mimeType || "application/octet-stream"}`,
-  ];
-  if (file.size) parts.push(`size=${file.size}`);
-  parts.push(`url=${url}`);
-  const owner = file.owners?.[0]?.emailAddress;
-  if (owner) parts.push(`owner=${owner}`);
-  if (file.modifiedTime) parts.push(`modified=${file.modifiedTime}`);
-  return parts.join(" ") + `\n바이너리 파일(내용 미추출). 볼 가치가 있으면 source_artifact(source_id)로 원본을 받아 판단하고, `
-    + `노이즈(밈·UI캡처 등)면 fetch 없이 skip 하세요.`;
+  return binaryStub({
+    name: file.name || file.id, mime: file.mimeType ?? "", size: file.size, url: file.webViewLink || `https://drive.google.com/file/d/${file.id}`,
+    owner: file.owners?.[0]?.emailAddress, modified: file.modifiedTime,
+  });
 }
 
-// 본문 추출 — mimeType 분기. 비대상/실패는 undefined 반환(메타데이터는 항상 보존).
-//  결정적 텍스트(네이티브 export·text/*·OOXML)는 sync 시점에 body_md 로 추출. PDF/이미지는 [BINARY] 메타-스텁만
-//  (다운로드·저장 X) → distill 이 source_artifact 로 on-demand 페치. 그 외 바이너리는 메타만(undefined).
+// 본문 추출 — Google 네이티브(Docs/Sheets/Slides)만 여기서 내보내고(export), 나머지 파일은 파일 앱 공통 규칙(resumable/file-body.ts)을 쓴다.
+//  비대상/실패는 undefined(메타데이터는 항상 보존).
 async function fetchBodyText(file: DriveFile, signal?: AbortSignal): Promise<string | undefined> {
   const mime = file.mimeType ?? "";
   const id = encodeURIComponent(file.id);
-
-  // 1) Google 네이티브(Docs/Sheets/Slides) → export 로 텍스트화. 폴더는 q 에서 제외되지만 방어적으로 스킵.
   if (mime.startsWith("application/vnd.google-apps")) {
     const out = EXPORT_MIME[mime];
     if (!out) return undefined; // 폴더/드로잉/폼 등 텍스트 export 비대상 → 메타만
@@ -230,60 +194,13 @@ async function fetchBodyText(file: DriveFile, signal?: AbortSignal): Promise<str
       console.warn(`gdrive: export 실패(본문 생략, 메타 보존) ${file.id} ${mime}→${out}: ${res.status}`);
       return undefined;
     }
-    const text = await res.text();
-    return text ? text.slice(0, MAX_BODY_CHARS) : undefined;
+    return textOf(res);
   }
-
-  // 2) 비네이티브 텍스트(text/*·application/json) → 원본 다운로드(alt=media).
-  //    ⚠ 요청 fields 에 size 가 없어 사전 크기 판정 불가 → 다운로드 후 MAX_BODY_CHARS 로 절단(저장 보호).
-  if (mime.startsWith("text/") || mime === "application/json") {
-    const res = await driveFetch(`${API_BASE}/files/${id}?alt=media&supportsAllDrives=true`, "*/*", signal);
-    if (!res.ok) {
-      await res.text().catch(() => "");
-      console.warn(`gdrive: 다운로드 실패(본문 생략, 메타 보존) ${file.id} ${mime}: ${res.status}`);
-      return undefined;
-    }
-    const text = await res.text();
-    return text ? text.slice(0, MAX_BODY_CHARS) : undefined;
-  }
-
-  // 3) 업로드된 Office Open XML(.docx/.pptx/.xlsx) — 바이트 다운로드(transient) 후 공용 유틸로 텍스트 추출.
-  //    본문이 XML 유니코드라 결정적·신뢰성 있음(한글 포함). ⚠ Claude Read 는 docx/xlsx 를 못 뽑으므로 이건
-  //    on-demand 대상 아님(sync 추출이 정답). 파싱 실패/빈 결과/깨진 추출은 undefined 로 폴백(메타 보존).
-  const ooxml = ooxmlKindFromMime(mime);
-  if (ooxml) {
-    const res = await driveFetch(`${API_BASE}/files/${id}?alt=media&supportsAllDrives=true`, "*/*", signal);
-    if (!res.ok) {
-      await res.text().catch(() => "");
-      console.warn(`gdrive: OOXML 다운로드 실패(본문 생략, 메타 보존) ${file.id} ${mime}: ${res.status}`);
-      return undefined;
-    }
-    if (await exceedsContentLength(res, MAX_BINARY_BYTES)) {
-      console.warn(`gdrive: OOXML 과대(Content-Length > ${MAX_BINARY_BYTES}) — 본문 생략, 메타 보존 ${file.id}`);
-      return undefined;
-    }
-    const ab = await res.arrayBuffer();
-    if (ab.byteLength > MAX_BINARY_BYTES) {
-      console.warn(`gdrive: OOXML 과대(${ab.byteLength}B > ${MAX_BINARY_BYTES}) — 본문 생략, 메타 보존 ${file.id}`);
-      return undefined;
-    }
-    try {
-      const text = extractOoxml(ooxml, Buffer.from(ab));
-      // 빈 결과/깨진 추출(인쇄가능 비율 < 0.6)은 저장하지 않는다 — 잡음을 지식화 큐에 넣지 않음.
-      if (!text || printableRatio(text) < 0.6) return undefined;
-      return text.slice(0, MAX_BODY_CHARS);
-    } catch (e) {
-      console.warn(`gdrive: OOXML 추출 실패(본문 생략, 메타 보존) ${file.id} ${mime}: ${(e as Error).message}`);
-      return undefined;
-    }
-  }
-
-  // 4) PDF·이미지 — 다운로드/저장하지 않는다. [BINARY] 메타-스텁만 body 로 → distill 이 볼 가치 판단 후
-  //    source_artifact(source_id) 로 on-demand 페치·Read(한글/스캔 정확). 저장 스파이크·노이즈 다운로드 회피.
-  if (isVisionBinary(mime)) return buildBinaryStub(file);
-
-  // 5) 그 외 바이너리(zip/video/audio/exe 등) — Read 로도 텍스트가 안 나오므로 스텁도 안 남기고 메타만.
-  return undefined;
+  return fileBody({
+    name: file.name ?? "", mime, size: file.size ? Number(file.size) : undefined, where: `gdrive: ${file.id}`,
+    download: () => driveFetch(`${API_BASE}/files/${id}?alt=media&supportsAllDrives=true`, "*/*", signal),
+    stub: () => buildBinaryStub(file),
+  });
 }
 
 // ── on-demand 아티팩트 페치(SPI Connector.fetchArtifact) — distill 시점에 공용 source_artifact 도구가 호출. ──

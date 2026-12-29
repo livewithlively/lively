@@ -13,7 +13,7 @@ import { SLACK_BOT_KIND } from "./credentials/slack-oauth.js";
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
 
-const APPS = ["slack", "notion", "google", "linear", "outlook", "github"];
+const APPS = ["slack", "notion", "google", "linear", "outlook", "github", "onedrive", "dropbox"];
 const L = (o: Partial<RegistrationLinks> = {}): RegistrationLinks => ({ members: { total: 0, expiring: 0 }, places: [], collecting: false, envFallback: false, ...o });
 const has = (lines: string[], re: RegExp): boolean => lines.some((l) => re.test(l));
 const row = (owner: string, meta: Record<string, unknown> = {}, has_secret = true) => ({ owner, has_secret, meta });
@@ -34,7 +34,7 @@ t("A3 연결 칸(구성원 · 노션 워크스페이스 · 슬랙 봇 · 깃허�
     if (placeKind && placeKind !== NOTION_PUBLIC_KIND) assert.ok(!REGISTRATION_SLOTS[app]!.some((s) => s.kind === placeKind), `${app}: 조직 자리 칸(${placeKind})을 지운다`);
   }
   assert.ok([SLACK_BOT_KIND, GITHUB_INSTALL_KIND].every((k) => !Object.values(REGISTRATION_SLOTS).flat().some((s) => s.kind === k)));
-  assert.deepEqual(Object.keys(REGISTRATION_SLOTS).sort(), [...APPS].sort(), "앱 여섯");
+  assert.deepEqual(Object.keys(REGISTRATION_SLOTS).sort(), [...APPS].sort(), "등록하는 앱 전부");
   assert.deepEqual(Object.keys(APP_LINKS).sort(), [...APPS].sort());
   assert.deepEqual(Object.keys(RELAY_ENV).sort(), [...APPS].sort());
 });

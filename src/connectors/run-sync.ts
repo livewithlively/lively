@@ -155,7 +155,7 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
   const incremental = !fullFlag && Number.isFinite(prevMs) && prevMs > 0;
   // since 는 epsilon 만큼 당겨 경계 아이템을 재수집(멱등 upsert 라 중복 무해, 유실만 방지).
   const sinceMs = incremental ? prevMs - CURSOR_EPSILON_MS : undefined;
-  let sinceOpt: { since?: string; ledger?: unknown; retryIds?: string[] } | undefined
+  let sinceOpt: { since?: string; ledger?: unknown; retryIds?: string[]; resume?: Record<string, unknown> } | undefined
     = sinceMs !== undefined ? { since: new Date(sinceMs).toISOString() } : undefined;
   // 커서에 남은 재시도 목록 — 훅 반환값과 대사해 '변경됐을 때만' 다시 기록한다(파싱은 소유 커넥터도 각자:
   //  SPI 는 커서 원문을 통째로 넘기고, 그걸 어떤 backfill 옵션으로 만들지는 커넥터가 정한다).
@@ -163,7 +163,7 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
     ? ((cursor as Record<string, unknown>).retry_ids as unknown[]).filter((x): x is string => typeof x === "string")
     : [];
   // 사전 준비 훅 — 커넥터가 커서를 보고 backfill 옵션을 보탠다(notion: 미러 원장·재시도 시드). 훅 없으면 무변.
-  const prepared = conn.prepareSync ? await conn.prepareSync(cursor) : undefined;
+  const prepared = conn.prepareSync ? await conn.prepareSync(cursor, { full: fullFlag }) : undefined;
   if (prepared) sinceOpt = { ...(sinceOpt ?? {}), ...prepared };
 
   let maxMs = Number.isFinite(prevMs) ? prevMs : 0;
@@ -234,7 +234,7 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
   // 커서 전진 판정(sync-cursor.ts) — 훅 동결 · 미러 실패 · 무진전 · 재시도 목록 변경을 한 곳에서 해소.
   //  이어 읽은 수집의 시작은 처음 시작한 때다 — 그때 끝낸 채널에 그 뒤로 달린 답글까지 다음 증분이 받는다.
   const startIso = sweep?.used ? sweep.startedIso : runStartIso;
-  const plan = planCursorWrite({ prevIso, prevMs, maxMs, startMs: Date.parse(startIso), mirrorFailures, prevRetry, post });
+  const plan = planCursorWrite({ prevIso, prevMs, maxMs, startMs: Date.parse(startIso), mirrorFailures, prevRetry, post, prevState: (cursor as { state?: unknown } | null)?.state });
   if (plan.freeze) { await unitRun?.finish(false, runStartIso).catch(() => {}); return true; } // 훅이 요구한 동결 — 커서 미기록 + run 실패(적재분은 멱등 보존)
   if (plan.write) await setConnectorState(system, instance, plan.write);
   else if (mirrorFailures === 0 && (sweep?.used || savedSweep)) {

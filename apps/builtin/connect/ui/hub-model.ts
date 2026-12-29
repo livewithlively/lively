@@ -174,17 +174,16 @@ export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
  *   드라이브 · 캘린더 줄은 app:google-drive · app:google-calendar.
  */
 export const GOOGLE_PANE = 'google';
-export const GOOGLE_PARTS: ReadonlyArray<{ app: string; icon: string; label: string; aiRoutes: boolean; collects: boolean }> = [
-  { app: 'google', icon: 'google-gmail', label: '지메일', aiRoutes: true, collects: true },
-  { app: 'google-drive', icon: 'google-drive', label: '구글 드라이브', aiRoutes: false, collects: true },
-  //  캘린더는 모으지 않는다 — AI 가 물을 때 일정을 조회한다(liv-connect-google).
-  { app: 'google-calendar', icon: 'google-calendar', label: '구글 캘린더', aiRoutes: false, collects: false },
+export const GOOGLE_PARTS: ReadonlyArray<{ app: string; icon: string; label: string; aiRoutes: boolean }> = [
+  { app: 'google', icon: 'google-gmail', label: '지메일', aiRoutes: true },
+  { app: 'google-drive', icon: 'google-drive', label: '구글 드라이브', aiRoutes: false },
+  { app: 'google-calendar', icon: 'google-calendar', label: '구글 캘린더', aiRoutes: false },
 ];
 /**
  * 연결 상태(org_connect_status)의 앱 한 줄 → 목록 줄(들). 구글만 세 줄로 나누고 나머지는 그대로 한 줄이다.
  *  서버는 아직 구글을 앱 하나로 준다. 그 길들을 세 줄에 이렇게 나눈다 —
  *   · AI 계정 길(Claude · ChatGPT 에 붙인 지메일 — ai_app gmail)은 지메일 줄에만 간다.
- *   · 라이블리 앱 길(구글 로그인 하나)은 세 줄 모두에 간다. 캘린더 줄은 모으지 않으므로 «모으는 중 · 수집 설정» 을 «연결됨» 으로 읽는다.
+ *   · 라이블리 앱 길(구글 로그인 하나)은 세 줄 모두에 간다.
  *  권하는 길 · 앞의 막힌 길의 자리(recommended · blocked_before)는 걸러 낸 뒤의 자리로 옮긴다. 권하던 길이 빠졌으면 남은 첫 길이다.
  *  ⚠ 서비스마다 허용한 범위는 이 표에 없다 — 라이블리 앱으로 이은 뒤 세 줄은 같은 말을 한다(서버가 서비스별 길을 주면 그것을 쓴다).
  */
@@ -195,12 +194,7 @@ export function splitAppRows(a: ConnectAppIn): ConnectAppIn[] {
     if (!routes) return { ...a, app: p.app, label: p.label };
     const keep = routes.map((r, i) => ({ r, i })).filter(({ r }) => p.aiRoutes || r.kind === 'app');
     const at = new Map(keep.map(({ i }, j) => [i, j] as const));
-    const rs: RouteIn[] = keep.map(({ r }) => {
-      if (p.collects || r.kind !== 'app' || (r.state !== 'collecting' && r.state !== 'set_scope')) return r;
-      const c: RouteIn = { ...r, state: 'connected' };
-      delete c.stalled;
-      return c;
-    });
+    const rs: RouteIn[] = keep.map(({ r }) => r);
     const rec = typeof a.recommended === 'number' && at.has(a.recommended) ? at.get(a.recommended)! : (rs.length ? 0 : null);
     const blocked = (a.blocked_before ?? []).filter((i) => at.has(i)).map((i) => at.get(i)!).filter((j) => rec != null && j < rec);
     return { ...a, app: p.app, label: p.label, routes: rs, recommended: rec, blocked_before: blocked };
@@ -904,6 +898,8 @@ export const DIRECT_START: Readonly<Record<string, { path: string; body?: Record
   'google-drive': { path: '/api/ui/org/google/collect/connect', body: { services: ['drive'] } },
   'google-calendar': { path: '/api/ui/org/google/collect/connect', body: { services: ['calendar'] } },
   outlook: { path: '/api/ui/org/outlook/connect' },
+  onedrive: { path: '/api/ui/org/onedrive/connect' },
+  dropbox: { path: '/api/ui/org/dropbox/connect' },
 };
 // 운영체제 브라우저에 보낼 수 있는 것은 각 서비스의 승인 시작 주소뿐이다.
 // 로그인 도중 이동한 주소나 콜백, 임의의 연결 주소는 전달하지 않는다.
@@ -916,6 +912,8 @@ const AUTHORIZATION_PAGES = new Map([
   ['google-drive', GOOGLE_AUTHORIZE],
   ['google-calendar', GOOGLE_AUTHORIZE],
   ['outlook', 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'],
+  ['onedrive', 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'],
+  ['dropbox', 'https://www.dropbox.com/oauth2/authorize'],
 ]);
 /**
  * (#6748) 매니지드의 슬랙 승인은 계정 서버의 시작 주소(`/oauth/slack/start` · 통합 설치는 `/oauth/slack-agent/start`)를 거쳐 슬랙으로 간다.

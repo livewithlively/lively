@@ -309,9 +309,9 @@ export async function renderConnectData(host: HTMLElement, page: string, opts: {
 type CollectState = (text: string, on: boolean) => void;
 const SCOPE_NOUN: Record<string, string> = {
   notion: '페이지', linear: '이슈', slack: '대화', google: 'Drive 파일과 캘린더 일정', github: '저장소', gitlab: '프로젝트',
-  clickup: '작업', figma: '파일', prometheus: '지표', 'claude-headless': '분류·크론 실행', outlook: '메일과 일정', zotero: '라이브러리',
+  clickup: '작업', figma: '파일', prometheus: '지표', 'claude-headless': '분류·크론 실행', outlook: '메일과 일정', onedrive: '파일', dropbox: '파일', zotero: '라이브러리',
 };
-const COLLECT_UNIT: Record<string, string> = { slack: '대화', notion: '페이지', google: '문서', figma: '파일의 코멘트', clickup: '작업', github: '저장소의 이슈·PR 대화', gitlab: '프로젝트의 이슈·MR 대화', linear: '이슈', outlook: '메일', zotero: '논문의 주석·노트' };
+const COLLECT_UNIT: Record<string, string> = { slack: '대화', notion: '페이지', google: '문서', figma: '파일의 코멘트', clickup: '작업', github: '저장소의 이슈·PR 대화', gitlab: '프로젝트의 이슈·MR 대화', linear: '이슈', outlook: '메일', onedrive: '문서', dropbox: '문서', zotero: '논문의 주석·노트' };
 //  #4233: 이 화면의 그림도 lib/icon-paths.ts 한 벌에 있다(이름에 cn- 이 붙는다). 모양은 그대로다.
 
 /**
@@ -472,8 +472,8 @@ function quietCollectFace(stateText: string, note: string, onState: CollectState
 }
 
 /**
- * AI 계정 연결만 있는 앱(라이블리 앱 길 · 수집기가 없다 — 서버 표 CONNECT_APPS 에서 라이블리 앱 길 없이 connectionOnly 인 앱) → 이름.
- *  상세는 연결할 AI 계정 카드만 그린다. 이 앱들은 내 설정의 로그인 표(LOGIN_SERVICES)에 없어 아래 일반 상세로 가면 «그런 앱이 없어요» 로 떨어진다.
+ * 라이블리 앱이 준비되기 전에는 AI 계정 연결만 있는 앱 → 이름. 준비되면(서버가 app 길을 주면 — connect-status 의 appWhenReady) 아웃룩처럼 일반 상세로 간다(#6921).
+ *  상세는 연결할 AI 계정 카드만 그린다. 준비 전에는 로그인 표에 서지 않아(LOGIN_SERVICES whenReady) 일반 상세를 그릴 수 없다.
  *  (#6546) 드롭박스는 원드라이브와 같은 갈래다.
  */
 const AI_ONLY_APPS: Readonly<Record<string, string>> = { onedrive: '원드라이브', dropbox: '드롭박스' };
@@ -490,11 +490,11 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //  먼저 읽고 나서 앱을 찾는다 — 이 키가 표에 없는 커넥터일 수 있고, 그건 서버 응답에만 있다.
   host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), skeleton('연결 상태를 불러오는 중')));
   const reload = () => { opts.onChange?.(); void renderConnectApp(host, key, opts); };
-  //  AI 계정 칸을 따로 세우는 앱 — AI 계정 연결만 있는 앱(원드라이브 · 드롭박스)과, 라이블리 앱 길도 있는 아웃룩.
-  const aiOnly = isAiOnlyApp(key);
-  const connectionOnly = aiOnly || key === 'outlook';
+  //  AI 계정 길이 연결만 하는 앱 — 아웃룩 · 원드라이브 · 드롭박스. 자료는 라이블리 앱 길로만 모은다.
+  const connectionOnly = isAiOnlyApp(key) || key === 'outlook';
   const msStatus = connectionOnly ? await loadConnectStatus().catch(() => null) : null;
-  const ms = connectionOnly ? routesAppFor(msStatus, key, aiOnly ? AI_ONLY_APPS[key]! : '아웃룩') : null;
+  const ms = connectionOnly ? routesAppFor(msStatus, key, AI_ONLY_APPS[key] ?? '아웃룩') : null;
+  const aiOnly = isAiOnlyApp(key) && !ms?.routes?.some((r) => r.kind === 'app');
   // AI 연결만 있는 앱에는 자체 앱의 금고, 수집, 증류 스위치가 없다. 아웃룩은 라이블리 앱 길이 준비 중일 때만 이 갈래다.
   if (ms && (aiOnly || ms.routes?.some(r => r.kind === 'app' && r.state === 'preparing'))) {
     const parts = routeParts(ms, { reload, aiVia: opts.aiVia, loginFirst: opts.loginFirst, canManage: false,
@@ -619,7 +619,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     else { sw.checked = true; void disconnect(); }
   };
   //  #4211 — Outlook 은 어느 계정(회사/개인)으로 붙었는지가 곧 «누구 메일인지»다. 서버가 connectors[].account 로 준다.
-  const acct = svc.key === 'outlook' && oc?.account?.email
+  const acct = connectionOnly && oc?.account?.email
     ? ` · ${oc.account.email}${oc.account.type === 'work' ? '(회사 계정)' : oc.account.type === 'personal' ? '(개인 계정)' : ''}` : '';
   const howNow = viaOAuth ? '계정 로그인으로 연결했습니다' + acct : badToken === 'rejected' ? `${svc.label}에서 이 토큰을 받지 않습니다.` : badToken ? '토큰을 저장했지만 아직 확인하지 못했습니다.' : viaToken ? '토큰으로 연결했습니다' : '';
   const usedAt = badToken ? '' : viaToken && cred?.last_used_at ? `· ${relTime(cred.last_used_at)}에 마지막으로 썼습니다`
@@ -641,9 +641,9 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     if (svc.key === 'slack') readActs.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '대화별 허용 정하기', onclick: () => overlay('Slack 대화별 허용', slackChannelPolicyCard()) }));
     if (svc.key === 'github' && (cred as any)?.meta?.github_installation_id) readActs.appendChild(el('button', {
       class: 'btn btn-ghost btn-sm', type: 'button', text: '연결 계정 변경', onclick: () => void startOAuth(svc, reload) }));
-  } else if (svc.key === 'outlook' && st === 'off') {
+  } else if ((svc.key === 'outlook' || svc.key === 'onedrive') && st === 'off') {
     //  #4211 — 연결 **전에** 관리자 링크를 곁에 둔다. 회사 계정은 Microsoft 화면에서 막히고 이 화면으로 안 돌아오는 일이 많다.
-    readActs.appendChild(el('div', { style: 'flex:1 1 100%' }, outlookAdminConsentBox(null)));
+    readActs.appendChild(el('div', { style: 'flex:1 1 100%' }, outlookAdminConsentBox(null, { app: svc.key })));
   } else if (spec && (spec.help || spec.docUrl) && !account) {
     readActs.appendChild(el('span', { class: 'h', style: 'margin-left:0', text: String(spec.help || '') }));
     if (spec.docUrl) readActs.appendChild(el('a', { class: 'btn btn-ghost btn-sm', href: spec.docUrl, target: '_blank', rel: 'noopener noreferrer', glyph: '발급 페이지 열기 ↗' }));
@@ -748,6 +748,8 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     : collectDenied('켜면 Drive 문서가 함께 보는 자료함으로 들어옵니다.');
   else if (svc.key === 'outlook') collect = canCollect ? memberTokenCollectCard(svc.key, onCollect)
     : collectDenied('켜면 내 메일이 함께 보는 자료함으로 들어옵니다.');
+  else if (isAiOnlyApp(svc.key)) collect = canCollect ? memberTokenCollectCard(svc.key, onCollect)
+    : collectDenied('켜면 내 파일의 글이 자료함으로 들어옵니다. 새로 모으는 파일은 나만 봅니다.');
   else if (svc.key === 'linear') collect = canCollect ? memberTokenCollectCard(svc.key, onCollect)
     : collectDenied('켜면 이슈·댓글·문서가 함께 보는 자료함으로 들어옵니다.');
   else if (svc.key === 'gitlab') collect = !canCollect ? collectDenied('켜면 고른 프로젝트의 이슈·MR 대화가 함께 보는 자료함으로 들어옵니다.')
@@ -812,7 +814,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //  (#5999 결정 4) [연결]은 어느 앱에서나 그 자리에서 시작한다 — 슬랙·깃허브는 계정 허용으로 바로, 나머지 라이블리 앱(노션 페이지 고르기 ·
   //   구글 · 리니어 · 아웃룩)은 «자료 가져오기» 스위치가 곧 그 앱의 연결 시작이라 그 스위치를 대신 누른다(연결을 두 벌로 만들지 않는다).
   const collectSwitch = (): HTMLInputElement | null => collect.row.querySelector('input[type="checkbox"]:not([disabled])');
-  const startAppConnect: (() => void) | null = (svc.key === 'outlook' && ms?.app_ready) || (account && (svc.key === 'slack' || svc.key === 'github'))
+  const startAppConnect: (() => void) | null = (connectionOnly && ms?.app_ready) || (account && (svc.key === 'slack' || svc.key === 'github'))
     ? () => { void startOAuth(svc, reload); }
     : () => { const c = collectSwitch(); if (c && !c.checked) c.click(); else toCollect(); };
   const parts = connApp ? routeParts(connApp, {
@@ -896,10 +898,10 @@ const issueRules = [{ key: 'issue-threads', note: '깃허브 · 깃랩 · 리니
 const APP_DISTILLER: Readonly<Record<string, AppDistiller[]>> = {
   github: issueRules, gitlab: issueRules, linear: issueRules,
   figma: [{ key: 'figma-comments' }], zotero: [{ key: 'zotero-papers' }],
-  slack: [{ key: 'slack-threads' }], outlook: [{ key: 'outlook-threads' }],
+  slack: [{ key: 'slack-threads' }], outlook: [{ key: 'outlook-threads' }], onedrive: [{ key: 'onedrive-documents' }], dropbox: [{ key: 'dropbox-documents' }],
   notion: [{ key: 'notion-documents', note: 'AI로 모은 노션 자료만 정리합니다. 직접 연결한 페이지는 바로 지식에 들어갑니다.' }],
   google: [{ key: 'gmail-threads', verb: '지메일을 지식으로 정리' },
-    { key: 'gdrive-documents', verb: '드라이브 문서를 지식으로 정리' }],
+    { key: 'gdrive-documents', verb: '드라이브 문서를 지식으로 정리' }, { key: 'gcalendar-events', verb: '캘린더 일정을 지식으로 정리' }],
 };
 
 async function paintDistillRow(host: HTMLElement, app: string, label: string, canManage: boolean, current: () => boolean): Promise<void> {
@@ -1069,6 +1071,11 @@ const MEMBER_COLLECT_TEXT: Record<string, { desc: string; on: string; off: strin
   //  #4211 — Outlook 은 Linear 처럼 토글이 곧 연결이다(자격이 없으면 Microsoft 동의 화면이 열린다).
   outlook: { desc: '내 메일(받은·보낸 편지함 등)을 라이블리가 미리 읽어 자료함으로 가져옵니다. 지운 편지함·정크·임시 보관함은 뺍니다. 워크스페이스가 함께 봅니다.',
     on: '내 메일을 가져오고 있습니다.', off: '켜면 Microsoft 화면이 열립니다. [허용]을 누르면 연결과 가져오기가 함께 켜집니다.', where: '가져온 자료는 워크스페이스 구성원이 함께 검색합니다' },
+  //  #6921 — 파일 앱. 아웃룩처럼 토글이 곧 연결이고, 새로 모으는 파일은 나만 본다.
+  onedrive: { desc: '내 원드라이브의 문서를 라이블리가 미리 읽어 자료함으로 가져옵니다. 바뀐 파일은 다시 읽고 지운 파일은 자료함에서도 지웁니다.',
+    on: '내 원드라이브의 문서를 가져오고 있습니다.', off: '켜면 Microsoft 화면이 열립니다. [허용]을 누르면 연결과 가져오기가 함께 켜집니다.', where: '새로 가져온 파일은 나만 봅니다. 자료 공개범위를 쓰지 않는 워크스페이스에서는 구성원이 함께 봅니다' },
+  dropbox: { desc: '내 드롭박스의 문서를 라이블리가 미리 읽어 자료함으로 가져옵니다. 바뀐 파일은 다시 읽고 지운 파일은 자료함에서도 지웁니다.',
+    on: '내 드롭박스의 문서를 가져오고 있습니다.', off: '켜면 드롭박스 화면이 열립니다. [허용]을 누르면 연결과 가져오기가 함께 켜집니다.', where: '새로 가져온 파일은 나만 봅니다. 자료 공개범위를 쓰지 않는 워크스페이스에서는 구성원이 함께 봅니다' },
   gitlab: { desc: '내가 고른 프로젝트의 이슈·MR 대화와 릴리스 노트만 라이블리가 미리 읽어 자료함으로 가져옵니다. 워크스페이스가 함께 봅니다.',
     on: '고른 프로젝트의 이슈·MR 대화를 가져오고 있습니다.', off: '켜면 내 GitLab 개인 토큰으로 고른 프로젝트의 이슈·MR 대화를 읽어 옵니다.', where: '가져온 자료는 워크스페이스 구성원이 함께 검색합니다' },
   //  Zotero — 수집기가 사람마다 하나다. 개인 라이브러리는 «자료 공개범위» 가 켜진 워크스페이스에서만 나만 본다(꺼져 있으면 함께) — 사실 그대로 말한다.
@@ -1082,13 +1089,15 @@ const MEMBER_COLLECT_TEXT: Record<string, { desc: string; on: string; off: strin
  * 라이블리 소유 OAuth 앱이 있어야 켜지는 앱(#2247 Linear · #4211 Outlook) — 앱이 없으면(app_ready=false) 스위치를 막는다.
  *  앱 등록은 이 칸이 아니라 위 «연결하는 길» 의 앱 등록 칸에서 한다(#4970 — 앱마다 흩어진 등록 칸을 한 벌로 모았다).
  */
-const NEEDS_APP: ReadonlySet<string> = new Set(['linear', 'outlook']);
+const NEEDS_APP: ReadonlySet<string> = new Set(['linear', 'outlook', 'onedrive', 'dropbox']);
 /** 범위 칸 — 앱마다 «무엇을 적는가»만 다르다. parse 가 입력 문자열을 서버 scope 로 바꾼다. */
 const SCOPE_FIELD: Record<string, { ph: string; keys: string[]; parse: (t: string) => Record<string, string>; missing: string; note: string }> = {
   figma: { ph: '피그마 파일 링크. 여러 개면 띄어 쓰세요. 팀 전체를 가져오려면 팀 ID를 입력하세요', keys: ['file_keys', 'team_ids'], parse: (t) => figmaScopeOf(t) as Record<string, string>,
     missing: '파일 링크나 팀 ID를 하나 이상 입력하세요.', note: '가져올 파일을 아직 정하지 않았습니다. 아래에 파일 링크나 팀 ID를 입력하고 켜 주세요. 피그마에서는 목록을 불러올 수 없어 링크로 정합니다.' },
   linear: { ph: '팀 키 (예: ENG PRD). 비우면 워크스페이스 전체를 가져옵니다', keys: ['teams'], parse: (t): Record<string, string> => ({ teams: t.trim() }),
     missing: '', note: '' },
+  onedrive: { ph: '폴더 경로 (예: /기획/2026). 여러 개면 쉼표로 나누세요. 비우면 전체를 가져옵니다', keys: ['folders'], parse: (t): Record<string, string> => ({ folders: t.trim() }), missing: '', note: '' },
+  dropbox: { ph: '폴더 경로 (예: /기획/2026). 여러 개면 쉼표로 나누세요. 비우면 전체를 가져옵니다', keys: ['folders'], parse: (t): Record<string, string> => ({ folders: t.trim() }), missing: '', note: '' },
   gitlab: { ph: 'group/project. 여러 개면 띄어 쓰세요. GitLab 주소를 그대로 붙여넣어도 됩니다', keys: ['projects'], parse: (t): Record<string, string> => (t.trim() ? { projects: t.trim() } : {}),
     missing: '프로젝트 경로를 하나 이상 입력하세요. 예: group/project', note: '가져올 프로젝트를 아직 정하지 않았습니다. 아래에 프로젝트 경로(group/project)를 입력하고 켜 주세요.' },
   zotero: { ph: 'users/<id>, groups/<id> 또는 컬렉션 key(8자). 비우면 이 키로 읽을 수 있는 라이브러리를 모두 가져옵니다', keys: ['libraries', 'collections'], parse: (t) => zoteroScopeOf(t) as Record<string, string>,
@@ -1240,7 +1249,7 @@ const HAS_BACKFILL = new Set(['github', 'gitlab', 'linear', 'slack', 'outlook'])
 /** 자료함에 들어가는 kind — src/v6/mirror/mirror-source.ts 의 sourceKindOf 와 같은 표. ClickUp 은 프로젝트 미러라 없다. */
 export const COLLECT_KIND_OF: Record<string, string> = {
   github: 'github_issue', gitlab: 'gitlab_issue', linear: 'linear_issue', figma: 'figma_comment', slack: 'slack', notion: 'notion_doc',
-  outlook: 'email', zotero: 'zotero_item',
+  outlook: 'email', onedrive: 'onedrive_file', dropbox: 'dropbox_file', zotero: 'zotero_item',
 };
 /** kind 를 다른 앱과 나눠 쓰는 앱의 system(#4211 — email 은 Gmail·Outlook 이 같이 쓴다). 자료 수를 셀 때 좁힌다. */
 const COLLECT_SYSTEM_OF: Record<string, string> = { outlook: 'outlook' };
@@ -1297,6 +1306,7 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
     rows.push(setRow('무엇을', '', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
       text: c.key === 'figma' ? '고른 파일의 코멘트를 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.'
         : c.key === 'outlook' ? '메일 본문과 보낸 사람, 받는 사람을 가져옵니다. 지운 편지함, 정크, 임시 보관함은 가져오지 않습니다.'
+        : isAiOnlyApp(c.key) ? '글 파일과 Word, Excel, PowerPoint, 한글 문서의 글을 가져옵니다. PDF와 그림은 이름과 주소만 가져옵니다.'
         : c.key === 'clickup' ? '작업, 댓글, 시간 기록을 함께 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.'
         : '대화와 올린 파일의 제목을 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.' })]));
   }
@@ -1400,7 +1410,7 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
     //   «켜면 … 화면이 열려요»(T.off)는 지운다 — 준비 전엔 열리지 않으니 두 문장이 서로를 부정한다(jsdom 실측).
     //  (#4970) 셀프호스트의 앱 등록은 위 «연결하는 길» 의 앱 등록 칸 한 곳에서 한다 — 여기엔 그리로 가라는 말만 남긴다.
     if (REG && s.app_ready === false) notes.splice(0, notes.length, s.managed === true
-      ? `${key === 'outlook' ? 'Outlook' : 'Linear'} 연결은 라이블리가 준비하고 있습니다. 준비가 끝나면 여기서 바로 켤 수 있습니다.`
+      ? `${({ outlook: 'Outlook', linear: 'Linear' } as Record<string, string>)[key] ?? AI_ONLY_APPS[key]} 연결은 라이블리가 준비하고 있습니다. 준비가 끝나면 여기서 바로 켤 수 있습니다.`
       : '앱을 먼저 등록해야 합니다. 위 [연결]의 앱 등록 칸에서 할 수 있습니다.');
     //  #4211 — Outlook 관리자 허용 링크는 ① «내 계정으로 직접 사용» 줄에 **한 번만** 둔다(연결은 하나라 안내도 하나 —
     //   두 칸에 같은 상자를 두면 화면에 같은 말이 두 번 선다. jsdom 실측으로 잡았다).
@@ -1584,11 +1594,9 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     const cols: any[] = (s && s.collectors) || [];
     const of = (k: string) => cols.find((c) => c.service === k) || {};
     const drive = of('drive'), gmail = of('gmail');
-    // 도구 전용(수집기 없음) — 일정은 자료로 모으지 않고 AI 가 그때그때 읽는다. 서버가 tools 로 내려 준다.
-    const tools: any[] = (s && s.tools) || [];
-    const cal = tools.find((t) => t.service === 'calendar') || {};
+    const cal = of('calendar');
     const connected = !!(s && s.connected);
-    const anyOn = !!(drive.enabled || gmail.enabled);
+    const anyOn = !!(drive.enabled || gmail.enabled || cal.enabled);
 
     // 서비스 선택 — 체크박스가 곧 요청 scope 다(안 고른 건 동의도 안 받는다 = 최소 권한).
     // Gmail 을 팔지 않는 게이트웨이(옛 판·판매 목록 밖)는 서버가 offered:false 로 알려 준다. 칸을 아예 내밀지 않되,
@@ -1602,7 +1610,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     gChk.checked = !!gmail.enabled;
     const calOffered = cal.offered !== false;
     const cChk = el('input', { type: 'checkbox' }) as HTMLInputElement;
-    cChk.checked = !!cal.scope_ok; // 수집기가 없으니 '켜짐'의 뜻은 '허용했나' 하나뿐이다
+    cChk.checked = !!cal.enabled;
     const picked = (): string[] => [
       ...(dChk.checked ? ['drive'] : []),
       ...(gmailOffered && gChk.checked ? ['gmail'] : []),
@@ -1615,7 +1623,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
 
     const notes: string[] = [];
     if (anyOn) {
-      const on = [drive.enabled ? 'Google Drive' : '', gmail.enabled ? 'Gmail' : ''].filter(Boolean).join(' · ');
+      const on = [drive.enabled ? 'Google Drive' : '', gmail.enabled ? 'Gmail' : '', cal.enabled ? '캘린더' : ''].filter(Boolean).join(' · ');
       notes.push(`${on}에서 가져오고 있습니다. 켠 사람(${(s.connected && s.connected.kind) ? '내' : '내'})의 구글 연결을 씁니다.`);
     } else if (connected) notes.push('연결돼 있습니다. 가져올 서비스를 고르고 켜면 바로 시작합니다.');
     else if (s && s.ready) notes.push('켜면 구글 화면이 열립니다. [허용]을 누르면 바로 시작합니다.');
@@ -1636,7 +1644,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     const svcRow = el('div', { class: 'cn-sec-form' },
       el('label', { class: 'cn-toggle' }, dChk, el('span', { text: ' Google Drive 문서' })),
       ...(calOffered ? [el('label', { class: 'cn-toggle' }, cChk,
-        el('span', { text: ' 캘린더 일정 (AI가 읽기만 하고 자료로 저장하지 않음)' }))] : []),
+        el('span', { text: ' 캘린더 일정' }))] : []),
       ...(gmailOffered ? [el('label', { class: 'cn-toggle' }, gChk, el('span', { text: ' Gmail 메일' }))]
         : gmailLegacy ? [el('p', { class: 'cn-help' }, ...uiText('· Gmail 메일 (예전에 켠 그대로 가져오는 중)'))]
         : []));
@@ -1649,11 +1657,8 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
       calOffered && !cal.scope_ok && cChk.checked ? '캘린더' : '',
     ].filter(Boolean);
     if (connected && missing.length) {
-      // 캘린더는 '모으기'가 아니라 '읽기'다 — 문구가 하는 일과 어긋나면 사람이 다른 걸 기대한다.
-      const onlyCal = missing.length === 1 && missing[0] === '캘린더';
       extra.push(el('p', { class: 'cn-help' }, ...uiText(
-        `${missing.join(' · ')} 권한은 아직 허용하지 않았습니다. [권한 넓히기]를 눌러 허용하면 ` +
-        (onlyCal ? 'AI가 일정을 읽을 수 있습니다.' : '바로 시작합니다.'))));
+        `${missing.join(' · ')} 권한은 아직 허용하지 않았습니다. [권한 넓히기]를 눌러 허용하면 바로 시작합니다.`)));
     }
     if (connected) {
       // ★ 이미 가진 범위만 골라 놓고 누르면 구글 화면을 한 바퀴 돌고도 **아무것도 안 바뀐다** —
@@ -1700,7 +1705,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
           });
         } else if (r && r.ok) {
           const skipped = (r.skipped || []) as Array<{ service: string; reason: string }>;
-          if (skipped.length) toast(`${skipped.map((x) => x.service === 'gmail' ? 'Gmail' : 'Google Drive').join(' · ')} 권한은 아직 허용하지 않아 켜지 못했습니다. [권한 넓히기]를 눌러 주세요`, true);
+          if (skipped.length) toast(`${skipped.map((x) => x.service === 'gmail' ? 'Gmail' : x.service === 'calendar' ? '캘린더' : 'Google Drive').join(' · ')} 권한은 아직 허용하지 않아 켜지 못했습니다. [권한 넓히기]를 눌러 주세요`, true);
           else toast(chk.checked ? '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐습니다');
         }
       } catch (e: any) { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }

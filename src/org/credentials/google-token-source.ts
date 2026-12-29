@@ -32,6 +32,7 @@ export interface GoogleTokenResolution {
 const LEGACY_KIND_BY_SYSTEM: Record<string, string> = {
   gmail: "google_gmail_oauth",
   gdrive: "google_drive_oauth",
+  gcalendar: "google_calendar_oauth",
 };
 
 /** 이 system 이 구글 수집기인가(=이 해소를 태울 대상인가). */

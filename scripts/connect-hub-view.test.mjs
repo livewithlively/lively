@@ -20,7 +20,7 @@
 //       DK11 드라이버 대문자 · 빈칸  DK12 ★ 경계 — 꼬리와 정확히 같은 호스트
 //   DT  데이터베이스 묶음(#6539) — DT1 ★ 0곳 → 줄 5개 정해진 차례(서비스 넷 → 다른 데이터베이스) · 모두 연결 전  DT2 섞어 4곳 → 한 곳은 한 줄에만(합 4)  DT3 ★ 모르는 드라이버만
 //   GS  (#6539 · 원준 2026-12-18) 구글을 지메일 · 구글 드라이브 · 구글 캘린더 세 줄로 — GS1 AI 계정 길은 지메일에만  GS2 라이블리 앱 길은 세 줄 모두 · 자리 옮김
-//       GS3 ★ 캘린더는 모으지 않는다(모으는 중 → 연결됨)  GS4 ★ 못 읽음 · 다른 앱은 그대로  GS5 칸 — 로고 · 상세는 구글 하나 · 열쇠
+//       GS3 ★ 캘린더도 모은다(#6921) — 세 줄의 상태가 같다  GS4 ★ 못 읽음 · 다른 앱은 그대로  GS5 칸 — 로고 · 상세는 구글 하나 · 열쇠
 //       DT4 ★ 못 읽음 → 못 읽음 줄 하나  DT5 관리자 아님 → 묶음 없음
 //   H7  ★ 같은 모양 — 묶음이 달라도 줄은 같은 일곱 칸 · 열쇠가 겹치지 않는다
 //   C   연결된 수 — on 만 센다. 코드 저장소 + 데이터베이스가 data 한 수다
@@ -323,22 +323,21 @@ t("GS1 · GS2 ★ 매니지드의 지금 꼴 — AI 계정 길(지메일)은 지
   assert.deepEqual(rows.map((r) => [RV.rowView(r).word, RV.rowView(r).bucket]), [
     ["Claude 커넥터로 연결됨", "on"], ["라이블리가 준비하고 있습니다", "soon"], ["라이블리가 준비하고 있습니다", "soon"]]);
 });
-t("GS3 ★ 캘린더는 모으지 않는다 — 앱 길이 모으는 중 · 수집 설정 · 멈춤이어도 캘린더 줄은 «연결됨» (드라이브 · 지메일은 그대로)", () => {
+t("GS3 ★ 캘린더도 모은다(#6921) — 모으는 중 · 수집 설정 · 멈춤이 드라이브 · 지메일과 같은 말로 선다", () => {
   const on = split(GG([APPR("collecting"), CLG("connect")], { app_ready: true, recommended: 0, blocked_before: [] }));
   assert.deepEqual(shape(on), [
     ["google", "지메일", ["app:collecting", "ai:connect"], 0, []],
     ["google-drive", "구글 드라이브", ["app:collecting"], 0, []],
-    ["google-calendar", "구글 캘린더", ["app:connected"], 0, []],
+    ["google-calendar", "구글 캘린더", ["app:collecting"], 0, []],
   ]);
-  assert.deepEqual(on.map((r) => RV.rowView(r).word), ["라이블리 앱으로 모으는 중", "라이블리 앱으로 모으는 중", "라이블리 앱으로 연결됨"]);
+  assert.deepEqual(on.map((r) => RV.rowView(r).word), ["라이블리 앱으로 모으는 중", "라이블리 앱으로 모으는 중", "라이블리 앱으로 모으는 중"]);
   const scope = split(GG([APPR("set_scope")], { app_ready: true, recommended: 0, blocked_before: [] }));
-  assert.deepEqual(scope.map((r) => r.routes[0].state), ["set_scope", "set_scope", "connected"]);
+  assert.deepEqual(scope.map((r) => r.routes[0].state), ["set_scope", "set_scope", "set_scope"]);
   assert.equal(RV.rowView(scope[1]).collectionOff, true, "드라이브의 «수집 설정» 이 사라졌다");
-  assert.equal(RV.rowView(scope[2]).collectionOff, undefined, "모으지 않는 캘린더에 «수집 설정» 이 섰다");
+  assert.equal(RV.rowView(scope[2]).collectionOff, true, "캘린더의 «수집 설정» 이 없다");
   const stalled = split(GG([APPR("collecting", { stalled: true })], { app_ready: true, recommended: 0, blocked_before: [] }));
   assert.equal(RV.rowView(stalled[1]).bucket, "half", "드라이브의 «자동 수집이 멈췄어요» 가 사라졌다");
-  assert.equal("stalled" in stalled[2].routes[0], false, "캘린더 줄에 수집 멈춤 표시가 남았다");
-  assert.equal(RV.rowView(stalled[2]).word, "라이블리 앱으로 연결됨");
+  assert.equal(RV.rowView(stalled[2]).bucket, "half", "캘린더의 수집 멈춤이 보이지 않는다");
   //  나누기가 받은 줄을 고치지 않는다(같은 상태 표를 다른 곳도 읽는다).
   const src = GG([APPR("collecting", { stalled: true })], { recommended: 0, blocked_before: [] });
   split(src);
@@ -986,7 +985,7 @@ t("DR2 ★ 타일 — 앱 줄에만 «바로 연결» 표시가 실린다(없으
   const g = need().hubTiles(IN({ apps: [{ app: "slack", label: "Slack", bucket: "off", word: "x", direct: true }, { app: "figma", label: "Figma", bucket: "off", word: "x", direct: false }, { app: "notion", label: "Notion", bucket: "off", word: "x" }] }));
   assert.deepEqual(g.apps.map((x) => [x.key, x.direct ?? null]), [["app:slack", true], ["app:figma", null], ["app:notion", null]]);
 });
-t("DR3 ★ 허용 화면 주소를 받는 문 — 다섯 앱 · 바로 연결 칸만 · 모르는 앱 · 프로토타입 열쇠는 null", () => {
+t("DR3 ★ 허용 화면 주소를 받는 문 — 일곱 앱 · 바로 연결 칸만 · 모르는 앱 · 프로토타입 열쇠는 null", () => {
   const f = need().directStartOf;
   assert.deepEqual(f({ key: "app:slack", way: "direct" }), { app: "slack", path: "/api/ui/me/oauth/connect", body: { server: "slack" } });
   //  (#6539) 구글은 세 줄이다 — 줄마다 그 서비스의 범위만 요청한다(지메일 줄이 드라이브를, 드라이브 줄이 지메일을 요청하지 않는다).
@@ -999,10 +998,10 @@ t("DR3 ★ 허용 화면 주소를 받는 문 — 다섯 앱 · 바로 연결 �
     assert.equal(need().browserAuthorization(a, "https://accounts.google.com/o/oauth2/v2/auth?state=s1"), true, a);
     assert.equal(need().browserAuthorization(a, "https://slack.com/oauth/v2/authorize?state=s1"), false, a + " — 남의 승인 주소를 받는다");
   }
-  assert.deepEqual(["notion", "linear", "outlook"].map((a) => f({ key: "app:" + a, way: "direct" }).path), ["/api/ui/org/notion/collect/connect", "/api/ui/org/linear/collect/connect", "/api/ui/org/outlook/connect"]);
+  assert.deepEqual(["notion", "linear", "outlook", "onedrive", "dropbox"].map((a) => f({ key: "app:" + a, way: "direct" }).path), ["/api/ui/org/notion/collect/connect", "/api/ui/org/linear/collect/connect", "/api/ui/org/outlook/connect", "/api/ui/org/onedrive/connect", "/api/ui/org/dropbox/connect"]);
   assert.equal(f({ key: "app:slack" }), null, "★ 바로 연결 칸이 아닌데 문을 준다(AI 칸이 허용 화면을 연다)");
   for (const k of ["app:figma", "app:constructor", "app:__proto__", "app:toString", "app:google-docs", "db:postgres", "db:other", "seat:claude", "slack"]) assert.equal(f({ key: k, way: "direct" }), null, `모르는 칸에 문을 준다: ${k}`);
-  assert.deepEqual(Object.keys(need().DIRECT_START).sort(), ["google", "google-calendar", "google-drive", "linear", "notion", "outlook", "slack"]);
+  assert.deepEqual(Object.keys(need().DIRECT_START).sort(), ["dropbox", "google", "google-calendar", "google-drive", "linear", "notion", "onedrive", "outlook", "slack"]);
 });
 // ── (#6921) 수집의 허용 바로 뒤에 AI 직접 사용의 허용 ─────────────────────────────────────
 const USE_ROW = (app, o = {}) => need().hubAppIn({ app, label: app, app_ready: true, routes: [{ kind: "app", state: "connect" }], recommended: 0, blocked_before: [], tools_on: true,

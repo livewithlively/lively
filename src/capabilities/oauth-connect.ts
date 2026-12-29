@@ -7,8 +7,9 @@ import { HttpError } from "./rest-util.js";
 import { secretsEnabled } from "../org/credentials/secret-box.js";
 import { getMcpServer, listMcpServers, listEnabledProxyTools } from "../org/store.js";
 import { deleteMemberSecret, memberOwner, listMemberSecretsPublic } from "../org/credentials/member-secret-store.js";
-import { startConsent, googleReady, microsoftReady } from "../org/credentials/oauth-broker.js";
+import { fileAppReady, startConsent, googleReady, microsoftReady } from "../org/credentials/oauth-broker.js";
 import { GOOGLE_KIND, GOOGLE_SERVER, GOOGLE_LEGACY_KINDS, isGoogleServer } from "../org/credentials/google-oauth.js";
+import { FILE_APP_LIST, fileAppByKind, fileAppByServer, type FileAppId } from "../org/credentials/file-app-oauth.js";
 import { MICROSOFT_KIND, MICROSOFT_SERVER, isMicrosoftServer } from "../org/credentials/microsoft-oauth.js";
 import { ensureServerToolsSoon } from "./connect-mcp-tools.js";
 import { logger } from "../log.js";
@@ -24,6 +25,8 @@ async function requireOAuthServer(name: string): Promise<{ auth_kind: string; au
   //  여기서 갈라 주지 않으면 연결 버튼이 404 로 죽는다(매니지드 개인 테넌트가 정확히 그 상태였다 — T10 #1993).
   if (isGoogleServer(name)) return { auth_kind: GOOGLE_KIND, auth_scope_key: "" };
   if (isMicrosoftServer(name)) return { auth_kind: MICROSOFT_KIND, auth_scope_key: "" }; // #4211 Outlook — 같은 규약(서버 행 없음)
+  const fileApp = fileAppByServer(name);   // #6921 원드라이브 · 드롭박스 — 같은 규약
+  if (fileApp) return { auth_kind: fileApp.kind, auth_scope_key: "" };
   const srv = await getMcpServer(name);
   if (!srv || srv.mode !== "proxy") throw new HttpError(404, `proxy MCP 서버 없음: ${name}`);
   if (srv.auth_mode !== "oauth" || !srv.auth_kind) throw new HttpError(400, `'${name}' 은 OAuth 커넥터가 아닙니다(auth_mode=oauth 필요)`);
@@ -100,7 +103,7 @@ export interface ConnectorToolLike { name: string; auth_kind?: string | null }
 export function foldOAuthConnectors(
   servers: ConnectorServerLike[], tools: ConnectorToolLike[],
   /** 서버 행 없이 서는 직결 창구 중, 도구가 아직 없어도 **이미 열 수 있는** 것(#4211 — 앱이 준비된 Microsoft). */
-  direct: { microsoft?: boolean } = {},
+  direct: { microsoft?: boolean; fileApps?: readonly FileAppId[] } = {},
 ): { connectors: OAuthConnectorRow[]; orphanKinds: Array<{ auth_kind: string; tools: string[] }> } {
   const kindUsers = new Map<string, string[]>(); // auth_kind → 그 자격을 쓰는 http_proxy 도구 이름들
   for (const t of tools) {
@@ -150,6 +153,13 @@ export function foldOAuthConnectors(
       enabled: true, used_by: msTools.map((n) => `tool:${n}`),
     });
   }
+  //  #6921 원드라이브 · 드롭박스 — 아웃룩과 같은 규칙(도구는 첫 연결 때 심는다).
+  for (const a of FILE_APP_LIST) {
+    const used = kindUsers.get(a.kind) ?? [];
+    if (used.length || direct.fileApps?.includes(a.app)) {
+      byKind.set(a.kind, { server: a.server, auth_kind: a.kind, auth_scope_key: "", note: null, enabled: true, used_by: used.map((n) => `tool:${n}`) });
+    }
+  }
   const orphanKinds = [...kindUsers.entries()]
     .filter(([kind]) => !byKind.has(kind) && !googleKinds.includes(kind))
     .map(([auth_kind, toolNames]) => ({ auth_kind, tools: toolNames }));
@@ -169,7 +179,9 @@ export async function resolveOAuthConnectors(): Promise<OAuthConnectorRow[]> {
   const [servers, tools] = await Promise.all([listMcpServers(), listEnabledProxyTools()]);
   //  도구가 이미 있으면 준비 여부를 묻지 않는다(창구는 어차피 선다) — 목록 한 번에 금고 조회를 아낀다.
   const msReady = tools.some((t) => t.auth_kind === MICROSOFT_KIND) ? true : await microsoftReady().catch(() => false);
-  const { connectors, orphanKinds } = foldOAuthConnectors(servers, tools, { microsoft: msReady });
+  const ready = await Promise.all(FILE_APP_LIST.map((a) => fileAppReady(a.app).catch(() => false)));
+  const fileApps = FILE_APP_LIST.filter((_, i) => ready[i]).map((a) => a.app);
+  const { connectors, orphanKinds } = foldOAuthConnectors(servers, tools, { microsoft: msReady, fileApps });
   for (const o of orphanKinds) {
     // 도구는 이 자격을 요구하는데 연결을 개시할 창구가 없다 — 호출하면 '자격 없음'으로 죽고 사용자는 켤 방법이 없다.
     logger.warn(o, "이 자격을 쓰는 도구가 있는데 OAuth 연결 창구(프록시 MCP 서버 행)가 없습니다 — 구성원이 연결할 방법이 없습니다");
@@ -200,6 +212,10 @@ const meOauthConnectors: Capability = {
     const gReady = rows.some((r) => isGoogleServer(r.server)) ? await googleReady().catch(() => false) : false;
     //  #4211 — Outlook 줄은 «어느 계정으로 붙었나»(회사/개인)를 함께 싣는다. 회사 계정이면 화면이 관리자 허용 안내를 곁들인다.
     const ms = rows.some((r) => isMicrosoftServer(r.server)) ? mine.find((c) => c.kind === MICROSOFT_KIND && c.scope_key === "" && c.has_secret) : undefined;
+    const fileAccount = (kind: string): { account?: { email: string } } => {
+      const email = fileAppByKind(kind) && mine.find((c) => c.kind === kind && c.scope_key === "" && c.has_secret)?.meta?.account_email;
+      return typeof email === "string" && email ? { account: { email } } : {};
+    };
     return {
       connectors: rows.map((r) => ({
         server: r.server, // 웹이 이 값을 키로 매칭한다 — 어댑터를 바꿔도 이름이 같으면 화면·연결이 그대로다(무중단 승계)
@@ -210,6 +226,7 @@ const meOauthConnectors: Capability = {
           email: typeof ms.meta?.ms_email === "string" ? ms.meta.ms_email : null,
           type: typeof ms.meta?.account_type === "string" ? ms.meta.account_type : null,
         } } : {}),
+        ...fileAccount(r.auth_kind),
       })),
     };
   },

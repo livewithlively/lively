@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { importDraft } from "./import-presets.js";
 import { sourceKindOf } from "../core.js";
 
-test("가져오기 앱마다의 실제 저장 종류와 기본 증류기 범위가 맞는다", () => {
-  for (const app of ["slack", "gmail", "outlook", "gdrive", "figma", "zotero", "github", "gitlab", "linear", "database"]) {
+test("가져오기 앱의 실제 저장 종류와 기본 증류기 범위가 맞는다", () => {
+  for (const app of ["slack", "gmail", "outlook", "gdrive", "onedrive", "dropbox", "gcalendar", "figma", "zotero", "github", "gitlab", "linear", "database"]) {
     const draft = importDraft(app, "collector");
     assert.ok(draft, app);
     assert.equal(draft.enabled, false);
@@ -25,6 +25,8 @@ test("대화는 답글까지, 문서는 개별로 판단하고 두 메일함은 
     assert.equal(draft.min_chars, 0);
     assert.equal(draft.exclude_bots, app === "slack");
   }
+  for (const app of ["onedrive", "dropbox", "gcalendar"]) assert.equal(importDraft(app, "collector")!.thread_aware, false, app);
+  assert.equal(new Set(["gdrive", "onedrive", "dropbox", "gcalendar"].map((a) => importDraft(a, "collector")!.key)).size, 4);
   assert.notEqual(importDraft("gmail", "collector")!.key, importDraft("outlook", "collector")!.key);
 });
 

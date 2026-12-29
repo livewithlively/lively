@@ -17,6 +17,7 @@ import { GITHUB_TOKEN_KIND } from "./github-token-source.js";
 import { GITLAB_TOKEN_KIND } from "./gitlab-token-source.js";
 import { LINEAR_APP_KIND } from "./linear-oauth.js";
 import { MICROSOFT_KIND } from "./microsoft-oauth.js";
+import { FILE_APP_LIST } from "./file-app-oauth.js";
 import { GOOGLE_KIND, GOOGLE_LEGACY_KINDS } from "./google-oauth.js";
 
 export interface CredentialLink {
@@ -37,9 +38,10 @@ export const COLLECTOR_CREDENTIAL_LINKS: readonly CredentialLink[] = [
   { kinds: [GITLAB_TOKEN_KIND], presets: ["gitlab"], anyScope: true },
   { kinds: [LINEAR_APP_KIND], presets: ["linear"] },
   { kinds: [MICROSOFT_KIND], presets: ["outlook"] },
+  ...FILE_APP_LIST.map((a) => ({ kinds: [a.kind], presets: [a.app] })),
   //  슬랙 봇 수집기는 token_source=bot 이라 member:<id> 로 걸러지지 않는다 — 여기 걸리는 건 검색(사람 연결) 수집기뿐.
   { kinds: ["slack_oauth"], presets: ["slack"] },
-  { kinds: [GOOGLE_KIND, ...GOOGLE_LEGACY_KINDS], presets: ["gdrive", "gmail"] },
+  { kinds: [GOOGLE_KIND, ...GOOGLE_LEGACY_KINDS], presets: ["gdrive", "gmail", "gcalendar"] },
 ];
 
 /** 금고 owner → 수집기 config.token_source 값. 구성원 칸은 owner 문자열이 곧 token_source 다(member:<id>). */

@@ -10,6 +10,7 @@ import { redactDeep } from "../org/ingest/redact.js";
 import { scrubPii } from "../org/ingest/pii-scrub.js";
 import { markExternalTool } from "../org/policies/tool-log.js";
 import { googleToolAuthHint } from "../org/credentials/google-oauth.js";
+import { fileAppToolAuthHint } from "../org/credentials/file-app-oauth.js";
 import { microsoftToolAuthHint } from "../org/credentials/microsoft-oauth.js";
 import { gitlabCom, resolveProxyBearer, resolveToolSecret } from "../org/credentials/oauth-proxy-auth.js";
 import { GATEWAY_OWNER } from "../org/credentials/member-secret-store.js";
@@ -112,7 +113,7 @@ export function applyUrlTemplate(rawUrl: string, args: Record<string, unknown>):
   const queryPart = qAt >= 0 ? rawUrl.slice(qAt) : "";
   const phAt = pathPart.indexOf("{");
   const fixedPrefix = phAt >= 0 ? pathPart.slice(0, phAt) : pathPart; // 첫 경로 자리표시 앞까지는 어떤 인자로도 바뀌지 않아야 한다
-  const filledPath = pathPart.replace(URL_PLACEHOLDER_RE, (_m, key: string) => {
+  const filledPath = pathPart.replace(URL_PLACEHOLDER_RE, (m: string, key: string, at: number) => {
     const raw = args?.[key];
     if (raw === undefined || raw === null || (typeof raw !== "string" && typeof raw !== "number")) {
       throw new Error(`경로 인자 '${key}' 가 필요합니다`);
@@ -121,7 +122,7 @@ export function applyUrlTemplate(rawUrl: string, args: Record<string, unknown>):
     if (!v) throw new Error(`경로 인자 '${key}' 가 비어 있습니다`);
     if (v === "." || v === "..") throw new Error(`경로 인자 '${key}' 값이 허용되지 않습니다`);
     consumed.add(key);
-    return encodeURIComponent(v);
+    return encodeURIComponent(inQuotedLiteral(pathPart, at, m.length) ? v.replace(/'/g, "''") : v); // 경로 안 문자열 리터럴(Graph search(q='…'))도 쿼리의 ④ 와 같다
   });
 
   const url = new URL(filledPath + fillQueryTemplate(queryPart, args ?? {}, consumed));
@@ -216,7 +217,7 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
     if (!resolved || !resolved.secret) {
       // 구글은 붙여넣기 경로를 없앴으므로(#1881) 그쪽으로 안내하면 사람이 갈 곳이 없다 — 눌러야 할 버튼을 말해 준다.
       throw new Error(
-        googleToolAuthHint(tool.auth_kind, null) ?? microsoftToolAuthHint(tool.auth_kind, null) ??
+        googleToolAuthHint(tool.auth_kind, null) ?? microsoftToolAuthHint(tool.auth_kind, null) ?? fileAppToolAuthHint(tool.auth_kind) ??
         `자격 없음 — 이 툴은 '${tool.auth_kind}' 자격이 필요합니다. ` +
         (allowFallback ? "개인 자격을 '내 자격'(me_credential_set)에 등록하거나 관리자에게 통합 자격 설정을 요청하세요."
                        : "이 등급(L2/집행)은 개인 자격이 필수입니다 — '내 자격'(me_credential_set)에 등록하세요."),

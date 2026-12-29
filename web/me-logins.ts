@@ -35,7 +35,7 @@ import { catalogSoon } from './lib/connect-shared.js';
 //    주소(#/connect/<key>)로 들어가 교체·해제할 수 있다(헤드리스 크론이 그 토큰으로 돈다 — 관리 창구를 없애면 안 된다).
 //  soonUntilReady — soon 을 **서버가 준비됐다고 말할 때까지만** 건다(#4211). 커넥터 줄의 ready=true 면 soon 을 걷는다.
 //   종전엔 구글의 «준비 중» 이 여기 박혀 있어서, 게이트웨이에 릴레이·클라이언트가 갖춰져도 **코드를 다시 배포해야** 열렸다.
-const LOGIN_SERVICES: Array<{ key: string; label: string; icon: string; oauth?: string; token?: string; appConnect?: string; blurb: string; short?: string; soon?: string; soonUntilReady?: boolean; hidden?: string }> = [
+const LOGIN_SERVICES: Array<{ key: string; label: string; icon: string; oauth?: string; token?: string; appConnect?: string; blurb: string; short?: string; soon?: string; soonUntilReady?: boolean; whenReady?: true; hidden?: string }> = [
   { key: 'notion', label: 'Notion', icon: '📔', short: '문서를 읽고 작성합니다.', oauth: 'notion', blurb: 'AI가 내 Notion 계정에 로그인해서 직접 문서를 읽고 작성할 수 있습니다.' },
   { key: 'linear', label: 'Linear', icon: '📐', short: '이슈를 보고 만듭니다.', oauth: 'linear', blurb: 'AI가 내 Linear 계정에 로그인해서 직접 이슈를 보고 만들 수 있습니다.' },
   { key: 'slack', label: 'Slack', icon: '💬', short: '메시지를 검색하고 보냅니다.', oauth: 'slack', token: 'slack_user_token', blurb: 'AI가 내 Slack 계정에 로그인해서 직접 메시지를 검색하고 보낼 수 있습니다.' },
@@ -53,6 +53,11 @@ const LOGIN_SERVICES: Array<{ key: string; label: string; icon: string; oauth?: 
   //   카드 이름은 사람이 아는 앱 이름 Outlook. 앱이 준비 안 된 게이트웨이에선 서버가 그 줄을 안 내려 «준비 중»으로 선다(blockedOAuth).
   { key: 'outlook', label: 'Outlook', icon: '📧', short: '메일을 검색해 읽고 일정을 봅니다.', oauth: 'microsoft',
     blurb: 'AI가 내 Outlook 계정(Microsoft 365 · outlook.com)으로 직접 메일을 검색해 읽고 캘린더 일정을 볼 수 있습니다. 보내거나 지우지는 않습니다. 회사 계정은 회사 관리자가 한 번 허용해야 연결됩니다.' },
+  //  #6921 — 파일 앱. 라이블리 앱이 준비된 곳에서만 줄이 선다(whenReady) — 준비 전에는 AI 계정으로 잇는 길뿐이라 여기서 켤 것이 없다.
+  { key: 'onedrive', label: '원드라이브', icon: '☁️', short: '파일을 찾아 읽습니다.', oauth: 'onedrive-app', whenReady: true,
+    blurb: 'AI가 내 원드라이브에서 파일을 찾아 읽을 수 있습니다. 바꾸거나 지우지는 않습니다. 회사 계정은 회사 관리자가 한 번 허용해야 연결될 수 있습니다.' },
+  { key: 'dropbox', label: '드롭박스', icon: '📦', short: '파일을 찾아 읽습니다.', oauth: 'dropbox-app', whenReady: true,
+    blurb: 'AI가 내 드롭박스에서 파일을 찾아 읽을 수 있습니다. 바꾸거나 지우지는 않습니다.' },
   { key: 'github', label: 'GitHub', icon: '🐙', short: '이슈·PR·커밋을 읽고, 이슈를 만들거나 댓글을 답니다.', token: 'github_pat', appConnect: 'github', blurb: 'AI가 내 GitHub 계정으로 이슈, PR, 커밋을 읽고, 이슈를 만들거나 댓글을 답니다. [계정으로 연결]에서 고른 저장소는 코드도 가져올 수 있습니다. 토큰을 따로 만들 필요가 없습니다.' },
   { key: 'gitlab', label: 'GitLab', icon: '🦊', short: '이슈·MR·파이프라인·위키를 다룹니다.', oauth: 'gitlab', token: 'gitlab_pat', blurb: 'AI가 내 GitLab 계정으로 이슈, MR, 파이프라인, 위키를 다룹니다. [연결]은 AI 도구용 권한만 받습니다. 저장소의 코드로 작업하려면 GitLab 정책에 따라 따로 설정해야 합니다.' },
   { key: 'clickup', label: 'ClickUp', icon: '🗂️', short: '작업을 확인합니다.', token: 'clickup_token', blurb: 'AI가 내 ClickUp 계정에 로그인해서 직접 작업을 확인할 수 있습니다.' },
@@ -113,6 +118,7 @@ function partition(oauth: any, creds: any): SvcView {
   const isSoon = (s: any) => catalogSoon(s, s.oauth ? oauthMap.get(s.oauth) : null);
   const connected: any[] = [], available: any[] = [], blockedOAuth: any[] = [], soon: any[] = [];
   for (const s of LOGIN_SERVICES) {
+    if (s.whenReady && !oauthMap.has(s.oauth!)) continue;
     if (s.hidden) continue;   // 내려 둔 앱 — 연결돼 있어도 세지 않는다(요약칩 «연결됨»에도 안 들어간다). 상세는 주소로만.
     //  #2243 — 준비 중은 **연결 여부보다 앞선다**. 목록의 뜻이 «라이블리가 이걸 내밀고 있나» 이기 때문이다.
     //   종전엔 connected 가 먼저라, 이미 연결해 둔 사람에겐 준비 중 표시가 영영 안 보였다(구글 실측 2026-08-31).
