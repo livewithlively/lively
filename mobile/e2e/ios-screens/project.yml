@@ -1,0 +1,25 @@
+# 화면 비교(#6915)의 Xcode 프로젝트 정의(XcodeGen) — 앱 프로젝트와 따로 둔다.
+name: ScreenE2E
+options:
+  deploymentTarget:
+    iOS: "26.0"
+targets:
+  ScreenE2E:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - ScreenTests.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.lvly.screen-e2e
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+schemes:
+  ScreenE2E:
+    build:
+      targets:
+        ScreenE2E: [test]
+    test:
+      targets:
+        - ScreenE2E

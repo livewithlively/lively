@@ -1,0 +1,68 @@
+import XCTest
+
+/// 앱의 모든 화면을 시뮬레이터에서 띄워 찍는다(#6915). 화면 자료는 시험 서버(replay/serve.js)가 준다 — 실제 계정과 서버는 쓰지 않는다.
+///  장면을 고르고 움직이는 일은 시험 서버가 화면에 넣은 driver.js 가 한다. 여기서는 순서를 정하고, 시스템 단추를 누르고, 찍는다.
+final class ScreenTests: XCTestCase {
+    private let app = XCUIApplication(bundleIdentifier: "io.lvly.app")
+    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private func env(_ k: String) -> String { ProcessInfo.processInfo.environment[k] ?? "" }
+    private struct Scene: Decodable { let id: String; let term: Bool; let theme: String; let route: String; let menu: String? }
+    private struct State: Decodable { let done: Bool; let fail: String?; let miss: [String]? }
+    private struct Now: Decodable { let n: Int; let id: String }
+
+    override func setUp() { continueAfterFailure = true }
+
+    private func pause(_ s: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
+    private func get<T: Decodable>(_ path: String, _ t: T.Type) -> T? {
+        guard let url = URL(string: env("CTL") + path) else { return nil }
+        var out: T?; let done = expectation(description: path)
+        URLSession.shared.dataTask(with: URLRequest(url: url, timeoutInterval: 15)) { d, _, e in
+            if let d { out = try? JSONDecoder().decode(T.self, from: d) } else { print("GET \(path) \(String(describing: e))") }
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 20); return out
+    }
+    private func shot(_ name: String) {
+        let dir = URL(fileURLWithPath: env("SHOT_DIR"))
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: dir.appendingPathComponent(name + ".png"))
+    }
+    private func note(_ name: String, _ s: String) { try? s.write(to: URL(fileURLWithPath: env("SHOT_DIR")).appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8) }
+    private func answerAlerts() {
+        for l in ["허용", "Allow", "열기", "Open"] { let b = springboard.buttons[l]; if b.exists && b.isHittable { b.tap(); pause(0.8) } }
+    }
+    private func waitDone(_ n: Int, _ phase: String, _ seconds: Double) -> State? {
+        let end = Date().addingTimeInterval(seconds); var s: State?
+        while Date() < end { s = get("/__ctl/state?n=\(n)&phase=\(phase)", State.self); if s?.done == true { return s }; pause(0.4) }
+        return s
+    }
+
+    func testScreens() throws {
+        app.launch(); pause(4); answerAlerts(); shot("entry")
+        app.open(URL(string: "lively://open?ws=demo")!); pause(6); answerAlerts(); pause(2)
+        note("screens", "count=\(XCUIScreen.screens.count) app=\(app.frame)\n" + app.debugDescription)
+        guard let all = get("/__ctl/list", [Scene].self) else { shot("fail-list"); XCTFail("시험 서버에서 장면 목록을 받지 못했다"); return }
+        let only = Set(env("ONLY").split(separator: ",").map(String.init)); var log: [String] = []
+        for s in all where s.route != "ENTRY" && (only.isEmpty || only.contains(s.id)) {
+            guard let now = get("/__ctl/scene?id=" + (s.id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s.id), Now.self) else { log.append("\(s.id) scene?"); continue }
+            var st = waitDone(now.n, "done", 45)
+            if st?.done != true {   // 화면이 답하지 않는다 — 앱을 다시 열어 한 번 더
+                shot("stuck-\(s.id)"); app.terminate(); app.open(URL(string: "lively://open?ws=demo")!); pause(4); answerAlerts(); st = waitDone(now.n, "done", 45)
+            }
+            answerAlerts()
+            if s.menu == "profile" { let b = app.navigationBars.buttons["한도윤"].firstMatch; if b.waitForExistence(timeout: 5) { b.tap() } else { let c = app.buttons["한도윤"].firstMatch; if c.exists { c.tap() } else { log.append("\(s.id) no profile button") } }; pause(1.2) }
+            if s.id.hasPrefix("search-") {   // 이용자처럼 시스템 검색칸에 직접 친다
+                let f = app.searchFields.firstMatch
+                if f.waitForExistence(timeout: 4) { f.tap(); f.typeText("겨울"); pause(1.6) } else { log.append("\(s.id) no native search field") }
+            }
+            pause(0.7); shot(s.id)
+            if ["home", "session", "projects"].contains(s.id) {   // 맨 위 12pt 를 눌러 본다 — 상단 바가 터치를 가로채면 웹에 닿지 않는다
+                for x in [40.0, 180.0, 320.0] { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: 12)).tap(); pause(0.5) }
+            }
+            _ = get("/__ctl/report?phase=final", [String: String].self); _ = waitDone(now.n, "final", 10)
+            log.append("\(s.id) done=\(st?.done ?? false) fail=\(st?.fail ?? "-") miss=\(st?.miss?.joined(separator: " ") ?? "") nav=\(app.navigationBars.firstMatch.exists ? "\(app.navigationBars.firstMatch.frame)" : "-") tab=\(app.tabBars.firstMatch.exists ? "\(app.tabBars.firstMatch.frame)" : "-") web=\(app.webViews.firstMatch.frame)")
+            note("log", log.joined(separator: "\n"))
+            if s.menu != nil { app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7)).tap(); pause(0.6) }
+        }
+        XCTAssertTrue(log.allSatisfy { $0.contains("done=true") }, "끝나지 않은 장면이 있다")
+    }
+}

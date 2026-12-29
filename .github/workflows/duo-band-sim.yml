@@ -1,0 +1,137 @@
+name: duo-band-sim
+# 아이폰 듀오의 맨 위 띠(#7016)를 수정 전과 후의 앱으로 찍어 비교한다. 화면 자료는 이 브랜치의 시험 서버가 준다 — 비밀값 · 실제 계정 · 실제 서버를 쓰지 않는다.
+#  ⚠ 공개 저장소라 산출물을 누구나 볼 수 있다. 지어낸 매장 자료만 싣는다. xcresult 와 xcodebuild 원문 기록은 올리지 않는다.
+on:
+  push:
+    branches: ['test/7016-duo-band']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: duo-band-sim-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shots:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [before, after]
+    runs-on: xcode-27        # 스토어에 올리는 앱과 같은 맥 · 같은 도구(release-mobile.yml)
+    timeout-minutes: 90
+    env:
+      SHOTS: ${{ github.workspace }}/shots
+      LIVELY_CLOUD_URL: https://lively.test:8443
+      LIVELY_ACCOUNT_URL: https://lively.test:8443
+      ONLY: home,home-side,sessions,session,session-side,session-files,projects,project,sources,wiki,wiki-doc,agile,trash,apps,search,workspace,dark-home,dark-session
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: 수정 전 앱 코드로 되돌리기
+        if: matrix.app == 'before'
+        run: git fetch -q --depth 1 origin main && git checkout FETCH_HEAD -- mobile/ios/App/App && git status --short
+
+      - name: 도구 확인
+        shell: bash
+        run: |
+          mkdir -p "$SHOTS"
+          bash mobile/scripts/pick-xcode.sh; export "$(tail -1 "$GITHUB_ENV")"
+          sw_vers; xcrun simctl list devices available | tee "$SHOTS/devices.txt" | head -60
+
+      - name: 웹 짓기
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund > "$RUNNER_TEMP/ci.log" 2>&1 || { tail -30 "$RUNNER_TEMP/ci.log"; exit 1; }
+          npm run -s build > "$RUNNER_TEMP/build.log" 2>&1 || { tail -30 "$RUNNER_TEMP/build.log"; exit 1; }
+          ls public/app/v2/main.js
+
+      - name: 시험 서버
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          printf '127.0.0.1 lively.test demo.lively.test\n' | sudo tee -a /etc/hosts >/dev/null
+          printf '[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ca\n[dn]\nCN=Lively Test CA\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n' > ca.cnf
+          printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=lively.test\n[ext]\nbasicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:lively.test,DNS:*.lively.test,DNS:demo.lively.test\n' > leaf.cnf
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -config ca.cnf 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -config leaf.cnf 2>/dev/null
+          openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 30 -sha256 -extfile leaf.cnf -extensions ext 2>/dev/null
+          cat ca.pem >> leaf.pem
+          PUB="$GITHUB_WORKSPACE/public" WSMOD="$GITHUB_WORKSPACE/node_modules/ws" CERT="$PWD/leaf.pem" KEY="$PWD/leaf.key" DUMP="$SHOTS/state" KIND=k nohup node "$GITHUB_WORKSPACE/mobile/e2e/ios-screens/replay/serve.js" > serve.log 2>&1 &
+          sleep 3; curl -sS --cacert ca.pem -o /dev/null -w '%{http_code}\n' https://demo.lively.test:8443/ui/
+
+      - name: 앱 짓기 (시험 서버를 보는 판)
+        shell: bash
+        working-directory: mobile
+        run: |
+          npm ci --no-audit --no-fund >/dev/null
+          npm run -s build && npx cap sync ios > "$RUNNER_TEMP/sync.log" 2>&1 || { tail -20 "$RUNNER_TEMP/sync.log"; exit 1; }
+          xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd-app" ARCHS="$(uname -m)" \
+            > "$RUNNER_TEMP/app-build.log" 2>&1 || { grep -E 'error:|BUILD' "$RUNNER_TEMP/app-build.log" | head -40; exit 1; }
+          echo "APP=$RUNNER_TEMP/dd-app/Build/Products/Debug-iphonesimulator/App.app" >> "$GITHUB_ENV"
+
+      - name: 시험 짓기
+        shell: bash
+        working-directory: mobile/e2e/ios-screens
+        run: |
+          if ! command -v xcodegen >/dev/null; then
+            curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" && export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH" || true
+            xcodegen --version || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen >/dev/null
+          fi
+          xcodegen generate
+          xcodebuild build-for-testing -project ScreenE2E.xcodeproj -scheme ScreenE2E \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd-e2e" ARCHS="$(uname -m)" \
+            > "$RUNNER_TEMP/e2e-build.log" 2>&1 || { grep -E 'error:|BUILD' "$RUNNER_TEMP/e2e-build.log" | head -40; exit 1; }
+
+      - name: 시뮬레이터 준비
+        shell: bash
+        run: |
+          pick() { xcrun simctl list devices available -j | NAME="$1" python3 -c 'import json,sys,os;d=json.load(sys.stdin)["devices"];r=[(k,x["udid"]) for k,v in sorted(d.items()) for x in v if x["name"]==os.environ["NAME"]];print(r[-1][1] if r else "")'; }
+          UDID="$(pick 'iPhone Duo')"
+          test -n "$UDID"; echo "UDID=$UDID" >> "$GITHUB_ENV"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool true
+          xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b >/dev/null
+          xcrun simctl spawn "$UDID" defaults write -g AppleLanguages -array ko-KR
+          xcrun simctl spawn "$UDID" defaults write -g AppleLocale ko_KR
+          xcrun simctl shutdown "$UDID"; xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b >/dev/null
+          xcrun simctl keychain "$UDID" add-root-cert "$RUNNER_TEMP/ca.pem"
+          xcrun simctl status_bar "$UDID" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl openurl "$UDID" https://demo.lively.test:8443/ui/ || true; sleep 25; xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
+          if true; then
+            git clone -q https://github.com/tatsuz0u/foldctl.git "$RUNNER_TEMP/foldctl"; git -C "$RUNNER_TEMP/foldctl" checkout -q be3846f6b7371945c7c3eda973ff02ce330c9032
+            "$RUNNER_TEMP/foldctl/foldctl" "$UDID" | tee "$SHOTS/fold.txt"; xcrun simctl io "$UDID" enumerate > "$SHOTS/enumerate.txt" 2>&1 || true
+          fi
+
+      - name: 화면 찍기
+        shell: bash
+        run: |
+          RUN="$(ls "$RUNNER_TEMP"/dd-e2e/Build/Products/*.xctestrun | head -1)"; RC=0
+          one() {   # 이름 · 접힘 · 방향
+            mkdir -p "$SHOTS/$1"
+            if [ -n "$2" ]; then "$RUNNER_TEMP/foldctl/foldctl" "$UDID" --hinge "$2" --orientation "$3" | tee "$SHOTS/$1/posture.txt"; sleep 5; for d in 1 3; do xcrun simctl io "$UDID" screenshot --display=$d "$SHOTS/$1/posture-d$d.png" >/dev/null 2>&1 || true; done; fi
+            xcrun simctl terminate "$UDID" io.lvly.app 2>/dev/null || true; rm -rf "$SHOTS/state"
+            TEST_RUNNER_SHOT_DIR="$SHOTS/$1" TEST_RUNNER_CTL=https://demo.lively.test:8443 TEST_RUNNER_ONLY="${ONLY:-}" \
+              xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$UDID" -resultBundlePath "$RUNNER_TEMP/$1.xcresult" > "$RUNNER_TEMP/$1.log" 2>&1 || RC=1
+            grep -E "error:|^Test Case .*(passed|failed)|TEST (EXECUTE )?(SUCCEEDED|FAILED)|Testing failed" "$RUNNER_TEMP/$1.log" | sort -u | head -20
+            [ -d "$SHOTS/state" ] && mv "$SHOTS/state" "$SHOTS/$1/state"; ls "$SHOTS/$1"/*.png | wc -l
+          }
+          one inner open landscape-left; ONLY=home,session,sessions,projects one outer closed landscape-left; ONLY=home,session,projects one upright open portrait; ONLY=home,session one again open landscape-left
+          tail -5 "$RUNNER_TEMP/serve.log"; exit $RC
+
+      - name: 앱 상태 시험 (XCTest)
+        if: ${{ !cancelled() && matrix.app == 'after' && env.UDID != '' }}
+        shell: bash
+        run: LIVELY_NATIVE_TEST_SIMULATOR="$UDID" bash mobile/scripts/test-native-chrome.sh 2>&1 | grep -E "error:|Test Case .*(passed|failed)|Executed" | tee "$SHOTS/xctest.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: shots-${{ matrix.app }}
+          path: shots
+          if-no-files-found: warn
+          retention-days: 3
