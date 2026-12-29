@@ -12,7 +12,7 @@ import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
 import { guestFiles, guestOps } from "./guest-files.js";
 import { lendLogin, launchOnGuest } from "./guest-login.js";   // #6745 중앙이 빌려준 로그인
-import { guestMember, guestLogins, guestModelPoll, dropGuestSeat, isGuestSeat, sweepGuestSeats, warmGuest } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
+import { guestMember, guestLogins, dropGuestSeat, isGuestSeat, sweepGuestSeats, warmGuest } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
 import { guestKitDeps } from "./guest-kit.js";   // #6707 — 게스트의 구성원 홈에 심을 키트
 import { registerGatewayCapabilities } from "../sessions/gateway-capabilities.js";
 import { pcAccountIdentity } from "./ai-account-identity.js";
@@ -54,7 +54,7 @@ import { seatOp } from "../terminal/local-seats.js";
 import { RENEW_MS } from "../agent-runtime/lease-terms.js";
 import { statePushKind, pushesStateAfter, singleFlightPush } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
-import { readModelMenus, codexModelsCacheFile } from "../terminal/harness-models.js";   // #5962 — 이 PC 의 codex 가 받아 둔 모델 목록(손으로 적는 카탈로그 대신)
+import { reportNodeModels } from "./model-report.js";
 import { sampleResources, detectDocker, detectHarnesses, detectLogins, spawnTaskSession, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch, type RunTaskInput } from "./tasks.js";
 import { provisionProjectRepos, markProvisionPending, type RepoSpec as ProvisionRepoSpec } from "../project/project-provision.js";
 import { logger } from "../log.js";
@@ -855,14 +855,9 @@ function connect(): void {
       //  #6237 — 로그인은 hello 를 붙잡지 않는다(AI 가 느리게 뜨는 PC 에서 잴 때마다 hello 가 늦어진다 — 격리 리뷰). hello 뒤 곧바로 재서 logins 로
       //   알린다(라이블리를 깔기 전부터 로그인돼 있던 AI 는 붙자마자 «로그인됨» 이 된다). 그 사이 게이트웨이는 «모름»(null)이다.
       loginNext.clear(); loginMisses.clear(); loginsReported = {};
-      //  #5962 — 이 PC 의 codex 가 서버에서 받아 둔 모델 목록(models_cache.json). 새 모델은 codex 를 올리지 않아도 생기므로
-      //   손으로 적는 카탈로그가 늘 뒤처졌다(원준 «맥미니 기준 또 안뜬다 6.2sol»). 못 읽으면 안 보낸다 → 게이트웨이·화면은 카탈로그.
-      const modelsFile = codexModelsCacheFile();
-      const statMs = (): number => { try { return fs.statSync(modelsFile).mtimeMs; } catch { return 0; } };
-      let modelsAt = guest ? 0 : statMs();
-      const models = guest ? null : await readModelMenus((f) => fsp.readFile(f, "utf8"));
       actionCaps = await probeActionCaps();   // #6097 — 이 PC 의 kit 이 아는 노드 작업
-      ws.send(JSON.stringify({
+      if (modelsWatch) clearInterval(modelsWatch);
+      modelsWatch = await reportNodeModels(ws, {
         t: "hello", ver: PROTO_VER, node: NODE_ID, platform: process.platform, host: os.hostname(), hasDocker,
         // agentVer = 이 번들의 지문 · caps = **이 빌드가 실제로 구현한 op**(protocol.NODE_OPS — 목록과 타입이 한 출처).
         //  둘 다 없으면 게이트웨이는 "이 노드가 무엇인지·무엇을 하는지" 알 방법이 없어, 미지원을 실패와 구별 못 한다.
@@ -870,32 +865,7 @@ function connect(): void {
         ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: declaredCaps(nodeOps, actionCaps, process.platform), harnesses,
         // #1849 — 잠자기 억제 결과. 못 막는 구멍(gaps)까지 보내야 화면이 "왜 아직 끊기나"를 말할 수 있다.
         keepAwake: keepAwake.status,
-        ...(models ? { models } : {}),
-      } satisfies NodeToGwMsg));
-      //  codex 는 켤 때마다 목록을 새로 받는다(etag) — 파일이 바뀌면 그 목록을 다시 보낸다. 1분에 stat 한 번이라 값싸다.
-      //  ⚠ 링크가 이미 닫혔으면 걸지 않는다 — teardown 이 먼저 돌았으면 아무도 이 타이머를 걷지 않는다.
-      if (modelsWatch) clearInterval(modelsWatch);
-      if (guest && ws.readyState === WebSocket.OPEN) {
-        // 파일 도우미가 늦어져도 연결은 먼저 맺는다. 첫 확인은 1분을 기다리지 않는다.
-        const poll = guestModelPoll();
-        const refresh = async () => {
-          const next = await poll();
-          if (next && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "models", models: next } satisfies NodeToGwMsg));
-        };
-        void refresh();
-        modelsWatch = setInterval(refresh, 60_000);
-      } else if (ws.readyState === WebSocket.OPEN) modelsWatch = setInterval(() => {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        const at = statMs();
-        if (at === modelsAt) return;
-        void readModelMenus((f) => fsp.readFile(f, "utf8")).then((m) => {
-          //  codex 가 쓰는 도중에 읽었으면(반쪽 JSON) 이번 판을 넘긴다 — mtime 을 안 옮겨 다음 틱에 다시 읽는다.
-          //   종전 판은 «못 읽음» 을 보내 게이트웨이가 카탈로그로 물러났고, 파일이 또 바뀔 때까지 그대로였다(리뷰 지적).
-          if (!m && at) return;
-          modelsAt = at;
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "models", models: m ?? {} } satisfies NodeToGwMsg));
-        });
-      }, 60_000);
+      });
       //  #6097 — kit 이 갱신돼 노드 작업 능력이 바뀌면 다시 알린다(hello 는 연결 때 한 번뿐이다).
       if (actionCapsWatch) clearInterval(actionCapsWatch);
       if (ws.readyState === WebSocket.OPEN) actionCapsWatch = setInterval(() => {

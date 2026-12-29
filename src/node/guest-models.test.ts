@@ -13,6 +13,7 @@ process.env.LIVELY_GUEST_MEMBER = "kim";
 process.env.CODEX_HOME = path.join(top, "manager");
 const { guestModelPoll } = await import("./guest-ai.js");
 const { readModelMenus } = await import("../terminal/harness-models.js");
+const { reportNodeModels } = await import("./model-report.js");
 const file = path.join(top, "box_kim", ".codex", "models_cache.json");
 const local = path.join(top, "manager", "models_cache.json");
 for (const f of [file, local]) fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -71,4 +72,46 @@ test("쓰는 중이거나 도우미가 응답하지 않으면 지난 목록을 �
 test("직접 실행에서는 기존 CODEX_HOME을 읽는다", async () => {
   const menus = await readModelMenus(f => fs.promises.readFile(f, "utf8"));
   assert.deepEqual(menus?.codex?.models, ["manager-model"]);
+});
+
+const hello = { t: "hello", ver: 1, node: "test", platform: "linux" } as const;
+const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test("게스트 연결은 hello 직후와 1분 뒤에 변경을 보내고 닫힌 연결에는 보내지 않는다", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const messages: string[] = [];
+  const ws = { readyState: 1 as 1 | 3, send: (s: unknown) => { messages.push(String(s)); } };
+  fs.writeFileSync(file, cache("first"));
+  const timer = await reportNodeModels(ws, hello, run);
+  assert.ok(timer);
+  await flush();
+  assert.deepEqual(JSON.parse(messages[0]!), hello);
+  assert.deepEqual(JSON.parse(messages[1]!), { t: "models", models: { codex: { models: ["first"], efforts: { first: ["high"] } } } });
+  fs.writeFileSync(file, cache("new"));
+  t.mock.timers.tick(59_999);
+  await flush();
+  assert.equal(messages.length, 2);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.deepEqual(JSON.parse(messages[2]!).models.codex.models, ["new"]);
+  fs.unlinkSync(file);
+  t.mock.timers.tick(60_000);
+  await flush();
+  assert.deepEqual(JSON.parse(messages[3]!), { t: "models", models: {} });
+  fs.writeFileSync(file, cache("late"));
+  t.mock.timers.tick(60_000);
+  ws.readyState = 3;
+  await flush();
+  assert.equal(messages.length, 4);
+  clearInterval(timer);
+});
+
+test("직접 연결은 hello에 로컬 목록을 싣는다", async t => {
+  delete process.env.LIVELY_GUEST_MEMBER;
+  t.after(() => { process.env.LIVELY_GUEST_MEMBER = "kim"; });
+  const messages: string[] = [];
+  const timer = await reportNodeModels({ readyState: 1, send: s => { messages.push(String(s)); } }, hello, run);
+  if (timer) clearInterval(timer);
+  assert.equal(messages.length, 1);
+  assert.deepEqual(JSON.parse(messages[0]!).models.codex.models, ["manager-model"]);
 });
