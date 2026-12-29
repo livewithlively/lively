@@ -2136,7 +2136,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     }
     page.append(face,
       el('b', { class: 'pn-blank-t', text: `열린 ${d.name} 탭이 없습니다` }),
-      el('p', { class: 'pn-fine', text: d.hint }),
+      el('p', { class: 'pn-fine', say: d.hint }),
       el('button', { class: 'btn btn-sm', type: 'button', onclick: () => openFromBlank(app) }, pnIcon('plus', 'pn-i sm'), el('span', { text: `${d.name} 열기` })));
     return page;
   }

@@ -13,7 +13,7 @@
 //  보기 방식은 프로젝트 화면의 뷰(보드 · 표 · 묶어 보기)를 계획 층으로 옮긴 것이다 — 실행 쪽에 붙어 있던 뷰가 정작 필요한 곳은 계획이다(대표 2026-12-07).
 //  디자인은 agile.css(aj-*, 3판 토큰만). 셈과 말(묶기 · 날짜 · 줄 다듬기 · 같은 일 알아보기)은 shared/model.ts 에 두어 화면 없이 잰다(scripts/agile-app.test.mjs).
 import { api, featureOn, peopleFaces, personFace, pickRunNode, runAi, runPrefs, spawnSession, state } from '@lively/shell';   // runAi — #6015 후속, 고른 적 없으면 연결한 AI
-import { el, icon, replaceKids, sayInto, toast, touchText } from '@lively/ui';
+import { el, icon, replaceKids, sayInto, sayPlain, toast, touchText } from '@lively/ui';
 import { barMore, clearStaleNotice, refreshAgile, showAgile, staleNotice, type Tab } from './scrum-retro.js';
 import {
   CYCLE_STATUS_LABEL, DRAFT_LABEL, ITEM_STATUS_LABEL, PRIORITY_LABEL, TRACK_LABEL, VIEWS,
@@ -151,7 +151,7 @@ function itemCard(x: PlanItem, draggable: boolean): HTMLElement {
  *  extra 는 함께 적을 칸이다(백로그 탭은 맡은 쪽을 비워 적는다), cls 는 줄에 더할 클래스.
  *  more 를 주면 «더하기» 곁에 [자세히 적기] 가 선다(#6639) — 적다 만 글을 들고 새 항목 모달로 간다(맡은 사람 · 우선순위 · 자세한 내용까지 적을 때). */
 function quickAdd(cycleId: number | null, placeholder: string, extra: Record<string, unknown> = {}, cls = '', more?: (statement: string) => void): HTMLElement {
-  const input = el('textarea', { class: 'aj-pl-add', placeholder, 'aria-label': placeholder, rows: '1', enterkeyhint: 'done' }) as HTMLTextAreaElement;
+  const input = el('textarea', { class: 'aj-pl-add', placeholder: sayPlain(placeholder), 'aria-label': sayPlain(placeholder), rows: '1', enterkeyhint: 'done' }) as HTMLTextAreaElement;
   //  적어 둔 글이 있으면 «더하기» 단추가 보인다 — Enter 를 안 치면 저장되지 않는다는 것이 화면에 드러나게(12/11 회의 «내가 엔터를 안 쳐서 그런가?»).
   //  손가락 화면처럼 Enter 가 어색한 곳에서도 이 단추로 더한다.
   const go2 = el('button', { type: 'button', class: 'aj-pl-addgo', title: '더하기 (Enter)' }, '더하기') as HTMLButtonElement;

@@ -75,8 +75,8 @@ function appDetail(env: GuideEnv, a: AppCard): HTMLElement {
     el('div', { class: 'ga-d-h' }, tile(a.icon, 'is-lg'), el('h2', { class: 'ga-d-t', text: a.title })),
     el('p', { class: 'ga-what', text: a.what }),
     el('p', { class: 'ga-when', text: a.when }),
-    a.door ? el('p', { class: 'ga-note', text: a.door }) : null,
-    a.note ? el('p', { class: 'ga-note', text: a.note }) : null,
+    a.door ? el('p', { class: 'ga-note', say: a.door }) : null,
+    a.note ? el('p', { class: 'ga-note', say: a.note }) : null,
     el('div', { class: 'ga-acts' },
       a.open && env.shell ? el('a', { class: 'gd-btn is-primary', href: a.open }, guideIcon('open', 'gd-btn-ic'), el('span', { text: '열기' })) : null,
       hasDoc ? el('a', { class: 'gd-btn', href: guideHref(a.doc as string, a.sec) }, el('span', { text: '설명서' })) : null));

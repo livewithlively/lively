@@ -175,7 +175,7 @@ async function localRow() {
     el('div', { class: 'cxc-main' },
       el('div', { class: 'cxc-t' }, el('span', { class: 'cxc-name', text: '내 컴퓨터' }),
         el('span', { class: 'cxc-state is-on' }, el('span', { class: 'cxc-state-dot', 'aria-hidden': 'true' }), el('span', { text: '올리는 순간 수집' }))),
-      el('div', { class: 'cxc-m', text: meta }),
+      el('div', { class: 'cxc-m', say: meta }),
       folders ? el('div', { class: 'cxc-m', text: folders }) : null));
 }
 
@@ -407,7 +407,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
   const F = (label: string, hint: string | null, ctrl: any) => el('div', { class: 'cxc-field' },
     el('label', { class: 'cxc-label', text: label }),
     ctrl,
-    hint ? el('p', { class: 'cxc-hint', text: hint }) : null);
+    hint ? el('p', { class: 'cxc-hint', say: hint }) : null);
 
   const labelIn = el('input', { type: 'text', class: 'cxc-in', value: c?.label ?? '',
     placeholder: isNew ? `${preset.label} (예: 제품팀 채널)` : '' }) as HTMLInputElement;

@@ -189,7 +189,7 @@ function exposureBox(agentKey: string | null): { node: HTMLElement; recount: (re
     node.hidden = false;
     const e = exposureLines(x);
     node.className = `ag-exp ${e.tone === 'warn' ? 'ag-warn' : 'ag-mute'}`;
-    replaceKids(node, [el('strong', {}, note ?? e.head), ...e.lines.map((l) => el('small', {}, l))]);
+    replaceKids(node, [el('strong', {}, note ?? e.head), ...e.lines.map((l) => el('small', { say: l }))]);
   };
   //  요청 관계 · 쓰기 범위(#5827 2단계 — 그 채널의 사람이 에이전트의 글을 받는다)를 저장 전 값으로 센다. 주지 않은 것은 저장된 값.
   const recount = (reqs: Requester[] | null, writes?: SpecLike['writes'] | null): void => {
@@ -687,8 +687,8 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     chatTile(o),
     tile('', head('리듬', 'clock', '', (now.routines ?? []).length ? `${(now.routines ?? []).length}개` : null),
       list,
-      el('p', { class: 'ag-mute' }, (now.routines ?? []).length ? '에이전트가 스스로 때를 바꾸거나 켜고 끌 수 있어요. 한 시간에 한 번, 모두 합쳐 하루 24번까지예요. 사람이 끈 리듬은 스스로 켜지 못해요.'
-        : '정해 둔 시간이 없으면 [지금 실행]을 누르거나 앱이 부를 때만 실행돼요.'),
+      el('p', { class: 'ag-mute', say: (now.routines ?? []).length ? '에이전트가 스스로 때를 바꾸거나 켜고 끌 수 있어요. 한 시간에 한 번, 모두 합쳐 하루 24번까지예요. 사람이 끈 리듬은 스스로 켜지 못해요.'
+        : '정해 둔 시간이 없으면 [지금 실행]을 누르거나 앱이 부를 때만 실행돼요.' }),
       el('div', {}, add)),
     el('div', { class: 'ag-save' }, reason, changed, save));
 }
@@ -847,7 +847,7 @@ function judgeCard(x: J, redraw: () => void): HTMLElement {
       if (!ex) return;
       const e = exposureLines(ex);
       exp.className = `ag-exp ${e.tone === 'warn' ? 'ag-warn' : 'ag-mute'}`;
-      replaceKids(exp, [el('strong', {}, `이 변경을 승인하면: ${e.head}`), ...e.lines.map((l) => el('small', {}, l))]);
+      replaceKids(exp, [el('strong', {}, `이 변경을 승인하면: ${e.head}`), ...e.lines.map((l) => el('small', { say: l }))]);
       exp.hidden = false;
     }).catch(() => { /* 노출을 못 세도 판정은 그대로 한다 */ });
   }

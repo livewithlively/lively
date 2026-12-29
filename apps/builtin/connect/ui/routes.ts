@@ -271,7 +271,7 @@ function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boo
       //  plain — 길이 하나뿐인 «연결» 칸. 길 이름 대신 «연결됐나» 를 말하고, «권하는 길» 딱지는 달지 않는다(고를 것이 없다).
       el('b', { text: plain ? connectHeadWord(r) : routeName(r) }),
       primary && !plain ? el('span', { class: 'cn-rt-rec', text: '권하는 길' }) : null,
-      plain && r.state === 'collecting' && !r.stalled ? null : el('span', { class: 'cn-rt-st', text: routeStateText(r, a) })),
+      plain && r.state === 'collecting' && !r.stalled ? null : el('span', { class: 'cn-rt-st', say: routeStateText(r, a) })),
     //  이미 이어진 «연결» 칸에는 길 설명을 되풀이하지 않는다 — 연결할 때만 읽을 글이다.
     //  (#5999) 맡길 길이 있고 아직 연결 전이면 «AI 가 대신 한다» 를 먼저 말한다 — 그때 사람이 읽을 것은 길의 절차가 아니라 자기 몫(로그인)이다.
     //  (#5999) ChatGPT 길은 제 말을 쓴다 — 그 칸의 단추는 [연결] 이 아니라 [ChatGPT 로 연결] 이고, 로그인할 곳도 그 앱이 아니라 ChatGPT 다.
@@ -469,7 +469,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
 function stallPanel(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement {
   const list = Array.isArray(a.stalled_collectors) ? a.stalled_collectors : [];
   const box = el('div', { class: 'cn-rt-stall' },
-    ...list.map((s) => el('p', { class: 'cn-rt-bl', style: 'color:var(--warn-text)', text: s.note })));
+    ...list.map((s) => el('p', { class: 'cn-rt-bl', style: 'color:var(--warn-text)', say: s.note })));
   if (ctx.canManage && list.length) {
     const b = btn('다시 켜기', async () => {
       b.disabled = true; b.textContent = '켜는 중…';

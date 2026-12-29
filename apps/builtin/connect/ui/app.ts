@@ -3250,7 +3250,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     planHost.replaceChildren(...[
       end,
       el('div', { class: 'cnh-plan-h' }, el('p', { class: 'cnh-plan-t', text: RUN.plan.every((x) => x.kind === 'login' || x.kind === 'seat') ? HUB_COPY.flowList : HUB_COPY.planLabel })),
-      RUN.note && !b.finished ? el('p', { class: 'cnh-plan-note', role: 'status', text: RUN.note }) : null,
+      RUN.note && !b.finished ? el('p', { class: 'cnh-plan-note', role: 'status', say: RUN.note }) : null,
       el('ol', { class: 'cnh-plan-list' }, ...items),
     ].filter((x): x is HTMLElement => !!x));
   }

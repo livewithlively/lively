@@ -16,7 +16,7 @@
 //    1 중요한 것(기본 보기) — 파일 씀·고침 · 지식 남김 · 커밋 · 작업 기록 · 태스크 끝냄 · 상태 바뀜
 //    2 한 일 — 읽음 · 찾아봄 · 검사(빌드·테스트)
 //    3 뒷일 — 지시·잔 편집·배관(머지·푸시·서버 반영)
-import { el, personFace, sv } from './core.js';
+import { el, personFace, sayInto, sv } from './core.js';
 import { findMatcher } from './lib/find.js';
 
 // ── 산출물(#1819 안 A) ────────────────────────────────────────────────────────
@@ -648,7 +648,7 @@ export function createTimeline(host: HTMLElement, ctx: TimelineCtx): TimelineHan
       items.sort((a, b) => tsNum(a.ts) - tsNum(b.ts));
       schedule();
     },
-    setNote(note) { noteEl.textContent = note || ''; noteEl.hidden = !note; },
+    setNote(note) { sayInto(noteEl, note || ''); noteEl.hidden = !note; },
     sortByTime() { items.sort((a, b) => tsNum(a.ts) - tsNum(b.ts)); schedule(); },
     setMeta(node) { factsEl.replaceChildren(...(node ? [node] : [])); factsEl.hidden = !node; },
     clear() { items = []; byId.clear(); byKey.clear(); open.clear(); schedule(); },

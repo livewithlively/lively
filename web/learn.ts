@@ -358,7 +358,7 @@ function installStep(n, title, ...body) {
   return el('div', { class: 'step' },
     el('div', { class: 'step-num', 'aria-hidden': 'true', text: String(n) }),
     el('div', { class: 'step-body' },
-      el('div', { class: 'step-title', text: title }),
+      el('div', { class: 'step-title', say: title }),
       ...body));
 }
 

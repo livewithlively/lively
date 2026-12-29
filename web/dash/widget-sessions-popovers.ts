@@ -206,7 +206,7 @@ function openSessMenu(anchor, s, onChange) {
   let close = () => { /* dashPopover 반환값으로 대체 */ };
   const item = (label, desc, danger, fn) => {
     const b = el('button', { class: 'dash-pop-opt' + (danger ? ' danger' : ''), type: 'button' },
-      el('span', { class: 'dash-pop-txt' }, el('span', { class: 'dash-pop-name', text: label }), desc ? el('span', { class: 'dash-pop-desc', text: desc }) : null));
+      el('span', { class: 'dash-pop-txt' }, el('span', { class: 'dash-pop-name', text: label }), desc ? el('span', { class: 'dash-pop-desc', say: desc }) : null));
     b.onclick = () => { close(); fn(); }; panel.append(b);
   };
   if (s.owned) item('이름 수정', null, false, () => openSessRename(s, onChange));

@@ -17,7 +17,7 @@ export function handsTile(spec: J, now: SpecLike, dirty: () => void): HTMLElemen
   const find = el('input', { class: 'ag-in', placeholder: '도구 이름이나 설명으로 찾기', 'aria-label': '도구 찾기' }) as HTMLInputElement, none = el('p', { class: 'ag-empty', hidden: 'true' }, '맞는 도구가 없어요.') as HTMLElement;
   const over = el('p', { class: 'ag-warn', role: 'status', hidden: 'true' }) as HTMLElement, switchable = typeof spec.like_member === 'boolean';
   let groups: HandGroup[] = [], refresh: Array<() => void> = [];
-  const paint = (): void => { for (const f of refresh) f(); count.textContent = handsCount(groups, now); over.textContent = handsOver(now) ?? ''; over.hidden = !over.textContent; };
+  const paint = (): void => { for (const f of refresh) f(); count.textContent = handsCount(groups, now); sayInto(over, handsOver(now) ?? ''); over.hidden = !over.textContent; };
   const changed = (): void => { paint(); dirty(); };
 
   const row = (r: HandRow): { node: HTMLElement; box: HTMLInputElement; text: string } => {
@@ -31,7 +31,7 @@ export function handsTile(spec: J, now: SpecLike, dirty: () => void): HTMLElemen
   const section = (g: HandGroup): HTMLElement => {
     const rows = g.rows.map((r) => ({ r, ...row(r) })), free = g.rows.filter((r) => !r.fixed), used = chip(''), rest = el('small', { class: 'ag-mute' }) as HTMLElement;
     const all = el('button', { class: 'ag-link', type: 'button' }) as HTMLButtonElement;
-    const box = el('details', { class: 'ag-asset-g' }, el('summary', {}, g.label, used, rest), g.note ? el('p', { class: 'ag-mute' }, g.note) : null, el('div', { class: 'ag-tools' }, rows.map((x) => x.node)), g.key !== 'gone' && free.length > 1 ? all : null) as HTMLDetailsElement;
+    const box = el('details', { class: 'ag-asset-g' }, el('summary', {}, g.label, used, rest), g.note ? el('p', { class: 'ag-mute', say: g.note }) : null, el('div', { class: 'ag-tools' }, rows.map((x) => x.node)), g.key !== 'gone' && free.length > 1 ? all : null) as HTMLDetailsElement;
     box.open = open.has(g.key);
     //  찾는 동안 저절로 펼친 것은 사람이 연 것으로 치지 않는다 — 지우면 처음대로 접힌다.
     box.addEventListener('toggle', () => { if (find.value.trim()) return; if (box.open) open.add(g.key); else open.delete(g.key); });
