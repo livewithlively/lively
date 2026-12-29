@@ -735,9 +735,10 @@ export type ReapRow = Pick<AgentJobRow, "id" | "status" | "reaped" | "session_id
  *  · 세션 id 가 `job-` 꼴이 아니면 kill 을 보내지 않는다(사람 세션에 닿지 않게 — launch.killJobContainer 가 한 번 더 막는다).
  */
 export async function reapJob(row: ReapRow, d: AgentJobDeps): Promise<boolean> {
-  if (!isEnded(row.status) || row.reaped) return false;
-  //  #4488 — 이 작업에 붙은 AI 실행 행을 맞춘다(몇 번 불러도 같다 · 던지지 않는다). 걷기를 붙잡지 않게 뒤로 미룬다 — 형식 재시도 작업 접수까지 달릴 수 있다(격리 리뷰).
+  if (!isEnded(row.status)) return false;
+  //  컨테이너나 토큰 없이 끝난 작업도 이 작업에 붙은 실행에는 종료를 알린다. 콜백은 여러 번 불러도 같고 자원 정리를 기다리지 않는다(#4488).
   if (d.onJobEnded) { const hook = d.onJobEnded; d.later(() => hook(row).catch(() => undefined), 0); }
+  if (row.reaped) return false;
   let ok = true;
   if (row.session_id && !JOB_SESSION_ID_RE.test(row.session_id)) {
     logger.error({ job: row.id, session: row.session_id }, "[agent-job] 작업 세션 id 꼴이 아니다 — 컨테이너는 걷지 않는다");
