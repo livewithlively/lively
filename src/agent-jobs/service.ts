@@ -775,15 +775,17 @@ export type ReapRow = Pick<AgentJobRow, "id" | "status" | "reaped" | "session_id
  *    위탁의 실행에 이어진 작업인지는 닫는 쪽(delegated-live.closePane)이 본다.
  */
 export async function reapJob(row: ReapRow, d: AgentJobDeps): Promise<boolean> {
-  if (!isEnded(row.status) || row.reaped) return false;
+  if (!isEnded(row.status)) return false;
   //  #6830 위탁의 판이면 접수 기록부터 맞춘다. 못 맞췄으면 걷지 않는다 — 걷음으로 적으면 다시 볼 사람이 없다. 실패한 판의 세션은 남긴다.
   let kept = false;
   if (isWorkSession(row.session_id)) {
+    if (row.reaped) return false;
     try { await d.seat!.ended(row.id); kept = await d.seat!.keeps(row.id); }
     catch (e) { logger.warn({ job: row.id, err: (e as Error)?.message }, "[agent-job] 끝난 위탁을 맞추지 못했다 — 다음 감시가 다시 한다"); return false; }
   }
-  //  #4488 — 이 작업에 붙은 AI 실행 행을 맞춘다(몇 번 불러도 같다 · 던지지 않는다). 걷기를 붙잡지 않게 뒤로 미룬다 — 형식 재시도 작업 접수까지 달릴 수 있다(격리 리뷰).
+  //  컨테이너나 토큰 없이 끝난 작업도 이 작업에 붙은 실행에는 종료를 알린다. 콜백은 여러 번 불러도 같고 자원 정리를 기다리지 않는다(#4488).
   else if (d.onJobEnded) { const hook = d.onJobEnded; d.later(() => hook(row).catch(() => undefined), 0); }
+  if (row.reaped) return false;
   let ok = true;
   if (row.session_id && !isWorkSession(row.session_id) && !JOB_SESSION_ID_RE.test(row.session_id)) {
     logger.error({ job: row.id, session: row.session_id }, "[agent-job] 작업 세션 id 꼴이 아니다 — 컨테이너는 걷지 않는다");

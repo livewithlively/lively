@@ -45,6 +45,7 @@
   "dist/node/headless.js",
   "dist/node/harness-login.js",
   "dist/node/member-ai.js",
+  "dist/node/model-report.js",
   "dist/node/pc-ai.js",
   "dist/scheduler/actions/quota-hold.js",
   "dist/terminal/ai-login-flow.js",

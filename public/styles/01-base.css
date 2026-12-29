@@ -91,6 +91,7 @@
   --gray-bg:       #F6F7F9;
   --gray-bg-2:     #F4F5F7;   /* 사이드바 판 */
   --purple:        #8B7BD8;
+  --on-bright-fill: #FFFFFF;  /* 테마마다 밝기가 바뀌는 채움(보라 · 호박) 위 글자 — 다크에선 채움이 밝아져 짙은 글자가 된다 */
   --purple-text:   #6C6483;
   --teal-deep:     #12797B;
   --ok-ink:        #14532D;

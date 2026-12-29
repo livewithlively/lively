@@ -757,8 +757,10 @@ await t("X1c 동의 철회 — 대기 중에 앱 동의를 거두면 띄우지 �
 });
 
 // ── 취소 · 감시 ────────────────────────────────────────────────────────────────
-await t("X3 취소 — 대기 중이면 바로 canceled(걷을 것 없음) · 도는 중이면 표시만(판이 받아 끊는다)", async () => {
+await t("X3 취소 — 대기 중이면 바로 끝내고 알린다 · 도는 중이면 취소를 표시한다", async () => {
   const w = world();
+  const notified: number[] = [];
+  w.deps.onJobEnded = async (job) => { notified.push(job.id); };
   w.usable.add("alice:memo");
   w.policy = { ...w.policy, max_running: 1, max_running_per_member: 1 };
   const { id: runningId, boot } = await startedJob(w);
@@ -771,7 +773,10 @@ await t("X3 취소 — 대기 중이면 바로 canceled(걷을 것 없음) · �
   const rOut = await cancelAgentJobFor(runningId, appUser("alice", "memo"), w.deps);
   assert.equal(rOut.status, "running");
   assert.equal(rOut.cancel_requested, true);
+  await w.drain(0);
+  assert.deepEqual(notified, [q.id], "정리할 자원이 없는 작업도 한 번 종료를 알린다");
   assert.deepEqual(w.killed, []);
+  assert.deepEqual(w.revoked, []);
   await assert.rejects(cancelAgentJobFor(runningId, appUser("bob", "memo"), w.deps), httpErr(404));
 });
 

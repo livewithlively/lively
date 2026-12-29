@@ -260,7 +260,7 @@ function pjvTimelineView(projects, ctx) {
       const monEnd = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
       const segTo = Math.min(monEnd - PJV_TL_DAY, to);
       rowMon.append(el('div', { class: 'pjv-gt-mon', style: 'left:' + xOf(cur) + 'px;width:' + (xOf(segTo) - xOf(cur) + dayPx) + 'px',
-        text: (d.getMonth() === 0 || cur === from ? d.getFullYear() + '. ' : '') + (d.getMonth() + 1) + '월' }));
+}, el('span', { style: 'left:' + (PJV_GT_SHEET_W + 6) + 'px', text: (d.getMonth() === 0 || cur === from ? d.getFullYear() + '. ' : '') + (d.getMonth() + 1) + '월' })));
       cur = monEnd;
     }
     const step = sc.key === 'day' ? 1 : 7;

@@ -88,6 +88,7 @@
 
   /* 컴포넌트 토큰(전역 팔레트에 없는 보라·하이라이트 계열 — 사용처 3곳) */
   --purple: #A29AE8;
+  --on-bright-fill: #15182B;
   --purple-text: #A9A1C6;
   --teal-deep: #4CC6C8;
   --ok-ink: #7FD7B0;
@@ -226,6 +227,7 @@
 
   /* 컴포넌트 토큰(전역 팔레트에 없는 보라·하이라이트 계열 — 사용처 3곳) */
   --purple: #A29AE8;
+  --on-bright-fill: #15182B;
   --purple-text: #A9A1C6;
   --teal-deep: #4CC6C8;
   --ok-ink: #7FD7B0;

@@ -43,7 +43,7 @@ async function drawPreviews(detail: HTMLElement, view: View): Promise<void> {
     const box = el('div', {}) as HTMLElement, all = envs.filter((p) => tabOf(p) === key);
     const draw = (): void => {
       const q = view.q.trim().toLowerCase(), l = all.filter((p) => !q || [p.label, p.id, p.project_name, p.repo, p.project_id ? '#' + p.project_id : ''].join(' ').toLowerCase().includes(q));
-      paint(box, group('', null, l.length ? clip(l.map(line), q ? 50 : 10) : none(q ? '찾는 미리보기가 없습니다' : '없음')));
+      paint(box, group('', null, l.length ? clip(l.map(line), q ? 50 : 10) : none(q ? '찾는 미리보기가 없습니다' : key === 'error' ? '오류가 난 미리보기가 없습니다' : key === 'stopped' ? '꺼진 미리보기가 없습니다' : '실행 중인 미리보기가 없습니다')));
     };
     draw();
     paint(host, el('div', { class: 'st-bar' }, search('이름, 프로젝트로 찾기', (v) => { view.q = v; draw(); }, view.q)), box);

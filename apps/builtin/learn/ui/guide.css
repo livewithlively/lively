@@ -391,7 +391,7 @@ a:hover > .gh-h2-ic, a:hover > span > .gh-h2-ic { transform: translateX(3px); }
 .gm-cards { display: flex; flex-direction: column; }
 .gm-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 42px; padding: 4px 8px; border-radius: 10px; font-size: 15px; line-height: 1.4; font-weight: 500; color: var(--d3-ink); word-break: keep-all; transition: background var(--dur-1) var(--ease-out); }
 .gm-card:hover { background: var(--d3-sunken); }
-.gm-asof { font-size: 12.5px; color: var(--d3-ink-4); }
+.gm-asof { font-size: 12.5px; color: var(--muted); }
 .gm { display: grid; grid-template-columns: minmax(260px, 30%) minmax(0, 1fr); align-items: start; }
 .gm-side { position: sticky; top: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-height: calc(var(--gd-vh) / var(--gd-z)); padding: 28px 24px 28px 28px; overflow: auto; scrollbar-width: thin; }
 .gm-back { display: inline-flex; align-items: center; gap: 2px; margin-left: -4px; font-size: 14px; font-weight: 700; color: var(--d3-ink-3); }

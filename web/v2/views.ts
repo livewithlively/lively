@@ -5,6 +5,7 @@
 import { el, personName, state, sv, toast } from '../core.js';
 import { launchComposer, type HomeDest } from './launch-composer.js';   // #6565 — 홈의 시키는 칸(휴대폰 공유 창과 같은 칸)
 import { takeFirstPrompt, takeJustSpawned, takeUnsentDraft } from './quick-session.js';
+import { greetingAt } from '../lib/greeting.js';
 import { mountSessionChat, type SessAppDoor, type SessionChatHandle, type SessionChatTarget } from '../session-chat.js';
 import type { TrailWidget } from '../session-trail.js';
 import { shouldRestoreOnOpen } from '../session-status.js';
@@ -208,7 +209,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   const me = state.me || {};
   const name = personName(me);   // 이름 판정은 한 곳(#1813)
   const { busy, waiting } = homeCounts(data);
-  const h = new Date().getHours(); const tod = h < 12 ? '좋은 아침이에요' : h < 18 ? '좋은 오후예요' : '좋은 저녁이에요';
+  const tod = greetingAt(new Date().getHours());
   const d = new Date(); const KO_DAY = ['일', '월', '화', '수', '목', '금', '토'];
   const { destWrap, card, settle } = launchComposer(host, { dests, draft });
 
