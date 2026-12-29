@@ -6,6 +6,7 @@ import { isOverrideSource } from "./app-versions.js";
 import { agentRecommendations, resolveDeclarations } from "./app-contributions.js";
 import { hasPendingDraft } from "./visibility.js";
 import { appMcpToolsOf } from "./app-mcp-decl.js";
+import { serverDeclOf } from "./app-server-config.js";
 import { toolAllowed } from "./grant.js";
 import { packageOf } from "./product-packages.js";
 import type { Exclusion, SessionAsset } from "../agent-runtime/session-asset-plan.js";
@@ -31,6 +32,7 @@ export interface AppInfo {
 }
 export interface AppDetail extends AppInfo {
   provider: string | null; origin: "custom" | "builtin" | "modified"; version: string | null;
+  has_server: boolean;
   running: boolean | null; error: string | null; session_id: string | null; settings?: string;
   groups: Group[];
   recommendations?: ReturnType<typeof agentRecommendations>;
@@ -149,6 +151,7 @@ export function describeApp({ app, view, components, grant, scopes, sessionId, a
     (view === "published" ? server.pub_version_no : server.cur_version_no) != null;
   return {
     ...base, groups, origin, version: app.version, session_id: sessionId, running, error,
+    has_server: !!server || serverDeclOf(manifest) !== null,
     ...(enabled && app.visibility === "all" && (view === "published" || !hasPendingDraft(app))
       ? { recommendations: agentRecommendations(app) } : {}),
     provider: origin === "custom" ? "워크스페이스" : packaged?.label ?? "라이블리",

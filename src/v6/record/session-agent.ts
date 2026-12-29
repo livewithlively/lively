@@ -3,6 +3,7 @@
 //  붙일 때(그리고 다시 읽을 때) 그 에이전트의 맡은 역할 · 일하는 방식 · 피드백 · 기억(주인 라벨 지식) · 자산(주인 라벨 스킬)이 세션에 실린다.
 //  붙인 에이전트가 없는 세션은 «기본 에이전트» — 조직 하네스 그대로(지금 동작).
 import { itemsPool } from "../../db/client.js";
+import type { UndoSessionCarry } from "../../sessions/gateway-capabilities.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { rulesFor } from "../../org/store/harness-rules.js";
 import { knowledgeVisWhere } from "../knowledge-common.js";
@@ -43,13 +44,26 @@ export async function detachSessionAgent(sessionId: string, memberId: string): P
  * 새 id 로 복원한 세션에 붙인 에이전트를 넘긴다 — 붙은 앱을 넘기는 자리(세션 복원)에서 함께 부른다. 안 넘기면 이어 붙인 대화는 «X 로 일한다» 를 들고 가는데
  *  기록 · 지식 주인은 말없이 사람으로 바뀐다(격리 리뷰 4단계 R1 F5). 새 세션에 그 사람의 붙임이 이미 있으면 두지 않는다. 표가 아직 없으면 0.
  */
-export async function carrySessionAgents(fromId: string, toId: string): Promise<number> {
+export async function carrySessionAgents(fromId: string, toId: string, undo?: UndoSessionCarry[]): Promise<number> {
   if (!fromId || !toId || fromId === toId) return 0;
   try {
-    return (await itemsPool.query(
+    const r = await itemsPool.query(
       `INSERT INTO ${T}(session_id, member_id, agent_key)
          SELECT $2, f.member_id, f.agent_key FROM ${T} f WHERE f.session_id = $1 AND f.detached_at IS NULL
-           AND NOT EXISTS (SELECT 1 FROM ${T} t WHERE t.session_id = $2 AND t.member_id = f.member_id AND t.detached_at IS NULL)`, [fromId, toId])).rowCount ?? 0;
+           AND NOT EXISTS (SELECT 1 FROM ${T} t WHERE t.session_id = $2 AND t.member_id = f.member_id AND t.detached_at IS NULL)
+         ${undo ? "RETURNING tenant_id, id::text AS id, member_id, xmin::text AS version" : ""}`, [fromId, toId]);
+    if (undo && r.rows.length) {
+      const added = JSON.stringify(r.rows);
+      undo.push(async () => {
+        const removed = await itemsPool.query(
+          `DELETE FROM ${T} a USING jsonb_to_recordset($2::jsonb) AS saved(tenant_id uuid, id bigint, version text)
+           WHERE a.session_id=$1 AND a.tenant_id=saved.tenant_id AND a.id=saved.id
+             AND a.xmin::text=saved.version AND a.detached_at IS NULL RETURNING a.member_id`, [toId, added]);
+        for (const row of removed.rows) forgetSessionAgentSection(toId, row.member_id);
+      });
+      for (const row of r.rows) forgetSessionAgentSection(toId, row.member_id);
+    }
+    return r.rowCount ?? 0;
   } catch (e) { if (missing(e)) return 0; throw e; }
 }
 /** 한 번도 뜨지 않은 세션 id 의 붙임을 지운다 — 새 id 복원이 넘긴 뒤 만들기가 실패했을 때(붙은 앱 걷기와 같은 자리). */

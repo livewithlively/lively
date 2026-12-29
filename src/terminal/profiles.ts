@@ -217,10 +217,10 @@ export async function sessionHookTokenIds(): Promise<Set<string>> {
   return out;
 }
 /** 라벨 하나에 걸린 살아있는 자격을 전부 회수 — 재생성 때 옛 것을 즉시 죽인다. 돌려주는 값 = **실제로 죽인 개수**. */
-async function revokeSessionTokensLabeled(labels: Set<string>, why: string): Promise<number> {
+async function revokeSessionTokensLabeled(labels: Set<string>, why: string, issued?: ReadonlySet<string>): Promise<number> {
   let revoked = 0;
   for (const t of await listTokens()) {
-    if (!t.revoked_at && t.label && labels.has(t.label)) {
+    if (!t.revoked_at && t.label && labels.has(t.label) && (!issued || issued.has(t.token_hash))) {
       if (await revokeToken(t.token_hash, why, "terminal-sessions") === "revoked") revoked++;
     }
   }
@@ -235,8 +235,9 @@ async function revokeSessionTokensLabeled(labels: Set<string>, why: string): Pro
  *  목록에서 골라 부르므로(위 필터) '0건인데 성공' 이 구조적으로 안 생긴다 — 거짓 성공은 해시를 직접 받는
  *  창구(org_token_revoke·revokeNodeToken) 쪽 문제였다.
  */
-export async function revokeSessionHookToken(boxId: string): Promise<number> {
-  return revokeSessionTokensLabeled(new Set([`${SESSION_TOKEN_LABEL}${boxId}`, `${SESSION_MCP_TOKEN_LABEL}${boxId}`]), "killSession");
+// 생성 직후의 취소는 이 시도가 발급한 것만 회수한다. 같은 번호의 다음 실행은 유지한다.
+export async function revokeSessionHookToken(boxId: string, issued?: ReadonlySet<string>): Promise<number> {
+  return revokeSessionTokensLabeled(new Set([`${SESSION_TOKEN_LABEL}${boxId}`, `${SESSION_MCP_TOKEN_LABEL}${boxId}`]), "killSession", issued);
 }
 /** 세션이 내려간 뒤 훅 토큰이 더 사는 시간(초) — 세션 기록 캡처의 «뒤에서 올리는 판» 이 스스로 접는 시간(BG_HARD_MS 15분)과 같다. */
 export { SESSION_HOOK_END_GRACE_SEC };

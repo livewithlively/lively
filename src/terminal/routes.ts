@@ -5,6 +5,7 @@ import { getLastUsedModels, rememberUsedModel } from "./last-used-model.js";
 // WS(/terminal/ws, ticket 쿠키) = PTY 스트림(terminal-pty.ts). 브라우저는 Authorization 헤더를 WS/네비에
 // 못 실으므로, Bearer 로 인증된 멤버에게 HttpOnly 티켓 쿠키(userId 보유)를 발급해 WS 소유권 판정에 쓴다.
 import { normalizeSessionKind } from "../sessions/session-kind.js";
+import { stageSessionCarry, type SessionCarry } from "../sessions/gateway-capabilities.js";
 import { creationFieldsForViewer, ownedCreationParent } from "../sessions/session-creation.js";
 import { markSessionAuxiliary, saveStoredSessionInvites } from "../sessions/session-state.js";
 import { permits } from "../auth/permissions.js";
@@ -2415,30 +2416,43 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const op: NodeOp = input.appId ? "createAppSession" : "create";
       const relayUser = { userId: owner } as LivelyUser;
       await lendLogins(home);   // #6999 — 세션 화면에서 다시 로그인하고 곧바로 여는 자리다. 새 로그인이 간 다음에 띄운다
-      const session = await withPreissuedIdentity(relayUser, remoteInput, async (created) => {
+      let undoNodeRestore: (() => Promise<void>) | undefined;
+      let revokeIssued: (() => Promise<void>) | undefined;
+      const session = await withPreissuedIdentity(relayUser, remoteInput, async (created, revoke) => {
+        revokeIssued = revoke;
         // 복원은 새 번호와 자격을 쓴다. 선택이 있는 대화에서 지원하지 않는 노드로 일반 생성을 보내지 않는다.
         const pre = created.preissued!;
         const { resumeSessionAssets, endSessionAssets } = await import("../agent-runtime/session-assets.js");
         created.assetScope = await resumeSessionAssets(id, owner, created.harness, pre.id, nodeSupports(nodeId, "sessionAssetsV2"), pre);
-        let carried = false;
+        let carried: SessionCarry | undefined;
+        // 노드가 다른 번호로 답해도 요청한 실행과 그 실행이 옮긴 행만 대상으로 삼는다.
+        const undo = async () => {
+          if (created.assetScope) await endSessionAssets(pre.id, created.assetScope.runId)
+            .catch(e => logger.warn({ err: e, id: pre.id }, "복원하지 못한 대화의 실행 설정을 닫지 못했습니다."));
+          if (carried) await carried.rollback()
+            .catch(e => logger.warn({ err: e, id: pre.id }, "복원하지 못한 대화의 앱 연결을 정리하지 못했습니다."));
+        };
         try {
           if (created.assetScope) {
             const { carrySessionApps } = await import("../apps/session-apps.js");
-            carried = (await carrySessionApps(id, pre.id)) > 0;
+            carried = await stageSessionCarry(id, pre.id, carrySessionApps);
           }
           const opened = await relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites });
           if (created.assetScope && opened.id !== pre.id) throw new HttpError(409, "복원한 실행 번호가 달라 대화 설정을 적용할 수 없습니다. 실행 컴퓨터를 업데이트해 주세요.");
+          if (created.assetScope) undoNodeRestore = undo;
           return opened;
         } catch (error) {
-          // 새 번호만 되돌린다. 다른 번호로 답했을 때 그 번호를 근거로 다른 판을 내리면 안 된다.
-          if (created.assetScope) await endSessionAssets(pre.id, created.assetScope.runId)
-            .catch(e => logger.warn({ err: e, id: pre.id }, "복원하지 못한 대화의 실행 설정을 닫지 못했습니다."));
-          if (carried) await (await import("../apps/session-apps.js")).dropSessionApps(pre.id)
-            .catch(e => logger.warn({ err: e, id: pre.id }, "복원하지 못한 대화의 앱 연결을 정리하지 못했습니다."));
+          await undo();
           throw error; // withPreissuedIdentity가 방금 발급한 자격만 회수한다.
         }
       });
-      await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: owner }, id: session.id }));
+      await recordSessionTenant(session.id, async () => {
+        const stopped = await relayNodeOp<{ ok?: boolean }>(nodeId, "kill", { user: { userId: owner }, id: session.id });
+        if (stopped?.ok === true) {
+          await revokeIssued?.();
+          await undoNodeRestore?.();
+        }
+      });
       await registerSessionInstance(session.id, owner, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
       // #4135 — 복원도 생성(launchSession ⑦)과 같은 뒷일: 프로젝트 소속을 DB(execution_session)에 확정한다. 종전엔 이 줄이 없어
       //  복원된 노드 세션은 새 id 로 뜨고도 소속 행이 없었고, project-context 가 found:false 를 답했다(실측 2026-09-25
@@ -2447,6 +2461,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       if (input.projectId && input.projectSrc !== "org") {
         await bindNodeSessionProjectOrKill({
           nodeId, sessionId: session.id, requester: owner, harness: session.harness || input.harness, projectId: input.projectId,
+          onKilled: undoNodeRestore, revokeIssued,
         });
       }
       await mirrorNodeSession({ ...session, invites }, nodeId, input, owner);
@@ -2556,6 +2571,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //  #4694 — **같은 id 로 되살리나**(판정·근거는 restore-same-id.ts 머리말). 옛 판이 없다는 확답(goneVerdict === true)이
     //   있을 때만 — 강제(모름)는 종전대로 새 id 로 가서 옛 id 를 은퇴시킨다(살아 있었을 수 있는 옛 판을 브로커가 걷게).
     const sameId = await sameIdRestoreOn(goneVerdict);
+    let undoBoxCarry: SessionCarry["rollback"] | undefined;
     const session = await createSession(owner, {
       ...(sameId ? { reuseId: id } : {}),
       //  #4684 — 새 id 면 옛 세션에 붙어 있던 앱을 넘긴다(같은 id 는 기록이 그대로라 필요 없다).
@@ -2582,7 +2598,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  #3891 — 이 세션이 태어나는 순간(desired 행)부터 이 대화를 도는 세션으로 찾아지게 한다. 이 요청이 뒷정리 전에
       //   끊겨도 다시 부른 복원이 위 판정으로 이리로 잇는다. 값은 아래 carryConvMapping 과 같다(picker 복원도 승계한다).
       ...(mappedId ? { carryConv: { convId: mappedId, transcriptPath: st.transcript_path ?? null } } : {}),
-    });
+    }, rollback => { undoBoxCarry = rollback; });
     if (sameId) {
       //  #4694 같은 id — **옮길 것이 없다.** 장부 행·대화 매핑·미전달 지시·치움·소속·태스크가 이미 이 id 에 있다. 그래서 아래
       //   새 id 갈래의 승계(carryConvMapping·carryOutbox·carrySessionDismissals)와 옛 id 정리(closeSessionAppInstances·
@@ -2610,7 +2626,10 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //  (매니지드에선 #3564 의 배포별 기본값 덕에 가려지지만, 셀프호스트 registry 배포에선 그대로 실종).
     //  "롤 → 세션 사망 → 복원 → 그런데 못 엶" 의 마지막 고리가 정확히 여기였다.
     //  실패하면 세션을 죽인다 — 소속 없는 세션을 살려 두면 사용자에겐 «복원했는데 안 보임» 이 된다.
-    await recordSessionTenant(session.id, () => killSession(owner, session.id, {}));
+    await recordSessionTenant(session.id, async () => {
+      await killSession(owner, session.id, {});
+      await undoBoxCarry?.();
+    });
     // #1059 — 매핑 승계: 새 세션 레코드에 옛 claude UUID 를 물려준다. 이 대화를 `--resume <uuid>` 로 이어받았으니 같은
     //  UUID 를 계속 쓰는데, 새 레코드는 훅이 보고할 때까지 비어 있어 **그 사이에 또 복원하면 picker 로 떨어졌다**
     //  (2026-07-28 상민님 신고 — 정밀 복원이 한 번만 되는 증상의 절반. 나머지 절반은 훅 dedup 키에 box-id 부재였다).

@@ -14,7 +14,7 @@ interface SessionHomeInput {
   profile?: string | null;
   workspace?: string | null;
   manifestHome?: string;
-  scope?: Pick<SessionAssetScope, "fileKinds" | "activeHookIds">;
+  scope?: Partial<Pick<SessionAssetScope, "fileKinds" | "activeHookIds" | "requiredHooks" | "requiredEvents" | "requiredByEvent">>;
 }
 
 const digest = (...parts: (string | null)[]) => crypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -23,8 +23,12 @@ const viewPath = (home: string, workspace: string, id: string, nonce: string) =>
 
 export function sessionHarnessHome({ harness, home, sessionId, profile, workspace, manifestHome, scope }: SessionHomeInput) {
   if (!scope) return null;
-  // 도구만 지정해도 현재 웍스의 설치본만 고정한다. 구판이 짝훅을 알려 주지 않으면 단독 스킬만 남긴다.
-  const kinds = scope.fileKinds ?? [], hooks = scope.activeHookIds ?? [];
+  // 설치본은 세션 선택표에 없을 수 있다. 시작 뒤 목록을 못 받아도 실행기가 차단할 짝훅만 인정한다.
+  // 구판은 이벤트가 하나일 때만 필수 훅과 이벤트의 대응을 알 수 있다.
+  const { fileKinds: kinds = [], activeHookIds = [], requiredHooks = [], requiredEvents = [], requiredByEvent } = scope;
+  const requiredPairs = activeHookIds.filter(id => requiredHooks.includes(id) && (requiredByEvent
+    ? requiredEvents.some(event => requiredByEvent[event]?.includes(id))
+    : requiredEvents.length === 1));
   if (harness !== "claude" && harness !== "codex") {
     throw new Error("이 실행 도구에서는 대화별 스킬과 짝훅을 구분할 수 없습니다. 클로드나 코덱스로 열어 주세요.");
   }
@@ -32,7 +36,7 @@ export function sessionHarnessHome({ harness, home, sessionId, profile, workspac
   const key = harness === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
   const nonce = crypto.randomBytes(16).toString("hex");
   return {
-    key, home, source, harness, kinds, hooks, workspace: workspace || "primary",
+    key, home, source, harness, kinds, requiredPairs, workspace: workspace || "primary",
     history: path.join(source, harness === "claude" ? "projects" : "sessions"),
     claudeState: path.join(profile || home, ".claude.json"),
     manifest: path.join(manifestHome || home, ".lively", "managed-harness-assets.json"),
@@ -148,7 +152,7 @@ function inventory(plan) {
 
 function selected(entry, id, kinds, plan) {
   if (entry.id !== id || entry.ws !== plan.workspace || !kinds.includes(entry.kind) || plan.kinds.includes(entry.kind)) return false;
-  return !(entry.paired || entry.pairedHookId) || plan.hooks.includes(entry.pairedHookId);
+  return !(entry.paired || entry.pairedHookId) || plan.requiredPairs.includes(entry.pairedHookId);
 }
 
 function link(from, to) {

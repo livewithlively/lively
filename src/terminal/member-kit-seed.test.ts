@@ -12,10 +12,13 @@ process.env.LIVELY_MEMBER_HOME_BASE = path.join(tmp, "homes");
 fs.mkdirSync(process.env.LIVELY_MEMBER_HOME_BASE, { recursive: true });
 
 const relayLog = path.join(tmp, "relay.log");
+const failOnce = path.join(tmp, "fail-once");
 const relay = path.join(tmp, "fake-relay.mjs");
 fs.writeFileSync(relay, [
   "import { spawn } from 'node:child_process'; import fs from 'node:fs';",
   "const [osUser, dash, ...argv] = process.argv.slice(2);",
+  `const fault = ${JSON.stringify(failOnce)};`,
+  "if (fs.existsSync(fault) && argv.join(' ').includes(fs.readFileSync(fault,'utf8'))) { fs.unlinkSync(fault); process.exit(42); }",
   `fs.appendFileSync(${JSON.stringify(relayLog)}, JSON.stringify({ osUser, dash, argv }) + '\\n');`,
   "const c = spawn(argv[0], argv.slice(1), { stdio: ['inherit','inherit','inherit'] });",
   "c.on('exit', (code) => process.exit(code ?? 1));",
@@ -42,15 +45,28 @@ let pass = 0;
 const t = async (name: string, fn: () => Promise<void> | void): Promise<void> => { await fn(); pass++; console.log(`ok  ${name}`); };
 
 // 가짜 번들 — user-install/register-clients 가 센티널 파일을 남긴다(실 키트의 부작용 자리만 흉내).
-function fakeBundle(): Buffer {
+function fakeBundle(mode: "current" | "old" | "damaged" | "http" = "current"): Buffer {
   const stage = fs.mkdtempSync(path.join(tmp, "bundle-"));
   fs.mkdirSync(path.join(stage, "setup"), { recursive: true });
   fs.writeFileSync(path.join(stage, "setup", "user-install.mjs"),
     "import fs from 'node:fs'; import path from 'node:path';\n" +
     "const h = process.env.HOME; fs.mkdirSync(path.join(h, '.claude'), { recursive: true });\n" +
-    "fs.writeFileSync(path.join(h, '.claude', 'settings.json'), JSON.stringify({ hooks: 'sentinel', token: process.env.LIVELY_TOKEN }));\n");
-  fs.writeFileSync(path.join(stage, "setup", "register-clients.sh"),
-    "#!/bin/sh\nprintf %s \"$STORE_URL\" > \"$HOME/.mcp-registered\"\n");
+    "fs.writeFileSync(path.join(h, '.claude', 'settings.json'), JSON.stringify({ hooks: 'sentinel', token: process.env.LIVELY_TOKEN }));\n" +
+    "import crypto from 'node:crypto'; const files = {}; const root = path.join(h, '.lively');\n" +
+    "for (const name of ['hooks/run-custom.mjs','hooks/work-flag.mjs','hooks/sync-harness-assets.mjs'," +
+    "'lib/session-mcp.mjs','lib/lively-mcp-gateway.mjs','lib/lively-mcp-local.mjs']) {\n" +
+    "  fs.mkdirSync(path.dirname(path.join(root, name)), {recursive:true}); fs.writeFileSync(path.join(root,name), name);\n" +
+    "  files[name] = crypto.createHash('sha256').update(name).digest('hex');\n}\n" +
+    (mode === "old" ? "delete files['hooks/work-flag.mjs'];\n" :
+      mode === "damaged" ? "fs.writeFileSync(path.join(root, 'hooks/work-flag.mjs'), 'prior');\n" : "") +
+    "fs.writeFileSync(path.join(root, 'lib/session-kit.json'), JSON.stringify({version:2,files}));\n");
+  if (mode === "http") {
+    for (const name of ["register-clients.sh", "mcp-register.mjs"])
+      fs.copyFileSync(new URL(`../../kit/setup/${name}`, import.meta.url), path.join(stage, "setup", name));
+  } else {
+    fs.writeFileSync(path.join(stage, "setup", "register-clients.sh"),
+      "#!/bin/sh\nprintf %s \"$STORE_URL\" > \"$HOME/.mcp-registered\"\n");
+  }
   const tar = execFileSync("tar", ["-czf", "-", "-C", stage, "setup"], { maxBuffer: 16 * 1024 * 1024 });
   return zlib.gunzipSync(tar).length >= 0 ? tar : tar;   // (검증 겸 — gzip 이어야 한다)
 }
@@ -89,7 +105,7 @@ await t("[K3] 첫 시딩 — 토큰은 stdin 으로만(argv 무노출)·gateway-
   assert.equal(st.hooks, "sentinel", "user-install 이 돌았다");
   assert.equal(st.token, minted[0], "설치가 토큰을 env 로 받았다(.lively/token 경유)");
   assert.equal(fs.readFileSync(path.join(home, ".mcp-registered"), "utf8"), "http://localhost:8080/mcp", "register-clients 가 돌았다");
-  assert.ok(fs.existsSync(path.join(home, ".lively", ".kit-seeded-v2")), "마커");
+  assert.ok(fs.existsSync(path.join(home, ".lively", ".kit-seeded-v3")), "마커");
   assert.ok(!fs.existsSync(path.join(home, ".lively", "kit-bundle.tgz")), "번들 임시파일 정리");
   for (const c of calls()) assert.ok(!c.argv.join(" ").includes("SECRET"), "토큰이 argv 에 노출되면 안 된다");
 });
@@ -97,7 +113,7 @@ await t("[K3] 첫 시딩 — 토큰은 stdin 으로만(argv 무노출)·gateway-
 await t("[K2] 마커 존재(새 프로세스 상태 가정 = 다른 osUser 로 흉내) — stat 1회, 민팅·설치 0회", async () => {
   const home = path.join(process.env.LIVELY_MEMBER_HOME_BASE!, "box_u-k2");
   fs.mkdirSync(path.join(home, ".lively"), { recursive: true });
-  fs.writeFileSync(path.join(home, ".lively", ".kit-seeded-v2"), "ok");
+  fs.writeFileSync(path.join(home, ".lively", ".kit-seeded-v3"), "ok");
   resetLog();
   const { deps, minted } = okDeps();
   await ensureMemberKitSeeded(user("u-k2") as never, "box_u-k2", deps);
@@ -113,7 +129,88 @@ await t("[K2b] 이전 설치 마커만 있는 홈은 새 하네스 배선을 다
   const { deps, minted } = okDeps();
   await ensureMemberKitSeeded(user("u-k2b") as never, "box_u-k2b", deps);
   assert.equal(minted.length, 1, "기존 멤버도 재설치한다");
-  assert.ok(fs.existsSync(path.join(home, ".lively", ".kit-seeded-v2")), "새 설치 마커");
+  assert.ok(fs.existsSync(path.join(home, ".lively", ".kit-seeded-v3")), "새 설치 마커");
+});
+
+await t("[K2c] 실행별 보고 번호가 없는 설치본은 로그인과 주소를 보존하고 실행 파일을 한 번 갱신한다", async () => {
+  const home = path.join(process.env.LIVELY_MEMBER_HOME_BASE!, "box_u-upgrade");
+  const kit = path.join(home, ".lively");
+  fs.mkdirSync(kit, { recursive: true });
+  fs.writeFileSync(path.join(kit, ".kit-seeded-v2"), "ok");
+  fs.writeFileSync(path.join(kit, "token"), "before");
+  const prior = "https://kit.example.test:8443/mcp/\n";
+  fs.writeFileSync(path.join(kit, "gateway-url"), prior);
+  fs.writeFileSync(path.join(kit, "mcp-transport"), "http");
+  const { deps, minted } = okDeps();
+  deps.buildBundle = async () => fakeBundle("http");
+  await ensureMemberKitSeeded(user("u-upgrade") as never, "box_u-upgrade", deps);
+  assert.ok(fs.existsSync(path.join(kit, ".kit-seeded-v3")));
+  assert.equal(minted.length, 0);
+  assert.equal(fs.readFileSync(path.join(kit, "token"), "utf8"), "before");
+  assert.equal(fs.readFileSync(path.join(kit, "gateway-url"), "utf8"), prior);
+  const entry = JSON.parse(fs.readFileSync(path.join(home, ".claude.json"), "utf8")).mcpServers.lively;
+  assert.equal(entry.type, "http");
+  assert.equal(entry.url, "https://kit.example.test:8443/mcp");
+  assert.ok(calls().every(c => !c.argv.join(" ").includes("kit.example.test")));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, ".claude", "settings.json"), "utf8")).token, "before");
+  resetLog();
+  await ensureMemberKitSeeded(user("u-upgrade") as never, "box_u-upgrade", deps);
+  assert.equal(calls().length, 0);
+});
+
+await t("[K2d] 갱신 전 서버의 번들이나 섞인 설치본은 완료 표시를 남기지 않고 다음 시작에 다시 받는다", async () => {
+  const who = "box_u-recheck", account = user("u-recheck") as never;
+  const kit = path.join(process.env.LIVELY_MEMBER_HOME_BASE!, who, ".lively");
+  const { deps, minted } = okDeps();
+  for (const mode of ["old", "damaged"] as const) {
+    await assert.rejects(ensureMemberKitSeeded(account, who, { ...deps, buildBundle: async () => fakeBundle(mode) }));
+    assert.equal(fs.existsSync(path.join(kit, ".kit-seeded-v3")), false, mode);
+  }
+  await ensureMemberKitSeeded(account, who, deps);
+  assert.ok(fs.existsSync(path.join(kit, ".kit-seeded-v3")));
+  assert.equal(minted.length, 1, "설치 재시도는 처음 발급한 로그인을 유지한다");
+  assert.equal(fs.readFileSync(path.join(kit, "hooks/work-flag.mjs"), "utf8"), "hooks/work-flag.mjs");
+});
+
+await t("[K2e] 설치 확인 중 중계가 끊기면 기존 로그인을 유지하고 다음 접속에 다시 확인한다", async () => {
+  for (const [name, version, probe] of [
+    ["marker", 2, ".kit-seeded-v2"], ["token", 2, ".lively/token"],
+    ["guest", 3, 'cat "'], ["guest-old", 2, 'cat "'],
+  ] as const) {
+    const who = "box_u-" + name, account = user("u-" + name) as never;
+    const kit = path.join(process.env.LIVELY_MEMBER_HOME_BASE!, who, ".lively");
+    fs.mkdirSync(kit, { recursive: true });
+    fs.writeFileSync(path.join(kit, ".kit-seeded-v" + version), "ok");
+    fs.writeFileSync(path.join(kit, "token"), "before");
+    fs.writeFileSync(path.join(kit, "gateway-url"), "https://before.example.test");
+    const { deps, minted } = okDeps(), asked: string[] = [];
+    if (name.startsWith("guest")) deps.alive = async token => { asked.push(token); return token === "before"; };
+    fs.writeFileSync(failOnce, probe);
+    await assert.rejects(ensureMemberKitSeeded(account, who, deps), /42/);
+    assert.equal(fs.existsSync(failOnce), false);
+    assert.deepEqual(asked, []);
+    assert.equal(minted.length, 0);
+    assert.equal(fs.existsSync(path.join(kit, ".kit-seeded-v3")), version === 3);
+    await ensureMemberKitSeeded(account, who, deps);
+    assert.deepEqual(asked, deps.alive ? ["before"] : []);
+    assert.equal(minted.length, 0);
+    assert.equal(fs.readFileSync(path.join(kit, "token"), "utf8"), "before");
+    assert.equal(fs.readFileSync(path.join(kit, "gateway-url"), "utf8"), "https://before.example.test");
+    assert.ok(fs.existsSync(path.join(kit, ".kit-seeded-v3")));
+  }
+});
+
+await t("[K2f] 설치 파일 상태 확인 오류는 파일 부재로 해석하지 않는다", async () => {
+  if (process.platform === "win32") return;
+  const who = "box_u-loop", account = user("u-loop") as never;
+  const kit = path.join(process.env.LIVELY_MEMBER_HOME_BASE!, who, ".lively");
+  fs.mkdirSync(kit, { recursive: true });
+  fs.writeFileSync(path.join(kit, ".kit-seeded-v2"), "ok");
+  fs.symlinkSync("token", path.join(kit, "token"));
+  const { deps, minted } = okDeps();
+  await assert.rejects(ensureMemberKitSeeded(account, who, deps));
+  assert.equal(minted.length, 0);
+  assert.equal(fs.existsSync(path.join(kit, ".kit-seeded-v3")), false);
 });
 
 await t("[K4] 동시 2회 — 시딩 1회 공유(민팅 1회·마커 1개)", async () => {
@@ -135,7 +232,7 @@ await t("[K5] 설치 실패(가짜 번들에 user-install 없음) — 던지고 
   deps.buildBundle = async () => badTar;
   await assert.rejects(() => ensureMemberKitSeeded(user("u-k5") as never, "box_u-k5", deps));
   const home = path.join(process.env.LIVELY_MEMBER_HOME_BASE!, "box_u-k5");
-  assert.ok(!fs.existsSync(path.join(home, ".lively", ".kit-seeded-v2")), "실패엔 마커 없음");
+  assert.ok(!fs.existsSync(path.join(home, ".lively", ".kit-seeded-v3")), "실패엔 마커 없음");
 });
 
 await t("[K6] 비멤버(getMember null) — 민팅·설치 없음(stat 만)", async () => {
@@ -152,7 +249,7 @@ await t("[K7] installScript(순수) — set -e · 번들 검사 · user-install 
   assert.ok(s.startsWith("set -e"));
   const a = idx("user-install.mjs\" --allow-host-effects --harness claude");
   const b = idx("register-clients.sh");
-  const c = idx(".kit-seeded-v2");
+  const c = idx(".kit-seeded-v3");
   assert.ok(a < b && b < c, "설치 → MCP 등록 → 마커 순서");
 });
 
@@ -214,7 +311,7 @@ await t("[K9] ★★ 세션 자리를 주면 **설치 스크립트만** 세션 �
 
   // 산출물의 자리·내용은 한 글자도 안 바뀐다(세션 컨테이너에도 같은 홈이 마운트돼 있다는 전제).
   const home = path.join(process.env.LIVELY_MEMBER_HOME_BASE!, "box_u-k9");
-  assert.ok(fs.existsSync(path.join(home, ".lively", ".kit-seeded-v2")), "마커");
+  assert.ok(fs.existsSync(path.join(home, ".lively", ".kit-seeded-v3")), "마커");
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, ".claude", "settings.json"), "utf8")).hooks, "sentinel");
   delete process.env.LIVELY_SESSION_EXEC;
 });
@@ -244,7 +341,7 @@ await t("[K11] ★ 같은 사람이 워크스페이스 B 에서 처음 세션을
   await withTenant({ id: "t-b", slug: "ws-b" }, () => ensureMemberKitSeeded(user("u-k11") as never, "box_u-k11", b.deps));
   assert.ok(calls().length > 0, "B 에서 마커조차 안 봤다 — A 의 «이미 심었다» 기록을 B 에 그대로 썼다");
   assert.equal(b.minted.length, 1, "B 홈에도 토큰을 심어야 한다");
-  assert.ok(fs.existsSync(path.join(home, ".lively", ".kit-seeded-v2")), "B 마커");
+  assert.ok(fs.existsSync(path.join(home, ".lively", ".kit-seeded-v3")), "B 마커");
   // 같은 워크스페이스 안에서는 여전히 프로세스 내 1회다(무회귀).
   resetLog();
   const b2 = okDeps();
@@ -257,7 +354,7 @@ await t("[K11] ★ 같은 사람이 워크스페이스 B 에서 처음 세션을
 await t("[K12] ★ 마커가 있어도 심어 둔 토큰이 거절되면 새 토큰으로 다시 심는다 · 통하면 건드리지 않는다", async () => {
   const home = path.join(process.env.LIVELY_MEMBER_HOME_BASE!, "box_u-k12"), file = path.join(home, ".lively", "token");
   fs.mkdirSync(path.join(home, ".lively"), { recursive: true });
-  fs.writeFileSync(path.join(home, ".lively", ".kit-seeded-v2"), "ok"); fs.writeFileSync(file, "tok-old");
+  fs.writeFileSync(path.join(home, ".lively", ".kit-seeded-v3"), "ok"); fs.writeFileSync(file, "tok-old");
   const asked: string[] = [], live = okDeps();
   await ensureMemberKitSeeded(user("u-k12") as never, "box_u-k12", { ...live.deps, alive: async (tk) => { asked.push(tk); return true; } });
   assert.deepEqual(asked, ["tok-old"]); assert.equal(live.minted.length, 0); assert.equal(fs.readFileSync(file, "utf8"), "tok-old");
@@ -292,7 +389,7 @@ await t("[K13] 대화별 실행은 실행 계정에 설치된 파일을 확인�
     fs.writeFileSync(file, "bad json");
     await check(false);
     const files: Record<string,string> = {};
-    for (const f of ["hooks/run-custom.mjs","hooks/sync-harness-assets.mjs","lib/session-mcp.mjs",
+    for (const f of ["hooks/run-custom.mjs","hooks/work-flag.mjs","hooks/sync-harness-assets.mjs","lib/session-mcp.mjs",
         "lib/lively-mcp-gateway.mjs","lib/lively-mcp-local.mjs"]) {
       fs.writeFileSync(path.join(kit, f), "installed-" + f);
       files[f] = createHash("sha256").update("installed-" + f).digest("hex");

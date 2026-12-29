@@ -187,13 +187,33 @@ test("★ S1 세션을 **만드는 자리마다** 소속 기록이 붙는다 —
       const relay = name === "relayNodeOp" && (call.typeArguments?.[0]?.getText() === "SessionInfo" ||
         /^(?:"create(?:AppSession)?"|"forkSession")$/.test(call.arguments[1]?.getText() ?? ""));
       if (name !== "createSession" && !relay) return;
-      const statement = ts.findAncestor(call, ts.isVariableStatement);
-      assert.ok(statement && ts.isBlock(statement.parent), site(call) + " 생성 결과를 받는 위치를 확인하세요.");
+      // 원격 복원은 자격을 미리 발급한 콜백 안에서 번호를 대조하고 그 결과를 반환한다.
+      // 중간 변수에 담으면 바깥 선언으로 돌아가기 전에 바로 그 결과를 돌려주는지 확인한다.
+      const wrapper = ts.findAncestor(call, (n): n is ts.CallExpression =>
+        ts.isCallExpression(n) && n.expression.getText() === "withPreissuedIdentity");
+      const local = ts.findAncestor(call, ts.isVariableStatement);
+      const statement = wrapper ? ts.findAncestor(wrapper, ts.isVariableStatement) : local;
+      assert.ok(statement && local && ts.isBlock(statement.parent), site(call) + " 생성 결과를 받는 위치를 확인하세요.");
+      if (wrapper && statement !== local) {
+        const fn = wrapper.arguments[2];
+        const result = local.declarationList.declarations[0];
+        assert.ok(fn && ts.isArrowFunction(fn) && ts.isBlock(fn.body) && ts.isBlock(local.parent));
+        assert.ok(result && ts.isIdentifier(result.name) && result.initializer === call.parent && ts.isAwaitExpression(call.parent));
+        const last = local.parent.statements.at(-1);
+        assert.ok(last && ts.isReturnStatement(last) && last.expression?.getText() === result.name.text,
+          site(call) + " 대조한 세션을 반환하지 않습니다.");
+        const block = local.parent.parent;
+        assert.ok(ts.isTryStatement(block) && block.parent === fn.body && block.tryBlock === local.parent
+          && block.catchClause?.block.statements.at(-1)?.kind === ts.SyntaxKind.ThrowStatement,
+          site(call) + " 복원 실패를 성공으로 처리할 수 있습니다.");
+      }
+      const binding = statement.declarationList.declarations[0]?.name;
+      assert.ok(binding && ts.isIdentifier(binding), site(call));
       const block = statement.parent.statements;
       const next = block.slice(block.indexOf(statement) + 1);
       const stop = next.findIndex(s => ts.isReturnStatement(s) || ts.isThrowStatement(s));
       const beforeExit = stop < 0 ? next : next.slice(0, stop);
-      assert.ok(beforeExit.some(s => recorded(s, "session.id")), site(call) + " 새 세션의 소속 기록이 없습니다.");
+      assert.ok(beforeExit.some(s => recorded(s, binding.text + ".id")), site(call) + " 새 세션의 소속 기록이 없습니다.");
       if (file === "routes" && !relay) {
         // 같은 id를 다시 쓰는 복원은 새 id 분기보다 먼저 반환한다. 두 곳이 서로의 누락을 가리면 안 된다.
         const same = beforeExit.find((s): s is ts.IfStatement => ts.isIfStatement(s) && s.expression.getText() === "sameId");

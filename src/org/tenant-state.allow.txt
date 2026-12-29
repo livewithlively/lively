@@ -467,6 +467,9 @@ src/terminal/session-login-lease.ts refreshing
 src/terminal/session-presence.ts lastLeaveAt
 src/terminal/session-presence.ts lastStampAt
 src/terminal/session-presence.ts pushed
+src/terminal/session-harness-home.ts active 웍스와 세션 번호의 조합으로 현재 실행의 정리 함수를 찾는다.
+src/terminal/session-harness-home.ts watching 실행마다 별도 객체로 추적하고 목록을 받은 웍스의 기록만 확인한다.
+src/terminal/session-harness-home.ts probing 누락된 실행의 폴더를 한 웍스당 한 번에 하나씩 확인한다.
 src/terminal/session-presence.ts stamps
 src/terminal/tmux-exec.ts recentLists 명령이 갈 곳을 정하는 것과 같은 값(tenantSlug)이 열쇠다
 src/v6/agents-md.ts ensured

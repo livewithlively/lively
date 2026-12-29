@@ -355,15 +355,21 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     const plan = nodeProjectCreatePlan(remoteInput, !!input.projectId && nodeSupports(nodeId, "injectFirstPrompt"));
     //  #4135 — 세션 id·훅·MCP 토큰은 게이트웨이가 여기서 굽는다(노드는 DB 가 없다). user 객체는 relay 에 싣는 것과 같아야 한다(접두어).
     const relayUser = { userId: me } as LivelyUser;
-    const session = await withPreissuedIdentity(relayUser, plan.createInput, (created) =>
-      openConversationSession(created, me, nodeId,
+    let revokeIssued: (() => Promise<void>) | undefined;
+    const session = await withPreissuedIdentity(relayUser, plan.createInput, (created, revoke) => {
+      revokeIssued = revoke;
+      return openConversationSession(created, me, nodeId,
         () => relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites: opts.invites }),
-        (id) => relayNodeOp(nodeId, "kill", { user: { userId: me }, id }), opts.source, opts.previousId));
-    await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: me }, id: session.id }));
+        (id) => relayNodeOp(nodeId, "kill", { user: { userId: me }, id }), opts.source, opts.previousId);
+    });
+    await recordSessionTenant(session.id, async () => {
+      const stopped = await relayNodeOp<{ ok?: boolean }>(nodeId, "kill", { user: { userId: me }, id: session.id });
+      if (stopped?.ok === true) await revokeIssued?.();
+    });
     await registerSessionInstance(session.id, me, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
     if (input.projectId && input.projectSrc !== "org") {
       await bindNodeSessionProjectOrKill({
-        nodeId, sessionId: session.id, requester: me, harness: session.harness || input.harness, projectId: input.projectId,
+        nodeId, sessionId: session.id, requester: me, harness: session.harness || input.harness, projectId: input.projectId, revokeIssued,
       });
       // #4084 — 소속을 쓴 **뒤**, 보류한 첫 지시를 넣기 **전**에 태스크를 붙인다(첫 턴 문맥에 태스크가 실린다).
       await attachLaunchTask(session, me, input);

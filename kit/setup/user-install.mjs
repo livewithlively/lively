@@ -412,7 +412,7 @@ function wireCliPath() {
 // 구판 번들에서 빠진 파일은 이전 설치본에서 가져오지 않는다.
 function recordSessionKit() {
   const files = {};
-  for (const name of ["hooks/run-custom.mjs", "hooks/sync-harness-assets.mjs", "lib/session-mcp.mjs",
+  for (const name of ["hooks/run-custom.mjs", "hooks/work-flag.mjs", "hooks/sync-harness-assets.mjs", "lib/session-mcp.mjs",
       "lib/lively-mcp-gateway.mjs", "lib/lively-mcp-local.mjs"]) {
     const src = cloneAbs(name.startsWith("hooks/") ? join(".claude", name) : join("cli", name.slice(4)));
     if (!existsSync(src) || !existsSync(join(LIVELY, name))) return;

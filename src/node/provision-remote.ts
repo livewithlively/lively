@@ -216,6 +216,9 @@ function realSleep(ms: number): Promise<void> { return new Promise((r) => setTim
  */
 export async function bindNodeSessionProjectOrKill(args: {
   nodeId: string; sessionId: string; requester: string; harness: string; projectId: number;
+  /** 복원 직후 소속 기록이 실패하고 노드가 종료를 확인한 때만 이번 승계를 걷는다. */
+  onKilled?: () => Promise<void>;
+  revokeIssued?: () => Promise<void>;
 }): Promise<void> {
   try {
     const current = await setExecutionSessionProject({
@@ -225,9 +228,11 @@ export async function bindNodeSessionProjectOrKill(args: {
     await markExecutionSessionApplied(args.sessionId, args.requester, current.desired_revision)
       .catch(() => { /* desired 가 정본이고 applied 는 진단값 */ });
   } catch (e) {
-    await nodeRpc(args.nodeId, "kill", { user: { userId: args.requester }, id: args.sessionId })
-      .catch(() => { /* 노드 이탈 시 진단 로그에 남는다 */ });
-    await revokeSessionHookToken(args.sessionId).catch(() => { /* #4135 — 방금 구워 실은 토큰(preissued)도 함께 거둔다 · 비치명 */ });
+    const stopped = await nodeRpc<{ ok?: boolean }>(args.nodeId, "kill", { user: { userId: args.requester }, id: args.sessionId })
+      .catch(() => undefined);
+    if (stopped?.ok === true) await args.onKilled?.().catch(() => undefined);
+    if (args.revokeIssued) await args.revokeIssued();
+    else await revokeSessionHookToken(args.sessionId).catch(() => undefined);
     throw new HttpError(503, `프로젝트 소속을 기록하지 못해 노드 세션 생성을 취소했습니다: ${(e as Error)?.message ?? e}`);
   }
 }

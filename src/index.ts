@@ -126,7 +126,7 @@ console.log(`[boot] ${installTenantBinding()}`);
 //  ⚠ 여기서 빠뜨리면 git 자격이 조용히 죽는다(사설 레포 clone·세션 자격 주입). 그래서
 //   scripts/gateway-capabilities-wired.test.mjs 가 선언된 능력이 전부 등록되는지 소스로 못박는다.
 {
-  const { registerGatewayCapabilities } = await import("./sessions/gateway-capabilities.js");
+  const { registerGatewayCapabilities, stageSessionCarry } = await import("./sessions/gateway-capabilities.js");
   const { materializeMemberGit } = await import("./org/credentials/git-credential-materialize-gateway.js");
   const { resolveGitSecret, leaseGitSecretForNode } = await import("./org/credentials/git-credential-store.js");
   const { hasSessionSecrets } = await import("./org/credentials/session-secret.js");
@@ -143,9 +143,9 @@ console.log(`[boot] ${installTenantBinding()}`);
   const { viewerOf } = await import("./capabilities/principal.js");
   //  #4684 — 세션에 붙인 앱 폴더(확보에 실을 목록 · 새 id 복원 때 넘기기).
   const { folderAppsFor, afterSessionCreate } = await import("./apps/session-app-folders.js");
-  const { carrySessionApps, dropSessionApps } = await import("./apps/session-apps.js");
+  const { carrySessionApps } = await import("./apps/session-apps.js");
   //  #5827 4단계 — 새 id 복원 때 붙인 에이전트도 넘긴다(격리 리뷰 4단계 R1 F5).
-  const { carrySessionAgents, dropSessionAgents } = await import("./v6/record/session-agent.js");
+  const { carrySessionAgents } = await import("./v6/record/session-agent.js");
   //  #4427 — 구성원 AI 계정(Claude) 커넥터 정책(allowed 가 아니면 claude 세션에 claude.ai 커넥터를 싣지 않는다 — fail-closed).
   const { memberAiConnectorsPolicy } = await import("./org/store/member-ai-connectors.js");
   //  #6266 — 플랜의 주간 컴퓨팅 크레딧(매니지드 · 계정 서버 판정).
@@ -171,8 +171,7 @@ console.log(`[boot] ${installTenantBinding()}`);
     assertSessionCwdVisible: (user, rootKey, subpath) => assertSessionCwdVisibleTo(viewerOf(user), rootKey, subpath),
     sessionAppFolders: {
       listFor: (id) => folderAppsFor(id),
-      carry: async (from, to) => { const n = await carrySessionApps(from, to); await carrySessionAgents(from, to).catch(() => 0); return n; },
-      drop: async (id) => { const n = await dropSessionApps(id); await dropSessionAgents(id).catch(() => 0); return n; },
+      carry: (from, to) => stageSessionCarry(from, to, carrySessionApps, carrySessionAgents),
       afterCreate: (id, sent, made, at) => { void afterSessionCreate(id, sent, made, at); },
     },
     kitSeedDeps: { getMember, buildBundle: async () => (await buildInstallBundle(SEED_HARNESSES)).buffer } });

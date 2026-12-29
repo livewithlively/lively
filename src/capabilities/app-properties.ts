@@ -142,7 +142,7 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
         if (!product) throw missing();
         const status = product.install === "optional" ? "uninstalled" : product.key === "agent-record" && !(await agentRecordEnabledSafe()) ? "disabled" : "active";
         const info: AppDetail = { kind, id, title: product.label, status, provider: "라이블리", origin: "builtin", version: null,
-          session_id: session_id ?? null, running: null, error: null, groups: [] };
+          session_id: session_id ?? null, has_server: false, running: null, error: null, groups: [] };
         await describeProduct(info, product, caps, user);
         return { ...info, checked_at };
       }

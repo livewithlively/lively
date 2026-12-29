@@ -73,9 +73,26 @@ try {
     const wrong = await claimCron(other, true);
     await wrong?.release();
     assert.ok(!wrong, "다른 웍스의 실제 행을 가져와도 이 웍스의 일정으로 실행할 수 없다");
+    const { recordCronTaskOutcome, buildCronNodeActionUpdate } = await import("../../dist/scheduler/cron-task-feedback.js");
+    await sql("UPDATE org_cron SET updated_at = now() - interval '1 minute' WHERE id=$1 AND tenant_id=$2",[done.tenant_id]);
+    const beforeFeedback = (await sql("SELECT * FROM org_cron WHERE id=$1 AND tenant_id=$2",[done.tenant_id])).rows[0];
+    // 권한을 확인한 뒤 앞선 배치가 끝나면 표시와 수정 시각만 달라진다. 새 수동 실행은 유실되면 안 된다.
+    await recordCronTaskOutcome({ jobId:id, taskId:9, ok:false, error:"이전 배치" });
+    const detail=buildCronNodeActionUpdate({jobId:id,taskId:9,nodeAction:{done:1}});
+    await itemsPool.query(detail.sql,detail.params);
+    const accepted = await claimCron(beforeFeedback, true);
+    await accepted?.release();
+    assert.ok(accepted, "앞선 실행의 종료 보고와 다음 실행이 겹쳐도 한 번 시작한다");
+    assert.equal((await sql("SELECT last_summary FROM org_cron WHERE id=$1 AND tenant_id=$2",[foreign])).rows[0].last_summary, null,
+      "다른 웍스의 같은 번호에는 종료 결과를 기록하지 않는다");
+    const updated = (await sql("SELECT last_summary FROM org_cron WHERE id=$1 AND tenant_id=$2",[done.tenant_id])).rows[0].last_summary;
+    assert.deepEqual([updated.task_status,updated.node_action],["failed",{done:1}]);
   } finally {
     await sql("DELETE FROM org_cron WHERE id=$1 AND tenant_id=$2", [foreign]);
   }
+  await sql("UPDATE org_cron SET interval_sec=interval_sec+1 WHERE id=$1");
+  assert.equal(await claimCron(done, true), null, "판 번호가 같아도 실행 간격이 바뀌면 이전 요청은 실행하지 않는다");
+  await sql("UPDATE org_cron SET interval_sec=$2 WHERE id=$1", [done.interval_sec]);
   const renewed = await claimCron(done, true);
   assert.ok(renewed);
   await sql("UPDATE org_cron SET claim_until=now()+interval '2 seconds' WHERE id=$1");
