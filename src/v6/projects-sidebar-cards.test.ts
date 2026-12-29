@@ -206,8 +206,8 @@ test("N3 이름칸 자리 — 최상위 폴더면 이름표 아래, 하위 폴�
 });
 
 test("W2 배선: [정리]의 새 리스트 · 새 폴더가 그 폴더 id 를 넘기고, 만들기가 newItemPlan 과 폴더 옮기기를 쓰며, 이름칸은 그 자리에 선다", () => {
-  assert.match(SIDE, /run: \(\) => openNew\('list', g\.folderId\)/);
-  assert.match(SIDE, /run: \(\) => openNew\('folder', g\.folderId\)/);
+  assert.match(SIDE, /folderCtxRows\(Number\(g\.folderId\)\)/);   // [정리]와 우클릭이 같은 폴더 메뉴를 쓴다(#6565)
+  assert.match(SIDE, /export function folderCtxRows\(id: number\): CtxRow\[\] \{[\s\S]{0,700}?run: \(\) => openNew\('list', id\) \},\s*\{ label: '새 폴더', icon: 'folder', run: \(\) => openNew\('folder', id\)/);
   assert.match(SIDE, /function openNew\(kind: NewKind = 'proj', folderId: number \| null = null\): void \{ newKind = kind; newIn = folderId;/);
   assert.match(SIDE, /const plan = newItemPlan\(newKind, name, newIn\);\s*const made = await api\(plan\.path, \{ method: 'POST', body: JSON\.stringify\(plan\.body\) \}\)/);
   assert.match(SIDE, /if \(isList && plan\.moveTo != null\) \{\s*try \{\s*await api\('\/api\/ui\/v6\/project-lists\/' \+ made\.id \+ '\/folder', \{ method: 'POST', body: JSON\.stringify\(\{ folder_id: plan\.moveTo \}\) \}\);/);
@@ -228,7 +228,7 @@ test("W4 폴더 옮기기가 실패하면 오류 표시를 단 토스트가 뜬�
   const at = SIDE.indexOf("await api('/api/ui/v6/project-lists/' + made.id + '/folder'");
   assert.ok(at > 0, "옮기기 요청이 있다");
   const tail = SIDE.slice(at, at + 600);
-  assert.match(tail, /\} catch \(_\) \{ toast\('리스트는 만들었지만 폴더에 넣지 못했어요\.[^']*', true\); \}/);
+  assert.match(tail, /\} catch \(_\) \{ toast\('리스트는 만들었지만 폴더로 옮기지 못했습니다\.[^']*', true\); \}/);
 });
 
 test("W5 만들기 실패 때 이름칸이 이미 다시 그려졌으면(떨어진 노드) 고치지 않고 새로 그린다", () => {
@@ -237,7 +237,7 @@ test("W5 만들기 실패 때 이름칸이 이미 다시 그려졌으면(떨어�
   const c = body.indexOf("} catch (err: any) {");
   assert.ok(c > 0, "만들기 catch 가 있다");
   const catchBody = body.slice(c, c + 700);
-  assert.match(catchBody, /newErr = '만들지 못했어요 — ' \+ \(err\?\.message \|\| err\);\s*(?:\/\/[^\n]*\n\s*)?if \(!inp\.isConnected\) \{ redraw\(\); return; \}/);
+  assert.match(catchBody, /newErr = '만들지 못했어요\. ' \+ \(err\?\.message \|\| err\);\s*(?:\/\/[^\n]*\n\s*)?if \(!inp\.isConnected\) \{ redraw\(\); return; \}/);
   assert.ok(catchBody.indexOf("if (!inp.isConnected)") < catchBody.indexOf("line.classList.remove('sending')"), "떨어진 노드를 만지기 전에 가른다");
 });
 
@@ -456,7 +456,7 @@ test("D7 배선(보드): 묶음 · 스코프 재료가 토글을 따르고(「�
   assert.match(BOARD, /const base = withDraftToggle<any>\(baseAll, draftsShown\(\)\);/);
   assert.match(BOARD, /pjvBuildListGroups\(withDraftToggle<any>\(boardProjects\(\), draftsShown\(\)\), boardLists\(\), mineIds, meId\)/);
   //  「리스트」 뷰에 숨긴 수를 넘긴다
-  assert.match(BOARD, /pjvSessionListView\(\{ projects: scopeRaw, scopeKey: sel, query: pjvBoardSearch\.q, lists, hiddenDrafts \}\)/);
+  assert.match(BOARD, /pjvSessionListView\(\{ lead: groupBtn, projects: scopeRaw, scopeKey: sel, query: pjvBoardSearch\.q, lists, hiddenDrafts, projMenu:/);
   assert.match(BOARD, /hiddenDrafts: baseAll\.length - base\.length/);
   //  비어도 다른 스코프로 옮기지 않는다 — 해소 규칙에 __drafts__ 가 없다
   const res = BOARD.slice(BOARD.indexOf("if (sel === '__all__') sel = defaultSel();"), BOARD.indexOf("pjvSidebarSel.key = sel;"));

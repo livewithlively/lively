@@ -16,6 +16,7 @@ import { getMemberSecretPublic } from "../../org/credentials/member-secret-store
 import { getMember } from "../../org/store/members.js";
 import { currentTenant } from "../../org/tenant-context.js";
 import type { Installation } from "../installation.js";
+import { slackChatUrl } from "./chat-url.js";
 import { replyProfile } from "./profile.js";
 import { assignSlack } from "./assignment.js";
 import { SlackMessenger } from "./adapter.js";
@@ -105,7 +106,7 @@ function build(row: BridgeRow, token: string, bot: BotIdentity, key: string, cus
       for (const id of ids) { const p = await adapter.person(id).catch(() => null); if (p && p.active && !p.bot && !p.outside) here.push(id); }
       return here.length === 1 ? here[0]! : null;
     },
-    chatUrl: row.slack_app?.app_id && bot.team_id ? `https://slack.com/app_redirect?${new URLSearchParams({ app: row.slack_app.app_id, team: bot.team_id })}` : null,
+    chatUrl: slackChatUrl(row.slack_app?.app_id, bot.team_id),
     confirmUrl: async (ext, name) => (await import("../link.js")).confirmLinkFor(row.id, ext, name),
     problem: (why) => noteProblem(row.id, why),
   };

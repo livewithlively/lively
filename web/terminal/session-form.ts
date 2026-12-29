@@ -10,6 +10,8 @@ import { loadAccessConfig } from '../projects/access-ui.js';   // #5598 — 축�
 import { field, overlay } from '../admin.js';
 import { isTourActive } from '../tour.js';
 import { termUrl } from './select-bar.js';
+import { openWithRoom } from '../v2/computer-full.js';   // #6824 고른 컴퓨터가 꽉 찼으면 고르게 한다
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // ── 목록 재렌더 훅 — 폼·다이얼로그가 끝난 뒤 세션 목록을 다시 그리는 통로 ──
 //  renderTerminal(terminal/routes.ts)을 여기서 import 하면 routes→session-form→routes 순환이 된다(게이트가 막는다).
@@ -82,10 +84,10 @@ async function openLoginSession(view, harnessKey = 'claude', harnessLabel = '') 
       harness: viaShell ? 'shell' : harnessKey, loginFor: viaShell ? harnessKey : undefined,
       flags: {}, autoApprove: false, loginProfile: true,
     }) });
-    toast('로그인 터미널을 열었습니다 — ' + (LOGIN_HINT[harnessKey] || '그 세션에서 로그인하세요'));
+    toast('로그인할 터미널을 열었습니다. ' + (LOGIN_HINT[harnessKey] || '그 세션에서 로그인하세요.'));
     if (out && out.session) window.open(sessionTermUrl(out.session.id, { label: out.session.label }), '_blank');
     renderTerminal(view);
-  } catch (e) { toast('로그인 터미널 열기 실패 — ' + e.message, true); }
+  } catch (e) { toast('로그인할 터미널을 열지 못했습니다. ' + e.message, true); }
 }
 
 // 아직 로그인 안 된 AI 들 — 카탈로그의 login 플래그(서버 HARNESS_CRED 표)와 os.loggedInHarnesses 의 차집합.
@@ -166,7 +168,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   //  이름이 프로젝트명 그대로**가 됐다(dev 실측 2026-08-20). 한 프로젝트 아래 세션 예닐곱이 전부 같은 이름이라
   //  목록에서 서로 구분이 안 된다 — 이름이 '어디에 속하나'를 말하면 정보가 0이다(그건 트리·칩이 이미 말한다).
   //  비워 두면 서버가 **처음 시킨 말**로 이름을 짓는다(src/terminal/session-name.ts · session-autoname.ts).
-  const labelI = el('input', { class: 'term-input', type: 'text', placeholder: '비워 두면 처음 시킨 말로 지어져요 (예: 랜딩 카피 수정)' });
+  const labelI = el('input', { class: 'term-input', type: 'text', placeholder: '비워 두면 처음 시킨 말로 지어집니다 (예: 랜딩 카피 수정)' });
   // #853 작업 위치 = 공유/개인 2택 → 드롭다운 대신 세그먼트 토글(둘 중 하나를 명확히 고르게). 아래 '폴더'는 이 안의 하위 폴더.
   let rootKey = (roots[0] && roots[0].key) || 'personal';
   const rootBtns: Record<string, any> = {};
@@ -175,7 +177,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   // #853 작업 위치 = 2택 선택 카드(.mode-card 언어) — 아이콘·제목·부제 + 라디오 점. 진한 파란블록 대신 연한 강조.
   const rootSeg = el('div', { class: 'term-seg' }, ...roots.map((r) => {
     const b = el('button', { class: 'term-seg-btn', type: 'button' },
-      el('span', { class: 'term-seg-ico', text: rootIco[r.key] || '📁' }),
+      el('span', { class: 'term-seg-ico', glyph: rootIco[r.key] || '📁' }),
       el('span', { class: 'term-seg-txt' },
         el('span', { class: 'term-seg-lbl', text: r.label }),
         rootDesc[r.key] ? el('span', { class: 'term-seg-sub', text: rootDesc[r.key] }) : null),
@@ -193,7 +195,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   const nodeSel = el('select', { class: 'term-input ig-sel' },
     el('option', { value: '' }, '중앙 컴퓨터 (기본)'),
     ...nodes.map((n) => {
-      const o = el('option', { value: n.id }, '🖥 ' + (n.name || n.id) + (n.shared ? ' (공유)' : '') + (n.online ? '' : ' — 오프라인'));
+      const o = el('option', { value: n.id }, (n.name || n.id) + (n.shared ? ' (공유)' : '') + (n.online ? '' : ' — 오프라인'));
       if (!n.online) o.disabled = true;
       return o;
     }));
@@ -259,7 +261,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   const autoCb = el('input', { type: 'checkbox' });
   autoCb.checked = prefs.autoApprove === true;
   const autoWrap = el('label', { class: 'term-auto' }, autoCb,
-    el('span', { text: ' 자동 승인 — 확인 없이 바로 실행해 빨라요. 공유 폴더에선 꺼 두는 걸 권해요.' }));
+    el('span', { text: ' 자동 승인. 확인 없이 바로 실행해 빠릅니다. 공유 폴더에선 꺼 두는 걸 권합니다.' }));
   // 설정 기억(#1145) — 켜고 생성하면 이 폼에서 고른 값을 **전부** 저장해, 다음에 새 AI 세션을 열 때 그대로 채운다.
   //  종전에도 하네스·모델·추론강도·자동 승인은 늘 기억했지만(#673/#782), 실행 위치·폴더·모드·기록 범위는 매번 처음부터였다.
   //  체크를 끄고 생성하면 저장해 둔 값을 지운다 — '기억하지 않기'가 곧 '지금까지 기억한 것도 잊기'가 되도록.
@@ -337,7 +339,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   // ── 고급 설정(#1145 안 C) — 기본 화면은 '이름·폴더·초대' 셋만 두고, 나머지는 이 한 줄 뒤로 접는다.
   //  접힌 줄에 **지금 값**을 요약해 둔다: 열지 않아도 무엇으로 뜨는지(모드·기록·모델) 알 수 있어야 한다.
   const advSum = el('span', { class: 'term-fold-sum' });
-  const advCaret = el('span', { class: 'term-fold-caret', text: '▸' });
+  const advCaret = el('span', { class: 'term-fold-caret', glyph: '▸' });
   const advToggle = el('button', { class: 'term-fold', type: 'button', 'data-tour': 'preset' },
     advCaret, el('b', { text: '고급 설정' }), advSum);
   const harnessOf = () => {
@@ -467,7 +469,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
       el('option', { value: '__new__' }, '＋ 새 폴더 만들기…'));
     // #853 '여기서 AI 실행' 배너 — 지금 고른 위치/폴더에서 세션이 시작된다는 걸 직관적으로.
     const runHere = el('div', { class: 'term-runhere' },
-      el('span', { class: 'term-runhere-ic', text: '▶' }),
+      el('span', { class: 'term-runhere-ic', glyph: '▶' }),
       el('span', { class: 'term-runhere-txt' },
         document.createTextNode('이 폴더에서 AI 실행 · '),
         el('b', { text: rootLabel }),
@@ -478,7 +480,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
     const name = prompt('새 폴더 이름'); if (!name || !name.trim()) return;
     const rel = (pickerPath ? pickerPath + '/' : '') + name.trim();
     try { await api('/api/ui/terminal/browse/mkdir?root=' + encodeURIComponent(rootKey) + '&path=' + encodeURIComponent(rel), { method: 'POST' }); pickerPath = rel; loadPicker(); }
-    catch (e) { toast('폴더 생성 실패 — ' + e.message, true); }
+    catch (e) { toast('폴더를 만들지 못했습니다. ' + e.message, true); }
   }
   paintPicker(); // 스냅샷으로 노드가 복원됐으면 원격 경로 입력, 아니면 폴더 브라우저(#1145)
   paintHarnesses(); // 그 노드에 없는 AI 는 목록에서 뺀다(#1713) — nodeSel.change 와 같은 짝이라 복원 경로도 새지 않는다
@@ -528,11 +530,11 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
         class: 'btn btn-ghost btn-sm', type: 'button', text: '명령 복사',
         onclick: () => {
           const t = localCmd();
-          try { navigator.clipboard.writeText(t).then(() => toast('명령을 복사했어요')).catch(() => toast('복사 실패 — 직접 드래그해 복사하세요', true)); }
-          catch (_) { toast('복사 실패 — 직접 드래그해 복사하세요', true); }
+          try { navigator.clipboard.writeText(t).then(() => toast('명령을 복사했습니다')).catch(() => toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요', true)); }
+          catch (_) { toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요', true); }
         },
       }),
-      el('span', { class: 'caption', text: "'lively: command not found' 가 나오면 아직 설치 전이에요 — [사용 가이드 ▸ 내 컴퓨터 연결] 을 먼저 따라 하세요." })));
+      el('span', { class: 'caption', text: "'lively: command not found' 가 나오면 아직 설치 전입니다. 사용 가이드의 [내 컴퓨터 연결]을 먼저 따라 하세요." })));
 
   // 고급 설정 안(#1145) — 기본 화면엔 '이름·어디서·초대'만 두고, 나머지는 이 블록에 접어 둔다.
   //  실행 위치·라이블리 모드·기록 범위·실행(AI)/모델/추론강도·자동 승인이 여기 들어간다.
@@ -553,10 +555,10 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
     nodeHint,
     profileNoteEl(cfg),
     el('div', { class: 'term-checks', 'data-tour': 'options' }, autoWrap));
-  const advOpen = () => { advBody.removeAttribute('hidden'); advCaret.textContent = '▾'; };
+  const advOpen = () => { advBody.removeAttribute('hidden'); setGlyph(advCaret, '▾'); };
   advToggle.onclick = () => {
     if (advBody.hasAttribute('hidden')) advOpen();
-    else { advBody.setAttribute('hidden', ''); advCaret.textContent = '▸'; }
+    else { advBody.setAttribute('hidden', ''); setGlyph(advCaret, '▸'); }
   };
   advSummary();
   syncWriteVis(); // 초기 상태(일반=카드 노출)를 그려 둔다 — 요약줄도 여기서 함께 채워진다
@@ -590,7 +592,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
       el('b', { text: project!.name || ('프로젝트 ' + project!.id) }),
       el('span', { class: 'pill', text: '프로젝트 세션' })),
     el('div', { class: 'term-runhere' },
-      el('span', { class: 'term-runhere-ic', text: '▶' }),
+      el('span', { class: 'term-runhere-ic', glyph: '▶' }),
       el('span', { class: 'term-runhere-txt' }, el('b', { text: '이 폴더에서 AI 실행 · project/' + project!.id }))),
     el('ul', { class: 'term-proj-why' },
       el('li', { text: '이 프로젝트 폴더에서 열립니다 — 폴더를 고르지 않아도 됩니다.' }),
@@ -606,7 +608,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
     bodyHost,
     el('div', { class: 'ov-actions' },
       el('button', { class: 'btn btn-primary', 'data-tour': 'create', text: '생성하기', onclick: async (ev) => {
-        if (openWhere === 'local') { toast('위 명령을 내 PC 터미널에 붙여넣어 실행하세요'); return; }
+        if (openWhere === 'local') { toast('복사했습니다. 내 컴퓨터의 터미널에 붙여넣어 실행하세요.'); return; }
         const btn = ev.currentTarget; btn.disabled = true;
         const fromTour = isTourActive(); // 클릭 순간(투어 종료 전)에 캡처 — 따라하기면 완료 안내를 새 터미널 탭에 띄운다(#673)
         const flags = {};
@@ -623,7 +625,10 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
         try {
           // 프로젝트 세션은 그 프로젝트 엔드포인트로 만든다 — 서버가 폴더·가시성·맥락 주입을 그쪽에서 붙인다.
           const url = project ? ((project.base || '/api/ui/v6/projects/') + project.id + '/sessions') : '/api/ui/terminal/sessions';
-          const out = await api(url, { method: 'POST', body: JSON.stringify(payload) });
+          let at = nodeId;
+          //  중앙에서 다시 열 때는 그 컴퓨터의 폴더 경로를 싣지 않는다. 중앙에는 없는 폴더다.
+          const out = await openWithRoom((again) => { if (again === '') at = ''; return api(url, { method: 'POST', body: JSON.stringify(again === '' ? { ...payload, node: undefined, ...(project ? {} : { subpath: '' }) } : payload) }); });
+          if (!out) { btn.disabled = false; return; }
           // 하네스·모델·추론강도·자동 승인은 종전대로 늘 기억한다(#673/#782).
           //  '이 설정을 기억하기'를 켰으면 나머지(실행 위치·폴더·모드·기록 범위)까지 스냅샷으로 함께 남긴다(#1145).
           saveTermCreatePrefs({
@@ -634,10 +639,10 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
               : undefined,
           });
           back.remove();
-          toast('세션 생성됨');
-          if (out && out.session) window.open(termUrl(out.session.id, out.session.label, nodeId, { welcome: !!fromTour }), '_blank');
+          toast('세션을 만들었습니다.');
+          if (out && out.session) window.open(termUrl(out.session.id, out.session.label, at, { welcome: !!fromTour }), '_blank');
           if (onCreated) onCreated(out); else renderTerminal(view);
-        } catch (e) { btn.disabled = false; toast('생성 실패 — ' + e.message, true); }
+        } catch (e) { btn.disabled = false; toast('세션을 만들지 못했습니다. ' + e.message, true); }
       } })));
   // pill 모드 — 제목 줄(.ov-head)의 [닫기] 앞에 끼운다. overlay() 가 헤더를 만들어 주므로 만든 뒤 옮긴다.
   //  헤더에 두면 가장 짧지만(모달 −77px) 좁은 폭에서 헤더가 2줄로 접힌다 — CSS 가 그때 전체폭으로 떨어뜨린다.
@@ -654,7 +659,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
 //  `lively node --daemon` 이 self-register 하므로, 여기선 '추가하는 법' 안내 + 이미 붙은 노드의 관리를 제공한다.
 function openNodeManager(view) {
   const body = el('div', {});
-  const back = overlay('🖥 노드 관리', body);
+  const back = overlay('노드 관리', body);
   const gw = location.origin;
   const codeStyle = 'background:var(--code-surface);color:#c9d1d9;padding:10px 12px;border-radius:8px;white-space:pre;overflow-x:auto;font-size:12px;line-height:1.6;margin:6px 0';
 
@@ -671,9 +676,9 @@ function openNodeManager(view) {
       el('div', { class: 'caption', text: '내 PC·서버(macOS·Linux)를 노드로 붙이면 그 머신의 터미널 세션을 여기서 만들고 관리하며, 위탁 워커로도 씁니다. 붙인 노드는 기본적으로 나만 쓸 수 있고, 관리자가 공유 노드로 지정한 노드만 조직 전체가 함께 씁니다.' }),
       codeEl,
       el('div', {},
-        el('button', { class: 'btn btn-ghost btn-sm', text: '명령 복사', onclick: () => { try { navigator.clipboard.writeText(cmd).then(() => toast('명령 복사됨')).catch(() => toast('복사 실패', true)); } catch (_) { toast('복사 실패', true); } } }),
+        el('button', { class: 'btn btn-ghost btn-sm', text: '명령 복사', onclick: () => { try { navigator.clipboard.writeText(cmd).then(() => toast('명령을 복사했습니다.')).catch(() => toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요.', true)); } catch (_) { toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요.', true); } } }),
         el('span', { class: 'caption', text: '  tmux 는 없으면 자동 설치됩니다. 등록되면 아래 목록에 나타납니다(새로고침).' })));
-    const howToggle = el('button', { class: 'btn btn-ghost btn-sm', text: '＋ 내 PC를 노드로 추가하는 법',
+    const howToggle = el('button', { class: 'btn btn-ghost btn-sm', glyph: '＋ 내 PC를 노드로 추가하는 법',
       onclick: () => { howBody.style.display = howBody.style.display === 'none' ? '' : 'none'; } });
 
     const list = el('div', { style: 'display:flex;flex-direction:column;gap:8px;margin-top:10px' });
@@ -690,7 +695,7 @@ function openNodeManager(view) {
           title: '현재 토큰 폐기 — 유출 대응. 그 머신에서 lively node --daemon 재실행이 필요합니다.', onclick: () => rotate(n) }),
         el('button', { class: 'btn btn-sm btn-danger', text: '삭제', onclick: () => del(n) }));
       list.append(el('div', { class: 'card', style: 'display:flex;align-items:center;gap:10px;padding:10px 12px' },
-        el('span', { text: '🖥' }),
+        el('span', { glyph: '🖥' }),
         el('div', { style: 'min-width:0' },
           el('div', { style: 'font-weight:600' }, document.createTextNode((n.name || n.id) + ' '),
             el('span', { class: 'caption', text: n.kind === 'worker' ? '워커' : '멤버' }),
@@ -703,7 +708,7 @@ function openNodeManager(view) {
     body.replaceChildren(
       el('div', {}, howToggle, howBody),
       el('div', { style: 'margin-top:8px;font-weight:600' }, document.createTextNode('내 노드 '),
-        el('button', { class: 'btn btn-ghost btn-sm', text: '↻', title: '새로고침', onclick: () => load() })),
+        el('button', { class: 'btn btn-ghost btn-sm', glyph: '↻', title: '새로고침', onclick: () => load() })),
       list,
       // 이 모달은 '내 컴퓨터를 붙이고 관리하는' 자리다. 조직 전체 노드와 공유 지정은 관리탭이 정본이므로
       //  거기로 안내한다(같은 일을 두 화면에서 각자 설명하지 않게 — 입구가 둘이면 어느 쪽이 맞는지 모른다).
@@ -712,17 +717,17 @@ function openNodeManager(view) {
   }
   async function del(n) {
     if (!confirm('노드 "' + (n.name || n.id) + '" 를 삭제할까요?\n접속 열쇠가 해제되고 그 머신의 노드 연결이 끊깁니다(다시 붙이려면 lively node --daemon 재실행).')) return;
-    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id), { method: 'DELETE' }); toast('노드 삭제됨'); load(); renderTerminal(view); }
-    catch (e) { toast('삭제 실패 — ' + e.message, true); }
+    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id), { method: 'DELETE' }); toast('컴퓨터를 삭제했습니다.'); load(); renderTerminal(view); }
+    catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
   }
   async function toggle(n) {
-    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/enable', { method: 'POST', body: JSON.stringify({ enabled: n.enabled === false }) }); toast(n.enabled === false ? '활성화됨' : '비활성화됨'); load(); }
-    catch (e) { toast('변경 실패 — ' + e.message, true); }
+    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/enable', { method: 'POST', body: JSON.stringify({ enabled: n.enabled === false }) }); toast(n.enabled === false ? '이 컴퓨터를 다시 사용합니다.' : '이 컴퓨터의 사용을 껐습니다.'); load(); }
+    catch (e) { toast('설정을 바꾸지 못했습니다. ' + e.message, true); }
   }
   async function rotate(n) {
     if (!confirm('노드 "' + (n.name || n.id) + '" 의 토큰을 회전할까요?\n현재 토큰이 폐기돼 연결이 끊기고, 그 머신에서 lively node --daemon 을 다시 실행해야 합니다.')) return;
-    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/rotate', { method: 'POST', body: '{}' }); toast('토큰 회전됨 — 그 머신에서 lively node --daemon 재실행'); load(); }
-    catch (e) { toast('회전 실패 — ' + e.message, true); }
+    try { await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/rotate', { method: 'POST', body: '{}' }); toast('토큰을 새로 만들었습니다. 그 컴퓨터에서 lively node --daemon을 다시 실행하세요.'); load(); }
+    catch (e) { toast('토큰을 새로 만들지 못했습니다. ' + e.message, true); }
   }
   load();
   return back;
@@ -765,8 +770,8 @@ function openTermEdit(s, cfg, view) {
     el('div', { class: 'ov-actions' },
       el('button', { class: 'btn btn-primary', text: '저장', onclick: async (ev) => {
         ev.currentTarget.disabled = true;
-        try { await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id), { method: 'POST', body: JSON.stringify({ label: labelI.value, invites: inviteBox.selected(), node: (s.node && s.node.id) || undefined }) }); back.remove(); toast('수정됨'); renderTerminal(view); }
-        catch (e) { ev.currentTarget.disabled = false; toast('수정 실패 — ' + e.message, true); }
+        try { await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id), { method: 'POST', body: JSON.stringify({ label: labelI.value, invites: inviteBox.selected(), node: (s.node && s.node.id) || undefined }) }); back.remove(); toast('저장했습니다.'); renderTerminal(view); }
+        catch (e) { ev.currentTarget.disabled = false; toast('수정하지 못했습니다. ' + e.message, true); }
       } })));
 }
 
@@ -803,14 +808,14 @@ function buildInvitePicker(cfg, current, opts?: { priority?: Set<string>; priori
       return el('span', { class: 'proj-mp-chip' },
         personFace(m.id, 'proj-mp-ava proj-mp-ava-sm', m.name),
         el('span', { class: 'proj-mp-chip-name', text: label(m) }),
-        el('button', { class: 'proj-mp-chip-x', type: 'button', 'aria-label': '초대 제거', text: '×', onclick: () => { selected.delete(id); paintChips(); } }));
+        el('button', { class: 'proj-mp-chip-x', type: 'button', 'aria-label': '초대 제거', glyph: '×', onclick: () => { selected.delete(id); paintChips(); } }));
     }));
   }
   function closeMenu() { menu.hidden = true; menu.replaceChildren(); }
   function openMenu() {
     const q = searchIn.value.trim().toLowerCase();
     const hit = others.filter((m) => !selected.has(m.id) && (!q || (m.name || m.id).toLowerCase().includes(q)));
-    if (!hit.length) { menu.replaceChildren(el('div', { class: 'proj-mp-empty', text: others.length ? '일치하는 사람이 없어요.' : '초대할 구성원이 없어요.' })); menu.hidden = false; return; }
+    if (!hit.length) { menu.replaceChildren(el('div', { class: 'proj-mp-empty', text: others.length ? '일치하는 사람이 없습니다.' : '초대할 구성원이 없습니다.' })); menu.hidden = false; return; }
     // 우선 후보(프로젝트 팀원)를 위로. 8명 상한은 **두 무리를 합쳐서** 센다 — 팀원이 많다고 메뉴가 길어지지 않는다.
     const p = prio();
     const top = hit.filter((m) => p.has(m.id));
@@ -820,7 +825,7 @@ function buildInvitePicker(cfg, current, opts?: { priority?: Set<string>; priori
       onmousedown: (e) => { e.preventDefault(); selected.add(m.id); searchIn.value = ''; paintChips(); openMenu(); searchIn.focus(); } },
       personFace(m.id, 'proj-mp-ava', m.name),
       el('span', { class: 'proj-mp-name', text: label(m) }),
-      el('span', { class: 'proj-mp-add', text: '＋ 추가' }));
+      el('span', { class: 'proj-mp-add', glyph: '＋ 추가' }));
     const head = (t) => el('div', { class: 'proj-mp-group', text: t });
     // 무리 머리글은 **양쪽 다 있을 때만** 단다 — 한 무리뿐이면 라벨이 정보를 더하지 않고 줄만 먹는다.
     const both = top.length && rest.length;

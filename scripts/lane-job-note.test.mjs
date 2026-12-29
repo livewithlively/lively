@@ -86,8 +86,8 @@ test('F4 브라우저가 모르는 시간대여도 던지지 않는다 — 저�
 test('W3 관리 화면이 새 동작을 말한다 — «cron 무시» 가 돌아오지 않는다', () => {
   const s = src('web/admin-automation.ts');
   assert.doesNotMatch(s, /주기·cron 무시/, '정반대 문구가 돌아왔다');
-  assert.match(s, /cron식이 있으면 저장 뒤 첫 매치에/);
-  assert.match(s, /'한 번만 · cron: ' \+ j\.cron_expr/, '목록이 1회성의 시각을 숨긴다');
+  assert.match(s, /정해진 시각이면 저장한 뒤 처음 맞는 시각에/);
+  assert.match(s, /j\.run_once \? \['한 번만', w\]/, '목록이 1회성의 시각을 숨긴다');
   assert.match(s, /firstRunNote\(r\?\.first_run_at, tz\)/, '저장 응답의 시각을 안 읽는다');
 });
 

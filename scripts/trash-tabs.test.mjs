@@ -104,7 +104,7 @@ ok(/\/api\/ui\/deleted\?limit=500&entity=/.test(trash), "W4 ★종류마다 제 
 //  파일 보관의 주소는 잣대가 고른다(3차 — 프로젝트 · 내 폴더 · 공유 폴더로 길이 갈렸다: tabs.ts fileTrashUrl, 값은 trash-routes.test.mjs R3~R5).
 ok(/fileTrashUrl\(it, op\)/.test(trash) && /fileOp\(it, 'restore'\)/.test(trash) && /fileOp\(it, 'purge'\)/.test(trash) && /\/api\/ui\/deleted\/restore/.test(trash) && /\/api\/ui\/deleted\/purge/.test(trash), "W5 자료의 두 출처가 각자 제 문으로 되살고 지워진다");
 ok(/\/api\/ui\/deleted\/snapshot\?entity=knowledge/.test(trash) && /renderMarkdown\(/.test(trash), "W6 지식 읽기 칸이 본문을 받아 그린다");
-ok(/extrasFailed \? '목록을 확인하지 못했어요/.test(trash), "W7 못 받았으면 «확인하지 못했어요» — 빈 목록을 «없다» 로 단언하지 않는다");
+ok(/extrasFailed \? '목록을 불러오지 못했어요/.test(trash), "W7 못 받았으면 «불러오지 못했어요» — 빈 목록을 «없다» 로 단언하지 않는다");
 ok(/if \(p === 'trash'\) return \{ title: '휴지통', noAside: true \}/.test(read("web/v2/main.ts")), "W8 안 D 는 곁칸이 없다");
 
 const trashCap = read("src/capabilities/trash.ts");
@@ -115,11 +115,12 @@ ok(/countActiveLocalUnder\(root, rel\)/.test(routes) && /store\.move\(abs, heldA
 ok(routes.indexOf("store.move(abs, heldAbs)") < routes.indexOf("stampTrashedLocalPath(root, rel, stamp)"), "W11b 도장은 옮긴 **뒤에** — 옮기기가 실패하면 자료는 그대로 살아 있다");
 ok(/if \(ctx\?\.source === "mcp"\) throw new HttpError\(403, "프로젝트 완전 삭제는 사람\(웹\)만/.test(read("src/capabilities/projects-v6.ts")), "W12 프로젝트 완전 삭제는 사람만 — 지식·자료 삭제와 같은 잠금");
 const sa = read("web/session-actions.ts");
-ok(!/kept: \['작업 폴더의 파일·커밋은 그대로 남아요\.'\]/.test(sa) && /프로젝트 폴더\(안의 파일 포함\)까지 지워져요/.test(sa), "W13 ★프로젝트를 함께 지울 때 «작업 폴더는 남는다» 고 말하지 않는다 — 서버는 그 폴더를 지운다");
+ok(!/kept: \['작업 폴더의 파일·커밋은 그대로 남아요\.'\]/.test(sa) && /프로젝트 폴더\(안의 파일 포함\)까지 지워집니다/.test(sa), "W13 ★프로젝트를 함께 지울 때 «작업 폴더는 남는다» 고 말하지 않는다 — 서버는 그 폴더를 지운다");
 
 //  ── 화면 실측(맥미니 헤드리스 크롬, 2026-09-20)에서 잡은 둘 ──
 const trashFn = trash.slice(trash.indexOf("export function renderTrash("));
 ok(trashFn.length > 1000 && !/\.replaceChildren\(/.test(trashFn) && /replaceKids\(read,/.test(trashFn), "W14 ★휴지통 화면은 replaceKids 로만 갈아 끼운다 — replaceChildren(null) 은 화면에 글자 «null» 을 찍는다(읽기 칸에서 실제로 찍혔다)");
+ok(/class: 'v2-trash-gh'/.test(trash) && !/\.v2-trash-grp \.gh\b/.test(read("apps/builtin/trash/ui/trash.css")), "W14b ★묶음 머리는 제 이름을 쓴다 — 「gh」 는 가이드 앱의 첫 화면(guide.css .gh, 세로 쌓기 · 여백 24px)과 겹쳐 아이콘 · 이름 · 개수가 세로로 섰다(#6920)");
 ok(/\.filter\(\(e\) => e\.entity === entity\)/.test(trash), "W15 ★받은 목록을 그 종류로 다시 거른다 — entity 필터를 모르는 옛 서버는 전부를 돌려줘 같은 줄이 세 벌씩 선다(실측: 지식 43 → 129)");
 
 //  ── 2차(라이브 실측 2026-09-20): 「자료 500」 — 8/31 일괄 정리된 수집 자료 1,989건이 사람이 지운 파일 11건을 덮었다 ──

@@ -26,7 +26,7 @@ export function renderAppSpec(host: HTMLElement, appId: string, back: () => void
   host.replaceChildren(root);
   let timer = 0; let polls = 0; let stopped = false; let fails = 0; let last: SpecResponse | null = null;
   const stop = (): void => { stopped = true; window.clearTimeout(timer); };
-  const backBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: back }, el('span', { text: '‹ 앱빌더' }));
+  const backBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: back }, el('span', { glyph: '‹ 앱빌더' }));
   head.replaceChildren(backBtn, el('h1', { text: '개발 정보' }));
 
   let painted = false;

@@ -21,22 +21,6 @@ import (
 
 const guestOwner = 200000 // 게스트에서 세션이 쓰는 사용자 번호
 
-var outMu sync.Mutex
-
-func write(line []byte) {
-	outMu.Lock()
-	defer outMu.Unlock()
-	os.Stdout.Write(append(line, '\n'))
-}
-func emit(event map[string]any) {
-	b, _ := json.Marshal(map[string]any{"host": event})
-	write(b)
-}
-func fail(reason string) {
-	emit(map[string]any{"event": "failed", "reason": reason})
-	os.Exit(1)
-}
-
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -46,6 +30,8 @@ func main() {
 			emit(checkFolder(os.Stdin))
 		case "warm":
 			emit(warm(os.Stdin))
+		case "attach":
+			os.Exit(attach(os.Stdin, os.Stdout))
 		case "enable-platform":
 			os.Exit(enablePlatform())
 		case "request-platform":
@@ -194,37 +180,37 @@ func run() {
 		qemu.Process.Kill()
 		fail("start: timeout " + tail.String())
 	}
-	emit(map[string]any{"event": "started", "cpus": spec.CPUs, "memoryMb": spec.MemoryMB, "pid": qemu.Process.Pid})
-
-	go fromGuest(ctl)
+	apps := &keeper{linger: time.Duration(spec.Linger) * time.Second, now: wallClock, tick: 2 * time.Second, gone: func() bool { _, err := os.Stat(settingsFile); return os.IsNotExist(err) }}
+	if spec.Linger > 0 {
+		apps.door = openDoor()
+	}
 	stop := make(chan struct{})
 	var once sync.Once
-	stopGuest := func() { once.Do(func() { close(stop) }) }
-	go func() {
-		for {
-			line, err := in.ReadBytes('\n')
-			if err != nil {
-				stopGuest()
-				return
-			}
-			if !strings.HasPrefix(string(line), `{"host":`) {
-				ctl.Write(line)
-				continue
-			}
-			var c Command
-			if json.Unmarshal(line, &c) != nil {
-				continue
-			}
-			switch c.Host {
-			case "share":
-				emit(map[string]any{"event": "shared", "folders": folders.Set(c.Shares)})
-			case "stop":
-				stopGuest()
-			default:
-				emit(map[string]any{"event": "unknown-command"})
-			}
+	stopGuest := func() { once.Do(func() { apps.close(); close(stop) }) } // 끄는 중인 가상 머신에 새 앱이 붙지 않게 문부터 닫는다
+	apps.each = func(line []byte) {
+		if !strings.HasPrefix(string(line), `{"host":`) {
+			ctl.Write(line)
+			return
 		}
-	}()
+		var c Command
+		if json.Unmarshal(line, &c) != nil {
+			return
+		}
+		switch c.Host {
+		case "share":
+			emit(map[string]any{"event": "shared", "folders": folders.Set(c.Shares)})
+		case "hello": // 다시 붙은 앱이 무엇이 도는지 묻는다. 앞의 앱이 준 구성을 그대로 돌려준다
+			emit(map[string]any{"event": "hello", "v": 1, "pid": os.Getpid(), "spec": json.RawMessage(first)})
+		case "stop":
+			stopGuest()
+		default:
+			emit(map[string]any{"event": "unknown-command"})
+		}
+	}
+	// stays 는 앱이 떠나도 켜 둔 채 기다릴 수 있다는 뜻이다. 앱은 이것을 보고 세션을 둔 채 업데이트한다.
+	emit(map[string]any{"event": "started", "cpus": spec.CPUs, "memoryMb": spec.MemoryMB, "pid": qemu.Process.Pid, "stays": apps.door != nil})
+	go fromGuest(ctl)
+	go func() { apps.run(in); stopGuest() }()
 
 	select {
 	case err := <-exited:

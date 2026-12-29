@@ -95,9 +95,6 @@ body[data-route="liv"] main { flex: 1; min-height: 0; max-width: none; margin: 0
 .liv-term { flex: 1; width: 100%; border: 0; min-height: 0; background: #1e1e2e; }
 
 .liv-note { border: 1px dashed var(--line-net); border-radius: 10px; padding: 12px; color: var(--ink-sub); font-size: 13px; background: var(--bg); }
-.liv-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 9999;
-  background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px;
-  font-size: 13px; box-shadow: 0 4px 16px rgba(var(--shadow-ink), .18); }
 
 /* 좁은 화면 — 무스크롤 코크핏은 데스크톱 계약이다(대시보드와 같은 폴백). 세로로 쌓고 스크롤을 허용한다. */
 @media (max-width: 900px), (max-height: 640px) {

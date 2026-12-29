@@ -126,10 +126,11 @@ t("W5 지식은 곁칸에서 — 답 글·터미널의 지식 주소를 openKnow
   assert.match(pn, /wrap\.addEventListener\(KDOC_EVT, onKdoc\);/);
   assert.match(pn, /wrap\.removeEventListener\(KDOC_EVT, onKdoc\);/);
 });
-t("W6 답 글 링크 우클릭 — 경로·파일 이름·지식 이름·링크 복사", () => {
+t("W6 답 글 링크 우클릭 — 파일은 내려받기 · 경로 · 링크 복사, 지식은 위키와 같은 문서 메뉴(#6565)", () => {
   const cv = src("web/chat-view.ts");
   assert.match(cv, /registerCtx\('chat-link',/);
-  for (const l of ["경로 복사", "파일 이름 복사", "지식 이름 복사", "링크 복사"]) assert.ok(cv.includes(`label: '${l}'`), l);
+  for (const l of ["label: '내려받기'", "copyRow('경로 복사', path", "copyLinkRow(href)", "wikiDocMenu({ name: kn"]) assert.ok(cv.includes(l), l);
+  for (const l of ["파일 이름 복사", "지식 이름 복사"]) assert.ok(!cv.includes(l), l);
 });
 
 t("W7 늘 긋는 밑줄이 실패한 지식 확인을 0.25초마다 다시 묻지 않는다(실패 뒤 잠깐 쉼) · 글이 그대로면 다시 계산하지 않는다", () => {

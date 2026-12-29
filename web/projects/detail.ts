@@ -24,6 +24,7 @@ import { pjvGoTaskWorkspace, pjvOpenTaskFromHub, pjvTasksSection } from './detai
 import { pjvSelReset } from './selection.js';
 import { clearSortCtx, consumeKeepScroll, pjvReloadKeepScroll, pjvRestoreScroll } from './state.js';
 import { pjvLoadStatusTemplates, pjvRegisterProjList, pjvSetStatusRegistry, pjvStatusReg } from './status.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 프로젝트 상세(v2) #/projects2/p/:id — 헤더(이름·상태 토글·팀원) + 태스크▸하위 트리 + 필요/산출 지식.
 //  renderProjectDetail 의 헤더 결을 따르되, 본문은 태스크 계층 + 지식 두 섹션(GET /api/ui/v6/projects/:id).
@@ -63,11 +64,11 @@ const DEMO_SESSION_NAME = '출시 안내 메일 초안';
 function renderProjectDemo(view) {
   const P = DEMO_PROJECT, members = P.members, noop = () => {};
   const meId = (state.me && (state.me.userId || state.me.email)) || 'demo-me';
-  const backLink = el('a', { class: 'btn btn-ghost btn-sm', href: '#/projects2', text: '← 프로젝트' });
+  const backLink = el('a', { class: 'btn btn-ghost btn-sm', href: '#/projects2', glyph: '← 프로젝트' });
   const head = el('div', { class: 'page-head' }, backLink);
   const titleEl = el('h1', { class: 'proj-detail-title', text: P.name });
-  const settingsBtn = el('button', { class: 'btn btn-sm btn-ghost', text: '⚙ 프로젝트 세부 설정',
-    onclick: () => toast('둘러보기 예시라 여기선 생략돼요 — 실제 프로젝트에서 열 수 있어요.') });
+  const settingsBtn = el('button', { class: 'btn btn-sm btn-ghost', glyph: '⚙ 프로젝트 세부 설정',
+    onclick: () => toast('둘러보기 예시라서 열 수 없습니다. 실제 프로젝트에서는 열 수 있습니다.') });
   head.append(el('div', { class: 'proj-detail-titlebar' },
     el('div', { class: 'proj-detail-titlebox' }, titleEl),
     el('div', { class: 'proj-detail-actions' }, settingsBtn)));
@@ -86,8 +87,8 @@ function demoFolderCard() {
   const card = el('div', { class: 'card', style: 'margin-bottom:18px' });
   card.append(el('div', { class: 'card-head' }, el('h3', { text: '공유 폴더' }),
     el('div', { class: 'card-head-actions' },
-      el('button', { class: 'btn btn-ghost btn-sm', text: '＋ 새 폴더' }),
-      el('button', { class: 'btn btn-ghost btn-sm', text: '＋ 업로드' }))));
+      el('button', { class: 'btn btn-ghost btn-sm', glyph: '＋ 새 폴더' }),
+      el('button', { class: 'btn btn-ghost btn-sm', glyph: '＋ 업로드' }))));
   const file = (ic, nm) => el('div', { class: 'proj-file-card' },
     el('div', { class: 'proj-file-card-ic', text: ic }),
     el('div', { class: 'proj-file-card-nm', text: nm }));
@@ -103,7 +104,7 @@ function demoTerminalCard(members, meId) {
   // 실제 화면과 **같은 통합 모달**을 연다(#1145) — 종전엔 '내 PC / 웹' 드롭다운을 거쳤지만 그 선택은
   //  이제 모달 안(제목 줄 pill)에 있다. 데모도 실제와 같은 흐름이어야 투어가 거짓말을 하지 않는다.
   //  세션 이름은 프로젝트명이 아니라 '이 세션이 하는 일'로 프리필한다(#1009).
-  const newBtn = el('button', { class: 'btn btn-ghost btn-sm', 'data-tour': 'proj-new-session', text: '＋ 새 세션' });
+  const newBtn = el('button', { class: 'btn btn-ghost btn-sm', 'data-tour': 'proj-new-session', glyph: '＋ 새 세션' });
   newBtn.onclick = (e) => {
     e.stopPropagation();
     openProjectSessionForm('__demo__', () => {}, '/api/ui/v6/projects/', DEMO_SESSION_NAME, []);
@@ -181,8 +182,8 @@ function pjvOpenProjectModal(projectId, pageReload?) {
   const box = el('div', { class: 'pjv-pm' });
   const bodyEl = el('div', { class: 'pjv-pm-body' });
   const fullLink = el('a', { class: 'btn btn-ghost btn-sm', href: url,
-    text: '전체 페이지로 ↗', title: '이 프로젝트를 전체 페이지로 열기' });
-  const closeBtn = el('button', { class: 'pjv-pm-x', type: 'button', title: '닫기 (Esc)', 'aria-label': '닫기', text: '✕' });
+    glyph: '전체 페이지로 ↗', title: '이 프로젝트를 전체 페이지로 열기' });
+  const closeBtn = el('button', { class: 'pjv-pm-x', type: 'button', title: '닫기 (Esc)', 'aria-label': '닫기', glyph: '✕' });
   box.append(el('div', { class: 'pjv-pm-head' }, fullLink, closeBtn), bodyEl);
   back.append(box);
 
@@ -240,7 +241,7 @@ async function renderProjectV2Detail(view, idStr) {
   clearSortCtx(); // 보드의 정렬/그룹 컨텍스트 잔존 차단(#541 리뷰 — 상세 헤더가 보드 리스트 설정을 오염)
   const id = Number(idStr);
   const V6_BASE = '/api/ui/v6/projects/'; // 파일/세션/타임라인/팀원 섹션이 v6 라우트로 연결되도록 base 주입
-  const backLink = el('a', { class: 'btn btn-ghost btn-sm proj-detail-backlink', href: '#/projects2', text: '← 프로젝트' });
+  const backLink = el('a', { class: 'btn btn-ghost btn-sm proj-detail-backlink', href: '#/projects2', glyph: '← 프로젝트' });
   const { y: keepY, host: keepHost } = consumeKeepScroll(); // 인라인 편집 재렌더·태스크 모달 닫기면 스켈레톤 스킵 + 스크롤 복원(#358·#1233)
   if (keepY == null) view.replaceChildren(skeleton('프로젝트를 불러오는 중'));
   let data: any;
@@ -300,7 +301,7 @@ async function renderProjectV2Detail(view, idStr) {
           //  프레임 밖(단독 페이지)이면 parent === window 라 아무 데도 안 간다 — 해가 없다.
           try { window.parent?.postMessage({ type: 'lively:project-renamed', id: Number(id), name: nv }, location.origin); } catch (_) { /* 부모가 닫혔다 */ }
         }
-        catch (e) { toast('이름 수정 실패 — ' + e.message, true); }
+        catch (e) { toast('이름을 바꾸지 못했습니다. ' + e.message, true); }
       }
     };
     // 한글(IME) 조합 중 Enter 는 조합 확정용 — 조합이 끝난 진짜 Enter 에서만 저장(#293 패턴). Enter=저장(줄바꿈 X), Esc=취소.
@@ -359,7 +360,7 @@ async function renderProjectV2Detail(view, idStr) {
     // 본문 위젯의 편집 = 섹션과 같은 블록 에디터(항시 자동저장) · 폴더 위젯의 열기 = 섹션과 같은 파일 뷰어 · 공유 링크 좌표 = 프로젝트 폴더.
     bodyEditor: () => mountBodyEditor({
       initial: p.description || '',
-      placeholder: '본문을 입력하세요.  ‘/’ 로 블록 삽입 · 이미지 붙여넣기/드롭 · 드래그로 정렬',
+      placeholder: touchText('본문을 입력하세요', "본문을 입력하세요. '/'를 입력하면 블록을 추가할 수 있습니다"),
       uploadFile: (file) => uploadBodyFile(id, '_attachments/project-' + id, file),
       save: async (md) => { await api('/api/ui/v6/projects/' + id, { method: 'POST', body: JSON.stringify({ description: md || null }) }); p.description = md; },
     }),

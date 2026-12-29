@@ -68,9 +68,12 @@ export function resumedKind(plan: ResumePlan): ResumedKind {
  *  상단 드롭다운의 «새 설정으로 이어 열기»(codex 0.166 미만)가 쓴다: 이어 열 대화를 정확히 모르면 **목록(피커)을 띄우는 것보다**
  *  새 대화가 낫다 — 설정 하나 바꾸려던 사람 앞에 지난 대화 목록이 뜨면 거기서 무엇을 골라야 하는지 알 수 없다. 대화를 아는 갈래
  *  (resume)는 건드리지 않는다. body 가 없거나 fresh 가 참이 아니면 그대로다(종전 복원 무변경).
+ *  #6520 — 대화 id 를 **아는데** 그 파일을 못 쟀을 뿐(④ claude 박스 «모른다»)이면 그 id 로 연다: AI 를 막 바꾼 세션이 잠깐의 확인 실패로
+ *   빈 대화에서 열리면 옮긴 맥락을 잃는다. 새 대화는 id 를 모를 때뿐이다.
  */
-export function freshInsteadOfPicker(plan: ResumePlan, body: unknown): ResumePlan {
-  return freshRequested(body) && plan.resumePick ? {} : plan;
+export function freshInsteadOfPicker(plan: ResumePlan, body: unknown, mappedId?: string | null): ResumePlan {
+  if (!freshRequested(body) || !plan.resumePick) return plan;
+  return mappedId ? { resume: mappedId } : {};
 }
 
 function freshRequested(body: unknown): boolean {

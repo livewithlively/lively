@@ -55,10 +55,15 @@ async function startBreather() {
   };
 }
 
+/** 실제 시간으로 도는 페이지는 이 주소의 이미지 요청을 결과가 나올 때까지 걸어 두고, 결과를 쓰면 src 를 제거한다. */
+export const WAIT_FOR_PAGE_RESULT_PATH = "/__lv_wait_for_page_result__";
+
 /** dumpDom serve — 그 디렉터리의 파일만(이름 하나 — 하위 경로 없음) 내어 주는 정적 서버. 쿼리는 무시한다(액자 주소의 ?session=… 등). */
-async function startStatic(dir) {
+async function startStatic(dir, realTime) {
   const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
   const srv = http.createServer((q, r) => {
+    //  페이지가 요청을 취소할 때까지 load 를 미룬다. 취소하지 않아도 크롬은 --timeout 에서 끝난다.
+    if (realTime && q.url === WAIT_FOR_PAGE_RESULT_PATH) return;
     let name = "";
     try { name = path.basename(decodeURIComponent(new URL(q.url || "/", "http://x").pathname)); } catch (_) { name = ""; }
     const f = name ? path.join(dir, name) : "";
@@ -83,6 +88,7 @@ async function startStatic(dir) {
  *  serve — 참이면 그 임시 디렉터리를 127.0.0.1 의 작은 정적 서버로 내어 http 로 싣는다(#4794). file:// 로 실으면 크롬이
  *   문서마다 출처를 갈라(액자의 location.origin 은 "file://" · 받는 쪽 ev.origin 은 "null") 같은 출처 액자·대상 출처를 지정한
  *   postMessage 를 잴 수 없다 — 세션 화면과 터미널 액자가 주고받는 시험이 그렇다. 기본은 종전 그대로(file://).
+ *  realTime — 가상 시간 없이 실제 프레임을 기다린다. serve 와 함께 쓰면 WAIT_FOR_PAGE_RESULT_PATH 로 페이지 load 를 미룰 수 있다.
  *  timeoutMs — 크롬의 **실시간** 상한(--timeout, 기본 20초). 장면이 많고 액자(xterm)를 여럿 싣는 시험은 가상시간이 남아도 이 상한에
  *   먼저 걸려 결과 없이 끝난다(term-warm-runtime: 이 박스 실시간 13~15초, 동시 실행 3개면 «결과를 안 냄» — #4794 격리 검토).
  *  signal — AbortSignal. 끊기면 크롬을 죽이고 던진다(러너가 중단·첫 실패에서 예열을 거둔다).
@@ -110,7 +116,7 @@ export function withCloneOff(args) {
   return [...rest, `--disable-features=${feats.join(",")}`];
 }
 
-export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", prefix = "headless-", virtualTimeBudget = 15000, args = [], serve = false, timeoutMs = 20000, signal = null }) {
+export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", prefix = "headless-", virtualTimeBudget = 15000, args = [], serve = false, realTime = false, timeoutMs = 20000, signal = null }) {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
   let closed = Promise.resolve();
   let breather = null;
@@ -119,14 +125,14 @@ export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", p
     if (html.includes(BREATHE_URL)) { breather = await startBreather(); html = html.split(BREATHE_URL).join(breather.url); }
     for (const src of copy) copyFileSync(src, path.join(dir, path.basename(src)));
     writeFileSync(path.join(dir, "page.html"), html);
-    if (serve) server = await startStatic(dir);
+    if (serve) server = await startStatic(dir, realTime);
     const pageUrl = server ? server.url + "page.html" : `file://${path.join(dir, "page.html")}`;
     const aborted = () => new Error("크롬 띄우기를 거뒀다(abort)");
     if (signal?.aborted) throw aborted();
     //  크롬 한 번 띄우기 — 표지가 오면 그때까지 받은 것을, 스스로 끝나면 받은 것과 끝난 사유(code · signal · stderr 머리)를 준다.
     const launch = (profileName) => new Promise((resolve, reject) => {
       const child = spawn(chrome, [...withCloneOff([
-        "--headless=old", "--disable-gpu", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
+        realTime ? "--headless=new" : "--headless=old", "--disable-gpu", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
         // ⚠ 맥에서 세션(launchd Background 도메인)이 새 프로필로 크롬을 띄우면 «키체인 발견할 수 없음» 모달이 **사람 화면**에
         //  뜰 수 있다(지식 headless-chrome-keychain-dialog-macos) — OS 키체인 대신 목 키체인·기본 저장소를 쓴다.
         "--use-mock-keychain", "--password-store=basic",
@@ -141,7 +147,7 @@ export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", p
         //  --virtual-time-budget 만으로는 안 끝난다(ctx-rclick-runtime 실측 90초).
         //  args — 부르는 쪽이 더하는 인자(예: `--window-size=1400,900` — 넓은 폭 미디어 쿼리를 재야 하는 시험, #4443).
         ...args,
-        `--timeout=${timeoutMs}`, `--virtual-time-budget=${virtualTimeBudget}`, "--dump-dom",
+        `--timeout=${timeoutMs}`, ...(realTime ? [] : [`--virtual-time-budget=${virtualTimeBudget}`]), "--dump-dom",
       ]), pageUrl], { env: { ...process.env, HOME: dir }, stdio: ["ignore", "pipe", "pipe"] });
       const myClose = new Promise((r) => child.once("close", r));
       const before = closed;

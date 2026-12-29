@@ -31,6 +31,8 @@ const call = (cmd, input = "") => {
 };
 const host = call("readiness");
 if (host?.event !== "readiness" || !host.state) fail(`실행기의 답이 다르다: ${JSON.stringify(host)}`);
+//  다시 붙는 명령(#6922)을 아는가. 켜져 있는 것이 없는 폴더에서는 바로 1 로 끝난다. 모르는 실행기는 64 로 끝난다. 모르면 앱을 업데이트할 때마다 도는 작업이 끊긴다.
+{ const empty = mkdtempSync(join(tmpdir(), "lively-attach-")), r = spawnSync(resolve(runner), ["attach"], { cwd: empty, timeout: 30_000 }); rmSync(empty, { recursive: true, force: true }); if (r.status !== 1) fail(`실행기가 다시 붙는 명령을 모른다: ${r.status}`); }
 if (!mac) {
   const guest = dirname(runner), sandbox = resolve(guest, "LivelySandbox.exe"), papers = join(guest, "LivelySandbox-licenses");
   if (!existsSync(sandbox)) fail(`앱에 가상 머신 프로그램이 없다: ${sandbox}`);

@@ -47,8 +47,9 @@ const SPEC_PREFIXES = [
     : bad("M2 사람 말 = false", `true 로 나온 입력: ${JSON.stringify(wrong)}`);
 }
 
-// ── §M4 서버 판별식(INJECTED_RE) 두 벌의 접두는 전부 이 모듈도 주입으로 본다 ──
-//  TS 를 import 할 수 없어 선언 한 줄을 텍스트로 읽는다. 어느 쪽에 접두가 늘면 이 시험이 따라 늘어난다.
+// ── §M4 서버와 화면의 판별식(INJECTED_RE) · 이 모듈의 접두는 서로 같다 ──
+//  TS 를 import 할 수 없어 선언 한 줄을 텍스트로 읽는다. 한쪽에만 접두가 늘면 빨갛다 — 서버에 빠지면 다른 AI 의 말을 사람의 말로 다시 전한다(#6827).
+const own = new Set(INJECTED_PROMPT_RE.source.replace(/^\^\\s\*\((.+)\)$/, "$1").split("|").map((x) => x.replace(/\\(.)/g, "$1")));
 for (const rel of [["src", "terminal", "terminal-transcript.ts"], ["web", "lib", "ask-text.ts"]]) {
   const ts = readFileSync(join(REPO, ...rel), "utf8");
   const m = ts.match(/^export const INJECTED_RE = \/\^\\s\*\((.+)\)\/;\s*$/m);
@@ -60,9 +61,10 @@ for (const rel of [["src", "terminal", "terminal-transcript.ts"], ["web", "lib",
   const samples = alts.map((x) => `${x} 서버 접두 표본`);
   const notServer = samples.filter((x) => !serverRe.test(x)); // 표본 생성이 틀렸으면 시험 자체가 무의미하다
   const missed = samples.filter((x) => !isInjectedPrompt(x));
-  alts.length > 0 && notServer.length === 0 && missed.length === 0 && INJECTED_PROMPT_RE instanceof RegExp
-    ? ok(`M4 ${at} 접두 ${alts.length}종을 이 모듈도 전부 주입으로 본다`)
-    : bad(`M4 ${at} 접두 포함`, `alts=${JSON.stringify(alts)} 표본불일치=${JSON.stringify(notServer)} 놓침=${JSON.stringify(missed)}`);
+  const lacks = [...own].filter((x) => !alts.includes(x));
+  alts.length > 0 && notServer.length === 0 && missed.length === 0 && lacks.length === 0 && INJECTED_PROMPT_RE instanceof RegExp
+    ? ok(`M4 ${at} 접두 ${alts.length}종이 이 모듈의 것과 같다`)
+    : bad(`M4 ${at} 접두가 같다`, `alts=${JSON.stringify(alts)} 표본불일치=${JSON.stringify(notServer)} 놓침=${JSON.stringify(missed)} 빠짐=${JSON.stringify(lacks)}`);
 }
 
 // ── 러너: 훅이 받은 stdin 을 그대로 되돌려 보는 훅 ──

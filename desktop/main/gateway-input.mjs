@@ -70,15 +70,13 @@ export function gatewayAdvice(raw, platform = process.platform) {
   const url = normalizeGatewayInput(raw);
   if (!url) return { url: "", cmd: "", error: "", hint: "" };
   if (!/^https?:\/\/[^\s"'`;|&$()<>\\]+$/i.test(url)) {
-    return { url, cmd: "", error: "주소 형식을 알아볼 수 없습니다. 예: acme.app.lvly.io", hint: "" };
+    return { url, cmd: "", error: "주소 형식이 올바르지 않습니다. 예: lively.우리회사.com", hint: "" };
   }
   if (isControlPlane(url)) {
     return {
       url, cmd: "",
       // ★ 매니지드에서 가장 흔한 막다른 길 — 여기서 잡아야 부트스트랩 404 를 "주소가 틀렸나?" 로 헤매지 않는다.
-      error: "여기는 라이블리 클라우드 **로그인** 주소라 워크스페이스가 아닙니다. "
-        + "app.lvly.io 에 로그인해 워크스페이스 카드의 «데스크톱 앱·CLI 로 연결» 을 열고 거기 «워크스페이스 주소» 를 넣으세요"
-        + " (보통 `이름.app.lvly.io` 꼴입니다).",
+      error: "라이블리 클라우드의 로그인 주소입니다. 관리자에게 받은 회사 서버 주소를 입력하세요.",
       hint: "",
     };
   }

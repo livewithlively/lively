@@ -25,7 +25,7 @@
 //   줄어든다. 그래서 페이지가 열릴 때마다 1 로 되돌린다.
 //
 // ⚠ 이 모듈은 데스크톱 앱 안(hasBrowserSurface)에서만 쓴다. 브라우저에서 연 웹 UI 에는 webview 가 없다.
-import { normWebUrl } from './web-url.js';
+import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
 import { callSource, pageSameTab, sameTabUntil } from '../lib/browser-page.js';
 import { handoffNoteOf, handoffReasonOf, type HandoffReason } from './browser-host-kit.js';   // #6509 [못 해요] 의 까닭
 
@@ -117,7 +117,16 @@ export interface BTab {
   hiddenAt: number;
   /** 페이지가 띄워 답을 기다리는 대화상자(먼저 뜬 것부터, #5883). 비어 있지 않으면 그 페이지는 멈춰 있다. */
   dialogs: TabDialog[];
+  /** (#6584) AI(또는 가져오기 화면)가 마지막으로 연 주소 — 페이지가 스스로 창을 닫으면 빈 화면 대신 이리로 돌아간다. '' = 없다. */
+  home: string;
+  /** (#6584) home 으로 되돌린 시각 — 돌아간 페이지가 곧바로 또 닫히면 되풀이하지 않고 빈 화면으로 둔다. */
+  homeAt: number;
+  /** (#6584) AI 가 오기 전에 화면이 미리 연 주소('' = 아니다) — AI 의 첫 이동이 사람이 쓰던 화면을 다시 싣지 않게 한다. */
+  primed: string;
 }
+
+/** 되돌아간 페이지가 이 안에 또 닫히면 다시 되돌리지 않는다. */
+export const HOME_AGAIN_MS = 30_000;
 
 /**
  * 웹 칸 페이지가 새 탭으로 연 링크(#6305) — 셸의 곁칸(panes)이 받아 그 탭 옆에 새 웹 탭을 세운다. 받은 칸이 claimed 를 true 로 바꾼다.
@@ -151,6 +160,7 @@ export type TabEvent =
   | { type: 'ai'; key: string }
   | { type: 'handoff'; key: string; answer?: HandoffReply }
   | { type: 'dialog'; key: string }
+  | { type: 'closed'; key: string }
   | { type: 'reveal'; key: string; session: string; slot: string }
   | TabOpenRequest;
 
@@ -227,6 +237,7 @@ export function rememberUrl(key: string, url: string): void {
 
 /** 웹 칸 저장값에서 그 열쇠의 주소를 잊는다(다음에 그 열쇠로 탭을 열면 빈 페이지). 떠 있는 탭은 건드리지 않는다 — 떠 있으면 blankTab. */
 export function forgetUrl(key: string): void {
+  retired.delete(key);
   try {
     const m = storedUrls();
     if (!(key in m)) return;
@@ -234,6 +245,17 @@ export function forgetUrl(key: string): void {
     localStorage.setItem(WEB_URL_KEY, JSON.stringify(m));
     urlTouched();
   } catch { /* 저장소가 막혀도 탭은 산다 */ }
+}
+
+// #7010 오래 안 본 탭을 내린 뒤에도 같은 창에서 같은 세션·탭·주소로 돌아오면 이름과 그림을 쓴다.
+// 임시 로그인 탭은 제외하고, 페이지가 준 제목과 그림은 서버나 디스크에 따로 저장하지 않는다.
+const retired = new Map<string, { url: string; name: string | null; icon: string | null }>();
+export function webTabPreview(key: string, savedUrl: string): { name: string | null; icon: string | null } {
+  const t = getTab(key);
+  if (t) return { name: webTabName(t.title, t.url), icon: webTabIcon(t.url, t.favicon) };
+  const old = retired.get(key);
+  if (old && old.url === savedUrl) return old;
+  return { name: webTabName(null, savedUrl), icon: webTabIcon(savedUrl) };
 }
 
 export function getTab(key: string): BTab | null { return tabs.get(key) || null; }
@@ -252,6 +274,7 @@ export function tabVisible(t: BTab): boolean {
 export function ensureTab(key: string, url?: string): BTab {
   const had = tabs.get(key);
   if (had) return had;
+  retired.delete(key);
   const host = ensureLayer();
   //  'about:blank' 은 «빈 탭으로» 라는 뜻이다 — 주소 정규화에 넣으면 검색어로 읽혀 구글 검색이 열린다.
   const start = url === 'about:blank' ? '' : url ? (normWebUrl(url) || url) : (storedUrls()[key] || '');
@@ -263,7 +286,7 @@ export function ensureTab(key: string, url?: string): BTab {
     mode: 'cold', anchor: null, anchorId: 0, scale: () => 1,
     layoutW: DEFAULT_W, layoutH: DEFAULT_H, dockZ: 6,
     createdAt: Date.now(), touchedAt: Date.now(), aiAt: 0, aiBusy: 0, paused: false, aiEvalAt: 0, secretAt: 0, favicon: null,
-    console: [], lastError: '', handoff: null, lastCss: '', lastOverlayCss: '', asleep: '', hiddenAt: 0, dialogs: [],
+    console: [], lastError: '', handoff: null, lastCss: '', lastOverlayCss: '', asleep: '', hiddenAt: 0, dialogs: [], home: '', homeAt: 0, primed: '',
   };
   mountView(t, start);
   //  처음엔 «따뜻한 대기»로 붙인다 — display:none 으로 태어난 webview 가 붙기(attach)를 미루는 경우를 피한다.
@@ -298,6 +321,7 @@ function mountView(t: BTab, start: string, note = ''): void {
   let hold = !!note;
   if (note) t.lastError = note;
   const syncUrl = (): void => {
+    if (t.asleep) return;   // 절전용 about:blank 는 원래 페이지의 제목과 주소를 바꾸지 않는다
     try {
       const u = view.getURL();
       if (u && u !== 'about:blank' && u !== t.url && getTab(key) === t) { t.url = u; rememberUrl(key, u); }
@@ -317,7 +341,7 @@ function mountView(t: BTab, start: string, note = ''): void {
   view.addEventListener('did-stop-loading', () => { t.loading = false; syncUrl(); });
   //  #5918 넣은 값이 있던 문서는 떠났다 — 읽기 잠금을 푼다(eval 표시는 남는다). 앞 문서의 제목도 버린다 — 새 문서의 제목(page-title-updated)이
   //   오기 전까지 새 주소 옆에 옛 제목이 탭 이름으로 남았다(격리 리뷰). 그사이 탭 이름은 사이트 이름이다(webTabName).
-  view.addEventListener('did-navigate', () => { t.secretAt = 0; t.title = ''; zoomOne(); syncUrl(); });
+  view.addEventListener('did-navigate', () => { t.secretAt = 0; if (t.asleep) return; t.title = ''; zoomOne(); syncUrl(); });
   //  다시 세운 사정(hold)은 다른 주소로 실제로 갔을 때 놓는다(위 mountView 머리).
   view.addEventListener('did-navigate', () => {
     if (!hold) return;
@@ -326,9 +350,10 @@ function mountView(t: BTab, start: string, note = ''): void {
     if (u && u !== 'about:blank') { hold = false; t.lastError = ''; emit({ type: 'nav', key }); }
   });
   view.addEventListener('did-navigate-in-page', (e: any) => { if (!e || e.isMainFrame !== false) syncUrl(); });
-  view.addEventListener('page-title-updated', (e: any) => { t.title = String(e?.title || t.title); emit({ type: 'nav', key }); });
+  view.addEventListener('page-title-updated', (e: any) => { if (t.asleep) return; t.title = String(e?.title || t.title); emit({ type: 'nav', key }); });
   //  탭 아이콘 = 그 사이트의 파비콘(원준 2026-12-07). 알린 페이지의 주소를 같이 적는다 — 다른 사이트로 옮겨 간 뒤엔 쓰지 않는다(webTabIcon).
   view.addEventListener('page-favicon-updated', (e: any) => {
+    if (t.asleep) return;
     const href = String((Array.isArray(e?.favicons) && e.favicons[0]) || '');
     let page = t.url;
     try { page = String(view.getURL() || t.url); } catch (_) { /* 아직 붙지 않은 webview — 알던 주소로 */ }
@@ -361,36 +386,63 @@ function mountView(t: BTab, start: string, note = ''): void {
   view.addEventListener('destroyed', gone);
 }
 
+/** (#6584) 사람이 로그인하던 탭이 닫혀 처음 주소로 돌아갔을 때 탭에 적는 말. */
+export const CLOSED_BACK_HOME = '페이지가 스스로 창을 닫았습니다 — 처음 연 주소를 다시 열었습니다. 로그인이 끝났는지 화면을 읽어 확인하세요.';
+
 /**
- * 게스트가 사라진 탭을 새 webview 로 다시 세운다 — 빈 화면으로. 자리(칸) · 걸린 부탁 · AI 표시는 그대로 둔다.
+ * (#6584) AI 가 오기 전에 첫 화면을 미리 연다 — 가져오기가 도우미를 부르는 동안(수십 초) 사람이 빈 화면만 보지 않고 로그인을 시작할 수 있게.
+ *  since 뒤에 AI 가 이미 쓴 탭 · 부탁이 걸린 탭 · 다른 페이지가 열린 탭은 건드리지 않는다. 열었으면 true.
+ */
+export function primeTab(key: string, url: string, since: number): boolean {
+  const u = normWebUrl(url);
+  if (!/^https:\/\//i.test(u)) return false;
+  const t = ensureTab(key, 'about:blank');
+  if (t.aiAt >= since || t.aiBusy > 0 || t.handoff || t.paused || t.url) return false;
+  t.home = u;
+  t.primed = u;
+  try { if (t.isReady) void t.view.loadURL(u).catch(() => { /* 실패는 did-fail-load 가 적는다 */ }); else t.view.setAttribute('src', u); }
+  catch { t.view.setAttribute('src', u); }
+  return true;
+}
+
+/**
+ * 게스트가 사라진 탭을 새 webview 로 다시 세운다 — AI 가 열었던 주소(home)로, 없으면 빈 화면으로. 자리(칸) · 걸린 부탁 · AI 표시는 그대로 둔다.
  *  ⚠ 저장된 주소를 잊는다 — 창을 닫는 그 페이지가 저장돼 있으면 다음에 열 때 또 닫히고 또 죽는다.
  */
 function reviveTab(t: BTab, why: string): void {
   if (tabs.get(t.key) !== t) return;
   const old = t.view;
   try { const m = storedUrls(); if (m[t.key]) { delete m[t.key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); urlTouched(); } } catch { /* noop */ }
-  t.url = '';
+  //  (#6584) 빈 화면에 사람을 두지 않는다 — «[허용]을 눌러 주세요» 라는 부탁 아래 빈 화면만 남아, AI 가 다시 열 때까지 약 1분을 기다렸다(2026-12-28 QA).
+  const back = t.home && Date.now() - t.homeAt > HOME_AGAIN_MS ? t.home : '';
+  if (back) { t.homeAt = Date.now(); why = CLOSED_BACK_HOME; }
+  t.url = back;
   t.title = '';
-  t.loading = false;
+  t.loading = !!back;
   t.asleep = '';
   t.secretAt = 0;
   t.favicon = null;
   t.console.length = 0;
   //  사라진 페이지의 대화상자는 답할 곳이 없다(render-process-gone 과 같은 처리).
   if (t.dialogs.length) { t.dialogs.length = 0; emit({ type: 'dialog', key: t.key }); }
-  mountView(t, '', why);
+  mountView(t, back, why);
   try { if (old && old.parentNode) old.replaceWith(t.view); else ensureLayer().insertBefore(t.view, t.overlay.parentNode ? t.overlay : null); }
   catch { try { ensureLayer().appendChild(t.view); } catch { /* noop */ } }
   //  새 webview 에 보임새를 다시 입힌다 — 자리에 겹친 탭(docked)은 다음 틀(frame)이 맞춘다(lastCss 를 비워 다시 쓰게 한다).
   applyMode(t, t.mode);
   if (t.anchor) kick();
   emit({ type: 'nav', key: t.key });
+  emit({ type: 'closed', key: t.key });
 }
 
 /** 탭을 없앤다 — webview 를 내리고 대장에서 뺀다. 주소는 웹 칸 저장값에 남는다(다시 보면 그 주소로 연다). */
 export function destroyTab(key: string, forget = false): void {
   const t = tabs.get(key);
   if (!t) return;
+  if (!forget && !t.dockOptions?.temporary && t.url && storedUrls()[key] === t.url) {
+    retired.set(key, { url: t.url, ...webTabPreview(key, t.url) });
+    if (retired.size > 128) retired.delete(retired.keys().next().value!);
+  }
   tabs.delete(key);
   if (t.handoff) { const h = t.handoff; t.handoff = null; h.resolve({ done: false, declined: true }); }
   t.dialogs.length = 0;   // webview 를 내리면 게스트가 닫히고 데스크톱이 그 대화상자를 거둔다(콜백 없이) — 여기선 목록만 비운다
@@ -410,8 +462,11 @@ export function blankTab(t: BTab): void {
   try { const m = storedUrls(); delete m[t.key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); urlTouched(); } catch { /* noop */ }
   t.url = '';
   t.title = '';
+  t.favicon = null;
   t.asleep = '';
   t.lastError = '';
+  t.home = '';
+  t.primed = '';
   t.console.length = 0;
   const go = (): void => {
     try { if (t.isReady) void t.view.loadURL('about:blank').catch(() => { /* noop */ }); else t.view.setAttribute('src', 'about:blank'); }

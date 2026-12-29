@@ -11,13 +11,14 @@ import { itemsPool, q } from "../../dist/db/client.js";
 import { registerSessionLogRoutes } from "../../dist/sessions/session-log-routes.js";
 import { appendSessionLog, moveSessionLogKey, purgeSessionLog, readSessionLog } from "../../dist/v6/session-log-store.js";
 
-const ME="pgt-place-me", OTHER="pgt-place-other", GUEST="guest-00000000000pgt01", MAC="pgt-place-mac";
+const ME="pgt-place-me", OTHER="pgt-place-other", GUEST="guest-00000000000pgt01", MAC="pgt-place-mac"; // 토큰은 x(중앙·PC), guest(격리 실행에 심은 것), other(남)
 const convs=[], boxes=[];
 const talk=(conv,n)=>Buffer.from(Array.from({length:n},(_,i)=>JSON.stringify({type:"user",sessionId:conv,message:{role:"user",content:"부탁 "+i}})+"\n"+
   JSON.stringify({type:"assistant",sessionId:conv,message:{role:"assistant",content:[{type:"text",text:"답 "+i+" "+"가".repeat(60)}]}})+"\n").join(""));
 
 const app=express();
-registerSessionLogRoutes(app,{verifyAccessToken:async()=>({token:"x",clientId:ME,scopes:[],expiresAt:Math.floor(Date.now()/1000)+3600,extra:{userId:ME,email:ME+"@example.com",scopes:[]}})});
+registerSessionLogRoutes(app,{verifyAccessToken:async token=>{ const who=token==="other"?OTHER:ME;
+  return {token,clientId:who,scopes:[],expiresAt:Math.floor(Date.now()/1000)+3600,extra:{userId:who,email:who+"@example.com",scopes:[],...(token==="guest"?{guestNode:GUEST}:{})}}; }});
 app.use((err,_req,res,_next)=>res.status(err.status??500).json({error:err.message}));
 const server=http.createServer(app);
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
@@ -28,7 +29,7 @@ async function session(o={}) {
   convs.push(conv); boxes.push(id);
   await itemsPool.query("INSERT INTO org_session_state(id,owner,harness,claude_session_id,node_id,read_only) VALUES ($1,$2,'claude',$3,$4,$5)",[id,o.owner??ME,conv,o.node===undefined?GUEST:o.node,!!o.readOnly]);
   const call=async(path,init={})=>{
-    const r=await fetch(`http://127.0.0.1:${server.address().port}/api/ui/v6/sessions/${path}`,{...init,headers:{authorization:"Bearer x",...(o.bare?{}:{"x-lively-session":o.as??id}),...init.headers}});
+    const r=await fetch(`http://127.0.0.1:${server.address().port}/api/ui/v6/sessions/${path}`,{...init,headers:{authorization:"Bearer "+(o.token??"x"),...(o.bare?{}:{"x-lively-session":o.as??id}),...init.headers}});
     return {status:r.status,...await r.json()};
   };
   const mark=(sid=conv,node="")=>call(`${sid}/log/watermark?node=${node}`);
@@ -85,6 +86,32 @@ const cases={
     // 다시 중앙으로 왔다.
     await moveSessionLogKey({from:GUEST,to:"",sessionId:s.conv,owner:ME,expectBytes:more.length}); await s.at(null);
     await s.upload(more); assert.deepEqual(await s.logs(),[["",more.length]]);
+  },
+  "중앙이 이어받은 뒤 옛 격리 실행에서 늦게 온 답은 중앙의 기록에 섞이지 않고, 이름을 밝혀도 그 기록을 가져가지 않는다":async()=>{
+    const s=await session({token:"guest"}), text=talk(s.conv,4), late=talk(s.conv,9); await s.upload(text); assert.deepEqual(await s.logs(),[[GUEST,text.length]]);
+    await moveSessionLogKey({from:GUEST,to:"",sessionId:s.conv,owner:ME,expectBytes:text.length}); await s.at(null);
+    for (const node of ["",GUEST]) {
+      const r=await s.upload(late,{node}); assert.deepEqual(await s.logs(),[["",text.length]],"중앙의 기록은 그대로다"); assert.equal(r.capture?.enabled,false,"훅은 이 답을 보고 올리지 않는다");
+      assert.equal((await s.call(`${s.conv}/log?at=${node?0:text.length}&node=${node}&harness=claude`,{method:"POST",body:node?text:late.subarray(text.length),headers:{"content-type":"application/octet-stream"}})).status,409);
+    }
+    assert.deepEqual(await s.logs(),[["",text.length]]); assert.ok((await readSessionLog("",s.conv)).data.equals(text));
+    const sub="agent-"+randomUUID().slice(0,8); convs.push(sub); await s.upload(talk(sub,2),{sid:sub,parent:s.conv}); assert.deepEqual(await s.logs(sub),[],"하위 에이전트의 것도 받지 않는다");
+    // 그 세션이 다시 그 격리 실행으로 가면 전처럼 받는다.
+    await moveSessionLogKey({from:"",to:GUEST,sessionId:s.conv,owner:ME,expectBytes:text.length}); await s.at(GUEST); await s.upload(late); assert.deepEqual(await s.logs(),[[GUEST,late.length]]);
+  },
+  "컴퓨터를 모르고 찾는 도구에는 대화가 있는 자리를 알려 준다. 훅이 묻는 답은 그대로다":async()=>{
+    const s=await session({token:"guest"}), find=sid=>s.call(`${sid}/log/watermark?node=&find=1`);
+    for (const node of ["",MAC]) { const far=randomUUID(), text=talk(far,2); convs.push(far); await put(node,far,text); const r=await find(far); assert.deepEqual([r.node,r.bytes],[node,text.length]); const plain=await s.mark(far); assert.deepEqual([plain.node,plain.bytes],[undefined,0]); }
+    await s.upload(talk(s.conv,2)); assert.equal((await find(s.conv)).node,GUEST);
+    const theirs=randomUUID(); convs.push(theirs); await put(MAC,theirs,talk(theirs,2),OTHER); assert.equal((await find(theirs)).status,403);
+  },
+  "컴퓨터 이름이 없는 공유 주소는 그 대화가 있는 곳을 연다. 남의 사본이 더 커도 제 것을 열고, 볼 수 없는 사람에게는 열지 않는다":async()=>{
+    const s=await session(), text=talk(s.conv,3), open=token=>fetch(`http://127.0.0.1:${server.address().port}/api/ui/v6/sessions/${s.conv}/log`,{headers:{authorization:"Bearer "+token}});
+    await s.upload(text); await put(MAC,s.conv,talk(s.conv,9),OTHER); const r=await open("x"); assert.equal(r.status,200); assert.ok(Buffer.from(await r.arrayBuffer()).equals(text));
+    const sub="agent-"+randomUUID().slice(0,8); convs.push(sub); await s.upload(talk(sub,2),{sid:sub,parent:s.conv}); assert.ok(JSON.stringify(await s.call(`${s.conv}/subagents`)).includes(sub));
+    assert.equal((await s.call(`${s.conv}/resume`,{method:"POST"})).status,409,"이어 열기도 기록을 찾는다. 시험의 대화에는 폴더가 없어 거기서 멈춘다");
+    await itemsPool.query("DELETE FROM session WHERE node_id=$1 AND session_id=$2",[MAC,s.conv]); await itemsPool.query("DELETE FROM session_log WHERE node_id=$1 AND session_id=$2",[MAC,s.conv]);
+    const no=await open("other"); assert.ok(no.status===403 || no.status===404,String(no.status)); assert.ok(!(await no.text()).includes("부탁"));
   },
   "완전히 지운 대화는 어느 이름으로 지웠든 다시 받지 않는다":async()=>{
     for (const node of ["",GUEST]) {

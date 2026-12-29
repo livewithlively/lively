@@ -115,12 +115,21 @@ import { LEASE_SECRET } from "./task-scheduler.js";
   assert.equal(evil.log.warns.length, 1, "H3 경고 1");
   const old = deps(file("acct-A", "2026-08-01T00:00:00Z"));
   assert.equal(await harvestSandboxReturn(task(), old.d), "rejected", "H3 옛것");
+  //  H8(#6830) 갱신하지 않았거나 이미 거둔 판 — 돌아온 것이 저장본 그대로면 알릴 일이 아니다. 저장도 경고도 없다.
+  for (const same of [STORED, `${STORED}\n`]) {
+    const s = deps(same); assert.equal(await harvestSandboxReturn(task(), s.d), "none", "H8 저장본 그대로"); assert.deepEqual([s.log.stores.length, s.log.warns], [0, []], "H8 조용하다");
+  }
   const noBase = deps(NEWER, null);
   assert.equal(await harvestSandboxReturn(task(), noBase.d), "rejected", "H3 저장본 없음");
   assert.equal(noBase.log.stores.length, 0);
 
   const claude = deps(NEWER);
   assert.equal(await harvestSandboxReturn(task({ harness: "claude" }), claude.d), "skipped", "H4 claude");
+  //  H7(#6830) 남의 계정으로 돈 판 — 갱신 토큰을 주지 않았으므로, 그럴듯한 파일이 돌아와도 읽지도 저장하지도 않는다. 자기 계정을 고른 판은 종전대로 받는다.
+  for (const ai_account of ["login:openai:kim", "login:openai:own-codex-000000000000000a", "모르는 글"]) {
+    const lent = deps(NEWER); assert.equal(await harvestSandboxReturn({ ...task(), ai_account }, lent.d), "skipped", `H7 ${ai_account}`); assert.deepEqual([lent.log.reads, lent.log.stores.length], [[], 0], "H7 읽지도 않는다");
+  }
+  assert.equal(await harvestSandboxReturn({ ...task(), ai_account: `login:openai:${task().requester}` }, deps(NEWER).d), "stored", "H7 자기 계정");
   assert.equal(claude.log.reads.length, 0, "H4 읽지도 않는다");
   for (const dir of [null, "/work/shared/delegated/task-7/.lively-task/7", "/var/lib/lvly/tasks/acme/7-a1"]) {
     const x = deps(NEWER);

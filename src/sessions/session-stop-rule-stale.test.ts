@@ -187,8 +187,8 @@ test("T7 한 판에 보내는 확인 글은 상한까지 — 나머지는 다음
 });
 test("T8 보내기 직전에 사람이 돌아왔으면 보내지 않는다", async () => {
   let n = 0;
-  //  판정 때는 안 보는 중 · 보내기 직전 확인 때는 보는 중.
-  const { d, spy } = deps([row("box-a-1")], { jobs: ["box-a-1"], view: () => (n++ === 0 ? NOT_VIEWING : { viewing: true, unknown: false, endedAtMs: 0 }) });
+  //  거르기 · 판정 때는 안 보는 중(#6820) · 보내기 직전 확인 때는 보는 중.
+  const { d, spy } = deps([row("box-a-1")], { jobs: ["box-a-1"], view: () => (n++ < 2 ? NOT_VIEWING : { viewing: true, unknown: false, endedAtMs: 0 }) });
   const r = await sweepSessionStopRule(d);
   assert.deepEqual(spy.reminded, []);
   assert.equal(r.kept["viewing-now"], 1);
@@ -229,7 +229,7 @@ test("T11 확인 글은 새 일을 시키지 않는다 — 확인 · 끄기 · �
 // ── W. 원격 PC 판의 배선 ─────────────────────────────────────────────────────────────────────────
 test("W1 원격 PC 판은 확인 글을 그 컴퓨터로 릴레이한다 — 아웃박스에 넣지 않는다(첫 판이 넣어서 글이 닿지 않고 행만 쌓였다)", () => {
   const src = readFileSync("src/sessions/node-stop-rule.ts", "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
-  assert.match(src, /deliverPrompt\(id, text, \{ owner, nodeId \}\)/);
+  assert.match(src, /deliverPrompt\(id, text, \{ nodeId \}\)/);
   assert.doesNotMatch(src, /enqueuePrompt/);
   assert.match(src, /await stillAlone\(id\);\s*await d\.remind\(nodeId, id, owner, text\)/, "보내기 직전에 그 PC 터미널에 붙은 사람을 다시 본다");
 });

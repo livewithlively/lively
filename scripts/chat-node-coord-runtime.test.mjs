@@ -100,9 +100,9 @@ async function PAGE_MAIN() {
   };
   localStorage.setItem("lively_ui_token", "t");
   const SC = (new Function(document.getElementById("src").textContent + "\n;return SC;"))();
-  //  살아 있는 claude(tmux) 세션의 목록 행 — 매니지드 실측 행의 모양(runtimeMode terminal · chatMode tmux · 대화 uuid 를 안다).
+  //  살아 있는 claude(tmux) 세션의 목록 행 — 매니지드 실측 행의 모양(대화 uuid 를 안다).
   const live = (id, node, extra) => ({ id, label: "세션", live: true, alive: true, node, owned: true, stateKey: "idle", stateLabel: "쉬는 중",
-    projectId: null, projectName: "", raw: Object.assign({ harness: "claude", chatMode: "tmux", runtimeMode: "terminal", chat: { read: true, answer: true },
+    projectId: null, projectName: "", raw: Object.assign({ harness: "claude", chat: { read: true, answer: true },
       claudeSessionId: "uuid-" + id, agentState: "idle", lastActive: Math.floor(Date.now() / 1000) - 60 }, extra || {}) });
   const mount = (t, firstPrompt) => {
     const box = document.createElement("div");
@@ -121,7 +121,7 @@ async function PAGE_MAIN() {
         qstates: [...box.querySelectorAll(".dt-qstate")].map((x) => x.innerText.trim()).filter(Boolean),
         qbuttons: [...box.querySelectorAll(".dt-qstate button")].map((b) => b.textContent.trim()),
         empty: (q(".sc-empty") || {}).textContent || "",
-        failed: (q(".sc-chat") || box).innerText.includes("전달 안 됨"),
+        failed: (q(".sc-chat") || box).innerText.includes("전달하지 못했습니다"),
         said: (q(".sc-chat") || box).innerText.includes(firstPrompt || "\u0000"),
       }),
       //  [⋯ 더 보기] 설정 창의 줄들 — «사용하는 컴퓨터» 줄이 서는지 본다(창은 읽고 걷는다).
@@ -274,7 +274,7 @@ const h = R.host || {}, p = R.pc || {}, c = R.central || {};
 check(h.opened && h.opened.transcript >= 1 && h.stopFound && p.stopFound, "배선 — 가짜 서버가 기록 요청을 받았고 멈춤 단추를 찾았다", { h: h.opened, hs: h.stopFound, ps: p.stopFound });
 check(h.opened && h.opened.outbox >= 1 && h.opened.failed && h.opened.qbuttons.includes("다시 보내기") && h.opened.qbuttons.includes("지우기"),
   "H1 세션 호스트 · 열기 → 전달 큐를 묻고 치지도 않은 실패를 «전달 안 됨»·[다시 보내기]·[지우기]로 그린다", h.opened);
-check(h.stopped && eq(h.stopped.keys, ["interrupt"]) && h.stopped.note === "멈춤을 보냈어요.",
+check(h.stopped && eq(h.stopped.keys, ["interrupt"]) && h.stopped.note === "멈추라고 보냈습니다.",
   "H2 세션 호스트 · 멈춤 → interrupt 키 요청 하나 · «멈춤을 보냈어요.»", h.stopped);
 check(h.sent && eq(h.sent.prompt, ["새로 보내는 말"]) && h.sent.qstates.length >= 1 && h.sent.qstates.every(noRemoteWords) && h.later.outbox > h.outboxBeforeSend,
   "H4 세션 호스트 · 보내기 → 상태 줄에 «그 컴퓨터»·«중앙 기록» 없음 · 보낸 뒤 큐를 다시 묻는다", { sent: h.sent, later: h.later, before: h.outboxBeforeSend });
@@ -302,11 +302,11 @@ check(hu.first && hu.first.transcript === 1 && hu.after && hu.after.transcript =
   "H9 세션 호스트 · 못 읽는 하네스(409) → 목록 갱신이 와도 기록을 다시 열지 않는다(같은 답 — 종전엔 갱신마다 박스·중앙 기록을 또 물었다)", hu);
 
 const ho = R.hostOld || {};
-check(eq(ho.keys, ["interrupt"]) && ho.note === "멈춤을 보냈어요.", "H7 옛 축 세션 호스트(sesshost-46e3) · 멈춤 → interrupt 키 요청", ho);
+check(eq(ho.keys, ["interrupt"]) && ho.note === "멈추라고 보냈습니다.", "H7 옛 축 세션 호스트(sesshost-46e3) · 멈춤 → interrupt 키 요청", ho);
 
 check(p.opened && p.opened.outbox === 0 && !p.opened.failed, "P1 멤버 PC · 열기 → 큐를 묻지 않는다(종전 — 그 세션의 말은 그 컴퓨터로 곧장 간다)", p.opened);
-check(p.stopped && eq(p.stopped.keys, ["interrupt"]) && p.stopped.note === "멈춤을 보냈어요.", "P2 멤버 PC · 멈춤 → interrupt 키 요청 하나 · «멈춤을 보냈어요.»(#6707 — 종전엔 보내지 않고 «멈출 턴이 없어요.» 라고 했다)", p.stopped);
-check(p.sent && p.sentEarly.qstates.some((s) => s.includes("그 컴퓨터로 전달했어요")) && p.sent.qstates.some((s) => s.includes("그 컴퓨터로 전달했어요")) && p.later.outbox === 0,
+check(p.stopped && eq(p.stopped.keys, ["interrupt"]) && p.stopped.note === "멈추라고 보냈습니다.", "P2 멤버 PC · 멈춤 → interrupt 키 요청 하나 · «멈춤을 보냈어요.»(#6707 — 종전엔 보내지 않고 «멈출 턴이 없어요.» 라고 했다)", p.stopped);
+check(p.sent && p.sentEarly.qstates.some((s) => s.includes("그 컴퓨터로 전달했습니다")) && p.sent.qstates.some((s) => s.includes("그 컴퓨터로 전달했습니다")) && p.later.outbox === 0,
   "P4 멤버 PC · 보내기 → «그 컴퓨터로 전달했어요…» · 큐는 안 묻는다(종전)", { sentEarly: p.sentEarly, sent: p.sent, later: p.later });
 check(p.opened && p.opened.chip === "" && !p.opened.head.includes("laibeulliui-macmini"), "P6 멤버 PC · 머리줄에 노드 칩이 없다(#5577 — 설정 창에서 본다)", p.opened);
 check(p.opened && Array.isArray(p.opened.settings) && p.opened.settings.some((r) => r.includes("사용하는 컴퓨터") && r.includes("laibeulliui-macmini")),

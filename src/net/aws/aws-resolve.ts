@@ -2,18 +2,19 @@
 //  SigV4 프록시(mcp-proxy sigv4 auth 모드) 공용. role_arn·region·service 는 org_credential(kind=aws_role_arn) meta 에서
 //  (관리자 등록) — 엔드포인트별 SigV4 service 가 달라 코드 하드코딩 안 함. 15분 자격이라 (member,scope)별 캐시.
 import { assumeRole, resolveGatewayBaseCreds } from "./aws-broker.js";
-import { resolveMemberSecret } from "../../org/credentials/member-secret-store.js";
+import { GATEWAY_OWNER, listSecretsByKindPublic, memberOwner, resolveMemberSecret } from "../../org/credentials/member-secret-store.js";
 import type { AwsCreds } from "./aws-sigv4.js";
+import { perTenantState } from "../../org/tenant-context.js";
 
 export interface MemberAwsCreds { creds: AwsCreds; region: string; service: string }
 
 interface CacheEntry { v: MemberAwsCreds; expEpochMs: number }
-const cache = new Map<string, CacheEntry>();
+const memory = perTenantState(() => new Map<string, CacheEntry>());   // 구성원 id 는 워크스페이스마다 겹친다
 const SKEW_MS = 60000; // 만료 1분 전 갱신(요청 중 만료 방지)
 
 // aws_role_arn 자격 meta: role_arn, region, external_id?, service?(기본 execute-api). role 등록은 org_credential(admin) 전용.
 export async function assumeMemberRole(memberId: string, scopeKey = ""): Promise<MemberAwsCreds> {
-  const key = memberId + " " + scopeKey;
+  const cache = memory(), key = memberId + " " + scopeKey;
   const hit = cache.get(key);
   if (hit && hit.expEpochMs > Date.now() + SKEW_MS) return hit.v;
   // per-user 오버라이드 체인: 멤버 오버라이드(관리자 지정 owner=member) 우선 → org 디폴트. 멤버 self-set 은 거부돼 안전(오버라이드=admin 전용).
@@ -31,4 +32,14 @@ export async function assumeMemberRole(memberId: string, scopeKey = ""): Promise
   const v: MemberAwsCreds = { creds, region, service };
   cache.set(key, { v, expEpochMs: Date.parse(t.expiration) || (Date.now() + 900000) });
   return v;
+}
+
+/**
+ * 이 사람이 쓸 수 있는 역할(#6813) — 구분 이름과 리전만. 샌드박스의 AWS 프로필이 된다(kit/cli/aws-credential-process.mjs).
+ *  고르는 순서는 발급(resolveMemberSecret)과 같다: 같은 구분 이름이면 구성원 칸이 이긴다. 그 칸이 덜 채워졌으면 발급도 거절하므로 여기서도 뺀다.
+ */
+export async function memberAwsRoles(memberId: string): Promise<Array<{ scope: string; region: string }>> {
+  const rows = await listSecretsByKindPublic("aws_role_arn"), byScope = new Map<string, Record<string, unknown>>();
+  for (const owner of [GATEWAY_OWNER, memberOwner(memberId)]) for (const r of rows) if (r.owner === owner) byScope.set(r.scope_key, r.meta);
+  return [...byScope].flatMap(([scope, m]) => (m.role_arn && typeof m.role_arn === "string" && m.region && typeof m.region === "string" ? [{ scope, region: m.region }] : []));
 }

@@ -15,9 +15,11 @@ import { decideKey, UndoStack, countTyped, isCaretMove, SEQ, nativeUndoOk } from
 import {                                  // #4406 Claude Code 입력칸 선택 — 범위는 웹, 지우기는 앱(순수 판정)
   findBox, move, rangeCells, cellsToRange, selText as appSelText, dragSeq, clickSeq, pressPlan, highlightMatches, scanHighlight,
   boxFingerprint, cmpPos as asCmp, lineEnd, decideAppSelKey, isTypingKey, versionAtLeast, APP_SELECT_MIN, // asCmp — #1155 의 cmpPos({x,y})와 다른 자리 모양({row,col})
+  inputEdge,
 } from './app-select.js';
 import type { Screen as AsScreen, Box as AsBox, Pos as AsPos, Motion as AsMotion } from './app-select.js';
 import { EnterHold, UploadBook, clipboardImageName, fmtBytes, isClipboardName, joinUploadPath, upPercent, upStatusText } from './upload-queue.js';   // #5361 올리기 진행 표시 — 같은 파일·이름 예약(순수 판정)
+import { toastKind, toastLife, toastSplit, toastTidy } from './toast-text.js';   // #6919 알림 글 다듬기(정본 web/lib/toast-text.ts 의 사본)
 import { uiPaneLink } from './ui-link.js';   // #5583 우리 화면의 자료 링크(#/f · #/k/)는 새 탭이 아니라 곁칸에서(정본 web/lib/ui-link.ts 의 사본)
 import { pathMatches as pathMatchesPure, pathLinkTarget, isPathLink, knowledgeCandidates, knowledgeMatches } from './path-link.js';   // #5650 경로·지식 이름 판정 — 대화 화면(web/lib/path-link.ts 사본)과 한 규칙
 import type { UpJob } from './upload-queue.js';
@@ -494,7 +496,7 @@ export function openPathFromTerminal(p: string): void {
       if (found) openExactPathFromTerminal(found);
       //  후보가 **전부 없다**는 «어느 것인지 모르겠다» 가 아니라 «서버에 아직 없다» 다(#5952 — 세션이 만든 파일이 올라오지 않은
       //   것을 «하나로 확인하지 못했어요» 로 알려 사람이 까닭을 알 수 없었다).
-      else toast(verdict === 'none' ? '이 파일은 서버에 올라와 있지 않아요. AI 의 답이 끝난 뒤에도 열리지 않으면 AI 에게 파일이 올라갔는지 물어보세요.' : '파일을 하나로 확인하지 못했어요. 자료에서 파일을 선택해 주세요.', true);
+      else toast(verdict === 'none' ? '이 파일은 서버에 올라와 있지 않습니다. AI의 답이 끝난 뒤에도 열리지 않으면 AI에게 파일이 올라갔는지 물어보세요.' : '파일을 하나로 확인하지 못했습니다. 자료에서 파일을 선택해 주세요.', true);
     });
     return;
   }
@@ -545,7 +547,7 @@ function openExactPathFromTerminal(p: string): void {
     if (t.kind === 'project') {
       const ui = location.origin + location.pathname.replace(/terminal(?:-grid)?\.html$/, '');
       postToPane(ui + '#/f?root=shared&path=' + encodeURIComponent('project/' + t.id + '/' + t.rel));
-    } else toast('세션 화면에서 열 수 있어요 — 이 경로는 세션 폴더 기준이에요.');
+    } else toast('세션 화면에서 열 수 있습니다. 이 경로는 세션 폴더를 기준으로 합니다.');
   };
   if (window.parent === window) { fallback(); return; }
   pathOpening.add(p);
@@ -688,7 +690,7 @@ export const FONTS = [
 //  ANSI 16색도 브랜드 계열로 맞추되 각 배경 위에서 4.5:1 이상을 실측해 정했다(저휘도 모니터 가독).
 //  예외는 ANSI black 하나 — 다크 배경 위에서 흐린 게 맞다(그 슬롯의 뜻이 '가장 어두운 색'이다).
 const ANSI_DARK = {
-  black: '#2B3549', red: '#F07E7E', green: '#37B592', yellow: '#F0A32B',
+  black: '#2B3549', red: '#F07E7E', green: '#3ACDA0', yellow: '#F0A32B',
   blue: '#6E9AF8', magenta: '#A29AE8', cyan: '#3EC4C6', white: '#B0BDD5',
   brightBlack: '#74839F', brightRed: '#F6B3AB', brightGreen: '#43E5B0', brightYellow: '#F0C97E',
   brightBlue: '#8FB2FA', brightMagenta: '#C0B8FF', brightCyan: '#6FE0E2', brightWhite: '#EAF0FA',
@@ -964,23 +966,74 @@ async function api(path, opts: any = {}) {
 function fetchAuth(path, opts: any = {}) { return fetch(apiUrl(path), Object.assign({}, opts, { headers: authHeaders(opts.headers) })); }
 const sUrl = (suffix) => '/api/ui/terminal/sessions/' + encodeURIComponent(SESSION_ID) + suffix + nodeQ(suffix.indexOf('?') >= 0 ? '&' : '?');
 
-//  알림과 올리기 칸이 설 쪽(#6694) — 글을 치는 줄(커서)의 반대쪽이다. 아래에 박아 두면 AI 의 입력칸이 바로 그 자리라 치던 글을 덮는다
-//   (신고 원준 2026-12-22). 폰의 글 상자는 판 아래에 따로 있어 판 안에서는 아래쪽이 비어 있다.
+//  알림과 올리기 칸이 설 자리(#6694 · #6919) — 글을 치는 칸의 **바로 위, 오른쪽 끝**이다(원준 2026-12-28: 오른쪽 위 구석에 뜨면 못 본다).
+//   Claude Code 는 입력칸 위 가로줄, 그 밖은 글을 치는 첫 행 위. 치던 글은 덮지 않는다(신고 원준 2026-12-22).
+//   그럴 자리가 없으면(막 연 셸처럼 커서가 위쪽) 비어 있는 판 아래쪽이다. 폰의 글 상자는 판 아래에 따로 있어 판의 아래 끝이 곧 «입력칸 위»다.
+type NoticeSpot = { side: 'input' | 'top' | 'bottom'; y: number; right: number; gap: number; line: boolean };
+const NOTICE_ROOM = 120;   // 두 줄짜리 알림이 들어갈 높이
 function noticeSide(): 'top' | 'bottom' {
   if (mdockEl && !mdockEl.hidden) return 'bottom';
   try { return term.buffer.active.cursorY * 2 >= term.rows ? 'top' : 'bottom'; } catch (_) { return 'top'; }
 }
-//  판(#panes)의 그쪽 끝에서 띄운다 — 창 끝에서 재면 폰의 글 상자를 덮는다. 올리기 칸이 떠 있으면 그만큼 비킨다.
-function toastAt(): string {
+function noticeSpot(extra = 0): NoticeSpot | null {
   const box = panesEl && panesEl.getBoundingClientRect ? panesEl.getBoundingClientRect() : null;
-  if (!box || !box.height) return 'bottom:18px';
-  const card = upqEl && upqEl.getBoundingClientRect ? upqEl.getBoundingClientRect().height : 0;
-  const gap = 12 + (card ? card + 8 : 0);
-  return noticeSide() === 'top' ? 'top:' + (box.top + gap) + 'px' : 'bottom:' + (window.innerHeight - box.bottom + gap) + 'px';
+  if (!box || !box.height) return null;
+  const flat = (side: 'top' | 'bottom'): NoticeSpot => ({ side, y: side === 'top' ? box.top : box.bottom, right: box.right, gap: 12, line: false });
+  if (mdockEl && !mdockEl.hidden) return flat('bottom');
+  try {
+    const scr = term.element.querySelector('.xterm-screen').getBoundingClientRect(), b = term.buffer.active;
+    const hit = inputEdge(termScreen()!, { row: b.cursorY, col: b.cursorX }), row = hit.row + b.baseY - b.viewportY;
+    if (row >= term.rows) return flat('bottom');   // 지난 대화를 올려 보는 중이라 입력칸이 화면에 없다
+    const y = scr.top + (row + (hit.line ? .5 : 0)) * scr.height / term.rows;
+    if (y - box.top < NOTICE_ROOM + extra || (!hit.line && b.cursorY * 2 < term.rows)) return flat('bottom');
+    return { side: 'input', y, right: Math.min(scr.right, box.right), gap: 8, line: hit.line };
+  } catch (_) { return flat(noticeSide()); }       // 화면을 읽지 못한다 — 커서의 반대쪽
+}
+//  입력칸은 글이 늘면 위로 자란다 — 알림이 떠 있는 동안 화면이 그려질 때마다 다시 잰다.
+const noticeHears = new Set<() => void>();
+let noticeTap: { dispose(): void } | null = null;
+function noticeWatch(fn: () => void): () => void {
+  noticeHears.add(fn);
+  if (!noticeTap && term && term.onWriteParsed) noticeTap = term.onWriteParsed(() => noticeHears.forEach((f) => f()));
+  return () => { noticeHears.delete(fn); if (!noticeHears.size && noticeTap) { noticeTap.dispose(); noticeTap = null; } };
+}
+/** 다시 잰 자리로 옮길까 — 입력칸을 따라 오르내리기만 한다. 앱이 화면을 다시 그리는 사이 가로줄이 잠깐 없는 것은 따르지 않는다. */
+const noticeMoves = (was: NoticeSpot | null, now: NoticeSpot | null): boolean => !!now && now.side !== 'bottom' && !(was && was.line && !now.line);
+//  셸의 알림(web/lib/overlay.ts tPlace)도 같은 자리에 선다
+Object.assign(window as any, { livelyNoticeSpot: noticeSpot, livelyNoticeWatch: noticeWatch });
+/** 올리기 칸이 떠 있으면 그 위에 선다. */
+const cardRoom = (): number => { const h = upqEl && upqEl.getBoundingClientRect ? upqEl.getBoundingClientRect().height : 0; return h ? h + 8 : 0; };
+function toastStyle(at: NoticeSpot | null): string {
+  if (!at) return 'bottom:18px';
+  const gap = at.gap + cardRoom(), up = 'bottom:' + (window.innerHeight - at.y + gap) + 'px';
+  if (at.side === 'top') return '--from:-100%;top:' + (at.y + gap) + 'px';
+  return at.side === 'bottom' ? up : up + ';--cut:-' + at.gap + 'px;left:auto;width:380px;max-width:calc(100% - 24px);right:' + (window.innerWidth - at.right) + 'px';
+}
+//  꼴은 셸의 알림(web/lib/overlay.ts · 03-components.css .toast)과 같다 — 상태 그림 · 제목 · 본문 · 닫기(#6919). 한 번에 하나만 띄운다.
+let toastEl: any = null;      // 자리를 잡는 상자(.tnote-at). 안의 .tnote 가 움직인다 — 상자가 입력칸 쪽을 잘라, 드나드는 동안에도 치던 글을 덮지 않는다
+let toastSpot: NoticeSpot | null = null, toastDeaf: (() => void) | null = null;
+function toastFollow(): void {
+  const now = noticeSpot(cardRoom());
+  if (toastEl && noticeMoves(toastSpot, now)) { toastSpot = now; toastEl.setAttribute('style', toastStyle(now)); }
+}
+/** how — off: 들어온 길로 나간다 · swap: 다음 알림에 자리를 내주며 그 자리에서 옅어진다. 다 옅어진 뒤에 지운다. */
+function toastBye(t: any, how: 'off' | 'swap'): void {
+  if (toastEl === t) { toastEl = null; if (toastDeaf) toastDeaf(); toastDeaf = null; }
+  t.className += ' ' + how; setTimeout(() => t.remove(), 200);
 }
 function toast(msg, isErr?) {
-  const t = el('div', { text: msg, style: 'position:fixed;' + toastAt() + ';left:50%;transform:translateX(-50%);background:' + (isErr ? '#c0392b' : '#333') + ';color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;z-index:100;box-shadow:0 4px 16px rgba(0,0,0,.3)' });
-  document.body.append(t); setTimeout(() => t.remove(), 2800);
+  if (toastEl) toastBye(toastEl, 'swap');
+  const text = toastTidy(msg), { title, body } = toastSplit(text), kind = toastKind(title, !!isErr);
+  const mark = { ok: 'M6.2 10.3l2.5 2.5 5.1-5.4', info: 'M10 9.2v4.6M10 6.4h.01', error: 'M10 5.9v5M10 13.9h.01' }[kind as string];
+  const plain = (s) => s.replace(/\[([^\]\n]{1,40})\]/g, '$1');   // 단추 이름의 대괄호는 떼고 보인다(셸은 굵은 글자)
+  toastSpot = noticeSpot(cardRoom());
+  const note = el('div', { class: 'tnote', role: kind === 'error' ? 'alert' : 'status', 'data-kind': kind }), t = el('div', { class: 'tnote-at', 'data-side': toastSpot ? toastSpot.side : 'bottom', style: toastStyle(toastSpot) }, note);
+  note.innerHTML = '<svg class="tnote-i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="' + mark + '"/></svg>';
+  note.append(el('span', { class: 'tnote-t' + (body ? ' tnote-two' : '') }, el('span', { class: 'tnote-h', text: plain(/[^.]\.$/.test(title) ? title.slice(0, -1) : title) }), body ? el('span', { class: 'tnote-d', text: plain(body) }) : null),
+    el('button', { class: 'tnote-x', type: 'button', 'aria-label': '알림 닫기', glyph: '✕', onclick: () => toastBye(t, 'off') }));
+  document.body.append(t); toastEl = t; toastDeaf = noticeWatch(toastFollow);
+  void t.offsetHeight; t.className += ' on';   // 시작 자리를 한 번 계산하게 한 뒤 들어온 상태로
+  setTimeout(() => { if (toastEl === t) toastBye(t, 'off'); }, toastLife(text, { error: kind === 'error' }));
   return t;
 }
 
@@ -1430,11 +1483,6 @@ export function applyPaneState(st) {
   if (!term || !st) return;
   st.harness = TERM_UI.harness;   // 노드의 보고엔 없다 — 연결 전에 받은 세션 메타가 안다(paneIsShell)
   lastKnownState = st;   // 소비되지 않는 사본 — forceRedraw 가 '캡처를 걸어도 되나'를 판단하는 근거
-  //  #4135 — **이 pane 에서 지금 무엇이 도는가**를 부모(세션 화면)에게 알린다. 목록 행의 모드 값은 낡을 수 있고
-  //   (노드 스냅샷이 옛 번들이면 «app-server» 라고 말한다), 그 값만 믿으면 멀쩡히 코덱스가 도는 터미널 위에
-  //   «여기 친 말은 Codex 에게 가지 않습니다» 라는 **거짓 경고**가 선다(원준님 실측 2026-09-25).
-  //   여기서 보는 것은 추측이 아니라 tmux 가 말한 포그라운드 명령이다 — 그것이 목록을 이긴다.
-  try { postPaneCmd(String(st.cmd || ''), paneIsShell(st)); } catch (_) { /* 부모가 없다(단독 탭) */ }
   pendingPaneState = st; // 바로 뒤따르는 백필의 커서 복원용
   lastStateAt = Date.now();
   // alt-screen 동기화 — 추측(옛 #252)이 아니라 tmux 실상태로. 앱 alt인데 클라 normal → 진입(#252 재접속 보정),
@@ -1756,7 +1804,7 @@ export function copyText(text, silent?, gesture?) {
       () => dlog('copy-ok', 'api len=' + text.length),
       () => { dlog('copy-fail', 'api len=' + text.length); stashPendingCopy(text); });
   } else if (!execCopy(text)) stashPendingCopy(text);
-  if (!silent) toast('복사됨');
+  if (!silent) toast('복사했습니다.');
 }
 // 사파리 OSC52 사전 커밋(#1117 버그C): 사파리는 제스처 밖 클립보드 쓰기를 거부해 OSC52(앱 복사 신호) 자동 쓰기가
 //  조용히 실패한다. 그래서 '복사 의도가 확실한 제스처'(마우스모드 앱 화면의 Ctrl/Cmd+C)에서 ClipboardItem 에
@@ -1781,7 +1829,7 @@ let copyHintAt = 0;
 function copyHintToast() {
   if (Date.now() - copyHintAt < 8000) return;
   copyHintAt = Date.now();
-  toast('복사할 선택이 없어요 — 드래그하거나 더블클릭으로 선택한 뒤 ⌘C 하세요 (안 되면 Shift+드래그로 선택)');
+  toast('복사할 글을 선택하지 않았습니다. 드래그하거나 더블클릭해 선택한 뒤 ⌘C를 누르세요. 안 되면 Shift를 누르고 드래그하세요');
 }
 // 브리지는 됐는데 앱이 복사 신호(OSC52)를 안 보낸 경우의 안내(#1646). 종전엔 아무 반응이 없어서
 //  "⌘C 를 눌렀는데 아무 일도 안 일어난다"가 됐다 — 사용자는 실패했다는 사실조차 알 수 없었다.
@@ -1799,7 +1847,7 @@ function armBridgeMissHint() {
     bridgeMissTimer = null;
     if (lastOsc52At >= selAt) { dlog('bridge-miss-skip', 'osc52-on-select'); return; } // ① 선택 직후 자동복사가 이미 왔다
     dlog('bridge-miss');
-    bridgeMissToast = toast('복사 신호를 못 받았어요 — 붙여넣기가 안 되면 화면에서 Shift+드래그로 선택한 뒤 ⌘C 하세요', true);
+    bridgeMissToast = toast('복사됐는지 확인하지 못했습니다. 붙여넣기가 안 되면 화면에서 Shift를 누르고 드래그해 선택한 뒤 ⌘C를 누르세요', true);
   }, 2500);
 }
 function cancelBridgeMissHint() {
@@ -2051,7 +2099,7 @@ export function pasteText(t) {
   dlog('paste', 'len=' + t.length + (/\n/.test(t) ? ' multiline' : ''));
   if (/\n/.test(t)) {
     pastedTextNo++;
-    toast('[붙여넣은 텍스트 #' + pastedTextNo + ' +' + (t.split('\n').length - 1) + '줄]');
+    toast(`붙여넣은 글이 길어 입력칸에는 [붙여넣은 텍스트 #${pastedTextNo}]로 표시합니다. AI에게는 전체 ${t.split('\n').length}줄이 전달됩니다.`);
   }
   //  #5332 — 붙여넣기 뭉치를 보는 앱(codex)은 한 줄도 괄호 표지로 감싼다: 맨 글로 보내면 한 번에 읽힌 덩어리를 붙여넣기로 치고
   //   1024B 마다 쪼개 접거나(0.157.1 실측 «[Pasted Content 1024 chars]» + 나머지), 바로 뒤의 Enter 를 줄바꿈으로 삼켰다.
@@ -2123,7 +2171,7 @@ function autosendPasteTry(n) {
     if (autosendLanded(autosendReadScreen())) {
       autosendDone = true;
       try { sendInput('\r'); } catch (_) { /* noop */ }               // 안착 확인 후에만 제출.
-      try { toast(autosendIsWelcome ? '라이블리 사용법 안내를 시작했어요' : '선택한 태스크를 ' + TERM_UI.label + '에게 전달했어요'); } catch (_) { /* noop */ }
+      try { toast(autosendIsWelcome ? '라이블리 사용법 안내를 시작했습니다' : '선택한 태스크를 ' + TERM_UI.label + '에게 전달했습니다'); } catch (_) { /* noop */ }
     } else if (n < AUTOSEND_MAX_TRIES) {
       setTimeout(() => autosendPasteTry(n + 1), 800);                 // 아직 준비 전/씹힘 → 잠시 후 재시도.
     } else {
@@ -2167,16 +2215,16 @@ function showDropHint() {
     el('span', { class: 'n', text: String(n) }),
     el('span', { class: 't' }, title, el('small', { text: sub })));
   const dont = el('input', { type: 'checkbox' });
-  const ok = el('button', { class: 'hint-ok', text: '알겠어요' });
+  const ok = el('button', { class: 'hint-ok', text: '알겠습니다' });
   const pop = el('div', { class: 'pop pop-hint' },
     el('h3', { text: '파일은 끌어다 놓으면 됩니다' }),
     //  #4135 — 이름은 이 세션의 하네스를 따른다(TERM_UI.label). 코덱스 세션에서 «클로드에게» 라고 말하면
     //   사람이 어느 AI 에게 주는 건지 헷갈린다 — 화면이 사실이 아닌 것을 말하지 않는다.
-    el('p', { class: 'hint-sub', text: '이미지·문서를 ' + TERM_UI.label + '에게 줄 때 경로를 직접 칠 필요가 없어요.' }),
+    el('p', { class: 'hint-sub', text: '이미지·문서를 ' + TERM_UI.label + '에게 줄 때 경로를 직접 칠 필요가 없습니다.' }),
     el('div', { class: 'hint-steps' },
       step(1, '화면 아무 데나 끌어다 놓기', '캡처한 이미지는 ⌘V(Ctrl+V)로 붙여넣어도 됩니다'),
-      step(2, uploadDestLabel() + '에 복사', 'uploads/ 폴더에 올라가 나중에도 다시 찾을 수 있어요'),
-      step(3, '경로가 입력창에 자동 삽입', '설명을 덧붙이고 Enter — 보내는 건 직접 하셔야 합니다')),
+      step(2, uploadDestLabel() + '에 복사', 'uploads/ 폴더에 저장되어 나중에도 다시 찾을 수 있습니다'),
+      step(3, '경로가 입력창에 자동 삽입', '설명을 더 적고 Enter를 누르세요. 자동으로 보내지 않습니다')),
     el('div', { class: 'hint-row' },
       el('label', {}, dont, '다시 보지 않기'),
       el('span', { class: 'spacer' }), ok));
@@ -2203,7 +2251,7 @@ function showDropHint() {
 //   · 같은 파일(이름·크기·수정 시각)이 올라가는 중이면 다시 올리지 않고 알린다 · 함께 올라가는 같은 이름은 번호를 달리 준다
 //     (판정은 upload-queue.ts — 순수, 시험이 직접 부른다).
 //   · 올리는 동안 창을 닫거나 새로고침하려 하면 브라우저가 묻는다(guardUploadUnload).
-//  칸은 터미널 판(#panes) 오른쪽 끝, 글을 치는 줄의 반대쪽에 둔다(noticeSide · #6694) — 폰에선 입력 바(#mdock)가 #panes 아래의 형제라
+//  칸은 터미널 판(#panes) 오른쪽 끝, 글을 치는 칸 바로 위에 둔다(noticeSpot · #6694 · #6919) — 폰에선 입력 바(#mdock)가 #panes 아래의 형제라
 //   판의 오른쪽 아래가 곧 «입력 바 바로 위»다(화면 고정 자리면 바를 덮는다). 세션 그리드의 칸(iframe)에서도 그 칸 안에 선다.
 //  끊겨도 반쯤 쓴 파일은 남지 않는다 — 서버는 임시 파일에 받다가 다 받은 뒤에야 이름을 바꾼다(src/terminal/upload-file.ts).
 const upBook = new UploadBook();
@@ -2212,17 +2260,25 @@ const enterHold = new EnterHold();
 const placedJobs = new Map<number, UpJob>();
 const upUi = new Map<number, { row: any; nameEl: any; pctEl: any; bar: any; fill: any; sub: any; btn: any; ctl: AbortController | null }>();
 let upqEl: any = null;
-let upqWatch: { dispose(): void } | null = null;   // 칸이 떠 있는 동안 입력 줄이 내려왔는지 본다(화면에 글이 그려질 때마다)
+let upqDeaf: (() => void) | null = null, upqSpot: NoticeSpot | null = null;   // 칸이 떠 있는 동안 입력칸을 따라간다
+function placeUpq(first: boolean): void {
+  const now = noticeSpot(), host = panesEl || document.body;
+  if (!first && !noticeMoves(upqSpot, now)) return;   // 한번 위로 비킨 칸은 아래로 돌아가지 않는다(오르내리지 않게)
+  upqSpot = now;
+  upqEl.setAttribute('data-side', now ? now.side : 'bottom');
+  if (!now || now.side !== 'input') { upqEl.setAttribute('style', ''); return; }
+  const box = host.getBoundingClientRect();
+  upqEl.setAttribute('style', 'bottom:' + (box.bottom - now.y + now.gap) + 'px;right:' + (box.right - now.right) + 'px;max-height:' + (now.y - box.top - 20) + 'px');
+}
 
 function upqPanel() {
   const host = panesEl || document.body;
   if (!upqEl) upqEl = el('div', { class: 'upq', role: 'region', 'aria-label': '파일 올리기' });
   if (!host.contains(upqEl)) {
     host.append(upqEl);
-    upqEl.setAttribute('data-side', noticeSide());
-    //  못 올린 줄은 사람이 닫을 때까지 남는다 — 그 사이 화면이 차서 입력 줄이 내려오면 위로 비킨다. 다시 내려오지는 않는다(칸이 오르내리지 않게).
-    if (upqWatch) upqWatch.dispose();
-    upqWatch = term && term.onWriteParsed ? term.onWriteParsed(() => { if (noticeSide() === 'top') upqEl.setAttribute('data-side', 'top'); }) : null;
+    placeUpq(true);
+    //  못 올린 줄은 사람이 닫을 때까지 남는다 — 그 사이 입력칸이 내려오거나 자라면 그 위로 비킨다.
+    if (!upqDeaf) upqDeaf = noticeWatch(() => placeUpq(false));
   }
   return upqEl;
 }
@@ -2263,10 +2319,10 @@ function dropUpRow(job: UpJob) {
   if (!u) return;
   u.row.remove();
   upUi.delete(job.id);
-  if (!upUi.size && upqEl) { upqEl.remove(); if (upqWatch) { upqWatch.dispose(); upqWatch = null; } }
+  if (!upUi.size && upqEl) { upqEl.remove(); if (upqDeaf) upqDeaf(); upqDeaf = null; }
 }
 function upButton(job: UpJob) {
-  if (job.state === 'wait') { job.state = 'cancel'; upBook.release(job); dropUpRow(job); guardUploadUnload(); toast('올리기를 취소했어요 — ' + job.name + unplace(job)); return; }
+  if (job.state === 'wait') { job.state = 'cancel'; upBook.release(job); dropUpRow(job); guardUploadUnload(); toast(job.name + ' 파일 올리기를 취소했습니다.' + unplace(job)); return; }
   if (job.state === 'send') { const u = upUi.get(job.id); if (u && u.ctl) u.ctl.abort(); return; }   // 마무리는 sendUpload 의 catch 가 한다
   dropUpRow(job);   // 다 올렸다·못 올렸다 — 사람이 닫는다
 }
@@ -2294,8 +2350,8 @@ function guardUploadUnload() {
 const UP_NOT_OURS = [403, 407, 451];
 function upFailText(status, bodyErr) {
   if (bodyErr) return String(bodyErr);
-  if (!status) return '네트워크 연결이 끊겼어요.';
-  return '서버가 오류를 돌려줬어요(' + status + ').' + (UP_NOT_OURS.indexOf(status) >= 0 ? ' 게이트웨이가 보낸 응답이 아니에요. 내 PC 보안 프로그램이나 사내 프록시가 막은 것으로 보여요.' : '');
+  if (!status) return '네트워크 연결이 끊겼습니다.';
+  return '서버 오류로 올리지 못했습니다(' + status + ').' + (UP_NOT_OURS.indexOf(status) >= 0 ? ' 라이블리 서버가 보낸 응답이 아닙니다. 내 컴퓨터의 보안 프로그램이나 회사 네트워크가 막은 것으로 보입니다.' : '');
 }
 // 진행률이 보이는 PUT — fetch 는 업로드 진행률을 주지 않는다(그래서 종전엔 끝날 때까지 아무 표시가 없었다). XHR 의
 //  upload.onprogress 로 보낸 바이트를 받는다. 주소·인증은 fetchAuth 와 같은 규칙(apiUrl 접두사 + authHeaders).
@@ -2304,7 +2360,7 @@ function upFailText(status, bodyErr) {
 //  signal 이 끊기면 xhr.abort() 로 **보내는 중인 바이트까지** 멈추고 이름이 'AbortError' 인 오류로 거절한다.
 function putWithProgress(path, file, onProgress, signal?): Promise<any> {
   return new Promise((resolve, reject) => {
-    const abortErr = () => { const e = new Error('올리기를 취소했어요'); e.name = 'AbortError'; return e; };
+    const abortErr = () => { const e = new Error('올리기를 취소했습니다'); e.name = 'AbortError'; return e; };
     if (signal && signal.aborted) { reject(abortErr()); return; }
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', apiUrl(path));
@@ -2332,7 +2388,7 @@ function putWithProgress(path, file, onProgress, signal?): Promise<any> {
 function queueUpload(file, dir: string, name: string, keyFile?): UpJob | null {
   const { job, dup } = upBook.claim(keyFile || file, dir, name);
   if (dup) {
-    toast('이미 올리고 있는 파일이에요 — ' + job.name);
+    toast('이미 올리고 있는 파일입니다. ' + job.name);
     const u = upUi.get(job.id);
     if (u) { u.row.classList.add('upq-flash'); setTimeout(() => u.row.classList.remove('upq-flash'), 1200); }
     return null;
@@ -2359,7 +2415,7 @@ async function sendUpload(job: UpJob, file, rel: string): Promise<any> {
     }, ctl.signal);
     return j || {};
   } catch (e) {
-    if (e && e.name === 'AbortError') { job.state = 'cancel'; dropUpRow(job); toast('올리기를 취소했어요 — ' + job.name + unplace(job)); }
+    if (e && e.name === 'AbortError') { job.state = 'cancel'; dropUpRow(job); toast(job.name + ' 파일 올리기를 취소했습니다.' + unplace(job)); }
     else { job.state = 'fail'; job.error = (e && e.message) || ''; job.note = unplace(job).trim(); paintUpload(job); }
     return null;
   } finally {
@@ -2445,7 +2501,7 @@ function settlePlaced(job: UpJob, ok: boolean) {
   playInputs(r.send);
   if (r.act !== 'dropped') return;
   noteHold(false);
-  toast('파일을 다 올리지 못해 보내지 않았어요. 입력창을 확인해 주세요.', true);
+  toast('파일을 다 올리지 못해 보내지 않았습니다. 입력창을 확인해 주세요.', true);
 }
 //  못 올린 파일의 경로를 입력창에서 거둔다. 폰의 글 상자는 우리 것이라 직접 지우고, 터미널 줄은 앱의 것이라 지울 자리를 알 수 없어 말로 알린다.
 //   돌려주는 값 = 알림에 덧붙일 말(없으면 빈 글).
@@ -2458,7 +2514,7 @@ function unplace(job: UpJob): string {
 }
 //  Enter 를 맡았다는 것을 올리는 줄마다 적는다(알림은 곧 사라지고, 큰 파일은 오래 걸린다).
 function noteHold(on: boolean) {
-  for (const j of placedJobs.values()) { j.note = on ? '다 올리면 바로 보낼게요.' : ''; if (upUi.has(j.id)) paintUpload(j); }
+  for (const j of placedJobs.values()) { j.note = on ? '다 올리면 바로 보내겠습니다.' : ''; if (upUi.has(j.id)) paintUpload(j); }
 }
 function insertPath(text: string) {
   // ★ #4229 — 폰(모바일 입력 바가 켜진 상태)에선 경로를 PTY 가 아니라 **입력 바의 글 상자**에 넣는다. 폰의 글은 그 상자에서
@@ -2480,7 +2536,7 @@ async function runDrop(job: UpJob, file) {
     uploadDir = '';
     const more = unplace(job);
     insertPath(quotedPath(abs));
-    toast('세션 폴더가 바뀌어 새 경로를 넣었어요.' + (more ? ' 앞에 넣은 경로는 지워 주세요.' : ''));
+    toast('세션 폴더가 바뀌어 새 경로를 입력했습니다.' + (more ? ' 앞에 입력한 경로는 지워 주세요.' : ''));
   }
   //  올리는 줄은 바로 걷는다(#6526 — «다 올렸어요» 줄을 남기지 않는다).
   upDone(job);
@@ -2698,7 +2754,7 @@ function selStale(r: SelRange): boolean {
 function deleteSel(then?: string): boolean {
   const r = selRange();
   if (!r) { clearSel('empty'); return false; }
-  if (selStale(r)) { clearSel('stale-row'); toast('화면이 바뀌어 선택을 취소했어요', true); return false; }
+  if (selStale(r)) { clearSel('stale-row'); toast('화면이 바뀌어 선택을 취소했습니다', true); return false; }
   const { text, chars } = selText(r);
   if (r.y !== r.y1) { void walkDeleteSel(r, text, then); return true; }
   if (!chars) { clearSel('no-chars'); return false; }
@@ -2750,7 +2806,7 @@ async function walkDeleteSel(r: SelRange, text: string, then?: string): Promise<
   try { net = await walkCursor(target); } finally { selBusy = null; }
   if (net === null || !net) {
     clearSel('walk-fail');
-    toast('선택한 범위를 확인하지 못해 지우지 않았어요', true);
+    toast('선택한 범위를 확인하지 못해 지우지 않았습니다', true);
     return;
   }
   // 걸어 온 쪽의 반대로 지운다 — 오른끝에서 왼끝으로 왔으면 앞으로 지우기, 왼끝에서 왔으면 백스페이스.
@@ -2764,7 +2820,7 @@ function copySel(): boolean {
   const r = selRange();
   if (!r) return false;
   //  #5332 — 지우기와 같은 잣대: 고른 뒤 그 행들이 바뀌었으면(밀림을 못 맞췄다) 엉뚱한 글을 복사하지 않는다.
-  if (selStale(r)) { clearSel('stale-row'); toast('화면이 바뀌어 선택을 취소했어요', true); return false; }
+  if (selStale(r)) { clearSel('stale-row'); toast('화면이 바뀌어 선택을 취소했습니다', true); return false; }
   const { text } = selText(r);
   if (!text) return false;
   copyText(text, false, true);
@@ -2893,7 +2949,7 @@ async function extendSelToInput(dir: -1 | 1): Promise<void> {
   drawSel();
   let net: number | null = null;
   try { net = await walkCursor(goal); } finally { selBusy = null; }
-  if (net === null) { toast('입력의 끝을 찾지 못했어요', true); dlog('sel-walk', 'input-fail dir=' + dir); }
+  if (net === null) { toast('입력한 글의 끝을 찾지 못했습니다.', true); dlog('sel-walk', 'input-fail dir=' + dir); }
   drawSel();
 }
 /** ⌘A — 입력이 여러 행이면 입력 전체(앵커=끝, 커서를 처음까지 걷는다). 한 행이면 종전 그대로(Home/End). */
@@ -2972,7 +3028,7 @@ async function adoptXtermSel(r: { s: Pos; e: Pos }): Promise<boolean> {
   drawSel();
   let net: number | null = null;
   try { net = await walkCursor(goal); } finally { selBusy = null; }
-  if (net === null) { removeSelEls(); toast('고른 자리를 찾지 못해 그대로 두었어요', true); return false; }
+  if (net === null) { removeSelEls(); toast('고른 위치를 찾지 못해 그대로 두었습니다', true); return false; }
   selAnchor = { x: anchor.x, y: anchor.y, snap: snapRows(anchor), base: curBase() };
   dlog('sel-adopt', 'rows=' + (r.e.y - r.s.y + 1) + ' walk=' + net);
   drawSel();
@@ -3169,8 +3225,8 @@ function emitInput(d: string): void {
   //  먼저 넣은 경로의 파일이 아직 올라가는 중이면 Enter 를 맡는다(#6694). 저절로 나가는 답 · 화면 넘기기는 맡은 동안에도 그대로 지난다.
   if (!isAutoReply(d) && !/^\x1b\[[56]~$/.test(d)) {
     const r = enterHold.offer(d);
-    if (r.act === 'hold') { dlog('hold', 'enter'); noteHold(true); toast('파일을 다 올리면 바로 보낼게요. Esc 를 누르면 보내지 않아요.'); }
-    if (r.act === 'cancel') { dlog('hold', 'cancel'); noteHold(false); toast('보내기를 멈췄어요.'); }
+    if (r.act === 'hold') { dlog('hold', 'enter'); noteHold(true); toast('파일을 다 올리면 바로 보내겠습니다. Esc를 누르면 보내지 않습니다.'); }
+    if (r.act === 'cancel') { dlog('hold', 'cancel'); noteHold(false); toast('보내기를 멈췄습니다.'); }
     if (r.act !== 'pass') { playInputs(r.send); return; }
   }
   if (opBusy) { opQueue.push(d); return; }
@@ -3250,7 +3306,7 @@ function runAppSelOp(kind: 'del' | 'cut' | 'replace', from: AsPos, to: AsPos, g:
     // 앱이 다른 곳을 칠했거나 안 칠했다 — 지우지 않는다. 앱에 남은(어긋난) 선택은 캐럿 클릭으로 거둔다:
     //  남겨 두면 사람이 이어 누르는 Backspace 가 앱에서 **그 어긋난 범위**를 지운다.
     dlog('asel-abort', kind);
-    toast(kind === 'cut' ? '선택이 화면과 맞지 않아 지우지는 않았어요 — 클립보드엔 복사됐어요' : '선택이 화면과 맞지 않아 지우지 않았어요 — 다시 선택해 주세요', true);
+    toast(kind === 'cut' ? '선택한 글이 화면과 맞지 않아 지우지 않았습니다. 클립보드에는 복사했습니다' : '선택한 글이 화면과 맞지 않아 지우지 않았습니다. 다시 선택해 주세요', true);
     const g2 = aselGeom();
     if (g2 && !alreadyLit) sendPress(() => clickSeq(g2.caret), g2.caret, g2.caret, boxFingerprint(g2.s, g2.b), () => endOp());
     else endOp();
@@ -3353,7 +3409,7 @@ function handleAppSelKey(e: any): boolean {
     // 우리 선택이 없으면 앱이 칠해 둔 선택(마우스)을 자른다 — 이미 칠해져 있으니 끌기 없이 ⌫ 만.
     const h = scanHighlight(g.s, g.b);
     if (h) { const r = cellsToRange(g.s, h.first, h.last); runAppSelOp('cut', r.from, r.to, g, true); return true; }
-    if (appDragSelect) { toast('입력칸 안의 글자만 잘라낼 수 있어요 — 대화 글은 ⌘C 로 복사하세요', true); return true; }
+    if (appDragSelect) { toast('입력칸 안의 글자만 잘라낼 수 있습니다. 대화 글은 ⌘C로 복사하세요', true); return true; }
     return false; // 자를 게 없다 — 키는 종전대로(Windows Ctrl+X 는 앱의 단축키일 수 있다)
   }
   return false;
@@ -3421,7 +3477,7 @@ function doUndo(): void {
     sendInput(SEQ.undo); dlog('undo', 'app cmd=' + cmd); return;
   }
   const e = undoStack.pop();
-  if (!e) { toast('되돌릴 것이 없어요'); return; }
+  if (!e) { toast('되돌릴 작업이 없습니다.'); return; }
   undoBusy = true;
   try {
     if (e.k === 'yank') sendInput(SEQ.yank);                 // 앱의 kill-ring 에서 되붙인다
@@ -3433,10 +3489,10 @@ function doUndo(): void {
 function doRedo(): void {
   // Claude의 네이티브 undo는 그 앱의 자체 이력을 쓰므로 웹이 안전하게 역연산할 근거가 없다.
   // Codex와 구 Claude의 웹 합성 경로는 아래에서 실제 텍스트를 재적용한다.
-  if (nativeUndoOk(lastKnownState ? lastKnownState.cmd : '')) { toast('이 버전의 Claude 입력창은 다시하기를 제공하지 않아요', true); return; }
+  if (nativeUndoOk(lastKnownState ? lastKnownState.cmd : '')) { toast('이 버전의 Claude에서는 되돌린 글을 다시 살릴 수 없습니다.', true); return; }
   const next = undoStack.peekRedo();
-  if (!next) { toast('다시할 것이 없어요'); return; }
-  if (next.k === 'yank' || (next.k === 'typed' && !next.text)) { toast('이 삭제는 안전하게 다시할 수 없어요', true); return; }
+  if (!next) { toast('다시 실행할 작업이 없습니다.'); return; }
+  if (next.k === 'yank' || (next.k === 'typed' && !next.text)) { toast('이 작업은 다시 실행할 수 없습니다. 글을 직접 지워 주세요.', true); return; }
   const e = undoStack.redo();
   if (!e) return;
   undoBusy = true;
@@ -4174,7 +4230,7 @@ function paintQuestion(q: CodexQuestion | null) {
     },
   });
   if (q.kind === 'pending') {
-    questionBar.append(el('strong', { text: '코덱스 질문 ' + q.count + '개' }), button('답변하기  ⇧←', QUESTION_LEFT, 'primary'));
+    questionBar.append(el('strong', { text: '코덱스 질문 ' + q.count + '개' }), button(IS_MOBILE ? '답변하기' : '답변하기 ⇧←', QUESTION_LEFT, 'primary'));
     return;
   }
   const screen = term.element?.querySelector('.xterm-screen');
@@ -4193,10 +4249,11 @@ function paintQuestion(q: CodexQuestion | null) {
     questionRows.addEventListener('mouseup', e => e.stopPropagation());
     screen.append(questionRows);
   }
-  const hint = q.choices.length ? '답을 누르거나 ↑ ↓ 로 고른 뒤 Enter를 누르세요.' : '답을 입력한 뒤 Enter를 누르세요.';
+  const hint = IS_MOBILE ? (q.choices.length ? '답을 누르세요.' : '답을 입력해 보내세요.')
+    : q.choices.length ? '답을 누르거나 ↑ ↓로 고른 뒤 Enter를 누르세요.' : '답을 입력한 뒤 Enter를 누르세요.';
   questionBar.append(el('span', { text: hint }),
-    button(q.previous ? '이전 질문  ⇧→' : '입력창으로  ⇧→', QUESTION_RIGHT));
-  if (q.next) questionBar.append(button('다음 질문  ⇧←', QUESTION_LEFT));
+    button((q.previous ? '이전 질문' : '입력창으로') + (IS_MOBILE ? '' : ' (⇧와 오른쪽 방향키)'), QUESTION_RIGHT));
+  if (q.next) questionBar.append(button(IS_MOBILE ? '다음 질문' : '다음 질문 ⇧←', QUESTION_LEFT));
 }
 
 export function setupQuestionBar(pane: HTMLElement) {
@@ -4226,6 +4283,8 @@ function scanScreen() {
     }
     mpicksEl.replaceChildren(...btns);
     mpicksEl.hidden = n === 0;
+    mpicksEl.setAttribute('style', '--n:' + (n || 1));
+    mkeysEl.classList.toggle('picking', n > 0); mkeysEl.classList.toggle('many', n > 5);
     //  줄을 옆으로 밀어 둔 채였으면 번호가 화면 밖 맨 앞에 붙는다 — 번호가 새로 서면 줄을 처음으로 되돌린다.
     if (n > 0) mkeysEl.scrollLeft = 0;
   }
@@ -4320,7 +4379,7 @@ function scheduleScan() { if (!scanTimer) scanTimer = setTimeout(scanScreen, 150
 //   못 찾으면 거기서 멈춘다(모르는 채로 계속 누르면 엉뚱한 방식에서 멈춘다).
 //   ⚠ 한 번에 하나만 돈다 — 바꾸는 동안(최대 6 × 450ms) 또 고르면 두 줄의 Shift+Tab 이 섞여 엉뚱한 방식에서 멈춘다. 그땐 누르지 않고 'busy'.
 let modeSwitching = false;
-const MODE_BUSY_MSG = '앞서 고른 방식으로 바꾸는 중이에요. 끝난 뒤 다시 골라 주세요.';
+const MODE_BUSY_MSG = '앞서 고른 방식으로 바꾸는 중입니다. 끝난 뒤 다시 골라 주세요.';
 export async function switchModeTo(target, deps?) {
   if (modeSwitching) return 'busy';
   modeSwitching = true;
@@ -4344,17 +4403,17 @@ export async function switchModeTo(target, deps?) {
   } finally { modeSwitching = false; }
 }
 function openModeSheet() {
-  if (!TERM_UI.permModes) { toast(TERM_UI.label + ' 에는 고를 일하는 방식이 없어요', true); return; }   // #5332 — 단추가 감춰지기 전 눌린 경우
+  if (!TERM_UI.permModes) { toast(TERM_UI.label + '에는 고를 수 있는 작업 방식이 없습니다.', true); return; }   // #5332 — 단추가 감춰지기 전 눌린 경우
   if (modeSwitching) { toast(MODE_BUSY_MSG); return; }
   const cur = detectMode(screenTail(8));
   const pick = async (k) => {
     close();
     const r = await switchModeTo(k);
-    if (r === 'ok') toast('일하는 방식: ' + modeName(k));
+    if (r === 'ok') toast(`작업 방식을 [${modeName(k)}](으)로 바꿨습니다.`);
     else if (r === 'busy') toast(MODE_BUSY_MSG);
-    else if (r === 'unknown') toast('지금 방식을 읽지 못했어요. 화면 맨 아래 상태 줄이 보일 때 다시 해 주세요.', true);
-    else if (r === 'stuck') toast('바뀐 것을 확인하지 못해 멈췄어요. 화면 맨 아래 상태 줄을 확인해 주세요.', true);
-    else toast('이 세션에서는 «' + modeName(k) + '» 방식을 쓸 수 없어요.', true);
+    else if (r === 'unknown') toast('지금 작업 방식을 읽지 못했습니다. 화면 맨 아래에 상태 줄이 보일 때 다시 시도하세요.', true);
+    else if (r === 'stuck') toast('바뀐 것을 확인하지 못해 멈췄습니다. 화면 맨 아래 상태 줄을 확인해 주세요.', true);
+    else toast('이 세션에서는 [' + modeName(k) + '] 방식을 쓸 수 없습니다.', true);
   };
   const rows = MODES.map((m) => el('button', { class: 'mmode' + (m.key === cur ? ' on' : ''), type: 'button', onclick: () => { if (m.key !== cur) pick(m.key); else close(); } },
     el('span', { class: 'mmode-t' }, el('b', { text: m.name }), el('span', { class: 'd', text: m.desc })),
@@ -4362,7 +4421,7 @@ function openModeSheet() {
   const close = mSheet('일하는 방식', [
     el('p', { class: 'mset-lead', text: TERM_UI.label + '가 일할 때 무엇을 묻고 무엇을 바로 할지 고릅니다.' }),
     el('div', { class: 'mset-group' }, ...rows),
-    el('p', { class: 'mset-note', text: '컴퓨터에서 Shift+Tab 으로 바꾸던 것과 같아요. 고르면 그 방식이 될 때까지 바꿔 줍니다.' }),
+    el('p', { class: 'mset-note', text: '고르면 이 세션의 일하는 방식이 바뀝니다.' }),
   ]);
 }
 // 화면 글자를 '고를 수 있는 글'로 — 폰에선 xterm 캔버스 위 꾹 누르기가 안 먹으니, 최근 화면·스크롤백을 일반 텍스트로
@@ -4376,7 +4435,7 @@ function openCopySheet() {
   } catch (_) { /* noop */ }
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   const text = lines.join('\n');
-  const pre = el('pre', { class: 'copy-sheet-pre', text: text || '(화면에 글자가 없어요)' });
+  const pre = el('pre', { class: 'copy-sheet-pre', text: text || '(화면에 글자가 없습니다)' });
   const back = el('div', { class: 'pop-back', onclick: (e) => { if (e.target === back) back.remove(); } },
     el('div', { class: 'pop copy-sheet' },
       el('div', { class: 'copy-sheet-head' }, el('h3', { text: '화면 글자 · 최근 ' + lines.length + '줄' }),
@@ -4438,6 +4497,7 @@ export function setupMobileDock(mainEl) {
     modeKey,
     iconKey('화면 글자 고르기·복사', ['M9 8h11v12H9zM5 16H3V3h12v2'], openCopySheet),
     iconKey('붙여넣기', ['M9 4H5v17h14V4h-4M9 2h6v5H9z'], mobilePasteIn));
+  for (const b of [...mkeysEl.children].slice(-3)) b.classList.add('idle');   // 번호를 고르는 동안 접는 셋(terminal.html .mkeys.picking)
   mcompEl = el('textarea', { class: 'mcomp', rows: '1', placeholder: '여기에 쓰고 보내기',
     autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'enter', 'aria-label': '터미널에 보낼 글' });
   msendEl = tbtn('', '보내기', mobileSend);
@@ -4483,13 +4543,13 @@ export function setupMobileDock(mainEl) {
   applyMobileDock();
 }
 function mobilePasteIn() {
-  if (!(navigator.clipboard && navigator.clipboard.readText)) { toast('브라우저가 붙여넣기 읽기를 막았어요 — 입력칸을 꾹 눌러 붙여넣으세요.', true); return; }
+  if (!(navigator.clipboard && navigator.clipboard.readText)) { toast('브라우저가 붙여넣기를 막았습니다. 입력칸을 길게 눌러 붙여넣으세요.', true); return; }
   navigator.clipboard.readText().then((t) => {
     if (!mcompEl) return;
     const v = mcompEl.value; const st = mcompEl.selectionStart ?? v.length;
     mcompEl.value = v.slice(0, st) + t + v.slice(mcompEl.selectionEnd ?? v.length);
     mobileGrow(); mcompEl.focus();
-  }).catch(() => toast('붙여넣기를 못 읽었어요 — 입력칸을 꾹 눌러 붙여넣으세요.', true));
+  }).catch(() => toast('클립보드를 읽지 못했습니다. 입력칸을 길게 눌러 붙여넣으세요.', true));
 }
 // 입력 바의 글 상자에 글을 캐럿 자리에 끼워 넣는다(#4229 — 첨부 경로). 바가 없거나 꺼져 있으면 false(호출자가 PTY 로 보낸다).
 function insertIntoComposer(text) {
@@ -4528,7 +4588,7 @@ export async function attachFilesToAgent(files) {
   for (const f of [...(files || [])]) {
     if (!f) continue;
     if (f.size > ATTACH_ASK_BYTES && typeof confirm === 'function'
-      && !confirm((f.name || '파일') + ' 은 ' + Math.round(f.size / 1048576) + 'MB 예요. 올릴까요? (AI 는 사진·문서만 읽어요)')) continue;
+      && !confirm((f.name || '파일') + ' 은 ' + Math.round(f.size / 1048576) + 'MB 입니다. 올릴까요? (AI는 사진·문서만 읽습니다)')) continue;
     const file = await prepareAttachment(f);
     const job = queueUpload(file, 'uploads', dropName(file), f);
     if (!job) continue;
@@ -4551,7 +4611,7 @@ async function prepareAttachment(file) {
     const blob: any = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('encode'))), 'image/jpeg', 0.9));
     return new File([blob], (file.name || 'photo').replace(HEIC_RE, '') + '.jpg', { type: 'image/jpeg' });
   } catch (_) {
-    toast('HEIC 사진을 그대로 올려요 — AI 가 못 읽으면 사진 앱에서 JPEG 로 저장해 다시 올려 주세요', true);
+    toast('HEIC 사진을 그대로 올립니다. AI가 읽지 못하면 사진 앱에서 JPEG로 저장해 다시 올려 주세요', true);
     return file;
   }
 }
@@ -4589,7 +4649,7 @@ function renderTabbar() {
   tabbarEl.replaceChildren();
   for (const t of tabs) {
     const btn = el('button', { class: 'tab' + (t.id === activeId ? ' active' : ''), 'data-id': t.id, onclick: () => setActive(t.id) }, t.label);
-    if (t.closable) btn.append(el('span', { class: 'x', text: '×', onclick: (e) => { e.stopPropagation(); closeTab(t.id); } }));
+    if (t.closable) btn.append(el('span', { class: 'x', glyph: '×', onclick: (e) => { e.stopPropagation(); closeTab(t.id); } }));
     tabbarEl.append(btn);
   }
 }
@@ -4630,11 +4690,11 @@ function shareUrlFor(rel) {
 }
 async function copyShareLink(rel, isDir) {
   const url = shareUrlFor(rel);
-  const who = shareRoot === 'personal' ? '개인 폴더라 이 링크는 나만 열 수 있어요' : '볼 권한이 있는 팀원이 열 수 있어요';
+  const who = shareRoot === 'personal' ? '개인 폴더라 이 링크는 나만 열 수 있습니다' : '볼 권한이 있는 팀원이 열 수 있습니다';
   try {
     if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error('no clipboard');
     await navigator.clipboard.writeText(url);
-    toast((isDir ? '폴더' : '파일') + ' 링크 복사 — ' + who);
+    toast((isDir ? '폴더' : '파일') + ' 링크를 복사했습니다. ' + who);
   } catch (_) {
     // 자동 복사가 막혔으면(비보안 컨텍스트 등) 주소를 보여준다 — 아무 일도 안 일어나면 고장으로 읽힌다.
     window.prompt('아래 주소를 복사해 보내세요', url);
@@ -4662,8 +4722,8 @@ async function loadDir(p) {
       // .sz 는 폴더에서도(빈 값으로) 항상 그린다 — 이 span 의 margin-left:auto 가 오른쪽 액션들을 끝으로 밀기
       //  때문이다(terminal.html .exp-item .sz). 폴더에서 빼면 🔗 가 이름 바로 옆에 붙어 열이 어긋난다.
       el('span', { class: 'sz', text: isDir ? '' : fmtSize(it.size) }),
-      shareRel ? el('span', { class: 'exp-dl exp-share', text: '🔗', title: '링크 복사', onclick: (e) => { e.stopPropagation(); copyShareLink(shareRel, isDir); } }) : null,
-      it.type === 'file' ? el('span', { class: 'exp-dl', text: '⬇', title: '다운로드', onclick: (e) => { e.stopPropagation(); downloadFile(childPath, it.name); } }) : null);
+      shareRel ? el('span', { class: 'exp-dl exp-share', glyph: '🔗', title: '링크 복사', onclick: (e) => { e.stopPropagation(); copyShareLink(shareRel, isDir); } }) : null,
+      it.type === 'file' ? el('span', { class: 'exp-dl', glyph: '⬇', title: '다운로드', onclick: (e) => { e.stopPropagation(); downloadFile(childPath, it.name); } }) : null);
     list.append(row);
   }
 }
@@ -4677,7 +4737,7 @@ async function downloadFile(p, name) {
     const url = URL.createObjectURL(blob);
     const a = el('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
-  } catch (e) { toast('다운로드 실패: ' + e.message, true); }
+  } catch (e) { toast('내려받지 못했습니다. ' + e.message, true); }
 }
 // 파일 탐색기의 [업로드]·끌어놓기 — 지금 보는 폴더로 원래 이름 그대로 올린다(같은 이름의 파일은 덮어쓴다 — 종전 그대로).
 //  진행은 터미널 끌어놓기와 같은 칸이 보여 준다(#5361 — 종전엔 다 올라간 뒤에야 «업로드: 이름» 알림 하나뿐이었다).
@@ -4701,8 +4761,8 @@ function startUpload() {
 async function newFolder() {
   const name = prompt('새 폴더 이름'); if (!name || !name.trim()) return;
   const rel = (curDir ? curDir + '/' : '') + name.trim();
-  try { await api(sUrl('/mkdir?path=' + encodeURIComponent(rel)), { method: 'POST' }); toast('폴더 생성: ' + name.trim()); loadDir(curDir); }
-  catch (e) { toast('생성 실패: ' + e.message, true); }
+  try { await api(sUrl('/mkdir?path=' + encodeURIComponent(rel)), { method: 'POST' }); toast(`「${name.trim()}」 폴더를 만들었습니다.`); loadDir(curDir); }
+  catch (e) { toast('폴더를 만들지 못했습니다. ' + e.message, true); }
 }
 // 끌기가 드롭존을 벗어났나(#3948). dragleave 의 target 은 «포인터가 떠난 요소» 라서, 존을 덮은 자식(xterm 캔버스·
 //  스크롤 영역·목록 줄) 위에서 존이나 프레임 밖으로 나가면 target 은 존 자신이 아니다. 종전 판정 `e.target === 존` 은
@@ -4782,9 +4842,9 @@ async function openPreview(p, name, shareRel?) {
   const bar = el('div', { class: 'preview-bar' },
     el('span', { class: 'preview-bar-nm', title: name, text: name }),
     el('span', { class: 'preview-bar-sp' }),
-    shareRel ? el('a', { class: 'tbtn', href: shareUrlFor(shareRel), target: '_blank', rel: 'noopener', title: '자료 보기(새 탭) — 미리보기 · 정보 · 내려받기', text: '↗ 자료 보기' }) : null,
-    shareRel ? el('button', { class: 'tbtn', text: '🔗 링크', title: '링크 복사', onclick: () => copyShareLink(shareRel, false) }) : null,
-    el('button', { class: 'tbtn', text: '⬇ 다운로드', onclick: () => downloadFile(p, name) }));
+    shareRel ? el('a', { class: 'tbtn', href: shareUrlFor(shareRel), target: '_blank', rel: 'noopener', title: '새 탭에서 자료 보기(미리보기, 정보, 내려받기)', text: '↗ 자료 보기' }) : null,
+    shareRel ? el('button', { class: 'tbtn', glyph: '🔗 링크', title: '링크 복사', onclick: () => copyShareLink(shareRel, false) }) : null,
+    el('button', { class: 'tbtn', glyph: '⬇ 다운로드', onclick: () => downloadFile(p, name) }));
   const pane = el('div', { class: 'preview-pane' }, bar, body);
   addPane(id, name, true, pane);
   if (IMG_RE.test(name)) { renderImage(body, p, name); return; }
@@ -4792,8 +4852,8 @@ async function openPreview(p, name, shareRel?) {
   // 인라인으로 보여줄 수 없는 형식 → 볼 수 있는 곳(자료 보기 화면)으로 보낸다.
   body.replaceChildren(el('div', { class: 'unsupported' },
     el('div', { class: 'unsupported-card' },
-      el('div', { class: 'unsupported-title', text: shareRel ? '이 형식은 자료 보기 화면에서 열려요' : '미리보기를 지원하지 않는 파일' }),
-      el('div', { class: 'unsupported-sub', text: shareRel ? name + ' — PDF·표·음성·영상은 자료 보기 화면(새 탭)이 보여 줍니다.' : name }),
+      el('div', { class: 'unsupported-title', text: shareRel ? '이 형식은 자료 보기 화면에서 열립니다' : '미리보기를 지원하지 않는 파일' }),
+      el('div', { class: 'unsupported-sub', text: shareRel ? name + '. PDF, 표, 음성, 영상은 자료 보기 화면(새 탭)에서 볼 수 있습니다.' : name }),
       el('div', { class: 'unsupported-actions' },
         shareRel ? el('a', { class: 'tbtn', href: shareUrlFor(shareRel), target: '_blank', rel: 'noopener', text: '↗ 자료 보기로 열기' }) : null,
         el('button', { class: 'tbtn', text: '다운로드', onclick: () => downloadFile(p, name) })))));
@@ -4872,22 +4932,22 @@ function openSettingsMobile() {
   const step = (d) => { np.fontSize = Math.max(9, Math.min(30, (Number(np.fontSize) || 14) + d)); sizeV.textContent = String(np.fontSize); commit(); };
   const sizeCtl = el('div', { class: 'mstep' },
     el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 작게', text: '−', onclick: () => step(-1) }), sizeV,
-    el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 크게', text: '+', onclick: () => step(1) }));
+    el('button', { type: 'button', class: 'mstep-b', 'aria-label': '글자 크게', glyph: '+', onclick: () => step(1) }));
   const sel = (opts, cur, on) => { const s2 = el('select', { class: 'mset-sel' }, ...opts.map(([v, t]) => el('option', { value: v, selected: v === cur ? '' : null }, t))); s2.addEventListener('change', () => on(s2.value)); return s2; };
   const fontSel = sel(FONTS.map((f) => [f.v, f.label]), np.fontFamily, (v) => { np.fontFamily = v; commit(); });
   const themeSel = sel(Object.entries(THEMES).map(([k, v]) => [k, themeName(k, v.name)]), np.theme, (v) => { np.theme = v; commit(); });
   const cursorSel = sel([['bar', '막대'], ['block', '네모'], ['underline', '밑줄']], np.cursorStyle, (v) => { np.cursorStyle = v; commit(); });
-  const dockSw = el('input', { type: 'checkbox', class: 'mswitch', role: 'switch', 'aria-label': '아래 입력 줄로 쓰기', checked: np.mobileDock !== false ? '' : null });
+  const dockSw = el('input', { type: 'checkbox', class: 'mswitch', role: 'switch', switch: 'switch' in HTMLInputElement.prototype && CSS.supports('-webkit-touch-callout', 'none') ? '' : null, 'aria-label': '아래 입력 줄로 쓰기', checked: np.mobileDock !== false ? '' : null });
   dockSw.addEventListener('change', () => { np.mobileDock = !!dockSw.checked; commit(); applyMobileDock(); });
   mSheet('터미널 설정', [
     el('div', { class: 'mset-group' },
       row('글자 크기', null, sizeCtl),
-      row('글꼴', '영문 글꼴이에요. 한글은 늘 D2Coding 으로 보여요.', fontSel),
+      row('글꼴', '영문 글꼴입니다. 한글은 늘 D2Coding으로 보입니다.', fontSel),
       row('색', null, themeSel),
       row('커서 모양', null, cursorSel)),
     el('div', { class: 'mset-group' },
-      row('아래 입력 줄로 쓰기', '끄면 터미널 화면에 바로 칩니다. 한글이 깨질 수 있어요.', dockSw)),
-    el('p', { class: 'mset-note', text: '이 폰의 이 브라우저에만 저장돼요.' }),
+      row('아래 입력 줄로 쓰기', '끄면 터미널 화면에 바로 입력합니다. 한글이 깨질 수 있습니다.', dockSw)),
+    el('p', { class: 'mset-note', text: '이 휴대폰의 이 브라우저에만 저장됩니다.' }),
   ]);
 }
 // 폰에서 쓰는 법 — 폰 화면에 실제로 있는 것만 적는다(단축키 표는 컴퓨터용이라 폰에선 뺀다).
@@ -4899,26 +4959,26 @@ function openHelpMobile() {
   mSheet('폰에서 쓰는 법', [
     sec('쓰고 보내기',
       line('아래 글 상자에 쓰고 초록 ↑ 단추를 누르면 ' + ai + '에게 보내집니다.'),
-      line('자판의 줄바꿈은 줄만 바꿔요. 보내지 않습니다.'),
-      line('쓰던 글은 화면이 다시 떠도 남아 있어요.')),
+      line('키보드의 줄바꿈은 줄만 바꿉니다. 보내지 않습니다.'),
+      line('쓰던 글은 화면을 다시 열어도 남아 있습니다.')),
     sec('사진·파일 주기',
-      line('글 상자 왼쪽 + 단추를 누르면 사진 보관함, 사진 찍기, 파일 선택이 뜹니다. 고른 파일이 올라가고 그 위치가 글 상자에 들어가요. 무엇을 할지 덧붙여 보내세요.'),
+      line('입력칸 왼쪽 [+]를 누르면 사진 보관함, 사진 찍기, 파일 선택이 나옵니다. 고른 파일을 올리고 그 경로를 입력칸에 적습니다. 무엇을 할지 덧붙여 보내세요.'),
       line('사진 앱에서 복사한 사진은 글 상자에 붙여넣어도 됩니다.')),
     sec(ai + '가 번호로 물을 때',
-      line('번호를 고르는 질문이 뜨면 글쇠 줄 맨 앞에 번호 단추가 붙습니다. 번호를 누르면 바로 골라져요.'),
+      line('번호를 고르는 질문이 나오면 입력 단추 줄 맨 앞에 번호 단추가 나옵니다. 번호를 누르면 바로 선택됩니다.'),
       line('번호를 눌러도 반응이 없는 목록(설정 화면 등)은 ↑ ↓ 로 옮기고 ⏎ 로 고르거나, Esc 로 나오세요.')),
     sec('글쇠 줄',
       keyRow('Esc', ai + '가 하던 일 멈추기'),
       keyRow('⏎', '빈 Enter 보내기'),
       keyRow('↑ ↓', '이전에 보낸 글 불러오기, 목록에서 위아래로'),
-      keyRow('모드', '일하는 방식(하나씩 묻기, 수정 바로 적용, 계획만, 자동 진행)을 고릅니다. 단추에 지금 방식이 보여요.'),
+      keyRow('모드', '작업 방식(하나씩 묻기, 수정 바로 적용, 계획만, 자동 진행)을 고릅니다. 단추에 지금 방식이 보입니다.'),
       keyRow('← →', '커서 옮기기'),
       keyRow('복사', '화면 글을 골라 복사'),
       keyRow('붙여넣기', '복사해 둔 글을 글 상자에 넣기'),
-      line('글쇠 줄은 옆으로 밀면 뒤쪽 글쇠가 보여요. 미는 동안에는 눌리지 않습니다.')),
+      line('입력 단추 줄을 옆으로 밀면 뒤쪽 단추가 보입니다. 미는 동안에는 눌리지 않습니다.')),
     sec('화면이 이상할 때',
       line('화면이 깨지거나 멈추면 머리줄 ⋯ 에서 터미널 탭의 화면 복구를 누르세요.'),
-      line('입력이 이상하면 아래 단추로 최근 입력 기록을 복사해 알려 주세요. 서버로는 보내지 않아요.'),
+      line('입력이 이상하면 아래 단추로 최근 입력 기록을 복사해 알려 주세요. 서버로는 보내지 않습니다.'),
       el('button', { class: 'mhelp-btn', type: 'button', text: '입력 진단 복사', onclick: () => copyText(diagText(), false, true) }),
       el('p', { class: 'mhelp-fine', text: '빌드 ' + TERMJS_BUILD })),
   ]);
@@ -4958,10 +5018,10 @@ function openSettings() {
       el('div', { class: 'field' }, el('label', { text: '크기(px)' }), sizeI),
       el('div', { class: 'field' }, el('label', { text: '테마' }), themeSel),
       el('div', { class: 'field' }, el('label', { text: '커서' }), cursorSel),
-      el('div', { class: 'field' }, el('label', { text: '마우스 휠 속도 (1~12)' }), speedI),
-      el('div', { class: 'field' }, el('label', { text: '트랙패드 속도 (1 = 손가락 이동만큼)' }), gainI),
-      IS_MOBILE ? el('div', { class: 'field field-row' }, dockI, el('label', { text: '모바일 입력 바 — 아래 입력칸에서 쓰고 보내기(끄면 터미널에 직접 타이핑, 한글이 깨질 수 있어요)' })) : null,
-      el('div', { class: 'field field-row' }, selI, el('label', { text: 'Shift+화살표로 글자 선택 — 선택한 만큼 지우거나 바로 갈아치웁니다(vim 처럼 Shift+화살표를 자기 기능으로 쓰는 프로그램에서는 끄세요)' })),
+      IS_MOBILE ? null : el('div', { class: 'field' }, el('label', { text: '마우스 휠 속도 (1~12)' }), speedI),
+      IS_MOBILE ? null : el('div', { class: 'field' }, el('label', { text: '트랙패드 속도 (1 = 손가락 이동만큼)' }), gainI),
+      IS_MOBILE ? el('div', { class: 'field field-row' }, dockI, el('label', { text: '모바일 입력칸. 아래 입력칸에 쓰고 보냅니다. 끄면 터미널에 직접 입력하며, 한글이 깨질 수 있습니다' })) : null,
+      IS_MOBILE ? null : el('div', { class: 'field field-row' }, selI, el('label', { text: 'Shift와 화살표 키로 글자 선택. 선택한 글자를 지우거나 바꿉니다. vim처럼 이 키를 쓰는 프로그램에서는 끄세요' })),
       el('button', { class: 'tbtn pop-close', text: '닫기', onclick: () => back.remove() })));
   document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { back.remove(); document.removeEventListener('keydown', esc); } });
   document.body.append(back);
@@ -4979,10 +5039,10 @@ function openHelp() {
     el('div', { class: 'help-sec-t', text: title }),
     el('div', { class: 'help-list' }, ...items));
   const pop = el('div', { class: 'pop pop-help' },
-    el('button', { class: 'help-x', title: '닫기', text: '✕', onclick: () => back.remove() }),
+    el('button', { class: 'help-x', title: '닫기', glyph: '✕', onclick: () => back.remove() }),
     el('div', { class: 'help-head' },
       el('h3', { text: '사용법 안내' }),
-      el('p', { class: 'help-intro', text: '터미널이 처음이어도 이것만 알면 입력이 훨씬 빨라져요.' })),
+      el('p', { class: 'help-intro', text: '터미널이 처음이어도 이것만 알면 입력이 훨씬 빨라집니다.' })),
     el('div', { class: 'help-body' },
       sec('이전에 친 명령 다시 쓰기',
         kb(['↑ ↓'], '바로 전에 입력한 명령들을 위/아래로 불러오기'),
@@ -4994,37 +5054,37 @@ function openHelp() {
         kb(['Ctrl E'], '줄 맨 끝으로')),
       sec('잘못 친 것 지우기',
         kb(['Ctrl U'], '지금 친 줄을 통째로 지우기'),
-        kb(['Alt ⌫'], '커서 앞 단어 하나 지우기 (Mac은 Option+⌫ · Windows에서 Ctrl+W는 탭이 닫혀요)'),
+        kb(['Alt ⌫'], '커서 앞 단어 하나 지우기 (Mac은 Option+⌫, Windows에서 Ctrl+W를 누르면 탭이 닫힙니다)'),
         kb(['Ctrl K'], '커서 오른쪽을 끝까지 지우기')),
       sec('화면 · 실행',
-        kb(['Ctrl L'], '화면 비우기 (위로 스크롤하면 남아 있음)'),
+        kb(['Ctrl L'], '화면 비우기 (위로 스크롤하면 다시 볼 수 있습니다)'),
         kb(['Ctrl C'], '멈춘·실행 중인 명령 강제 중단'),
         kb(['휠 ↑'], '위로 스크롤해 지난 출력 보기')),
       sec('복사',
-        kb(['드래그 → ⌘/Ctrl C'], '드래그로 선택한 뒤 복사 — 자동 복사는 없어요(클립보드 안 덮임)'),
-        kb(['더블클릭'], '단어 하나만 빠르게 — 세 번 누르면 그 줄 전체가 선택됩니다'),
+        kb(['드래그한 뒤 ⌘C 또는 Ctrl+C'], '드래그해 선택한 뒤 복사합니다. 자동으로 복사하지 않아 클립보드가 바뀌지 않습니다'),
+        kb(['더블클릭'], '단어 하나를 선택합니다. 세 번 누르면 그 줄 전체를 선택합니다'),
         //  #5332 — 아래 셋은 마우스를 쥐는 앱(클로드 전체화면)의 사정이다. codex 는 마우스를 안 쥐어 끌기가 곧 웹 선택이고,
         //   앱의 Ctrl+C 는 복사가 아니라 입력 지우기·종료다 — 그 화면에 «Claude» 문구를 띄우지 않는다.
         ...(TERM_UI.appMouse ? [
           kb(['Shift 드래그'], TERM_UI.label + ' 안에서 선택이 잘 안 될 때는 Shift 누른 채 드래그'),
-          kb([TERM_UI.label + ' 복사'], TERM_UI.label + ' 가 복사한 내용은 내 컴퓨터 클립보드에도 자동으로 올라가요'),
-          kb(['⌘C (선택 없이)'], TERM_UI.label + ' 화면에서 선택 없이 ⌘C 를 눌러도 ' + TERM_UI.label + ' 가 종료되지 않아요'),
+          kb([TERM_UI.label + ' 복사'], TERM_UI.label + '가 복사한 내용은 내 컴퓨터 클립보드에도 자동으로 복사됩니다'),
+          kb(['⌘C (선택 없이)'], TERM_UI.label + ' 화면에서 선택 없이 ⌘C 를 눌러도 ' + TERM_UI.label + '가 종료되지 않습니다'),
         ] : [
-          kb(['입력칸 끌기'], '입력 중인 글을 끌어 고르면 ⌘X 오려 두기 · ⌫ 지우기 · 그 위에 치기 · ⌘V 갈아 붙이기가 돼요'),
-          kb(['⌘A'], '입력 중인 글 전체 고르기 — 한 번 더 누르면 화면 전체'),
+          kb(['입력칸 끌기'], '입력 중인 글을 끌어서 고르면 ⌘X 잘라내기 · ⌫ 지우기 · 그 위에 입력하기 · ⌘V 붙여넣기가 됩니다'),
+          kb(['⌘A'], '입력 중인 글을 모두 선택합니다. 한 번 더 누르면 화면 전체를 선택합니다'),
         ])),
       // 파일 전달은 이 화면에서 가장 안 알려진 기능이라 별도 섹션으로 앞에 둔다(#1235 — 종전엔 '파일 탐색기' 한 줄이 전부였다).
       sec('파일·이미지 주기',
         tool('끌어다 놓기', '화면 아무 데나 놓으면 ' + uploadDestLabel() + '(uploads/)에 올라가고 그 경로가 입력창에 들어갑니다'),
-        tool('붙여넣기', '캡처한 이미지는 ⌘V(Windows 는 Ctrl+V)로 바로 — 같은 방식으로 전달됩니다'),
-        tool('폰에서', '입력 바의 📎 단추로 사진·파일을 고르면 같은 방식으로 전달됩니다 — 글 상자는 꾹 눌러 복사·붙여넣기가 되고, 사진 앱에서 복사한 이미지를 붙여넣어도 돼요'),
-        tool('보낼 때', '경로 뒤에 설명을 적고 Enter 를 눌러야 클로드가 읽습니다 (자동 전송 안 함)')),
+        tool('붙여넣기', '캡처한 이미지는 ⌘V(Windows는 Ctrl+V)로 바로 붙여넣습니다. 같은 방식으로 전달됩니다'),
+        tool('폰에서', '입력칸의 📎 단추로 사진이나 파일을 고르면 같은 방식으로 전달됩니다. 입력칸을 길게 누르면 복사하거나 붙여넣을 수 있고, 사진 앱에서 복사한 이미지도 붙여넣을 수 있습니다'),
+        tool('보낼 때', '경로 뒤에 설명을 적고 Enter를 눌러야 클로드가 읽습니다. 자동으로 보내지 않습니다')),
       sec('문제가 생겼을 때',
-        tool('입력 진단 복사', '입력이 이상할 때(키만 눌러도 같은 문자열이 들어가는 등) 아래 버튼으로 최근 입력 기록을 복사해 제보에 붙여 주세요 — 서버로는 전송되지 않아요'),
-        el('button', { class: 'tbtn', text: '🔍 입력 진단 복사', onclick: () => copyText(diagText(), false, true) }),
-        tool('실행 중 빌드', TERMJS_BUILD + ' — 제보 시 이 값을 함께 알려 주세요(옛 캐시로 테스트하는 오인 방지)')),
+        tool('입력 진단 복사', '입력이 이상하면(예: 아무 키나 눌러도 같은 글자가 들어감) 아래 버튼으로 최근 입력 기록을 복사해 제보에 붙여 주세요. 서버로는 보내지 않습니다'),
+        el('button', { class: 'tbtn', glyph: '🔍 입력 진단 복사', onclick: () => copyText(diagText(), false, true) }),
+        tool('실행 중 빌드', TERMJS_BUILD + '. 제보할 때 이 값을 함께 알려 주세요')),
       sec('도구 (오른쪽 위 버튼)',
-        tool('질문', '이 세션에서 AI 에게 보낸 질문 전부 — 클릭하면 그 위치로 이동'),
+        tool('질문', '이 세션에서 AI에게 보낸 모든 질문입니다. 누르면 그 위치로 이동합니다'),
         tool('파일 탐색기', '올린 파일 확인·다운로드 (여기에 놓으면 지금 열린 폴더로 업로드)'),
         tool('화면 복구', '화면이 깨지거나 스크롤이 안 될 때 재연결로 복구'),
         tool('환경 설정', '글꼴·크기·테마·커서·스크롤 속도')),
@@ -5088,7 +5148,7 @@ let promptSeek = null; // 진행 중 자동 탐색(동시에 하나만). 사용�
 function cancelPromptSeek(notice?) {
   if (!promptSeek) return;
   promptSeek.stop = true; promptSeek = null;
-  if (notice) toast('질문 위치 이동을 중단했어요');
+  if (notice) toast('질문 위치 이동을 중단했습니다');
 }
 // alt-screen 앱(Claude Code)에 휠업을 보내며 질문을 찾는다. 못 찾으면 보낸 만큼 휠다운으로 원위치(하단 클램프라 초과 무해).
 function seekPromptInApp(needles) {
@@ -5102,7 +5162,7 @@ function seekPromptInApp(needles) {
   let unchanged = 0, last = '';
   const finish = (foundRow) => {
     if (foundRow >= 0) { if (promptSeek === seek) promptSeek = null; flashRow(foundRow); return; }
-    toast('화면 기록에서 이 질문을 찾지 못했어요 — 원래 위치로 돌아갑니다', true);
+    toast('화면 기록에서 이 질문을 찾지 못했습니다. 원래 위치로 돌아갑니다', true);
     // 원위치 복귀(하단 클램프라 초과 무해). seek 를 유지한 채 되감아 사용자 입력이 오면 이것도 즉시 중단된다.
     const back = (left) => {
       if (left <= 0 || seek.stop) { if (promptSeek === seek) promptSeek = null; return; }
@@ -5123,19 +5183,19 @@ function seekPromptInApp(needles) {
       step(iter + 1);
     }, WAIT);
   };
-  toast('질문 위치로 이동 중… (아무 키나 누르면 중단)');
+  toast('질문한 위치로 이동하고 있습니다. 아무 키나 누르면 멈춥니다.');
   step(0);
 }
 function jumpToPrompt(text) {
   cancelPromptSeek();
   const needles = promptNeedles(text);
-  if (!needles.length) { toast('이 질문은 내용이 너무 짧아 위치를 찾을 수 없어요', true); return; }
+  if (!needles.length) { toast('이 질문은 내용이 너무 짧아 위치를 찾을 수 없습니다', true); return; }
   let alt = false, mouseOn = false;
   try { alt = term.buffer.active.type === 'alternate'; } catch (_) { /* noop */ }
   try { mouseOn = !!(term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none'); } catch (_) { /* noop */ }
   if (!alt) { // 셸 등 — 기록이 xterm 스크롤백에 있다
     const y = findRowIn(0, term.buffer.active.length, needles);
-    if (y < 0) { toast('화면 기록에서 이 질문을 찾지 못했어요 — 기록이 밀려났을 수 있어요', true); return; }
+    if (y < 0) { toast('화면 기록에서 이 질문을 찾지 못했습니다. 오래되어 기록에서 지워졌을 수 있습니다', true); return; }
     try { term.scrollToLine(Math.max(0, y - 2)); } catch (_) { /* noop */ }
     flashRow(y);
     return;
@@ -5143,7 +5203,7 @@ function jumpToPrompt(text) {
   if (!mouseOn || sessionEnded || !ws || ws.readyState !== 1) { // alt 인데 휠 전달 불가(연결 끊김 등) — 보이는 화면만 확인
     const b = term.buffer.active;
     const y = findRowIn(b.baseY, term.rows, needles);
-    if (y >= 0) flashRow(y); else toast('지금 화면에선 이 질문을 찾지 못했어요 (세션 연결이 없어 스크롤 탐색 불가)', true);
+    if (y >= 0) flashRow(y); else toast('지금 화면에서 이 질문을 찾지 못했습니다. 세션이 연결돼 있지 않아 지난 기록은 찾을 수 없습니다.', true);
     return;
   }
   seekPromptInApp(needles);
@@ -5156,10 +5216,10 @@ window.livelyJumpToPrompt = function (text) { try { jumpToPrompt(String(text || 
 function openMyPrompts() {
   const head = el('div', { class: 'help-head' },
     el('h3', { text: '💬 이 세션의 질문' }),
-    el('p', { class: 'help-intro', text: '이 세션에서 AI 에게 보낸 질문을 누가 보냈든 최신 순으로. 클릭하면 그 질문 위치로 이동해요.' }));
+    el('p', { class: 'help-intro', text: '이 세션에서 AI에게 보낸 모든 질문입니다. 최신 순이고, 누르면 그 위치로 이동합니다.' }));
   const body = el('div', { class: 'help-body' }, el('div', { class: 'q-empty', text: '불러오는 중…' }));
   const pop = el('div', { class: 'pop pop-help' },
-    el('button', { class: 'help-x', title: '닫기', text: '✕', onclick: () => back.remove() }),
+    el('button', { class: 'help-x', title: '닫기', glyph: '✕', onclick: () => back.remove() }),
     head, body);
   const back = el('div', { class: 'pop-back', onclick: (e) => { if (e.target === back) back.remove(); } }, pop);
   document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { back.remove(); document.removeEventListener('keydown', esc); } });
@@ -5179,7 +5239,7 @@ function openMyPrompts() {
     const prompts = (d && d.prompts) || [];
     const total = (d && d.total) || prompts.length;
     if (!prompts.length) {
-      body.replaceChildren(el('div', { class: 'q-empty', text: (d && d.found) ? '이 세션에서 보낸 질문이 아직 없어요.' : '이 세션의 대화 기록을 찾지 못했어요.' }));
+      body.replaceChildren(el('div', { class: 'q-empty', text: (d && d.found) ? '이 세션에서 보낸 질문이 아직 없습니다.' : '이 세션의 대화 기록을 찾지 못했습니다.' }));
       return;
     }
     const multiAuthor = new Set(prompts.map((p) => p.author).filter(Boolean)).size > 1;
@@ -5193,9 +5253,9 @@ function openMyPrompts() {
       const shown = terms.length ? seq.filter((x) => { const t = x.p.text.toLowerCase(); return terms.every((w) => t.indexOf(w) >= 0); }) : seq;
       cap.textContent = terms.length
         ? (shown.length + ' / ' + total + '개 일치')
-        : (total + '개 질문 · 최신순' + (total > prompts.length ? ' (최근 ' + prompts.length + '개)' : '') + ' — 클릭하면 그 위치로 이동');
+        : (total + '개 질문 · 최신순' + (total > prompts.length ? ' (최근 ' + prompts.length + '개)' : '') + '. 누르면 그 위치로 이동합니다');
       list.replaceChildren();
-      if (!shown.length) { list.append(el('div', { class: 'q-empty', text: '일치하는 질문이 없어요.' })); return; }
+      if (!shown.length) { list.append(el('div', { class: 'q-empty', text: '일치하는 질문이 없습니다.' })); return; }
       shown.forEach((x) => {
         // 작성자 배지 — 이 세션에 질문한 사람이 둘 이상일 때만(혼자 쓴 세션엔 소음).
         const who = multiAuthor && x.p.author ? el('span', { class: 'q-who', title: '이 질문을 보낸 사람', text: x.p.author }) : null;
@@ -5212,7 +5272,7 @@ function openMyPrompts() {
     draw();
     setTimeout(() => { try { search.focus(); } catch (_) { /* noop */ } }, 0); // 터미널이 아니라 검색창이 키를 받게
   }).catch((e) => {
-    body.replaceChildren(el('div', { class: 'q-empty', text: '질문을 불러오지 못했어요 — ' + ((e && e.message) || e) }));
+    body.replaceChildren(el('div', { class: 'q-empty', text: '질문을 불러오지 못했습니다. ' + ((e && e.message) || e) }));
   });
 }
 
@@ -5231,11 +5291,11 @@ export const ME_SLOW_MS = 8000;
 export function slowGateCopy(protocol: string): { title: string; body: string } {
   if (String(protocol) === 'http:') {
     return {
-      title: '연결을 기다리고 있어요',
-      body: '이 주소는 http 라서 브라우저가 같은 주소에 연결을 6개까지만 열어요. 라이블리 탭이 여러 개 열려 있으면 그 탭들이 연결을 모두 쓰고 있을 수 있어요. 쓰지 않는 라이블리 탭을 닫으면 저절로 이어져요.',
+      title: '연결을 기다리고 있습니다',
+      body: '라이블리 탭이 여러 개 열려 있어 연결하지 못하고 있을 수 있습니다. 이 주소(http)에서는 브라우저가 한 번에 6개까지만 연결합니다. 쓰지 않는 라이블리 탭을 닫으면 자동으로 연결됩니다.',
     };
   }
-  return { title: '서버 응답을 기다리고 있어요', body: '응답이 오면 저절로 이어져요. 계속 이 화면이면 다시 시도해 주세요.' };
+  return { title: '서버 응답을 기다리고 있습니다', body: '응답이 오면 자동으로 연결됩니다. 이 화면이 계속 보이면 다시 시도해 주세요.' };
 }
 
 function gateCard(icon: string, title: string, body: string) {
@@ -5249,7 +5309,7 @@ function gateCard(icon: string, title: string, body: string) {
 function gateSlow() { const c = slowGateCopy(location.protocol); gateCard('⏳', c.title, c.body); }
 // 로그인 문제가 아니다 — 네트워크가 끊겼거나 서버가 오류로 답했다. 종전엔 이것도 «로그인이 필요해요» 로 보였다.
 function gateUnreachable(status?: number) {
-  gateCard('⚠️', '서버에 닿지 못했어요',
+  gateCard('⚠️', '서버에 연결하지 못했습니다',
     '네트워크나 서버 상태를 확인한 뒤 다시 시도해 주세요.' + (status ? ` (응답 ${status})` : ''));
 }
 
@@ -5259,10 +5319,10 @@ function gateLogin() {
   document.getElementById('root').replaceChildren(
     el('div', { class: 'gate-card' },
       el('div', { class: 'gate-icon', text: '🔒' }),
-      el('h2', { class: 'gate-title', text: '로그인이 필요해요' }),
+      el('h2', { class: 'gate-title', text: '로그인이 필요합니다' }),
       el('p', { class: 'gate-sub', text: '이 터미널 세션을 열려면 먼저 라이블리에 로그인하세요. 새 탭에서 로그인한 뒤 이 페이지로 돌아와 ‘다시 시도’를 누르면 바로 연결됩니다.' }),
-      el('a', { class: 'gate-cta', href: apiUrl('/ui/'), target: '_blank', rel: 'noopener', text: '새 탭에서 로그인하기 →' }),
-      el('button', { class: 'gate-retry', text: '로그인했어요 — 다시 시도', onclick: () => boot() })));
+      el('a', { class: 'gate-cta', href: apiUrl('/ui/'), target: '_blank', rel: 'noopener', text: '새 탭에서 로그인하기' }),
+      el('button', { class: 'gate-retry', text: '로그인했으면 다시 시도', onclick: () => boot() })));
 }
 
 // 상단 제목(+브라우저 탭 제목)을 세션 이름으로 — 갱신을 한 곳으로 모은다(라이브 반영 공용).
@@ -5299,16 +5359,6 @@ async function loadSessionMeta() {
 //  (프레임 안 로직을 세션 화면으로 복제하지 않는다 — 복제하면 두 벌이 갈린다).
 //  연결 상태는 반대 방향으로 흘려보낸다: statusEl 은 재연결·종료 등 여러 곳에서 바뀌므로 **값을 관측**한다
 //   (호출부마다 손으로 알리면 언젠가 한 군데를 빠뜨린다).
-//  #4135 — 프레임이 마지막으로 본 pane 포그라운드 명령. 부모에게 보내는 상태에 함께 실린다.
-let lastPaneCmd = '';
-let lastPaneShell = false;
-let paneCmdPost: (() => void) | null = null;
-function postPaneCmd(cmd: string, shell: boolean): void {
-  if (cmd === lastPaneCmd && shell === lastPaneShell) return;   // 값이 바뀔 때만 — 상태 마커는 재접속마다 온다
-  lastPaneCmd = cmd; lastPaneShell = shell;
-  if (paneCmdPost) paneCmdPost();
-}
-
 // ── 새 판 자가 적용 (#4562 원준 10-05 «이전에 열었던 세션에서도 적용되게») ─────────────────────────────
 //  셸에는 낡은 화면 자가복구(web/gen-watch.ts)가 있지만 **이 터미널 프레임엔 없었다** — 배포 전에 연 세션은 페이지를 통째로
 //  새로고침하기 전까지 옛 터미널 코드(링크 판정 등)로 돌았다. 그래서 이 프레임이 스스로 묻고 다시 싣는다.
@@ -5343,7 +5393,7 @@ export async function reloadIfNewBuild(why: string): Promise<void> {
     //  #6458 — 폰 입력 줄 · 검색 칸에 쓰는 중이면 미룬다. 글은 남지만(MDRAFT_KEY) 다시 싣는 순간 자판이 내려간다. 다음 재연결 · 다시 보일 때 또 묻는다.
     if (typingInFrame()) return;
     try { sessionStorage.setItem(GEN_RELOADED_KEY, v); } catch (_) { /* noop */ }
-    dlog('gen', why + ' — 새 판 ' + mine + ' → ' + v + ' · 다시 싣는다');
+    dlog('gen', why + '. 새 버전 ' + mine + ' → ' + v + ' · 다시 싣는다');
     location.reload();
   } catch (_) { /* 못 물었다 — 다음 기회에 */ }
 }
@@ -5369,15 +5419,10 @@ function setupEmbedBridge() {
   const post = () => {
     try {
       window.parent.postMessage({ type: 'lively-term-status', text: statusEl.textContent || '',
-        cls: String(statusEl.className || '').replace('status', '').trim(),
-        //  #4135 — 지금 이 pane 에서 도는 것(빈 문자열 = 모름). 세션 화면이 «여기는 셸이다» 안내를 그릴지 말지를
-        //   목록 행이 아니라 **이 값**으로 정한다. 목록은 낡을 수 있고, 이건 tmux 가 방금 말한 사실이다.
-        //  판정도 여기서 한다(paneIsShell 은 이 파일의 지식이다) — 부모가 같은 목록을 다시 짓지 않게.
-        paneCmd: lastPaneCmd, paneShell: lastPaneCmd ? lastPaneShell : null }, location.origin);
+        cls: String(statusEl.className || '').replace('status', '').trim() }, location.origin);
     } catch (_) { /* 부모가 없거나 닫혔다 */ }
     askTick?.();   // #6787 연결 상태가 바뀌었다 — 끊겼으면 «모른다» 로 바꿔 알린다
   };
-  paneCmdPost = post;   // applyPaneState 가 값이 바뀔 때 다시 부른다
   try { new MutationObserver(post).observe(statusEl, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] }); } catch (_) { /* 미지원 — 첫 값만 */ }
   post();
 }
@@ -5566,9 +5611,9 @@ export async function boot() {
   // 셸 구성
   explorerEl = el('aside', { id: 'explorer' },
     el('div', { class: 'exp-head' }, el('span', { text: '파일' }), el('span', { class: 'spacer' }),
-      el('button', { class: 'tbtn', text: '＋폴더', title: '새 폴더', onclick: newFolder }),
-      el('button', { class: 'tbtn', text: '⬆', title: '업로드', onclick: startUpload }),
-      el('button', { class: 'tbtn', text: '⟳', title: '새로고침', onclick: () => loadDir(curDir) })),
+      el('button', { class: 'tbtn', glyph: '＋폴더', title: '새 폴더', onclick: newFolder }),
+      el('button', { class: 'tbtn', glyph: '⬆', title: '업로드', onclick: startUpload }),
+      el('button', { class: 'tbtn', glyph: '⟳', title: '새로고침', onclick: () => loadDir(curDir) })),
     el('div', { id: 'exp-path', class: 'exp-path' }), el('div', { id: 'exp-list' }));
   statusEl = el('span', { class: 'status', text: '연결 중…' });
   // 제목 = 세션 이름(라벨). URL ?label= 이 있으면 즉시 그 이름, 없으면 '터미널' → loadSessionMeta 가 보정. id 는 tooltip.
@@ -5579,7 +5624,7 @@ export async function boot() {
     text: '🗂 프로젝트 페이지', title: '이 세션이 속한 프로젝트 페이지 열기(새 탭)',
     style: 'display:none; text-decoration:none' });
   const toolbar = el('div', { class: 'toolbar' },
-    el('button', { class: 'tbtn', text: '📁 파일 탐색기', title: '파일 탐색기 열기/닫기 (업로드·다운로드)', onclick: toggleExplorer }),
+    el('button', { class: 'tbtn', glyph: '📁 파일 탐색기', title: '파일 탐색기 열기/닫기 (업로드·다운로드)', onclick: toggleExplorer }),
     projectBtnEl, titleEl,
     el('span', { class: 'spacer' }), statusEl,
     // #1018 로 임시로 숨겼던 버튼을 #1062 에서 되살렸다 — 당시 '제대로 작동하지 않던' 원인은 목록 수집이었다:
@@ -5587,9 +5632,9 @@ export async function boot() {
     //  같은 폴더의 다른 대화가 통째로 빠졌다. 이제 전부 합쳐 준다(src/terminal-transcript.ts).
     //  '그 위치로 이동'은 여전히 화면 탐색 휴리스틱이라 못 찾을 수 있는데, 그 경우엔 조용히 실패하지 않고 토스트로 알린다.
     //  ⚠ 이 버튼은 그리드 각 셀(iframe=이 페이지)마다 하나씩 있어야 한다 — 그리드 상단 통합검색은 대체재가 아니다.
-    el('button', { class: 'tbtn', text: '💬 질문', title: '이 세션에서 AI 에게 보낸 질문 전부(누가 보냈든) — 클릭하면 그 위치로 이동', onclick: openMyPrompts }),
-    el('button', { class: 'tbtn', text: '⟳ 화면 복구', title: '화면이 깨지거나 어긋났을 때 재연결로 복구(소프트 새로고침)', onclick: softReconnect }),
-    el('button', { class: 'tbtn', text: '⚙ 환경 설정', onclick: openSettings }),
+    el('button', { class: 'tbtn', text: '💬 질문', title: '이 세션에서 AI에게 보낸 모든 질문입니다(다른 사람이 보낸 것 포함). 누르면 그 위치로 이동합니다', onclick: openMyPrompts }),
+    el('button', { class: 'tbtn', glyph: '⟳ 화면 복구', title: '화면이 깨지거나 어긋났을 때 재연결로 복구(소프트 새로고침)', onclick: softReconnect }),
+    el('button', { class: 'tbtn', glyph: '⚙ 환경 설정', onclick: openSettings }),
     el('button', { class: 'tbtn', text: 'ⓘ 사용법 안내', title: '터미널·단축키 간단 사용법', onclick: openHelp }));
   const host = el('div', { id: 'term-host' });
   termPane = el('div', { class: 'pane active' }, host);
@@ -5784,12 +5829,12 @@ async function maybeRestoreOnOpen(meta) {
   if (mode === 'moved') { goToMoved(meta.movedTo); return true; }   // #2231 — 이어진 세션으로 옮긴다
   if (mode === 'notowner') {
     endSession({ info: true, icon: '↻', title: '이 세션은 멈춰 있습니다.',
-      body: '이어서 여는 건 세션을 만든 사람만 할 수 있어요. 아래 마지막 화면은 그대로 읽고 복사할 수 있습니다.' });
+      body: '세션을 만든 사람만 다시 열 수 있습니다. 아래 마지막 화면은 읽고 복사할 수 있습니다.' });
     return true;
   }
   if (mode === 'loop') {
-    endSession({ info: true, icon: '↻', title: '이어서 열었지만 세션이 곧 다시 종료됐어요.',
-      body: '이어받을 대화를 찾지 못했을 수 있어요(예: 그 대화 기록이 이 폴더에 없음). 아래 버튼으로 다시 시도하면 대화 목록에서 직접 고를 수 있습니다.',
+    endSession({ info: true, icon: '↻', title: '세션을 열었지만 곧 다시 종료됐습니다.',
+      body: '이어받을 대화를 찾지 못했을 수 있습니다(예: 그 대화 기록이 이 폴더에 없음). 아래 버튼을 누르면 대화 목록에서 직접 고를 수 있습니다.',
       restoreBtn: true, restoreLabel: '대화 목록에서 고르기' });
     return true;
   }
@@ -5839,8 +5884,8 @@ function handOffToShell(meta) {
   //   해서는 안 되살린다» · 자동복원 연쇄 상한). 그때 이 배너만 남으면 사람은 오지 않을 «잠시만요» 를 계속 본다.
   //   지금 셸은 이 신호를 받으면 액자를 걷고 대화 화면으로 내려앉으므로(session-chat dropTermFrame) 이 배너는
   //   그 사이 잠깐이거나, 신호를 못 받는 옛 셸에서만 남는다 — 그 경우에도 읽고 누를 수 있는 정확한 말이어야 한다.
-  if (restorable && canRestore) showEndedBar({ info: true, icon: '↻', title: '멈춰 있는 세션이에요.', body: '대화는 그대로 남아 있어요 — 아래에서 이어서 열 수 있습니다.', restoreBtn: true, restoreLabel: '여기서 이어서 열기' });
-  else if (restorable) showEndedBar({ info: true, icon: '↻', title: '멈춰 있는 세션이에요.', body: '이어서 여는 건 세션을 만든 사람만 할 수 있어요.' });
+  if (restorable && canRestore) showEndedBar({ info: true, icon: '↻', title: '멈춰 있는 세션입니다.', body: '대화는 그대로 남아 있습니다. 아래에서 계속할 수 있습니다.', restoreBtn: true, restoreLabel: '여기서 이어서 열기' });
+  else if (restorable) showEndedBar({ info: true, icon: '↻', title: '멈춰 있는 세션입니다.', body: '세션을 만든 사람만 다시 열 수 있습니다.' });
   else showEndedBar({});
   return true;
 }
@@ -5858,7 +5903,7 @@ function goToMoved(movedTo) {
   try { if (ws && ws.readyState <= 1) ws.close(); } catch (_) { /* noop */ }
   if (EMBED && window.parent !== window) {
     try { window.parent.postMessage({ type: 'lively-term-gone', id: SESSION_ID, movedTo: to }, location.origin); } catch (_) { /* 부모가 없거나 닫혔다 */ }
-    showEndedBar({ info: true, icon: '↻', title: '이 세션은 이미 이어졌어요.', body: '이어진 세션으로 옮기고 있습니다 — 잠시만요.' });
+    showEndedBar({ info: true, icon: '↻', title: '이 세션은 이미 다른 세션으로 이어졌습니다.', body: '이어진 세션으로 옮기고 있습니다.' });
     return;
   }
   //  ⚠ 노드 좌표(&node=)를 그대로 이고 간다 — 복원은 **같은 노드**에 릴레이되므로 이어진 세션도 그 노드에 있다.
@@ -6231,28 +6276,29 @@ function wireTermCtxMenu(host: HTMLElement): void {
       const v = Math.max(9, Math.min(30, n));
       const p = prefs(); p.fontSize = v; savePrefs(p);
       term.options.fontSize = v; try { fitTerm(); } catch (_) { /* noop */ }
-      toast('글자 크기 ' + v);
+      toast('글자 크기를 ' + v + '(으)로 바꿨습니다.');
     };
     e.preventDefault(); e.stopPropagation();
     dlog('ctx-copy', plan.copy === 'sel' ? 'xterm len=' + sel.length : plan.copy === 'link' ? 'link len=' + link.length : (plan.copy || 'none'));
     liteMenu(e.clientX, e.clientY, [
-      { label: '복사', hint: plan.copy === 'sel' ? String(sel.length) + '자' : plan.copy === 'app' ? TERM_UI.label + ' 선택' : plan.copy === 'link' ? shortLink(link) : '선택한 글이 없어요', off: !canCopy, run: () => {
+      { label: '복사', hint: plan.copy === 'sel' ? String(sel.length) + '자' : plan.copy === 'app' ? TERM_UI.label + ' 선택' : plan.copy === 'link' ? shortLink(link) : '선택한 글이 없습니다', off: !canCopy, run: () => {
         if (plan.copy === 'sel') copyText(sel, false, true);
         else if (plan.copy === 'app' && copySequence) copyAppSelection(copySequence);
         else if (plan.copy === 'link') copyText(link, false, true);
       } },
       ...(plan.linkRow ? [{ label: '링크 복사', hint: shortLink(link), run: () => copyText(link, false, true) }] : []),
       ...(url ? [{ label: '링크 열기', hint: openHint, run: () => openLinkFromTerminal(url) }] : []),
-      { label: '붙여넣기', hint: '⌘V', off: !secure, run: () => {
-        navigator.clipboard.readText().then((t) => { if (t) pasteReplacingSel(t); }).catch(() => toast('붙여넣기를 못 읽었어요 — ⌘V 로 붙여넣어 주세요.', true));
+      { label: '붙여넣기', hint: IS_MAC ? '⌘V' : 'Ctrl+V', off: !secure, run: () => {
+        navigator.clipboard.readText().then((t) => { if (t) pasteReplacingSel(t); }).catch(() => toast(IS_MOBILE ? '클립보드를 읽지 못했습니다. 입력칸을 길게 눌러 붙여넣어 주세요.' : `클립보드를 읽지 못했습니다. ${IS_MAC ? '⌘V' : 'Ctrl+V'}로 붙여넣어 주세요.`, true));
       } },
-      { label: '전체 선택', hint: '⌘A', run: () => { try { term.selectAll(); } catch (_) { /* noop */ } } },
+      //  맥 밖의 Ctrl+A 는 줄 맨 앞으로 가는 키라(line-edit.ts) 적지 않는다.
+      { label: '전체 선택', hint: IS_MAC ? '⌘A' : '', run: () => { try { term.selectAll(); } catch (_) { /* noop */ } } },
       { sep: true, label: '' },
-      { label: '화면 지우기', hint: '스크롤백만', run: () => { try { term.clear(); } catch (_) { /* noop */ } } },
-      { label: '글자 크게', hint: String(fs) + '→' + Math.min(30, fs + 1), off: fs >= 30, run: () => setFont(fs + 1) },
-      { label: '글자 작게', hint: String(fs) + '→' + Math.max(9, fs - 1), off: fs <= 9, run: () => setFont(fs - 1) },
+      { label: '지난 출력 지우기', run: () => { try { term.clear(); } catch (_) { /* noop */ } } },
+      ...(fs < 30 ? [{ label: '글자 크게', hint: `지금 ${fs}`, run: () => setFont(fs + 1) }] : []),
+      ...(fs > 9 ? [{ label: '글자 작게', hint: `지금 ${fs}`, run: () => setFont(fs - 1) }] : []),
       { sep: true, label: '' },
-      { label: '터미널 설정…', run: () => openSettings() },
+      { label: '터미널 설정', run: () => openSettings() },
     ], '터미널');
   }, true);
 }
@@ -6295,7 +6341,7 @@ async function giveUpReconnect() {
     attempts = 0;                       // 서버가 기다리라고 했다 — 예산을 되돌려준다
     reconnectDelay = retryAfterMs;
     try {
-      statusEl.textContent = '서버가 준비 중입니다 — 잠시 후 자동으로 연결됩니다';
+      statusEl.textContent = '서버가 준비 중입니다. 준비되면 자동으로 연결됩니다';
       statusEl.className = 'status err';
     } catch (_) { /* noop */ }
     reconnectTimer = setTimeout(connectNow, retryAfterMs);
@@ -6358,7 +6404,7 @@ function showEndedBar(o) {
   const old = main.querySelector('.ended-bar');
   if (old) old.remove(); // 복원 시도 중 배너 → 결과 배너로 교체
   const txt = el('span', { class: 'ended-txt' }, el('b', { text: o.title || '이 세션은 종료되었습니다.' }), ' ' + (o.body
-    || '세션이 끝났거나(exit) 삭제되어 서버에 더 이상 없습니다 — 접속 오류가 아닙니다. 아래 마지막 화면은 그대로 읽고 복사할 수 있어요.'));
+    || '세션이 끝났거나 삭제되어 서버에 없습니다. 아래 마지막 화면은 그대로 읽고 복사할 수 있습니다.'));
   const bar = el('div', { class: 'ended-bar' + (o.info ? ' info' : '') }, el('span', { class: 'ended-ic', text: o.icon || '⏹' }), txt);
   if (o.restoreBtn) { // 내가 /exit 로 끝낸 세션 — 되살릴지는 사용자가 정한다(자동 복원 안 함).
     const rb = el('button', { class: 'ended-cta', text: o.restoreLabel || '다시 열기' });
@@ -6367,7 +6413,7 @@ function showEndedBar(o) {
     rb.onclick = () => { rb.disabled = true; rb.textContent = '여는 중…'; restoreThisSession(o.restoreForce); };
     bar.append(rb);
   }
-  bar.append(el('a', { class: 'ended-cta', href: apiUrl('/ui/#/terminal'), target: '_blank', rel: 'noopener', text: '세션 목록 열기 →' }));
+  bar.append(el('a', { class: 'ended-cta', href: apiUrl('/ui/#/terminal'), target: '_blank', rel: 'noopener', text: '세션 목록 열기' }));
   main.insertBefore(bar, panesEl);
 }
 
@@ -6408,14 +6454,14 @@ export function userEndedFacts(f) {
 export function askBannerCopy(f) {
   const x = f || {};
   const tail = ' 대화를 이어서 다시 열 수 있습니다.';
-  if (x.exitedByUser || x.endWhy === 'harness_exit' || x.endWhy === 'stop') return { title: '이 세션은 끝났습니다.', body: '직접 끝낸 세션이에요 —' + tail };
-  if (x.endWhy === 'harness_crash') return { title: '이 세션이 비정상적으로 끝났습니다.', body: 'AI 가 오류로 끝났어요' + (typeof x.endCode === 'number' ? '(종료 코드 ' + x.endCode + ')' : '') + ' —' + tail };
-  if (x.endWhy === 'launch_fail') return { title: '이 세션이 비정상적으로 끝났습니다.', body: 'AI 가 뜨자마자 끝났어요 —' + tail };
-  if (x.endWhy === 'lost') return { title: '이 세션이 비정상적으로 끝났습니다.', body: '끝난 이유를 알 수 없어요 —' + tail };
-  if (x.oomKilled) return { title: '이 세션이 비정상적으로 끝났습니다.', body: '메모리가 모자라 멈췄어요 —' + tail };
-  if (x.stopWhy === 'asking') return { title: '이 세션은 꺼져 있습니다.', body: '답을 기다리다 자동으로 껐어요 —' + tail };
-  if (x.stopWhy === 'done') return { title: '이 세션은 꺼져 있습니다.', body: '작업이 끝나 자동으로 껐어요 —' + tail };
-  if (x.endWhy === 'reclaim') return { title: '이 세션은 꺼져 있습니다.', body: '시스템이 자동으로 껐어요 —' + tail };
+  if (x.exitedByUser || x.endWhy === 'harness_exit' || x.endWhy === 'stop') return { title: '이 세션은 끝났습니다.', body: '직접 끝낸 세션입니다.' + tail };
+  if (x.endWhy === 'harness_crash') return { title: '이 세션이 비정상적으로 끝났습니다.', body: 'AI가 오류로 끝났습니다' + (typeof x.endCode === 'number' ? '(종료 코드 ' + x.endCode + ')' : '') + '.' + tail };
+  if (x.endWhy === 'launch_fail') return { title: '이 세션이 비정상적으로 끝났습니다.', body: 'AI가 실행되자마자 끝났습니다.' + tail };
+  if (x.endWhy === 'lost') return { title: '이 세션이 비정상적으로 끝났습니다.', body: '끝난 이유를 알 수 없습니다.' + tail };
+  if (x.oomKilled) return { title: '이 세션이 비정상적으로 끝났습니다.', body: '메모리가 부족해 멈췄습니다.' + tail };
+  if (x.stopWhy === 'asking') return { title: '이 세션은 꺼져 있습니다.', body: '오래 답을 받지 못해 자동으로 껐습니다.' + tail };
+  if (x.stopWhy === 'done') return { title: '이 세션은 꺼져 있습니다.', body: '작업이 끝나 자동으로 껐습니다.' + tail };
+  if (x.endWhy === 'reclaim') return { title: '이 세션은 꺼져 있습니다.', body: '시스템이 자동으로 껐습니다.' + tail };
   return { title: '이 세션이 방금 끝났습니다.', body: tail.trim() };
 }
 export function goneMode(meta, isNode, alreadyRestored, typed) {
@@ -6473,13 +6519,13 @@ async function onSessionGone() {
     // 복원은 됐는데 그 세션이 곧 또 끝났다. 가장 흔한 원인은 '이어받을 대화가 없음'(claude 가
     //  "No conversation found with session ID: …" 를 뱉고 즉시 종료 → exec 라 tmux 세션도 사라진다).
     //  자동으로 또 되살리면 루프가 되므로, 여기서 멈추고 사용자에게 맡긴다.
-    endSession({ info: true, icon: '↻', title: '이어서 열었지만 세션이 곧 다시 종료됐어요.',
-      body: '이어받을 대화를 찾지 못했을 수 있어요(예: 그 대화 기록이 이 폴더에 없음). 아래 버튼으로 다시 시도하면 대화 목록에서 직접 고를 수 있습니다.',
+    endSession({ info: true, icon: '↻', title: '세션을 열었지만 곧 다시 종료됐습니다.',
+      body: '이어받을 대화를 찾지 못했을 수 있습니다(예: 그 대화 기록이 이 폴더에 없음). 아래 버튼을 누르면 대화 목록에서 직접 고를 수 있습니다.',
       restoreBtn: true, restoreLabel: '대화 목록에서 고르기' });
     return;
   }
   if (mode === 'notowner') {
-    endSession({ info: true, icon: '↻', title: '이 세션은 중단되어 있습니다.', body: '이어서 여는 건 세션을 만든 사람만 할 수 있어요. 아래 마지막 화면은 그대로 읽고 복사할 수 있습니다.' });
+    endSession({ info: true, icon: '↻', title: '이 세션은 중단되어 있습니다.', body: '세션을 만든 사람만 다시 열 수 있습니다. 아래 마지막 화면은 읽고 복사할 수 있습니다.' });
     return;
   }
   if (mode === 'ask') {
@@ -6498,11 +6544,18 @@ async function onSessionGone() {
   if (handOffToShell(meta)) return;
   startRestore(meta);
 }
+/** 되살리는 배너의 까닭(순수, #6909). 서버가 적은 사실만 말한다 — 모르면 재부팅이나 자동 회수라고 짐작하지 않는다. */
+export function restoringWhy(f) {
+  const x = f || {};
+  if (userEndedFacts(x)) return '직접 종료했던 세션입니다.';
+  if (x.endWhy === 'harness_crash' || x.endWhy === 'launch_fail') return 'AI가 오류로 끝났던 세션입니다.';
+  if (x.oomKilled) return '메모리가 부족해 멈췄던 세션입니다.';
+  if (x.stopWhy || x.endWhy === 'reclaim') return '쓰지 않아 자동으로 꺼 둔 세션입니다.';
+  return '멈춰 있던 세션입니다.';
+}
 // 복원 중 배너 — 페이지가 뜰 때(선제)와 4410 뒤(사후)가 같은 말을 하도록 한 곳에 둔다.
 function showRestoringBanner(meta) {
-  const why = meta && meta.exitedByUser ? '직접 종료했던 세션이에요.'
-    : meta && meta.oomKilled ? '메모리가 모자라 멈췄던 세션이에요.'
-    : '재부팅이나 자동 회수로 멈춰 있던 세션이에요.';
+  const why = restoringWhy(endFactsOf(meta));
   showEndedBar({ info: true, icon: '↻', title: '세션을 이어서 여는 중…',
     body: why + ' 같은 폴더·설정으로 다시 열고 대화를 이어받습니다.' });
 }
@@ -6519,13 +6572,13 @@ async function restoreThisSession(force?) {
     //   force 로 한 번 더 눌렀는데도 같은 답이면(force 참) 되풀이하지 않고 사유만 남긴다.
     if (canForceRestore(e) && !force) {
       showEndedBar({
-        title: '상태를 확인하지 못했어요.',
-        body: '이 세션이 있는 곳이 끝난 건지 응답만 늦는 건지 모르는 상태예요. 잠시 뒤 다시 열어 보거나, 그대로 새로 열어 대화를 이어받을 수 있어요.',
+        title: '상태를 확인하지 못했습니다.',
+        body: '이 세션이 끝났는지 응답만 늦는지 알 수 없습니다. 잠시 뒤 다시 열어 보거나, 새로 열어 대화를 이어받을 수 있습니다.',
         icon: '❓', info: true, restoreBtn: true, restoreLabel: '강제로 되살리기', restoreForce: true,
       });
       return;
     }
-    showEndedBar({ title: '열지 못했습니다.', body: (e && e.message || String(e)) + ' — 세션 목록에서 다시 시도해 주세요.' });
+    showEndedBar({ title: '열지 못했습니다.', body: String(e && e.message || e).replace(/[.\s]+$/, '') + '. 세션 목록에서 다시 시도해 주세요.' });
     return;
   }
   // #2231 — 이 id 는 이미 이어졌다(다른 탭·다른 칸이 먼저 눌렀다). **새 세션으로 옮긴다** — 여기서 그냥
@@ -6551,7 +6604,7 @@ async function restoreThisSession(force?) {
     return;
   }
   sessionEnded = true;
-  showEndedBar({ title: '열지 못했습니다.', body: '서버가 새 세션을 돌려주지 않았어요 — 세션 목록에서 다시 시도해 주세요.' });
+  showEndedBar({ title: '열지 못했습니다.', body: '서버가 새 세션을 알려 주지 않았습니다. 세션 목록에서 다시 시도해 주세요.' });
 }
 /** 서버가 «이미 살아 있다»(already) 고 답했을 때 — 복원 화면을 걷고 그 자리에서 재연결한다. */
 function resumeAlive() {
@@ -6574,7 +6627,7 @@ export async function connectNow() {
   //  ⚠ 티켓과 WS 는 **같은 곳**(화면이 놓인 오리진+접두사)으로 간다 — 둘 다 apiUrl 을 탄다. 짝이 갈리면
   //   받는 쪽이 티켓을 모르고, 노드 세션이면 노드까지 못 찾는다(4462). 한쪽만 고치지 마라.
   try { await api('/api/ui/terminal/ticket', { method: 'POST' }); }
-  catch (e) { connecting = false; scheduleReconnect('게이트웨이 응답 없음 — 재연결 중…'); return; }
+  catch (e) { connecting = false; scheduleReconnect('서버가 응답하지 않습니다. 다시 연결하는 중…'); return; }
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const sock = new WebSocket(proto + '://' + location.host + apiUrl('/terminal/ws') + '?session=' + encodeURIComponent(SESSION_ID) + nodeQ('&'));
   sock.binaryType = 'arraybuffer'; // 서버가 raw 바이트(바이너리)로 보냄 → 바이트 레벨 파싱(멀티바이트 경계 안전)
@@ -6685,7 +6738,7 @@ export async function connectNow() {
       //  아래 게이트로 간다(무한 재연결은 여전히 막힘). 리셋은 onopen 이 아니라 **첫 수신 바이트**에서 한다(위 머리말).
       if (++denyRetries <= MAX_DENY_RETRIES) { scheduleReconnect('연결 확인 중…'); return; }
       clearTimeout(reconnectTimer);
-      gate('이 세션에 입장할 수 없습니다.\n\n프로젝트 팀원만 입장할 수 있어요. 또는 이 세션이 더 이상 프로젝트에 연결되어 있지 않을 수 있습니다(폴더 이동·프로젝트 삭제 등). 프로젝트 페이지에서 세션을 다시 확인해 주세요.');
+      gate('이 세션에 입장할 수 없습니다.\n\n프로젝트 팀원만 입장할 수 있습니다. 폴더를 옮겼거나 프로젝트를 지웠다면 이 세션이 프로젝트에 연결되어 있지 않을 수도 있습니다. 프로젝트 페이지에서 이 세션이 있는지 확인해 주세요.');
       return;
     }
     // 4462(노드 오프라인) — 재시도는 **유지**한다(노드가 켜지면 그대로 붙는다. 그게 이 코드의 정책이다).
@@ -6694,10 +6747,10 @@ export async function connectNow() {
     if (e && e.code === 4462) {
       // 초기 구간은 1초 고정으로 촘촘히(위 offlineTries 주석) — 재배포로 노드가 잠깐 끊긴 경우가 대부분이다.
       if (++offlineTries <= OFFLINE_FAST_TRIES) { reconnectDelay = OFFLINE_FAST_MS; attempts = Math.max(0, attempts - 1); }
-      scheduleReconnect('이 세션의 노드가 연결돼 있지 않습니다 — 재연결 중…');
+      scheduleReconnect('이 세션이 있는 컴퓨터에 연결되지 않습니다. 다시 연결하는 중…');
       return;
     }
-    scheduleReconnect(wasConnected ? '연결 끊김 — 재연결 중…' : '재연결 중…');
+    scheduleReconnect(wasConnected ? '연결이 끊겼습니다. 다시 연결하는 중…' : '재연결 중…');
   };
   sock.onerror = () => { /* onclose 가 뒤따른다 */ };
 }

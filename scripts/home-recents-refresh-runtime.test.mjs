@@ -18,6 +18,8 @@
 //  | 펼친 채 새 목록 · 홈을 다시 그림 | 펼친 수가 그대로다                        |
 //  | 자판으로 펼침 · 접음 / 손가락  | 초점이 새 첫 줄 · 제목 줄 단추로 / 옮기지 않는다 |
 //  | 셋 → 넷(보이는 줄은 같다) | [더 보기]가 생긴다                               |
+//  #6565 — 줄의 메뉴. 길게 누르면 사이드바 · 세션 목록과 같은 세션 메뉴가 뜬다(종전엔 «링크 복사» 하나뿐이었다)
+//  | 처음 그린 줄 · 새것이 끼어든 뒤 | 줄마다 제 세션의 표(data-ctx=session · data-sid)를 단다 |
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -50,6 +52,8 @@ async function exercise() {
   const input = host.querySelector(".v2-launch-in"); input.focus();
   const r = { before: host.querySelectorAll(".v2-phone-home-recents").length };
   Home.refreshHomeRecents(host, data([sess("a", 1)]));
+  const marks = () => [...host.querySelectorAll(".v2-phone-home-session")].map((x) => x.dataset.ctx + ":" + x.dataset.sid);
+  r.markOne = marks();
   r.one = rows(); r.nextIsApps = !!host.querySelector(".v2-phone-home-recents + .v2-home-apps");
   Home.refreshHomeRecents(host, data([sess("a", 10), sess("b", 20), sess("c", 30)]));
   const three = data([sess("a", 10), sess("b", 20), sess("c", 30)]), kept = host.querySelector(".v2-phone-home-session");
@@ -61,6 +65,7 @@ async function exercise() {
   r.later = kept.isConnected && document.activeElement === kept && kept.querySelector("time").textContent !== was && rows()[0] === "새 이름";
   r.laterBusy = host.querySelector(".v2-phone-home-statuses").textContent; input.focus();
   Home.refreshHomeRecents(host, data([...three.sessions, sess("new", 0, { stateKey: "busy" })]));
+  r.markAdded = marks();
   r.added = rows(); r.sections = host.querySelectorAll(".v2-phone-home-recents").length;
   r.busy = host.querySelector(".v2-phone-home-statuses").textContent;
   Home.refreshHomeRecents(host, data([sess("a", 10, { trashedAt: "2026-12-23" })]));
@@ -103,6 +108,8 @@ const r = JSON.parse(out.text);
 assert.ok(!r.error, r.error);
 assert.equal(r.before, 0, "처음엔 세션이 없어 칸도 없다");
 assert.deepEqual(r.one, ["세션 a"]);
+assert.deepEqual(r.markOne, ["session:a"], "홈의 세션 줄을 길게 누르면 세션 메뉴가 떠야 한다");
+assert.deepEqual(r.markAdded, ["session:new", "session:a", "session:b"], "새 세션이 끼어들어도 줄마다 제 세션을 가리킨다");
 assert.ok(r.nextIsApps, "«최근 세션» 은 «최근에 연 앱» 바로 위에 선다");
 assert.ok(r.same, "바뀐 것이 없으면 줄을 갈지 않는다");
 assert.ok(r.later, "같은 세션들이면 글자만 고치고 줄은 두어야 한다 — 누르는 순간 줄이 갈리면 그 누름이 사라진다");

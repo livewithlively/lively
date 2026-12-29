@@ -18,7 +18,7 @@ export const actorKey = (a: Pick<ActorRef, "system" | "externalId">): string => 
 
 export interface ConversationRow { id: number; system: string; installation_id: string; conversation_key: string; agent_key: string | null; audience: Audience }
 /** 대화의 말이 아니라 맡긴 일이면 그 할 일(contract WorkBrief). */
-export interface RunWork { agentKey: string; routine: string | null; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
+export interface RunWork { /** #6830 위탁이면 그 접수 기록(org_task)의 번호 — 띄우고 끝맺는 것은 실행 코어가 아니라 delegated-live.ts 가 한다. */ delegated?: number; agentKey: string; routine: string | null; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
 /** 서버가 원요청에서 파생한 대화 인계. 실행 기록·개인 권한·도구 결과는 대상에게 복사하지 않는다. */
 export interface Relay {
   trail: string[];
@@ -50,6 +50,10 @@ export interface WaitRow {
 const RUN_COLS = `id, conversation_id, state, source_event, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, attachments, context, agent, identity,
   policy_version, account, visible_to, held_text, result_text, error_code, error_message, cancel_requested_at, cancel_by, approvals, last_seq, created_at, started_at, ended_at, updated_at, to_jsonb(org_agent_run)->'work' AS work, to_jsonb(org_agent_run)->'relay' AS relay`;
 const SEG_COLS = `id, run_id, n, why, state, executor, exec_ref, policy_version, identity, tools, resumed_from, outcome, attempts, updated_at, to_jsonb(org_agent_run_segment)->'moved' AS moved`;   // moved 는 새 칸이다 — 이관이 끝나기 전에도 읽힌다
+/** 위탁의 실행이 사는 자리의 열쇠(뒤에 접수 번호) — 답할 자리가 없다. */
+export const DELEGATED_PLACE = "lively:task:";
+/** 위탁의 실행이 아닌 것 — 위탁은 접수 기록으로 센다 · 보인다(runs.ts). work 칸으로 가르지 않는다 — 이관 전에는 없는 칸이고, 행을 통째로 옮겨 읽으면 표를 훑는 조회가 느리다. */
+export const NOT_DELEGATED = (row: string): string => `${row}.audience->>'placeKey' NOT LIKE '${DELEGATED_PLACE}%'`;
 const num = <T extends Record<string, unknown>>(r: T | undefined, keys: string[]): T | null =>
   r ? { ...r, ...Object.fromEntries(keys.map((k) => [k, r[k] == null ? null : Number(r[k])])) } : null;
 const runOf = (r: Record<string, unknown> | undefined): RunRow | null => num(r, ["id", "conversation_id"]) as RunRow | null;
@@ -76,7 +80,7 @@ export async function finishInbound(c: Tx, id: number, conversationId: number, r
 export async function forgetInbound(id: number, db: Db = itemsPool): Promise<void> { await db.query(`DELETE FROM org_agent_inbound WHERE id=$1`, [id]); }
 /** 그 사람이 지난 한 시간에 새로 맡긴 일. */
 export async function newRunsLastHour(c: Tx, key: string): Promise<number> {
-  return Number((await one(c, `SELECT count(*)::int AS n FROM org_agent_run WHERE requester_key=$1 AND created_at > now() - interval '1 hour'`, [key]))?.n ?? 0);
+  return Number((await one(c, `SELECT count(*)::int AS n FROM org_agent_run WHERE requester_key=$1 AND created_at > now() - interval '1 hour' AND ${NOT_DELEGATED("org_agent_run")}`, [key]))?.n ?? 0);
 }
 /** 지난 하루에 신호(봇 글)로 깨운 그 에이전트의 일. */
 export async function signalsLastDay(c: Tx, agentKey: string): Promise<number> {
@@ -142,7 +146,7 @@ export async function getRun(db: Db, id: number): Promise<RunRow | null> { retur
 export async function seenRuns(memberId: string, o: { admin: boolean; open: boolean; limit: number; id?: number }): Promise<Array<RunRow & { mine: boolean }>> {
   return (await q(itemsPool,
     `SELECT * FROM (SELECT ${RUN_COLS}, COALESCE(requester_member=$1 AND requester->'actor'->>'assurance'='proven', false)
-          OR (mode='autonomous' AND audience->>'placeKey' LIKE 'lively:work:%' AND COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1)) AS mine FROM org_agent_run) r
+          OR (mode='autonomous' AND audience->>'placeKey' LIKE 'lively:work:%' AND COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1)) AS mine FROM org_agent_run WHERE ${NOT_DELEGATED("org_agent_run")}) r
       WHERE (mine OR $2::boolean OR COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1))
         AND ($3::boolean IS FALSE OR ended_at IS NULL) AND ($4::bigint IS NULL OR id=$4) ORDER BY id DESC LIMIT $5`,
     [memberId, o.admin, o.open, o.id ?? null, o.limit]).catch((e) => { if (notMigrated(e)) return []; throw e; })).map((r) => runOf(r) as RunRow & { mine: boolean });
@@ -361,11 +365,12 @@ export async function pastRuns(conversationId: number, beforeRunId: number, agen
 /** 줄 선 · 이어 갈 실행이 있는데 도는 것이 없는 대화. */
 export async function stalledConversations(limit = 100): Promise<number[]> {
   return (await q(itemsPool,
-    `SELECT DISTINCT r.conversation_id AS id FROM org_agent_run r WHERE r.ended_at IS NULL AND r.state IN ('queued','resuming')
+    `SELECT DISTINCT r.conversation_id AS id FROM org_agent_run r WHERE r.ended_at IS NULL AND r.state IN ('queued','resuming') AND ${NOT_DELEGATED("r")}
         AND NOT EXISTS (SELECT 1 FROM org_agent_run a WHERE a.conversation_id=r.conversation_id AND a.ended_at IS NULL AND a.state IN ('starting','running')) LIMIT $1`, [limit])).map((r) => Number(r.id));
 }
-export async function openSegments(limit = 200): Promise<SegmentRow[]> {
-  return (await q(itemsPool, `SELECT ${SEG_COLS} FROM org_agent_run_segment WHERE state<>'ended' ORDER BY id LIMIT $1`, [limit])).map((r) => segOf(r)!);
+/** 그 실행기의 열린 구간. */
+export async function openSegments(executor: string, limit = 200): Promise<SegmentRow[]> {
+  return (await q(itemsPool, `SELECT ${SEG_COLS} FROM org_agent_run_segment WHERE state<>'ended' AND executor=$1 ORDER BY id LIMIT $2`, [executor, limit])).map((r) => segOf(r)!);
 }
 export async function overdueWaits(limit = 100): Promise<WaitRow[]> {
   return (await q(itemsPool, `SELECT ${WAIT_COLS} FROM org_agent_wait WHERE state='open' AND answer_by < now() ORDER BY id LIMIT $1`, [limit])).map((r) => waitOf(r)!);

@@ -26,14 +26,14 @@ export const CLAUDE_CONNECTOR_STATUS_LABEL: Readonly<Record<string, string>> = {
 /** 확인 실패 사유 → 사람 말. 모르는 사유는 뭉뚱그려 «확인하지 못했어요» — 내부 코드를 그대로 보이지 않는다. */
 export function scanErrorText(error: string | null | undefined): string {
   switch (String(error || '')) {
-    case 'not-logged-in': return 'Claude 에 로그인돼 있지 않아요.';
-    case 'not-claude-ai-login': return 'Claude 계정이 아니라 API 키로 로그인돼 있어 커넥터가 보이지 않아요.';
-    case 'no-cli': return '이 자리에 Claude Code 가 없어요.';
-    case 'timeout': return '확인하는 데 시간이 너무 오래 걸렸어요.';
-    case 'no-capacity': return '지금 자리가 모자라 확인하지 못했어요. 잠시 뒤 다시 해 주세요.';
-    case 'no-claude-ai-connectors': return '수집 실행에서 Claude 커넥터가 하나도 보이지 않았어요.';
-    case 'unconfirmed-empty': return '연결해 둔 앱이 한 번에 모두 보이지 않았어요. 로그인이 풀렸을 수도 있어 한 번 더 확인하면 반영합니다.';
-    default: return '확인하지 못했어요.';
+    case 'not-logged-in': return 'Claude에 로그인돼 있지 않습니다.';
+    case 'not-claude-ai-login': return 'Claude 계정이 아니라 API 키로 로그인돼 있어 커넥터가 보이지 않습니다.';
+    case 'no-cli': return '이 컴퓨터에 Claude Code가 없습니다.';
+    case 'timeout': return '확인하는 데 시간이 너무 오래 걸렸습니다.';
+    case 'no-capacity': return '서버 용량이 부족해 확인하지 못했습니다. 잠시 뒤 다시 해 주세요.';
+    case 'no-claude-ai-connectors': return '수집 실행에서 Claude 커넥터가 하나도 보이지 않았습니다.';
+    case 'unconfirmed-empty': return '연결해 둔 앱이 한 번에 모두 보이지 않았습니다. 로그인이 풀렸을 수도 있어 한 번 더 확인하면 반영합니다.';
+    default: return '확인하지 못했습니다.';
   }
 }
 

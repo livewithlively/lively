@@ -15,8 +15,8 @@
 //  ① sessionMetaCmds·sessionWindowCmds — createSession 과 되채우기가 **같은 목록**을 쓴다
 //     (한쪽에만 새 표식을 더하면 되채운 세션이 그 표식만 없는 채로 남는다).
 //  ② metaHealCmds — DB desired 행(정본)으로 그 목록을 다시 만든다. DB 에 없는 값(@box_runtime)은 짓지 않는다.
-//  ⚠ #4135 — 그래서 되채워진 codex 세션은 모드 표식을 잃는다(→ 옛 기본인 app-server 로 읽힌다). 그쪽으로 틀리면
-//   «대화창이 스레드를 잡으려다 부딪힌다»(보이는 실패)이고, 반대로 틀리면 «셸에 프롬프트가 실행된다»(조용한 사고)다.
+//  ⚠ #4135 — 그래서 되채워진 codex 세션은 표식을 잃고, 없앤 대화 모드로 열린 세션으로 읽힌다(legacy-chat-session.ts). 그쪽으로 틀리면
+//   «말을 받을 수 없다»(보이는 실패)이고, 반대로 틀리면 «셸에 프롬프트가 실행된다»(조용한 사고)다.
 //  ③ needsMetaHeal — «DB 행이 있는데 tmux @box_harness 가 비었다» 일 때만 참. 표식을 박는 생성 경로는 전부 @box_harness 를
 //     박으므로(createSession · node/tasks) 그 빈 값은 «표식 묶음이 안 돌았다» 의 표지다. 상시세션은 DB 행이 없어 해당 없다.
 //  ④ makeMetaHealGate — 세션당 쿨다운. 목록 폴링은 뷰어 수만큼 돌므로 되채우기가 폴링마다 나가지 않게.
@@ -33,10 +33,8 @@ export interface SessionMetaValues {
   label: string;
   harness: string;
   /**
-   * 이 세션이 **어느 모드로 떴나**(@box_runtime). **DB 에 없는 값**이라 되채우기는 넘기지 않는다 — 모르는 것을 짓지 않는다.
-   *  · "chat"       — 하네스 무관 대화 런타임(#2439). pane 은 셸.
-   *  · "app-server" — codex 대화 런타임(#2055). pane 은 셸.
-   *  · "terminal"   — pane 에 TUI 가 떴다(#4135 — codex 의 새 기본. 이 값이 있어야 «옛 세션(표식 없음)» 과 갈린다).
+   * 세션 표식(@box_runtime). **DB 에 없는 값**이라 되채우기는 넘기지 않는다 — 모르는 것을 짓지 않는다.
+   *  새 codex 세션만 "terminal" 을 적는다 — 없앤 대화 모드로 열린 옛 세션(표식 없음)과 가른다(legacy-chat-session.ts stampForNew).
    */
   runtime?: string;
   kind: string;
@@ -97,7 +95,7 @@ export type HealRow = Pick<SessionState, "owner" | "label" | "harness" | "kind" 
 /**
  * (순수) DB desired 행 → 되채울 명령. 표식 목록 + 창·기록 범위 옵션.
  *  · 이름은 목록 파싱이 줄·탭으로 가르므로 createSession 의 cleanLabel 과 같은 규칙으로 다듬는다(비면 id).
- *  · @box_runtime 은 싣지 않는다(DB 에 없다 — 모르면 배포 기본을 따르는 것이 종전 규약이다, deliver-prompt.ts).
+ *  · @box_runtime 은 싣지 않는다(DB 에 없다).
  */
 export function metaHealCmds(id: string, row: HealRow): TmuxCmd[] {
   const label = String(row.label || "").replace(/[\t\n\r]/g, " ").trim().slice(0, 80) || id;

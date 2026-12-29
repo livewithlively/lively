@@ -99,7 +99,7 @@ test("W5 링크 착지 화면 — 못 찾으면 옛 링크 풀기를 물어 새 
   const nf = fp.slice(fp.indexOf("if (!entry) {"), fp.indexOf("if (entry.type === 'dir')"));
   assert.match(nf, /const to = arrived \? null : await movedTo\(root, rel\);/, "넘어온 자리에서 또 따라가면 고리가 생긴다");
   assert.match(nf, /location\.replace\(fileLinkHash\(root, to\)\)/, "새 자리로 넘기지 않는다(또는 뒤로가기에 옛 주소를 남긴다)");
-  before(nf, "await movedTo(", "이 링크의 대상을 찾을 수 없어요", "못 찾음 안내를 먼저 그리고 넘긴다");
+  before(nf, "await movedTo(", "이 링크의 대상을 찾을 수 없습니다", "못 찾음 안내를 먼저 그리고 넘긴다");
   assert.match(fp, /api\('\/api\/ui\/terminal\/browse\/moved\?' \+ browseQs\(root, rel\)\)/);
 });
 

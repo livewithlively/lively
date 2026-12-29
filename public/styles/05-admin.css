@@ -202,6 +202,7 @@
 .ov-box.ov-confirm .ov-head { margin-bottom: 10px; }
 .ov-box.ov-confirm.danger .ov-head h3 { border-left: 3px solid var(--coral); padding-left: 10px; }
 .ov-confirm-body { display: flex; flex-direction: column; gap: 7px; }
+.ov-confirm-body .ov-prompt-in { width: 100%; box-sizing: border-box; }
 .ov-confirm-msg { margin: 0; font-size: 14px; line-height: 1.6; color: var(--ink); }
 .ov-confirm-line { margin: 0; font-size: 13px; line-height: 1.6; color: var(--ink-note); }
 .ov-confirm-note { margin: 2px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--muted); background: var(--bg-tint); border-radius: 8px; padding: 8px 10px; }

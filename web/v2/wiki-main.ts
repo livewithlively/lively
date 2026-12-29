@@ -10,9 +10,12 @@
 //  편집 · 크게는 종전 문서 화면(#/k/<name>)으로 간다 — 문서 화면이 곧 에디터다(#764).
 import { absTime, api, el, hasScope, personDisplayName, personFace, relTime, renderMarkdown, replaceKids, state, sv } from '../core.js';
 import { icon } from './icons.js';
-import { showCtxMenu, type CtxRow } from './ctx-menu.js';
+import { showCtxMenu, showRowMenu, type CtxRow } from './ctx-menu.js';
+import { bindCtx } from './ctx-registry.js';
+import { wikiDocMenu } from '../wiki-doc-menu.js';   // #6565 — 문서 메뉴 한 벌(클래식 목록 · 문서 화면과 같은 것)
 import { openInAside } from './aside-slot.js';
 import { embedUrl } from './apps.js';
+import { PHONE_MQ, phoneWidth } from '../lib/phone-layout.js';
 import { WIKI_GROUP_BYS, WIKI_TYPE_LABEL, groupWikiDocs, peekBody, pickNewDocs, pinGuest, visibleDocs, weekNewCount, wikiScopeOf,
   type WikiDocLike, type WikiGroupBy, type WikiScope } from '../lib/wiki-list.js';
 
@@ -160,14 +163,14 @@ function paint(host: HTMLElement, route: string): void {
         ...WIKI_GROUP_BYS.filter((b) => b.key === 'none').map(row)], { title: '묶기', sub: '묶음 안은 최근에 고친 순' });
     } }, icon('layers', 'v2-sa-ic'), el('span', { text: byLabel }), pathIcon(IC_DOWN, 'v2-sa-ic sm'));
   const setType = (t: string): void => { ui.type = t; fetchList(host, sc, ui); repaint(); };
-  const filterBtn = el('button', { class: 'v2-sa-tb ic' + (ui.type ? ' on' : ''), type: 'button', 'aria-haspopup': 'menu', 'aria-label': '거르개', title: '유형으로 거릅니다',
+  const filterBtn = el('button', { class: 'v2-sa-tb ic' + (ui.type ? ' on' : ''), type: 'button', 'aria-haspopup': 'menu', 'aria-label': '필터', title: '유형으로 거릅니다',
     onclick: (ev: MouseEvent) => {
       const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
       showCtxMenu(r.left, r.bottom + 4, [{ label: '모든 유형', checked: !ui.type, run: () => setType('') }, { label: '', sep: true },
-        ...Object.keys(WIKI_TYPE_LABEL).map((t): CtxRow => ({ label: WIKI_TYPE_LABEL[t], checked: ui.type === t, run: () => setType(t) }))], { title: '거르개', sub: '유형' });
+        ...Object.keys(WIKI_TYPE_LABEL).map((t): CtxRow => ({ label: WIKI_TYPE_LABEL[t], checked: ui.type === t, run: () => setType(t) }))], { title: '필터', sub: '유형' });
     } }, icon('sliders', 'v2-sa-ic'));
   const typeChip = ui.type ? el('button', { class: 'v2-sa-chip blue on', type: 'button', title: '거르기를 풉니다', onclick: () => setType('') },
-    el('span', { text: `유형 ${typeLabel(ui.type)} ×` })) : null;
+    el('span', { glyph: [`유형 ${typeLabel(ui.type)}`, '×'] })) : null;
   const reviewChip = reviewN ? el('a', { class: 'v2-sa-chip warn', href: '#/knowledge/review', title: '검토 대기 화면에서 승인하거나 반려합니다' },
     el('span', { text: `검토 대기 ${fmt(reviewN)}` })) : null;
   const search = ui.searching || ui.q
@@ -180,19 +183,35 @@ function paint(host: HTMLElement, route: string): void {
         onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape') { ui.q = ''; ui.searching = false; repaint(); } } })
     : el('button', { class: 'v2-sa-tb ic', type: 'button', 'aria-label': '찾기', title: '문서 찾기', onclick: () => { ui.searching = true; repaint(); host.querySelector<HTMLElement>('[data-pick="q"]')?.focus(); } }, icon('search', 'v2-sa-ic'));
   const newHref = '#/knowledge/new' + (cat ? '?category=' + encodeURIComponent(cat.key) : '');
-  const tools = el('div', { class: 'v2-sa-tools' }, byBtn, filterBtn, typeChip, reviewChip, el('span', { class: 'sp' }), search,
+  //  휴대폰(#6920) — 찾기 · 새 문서는 제목 줄 오른쪽에 선다(세션 목록과 같은 자리).
+  const phone = phoneWidth(host, () => repaintIfShown(host));
+  const finding = ui.searching || !!ui.q;
+  const acts = [search,
+    phone && finding ? el('button', { class: 'v2-sa-cancel', type: 'button', text: '취소', onclick: () => { const had = !!ui.q; ui.q = ''; ui.searching = false; if (had) fetchList(host, sc, ui); repaint(); } }) : null,
     el('a', { class: 'v2-sa-new', href: newHref, title: cat ? `${cat.name} 분류로 새 문서를 씁니다` : '새 문서를 하나 씁니다' },
-      icon('plus', 'v2-sa-ic'), el('span', { text: '새 문서' })));
+      icon('plus', 'v2-sa-ic'), el('span', { text: '새 문서' }))];
+  const tools = el('div', { class: 'v2-sa-tools' }, byBtn, filterBtn, typeChip, reviewChip, ...(phone ? [] : [el('span', { class: 'sp' }), ...acts]));
+  if (phone) {
+    top.classList.toggle('finding', finding);
+    if (finding) top.replaceChildren(...acts.filter((x): x is HTMLElement => !!x));
+    else {
+      top.querySelectorAll('.crumb, .sl').forEach((n: Element) => n.remove());
+      top.append(el('span', { class: 'sp' }), ...acts.filter((x): x is HTMLElement => !!x));
+    }
+  }
 
   // ── 「새로 들어온 지식」 카드 ──
+  const menuOf = (d: WkDoc) => wikiDocMenu(d, { peek: ui.peek === d.name ? null : () => openPeek(d.name), pin: () => pinDoc(d, ui, repaint),
+    after: () => { fetchList(host, sc, ui); repaint(); }, deleted: () => { if (ui.peek === d.name) ui.peek = ''; fetchList(host, sc, ui); repaint(); } });
+  const withMenu = (d: WkDoc, node: HTMLElement): HTMLElement => { bindCtx(node, () => menuOf(d)); return node; };
   const cards = pickNewDocs(rows, 4);
   const newSec = cards.length ? el('section', { class: 'v2-sa-now', 'aria-label': '새로 들어온 지식' },
     el('div', { class: 'v2-sa-now-h' }, el('b', { text: '새로 들어온 지식' }), week ? el('span', { class: 'c', text: `이번 주 ${fmt(week)}` }) : null),
-    el('div', { class: 'v2-sa-cards' }, ...cards.map((d) => el('button', { class: 'v2-sa-card v2-wk-card' + (ui.peek === d.name ? ' on' : ''), type: 'button', 'data-doc': d.name,
+    el('div', { class: 'v2-sa-cards' }, ...cards.map((d) => withMenu(d, el('button', { class: 'v2-sa-card v2-wk-card' + (ui.peek === d.name ? ' on' : ''), type: 'button', 'data-doc': d.name,
       onclick: () => openPeek(d.name), ondblclick: () => go(d.name) },
       el('div', { class: 'k' }, el('i', { class: 'dot', 'aria-hidden': 'true' }), el('span', { class: 'cn', text: d.category_name || '분류 없음' })),
       el('div', { class: 't', text: d.title || d.name }),
-      el('div', { class: 'p', text: [typeLabel(d.type), relTime(d.created_at) + ' 들어옴'].filter(Boolean).join(' · ') }))))) : null;
+      el('div', { class: 'p', text: [typeLabel(d.type), relTime(d.created_at) + ' 들어옴'].filter(Boolean).join(' · ') })))))) : null;
 
   // ── 묶음별 목록 ──
   const order: string[] = [];
@@ -203,15 +222,11 @@ function paint(host: HTMLElement, route: string): void {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;   // ⌘ · Ctrl · Shift 클릭은 브라우저 몫(새 탭 · 새 창)
       ev.preventDefault(); ev.stopPropagation(); openPeek(d.name);
     };
-    const more = el('button', { class: 'v2-sa-more', type: 'button', 'aria-label': '더 보기', title: '미리보기 · 우측 사이드바에 고정 · 문서 화면',
+    const more = el('button', { class: 'v2-sa-more', type: 'button', 'aria-label': '더 보기', title: '더 보기',
       onclick: (ev: MouseEvent) => {
         ev.stopPropagation();
-        const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-        showCtxMenu(r.right - 200, r.bottom + 4, [
-          { label: '미리보기', icon: 'eye', run: () => openPeek(d.name) },
-          { label: '우측 사이드바에 고정', icon: 'pin', run: () => pinDoc(d, ui, repaint) },
-          { label: '문서 화면으로 열기', icon: 'open', run: () => go(d.name) },
-        ], { title: d.title || d.name });
+        const m = menuOf(d);
+        showRowMenu(ev.currentTarget as HTMLElement, m.rows, { title: m.title });
       } }, icon('more', 'v2-sa-ic'));
     const who = String(d.updated_by || '');
     const row = el('div', { class: 'v2-sa-row v2-wk-row' + (ui.peek === d.name ? ' on' : ''), role: 'button', tabindex: '0', 'data-doc': d.name },
@@ -240,12 +255,12 @@ function paint(host: HTMLElement, route: string): void {
     if (!closed) g.rows.forEach((d) => list.append(rowOf(d)));
   }
   const filtered = !!(ui.q.trim() || ui.type);
-  const empty = unknownCat ? '이 분류를 찾지 못했어요. 지워졌거나 주소가 바뀌었을 수 있어요.'
+  const empty = unknownCat ? '이 분류를 찾지 못했습니다. 지워졌거나 주소가 바뀌었을 수 있습니다.'
     : !ld || (ld.loading && !ld.at) ? '불러오는 중…'
-    : ld.err && !rows.length ? '목록을 불러오지 못했어요. ' + ld.err
+    : ld.err && !rows.length ? '목록을 불러오지 못했습니다. ' + ld.err
     : rows.length ? ''
-    : filtered ? '이 조건에 맞는 문서가 없어요. 찾는 말이나 유형을 바꿔 보세요.'
-    : sc.kind === 'index' ? '인덱스에 꽂힌 문서가 없어요.' : sc.kind === 'cat' ? '이 분류에 든 문서가 없어요.' : '아직 문서가 없어요. ＋ 새 문서로 첫 문서를 써 보세요.';
+    : filtered ? '이 조건에 맞는 문서가 없습니다. 찾는 말이나 유형을 바꿔 보세요.'
+    : sc.kind === 'index' ? '인덱스에 꽂힌 문서가 없습니다.' : sc.kind === 'cat' ? '이 분류에 든 문서가 없습니다.' : '아직 문서가 없습니다. ＋ 새 문서로 첫 문서를 써 보세요.';
   const left = ld && ld.hasMore ? Math.max(0, ld.total - rows.length) : 0;
 
   // ── 사이드 피크 ──
@@ -297,8 +312,8 @@ function renderPeek(d: WkDoc, ui: View, order: string[], repaint: () => void): H
   const b = peekBody(cur && cur.k ? cur.k.body_md : '', title);
   const who = String(k.updated_by || '');
   const body = !cur || (!cur.k && !cur.err) ? el('p', { class: 'v2-sa-note', text: '문서를 불러오는 중…' })
-    : cur.err ? el('p', { class: 'v2-sa-note', text: '문서를 불러오지 못했어요. [크게]로 문서 화면에서 열어 보세요.' })
-    : b.empty ? el('p', { class: 'v2-sa-note', text: '본문이 없는 문서예요.' })
+    : cur.err ? el('p', { class: 'v2-sa-note', text: '문서를 불러오지 못했습니다. [크게]로 문서 화면에서 열어 보세요.' })
+    : b.empty ? el('p', { class: 'v2-sa-note', text: '본문이 없는 문서입니다.' })
     : el('div', { class: 'md-rendered v2-wk-md' }, renderMarkdown(b.md.length > 60000 ? b.md.slice(0, 60000) : b.md));
   return el('aside', { class: 'v2-sa-peek v2-wk-peek', 'aria-label': `${title} 미리보기`, 'data-doc': d.name },
     el('div', { class: 'v2-sa-ph' },
@@ -307,7 +322,7 @@ function renderPeek(d: WkDoc, ui: View, order: string[], repaint: () => void): H
       ib(pathIcon(IC_UP, 'v2-sa-ic'), '이전 문서 (↑)', () => step(-1), i <= 0),
       ib(pathIcon(IC_DOWN, 'v2-sa-ic'), '다음 문서 (↓)', () => step(1), i < 0 || i >= order.length - 1),
       canEdit ? el('a', { class: 'ibt', href: docHref(d.name), title: '문서 화면에서 바로 고칩니다' }, icon('pen', 'v2-sa-ic sm'), el('span', { text: '편집' })) : null,
-      el('button', { class: 'ibt', type: 'button', title: '다른 화면으로 가도 오른쪽에 계속 띄워 둡니다', onclick: () => pinDoc(k, ui, repaint) },
+      window.matchMedia(PHONE_MQ).matches ? null : el('button', { class: 'ibt', type: 'button', title: '다른 화면으로 가도 오른쪽에 계속 띄워 둡니다', onclick: () => pinDoc(k, ui, repaint) },
         icon('pin', 'v2-sa-ic sm'), el('span', { text: '우측 사이드바에 고정' })),
       el('a', { class: 'ib', href: docHref(d.name), title: '크게 보기 (문서 화면)', 'aria-label': '크게 보기' }, icon('open', 'v2-sa-ic')),
       ib(icon('x', 'v2-sa-ic'), '닫기 (Esc)', () => { ui.peek = ''; repaint(); })),
@@ -319,9 +334,9 @@ function renderPeek(d: WkDoc, ui: View, order: string[], repaint: () => void): H
         el('span', { class: 'pill', text: [who ? whoName(who) + ' 고침' : '', k.version ? 'v' + k.version : '', relTime(k.updated_at)].filter(Boolean).join(' · ') })),
       k.summary ? el('p', { class: 'v2-wk-sum', text: String(k.summary) }) : null,
       body,
-      b.md.length > 60000 ? el('p', { class: 'v2-sa-note', text: '여기까지만 보여요. 나머지는 [크게]에서 볼 수 있어요.' }) : null),
+      b.md.length > 60000 ? el('p', { class: 'v2-sa-note', text: '여기까지만 보입니다. 나머지는 [크게]에서 볼 수 있습니다.' }) : null),
     el('div', { class: 'v2-wk-foot' },
-      el('span', { class: 'v2-wk-kbd', text: '↑' }), el('span', { class: 'v2-wk-kbd', text: '↓' }), el('span', { text: '옆 문서' }),
+      el('span', { class: 'v2-wk-kbd', glyph: '↑' }), el('span', { class: 'v2-wk-kbd', glyph: '↓' }), el('span', { text: '옆 문서' }),
       el('span', { class: 'sl', text: '·' }), el('span', { class: 'v2-wk-kbd', text: 'Esc' }), el('span', { text: '닫기' })));
 }
 

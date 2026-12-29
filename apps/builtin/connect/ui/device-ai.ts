@@ -3,7 +3,7 @@ import {
   computerKind, type ComputerState, deviceLogin, devicePanel, firstImportDevice, type ImportDevice, mountAiList, openMeModal, readComputerState, readImportDevices, showAiLogout,
   visibleImportDevices,
 } from '@lively/shell';
-import { el } from '@lively/ui';
+import { el, icon } from '@lively/ui';
 import { accountDrawer, type AccountUsage } from './account-drawer.js';
 import { deviceTabSlider } from './device-slider.js';
 
@@ -57,8 +57,8 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
   };
   const manage = (): void => openMeModal({ tab: 'computer' });
   const add = (): void => {
-    const box = el('div', { class: 'cnh-device-menu', role: 'dialog', 'aria-label': '다른 컴퓨터 더하기' },
-      el('b', { text: '다른 컴퓨터 더하기' }),
+    const box = el('div', { class: 'cnh-device-menu', role: 'dialog', 'aria-label': '다른 컴퓨터 추가' },
+      el('b', { text: '다른 컴퓨터 추가' }),
       el('p', { text: '그 컴퓨터에 Lively 앱을 설치하고 같은 계정으로 로그인하면 여기에 나타나요.' }),
       el('a', { class: 'btn btn-sm', href: 'https://app.lvly.io/download', target: '_blank', rel: 'noopener', text: '앱 받기' }),
       el('button', { type: 'button', class: 'btn btn-sm', text: '설치 링크 복사', onclick: () => { void navigator.clipboard.writeText('https://app.lvly.io/download'); } }),
@@ -104,7 +104,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       //   오가므로 단추는 그대로 두고 보이기만 가른다(창에서 돌아온 팝업에 ✕ 가 없지 않게).
       const addClose = (): void => {
         const panel = listHost.querySelector<HTMLElement>('.ob-ai-open > .aiacct-login');
-        if (panel && !panel.querySelector('.cnh-ai-close')) panel.prepend(el('button', { type: 'button', class: 'cnh-ai-close', 'aria-label': '연결 창 닫기', text: '✕', onclick: () => list.close?.() }));
+        if (panel && !panel.querySelector('.cnh-ai-close')) panel.prepend(el('button', { type: 'button', class: 'cnh-ai-close', 'aria-label': '연결 창 닫기', glyph: '✕', onclick: () => list.close?.() }));
       };
       const list = mountAiList(listHost, { ...hooks, fixedCards: true, probe: d.central, alive,
         onOpen: (key) => {
@@ -283,8 +283,8 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       const nextFocus = buttons.find(button => button === focused) || selectedTab;
       nextFocus?.focus({ preventScroll: true });
     }
-    more.textContent = hidden.length ? `+${hidden.length}대 더` : '+';
-    more.setAttribute('aria-label', hidden.length ? `다른 기기 ${hidden.length}대 보기` : '다른 컴퓨터 더하기');
+    if (hidden.length) more.textContent = `+${hidden.length}대 더`; else more.replaceChildren(icon('plus'));
+    more.setAttribute('aria-label', hidden.length ? `다른 기기 ${hidden.length}대 보기` : '다른 컴퓨터 추가');
     more.onclick = () => {
       if (menu) { closeMenu(true); return; }
       if (!hidden.length) { add(); return; }

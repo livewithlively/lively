@@ -19,40 +19,54 @@
 //  · innerHTML 을 쓰지 않는다(모델 출력을 그린다 — 마크다운도 textContent 기반 렌더러 lib/markdown.ts).
 //  클래스 이름은 리브 시절의 `livc-*` 를 그대로 둔다(35-liv.css 가 이미 그 이름으로 그린다 — 접두어를 바꾸면 얻는 게 없다).
 import { el, renderInline, renderMarkdown, toast } from './core.js';
+import { setGlyph } from './lib/glyph-icon.js';
 import { toolGroupSummary } from './chat-tool-group.js';
 import { codexActivity, codexAgent, codexCall, codexGroup, codexResult, openCodexGroup } from './chat-codex.js';
 import { scanDiff, type DiffScan } from './chat-diff.js';
 import { CHAT_FONT_KEY, fontScale, parseFontStep } from './chat-font.js';
-import { bindCtx, registerCtx } from './v2/ctx-registry.js';   // #3784 대화 덩이 우클릭(답·질문·코드)
-import { copyText } from './v2/ctx-menu.js';
+import { bindCtx, copyLinkRow, copyRow, registerCtx } from './v2/ctx-registry.js';   // #3784 대화 덩이 우클릭(답·질문·코드)
+import { copyText, type CtxRow } from './v2/ctx-menu.js';
+import { apiUrl } from './lib/net.js';
+import { confirmDialog } from './ui-primitives.js';
+import { authDownload } from './projects/files-upload.js';
+import { wikiDocMenu } from './wiki-doc-menu.js';   // #6565 지식 링크 = 위키 목록 · 사이드바의 지식 줄과 같은 메뉴
 import { prependKeepingView } from './lib/older-autoload.js';   // #3778 위로 붙이는 동안 보던 자리 지키기 — 헤드리스 테스트가 같은 함수를 잰다
 // #4707 tui 문법 — 글자 규칙(chat-tui.ts)과 웹 터미널 설정(lib/term-prefs.ts)은 DOM 없는 모듈이 쥔다. 여기는 칠하기만 한다.
 import { addToGroup, asyncAgentId, bashPopsOut, dispWidth, fmtElapsed, fmtTokens, groupSegs, groupVisible, idleHintPlan, idleHintSegs, isAsyncAgent, mdPlain, newGroup, pickVerb, seedOf, TUI_DIFF_ROWS, TUI_SPIN_FRAMES, tuiCollapse, tuiHighlight, tuiMode, tuiTableLayout, tuiToolHead, tuiToolResult, turnEndSegs, wrapWords, type TuiAlign, type TuiDiffRow, type TuiCollapse, type TuiGroup, type TuiResult, type TuiSeg } from './chat-tui.js';
 import { caretShape, ccWheelRows, isWheelNotch, newCcWheel, newWheelTickAcc, parseTermPrefs, TERM_PREFS_KEY, termFace, termWheelTicks, type TermPrefs } from './lib/term-prefs.js';
 import { routeKey, type FocusSpot } from './lib/chat-keys.js';   // #4797 터미널처럼 — 이 화면이 보이면 글쇠가 입력칸으로
+import { escUsed, inSight, watchEsc } from './lib/esc-used.js';
+import { touchOnly } from './lib/touch-only.js';
 import { isDark } from './theme.js';
 import { PANE_LINK_EVENT, uiPaneLink, webPaneLink } from './lib/ui-link.js';   // #5583 자료 링크는 곁칸에서(셸 탭을 하나 더 열지 않게)
 import { fileNameOf, linkifyChat, pathLinkOf } from './lib/chat-links.js';   // #5650 답 글의 파일 경로·지식 이름도 링크로(터미널과 같은 판정)
 
 //  #5650 답 글 속 링크 우클릭(원준 2026-11-24 «호버하고 우클릭하면 그부분 복사나 붙여넣기가 편하게 · 우클릭하면 링크 뜨고»).
 //   보이는 글은 파일 이름·지식 이름뿐이라 실제 경로·주소는 여기서 꺼내 준다. 열기는 맨클릭과 같은 길(a.click()).
-const copied = (what: string) => (ok: boolean): void => { if (ok) toast(what + ' 복사했습니다'); };
-const shortHint = (s: string): string => (s.length > 26 ? '…' + s.slice(-25) : s);
+/** 자료 보기 주소(#/f?root=…&path=…)를 가진 파일 링크의 내려받기 주소. 폴더와 세션 안 경로는 받을 주소가 없어 null. */
+function linkDownload(href: string): string | null {
+  try {
+    const q = new URLSearchParams((new URL(href).hash.split('?')[1]) || '');
+    const root = q.get('root') || '', path = q.get('path') || '';
+    if (!root || !/\.[A-Za-z0-9]{1,10}$/.test(path)) return null;
+    return apiUrl('/api/ui/terminal/browse/file?download=1&root=' + encodeURIComponent(root) + '&path=' + encodeURIComponent(path));
+  } catch (_) { return null; }
+}
 registerCtx('chat-link', (hit) => {
   const a = hit.el as HTMLAnchorElement;
   const path = a.getAttribute('data-path') || '';
   const kn = a.getAttribute('data-kn') || '';
   const href = a.getAttribute('href') ? a.href : '';
-  const rows: Array<{ label: string; icon?: string; hint?: string; run: () => void }> = [
-    { label: '열기', icon: 'eye', hint: path ? '뷰어 탭' : kn ? '지식 탭' : '', run: () => a.click() },
+  if (kn) return { ...wikiDocMenu({ name: kn, title: (a.textContent || '').trim() || kn }, { peek: () => a.click(), deleted: () => { /* 보던 대화에 그대로 있는다 */ } }), sub: '지식' };
+  const file = path && href ? linkDownload(href) : null;
+  const rows: CtxRow[] = [
+    { label: '열기', icon: 'open', run: () => a.click() },
+    ...(file ? [{ label: '내려받기', icon: 'download', run: () => void authDownload(file, fileNameOf(path)) }] : []),
+    { sep: true, label: '' },
+    ...(path ? [copyRow('경로 복사', path, '경로를 복사했습니다')] : []),
+    ...(href ? [copyLinkRow(href)] : []),
   ];
-  if (path) {
-    rows.push({ label: '경로 복사', icon: 'copy', hint: shortHint(path), run: () => void copyText(path).then(copied('경로를')) });
-    rows.push({ label: '파일 이름 복사', icon: 'copy', hint: fileNameOf(path), run: () => void copyText(fileNameOf(path)).then(copied('파일 이름을')) });
-  }
-  if (kn) rows.push({ label: '지식 이름 복사', icon: 'copy', hint: shortHint(kn), run: () => void copyText(kn).then(copied('지식 이름을')) });
-  if (href) rows.push({ label: '링크 복사', icon: 'link', hint: shortHint(href.replace(/^https?:\/\//, '')), run: () => void copyText(href).then(copied('링크를')) });
-  return { title: path ? fileNameOf(path) : kn || (a.textContent || '').trim().slice(0, 40), sub: path || (kn ? '지식' : href), rows };
+  return { title: path ? fileNameOf(path) : (a.textContent || '').trim().slice(0, 40), sub: path || href, rows };
 });
 
 /** 도구 이름 → 사람 말. label 은 필수, detail 은 한 줄 요약(경로·명령 — Claude Code 의 `Read(src/x.ts)` 자리). */
@@ -76,7 +90,7 @@ export const TERM_PREFS_EVENT = 'lively:term-prefs';
  *  («…살펴보고 있습니다») 이 그 턴의 결론처럼 보이면 사람은 «최신 답이 아니라 예전 답이 보인다» 고 읽는다(원준 2026-11-19, GovTech 세션:
  *  14:45 의 진행 문장 뒤로 질문·답·삭제를 다 하고 15:01 명령을 돌리다 끊겼다). 끊겼다는 사실과 그 뒤 작업의 결과가 보고되지 않았다는 것만 말한다.
  */
-export const CUT_TURN_TEXT = 'AI 가 일하던 중에 세션이 끊겼어요. 위의 마지막 말 뒤에 한 작업은 결과를 알리지 못했어요.';
+export const CUT_TURN_TEXT = 'AI가 일하던 중에 세션이 끊겼습니다. 위의 마지막 말 뒤에 한 작업은 결과를 알리지 못했습니다.';
 
 export interface ChatViewOpts {
   who: { me: string; ai: string };                 // 이름표(위치가 아니라 이름으로 화자를 밝힌다)
@@ -89,10 +103,9 @@ export interface ChatViewOpts {
   /** 지금 보낼 수 있나 — 거짓이면 보내지 않고 **입력칸의 글을 그대로 둔다**(왜 못 보내는지는 부르는 쪽이 알린다). 없으면 늘 보낸다.
    *  #5835 — 종전엔 입력칸을 먼저 비우고 onSend 를 불러, onSend 가 «지금은 못 보낸다»(파일 올리는 중)로 돌아가면 친 글이 사라졌다. */
   beforeSend?: () => boolean;
-  onStop?: () => void | Promise<void>;             // 없으면 멈춤 버튼·Esc 가 없다
+  onStop?: (by: string) => void | Promise<void>;   // 없으면 멈춤 버튼·Esc 가 없다. by = 무엇으로 눌렀나(button · esc:input · esc:body …)
   escActive?: () => boolean;                       // Esc 를 이 화면이 받을 상황인가(리브: 리브 화면일 때만)
-  /** 도는 턴이 없어도 Esc 가 멈출 것이 있나(#5835 — 아직 AI 에게 안 들어간 대기 말). 참이면 «도는 중» 이 아니어도 Esc 가 onStop 을 부른다 —
-   *  단 이 대화창이 보이고 초점이 이 대화창 안(또는 아무 데도 아님)일 때만(다른 칸·창을 닫으려 누른 Esc 가 보낸 말을 거두지 않게). */
+  /** 도는 턴이 없어도 Esc 가 멈출 것이 있나(#5835 — 아직 AI 에게 안 들어간 대기 말). 참이면 «도는 중» 이 아니어도 Esc 가 onStop 을 부른다. */
   escPending?: () => boolean;
   opening?: HTMLElement | null;                    // 빈 화면(첫 대화 전) — 없으면 아무것도 안 그린다
   askHost?: HTMLElement | null;                    // 리브의 물음이 앉는 자리(입력 바로 위)
@@ -368,20 +381,30 @@ function said(text: string, render: (s: string) => HTMLElement = renderMarkdown)
     const pre = ev.target.closest('pre');
     const code = pre ? String(pre.textContent || '') : '';
     return {
-      title: 'AI 의 답', sub: text.length > 60 ? text.slice(0, 60).replace(/\s+/g, ' ') + '…' : text,
+      title: 'AI의 답', sub: text.length > 60 ? text.slice(0, 60).replace(/\s+/g, ' ') + '…' : text,
       rows: [
-        ...(code ? [{ label: '코드 복사', icon: 'code', run: () => void copyText(code).then((ok) => { if (ok) toast('코드를 복사했어요'); }) }] : []),
-        { label: '답 복사', icon: 'copy', hint: '원문(마크다운)', run: () => void copyText(text).then((ok) => { if (ok) toast('복사했어요'); }) },
-        { label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, ev.selection || text) },
+        ...(code ? [copyRow('코드 복사', code, '코드를 복사했습니다', 'code')] : []),
+        copyRow('답 복사', text),
+        { label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, text) },
       ],
+      //  글을 골라 두었으면 «고른 글» 의 메뉴다(#6565). 답 전체를 복사하는 행이 섞이면 고른 글만 가져가려다 전체를 가져간다.
+      picked: [{ label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, ev.selection) }],
     };
   });
   return box;
 }
+const inputNear = (from: HTMLElement): HTMLTextAreaElement | null => (from.closest('.livc-wrap')?.querySelector('.livc-input') as HTMLTextAreaElement | null) || null;
+/** 내 말을 입력칸에 다시 놓는다. 보내지는 않는다. 쓰던 글이 있으면 덮어쓰기 전에 묻는다(#6565). */
+async function askAgain(from: HTMLElement, text: string): Promise<void> {
+  const ta = inputNear(from);
+  if (!ta) return;
+  if (ta.value.trim() && ta.value !== text && !await confirmDialog({ title: '입력칸에 쓰던 글을 바꿀까요?', message: '쓰던 글이 지워지고 이 질문이 들어갑니다.', confirmText: '바꾸기' })) return;
+  ta.value = text; ta.focus(); ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
 /** 대화창 입력칸에 인용(> …)을 담는다 — 보내지는 않는다. 같은 대화창(livc-wrap)의 입력칸을 찾는다. */
 function quoteInto(from: HTMLElement, text: string): void {
-  const ta = from.closest('.livc-wrap')?.querySelector('.livc-input') as HTMLTextAreaElement | null;
-  if (!ta) { void copyText(text).then((ok) => { if (ok) toast('입력칸이 없어 복사만 했어요'); }); return; }
+  const ta = inputNear(from);
+  if (!ta) { void copyText(text).then((ok) => { if (ok) toast('입력칸이 없어 복사만 했습니다'); }); return; }
   const q = text.trim().split('\n').slice(0, 12).map((l) => '> ' + l).join('\n') + '\n\n';
   ta.value = (ta.value ? ta.value.replace(/\s+$/, '') + '\n\n' : '') + q;
   ta.focus();
@@ -407,7 +430,7 @@ function copyBtn(text: string, cls: string, aria: string): HTMLElement {
     class: cls, type: 'button', text: '복사', 'aria-label': aria,
     onclick: async () => {
       try { await navigator.clipboard.writeText(text); btn.textContent = '복사됨'; setTimeout(() => { btn.textContent = '복사'; }, 1200); }
-      catch { toast('복사하지 못했습니다 — 직접 선택해 복사해 주세요.'); }
+      catch { toast('복사하지 못했습니다. 직접 선택해 복사해 주세요.'); }
     },
   });
   return btn;
@@ -739,8 +762,10 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     //   그 사이트로 넘겼다 — 보던 세션 화면이 사라진다.
     if (link.kind === 'web' && isCrossOrigin(link.url)) { e.preventDefault(); window.open(link.url, '_blank', 'noopener'); }
   });
+  //  휴대폰 폭이거나 손가락 기기면 터미널 모양의 입력줄 대신 휴대폰의 입력칸이다(58-mobile-session-input.css 와 같은 조건).
+  const plainInput = matchMedia('(max-width: 640px)').matches || touchOnly();
   //  tui — Claude Code 의 입력줄엔 자리표시 글이 없다(`❯ ` 뒤가 빈 줄). 무엇을 하는 칸인지는 aria-label 로만 남긴다.
-  const placeholderOf = (s: string): string => codex ? 'Ask Codex to do anything' : tui ? '' : s;
+  const placeholderOf = (s: string): string => plainInput ? s : codex ? 'Ask Codex to do anything' : tui ? '' : s;   // 폰은 어느 AI 든 같은 입력칸이라 빈칸으로 두지 않는다(#6920)
   const input = el('textarea', { class: 'livc-input', rows: '1', placeholder: placeholderOf(opts.placeholder), 'aria-label': opts.placeholder }) as HTMLTextAreaElement;
   /** 답 글을 그리는 렌더러 — tui 는 줄 단위(tuiMarkdown), 그 밖은 앱 마크다운. */
   //   표의 꼴(상자/세로)은 글이 앉는 칸 수로 정한다 — 목록 폭 ÷ 칸 폭 − ⏺ 자리(2칸). 아직 화면에 안 붙었으면 터미널 기본 80칸.
@@ -772,14 +797,17 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (/^\s*\|.*\|\s*$/m.test(s)) { md.dataset.cols = String(cols); tableMds.set(md, s); }
     return md;
   };
-  // desktop: 보내기는 ⏎ 글리프 아이콘 버튼(입력 상자 안 오른쪽), 멈춤은 ■ — Claude Desktop 과 같은 자리·같은 문법.
+  // desktop: 보내기는 ↑ 아이콘 버튼(입력 상자 안 오른쪽), 멈춤은 ■ — Claude Desktop 과 같은 자리·같은 문법.
   //  tui: Claude Code 엔 단추가 없다(Enter 가 보내고 Esc 가 멈춘다) — 두 단추는 손가락 화면(자판에 Esc 가 없다)에서만 선다(38-chat-tui.css).
   const send = desktop || tui
-    ? el('button', { class: tui ? 'tui-send' : 'dt-send', type: 'submit', title: '보내기 (Enter)', 'aria-label': '보내기', text: '⏎' }) as HTMLButtonElement
+    ? el('button', { class: tui ? 'tui-send' : 'dt-send', type: 'submit', title: '보내기 (Enter)', 'aria-label': '보내기' }) as HTMLButtonElement
     : el('button', { class: 'btn btn-sm livc-send', type: 'submit', text: '보내기' }) as HTMLButtonElement;
   const stop = desktop || tui
-    ? el('button', { class: tui ? 'tui-send tui-stop' : 'dt-send dt-stop', type: 'button', title: '멈춤 (Esc)', 'aria-label': '멈춤', hidden: true, text: '■' }) as HTMLButtonElement
+    ? el('button', { class: tui ? 'tui-send tui-stop' : 'dt-send dt-stop', type: 'button', title: '멈춤 (Esc)', 'aria-label': '멈춤', hidden: true }) as HTMLButtonElement
     : el('button', { class: 'btn btn-sm livc-send livc-send-stop', type: 'button', text: '멈춤', hidden: true, title: 'Esc' }) as HTMLButtonElement;
+  if (desktop || tui) { setGlyph(send, '↑'); setGlyph(stop, '■'); }
+  //  폰과 대화 화면(리브)은 [＋] 가 입력칸 왼쪽, 보내기가 오른쪽이다(#6920) — 켜져 있는 세션의 입력 줄(terminal.html #mdock)과 같은 자리.
+  const attachFirst = desktop || (tui && plainInput) ? opts.compose?.button : undefined;
   const note = el('div', { class: 'livc-note' });
   //  tui 상태 줄 왼쪽 — 권한 모드가 있으면 그것(`⏵⏵ auto mode on`), 없으면 `? for shortcuts`(입력칸이 비었을 때 ? 를 치면 단축키 표).
   //   도는 동안엔 그 뒤에 `· esc to interrupt` 가 붙는다(Claude Code 2.1.299 는 이 말을 스피너가 아니라 상태 줄에 둔다 — 실측).
@@ -794,7 +822,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     ...[
       ['/ for commands', '이 세션에 슬래시 명령을 보냅니다'],
       ['shift + ⏎ for newline', '보내지 않고 줄을 바꿉니다'],
-      ['esc to interrupt', '도는 턴을 멈춥니다'],
+      ['esc to interrupt', '답변을 멈춥니다'],
       [codex ? 'ctrl + t for transcript' : 'ctrl + o for verbose output', '도구 결과·생각을 전부 펼칩니다'],
       ['ctrl + v to paste files', '파일·그림을 붙여 넣어 함께 보냅니다'],
     ].map(([k, d]) => el('span', { class: 'tui-help-k', text: k, title: d })));
@@ -802,17 +830,17 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     ? el('form', { class: 'livc-compose tui-compose' },
         opts.compose?.chips ?? undefined,
         //  입력줄 기호는 `❯`(U+276F) — Claude Code 2.1.299 터미널 실측(`>` 가 아니다).
-        el('div', { class: 'tui-box' }, el('span', { class: 'tui-prompt', 'aria-hidden': 'true', text: codex ? '›' : '❯' }), input, el('div', { class: 'tui-box-acts' }, stop, send)),
+        el('div', { class: 'tui-box' }, attachFirst, el('span', { class: 'tui-prompt', 'aria-hidden': 'true', text: codex ? '›' : '❯' }), input, el('div', { class: 'tui-box-acts' }, stop, send)),
         helpEl,
         el('div', { class: 'tui-status' },
           el('div', { class: 'tui-status-l' }, el('span', { class: 'tui-status-mode' }, modeEl, cycleEl, escSep, escBtn), opts.bar?.left ?? undefined),
-          el('div', { class: 'tui-status-r' }, opts.bar?.right ?? undefined, opts.compose?.button ?? undefined)),
+          el('div', { class: 'tui-status-r' }, opts.bar?.right ?? undefined, attachFirst ? undefined : opts.compose?.button ?? undefined)),
         opts.compose?.fileInput ?? undefined) as HTMLFormElement
     : desktop
     ? el('form', { class: 'livc-compose dt-compose' },
         opts.compose?.chips ?? undefined,
-        el('div', { class: 'dt-box' }, input, el('div', { class: 'dt-box-acts' }, stop, send)),
-        el('div', { class: 'dt-bar' }, el('div', { class: 'dt-bar-l' }, opts.bar?.left ?? undefined), el('div', { class: 'dt-bar-r' }, opts.bar?.right ?? undefined, opts.compose?.button ?? undefined)),
+        el('div', { class: 'dt-box' }, attachFirst, input, el('div', { class: 'dt-box-acts' }, stop, send)),
+        el('div', { class: 'dt-bar' }, el('div', { class: 'dt-bar-l' }, opts.bar?.left ?? undefined), el('div', { class: 'dt-bar-r' }, opts.bar?.right ?? undefined, attachFirst ? undefined : opts.compose?.button ?? undefined)),
         opts.compose?.fileInput ?? undefined) as HTMLFormElement
     : el('form', { class: 'livc-compose' }, opts.compose?.chips ?? undefined, input, stop, opts.compose?.button ?? undefined, send, opts.compose?.fileInput ?? undefined) as HTMLFormElement;
   const footSlot = el('div', { class: 'livc-foot' }, form);
@@ -829,14 +857,14 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (m) {
       modeEl.className = 'tui-mode tui-mode-' + m.tone;
       modeEl.textContent = `${m.glyph}${VS15} ${m.text}`;
-      modeEl.title = '이 세션의 권한 모드예요 — 터미널에서 shift+tab 으로 바꿉니다.';
+      modeEl.title = '이 세션의 권한 모드입니다. 터미널에서 Shift+Tab으로 바꿉니다.';
       modeEl.hidden = false;
     } else {
       //  기본 모드 — 쉬는 동안 `? for shortcuts`, 도는 동안엔 그 자리를 `esc to interrupt` 가 차지한다.
       modeEl.className = 'tui-mode';
       modeEl.textContent = '? for shortcuts';
       modeEl.title = '입력칸이 비었을 때 ? 를 치면 단축키를 봅니다.';
-      modeEl.hidden = canEsc;
+      modeEl.hidden = canEsc || touchOnly();   // 휴대폰에는 그 단축키를 누를 자판이 없다(#6915)
     }
     escBtn.hidden = !canEsc;
     escSep.hidden = !(canEsc && !modeEl.hidden);
@@ -1148,10 +1176,10 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (desktop) {
       // ✻ 표식 + 작은 상태 글자. 도구가 도는 중이면 그 이름은 접힌 도구 줄이 이미 말하고 있어 여기선 시간만.
       const txt = t.live!.querySelector('.dt-live-t');
-      if (txt) txt.textContent = `${dur}${opts.onStop ? ' · Esc 로 멈춤' : ''}`;
+      if (txt) txt.textContent = `${dur}${opts.onStop && !touchOnly() ? '. Esc를 누르면 멈춥니다' : ''}`;
       return;
     }
-    t.live!.textContent = `${doing ? doing + ' · ' : ''}${dur}${opts.onStop ? ' · Esc 로 멈춤' : ''}`;
+    t.live!.textContent = `${doing ? doing + ' · ' : ''}${dur}${opts.onStop && !touchOnly() ? '. Esc를 누르면 멈춥니다' : ''}`;
   };
   const running = (t: ChatTurn | null): void => {
     if (runningTurn && runningTurn !== t) {
@@ -1245,13 +1273,11 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       bindCtx(ask, (hit, ev) => ({
         title: '내 말', sub: ut.length > 60 ? ut.slice(0, 60).replace(/\s+/g, ' ') + '…' : ut,
         rows: [
-          { label: '복사', icon: 'copy', run: () => void copyText(ut).then((ok) => { if (ok) toast('복사했어요'); }) },
-          { label: '입력칸에 다시 담기', icon: 'pen', hint: '고쳐서 다시 묻기', run: () => {
-            const ta = hit.el.closest('.livc-wrap')?.querySelector('.livc-input') as HTMLTextAreaElement | null;
-            if (!ta) return; ta.value = ut; ta.focus(); ta.dispatchEvent(new Event('input', { bubbles: true }));
-          } },
-          { label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, ev.selection || ut) },
+          copyRow('복사', ut),
+          ...(inputNear(hit.el) ? [{ label: '고쳐서 다시 묻기', icon: 'pencil', run: () => void askAgain(hit.el, ut) }] : []),
+          { label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, ut) },
         ],
+        picked: [{ label: '인용해서 묻기', icon: 'quote', run: () => quoteInto(hit.el, ev.selection) }],
       }));
     }
     // 경과 시간의 기준 — 사람 말의 시각이 있으면 그것(화면을 나중에 열어도 '이 턴이 얼마나 됐나'가 맞다), 없으면 지금.
@@ -1283,7 +1309,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     let group: HTMLElement | null = last && last.classList.contains('dt-tools') ? (last as HTMLElement) : null;
     if (!group) {
       const g = el('details', { class: 'dt-tools' },
-        el('summary', { class: 'dt-tools-sum' }, el('span', { class: 'dt-tools-mark', 'aria-hidden': 'true' }), el('span', { class: 'dt-tools-t' }), el('span', { class: 'dt-tools-chev', 'aria-hidden': 'true', text: '›' })),
+        el('summary', { class: 'dt-tools-sum' }, el('span', { class: 'dt-tools-mark', 'aria-hidden': 'true' }), el('span', { class: 'dt-tools-t' }), el('span', { class: 'dt-tools-chev', 'aria-hidden': 'true', glyph: '›' })),
         el('div', { class: 'dt-tools-body' })) as HTMLElement;
       appendWork(t, g);
       group = g;
@@ -1595,7 +1621,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       //  Claude Code 의 그 문장들 — 끊긴 턴은 빨간 `⎿`, 턴의 끝엔 `✻ Churned for 3m 51s · done 6:43 PM`(동사·시각은 그 기록에서 —
       //   터미널과 같은 낱말이 선다) 또는 백그라운드 에이전트가 아직 돌면 `✻ Waiting for 1 background agent to finish`. 한 턴에 한 번만.
       if (o?.interrupted && !t.work.querySelector(':scope > .tui-interrupted')) appendWork(t, el('div', { class: 'tui-res tui-err tui-interrupted' }, rl('Interrupted · What should Claude do instead?')));
-      if (o?.exit != null && o.exit !== 0) appendWork(t, el('div', { class: 'livc-err tui-res tui-err' }, rl('이번 요청은 끝까지 가지 못했습니다. 다시 말씀해 주시면 이어서 해 보겠습니다.')));
+      if (o?.exit != null && o.exit !== 0) appendWork(t, el('div', { class: 'livc-err tui-res tui-err' }, rl('이번 요청을 끝까지 처리하지 못했습니다. 다시 말씀해 주시면 계속하겠습니다.')));
       if (o?.cut && !t.work.querySelector(':scope > .livc-cut')) appendWork(t, el('div', { class: 'livc-err livc-cut tui-res tui-err' }, rl(CUT_TURN_TEXT)));
       if (o?.turnEnd && !t.work.querySelector(':scope > .tui-done')) {
         const node = el('div', { class: 'tui-done' }) as HTMLElement;
@@ -1612,7 +1638,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       return;
     }
     if (o?.interrupted) appendWork(t, el('div', { class: 'livc-mark', text: '중단함' }));
-    if (o?.exit != null && o.exit !== 0) appendWork(t, el('div', { class: 'livc-err', text: '이번 요청은 끝까지 가지 못했습니다. 다시 말씀해 주시면 이어서 해 보겠습니다.' }));
+    if (o?.exit != null && o.exit !== 0) appendWork(t, el('div', { class: 'livc-err', text: '이번 요청을 끝까지 처리하지 못했습니다. 다시 말씀해 주시면 계속하겠습니다.' }));
     if (o?.cut && !t.work.querySelector(':scope > .livc-cut')) appendWork(t, el('div', { class: 'livc-err livc-cut', text: CUT_TURN_TEXT }));
     if (o?.durationMs && o.durationMs > 3000) {
       const w = t.work.querySelector(':scope > .livc-who');
@@ -1667,30 +1693,32 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   };
   if (tui) document.addEventListener('keydown', onTuiKey);
 
-  const doStop = async (): Promise<void> => {
-    if (!opts.onStop) return;
+  const doStop = async (by: string): Promise<void> => {
+    if (!opts.onStop) return;   // 앞 멈춤의 답을 기다리는 중이어도 보낸다 — 그새 보낸 새 말을 멈추려는 것일 수 있다. 겹친 것은 서버가 한 번만 누른다
     stop.disabled = true;
-    try { await opts.onStop(); } finally { stop.disabled = false; }
+    try { await opts.onStop(by); } finally { stop.disabled = false; }
   };
-  stop.addEventListener('click', () => { void doStop(); });
-  escBtn.addEventListener('click', () => { void doStop(); });
+  stop.addEventListener('click', () => { void doStop('button'); });
+  escBtn.addEventListener('click', () => { void doStop('button'); });
+  //  Esc 는 **사람이 보고 있는 대화창 하나만**, 멈추려고 눌렀을 때만 멈춘다(#6844). 세션 화면은 다른 세션으로 옮겨 가도 떠 있다. 종전에는 도는 턴이
+  //   있으면 어디서 누른 Esc 든 받아서, 확인 창을 닫은 Esc 한 번에도 떠 있던 세션이 모두 멈췄다.
+  //   도는 턴이 없어도 아직 안 들어간 말이 있으면 그 말을 거둔다(#5835).
+  //   window 에서 듣는다 — 창을 닫는 자리는 거의 document 에서 듣는다. 그것들이 다 돈 뒤라야 이 Esc 가 남의 것이었는지 안다.
   const onEsc = (e: KeyboardEvent): void => {
-    if (e.key !== 'Escape' || !opts.onStop) return;
-    if (!isBusy) {
-      if (e.isComposing || (e as any).keyCode === 229) return;   // 한글 조합을 물리려 누른 Esc 는 보낸 말을 거두지 않는다
-      //  #5835 — 대기 말만 있는 판: 세션이 오래 조용했으면 화면은 보낸 직후에도 «도는 중» 이 아니다(기록에 새 줄이 없어 곧 마감한다).
-      //   그때도 Esc 는 그 말을 거둬야 한다. 범위는 좁게 — Ctrl+O(onTuiKey)와 같은 가드.
-      if (!opts.escPending?.()) return;
-      if (!root.getClientRects().length) return;
-      const tgt = e.target as Node | null;
-      if (tgt && tgt !== document && tgt !== document.body && tgt !== document.documentElement && !root.contains(tgt)) return;
+    if (e.key !== 'Escape' || !opts.onStop || (!isBusy && !opts.escPending?.())) return;
+    if (e.defaultPrevented || e.repeat || e.isComposing || (e as any).keyCode === 229) return;   // 이미 쓴 키 · 누르고 있어 반복된 키 · 한글 조합을 물리는 키
+    if (!inSight(root)) return;
+    const at = e.target instanceof Element ? e.target : null, mine = !!at && root.contains(at);
+    if (!mine) {
+      const spot = focusSpot(at);   // 글자 키를 입력칸으로 보낼 때와 같은 판정(onRouteKey)
+      if (spot.owned || spot.kind === 'editable' || otherChatInUse()) return;
     }
-    if (opts.escActive && !opts.escActive()) return;
-    if (!root.isConnected) return;
+    if (escUsed() || (opts.escActive && !opts.escActive())) return;
     e.preventDefault();
-    void doStop();
+    void doStop(`${e.isTrusted ? 'esc' : 'esc-synthetic'}:${at === input ? 'input' : mine ? 'chat' : at?.tagName.toLowerCase() || 'document'}`);
   };
-  document.addEventListener('keydown', onEsc);
+  watchEsc();
+  window.addEventListener('keydown', onEsc);
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1792,7 +1820,8 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     focusInput();
   };
   //  ② 다시 보이면 — 탭을 옮겨 오거나 터미널 보기에서 돌아왔을 때. 초점이 비었거나 숨은 자리에 남아 있을 때만 가져온다.
-  const visObs = tui && typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((ents) => {
+  //    손가락 기기는 빼 둔다(#6197 과 같은 규칙) — 저절로 간 커서가 «키보드가 열렸다» 로 읽혀 입력칸 아래 안전 여백이 사라졌다(#6915).
+  const visObs = tui && !touchOnly() && typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((ents) => {
     if (!ents.some((x) => x.isIntersecting) || !canTake() || otherChatInUse()) return;
     const a = document.activeElement as HTMLElement | null;
     if (!a || a === document.body || a === document.documentElement || !a.getClientRects().length) focusInput();
@@ -1855,7 +1884,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     },
     prependKeepingView: (fn) => prependKeepingView(list, fn),
     destroy: () => {
-      document.removeEventListener('keydown', onEsc);
+      window.removeEventListener('keydown', onEsc);
       fitRo?.disconnect();
       stickRo?.disconnect();
       if (ticker) clearInterval(ticker);

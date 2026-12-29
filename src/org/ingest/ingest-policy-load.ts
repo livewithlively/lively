@@ -5,10 +5,11 @@
 import { itemsPool } from "../../db/client.js";
 import { ee, assertEnterpriseForCompliance } from "../../enterprise/registry.js";
 import type { IngestPolicyRule } from "./ingest-policy.js";
+import { perTenantState } from "../tenant-context.js";
 
 export function invalidateIngestPolicyCache(): void {
   ee().ingestPolicy?.invalidateIngestPolicyCache();
-  _orphanCache = null;
+  orphan().seen = null;
 }
 
 export async function getIngestPolicyRules(): Promise<IngestPolicyRule[]> {
@@ -21,11 +22,11 @@ export async function getIngestPolicyRules(): Promise<IngestPolicyRule[]> {
 // 켜진 규칙이 하나라도 있으면 거부. 조회 실패(테이블 부재 등)는 '정책 없음'으로 본다 —
 //  종전 로더도 실패를 fail-open 으로 다뤘고(게이트는 '켠 만큼만'), 감사 설정 조회 실패로 저장 경로를 죽이지 않는다.
 const ORPHAN_TTL_MS = 10_000;
-let _orphanCache: { at: number; count: number } | null = null;
+const orphan = perTenantState(() => ({ seen: null as { at: number; count: number } | null }));
 
 async function assertNoOrphanIngestPolicy(): Promise<void> {
-  const now = Date.now();
-  if (!_orphanCache || now - _orphanCache.at >= ORPHAN_TTL_MS) {
+  const own = orphan(), now = Date.now();
+  if (!own.seen || now - own.seen.at >= ORPHAN_TTL_MS) {
     let count = 0;
     try {
       const r = await itemsPool.query("SELECT count(*)::int AS n FROM org_ingest_policy WHERE enabled=true");
@@ -33,7 +34,7 @@ async function assertNoOrphanIngestPolicy(): Promise<void> {
     } catch {
       count = 0;
     }
-    _orphanCache = { at: now, count };
+    own.seen = { at: now, count };
   }
-  if (_orphanCache.count > 0) assertEnterpriseForCompliance("인입 허용선");
+  if (own.seen.count > 0) assertEnterpriseForCompliance("인입 허용선");
 }

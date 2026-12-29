@@ -149,7 +149,7 @@ ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으
   const sec = read("src/org/store/sections.ts");
   const fn = sec.slice(sec.indexOf("export async function deleteSection"));
   ok(/await deleteK6\(section, \{ actor: actor \?\? null, source \}\)/.test(fn) && /audit\("org_section", section, "delete"/.test(fn) && !/DELETE FROM knowledge/.test(fn), "W9 ★섹션 삭제는 지식과 같은 길 — 휴지통 ▸ 지식 탭에 선다(org_section 감사도 유지)");
-  ok(/휴지통 ▸ 지식 탭/.test(read("web/admin-injection.ts")) && /휴지통 ▸ 지식 탭/.test(read("web/v2/me-auto.ts")), "W9b 두 화면이 어디서 되살리는지 말한다");
+  ok(/휴지통 ▸ 지식 탭/.test(read("web/admin-injection.ts")) && /휴지통의 지식에서 되살릴 수 있습니다/.test(read("web/v2/me-auto.ts")), "W9b 두 화면이 어디서 되살리는지 말한다");
 }
 //  W10 — 사이드바 두 자리.
 {

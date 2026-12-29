@@ -17,14 +17,15 @@ import { api, currentWorkspace, el, loadPeopleAvatars, personDisplayName, state 
 import { cacheGet, cacheSet } from '../lib/idb-cache.js';   // «지난 판» 먼저 그리기(보드와 같은 보관함)
 import { isMineSess, mergeSessions, type Sess } from '../v2/sess-merge.js';
 import { SESS_TABLE_PAGE, sessFilterPicks, sessTable, stateRank, type SessTableItem, type SessTableUi } from '../v2/sess-table.js';
-import { isCollectSessRow, isSpentLoginSess } from '../lib/proj-none.js';
+import { isCollectSessRow, isLoginSeatRow, isSpentLoginSess } from '../lib/proj-none.js';
 import { isTrySessionRow } from '../lib/builder-flow.js';
 import { type PastPeriod } from '../lib/past-sess.js';
 import { ownerCounts, selectAllSess, type SessGroupBy } from '../lib/sess-all.js';
 import { sessIsDead } from '../session-status.js';
 import { countMyLiveSessions } from '../lib/board-view.js';
-import { enterSession, openRouteRow } from './detail-hub-kit.js';
-import { pjvProjStatusMeta, pjvResolveProjStatus } from './status.js';
+import type { CtxRow } from '../v2/ctx-menu.js';
+import { enterSession } from './detail-hub-kit.js';
+import { pjvCustomStatusDot, pjvProjStatusMeta, pjvResolveProjStatus, pjvStatusIconStd } from './status.js';
 import { pjvProjClosedView } from './state.js';
 import { pjvPopover } from './popover.js';
 import { DRAFT_LABEL, draftCountText, isDraftProj } from '../lib/proj-draft.js';   // #5522 초안 잣대 · 뱃지 · 개수 글 한 벌
@@ -87,7 +88,7 @@ function fetchSessions(): void {
     api(LOGS_URL).then((d: any) => (d && d.sessions) || []).catch(() => []),
     loadPeopleAvatars().catch(() => null),   // 사람 이름 — 첫 그림에 id 대신 이름이 서게
   ]).then(([live, logs]) => mergeSessions(live, logs)
-    .filter((s) => !isSpentLoginSess(s.raw, s.live && s.alive) && !isCollectSessRow(s.raw) && !isTrySessionRow(s)));
+    .filter((s) => !isSpentLoginSess(s.raw, s.live && s.alive) && !isLoginSeatRow(s.raw) && !isCollectSessRow(s.raw) && !isTrySessionRow(s)));
   liveP = lp; cache = p;
   void p.then((all) => {
     ready = { p, all };
@@ -127,7 +128,7 @@ export function pjvSessGroupMenu(anchor: HTMLElement, onChange: () => void): voi
   for (const g of GROUP_BYS) {
     const on = ui.by === g.key;
     const it = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
-      el('span', { text: g.label }), el('span', { class: 'pjv-menu-check', text: on ? '✓' : '' }));
+      el('span', { text: g.label }), el('span', { class: 'pjv-menu-check', glyph: on ? '✓' : '' }));
     it.onclick = (e: Event) => {
       e.stopPropagation(); close();
       if (on) return;
@@ -145,6 +146,8 @@ interface Item extends SessTableItem { proj: any; top: Sess | null; mine: Set<st
 const PROJ_RANK: Record<string, number> = { todo: 0, in_progress: 1, done: 2 };
 
 export interface SessListCtx {
+  /** 거르개 줄 맨 앞에 설 단추(#6920) — 휴대폰에서 보드의 묶기 단추를 여기로 옮긴다. */
+  lead?: HTMLElement | null;
   /** 이 스코프의 프로젝트(툴바 좁히기 전 — 세션을 좁히는 것은 이 뷰의 거르개와 검색이다). */
   projects: any[];
   /** 지금 스코프 키(L<id> · F<id> · __none__ · __all__) — 바뀌면 [더 보기]를 처음부터. */
@@ -155,6 +158,8 @@ export interface SessListCtx {
   lists?: any[];
   /** 「초안 보기」 토글로 이 스코프에서 숨긴 초안 수(#5522) — projects 에는 이미 빠져 있다. 개수 글이 «초안 M개 숨김» 으로 말한다. */
   hiddenDrafts?: number;
+  /** 프로젝트 하나의 메뉴 행(#6565) — 보드의 다른 보기와 같은 벌을 보드가 준다. */
+  projMenu: (p: any) => CtxRow[];
 }
 /** 초안만 보는 스코프(#5522 — 사이드바 「초안」 줄)인가. 거기선 줄마다 뱃지를 달지 않는다(전부가 초안이다). */
 const isDraftScope = (k: string): boolean => k === '__drafts__';
@@ -175,7 +180,7 @@ export function pjvSessionListView(ctx: SessListCtx): HTMLElement {
   p.then((all) => { freshDone = true; paintWith(all); }).catch((e: any) => {
     freshDone = true;
     if (host.querySelector('.v2-sa-list')) return;   // 지난 판이 서 있다 — 그 화면을 오류로 덮지 않는다
-    host.replaceChildren(el('p', { class: 'v2-bin-empty', text: '세션을 불러오지 못했습니다 — ' + ((e && e.message) || e) }));
+    host.replaceChildren(el('p', { class: 'v2-bin-empty', text: '세션을 불러오지 못했습니다. ' + ((e && e.message) || e) }));
   });
   return host;
 }
@@ -207,7 +212,7 @@ function paintList(host: HTMLElement, all: Sess[], ctx: SessListCtx, repaint: ()
     items.push({
       s: { id: 'proj:' + id, label: String(p.name || ''), projectId: id, node: null, live: false, alive: false, owned: false,
         stateKey: '', stateLabel: '', lastSeen: 0, raw: null },
-      pj: { id, status: st ? String(st.label || '') : meta.label, made, rank: PROJ_RANK[meta.key] ?? 9,
+      pj: { id, status: st ? String(st.label || '') : meta.label, mark: () => (st ? pjvCustomStatusDot(st, 'sm') : pjvStatusIconStd(p.status, 'sm')), made, rank: PROJ_RANK[meta.key] ?? 9,
         sess: { n: ss.length, key: top ? top.stateKey : '', label: top ? top.stateLabel : '' } },
       projectId: id, listId: p.list_id != null ? Number(p.list_id) : null, trashedAt: null, lastSeen: seen,
       stateKey: 'p:' + (st ? String(st.label || '') : meta.label),
@@ -228,7 +233,8 @@ function paintList(host: HTMLElement, all: Sess[], ctx: SessListCtx, repaint: ()
 
   //  거르개 줄 — [세션 목록] 앱 도구줄과 같은 부품(기간 · 사람 · 상태 칩) + 오른쪽에 개수.
   const picks = sessFilterPicks(ui, { owners: ownerCounts(items, q), ownerName, myStateCount: byState, repaint });
-  const tools = el('div', { class: 'v2-sa-tools pjv-sl-tools' }, ...picks.filter((x): x is HTMLElement => !!x), el('span', { class: 'sp' }),
+  //  휴대폰(#6920) — 묶기 단추(보드 도구 줄의 것)를 거르개 줄 맨 앞에 받아 한 줄로 세운다.
+  const tools = el('div', { class: 'v2-sa-tools pjv-sl-tools' }, ctx.lead || null, ...picks.filter((x): x is HTMLElement => !!x), el('span', { class: 'sp' }),
     el('span', { class: 'pjv-sl-count', text: draftCountText(vis.length, inScope.length, draftScope ? 0 : Number(ctx.hiddenDrafts) || 0, draftScope ? DRAFT_LABEL : '프로젝트') }));
   const by = ui.by;
   const groupLabel = (key: string): string => by === 'rel' ? (RELATION_LABEL[key as ProjRelation] || key)
@@ -243,13 +249,16 @@ function paintList(host: HTMLElement, all: Sess[], ctx: SessListCtx, repaint: ()
     rowTag: (it) => (!draftScope && isDraftProj(it.proj) ? el('span', { class: 'pj-draft-tag', title: draftTipFor(it.proj), text: DRAFT_LABEL }) : null),
     peopleCell: (it) => projPeopleStack(it.proj, { max: 4 }),
     groupCap: by === 'rel' ? 10 : undefined,
-    groupHint: by === 'rel' ? (k) => REL_HINT[k as ProjRelation] || '' : undefined,
+    groupHint: by === 'rel' ? (k) => k === 'open' ? REL_HINT.open : '' : undefined,   // «내가 만든» 옆에 «내가 리드인 프로젝트» 는 같은 말이다(#6920)
     open: () => { /* 세션 줄이 없다 */ },
     openProj: (it) => { location.hash = '#/projects2/p/' + it.pj!.id; },
-    menuRows: (it) => [
-      openRouteRow('새 탭에서 열기', '#/projects2/p/' + it.pj!.id),
-      ...(it.top ? [{ label: '가장 급한 세션 열기', icon: 'open', run: () => { const t = it.top!; enterSession({ id: t.id, label: t.label, node: t.node ? { id: t.node } : null }); } }] : []),
-    ],
+    //  프로젝트 메뉴 그대로에 «가장 급한 세션 열기» 하나를 여는 일 묶음 끝에 더한다(이 표만 세션 칸이 있다).
+    menuRows: (it) => {
+      const rows = ctx.projMenu(it.proj);
+      const t = it.top;
+      if (t) rows.splice(Math.max(0, rows.findIndex((r) => r.sep)), 0, { label: '가장 급한 세션 열기', icon: 'term', run: () => enterSession({ id: t.id, label: t.label, node: t.node ? { id: t.node } : null }) });
+      return rows;
+    },
   });
   const empty = !inScope.length ? '이 범위에 프로젝트가 없습니다.' : '이 조건에 맞는 프로젝트가 없습니다. 기간 · 사람 · 상태 · 검색어를 바꿔 보세요.';
   host.replaceChildren(...[tools, list, more, !vis.length ? el('p', { class: 'v2-bin-empty', text: empty }) : null].filter((x): x is HTMLElement => !!x));

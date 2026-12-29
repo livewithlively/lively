@@ -28,7 +28,7 @@ export function createMention(ctx: EditorCtx) {
       ...(!items.length ? [el('div', { class: 'be-slash-empty', text: st.mention.query ? '결과 없음' : '검색어를 입력하세요' })]
         : items.map((it: any, idx: number) => {
           const row = el('button', { class: 'be-slash-item' + (idx === st.mention.sel ? ' on' : ''), type: 'button' },
-            el('span', { class: 'be-slash-ic', text: it.icon || '📄' }),
+            el('span', { class: 'be-slash-ic', ...(it.icon ? { text: it.icon } : { glyph: '📄' }) }),
             el('span', { class: 'be-slash-label', text: (it.title || it.name) + (it.searchable === false ? ' · 검색 제외' : '') }));
           row.addEventListener('mousedown', (e) => e.preventDefault());
           row.onclick = () => applyMention(it);
@@ -102,7 +102,7 @@ export function createMention(ctx: EditorCtx) {
       s.removeAllRanges();
       s.addRange(nr);
       markDirty();
-    } catch (_) { toast('링크 삽입 실패 — 다시 시도해 주세요', true); }
+    } catch (_) { toast('링크를 추가하지 못했습니다. 다시 시도해 주세요', true); }
   }
 
   return { closeMention, paintMention, applyMention, syncMention };

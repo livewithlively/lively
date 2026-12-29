@@ -43,8 +43,8 @@ export async function transcriptHome(user:LivelyUser,q:Placing,osUser:string|nul
 export interface SideFile { name:string; size:number; sha256:string }
 export interface Measured { bytes:number; sha256:string }
 export interface SeatFiles {
-  /** 없으면 null이다. */
-  measure(file:string):Promise<Measured|null>;
+  /** 없으면 null이다. upto를 주면 뒤로 자라는 파일을 앞에서 그만큼만 잰다. */
+  measure(file:string,upto?:number):Promise<Measured|null>;
   /** 대화 곁 폴더(긴 도구 결과, 하위 에이전트). 이름은 '/'로 쓴다. 링크와 특수 파일은 세지 않는다. */
   side(transcript:string):Promise<SideFile[]>;
   read(file:string,offset:number,len:number):Promise<{size:number;data:Buffer}>;
@@ -79,7 +79,7 @@ export const sideDigest=(files:readonly SideFile[])=>createHash("sha256").update
 const SIDE_FILES=5_000, SIDE_BYTES=512*1024*1024, DEPTH=4;
 const own:SeatFiles={
   homes:()=>[homedir(),process.env.LIVELY_HOME].filter((h):h is string=>!!h),
-  measure:file=>measureTransferFile(file).catch(e=>{ if ((e as NodeJS.ErrnoException).code==="ENOENT") return null; throw e; }),
+  measure:(file,upto)=>measureTransferFile(file,upto===undefined ? {} : {grows:true,upto}).catch(e=>{ if ((e as NodeJS.ErrnoException).code==="ENOENT") return null; throw e; }),
   async side(transcript) {
     const dir=sideDir(transcript), files:SideFile[]=[];
     let total=0;
@@ -116,10 +116,10 @@ const own:SeatFiles={
 
 // 그 사람의 자리에서 도는 글. 값은 모두 표준 입력으로 받고, 답은 {v}로 싼다. 중계가 실패를 삼켜 빈 답이 오면 «없다»로 읽지 않는다.
 const asks=(body:string)=>`let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const fs=require("fs"),p=require("path"),h=require("crypto"),a=JSON.parse(d);`+
-  `const digest=f=>{const fd=fs.openSync(f,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);try{if(!fs.fstatSync(fd).isFile())throw Error("not-file");`+
-  `const s=h.createHash("sha256"),b=Buffer.alloc(1<<20);let n,t=0;while((n=fs.readSync(fd,b,0,b.length,t))>0){s.update(b.subarray(0,n));t+=n}return{bytes:t,sha256:s.digest("hex")}}finally{fs.closeSync(fd)}};`+
+  `const digest=(f,upto=Infinity)=>{const fd=fs.openSync(f,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);try{if(!fs.fstatSync(fd).isFile())throw Error("not-file");`+
+  `const s=h.createHash("sha256"),b=Buffer.alloc(1<<20);let n,t=0;while((n=fs.readSync(fd,b,0,Math.min(b.length,upto-t),t))>0){s.update(b.subarray(0,n));t+=n}return{bytes:t,sha256:s.digest("hex")}}finally{fs.closeSync(fd)}};`+
   `const say=v=>process.stdout.write(JSON.stringify({v}));${body}})`;
-const MEASURE_JS=asks(`let v;try{v=digest(a.file)}catch(e){if(e.code!=="ENOENT")throw e;v=null}say(v)`);
+const MEASURE_JS=asks(`let v;try{v=digest(a.file,a.upto)}catch(e){if(e.code!=="ENOENT")throw e;v=null}say(v)`);
 const SIDE_JS=asks(`const out=[];let total=0;const walk=(at,r,n)=>{let l=[];try{l=fs.readdirSync(at,{withFileTypes:true})}catch{return}for(const e of l.sort((x,y)=>x.name<y.name?-1:1)){`+
   `const name=r?r+"/"+e.name:e.name,f=p.join(at,e.name);if(e.isDirectory()&&n<${DEPTH})walk(f,name,n+1);else if(e.isFile()){const m=digest(f);total+=m.bytes;`+
   `if(out.length>=${SIDE_FILES}||total>${SIDE_BYTES})throw Error("side-files-too-large");out.push({name,size:m.bytes,sha256:m.sha256})}}};walk(a.dir,"",0);say(out)`);
@@ -132,7 +132,7 @@ function ofMember(osUser:string):SeatFiles {
   const tfs=transcriptFsFor(osUser);
   return {
     homes:()=>[],
-    measure:file=>ask(MEASURE_JS,{file}),
+    measure:(file,upto)=>ask(MEASURE_JS,{file,upto}),
     side:async transcript=>sideDir(transcript)===transcript ? [] : ask(SIDE_JS,{dir:sideDir(transcript)}),
     async read(file,offset,len) {
       const size=await tfs.stat(file);

@@ -105,9 +105,9 @@ export interface HeadlessLoginState extends AiLoginState {
 }
 
 /** 러너가 끝났는데 저장도 잡음도 종료 오류도 없을 때 사람에게 하는 말(화면이 [다시 시도] 안내를 덧붙인다). */
-export const HEADLESS_ENDED_MESSAGE = "연결 시도가 끝났어요(취소됐거나 시간이 지났어요).";
+export const HEADLESS_ENDED_MESSAGE = "로그인이 취소됐거나 기다리는 시간이 지났습니다.";
 /** 잡았다는 기록은 있는데 자격 파일도 러너도 없다 — 저장하기 전에 사라졌다(상한 · 자리 회수). 기다려도 안 온다. */
-export const HEADLESS_LOST_MESSAGE = "자격을 받았지만 저장하기 전에 연결 시도가 끝났어요.";
+export const HEADLESS_LOST_MESSAGE = "로그인 정보를 저장하기 전에 로그인이 중단되었습니다.";
 
 /**
  * (순수) 러너 로그 → 화면 상태.
@@ -131,8 +131,8 @@ export function parseHeadlessLogin(
   //  정상 종료(0)인데 아무것도 못 잡았다 = 발급이 안 됐다. 사람에게 그렇게 말한다(조용히 «기다리는 중» 에 두지 않는다).
   if (!st.error && st.exited && !st.captured && !st.stored) {
     st.error = st.exitCode === 0
-      ? "승인은 끝났지만 자격을 받지 못했어요. 다시 시도해 주세요."
-      : `연결 명령이 ${st.exitCode} 로 끝났어요.`;
+      ? "로그인은 끝났지만 로그인 정보를 받지 못했습니다. 다시 시도하세요."
+      : `로그인 프로그램이 오류로 종료되었습니다(종료 코드 ${st.exitCode}).`;
   }
   //  저장했으면 끝난 러너가 정상이다. 종료 오류가 있으면 그 문장이 더 구체적이다.
   if (o.ended && !st.stored) {

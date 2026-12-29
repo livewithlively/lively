@@ -53,9 +53,10 @@ import { desktopDownloader, desktopOs } from './desktop-download.js';
 import { bgUploadLeaveOnce } from './bg-upload.js';
 import {
   addInviteChips, afterGetStep, coverAtBoot, dlFace, dlFaceFor, dlFinal, dlWay, fmtBytes, gatePlan, gateProgress, gateTitle, installArt, installDone, installStepArt, installSteps, markWebChosen, nextGateStep,
-  noteGateClear, parseInviteEmails, readGateClear, readGateSaved, readGateUpload, readPrior, readWebChosen, splitInviteDraft, wsInitial, COVER_MAX_MS, DL_DONE_ADVANCE_MS, HELPER_READY_MS, PID_RE,
+  noteGateClear, parseInviteEmails, readGateClear, readGateSaved, readGateUpload, readPrior, readWebChosen, splitInviteDraft, teamGateAway, wsInitial, COVER_MAX_MS, DL_DONE_ADVANCE_MS, HELPER_READY_MS, PID_RE,
   type DlFace, type DlProgress, type GatePlan, type GateState, type GateStep, type GateUpload, type InviteChip, type PriorProgress,
 } from '../lib/app-gate-rules.js';
+import { touchText } from '../lib/touch-only.js';
 
 export interface AppGate {
   state: GateState;
@@ -83,7 +84,7 @@ export const AG_COPY = {
   inviteGo: '초대 보내기', inviteSkip: '건너뛰기', inviteNext: '다음',
   inviteDone: (n: number): string => n > 1 ? `초대 메일 ${n}통을 보냈어요` : '초대 메일을 보냈어요',
   //  초대 칸(#6173) — 한 명씩 칩으로. 아래 줄은 해요체로(2026-12-13).
-  inviteHint: '이메일을 입력하고 Enter를 누르면 한 명씩 추가돼요. 여러 주소를 한 번에 붙여 넣어도 돼요.',
+  inviteHint: touchText('이메일을 입력하고 [완료]를 누르면 한 명씩 추가돼요. 여러 주소를 한 번에 붙여 넣어도 돼요.', '이메일을 입력하고 Enter를 누르면 한 명씩 추가돼요. 여러 주소를 한 번에 붙여 넣어도 돼요.'),
   inviteMore: '한 명 더 추가',
   inviteInputLabel: '초대할 이메일 주소', inviteListLabel: '초대할 사람',
   inviteRemove: (email: string) => `${email} 빼기`,
@@ -123,7 +124,7 @@ export const AG_COPY = {
   openedBody: '이 탭은 닫아도 됩니다.',
   openedClose: '탭 닫기',
   openedCount: (s: number) => `${s}초 뒤에 이 탭을 닫아요`,
-  openedCant: (mac: boolean) => `브라우저가 막았어요. ${mac ? '⌘W' : 'Ctrl+W'} 로 닫아 주세요.`,
+  openedCant: (mac: boolean) => touchText('이 창을 자동으로 닫지 못했어요. 직접 닫아 주세요.', `브라우저가 막았어요. ${mac ? '⌘W' : 'Ctrl+W'}로 닫아 주세요.`),
   openedWeb: '브라우저에서 계속 사용',
   /** (#6543) 중앙 컴퓨터 안내 창에서 연 문 — 받는 중 · 설치 안내에서 쓰던 화면으로 돌아가는 링크. */
   noticeBack: '브라우저로 돌아가기',
@@ -199,11 +200,31 @@ export async function appGateOnce(): Promise<AppGate> {
 /** 부팅 때 읽은 처음 설정의 진행 — 자리를 남길 때 그 위에 얹는다(더 나아간 사람의 자리를 덮지 않게). */
 let prior: PriorProgress | null = null;
 
+/**
+ * 팀 온보딩 중인 사람이 브라우저로 왔을 때 문 상태를 기다리는 한도 · 다시 묻는 간격 · «대상 아님» 을 다시 확인하는 횟수(#6783).
+ *  한도가 짧으면 답이 늦은 날 앱 받기 창 대신 브라우저의 옛 처음 설정이 선다(QA 실측 2026-12-25: 답이 4초 걸리자 그랬다). 기다리는 동안은 덮개가 화면을 가린다.
+ *  «대상 아님» 은 계정 서버를 못 읽었을 때의 답이기도 하다(delivery/managed-cp.ts readAppGate) — 그래서 두 번 더 묻되, 정말 대상이 아닌 사람을 오래 붙들지 않는다.
+ */
+const TEAM_GATE_WAIT_MS = 20_000, TEAM_GATE_AGAIN_MS = 2500, TEAM_GATE_NULLS = 3;
+/** 답을 받을 때까지 겹쳐 묻는다 — 매달린 요청 하나가 다음 물음을 막지 않게. 먼저 온 답을 쓴다. */
+function readTeamGate(maxMs: number, againMs: number): Promise<{ gate: AppGate; answered: boolean }> {
+  return new Promise((done) => {
+    let nulls = 0, over = false;
+    const end = (r: { gate: AppGate; answered: boolean }): void => { if (over) return; over = true; clearInterval(every); clearTimeout(last); done(r); };
+    const ask = (): void => { void readAppGate().then((r) => { if (r.gate.state != null || (r.answered && ++nulls >= TEAM_GATE_NULLS)) end(r); }); };
+    const every = setInterval(ask, againMs), last = setTimeout(() => end({ gate: NO_GATE, answered: false }), maxMs);
+    ask();
+  });
+}
+
 /** 부팅 때 한 번 — 문 상태와 판정 재료를 모아 «무엇을 띄울까» 를 정한다. 기다리는 한도를 넘으면 아무것도 띄우지 않는다. */
-export async function planAppGate(waitMs = 3500): Promise<{ gate: AppGate; plan: GatePlan }> {
+export async function planAppGate(waitMs = 3500, leave = (u: string): void => { location.replace(u); }, againMs = TEAM_GATE_AGAIN_MS): Promise<{ gate: AppGate; plan: GatePlan }> {
   const none = { gate: NO_GATE, plan: { mode: 'none' } as GatePlan };
-  const got = await withTimeout((async () => {
-    const read = readAppGate();
+  const me = state.me as { first_run?: boolean; team_first_run?: boolean } | null;
+  const teamMe = managedWs() && !inDesktopApp() && !webChosen() && me?.first_run === true && me.team_first_run === true;
+  if (teamMe) { waitMs = Math.max(waitMs, TEAM_GATE_WAIT_MS); if (cover) { if (coverT) clearTimeout(coverT); coverT = setTimeout(dropAppGateCover, waitMs); } }
+  const got: { gate: AppGate; plan: GatePlan; away?: string } = await withTimeout((async (): Promise<{ gate: AppGate; plan: GatePlan; away?: string }> => {
+    const read = teamMe ? readTeamGate(waitMs - 500, againMs) : readAppGate();
     lastGate = read.then((r) => r.gate);   // 부팅은 늘 새로 묻는다 — 그 답을 처음 설정 화면이 이어 쓴다
     const { gate, answered } = await read;
     //  다음 부팅의 덮개 — 답을 받았을 때만 적는다(대기면 덮고, 그 밖이면 덮지 않는다).
@@ -213,12 +234,19 @@ export async function planAppGate(waitMs = 3500): Promise<{ gate: AppGate; plan:
     if (inDesktopApp() || gate.state !== 'pending') return { gate, plan: { mode: 'none' } as GatePlan };
     //  이 탭에서 «브라우저에서 사용» 을 골랐다 — 잠그지 않는다. 자리(진행)는 읽을 일이 없다.
     if (webChosen()) return { gate, plan: gatePlan({ state: gate.state, inDesktop: false, firstRun: false, canInvite: gate.can_invite, saved: null, webChosen: true }) };
+    //  팀 온보딩을 시작한 본인은 이 화면을 세우지 않는다 — 계정 서버의 앱 받기 창으로 보낸다(아래). 자리(진행)는 읽을 일이 없다.
+    //   팀 표시는 서버가 1.5초 안에 못 읽으면 빠진다 — 내 정보에 이미 실려 있으면 그것을 믿는다(빠지면 동료 초대부터 묻는 화면이 선다).
+    const away = teamGateAway(teamMe ? { ...gate, team: true } : gate);
+    if (away) return { gate, plan: { mode: 'none' } as GatePlan, away };
     const firstRun = (state.me as { first_run?: boolean } | null)?.first_run === true;
     const w = await (api('/api/ui/me/welcome').catch(() => null) as Promise<{ progress?: unknown } | null>);
     prior = readPrior(w?.progress);
     const plan = gatePlan({ state: gate.state, inDesktop: false, firstRun, canInvite: gate.can_invite, saved: readGateSaved(prior?.state.gate) });
     return { gate, plan };
   })(), waitMs, none);
+  //  가입 직후에 본 그 창으로 — 열어 둔 탭 · 즐겨찾기로 여기 바로 닿은 사람이 동료 초대부터 묻는 일반 화면을 보지 않는다(원준 2026-12-25).
+  //   덮개를 둔 채 넘어간다: 부팅은 여기서 멈추고(답하지 않는다) 셸도 처음 설정도 그리지 않는다.
+  if (got.away) { leave(got.away); return new Promise<never>(() => { /* 화면이 넘어간다 */ }); }
   //  모달이 서지 않는다 — 덮개를 곧바로 걷는다(서면 startAppGate 가 모달을 세운 뒤 걷는다).
   if (got.plan.mode === 'none') dropAppGateCover();
   return got;
@@ -355,7 +383,7 @@ function ringNode(bar: boolean): { node: HTMLElement; set(face: DlFace): void } 
 /** 받는 동안 넘겨 보는 리브 소개 — 한 장에 한 문장과 그림 하나(원준 2026-12-22). 글은 우리 것이고, 둘째 장(혼자 쓰는 AI 와 견줌)만 짜임을 Viktor 에게서 빌렸다. */
 //  t = [앞, 힘준 말, 뒤] — 힘준 말만 민트로 선다.
 const TOUR: ReadonlyArray<{ key: string; t: readonly [string, string, string]; s: string }> = [
-  { key: 'slack', t: ['리브는 슬랙에서 일하는 ', 'AI 팀원', '이에요'], s: '채널에서 @리브를 부르면 그 자리에서 답해요.' },
+  { key: 'slack', t: ['리브는 슬랙에서 일하는 ', 'AI 팀원', '이에요'], s: '채널에서 @리브를 부르면 그 채널에서 답해요.' },
   { key: 'multi', t: ['다른 AI는 혼자 쓰고, 리브는 ', '팀이 함께', ' 써요'], s: '리브 하나를 팀 모두가 불러요. 답은 채널에 남아요.' },
   { key: 'memory', t: ['우리 팀이 나눈 대화를 ', '다 알아', '요'], s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
   { key: 'sub', t: ['쓰던 ', 'Claude나 ChatGPT', '로 생각해요'], s: '이미 있는 구독 계정으로 한 번만 로그인하면 돼요.' },
@@ -584,7 +612,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
       list.replaceChildren(...chips.map((c) => el('li', { class: 'apg-chip' + (c.kind === 'bad' ? ' apg-chip-bad' : c.kind === 'self' ? ' apg-chip-self' : ''), 'data-kind': c.kind,
         ...(c.kind === 'bad' ? { title: AG_COPY.inviteChipBad } : c.kind === 'self' ? { title: AG_COPY.inviteChipSelf } : {}) },
         el('span', { class: 'apg-chip-t', text: c.email }),
-        el('button', { class: 'apg-chip-x', type: 'button', 'aria-label': AG_COPY.inviteRemove(c.email), text: '×', onclick: (e: Event) => {
+        el('button', { class: 'apg-chip-x', type: 'button', 'aria-label': AG_COPY.inviteRemove(c.email), glyph: '×', onclick: (e: Event) => {
           e.stopPropagation();
           chips = chips.filter((x) => x.email !== c.email); drawChips(); judge(); input.focus();
         } }))));
@@ -645,7 +673,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
           const mailed = r?.invite?.delivery === 'email';
           if (!mailed) allMailed = false;
           //  메일이 못 나갔으면 링크를 그대로 보여 준다 — «보냈다» 고 말하지 않는다(우리가 안 보냈다).
-          sent.appendChild(el('li', {}, el('b', { text: email }), el('span', { text: mailed ? ' — 초대 메일을 보냈습니다' : ' — 메일을 보내지 못했습니다. 아래 링크를 직접 전달하세요.' }),
+          sent.appendChild(el('li', {}, el('b', { text: email }), el('span', { text: mailed ? ': 초대 메일을 보냈습니다' : ': 메일을 보내지 못했습니다. 아래 링크를 직접 전달하세요.' }),
             !mailed && r?.invite?.url ? el('code', { class: 'apg-link', text: String(r.invite.url) }) : null));
           sentAny = true;
         } catch (e: any) { failed.push(`${email} — ${e?.message || e}`); }

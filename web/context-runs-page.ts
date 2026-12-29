@@ -45,11 +45,11 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
     el('a', { href: '#/context/home', text: CTX_TAB.home }), el('i', { text: '/' }), el('b', { text: CTX_TAB.runs }));
   const dd = (label: string): { btn: HTMLButtonElement; v: HTMLElement } => {
     const v: HTMLElement = el('span', { class: 'v' });
-    const btn: HTMLButtonElement = el('button', { type: 'button', class: 'cxrp-dd', 'aria-haspopup': 'listbox' }, label + ' ', v, el('span', { class: 'cv', 'aria-hidden': 'true', text: '⌄' }));
+    const btn: HTMLButtonElement = el('button', { type: 'button', class: 'cxrp-dd', 'aria-haspopup': 'listbox' }, label + ' ', v, el('span', { class: 'cv', 'aria-hidden': 'true', glyph: '⌄' }));
     return { btn, v };
   };
-  const dRange = dd('기간'), dKind = dd('종류'), dMach = dd('기계'), dRes = dd('결과');
-  const find: HTMLInputElement = el('input', { type: 'search', placeholder: '기계 이름·실패 사정 찾기', 'aria-label': '찾기', value: st.q });
+  const dRange = dd('기간'), dKind = dd('종류'), dMach = dd('작업'), dRes = dd('결과');
+  const find: HTMLInputElement = el('input', { type: 'search', placeholder: '작업 이름이나 실패 이유로 찾기', 'aria-label': '찾기', value: st.q });
   const tools: HTMLElement = el('div', { class: 'cxrp-tools' }, dRange.btn, dKind.btn, dMach.btn, dRes.btn,
     el('label', { class: 'cxrp-find' }, el('span', { 'aria-hidden': 'true', text: '⌕' }), find));
   const sum: HTMLElement = el('div', { class: 'cxrp-sum' });
@@ -78,7 +78,7 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
     { value: 'all', label: '전체' }, { value: 'c', label: '수집기', icon: el('i', { class: 'cxr-dot' }) }, { value: 'd', label: '증류', icon: el('i', { class: 'cxr-dot is-d' }) },
   ], st.kind, (v) => { st.kind = v; if (st.mach && machines().find((m) => m.id === st.mach)?.kind !== v && v !== 'all') st.mach = null; void topUp(); }));
   dMach.btn.addEventListener('click', () => menuPop<string | null>(dMach.btn, [
-    { value: null, label: '모든 기계' },
+    { value: null, label: '모든 작업' },
     ...machines().filter((m) => st.kind === 'all' || m.kind === st.kind).map((m) => ({ value: m.id, label: m.name, icon: runTile({ svc: m.svc, glyph: m.kind === 'd' ? 'wiki' : 'src' }, true), note: m.kind === 'c' ? '수집기' : '증류' })),
   ], st.mach, (v) => { st.mach = v; void topUp(); }));
   dRes.btn.addEventListener('click', () => menuPop<Result>(dRes.btn, [
@@ -117,11 +117,11 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
     const span = Math.round((st.to - st.from) / DAY) + 1;
     dRange.v.textContent = span === 1 ? mdw(st.to) + (relDay(st.to) ? ' · ' + relDay(st.to) : '') : md(st.from) + ' – ' + md(st.to) + ` (${span}일)`;
     dKind.v.textContent = { all: '전체', c: '수집기', d: '증류' }[st.kind];
-    dMach.v.textContent = st.mach ? (machines().find((m) => m.id === st.mach)?.name.split(' — ')[0] || '고른 기계') : '모든 기계';
+    dMach.v.textContent = st.mach ? (machines().find((m) => m.id === st.mach)?.name.split(' — ')[0] || '고른 작업') : '모든 작업';
     dRes.v.textContent = { all: '전체', changed: '바뀐 것만', fail: '실패만' }[st.result];
     [dKind.btn, dMach.btn, dRes.btn].forEach((b, i) => b.classList.toggle('is-on', [st.kind !== 'all', !!st.mach, st.result !== 'all'][i]));
     sum.replaceChildren();
-    if (!daily) { sum.append(el('span', { class: 'cxr-sub', text: dailyErr ? '합계를 불러오지 못했습니다 — 목록은 날마다 따로 불러옵니다' : '합계를 세는 중…' })); return; }
+    if (!daily) { sum.append(el('span', { class: 'cxr-sub', text: dailyErr ? '합계를 불러오지 못했습니다. 목록은 날짜별로 따로 불러옵니다' : '합계를 세는 중…' })); return; }
     const k = (kk: 'c' | 'd', f: 'runs' | 'inserted' | 'updated' | 'failed'): number => daily!.days.reduce((a, x) => a + x[kk][f], 0);
     const useC = st.kind !== 'd', useD = st.kind !== 'c';
     const runs = (useC ? k('c', 'runs') : 0) + (useD ? k('d', 'runs') : 0), fails = (useC ? k('c', 'failed') : 0) + (useD ? k('d', 'failed') : 0);
@@ -157,7 +157,7 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
         el('span', { class: 'cxrp-day' }, el('span', { class: 'cxrp-pill', text: mdw(d) + (relDay(d) ? ' · ' + relDay(d) : '') }), counts),
         el('span', { class: 'cxrp-ch', text: '무엇이 바뀌었나' }), el('span', { class: 'cxrp-ch', text: '결과' }), el('span', { class: 'cxrp-ch is-r', text: '걸린 시간' }));
       if (!v || v === 'loading') { out.push(head(null), el('div', { class: 'cxrp-wait', text: '불러오는 중…' })); any = true; continue; }
-      if (v instanceof Error) { out.push(head(null), el('div', { class: 'cxrp-wait', text: '이날 기록을 불러오지 못했습니다 — ' + v.message })); any = true; continue; }
+      if (v instanceof Error) { out.push(head(null), el('div', { class: 'cxrp-wait', text: '이날 기록을 불러오지 못했습니다. ' + v.message })); any = true; continue; }
       const rs = v.filter(pass);
       if (!rs.length) continue;
       any = true;
@@ -168,7 +168,7 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
         const opened = st.open.has(d);
         const fold: HTMLElement = el('button', { type: 'button', class: 'cxrp-fold', 'aria-expanded': String(opened) },
           el('span', { class: 'ticks', 'aria-hidden': 'true' }, ...Array.from({ length: Math.min(12, zero.length) }, () => el('i', {}))),
-          `바뀐 것 없는 실행 ${zero.length.toLocaleString()}회 — ${opened ? '접기' : '펼치기'}`);
+          `바뀐 것 없는 실행 ${zero.length.toLocaleString()}회 ${opened ? '접기' : '펼치기'}`);
         fold.addEventListener('click', () => { opened ? st.open.delete(d) : st.open.add(d); paint(); });
         out.push(fold);
         if (opened) for (const r of zero.slice(0, 300)) out.push(rowEl(r));
@@ -180,7 +180,7 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
       b.addEventListener('click', () => { st.shown += CHUNK; void topUp(); });
       out.push(el('div', { class: 'cxrp-loadmore' }, b));
     }
-    if (!any) out.push(el('p', { class: 'cxr-empty', text: daily || dailyErr ? '이 조건에 맞는 실행이 없어요.' : '불러오는 중…' }));
+    if (!any) out.push(el('p', { class: 'cxr-empty', text: daily || dailyErr ? '이 조건에 맞는 실행이 없습니다.' : '불러오는 중…' }));
     list.replaceChildren(...out);
     paintSel();
   }
@@ -213,10 +213,10 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
         el('div', { class: 'nm' }, el('b', { text: r.name }), el('span', { text: `${mdw(r.t)} ${hhmm(r.t)} · ${k === 'c' ? '수집기' : '증류'} · 자동 실행` })),
         el('div', { class: 'sp' }, ib('이전 줄(↑)', '↑', () => nav(-1)), ib('다음 줄(↓)', '↓', () => nav(1)), ib('닫기(Esc)', '✕', () => { st.sel = null; syncUrl(); paintSel(); }))),
       bodyEl,
-      el('div', { class: 'cxrp-pk-f' }, el('a', { class: 'cxr-btn', href: k === 'c' ? '#/context/sources' : '#/context/distill', text: (k === 'c' ? '수집기' : '증류 업무') + ' 설정 열기 →' }))));
+      el('div', { class: 'cxrp-pk-f' }, el('a', { class: 'cxr-btn', href: k === 'c' ? '#/context/sources' : '#/context/distill', text: (k === 'c' ? '수집기' : '증류 업무') + ' 설정 열기' }))));
     const fill = (d: RunDetail | Error): void => {
       if (st.sel !== r.key) return;
-      if (d instanceof Error) { detailHost.replaceChildren(el('p', { class: 'cxr-sub', text: '자세한 내용을 불러오지 못했습니다 — ' + d.message })); return; }
+      if (d instanceof Error) { detailHost.replaceChildren(el('p', { class: 'cxr-sub', text: '자세한 내용을 불러오지 못했습니다. ' + d.message })); return; }
       const news = d.items.filter((i) => i.tag === 'new'), mods = d.items.filter((i) => i.tag === 'mod');
       const ul = (arr: RunDetail['items'], empty: string): HTMLElement => el('ul', { class: 'cxrp-il' }, ...(arr.length ? arr.map((i) => el('li', {},
         el('span', { class: 'cxrp-tg' + (i.tag === 'mod' ? ' is-mod' : ''), text: i.tag === 'new' ? '새' : k === 'c' ? '바뀜' : cat ? '칸' : '고침' }),
@@ -229,9 +229,9 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
         else out.push(el('h5', { text: `새로 만든 지식 ${news.length}` }), ul(news, '없음'), el('h5', { text: `고친 지식 ${mods.length}` }), ul(mods, '없음'));
       }
       if (k === 'c' && d.log) out.push(el('h5', { text: '로그(끝부분)' }), el('pre', { class: 'cxrp-log', text: d.log.split('\n').slice(-14).join('\n') }));
-      if (k === 'd') out.push(el('h5', { text: r.credits == null ? '그때의 세션 — AI 의 마지막 말' : '결과' }),
+      if (k === 'd') out.push(el('h5', { text: r.credits == null ? '그때의 세션(AI의 마지막 말)' : '결과' }),
         d.summary ? el('p', { class: 'cxrp-said', text: d.summary }) : el('p', { class: 'cxr-sub', text: '배치 AI 의 마지막 말은 그 업무의 실행 계정과 관리자만 봅니다(읽은 자료 내용이 담길 수 있어서).' }));
-      if (d.notes.length) out.push(el('h5', { text: '넘긴 까닭과 빠진 내용' }), el('ul', { class: 'cxrp-notes' }, ...d.notes.map((n) => el('li', { text: n }))));
+      if (d.notes.length) out.push(el('h5', { text: '넘긴 이유와 빠진 내용' }), el('ul', { class: 'cxrp-notes' }, ...d.notes.map((n) => el('li', { text: n }))));
       detailHost.replaceChildren(...out);
     };
     const hit = detailCache.get(r.key);

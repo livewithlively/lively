@@ -13,7 +13,7 @@
 //  상태(짚은 곳 · 앱 전체 의견 · 판 · 기다림)는 부르는 쪽(앱빌더 만들기 화면)이 쥔다 — 이 층은 보여 주고 받아 적고(onChange) 단추를 전할 뿐(onSend · onLike · onBack).
 //  떠나면(다른 주소로 · 「‹ 앱빌더」 · 부르는 쪽이 close) 층과 막대를 걷는다. 한 번에 하나만 뜬다.
 import { ensureReviewProbe, markReviewProbe, verName } from '@lively/shell';
-import { el, fitGrow, growText } from '@lively/ui';
+import { el, fitGrow, growText, touchText } from '@lively/ui';
 import { type HitRes, readHitRes, scrollPx, type StudioPin, unsent, whereText } from './flow.js';
 
 export type ReviewTool = 'try' | 'pick' | 'pin' | 'box';
@@ -91,7 +91,7 @@ export function openReview(host: ReviewHost): ReviewApi {
   const hint = el('small', { class: 'v2-review-hint' });
   //  지금 보는 화면이 어느 꼴인지(원준 2026-10-16 «지금 보고 있는 창이 앱 전체 창인지 위젯 창인지만 구분해서 알려 주고») — 막대가 문패 줄에 얹혔으면 시험 세션의 세션 위젯.
   const mode = el('span', { class: 'v2-review-mode' + (host.dock ? ' widget' : ' app'), text: host.dock ? '세션 위젯으로 보는 중' : '앱 화면으로 보는 중',
-    title: host.dock ? '시험 세션의 우측 사이드바에 붙은 모습이에요' : '실제 앱의 사용 화면과 동일한 화면이에요' });
+    title: host.dock ? '시험 세션의 우측 사이드바에서 열린 모습이에요' : '실제 앱의 사용 화면과 동일한 화면이에요' });
   //  「AI에게 말하기」(원준 2026-10-28 «앱 전체에 코멘트하는 텍스트박스를 누르면 아래에서 위로 올라오게 · AI와 대화하면서 물어보고 지정하고 수정»).
   //   옛 «앱 전체 코멘트» 칸(원준 2026-10-16 «바로바로 텍스트 쳐서»)의 자리다 — 묶어 보내는 앱 전체 코멘트는 「코멘트 n건」 칸의 「앱 전체」 줄에 그대로 있다.
   //   글이 길면 세로로 늘어난다(원준 2026-10-28 «한 줄로 고정 · 너무 불편») — Enter 보내기 · Shift+Enter 줄바꿈.
@@ -99,10 +99,10 @@ export function openReview(host: ReviewHost): ReviewApi {
     onEnter: () => { void say(); }, onEscape: () => { closeTalk(); gen.blur(); } });
   gen.addEventListener('focus', () => openTalk());
   const note = el('span', { class: 'v2-review-note', hidden: true });
-  const flip = el('button', { class: 'btn btn-ghost btn-sm v2-review-flip', type: 'button', text: '↑', title: '막대를 위나 아래로 옮겨요', 'aria-label': '막대 자리 바꾸기', onclick: () => { S.top = !S.top; bar.classList.toggle('v2-review-bar--top', S.top); flip.textContent = S.top ? '↓' : '↑'; } });
+  const flip = el('button', { class: 'btn btn-ghost btn-sm v2-review-flip', type: 'button', glyph: '↑', title: '막대를 위나 아래로 옮겨요', 'aria-label': '막대 자리 바꾸기', onclick: () => { S.top = !S.top; bar.classList.toggle('v2-review-bar--top', S.top); flip.textContent = S.top ? '↓' : '↑'; } });
   //  좁은 화면(40-v2.css ≤760px)의 「⋯」 — 「완료 · 다음 단계로」 · 막대 자리 바꾸기를 접어 둔다(점검 5-6 · 막대가 여러 줄로 앱을 덮었다).
   //   누르면 원래 단추를 누른 것과 같다(할 일은 한 벌) · 잠긴 단추는 여기서도 잠겨 있다.
-  const more = el('button', { class: 'btn btn-ghost btn-sm v2-review-more', type: 'button', text: '⋯', title: '더 보기', 'aria-label': '더 보기', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }) as HTMLButtonElement;
+  const more = el('button', { class: 'btn btn-ghost btn-sm v2-review-more', type: 'button', glyph: '⋯', title: '더 보기', 'aria-label': '더 보기', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }) as HTMLButtonElement;
   let menu: HTMLElement | null = null;
   const closeMenu = (): void => { if (menu) { menu.remove(); menu = null; document.removeEventListener('pointerdown', offMenu, true); document.removeEventListener('keydown', keyMenu, true); more.setAttribute('aria-expanded', 'false'); } };
   const offMenu = (e: Event): void => { if (menu && !menu.contains(e.target as Node) && !more.contains(e.target as Node)) closeMenu(); };
@@ -122,7 +122,7 @@ export function openReview(host: ReviewHost): ReviewApi {
     setTimeout(() => { if (menu === m) { document.addEventListener('pointerdown', offMenu, true); document.addEventListener('keydown', keyMenu, true); } }, 0);
   };
   bar.append(
-    el('button', { class: 'btn btn-ghost btn-sm v2-review-back', type: 'button', text: '‹ 앱빌더', title: '앱빌더로 돌아가요. 적은 코멘트는 그대로 남아요.', onclick: () => host.onBack() }),
+    el('button', { class: 'btn btn-ghost btn-sm v2-review-back', type: 'button', glyph: '‹ 앱빌더', title: '앱빌더로 돌아가요. 적은 코멘트는 그대로 남아요.', onclick: () => host.onBack() }),
     el('span', { class: 'v2-review-name' }, name, ver), mode, el('i', { class: 'v2-review-sep' }),
     tools, count, gen, el('span', { class: 'v2-studio-sp' }), note, like, send, flip, more,
     hint);
@@ -148,7 +148,7 @@ export function openReview(host: ReviewHost): ReviewApi {
     ver.textContent = verName(host.version);
     const t = TOOLS.find((x) => x.k === S.tool) || TOOLS[1];
     hint.textContent = host.waiting ? 'AI가 수정하고 있어요. 그동안 다음 코멘트를 남겨 둘 수 있어요.' : !S.frame ? (host.dock ? '앱을 여는 중이에요. 시안을 보고 수정할 내용을 알려주세요.' : '앱이 아직 안 보여요. 앱 화면이 뜨면 코멘트를 남길 수 있어요.') : t.help;
-    if (S.frame && S.innerHid && !host.stall) hint.textContent = '앱 안의 목록이 스크롤돼서 번호 ' + S.innerHid + '개를 숨겼어요. 목록을 짚었던 자리로 되돌리면 다시 보여요.';
+    if (S.frame && S.innerHid && !host.stall) hint.textContent = '앱 안의 목록이 스크롤돼서 번호 ' + S.innerHid + '개를 숨겼어요. 핀을 꽂을 때 보던 위치로 목록을 스크롤하면 다시 보여요.';
     if (host.waiting && host.stall) {   // 멈췄다 — «AI 수정 중 m:ss» 를 세지 않고 앱빌더 막대와 같은 말 · 같은 단추
       send.textContent = '이어서 수정하기'; send.disabled = !host.stall.resume || !host.onResume; hint.textContent = host.stall.text;
       //  AI 가 확인을 기다린다 — 이 막대엔 「AI 세션 보기」 가 없다. 답할 곳은 「AI에게 말하기」(그 대화 칸에 그 AI 세션이 선다 · 점검 3-7).
@@ -330,7 +330,7 @@ export function openReview(host: ReviewHost): ReviewApi {
       ta,
       el('div', { class: 'act' },
         el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '취소', title: '이 자리 코멘트를 지워요', onclick: () => removePin(p) }),
-        el('small', { class: 'v2-studio-pop-key', text: 'Shift+Enter 줄바꿈' }),
+        el('small', { class: 'v2-studio-pop-key', text: touchText('', 'Shift+Enter로 줄 바꾸기') }),
         el('span', { class: 'v2-studio-sp' }), el('button', { type: 'button', class: 'v2-studio-now-pri', text: '완료', onclick: () => closePop() })));
     pp.addEventListener('pointerdown', (e) => e.stopPropagation());
     pop = pp; placePop(); layer.append(pp); fitGrow(ta); ta.focus();
@@ -364,7 +364,7 @@ export function openReview(host: ReviewHost): ReviewApi {
       //  ✕ · 번호는 그 코멘트(객체)로 찾는다 — 다른 데서 하나가 지워져도 엉뚱한 것을 지우지 않는다.
       const row = el('div', { class: 'v2-studio-tray-row' + (p.sent ? ' sent' : '') }, el('button', { type: 'button', class: 'n', text: String(i + 1), title: wire ? '와이어프레임에 남긴 코멘트예요. 앱빌더의 「와이어프레임(화면 흐름) 보기」에서 볼 수 있어요.' : '앱에서 그 자리 보기', disabled: wire, onclick: () => mark(host.pins.indexOf(p)) }),
         el('span', { class: 'w', text: (p.sent ? '반영 중 · ' : '') + (wire ? '와이어프레임 · ' : '') + (p.kind === 'pick' ? '요소 ' : p.kind === 'box' ? '영역 ' : '핀 ') + (p.where || '') }), inp,
-        p.sent ? null : el('button', { type: 'button', class: 'x', text: '✕', title: '이 코멘트 지우기', onclick: () => { removePin(p); openTray(); } }));
+        p.sent ? null : el('button', { type: 'button', class: 'x', glyph: '✕', title: '이 코멘트 지우기', onclick: () => { removePin(p); openTray(); } }));
       row.addEventListener('pointerenter', () => mark(host.pins.indexOf(p)));
       return row;
     });
@@ -380,7 +380,7 @@ export function openReview(host: ReviewHost): ReviewApi {
         el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '접기', onclick: () => closeTray() })),
       //  앱 전체 의견 칸은 머리 바로 아래 — 짚은 자리 줄들보다 위(원준 2026-10-15 «텍스트 박스 위치가 그 윗줄에 보낼 의견 아래에»)
       list,
-      el('div', { class: 'v2-studio-tray-f' }, el('small', { text: 'Enter 완료, Shift+Enter 줄바꿈' }), el('span', { class: 'v2-studio-sp' }), traySend)];
+      el('div', { class: 'v2-studio-tray-f' }, el('small', { text: touchText('', 'Enter로 마치기, Shift+Enter로 줄 바꾸기') }), el('span', { class: 'v2-studio-sp' }), traySend)];
     //  이미 열려 있으면 그 상자를 그대로 두고 속만 간다 — 세션 위젯 꼴의 고정 자리(--fixed · 위치)가 남는다.
     if (tray) tray.replaceChildren(...kids);
     else {

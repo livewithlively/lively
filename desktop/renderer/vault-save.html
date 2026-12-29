@@ -5,83 +5,104 @@
   <!-- 암호 관리(#5918) 로그인 저장 창 — 앱에 든 파일만. 바깥 연결 · 인라인 스크립트 금지(값이 이 창 밖으로 나갈 길을 없앤다). -->
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none';" />
-  <title>암호 관리</title>
+  <title>로그인 저장</title>
   <link rel="stylesheet" href="vault-save.css" />
 </head>
-<body>
+<body class="vs-save">
 <main class="vs" id="form-view">
-  <header class="vs-head">
-    <div class="vs-lock" aria-hidden="true">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-    </div>
-    <div>
-      <h1 id="head-title">로그인 저장</h1>
-      <p class="vs-sub" id="head-sub">이 컴퓨터의 암호 관리 ▸ 내 로그인</p>
-    </div>
+  <!-- 머리 — 어느 사이트인가. 주소는 늘 보인다(저장한 값은 이 주소에서만 입력된다). -->
+  <header class="vs-hero">
+    <span class="vs-tile vs-tile-new" id="tile" aria-hidden="true">
+      <svg class="vs-ic" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>
+    </span>
+    <h1 id="head-title">로그인 저장</h1>
+    <p class="vs-sub hidden" id="head-sub"></p>
+    <p class="vs-why hidden" id="why"></p>
   </header>
 
+  <!-- AI 의 부탁으로 뜬 창 -->
   <section class="vs-ask hidden" id="ask">
-    <div class="vs-ask-l" id="ask-l">AI 의 부탁</div>
+    <p class="vs-ask-l">AI의 부탁</p>
     <p id="ask-text"></p>
+    <p class="vs-ask-s hidden" id="ask-warn">AI가 연 탭의 주소입니다. 처음 보는 주소면 저장하지 마세요.</p>
   </section>
 
   <form id="f" autocomplete="off" novalidate>
-    <label class="vs-f">
-      <span class="vs-l">웹사이트</span>
-      <input id="hosts" type="text" spellcheck="false" autocapitalize="off" placeholder="예 github.com" />
-      <span class="vs-hint" id="hosts-hint">이 주소(https)의 로그인 화면에만 넣습니다. 처음 보는 주소면 저장하지 마세요.</span>
-    </label>
-    <label class="vs-f">
-      <span class="vs-l">이름</span>
-      <input id="title" type="text" maxlength="120" placeholder="예 깃허브 회사 계정" />
-    </label>
-    <label class="vs-f">
-      <span class="vs-l">아이디</span>
-      <input id="username" type="text" spellcheck="false" autocapitalize="off" maxlength="500" />
-    </label>
-    <div class="vs-f">
-      <span class="vs-l">비밀번호</span>
-      <div class="vs-pass">
-        <input id="password" type="password" spellcheck="false" maxlength="4000" aria-label="비밀번호" />
-        <button type="button" class="vs-mini" id="pw-show">보기</button>
-        <button type="button" class="vs-mini" id="pw-gen" title="헷갈리는 글자를 뺀 20자">만들기</button>
+    <div class="vs-card" id="card">
+      <label class="vs-row" id="row-user">
+        <span class="vs-k">아이디</span>
+        <input id="username" type="text" spellcheck="false" autocapitalize="off" maxlength="500" placeholder="아이디 또는 이메일" />
+      </label>
+      <div class="vs-row" id="row-pass">
+        <label class="vs-k" for="password">비밀번호</label>
+        <input id="password" type="password" spellcheck="false" maxlength="4000" placeholder="비밀번호" />
+        <button type="button" class="vs-ib" id="pw-gen" title="새 비밀번호 만들기" aria-label="새 비밀번호 만들기">
+          <svg class="vs-ic" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.6"/><path d="M20 4v4.6h-4.6"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.4"/><path d="M4 20v-4.6h4.6"/></svg>
+        </button>
+        <button type="button" class="vs-ib" data-eye="password" data-name="비밀번호"></button>
+      </div>
+      <!-- 사이트를 이미 아는 창(방금 한 로그인 · AI 의 부탁)에서는 접어 둔다 -->
+      <button type="button" class="vs-row vs-more hidden" id="more" aria-expanded="false">
+        <span class="vs-k">자세히</span>
+        <span class="vs-more-s">이름, 웹사이트, AI 사용 권한</span>
+        <svg class="vs-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>
+      </button>
+      <label class="vs-row vs-extra" id="row-title">
+        <span class="vs-k">이름</span>
+        <input id="title" type="text" maxlength="120" placeholder="선택 (예: 회사 계정)" />
+      </label>
+      <label class="vs-row vs-extra" id="row-hosts">
+        <span class="vs-k">웹사이트</span>
+        <input id="hosts" type="text" spellcheck="false" autocapitalize="off" placeholder="예: github.com" />
+        <span class="vs-hint">이 주소의 로그인 화면(https)에서만 입력합니다.</span>
+      </label>
+      <div class="vs-row vs-extra" id="row-otp">
+        <label class="vs-k" for="otp">2단계 인증 키</label>
+        <input id="otp" type="password" spellcheck="false" autocapitalize="off" maxlength="2000" placeholder="선택 (예: JBSWY3DPEHPK3PXP)" />
+        <button type="button" class="vs-ib" data-eye="otp" data-name="2단계 인증 키"></button>
       </div>
     </div>
-    <details class="vs-f vs-otp" id="otp-box">
-      <summary>2단계 인증 키 <span class="vs-opt">(있으면)</span></summary>
-      <input id="otp" type="text" spellcheck="false" autocapitalize="off" maxlength="2000" placeholder="JBSW Y3DP EHPK 3PXP 또는 otpauth://…" aria-label="2단계 인증 키" />
-      <span class="vs-hint">사이트가 2단계 인증을 켤 때 보여 주는 «설정 키»(QR 아래 글)입니다. 넣어 두면 인증 번호도 이 컴퓨터가 만들어 넣습니다.</span>
-    </details>
-    <fieldset class="vs-f vs-pol">
-      <legend class="vs-l">AI 사용 권한</legend>
-      <label class="vs-pc"><input type="radio" name="pol" value="ask" /><span><b>매번 묻기</b><small>넣기 전에 이 앱이 묻습니다</small></span></label>
-      <label class="vs-pc"><input type="radio" name="pol" value="always" /><span><b>바로 넣기</b><small>묻지 않고 넣습니다</small></span></label>
-      <label class="vs-pc"><input type="radio" name="pol" value="never" /><span><b>쓰지 않음</b><small>AI 는 못 씁니다</small></span></label>
-    </fieldset>
+
+    <div class="vs-pol vs-extra">
+      <div class="vs-pol-h">
+        <span id="pol-l">AI 사용 권한</span>
+        <!-- 고른 권한을 새 로그인의 기본값으로(원준 2026-12-28) — 지금 기본값을 고르고 있으면 버튼 대신 «기본값» 이라고만 적는다 -->
+        <span class="vs-def hidden" id="pol-def">
+          <button type="button" class="vs-def-b hidden" id="pol-def-save" title="새 로그인을 저장할 때 이 권한이 먼저 선택됩니다.">기본값으로 저장</button>
+          <span class="vs-def-s" id="pol-def-state" role="status"></span>
+        </span>
+      </div>
+      <div class="vs-seg" role="radiogroup" aria-labelledby="pol-l">
+        <label class="vs-seg-b vs-pol-always"><input type="radio" name="pol" value="always" /><span><i class="vs-dot"></i>바로 입력</span></label>
+        <label class="vs-seg-b vs-pol-ask"><input type="radio" name="pol" value="ask" /><span><i class="vs-dot"></i>매번 묻기</span></label>
+        <label class="vs-seg-b vs-pol-never"><input type="radio" name="pol" value="never" /><span><i class="vs-dot"></i>쓰지 않음</span></label>
+      </div>
+      <p class="vs-hint" id="pol-hint"></p>
+    </div>
+
     <p class="vs-err hidden" id="err" role="alert"></p>
-    <p class="vs-safe">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>
-      <span>값은 이 컴퓨터의 키체인에만 저장됩니다. 라이블리 서버와 AI 에게는 가지 않습니다.</span>
-    </p>
+    <p class="vs-safe">이 컴퓨터의 키체인에 저장됩니다.<br />라이블리 서버와 AI는 값을 볼 수 없습니다.</p>
     <div class="vs-btns">
-      <button type="button" class="vs-btn vs-quiet hidden" id="never">이 사이트는 묻지 않기</button>
       <button type="button" class="vs-btn" id="cancel">저장 안 함</button>
       <button type="submit" class="vs-btn vs-primary" id="save">저장</button>
     </div>
+    <button type="button" class="vs-quiet hidden" id="never">이 사이트는 묻지 않기</button>
   </form>
 </main>
 
-<main class="vs vs-done hidden" id="done-view">
-  <div class="vs-check" aria-hidden="true">
-    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+<main class="vs hidden" id="done-view">
+  <header class="vs-hero">
+    <span class="vs-tile-done"><span class="vs-tile" id="done-tile" aria-hidden="true"></span>
+      <span class="vs-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 12.6l4 4L18.2 8"/></svg></span></span>
+    <h1 id="done-title">저장했습니다</h1>
+    <p class="vs-sub" id="done-sub"></p>
+  </header>
+  <div class="vs-card">
+    <div class="vs-row"><span class="vs-k">저장 위치</span><span class="vs-v vs-v-place"><svg class="vs-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="10" rx="1.8"/><path d="M2.8 18.5h18.4"/></svg><span id="where"></span></span></div>
+    <div class="vs-row"><span class="vs-k">다시 보기</span><span class="vs-v">라이블리 앱의 [암호 관리]</span></div>
   </div>
-  <h1 id="done-title">저장했습니다</h1>
-  <div class="vs-where">
-    <div class="vs-l">저장한 곳</div>
-    <p id="where"></p>
-  </div>
-  <p class="vs-safe vs-safe-c">값은 이 컴퓨터의 키체인에만 있습니다. 라이블리 서버와 AI 에게는 가지 않았습니다.</p>
-  <div class="vs-btns vs-btns-c"><button type="button" class="vs-btn vs-primary" id="ok">확인</button></div>
+  <p class="vs-safe" id="elsewhere">다른 컴퓨터에서도 쓰려면 그 컴퓨터의 [암호 관리]에서<br />[다른 컴퓨터에서 가져오기]를 누르세요.</p>
+  <div class="vs-btns"><button type="button" class="vs-btn vs-primary" id="ok">확인</button></div>
 </main>
 <script src="vault-save.js"></script>
 </body>

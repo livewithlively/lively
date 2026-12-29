@@ -137,9 +137,9 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     },dir);
   }
 
-  // 멈춘 다음에 잰다. 멈추기 전에 재면 그 사이 한 줄이 더 붙을 수 있다.
+  // 멈춘 다음에 잰다. 멈추기 전에 재면 그 사이 한 줄이 더 붙을 수 있다. upto는 답을 하던 도중에 저장할 때 원문을 앞에서 그만큼만 재라는 뜻이다.
   async function prepareTransfer(a:Args) {
-    const session=id(a), attempt=attemptOf(a);
+    const session=id(a), attempt=attemptOf(a), upto=Number.isSafeInteger(a.upto) && Number(a.upto)>0 ? Number(a.upto) : undefined;
     const roots=await rootsOf(h,session);
     // 하네스를 꺼 둔 세션이다. 도는 것이 없으니 멈출 것도 없고, 원문과 파일은 이 컴퓨터에 있다.
     const rest=!roots?.length && await h.gone(session);
@@ -159,7 +159,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     const talk={owner:where.owner,file,conversation:where.conversation}, off=await mutedTalk(talk).catch(()=>null);
     if (off!==false) return {ok:false,code:"unmeasurable",reason:off ? "not-kept" : "marks",...at()};
     const measured=async():Promise<Answer>=>{
-      const transcript=await hand.measure(file);
+      const transcript=await hand.measure(file,upto);
       if (!transcript) throw Error("no-transcript");
       const side=await hand.side(file);
       return {ok:true,checkpointId:attempt+"."+transcript.sha256.slice(0,16),conversation:where.conversation,

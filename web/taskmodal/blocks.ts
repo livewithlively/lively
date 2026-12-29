@@ -6,6 +6,7 @@ import { api, el, toast } from '../core.js';
 import { pjvPopover } from '../projects/popover.js';
 import { debounce } from '../projects/files.js';
 import { pjvStatusIconStd, pjvStatusMeta } from '../projects/status.js';
+import { touchText } from '../lib/touch-only.js';
 
 const PJV_LINK_TYPE = {
   blocking:   { label: '막고 있음',  short: 'blocking' },
@@ -35,7 +36,7 @@ function pjvtmLinkPop(anchor, d, t, refresh) {
       return el('button', { class: 'pjv-menu-item', type: 'button',
         onclick: async () => {
           try { await api('/api/ui/v6/tasks/' + t.id + '/links', { method: 'POST', body: JSON.stringify({ to_task: x.id, type: typeSel.value }) }); close(); refresh(); }
-          catch (e) { toast('실패 — ' + e.message, true); } } },
+          catch (e) { toast('연결하지 못했습니다. ' + e.message, true); } } },
         pjvStatusIconStd(m.bucket, 'sm'),
         el('span', { text: x.name }));
     }));
@@ -65,7 +66,7 @@ function pjvtmChecklists(d, t, members, refresh) {
         const nv = inp.value.trim();
         if (save && nv && nv !== cl.name) {
           try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'rename', checklist_id: cl.id, name: nv }) }); cl.name = nv; nameEl.textContent = nv; }
-          catch (e) { toast('제목 수정 실패 — ' + e.message, true); }
+          catch (e) { toast('제목을 수정하지 못했습니다. ' + e.message, true); }
         }
         inp.replaceWith(nameEl);
       };
@@ -77,17 +78,17 @@ function pjvtmChecklists(d, t, members, refresh) {
     clBox.append(el('div', { class: 'pjv-tm-cl-head' },
       nameEl,
       el('span', { class: 'pjv-tm-cl-prog', text: done + '/' + cl.items.length }),
-      el('button', { class: 'pjv-tm-cl-x', type: 'button', title: '체크리스트 삭제', text: '✕',
-        onclick: async () => { if (!confirm('이 체크리스트를 삭제하겠습니까?\n하위 항목도 모두 사라집니다.')) return; try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'delete', checklist_id: cl.id }) }); refresh(); } catch (e) { toast('실패 — ' + e.message, true); } } })));
+      el('button', { class: 'pjv-tm-cl-x', type: 'button', title: '체크리스트 삭제', glyph: '✕',
+        onclick: async () => { if (!confirm('이 체크리스트를 삭제하겠습니까?\n하위 항목도 모두 사라집니다.')) return; try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'delete', checklist_id: cl.id }) }); refresh(); } catch (e) { toast('체크리스트를 삭제하지 못했습니다. ' + e.message, true); } } })));
     for (const it of cl.items) {
-      const cb = el('button', { class: 'pjv-tm-cl-check' + (it.done ? ' on' : ''), type: 'button', text: it.done ? '✓' : '',
-        onclick: async () => { try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'update_item', item_id: it.id, done: !it.done }) }); refresh(); } catch (e) { toast('실패 — ' + e.message, true); } } });
+      const cb = el('button', { class: 'pjv-tm-cl-check' + (it.done ? ' on' : ''), type: 'button', glyph: it.done ? '✓' : '',
+        onclick: async () => { try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'update_item', item_id: it.id, done: !it.done }) }); refresh(); } catch (e) { toast('항목을 바꾸지 못했습니다. ' + e.message, true); } } });
       clBox.append(el('div', { class: 'pjv-tm-cl-item' }, cb,
         el('span', { class: 'pjv-tm-cl-itemname' + (it.done ? ' done' : ''), text: it.name }),
-        el('button', { class: 'pjv-tm-cl-x', type: 'button', title: '항목 삭제', text: '✕',
-          onclick: async () => { try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'delete_item', item_id: it.id }) }); refresh(); } catch (e) { toast('실패 — ' + e.message, true); } } })));
+        el('button', { class: 'pjv-tm-cl-x', type: 'button', title: '항목 삭제', glyph: '✕',
+          onclick: async () => { try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'delete_item', item_id: it.id }) }); refresh(); } catch (e) { toast('항목을 삭제하지 못했습니다. ' + e.message, true); } } })));
     }
-    const itemIn = el('input', { type: 'text', class: 'pjv-tm-cl-add', placeholder: '＋ 항목 추가 후 Enter', maxlength: '200' });
+    const itemIn = el('input', { type: 'text', class: 'pjv-tm-cl-add', enterkeyhint: 'done', placeholder: touchText('＋ 항목 추가', '＋ 항목을 적고 Enter'), maxlength: '200' });
     // Enter 로 연속 추가 — 전체 새로고침 대신 항목을 낙관적으로 붙이고 입력 포커스를 유지(커서가 안 사라짐).
     itemIn.addEventListener('keydown', async (e) => {
       if (e.key !== 'Enter') return;
@@ -99,14 +100,14 @@ function pjvtmChecklists(d, t, members, refresh) {
         const it = updated && updated.items[updated.items.length - 1];
         if (!it) { refresh(); return; }
         const cb = el('button', { class: 'pjv-tm-cl-check', type: 'button', text: '',
-          onclick: async () => { try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'update_item', item_id: it.id, done: true }) }); refresh(); } catch (e2) { toast('실패 — ' + e2.message, true); } } });
+          onclick: async () => { try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'update_item', item_id: it.id, done: true }) }); refresh(); } catch (e2) { toast('항목을 바꾸지 못했습니다. ' + e2.message, true); } } });
         clBox.insertBefore(el('div', { class: 'pjv-tm-cl-item' }, cb,
           el('span', { class: 'pjv-tm-cl-itemname', text: it.name }),
-          el('button', { class: 'pjv-tm-cl-x', type: 'button', title: '항목 삭제', text: '✕',
-            onclick: async () => { try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'delete_item', item_id: it.id }) }); refresh(); } catch (e2) { toast('실패 — ' + e2.message, true); } } })), itemIn);
+          el('button', { class: 'pjv-tm-cl-x', type: 'button', title: '항목 삭제', glyph: '✕',
+            onclick: async () => { try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'delete_item', item_id: it.id }) }); refresh(); } catch (e2) { toast('항목을 삭제하지 못했습니다. ' + e2.message, true); } } })), itemIn);
         const prog = clBox.querySelector('.pjv-tm-cl-prog');
         if (prog) prog.textContent = updated.items.filter((i) => i.done).length + '/' + updated.items.length;
-      } catch (err) { toast('실패 — ' + err.message, true); }
+      } catch (err) { toast('항목을 추가하지 못했습니다. ' + err.message, true); }
     });
     clBox.append(itemIn);
     sec.append(clBox);
@@ -115,7 +116,7 @@ function pjvtmChecklists(d, t, members, refresh) {
   addBtn.onclick = async () => {
     const name = prompt('체크리스트 이름', '체크리스트'); if (name == null) return;
     try { await api('/api/ui/v6/tasks/' + t.id + '/checklists', { method: 'POST', body: JSON.stringify({ action: 'create', name: name || '체크리스트' }) }); refresh(); }
-    catch (e) { toast('실패 — ' + e.message, true); }
+    catch (e) { toast('체크리스트를 만들지 못했습니다. ' + e.message, true); }
   };
   sec.append(addBtn);
   return sec;

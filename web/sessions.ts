@@ -13,6 +13,7 @@ import { btnOf, errBox, fitHeight, ibtnOf, ico, leftPanel, paneHead, sessionLink
 // #1850 완전 삭제 — 확인창·실행·토스트는 session-actions 의 단일 정의를 쓴다(#1582 규약: 같은 동작은 한 정의).
 import { confirmSessionTrash, eulReul, sessionTrashOp } from './session-actions.js';
 import { isTrySessionRow } from './lib/builder-flow.js';   // #4632 앱빌더 시험 세션은 세우지 않는다
+import { touchText } from './lib/touch-only.js';
 
 interface SessRow {
   node_id: string; session_id: string; harness: string | null; title: string | null;
@@ -72,8 +73,8 @@ export function renderSessionListInto(container: any, sessions: SessRow[], empty
     })));
     const pages = Math.ceil(rows.length / PAGE_SIZE);   // 삭제로 줄어들 수 있다 — 그릴 때마다 다시 센다
     if (pages <= 1) { pager.replaceChildren(); return; }
-    const prev = el('button', { class: 'btn btn-ghost btn-sm', text: '← 이전' }) as HTMLButtonElement;
-    const next = el('button', { class: 'btn btn-ghost btn-sm', text: '다음 →' }) as HTMLButtonElement;
+    const prev = el('button', { class: 'btn btn-ghost btn-sm', glyph: '← 이전' }) as HTMLButtonElement;
+    const next = el('button', { class: 'btn btn-ghost btn-sm', text: '다음' }) as HTMLButtonElement;
     prev.disabled = page === 0; next.disabled = page >= pages - 1;
     prev.addEventListener('click', () => { if (page > 0) { page--; draw(); } });
     next.addEventListener('click', () => { if (page < pages - 1) { page++; draw(); } });
@@ -90,23 +91,23 @@ function sessionRowEl(s: SessRow, onGo?: () => void, onPurged?: () => void): any
   const proj = s.project_name ? `📁 ${s.project_name} · ` : '';   // 내 세션 목록: 어느 프로젝트의 세션인지
   const meta = `${proj}${who} · 만든 ${fmtWhen(s.first_seen)} · 마지막 ${fmtWhen(s.last_seen)} · ${fmtBytes(s.bytes)}${s.harness ? ' · ' + s.harness : ''}`;
   const remember = () => { try { sessionStorage.setItem('sessReturn', location.hash || '#/sessions'); } catch { /* */ } if (onGo) onGo(); };
-  const open = el('a', { class: 'btn btn-ghost btn-sm', href: link, text: '이어보기 →' });
+  const open = el('a', { class: 'btn btn-ghost btn-sm', href: link, text: '이어보기' });
   // 휴지통으로(#3778) — 내 기록일 때만 보인다. 종전엔 이 자리가 [완전 삭제]였다: 휴지통을 거치지 않고 대화 전문과 그 세션이 만든
   //  지식·자료까지 그 자리에서 영구히 지웠다. 완전 삭제는 휴지통 안에서만 — 거기서 무엇이 함께 지워지는지 고르고 지운다.
   const mine = !!s.owner && s.owner === meId();
   //  위험 색을 쓰지 않는다 — 잃는 것이 없는 동작이다(표식만 붙는다). 빨강은 휴지통 안의 [완전 삭제] 몫이다(#1582).
   const purge = el('button', { class: 'btn-text', text: '휴지통으로',
-    title: '이 세션을 휴지통으로 보냅니다 — 휴지통에서 되돌릴 수 있고, 완전히 지우는 건 거기서만 합니다.' }) as HTMLButtonElement;
+    title: '이 세션을 휴지통으로 보냅니다. 휴지통에서 되돌리거나 완전히 지울 수 있습니다.' }) as HTMLButtonElement;
   purge.addEventListener('click', async () => {
     if (!await confirmSessionTrash({ title: `「${title}」${eulReul(title)} 휴지통으로 보낼까요?` })) return;
     purge.disabled = true;
     try {
       const r = await sessionTrashOp('trash', [s.session_id]);
-      if (!r.done.length) { toast(r.skipped[0]?.why || '휴지통으로 보내지 못했습니다.'); purge.disabled = false; return; }
-      toast('휴지통으로 보냈어요 — 휴지통에서 되돌릴 수 있어요');
+      if (!r.done.length) { toast('휴지통으로 보내지 못했습니다. ' + (r.skipped[0]?.why || '')); purge.disabled = false; return; }
+      toast('휴지통으로 보냈습니다. 휴지통에서 되돌릴 수 있습니다');
       if (onPurged) onPurged();
     } catch (e: any) {
-      toast(e?.message || '휴지통으로 보내지 못했습니다.');
+      toast('휴지통으로 보내지 못했습니다. ' + (e?.message || ''));
       purge.disabled = false;
     }
   });
@@ -152,9 +153,9 @@ export async function openProjectSessionsModal(projectId: number | string, proje
 // 터미널 탭 '내 세션 기록' — 소유자=나인 세션만(/sessions 는 서버에서 owner=요청자로 스코프됨).
 export async function openMySessionsModal(): Promise<void> {
   return openSessionsModal('내 세션 기록',
-    '어느 환경/멤버 노드에서 만들었든 중앙에 기록된 내 세션들. 클릭하면 대화를 이어봅니다.',
+    '중앙에 기록된 내 세션입니다. 누르면 대화를 볼 수 있습니다.',
     '/api/ui/v6/sessions',
-    '중앙에 기록된 내 세션이 없습니다. (관리 ▸ 세션 공유를 켜고 `lively backfill` 로 올리세요.)');
+    touchText('중앙에 기록된 내 세션이 없습니다. 컴퓨터의 [관리]에서 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.', '중앙에 기록된 내 세션이 없습니다. [관리]의 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.'));
 }
 
 // ── 대화록 페이지(공유 링크) ──
@@ -166,7 +167,7 @@ function buildShareLink(sid: string, node: string, extra?: Record<string, string
   return location.origin + location.pathname + '#/sessions/' + encodeURIComponent(sid) + (qs ? '?' + qs : '');
 }
 async function copyLink(url: string): Promise<void> {
-  try { await navigator.clipboard.writeText(url); toast('링크를 복사했습니다 — 열람 권한 있는 사람과 공유하세요.'); }
+  try { await navigator.clipboard.writeText(url); toast('링크를 복사했습니다. 볼 권한이 있는 사람에게 공유하세요.'); }
   catch { window.prompt('이 링크를 복사하세요:', url); }
 }
 // 앵커(줄/블록·질문)로 스크롤 + 잠깐 하이라이트. 접힌 답변 안이면 먼저 펼친다.
@@ -268,7 +269,7 @@ export async function resumeSessionRecord(sid: string, node: string, btn?: HTMLB
     //  #6123 — 그 대화는 이미 그 컴퓨터의 라이블리 세션에서 돈다(서버 mode=open) — 새로 띄우지 않고 그 세션으로 간다.
     if (r?.mode === 'open' && r?.open?.id) {
       const liveId = String(r.open.id);
-      toast(`이 대화는 이미 ${r.open.label ? `«${String(r.open.label)}» ` : ''}세션에서 돌고 있어요 — 그 세션을 열었어요.`);
+      toast(`이 대화는 이미 ${r.open.label ? `${String(r.open.label)} ` : ''}세션에서 실행 중입니다. 그 세션을 열었습니다.`);
       if (EMBEDDED) requestOpenRoute('#/s/' + encodeURIComponent(liveId), true);
       else location.hash = '#/s/' + encodeURIComponent(liveId);
       if (btn) { btn.disabled = false; setBtnLabel(btn, orig || '이어 질문하기'); }
@@ -285,7 +286,7 @@ export async function resumeSessionRecord(sid: string, node: string, btn?: HTMLB
     //  성공한 뒤엔 단추를 곧바로 되살리지 않는다 — 액자 안에서는 이 화면이 그대로 남아, 연달아 누르면 같은 대화의 세션이 둘 생긴다.
     if (btn) { setBtnLabel(btn, '열었습니다'); setTimeout(() => { btn.disabled = false; setBtnLabel(btn, orig || '이어 질문하기'); }, 5000); }
   } catch (e: any) {
-    toast(e?.message || '이어받기 세션을 만들지 못했습니다.');
+    toast('이어서 대화할 세션을 만들지 못했습니다. ' + (e?.message || ''));
     if (btn) { btn.disabled = false; setBtnLabel(btn, orig || '이어 질문하기'); }
   }
 }
@@ -461,12 +462,12 @@ export async function mountTranscript(host: HTMLElement, sel: { sid: string; nod
       trashBtn.disabled = true;
       try {
         const r = await sessionTrashOp('trash', [sid]);
-        if (!r.done.length) { toast(r.skipped[0]?.why || '휴지통으로 보내지 못했습니다.'); trashBtn.disabled = false; return; }
-        toast('휴지통으로 보냈어요 — 휴지통에서 되돌릴 수 있어요');
+        if (!r.done.length) { toast('휴지통으로 보내지 못했습니다. ' + (r.skipped[0]?.why || '')); trashBtn.disabled = false; return; }
+        toast('휴지통으로 보냈습니다. 휴지통에서 되돌릴 수 있습니다');
         //  휴지통으로 간 대화록에 머물러 있으면 화면이 사실과 어긋난다 — 목록으로 돌아간다(칸 안이면 그 탭이 줄을 걷는다).
         if (opts.onTrashed) opts.onTrashed(); else location.hash = '#/sessions';
       } catch (e: any) {
-        toast(e?.message || '휴지통으로 보내지 못했습니다.');
+        toast('휴지통으로 보내지 못했습니다. ' + (e?.message || ''));
         trashBtn.disabled = false;
       }
     });
@@ -507,7 +508,7 @@ export async function mountTranscript(host: HTMLElement, sel: { sid: string; nod
       reveal(hitLines[cur]!);
     };
     const prev = ibtnOf('chevL', '이전 자리');
-    const next = ibtnOf('chevR', '다음 자리');
+    const next = ibtnOf('chevR', '다음 결과');
     prev.addEventListener('click', () => go(cur < 0 ? hitLines.length - 1 : cur - 1));
     next.addEventListener('click', () => go(cur + 1));
     prev.disabled = next.disabled = hitLines.length < 1;

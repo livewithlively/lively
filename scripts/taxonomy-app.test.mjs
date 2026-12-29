@@ -131,13 +131,13 @@ ok(APPJS.length > 0 && !/merge|합치기/.test(APPJS), "W1 합치기(API 없음)
 //  셸은 탭 키가 같은 주소끼리 다시 그리지 않는다. 앱 안 이동(지도 → 분류 → 손볼 것)은 앱이 듣고 같은 칸에 다시 그려야 한다(라이브 끝단 검증에서 찾은 것).
 ok(/addEventListener\('hashchange'/.test(APPJS) && /drawFor\(h\);\s*redrawSide\(\);/.test(APPJS) && /mounted = \{ host, projects \}/.test(APPJS),
   "W1 앱 안 이동을 앱이 스스로 다시 그린다(#/taxonomy ↔ ?view=fix ↔ /<id>)");
-ok(/canDeleteCat\(/.test(APPJS) && /\/delete'/.test(APPJS) && /state: 'deprecated'/.test(APPJS) && /group: g\.key/.test(APPJS) && /openCategoryForm\(/.test(APPJS),
+ok(/canDeleteCat\(/.test(APPJS) && /\/delete'/.test(APPJS) && /state: archived \? 'active' : 'deprecated'/.test(APPJS) && /group: g\.key/.test(APPJS) && /openCategoryForm\(/.test(APPJS),
   "W1 상세: 지우기(빈 분류만) · 치우기 · 묶음 옮기기 · 정의 고치기(폼)가 기존 API 로 간다");
 ok(/지식/.test(APPJS) && /'프로젝트'/.test(APPJS) && !/'지'|'프'/.test(APPJS), "W1 막대 이름표는 「지식」 「프로젝트」 온전한 말(지 · 프 줄임 없음)");
 
 //  지우기는 서버가 비었을 때만 연다(#4233 리뷰: 화면의 수는 공개범위로 센 수). 거절하면 서버 문구를 그대로 띄운다.
 const delFn = cut(APPJS, "const del = async", "const tools = [");
-ok(/\/delete'/.test(delFn) && /catch \(e: any\) \{ toast\(\(e && e\.message\)/.test(delFn), "W1 지우기가 거절되면 서버 문구를 그대로 띄운다");
+ok(/\/delete'/.test(delFn) && /catch \(e: any\) \{ toast\('[^']+' \+ \(\(e && e\.message\)/.test(delFn), "W1 지우기가 거절되면 서버 문구를 그대로 띄운다");
 
 // W2 — 맥락 관리에서 걷은 것 · 옛 주소 · 위키 편집 입구
 const CTX = code(read("web/context.ts"));

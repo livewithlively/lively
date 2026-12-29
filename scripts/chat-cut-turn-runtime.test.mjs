@@ -79,7 +79,7 @@ async function PAGE_MAIN() {
   const now = Math.floor(Date.now() / 1000);
   const row = (id, raw, alive) => ({ id, label: "GovTech 멘토 미팅", live: true, alive, node: null, owned: true, stateKey: alive ? "idle" : "restorable",
     stateLabel: alive ? "쉬는 중" : "중단됨", projectId: null, projectName: "",
-    raw: { harness: "claude", chatMode: "tmux", runtimeMode: "terminal", chat: { read: true, answer: true }, claudeSessionId: "uuid-" + id,
+    raw: { harness: "claude", chat: { read: true, answer: true }, claudeSessionId: "uuid-" + id,
       agentState: alive ? "busy" : "offline", working: alive, lastActive: now - 30, restorable: !alive, ...raw } });
   const mount = (id, log, raw, alive, opts) => {
     if (log != null) LOGS[id] = log;
@@ -150,7 +150,7 @@ if (process.env.DEBUG) console.log(JSON.stringify(R, null, 1));
 let pass = 0, fail = 0;
 const check = (cond, n, got) => { if (cond) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL  ${n} :: 실제 ${JSON.stringify(got)}`); } };
 if (R.fatal || R.err) { fail++; console.error(`FAIL  페이지가 던졌다: ${String(R.fatal || R.err).split("\n").slice(0, 3).join(" | ")}`); }
-const one = (x) => Array.isArray(x) && x.length === 1 && /일하던 중에 세션이 끊겼어요/.test(x[0]);
+const one = (x) => Array.isArray(x) && x.length === 1 && /일하던 중에 세션이 끊겼습니다/.test(x[0]);
 const none = (x) => Array.isArray(x) && x.length === 0;
 check(R.c1 && R.c1.shows && R.c1.tui && R.c2 && R.c2.shows, "배선 — 터미널 문법 화면이 박스 기록의 진행 문장·마지막 답을 그렸다", { c1: R.c1, c2: R.c2 });
 check(R.c9 && R.c9.shows && R.hits && R.hits.log > 0, "배선 — C9 는 박스 기록 404 뒤 중앙 기록으로 읽었다", { c9: R.c9, hits: R.hits });

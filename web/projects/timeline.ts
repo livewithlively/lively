@@ -12,6 +12,9 @@ import { pjvPopover } from './popover.js';
 import { pjvClosedView, pjvProjClosedView, pjvReloadKeepScroll } from './state.js';
 import { pjvStatusIconStd } from './status.js';
 import { pjvAssignees, pjvSaveTask } from './task-controls.js';
+import { pjvTaskMenuRows } from './detail-task-actions.js';
+import type { CtxRow } from '../v2/ctx-menu.js';
+import { bindCtx } from '../v2/ctx-registry.js';
 
 // ════════════════════════════════════════════════════════════════════════════
 // 타임라인 뷰(#1067) — 시간축 × 프로젝트. ClickUp Gantt 의 **현행(Gen-C)** 시각 규약을 따른다:
@@ -235,7 +238,7 @@ function pjvTimelineView(projects, ctx) {
   for (const n of nodes) countRows(n);
   const taskLegend = el('span', { class: 'pjv-gt-legend' },
     el('span', { class: 'pjv-gt-key task' }),
-    el('span', { text: loadingTasks ? '하위 작업 불러오는 중…' : (pjvTlTasks.failed ? '하위 작업을 못 불러왔어요' : '하위 작업 ' + taskRowCount) }));
+    el('span', { text: loadingTasks ? '하위 작업 불러오는 중…' : (pjvTlTasks.failed ? '하위 작업을 못 불러왔습니다' : '하위 작업 ' + taskRowCount) }));
   wrap.append(el('div', { class: 'pjv-gt-toolbar' }, scaleWrap, depthWrap, actualBtn, reschedBtn,
     el('span', { class: 'pjv-gt-legend' },
       el('span', { class: 'pjv-gt-key plan' }), el('span', { text: '일정 ' + scheduled.length }),
@@ -257,7 +260,7 @@ function pjvTimelineView(projects, ctx) {
       const monEnd = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
       const segTo = Math.min(monEnd - PJV_TL_DAY, to);
       rowMon.append(el('div', { class: 'pjv-gt-mon', style: 'left:' + xOf(cur) + 'px;width:' + (xOf(segTo) - xOf(cur) + dayPx) + 'px',
-        text: (d.getMonth() === 0 || cur === from ? d.getFullYear() + '. ' : '') + (d.getMonth() + 1) + '월' }));
+}, el('span', { style: 'left:' + (PJV_GT_SHEET_W + 6) + 'px', text: (d.getMonth() === 0 || cur === from ? d.getFullYear() + '. ' : '') + (d.getMonth() + 1) + '월' })));
       cur = monEnd;
     }
     const step = sc.key === 'day' ? 1 : 7;
@@ -267,7 +270,9 @@ function pjvTimelineView(projects, ctx) {
       const wknd = d.getDay() === 0 || d.getDay() === 6;
       const cell = el('div', { class: 'pjv-gt-sub' + (wknd && sc.key === 'day' ? ' wknd' : ''),
         style: 'left:' + xOf(ms) + 'px;width:' + Math.round(step * dayPx) + 'px' });
-      if (sc.key !== 'month') cell.append(el('span', { text: sc.key === 'day' ? String(d.getDate()) : pjvTlFmt(ms) }));
+      //  이번 주 칸의 날짜는 «오늘» 표시와 겹친다 — 그 칸은 비우고 표시가 날짜를 함께 말한다.
+      const thisWeek = sc.key === 'week' && today >= ms && today < ms + 7 * PJV_TL_DAY;
+      if (sc.key !== 'month' && !thisWeek) cell.append(el('span', { text: sc.key === 'day' ? String(d.getDate()) : pjvTlFmt(ms) }));
       rowSub.append(cell);
     }
   }
@@ -298,7 +303,7 @@ function pjvTimelineView(projects, ctx) {
       // 프로젝트는 목록 reload 가 자기 날짜를 되가져온다. 재스케줄로 움직인 **태스크**는 캐시에 있으므로 함께 비운다.
       api('/api/ui/v6/projects/' + n.row.id, { method: 'POST', body: JSON.stringify(body) })
         .then((d) => { if (d && d.rescheduled && d.rescheduled.length) pjvTlClearTasks(); pjvReloadKeepScroll(reload); })
-        .catch((e) => toast('수정 실패 — ' + e.message, true));
+        .catch((e) => toast('수정하지 못했습니다. ' + e.message, true));
       return;
     }
     Object.assign(n.row, patch);
@@ -380,7 +385,7 @@ function pjvTimelineView(projects, ctx) {
     if (fromId === toId) { toast('자기 자신에는 의존을 걸 수 없습니다', true); return; }
     api('/api/ui/v6/projects/' + fromId + '/link', { method: 'POST', body: JSON.stringify({ to: toId, relation: 'depends_on', unlink: !!unlink }) })
       .then(() => { pjvTlClearTasks(); rerender(); })
-      .catch((e) => toast((unlink ? '의존 해제 실패 — ' : '의존 연결 실패 — ') + e.message, true));
+      .catch((e) => toast((unlink ? '의존 관계를 해제하지 못했습니다. ' : '의존 관계를 연결하지 못했습니다. ') + e.message, true));
   };
   // connector 노드 드래그 — 바 양 끝 바깥의 원을 잡아 다른 바에 놓으면 그 둘 사이에 의존이 걸린다.
   //  놓는 지점 판정은 elementFromPoint → 가장 가까운 바. 드래그 중엔 점선 고스트가 커서를 따라온다.
@@ -431,6 +436,16 @@ function pjvTimelineView(projects, ctx) {
       pjvOpenTaskModal(row.id, () => { pjvTlClearTasks(); reload(); });
     };
     const r = el('div', { class: 'pjv-gt-row' + (n.kind === 'project' ? ' proj' : ''), 'data-nid': String(row.id) });
+    //  우클릭 — 줄 어디서나(막대 포함) 보드의 그 프로젝트 · 태스크와 같은 메뉴에 「일정 ▸」 을 더한다(#6565). 종전엔 막대 위에서만, 일정 행만 떴다.
+    bindCtx(r, (_hit, ev) => {
+      const isProj = n.kind === 'project';
+      const rows: CtxRow[] = isProj ? (ctx && ctx.projMenu ? ctx.projMenu(row) : [])
+        : pjvTaskMenuRows(row.project_id, row, { open: openDetail, reload: () => { pjvTlClearTasks(); reload(); } });
+      const sched = pjvGtScheduleRow(n, savePatch, { linkEdge, nodes: flatNodes, edges: pjvTlTasks.edges }, ev.x, ev.y);
+      const at = rows.findIndex((x) => x.label === '상태');
+      if (sched) rows.splice(at >= 0 ? at + 1 : rows.length, 0, sched);
+      return { title: String(row.name || ''), sub: isProj ? '프로젝트' : n.kind === 'subtask' ? '하위 태스크' : '태스크', rows };
+    });
     // 부모 범위 이탈(#1308) — 자기 계획은 있는데 하위가 그 밖으로 삐져나간 경우. 종전엔 롤업이 조용히
     //  넓어질 뿐이라 "부모 마감 안에 안 들어온다"는 사실이 화면에 드러나지 않았다.
     const outOfRange = n.own && n.span && (n.span.from < n.own.from || n.span.to > n.own.to);
@@ -442,7 +457,7 @@ function pjvTimelineView(projects, ctx) {
     });
     // caret — 하위가 있을 때만 누를 수 있다. 없으면 같은 폭의 자리표시자를 둬 이름 시작선이 층마다 흔들리지 않게.
     const caret: any = n.children.length
-      ? el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', 'aria-label': '접기/펼치기', text: '▾' })
+      ? el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', 'aria-label': collapsed ? '펼치기' : '접기', glyph: '▾' })
       : el('span', { class: 'pjv-gt-caret ghost', 'aria-hidden': 'true' });
     if (n.children.length) {
       caret.onclick = (e) => {
@@ -460,7 +475,7 @@ function pjvTimelineView(projects, ctx) {
       n.kind === 'project' ? projPeopleStack(row, { max: 2, size: 's' }) : null,
       n.children.length ? el('span', { class: 'pjv-gt-count', text: n.done + '/' + n.children.length }) : null,
       outOfRange ? el('span', { class: 'pjv-gt-warn', text: '⚠',
-        title: '하위 일정이 이 항목의 기간(' + pjvTlFmt(n.own.from) + ' – ' + pjvTlFmt(n.own.to) + ')을 벗어납니다 — 하위 전체는 '
+        title: '하위 일정이 이 항목의 기간(' + pjvTlFmt(n.own.from) + ' – ' + pjvTlFmt(n.own.to) + ')을 벗어납니다. 하위 전체는 '
           + pjvTlFmt(n.span.from) + ' – ' + pjvTlFmt(n.span.to) }) : null,
       rangeEl));
     // 트랙 — 자기 계획이 없으면 클릭해 그 자리에 잡을 수 있다(롤업이 보여도 '자기 일정'은 아직 없는 것).
@@ -484,12 +499,6 @@ function pjvTimelineView(projects, ctx) {
       nodeX.set(Number(row.id), { x, w });   // 의존선이 이 좌표로 두 바를 잇는다(#1308)
       bar.ondblclick = openDetail;
       bar.addEventListener('keydown', (ev: any) => { if (ev.key === 'Enter') openDetail(); });
-      // 우클릭 — 잡은 자리에서 일정을 물린다. 계획은 세우는 것만큼 **무르는 것**도 차트 안에서 끝나야 한다
-      //  (지우려고 상세까지 들어가 날짜 필드를 두 번 비우게 하지 않는다).
-      bar.oncontextmenu = (ev: any) => {
-        ev.preventDefault(); ev.stopPropagation();
-        pjvGtBarMenu(ev, n, savePatch, openDetail, { linkEdge, nodes: flatNodes, edges: pjvTlTasks.edges });
-      };
       const hl = el('div', { class: 'pjv-gt-handle l' });
       const hr = el('div', { class: 'pjv-gt-handle r' });
       bar.append(hl, hr);
@@ -518,7 +527,7 @@ function pjvTimelineView(projects, ctx) {
       //  클릭은 트랙으로 흘려보낸다(pointer-events:none) — 이 자리를 눌러 자기 일정을 잡을 수 있어야 하므로.
       const pct = n.children.length ? Math.round((n.done / n.children.length) * 100) : 0;
       const roll = el('div', { class: 'pjv-gt-roll node', style: 'left:' + xOf(n.span.from) + 'px;width:' + wOf(n.span.from, n.span.to) + 'px',
-        title: row.name + ' — 하위 일정 ' + pjvTlFmt(n.span.from) + ' – ' + pjvTlFmt(n.span.to) + ' · ' + pct + '% (' + n.done + '/' + n.children.length + ')' });
+        title: row.name + ' · 하위 일정 ' + pjvTlFmt(n.span.from) + ' – ' + pjvTlFmt(n.span.to) + ' · ' + pct + '% (' + n.done + '/' + n.children.length + ')' });
       roll.append(el('div', { class: 'pjv-gt-roll-fill', style: 'width:' + pct + '%' }));
       track.append(roll);
     }
@@ -531,7 +540,7 @@ function pjvTimelineView(projects, ctx) {
   for (const g of groups) {
     const collapsed = pjvTlState.collapsed.has(g.key);
     const gr = el('div', { class: 'pjv-gt-row group' });
-    const caret = el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', 'aria-label': '접기/펼치기', text: '▾' });
+    const caret = el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', 'aria-label': collapsed ? '펼치기' : '접기', glyph: '▾' });
     caret.onclick = (e) => {
       e.stopPropagation();
       if (collapsed) pjvTlState.collapsed.delete(g.key); else pjvTlState.collapsed.add(g.key);
@@ -560,7 +569,7 @@ function pjvTimelineView(projects, ctx) {
     const key = '__unscheduled__';
     const collapsed = pjvTlState.collapsed.has(key);
     const hr = el('div', { class: 'pjv-gt-row group unsched' });
-    const caret = el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', text: '▾' });
+    const caret = el('button', { class: 'pjv-gt-caret' + (collapsed ? ' off' : ''), type: 'button', 'aria-label': collapsed ? '펼치기' : '접기', glyph: '▾' });
     caret.onclick = (e) => {
       e.stopPropagation();
       if (collapsed) pjvTlState.collapsed.delete(key); else pjvTlState.collapsed.add(key);
@@ -571,13 +580,13 @@ function pjvTimelineView(projects, ctx) {
       el('span', { class: 'pjv-gt-name group', text: '일정 없음' }),
       el('span', { class: 'pjv-gt-count', text: String(unscheduled.length) })),
       el('div', { class: 'pjv-gt-track', style: 'width:' + trackW + 'px' },
-        el('div', { class: 'pjv-gt-unsched-hint', text: '오른쪽 빈 칸을 클릭하면 그 날짜로 일정이 잡힙니다' })));
+        el('div', { class: 'pjv-gt-unsched-hint', text: '오른쪽 빈칸을 누르면 그 날짜로 일정을 정합니다' })));
     bodyEl.append(hr);
     if (!collapsed) {
       // 여기 있는 것들은 자기도 하위도 일정이 없다 — 그래도 하위 작업은 펼쳐 볼 수 있다(그 자리에서 바로 계획).
       for (const n of unscheduled.slice(0, 200)) renderNode(n);
       if (unscheduled.length > 200) {
-        bodyEl.append(el('div', { class: 'pjv-gt-more', text: '외 ' + (unscheduled.length - 200) + '개 — 필터로 좁혀 보세요' }));
+        bodyEl.append(el('div', { class: 'pjv-gt-more', text: '외 ' + (unscheduled.length - 200) + '개. 필터로 좁혀 보세요' }));
       }
     }
   }
@@ -620,7 +629,8 @@ function pjvTimelineView(projects, ctx) {
   // ── 오늘 — 세로선 + 배지 ──
   const tx = PJV_GT_SHEET_W + xOf(today);
   inner.append(el('div', { class: 'pjv-gt-todayline', style: 'left:' + tx + 'px' }));
-  inner.append(el('div', { class: 'pjv-gt-todaybadge', style: 'left:' + tx + 'px', text: '오늘' }));
+  const late = sc.key === 'week' && Math.round((today - from) / PJV_TL_DAY) % 7 > 3;   // 칸의 뒤쪽이면 왼쪽으로 뻗어야 다음 주 날짜를 덮지 않는다
+  inner.append(el('div', { class: 'pjv-gt-todaybadge' + (late ? ' back' : ''), style: 'left:' + tx + 'px', text: sc.key === 'week' ? '오늘 ' + pjvTlFmt(today) : '오늘' }));
 
   scroller.append(inner);
   wrap.append(scroller);
@@ -644,40 +654,23 @@ function pjvCursorSpot(x, y) {
   return pjvCursorSpotEl;
 }
 
-// 간트 바 우클릭 메뉴 — 세운 계획을 차트 안에서 그대로 무른다.
+// 「일정 ▸」 — 줄과 막대의 메뉴에 들어간다(#6565). 세운 계획을 차트 안에서 그대로 무른다.
 //  날짜를 비울 땐 null 을 보낸다(서버 parseDateOrNull: null·"" → 컬럼 NULL). 지우면 그 프로젝트는
 //  사라지는 게 아니라 좌측 '일정 없음' 그룹으로 되돌아간다 — 계획 취소지 삭제가 아니다.
-//  #1305 이후 인자는 '노드'다 — 프로젝트든 태스크든 같은 메뉴를 쓰고, 저장 경로(savePatch)와 상세 열기
-//  (openDetail)만 호출부가 층에 맞게 넘긴다.
-function pjvGtBarMenu(ev, n, savePatch, openDetail, dep?) {
-  const menu = el('div', { class: 'pjv-menu' });
-  const spot = pjvCursorSpot(ev.clientX, ev.clientY);
-  const close = pjvPopover(spot, menu);
-  const mk = (label, fn, danger?) => {
-    const b = el('button', { class: 'pjv-menu-item' + (danger ? ' danger' : ''), type: 'button' }, el('span', { text: label }));
-    b.onclick = () => { close(); fn(); };
-    return b;
-  };
-  menu.append(mk('일정 지우기', () => savePatch(n, { start_date: null, due_date: null }), true));
+//  선행 · 후행(#1308)은 connector 노드를 끄는 것과 같은 결과다. 먼 곳에 있거나 스크롤 밖에 있는 것은 끌어다 놓을 수 없다.
+function pjvGtScheduleRow(n, savePatch, dep, x: number, y: number): CtxRow | null {
+  const rows: CtxRow[] = [];
   // 한쪽만 지우는 건 양쪽이 다 있을 때만 의미가 있다(하나뿐이면 '일정 지우기'와 같은 동작).
   if (n.row.start_date && n.row.due_date) {
-    menu.append(mk('시작일만 지우기', () => savePatch(n, { start_date: null })));
-    menu.append(mk('마감일만 지우기', () => savePatch(n, { due_date: null })));
+    rows.push({ label: '시작일 지우기', run: () => savePatch(n, { start_date: null }) }, { label: '마감일 지우기', run: () => savePatch(n, { due_date: null }) });
   }
-  // 의존(#1308) — connector 노드를 끄는 것과 같은 결과를 메뉴로도 만든다. 드래그는 빠르고, 메뉴는 정확하다
-  //  (먼 곳에 있거나 스크롤 밖에 있는 작업은 끌어다 놓을 수가 없다).
-  if (dep) {
-    menu.append(mk('이 작업의 선행 지정…', () => pjvGtDepPicker(spot, n, dep, true)));
-    menu.append(mk('이 작업의 후행 지정…', () => pjvGtDepPicker(spot, n, dep, false)));
-    const mine = (dep.edges || []).filter((e) => e.from_id === Number(n.row.id) || e.to_id === Number(n.row.id));
-    if (mine.length) {
-      menu.append(mk('걸린 의존 ' + mine.length + '건 모두 해제', () => {
-        for (const e of mine) dep.linkEdge(e.from_id, e.to_id, true);
-      }, true));
-    }
-  }
-  menu.append(mk('상세 열기', openDetail));
-  return close;
+  if (n.own) rows.push({ label: '일정 지우기', icon: 'x', run: () => savePatch(n, { start_date: null, due_date: null }) });
+  rows.push({ label: '', sep: true },
+    { label: '선행 지정', icon: 'link', run: () => { pjvGtDepPicker(pjvCursorSpot(x, y), n, dep, true); } },
+    { label: '후행 지정', icon: 'link', run: () => { pjvGtDepPicker(pjvCursorSpot(x, y), n, dep, false); } });
+  const mine = (dep.edges || []).filter((e) => e.from_id === Number(n.row.id) || e.to_id === Number(n.row.id));
+  if (mine.length) rows.push({ label: '선행과 후행 ' + mine.length + '개 모두 해제', icon: 'x', run: () => { for (const e of mine) dep.linkEdge(e.from_id, e.to_id, true); } });
+  return { label: '일정', icon: 'timeline', sub: rows };
 }
 
 // 의존 대상 고르기(#1308) — 지금 트리에 있는 작업을 이름으로 좁혀 고른다.
@@ -717,7 +710,7 @@ function pjvGtDepPicker(anchor, n, dep, asPredecessor) {
 function pjvGtLinkMenu(ev, edge, linkEdge) {
   const menu = el('div', { class: 'pjv-menu' });
   const close = pjvPopover(pjvCursorSpot(ev.clientX, ev.clientY), menu);
-  const b = el('button', { class: 'pjv-menu-item danger', type: 'button' }, el('span', { text: '이 의존 해제' }));
+  const b = el('button', { class: 'pjv-menu-item danger', type: 'button' }, el('span', { text: '연결 해제' }));
   b.onclick = () => { close(); linkEdge(edge.from_id, edge.to_id, true); };
   menu.append(b);
   return close;
@@ -739,7 +732,7 @@ export {
   pjvCursorSpot,
   pjvCursorSpotEl,
   pjvGtActual,
-  pjvGtBarMenu,
+  pjvGtScheduleRow,
   pjvGtDepPicker,
   pjvGtLinkMenu,
   pjvGtPlan,

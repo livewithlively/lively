@@ -9,7 +9,7 @@ import { groupAllSess, nextSessSort, sortAllSess, type AllSessLike, type SessGro
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';
 import { SESS_STATES } from '../session-status.js';
 import { projIcon, sessDot, sessIcon, whenMs } from './bin-rows.js';
-import { showCtxMenu, type CtxRow } from './ctx-menu.js';
+import { showRowMenu, type CtxRow } from './ctx-menu.js';
 import { dotCls, type Sess } from './sess-merge.js';
 
 /** 표의 한 줄 — 거르기 잣대(AllSessLike) + 그릴 글. 부르는 쪽이 sessNameFace 로 이름을 정해 넘긴다. */
@@ -18,7 +18,7 @@ export interface SessTableItem extends AllSessLike {
   /** 세션이 아니라 **프로젝트 한 줄**(프로젝트 보드 리스트 뷰 — 원준 2026-10-21 «프로젝트 탭인데 세션마다 한 행을 구성하게 하면 안되지»).
    *  이 줄의 s 는 자리채움이다 — 표는 s 를 읽지 않고 이 값과 name · lastSeen 을 쓴다.
    *  rank: 「상태」 열 정렬 순위(프로젝트 상태). sess: 「세션」 열 — 내가 볼 수 있는 세션 중 가장 급한 상태와 그 수(없으면 n 0). */
-  pj?: { id: number; status: string; made: number; rank?: number; sess?: { n: number; key: string; label: string } | null };
+  pj?: { id: number; status: string; /** 상태 그림(진행 고리 · 체크) — 휴대폰 줄의 앞자리. */ mark?: () => Node; made: number; rank?: number; sess?: { n: number; key: string; label: string } | null };
 }
 /** 표가 쥐는 화면 상태 — 부르는 쪽이 모듈 수준으로 들고 있다(통째로 다시 그려도 남게). */
 export interface SessTableUi { shown: number; closed: Set<string>; openUntitled: Set<string>; sort: SessSort | null;
@@ -76,6 +76,8 @@ export const IC_PLUS = 'M12 5v14 M5 12h14';
 export interface SessPickUi { period: PastPeriod; owner: string; state: string;
   /** #5579 — 「AI가 연 세션」 칩이 켜졌나(lib/sess-all AllSessQuery.machine). 이 칩을 안 쓰는 자리(프로젝트 보드)는 없다. */
   machine?: boolean }
+/** 「사람」 고르기에서 «AI가 연 세션» 을 가리키는 값 — 실제 사람 키(멤버 id · 'me')와 겹치지 않는 글자. */
+const AI_OPENED = '*ai';
 export function sessFilterPicks(ui: SessPickUi & { shown: number }, o: {
   owners: Array<{ key: string; n: number }>;
   ownerName: (k: string) => string;
@@ -85,15 +87,26 @@ export function sessFilterPicks(ui: SessPickUi & { shown: number }, o: {
   machineCount?: number;
   repaint: () => void;
 }): Array<HTMLElement | null> {
+  //  휴대폰(#6920) — 아무것도 고르지 않은 칸은 «기간» «사람» 두 글자로 줄여, 상태 칩까지 한 줄에 선다. 고르면 그 값이 보인다.
+  //   넓은 창에서는 껍데기를 스타일이 걷는다(91-controls.css). 그릴 때 폭을 재면, 틀이 아직 좁을 때 그린 컴퓨터 화면에 두 글자가 남는다.
+  const pick = (sel: HTMLSelectElement, name: string): HTMLElement => {
+    const now = sel.selectedOptions[0]?.textContent || name;
+    return el('span', { class: 'v2-sa-pickw' + (sel.selectedIndex > 0 ? ' set' : '') }, el('span', { class: 't', 'aria-hidden': 'true', text: sel.selectedIndex > 0 ? now : name }), svgI(IC_CHEV, 'v2-sa-ic sm'), sel);
+  };
   const period = el('select', { class: 'v2-sa-pick', 'aria-label': '기간', 'data-pick': 'period',
     onchange: (e: Event) => { ui.period = (e.target as HTMLSelectElement).value as PastPeriod; ui.shown = SESS_TABLE_PAGE; o.repaint(); } },
     ...PAST_PERIODS.map((p) => el('option', { value: p.key, text: p.label }))) as HTMLSelectElement;
   period.value = ui.period;
   const who = el('select', { class: 'v2-sa-pick', 'aria-label': '사람', 'data-pick': 'owner',
-    onchange: (e: Event) => { ui.owner = (e.target as HTMLSelectElement).value; ui.shown = SESS_TABLE_PAGE; o.repaint(); } },
+    onchange: (e: Event) => {
+      const v = (e.target as HTMLSelectElement).value;
+      if (v === AI_OPENED) { ui.machine = true; ui.owner = ''; } else { if (ui.machine && !ui.owner) ui.machine = false; ui.owner = v; }
+      ui.shown = SESS_TABLE_PAGE; o.repaint(); } },
     el('option', { value: '', text: '모든 사람' }),
-    ...o.owners.map((x) => el('option', { value: x.key, text: `${o.ownerName(x.key)} ${x.n}` }))) as HTMLSelectElement;
-  who.value = ui.owner;
+    ...o.owners.map((x) => el('option', { value: x.key, text: `${o.ownerName(x.key)} ${x.n}` })),
+    //  휴대폰(#6920) — 「AI가 연 세션」 칩까지 세우면 도구가 세 줄이 되어, 칩 대신 이 고르기의 마지막 줄로 켠다(칩은 91-controls.css 가 걷는다).
+    o.machineCount || ui.machine ? el('option', { value: AI_OPENED, text: `AI가 연 세션 ${(o.machineCount || 0).toLocaleString('en-US')}` }) : null) as HTMLSelectElement;
+  who.value = ui.machine && !ui.owner ? AI_OPENED : ui.owner;
   const chip = (key: string, label: string, cls: string): HTMLElement | null => {
     const n = o.myStateCount(key);
     if (!n && ui.state !== key) return null;
@@ -107,11 +120,11 @@ export function sessFilterPicks(ui: SessPickUi & { shown: number }, o: {
   const machine = o.machineCount === undefined ? null : (() => {
     const on = !!ui.machine;
     if (!o.machineCount && !on) return null;
-    return el('button', { class: `v2-sa-chip${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), 'data-pick': 'machine',
+    return el('button', { class: `v2-sa-chip mach${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on), 'data-pick': 'machine',
       title: on ? '사람이 연 세션으로 돌아갑니다' : '세션 안의 AI나 예약 작업이 연 세션만 봅니다',
-      onclick: () => { ui.machine = !on; ui.shown = SESS_TABLE_PAGE; o.repaint(); } }, el('span', { text: `AI가 연 세션 ${o.machineCount || 0}` }));
+      onclick: () => { ui.machine = !on; ui.shown = SESS_TABLE_PAGE; o.repaint(); } }, el('span', { text: `AI가 연 세션 ${(o.machineCount || 0).toLocaleString('en-US')}` }));
   })();
-  return [period, who, chip('waiting', '확인 필요', 'warn'), chip('busy', '작업 중', 'blue'), machine];
+  return [pick(period, '기간'), pick(who, '사람'), chip('waiting', '확인 필요', 'warn'), chip('busy', '작업 중', 'blue'), machine];
 }
 
 export interface SessTableOpts<T extends SessTableItem> {
@@ -135,8 +148,8 @@ export interface SessTableOpts<T extends SessTableItem> {
   nameHead?: string;
   /** 둘째 열(「프로젝트」) 머리 글 — 프로젝트 줄만 그리는 자리는 이 칸에 세션 요약을 넣고 「세션」 으로 부른다. */
   projHead?: string;
-  /** ⋯ 메뉴의 줄 — 「세션 열기」 다음에 붙는다. */
-  menuRows?: (it: T) => CtxRow[];
+  /** ⋯ 메뉴의 행 전부(#6565) — 우클릭도 같은 것을 띄운다. 비면 ⋯ 를 안 세운다. btn 은 메뉴 옆에 설 창의 자리. */
+  menuRows?: (it: T, btn: HTMLElement) => CtxRow[];
   /** 줄에 붙는 클래스 · 이름 뒤 꼬리표(예: 「치움」). */
   rowClass?: (it: T) => string;
   rowTag?: (it: T) => HTMLElement | null;
@@ -150,6 +163,10 @@ export interface SessTableOpts<T extends SessTableItem> {
   repaint: () => void;
 }
 
+/** 휴대폰의 줄 앞자리(#6920) — 줄마다 똑같은 세션 · 과녁 그림 대신 상태를 그 자리에 세운다. 상태 글자 칸이 빠져 제목이 그만큼 길게 선다.
+ *  넓은 창에서는 91-controls.css 가 걷는다(그 창에는 상태 칸이 따로 있다). */
+const leadMark = (label: string, mark: Node | null): HTMLElement => el('span', { class: 'c-lead', role: 'img', 'aria-label': label, title: label }, mark);
+
 /** 세션 표 — 열 머리 한 줄(붙어 있음 · 누르면 정렬) + 묶음 머리(이름 · 개수 · 접기) + 46px 행 + «이름 없는 세션» 접기 + [더 보기].
  *  돌려주는 list 는 `.v2-sa-list`, more 는 [외 N개 더 보기](없으면 null). */
 export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list: HTMLElement; more: HTMLElement | null } {
@@ -160,9 +177,9 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
   //   ⚠ 묶는 기준은 **건드리지 않는다** — 묶음의 순서·구성은 그대로 두고 묶음 안 줄만 다시 센다.
   const hc = (key: SessSortKey, label: string): HTMLElement => {
     const on = ui.sort && ui.sort.key === key ? ui.sort : null;
-    return el('button', { class: 'hc' + (on ? ' on' : ''), type: 'button',
+    return el('button', { class: `hc hc-${key}` + (on ? ' on' : ''), type: 'button',
       'aria-sort': on ? (on.dir === 'asc' ? 'ascending' : 'descending') : 'none',
-      title: on ? (on.dir === 'asc' ? `${label} 오름차순 — 다시 누르면 내림차순` : `${label} 내림차순 — 다시 누르면 기본 순서로`) : `${label} 순으로 묶음 안 줄을 정렬합니다`,
+      title: on ? (on.dir === 'asc' ? `${label} 오름차순. 다시 누르면 내림차순` : `${label} 내림차순. 다시 누르면 기본 순서로`) : `${label} 순으로 묶음 안 줄을 정렬합니다`,
       onclick: () => { ui.sort = nextSessSort(ui.sort, key); ui.shown = SESS_TABLE_PAGE; o.repaint(); } },
       el('span', { text: label }),
       on ? svgI(on.dir === 'asc' ? IC_UP : IC_CHEV, 'v2-sa-ic sm') : null);
@@ -176,25 +193,23 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
     hc('state', '상태'), ...(pp ? [] : [hc('owner', '사람')]),
     hc('made', '생성 시각'), hc('seen', '마지막 활동'), el('span', {}));
   const rowOf = (it: T): HTMLElement => (it.pj ? projRowOf(it, it.pj) : sessRowOf(it));
+  const moreBtn = (it: T, title: string): HTMLElement | null => (o.menuRows ? el('button', { class: 'v2-sa-more', type: 'button', 'aria-label': '더 보기', title: '더 보기',
+    onclick: (ev: MouseEvent) => {
+      ev.stopPropagation();
+      const btn = ev.currentTarget as HTMLElement;
+      showRowMenu(btn, o.menuRows!(it, btn), { title });
+    } }, svgI(IC_MORE)) : null);
   //  프로젝트 줄 — 세션 줄과 같은 칸에 프로젝트 것을 넣는다: 이름(과녁) · 프로젝트 칸 비움(이름과 겹친다) · 상태 = 프로젝트 상태 · 사람 = 만든 사람.
   const projRowOf = (it: T, pj: NonNullable<SessTableItem['pj']>): HTMLElement => {
     const go = (): void => { if (o.openProj) o.openProj(it); };
     const href = '#/projects2/p/' + pj.id;
-    const more = el('button', { class: 'v2-sa-more', type: 'button', 'aria-label': '더 보기', title: '열기 · 그 밖의 일',
-      onclick: (ev: MouseEvent) => {
-        ev.stopPropagation();
-        const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-        showCtxMenu(r.right - 180, r.bottom + 4, [
-          { label: '프로젝트 열기', icon: 'open', run: go },
-          ...(o.menuRows ? o.menuRows(it) : []),
-        ], { title: it.name });
-      } }, svgI(IC_MORE));
+    const more = moreBtn(it, it.name);
     const who = o.peopleCell
       ? el('div', { class: 'c-who c-ppl' }, o.peopleCell(it))
       : el('div', { class: 'c-who' }, it.owner ? personFace(it.owner === 'me' ? o.meId : it.owner, 'v2-sall-face', o.ownerName(it.owner)) : null);
     const row = el('div', { class: 'v2-sa-row pj' + (cols ? '' : ' np') + (pp ? ' pp' : '') + (o.rowClass ? o.rowClass(it) : ''),
       role: 'button', tabindex: '0', 'data-pid': String(pj.id) },
-      el('div', { class: 'c-name' }, projIcon(true),
+      el('div', { class: 'c-name' }, leadMark(pj.status, pj.mark ? pj.mark() : projIcon(true)), projIcon(true),
         el('a', { class: 't', href, text: it.name, onclick: (ev: MouseEvent) => { if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return; ev.preventDefault(); ev.stopPropagation(); go(); } }),
         o.rowTag ? o.rowTag(it) : null),
       pp ? who : null,
@@ -219,19 +234,11 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
       ev.preventDefault(); ev.stopPropagation(); o.open(s);
     };
-    const more = el('button', { class: 'v2-sa-more', type: 'button', 'aria-label': '더 보기', title: '열기 · 그 밖의 일',
-      onclick: (ev: MouseEvent) => {
-        ev.stopPropagation();
-        const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-        showCtxMenu(r.right - 180, r.bottom + 4, [
-          { label: '세션 열기', icon: 'open', run: () => o.open(s) },
-          ...(o.menuRows ? o.menuRows(it) : []),
-        ], { title: it.untitled ? '이름 없는 세션' : it.name });
-      } }, svgI(IC_MORE));
+    const more = moreBtn(it, it.untitled ? '이름 없는 세션' : it.name);
     const pn = o.projName(s.projectId);
     const row = el('div', { class: 'v2-sa-row' + (cols ? '' : ' np') + (o.rowClass ? o.rowClass(it) : ''),
       role: 'button', tabindex: '0', 'data-sid': s.id },
-      el('div', { class: 'c-name' }, sessIcon(),
+      el('div', { class: 'c-name' }, leadMark(s.stateLabel || '지난 세션', sessDot(s.stateKey)), sessIcon(),
         el('a', { class: 't' + (it.untitled ? ' un' : ''), href: '#/s/' + encodeURIComponent(s.id), text: it.untitled ? `이름 없는 세션 · ${harnessName(s)}` : it.name, onclick: nameClick }),
         o.rowTag ? o.rowTag(it) : null),
       cols ? el('div', { class: 'c-proj' + (s.projectId ? '' : ' none') }, projIcon(!!s.projectId), el('span', { text: pn || NO_PROJECT_NAME })) : null,
@@ -278,7 +285,7 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
     list.append(el('div', { class: 'v2-sa-gh plain' + (pp ? ' pp' : '') + (by === 'rel' ? ' rel rel-' + g.key : '') },
       el('button', { class: 'l', type: 'button', 'aria-expanded': String(!closed), onclick: () => { if (closed) ui.closed.delete(gk); else ui.closed.add(gk); if (ui.softClosed) ui.softClosed.delete(gk); o.repaint(); } },
         el('span', { class: 'car' + (closed ? ' shut' : '') }, svgI(IC_CHEV, 'v2-sa-ic sm')),
-        el('span', { class: 'pill', text: o.groupLabel(g.key) }), el('span', { class: 'n', text: String(g.rows.length) }),
+        el('span', { class: 'pill', text: o.groupLabel(g.key) }), el('span', { class: 'n', text: g.rows.length.toLocaleString('en-US') }),
         o.groupHint ? el('span', { class: 'hint', text: o.groupHint(g.key) }) : null)));
     if (closed) continue;
     const rows = ordered(g.rows);
@@ -306,6 +313,6 @@ export function sessTable<T extends SessTableItem>(o: SessTableOpts<T>): { list:
     }
   }
   const left = Math.max(0, reachable - drawn);
-  const more = left > 0 ? el('button', { class: 'btn-text v2-bin-more', type: 'button', text: `외 ${left}개 더 보기`, onclick: () => { ui.shown += SESS_TABLE_PAGE; o.repaint(); } }) : null;
+  const more = left > 0 ? el('button', { class: 'btn-text v2-bin-more', type: 'button', text: `외 ${left.toLocaleString('ko-KR')}개 더 보기`, onclick: () => { ui.shown += SESS_TABLE_PAGE; o.repaint(); } }) : null;
   return { list, more };
 }

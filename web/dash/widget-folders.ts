@@ -6,6 +6,7 @@
 //  '누가 보나'를 **같은 컨트롤**로 물어봐야 사용자가 규칙을 한 번만 배운다.
 import { api, apiUrl, busy, el, errorNote, toast, TOKEN_KEY, visAxisOn } from '../core.js';
 import { skeleton } from '../learn.js';
+import { confirmDialog, promptDialog } from '../ui-primitives.js';
 import { overlay } from '../admin.js';            // 공개범위 폼 등 — 다른 모달과 같은 프리미티브(#853)
 import { UP_CONFIRM, authDownload, compactPicker, fileSortApply, fileSortBtn, fileSortLoad, fileSortSave, fmtFileDateFull, fmtSize, memberPicker, upControl, upDropZone, upPrecheckOverwrite, upProgress, upSend, upToast, type UpItem } from '../projects.js';
 import { dashFoldView, dashSaveFoldView } from './prefs.js';
@@ -15,6 +16,7 @@ import { copyFileLink, fileLinkUrl, shareLinkIcon } from '../lib/sharelink.js'; 
 import { dashModal } from './widget-tasks-review-log.js'; // 전체 보기 팝업 — 작업로그 팝업과 **같은** 경량 모달
 import { dashAuthFetch, wheelToHorizontal } from './widget-folders-preview.js';
 import { buildFilePreview } from '../lib/file-preview.js';   // #1436 후속 — 미리보기 판정·렌더의 단일 소유
+import { touchText } from '../lib/touch-only.js';
 
 // ── ③ 팀 공유 폴더 — 공유 워크스페이스 루트의 폴더. 목록형→아이콘형(#621). ──
 //  프로젝트 상세 '공유 폴더'와 동일한 아이콘 카드(proj-file-*): 맥 스타일 폴더 아이콘 + 이름 + '폴더'.
@@ -69,7 +71,7 @@ async function fillFolders(zone) {
   zone.box.insertBefore(progSlot, zone.body);   // 목록(zone.body)은 paint 가 통째로 갈아끼우므로 슬롯은 그 밖(헤더와 목록 사이)에 둔다
   async function uploadItems(items: UpItem[], emptyDirs: string[]) {
     // 업로드 중 또 드롭하면 진행 상태가 엉킨다 — 잠금(data-uploading)은 '목록'에만 걸리고(박스는 드롭을 계속 받아야 한다) 여기서 막는다.
-    if (prog) { toast('업로드 중입니다 — 끝난 뒤에 올려 주세요', true); return; }
+    if (prog) { toast('업로드하는 중입니다. 끝난 뒤에 올려 주세요', true); return; }
     const arr = items || [], eds = emptyDirs || [];
     if (!arr.length && !eds.length) { toast('올릴 파일이 없습니다', true); return; }
     if (arr.length > UP_CONFIRM && !confirm(arr.length + '개 파일을 업로드합니다. 계속할까요?')) return;
@@ -88,7 +90,7 @@ async function fillFolders(zone) {
     zone.box.removeAttribute('data-uploading');
     // 위젯은 '폴더'만 보여 준다 → 루트로 올린 파일은 목록에 안 나타난다. 어디로 갔는지 토스트가 말해 준다(파일은 ⤢ 전체 보기에서 확인).
     if (r.canceled) toast(r.ok ? ('팀 공유 폴더에 ' + r.ok + '개까지 올리고 취소했습니다') : '업로드를 취소했습니다');
-    else if (r.ok || r.made) toast('팀 공유 폴더에 ' + (r.ok ? r.ok + '개 업로드 완료' : r.made + '개 폴더 생성') + (r.fail ? (' · ' + r.fail + '개 실패') : ''));
+    else if (r.ok || r.made) toast((r.ok ? `팀 공유 폴더에 파일 ${r.ok}개를 올렸어요.` : `팀 공유 폴더에 폴더 ${r.made}개를 만들었어요.`) + (r.fail ? ` ${r.fail}개는 올리지 못했어요.` : ''));
     await reload();
   }
   upDropZone(zone.box, zone.box, (items, emptyDirs) => uploadItems(items, emptyDirs));   // 박스가 곧 드롭존 + 하이라이트(.dash-zone.drop-active)
@@ -101,7 +103,7 @@ function dashFolderRow(name, onOpen, locked?) {
   const row = el('div', { class: 'dash-fold-row', role: 'button', tabindex: '0', title: name + ' 열기' },
     el('span', { class: 'dash-fold-row-ic', 'aria-hidden': 'true' }, dashFolderThumb()),
     el('span', { class: 'dash-fold-row-nm' }, el('span', { text: name }), locked ? dashLockBadge() : null),
-    el('span', { class: 'dash-fold-row-go', 'aria-hidden': 'true', text: '›' }));
+    el('span', { class: 'dash-fold-row-go', 'aria-hidden': 'true', glyph: '›' }));
   row.addEventListener('click', onOpen);
   row.addEventListener('keydown', (e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } });
   return row;
@@ -129,7 +131,7 @@ function dashLockBadge(title?) {
   // 축이 꺼져 있으면 배지를 그리지 않는다(#1291) — ACL 값은 남아 있지만 지금은 강제되지 않으므로,
   //  배지를 붙이면 "지정한 사람만 본다"고 거짓말하는 셈이다(실제로는 전원이 본다).
   if (!visAxisOn('shared_folder')) return null;
-  return el('span', { class: 'dash-lock-badge', title: title || '일부공개 — 지정한 사람만 볼 수 있어요', 'aria-label': '일부공개', text: '🔒' });
+  return el('span', { class: 'dash-lock-badge', title: title || '일부 공개. 지정한 사람만 볼 수 있어요', 'aria-label': '일부공개', text: '🔒' });
 }
 
 /**
@@ -141,7 +143,7 @@ async function openFolderVisibilityForm(root, rel, name, onSaved) {
   const aclUrl = '/api/ui/terminal/browse/acl?root=' + encodeURIComponent(root) + '&path=' + encodeURIComponent(rel);
   let cur: any;
   try { cur = await api(aclUrl); }
-  catch (e: any) { toast('공개범위를 불러오지 못했습니다 — ' + e.message, true); return; }
+  catch (e: any) { toast('공개 범위를 불러오지 못했습니다. ' + e.message, true); return; }
 
   // 프로젝트 폴더는 그 프로젝트의 공개범위를 그대로 따른다(원문: "프로젝트 내의 공유폴더는 해당 프로젝트의
   //  가시성을 상속받는 게 맞을듯"). 두 곳에서 따로 잠글 수 있으면 어느 쪽이 이겼는지 아무도 모른다 → 여기선 안내만.
@@ -196,7 +198,7 @@ async function openFolderVisibilityForm(root, rel, name, onSaved) {
     inherited,
     el('div', { class: 'field', style: 'margin-top:12px' }, visRow),
     memberField,
-    el('div', { class: 'pjv-side-nav-hint', style: 'margin-top:10px', text: '공개범위는 사람과 그 사람의 AI 에 똑같이 적용돼요 — 웹에서 안 보이면 MCP 로도 안 보여요.' }),
+    el('div', { class: 'pjv-side-nav-hint', style: 'margin-top:10px', text: '공개 범위는 사람과 그 사람의 AI에게 똑같이 적용돼요. 웹에서 볼 수 없으면 AI도 볼 수 없어요.' }),
     el('div', { class: 'ov-actions' }, saveBtn, cancelBtn));
   cancelBtn.onclick = () => back.remove();
   let saving = false;   // 재진입 가드 — 이중 제출로 대상 교체가 두 번 돌지 않게.
@@ -208,7 +210,7 @@ async function openFolderVisibilityForm(root, rel, name, onSaved) {
       back.remove();
       toast(vis === 'members' ? '이제 지정한 사람에게만 보여요' : '전체 공개로 바꿨어요');
       if (onSaved) onSaved();
-    } catch (e: any) { toast('저장 실패 — ' + e.message, true); saving = false; saveBtn.disabled = false; }
+    } catch (e: any) { toast('저장하지 못했어요. ' + e.message, true); saving = false; saveBtn.disabled = false; }
   };
 }
 
@@ -232,11 +234,11 @@ function dashFolderBrowser(root, startPath) {
     setBusy(false); // 새 상태 렌더 완료 → 진행중 표시 해제(성공 경로에서도 반드시 — 안 그러면 pointer-events:none 이 남아 잠김).
   };
   const newFolder = async () => {
-    const name = (prompt('새 폴더 이름') || '').trim();
+    const name = await promptDialog({ title: '새 폴더 이름', confirmText: '만들기' });
     if (!name) return;
     setBusy(true);
     try { await api('/api/ui/terminal/browse/mkdir?' + qp(relOf(name)), { method: 'POST' }); await load(); }
-    catch (e) { toast('폴더 생성 실패 — ' + e.message, true); setBusy(false); }
+    catch (e) { toast('폴더를 만들지 못했어요. ' + e.message, true); setBusy(false); }
   };
   // ── 업로드: 파일 + '폴더' + 드래그앤드롭 (#795) — 프로젝트 공유 폴더(#781)의 프리미티브를 그대로 쓴다. ──
   //  items[].rel = 현재 폴더 기준 상대경로. 폴더를 올리면 'sub/child/a.png' 처럼 중첩 경로가 들어오고,
@@ -245,7 +247,7 @@ function dashFolderBrowser(root, startPath) {
   const up = upControl((items) => uploadItems(items, []), { className: 'dash-fb-btn primary', label: '⬆ 업로드' });
   async function uploadItems(items: UpItem[], emptyDirs: string[]) {
     // 업로드 중 또 드롭하면 진행 상태가 엉킨다 — 조작 잠금(data-uploading)은 container 에만 걸리고 드롭존은 오버레이라 여기서 막는다.
-    if (prog) { toast('업로드 중입니다 — 끝난 뒤에 올려 주세요', true); return; }
+    if (prog) { toast('업로드하는 중입니다. 끝난 뒤에 올려 주세요', true); return; }
     const arr = items || [], dirs = emptyDirs || [];
     if (!arr.length && !dirs.length) { toast('올릴 파일이 없습니다', true); return; }
     const pc = upPrecheckOverwrite(arr, (curData && curData.items) || []);   // #877 — 겹치면 무엇이 덮이는지 보여주고 확인
@@ -279,30 +281,33 @@ function dashFolderBrowser(root, startPath) {
   //  지우거나 이름을 바꾸려던 항목이 그새 사라졌으면 서버는 404(#4847 — 없는 대상 = 못 보는 자리와 같은 답)다. 낡은 줄을 남기지 않게 목록을 다시 읽는다.
   const goneReload = async (e: any): Promise<boolean> => {
     if (!e || e.status !== 404) return false;
-    toast('이미 없는 항목이에요 — 목록을 새로 읽었어요');
+    toast('이미 없는 항목이에요. 목록을 새로 불러왔어요');
     await load();
     return true;
   };
   const renameItem = async (name) => {
-    const to = (prompt('새 이름', name) || '').trim();
+    const to = await promptDialog({ title: '이름 바꾸기', value: name });
     if (!to || to === name) return;
     setBusy(true);
     try { await api('/api/ui/terminal/browse/rename?' + qp(relOf(name)) + '&to=' + encodeURIComponent(to), { method: 'POST' }); await load(); }
-    catch (e) { if (await goneReload(e)) return; toast('이름 변경 실패 — ' + e.message, true); setBusy(false); }
+    catch (e) { if (await goneReload(e)) return; toast('이름을 바꾸지 못했어요. ' + e.message, true); setBusy(false); }
   };
   const deleteItem = async (name, isDir) => {
     //  #3778 — 서버가 자료로 등록된 파일을 숨김 자리에 보관한다(휴지통 ▸ 자료 탭에서 되살린다). 그 밖(압축·영상·빈 폴더)은 종전대로
     //   바로 지워진다 — 어느 쪽이 될지는 지워 봐야 알므로(응답 trashed) 확인창은 둘 다 말하고, 결과는 토스트가 사실대로 말한다.
-    if (!confirm((isDir ? '폴더' : '파일') + ' ‘' + name + '’' + (isDir ? ' 및 그 안의 모든 내용' : '') + '을(를) 삭제할까요?\n\n'
-      + '자료로 등록된 파일은 [휴지통] ▸ [자료] 탭에서 되살릴 수 있어요. 그 밖의 파일과 빈 폴더는 되살릴 수 없어요.')) return;
+    if (!await confirmDialog({
+      title: '「' + name + '」 ' + (isDir ? '폴더를' : '파일을') + ' 삭제할까요?', danger: true, confirmText: '삭제',
+      message: isDir ? '폴더 안의 파일도 함께 삭제돼요.' : undefined,
+      lines: ['자료로 등록된 파일은 휴지통의 [자료] 탭에서 되살릴 수 있어요.', '그 밖의 파일과 빈 폴더는 되살릴 수 없어요.'],
+    })) return;
     setBusy(true);
     try {
       const r: any = await api('/api/ui/terminal/browse?' + qp(relOf(name)), { method: 'DELETE' });
       const kept = Number(r && r.trashed) || 0;
-      toast(kept ? '휴지통으로 보냈어요 — [휴지통] ▸ [자료] 탭에서 되살릴 수 있어요' + (isDir ? ` (자료 ${kept}건)` : '') : '삭제했어요');
+      toast(kept ? '휴지통으로 보냈어요.' + (isDir ? ` 자료 ${kept}건을 함께 보냈어요.` : '') + ' [휴지통]의 [자료] 탭에서 되살릴 수 있어요.' : '삭제했어요.');
       await load();
     }
-    catch (e) { if (await goneReload(e)) return; toast('삭제 실패 — ' + e.message, true); setBusy(false); }
+    catch (e) { if (await goneReload(e)) return; toast('삭제하지 못했어요. ' + e.message, true); setBusy(false); }
   };
   const download = (name) => authDownload('/api/ui/terminal/browse/file?download=1&' + qp(relOf(name)), name);
 
@@ -325,7 +330,7 @@ function dashFolderBrowser(root, startPath) {
     const dlUrl = '/api/ui/terminal/browse/file?download=1&' + qp(rel);
     const mkBtn = (label, onClick) => el('button', { class: 'dash-fb-btn', type: 'button', text: label, onclick: onClick });
     const bar = el('div', { class: 'dash-fp-bar' },
-      el('button', { class: 'dash-fb-btn', type: 'button', text: '← 뒤로', onclick: () => load() }),
+      el('button', { class: 'dash-fb-btn', type: 'button', glyph: '← 뒤로', onclick: () => load() }),
       el('span', { class: 'dash-fp-name', title: name, text: name }),
       el('span', { class: 'dash-fb-spacer' }));
     const stage = el('div', { class: 'dash-fp-stage' }, el('div', { class: 'dash-fp-load' }, skeleton('불러오는 중')));
@@ -348,19 +353,19 @@ function dashFolderBrowser(root, startPath) {
         mkBtn,
         save: async (text) => {
           const res = await browsePutFile(viewUrl, text);
-          if (!res.ok) throw new Error('저장 실패 (' + res.status + ')');
+          if (!res.ok) throw new Error('서버 오류 번호는 ' + res.status + '입니다.');
         },
         onSaved: () => toast('저장했습니다'),
-        onError: (m) => toast(m, true),
+        onError: (m) => toast('저장하지 못했습니다. ' + m, true),
       });
     } catch (e) {
-      stage.replaceChildren(el('div', { class: 'dash-fp-msg' }, '미리보기 실패 — ' + ((e && e.message) || e)));
+      stage.replaceChildren(el('div', { class: 'dash-fp-msg' }, '미리보기를 열지 못했어요. ' + ((e && e.message) || e)));
       return;
     }
     bar.append(...out.tools, fullBtn,
-      el('button', { class: 'dash-fb-btn', type: 'button', title: '이 파일의 링크 복사', text: '🔗 링크 복사',
+      el('button', { class: 'dash-fb-btn', type: 'button', title: '이 파일의 링크 복사', glyph: '🔗 링크 복사',
         onclick: () => copyFileLink(root, rel, 'file') }),
-      el('button', { class: 'dash-fb-btn', type: 'button', text: '⬇ 다운로드', onclick: () => authDownload(dlUrl, name) }));
+      el('button', { class: 'dash-fb-btn', type: 'button', glyph: '⬇ 다운로드', onclick: () => authDownload(dlUrl, name) }));
     stage.replaceChildren(out.body);
   };
 
@@ -410,7 +415,7 @@ function dashFolderBrowser(root, startPath) {
       el('span', { class: 'dash-fb-row-ic' }, isDir ? dashFolderThumb() : dashFileThumb(it.name)),
       el('span', { class: 'dash-fb-row-nm' }, el('span', { text: it.name }), it.locked ? dashLockBadge() : null),
       // 폴더는 반복되던 '폴더' 텍스트 대신 hover 셰브런(열기), 파일은 크기(#670).
-      isDir ? el('span', { class: 'dash-fb-row-go', 'aria-hidden': 'true', text: '›' }) : el('span', { class: 'dash-fb-row-sz', text: fmtSize(it.size) }),
+      isDir ? el('span', { class: 'dash-fb-row-go', 'aria-hidden': 'true', glyph: '›' }) : el('span', { class: 'dash-fb-row-sz', text: fmtSize(it.size) }),
       el('span', { class: 'dash-fb-row-dt', text: fmtFileDateFull(it.mtime) }),   // #1118 — 항상 풀 일시(오늘/어제 축약 X)
       mkActions(it, isDir));
     row.addEventListener('click', (e: any) => { if (e.target.closest('.dash-fb-actions')) return; openItem(it, isDir); });
@@ -454,14 +459,14 @@ function dashFolderBrowser(root, startPath) {
     const tools = el('div', { class: 'dash-fb-tools' },
       viewSeg,
       sortSel,
-      (curPath ? el('button', { class: 'dash-fb-btn', type: 'button', text: '⬆ 상위', onclick: () => { curPath = data.parent || ''; load(); } }) : null),
+      (curPath ? el('button', { class: 'dash-fb-btn', type: 'button', glyph: '⬆ 상위', onclick: () => { curPath = data.parent || ''; load(); } }) : null),
       el('span', { class: 'dash-fb-spacer' }),
-      el('button', { class: 'dash-fb-btn', type: 'button', text: '＋ 새 폴더', onclick: newFolder }),
+      el('button', { class: 'dash-fb-btn', type: 'button', glyph: '＋ 새 폴더', onclick: newFolder }),
       up.btn, up.fileIn, up.dirIn);
     const items = fileSortApply(data.items || [], sort);   // #1118 — 열 정렬(폴더 우선)
     let body;
     if (prog) { body = prog.row; }   // 업로드 중 — 목록 대신 진행·취소 바(같은 노드를 다시 넣는다 = 이동이라 리스너 유지)
-    else if (!items.length) { body = el('div', { class: 'proj-file-grid dash-fb-grid' }, dashEmpty('이 폴더가 비어 있어요. ‘⬆ 업로드’를 누르거나, 파일·폴더를 끌어다 놓으세요.')); }
+    else if (!items.length) { body = el('div', { class: 'proj-file-grid dash-fb-grid' }, dashEmpty(touchText('이 폴더가 비어 있어요. [⬆ 업로드]를 눌러 파일을 올리세요.', '이 폴더가 비어 있어요. [⬆ 업로드]를 누르거나, 파일이나 폴더를 끌어다 놓으세요.'))); }
     else if (viewMode === 'list') {
       body = el('div', { class: 'dash-fb-list' });
       // 열 머리글(#1118) — 어떤 필드인지(이름/크기/수정 일시) 이름표 + 클릭 정렬. 스크롤 시 상단 고정.

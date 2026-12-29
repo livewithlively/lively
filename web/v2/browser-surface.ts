@@ -13,6 +13,7 @@ import { anchoredPopover, el, featureOn, toast } from '../core.js';
 import { newTabUrl, registerAppGuest } from './browser-tabs.js';
 import { requestOpenRoute } from './ctx-registry.js';
 import { webTabName } from './web-url.js';
+import { confirmDialog } from '../ui-primitives.js';
 
 interface SurfaceCap { version: number }
 export interface ExtItem { id: string; name: string; version: string }
@@ -72,7 +73,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
   let active: AppTab | undefined;
   const list = el('div', { class: 'v2-bs-list', role: 'group', 'aria-label': '열린 탭' });
   const strip = el('div', { class: 'v2-bs-strip' }, list,
-    el('button', { class: 'v2-bs-add', type: 'button', text: '＋ 새 탭', title: '새 탭 열기', onclick: () => add() }),
+    el('button', { class: 'v2-bs-add', type: 'button', glyph: '＋ 새 탭', title: '새 탭 열기', onclick: () => add() }),
     el('span', { class: 'v2-bs-acts' },
       live && featureOn('vault') ? el('button', { class: 'btn-text', type: 'button', text: '암호 관리',
         title: '우측 사이드바의 웹과 함께 쓰는 암호 관리를 엽니다.', onclick: () => requestOpenRoute('#/passwords', true) }) : null,
@@ -121,7 +122,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
   function add(start = '', background = false, opener?: AppTab): void {
     const pick = el('button', { type: 'button', class: 'v2-bs-pick', 'aria-pressed': 'false',
       onclick: () => select(tab) }) as HTMLButtonElement;
-    const remove = el('button', { type: 'button', class: 'v2-bs-close', text: '×', title: '탭 닫기',
+    const remove = el('button', { type: 'button', class: 'v2-bs-close', glyph: '×', title: '탭 닫기',
       onclick: () => close(tab) });
     const item = el('div', { class: 'v2-bs-tab' }, pick, remove);
     const addr = el('input', {
@@ -177,10 +178,10 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
       if (view) view.hidden = !url;
       if (!url) note.replaceChildren(el('p', { class: 'v2-bs-fb-h', text: '주소나 검색어를 입력하세요.' }));
       else if (!view) note.replaceChildren(
-        el('p', { class: 'v2-bs-fb-h', text: '라이블리 데스크톱 앱에서 이 페이지를 볼 수 있어요.' }),
-        el('p', { class: 'v2-bs-fb-p', text: '이 브라우저에서는 사이트가 다른 화면 안에 표시되는 것을 막을 수 있어요.' }),
+        el('p', { class: 'v2-bs-fb-h', text: '라이블리 데스크톱 앱에서 이 페이지를 볼 수 있습니다.' }),
+        el('p', { class: 'v2-bs-fb-p', text: '이 브라우저에서는 사이트가 다른 화면 안에 표시되는 것을 막을 수 있습니다.' }),
         el('a', { class: 'btn btn-primary btn-sm', href: url, target: '_blank', rel: 'noopener noreferrer',
-          text: new URL(url).host + ' 새 탭에서 열기 ↗' }));
+          glyph: [new URL(url).host + ' 새 탭에서 열기', '↗'] }));
     }
     function go(url: string, refresh = false): void {
       if (!url) return;
@@ -274,9 +275,10 @@ async function openExtensions(anchor: HTMLElement, ext: ExtBridge): Promise<void
         el('button', {
           class: 'btn-text', type: 'button', text: '제거',
           onclick: async () => {
+            if (!await confirmDialog({ title: `「${it.name}」 확장을 제거할까요?`, message: '이 브라우저에서 지웁니다. 다시 쓰려면 확장 파일을 골라 설치해야 합니다.', confirmText: '제거', danger: true })) return;
             const r = await ext.remove(it.id);
-            if (!r.ok) { toast(r.error || '제거하지 못했습니다'); return; }
-            toast(it.name + ' 을(를) 제거했습니다. 다시 켜려면 브라우저를 새로 여세요.');
+            if (!r.ok) { toast('확장 프로그램을 제거하지 못했습니다. ' + (r.error || '')); return; }
+            toast(`「${it.name}」을(를) 제거했습니다. 다시 켜려면 브라우저를 새로 여세요.`);
             void draw();
           },
         })));
@@ -286,8 +288,8 @@ async function openExtensions(anchor: HTMLElement, ext: ExtBridge): Promise<void
       onclick: async () => {
         const r = await ext.install();
         if (r.canceled) return;
-        if (!r.ok) { toast(r.error || '설치하지 못했습니다'); return; }
-        toast((r.name || '확장') + ' 을(를) 설치했습니다.');
+        if (!r.ok) { toast('확장 프로그램을 설치하지 못했습니다. ' + (r.error || '')); return; }
+        toast(`「${r.name || '확장'}」을(를) 설치했습니다.`);
         void draw();
       },
     }));

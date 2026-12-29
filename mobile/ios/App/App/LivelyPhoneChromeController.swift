@@ -8,6 +8,68 @@ final class LivelyPhoneNavigationController: UINavigationController {
     override var childForStatusBarHidden: UIViewController? { topViewController }
 }
 
+/// Where the system puts its bars (#6915). iPhone Duo keeps them in one column beside the page;
+/// every other iPhone keeps them above and below it. Built with an SDK older than iOS 27.1,
+/// or running on an older system, nothing is reported and the app behaves as before.
+struct LivelyBarPlacement: Equatable {
+    /// The system uses a vertical bar in the current posture.
+    var side = false
+    /// The display can fold, whether or not it is folded now.
+    var folds = false
+    /// The strip taken by a half-open hinge, in the web view's own coordinates.
+    var fold: ClosedRange<CGFloat>?
+    var name: String? { side ? "side" : folds ? "top" : nil }
+}
+
+/// Lies under the web view with the same frame, so the hinge is reported in page coordinates.
+/// Apple delivers reserved-region changes during layout; reading them there keeps them current.
+@available(iOS 26.0, *)
+final class LivelyFoldProbe: UIView {
+    private(set) var folds = false
+    private(set) var fold: ClosedRange<CGFloat>?
+    var onChange: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let before = (folds, fold)
+        read()
+        if before.0 != folds || before.1 != fold { onChange?() }
+    }
+
+    private func read() {
+#if compiler(>=6.4)
+        guard #available(iOS 27.1, *) else { return }
+        let regions = reservedRegions(kind: .division, options: .includeInactive)
+        folds = !regions.isEmpty
+        // Only an upright strip separates a list from its content. A sideways one crosses both.
+        fold = regions.first { $0.isActive && $0.frame.height > $0.frame.width && $0.frame.minX > 0 && $0.frame.maxX < bounds.width }
+            .map { $0.frame.minX...$0.frame.maxX }
+#endif
+    }
+}
+
+/// Dims the system chrome around the page. The page dims itself, so its frame stays clear.
+@available(iOS 26.0, *)
+final class LivelyDimView: UIControl {
+    var hole: CGRect? { didSet { if hole != oldValue { setNeedsLayout() } } }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let hole else { layer.mask = nil; return }
+        let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
+        let path = UIBezierPath(rect: bounds)
+        path.append(UIBezierPath(rect: hole))
+        mask.frame = bounds
+        mask.fillRule = .evenOdd
+        mask.path = path.cgPath
+        layer.mask = mask
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event) && hole?.contains(point) != true
+    }
+}
+
 /// A single bridge view, constrained below system chrome except in a full-height terminal.
 @available(iOS 26.0, *)
 final class LivelyPhoneContentController: UIViewController {
@@ -15,6 +77,13 @@ final class LivelyPhoneContentController: UIViewController {
     private var protectedTop: NSLayoutConstraint!
     private var terminalTop: NSLayoutConstraint!
     private var fullBleed = false
+    private var edgeConstraints: [NSLayoutConstraint] = []
+    private var columnConstraints: [NSLayoutConstraint] = []
+    private let probe = LivelyFoldProbe()
+    var onPlacementChange: (() -> Void)? {
+        get { probe.onChange }
+        set { probe.onChange = newValue }
+    }
     var statusStyle: UIStatusBarStyle = .default {
         didSet { setNeedsStatusBarAppearanceUpdate() }
     }
@@ -30,24 +99,64 @@ final class LivelyPhoneContentController: UIViewController {
     override var preferredStatusBarStyle: UIStatusBarStyle { statusStyle }
     override var childForStatusBarHidden: UIViewController? { bridge }
 
+    /// The page background (web --bg) until a page reports its own: the plain system black showed as a band above it.
+    static let canvas = UIColor(named: "LaunchBackground") ?? .systemBackground
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = Self.canvas
         addChild(bridge)
         bridge.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bridge.view)
         protectedTop = bridge.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
         terminalTop = bridge.view.topAnchor.constraint(equalTo: view.topAnchor)
-        NSLayoutConstraint.activate([
-            protectedTop,
+        edgeConstraints = [
             bridge.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bridge.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bridge.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
+        ]
+        // The system column takes a side inset. The page stops at it instead of running underneath.
+        columnConstraints = [
+            bridge.view.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            bridge.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+        ]
+        NSLayoutConstraint.activate([protectedTop, bridge.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)] + edgeConstraints)
         bridge.didMove(toParent: self)
+
+        probe.isUserInteractionEnabled = false
+        probe.backgroundColor = .clear
+        probe.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(probe, belowSubview: bridge.view)
+        NSLayoutConstraint.activate([
+            probe.topAnchor.constraint(equalTo: bridge.view.topAnchor),
+            probe.leadingAnchor.constraint(equalTo: bridge.view.leadingAnchor),
+            probe.trailingAnchor.constraint(equalTo: bridge.view.trailingAnchor),
+            probe.bottomAnchor.constraint(equalTo: bridge.view.bottomAnchor),
+        ])
     }
 
-    func setTerminal(_ terminal: Bool, headerVisible: Bool, animated: Bool = false) {
+#if DEBUG
+    var testPlacement: LivelyBarPlacement?
+#endif
+    var placement: LivelyBarPlacement {
+#if DEBUG
+        if let testPlacement { return testPlacement }
+#endif
+        var side = false
+#if compiler(>=6.4)
+        if #available(iOS 27.1, *) { side = traitCollection.verticalBarEdge != .unspecified }
+#endif
+        return LivelyBarPlacement(side: side, folds: probe.folds, fold: probe.fold)
+    }
+
+    /// Follows the system bars when the device opens, closes or turns.
+    func setSideBars(_ side: Bool) {
+        loadViewIfNeeded()
+        guard let first = columnConstraints.first, first.isActive != side else { return }
+        NSLayoutConstraint.deactivate(side ? edgeConstraints : columnConstraints)
+        NSLayoutConstraint.activate(side ? columnConstraints : edgeConstraints)
+    }
+
+    func setTerminal(_ terminal: Bool, headerVisible: Bool, sideBars: Bool = false, animated: Bool = false) {
         loadViewIfNeeded()
         let moves = fullBleed != terminal
         defer {
@@ -65,7 +174,8 @@ final class LivelyPhoneContentController: UIViewController {
             fullBleed = terminal
         }
         // A little breathing room below the system bar also continues the web's mint tone.
-        let extra: CGFloat = headerVisible && !terminal ? 8 : 0
+        // With the bars beside the page there is nothing above it to keep clear of.
+        let extra: CGFloat = headerVisible && !terminal && !sideBars ? 8 : 0
         if additionalSafeAreaInsets.top != extra { additionalSafeAreaInsets.top = extra }
     }
 }
@@ -86,6 +196,9 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
     private var generation = 0
     private var headerWanted = false
     private var terminal = false
+    private var placement = LivelyBarPlacement()
+    /// A terminal covers bars above it. A column beside it stays.
+    private var headerAllowed: Bool { !terminal || placement.side }
     private var applyingState = false
     private var hasAppliedState = false
     private var applyingSearch = false
@@ -106,7 +219,11 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
     private let faceImages = NSCache<NSString, UIImage>()
     private let workspace = LivelyWorkspaceButton()
     private var profileItem: UIBarButtonItem?
-    private let dimView = UIControl()
+    private var workspaceItem: UIBarButtonItem?
+    private var workspaceSideItem: UIBarButtonItem?
+    private let dimView = LivelyDimView()
+    private var dimAbovePage: NSLayoutConstraint?
+    private var dimWholeScreen: NSLayoutConstraint?
     private var menuItem: UIBarButtonItem?
 #if DEBUG
     // A headless native harness supplies only the asynchronous JS boundary. State
@@ -155,6 +272,10 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         super.init()
         faceImages.countLimit = 8
         configureHeader()
+        content.onPlacementChange = { [weak self] in
+            // Reported from inside a layout pass; the bars are changed after it.
+            DispatchQueue.main.async { self?.placementDidChange() }
+        }
         dock.onSelect = { [weak self] page in self?.emit("lively:native-dock-select", detail: ["page": page]) }
         // Deliberately no livelyPhoneDock: old web builds keep their compatible web dock.
         webView.configuration.userContentController.add(LivelyWeakChromeHandler(self), name: Self.channel)
@@ -228,7 +349,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         // UIKit owns the bar throughout its dismissal animation. Coalesce web
         // echoes until that transition has completely left its delegate stack.
         guard !searchDismissing, !searchSettlementPending else { return }
-        let wantsSearch = state.search.open && state.headerVisible && !state.terminal
+        let wantsSearch = state.search.open && state.headerVisible && !state.terminal && !placement.side
         if !wantsSearch && search.isActive {
             beginSearchDismissal()
             return
@@ -237,7 +358,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         terminal = state.terminal
         let animated = hasAppliedState && navigation.view.window != nil && !UIAccessibility.isReduceMotionEnabled
         hasAppliedState = true
-        headerWanted = state.headerVisible && !terminal
+        headerWanted = state.headerVisible && headerAllowed
         let style: UIUserInterfaceStyle = state.theme == "dark" ? .dark : .light
         navigation.overrideUserInterfaceStyle = style
         let statusStyle: UIStatusBarStyle = style == .dark ? .lightContent : .darkContent
@@ -248,7 +369,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         }
         workspace.setOpen(state.workspaceOpen, animated: animated)
         setDim(headerWanted ? state.dim : nil, animated: animated)
-        content.setTerminal(terminal, headerVisible: headerWanted, animated: animated)
+        content.setTerminal(terminal, headerVisible: headerWanted, sideBars: placement.side, animated: animated)
         // An active UISearchController hides/restores the title row itself.
         if !search.isActive, navigation.isNavigationBarHidden != !headerWanted {
             navigation.setNavigationBarHidden(!headerWanted, animated: animated)
@@ -295,9 +416,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         setDim(nil, animated: false)
         if !searchDismissing { navigation?.setNavigationBarHidden(true, animated: false) }
         content?.setTerminal(false, headerVisible: false)
-        content?.view.backgroundColor = .systemBackground
-        navigation?.view.backgroundColor = .systemBackground
-        navigation?.parent?.view.backgroundColor = .systemBackground
+        for view in [content?.view, navigation?.view, navigation?.parent?.view] { view?.backgroundColor = LivelyPhoneContentController.canvas }
         lastHeader = nil
     }
 
@@ -306,7 +425,11 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         // One system glass capsule holds the round face, the name and the chevron.
         // The bar draws it, exactly as it draws the capsule around the menu and avatar.
         workspace.addTarget(self, action: #selector(openWorkspace), for: .touchUpInside)
-        item.leftBarButtonItem = UIBarButtonItem(customView: workspace)
+        let workspaceItem = UIBarButtonItem(customView: workspace)
+        self.workspaceItem = workspaceItem
+        item.leftBarButtonItem = workspaceItem
+        // The vertical bar skips custom views and text-only items, so it gets the round face alone.
+        workspaceSideItem = UIBarButtonItem(title: "워크스페이스", image: UIImage(), target: self, action: #selector(openWorkspace))
         dimView.alpha = 0
         dimView.isHidden = true
         dimView.accessibilityElementsHidden = true
@@ -332,12 +455,18 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         guard let navigation, let content else { return }
         workspace.set(face: image(for: header.workspace.face), name: header.workspace.name)
         workspace.accessibilityLabel = "\(header.workspace.name) 워크스페이스 전환"
+        workspaceSideItem?.image = image(for: header.workspace.face)
+        workspaceSideItem?.title = header.workspace.name
+        workspaceSideItem?.accessibilityLabel = workspace.accessibilityLabel
         updateProfile(header.profile)
         let tint = navigation.overrideUserInterfaceStyle == .dark ? UIColor.white : UIColor(red: 0.06, green: 0.19, blue: 0.15, alpha: 1)
         workspace.tintColor = tint
         navigation.navigationBar.tintColor = tint
         var actions: [UIMenuElement] = []
-        if header.canSide { actions.append(menuAction("탐색 열기", symbol: "line.3.horizontal", action: "menu")) }
+        if header.canSide {
+            // An unfolded iPhone keeps the list on screen, so the same entry puts it away.
+            actions.append(menuAction(header.sideOpen ? "사이드바 접기" : "탐색 열기", symbol: header.sideOpen ? "sidebar.left" : "line.3.horizontal", action: "menu"))
+        }
         actions.append(menuAction("모든 앱 찾기", symbol: "square.grid.2x2", action: "apps"))
         if header.canAside { actions.append(menuAction("곁칸 열기", symbol: "sidebar.right", action: "aside")) }
         menuItem?.menu = UIMenu(children: actions)
@@ -396,9 +525,11 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
                 dimView.topAnchor.constraint(equalTo: host.topAnchor),
                 dimView.leadingAnchor.constraint(equalTo: host.leadingAnchor),
                 dimView.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-                dimView.bottomAnchor.constraint(equalTo: page.topAnchor),
             ])
+            dimAbovePage = dimView.bottomAnchor.constraint(equalTo: page.topAnchor)
+            dimWholeScreen = dimView.bottomAnchor.constraint(equalTo: host.bottomAnchor)
         }
+        placeDim()
         if let dim {
             dimView.backgroundColor = dim.color.withAlphaComponent(dim.alpha)
             dimView.isHidden = false
@@ -408,6 +539,31 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         guard animated else { changes(); finish(true); return }
         UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes, completion: finish)
     }
+    /// Above the page the shade ends at its top edge. Beside it the shade surrounds the page and
+    /// covers the tab column too, because that column stays on screen under a dialog.
+    private func placeDim() {
+        guard let host = dimView.superview, let navigationView = navigation?.view, let page = content?.bridge.view else { return }
+        (placement.side ? dimAbovePage : dimWholeScreen)?.isActive = false
+        (placement.side ? dimWholeScreen : dimAbovePage)?.isActive = true
+        if placement.side { host.bringSubviewToFront(dimView) } else { host.insertSubview(dimView, aboveSubview: navigationView) }
+        dimView.hole = placement.side ? page.convert(page.bounds, to: host) : nil
+    }
+
+    private func placementDidChange() {
+        guard let content else { return }
+        let next = content.placement
+        guard next != placement else { return }
+        let moved = next.side != placement.side
+        placement = next
+        if moved {
+            content.setSideBars(next.side)
+            content.navigationItem.leftBarButtonItem = next.side ? workspaceSideItem : workspaceItem
+            if let latest = latestState { apply(latest) }
+        }
+        placeDim()
+        reportReady()
+    }
+
     private func emitAction(_ action: String) {
         guard actualHeaderVisible else { return }
         emit("lively:native-phone-action", detail: ["action": action])
@@ -561,11 +717,13 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
             // the avatar into its own overflow button, so a long name must give way first.
             workspace.maximumWidth = max(120, width - 184)
         }
+        placementDidChange()
+        if placement.side { placeDim() }
         reportReady()
     }
 
     private var actualHeaderVisible: Bool {
-        headerWanted && !terminal && navigation?.view.window != nil &&
+        headerWanted && headerAllowed && navigation?.view.window != nil &&
             (navigation?.isNavigationBarHidden == false || search.isActive || searchDismissing)
     }
 
@@ -574,13 +732,19 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         let safeTop = webView.window?.safeAreaInsets.top ?? 0
         let intersection = keyboardFrame.isNull ? CGRect.null : webView.bounds.intersection(webView.convert(keyboardFrame, from: nil))
         let inset = intersection.isNull ? 0 : max(0, intersection.height)
-        let signature = "\(documentId ?? "")|\(actualHeaderVisible)|\(terminal)|\(safeTop)|\(inset)"
+        let signature = "\(documentId ?? "")|\(actualHeaderVisible)|\(terminal)|\(safeTop)|\(inset)|\(placement.name ?? "")|\(placement.fold.map { "\($0.lowerBound)-\($0.upperBound)" } ?? "")"
         guard signature != readySignature else { return }
         readySignature = signature
-        emit("lively:native-phone-ready", detail: [
+        var detail: [String: Any] = [
             "version": 1, "headerVisible": actualHeaderVisible, "terminal": terminal,
             "safeAreaTop": safeTop, "keyboardInset": inset,
-        ])
+        ]
+        // A page that learns the bar position lays itself out for a folding display (web/v2/native-bars.ts).
+        if let bars = placement.name {
+            detail["bars"] = bars
+            if let fold = placement.fold { detail["fold"] = ["start": Double(fold.lowerBound), "end": Double(fold.upperBound)] }
+        }
+        emit("lively:native-phone-ready", detail: detail)
     }
 
     private func emit(_ event: String, detail: [String: Any]) {
@@ -694,12 +858,14 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         let profile: Identity
         let canSide: Bool
         let canAside: Bool
+        let sideOpen: Bool
         init?(_ raw: Any?) {
             guard let d = raw as? [String: Any], let background = d["background"] as? String, color(background) != nil,
                   let workspace = Identity(d["workspace"]), let profile = Identity(d["profile"]),
                   let canSide = d["canSide"] as? Bool, let canAside = d["canAside"] as? Bool else { return nil }
             self.background = background; self.workspace = workspace; self.profile = profile
             self.canSide = canSide; self.canAside = canAside
+            self.sideOpen = d["sideOpen"] as? Bool ?? false
         }
     }
     private struct Dim: Equatable {

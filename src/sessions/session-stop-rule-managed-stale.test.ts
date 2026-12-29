@@ -213,12 +213,12 @@ test("M14 작업 판정을 못 했으면 끄지도 묻지도 않는다", async (
 });
 // ── W. 확인 글 보내기 ────────────────────────────────────────────────────────────────────────────
 test("M16 확인 글은 주인이 있는 세션에, 그 세션으로, 받은 글 그대로 한 번 넣는다", async () => {
-  const sent: Array<[string, string, { owner: string }]> = [];
+  const sent: Array<[string, string]> = [];
   await remindCentralSession("box-a", STALE_REMINDER_TEXT, {
     owner: async (id) => (id === "box-a" ? "member-a" : null), pending: async () => false,
-    deliver: async (id, text, opts) => { sent.push([id, text, opts]); },
+    deliver: async (id, text) => { sent.push([id, text]); },
   });
-  assert.deepEqual(sent, [["box-a", STALE_REMINDER_TEXT, { owner: "member-a" }]]);
+  assert.deepEqual(sent, [["box-a", STALE_REMINDER_TEXT]]);
 });
 test("M16b 같은 글이 그 세션의 큐에 아직 남아 있으면 새로 넣지 않는다(게이트웨이를 다시 띄워도 쌓이지 않는다)", async () => {
   const sent: unknown[] = [];

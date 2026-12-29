@@ -23,6 +23,7 @@ import { sessionMaxFileEnvArgs } from "../terminal/session-file-limit.js";
 import { ensureProfileKitWired } from "../terminal/profile-kit-seed.js";   // #4135 — 프로필 dir 은 mkdir 만으론 빈 껍데기다
 import { memberRm, memberWriteFile, memberWriteSecretFile, memberNodeJson } from "../terminal/terminal-member-fs.js";   // 저장소 분리 배포의 작업 폴더 op(아래 TaskFs)
 import { LEASE_ENV_NAME, redactTaskError, taskSecretValues } from "./task-secrets.js";   // #4422 — 리스 값은 명령줄·오류 문장에 안 싣는다
+import { CODEX_LOGIN_LEASE, codexRunHome } from "./codex-run-home.js";   // #6830 — 빌린 Codex 로그인은 그 판만의 폴더에서
 import { provisionTaskRepo, type RepoProvisionAuth } from "../project/project-provision.js";
 // 공유폴더 그룹쓰기 계약(2770/660) — 위탁 작업 폴더도 격리 워커(box_<멤버>)가 써야 하므로 같은 계약을 적용한다.
 import { grantSharedGroupWrite, SHARED_FILE_MODE } from "../project/project-fs.js";
@@ -32,7 +33,7 @@ import { muxGenerationsActive, muxTmux } from "../terminal/mux-generations.js"; 
 import { tmuxCliEnv } from "../terminal/tmux-exec.js";   // #6218 — tmux CLI env 한 벌(노드가 PATH 를 다시 만들면 거기에 넣는다)
 import { LOGIN_PROBES } from "./harness-login.js";   // #6237 — 이 PC 의 AI 로그인을 재는 명령과 출력 읽기
 import { memAvailableMb } from "../ops/host-mem.js"; // #1059 공용 메모리 지표(백필 게이트와 단일 소스)
-import { saysUsageLimit } from "../scheduler/actions/quota-hold.js";
+import { ARGV_PROMPT_MAX, HEADLESS, SUMMARY_CAP, extractResult } from "./headless.js";
 import { tryRunMetrics, type RunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록(토큰 · 비용 · 왕복 · 도구 호출)
 
 const execFileAsync = promisify(execFile);
@@ -169,7 +170,7 @@ export interface RunTaskInput {
 }
 
 //  주소 모양 — `src/gateway-url.ts` 의 SAFE_GATEWAY_URL 과 같은 자. 그 모듈은 DB 를 끌어와 노드 번들에 못 들인다.
-const TASK_GW_URL = /^https?:\/\/[A-Za-z0-9._-]+(:\d{1,5})?$/;
+export const TASK_GW_URL = /^https?:\/\/[A-Za-z0-9._-]+(:\d{1,5})?$/;
 //  슬러그 모양 — `terminal/catalog.ts` 의 SAFE_SLUG 와 같은 자.
 const TASK_TENANT_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
@@ -220,107 +221,8 @@ export function harnessFlagArgs(harnessKey: string, flags?: Record<string, strin
   return out;
 }
 
-// ── 위탁 헤드리스 규약(#1710) ────────────────────────────────────────────────────────
-// 위탁은 대화형 세션이 아니라 **한 번의 헤드리스 실행**이라, 세션 카탈로그(catalog.ts)의 축과 다른 것이 필요하다:
-//  ① 프롬프트를 어떻게 넣나(stdin ↔ argv) ② 진행 스트림을 어떤 형식으로 뱉나 ③ 최종 텍스트를 어디서 뽑나.
-// 종전엔 이 셋이 전부 claude 규약으로 스크립트 한 줄에 박혀 있었고, 그래서 `harness.key !== "claude"` 로
-// 위탁 자체를 막고 있었다(v1). 아래 값은 전부 실측이다(2026-08-14, 각 하네스 --help + 실제 1회 실행):
-//
-//  claude       `claude -p … --output-format stream-json --verbose` · stdin ○ · `{type:"result", result:"…"}`
-//  codex        `codex exec --json …`                                · stdin ○ · `{type:"item.completed", item:{type:"agent_message", text}}`
-//  antigravity  `agy --print "<프롬프트>" --output-format stream-json` · stdin **✗**(flag needs an argument) · `{event:"result", result:{response}}`
-//  grok         `grok --prompt-file <p> --output-format streaming-messages-json` · stdin ✗ 대신 **--prompt-file**(argv 상한 무관) · `{type:"result", result:"…"}`
-//  opencode     `opencode run --format json "<메시지>"`                · **표에 없다** — 아래 참조
-//
-// ⚠ opencode 를 넣지 않은 이유(정직 표기): 규약(`run` 서브커맨드 · `--format json`)은 --help 로 알지만,
-//  이 머신에서 실제로 돌려 보니 **25분 넘게 stdout·stderr 한 바이트도 없이 매달렸다**(자격·모델 미설정 추정).
-//  그 상태로 위탁을 열면 워커가 조용히 매달려 타임아웃(1h)까지 '실행 중'이 된다 — 위탁에서 가장 나쁜 실패다.
-//  스키마를 실측하고 응답을 받아 본 뒤에 한 줄 추가하면 열린다(그때 task-script.test 의 S4·S5·S10 도 함께).
-//
-// ⚠ stdin 을 못 받는 하네스는 프롬프트가 argv 로 간다 → 리눅스 MAX_ARG_STRLEN(131,072B) 상한에 걸린다.
-//  그 실패는 **하네스가 실행조차 안 되는** 형태라 조용하다(stream 0줄·배치 무한 재시도, #1289 사고와 동형).
-//  그래서 그런 하네스는 접수 시점에 크기를 재서 **미리 거부**한다(spawnTaskSession) — 뒤늦게 죽게 두지 않는다.
-export interface HeadlessSpec {
-  /** 하네스 실행 부분(리다이렉션 앞까지). promptPath 는 숫자 taskId 로만 구성된 화이트리스트 경로다.
-   *  bypass = 승인 우회 플래그 조각(**앞 공백 포함**, 또는 빈 문자열) — taskScript 가 만들어 넣는다. */
-  run: (bin: string, flags: string, promptPath: string, bypass: string) => string;
-  /** 사람이 안 보는 배치에서 승인을 우회하는 플래그 — **하네스마다 이름이 다르다.**
-   *  종전엔 이 플래그가 각 run 문자열에 박혀 있어 "우회는 항상 켜짐"이 구조였다. 위탁(배치)에는 맞지만
-   *  **리브(#1631)처럼 사람이 화면에서 보고 있는 대화형**에는 그대로 쓰면 안 된다 — 승인 없이 셸·파일을
-   *  만지는 에이전트를 사람 앞에 앉히는 꼴이다. 그래서 우회 여부를 **호출자가 정하게** 축으로 세웠다
-   *  (taskScript 의 bypassPermissions). 우회를 끄는 쪽은 대신 허용 도구를 좁혀서 위험을 줄인다. */
-  bypassFlag: string;
-  /** 진행 스트림(JSONL)에서 최종 응답 텍스트를 뽑는다 — 스키마가 하네스마다 다르다. */
-  extract: (jsonl: string) => string;
-  /** 프롬프트가 argv 로 가는 하네스인가(=크기 상한이 걸린다). */
-  promptViaArgv?: boolean;
-}
-// 뒤에서부터 첫 매치를 찾는다 — 최종 결과는 항상 스트림 끝에 있고, 중간에 같은 모양이 반복될 수 있다.
-const lastMatch = (jsonl: string, pick: (ev: Record<string, unknown>) => string | null): string => {
-  const lines = jsonl.split("\n").filter((l) => l.trim());
-  for (let i = lines.length - 1; i >= 0; i--) {
-    try {
-      const got = pick(JSON.parse(lines[i]) as Record<string, unknown>);
-      if (got != null) return got;
-    } catch { /* 부분 줄·비JSON 무시 */ }
-  }
-  return "";
-};
-export const HEADLESS: Record<string, HeadlessSpec> = {
-  claude: {
-    run: (bin, f, p, bypass) => `${bin} -p ${f} --output-format stream-json --verbose${bypass} < "${p}"`,
-    bypassFlag: "--dangerously-skip-permissions",
-    extract: (j) => lastMatch(j, (ev) => (ev.type === "result" ? (typeof ev.result === "string" ? ev.result : JSON.stringify(ev)) : null)),
-  },
-  codex: {
-    // exec = codex 의 헤드리스 서브커맨드. `--json` 이 진행 이벤트를 JSONL 로 뱉고, 프롬프트는 stdin 으로 받는다
-    //  ("instructions are read from stdin" — --help). 승인 우회는 대화형 세션 플래그와 별개로 이 플래그다.
-    run: (bin, f, p, bypass) => `${bin} exec --json${bypass} ${f} < "${p}"`,
-    bypassFlag: "--dangerously-bypass-approvals-and-sandbox",
-    extract: (j) => lastMatch(j, (ev) => {
-      const it = ev.item as { type?: string; text?: string } | undefined;
-      if (ev.type === "item.completed" && it?.type === "agent_message" && typeof it.text === "string") return it.text;
-      //  한도에 닿으면 답 없이 `turn.failed` 로 끝나고 stderr 에는 «Reading prompt from stdin...» 뿐이다. 이 문장을 안 읽으면 한도인 줄 모르고
-      //   10분마다 다시 낸다(2026-12-24 — 증류가 2시간 반에 47번 실패). 한도만 읽는다: 요약은 인증 실패 판정(task-failure.ts)도 보는데,
-      //   다른 실패 문장까지 실으면 토큰 갱신이 겹친 잠깐의 401 에도 업무가 꺼진다.
-      const failed = ev.type === "turn.failed" ? (ev.error as { message?: unknown } | undefined)?.message : null;
-      return typeof failed === "string" && saysUsageLimit(failed) ? failed : null;
-    }),
-  },
-  antigravity: {
-    // ⚠ agy 는 `--print` 가 **값을 요구**한다(`--print < file` 은 "flag needs an argument" 로 exit 2). 그래서
-    //  프롬프트를 명령치환으로 넣는다 — 큰따옴표 안이라 셸이 내용을 재해석하지 않는다(단어분할·글롭 없음).
-    //  ⚠ `[ -s ]` 가드는 장식이 아니다: stdin 리다이렉션(`< file`)은 파일이 없으면 **셸이 그 자리에서 실패**시키는데,
-    //   명령치환은 cat 이 실패해도 **빈 프롬프트로 하네스가 그냥 돌아** exit 0 이 된다 → 빈 배치가 '성공'으로 집계된다.
-    //   그 무증상 성공은 실패보다 나쁘다(#1289 의 교훈: 실패는 반드시 exit 에 남아야 한다).
-    run: (bin, f, p, bypass) => `[ -s "${p}" ] && ${bin} --print "$(cat "${p}")" ${f} --output-format stream-json${bypass}`,
-    bypassFlag: "--dangerously-skip-permissions",
-    extract: (j) => lastMatch(j, (ev) => {
-      const r = ev.result as { response?: string } | undefined;
-      return ev.event === "result" && typeof r?.response === "string" ? r.response : null;
-    }),
-    promptViaArgv: true,
-  },
-  grok: {
-    // grok 헤드리스는 **stdin 프롬프트를 읽지 않지만**(문서·#1701 실측) `--prompt-file` 이 있어 argv 상한도
-    //  안 걸린다(경로만 argv 로 간다). streaming-messages-json 은 Messages 호환 JSONL 로 진행을 뱉고 마지막 줄이
-    //  `{type:"result", subtype:"success", result:"…"}` — claude 의 stream-json 과 같은 추출 스키마다
-    //  (실측 2026-08-14, grok 1.0.3 실계정 1회 실행). `[ -s ]` 가드는 antigravity 와 같은 이유: 빈/부재 프롬프트로
-    //  하네스가 그냥 돌아 exit 0 이 되는 무증상 성공을 막는다(실패는 반드시 exit 에 남아야 한다 — #1289).
-    run: (bin, f, p, bypass) => `[ -s "${p}" ] && ${bin} --prompt-file "${p}" ${f} --output-format streaming-messages-json${bypass}`,
-    bypassFlag: "--always-approve",
-    extract: (j) => lastMatch(j, (ev) => (ev.type === "result" ? (typeof ev.result === "string" ? ev.result : JSON.stringify(ev)) : null)),
-  },
-  cursor: {
-    // Cursor 공식 print 모드는 stdin 프롬프트와 stream-json 결과를 지원한다.
-    // --force 는 배치에 사람 승인자가 없을 때만 호출자가 요청한 경우 붙인다.
-    run: (bin, f, p, bypass) => `[ -s "${p}" ] && ${bin} -p --output-format stream-json --trust${bypass} ${f} < "${p}"`,
-    bypassFlag: "--force",
-    extract: (j) => lastMatch(j, (ev) => (ev.type === "result" && typeof ev.result === "string" ? ev.result : null)),
-  },
-};
-// argv 로 프롬프트를 넘기는 하네스의 상한 — 실측 상한(131,072B)에서 인자·환경 몫을 빼고 여유를 둔다.
-export const ARGV_PROMPT_MAX = 100_000;
+// 하네스 표와 결과 읽기는 headless.ts 에 있다 — 판 안에서 도는 본체도 그것을 쓴다(#6830). 쓰던 곳은 그대로 여기서 가져간다.
+export { ARGV_PROMPT_MAX, HEADLESS, SUMMARY_CAP, extractFailure, extractResult, readTrace, type HeadlessSpec } from "./headless.js";
 
 // ── codex 의 시스템 프롬프트 = `-c developer_instructions=<TOML 문자열>` (#6302) ──────────────────────────────
 //  claude 는 `--append-system-prompt-file <파일>` 로 기본 시스템 프롬프트 **뒤에 덧붙인다**. codex 에서 같은 뜻의 자리는 설정 키
@@ -445,9 +347,16 @@ export function taskScript(harnessKey: string, bin: string, flags: string[], tas
   const tag = opts?.spawnNonce;
   if (tag !== undefined && !SPAWN_NONCE.test(tag)) throw new Error(`자격 리스 spawnNonce 가 규칙 밖입니다: ${JSON.stringify(tag)}`);
   const leaseAt = (n: string): string => taskLeaseFile(taskDir, n, tag);   // 쓰는 쪽(spawnTaskSession)과 **같은 함수** — 둘이 갈리면 모든 위탁이 «cat: 없음» 으로 죽는다
-  const load = names.map((n) => `${n}=$(cat "${leaseAt(n)}" 2> "${taskDir}/stderr.log") && export ${n} && rm -f "${leaseAt(n)}" && `).join("");
+  const load = names.filter((n) => n !== CODEX_LOGIN_LEASE).map((n) => `${n}=$(cat "${leaseAt(n)}" 2> "${taskDir}/stderr.log") && export ${n} && rm -f "${leaseAt(n)}" && `).join("");
   const unload = names.length ? `rm -f ${names.map((n) => `"${leaseAt(n)}"`).join(" ")}; unset ${names.join(" ")}; ` : "";
-  return `cd "$LIVELY_TASK_WS" && ${load}${spec.run(bin, f, `${taskDir}/prompt.txt`, bypass)} > "${taskDir}/stream.jsonl" 2> "${taskDir}/stderr.log"; echo $? > "${taskDir}/exit"; ${unload}exec "\${SHELL:-sh}"`;
+  const out = ` > "${taskDir}/stream.jsonl" 2> "${taskDir}/stderr.log"`, prompt = `${taskDir}/prompt.txt`, shell = `exec "\${SHELL:-sh}"`;
+  //  Codex 의 로그인은 env 로 받지 않는다 — 그 판만의 폴더에 파일로 둔다(codex-run-home.ts).
+  if (harnessKey === "codex" && names.includes(CODEX_LOGIN_LEASE)) {
+    if (!tag) throw new Error("Codex 로그인을 빌리는 판은 spawnNonce 가 있어야 합니다 — 폴더 이름이 겹친다");
+    const h = codexRunHome(leaseAt(CODEX_LOGIN_LEASE), tag);
+    return `${h.setup}lv_cut() { ${h.close}; ${unload}exit 129; }; trap lv_cut HUP INT TERM; cd "$LIVELY_TASK_WS" && ${load}${h.open} 2> "${taskDir}/stderr.log" && ${h.env}${spec.run(bin, f + h.flags, prompt, bypass)}${out}; lv_rc=$?; ${h.close} 2>> "${taskDir}/stderr.log"; echo $lv_rc > "${taskDir}/exit"; ${unload}${shell}`;
+  }
+  return `cd "$LIVELY_TASK_WS" && ${load}${spec.run(bin, f, prompt, bypass)}${out}; echo $? > "${taskDir}/exit"; ${unload}${shell}`;
 }
 
 // ── 작업 폴더 파일 op 의 자리 — 게이트웨이 fs 냐, 멤버 경계냐 ─────────────────────────────────
@@ -595,7 +504,7 @@ export function taskFsFor(osUser: string | null | undefined): TaskFs {
 //  공유폴더(createProjectFolder)·프로젝트 경로는 이미 같은 이유로 2770 을 별도 chmod 로 보장하는데
 //  (project-fs.ts — "chmod 는 umask 에 안 깎이게 별도") 위탁 경로만 그 계약에서 빠져 있었다.
 export async function prepareTaskDir(
-  baseWs: string, sharedBase: string, taskId: number | string, prompt: string, osUser?: string | null,
+  baseWs: string, sharedBase: string, taskId: number | string, prompt: string | null, osUser?: string | null,
 ): Promise<string> {
   const tfs = taskFsFor(osUser);   // 저장소 분리 배포면 멤버 경계 — 위 TaskFs 머리말
   const taskDir = path.join(baseWs, ".lively-task", String(taskId));
@@ -605,8 +514,124 @@ export async function prepareTaskDir(
     .catch((e) => console.warn(`[tasks] 오래된 자격 파일 정리 실패(${taskDir}): ${(e as Error)?.message ?? e}`));
   // 재시도(같은 taskId 재큐) 대비 — 이전 시도의 종결 파일이 남아 있으면 즉시 '가짜 완료'로 오감지된다.
   for (const f of ["exit", "stream.jsonl", "stderr.log"]) await tfs.rm(path.join(taskDir, f)).catch(() => { /* noop */ });
-  await tfs.writeFile(path.join(taskDir, "prompt.txt"), prompt);
+  //  null 이면 판이 스스로 적는다(work-pane #6830) — 남의 계정이 적은 앞 시도의 파일이 남아 있으면 판이 덮어쓰지 못한다.
+  if (prompt === null) await tfs.rm(path.join(taskDir, "prompt.txt")).catch(() => { /* noop */ });
+  else await tfs.writeFile(path.join(taskDir, "prompt.txt"), prompt);
   return taskDir;
+}
+
+/** 위탁이 도는 자리 — 그 사람의 OS 계정(격리 박스가 아니면 null)과 폴더들. workspace 는 하네스가 도는 곳(저장소를 정했으면 그 워크트리), baseWs 는 작업 폴더(.lively-task)를 두는 곳이다. */
+export interface TaskPlace { osUser: string | null; sharedBase: string; baseWs: string; workspace: string }
+/** 위탁이 돌 자리를 만든다. 저장소 준비까지 하므로 몇 분이 걸릴 수 있다. 옛 위탁(spawnTaskSession)과 에이전트의 실행으로 도는 위탁(work-pane, #6830)이 함께 쓴다. */
+export async function prepareTaskPlace(input: Pick<RunTaskInput, "user" | "rootKey" | "subpath" | "taskId" | "repo" | "gitRef" | "repoAuth">): Promise<TaskPlace> {
+  const user = input.user;
+  // 격리 게이트 — createSession 과 동일 seam(#524): Linux+인프라면 box_ 유저로 drop, 아니면 null(비격리 폴백).
+  const osUser = await ensureMemberOsUser(user).catch(() => null);
+  const sub = (input.subpath || "").trim() || `delegated/task-${input.taskId}`;
+  const { base: sharedBase, abs: baseWs } = await resolveRootPath(user, input.rootKey, sub, osUser ?? null);
+  // #4687 — 위탁 워커도 작업 폴더 아래를 보는 셸이다. createSession 을 안 타는 «두 번째 문»이라 같은 작업 폴더 판정을 여기서 건다.
+  //  레포 준비·작업 폴더 만들기 **전**에 본다. 게이트웨이 능력이라 노드에는 등록이 없어 건너뛴다(노드 위탁의 subpath 는 그 컴퓨터 경로).
+  const assertCwdVisible = gatewayCapability("assertSessionCwdVisible");
+  if (assertCwdVisible) await assertCwdVisible(user, input.rootKey, sub);
+  // 레포 지정(#458 재사용) — 공유 base clone→worktree 자동 provision, 워커 cwd=worktree. .lively-task 는 worktree 밖(baseWs)에
+  //  둬 레포를 오염시키지 않는다(untracked). 미지정이면 빈 워크스페이스(cwd=baseWs, 프롬프트가 알아서 준비).
+  let workspace = baseWs;
+  if (input.repo) {
+    // 레포 준비는 **위탁 전용 경로**다(리브 계열 턴은 레포를 안 쓴다). 그쪽 id 는 org_task 의 숫자라
+    //  여기서 그 계약을 명시적으로 지킨다 — 문자열 id 가 흘러들면 조용히 NaN 폴더가 생기는 대신 여기서 멈춘다.
+    const numericTaskId = Number(input.taskId);
+    if (!Number.isInteger(numericTaskId)) {
+      throw new Error(`레포를 준비하는 작업은 숫자 taskId 가 필요합니다(위탁 전용): ${input.taskId}`);
+    }
+    workspace = await provisionTaskRepo(
+      baseWs, numericTaskId, String(input.repo), input.gitRef ?? null, (user.userId || user.email || null),
+      input.repoAuth,   // 노드 실행이면 게이트웨이가 실어 보낸 주입(없으면 중앙 실행 → DB 직접 읽기)
+    );
+  }
+  return { osUser, sharedBase, baseWs, workspace };
+}
+
+export interface TaskPane {
+  /** 세션 번호 — `box-<사람>-<8자리>`. 세션 목록과 보이는 범위의 규칙을 그대로 받는다. */
+  id: string;
+  user: LivelyUser; osUser: string | null; workspace: string; taskId: number | string; harness: string; label?: string | null;
+  gatewayUrl?: string | null; tenantSlug?: string | null; maxFileGb?: number | null; freezableScope?: boolean;
+  /** Claude 토큰을 빌려 도는 판인가 — 멤버의 컴퓨터에서 그 사람의 설정 폴더를 덮어 정하지 않는다. */
+  borrowed: boolean;
+  /** 판에서 돌릴 명령. */
+  argv: string[];
+  /** 판을 띄우기 직전에 0600 으로 쓰는 파일들 — 판이 읽고 지운다. */
+  secrets: ReadonlyArray<readonly [file: string, value: string]>;
+}
+/** 위탁의 tmux 판을 연다. 환경 · 설정 폴더 · 세션의 표시(@box_*)는 두 길이 같다. 실패하면 써 둔 파일을 지우고 던진다. */
+export async function openTaskPane(p: TaskPane): Promise<void> {
+  const { id, user, osUser, workspace } = p;
+  const args = ["new-session", "-d", "-s", id];
+  args.push("-e", `LANG=${PANE_LOCALE}`, "-e", `LC_CTYPE=${PANE_LOCALE}`, "-e", `LC_ALL=${PANE_LOCALE}`);
+  args.push("-e", `LIVELY_TASK_WS=${workspace}`, "-e", `LIVELY_TASK_ID=${p.taskId}`);
+  // #2162 — 위탁 워커는 `createSession` 을 안 타는 **두 번째 문**이라, 종류를 여기서 직접 싣는다.
+  //  이 한 줄이 없으면 훅이 다시 `LIVELY_TASK_WS`(작업 폴더라는 제 뜻이 따로 있는 값)를 스니핑해야 한다.
+  args.push("-e", `${SESSION_KIND_ENV}=task`);
+  // #1291 v2 — 위탁 세션도 세션 신원과 기록 범위를 갖는다. 지금까지 LIVELY_SESSION_ID 조차 안 실어
+  //  이 경로의 AI 는 **항상 전체 공개로** 기록했다(잠긴 프로젝트를 위탁해도 마찬가지였다).
+  //  세션 id 를 실어야 게이트웨이가 캡을 조회할 수 있고, 캡은 tmux 옵션(아래)이 권위다.
+  args.push("-e", `LIVELY_SESSION_ID=${id}`);
+  // #4012 T5 — 이 판이 붙을 게이트웨이·워크스페이스. 안 실으면 판이 `~/.lively/gateway-url` 을 읽어 남의 워크스페이스에 붙는다.
+  args.push(...taskGatewayEnvArgs(p.gatewayUrl, p.tenantSlug));
+  args.push(...sessionMaxFileEnvArgs(p.maxFileGb));
+  if (osUser) {
+    args.push(...wrapAsMember(osUser, p.argv, workspace, p.freezableScope ? SCOPE_WITHOUT_CAPS : undefined));
+  } else {
+    // #1014: 격리 인프라가 준비된 중앙(멀티유저) 박스에서는 비격리 폴백이 공유 $HOME/.claude.json(=설치 때 구워진
+    //  남의 lively 토큰)을 읽지 못하게 — 항상 이 멤버 전용 dir 로 격리(공유 폴백 폐기).
+    //  ⚠ CLAUDE_CONFIG_DIR(=claude 가 lively MCP 를 읽는 위치)은 CLAUDE_CODE_OAUTH_TOKEN(Anthropic 인증)과 **직교**다.
+    //   그래서 중앙 박스 분기는 리스(setup-token)가 있어도 **무조건** 자기 dir 을 박는다 — 그러지 않으면 리스를 든
+    //   요청자가 'central' 로 위탁할 때 공유 config(남의 신원)로 폴백하는 구멍이 남는다(리뷰 지적).
+    //  워커 노드(멤버 PC=단일유저, 인프라 미준비)만 종전 로컬 폴백 + 리스 시 CLAUDE_CONFIG_DIR 생략($HOME/.claude=본인).
+    if (isolationInfraReady() && process.env.LIVELY_MULTIPROFILE !== "0") {
+      const profileDir = profileConfigDir(user);
+      await fsp.mkdir(profileDir, { recursive: true, mode: 0o700 });
+      await ensureProfileKitWired(profileDir);   // #4135 — 빈 프로필이면 워커 세션도 훅(업싱크·단계 보고) 없이 돈다. sessions.ts 와 같은 자리.
+      args.push("-e", `CLAUDE_CONFIG_DIR=${profileDir}`);
+    } else {
+      const profileDir = await resolveProfileConfigDir(user);
+      if (profileDir && !p.borrowed) args.push("-e", `CLAUDE_CONFIG_DIR=${profileDir}`);
+    }
+    args.push("-c", workspace, ...p.argv);
+  }
+  //  자격 파일은 **판을 띄우기 직전에** 쓴다 — 그 앞 단계(프로필 준비 등)가 실패해도 파일이 남지 않게. 스폰이 실패로 끝나면
+  //   (판 생성이든 그 뒤 set-option 이든) 아래 catch 가 지운다 — 스크립트가 못 돈 판의 파일은 아무도 안 지운다.
+  //  ⚠ 스폰은 성공했는데 판 안의 첫 명령(sudo·중계)이 죽으면 스크립트가 못 돌아 파일이 남는다 — 워커 uid 0600 이라 그 멤버만 읽고,
+  //   이름이 spawn 마다 달라 재시도가 덮어쓰지 않으므로 다음 prepareTaskDir 가 오래된 것을 치운다(sweepStaleLeases).
+  const written: string[] = [];
+  try {
+    for (const [file, value] of p.secrets) { written.push(file); await writeTaskSecret(file, value, osUser); }
+    await tmux(args);
+    const ownerId = user.userId || user.email || "";
+    await tmux(["set-option", "-t", id, "@box_owner", ownerId]);
+    await tmux(["set-option", "-t", id, "@box_kind", "task"]);   // #2162 — 세션 목록·화면이 «배치»를 알아본다
+    await tmux(["set-option", "-t", id, "@box_label", p.label?.trim() || `위탁 #${p.taskId}`]);
+    await tmux(["set-option", "-t", id, "@box_harness", p.harness]);
+    await tmux(["set-option", "-t", id, "@box_dir", workspace]);
+    await tmux(["set-option", "-t", id, "@box_auto", "1"]);
+    await tmux(["set-option", "-t", id, "@box_task", String(p.taskId)]);
+    // 기록 범위(#1291 v2) — 작업 폴더에서 파생해 박는다. 잠긴 프로젝트를 위탁했으면 그 범위로 좁혀지고,
+    //  공개 폴더면 종전대로 open 이다(비파괴). 실패해도 위탁 자체는 진행한다 — 그때는 게이트웨이가 조회 시 다시 파생한다.
+    try {
+      const cap = await deriveWriteCap(workspace);
+      if (cap !== "open") await tmux(["set-option", "-t", id, "@box_write_vis", cap]);
+    } catch { /* 비치명 — 조회 시점 파생으로 폴백 */ }
+    // 위탁 세션은 초대 없음(의뢰자 전용). ⚠ 여기만 평문 "[]" 인 이유: 빈 배열엔 따옴표가 없어 psmux 에서도
+    //  무손실이고(#1541), decodeOptJson 이 `[` 로 시작하는 값을 레거시 평문 경로로 정확히 읽는다. 이 한 값 때문에
+    //  노드 번들에 tmux-exec 의존을 새로 들이지 않는다.
+    await tmux(["set-option", "-t", id, "@box_invites", "[]"]);
+  } catch (e) {
+    //  스폰이 실패로 끝나면 이 시도는 버려진다(스케줄러가 새 세션으로 다시 한다) — **어느 단계에서** 깨졌든 자격 파일을 지운다.
+    //   판이 떴다가 곧바로 죽은 경우(set-option 이 «no server running» — 2026-09-16 매니지드 53건의 모양)엔 스크립트가 못 돌아
+    //   아무도 안 지운다(실제 tmux 스모크에서 남는 것을 봤다). 판이 살아 있었다면 스크립트가 이미 읽고 지웠거나, 못 읽고 비0 으로 끝난다.
+    await removeTaskSecrets(written, osUser);
+    throw e;
+  }
 }
 
 /**
@@ -651,29 +676,7 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
   const codexSystem = harness.key === "codex" && input.systemPrompt ? codexDeveloperInstructions(input.systemPrompt) : null;
   const user = input.user;
   const id = `${sessionPrefix(user)}${crypto.randomBytes(4).toString("hex")}`; // box-<slug>-hex — 세션 목록/가시성 규칙에 그대로 편입
-  // 격리 게이트 — createSession 과 동일 seam(#524): Linux+인프라면 box_ 유저로 drop, 아니면 null(비격리 폴백).
-  const osUser = await ensureMemberOsUser(user).catch(() => null);
-  const sub = (input.subpath || "").trim() || `delegated/task-${input.taskId}`;
-  const { base: sharedBase, abs: baseWs } = await resolveRootPath(user, input.rootKey, sub, osUser ?? null);
-  // #4687 — 위탁 워커도 작업 폴더 아래를 보는 셸이다. createSession 을 안 타는 «두 번째 문»이라 같은 작업 폴더 판정을 여기서 건다.
-  //  레포 준비·작업 폴더 만들기 **전**에 본다. 게이트웨이 능력이라 노드에는 등록이 없어 건너뛴다(노드 위탁의 subpath 는 그 컴퓨터 경로).
-  const assertCwdVisible = gatewayCapability("assertSessionCwdVisible");
-  if (assertCwdVisible) await assertCwdVisible(user, input.rootKey, sub);
-  // 레포 지정(#458 재사용) — 공유 base clone→worktree 자동 provision, 워커 cwd=worktree. .lively-task 는 worktree 밖(baseWs)에
-  //  둬 레포를 오염시키지 않는다(untracked). 미지정이면 빈 워크스페이스(cwd=baseWs, 프롬프트가 알아서 준비).
-  let workspace = baseWs;
-  if (input.repo) {
-    // 레포 준비는 **위탁 전용 경로**다(리브 계열 턴은 레포를 안 쓴다). 그쪽 id 는 org_task 의 숫자라
-    //  여기서 그 계약을 명시적으로 지킨다 — 문자열 id 가 흘러들면 조용히 NaN 폴더가 생기는 대신 여기서 멈춘다.
-    const numericTaskId = Number(input.taskId);
-    if (!Number.isInteger(numericTaskId)) {
-      throw new Error(`레포를 준비하는 작업은 숫자 taskId 가 필요합니다(위탁 전용): ${input.taskId}`);
-    }
-    workspace = await provisionTaskRepo(
-      baseWs, numericTaskId, String(input.repo), input.gitRef ?? null, (user.userId || user.email || null),
-      input.repoAuth,   // 노드 실행이면 게이트웨이가 실어 보낸 주입(없으면 중앙 실행 → DB 직접 읽기)
-    );
-  }
+  const { osUser, sharedBase, baseWs, workspace } = await prepareTaskPlace(input);
   const taskDir = await prepareTaskDir(baseWs, sharedBase, input.taskId, input.prompt, osUser);
 
   // 플래그 화이트리스트(--model/--effort, 카탈로그 choices 만) — createSession 과 동일 원칙. **그 하네스의 표**로
@@ -708,19 +711,6 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
     }
   }
 
-  const args = ["new-session", "-d", "-s", id];
-  args.push("-e", `LANG=${PANE_LOCALE}`, "-e", `LC_CTYPE=${PANE_LOCALE}`, "-e", `LC_ALL=${PANE_LOCALE}`);
-  args.push("-e", `LIVELY_TASK_WS=${workspace}`, "-e", `LIVELY_TASK_ID=${input.taskId}`);
-  // #2162 — 위탁 워커는 `createSession` 을 안 타는 **두 번째 문**이라, 종류를 여기서 직접 싣는다.
-  //  이 한 줄이 없으면 훅이 다시 `LIVELY_TASK_WS`(작업 폴더라는 제 뜻이 따로 있는 값)를 스니핑해야 한다.
-  args.push("-e", `${SESSION_KIND_ENV}=task`);
-  // #1291 v2 — 위탁 세션도 세션 신원과 기록 범위를 갖는다. 지금까지 LIVELY_SESSION_ID 조차 안 실어
-  //  이 경로의 AI 는 **항상 전체 공개로** 기록했다(잠긴 프로젝트를 위탁해도 마찬가지였다).
-  //  세션 id 를 실어야 게이트웨이가 캡을 조회할 수 있고, 캡은 tmux 옵션(아래)이 권위다.
-  args.push("-e", `LIVELY_SESSION_ID=${id}`);
-  // #4012 T5 — 이 판이 붙을 게이트웨이·워크스페이스. 안 실으면 판이 `~/.lively/gateway-url` 을 읽어 남의 워크스페이스에 붙는다.
-  args.push(...taskGatewayEnvArgs(input.gatewayUrl, input.tenantSlug));
-  args.push(...sessionMaxFileEnvArgs(input.maxFileGb));
   // 자격 리스(§8-3) — setup-token 등. 리스가 없으면 노드 로컬 프로필/자격 폴백(중앙=box_ 홈, 멤버 PC=본인 ~/.claude).
   //  ★ 값은 **명령줄에 싣지 않는다**(#4422). 종전엔 `-e K=V` 로 펼쳤고, 그래서 ① 판 생성이 실패하면 execFile 오류 문장
   //   ("Command failed: <argv 전체>")에 토큰이 통째로 실려 last_assign·위탁 응답·게이트웨이 로그로 샜다(2026-09-22 윈도우 노드
@@ -734,59 +724,11 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
   const selected = harness.key === "codex" ? nodeCodexBin() : harness.bin;
   const executable = selected === harness.bin ? harness.bin : "'" + selected.replaceAll("'", "'\"'\"'") + "'";
   const script = taskScript(harness.key, executable, flags, taskDir, { bypassPermissions: input.bypassPermissions, leaseEnv: lease.map(([k]) => k), spawnNonce });
-  if (osUser) {
-    args.push(...wrapAsMember(osUser, ["sh", "-lc", script], workspace, input.freezableScope ? SCOPE_WITHOUT_CAPS : undefined));
-  } else {
-    // #1014: 격리 인프라가 준비된 중앙(멀티유저) 박스에서는 비격리 폴백이 공유 $HOME/.claude.json(=설치 때 구워진
-    //  남의 lively 토큰)을 읽지 못하게 — 항상 이 멤버 전용 dir 로 격리(공유 폴백 폐기).
-    //  ⚠ CLAUDE_CONFIG_DIR(=claude 가 lively MCP 를 읽는 위치)은 CLAUDE_CODE_OAUTH_TOKEN(Anthropic 인증)과 **직교**다.
-    //   그래서 중앙 박스 분기는 리스(setup-token)가 있어도 **무조건** 자기 dir 을 박는다 — 그러지 않으면 리스를 든
-    //   요청자가 'central' 로 위탁할 때 공유 config(남의 신원)로 폴백하는 구멍이 남는다(리뷰 지적).
-    //  워커 노드(멤버 PC=단일유저, 인프라 미준비)만 종전 로컬 폴백 + 리스 시 CLAUDE_CONFIG_DIR 생략($HOME/.claude=본인).
-    if (isolationInfraReady() && process.env.LIVELY_MULTIPROFILE !== "0") {
-      const profileDir = profileConfigDir(user);
-      await fsp.mkdir(profileDir, { recursive: true, mode: 0o700 });
-      await ensureProfileKitWired(profileDir);   // #4135 — 빈 프로필이면 워커 세션도 훅(업싱크·단계 보고) 없이 돈다. sessions.ts 와 같은 자리.
-      args.push("-e", `CLAUDE_CONFIG_DIR=${profileDir}`);
-    } else {
-      const profileDir = await resolveProfileConfigDir(user);
-      if (profileDir && !(input.env && input.env.CLAUDE_CODE_OAUTH_TOKEN)) args.push("-e", `CLAUDE_CONFIG_DIR=${profileDir}`);
-    }
-    args.push("-c", workspace, "sh", "-lc", script);
-  }
-  //  자격 파일은 **판을 띄우기 직전에** 쓴다 — 그 앞 단계(프로필 준비 등)가 실패해도 파일이 남지 않게. 스폰이 실패로 끝나면
-  //   (판 생성이든 그 뒤 set-option 이든) 아래 catch 가 지운다 — 스크립트가 못 돈 판의 파일은 아무도 안 지운다.
-  //  ⚠ 스폰은 성공했는데 판 안의 첫 명령(sudo·중계)이 죽으면 스크립트가 못 돌아 파일이 남는다 — 워커 uid 0600 이라 그 멤버만 읽고,
-  //   이름이 spawn 마다 달라 재시도가 덮어쓰지 않으므로 다음 prepareTaskDir 가 오래된 것을 치운다(sweepStaleLeases).
-  const leaseFiles: string[] = [];
-  try {
-    for (const [k, v] of lease) { const p = taskLeaseFile(taskDir, k, spawnNonce); leaseFiles.push(p); await writeTaskSecret(p, v, osUser); }
-    await tmux(args);
-    const ownerId = user.userId || user.email || "";
-    await tmux(["set-option", "-t", id, "@box_owner", ownerId]);
-    await tmux(["set-option", "-t", id, "@box_kind", "task"]);   // #2162 — 세션 목록·화면이 «배치»를 알아본다
-    await tmux(["set-option", "-t", id, "@box_label", input.label?.trim() || `위탁 #${input.taskId}`]);
-    await tmux(["set-option", "-t", id, "@box_harness", harness.key]);
-    await tmux(["set-option", "-t", id, "@box_dir", workspace]);
-    await tmux(["set-option", "-t", id, "@box_auto", "1"]);
-    await tmux(["set-option", "-t", id, "@box_task", String(input.taskId)]);
-    // 기록 범위(#1291 v2) — 작업 폴더에서 파생해 박는다. 잠긴 프로젝트를 위탁했으면 그 범위로 좁혀지고,
-    //  공개 폴더면 종전대로 open 이다(비파괴). 실패해도 위탁 자체는 진행한다 — 그때는 게이트웨이가 조회 시 다시 파생한다.
-    try {
-      const cap = await deriveWriteCap(workspace);
-      if (cap !== "open") await tmux(["set-option", "-t", id, "@box_write_vis", cap]);
-    } catch { /* 비치명 — 조회 시점 파생으로 폴백 */ }
-    // 위탁 세션은 초대 없음(의뢰자 전용). ⚠ 여기만 평문 "[]" 인 이유: 빈 배열엔 따옴표가 없어 psmux 에서도
-    //  무손실이고(#1541), decodeOptJson 이 `[` 로 시작하는 값을 레거시 평문 경로로 정확히 읽는다. 이 한 값 때문에
-    //  노드 번들에 tmux-exec 의존을 새로 들이지 않는다.
-    await tmux(["set-option", "-t", id, "@box_invites", "[]"]);
-  } catch (e) {
-    //  스폰이 실패로 끝나면 이 시도는 버려진다(스케줄러가 새 세션으로 다시 한다) — **어느 단계에서** 깨졌든 자격 파일을 지운다.
-    //   판이 떴다가 곧바로 죽은 경우(set-option 이 «no server running» — 2026-09-16 매니지드 53건의 모양)엔 스크립트가 못 돌아
-    //   아무도 안 지운다(실제 tmux 스모크에서 남는 것을 봤다). 판이 살아 있었다면 스크립트가 이미 읽고 지웠거나, 못 읽고 비0 으로 끝난다.
-    await removeTaskSecrets(leaseFiles, osUser);
-    throw e;
-  }
+  await openTaskPane({
+    id, user, osUser, workspace, taskId: input.taskId, harness: harness.key, label: input.label, gatewayUrl: input.gatewayUrl, tenantSlug: input.tenantSlug,
+    maxFileGb: input.maxFileGb, freezableScope: input.freezableScope, borrowed: !!input.env?.CLAUDE_CODE_OAUTH_TOKEN,
+    argv: ["sh", "-lc", script], secrets: lease.map(([k, v]) => [taskLeaseFile(taskDir, k, spawnNonce), v] as const),
+  });
   return { sessionId: id, taskDir, workspace };
 }
 
@@ -870,22 +812,7 @@ export async function readActionArtifact(action: string, taskId: number, name: s
 //  osUser — 작업 폴더를 읽을 경계. 격리 사용자면 넘긴다(저장소 분리 배포에선 게이트웨이가 그 폴더를 직접 못 본다).
 export interface TaskWatch { taskId: number; sessionId: string; taskDir: string; harness?: string; osUser?: string | null }
 //  metrics(#6111) — 스트림에서 잰 실행 기록(토큰 · 비용 · 왕복 · 도구 호출). 못 쟀으면 null, 구 노드는 칸 자체가 없다.
-export interface TaskOutcome { taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string; metrics?: RunMetrics | null }
-
-export const SUMMARY_CAP = 8 * 1024;
-
-// 진행 스트림에서 최종 텍스트를 뽑는다 — **하네스별 스키마**(HEADLESS.extract)로(#1710).
-//  종전엔 claude 의 `type=result` 하나만 알아서, 다른 하네스로 돌린 위탁은 요약이 통째로 빈 값이 됐다.
-//  못 찾으면 마지막 비어있지 않은 줄(진행 중 크래시 등) — 요약 목적이라 근사로 충분.
-export function extractResult(streamJsonl: string, harnessKey?: string): string {
-  //  #6097 노드 작업(harness "action")은 표에 없어 claude 규칙으로 읽힌다 — 러너의 마지막 `{"type":"result",…}` 줄엔 문자열 result 칸이
-  //   없으므로 그 줄 JSON 전체가 요약이 된다(수치만 — markFinished 가 nodeActionFeedback 으로 읽는다). node-action.test [X1~X4] 가 지킨다.
-  const spec = HEADLESS[harnessKey || "claude"] ?? HEADLESS.claude;
-  const got = spec.extract(streamJsonl);
-  if (got) return got;
-  const lines = streamJsonl.split("\n").filter((l) => l.trim());
-  return lines.length ? lines[lines.length - 1] : "";
-}
+export interface TaskOutcome { taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string; metrics?: RunMetrics | null; /** 하네스가 말한 실패의 까닭(extractFailure). 중앙 샌드박스의 판만 싣는다. */ failure?: string }
 
 export async function checkTask(w: TaskWatch): Promise<TaskOutcome | null> {
   const tfs = taskFsFor(w.osUser);
@@ -930,6 +857,8 @@ export function utf8CompleteLength(buf: Uint8Array): number {
 // 진행 로그 tail(§11) — stream.jsonl 을 from 바이트부터 읽어 청크 반환. done=exit 파일 존재.
 //  중앙(로컬)·원격(노드 RPC 릴레이) 공용. 파일 미존재(claude 시작 전)면 빈 청크.
 export interface TailResult { chunk: string; next: number; done: boolean; exit: number | null }
+/** 한 번에 읽는 상한. */
+export const TAIL_CHUNK = 256 * 1024;
 export async function tailTask(taskDir: string, from: number, osUser?: string | null): Promise<TailResult> {
   let chunk = "", next = from, exit: number | null = null, done = false;
   let got: Record<string, TaskRead | null>;
@@ -939,7 +868,7 @@ export async function tailTask(taskDir: string, from: number, osUser?: string | 
     //   거꾸로면 스트림을 읽은 직후 끝난 판에서 낡은 size 로 atFinalEof 가 서서 잘린 문자를 그대로 내준다.
     got = await taskFsFor(osUser).readMany([
       { key: "exit", path: path.join(taskDir, "exit"), max: 64 },
-      { key: "stream", path: path.join(taskDir, "stream.jsonl"), from, max: 256 * 1024 },   // 청크 상한 256KB
+      { key: "stream", path: path.join(taskDir, "stream.jsonl"), from, max: TAIL_CHUNK },
     ]);
   } catch { return { chunk, next, done, exit }; }   // 조회 실패 = 모름(실행 중으로 둔다)
   const s = got.stream;
@@ -954,6 +883,17 @@ export async function tailTask(taskDir: string, from: number, osUser?: string | 
   }
   if (got.exit) { const e = got.exit.buf.toString("utf8").trim(); done = true; exit = Number.isFinite(Number(e)) ? Number(e) : null; }
   return { chunk, next, done, exit };
+}
+
+/**
+ * 끝난 판의 스트림에서 앞부분과 끝부분(#6830) — 끝에는 하네스가 말한 까닭이, 앞에는 대화의 번호가 있다. read = 그 판이 돈 자리의 tailTask.
+ *  새 연산을 두지 않고 있는 것만 쓴다 — 옛 컴퓨터에서도 읽힌다. 파일보다 뒤를 물으면 끝의 자리를 준다.
+ */
+export async function streamEnds(read: (from: number) => Promise<TailResult>, tailBytes = 64 * 1024): Promise<{ head: string; tail: string }> {
+  const first = await read(0);
+  if (first.next < TAIL_CHUNK - 4) return { head: first.chunk, tail: first.chunk };   // 한 번에 다 읽었다(-4 = 잘린 글자를 뺀 몫)
+  const end = (await read(Number.MAX_SAFE_INTEGER)).next;
+  return { head: first.chunk, tail: end > first.next ? (await read(Math.max(first.next, end - tailBytes))).chunk : first.chunk };
 }
 
 /** 작업 폴더의 작은 파일 하나(턴의 `session` 표지 등). 없거나 못 읽으면 null. */
@@ -979,4 +919,9 @@ export async function taskDirDone(taskDir: string, osUser?: string | null): Prom
 // 세션 강제 종료(수집 후 정리·타임아웃·취소). 없는 세션은 무시.
 export async function killTaskSession(sessionId: string): Promise<void> {
   try { await tmux(["kill-session", "-t", sessionId]); } catch { /* 이미 없음 */ }
+}
+/** 판을 닫는다 — 이미 없으면 조용히, 닫지 못했으면 던진다(부른 쪽이 다시 한다). */
+export async function closeTaskPane(sessionId: string): Promise<void> {
+  try { await tmux(["kill-session", "-t", sessionId]); }
+  catch (e) { if (!/can't find session|session not found|no server running|error connecting to/i.test(String((e as Error)?.message ?? e))) throw e; }
 }

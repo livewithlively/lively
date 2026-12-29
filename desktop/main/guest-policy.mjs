@@ -57,13 +57,24 @@ export function serverHere(gateway) {
   try { return /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/.test(new URL(gateway).hostname); } catch { return false; }
 }
 
-/** 가상 머신의 크기. 쉬는 가상 CPU 는 비용이 거의 없어 넉넉히 주고, 메모리는 이 컴퓨터가 버틸 만큼만 준다. */
-export function guestSize({ cpus, memoryMb }) {
-  const n = Math.max(2, Math.min(32, cpus >= 6 ? cpus - 2 : cpus));
-  const gb = memoryMb / 1024;
-  const mem = gb < 12 ? 3072 : gb < 20 ? 6144 : Math.min(16384, Math.floor(gb * 0.4) * 1024);
-  return { cpus: n, memoryMb: mem, sessionCpus: Math.min(4, n), sessionMemMb: 2048, reserveMb: 600 };
+/**
+ * 가상 머신이 쓸 메모리(GB). 한 번 쓴 메모리는 가상 머신을 끌 때까지 이 컴퓨터로 돌아오지 않아서 일부만 준다.
+ *  보통은 절반이고 32GB 를 넘지 않는다. 8GB 컴퓨터에서는 운영체제와 다른 앱이 쓸 만큼을 먼저 남긴다(#6824). 사람은 이 컴퓨터의 4분의 3까지 고를 수 있다.
+ */
+export function guestMemory(memoryMb) {
+  const gb = memoryMb / 1024, usual = gb < 12 ? 3 : Math.min(32, Math.round(gb / 2));
+  return { usual, choices: [...new Set([2, 3, 4, 5, 6].map((n) => Math.round(gb * n / 8)).filter((n) => n >= 3).concat(usual))].sort((a, b) => a - b) };
 }
+/**
+ * 가상 머신의 크기. 쉬는 가상 CPU 는 비용이 거의 없어 넉넉히 준다. memoryGb 는 사람이 고른 메모리다. 이 컴퓨터에서 고를 수 있는 값이 아니면(메모리를 뺐다) 보통 값을 쓴다.
+ *  sessionMemMb 는 보통 세션의 크기다. 세션 하나의 상한이 아니다. 상한은 게스트가 줄 수 있는 만큼 연다(lvly-cloud guestconfig brokerEnv).
+ */
+export function guestSize({ cpus, memoryMb }, memoryGb = null) {
+  const n = Math.max(2, Math.min(32, cpus >= 6 ? cpus - 2 : cpus)), m = guestMemory(memoryMb);
+  return { cpus: n, memoryMb: (m.choices.includes(memoryGb) ? memoryGb : m.usual) * 1024, sessionCpus: Math.min(4, n), sessionMemMb: 2048, reserveMb: 600 };
+}
+/** 이만큼을 잡지 못했을 때 다음으로 해 볼 크기(MB). 더 줄일 수 없으면 null. */
+export const smallerMemory = (mb) => (mb > 3072 ? Math.max(3072, Math.floor(mb * 3 / 4096) * 1024) : null);
 
 /** 계정마다 설정과 디스크를 따로 둔다. 같은 컴퓨터에서 계정을 바꿔도 앞 사람의 파일이 보이지 않는다. */
 export const accountKey = (gateway, member) => createHash("sha256").update(`${new URL(gateway).origin}|${member}`).digest("hex").slice(0, 16);

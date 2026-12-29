@@ -909,7 +909,7 @@ test("L14 배선 — 메인: 입력 · 자리 · 창을 본 뒤 순서 함수에
   assert.match(fn, /onEnd: \(\) => \{ computerBusy = null; pushComputerChange\(\); \},/);
   //  앱이 뜰 때 · 창이 닫힐 때 · 끝낼 때 찌꺼기를 남기지 않는다.
   assert.match(main, /try \{ rmSync\(AI_LOGIN_DIR, \{ recursive: true, force: true \}\); \} catch \{/);
-  assert.equal(main.split("aiLoginSlot.abort();").length - 1, 3, "취소 채널 · 창 닫힘 · 종료 세 곳에서 멈추지 않는다");
+  assert.equal(main.split("aiLoginSlot.abort();").length - 1, 4, "취소 채널 · 창 닫힘 · 종료 · 종료했지만 작업이 돌아 남을 때(#6922) 네 곳에서 멈추지 않는다");
   //  다시 열기 — 메인이 받아 둔 주소만, 허용 출처일 때만.
   const ro = main.slice(main.indexOf("onComputer(IPC_WEB.COMPUTER_AI_LOGIN_REOPEN,"), main.indexOf("onComputer(IPC_WEB.COMPUTER_SETUP_SKIP,"));
   assert.match(ro, /onComputer\(IPC_WEB\.COMPUTER_AI_LOGIN_REOPEN, async \(\) => \{/, "다시 열기가 페이지의 값을 받는다");

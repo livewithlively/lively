@@ -1,6 +1,6 @@
 // 작업 컨테이너의 작업(agent-jobs) 쪽에서 에이전트 실행을 묻는 자리(#6667) — 돌려도 되나 · 판의 env · 도구 토큰 · 끝 알림.
 //  agent-jobs/live.ts 가 이 함수들만 부른다. 대화 실행의 작업은 구간 번호(org_agent_job.run_segment)로, 등록 에이전트의 작업은 record_agent 로 알아본다.
-import { parseCodexAuth } from "../org/credentials/codex-auth.js";
+import { accessOnlyCodexAuth, parseCodexAuth } from "../org/credentials/codex-auth.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
 import { agentJobMcpOnly, agentJobNode, agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
 import { CONFIG_DIR_PLACEHOLDER, TOKEN_UNTIL_ENV, type RunnerJob } from "../agent-jobs/runner.js";
@@ -8,7 +8,7 @@ import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import type { AgentAccounts } from "./account.js";
 import { accountOfJob, failureText } from "./job-executor.js";
-import type { RunSkill } from "./contract.js";
+import type { KitAbility, RunKit, RunSkill } from "./contract.js";
 import { doingText, inId, outId } from "./plan.js";
 import { policyPort } from "./ports.js";
 import type { Runtime } from "./runtime.js";
@@ -46,11 +46,11 @@ export function codexScheduleEnv(raw: string | undefined, timeoutSec: number, no
   const auth = info?.mode === "chatgpt" && raw ? JSON.parse(raw) : null;
   const t = auth?.tokens;
   if (auth?.auth_mode !== "chatgpt" || typeof t?.id_token !== "string" || !t.id_token || !info?.accessExp || info.accessExp <= now + (timeoutSec + 60) * 1000) {
-    throw new Error("자동 실행 업무에서 ChatGPT 계정을 다시 연결해 주세요. 작업이 끝날 때까지 유효한 로그인이 필요합니다.");
+    throw new Error("환경설정의 AI 계정에서 ChatGPT 에 다시 로그인해 주세요. 작업이 끝날 때까지 유효한 로그인이 필요합니다.");
   }
   return {
     CODEX_HOME: CONFIG_DIR_PLACEHOLDER,
-    LVLY_JOB_CODEX_AUTH: JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: info.accountId, id_token: t.id_token, access_token: t.access_token, refresh_token: "" }, last_refresh: auth.last_refresh }),
+    LVLY_JOB_CODEX_AUTH: accessOnlyCodexAuth(raw)!,
     OPENAI_API_KEY: "", CODEX_API_KEY: "", OPENAI_BASE_URL: "", CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "",
   };
 }
@@ -80,20 +80,20 @@ export function skillFiles(skills: readonly RunSkill[], computer = false): Array
 const NO_TOOLS_HERE = "(이 실행에는 셸 · 파일 · 웹 도구가 없다. 아래 절차가 그것을 시키면 라이블리 도구로 할 수 있는 단계만 하고, 하지 못한 단계는 답에 적는다.)";
 /**
  * 대화 실행의 작업에 깔 것 — 그 실행의 신원에 배정된 스킬. 컴퓨터를 쓰는 실행이면 서브에이전트 · 커맨드 · 훅과 브라우저도.
- *  내장 도구가 없는 실행에는 스킬만 온다(서브에이전트 · 커맨드 · 훅은 셸과 파일을 전제로 쓴 것이다).
+ *  내장 도구가 없는 실행에는 스킬만 온다(서브에이전트 · 커맨드 · 훅은 셸과 파일을 전제로 쓴 것이다). 훅을 부르지 못하는 AI 도구면 기본값으로 온 훅은 빼고 left 에 적는다.
  */
-export async function conversationKit(jobId: number): Promise<{ files: Array<{ path: string; text: string }>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: HomeFile[] }> {
+export async function conversationKit(jobId: number, can: KitAbility = { hooks: true }): Promise<{ files: Array<{ path: string; text: string }>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: HomeFile[]; left?: string[] }> {
   const s = await segmentOfJob(jobId);
   if (!s) return { files: [], hooks: null, browser: null };
-  const p = policyPort(), computer = !(await agentJobMcpOnly(jobId)), skills = skillFiles(await p.runSkills(s.runId), computer);
+  const p = policyPort(), computer = !(await agentJobMcpOnly(jobId)), skills = skillFiles(await p.runSkills(s.runId, can), computer);
   if (!computer) return { files: skills, hooks: null, browser: null };
-  const more = (await p.runKit?.(s.runId)) ?? { files: [], hooks: null };
+  const more: RunKit = (await p.runKit?.(s.runId, can)) ?? { files: [], hooks: null };
   //  git 자격은 홈이 새로 만들어지는 컨테이너에만 넘긴다 — 노드의 홈은 사람의 것이고, 거기에는 그 컴퓨터에 이미 있는 자격이 있다.
   const [{ memberOfAgentKey }, { gitHomeFiles }] = await Promise.all([import("../v6/record/agent-member.js"), import("../org/credentials/git-credential-materialize-gateway.js")]);
   const member = (await agentJobNode(jobId)) ? null : await memberOfAgentKey(await agentJobRecordAgent(jobId));
   //  앱이 부탁한 일에는 자격을 싣지 않는다 — 답을 앱이 받아 가므로 부탁 글로 토큰을 꺼낼 수 있다(capabilities/agent-git). 실행이 없으면 싣지 않고, 읽다가 실패하면 그 작업이 뜨지 않는다.
   const run = member ? await getRun(itemsPool, inId("r", s.runId)!) : null, keys = !!run && run.requester.trigger !== "app_call";
-  return { files: [...skills, ...more.files], hooks: more.hooks, browser: { keep: true }, ...(member ? { home: await gitHomeFiles(member, keys) } : {}) };
+  return { files: [...skills, ...more.files], hooks: more.hooks, browser: { keep: true }, ...(more.left?.length ? { left: more.left } : {}), ...(member ? { home: await gitHomeFiles(member, keys) } : {}) };
 }
 /** 공용 키로 도는 구간의 프록시 토큰을 새로 달고 그 env 를 준다. */
 export async function conversationProxyEnv(segmentId: number, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>> {

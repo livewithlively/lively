@@ -14,7 +14,7 @@ import * as store from "./store.js";
 export const EXTRA_MAX = 10;
 const HARNESS = { anthropic: "claude", openai: "codex" } as const, SECRET = { anthropic: "claude_setup_token", openai: "codex_auth_json" } as const;
 const bad = (message: string, code: string, status = 400): HttpError => new HttpError(status, message, { body: { code } });
-const ENDED = (): HttpError => bad("로그인 시도가 끝났어요. 다시 시도해 주세요.", "ended", 409);
+const ENDED = (): HttpError => bad("이 로그인은 이미 끝났습니다. 다시 시도하세요.", "ended", 409);
 const job = (a: Account) => ({ memberId: a.id, purpose: "headless" as const, harness: HARNESS[a.provider] });
 
 /** 이 사람이 더한 로그인인가 — 아니면 던진다(있는지도 드러내지 않는다). */
@@ -30,7 +30,7 @@ export async function startExtraLogin(me: string, provider: unknown, raw: unknow
   if (provider !== "anthropic" && provider !== "openai") throw bad("Claude 와 ChatGPT 계정만 더할 수 있습니다", "bad_provider");
   if (!(await import("../org/credentials/secret-box.js")).secretsEnabled()) throw bad("이 서버에는 로그인을 암호화해 둘 키가 없어 연결할 수 없습니다. 서버 관리자가 CONNECTOR_SECRET_KEY 를 설정해야 합니다", "no_secret_key");
   const a = raw ? await mine(me, raw) : await slotFor(me, provider);
-  //  adminBasis none — 이 로그인은 자동 실행 업무의 계정을 정하지 않는다(headless-connect.decideRunnerFill).
+  //  adminBasis none — 이 로그인은 자료 정리를 맡을 사람을 정하지 않는다(headless-connect.decideRunnerFill).
   const r = await (await import("../terminal/login-job.js")).startLoginJob({ ...job(a), restart, adminBasis: "none" });
   return { id: accountId(a), mode: r.mode === "job" ? "page" : "token" };
 }

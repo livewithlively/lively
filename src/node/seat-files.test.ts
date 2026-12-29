@@ -34,6 +34,9 @@ test("이름이 여럿인 파일도 잰다. 하위 에이전트의 기록처럼 
   const during=async<T>(change:()=>void,look:()=>Promise<T>)=>{ let on=true; const tick=()=>{ if (on) { change(); setImmediate(tick); } }; tick(); try { return await look(); } finally { on=false; } };
   const grow=(f:string)=>()=>appendFileSync(f,"더 적은 줄\n"), [got]=await during(grow(sub),()=>own.side(talk)); assert.ok(got!.size>=long.length); assert.equal(got!.sha256,sha(readFileSync(sub).subarray(0,got!.size)));
   await assert.rejects(during(grow(talk),()=>own.measure(talk)),/^Error: file-changed$/); const next=join(home,"새 원문");
+  // 답을 하던 도중에는 원문이 계속 자란다. 앞에서 정한 만큼만 재면 그사이 자라도 값이 같다. 정한 데까지 없으면 있는 만큼이다.
+  const part={bytes:7_000_001,sha256:sha(long.subarray(0,7_000_001))}; assert.deepEqual(await during(grow(talk),()=>own.measure(talk,part.bytes)),part); assert.deepEqual(await during(grow(talk),()=>seatFiles("box_me").measure(talk,part.bytes)),part);
+  for (const f of [own,seatFiles("box_me")]) { assert.deepEqual(await f.measure(talk,1e12),{bytes:statSync(talk).size,sha256:sha(readFileSync(talk))}); assert.equal(await f.measure(join(home,"없음.jsonl"),10),null); }
   await assert.rejects(during(()=>{ writeFileSync(next,"다른 글"); renameSync(next,sub); },()=>own.side(talk)),/^Error: file-changed:subagents\/agent-1\.jsonl$/,"어느 파일인지 말한다");
 });
 test("놓을 때는 온전한 파일로 바꾼다. 도우미가 답하지 않으면 «없다»가 아니라 실패다",posix,async()=>{

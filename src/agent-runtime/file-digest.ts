@@ -19,13 +19,13 @@ export const sameVolume=(a:{dev:bigint|number},b:{dev:bigint|number},platform:st
 
 // 링크를 따라가지 않고, 연 파일 하나를 연 때의 길이까지 잰다. 그 사이 고쳐졌거나 그 이름이 다른 파일을 가리키면 버린다. 이름은 연 파일을 쥔 채 마지막에 본다.
 // 쥐고 있는 동안에는 그 파일의 번호를 다른 파일이 다시 쓰지 못한다. 열기 전에 본 번호는 지운 파일의 번호를 곧바로 다시 쓰는 곳에서 같아 보일 수 있다.
-// grows면 뒤로 덧붙는 것은 괜찮다. 돌고 있는 하위 에이전트의 기록이 그렇다. 잰 만큼의 내용은 받는 쪽이 지문으로 다시 본다.
+// grows면 뒤로 덧붙는 것은 괜찮다. 돌고 있는 하위 에이전트의 기록이 그렇다. 잰 만큼의 내용은 받는 쪽이 지문으로 다시 본다. upto면 앞에서 그만큼만 잰다.
 // 같은 파일에 이름이 여럿인 것(하드 링크)은 묻지 않는다. 재는 쪽과 쓰는 쪽이 같은 계정이라 막아 주는 것이 없고, 그런 파일이 하나라도 있으면 그 대화가 영영 저장되지 않는다.
-export async function measureTransferFile(path:string,o:{grows?:boolean}={}):Promise<FileDigest> {
+export async function measureTransferFile(path:string,o:{grows?:boolean;upto?:number}={}):Promise<FileDigest> {
   valid((await lstat(path)).isFile(),"kind");
   const file=await open(path,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const before=await file.stat({bigint:true}), size=Number(before.size), hash=createHash("sha256");
+    const before=await file.stat({bigint:true}), size=Math.min(Number(before.size),o.upto ?? Infinity), hash=createHash("sha256");
     valid(before.isFile() && Number.isSafeInteger(size),"kind");
     let bytes=0;
     if (size) for await (const b of file.createReadStream({autoClose:false,start:0,end:size-1})) { bytes+=b.length; hash.update(b); }

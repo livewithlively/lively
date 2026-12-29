@@ -15,11 +15,15 @@ import { gatewayUrl } from "../gateway-url.js";
 import { HttpError } from "../http-error.js";
 import { getMember, upsertMember, type OrgMember } from "../org/store/members.js";
 import { memberByIdentity, memberGate } from "../org/bridge/core.js";
+import { getBridge } from "../org/bridge/store.js";
+import { getMemberSecretPublic } from "../org/credentials/member-secret-store.js";
+import { teamOnboardingOn } from "../org/team-onboarding/flag.js";
+import { readTeamOnboarding } from "../org/team-onboarding/state.js";
 import { openInstallation, type Installation } from "./installation.js";
 import * as store from "./store.js";
 import {
   accountText, CODE_SPENT, CODE_WRONG, HELLO_LINK, LINK_FAILED, LINK_HERE, LINK_TAKEN, LINKED_NOW, NOT_LINKED,
-  NOT_LINKED_YET, SORRY,
+  NOT_LINKED_YET, SORRY, WAITING_FOR_AI,
 } from "./texts.js";
 
 const MINUTES = 15, CODE_MINUTES = 10;
@@ -78,7 +82,10 @@ export async function linkByText(inst: Installation, externalId: string, text: s
     if (t.state !== "ok") return { say: t.state === "spent" ? CODE_SPENT : CODE_WRONG, outcome: `link:${t.state}` };
     const b = await bind(inst, externalId, t.member);   // 잇기가 던지면 번호는 살아 있다 — 다시 처리할 때 같은 번호로 잇는다
     await store.finishCode(t.id, t.member);
-    return b.state === "linked" ? { say: LINKED_NOW(nameOf(b.member), await notReadyWhy(rt).catch(() => null)), outcome: "link:linked" } : { say: b.state === "taken" ? LINK_TAKEN : LINK_FAILED, outcome: `link:${b.state}` };
+    if (b.state !== "linked") return { say: b.state === "taken" ? LINK_TAKEN : LINK_FAILED, outcome: `link:${b.state}` };
+    // 번호를 확인하기 전과 달리 방금 이은 구성원으로 판정한다.
+    const why = await inst.actor(externalId).then((actor) => notReadyWhy(rt, actor)).catch(() => SORRY);
+    return { say: LINKED_NOW(nameOf(b.member), why), outcome: "link:linked" };
   }
   if (!isLinkText(text)) return null;
   const a = await inst.actor(externalId);
@@ -88,16 +95,35 @@ export async function linkByText(inst: Installation, externalId: string, text: s
 
 // ── 설치한 사람 ────────────────────────────────────────────────────────────────────────────────
 /** 지금 일을 시작할 수 없는 까닭 — 시작할 수 있으면 null. 누구의 계정인지 드러나지 않는 고정 문장만 쓴다. */
-export async function notReadyWhy(rt: RuntimePort): Promise<string | null> {
-  const a = await rt.availability({ agentKey: null, requester: null });
+export async function notReadyWhy(rt: RuntimePort, actor: ActorRef): Promise<string | null> {
+  // 첫 DM도 수신자가 직접 말을 걸 때와 같은 기준으로 확인한다. 개인 계정은 본인 확인을 마친 구성원만 쓴다.
+  const a = await rt.availability({ agentKey: null, requester: { actor, trigger: "message", createdBy: null, appId: null } });
   return a.available ? null : accountText(a.code) ?? SORRY;
 }
 /** 설치한 사람이 아직 이어지지 않았으면 연결부터 권하는 첫 인사, 아니면 null. 설치를 시작한 구성원에게 저절로 잇지 않는다 — [허용]을 다른 사람(슬랙 관리자)이 눌렀을 수 있다. */
-export async function installerText(inst: Installation, externalId: string): Promise<string | null> {
-  const a = await inst.actor(externalId);
-  if (a.kind !== "person" || a.memberId || a.standing !== "colleague") return null;
+export async function installerLinkText(inst: Installation, a: ActorRef): Promise<string | null> {
   const url = await linkOf(a, inst);
   return url && HELLO_LINK(url, MINUTES);
+}
+/**
+ * (#6783) 팀 온보딩이 끝나기 전이고, 설치한 사람이 AI 계정을 아직 연결하지 않아 일을 시작할 수 없으면 그렇게 말하는 문장. 그 밖에는 null(종전 답 그대로).
+ *  시작하지 못한 뒤에만 부른다 — 잘 도는 워크스페이스는 이 물음을 하지 않는다. 판정하지 못하면 종전 답이다.
+ */
+export async function waitingText(inst: Installation, rt: RuntimePort): Promise<string | null> {
+  try {
+    if ((await readTeamOnboarding()).done_at || !(await teamOnboardingOn())) return null;
+    const ref = (await getBridge(inst.id))?.bot_token_ref;
+    const by = ref ? await getMemberSecretPublic(ref.owner, ref.kind, ref.scope_key) : null;
+    const m = by?.updated_by ? await getMember(by.updated_by) : null;
+    const installer = typeof by?.meta?.installer === "string" && by.meta.installer ? by.meta.installer : null;
+    const self: ActorRef = { system: inst.adapter.system, externalId: installer ?? "", kind: "person", memberId: m?.id ?? null, standing: "member", assurance: "proven" };
+    const a = await rt.availability({ agentKey: null, requester: m ? { actor: self, trigger: "message", createdBy: null, appId: null } : null });
+    if (a.available || (a.code !== "no_account" && a.code !== "login_required")) return null;
+    //  구성원 이름이 이메일이나 번호뿐이면 슬랙에서 보이는 이름을 쓴다 — 여럿이 보는 자리에 이메일을 싣지 않는다.
+    const own = m && m.display_name && m.display_name !== m.id && !m.display_name.includes("@") ? m.display_name : null;
+    const seen = own ?? (installer ? (await inst.adapter.person(installer).catch(() => null))?.name ?? null : null);
+    return WAITING_FOR_AI(seen && !seen.includes("@") ? seen : null);
+  } catch { return null; }
 }
 
 // ── 라이블리 화면 ──────────────────────────────────────────────────────────────────────────────

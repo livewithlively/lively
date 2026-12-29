@@ -36,7 +36,7 @@ export {
   aiBrand, aiOffConfirm, aiOffToast, aiRouteHarness, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, chatgptWhat, type ConnectAppIn, connectHeadWord, directConnect,
   disconnectPlan, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, readSlackOff, type RegistrationIn, regValues, routeBlurb, routeChoiceView,
   routeCollects, type RouteIn, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, type RowBucket, rowSummary, rowView, type SlackOff, slackOffConfirm,
-  slackOffDetail, slackOffNote, slackOffToast, withLoginFirst,
+  slackOffDetail, slackOffNote, slackOffToast, tokenCheckOf, withLoginFirst,
 } from './lib/connect-routes-view.js';
 export { catalogSoon, CODE_HOSTS, codeHostOf, reposAt, SETUP_OPTIONAL, SETUP_STEPS, TAKE_KEY, teamLandingOn } from './lib/connect-shared.js';
 export { isDistillerDetailPath } from './lib/distiller-path.js';
@@ -74,8 +74,8 @@ export { fetchAppVersions, revertApp } from './v2/app-versions.js';
 export { openAppById, readPadHidden, togglePadHidden } from './v2/apps.js';
 export { type AutoFolder, autoFolders } from './v2/auto-folders.js';
 export { bgUploadFiles, bgUploadForget, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState } from './v2/bg-upload.js';
-export { type HandoffReason, handoffReasonOf, handoffWhyText } from './v2/browser-host-kit.js';
-export { blankTab, destroyTab, ensureTab, forgetUrl, getTab, type HandoffReply, onTabEvent, sessionOfKey, storedUrls, tabsOfSession } from './v2/browser-tabs.js';
+export { type HandoffReason, handoffReasonOf, handoffWhyText, isAuthPage } from './v2/browser-host-kit.js';
+export { blankTab, destroyTab, ensureTab, forgetUrl, getTab, type HandoffReply, onTabEvent, primeTab, sessionOfKey, storedUrls, tabsOfSession } from './v2/browser-tabs.js';
 export { aiObj, backPlace, type CentralLogin, type ImportLoginTarget, LOGIN_AUTO, loginDoneCopy, readCentralLogin, showLoginDone, takeLoginPress } from './v2/central-login.js';
 export { takeCreated } from './v2/created-cache.js';
 export { requestOpenRoute } from './v2/ctx-registry.js';

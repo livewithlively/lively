@@ -27,6 +27,7 @@
 //      (decision:block) AI 가 «눌러도 안 열린다(또는 다른 판이 열린다)» 를 사람에게 사실대로 말하게 한다. 이미 한 번 이어 간
 //      턴(stop_hook_active)은 안 붙잡는다. 충돌 판정(②③)은 뒤집지 않는다 — 답에 적혔다고 남의 작업을 덮거나 남의 삭제를
 //      되살리지 않는다.
+// lively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated — 저장소가 같은 중앙 세션에선 올릴 것이 없어 러너가 띄우지 않는다(#6822)
 // ───────────────────────────────────────────────────────────────────────────
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -629,6 +630,7 @@ function blockReason(list, projDir) {
   //  ⚠ **`colocated` 라고 명시했을 때만** 건너뛴다. 미설정·오타·모르는 값은 종전대로 동기화한다 —
   //   잘못 건너뛰면 **파일이 영영 안 오고**(조용한 데이터 부재), 잘못 동기화하면 낭비일 뿐이다.
   //   값을 넣는 쪽은 세션을 만드는 자리다(control/src/sessionbroker.ts storageLocality).
+  //  러너가 머리말의 lively-hook-idle-env 로 먼저 보고 띄우지 않는다 — 여기는 그 표시를 모르는 옛 러너와 직접 실행을 위한 같은 판정이다.
   if (String(process.env.LVLY_STORAGE_LOCALITY || "").trim().toLowerCase() === "colocated") {
     idle(["PostToolUse", "UserPromptSubmit", "Stop"], 60 * 60_000);   // 세션이 도는 동안 바뀌지 않는 값이다(다르면 러너가 다른 표를 본다)
     return;

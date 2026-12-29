@@ -1,7 +1,7 @@
 // 멤버 git 자격을 홈에 반영/회수하는 **게이트웨이 전용** 조각 (#2165 에서 분리).
 //
 // 왜 갈랐나: 이 함수만 DB 를 탄다(`listGitCredentialsPublic`·`getGitSecret`·`memberOwner`). 종전엔 순수/fs 인
-//  형제들(`ensureGitSafeDirectory`·`buildSshConfigBlock`…)과 한 모듈에 있었고, `terminal/sessions.ts` 가 그
+//  형제들(`ensureGitHome`·`buildSshConfigBlock`…)과 한 모듈에 있었고, `terminal/sessions.ts` 가 그
 //  형제를 쓰느라 이 모듈을 import 하면서 **자격 금고·GitHub App·OAuth 브로커가 노드 에이전트 번들에 실렸다.**
 //  노드엔 DB 가 없어 이 함수는 애초에 실패하고 호출부가 `.catch` 로 넘어갔다 — 즉 **노드에선 죽은 코드인데
 //  무게만 실어 나르고 있었다.**
@@ -10,7 +10,8 @@
 //  (게이트웨이가 부팅 때 등록 · 노드엔 등록이 없어 그냥 건너뛴다).
 import { listGitCredentialsPublic, getGitSecret, memberOwner } from "./git-credential-store.js";
 import { memberSh, execAt, type ExecAt } from "../../terminal/terminal-member-fs.js";
-import { safeHost, buildSshConfigBlock, buildGitCredLines } from "./git-credential-materialize.js";
+import { memberExecConfigured } from "../../terminal/terminal-isolation.js";
+import { safeHost, buildSshConfigBlock, buildGitCredLines, GIT_STORE_CONFIG_SH, GIT_STORE_WRITE_SH } from "./git-credential-materialize.js";
 import { getMember } from "../store/members.js";
 
 // 멤버의 등록 자격(SSH/HTTPS)을 홈에 반영. 등록 자격이 없으면 기본 no-op(쓰기 안 함).
@@ -58,20 +59,16 @@ export async function materializeMemberGit(at: ExecAt, memberId: string, opts: {
     );
   }
 
-  // ④ HTTPS 자격 — ~/.lively/git-credentials(600) + credential.helper=store(그 파일). 시크릿은 stdin.
-  //  자격이 없어도 파일을 비워 재생성(스테일 토큰 제거). helper 설정은 무해(빈 파일이면 매칭 없음).
+  // ④ HTTPS 자격 — 키트가 옛것인 홈에만 적는다. 새 키트의 홈에서는 git 이 쓸 때 서버에 묻는다(#6807 · git-credential-materialize.ts ②③). 종전에 적은 파일은 지운다.
+  //  ~/.lively/git-credentials(600) + credential.helper=store(그 파일). 시크릿은 stdin. 자격이 없어도 파일을 비워 재생성(스테일 토큰 제거).
   //  ⚠ #3668 T2 — 종전엔 «파일 쓰기 + git config» 가 한 `sh -c` 였다. 자리가 갈렸으므로 둘로 나눈다:
   //   쓰기는 시크릿이 stdin 이라 멤버 경계에, git 호출은 세션 컨테이너에. **쓰기가 먼저**여야 한다 —
   //   helper 가 가리키는 파일이 없는 창을 만들지 않는다.
   {
     const lines = buildGitCredLines(https.map((s) => ({ host: s.host, https_username: s.https_username, https_token: s.https_token! })));
-    await memberSh(
-      osUser,
-      'umask 077; mkdir -p "$HOME/.lively"; chmod 700 "$HOME/.lively"; ' +
-      'cat > "$HOME/.lively/git-credentials"; chmod 600 "$HOME/.lively/git-credentials"',
-      lines,
-    );
-    await memberSh(at, 'git config --global credential.helper "store --file=$HOME/.lively/git-credentials"');
+    await memberSh(osUser, GIT_STORE_WRITE_SH, lines);
+    //  매니지드에서 세션 없이 온 호출(등록 · 삭제)은 git 을 부르지 않는다(위 ★). 남은 도우미 줄은 다음 세션이 뜰 때 정리된다(ensureGitHome).
+    if (execAt(at).sessionId || !memberExecConfigured()) await memberSh(at, GIT_STORE_CONFIG_SH);
   }
 }
 

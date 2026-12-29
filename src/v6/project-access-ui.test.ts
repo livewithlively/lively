@@ -52,7 +52,7 @@ test("B1 초대제 · 나 혼자 → 자물쇠 «나만»", async () => {
   const m = await load();
   const b = m.projAccessBadge({ invite_only: true, created_by: ME, members: [] }, ME, nameOf);
   assert.deepEqual({ kind: b.kind, locked: b.locked, label: b.label, others: b.others }, { kind: "only_me", locked: true, label: "나만", others: 0 });
-  assert.match(b.tip, /나만 보는 프로젝트/);
+  assert.match(b.tip, /나만 보는 프로젝트입니다/);
 });
 
 test("B2 초대제 · 내가 만들고 팀원 있음 → «N명과 공유» · 설명에 이름", async () => {
@@ -81,9 +81,9 @@ test("B5 ★전체 공개 방식의 초안 → «초안 동안 나만» · 설�
   assert.equal(m.isPendingOpen(p), true);
   const b = m.projAccessBadge(p, ME, nameOf);
   assert.equal(b.label, "초안 동안 나만"); assert.equal(b.locked, true);
-  assert.match(b.tip, /작업을 남기거나 제목 · 본문을 정리하면 전체 공개/);
+  assert.match(b.tip, /작업을 남기거나 제목 · 본문을 정리하면 전체 공개됩니다/);
   const shared = m.projAccessBadge({ ...p, members: [{ member_id: X }] }, ME, nameOf);
-  assert.equal(shared.label, "1명과 공유"); assert.match(shared.tip, /전체 공개돼요/);
+  assert.equal(shared.label, "1명과 공유"); assert.match(shared.tip, /전체 공개됩니다/);
 });
 
 test("B6 ★초대제인 초안 → «나만»(풀려도 안 열린다)", async () => {
@@ -151,18 +151,18 @@ test("N1~N3 세션 초대 안내 — 닫힌 프로젝트일 때만", async () =>
   const m = await load();
   const closed = { name: "  가격  정책 ", invite_only: true, created_by: ME };
   const note = m.sessionInviteProjectNote(closed, INVITE);
-  assert.match(note, /프로젝트 «가격 정책»도 함께 보게 돼요/);
+  assert.match(note, /프로젝트 "가격 정책"도 함께 볼 수 있습니다/);
   assert.match(note, /다른 세션은 따로 초대/);
-  assert.match(m.sessionInviteProjectNote({ draft: true }, OPEN), /프로젝트도 함께 보게 돼요/, "이름이 없으면 이름 없이 · 초안도 닫힌 프로젝트다");
+  assert.match(m.sessionInviteProjectNote({ draft: true }, OPEN), /프로젝트도 함께 볼 수 있습니다/, "이름이 없으면 이름 없이 · 초안도 닫힌 프로젝트다");
   assert.equal(m.sessionInviteProjectNote({ name: "열린 것", invite_only: false, draft: false }, INVITE), null, "N2 열린 프로젝트");
   assert.equal(m.sessionInviteProjectNote(null, INVITE), null, "N2 프로젝트 없음");
   assert.equal(m.sessionInviteProjectNote(closed, OFF), null, "N2 축 꺼짐");
   assert.match(m.sessionInviteProjectNote(closed), /가격 정책/, "설정을 안 주면 기본값(초대제 · 켜짐)");
-  assert.equal(m.sessionInviteProjectToast(closed, INVITE), " 프로젝트 «가격 정책»도 함께 볼 수 있어요.");
+  assert.equal(m.sessionInviteProjectToast(closed, INVITE), " 프로젝트 \"가격 정책\"도 함께 볼 수 있습니다.");
   assert.equal(m.sessionInviteProjectToast({ invite_only: false }, INVITE), "");
   assert.equal(m.sessionInviteProjectToast(closed, OFF), "");
   assert.equal(m.sessionInviteProjectToast(null), "");
-  assert.match(m.SESSION_INVITE_PROJECT_NOTE_GENERIC, /프로젝트도 함께 보게 돼요/);
+  assert.match(m.SESSION_INVITE_PROJECT_NOTE_GENERIC, /프로젝트도 함께 보게 됩니다/);
   //  N4 — 이름 없는 안내는 축이 켜져 있을 때만.
   assert.equal(m.sessionInviteGenericNote(INVITE), m.SESSION_INVITE_PROJECT_NOTE_GENERIC);
   assert.equal(m.sessionInviteGenericNote(OPEN), m.SESSION_INVITE_PROJECT_NOTE_GENERIC, "전체 공개 방식에서도 초안 프로젝트는 닫혀 있다");
@@ -172,9 +172,9 @@ test("N1~N3 세션 초대 안내 — 닫힌 프로젝트일 때만", async () =>
 
 test("H1 새로 만드는 자리의 한 줄", async () => {
   const m = await load();
-  assert.match(m.newProjectAccessHint(INVITE), /새 프로젝트는 나만 봐요/);
-  assert.match(m.newProjectAccessHint(INVITE, true), /함께 생기는 프로젝트는 나만 봐요/);
-  assert.match(m.newProjectAccessHint(OPEN), /구성원 모두가 봐요/);
+  assert.match(m.newProjectAccessHint(INVITE), /새 프로젝트는 나만 볼/);
+  assert.match(m.newProjectAccessHint(INVITE, true), /함께 만들어지는 프로젝트는 나만 볼/);
+  assert.match(m.newProjectAccessHint(OPEN), /구성원 모두가 봅니다/);
   assert.match(m.newProjectAccessHint(OPEN, true), /초안인 동안 나만 보고, 작업을 남기면/);
   assert.equal(m.newProjectAccessHint(OFF), "");
 });
@@ -227,7 +227,7 @@ test("W1 배선 — 목록 줄 · 칸반 · 「리스트」 뷰 · 속성 띠 ·
 test("W2 배선 — 세션 초대 자리 셋이 «프로젝트도 함께 보게 된다» 를 말한다", () => {
   const share = read("web/v2/share-session.ts");
   assert.match(share, /sessionInviteProjectNote\(proj, projCfg\)/);
-  assert.match(share, /fine\('고른 사람만 이 세션을 보고 열 수 있어요\.'\),\s*projNote\(\),/, "안내는 저장 단추 위에 선다");
+  assert.match(share, /fine\('고른 사람만 이 세션을 보고 열 수 있습니다\.'\),\s*projNote\(\),/, "안내는 저장 단추 위에 선다");
   assert.match(share, /sessionInviteProjectToast\(proj, projCfg\)/);
   assert.match(share, /s\.owned && s\.projectId/, "초대를 고칠 수 있는 사람(주인)의 창에서만 프로젝트를 묻는다");
   assert.match(share, /projectId: Number\(s\.projectId \?\? raw\.projectId\) > 0/);
@@ -266,7 +266,7 @@ test("W6 배선 — 관리탭의 «기존 프로젝트도 초대제로 바꾸기
   assert.match(ax, /if \(ex\.open <= 0\) \{/, "닫을 것이 없으면 단추 대신 그 사실을 말한다");
   assert.match(ax, /btn\.onclick = \(\) => confirmCloseExisting\(ex, reload\);/, "단추는 곧바로 실행하지 않고 확인 창을 연다");
   assert.match(ax, /method: 'POST', body: JSON\.stringify\(\{ confirm: true \}\)/, "실행은 확인 창의 단추에서만 · confirm 을 싣는다");
-  assert.match(ax, /되돌리는 단추는 없습니다/);
+  assert.match(ax, /한 번에 되돌릴 수 없습니다/);
   //  서버도 같은 순서를 강제한다 — 관리자만 · confirm 없으면 400.
   const cap = read("src/capabilities/vis-axes.ts");
   assert.match(cap, /name: "project_access_existing_close",[\s\S]{0,900}scope: "admin"/);

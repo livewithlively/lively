@@ -1,7 +1,7 @@
 // #6706. 이동과 이어받기에 실제로 쓰는 모듈을 본다. 고객 컴퓨터의 격리 실행(게스트)에서 도는 세션도 그 대상이다. 실제 Postgres를 쓴다.
 import assert from "node:assert/strict";
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
-const D=new URL("../../dist",import.meta.url).href, {itemsPool}=await import(D+"/db/client.js"), {boxRow,boxes,grownOf}=await import(D+"/agent-runtime/box-live.js"), {trackedAt}=await import(D+"/agent-runtime/execution-watch.js"), {grantLease}=await import(D+"/agent-runtime/execution-lease.js"), P="blive-"+process.pid, sql=(s,a=[])=>itemsPool.query(s,a);
+const D=new URL("../../dist",import.meta.url).href, {itemsPool}=await import(D+"/db/client.js"), {boxRow,boxes,grownOf}=await import(D+"/agent-runtime/box-live.js"), {trackedAt}=await import(D+"/agent-runtime/execution-watch.js"), {grantLease}=await import(D+"/agent-runtime/execution-lease.js"), {currentWorkspaceId}=await import(D+"/agent-runtime/ports.js"), P="blive-"+process.pid, sql=(s,a=[])=>itemsPool.query(s,a);
 const clean=async()=>{ await sql("DELETE FROM org_execution_lease WHERE run_ref LIKE $1",["box-"+P+"%"]); await sql("DELETE FROM org_session_state WHERE owner=$1",[P]); await sql("DELETE FROM org_node WHERE owner_member=$1",[P]); };
 let failed=0, mine=false; // 기록 훅은 제품이 까는 것이라 시험 DB에 없을 수 있다. 여기서 넣었으면 지운다.
 try {
@@ -9,6 +9,9 @@ try {
   const node=(id,guest)=>sql("INSERT INTO org_node(id,name,owner_member,guest) VALUES ($1,$1,$2,$3::jsonb)",[P+id,P,guest ? JSON.stringify(guest) : null]), box=async(n,id)=>{ await sql("INSERT INTO org_session_state(id,owner,harness,node_id) VALUES ($1,$2,'claude',$3)",[id,P,n && P+n]); return id; };
   await node("-pc"); await node("-guest",{state:"ready",base:P+"-pc"}); const [pc,guest,central]=[await box("-pc","box-"+P+"-1"),await box("-guest","box-"+P+"-2"),await box(null,"box-"+P+"-3")];
   assert.equal((await boxRow(pc))?.node_id,P+"-pc"); assert.equal((await boxRow(central))?.node_id,null); assert.equal((await boxRow(guest))?.node_id,P+"-guest"); console.log("ok 게스트의 세션도 이동과 이어받기의 대상이다");
+  // 노드의 세션은 다시 열면 번호가 바뀐다. 앞의 번호로 만든 저장소도 그 대화의 것이다. 남의 세션이 이 번호를 가리켜도 세지 않는다.
+  const older=["a","b","c"].map(x=>"box-"+P+"-old-"+x); await sql("INSERT INTO org_session_state(id,owner,harness,superseded_by) VALUES ($1,$5,'claude',$2),($2,$5,'claude',$4),($3,$5||'-other','claude',$4)",[...older,pc,P]);
+  assert.deepEqual([(await boxRow(pc)).was.sort(),(await boxRow(older[1])).was,(await boxRow(central)).was],[older.slice(0,2),[older[0]],[]]); await sql("DELETE FROM org_session_state WHERE id=ANY($1)",[older]); console.log("ok 다시 열기 전의 번호를 안다");
   // 옮길 때 가져갈 사양. 줄이기를 미뤄 둔 채 옮기면 줄일 크기로 연다.
   const size=(o,base={cpus:1,memMb:1024})=>grownOf({status:"ok",cpus:1,memMb:4096,base,...o});
   assert.deepEqual([size({}),size({cpus:2,memMb:1024}),size({status:"releasing",targetMemMb:2048}),size({status:"releasing",targetMemMb:1024}),size({status:"releasing"}),grownOf({status:"unavailable"}),size({status:"unsupported",memMb:null})],
@@ -18,6 +21,12 @@ try {
   for (const [s,n] of [[pc,"-pc"],[guest,"-guest"]]) await grantLease(itemsPool,{run:s,attempt:"a-"+s,place:{kind:"node",id:P+n}}); assert.deepEqual(await trackedAt(pc),{node:P+"-pc"});
   await at("idle"); assert.equal(await trackedAt(guest),null); await at("idle",10*60_000); assert.deepEqual(await trackedAt(guest),{node:P+"-guest"},"앱이 더는 알리지 않으면 꺼진 컴퓨터다"); await at("off"); assert.deepEqual(await trackedAt(guest),{node:P+"-guest"});
   await at("ready"); assert.deepEqual(await trackedAt(guest),{node:P+"-guest"},"켜져 있다는데 닿지 않으면 끊긴 것이다"); console.log("ok 쉬느라 꺼 둔 게스트의 세션에 건 말은 중앙이 가져가지 않는다");
+  // 격리하지 않은 컴퓨터는 사람이 고른 이동과 되돌아가는 것만 받는다. 격리 실행은 AI가 청해도 받는다.
+  const may=(n,need)=>boxes.allowed({run:pc,identity:P,workspace:currentWorkspaceId()},{identity:P,place:{kind:"node",id:P+n}},need); assert.deepEqual(await Promise.all([may("-pc",{}),may("-pc",{chosen:true}),may("-pc",{back:true}),may("-guest",{}),may("-none",{back:true})]),[false,true,true,true,false]); console.log("ok 격리하지 않은 컴퓨터로는 되돌아갈 때와 사람이 골랐을 때만 간다");
+  // 휴지통의 표시는 세션의 번호나 대화의 번호에 붙는다. 어느 쪽이든 버린 세션이고, 꺼내면 아니다.
+  const {discarded,picked}=await import(D+"/agent-runtime/box-live.js"), {purgeSessions,trashSessions}=await import(D+"/sessions/session-trash.js"), binned="box-"+P+"-5", talk="blive-talk-"+process.pid; await box("-pc",binned); await sql("UPDATE org_session_state SET claude_session_id=$2 WHERE id=$1",[binned,talk]);
+  for (const name of [binned,talk]) { assert.equal(await discarded(binned),false); await trashSessions(P,[name]); assert.equal(await discarded(binned),true,name); assert.equal(await discarded(pc),false,"다른 세션은 그대로다"); await picked(pc); assert.equal(await discarded(binned),true); await picked(binned); }
+  assert.equal(await discarded(binned),false); assert.equal(await discarded("r12"),false,"등록 에이전트의 실행에는 휴지통이 없다"); await picked("r12"); await purgeSessions(P,[binned]); await picked(binned); assert.equal(await discarded(binned),true,"완전히 지운 것은 꺼내지 않는다"); await sql("DELETE FROM org_session_trash WHERE owner=$1",[P]); console.log("ok 휴지통에 버린 세션을 가리고, 사람이 컴퓨터를 고르면 꺼낸다");
   // 턴의 끝. 사람의 컴퓨터에서 도는 세션이고 임대가 있다. 그 컴퓨터는 붙어 있지 않아 확정은 첫 물음에서 막힌다.
   const {onPhase,pendingWork,restingTurn,settledTurn,settling}=await import(D+"/agent-runtime/execution-watch.js"), {leaseOf}=await import(D+"/agent-runtime/execution-lease.js"), {randomUUID}=await import("node:crypto");
   const idle=(o={})=>({phase:"idle",bg:0,wake:0,cron:0,harness:"claude",...o}), kinds=[idle(),idle({bg:1}),idle({bg:1,waits:false}),idle({wake:9}),idle({bg:null}),{...idle(),phase:"busy"}];

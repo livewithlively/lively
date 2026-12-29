@@ -16,6 +16,8 @@ import { createBlockEditor } from '../block-editor.js';
 import { pjvtmComposerToolbar } from '../taskmodal/composer.js';
 import { authUpload } from './files.js';
 import { pjvPopover } from './popover.js';
+import { touchText } from '../lib/touch-only.js';
+import { setGlyph } from '../lib/glyph-icon.js';
 
 // ── 본문 섹션 — 태스크 위, 다른 섹션(공유 폴더·터미널 세션·작업 타임라인)과 동일 위계·디자인(.card + .card-head). ──
 //  마크다운 렌더 + 본문 클릭/✎ 편집 버튼으로 그 자리 편집(Enter 저장·Shift+Enter 줄바꿈·Esc 취소). 길면 접힘+Expand.
@@ -34,7 +36,7 @@ async function uploadBodyFile(projId, dir, file) {
     const url = '/api/ui/v6/projects/' + projId + '/file?path=' + encodeURIComponent(relPath);
     await authUpload(url, new File([file], fname, { type: file.type }));
     return url;
-  } catch (e: any) { toast('업로드 실패 — ' + (e && e.message || e), true); return null; }
+  } catch (e: any) { toast('업로드하지 못했습니다. ' + (e && e.message || e), true); return null; }
 }
 
 // #730 본문 블록 에디터 마운트 — 프로젝트/태스크/하위태스크 공용. 노션형 블록 에디터(항시 편집·자동저장).
@@ -50,7 +52,7 @@ function mountBodyEditor(config: { initial?: string; placeholder?: string; save:
     if (md === lastSaved) { editor.resetDirty(); setChip(''); return; }
     saving = true; setChip('저장 중…');
     try { await config.save(md); lastSaved = md; editor.resetDirty(); setChip('저장됨'); setTimeout(() => { if (chip.textContent === '저장됨') setChip(''); }, 1600); }
-    catch (e: any) { setChip('저장 실패', true); toast('본문 저장 실패 — ' + (e && e.message || e), true); }
+    catch (e: any) { setChip('저장 실패', true); toast('본문을 저장하지 못했습니다. ' + (e && e.message || e), true); }
     saving = false;
     if (editor.isDirty()) queueSave();
   };
@@ -102,7 +104,7 @@ function projectBodySection(id, p, reload, onWide?) {
   // #730 노션형 블록 에디터로 통일 — 슬래시(/) 명령·블록 드래그·선택 툴바·이미지 붙여넣기/드롭. 항시 편집(자동저장).
   const bodyEd = mountBodyEditor({
     initial: p.description || '',
-    placeholder: '본문을 입력하세요.  ‘/’ 로 블록 삽입 · 이미지 붙여넣기/드롭 · 드래그로 정렬',
+    placeholder: touchText('본문을 입력하세요', "본문을 입력하세요. '/'를 입력하면 블록을 추가할 수 있습니다"),
     uploadFile: (file) => uploadBodyFile(id, '_attachments/project-' + id, file),
     save: async (md) => { await api('/api/ui/v6/projects/' + id, { method: 'POST', body: JSON.stringify({ description: md || null }) }); p.description = md; },
   });
@@ -121,7 +123,7 @@ function projectBodyCollapse(card, bodyWrap, onWide?) {
   const wide = (on) => { if (onWide) onWide(on); };   // 본문이 전폭을 가져야 하는 순간을 바깥(본문+코멘트 행)에 알린다
   const box = el('div', { class: 'proj-body-collapse collapsed' }, bodyWrap);
   const lbl = el('span', { class: 'lbl', text: '더 보기' });
-  const caret = el('span', { class: 'caret', text: '⌄' });
+  const caret = el('span', { class: 'caret', glyph: '⌄' });
   const btn = el('button', { class: 'proj-detail-body-expand', type: 'button' }, lbl, caret);
   const row = el('div', { class: 'proj-detail-body-expand-row proj-body-expand-row' }, btn);
   //  [더 보기]로 **명시적으로** 펼친 상태. 편집·드래그로 포커스가 오갈 때 이 값을 건드리면 안 된다 —
@@ -129,7 +131,7 @@ function projectBodyCollapse(card, bodyWrap, onWide?) {
   let userExpanded = false;
   const apply = (expanded) => {
     box.classList.toggle('collapsed', !expanded);
-    caret.textContent = expanded ? '⌃' : '⌄';
+    setGlyph(caret, expanded ? '⌃' : '⌄');
     lbl.textContent = expanded ? '접기' : '더 보기';
   };
   //  [더 보기]로 펼친 것만 '전폭'이다 — 짧아서 캡이 필요 없는 본문은 접힌 것과 같은 취급(옆에 코멘트를 둔다).
@@ -171,7 +173,7 @@ function projectBodyAttachments(bodyWrap, p) {
           img.onerror = () => { img.replaceWith(el('span', { class: 'proj-att-fallback', text: '🖼' })); };
           chip.append(img);
         } else {
-          chip.append(el('span', { class: 'proj-att-fallback', text: '📎' }));
+          chip.append(el('span', { class: 'proj-att-fallback', glyph: '📎' }));
         }
         chip.append(el('span', { class: 'proj-att-cap', text: a.title || String(a.url || '첨부').split('/').pop() }));
         grid.append(chip);
@@ -200,7 +202,7 @@ function projectCommentsSection(id, members) {
   card.append(
     el('div', { class: 'card-head pjv-cmt-sec-head' },
       el('h3', {}, el('span', { text: '코멘트' }), countEl, unreadBadge),
-      el('span', { class: 'pjv-cmt-sec-hint', text: '클릭해 작성 · 모두 보기 →' })),
+      el('span', { class: 'pjv-cmt-sec-hint', text: '눌러서 작성 (모두 보기)' })),
     strip);
   // 안 읽은 코멘트 강조 — 기기별 마지막 읽음 id(localStorage)보다 새 코멘트(내가 쓴 것 제외)를 안읽음으로. 클릭(드로어 열기)=읽음 처리.
   const cmtMeId = (state.me && (state.me.userId || state.me.email)) || '';
@@ -219,7 +221,7 @@ function projectCommentsSection(id, members) {
   (async () => {
     let comments: any[] = [];
     try { const d = await api('/api/ui/v6/projects/' + id + '/comments'); comments = ((d && d.feed) || []).filter((f) => f && f.kind === 'comment'); }
-    catch (_) { strip.replaceChildren(el('div', { class: 'pjv-cmt-loading', text: '코멘트를 불러오지 못했어요' })); return; }
+    catch (_) { strip.replaceChildren(el('div', { class: 'pjv-cmt-loading', text: '코멘트를 불러오지 못했습니다' })); return; }
     cmtLoaded = comments;
     countEl.textContent = comments.length ? ' ' + comments.length : '';
     const lr = cmtLastRead();
@@ -228,7 +230,7 @@ function projectCommentsSection(id, members) {
     if (unreadN) { unreadBadge.hidden = false; unreadBadge.textContent = unreadN + '개 안 읽음'; card.classList.add('pjv-cmt-has-unread'); }
     strip.replaceChildren();
     if (!comments.length) {
-      strip.append(el('div', { class: 'pjv-cmt-empty-card' }, el('span', { class: 'pjv-cmt-empty-ic', text: '＋' }), el('span', { text: '첫 코멘트를 남겨보세요' })));
+      strip.append(el('div', { class: 'pjv-cmt-empty-card' }, el('span', { class: 'pjv-cmt-empty-ic', glyph: '＋' }), el('span', { text: '첫 코멘트를 남겨보세요' })));
       return;
     }
     const recent = comments.slice().reverse().slice(0, 12); // 피드는 시간 오름차순 → 최신 먼저
@@ -287,7 +289,7 @@ function openProjectComments(id, members) {
   const feedBox = el('div', { class: 'cmt-feed' }, el('div', { class: 'cmt-empty', text: '불러오는 중…' }));
   const reactTo = async (c, emoji) => {
     try { const d = await api('/api/ui/v6/comments/' + c.id + '/reactions', { method: 'POST', body: JSON.stringify({ emoji }) }); c.reactions = (d && d.reactions) || []; renderFeed(); }
-    catch (e) { toast('반응 실패 — ' + e.message, true); }
+    catch (e) { toast('반응을 남기지 못했습니다. ' + e.message, true); }
   };
   // 댓글 카드 1개 — 최상위/답글 공용. isReply=true 면 답글 스타일(들여쓰기).
   function commentCard(c, isReply) {
@@ -339,7 +341,7 @@ function openProjectComments(id, members) {
     const REACT_EMOJIS = ['👍', '❤️', '😄', '🎉', '👀', '🙏'];
     const actions = el('div', { class: 'cmt-actions' },
       act('반응', emojiIco, (b) => { const pop = el('div', { class: 'cmt-emoji-pop' }); const closePop = pjvPopover(b, pop); REACT_EMOJIS.forEach((em) => { const eb = el('button', { class: 'cmt-emoji-opt', type: 'button', text: em }); eb.onclick = () => { closePop(); reactTo(c, em); }; pop.append(eb); }); }),
-      act('링크 복사', linkIco, () => { const url = location.origin + location.pathname + location.search + '#cmt-' + c.id; try { if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast('링크를 복사했어요')).catch(() => toast('복사 실패', true)); else toast('복사 실패', true); } catch (_) { toast('복사 실패', true); } }),
+      act('링크 복사', linkIco, () => { const url = location.origin + location.pathname + location.search + '#cmt-' + c.id; try { if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast('링크를 복사했습니다.')).catch(() => toast('링크를 복사하지 못했습니다. 다시 시도하세요.', true)); else toast('링크를 복사하지 못했습니다. 이 브라우저가 복사를 허용하지 않습니다.', true); } catch (_) { toast('링크를 복사하지 못했습니다. 다시 시도하세요.', true); } }),
       act('답글', replyIco, () => replyBtn.onclick()));
     return el('div', { class: 'cmt-card' + (isReply ? ' cmt-reply-card' : '') },
       personFace(c.actor || who, 'cmt-ava', who),
@@ -374,7 +376,7 @@ function openProjectComments(id, members) {
     let comments = feedData.filter((f) => f && f.kind === 'comment' && f.reply_to == null);
     if (query) comments = comments.filter((c) => (c.body || '').toLowerCase().includes(query) || (c.display_name || nameOf(c.actor) || '').toLowerCase().includes(query));
     if (newestFirst) comments = comments.slice().reverse();
-    if (!comments.length) { feedBox.append(el('div', { class: 'cmt-empty', text: query ? '검색 결과가 없어요.' : '아직 코멘트가 없어요. 아래에서 첫 코멘트를 남겨보세요.' })); return; }
+    if (!comments.length) { feedBox.append(el('div', { class: 'cmt-empty', text: query ? '검색 결과가 없습니다.' : '아직 코멘트가 없습니다. 아래에서 첫 코멘트를 남겨보세요.' })); return; }
     for (const c of comments) feedBox.append(commentCard(c, false));
     if (!newestFirst && !query) setTimeout(() => { feedBox.scrollTop = feedBox.scrollHeight; }, 0); // 오래된순 → 최신이 아래, 바닥으로
   }
@@ -388,7 +390,7 @@ function openProjectComments(id, members) {
       ta.value = ''; grow(); feedData = (d && d.feed) || []; renderFeed();
       if (threadParent == null && newestFirst) feedBox.scrollTop = 0;
     }
-    catch (e) { toast('전송 실패 — ' + e.message, true); }
+    catch (e) { toast('보내지 못했습니다. ' + e.message, true); }
     sendBtn.disabled = false; ta.disabled = false; ta.focus();
   };
   sendBtn.onclick = send;
@@ -409,7 +411,7 @@ function openProjectComments(id, members) {
   const headTitle = el('h3', { text: '활동' });
   const head = el('div', { class: 'cmt-head' }, backBtn, headTitle,
     el('div', { class: 'cmt-head-actions' }, sortBtn, searchBtn,
-      el('button', { class: 'cmt-close', type: 'button', title: '닫기 (Esc)', text: '✕', onclick: close })));
+      el('button', { class: 'cmt-close', type: 'button', title: '닫기 (Esc)', glyph: '✕', onclick: close })));
 
   panel.append(head, searchBar, feedBox, composer);
   document.body.append(back);
@@ -420,7 +422,7 @@ function openProjectComments(id, members) {
       // 드로어를 열어 읽었으니 마지막 읽음 id 갱신(가장 최신 코멘트 id) — 섹션 안읽음 배지 해제.
       const cs = feedData.filter((f) => f && f.kind === 'comment'); const mx = Math.max(0, ...cs.map((c) => Number(c.id) || 0)); if (mx) localStorage.setItem('pjv_cmt_read_' + id, String(mx));
     }
-    catch (e) { feedBox.replaceChildren(el('div', { class: 'cmt-empty', text: '불러오지 못했습니다 — ' + e.message })); }
+    catch (e) { feedBox.replaceChildren(el('div', { class: 'cmt-empty', text: '불러오지 못했습니다. ' + e.message })); }
   })();
   setTimeout(() => ta.focus(), 180);
 }

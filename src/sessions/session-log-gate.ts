@@ -31,7 +31,9 @@ export function checkAppendGate(g: AppendGateInput): { status: number; message: 
 }
 
 //  기록은 조직 훅이 올린다. 조직이 그 훅을 끄거나 그 사람을 빼거나 본인이 끄면 평소의 기록이 없다. 턴마다 여러 번 묻는 값이라 잠깐 기억한다.
-const CAPTURE_HOOK = "session-log-capture", HOOK_MS = 30_000, captures = new Map<string, { at: number; on: Promise<boolean> }>();
+/** 대화 기록을 올리는 조직 훅. 턴이 끝날 때 돈다. */
+export const CAPTURE_HOOK = "session-log-capture";
+const HOOK_MS = 30_000, captures = new Map<string, { at: number; on: Promise<boolean> }>();
 /** 기억을 비운다. 시험에서만 부른다. */
 export const forgetCaptures = (): void => captures.clear();
 function captured(owner: string, harness: string): Promise<boolean> {

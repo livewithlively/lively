@@ -48,7 +48,7 @@
 > DB 주소(`ITEMS_DATABASE_URL`)가 없으면 pg 는 **libpq 기본값 localhost:5432** 로 붙는다. CI 유닛 잡에는 그 env 가 없는데 `services.postgres` 가 5432 에 살아 있어, DB 를 쓰지 않는 유닛 6건이 **파일당 60초씩** 대기했다(유닛 CPU 604초의 60%). 맥에는 DB 가 없어 즉시 ECONNREFUSED → 같은 6건이 1.8초. **실행 시간이 그 기계 포트 상태의 함수**였던 것이다.
 > 넉 달간 아무도 몰랐던 이유는 단순하다 — **아무도 재고 있지 않았다.** 지금은 `src/db/client.ts` 가 주소 없으면 접속을 시도하지 않고(`src/db/no-db-socket.test.ts` 가 고정), 이 예산이 재발을 당일 잡는다.
 
-**실측(2026-08-03, 10코어 · 160건):** 직렬 121s → `-j 8` 42s. 그때 wall 을 잡고 있던 건 `kit/cli/project-status.test.mjs` 한 건(36.5s = 전체 30%)이었고, 원인은 `lively status` 의 harness 프로브가 **실제 `claude mcp list`** 를 부르던 것(스텁 bin 으로 가려 1.6s). 유닛 테스트가 사람의 로컬 MCP 설정에 시간을 의존하면 안 된다 — CLI 를 띄우는 테스트는 `kit/cli/lively.test.mjs` 의 `newHome` 처럼 **스텁 bin 을 PATH 앞에** 둘 것.
+**실측(2026-08-03, 10코어 · 160건):** 직렬 121s → `-j 8` 42s. 그때 wall 을 잡고 있던 건 `kit/cli/project-status.test.mjs` 한 건(36.5s = 전체 30%)이었고, 원인은 `lively status` 의 harness 프로브가 **실제 `claude mcp list`** 를 부르던 것(스텁 bin 으로 가려 1.6s). 유닛 테스트가 사람의 로컬 MCP 설정에 시간을 의존하면 안 된다 — CLI 를 띄우는 테스트는 `kit/testlib/lively-cli-fixture.mjs`의 `newHome` 처럼 **스텁 bin 을 PATH 앞에** 둘 것.
 
 ## 주요 스크립트
 - `run-tests.mjs` — 유닛 체인 러너(위 ①·②). 병렬·끝까지 실행 + `--build` — 옵션은 위 [실행 정책](#러너-실행-정책-1431--끝까지--병렬)

@@ -40,7 +40,7 @@ writeFileSync(join(BOX, ".lively", "gateway-url"), "https://gw.example\n");
 writeFileSync(join(BOX, ".lively", "token"), "dummy\n");
 writeFileSync(join(BOX, ".lively", "kit-version"), "old000000\n");
 
-const p = spawn(electron, [DESKTOP, "--remote-debugging-port=9334"], {
+const p = spawn(electron, [DESKTOP, "--hidden", "--remote-debugging-port=9334"], {
   env: { ...process.env, LIVELY_HOME: BOX, ELECTRON_DISABLE_SECURITY_WARNINGS: "1" },
   stdio: ["ignore", "pipe", "pipe"],
 });

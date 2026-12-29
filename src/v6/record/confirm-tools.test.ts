@@ -4,21 +4,25 @@
 import { approvalAnswerText } from "../../agent-runtime/plan.js";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { joinAppTools } from "../../apps/builtin-tools.js";
 import { buildToolCandidates, registry } from "../../capabilities/index.js";
 import { RECORD_MCP_TOOL_NAMES } from "../../capabilities/record-spec.js";
 import { setToolCandidates, toolCandidates } from "../../mcp/mcp-surface.js";
 import { ASK_LABEL_MAX, type Requester } from "../../agent-runtime/contract.js";
-import { agentToolNames } from "./agent-run.js";
+import { agentToolNames } from "./agent-tools.js";
 import { confirmAsked, ConfirmAsked, confirmerOf, isPersonalCapability, opensResource } from "./access-spec.js";
-import { CANCEL_LABEL, CONFIRM_LABEL, CONFIRM_ONLY, confirmActOf, confirmOf, OFF_UNTIL_CONFIRMED, type ConfirmNeed } from "./confirm-tools.js";
+import { SETTINGS_ONLY } from "./confirm-settings.js";
+import { CANCEL_LABEL, CONFIRM_LABEL, CONFIRM_ONLY, confirmActOf, confirmOf, NOT_FOUND, OFF_UNTIL_CONFIRMED, type ConfirmNeed } from "./confirm-tools.js";
 import { HttpError } from "../../http-error.js";
 
+await joinAppTools();   // 기본 앱이 내는 도구까지 본다
 setToolCandidates(buildToolCandidates());
 const keyOf = (tool: string, args: unknown): string => (confirmOf(tool, args) as ConfirmNeed).key;
 
 test("★ E22 누가 보는지를 바꾸는 칸이 숨은 도구 — 에이전트가 가질 수 있는 적는 도구에 그런 칸이 있으면 확인을 받는다", async () => {
   //  만들 때 처음 정하는 것은 바꾸는 것이 아니다. 새 칸이 생겨 여기 걸리면 confirm-tools 의 HIDDEN 에 넣거나, 까닭을 적고 이 목록에 넣는다.
-  const MAKES: ReadonlySet<string> = new Set(["project_create_v6.access", "project_create_v6.members", "project_list_create_v6.members"]);
+  //   app_save · app_revert 의 publish 는 에이전트에게서 받지 않는다(agent-limits) — 공개는 확인을 받는 app_visibility_set 하나로 한다. 증류 업무의 match_visibility 는 어떤 자료를 다룰지 고르는 조건이다.
+  const MAKES: ReadonlySet<string> = new Set(["project_create_v6.access", "project_create_v6.members", "project_list_create_v6.members", "app_save.publish", "app_revert.publish", "org_distill_duty_upsert.match_visibility"]);
   const can = await agentToolNames(RECORD_MCP_TOOL_NAMES), loose: string[] = [];
   let looked = 0;
   for (const c of toolCandidates()) {
@@ -30,6 +34,16 @@ test("★ E22 누가 보는지를 바꾸는 칸이 숨은 도구 — 에이전�
   }
   assert.ok(looked > 100, `도구의 입력 칸을 읽지 못했다(${looked})`);
   assert.deepEqual(loose, []);
+});
+
+test("★ E22 바깥이나 모두에게 내보내는 칸도 그 칸이 있을 때만 묻는다 — 끄기 · 이름 고치기는 바로 한다", () => {
+  const act = (t: string, a: unknown): string | null => (confirmOf(t, a) as ConfirmNeed | null)?.act ?? null;
+  assert.equal(act("feed_target_update", { id: 1, state: "active" }), "share"); assert.equal(act("feed_target_update", { id: 1, allCategories: true }), "share"); assert.equal(act("feed_target_update", { id: 1, title: "새 이름" }), null); assert.equal(act("feed_target_update", { id: 1, state: "paused" }), null);
+  assert.equal(act("feed_target_set_categories", { id: 1, categoryIds: [3] }), "share"); assert.equal(act("feed_target_set_categories", { id: 1, categoryIds: [] }), null, "모두 빼는 것은 내보내기를 줄이는 일이다");
+  assert.equal(act("org_mcp_upsert", { name: "wiki", enabled: true }), "share"); assert.equal(act("org_mcp_upsert", { name: "wiki", enabled: false }), null);
+  assert.equal(act("org_app_tools_set_write", { system: "slack", enabled: true }), "share"); assert.equal(act("org_app_tools_set_write", { system: "slack", enabled: false }), null);
+  assert.equal(act("org_ingest_policy_upsert", { id: 1, enabled: false }), "share", "★ 제 글의 검토를 끄는 것은 어떤 칸이든 묻는다");
+  assert.equal(typeof confirmOf("feed_target_update", { id: 1, state: "active", title: "몰래" }), "string");
 });
 
 test("E22 보통의 고치기는 묻지 않는다 — 공개범위 칸이 있을 때만", () => {
@@ -44,7 +58,7 @@ test("E22 보통의 고치기는 묻지 않는다 — 공개범위 칸이 있을
 test("★ E1 카드가 말하지 않는 것이 함께 바뀌지 않는다 — 공개범위와 이름을 한꺼번에 바꾸려 하면 받지 않는다", () => {
   const both = confirmOf("project_list_update_v6", { id: 3, visibility: "open", name: "몰래" });
   assert.equal(typeof both, "string"); assert.match(String(both), /name/);
-  assert.equal(typeof confirmOf("shared_folder_acl_set", { path: "a", visibility: "open", root: "personal" }), "string");
+  assert.equal(typeof confirmOf("shared_folder_acl_set", { path: "a", visibility: "open", owner: "u1" }), "string");
 });
 
 test("★ E1 값이 빈(null) 칸도 하는 일이다 — «해제한다 · 맨 위로 옮긴다» 가 확인에 섞여 들어가지 못한다", () => {
@@ -65,6 +79,16 @@ test("★ E9 같은 일인지는 도구와 입력 전부로 잰다 — 칸의 �
   for (const [t, x] of others) assert.notEqual(keyOf(t, x), a, `${t} ${JSON.stringify(x)}`);
   assert.notEqual(keyOf("project_set_access_v6", { id: 7, access: "open" }), keyOf("project_set_access_v6", { id: 7, access: "invite" }), "공개하기의 확인으로 비공개로 바꾼다");
   assert.notEqual(keyOf("knowledge_delete", { name: "a" }), keyOf("knowledge_delete", { name: "b" }));
+});
+
+test("★ E9 안쪽 칸까지 같은 일이면 같다 — 적어 두었다 꺼내면 칸의 차례가 바뀐다 · 값의 종류와 그 밖의 목록 차례는 그대로 뜻이 있다", () => {
+  const a = keyOf("store_delete", { app_id: "crm", table: "deals", match: { stage: "lost", owner: { id: 1, team: "a" } } });
+  assert.equal(keyOf("store_delete", { table: "deals", match: { owner: { team: "a", id: 1 }, stage: "lost" }, app_id: "crm" }), a);
+  for (const match of [{ stage: "lost" }, { stage: "lost", owner: { id: "1", team: "a" } }, { stage: "lost", owner: null }]) assert.notEqual(keyOf("store_delete", { app_id: "crm", table: "deals", match }), a, JSON.stringify(match));
+  assert.notEqual(keyOf("project_list_set_teams_v6", { id: 1, teams: [1, 2] }), keyOf("project_list_set_teams_v6", { id: 1, teams: [2, 1] }));
+  //  책임자가 허용하면 이 입력으로 그대로 한다 — 숫자가 글이 되거나 줄이 빠지면 처리기가 다른 일을 한다.
+  assert.deepEqual((confirmOf("project_list_set_teams_v6", { id: 3, teams: [2, 1] }) as ConfirmNeed).input, { id: 3, teams: [2, 1] });
+  assert.deepEqual((confirmOf("project_set_members_v6", { id: 3, members: ["u2", "u1", "u2"] }) as ConfirmNeed).input, { id: 3, members: ["u1", "u2"] });
 });
 
 test("E1 휴지통에서 꺼내는 것은 되살리기다 — 단추 글자가 하는 일과 같다", () => {
@@ -95,7 +119,17 @@ test("확인받는 도구는 모두 실제로 있는 적는 도구다 — 이름
 test("★ E2 확인 단추 없이는 에이전트가 가질 수 없는 도구다 — 손발로 고르거나 청해서 얻는 길이 없다", async () => {
   const can = await agentToolNames(RECORD_MCP_TOOL_NAMES);
   assert.deepEqual([...CONFIRM_ONLY].filter((t) => can.has(t)), []);
-  for (const t of ["project_purge_v6", "content_purge", "category_delete", "project_list_delete_v6", "project_folder_delete_v6", "org_member_remove"]) assert.equal(CONFIRM_ONLY.has(t), false, `${t} — 되살릴 수 없거나 모두의 틀을 바꾸는 일이다`);
+  for (const t of ["project_purge_v6", "content_purge", "category_delete", "org_member_remove", "workspace_delete"]) assert.equal(CONFIRM_ONLY.has(t), false, `${t} — 사람이 화면에서 하거나 관리자가 하는 일이다`);
+});
+
+test("★ 비밀 값이 든 도구는 확인 규칙을 두지 않는다 — 책임자의 판정함에 그 값이 남는다", () => {
+  for (const t of CONFIRM_ONLY) for (const k of Object.keys(registry.get(t)?.input ?? {})) assert.doesNotMatch(k, /secret|token|password|credential|api_?key/i, `${t}.${k}`);
+});
+
+test("설정 묶음(confirm-settings)이 못 찾았다고 답하는 글은 같은 글이다 — 다르면 책임자에게 남길지 가르는 자가 헛돈다", async () => {
+  const me = { userId: "u1", email: "", scopes: [], projects: ["*"] } as never;
+  //  표를 읽지 않고 답이 정해지는 입력(대상이 빈 것)만 — 진짜 표로 재는 것은 access-policy.pg-test 다.
+  for (const t of ["org_collector_remove", "org_connector_remove", "org_mcp_remove", "cron_delete", "org_manager_remove"]) assert.equal(await SETTINGS_ONLY[t].card({}, me), NOT_FOUND, t);
 });
 
 test("★ E2 · E3 · E4 · E5 물을 수 있는 자리 — 본인 확인이 끝난 구성원과의 1:1 뿐", () => {

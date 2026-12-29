@@ -8,6 +8,7 @@
 //  두 축(read/write)이 아니라 '호출자가 그 작업의 성격으로 allowFallback 을 정한다'가 규약.
 import { itemsPool, type Db, withTx } from "../../db/client.js";
 import { encryptSecret, decryptSecret, tryDecryptSecret } from "./secret-box.js";
+import { TOKEN_CHECK_KEY } from "./token-check.js";
 import { KIND_RE, SCOPE_RE, RESERVED_KINDS, isReservedKind, RESERVED_KIND_MESSAGE } from "./member-secret-rules.js";
 
 export const GATEWAY_OWNER = "gateway";
@@ -170,6 +171,21 @@ export async function updateGithubGrant(previous: MemberSecretResolved, secret: 
   });
 }
 
+/**
+ * (#6921) 확인 결과만 고쳐 쓴다 — 토큰 · 이름표 · 저장한 때(updated_at)는 그대로.
+ *  확인하는 사이 사람이 새 토큰을 넣었으면 적지 않는다: 옛 토큰의 «거절» 이 새 토큰에 붙으면 안 된다(updateGithubGrant 와 같은 견줌).
+ */
+export async function recordTokenCheck(checked: MemberSecretResolved, check: unknown): Promise<boolean> {
+  return withTx(async (db) => {
+    const at = [checked.owner, checked.kind, checked.scope_key];
+    const { rows } = await db.query("SELECT secret_enc FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3 FOR UPDATE", at);
+    if (!checked.secret || !rows[0]?.secret_enc || tryDecryptSecret(rows[0].secret_enc) !== checked.secret) return false;
+    await db.query("UPDATE member_secret SET meta=COALESCE(meta,'{}'::jsonb) || jsonb_build_object($4::text,$5::jsonb) WHERE owner=$1 AND kind=$2 AND scope_key=$3",
+      [...at, TOKEN_CHECK_KEY, JSON.stringify(check)]);
+    return true;
+  });
+}
+
 // 내부 — 복호 포함 조회(단일 owner). last_used_at 갱신(best-effort). 커넥터 주입 전용.
 export async function getMemberSecret(owner: string, kind: string, scopeKey: string): Promise<MemberSecretResolved | null> {
   if (isReservedKind(kind)) return null;   // 예약 칸은 일반 길로 읽히지 않는다(위 머리말) — resolveMemberSecret 도 이 함수를 거친다
@@ -243,6 +259,16 @@ export async function getReservedSecret(owner: string, kindRaw: unknown, scopeKe
   if (!row.secret_enc) return { has_secret: false, secret: null, meta };
   itemsPool.query("UPDATE member_secret SET last_used_at=now() WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]).catch(() => {});
   return { has_secret: true, secret: tryDecryptSecret(row.secret_enc), meta };
+}
+
+/** 그 예약 kind 의 칸 전부(복호 포함) — owner 하나. 값을 풀지 못한 칸은 secret=null 이다. **응답 · 로그로 내보내지 않는다.** */
+export async function getReservedSecrets(owner: string, kindRaw: unknown): Promise<Array<{ scope_key: string; secret: string | null; meta: Record<string, unknown> }>> {
+  const kind = normalizeKind(kindRaw);
+  if (!isReservedKind(kind)) throw new Error(`예약 kind 가 아닙니다: ${kind}`);
+  const r = await itemsPool.query("SELECT scope_key, secret_enc, meta FROM member_secret WHERE owner=$1 AND kind=$2 AND secret_enc IS NOT NULL ORDER BY scope_key", [owner, kind]);
+  itemsPool.query("UPDATE member_secret SET last_used_at=now() WHERE owner=$1 AND kind=$2", [owner, kind]).catch(() => {});
+  return (r.rows as Array<{ scope_key: string; secret_enc: string; meta: Record<string, unknown> | null }>)
+    .map((row) => ({ scope_key: row.scope_key, secret: tryDecryptSecret(row.secret_enc), meta: row.meta ?? {} }));
 }
 
 /** 예약 칸의 공개 정보(값 없음) — 없으면 null. */

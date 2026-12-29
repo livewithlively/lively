@@ -35,23 +35,23 @@ export interface SessLike {
 // 표시 문구 · CSS 클래스 · 정렬 우선순위(작을수록 먼저) · 필터 설명.
 //  '지금 볼 것 먼저' 정렬은 rank 순 — 확인 필요 → 작업 완료 → 작업 중 → 대기 중 → … → 끝난 것들.
 export const SESS_STATES: Record<string, { label: string; cls: string; rank: number; hint: string }> = {
-  waiting:     { label: '확인 필요', cls: 'waiting',    rank: 0, hint: '내 승인·선택을 기다리는 세션 — 가장 먼저 볼 것' },
+  waiting:     { label: '확인 필요', cls: 'waiting',    rank: 0, hint: '내 승인이나 선택을 기다리는 세션입니다. 가장 먼저 보세요' },
   done:        { label: '작업 완료', cls: 'done',       rank: 1, hint: '시킨 작업이 끝났는데 아직 안 본 세션(들어가 보면 해제)' },
-  busy:        { label: '작업 중',   cls: 'busy',       rank: 2, hint: '지금 돌고 있는 세션' },
+  busy:        { label: '작업 중',   cls: 'busy',       rank: 2, hint: '지금 실행 중인 세션' },
   idle:        { label: '대기 중',   cls: 'idle',       rank: 3, hint: '탭에 열려 있고 안 바쁜 세션' },
-  offline:     { label: '오프라인',  cls: 'offline',    rank: 4, hint: '어느 탭에도 안 열려 있음(또는 노드 미연결) — 프로세스는 대개 살아 있다' },
+  offline:     { label: '오프라인',  cls: 'offline',    rank: 4, hint: '열어 둔 탭이 없거나 컴퓨터에 연결되지 않은 세션입니다. 대부분 계속 실행되고 있습니다' },
   // '셸' — 지금 셸 프롬프트가 떠 있는 세션. 백엔드는 두 사실을 구분해 주지만(shell=처음부터 AI 없음,
   //  exited=claude 가 끝나 셸만 남음) **사용자 눈에는 둘 다 '셸이 떠 있는 세션'이라 한 칸으로 합친다**
   //  (상민님 결정 2026-07-28). claude 세션이었는지는 카드의 하네스 배지가 이미 말해준다.
-  shell:       { label: '셸',        cls: 'shell',      rank: 5, hint: '지금 셸이 떠 있는 세션 — 살아 있다(AI 없이 쓰는 세션, 또는 AI 가 끝난 세션)' },
-  restorable:  { label: '중단됨',    cls: 'restorable', rank: 6, hint: '재부팅·자동회수로 끊긴 세션 — 열면 대화를 이어받아 그대로 계속된다' },
+  shell:       { label: '셸',        cls: 'shell',      rank: 5, hint: '터미널이 켜져 있는 세션입니다. AI 없이 쓰거나 AI가 끝난 세션입니다' },
+  restorable:  { label: '중단됨',    cls: 'restorable', rank: 6, hint: '컴퓨터가 다시 시작되거나 자동으로 꺼져 끊긴 세션입니다. 열면 대화를 계속할 수 있습니다' },
   // #1251 — 재부팅·자동회수('중단됨')와 **다른 사실**이다: 메모리가 모자라 OS 보호장치가 강제로 끝냈다.
   //  이걸 구분해 주지 않으면 사용자는 자기 세션이 왜 사라졌는지 모른 채 원인을 엉뚱한 데서 찾는다.
-  oom_killed:  { label: '메모리 부족', cls: 'oom-killed',  rank: 7, hint: '메모리가 모자라 OS 보호장치가 강제 종료한 세션 — 대화는 보존돼 있어 열면 이어진다' },
-  exited_user: { label: '종료됨',    cls: 'exited-user',rank: 8, hint: '내가 직접 종료(exit)한 세션 — 그때 대화를 이어서 다시 열 수 있다' },
+  oom_killed:  { label: '메모리 부족', cls: 'oom-killed',  rank: 7, hint: '메모리가 부족해 강제로 끝난 세션입니다. 대화가 남아 있어 열면 계속할 수 있습니다' },
+  exited_user: { label: '종료됨',    cls: 'exited-user',rank: 8, hint: '내가 직접 끝낸 세션입니다. 그때 대화로 다시 열 수 있습니다' },
   //  #4783 — **목록 줄의 표시 전용**이다(sessStateKey 는 이 값을 내지 않는다 — 생사·필터 어휘는 위 아홉 칸 그대로).
   //   하네스가 비정상적으로 끝났거나(크래시·기동 실패) 세션이 돌던 곳이 고장 나 사라진 세션 — 사람이 들여다봐야 한다.
-  error:       { label: '오류',      cls: 'error',      rank: 0, hint: '비정상적으로 끝난 세션 — 열어서 무슨 일이 있었는지 보고, 말을 걸면 이어서 열린다' },
+  error:       { label: '오류',      cls: 'error',      rank: 0, hint: '오류로 끝난 세션입니다. 열어서 무슨 일이 있었는지 볼 수 있고, 글을 보내면 다시 열립니다' },
 };
 
 // 필터 항목 = 카드 라벨과 **같은 순서·같은 이름**. 종전엔 카드가 '종료됨'인데 필터엔 그 칸이 없어

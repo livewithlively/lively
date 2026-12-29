@@ -26,9 +26,10 @@
 //   W16 enabled 가 불이 아님(문자열 · 없음) → 400 · 그대로
 //   W17 스위치 읽기 실패(칸 · 표 없음이 아닌 오류) → 읽는 함수는 던진다 · 화면용 읽기는 꺼짐으로 접는다 · 금지 도구 읽기도 던진다
 //   W21 다른 워크스페이스의 값은 읽히지 않는다 — 다른 워크스페이스가 꺼져 있어도 이 워크스페이스는 켜짐이고, 이 워크스페이스를 꺼도 다른 워크스페이스는 기본값(켜짐)이다
-//   W22 「애자일」 은 제 스위치가 따로 있다(#6666) — 기본은 꺼짐: 내 정보 false · 계획 도구 열둘이 세션에 없다 · 슬랙에서 가져오기 주소는 404
-//   W23 관리자가 애자일을 켠다 → 내 정보 true · 계획 도구가 선다 · 감사 기록 한 줄 · 에이전트 스위치는 그대로. 불이 아닌 값은 400
+//   W22 「애자일」 은 제 스위치가 따로 있다(#6666) — 기본은 켜짐(#6805): 내 정보 true · 계획 도구 열둘이 세션에 선다 · 슬랙에서 가져오기 주소가 열린다
+//   W23 관리자가 애자일만 끈다 → 내 정보 false · 계획 도구 열둘만 빠진다 · 주소는 404 · 감사 기록 한 줄 · 에이전트 스위치는 그대로. 불이 아닌 값은 400
 //   W24 애자일이 켜진 채 에이전트를 끄면 애자일도 꺼짐으로 읽힌다(계획의 기록이 함께 닫힌다)
+//   W25 설정 행이 없는 워크스페이스에서 애자일을 끔 → 바뀐 것으로 치고 감사 기록이 남는다(직접 끈 것을 뒤에 알아본다) · 다른 워크스페이스는 그대로
 import "../../scripts/test-apps-root.mjs";
 import "../../scripts/test-tmux-isolation.mjs";   // 터미널 모듈보다 먼저 — 시험이 실제 tmux 자리를 건드리지 않게
 import pg from "pg";
@@ -67,7 +68,7 @@ const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
 const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
 const { RECORD_TOOL_SPECS, RECORD_MCP_TOOL_NAMES } = await import(`${D}/capabilities/record-spec.js`);
 const { recordSwitchCapabilities } = await import(`${D}/capabilities/record-switch.js`);
-const { agentRecordEnabled, agentRecordEnabledSafe, agileEnabled, isAgileTool, recordSessionApplyEnabled, setAgentRecordEnabled } = await import(`${D}/v6/record/enabled.js`);
+const { agentRecordEnabled, agentRecordEnabledSafe, agileEnabled, isAgileTool, recordSessionApplyEnabled, setAgentRecordEnabled, setAgileEnabled } = await import(`${D}/v6/record/enabled.js`);
 const { deniedToolsOfJobApp, forbiddenToolsOfApp } = await import(`${D}/v6/record/denied-tools.js`);
 const { listAutoApproveToolIds } = await import(`${D}/org/delivery/auto-approve.js`);
 const { seedBuiltinApps } = await import(`${D}/apps/seed.js`);
@@ -87,7 +88,7 @@ let server;
 
 try {
   // ── W1 칸 · 표가 없는 DB ──
-  chk("★ W1 새로 올린 DB 는 켜짐이다(기본값) · 애자일은 꺼짐이다", (await agentRecordEnabled()) === true && (await agileEnabled()) === false);
+  chk("★ W1 새로 올린 DB 는 켜짐이다(기본값) · 애자일도 켜짐이다", (await agentRecordEnabled()) === true && (await agileEnabled()) === true);
   await itemsPool.query(`ALTER TABLE org_runtime_config DROP COLUMN agile`);
   chk("W1 애자일 칸만 아직 없는 DB(롤 창)에서는 에이전트 스위치를 따른다 — 쓰던 곳에서 앱이 사라지지 않게", (await agileEnabled()) === true);
   await itemsPool.query(`ALTER TABLE org_runtime_config DROP COLUMN agent_record`);
@@ -104,7 +105,7 @@ try {
 
   // ── W2 설정 행이 없는 워크스페이스 ──
   await itemsPool.query(`DELETE FROM org_runtime_config`);
-  chk("★ W2 설정 행이 없는 워크스페이스는 켜짐이다 · 애자일은 꺼짐이다", (await agentRecordEnabled()) === true && (await agileEnabled()) === false && (await itemsPool.query(`SELECT 1 FROM org_runtime_config`)).rowCount === 0);
+  chk("★ W2 설정 행이 없는 워크스페이스는 켜짐이다 · 애자일도 켜짐이다", (await agentRecordEnabled()) === true && (await agileEnabled()) === true && (await itemsPool.query(`SELECT 1 FROM org_runtime_config`)).rowCount === 0);
 
   // ── 준비 — 구성원 · 토큰 · 기록(서비스로 직접: 꺼져 있어도 표는 있다) ──
   const scopes = ["items", "context", "memory"], adminScopes = [...scopes, "admin", "runtime"];
@@ -215,35 +216,36 @@ try {
   const t1 = await toolNames(loginA), me1 = await call("GET", "/api/ui/me", loginA), tools1 = await call("GET", "/api/ui/org/tools", loginA), auto1 = await listAutoApproveToolIds();
   const humanOnly = RECORD_TOOL_SPECS.filter((s) => s.face === "human").map((s) => s.name);
   const SESSION_AGENT_TOOLS = ["session_agent_attach", "session_agent_detach", "session_agent"];
-  const AGILE = RECORD_MCP_TOOL_NAMES.filter(isAgileTool), HERE = RECORD_MCP_TOOL_NAMES.filter((n) => !isAgileTool(n));
-  chk("W12 켜짐 — 세션의 도구 목록에 기록 도구가 선다(서른두 개 — #5827 동적 설정의 피드백 · 회사 목표 포함 · 계획 도구 열둘은 애자일을 쓰는 곳에만) · 사람 화면 전용 일곱(#5827 1단계 노출 경고 포함)은 켜져 있어도 세션에 없다", RECORD_MCP_TOOL_NAMES.length === 44 && new Set(RECORD_MCP_TOOL_NAMES).size === 44 && HERE.length === 32 && HERE.every((n) => t1.names.includes(n)) && !AGILE.some((n) => t1.names.includes(n))
+  const AGILE = RECORD_MCP_TOOL_NAMES.filter(isAgileTool);
+  chk("W12 켜짐 — 세션의 도구 목록에 기록 도구가 선다(마흔네 개 — #5827 동적 설정의 피드백 · 회사 목표 · 애자일의 계획 도구 열둘 포함) · 사람 화면 전용 일곱(#5827 1단계 노출 경고 포함)은 켜져 있어도 세션에 없다", RECORD_MCP_TOOL_NAMES.length === 44 && new Set(RECORD_MCP_TOOL_NAMES).size === 44 && AGILE.length === 12 && RECORD_MCP_TOOL_NAMES.every((n) => t1.names.includes(n))
     //  #5827 4단계 — 세션에 에이전트를 붙이는 도구 셋도 같은 스위치에 묶인다(꺼진 곳의 목록에는 없다 · 격리 리뷰 4단계 R1 F6).
-    && SESSION_AGENT_TOOLS.every((n) => t1.names.includes(n) && !t0.names.includes(n)) && t1.names.length === t0.names.length + HERE.length + SESSION_AGENT_TOOLS.length
-    && humanOnly.length === 7 && !humanOnly.some((n) => t1.names.includes(n) || REC.has(n)), [t1.names.length, t0.names.length, HERE.filter((n) => !t1.names.includes(n)), AGILE.filter((n) => t1.names.includes(n)), humanOnly.filter((n) => t1.names.includes(n)), SESSION_AGENT_TOOLS.filter((n) => t0.names.includes(n) || !t1.names.includes(n))]);
-  chk("W12 켜짐 — 내 정보 true · 관리 화면의 도구 목록 · 자동 승인 목록에 기록 도구가 있다", me1.json?.agent_record === true && HERE.every((n) => tools1.json?.builtins?.some((b) => b.name === n)) && auto1.includes("mcp__lively__goal_get"), [me1.json?.agent_record, auto1.includes("mcp__lively__goal_get")]);
+    && SESSION_AGENT_TOOLS.every((n) => t1.names.includes(n) && !t0.names.includes(n)) && t1.names.length === t0.names.length + RECORD_MCP_TOOL_NAMES.length + SESSION_AGENT_TOOLS.length
+    && humanOnly.length === 7 && !humanOnly.some((n) => t1.names.includes(n) || REC.has(n)), [t1.names.length, t0.names.length, RECORD_MCP_TOOL_NAMES.filter((n) => !t1.names.includes(n)), humanOnly.filter((n) => t1.names.includes(n)), SESSION_AGENT_TOOLS.filter((n) => t0.names.includes(n) || !t1.names.includes(n))]);
+  chk("W12 켜짐 — 내 정보 true · 관리 화면의 도구 목록 · 자동 승인 목록에 기록 도구가 있다", me1.json?.agent_record === true && RECORD_MCP_TOOL_NAMES.every((n) => tools1.json?.builtins?.some((b) => b.name === n)) && auto1.includes("mcp__lively__goal_get"), [me1.json?.agent_record, auto1.includes("mcp__lively__goal_get")]);
   chk("W12 켜짐 — 금지된 결정 유형에 묶인 도구가 자율 실행에서 빠진다", JSON.stringify(await deniedToolsOfJobApp(APP)) === JSON.stringify(["refund_issue"]) && JSON.stringify(await deniedToolsOfJobApp(null)) === "[]", await deniedToolsOfJobApp(APP));
   const seed1 = await seedBuiltinApps();
   chk("W12 켜짐 — 부팅의 시딩이 agent-record 를 그대로 둔다(바뀐 것 없음 → 건너뜀 · 지우지 않는다)", seed1.skipped.includes("agent-record") && !seed1.retired.length && (await appIds()).includes("agent-record"), seed1);
 
   const offOneTool = await call("POST", "/api/ui/org/tool", loginA, { kind: "builtin", name: "goal_get", enabled: false });
   const t2 = await toolNames(loginA);
-  chk("W13 켜짐 — 관리자가 따로 꺼 둔 기록 도구 하나만 목록에 없다(스위치가 덮어쓰지 않는다)", offOneTool.status === 200 && !t2.names.includes("goal_get") && t2.names.includes("goal_propose") && t2.names.filter((n) => REC.has(n)).length === HERE.length - 1, [offOneTool, t2.names.filter((n) => REC.has(n)).length]);
+  chk("W13 켜짐 — 관리자가 따로 꺼 둔 기록 도구 하나만 목록에 없다(스위치가 덮어쓰지 않는다)", offOneTool.status === 200 && !t2.names.includes("goal_get") && t2.names.includes("goal_propose") && t2.names.filter((n) => REC.has(n)).length === RECORD_MCP_TOOL_NAMES.length - 1, [offOneTool, t2.names.filter((n) => REC.has(n)).length]);
 
   const again = await setSwitch(loginA, { enabled: true });
   chk("W15 같은 값으로 다시 저장하면 바뀐 것이 없다고 답하고 감사 기록이 늘지 않는다", again.status === 200 && again.json?.changed === false && again.json?.app === "unchanged" && (await audits()) === a0 + 1, [again, await audits()]);
 
   // ══════════ 애자일 — 제 스위치 ══════════
   const slackIn = (tok) => call("GET", "/api/ui/record/scrum/slack?channel=C1&from=2026-12-21&to=2026-12-21", tok), s0 = await slackIn(loginA);
-  chk("★ W22 애자일은 기본이 꺼짐이다 — 내 정보 false · 슬랙에서 가져오기 404", me1.json?.agile === false && s0.status === 404 && s0.json?.code === "not_enabled", [me1.json?.agile, s0]);
-  const badAgile = await setSwitch(loginA, { enabled: true, agile: "true" }), onAgile = await setSwitch(loginA, { enabled: true, agile: true });
+  chk("★ W22 애자일은 기본이 켜짐이다 — 내 정보 true · 슬랙에서 가져오기의 주소가 열린다", me1.json?.agile === true && s0.json?.code !== "not_enabled", [me1.json?.agile, s0]);
+  const badAgile = await setSwitch(loginA, { enabled: true, agile: "true" }), offAgile = await setSwitch(loginA, { enabled: true, agile: false });
   const tA = await toolNames(loginA), meA = await call("GET", "/api/ui/me", loginA), sA = await slackIn(loginA);
-  const agileAudits = (await itemsPool.query(`SELECT count(*)::int AS n FROM org_content_audit WHERE entity='org_runtime_config' AND after->'agile' = 'true'::jsonb`)).rows[0].n;
-  chk("★ W23 관리자가 애자일을 켠다 — 계획 도구 열둘이 서고 내 정보가 true 다 · 에이전트 스위치는 그대로 · 감사 기록 한 줄 · 불이 아닌 값은 400", badAgile.status === 400 && onAgile.status === 200 && onAgile.json?.changed === false && AGILE.length === 12 && AGILE.every((n) => tA.names.includes(n))
-    && meA.json?.agile === true && meA.json?.agent_record === true && sA.json?.code !== "not_enabled" && agileAudits === 1 && (await audits()) === a0 + 1, [badAgile.status, onAgile, AGILE.filter((n) => !tA.names.includes(n)), meA.json?.agile, sA.status, agileAudits]);
+  const agileAudits = (await itemsPool.query(`SELECT count(*)::int AS n FROM org_content_audit WHERE entity='org_runtime_config' AND after->'agile' = 'false'::jsonb`)).rows[0].n;
+  chk("★ W23 관리자가 애자일만 끈다 — 계획 도구 열둘만 빠지고 내 정보가 false 다 · 슬랙에서 가져오기 404 · 에이전트 스위치는 그대로 · 감사 기록 한 줄 · 불이 아닌 값은 400", badAgile.status === 400 && offAgile.status === 200 && offAgile.json?.changed === false && !AGILE.some((n) => tA.names.includes(n)) && tA.names.length === t2.names.length - AGILE.length
+    && meA.json?.agile === false && meA.json?.agent_record === true && sA.status === 404 && sA.json?.code === "not_enabled" && agileAudits === 1 && (await audits()) === a0 + 1, [badAgile.status, offAgile, AGILE.filter((n) => tA.names.includes(n)), [tA.names.length, t2.names.length], meA.json?.agile, sA, agileAudits]);
+  await setSwitch(loginA, { enabled: true, agile: true });
+  const agileBack = (await call("GET", "/api/ui/me", loginA)).json?.agile;
   await setSwitch(loginA, { enabled: false });
   const meOff = await call("GET", "/api/ui/me", loginA);
-  chk("W24 에이전트를 끄면 애자일도 꺼짐으로 읽힌다 · 다시 켜면 돌아온다", meOff.json?.agent_record === false && meOff.json?.agile === false && (await setSwitch(loginA, { enabled: true })).json?.enabled === true && (await agileEnabled()) === true, [meOff.json?.agent_record, meOff.json?.agile]);
-  await setSwitch(loginA, { enabled: true, agile: false });
+  chk("W24 애자일을 다시 켜면 돌아온다 · 에이전트를 끄면 애자일도 꺼짐으로 읽히고 에이전트를 켜면 함께 돌아온다", agileBack === true && meOff.json?.agent_record === false && meOff.json?.agile === false && (await setSwitch(loginA, { enabled: true })).json?.enabled === true && (await agileEnabled()) === true, [agileBack, meOff.json?.agent_record, meOff.json?.agile]);
   const a1 = await audits();
 
   // ══════════ 다른 워크스페이스 ══════════
@@ -252,6 +254,10 @@ try {
   installTenantResolver(() => currentTenant()?.id ?? null);
   await itemsPool.query(`INSERT INTO org_runtime_config(tenant_id, id, agent_record) VALUES($1, 1, false)`, [OTHER_WS]);
   chk("W21 다른 워크스페이스가 꺼져 있어도 이 워크스페이스는 켜짐이다", (await withTenant({ id: OTHER_WS, slug: "other" }, () => agentRecordEnabled())) === false && (await agentRecordEnabled()) === true);
+  await itemsPool.query(`DELETE FROM org_runtime_config WHERE tenant_id = $1`, [OTHER_WS]);
+  const inOther = (fn) => withTenant({ id: OTHER_WS, slug: "other" }, fn), offNoRow = await inOther(() => setAgileEnabled(false, OWNER, "pgt"));
+  const otherAudits = (await itemsPool.query(`SELECT count(*)::int AS n FROM org_content_audit WHERE tenant_id = $1 AND after->'agile' = 'false'::jsonb`, [OTHER_WS])).rows[0].n;
+  chk("★ W25 설정 행이 없는 워크스페이스에서 애자일을 꺼도 감사 기록이 남는다 · 이 워크스페이스는 켜진 채다", offNoRow.changed === true && otherAudits === 1 && (await inOther(agileEnabled)) === false && (await agileEnabled()) === true, [offNoRow, otherAudits]);
   await itemsPool.query(`DELETE FROM org_runtime_config WHERE tenant_id = $1`, [OTHER_WS]);
 
   // ══════════ S 관리자 세션의 바로 확정(#6107) — 사람이 화면에서만 켜고 끈다 ══════════

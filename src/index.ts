@@ -5,10 +5,12 @@ import "./boot/tenancy-env.js";
 //  (#4970) 셀프호스트 — 세션·화면 안 로그인·설치 확인이 그 사용자 몫 프로그램 폴더(~/.local/bin 의 claude 등)를 찾게 PATH 를 잇는다.
 //   tmux 서버가 이 프로세스의 PATH 를 물려받으므로 무엇이든 띄우기 전이어야 한다(boot/user-bin-path.ts 머리말).
 import "./boot/user-bin-path.js";
+import { createServer } from "node:http";
 import express from "express";
 import compression from "compression";
 import { compressionFilter } from "./http/compress.js";
 import { applyServerTimeouts } from "./boot/http-server-timeouts.js";
+import { listenMany } from "./boot/listen.js";
 import { BearerVerifier } from "./auth/bearer.js";
 import { registerLlmProxyRoutes } from "./ai-runs/routes.js";
 import { bearerWithResourceMetadata } from "./auth/http-auth.js";
@@ -65,7 +67,6 @@ import { stopMessenger } from "./messenger/index.js";
 import { shutdownAttachWorkers } from "./terminal/attach-worker-host.js"; // #2228 C안 — attach 워커 일괄 회수
 import { freezeExecTopology } from "./exec-topology.js";   // #2599 T2 — 실행 토폴로지를 부팅 때 한 번 확정
 import { hostCredentialPresent } from "./browser/routes.js";   // #5470 — 브라우저 답 앞단과 routes.ts 가 같은 판정을 쓴다
-import { askSessionForToken, handleAuthedAsk } from "./terminal/harness-io/ask-bridge.js";
 import { registerTransferFiles } from "./agent-runtime/transfer-files-routes.js";   // #6704
 
 // ★ 실행 토폴로지 확정(#2599 T2) — 「이 세션이 어디서 도나」를 여기서 **한 번** 정하고, 그 뒤 어느 코드도
@@ -126,6 +127,7 @@ console.log(`[boot] ${installTenantBinding()}`);
   const { registerGatewayCapabilities } = await import("./sessions/gateway-capabilities.js");
   const { materializeMemberGit } = await import("./org/credentials/git-credential-materialize-gateway.js");
   const { resolveGitSecret, leaseGitSecretForNode } = await import("./org/credentials/git-credential-store.js");
+  const { hasSessionSecrets } = await import("./org/credentials/session-secret.js");
   const { getMember } = await import("./org/store.js");
   const { buildInstallBundle } = await import("./org/delivery/publish.js");
   const { SEED_HARNESSES } = await import("./terminal/member-kit-seed.js");
@@ -154,7 +156,7 @@ console.log(`[boot] ${installTenantBinding()}`);
     lost: async (id: string) => void await (await import("./agent-runtime/execution-watch.js")).promptForLost(id),
     leaving: async (ids: string[]) => (await import("./agent-runtime/execution-watch.js")).leaving(ids),
   };
-  registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberAiConnectorsPolicy, assertCloudCompute,
+  registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberHasSessionSecrets: hasSessionSecrets, memberAiConnectorsPolicy, assertCloudCompute,
     mintAppToken, materializeAppAssets: materializeAppAssets as never,
     harnessSeat: { ensure: ensureHarnessSeat, drop: dropProbeSeat },
     outboxHost: { pick: sessionHostTargetFor, rpc: nodeRpc, defersHere: gatewayDefersHere },
@@ -169,17 +171,6 @@ console.log(`[boot] ${installTenantBinding()}`);
 }
 
 const app = express();
-
-// 세션 컨테이너의 안티그래비티 훅이 승인 답을 받는 입구. 런타임 버스는 DB·테넌트 문맥을
-// 쓰지 않는다. 컨테이너 루프백 경로에는 테넌트 서명 헤더가 없으므로 테넌트 미들웨어 앞에 둔다.
-// 본문을 읽기 전에 토큰을 검사하고, 본문의 session 은 토큰이 가리키는 세션으로 덮어쓴다.
-app.post("/api/agent/ask",
-  (req, res, next) => { if (askSessionForToken(String(req.headers["x-lively-ask"] || ""))) next(); else res.status(403).json({ ok: false }); },
-  express.json({ limit: "256kb" }),
-  async (req, res) => {
-    const out = await handleAuthedAsk(String(req.headers["x-lively-ask"] || ""), req.body);
-    res.status(out.status).json(out.body);
-  });
 
 // ★★ 테넌트 컨텍스트를 **가장 바깥**에서 연다(#1437 v1 5단계). 라우터마다 붙이면 새로 만든 라우터가
 //  빠지고, 빠뜨림이 곧 유출인 구조는 사람 규율로 못 지킨다. 웹훅(아래)보다도 앞이다 — 그 경로도
@@ -459,10 +450,13 @@ await Promise.race([ensureInviteOnlyColumn(), new Promise((r) => setTimeout(r, 3
 
 // #6704 세션의 컴퓨터 옮기기 · 끊긴 컴퓨터 이어받기. 노드가 붙기 전에 이어야 첫 임대 갱신에 답한다.
 await import("./agent-runtime/execution-watch.js").then((m) => m.bindExecution()).catch((err) => logger.error({ err }, "[execution] 세션 이동을 잇지 못했다 — 옮기기와 이어받기는 닫혀 있다"));
+// #6827 격리 실행에서 혼자 사라진 세션을 그 자리에서 다시 연다. 노드가 붙기 전에 이어야 첫 목록부터 견준다. 잇지 못하면 중앙의 이어받기만 남는다.
+await import("./agent-runtime/reopen-in-place.js").then((m) => m.bindReopening()).catch((err) => logger.error({ err }, "[execution] 사라진 세션의 자동 다시 열기를 잇지 못했다"));
 // #6667 메신저 대화 · 실행 — 신원 · 메신저 · 실행 코어를 잇는다. 요청을 받기 전에 한다(agent-runtime/connect.ts 머리말). 잇지 못해도 부팅은 간다 — 대화 방식만 닫혀 있고 종전 경로는 그대로다.
 await import("./agent-runtime/connect.js").then((m) => m.connectAgentRuntime()).catch((err) => logger.error({ err }, "[agent-runtime] 대화 · 실행을 잇지 못했다 — 대화 방식은 닫혀 있다"));
 
-const server = app.listen(PORT, BIND_HOST, () => {
+const server = createServer(app);
+server.once("listening", () => {
   logger.info(`Lively gateway listening on ${BIND_HOST}:${PORT}/mcp`);
   // 부팅 하우스키핑(#1313 R17) — 종전 이 콜백의 ~120줄 .then 체인. 스텝 선언(이름·게이트·순서)·스키마 직렬
   //  체인(boot/schemas.ts)·LIVELY_NO_SCHEDULER 게이트 단일 판정은 전부 boot/housekeeping.ts 소유.
@@ -475,3 +469,4 @@ server.on("error", (err) => {
   logger.error({ err }, `listen failed on :${PORT} — 스키마 마이그레이션 미실행, 종료`);
   process.exit(1);
 });
+listenMany(server, PORT, BIND_HOST);   // 새 연결을 한 바퀴에 여럿 받는다(#6706 — boot/listen.ts 머리말)

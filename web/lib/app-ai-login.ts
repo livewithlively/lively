@@ -117,7 +117,7 @@ export async function runAppAiLogin(o: {
     try { return readAppLoginReply(await o.bridge.aiLogin({ harness: o.key, purpose })); }
     catch (_) { return { ok: false, reason: 'failed', error: '', cancelled: false }; }
   };
-  const failed = (r: { error: string }): AppLoginOutcome => ({ state: 'failed', error: r.error || '로그인하지 못했어요.' });
+  const failed = (r: { error: string }): AppLoginOutcome => ({ state: 'failed', error: r.error || '로그인하지 못했습니다. 다시 시도하세요.' });
   let want = false;
   if (o.withHeadless) { try { want = headlessWanted(await o.readHeadless(), o.key); } catch (_) { want = false; } }
   if (!alive()) return { state: 'cancelled' };
@@ -191,7 +191,7 @@ export async function runAppTool(o: { key: string; bridge: AppToolBridge; alive?
   const r = readAppLoginReply(raw);
   if (r.ok) return { state: 'ready', installed: (raw as Record<string, unknown>).installed === true };
   if (r.cancelled) return { state: 'cancelled' };
-  return { state: 'failed', error: r.error || '이 컴퓨터에 설치하지 못했어요.' };
+  return { state: 'failed', error: r.error || '이 컴퓨터에 설치하지 못했습니다. 다시 시도하세요.' };
 }
 
 // ── 이 PC 에 남기는 로그인 (#6237, 상민 2026-12-14 «당연히 앱에서 AI 로그인하면 그 PC 에도 반영돼야지 · AI 로그인은 PC 에 한 번») ──

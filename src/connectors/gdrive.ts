@@ -15,7 +15,8 @@
 // ⚠ 증분 since / folders id 는 q 문자열에 보간되므로 STRICT 검증(인젝션 가드) — 형식 불일치면 해당 절을 생략한다.
 import { Readable } from "node:stream";
 import type { Connector, RawItem, BackfillOpts } from "./types.js";
-import { resolveConnectorConfig } from "./config.js";
+import { boundCollector, resolveConnectorConfig } from "./config.js";
+import { perTenantState } from "../org/tenant-context.js";
 import { googleAccessToken } from "./google-auth.js";
 import { extractOoxml, printableRatio, ooxmlKindFromMime } from "./ooxml.js";
 import { makeProgressLogger } from "./progress-log.js";
@@ -287,7 +288,7 @@ async function fetchBodyText(file: DriveFile, signal?: AbortSignal): Promise<str
 
 // ── on-demand 아티팩트 페치(SPI Connector.fetchArtifact) — distill 시점에 공용 source_artifact 도구가 호출. ──
 //  원본 바이트를 스트림으로 반환(도구가 짧은 TTL 임시경로에 저장 → 세션 Read → GC). 저장·정책은 도구 책임, 여기선 페치만.
-//  externalId = 소스 external_id 원문(gdrive 는 Drive file id 그대로). 삭제/이동/권한상실 = null(도구가 unavailable→skip).
+//  externalId = 소스 external_id 원문(gdrive 는 Drive file id 그대로). 이 연결로 보이지 않는 파일 = null(404). 그 밖의 실패는 던진다.
 //  ⚠ 크기 캡은 도구가 강제(size 힌트 + 스트리밍 abort) — 커넥터는 상한 미적용(대용량도 스트림으로 흘려보냄).
 export async function gdriveFetchArtifact(
   externalId: string,
@@ -298,8 +299,7 @@ export async function gdriveFetchArtifact(
   if (res.status === 404) { await res.body?.cancel().catch(() => {}); return null; } // 삭제/이동 → unavailable
   if (!res.ok || !res.body) {
     await res.text().catch(() => "");
-    console.warn(`gdrive: fetchArtifact 실패 ${externalId}: ${res.status}`);
-    return null;
+    throw new Error(`gdrive 파일 내려받기 HTTP ${res.status}`);
   }
   const mime = res.headers.get("content-type")?.split(";")[0]?.trim() || "application/octet-stream";
   const clen = Number(res.headers.get("content-length"));
@@ -312,11 +312,11 @@ export async function gdriveFetchArtifact(
 
 // 폴더 id → 폴더명 (#2416). 파일마다 부르지 않고 **폴더당 1회**만 조회해 캐시한다(폴더 수는 파일 수보다 훨씬 적다).
 //  실패·부재는 빈 문자열로 수렴 — 채널을 못 정했다고 파일 수집을 멈추지 않는다.
-const folderNameCache = new Map<string, string>();
+const folderNames = perTenantState(() => new Map<string, string>());   // 읽을 수 있는 폴더는 계정마다 다르다(수집기 번호 + 폴더 id)
 async function folderNameOf(id: string | undefined): Promise<string> {
   const fid = String(id ?? "").trim();
   if (!fid || !DRIVE_ID.test(fid)) return "";
-  const hit = folderNameCache.get(fid);
+  const known = folderNames(), key = `${boundCollector()?.id ?? ""}:${fid}`, hit = known.get(key);
   if (hit !== undefined) return hit;
   let name = "";
   try {
@@ -328,7 +328,7 @@ async function folderNameOf(id: string | undefined): Promise<string> {
   } catch (e) {
     console.warn(`gdrive: 폴더명 조회 실패(채널 없이 진행) ${fid}: ${(e as Error).message}`);
   }
-  folderNameCache.set(fid, name);   // 실패도 캐시 — 같은 폴더로 매번 재시도하지 않는다
+  known.set(key, name);   // 실패도 캐시 — 같은 폴더로 매번 재시도하지 않는다
   return name;
 }
 

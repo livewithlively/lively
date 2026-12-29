@@ -27,13 +27,17 @@
 .v2-trash .mono { flex: none; font: 600 11.5px/1 "SF Mono", ui-monospace, Menlo, Consolas, monospace; color: var(--muted-head); }
 /* 묶음 덩이 — 세션은 있던 프로젝트로, 프로젝트는 그 자신이 한 덩이 */
 .v2-trash-grp { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--bg); }
-.v2-trash-grp .gh { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px; background: var(--bg-tint); border-bottom: 1px solid var(--line-row); }
-.v2-trash-grp .gh b { font-size: 13.5px; font-weight: 800; color: var(--ink-sub); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.v2-trash-grp .gh .c { flex: none; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.v2-trash-gh { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px; background: var(--bg-tint); border-bottom: 1px solid var(--line-row); }
+.v2-trash-gh b { font-size: 13.5px; font-weight: 800; color: var(--ink-sub); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-trash-gh .btn-text { flex: none; white-space: nowrap; }
+.v2-trash-gh .c { flex: none; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .v2-trash-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-bottom: 1px solid var(--line-row); color: var(--ink-sub); font-size: 13px; }
 .v2-trash-row:last-child { border-bottom: 0; }
 .v2-trash-row:hover { background: var(--bg-tint); }
 .v2-trash-row .sel { margin: 0; flex: none; }
+.v2-trash-row .tw, .v2-trash-row .sub { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.v2-trash-row .sub { flex: none; }
+.v2-trash-more { display: none; }
 .v2-trash-row .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 700; color: var(--ink); text-decoration: none; }
 .v2-trash-row a.t:hover { color: var(--blue); }
 .v2-trash-row.p { min-height: 48px; }
@@ -92,11 +96,64 @@
 @media (max-width: 900px) {
   .v2-trash-know { flex-direction: column; align-items: stretch; }
   .v2-trash-klist { width: auto; max-width: none; max-height: 300px; overflow-y: auto; }
-  .v2-trash-row { flex-wrap: wrap; padding-block: 6px; }
-  .v2-trash .v2-bin-top { flex-wrap: wrap; }
+}
+/* 태블릿 · 펼친 아이폰 듀오 — 「지난 세션」처럼 탭과 찾기를 한 줄에 놓는다. 찾기를 제목 옆에 두면 설명의 끝 낱말만 다음 줄로 떨어진다. */
+@media (min-width: 641px) and (max-width: 900px) {
+  .v2-trash { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; }
+  .v2-trash > * { grid-column: 1 / -1; min-width: 0; }
+  .v2-trash > .v2-bin-top { display: contents; }
+  .v2-trash > .v2-bin-top > div:first-child { grid-area: 1 / 1 / auto / -1; }
+  .v2-trash > .v2-trash-seg { grid-area: 2 / 1; justify-self: start; }
+  .v2-trash .v2-trash-tools { grid-area: 2 / 2; justify-content: flex-end; margin-top: 22px; }
+  .v2-trash .v2-trash-tools > .v2-bin-search { flex: 0 1 180px; min-width: 0; }
+  .v2-trash .v2-trash-tools > .v2-bin-emptyb { flex: none; }
 }
 
 /* 폰 — 셸의 고른 알약 효과(lib/selection-motion.ts) 위에서 글자색을 지킨다 */
 @media (max-width: 640px) {
+  .v2-trash.v2-binpage { padding-top: 16px; }
+  .v2-trash-grp { border: 0; border-radius: 0; overflow: visible; }
+  .v2-trash-gh { min-height: 44px; padding: 0; background: none; font-size: 14px; }
+  .v2-trash-gh > svg { display: none; }
+  .v2-trash-gh b { font-size: 14px; }
+  .v2-trash-gh .btn-text { flex: none; min-height: 36px; padding-inline: 0; font-size: 13px; color: var(--muted); }
+  /* 한 줄 = 고르기 · 이름 / 덧붙인 말 · 버린 때 · 메뉴 */
+  .v2-trash-row, .v2-trash-row.p { min-height: 64px; gap: 0; padding: 9px 0; box-sizing: border-box; }
+  .v2-trash-row:hover { background: none; }
+  .v2-trash-row .sel, .v2-trash-file .ck .sel, .v2-trash-klist .kr .sel { width: 20px; height: 20px; }
+  .v2-trash-row .sel { margin-right: 16px; }
+  .v2-trash-row > svg { display: none; }
+  .v2-trash-row > .v2-bin-gt { min-width: 24px; min-height: 40px; margin-left: -6px; }
+  .v2-trash-row .tw { flex: 1 1 0; flex-direction: column; align-items: stretch; gap: 2px; }
+  .v2-trash-row .t, .v2-trash-row.p .t { font-size: 16px; font-weight: 600; line-height: 22px; }
+  .v2-trash-row .sub { gap: 6px; }
+  .v2-trash-row .chip { padding: 0; border: 0; font-size: 13px; line-height: 18px; }
+  .v2-trash-row .m { font-size: 13px; line-height: 18px; }
+  .v2-trash-row > .sp, .v2-trash-row > .acts, .v2-trash-file .f > .btn-text, .v2-trash-file .f > .sp { display: none; }
+  .v2-trash-row > .w { min-width: 0; padding-left: 12px; font-size: 13px; }
+  .v2-trash-more { display: inline-grid; flex: none; width: 36px; height: 44px; margin-right: -8px; opacity: 1; font-size: 18px; }
+  .v2-trash-kids { margin: 0 0 10px 36px; }
+  /* 자료 — 큰 빈 그림 칸 대신 같은 두 줄 목록 */
+  .v2-trash-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .v2-trash-file { flex-direction: row; align-items: center; min-height: 64px; border: 0; border-bottom: 1px solid var(--line-row); border-radius: 0; overflow: visible; }
+  .v2-trash-file .th { position: static; order: 0; flex: none; width: 76px; height: 40px; background: none; justify-content: flex-start; }
+  .v2-trash-file .ck { position: static; order: -1; width: 36px; justify-content: flex-start; }
+  .v2-trash-file .ext { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border-radius: 9px; background: var(--gray-bg-2); font-size: 10px; letter-spacing: 0; }
+  .v2-trash-file .bd { flex: 1 1 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 0; padding: 0 0 0 12px; }
+  .v2-trash-file .bd .t { grid-column: 1 / 3; font-size: 16px; font-weight: 600; line-height: 22px; }
+  .v2-trash-file .f { grid-column: 1; grid-row: 2; margin: 0; }
+  .v2-trash-file .bd .s { grid-column: 2; grid-row: 2; font-size: 13px; line-height: 18px; }
+  .v2-trash-file .bd .s::before { content: "·"; margin: 0 5px; color: var(--muted-2); }
+  .v2-trash-file .f .m { font-size: 13px; line-height: 18px; }
+  /* 지식 — 읽기 칸의 단추가 글 사이에서 꺾이지 않게 제 줄에 */
+  .v2-trash-klist .kr { gap: 16px; }
+  .v2-trash-klist .kb .t { font-size: 16px; font-weight: 600; line-height: 22px; }
+  .v2-trash-klist .kb .s { font-size: 13px; line-height: 18px; }
+  .v2-trash-read { padding: 16px; }
+  .v2-trash-read .hd { flex-wrap: nowrap; }
+  .v2-trash-read .by { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .v2-trash-read .hd > :is(.btn, .btn-text) { flex: none; white-space: nowrap; padding-inline: 10px; }
+  .v2-trash-read .hd > .sp { flex: 1 0 0; }
+  .v2-trash-read h2 { font-size: 20px; }
   :root[data-theme="light"] .v2-trash-seg.lv-selection-motion > .v2-trash-segb.on { color: var(--ink); }
 }

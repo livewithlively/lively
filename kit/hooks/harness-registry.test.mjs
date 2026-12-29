@@ -281,7 +281,7 @@ const eqPath = (n, got, want) => eq(n, slash(got), want);
   eq("E11[E16] opencode 엔 skill 툴이 있다", toolMatcher("opencode", "skill"), "skill");
   // #1689 — antigravity 의 MCP 는 어댑터 정규화 계약(call_mcp_tool → mcp__<server>__<tool>) 위에서 claude 형이다.
   eq("E12[E33] antigravity MCP matcher(정규화 후 claude 형)", mcpMatcher("antigravity", "lively"), "mcp__lively__.*");
-  eq("E13[E33] antigravity 편집 matcher(실측 이름)", toolMatcher("antigravity", "edit"), "write_to_file|replace_file_content");
+  eq("E13[E33] antigravity 편집 matcher(실측 이름)", toolMatcher("antigravity", "edit"), "write_to_file|replace_file_content|write_file|edit_file");
   eq("E14[E33] antigravity 엔 Skill 툴이 없다(null)", toolMatcher("antigravity", "skill"), null);
 }
 
@@ -316,7 +316,7 @@ const eqPath = (n, got, want) => eq(n, slash(got), want);
 {
   const edit = allToolNames("edit");
   // E24 합집합 — 어느 하네스에서 온 이름이든 편집으로 인정해야 한다(이름 공간이 겹치지 않아 가산적).
-  const wantEdit = ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "edit", "write", "write_to_file", "replace_file_content"];
+  const wantEdit = ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "edit", "write", "write_to_file", "replace_file_content", "write_file", "edit_file"];
   const missEdit = wantEdit.filter((t) => !edit.has(t));
   missEdit.length ? bad("H1[E24] 편집 툴 합집합이 전 하네스를 덮음", `빠짐: ${missEdit.join(",")}`)
     : ok("H1[E24] 편집 툴 합집합이 전 하네스를 덮음");

@@ -36,7 +36,7 @@ export async function visibilityAxesPanel(detail, opts: { bare?: boolean; onChan
     el('div', { class: 'card' },
       el('p', { class: 'muted', text:
         '맥락 유형별로 공개범위 기능을 쓸지 정합니다. 끄면 그 유형은 조직 전원에게 공개됩니다(종전 동작). ' +
-        '개별 항목을 잠그는 것은 각 화면에서 하세요 — 여기서는 기능 자체를 켜고 끕니다.' }),
+        '항목 하나를 잠그려면 그 화면에서 하세요. 여기서는 기능 자체를 켜고 끕니다.' }),
       el('div', { class: 'vax-list' }, ...rows)),
   ));
 }
@@ -58,9 +58,9 @@ function projectAccessBox(access: { mode: string; enforced: boolean }, reload: (
       b.disabled = true;
       try {
         await api('/api/ui/v6/project-access', { method: 'POST', body: JSON.stringify({ mode: o.mode }) });
-        toast(`새 프로젝트 공개 방식을 «${o.title}» 로 바꿨습니다 — 이미 있는 프로젝트는 그대로입니다.`);
+        toast(`새 프로젝트의 공개 방식을 [${o.title}](으)로 바꿨습니다. 이미 있는 프로젝트는 그대로입니다.`);
         reload();
-      } catch (e: any) { b.disabled = false; toast('설정을 바꾸지 못했습니다 — ' + e.message, true); }
+      } catch (e: any) { b.disabled = false; toast('설정을 바꾸지 못했습니다. ' + e.message, true); }
     };
     return b;
   };
@@ -69,10 +69,10 @@ function projectAccessBox(access: { mode: string; enforced: boolean }, reload: (
       el('span', { class: 'muted', text: '이 워크스페이스에서 새로 만드는 프로젝트를 누가 보는지 정합니다.' })),
     el('div', { class: 'pax-opts', role: 'radiogroup', 'aria-label': '새 프로젝트 공개 방식' }, ...ACCESS_MODE_OPTIONS.map(opt)),
     el('p', { class: 'pax-note muted', text:
-      '이미 있는 프로젝트의 공개 범위는 바뀌지 않습니다 — 새로 만드는 프로젝트의 기본값만 바뀝니다. ' +
+      '이미 있는 프로젝트의 공개 범위는 바뀌지 않습니다. 새로 만드는 프로젝트의 기본값만 바뀝니다. ' +
       '프로젝트 하나의 공개 범위는 그 프로젝트를 만든 사람이 프로젝트 화면의 [공유]에서 바꿉니다.' }),
     access.enforced ? null : el('p', { class: 'pax-note pax-warn', text:
-      '지금은 아래 «프로젝트» 공개범위가 꺼져 있어 모든 프로젝트를 전원이 봅니다 — 이 설정이 적용되려면 그 항목을 켜세요.' }),
+      '지금은 아래 [프로젝트] 공개 범위가 꺼져 있어 모든 프로젝트를 모두가 봅니다. 이 설정을 적용하려면 그 항목을 켜세요.' }),
     access.enforced ? existingRow(existing, reload) : null);
 }
 
@@ -96,7 +96,7 @@ function existingRow(ex: ExistingOpen | null | undefined, reload: () => void): H
     el('div', { class: 'pax-existing-t' },
       el('b', { text: '기존 프로젝트' }),
       //  «전체 공개인 N건» 이라고 하지 않는다 — 이 수에는 아직 풀리지 않은 초안(이미 만든 사람만 본다)과 잠긴 리스트 안의 프로젝트도 든다.
-      el('span', { class: 'muted', text: `초대제가 아닌 프로젝트가 ${ex.open}건 있습니다 — 위 설정은 새 프로젝트에만 적용됩니다.` + excludedNote })),
+      el('span', { class: 'muted', text: `초대한 사람만 보는 방식이 아닌 프로젝트가 ${ex.open}건 있습니다. 위 설정은 새 프로젝트에만 적용됩니다.` + excludedNote })),
     btn);
 }
 
@@ -107,7 +107,7 @@ function confirmCloseExisting(ex: ExistingOpen, reload: () => void): void {
   const back = overlayBox('기존 프로젝트를 초대제로 바꾸기',
     el('div', { class: 'vax-warn' },
       el('b', { text: `프로젝트 ${ex.open}건이 만든 사람과 팀원에게만 보이게 됩니다` }),
-      el('span', { text: '팀원이 아닌 구성원의 목록과 검색에서는 그 순간 사라집니다 — 관리자도 남의 프로젝트는 못 봅니다. 되돌리는 단추는 없습니다. 다시 열려면 프로젝트마다 만든 사람이 [공유]에서 «전체 공개» 로 바꿉니다.' })),
+      el('span', { text: '팀원이 아닌 구성원의 목록과 검색에서 바로 사라집니다. 관리자도 다른 사람의 프로젝트를 볼 수 없습니다. 한 번에 되돌릴 수 없습니다. 다시 공개하려면 프로젝트마다 만든 사람이 [공유]에서 [전체 공개]로 바꿔야 합니다.' })),
     el('ul', { class: 'vax-samples' },
       ...top.map((c) => el('li', { text: `${c.display_name || c.member_id} — ${c.count}건` })),
       ex.by_creator.length > top.length ? el('li', { class: 'muted', text: `외 ${ex.by_creator.length - top.length}명` }) : null),
@@ -123,7 +123,7 @@ function confirmCloseExisting(ex: ExistingOpen, reload: () => void): void {
       back.remove();
       toast(`기존 프로젝트 ${Number(r && r.converted) || 0}건을 초대제로 바꿨습니다.`);
       reload();
-    } catch (e: any) { go.disabled = false; toast('바꾸지 못했습니다 — ' + e.message, true); }
+    } catch (e: any) { go.disabled = false; toast('바꾸지 못했습니다. ' + e.message, true); }
   };
 }
 
@@ -144,12 +144,12 @@ function axisRow(a, reload) {
   sw.onclick = async () => {
     if (!a.on) {                      // 켜기 — 좁히는 방향이라 새로 공개되는 게 없다. 확인 없이 바로.
       try { await api('/api/ui/vis/axes', { method: 'POST', body: JSON.stringify({ axis: a.axis, on: true }) }); reload(); }
-      catch (e: any) { toast('설정을 바꾸지 못했습니다 — ' + e.message, true); }
+      catch (e: any) { toast('설정을 바꾸지 못했습니다. ' + e.message, true); }
       return;
     }
     if (!a.locked) {                  // 끄지만 잠긴 게 없다 — 공개될 것이 없으므로 확인도 필요 없다.
       try { await api('/api/ui/vis/axes', { method: 'POST', body: JSON.stringify({ axis: a.axis, on: false }) }); reload(); }
-      catch (e: any) { toast('설정을 바꾸지 못했습니다 — ' + e.message, true); }
+      catch (e: any) { toast('설정을 바꾸지 못했습니다. ' + e.message, true); }
       return;
     }
     confirmDisable(a, reload);        // 공개 사건 — 무엇이 열리는지 보여주고 받는다.
@@ -181,6 +181,6 @@ function confirmDisable(a, reload) {
       await api('/api/ui/vis/axes', { method: 'POST', body: JSON.stringify(
         { axis: a.axis, on: false, confirm: true, reason: reasonI.value.trim() || undefined }) });
       back.remove(); reload();
-    } catch (e: any) { go.disabled = false; toast('끄지 못했습니다 — ' + e.message, true); }
+    } catch (e: any) { go.disabled = false; toast('끄지 못했습니다. ' + e.message, true); }
   };
 }

@@ -90,7 +90,7 @@ function dashChoicePopover(anchor, title, options, current, onPick) {
   for (const [k, label] of options) {
     const row = el('button', { class: 'dash-pop-opt' + (k === current ? ' sel' : ''), type: 'button' },
       el('span', { class: 'dash-pop-name', text: label }),
-      k === current ? el('span', { class: 'dash-pop-check', text: '✓' }) : null);
+      k === current ? el('span', { class: 'dash-pop-check', glyph: '✓' }) : null);
     row.onclick = () => { close(); onPick(k); };
     panel.append(row);
   }

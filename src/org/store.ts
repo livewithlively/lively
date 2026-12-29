@@ -47,7 +47,7 @@ export type {
 
 // ── auth_token(발급·회수·유효권한·인증 핫패스) ──
 export {
-  mintToken, listTokens, revokeToken, computeEffectiveScopes, verifyDbToken, memberHasActiveToken,
+  mintToken, listTokens, revokeToken, computeEffectiveScopes, verifyDbToken, memberHasActiveToken, GUEST_TOKEN_LABEL,
 } from "./store/tokens.js";
 export type { TokenMeta } from "./store/tokens.js";
 

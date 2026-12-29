@@ -33,7 +33,7 @@ private final class DockWorkspaceController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = UIColor(named: "LaunchBackground") ?? .systemBackground
         let content = LivelyPhoneContentController(bridge: bridge)
         let navigation = LivelyPhoneNavigationController(rootViewController: content)
         phoneNavigation = navigation

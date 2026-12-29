@@ -18,7 +18,7 @@ import { auditOrgContent } from "../v6/content-audit.js";
 import { sessionFootprint, purgeFootprint, type PurgeSelection } from "../v6/session-footprint-store.js";
 import { projectDirOnThisHost } from "../terminal/session-project.js";   // #1850 — 완전 삭제한 프로젝트의 폴더(첨부·자료 파일)
 import { rm as fsRm } from "node:fs/promises";   // #1850 P2 — 이 세션이 남긴 것   // #1850 — 삭제 '사실'만 남긴다(내용 없이)
-import { appendOrAdoptSessionLog, adoptVerifiedTo, stampTaskSession, firstUserPromptTitle, sessionLogWatermark, sessionOwner, sessionRegistryOwner, sessionParent, sessionHarness, sessionTitle, readSessionLog, listSessionsForOwnerPage, listSessionsForProject, listSubagentsForSession, purgeSessionLog, isSessionPurged, type SessionListRow } from "../v6/session-log-store.js";
+import { appendOrAdoptSessionLog, adoptVerifiedTo, stampTaskSession, firstUserPromptTitle, sessionLogWatermark, sessionLogPlace, sessionOwner, sessionRegistryOwner, sessionParent, sessionHarness, sessionTitle, readSessionLog, listSessionsForOwnerPage, listSessionsForProject, listSubagentsForSession, purgeSessionLog, isSessionPurged, isConversationPurged, type SessionListRow } from "../v6/session-log-store.js";
 import { helperIdsOf, helperLogKeys, markHelperRows } from "./connect-helper.js";   // #5999 — 연결 도우미의 기록 줄도 숨긴다
 import { trashMapFor } from "./session-trash.js";   // #1851 — 내 세션 목록에 휴지통 표식
 import { sessionConvsFor, convsTakenByOtherSession, convUuidsForBoxes, nodeSessionMapFor } from "./session-state.js";   // #2233 — 한 박스가 갈아탄 대화 사슬
@@ -57,11 +57,13 @@ import { createSession, editSession, sharedRoot } from "../terminal/terminal-ses
 import { ensureMemberOsUser } from "../terminal/profiles.js";   // #6302 — 중앙 codex 대화를 그 사람 자리에서 잇는다
 import { ensureCodexRollout, forkHomes } from "../terminal/session-fork-copy.js";
 import { autoNameUnnamedSession } from "./session-autoname.js";
-import { nodeRpc, nodeOnline, nodeSupports, isSelfNode, liveNodes, memberNode, nodeSessionGone } from "../node/registry.js";
+import { nodeRpc, nodeOnline, nodeSupports, isGuestNode, isSelfNode, liveNodes, memberNode, nodeSessionGone, nodeSessionRow } from "../node/registry.js";
 import { getNode } from "../node/store.js";
+import { guestEnded } from "../node/guest.js";
 import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
 import { launchSession } from "../terminal/session-launch.js";   // #6089 — 기록만 남은 대화를 원래 컴퓨터(노드)에서 잇는다
 import { createKeyedSerializer } from "../terminal/restore-adopt.js";
+import { restoreKey, restoreSerial } from "../terminal/restore-line.js";
 import { archivedResumeStart, archivedResumeDecide, askable, openLiveReply, pickProbeTargets, RESUMABLE_ON_NODE, type NodeFacts, type ProbeAnswer, type Refusal } from "./archived-resume.js";
 import path from "node:path";
 import { getSessionState, sessionStateByClaudeUuid, updateSessionStateMeta, setClaudeSessionId, setNodeSessionMap } from "./session-state.js";
@@ -73,21 +75,34 @@ export { checkAppendGate, type AppendGateInput };
 
 type CaptureRow = { read_only: boolean; incognito: boolean; owner: string; node_id?: string | null };
 /**
- * 보낸 실행 세션이 정하는 두 가지 — 받아도 되는 모드인가(#5048)와 어느 컴퓨터의 기록인가(#6820).
+ * 보낸 실행 세션이 정하는 세 가지 — 받아도 되는 모드인가(#5048), 어느 컴퓨터의 기록인가(#6820), 그 세션이 이미 떠난 자리에서 왔나(#6706).
  *  격리 실행 안의 훅은 제 컴퓨터의 이름을 몰라 빈 이름, 곧 중앙의 이름으로 보낸다. 그대로 쌓으면 옮기기와 이어받기가 그 컴퓨터의 이름으로 찾다가
  *  기록이 없다고 본다. 어디서 도는지는 세션 행이 안다. 훅이 밝힌 이름(given)이 먼저이고, 남의 세션이면 채우지 않는다.
+ *  left — 격리 실행의 훅은 세션이 옮겨 가도 죽지 않는 토큰을 쓴다(guest = 그 토큰이 심긴 격리 실행). 중앙이 이어받을 때 옛 자리는 지킴이가 멈춰 세우지만
+ *   (node/lease-guard.ts), 그것이 늦으면 옛 자리의 답이 뒤늦게 온다. 받으면 지금 자리의 기록 뒤에 섞이거나, 이름을 밝힌 것이면 그 기록을 가져간다. 그 둘째 겹이다.
  *  조회 실패는 삼키지 않는다(fail-closed) — 프라이버시 게이트라 «모르겠으니 normal» 로 받으면 안 된다. 500 이면 훅이
  *   다음 턴에 다시 보내고 offset-CAS 가 이어 준다. lookup · nameOf 는 테스트 주입용.
  */
 export async function requestCapture(
-  req: Pick<express.Request, "headers">, requester: string, given: string,
+  req: Pick<express.Request, "headers">, requester: string, given: string, guest?: string,
   lookup: (id: string) => Promise<CaptureRow | undefined> = getSessionState,
   nameOf: (nodeId: string | null | undefined) => string = memberNode,
-): Promise<{ mode: SessionMode; nodeId: string }> {
+): Promise<{ mode: SessionMode; nodeId: string; left: boolean }> {
   const execution = sessionFromHeaders(req.headers);
   const state = execution ? await lookup(execution) : undefined;
-  const known = !given && state?.owner === requester ? nameOf(state.node_id) : "";
-  return { mode: captureMode(modeFromHeaders(req.headers), state), nodeId: given || (NODE_RE.test(known) ? known : "") };
+  const at = state?.owner === requester ? nameOf(state.node_id) : null;   // 그 세션이 지금 있는 곳('' = 중앙). 모르면 null
+  return { mode: captureMode(modeFromHeaders(req.headers), state), nodeId: given || (at && NODE_RE.test(at) ? at : ""), left: !!guest && at !== null && at !== guest };
+}
+
+/**
+ * 읽을 기록의 자리. 물은 이름에 기록이 없으면 그 대화가 있는 곳이다. 공유 주소에는 컴퓨터 이름이 없고(#6706), 화면은 세션이 도는 컴퓨터의 이름으로 묻는데 훅이
+ *  이름을 모르고 올렸거나 대화가 컴퓨터를 옮겼으면 이름이 다르다(#6827). 대화 번호가 같으면 같은 대화다. 볼 수 있는지, 지울 수 있는지는 부르는 쪽이 찾은 기록의
+ *  주인으로 가린다. 물은 이름의 기록을 완전히 지웠으면 다른 이름에 남은 것을 대신 주지 않는다. 지운 사람에게는 지운 대화가 다시 나온 것이다.
+ */
+async function recordAt(given: string, sessionId: string, requester: string): Promise<{ nodeId: string; owner: string | null }> {
+  const found = await sessionLogPlace(sessionId, requester, given);
+  const nodeId = found !== given && await isSessionPurged(given, sessionId) ? given : found;
+  return { nodeId, owner: await sessionOwner(nodeId, sessionId) };
 }
 
 /**
@@ -167,6 +182,26 @@ async function resumeNodeBase(id: string, requester: string): Promise<ResumeNode
 }
 
 /**
+ * 이 대화를 격리 실행에서 아직 쥐고 있을 수 있는 세션(#6827). 격리 실행에는 대화를 물을 수 없어(convProbe 를 하지 않는다) 이것이 그 답을 대신한다.
+ *  어디서 도는지는 기록의 이름이 아니라 세션 행으로 본다 — 훅이 제 컴퓨터를 몰라 중앙의 이름으로 올린 기록이 있다(#6820).
+ *  live=false 는 모른다는 뜻이다(그 컴퓨터가 잠들었거나 답이 없다). 그런 세션이 없거나, 끝났거나, 그 격리 실행을 껐거나 지웠으면 null 이다.
+ *  혼자 사라져 그 자리에서 다시 여는 중이면(agent-runtime/reopen-in-place.ts) 끝나기를 기다린다 — 그 사이 다른 자리에서 이으면 같은 대화가 둘이 된다.
+ */
+async function guestHolder(convId: string): Promise<{ node: string; id: string; live: boolean } | null> {
+  const find = async () => { const s = await sessionStateByClaudeUuid(convId), node = s?.node_id ?? ""; return s && isGuestNode(node) ? { s, node } : null; };
+  const was = await find();
+  if (!was) return null;
+  await restoreSerial.run(restoreKey(was.s.id), async () => undefined);
+  const now = await find();
+  if (!now || guestEnded(now.node, await getNode(now.node), nodeOnline(now.node))) return null;
+  const { s, node } = now, held = (live: boolean) => ({ node, id: s.id, live }), seen = nodeOnline(node) ? nodeSessionRow(node, s.id) : undefined;
+  if (seen) return seen.agentState === "exited" ? null : held(true);
+  if (s.exited_at || s.end_note?.why) return null;
+  const gone = await nodeSessionGone(node, s.id);
+  return gone === true ? null : held(gone === false);
+}
+
+/**
  * 그 노드에 묻는다(convProbe) — 물을 수 있는 노드(askable)이고 하네스 규약을 알 때만. 묻지 않았으면 사실만 그대로 돌려준다.
  *  hostProfile 을 함께 실어 그 사람의 하네스 자리(대화 파일을 찾는 곳)를 세션을 띄울 때와 같게 맞춘다.
  */
@@ -242,6 +277,13 @@ export function readRawBody(req: express.Request, limit: number): Promise<Buffer
     req.on("error", (e) => fin(() => reject(e)));
   });
 }
+
+/**
+ * 완전히 지운 대화인가. 이름 없이 온 것은 어느 이름으로 지웠든 다시 받지 않는다(#6827). 이름은 그때 도는 자리로 채우므로, 지운 뒤에 세션이 자리를 옮기거나
+ *  행이 지워지면 달라진다. 그 자리에 쌓이는 기록이 있으면(owner) 그 이름으로 지운 것만 본다. 떠난 자리에 남은 것을 지웠다고 도는 세션의 기록을 멈추지 않는다.
+ */
+const purgedAt = async (given: string, nodeId: string, sessionId: string, owner: string | null): Promise<boolean> =>
+  await isSessionPurged(nodeId, sessionId) || (!given && !owner && await isConversationPurged(sessionId));
 
 export function registerSessionLogRoutes(app: express.Express, verifier: BearerVerifier): void {
   const auth = sessionOrBearer(verifier);
@@ -486,9 +528,10 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
 
     // 인가 게이트(순수 checkAppendGate) — enabled·하네스·소유자·오프셋. config·owner 는 DB 에서 채운다.
     const cfg = (await getRuntimeConfig()).session_share;
-    const { mode, nodeId } = await requestCapture(req, requester, given);
+    const { mode, nodeId, left } = await requestCapture(req, requester, given, userOf(req).guestNode);
+    if (left) throw new HttpError(409, "다른 컴퓨터로 옮겨 간 세션입니다");
     const owner = await sessionOwner(nodeId, sessionId);
-    const purged = await isSessionPurged(nodeId, sessionId, given);
+    const purged = await purgedAt(given, nodeId, sessionId, owner);
     const denied = checkAppendGate({ enabled: cfg.enabled, harnesses: cfg.harnesses, requester, harness, owner, atOffset, purged, mode });
     if (denied) throw new HttpError(denied.status, denied.message);
 
@@ -554,14 +597,16 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
     const given = String(req.query.node ?? "");
     if (!NODE_RE.test(given)) throw new HttpError(400, "node 형식 오류");
-    const { mode, nodeId } = await requestCapture(req, requester, given);
-    const owner = await sessionOwner(nodeId, sessionId);
+    const { mode, nodeId: at, left } = await requestCapture(req, requester, given, userOf(req).guestNode);
+    //  find=1 — 컴퓨터를 모르고 찾는 명령줄 도구(lively resume). 있는 자리를 node 로 알려 준다. 훅은 보내지 않는다(#6706). 열람과 같은 자리를 답한다.
+    const find = req.query.find === "1";
+    const { nodeId, owner } = find ? await recordAt(given, sessionId, requester) : { nodeId: at, owner: await sessionOwner(at, sessionId) };
     if (owner && owner !== requester) throw new HttpError(403, "이 세션 로그의 소유자가 아닙니다");
     // 묘비(#1850) — 완전 삭제된 좌표는 **capture.enabled=false** 로 답한다. 훅은 이 한 번의 GET 으로 "보낼지"를
     //  정하므로(`if (cap.enabled !== true) return`), 여기서 끄면 델타를 아예 만들지 않는다 — POST 로 와서
     //  410 을 맞는 것보다 조용하고 싸다. append 쪽 묘비 게이트는 그대로 둔다(구 훅·직접 호출 방어).
-    //  읽기전용·인코그니토(#5048)도 같은 답이다 — 훅이 델타를 만들지 않게. append 쪽 모드 게이트가 둘째 겹.
-    if (mode !== "normal" || await isSessionPurged(nodeId, sessionId, given)) {
+    //  읽기전용·인코그니토(#5048)도 같은 답이다 — 훅이 델타를 만들지 않게. append 쪽 모드 게이트가 둘째 겹. 세션이 떠난 자리(left)도 같다.
+    if ((left && !find) || mode !== "normal" || await purgedAt(given, nodeId, sessionId, owner)) {
       res.setHeader("Cache-Control", "no-store");
       res.json({ bytes: 0, capture: { enabled: false, harnesses: [], scope: "main", store: "slim" } });
       return;
@@ -572,6 +617,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     //   다음 훅 실행이 처음부터가 아니라 거기서 이어 간다. 확인 상태가 없으면 0(종전 그대로).
     const mark = await sessionLogWatermark(nodeId, sessionId);
     res.json({
+      ...(find ? { node: nodeId } : {}),
       bytes: mark > 0 || owner ? mark : adoptVerifiedTo(currentTenant()?.id ?? PRIMARY_TENANT_ID, nodeId, sessionId),
       capture: { enabled: c.enabled, harnesses: c.harnesses, scope: c.scope, store: c.store },
     });
@@ -585,8 +631,8 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (!requester) throw new HttpError(403, "사용자 신원이 없습니다");
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
-    const nodeId = String(req.query.node ?? "");
-    if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
+    const given = String(req.query.node ?? "");
+    if (!NODE_RE.test(given)) throw new HttpError(400, "node 형식 오류");
     const from = req.query.from !== undefined ? Number(req.query.from) : 0;
     if (!Number.isFinite(from) || from < 0 || Math.floor(from) !== from) throw new HttpError(400, "from(오프셋)은 0 이상 정수여야 합니다");
     // #2233 — 이 대화가 딸린 **박스** id(선택). 있으면 얇은 판이 그 박스가 갈아탄 대화들까지 이어 붙인다.
@@ -595,7 +641,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
 
     // 열람 게이트(순수 checkViewGate) — owner·view_policy·멤버십. attach 이고 비소유자일 때만 멤버십 DB 조회.
     const cfg = (await getRuntimeConfig()).session_share;
-    const owner = await sessionOwner(nodeId, sessionId);
+    const { nodeId, owner } = await recordAt(given, sessionId, requester);
     //  기록이 아직 없으면(첫 대화 전) owner 는 null 이다 — 그때만 레지스트리 축을 보조로 본다(#1631).
     const registryOwner = owner ? null : await sessionRegistryOwner(sessionId);
     const isOwner = (!!owner && owner === requester) || (!owner && !!registryOwner && registryOwner === requester);
@@ -634,7 +680,8 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
           const rd = { read: (s: number, e: number) => readSessionLog(nodeId, conv, s, e).then((r) => r.data) };
           const s0 = Math.max(0, t - THIN_MAX_BYTES);
           const w = await readAlignedWindow(rd, t, s0, t, false);
-          return { text: w.data.length ? toThinNdjson(parseWindow(io.parse!, `log|${nodeId}|${conv}`, w.from, w.to, w.data.toString("utf8"))) : "", from: w.from };
+          const own = harnessIo(await sessionHarness(nodeId, conv))?.parse ?? io.parse!;   // #6520 — 앞 대화는 다른 AI 의 기록일 수 있다
+          return { text: w.data.length ? toThinNdjson(parseWindow(own, `log|${nodeId}|${conv}`, w.from, w.to, w.data.toString("utf8"))) : "", from: w.from };
         };
         const reader = { read: (s: number, e: number) => readSessionLog(nodeId, sessionId, s, e).then((r) => r.data) };
         const win = rng.end > rng.start ? await readAlignedWindow(reader, total, rng.start, rng.end, !thin && req.query.to !== undefined) : { from: rng.start, to: rng.start, data: Buffer.alloc(0) };
@@ -653,9 +700,9 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
           const linked = history.some((c) => c.conv_uuid === sessionId) ||
             (history.length > 0 && await nodeSessionMapFor([boxId]).then((maps) => {
               const mapped = maps.get(boxId);
-              return mapped?.node_id === nodeId && mapped?.conv_uuid === sessionId;
+              return (mapped?.node_id === nodeId || mapped?.node_id === given) && mapped?.conv_uuid === sessionId;
             }).catch(() => false));
-          const known = linked ? history.map((c) => c.conv_uuid).filter((u) => !!u && u !== sessionId) : [];
+          const known = linked ? history.filter((c) => !c.carried).map((c) => c.conv_uuid).filter((u) => !!u && u !== sessionId) : [];
           const taken = await convsTakenByOtherSession(boxId, known);
           const viewable = async (conv: string): Promise<boolean> => {
             const o = await sessionOwner(nodeId, conv);
@@ -716,10 +763,10 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (!requester) throw new HttpError(403, "사용자 신원이 없습니다");
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
-    const nodeId = String(req.query.node ?? "");
-    if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
+    const given = String(req.query.node ?? "");
+    if (!NODE_RE.test(given)) throw new HttpError(400, "node 형식 오류");
     const cfg = (await getRuntimeConfig()).session_share;
-    const owner = await sessionOwner(nodeId, sessionId);
+    const { nodeId, owner } = await recordAt(given, sessionId, requester);
     //  기록이 아직 없으면(첫 대화 전) owner 는 null 이다 — 그때만 레지스트리 축을 보조로 본다(#1631).
     const registryOwner = owner ? null : await sessionRegistryOwner(sessionId);
     const isOwner = (!!owner && owner === requester) || (!owner && !!registryOwner && registryOwner === requester);
@@ -742,10 +789,10 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const nodeId = String(body.node ?? req.query.node ?? "");
-    if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
+    const given = String(body.node ?? req.query.node ?? "");
+    if (!NODE_RE.test(given)) throw new HttpError(400, "node 형식 오류");
     // 소유자 게이트 — 이어받기는 소유자만.
-    const owner = await sessionOwner(nodeId, sessionId);
+    const { nodeId, owner } = await recordAt(given, sessionId, requester);
     if (!owner) throw new HttpError(404, "세션 기록이 없습니다");
     if (owner !== requester) throw new HttpError(403, "이 세션을 이어받을 수 없습니다(소유자만 가능).");
 
@@ -764,7 +811,9 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const harness = transcriptHarnessHint(logText)
       || (await sessionHarness(nodeId, sessionId).catch(() => null))
       || (await getSessionState(sessionId).catch(() => undefined))?.harness || "claude";
-    const start = archivedResumeStart({ nodeId, cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession, harness });
+    //  격리 실행에서 돌던 대화는 그것을 쥔 세션이 거기 없을 때만 중앙에서 잇는다(폴더가 중앙과 같은 자리다 — #6706 · #6827). 남아 있으면 아래에서 그 세션을 열거나, 모른다고 말하고 멈춘다.
+    const held = body.newSession === true ? null : await guestHolder(sessionId), origin = held?.node ?? nodeId;
+    const start = archivedResumeStart({ nodeId: origin, guestOff: !held && isGuestNode(nodeId), cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession, harness });
     if (start.kind === "refuse") throw refusalError(start);
 
     // 원본이 이 박스이고 cwd 가 공유 루트 아래 → 원본 경로에서 이어받기(로컬 없으면 중앙본 물질화).
@@ -831,10 +880,11 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         return { ...recent.body, already: true };
       }
       //  묻기 전 사실 — origin 은 그 노드 하나, mine 은 켜진 노드 전부. mine 은 **물을 수 있는 노드만 고른 뒤** 상한을 건다(내 컴퓨터 먼저).
-      const base = start.scope === "origin" ? [await resumeNodeBase(nodeId, requester)]
+      const base = start.scope === "origin" ? [await resumeNodeBase(origin, requester)]
         : await Promise.all(liveNodes().filter((n) => n.online).map((n) => resumeNodeBase(n.id, requester)));
-      const targets = new Set(start.scope === "origin" ? [nodeId] : pickProbeTargets(base, RESUME_PROBE_MAX_NODES));
-      const facts = await Promise.all(base.map((f) => (targets.has(f.id) ? probeResumeNode(f, requester, q) : f)));
+      const targets = new Set(start.scope === "origin" ? [origin] : pickProbeTargets(base, RESUME_PROBE_MAX_NODES));
+      const facts = held ? base.map((f): ResumeNode => ({ ...f, probeable: true, probe: held.live ? { present: true, running: { pid: 0, box: held.id }, coord: null, dirExists: true } : { error: "답이 없었습니다" } }))
+        : await Promise.all(base.map((f) => (targets.has(f.id) ? probeResumeNode(f, requester, q) : f)));
       const plan = archivedResumeDecide({ scope: start.scope, harness, convId: sessionId, cwd, canNewSession, nodes: facts });
       if (plan.kind === "refuse") throw refusalError(plan);
       //  #6123 — 그 대화는 이미 그 컴퓨터의 라이블리 세션 안에서 돈다 → 새로 띄우지 않고 **그 세션을 연다**. 그 세션이 이 사람의 것일 때만이다 —
@@ -884,52 +934,37 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const requester = idOf(userOf(req));
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
-    const nodeId = String(req.query.node ?? "");
-    if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
-    const owner = await sessionOwner(nodeId, sessionId);
+    const given = String(req.query.node ?? "");
+    if (!NODE_RE.test(given)) throw new HttpError(400, "node 형식 오류");
+    const { nodeId, owner } = await recordAt(given, sessionId, requester);
     const denied = checkPurgeGate({ requester, owner });
     if (denied) throw new HttpError(denied.status, denied.message);
     res.setHeader("Cache-Control", "no-store");
     res.json(await sessionFootprint(nodeId, sessionId, owner));
   }));
 
-  // 고른 범위까지 함께 지운다(#1850 P2) — 대화 기록 + 이 세션이 만든 지식·프로젝트·작업 기록,
-  //  그리고 이 세션이 **고친** 지식은 세션 직전 판으로 되돌린다.
+  // 세션을 지울 때 이전 화면이 보낸 knowledge와 revert는 무시한다.
   //  ⚠ DELETE(대화만)와 나눠 둔 이유: 지울 목록이 본문에 실려야 하고, 대화만 지우는 종전 경로를 깨지 않기 위해.
   app.post("/api/ui/v6/sessions/:id/purge", auth, wrap(async (req, res) => {
     const requester = idOf(userOf(req));
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
-    const nodeId = String(req.query.node ?? "");
-    if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
-    const owner = await sessionOwner(nodeId, sessionId);
+    const given = String(req.query.node ?? "");
+    if (!NODE_RE.test(given)) throw new HttpError(400, "node 형식 오류");
+    const { nodeId, owner } = await recordAt(given, sessionId, requester);
     const denied = checkPurgeGate({ requester, owner });
     if (denied) throw new HttpError(denied.status, denied.message);
 
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const strArr = (v: unknown): string[] => Array.isArray(v) ? v.map(String).filter((x) => x.length > 0 && x.length <= 200).slice(0, 500) : [];
     const numArr = (v: unknown): number[] => Array.isArray(v) ? v.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500) : [];
 
-    // ⚠ 사람이 고른 것만 지운다 — 그런데 그 목록을 **그대로 믿지 않는다**. 지금 다시 발자국을 조회해
-    //  '이 세션이 실제로 남긴 것' 안에 있는 이름만 남긴다. 안 그러면 이 엔드포인트가 임의의 지식·프로젝트를
-    //  지우는 통로가 된다(자기 세션 하나만 있으면 남의 지식 이름을 실어 보낼 수 있다).
-    //  규칙 B(원준 2026-08-24) 도 여기서 **서버가** 지킨다 — 그 뒤에 남이 손댄 지식·프로젝트, 다른 세션이 붙은 프로젝트는
-    //  화면이 못 고르게 하지만, 화면을 믿지 않고 한 번 더 거른다. 세션 하나를 버리며 남의 작업을 날릴 수는 없다.
+    // 세션에 속한 항목인지 다시 확인한다. 다른 세션이 붙거나 이후 수정된 프로젝트는 보존한다.
     const fp = await sessionFootprint(nodeId, sessionId, owner);
-    //  '만든 것'은 첫 감사 행의 actor 가 주인인 것만 온다(sessionFootprint) — 남의 문서는 애초에 이 집합에 없다(#1850 P4).
-    //  others_during(창 안에 다른 사람 손이 닿은 것)은 규칙 B 의 반쪽 — 되돌리기·삭제 어느 쪽도 하지 않는다.
-    const okCreated = new Set(fp.knowledge_created.filter((k) => !k.touched_after && !k.others_during).map((k) => k.name));
-    const okEdited = new Set(fp.knowledge_edited.filter((k) => !k.touched_after && !k.others_during).map((k) => k.name));
     const okProjects = new Set(fp.projects.filter((p) => p.created_here && !p.touched_after && p.other_sessions === 0).map((p) => p.id));
-    const knowledge = strArr(b.knowledge).filter((n) => okCreated.has(n));
-    //  자료는 지식에 묶인다 — 지식에 붙은 자료(linked)는 **그 지식을 실제로 지울 때만** 함께 지운다. 종전엔 "만든 지식 지우기"를
-    //  풀어도 자료가 지워져 인용은 남고 근거가 사라졌다. 안 붙은 자료(linked=false)는 그 자체로 대상.
-    const okSources = new Set(fp.sources.filter((x) => !x.linked || knowledge.length > 0).map((x) => x.id));
+    const okSources = new Set(fp.sources.map((x) => x.id));
     const okTasks = new Set(fp.tasks.map((t) => t.id));
     const okCategories = new Set(fp.categories.map((c) => c.id));
     const sel: PurgeSelection = {
-      knowledge,
-      revert: strArr(b.revert).filter((n) => okEdited.has(n)),
       projects: numArr(b.projects).filter((i) => okProjects.has(i)),
       sources: numArr(b.sources).filter((i) => okSources.has(i)),
       tasks: numArr(b.tasks).filter((i) => okTasks.has(i)),
@@ -937,7 +972,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
       activities: b.activities === true,
     };
 
-    const footprint = await purgeFootprint(sel, fp.tmux_session_id, fp.window?.from ?? null, requester);
+    const footprint = await purgeFootprint(sel, fp.tmux_session_id, requester);
 
     // 지운 프로젝트의 폴더 — DB 가 확정된 **뒤에** 디스크를 지운다(디스크는 롤백이 없다). 이 호스트에 없으면(원격 노드·
     //  이미 없음) 건너뛰고 개수로 말한다. 워크스페이스 밖 경로는 projectDirOnThisHost 가 null 을 준다(밖은 절대 안 지운다).
@@ -956,7 +991,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
       let cwd: string | null = null;
       try { cwd = firstTranscriptCwd((await readSessionLog(nodeId, sessionId, 0, 256 * 1024)).data.toString("utf8")); }
       catch { /* 본문을 못 읽어도 중앙 삭제는 진행한다 */ }
-      log = await purgeSessionLog(nodeId, sessionId, requester);
+      log = await purgeSessionLog(nodeId, sessionId, requester, given);
       if (nodeId === "" && cwd) { try { localFiles = await deleteTranscriptFiles(cwd, sessionId, requester); } catch { /* 권한 등 */ } }
     }
 
@@ -966,7 +1001,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
       { actor: requester, source: "web" });
 
     res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, log, localFiles, localPending: nodeId !== "" ? nodeId : null, ...footprint, folders_deleted });
+    res.json({ ok: true, log, localFiles, localPending: given || nodeId || null, ...footprint, folders_deleted });
   }));
 
   // 세션 기록 **완전 삭제**(#1850) — 소유자가 자기 대화 전문을 남김없이 지운다. 되돌릴 수 없다(휴지통 없음).
@@ -982,10 +1017,10 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const requester = idOf(userOf(req));
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
-    const nodeId = String(req.query.node ?? "");
-    if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
+    const given = String(req.query.node ?? "");
+    if (!NODE_RE.test(given)) throw new HttpError(400, "node 형식 오류");
 
-    const owner = await sessionOwner(nodeId, sessionId);
+    const { nodeId, owner } = await recordAt(given, sessionId, requester);
     const denied = checkPurgeGate({ requester, owner });
     if (denied) throw new HttpError(denied.status, denied.message);
 
@@ -995,7 +1030,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     try { cwd = firstTranscriptCwd((await readSessionLog(nodeId, sessionId, 0, 256 * 1024)).data.toString("utf8")); }
     catch { /* 본문을 못 읽어도 중앙 삭제는 진행한다 — 로컬 파일만 못 지운다(응답에 표시) */ }
 
-    const purged = await purgeSessionLog(nodeId, sessionId, requester);
+    const purged = await purgeSessionLog(nodeId, sessionId, requester, given);
 
     // 로컬 파일 — 게이트웨이 로컬 세션(node_id='')만. 실패해도 중앙 삭제를 되돌리지 않는다(부분 성공을 사실대로 보고).
     let localFiles = 0;
@@ -1013,7 +1048,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     res.json({
       ok: true, ...purged, localFiles,
       // 원격 노드면 그 컴퓨터의 파일은 남는다 — 화면이 이걸 그대로 사람에게 말한다(#1582: 실제로 일어난 일만).
-      localPending: nodeId !== "" ? nodeId : null,
+      localPending: given || nodeId || null,
     });
   }));
 }

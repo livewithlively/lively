@@ -150,8 +150,9 @@ const askText = (r) => `[라이블리] 연결이 끊길 때(${clock(r.at)}) 앞 
 /**
  * 도구를 부르기 직전. deny 면 그 까닭으로 막고, ask 면 그 까닭을 붙여 사람에게 묻는다. null 이면 그대로 지나간다.
  * @param post (body, timeoutMs) => 중앙의 답(JSON) · 닿지 못하면 null
+ * @param by 이때까지는 답해야 한다
  */
-export async function before(input, { env, lively, post, quiet = false, pause = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export async function before(input, { env, lively, post, quiet = false, by = Infinity, pause = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const id = tracked(env, lively);
   if (!id) return null;
   const e = outward(input), file = heldFile(lively, id), held = readHeld(file);
@@ -162,7 +163,11 @@ export async function before(input, { env, lively, post, quiet = false, pause = 
   const checked = e.digest in held && (held[e.digest] === true || held[e.digest] !== turn);
   const body = { phase: "begin", call: callOf(input, e.digest), digest: e.digest, label: quiet ? "" : e.label, kinds: e.kinds, checked, ...(quiet ? { quiet: true } : {}) };
   let r = null;
-  for (const wait of [0, 1_000, 2_500]) { if (wait) await pause(wait); r = await post(body, 2_000); if (r) break; }
+  for (const wait of [0, 1_000, 2_500]) {
+    if (wait && Date.now() + wait + 2_000 > by) break;   // 하네스가 이 훅을 끊기 전에 답해야 한다. 끊기면 막지 못한다
+    if (wait) await pause(wait);
+    if ((r = await post(body, 2_000))) break;
+  }
   if (!r) return { deny: OFFLINE };
   if (r.go !== false) { if (e.digest in held) { delete held[e.digest]; writeHeld(lively, file, held); } return r.ask ? { ask: askText(r.ask) } : null; }
   if (r.moved) return { deny: MOVED };

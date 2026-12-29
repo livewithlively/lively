@@ -49,12 +49,12 @@ function listThisComputer(member: string, afterSave: boolean): Promise<void> {
   listing = (async () => {
     const r = await syncThisComputer(member).catch((e) => ({ local: 0, uploaded: 0, connectedNow: false, connected: false, failed: 1, error: (e as Error)?.message || String(e) }));
     if (r.uploaded) {
-      toast(`${r.connectedNow ? '이 컴퓨터를 [암호 관리]에 연결하고, ' : ''}이 컴퓨터에 저장해 둔 로그인 ${r.uploaded}개를 목록에 올렸습니다 — 이제 AI 가 이 컴퓨터 브라우저에서 넣을 수 있습니다.`);
+      toast(`${r.connectedNow ? '이 컴퓨터를 [암호 관리]에 연결하고, ' : ''}이 컴퓨터에 저장해 둔 로그인 ${r.uploaded}개를 목록에 올렸습니다. 이제 AI가 이 컴퓨터의 브라우저에서 입력할 수 있습니다.`);
       announceChanged();
     } else if (r.connectedNow) announceChanged();
     if (r.error && (r.local > 0 || afterSave) && !toldStuck) {
       toldStuck = true;
-      toast(`이 컴퓨터에 저장한 로그인이 [암호 관리] 목록에 올라가지 못했습니다 — ${r.error}`, true);
+      toast(`이 컴퓨터에 저장한 로그인이 [암호 관리] 목록에 올라가지 못했습니다. ${r.error}`, true);
     }
   })().finally(() => { listing = null; });
   return listing;
@@ -84,11 +84,11 @@ function startMailLoop(): void {
       else {
         const fresh = r.waiting.filter((w) => !told.has(w.id));
         fresh.forEach((w) => told.add(w.id));
-        if (fresh.length && !location.hash.startsWith('#/passwords')) toast(`«${fresh[0].label}» 에서 내 로그인을 가져오려고 합니다 — [암호 관리]에서 확인하세요`);
+        if (fresh.length && !location.hash.startsWith('#/passwords')) toast(`${fresh[0].label}에서 내 로그인을 가져오려고 합니다. [암호 관리]에서 확인하세요`);
         //  우편을 놓쳤다는 표시가 처음 보이면 한 번 알린다(암호 관리 화면이 «다시 가져오기» 를 띄운다).
         const newlyBehind = r.behind && !toldBehind;
         toldBehind = r.behind;
-        if (newlyBehind && !location.hash.startsWith('#/passwords')) toast('이 컴퓨터가 다른 컴퓨터에서 바뀐 로그인 일부를 받지 못했습니다 — [암호 관리]에서 다시 가져오세요');
+        if (newlyBehind && !location.hash.startsWith('#/passwords')) toast('이 컴퓨터가 다른 컴퓨터에서 바뀐 로그인 일부를 받지 못했습니다. [암호 관리]에서 다시 가져오세요');
         if (fresh.length || r.applied || r.removed || r.peers || newlyBehind) window.dispatchEvent(new CustomEvent('lively:vault-changed'));
       }
     }

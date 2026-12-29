@@ -73,10 +73,10 @@ export function openWireBoard(o: WireBoardOpts): WireBoard {
     el('span', { class: 'v2-studio-sp' }), tools, el('span', { class: 'v2-studio-sp' }),
     el('span', { class: 'v2-wb-zoom' },
       el('button', { type: 'button', text: '−', title: '작게(⌘ −)', 'aria-label': '작게', onclick: () => zoomBy(1 / 1.25) }), pct,
-      el('button', { type: 'button', text: '+', title: '크게(⌘ +)', 'aria-label': '크게', onclick: () => zoomBy(1.25) }),
+      el('button', { type: 'button', glyph: '+', title: '크게(⌘ +)', 'aria-label': '크게', onclick: () => zoomBy(1.25) }),
       el('button', { type: 'button', class: 'fit', text: '한눈에', title: '그림 전체를 한눈에(⇧ 1)', onclick: () => fit() })),
     count,
-    el('button', { class: 'v2-wb-x', type: 'button', text: '×', title: '닫기(Esc)', 'aria-label': '닫기', onclick: () => api.close() }));
+    el('button', { class: 'v2-wb-x', type: 'button', glyph: '×', title: '닫기(Esc)', 'aria-label': '닫기', onclick: () => api.close() }));
 
   // ── 보드 — 점 박힌 바탕 위에 그림(세계)을 옮기고 키운다. 누름은 전부 위 덮개(catch)가 받는다(그림은 설명이라 누를 것이 없다) ──
   const world = el('div', { class: 'v2-wb-world' });
@@ -381,6 +381,6 @@ export function openWireBoard(o: WireBoardOpts): WireBoard {
     },
   };
   cur = api;
-  if (!fallback && !o.html.includes('<')) toast('와이어프레임을 읽지 못했어요. (' + WIREFRAME_PATH + ')');
+  if (!fallback && !o.html.includes('<')) toast('와이어프레임을 읽지 못했어요. 파일 위치는 ' + WIREFRAME_PATH + '이에요.');
   return api;
 }

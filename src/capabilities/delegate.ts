@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { HttpError } from "./rest-util.js";
 import type { Capability, CapabilityCtx } from "./types.js";
+import { logger } from "../log.js";
 import { createTask, getTask as getTaskRow, listTasks as listTaskRows, markCanceled, type DelegateStatus } from "../node/task-store.js";
 import { redactTaskRow } from "../node/task-secrets.js";
 import { getNode } from "../node/store.js";
@@ -14,13 +15,16 @@ import { killTaskSession, tailTask, type TailResult } from "../node/tasks.js";
 import { CENTRAL_NODE_ID, tryAssignNow } from "../node/task-scheduler.js";
 import { delegateRunNext } from "../node/assign-outcome.js";
 import { HEADLESS_KEYS, resolveHeadlessHarness } from "../node/headless-harness.js"; // #1884 실행 하네스
+import { canMove } from "../ai-accounts/delegate.js";   // #6830
+import { agentOfTask, agentsOf } from "../v6/record/task-agent.js";   // #6830 — 위탁을 맡은 에이전트
 import { originSessionOf } from "../node/task-origin.js";   // #4551 — 시킨 세션을 적어 둔다(목록이 그 세션의 프로젝트 아래에 워커를 세운다)
 
 // 밖으로 나가는 태스크 행은 **읽는 순간** 가린다(#4422) — 결과·오류에 남은 자격 리스가 delegate_status·list 응답으로 새지 않게.
 //  저장 직전 가림(markFinished·noteAssignFailure)이 들어가기 전에 쌓인 옛 행(2026-09-22 #4074 처럼)도 DB 를 건드리지 않고 여기서 가려진다.
 //  이 파일의 조회는 전부 이 두 함수를 탄다(권한 판정은 requester·status 만 보므로 가린 사본으로 충분하다).
-const getTask = async (id: number) => redactTaskRow(await getTaskRow(id));
-const listTasks = async (o: Parameters<typeof listTaskRows>[0]) => (await listTaskRows(o)).map((t) => redactTaskRow(t));
+//  #6830 — 맡은 에이전트는 가리기 전에 이름으로 바꿔 싣는다(agent: {key, name} | null).
+const listTasks = async (o: Parameters<typeof listTaskRows>[0]) => { const rows = await listTaskRows(o), agents = await agentsOf(rows); return rows.map((t, i) => ({ ...redactTaskRow(t), agent: agents[i] ?? null })); };
+const getTask = async (id: number) => { const row = await getTaskRow(id); return row && { ...redactTaskRow(row), agent: (await agentsOf([row]))[0] ?? null }; };
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const DEFAULT_WAIT_SEC = 120; // wait 모드 기본 — 대부분의 위탁이 이 안에 끝난다. 초과분은 백그라운드 계속 + 폴백 안내.
@@ -40,7 +44,8 @@ const run: Capability = {
     "위탁 대상은 중앙 + **본인이 등록한 노드** + 관리자가 공유 노드로 지정한 노드뿐이다(남의 노드엔 안 간다 — 공유 노드는 내 셋업토큰 등록이 필요). " +
     "repo=대상 레포명(주면 게이트웨이가 공유 base clone→worktree 자동 준비해 워커 cwd 로 — 프롬프트 클론 지시 불필요), ref=기준 브랜치(예 main), " +
     "prompt=작업 지시(전문), need_ram_mb/need_disk_mb/need_cpu=예상 소모량(노드 리소스 대조), needs_docker·node(지정)·subpath, wait_sec=완료 대기 상한(기본 120s). " +
-    "harness=실행 하네스(claude|codex|antigravity|grok) — 비우면 내가 로그인한 하네스 기준 자동(둘 이상이면 claude).",
+    "harness=실행 하네스(claude|codex|antigravity|grok) — 비우면 내가 로그인한 하네스 기준 자동(둘 이상이면 claude). " +
+    "이 세션에 붙인 에이전트가 맡아 그 에이전트로 일하고, 없으면 기본 에이전트가 맡는다. 돌던 AI 계정의 한도가 차거나 로그인이 풀리면 같은 컴퓨터에서 다음 AI 계정으로 이어서 한다.",
   scope: "context",
   input: {
     prompt: z.string().min(1).max(20000),
@@ -85,9 +90,10 @@ const run: Capability = {
       throw new HttpError(400, `위탁을 지원하지 않는 하네스: ${explicitHarness}(지원: ${HEADLESS_KEYS.join(", ")})`);
     }
     const harness = await resolveHeadlessHarness(requester, explicitHarness);
+    //  #4551 — 이 위탁을 **시킨 세션**(요청의 x-lively-session). 세션 밖에서 부른 위탁(터미널에서 직접 등)은 null 그대로다.
+    const session = originSessionOf(ctx?.session);
     const task = await createTask({
-      //  #4551 — 이 위탁을 **시킨 세션**(요청의 x-lively-session). 세션 밖에서 부른 위탁(터미널에서 직접 등)은 null 그대로다.
-      requester, requesterSession: originSessionOf(ctx?.session), prompt: String(input.prompt), harness,
+      requester, requesterSession: session, agentKey: await agentOfTask({ requester, session }), prompt: String(input.prompt), harness,
       subpath: input.subpath, repo: input.repo ?? null, gitRef: input.ref ?? null, flags: input.flags,
       needCpu: input.need_cpu ?? null, needRamMb: input.need_ram_mb ?? null, needDiskMb: input.need_disk_mb ?? null,
       needsDocker: !!input.needs_docker, nodePref: input.node ?? null,
@@ -123,7 +129,7 @@ const run: Capability = {
 const status: Capability = {
   name: "delegate_status",
   title: "위탁 작업 상태/결과",
-  description: "위탁 작업 1건의 상태·배치 노드·세션·결과 요약. 결과 전문은 task_dir(.lively-task/<id>/result.json)에 있다.",
+  description: "위탁 작업 1건의 상태·배치 노드·세션·맡은 에이전트(agent)·결과 요약. 결과 전문은 task_dir(.lively-task/<id>/result.json)에 있다.",
   scope: "context",
   input: { id: z.number().int().positive() },
   expose: {
@@ -141,7 +147,7 @@ const status: Capability = {
 const list: Capability = {
   name: "delegate_list",
   title: "위탁 작업 목록",
-  description: "내 위탁 작업 목록(최신순, admin 은 all=true 로 전체). status 필터(queued|running|done|failed|canceled) 선택.",
+  description: "내 위탁 작업 목록(최신순, admin 은 all=true 로 전체). 건마다 맡은 에이전트(agent)를 함께 준다. status 필터(queued|running|done|failed|canceled) 선택.",
   scope: "context",
   input: {
     status: z.enum(["queued", "running", "done", "failed", "canceled"]).optional(),
@@ -191,9 +197,9 @@ const logs: Capability = {
     // 아직 배정 전(queued) — 로그 파일이 없다. CLI 가 '대기 중'을 알 수 있게 상태를 실어 준다.
     if (t.status === "queued" || !t.task_dir || !t.node_id) return unplacedLogsReply(t.status, from, t.attempt);
     let tail: TailResult;
+    const sandboxed = (await import("../node/sandbox-task.js")).isSandboxTaskDir(t.task_dir);
     if (t.node_id === CENTRAL_NODE_ID) {
-      const { isSandboxTaskDir } = await import("../node/sandbox-task.js");
-      if (isSandboxTaskDir(t.task_dir)) {
+      if (sandboxed) {
         //  샌드박스 판(#4012)의 폴더는 게이트웨이가 **직접** 읽는다 — 멤버 경계 감옥에는 그 자리가 없다.
         tail = await tailTask(t.task_dir, from, null);
       } else {
@@ -208,6 +214,10 @@ const logs: Capability = {
     const doneByDb = t.status === "done" || t.status === "failed" || t.status === "canceled";
     //  attempt(#6174) — 시도마다 로그 파일이 새로 시작된다(prepareTaskDir 가 stream.jsonl 을 지운다 · 다른 노드면 폴더도 다르다). 따라 읽는 쪽은
     //   앞 시도에서 센 from 을 그대로 들고 있으니, 시도가 바뀐 것을 알려 0 부터 다시 읽게 한다(안 그러면 새 로그의 앞 from 바이트를 건너뛴다).
+    //  #6830 — 실패로 끝난 판이라도 위탁이 아직 닫히지 않았으면 끝이라고 하지 않는다. 계정 탓이면 다음 AI 계정으로 이어지고(시도가 바뀐다), 아니면 곧 실패로 닫힌다.
+    //   지금 행을 다시 읽는다 — 로그를 읽는 사이 이미 넘어갔을 수 있고, 가린 사본(getTask)에는 계정 칸이 없다.
+    const cur = t.status === "running" && tail.done && tail.exit !== 0 ? await getTaskRow(t.id) : undefined;
+    if (cur && (cur.status === "queued" || cur.attempt !== t.attempt || (cur.status === "running" && canMove(cur, sandboxed)))) return { status: t.status, pending: false, attempt: t.attempt, ...tail, done: false, exit: null };
     return { status: t.status, pending: false, attempt: t.attempt, ...tail, done: tail.done || doneByDb };
   },
 };
@@ -227,7 +237,9 @@ const cancel: Capability = {
     if (!t) throw new HttpError(404, "위탁 작업 없음");
     if (t.requester !== uid(user) && !isAdmin(user)) throw new HttpError(403, "본인 위탁만 취소할 수 있습니다");
     if (t.status === "done" || t.status === "failed" || t.status === "canceled") throw new HttpError(409, `이미 종결됨(${t.status})`);
-    if (t.status === "running" && t.session_id && t.node_id) {
+    //  판을 멈추기 전에 적는다 — 멈춘 판을 스케줄러가 먼저 보면 실패로 닫아 이 취소가 «이미 종결됨» 으로 거절된다.
+    if (!(await markCanceled(t.id))) throw new HttpError(409, `이미 종결됨(${(await getTask(t.id))?.status ?? "?"})`);
+    if (!t.agent_run && t.status === "running" && t.session_id && t.node_id) {
       if (t.node_id === CENTRAL_NODE_ID) {
         //  샌드박스 판(#4012)은 op 에 멈춤을 맡긴다 — 토큰 회수·폴더 정리는 실패 세션 회수기가 한다(취소 행도 그 대상이다).
         const { isSandboxTaskDir, stopSandboxTask } = await import("../node/sandbox-task.js");
@@ -236,7 +248,8 @@ const cancel: Capability = {
       }
       else if (nodeOnline(t.node_id)) await nodeRpc(t.node_id, "kill", { user: { userId: t.requester }, id: t.session_id }).catch(() => { /* noop */ });
     }
-    await markCanceled(t.id);
+    //  에이전트의 실행으로 도는 위탁(#6830)은 그 실행을 멈춘다. 닿지 못해도 취소는 된 것이다 — 틱이 다시 멈춘다.
+    if (t.agent_run) await (await import("../agent-runtime/delegated-live.js")).followClosed(t.id).catch((e) => logger.warn({ task: t.id, err: (e as Error)?.message }, "취소한 위탁의 판을 아직 멈추지 못했다"));
     return { ok: true, id: t.id };
   },
 };

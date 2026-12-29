@@ -174,7 +174,7 @@ a.proj-att-chip:hover { border-color: var(--blue); }
 .pjv-kb-due { font-size: 11.5px; color: var(--muted-2); }
 .pjv-kb-due.overdue { color: var(--coral-text); font-weight: 700; }
 .pjv-kb-prio { font-size: 11px; font-weight: 700; }
-.pjv-kb-prio.urgent { color: var(--coral-text); } .pjv-kb-prio.high { color: var(--warn); } .pjv-kb-prio.normal { color: var(--blue); } .pjv-kb-prio.low { color: var(--muted-2); }
+.pjv-kb-prio.urgent { color: var(--coral-text); } .pjv-kb-prio.high { color: color-mix(in srgb, var(--warn) 55%, var(--ink)); } .pjv-kb-prio.normal { color: var(--blue); } .pjv-kb-prio.low { color: var(--muted-2); }
 .pjv-kb-faces { margin-left: auto; display: inline-flex; }
 .pjv-kb-faces .pjv-kb-face { width: 20px; height: 20px; border-radius: 50%; font-size: 9px; margin-left: -5px; border: 1.5px solid var(--bg); }
 .pjv-kb-empty { font-size: 12px; color: var(--muted-3); text-align: center; padding: 14px 0; }

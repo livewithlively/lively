@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import type pg from "pg";
 import { boundTenantId, itemsPool } from "../../db/client.js";
 import { isScope, DANGEROUS_SCOPES, SAFE_SCOPES } from "../../auth/scopes.js";
-import { memberGrants, principalGrants, type Grants, effectiveScopes, DANGEROUS_PERMISSIONS } from "../../auth/permissions.js";
+import { memberGrants, principalGrants, runGrants, type Grants, effectiveScopes } from "../../auth/permissions.js";
 import { teamAccessSql } from "./team-access-sql.js";
 import type { RunRef } from "../../context.js";
 import { audit, sha256 } from "./audit.js";
@@ -355,6 +355,10 @@ export function computeEffectiveScopes(opts: {
 
 // verifyDbToken 이 돌려주는 토큰 신원 — LivelyUser 원재료 + OAuth 발급분의 바인딩 3종(#1473 T2).
 //  clientId/resource/expiresAt 은 사람이 발급한 장기 토큰이면 전부 null(종전 동작 그대로).
+/** 격리 실행(게스트)에 심는 구성원 토큰의 표식. 뒤에 그 노드의 id가 온다(node/guest.ts mintGuestKitToken). */
+export const GUEST_TOKEN_LABEL = "guest-box:";
+const guestNodeOf = (label: string | null): string | undefined => label?.startsWith(GUEST_TOKEN_LABEL) ? /^[A-Za-z0-9._-]{1,64}$/.exec(label.slice(GUEST_TOKEN_LABEL.length))?.[0] : undefined;
+
 export interface DbTokenIdentity {
   userId: string;
   email: string;
@@ -381,6 +385,8 @@ export interface DbTokenIdentity {
   dbSourceCeiling?: string[];
   /** 실행 토큰(#6666)이면 그 실행 — LivelyUser.run 으로 그대로 간다(bearer.ts 가 워크스페이스를 견준다). */
   run?: RunRef;
+  /** 격리 실행에 심은 토큰이면 그 노드 id — LivelyUser.guestNode 로 그대로 간다(bearer.ts). */
+  guestNode?: string;
 }
 
 /** (순수) auth_token.run_ref 의 값 → 실행. 꼴이 어긋나면 null — 그런 토큰은 받지 않는다(어느 실행인지 모르면 닫을 수도 거둘 수도 없다). */
@@ -430,7 +436,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       //  app_live — 멤버 없는 앱 토큰의 라이브 상한(computeEffectiveScopes 주석). 서브쿼리 집계라 org_app 이
       //  테넌트 PK(tenant_id,id) 로 여러 행이어도 토큰 행이 불어나지 않는다. bool_and = 어느 테넌트든 꺼져 있으면
       //  거부(보수적). 행 0 → NULL → 거부.
-      `SELECT t.user_id, t.member_id, m.email AS email, m.state AS member_state, m.kind AS member_kind,
+      `SELECT t.user_id, t.member_id, t.label, m.email AS email, m.state AS member_state, m.kind AS member_kind,
               t.scopes AS token_scopes, m.scopes AS member_scopes, t.projects,
               t.follow_member_scopes AS follow_member_scopes,
               t.client_id, t.resource, t.app_id, t.app_server_principal, EXTRACT(EPOCH FROM t.expires_at) AS expires_epoch,
@@ -452,7 +458,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       [sha256(token)],
     );
     const row = r.rows[0] as {
-      user_id: string; member_id: string | null; email: string | null;
+      user_id: string; member_id: string | null; label: string | null; email: string | null;
       member_state: string | null; member_kind: string | null; token_scopes: unknown; member_scopes: unknown; projects: unknown;
       follow_member_scopes: boolean | null; follow_safe_scopes: unknown; member_role: unknown; member_grants: unknown; member_team_access: unknown;
       client_id: string | null; resource: string | null; app_id: string | null; expires_epoch: string | null;
@@ -482,7 +488,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
     });
     if (scopes === null) return null; // 멤버 비활성/삭제 → 토큰 무효(→ 401)
     //  #5827 1단계 — 에이전트 작업 토큰(도구 상한 · 앱 없음 · 구성원 kind 'agent'). 사람 구성원 토큰의 상한은 지금처럼 받지 않는다(아래).
-    //   이 토큰은 위험 scope(admin · runtime)와 위험 권한(admin · secrets · harness)을 모두 뺀다 — 에이전트 구성원의 역할 · 팀(access_role ·
+    //   이 토큰은 위험 scope(admin · runtime)와 위험 권한(admin · secrets · harness 고치기 — runGrants)을 모두 뺀다 — 에이전트 구성원의 역할 · 팀(access_role ·
     //   access_grants)으로 관리 계열 권한이 들어와도 에이전트는 쓰지 못한다(관리자는 긴급 열람으로 모든 자료를 연다 · 격리 리뷰 R2 S11).
     const agentJobToken = row.tool_ceiling != null && !row.app_id && row.member_kind === "agent";
     //  #6666 실행 토큰 — 어느 실행인지 읽지 못하거나 · 상한이 없거나 · 앱 토큰에 붙어 있으면 받지 않는다. 사람의 신원이어도 위험 권한은 같이 뺀다
@@ -496,7 +502,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
     const mg = row.member_id ? memberGrants(memberAccessRow) : undefined;
     const pg0 = mg === undefined ? undefined : principalGrants(mg,
       row.follow_member_scopes === true ? { follow: "all" } : { follow: followSafeScopes ? "safe" : "none", scopes: tokenScopes });
-    const grants = pg0 && confined ? Object.fromEntries(Object.entries(pg0).filter(([k]) => !DANGEROUS_PERMISSIONS.has(k as never))) as Grants : pg0;
+    const grants = pg0 && confined ? runGrants(pg0) : pg0;
     //  #4891 — 앱 서버 급 표시는 앱 토큰에만 뜻이 있다. 앱 없이 켜져 있으면(있어선 안 되는 행) 받지 않는다 — 앱 도구 게이트가 안 걸린다.
     const appServer = row.app_server_principal === true;
     if (appServer && !row.app_id) return null;
@@ -524,6 +530,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       ...(toolCeiling != null ? { toolCeiling } : {}),
       ...(followsMemberSafe ? { followsMemberSafe: true as const } : {}),
       ...(run ? { run } : {}),
+      ...(guestNodeOf(row.label) ? { guestNode: guestNodeOf(row.label) } : {}),
       // numeric → JS number. NaN/음수는 만료없음으로 오독되면 안 되므로 유한수만 통과시킨다.
       expiresAt: row.expires_epoch == null ? null : (Number.isFinite(Number(row.expires_epoch)) ? Math.floor(Number(row.expires_epoch)) : null),
     };

@@ -20,8 +20,9 @@ import { runNodeAction } from "./actions/node-action.js"; // #6097 노드 작업
 import { GC_DEFAULTS } from "./actions/project-gc-plan.js";
 import { HEADLESS_KEYS } from "../node/headless-harness.js"; // #1884 헤드리스 하네스 선택지(표에서 파생)
 
+//  #6830 kind 'agent' = 에이전트 피커(/api/ui/record/agents). 비우면 기본 에이전트.
 //  #6097 kind 'node' = 실행 노드 피커(/api/ui/nodes?usable=1 — 내 노드 ∪ 공유 노드). 비우면 노드 지정 없음(스케줄러가 고른다).
-export interface CronActionParam { name: string; label: string; kind: "session" | "repo" | "system" | "text" | "textarea" | "select" | "distiller" | "classifier" | "manager" | "node"; choices?: string[]; hint?: string }
+export interface CronActionParam { name: string; label: string; kind: "session" | "repo" | "system" | "text" | "textarea" | "select" | "distiller" | "classifier" | "manager" | "node" | "agent"; choices?: string[]; hint?: string }
 export interface CronActionDef { key: string; label: string; params: CronActionParam[]; run: CronActionRun }
 
 export interface CronJob {
@@ -44,6 +45,8 @@ export type CronActionRun = (params: Record<string, unknown>, job: CronJob) => P
 
 /** 증류 잡의 액션 — «지금 돌리면 무엇이 나가나»(cron_run_plan)를 물을 수 있는 것. */
 export const DISTILL_ACTIONS: ReadonlySet<string> = new Set(["distill_sources", "distill_sources_headless"]);
+/** «지금 수집한 뒤 증류»(org_pipeline_run_now)가 이어서 돌리는 잡의 액션 — 자료 → 지식, 카테고리 붙이기. 그 길은 cron_run_now 의 검사를 지나지 않으므로 다른 잡은 받지 않는다. */
+export const PIPELINE_ACTIONS: ReadonlySet<string> = new Set([...DISTILL_ACTIONS, "classify_knowledge", "classify_knowledge_headless"]);
 
 // 헤드리스 실행 하네스(#1884) — 비우면 자동: 의뢰자가 로그인한 하네스 ∩ 헤드리스 가능(둘 이상이면 claude 우선) → claude.
 //  종전엔 이 축이 없어 모든 헤드리스 잡이 claude 고정이었고, codex 로만 로그인한 매니지드 테넌트의 파이프라인이 통째로 죽었다.
@@ -135,7 +138,9 @@ export const CRON_ACTIONS: CronActionDef[] = [
     { name: "requester", label: "의뢰자 (멤버 id/이메일)", kind: "text", hint: "이 헤드리스 실행의 신원·과금 귀속(그 멤버의 클로드 로그인/프로필). 비우면 워크스페이스 실행 멤버 → 잡 생성자. 실행 노드를 고르면 서버가 정한다(개인 컴퓨터 = 그 주인 · 공유 노드 = 비우면 저장한 사람)." },
     { name: "repo", label: "레포 (선택)", kind: "repo", hint: "지정하면 공유 base clone→worktree 를 자동 준비해 작업 cwd 로 삼는다(프롬프트에 클론 지시 불필요). 비우면 빈 워크스페이스." },
     { name: "node", label: "실행 노드 (선택)", kind: "node", hint: "이 컴퓨터에서 돌린다. 내 컴퓨터는 나만 걸 수 있고 내 이름으로 돈다 · 공유 노드는 내 Claude 셋업토큰이 있어야 한다(주인 제외). 노드를 고르면 하네스를 그 노드가 띄울 수 있는 것으로 꼭 고른다. 비우면 스케줄러가 고른다." },
+    { name: "agent_key", label: "맡을 에이전트 (선택)", kind: "agent", hint: "이 에이전트로 일한다 — 맡은 역할과 일하는 방식을 싣고, 그 에이전트에 할당된 AI 계정부터 쓰고, 실행이 그 에이전트의 화면에 남는다. 그 에이전트를 멈추면 이 잡도 쉰다. 그 에이전트에게 일을 맡길 수 있는 사람만 정한다. 비우면 기본 에이전트." },
     HEADLESS_HARNESS_PARAM, HEADLESS_MODEL_PARAM, HEADLESS_EFFORT_PARAM,
+    { name: "timeout_min", label: "시간 상한 (분)", kind: "text", hint: "한 번의 실행이 이 시간을 넘으면 멈추고 실패로 적는다. 1~360. 기본 60." },
   ], run: (p, job) => runAgentHeadless(p, job.id, job.created_by ?? null, job) },
   // 세션 첫 지시로 자동 생성된 프로젝트 중 방치된 것을 닫거나(기록 있음 · 초안에서 풀림) 닫고 휴지통에 넣는다(남긴 것 없는 초안·기계 이름). 기본은 report(쓰기 0).
   //  판정은 actions/project-gc-plan.ts, 기록·손길의 정의는 actions/project-gc.ts CANDIDATE_SQL.

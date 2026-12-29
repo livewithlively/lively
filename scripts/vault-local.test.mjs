@@ -215,7 +215,7 @@ const rejected = (why, msg) => assert.ok(typeof why === "string" && why.length >
   assert.throws(() => L.createLocalVault(lockedIo).create(input, who));
   assert.equal(lockedIo.file, before); assert.equal(lockedIo.writes, 0);
   const brokenIo = memIo({ file: "{not json" });
-  assert.throws(() => L.createLocalVault(brokenIo).list(who), /깨졌/);
+  assert.throws(() => L.createLocalVault(brokenIo).list(who), /손상/);
   assert.equal(brokenIo.writes, 0);
   ok("E7 컴퓨터 파일 — 키체인 없으면 만들지 않음 · 못 열거나 깨졌으면 갈아엎지 않음 · 파일에 평문 없음 · 다른 출처 · 워크스페이스 · 사람의 칸은 보이지도 지워지지도 않는다");
 }
@@ -244,7 +244,14 @@ const rejected = (why, msg) => assert.ok(typeof why === "string" && why.length >
   assert.match(win, /will-navigate/); assert.match(win, /setWindowOpenHandler\(\(\) => \(\{ action: "deny" \}\)\)/);
   assert.match(win, /"closed"[\s\S]{0,300}outcome: "declined"/, "창을 닫으면 declined");
   assert.match(main, /const fromSaveWin = \(e\) =>/);
-  for (const ch of ["init", "submit", "cancel", "close"]) assert.match(main, new RegExp(`ipcMain\\.handle\\("lively-vault-save:${ch}", [^\\n]*\\{\\n\\s*if \\(!fromSaveWin\\(e\\)\\)`), `저장 창 ${ch} 은 그 창에서 온 것만`);
+  for (const ch of ["init", "submit", "cancel", "never", "close", "fit", "site"]) assert.match(main, new RegExp(`ipcMain\\.handle\\("lively-vault-save:${ch}", [^\\n]*\\{\\n\\s*if \\(!fromSaveWin\\(e\\)\\)`), `저장 창 ${ch} 은 그 창에서 온 것만`);
+  //  창 높이 맞추기 — 창이 잰 높이는 saveWindowHeight 를 지나(화면 안 · 최소) 내용 크기로만 쓴다.
+  const fitB = main.slice(main.indexOf("function fitVaultWindow("), main.indexOf("\n}", main.indexOf("function fitVaultWindow(")));
+  assert.match(fitB, /saveWindowHeight\(/); assert.match(fitB, /setContentSize\(\w+, \w+\)/);
+  assert.match(pre, /fit: \(h\) => ipcRenderer\.invoke\("lively-vault-save:fit", Number\(h\) \|\| 0\)/, "창이 보내는 것은 숫자 하나");
+  //  사이트 이름 · 로고(#6567) — 앱에 든 표에서만 찾고, 바깥에서 온 그림은 검사를 지난 것만 창에 보낸다.
+  assert.match(main, /ipcMain\.handle\("lively-vault-save:site"[\s\S]{0,260}siteView\(normalizeHosts\(/);
+  assert.match(win, /st\.icon = safeIcon\(icon\);\n[^\n]*webContents\.send\("lively-vault-save:icon"/);
   assert.match(html, /connect-src 'none'/); assert.match(html, /default-src 'none'/); assert.match(html, /form-action 'none'/);
   assert.ok(!/<script>[\s\S]*?<\/script>/.test(html.replace(/<script src="[^"]+"><\/script>/g, "")), "인라인 스크립트가 없다");
   assert.match(pre, /contextBridge\.exposeInMainWorld\("vaultSave"/);

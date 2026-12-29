@@ -51,7 +51,7 @@ try {
   const k5 = [await drop({ host: "git.example.com" }), await drop({ host: "git.example.com" }), await drop({ host: "none.example.com" })], v5 = await view();
   chk("K5 지우면 없어지고, 없는 것을 지우면 false", J(k5) === J([{ deleted: true }, { deleted: false }, { deleted: false }]) && v5.credentials.map((c) => c.host).join() === "github.com" && (await kept("gc-a", "git.example.com")) === null, [k5, v5]);
   const l6 = await log();
-  chk("K6 감사 — 넣고 바꾸고 지운 것이 host 와 종류만으로 남는다", l6.map((x) => `${x.entity_key}:${x.op}:${x.actor}`).join(" ") === `gc-a/github.com:create:${SP} gc-a/git.example.com:create:${BOSS} gc-a/github.com:update:${BOSS} gc-a/git.example.com:delete:${SP}` && l6.every((x) => [x.before, x.after].every((v) => v === null || Object.keys(v).sort().join() === "host,kind")) && !new RegExp(`${TOKEN}|PRIVATE|ssh-ed25519`).test(J(l6)), l6);
+  chk("K6 감사 — 넣고 바꾸고 지운 것이 host 와 종류만으로 남는다", l6.map((x) => `${x.entity_key}:${x.op}:${x.actor}`).join(" ") === `gc-a/github.com:insert:${SP} gc-a/git.example.com:insert:${BOSS} gc-a/github.com:update:${BOSS} gc-a/git.example.com:delete:${SP}` && l6.every((x) => [x.before, x.after].every((v) => v === null || Object.keys(v).sort().join() === "host,kind")) && !new RegExp(`${TOKEN}|PRIVATE|ssh-ed25519`).test(J(l6)), l6);
 
   await call("agent_git_credential_set", { agent: "gc-b", kind: "https", token: TOKEN2 }); const v12 = [await view("gc-a"), await view("gc-b")];
   chk("K12 에이전트마다 따로다", v12[0].credentials[0].kind === "ssh" && v12[1].credentials[0].kind === "https" && (await kept("gc-b")).https_token === TOKEN2 && (await kept("gc-a")).https_token === null, v12);

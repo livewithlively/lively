@@ -180,9 +180,9 @@ export const nodeUsable = (n: RunNode): boolean => !!n.online && nodeCanRunAi(n)
 /** 화면에 보일 이름. 한 컴퓨터에 두 자리가 있으면 어느 쪽인지까지 말한다. */
 export function nodeLabel(nodes: RunNode[], n: RunNode): string {
   const host = n.guest && hostOf(nodes, n);
-  return host ? `${host.name || host.id} (격리 실행)` : (n.name || n.id) + (guestIn(nodes, n) ? ' (직접 실행)' : '');
+  return host ? `${host.name || host.id} (분리된 공간에서 실행)` : (n.name || n.id) + (guestIn(nodes, n) ? ' (직접 실행)' : '');
 }
-const nodeName = (nodes: RunNode[], id: string): string => { const n = nodes.find((x) => x.id === id); return '🖥 ' + (n ? nodeLabel(nodes, n) : id); };
+const nodeName = (nodes: RunNode[], id: string): string => { const n = nodes.find((x) => x.id === id); return n ? nodeLabel(nodes, n) : id; };
 /** 목록의 차례. 격리 실행은 그것이 들어 있는 컴퓨터 바로 앞에 둔다. */
 export const nodesInOrder = (nodes: RunNode[]): RunNode[] => nodes.filter((n) => !(n.guest && hostOf(nodes, n)))
   .flatMap((n) => [...nodes.filter((g) => g.guest && hostOf(nodes, g)?.id === n.id), n]);
@@ -216,7 +216,7 @@ export function nodeOptions(nodes: RunNode[], want?: RunWant | null): NodeOpt[] 
     { v: NODE_CENTRAL, t: '중앙 컴퓨터' + (needsLoginAt(nodes, '', want) ? NEED_LOGIN : ''), off: false },
     ...nodesInOrder(nodes).map((n) => ({
       v: nodePrefOf(nodes, n),
-      t: nodeName(nodes, n.id) + (n.shared ? ' (공유)' : '') + (!n.online ? (n.guest && GUEST_OFF[n.guest.state]) || ' (지금 꺼짐)' : n.guest?.asleep && nodeCanRunAi(n) && !needsLoginAt(nodes, n.id, want) ? (n.guest.state === 'preparing' ? ' (켜는 중)' : ' (쉬는 중, 고르면 켜져요)') : !nodeCanRunAi(n) ? ' (AI를 못 찾음)' : needsLoginAt(nodes, n.id, want) ? NEED_LOGIN : ''),   // «—» 대신 괄호(점검 7-1)
+      t: nodeName(nodes, n.id) + (n.shared ? ' (공유)' : '') + (!n.online ? (n.guest && GUEST_OFF[n.guest.state]) || ' (지금 꺼짐)' : n.guest?.asleep && nodeCanRunAi(n) && !needsLoginAt(nodes, n.id, want) ? (n.guest.state === 'preparing' ? ' (켜는 중)' : ' (쉬는 중, 고르면 켜집니다)') : !nodeCanRunAi(n) ? ' (AI를 못 찾음)' : needsLoginAt(nodes, n.id, want) ? NEED_LOGIN : ''),   // «—» 대신 괄호(점검 7-1)
       off: !nodeUsable(n),
     })),
   ];
@@ -234,23 +234,23 @@ export function nodeWhere(nodes: RunNode[], pref: string, want?: RunWant | null)
   //  (#6237) 그 자리에서 쓸 AI 가 로그인 전이면 무엇이 일어나는지 덧붙인다.
   const ai = (want && (want.label || want.ai)) || 'AI';
   const login = !needsLoginAt(nodes, ch.id, want) ? ''
-    : ch.id ? ` 이 컴퓨터의 ${ai} 로그인은 가져오기에서 할 수 있어요.`
-    : ` 중앙 컴퓨터에 ${ai} 로그인이 필요해요. 보낼 때 안내할게요.`;
+    : ch.id ? ` 이 컴퓨터의 ${ai} 로그인은 가져오기에서 할 수 있습니다.`
+    : ` 중앙 컴퓨터에 ${ai} 로그인이 필요합니다. 보낼 때 안내하겠습니다.`;
   if (ch.fellBack && ch.fellBack.why !== 'resting') {
     const why = ch.fellBack.why === 'offline' ? '지금 꺼져 있어' : ch.fellBack.why === 'gone' ? '지금 목록에 없어' : '띄울 수 있는 AI 를 못 찾아';
-    return `🖥 ${ch.fellBack.name} 이(가) ${why} 자동으로 ${at} 열려요.` + login;
+    return `${ch.fellBack.name} 컴퓨터가 ${why} 자동으로 ${at} 열립니다.` + login;
   }
-  if (pref) return `${at} 열려요.` + login;
+  if (pref) return `${at} 열립니다.` + login;
   //  (#6707) 내 컴퓨터의 격리 실행을 지금 쓸 수 없다 — 직접 실행을 고를 수 있다는 것까지 말한다.
-  if (ch.fellBack) return `${at} 열려요(🖥 ${ch.fellBack.name}을 지금 쓸 수 없어요). 이 컴퓨터에서 바로 열려면 직접 실행을 고르세요.` + login;
+  if (ch.fellBack) return `${at} 열립니다(${ch.fellBack.name} 컴퓨터를 지금 쓸 수 없습니다). 이 컴퓨터에서 바로 열려면 직접 실행을 고르세요.` + login;
   if (!ch.id) {
     //  (#6237) 내 컴퓨터가 켜져 있는데 중앙으로 풀렸다 — 그 컴퓨터의 그 AI 가 로그인 전이라서다. 그 사실을 말한다.
     const mineOn = want && want.ai ? nodes.find((n) => n.online && nodeIsMine(n) && nodeHasAi(n, want.ai) && nodeAiLogin(n, want.ai) === false) : undefined;
-    if (mineOn) return `${at} 열려요(🖥 ${mineOn.name || mineOn.id} 의 ${ai}는 로그인 전이에요).` + login;
-    return `${at} 열려요(켜져 있는 내 컴퓨터가 없어요).` + login;
+    if (mineOn) return `${at} 열립니다(${mineOn.name || mineOn.id} 컴퓨터에는 ${ai} 로그인이 필요합니다).` + login;
+    return `${at} 열립니다(켜져 있는 내 컴퓨터가 없습니다).` + login;
   }
   const n = nodes.find((x) => x.id === ch.id);
-  return `${at} 열려요(켜져 있는 ${n && nodeIsMine(n) ? '내' : '공유'} 컴퓨터).` + login;
+  return `${at} 열립니다(켜져 있는 ${n && nodeIsMine(n) ? '내' : '공유'} 컴퓨터).` + login;
 }
 
 const PREFS_KEY = 'lively_term_create_prefs';
@@ -275,9 +275,9 @@ export function saveRunPrefs(patch: RunPrefs): void {
 
 export type LivelyMode = 'normal' | 'readonly' | 'incognito';
 export const MODE_OPTS: { key: LivelyMode; lbl: string; sub: string }[] = [
-  { key: 'normal', lbl: '일반', sub: '라이블리를 읽고 씀' },
-  { key: 'readonly', lbl: '읽기전용', sub: '읽되 기록하지 않음' },
-  { key: 'incognito', lbl: '인코그니토', sub: '라이블리를 전혀 안 씀' },
+  { key: 'normal', lbl: '일반', sub: '라이블리를 읽고 기록합니다' },
+  { key: 'readonly', lbl: '읽기전용', sub: '읽기만 하고 기록하지 않습니다' },
+  { key: 'incognito', lbl: '인코그니토', sub: '라이블리를 사용하지 않습니다' },
 ];
 // 기록 범위 선택지(#3778 재검증, 2026-09-10) — **실제 강제 지점 한 곳**(capabilities/activity.ts)에 맞춘 문구다.
 //  거기서 하는 일은 «이 세션이 작업 기록을 어느 프로젝트에 붙일 수 있나» 하나뿐이다. 값이 open 이 아니면,
@@ -303,9 +303,9 @@ export const WRITE_VIS_OPTS: { v: string; t: string; d: string }[] = [
  */
 export type ApproveMode = 'ask' | 'auto' | 'bypass';
 export const APPROVE_OPTS: { v: ApproveMode; t: string; d: string }[] = [
-  { v: 'ask', t: '확인 후 실행', d: '실행 전마다 나에게 물어봐요' },
-  { v: 'auto', t: '오토모드', d: 'AI 가 스스로 검토하고, 위험한 일만 막아요' },
-  { v: 'bypass', t: '자동 승인', d: '검토 없이 전부 바로 실행' },
+  { v: 'ask', t: '확인 후 실행', d: '실행하기 전마다 나에게 묻습니다' },
+  { v: 'auto', t: '오토모드', d: 'AI가 스스로 검토하고, 위험한 일만 막습니다' },
+  { v: 'bypass', t: '자동 승인', d: '검토 없이 모두 바로 실행합니다' },
 ];
 const isApprove = (v: unknown): v is ApproveMode => v === 'ask' || v === 'auto' || v === 'bypass';
 export interface SessionDefaults { nodeDefault: string; mode: LivelyMode; approve: ApproveMode; autoApprove: boolean; writeVis: string }

@@ -142,7 +142,7 @@ async function paintFileView(host, params, env: FileViewEnv): Promise<void> {
     acts);
   const note = arrived
     ? el('div', { class: 'fpg-moved', role: 'status' },
-      el('b', { text: '옮겨진 자리로 열었어요' }),
+      el('b', { text: '파일이 옮겨져 새 위치에서 열었습니다' }),
       el('span', { class: 'fpg-moved-from', text: '받은 링크의 예전 자리: ' + shareRootLabel(root) + ' / ' + arrived.from }))
     : null;
   replaceKids(host, el('div', { class: 'fpg' }, head, ...(note ? [note] : []), el('div', { class: 'fpg-main' }, stage, side)));
@@ -182,8 +182,8 @@ async function paintFileView(host, params, env: FileViewEnv): Promise<void> {
     const near = await sameNameNear(root, rel);
     if (!current()) return;
     replaceKids(stage, el('div', { class: 'fpg-msg fpg-msg-empty' },
-      el('b', { text: '이 링크의 대상을 찾을 수 없어요' }),
-      el('span', { text: '파일이 옮겨졌거나 지워졌을 수 있어요. 볼 권한이 없을 때도 같게 보입니다 — 공유한 사람에게 확인해 주세요.' }),
+      el('b', { text: '이 링크의 대상을 찾을 수 없습니다' }),
+      el('span', { text: '파일이 옮겨졌거나 지워졌을 수 있습니다. 볼 권한이 없을 때도 이 화면이 나옵니다. 공유한 사람에게 확인해 주세요.' }),
       el('div', { class: 'fpg-msg-path', text: shareRootLabel(root) + ' / ' + rel }),
       near.length ? nearBox(root, near) : null));
     replaceKids(acts, ...tailActions(root, rel, 'file'));
@@ -249,10 +249,10 @@ function kindText(info: FileInfo): string {
 
 /** 이 링크를 누가 열 수 있나 — 복사 토스트(lib/sharelink copyFileLink)와 같은 축으로, 판정 결과(locked)를 더해 말한다. */
 function audienceText(info: FileInfo): string {
-  if (info.root === 'personal') return '나만 볼 수 있어요 — 개인 폴더 링크는 받은 사람 자신의 폴더로 열려요';
-  if (info.root === 'apps') return '이 앱 사용에 동의한 사람이 볼 수 있어요';
-  if (info.place.kind === 'project') return info.locked ? '이 프로젝트를 볼 수 있는 사람만 볼 수 있어요' : '이 워크스페이스 사람 모두가 볼 수 있어요';
-  return info.locked ? '지정된 사람만 볼 수 있어요' : '이 워크스페이스 사람 모두가 볼 수 있어요';
+  if (info.root === 'personal') return '나만 볼 수 있습니다. 개인 폴더 링크를 다른 사람이 열면 그 사람의 개인 폴더가 열립니다';
+  if (info.root === 'apps') return '이 앱 사용에 동의한 사람이 볼 수 있습니다';
+  if (info.place.kind === 'project') return info.locked ? '이 프로젝트를 볼 수 있는 사람만 볼 수 있습니다' : '이 워크스페이스 사람 모두가 볼 수 있습니다';
+  return info.locked ? '지정된 사람만 볼 수 있습니다' : '이 워크스페이스 사람 모두가 볼 수 있습니다';
 }
 
 function placeRow(info: FileInfo, env: FileViewEnv): any {
@@ -260,13 +260,13 @@ function placeRow(info: FileInfo, env: FileViewEnv): any {
   if (p.kind === 'project') {
     return el('div', { class: 'fpg-place' },
       el('span', { class: 'fpg-place-name', text: '프로젝트 「' + p.name + '」' }),
-      el('a', { class: 'fpg-door', href: '#/projects2/p/' + p.id, title: '이 파일이 속한 프로젝트 화면으로 갑니다', text: '프로젝트로 가기 →' }));
+      el('a', { class: 'fpg-door', href: '#/projects2/p/' + p.id, title: '이 파일이 속한 프로젝트 화면으로 갑니다', text: '프로젝트로 가기' }));
   }
   if (p.kind === 'app') {
     const open = env.openApp;
     return el('div', { class: 'fpg-place' },
       el('span', { class: 'fpg-place-name', text: '앱 「' + p.name + '」 의 폴더' }),
-      open ? el('button', { class: 'fpg-door', type: 'button', title: '이 파일이 속한 앱을 엽니다', text: '앱 열기 →', onclick: () => open(p.id, p.name) }) : null);
+      open ? el('button', { class: 'fpg-door', type: 'button', title: '이 파일이 속한 앱을 엽니다', text: '앱 열기', onclick: () => open(p.id, p.name) }) : null);
   }
   if (p.kind === 'personal') return el('span', { text: '내 폴더' });
   return el('span', { text: p.folder ? shareRootLabel(info.root) + ' › ' + p.folder : shareRootLabel(info.root) });
@@ -274,11 +274,11 @@ function placeRow(info: FileInfo, env: FileViewEnv): any {
 
 function addressRow(address: string): any {
   return el('div', { class: 'fpg-addr' },
-    el('code', { class: 'fpg-addr-text', text: address, title: '세션 안 AI 에게 이 주소를 주면 같은 파일을 찾아요' }),
+    el('code', { class: 'fpg-addr-text', text: address, title: '세션 안 AI에게 이 주소를 주면 같은 파일을 찾습니다' }),
     el('button', { class: 'fpg-rowbtn', type: 'button', title: '주소 복사', 'aria-label': '주소 복사',
       onclick: async () => {
-        try { await navigator.clipboard.writeText(address); toast('주소를 복사했어요'); }
-        catch (_) { toast('복사하지 못했어요 — 주소를 직접 골라 복사해 주세요', true); }
+        try { await navigator.clipboard.writeText(address); toast('주소를 복사했습니다'); }
+        catch (_) { toast('복사하지 못했습니다. 주소를 직접 선택해 복사해 주세요', true); }
       } }, copyIcon(13)));
 }
 
@@ -304,7 +304,7 @@ function paintInfo(side, info: FileInfo, env: FileViewEnv): void {
   if (s) {
     //  자료 한 건(#1881) — 이 파일이 자료로 등록돼 있으면(올린 파일 · AI 가 만든 파일) 누가 · 언제 · 거기서 나온 지식.
     const upName = (s.uploaderId && personDisplayName(s.uploaderId)) || shortName(s.uploaderName);
-    const who = s.entry === 'generated' ? 'AI 세션이 만든 파일이에요' : upName ? upName + ' 님이 올렸어요' : '';
+    const who = s.entry === 'generated' ? 'AI 세션이 만든 파일입니다' : upName ? upName + ' 님이 올렸습니다' : '';
     const srow: any[] = [
       ...(who ? row('올린 사람', who) : []),
       ...(s.createdAt ? row('올린 때', fmtFileDateFull(Date.parse(s.createdAt))) : []),
@@ -314,7 +314,7 @@ function paintInfo(side, info: FileInfo, env: FileViewEnv): void {
     if (srow.length || href || s.knowledge.length) {
       parts.push(el('h2', { class: 'fpg-info-h', text: '자료' }),
         srow.length ? el('dl', { class: 'fpg-dl' }, ...srow) : null,
-        href ? el('a', { class: 'fpg-door fpg-door-block', href, text: '자료 앱에서 보기 →', title: '자료 앱에서 이 자료를 엽니다 — 목록에서 앞뒤 자료를 훑을 수 있어요' }) : null);
+        href ? el('a', { class: 'fpg-door fpg-door-block', href, text: '자료 앱에서 보기', title: '자료 앱에서 이 자료를 엽니다. 목록에서 앞뒤 자료를 볼 수 있습니다' }) : null);
     }
     if (s.knowledge.length) {
       parts.push(el('div', { class: 'fpg-kn' },
@@ -340,20 +340,20 @@ function shortName(s: string | null): string {
 function showConsent(stage, acts, root: string, rel: string, app: { id: string; title: string }, again: () => void, current: () => boolean, env: FileViewEnv): void {
   const consent = env.consent;
   replaceKids(stage, el('div', { class: 'fpg-msg fpg-msg-empty' },
-    el('b', { text: '앱 「' + app.title + '」 사용에 동의하면 볼 수 있어요' }),
-    el('span', { text: '앱 폴더의 파일은 그 앱 사용에 동의한 사람만 열 수 있어요. 한 번 동의하면 이 앱의 다른 파일 링크도 열려요.' }),
+    el('b', { text: '앱 「' + app.title + '」 사용에 동의하면 볼 수 있습니다' }),
+    el('span', { text: '앱 폴더의 파일은 그 앱 사용에 동의한 사람만 열 수 있습니다. 한 번 동의하면 이 앱의 다른 파일 링크도 열립니다.' }),
     consent
       ? el('button', { class: 'fpg-btn fpg-btn-primary fpg-btn-lg', type: 'button', text: '이 앱 사용에 동의하기',
         onclick: async () => { if (await consent(app.id, app.title) && current()) again(); } })
       : el('a', { class: 'fpg-btn fpg-btn-primary fpg-btn-lg', href: location.pathname + '?ui=v2' + fileLinkHash(root, rel),
-        title: '새 화면은 그 자리에서 동의할 수 있어요 — 이번 한 번만 새 화면으로 열고, 고른 화면(클래식)은 그대로예요', text: '새 화면에서 열고 동의하기' })));
+        title: '새 화면에서 바로 동의할 수 있습니다. 이번 한 번만 새 화면으로 열고, 고른 화면(클래식)은 그대로 둡니다', text: '새 화면에서 열고 동의하기' })));
   replaceKids(acts, ...tailActions(root, rel, 'file'));
 }
 
 // ── 같은 이름 후보(#4672) ─────────────────────────────────────────────────────
 function nearBox(root: string, items: SameName[]): any {
   return el('div', { class: 'fpg-near' },
-    el('div', { class: 'fpg-near-h', text: '같은 이름이 근처에 있어요 — 옮긴 파일일 수 있어요' }),
+    el('div', { class: 'fpg-near-h', text: '이름이 같은 파일이 근처에 있습니다. 옮긴 파일일 수 있습니다' }),
     ...items.map((it) => {
       const at = it.path.includes('/') ? it.path.slice(0, it.path.lastIndexOf('/')) : '';
       const nm = it.path.split('/').pop() || it.path;
@@ -369,7 +369,7 @@ function nearBox(root: string, items: SameName[]): any {
 function tailActions(root: string, rel: string, kind: 'file' | 'dir', dl?: () => void): any[] {
   const out: any[] = [];
   if (kind === 'file' && dl) {
-    out.push(el('button', { class: 'fpg-btn fpg-btn-primary', type: 'button', text: '⬇ 내려받기', onclick: dl }));
+    out.push(el('button', { class: 'fpg-btn fpg-btn-primary', type: 'button', glyph: '⬇ 내려받기', onclick: dl }));
   }
   out.push(el('button', { class: 'fpg-btn', type: 'button', title: '이 ' + (kind === 'dir' ? '폴더' : '파일') + '의 링크 복사',
     onclick: () => copyFileLink(root, rel, kind) }, shareLinkIcon(15), el('span', { text: '링크 복사' })));
@@ -399,7 +399,7 @@ async function download(root: string, rel: string, name: string, address: string
     const a = el('a', { href, download: name });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(href), 1500);
-  } catch (e: any) { toast('다운로드 실패 — ' + (e.message || e), true); }
+  } catch (e: any) { toast('내려받지 못했습니다. ' + (e.message || e), true); }
 }
 
 // ── 폴더 ────────────────────────────────────────────────────────────────────
@@ -463,7 +463,7 @@ async function showFile(root: string, rel: string, name: string, entry: Entry, s
       bridgeNs: 'f:' + root + ':' + rel,
     });
   } catch (e: any) {
-    replaceKids(stage, el('div', { class: 'fpg-msg', text: '미리보기 실패 — ' + ((e && e.message) || e) }));
+    replaceKids(stage, el('div', { class: 'fpg-msg', text: '미리보기를 불러오지 못했습니다. ' + ((e && e.message) || e) }));
     return;
   }
   replaceKids(acts, ...out.tools, ...tail);
@@ -474,7 +474,7 @@ async function showFile(root: string, rel: string, name: string, entry: Entry, s
     out.body.classList.add('fpg-msg-empty');
     out.body.append(
       el('div', { class: 'fpg-msg-path', text: name + (size ? ' · ' + fmtSize(size) : '') }),
-      el('button', { class: 'fpg-btn fpg-btn-primary fpg-btn-lg', type: 'button', text: '⬇ 내려받기', onclick: dl }));
+      el('button', { class: 'fpg-btn fpg-btn-primary fpg-btn-lg', type: 'button', glyph: '⬇ 내려받기', onclick: dl }));
   }
 }
 

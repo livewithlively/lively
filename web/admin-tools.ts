@@ -1,144 +1,138 @@
-// admin-tools.ts — [AI 도구] 화면의 사내 API 도구 · 기본 제공 도구 패널 (#1313 R40, admin.ts 에서 verbatim 분리).
-//  같은 화면의 세 번째 서브탭(외부 도구 서버 MCP)은 admin-mcp-servers.ts 가 소유한다 — 권한 축이 다르다
-//  (여기 둘은 runtime, MCP 등록은 admin. 그래서 셸이 MIXED_SECTIONS 로 합집합 판정을 한다).
+// admin-tools.ts — [AI 도구 ▸ 직접 등록한 도구] 화면 (#1313 R40 · 화면은 #6702).
+//  같은 화면의 외부 도구 서버(MCP)는 admin-mcp-servers.ts 가 소유한다 — 권한 축이 다르다
+//  (여기는 runtime, MCP 등록은 admin. 그래서 셸이 MIXED_SECTIONS 로 합집합 판정을 한다).
 //  ⚠ CRED_KINDS 의 단일 거처는 admin-credentials.ts(#1313 R38)다 — 여기서 다시 선언하지 말고 받아 쓴다.
-//  재렌더는 R37 의 rerenderPanel('tools-proxy') 레지스트리 경유(셸↔패널 순환 절단).
-import { api, cardHead, el, state, toast, uiText } from './core.js';
-import { field } from './ui-primitives.js';
-import { loadAdmin, rerenderPanel } from './admin-rerender.js';
+import { api, el, state, toast } from './core.js';
+import { loadAdmin } from './admin-rerender.js';
 import { allowlistCard } from './admin-widgets.js';
 import { CRED_KINDS } from './admin-credentials.js';
+import { LEVELS, SCOPES } from './admin-mcp-servers.js';
 import { harnessRulesField } from './admin-harness-rules.js';
+import { actions, area, ask, button, clip, dialog, draft, group, input, item, mono, none, notice, paint, row, search, select, status, tag, toggle, type Kid, type Opt } from './settings-ui.js';
 
-// ── AI 도구(MCP 툴) — runtime 권한 ──
-function toolsEditor(detail, data) {
-  const proxyTools = (data.tools || []).filter((t) => t.kind === 'http_proxy');
-  const sel = state.admin.toolSel;
-  const listCol = el('div', { class: 'admin-sublist' });
-  listCol.append(el('button', { class: 'btn btn-ghost btn-sm admin-add', text: '+ 도구 추가',
-    onclick: () => { state.admin.toolSel = '__new__'; rerenderPanel(detail, 'tools-proxy', data); } }));
-  if (!proxyTools.length) listCol.append(el('p', { class: 'admin-hint' }, ...uiText('아직 등록된 사내 API 도구가 없습니다 — [+ 도구 추가]로 첫 도구를 등록하세요.')));
-  for (const t of proxyTools) {
-    listCol.append(el('div', { class: 'mini-row' + (t.name === sel ? ' sel' : ''),
-      onclick: () => { state.admin.toolSel = t.name; rerenderPanel(detail, 'tools-proxy', data); } },
-      el('div', { class: 'mini-title', text: t.name },
-        t.enabled === false ? el('span', { class: 'pill', text: '비활성' }) : null,
-        t.auto_approve ? el('span', { class: 'pill pill-warn', text: '자동승인' }) : null),
-      el('div', { class: 'mini-meta', text: (t.method || 'GET') + ' · ' + (t.scope || '-') })));
-  }
-  const right = el('div', {});
-  const editing = sel === '__new__'
-    ? { name: '', kind: 'http_proxy', enabled: true, auto_approve: false, title: '', description: '', scope: 'items', method: 'GET', url: '', auth_env: '', input_schema: '', note: '' }
-    : proxyTools.find((t) => t.name === sel);
-  if (editing) toolForm(right, editing, data, detail, sel === '__new__');
-  // 빌트인 토글은 #837 에서 [기본 제공 도구] 서브탭으로, #5159 후속에서 [수집·증류 ▸ AI 주입기 설정 ▸ MCP 도구]로 옮겼다.
-  else right.append(
-    el('p', { class: 'admin-hint' }, ...uiText('사내 API를 AI가 호출할 수 있는 도구로 등록합니다. 저장 즉시(재설치 없이) 구성원 AI가 쓸 수 있습니다. 호출은 아래 [외부 호출 안전범위]에 등록한 호스트로만 나갑니다.' + (data.host_settings === false ? ' 토큰은 구성원 자격이나 통합 자격에 넣습니다.' : ' 인증은 환경변수 이름으로만 지정합니다.'))));
-  const pol = data.toolPolicy || { url_allowlist: [], allowed_auth_envs: [] };
-  const hostEnv = data.host_settings !== false;   // 매니지드는 서버 환경변수를 도구 인증에 쓸 수 없다(#6677)
-  const toolsSafety = allowlistCard(data, '외부 호출 안전범위 (allowlist)',
-    '사내 API 도구가 호출할 수 있는 외부 호스트 범위 — 이 목록 밖은 차단됩니다(SSRF 방어). 사내 API 도구를 안 쓰면 비워둬도 됩니다.',
-    [
-      { key: 'url_allowlist', label: '허용 호스트 (url_allowlist)', initial: pol.url_allowlist, placeholder: 'api.acme.com\n.internal.acme.com (앞에 . = 서브도메인)' },
-      ...(hostEnv ? [{ key: 'allowed_auth_envs', label: '허용 인증 환경변수 이름 (allowed_auth_envs)', initial: pol.allowed_auth_envs, placeholder: 'ACME_API_TOKEN\n줄당 환경변수 이름(값 아님)' }] : []),
-    ]);
-  detail.replaceChildren(
-    el('div', { class: 'card' }, cardHead('등록된 AI 도구'), el('div', { class: 'admin-two admin-two-cols' }, listCol, right)),
-    toolsSafety);
+/* eslint-disable @typescript-eslint/no-explicit-any */
+//  how — 인증 방식(#746 P1): kind=구성원 개인 자격(금고) · env=서버 환경변수의 공용 값 · none=없음. 셋은 배타다(서버도 강제).
+interface Form { name: string; title: string; description: string; enabled: boolean; method: string; url: string; schema: string; how: string; auth_env: string; auth_kind: string; auth_scope_key: string; scope: string; level: string; pii_scrub: boolean; log_args: boolean; auto_approve: boolean }
+interface Edit { readonly cur: Form; set: (p: Partial<Form>) => void }
+const formOf = (t: any, hostEnv: boolean): Form => ({
+  name: t.name || '', title: t.title || '', description: t.description || '', enabled: t.enabled !== false, method: t.method || 'GET', url: t.url || '',
+  schema: typeof t.input_schema === 'string' ? t.input_schema : (t.input_schema ? JSON.stringify(t.input_schema, null, 2) : ''),
+  how: t.auth_kind ? 'kind' : (t.auth_env && hostEnv ? 'env' : 'none'), auth_env: t.auth_env || '', auth_kind: t.auth_kind || '', auth_scope_key: t.auth_scope_key || '',
+  scope: t.scope || 'items', level: t.level || 'L0', pii_scrub: !!t.pii_scrub, log_args: !!t.log_args, auto_approve: !!t.auto_approve,
+});
+const EMPTY = { type: 'object', properties: {} };
+const wrong = (f: Form): string | null => {
+  if (!f.name.trim()) return '호출 이름을 적어 주세요.';
+  if (f.schema.trim()) { try { JSON.parse(f.schema); } catch { return '입력 형식이 올바른 JSON이 아닙니다.'; } }
+  return f.how === 'kind' && !f.auth_kind ? '개인 계정 종류를 골라 주세요.' : f.how === 'env' && !f.auth_env ? '공용 값 이름을 골라 주세요.' : null;
+};
+async function store(f: Form): Promise<void> {
+  await api('/api/ui/org/tool', { method: 'POST', body: JSON.stringify({
+    name: f.name.trim(), kind: 'http_proxy', enabled: f.enabled, auto_approve: f.auto_approve,
+    title: f.title.trim(), description: f.description.trim(), scope: f.scope,
+    method: f.method, url: f.url.trim(), input_schema: f.schema.trim() ? JSON.parse(f.schema) : EMPTY,
+    level: f.level, pii_scrub: f.pii_scrub, log_args: f.log_args,
+    auth_env: f.how === 'env' ? f.auth_env : null,
+    auth_kind: f.how === 'kind' ? f.auth_kind : null,
+    auth_scope_key: f.how === 'kind' ? (f.auth_scope_key.trim() || null) : null,
+  }) });
 }
+/** 고를 것에 지금 값이 없으면 더한다. 목록에 없는 값이 저장할 때 조용히 지워지지 않게. */
+const withCur = (opts: Opt[], cur: string): Opt[] => (cur && !opts.some(([v]) => v === cur) ? [...opts, [cur, cur]] : opts);
 
-function toolForm(root, t, data, detail, isNew) {
-  const policy = data.toolPolicy || { allowed_auth_envs: [], url_allowlist: [] };
-  const hostEnv = data.host_settings !== false;
-  const nameIn = el('input', { type: 'text', value: t.name, placeholder: '도구 이름 (소문자/숫자/_-)', disabled: isNew ? null : '' });
-  const titleIn = el('input', { type: 'text', value: t.title || '', placeholder: '표시 이름(선택)' });
-  const descTa = el('textarea', { rows: '2', placeholder: 'AI에게 이 도구가 무엇인지 설명(AI가 언제 쓸지 판단)' }); descTa.value = t.description || '';
-  const scopeSel = el('select', {}, ...['items', 'context', 'db', 'memory', 'code'].map((s) => el('option', { value: s, text: s })));
-  scopeSel.value = t.scope || 'items';
-  const methodSel = el('select', {}, ...['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => el('option', { value: m, text: m })));
-  methodSel.value = t.method || 'GET';
-  const urlIn = el('input', { type: 'text', value: t.url || '', placeholder: 'https://api.acme.com/v1/search' });
-  // 등급(#746 P2) — 이 도구가 하는 일의 성격. L2(집행)는 자동승인에서 강제 제외돼 매번 하네스 확인.
-  const levelSel = el('select', {},
-    el('option', { value: 'L0', text: 'L0 · 조회 (읽기)' }),
-    el('option', { value: 'L1', text: 'L1 · 제안 (MR·초안 만들기)' }),
-    el('option', { value: 'L2', text: 'L2 · 집행 (외부발신·상태변경 — 매번 확인)' }));
-  levelSel.value = t.level || 'L0';
-  // ── 인증 방식(#746 P1) — 조직 공용(환경변수) vs 구성원 개인 자격(vault). 드롭다운으로 전환. ──
-  const authEnvSel = policy.allowed_auth_envs.length
-    ? el('select', {}, el('option', { value: '', text: '(선택)' }), ...policy.allowed_auth_envs.map((e) => el('option', { value: e, text: e })))
-    : el('input', { type: 'text', placeholder: '아래 외부 호출 안전범위에 allowed_auth_envs 를 먼저 등록하세요', disabled: '' });
-  if ((authEnvSel as any).tagName === 'SELECT') (authEnvSel as any).value = t.auth_env || '';
-  const authKindSel = el('select', {}, ...CRED_KINDS.map((k) => el('option', { value: k.kind, text: k.label })));
-  if (t.auth_kind) authKindSel.value = t.auth_kind;
-  const authScopeIn = el('input', { type: 'text', value: t.auth_scope_key || '', placeholder: '대상 구분(선택 · 예 git 호스트)' });
-  const initialMode = t.auth_kind ? 'kind' : (t.auth_env && hostEnv ? 'env' : 'none');
-  const authModeSel = el('select', {},
-    el('option', { value: 'none', text: '인증 없음 (공개 API)' }),
-    hostEnv ? el('option', { value: 'env', text: '조직 공용 (환경변수) — 전원 같은 자격' }) : null,
-    el('option', { value: 'kind', text: '구성원 개인 자격 (요청자별)' }));
-  authModeSel.value = initialMode;
-  const envField = field('공용 자격 (auth_env)', authEnvSel);
-  const kindField = field('개인 자격 종류 (auth_kind)', el('div', {}, authKindSel,
-    el('p', { class: 'admin-hint', style: 'margin:4px 0 0' }, ...uiText('L2(집행)면 개인 자격이 필수예요. L0/L1(읽기·제안)이면 개인 자격이 없을 때 「통합 자격」으로 대신 로그인해요. 구성원은 [내 설정 ▸ 외부 서비스 관리]에서 자기 로그인을 넣습니다.'))));
-  const kindScopeField = field('개인 자격 대상(선택)', authScopeIn);
-  const syncAuthMode = () => {
-    const m = authModeSel.value;
-    envField.style.display = m === 'env' ? '' : 'none';
-    kindField.style.display = m === 'kind' ? '' : 'none';
-    kindScopeField.style.display = m === 'kind' ? '' : 'none';
+function fields(tab: string, e: Edit, draw: () => void, d: any, isNew: boolean): Kid {
+  const c = e.cur, pol = d.toolPolicy || {}, hosts: string[] = pol.url_allowlist || [], hostEnv = d.host_settings !== false;
+  const txt = (k: keyof Form, placeholder = '', o: object = {}) => input(c[k] as string, (v) => e.set({ [k]: v }), { placeholder, ...o });
+  const flag = (k: keyof Form) => toggle(c[k] as boolean, (v) => { e.set({ [k]: v }); });
+  const pick = (k: keyof Form, opts: Opt[]) => select(opts, c[k] as string, (v) => { e.set({ [k]: v }); draw(); });
+  if (tab === 'b') return [
+    group('', null,
+      row('이름', null, txt('title', '예: 피그마 화면 읽기')),
+      row('호출 이름', { help: 'AI가 도구를 부를 때 쓰는 이름입니다. 영문 소문자, 숫자, 밑줄, 붙임표를 쓸 수 있고 추가한 뒤에는 바꿀 수 없습니다.' }, isNew ? txt('name', 'my_tool_name', { mono: true }) : mono(c.name)),
+      row('사용', null, flag('enabled')),
+      row('AI에게 줄 설명', { wide: true, help: 'AI가 이 글을 읽고 언제 쓸지 정합니다.' }, area(c.description, (v) => e.set({ description: v }), { rows: 4 }))),
+    group('요청', null,
+      hosts.length ? null : notice('warn', '접속해도 되는 주소가 없어 이 도구를 실행할 수 없습니다. 목록 아래의 [도구가 접속해도 되는 곳]에 주소를 먼저 적어야 합니다.'),
+      row('방식', null, pick('method', ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => [m, m] as const))),
+      row('주소', { wide: true, help: hosts.length ? '접속해도 되는 곳에 적은 주소만 쓸 수 있습니다. 지금은 ' + hosts.join(', ') + '입니다.' : null }, txt('url', 'https://api.acme.com/v1/search', { full: true })),
+      row('입력 형식 (JSON Schema)', { wide: true }, area(c.schema, (v) => e.set({ schema: v }), { rows: 6, mono: true, placeholder: '{ "type": "object", "properties": { "q": { "type": "string" } }, "required": ["q"] }' })))];
+  if (tab === 'l') return group('', null,
+    row('누구 계정으로', { help: '개인 계정이 없으면 조회와 초안 만들기는 공용 로그인으로 대신합니다. 바꾸기와 보내기는 개인 계정이 있어야 실행합니다.' },
+      pick('how', [['kind', '구성원 개인 계정'], ...(hostEnv ? [['env', '서버에 저장한 공용 값'] as const] : []), ['none', '로그인 없음']])),
+    c.how === 'env' ? row('공용 값 이름', { help: '목록 아래의 [도구가 접속해도 되는 곳]에 적은 환경변수 이름입니다.' }, pick('auth_env', withCur([['', '고르기'], ...(pol.allowed_auth_envs || []).map((x: string) => [x, x] as const)], c.auth_env))) : null,
+    c.how === 'kind' ? [row('개인 계정 종류', null, pick('auth_kind', withCur([['', '고르기'], ...CRED_KINDS.map((k) => [k.kind, k.label] as const)], c.auth_kind))),
+      row('개인 계정 구분', { help: '같은 서비스의 계정이 여러 개일 때 서버 주소 등으로 나눕니다.' }, txt('auth_scope_key', '선택'))] : null);
+  return group('', null,
+    row('필요한 권한', null, pick('scope', SCOPES)),
+    row('하는 일', null, pick('level', LEVELS)),
+    row('응답에서 개인정보 가리기', null, flag('pii_scrub')),
+    row('보낸 내용까지 기록', { help: '켜면 메시지 내용이 관리자에게 보입니다. 꺼도 누가 언제 이 도구를 썼는지는 남습니다.' }, flag('log_args')),
+    row('묻지 않고 실행', { help: '바꾸기와 보내기를 하는 도구는 켜도 매번 확인을 받습니다.' }, flag('auto_approve')));
+}
+const TABS = [['b', '기본'], ['l', '로그인'], ['s', '권한과 안전']] as const;
+
+// ── 직접 등록한 도구 — runtime 권한 ──
+function toolsEditor(detail, data) {
+  let d = data, q = '';
+  const hostEnv = data.host_settings !== false;   // 매니지드는 서버 환경변수를 도구 인증에 쓸 수 없다(#6677)
+  const list = el('div', { class: 'st-gp' }) as HTMLElement, all = (): any[] => (d.tools || []).filter((t: any) => t.kind === 'http_proxy');
+  const find = (name: string): any => all().find((t) => t.name === name);
+  const again = async (): Promise<void> => { d = await loadAdmin(true); draw(); };
+
+  const openTool = (name: string): void => {
+    const t = find(name), isNew = false, head = el('span', { text: t.title || t.name });
+    let base = formOf(t, hostEnv);
+    const drop = async (): Promise<void> => {
+      if (!await ask({ title: '도구를 제거할까요?', body: '구성원의 AI가 이 도구를 쓸 수 없게 됩니다.', yes: '제거', danger: true })) return;
+      await api('/api/ui/org/tool/remove', { method: 'POST', body: JSON.stringify({ name }) });
+      w.close(); toast('도구를 제거했습니다.'); await again();
+    };
+    const tab = (key: string) => (): Kid => {
+      const host = el('div', {}) as HTMLElement;
+      const rules = key === 's' ? group('팀과 에이전트별 배정', { help: '기본 설정보다 팀이나 에이전트에 배정한 값이 먼저 적용됩니다.' }, harnessRulesField('tool', t.name, isNew)) : null;
+      const e = draft<Form>(host, base, { check: wrong, save: async (_p, cur) => { await store(cur); base = structuredClone(cur); head.textContent = cur.title.trim() || name; await again(); }, redraw: () => put() });
+      const put = (): void => paint(host, fields(key, e, put, d, isNew), rules, key === 's' ? group('', null, row('도구 제거', null, button('제거', drop, 'danger'))) : null);
+      put();
+      return host;
+    };
+    const w = dialog({ title: head, kind: 'side', tabs: TABS.map(([key, label]) => ({ key, label, body: tab(key) })) });
   };
-  authModeSel.addEventListener('change', syncAuthMode); syncAuthMode();
-  const schemaTa = el('textarea', { rows: '5', class: 'admin-ta', placeholder: '{ "type":"object", "properties": { "q": {"type":"string"} }, "required":["q"] }' });
-  schemaTa.value = typeof t.input_schema === 'string' ? t.input_schema : (t.input_schema ? JSON.stringify(t.input_schema, null, 2) : '');
-  const enChk = el('input', { type: 'checkbox' }); enChk.checked = t.enabled !== false;
-  const aaChk = el('input', { type: 'checkbox' }); aaChk.checked = !!t.auto_approve;
-  const piiChk = el('input', { type: 'checkbox' }); piiChk.checked = !!t.pii_scrub;
-  const logArgsChk = el('input', { type: 'checkbox' }); logArgsChk.checked = !!t.log_args; // #1082 — 기본 꺼짐(인자 값 미저장)
-  const hostHint = el('p', { class: 'admin-hint' }, ...uiText(policy.url_allowlist.length ? '허용 호스트: ' + policy.url_allowlist.join(', ') : '⚠ 허용 호스트가 없습니다 — 아래 「외부 호출 안전범위」의 url_allowlist 에 먼저 추가해야 호출됩니다.'));
-  const saveBtn = el('button', { class: 'btn btn-primary', text: isNew ? '추가' : '저장' });
-  const status = el('span', { class: 'admin-status' });
-  saveBtn.addEventListener('click', async () => {
-    if (!nameIn.value.trim()) { toast('이름 필수', true); return; }
-    let schema: any;
-    if (schemaTa.value.trim()) { try { schema = JSON.parse(schemaTa.value); } catch { toast('입력 스키마가 올바른 JSON 이 아닙니다', true); return; } }
-    saveBtn.disabled = true;
-    try {
-      const mode = authModeSel.value;
-      const payload: any = {
-        name: nameIn.value.trim(), kind: 'http_proxy', enabled: enChk.checked, auto_approve: aaChk.checked,
-        title: titleIn.value.trim() || null, description: descTa.value.trim(), scope: scopeSel.value,
-        method: methodSel.value, url: urlIn.value.trim(), input_schema: schema,
-        level: levelSel.value, pii_scrub: piiChk.checked, log_args: logArgsChk.checked,
-        // 인증 방식 — 배타(서버도 강제). env 모드면 auth_env, kind 모드면 auth_kind(+scope), none 이면 둘 다 비움.
-        auth_env: mode === 'env' ? ((authEnvSel as any).value || '').trim() || null : null,
-        auth_kind: mode === 'kind' ? authKindSel.value : null,
-        auth_scope_key: mode === 'kind' ? (authScopeIn.value.trim() || null) : null,
-      };
-      await api('/api/ui/org/tool', { method: 'POST', body: JSON.stringify(payload) });
-      await loadAdmin(true); state.admin.toolSel = payload.name; toast('저장됨 — 구성원 다음 대화부터 즉시'); rerenderPanel(detail, 'tools-proxy', state.admin.data);
-    } catch (e) { toast(e.message, true); saveBtn.disabled = false; }
-  });
-  const actions = el('div', { class: 'admin-actions' }, saveBtn, status);
-  if (!isNew) actions.append(el('button', { class: 'btn-text', text: '제거', onclick: async () => {
-    if (!confirm(`도구 '${t.name}' 제거? 구성원 AI 도구 목록에서 즉시 사라집니다.`)) return;
-    try { await api('/api/ui/org/tool/remove', { method: 'POST', body: JSON.stringify({ name: t.name }) }); await loadAdmin(true); state.admin.toolSel = null; toast('제거됨'); rerenderPanel(detail, 'tools-proxy', state.admin.data); }
-    catch (e) { toast(e.message, true); }
-  } }));
-  root.replaceChildren(
-    field('이름', nameIn), field('표시 이름', titleIn), field('설명 (AI용)', descTa),
-    field('권한 (이 도구를 쓸 수 있는 scope)', scopeSel),
-    field('등급 (하는 일의 성격)', levelSel),
-    field('HTTP 메서드', methodSel), field('URL (https)', urlIn), hostHint,
-    field('인증 방식', authModeSel), envField, kindField, kindScopeField,
-    el('label', { class: 'admin-check' }, piiChk, ' 응답에서 개인정보(PII) 자동 가리기'),
-    el('label', { class: 'admin-check' }, logArgsChk, ' 호출 인자 값 기록(감사로그)'),
-    el('p', { class: 'admin-hint' }, ...uiText('평소엔 꺼두세요. 이 도구로 보낸 내용이 감사로그에 그대로 남습니다. 꺼져 있어도 "누가·언제 이 도구를 썼는지"는 남습니다.')),
-    field('입력 스키마 (JSON Schema, 선택)', schemaTa),
-    el('label', { class: 'admin-check' }, enChk, ' 활성'),
-    el('label', { class: 'admin-check' }, aaChk, ' 자동 승인 (구성원 확인 없이 실행 — 주의)'),
-    field('팀 · 에이전트별 배정', harnessRulesField('tool', t.name, isNew)),
-    actions);
+  const openNew = (): void => {
+    let cur = formOf({}, hostEnv);
+    const off = { disabled: true };
+    const e: Edit = { get cur() { return cur; }, set: (p) => { cur = { ...cur, ...p }; off.disabled = !cur.name.trim() || !cur.url.trim(); add.disabled = off.disabled; } };
+    const add = button('추가', async () => {
+      const why = wrong(cur);
+      if (why) { toast(why, true); return; }
+      await store(cur); w.close(); toast('도구를 추가했습니다. 다음 대화부터 쓸 수 있습니다.'); await again();
+    }, 'primary', off);
+    const w = dialog({ title: '도구 추가', kind: 'side', foot: (close) => [button('취소', close), add], tabs: TABS.map(([key, label]) => ({ key, label, body: () => {
+      const host = el('div', {}) as HTMLElement, put = (): void => paint(host, fields(key, e, put, d, true));
+      put();
+      return host;
+    } })) });
+  };
+
+  const line = (t: any): HTMLElement => {
+    const need = [t.auto_approve ? '묻지 않고 실행' : '', SCOPES.find(([v]) => v === t.scope)?.[1] || t.scope || ''].filter(Boolean).map((x) => { const n = tag(x); n.classList.add('st-x-tool-hm'); return n; });
+    return item({ name: t.title || t.name, sub: mono(t.name), one: true, right: [need, t.enabled === false ? status('꺼짐') : null], open: () => openTool(t.name) });
+  };
+  const draw = (): void => {
+    const l = all(), hit = l.filter((t) => !q || [t.name, t.title, t.description].join(' ').toLowerCase().includes(q));
+    paint(list, group('', null, !l.length ? none('추가한 도구 없음') : hit.length ? (q ? hit.map(line) : clip(hit.map(line))) : none('찾는 도구 없음')));
+  };
+  draw();
+  const pol = data.toolPolicy || {};
+  detail.replaceChildren(...(all().length > 6 ? [el('div', { class: 'st-bar' }, search('도구 이름으로 찾기', (v) => { q = v.trim().toLowerCase(); draw(); }))] : []), list,
+    allowlistCard(data, '도구가 접속해도 되는 곳', '', [
+      { key: 'url_allowlist', label: '주소', initial: pol.url_allowlist, placeholder: 'api.acme.com\n.internal.acme.com', hint: '한 줄에 하나씩 적습니다. 여기에 없는 주소로는 요청을 보내지 못합니다. 점으로 시작하면 그 아래 주소를 모두 허용합니다.' },
+      ...(hostEnv ? [{ key: 'allowed_auth_envs', label: '환경변수 이름', initial: pol.allowed_auth_envs, placeholder: 'INTERNAL_API_TOKEN', hint: '도구의 공용 로그인으로 쓸 수 있는 환경변수입니다. 한 줄에 이름만 하나씩 적습니다. 값은 적지 마세요.' }] : []),
+    ]));
+  actions(detail, button('도구 추가', openNew, 'primary'));
+  //  다른 화면(수집 · 증류의 도구 목록)이 짚어 보낸 도구는 바로 연다.
+  const sel = state.admin.toolSel;
+  state.admin.toolSel = null;
+  if (sel === '__new__') openNew(); else if (sel && find(sel)) openTool(sel);
 }
 
 export {

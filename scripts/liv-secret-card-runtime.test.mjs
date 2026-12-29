@@ -9,6 +9,8 @@
 //   C1  dest 있는 요청                       → .liv-ask-dest 의 글 = dest 그대로
 //   C2  label·why 가 dest 와 다른 말          → head 에는 label 만 · dest 칸은 head 밖 · dest 가 why 보다 위(긴 why 에 밀리지 않게)
 //   C3  dest 없는 요청(수집기 대상·옛 요청)    → .liv-ask-dest 가 없다 · 입력칸은 그대로 뜬다
+//   C4  비밀값을 파일로 받는 요청(env_file, #6811) → 여러 줄 칸 · Enter 는 줄을 바꾸고 보내지 않는다 · 줄바꿈이 그대로 간다
+//   C5  한 줄로 받는 비밀값                      → 가린 칸 · Enter 로 보낸다
 //  fail-first: `SRC_ROOT=<옛 트리>`(a0188cd81 — dest 칸 이전의 web/·public/styles/)로 물리면 C1 · C2 가 빨갛다(실측).
 //   크롬이 없는 면에서는 조용히 건너뛴다(종료코드 0).
 import { existsSync } from "node:fs";
@@ -36,7 +38,9 @@ const sc = buildSync({
 async function PAGE_MAIN() {
   const R = { errors: [] };
   window.addEventListener("error", (e) => R.errors.push(String(e.message || e)));
-  window.fetch = async () => new Response("{}", { headers: { "content-type": "application/json" } });
+  const sent = [];
+  window.fetch = async (url, init) => { if (init?.body) sent.push(JSON.parse(init.body).value); return new Response("{}", { headers: { "content-type": "application/json" } }); };
+  const wait = () => new Promise((z) => setTimeout(z, 60));
   const hooks = { say() {}, refresh() {}, fill() {} };
   const DEST = "이 값은 내 개인 금고의 «GitLab 개인 토큰» 칸에 저장되고, gitlab.corp.example 에 접속할 때 쓰입니다. 이미 저장된 값을 바꿉니다.";
   const mount = (ask) => { const host = document.createElement("div"); document.body.append(host); host.append(LC.livAskCard(ask, hooks)); return host; };
@@ -51,6 +55,14 @@ async function PAGE_MAIN() {
   { const h = mount({ collector_id: 3, field: "token", label: "Notion 토큰", why: "노션 문서를 모으려면 이 토큰이 필요합니다." });
     R.c3 = { dest: !!h.querySelector(".liv-ask-dest"), input: !!h.querySelector(".liv-ask-input") };
     h.remove(); }
+
+  for (const [k, file, value] of [["c4", true, "첫 줄\n둘째 줄"], ["c5", false, "한 줄"]]) {
+    const h = mount({ kind: "secret", target: "session_secret", env: "DEPLOY_KEY", env_file: file, label: "DEPLOY_KEY", dest: DEST }), f = h.querySelector(".liv-ask-input");
+    f.value = value; sent.length = 0;
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }); f.dispatchEvent(enter); await wait();
+    const byEnter = sent.length; if (!byEnter) { h.querySelector("button.btn-primary").click(); await wait(); }
+    R[k] = [f.tagName, f.type, enter.defaultPrevented, byEnter, ...sent]; h.remove();
+  }
 
   document.getElementById("out").textContent = JSON.stringify({ ...R, DEST }) + "ENDRESULT";
 }
@@ -75,5 +87,7 @@ check(R.c1?.dest === R.DEST, "C1 ★ 서버가 만든 저장 위치 문장이 �
 check(R.c2?.head === "GitLab 토큰" && R.c2.destInHead === false && R.c2.destBeforeWhy === true,
   "C2 ★ 리브의 label 은 head 에만 · 저장 위치는 head 밖 제 칸 · why 보다 위", R.c2);
 check(R.c3?.dest === false && R.c3.input === true, "C3 저장 위치가 없는 요청(수집기·옛 요청)은 그 칸 없이 입력칸만", R.c3);
+check(JSON.stringify(R.c4) === JSON.stringify(["TEXTAREA", "textarea", false, 0, "첫 줄\n둘째 줄"]), "C4 파일로 받는 비밀값은 여러 줄 칸이고 줄바꿈이 그대로 간다", R.c4);
+check(JSON.stringify(R.c5) === JSON.stringify(["INPUT", "password", true, 1, "한 줄"]), "C5 한 줄로 받는 비밀값은 가린 칸이고 Enter 로 보낸다", R.c5);
 console.log(`\n${fail ? "✗" : "✓"} liv-secret-card-runtime: ${pass} 통과 · ${fail} 실패`);
 process.exit(fail ? 1 : 0);

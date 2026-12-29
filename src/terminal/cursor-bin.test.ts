@@ -2,7 +2,7 @@
 //  `agent` 는 Grok Build 설치기가 덮는 이름이라, 그 이름을 쓰는 자리가 하나라도 남으면 Cursor 자리에 Grok 이 뜬다.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CURSOR_BIN, HARNESSES, harnessLoginArgv, harnessResumeCommand } from "./catalog.js";
+import { CURSOR_BIN, HARNESSES, harnessLoginArgv } from "./catalog.js";
 import { aiLoginArgv } from "./ai-login-flow.js";
 import { CANARY_PROBES } from "../org/canary/probes.js";
 
@@ -21,12 +21,11 @@ test("F6 — 사람에게 보이는 Cursor 안내는 맨 agent 명령을 말하�
     ["모델 칸 설명", String(cursor!.flags.find((f) => f.name === "--model")?.desc ?? "")],
     ...(cursor!.failHint ?? []).map((t): [string, string] => ["실패 안내", t]),
     ...(cursor!.loginSteps ?? []).map((t): [string, string] => ["로그인 단계", t]),
-    ["이어 열기 명령", harnessResumeCommand("cursor", "fd03a22a-0c33-4c18-9f56-a04107378143")],
   ];
   for (const [what, t] of texts) assert.doesNotMatch(t, BARE_AGENT, `${what}: ${t}`);
   assert.match(texts[0][1], /cursor-agent --list-models/);
   assert.ok(texts.filter(([w]) => w === "로그인 단계").some(([, t]) => /cursor-agent login/.test(t)), "로그인 단계가 cursor-agent login 을 말한다");
-  assert.match(harnessResumeCommand("cursor", "fd03a22a-0c33-4c18-9f56-a04107378143"), /^cursor-agent --resume=fd03a22a/);
+  assert.deepEqual(cursor!.resumeArgv!("fd03a22a-0c33-4c18-9f56-a04107378143"), ["--resume=fd03a22a-0c33-4c18-9f56-a04107378143"]);
 });
 
 test("F7 — 로그인 명령과 로그인 세션 스크립트는 cursor-agent 를 띄운다", () => {

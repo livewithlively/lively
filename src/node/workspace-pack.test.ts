@@ -5,9 +5,15 @@ import cp from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { manifestDigest, packWorkspace, plainOrigin, type HashCache, type PackedRepo, type WorkspaceManifest } from "./workspace-pack.js";
+import { manifestDigest, packWorkspace, plainOrigin, type HashCache, type PackedRepo, type WorkspaceManifest, type WorkspacePackError } from "./workspace-pack.js";
 import { runPackJob, sessionRepos } from "./workspace-pack-job.js";
-import { chmod, code, commit, type Files, git, listing, lstat, type Machine, messy, mkdir, type Packed, put, read, readdir, readFile, readlink, realpath, reasons, rev, rm, SEED, sha, symlink, tapped, traces, unlink, utimes, view, world, writeFile } from "./__fixtures__/pack-world.js";
+import { LOCK } from "../project/worktree-lock.js";
+import { GENERATED_BANNER, RULES_MARK } from "../v6/agents-md-rules.js";
+import { type ApplyOptions, chmod, code, commit, copyTree, type Files, git, listing, lstat, type Machine, messy, mkdir, mkdtemp, type Packed, put, read, readdir, readFile, readlink, realpath, reasons, rename, rev, rm, SEED, sha, symlink, tapped, traces, unlink, utimes, view, world, writeFile } from "./__fixtures__/pack-world.js";
+
+// 옛 판의 노드는 other-session만 지운 것이 아니라고 본다. 다른 까닭으로 적으면 거기 있던 온전한 작업 폴더를 걷는다.
+const LEFT=[{path:"repo",reason:"other-session",unreadable:true}];
+const about=(want:string,path:string)=>(e:unknown)=>{ code(want)(e); assert.equal((e as WorkspacePackError).path,path); return true; };
 
 describe("작업 폴더 담기와 되살리기",{concurrency:8},()=>{
 
@@ -179,7 +185,7 @@ test("윈도우나 맥에서 만들 수 없거나 한 파일로 합쳐지는 이
   const bad=["a\\b.txt","줄\n바꿈","con","NUL.txt","com1.txt","끝점.","끝 공백 ","dir./x"];
   for (const [m,dir,names] of [[plain,plain.root,bad],[a,r,["NUL.txt","dir./x"]]] as const) for (const name of names) {
     await put(dir,{[name]:"x"});
-    await assert.rejects(w.pack(m),code("unsafe-path"),name);
+    await assert.rejects(w.pack(m),about("unsafe-path",(m===a ? "repo/" : "")+name),name);
     await rm(join(dir,name.split("/")[0]),{recursive:true,force:true});
   }
   // 이 디스크가 대소문자를 가리지 않아도 겹치는 이름을 만들 수 있게 색인에 직접 넣는다.
@@ -258,8 +264,8 @@ test("이어받을 때 저장소도 양쪽에서 바뀌었으면 여기 것을 �
   const aside="이어받은 파일 2026-12-22 18.30", r=await w.apply(b,p2,p1b,{aside}); assert.deepEqual([r.conflicts,r.aside,r.kept,r.placed],[[],["repo/"],["없앨 것"],true]);
   // 커밋과 고친 것이 모두 있고, 가지 이름만 새것이다. 여기 저장소에 붙은 작업 폴더라 그 가지를 바로 병합할 수 있다.
   const twin=join(b.root,aside,"repo"), branch=r.branches!.repo!; assert.match(branch,/^project\/1-[0-9a-f]{6}$/); assert.deepEqual(await view(rb),mine); assert.deepEqual(await view(twin),{...await view(ra),branch:branch+"\n"}); assert.equal(await read(b.root,"없앨 것/여기만"),"x");
-  // 안내한 대로 지우려 하면, 옮기지 않은 수정이 남아 있을 때 git이 지우지 않는다.
-  await assert.rejects(git(rb,"worktree","remove",twin)); assert.ok(existsSync(join(twin,"새것")));
+  // 안내한 대로 잠금을 풀고 지우려 하면, 옮기지 않은 수정이 남아 있을 때 git이 지우지 않는다.
+  await assert.rejects(git(rb,"worktree","remove",twin),/worktree unlock/); await git(rb,"worktree","unlock",twin); await assert.rejects(git(rb,"worktree","remove",twin),/modified or untracked/); assert.ok(existsSync(join(twin,"새것")));
   assert.equal(await realpath((await git(twin,"rev-parse","--path-format=absolute","--git-common-dir")).trim()),await realpath(join(b.base,".git"))); assert.equal((await git(rb,"merge-base",branch,"HEAD")).trim(),(await git(ra,"rev-parse","HEAD~1")).trim());
   const look=()=>listing(b.root,{stamps:true,skip:/^\.lively/}), once=await look(), again=await w.apply(b,p2,p1b,{aside}); assert.deepEqual([again.aside,again.written,again.placed],[["repo/"],0,true]); assert.deepEqual(await look(),once);
 });
@@ -274,7 +280,7 @@ test("한꺼번에 이어받는 세션들이 같은 것을 저마다 따로 두�
   assert.deepEqual([existsSync(join(b.root,"따로 둘")),await read(b.root,"따로 하나/글"),await read(b.root,"글")],[false,"저쪽 둘","여기"]); assert.deepEqual(await view(join(b.root,"따로 하나/repo")),{...await view(ra),branch:kept.branch}); assert.deepEqual(await view(rb),mine);
   // 사람이 따로 둔 폴더에서 다른 가지로 바꿔 쓰고 있으면 그 가지를 옮기지 않고 새로 둔다.
   const spare=join(b.root,"따로 하나/repo"), was=(await git(spare,"rev-parse","HEAD")).trim(); await git(spare,"checkout","-q","-b","사람의-가지"); const moved=await w.apply(b,pB,p1,{aside:"따로 가지",spots:spots(pB,"따로 하나")});
-  assert.deepEqual([moved.at,(await git(spare,"rev-parse","사람의-가지")).trim(),existsSync(join(b.root,"따로 가지/repo"))],[{"글":"따로 하나/글"},was,true]); await git(spare,"checkout","-q",kept.branch.trim()); await git(rb,"worktree","remove","--force",join(b.root,"따로 가지/repo")); await put(b.root,{"따로 가지":null});
+  assert.deepEqual([moved.at,(await git(spare,"rev-parse","사람의-가지")).trim(),existsSync(join(b.root,"따로 가지/repo"))],[{"글":"따로 하나/글"},was,true]); await git(spare,"checkout","-q",kept.branch.trim()); await git(rb,"worktree","remove","--force","--force",join(b.root,"따로 가지/repo")); await put(b.root,{"따로 가지":null});
   // 같은 판이 또 오면 쓸 것이 없고, 저쪽에서 그 자리를 지웠다고 해도 남는다. 사람이 따로 둔 것을 고쳤으면 덮지 않고 새로 둔다.
   const base={...pB,manifest:{...pB.manifest,files:[...p1.manifest.files,{...pB.manifest.files[0]!,path:"따로 하나/글"}],repos:[...p1.manifest.repos,{...pB.manifest.repos[0]!,path:"따로 하나/repo",branch:kept.branch.trim()}]}};
   const same=await w.apply(b,pB,base,{aside:"따로 셋",spots:spots(pB,"따로 하나")}); assert.deepEqual([same.written,same.removed,same.placed,await read(b.root,"따로 하나/글"),existsSync(join(b.root,"따로 하나/repo/a.txt"))],[0,0,true,"저쪽 둘",true]);
@@ -345,7 +351,7 @@ test("저장소에 적힌 명령은 담을 때도 되살릴 때도 실행하지 
   assert.equal(existsSync(mark),true,"미끼는 진짜여야 한다");
 });
 
-test("다른 저장소를 가리키게 고친 .git은 따라가지 않는다",async t=>{
+test("다른 저장소를 가리키게 고친 .git은 따라가지 않는다. 그 저장소만 빼고 담는다",async t=>{
   const w=await world(t), a=await w.machine("a"), r=await w.worktree(a), second=await w.worktree(a,"repo2","project/2"), other=join(w.dir,"남의 저장소"), dot=join(r,".git"), real=await read(dot);
   await git(w.dir,"init","-q",other); await put(other,{"private.txt":"남의 비밀"}); await commit(other,"비공개");
   await w.pack(a);
@@ -361,10 +367,43 @@ test("다른 저장소를 가리키게 고친 .git은 따라가지 않는다",as
   for (const [why,change] of Object.entries(forge)) {
     await rm(dot,{recursive:true}); await change();
     assert.match(await rev(r),/^[0-9a-f]{40}$/,why+": git은 따라간다");
-    await assert.rejects(w.pack(a),code("git-failed"),why);
+    const p=await w.pack(a); assert.deepEqual([p.manifest.repos.map(x=>x.path),p.manifest.skipped,p.manifest.files.filter(f=>f.path.startsWith("repo"))],[["repo2"],LEFT,[]],why);
+    await assert.rejects(w.pack(a,{cwd:"repo"}),about("broken-repo","repo"),why);
   }
   await rm(dot,{recursive:true}); await writeFile(dot,real);
-  await w.pack(a);
+  assert.deepEqual((await w.pack(a,{cwd:"repo"})).manifest.repos.map(x=>x.path),["repo","repo2"]);
+});
+
+test("공용 클론에서 등록이 지워진 작업 폴더가 있어도 나머지는 옮기고, 받는 쪽의 멀쩡한 것은 지우지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), ra=await w.worktree(a), rb=join(b.root,"repo"); await w.worktree(a,"other","project/2"); await put(ra,{"n.txt":"1"}); await put(a.root,{"글":"1"});
+  const p=await w.pack(a); await w.move(p,b);
+  // 이 폴더가 보이지 않는 다른 세션이 git worktree prune을 돌리면 이렇게 된다.
+  await rename(ra,ra+".잠깐"); await git(a.base,"worktree","prune"); await rename(ra+".잠깐",ra); await assert.rejects(git(ra,"status"));
+  await put(ra,{"n.txt":"2"}); await put(a.root,{"글":"2","other/n.txt":"2"});
+  const q=await w.pack(a,{cwd:"other"}), mine=await view(rb); assert.deepEqual([q.manifest.repos.map(r=>r.path),q.manifest.skipped,q.manifest.files.map(f=>f.path)],[["other"],LEFT,["글"]]);
+  await w.move(q,b,p); assert.deepEqual([await view(rb),await read(b.root,"글"),await read(b.root,"other/n.txt")],[mine,"2","2"]);
+  // 지금 일하는 폴더면 두고 갈 수 없다. 이름이 비슷한 다른 폴더는 상관없다.
+  for (const cwd of ["repo","repo/dir/deep"]) await assert.rejects(w.pack(a,{cwd}),about("broken-repo","repo"),cwd);
+  await w.pack(a,{cwd:"repo-2"});
+  // 돌아올 때 망가진 폴더는 덮지 않는다. 묻거나, 따로 둔다.
+  await put(rb,{"n.txt":"3"}); const back=await w.pack(b), was=await listing(ra,{stamps:true}); assert.deepEqual((await w.apply(a,back,q)).conflicts,["repo"]);
+  const done=await w.apply(a,back,q,{aside:"따로"}); assert.deepEqual([done.conflicts,done.aside,done.placed,await read(a.root,"따로/repo/n.txt")],[[],["repo/"],true,"3"]); assert.deepEqual(await listing(ra,{stamps:true}),was);
+});
+
+test("HEAD가 깨졌거나 읽을 권한이 없는 저장소도 그것만 두고 간다. 읽다 난 다른 오류면 저장소를 뺀 판을 남기지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), r=await w.worktree(a), head=join((await git(r,"rev-parse","--absolute-git-dir")).trim(),"HEAD"), was=await readFile(head); await w.worktree(a,"other","project/2");
+  const left=async()=>(await w.pack(a)).manifest.skipped.filter(s=>s.unreadable).map(s=>s.path);
+  for (const bad of ["","x\n"]) { await writeFile(head,bad); assert.deepEqual(await left(),["repo"],JSON.stringify(bad)); } await writeFile(head,was);
+  if (process.platform!=="win32" && process.getuid!()!==0) { const admin=join(head,".."); await chmod(admin,0); try { assert.deepEqual(await left(),["repo"]); } finally { await chmod(admin,0o755); } }
+  assert.deepEqual(await left(),[]); await rm(head); await mkdir(head); await assert.rejects(w.pack(a),(e:unknown)=>(e as NodeJS.ErrnoException).code==="EISDIR");
+});
+
+test("한 클론에서 뜬 워크트리가 여럿이면 원격 가지는 한 번만 읽고, 저마다 올리지 않은 커밋만 묶는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), names=["그대로","올림","안 올림","더 올림"], seed=await rev(a.base), heads:string[]=[];
+  for (const [i,n] of names.entries()) { const r=await w.worktree(a,n,"project/"+(i+1)); if (i) { await put(r,{[n]:"1\n"}); await commit(r,n); } heads.push(await rev(r)); if (i===1 || i===3) await git(r,"push","-q","origin","HEAD:refs/heads/올린-"+i); if (i===3) { await put(r,{"또":"1\n"}); await commit(r,"또"); } }
+  let read=0; const p=await tapped((op,args)=>{ if (op==="spawn" && args[1].includes("for-each-ref") && String(args[2].cwd).startsWith(a.root)) read++; },()=>w.pack(a)), of=(n:string)=>{ const r=p.manifest.repos.find(x=>x.path===n)!; return [r.needs,!!r.bundle]; };
+  assert.deepEqual([read,...names.map(of)],[1,[[seed],false],[[heads[1]],false],[[seed],true],[[heads[3]],true]]);
+  await git(b.base,"fetch","-q","origin"); await w.move(p,b); for (const n of names) assert.deepEqual(await view(join(b.root,n)),await view(join(a.root,n)));
 });
 
 test("캐시가 있으면 바뀐 파일만 다시 읽는다",async t=>{
@@ -386,15 +425,16 @@ test("캐시가 있으면 바뀐 파일만 다시 읽는다",async t=>{
 
 test("다른 세션이 주인인 저장소는 빼고 이유를 적는다",async t=>{
   const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), gitDir=join(w.dir,"admin"), owner=join(gitDir,"lively-owner.json");
-  for (const [text,cwd,want] of [["{\"session\":\"s-1\"}","",true],["{\"session\":\"s-2\"}","",false],["{\"session\":\"s-2\"}","repo",true],["{\"session\":\"s-2\"}","repo/dir/deep",true],["{\"session\":\"s-2\"}","repo-2",false],
+  for (const [text,cwd,want] of [["{\"session\":\"s-1\"}","",true],["{\"session\":\"s-2\"}","",false],["{\"session\":\"s-0\"}","",true],["{\"session\":\"s-2\"}","repo",true],["{\"session\":\"s-2\"}","repo/dir/deep",true],["{\"session\":\"s-2\"}","repo-2",false],
     [null,"",true],["{\"session\":null,\"project_id\":1}","",true],["{ 쓰다 만","",true],["null","",true]] as const) {
     await put(gitDir,{"lively-owner.json":text});
-    assert.equal(await sessionRepos("s-1",cwd)({path:"repo",gitDir}),want,existsSync(owner)+" "+text+" "+cwd);
+    // s-0은 이 대화가 다시 열리기 전의 번호다.
+    assert.equal(await sessionRepos(["s-1","s-0"],cwd)({path:"repo",gitDir}),want,existsSync(owner)+" "+text+" "+cwd);
   }
   await w.worktree(a,"mine","b/mine");
   // 남의 저장소는 열어 보지도 않는다. 병합 중이어도 이쪽 담기를 막지 않는다.
   await put(await rev(await w.worktree(a,"group/theirs","b/theirs"),"--absolute-git-dir"),{"lively-owner.json":"{\"session\":\"s-2\"}","MERGE_HEAD":"x"});
-  const p=await w.pack(a,{include:sessionRepos("s-1","")});
+  const p=await w.pack(a,{include:sessionRepos(["s-1"],"")});
   assert.deepEqual([p.manifest.repos.map(r=>r.path),reasons(p.manifest),p.manifest.dirs],[["mine"],["group/theirs other-session"],[]]);
   // 받는 쪽에 있는 남의 저장소는 건드리지도, 판에 넣지도 않는다.
   const theirs=await w.worktree(b,"theirs","b/x"); await put(theirs,{"작업":"남의 것"});
@@ -467,6 +507,22 @@ test("겹친 파일을 따로 둘 폴더를 주면 여기 것을 지키고 새 �
   await put(r,{"n.txt":"저쪽"}); await put(join(b.root,"repo"),{"n.txt":"여기"}); await put(a.root,{"안 겹침":"3"});
   const last=await w.apply(b,await w.pack(a),next,{aside:"겹친 파일"});
   assert.deepEqual([last.conflicts,last.aside.includes("repo/"),last.placed,await read(b.root,"안 겹침"),await read(b.root,"repo/n.txt"),await read(b.root,"겹친 파일/repo/n.txt")],[[],true,true,"3","여기","저쪽"]);
+});
+
+test("라이블리가 만든 AGENTS.md는 컴퓨터마다 글이 달라도, 사람이 적은 규칙이 같으면 겹친 것으로 보지 않는다",async t=>{
+  const w=await world(t), made=(digest:string,rules="- 먼저 묻는다")=>`# 시험   (프로젝트 #1)\n\n${GENERATED_BANNER}\n${digest}\n${RULES_MARK}\n## 규칙\n${rules}\n`;
+  let n=0;
+  const tried=async(theirs:string,mine:string,path:string,o:ApplyOptions={})=>{
+    const a=await w.machine("a"+ ++n), b=await w.machine("b"+n); await put(a.root,{[path]:theirs,"함께":"1"}); await put(b.root,{[path]:mine});
+    const r=await w.apply(b,await w.pack(a),null,o); return [r.conflicts,r.kept,r.aside,r.placed,await read(b.root,path)===mine];
+  };
+  assert.deepEqual(await tried(made("태스크 3개"),made("태스크 2개"),"AGENTS.md"),[[],["AGENTS.md"],[],true,true]);
+  // 규칙이 다르거나, 사람이 쓴 문서이거나, 아래 폴더의 것이면 겹친 것이다.
+  const cases:[string,string,string][]=[[made("태스크","- 저쪽 규칙"),made("태스크"),"AGENTS.md"],["사람이 쓴 글",made("태스크"),"AGENTS.md"],[made("태스크"),"사람이 쓴 글","AGENTS.md"],[made("하나"),made("둘"),"아래/AGENTS.md"]];
+  for (const [theirs,mine,path] of cases) {
+    assert.deepEqual(await tried(theirs,mine,path),[[path],[],[],false,true],theirs);
+    assert.deepEqual(await tried(theirs,mine,path,{aside:"따로"}),[[],[],[path],true,true],theirs);
+  }
 });
 
 test("합의한 판과 같은 파일만 바꾸고 지운다. 여기에만 있는 파일은 둔다",async t=>{
@@ -615,9 +671,15 @@ test("다른 작업 폴더가 쓰는 가지나 잃을 커밋이 있는 가지는
   await refuse();
   // 폴더만 지워진 등록은 쓰는 사람이 없다. 뒤처진 가지는 앞으로 옮긴다.
   await rm(held,{recursive:true});
+  // 컨테이너는 이미지의 바닥(/)을 함께 써서 다른 세션의 폴더가 빈 폴더로 보인다. 원본이 붙여 준 디스크에 있으면 지워진 것인지 알 수 없다.
+  const disk=async(p:string)=>(await lstat(p).catch(()=>null))?.dev;
+  if (process.platform==="linux" && await disk("/dev/shm")!==undefined && await disk("/dev/shm")!==await disk("/") && await disk(w.dir)===await disk("/")) {
+    const far=await mkdtemp("/dev/shm/workspace-pack-"), home=b.base;
+    try { await copyTree(home,join(far,"base"),{recursive:true}); b.base=join(far,"base"); await refuse(); } finally { b.base=home; await rm(far,{recursive:true,force:true}); }
+  } else console.log("-- 건너뜀: 디스크가 둘인 리눅스가 아닙니다");
   await w.move(p,b);
   assert.equal(await rev(b.base,"project/1"),p.manifest.repos[0].head);
-  await git(b.base,"worktree","remove","--force",join(b.root,"repo"));
+  await git(b.base,"worktree","remove","--force","--force",join(b.root,"repo"));
   const lone=(await git(b.base,"commit-tree","-m","아직 올리지 않은 일","-p","project/1","project/1^{tree}")).trim(); await git(b.base,"update-ref","refs/heads/project/1",lone);
   await refuse();
   // 다른 가지에서 닿는 커밋이면 잃지 않는다.
@@ -668,6 +730,11 @@ test("저쪽에서 없앤 워크트리는 여기에만 있는 파일이 없을 �
   assert.deepEqual((await w.apply(b,q,p)).conflicts,["repo"]);
   assert.equal(await read(rb,"local.cfg"),"여기 설정");
   await put(rb,{"local.cfg":null,"node_modules/x":"1"});
+  // 되살릴 때 등록을 잠근다. 이 폴더가 보이지 않는 다른 세션이 git worktree prune을 쳐도 남는다.
+  const lock=join(await rev(rb,"--absolute-git-dir"),"locked"); assert.equal((await read(lock)).trim(),LOCK);
+  await rename(b.root,b.root+".잠깐"); await git(b.base,"worktree","prune"); await rename(b.root+".잠깐",b.root); await git(rb,"status");
+  // 사람이 잠근 것은 걷지 않는다. 우리가 잠근 것은 걷는다.
+  await writeFile(lock,"usb disk"); assert.deepEqual((await w.apply(b,q,p)).conflicts,["repo"]); await writeFile(lock,LOCK);
   await w.move(q,b,p);
   assert.equal(existsSync(rb),false);
   assert.doesNotMatch(await git(b.base,"worktree","list"),/root\/repo/);

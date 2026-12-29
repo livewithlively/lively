@@ -25,13 +25,13 @@
 //   · 맨 윗줄 오른쪽에 [모든 앱](⊞, #5820) — 어느 화면에서든 앱 찾기를 연다. 탭 바가 하던 «다른 데로 가는 길» 이 이 단추다.
 //   JS 짝은 이 파일, CSS 짝은 public/styles/50-mobile.css(≤640 블록). 문턱은 PHONE_MQ 하나다.
 import { onPeopleChanged, personAvatarFields } from '../lib/avatar.js';
-import { installSelectionMotion } from '../lib/selection-motion.js';
 import { el, focusMovedIntoFrame, personName, profileAvatar, state, sv } from '../core.js';
 import { ICONS, icon } from './icons.js';
 import { appByKey, appHref, closeLaunchpad, openLaunchpad, setLaunchpadHub } from './apps.js';
 import { openMeModal } from './me-modal.js';
 import { notifyBell } from './notify-bell.js';
 import { omniOpen } from './omni.js';
+import { foldWide, nativeBarsSide, onNativeBars } from './native-bars.js';
 import { mountPhoneChrome, type PhoneMenu } from './phone-chrome.js';
 import { phoneDock, type DockPage } from './phone-dock.js';
 import { routeKey } from './tabs.js';
@@ -40,6 +40,7 @@ import { closeWorkspacePopover, setRailSection, type RailSection } from './rail.
 
 export const MOBILE_MQ = '(max-width: 900px)';   // = 40-v2.css 모바일 블록의 문턱(종전 우패널 숨김 문턱과 같다 — 태블릿 세로 포함)
 import { PHONE_MQ } from '../lib/phone-layout.js';
+import { deviceStore } from './shell-prefs.js';
 export { PHONE_MQ };
 /** #4443 폰을 세웠거나 눕혔다 = 폭 ≤640, 또는 좁은 폭(≤900)인데 높이가 ≤500. 곁칸 서랍에 독을 안 세우고 «크게 보기» 를 화면 전체로 띄우는 문턱.
  *  50-mobile.css 의 같은 이름 블록(«폰 · 눕힌 폰»)과 같은 값이다. 눕힌 폰은 폭이 태블릿 쪽(641~900)이라 PHONE_MQ 만으로는 안 잡힌다. */
@@ -56,8 +57,11 @@ export interface MobileChrome {
   setAside(on: boolean): void;
   /** 우측 서랍을 연다 — 곁칸에 무언가를 실었을 때(미리보기). 데스크톱에선 상주 열이라 할 일이 없다. */
   openAside(): void;
-  /** 사이드바 서랍을 연다 — 폰 세션 화면은 맨 윗줄(☰)을 걷으므로 세션 머리줄의 ≡ 가 이걸 부른다(#4229 후속). 사이드바가 없는 앱에선 열지 않는다(setSide). */
+  /** 사이드바 서랍을 연다 — 폰 세션 화면은 맨 윗줄(☰)을 걷으므로 세션 머리줄의 ≡ 가 이걸 부른다(#4229 후속). 사이드바가 없는 앱에선 열지 않는다(setSide).
+   *  펼친 접는 아이폰(#6915)은 서랍이 아니라 늘 서 있는 칸이라, 같은 단추가 그 칸을 접고 편다. */
   openSide(): void;
+  /** 늘 서 있는 사이드바의 상태를 알린다(#6915) — 펴짐 true · 접힘 false · 서랍을 쓰는 화면이면 null. 부르면 곧바로 한 번 알리고, 돌려주는 함수로 뗀다. */
+  watchSide(fn: (open: boolean | null) => void): () => void;
   /** 지금 화면(앱)에 사이드바가 있나(#4632) — false 면 좁은 폭(≤900)에서 ☰ 를 걷고 서랍을 열지 않는다. 넓은 폭의 그 단추(레일 여닫이)는 그대로다.
    *  원준 2026-10-19 «아니 각자 앱 사이드바로» — ☰ 는 그 앱의 사이드바만 연다. 사이드바가 없는 앱에서 구역 목록을 대신 띄우지 않는다
    *  (다른 데로 가는 길은 태블릿은 레일, 폰은 아래 탭 바다). 부르지 않은 셸은 종전대로(있다). */
@@ -92,9 +96,10 @@ export interface MobileChrome {
   onSheetClosed(fn: () => void): void;
 }
 
+const FOLD_SESSION_STORE = deviceStore('lively_v2_fold_session_side');   // 펼친 접는 아이폰의 세션 화면에서 사이드바를 접어 두었나(#6915)
+
 /** #v2-root 에 모바일 크롬을 단다. bar 는 root 맨 앞, scrim·tabs 는 맨 뒤에 호출자가 끼운다(그리드 열 순서를 안 건드리게). */
 export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: HTMLElement): MobileChrome {
-  installSelectionMotion(document);
   const mq = window.matchMedia(MOBILE_MQ);
   const pmq = window.matchMedia(PHONE_MQ);
   const isMobile = (): boolean => mq.matches;
@@ -170,8 +175,8 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     profileBtn.setAttribute('aria-expanded', String(meOpen));
     mePop.hidden = !meOpen;
     scrim.hidden = !open;
-    menuBtn.setAttribute('aria-expanded', String(open === 'side'));
     asideBtn.setAttribute('aria-expanded', String(open === 'aside'));
+    paintFoldSide();
     paintTabs();
   };
   // returnFocus — 키보드(Esc)로 닫았을 때만 연 버튼으로 초점을 돌려준다(서랍이 닫혔는데 초점이 보이지 않는 곳에 남으면 키보드·
@@ -193,8 +198,32 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     if (returnFocus) { (was === 'side' ? menuBtn : asideBtn).focus({ preventScroll: true }); }
     else if (panel.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
   };
+  //  펼친 접는 아이폰(#6915)은 사이드바가 본문 왼쪽에 늘 서 있다 — 서랍으로 열지 않고 그 자리에서 접고 편다.
+  //  자료는 화면 안에 제 목록이 있어 사이드바(출처 나무)를 접어 두고 시작한다 — 그 화면에서만 ☰ 가 펴는 쪽이다(52-fold.css ④).
+  //  세션(터미널) 화면에서 접은 것은 세션 화면에서만 듣고 이 기기가 기억한다 — 다시 펴는 단추가 세션 머리줄에만 있어서, 다른 화면의 목록까지 접으면 되찾기 어렵다.
+  let onSession = false, foldOff = false, foldSessionOff = false;
+  try { foldSessionOff = localStorage.getItem(FOLD_SESSION_STORE) === '1'; } catch (_) { /* 이번 화면은 편 채로 시작한다 */ }
+  const sideFns = new Set<(open: boolean | null) => void>();
+  const onSources = (): boolean => !!root.querySelector('.v2-main > .v2-tabpane:not([hidden]) .v2-src');
+  const foldSideOpen = (): boolean => sideOn && open !== 'aside' && (onSources() ? root.classList.contains('fold-side-own') : !(onSession ? foldSessionOff : foldOff));
+  const sideState = (): boolean | null => (foldWide() ? foldSideOpen() : null);
+  const paintFoldSide = (): void => {
+    root.classList.toggle('fold-side-off', onSession ? foldSessionOff : foldOff);
+    const s = sideState();
+    menuBtn.setAttribute('aria-expanded', String(s ?? open === 'side'));
+    for (const fn of sideFns) fn(s);
+  };
+  const toggleFoldSide = (): void => {
+    const on = !foldSideOpen();
+    if (open === 'aside') closeAll();   // 자료 칸이 열려 있으면 목록 자리를 그 칸이 쓰고 있다 — 칸을 닫고 목록을 편다
+    if (onSources()) root.classList.toggle('fold-side-own', on);
+    else if (onSession) { foldSessionOff = !on; try { localStorage.setItem(FOLD_SESSION_STORE, on ? '0' : '1'); } catch (_) { /* 이번 화면은 된다 */ } }
+    else foldOff = !on;
+    paintFoldSide();
+  };
   const openOne = (w: Which): void => {
     if (!isMobile()) return;
+    if (w === 'side' && foldWide()) { if (!foldSideOpen()) toggleFoldSide(); return; }
     open = w; meOpen = false; paint();
     const panel = w === 'side' ? side : (asideTarget || aside);
     panel.focus({ preventScroll: true });
@@ -207,6 +236,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   menuBtn.addEventListener('click', () => {   // ☰ = 지금 화면(앱)의 사이드바 — 없는 앱이면 아무것도 안 연다
     if (open === 'side') { closeAll(); return; }
     if (!sideOn) return;
+    if (foldWide()) { toggleFoldSide(); return; }
     sheetSec = null; openOne('side');
   });
   asideBtn.addEventListener('click', () => (open === 'aside' ? closeAll() : openOne('aside')));
@@ -301,7 +331,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   tabs.append(dock.el);
   root.append(mePop);   // 받침(.v2-mtabs)이 아니라 셸에 — 맨 윗줄에 붙어 서는 메뉴다
   function onSectionTap(sec: RailSection): void {
-    if (!isPhone()) return;
+    if (!isPhone() && !foldWide()) return;
     //  홈은 **화면**이다(목록이 아니라) — 그 화면으로 간다. 이미 그 구역이면 setRailSection 이 changed=false 라
     //   navigate 를 명시해야 주소가 옮겨진다.
     if (sec === 'home') { closeAll(); setRailSection(sec, { navigate: true }); return; }
@@ -321,14 +351,14 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     return {
       title: personName(me) || '나', subtitle: String(me.email || ''),
       items: [
-        { action: 'settings', title: '내 설정', symbol: 'gearshape', icon: 'gear', run: () => openMeModal({ tab: 'account' }) },
+        { action: 'settings', title: '내 설정', symbol: 'gearshape', icon: 'gear', run: () => openMeModal() },
         ...(guide ? [{ action: 'guide', title: guide.title, symbol: 'book', icon: 'learn', run: () => { location.hash = appHref(guide); } }] : []),
       ],
       run: () => openMeModal({ tab: 'profile' }),
     };
   }
   function toggleMe(): void {
-    if (!isPhone()) return;
+    if (!isPhone() && !foldWide()) return;
     if (meOpen) { closeAll(); return; }
     const m = meMenu(), me: any = state.me || {};
     const pick = (run: () => void) => (): void => { closeAll(); run(); };
@@ -351,10 +381,10 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   document.addEventListener('click', (e: MouseEvent) => { if (eatClick) { eatClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
   window.addEventListener('blur', () => { if (meOpen && focusMovedIntoFrame()) closeAll(); });   // 액자(앱 화면) 안을 눌렀다 — 그 누름은 이 문서에 오지 않는다
   function paintTabs(): void {
-    const on = isPhone() && dockReady && open !== 'aside';
+    const on = isPhone() && dockReady && open !== 'aside' && !nativeBarsSide();   // 막대가 옆 열에 있으면 아래 독은 자리를 내준다
     dock.el.hidden = !on;
     root.classList.toggle('phone-has-dock', on);
-    if (on) dock.sync(dockPage);
+    if (on || nativeBarsSide()) dock.sync(dockPage);
   }
   //  앱 찾기 「바로가기」 줄(#5820) — 폰에서만 선다. 칸을 누르면 앱 찾기를 닫고 종전 탭과 같은 일을 한다.
   // Main destinations live in the dock; profile lives in the header.
@@ -372,7 +402,8 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const onMq = (): void => { if (!mq.matches) closeAll(); placeStrip(); for (const fn of [...changeFns]) { try { fn(); } catch (_) { /* 한 구독이 넘어져도 나머지는 간다 */ } } };
   if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMq); else (mq as any).addListener(onMq);
   //  폰 문턱을 벗어나면 내 얼굴 메뉴도 접는다 — 단추가 사라지는데 메뉴만 떠 있으면 안 된다.
-  const onPmq = (): void => { if (!pmq.matches && meOpen) closeAll(); else paintTabs(); };
+  onNativeBars(() => { closeAll(); onPmq(); });
+  const onPmq = (): void => { if (!pmq.matches && meOpen) closeAll(); else paintTabs(); paintFoldSide(); };
   if (typeof pmq.addEventListener === 'function') pmq.addEventListener('change', onPmq); else (pmq as any).addListener(onPmq);
 
   return {
@@ -387,7 +418,8 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
       if (!on && open === 'aside') closeAll();
     },
     openAside(): void { if (isMobile() && !asideBtn.hidden && open !== 'aside') openOne('aside'); },
-    openSide(): void { if (open !== 'side' && sideOn) openOne('side'); },
+    openSide(): void { if (!sideOn) return; if (foldWide()) toggleFoldSide(); else if (open !== 'side') openOne('side'); },
+    watchSide(fn): () => void { sideFns.add(fn); fn(sideState()); return () => { sideFns.delete(fn); }; },
     setSide(on: boolean): void {
       sideOn = on;
       paintMenu();
@@ -407,8 +439,10 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     setRoute(route: string): void {
       const key = routeKey(route);
       dockReady = true;
+      onSession = key.startsWith('s:');
+      paintFoldSide();
       if (key === 'home') dockPage = 'home';
-      else if (key === 'app:sessions' || key === 'raw:sessions') dockPage = 'sessions';
+      else if (key === 'app:sessions' || key === 'app:terminal' || key === 'raw:sessions') dockPage = 'sessions';
       else if (key === 'app:projects2' || key.startsWith('raw:projects2') || key.startsWith('p:')) dockPage = 'projects';
       else if (key === 'sources' || key === 'app:sources' || /^#?\/sources(?:\/|$)/.test(route)) dockPage = 'sources';
       else dockPage = 'home'; // Apps opened from home remain in the home section.

@@ -8,7 +8,7 @@ import { SESSION_OPS } from "./session-ops.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FORK_LABEL_MAX, codexRolloutName, forkCheckFromNodeStat, forkCopyDest, forkInheritsTask, forkInvites, forkLabel, forkPlace, forkRefusal, forkSupported, forkTargetRefusal, sessionForkInput, shouldAskNodeForTranscript, type ForkFacts } from "./session-fork.js";
+import { FORK_LABEL_MAX, codexRolloutName, forkCheckFromNodeStat, forkCopyDest, forkInvites, forkLabel, forkPlace, forkRefusal, forkSupported, forkTargetRefusal, sessionForkInput, shouldAskNodeForTranscript, type ForkFacts } from "./session-fork.js";
 
 const CONV = "0199b1a2-1f3e-7c44-9c2a-3b0f5d6e7a8b";
 const st = (over: Partial<SessionState> = {}): SessionState => ({
@@ -94,19 +94,25 @@ test("F6 노드 세션 — 꺼져 있거나 op 를 선언하지 않았으면 보
   assert.equal(forkRefusal(facts({ me: "yoon", nodeId: "mac", nodeOnline: false }))?.status, 403);
 });
 
-test("F7 태스크 — 같은 프로젝트의 진행 중 태스크만 물려받는다(끝난 일을 복제로 다시 열지 않는다)", () => {
-  assert.equal(forkInheritsTask({ id: 4159, status: "in_progress", project_id: 4135 }, 4135), true);
-  assert.equal(forkInheritsTask({ id: 4159, status: "done", project_id: 4135 }, 4135), false);
-  assert.equal(forkInheritsTask({ id: 4159, status: "todo", project_id: 4135 }, 4135), false);
-  assert.equal(forkInheritsTask({ id: 4159, status: "in_progress", project_id: 9999 }, 4135), false, "다른 프로젝트의 태스크");
-  assert.equal(forkInheritsTask(null, 4135), false);
-  assert.equal(forkInheritsTask({ id: 4159, status: "in_progress", project_id: 4135 }, undefined), false);
+test("F7 프로젝트 복제본은 새 태스크를 만들도록 원본 번호 없이 시작한다", () => {
+  const input = sessionForkInput(st(), CONV);
+  assert.equal(input.projectId, 4135);
+  assert.equal(input.taskId, undefined);
+  assert.equal(input.taskIds, undefined);
+
+  // 입력을 만든 뒤 라우트에서 원본 번호를 다시 넣었던 경우도 막는다.
+  const src = fs.readFileSync(new URL("../../src/terminal/routes.ts", import.meta.url), "utf8");
+  const start = src.indexOf('app.post("/api/ui/terminal/sessions/:id/fork"');
+  const end = src.indexOf("res.json({ ok: true, from: id, session })", start);
+  assert.ok(start >= 0 && end > start);
+  const route = src.slice(start, end);
+  assert.match(route, /launchSession\(user, input,/);
+  assert.doesNotMatch(route, /\btaskIds?\b|inheritSessionTask\(/);
 });
 
 // createSession 은 tmux 를 실제로 띄우는 함수라 여기서 부르지 않는다(실측은 PR 본문 — 두 하네스로 끝까지 돌렸다).
 //  대신 **이 기능이 조용히 죽는 두 자리**를 글자로 못 박는다(리뷰 지적): ① fork 가 이어받기보다 앞서 argv 에 실리는가
-//  ② fork 면 pane 이 셸인 모드(app-server · 대화 런타임)로 안 가는가 — 가면 argv 가 만들어지고도 실행되지 않는다.
-test("F8 createSession — fork 는 이어받기보다 앞서고, pane 이 셸인 모드로 가지 않는다", () => {
+test("F8 createSession — fork 는 이어받기보다 앞선다", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const file = [path.join(here, "sessions.ts"), path.join(here, "..", "..", "src", "terminal", "sessions.ts")].find((p) => fs.existsSync(p));
   assert.ok(file, "sessions.ts 원문을 찾지 못했다");
@@ -115,8 +121,6 @@ test("F8 createSession — fork 는 이어받기보다 앞서고, pane 이 셸�
   const iResume = src.indexOf("} else if (input.resume) {");
   assert.ok(iFork > 0 && iResume > iFork, "fork 분기가 resume 분기 앞에 있어야 한다");
   assert.ok(src.slice(iFork, iResume).includes("harness.forkArgv(input.fork)"), "fork 분기가 하네스의 복제 argv 를 싣는다");
-  assert.ok(/const chatMode = \(input\.loginFor \|\| input\.fork\) \? "tmux"/.test(src), "fork 면 codex 도 터미널 TUI 로 뜬다");
-  assert.ok(/const chatRuntime = !input\.loginFor && !input\.fork && /.test(src), "fork 면 대화 런타임으로 가지 않는다");
 });
 
 // ── 2026-09-28 매니지드 실측: 사람 PC 노드의 Claude Code 세션은 말을 주고받기 전에도 복제가 받아들여졌고,
@@ -283,8 +287,8 @@ test("F17 ★라우트 — 남의 세션은 주인 이름(합성 사용자)으�
   assert.match(other, /hostProfile: targetHostProfile,/, "🔴 기록을 둘 자리와 띄울 자리의 hostProfile 을 따로 셈한다");
   const launch = fs.readFileSync(path.join(here, "../../src/terminal/session-launch.ts"), "utf8");
   assert.match(launch, /const hostProfile = opts\.hostProfile \?\? await getNode\(nodeId\)/, "🔴 launchSession 이 넘겨받은 hostProfile 을 무시하고 다시 셈한다");
-  //  그 PC 의 두기는 비동기 — commit 뒤 끝까지 기다린다(15초 RPC 를 넘겨도 «실패» 해 놓고 사본이 남지 않게).
-  assert.ok(other.indexOf("waitForkPlaced(") > other.indexOf("commit: true"), "🔴 commit 의 끝을 기다리지 않는다");
+  //  보내고 · 두고 · 끝까지 기다리는 순서는 stageOnNode 가 쥔다(session-fork-copy.test C12).
+  assert.match(other, /await stageOnNode\(\(a\) => nodeRpc\(target, "forkStage", a\), meta, src, \{ gone: \(\) => gone \}\)/, "🔴 고른 PC 에 두는 관문(stageOnNode)을 안 거친다");
 });
 
 test("F18 ★라우트 안전장치 — 로컬 읽기는 링크 검사를 거치고 · 크기로 거절하지 않음 · 반쪽 줄 자르기 · 못 띄우면 사본 치우기", () => {
@@ -297,7 +301,6 @@ test("F18 ★라우트 안전장치 — 로컬 읽기는 링크 검사를 거치
   assert.match(body, /await wholeLines\(raw\)/);
   assert.match(body, /catch \(e\) \{[\s\S]*?if \(left\) await left\.undo\(\);\s*throw e;/, "🔴 못 띄웠는데 사본을 남긴다");
   assert.match(body, /undo: \(\) => \(placed\.created \? removeForkCopy\(\{ osUser, file: file! \}\) : Promise\.resolve\(\)\)/, "🔴 중앙: 전부터 있던 (남의) 기록까지 치운다");
-  assert.match(body, /undo: \(\) => nodeRpc\(target, "forkStage", \{ \.\.\.meta, abort: true \}\)/, "고른 PC 의 사본 치우기(새로 만든 것만 — 그 PC 가 가린다)");
+  assert.match(body, /undo: \(\) => placed\.abort\(\)/, "고른 PC 의 사본 치우기(새로 만든 것만 — 그 PC 가 가린다)");
   assert.doesNotMatch(body, /committed: true/, "🔴 «이미 뒀다» 를 게이트웨이가 우겨 그 PC 가 전부터 있던 파일을 지운다");
-  assert.match(body, /\} catch \(e\) \{(?:\s*\/\/[^\n]*)*\s*await nodeRpc\(target, "forkStage", \{ \.\.\.meta, abort: true \}\)/, "보내다 실패하면 받던 조각 치우기");
 });

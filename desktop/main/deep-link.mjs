@@ -164,7 +164,11 @@ export function deepLinkFromArgv(argv) {
  */
 export function accountSwitchPlan({ signedIn, current, next } = {}) {
   if (!signedIn) return "go";
+  return sameAccount(current, next) ? "go" : "ask";
+}
+
+/** 두 이메일이 같은 계정인가(앞뒤 공백 · 대소문자 무시). 하나라도 모르면 같다고 하지 않는다. */
+export function sameAccount(a, b) {
   const norm = (v) => (typeof v === "string" ? v.trim().toLowerCase() : "");
-  const a = norm(current), b = norm(next);
-  return a && b && a === b ? "go" : "ask";
+  return !!norm(a) && norm(a) === norm(b);
 }

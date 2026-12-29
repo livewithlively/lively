@@ -177,7 +177,7 @@ export function createTimeline(host: HTMLElement, ctx: TimelineCtx): TimelineHan
 
   const countEl = el('span', { class: 'v2-k' });
   const list = el('div', { class: 'tl-list' });
-  const emptyEl = el('p', { class: 'v2-empty', text: ctx.empty || '아직 기록이 없어요.' });
+  const emptyEl = el('p', { class: 'v2-empty', text: ctx.empty || '아직 기록이 없습니다.' });
   const noteEl = el('p', { class: 'v2-fine', hidden: true });
   // 골격은 가운데 화면과 같다(#1756): [머리 바][사실 한 줄] + 본문만 스크롤.
   //  가운데 대화창(sc-head → sc-chat)과 같은 자리에 같은 선이 지나가야 두 열이 한 판으로 읽힌다.
@@ -293,7 +293,7 @@ export function createTimeline(host: HTMLElement, ctx: TimelineCtx): TimelineHan
           el('span', { class: 'tl-ttl', text: it.label || '(이름 없음)' }),
           it.count > 1 ? el('span', { class: 'tl-x', text: '×' + it.count }) : null,
           face,
-          canOpen ? el('span', { class: 'tl-car', 'aria-hidden': 'true', text: '›' }) : null),
+          canOpen ? el('span', { class: 'tl-car', 'aria-hidden': 'true', glyph: '›' }) : null),
         body));
     if (canOpen) {
       box.setAttribute('role', 'button');
@@ -445,7 +445,7 @@ export function createTimeline(host: HTMLElement, ctx: TimelineCtx): TimelineHan
         it.pasteLines ? el('div', { class: 'tl-paste' }, el('span', { text: '붙여넣은 글 ' + it.pasteLines + '줄' })) : null,
         el('div', { class: 'tl-head' },
           el('span', { class: 'tl-ttl', text: it.label || '(빈 지시)' }),
-          it.full ? el('span', { class: 'tl-car', 'aria-hidden': 'true', text: '›' }) : null),
+          it.full ? el('span', { class: 'tl-car', 'aria-hidden': 'true', glyph: '›' }) : null),
         it.full ? el('pre', { class: 'tl-full', hidden: !isOpen, text: it.full }) : null));
     if (it.full) {
       box.setAttribute('role', 'button');
@@ -484,7 +484,7 @@ export function createTimeline(host: HTMLElement, ctx: TimelineCtx): TimelineHan
     const o = it.out as TlOut;
     const tile = el('span', { class: 'tl-out-tile' }, lineIcon(iconFor(o), 17));
     const box = el('button', {
-      class: 'tl-out', type: 'button', title: (o.path || o.url || o.label) + ' — 눌러서 엽니다.',
+      class: 'tl-out', type: 'button', title: (o.path || o.url || o.label) + '. 누르면 열립니다.',
       onclick: (e: Event) => { e.stopPropagation(); ctx.onOpen?.(o); },
     },
       tile,
@@ -551,7 +551,7 @@ export function createTimeline(host: HTMLElement, ctx: TimelineCtx): TimelineHan
     // 과거순은 새 항목이 **아래**로 붙는다 — 바닥을 보고 있던 사람은 계속 바닥에 있어야 방금 일어난 일이 보인다.
     const stick = !newestFirst && scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 24;
     matcher = findMatcher(query);          // 잣대는 한 판에 한 번만 만든다(항목마다 만들면 긴 세션에서 느려진다)
-    emptyEl.textContent = query.trim() ? '찾는 것이 없어요 — 다른 말로 찾아보세요.' : (ctx.empty || '아직 기록이 없어요.');
+    emptyEl.textContent = query.trim() ? '찾는 것이 없습니다. 다른 말로 찾아보세요.' : (ctx.empty || '아직 기록이 없습니다.');
     paintHeadBtns();
     if (ctx.chapters) paintQA();
     else if (ctx.outcomes) paintOutcomes();

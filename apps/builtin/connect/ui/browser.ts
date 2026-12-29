@@ -1,5 +1,5 @@
 // 가져오기 브라우저 — 연결 탭은 고정하고, 메일과 인증 링크는 같은 브라우저의 임시 탭에서 연다.
-import { blankTab, destroyTab, ensureTab, forgetUrl, getTab, type HandoffReply, liveWebPart, onTabEvent, type Part, sessionOfKey, storedUrls, tabsOfSession } from '@lively/shell';
+import { blankTab, destroyTab, ensureTab, forgetUrl, getTab, type HandoffReply, liveWebPart, onTabEvent, type Part, primeTab, sessionOfKey, storedUrls, tabsOfSession } from '@lively/shell';
 import { el } from '@lively/ui';
 
 let extraSeq = 0;
@@ -20,6 +20,11 @@ export function resetConnectTabs(session: string, since: number): void {
     else destroyTab(t.key, true);
   }
   for (const k of Object.keys(storedUrls())) if (sessionOfKey(k) === session && !getTab(k)) forgetUrl(k);
+}
+
+/** (#6584) 도우미가 오기 전에 그 세션의 첫 탭에 앱의 첫 화면을 연다 — since 뒤에 AI 가 쓴 탭은 건드리지 않는다. */
+export function primeConnectTab(session: string, url: string, since: number): boolean {
+  return !!session && primeTab(session, url, since);
 }
 
 interface Entry {
@@ -47,7 +52,7 @@ export function mountConnectBrowser(
   let adopt: (() => void) | undefined;
   const tabs: Entry[] = [];
   const list = el('div', { class: 'cnh-tabs-list' }) as HTMLElement;
-  const plus = el('button', { type: 'button', class: 'cnh-tab-add', text: '＋ 새 탭',
+  const plus = el('button', { type: 'button', class: 'cnh-tab-add', glyph: '＋ 새 탭',
     title: '연결 화면을 그대로 두고 메일 등을 새 탭에서 엽니다.', onclick: () => openExtra() });
   bar.replaceChildren(list, plus);
   host.replaceChildren();
@@ -82,7 +87,7 @@ export function mountConnectBrowser(
     const button = el('button', { class: 'cnh-tab-pick', type: 'button', text: main ? '연결 화면' : '새 탭',
       'aria-pressed': 'false', onclick: () => select(entry) }) as HTMLButtonElement;
     const item = el('div', { class: 'cnh-tab' }, button);
-    const x = el('button', { type: 'button', class: 'cnh-tab-close', text: '×', title: '탭 닫기',
+    const x = el('button', { type: 'button', class: 'cnh-tab-close', glyph: '×', title: '탭 닫기',
       'aria-label': '새 탭 닫기', onclick: () => close(entry) }) as HTMLButtonElement;
     if (!main) item.append(x);
     const part = liveWebPart({

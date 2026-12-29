@@ -35,7 +35,7 @@ const FRAME = `<!doctype html><meta charset="utf-8"><script>
   var id = new URLSearchParams(location.search).get('session');
   var say = function (o) { parent.postMessage(Object.assign({ id: id }, o), location.origin); };
   window.ask = function (state, busy, other) { say({ type: 'lively-term-ask', state: state, busy: !!busy, id: other || id }); };
-  say({ type: 'lively-term-status', text: '연결됨', cls: 'ok', paneShell: false });
+  say({ type: 'lively-term-status', text: '연결됨', cls: 'ok' });
   setTimeout(function () { say({ type: 'lively-term-painted' }); }, 200);
 </script>`;
 
@@ -60,7 +60,7 @@ async function PAGE_MAIN() {
   localStorage.setItem("lively_ui_token", "t");
   const SC = (new Function(document.getElementById("src").textContent + "\n;return SC;"))();
   const row = (id, o = {}) => ({ id, label: "세션", live: true, alive: true, node: null, owned: true, stateKey: "waiting", stateLabel: "확인 필요", projectId: null, projectName: "",
-    raw: { harness: "claude", chatMode: "tmux", agentState: "waiting", awaiting: true, claudeSessionId: "u-" + id, lastActive: Math.floor(Date.now() / 1000), ...o } });
+    raw: { harness: "claude", agentState: "waiting", awaiting: true, claudeSessionId: "u-" + id, lastActive: Math.floor(Date.now() / 1000), ...o } });
   const vis = (e) => !!e && !e.hidden && e.getClientRects().length > 0;
   const mount = (id, first = row(id)) => {
     const box = document.createElement("div");

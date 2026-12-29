@@ -55,10 +55,10 @@ test("★ P4 예산이 지난 뒤 온 프롬프트 벡터도 기억한다", asyn
   let release: (v: number[][]) => void = () => {};
   const { provider } = fake((t, nth) => (nth === 1 ? vectors(t) : new Promise<number[][]>((r) => { release = r; })));
   assert.deepEqual(await embedPromptsWithin(provider, "질의", () => ["P4 늦은 글"], 20), VEC);
-  assert.equal(__promptEmbedded("P4 늦은 글"), false);
+  assert.equal(__promptEmbedded(provider, "P4 늦은 글"), false);
   release([VEC]);
   await new Promise((r) => setImmediate(r));
-  assert.equal(__promptEmbedded("P4 늦은 글"), true);
+  assert.equal(__promptEmbedded(provider, "P4 늦은 글"), true);
 });
 
 test("P5 평소엔 중복을 빼고 128건씩 전부 보낸다", async () => {
@@ -66,7 +66,7 @@ test("P5 평소엔 중복을 빼고 128건씩 전부 보낸다", async () => {
   const { provider, calls } = fake((t) => vectors(t));
   assert.deepEqual(await embedPromptsWithin(provider, "질의", () => [...texts, texts[0]!], 5000), VEC);
   assert.deepEqual(calls.map((c) => c.length), [1, 128, 128, 44]);
-  assert.ok(texts.every(__promptEmbedded));
+  assert.ok(texts.every((t) => __promptEmbedded(provider, t)));
 });
 
 test("P6 채울 프롬프트가 없으면 질의 벡터만", async () => {
@@ -80,6 +80,12 @@ test("P7 배치 하나가 실패해도 다음 배치를 보낸다", async () => 
   const { provider, calls } = fake((t, nth) => (nth === 2 ? Promise.reject(new Error("boom")) : vectors(t)));
   assert.deepEqual(await embedPromptsWithin(provider, "질의", () => texts, 5000), VEC);
   assert.deepEqual(calls.map((c) => c.length), [1, 128, 72]);
-  assert.equal(__promptEmbedded(texts[0]!), false, "실패한 배치는 기억하지 않는다");
-  assert.equal(__promptEmbedded(texts[199]!), true);
+  assert.equal(__promptEmbedded(provider, texts[0]!), false, "실패한 배치는 기억하지 않는다");
+  assert.equal(__promptEmbedded(provider, texts[199]!), true);
+});
+
+test("P8 임베딩 모델이 다르면 기억한 벡터를 나눠 쓰지 않는다", async () => {
+  const { provider } = fake((t) => vectors(t)), other = { ...provider, model: `${provider.model}-다른 모델` };
+  assert.deepEqual(await embedPromptsWithin(provider, "질의", () => ["P8 글"], 5000), VEC);
+  assert.deepEqual([__promptEmbedded(provider, "P8 글"), __promptEmbedded(other, "P8 글")], [true, false]);
 });

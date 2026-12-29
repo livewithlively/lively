@@ -84,7 +84,7 @@ export function devicePanel(d: ImportDevice, ai: string, install: boolean, close
     const list = steps();
     const paste = ai === 'claude';
     const wait = el('span', { class: 'ob-gs-wait', text: '로그인 주소를 받는 중이에요…' });
-    const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener noreferrer', text: '브라우저 열기 ↗', hidden: true });
+    const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener noreferrer', glyph: '브라우저 열기 ↗', hidden: true });
     const code = aiLoginCodeRow();
     const inp = el('input', { class: 'input ob-gs-in', type: 'text', placeholder: '인증 코드', 'aria-label': label + ' 인증 코드', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
     const clip = el('button', { type: 'button', class: 'btn btn-ghost btn-sm ob-gs-clip', text: '붙여넣기' }) as HTMLButtonElement;
@@ -111,7 +111,7 @@ export function devicePanel(d: ImportDevice, ai: string, install: boolean, close
     put.onclick = submit;
     inp.onkeydown = (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); submit(); } };
     header(d.name + '에서 ' + label + ' 로그인하기',
-      paste ? `내 ${label} 계정으로 ${d.name}에 로그인해요. 로그인은 지금 쓰는 이 컴퓨터의 브라우저에서 하고, 마지막에 받은 코드를 아래 칸에 넣으면 ${d.name}에 전달돼요.`
+      paste ? `내 ${label} 계정으로 ${d.name}에 로그인해요. 로그인은 지금 쓰는 이 컴퓨터의 브라우저에서 하고, 마지막에 받은 코드를 아래 칸에 입력하면 ${d.name}에 전달돼요.`
         : `내 ${label} 계정으로 ${d.name}에 로그인해요. 로그인은 지금 쓰는 이 컴퓨터의 브라우저에서 하고, 아래에 나오는 코드를 브라우저에 입력하면 ${d.name}에 연결돼요.`);
     const s = AI_GUIDE_STEPS[paste ? 'paste' : 'code'];
     step(list, s[0]!, el('div', { class: 'ob-gs-row' }, wait, open));

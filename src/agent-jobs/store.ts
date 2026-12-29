@@ -55,6 +55,11 @@ const COLS = `id, status, requester, account_kind, account_member, app_id, proje
   resume_conversation, resume_job_id, timeout_sec, bare, homeless, session_id, boot_hash, fail_hash, secret_hash, mcp_token_hash, conversation_id, output_tail,
   result, exit_code, error, cancel_requested, cancel_reason, attempts, created_at, claimed_at, started_at, last_tick_at, ended_at, reaped`;
 
+/** 부르는 쪽의 거래에 끼어 쓸 때 넘기는 연결. */
+type Db = Parameters<typeof q>[0];
+/** 위탁의 판(plan.isWorkSession)이 아닌 것 — 위탁은 작업 컨테이너의 자리(대기열 · 동시 상한)를 쓰지 않고 연결한 컴퓨터의 위탁 자리를 쓴다(#6830). */
+const NOT_WORK = `(session_id IS NULL OR session_id NOT LIKE 'box-%')`;
+
 const norm = (r: Record<string, unknown> | undefined): AgentJobRow | null =>
   r ? ({
     ...r,
@@ -160,7 +165,7 @@ export async function insertAgentJob(j: NewAgentJob, p: Pick<AgentJobPolicy, "ma
     //  WHERE 로 열린 작업만 센다 — 끝난 작업이 보존 기간(#4828 keep_days)만큼 쌓이므로 접수마다 표 전체를 훑지 않게 열린 작업 인덱스를 탄다.
     const cnt = await q(c, `SELECT count(*) FILTER (WHERE status='queued')::int AS queued,
                                    count(*) FILTER (WHERE status IN ('starting','running'))::int AS running
-                              FROM org_agent_job WHERE status IN ('queued','starting','running')`);
+                              FROM org_agent_job WHERE status IN ('queued','starting','running') AND ${NOT_WORK}`);
     const queued = Number(cnt[0]?.queued ?? 0), running = Number(cnt[0]?.running ?? 0);
     const room = p.max_queued > 0 ? queued < p.max_queued : running < p.max_running && queued === 0;
     if (!room) return { full: { queued, running } };
@@ -196,6 +201,19 @@ export async function insertAgentJob(j: NewAgentJob, p: Pick<AgentJobPolicy, "ma
         j.resumeConversation, j.resumeJobId, j.timeoutSec, j.bare === true, j.homeless === true, ...extra]);
     return { row: norm(rows[0])! };
   });
+}
+
+/**
+ * 위탁의 판(#6830) — 줄을 서지 않고 처음부터 «띄우는 중» 이다. 줄과 컴퓨터 고르기는 접수 기록(org_task)이 맡는다.
+ *  requester 에 `lively:` 를 붙인다 — 시킨 사람이 보낸 작업 컨테이너의 수로 세지 않게. 지시는 적지 않는다(접수 기록에 있고, 판의 첫 말에 답으로 준다).
+ *  dir = 게이트웨이가 지켜보는 판의 폴더(plan.isWatched). 스스로 말하는 판에는 없다.
+ */
+export async function insertWorkJob(c: Db, j: { memberId: string; harness: string; label: string; timeoutSec: number; sessionId: string; segment: number; node: string; bootHash: string; dir?: string }): Promise<number> {
+  const rows = await q(c,
+    `INSERT INTO org_agent_job(status, requester, account_kind, cwd, harness, label, prompt, timeout_sec, session_id, boot_hash, fail_hash, claimed_at, attempts, ${RUN_SEGMENT_COL}, node_id)
+     VALUES('starting', 'lively:' || $1::text, 'subscription', $9, $2, $3, '', $4, $5, $6, $6, now(), 1, $7, $8) RETURNING id`,
+    [j.memberId, j.harness, j.label, j.timeoutSec, j.sessionId, j.bootHash, j.segment, j.node, j.dir ?? "."]);
+  return Number(rows[0]!.id);
 }
 
 /**
@@ -487,7 +505,7 @@ export async function claimAgentJobs(
     await lockTenantQueue(c);
     //  사람당 상한의 축은 plan.planClaims 가 정한다(자리의 구성원 · 공용 시트는 보낸 사람 — #5081) — 여기선 그 판정에 드는 칸만 읽는다.
     const CAND = `id, requester, account_kind, account_member`;
-    const live = await q(c, `SELECT ${CAND} FROM org_agent_job WHERE status IN ('starting','running')`);
+    const live = await q(c, `SELECT ${CAND} FROM org_agent_job WHERE status IN ('starting','running') AND ${NOT_WORK}`);
     //  대기열 전부를 본다(상한 = max_queued 의 범위 끝) — 앞줄이 사람당 상한에 걸려 있어도 그 뒤의 남의 작업이 굶지 않게.
     //   일시 실패로 되돌린 작업(attempts > 0)은 되돌린 뒤 gap 초가 지나야 다시 받는다 — 쉬는 동안엔 뒤의 작업이 그 자리를 쓴다.
     const queued = await q(c,
@@ -562,8 +580,8 @@ export async function isAgentJobToken(hashPrefix: string): Promise<boolean> {
  * 판의 첫 말 — 부트 비밀을 **지우며** 콜백 비밀 해시를 단다(한 번만 된다 · starting 일 때만). 지운 뒤의 행을 돌려준다.
  *  ⚠ 대조(secretMatches)는 부르는 쪽이 이 문장 **앞**에서 한다 — 여기선 «아직 starting 이고 부트 비밀이 남아 있나» 만 본다.
  */
-export async function bootAgentJob(id: number, bootHash: string, secretHash: string): Promise<AgentJobRow | null> {
-  const rows = await q(itemsPool,
+export async function bootAgentJob(id: number, bootHash: string, secretHash: string, db: Db = itemsPool): Promise<AgentJobRow | null> {
+  const rows = await q(db,
     `UPDATE org_agent_job SET status='running', started_at=now(), last_tick_at=now(), boot_hash=NULL, secret_hash=$3, updated_at=now()
       WHERE id=$1 AND status='starting' AND boot_hash=$2 RETURNING ${COLS}`, [id, bootHash, secretHash]);
   return norm(rows[0]);
@@ -624,13 +642,14 @@ export async function finishAgentJob(id: number, o: {
  * 판의 시작 실패 보고(#4829) — 그 작업을 실패로 끝낸다. 실패 보고 비밀(fail_hash)이 맞을 때만: 띄우는 중(starting)이거나, 도는 중이라도
  *  부트가 시작을 받고 응답을 못 받은 판(아직 박동 전). 비밀은 부트가 지우지 않고 첫 박동 · 되돌리기 · 끝내기가 지운다 — 박동이 온 판(살아 있다)은
  *  비밀이 없어 null 이다. 실패 보고로 도는 작업을 끝낼 수 없다.
+ *  result = 끝난 모양의 표시(위탁의 판만 — agent-runtime/delegated.endOf 가 읽는다).
  */
-export async function failBootAgentJob(id: number, failHash: string, error: string): Promise<AgentJobRow | null> {
+export async function failBootAgentJob(id: number, failHash: string, error: string, result: object | null = null): Promise<AgentJobRow | null> {
   const rows = await q(itemsPool,
-    `UPDATE org_agent_job SET status='failed', error=$3, ended_at=now(), boot_hash=NULL, fail_hash=NULL, updated_at=now(),
+    `UPDATE org_agent_job SET status='failed', error=$3, result=COALESCE($4::jsonb, result), ended_at=now(), boot_hash=NULL, fail_hash=NULL, updated_at=now(),
             reaped = (session_id IS NULL AND mcp_token_hash IS NULL)
       WHERE id=$1 AND fail_hash=$2 AND status IN ('starting','running')
-      RETURNING ${COLS}`, [id, failHash, error]);
+      RETURNING ${COLS}`, [id, failHash, error, result ? JSON.stringify(result) : null]);
   return norm(rows[0]);
 }
 
@@ -643,6 +662,11 @@ export async function requestCancelAgentJob(id: number, reason: string | null = 
     `UPDATE org_agent_job SET cancel_requested=true, cancel_reason=COALESCE($2, cancel_reason), updated_at=now()
       WHERE id=$1 AND status IN ('queued','starting','running') RETURNING ${COLS}`, [id, reason]);
   return norm(rows[0]);
+}
+
+/** 걷은 것으로 적은 작업을 다시 걷게 한다(#6830) — 닫힌 뒤에야 판이 떴다. 열린 작업이면 손대지 않는다. */
+export async function unreapAgentJob(id: number): Promise<boolean> {
+  return (await q(itemsPool, `UPDATE org_agent_job SET reaped=false, updated_at=now() WHERE id=$1 AND status NOT IN ('queued','starting','running') RETURNING id`, [id])).length > 0;
 }
 
 /**
@@ -696,13 +720,13 @@ const SUMMARY_COLS = `id, status, requester, account_kind, account_member, app_i
   created_at, claimed_at, started_at, last_tick_at, ended_at, reaped,
   left(result->>'text', ${RESULT_PREVIEW_MAX}) AS result_preview, (result IS NOT NULL) AS has_result`;
 export async function listAgentJobs(f: AgentJobListFilter): Promise<AgentJobSummaryRow[]> {
-  const where: string[] = []; const args: unknown[] = [];
+  const where: string[] = [NOT_WORK]; const args: unknown[] = [];   // 위탁은 위탁 목록(delegate_list)에 있다
   if (f.requester) { args.push(f.requester); where.push(`requester=$${args.length}`); }
   if (f.appId) { args.push(f.appId); where.push(`app_id=$${args.length}`); }
   if (f.status) { args.push(f.status); where.push(`status=$${args.length}`); }
   args.push(f.limit);
   const rows = await q(itemsPool,
-    `SELECT ${SUMMARY_COLS} FROM org_agent_job ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT $${args.length}`, args);
+    `SELECT ${SUMMARY_COLS} FROM org_agent_job WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT $${args.length}`, args);
   return rows.map((r) => ({
     ...(norm(r) as unknown as AgentJobSummaryRow),
     result_preview: (r.result_preview as string | null) ?? null, has_result: r.has_result === true,
@@ -724,5 +748,8 @@ export async function agentJobPolicyRow(): Promise<Record<string, unknown>> {
   return row && typeof row === "object" && !Array.isArray(row) ? row as Record<string, unknown> : {};
 }
 export async function writeAgentJobPolicyRow(next: Record<string, number>): Promise<void> {
-  await itemsPool.query(`UPDATE org_runtime_config SET agent_job_policy=$1::jsonb WHERE id=1`, [JSON.stringify(next)]);
+  const args = [JSON.stringify(next)], put = async (): Promise<boolean> => !!(await itemsPool.query(`UPDATE org_runtime_config SET agent_job_policy=$1::jsonb WHERE id=1`, args)).rowCount;
+  if (await put()) return;
+  //  설정 줄이 아직 없는 새 워크스페이스 — 고치기만 하면 저장했다고 답하고 값은 어디에도 남지 않는다(계정 서버는 전달했다고 적는다).
+  if (!(await itemsPool.query(`INSERT INTO org_runtime_config(id, agent_job_policy) VALUES(1, $1::jsonb) ON CONFLICT DO NOTHING`, args)).rowCount) await put();
 }

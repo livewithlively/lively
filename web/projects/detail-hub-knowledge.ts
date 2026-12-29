@@ -6,7 +6,8 @@
 //   모달 위: 필요 → 산출 두 단(카드 · 요약 끝까지 · 넘치면 단 안에서 스크롤) / 아래 전폭: 찾기 + 추천(제목이 길어 전폭 줄이라야 한두 줄에 선다)
 //  연결/해제는 프로젝트 지식 API(POST /v6/projects/:id/knowledge {name, relation[, unlink]}) — 섹션(detail-knowledge)과 같은 문.
 import { api, el, lifecycleDot, relTime, toast } from '../core.js';
-import { type CtxRow, type Fill, SEP, absUrl, btn, copyRow, footText, hubCtx, hubIcon, openRouteRow } from './detail-hub-kit.js';
+import { wikiDocMenu } from '../wiki-doc-menu.js';
+import { type CtxRow, type Fill, btn, footText, hubCtx, hubIcon } from './detail-hub-kit.js';
 import { searchSnippet } from './detail-hub-model.js';
 
 const knName = (k: any): string => String(k.name || k.knowledge_name || '');
@@ -25,28 +26,23 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
   const link = async (name: string, btn?: HTMLButtonElement | null, relation: 'required' | 'produced' = 'required') => {
     if (btn) btn.disabled = true;
     try { await api(o.base + pid + '/knowledge', { method: 'POST', body: JSON.stringify({ name, relation }) }); toast(relation === 'required' ? '필요 지식으로 연결했습니다' : '산출 지식으로 연결했습니다'); o.reload(); }
-    catch (e: any) { toast('연결 실패 — ' + (e && e.message || e), true); if (btn) btn.disabled = false; }
+    catch (e: any) { toast('연결하지 못했습니다. ' + (e && e.message || e), true); if (btn) btn.disabled = false; }
   };
   const unlink = async (name: string, relation: string) => {
     try { await api(o.base + pid + '/knowledge', { method: 'POST', body: JSON.stringify({ name, relation, unlink: true }) }); toast('연결을 해제했습니다'); o.reload(); }
-    catch (e: any) { toast('해제 실패 — ' + (e && e.message || e), true); }
+    catch (e: any) { toast('연결을 해제하지 못했습니다. ' + (e && e.message || e), true); }
   };
-  //  우클릭 — 연결된 것(필요·산출)은 «연결 해제», 추천·검색 결과는 «필요로 연결». 열기·살짝 보기·복사는 위키 목록의 메뉴와 같은 말.
-  const knRows = (k: any, state: 'required' | 'produced' | 'rec', host: HTMLElement): Array<CtxRow | null> => {
-    const name = knName(k); const title = String(k.title || name);
-    const href = '#/k/' + encodeURIComponent(name);
-    return [
-      openRouteRow('새 탭에서 열기', href),
-      { label: '살짝 보기', icon: 'eye', hint: '이 화면 위에', run: () => { void import('../wiki-doc.js').then((m: any) => m.openWikiPeek(name, { originEl: host })).catch(() => toast('살짝 보기를 열지 못했습니다', true)); } },
-      SEP,
-      state === 'rec' ? { label: '필요 지식으로 연결', icon: 'link', run: () => { void link(name, null, 'required'); } } : null,
-      state === 'rec' ? { label: '산출 지식으로 연결', icon: 'link', run: () => { void link(name, null, 'produced'); } } : null,
-      state !== 'rec' ? { label: '연결 해제', icon: 'x', danger: true, run: () => { void unlink(name, state); } } : null,
-      SEP,
-      copyRow('제목 복사', title),
-      copyRow('지식 이름 복사', name),
-      copyRow('링크 복사', absUrl(href), '링크를 복사했어요', 'link'),
-    ];
+  //  우클릭 — 연결된 것(필요·산출)은 «연결 해제», 추천·검색 결과는 «필요·산출로 연결». 나머지 행은 위키 문서 메뉴 한 벌(wiki-doc-menu.ts)이다.
+  const knRows = (k: any, state: 'required' | 'produced' | 'rec', host: HTMLElement): CtxRow[] => {
+    const name = knName(k);
+    return wikiDocMenu({ ...k, name }, {
+      peek: () => { void import('../wiki-doc.js').then((m: any) => m.openWikiPeek(name, { originEl: host })).catch(() => toast('미리보기를 열지 못했습니다.', true)); },
+      after: () => o.reload(),
+      extra: state === 'rec' ? [
+        { label: '필요 지식으로 연결', icon: 'link', run: () => { void link(name, null, 'required'); } },
+        { label: '산출 지식으로 연결', icon: 'link', run: () => { void link(name, null, 'produced'); } },
+      ] : [{ label: '연결 해제', icon: 'x', run: () => { void unlink(name, state); } }],
+    }).rows;
   };
   const withMenu = <T extends HTMLElement>(node: T, k: any, state: 'required' | 'produced' | 'rec'): T =>
     hubCtx(node, String(k.title || knName(k)), state === 'required' ? '필요 지식' : state === 'produced' ? '산출 지식' : '지식', () => knRows(k, linked.has(knName(k)) && state === 'rec' ? 'required' : state, node));
@@ -57,7 +53,7 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
       el('a', { class: 'pjh-kr-t', href: '#/k/' + encodeURIComponent(name), ...KN_NEW_TAB, text: k.title || name }),
       (k.lifecycle && k.lifecycle !== 'active') ? lifecycleDot(k.lifecycle) : null,
       el('span', { class: 'pjh-kn-rel', text: rel === 'required' ? '필요' : '산출' }),
-      el('button', { class: 'pjh-kr-x', type: 'button', title: '연결 해제', text: '✕', onclick: (e: Event) => { e.stopPropagation(); unlink(name, rel); } })) as HTMLElement, k, rel);
+      el('button', { class: 'pjh-kr-x', type: 'button', title: '연결 해제', glyph: '✕', onclick: (e: Event) => { e.stopPropagation(); unlink(name, rel); } })) as HTMLElement, k, rel);
     return r;
   };
   // 추천 줄 — 점선, [연결]
@@ -75,7 +71,7 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
     const when = k.updated_at || k.created_at;
     return withMenu(el('div', { class: 'pjh-kc' },
       el('div', { class: 'pjh-kc-h' }, el('a', { class: 'pjh-kr-t', href: '#/k/' + encodeURIComponent(name), ...KN_NEW_TAB, text: k.title || name }),
-        el('button', { class: 'pjh-kr-x', type: 'button', title: '연결 해제', text: '✕', onclick: (e: Event) => { e.stopPropagation(); unlink(name, rel); } })),
+        el('button', { class: 'pjh-kr-x', type: 'button', title: '연결 해제', glyph: '✕', onclick: (e: Event) => { e.stopPropagation(); unlink(name, rel); } })),
       k.summary ? el('div', { class: 'pjh-kc-s', text: String(k.summary).slice(0, 120) }) : null,
       when ? el('div', { class: 'pjh-kc-d', text: relTime(when) }) : null) as HTMLElement, k, rel);
   };
@@ -84,7 +80,7 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
   // ── 검색 — 지식의 입구. 치면 본문이 결과로 바뀌고, 지우면 돌아온다. ──
   const results = el('div', { class: 'pjh-kres' });
   let swap: HTMLElement | null = null;   // 검색 결과가 설 때 자리를 내주는 것 — 위젯: 본문 · 옆 칸(3×2): 안내문 · 모달: 추천. 흐름(필요 → 산출)은 남는다.
-  const searchBox = (placeholder = '필요한 지식 찾기 — 의미로 찾습니다…'): HTMLElement => {
+  const searchBox = (placeholder = '뜻이 비슷한 지식 찾기…'): HTMLElement => {
     const inp = el('input', { type: 'search', class: 'pjh-search-in', placeholder }) as HTMLInputElement;
     let t: any = null;
     inp.addEventListener('input', () => {
@@ -100,7 +96,7 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
         try { ms = await api('/api/ui/knowledge-screen/search?semantic=1&q=' + encodeURIComponent(q) + '&limit=8').then((d: any) => (d && d.entries) || []); } catch (_) { ms = []; }
         if (my !== seq) return;
         results.replaceChildren(el('div', { class: 'pjh-grp' }, el('b', { text: '결과' }), el('span', { class: 'pjh-grp-n', text: String(ms.length) })));
-        if (!ms.length) results.append(el('div', { class: 'pjh-stat', text: '찾는 지식이 없습니다 — 열어서 직접 작성할 수 있습니다.' }));
+        if (!ms.length) results.append(el('div', { class: 'pjh-stat', text: '찾는 지식이 없습니다. 열어서 직접 작성할 수 있습니다.' }));
         for (const m of ms) {
           const name = knName(m);
           results.append(withMenu(el('div', { class: 'pjh-kr' }, hubIcon('doc', 13),
@@ -120,7 +116,7 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
   // ── 크기별 본문 ──
   const recHost = el('div', { class: 'pjh-krec' });
   // 빈 «필요» 의 문장 — 추천이 있으면 그걸 가리키고, 없으면 검색을 가리킨다(추천이 올 때 바꾼다).
-  const emptyReq = el('div', { class: 'pjh-stat', text: '아직 없어요. 찾아서 연결하면 다음 세션이 읽고 시작해요.' });
+  const emptyReq = el('div', { class: 'pjh-stat', text: '아직 없습니다. 찾아서 연결하면 다음 세션이 읽고 시작합니다.' });
   const footTxt = footText('필요 ' + req.length + ' · 산출 ' + prod.length);
   // 추천은 의미검색이라 늦게 온다(실측 20~30초) — 그동안 «찾는 중» 한 줄을 두어 나중에 줄이 생기는 게 갑작스럽지 않게.
   recHost.append(el('div', { class: 'pjh-stat pjh-krec-wait', text: '추천 지식을 찾는 중…' }));
@@ -130,7 +126,7 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
     recHost.replaceChildren();
     if (!fresh.length) return;
     footTxt.textContent = '필요 ' + req.length + ' · 산출 ' + prod.length + ' · 추천 ' + fresh.length;   // 바닥의 수 = 화면에 선 추천 줄 수(시안)
-    emptyReq.textContent = '아직 없어요. 아래 추천을 연결해 보세요.';
+    emptyReq.textContent = '아직 없습니다. 아래 추천을 연결해 보세요.';
     if (label) recHost.append(el('div', { class: 'pjh-grp sub' }, el('b', { text: '추천' }), el('span', { class: 'pjh-grp-n', text: String(fresh.length) }), el('span', { class: 'pjh-grp-h', text: '· 연결하면 다음 세션부터 읽고 시작' })));
     for (const m of fresh) recHost.append(rrow(m));
   });
@@ -159,14 +155,14 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
     //  #5630 — 색 상자 속 카드 대신 줄(아이콘 · 제목). 묶음 이름이 이미 «필요 · 산출» 을 말하므로 줄 끝의 관계 칩은 CSS 가 감춘다.
     const reqBox = el('div', { class: 'pjh-kcol flat' }, grp('필요', req.length, '세션이 읽고 시작'), ...req.map((k) => krow(k, 'required')), req.length ? null : emptyReq, recHost);
     const prodBox = el('div', { class: 'pjh-kcol prod flat' }, grp('산출', prod.length, '이 프로젝트가 만든 것'), ...prod.map((k) => krow(k, 'produced')),
-      prod.length ? null : el('div', { class: 'pjh-stat', text: '작업이 진행되면 여기에 쌓입니다.' }));
+      prod.length ? null : el('div', { class: 'pjh-stat', text: '작업이 진행되면 여기에 보입니다.' }));
     normal.append(reqBox, prodBox);
     paintRecs(2);
   } else if (h <= 1) {
     const reqCol = el('div', { class: 'pjh-kcol' }, grp('필요', req.length, w >= 3 ? '세션이 읽고 시작' : undefined), ...req.map((k) => krow(k, 'required')),
       req.length ? null : emptyReq, recHost);
     const prodCol = el('div', { class: 'pjh-kcol prod' }, grp('산출', prod.length, w >= 3 ? '이 프로젝트가 만든 것' : undefined), ...prod.map((k) => krow(k, 'produced')));
-    if (!prod.length) prodCol.append(el('div', { class: 'pjh-stat', text: '작업이 진행되면 여기에 쌓입니다.' }));
+    if (!prod.length) prodCol.append(el('div', { class: 'pjh-stat', text: '작업이 진행되면 여기에 보입니다.' }));
     normal.append(el('div', { class: 'pjh-two-k', style: 'grid-template-columns:' + (w >= 3 ? '1.3fr 1fr' : '1fr 1fr') }, reqCol, prodCol));
     paintRecs(1, false);
   } else {
@@ -174,18 +170,18 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
     const sessN = el('span', { text: '세션 …' });
     ctx.D.sessions().then((ss: any[]) => { sessN.textContent = '세션 ' + ss.length; });
     const mid = el('div', { class: 'pjh-kmid' }, arrow(), el('div', { class: 'pjh-kpj', text: P.name || '이 프로젝트' }), el('span', { class: 'pjh-kpj-m' }, sessN, ' · 태스크 ' + ((P.tasks || []).length)), arrow());
-    const findCard = el('button', { class: 'pjh-kc find', type: 'button' }, hubIcon('search', 13), '＋ 필요 지식 찾기');
+    const findCard = el('button', { class: 'pjh-kc find', type: 'button' }, hubIcon('search', 13), '필요 지식 찾기');
     findCard.onclick = () => {
       let inp = body.querySelector('.pjh-search-in') as HTMLInputElement | null;
       if (!inp) { body.prepend(searchBox()); inp = body.querySelector('.pjh-search-in') as HTMLInputElement | null; }
       if (inp) inp.focus();
     };
-    if (!req.length) emptyReq.textContent = '아직 없어요 — 찾아서 연결하면 다음 세션부터 읽고 시작합니다.';
+    if (!req.length) emptyReq.textContent = '아직 연결한 지식이 없습니다. 찾아서 연결하면 다음 세션부터 AI가 읽고 시작합니다.';
     // 모달: 추천은 옆 칸(찾기 아래)에 전부 — 왼쪽 «필요» 는 연결된 것만 크게. 「＋ 필요 지식 찾기」 는 옆 칸 검색으로 간다.
-    const left = el('div', { class: 'pjh-kside', 'data-mscroll': 'kreq' }, el('div', { class: 'pjh-klabel' }, '필요 — 세션이 읽고 시작 ', el('span', { class: 'pjh-grp-n', text: String(req.length) })), ...req.map((k) => kcard(k, 'required')),
+    const left = el('div', { class: 'pjh-kside', 'data-mscroll': 'kreq' }, el('div', { class: 'pjh-klabel' }, '필요: 세션이 읽고 시작하는 지식 ', el('span', { class: 'pjh-grp-n', text: String(req.length) })), ...req.map((k) => kcard(k, 'required')),
       req.length ? null : emptyReq, findCard, modal ? null : recHost);
-    const right = el('div', { class: 'pjh-kside prod', 'data-mscroll': 'kprod' }, el('div', { class: 'pjh-klabel' }, '산출 — 이 프로젝트가 만든 것 ', el('span', { class: 'pjh-grp-n', text: String(prod.length) })), ...prod.map((k) => kcard(k, 'produced')));
-    if (!prod.length) right.append(el('div', { class: 'pjh-stat', text: '작업이 진행되면 여기에 쌓입니다.' }));
+    const right = el('div', { class: 'pjh-kside prod', 'data-mscroll': 'kprod' }, el('div', { class: 'pjh-klabel' }, '산출: 이 프로젝트에서 만든 지식 ', el('span', { class: 'pjh-grp-n', text: String(prod.length) })), ...prod.map((k) => kcard(k, 'produced')));
+    if (!prod.length) right.append(el('div', { class: 'pjh-stat', text: '작업이 진행되면 여기에 보입니다.' }));
     normal.append(el('div', { class: 'pjh-kflow' }, left, mid, right));
     paintRecs(modal ? 5 : 2);
   }
@@ -204,7 +200,7 @@ export const fillKnowledge: Fill = (ctx, f, body, foot, sub, acts) => {
   if (modal) {
     // 아래 전폭 — 찾기 + 추천. 치면 추천 자리에 결과가 서고, 지우면 추천이 돌아온다. 위 흐름은 그대로.
     const find = el('div', { class: 'pjh-kfind', 'data-mscroll': 'kfind' },
-      el('div', { class: 'pjh-kfind-h' }, el('b', { text: '필요 지식 찾기' }), el('span', { text: '뜻이 가까운 지식을 찾습니다 — 연결하면 다음 세션부터 AI 가 그 문서를 읽고 시작합니다' })),
+      el('div', { class: 'pjh-kfind-h' }, el('b', { text: '필요 지식 찾기' }), el('span', { text: '뜻이 비슷한 지식을 찾습니다. 연결하면 다음 세션부터 AI가 그 문서를 읽고 시작합니다' })),
       searchBox('찾을 말을 치세요…'), results, recHost);
     swap = recHost;
     body.replaceChildren(el('div', { class: 'pjh-kmodal' }, normal, find));

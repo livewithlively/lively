@@ -57,6 +57,7 @@ export function outcomeOfJob(j: Pick<AgentJobRow, "status" | "error" | "result" 
   const text = failureText(j), trouble = troubleOf(text, j.ended_at ? +new Date(j.ended_at) : Date.now());
   const seat = trouble ? { seat: seatKey(accountOfJob(j, false)), ...answers } : {};
   if (trouble?.kind === "limit" || /오늘 토큰 상한/.test(text)) return { ...fail("limit_reached", "이 에이전트가 쓰는 계정의 사용 한도가 찼어요. 한도가 풀린 뒤 다시 맡겨 주세요."), ...seat };
+  if (trouble?.kind === "plan") return { ...fail("login_required", "이 에이전트가 쓰는 계정의 구독을 쓸 수 없어요. 계정의 주인이 구독과 결제를 확인하거나 다른 계정을 추가해야 이어 갈 수 있어요."), ...seat };
   if (trouble?.kind === "login") return { ...fail("login_required", j.account_kind === "api_key" ? "이 에이전트가 쓰는 API 키가 맞지 않아요. 관리자가 키를 다시 등록해야 이어 갈 수 있어요." : "이 에이전트가 쓰는 계정의 로그인이 만료됐어요. 다시 로그인해야 이어 갈 수 있어요."), ...seat };
   if (text.includes(NODE_OFF) || text.includes(NODE_OLD)) return fail("executor_off", text.includes(NODE_OLD) ? "이 에이전트가 도는 컴퓨터의 라이블리를 새 판으로 올려야 해요. 올린 뒤 다시 맡겨 주세요." : "이 에이전트가 도는 컴퓨터가 꺼져 있어 시작하지 못했어요. 켜진 뒤 다시 맡겨 주세요.");
   if (/응답하지 않았습니다/.test(text)) return fail("executor_lost", "실행하던 컴퓨터와 연결이 끊겨 결과를 확인하지 못했어요. 어디까지 됐는지 확인한 뒤 다시 맡겨 주세요.");

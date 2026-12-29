@@ -13,6 +13,7 @@ export { countLiv } from './lib/liv-mark.js';
 export { renderMarkdown, safeHref } from './lib/markdown.js';
 export { closeOverlay, openOverlay, toast } from './lib/overlay.js';
 export { fillSlide, fillWhere } from './lib/slide-mark.js';
+export { touchOnly, touchText } from './lib/touch-only.js';
 export { uiText } from './lib/uitext.js';
 export { cardHead, errorNote, secretInput, secretRow } from './lib/widgets.js';
 export { LIV_CARD, LIV_ROW, livMark, livSum, madeBy } from './liv-mark.js';

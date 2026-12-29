@@ -80,6 +80,7 @@ test("확정하려고 재는 것은 세션을 세우지 않고, 옮기려고 재
   assert.deepEqual(await w.seat.resume(w.ref("a1")),{ok:true}); assert.ok(await w.moving());
   w.set({jobs:["npm run build"]}); const busy=await w.seat.prepareTransfer(w.ref("a1")); assert.deepEqual([busy.code,busy.jobs],["busy",["npm run build"]]); assert.ok(await w.moving(),"작업이 있으면 세우지 않는다");
   assert.equal((await w.seat.prepareTransfer({...w.ref("a1"),peek:true})).ok,true,"확정은 작업이 돌아도 한다"); w.set({jobs:[]});
+  const half=await w.seat.prepareTransfer({...w.ref("a1"),peek:true,upto:4}); assert.deepEqual(half.transcript,{bytes:4,sha256:createHash("sha256").update(Buffer.from("한 줄\n").subarray(0,4)).digest("hex")},"도중에 저장할 때는 앞에서 정한 만큼만 잰다"); assert.ok(await w.moving());
   assert.equal((await w.seat.prepareTransfer(w.ref("a0"))).code,"expired","다른 시도의 이름으로는 재지 못한다");
 });
 

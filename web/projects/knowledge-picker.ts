@@ -21,7 +21,7 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
   let curRel = relation === 'produced' ? 'produced' : 'required';  // 라디오로 변경 가능.
   const linked = () => linkedBy[curRel];
 
-  const searchIn = el('input', { type: 'search', class: 'proj-file-search', placeholder: '무엇이든 검색해 더 찾기 — 의미로 찾습니다…' });
+  const searchIn = el('input', { type: 'search', class: 'proj-file-search', placeholder: '뜻이 비슷한 지식 더 찾기…' });
   const recHead = el('div', { class: 'ps-kn-sec', text: '추천 · 이 프로젝트와 관련도순' });
   const results = el('div', { class: 'ps-kn-pick-results' });
 
@@ -35,7 +35,7 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
     return el('label', { class: 'pjk-rel-opt' }, inp, el('span', { text: label }));
   };
   // '직접 작성'은 칼럼 버튼에서 빼 픽커 안으로 옮김(#317 정리) — 찾는 지식이 없을 때 그 관계 그대로 새 작성 페이지로.
-  const createLink = el('a', { href: '#', style: 'margin-left:auto; font-size:12.5px; color:var(--blue); text-decoration:none; white-space:nowrap;', text: '＋ 직접 작성' });
+  const createLink = el('a', { href: '#', style: 'margin-left:auto; font-size:12.5px; color:var(--blue); text-decoration:none; white-space:nowrap;', glyph: '＋ 직접 작성' });
   createLink.onclick = (e) => { e.preventDefault(); location.hash = '#/knowledge/new?project=' + id + '&relation=' + curRel; };
   const relRow = el('div', { class: 'pjk-rel-row' },
     el('span', { class: 'admin-hint', text: '연결 관계' }), mkRadio('required', '필요'), mkRadio('produced', '산출'), createLink);
@@ -46,15 +46,15 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
   // 한 줄(추천·검색 공용). isRec 면 유사도/분류 뱃지를 제목 옆에.
   function pickRow(m, isRec) {
     const pct = Math.round((Number(m.similarity) || 0) * 100);
-    const addBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '＋ 연결' });
+    const addBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '＋ 연결' });
     addBtn.onclick = async () => {
       addBtn.disabled = true;
       try { await api('/api/ui/v6/projects/' + id + '/knowledge', { method: 'POST', body: JSON.stringify({ name: m.name, relation: curRel }) });
         linkedBy[curRel].add(m.name); addBtn.textContent = '연결됨'; toast('연결했습니다'); if (onLinked) onLinked(); }
-      catch (e) { addBtn.disabled = false; toast('연결 실패 — ' + e.message, true); }
+      catch (e) { addBtn.disabled = false; toast('연결하지 못했습니다. ' + e.message, true); }
     };
     const tags = isRec ? el('span', { style: 'flex:none; display:inline-flex; gap:6px; align-items:baseline;' },
-      m.shares_category ? el('span', { class: 'kn-chip', title: '프로젝트와 같은 분류', text: '📁 같은 분류' }) : null,
+      m.shares_category ? el('span', { class: 'kn-chip', title: '프로젝트와 같은 분류', glyph: '📁 같은 분류' }) : null,
       pct > 0 ? el('span', { class: 'admin-hint', title: '의미 유사도(코사인)', text: pct + '%' }) : null) : null;
     const titleEl = isRec
       ? el('div', { class: 'row-title', style: 'display:flex; justify-content:space-between; gap:8px; align-items:baseline;' }, el('span', { text: m.title || m.name }), tags)
@@ -74,7 +74,7 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
     const cand = recs.filter((m) => !linked().has(m.name));
     if (!cand.length) {
       recHead.style.display = 'none';
-      results.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '아직 추천할 지식이 없어요 — 위에서 제목·내용으로 검색하거나, 직접 작성해 보세요.' }));
+      results.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '아직 추천할 지식이 없습니다. 위에서 제목이나 내용으로 검색하거나 직접 작성해 보세요.' }));
       return;
     }
     results.replaceChildren(...cand.map((m) => pickRow(m, true)));
@@ -90,7 +90,7 @@ function openKnowledgePicker(id, relation, linkedNames, onLinked) {
     try { matches = await api('/api/ui/knowledge-screen/search?semantic=1&q=' + encodeURIComponent(q) + '&limit=20').then((d) => (d && d.entries) || []); }
     catch (e) { results.replaceChildren(errorNote(e, '검색하지 못했습니다')); return; }
     const cand = matches.filter((m) => !linked().has(m.name));
-    if (!cand.length) { results.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '결과가 없거나 모두 이미 연결됨.' })); return; }
+    if (!cand.length) { results.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '결과가 없거나 모두 이미 연결되어 있습니다.' })); return; }
     results.replaceChildren(...cand.map((m) => pickRow(m, false)));
   }, 300);
   const rerender = () => { if (searchIn.value.trim()) runSearch(); else loadRecs(); };  // 관계 전환 시 현재 화면 기준 재필터(#1133)

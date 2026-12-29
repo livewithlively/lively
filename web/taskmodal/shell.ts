@@ -11,6 +11,7 @@ import { pjvtmTagsField } from './tags.js';
 import { PJV_LINK_TYPE, pjvtmChecklists, pjvtmLinkPop } from './blocks.js';
 import { pjvtmAttachments, pjvtmPasteImage } from './attachments.js';
 import { pjvtmSide } from './activity.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 본문(좌) ↔ Activity(우) 경계 드래그로 폭 조절(#496) — box(.pjv-tm)의 --pjv-side-w(우측 폭)를 조절하고 localStorage 저장.
 //  더블클릭 = 기본값 리셋. box 는 재렌더(refresh)해도 유지되므로 변수/복원을 box 에 건다.
@@ -204,7 +205,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
   async function load() {
     let d: any;
     try { d = await api('/api/ui/v6/tasks/' + taskId + '/detail'); }
-    catch (e) { box.replaceChildren(el('div', { class: 'pjv-tm-loading' }, errorNote ? errorNote(e, '태스크를 불러오지 못했습니다') : ('실패 — ' + e.message),
+    catch (e) { box.replaceChildren(el('div', { class: 'pjv-tm-loading' }, errorNote ? errorNote(e, '태스크를 불러오지 못했습니다') : ('태스크를 불러오지 못했습니다. ' + e.message),
       el('button', { class: 'btn btn-ghost btn-sm', text: '닫기', onclick: () => closeModal() }))); return; } // 참조로 넘기면 MouseEvent 가 mode 인자로 샌다(#810)
     render(d);
   }
@@ -246,8 +247,8 @@ function pjvOpenTaskModal(taskId, pageReload) {
     if (!d.project || t.level === 'subtask') return null;
     const sess = Array.isArray(t.sessions) ? t.sessions : [];
     const b = el('button', { class: 'btn btn-sm btn-primary pjv-tm-ws', type: 'button',
-      title: sess.length ? '맡은 세션으로 가기' + (sess[0].label ? ` («${sess[0].label}»)` : '') : '이 태스크를 맡을 세션을 새로 엽니다 — 첫 지시는 이 본문',
-      text: (sess.length ? '세션으로 가기' : '세션 열기') + ' →' });
+      title: sess.length ? '맡은 세션으로 가기' + (sess[0].label ? ` («${sess[0].label}»)` : '') : '이 태스크를 맡을 세션을 새로 엽니다. 이 본문을 첫 지시로 보냅니다',
+      glyph: [sess.length ? '세션으로 가기' : '세션 열기', '→'] });
     b.onclick = async () => {
       //  #6023 — 새로 열 거면 컴퓨터를 **창을 닫기 전에** 묻는다(닫고 물으면 그만둘 때 모달만 사라진다). null = 그만두기.
       const picked = sess.length ? undefined : await pjvPickTaskNode(b, t);
@@ -291,7 +292,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
         pjvtmWorkspaceBtn(d, t, closeModal, pageReload),
         // ⚠ onclick: closeModal (참조) 로 넘기면 MouseEvent 가 첫 인자(mode)로 샌다 — 옛 skipReload 시절엔 truthy 라
         //  ✕ 로 닫을 때 pageReload 가 조용히 스킵됐고(#810 에서 발견), 지금은 주소 복원이 깨진다. 반드시 감싸서 호출.
-        el('button', { class: 'pjv-tm-x', type: 'button', title: '닫기 (Esc)', text: '✕', onclick: () => closeModal() }))));
+        el('button', { class: 'pjv-tm-x', type: 'button', title: '닫기 (Esc)', glyph: '✕', onclick: () => closeModal() }))));
 
     // 타입 pill + 하위수 + 원본 링크(#541) — 외부 이관 태스크(external_url)면 원 시스템으로 새 탭 점프.
     const subs = t.subtasks || [];
@@ -299,11 +300,11 @@ function pjvOpenTaskModal(taskId, pageReload) {
     main.append(el('div', { class: 'pjv-tm-typebar' },
       el('span', { class: 'pjv-tm-typepill' },
         el('span', { class: 'pjv-tm-typedot' }),
-        el('span', { text: t.level === 'subtask' ? 'Subtask' : 'Task' })),
+        el('span', { text: t.level === 'subtask' ? '하위 태스크' : '태스크' })),
       subs.length ? el('span', { class: 'pjv-tm-subcount', title: subs.length + '개 하위', text: '⌥ ' + subs.length }) : null,
       extUrl ? el('a', { class: 'pjv-tm-extlink', href: extUrl, target: '_blank', rel: 'noopener',
         title: '원본 태스크로 이동(새 탭)',
-        text: (t.external_system === 'clickup' ? 'ClickUp' : '원본') + '에서 열기 ↗' }) : null));
+        glyph: [(t.external_system === 'clickup' ? 'ClickUp' : '원본') + '에서 열기', '↗'] }) : null));
 
     // 제목(편집 가능)
     const titleIn = el('textarea', { class: 'pjv-tm-title', rows: '1', maxlength: '200', spellcheck: 'false' });
@@ -363,7 +364,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     const pid = (pasteCtx && pasteCtx.pid != null) ? pasteCtx.pid : t.id;
     bodyEditor = mountBodyEditor({
       initial: t.description || '',
-      placeholder: '본문을 입력하세요.  ‘/’ 로 블록 삽입 · 이미지 붙여넣기/드롭',
+      placeholder: touchText('본문을 입력하세요', "본문을 입력하세요. '/'를 입력하면 블록을 추가할 수 있습니다"),
       uploadFile: (file) => uploadBodyFile(pid, '_attachments/task-' + t.id, file),
       save: async (md) => {
         t.description = md; dirty = true;
@@ -384,7 +385,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     const sec = el('div', { class: 'pjv-tm-block pjv-tm-subtasks pjv-tasks-card' });
     sec.append(el('div', { class: 'pjv-tm-block-head' },
       el('span', { class: 'pjv-tm-block-title', text: '하위 태스크' }),
-      el('span', { class: 'pjv-tm-block-count', text: openCount + ' open' })));
+      el('span', { class: 'pjv-tm-block-count', text: '남은 일 ' + openCount })));
 
     // 컬럼 헤더 — 행 그리드와 동일 컬럼(이름/담당자/마감일/우선순위)으로 정렬(프로젝트 탭 thead 와 동형).
     const head = el('div', { class: 'pjv-tgroup-head pjv-tgroup-head-cols' },
@@ -416,14 +417,14 @@ function pjvOpenTaskModal(taskId, pageReload) {
     sec.append(list);
 
     // 인라인 추가
-    const addInput = el('input', { type: 'text', class: 'pjv-tm-sub-add', placeholder: '＋ 하위 태스크 추가 후 Enter', maxlength: '200' });
+    const addInput = el('input', { type: 'text', class: 'pjv-tm-sub-add', enterkeyhint: 'done', placeholder: touchText('＋ 하위 태스크 추가', '＋ 하위 태스크를 적고 Enter'), maxlength: '200' });
     let subBusy = false;
     const subCommit = async () => {
       const name = addInput.value.trim();
       if (!name || subBusy) return;
       subBusy = true; addInput.disabled = true;
       try { await api('/api/ui/v6/projects/' + d.project.id + '/tasks', { method: 'POST', body: JSON.stringify({ name, parent_task_id: t.id }) }); refresh(); }
-      catch (err) { toast('실패 — ' + err.message, true); addInput.disabled = false; subBusy = false; }
+      catch (err) { toast('하위 태스크를 추가하지 못했습니다. ' + err.message, true); addInput.disabled = false; subBusy = false; }
     };
     addInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); subCommit(); } });
     addInput.addEventListener('blur', () => { subCommit(); });
@@ -451,14 +452,14 @@ function pjvOpenTaskModal(taskId, pageReload) {
             // 드릴인 — 다른 드릴인(상위·하위)과 같은 순서로 '닫고(swap) 연다'. 반대로 하면 새 모달이 세운 상태(주소 소유·
             //  body 잠금 클래스)를 옛 모달의 close 가 도로 지운다(#810).
             el('button', { class: 'pjv-tm-link-name', type: 'button', text: l.name, onclick: () => { dirty = true; closeModal('swap'); pjvOpenTaskModal(l.id, pageReload); } }),
-            el('button', { class: 'pjv-tm-link-x', type: 'button', title: '연결 해제', text: '✕',
+            el('button', { class: 'pjv-tm-link-x', type: 'button', title: '연결 해제', glyph: '✕',
               onclick: async () => {
                 try { await api('/api/ui/v6/tasks/' + t.id + '/links', { method: 'POST', body: JSON.stringify({ to_task: l.id, type, remove: true }) }); refresh(); }
-                catch (e) { toast('실패 — ' + e.message, true); } } })));
+                catch (e) { toast('연결을 해제하지 못했습니다. ' + e.message, true); } } })));
         }
       }
     }
-    const addBtn = el('button', { class: 'pjv-tm-block-add', type: 'button', text: '↻ 항목 연결 또는 의존성 추가' });
+    const addBtn = el('button', { class: 'pjv-tm-block-add', type: 'button', glyph: '↻ 항목 연결 또는 의존성 추가' });
     addBtn.onclick = (e) => { e.stopPropagation(); pjvtmLinkPop(addBtn, d, t, refresh); };
     sec.append(addBtn);
     return sec;

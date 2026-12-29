@@ -27,6 +27,7 @@ import { failReason } from "../store/run-fail-reason.js";
 import { dueSinceMs, effectiveIntervalSec, isUnitDue, isUnitSoon } from "./schedule-plan.js";
 import { currentTenant } from "../tenant-context.js";
 import { HEADLESS_NOTICE_APP, HEADLESS_NOTICE_HREF } from "../credentials/headless-connect.js";
+import { PLAN_FIX } from "../../ai-accounts/choose.js";
 import { firstReadDaysOf } from "./collect-plan.js";   // T13 — 단위 meta.first_days(처음 기간)를 읽는 한 벌(collect-plan 은 이 파일을 import 하지 않는다)
 import {
   ANY_CONNECTOR, COLLECT_ROUTES, MAIL_APPS, UNIT_STATES, UNIT_VISIBILITIES,
@@ -990,9 +991,17 @@ type NotifyFn = (input: {
 
 /** (순수) «다시 로그인» 알림 한 건의 모양. connectorLabel = 사람에게 보일 커넥터 이름(단위에 적힌 그대로). provider 를 생략하면 claude. */
 export function collectNotice(
-  t: Pick<NoticeTarget, "kind" | "connector">, unitNames: readonly string[], connectorLabel?: string | null, provider: CollectProvider = "claude",
+  t: Pick<NoticeTarget, "kind" | "connector" | "plan">, unitNames: readonly string[], connectorLabel?: string | null, provider: CollectProvider = "claude",
 ): { title: string; body: string; href: string; dedupe_key: string } {
   const shown = unitNames.slice(0, 3).join(", ") + (unitNames.length > 3 ? ` 외 ${unitNames.length - 3}개` : "");
+  if (t.plan) {
+    const ai = provider === "chatgpt" ? "ChatGPT" : "Claude";
+    return {
+      title: `${ai} 구독을 쓸 수 없어 수집이 멈췄어요`,
+      body: `${shown} 수집을 맡은 내 ${ai} 구독을 쓸 수 없어요. 대신 모을 수 있는 사람이 없어 멈춰 있어요. ${PLAN_FIX}`,
+      href: HEADLESS_NOTICE_HREF, dedupe_key: `collect-unit:${provider}:plan`,
+    };
+  }
   if (provider === "chatgpt") {
     //  (#6533) ChatGPT 쌍의 끊김 — 고칠 곳이 다르다(로그인은 내 AI 계정의 ChatGPT · 앱은 ChatGPT 의 앱 설정). 중복 막기 키도 Claude 와 나눈다.
     if (t.kind === "login") {

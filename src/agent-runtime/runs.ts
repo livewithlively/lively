@@ -26,6 +26,8 @@ export interface RunInfo {
   title: string;
   /** 맡긴 쪽 · 도는 곳 — 모르면 null. */
   requester: string | null; where: string | null;
+  /** 위탁을 맡은 에이전트(#6830). 위탁에만 싣고, 모르면 null. */
+  agent?: { key: string; name: string } | null;
   started_at: string | null; ended_at: string | null;
   /** 하나 보기에서만, 볼 수 있는 사람에게만. */
   result?: string | null;
@@ -56,9 +58,9 @@ export const fromAi = (r: Row): RunInfo => base("ai", r, {
   result: r.result === undefined ? undefined : r.result?.json ?? r.result?.text ?? null,
 });
 export const fromJob = (r: Row): RunInfo => base("job", r, { kind: "agent", title: r.label || line(r.prompt) || `작업 #${r.id}`, where: "작업 컨테이너", result: r.result === undefined ? undefined : r.result?.text ?? null });
-export const fromTask = (r: Row, full = false): RunInfo => base("node", r, {
+export const fromTask = (r: Row, full = false): RunInfo => ({ ...base("node", r, {
   kind: ["action", "app"].includes(r.exec_profile) ? "server_work" : "agent", title: line(r.prompt) || `위탁 #${r.id}`, where: r.node_id ?? null, ...(full ? { result: r.result?.summary ?? r.result?.text ?? r.result ?? null } : {}),
-});
+}), agent: r.agent ?? null });
 export const fromAppJob = (r: Row): RunInfo => base("app_job", r, { kind: "server_work", title: r.label || `${r.app_id} ${r.route ?? ""}`.trim(), where: "앱 서버", result: r.result === undefined ? undefined : r.result });
 export const fromSession = (s: Row): RunInfo => {
   const state: RunState = s.awaiting || s.agentState === "waiting" ? "waiting" : s.working || s.agentState === "busy" ? "running" : "idle";

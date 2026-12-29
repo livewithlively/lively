@@ -75,7 +75,7 @@ export function openAppDrawer(anchor: HTMLElement, o: DrawerOpts): DrawerHandle 
       input.removeAttribute('aria-activedescendant');
       const q = input.value.trim();
       descN.textContent = '';
-      descT.textContent = q ? `「${q}」에 맞는 앱이 없어요.` : '넣을 수 있는 것을 이미 다 넣었어요.';
+      descT.textContent = q ? `「${q}」에 맞는 앱이 없습니다.` : '추가할 수 있는 것을 이미 모두 추가했습니다.';
     }
   };
   const pick = (it: DrawerItem): void => { if (it.off) return; close(); it.pick(); };
@@ -95,7 +95,7 @@ export function openAppDrawer(anchor: HTMLElement, o: DrawerOpts): DrawerHandle 
           el('span', { class: 'pn-dock-tile-ic' }, it.ic()),
           el('span', { class: 'pn-dock-tile-n', text: it.name }),
           el('span', { class: 'pn-dock-tile-dot', 'aria-hidden': 'true' }),
-          it.more ? el('span', { class: 'pn-adraw-plus', 'aria-hidden': 'true', text: '+' }) : null) as HTMLElement;
+          it.more ? el('span', { class: 'pn-adraw-plus', 'aria-hidden': 'true', glyph: '+' }) : null) as HTMLElement;
         if (!it.off) {
           const k = shown.length; shown.push(it); tiles.push(b);
           b.addEventListener('click', () => pick(it));

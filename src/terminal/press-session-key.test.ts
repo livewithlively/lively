@@ -15,11 +15,12 @@ const test = Object.assign((name: string, fn: () => Promise<void>) => testAll(na
 
 const pool = itemsPool as unknown as { query: (sql: string, args?: unknown[]) => Promise<unknown> }, real = pool.query, db = process.env.ITEMS_DATABASE_URL;
 const server = http.createServer(), sockets: WebSocket[] = [], pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
-let joining = "", n = 0;
+let joining = "", n = 0, lag = 0;
 test.before(async () => {
   process.env.ITEMS_DATABASE_URL = "postgres://127.0.0.1:1/none";
-  pool.query = async (sql) => ({ rowCount: 1, rows: sql.includes("n.token_hash = $1") ? [{ id: joining, kind: "member", owner_member: "kim", tok_label: `node:${joining}`, tok_scopes: [] }] : [] });
+  pool.query = async (sql) => { const ms = lag; lag = 0; if (ms) await pause(ms); return { rowCount: 1, rows: sql.includes("n.token_hash = $1") ? [{ id: joining, kind: "member", owner_member: "kim", tok_label: `node:${joining}`, tok_scopes: [] }] : [] }; };
   setupNodeUpgrade(server); await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  await import("../agent-runtime/execution-watch.js");   // 첫 멈춤이 불러오는 것. 바쁜 기계에서는 그동안 tmux 답이 5초를 넘겨 다음 누름이 403 이 됐다
 });
 test.after(() => { rmSync(dir, { recursive: true, force: true }); for (const s of sockets) s.terminate(); server.close(); pool.query = real; if (db === undefined) delete process.env.ITEMS_DATABASE_URL; else process.env.ITEMS_DATABASE_URL = db; });
 
@@ -51,3 +52,30 @@ test("★ 눌렀다고 확인하지 못하면 됐다고 하지 않는다", async
   for (const a of [{ ok: false, at: "check", reach: "unknown" }, { ok: false, at: "key" }, new Error("고장")]) { const [status, message] = await (await pc(a)).press() as [number, string]; assert.equal(status, 503); assert.match(message, /확인한 뒤/); }
 });
 test("키로 답하지 않는 하네스면 종전처럼 터미널을 안내한다", async () => { const x = await pc({ ok: true }, { harness: "grok" }); assert.equal((await x.press() as unknown[])[0], 409); assert.deepEqual(x.steps(), []); });
+
+// #6844 — 한 세션에 멈춤이 여섯 번 눌린 적이 있다. 첫 번째 뒤의 Esc 는 빈 입력칸에 들어가고, Claude Code 는 그 두 번을 되감기(/rewind)로 받는다.
+const escs = (x: { steps: () => Record<string, unknown>[] }) => x.steps().filter((s) => s.key === "Escape").length;
+test("★ 한꺼번에 온 멈춤 여섯은 Esc 한 번이다. 조금 뒤에 다시 누른 멈춤은 또 간다", async () => {
+  const x = await pc({ ok: true });
+  assert.deepEqual(await Promise.all(Array.from({ length: 6 }, () => x.press())), Array(6).fill("Escape")); assert.equal(escs(x), 1);
+  await pause(1100); await x.press(); assert.equal(escs(x), 2);
+  await x.press(); assert.equal(escs(x), 2, "연달아 누른 것은 같은 멈춤이다");
+});
+test("★ 먼저 들어왔지만 서버가 밀려 늦게 차례가 온 멈춤은 그새 누른 멈춤으로 친다", async () => {
+  const x = await pc({ ok: true });
+  lag = 1500; const late = x.press(); await x.press(); assert.equal(escs(x), 1);
+  assert.equal(await late, "Escape"); assert.equal(escs(x), 1);
+});
+test("★ 누르지 못했으면 함께 온 멈춤도 못 눌렀다고 한다. 다음 멈춤은 곧바로 다시 누른다", async () => {
+  const x = await pc({ ok: false, at: "key" });
+  for (const r of await Promise.all([x.press(), x.press()])) assert.equal((r as unknown[])[0], 503);
+  const was = escs(x); await x.press(); assert.equal(escs(x), was + 1);
+});
+test("승인하고 나서 누른 멈춤은 앞 멈춤에 묻히지 않는다", async () => {
+  const x = await pc({ ok: true });
+  await x.press(); await x.press("kim", "approve"); await x.press(); assert.equal(escs(x), 2);
+});
+test("멈춤을 누른 직후의 거부 · 다른 세션의 멈춤은 그대로 간다", async () => {
+  const x = await pc({ ok: true }), y = await pc({ ok: true });
+  await x.press(); await x.press("kim", "deny"); await y.press(); assert.equal(escs(x), 2); assert.equal(escs(y), 1);
+});

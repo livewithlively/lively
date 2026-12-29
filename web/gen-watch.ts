@@ -145,6 +145,8 @@ async function checkStale(): Promise<void> {
   let got: { v: string; policy: Policy };
   try { got = await serverGen(); } catch { return; }   // 오프라인·게이트웨이 재시작 중 — 조용히 넘긴다
   if (!got.v || got.v === MY_GEN) return;
+  //  팀 온보딩 창이 떠 있는 동안에는 알리지도 다시 싣지도 않는다(#6783) — 가입하던 사람에게 뜻 모를 단추가 창 위에 겹친다. 적어 두지 않으므로 창이 닫힌 뒤 다시 묻는다.
+  if (document.querySelector('.cnh-sheet[data-team="true"]:not([hidden])')) return;
   // 한 번이라도 배너로 알린 세대는 사람의 결정에 맡긴다 — 알려 놓고 뒤에서 날리면 그게 더 놀랍다.
   if (got.policy === "auto" && noticedGen !== got.v && !isBusy()) {
     reloading = true;

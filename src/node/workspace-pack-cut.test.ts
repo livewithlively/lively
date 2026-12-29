@@ -32,7 +32,7 @@ test("어디에서 끊겨도 같은 새 판으로 다시 부르면 끝난다",as
       assert.deepEqual([await listing(m.root,{skip:/^repo$/}),await git(join(m.root,"repo"),"status","--porcelain","-z")],want,name+" "+at);
       if (base) assert.equal(await read(m.root,"repo/local.cfg"),"여기 설정");
       if (p===c2) assert.deepEqual(await ties(join(m.root,"repo")),tied,name+" "+at);
-      else if (o!==ALONE) assert.deepEqual((await readdir(join(m.base,".git/worktrees/repo"))).filter(f=>/lively|lock/.test(f)),[]);
+      else if (o!==ALONE) assert.deepEqual((await readdir(join(m.base,".git/worktrees/repo"))).filter(f=>/lively|lock/.test(f)),["locked"],"쓰다 만 것은 없고 등록은 잠겨 있다");
       await rm(m.dir,{recursive:true}); await copy(saved,m.dir);
     }
   };

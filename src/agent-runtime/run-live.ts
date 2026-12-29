@@ -49,7 +49,7 @@ export const runs=runDriver({
   async allowed(s,place,need) {
     if (place.kind==="central") return true;
     const n=await getNode(place.id);
-    return !!n && n.enabled!==false && !isSelfNode(n.id) && (need.chosen===true || n.id===await homeNode(s.agent)) && !await refusedBy(s,n.id);
+    return !!n && n.enabled!==false && !isSelfNode(n.id) && (need.chosen===true || need.back===true || n.id===await homeNode(s.agent)) && !await refusedBy(s,n.id);
   },
   name:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id,
   stopOnNode:(node,q)=>nodeRpc<{state?:string}>(node,"exec",{op:"stop",...q},30_000).then(r=>r.state==="gone" || r.state==="still" ? r.state : "unknown",()=>null),
@@ -72,8 +72,8 @@ export function eitherBackend(box:TransferBackend,run:TransferBackend):TransferB
     relayAvailable:(a,q)=>by(a.run).relayAvailable(a,q),resizeAvailable:(a,q)=>by(a.run).resizeAvailable(a,q),
     reserve:(a,q)=>by(a.run).reserve(a,q),valid:s=>held(s).valid(s),release:s=>held(s).release(s),checkpoint:(a,m)=>by(a.run).checkpoint(a,m),stop:a=>by(a.run).stop(a),
     start:(m,p)=>by(m.from.run).start(m,p),status:a=>by(a.run).status(a),returned:async m=>await by(m.from.run).returned?.(m) ?? false,
-    settle:async m=>by(m.from.run).settle?.(m),startsOnAccept:m=>by(m.from.run).startsOnAccept?.(m) ?? false,unseal:async m=>by(m.from.run).unseal?.(m),unkept:async r=>await by(r).unkept?.(r) ?? false,folded:async m=>by(m.from.run).folded?.(m).catch(e=>logger.warn({err:(e as Error).message,move:m.id,run:m.from.run},"접힌 이동을 알리지 못했다")),finished:async (m,text)=>by(m.from.run).finished?.(m,text),
-    idle:async a=>await by(a.run).idle?.(a) ?? false,pendingWork:async (a,l)=>await by(a.run).pendingWork?.(a,l) ?? false,grown:async a=>await by(a.run).grown?.(a) ?? null,preparing:async m=>await by(m.from.run).preparing?.(m) ?? false};
+    settle:async m=>by(m.from.run).settle?.(m),startsOnAccept:m=>by(m.from.run).startsOnAccept?.(m) ?? false,unseal:async (m,open)=>by(m.from.run).unseal?.(m,open),unkept:async r=>await by(r).unkept?.(r) ?? false,hopeless:async m=>await by(m.from.run).hopeless?.(m) ?? false,folded:async m=>by(m.from.run).folded?.(m).catch(e=>logger.warn({err:(e as Error).message,move:m.id,run:m.from.run},"접힌 이동을 알리지 못했다")),finished:async (m,text)=>by(m.from.run).finished?.(m,text),
+    idle:async a=>await by(a.run).idle?.(a) ?? null,lingers:async a=>by(a.run).lingers?.(a),pendingWork:async (a,l)=>await by(a.run).pendingWork?.(a,l) ?? false,grown:async a=>await by(a.run).grown?.(a) ?? null,preparing:async m=>await by(m.from.run).preparing?.(m) ?? false};
 }
 
 // ── 저장 지점 ──

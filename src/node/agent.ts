@@ -7,6 +7,7 @@
 //   (tsc 원본 dist/node/agent.js 를 돌리면 자기해시 agentVer 가 서빙 번들과 영영 안 맞아 '구버전' 오판 — #905 C4)
 import "./workspace-env.js";   // 세션 모듈이 홈과 소켓을 고정하기 전에 적용
 import { codexUpdater } from "./codex-release.js";
+import { keepCodexRunsSwept } from "./codex-run-home.js";
 import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
 import { guestFiles, guestOps } from "./guest-files.js";
@@ -40,7 +41,7 @@ import type { LivelyUser } from "../context.js";
 import { sessionPrompts } from "../terminal/terminal-transcript.js";
 import { isConfined, probeLocal } from "../terminal/path-jail.js";   // #3668 T1 — 심링크 해소 뒤 봉쇄(게이트웨이 파일 API 와 같은 사양)
 import {
-  nodeWsUrl, PROTO_VER, NODE_OPS, CLOSE_SELF_NODE, encodeChanFrame, decodeChanFrame, parseMsg,
+  nodeWsUrl, PROTO_VER, NODE_OPS, declaredCaps, CLOSE_SELF_NODE, encodeChanFrame, decodeChanFrame, parseMsg,
   selfUpdateBlockedForever, actionCap,
   type GwToNodeMsg, type NodeToGwMsg, type NodeOp, type ReqMsg,
 } from "./protocol.js";
@@ -53,7 +54,8 @@ import { seatOp } from "../terminal/local-seats.js";
 import { RENEW_MS } from "../agent-runtime/lease-terms.js";
 import { statePushKind, pushesStateAfter, singleFlightPush } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
-import { readModelMenus, codexModelsCacheFile } from "../terminal/harness-models.js";   // #5962 — 이 PC 의 codex 가 받아 둔 모델 목록(손으로 적는 카탈로그 대신)
+import { reportNodeModels } from "./model-report.js";
+import type { WorkPaneInput } from "./work-pane.js";
 import { sampleResources, detectDocker, detectHarnesses, detectLogins, spawnTaskSession, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch, type RunTaskInput } from "./tasks.js";
 import { provisionProjectRepos, markProvisionPending, type RepoSpec as ProvisionRepoSpec } from "../project/project-provision.js";
 import { logger } from "../log.js";
@@ -71,28 +73,10 @@ const TOPOLOGY = freezeExecTopology();   // #2599 T2 — 노드 진입점에서 
 const TOKEN = TOPOLOGY.nodeToken;
 const NODE_ID = process.env.LIVELY_NODE_ID || ""; // 표시용 — 신원은 서버가 토큰으로 특정한다
 let workerStateSocket: WebSocket | null = null;
-const chatSubscribed = new Set<string>();   // #2439 — 세션마다 한 번만 구독한다(두 번이면 사건이 두 번 올라간다)
 const nodeWorkerHost = new WorkerHost({ onSnapshot: (snapshot) => {
   const ws = workerStateSocket;
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "workerState", snapshot } satisfies NodeToGwMsg));
 } });
-
-/**
- * 노드에서 도는 **대화 런타임의 사건**을 게이트웨이로 올린다 (#2439).
- *
- *  ⚠ 소켓이 없거나 끊겼으면 **조용히 버린다.** 사건은 흐르는 것이고, 붙어 있지 않은 동안의 것을
- *   쌓아 두면 재접속 때 옛 «도는 중» 이 한꺼번에 쏟아진다. 재접속하면 런타임이 스냅샷을 다시 준다.
- *  ⚠ 그렇다고 **승인·선택지까지 버리는 것은 아니다** — 그건 노드의 버스가 쥐고 있고,
- *   게이트웨이가 다시 붙으면 pendingAsks 로 되그린다(runtime-bus 의 그 규약이 여기서도 산다).
- */
-let chatEventSocket: WebSocket | null = null;
-function pushChatEvent(session: string, ev: unknown): void {
-  const ws = chatEventSocket;
-  if (ws?.readyState === WebSocket.OPEN) {
-    try { ws.send(JSON.stringify({ t: "chatEvent", session, ev } satisfies NodeToGwMsg)); }
-    catch { /* 끊겼다 — 다음 사건은 재접속 뒤에 간다 */ }
-  }
-}
 
 // 도는 번들 자신의 지문(#905 C4) — 키트 kit-version 과 같은 모델: **실행 중인 바이트가 곧 버전**이라
 //  사람이 숫자를 올릴 필요도, 빠뜨릴 일도 없다. 게이트웨이가 서빙본 지문과 비교해 이 노드가 최신인지 안다.
@@ -183,6 +167,7 @@ async function maybeSelfUpdate(latest: string | null | undefined): Promise<void>
           "받은 번들은 tmux 세대를 모른다 — 전용 세대(tmux -L lively-mux-*)에 세션이 살아 있어 교체하지 않는다(그 세션들이 끝나면 다음 연결에 받는다)");
         return;
       }
+      await (await import("./work-pane.js")).worksSettled(5 * 60_000);   // #6830 — 저장소를 받는 중인 위탁을 끊지 않는다
       fs.renameSync(got, self);   // 같은 파일시스템 → 원자적
       logger.info({ ver }, "노드 프로그램 갱신 완료 — 다시 시작한다(런처가 되살린다)");
       setTimeout(() => { void nodeWorkerHost.shutdown().finally(() => process.exit(0)); }, 300); // worker 회수 뒤 런처가 되살린다
@@ -473,7 +458,9 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       if (!knows()) throw new Error(`kit_outdated: 이 컴퓨터의 lively 가 노드 작업 ${action} 을 모릅니다 — lively update`);
       const params = args.params && typeof args.params === "object" ? args.params as Record<string, unknown> : {};
       //  이 노드에 배정돼 도는 위탁의 폴더 — 러너가 작업 중으로 본다(위탁 워크트리의 바로 위 폴더 = 작업 폴더의 할아버지).
-      const openTaskDirs = [...trackedTasks.values()].flatMap((w) => (w.taskDir ? [w.taskDir, path.dirname(path.dirname(w.taskDir))] : []));
+      //   스스로 보고하는 위탁(runWork)은 여기서 지켜보지 않으므로 그 폴더를 게이트웨이가 실어 보낸다(#6830).
+      const dirs = [...[...trackedTasks.values()].map((w) => w.taskDir), ...(Array.isArray(args.taskDirs) ? args.taskDirs.map(String) : [])];
+      const openTaskDirs = dirs.flatMap((d) => (d ? [d, path.dirname(path.dirname(d))] : []));
       const r = await spawnActionSession({
         user: args.user as LivelyUser, taskId, action, params, openTaskDirs,
         gatewayUrl: typeof args.gatewayUrl === "string" ? args.gatewayUrl : GW_URL, tenantSlug: typeof args.tenantSlug === "string" ? args.tenantSlug : null,
@@ -488,6 +475,12 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       if (guest) return (await import("./guest-job.js")).spawnGuestJob(input);   // #6707 격리 실행에서는 작업 컨테이너로 돈다
       return (await import("./job-pane.js")).spawnJobPane(input);
     }
+    //  #6830 위탁 · 정기 작업 — 판이 스스로 게이트웨이에 말한다. 하네스의 훅은 게이트웨이가 정한 주소로, 판의 보고는 지금 붙어 있는 주소로 간다.
+    case "runWork": {
+      const i = args as unknown as WorkPaneInput;
+      return (await import("./work-pane.js")).startWork({ ...i, gatewayUrl: i.gatewayUrl || GW_URL, report: GW_URL.replace(/\/+$/, "") });
+    }
+    case "stopWork": return (await import("./work-pane.js")).stopWork(String(args.sessionId ?? ""));
     //  #6704 — 세션을 다른 컴퓨터로 옮기거나 이 컴퓨터가 끊겼을 때 멈추는 연산(exec@1). 판정은 게이트웨이, 여기는 실행만 한다.
     case "exec": return runExec(args);
     case "stopJob": { if (guest) return (await import("./guest-job.js")).stopGuestJob(String(args.sessionId ?? "")); const { stopJobPane } = await import("./job-pane.js"); return stopJobPane(String(args.sessionId ?? "")); }
@@ -498,28 +491,6 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
     //  confineToWorkspace·assertDiskWritable)은 노드 자기 workspace 기준으로 동작한다.
     case "provision": return startProvision(args);
     case "provisionStatus": return provisionStatus(Number(args.projectId));
-    //  ★ #2439 — **노드에서 대화 런타임을 돌린다.** 그 세션의 tmux 가 여기 있으니 런타임도 여기서
-    //   돌아야 승인·선택지·작업 목록이 생긴다. 사건은 chatEvent 로 게이트웨이에 올라가고,
-    //   게이트웨이는 그것을 자기 버스에 흘린다 — 화면·SSE 는 한 줄도 안 바뀐다.
-    case "chatSend": {
-      const id = String(args.id ?? "");
-      const text = String(args.text ?? "");
-      if (!id || !text.trim()) return { ok: false, error: "세션 id 와 보낼 내용이 필요합니다" };
-      const { onSessionEvent } = await import("../terminal/harness-io/runtime-bus.js");
-      //  구독은 **세션마다 한 번**만 건다(같은 세션에 두 번 걸면 사건이 두 번 올라간다).
-      if (!chatSubscribed.has(id)) {
-        chatSubscribed.add(id);
-        onSessionEvent(id, (ev) => pushChatEvent(id, ev));
-      }
-      const { deliverChatOnNode } = await import("./chat-on-node.js");
-      return await deliverChatOnNode(id, text, String(args.harness || ""));
-    }
-    //  ★ 그 런타임에 걸린 물음에 답한다 — chatSend 의 짝. 갈리면 «카드는 뜨는데 눌러도 안 가는» 상태가 된다.
-    case "chatAnswer": {
-      const { answer } = await import("../terminal/harness-io/runtime-bus.js");
-      const ok = answer(String(args.id ?? ""), String(args.askId ?? ""), args.value);
-      return { ok, stale: !ok };
-    }
     // #5043 — 원격 PC 하네스 종료 규칙의 한 걸음(화면·키·작업 판정·직접 붙은 클라이언트·한도 대기·안 본 결과). 판정은 게이트웨이가 한다.
     //  하네스에 넣는 키는 질문 탭 넘기기(→) 하나뿐이다(stop-step.ts STOP_STEP_KEYS) — 그 밖의 입력·셸은 이 걸음에 없다.
     case "stopStep": {
@@ -871,7 +842,6 @@ function connect(): void {
   ws.on("open", () => {
     attempt = 0;
     workerStateSocket = ws;
-    chatEventSocket = ws;   // #2439 — 대화 런타임 사건이 올라갈 통로
     lastBeat = Date.now();
     // 소켓 keepalive — 절전이 아니라 NAT 만료 같은 조용한 단절도 OS 가 알아채게(belt and braces).
     try { (ws as unknown as { _socket?: { setKeepAlive?: (on: boolean, ms: number) => void } })._socket?.setKeepAlive?.(true, 15_000); } catch { /* noop */ }
@@ -895,38 +865,17 @@ function connect(): void {
       //  #6237 — 로그인은 hello 를 붙잡지 않는다(AI 가 느리게 뜨는 PC 에서 잴 때마다 hello 가 늦어진다 — 격리 리뷰). hello 뒤 곧바로 재서 logins 로
       //   알린다(라이블리를 깔기 전부터 로그인돼 있던 AI 는 붙자마자 «로그인됨» 이 된다). 그 사이 게이트웨이는 «모름»(null)이다.
       loginNext.clear(); loginMisses.clear(); loginsReported = {};
-      //  #5962 — 이 PC 의 codex 가 서버에서 받아 둔 모델 목록(models_cache.json). 새 모델은 codex 를 올리지 않아도 생기므로
-      //   손으로 적는 카탈로그가 늘 뒤처졌다(원준 «맥미니 기준 또 안뜬다 6.2sol»). 못 읽으면 안 보낸다 → 게이트웨이·화면은 카탈로그.
-      const modelsFile = codexModelsCacheFile();
-      const statMs = (): number => { try { return fs.statSync(modelsFile).mtimeMs; } catch { return 0; } };
-      let modelsAt = statMs();
-      const models = await readModelMenus((f) => fsp.readFile(f, "utf8"));
       actionCaps = await probeActionCaps();   // #6097 — 이 PC 의 kit 이 아는 노드 작업
-      ws.send(JSON.stringify({
+      if (modelsWatch) clearInterval(modelsWatch);
+      modelsWatch = await reportNodeModels(ws, {
         t: "hello", ver: PROTO_VER, node: NODE_ID, platform: process.platform, host: os.hostname(), hasDocker,
         // agentVer = 이 번들의 지문 · caps = **이 빌드가 실제로 구현한 op**(protocol.NODE_OPS — 목록과 타입이 한 출처).
         //  둘 다 없으면 게이트웨이는 "이 노드가 무엇인지·무엇을 하는지" 알 방법이 없어, 미지원을 실패와 구별 못 한다.
         //  #6097 — 노드 작업 능력(`action:<key>@<v>`)도 함께 싣는다(kit 이 아는 것만).
-        ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: [...nodeOps, ...actionCaps], harnesses,
+        ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: declaredCaps(nodeOps, actionCaps, process.platform), harnesses,
         // #1849 — 잠자기 억제 결과. 못 막는 구멍(gaps)까지 보내야 화면이 "왜 아직 끊기나"를 말할 수 있다.
         keepAwake: keepAwake.status,
-        ...(models ? { models } : {}),
-      } satisfies NodeToGwMsg));
-      //  codex 는 켤 때마다 목록을 새로 받는다(etag) — 파일이 바뀌면 그 목록을 다시 보낸다. 1분에 stat 한 번이라 값싸다.
-      //  ⚠ 링크가 이미 닫혔으면 걸지 않는다 — teardown 이 먼저 돌았으면 아무도 이 타이머를 걷지 않는다.
-      if (modelsWatch) clearInterval(modelsWatch);
-      if (ws.readyState === WebSocket.OPEN) modelsWatch = setInterval(() => {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        const at = statMs();
-        if (at === modelsAt) return;
-        void readModelMenus((f) => fsp.readFile(f, "utf8")).then((m) => {
-          //  codex 가 쓰는 도중에 읽었으면(반쪽 JSON) 이번 판을 넘긴다 — mtime 을 안 옮겨 다음 틱에 다시 읽는다.
-          //   종전 판은 «못 읽음» 을 보내 게이트웨이가 카탈로그로 물러났고, 파일이 또 바뀔 때까지 그대로였다(리뷰 지적).
-          if (!m && at) return;
-          modelsAt = at;
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "models", models: m ?? {} } satisfies NodeToGwMsg));
-        });
-      }, 60_000);
+      });
       //  #6097 — kit 이 갱신돼 노드 작업 능력이 바뀌면 다시 알린다(hello 는 연결 때 한 번뿐이다).
       if (actionCapsWatch) clearInterval(actionCapsWatch);
       if (ws.readyState === WebSocket.OPEN) actionCapsWatch = setInterval(() => {
@@ -934,7 +883,7 @@ function connect(): void {
         void probeActionCaps().then((caps) => {
           if (caps.join("|") === actionCaps.join("|")) return;
           actionCaps = caps;
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "capsUpdate", caps: [...nodeOps, ...actionCaps] } satisfies NodeToGwMsg));
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "capsUpdate", caps: declaredCaps(nodeOps, actionCaps, process.platform) } satisfies NodeToGwMsg));
         });
       }, ACTION_CAPS_RECHECK_MS);
       //  #6218 — 붙은 뒤 새로 깔린 AI 를 알린다(hello 는 연결 때 한 번뿐이다 — 앱의 처음 설정은 노드를 켠 뒤 AI 를 깐다).
@@ -1033,7 +982,6 @@ function connect(): void {
     pcAi.discard();
     memberAi.discard();
     if (workerStateSocket === ws) workerStateSocket = null;
-    if (chatEventSocket === ws) chatEventSocket = null;
     if (pusher) { clearInterval(pusher); pusher = null; }
     if (modelsWatch) { clearInterval(modelsWatch); modelsWatch = null; }
     if (actionCapsWatch) { clearInterval(actionCapsWatch); actionCapsWatch = null; }
@@ -1211,4 +1159,5 @@ if (process.platform === "win32" && isPsmuxBin(TMUX_BIN)) {
   sweep();
   setInterval(sweep, 60 * 60_000).unref();
 }
+keepCodexRunsSwept();
 connect();

@@ -359,7 +359,7 @@ const pickFn = fn("  function openPicker(anchor: HTMLElement, zone: Zone): void 
 check(!!pickFn && !/label: '아래 칸 열기'/.test(pickFn) && !/openPicker\(anchor, 'bottom'\)/.test(pickFn) && /foot: \[\{ label: '기본 배치로'/.test(pickFn), "X4 [＋] 발치엔 «기본 배치로» 만 — «아래 칸 열기» 는 없다(원준 10-05 «아래칸에 여는거 우리 안하기로»)");
 //  #4443(원준 10-05 «① 앱 서랍 + ② 의 키보드»): [＋] 는 앱 서랍(v2/pane-drawer) — 이 칸에 넣을 수 있는 것만, 타일 그림은 독과 같은 것(glyph = 부품 아이콘).
 check(/const h = openAppDrawer\(anchor, \{/.test(pickFn) && /more: !!d\.multi && has\(d\.type\)/.test(pickFn) && /ic: \(\) => dockTile\(d\.icon, d\.type\)/.test(pickFn) && /if \(existing && !d\.multi\) bringUp\(zone, existing\); else addPart\(zone, d\.type\);/.test(pickFn)
-  && /sections: \[\{ title: '사이드바 앱', note: '누르면 사이드바에 탭으로 열려요', items: side \}, attachSec\(null\)\]/.test(pickFn) && !/anchoredPopover\(/.test(pickFn),
+  && /sections: \[\{ title: '사이드바 앱', note: '누르면 사이드바에 탭으로 열립니다', items: side \}, attachSec\(null\)\]/.test(pickFn) && !/anchoredPopover\(/.test(pickFn),
   "X4c [＋] 는 앱 서랍 — «사이드바 앱»(넣을 수 있는 부품 · 독과 같은 타일 · 이미 열린 multi 는 하나 더) + «이 세션에 붙이기»");
 check(/title: '이 세션에 붙이기'/.test(pickFn) && /a\.id !== 'ai-session' && !a\.system && \(hasAppScreen\(a\) \|\| a\.tables\.length > 0\)/.test(pickFn) && /off: !sid/.test(pickFn)
   && /pick: \(\) => \{ void attachApp\(\{ id: a\.id, title: a\.title \}\); \}/.test(pickFn) && /listSessionApps\(\)\.then\(\(apps\) => h\.setSection\(1, attachSec\(apps\)\)\)/.test(pickFn)
@@ -369,13 +369,13 @@ check(/b\.onclick = \(\) => openPicker\(b, zone\);/.test(PANES), "X4b [＋] 는 
 const tabMenuFn = fn("  function tabMenu(e: MouseEvent, zone: Zone, key: TabKey): void {");
 check(/\.\.\.\(\['side'\] as Zone\[\]\)\.filter\(canGo\)\.map\(/.test(tabMenuFn) && !/\['side', 'bottom'\] as Zone\[\]\)\.filter\(canGo\)/.test(tabMenuFn), "X10 탭 우클릭에 «아래 칸으로 보내기» 가 없다 — 아래 칸의 옛 탭은 곁칸으로 보낼 수 있다");
 check(/sessionOnly \|\| zone === 'bottom' \? null : addBtn\(zone\)/.test(PANES), "X11 아래 칸 탭 줄엔 [＋] 가 없다 — 아래 칸에는 새로 열지 않는다(남은 옛 탭만 보인다)");
-const ctxAt = PANES.indexOf("bindCtxSurface(wrap, (hit, ev) => {");
-const ctxEnd = ctxAt >= 0 ? PANES.indexOf("{ label: '칸에 넣기'", ctxAt) : -1;
+const ctxAt = PANES.indexOf("bindCtxSurface(wrap, () => asideRows());");
+const ctxEnd = ctxAt >= 0 ? PANES.indexOf("{ label: '사이드바에 앱 추가'", ctxAt) : -1;
 const ctxBlock = ctxAt >= 0 && ctxEnd > ctxAt ? PANES.slice(ctxAt, ctxEnd) : "";       // 끝을 못 찾으면 비운다 — 파일 끝까지 잡으면 다른 곳의 같은 줄이 대신 맞는다(격리 리뷰)
-check(/const zone: Zone = 'side';/.test(ctxBlock) && !/z === 'bottom' && !narrow\(\) \? 'bottom' : 'side'/.test(PANES), "X12 빈 자리 우클릭 «칸에 넣기» 는 어디서 불러도 곁칸에 넣는다");
+check(/const zone: Zone = 'side';/.test(ctxBlock) && !/z === 'bottom' && !narrow\(\) \? 'bottom' : 'side'/.test(PANES), "X12 빈 자리 우클릭 «사이드바에 앱 추가» 는 어디서 불러도 곁칸에 넣는다");
 //  아래 칸은 줄기만 한다(X14–X17) — 옛 배치에 남은 아래 칸이 보일 때 닿던 남은 길도 곁칸으로(lib landZone · 원준 10-05)
 check(/canGo: \(key, from, to\) => !narrow\(\) && from !== to && to === 'side' && tabBase\(key\) !== 'sessions',/.test(PANES), "X14 끌어 놓기의 과녁은 곁칸뿐 — 아래 칸으로는 끌어 넣지 못한다(아래 칸의 옛 탭은 곁칸으로 끌어낼 수 있다)");
-check(/label: `\$\{d\.name\} 하나 더`, icon: 'plus', run: \(\) => \{ addPart\(landZone\(zone\), type\); \}/.test(tabMenuFn), "X15 탭 우클릭 «하나 더» — 아래 칸의 옛 탭에서 불러도 새 탭은 곁칸(landZone)");
+check(/label: `새 \$\{d\.name\} 탭`, icon: 'plus', run: \(\) => \{ addPart\(landZone\(zone\), type\); \}/.test(tabMenuFn), "X15 탭 우클릭 «새 … 탭» — 아래 칸의 옛 탭에서 불러도 새 탭은 곁칸(landZone)");
 const viewerFn = fn("  function openViewerAt(d: ViewerOpen | undefined): void {");
 check(/const zone: Zone = found \? showZone\(found\.zone, \{ bottomOn: lay\.bottomOn, narrow: narrow\(\) \}\) : landZone\(findTab\('editor'\)\?\.zone \?\? 'side'\);/.test(viewerFn), "X16 새 뷰어는 아래 칸에 서지 않는다 — 그 파일의 뷰어가 이미 있으면 그 탭을 켠다(닫힌 아래 칸이면 곁칸으로)");
 const reopenFn = fn("  function reopenClosed(): void {");

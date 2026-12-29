@@ -139,6 +139,14 @@ async function PAGE_MAIN() {
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     await sleep(600);
     R.s3b = { src: shownSrc() };
+    //  S3c — 변화를 쥔 채 Esc 를 누른다. 키가 전달되는 동안 화면이 바뀌면 창이 닫힌 것으로 보여 그 Esc 가 세션을 멈추지 못한다(lib/esc-used.ts).
+    SERVER.web[SID] = A1; pushSse({ type: "pane", origin: "other-window", rev: 1, key: "pn:1", ts: Date.now() });
+    await sleep(1200);
+    R.s3c = { held: shownSrc() };
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    R.s3c.during = shownSrc(); await sleep(600); R.s3c.after = shownSrc();
+    SERVER.web[SID] = A2; pushSse({ type: "pane", origin: "other-window", rev: 1, key: "pn:1", ts: Date.now() });
+    await sleep(1200); document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await sleep(600);
 
     // S4 — 다른 창에서 web#2 · web#3 을 닫았다 → 이 창이 다시 보인다
     SERVER.layout["p:7"] = LAY(["console", "tasks", "files", "knowledge", "web"]);
@@ -247,6 +255,7 @@ const s3 = R.s3 || {};
 check(s3.tabs?.includes("web#3") && s3.on === "web", "★S3 다른 창의 저장 사건 — 새 탭(web#3)이 바로 서고 켜진 탭은 그대로", s3);
 check(s3.src === A1 && s3.stored === A2, "★S3 떠 있는 웹 칸은 사람이 돌아오기 전엔 옮기지 않는다(저장소는 새 주소 A2 · 화면은 A1)", s3);
 check(R.s3b?.src === A2, "★S3b 사람이 이 창을 누르면 그때 다른 창의 주소(A2)로 간다", R.s3b);
+check(R.s3c?.held === A2 && R.s3c.during === A2 && R.s3c.after === A1, "★S3c Esc 로 돌아오면 그 키가 다 전달된 뒤에 얹는다", R.s3c);
 const s4 = R.s4 || {};
 check(!s4.tabs?.includes("web#2") && !s4.tabs?.includes("web#3") && s4.tabs?.includes("web") && s4.partsAfter < s4.partsBefore,
   "S4 창이 다시 보이면 다시 묻는다 — 다른 창에서 닫은 탭은 걷히고 그 부품(iframe)도 내려간다", s4);

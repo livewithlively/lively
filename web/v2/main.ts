@@ -10,6 +10,8 @@
 //  데스크톱(일렉트론)에서 그대로 쓰기 위한 규약: 정적 자산 + 해시 라우트 + api()(상대 경로·bearer/쿠키)만 쓴다.
 import { appOpenLink, RELAY_TEAM_PARAM, relayMark, relayTeamOf } from '../lib/relay-return.js';   // #6748 허용 뒤 앱으로 돌아가는 단추 · 결과 그림
 import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화면 새로고침 복귀
+import { setupHolds } from '../lib/team-boot-rules.js';
+import { coverTeamBoot } from './team-boot.js';
 import { onboardingDone, markWelcomeSeen } from './welcome-state.js'; // #/welcome 처음 설정의 표식(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
@@ -116,10 +118,11 @@ import { startLiveSync } from './live-sync.js';   // #2041 — 배너가 뜨는 
 import { startPaneSync } from './pane-sync.js';   // #6256 — 곁칸 상태(열린 앱 · 탭 · 웹 주소)의 정본은 서버 — 다른 기기 · 창과 맞춘다
 import { startBrowserHost } from './browser-host.js';   // #4993 AI 와 사람이 같이 쓰는 브라우저 — 게이트웨이 명령을 받는 자리
 import { installFrameFocus } from './frame-focus.js';
-import { NO_PROJECT_NAME, isSpentLoginSess, isCollectSessRow, isHelperSessRow } from '../lib/proj-none.js';
+import { NO_PROJECT_NAME, isSpentLoginSess, isLoginSeatRow, isCollectSessRow, isHelperSessRow } from '../lib/proj-none.js';
 import { helperRoute, isHelperSession, setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
 import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
 import { isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, placeLivWork, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
+import { touchText } from '../lib/touch-only.js';
 
 // 팝아웃 창(#1744) — 세션 화면 [⋯ ▸ 새 창]이 `?solo=1` 로 여는 같은 앱. **좌측(과 탭 줄)만 없다**:
 //  가운데(터미널·대화)와 우패널은 본 화면과 한 코드다. 실험장으로 갈아타도 이 창은 그대로 서야 한다.
@@ -194,7 +197,7 @@ function paintObLock(tab: ShellTab | null): void {
   const onConnect = !!tab && routeKey(tab.route).startsWith('raw:connect');
   const bar = el('div', { class: 'ob-lockbar', role: 'status' },
     onConnect
-      ? el('a', { class: 'ob-lockbar-back', href: obLockHash(sid), text: '← 리브 대화로 돌아가기' })
+      ? el('a', { class: 'ob-lockbar-back', href: obLockHash(sid), glyph: '← 리브 대화로 돌아가기' })
       : null,
     el('span', { class: 'ob-lockbar-t', text: onConnect
       ? '처음 설정 중이에요. 여기서 할 일을 마치면 리브 대화로 돌아가 주세요.'
@@ -220,17 +223,17 @@ async function recheckObLock(): Promise<void> {
   try {
     const me: any = await api('/api/ui/me');
     const v = me && typeof me.onboarding_session === 'string' && me.onboarding_session.trim() ? me.onboarding_session.trim() : null;
-    if (!v) releaseObLock('처음 설정을 마쳤어요. 이제 라이블리 전체를 쓰실 수 있어요.');
+    if (!v) releaseObLock('처음 설정을 마쳤습니다. 이제 라이블리의 모든 화면을 쓸 수 있습니다.');
   } catch (_) { /* 비치명 */ }
 }
 async function deferObLock(b: HTMLButtonElement): Promise<void> {
   b.disabled = true; b.textContent = '마치는 중…';
   try {
     await api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ welcome_deferred: true }) });
-    releaseObLock('처음 설정을 마쳤어요. 앱 연결은 리브 대화나 [가져오기]에서 언제든 이어 하실 수 있어요.');
+    releaseObLock('처음 설정을 마쳤습니다. 앱 연결은 리브 대화나 [가져오기]에서 이어서 할 수 있습니다.');
   } catch (e) {
     b.disabled = false; b.textContent = '앱 연결은 나중에 할게요';
-    toast('지금은 마치지 못했어요 — ' + ((e as Error)?.message ?? e), true);
+    toast('지금은 마치지 못했습니다. ' + ((e as Error)?.message ?? e), true);
   }
 }
 
@@ -511,6 +514,7 @@ async function mountProjectShell(tab: ShellTab, projectId: number, sessionId: st
         appDoor: o && o.appDoor ? o.appDoor : undefined,
         //  폰은 세션 화면에서 맨 윗줄(☰)을 걷는다 — 머리줄의 ≡ 가 사이드바 서랍을 연다(#4229 후속).
         onOpenSidebar: () => mobile?.openSide(),
+        watchSidebar: (fn) => (mobile ? mobile.watchSide(fn) : () => { /* 셸이 없다 */ }),
         onPickProject: (anchor) => openProjectPicker(anchor, now(), tab),
         onRename: (label) => renameSession(now(), label, tab),
         onArchive: () => void archiveSession(now()),
@@ -562,7 +566,7 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
   const liv = l.app === 'slack_agent';
   const back = location.pathname + (liv ? '#/' : '#/connect/' + encodeURIComponent(l.app));
   const blocked = el('p', { class: 'v2-relay-blocked', hidden: true,
-    text: '브라우저가 이 창을 자동으로 닫지 못했어요. 탭의 ✕ 를 누르거나 ⌘W(윈도우는 Ctrl+W)로 닫아 주세요.' });
+    text: touchText('이 창을 자동으로 닫지 못했어요. 직접 닫아 주세요.', '이 창을 자동으로 닫지 못했어요. 탭의 닫기 단추나 ⌘W(윈도우는 Ctrl+W)를 눌러 닫아 주세요.') });
   //  팀 온보딩이어도 리브 설치(#6668)는 슬랙에서 첫 인사를 확인하면 끝이라 돌아갈 앱 화면이 없다 — 그때는 [이 창 닫기] 가 첫 단추다.
   const goApp = team && !liv ? appOpenLink(document) : null;
   const closeBtn = el('button', { type: 'button', class: `btn ${goApp ? '' : 'btn-primary '}v2-relay-close`, text: '이 창 닫기' }) as HTMLButtonElement;
@@ -575,8 +579,8 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
       relayMark(document, l.ok, team),
       el('h1', { class: 'v2-relay-title', text: l.ok ? `${l.label} 연결을 마쳤어요` : `${l.label} 연결을 마치지 못했어요` }),
       el('p', { class: 'v2-relay-sub', text: liv ? (l.ok ? `슬랙에서 리브가 보낸 첫 인사를 확인해 주세요.${team ? '' : ' 이 창은 닫으셔도 됩니다.'}` : '라이블리로 돌아가 설치를 다시 시작해 주세요.') : l.ok
-        ? (team ? '앱으로 돌아가면 다음 단계로 이어져요.' : '라이블리를 보던 원래 탭이 «연결됨» 으로 저절로 바뀌었어요. 이 창은 닫으셔도 됩니다.')
-        : l.admin ? `회사 계정이라 관리자의 허용이 먼저 필요해요. 관리자가 허용한 뒤 ${team ? '' : '원래 탭의 '}가져오기에서 [Outlook 연결]을 한 번 더 누르세요.`
+        ? (team ? '앱으로 돌아가면 다음 단계로 이어져요.' : '라이블리를 보던 원래 탭이 자동으로 \'연결됨\'으로 바뀌었어요. 이 창은 닫아도 돼요.')
+        : l.admin ? `회사 계정이라 관리자가 먼저 허용해야 해요. 관리자가 허용한 뒤 ${team ? '' : '원래 탭의 '}가져오기에서 [Outlook 연결]을 다시 누르세요.`
         : team ? '앱으로 돌아가 다시 시도해 주세요.' : '원래 탭으로 돌아가 가져오기에서 다시 시도해 주세요.' }),
       ...(l.ok ? [] : [el('p', { class: 'v2-relay-err', text: l.err })]),
       //  #4211 — 회사 계정이 관리자 허용에 막혔다. «다시 시도»로는 영영 안 풀린다 — 관리자에게 보낼 링크가 곧 다음 한 걸음이다.
@@ -599,6 +603,7 @@ export async function bootV2(): Promise<void> {
     try { const v = sessionStorage.getItem(WS_SWITCH_KEY) === '1'; if (v) sessionStorage.removeItem(WS_SWITCH_KEY); return v; }
     catch (_) { return false; }
   })();
+  coverTeamBoot(wsSwitched);   // #6783 — 팀 온보딩 창이 서기까지 셸과 가져오기 화면이 비치지 않게 덮는다
   await maybeOpenSetupFilm(wsSwitched);
   //  #4632 앱빌더 ③ 의 앱 화면(#/i/…)을 보던 중 새로고침 — 앱빌더로 돌려보내 같은 화면과 코멘트 막대를 다시 연다(v2/review-resume.ts).
   { const to = reviewResumeTarget(location.hash); if (to) location.replace(location.pathname + location.search + to); }
@@ -631,6 +636,7 @@ export async function bootV2(): Promise<void> {
     //   설정·팀 수집·대화별 허용까지 다 펼쳐진 화면에서 사람은 «그래서 뭘 하지?» 가 된다. 이어서 할 사람에겐 링크 하나.
     if (landing) { renderRelayLanding(root, landing, team); return; }
   }
+  document.documentElement.dataset.shell = 'booting';   // #6916 — 아래 'ready' 까지 휴대폰 앱은 켤 때의 로고 화면을 걷지 않는다. 여기까지 온 부팅만 'ready' 에 닿는다(mobile/src/shell/launch.mjs)
   //  #6173 — 앱 문이 설 수 있는 부팅이면 셸을 그리기 **전에** 덮는다(문 상태는 아래 planAppGate 가 계정 서버에 묻는다 — 그동안 워크스페이스가 반짝 보였다).
   coverAppGate();
   // #1891 — 받은 알림 배너. 화면과 무관하게 돈다(「확인할 것」 안에서만 띄우면 보고 있어야 알림이 뜬다).
@@ -797,8 +803,8 @@ export async function bootV2(): Promise<void> {
     },
     onRename: async (tab, name) => {
       const id = routeKey(tab.route).slice(2);
-      try { await renameSession(id, name, tab); toast('세션 이름을 바꿨어요.'); }
-      catch (e: any) { toast('이름을 바꾸지 못했습니다 — ' + (e && e.message ? e.message : e), true); }
+      try { await renameSession(id, name, tab); toast('세션 이름을 바꿨습니다.'); }
+      catch (e: any) { toast('이름을 바꾸지 못했습니다. ' + (e && e.message ? e.message : e), true); }
     },
     //  #5301 브라우저 탭 제목 — 세션 창을 여럿 띄워 두면 탭이 전부 «Lively Context»(index.html 의 고정 제목)라 구분이 안 됐다.
     //   탭 기계가 이름을 다시 매길 때마다(목록 도착 · 이름 고치기 · 탭 전환 · 주소 이동 · 8초 틱) 지금 보는 화면의 이름을 제목 앞에 둔다.
@@ -1038,6 +1044,7 @@ export async function bootV2(): Promise<void> {
   //   라우터가 탭 주소를 먼저 바꾸도록 한 박자 뒤에 본다.
   window.addEventListener('hashchange', () => { setTimeout(markViewedSessionSeen, 0); });
   shellUp();   // #6173 — 셸이 섰다(탭 · 라우터) — 문이 그 전에 풀렸으면 이제 갈 곳을 정한다
+  document.documentElement.dataset.shell = 'ready';   // #6916 — 첫 화면까지 그렸다
   //  창을 닫는다 — 떠남을 끝까지 보낸다(keepalive). 새로고침도 여기로 오지만, 다시 뜬 화면이 곧바로 도장을 찍는다.
   window.addEventListener('pagehide', () => { if (viewingSid) { leaveViewed(viewingSid, true); viewingSid = ''; } });
   //  #4996 — 세션 화면이 터미널 ↔ 대화로 보기를 바꿨다 → 곧바로 도장(그 값을 싣는다). 손길은 창 전체에서 센다(v2/presence.ts activeNow).
@@ -1437,7 +1444,7 @@ async function loadData(opts?: { projects?: boolean }): Promise<void> {
   }
   lastLive = lastLive.map((r) => settleAsk(r));   // #6787 — 터미널 액자가 «묻는 창이 없다» 고 말한 세션의 낡은 «확인 필요» 를 내린다
   const merged = mergeSessions(lastLive, lastLogs);
-  //  끝난 로그인 세션은 목록에 세우지 않는다(#4551 — lib/proj-none 머리말). 도는 것은 둔다(지금 로그인 중인 창이다).
+  //  끝난 로그인 세션은 목록에 세우지 않는다(#4551 — lib/proj-none 머리말). 사람이 로그인 중인 창은 둔다 · 서버가 연 빈 자리는 돌아도 뺀다(isLoginSeatRow).
   //  앱빌더의 시험 세션(«"이름" 앱 시험» — ③ 세션 위젯으로 보기)도 세우지 않는다 — 앱빌더 안에서만 산다(원준 2026-10-15 «다른 사이드바나 이런 곳에 노출하지는 말고»).
   //  수집 실행 세션(#4213 T11)도 세우지 않는다 — 서버가 러너 한 판을 돌리는 자리라 들어가 볼 것이 없다(lib/proj-none isCollectSessRow).
   const listed = merged.filter(listsSess);
@@ -1467,7 +1474,7 @@ const findSess = (id: string): Sess | undefined => findSessIn(data.sessions, id)
 /** 목록에 세우는 세션인가 — 끝난 로그인 세션 · 수집 실행 · 앱빌더 시험 세션은 뺀다(loadData 의 그 자리 주석).
  *  세션 행 하나로 먼저 그리는 부팅(primeBootSession, #4989)도 같은 판정을 쓴다 — 목록에 안 서는 세션을 그 판에만 세우지 않게. */
 function listsSess(s: Sess): boolean {
-  return !isSpentLoginSess(s.raw, s.live && s.alive) && !isCollectSessRow(s.raw) && !isTrySessionRow(s);
+  return !isSpentLoginSess(s.raw, s.live && s.alive) && !isLoginSeatRow(s.raw) && !isCollectSessRow(s.raw) && !isTrySessionRow(s);
 }
 
 // ── 세션 이름 기억(원준 2026-08-26 신고: "켤 때마다 `세션 1564e3` 처럼 이름이 안 뜬다") ────────────────
@@ -1755,7 +1762,9 @@ function applyTabChrome(tab: ShellTab): void {
   //   mountProjectShell 끝에서 이 함수를 한 번 더 부른다.
   //  앱빌더 안의 시험 세션 화면(#4632 · .v2-try)은 제 우측 사이드바를 세션 아래에 쌓아 늘 보인다 — 셸의 서랍 대상이 아니다.
   const paneSide = [...tab.center.querySelectorAll('.pn-pane[data-zone="side"]')].find((n) => !n.closest('.v2-try')) as HTMLElement | undefined || null;
-  if (mobile) mobile.setAside(!tab.noAside || !!shown || (mobile.isMobile() && !!paneSide));
+  //  좁은 폭의 「지난 세션」에는 이 단추를 두지 않는다(#6920) — 곁칸은 줄을 고르기 전엔 안내 한 줄뿐이고, 할 일은 줄의 ⋯ 가 이미 다 갖고 있다.
+  const emptyAside = mobile?.isMobile() && !shown && parseRoute(tab.route).segs[0] === 'archive';
+  if (mobile) mobile.setAside((!tab.noAside && !emptyAside) || !!shown || (mobile.isMobile() && !!paneSide));
   //  단추의 얼굴도 서랍의 정체를 따른다(#4088 후속): 칸 셸이면 폴더 아이콘·«자료·곁칸 열기», 그 밖은 타임라인. 초점도 그 곁칸으로.
   if (mobile) { mobile.setAsideKind(paneSide ? 'panes' : 'timeline'); mobile.setAsideTarget(paneSide); }
   // 리브 페이지를 떠나면 그 폴링이 멈추게(liv.ts 는 body.dataset.route==='liv' 동안만 폴링).
@@ -1769,13 +1778,15 @@ function applyTabChrome(tab: ShellTab): void {
  *  않고 창만 연다. 한 곳에서 판정해야 두 자리가 어긋나지 않는다(어긋나면 부팅에서만 «모르는 화면» 탭이 선다).
  */
 const ME_AI_ROUTE = /^#\/me\/ai(?:[/?]|$)/;
-/** 그 창을 어느 쪽으로 펼지 — 자동 실행이 멈췄다는 알림은 for=work 를 싣는다(#6657 · 서버 HEADLESS_NOTICE_HREF). */
+/** 그 창을 어느 탭으로 펼지 — for=work 면 «워크스페이스 계정» 이다(에이전트가 쓸 계정이 없어 멈췄다는 알림이 싣는다 — 서버 ai-accounts/stopped.ts). */
 const meAiTab = (h: string): AiAccountTab => (/[?&]for=work(?:&|$)/.test(h) ? 'workspace' : 'mine');
 
 async function onHash(): Promise<void> {
   if (!tabsApi) return;
   if (suppressHash > 0) { suppressHash--; return; }
   let hash = location.hash || '#/';
+  //  #6783 — 처음 설정 도중의 뒤로 가기는 홈으로 나가지 않는다. 화면은 다시 그리지 않고 주소만 되돌린다(하던 자리가 그대로 남는다).
+  { const at = tabsApi.active(); if (setupHolds({ locked: !!at.setupLock, from: at.route, to: hash })) { suppressHash++; location.hash = at.route; return; } }
   // #5598 — «누가 무엇을 보나요» 다시 보기 주소(CLI 설치 끝 상자의 링크). 화면이 아니라 창이라 탭을 만들지 않는다(아래 #4051 과 같은 방식).
   if (SHARE_GUIDE_ROUTE.test(hash)) {
     openShareGuide({ again: true });
@@ -2015,9 +2026,9 @@ async function renderRoute(tab: ShellTab): Promise<void> {
           } else { tab.rendered = false; tabsApi?.routed(tab); }
         },
         sourceHref: (id) => '#/sources/' + id,
-        openApp: (appId) => { void openAppById(appId).then((ok) => { if (!ok) toast('이 앱을 열 수 없어요 — 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다', true); }); },
+        openApp: (appId) => { void openAppById(appId).then((ok) => { if (!ok) toast('이 앱을 열 수 없습니다. 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다', true); }); },
         //  동의 창 — 취소는 조용히(false), 동의 저장이 실패하면 알린다(삼키면 «눌렀는데 아무 일도 없다» 가 된다).
-        consent: (appId, title) => ensureAppGrant(appId, title).catch((e: any) => { toast('동의하지 못했어요 — ' + ((e && e.message) || e), true); return false; }),
+        consent: (appId, title) => ensureAppGrant(appId, title).catch((e: any) => { toast('동의를 저장하지 못했습니다. ' + ((e && e.message) || e), true); return false; }),
       });
     } else if (page === 'taxonomy') {
       // #4233 분류체계 앱. builtin(project=global·single). 자료와 같은 규칙: 주소가 정본, 인스턴스는 뒤에서 멱등 확보.
@@ -2312,7 +2323,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         tabsApi?.routed(tab);
         void renderRoute(tab);
       };
-      if (!a) { toast('이 앱을 열 수 없어요 — 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다', true); return; }
+      if (!a) { toast('이 앱을 열 수 없습니다. 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다', true); return; }
       if (a.system?.route) { go(a.system.route); return; }   // 정본 주소를 가진 빌트인(자료 · 확인할 것)은 그 주소로
       const state: Record<string, string> = {};
       params.forEach((v, k) => { state[k] = v; });
@@ -2556,7 +2567,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       tab.aside.replaceChildren();
     }
   } catch (e: any) {
-    tab.center.replaceChildren(el('div', { class: 'v2-center' }, el('p', { class: 'v2-muted', text: '화면을 불러오지 못했습니다 — ' + (e && e.message ? e.message : e) })));
+    tab.center.replaceChildren(el('div', { class: 'v2-center' }, el('p', { class: 'v2-muted', text: '화면을 불러오지 못했습니다. ' + (e && e.message ? e.message : e) })));
   }
   if (tabsApi && tabsApi.active() === tab) applyTabChrome(tab);   // 액자 화면인지가 이제 정해졌다 — 고정 문서를 보일지 다시 맞춘다
   tabsApi?.routed(tab);
@@ -2698,10 +2709,10 @@ function sideRowFace(route: string, draft?: string): Omit<SideInstance, 'id' | '
   else if (page === 'taxonomy') { icon = 'tags'; meta = '분류와 묶음'; }
   else if (page === 'agents') { icon = 'agent'; meta = '목표를 맡은 에이전트'; }
   else if (page === 'agile') { icon = 'agile'; meta = '계획 · 스크럼 · 회고'; }
-  else if (page === 'learn') { icon = 'learn'; meta = '화면별 사용법'; }
+  else if (page === 'learn') { icon = 'learn'; meta = '시작하기 · 원리 · 설명서'; }
   else if (page === 'builder') { icon = 'builder'; meta = '내가 만든 앱 · 만들던 앱 · 새 앱'; }
   else if (page === 'connect') { icon = 'import'; meta = '가져오기'; }   // #6559 가져오기 그림 = import(앱 표 · 사이드바와 같은 그림)
-  else if (page === 'automation') { icon = 'clock'; meta = '예약 실행 · 상시 에이전트'; }
+  else if (page === 'automation') { icon = 'clock'; meta = '예약 · 항상 켜 두는 AI'; }
   else if (page === 'previews') { icon = 'preview'; meta = '반영하기 전 화면 띄워 보기'; }
   else if (page === 'passwords') { icon = 'lock'; meta = '사이트 로그인 · AI 가 값을 보지 않고 넣기'; }
   //  치워 둔 곳(#1851)은 클래식 지식 앱으로 접히므로(CLASSIC_PAGES) 여기서 먼저 가른다 — 아니면 '지식 트리…'가 붙는다.
@@ -3223,7 +3234,7 @@ async function dismissSessionRow(key: string): Promise<void> {
     const have = new Set(appInstances.map((x) => x.id));
     appInstances = [...appInstances, ...held.filter((x) => !have.has(x.id))];
     overlayDismissHolds();   // 같은 세션을 붙든 다른 치움이 남아 있으면 그건 그대로 둔다
-    toast('목록에서 치우지 못했어요 — ' + ((e && e.message) || '다시 시도해 주세요'), true);
+    toast('목록에서 치우지 못했습니다. ' + ((e && e.message) || '다시 시도해 주세요'), true);
     drawSide();
   }
   refreshSideNow();
@@ -3371,7 +3382,7 @@ function syncRailBtn(): void {
   if (menuIsSearch()) {
     b.setAttribute('aria-label', '통합검색 열기');
     b.setAttribute('aria-expanded', 'false'); b.setAttribute('aria-haspopup', 'dialog'); b.removeAttribute('aria-controls');
-    b.title = '통합검색 — ' + omniKeyHint(isMacPlatform());
+    b.title = '통합검색: ' + omniKeyHint(isMacPlatform());
     return;
   }
   const closed = sideIsClosed();
@@ -3632,7 +3643,7 @@ function openAsideGuest(g: AsideGuest, forTab?: ShellTab): boolean {
         el('span', { class: 'v2-guest-t', text: g.title, title: g.title }),
         el('span', { class: 'v2-guest-acts' },
           hbtn('⟳', '새로고침', () => { try { frame.contentWindow!.location.reload(); } catch { frame.src = g.url; } }),
-          el('a', { class: 'fx-hbtn', href: g.url, target: '_blank', rel: 'noopener', text: '↗', title: '새 창으로 열기', 'aria-label': '새 창으로 열기' }),
+          el('a', { class: 'fx-hbtn', href: g.url, target: '_blank', rel: 'noopener', glyph: '↗', title: '새 창에서 열기', 'aria-label': '새 창에서 열기' }),
           hbtn('×', '닫기', () => closeGuest(r.slot)))),
       frame);
     guestRoots.set(r.slot, guest);
@@ -3654,7 +3665,7 @@ function dropAsideFiles(host: AsideHost): void {
 function toggleAsideFiles(tab: ShellTab, id: string): boolean {
   const host = tab.aside as AsideHost;
   const s = findSess(id);
-  if (!s) { toast('세션 정보를 찾지 못해 파일을 열 수 없어요.', true); return false; }
+  if (!s) { toast('세션 정보를 찾지 못해 파일을 열 수 없습니다.', true); return false; }
   if (host.__files && host.__files.id !== s.id) dropAsideFiles(host);
   host.__filesOn = !host.__filesOn;
   if (host.__filesOn && !host.__files) {
@@ -3689,7 +3700,7 @@ function drawAsideSession(tab: ShellTab, s: Sess | null): TimelineHandle | null 
   //   타임라인은 한 벌이다(timeline.ts 머리말) — 세션을 보는 자리면 어디서나 '내가 뭘 시켰나'가 줄기다.
   const w = createTimeline(host, {
     scope: '이 세션', chapters: true, allSays: true,
-    empty: '아직 아무것도 없어요 — 이 세션에 무언가 시키면 여기 쌓입니다.',
+    empty: '아직 기록이 없어요. 이 세션에 일을 시키면 여기에 보여요.',
   });
   w.setMeta(factsEl);
   host.__trail = { id: s.id, w };
@@ -3712,11 +3723,11 @@ async function archiveSession(sessionId: string): Promise<void> {
   if (!await confirmSessionArchive({ title: `「${name}」 세션을 보관할까요?`, working })) return;
   try {
     await api('/api/ui/terminal/sessions/' + encodeURIComponent(sessionId) + '?reclaim=1' + (s && s.node ? '&node=' + encodeURIComponent(s.node) : ''), { method: 'DELETE' });
-    toast('세션을 보관했어요 — [보관한 세션]에서 되살릴 수 있어요.');
+    toast('세션을 보관했습니다. [보관한 세션]에서 되살릴 수 있습니다.');
     await loadData();
     drawSide(); tabsApi?.paint();
   } catch (e: any) {
-    toast('보관하지 못했어요 — ' + (e && e.message ? e.message : e), true);
+    toast('보관하지 못했습니다. ' + (e && e.message ? e.message : e), true);
   }
 }
 
@@ -3847,10 +3858,10 @@ async function setSessionProject(sessionId: string, pid: number | null, tab: She
   try {
     await api('/api/ui/terminal/sessions/' + encodeURIComponent(sessionId) + '/project', { method: 'POST', body: JSON.stringify({ projectId: pid }) });
   } catch (e: any) {
-    toast('프로젝트를 바꾸지 못했습니다 — ' + (e && e.message ? e.message : e), true);
+    toast('프로젝트를 바꾸지 못했습니다. ' + (e && e.message ? e.message : e), true);
     return false;
   }
-  toast(pid ? '프로젝트에 붙였어요. 다음 질문부터 프로젝트 맥락이 반영됩니다.' : '프로젝트에서 뗐어요.');
+  toast(pid ? '프로젝트에 붙였습니다. 다음 질문부터 프로젝트 맥락이 반영됩니다.' : '프로젝트에서 뗐습니다.');
   //  화면 맞추기는 **기다리지 않는다** — 고르는 창은 서버가 받은 순간 닫힌다(종전 드롭다운과 같은 박자).
   void (async () => {
     await loadData(); drawSide(); tabsApi?.paint();

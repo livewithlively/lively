@@ -8,18 +8,19 @@ import fsp from "node:fs/promises";
 import { makeMenuMemo, readModelMenus, type ModelMenus } from "./harness-models.js";
 import { memberShOut } from "./terminal-member-fs.js";
 import { MEMBER_HOME_BASE } from "./terminal-transcript.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 const q = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
 
-const memo = makeMenuMemo((osUser) => {
+const menus = perTenantState(() => makeMenuMemo((osUser) => {   // 격리 계정 이름은 워크스페이스마다 겹친다
   //  격리 멤버면 그 홈. 아니면 이 프로세스의 자리 — 세션은 이 프로세스의 환경을 물려받고, 노드 에이전트의 보고(hello)도 같은 자리를 읽는다.
   const read = osUser
     ? (f: string) => memberShOut(osUser, `cat ${q(f)} 2>/dev/null || true`).then((s) => s || null)
     : (f: string) => fsp.readFile(f, "utf8").catch(() => null);
   return readModelMenus(read, osUser ? `${MEMBER_HOME_BASE}/${osUser}` : undefined);
-});
+}));
 
 /** 그 홈의 하네스별 모델 목록 — osUser 가 있으면 그 멤버 홈(중계), 없으면 이 프로세스의 자리. 못 읽으면 null(카탈로그로). */
 export function memberModelMenus(osUser: string | null, o: { fresh?: boolean } = {}): Promise<ModelMenus | null> {
-  return memo(osUser || "", o);
+  return menus()(osUser || "", o);
 }

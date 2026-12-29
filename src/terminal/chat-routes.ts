@@ -46,10 +46,13 @@ import type { OutboxStepOutcome } from "./outbox-host-step.js";
 import { nodeOfSession, nodeCanAttach, nodeSupports, nodeRpc, remoteNodeOfSession, nodeSessionHarness, isSelfNode, isSessionHostNode } from "../node/registry.js";
 import { markSessionSeen } from "./phase.js";
 import { markViewing, viewersOf, terminalViewersOf, leaveViewing, pushViewers, sweepPresence } from "./session-presence.js";   // #2116 — "지금 보고 있는 사람"(구글 문서식 얼굴 줄)
+import { clientFingerprint } from "./attach-client-id.js";
+import { logger } from "../log.js";
 import { listMembers } from "../org/store.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { transcriptRange } from "../sessions/transcript-range.js";
 import { harnessIo, isChatAction, type ChatAction } from "./harness-io/adapter.js";
+import { CONVERT_TARGETS } from "./harness-io/transcript-convert.js";
 import { readAlignedWindow, type AlignedWindow } from "./harness-io/window.js";
 import { parseWindow } from "./harness-io/parse-cache.js";
 import { toNdjson, THIN_MAX_BYTES, THIN_CHAIN_MAX_BYTES } from "./harness-io/chat-line.js";
@@ -160,8 +163,19 @@ async function pressOnNode(nodeId: string, id: string, key: ChatKey): Promise<vo
   throw new HttpError(503, "그 컴퓨터가 답하지 않았어요. 눌렸는지 화면을 확인한 뒤 다시 해 주세요.");
 }
 
-/** 세션에 승인 · 거부 · 중단 키를 누른다 — 들어갈 수 있는 사람만. 대화창의 /keys 와 실행 목록의 멈춤(capabilities/runs)이 같이 쓴다. 누른 키를 돌려준다. */
-export async function pressSessionKey(id: string, uid: string, action: ChatAction): Promise<ChatKey> {
+/**
+ * 방금 누른 멈춤 — 세션마다 하나(#6844). 멈춤이 겹쳐 오면 첫 번째가 턴을 끊고 나머지는 빈 입력칸에 들어간다. Claude Code 는 빈 입력칸의 Esc 두 번을
+ *  되감기(/rewind)로 받는다. 2026-12-24 에 한 세션이 1분 사이 여섯 번 눌렸다(무엇이 여섯 번 보냈는지는 기록이 없어 모른다). 그래서 이 요청이 들어온 뒤에
+ *  누른 멈춤이 있으면 그것을 이 요청의 답으로 삼는다.
+ */
+const stops = new Map<string, { at: number; done: Promise<void> }>();
+/** 누른 지 이만큼 안 된 멈춤도 같은 멈춤이다(연달아 누른 Esc). */
+const STOP_AGAIN_MS = 1000;
+
+/** 세션에 승인 · 거부 · 중단 키를 누른다 — 들어갈 수 있는 사람만. 대화창의 /keys 와 실행 목록의 멈춤(capabilities/runs)이 같이 쓴다. 누른 키를 돌려준다.
+ *  from — 무엇으로 눌렀나. 기록에만 쓴다. */
+export async function pressSessionKey(id: string, uid: string, action: ChatAction, from: Record<string, unknown> = {}): Promise<ChatKey> {
+  const came = Date.now();
   //  ⚠ #2600 T2 d6 — «노드 좌표가 있다» 가 아니라 **«정말 저쪽 기계다»** 로 가른다(gateRead 와 같은 함수). 세션 호스트가
   //   상주하면 매니지드 세션 **전부**에 호스트 좌표가 붙어(스냅샷에서 되찾는다), 종전 `nodeOfSession(id)` 검사는 이
   //   게이트웨이의 세션에도 409 를 냈다 — 대화창의 승인·거부·중단이 전 테넌트 켜기(2026-09-11) 뒤로 전부 막히는 모양이다.
@@ -172,8 +186,16 @@ export async function pressSessionKey(id: string, uid: string, action: ChatActio
   const io = harnessIo(harness);
   if (!io?.answer) throw new HttpError(409, `${io?.label || harness || "이 하네스"} 는 아직 여기서 승인·중단을 대신 누를 수 없습니다 — 터미널에서 눌러 주세요.`);
   const key: ChatKey = io.answer(action);
-  if (nodeId) await pressOnNode(nodeId, id, key); else await sendKeyToSession(id, key);
-  if (action === "interrupt") void import("../agent-runtime/execution-watch.js").then((m) => m.stopPressed(id)).catch(() => { /* 턴이 끝났다는 보고가 뒤따른다 */ });   // #6706 — 하네스는 사람이 멈춘 것을 알려 오지 않는다
+  const press = (): Promise<void> => nodeId ? pressOnNode(nodeId, id, key) : sendKeyToSession(id, key);
+  const seat = `${currentTenant()?.id ?? ""}|${id}`, last = action === "interrupt" ? stops.get(seat) : undefined, again = !!last && came < last.at + STOP_AGAIN_MS;
+  logger.info({ id, userId: uid, action, again, waitMs: Date.now() - came, ...from }, "세션에 키를 누른다");
+  if (again) { await last.done; return key; }
+  if (action !== "interrupt") { stops.delete(seat); await press(); return key; }   // 승인 · 거부로 다시 돌기 시작한 것을 멈추는 것은 새 멈춤이다
+  const stop = { at: Infinity, done: press() };   // 누르는 동안 들어온 것도 같은 멈춤이다
+  stops.set(seat, stop);
+  try { await stop.done; stop.at = Date.now(); } catch (err) { stops.delete(seat); throw err; }
+  setTimeout(() => { if (stops.get(seat) === stop) stops.delete(seat); }, 60_000).unref();
+  void import("../agent-runtime/execution-watch.js").then((m) => m.stopPressed(id)).catch(() => { /* 턴이 끝났다는 보고가 뒤따른다 */ });   // #6706 — 하네스는 사람이 멈춘 것을 알려 오지 않는다
   return key;
 }
 
@@ -238,11 +260,15 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
     //  얇은 판은 **이 박스가 돌린 대화 전부**를 오래된 순으로 이어 붙여 낸다(무엇을 합칠지는 conv-chain.ts 가 가른다).
     //  창(비-thin)은 손대지 않는다 — 그건 대화창이 지금 대화를 이어 읽는 통로다.
     if (thin) {
-      const convs = await sessionConvsFor(id).catch(() => []);
+      const history = await sessionConvsFor(id).catch(() => []);
+      const convs = history.filter((c) => !c.carried);   // #6520 — 뒤 대화가 통째로 담은 옛 대화는 잇지 않는다(같은 질문이 두 번 보인다)
       const known = convs.map((c) => c.conv_uuid);
       //  #6302 — 지금 폴더 밖(codex 는 대화가 날마다 다른 칸에 쌓인다)의 지난 대화는 **기록된 경로**로 찾는다. 그 주인의 뿌리 안 ·
       //   그 대화의 이름일 때만 믿는다(knownConvFiles — 훅 보고 경로에 거는 검사와 같은 자).
       const knownFiles = knownConvFiles(io, convs, io.roots(ownerHomes(owner), owner));
+      //  #6520 — AI 를 바꾼 세션은 앞 대화가 다른 AI 의 기록이다. 그 AI 의 규약 · 뿌리로 같은 검사를 한다.
+      const foreignFiles = new Map(CONVERT_TARGETS.filter((h) => h !== io.key).map((h) => harnessIo(h)).filter((o) => !!o?.parse)
+        .flatMap((o) => [...knownConvFiles(o!, convs, o!.roots(ownerHomes(owner), owner))].map(([conv, file]) => [conv, { file, io: o! }] as const)));
       //  #6302 — «이 작업 폴더를 이 박스만 쓴다» 가 «대화 폴더의 형제가 다 이 박스의 것» 이 되는 건 **대화 폴더가 작업 폴더의 칸일 때뿐**이다
       //   (siblings.perCwd). codex 의 날짜 칸엔 그날 그 홈의 모든 codex 대화가 있다 — 종전엔 그걸 다 이 세션 타임라인에 이었다.
       const exclusive = !!io.siblings?.perCwd && !!cwd && !(await dirSharedWithOtherSession(id, cwd));
@@ -250,9 +276,9 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
       const report: ConvChainReport = { dropped: 0 };
       // 폴더에서 찾은 후보와 기록된 대화를 함께 확인한다. 파일이 옮겨진 기록도 다른 박스에 속할 수 있다.
       const candidates = exclusive ? [...new Set([...known, ...await convUuidsInDir(io, tfs, found.file)])] : known;
-      const taken = await convsTakenByOtherSession(id, candidates);
+      const taken = new Set([...await convsTakenByOtherSession(id, candidates), ...history.filter((c) => c.carried).map((c) => c.conv_uuid)]);
       const chain = await resolveConvChain(io, tfs, {
-        curFile: found.file, curUuid: uuid, curSize: found.size, exclusive, known, knownFiles, taken,
+        curFile: found.file, curUuid: uuid, curSize: found.size, exclusive, known, knownFiles, foreignFiles, taken,
         budget: THIN_CHAIN_MAX_BYTES,
         hasArchivedLog: (conv) => ownedSessionHasLog(conv, requester),
         report,
@@ -302,7 +328,8 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
     const body = (req.body ?? {}) as Record<string, unknown>;
     const action = actionOf(body);
     if (!action) throw new HttpError(400, "action 은 approve|deny|interrupt 만 허용됩니다");
-    const key = await pressSessionKey(id, idOf(userOf(req)), action);
+    const by = typeof body.by === "string" ? body.by.replace(/[^\w:-]/g, "").slice(0, 40) : "";
+    const key = await pressSessionKey(id, idOf(userOf(req)), action, { by, ...clientFingerprint(req) });
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, action, key });
   }));

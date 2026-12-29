@@ -142,7 +142,7 @@ t("R13 결과 행 규칙 — last_assign 은 전체, 요약은 모양만, 원본
   assert.equal(out.result.last_assign.reason, `-e CLAUDE_CODE_OAUTH_TOKEN=${TASK_REDACTED}`, "배정 실패 원문은 이름 규칙까지");
   assert.equal(out.result.exit, 1);
   assert.equal(out.error, `boom GH_TOKEN=${TASK_REDACTED} ${TASK_REDACTED}`);
-  assert.deepEqual(redactTaskRow({ result: null, error: null, id: 1, run_rules: { mcpTools: ["a"] } }), { result: null, error: null, id: 1 }, "게이트웨이만 쓰는 규칙은 내보내지 않는다");
+  assert.deepEqual(redactTaskRow({ result: null, error: null, id: 1, run_rules: { mcpTools: ["a"] }, ai_account: "login:anthropic:kim", agent_key: "keeper" }), { result: null, error: null, id: 1 }, "게이트웨이만 쓰는 규칙과 누구의 AI 계정으로 돌았는지는 내보내지 않는다");
   assert.equal(redactTaskRow(null), null);
   assert.equal(redactTaskResult(null), null);
   assert.equal(redactTaskResult(`x ${SETUP}`), `x ${TASK_REDACTED}`, "옛 행의 비객체 결과도 가린다");

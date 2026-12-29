@@ -48,7 +48,7 @@ const SRC = readFileSync(ADAPTER, "utf8");
   }
   // matcher 축과의 정합(레지스트리 정본): antigravity matcher 는 claude 형이어야 한다(어댑터 정규화 계약).
   eq("P2c 레지스트리 matcher 정합", [mcpMatcher("antigravity", "lively"), toolMatcher("antigravity", "edit")],
-    ["mcp__lively__.*", "write_to_file|replace_file_content"]);
+    ["mcp__lively__.*", "write_to_file|replace_file_content|write_file|edit_file"]);
 }
 
 // ── P3. HOOK_SCRIPTS 등재(두 목록 모두) — 누락 시 설치 자리에 어댑터가 없어 hooks.json 이 죽은 경로를 가리킨다 ──
@@ -95,6 +95,8 @@ const capOf = (name) => {
 };
 const resetCaps = () => { rmSync(CAP, { recursive: true, force: true }); mkdirSync(CAP, { recursive: true }); };
 const BASE = { conversationId: "conv-1", transcriptPath: "/t/transcript.jsonl", workspacePaths: ["/ws"], modelName: "m" };
+// 1.5.4 이상이 보내는 PreToolUse 입력 — hookEventName 과 toolCall.id 가 더 온다(#6950 실측). BASE 만 쓰는 행은 그 아래 판의 입력이다.
+const NEW_CALL = { ...BASE, hookEventName: "PreToolUse", toolCall: { id: "call-1", name: "update_focus", args: { focus: "x" } } };
 
 try {
   // [S1] 러너 전무(~/.lively/hooks 디렉터리 자체 없음 — 신규 도입물 부재 행) → 유효 decision (fail-open 1급).
@@ -102,8 +104,15 @@ try {
     const r = runAdapter("PreToolUse", { ...BASE, toolCall: { name: "run_command", args: { CommandLine: "ls" } } });
     eq("R1[S1] 러너 부재 → exit0 + decision:ask", [r.status, outOf(r)], [0, { decision: "ask" }]);
   }
-  // [S2] 비JSON stdin → 유효 출력(입력 파손이 출력 계약을 깨지 않는다).
-  eq("R2[S2] 비JSON stdin → decision:ask", outOf(runAdapter("PreToolUse", "not json!!")), { decision: "ask" });
+  // [N1] 같은 실패라도 1.5.4 이상에서 ask 는 매 호출 승인 창이 된다(#6950) → 그 판의 중립인 allow.
+  {
+    const r = runAdapter("PreToolUse", NEW_CALL);
+    eq("R1n[N1] 새 판 · 러너 부재 → exit0 + decision:allow", [r.status, outOf(r)], [0, { decision: "allow" }]);
+  }
+  // [S2] 비JSON stdin → 유효 출력(입력 파손이 출력 계약을 깨지 않는다). 판을 모르므로 옛 판의 중립이다.
+  for (const [label, raw] of [["비JSON", "not json!!"], ["빈 입력", ""], ["null", "null"]]) {
+    eq(`R2[S2] ${label} stdin → decision:ask`, outOf(runAdapter("PreToolUse", raw)), { decision: "ask" });
+  }
 
   // 이제 스텁 관측 장치를 심는다.
   mkdirSync(HOOKS, { recursive: true });
@@ -142,6 +151,33 @@ try {
     stub("run-custom.mjs"); // 원복
   }
 
+  // [N2~N12] 새 판의 결정(#6950) — 조직 훅이 말하지 않으면 훅이 없을 때와 같아야 하고(allow = 통과), 말하면 그대로 전해야 한다.
+  {
+    const decide = (runnerOut, input = NEW_CALL) => {
+      stub("run-custom.mjs", typeof runnerOut === "string" ? runnerOut : JSON.stringify({ hookSpecificOutput: runnerOut }));
+      return outOf(runAdapter("PreToolUse", input));
+    };
+    const { hookEventName, ...idOnly } = NEW_CALL;
+    const nameOnly = { ...NEW_CALL, toolCall: { name: "update_focus", args: {} } };
+    const blank = { ...NEW_CALL, hookEventName: "", toolCall: { ...NEW_CALL.toolCall, id: "" } };
+    eq("R18a[N2] 결정 없음 → allow", decide(""), { decision: "allow" });
+    eq("R18b[N3] toolCall.id 만 있어도 새 판", decide("", idOnly), { decision: "allow" });
+    eq("R18c[N4] hookEventName 만 있어도 새 판", decide("", nameOnly), { decision: "allow" });
+    eq("R18d[N12] 두 칸이 비어 있으면 옛 판 → ask", decide("", blank), { decision: "ask" });
+    eq("R18e[N10] 러너 비JSON → allow", decide("garbage not json"), { decision: "allow" });
+    eq("R18f[N11] 맥락만 실은 출력 → allow", decide({ hookEventName: "PreToolUse", additionalContext: "참고" }), { decision: "allow" });
+    eq("R18g[N9] org allow → allow(승인을 건너뛰는 auto_approve 가 아니다)", decide({ permissionDecision: "allow" }), { decision: "allow" });
+
+    const says = (o, decision, why) => [o.decision === decision, why ? String(o.reason || "").includes(why) : !!o.reason];
+    eq("R19a[N5] org deny → deny + 사유", says(decide({ permissionDecision: "deny", permissionDecisionReason: "정책상 금지" }), "deny", "정책상 금지"), [true, true]);
+    eq("R19b[N6] org ask → ask + 사유", says(decide({ permissionDecision: "ask", permissionDecisionReason: "배포 전 확인" }), "ask", "배포 전 확인"), [true, true]);
+    eq("R19c[N7] 사유 없는 org ask → ask, 사유 칸은 비지 않는다", says(decide({ permissionDecision: "ask" }), "ask"), [true, true]);
+    eq("R19d[N8] org defer → ask + 사유", says(decide({ permissionDecision: "defer", permissionDecisionReason: "담당자 확인" }), "ask", "담당자 확인"), [true, true]);
+    eq("R19e[O3] 옛 판도 org ask 의 사유를 전한다",
+      says(decide({ permissionDecision: "ask", permissionDecisionReason: "배포 전 확인" }, { ...BASE, toolCall: { name: "run_command", args: {} } }), "ask", "배포 전 확인"), [true, true]);
+    stub("run-custom.mjs"); // 원복
+  }
+
   // [S8] toolCall 필드 자체 부재(신규 도입물 부재 행) — 크래시·무출력 금지.
   eq("R8[S8] toolCall 부재 → 유효 ask", outOf(runAdapter("PreToolUse", { ...BASE })), { decision: "ask" });
 
@@ -155,6 +191,12 @@ try {
     runAdapter("PostToolUse", { ...BASE, toolCall: { name: "view_file", args: { AbsolutePath: "/x" } } });
     eq("R10a[S10] 범위 밖 툴 → work-flag 0회", capOf("work-flag.mjs").length, 0);
     eq("R10b[S10] run-custom 은 그래도 1회", capOf("run-custom.mjs").length, 1);
+    // [W1~W3] 편집 툴 이름은 1.4.12 에서 바뀌었다(#6950) — 옛 이름과 새 이름 모두 «작업함» 으로 센다.
+    for (const [name, want] of [["write_file", 1], ["edit_file", 1], ["write_to_file", 1], ["replace_file_content", 1], ["read_file", 0], ["update_focus", 0]]) {
+      resetCaps();
+      runAdapter("PostToolUse", { ...NEW_CALL, hookEventName: "PostToolUse", toolCall: { id: "call-2", name, args: {} } });
+      eq(`R20 ${name} → work-flag ${want}회`, [capOf("work-flag.mjs").length, capOf("run-custom.mjs").length], [want, 1]);
+    }
   }
 
   // [S11][S12][S13] PreInvocation — invocationNum==0 만 세션시작 부수효과. 부재(undefined)면 오발화 금지.
@@ -187,75 +229,6 @@ try {
   {
     const r = runAdapter("PreToolUse", { ...BASE, toolCall: { name: "run_command", args: {} } });
     eq("R17[S17] stdout 은 JSON 한 줄", String(r.stdout).trim().split("\n").filter(Boolean).length, 1);
-  }
-
-  // ── 사람에게 되묻는 길 (#2439) ────────────────────────────────────────────────
-  //  antigravity 헤드리스는 승인을 못 묻는다 — 그래서 훅이 게이트웨이의 문에 물어 **사람의 답**을 가져온다.
-  //  ⚠ 켜는 축은 파일이 아니라 **자식 env** 다(훅 설정은 전역 한 벌이라 세션마다 못 바꾼다).
-  {
-    const { createServer } = await import("node:http");
-    const seen = [];
-    let reply = { ok: true, allow: true, scope: "once" };
-    const srv = createServer((req, res) => {
-      let b = ""; req.setEncoding("utf8");
-      req.on("data", (c) => { b += c; });
-      req.on("end", () => {
-        seen.push({ auth: req.headers["x-lively-ask"], body: (() => { try { return JSON.parse(b); } catch { return null; } })() });
-        const t = JSON.stringify(reply);
-        res.writeHead(200, { "content-type": "application/json" }); res.end(t);
-      });
-    });
-    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
-    const url = `http://127.0.0.1:${srv.address().port}/ask`;
-    const askEnv = { LIVELY_ASK_URL: url, LIVELY_ASK_TOKEN: "tok-123", LIVELY_ASK_SESSION: "box-x" };
-    //  ⚠ 여기서만 **비동기로** 띄운다 — spawnSync 는 부모의 이벤트루프를 막아 버려서, 부모가 들고 있는
-    //   이 스텁 서버가 요청을 영영 못 받는다(실측: 요청이 도착조차 안 하고 훅이 timeout 에 죽는다).
-    //   실제 배치에서는 훅을 **agy(별개 프로세스)** 가 띄우고 문은 게이트웨이에 있으므로 이 교착이 없다.
-    //   즉 이건 하네스 사정이지 어댑터 계약이 아니다 — 그래서 계약을 바꾸지 않고 실행 방식만 바꾼다.
-    const { spawn } = await import("node:child_process");
-    const runAsk = (payload, extra = {}) => new Promise((resolve) => {
-      const ch = spawn(process.execPath, [ADAPTER, "PreToolUse"], {
-        env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOME: SB, ...askEnv, ...extra },
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      let out = "";
-      ch.stdout.setEncoding("utf8");
-      ch.stdout.on("data", (c) => { out += c; });
-      const done = setTimeout(() => { try { ch.kill("SIGKILL"); } catch { /* 이미 죽었다 */ } }, 30000);
-      ch.on("close", () => { clearTimeout(done); resolve({ stdout: out }); });
-      ch.stdin.end(JSON.stringify(payload));
-    });
-
-    // ★ env 가 없으면 **종전 그대로** — 터미널에서 사람이 직접 띄운 agy 를 건드리지 않는다.
-    eq("R18 env 없으면 묻지 않는다(중립 ask)",
-      outOf(runAdapter("PreToolUse", { ...BASE, toolCall: { name: "run_command", args: { CommandLine: "ls" } } })).decision, "ask");
-    eq("R18b 그때 문을 두드리지도 않는다", seen.length, 0);
-
-    reply = { ok: true, allow: true, scope: "once" };
-    eq("R19 사람이 허용 → decision:allow (헤드리스 auto-deny 를 사람의 답이 대체한다)",
-      outOf(await runAsk({ ...BASE, stepIdx: 3, toolCall: { name: "run_command", args: { CommandLine: "ls" } } })).decision, "allow");
-    eq("R19b 토큰을 헤더로 보낸다(URL 에 실으면 ps·로그에 남는다)", seen.at(-1)?.auth, "tok-123");
-    eq("R19c 세션과 툴을 실어 보낸다", [seen.at(-1)?.body?.session, seen.at(-1)?.body?.toolName], ["box-x", "run_command"]);
-
-    reply = { ok: true, allow: false, scope: "once" };
-    eq("R20 사람이 거부 → decision:deny",
-      outOf(await runAsk({ ...BASE, stepIdx: 4, toolCall: { name: "run_command", args: { CommandLine: "rm -rf /" } } })).decision, "deny");
-
-    // 선택지 — 스트림이 비워서 주는 내용이 **훅에는** 온다. 그걸 질문으로 올린다.
-    reply = { ok: true, allow: true, scope: "once", answers: { "딸기? 사과?": ["딸기"] } };
-    const q = await runAsk({ ...BASE, stepIdx: 5, toolCall: { name: "ask_question", args: { Question: "딸기? 사과?", Options: ["딸기", "사과"] } } });
-    eq("R21 ask_question 은 **질문**으로 올라간다(선택지 포함)",
-      [seen.at(-1)?.body?.questions?.length, seen.at(-1)?.body?.questions?.[0]?.options?.length], [1, 2]);
-    eq("R21b 고른 답이 agent 에게 말로 돌아간다", String(outOf(q).reason || "").includes("딸기"), true);
-
-    // 모르는 인자 모양이면 **억지로 그리지 않는다** — 평범한 승인으로 접는다(헛것을 보여주지 않는다).
-    reply = { ok: true, allow: true, scope: "once" };
-    await runAsk({ ...BASE, stepIdx: 6, toolCall: { name: "ask_question", args: { Weird: 1 } } });
-    eq("R22 인자 모양을 모르면 질문을 지어내지 않는다", seen.at(-1)?.body?.questions, undefined);
-
-    // ★ 문이 죽어 있어도 **유효한 답 한 줄**(fail-closed deny 를 부르지 않는다).
-    await new Promise((r) => srv.close(r));
-    eq("R23 문이 닫혀 있어도 유효 decision", outOf(await runAsk({ ...BASE, stepIdx: 7, toolCall: { name: "run_command", args: {} } })).decision, "ask");
   }
 
   // 배선 단언(⓪) — 관측 장치 자체가 살아 있었나: 위 케이스들에서 스텁 캡처가 실제로 쌓였다(R3b·R9b 가 그 증거).

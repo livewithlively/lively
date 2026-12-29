@@ -20,7 +20,7 @@ globalThis.window = globalThis;
 globalThis.addEventListener = noop; globalThis.removeEventListener = noop;
 globalThis.localStorage = { getItem: () => null, setItem: noop, removeItem: noop };
 globalThis.sessionStorage = globalThis.localStorage;
-const node = () => ({ style: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false }, setAttribute: noop, appendChild: noop, addEventListener: noop });
+const node = () => ({ style: { setProperty: noop, removeProperty: noop }, classList: { add: noop, remove: noop, toggle: noop, contains: () => false }, setAttribute: noop, appendChild: noop, addEventListener: noop });
 globalThis.document = { addEventListener: noop, createElement: node, documentElement: node(), body: node(), querySelector: () => null, querySelectorAll: () => [] };
 globalThis.location = { hash: "", pathname: "/ui/", search: "", origin: "http://x" };
 globalThis.matchMedia = () => ({ matches: false, addEventListener: noop });

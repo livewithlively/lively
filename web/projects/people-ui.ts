@@ -53,7 +53,7 @@ export function projPeopleStack(p: any, o: PeopleOpts = {}): HTMLElement | null 
     : crew.length === 1 ? `${leadName} · ${nameOf(crew[0])}`
     : `${leadName} 외 ${crew.length}명`;
   const tip = (lead ? `리드 ${nameOf(lead)}` : '') + (crew.length ? ` · 함께 ${crew.map(nameOf).join(', ')}` : ' · 함께하는 사람 없음')
-    + (isPrivateProj(p) ? ' — 이 사람들만 봐요' : '');
+    + (isPrivateProj(p) ? '. 이 사람들만 볼 수 있습니다' : '');
   return el('span', { class: 'pj-ppl pj-ppl-' + (o.size || 'm'), title: tip, 'aria-label': text },
     faces,
     o.label ? el('span', { class: 'pj-ppl-t', text }) : null);
@@ -73,7 +73,7 @@ export function projPeopleRow(p: any, members: any[], onChanged: () => void): HT
   const person = (id: string, role?: string): HTMLElement => personFace(id, 'pj-ppl-face pjh-face' + (role === 'lead' ? ' lead' : ''), nameOf(id));
   const b = projAccessBadge(row, meIdOf(), nameOf);
   const share = (anchor: HTMLElement): void => openProjectSharePopover(anchor, row, onChanged);
-  const invite = el('button', { class: 'pjh-invite', type: 'button', title: '함께할 사람 초대 — 공유 창이 열려요', 'aria-label': '함께할 사람 초대' }, el('span', { text: '＋' })) as HTMLButtonElement;
+  const invite = el('button', { class: 'pjh-invite', type: 'button', title: '함께할 사람 초대', 'aria-label': '함께할 사람 초대' }, el('span', { glyph: '＋' })) as HTMLButtonElement;
   invite.onclick = () => share(invite);
   const shown = crew.slice(0, 6);
   //  3판(원준 2026-11-22 «너무 글이 많으면 안 보고 싶어») — 얼굴 · [＋] · 두세 글자. «리드» «함께» «아직 없음» 은 올렸을 때(title) 말한다.
@@ -90,7 +90,7 @@ export function projPeopleRow(p: any, members: any[], onChanged: () => void): HT
 export function projShareButton(p: any, members: any[], onChanged: () => void): HTMLElement {
   const row = { ...p, members };
   const stack = projPeopleStack(row, { max: 3, size: 's' });
-  const btn = el('button', { class: 'btn btn-sm pjh-share-btn', type: 'button', title: '공유 — 함께할 사람 · 공개 범위' },
+  const btn = el('button', { class: 'btn btn-sm pjh-share-btn', type: 'button', title: '공유(함께할 사람, 공개 범위)' },
     stack, el('span', { text: '공유' })) as HTMLButtonElement;
   btn.onclick = () => openProjectSharePopover(btn, row, onChanged);
   return btn;

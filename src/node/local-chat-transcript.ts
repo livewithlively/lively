@@ -7,7 +7,8 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import type { SessionInfo } from "../terminal/catalog.js";
 import { harnessIo } from "../terminal/harness-io/adapter.js";
-import { CODEX_TRANSCRIPT_CHUNK_BYTES, readLocalRolloutChunk, type LocalRolloutChunk } from "../terminal/harness-io/codex-app-server-daemon.js";
+import { CODEX_TRANSCRIPT_CHUNK_BYTES, readLocalRolloutChunk, type LocalRolloutChunk } from "../terminal/harness-io/codex-rollout-file.js";
+import { memberHomes } from "./member-ai.js";
 import { locateTranscript, type LocateCtx, type Located } from "../terminal/harness-io/locate.js";
 
 const NOT_FOUND: LocalRolloutChunk = { found: false, size: 0, offset: 0, data: "", eof: true };
@@ -59,7 +60,13 @@ export async function readLocalSessionTranscriptChunk(
   if (!session) return NOT_FOUND;
   const io = harnessIo(session.harness);
   if (!io?.parse || !threadId || (io.convIdOk && !io.convIdOk(threadId))) return NOT_FOUND;
-  if (io.key === "codex") return (deps.readCodex ?? readLocalRolloutChunk)(threadId, offset, len);
+  if (io.key === "codex") {
+    const read = deps.readCodex ?? readLocalRolloutChunk;
+    const mine = await read(threadId, offset, len);
+    if (mine.found || deps.readCodex) return mine;
+    //  여러 사람이 쓰는 컴퓨터는 구성원마다 Codex 폴더가 따로다(#6355) — 컴퓨터 주인의 폴더에 없으면 **그 세션 주인의** 폴더에서 찾는다.
+    return read(threadId, offset, len, memberHomes(session.owner).codexHome);
+  }
   if (!io.pathFor) return NOT_FOUND;
   const found = await (deps.locate ?? locateTranscript)(io, { cwd: session.dir, convId: threadId, owner: session.owner });
   return found ? (deps.readFile ?? readFileChunk)(found.file, offset, len) : NOT_FOUND;

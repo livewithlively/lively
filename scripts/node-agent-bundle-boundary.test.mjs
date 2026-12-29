@@ -79,6 +79,11 @@ t("[T9] 잎 claude-ai-connectors-off.ts — 런타임 import 0 (#4427 — catalo
     "catalog.ts(노드 번들) 가 이 잎을 import 한다 — 여기에 무언가가 붙으면 노드 번들이 그 무게를 끌어온다.");
 });
 
+t("[T10] 잎 agents-md-rules.ts — 런타임 import 0 (#6895 — 작업 폴더를 푸는 쪽이 라이블리가 만든 AGENTS.md 인지 이것으로 가른다)", () => {
+  assert.deepEqual(runtimeImports("src/v6/agents-md-rules.ts"), [],
+    "workspace-pack.ts(노드 번들과 dist/workspace-pack.mjs) 가 이 잎을 import 한다 — 생성기나 DB 가 붙으면 두 묶음이 그 무게를 끌어온다.");
+});
+
 // ── 가드가 실제로 막는가(T1·T2) — 부채 목록을 한 항목 빼고 돌려 본다 ──────────
 //  ⚠ 목록 파일을 잠시 바꾸므로 반드시 finally 로 되돌린다(git 추적 파일이라 최악에도 checkout 으로 복구).
 {

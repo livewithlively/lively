@@ -86,16 +86,16 @@ export function projAccessBadge(p: AccessLike | null | undefined, meId: string, 
     //  잠긴 리스트 안이면 «전체 공개» 라고 말하지 않는다 — 그 리스트를 볼 수 있는 사람만 본다(리스트 공개범위).
     if (p && p.list_locked === true) {
       return { kind: 'list', locked: true, label: ACCESS_LABEL_LIST, others: 0,
-        tip: '이 프로젝트가 든 리스트를 볼 수 있는 사람만 봐요 — 리스트의 공개범위가 걸려 있어요.' };
+        tip: '이 프로젝트가 있는 리스트를 볼 수 있는 사람만 봅니다. 리스트에 공개 범위가 정해져 있습니다.' };
     }
-    return { kind: 'open', locked: false, label: ACCESS_LABEL_OPEN, tip: '워크스페이스 구성원 모두가 보는 프로젝트예요.', others: 0 };
+    return { kind: 'open', locked: false, label: ACCESS_LABEL_OPEN, tip: '워크스페이스 구성원 모두가 보는 프로젝트입니다.', others: 0 };
   }
   const audience = projAudience(p);
   const others = audience.filter((id) => id !== meId);
   const mine = !!meId && String(p!.created_by ?? '') === meId;
   const pending = isPendingOpen(p);
   //  풀리면 열리는 초안 — «지금은 닫혀 있다» 와 «언제 열리나» 를 한 문장에 같이 말한다(닫혔다는 말만 하면 열릴 때 놀란다).
-  const pendingTail = pending ? ' 초안인 동안만 닫혀 있어요 — 작업을 남기거나 제목 · 본문을 정리하면 전체 공개돼요.' : '';
+  const pendingTail = pending ? ' 초안인 동안만 닫혀 있습니다. 작업을 남기거나 제목 · 본문을 정리하면 전체 공개됩니다.' : '';
   const names = (ids: string[]): string => {
     const ns = ids.map(nameOf);
     return ns.length > 3 ? `${ns.slice(0, 3).join(', ')} 외 ${ns.length - 3}명` : ns.join(', ');
@@ -103,17 +103,17 @@ export function projAccessBadge(p: AccessLike | null | undefined, meId: string, 
   if (!others.length) {
     return { kind: 'only_me', locked: true, others: 0,
       label: pending ? '초안 동안 나만' : '나만',
-      tip: (pending ? '지금은 나만 보는 프로젝트예요.' : '나만 보는 프로젝트예요. 초대한 사람만 함께 볼 수 있어요.') + pendingTail };
+      tip: (pending ? '지금은 나만 보는 프로젝트입니다.' : '나만 보는 프로젝트입니다. 초대한 사람만 함께 볼 수 있습니다.') + pendingTail };
   }
   if (mine) {
     return { kind: 'shared', locked: true, others: others.length,
       label: `${others.length}명과 공유`,
-      tip: `나와 초대한 ${others.length}명(${names(others)})만 봐요.` + pendingTail };
+      tip: `나와 초대한 ${others.length}명(${names(others)})만 봅니다.` + pendingTail };
   }
   const owner = String(p!.created_by ?? '');
   return { kind: 'invited', locked: true, others: others.length,
     label: '초대받음',
-    tip: (owner ? `${nameOf(owner)}님이 만든 프로젝트예요. ` : '') + `초대받은 사람만 봐요(나 포함 ${audience.includes(meId) ? audience.length : audience.length + 1}명).` + pendingTail };
+    tip: (owner ? `${nameOf(owner)}님이 만든 프로젝트입니다. ` : '') + `초대받은 사람만 봅니다(나 포함 ${audience.includes(meId) ? audience.length : audience.length + 1}명).` + pendingTail };
 }
 
 /**
@@ -131,7 +131,7 @@ export function showAccessBadge(b: AccessBadge, cfg: AccessConfig): boolean {
 /** 초안 뱃지의 설명 — 초대제인 초안은 풀려도 공개되지 않으므로 «공개됩니다» 라고 말하지 않는다. */
 export function draftTipFor(p: AccessLike | null | undefined): string {
   return p && p.invite_only === true
-    ? '세션 첫 지시로 자동 생성된 프로젝트입니다. 아직 정리 전이라는 표시일 뿐이에요 — 작업을 남겨 초안에서 풀려도 초대한 사람만 봅니다.'
+    ? '세션 첫 지시로 자동 생성된 프로젝트입니다. 아직 정리하지 않았다는 표시입니다. 작업을 남겨 초안이 아니게 되어도 초대한 사람만 봅니다.'
     : '세션 첫 지시로 자동 생성된 프로젝트입니다. 나와 초대한 사람에게만 보이고, 작업을 남기거나 제목 · 본문을 정리하면 모두에게 공개됩니다.';
 }
 
@@ -143,11 +143,11 @@ export function draftTipFor(p: AccessLike | null | undefined): string {
 export function sessionInviteProjectNote(p: (AccessLike & { name?: string | null }) | null | undefined, cfg: AccessConfig = ACCESS_CONFIG_DEFAULT): string | null {
   if (!p || !cfg.enforced || !isPrivateProj(p)) return null;
   const nm = String(p.name ?? '').replace(/\s+/g, ' ').trim();
-  return `초대한 사람은 이 세션이 속한 프로젝트${nm ? ` «${nm}»` : ''}도 함께 보게 돼요 — 본문 · 태스크 · 파일까지요. 프로젝트의 다른 세션은 따로 초대해야 보여요.`;
+  return `초대한 사람은 이 세션이 속한 프로젝트${nm ? ` "${nm}"` : ''}도 함께 볼 수 있습니다. 본문, 태스크, 파일까지 볼 수 있고, 프로젝트의 다른 세션은 따로 초대해야 볼 수 있습니다.`;
 }
 
 /** 프로젝트를 아직 모르는 자리(새 세션 — 프로젝트가 함께 생긴다)에서 하는 같은 말. */
-export const SESSION_INVITE_PROJECT_NOTE_GENERIC = '초대한 사람은 이 세션이 속한 프로젝트도 함께 보게 돼요.';
+export const SESSION_INVITE_PROJECT_NOTE_GENERIC = '초대한 사람은 이 세션이 속한 프로젝트도 함께 보게 됩니다.';
 
 /** 그 말을 할까 — 축이 꺼진 워크스페이스에서는 모든 프로젝트를 이미 전원이 보므로 말하지 않는다(''). */
 export function sessionInviteGenericNote(cfg: AccessConfig = ACCESS_CONFIG_DEFAULT): string {
@@ -158,7 +158,7 @@ export function sessionInviteGenericNote(cfg: AccessConfig = ACCESS_CONFIG_DEFAU
 export function sessionInviteProjectToast(p: (AccessLike & { name?: string | null }) | null | undefined, cfg: AccessConfig = ACCESS_CONFIG_DEFAULT): string {
   if (!p || !cfg.enforced || !isPrivateProj(p)) return '';
   const nm = String(p.name ?? '').replace(/\s+/g, ' ').trim();
-  return nm ? ` 프로젝트 «${nm}»도 함께 볼 수 있어요.` : ' 이 세션의 프로젝트도 함께 볼 수 있어요.';
+  return nm ? ` 프로젝트 "${nm}"도 함께 볼 수 있습니다.` : ' 이 세션의 프로젝트도 함께 볼 수 있습니다.';
 }
 
 /** 새로 만드는 자리의 한 줄 — «이 프로젝트를 누가 보게 되나». auto = 세션과 함께 저절로 생기는 프로젝트(초안으로 태어난다). */
@@ -166,18 +166,18 @@ export function newProjectAccessHint(cfg: AccessConfig, auto = false): string {
   if (!cfg.enforced) return '';
   if (cfg.mode === 'invite') {
     return auto
-      ? '함께 생기는 프로젝트는 나만 봐요 — 초대한 사람만 함께 볼 수 있어요.'
-      : '새 프로젝트는 나만 봐요 — 만든 뒤 [공유]에서 초대한 사람만 함께 볼 수 있어요.';
+      ? '함께 만들어지는 프로젝트는 나만 볼 수 있습니다. 초대한 사람만 함께 볼 수 있습니다.'
+      : '새 프로젝트는 나만 볼 수 있습니다. 만든 뒤 [공유]에서 초대한 사람만 함께 볼 수 있습니다.';
   }
   return auto
-    ? '함께 생기는 프로젝트는 초안인 동안 나만 보고, 작업을 남기면 워크스페이스 전체에 공개돼요.'
-    : '새 프로젝트는 워크스페이스 구성원 모두가 봐요.';
+    ? '함께 생기는 프로젝트는 초안인 동안 나만 보고, 작업을 남기면 워크스페이스 전체에 공개됩니다.'
+    : '새 프로젝트는 워크스페이스 구성원 모두가 봅니다.';
 }
 
 /** 관리탭 설정의 두 선택지 — 이름과 설명. */
 export const ACCESS_MODE_OPTIONS: ReadonlyArray<{ mode: 'invite' | 'open'; title: string; desc: string }> = [
   { mode: 'invite', title: '초대제',
-    desc: '새 프로젝트는 만든 사람만 봅니다. 초대한 사람만 함께 보고, 만든 사람이 «전체 공개» 로 바꾸기 전까지 저절로 공개되지 않습니다.' },
+    desc: '새 프로젝트는 만든 사람만 봅니다. 초대한 사람만 함께 보고, 만든 사람이 [전체 공개]로 바꾸기 전까지 공개되지 않습니다.' },
   { mode: 'open', title: '전체 공개',
     desc: '새 프로젝트는 워크스페이스 전원이 봅니다. 세션 첫 지시로 자동 생성된 초안만 만든 사람이 보다가, 작업을 남기면 자동으로 공개됩니다.' },
 ];

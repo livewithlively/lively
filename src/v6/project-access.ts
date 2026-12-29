@@ -20,6 +20,7 @@ import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { axisOn } from "./visibility-axes.js";
 import { ensureInviteOnlyColumn } from "./project-invite-column.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 export const PROJECT_ACCESS_MODES = ["invite", "open"] as const;
 export type ProjectAccessMode = (typeof PROJECT_ACCESS_MODES)[number];
@@ -38,17 +39,17 @@ export function parseProjectAccessMode(raw: unknown): ProjectAccessMode {
 }
 
 const TTL_MS = 30_000;   // visibility-axes.ts 와 같은 보관 시간 — 다른 프로세스가 바꾼 설정은 이 안에 따라온다
-let cache: { v: ProjectAccessMode; at: number } | null = null;
+const state = perTenantState(() => ({ cache: null as { v: ProjectAccessMode; at: number } | null }));
 const FAIL_HOLD_MS = 3_000;   // 읽기 실패를 붙드는 시간(화면용 읽기만 — fresh 읽기는 늘 다시 읽는다)
 let lastFailLog = 0;
 
 /** 이 워크스페이스의 새 프로젝트 공개 방식. 조회 실패 = 초대제(닫는 쪽 — 머리말). */
 export async function projectAccessMode(opts: { fresh?: boolean } = {}): Promise<ProjectAccessMode> {
-  const now = Date.now();
+  const own = state(), now = Date.now();
   //  fresh — 보관값을 건너뛰고 지금 값을 읽는다. **프로젝트를 만드는 자리**가 쓴다: 관리자가 «전체 공개 → 초대제» 로 바꾼 직후
   //   다른 프로세스가 보관값(30초)으로 프로젝트를 열린 채 만들면 그건 되돌릴 수 없다(누가 봤는지 모른다). 생성은 드물고
   //   한 줄짜리 조회라 매번 읽는 값이 싸다. 화면에 방식을 보여 주는 자리(목록 · 상세 응답)는 보관값으로 충분하다.
-  if (!opts.fresh && cache && now - cache.at < TTL_MS) return cache.v;
+  if (!opts.fresh && own.cache && now - own.cache.at < TTL_MS) return own.cache.v;
   let v: ProjectAccessMode = PROJECT_ACCESS_DEFAULT;
   try {
     const r = await itemsPool.query(`SELECT project_access FROM org_runtime_config WHERE id=1`);
@@ -60,14 +61,14 @@ export async function projectAccessMode(opts: { fresh?: boolean } = {}): Promise
       lastFailLog = now;
       logger.warn({ err: (e as Error)?.message }, "[project-access] 설정 조회 실패 — 초대제로 간주(닫는 쪽)");
     }
-    cache = { v: PROJECT_ACCESS_DEFAULT, at: now - TTL_MS + FAIL_HOLD_MS };
+    own.cache = { v: PROJECT_ACCESS_DEFAULT, at: now - TTL_MS + FAIL_HOLD_MS };
     return PROJECT_ACCESS_DEFAULT;
   }
-  cache = { v, at: now };
+  own.cache = { v, at: now };
   return v;
 }
 
-export function invalidateProjectAccessMode(): void { cache = null; }
+export function invalidateProjectAccessMode(): void { state().cache = null; }
 
 /** 설정 저장. 행이 없는 워크스페이스(처음 저장)면 만든다 — 다른 칸은 컬럼 기본값으로 선다(org/store/runtime-config.ts 의
  *  다른 단일 칸 저장과 같은 문장 꼴). 캐시를 곧바로 버려 이 프로세스의 다음 조회부터 따른다. */

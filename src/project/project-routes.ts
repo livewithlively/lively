@@ -46,6 +46,7 @@ import { logger } from "../log.js";
 import { previewContentType, rangeResponse } from "../files/byte-range.js";   // #5480 — 미리보기 상한 대신 구간 응답
 import { writeZipStream, zipEntryName, ZipAbortedError, type ZipStreamEntry } from "../files/zip-stream.js";   // #6005 폴더 내려받기
 import { projectFoldersUnder, isFolderOrAncestorOf } from "../v6/shared-folder-store.js";
+import { perTenantState } from "../org/tenant-context.js";
 import { uploadEntryOf } from "../ingest/upload-entry.js";   // #4233: 들어온 길(up-sync 훅은 세션 헤더를 싣는다 → AI 가 만든 파일)   // #3787 D: 업로드 마무리는 브라우즈 라우트와 한 함수
 import { bindSessionTask, sessionTaskList, setSessionTaskOrder, taskForProjectSession, taskKickoffPrompt, tasksKickoffPrompt } from "../v6/session-task.js";   // #4084 — 태스크에서 연 세션 · #4135 허브 「태스크에 붙이기」
 
@@ -58,10 +59,10 @@ export const ZIP_MAX_PICKS = 200;
 
 /** 한 사람이 동시에 받는 zip 수(리뷰 N2) — 같은 요청을 여럿 열어 게이트웨이의 압축 · 읽기를 묶어 두지 못하게. 화면은 한 번에 하나만 보낸다. */
 export const ZIP_MAX_PER_USER = 2;
-const zipRunning = new Map<string, number>();
+const zips = perTenantState(() => new Map<string, number>());   // 구성원 id 는 워크스페이스마다 겹친다
 /** 자리를 잡으면 놓는 함수를, 이미 가득이면 null(순수에 가까운 계수기 — 시험이 직접 부른다). */
 export function takeZipSlot(who: string, max = ZIP_MAX_PER_USER): (() => void) | null {
-  const n = zipRunning.get(who) ?? 0;
+  const zipRunning = zips(), n = zipRunning.get(who) ?? 0;
   if (n >= max) return null;
   zipRunning.set(who, n + 1);
   let done = false;

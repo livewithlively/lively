@@ -2,7 +2,7 @@
 //  P 입력 판정(plan.ts) · T 일회용 번호(RFC 6238 시험 벡터) · G 사람 문(gate.ts — DB 를 타지 않는 갈래) · K 칸 고르기(tools.ts)
 //  이게 틀리면: 사이트 칸이 비거나 IP · 내부 이름이 들어가 엉뚱한 곳에 값이 들어가고, 일회용 번호가 틀리고, AI 토큰이 사람 문을 지난다.
 import assert from "node:assert/strict";
-import { MAX_GROUP_MEMBERS, normalizeGroupInput, normalizeHosts, normalizeItemInput, ownerOfScope, urlAllowed } from "./plan.js";
+import { MAX_GROUP_MEMBERS, MAX_PEOPLE, normalizeGroupInput, normalizeHosts, normalizeItemInput, normalizePeople, ownerOfScope, urlAllowed } from "./plan.js";
 import { parseOtpSeed, totpCode } from "./totp.js";
 import { requireVaultHuman, bodyTextOf, HUMAN_ONLY } from "./gate.js";
 import { useLively } from "./lively.js";
@@ -63,6 +63,19 @@ throws(() => normalizeItemInput({ title: "x", hosts: ["github.com"], password: "
   assert.equal(normalizeGroupInput({ name: "a", members: many }, "m0", true).members?.length, MAX_GROUP_MEMBERS);
   throws(() => normalizeGroupInput({ name: "a", members: many }, "alice", true), new RegExp(`${MAX_GROUP_MEMBERS}명`), "P13f 만드는 사람까지 101명이면 거절(100명 경계)");
 }
+{
+  //  P14 — 계정에 붙이는 사람(#6567). 값이 아니라 이름표다 — 꼴 · 수 · 길이만 본다(없는 구성원인지는 routes 가 DB 로).
+  assert.deepEqual(normalizePeople(["member:alice", " name:회사 공용 ".trim(), "member:alice"]), ["member:alice", "name:회사 공용"]);
+  assert.deepEqual(normalizePeople([]), [], "빈 목록 = 모두 뗀다");
+  assert.equal(normalizePeople(Array.from({ length: MAX_PEOPLE }, (_, i) => `name:${i}`)).length, MAX_PEOPLE);
+  assert.equal(normalizePeople([`name:${"가".repeat(40)}`]).length, 1);
+  ok("P14 붙인 사람 — 구성원 · 적은 이름 · 겹치면 하나 · 비우기 · 경계 8명 · 40자");
+  throws(() => normalizePeople(Array.from({ length: MAX_PEOPLE + 1 }, (_, i) => `name:${i}`)), /8명까지/, "P14b 9명은 거절");
+  throws(() => normalizePeople([`name:${"가".repeat(41)}`]), /40자까지/, "P14c 41자는 거절");
+  for (const v of [undefined, null, "name:a", { 0: "name:a" }]) assert.throws(() => normalizePeople(v), /사람 목록/);
+  for (const v of ["alice", "team:3", "member:", "name:  ", "member:a b"]) assert.throws(() => normalizePeople([v]), (e: Error & { status?: number }) => e.status === 400, v);
+  throws(() => normalizePeople(["name:a\nb"]), /줄바꿈/, "P14d 꼴이 다르거나 줄바꿈이 든 이름은 거절");
+}
 assert.equal(urlAllowed("https://github.com/login", ["github.com"]), true);
 assert.equal(urlAllowed("http://github.com/login", ["github.com"]), false);
 assert.equal(urlAllowed("https://evil-github.com/", ["github.com"]), false);
@@ -118,7 +131,7 @@ const req = (headers: Record<string, string> = {}) => ({ method: "GET", path: "/
 // ── K 칸 고르기 ──
 {
   const it = (id: string, title: string): VaultItem => ({ id, owner: "member:a", title, hosts: ["x.com"], ai_policy: "ask", note: null, fields: ["password"],
-    created_by: null, updated_by: null, created_at: null, updated_at: null, last_used_at: null, store: "server", device_key: null, holders: [] });
+    created_by: null, updated_by: null, created_at: null, updated_at: null, last_used_at: null, store: "server", device_key: null, holders: [], people: [] });
   const items = [it("vi_1", "깃허브"), it("vi_2", "GitHub 회사"), it("vi_3", "github 회사")];
   assert.equal(pickItem(items, "vi_2").id, "vi_2");
   assert.equal(pickItem(items, " 깃허브 ").id, "vi_1");
@@ -142,6 +155,15 @@ const req = (headers: Record<string, string> = {}) => ({ method: "GET", path: "/
   assert.deepEqual(bad("INSERT … ON CONFLICT (tenant_id, id) DO UPDATE"), []);
   assert.deepEqual(bad(src("src/vault/enabled.ts")), []);   // tenant_id 를 적은 대상은 통과(실제 파일)
   ok("D1 암호 관리 SQL 에 tenant_id 없는 ON CONFLICT 대상이 없다(검사기 자신도 잡고 · 통과시키는지 확인)");
+}
+
+// ── R 지난 기록 치우기 ──
+{
+  const l = await livelyFor("passwords"), swept: string[] = [];
+  useLively({ ...l, db: { ...l.db, query: async (sql: string) => { if (/^DELETE/.test(sql)) swept.push(l.currentTenant()!.slug); return { rows: [{ id: 1 }], rowCount: 1 }; } } } as unknown as typeof l);
+  const { logUse } = await import("./store.js"), use = { item_id: "i", member_id: "m", session_id: null, field: "password", outcome: "sent" } as const;
+  try { for (const slug of ["a", "b", "a"]) await l.withTenant({ id: `ws-${slug}`, slug }, () => logUse(use)); } finally { useLively(l); }
+  assert.deepEqual(swept, ["a", "b"]); ok("R1 90일 지난 기록은 워크스페이스마다 한 시간에 한 번 치운다");
 }
 
 console.log(`\nvault: ${pass} 단언 통과`);

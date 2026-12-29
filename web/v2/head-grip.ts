@@ -44,7 +44,7 @@ export function headGrip(): HTMLElement {
   const g = el('div', {
     class: 'pn-head-grip', role: 'separator', tabindex: '0', 'aria-orientation': 'horizontal', 'aria-label': '머리 줄 높이',
     'aria-valuemin': String(HEAD_H.min), 'aria-valuemax': String(HEAD_H.max), 'aria-valuenow': String(HEAD_H.def),
-    title: '끌어서 머리 줄 높이를 바꿔요 — 두 번 누르면 기본 높이로',
+    title: '끌어서 위쪽 줄의 높이를 바꿔요. 두 번 누르면 기본 높이로 돌아가요',
   }) as HTMLElement;
   let wrap: HTMLElement | null = null;
   let y0 = 0, h0 = 0, moved = false;

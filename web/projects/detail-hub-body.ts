@@ -47,7 +47,7 @@ export const fillBody: Fill = (ctx, f, body, foot, sub, acts) => {
   const readBox = (): HTMLElement => {
     const r = el('div', { class: 'pjh-read' + (twoCol ? ' cols2' : '') + (!modal && h <= 1 ? ' clip' : '') + (modal ? ' full' : ''), 'data-mscroll': 'body' });
     if (md.trim()) r.append(renderMarkdown(md));
-    else r.append(el('div', { class: 'pjh-stat', style: 'padding:4px 2px', text: '본문이 비어 있습니다 — 편집을 눌러 적으세요.' }));
+    else r.append(el('div', { class: 'pjh-stat', style: 'padding:4px 2px', text: '본문이 비어 있습니다. [편집]을 눌러 적으세요.' }));
     return r;
   };
   let editor: LiveEditor | null = null;
@@ -80,13 +80,17 @@ export const fillBody: Fill = (ctx, f, body, foot, sub, acts) => {
   //  빈 자리 우클릭 — 편집 · 본문 복사(마크다운 원문) · 크게 열기. 편집 중 글 위에서는 브라우저 메뉴가 뜬다(붙여넣기·맞춤법).
   hubCtxSurface((body.closest('.pjh-w') || body) as HTMLElement, () => [
     { label: EDITING.has(pid) ? '편집 끝내기' : '편집', icon: 'pen', run: () => editBtn.click() },
-    md.trim() ? copyRow('본문 복사', md, '본문을 복사했어요') : null,
+    md.trim() ? copyRow('본문 복사', md, '본문을 복사했습니다') : null,
     SEP,
     f.modal ? { label: '닫기', icon: 'x', hint: 'Esc', run: () => ctx.openTool(null) } : { label: '크게 열기', icon: 'window', run: open },
   ], '본문');
   // «갱신 · 안내 칩 · 편집» 줄 — 1×1 은 바닥 단추가 그 역할(자리가 없다). 안내 칩은 1×1 이면 본문 위 한 줄.
   //  #5630 — 격자 위젯에는 이 줄이 없다: «갱신» 은 머리에 이미 있고(두 번 서던 것), [편집] 은 머리의 연필 아이콘, 안내 칩(«첫 지시로 자동 생성»)은 모달에서만 본다.
-  if (modal) textHost.append(el('div', { class: 'pjh-bh' }, el('span', { class: 'pjh-bh-l' }, notesRow()), editBtn));
+  if (modal) {   // 단추 하나가 한 줄을 차지하지 않게 머리에 세운다(#6920)
+    acts.append(editBtn);
+    const row = notesRow();
+    if (row) textHost.append(el('div', { class: 'pjh-bh' }, el('span', { class: 'pjh-bh-l' }, row)));
+  }
   else { editBtn.className = 'pjh-hbtn'; editBtn.setAttribute('aria-label', '본문 편집'); acts.prepend(editBtn); }
   textHost.append(contentHost);
   paintText();
@@ -109,7 +113,7 @@ export const fillBody: Fill = (ctx, f, body, foot, sub, acts) => {
       const text = ta.value.trim(); if (!text) return;
       send.disabled = true; ta.disabled = true;
       try { await api('/api/ui/v6/tasks/' + pid + '/comments', { method: 'POST', body: JSON.stringify({ text }) }); ta.value = ''; ctx.D.invalidate('comments'); ctx.refreshGrid(); }
-      catch (err: any) { toast('전송 실패 — ' + (err && err.message || err), true); send.disabled = false; ta.disabled = false; }
+      catch (err: any) { toast('보내지 못했습니다. ' + (err && err.message || err), true); send.disabled = false; ta.disabled = false; }
     };
     send.onclick = go;
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go(); } });
@@ -138,7 +142,7 @@ export const fillBody: Fill = (ctx, f, body, foot, sub, acts) => {
     const list = el('div', { class: 'pjh-cmt-list', 'data-mscroll': 'cmt' });
     const n = modal ? newest.length : withInline ? 2 : (h <= 1 ? 2 : h * 3);
     for (const c of newest.slice(0, n)) list.append(cmtCard(c, withInline));
-    if (!cs.length) list.append(el('div', { class: 'pjh-stat', text: '아직 코멘트가 없어요.' }));
+    if (!cs.length) list.append(el('div', { class: 'pjh-stat', text: '아직 코멘트가 없습니다.' }));
     cmtHost.append(list);
     if (h >= 2) cmtHost.append(composer());
     markRead(pid, cs);   // 칸에 보였으면 읽은 것 — 섹션 배지와 같은 표식(pjv_cmt_read_<pid>)

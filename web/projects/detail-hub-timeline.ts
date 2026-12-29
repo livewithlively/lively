@@ -17,7 +17,7 @@
 //  종류(기능·수정·문서…)는 점의 색으로만. 사람 순서는 **가장 최근에 일한 사람부터**(많이 한 순이 아니다).
 import { el, personFace, relTime } from '../core.js';
 import { pjvPopover } from './popover.js';
-import { type CtxRow, type Fill, SEP, btn, copyRow, emptyNote, footText, hubCtx, hubIcon, openRouteRow, openSessionRoute } from './detail-hub-kit.js';
+import { type CtxRow, type Fill, SEP, btn, copyRow, emptyNote, footText, hubCtx, hubIcon, openSessionRoute } from './detail-hub-kit.js';
 import { type BoardCol, actWhen, boardCols, boardDays, boardMaxCols, dayKey, dayParts, feedDayHead, peopleByRecency, recentByCol, splitSummary, taskIndex, whenShort } from './detail-hub-model.js';
 
 const TYPE_LABEL: Record<string, string> = { feature: '기능', fix: '수정', decision: '결정', docs: '문서', research: '리서치', review: '검토', chore: '운영', other: '기타' };
@@ -50,7 +50,7 @@ export const fillTimeline: Fill = (ctx, f, body, foot, sub) => {
     const lastTxt = last ? '마지막 ' + relTime(new Date(actWhen(last)).toISOString()) : '';
     sub.textContent = lastTxt;
     if (!sorted.length) {
-      body.append(emptyNote('아직 이 프로젝트의 작업 기록이 없습니다 — 세션이 일을 마치면 누가 무엇을 했는지 여기에 쌓입니다.'));
+      body.append(emptyNote('아직 이 프로젝트의 작업 기록이 없습니다. 세션이 일을 마치면 누가 무엇을 했는지 여기에 기록됩니다.'));
       foot.append(footText('이 프로젝트와 태스크의 작업'));
       if (!modal) foot.append(btn('전체 보기', 'btn-ghost', open));
       return;
@@ -61,16 +61,14 @@ export const fillTimeline: Fill = (ctx, f, body, foot, sub) => {
     const actRows = (a: any): Array<CtxRow | null> => {
       const t = taskOf(a);
       return [
-        { label: '자세히 보기', icon: 'open', run: () => pickInModal(a) },
+        { label: '상세 열기', icon: 'open', run: () => pickInModal(a) },
         t ? { label: '태스크 열기', icon: 'doc', hint: String(t.name || '').slice(0, 18), run: () => openTask(t) } : null,
-        a.session_id ? openRouteRow('이 작업을 한 세션 열기', '#/s/' + encodeURIComponent(String(a.session_id)), 'term') : null,
+        a.session_id ? { label: '세션 열기', icon: 'term', run: () => openSessionRoute(String(a.session_id)) } : null,
         a.external_url ? { label: '바깥 링크 열기', icon: 'open', run: () => { window.open(String(a.external_url), '_blank', 'noopener'); } } : null,
         SEP,
         copyRow('요약 복사', String(a.summary || a.title || '')),
-        a.title && a.title !== a.summary ? copyRow('제목 복사', String(a.title)) : null,
         a.body ? copyRow('설명 복사', String(a.body)) : null,
         a.commit_sha ? copyRow('커밋 복사', String(a.commit_sha)) : null,
-        a.session_id ? copyRow('세션 id 복사', String(a.session_id)) : null,
       ];
     };
 
@@ -94,7 +92,7 @@ export const fillTimeline: Fill = (ctx, f, body, foot, sub) => {
         //  얼굴이 앞에 서면 종류 점이 설 자리가 없다 — 작은 글 앞에 점을 세운다.
         put(el('span', { class: 'pjh-wk-k' }, wo.face ? el('i', { class: 'pjh-ev-dot sm ' + String(a.type || ''), 'aria-hidden': 'true' }) : null, sp.kind || ty || '작업'));
         if (task) {
-          const chip = el('button', { class: 'pjh-tb', type: 'button', title: '태스크: ' + task.name + ' — 누르면 태스크 열기' }, hubIcon('tasks', 11), el('span', { text: task.name }));
+          const chip = el('button', { class: 'pjh-tb', type: 'button', title: '태스크: ' + task.name + '. 누르면 태스크를 엽니다' }, hubIcon('tasks', 11), el('span', { text: task.name }));
           chip.onclick = (e) => { e.stopPropagation(); openTask(task); };
           put(chip);
         }
@@ -122,7 +120,7 @@ export const fillTimeline: Fill = (ctx, f, body, foot, sub) => {
           el('span', { class: 'pjh-bd-faces' }, ...c.ids.slice(0, 3).map((id) => personFace(id, 'pjv-ava', memberName(id)))),
           el('span', { class: 'pjh-bd-pn', text: '그 밖 ' + c.ids.length + '명' }), when ? el('small', { text: when }) : null) as HTMLElement;
       }
-      return el('div', { class: 'pjh-bd-p', title: memberName(c.key) + (when ? ' — 마지막 작업 ' + when : '') },
+      return el('div', { class: 'pjh-bd-p', title: memberName(c.key) + (when ? ' · 마지막 작업 ' + when : '') },
         personFace(c.key, 'pjv-ava', memberName(c.key)), el('span', { class: 'pjh-bd-pn', text: memberName(c.key) }), when ? el('small', { text: when }) : null) as HTMLElement;
     };
 
@@ -270,13 +268,13 @@ export const fillTimeline: Fill = (ctx, f, body, foot, sub) => {
     //  판의 폭 — 모달 안쪽 폭에서 옆 칸과 사이를 뺀 것(옆 칸 폭은 CSS 와 같은 셈: clamp(320, 36%, 440)).
     const inner = Math.min(1320, Math.round(window.innerWidth * 0.96)) - 48;
     const sideW = Math.max(320, Math.min(440, Math.round(inner * 0.36)));
-    const main = !items.length ? el('div', { class: 'pjh-stat', text: '이 조건에 맞는 작업이 없습니다 — 거르기를 풀어 보세요.' })
+    const main = !items.length ? el('div', { class: 'pjh-stat', text: '이 조건에 맞는 작업이 없습니다. 필터를 해제해 보세요.' })
       : view === 'feed' ? feed(items, pickInPlace(wrap, side))
         : board(items, boardMaxCols(inner - sideW - 22), pickInPlace(wrap, side));
     wrap.append(el('div', { class: 'pjh-mmain' }, main), side);
     body.append(toolsRow, wrap);
     paintSide(side, sel);
     foot.append(footText(phone ? (filtered ? '거른 작업 ' + items.length + '건 / 전체 ' + sorted.length + '건' : '작업 ' + sorted.length + '건')
-      : (filtered ? '거른 작업 ' + items.length + '건 / 전체 ' + sorted.length + '건' : '작업 ' + sorted.length + '건') + ' · 이 프로젝트와 그 태스크의 작업 — 줄을 누르면 오른쪽에 속이 섭니다'));
+      : (filtered ? '거른 작업 ' + items.length + '건 / 전체 ' + sorted.length + '건' : '작업 ' + sorted.length + '건') + ' · 이 프로젝트와 그 태스크의 작업입니다. 줄을 누르면 오른쪽에 내용이 열립니다'));
   });
 };

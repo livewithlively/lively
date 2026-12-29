@@ -58,7 +58,7 @@
     --phone-mint-light-ink: #087B65;
     --phone-mint-stroke: #0C9477;
     --phone-mint-badge: color-mix(in srgb, var(--mint) 38%, var(--bg));
-    --phone-mint-dark-ink: #6BE3C2;
+    --phone-mint-dark-ink: #74F2D0;
     --phone-mint-ink: var(--phone-mint-light-ink);
     --phone-mint-ink-alt: color-mix(in srgb, var(--phone-mint-ink) 65%, var(--ink));
     --phone-mint-soft: color-mix(in srgb, var(--mint) 52%, var(--bg));
@@ -90,11 +90,19 @@
   html:root[data-theme="dark"] {
     --phone-mint-ink: var(--phone-mint-dark-ink);
     --phone-mint-stroke: var(--mint);
+    --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg));
+    --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg));
+    --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg));
+    --phone-mint-panel: #0B6B62;
   }
   @media (prefers-color-scheme: dark) {
     html:root:not([data-theme]) {
       --phone-mint-ink: var(--phone-mint-dark-ink);
       --phone-mint-stroke: var(--mint);
+      --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg));
+      --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg));
+      --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg));
+      --phone-mint-panel: #0B6B62;
     }
   }
   /* iOS 기본 단추 글자색과 CSS 변수를 쓰는 단추가 같은 민트 축을 따른다. */
@@ -128,17 +136,6 @@
     --bg-sel: var(--phone-mint-selection);
     --bg-punch: var(--phone-mint-tint);
     --bg-note: var(--phone-mint-wash);
-    --gi-c-chat: var(--phone-accent-text);
-    --gi-c-proj: var(--phone-accent-text);
-    --gi-c-wiki: var(--phone-accent-text);
-    --gi-c-ctx: var(--phone-accent-text);
-    --gi-c-web: var(--phone-accent-text);
-    --gi-c-agent: var(--phone-accent-text);
-    --gi-c-link: var(--phone-accent-text);
-    --gi-c-import: var(--phone-accent-text);
-    --gi-c-lock: var(--phone-accent-text);
-    --gi-c-liv: var(--phone-accent-text);
-    --gi-c-agile: var(--phone-accent-text);
     font-family: "Pretendard", "Apple SD Gothic Neo", "Lively Hangul Fallback", -apple-system, sans-serif;
   }
   html[data-theme="dark"] :is(#v2-root,.v2-pad--phone) {
@@ -195,7 +192,11 @@
   #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden])::after {
     content: ''; flex: 0 0 var(--phone-dock-space); pointer-events: none;
   }
+  /* 탭 막대 자리를 이미 비운 대화 화면은 홈 표시줄 여백을 한 번 더 두지 않는다(#6915). */
+  #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]) .sc-wrap:not(.sc-mode-term) .sc-chat .livc-wrap .livc-compose { padding-bottom: 6px; }
   #v2-root.phone-has-dock.m-side .v2-side { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--phone-dock-space)); }
+  /* 탭 막대가 비운 자리도 목록과 같은 색으로 잇는다 — 목록만 회색이고 그 아래가 흰 띠로 끊겨 보였다(#6915). */
+  #v2-root.phone-has-dock.m-side .v2-side:not(.ws-personal):has(.stu-panel) { background: var(--gray-bg-2); }
   #v2-root.phone-has-dock:is(.ob-ghost,.ob-import,:has(.v2-main > .v2-tabpane:not([hidden]) .sc-mode-term:not(.v2-try *))) {
     --phone-dock-space: 0px;
     & .v2-phone-dock { display: none; }
@@ -604,24 +605,56 @@
   .pjv-proj-card .pjv-list-head-main { flex: 1 1 auto; flex-wrap: wrap; row-gap: 3px; }
   .pjv-proj-card .pjv-list-head-main .pjv-tgroup-label { white-space: normal; overflow-wrap: anywhere; flex: 1 1 55%; min-width: 0; line-height: 1.3; }
   .pjv-proj-card .pjv-list-box > .pjv-tgroup-body { padding: 0 4px; }
-  /* 맥락 관리 — 흐름 지도를 세로 선로로 (외부 앱 ↓ 수집기 ↓ 자료 ↓ 증류기 ↓ 지식 ↓ 주입 ↓ AI 세션). */
-  .cxm-floor { padding: 12px; }
+}
+/* 목록과 나란히 서는 펼친 화면 · 태블릿 세로(900 까지)도 같은 목록이다 — 네 칸을 가로로 세우면 칸이 120px 라 글이 세 글자에서 잘리고 자동 작업 칸이 카드를 덮었다. */
+@media (max-width: 900px) {
+  /* 수집 · 증류 — 흐름 지도를 한 화면에 드는 세로 목록으로(#6920). 저장되는 곳은 카드 한 줄, 그 사이의 자동 작업은 선 위의 한 줄이다.
+     자료 갈래와 최근 지식은 그 카드를 누르면 나오는 화면에 있어 여기서는 뺀다. */
+  .cxm-cap > .cxm-cap-more { display: none; }
+  .cxm-floor, .ctx-board-wrap[data-stage="home"] .cxm-floor { padding: 0; background: none; }
   .cxm-lane { flex-direction: column; overflow-x: visible; }
-  .cxm-st { flex: none; min-width: 0; max-width: none; width: 100%; }
-  .cxm-duct { flex: none; min-width: 0; max-width: none; width: auto; height: auto; min-height: 72px; display: flex; align-items: center; justify-content: center; padding: 22px 0; }
-  .cxm-duct-c { position: static; transform: none; width: 116px; }
-  .cxm-wire { left: calc(50% - 1.5px); right: auto; top: -2px; bottom: -2px; width: 3px; height: auto; }
-  .cxm-wire.is-still { background: repeating-linear-gradient(180deg, var(--line-net-2) 0 8px, transparent 8px 14px); }
+  .cxm-st { flex: none; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 0 12px; box-sizing: border-box; min-width: 0; max-width: none; width: 100%; padding: 12px 14px; }
+  .cxm-st-h { display: contents; }
+  .cxm-st-gi { grid-column: 1; grid-row: 1 / span 2; align-self: center; width: 32px; height: 32px; }
+  .cxm-st-t { grid-column: 2; grid-row: 1; padding-right: 88px; font-size: 16px; line-height: 22px; }
+  .cxm-st-n { grid-column: 2; grid-row: 1; justify-self: end; font-size: 18px; line-height: 22px; }
+  .cxm-st-n small { font-size: 13px; }
+  .cxm-st-more { grid-column: 2; grid-row: 2; margin: 0; padding: 1px 0 0; font-size: 13px; line-height: 19px; font-weight: 500; }
+  .cxm-st-def, .cxm-st-x { display: none; }
+  .cxm-st-x:has(.svc-tile) { grid-column: 2; grid-row: 3; display: block; height: auto; margin: 8px 0 0; padding: 0; border: 0; background: none; }
+  .cxm-svts { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px; height: auto; }
+  .cxm-svts .svc-tile { width: 30px; height: 30px; border-radius: 9px; }
+  .cxm-svts .svc-tile svg { width: 18px; height: 18px; }
+  .cxm-duct { flex: none; display: block; min-width: 0; max-width: none; width: auto; height: auto; min-height: 0; padding: 0; }
+  .cxm-duct-c { position: static; transform: none; display: block; width: auto; }
+  .cxm-wire { left: 29px; right: auto; top: 0; bottom: 0; width: 2px; height: auto; }
+  .cxm-wire.is-still { background: repeating-linear-gradient(180deg, var(--line-net-2) 0 5px, transparent 5px 9px); }
   .cxm-wire.is-flow::after { background: repeating-linear-gradient(180deg, var(--mint) 0 10px, transparent 10px 22px); animation: cxm-flow-v 1.8s linear infinite; }
-  .cxm-arr { right: auto; left: calc(50% - 6.5px); top: auto; bottom: -3px; transform: rotate(90deg); }
-  .cxm-empty { white-space: normal; }
+  .cxm-arr { display: none; }
+  .cxm-mc { flex-flow: row wrap; align-items: center; justify-content: flex-start; gap: 0 8px; box-sizing: border-box; min-height: 52px; padding: 8px 14px 8px 58px; border-radius: 0; background: none; box-shadow: none; text-align: left; }
+  .cxm-mc:hover { box-shadow: none; transform: none; }
+  .cxm-mc.is-sel { box-shadow: none; }
+  .cxm-mc-n { color: var(--ink); font-size: 14px; }
+  .cxm-mc-ic, .cxm-mc-s, .cxm-mc-hint, .cxm-mc-e > .cxm-dot { display: none; }
+  .cxm-mc-p { order: 2; height: auto; margin-left: auto; padding: 0; background: none; font-size: 13px; }
+  .cxm-mc-p.is-ok { color: var(--phone-mint-ink, var(--mint-deep)); }
+  .cxm-mc-p.is-warn { color: var(--warn-ink); }
+  .cxm-mc-p.is-dn { color: var(--muted); }
+  .cxm-mc-e { order: 1; color: var(--muted); font-size: 13px; }
+  .cxr-tl { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .cxr-tl svg { min-width: 600px; }   /* 좁은 화면에서 막대를 줄이면 글자가 읽히지 않는다 — 600(web/context-runs.ts drawW)보다 좁으면 옆으로 밀어 본다(처음엔 «지금» 쪽) */
+  .cxr > .cxr-head { gap: 10px; padding-inline: 12px; }
+  .cxr-stp-lbl { min-width: 126px; padding-inline: 0; }
+  .cxr > .cxr-head > .cxr-sub { order: 4; width: 100%; }   /* 횟수는 둘째 줄 — 한 줄에 다 세우면 「자세히 보기」 혼자 아래로 떨어졌다 */
+  .cxm-mc-x { order: 3; flex: 0 0 100%; margin: 1px 0 0; padding: 0; border: 0; color: var(--warn-ink); font-size: 13px; text-align: left; }
+}
+@media (max-width: 640px) {
   .cxm-cell, .cxm-cell-inbox { flex-wrap: wrap; }
   .cxm-cell-inbox > .btn { width: 100%; justify-content: center; }
   /* 자동 실행 패널(#4172) — 머리는 두 줄로, 줄은 요약을 아래로 내린다(시간 · 로고 · 이름 / 요약). */
   .cxr > .cxr-head { gap: 10px; padding: 12px; }
   .cxr-sched { margin-left: 0; order: 3; width: 100%; flex-wrap: wrap; gap: 4px 12px; }
-  .cxr-tl { padding: 8px 12px 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .cxr-tl svg { min-width: 760px; }   /* 폰에서 막대를 줄이면 글자가 읽히지 않는다 — 옆으로 밀어 본다(처음엔 «지금» 쪽) */
+  .cxr-tl { padding: 8px 12px 0; }
   .cxr-legend { padding: 2px 12px 8px; }
   .cxr-legend .cxr-sp { display: none; }
   .cxr-feed { padding: 2px 4px 6px; }
@@ -760,6 +793,12 @@
   .v2-app-inst--acts:hover .v2-app-inst-open, .v2-app-inst--acts:hover:has(.v2-app-inst-pin.on) .v2-app-inst-open { padding-right: 0; }
   .v2-app-inst--acts:hover .v2-app-inst-pin.on { position: static; margin-right: 5px; }
   .pn-fmore { display: inline-flex; }
+  /* 카드 위 [⋯] — 누르는 자리는 40px, 보이는 것은 미리보기 위에 뜬 작은 동그라미다. 종전엔 네모난 바탕이 미리보기 모서리를 파냈다(#6565). */
+  .pn-fcard .pn-fmore { top: 0; right: 0; width: 40px; height: 40px; background: none; }
+  .pn-fcard .pn-fmore > span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: var(--ink-sub);
+    background: color-mix(in srgb, var(--surface) 90%, transparent); box-shadow: 0 0 0 1px var(--line); }
+  .pn-fcard .pn-fmore:active > span { background: var(--bg-punch); }
+  .pn-fmore-tools .pn-i { width: 22px; height: 22px; }
   .fx-acts { opacity: 1; }
   .pn-arow-x { opacity: 1; }
 }
@@ -811,7 +850,7 @@
     --v2-phone-icon: 22px;
     --v2-phone-touch: 44px;
     /* UIKit 머리줄도 이 computed 값을 읽는다. 상태 영역과 웹 머리줄은 한 색이다.
-       Light #D0F5EB: HSB 163.8°/15.1%/96.1%; Dark #153D33: 165°/65.6%/23.9%. */
+       Light #D0F5EB: HSB 163.8°/15.1%/96.1%; Dark #0B7F6D — 흰 글자 대비 4.9. 옛 #153D33 은 채도가 없어 칙칙한 초록으로 보였다(원준 2026-12-29). */
     --v2-phone-header-bg: #D0F5EB;
     --v2-phone-header-ink: #163C30;
     --v2-phone-header-glass: rgb(255 255 255 / .26);
@@ -819,7 +858,7 @@
     --v2-phone-header-shine: rgb(255 255 255 / .72);
   }
   :root[data-theme="dark"] {
-    --v2-phone-header-bg: #153D33;
+    --v2-phone-header-bg: #0B7F6D;
     --v2-phone-header-ink: #EDF9F4;
     --v2-phone-header-glass: rgb(255 255 255 / .08);
     --v2-phone-header-line: rgb(228 255 245 / .2);
@@ -827,7 +866,7 @@
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme]) {
-      --v2-phone-header-bg: #153D33;
+      --v2-phone-header-bg: #0B7F6D;
       --v2-phone-header-ink: #EDF9F4;
       --v2-phone-header-glass: rgb(255 255 255 / .08);
       --v2-phone-header-line: rgb(228 255 245 / .2);
@@ -988,6 +1027,11 @@
   .sc-wrap > .sc-head:has(.sc-termstat.err:not([hidden])) .sc-pair:not([hidden]) { display: flex; }
   /* 터미널 WKView만 화면 끝까지 그린다. 일반 화면·로그인은 UIKit 안전 영역 아래다. */
   .sc-mode-term > .sc-head { top: calc(6px + max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px))); }
+  /* #6761 — 글자는 화면 맨 위까지 지나가되 시계가 있는 줄에서만 흐려진다(원준 2026-12-23). 시계 색은 앱 테마를 따르므로 막도 터미널이 아니라
+     화면 바탕색이다. 높이는 상태 표시줄 만큼이라 그 줄이 없는 화면(브라우저)에서는 0 이다. 머리줄(z 6) 아래에 깔고 누름은 터미널로 보낸다. */
+  .sc-mode-term::before { content: ''; position: absolute; z-index: 5; top: 0; left: 0; right: 0; height: max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px)); pointer-events: none;
+    background: color-mix(in srgb, var(--bg) 84%, transparent); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+    -webkit-mask-image: linear-gradient(#000 72%, transparent); mask-image: linear-gradient(#000 72%, transparent); }
   .sc-mode-term > .sc-ask,
   .sc-mode-term > .sc-wait,
   .sc-mode-term > .sc-wait[hidden] + .sc-liv-askdock:not(:empty) { margin-top: calc(56px + max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px))); }
@@ -1132,6 +1176,27 @@
 @media (max-width: 640px) {
   .ov-back { box-sizing: border-box; padding-top: calc(12px + var(--v2-phone-overlay-top, 0px)); padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)); }
   .ov-back > .ov-box { box-sizing: border-box; max-height: calc(100dvh - 24px - var(--v2-phone-overlay-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; }
+  /* 세션 목록의 도구 줄 — 거르개는 옆으로 굴리고 [찾기] [새 세션] [⋯] 은 오른쪽 끝에 늘 보인다(#6915 — 화면 밖으로 잘렸다). */
+  .v2-sa:not(.v2-wk) > .v2-sa-tools .sp { display: none; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > :is(.v2-sa-tb.ic, .v2-sa-q, .v2-sa-new, .v2-sa-new ~ *) { position: sticky; z-index: 1; flex: none; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-tb.ic { right: 88px; background: var(--bg); margin-left: auto; box-shadow: 0 0 0 5px var(--bg); }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-q { right: 88px; width: 156px; background: var(--bg); margin-left: auto; box-shadow: 0 0 0 5px var(--bg); }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-new { z-index: 2; right: 46px; padding: 0 10px; box-shadow: 0 0 0 7px var(--bg); }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-new span { display: none; }
+  .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-new ~ * { right: 0; background: var(--bg); }
+  /* 곁칸의 [새 탭] 은 줄보다 키가 커서 위로 밀려 잘렸다. */
+  .pn-tabtail > .pn-blank-new { height: 32px; align-self: center; }
+  /* 화면이 끊긴 세션은 글이 떠 있는 머리줄 뒤에서 시작했다. */
+  .sc-wrap:not(.sc-mode-term) > .sc-head--big ~ .sc-chat .livc-list { padding-top: 60px; }
+  .sc-wrap:not(.sc-mode-term) > .sc-head--big:is([data-term="wait"], [data-term="err"], [data-term="end"]):has(> .sc-pair:not([hidden])) ~ .sc-chat .livc-list { padding-top: 114px; }   /* [화면 복구] 줄이 보일 때만(위 .sc-pair 규칙과 같은 조건) */
+  .sc-wrap:not(.sc-mode-term) > .sc-head--big ~ :is(.sc-ask, .sc-wait):not([hidden]) ~ .sc-chat .livc-list { padding-top: 0; }   /* 안내 줄이 이미 머리줄 아래로 내려와 있다 */
+  .v2set-row { flex-wrap: wrap; row-gap: 4px; }
+  .v2set-row > .v2set-t { flex: 1 0 auto; max-width: 100%; }
+  .pjv-table-mode .pjv-trow { height: auto; }
+  /* 표 보기의 줄 번호는 왼쪽 여백에 세운다 — 번호가 둘째 줄의 들여쓰기 자리를 차지해 마감 · 우선순위가 제목보다 왼쪽에서 시작했다(#6915). */
+  .pjv-proj-card .pjv-table-mode .pjv-flat-body > .pjv-proj-wrap > .pjv-proj-row { position: relative; padding-left: 30px; }
+  .pjv-proj-card .pjv-table-mode .pjv-flat-body > .pjv-proj-wrap > .pjv-proj-row::before { position: absolute; left: 0; top: 8px; width: 24px; height: 23px; border-right: 0; }
+  .v2-app:has(> .v2-frame[data-app-key="system"]) > .v2-frame-h { padding-left: 8px; }   /* 액자 안 본문의 왼쪽 시작선과 맞춘다 */
   .ov-box.v2-def-box { display: flex; flex-direction: column; overflow: hidden; }
   .v2-def-box > .ov-head, .v2-def-acts { flex: none; }
   .v2-def-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -1160,3 +1225,8 @@
 .v2-share-sp { flex: none; width: 64px; }
 .v2-share .v2-dest-grid { margin-top: 8px; }
 .v2-share-notice { min-height: 100vh; min-height: 100dvh; }
+/* 프로젝트 보기 도구 줄 — 아이폰 듀오 안쪽(내용 567폭)에서 맨 끝 톱니가 9px 잘렸다(#6915). 높이 44 는 지키고 폭만 줄인다. */
+@media (min-width: 541px) and (max-width: 640px) { .pjv-board-toolbar .pjv-tb-btn:not(.pjv-tb-pill, .pjv-draft-toggle) { min-width: 38px; width: 38px; } }
+/* 길게 누르면 라이블리 메뉴 하나만 뜬다 — 아이폰은 링크에 제 미리보기를 띄우고 손가락을 가져가 우리 메뉴를 막는다(#6565, ctx-registry.ts 의 longPress). */
+a[href] { -webkit-touch-callout: none; }
+@media (hover: none) { .v2-phone-home-session, .v2-home-app { -webkit-user-select: none; user-select: none; } }

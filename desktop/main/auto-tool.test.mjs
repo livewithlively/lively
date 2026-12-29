@@ -380,7 +380,7 @@ test("C1 · C2 · N1 (#6004) 밟는 줄은 명령어 · 작업 폴더 · 웹에�
 
 test("C3 ★ 확인 창 — 한 줄로 무엇이 되는지만(작은 부연 글 없음) · [나중에] 없음 · 앱에서 로그인했으면 [설정하기] 하나", () => {
   const own = autoToolConfirmSpec({ canCancel: false });
-  assert.deepEqual(own.buttons, ["설정하기"], "앱의 [계속하기] 로 로그인했는데 미룰 단추가 있다");
+  assert.deepEqual(own.buttons, ["설정하기"], "앱의 [로그인하기] 로 로그인했는데 미룰 단추가 있다");
   assert.deepEqual([own.defaultId, own.cancelId], [ANSWER_INSTALL, ANSWER_INSTALL]);
   assert.equal(own.message, "이 PC에서 라이블리 AI를 쓸 수 있게 설정합니다");
   assert.equal(own.detail, undefined, "작은 부연 글이 있다");
@@ -406,6 +406,15 @@ test("D1 워크스페이스 화면을 실은 뒤에 설치를 권한다 — 입�
   const load = fn.indexOf("await appWin.loadURL(exchange.href);"), kick = fn.indexOf("kickAutoTool();");
   assert.ok(load > 0 && kick > load, "화면을 싣기 전에 걸거나 걸지 않는다");
   assert.ok(!/await\s+kickAutoTool\(\)/.test(fn), "입장이 설치가 끝나길 기다린다");
+});
+test("D1b ★ 화면이 스스로 새로고침해 첫 싣기가 밀린 것(ERR_ABORTED)은 입장 실패가 아니다 — 계정 홈으로 되돌리지 않고 이어 간다", () => {
+  const fn = fnOf("async function enterWorkspaceInApp(");
+  const at = fn.indexOf("await appWin.loadURL(exchange.href);"), caught = fn.slice(at, fn.indexOf("resetNotifyBinding();", at));
+  assert.match(caught, /catch \(e\) \{[\s\S]*if \(!loadReplaced\(e\)\) throw e;/, "밀린 싣기를 실패로 던진다 — 「라이블리 화면을 열지 못했습니다」 창이 뜬다");
+  assert.match(caught, /if \(superseded\(\) \|\| !appWin \|\| appWin\.isDestroyed\(\)\) throw enterError\("superseded"/, "닫힌 창이나 뒤의 입장을 이어 만진다");
+  const src = main.slice(main.indexOf("const loadReplaced = ")); const loadReplaced = new Function(src.slice(0, src.indexOf("\n")) + " return loadReplaced;")();
+  assert.equal(loadReplaced(Object.assign(new Error("ERR_ABORTED (-3) loading 'https://x/'"), { code: "ERR_ABORTED", errno: -3 })), true);
+  for (const e of [Object.assign(new Error("ERR_FAILED (-2)"), { code: "ERR_FAILED", errno: -2 }), Object.assign(new Error("x"), { code: "ERR_CONNECTION_REFUSED", errno: -102 }), new Error("x"), null]) assert.equal(loadReplaced(e), false);
 });
 test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이다 — 사실은 그때 다시 재고, 깔 때는 도구 목록이 비고 줄은 firstRunRows 다", () => {
   const at = main.indexOf("const autoTool = createAutoTool({");
@@ -467,7 +476,7 @@ test("D7 ★ [취소] 를 줄 판 — 앱의 로그인(loginStart)이면 없음 
   assert.ok(plant > 0 && ok > plant && mark > ok, "세션을 심고 확인하기 전에 «앱에서 로그인함» 으로 적는다");
   assert.equal(main.split("accountByApp = true;").length - 1, 1, "앱의 로그인 말고도 [취소] 를 빼는 자리가 있다");
   const dl = fnOf("async function routeDeepLink(");
-  const before = dl.indexOf("const before = state.accountLoggedIn ? accountEmail : null;"), sw = dl.indexOf("await switchAccountSession(x.session);");
+  const before = dl.indexOf("const before = state.accountLoggedIn ? accountEmail : null;"), sw = dl.indexOf("await switchAccountSession(x.session,");
   assert.ok(before > 0 && sw > before, "링크가 계정을 바꾸기 전의 계정을 적어 두지 않는다");
   assert.match(dl, /if \(!before \|\| before\.toLowerCase\(\) !== String\(x\.account\.email \|\| ""\)\.toLowerCase\(\)\) \{ accountByApp = false;/, "링크가 들여온 계정에 [취소] 없이 묻는다");
   assert.match(main, /if \(!next\.accountLoggedIn && selectedGatewayUrl\) \{[^\n]*accountByApp = false;/, "로그아웃 뒤에도 앱 로그인으로 친다");

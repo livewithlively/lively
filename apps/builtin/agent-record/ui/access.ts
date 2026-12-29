@@ -7,8 +7,8 @@
 import { ACCOUNTS, type AccountsView, api, assignNote, BRAND, hasScope, type Provider } from '@lively/shell';
 import { confirmDialog, el, replaceKids, toast } from '@lively/ui';
 import {
-  ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, WITH_COMPUTER_NOTE,
-  accountSteps, assetGroups, assetWhy, availabilityLine, carried, choiceDone, choiceLabel, choicesOf, deadlineText, grantLine,
+  AGENT_RULE_CHOICES, WITH_COMPUTER_NOTE,
+  accountSteps, askFrom, askHead, assetGroups, assetWhy, availabilityLine, carried, choiceDone, choiceLabel, choicesOf, deadlineText, forSponsor, grantLine,
 } from './access-model.js';
 import { cardHead, chip, dot, empty, errText, head, sel, send, tile } from './atoms.js';
 
@@ -35,7 +35,7 @@ export function accessCard(x: J, redraw: () => void): HTMLElement {
         redraw();
       } catch (e) {
         //  그사이 다른 화면이나 메신저에서 정했거나 기한이 지났으면 다시 읽어 맞춘다.
-        toast(errText(e), true);
+        toast('처리하지 못했어요. ' + errText(e), true);
         if (['already', 'expired'].includes((e as { body?: { code?: string } })?.body?.code ?? '')) redraw();
         else for (const other of buttons) other.disabled = false;
       }
@@ -43,10 +43,11 @@ export function accessCard(x: J, redraw: () => void): HTMLElement {
     return b;
   });
   return el('article', { class: 'ag-judge ag-access' },
-    cardHead(x.confirm ? '본인 확인' : ACCESS_KIND_LABEL[x.kind] ?? '권한 요청', `${x.agent?.name ?? ''} · ${x.requester ?? ''} 님의 부탁`, x.askedAt),
+    cardHead(askHead(x), askFrom(x), x.askedAt),
     el('h3', {}, x.title),
-    x.detail ? el('p', {}, x.detail) : x.reason ? el('p', {}, `이유 — ${x.reason}`) : null,
+    x.detail ? el('p', {}, x.detail) : x.reason ? el('p', {}, `이유: ${x.reason}`) : null,
     el('p', { class: 'ag-mute' }, [x.audienceText, deadlineText(x.expiresAt, Date.now())].filter(Boolean).join('. ')),
+    forSponsor(x) ? el('p', { class: 'ag-mute' }, '허용하면 에이전트의 이름으로 바로 해요.') : null,
     x.choices?.includes('always') ? el('p', { class: 'ag-mute' }, '계속 허용을 고르면 이 에이전트의 손발 설정에 더해져요.') : null,
     el('div', { class: 'ag-judge-f' }, buttons));
 }
@@ -55,7 +56,7 @@ export function accessCard(x: J, redraw: () => void): HTMLElement {
 export function grantList(grants: J[], redraw: () => void, showAgent: boolean): HTMLElement {
   return el('div', { class: 'ag-list' }, grants.map((g) => {
     const b = el('button', { class: 'ag-btn', type: 'button' }, '거두기') as HTMLButtonElement;
-    b.addEventListener('click', () => void send(b, '/api/ui/record/access/revoke', { grant_id: g.id }, '거뒀어요. 다음 도구 호출부터 막혀요', redraw));
+    b.addEventListener('click', () => void send(b, '/api/ui/record/access/revoke', { grant_id: g.id }, '허용을 취소했어요. 다음 도구 호출부터 쓸 수 없어요', redraw));
     return el('div', { class: 'ag-li ag-grant' }, dot('live'),
       el('span', {}, el('strong', {}, g.title), el('small', {}, [showAgent ? g.agent?.name : null, grantLine(g, Date.now())].filter(Boolean).join(' · ')), el('small', {}, g.audienceText)), b);
   }));
@@ -69,7 +70,7 @@ export function grantsTile(o: J): HTMLElement {
   };
   void draw();
   return tile('', head('잠시 열어 준 권한', 'lock', ''),
-    el('p', { class: 'ag-mute' }, '이번 일이나 한 대화에만 허용한 것이에요. 기한이 지나면 저절로 끝나고, 거두면 다음 도구 호출부터 막혀요.'), slot);
+    el('p', { class: 'ag-mute' }, '이번 일이나 한 대화에만 허용한 것이에요. 기한이 지나면 자동으로 끝나고, 취소하면 다음 도구 호출부터 쓸 수 없어요.'), slot);
 }
 
 // ── 실행 계정 ───────────────────────────────────────────────────────────────────────────────────
@@ -95,7 +96,7 @@ export function accountTile(o: J): HTMLElement {
       sw.addEventListener('change', async () => {
         sw.disabled = true;
         try { await post(agentPath(key, 'account/keys'), { on: sw.checked }); toast(sw.checked ? '켰어요. 구독을 쓸 수 없을 때 API 키로 돌아요' : '껐어요. 구독을 쓸 수 없으면 멈추고 알려요'); }
-        catch (e) { toast(errText(e), true); }
+        catch (e) { toast('설정을 바꾸지 못했어요. ' + errText(e), true); }
         void draw();
       });
       return sw;
@@ -107,9 +108,9 @@ export function accountTile(o: J): HTMLElement {
   const pick = async (d: J, box: HTMLElement, opener: HTMLButtonElement): Promise<void> => {
     let v: AccountsView;
     opener.disabled = true;
-    try { v = await api(ACCOUNTS) as AccountsView; } catch (e) { toast(errText(e), true); return; } finally { opener.disabled = false; }
+    try { v = await api(ACCOUNTS) as AccountsView; } catch (e) { toast('계정 목록을 불러오지 못했어요. ' + errText(e), true); return; } finally { opener.disabled = false; }
     const p = d.provider as Provider, has = new Set(((d.assigned ?? []) as J[]).filter((x) => x.state?.code !== 'changed').map((x) => x.id)), list = v.mine.filter((x) => x.provider === p && !has.has(x.id) && x.state !== 'none' && x.state !== 'login');
-    if (!list.length) { toast(v.mine.some((x) => has.has(x.id)) ? '내 계정은 이미 할당했어요' : `먼저 환경설정의 «AI 계정»에서 ${BRAND[p]}에 로그인해 주세요`, true); return; }
+    if (!list.length) { toast(v.mine.some((x) => has.has(x.id)) ? '내 계정은 이미 할당했어요' : `먼저 환경설정의 [AI 계정]에서 ${BRAND[p]}에 로그인해 주세요`, true); return; }
     const which = list.length > 1 ? sel(list.map((x) => ({ value: x.id, label: `내 ${x.name || BRAND[p]}` })), list[0]!.id, '할당할 내 계정') : null;
     const close = (): void => { replaceKids(box); opener.focus(); };
     const go = button('할당', (b) => void send(b, `${ACCOUNTS}/assign`, { id: which?.value ?? list[0]!.id, agent: key }, `내 ${BRAND[p]}를 할당했어요`, () => void draw()), 'primary');
@@ -128,8 +129,8 @@ export function personalUseTile(o: J): HTMLElement {
   box.addEventListener('change', async () => {
     const on = box.checked;
     box.disabled = true;
-    try { await post(agentPath(key, 'personal-use'), { on }); toast(on ? '켰어요. 1:1 대화에서 내가 볼 수 있는 자료를 읽어요' : '껐어요. 하던 일도 다음 도구 호출부터 막혀요'); }
-    catch (e) { box.checked = !on; toast(errText(e), true); }
+    try { await post(agentPath(key, 'personal-use'), { on }); toast(on ? '켰어요. 1:1 대화에서 내가 볼 수 있는 자료를 읽어요' : '껐어요. 하던 일도 다음 도구 호출부터 쓸 수 없어요'); }
+    catch (e) { box.checked = !on; toast('설정을 바꾸지 못했어요. ' + errText(e), true); }
     finally { box.disabled = false; }
   });
   return tile('', head('내 권한으로 읽기', 'eye', ''),
@@ -153,7 +154,7 @@ export function assetsTile(o: J): HTMLElement {
       pick?.addEventListener('change', async () => {
         pick.disabled = true;
         try { await post('/api/ui/org/harness-rules', { asset_kind: r.kind, asset_id: r.id, subject_kind: 'agent', subject_id: key, rule: pick.value || null }); toast('바꿨어요. 다음 실행부터 적용돼요'); await draw(); }
-        catch (e) { pick.value = r.own_rule ?? ''; pick.disabled = false; toast(errText(e), true); }
+        catch (e) { pick.value = r.own_rule ?? ''; pick.disabled = false; toast('설정을 바꾸지 못했어요. ' + errText(e), true); }
       });
       return el('div', { class: `ag-li ag-asset${r.on ? '' : ' off'}` }, dot(carried(r) ? 'live' : r.on ? 'watch' : r.rule === 'forbid' ? 'bad' : 'off'),
         el('span', { title: String(r.description ?? '') }, el('strong', {}, r.label), el('small', {}, assetWhy(r))), pick);
@@ -162,8 +163,8 @@ export function assetsTile(o: J): HTMLElement {
     replaceKids(slot,
       groups.length ? groups.map((g) => el('details', { class: 'ag-asset-g', ...(g.on && g.rows.length <= 6 ? { open: '' } : {}) }, el('summary', {}, g.label, chip(`${g.on}개 받음`), g.idle ? el('small', { class: 'ag-mute' }, `배정했지만 실리지 않는 것 ${g.idle}개`) : null, g.rows.length > g.on + g.idle ? el('small', { class: 'ag-mute' }, `받지 않는 것 ${g.rows.length - g.on - g.idle}개`) : null),
         el('div', { class: 'ag-list' }, g.rows.map(row)))) : empty('배정할 수 있는 것이 없어요.'),
-      tools.forbid?.length ? el('p', { class: 'ag-mute' }, `금지한 도구 — ${tools.forbid.join(' · ')}`) : null,
-      tools.on?.length ? el('p', { class: 'ag-mute' }, `손발 설정과 별개로 배정한 도구 — ${tools.on.join(' · ')}`) : null);
+      tools.forbid?.length ? el('p', { class: 'ag-mute' }, `금지한 도구: ${tools.forbid.join(' · ')}`) : null,
+      tools.on?.length ? el('p', { class: 'ag-mute' }, `도구 설정과 별개로 배정한 도구: ${tools.on.join(' · ')}`) : null);
   };
   void draw();
   return tile('', head('받는 것', 'layers', ''),

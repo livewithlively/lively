@@ -104,10 +104,10 @@ export function runTile(r: { svc: string | null; glyph: string }, sm = false): H
 const num = (v: number | null): HTMLElement => (v ? el('b', { class: 'num', text: String(v) }) : el('span', { class: 'is-z num', text: '0' }));
 /** 줄 요약 — 수집: 새 자료·바뀐 자료 / 증류: 읽은 → 새 지식·고친 지식 / 카테고리 붙이기: 읽은 → 붙임 / 실패: 사정. */
 export function runSummary(r: AutoRun): HTMLElement {
-  if (!r.ok) return el('span', { class: 'cxr-s is-fail' }, el('i', { class: 'cxr-xm', 'aria-hidden': 'true', text: '✕' }), '실패 · ' + String(r.err || '').split(' — ')[0].slice(0, 60));
+  if (!r.ok) return el('span', { class: 'cxr-s is-fail' }, el('i', { class: 'cxr-xm', 'aria-hidden': 'true', glyph: '✕' }), '실패 · ' + String(r.err || '').split(' — ')[0].slice(0, 60));
   if (r.kind === 'c') return el('span', { class: 'cxr-s' }, el('span', {}, '새 자료 ', num(r.n), ' · 바뀐 자료 ', num(r.mo)));
-  if (r.lane === 'category') return el('span', { class: 'cxr-s' }, el('span', {}, '읽은 지식 ', num(r.read)), el('span', { class: 'cxr-ar', text: '→' }), el('span', {}, '카테고리 붙임 ', num(r.mo)));
-  return el('span', { class: 'cxr-s' }, el('span', {}, '읽은 자료 ', num(r.read)), el('span', { class: 'cxr-ar', text: '→' }), el('span', {}, '새 지식 ', num(r.n), ' · 고친 지식 ', num(r.mo), ...(r.credits ? [' · ', num(Math.round(r.credits)), ' 크레딧'] : [])));
+  if (r.lane === 'category') return el('span', { class: 'cxr-s' }, el('span', {}, '읽은 지식 ', num(r.read)), el('span', { class: 'cxr-ar', glyph: '→' }), el('span', {}, '카테고리 붙임 ', num(r.mo)));
+  return el('span', { class: 'cxr-s' }, el('span', {}, '읽은 자료 ', num(r.read)), el('span', { class: 'cxr-ar', glyph: '→' }), el('span', {}, '새 지식 ', num(r.n), ' · 고친 지식 ', num(r.mo), ...(r.credits ? [' · ', num(Math.round(r.credits)), ' 크레딧'] : [])));
 }
 export const kindTag = (k: RunKind): HTMLElement => el('span', { class: 'cxr-kt' + (k === 'd' ? ' is-d' : ''), text: k === 'c' ? '수집기' : '증류' });
 
@@ -177,12 +177,12 @@ export function calendarPop(anchor: HTMLElement, opt: { range: boolean; sel: [nu
       });
       grid.append(btn);
     }
-    const nav = (n: number): HTMLElement => { const bt: HTMLElement = el('button', { type: 'button', text: n < 0 ? '‹' : '›', 'aria-label': n < 0 ? '이전 달' : '다음 달' }); bt.addEventListener('click', () => { view.setMonth(view.getMonth() + n); render(); }); return bt; };
+    const nav = (n: number): HTMLElement => { const bt: HTMLElement = el('button', { type: 'button', glyph: n < 0 ? '‹' : '›', 'aria-label': n < 0 ? '이전 달' : '다음 달' }); bt.addEventListener('click', () => { view.setMonth(view.getMonth() + n); render(); }); return bt; };
     pop.replaceChildren(
       ...presets.map(([label, s, e]) => {
         const s0 = addDays(t0, -s), e0 = addDays(t0, -e);
         const on = a === s0 && b === e0;
-        const bt: HTMLElement = el('button', { type: 'button', class: 'cxr-pr' }, el('span', { class: 'ck', text: on ? '✓' : '' }), label,
+        const bt: HTMLElement = el('button', { type: 'button', class: 'cxr-pr' }, el('span', { class: 'ck', glyph: on ? '✓' : '' }), label,
           el('small', { text: s === e ? sd(s0) : sd(s0) + ' – ' + sd(e0) }));
         bt.addEventListener('click', () => { opt.onPick(s0, e0); close(); });
         return bt;
@@ -191,7 +191,7 @@ export function calendarPop(anchor: HTMLElement, opt: { range: boolean; sel: [nu
       el('div', { class: 'cxr-cal' },
         el('div', { class: 'cxr-cal-h' }, nav(-1), el('b', { text: y + '년 ' + (mo + 1) + '월' }), nav(1)),
         grid,
-        el('div', { class: 'cxr-cal-f' }, el('span', { text: opt.range ? (picking ? '끝 날짜를 누르세요' : '시작일 → 끝일 순으로') : '누르면 그날로 가요' }), el('span', { class: 'r', text: '최근 30일' }))));
+        el('div', { class: 'cxr-cal-f' }, el('span', { text: opt.range ? (picking ? '끝 날짜를 누르세요' : '시작일, 끝일 순으로') : '누르면 그날로 갑니다' }), el('span', { class: 'r', text: '최근 30일' }))));
   };
   render();
   close = placePop(pop, anchor);
@@ -203,7 +203,7 @@ export function menuPop<T>(anchor: HTMLElement, items: Array<{ value: T; label: 
   let close = (): void => {};
   for (const it of items) {
     const bt: HTMLElement = el('button', { type: 'button', class: 'cxr-pr', role: 'option', 'aria-selected': String(it.value === cur) },
-      el('span', { class: 'ck', text: it.value === cur ? '✓' : '' }), it.icon || null, el('span', { class: 'lbl', text: it.label }), it.note ? el('small', { text: it.note }) : null);
+      el('span', { class: 'ck', glyph: it.value === cur ? '✓' : '' }), it.icon || null, el('span', { class: 'lbl', text: it.label }), it.note ? el('small', { text: it.note }) : null);
     bt.addEventListener('click', () => { onPick(it.value); close(); });
     pop.append(bt);
   }
@@ -211,20 +211,24 @@ export function menuPop<T>(anchor: HTMLElement, items: Array<{ value: T; label: 
 }
 
 // ── 시간 막대 ─────────────────────────────────────────────────────────────
-const W = 1200, GUT = 52, PADR = 44, Y = { c: 22, d: 60 } as const, HH = 100;
+const GUT = 52, PADR = 44, Y = { c: 22, d: 60 } as const, HH = 100;
+/** 그리는 폭 — svg 는 화면 폭에 맞춰 줄어든다. 좁은 화면에서 1200 을 줄이면 11px 글자가 7px 로 찍히므로 처음부터 좁게 그린다(#6920). */
+const drawW = (): number => (innerWidth <= 900 ? 600 : 1200);
 
 /** 하루 — 실행마다. 겹칠 때 읽히는 순서로(바뀐 것 없음 → 바뀐 실행 → 실패). 오늘이면 «지금» 선. */
 export function dayTimeline(runs: AutoRun[], d0: number, onRun: (r: AutoRun) => void): HTMLElement {
+  const W = drawW();
   const now = Date.now(), end = addDays(d0, 1);
   const lastT = end > now ? now + 4 * MIN : end;
   const first = runs.length ? Math.max(d0, Math.min(...runs.map((r) => r.t)) - 20 * MIN) : d0;
   const from = Math.min(first, lastT - 6 * 36e5);
   const x = (t: number): number => GUT + ((t - from) / Math.max(1, lastT - from)) * (W - GUT - PADR);
   const svg: SVGElement = sv('svg', { viewBox: `0 0 ${W} ${HH}`, role: 'img', 'aria-label': mdw(d0) + ' 자동 실행' });
-  const hr = 36e5;
+  const hr = 36e5, sparse = x(hr) - x(0) < 28;   // 칸이 좁으면 시각은 짝수 시에만 적는다 — 옆 글자와 붙는다
   for (let t = Math.ceil(from / hr) * hr; t <= lastT; t += hr) {
-    const gx = x(t);
-    svg.append(sv('line', { class: 't-grid', x1: gx, x2: gx, y1: 6, y2: HH - 22 }), sv('text', { class: 't-axis', x: gx, y: HH - 6, 'text-anchor': 'middle' }, new Date(t).getHours() + '시'));
+    const gx = x(t), h = new Date(t).getHours();
+    svg.append(sv('line', { class: 't-grid', x1: gx, x2: gx, y1: 6, y2: HH - 22 }));
+    if (!sparse || h % 2 === 0) svg.append(sv('text', { class: 't-axis', x: gx, y: HH - 6, 'text-anchor': 'middle' }, h + '시'));
   }
   const byId = new Map(runs.map((r) => [r.key, r]));
   for (const k of ['c', 'd'] as const) {
@@ -261,6 +265,7 @@ export function dayTimeline(runs: AutoRun[], d0: number, onRun: (r: AutoRun) => 
 
 /** 여러 날 — 날마다 점 하나. 크기 = 그 기간 안에서 가장 바쁜 날 대비 √(면적이 양에 비례) · 칸 폭을 넘지 않게. 주말은 옅게. */
 export function daysTimeline(days: DayAgg[], from0: number, to0: number, onDay: (d0: number) => void): HTMLElement {
+  const W = drawW();
   const nDays = Math.round((to0 - from0) / DAY) + 1;
   const end = addDays(to0, 1);
   const x = (t: number): number => GUT + ((t - from0) / (end - from0)) * (W - GUT - PADR);
@@ -322,8 +327,8 @@ export interface RunsPanel { root: HTMLElement; setFilter(f: RunFilter): void; /
 export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => void } = {}): RunsPanel {
   const st = { period: 'day' as Period, end: today0(), f: 'all' as RunFilter, seq: 0 };
   const root: HTMLElement = el('section', { class: 'cxr', 'data-f': 'all', 'aria-label': '자동 실행' });
-  const prev: HTMLButtonElement = el('button', { type: 'button', class: 'cxr-stp', 'aria-label': '이전', text: '‹' });
-  const next: HTMLButtonElement = el('button', { type: 'button', class: 'cxr-stp', 'aria-label': '다음', text: '›' });
+  const prev: HTMLButtonElement = el('button', { type: 'button', class: 'cxr-stp', 'aria-label': '이전', glyph: '‹' });
+  const next: HTMLButtonElement = el('button', { type: 'button', class: 'cxr-stp', 'aria-label': '다음', glyph: '›' });
   const lbl: HTMLButtonElement = el('button', { type: 'button', class: 'cxr-stp-lbl', 'aria-haspopup': 'dialog' });
   const seg: HTMLElement = el('div', { class: 'cxr-seg', role: 'tablist', 'aria-label': '기간' }, el('span', { class: 'cxr-seg-ind', 'aria-hidden': 'true' }));
   for (const [p, label] of [['day', '하루'], ['week', '7일'], ['month', '30일']] as Array<[Period, string]>) {
@@ -332,7 +337,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
     seg.append(b);
   }
   const sub: HTMLElement = el('span', { class: 'cxr-sub' });
-  const more: HTMLAnchorElement = el('a', { class: 'cxr-more-link', text: '자세히 보기 →' });
+  const more: HTMLAnchorElement = el('a', { class: 'cxr-more-link', text: '자세히 보기' });
   root.append(el('div', { class: 'cxr-head' }, el('b', { class: 'cxr-h', text: '자동 실행' }), el('div', { class: 'cxr-stepper' }, prev, lbl, next), seg, sub, more));
   const body: HTMLElement = el('div', { class: 'cxr-body' });
   const stc = (pipeline && pipeline.stages) || {};
@@ -345,7 +350,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
   const legend: HTMLElement = el('div', { class: 'cxr-legend' },
     lgBtn('all', '전체'), lgBtn('c', '수집기'), lgBtn('d', '증류'), el('span', { class: 'cxr-lsep', 'aria-hidden': 'true' }),
     el('span', {}, el('i', { class: 'cxr-lz', 'aria-hidden': 'true' }), '바뀐 것 없음'),
-    el('span', {}, el('i', { class: 'cxr-xm', 'aria-hidden': 'true', text: '✕' }), '실패'),
+    el('span', {}, el('i', { class: 'cxr-xm', 'aria-hidden': 'true', glyph: '✕' }), '실패'),
     el('span', { class: 'cxr-sched', title: '자동 실행 주기' },
       el('span', { class: 'is-c' }, '수집 ' + jobText(stc.collect?.job)), el('span', { class: 'is-d' }, '증류 ' + jobText(stc.distill?.job))),
     hint);
@@ -369,12 +374,13 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
     seg.querySelectorAll('button').forEach((b) => b.classList.toggle('is-on', b.getAttribute('data-p') === st.period));
     paintSeg();
     const r = relDay(st.end);
-    lbl.replaceChildren(document.createTextNode(st.period === 'day' ? mdw(st.end) : md(s) + ' – ' + md(st.end)));
+    const d1 = innerWidth <= 640 ? sd : md;   // 휴대폰에서는 「12월 23일 – 12월 29일」 이 양쪽 화살표를 덮는다
+    lbl.replaceChildren(document.createTextNode(st.period === 'day' ? mdw(st.end) : d1(s) + ' – ' + d1(st.end)));
     if (st.period === 'day' ? !!r : st.end === t0) lbl.append(el('small', { text: st.period === 'day' ? r! : '오늘까지' }));
     next.disabled = st.end >= t0;
     prev.disabled = addDays(s, -1) < addDays(t0, -(KEEP_DAYS - 1));
     more.href = runsHref({ from: s, to: st.end, kind: st.f });
-    hint.textContent = st.period === 'day' ? '점이 클수록 많이 바뀌었어요 · 점을 누르면 아래에 그 내용' : '날마다 점 하나 — 누르면 그날 하루로';
+    hint.textContent = st.period === 'day' ? '점이 클수록 많이 바뀌었습니다 · 점을 누르면 아래에 그 내용' : '날마다 점이 하나씩 있습니다. 누르면 그날 기록을 봅니다';
   }
   function paintSeg(): void {
     const b = seg.querySelector('button.is-on') as HTMLElement | null, ind = seg.querySelector('.cxr-seg-ind') as HTMLElement | null;
@@ -387,7 +393,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
     const a: HTMLElement = el('a', { class: 'cxr-row', href: runsHref({ from: dayOf(r.t), to: dayOf(r.t), run: r }), 'aria-expanded': 'false' },
       el('span', { class: 'cxr-t num', text: st.period === 'day' ? hhmm(r.t) : sd(r.t) + ' ' + hhmm(r.t) }), runTile(r),
       el('span', { class: 'cxr-n' }, el('b', { text: r.name, title: r.name }), kindTag(r.kind)), runSummary(r),
-      el('span', { class: 'cxr-chev', 'aria-hidden': 'true', text: '›' }));
+      el('span', { class: 'cxr-chev', 'aria-hidden': 'true', glyph: '›' }));
     const it: HTMLElement = el('div', { class: 'cxr-it', 'data-key': key }, a, el('div', { class: 'cxr-x' }));
     //  누르는 순간의 포커스가 브라우저 스스로 줄을 창 안으로 굴린다 — 그 뒤 reveal 의 계산이 어긋나므로 마우스로 누를 땐 포커스를 주지 않는다(키보드 Tab 은 그대로).
     a.addEventListener('mousedown', (e) => { if (e.button === 0 && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) e.preventDefault(); });
@@ -404,9 +410,9 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       el('span', { class: 'cxr-t num', text: o.last == null ? '—' : st.period === 'day' ? hhmm(o.last) : sd(o.last) }),
       runTile({ svc: null, glyph: k === 'c' ? 'src' : 'wiki' }),
       el('span', { class: 'cxr-n' }, el('i', { class: 'cxr-dot' + (k === 'd' ? ' is-d' : ''), 'aria-hidden': 'true' }),
-        el('b', { text: (k === 'c' ? '수집기' : '증류 업무') + (o.machines ? ' ' + o.machines + '개' : '') + ' — 자동 실행 요약' })),
+        el('b', { text: (k === 'c' ? '수집기' : '증류 업무') + (o.machines ? ' ' + o.machines + '개' : '') + ' 자동 실행 요약' })),
       el('span', { class: 'cxr-s' }, el('span', { text: '실행 ' + o.runs.toLocaleString() + '회 · ' + o.text })),
-      el('span', { class: 'cxr-chev', 'aria-hidden': 'true', text: '›' }));
+      el('span', { class: 'cxr-chev', 'aria-hidden': 'true', glyph: '›' }));
   type Item = { key: string; t: number; kind: RunKind; make: () => HTMLElement };
   /** 다섯 줄 안에 두 기계가 다 서게 — 없는 쪽은 그 쪽의 최근 바뀐 실행(있으면) 또는 요약 한 줄이 가장 오래된 줄 자리를 받는다. 줄 수는 늘리지 않는다. */
   const fitBoth = (items: Item[], extra: (k: RunKind) => Item | null, limit = 5): Item[] => {
@@ -440,7 +446,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
         const last = Math.max(...mine.map((r) => r.t));
         return { key: 'sum:' + k, t: last, kind: k, make: () => sumRow(k, { runs: mine.length, machines: new Set(mine.map((r) => r.machineId)).size, last, text: '바뀐 것 없음', from: s, to: st.end }) };
       });
-      keyed(feed, items, items.length ? null : (dayRuns.length ? '이날은 자동 실행이 돌았지만 바뀐 것이 없어요.' : '이날은 자동 실행 기록이 없어요.'));
+      keyed(feed, items, items.length ? null : (dayRuns.length ? '이날은 자동 실행이 돌았지만 바뀐 것이 없습니다.' : '이날은 자동 실행 기록이 없습니다.'));
     } else {
       const ds = daily?.days || [];
       const sum = (k: RunKind, f: 'runs' | 'inserted'): number => ds.reduce((a, d) => a + d[k][f], 0);
@@ -457,7 +463,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
         const text = ins + upd ? (k === 'c' ? `새 자료 ${ins} · 바뀐 자료 ${upd}` : `새 지식 ${ins} · 고친 지식 ${upd}`) : '바뀐 것 없음';
         return { key: 'sum:' + k + '@d', t: lastDay ?? 0, kind: k, make: () => sumRow(k, { runs: runsK, machines: (daily?.machines || []).filter((m) => m.kind === k).length, last: lastDay, text, from: s, to: st.end }) };
       });
-      keyed(feed, items, items.length ? null : '이 기간엔 바뀐 실행이 없어요.');
+      keyed(feed, items, items.length ? null : '이 기간엔 바뀐 실행이 없습니다.');
     }
   }
   // ── 실행 하나 펼쳐 보기 — 다른 화면으로 가지 않는다(원준 2026-10-31) ──
@@ -476,10 +482,10 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       fill0(d); done?.();
     };
     const fill0 = (d: RunDetail | Error): void => {
-      if (d instanceof Error) { list.replaceChildren(el('li', { class: 'is-empty', text: '내용을 불러오지 못했습니다 — ' + d.message })); return; }
+      if (d instanceof Error) { list.replaceChildren(el('li', { class: 'is-empty', text: '내용을 불러오지 못했습니다. ' + d.message })); return; }
       if (!r.ok) { list.replaceChildren(el('li', { class: 'cxr-pk-err', text: String(r.err || '실패') })); fhint.textContent = ''; return; }
       const its = cat ? d.items.filter((i) => i.tag === 'mod') : d.items;
-      if (!its.length) { list.replaceChildren(el('li', { class: 'is-empty', text: '이 실행에서 바뀐 것이 없어요.' })); return; }
+      if (!its.length) { list.replaceChildren(el('li', { class: 'is-empty', text: '이 실행에서 바뀐 것이 없습니다.' })); return; }
       const li = (i: RunDetail['items'][number]): HTMLElement => el('li', {},
         el('span', { class: 'cxrp-tg' + (i.tag === 'mod' ? ' is-mod' : ''), text: i.tag === 'new' ? '새' : k === 'c' ? '바뀜' : cat ? '칸' : '고침' }),
         i.where ? el('span', { class: 'cxrp-wh', text: i.where }) : null,
@@ -491,7 +497,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       const moreLi: HTMLElement = el('li', { class: 'is-more' });
       while (shown > 1 && list.scrollHeight > list.clientHeight + 1) {
         nodes[--shown].remove();
-        moreLi.replaceChildren(el('a', { href: detailHref, text: `외 ${its.length - shown}건 — 자세히 보기에서` }));
+        moreLi.replaceChildren(el('a', { href: detailHref, text: `외 ${its.length - shown}건은 [자세히 보기]에서 볼 수 있습니다` }));
         if (!moreLi.isConnected) list.append(moreLi);
       }
       fhint.textContent = k === 'c' ? '제목을 누르면 그 자료로 갑니다' : '제목을 누르면 그 지식으로 갑니다';
@@ -556,7 +562,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
     const list: HTMLElement = el('ul', { class: 'cxrp-il cxr-pk-il' }, el('li', { class: 'is-empty', text: '불러오는 중…' }));
     const fhint: HTMLElement = el('span', { class: 'cxr-pk-hint' });
     const inner: HTMLElement = el('div', { class: 'cxr-x-in', style: `height:${cap}px` }, list,
-      el('div', { class: 'cxr-pk-f' }, fhint, el('a', { class: 'cxr-more-link', href: detailHref, text: '자세히 보기 →' })));
+      el('div', { class: 'cxr-pk-f' }, fhint, el('a', { class: 'cxr-more-link', href: detailHref, text: '자세히 보기' })));
     x.replaceChildren(inner);
     openIt = it; openRun = r;
     it.classList.add('is-open'); a.setAttribute('aria-expanded', 'true'); markDot(r.key);
@@ -590,7 +596,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
     if (openIt) foldRow(true, true);
     lockFeed();
     peekKey = r.key; feed.classList.add('is-peek'); markDot(r.key);
-    const close: HTMLElement = el('button', { type: 'button', class: 'cxr-pk-x', title: '목록으로 (Esc)', 'aria-label': '목록으로', text: '✕' });
+    const close: HTMLElement = el('button', { type: 'button', class: 'cxr-pk-x', title: '목록으로 (Esc)', 'aria-label': '목록으로', glyph: '✕' });
     close.addEventListener('click', () => unpeek(true));
     const list: HTMLElement = el('ul', { class: 'cxrp-il cxr-pk-il' }, el('li', { class: 'is-empty', text: '불러오는 중…' }));
     const detailHref = runsHref({ from: dayOf(r.t), to: dayOf(r.t), run: r });
@@ -599,7 +605,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       el('div', { class: 'cxr-pk-h' }, el('span', { class: 'cxr-t num', text: hhmm(r.t) }), runTile(r),
         el('span', { class: 'cxr-n' }, el('b', { text: r.name, title: r.name }), kindTag(r.kind)), runSummary(r), close),
       list,
-      el('div', { class: 'cxr-pk-f' }, fhint, el('a', { class: 'cxr-more-link', href: detailHref, text: '자세히 보기 →' }))));
+      el('div', { class: 'cxr-pk-f' }, fhint, el('a', { class: 'cxr-more-link', href: detailHref, text: '자세히 보기' }))));
     fillDetail(r, list, fhint, detailHref, () => peekKey === r.key);
   }
   document.addEventListener('keydown', (e) => {
@@ -627,7 +633,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       paintBody();
     } catch (e) {
       if (my !== st.seq) return;
-      body.replaceChildren(el('p', { class: 'cxr-empty', text: '자동 실행 기록을 불러오지 못했습니다 — ' + (e as Error).message }));
+      body.replaceChildren(el('p', { class: 'cxr-empty', text: '자동 실행 기록을 불러오지 못했습니다. ' + (e as Error).message }));
     } finally { if (my === st.seq) root.classList.remove('is-loading'); }
   }
   function setFilter(f: RunFilter): void {

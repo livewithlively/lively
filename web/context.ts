@@ -30,6 +30,7 @@ import { openTaxonomyApp } from './taxonomy-link.js';   // #4233 카테고리 �
 import { collectorPresetEditor } from './admin-collector-presets.js';  // 새 소스 만들기 — 수집기 화면의 하위 갈래
 import { sourceVisPolicyPanel } from './source-vis-policy.js';         // 자료 공개범위(#1291 v4) — 수집기 ▸ 자료를 볼 사람 (AI 주입기 설정 ▸ 공개범위에도 선다)
 import { DELIVER_ALIAS, DELIVER_PAGES, renderDeliver } from './context-deliver.js';   // #5159 AI 주입기 설정 — 왼쪽 목차 + 세부 페이지
+import { phoneWidth } from './lib/phone-layout.js';
 import { CTX_APP_NAME, CTX_TAB } from './lib/ctx-names.js';   // #4233 앱 · 탭 이름은 한 곳에서
 import { isDistillerDetailPath } from './lib/distiller-path.js';
 import { ICONS } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
@@ -61,23 +62,23 @@ type CtxStage = {
 const STAGES: CtxStage[] = [
   {
     key: 'home', label: CTX_TAB.home,
-    hint: '자료가 지식이 되어 AI 에 닿기까지 — 지금 어디가 막혔나',
+    hint: '자료가 지식이 되어 AI에게 전달되기까지, 지금 어디에서 멈췄는지 봅니다',
     items: [{ key: 'home', label: CTX_TAB.home, draw: (b) => renderContextMapScreen(b) }],
   },
   {
     //  #4135 3판 — 현황 아래 「자동 실행」 패널의 「자세히 보기 →」. 탭이 아니라 현황의 하위 화면(빵부스러기로 돌아간다).
     key: 'runs', label: CTX_TAB.runs, parent: 'home',
-    hint: '수집기·증류 업무가 자동으로 돈 기록 — 날짜·종류·기계·결과로 거르고, 줄을 누르면 오른쪽에서 봅니다',
+    hint: '수집과 증류 업무를 자동으로 실행한 기록입니다. 날짜, 종류, 작업, 결과로 거르고, 줄을 누르면 오른쪽에서 봅니다',
     items: [{ key: 'runs', label: CTX_TAB.runs, draw: (b) => renderRunsPage(b) }],
   },
   {
     key: 'inbox', label: CTX_TAB.inbox, tray: true,
-    hint: '사람 손이 필요한 것 전부 — 승인 · 카테고리 제안',
+    hint: '사람이 확인해야 하는 것(승인, 카테고리 제안)',
     items: [{ key: 'inbox', label: CTX_TAB.inbox, draw: (b) => renderContextInbox(b) }],
   },
   {
     key: 'sources', label: CTX_TAB.sources,
-    hint: '외부 앱의 내용을 자료함으로 가져오는 기계 — 무엇을, 얼마나 자주 가져올지 정합니다',
+    hint: '외부 앱의 내용을 자료함으로 가져옵니다. 무엇을 얼마나 자주 가져올지 정합니다',
     items: [
       { key: 'collectors', label: '수집기', draw: (b) => sourcesScreen(b) },
       { key: 'presets', label: '새 소스 만들기', draw: (b) => presetsScreen(b) },
@@ -88,7 +89,7 @@ const STAGES: CtxStage[] = [
   },
   {
     key: 'distill', label: CTX_TAB.distill,
-    hint: '지식을 완성하는 자동 규칙 — 자료를 읽어 지식으로 쓰고, 미분류 지식에는 카테고리를 붙입니다',
+    hint: '자료를 읽어 지식으로 쓰고, 미분류 지식에는 카테고리를 정하는 자동 규칙입니다',
     items: [{ key: 'distillers', label: '증류 업무', draw: (b) => openDistill(b) }],
   },
   //  카테고리 탭은 #4233(원준 2026-09-26)에서 「분류체계」 앱으로 나갔다. 옛 주소는 renderContext 초입에서 그 앱으로 보낸다.
@@ -100,7 +101,7 @@ const STAGES: CtxStage[] = [
   {
     //  #5159 — 세부 페이지마다 항목 하나(세션 시작 · 작업 중 · … · 공개범위). 목차는 화면(context-deliver)이 그린다.
     key: 'deliver', label: CTX_TAB.deliver,
-    hint: '지식을 AI 세션에 넣는 방법을 정합니다. 세션 주입, 의미 검색, 접근 권한을 설정합니다.',
+    hint: '지식을 AI 세션에 전달하는 방법을 정합니다. 세션 주입, 의미 검색, 접근 권한을 설정합니다.',
     items: DELIVER_PAGES.map((p) => ({ key: p.key, label: p.label, adminOnly: !!p.admin, draw: (b) => renderDeliver(b, p.key) })),
   },
 ];
@@ -113,7 +114,7 @@ async function stack(b: HTMLElement, parts: Array<(h: HTMLElement) => Promise<vo
   b.replaceChildren(...hosts);
   await Promise.all(parts.map(async (part, i) => {
     try { await part(hosts[i]); }
-    catch (e) { hosts[i].replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message }))); }
+    catch (e) { hosts[i].replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message }))); }
   }));
 }
 
@@ -128,7 +129,7 @@ async function sourcesScreen(b: HTMLElement): Promise<void> {
 /** 새 소스 만들기(수집 방식 프리셋) — 수집기 화면의 하위 갈래. 돌아갈 길을 화면이 준다. */
 async function presetsScreen(b: HTMLElement): Promise<void> {
   await stack(b, [
-    (h) => { h.replaceChildren(el('p', { class: 'admin-hint' }, el('a', { href: '#/context/sources', text: '‹ ' + CTX_TAB.sources + '으로' }))); },
+    (h) => { h.replaceChildren(el('p', { class: 'admin-hint' }, el('a', { href: '#/context/sources', glyph: ['‹', CTX_TAB.sources + '으로'] }))); },
     (h) => collectorPresetEditor(h),
   ]);
 }
@@ -145,7 +146,7 @@ async function openDistill(root: HTMLElement): Promise<void> {
 async function checksScreen(b: HTMLElement): Promise<void> {
   b.replaceChildren(el('div', { class: 'card ctx-empty-slot' },
     el('b', { text: '지금 켜진 점검이 없습니다' }),
-    el('p', { class: 'admin-hint', text: '지식이 낡거나 서로 어긋나는 것을 AI 가 스스로 찾아 고치는 점검이 이 자리에 하나씩 붙습니다.' })));
+    el('p', { class: 'admin-hint', text: '지식이 오래되거나 서로 맞지 않는 것을 AI가 찾아 고치는 점검이 여기에 하나씩 추가됩니다.' })));
 }
 
 /** 옛 주소 → 새 자리. 북마크·문서·화면 안 링크가 살아 있어야 한다(#1841 방식 승계). */
@@ -200,7 +201,7 @@ export async function renderContext(view: HTMLElement, sub?: string | null, sub2
   try { await item.draw(host); }
   catch (e) {
     host.replaceChildren(el('div', { class: 'card' },
-      el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message })));
+      el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
   }
 }
 
@@ -215,7 +216,11 @@ function buildHeader(selStage: CtxStage): HTMLElement {
   //   있어서 좀 갑갑해보이니까 위치 너가 적당히 잘 조절해봐."* 실측으로 지도가 y=156 에서야 시작하고 있었다.
   //   앱 이름은 탭 줄 왼쪽 문패로 들어가고(세로 구분선 하나), 탭이 그 오른쪽에 잇는다. 정의 한 줄(hint)은
   //   화면 안 캡션으로 내려간다 — 현황은 지도 캡션이 그 일을 이미 하고, 나머지 탭은 아래 renderContext 가 붙인다.
-  const tabs = el('div', { class: 'pjv-vtabs ctx-vtabs', role: 'tablist', 'aria-label': CTX_APP_NAME });
+  //  휴대폰에서는 다른 화면과 같은 선택 탭(seg-tabs — lib/selection-motion.ts)으로 선다(#6920). 프로젝트의 뷰 탭을 숨기는 휴대폰 규칙(.pjv-vtabs)에
+  //   함께 걸려 이 탭 줄이 통째로 사라져 있었다 — 휴대폰에서 설정으로 가는 길이 없었다.
+  const tabs = el('div', { class: 'pjv-vtabs ctx-vtabs', role: 'tablist', 'aria-label': CTX_APP_NAME }) as HTMLElement;
+  const dress = (): void => { tabs.classList.toggle('seg-tabs', phoneWidth(tabs, dress)); };
+  dress();
   //  #5147(원준 2026-10-30) — 앱 이름은 **첫 화면(실시간 현황)으로 가는 링크**다. 종전엔 글자뿐이라, 처음 화면으로 돌아가려는 사람이
   //   이 이름을 누르고 아무 일도 안 일어나는 일이 반복됐다(앱 이름 = 그 앱의 처음 화면, 웹의 로고 링크와 같은 약속).
   tabs.append(el('a', { class: 'ctx-hd-app', href: '#/context', title: CTX_TAB.home + '으로 갑니다' }, ctxAppIcon(), el('span', { text: CTX_APP_NAME })));
@@ -238,7 +243,7 @@ function buildHeader(selStage: CtxStage): HTMLElement {
   tabs.append(el('a', {
     class: 'pjv-vtab ctx-vtab ctx-vtab-tray' + (selStage.key === 'inbox' ? ' active' : ''),
     href: '#/context/inbox', role: 'tab', 'aria-selected': String(selStage.key === 'inbox'),
-    title: '사람 손이 필요한 것 전부 — 승인 · 카테고리 제안',
+    title: '사람이 확인해야 하는 것(승인, 카테고리 제안)',
   },
     el('span', { class: 'ctx-vtab-label', text: CTX_TAB.inbox }),
     el('b', { class: 'ctx-tray-n num', hidden: true })));

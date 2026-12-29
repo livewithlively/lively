@@ -78,7 +78,7 @@ function choiceCard(req: Ask, ctx: AskCtx): HTMLElement {
       otherIn.value = ''; otherIn.blur();
     } catch (e) {
       lock(false); send.textContent = was ?? SEND; sync();
-      askToast(String((e as Error)?.message ?? e));
+      askToast('답을 보내지 못했습니다. ' + String((e as Error)?.message ?? e), true);
     }
   };
 

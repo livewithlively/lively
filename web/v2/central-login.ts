@@ -6,7 +6,7 @@
 //   ① 새 세션이 중앙 컴퓨터에서 열리려는데 중앙 컴퓨터에 그 AI 로그인이 없다 → 보내기 직전에 이 창을 띄운다
 //      (실행 컴퓨터 칸은 미리 «중앙 컴퓨터 (로그인 필요)» 로 말해 둔다 — 누르고 나서야 알게 하지 않는다).
 //   ② 창은 왜 필요한지 · 내 컴퓨터 로그인은 그대로라는 것 · 쓰던 글은 남는다는 것을 말한다. 고를 것은 셋이다 —
-//      [중앙 컴퓨터에 로그인](주) · [🖥 그 AI 가 로그인된 내 컴퓨터에서 열기](있을 때만) · [취소].
+//      [중앙 컴퓨터에 로그인](주) · [그 AI 가 로그인된 내 컴퓨터에서 열기](있을 때만) · [취소].
 //   ③ 로그인은 **새 탭**의 가져오기에서 한다(#/connect/_ai?login=<AI>&back=<지금 주소>) — 지금 탭(쓰던 글 · 고른 칸)은 그대로 둔다.
 //      그 자리는 까닭을 말하고 그 AI 의 로그인을 곧바로 펼친다. 끝나면 «로그인을 마쳤어요» 창의 [확인] 이 이 탭으로 데려온다(apps/builtin/connect/ui/app.ts).
 //   (#6324 · 원준 2026-12-18) 돌아가는 단추를 로그인 **전** 에는 두지 않는다 — 쓰던 글로 돌아가 [시키기] 를 누르면 같은 안내로 다시 온다.
@@ -111,26 +111,26 @@ export type CentralChoice = 'login' | 'alt' | null;
 export function centralLoginCopy(label: string, alt: string | null, pc?: string, inside = false): { title: string; msg: string; line: string; login: string; alt: string | null } {
   //  (#6707) 내 컴퓨터의 격리 실행 — 라이블리에 연결한 계정을 빌려 쓴다(#6745).
   if (inside) return {
-    title: `${label} 로그인이 한 번 필요해요`,
-    msg: `격리 실행은 라이블리에 연결한 ${label} 계정으로 일해요. 한 번 로그인하면 격리 실행과 중앙 컴퓨터에서 함께 써요.`,
-    line: '이 컴퓨터에 해 둔 로그인은 그대로예요. 로그인을 마치면 쓰던 글로 돌아와요.',
+    title: `${label} 로그인이 한 번 필요합니다`,
+    msg: `이 컴퓨터의 분리된 공간에서는 라이블리에 연결한 ${label} 계정으로 일합니다. 한 번 로그인하면 중앙 컴퓨터에서도 함께 씁니다.`,
+    line: '이 컴퓨터에 해 둔 로그인은 그대로입니다. 로그인을 마치면 쓰던 글로 돌아옵니다.',
     login: '로그인',
     alt,
   };
   if (pc) return {
-    title: `${pc}에서 ${label} 로그인이 필요해요`,
+    title: `${pc}에서 ${label} 로그인이 필요합니다`,
     //  (원준 2026-12-18 «가져오기에서 … 카드로 이동해요 ~ 돌아와요 → ‹PC›에서 Claude에 로그인해주세요») 할 일 하나만 말한다.
     msg: `${pc}에서 ${label}에 로그인해주세요.`,
-    line: '쓰던 글은 이 자리에 그대로 남아 있어요.',
+    line: '쓰던 글은 여기에 그대로 남아 있습니다.',
     login: '가져오기에서 로그인',
     alt: null,
   };
   return {
-    title: `중앙 컴퓨터에 ${label} 로그인이 필요해요`,
-    msg: `이 세션은 중앙 컴퓨터에서 열려요. 중앙 컴퓨터에서 ${aiObj(label)} 쓰려면 ${label} 계정을 한 번 연결해야 해요.`,
-    line: '내 컴퓨터의 로그인은 그대로예요. 로그인을 마치면 쓰던 글로 돌아와요.',
+    title: `중앙 컴퓨터에 ${label} 로그인이 필요합니다`,
+    msg: `이 세션은 중앙 컴퓨터에서 열립니다. 중앙 컴퓨터에서 ${aiObj(label)} 쓰려면 ${label} 계정을 한 번 연결해야 합니다.`,
+    line: '내 컴퓨터의 로그인은 그대로입니다. 로그인을 마치면 쓰던 글로 돌아옵니다.',
     login: '중앙 컴퓨터에 로그인',
-    alt: alt ? `🖥 ${alt} 에서 열기` : null,
+    alt: alt ? `${alt} 에서 열기` : null,
   };
 }
 
@@ -184,7 +184,7 @@ export function backPlace(back: string | null | undefined): string {
  */
 export function loginDoneCopy(label: string, o: { pc?: string | null; back?: string | null }): { title: string; msg: string; ok: string } {
   return {
-    title: o.pc ? `${o.pc}에서 ${label} 로그인을 마쳤어요` : `중앙 컴퓨터에 ${label} 로그인을 마쳤어요`,
+    title: o.pc ? `${o.pc}에서 ${label} 로그인을 마쳤습니다` : `중앙 컴퓨터에 ${label} 로그인을 마쳤습니다`,
     msg: `${backPlace(o.back)}으로 돌아갑니다.`,
     ok: '확인',
   };

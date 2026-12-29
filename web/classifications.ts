@@ -63,7 +63,7 @@ function clsEnsureStyles(): void {
 export async function renderClassificationReview(view: HTMLElement): Promise<void> {
   const host = el('div', {});
   const back = el('div', { class: 'wk-src-filters', style: 'justify-content:flex-end' },
-    el('a', { class: 'wk-sec-act', href: '#/knowledge', text: '← 위키' }));
+    el('a', { class: 'wk-sec-act', href: '#/knowledge', glyph: '← 위키' }));
   view.replaceChildren(el('div', { class: 'wk-plainpad' }, back, host));
   await classificationPanel(host);
 }
@@ -104,7 +104,7 @@ async function classificationPanel(detail: HTMLElement): Promise<void> {
 
   const chipEls = () => [el('button', {
     class: 'rq-chip' + (clsUi.lowOnly ? ' on' : ''), text: '낮은 신뢰도만',
-    title: '신뢰도 50% 미만(또는 미측정)만 봅니다 — 가장 검토가 필요한 것.',
+    title: '신뢰도가 50% 미만이거나 아직 재지 않은 것만 봅니다. 먼저 검토할 것입니다.',
     onclick: () => { clsUi.lowOnly = !clsUi.lowOnly; clsUi.cur = 0; paint(); },
   })];
 
@@ -165,7 +165,7 @@ async function classificationPanel(detail: HTMLElement): Promise<void> {
 function renderList(vis: ClsItem[], paint: () => void, drop: (k: string) => void): any {
   const rows = el('div', { class: 'rq-rows' });
   if (!vis.length) {
-    rows.append(el('div', { class: 'rq-empty', text: '검토할 제안 분류가 없습니다 — 제안한 것이 모두 처리됐습니다.' }));
+    rows.append(el('div', { class: 'rq-empty', text: '검토할 분류 제안이 없습니다. 모두 처리했습니다.' }));
     return rows;
   }
   vis.forEach((it, idx) => rows.append(renderRow(it, idx, paint, drop)));
@@ -211,9 +211,9 @@ function renderRow(it: ClsItem, idx: number, paint: () => void, drop: (k: string
   const acts = el('span', { class: 'rq-acts' },
     el('button', { class: 'btn btn-ghost btn-sm', text: '✓ 확정', title: '제안된 카테고리로 확정',
       onclick: (e: any) => { e.stopPropagation(); void confirmOne(it, drop); } }),
-    el('button', { class: 'btn btn-ghost btn-sm', text: '↻ 재분류', title: '다른 카테고리로 바꿔 확정',
+    el('button', { class: 'btn btn-ghost btn-sm', glyph: '↻ 재분류', title: '다른 카테고리로 바꿔 확정',
       onclick: (e: any) => { e.stopPropagation(); openReclassifyPicker(e.currentTarget, it, drop); } }),
-    el('button', { class: 'btn btn-ghost btn-sm', text: '✕ 반려', title: '분류를 취소하고 미분류 인박스로 되돌림',
+    el('button', { class: 'btn btn-ghost btn-sm', text: '✕ 반려', title: '분류를 취소하고 미분류로 되돌리기',
       onclick: (e: any) => { e.stopPropagation(); void rejectOne(it, drop); } }));
 
   const main = el('div', {
@@ -272,28 +272,28 @@ async function confirmOne(it: ClsItem, drop: (k: string) => void): Promise<void>
   try {
     await api('/api/ui/knowledge/' + encodeURIComponent(it.name) + '/category',
       { method: 'POST', body: JSON.stringify({ category_id: it.categoryId, state: 'confirmed' }) });
-    toast('확정 — 분류를 확정했습니다');
+    toast('분류를 확정했습니다');
     drop(it.key);
-  } catch (e: any) { toast('실패 — ' + e.message, true); }
+  } catch (e: any) { toast('분류를 확정하지 못했습니다. ' + e.message, true); }
 }
 
 async function reclassifyOne(it: ClsItem, categoryId: number, drop: (k: string) => void): Promise<void> {
   try {
     await api('/api/ui/knowledge/' + encodeURIComponent(it.name) + '/category',
       { method: 'POST', body: JSON.stringify({ category_id: categoryId, state: 'confirmed' }) });
-    toast(categoryId === it.categoryId ? '확정했습니다' : '재분류 — 다른 카테고리로 확정했습니다');
+    toast(categoryId === it.categoryId ? '확정했습니다' : '다른 카테고리로 바꿔 확정했습니다');
     drop(it.key);
-  } catch (e: any) { toast('실패 — ' + e.message, true); }
+  } catch (e: any) { toast('분류를 바꾸지 못했습니다. ' + e.message, true); }
 }
 
 async function rejectOne(it: ClsItem, drop: (k: string) => void): Promise<void> {
-  if (!confirm('이 제안을 반려할까요? 카테고리 연결을 지우고 미분류 인박스로 되돌립니다(지식 본문은 그대로).')) return;
+  if (!confirm('이 제안을 반려할까요? 카테고리 연결을 지우고 미분류로 되돌립니다(지식 본문은 그대로 둡니다).')) return;
   try {
     await api('/api/ui/knowledge/' + encodeURIComponent(it.name) + '/category',
       { method: 'POST', body: JSON.stringify({ category_id: it.categoryId, unlink: true }) });
-    toast('반려 — 미분류로 되돌렸습니다');
+    toast('반려했습니다. 미분류로 되돌렸습니다');
     drop(it.key);
-  } catch (e: any) { toast('실패 — ' + e.message, true); }
+  } catch (e: any) { toast('제안을 반려하지 못했습니다. ' + e.message, true); }
 }
 
 // ── 일괄 확정(확정 전용) — review.ts bulkBar 동형. 재분류·반려는 대상/파괴적이라 건별로만 둔다. ──
@@ -314,7 +314,7 @@ function bulkBar(items: ClsItem[], paint: () => void, drop: (k: string) => void)
         ok++; drop(key);
       } catch { fail++; }
     }
-    toast(fail ? `${ok}건 확정 · ${fail}건 실패` : `${ok}건을 확정했습니다`, !!fail);
+    toast(fail ? `${ok}건을 확정했고 ${fail}건은 확정하지 못했습니다.` : `${ok}건을 확정했습니다.`, !!fail);
     paint();
   };
   return el('div', { class: 'rq-bulk' },
@@ -334,6 +334,7 @@ function installKeys(listBox: any, visible: () => ClsItem[], paint: () => void, 
   };
   document.addEventListener('keydown', (e: any) => {
     if (!document.body.contains(listBox)) { clsKeys?.abort(); clsKeys = null; return; }   // 다른 탭으로 이동 → 자가 해제
+    if (!listBox.getClientRects().length) return;   // 셸의 다른 탭을 보는 중 — 이 화면은 숨은 채 떠 있다(#6844)
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (inEditable(e.target)) return;
     const vis = visible();

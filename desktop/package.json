@@ -42,6 +42,14 @@
           "*.mjs",
           "!*.test.mjs"
         ]
+      },
+      {
+        "from": "../public/site-logos",
+        "to": "site-logos",
+        "filter": [
+          "*.svg",
+          "names.json"
+        ]
       }
     ],
     "mac": {

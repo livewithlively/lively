@@ -90,7 +90,8 @@ async function PAGE_MAIN() {
   document.body.append(host);
   const PN = (new Function(SRC + "\n;return PN;"))();
   const BT = PN.BT;
-  const handle = PN.mountPanes(host, { id: 7, detail: { project: { id: 7, name: "P" } }, data: () => ({ projects: [{ id: 7, name: "P" }], sessions: [], loadedAt: Date.now() }), sessionId: null, onOpenDrawer: () => {}, onCloseDrawer: () => {} });
+  const mount = () => PN.mountPanes(host, { id: 7, detail: { project: { id: 7, name: "P" } }, data: () => ({ projects: [{ id: 7, name: "P" }], sessions: [], loadedAt: Date.now() }), sessionId: null, onOpenDrawer: () => {}, onCloseDrawer: () => {} });
+  const handle = mount();
   const store = () => JSON.parse(localStorage.getItem(LAYOUT) || "null");
   const side = () => store().p[7].side;
   const act = () => store().p[7].act.side;
@@ -155,12 +156,46 @@ async function PAGE_MAIN() {
     await sleep(100);
     R.s5 = { same: JSON.stringify(side()) === before5, opened: take() };
 
+    // #7010 같은 사이트의 다른 페이지를 클릭 전부터 구별한다. 절전용 빈 문서는 실제 페이지가 아니다.
+    const label = (n) => {
+      const b = host.querySelector('[data-tab="web#' + n + '"] .pn-tab');
+      return [b?.getAttribute("aria-label"), b?.querySelector("img.pn-tab-fav")?.getAttribute("src")];
+    };
+    const icon = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    const report = (tab, title) => {
+      tab.view.dispatchEvent(Object.assign(new Event("page-title-updated"), { title }));
+      tab.view.dispatchEvent(Object.assign(new Event("page-favicon-updated"), { favicons: [icon] }));
+    };
+    const bg = BT.getTab(MEM + "#4");
+    report(bg, "전체공지");
+    R.background = label(4);
+    report(t2, "로그인");
+    t2.asleep = t2.url;
+    t2.view.getURL = t2.view.getTitle = () => "about:blank";
+    t2.view.dispatchEvent(new Event("did-navigate"));
+    t2.view.dispatchEvent(Object.assign(new Event("page-title-updated"), { title: "about:blank" }));
+    t2.view.dispatchEvent(Object.assign(new Event("page-favicon-updated"), { favicons: [] }));
+    R.asleep = label(2);
+
     // S6 셸을 내린 뒤
     handle.destroy();
     await sleep(50);
     window.__cb({ guest: 77, url: "https://a.example/after" });
     await sleep(50);
     R.s6 = { opened: take() };
+    BT.destroyTab(MEM + "#5");
+    BT.rememberUrl(MEM + "#5", "https://www.stored.example/a");
+    BT.rememberUrl(MEM + "#2", t2.url);
+    BT.destroyTab(MEM + "#2");
+    const again = mount();
+    R.restored = { live: label(4), saved: label(5), evicted: label(2), lazy: !BT.getTab(MEM + "#5") && !BT.getTab(MEM + "#2") && !bg.anchor, icon };
+    report(BT.ensureTab("other#4", bg.url), "다른 세션");
+    R.isolated = label(4);
+    again.destroy();
+    BT.rememberUrl(MEM + "#2", "https://new.example/");
+    const changed = mount();
+    R.changed = label(2);
+    changed.destroy();
   } catch (e) { R.err = String(e && e.stack || e); }
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
@@ -212,6 +247,14 @@ check(R.s8 && J(R.s8.side) === J(e8) && R.s8.act === "web#8" && R.s8.url === "ht
 check(R.s5 && R.s5.same && J(R.s5.opened) === J(OUT("https://a.example/out")),
   "S5 이 화면에 그 세션의 칸이 없다 → 곁칸 그대로 · 종전대로 시스템 브라우저 한 번", R.s5);
 check(R.s6 && J(R.s6.opened) === J(OUT("https://a.example/after")), "S6 셸을 내린 뒤에는 받지 않는다 → 시스템 브라우저", R.s6);
+const hasLabel = (pair, name) => pair?.[0] === name && pair[1] === R.restored?.icon;
+check(hasLabel(R.background, "전체공지"), "S9 켜지 않은 탭의 제목과 아이콘이 도착하면 갱신한다", R.background);
+check(hasLabel(R.asleep, "로그인"), "S10 절전용 빈 문서가 탭 정보를 지우지 않는다", R.asleep);
+check(R.restored?.lazy && hasLabel(R.restored.live, "전체공지") && hasLabel(R.restored.evicted, "로그인")
+  && J(R.restored.saved) === J(["stored.example", "https://www.stored.example/favicon.ico"]),
+  "S11 다시 들어오면 페이지를 열지 않고 탭마다 제목과 파비콘을 복원한다", R.restored);
+check(hasLabel(R.isolated, "전체공지") && J(R.changed) === J(["new.example", "https://new.example/favicon.ico"]),
+  "S12 다른 세션의 같은 번호나 바뀐 주소에 이전 제목을 쓰지 않는다", [R.isolated, R.changed]);
 check(!R.pageErrors || R.pageErrors.length === 0, "페이지 오류 없음", R.pageErrors);
 
 console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\n${pass}건 통과`);

@@ -62,25 +62,25 @@ export function taxonomySide(redraw: () => void): AppSide {
     return el('button', { class: 'v2-pg-past' + (x.full ? ' open' : ''), type: 'button', 'aria-expanded': String(x.full),
       title: x.full ? '이 묶음 접기' : '이 묶음의 분류 전부 보기',
       onclick: (ev: Event) => { ev.preventDefault(); if (taxMore.has(x.g.key)) taxMore.delete(x.g.key); else taxMore.add(x.g.key); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }), el('span', { class: 'n', text: label })) as HTMLElement;
+      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }), el('span', { class: 'n', text: label })) as HTMLElement;
   };
   const card = (x: (typeof parts)[number], n: number): HTMLElement => {
     const shown = x.full ? [...x.rows, ...x.empties] : x.rows.slice(0, n);
     const kids: HTMLElement[] = shown.map(catRow);
     const more = moreRow(x, x.full ? 0 : x.rows.length - shown.length);
     if (more) kids.push(more);
-    if (!x.rows.length && !x.empties.length) kids.push(el('p', { class: 'v2-ksp-empty', text: '아직 이 묶음에 든 분류가 없어요.' }));
+    if (!x.rows.length && !x.empties.length) kids.push(el('p', { class: 'v2-ksp-empty', text: '아직 이 묶음에 든 분류가 없습니다.' }));
     return el('section', { class: 'v2-ksp' + (x.open ? ' open' : ''), 'aria-label': x.g.name, 'data-grp': x.g.key },
       el('div', { class: 'v2-ksp-h' },
         el('button', { class: 'v2-ksp-t', type: 'button', 'aria-expanded': String(x.open), title: x.g.hint || x.g.name,
           onclick: () => { if (taxClosed.has(x.g.key)) taxClosed.delete(x.g.key); else taxClosed.add(x.g.key); redraw(); } },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }), icon('layers', 'v2-ksp-ic'), el('span', { class: 'n', text: x.g.name })),
+          el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '\u203a' }), icon('layers', 'v2-ksp-ic'), el('span', { class: 'n', text: x.g.name })),
         el('span', { class: 'v2-cnt', text: fmtN(x.sum) })),
       x.open ? el('div', { class: 'v2-ksp-b' }, ...kids) : null);
   };
   const build = (alloc: Record<string, number>): HTMLElement[] => {
     if (!d) return [el('p', { class: 'v2-empty', text: '불러오는 중…' })];
-    if (!d.cats.length) return [el('p', { class: 'v2-empty', text: '아직 분류가 없어요.' })];
+    if (!d.cats.length) return [el('p', { class: 'v2-empty', text: '아직 분류가 없습니다.' })];
     return [
       el('div', { class: 'v2-app-group v2-kgroup', role: 'presentation' },
         el('span', { class: 'n', text: '묶음' }),
@@ -99,6 +99,6 @@ export function taxonomySide(redraw: () => void): AppSide {
       sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' }))) : null],
     top: [el('nav', { class: 'v2-kviews', 'aria-label': '분류 모아 보기' },
       fixRow('#/taxonomy', 'chart', '전체 지도', d ? active.length : null, at.view === 'map', '전체 지도: 묶음마다 분류와 지식 수 · 프로젝트 수'),
-      fixRow('#/taxonomy?view=fix', 'alert', '손볼 것', fixN, at.view === 'fix', '손볼 것: 정의 없음 · 빈 분류 · 제안 대기'))],
+      fixRow('#/taxonomy?view=fix', 'alert', '손볼 것', fixN, at.view === 'fix', '고칠 분류: 정의 없음 · 빈 분류 · 제안 대기'))],
   };
 }

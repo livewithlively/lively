@@ -8,13 +8,13 @@
 //
 //  ── 어떤 세션이 리브인가 ──
 //  ① 작업 폴더 이름이 리브 폴더(LIV_SUBPATH) — 리브 부팅 훅과 같은 게이트(org/liv/session.ts 머리말). 서버가 정한 자리라 정본.
-//  ② 세션 이름이 리브 세션 이름(«리브 — 대화» · 킥오프 이름) — 폴더를 모르는 경로(노드 릴레이) 의 폴백.
+//  ② 세션 이름이 리브 세션 이름(labels.ts — «리브와 대화» · 킥오프 이름 · 옛 이름) — 폴더를 모르는 경로(노드 릴레이) 의 폴백.
 //  ③ 둘 다 아니고 폴더를 **모르면** 그 사람의 리브 좌표(liv_profile)와 대조 — DB 왕복이 있어 답 전이에서만, 모를 때만.
 import path from "node:path";
 import { logger } from "../../log.js";
 import { LIV_SUBPATH } from "./folder.js";
-import { LIV_CHAT_LABEL, currentLivSessionId } from "./session.js";
-import { LIV_SESSION_LABEL } from "./kickoff.js";
+import { isLivLabel } from "./labels.js";
+import { currentLivSessionId } from "./session.js";
 import { notifySystem } from "../../apps/notify.js";
 import type { ChatLine } from "../../terminal/harness-io/chat-line.js";
 
@@ -30,7 +30,7 @@ export function looksLikeLivSession(f: { dir?: string | null; label?: string | n
   const dir = String(f.dir ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
   if (dir && path.posix.basename(dir) === LIV_SUBPATH) return true;
   const label = String(f.label ?? "").trim();
-  return !!label && (label === LIV_CHAT_LABEL || label === LIV_SESSION_LABEL);
+  return isLivLabel(label);
 }
 
 /** (순수) 대화 줄들에서 **마지막 assistant 글**의 발췌 — 도구 호출·생각은 건너뛰고 text 블록만 잇는다. 없으면 빈 문자열. */

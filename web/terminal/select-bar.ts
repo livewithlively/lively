@@ -43,7 +43,7 @@ export function openSessionSelectPicker(anchor, opts) {
     { title: null, items: [{ label: '보이는 것 전부', hint: '지금 화면(필터 결과)에 있는 내 세션 전부', match: (s) => shownIds.has(s.id) }] },
     { title: '상태', items: [
       { label: '확인 필요', hint: '내 승인·선택을 기다리는 세션', match: (s) => st(s) === 'waiting' },
-      { label: '작업 중', hint: '지금 돌고 있는 세션', match: (s) => st(s) === 'busy' },
+      { label: '작업 중', hint: '지금 실행 중인 세션', match: (s) => st(s) === 'busy' },
       { label: '대기 중', hint: '살아 있고 안 바쁜 세션', match: (s) => st(s) === 'idle' },
       ...(kinds(['busy', 'waiting', 'idle']) > 1 ? [{ label: '도는 세션 전부', hint: '작업 중 · 확인 필요 · 대기 중', match: online }] : []),
       { label: '중단됨·종료됨', hint: '끊겼거나 내가 종료한 세션 — 열면 대화를 이어받는다', match: (s) => !!s.restorable },
@@ -82,7 +82,7 @@ export function openSessionSelectPicker(anchor, opts) {
         const all = ids.every((id) => opts.selected.has(id));   // 이 묶음이 이미 전부 선택돼 있나 → ✓ + 다시 누르면 해제
         const b = el('button', { class: 'dash-pop-opt' + (all ? ' sel' : ''), type: 'button', title: it.hint || it.label },
           el('span', { class: 'dash-pop-name', text: it.label }),
-          el('span', { class: 'selpick-n' }, all ? el('span', { class: 'dash-pop-check', text: '✓' }) : null, el('span', { text: String(ids.length) })));
+          el('span', { class: 'selpick-n' }, all ? el('span', { class: 'dash-pop-check', glyph: '✓' }) : null, el('span', { text: String(ids.length) })));
         b.onclick = () => {
           const next = new Set<string>(all || mode === 'add' ? opts.selected : []);
           if (all) ids.forEach((id) => next.delete(id)); else ids.forEach((id) => next.add(id));
@@ -119,8 +119,8 @@ export function openGridPicker(items) {
     let blocked = 0;
     for (const it of items) { if (!window.open(termUrl(it.id, it.label, it.node), '_blank')) blocked++; }
     back.remove();
-    if (blocked) toast(blocked + '개 탭이 브라우저 팝업 차단에 막혔어요 — 주소창의 팝업 차단을 이 사이트에 허용한 뒤 다시 시도하세요', true);
-    else toast(n + '개 탭으로 열었어요');
+    if (blocked) toast(`브라우저가 새 탭 ${blocked}개를 막았습니다. 주소창에서 이 사이트의 팝업을 허용한 뒤 다시 시도하세요.`, true);
+    else toast(n + '개 탭으로 열었습니다');
   };
   // 탭 도식 — 위 탭 스트립 + 아래 본문(브라우저 창 하나에 탭 여러 개). 그리드 미리보기와 같은 크기라 나란히 읽힌다.
   const tabsPrev = el('div', { class: 'tgrid-prev tgrid-prev--tabs' },

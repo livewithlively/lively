@@ -14,7 +14,7 @@
 //   M2  창을 열면                                → 세션 정보 칸 · 줄 세션 이름 · 프로젝트 · 사용하는 AI · 사용하는 컴퓨터 · 질문 목록 · 링크 복사
 //   M3  세션 이름 · 프로젝트 줄                   → 값이 오른쪽에(설명 줄 아님) · 프로젝트 단추는 «바꾸기» 하나
 //   M4  머리                                     → «#6014 이름» · 아래 줄은 프로젝트 이름뿐(«#box-» 없음)
-//   M5  화면 누름(터미널 있음)                    → 하위 분류 [터미널, 글자와 색] 펼침 · «터미널» 칸 · 화면 복구 · 사용법 안내 · 새 창으로 열기
+//   M5  화면 누름(터미널 있음)                    → 하위 분류 [터미널, 글자와 색] 펼침 · «터미널» 칸 · 화면 복구 · 사용법 안내 · 새 창에서 열기
 //   M6  글자와 색 누름(tui)                       → 줄 순서 색상 테마 · 커서 모양 · 글꼴 · 글자 크기 · 마우스 휠 속도 · 트랙패드 민감도 · 숫자 칸 셋 다 − n +
 //   M7  − n + 경계                               → 휠 속도 12 에서 + 는 12 그대로 · 0.5 단위(트랙패드)
 //   M8  사람 누름                                → 하위 분류 접힘 · 세션에 초대하기 줄(링크 복사는 세션 정보에)
@@ -23,7 +23,7 @@
 //   M11 줄 높이(설명 없는 줄)                     → 한 칸 안에서 모두 같다(±1px)
 //   M12 사용하는 AI                              → 보이는 칸이 한 줄(같은 높이) · 추론강도 칸 글에 «추론강도» 이름표 없음
 //   M13 창을 닫으면                              → 머리줄 추론강도 칸에 «추론강도 · » 이름표가 돌아온다
-//   M14 터미널 없는 세션의 화면(새 창 주소 있음)  → 하위 분류 [창, 글자와 색] · 창 칸엔 새 창으로 열기뿐
+//   M14 터미널 없는 세션의 화면(새 창 주소 있음)  → 하위 분류 [창, 글자와 색] · 창 칸엔 새 창에서 열기뿐
 //   M15 하위 분류에 든 줄이 한 분류뿐            → 펼치지 않고 화면 탭이 그 줄을 바로 보인다(빈 분류는 세우지 않는다)
 //   M17 줄 폭                                    → 줄과 구분선이 칸 오른쪽 여백까지 꽉 찬다(종전 560px 상한으로 오른쪽이 비었다)
 //   M18 창 폭                                    → 넓은 화면에서 680px 이하(이름과 단추 사이가 멀지 않게) · 어느 칸의 줄도 내용이 넘치지 않는다
@@ -84,7 +84,7 @@ async function PAGE_MAIN() {
   const SC = (new Function(document.getElementById("src").textContent + "\n;return SC;"))();
   const live = (id) => ({ id, label: "모달 시험 세션", live: true, alive: true, node: null, owned: true, stateKey: "idle", stateLabel: "쉬는 중",
     projectId: 7, projectName: "세션 화면 UI 버그 모음",
-    raw: { harness: "claude", chatMode: "tmux", runtimeMode: "terminal", chat: { read: true, answer: true }, taskNo: 6014,
+    raw: { harness: "claude", chat: { read: true, answer: true }, taskNo: 6014,
       flags: { "--model": "opus", "--effort": "xhigh" }, claudeSessionId: "uuid-" + id, agentState: "idle", lastActive: Math.floor(Date.now() / 1000) - 60 } });
 
   const txt = (n) => (n ? n.textContent.replace(/\s+/g, " ").trim() : "");
@@ -152,13 +152,13 @@ async function PAGE_MAIN() {
       const p = panel();
       const wheelRow = [...p.querySelectorAll(".v2me-pane:not([hidden]) .v2set-row")].find((r) => txt(r.querySelector(".n")) === "마우스 휠 속도");
       const padRow = [...p.querySelectorAll(".v2me-pane:not([hidden]) .v2set-row")].find((r) => txt(r.querySelector(".n")) === "트랙패드 민감도");
-      if (wheelRow) { const plus = [...wheelRow.querySelectorAll("button")].find((b) => b.textContent === "+"); for (let i = 0; i < 20; i++) plus.click(); R.wheelMax = txt(wheelRow.querySelector(".v2set-stepv")); }
-      if (padRow) { const before = Number(txt(padRow.querySelector(".v2set-stepv"))); [...padRow.querySelectorAll("button")].find((b) => b.textContent === "+").click(); R.padStep = Math.round((Number(txt(padRow.querySelector(".v2set-stepv"))) - before) * 100) / 100; }
+      if (wheelRow) { const plus = [...wheelRow.querySelectorAll("button")].find((b) => b.getAttribute("aria-label")?.endsWith("높이기")); for (let i = 0; i < 20; i++) plus.click(); R.wheelMax = txt(wheelRow.querySelector(".v2set-stepv")); }
+      if (padRow) { const before = Number(txt(padRow.querySelector(".v2set-stepv"))); [...padRow.querySelectorAll("button")].find((b) => b.getAttribute("aria-label")?.endsWith("높이기")).click(); R.padStep = Math.round((Number(txt(padRow.querySelector(".v2set-stepv"))) - before) * 100) / 100; }
     }
     await clickTab("사람"); R.share = snap();
     await clickTab("정리"); R.tidy = snap();
     {
-      const del = [...panel().querySelectorAll(".v2me-pane:not([hidden]) .v2set-row button")].find((b) => txt(b) === "삭제");
+      const del = [...panel().querySelectorAll(".v2me-pane:not([hidden]) .v2set-row button")].find((b) => txt(b) === "옮기기");
       if (del) {
         del.click(); await sleep(400);
         const dlg = [...document.querySelectorAll(".ov-box, [role=dialog], [role=alertdialog]")].filter((d) => !d.classList.contains("v2set")).pop();
@@ -168,7 +168,7 @@ async function PAGE_MAIN() {
         await sleep(300);
         R.callsAfterCancel = R.trashCalls;
         //  M16 — 다시 눌러 이번엔 확정 · 서버가 거절하면 그 이유를 말한다
-        const del2 = [...panel().querySelectorAll(".v2me-pane:not([hidden]) .v2set-row button")].find((b) => txt(b) === "삭제");
+        const del2 = [...panel().querySelectorAll(".v2me-pane:not([hidden]) .v2set-row button")].find((b) => txt(b) === "옮기기");
         if (del2) {
           del2.click(); await sleep(400);
           const dlg2 = [...document.querySelectorAll(".ov-box, [role=dialog], [role=alertdialog]")].filter((d) => !d.classList.contains("v2set")).pop();
@@ -257,18 +257,18 @@ check(f.vals && f.vals[0] === "모달 시험 세션" && f.vals[1] === "세션 �
 check(f.name === "#6014 모달 시험 세션" && f.sub === "세션 화면 UI 버그 모음", "M4 머리 «#6014 이름» · 아래 줄은 프로젝트 이름뿐", { name: f.name, sub: f.sub });
 const v = R.view || {};
 check(eq(v.subs, ["터미널", "글자와 색"]) && v.paTab === "화면" && v.onSub === "터미널"
-  && ["화면 복구", "사용법 안내", "새 창으로 열기"].every((x) => (v.rows || []).includes(x)) && !(v.rows || []).includes("환경 설정"),
-  "M5 화면 → 하위 분류 [터미널, 글자와 색] 펼침 · 터미널 칸(화면 복구 · 사용법 안내 · 새 창으로 열기) · 환경 설정 없음(tui 는 같은 설정)", { subs: v.subs, pa: v.paTab, on: v.onSub, rows: v.rows });
+  && ["화면 복구", "사용법 안내", "새 창에서 열기"].every((x) => (v.rows || []).includes(x)) && !(v.rows || []).includes("환경 설정"),
+  "M5 화면 → 하위 분류 [터미널, 글자와 색] 펼침 · 터미널 칸(화면 복구 · 사용법 안내 · 새 창에서 열기) · 환경 설정 없음(tui 는 같은 설정)", { subs: v.subs, pa: v.paTab, on: v.onSub, rows: v.rows });
 const l = R.look || {};
 check(eq(l.rows, ["색상 테마", "커서 모양", "글꼴", "글자 크기", "마우스 휠 속도", "트랙패드 민감도"]) && eq((l.steps || []).slice(3), [true, true, true])
   && l.onSub === "글자와 색",
   "M6 글자와 색 → 색상 테마 · 커서 모양 · 글꼴 · 글자 크기 · 마우스 휠 속도 · 트랙패드 민감도 · 숫자 칸 셋 다 − n +", { rows: l.rows, steps: l.steps, on: l.onSub });
 check(R.wheelMax === "12" && R.padStep === 0.5, "M7 휠 속도는 12 를 넘지 않는다 · 트랙패드 민감도는 0.5 씩", { wheelMax: R.wheelMax, padStep: R.padStep });
 const s = R.share || {};
-check(s.onTab === "사람" && eq(s.subs, []) && eq(s.rows, ["세션에 초대하기"]), "M8 사람 → 하위 분류 접힘 · 세션에 초대하기 줄(링크 복사는 세션 정보로 옮겼다)", { on: s.onTab, subs: s.subs, rows: s.rows });
+check(s.onTab === "사람" && eq(s.subs, []) && eq(s.rows, ["공유"]), "M8 사람 → 하위 분류 접힘 · 공유 줄(링크 복사는 세션 정보로 옮겼다)", { on: s.onTab, subs: s.subs, rows: s.rows });
 const t = R.tidy || {};
-check((t.rows || []).includes("세션 삭제") && /멈추고 휴지통으로/.test(R.confirmText || "") && R.callsAfterCancel === 0,
-  "M9 정리 · 도는 내 세션 → 세션 삭제 · 확인창 «멈추고 휴지통으로» · 취소하면 휴지통 요청 0", { rows: t.rows, confirm: R.confirmText, calls: R.callsAfterCancel });
+check((t.rows || []).includes("휴지통으로") && /멈추고 휴지통으로/.test(R.confirmText || "") && R.callsAfterCancel === 0,
+  "M9 정리 · 도는 내 세션 → 휴지통으로 · 확인창 «멈추고 휴지통으로» · 취소하면 휴지통 요청 0", { rows: t.rows, confirm: R.confirmText, calls: R.callsAfterCancel });
 check(R.trashCalls === 1 && R.trashBody && R.trashBody.op === "trash" && R.trashBody.stop_live === true && /꺼져 있어 멈출 수 없습니다/.test(R.toastText || ""),
   "M16 확정하면 stop_live 로 한 번 보낸다 · 서버가 거절하면(꺼진 컴퓨터) 그 이유를 말한다", { calls: R.trashCalls, body: R.trashBody, toast: R.toastText });
 const ALL = [f.all, v.all, l.all, s.all, t.all].join("\n");
@@ -284,14 +284,14 @@ check([f.rightGap, v.rightGap, l.rightGap].every((g) => typeof g === "number" &&
 check(f.modalW > 0 && f.modalW <= 680 && [f, v, l, s, t].every((x) => Array.isArray(x.overflow) && x.overflow.length === 0),
   "M18 창 폭 680px 이하 · 어느 칸의 줄도 내용이 넘치지 않는다", { modalW: f.modalW, overflow: [f, v, l, s, t].map((x) => x.overflow) });
 const vb = R.viewB || {};
-check(R.openedB && eq(vb.subs, ["창", "글자와 색"]) && eq(vb.rows, ["새 창으로 열기"]), "M14 터미널 없는 세션 → 하위 분류 [창, 글자와 색] · 창 칸엔 새 창으로 열기뿐(화면 복구 없음)", { subs: vb.subs, rows: vb.rows });
+check(R.openedB && eq(vb.subs, ["창", "글자와 색"]) && eq(vb.rows, ["새 창에서 열기"]), "M14 터미널 없는 세션 → 하위 분류 [창, 글자와 색] · 창 칸엔 새 창에서 열기뿐(화면 복구 없음)", { subs: vb.subs, rows: vb.rows });
 const vc = R.viewC || {};
 check(R.openedC && eq(vc.subs, []) && vc.onTab === "화면" && (vc.rows || [])[0] === "색상 테마", "M15 하위 분류가 하나뿐이면 펼치지 않는다 · 화면 탭이 그 줄을 바로 보인다", { subs: vc.subs, on: vc.onTab, rows: vc.rows });
 const ROWS = ["세션 이름", "프로젝트", "사용하는 AI", "사용하는 컴퓨터", "질문 목록", "링크 복사"];
 const vd = R.viewD || {}, pd = R.pickD || {}, ve = R.viewE || {};
 check(eq(vd.rows, ROWS) && (vd.btns || [])[3] === "바꾸기" && (vd.vals || [])[3] === "중앙 컴퓨터" && flat(vd.plainH) && (vd.overflow || [1]).length === 0,
   "M19 바꿀 수 있는 세션 → 줄은 그대로 · «사용하는 컴퓨터» 줄에 [바꾸기] · 줄 높이와 폭도 그대로", { rows: vd.rows, btns: vd.btns, vals: vd.vals, h: vd.plainH, over: vd.overflow });
-check(pd.modal === false && pd.title === "컴퓨터 바꾸기" && eq(pd.names, ["중앙 컴퓨터", "🖥 맥북"]) && pd.closed === true && R.placePosts === 0,
+check(pd.modal === false && pd.title === "컴퓨터 바꾸기" && eq(pd.names, ["중앙 컴퓨터", "맥북"]) && pd.closed === true && R.placePosts === 0,
   "M19 [바꾸기] → 설정 창이 닫히고 «컴퓨터 바꾸기» 창이 뜬다 · Esc 로 그만두면 요청이 없다", { pick: pd, posts: R.placePosts });
 check((f.btns || [1])[3] === "" && eq(ve.rows, ROWS) && (ve.btns || [1])[3] === "" && (ve.vals || [])[3] === "중앙 컴퓨터",
   "M20 바꿀 수 없는 세션(404) · 다른 컴퓨터가 없는 세션 → 이름만 있고 [바꾸기] 없음", { a: f.btns, e: ve.btns });

@@ -5,6 +5,7 @@
 //  실행(await) 순서는 org/schema.ts 오케스트레이터가 소유한다(분할 전 시퀀스 그대로 — SCHEMA_SQL_LOG
 //  스냅샷 diff 0 이 계약, scripts/schema-init.itest.mjs 헤더 참조). 블록을 옮기려면 그 증명을 다시 떠라.
 import type { Pool } from "pg";
+import { OLD_LIV_LABELS } from "../liv/labels.js";
 
 /**
  * org_cron.action 허용목록 — **이 배열이 유일한 출처**다. 아래 CHECK 제약을 여기서 조립한다.
@@ -263,6 +264,8 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //   가시성), 옛 id 로 오는 복원·메타 조회는 이 값을 따라가 새 세션으로 **안내**한다. 행 하나는 수백 바이트라 남겨 두는
   //   비용보다 '옛 링크가 영원히 산다'는 값이 크다(그래서 만료 삭제도 두지 않는다).
   await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS superseded_by TEXT;`);
+  // 이 세션이 앞서 쓰던 번호를 거슬러 찾는다(agent-runtime/box-live.ts의 boxRow, #6706). 이어진 행만 담는다.
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_session_state_superseded_idx ON org_session_state(superseded_by) WHERE superseded_by IS NOT NULL;`);
   // #6408 — creation identity survives restore and node snapshots, independently of delegate records.
   await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS creation_origin JSONB;`);
   // #4695 T5 — **하네스를 끄기 전에 남긴 쪽지**(하네스 종료 규칙 — 완료+안 봄 N분 · 질의+안 봄 M분). JSON 하나:
@@ -288,6 +291,8 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  수명: sweep 이 관측할 때마다 덮어쓴다(관측 못 한 세션은 **안 건드린다** — 모름을 덮으면 안다가 모름이 된다). 판이 새로 서면(upsert) 지운다.
   //  우선순위: end_note.why 가 있으면 그게 이긴다(끝낸 자리가 적은 확정 사실). 이 칸은 end_note 가 빌 때의 폴백이다. NULL = 아직 한 번도 관측 못 함.
   await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS last_run_state JSONB;`);
+  // #6915 — 서버가 붙인 리브 세션의 옛 이름을 지금 이름으로. 글자가 똑같은 것만 고친다(사람이 지은 이름은 안 맞는다). 멱등.
+  for (const [was, now] of Object.entries(OLD_LIV_LABELS)) await pool.query("UPDATE org_session_state SET label=$2 WHERE label=$1", [was, now]);
 
   // ── org_session_trash — 세션 휴지통(#1851). ──
   //  왜: 새 셸의 '지난 세션'에서 ×(완전 삭제)를 누르면 desired-state 행이 곧바로 사라졌다 — 되돌릴 길이 없고, 중앙 기록(uuid)
@@ -479,6 +484,8 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
     ALTER TABLE org_node ADD COLUMN IF NOT EXISTS guest JSONB;
     -- #6707 — 같은 기기에서 직접 도는 노드. 화면이 둘을 한 기기로 묶는 근거다. 그 노드가 없으면 NULL.
     ALTER TABLE org_node ADD COLUMN IF NOT EXISTS host_node TEXT;
+    -- #6830 — 이 컴퓨터가 한꺼번에 맡는 위탁의 수(node/task-slots.ts). NULL = 기본값을 따른다 · 0 = 받지 않는다.
+    ALTER TABLE org_node ADD COLUMN IF NOT EXISTS task_slots INTEGER;
 
     -- shared 이관(#1540) — **컬럼을 방금 만든 경우에만** 백필한다.
     --  ⚠ 조건 없이 UPDATE 로 두면, 관리자가 공유를 끈 worker 노드가 게이트웨이 재시작마다 다시 공유로
@@ -539,6 +546,23 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   // #6744 — 이 위탁의 판에 거는 규칙(부를 수 있는 도구 · 실행 인자 · 지식 저장 규약). 모양과 읽는 법은 node/task-rules.ts.
   //  NULL = 규칙 없음, 또는 이 칸이 생기기 전에 접수된 행.
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS run_rules JSONB`);
+  // #6830 — 지금 판이 쓰는 AI 계정(ai-accounts/choose.accountId). 의뢰자(누구의 권한으로 읽고 쓰나)와 따로다.
+  //  NULL = 의뢰자 자신의 자격으로 돈다. 매니지드의 정리 업무는 접수할 때, 그 밖의 위탁은 다음 계정으로 넘어갔을 때 적힌다.
+  await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS ai_account TEXT`);
+  //  이 위탁을 맡은 에이전트. 다음 계정으로 이을 때 이 에이전트에 할당된 계정을 보고, 그 에이전트의 실행 기록에 실린다. 매니지드의 정리 업무는 배정할 때 위 계정이 아직 이 에이전트의 것인지 다시 본다.
+  //   NULL = 맡은 에이전트를 모른다(에이전트 기록을 끈 워크스페이스 · 노드 작업 · 앱의 실행 · 이 칸이 생기기 전에 접수된 행).
+  await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_key TEXT`);
+  // #6830 — 이 위탁을 실제로 하는 에이전트의 실행(org_agent_run.id). 값이 있으면 이 행은 «무엇을 시켰나» 와 결과를 적는 접수 기록이고, 띄우고 지켜보고 끝내는 일은 agent-runtime/delegated-live 가 한다.
+  //   NULL = 위탁 스케줄러(node/task-scheduler)가 직접 띄운다. 실행 하나에 접수 기록은 하나다.
+  await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_run BIGINT`);
+  await pool.query(`
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='org_task' AND column_name='tenant_id' AND table_schema = current_schema()) THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS org_task_agent_run_uniq ON org_task(tenant_id, agent_run) WHERE agent_run IS NOT NULL;
+      ELSE
+        CREATE UNIQUE INDEX IF NOT EXISTS org_task_agent_run_uniq ON org_task(agent_run) WHERE agent_run IS NOT NULL;
+      END IF;
+    END $$;`);
   // #6097 — 노드 작업(exec_profile='action')은 노드당 동시에 하나. 메모리 카운터·잡당 SELECT→INSERT 가드는 수동 [정리]·자동 잡·
   //  청/녹 이중 발사를 서로 못 보므로 DB 가 지킨다. **tenant_id 를 선두에** — 부팅마다 도는 ensureTenantColumn 이 tenant_id 없는
   //  부분 유니크를 DROP→재생성으로 바꿔 쓰며 org_task 를 잠근다(db/tenant-column.ts). 다만 새 DB 의 첫 부팅엔 tenant_id 가
@@ -562,6 +586,9 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   // #4551 — 세션 목록이 판마다 «이 세션이 위탁 워커인가» 를 session_id 로 찾는다(src/node/task-origin.ts taskOriginsBySession).
   //  위와 같은 사유로 인덱스 없이는 그 조회가 곧 부하다. 배정 전 행(session_id NULL)은 찾을 일이 없어 뺀다.
   await pool.query(`CREATE INDEX IF NOT EXISTS org_task_session_idx ON org_task(session_id) WHERE session_id IS NOT NULL`);
+
+  // #6830 — 에이전트 화면이 그 에이전트가 맡은 위탁을 최근 것부터 찾는다(v6/record/agent-run.ts taskRunsOf).
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_task_agent_idx ON org_task(agent_key, id DESC) WHERE agent_key IS NOT NULL AND exec_profile IS NULL`);
 
   // ── org_login_job — 하네스 로그인 **판**(#4012 T13 · #4067). CP 일시 유닛이 CLI 를 돌리고 이 행으로 게이트웨이와 주고받는다.
   //  청/녹 교대·다른 슬롯이 받아도 같은 작업을 보게 DB 에 둔다(게이트웨이 메모리에 두면 교대 한 번에 작업이 사라진다).
