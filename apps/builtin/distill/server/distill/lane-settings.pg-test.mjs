@@ -8,6 +8,7 @@
 //   ③ 실행 계획·레인 몫만 — R 번호는 사양의 행. 무엇이 나갔는지는 요약 문구가 아니라 **접수된 org_task 행**으로 단언한다.
 //
 //  ⚠ 이 시험은 격리를 위해 켜진 레인을 모두 끄고 활성 자료를 모두 숨겼다가 되돌린다 — DB 이름이 `_test` 로 끝나지 않으면 시작하지 않는다.
+process.env.LIVELY_CENTRAL_TASK_CAP = "0";    // 이 기계에서 진짜 판을 띄우지 않는다 — 접수된 행만 본다
 const DIST = new URL("../../../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/items/store.js`);
 const { loadBuiltinServers } = await import(`${DIST}/apps/builtin-servers.js`);

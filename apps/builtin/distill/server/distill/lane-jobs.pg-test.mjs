@@ -9,6 +9,7 @@
 //   D 번호 — 줄에서 차례를 못 얻은 실행이 실행으로 기록되지 않는다. N 번호 — 수집 뒤 깨우기가 1회성의 시각을 깨지 않는다.
 //
 //  ⚠ 이 시험은 격리를 위해 증류 잡을 치우고 켜진 잡·레인을 끄고 활성 자료를 숨겼다가 되돌린다 — DB 이름이 `_test` 로 끝나지 않으면 시작하지 않는다.
+process.env.LIVELY_CENTRAL_TASK_CAP = "0";    // 이 기계에서 진짜 판을 띄우지 않는다 — 접수된 행만 본다
 const DIST = new URL("../../../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/items/store.js`);
 const { cronCapabilities } = await import(`${DIST}/capabilities/cron.js`);

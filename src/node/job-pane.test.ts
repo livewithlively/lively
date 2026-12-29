@@ -1,5 +1,5 @@
 // 노드에서 도는 에이전트 작업의 판(#6667) — 진짜 판 프로그램을 진짜 프로세스로 돌리고, 가짜 게이트웨이와 가짜 하네스로 부작용을 본다. tmux 만 «그 명령을 바로 띄우기» 로 바꾼다.
-//  엣지 표: P1 보고는 그 작업의 것만 게이트웨이로 · 비밀은 명령줄에 없다 · 작업 폴더 | P2 대화만의 폴더 · 쉰 것 지우기 | P3 꼴이 틀리면 아무것도 만들지 않는다 | P4 끊으면 켜 둔 것까지 끝난다 | P5 띄우기 실패 | P6 끊기의 확답
+//  엣지 표: P1 보고는 그 작업의 것만 게이트웨이로 · 비밀은 명령줄에 없다 · 작업 폴더 | P2 대화만의 폴더 · 쉰 것 지우기 | P3 꼴이 틀리면 아무것도 만들지 않는다 | P4 끊으면 켜 둔 것까지 끝난다 | P5 띄우기 실패 | P6 끊기의 확답 | P7 윈도우의 경계
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -76,6 +76,10 @@ await t("P4 판을 끊으면 하네스와 그것이 켜 둔 프로그램까지 �
   const w = await world("hang"); await spawnJobPane(w.input(), w.d); assert.ok(await until(w.ready)); const rec = w.rec(); assert.ok(alive(rec.me) && alive(rec.left)); await stopJobPane("job-7-0a1b2c3d", w.d); assert.ok(await until(() => !alive(rec.me) && !alive(rec.left)), "남았다"); assert.equal(w.results.length, 0); w.close();
 });
 await t("P5 띄우지 못하면 비밀 파일을 남기지 않고 던진다", async () => { const w = await world(); await assert.rejects(spawnJobPane(w.input(), { ...w.d, tmux: async () => { throw new Error("no space"); } }), /no space/); assert.deepEqual(fs.readdirSync(path.join(w.home, ".lively", "agent-jobs")), ["pane.cjs"]); w.close(); });
+await t("P7 윈도우에서는 명령 앞에 경계를 둔다 — 없으면 psmux 가 PowerShell 글로 합쳐 다시 쪼갠다(진짜 psmux 로는 scripts/windows-work-pane.ci.mjs 의 W6)", async () => {
+  const w = await world(), calls: string[][] = [], run = path.join(w.home, ".lively", "agent-jobs"); await spawnJobPane(w.input(), { ...w.d, platform: "win32", node: "C:\\Program Files\\nodejs\\node.exe", tmux: async (a) => { calls.push(a); } });
+  assert.deepEqual(calls[0]!.slice(-4), ["--", "C:\\Program Files\\nodejs\\node.exe", path.join(run, "pane.cjs"), path.join(run, "job-7-0a1b2c3d.json")]); w.close();
+});
 await t("P6 이미 없는 판을 끊는 것은 조용히, 모르는 오류는 던진다 · 작업이 아닌 세션은 건드리지 않는다", async () => {
   const w = await world(); await stopJobPane("job-9-0a1b2c3d", w.d); await assert.rejects(stopJobPane("job-9-0a1b2c3d", { tmux: async () => { throw new Error("permission denied"); } }), /permission/); const n = w.calls.length; await assert.rejects(stopJobPane("box-sangmin-1", w.d)); assert.equal(w.calls.length, n); w.close();
 });
