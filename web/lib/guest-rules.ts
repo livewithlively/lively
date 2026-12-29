@@ -67,7 +67,7 @@ export function guestView(s: GuestState): GuestView {
     case 'preparing':
       return { pill: s.percent === null ? '준비 중' : `준비 중 ${s.percent}%`, tone: 'none', text: `${s.text || '준비하고 있습니다.'} ${CENTRAL}`, ...none, progress: s.percent };
     case 'ready':
-      return { pill: '켜짐', tone: 'ok', text: s.sessions ? `작업 ${s.sessions}개가 실행 중입니다.` : '바로 쓸 수 있습니다. 작업이 없으면 10분 뒤에 꺼서 메모리를 돌려줍니다.', ...none };
+      return { pill: '켜짐', tone: 'ok', text: s.sessions ? `작업 ${s.sessions}개가 실행 중입니다.` : '바로 쓸 수 있습니다. 작업이 없으면 10분 뒤에 꺼집니다. 컴퓨터의 메모리가 부족하면 더 일찍 꺼집니다.', ...none };
     case 'idle':
       return { pill: '쉬는 중', tone: 'ok', text: '작업을 시작하면 자동으로 켜집니다. 지금은 메모리를 쓰지 않습니다.', ...none };
     default: {

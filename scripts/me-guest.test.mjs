@@ -55,6 +55,9 @@ t("M 자동으로 작게 켰을 때는 다시 켜도 크기가 같을 수 있어
   assert.match(G.memoryNote(s).text, /6GB/);
   assert.equal(G.memoryNote(st({ memory: { ...MEM, reduced: "true" } })).later, true);
 });
+t("V 메모리가 부족할 때는 빈 환경을 더 일찍 끈다고 알린다", () => {
+  assert.match(G.guestView(st({ state: "ready", sessions: 0 })).text, /10분.*메모리가 부족.*일찍/);
+});
 const NOT_READY = [["needs-consent", "not-enabled", false], ["needs-consent", "platform-off", true], ["needs-reboot", null, true], ["preparing", "download", true], ["preparing", "starting", true], ["unsupported", "memory-low", false], ["off", "disabled", false], ["off", "start-failed", true], ["off", "download-failed", true], ["off", "cut", true], ["off", "quit", true]];
 t("V1 ★ 준비가 끝나지 않은 상태를 쓸 수 있다고 하지 않는다", () => {
   for (const [state, reason, enabled] of NOT_READY) { const v = G.guestView(st({ state, reason, enabled, text: "까닭입니다." })); assert.notEqual(v.tone, "ok", `${state}/${reason}`); assert.doesNotMatch(v.text, /바로 쓸 수/, `${state}/${reason}`); }
@@ -172,7 +175,7 @@ let pc: any = { tools: [] };
   const MEM = { usual: 8, gb: 8, choices: [4, 6, 8, 10, 12] }, sel = () => q('[data-guest-memory]'); R.memOld = !!sel();
   push({ ...RAW, sessions: 2, size: { cpus: 6, memoryMb: 8192 }, memory: MEM }); await tick(); R.memPick = [[...sel().options].map((o: any) => o.textContent), sel().value, !!q('[data-guest-act=memory]')];
   push({ ...RAW, sessions: 2, size: { cpus: 6, memoryMb: 4096 }, memory: { ...MEM, reduced: true } }); await tick();
-  R.memReduced = [sel().value, !!q('[data-guest-act=memory]'), !!q('.v2mg-mem')?.parentElement?.textContent?.includes('4GB')];
+  R.memReduced = [sel().value, !!q('[data-guest-act=memory]'), !!q('.v2mg-mem + .v2me-sec-d')?.textContent?.includes('4GB')];
   state = { ...RAW, sessions: 2, size: { cpus: 6, memoryMb: 8192 }, memory: { ...MEM, gb: 12 } }; sel().value = '12'; sel().onchange(); await tick(); R.memSet = [took(), sel().value, q('[data-guest-act=memory]')?.textContent];
   q('[data-guest-act=memory]').click(); await tick(); q('.ov-confirm .btn-ghost').click(); await tick(300); R.memKept = took(); q('[data-guest-act=memory]').click(); await tick(); q('.ov-confirm .btn-danger').click(); await tick(300); R.memNow = took();
   const old = guest.setMemory; delete guest.setMemory; push(state); await tick(); R.memNoBridge = !!sel(); guest.setMemory = old;

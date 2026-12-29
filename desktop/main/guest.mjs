@@ -542,7 +542,7 @@ export function createGuest(o) {
     // 끄는 도중 온 깨움은 디스크를 놓고 쉬는 상태로 돌아간 뒤 처리한다.
     const me = account;
     idleStopping = halt().then(async () => {
-      if (account !== me || !wanted() || over) return;
+      if (account !== me || !wanted() || over || asleep) return;
       set("idle"); await settle();
     }).finally(() => { idleStopping = null; });
     await idleStopping;

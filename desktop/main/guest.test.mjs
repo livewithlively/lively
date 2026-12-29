@@ -235,6 +235,11 @@ test("메모리 부족 — 깨운 뒤 첫 작업을 열 시간은 기다리고 �
 test("메모리 부족 — 종료를 기다리던 깨움은 절전과 계정 전환을 넘지 않는다", async () => {
   for (const change of ["절전", "계정 전환"]) {
     const m = machine(), x = await ready(m, { hostMemory: () => ({ pressure: true }) });
+    if (change === "계정 전환") {
+      await x.g.setAccount(LEE); assert.equal(await x.g.enable([]), true);
+      await x.g.setAccount(KIM); assert.equal(await x.g.wake(), true);
+    }
+    const boots = m.boots;
     x.pass(60_000); m.deferStop = true;
     const stopping = x.g.tick(); await until(() => !!m.finishStop, "종료 요청", 1500);
     const next = x.g.wake();
@@ -243,7 +248,8 @@ test("메모리 부족 — 종료를 기다리던 깨움은 절전과 계정 전
     m.deferStop = false; m.finishStop();
     await stopping;
     assert.equal(await next, false, change);
-    assert.equal(m.boots, 1);
+    assert.equal(m.boots, boots);
+    if (change === "절전") assert.equal(x.reports.at(-1), "off/sleeping");
     await x.g.quit();
   }
 });
