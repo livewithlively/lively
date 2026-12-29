@@ -28,9 +28,9 @@ import { readAlignedWindow, prefetchReader, type ByteReader } from "../terminal/
 import { harnessIo } from "../terminal/harness-io/adapter.js";
 import { parseJsonLines, type ChatLine, type ParseResult, type ParseState } from "../terminal/harness-io/chat-line.js";
 import { extractConvMessages, rankConvAggsCounted, convRelevance, snippetAround, snippetAroundMost, snippetTerms, editLabel, type ConvMsg, type ConvRole, type ConvField, type ConvSessionAgg, type ConvSort } from "./conv-search.js";
-import { parseQueryTerms, termPatterns, termAltPatterns, loosePatterns, looseFind, likePattern, type QueryTerm } from "./query-terms.js";
+import { parseQueryTerms, termPatterns, termWords, termAltPatterns, loosePatterns, looseFind, type QueryTerm } from "./query-terms.js";
 import { hiddenProjects, type HiddenProjects } from "./visibility.js";
-import { embedQuery } from "./search-util.js";
+import { asciiCaseOnly, embedQuery } from "./search-util.js";
 import { toVectorLiteral } from "./embedding-provider.js";
 import { queryWithinBudget } from "./statement-budget.js";
 import { sessionVisible } from "../terminal/write-cap.js";
@@ -308,6 +308,9 @@ export function scheduleConvIndex(nodeId: string, sessionId: string): void {
 export const CONV_SESSION_CAP = 400;
 /** 검색 한 번의 SQL 시간 상한 — 공유 풀(최대 20)을 오래 쥐지 않는다(#936 자료 검색이 풀을 말린 사고와 같은 자리). */
 export const CONV_QUERY_TIMEOUT_MS = 4_000;
+/** 볼 수 있는 말을 모두 읽는 문장의 상한. 평소엔 1초 안이지만 DB 캐시가 식었으면 디스크에서 읽느라 몇 초가 더 든다 — 4초에서 끊으면 첫 검색은
+ *  실패하고, 그동안 읽어 둔 덕에 같은 말로 다시 찾으면 됐다(#7069). */
+export const CONV_SCAN_TIMEOUT_MS = 8_000;
 /** 색인이 이만큼보다 밀린 세션을 «아직 색인 중» 으로 센다 — 도는 세션의 쓰는 중인 꼬리는 세지 않는다. */
 export const PENDING_GAP_BYTES = 256 * 1024;
 
@@ -399,13 +402,35 @@ function visibleSql(params: unknown[], input: Pick<ConvSearchInput, "requester" 
 /** 시간 상한을 건 읽기 — 공유 풀(최대 20)을 오래 쥐지 않는다(#936 자료 검색이 풀을 말린 사고와 같은 자리).
  *  넘으면 Postgres 가 끊고(57014) 라우트가 503 «끝까지 못 봤다» 로 돌려준다.
  *  spareMs = 늦으면 버리고 나머지로 답하는 조회의 상한. 같은 57014 지만 시간 초과가 아니라 취소로 끊는다(statement-budget.ts). */
-async function boundedQuery(sql: string, params: unknown[], spareMs?: number): Promise<{ rows: Array<Record<string, unknown>> }> {
+async function boundedQuery(sql: string, params: unknown[], spareMs?: number, ms = CONV_QUERY_TIMEOUT_MS): Promise<{ rows: Array<Record<string, unknown>> }> {
   if (spareMs) return queryWithinBudget(sql, params, spareMs);
   return withTx(async (client) => {
-    await client.query(`SET LOCAL statement_timeout = ${CONV_QUERY_TIMEOUT_MS}`);
+    await client.query(`SET LOCAL statement_timeout = ${ms}`);
     return client.query(sql, params);
   });
 }
+
+interface SessionKeys { nodes: string[]; ids: string[] }
+/** 볼 수 있는 세션의 열쇠(기록이 있는 것만) — 말을 읽는 문장에 **값으로** 넘긴다(SCAN_SQL).
+ *  한 문장 안에서 이으면 Postgres 가 몇 세션인지 몰라 세션마다 색인을 따로 타고, 흩어진 블록을 하나씩 읽는다. 캐시가 식은 뒤의 첫 검색이
+ *  그래서 4초를 넘겼다(#7069). 값으로 받으면 디스크에 놓인 차례로 모아 읽는다. extra = 더 거를 조건(별칭 s). */
+async function visibleSessions(input: Pick<ConvSearchInput, "requester" | "attach" | "workspaceId">,
+  extra: (params: unknown[], me: string) => string = () => ""): Promise<SessionKeys> {
+  const params: unknown[] = [];
+  const v = visibleSql(params, input);
+  const more = extra(params, v.me);
+  const r = await boundedQuery(
+    `WITH ${v.ctes}
+     SELECT s.node_id, s.session_id
+       FROM session s
+       JOIN session_log l ON l.node_id = s.node_id AND l.session_id = s.session_id AND l.bytes > 0
+      WHERE ${v.where}${more}`, params);
+  return { nodes: r.rows.map((x) => String(x.node_id ?? "")), ids: r.rows.map((x) => String(x.session_id)) };
+}
+/** 그 세션들의 말을 읽는 조건(별칭 m) — 매개변수의 앞 셋이 keysParams 여야 한다. 노드와 세션의 짝은 KEYS_SQL 로 이어서 맞춘다. */
+const SCAN_SQL = `m.node_id = ANY($3::text[]) AND m.session_id = ANY($2::text[])`;
+const KEYS_SQL = `unnest($1::text[], $2::text[]) AS v(node_id, session_id)`;
+const keysParams = (k: SessionKeys): unknown[] => [k.nodes, k.ids, [...new Set(k.nodes)]];
 
 /** 볼 수 있는 세션 중 색인이 밀린 수 — 화면이 «아직 못 찾을 수 있다» 를 정직하게 말할 근거.
  *  아직 한 번도 색인하지 않은 세션(커서 없음)은 꼬리가 작아도 센다 — 그 세션의 말은 지금 하나도 안 찾아진다.
@@ -430,20 +455,13 @@ export async function convIndexPending(input: Pick<ConvSearchInput, "requester" 
   return rows.filter((x) => x.owner === input.requester || ok.has(x.session_id)).length;
 }
 
-/**
- * 낱말마다 SQL 술어 둘 — 맞음(조사를 뗀 꼴 · 없으면 그대로) · 그대로 맞음. 조사를 뗀 꼴은 친 그대로의 앞부분이라
- *  «맞음» 하나로 둘 다 잡힌다(그대로 든 글은 뗀 꼴도 든다). 세기(1 · 0.8)를 가르려고 «그대로» 를 따로 잰다.
- */
-function termSql(params: unknown[], terms: QueryTerm[], col: string, withFull = true): Array<{ any: string; full: string }> {
-  //  ⚠ 쓰지 않을 매개변수는 싣지 않는다 — SQL 에 안 나오는 $n 은 Postgres 가 받지 않는다(«bind message supplies 5 parameters,
-  //   but prepared statement requires 4», PGlite pg-test D23 이 잡았다). 대표 말 고르기(bestLines)는 «맞음» 만 쓴다.
-  return terms.map((t) => {
-    const pats = termPatterns(t);
-    params.push(pats[pats.length - 1]); const anyP = `$${params.length}`;
-    let full = `${col} ILIKE ${anyP} ESCAPE '\\'`;
-    if (withFull && pats.length > 1) { params.push(pats[0]); full = `${col} ILIKE $${params.length} ESCAPE '\\'`; }
-    return { any: `${col} ILIKE ${anyP} ESCAPE '\\'`, full };
-  });
+/** 글을 소문자로 굳히는 식. 낱말의 대소문자 글자가 영문뿐이면 글도 영문만 바꾼다 — DB 의 언어 규칙으로 바꾸는 값이 본 검색 시간의 대부분이었다
+ *  (까닭과 다른 점은 search-util containsWord). */
+const loweredSql = (col: string, terms: QueryTerm[]): string => (terms.every((t) => asciiCaseOnly(t.t)) ? `lower(${col} COLLATE "C")` : `lower(${col})`);
+/** 소문자로 굳힌 글(lb)에 이 글자가 그대로 들었나. word 는 이미 소문자다(parseQueryTerms). */
+function hasWord(params: unknown[], lb: string, word: string): string {
+  params.push(word);
+  return `strpos(${lb}, $${params.length}) > 0`;
 }
 
 // ── 낱말 술어(#4530 3차) — 그대로 · 조사 뗀 꼴 · 다른 표기 · 느슨한 꼴 ──────────────────────────────────
@@ -455,10 +473,11 @@ interface TermPred {
   /** 세기별 — 그대로(1) · 조사 뗀 꼴만(0.8, 그대로와 같은 식이면 null) · 다른 표기(0.7) · 느슨한 꼴(0.5). */
   full: string; stem: string | null; alt: string | null; loose: string | null;
 }
-/** looseIdx 에 든 낱말만 느슨한 꼴을 본다(띄어쓰기를 지운 글에 꼴 여럿을 대므로 비싸다). ⚠ 쓰지 않을 매개변수는 싣지 않는다(termSql 주석). */
+/** looseIdx 에 든 낱말만 느슨한 꼴을 본다(띄어쓰기를 지운 글에 꼴 여럿을 대므로 비싸다). ⚠ 쓰지 않을 매개변수는 싣지 않는다 — SQL 에 안 나오는
+ *  $n 은 Postgres 가 받지 않는다(PGlite pg-test D23 이 잡았다). */
 /**
  * 낱말마다의 술어. `lb` = **소문자로 굳힌 글**의 열 이름(본 질의의 rows0.lb), `role` = 그 행의 역할 열.
- *  ⚠ ILIKE 가 아니라 **소문자 글에 LIKE** 다(#4530 배포 뒤 실측) — ILIKE 는 부를 때마다 글 전체를 소문자로 바꾼다. AI 의 말은 2만 자까지라
+ *  ⚠ ILIKE 가 아니라 **소문자로 굳힌 글**에 댄다(#4530 배포 뒤 실측) — ILIKE 는 부를 때마다 글 전체를 소문자로 바꾼다. AI 의 말은 2만 자까지라
  *   낱말 꼴마다 그 값을 다시 냈다(로컬 실측: 다른 표기 4꼴 1.87초 → 한 번만 바꾸면 0.7초). 낱말·다른 표기·느슨한 꼴은 이미 소문자다
  *   (parseQueryTerms 가 소문자로 읽는다).
  *  ⚠ 다른 표기 · 느슨한 꼴은 **사람이 한 말·고친 파일에만** 댄다 — 글의 대부분은 AI 의 말이고(길다), AI 만 «deploy» 라고 쓴 세션은
@@ -467,10 +486,9 @@ interface TermPred {
 function termPreds(params: unknown[], terms: QueryTerm[], lb: string, role: string, looseIdx: ReadonlySet<number>): TermPred[] {
   const human = `${role} <> 'assistant'`;
   return terms.map((t, i) => {
-    const pats = termPatterns(t);
-    params.push(pats[0]); const full = `${lb} LIKE $${params.length} ESCAPE '\\'`;
-    let stem: string | null = null;
-    if (pats.length > 1) { params.push(pats[1]); stem = `${lb} LIKE $${params.length} ESCAPE '\\'`; }
+    const words = termWords(t);
+    const full = hasWord(params, lb, words[0]!);
+    const stem = words.length > 1 ? hasWord(params, lb, words[1]!) : null;
     let alt: string | null = null;
     const ap = termAltPatterns(t);
     //  LIKE ANY 는 ESCAPE 절을 못 받는다 — 기본 탈출 글자가 역슬래시라 likePattern 의 탈출이 그대로 듣는다.
@@ -517,15 +535,17 @@ export const CONV_SIDE_TIMEOUT_MS = 1500;
 interface CollectOpts {
   /** 느슨한 꼴까지 볼 낱말(자리 번호). */
   loose: ReadonlySet<number>;
-  /** 이 세션들 안에서만(다른 낱말로 이미 좁혀진 후보) — 없으면 볼 수 있는 세션 전부. */
-  within?: Array<{ node_id: string; session_id: string }>;
+  /** 이 세션들 안에서 — 볼 수 있는 세션 전부거나, 다른 낱말로 이미 좁혀진 후보. */
+  keys: SessionKeys;
   /** 사람 말·고친 파일만 본다 — 좁혀진 후보 없이 전부를 느슨하게 훑을 때(AI 말은 양이 서너 배라 시간 상한에 걸린다). */
   humanOnly?: boolean;
 }
-/** 세션마다 «낱말 i 가 사람 말·AI 말·고친 파일 어디에, 어떤 세기로 들었나» 를 모은다. 볼 수 있는 세션만 · 상한 cap. */
+/** 세션마다 «낱말 i 가 사람 말·AI 말·고친 파일 어디에, 어떤 세기로 들었나» 를 모은다. 받은 세션 안에서 · 상한 cap. */
 async function collectAggs(input: ConvSearchInput, terms: QueryTerm[], o: CollectOpts, spareMs?: number): Promise<{ aggs: ConvSessionAgg[]; rows: number; cap: number }> {
-  const params: unknown[] = [];
-  const v = visibleSql(params, input);
+  const cap = Math.max(1, input.sessionCap ?? CONV_SESSION_CAP);
+  if (!o.keys.ids.length) return { aggs: [], rows: 0, cap };
+  const params: unknown[] = keysParams(o.keys);
+  params.push(input.requester); const me = `$${params.length}`;
   const ps = termPreds(params, terms, "r.lb", "r.role", o.loose);
   const req = terms.map((t, i) => (t.optional ? -1 : i)).filter((i) => i >= 0);
   //  ⚠ 글은 **한 번만 소문자로** 바꾼다(rows0.lb — OFFSET 0 이 그 줄을 따로 계산하게 붙든다) · 낱말마다 «맞았나» 도 **행마다 한 번만** 잰다
@@ -563,36 +583,23 @@ async function collectAggs(input: ConvSearchInput, terms: QueryTerm[], o: Collec
   const cover = req.map((i) => `(bool_or(${flagHit[i]}) OR bool_or(vis.t${i}))::int`).join(" + ");
   let phraseCol = "false AS ph";
   const typed = req.map((i) => terms[i]!.t);
-  if (typed.length > 1) { params.push(likePattern(typed.join(" "))); phraseCol = `(r.role <> 'edit' AND r.lb LIKE $${params.length} ESCAPE '\\') AS ph`; }
+  if (typed.length > 1) phraseCol = `(r.role <> 'edit' AND ${hasWord(params, "r.lb", typed.join(" "))}) AS ph`;
   const sinceMs = input.since ? Date.parse(input.since) : NaN;
   let sinceSql = "";
   if (Number.isFinite(sinceMs)) { params.push(new Date(sinceMs).toISOString()); sinceSql = ` AND m.ts >= $${params.length}::timestamptz`; }
-  let candCte = "", candJoin = "";
-  if (o.within) {
-    params.push(o.within.map((x) => x.node_id)); const nP = `$${params.length}`;
-    params.push(o.within.map((x) => x.session_id)); const sP = `$${params.length}`;
-    candCte = `cand AS (SELECT * FROM unnest(${nP}::text[], ${sP}::text[]) AS c(node_id, session_id)),`;
-    candJoin = "JOIN cand ON cand.node_id = m.node_id AND cand.session_id = m.session_id";
-  }
-  const cap = Math.max(1, input.sessionCap ?? CONV_SESSION_CAP);
   params.push(cap); const capP = `$${params.length}`;
-  //  볼 수 있는 세션을 먼저 굳히고(MATERIALIZED) 그 세션들의 말 중 낱말이 하나라도 든 것만 세션마다 모은다 — 말마다 권한을 다시 재지 않는다.
+  //  받은 세션들의 말 중 낱말이 하나라도 든 것만 세션마다 모은다 — 말마다 권한을 다시 재지 않는다.
   //   이름(지은 이름·첫 지시)·프로젝트 이름은 모인 세션에만 붙인다(LATERAL 은 결과 행 수만큼만 돈다).
   //   군말(optional)만 맞은 세션은 후보가 아니다(HAVING) — «방법» 이 든 세션 400개가 후보 자리를 채우지 않게.
   const r = await boundedQuery(
-    `WITH ${v.ctes},
-     vis AS MATERIALIZED (
+    `WITH vis AS MATERIALIZED (
        SELECT s.node_id, s.session_id, s.owner, s.title${titleCols.length ? ", " + titleCols.join(", ") : ""}
-         FROM session s
-         JOIN session_log l ON l.node_id = s.node_id AND l.session_id = s.session_id AND l.bytes > 0
-        WHERE ${v.where}),
-     ${candCte}
+         FROM ${KEYS_SQL}
+         JOIN session s ON s.node_id = v.node_id AND s.session_id = v.session_id),
      rows0 AS (
-       SELECT m.node_id, m.session_id, m.role, m.ts, lower(m.body) AS lb
-         FROM vis
-         JOIN session_msg m ON m.node_id = vis.node_id AND m.session_id = vis.session_id
-         ${candJoin}
-        WHERE true${sinceSql}${o.humanOnly ? " AND m.role IN ('user', 'edit')" : ""}
+       SELECT m.node_id, m.session_id, m.role, m.ts, ${loweredSql("m.body", terms)} AS lb
+         FROM session_msg m
+        WHERE ${SCAN_SQL}${sinceSql}${o.humanOnly ? " AND m.role IN ('user', 'edit')" : ""}
        OFFSET 0),
      hitrows AS MATERIALIZED (
        SELECT r.node_id, r.session_id, r.role, r.ts, ${flagCols.join(", ")}, ${phraseCol}
@@ -617,14 +624,14 @@ async function collectAggs(input: ConvSearchInput, terms: QueryTerm[], o: Collec
        JOIN vis ON vis.node_id = agg.node_id AND vis.session_id = agg.session_id
        LEFT JOIN LATERAL (
          SELECT p.name AS project_name
-           FROM project p WHERE p.id = ${convProjectIdSql(v.me, "agg.session_id", "vis.owner")}
+           FROM project p WHERE p.id = ${convProjectIdSql(me, "agg.session_id", "vis.owner")}
        ) proj ON true
        LEFT JOIN LATERAL (
          SELECT st.label FROM org_session_state st
           WHERE st.claude_session_id = agg.session_id AND st.owner = vis.owner
             AND st.label_source IN ('human','agent') AND st.label IS NOT NULL AND btrim(st.label) <> ''
           LIMIT 1
-       ) nm ON true`, params, spareMs);
+       ) nm ON true`, params, spareMs, CONV_SCAN_TIMEOUT_MS);
   const bool = (x: unknown): boolean => x === true || x === "t";
   //  세기 — 그대로 1 · 조사 뗀 꼴만 0.8 · 다른 표기 0.7 · 느슨한 꼴 0.5. 열이 없으면(그 꼴이 없는 낱말) 건너뛴다.
   const strengthOf = (x: Record<string, unknown>, tag: string, i: number): number =>
@@ -860,7 +867,8 @@ export async function searchConversations(input: ConvSearchInput): Promise<{ res
     if ((e as { code?: string })?.code !== "57014") console.warn(`[conv-search] 번호로 찾기 실패 — 글자 결과만: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
     return [];
   });
-  const first = await collectAggs(input, terms, { loose: NONE });
+  const keys = await visibleSessions(input);
+  const first = await collectAggs(input, terms, { loose: NONE, keys });
   let aggs = await visibleOnly(first.aggs);
   const bound = await identP;
   const numsOf = new Map<string, number[]>();
@@ -894,8 +902,8 @@ export async function searchConversations(input: ConvSearchInput): Promise<{ res
       try {
         //  덤이라 상한이 짧다 — 사람 말 전체에 색인 없는 꼴을 대는 질의다. 0건인 검색마다 4초를 붙들면 안 된다(격리 리뷰).
         const second = await collectAggs(input, terms, others && aggs.length
-          ? { loose: set, within: aggs.map((a) => ({ node_id: a.node_id, session_id: a.session_id })) }
-          : { loose: set, humanOnly: true }, CONV_LOOSE_TIMEOUT_MS);
+          ? { loose: set, keys: { nodes: aggs.map((a) => a.node_id), ids: aggs.map((a) => a.session_id) } }
+          : { loose: set, keys, humanOnly: true }, CONV_LOOSE_TIMEOUT_MS);
         const extra = await visibleOnly(second.aggs);
         const by = new Map(aggs.map((a) => [aggKey(a), a]));
         for (const e of extra) { const p = by.get(aggKey(e)); by.set(aggKey(e), p ? { ...mergeAgg(p, e), ident: p.ident } : e); }
@@ -1193,56 +1201,55 @@ export async function searchConvMessages(input: ConvMsgSearchInput): Promise<Con
   const sinceMs = input.since ? Date.parse(input.since) : NaN;
   const sinceIso = Number.isFinite(sinceMs) ? new Date(sinceMs).toISOString() : null;
   //  말에 거는 조건 — 두 걸음이 **같은 조건**을 쓴다(한쪽만 다르면 총계와 줄이 어긋난다). 매개변수는 걸음마다 따로 싣는다.
-  const msgWhere = (params: unknown[]): { where: string; k: string } => {
-    const ts = termSql(params, terms, "m.body", false);
-    const wh = [`m.role <> 'edit'`, `(${ts.map((x) => `(${x.any})`).join(" OR ")})`];
-    if (role) { params.push(role); wh.push(`m.role = $${params.length}`); }
-    if (sinceIso) { params.push(sinceIso); wh.push(`m.ts >= $${params.length}::timestamptz`); }
-    return { where: wh.join(" AND "), k: ts.map((x) => `(${x.any})::int`).join(" + ") };
+  const msgWhere = (params: unknown[]): { scan: string; hit: string; k: string } => {
+    //  조사를 뗀 꼴은 친 그대로의 앞부분이라 그것 하나로 둘 다 잡힌다. 글은 한 번만 소문자로 바꿔(rows0.lb) 댄다 — 낱말마다 다시 바꾸면 낱말 수만큼 는다.
+    const has = terms.map((t) => `(${hasWord(params, "r.lb", termWords(t).at(-1)!)})`);
+    let scan = `${SCAN_SQL} AND m.role <> 'edit'`;
+    if (role) { params.push(role); scan += ` AND m.role = $${params.length}`; }
+    if (sinceIso) { params.push(sinceIso); scan += ` AND m.ts >= $${params.length}::timestamptz`; }
+    return { scan, hit: `(${has.join(" OR ")})`, k: has.map((x) => `${x}::int`).join(" + ") };
   };
+  const lb = loweredSql("m.body", terms);
 
   // ① 낱말이 든 말이 있는 세션 — 낱말이 많이 모인 말이 있는 세션, 그다음 늦게 맞은 세션부터 상한까지.
-  const p1: unknown[] = [];
-  const v = visibleSql(p1, input);
-  //  프로젝트 거르개는 «이 대화의 지금 프로젝트» — 세션 목록이 프로젝트를 읽는 자와 같은 한 벌이다(convProjectIdSql).
-  const lastProj = convProjectIdSql(v.me);
-  let projSql = "";
-  if (input.projectId != null && Number.isInteger(input.projectId) && input.projectId >= 0) {
-    if (input.projectId === 0) projSql = ` AND ${lastProj} IS NULL`;
-    else { p1.push(input.projectId); projSql = ` AND ${lastProj} = $${p1.length}`; }
-  }
-  let onlySql = "";
-  if (only) { p1.push(only); onlySql = ` AND s.session_id = ANY($${p1.length}::text[])`; }
+  const keys = await visibleSessions(input, (params, me) => {
+    let sql = "";
+    //  프로젝트 거르개는 «이 대화의 지금 프로젝트» — 세션 목록이 프로젝트를 읽는 자와 같은 한 벌이다(convProjectIdSql).
+    if (input.projectId === 0) sql += ` AND ${convProjectIdSql(me)} IS NULL`;
+    else if (input.projectId != null && Number.isInteger(input.projectId) && input.projectId > 0) { params.push(input.projectId); sql += ` AND ${convProjectIdSql(me)} = $${params.length}`; }
+    if (only) { params.push(only); sql += ` AND s.session_id = ANY($${params.length}::text[])`; }
+    return sql;
+  });
+  if (!keys.ids.length) return empty;
+  const p1: unknown[] = keysParams(keys);
+  p1.push(input.requester); const me = `$${p1.length}`;
   const w1 = msgWhere(p1);
   p1.push(cap); const capP = `$${p1.length}`;
   const r1 = await boundedQuery(
-    `WITH ${v.ctes},
-     vis AS MATERIALIZED (
-       SELECT s.node_id, s.session_id, s.owner, s.title
-         FROM session s
-         JOIN session_log l ON l.node_id = s.node_id AND l.session_id = s.session_id AND l.bytes > 0
-        WHERE ${v.where}${projSql}${onlySql}),
+    `WITH rows0 AS (
+       SELECT m.node_id, m.session_id, m.ts, ${lb} AS lb FROM session_msg m WHERE ${w1.scan} OFFSET 0),
+     hit AS (
+       SELECT r.node_id, r.session_id, r.ts, (${w1.k}) AS k FROM rows0 r WHERE ${w1.hit}),
      agg AS (
-       SELECT m.node_id, m.session_id, count(*)::int AS n
-         FROM vis
-         JOIN session_msg m ON m.node_id = vis.node_id AND m.session_id = vis.session_id
-        WHERE ${w1.where}
-        GROUP BY m.node_id, m.session_id
-        ORDER BY max(${w1.k}) DESC, max(m.ts) DESC NULLS LAST
+       SELECT h.node_id, h.session_id, count(*)::int AS n
+         FROM hit h
+         JOIN ${KEYS_SQL} ON v.node_id = h.node_id AND v.session_id = h.session_id
+        GROUP BY h.node_id, h.session_id
+        ORDER BY max(h.k) DESC, max(h.ts) DESC NULLS LAST
         LIMIT ${capP})
-     SELECT agg.node_id, agg.session_id, agg.n, vis.owner, vis.title, proj.project_name, nm.label
+     SELECT agg.node_id, agg.session_id, agg.n, s.owner, s.title, proj.project_name, nm.label
        FROM agg
-       JOIN vis ON vis.node_id = agg.node_id AND vis.session_id = agg.session_id
+       JOIN session s ON s.node_id = agg.node_id AND s.session_id = agg.session_id
        LEFT JOIN LATERAL (
          SELECT p.name AS project_name
-           FROM project p WHERE p.id = ${convProjectIdSql(v.me, "agg.session_id", "vis.owner")}
+           FROM project p WHERE p.id = ${convProjectIdSql(me, "agg.session_id", "s.owner")}
        ) proj ON true
        LEFT JOIN LATERAL (
          SELECT st.label FROM org_session_state st
-          WHERE st.claude_session_id = agg.session_id AND st.owner = vis.owner
+          WHERE st.claude_session_id = agg.session_id AND st.owner = s.owner
             AND st.label_source IN ('human','agent') AND st.label IS NOT NULL AND btrim(st.label) <> ''
           LIMIT 1
-       ) nm ON true`, p1);
+       ) nm ON true`, p1, undefined, CONV_SCAN_TIMEOUT_MS);
   const capped = r1.rows.length >= cap;
   const ok = await allowedInvites(
     [...new Set(r1.rows.filter((x) => (x.owner as string | null) !== input.requester).map((x) => String(x.session_id)))], input.requester);
@@ -1263,7 +1270,7 @@ export async function searchConvMessages(input: ConvMsgSearchInput): Promise<Con
   // ② 그 세션들의 맞은 말 — 낱말이 많이 모인 말, 그다음 늦은 말부터. 앞뒤 말은 줄 세운 뒤(≤ limit)에만 붙인다.
   const limit = Math.min(Math.max(Math.floor(input.limit) || 30, 1), MSG_HIT_LIMIT_MAX);
   const list = [...sess.values()];
-  const p2: unknown[] = [list.map((s) => s.node_id), list.map((s) => s.session_id)];
+  const p2: unknown[] = keysParams({ nodes: list.map((s) => s.node_id), ids: list.map((s) => s.session_id) });
   const w2 = msgWhere(p2);
   p2.push(limit); const limP = `$${p2.length}`;
   //  앞뒤 말은 짧게만 보인다 — 한 말이 20,000자까지라 통째로 끌어오지 않고 SQL 에서 앞머리만 받는다.
@@ -1273,20 +1280,23 @@ export async function searchConvMessages(input: ConvMsgSearchInput): Promise<Con
         AND (x.at_offset, x.idx) ${cmp} (t.at_offset, t.idx)
       ORDER BY x.at_offset ${dir}, x.idx ${dir} LIMIT 1`;
   const r2 = await boundedQuery(
-    `WITH top AS (
-       SELECT m.node_id, m.session_id, m.at_offset, m.idx, m.role, m.ts, m.body, (${w2.k}) AS k
-         FROM unnest($1::text[], $2::text[]) AS v(node_id, session_id)
-         JOIN session_msg m ON m.node_id = v.node_id AND m.session_id = v.session_id
-        WHERE ${w2.where}
-        ORDER BY (${w2.k}) DESC, m.ts DESC NULLS LAST, m.session_id, m.at_offset DESC, m.idx DESC
+    `WITH rows0 AS (
+       SELECT m.node_id, m.session_id, m.at_offset, m.idx, m.role, m.ts, ${lb} AS lb FROM session_msg m WHERE ${w2.scan} OFFSET 0),
+     top AS (
+       SELECT r.node_id, r.session_id, r.at_offset, r.idx, r.role, r.ts, (${w2.k}) AS k
+         FROM rows0 r
+         JOIN ${KEYS_SQL} ON v.node_id = r.node_id AND v.session_id = r.session_id
+        WHERE ${w2.hit}
+        ORDER BY k DESC, r.ts DESC NULLS LAST, r.session_id, r.at_offset DESC, r.idx DESC
         LIMIT ${limP})
-     SELECT t.node_id, t.session_id, t.role, t.ts, t.body, t.k,
+     SELECT t.node_id, t.session_id, t.role, t.ts, b.body, t.k,
             p.role AS prole, p.ts AS pts, p.body AS pbody,
             n.role AS nrole, n.ts AS nts, n.body AS nbody
        FROM top t
+       JOIN session_msg b ON b.node_id = t.node_id AND b.session_id = t.session_id AND b.at_offset = t.at_offset AND b.idx = t.idx
        LEFT JOIN LATERAL (${neighbor("<", "DESC")}) p ON true
        LEFT JOIN LATERAL (${neighbor(">", "ASC")}) n ON true
-      ORDER BY t.k DESC, t.ts DESC NULLS LAST, t.session_id, t.at_offset DESC, t.idx DESC`, p2);
+      ORDER BY t.k DESC, t.ts DESC NULLS LAST, t.session_id, t.at_offset DESC, t.idx DESC`, p2, undefined, CONV_SCAN_TIMEOUT_MS);
   const line = (r: unknown, ts: unknown, body: unknown, max: number): SessionHitLine => ({
     role: String(r) === "assistant" ? "assistant" : "user",
     ts: ts ? new Date(ts as string).toISOString() : null,

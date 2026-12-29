@@ -992,6 +992,44 @@ try {
     }
   }
 
+  //  D64 영문 밖의 대소문자 글자가 든 낱말은 글도 언어 규칙으로 바꿔 댄다 — 영문만 바꾸면 «É» 와 «é» 가 다른 글자가 된다.
+  {
+    await put(SID(86), A, U("CAFÉ ZQACC 메뉴 정리", ago(1)));
+    await C.indexConvSession("", SID(86));
+    const messages = (q) => C.searchConvMessages({ requester: A, attach: true, workspaceId: PRIMARY_TENANT_ID, q, limit: 10 });
+    for (const q of ["café", "zqacc", "CAFÉ ZqAcc"]) {
+      chk(`D64 ⌘K «${q}» — 대소문자와 상관없이 찾는다`, matchIds(await search(A, q)).includes(SID(86)));
+      chk(`D64 대화 찾기 «${q}» — 대소문자와 상관없이 찾는다`, (await messages(q)).hits.some((h) => h.session_id === SID(86)));
+    }
+  }
+
+  //  D65 말은 한 번에 모아 읽는다 — 세션마다 색인을 따로 타면 흩어진 블록을 하나씩 읽어, DB 캐시가 식은 뒤의 첫 검색이 몇 배 느려진다(#7069).
+  {
+    const L = (n) => `convpg-many-${n}`, many = Array.from({ length: 240 }, (_, i) => L(i));
+    try {
+      await itemsPool.query(`INSERT INTO session(node_id, session_id, owner, title, last_seen) SELECT '', x, $2, '많은 세션', now() FROM unnest($1::text[]) x`, [many, A]);
+      await itemsPool.query(`INSERT INTO session_log(node_id, session_id, bytes) SELECT '', x, 1000 FROM unnest($1::text[]) x`, [many]);
+      //  여러 세션의 말이 시각 순으로 섞여 쌓인다.
+      await itemsPool.query(`INSERT INTO session_msg(node_id, session_id, at_offset, idx, role, ts, body)
+        SELECT '', x, m * 100, 0, 'user', now(), 'zqmany ' || repeat('여러 세션의 말이 섞여 쌓인다 ', 12) FROM generate_series(1, 20) m, unnest($1::text[]) x ORDER BY m, x`, [many]);
+      await itemsPool.query("ANALYZE session, session_log, session_msg");
+      const seen = [], connect = itemsPool.connect;
+      itemsPool.connect = (...a) => (a.length ? connect.apply(itemsPool, a) : connect.call(itemsPool).then((c) => {
+        const query = c.query;
+        c.query = (q, p) => { if (/hitrows AS|hit AS|top AS/.test(String(q))) seen.push([q, p]); return query(q, p); };
+        return c;
+      }));
+      try { await search(A, "zqmany"); await C.searchConvMessages({ requester: A, attach: true, workspaceId: PRIMARY_TENANT_ID, q: "zqmany", limit: 10 }); }
+      finally { itemsPool.connect = connect; }
+      const scans = [];
+      const walk = (n) => { if (n["Relation Name"] === "session_msg" && n.Alias === "m") scans.push(n["Node Type"]); for (const c of n.Plans ?? []) walk(c); };
+      for (const [q, p] of seen) walk((await itemsPool.query(`EXPLAIN (FORMAT JSON) ${q}`, p)).rows[0]["QUERY PLAN"][0].Plan);
+      chk("D65 ⌘K 와 대화 찾기의 세 문장이 말을 디스크에 놓인 차례로 읽는다", scans.length === 3 && scans.every((t) => t === "Bitmap Heap Scan" || t === "Seq Scan"), JSON.stringify(scans));
+    } finally {
+      for (const t of ["session_msg", "session_log", "session"]) await itemsPool.query(`DELETE FROM ${t} WHERE session_id = ANY($1::text[])`, [many]);
+    }
+  }
+
   // ── 주기 정비 — 밀린 세션을 집어 색인한다 ──
   {
     await put(SID(15), A, U("정비가 집을 슬랙 말"));
