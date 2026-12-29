@@ -14,6 +14,7 @@
 //   C1 남의 PC 보고 거르기 — 하네스 키 모양 · 빈 메뉴 · 배열/널 · 65개째부터 버림
 //   W1 메뉴 입히기 — `--model` 선택지는 '' + 그 목록(카탈로그 바꿈) · 강도는 덮기 · 다른 플래그 그대로 · 메뉴 없음/빈 메뉴 → 같은 객체
 //   A1 서버 검사 — 카탈로그 ∪ 그 컴퓨터 · 둘 다 없음 → 거절 · 강도는 그 컴퓨터가 먼저
+//   V1 없앤 모델(#6830) — 고를 수 없는 이름만 대신할 모델로 · 그 컴퓨터의 목록에 남아 있으면 그대로 · 표에 없으면 그대로(뒤에서 거절)
 //   F1 자리 — 홈을 주면 `<홈>/.codex/models_cache.json` · 안 주면 CODEX_HOME → HOME
 //   A2 강도 값 — 카탈로그 강도 ∪ 그 컴퓨터가 그 모델에 말한 강도(모델을 모르면 카탈로그만)
 //   R1 읽기 — read 가 던져도 null · 메뉴는 codex 키로
@@ -24,7 +25,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  cleanModelMenu, cleanModelMenus, codexModelsCacheFile, effortAllowed, makeMenuMemo, modelAllowed, modelEfforts, parseCodexModelsCache, readModelMenus, withModelMenu,
+  cleanModelMenu, cleanModelMenus, codexModelsCacheFile, currentModel, effortAllowed, makeMenuMemo, modelAllowed, modelEfforts, parseCodexModelsCache, readModelMenus, withModelMenu,
   resumeModelArg,
 } from "./harness-models.js";
 
@@ -124,6 +125,18 @@ test("[A1] 서버 검사 — 카탈로그 ∪ 그 컴퓨터, 강도는 그 컴�
   assert.equal(modelEfforts(CODEX.effortsByModel, menu, "gpt-9"), undefined, "둘 다 모르면 거르지 않는다");
 });
 
+test("[V1] 없앤 모델 — 저장된 설정의 옛 이름은 대신할 모델로 열고, 지금 고를 수 있는 이름은 건드리지 않는다", () => {
+  const cat = CODEX.flags[0].choices, moved = { "gpt-5.6-sol": "gpt-6.1-sol", "gpt-6-sol": "gpt-6.1-sol" };
+  const menu = (models: string[]) => ({ models, efforts: {} });
+  assert.equal(currentModel(moved, cat, null, "gpt-5.6-sol"), "gpt-6.1-sol", "그 컴퓨터의 목록을 모른다");
+  assert.equal(currentModel(moved, cat, menu(["gpt-6.1-sol"]), "gpt-5.6-sol"), "gpt-6.1-sol", "그 컴퓨터의 목록에도 없다");
+  assert.equal(currentModel(moved, cat, menu(["gpt-5.6-sol"]), "gpt-5.6-sol"), "gpt-5.6-sol", "그 컴퓨터에서는 아직 된다(API 키 로그인)");
+  assert.equal(currentModel(moved, cat, null, "gpt-6-sol"), "gpt-6-sol", "선택지에 있으면 표보다 선택지가 먼저다");
+  assert.equal(currentModel(moved, cat, null, ""), "", "정하지 않은 것은 정하지 않은 채로 둔다");
+  for (const v of ["gpt-9", "constructor", "__proto__", "toString"]) assert.equal(currentModel(moved, cat, null, v), v, `모르는 이름 ${v}`);
+  assert.equal(currentModel(undefined, cat, null, "gpt-5.6-sol"), "gpt-5.6-sol", "표가 없는 하네스");
+});
+
 test("[A2] 강도 값 — 카탈로그 강도 ∪ 그 컴퓨터가 그 모델에 말한 강도", () => {
   const menu = { models: ["gpt-7"], efforts: { "gpt-7": ["low", "hyper"] } };
   const cat = CODEX.flags[1].choices;
@@ -203,7 +216,7 @@ const src = (p: string): string => readFileSync(path.join(process.cwd(), p), "ut
 
 test("[G1] 배선 — 네 자리가 이 판정·기억을 부른다", () => {
   const s = src("src/terminal/sessions.ts"), r = src("src/terminal/routes.ts"), a = src("src/node/agent.ts"), g = src("src/node/registry.ts");
-  for (const f of ["memberModelMenus(", "modelAllowed(", "effortAllowed(", "effortsFor("]) assert.ok(s.includes(f), `세션 만들기 — ${f}`);
+  for (const f of ["memberModelMenus(", "modelAllowed(", "effortAllowed(", "effortsFor(", "currentModel(harness.movedModels,"]) assert.ok(s.includes(f), `세션 만들기 — ${f}`);
   for (const f of ["sessionModelMenu(", "modelAllowed(", "effortAllowed(", "modelEfforts(", "nodeModelMenus(", "centralModelsFor("]) assert.ok(r.includes(f), `전환·config — ${f}`);
   assert.ok(a.includes("reportNodeModels(ws,"), "노드 연결 시 모델 보고");
   const report = src("src/node/model-report.ts");

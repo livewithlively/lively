@@ -116,6 +116,18 @@ export function modelAllowed(catalogChoices: readonly string[] | undefined, menu
   return !!catalogChoices?.includes(v) || !!menu?.models.includes(v);
 }
 
+/**
+ * 세션을 만들 때 쓸 모델(순수, #6830) — 저장해 둔 설정이 그 회사가 없앤 모델을 들고 있으면 대신할 모델로 바꾼다(catalog movedModels).
+ *  지금 고를 수 있는 이름은 그대로 둔다: 카탈로그에서 뺐어도 그 컴퓨터의 목록에 남아 있으면(API 키 로그인) 그 이름으로 뜬다.
+ *  표에 없는 이름도 그대로 돌려준다 — 틀린 이름을 거절하는 일은 modelAllowed 가 한다.
+ */
+export function currentModel(
+  moved: Record<string, string> | undefined, catalogChoices: readonly string[] | undefined, menu: ModelMenu | null | undefined, v: string,
+): string {
+  if (!v || modelAllowed(catalogChoices, menu, v)) return v;
+  return moved && Object.hasOwn(moved, v) ? moved[v]! : v;
+}
+
 /** 서버 검사용 — 강도 값 자체를 아나: 카탈로그의 강도 선택지이거나, 그 컴퓨터의 목록이 그 모델에 대해 말한 강도(순수). */
 export function effortAllowed(catalogChoices: readonly string[] | undefined, menu: ModelMenu | null | undefined, model: string | undefined, v: string): boolean {
   return !!catalogChoices?.includes(v) || (!!model && !!menu?.efforts[model]?.includes(v));

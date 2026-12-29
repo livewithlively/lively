@@ -22,8 +22,8 @@ t("1. claude — 이름 그대로 편다", () => {
 
 // ── 표 2·3·4행 — codex 번역 ──────────────────────────────────────────────────────
 t("2. codex — effort 는 --config 로 번역되고, 모델 이름은 번역하지 않는다", () => {
-  assert.deepEqual(harnessFlagArgs("codex", { "--model": "gpt-5.6-terra", "--effort": "high" }),
-    ["--model", "gpt-5.6-terra", "--config", "model_reasoning_effort=high"]);
+  assert.deepEqual(harnessFlagArgs("codex", { "--model": "gpt-6.1-terra", "--effort": "high" }),
+    ["--model", "gpt-6.1-terra", "--config", "model_reasoning_effort=high"]);
 });
 
 t("3. codex — 모델 없이 effort 만 줘도 번역된다", () => {
