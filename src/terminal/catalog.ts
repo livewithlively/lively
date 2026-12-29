@@ -195,7 +195,11 @@ export interface Harness {
   //  · loginCmd: 비정상 종료의 주원인이 '자격 만료'이고 **셸에서 한 줄로** 복구되는 하네스(codex)만. 있으면
   //    안내가 재시작 대신 이 명령을 준다.
   //  · failHint: 재시작 안내(`<bin>` 입력) 뒤에 덧붙일 줄들. 하네스마다 로그인 절차가 달라서 있는 값.
+  //  · loginNote: 로그인 이야기로 보이지 않지만 로그인이 끊겼을 때도 나오는 원문을 짚는 말.
+  //  · lentAs: 중앙의 로그인을 내 컴퓨터의 격리 실행에 빌려주는 AI(ai-accounts/guest-login)의 계정 이름. 거기서는 loginCmd·failHint 를 주지 않는다.
   loginCmd?: string;
+  loginNote?: string;
+  lentAs?: string;
   failHint?: string[];
   /** 온보딩 «AI 잇기»(#1879)가 그 사람에게 **그대로 보여 주는** 로그인 절차. 하네스마다 완전히 다르다(실측 2026-08-26):
    *   claude `claude auth login` · codex `codex login` · grok `grok login --device-auth`
@@ -284,7 +288,7 @@ export const HARNESSES: Harness[] = [
       //  level for your model"). 그래서 라이블리가 새 세션의 기본을 하나 정해 **화면에 보이는 그대로** 넘긴다.
       { name: "--effort", label: "추론강도(effort)", desc: "무거운 작업(부트스트랩·분류 등)은 xhigh 권장", type: "select", choices: ["", "low", "medium", "high", "xhigh", "max"], default: "high" },
     ],
-    failHint: ["로그인이 필요하다고 나오면  claude auth login  을 입력하세요."],
+    failHint: ["로그인이 필요하다고 나오면  claude auth login  을 입력하세요."], lentAs: "Claude",
     // 실측(claude 2.1.246 `claude auth --help`): login·logout·status 가 **셸 서브커맨드로** 있다. 종전 안내(TUI 안 `/login`)는
     //  #1516 당시 사실이었지만 지금은 낡았다 — 온보딩에서 TUI 를 거치게 하면 한 단계가 공짜로 늘어난다.
     loginSteps: ["터미널에  claude auth login  을 입력합니다", "열리는 창에서 Anthropic 계정으로 로그인합니다"],
@@ -361,7 +365,9 @@ export const HARNESSES: Harness[] = [
     //  내장 app-server 로 띄운다: `--no-daemon` («Run without the shared background server, even if it is already running»).
     //  0.156.0 에 처음 생겼다(0.155.0 바이너리엔 없음 — 실측) → 그 아래 판에 주면 «unexpected argument» 로 즉사하므로 **판이 알 때만**.
     tuiProbeArgv: ["--no-daemon"],
-    loginCmd: "codex logout && codex login --device-auth",
+    loginCmd: "codex logout && codex login --device-auth", lentAs: "ChatGPT",
+    //  실측(2026-12-28, codex-cli 0.180.0) — 로그인이 서버에서 끊기면 «Failed to load cloud config bundle (workspace-managed policies)» 로 끝나 로그인 문제로 보이지 않는다.
+    loginNote: "«Failed to load cloud config bundle» 이라고 나와도 로그인 문제일 수 있습니다.",
     // 온보딩은 만료 복구가 아니라 **첫 로그인**이라 logout 을 앞세우지 않는다(지울 자격이 없다).
     //  브라우저가 있는 자리는 `codex login` 이 알아서 창을 열고, 없으면 codex 가 device-auth 로 내려간다.
     loginSteps: ["터미널에  codex login  을 입력합니다", "열리는 창에서 ChatGPT 계정으로 로그인합니다",
@@ -695,7 +701,7 @@ export interface SessionInfo {
   // #4695 T5 — 하네스를 끄기 전에 남긴 쪽지(보내지 않은 글·답을 기다리던 질문). **복원 가능 행에만** 실린다 — 대화창이 입력칸을 채우고
   //  질문을 다시 보여 주는 재료다(web/session-chat.ts). 살아 있는 행엔 없다(그때 쪽지는 지난 일이다).
   stopNote?: SessionStopNote;
-  // #4783 — 이 판이 **왜 끝났나**(sessions/session-end.ts). **복원 가능 행에만** 실린다 — 화면이 «사람이 끝냄(지난 세션) · 시스템이 끔
+  // #4783 — 이 판이 **왜 끝났나**(sessions/session-end.ts). **복원 가능 행**과 시작하지 못하고 셸만 남은 행(markLaunchFailed)에 실린다 — 화면이 «사람이 끝냄(지난 세션) · 시스템이 끔
   //  (끄기 직전 모습) · 고장(오류)» 을 가르는 재료다. 없음 = 모름(옛 판이거나 아직 확인 전) — 화면은 종전처럼 지난 세션으로 그린다.
   endNote?: SessionEndForRow;
   // #4783 후속 — 종료 규칙이 **마지막으로 관측한 실행 상태**(session-state.ts last_run_state). **복원 가능 행에만** 실린다 — endNote 가 비어도
@@ -906,7 +912,8 @@ export interface CreateInput {
 //    셸을 남기면 정상 종료가 '종료됨'으로 안 잡히고 회수·복원 흐름이 통째로 어긋난다).
 //  · exit≠0(비정상) → 한국어 안내를 찍고 **로그인 셸로 폴백** → 세션이 살아남아 원문 에러가 화면에 그대로 남고,
 //    사람이 그 자리에서 로그인·재실행을 할 수 있다. pane 포그라운드가 셸이 되므로 isAgentOffline(phase.ts)이
-//    'exited'(종료됨)로 정확히 판정한다 — 기존 상태 모델과 정합.
+//    'exited'(종료됨)로 정확히 판정한다 — 기존 상태 모델과 정합. 포그라운드가 안 보이는 세션 컨테이너에서는
+//    런처가 알린 기동 실패로 같은 값을 낸다(sessions/session-end.ts markLaunchFailed, #6999).
 //
 // ⚠ 인젝션 안전: 스크립트는 **고정 문자열**이고 하네스·플래그는 `sh -c '<고정>' <argv0> <안내> "$@"` 의
 //  위치인자로만 들어간다(셸이 값을 해석하지 않는다). 문자열 보간으로 명령을 조립하지 말 것.
@@ -951,6 +958,7 @@ const LAUNCH_SH = [
 //   ① 한동안 돌던 하네스가 죽었다(기동 20초 뒤) → 셸 없이 끝낸다. 장부 행은 남아 다시 열면 같은 대화로 이어진다.
 //   ② 이어 열기(--resume <id> 등)가 기동 20초 안에 죽었다 → 이어 열기 인자를 빼고 **새 대화로 한 번 더** 띄운다.
 //      없는 대화 id 로 열면 claude·codex·opencode 모두 종료코드 1 로 곧바로 끝난다(T2 #4692 §4 실측) — 그대로 두면 다시 열 때마다 죽는다.
+//      로그인이 끊겨 죽은 것이면 바꾸지 않고 ③ 으로 간다(#6999 — login_lost).
 //   ③ 새 대화로도 기동 20초 안에 죽었다(로그인 만료·실행 파일 없음 등) → 종전처럼 안내 + 셸을 남긴다. 사람이 원인을 읽고 고칠 자리다(#1516).
 //      아무도 안 보면 하네스 종료 규칙이 «하네스가 끝나 셸만 남음(exited)» 으로 보고 완료와 같이 N분 뒤 끈다.
 //  ⚠ 시계를 못 읽으면(date 가 없음) 종전 런처와 똑같이 군다 — 얼마나 돌았는지 모르면 ①(끝내기)도 ②(새 대화)도 고를 근거가 없다.
@@ -993,6 +1001,13 @@ const LAUNCH_STOP_SH = [
   '  done',
   '  return 0',
   '}',
+  //  로그인(또는 그것을 확인하는 서버 연결) 탓에 끝났나 — 이 판에 남은 글을 읽는다. 못 읽으면 «아니다» 로 봐 종전대로 군다. 잠깐 기다리는 것은 tmux 가 마지막 글을 그릴 틈이다.
+  //   codex 0.180.0 실측(2026-12-29): «Failed to load cloud config bundle …» · «workspace routing discovery unauthorized (401)» · «Please log out and sign in again.»
+  'login_lost() {',
+  '  [ -n "${TMUX_PANE:-}" ] && command -v tmux >/dev/null 2>&1 || return 1',
+  '  sleep 0.3 2>/dev/null || sleep 1',
+  "  tmux capture-pane -p -J -t \"$TMUX_PANE\" 2>/dev/null | grep -Eqi 'cloud config|workspace routing|[(]401[)]|HTTP 401|401 Unauthorized|sign in again'",
+  '}',
   't0=$(clock)',
   '"$@"',
   'rc=$?',
@@ -1001,7 +1016,8 @@ const LAUNCH_STOP_SH = [
   //  ② 이어 열기가 곧바로 죽었다 → 이어 열기 인자를 빼고 새 대화로 한 번 더. 갈래는 **종료코드 1** 뿐이다 — 없는 대화 id 로 열면 claude·codex 가
   //   1 로 끝난다(T2 실측). 그 밖(127 실행 파일 없음 · 137 메모리 부족 강제 종료 · 143 신호)은 «대화를 못 찾았다» 가 아니다 — 새 대화로 열면
   //   대화 매핑이 고아가 되고 안내가 사실과 다르다(격리 리뷰). 그런 실패는 ③(안내 + 셸)으로 간다.
-  'if [ "$e" -eq 0 ] && [ "$rc" -eq 1 ] && [ "$nres" -gt 0 ] && [ "$#" -gt "$nres" ]; then',
+  //  #6999 — codex 는 로그인이 끊겨도 1 로 끝난다. 그때 새 대화로 바꾸면 그것도 죽고, 하던 대화만 화면에서 사라진다. 판에 남은 글로 가린다.
+  'if [ "$e" -eq 0 ] && [ "$rc" -eq 1 ] && [ "$nres" -gt 0 ] && [ "$#" -gt "$nres" ] && ! login_lost; then',
   '  bin=$1; shift; n=$#; i=0',
   '  for a in "$@"; do i=$((i+1)); [ "$i" -gt "$nres" ] && set -- "$@" "$a"; done',
   '  shift "$n"',
@@ -1049,11 +1065,24 @@ export const STOP_RULE_HARNESSES: ReadonlySet<string> = new Set(["claude", "code
 //  «로그인이 만료됐을 때 가장 흔합니다» 라고만 해서, 사람이 멀쩡한 로그인을 지우고 다시 했다(그래도 옛 대화는 안 열린다).
 //  셸은 종료코드만 알고 원인을 모르므로 둘을 **구분하는 법**을 먼저 적는다 — 위 영문 메시지가 어느 쪽인지 사람이 읽는다.
 //  하네스 종료 규칙 런처(LAUNCH_STOP_SH)는 그 경우 ② 가 새 대화로 다시 띄우므로 이 갈래가 필요 없다(그쪽엔 싣지 않는다).
-export function harnessFailNotice(harnessKey: string, opts: { resumed?: boolean } = {}): string {
+//
+// ⚠ 중앙의 로그인을 빌려 쓰는 자리(opts.lent — 내 컴퓨터의 격리 실행)에서는 로그아웃 · 로그인 명령을 주지 않는다 (#6999, 2026-12-28 상민님 실측):
+//  거기서 로그아웃해도 끊긴 것은 중앙의 로그인이라 풀리지 않고, 그때는 중앙의 로그인까지 무효가 됐다. 중앙에 다시 로그인하면 서버가 새 로그인을 곧바로 보낸다.
+//  빌린 것인지 거기서 직접 로그인한 것인지는 띄우기 전에 알 수 없어 두 길을 다 적는다. 환경설정의 [AI 계정]이 아니라 [가져오기]를 말하는 것은,
+//  자료 정리용 로그인을 따로 해 둔 사람은 [AI 계정]의 [계정 바꾸기]로 중앙의 로그인을 바꿀 수 없어서다(web/v2/ai-account-pane mineRow).
+//
+// ⚠ 로그인이 끊기면 죽는 하네스(loginCmd — codex)는 세션 화면이 로그인 상태를 확인해 그 자리에서 로그인하게 한다(web/session-login-bar.ts). 그것이 첫 번째 할 일이고
+//  명령은 그다음이다 — 명령을 치는 것은 개발자가 아닌 사람에게 너무 어렵다(2026-12-28 상민님).
+//
+// ⚠ 이어 열던 대화가 있으면(opts.resume) 다시 여는 명령에 그 번호를 싣는다 (#6999). `codex` 만 치면 새 대화가 열리고, 훅이 이 세션의 대화를 그것으로
+//  바꿔 적어 하던 대화가 화면에서 사라진다(2026-12-29 상민님 — «대화가 초기화됐다»). 그 대화의 기록이 이 컴퓨터에 없어 죽은 것이면 같은 명령은 또 죽으므로,
+//  새 대화로 시작하는 길도 늘 함께 적는다.
+export function harnessFailNotice(harnessKey: string, opts: { resumed?: boolean; lent?: boolean; resume?: string } = {}): string {
   const line = "─".repeat(60);
   const h = HARNESSES.find((x) => x.key === harnessKey);
   const label = h?.label || harnessKey;
   const bin = h?.bin || harnessKey;   // 모르는 하네스·실행 파일이 빈 하네스면 key 로 폴백(빈 명령 줄을 안내하지 않는다)
+  const again = opts.resume && RESUME_ID_RE.test(opts.resume) && h?.resumeArgv ? [bin, ...h.resumeArgv(opts.resume)].join(" ") : "";
   const resumed = opts.resumed
     ? [
       "위 메시지가 «No saved session found» 처럼 대화를 찾지 못했다는 내용이면 로그인 문제가 아닙니다 —",
@@ -1063,28 +1092,41 @@ export function harnessFailNotice(harnessKey: string, opts: { resumed?: boolean 
       "",
     ]
     : [];
+  const anew = again ? [`대화를 찾지 못했다는 메시지가 나왔으면  ${bin}  만 입력하세요. 새 대화로 시작합니다.`] : [];
+  const central = opts.lent && h?.lentAs
+    ? [
+      `이 세션은 중앙 컴퓨터에 해 둔 ${h.lentAs} 로그인을 씁니다. 여기서 로그아웃하거나 로그인하지 말고 중앙 컴퓨터에 다시 로그인하세요.`,
+      `라이블리 화면의 [가져오기]에서 [중앙 컴퓨터]를 고르고 ${h.lentAs}를 누르세요. 연결됨으로 보이면 [계정 변경]을 눌러 같은 계정으로 로그인해도 됩니다.`,
+      "로그인을 마치면 이 세션에도 적용됩니다.",
+      "이 컴퓨터에 다른 계정으로 따로 로그인해 두었다면 환경설정의 [AI 계정]에 있는 [내 컴퓨터의 로그인]에서 로그아웃한 뒤 다시 로그인하세요.",
+    ]
+    : null;
   const body = h?.loginCmd
     ? [
       // 자격 만료가 주원인이고 셸 한 줄로 복구되는 하네스(codex) — 재시작보다 로그인이 먼저다.
       `${label} — 시작하지 못하고 종료됐습니다. 위 영문 메시지가 원인입니다.`,
       "",
       ...resumed,
-      resumed.length
-        ? "그 밖에는 로그인이 만료됐을 때가 가장 흔합니다. 아래 한 줄을 복사해 붙여넣고 Enter 를 누르세요:"
-        : "로그인이 만료됐을 때 가장 흔합니다. 아래 한 줄을 복사해 붙여넣고 Enter 를 누르세요:",
+      resumed.length ? "그 밖에는 로그인이 만료됐거나 끊겼을 때가 가장 흔합니다." : "로그인이 만료됐거나 끊겼을 때 가장 흔합니다.",
+      ...(h.loginNote ? [h.loginNote] : []),
       "",
-      `    ${h.loginCmd}`,
-      "",
-      "화면에 주소와 일회용 코드가 나옵니다 → 브라우저에서 그 주소를 열고 코드를 입력하면 로그인이 끝납니다.",
-      `로그인한 뒤  ${bin}  를 입력하면 이 세션에서 그대로 이어서 쓸 수 있습니다.`,
+      `라이블리의 세션 화면 위쪽에 로그인 상태와 할 일이 나옵니다. 거기서 로그인하면 ${again ? "하던 대화를 이어서" : "이 세션을 다시"} 엽니다.`,
+      ...(central
+        ? [`이 세션은 중앙 컴퓨터에 해 둔 ${h.lentAs} 로그인을 씁니다. 여기에 로그인이나 로그아웃 명령을 입력하지 마세요.`]
+        : ["", "명령으로 로그인하려면 아래 한 줄을 복사해 붙여넣고 Enter 를 누르세요:", "", `    ${h.loginCmd}`, "",
+          "화면에 나오는 주소를 브라우저에서 열고 일회용 코드를 입력하면 로그인이 끝납니다."]),
+      ...(again || central
+        ? ["", `로그인한 뒤 명령으로 ${again ? "하던 대화를 열려면" : "다시 시작하려면"} 아래를 입력하세요:`, "", `    ${again || bin}`, ...(anew.length && !resumed.length ? ["", ...anew] : [])]
+        : [`로그인한 뒤  ${bin}  를 입력하면 이 세션에서 그대로 이어서 쓸 수 있습니다.`]),
     ]
     : [
       `${label} — 예기치 않게 종료됐습니다. 위 메시지가 원인입니다.`,
       "",
-      "이 세션은 살아 있습니다. 아래를 입력하면 다시 시작합니다:",
+      again ? "이 세션은 살아 있습니다. 아래를 입력하면 하던 대화를 다시 엽니다:" : "이 세션은 살아 있습니다. 아래를 입력하면 다시 시작합니다:",
       "",
-      `    ${bin}`,
-      ...(h?.failHint?.length ? ["", ...h.failHint] : []),
+      `    ${again || bin}`,
+      ...(anew.length ? ["", ...anew] : []),
+      ...(central ? ["", "로그인이 필요하다고 나오면:", ...central] : h?.failHint?.length ? ["", ...h.failHint] : []),
     ];
   // 세션이 살아 있다는 사실 자체가 안내의 절반이다 — 종전엔 창이 사라져 사용자가 '내가 뭘 잘못했나'로 끝났다.
   return [line, ...body, line].join("\n");
@@ -1162,8 +1204,10 @@ function withProbe(script: string, flags: readonly string[]): string {
 /**
  * @param opts.stopRule  하네스 종료 규칙을 따르는 세션인가(#4695 — 매니지드 ∧ STOP_RULE_HARNESSES). 참이면 런처 ①②③(LAUNCH_STOP_SH).
  * @param opts.resumeArgc 실행 파일 바로 뒤에 붙은 이어 열기 인자 수(②가 빼는 수). 0 이면 ② 는 없다.
+ * @param opts.lent      중앙의 로그인을 빌려 쓰는 자리인가(내 컴퓨터의 격리 실행) — 실패 안내가 달라진다.
+ * @param opts.resume    이어 여는 대화의 번호 — 실패 안내가 그 대화를 다시 여는 명령을 준다.
  */
-export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: string = process.platform, opts: { stopRule?: boolean; resumeArgc?: number } = {}): string[] {
+export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: string = process.platform, opts: { stopRule?: boolean; resumeArgc?: number; lent?: boolean; resume?: string } = {}): string[] {
   const managed = harnessKey === "codex" && cmd?.[0] === "codex" ? nodeCodexBin() : "codex";
   const argv = managed !== "codex" ? [managed, ...cmd.slice(1)] : Array.isArray(cmd) ? cmd : [];
   // Windows도 검증한 실행 파일은 이 옵션을 지원한다. 기존 설치의 raw argv는 그대로 둔다.
@@ -1178,11 +1222,11 @@ export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: s
   const probe = h?.tuiProbeArgv?.length && cmd?.[0] === (h.bin || h.key) ? h.tuiProbeArgv : [];
   if (opts.stopRule && STOP_RULE_HARNESSES.has(harnessKey)) {
     const nres = Number.isInteger(opts.resumeArgc) && (opts.resumeArgc as number) > 0 ? String(opts.resumeArgc) : "0";
-    return ["sh", "-c", withProbe(LAUNCH_STOP_SH, probe), "lively-launch", harnessFailNotice(harnessKey), harnessNotFoundNotice(harnessKey), nres, ...argv];
+    return ["sh", "-c", withProbe(LAUNCH_STOP_SH, probe), "lively-launch", harnessFailNotice(harnessKey, { lent: opts.lent, resume: opts.resume }), harnessNotFoundNotice(harnessKey), nres, ...argv];
   }
   //  #6053 — 이어 열기로 띄운 판이면 «대화를 못 찾음» 과 «로그인 만료» 를 구분하는 안내를 준다(harnessFailNotice 머리말).
   const resumed = Number.isInteger(opts.resumeArgc) && (opts.resumeArgc as number) > 0;
-  return ["sh", "-c", withProbe(LAUNCH_SH, probe), "lively-launch", harnessFailNotice(harnessKey, { resumed }), harnessNotFoundNotice(harnessKey), ...argv];
+  return ["sh", "-c", withProbe(LAUNCH_SH, probe), "lively-launch", harnessFailNotice(harnessKey, { resumed, lent: opts.lent, resume: opts.resume }), harnessNotFoundNotice(harnessKey), ...argv];
 }
 
 /** #6704 — 멈출 수 있는 판의 표식(판의 첫 프로세스 인자). */

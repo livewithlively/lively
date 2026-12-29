@@ -70,13 +70,16 @@ final class LivelyDimView: UIControl {
     }
 }
 
-/// A single bridge view, constrained below system chrome except in a full-height terminal.
+/// A single bridge view, constrained below system chrome except in a full-height terminal
+/// and beside a vertical bar, where nothing lies above the page.
 @available(iOS 26.0, *)
 final class LivelyPhoneContentController: UIViewController {
     let bridge: LivelyBridgeViewController
     private var protectedTop: NSLayoutConstraint!
     private var terminalTop: NSLayoutConstraint!
     private var fullBleed = false
+    private var terminal = false
+    private var sideBars = false
     private var edgeConstraints: [NSLayoutConstraint] = []
     private var columnConstraints: [NSLayoutConstraint] = []
     private let probe = LivelyFoldProbe()
@@ -151,14 +154,27 @@ final class LivelyPhoneContentController: UIViewController {
     /// Follows the system bars when the device opens, closes or turns.
     func setSideBars(_ side: Bool) {
         loadViewIfNeeded()
-        guard let first = columnConstraints.first, first.isActive != side else { return }
+        guard sideBars != side else { return }
+        sideBars = side
         NSLayoutConstraint.deactivate(side ? edgeConstraints : columnConstraints)
         NSLayoutConstraint.activate(side ? columnConstraints : edgeConstraints)
+        placeTop()
     }
 
-    func setTerminal(_ terminal: Bool, headerVisible: Bool, sideBars: Bool = false, animated: Bool = false) {
+    /// The empty bar still takes a strip off the top safe area beside a vertical bar (#7016).
+    /// Following that safe area left a mint band above every page.
+    private func placeTop() {
+        let full = terminal || sideBars
+        guard fullBleed != full else { return }
+        protectedTop.isActive = false
+        terminalTop.isActive = false
+        (full ? terminalTop : protectedTop).isActive = true
+        fullBleed = full
+    }
+
+    func setTerminal(_ terminal: Bool, headerVisible: Bool, animated: Bool = false) {
         loadViewIfNeeded()
-        let moves = fullBleed != terminal
+        let moves = fullBleed != (terminal || sideBars)
         defer {
             // The page slides with the bar instead of jumping to its new top edge.
             // Only this container is laid out; UIKit keeps ownership of the bar.
@@ -167,12 +183,8 @@ final class LivelyPhoneContentController: UIViewController {
                                options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]) { self.view.layoutIfNeeded() }
             }
         }
-        if fullBleed != terminal {
-            protectedTop.isActive = false
-            terminalTop.isActive = false
-            (terminal ? terminalTop : protectedTop).isActive = true
-            fullBleed = terminal
-        }
+        self.terminal = terminal
+        placeTop()
         // A little breathing room below the system bar also continues the web's mint tone.
         // With the bars beside the page there is nothing above it to keep clear of.
         let extra: CGFloat = headerVisible && !terminal && !sideBars ? 8 : 0
@@ -215,6 +227,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
     private var keyboardFrame: CGRect = .null
     private var readySignature = ""
     private var lastHeader: Header?
+    private var barColor: UIColor?
     private var shownDim: Dim?
     private let faceImages = NSCache<NSString, UIImage>()
     private let workspace = LivelyWorkspaceButton()
@@ -369,7 +382,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         }
         workspace.setOpen(state.workspaceOpen, animated: animated)
         setDim(headerWanted ? state.dim : nil, animated: animated)
-        content.setTerminal(terminal, headerVisible: headerWanted, sideBars: placement.side, animated: animated)
+        content.setTerminal(terminal, headerVisible: headerWanted, animated: animated)
         // An active UISearchController hides/restores the title row itself.
         if !search.isActive, navigation.isNavigationBarHidden != !headerWanted {
             navigation.setNavigationBarHidden(!headerWanted, animated: animated)
@@ -471,17 +484,26 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         if header.canAside { actions.append(menuAction("곁칸 열기", symbol: "sidebar.right", action: "aside")) }
         menuItem?.menu = UIMenu(children: actions)
         let color = Self.color(header.background) ?? .systemBackground
+        barColor = color
+        paintBar()
+        content.view.backgroundColor = color
+        navigation.view.backgroundColor = color
+        navigation.parent?.view.backgroundColor = color
+    }
+
+    /// Above the page the bar carries the header colour. A vertical bar keeps none: up to iOS 27.2 its
+    /// background is drawn as a horizontal strip over the top of the page instead of behind the column
+    /// (developer.apple.com/forums/thread/849632). The view behind the page already colours the column.
+    private func paintBar() {
+        guard let navigation, let barColor else { return }
         let appearance = UINavigationBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = color
+        if placement.side { appearance.configureWithTransparentBackground() }
+        else { appearance.configureWithOpaqueBackground(); appearance.backgroundColor = barColor }
         appearance.shadowColor = .clear
         navigation.navigationBar.standardAppearance = appearance
         navigation.navigationBar.scrollEdgeAppearance = appearance
         navigation.navigationBar.compactAppearance = appearance
         navigation.navigationBar.compactScrollEdgeAppearance = appearance
-        content.view.backgroundColor = color
-        navigation.view.backgroundColor = color
-        navigation.parent?.view.backgroundColor = color
     }
 
     /// The web page owns the entries. Pages from before the menu existed send none, and
@@ -557,6 +579,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         placement = next
         if moved {
             content.setSideBars(next.side)
+            paintBar()
             content.navigationItem.leftBarButtonItem = next.side ? workspaceSideItem : workspaceItem
             if let latest = latestState { apply(latest) }
         }

@@ -49,7 +49,7 @@ import { sessionPromptsFromTranscript } from "./session-prompts.js";   // #4135 
 import { transcriptFsFor, type TranscriptFs } from "./harness-io/transcript-fs.js";   //  하기 위한 파사드(chat-routes 대화창과 같은 관문)
 import { resolveSessionDir } from "../sessions/session-desired.js";
 import { getSessionState, deleteSessionState, setClaudeSessionId, markSessionExited, markSessionEnded, markSessionSuperseded, resolveSessionSuccessor, retiredSessionIds, conversationPeers, clearSessionStopNote, switchSessionAi, switchedFromFiles, type SessionState } from "../sessions/session-state.js";   // #2231 — 복원된 옛 id 는 지우지 않고 이정표로 남긴다 · #3891 같은 대화를 도는 세션 후보
-import { harnessEndVerdict } from "../sessions/session-end.js";   // #4783 — 하네스가 스스로 끝났다는 런처 보고의 판정(순수)
+import { harnessEndVerdict, markLaunchFailed } from "../sessions/session-end.js";   // #4783 — 하네스가 스스로 끝났다는 런처 보고의 판정(순수) · #6999 시작하지 못한 세션의 목록 줄
 import { conversationHolderOnNode, heldRestoreMessage } from "./restore-held.js";   // #6163 — 대화를 쥔 프로세스가 살아 있으면 복원이 새로 띄우지 않는다
 import { restoreKey, restoreSerial } from "./restore-line.js";   // #6827 — 자동 다시 열기와 같은 줄에 선다
 import { adoptVerdict, type AdoptProbe } from "./restore-adopt.js";   // #3891 — 복원을 다시(또는 동시에) 불러도 같은 대화를 둘로 만들지 않는다
@@ -105,7 +105,7 @@ import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
 import { createShellProject, firstPromptProjectPlan, launchOrDiscardShell, type ShellHandle } from "../project/first-prompt-project.js";
 import { relocateAttachmentsToProject } from "../project/attach-relocate.js";
 import { sweepSessionOutputs } from "../ingest/session-outputs.js";
-import { launchReply, launchSession, sessionInputFromBody, relayNodeOp, requireCreatableNode, registerSessionInstance, reviveSessionInstance, recordSessionTenant, withChatFields, themeOf, prepareRemoteAppSession } from "./session-launch.js";   // #3626 — 세션 생성 관문(홈·프로젝트 공용)
+import { launchReply, launchSession, sessionInputFromBody, relayNodeOp, requireCreatableNode, lendLogins, registerSessionInstance, reviveSessionInstance, recordSessionTenant, withChatFields, themeOf, prepareRemoteAppSession } from "./session-launch.js";   // #3626 — 세션 생성 관문(홈·프로젝트 공용)
 import { registerNodeRoutes } from "../node/routes.js";
 import { registerSessionChatRoutes } from "./chat-routes.js";   // #1719 — 세션 대화창(트랜스크립트 창 읽기·Enter/Esc)
 import { mirrorNodeSession, decorateNodeRows } from "./node-session-state.js";   // #1791 — 노드 세션 desired-state(정본 = DB, 게이트웨이가 쓴다)
@@ -775,12 +775,17 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
       res.json({ state: done ? "done" : expired ? "failed" : "running" });
       return;
     }
+    //  #6999 — 격리 실행은 중앙에서 빌린 로그인으로 돈다. 다른 계정으로 로그인을 시작하면 도구가 그것부터 지우므로, 그만두거나 실패하면 곧바로 되돌린다.
+    const lent = guestOf(row?.guest) ? await import("../ai-accounts/guest-login.js").then((m) => m.guestLogins()).catch(() => null) : null;
+    if (action === "logout") lent?.signedOut(node, ai);
     const result = await nodeRpc<{state: string; url?: string; code?: string; paste?: boolean}>(node, op,
       op === "pcAiMember" ? { ...args, member: me } : args)
       .catch(() => { throw new HttpError(409, "선택한 컴퓨터와 연결이 끊겼어요. 다시 확인해 주세요."); });
     if (!result || !["running", "done", "busy", "failed", "expired"].includes(result.state)) {
       throw new HttpError(502, "기기에서 진행 상태를 받지 못했어요.");
     }
+    if (result.state === "failed" || result.state === "expired")
+      void lent?.reported(node, me, { [ai]: false }).catch((e) => logger.warn({ node, err: (e as Error)?.message }, "격리 실행에 중앙의 로그인을 되돌리지 못했다(비치명 — 세션을 만들 때 다시 준다)"));
     const url = result.state === "running" && typeof result.url === "string" ? deviceAuthUrl(ai, result.url) : undefined;
     res.json({ state: result.state, url, paste: !!url && ai === "claude" && result.paste === true,
       code: url && ai === "codex" && typeof result.code === "string" && /^[A-Z0-9]{3,8}-[A-Z0-9]{3,8}$/.test(result.code) ? result.code : undefined });
@@ -928,6 +933,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  중앙 세션 기록(v6/sessions — session_id 가 곧 이 uuid)과 같은 세션임을 알아 목록을 한 장으로 접는다. 없으면 화면은 '기록 없음'으로 다룬다.
     //  #1791 — 노드 세션도 org_session_state 행이 생겼으므로(/claude-uuid 가 그 행을 갱신) 같은 값으로 remote 행까지 채운다.
     for (const s of [...local, ...remote]) { const u = book.get(s.id)?.claude_session_id; if (u) s.claudeSessionId = u; }
+    markLaunchFailed([...local, ...remote], book);   // #6999 — 시작하지 못하고 셸만 남은 세션은 떠 있어도 AI 가 꺼져 있다
     for (const s of rows) {
       const r = book.get(s.id);
       // #2197 — 사람이 **마지막으로 시킨 말**(훅 UserPromptSubmit 보고 → org_session_state.last_prompt). 사이드바 둘째 줄의 정본 —
@@ -1852,6 +1858,15 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     if (!v) throw new HttpError(404, NO_PLACE);
     res.json(v);
   }));
+  // #6999 — 이 세션의 AI 로그인이 살아 있나와, 로그인할 자리. 세션 화면이 AI 가 꺼진 것을 보고 묻는다. 확인하려고 그 AI 를 한 번 띄우므로 GET 이 아니다.
+  app.post("/api/ui/terminal/sessions/:id/ai-login", auth, wrap(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const id = String(req.params.id), st = await getSessionState(id);
+    if (!st) throw new HttpError(404, "세션을 찾지 못했습니다.");
+    if (st.owner !== idOf(userOf(req))) throw new HttpError(403, "이 세션을 시작한 본인만 확인할 수 있습니다.");
+    const { sessionLogin } = await import("../ai-accounts/login-state.js");
+    res.json(await sessionLogin({ id, harness: st.harness, node: relayNodeId(st.node_id, isSelfNode) || null }, userOf(req)));
+  }));
   // #6704 — 바깥에 쓰는 도구를 부르기 직전(begin)과 직후(end)의 보고(kit/hooks/effect-gate.mjs). 중앙이 이어받은 뒤 같은 동작이 두 번 나가지 않게 한다.
   app.post("/api/ui/terminal/sessions/:id/effect", auth, wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -2346,6 +2361,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const remoteInput = await prepareRemoteAppSession(input, owner);
       const op: NodeOp = input.appId ? "createAppSession" : "create";
       const relayUser = { userId: owner } as LivelyUser;
+      await lendLogins(home);   // #6999 — 세션 화면에서 다시 로그인하고 곧바로 여는 자리다. 새 로그인이 간 다음에 띄운다
       const session = await withPreissuedIdentity(relayUser, remoteInput, (created) =>   // #4135 — 복원도 새 id·토큰 한 벌로 뜬다
         relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites }));
       await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: owner }, id: session.id }));

@@ -11,6 +11,7 @@
 //   K6 codex(다시 열면 같은 창이 뜬다) → [이어서 열고 답하기] 는 열기만 한다(/prompt 없음)
 //   K7 세션이 다시 살아나면(다른 곳에서 열었다) 카드를 걷는다
 //   K8 남의 세션(되살릴 수 없다)엔 카드도 입력칸 채움도 없다
+//   K9 시작하지 못하고 끝난 세션의 쪽지(#6999) → 쪽지의 «작업이 끝나고» 가 아니라 끝난 사유로 말한다 · 시스템이 끈 세션은 쪽지의 말 그대로
 //  가짜는 «서버» 쪽뿐이다 — fetch 를 가로채 요청을 적고 정해진 답을 준다. 대화창은 실제 모듈(web/session-chat.ts)을 묶어 싣는다.
 //  크롬이 없는 면에서는 조용히 건너뛴다(종료코드 0).
 import { existsSync } from "node:fs";
@@ -80,6 +81,12 @@ async function PAGE_MAIN() {
       await sleep(300);
       R.k2 = { value: w.input() ? w.input().value : null };
       w.done();
+    }
+    // K9 — 끝난 사유와 쪽지가 함께 있다
+    for (const why of ["launch_fail", "reclaim"]) {
+      const v = await mount(mk("box-k9-" + why, { endNote: { why, at: 1800000009 }, stopNote: { at: 1800000009, why: "done", harness: "claude" } }));
+      (R.k9 ||= {})[why] = v.note();
+      v.done();
     }
     // K3 — 질문 하나 · 하나 고르기 → 누르는 즉시 되살리며 답을 보낸다
     {
@@ -205,6 +212,8 @@ check(k6.clicked && restores(k6.calls) === 1 && prompts(k6.calls).length === 0, 
 check(k3.cardAfterUpdate === false && k5.cardAfterUpdate === false, "K3b 답을 보낸 뒤 목록 갱신이 같은 멈춘 행을 줘도 카드가 되살아나지 않는다(고른 답 · 직접 쓴 답)", { k3: k3.cardAfterUpdate, k5: k5.cardAfterUpdate });
 check(!!R.k7 && R.k7.before && !R.k7.after, "K7 다시 살아나면 카드를 걷는다", R.k7);
 check(!!R.k8 && !R.k8.card && R.k8.value === "", "K8 남의 세션엔 카드도 입력칸 채움도 없다", R.k8);
+check(!!R.k9 && R.k9.launch_fail === "AI 가 뜨자마자 끝난 세션입니다. 아래에 글을 보내면 다시 열립니다.", "K9 시작하지 못하고 끝난 세션에 «작업이 끝나고» 라고 하지 않는다", R.k9);
+check(!!R.k9 && R.k9.reclaim === "작업이 끝나고 아무도 보지 않아 AI 를 꺼 두었어요. 아래에 글을 보내면 다시 실행해 답합니다.", "K9 시스템이 끈 세션은 쪽지의 말 그대로다", R.k9);
 check((R.pageErrors || []).length === 0, "E 페이지 오류 없음", R.pageErrors);
 console.log(`\nstop-note-chat-runtime: ${pass} 통과 · ${fail} 실패`);
 process.exit(fail ? 1 : 0);

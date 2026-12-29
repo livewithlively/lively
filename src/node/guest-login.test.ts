@@ -13,7 +13,7 @@ const { lendLogin, lentState } = await import("./guest-login.js"), { guestLogins
 test.after(() => fs.rmSync(top, { recursive: true, force: true }));
 const home = path.join(top, "box_kim"), claude = path.join(home, ".claude/.credentials.json"), codex = path.join(home, ".codex/auth.json");
 const run = (<T>(_who: string, js: string, input: unknown): Promise<T> => new Promise((ok, no) => { const c = spawn(process.execPath, ["-e", js], { stdio: ["pipe", "pipe", "inherit"] }); let out = ""; c.stdout.on("data", (d) => { out += d; }); c.on("close", () => { try { ok(JSON.parse(out) as T); } catch (e) { no(e as Error); } }); c.stdin.end(JSON.stringify(input)); }));
-const C = (accessToken: string) => ({ claudeAiOauth: { accessToken, expiresAt: 9, scopes: ["user:inference"] } }), X = (access_token: string) => ({ auth_mode: "chatgpt", tokens: { access_token, id_token: "i", refresh_token: "" } });
+const C = (accessToken: string) => ({ claudeAiOauth: { accessToken, expiresAt: 9, scopes: ["user:inference"] } }), X = (access_token: string) => ({ auth_mode: "chatgptAuthTokens", tokens: { access_token, id_token: "i", refresh_token: "" } });
 const lend = (ai: string, v: unknown) => lendLogin({ ai, file: v === null ? null : JSON.stringify(v) }, run).then((r) => r.state), put = (f: string, v: unknown): void => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v)); }, read = (f: string): unknown => JSON.parse(fs.readFileSync(f, "utf8"));
 test.beforeEach(() => { fs.rmSync(home, { recursive: true, force: true }); fs.mkdirSync(home); });
 
@@ -28,6 +28,9 @@ test("★ 사람이 여기서 직접 로그인한 것은 덮지도 지우지도 
   for (const [ai, f, own, mine] of [["claude", claude, { claudeAiOauth: { accessToken: "A", refreshToken: "R" } }, C("T")], ["codex", codex, { auth_mode: "chatgpt", tokens: { access_token: "A", refresh_token: "R" } }, X("T")], ["codex", codex, { OPENAI_API_KEY: "k" }, X("T")]] as const) {
     put(f, own); assert.equal(await lend(ai, mine), "own"); assert.equal(await lend(ai, null), "own"); assert.equal(await lentState(ai, run), "own"); assert.deepEqual(read(f), own);
   }
+});
+test("앞서 «chatgpt» 라고 적어 빌려준 것(#6999 전)도 빌린 것으로 알고 새 모양으로 바꾼다", async () => {
+  put(codex, { ...X("T"), auth_mode: "chatgpt" }); assert.equal(await lentState("codex", run), "lent"); assert.equal(await lend("codex", X("T")), "lent"); assert.deepEqual(read(codex), X("T"));
 });
 test("★ 그 사람이 게스트에서 연결한 MCP 의 로그인은 남긴다", async () => {
   const mcp = { mcpOAuth: { notion: { accessToken: "m" } } }; put(claude, mcp); assert.equal(await lentState("claude", run), "none"); assert.equal(await lend("claude", C("T1")), "lent"); assert.deepEqual(read(claude), { ...mcp, ...C("T1") });

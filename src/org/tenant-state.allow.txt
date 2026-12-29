@@ -299,6 +299,7 @@ src/agent-runtime/talk-log.ts points
 src/agent-runtime/turn-transfer-store.ts picks
 src/ai-accounts/guest-login.ts unreached
 src/ai-accounts/legacy.ts moved
+src/ai-accounts/login-state.ts loginState
 src/ai-accounts/logins.ts logins
 src/ai-runs/live.ts inflight
 src/ai-runs/live.ts rate

@@ -49,6 +49,15 @@ t("M ★ 메모리 고르기 — 옛 앱이거나 이상한 값이면 없다 · 
   assert.deepEqual(note({}), { later: true, text: "지금은 8GB로 켜져 있습니다. 다음에 켤 때 12GB로 바뀝니다." });
   for (const o of [{ state: "idle", size: { cpus: 6, memoryMb: 12288 } }, { memory: MEM }, { memory: undefined }]) assert.equal(note(o).later, false, JSON.stringify(o));
 });
+t("M 자동으로 작게 켰을 때는 다시 켜도 크기가 같을 수 있어 재시작을 권하지 않는다", () => {
+  const s = st({ memory: { ...MEM, reduced: true } });
+  assert.equal(G.memoryNote(s).later, false);
+  assert.match(G.memoryNote(s).text, /6GB/);
+  assert.equal(G.memoryNote(st({ memory: { ...MEM, reduced: "true" } })).later, true);
+});
+t("V 메모리가 부족할 때는 빈 환경을 더 일찍 끈다고 알린다", () => {
+  assert.match(G.guestView(st({ state: "ready", sessions: 0 })).text, /10분.*메모리가 부족.*일찍/);
+});
 const NOT_READY = [["needs-consent", "not-enabled", false], ["needs-consent", "platform-off", true], ["needs-reboot", null, true], ["preparing", "download", true], ["preparing", "starting", true], ["unsupported", "memory-low", false], ["off", "disabled", false], ["off", "start-failed", true], ["off", "download-failed", true], ["off", "cut", true], ["off", "quit", true]];
 t("V1 ★ 준비가 끝나지 않은 상태를 쓸 수 있다고 하지 않는다", () => {
   for (const [state, reason, enabled] of NOT_READY) { const v = G.guestView(st({ state, reason, enabled, text: "까닭입니다." })); assert.notEqual(v.tone, "ok", `${state}/${reason}`); assert.doesNotMatch(v.text, /바로 쓸 수/, `${state}/${reason}`); }
@@ -165,6 +174,8 @@ let pc: any = { tools: [] };
   q('[data-guest-sw=lan]').click(); await tick(); R.lan = took();
   const MEM = { usual: 8, gb: 8, choices: [4, 6, 8, 10, 12] }, sel = () => q('[data-guest-memory]'); R.memOld = !!sel();
   push({ ...RAW, sessions: 2, size: { cpus: 6, memoryMb: 8192 }, memory: MEM }); await tick(); R.memPick = [[...sel().options].map((o: any) => o.textContent), sel().value, !!q('[data-guest-act=memory]')];
+  push({ ...RAW, sessions: 2, size: { cpus: 6, memoryMb: 4096 }, memory: { ...MEM, reduced: true } }); await tick();
+  R.memReduced = [sel().value, !!q('[data-guest-act=memory]'), !!q('.v2mg-mem + .v2me-sec-d')?.textContent?.includes('4GB')];
   state = { ...RAW, sessions: 2, size: { cpus: 6, memoryMb: 8192 }, memory: { ...MEM, gb: 12 } }; sel().value = '12'; sel().onchange(); await tick(); R.memSet = [took(), sel().value, q('[data-guest-act=memory]')?.textContent];
   q('[data-guest-act=memory]').click(); await tick(); q('.ov-confirm .btn-ghost').click(); await tick(300); R.memKept = took(); q('[data-guest-act=memory]').click(); await tick(); q('.ov-confirm .btn-danger').click(); await tick(300); R.memNow = took();
   const old = guest.setMemory; delete guest.setMemory; push(state); await tick(); R.memNoBridge = !!sel(); guest.setMemory = old;
@@ -218,6 +229,7 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   t("D4 폴더 해제는 그 번호로 · 열리지 않는 폴더는 까닭을 말한다", () => { assert.deepEqual(R.folderOff, [["removeFolder", "bbbbbbbbbbbb"]]); assert.match(R.folderText[0], /읽기만/); assert.match(R.folderText[1], /장치/); });
   t("D4b 도구 설치 · 사내망", () => { assert.deepEqual(R.tool, [["tool", "codex"]]); assert.equal(R.noInstalled, true); assert.deepEqual(R.toolText, ["다시 받기", "설치 중"], "받지 못한 도구를 «사용» 으로 보인다"); assert.deepEqual(R.toolAgain, [["tool", "claude"]]); assert.deepEqual(R.toolSoon, ["설치 예정", true], "한 번도 켜지 않았는데 다시 받으라고 한다"); assert.deepEqual(R.lan, [["setLan", true]]); });
   t("M2 ★ 고르면 앱에 넘기고, 켜져 있으면 다시 켜야 바뀐다고 말한다 · 지금 바꾸기는 도는 작업이 멈춘다고 묻는다 · 옛 앱에는 칸이 없다", () => {
+    assert.deepEqual(R.memReduced, ["8", false, true]);
     assert.deepEqual([R.memOld, R.memNoBridge], [false, false]); assert.deepEqual(R.memPick, [["4GB", "6GB", "8GB (기본)", "10GB", "12GB"], "8", false]);
     assert.deepEqual(R.memSet, [[["setMemory", 12]], "12", "지금 바꾸기"]); assert.deepEqual(R.memKept, []); assert.deepEqual(R.memNow, [["setMemory", 12, true]]);
   });
