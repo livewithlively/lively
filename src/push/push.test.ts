@@ -39,7 +39,7 @@ test("R1 목록 — 테넌트 머리줄로 묻고(계정 id 없이) · 꼴이 �
   resetPushAccountsCache();
   const cp = await fakeCp(() => ({ status: 200, json: { accounts: [ACCT_A.toUpperCase(), "not-an-id", 42, ACCT_B] } }));
   try {
-    const t = { base: cp.base, secret: "s3cret", slug: "lively-46e3" };
+    const t = { base: cp.base, secret: "s3cret", slug: "lively-46e3", tenantId: "tenant-a" };
     const now = 1_000_000;
     const a = await pushAccounts(t, now);
     assert.deepEqual([...a].sort(), [ACCT_A, ACCT_B]);
@@ -47,6 +47,7 @@ test("R1 목록 — 테넌트 머리줄로 묻고(계정 id 없이) · 꼴이 �
     assert.equal(cp.hits[0].path, PUSH_ACCOUNTS_PATH);
     assert.equal(cp.hits[0].headers["x-lively-tenant-auth"], "s3cret");
     assert.equal(cp.hits[0].headers["x-lively-tenant"], "lively-46e3");
+    assert.equal(cp.hits[0].headers["x-lively-tenant-id"], t.tenantId);
     assert.ok(!("account_id" in cp.hits[0].body), "목록은 특정 계정을 대신 묻는 창구가 아니다");
     await pushAccounts(t, now + PUSH_ACCOUNTS_TTL_MS - 1);
     assert.equal(cp.hits.length, 1, "기억 시간 안 — 다시 묻지 않는다(훅 보고마다 계정 서버를 두드리지 않게)");
@@ -58,12 +59,32 @@ test("R1 목록 — 테넌트 머리줄로 묻고(계정 id 없이) · 꼴이 �
   } finally { await cp.close(); }
 });
 
+test("R1a 같은 주소의 새 웍스는 계정 목록을 다시 묻고 폐기된 옛 번호의 목록을 재사용하지 않는다", async () => {
+  resetPushAccountsCache();
+  let retired = false;
+  const cp = await fakeCp(h => {
+    const id = h.headers["x-lively-tenant-id"];
+    if (id === "old" && retired) return { status: 404 };
+    return { status: 200, json: { accounts: [id === "old" ? ACCT_A : ACCT_B] } };
+  });
+  try {
+    const old = { base: cp.base, secret: "s", slug: "reused", tenantId: "old" };
+    const fresh = { ...old, tenantId: "new" };
+    assert.deepEqual([...await pushAccounts(old, 0)], [ACCT_A]);
+    retired = true;
+    assert.deepEqual([...await pushAccounts(fresh, 1)], [ACCT_B]);
+    assert.deepEqual([...await pushAccounts(old, PUSH_ACCOUNTS_TTL_MS)], []);
+    assert.deepEqual([...await pushAccounts(fresh, PUSH_ACCOUNTS_TTL_MS)], [ACCT_B]);
+    assert.deepEqual(cp.hits.map(h => h.headers["x-lively-tenant-id"]), ["old", "new", "old"]);
+  } finally { await cp.close(); }
+});
+
 test("R2 목록 실패 — 받던 목록을 잠깐 더 쓰고(한 번 흔들림으로 끊지 않는다) · 다시 묻는 간격은 짧게 · 처음부터 실패면 빈 집합", async () => {
   resetPushAccountsCache();
   let fail = false;
   const cp = await fakeCp(() => (fail ? { status: 502 } : { status: 200, json: { accounts: [ACCT_A] } }));
   try {
-    const t = { base: cp.base, secret: "s", slug: "ws-r2" };
+    const t = { base: cp.base, secret: "s", slug: "ws-r2", tenantId: "tenant-b" };
     const now = 2_000_000;
     assert.deepEqual([...await pushAccounts(t, now)], [ACCT_A]);
     fail = true;
@@ -83,14 +104,15 @@ test("R3 한 통 보내기 — {account_id, alert} 를 테넌트 머리줄로 ·
   const alert = pushAlertOf({ kind: "session_done", id: "box-a-1", key: "s:box-a-1:idle:1", name: "결제", ws: { slug: "ws", name: "WS" } })!;
   const cp = await fakeCp(() => ({ status: 200, json: { ok: true, sent: 2 } }));
   try {
-    const t = { base: cp.base, secret: "s", slug: "ws" };
+    const t = { base: cp.base, secret: "s", slug: "ws", tenantId: "tenant-c" };
     const r = await sendPush(t, ACCT_A, alert);
     assert.deepEqual(r, { ok: true, sent: 2, duplicate: undefined, reason: undefined });
     assert.equal(cp.hits[0].path, PUSH_SEND_PATH);
+    assert.equal(cp.hits[0].headers["x-lively-tenant-id"], t.tenantId);
     assert.equal(cp.hits[0].body.account_id, ACCT_A);
     assert.deepEqual(cp.hits[0].body.alert, alert);
   } finally { await cp.close(); }
-  const dead = await sendPush({ base: "http://127.0.0.1:9", secret: "s", slug: "ws" }, ACCT_A, alert);
+  const dead = await sendPush({ base: "http://127.0.0.1:9", secret: "s", slug: "ws", tenantId: "tenant-c" }, ACCT_A, alert);
   assert.equal(dead.ok, false, "못 닿으면 ok:false 로 — 던지지 않는다(푸시는 사람의 일을 막지 않는다)");
 });
 

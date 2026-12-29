@@ -25,7 +25,7 @@ const write = (file, data) => {
   writeFileSync(file, data);
 };
 const personal = "---\nname: scope-personal\ndescription: test personal\n---\nrun personal";
-const mock = (req, res) => {
+const mock = (req, res, current) => {
   req.resume();
   if (req.url.startsWith("/v1/messages")) {
     // 한 번만 답한다. 실제 API 키나 외부 응답을 쓰지 않는다.
@@ -40,7 +40,7 @@ const mock = (req, res) => {
     res.end();
     return;
   }
-  const body = req.url.startsWith("/api/ui/org/runner/assets") ? { assets: [asset] }
+  const body = req.url.startsWith("/api/ui/org/runner/assets") ? { assets: [current] }
     : req.url.startsWith("/api/ui/me/workspaces") ? { mode: "single", workspaces: [], current: "primary" } : {};
   res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
 };
@@ -89,7 +89,8 @@ for (const harness of ["claude", "codex"]) {
     };
     try { await exec(harness, ["--version"], { env, cwd, timeout: 30_000 }); }
     catch (e) { if (e.code === "ENOENT") return t.skip("실행 파일 없음"); throw e; }
-    const server = createServer(mock).listen(0, "127.0.0.1");
+    let current = asset;
+    const server = createServer((req, res) => mock(req, res, current)).listen(0, "127.0.0.1");
     await once(server, "listening");
     t.after(() => server.close());
     env.LIVELY_GATEWAY_URL = "http://127.0.0.1:" + server.address().port;
@@ -129,8 +130,22 @@ for (const harness of ["claude", "codex"]) {
       ]);
       assert.deepEqual(await state(isolated, cwd, home, app), ["sample:scope-new", "scope-personal"]);
     }
-    await clear();
     assert.equal(readFileSync(old, "utf8"), contents);
+    const selected = () => sessionHarnessHome({ home, harness, scope: { activeHookIds: ["scope-check"] } });
+    const kept = selected(), release = await prepareSessionHome(kept, null);
+    // 같은 사용자의 일반 대화가 다른 짝훅을 요구하는 새 판을 받은 뒤에도 먼저 연 대화는 그대로다.
+    current = { ...asset, paired_hook_id: "changed", content_hash: "2", body: "changed immediately after launch" };
+    await exec(process.execPath, [sync, "--harness", harness, "--preload"], { cwd, env });
+    const later = selected(), releaseLater = await prepareSessionHome(later, null);
+    assert.match(readFileSync(old, "utf8"), /changed immediately after launch/);
+    const at = dir => join(dir, "skills", name, "SKILL.md");
+    assert.equal(readFileSync(at(kept.dir), "utf8"), contents);
+    assert.ok(!existsSync(at(view.dir)));
+    assert.ok(!existsSync(at(later.dir)));
+    await release();
+    await releaseLater();
+    await clear();
+    assert.match(readFileSync(old, "utf8"), /changed immediately after launch/);
     assert.ok(!existsSync(view.dir));
   });
 }

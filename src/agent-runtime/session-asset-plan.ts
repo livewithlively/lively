@@ -31,8 +31,10 @@ export interface SessionAssetScope {
   requiredByEvent?: Record<string, string[]>;
   /** 원래 홈에서 웍스 설치본을 가려야 할 종류다. 빈 선택도 포함하고 구판에서는 생략한다. */
   fileKinds?: Exclude<AssetKind, "hook">[];
-  /** 훅을 직접 선택한 대화에서만 현재 유효한 웍스 짝훅 이름을 전한다. */
+  /** 기본 설정을 쓰는 대화도 현재 유효한 웍스 짝훅 이름을 전한다. 구판에서는 생략한다. */
   activeHookIds?: string[];
+  /** 설치 프로필에서 확인할 활성 웍스 훅의 이벤트다. 개별 실행의 필수 여부와 구분한다. */
+  profileEvents?: string[];
   /** 실행기로 1회 전달할 묶음이다. 환경 변수와 자격 파일에 저장하지 않는다. */
   files?: import("../apps/session-assets.js").PreparedAppAsset[];
   /** 코덱스에는 지금 읽을 수 있는 스킬 이름만 안내한다. */
@@ -100,6 +102,13 @@ export function supportsSessionAsset(a: SessionAsset, harness: string): boolean 
 }
 
 // 관리 도구에서 짝훅으로 지정할 수 있는 것은 웍스 훅이다. 허용받은 앱 훅도 이를 대신하지 못한다.
+// 이번 대화에서 실제로 불러올 파일의 짝훅만 필수로 둔다. 다른 대화와 공유하는 원본은 변경하지 않는다.
+export function protectPairedAssets(assets: readonly SessionAsset[]): SessionAsset[] {
+  const pairs = new Set(assets.flatMap(a => a.kind !== "hook" && a.pairedHook ? [a.pairedHook] : []));
+  return assets.map(a => !a.required && a.kind === "hook" && a.source === "workspace" && pairs.has(a.id)
+    ? { ...a, required: true } : a);
+}
+
 export const pairedHookIds = (assets: readonly SessionAsset[]) =>
   new Set(assets.filter(a => a.kind === "hook" && a.source === "workspace").map(a => a.id));
 
@@ -135,10 +144,10 @@ export function chooseSessionAssets(input: {
     else active.push(mandatory ? { ...a, required: true } : a);
   }
   const hooks = pairedHookIds(active);
-  return { active: active.filter(a => {
+  return { active: protectPairedAssets(active.filter(a => {
     if (!a.pairedHook || hooks.has(a.pairedHook)) return true;
     if (a.required) throw new Error("필수 절차에 필요한 검사를 실행할 수 없습니다.");
     excluded.push({ ...a, reason: "paired_hook" });
     return false;
-  }), excluded };
+  })), excluded };
 }

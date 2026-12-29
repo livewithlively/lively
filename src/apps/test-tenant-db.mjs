@@ -12,15 +12,20 @@ export async function withAppTestDb(run) {
   const pw = randomBytes(20).toString("hex");
   const conn = new URL(process.env.ITEMS_DATABASE_URL);
   const admin = new pg.Client({ connectionString: conn.href });
+  // 유휴 연결의 오류도 시험 실패로 돌린다. 정리 중에 생기는 오류로 처음 원인을 가리지 않는다.
+  const failures = [];
+  const remember = error => { failures.push(error); };
+  admin.on("error", remember);
   conn.pathname = "/" + db;
   let createdDb = false, createdRole = false, owner, itemsPool;
-  await admin.connect();
   try {
+    await admin.connect();
     await admin.query(`CREATE DATABASE ${db}`);
     createdDb = true;
     await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${pw}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
     createdRole = true;
     owner = new pg.Client({ connectionString: conn.href });
+    owner.on("error", remember);
     await owner.connect();
     await owner.query("CREATE EXTENSION IF NOT EXISTS vector").catch(() => {});
     for (const key of ["LIVELY_APP_DDL_DATABASE_URL", "LIVELY_OWNER_DATABASE_URL", "LIVELY_APP_DB_ROLE",
@@ -45,14 +50,17 @@ export async function withAppTestDb(run) {
     const A = { id: randomUUID(), slug: "one" }, B = { id: randomUUID(), slug: "two" };
     const sql = async (text, params) => (await itemsPool.query(text, params)).rows;
     await run({ A, B, sql, owner, withTenant });
+  } catch (error) {
+    remember(error);
   } finally {
-    await itemsPool?.end();
-    await owner?.end();
-    try {
-      if (createdDb) await admin.query(`DROP DATABASE ${db} WITH (FORCE)`);
-      if (createdRole) await admin.query(`DROP ROLE ${role}`);
-    } finally {
-      await admin.end();
+    async function cleanup(action) {
+      try { await action(); } catch (error) { remember(error); }
     }
+    await cleanup(() => itemsPool?.end());
+    await cleanup(() => owner?.end());
+    if (createdDb) await cleanup(() => admin.query(`DROP DATABASE ${db} WITH (FORCE)`));
+    if (createdRole) await cleanup(() => admin.query(`DROP ROLE ${role}`));
+    await cleanup(() => admin.end());
   }
+  if (failures.length) throw failures[0];
 }

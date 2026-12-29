@@ -139,7 +139,7 @@ export async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   if (to.place.kind==="central") return {user,input:{...input,invites:s.invites,carryConv:{convId:conversation,transcriptPath:null}} as CreateInput,invites:[]};
   const hostProfile=await isHostProfile(to.place.id,r.owner);
   const { resumeSessionAssets } = await import("./session-assets.js");
-  input.assetScope = await resumeSessionAssets(r.id, r.owner, input.harness, r.id, nodeSupports(to.place.id, "sessionAssets"));
+  input.assetScope = await resumeSessionAssets(r.id, r.owner, input.harness, r.id, nodeSupports(to.place.id, "sessionAssetsV2"));
   // 같은 번호로 구우면 앞서 구운 토큰이 먼저 죽는다. 옛 자리의 훅과 도구는 이 순간부터 거절된다.
   return {user,invites:Array.isArray(s.invites)?s.invites:[],hostProfile,input:{...input,invites:[],hostProfile,preissued:await preissuedFor(r.owner,r.id)} as CreateInput};
 }
@@ -171,9 +171,10 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
 
 /** 이 세션이 지금 이 자리에서 돈다고 적는다. node가 null이면 중앙이다. unended면 그사이 끝났거나 다른 세션으로 이어진 행은 고치지 않는다. 적었으면 참이다. */
 export async function noteSeat(db:Db,r:BoxRow,node:string|null,dir:string|null|undefined,unended=false):Promise<boolean> {
-  // 중앙은 createSession이 행을 이미 새로 썼다. 노드에는 DB가 없으므로 여기서 자리와 폴더를 적는다.
+  // 중앙은 createSession이 방금 새 판의 종료 보고 번호까지 썼다. 노드로 가면 옛 중앙의 번호를 걷는다.
   return !!await one(db,`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
-    claude_session_id=COALESCE(claude_session_id,$4),end_note=NULL,stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5
+    claude_session_id=COALESCE(claude_session_id,$4),end_note=CASE WHEN $2::text IS NULL AND end_note ? 'reportId' THEN end_note ELSE NULL END,
+    stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5
     AND ($6::boolean=false OR superseded_by IS NULL AND NOT (${ENDED})) RETURNING id`,[r.id,node,dir,r.conversation,r.owner,unended]);
 }
 /** 그 컴퓨터의 목록에 오르기를 기다린다. 제때 오르지 않으면 false다. */

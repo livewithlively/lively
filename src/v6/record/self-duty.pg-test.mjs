@@ -1,7 +1,7 @@
 // 에이전트가 자기 업무를 직접 관리한다. 정기 실행의 토큰으로 실제 요청 경계를 지난다.
 import { policyWorld } from "./test-world.mjs";
 
-await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, sql, token }) => {
+await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, sql, token, record, attempt }) => {
   const key = "writer", audience = { scope: "group", placeKey: "lively:work:writer", memberId: null, hasExternal: false };
   const first = { key: "audit", title: "기록 검토", task_md: "미완료 항목 점검", enabled: true, cron: "0 8 * * 1" };
   const profile = { key, name: "기록 담당", sponsor_member: "sp", charter_md: "기록 검토", routines: [first] };
@@ -18,6 +18,16 @@ await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, s
   const change = { agent: key, duty: "news", reason: "새 소식도 정리한다", patch: { title: "새 소식", task_md: "팀의 새 소식을 모아 정리한다", cron: "0 9 * * 2", enabled: true } };
   const start = await list(), initial = await jobs();
   chk("설정 조회는 판과 자기 업무를 보여 준다", !!start?.revision && start?.duties?.[0]?.key === "audit");
+  const checkApply = (name, ctx) => attempt(() => inW(W1, () =>
+    record.call(name, ctx, { ...change, revision: beforeRev, apply: true })));
+  const beforeRev = (await list()).revision;
+  const requesterSession = { surface:"mcp", member:"sp" };
+  const heldPreview = await checkApply("agent_duty_preview", requesterSession);
+  const heldSave = await checkApply("agent_duty_set", requesterSession);
+  chk("책임자 대화의 바로 확정 거절은 미리보기와 저장에서 같다",
+    heldPreview.code === "human_only" && heldSave.code === "human_only", [heldPreview.code,heldSave.code]);
+  const webPreview = await checkApply("agent_duty_preview", {surface:"web", member:"boss", admin:true});
+  chk("관리자 화면의 바로 확정은 미리보기에서 허용한다", webPreview.out?.decision === "apply", webPreview.code);
   const preview = await act("agent_duty_preview", change);
   chk("미리보기는 등록·예약·실행을 하지 않는다", preview.ok && preview.json?.decision === "apply" && (await query()).length === 1 && JSON.stringify(initial) === JSON.stringify(await jobs()));
   const op = { ...change, revision: start?.revision, op_key: "make-news-1" };
@@ -88,6 +98,9 @@ await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, s
   const blocked=await sql(W1,"SELECT enabled,auto_disabled_at IS NOT NULL AS stopped FROM org_cron WHERE id=$1",[audit]);
   chk("실패로 멈춘 예약을 떼었다 붙여 다시 켤 때는 담당자의 확인을 기다린다",
     hold.json?.decision==="review" && blocked.length===1 && !blocked[0].enabled && blocked[0].stopped);
+  const rewrite = await set({ task_md:"새로 쓴 지시", enabled:false }, { revision:(await list()).revision });
+  chk("사람이 멈춘 업무의 본문을 비활성 상태로 바꿔 원래 지시를 다시 등록하지 못한다",
+    rewrite.json?.decision === "review" && (await query())[1]?.task_md === edited.task_md, rewrite.json?.decision);
   const copy=await set({title:"중복한 일",task_md:"  "+edited.task_md+"  ",enabled:true,cron:""},{duty:"again",revision:(await list()).revision});
   chk("사람이 멈춘 업무의 복제는 다른 이름을 써도 즉시 적용되지 않는다",copy.json?.decision==="review" &&
     !(await query()).some(x=>x.key==="again"));

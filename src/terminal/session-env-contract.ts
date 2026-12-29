@@ -76,9 +76,9 @@ export const KEEP_CMNDS = [
 export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
   {
     title: "실행별 임시 설정",
-    names: ["LIVELY_NO_AUTO_UPDATE"],
+    names: ["LIVELY_NO_AUTO_UPDATE", "LIVELY_SESSION_HISTORY_ROOT"],
     keep: "never",
-    why: "임시 설정을 사용 중인 대화에서만 키트 재설치를 막는다. 격리된 판에서는 사용자 전환을 마친 뒤 설정한다.",
+    why: "임시 설정을 쓰는 대화는 키트 재설치를 막고 기록 원본 위치를 넘긴다. 격리된 판에서는 사용자 전환을 마친 뒤 설정한다.",
   },
   {
     title: "로케일",
@@ -99,18 +99,17 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
   },
   {
     title: "세션 신원",
-    names: ["LIVELY_SESSION_ID", "LIVELY_SESSION_ATTEMPT"],
+    names: ["LIVELY_SESSION_ID"],
     keep: "keep",
     why:
       "#852 — 이 pane 이 어느 터미널 세션인지. 하네스가 MCP 헤더 x-lively-session 으로 되보내 게이트웨이가 " +
-      "작업의 세션을 자동 기록한다. 세션 id 는 게이트웨이가 만든 공개 식별자라 비밀 아님 — 입장 권한은 따로 본다. " +
-      "이동 시도 번호도 공개 식별자다. 훅이 이전 장치와 현재 장치의 상태 보고를 구분하는 데 쓴다.",
+      "작업의 세션을 자동 기록한다. 세션 id 는 게이트웨이가 만든 공개 식별자라 비밀 아님 — 입장 권한은 따로 본다.",
   },
   {
-    title: "대화별 격리 자격 파일 확인",
-    names: ["LIVELY_SESSION_ASSET_FILE"],
-    keep: "keep",
-    why: "전용 자격 파일이 필요한 대화에만 1을 넣는다. 파일을 읽지 못하면 공용 훅을 쓰지 않는다. 자격과 실행 범위는 파일에만 있다.",
+    title: "대화별 실행 정보",
+    names: ["LIVELY_SESSION_ATTEMPT", "LIVELY_SESSION_ASSET_FILE", "LIVELY_SESSION_REPORT_ID"],
+    keep: "never",
+    why: "사용자 전환 이후 하네스에 공개 시도 번호와 종료 보고 번호, 전용 자격 파일이 필요한지 여부만 넘긴다. 파일이 없으면 공용 자격으로 바꾸지 않는다.",
   },
   {
     title: "세션 종류",

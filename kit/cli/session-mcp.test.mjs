@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { PassThrough } from "node:stream";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { sandboxEnv } from "../testlib/os-sandbox.mjs";
 
 const home = mkdtempSync(join(tmpdir(), "lively-session-mcp-"));
 const root = join(home, ".lively");
@@ -32,7 +33,7 @@ mkdirSync(sessions, { recursive:true });
 writeFileSync(join(root, "token"), "shared");
 writeFileSync(join(root, "gateway-url"), gw);
 for (const key of Object.keys(process.env)) if (key.startsWith("LIVELY_") || /^(CODEX|CLAUDE)_/.test(key)) delete process.env[key];
-Object.assign(process.env, { HOME:home, LIVELY_HOME:home, LIVELY_GATEWAY_URL:gw, LIVELY_SCOPE_WATCH_MS:"0", LIVELY_MCP_WATCH_MS:"60000" });
+Object.assign(process.env, { ...sandboxEnv({ home, tmp: home }), LIVELY_HOST_EFFECTS_TEST_MODE:"sandbox", LIVELY_HOME:home, LIVELY_GATEWAY_URL:gw, LIVELY_SCOPE_WATCH_MS:"0", LIVELY_MCP_WATCH_MS:"60000" });
 
 const { serveMcpGateway } = await import("./lively-mcp-gateway.mjs");
 const { serveMcpLocal, registerTool, makeCtx } = await import("./lively-mcp-local.mjs");

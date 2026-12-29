@@ -7,8 +7,7 @@ import { applyWorkSettings } from "../../agent-runtime/work-settings.js";
 import { settingsRevision } from "../../agent-runtime/settings-report.js";
 import { PLAIN_SETUP } from "../../agent-runtime/contract.js";
 import { runChoiceOf } from "./run-setup.js";
-import { fail, gate, judgeOf, OWN_SCHEDULE_REVIEWER, propose, sha256, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
-import { recordSessionApplyEnabled } from "./enabled.js";
+import { fail, gate, humanMayApply, judgeOf, viaOf, OWN_SCHEDULE_REVIEWER, propose, sha256, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
 
 /** 한 시간에 두 번 넘게 도는 때인가 — 분 칸이 하나면 아무리 잦아도 한 시간에 한 번이다. 정해 둔 때가 없으면(빈 글) 아니다. */
 export const oftenerThanHourly = (cron: string): boolean => cron !== '' && parseCron(cron).min.size > 1;
@@ -38,18 +37,18 @@ export async function turnedOffByItself(q: Q, cur: Row, key: string): Promise<bo
 
 export const dutyRevision = (a: Row): string => sha256(JSON.stringify([a.id, a.updated_at, a.routines ?? []])).slice(0, 24);
 
-export async function managedAgent(q: Q, c: RecordCtx, key: unknown, write: boolean): Promise<Row> {
+export async function managedAgent(q: Q, c: RecordCtx, key: unknown, intent: "write" | "preview" | "read"): Promise<Row> {
   const target = key ?? c.agent?.key;
   if (typeof target !== "string" || !target.trim()) fail("incomplete", "업무를 맡은 에이전트를 지정해 주세요.");
   if (c.agent && target !== c.agent.key) fail("forbidden", "자기 업무만 관리할 수 있습니다.");
-  const a = await q.one(`SELECT * FROM agent WHERE key=$1${write ? " FOR NO KEY UPDATE" : ""}`, [target]);
+  const a = await q.one(`SELECT * FROM agent WHERE key=$1${intent === "write" ? " FOR NO KEY UPDATE" : ""}`, [target]);
   if (!a || (c.agent ? Number(c.agent.id) !== Number(a.id) : !c.member || (!c.admin && c.member !== a.sponsor_member))) {
     return fail("forbidden", "이 에이전트의 업무를 관리할 수 없습니다.");
   }
   if (c.agent && (!c.self_run || c.steered_by) && c.asker !== a.sponsor_member) {
     return fail("forbidden", "자기 업무를 실행 중이거나 확인된 책임자가 요청한 경우에만 설정을 관리할 수 있습니다.");
   }
-  if (write && (a.stage === "paused" || a.stage === "retired")) fail("agent_stopped", "멈췄거나 물러난 에이전트입니다.");
+  if (intent !== "read" && (a.stage === "paused" || a.stage === "retired")) fail("agent_stopped", "멈췄거나 물러난 에이전트입니다.");
   return a;
 }
 
@@ -108,15 +107,13 @@ async function restoreDuty(q: Q, a: Row, before: Routine[], i: Input): Promise<I
 /** 실제 확정 때와 같은 판정자를 쓴다. 책임자가 사전 승인 담당을 따로 지정할 수 있다. */
 export async function previewWorkDecision(q: Q, c: RecordCtx, agent: Row, apply: unknown, by: string | null) {
   if (by) return "apply";
-  if (c.agent || !apply) return "review";
-  if (c.surface === "mcp") return c.admin && await recordSessionApplyEnabled() ? "apply" : "review";
-  if (c.surface !== "web") return "review";
+  if (viaOf(c) !== "human" || !apply) return "review";
   const judge = await judgeOf(q, { kind: "agent_change", agent_id: agent.id, payload: {} });
-  return c.admin || c.member === judge ? "apply" : "review";
+  return await humanMayApply(c, judge) ? "apply" : "review";
 }
 
 async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promise<Row> {
-  const a = await managedAgent(q, c, i.agent, !preview);
+  const a = await managedAgent(q, c, i.agent, preview ? "preview" : "write");
   const revision = dutyRevision(a);
   if ((!preview || i.revision !== undefined) && i.revision !== revision) fail("stale", "업무가 변경되었습니다. agent_duties에서 최신 판을 확인해 주세요.");
   const before: Routine[] = Array.isArray(a.routines) ? a.routines : [];
@@ -149,7 +146,9 @@ async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promi
         ["agent:"+a.key+":"+old.key,old.enabled]);
       if (paused) why="관리자가 중지했거나 연속 실패로 멈춘 예약입니다.";
     }
-    if (old?.enabled === false && (!item || item.enabled) && !await turnedOffByItself(q, a, old.key)) why = "사람이 중지한 업무입니다.";
+    // 사람이 중지한 지시를 다른 내용으로 덮으면 원래 지시의 복제 검사까지 사라진다.
+    if (old?.enabled === false && (!item || item.enabled || !sameInstruction(old.task_md, item.task_md))
+        && !await turnedOffByItself(q, a, old.key)) why = "사람이 중지한 업무입니다.";
     if (item?.enabled) {
       for (const r of before) {
         if (r.key !== item.key && !r.enabled && sameInstruction(r.task_md,item.task_md) && !await turnedOffByItself(q, a, r.key)) why = "사람이 중지한 업무와 같습니다.";
@@ -172,7 +171,7 @@ async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promi
 export function registerDutyTools(def: Def): void {
   const read = { kind: "read", surfaces: ["mcp", "web"] } as const;
   def("agent_duties", read, async (q, c, i) => {
-    const a = await managedAgent(q, c, i.agent, false);
+    const a = await managedAgent(q, c, i.agent, "read");
     const editable = a.stage !== "paused" && a.stage !== "retired";
     const rights = c.agent ? await gate(q, a, "authority", { change: true }) : null;
     const apps = editable && a.member_id ? await (await import("../../apps/agent-assignment.js")).assignedApps(a.member_id,a.key) : [];

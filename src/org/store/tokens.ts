@@ -244,9 +244,9 @@ export async function revokeToken(tokenHash: string, actor?: string, source?: st
 //   종전처럼 kill 직후 회수하면 훅 목록 조회부터 401 이라 아무것도 안 돈다(실측 2026-11-20 매니지드 — 보관 뒤 중앙 기록 0바이트 그대로).
 //  만료 판정은 verifyDbToken 이 DB now() 로 하므로 게이트웨이가 재시작해도 이 약속은 지켜진다(타이머가 아니다).
 //  ★ 수명을 **줄이는 쪽으로만** 움직인다 — 이미 그보다 일찍 죽게 돼 있거나 회수된 토큰은 건드리지 않는다(0건 = false).
-export async function expireTokenSoon(tokenHash: string, inSec: number, actor?: string, source?: string): Promise<boolean> {
+export async function expireTokenSoon(tokenHash: string, inSec: number, actor?: string, source?: string, client?: pg.PoolClient): Promise<boolean> {
   const sec = Number.isFinite(inSec) && inSec > 0 ? Math.floor(inSec) : 0;
-  const r = await itemsPool.query(
+  const r = await (client ?? itemsPool).query(
     `UPDATE auth_token SET expires_at = now() + ($2::int * interval '1 second')
       WHERE token_hash=$1 AND revoked_at IS NULL
         AND (expires_at IS NULL OR expires_at > now() + ($2::int * interval '1 second'))
@@ -254,7 +254,7 @@ export async function expireTokenSoon(tokenHash: string, inSec: number, actor?: 
     [tokenHash, String(sec)],
   );
   if ((r.rowCount ?? 0) === 0) return false;
-  await audit("auth_token", tokenHash, "expire", null, { expires_at: (r.rows[0] as { expires_at: unknown }).expires_at }, actor, source);
+  await audit("auth_token", tokenHash, "expire", null, { expires_at: (r.rows[0] as { expires_at: unknown }).expires_at }, actor, source, client);
   return true;
 }
 

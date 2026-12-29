@@ -63,13 +63,14 @@ export function generatePkce(): Pkce {
 // ── 서명된 state — CSRF·위변조 방지 + 콜백 라우팅용 문맥 운반(멤버·서버·토큰scope·nonce·만료). HMAC-SHA256. ──
 //  포맷: base64url(payloadJSON) "." base64url(hmac). nonce 는 pkce vault 슬롯 키에도 쓰인다(콜백이 verifier 를 찾음).
 // m 은 계정을 저장할 구성원이다. 에이전트를 대신해 사람이 연결할 때만 시작한 사람(by)도 서명한다.
-export interface StatePayload { chooseRepos?: true; by?: string; m: string; s: string; k: string; n: string; e: number; w?: string } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec, workspace
+export interface StatePayload { chooseRepos?: true; by?: string; m: string; s: string; k: string; n: string; e: number; w?: string; wid?: string } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec, workspace slug, tenant id
 function consentInitiator(member: string, actor?: string): { by?: string } {
   return actor && actor !== member ? { by: actor } : {};
 }
-export function signState(p: Omit<StatePayload, "e" | "w">, ttlSec = 600): string {
-  const w = currentTenant()?.slug;
-  const payload: StatePayload = { ...p, e: Math.floor(Date.now() / 1000) + ttlSec, ...(w ? { w } : {}) };
+export function signState(p: Omit<StatePayload, "e" | "w" | "wid">, ttlSec = 600): string {
+  const tenant = currentTenant();
+  // 주소는 삭제 후 다시 쓸 수 있다. 요청 본문에서 받은 값으로 번호를 덮어쓸 수 없게 한다.
+  const payload: StatePayload = { ...p, e: Math.floor(Date.now() / 1000) + ttlSec, w: tenant?.slug, wid: tenant?.id };
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString(B64);
   const mac = crypto.createHmac("sha256", stateKey()).update(body).digest().toString(B64);
   return `${body}.${mac}`;
@@ -85,11 +86,19 @@ export function verifyState(token: string): StatePayload {
   catch { throw new Error("state 페이로드 파싱 실패"); }
   if (!payload || typeof payload.m !== "string" || typeof payload.s !== "string" || typeof payload.k !== "string" || typeof payload.n !== "string" || typeof payload.e !== "number"
       || (payload.by !== undefined && (typeof payload.by !== "string" || !payload.by.trim()))
-      || (payload.w !== undefined && typeof payload.w !== "string")) {
+      || (payload.w !== undefined && (typeof payload.w !== "string" || !payload.w.trim()))
+      || (payload.wid !== undefined && (typeof payload.wid !== "string" || !payload.wid.trim() || !payload.w))) {
     throw new Error("state 페이로드 필드 누락");
   }
   if (Math.floor(Date.now() / 1000) > payload.e) throw new Error("state 만료");
   return payload;
+}
+
+function assertConsentWorkspace(p: StatePayload, tenant: TenantContext | null): void {
+  if (p.w && !p.wid) throw new Error("연결을 시작한 뒤 라이블리가 업데이트됐습니다. 연결을 처음부터 다시 시작하세요.");
+  if ((p.w ?? null) !== (tenant?.slug ?? null) || (p.wid ?? null) !== (tenant?.id ?? null)) {
+    throw new Error("연결을 시작한 워크스페이스와 지금 요청의 워크스페이스가 다릅니다 — 연결을 처음부터 다시 시작하세요.");
+  }
 }
 
 /**
@@ -98,7 +107,7 @@ export function verifyState(token: string): StatePayload {
  */
 export function verifyRelayState(stateToken: string): StatePayload {
   const p = verifyState(stateToken);
-  if ((p.w ?? null) !== (currentTenant()?.slug ?? null)) throw new Error("연결을 시작한 워크스페이스와 지금 요청의 워크스페이스가 다릅니다 — 연결을 처음부터 다시 시작하세요.");
+  assertConsentWorkspace(p, currentTenant());
   return p;
 }
 
@@ -900,6 +909,7 @@ export async function finishConsent(
   extra?: { installationId?: string | null },
 ): Promise<{ ok: true; memberId: string; serverName: string }> {
   const p = verifyState(stateToken); // 위변조/만료 검증(HMAC)
+  assertConsentWorkspace(p, currentTenant());
   if (isGithubAppServer(p.s)) { // #1881 G5 GitHub App — MCP 서버 행 없음(도구는 REST), 설치 정보도 함께 저장
     await finishGithubAppConsent(p, code, extra?.installationId ?? null, actor);
     return unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
@@ -953,12 +963,13 @@ export async function withConsentWorkspace<T>(
   stateToken: string, fn: () => Promise<T>,
   deps: { lookup?: (slug: string) => Promise<{ id: string; slug: string } | null>; env?: NodeJS.ProcessEnv } = {},
 ): Promise<T> {
-  let w: string | undefined;
-  try { w = verifyState(stateToken).w; } catch { return fn(); }
-  if (!w) return fn();
+  let p: StatePayload;
+  try { p = verifyState(stateToken); } catch { return fn(); }
+  const w = p.w;
   const cur = currentTenant();
+  if (!w) { assertConsentWorkspace(p, cur); return fn(); }
   if (cur) {
-    if (cur.slug !== w) throw new Error("연결을 시작한 워크스페이스와 지금 요청의 워크스페이스가 다릅니다 — 연결을 처음부터 다시 시작하세요.");
+    assertConsentWorkspace(p, cur);
     return fn();
   }
   const env = deps.env ?? process.env;
@@ -966,13 +977,17 @@ export async function withConsentWorkspace<T>(
   const ws = await (deps.lookup ?? lookupWorkspace)(w);
   if (!ws) throw new Error(`연결을 시작한 워크스페이스 '${w}' 를 찾지 못했습니다 — 연결을 처음부터 다시 시작하세요.`);
   const t: TenantContext = { id: ws.id, slug: ws.slug };
+  assertConsentWorkspace(p, t);
   return withTenant(t, fn);
 }
 
 // 동의 취소/거부/실패(콜백 error 경로 등) 시 임시 PKCE verifier 정리 — state 만으로. 위조/만료 state 는 조용히 무시(무해).
 export async function abandonConsent(stateToken: string): Promise<void> {
   let p: StatePayload;
-  try { p = verifyState(stateToken); } catch { return; }
+  try {
+    p = verifyState(stateToken);
+    assertConsentWorkspace(p, currentTenant());
+  } catch { return; }
   if (isNotionPublicServer(p.s) || isLinearAppServer(p.s) || isMicrosoftServer(p.s)) return; // 노션 공개 통합·Linear 앱·Microsoft — PKCE 슬롯이 없어 정리할 것도 없다
   if (isGoogleServer(p.s)) { // #1881 G2 구글 직결 — PKCE 를 쓰므로 취소 경로에서도 verifier 를 지운다
     await deleteMemberSecret(memberOwner(p.m), GOOGLE_KIND, PKCE_SCOPE).catch(() => { /* best-effort */ });

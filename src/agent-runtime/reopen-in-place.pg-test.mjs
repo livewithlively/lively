@@ -6,9 +6,23 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import express from "express";
 import { WebSocket } from "ws";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
 process.env.ANTHROPIC_API_KEY??="시험"; // 중앙에 AI 로그인이 있다
 process.env.PUBLIC_URL??="http://127.0.0.1:1"; // 그 컴퓨터가 파일을 올릴 주소다. 가짜 컴퓨터는 올리지 않는다
+const terminal = process.platform === "win32" ? "" : mkdtempSync(join(tmpdir(),"lively-session-gone-"));
+if (terminal) {
+  process.env.TMUX_BIN=join(terminal,"tmux");
+  writeFileSync(process.env.TMUX_BIN,`#!/bin/sh
+case "$*" in
+  *kill-session*) exit 0 ;;
+  *) echo "can't find session" >&2; exit 1 ;;
+esac
+`,{mode:0o700});
+  process.once("exit",()=>rmSync(terminal,{recursive:true,force:true}));
+}
 const D=new URL("../../dist",import.meta.url).href;
 const [{itemsPool},{setupNodeUpgrade,nodeRpc,nodeSessionGone,nodeSupports},{NODE_OPS,NODE_WS_PATH,PROTO_VER},watch,{banLease,leaseOf,revokeLease},{appendSessionLog},{bindReopening},{restoreKey,restoreSerial},{REOPENED},{registerTerminal},{takeOver},{boxes,deliverQueued},{registerGatewayCapabilities},{kickOutbox}]=
   await Promise.all(["/db/client.js","/node/registry.js","/node/protocol.js","/agent-runtime/execution-watch.js","/agent-runtime/execution-lease.js","/v6/session-log-store.js",
@@ -22,6 +36,8 @@ const clean=async()=>{
   for (const t of ["org_execution_lease","org_execution_transfer","org_execution_confirm","org_execution_effect"]) await sql(`DELETE FROM ${t} WHERE run_ref LIKE $1`,[mine]);
   for (const t of ["session_log_chunk","session_log","session"]) await sql(`DELETE FROM ${t} WHERE node_id=ANY($1::text[])`,[nodes]);
   await sql("DELETE FROM org_session_outbox WHERE session_id LIKE $1",[mine]); await sql("DELETE FROM org_node_session_map WHERE box_id LIKE $1",[mine]);
+  await sql("DELETE FROM org_session_assets WHERE session_id LIKE $1",[mine]);
+  await sql("DELETE FROM org_session_conv WHERE box_id LIKE $1",[mine]);
   await sql("DELETE FROM org_session_trash WHERE owner=$1",[P]);
   await sql("DELETE FROM org_session_state WHERE id LIKE $1",[mine]); await sql("DELETE FROM org_node_state WHERE node_id=ANY($1::text[])",[nodes]);
   await sql("DELETE FROM org_node WHERE owner_member=$1",[P]); await sql("DELETE FROM auth_token WHERE user_id=$1",[P]);
@@ -30,20 +46,26 @@ const clean=async()=>{
 const app=express(); app.use(express.json());
 const server=createServer(app); setupNodeUpgrade(server);
 // 화면이 부르는 실제 라우트다. 인증만 가짜다.
-registerTerminal(app,server,{verifyAccessToken:async t=>({token:t,clientId:t,scopes:[],expiresAt:Math.floor(Date.now()/1000)+3600,extra:{userId:t,scopes:[],projects:[]}})});
+const reportAuth=new Map();
+registerTerminal(app,server,{verifyAccessToken:async t=>({token:t,clientId:reportAuth.has(sha(t)) ? P : t,scopes:[],expiresAt:Math.floor(Date.now()/1000)+3600,
+  extra:reportAuth.has(sha(t)) ? await reportAuth.get(sha(t))(t) : {userId:t,scopes:[],projects:[]}})});
 server.listen(0,"127.0.0.1"); await once(server,"listening");
 watch.bindExecution(); bindReopening();
 registerGatewayCapabilities({trackedSession:{at:watch.trackedAt,movedTo:watch.movedTo,leaving:watch.leaving,lost:watch.promptForLost,deliver:(id,node)=>deliverQueued(id,{kind:"node",id:node})}}); // index.ts와 같다
 
 /** 그 컴퓨터. rows가 지금 떠 있는 세션이고, push하면 목록을 올린다. 세션의 said에 적은 답을 먼저 쓴다. 답이 던지면 그 컴퓨터가 실패했다고 답한 것이다. */
-async function computer(id="guest-"+randomBytes(8).toString("hex")) {
+async function computer(id="guest-"+randomBytes(8).toString("hex"), scoped=true) {
   const token="lvk_"+randomUUID().replaceAll("-",""), c={id,rows:new Map(),said:new Map(),heard:[],ws:null};
   nodes.push(id);
   await sql("INSERT INTO auth_token(token_hash,user_id,label,scopes) VALUES ($1,$2,$3,'[]')",[sha(token),P,"node:"+id]);
   await sql("INSERT INTO org_node(id,name,owner_member,token_hash,guest) VALUES ($1,$1,$2,$3,$4::jsonb)",[id,P,sha(token),id.startsWith("guest-") ? JSON.stringify({state:"ready",at:new Date().toISOString()}) : null]);
-  const start=a=>{ const at=a.input.preissued.id; c.rows.set(at,shown(at)); c.push(); return {...shown(at),dir:"/다시/"+at}; };
+  const start=a=>{
+    if (c.rejectCreate) throw Error("열기 거절");
+    const at=a.input.preissued.id, row=shown(at,{harness:a.input.harness});
+    c.rows.set(at,row); c.push(); return {...row,dir:"/다시/"+at};
+  };
   const usual={gone:a=>!c.rows.has(a.id),list:()=>[...c.rows.values()],create:start,createAppSession:start,kill:a=>{ c.rows.delete(a.id); c.push(); return {}; },
-    observe:()=>({state:"running",at:Date.now()}),adopt:()=>({ok:true,marked:false,at:Date.now()}),stop:a=>{ c.rows.delete(a.session); c.push(); return {ok:true}; },
+    forkStage:()=>({state:'done',created:true,file:'/tmp/converted.jsonl'}),observe:()=>({state:"running",at:Date.now()}),adopt:()=>({ok:true,marked:false,at:Date.now()}),stop:a=>{ c.rows.delete(a.session); c.push(); return {ok:true}; },
     read:()=>({size:0,data:""}),prepareTransfer:()=>({ok:false,code:"too-long"})};
   c.push=()=>c.ws.send(JSON.stringify({t:"state",sessions:[...c.rows.values()],res:null}));
   c.attach=async()=>{
@@ -56,7 +78,7 @@ async function computer(id="guest-"+randomBytes(8).toString("hex")) {
     });
     await once(ws,"open");
     // 로그인을 빌려주는 능력은 알리지 않는다. 시험을 돌리는 컴퓨터의 진짜 로그인을 읽지 않게 한다.
-    ws.send(JSON.stringify({t:"hello",ver:PROTO_VER,caps:NODE_OPS.filter(o=>o!=="lendLogin"),harnesses:["claude","codex"],platform:"linux"}));
+    ws.send(JSON.stringify({t:"hello",ver:PROTO_VER,caps:NODE_OPS.filter(o=>o!=="lendLogin" && (scoped || o!=="sessionAssetsV2")),harnesses:["claude","codex"],platform:"linux"}));
     await until("붙음",()=>nodeSupports(id,"exec")); c.push();
   };
   await c.attach();
@@ -381,6 +403,277 @@ try {
       [()=>{ throw Error("실패"); },unknown],[async()=>{ await wait(8_000); return said("processes",5_000); },unknown]];
     const all=await Promise.all(rows.map(([resources])=>live(g,{said:{resources}}))); all.forEach(vanish); await Promise.all(all.map(reopened));
     for (const [i,s] of all.entries()) { const told=(await box(s)).filter(r=>r.text.startsWith(REOPENED)); assert.equal(told.length,1); assert.match(told[0].text,rows[i][1],"경우 "+i); assert.equal(heard(s,"create").length,1); }
+  });
+  test("N39 노드 보관·삭제·자동 회수와 이미 끝난 세션은 그 실행의 마지막 녹취만 남긴다",async()=>{
+    const { prepareSessionAssets, resumeSessionAssets, sessionHooks, endSessionAssets }=await import(D+"/agent-runtime/session-assets.js");
+    const { workspace }=await import(D+"/agent-runtime/session-asset-access.js");
+    const { mintSessionHookToken, mintSessionMcpToken }=await import(D+"/terminal/profiles.js");
+    const { verifyDbToken }=await import(D+"/org/store/tokens.js");
+    const { reapNodeSession }=await import(D+"/sessions/node-stop-rule.js");
+    const { prepareSessionTermination }=await import(D+"/agent-runtime/session-termination.js");
+    const { killSession, reapCentralSession }=await import(D+"/terminal/sessions.js");
+    registerGatewayCapabilities({sessionAssets:{controlRoot:()=>"",prepareEnd:prepareSessionTermination,resume:resumeSessionAssets,end:endSessionAssets}});
+    const pc=await computer(P+"-scoped");
+    assert.ok(nodeSupports(pc.id,"sessionAssetsV2"));
+    const restore=s=>press("POST","sessions/"+s.id+"/restore",{fresh:true});
+    const end="session-log-capture-end", other="close-"+P, harness="claude";
+    const added=[];
+    for (const id of [end,other]) if ((await sql(`INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled)
+      VALUES ($1,$1,'SessionEnd','all','x','x',true) ON CONFLICT DO NOTHING RETURNING id`,[id])).rowCount) added.push(id);
+    const issue=async id=>({id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)});
+    const configured=async (here=pc, guards=undefined)=>{
+      const s=here ? await live(here,{phase:null,cols:{dir:"/w"}}) : {id:"box-"+P+"-"+randomBytes(4).toString("hex")};
+      const id=s.id, preissued=await issue(id);
+      if (!here) await sql("INSERT INTO org_session_state(id,owner,dir,harness) VALUES($1,$2,'/w','claude')",[id,P]);
+      const plan={sessionId:id,workspaceId:workspace(),revision:"r1",settings:{values:{hooks:[other,end],tools:[],guards}}};
+      const scope=await prepareSessionAssets({plan,runId:"session:"+id,preissued,memberId:P,harness});
+      return {...s,scope,preissued,claim:{...scope,harness,event:"SessionEnd"}};
+    };
+    const delivered=async s=>sessionHooks(await verifyDbToken(s.preissued.hookToken),s.claim);
+    const verifyEnded=async(s,kept)=>{
+      assert.equal(!!await state(s),kept,"보관 여부");
+      assert.equal(await verifyDbToken(s.preissued.mcpToken),null,"MCP는 그 즉시 닫힌다");
+      const last=await delivered(s);
+      assert.deepEqual(last.hooks.map(h=>h.id),[end],"제품 녹취만 허용한다");
+      assert.equal(last.scope.finalCapture,true);
+      await assert.rejects(sessionHooks(await verifyDbToken(s.preissued.hookToken),{...s.claim,event:"Stop"}),e=>e.status===403);
+    };
+    const verifyOpen=async s=>{
+      assert.ok(await state(s));
+      assert.ok(await verifyDbToken(s.preissued.mcpToken));
+      assert.deepEqual((await delivered(s)).hooks.map(h=>h.id).sort(),[other,end].sort());
+    };
+    const erase=s=>press("DELETE",`sessions/${s.id}?node=${pc.id}`);
+    try {
+      for (const action of [shelve,erase,s=>reapNodeSession(pc.id,s.id,P)]) {
+        const s=await configured();
+        await verifyOpen(s);
+        await action(s);
+        assert.equal(heard(s,"kill").length,1);
+        await verifyEnded(s,action!==erase);
+        if (action!==erase) {
+          const after={...s,preissued:await issue(s.id)};
+          await resumeSessionAssets(s.id,P,harness);
+          await verifyOpen(after);
+          assert.equal(await verifyDbToken(s.preissued.hookToken),null,"복원 전 자격은 효력이 없다");
+        }
+      }
+      if (terminal) for (const mode of ["reap","kill","absent","absent-keep"]) {
+        const s=await configured(null);
+        if (mode==="kill") await killSession({userId:P},s.id,{admin:true,preserveState:false});
+        else if (mode==="reap") await reapCentralSession(s.id,{why:"reclaim",seen:true});
+        else await press("DELETE","sessions/"+s.id+(mode==="absent-keep"?"?reclaim=1":""));
+        await verifyEnded(s,mode==="reap" || mode==="absent-keep");
+      }
+      // AI 전환은 먼저 기록을 읽고, 원래 판을 닫고, 마지막 기록을 한 번 더 확인한 뒤 장부를 바꾼다.
+      const sw=await configured();
+      const body=Buffer.from([line("user","질문"),line("assistant","응답")].map(r=>JSON.stringify(r)+"\n").join(""));
+      pc.said.set(sw.id,{chatTranscriptStored:({offset,len})=>({found:true,size:body.length,offset,
+        data:body.subarray(offset,offset+len).toString("base64"),eof:offset+len>=body.length})});
+      const required=await configured(pc,[other]);
+      pc.said.set(required.id,pc.said.get(sw.id));
+      for (const missing of [false,true]) {
+        await sql("UPDATE org_hook SET enabled=$2,harness=$3 WHERE id=$1",[other,!missing,missing?"all":"claude"]);
+        await assert.rejects(press("POST","sessions/"+required.id+"/switch-ai",{harness:"codex"}),/필수/);
+        assert.equal(heard(required,"kill").length,0,"지원하지 않거나 빠진 필수 훅은 끄기 전에 거절한다");
+      }
+      await sql("UPDATE org_hook SET enabled=true,harness='all' WHERE id=$1",[other]);
+      await verifyOpen(required);
+      await assert.rejects(resumeSessionAssets(sw.id,P,"codex"),e=>e.status===403);
+      await press("POST","sessions/"+sw.id+"/switch-ai",{harness:"codex"});
+      assert.equal((await state(sw)).harness,"codex");
+      await verifyEnded(sw,true);
+      const switched=await restore(sw);
+      const next=switched.session;
+      const input=pc.heard.find(r=>r.at===next.id && r.op==="create").args.input;
+      assert.equal(input.assetScope?.sessionId,next.id,"전환 후 다시 열 때 새 번호로 기존 선택을 전달한다");
+      assert.equal(input.harness,"codex");
+      assert.equal(input.assetScope.runId,"session:"+next.id);
+      const user=await verifyDbToken(input.preissued.hookToken);
+      const nextClaim={...input.assetScope,harness:"codex",event:"SessionEnd"};
+      assert.deepEqual((await sessionHooks(user,nextClaim)).hooks.map(h=>h.id).sort(),[other,end].sort());
+      await assert.rejects(sessionHooks(user,{...nextClaim,harness}),e=>e.status===403);
+      await assert.rejects(sessionHooks(user,sw.claim),e=>e.status===403);
+      await verifyEnded(sw,true);
+      const previous=await configured();
+      await shelve(previous);
+      await assert.rejects(resumeSessionAssets(previous.id,P,"codex"),e=>e.status===403);
+      await assert.rejects(resumeSessionAssets(previous.id,P,harness,next.id,true,previous.preissued),e=>e.status===403);
+      pc.rejectCreate=true;
+      try { await assert.rejects(restore(previous)); } finally { pc.rejectCreate=false; }
+      await verifyEnded(previous,true);
+      const bad=pc.heard.filter(r=>r.op==="create").at(-1).args.input;
+      assert.notEqual(bad.preissued.id,next.id);
+      assert.equal(await verifyDbToken(bad.preissued.hookToken),null);
+      assert.equal(await verifyDbToken(bad.preissued.mcpToken),null);
+      assert.equal((await sql("SELECT 1 FROM org_session_assets WHERE session_id=$1 AND ended_at IS NULL",[bad.preissued.id])).rowCount,0);
+      const retry=(await restore(previous)).session;
+      assert.equal(pc.heard.find(r=>r.at===retry.id && r.op==="create").args.input.assetScope?.sessionId,retry.id);
+      const old=await computer(P+"-legacy",false);
+      const prior=await configured(old);
+      await shelve(prior);
+      await assert.rejects(restore(prior));
+      assert.equal(old.heard.filter(r=>r.op==="create").length,0);
+      await verifyEnded(prior,true);
+      const plain=await live(old,{phase:null});
+      await shelve(plain);
+      assert.ok((await restore(plain)).session.id,"자산을 고르지 않은 일반 복원은 구판도 지원한다");
+      const moved=await configured();
+      await assert.rejects(killSession({userId:P},moved.id,{admin:true,preserveState:false}),e=>e.status===409);
+      await verifyOpen(moved);
+      const gone=await configured();
+      pc.rows.delete(gone.id);
+      await erase(gone);
+      assert.equal(heard(gone,"kill").length,0);
+      await verifyEnded(gone,false);
+      const failed=await configured();
+      pc.said.set(failed.id,{kill:()=>{throw Error("실패");},gone:()=>null});
+      await assert.rejects(erase(failed));
+      await verifyOpen(failed);
+      // 같은 번호·같은 판으로 다시 열리거나 다른 자리로 이관되면 늦게 도착한 kill의 답이 새 자격을 거두면 안 된다.
+      for (const move of [false,true]) {
+        const s=await configured(); let after;
+        pc.said.set(s.id,{kill:async()=>{
+          await endSessionAssets(s.id,s.scope.runId);
+          after={...s,preissued:await issue(s.id)};
+          await resumeSessionAssets(s.id,P,harness);
+          if (move) await set(s.id,"node_id",g.id);
+          return {};
+        }});
+        await assert.rejects(erase(s));
+        await verifyOpen(after);
+      }
+    } finally {
+      await sql("DELETE FROM org_hook WHERE id=ANY($1::text[])",[added]);
+    }
+  });
+  test("N40 같은 번호로 다시 연 직후, 이전 실행에서 인증을 마친 종료 보고는 두 경로 모두 버린다",async()=>{
+    const {mintSessionHookToken,mintSessionMcpToken,retireSessionTokens}=await import(D+"/terminal/profiles.js");
+    const {verifyDbToken,mintToken}=await import(D+"/org/store/tokens.js");
+    const t0=Math.floor(Date.now()/1000), id="box-"+P+"-"+randomBytes(4).toString("hex");
+    await sql("INSERT INTO org_session_state(id,owner,harness,dir,created) VALUES ($1,$2,'claude','/w',$3)",[id,P,t0]);
+    async function send(token,path,claimed=id,target=id,reportId) {
+      const response=await fetch("http://127.0.0.1:"+server.address().port+"/api/ui/terminal/sessions/"+target+"/"+path,{
+        method:"POST",headers:{"Content-Type":"application/json",authorization:"Bearer "+token,"x-lively-session":claimed,
+          ...(reportId===undefined?{}:{"x-lively-session-report":reportId})},
+        body:JSON.stringify(path==="exited"?{reason:"prompt_input_exit"}:{code:0,quick:0,t0})});
+      assert.equal(response.status,200);
+      return (await response.json()).ok;
+    }
+    const both=token=>Promise.all(["exited","ended"].map(path=>send(token,path)));
+    const verified=async token=>{
+      const u=await verifyDbToken(token); assert.ok(u);
+      return {...u,tokenSource:"db",tokenHashPrefix:sha(token).slice(0,12)};
+    };
+    let release, reached=0;
+    const waitForRestore=new Promise(resolve=>{release=resolve;});
+    const old=await mintSessionHookToken(P,id);
+    reportAuth.set(sha(old),async token=>{const u=await verified(token); reached++; await waitForRestore; return u;});
+    const pending=both(old);
+    let current;
+    try {
+      await until("두 종료 보고가 모두 첫 인증을 통과",()=>reached===2);
+      current=await mintSessionHookToken(P,id);
+      await sql("UPDATE org_session_state SET created=$2 WHERE id=$1",[id,t0+1]);
+    } finally {release();}
+    assert.deepEqual(await pending,[false,false]);
+    const sibling=await mintSessionHookToken(P,id+"-other"), mcp=await mintSessionMcpToken(P,id);
+    for(const token of [current,sibling,mcp]) reportAuth.set(sha(token),verified);
+    for(const token of [sibling,mcp,P]) assert.deepEqual(await both(token),[false,false]);
+    for(const path of ["exited","ended"]) assert.equal(await send(current,path,id+"-other"),false);
+    const reportId=token=>sha(JSON.stringify(["session-end",token])).slice(0,32);
+    // 세션 파일을 종료 순간에 읽은 옛 프로세스도 새 실행을 닫을 수 없다.
+    for(const path of ["exited","ended"]) {
+      assert.equal(await send(current,path,id,id,reportId(old)),false);
+      assert.equal(await send(current,path,id,id,"bad"),false);
+      assert.equal(await send(sibling,path,id,id,reportId(current)),false);
+    }
+    const untouched=await state({id});
+    assert.equal(untouched.exited_at,null); assert.equal(untouched.end_note,null);
+    for(const path of ["exited","ended"]) assert.equal(await send(current,path,id,id,reportId(current)),true);
+    const ended=await state({id});
+    assert.equal(ended.exit_reason,"prompt_input_exit"); assert.equal(ended.why,"harness_exit");
+    await retireSessionTokens(id);
+    const reset=()=>sql("UPDATE org_session_state SET end_note=NULL,exited_at=NULL,exit_reason=NULL WHERE id=$1",[id]);
+    await reset();
+    assert.deepEqual(await both(current),[false,false]);
+    const grace=await state({id});
+    assert.equal(grace.exited_at,null); assert.equal(grace.end_note,null);
+    // 범위 칸을 쓰기 전에 발급한 세션의 훅도 자기 자격으로만 종료를 보고한다.
+    const legacy=await mintSessionHookToken(P,id);
+    await sql("UPDATE auth_token SET session_scope=NULL WHERE token_hash=$1",[sha(legacy)]);
+    reportAuth.set(sha(legacy),verified);
+    assert.deepEqual(await both(P),[false,false]);
+    assert.deepEqual(await both(legacy),[true,true]);
+    // 전용 자격을 쓴 적이 없는 옛 세션의 정상 종료도 유지한다.
+    const unissued=id+"-legacy";
+    await sql("INSERT INTO org_session_state(id,owner,harness,dir,created) VALUES ($1,$2,'claude','/w',$3)",[unissued,P,t0]);
+    for(const path of ["exited","ended"]){
+      assert.equal(await send(legacy,path,unissued,unissued),false);
+      assert.equal(await send(P,path,unissued,unissued),true);
+    }
+    // 공용 로그인으로 열린 격리 대화도 같은 초 같은 번호로 복원될 때마다 판이 바뀐다.
+    const {upsertSessionState,reviveSessionState,markSessionEnded,revertSessionEnded,getSessionState,
+      sessionEndForRestore,restoreSessionEndNote}=await import(D+"/sessions/session-state.js");
+    const start=async (report,shared=true,marked=true)=>{
+      await upsertSessionState({id:unissued,owner:P,harness:"claude",dir:"/w",created:t0,
+        end_mark:marked,end_report_id:report,end_report_shared:shared});
+      await reviveSessionState(unissued,P);
+    };
+    const first=randomBytes(16).toString("hex"), second=randomBytes(16).toString("hex");
+    const {noteSeat}=await import(D+"/agent-runtime/box-live.js");
+    const moved={id:unissued,owner:P,conversation:null};
+    await start(first);
+    assert.equal(await noteSeat(itemsPool,moved,g.id,"/node"),true);
+    assert.equal((await state(moved)).end_note,null,"원격으로 가면 옛 중앙 보고 번호를 걷는다");
+    const away=await mintSessionHookToken(P,unissued);
+    reportAuth.set(sha(away),verified);
+    await retireSessionTokens(unissued);
+    await start(second);
+    assert.equal(await noteSeat(itemsPool,moved,null,"/w"),true);
+    assert.equal((await state(moved)).end_note?.reportId,second,"중앙으로 돌아오면 방금 생성한 판의 보고 번호를 보존한다");
+    assert.deepEqual((await getSessionState(unissued)).end_note,{v:1},"외부에서 읽는 기존 종료 표식은 같다");
+    const shared=async()=>{
+      const {token}=await mintToken({userId:P,memberId:P,scopes:[],followMemberScopes:true,label:"test-shared-login"});
+      const u=await verified(token);
+      reportAuth.set(sha(token),async()=>u);
+      return token;
+    };
+    const commonToken=await shared(), removed=await shared();
+    await sql("UPDATE auth_token SET revoked_at=now() WHERE token_hash=$1",[sha(removed)]);
+    const common=(path,report)=>send(commonToken,path,unissued,unissued,report);
+    for(const path of ["exited","ended"]) {
+      assert.equal(await common(path,first),false);
+      assert.equal(await common(path),false);
+      assert.equal(await send(removed,path,unissued,unissued,second),false);
+      assert.equal(await send(away,path,unissued,unissued,second),false);
+    }
+    assert.equal(await markSessionEnded(unissued,{why:"stop"},{owner:P},t0),true);
+    assert.equal(await revertSessionEnded(unissued,"stop",t0),true);
+    assert.equal(await common("ended",second),true);
+    assert.equal(await common("exited",first),false);
+    assert.equal(await common("exited",second),true);
+    // 다시 전용 자격으로 열면 공용 로그인으로는 이번 번호를 알아도 닫을 수 없다.
+    const third=randomBytes(16).toString("hex"), fresh=await mintSessionHookToken(P,unissued);
+    reportAuth.set(sha(fresh),verified);
+    await start(third,false);
+    for (const path of ["exited","ended"]) {
+      assert.equal(await common(path,third),false);
+      assert.equal(await send(fresh,path,unissued,unissued,second),false);
+      assert.equal(await send(fresh,path,unissued,unissued,third),true);
+    }
+    // 자체 호스팅은 종료 훅만 있고 종료 규칙 런처가 없다. 내부 번호 때문에 고장 판정 대상이 되면 안 된다.
+    await retireSessionTokens(unissued);
+    const self=randomBytes(16).toString("hex");
+    await start(self,true,false);
+    assert.equal((await getSessionState(unissued)).end_note,null);
+    const snapshot=await sessionEndForRestore(unissued);
+    await start(randomBytes(16).toString("hex"));
+    assert.equal(await restoreSessionEndNote(unissued,snapshot),true,"재시작 실패 시 원래 실행의 내부 번호도 돌아온다");
+    assert.equal(await common("exited",third),false);
+    assert.equal(await common("exited"),false);
+    assert.equal(await common("exited",self),true);
+    assert.equal((await getSessionState(unissued)).end_note,null);
   });
   // 서로 기대지 않고 기다리는 시간이 대부분이라 함께 돌린다. 한꺼번에 다 돌리면 느린 컴퓨터에서 저마다의 기다림이 밀린다.
   await Promise.all(Array.from({length:6},async()=>{ for (let t;(t=tests.shift());) await run(t); }));

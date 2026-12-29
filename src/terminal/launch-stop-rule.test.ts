@@ -321,6 +321,17 @@ test("R6 세션 토큰 파일이 있으면 그 hook 토큰을 쓴다 · gateway-
   assert.equal(urlOf(cs[0]), `https://gw.example.test/api/ui/terminal/sessions/${SID}/ended`);
 });
 
+test("R6b 뒤늦게 다른 자격 파일이 보이더라도 시작할 때의 종료 보고 번호를 표준 입력으로만 보낸다", () => {
+  const reportId = "abc12345".repeat(4);
+  const rig = curlRig("r6b", { home: { [`.lively/session-tokens/${SID}.json`]: JSON.stringify({ hook: "late-file-test" }) } });
+  run(stop(fakeHarness("r6b", { resumeRc: 0, rc: 0 }), [], 0),
+    rig.env({ LIVELY_SESSION_ID: SID, LIVELY_TOKEN: TOKEN, LIVELY_SESSION_REPORT_ID: reportId }));
+  const [call] = rig.calls();
+  assert.ok(call.stdin.includes("x-lively-session-report: " + reportId));
+  assert.ok(call.stdin.includes("authorization: Bearer late-file-test"));
+  assert.ok(!call.args.some(a=>a.includes(reportId) || a.includes("late-file-test")));
+});
+
 test("R7 보내기가 실패하면 두 번까지만 시도하고 · 하네스 종료코드는 그대로 돌려준다", () => {
   const rig = curlRig("r7", { rc: 22 });
   const h = fakeHarness("r7", { resumeRc: 0, rc: 0 });

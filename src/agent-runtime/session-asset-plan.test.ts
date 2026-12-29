@@ -30,6 +30,12 @@ test("필수 검사와 짝이 있는 절차는 검사만 끄고 절차를 실행
   assert.equal(selected.active.length, 0);
   assert.equal(selected.excluded.find(x => x.id === "guide")?.reason, "paired_hook");
   const pair = { ...doc, pairedHook: "check" };
+  const needed = chooseSessionAssets({ ...policy, catalog: [pair, hook, extra], selection: { skills:["guide"] } });
+  assert.equal(needed.active.find(a => a.id === "check")?.required, true);
+  assert.equal(needed.active.find(a => a.id === "recall")?.required, undefined);
+  const disabled = chooseSessionAssets({ ...policy, catalog: [pair, hook], selection: { skills:[] } });
+  assert.equal(disabled.active.find(a => a.id === "check")?.required, undefined);
+  assert.equal(hook.required, undefined, "다른 실행의 필수 설정을 바꾸지 않는다");
   // 이름이 같아도 앱이나 에이전트의 훅은 구성원 컴퓨터의 공용 검사를 대신하지 못한다.
   for (const source of ["app:reports", "agent:guide"] as const) {
     const other = { ...hook, source, approved:true };

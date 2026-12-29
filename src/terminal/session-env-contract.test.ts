@@ -44,7 +44,7 @@ const BOX_SPAWN = "deploy/linux/box-spawn";
 const BOX_CGSPAWN = "deploy/linux/box-cgspawn";
 
 const sources = new Map<string, string>();
-for (const rel of [SESSIONS_TS, TASKS_TS, BROKER_TS, SCHEDULER_TS, SUDOERS, BOX_SPAWN, BOX_CGSPAWN]) {
+for (const rel of [SESSIONS_TS, "src/terminal/session-harness-home.ts", TASKS_TS, BROKER_TS, SCHEDULER_TS, SUDOERS, BOX_SPAWN, BOX_CGSPAWN]) {
   sources.set(rel, readRepo(rel));
 }
 // ★ 배선 0 — 파일을 정말 읽었나. 경로가 틀리면 readFileSync 가 던지지만, 빈 파일/자리표시자면 조용히
@@ -256,21 +256,34 @@ assert.deepEqual(undeclared.map(([n]) => n), [],
 
 // 격리 세션은 다른 프로세스에서 물려받은 환경값을 쓰지 않고, 이번 세션의 자격 파일 한 곳만 읽는다.
 assert.equal(envKeepPolicy("LIVELY_ASSET_SCOPE"), "never", "격리 세션의 자산 범위는 환경 변수로 보존하지 않는다");
-assert.equal(envKeepPolicy("LIVELY_SESSION_ASSET_FILE"), "keep", "격리 세션에 파일의 필요 여부만 알린다");
+assert.equal(envKeepPolicy("LIVELY_SESSION_ASSET_FILE"), "never", "격리 전에는 자격 파일 표시도 받지 않는다");
+assert.equal(envKeepPolicy("LIVELY_SESSION_ATTEMPT"), "never", "격리 전의 시도 번호가 복원된 대화에 남지 않는다");
+assert.equal(envKeepPolicy("LIVELY_SESSION_REPORT_ID"), "never", "격리 전에 물려받은 종료 보고 번호를 쓰지 않는다");
 assert.equal(envKeepPolicy("LIVELY_NO_AUTO_UPDATE"), "never", "격리 경계를 통과한 실행기 안에서만 임시 설정의 자동 갱신을 막는다");
+assert.equal(envKeepPolicy("LIVELY_SESSION_HISTORY_ROOT"), "never", "기록 원본 위치는 사용자 전환 전에 물려받지 않는다");
 const sessionSource = src(SESSIONS_TS);
+assert.match(sessionSource, /let endReportShared = !!osUser && !assetScope;[\s\S]*?end_report_shared: endReportShared,[\s\S]*?endReportShared = !hookToken;/,
+  "전용 자격을 실제로 발급하지 않은 실행에서만 멤버 공용 로그인을 쓴다");
 assert.equal(sessionSource.match(/"LIVELY_ASSET_SCOPE="/g)?.length, 1, "환경 변수는 비격리 분기에서만 만든다");
-assert.equal(sessionSource.match(/LIVELY_SESSION_ASSET_FILE=/g)?.length, 1);
-assert.match(sessionSource, /sessionHomeLaunch\(view, boxed\)[\s\S]*?sessionPaneArgv\(target, isolatedLaunch\)[\s\S]*?wrapAsMember\(osUser, isolatedLaunch,/,
+assert.doesNotMatch(sessionSource, /-e", "LIVELY_SESSION_ASSET_FILE=/);
+assert.match(sessionSource, /sessionHomeLaunch\(view, boxed, reportAttempt, isolatedReportId\)[\s\S]*?sessionPaneArgv\(target, isolatedLaunch\)[\s\S]*?wrapAsMember\(osUser, isolatedLaunch,/,
   "격리된 멤버와 세션 컨테이너는 모두 전환이 끝난 뒤 같은 설정 폴더를 쓴다");
-assert.match(sessionSource, /"CODEX_HOME=" \+ view\.dir[\s\S]*?"CLAUDE_CONFIG_DIR=" \+ view\.dir[\s\S]*?"LIVELY_NO_AUTO_UPDATE=1"/,
+assert.match(sessionSource, /end_report_id: endReportId \|\| undefined,[\s\S]*?let isolatedReportId = endReportId;[\s\S]*?isolatedReportId \|\|= hookReportId\(hook\);[\s\S]*?"LIVELY_SESSION_REPORT_ID=" \+ \(endReportId \|\| hookReportId\(hookToken\)\)/,
+  "중앙 세션의 판 표식 또는 노드의 전용 훅 자격에 묶인 공개 번호를 그 실행에만 넘긴다");
+assert.match(sessionSource, /"CODEX_HOME=" \+ view\.dir[\s\S]*?"CLAUDE_CONFIG_DIR=" \+ view\.dir[\s\S]*?"LIVELY_SESSION_HISTORY_ROOT=" \+ view\.history[\s\S]*?"LIVELY_NO_AUTO_UPDATE=1"/,
   "네이티브 대화에서는 해당 하네스의 임시 설정을 직접 쓴다");
-assert.match(sessionSource, /ensureCodexHooksTrusted\(\{[^}]+\}\)[\s\S]*?openSessionHome\(id, view,[\s\S]*?\(\) => tmux\(args\)/,
+assert.match(sessionSource, /ensureCodexHooksTrusted\(\{[^}]+\}\)[\s\S]*?openSessionHome\(id, view,[\s\S]*?async created =>[\s\S]*?checkKit\(launchAt, true\)[\s\S]*?return tmux\(bindSessionHomeExit\(args, launch, id, view, created\)\)/,
   "사용자 설정 배선과 훅 신뢰 처리를 마친 다음에 설정 폴더를 만들고 실행한다");
-assert.match(sessionSource, /if \(assetScope\) \{\s+if \(osUser\) \{[^{}]*?args\.push\("-e", "LIVELY_SESSION_ASSET_FILE=1"\)/,
-  "전용 자격을 파일로 전달한 새 세션에서만 필수 파일 표시를 쓴다");
-assert.match(sessionSource, /if \(assetScope\) \{\s+if \(osUser\) \{[\s\S]*?sessionTokenFilePath\(id,[\s\S]*?memberWriteFile\(osUser, file, JSON\.stringify\(\{ hook, mcp, assetScope,[\s\S]*?0o600\);\s*\} else \{\s*args\.push\("-e", "LIVELY_ASSET_SCOPE="/,
-  "격리 세션은 그 대화에 발급한 자격 파일에만, 비격리 세션은 그 대화의 환경에 범위를 싣는다");
+assert.match(src("src/terminal/session-harness-home.ts"), /view \? \[\.\.\.sessionHomeEnv\(view\), "LIVELY_SESSION_ASSET_FILE=1"\]/,
+  "전용 자격을 파일로 전달한 대화에서만 필수 파일 표시를 쓴다");
+assert.match(sessionSource, /if \(!osUser\) \{\s+args\.push\("-e", .LIVELY_SESSION_ATTEMPT=[^\n]+\s+if \(assetScope\) args\.push\("-e", "LIVELY_ASSET_SCOPE="/,
+  "일반 실행에서는 그 대화의 환경에만 범위를 싣는다");
+assert.match(sessionSource, /sessionKitReady\([\s\S]*?scope: prepared \}/,
+  "사용자 프로필을 검사할 때 필수 훅과 현재 켜진 웍스 훅 모두 전달한다");
+assert.match(sessionSource, /await prepareMemberHome\(user, memberAt\);\s+if \(assetScope\)[\s\S]*?checkKit\(memberAt\)[\s\S]*?sessionTokenFilePath\(id,[\s\S]*?memberWriteFile\(osUser, file, JSON\.stringify\(\{ hook, mcp, assetScope,[\s\S]*?0o600\)/,
+  "격리 세션의 사용자 설치본을 확인한 뒤에만 그 대화의 자격 파일에 범위를 싣는다");
+assert.match(sessionSource, /if \(assetScope && !await checkKit\(null\)\) \{[\s\S]*?throw new HttpError\(409,[\s\S]*?const hookToken = pre/,
+  "일반 실행에서도 설치본이 맞지 않으면 파일이나 캐시에 남은 도구를 쓰지 않는다");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // B. 허용목록 일치 — 계약과 체크인된 sudoers 의 보존 줄이 서로 맞는가.

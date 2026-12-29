@@ -6,7 +6,7 @@
 //  죽은 토큰을 치우는 일은 계정 서버가 한다. 애플·구글 자격도 계정 서버 한 곳에만 둔다.
 //
 //  ⚠ 매니지드 전용이다. 셀프호스트에는 계정 서버가 없다 — 여기 함수들은 그때 아무것도 하지 않는다(null · 빈 집합).
-//  ⚠ 계정 서버 창구는 테넌트 인증(공유 비밀 + slug)을 쓴다(lvly-cloud tenant-gate.ts). 계정 id 는 이 게이트웨이의 구성원 신원에서
+//  ⚠ 계정 서버 창구는 테넌트 인증(공유 비밀 + slug + 테넌트 번호)을 쓴다(lvly-cloud tenant-gate.ts). 계정 id 는 이 게이트웨이의 구성원 신원에서
 //   뽑아 보내고, 계정 서버는 그 계정이 이 테넌트의 멤버인지 다시 확인한다(③) — 남의 계정으로 보낼 길이 없다.
 import { logger } from "../log.js";
 import { currentTenant } from "../org/tenant-context.js";
@@ -26,25 +26,30 @@ export const PUSH_ACCOUNTS_CACHE_MAX = 2_000;
 export const PUSH_SEND_TIMEOUT_MS = 8_000;
 
 export interface PushRelayTarget { base: string; secret: string; slug: string }
+/** 계정 서버로 푸시를 넘길 때는 게이트웨이에서 확인한 테넌트 번호를 함께 보낸다. */
+export interface TenantPushTarget extends PushRelayTarget { tenantId: string }
+
+/** 주소가 재사용되거나 이름이 바뀌어도 이전 목록이나 표시 이름을 물려받지 않는다. */
+export const pushTenantKey = (id: string, slug: string): string => `${id}\u0000${slug}`;
 
 /** 이 요청(테넌트 컨텍스트)이 계정 서버로 푸시를 넘길 수 있나 — 매니지드 · 공유 비밀 · 테넌트가 다 있어야 한다. 아니면 null. */
-export async function pushRelayTarget(): Promise<PushRelayTarget | null> {
+export async function pushRelayTarget(): Promise<TenantPushTarget | null> {
   const secret = (process.env.LIVELY_TENANT_HEADER_SECRET || "").trim();
   const tenant = currentTenant();
-  if (!secret || !tenant) return null;
+  if (!secret || !tenant?.id || !tenant.slug) return null;
   let base: string | null = null;
   try {
     const { hubOrigin } = await import("../capabilities/delivery/managed-cp.js");
     base = await hubOrigin();
   } catch { return null; }                                    // 노브가 깨졌다 — 푸시는 부수효과라 여기서 멈춘다
-  return base ? { base, secret, slug: tenant.slug } : null;
+  return base ? { base, secret, slug: tenant.slug, tenantId: tenant.id } : null;
 }
 
 /** 계정 서버 창구 한 번 — 테넌트 인증 머리줄. 실패는 던진다(부르는 쪽이 삼킨다 — 푸시는 사람의 일을 막지 않는다). */
-async function post<T>(t: PushRelayTarget, path: string, body: Record<string, unknown>, timeoutMs: number): Promise<T> {
+async function post<T>(t: TenantPushTarget, path: string, body: Record<string, unknown>, timeoutMs: number): Promise<T> {
   const res = await fetch(`${t.base}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-lively-tenant-auth": t.secret, "x-lively-tenant": t.slug },
+    headers: { "content-type": "application/json", "x-lively-tenant-auth": t.secret, "x-lively-tenant": t.slug, "x-lively-tenant-id": t.tenantId },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   });
@@ -61,8 +66,9 @@ const accountsCache = new Map<string, AccountsEntry>();
  *  휴대폰 없는 사람의 사건마다 계정 서버를 부르지 않으려는 거름망이다(훅 보고는 핫패스다).
  *  못 받으면 **비운 집합**을 잠깐 기억한다 — 알림 한 통보다 계정 서버를 두드리지 않는 쪽이 낫다(곧 다시 묻는다).
  */
-export async function pushAccounts(t: PushRelayTarget, now: number = Date.now()): Promise<Set<string>> {
-  const hit = accountsCache.get(t.slug);
+export async function pushAccounts(t: TenantPushTarget, now: number = Date.now()): Promise<Set<string>> {
+  const key = pushTenantKey(t.tenantId, t.slug);
+  const hit = accountsCache.get(key);
   if (hit && now - hit.at < (hit.ok ? PUSH_ACCOUNTS_TTL_MS : PUSH_ACCOUNTS_RETRY_MS)) return hit.accounts;
   let entry: AccountsEntry;
   try {
@@ -70,12 +76,14 @@ export async function pushAccounts(t: PushRelayTarget, now: number = Date.now())
     const list = Array.isArray(r.accounts) ? r.accounts.filter((a): a is string => typeof a === "string" && /^[0-9a-f-]{36}$/i.test(a)) : [];
     entry = { accounts: new Set(list.map((a) => a.toLowerCase())), at: now, ok: true };
   } catch (err) {
-    //  404 = 계정 서버가 아직 이 창구를 모른다(옛 판) — 경고 없이 비운다. 그 밖은 한 줄 남긴다.
-    if ((err as { status?: number }).status !== 404) logger.warn({ err, slug: t.slug }, "푸시: 계정 서버 목록 실패(비치명 — 잠시 뒤 다시 묻는다)");
-    entry = { accounts: hit?.ok ? hit.accounts : new Set(), at: now, ok: false };   // 받던 목록이 있으면 잠깐 더 쓴다(한 번 흔들린 것으로 끊지 않는다)
+    const status = (err as { status?: number }).status;
+    if (status !== 404) logger.warn({ err, slug: t.slug }, "푸시: 계정 서버 목록 실패(비치명 — 잠시 뒤 다시 묻는다)");
+    // 잠깐의 장애 때만 목록을 한 번 더 쓴다. 웍스가 사라졌거나 권한이 없으면 즉시 비운다.
+    const transient = !status || status >= 500 || status === 408 || status === 429;
+    entry = { accounts: transient && hit?.ok ? hit.accounts : new Set(), at: now, ok: false };
   }
-  if (!accountsCache.has(t.slug) && accountsCache.size >= PUSH_ACCOUNTS_CACHE_MAX) accountsCache.delete(accountsCache.keys().next().value!);
-  accountsCache.set(t.slug, entry);
+  if (!accountsCache.has(key) && accountsCache.size >= PUSH_ACCOUNTS_CACHE_MAX) accountsCache.delete(accountsCache.keys().next().value!);
+  accountsCache.set(key, entry);
   return entry.accounts;
 }
 
@@ -85,7 +93,7 @@ export function resetPushAccountsCache(): void { accountsCache.clear(); }
 export interface PushSendResult { ok: boolean; sent?: number; duplicate?: boolean; reason?: string }
 
 /** 한 통을 계정 서버로 넘긴다. 실패는 기록만 하고 삼킨다. */
-export async function sendPush(t: PushRelayTarget, accountId: string, alert: PushAlert): Promise<PushSendResult> {
+export async function sendPush(t: TenantPushTarget, accountId: string, alert: PushAlert): Promise<PushSendResult> {
   try {
     const r = await post<PushSendResult>(t, PUSH_SEND_PATH, { account_id: accountId, alert }, PUSH_SEND_TIMEOUT_MS);
     return { ok: r.ok !== false, sent: r.sent, duplicate: r.duplicate, reason: r.reason };

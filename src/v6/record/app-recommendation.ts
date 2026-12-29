@@ -70,7 +70,7 @@ export function registerRecommendations(def: Def) {
       }}});
     }
     if (i.sponsor_member !== undefined) return fail("invalid","기존 담당을 연결할 때는 책임자를 바꿀 수 없습니다.");
-    const a = await managedAgent(q,c,key,true);
+    const a = await managedAgent(q,c,key,"write");
     if (!allowed(a,app)) return fail("bad_state", "이 담당이 이미 연결되어 있거나 지금은 일할 수 없습니다.");
     const next = normalizeRequesters([...existing(a), {kind:"app",id:app}]);
     if (next.errors.length) return fail("invalid",next.errors.join(" "));

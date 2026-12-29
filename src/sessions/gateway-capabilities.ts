@@ -36,6 +36,7 @@ export interface GatewayCapabilities {
     controlRoot: () => string;
     resume: (sessionId: string, owner: string, harness: string, targetId?: string) => Promise<import("../agent-runtime/session-asset-plan.js").SessionAssetScope | undefined>;
     end: (sessionId: string, runId?: string) => Promise<void>;
+    prepareEnd?: typeof import("../agent-runtime/session-termination.js").prepareSessionTermination;
   };
   /** 멤버의 등록 git 자격을 그 홈에 반영한다(세션 시작 경로). DB 를 탄다 → 게이트웨이 전용.
    *  #3668 T2 — 첫 인자는 실행 자리다(`{osUser, sessionId}` 면 `git config` 가 그 세션 컨테이너에서 돈다). */
