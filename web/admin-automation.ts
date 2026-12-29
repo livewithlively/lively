@@ -186,7 +186,7 @@ function openCron(job: any, ctx: CronCtx): void {
     if (p.name === 'system' && kept(action).collector_id != null) return row(w.name, { help }, value('이 예약을 만든 수집기', 'mut'));
     if (p.kind === 'textarea') return row(w.name, { help, wide: true }, area(cur, put, { rows: 5, placeholder: w.empty }));
     if (p.name === 'requester' || p.name === 'run_as') return row(w.name, { help }, person(cur, w.name, w.empty || '', put));
-    if (w.unit) return row(w.name, { help }, num(cur, put, { unit: w.unit, placeholder: defaultOf(p) }));
+    if (w.unit) return row(w.name, { help }, num(cur, put, { unit: w.unit, min: w.min, max: w.max, placeholder: defaultOf(p) }));
     if (p.name === 'model' || p.name === 'effort') {
       //  모델과 정도는 프로그램마다 다르다. Claude Code 의 것은 예약이 직접 주고, 나머지는 세션을 만들 때 쓰는 목록에서 온다.
       const tool = params.harness || 'claude', all = tool === 'claude' ? [] : list('harness');

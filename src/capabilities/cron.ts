@@ -16,6 +16,7 @@ import { nodeHarnesses } from "../node/protocol.js";
 import { nodePinTarget, pinSaveVerdict, pinSaveRequester, pinHandleAllowed } from "../scheduler/node-pin.js";
 import { toPinNode } from "../scheduler/node-pin-store.js";
 import { automationOf, isSystemAction, schedulesFor, type AutomationView } from "../scheduler/system-automation.js";
+import { RUN_LIMIT_MAX_MIN, runLimitMin } from "../scheduler/run-limit.js";
 
 /** #6097 node_action 잡의 id 이름공간 — 노드 화면만 쓴다. */
 const NODE_ACTION_ID_PREFIX = "nodeact-";
@@ -98,7 +99,8 @@ const cronSet: Capability = {
     "cron_expr=\"\"(빈문자열)로 보내면 interval 모드로 되돌림. " +
     "run_once=true 면 한 번 돈 뒤 스스로 꺼진다 — cron_expr 가 있으면 저장 뒤 첫 매치에 돌고(응답 first_run_at 으로 언제인지 확인한다 · 이미 지난 날짜를 주면 다음 해다), 없으면 다음 틱에 돈다. " +
     "params=액션 인자(예: refresh_repo→{repo}, connector_sync→{system}). 커스텀 잡은 이걸로 추가. " +
-    "agent_headless 에 agent_key 를 주면 그 에이전트가 맡는다 — 그 에이전트로 일하고, 실행이 그 에이전트의 화면에 남고, 그 에이전트를 멈추면 쉰다. 비우면 기본 에이전트가 맡는다.",
+    "agent_headless 에 agent_key 를 주면 그 에이전트가 맡는다 — 그 에이전트로 일하고, 실행이 그 에이전트의 화면에 남고, 그 에이전트를 멈추면 쉰다. 비우면 기본 에이전트가 맡는다. " +
+    "agent_headless 의 timeout_min 은 한 번의 실행에 주는 시간(분, 1~360, 비우면 60)이다. 넘으면 멈추고 실패로 적는다.",
   scope: "memory",
   input: {
     id: z.string(),
@@ -227,6 +229,13 @@ const cronSet: Capability = {
         const runner = newTarget ? String(kept.requester ?? "") : await (await import("../scheduler/actions/_headless.js")).resolveJobRunner(kept.requester, existing ? existing.created_by : actorId);
         if (runner && !(await (await import("../v6/record/session-agent.js")).mayAskAgent(agentKey, runner))) throw new HttpError(400, `이 작업을 실행하는 사람(${runner})은 에이전트 '${agentKey}' 에게 일을 맡길 수 없어, 저장해도 실행되지 않습니다. 실행하는 사람(params.requester)을 바꾸거나, 그 사람도 맡길 수 있게 에이전트의 책임자가 정해야 합니다`);
       }
+    }
+
+    //  #6830 — 시간 상한. 받을 수 없는 값을 그대로 저장하면 말없이 60분에서 끊긴다.
+    if (finalAction === "agent_headless" && inputParams && "timeout_min" in inputParams) {
+      const min = runLimitMin(inputParams.timeout_min), { timeout_min: _was, ...rest } = saveParams ?? inputParams;
+      if (min === undefined) throw new HttpError(400, `시간 상한(timeout_min)은 1분부터 ${RUN_LIMIT_MAX_MIN}분까지 정할 수 있습니다`);
+      saveParams = min === null ? rest : { ...rest, timeout_min: min };
     }
 
     if (!existing) {
