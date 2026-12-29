@@ -205,7 +205,9 @@ test("[G1] 배선 — 네 자리가 이 판정·기억을 부른다", () => {
   const s = src("src/terminal/sessions.ts"), r = src("src/terminal/routes.ts"), a = src("src/node/agent.ts"), g = src("src/node/registry.ts");
   for (const f of ["memberModelMenus(", "modelAllowed(", "effortAllowed(", "effortsFor("]) assert.ok(s.includes(f), `세션 만들기 — ${f}`);
   for (const f of ["sessionModelMenu(", "modelAllowed(", "effortAllowed(", "modelEfforts(", "nodeModelMenus(", "centralModelsFor("]) assert.ok(r.includes(f), `전환·config — ${f}`);
-  for (const f of ["readModelMenus(", 't: "models"']) assert.ok(a.includes(f), `노드 — ${f}`);
+  assert.ok(a.includes("reportNodeModels(ws,"), "노드 연결 시 모델 보고");
+  const report = src("src/node/model-report.ts");
+  for (const f of ["readModelMenus(", 't: "models"']) assert.ok(report.includes(f), `노드 — ${f}`);
   assert.equal((g.match(/cleanModelMenus\(m\.models\)/g) || []).length, 2, "게이트웨이 — hello · models 둘 다 거른다");
 });
 
