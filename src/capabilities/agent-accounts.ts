@@ -14,6 +14,7 @@ import { secretsEnabled } from "../org/credentials/secret-box.js";
 import { verifierExists, verifyCredential } from "../org/credentials/credential-verify.js";
 import { CODEX_AUTH_KIND } from "../org/credentials/codex-auth.js";
 import { GOOGLE_KIND, GOOGLE_SERVER } from "../org/credentials/google-oauth.js";
+import { FILE_APP_LIST } from "../org/credentials/file-app-oauth.js";
 import { MICROSOFT_KIND, MICROSOFT_SERVER } from "../org/credentials/microsoft-oauth.js";
 import { serverWrites } from "../mcp/mcp-proxy.js";
 import { ensureAgentMember, memberOfAgentKey } from "../v6/record/agent-member.js";
@@ -56,7 +57,7 @@ const RUN_KEYS: ReadonlySet<string> = new Set(["claude_setup_token", CODEX_AUTH_
 async function turnedOff(apps: readonly OutsideApp[], mine: readonly MemberSecretPublic[]): Promise<OutsideApp[]> {
   const left = mine.filter((c) => c.has_secret && !RUN_KEYS.has(c.kind) && selfCredentialTargetVerdict(c.kind, c.scope_key).ok && !apps.some((a) => sameSlot(a, c)));
   if (!left.length) return [];
-  const servers = await listMcpServers(), DIRECT: Record<string, string> = { [GOOGLE_KIND]: GOOGLE_SERVER, [MICROSOFT_KIND]: MICROSOFT_SERVER };
+  const servers = await listMcpServers(), DIRECT: Record<string, string> = { [GOOGLE_KIND]: GOOGLE_SERVER, [MICROSOFT_KIND]: MICROSOFT_SERVER, ...Object.fromEntries(FILE_APP_LIST.map((a) => [a.kind, a.server])) };
   return left.map((c) => {
     const s = servers.find((x) => x.auth_kind === c.kind && (x.auth_scope_key ?? "") === c.scope_key);
     return { server: DIRECT[c.kind] ?? (s?.auth_mode === "oauth" ? s.name : null), name: s?.name, kind: c.kind, scope_key: c.scope_key, aliases: [], tools: 0, writes: 0, off: true as const, sharable: false };
@@ -64,7 +65,7 @@ async function turnedOff(apps: readonly OutsideApp[], mine: readonly MemberSecre
 }
 /** 어느 계정으로 붙었나 — 로그인한 앱이 알려 준 이름. 모르면 null. */
 function accountOf(meta: Record<string, unknown>): string | null {
-  for (const k of ["ms_email", "google_email", "username", "team_name"]) if (typeof meta[k] === "string" && meta[k]) return String(meta[k]);
+  for (const k of ["ms_email", "google_email", "account_email", "username", "team_name"]) if (typeof meta[k] === "string" && meta[k]) return String(meta[k]);
   return null;
 }
 /** 부른 앱 — 켜져 있는 것만. mine 을 주면(끊기) 넣어 둔 뒤에 꺼진 앱도 받는다. */

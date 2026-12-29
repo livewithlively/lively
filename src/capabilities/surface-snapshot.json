@@ -1214,7 +1214,7 @@
   "rest": [
    "POST /api/ui/org/collectors"
   ],
-  "input_hash": "ac5204e4f6c7dd9d"
+  "input_hash": "fe9913c85837c822"
  },
  {
   "name": "org_collector_sync_run",
@@ -1665,7 +1665,7 @@
   "rest": [
    "POST /api/ui/org/http-tool-presets/apply"
   ],
-  "input_hash": "0d4b254b1969fa87"
+  "input_hash": "66c9f1bc2e298c84"
  },
  {
   "name": "org_tool_remove",
@@ -1906,6 +1906,26 @@
    "POST /api/ui/org/db-source/column-mask"
   ],
   "input_hash": "990048c4c5aa206c"
+ },
+ {
+  "name": "org_db_source_collect",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/db-source/collect"
+  ],
+  "input_hash": "5da0c17efa92edd9"
+ },
+ {
+  "name": "org_db_source_collect_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/db-source/collect"
+  ],
+  "input_hash": "fc4c598fd94975bd"
  },
  {
   "name": "org_audit_list",
@@ -2695,7 +2715,7 @@
   "rest": [
    "GET /api/ui/sources"
   ],
-  "input_hash": "726b0eca5e501ef1"
+  "input_hash": "6ece0d22e0ad8849"
  },
  {
   "name": "source_undistilled",
@@ -2735,7 +2755,7 @@
   "rest": [
    "POST /api/ui/sources"
   ],
-  "input_hash": "b5ecf673c69ba65b"
+  "input_hash": "cb6eb66c3e3f9fc2"
  },
  {
   "name": "source_link_knowledge",
@@ -4180,7 +4200,7 @@
   "rest": [
    "POST /api/ui/collect/claude-runs"
   ],
-  "input_hash": "1cf88106bf052f55"
+  "input_hash": "c526f68d80867368"
  },
  {
   "name": "collect_claude_run_get",
@@ -5014,6 +5034,16 @@
   "input_hash": "86e96ecaa6655fcd"
  },
  {
+  "name": "connected_file_read",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/me/connected-file"
+  ],
+  "input_hash": "fe7e68a205d397a5"
+ },
+ {
   "name": "org_figma_collect",
   "scope": "memory",
   "mcp": true,
@@ -5181,7 +5211,7 @@
   "rest": [
    "GET /api/ui/org/outlook/admin-consent"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "dfb1f56edcc5aeb8"
  },
  {
   "name": "org_outlook_oauth_complete",
@@ -5214,6 +5244,86 @@
   "input_hash": "40b080901544ab5b"
  },
  {
+  "name": "org_onedrive_collect",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/onedrive/collect"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_onedrive_collect_set",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/onedrive/collect"
+  ],
+  "input_hash": "60e1b87beeb03f0c"
+ },
+ {
+  "name": "org_dropbox_collect",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/dropbox/collect"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_dropbox_collect_set",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/dropbox/collect"
+  ],
+  "input_hash": "60e1b87beeb03f0c"
+ },
+ {
+  "name": "org_onedrive_connect",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/onedrive/connect"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_onedrive_oauth_complete",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/onedrive/oauth-complete"
+  ],
+  "input_hash": "a8754a03a51a5740"
+ },
+ {
+  "name": "org_dropbox_connect",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/dropbox/connect"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_dropbox_oauth_complete",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/dropbox/oauth-complete"
+  ],
+  "input_hash": "a8754a03a51a5740"
+ },
+ {
   "name": "org_google_collect",
   "scope": "memory",
   "mcp": true,
@@ -5231,7 +5341,7 @@
   "rest": [
    "POST /api/ui/org/google/collect"
   ],
-  "input_hash": "6c1644e22d7c425b"
+  "input_hash": "7721ca6bc831be1d"
  },
  {
   "name": "org_google_collect_connect",
@@ -5241,7 +5351,7 @@
   "rest": [
    "POST /api/ui/org/google/collect/connect"
   ],
-  "input_hash": "5b58656eefebcb14"
+  "input_hash": "32258bbce63a7acb"
  },
  {
   "name": "org_google_oauth_complete",
@@ -5261,7 +5371,7 @@
   "rest": [
    "POST /api/ui/org/connect/register"
   ],
-  "input_hash": "c96fb30225c316e3"
+  "input_hash": "beb2ce83576d5c7e"
  },
  {
   "name": "org_connect_registration",
@@ -5271,7 +5381,7 @@
   "rest": [
    "GET /api/ui/org/connect/registration"
   ],
-  "input_hash": "e300553752455696"
+  "input_hash": "6ef49fe8988c974b"
  },
  {
   "name": "org_connect_unregister",
@@ -5281,7 +5391,7 @@
   "rest": [
    "POST /api/ui/org/connect/unregister"
   ],
-  "input_hash": "e300553752455696"
+  "input_hash": "6ef49fe8988c974b"
  },
  {
   "name": "org_connect_status",

@@ -1,6 +1,6 @@
 # liv-connect-db — 데이터베이스 연결
 
-AI 가 조회할 수 있게 데이터베이스를 등록한다 — PostgreSQL · MySQL, 그리고 그 엔진을 내주는 Supabase · Neon · Amazon RDS · Aurora · Google Cloud SQL. 등록은 **관리자만** 한다. 연결은 읽기다 — 이 스킬로 데이터를 바꾸지 않는다.
+AI 가 조회할 수 있게 데이터베이스를 등록한다 — PostgreSQL · MySQL · MariaDB, 그리고 그 엔진을 내주는 Supabase · Neon · Amazon RDS · Aurora · Google Cloud SQL. 등록은 **관리자만** 한다. 연결은 읽기다 — 이 스킬로 데이터를 바꾸지 않는다.
 
 ## 1. 지금 상태를 잰다
 
@@ -16,7 +16,7 @@ AI 가 조회할 수 있게 데이터베이스를 등록한다 — PostgreSQL ·
 - Neon: `https://console.neon.tech` → 프로젝트 → [Connect] → 접속 문자열의 호스트 · 데이터베이스 · 역할.
 - Amazon RDS · Aurora: `https://console.aws.amazon.com/rds/home#databases:` → 오른쪽 위 리전을 확인하고 → 그 DB 의 Endpoint · Port. «Publicly accessible» 이 No 면 라이블리 클라우드가 닿지 못한다 — 아래 «닿지 못할 때» 로 간다.
 - Google Cloud SQL: `https://console.cloud.google.com/sql/instances` → 프로젝트 → 인스턴스의 Public IP. 공개 IP 가 없으면 닿지 못한다 — 아래 «닿지 못할 때» 로 간다.
-- 직접 운영하는 PostgreSQL · MySQL: 볼 화면이 없다 — 접속 주소 한 줄을 **요청 카드로** 받는다. 대화 글로 묻지 않는다(사람은 대화를 보지 않는다 — 공통 규칙 «가져오기가 맡긴 연결의 끝»).
+- 직접 운영하는 PostgreSQL · MySQL · MariaDB: 볼 화면이 없다 — 접속 주소 한 줄을 **요청 카드로** 받는다. 대화 글로 묻지 않는다(사람은 대화를 보지 않는다 — 공통 규칙 «가져오기가 맡긴 연결의 끝»).
   `session_ask_choice { question:"<서비스> 접속 주소를 알려 주세요(비밀번호는 빼고요)", why:"호스트 · 포트 · 데이터베이스 이름 · 사용자 이름이 든 한 줄이면 돼요. 예: mysql://읽기전용계정@db.example.com:3306/shop", options:[{ id:"skip", label:"이 앱은 건너뛸게요" }, { id:"later", label:"주소를 알아보고 나중에 할게요" }], allow_other:true }` — 사람이 «직접 적기» 칸에 쓴 주소가 이 대화에 들어온다. 비밀번호가 섞여 오면 그 값은 쓰지도 다시 보이지도 않고, 4의 입력칸으로 다시 받는다. 건너뛰기 · 나중이면 `session_connect_step { outcome:"skipped" }`.
 - **닿지 못할 때**(공개 접속이 꺼져 있음 · 공개 IP 없음 · 사설 주소): 무엇이 막고 있는지 한 줄로 알리고, 사람이 고를 길을 `session_ask_choice` 로 건다 — 선택지 첫째는 «이 앱은 건너뛰고 다음 앱으로»(id `skip`), 그 밖은 그 사람이 할 수 있는 것만(«읽기 전용 복제본 · 다른 데이터베이스로 잇기» · «접속을 열고 다시 할게요»). 설정을 당신이 바꾸지 않는다. 건너뛰기면 `session_connect_step { outcome:"skipped", why }` 를 부르고 한 줄로 알린 뒤 턴을 끝낸다 — 가져오기 창이 남은 다음 앱을 곧바로 맡긴다. «여기서 멈출게요» 같은 선택지를 쓰지 않는다(차례 전체를 멈추는 것으로 읽힌다).
 
@@ -31,6 +31,7 @@ AI 가 조회할 수 있게 데이터베이스를 등록한다 — PostgreSQL ·
 `org_db_source_upsert { name:"<소스 이름>", driver:"postgres" | "mysql", url:"<비밀번호 없는 접속 주소>", auth_ref:"lively:<소스 이름>", note:"<서비스 · 용도 한 줄>" }`
 
 - 주소 꼴 — PostgreSQL: `postgres://<사용자>@<호스트>:<포트>/<데이터베이스>?sslmode=require`. MySQL: `mysql://<사용자>@<호스트>:<포트>/<데이터베이스>?ssl=require`. 주소에 비밀번호를 넣지 않는다(넣으면 거절된다).
+- MariaDB 는 `driver:"mysql"` 과 `mysql://` 주소로 등록한다(통신 방식이 MySQL 과 같다).
 - `auth_ref` 의 이름은 소스 이름과 같아야 한다.
 - «차단된 host» 로 거절되면 사설 주소다 — 라이블리 클라우드에서는 닿지 못한다. 위 «닿지 못할 때» 로 간다.
 - 등록이 비밀번호보다 먼저다 — 비밀번호 입력칸이 «이 값이 어느 주소로 가는지» 를 사람에게 보여 주려면 소스가 등록돼 있어야 한다.
@@ -55,10 +56,12 @@ AI 가 조회할 수 있게 데이터베이스를 등록한다 — PostgreSQL ·
 ## 연결 뒤
 
 - 개인정보가 든 테이블이 보이면(이름 · 이메일 · 전화 · 주민번호 꼴의 칸) 그 사실을 한 줄로 말하고, 가릴지 `session_ask_choice` 로 묻는다 — 가림은 `org_db_column_mask_set`, 테이블을 통째로 막는 것은 `org_db_table_policy_set`.
-- 공통 규칙의 «연결 뒤» 가운데 수집 · 정리 규칙은 데이터베이스에 해당하지 않는다(모으지 않고 물을 때마다 조회한다). 무엇을 연결했는지만 `me_liv_profile_set { decision }` 으로 남긴다. 가져오기가 맡긴 연결이면 `session_connect_step { outcome:"done" }` 을 부르고 끝낸다.
+- 가릴 칸과 막을 테이블을 정한 **다음** 자동 수집을 켠다: `org_db_source_collect_set { source, enabled:true, only_if_new:true }`. 조회가 허용된 테이블의 구조(설명 · 칸 · 관계 · 대략의 줄 수)만 하루에 한 번 모으고, 이 데이터베이스를 조회할 수 있는 사람에게만 보인다. 정리 규칙도 함께 준비된다. `needs_access:true` 면 응답의 `message` 가 까닭이다.
+- 줄까지 모으는 것(`row_tables` · `queries`)은 묻지 않고 켜지 않는다. 요금표처럼 자주 바뀌지 않는 테이블을 사람이 골랐을 때만 적는다. 날마다 늘어나는 테이블은 모으지 않고 `db_query` 로 조회한다. 상태는 `org_db_source_collect { source }` 로 본다.
+- 무엇을 연결했는지만 `me_liv_profile_set { decision }` 으로 남긴다. 가져오기가 맡긴 연결이면 `session_connect_step { outcome:"done" }` 을 부르고 끝낸다.
 
 ## 함정
 
-- MariaDB 는 지금 붙지 않는다(MySQL 엔진이 보내는 설정을 MariaDB 가 거절한다).
+- 뷰에는 원래 테이블의 가림이 따라오지 않는다. 가린 칸을 보여 주는 뷰가 있으면 그 뷰의 칸도 가리거나 뷰를 막는다.
 - 운영 데이터베이스에 바로 잇기보다 읽기 복제본 · 분석용 복사본이 있으면 그것을 권한다 — 무거운 조회가 서비스에 영향을 주지 않는다.
 - 데이터베이스 쪽에서 비밀번호를 바꾸면 4를 다시 해야 한다(금고의 값이 옛것으로 남는다).

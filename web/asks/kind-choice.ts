@@ -178,7 +178,7 @@ const SVC_ALIAS: Record<string, string> = {
   gmail: 'google-gmail', '지메일': 'google-gmail',
   gcal: 'google-calendar', google_calendar: 'google-calendar', 'google calendar': 'google-calendar', '구글 캘린더': 'google-calendar', '캘린더': 'google-calendar',
   '구글': 'google', '노션': 'notion', '슬랙': 'slack', '리니어': 'linear', '깃허브': 'github', '깃랩': 'gitlab',
-  '클릭업': 'clickup', '피그마': 'figma', '조테로': 'zotero', '아웃룩': 'outlook',
+  '클릭업': 'clickup', '피그마': 'figma', '조테로': 'zotero', '아웃룩': 'outlook', '원드라이브': 'onedrive', '드롭박스': 'dropbox',
 };
 const NOT_APPS = new Set(['prometheus', 'claude-headless']);
 function svcKeyOf(...names: string[]): string | null {

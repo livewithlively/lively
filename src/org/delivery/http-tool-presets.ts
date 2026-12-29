@@ -37,6 +37,7 @@
 //  ⚠ 예외 — access_type=offline 픽스(2026-07-22) 이전에 연결한 사람은 refresh token 이 없어 이미 죽어 있다.
 //   전환과 무관하게 [다시 연결]이 필요하다.
 import type { OrgToolInput } from "../store/tools.js";
+import type { HttpToolView } from "./http-tool-view.js";
 import { assertSafeJsonSchema, urlTemplateKeys, urlPathTemplateKeys, CALLABLE_SCOPES } from "../../mcp/dynamic-tools.js";
 
 export interface HttpToolPreset {
@@ -58,6 +59,8 @@ export interface HttpToolPreset {
   //  페이지 파라미터가 없다). 그때 도구 이름에서 'list' 를 빼 규칙을 피해 가면 규칙은 통과하고 위험만 남는다.
   //  그래서 회피 대신 선언하게 한다 — 리뷰어가 이유를 읽고, 응답이 커지는 상류가 새로 들어오면 여기서 걸린다.
   no_paging?: string;
+  /** 응답 추리기 · 낱말 찾기(#6921) — 상류가 개수 상한도 검색도 주지 않는 목록에 쓴다(http-tool-view.ts). */
+  view?: HttpToolView;
 }
 
 export interface HttpToolPresetGroup {
@@ -85,7 +88,19 @@ const GL = "https://gitlab.com/api/v4";
 const ZOT = "https://api.zotero.org";
 const FIGMA = "https://api.figma.com/v1";
 const FIGMA_V2 = "https://api.figma.com/v2";   // 열거(folders)는 v2 — v1 projects 는 구 스코프를 요구한다(아래 주석)
+const CU = "https://api.clickup.com/api/v2";
 const GRAPH = "https://graph.microsoft.com/v1.0";
+/** ClickUp 작업 목록에 남기는 칸 — 상류는 작업마다 권한·배치·사용자 지정 칸까지 2KB 넘게 준다. */
+const CLICKUP_TASK_FIELDS: HttpToolView["fields"] = {
+  id: "id", custom_id: "custom_id", name: "name", status: "status.status", priority: "priority.priority",
+  assignees: "assignees.*.username", tags: "tags.*.name", due_date: { from: "due_date", time: true }, updated: { from: "date_updated", time: true },
+  closed: { from: "date_closed", time: true }, parent: "parent", list: "list.name", list_id: "list.id", description: { from: "text_content", clip: 300 }, url: "url",
+};
+const CLICKUP_COMMENT_FIELDS: HttpToolView["fields"] = {
+  id: "id", author: "user.username", text: "comment_text", at: { from: "date", time: true }, date: "date",
+  assignee: "assignee.username", resolved: "resolved", reply_count: "reply_count",
+};
+const ONEDRIVE_SELECT = "id,name,size,webUrl,lastModifiedDateTime,file,folder,parentReference";
 /** 메일 목록 계열이 받는 칸 — 본문은 빼고 미리보기만(목록 25건에 본문이 실리면 256KiB 를 바로 넘는다). */
 const OUTLOOK_MAIL_LIST_SELECT = "id,subject,from,receivedDateTime,bodyPreview,conversationId,webLink,hasAttachments,isRead";
 
@@ -912,6 +927,121 @@ export const HTTP_TOOL_PRESETS: HttpToolPresetGroup[] = [
       },
     ],
   },
+  // ── ClickUp — REST API v2(#6921). 저장한 개인 토큰(clickup_token)을 그대로 쓴다 — meta.token_prefix:"" 라 Bearer 없이 나간다. ──
+  //  수집이 가져오는 작업은 프로젝트 탭에 있다. 이 묶음은 지금 ClickUp 에 있는 것을 바로 읽는 길이다. 전부 읽기(L0) — 다른 토큰 앱(깃랩·피그마·Zotero)과 같다.
+  //  ⚠ v2 의 작업 목록에는 글 검색도 개수 인자도 없다(실측 2026-12-29) → view 가 여러 쪽을 읽어 거르고 칸을 추린다.
+  //  ⚠ pii_scrub 을 켜지 않는다 — id 가 13자리 이상 숫자라 카드 번호로 잘못 가려지면 다음 호출의 id 가 깨진다.
+  {
+    key: "clickup", label: "ClickUp (REST API)", auth_kind: "clickup_token",
+    hosts: ["api.clickup.com"], scope: "items", level: "L0",
+    tools: [
+      {
+        name: "clickup_list_workspaces",
+        title: "ClickUp 워크스페이스와 구성원",
+        description:
+          "내 토큰으로 볼 수 있는 ClickUp 워크스페이스와 그 구성원. 다른 ClickUp 도구가 받는 teamId(워크스페이스 id)와 " +
+          "담당자로 거를 때 쓰는 구성원 id 를 여기서 얻는다(member_ids 와 member_names 는 같은 순서). 가장 먼저 부른다.",
+        url: `${CU}/team`,
+        input_schema: obj({}),
+        pii_scrub: false,
+        no_paging: "워크스페이스 목록에는 쪽 나누기가 없다 — 한 사람이 든 워크스페이스는 몇 개뿐이고 view 가 칸을 추린다",
+        view: { list: "teams", fields: { id: "id", name: "name", member_ids: "members.*.user.id", member_names: "members.*.user.username" } },
+      },
+      {
+        name: "clickup_list_spaces",
+        title: "ClickUp 공간 목록",
+        description: "워크스페이스의 공간(Space) 목록 — id·이름·쓰는 상태 이름. 공간 안의 리스트는 clickup_list_folders 와 clickup_list_lists 로 본다.",
+        url: `${CU}/team/{teamId}/space?archived=false`,
+        input_schema: obj({ teamId: S("워크스페이스 id(clickup_list_workspaces 결과의 id)") }, ["teamId"]),
+        pii_scrub: false,
+        no_paging: "ClickUp 공간 목록에는 쪽 나누기 인자가 없다 — view 가 칸을 추려 상한 안에 둔다",
+        view: { list: "spaces", fields: { id: "id", name: "name", private: "private", statuses: "statuses.*.status" } },
+      },
+      {
+        name: "clickup_list_folders",
+        title: "ClickUp 폴더와 그 안의 리스트",
+        description: "공간 안의 폴더와 폴더마다 든 리스트(list_ids 와 list_names 는 같은 순서). 폴더 밖의 리스트는 여기 없다 — clickup_list_lists 로 본다.",
+        url: `${CU}/space/{spaceId}/folder?archived=false`,
+        input_schema: obj({ spaceId: S("공간 id") }, ["spaceId"]),
+        pii_scrub: false,
+        no_paging: "ClickUp 폴더 목록에는 쪽 나누기 인자가 없다 — view 가 칸을 추려 상한 안에 둔다",
+        view: { list: "folders", fields: { id: "id", name: "name", task_count: "task_count", list_ids: "lists.*.id", list_names: "lists.*.name" } },
+      },
+      {
+        name: "clickup_list_lists",
+        title: "ClickUp 리스트 목록",
+        description: "공간 바로 아래의 리스트(폴더에 들지 않은 것) — id·이름·작업 수. 폴더 안의 리스트는 clickup_list_folders 에 있다.",
+        url: `${CU}/space/{spaceId}/list?archived=false`,
+        input_schema: obj({ spaceId: S("공간 id") }, ["spaceId"]),
+        pii_scrub: false,
+        no_paging: "ClickUp 리스트 목록에는 쪽 나누기 인자가 없다 — view 가 칸을 추려 상한 안에 둔다",
+        view: { list: "lists", fields: { id: "id", name: "name", task_count: "task_count", due_date: { from: "due_date", time: true } } },
+      },
+      {
+        name: "clickup_list_tasks",
+        title: "ClickUp 리스트의 작업",
+        description:
+          "리스트 하나의 작업을 최근에 바뀐 순서로 한 쪽(최대 100건) 준다. 끝난 작업과 하위 작업도 들어 있다(status 로 구분, parent 가 상위 작업 id). " +
+          "설명은 앞부분만 온다 — 전부 읽으려면 clickup_get_task. last_page 가 false 면 page 를 1 늘려 이어 읽는다.",
+        url: `${CU}/list/{listId}/task?archived=false&include_closed=true&subtasks=true&order_by=updated&page={page}`,
+        input_schema: obj({ listId: S("리스트 id"), page: I("쪽 번호(0부터)") }, ["listId"]),
+        pii_scrub: false,
+        no_paging: "한 쪽의 개수가 ClickUp 쪽에서 100건으로 고정이다(줄이는 인자가 없다) — view 가 넉넉히 받아 칸을 추린다",
+        view: { list: "tasks", keep: ["last_page"], fields: CLICKUP_TASK_FIELDS },
+      },
+      {
+        name: "clickup_search_tasks",
+        title: "ClickUp 작업 찾기",
+        description:
+          "워크스페이스 전체에서 이름·설명·태그에 낱말이 모두 든 작업을 찾는다(끝난 작업과 하위 작업 포함, 댓글은 찾지 않는다). " +
+          "ClickUp 에 검색 API 가 없어 최근에 바뀐 작업부터 한 번에 최대 500건을 읽어 거른다. complete 가 false 면 아직 다 본 것이 아니다 — " +
+          "«없다»고 말하기 전에 next_page 를 page 로 넘겨 이어 찾는다. 공간·리스트·담당자·상태로 좁히면 빠르다. q 를 비우면 좁힌 조건의 작업이 모두 온다.",
+        url: `${CU}/team/{teamId}/task?include_closed=true&subtasks=true&order_by=updated&page={page}` +
+          "&space_ids[]={space_id}&list_ids[]={list_id}&assignees[]={assignee_id}&statuses[]={status}",
+        input_schema: obj({
+          teamId: S("워크스페이스 id"), q: S("찾을 낱말. 여러 개면 띄어 쓴다(모두 든 것만)"),
+          space_id: S("이 공간만"), list_id: S("이 리스트만"), assignee_id: S("이 담당자의 작업만(구성원 id)"), status: S("이 상태만(상태 이름 그대로)"),
+          page: I("이어 찾을 쪽 번호(앞 결과의 next_page). 처음이면 생략"),
+        }, ["teamId"]),
+        pii_scrub: false,
+        no_paging: "한 쪽의 개수가 ClickUp 쪽에서 100건으로 고정이다(줄이는 인자가 없다) — view 가 넉넉히 받아 거르고 추린다",
+        view: {
+          list: "tasks", fields: CLICKUP_TASK_FIELDS,
+          search: { arg: "q", in: ["name", "text_content", "tags.*.name", "custom_id"], pageArg: "page", lastKey: "last_page", maxPages: 5, enough: 50 },
+        },
+      },
+      {
+        name: "clickup_get_task",
+        title: "ClickUp 작업 읽기",
+        description:
+          "작업 하나를 전부 읽는다 — 설명 전문·상태·담당자·마감·체크리스트·하위 작업·사용자 지정 칸. 댓글은 들어 있지 않다(clickup_get_task_comments). " +
+          "taskId 는 작업 주소 app.clickup.com/t/<taskId> 의 끝부분이다. 시각은 밀리초 숫자로 온다.",
+        url: `${CU}/task/{taskId}?include_subtasks=true`,
+        input_schema: obj({ taskId: S("작업 id") }, ["taskId"]),
+        pii_scrub: false,
+      },
+      {
+        name: "clickup_get_task_comments",
+        title: "ClickUp 작업의 댓글",
+        description:
+          "작업의 댓글을 최근 것부터 25개 준다. 더 오래된 것은 마지막 댓글의 date 를 start 로, id 를 start_id 로 함께 넘겨 이어 읽는다. " +
+          "reply_count 가 0 보다 크면 답글은 clickup_get_comment_replies 로 읽는다.",
+        url: `${CU}/task/{taskId}/comment?start={start}&start_id={start_id}`,
+        input_schema: obj({ taskId: S("작업 id"), start: S("이어 읽기 — 마지막 댓글의 date(밀리초)"), start_id: S("이어 읽기 — 마지막 댓글의 id") }, ["taskId"]),
+        pii_scrub: false,
+        view: { list: "comments", fields: CLICKUP_COMMENT_FIELDS },
+      },
+      {
+        name: "clickup_get_comment_replies",
+        title: "ClickUp 댓글의 답글",
+        description: "댓글 하나에 달린 답글을 읽는다. commentId 는 clickup_get_task_comments 결과의 id 다.",
+        url: `${CU}/comment/{commentId}/reply`,
+        input_schema: obj({ commentId: S("댓글 id") }, ["commentId"]),
+        pii_scrub: false,
+        view: { list: "comments", fields: CLICKUP_COMMENT_FIELDS },
+      },
+    ],
+  },
   // ── Outlook(#4211) — Microsoft Graph v1.0 클래식 REST. [Outlook 연결](microsoft_oauth) 한 번으로 메일·캘린더를 읽는다. ──
   //  MCP 서버 행이 없다(구글 G2 와 같은 직결) — 연결 창구는 oauth-connect 의 접기가 세운다.
   //  ⚠ Graph 쿼리 이름은 `$search`·`$filter`·`$top` 이라 인자 이름으로 못 쓴다(dynamic-tools 쿼리 값 자리표시 주석) —
@@ -987,6 +1117,76 @@ export const HTTP_TOOL_PRESETS: HttpToolPresetGroup[] = [
       },
     ],
   },
+  // ── 파일 앱(#6921) — 원드라이브 · 드롭박스. 찾기 · 폴더 보기 · 정보는 여기, 문서의 글 읽기는 connected_file_read(capabilities/connected-file.ts)가 한다 ──
+  //  내려받기는 서명된 다른 주소로 넘어가고(원드라이브) 머리글로 인자를 받으며(드롭박스) 오피스 문서는 풀어야 글이 된다 — http_proxy 로는 못 한다.
+  {
+    key: "onedrive", label: "OneDrive (Microsoft Graph)", auth_kind: "onedrive_oauth",
+    hosts: ["graph.microsoft.com"], scope: "items", level: "L0",
+    tools: [
+      {
+        name: "onedrive_search",
+        title: "원드라이브 파일 찾기",
+        description: "내 원드라이브에서 파일 이름과 내용으로 찾는다 — 최대 25건(이름 · id · 크기 · 수정 시각 · 폴더). 파일의 글은 결과의 id 를 connected_file_read {app:\"onedrive\"} 에 넘겨 읽는다.",
+        url: `${GRAPH}/me/drive/root/search(q='{q}')?$top=25&$select=${ONEDRIVE_SELECT}`,
+        input_schema: obj({ q: S("검색어") }, ["q"]),
+        pii_scrub: true,
+      },
+      {
+        name: "onedrive_folder_list",
+        title: "원드라이브 폴더 보기",
+        description: "폴더 하나에 든 파일과 폴더 — 최대 200건. id 는 폴더의 id, 맨 위 폴더는 root. 더 아래는 나온 폴더의 id 로 다시 부른다.",
+        url: `${GRAPH}/me/drive/items/{id}/children?$top=200&$select=${ONEDRIVE_SELECT}`,
+        input_schema: obj({ id: S("폴더 id. 맨 위 폴더는 root") }, ["id"]),
+        pii_scrub: true,
+      },
+      {
+        name: "onedrive_file_meta",
+        title: "원드라이브 파일 정보",
+        description: "파일이나 폴더 하나의 정보(이름 · 크기 · 만든 사람 · 수정 시각 · 주소 · 폴더 경로).",
+        url: `${GRAPH}/me/drive/items/{id}?$select=${ONEDRIVE_SELECT},createdBy,lastModifiedBy`,
+        input_schema: obj({ id: S("파일 id") }, ["id"]),
+        pii_scrub: true,
+      },
+    ],
+  },
+  {
+    key: "dropbox", label: "Dropbox (API v2)", auth_kind: "dropbox_oauth",
+    hosts: ["api.dropboxapi.com"], scope: "items", level: "L0",
+    tools: [
+      {
+        name: "dropbox_search",
+        title: "드롭박스 파일 찾기",
+        description: "내 드롭박스에서 파일 이름과 내용으로 찾는다 — 최대 100건(이름 · id · 경로 · 수정 시각). 파일의 글은 결과의 id 를 connected_file_read {app:\"dropbox\"} 에 넘겨 읽는다.",
+        url: "https://api.dropboxapi.com/2/files/search_v2", method: "POST",
+        input_schema: obj({ query: S("검색어") }, ["query"]),
+        pii_scrub: true,
+      },
+      {
+        name: "dropbox_folder_list",
+        title: "드롭박스 폴더 보기",
+        description: "폴더 하나에 든 파일과 폴더. path 는 경로(예: /기획/2026)나 폴더 id, 맨 위 폴더는 빈 글자. limit 은 200 이하로 준다. has_more 가 true 면 dropbox_folder_list_more 로 잇는다.",
+        url: "https://api.dropboxapi.com/2/files/list_folder", method: "POST",
+        input_schema: obj({ path: S("폴더 경로나 id. 맨 위 폴더는 빈 글자"), limit: I("한 번에 받을 수(1~200)") }, ["path", "limit"]),
+        pii_scrub: true,
+      },
+      {
+        name: "dropbox_folder_list_more",
+        title: "드롭박스 폴더 이어 보기",
+        description: "dropbox_folder_list 의 다음 쪽. cursor 는 앞 응답의 값 그대로.",
+        url: "https://api.dropboxapi.com/2/files/list_folder/continue", method: "POST",
+        input_schema: obj({ cursor: S("앞 응답의 cursor") }, ["cursor"]),
+        pii_scrub: true,
+      },
+      {
+        name: "dropbox_file_meta",
+        title: "드롭박스 파일 정보",
+        description: "파일이나 폴더 하나의 정보(이름 · 경로 · 크기 · 수정 시각).",
+        url: "https://api.dropboxapi.com/2/files/get_metadata", method: "POST",
+        input_schema: obj({ path: S("경로나 id") }, ["path"]),
+        pii_scrub: true,
+      },
+    ],
+  },
 ];
 
 /**
@@ -1036,6 +1236,18 @@ export function httpToolPresetToInput(group: HttpToolPresetGroup, tool: HttpTool
     auto_approve: false,
     note: tool.note ?? `${group.label} — 클래식 REST API(B 어댑터). #1652`,
   };
+}
+
+/**
+ * 이 도구에 걸린 응답 추리기. 표에 칸을 더하지 않고 이름으로 묶음의 정의를 찾는다 — 이미 심긴 도구도 배포만으로 새 정의를 따른다.
+ *  관리자가 주소를 바꾼 도구에는 걸지 않는다(응답 모양이 다를 수 있다).
+ */
+export function httpToolViewFor(tool: { name: string; url: string | null }): HttpToolView | null {
+  for (const g of HTTP_TOOL_PRESETS) {
+    const p = g.tools.find((x) => x.name === tool.name);
+    if (p) return p.view && p.url === tool.url ? p.view : null;
+  }
+  return null;
 }
 
 /** 이 묶음들을 쓰려면 url_allowlist 에 있어야 하는 호스트(중복 제거). */

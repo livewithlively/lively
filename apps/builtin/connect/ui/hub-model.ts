@@ -14,7 +14,7 @@ import {
 export type HubTone = 'on' | 'half' | 'off' | 'soon' | 'err' | 'unknown';
 export type HubKind = 'ai' | 'app' | 'data';
 export type AppAiProvider = 'claude' | 'chatgpt';
-type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; canRead?: boolean; connectionOnly?: boolean; page?: string }>>;
+type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; canRead?: boolean; connectionOnly?: boolean; page?: string; trouble?: string }>>;
 /** 라이블리 자신의 길 — linked: 이어졌다(appLinked 와 같은 잣대) · direct: 라이블리 앱의 허용 화면을 지금 바로 열 수 있다. */
 export interface OwnRoute { linked: boolean; direct: boolean }
 export interface HubTile {
@@ -151,7 +151,7 @@ export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
     if (a.error || !r || r.kind !== 'ai') continue;
     const pv = r.provider as string | undefined;
     if (pv === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, canRead: r.ai_collect === true, connectionOnly: r.connection_only, ...pageOf(r) };
-    else if (!pv || pv === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only, ...pageOf(r) };
+    else if (!pv || pv === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only, ...pageOf(r), ...(r.trouble ? { trouble: r.trouble.code } : {}) };
   }
   const face = GOOGLE_PARTS.find((p) => p.app === a.app);
   //  (#6749) AI 계정 길이 섞인 줄 — 라이블리 자신의 길만 따로 잰다(팀 랜딩의 «Lively 앱 추가» 가 Claude 커넥터만으로 끝나지 않게).
@@ -161,6 +161,7 @@ export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
   return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a), ...pageOf(routeOrder(a).first),
     ...(v.collectionOff ? { collectionOff: v.collectionOff, act: v.button ?? undefined } : {}),
     ...(v.tokenCheck ? { tokenCheck: v.tokenCheck, act: v.button ?? undefined } : {}),
+    ...((a.routes ?? []).some((r) => !!r?.trouble && r.trouble.text === v.word) ? { act: v.button ?? undefined } : {}),
     direct: (a.app !== 'github' || browser) && directConnect(a), ai: aiRouteHarness(a), aiRoutes, ...(own ? { own } : {}), ...directUseIn(a),
     ...(face ? { icon: face.icon, pane: GOOGLE_PANE } : {}) };
 }
@@ -173,17 +174,16 @@ export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
  *   드라이브 · 캘린더 줄은 app:google-drive · app:google-calendar.
  */
 export const GOOGLE_PANE = 'google';
-export const GOOGLE_PARTS: ReadonlyArray<{ app: string; icon: string; label: string; aiRoutes: boolean; collects: boolean }> = [
-  { app: 'google', icon: 'google-gmail', label: '지메일', aiRoutes: true, collects: true },
-  { app: 'google-drive', icon: 'google-drive', label: '구글 드라이브', aiRoutes: false, collects: true },
-  //  캘린더는 모으지 않는다 — AI 가 물을 때 일정을 조회한다(liv-connect-google).
-  { app: 'google-calendar', icon: 'google-calendar', label: '구글 캘린더', aiRoutes: false, collects: false },
+export const GOOGLE_PARTS: ReadonlyArray<{ app: string; icon: string; label: string; aiRoutes: boolean }> = [
+  { app: 'google', icon: 'google-gmail', label: '지메일', aiRoutes: true },
+  { app: 'google-drive', icon: 'google-drive', label: '구글 드라이브', aiRoutes: false },
+  { app: 'google-calendar', icon: 'google-calendar', label: '구글 캘린더', aiRoutes: false },
 ];
 /**
  * 연결 상태(org_connect_status)의 앱 한 줄 → 목록 줄(들). 구글만 세 줄로 나누고 나머지는 그대로 한 줄이다.
  *  서버는 아직 구글을 앱 하나로 준다. 그 길들을 세 줄에 이렇게 나눈다 —
  *   · AI 계정 길(Claude · ChatGPT 에 붙인 지메일 — ai_app gmail)은 지메일 줄에만 간다.
- *   · 라이블리 앱 길(구글 로그인 하나)은 세 줄 모두에 간다. 캘린더 줄은 모으지 않으므로 «모으는 중 · 수집 설정» 을 «연결됨» 으로 읽는다.
+ *   · 라이블리 앱 길(구글 로그인 하나)은 세 줄 모두에 간다.
  *  권하는 길 · 앞의 막힌 길의 자리(recommended · blocked_before)는 걸러 낸 뒤의 자리로 옮긴다. 권하던 길이 빠졌으면 남은 첫 길이다.
  *  ⚠ 서비스마다 허용한 범위는 이 표에 없다 — 라이블리 앱으로 이은 뒤 세 줄은 같은 말을 한다(서버가 서비스별 길을 주면 그것을 쓴다).
  */
@@ -194,12 +194,7 @@ export function splitAppRows(a: ConnectAppIn): ConnectAppIn[] {
     if (!routes) return { ...a, app: p.app, label: p.label };
     const keep = routes.map((r, i) => ({ r, i })).filter(({ r }) => p.aiRoutes || r.kind === 'app');
     const at = new Map(keep.map(({ i }, j) => [i, j] as const));
-    const rs: RouteIn[] = keep.map(({ r }) => {
-      if (p.collects || r.kind !== 'app' || (r.state !== 'collecting' && r.state !== 'set_scope')) return r;
-      const c: RouteIn = { ...r, state: 'connected' };
-      delete c.stalled;
-      return c;
-    });
+    const rs: RouteIn[] = keep.map(({ r }) => r);
     const rec = typeof a.recommended === 'number' && at.has(a.recommended) ? at.get(a.recommended)! : (rs.length ? 0 : null);
     const blocked = (a.blocked_before ?? []).filter((i) => at.has(i)).map((i) => at.get(i)!).filter((j) => rec != null && j < rec);
     return { ...a, app: p.app, label: p.label, routes: rs, recommended: rec, blocked_before: blocked };
@@ -274,7 +269,7 @@ export function codePaneTitle(host: string): string {
  *  줄 하나는 **데이터베이스가 있는 곳**이다. 앞의 넷은 관리형 서비스이고, 끝의 «다른 데이터베이스» 가 직접 운영하는 서버와 목록에 없는 곳을 받는다.
  *  (#6539 · 원준 2026-12-17 «MySQL · PostgreSQL 은 DB 엔진이라 저기랑 층위가 다르다») 엔진(src/db/sources.ts driver = postgres | mysql)은
  *   줄이 아니라 등록할 때 고르는 값이다 — 종전의 PostgreSQL · MySQL 두 줄은 «다른 데이터베이스» 한 줄이 됐다.
- *  ⚠ MariaDB 는 아직 붙지 않는다 — mysql 엔진이 쿼리마다 먼저 보내는 `SET SESSION max_execution_time` 을 MariaDB 가 모른다(11.8 실측 ERROR 1193).
+ *  MariaDB 도 mysql 엔진으로 붙는다(#6921 · 11.4 실측) — 제한 시간 설정만 다르고 그 차이는 src/db/mysql-engine.ts 가 맡는다.
  */
 export const DB_KINDS: ReadonlyArray<{ id: string; icon: string; label: string }> = [
   { id: 'rds', icon: 'aws', label: 'Amazon RDS · Aurora' },
@@ -312,18 +307,16 @@ export function hubTiles(i: HubIn): HubGroups {
       tone: (a.loggedIn === true ? 'on' : a.loggedIn === false ? 'off' : 'unknown') as HubTone,
       ...(a.central !== undefined ? { central: a.central } : {}), ...(a.pc ? { pc: true } : {}),
     }));
-  //  (#6531) 연결 전용 앱(아웃룩 · 원드라이브)은 이을 AI 계정을 여기서 정한다 — 하나로 정해지면 그 계정의 로그인을, 아니면 «차례에서 묻기» 를 싣는다.
-  //   그 밖의 앱은 종전대로 서버가 권한 길의 AI 로그인을 본다.
+  //  (#6531) 연결 전용 앱(원드라이브 · 드롭박스)은 이을 AI 계정을 여기서 정한다 — 하나로 정해지면 그 계정의 로그인을, 아니면 «차례에서 묻기» 를 싣는다.
+  //   그 밖의 앱은 종전대로 서버가 권한 길의 AI 로그인을 본다. 아웃룩은 ChatGPT 만 쓰는 사람만 ChatGPT 로 잇는다(chatgptOnly).
   //  (#6584) 도우미보다 먼저 열 첫 화면(page)도 함께 싣는다 — 어느 길로 잇나에 딸린 값이다.
   const loginOf = (a: HubAppIn): Pick<HubTile, 'login' | 'connectVia' | 'askVia' | 'page'> => {
     const page = a.page ? { page: a.page } : {};
-    if (!a.direct && connectionOnlyApp(a) && connectorProviders(a).length) {
-      const via = connectorPick(a, ai);
-      if (!via) return { ...page, askVia: true };
-      const n = loginNeed(PROVIDER_AI[via], ai);
-      return { ...page, connectVia: via, ...(n ? { login: n } : {}) };
-    }
-    const n = loginNeed(a.ai, ai); return { ...page, ...(n ? { login: n } : {}) };
+    const pick = !a.direct && connectionOnlyApp(a) && connectorProviders(a).length > 0;
+    const via = pick ? connectorPick(a, ai) : !a.direct && chatgptOnly(a, ai) ? 'chatgpt' as const : null;
+    if (pick && !via) return { ...page, askVia: true };
+    const n = loginNeed(via ? PROVIDER_AI[via] : a.ai, ai);
+    return { ...page, ...(via ? { connectVia: via } : {}), ...(n ? { login: n } : {}) };
   };
   const linkedOf = (a: HubAppIn): boolean => (typeof a.linked === 'boolean' ? a.linked : a.bucket === 'on');
   //  깃허브 · 깃랩은 코드 저장소 묶음에만 선다(CODE_APPS) — 외부 앱 묶음에서는 뺀다.
@@ -553,11 +546,29 @@ export function connectSaySeat(brand: string): string {
 // ── 고르기 · 차례(2026-12-09 원준 «처음 설정 2단계는 골라서 [다음] · 하나씩 차례로») ─────────────────────────────
 
 /**
- * 연결 전용 앱인가 — 아웃룩 · 원드라이브 · 드롭박스처럼 Claude · ChatGPT 계정에 연결해 두고 «연결 확인» 으로 끝나는 앱(서버 길의 connection_only).
+ * 연결 전용 앱인가 — 원드라이브 · 드롭박스처럼 Claude · ChatGPT 계정에 연결해 두고 «연결 확인» 으로 끝나는 앱(서버 길의 connection_only).
+ *  쓸 수 있는 AI 길 가운데 모으는 길이 하나라도 있으면(아웃룩의 Claude — #6921) 아니다. 그 앱은 다른 모으는 앱처럼 잇는다.
  *  이런 앱도 다른 앱과 똑같이 고른다(pickable 머리말의 규칙) — 이 판정은 «어느 AI 계정으로 이을까» 를 정할 때만 쓴다.
  */
 export function connectionOnlyApp(t: Pick<HubTile, 'aiRoutes'>): boolean {
-  return !!(t.aiRoutes?.claude?.connectionOnly || t.aiRoutes?.chatgpt?.connectionOnly);
+  const rs = Object.values(t.aiRoutes ?? {}).filter((r) => !!r);
+  return rs.some((r) => r.connectionOnly) && !rs.some((r) => !r.connectionOnly && r.state !== 'off');
+}
+/** (#6921) 이어진 것이 연결 전용 길뿐인 칸인가 — 모으는 곳이 없으니 모으는 앱의 서랍을 열지 않는다. 연결 전용 앱은 늘 그렇다. */
+export function connectedOnly(t: Pick<HubTile, 'aiRoutes'> & Partial<Pick<HubTile, 'own'>>): boolean {
+  if (connectionOnlyApp(t)) return true;
+  const c = t.aiRoutes?.claude, g = t.aiRoutes?.chatgpt;
+  return !!g?.connectionOnly && g.state === 'connected' && t.own?.linked !== true && c?.state !== 'connected' && c?.state !== 'reconnect';
+}
+/**
+ * (#6921) 모으는 Claude 길이 있는 앱(아웃룩)을 그래도 ChatGPT 로 이을까 — ChatGPT 연결을 고치는 때이거나 ChatGPT 에만 로그인돼 있을 때.
+ *  그 밖에는 묻지 않고 모으는 길로 간다. Claude 로 이미 이은 사람은 늘 그 길이다.
+ */
+function chatgptOnly(t: Pick<HubTile, 'aiRoutes'>, ai: ReadonlyArray<Pick<HubTile, 'icon' | 'tone'>>): boolean {
+  const c = t.aiRoutes?.claude, g = t.aiRoutes?.chatgpt;
+  if (!g?.connectionOnly || g.state === 'off' || c?.state === 'connected' || c?.state === 'reconnect') return false;
+  const on = (p: AppAiProvider): boolean => ai.some((a) => a.icon === PROVIDER_AI[p] && a.tone === 'on');
+  return g.state === 'reconnect' || (on('chatgpt') && !on('claude'));
 }
 /** AI 계정(제공자) → 그 AI 줄의 하네스 키. ChatGPT 계정은 코덱스로 로그인한다. */
 export const PROVIDER_AI: Readonly<Record<AppAiProvider, string>> = { claude: 'claude', chatgpt: 'codex' };
@@ -887,6 +898,8 @@ export const DIRECT_START: Readonly<Record<string, { path: string; body?: Record
   'google-drive': { path: '/api/ui/org/google/collect/connect', body: { services: ['drive'] } },
   'google-calendar': { path: '/api/ui/org/google/collect/connect', body: { services: ['calendar'] } },
   outlook: { path: '/api/ui/org/outlook/connect' },
+  onedrive: { path: '/api/ui/org/onedrive/connect' },
+  dropbox: { path: '/api/ui/org/dropbox/connect' },
 };
 // 운영체제 브라우저에 보낼 수 있는 것은 각 서비스의 승인 시작 주소뿐이다.
 // 로그인 도중 이동한 주소나 콜백, 임의의 연결 주소는 전달하지 않는다.
@@ -899,6 +912,8 @@ const AUTHORIZATION_PAGES = new Map([
   ['google-drive', GOOGLE_AUTHORIZE],
   ['google-calendar', GOOGLE_AUTHORIZE],
   ['outlook', 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'],
+  ['onedrive', 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'],
+  ['dropbox', 'https://www.dropbox.com/oauth2/authorize'],
 ]);
 /**
  * (#6748) 매니지드의 슬랙 승인은 계정 서버의 시작 주소(`/oauth/slack/start` · 통합 설치는 `/oauth/slack-agent/start`)를 거쳐 슬랙으로 간다.
@@ -1432,6 +1447,9 @@ export const TEAM_SUB = '팀이 연결함 · 바로 씁니다';
  */
 export function fixWord(word: string): string {
   const w = String(word ?? '');
+  if (/이메일과 다릅니다/.test(w)) return '다른 계정이 연결돼 있어요';
+  if (/이메일 주소를 확인하지 못/.test(w)) return '메일 주소를 확인하지 못했어요';
+  if (/이어서 모으지 못/.test(w)) return '메일을 못 모으고 있어요';
   if (/다시 (로그인|연결)/.test(w)) return '다시 로그인이 필요해요';
   if (/멈췄/.test(w)) return '자동 수집이 멈췄어요';
   return w;

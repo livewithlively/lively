@@ -6,7 +6,7 @@
 //   '어느 수집기의 토큰으로 부를지'를 요청 범위로 씌워야 한다(withCollector). 전역 바인딩을 쓰면 동시 요청이
 //   서로의 토큰을 덮는다(config.ts 주석 참조).
 import type { Capability } from "../types.js";
-import { canManageWorkspace } from "../principal.js";
+import { canManageWorkspace, isAdmin } from "../principal.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
 import type { LivelyUser } from "../../context.js";
@@ -35,6 +35,13 @@ async function loadBinding(id: number): Promise<{ id: number; presetKey: string;
   const row = r.rows[0];
   if (!row) throw new HttpError(404, "수집기를 찾을 수 없습니다");
   return { id, presetKey: row.preset_key, instanceKey: row.instance_key };
+}
+/**
+ * 데이터베이스 수집기(#6921)는 관리자만 만들고 고치고 미리 본다 — 저장한 SELECT 가 수집기 신원으로 돌아, 조회 권한이 없는 사람이
+ *  이 범용 길로 줄을 읽을 수 있기 때문이다. DB 소스 등록 · 표 정책도 관리자 일이다.
+ */
+function requireDatabaseAdmin(presetKey: string, user: LivelyUser): void {
+  if (presetKey === "database" && !isAdmin(user)) throw new HttpError(403, "데이터베이스 수집은 관리자만 바꿀 수 있습니다");
 }
 /** 이미 돌던 수집 run 이 끝나기를 기다린다(5초 간격 · 30분 상한 — 넘으면 기다림을 놓고 다음으로). */
 async function waitRunEnd(runId: number): Promise<void> {
@@ -78,6 +85,7 @@ export const collectorsCapabilities: Capability[] = [
     "⚠ 커서 네임스페이스(instance_key)는 생성 시에만 정해지고 이후 변경되지 않는다 — 바꾸면 그 수집기가 커서를 잃고 전체 재수집한다.",
     [{ method: "POST", paths: ["/api/ui/org/collectors"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
+      requireDatabaseAdmin(input.id == null ? String(input.preset_key ?? "") : (await loadBinding(Number(input.id))).presetKey, user);
       const asStrMap = (v: unknown): Record<string, string> | undefined => {
         if (v == null || typeof v !== "object") return undefined;
         const out: Record<string, string> = {};
@@ -109,7 +117,7 @@ export const collectorsCapabilities: Capability[] = [
     }, {
       id: z.number().int().positive().optional().describe("수정할 수집기 id(없으면 생성)"),
       key: z.string().optional().describe("식별 슬러그(a-z0-9._-) — 비우면 자동 생성"),
-      preset_key: z.string().optional().describe("프리셋: slack|notion|clickup|gmail|gdrive|discord|figma|zotero|domain-wiki (생성 시 필수)"),
+      preset_key: z.string().optional().describe("프리셋: slack|notion|clickup|gmail|gdrive|gcalendar|onedrive|dropbox|outlook|discord|figma|zotero|database|domain-wiki (생성 시 필수)"),
       instance_key: z.string().optional().describe("커서 네임스페이스 — 생성 시에만. 비우면 key(첫 인스턴스는 '_')"),
       label: z.string().nullable().optional(),
       enabled: z.boolean().optional(),
@@ -257,8 +265,9 @@ export const collectorsCapabilities: Capability[] = [
     [{ method: "POST", paths: ["/api/ui/org/collectors/:id/preview"], parse: (req) => ({
       id: Number((req.params as Record<string, string>)?.id),
     }) }],
-    async (input: Record<string, unknown>) => {
+    async (input: Record<string, unknown>, user: LivelyUser) => {
       const b = await loadBinding(Number(input.id));
+      if (b.presetKey === "database") throw new HttpError(400, "데이터베이스 수집은 미리보기가 없습니다. 조회할 수 있는 사람만 자료함에서 봅니다");
       resetConnectorConfigCache();
       return await withCollector(b, async () => {
         const { connectorForPresetKey } = await import("../../connectors/generic/index.js");
@@ -299,6 +308,7 @@ export const collectorsCapabilities: Capability[] = [
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const id = Number(input.id);
       if (!Number.isFinite(id) || id <= 0) throw new HttpError(400, "수집기 id 필요");
+      requireDatabaseAdmin((await loadBinding(id)).presetKey, user);
       await removeCollector(id, actorOf(user), "web");
       resetConnectorConfigCache();
       return { ok: true };

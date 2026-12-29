@@ -34,6 +34,7 @@ const PRESETS: Array<[string, DistillerUpsertInput]> = [
   ["outlook", importDraft("outlook", "collector")!],
   ["gdrive", importDraft("gdrive", "collector")!],
   ["notion", importDraft("notion", "member_ai")!],
+  ["database", importDraft("database", "collector")!],
 ];
 
 // ── 배선(엣지 표 17행) — 이게 없으면 아래 순회가 전부 vacuous 다 ──────────────────────────

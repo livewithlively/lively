@@ -31,6 +31,8 @@ export interface IngestClassification {
 }
 
 // kind 통제어휘(본질 4종, V4-P2a CHECK narrow 와 정합). LLM 응답 가드.
+/** 파일을 통째로 모으는 앱 — 문서(doc)여도 정제된 지식이 아니라 원문 자료로 넣는다. */
+const FILE_APP_SYSTEMS: ReadonlySet<string> = new Set(["gdrive", "onedrive", "dropbox"]);
 const VALID_KINDS = new Set(["R", "K", "H", "W"]);
 
 // ── v6 라우팅 — 외부 미러를 어느 v6 엔티티로 적재할지 결정(connector-mirror 가 호출). ──
@@ -88,7 +90,7 @@ function baseRouteIngestV6(type: string, system: string): V6IngestTarget {
   //  distill 이 게이트(가치 판단·dedup·노이즈 skip)하여 지식화한다. 수백 개 공유문서가 그대로 observed 지식으로
   //  쏟아지는 오염을 막고, 원문은 source 에 보존(full fidelity)·knowledge_source 로 출처 연결. notion doc 은 위
   //  kind 'K' 분기에서 이미 knowledge 로 갈렸으므로 여기 도달하지 않는다(정제 위키 문서는 직행 유지).
-  if (type === "doc" && system === "gdrive") return "source";
+  if (type === "doc" && FILE_APP_SYSTEMS.has(system)) return "source";
   if (type === "doc") return "knowledge";
   return null; // 그 외 미정의(예: 미지원 task) — skip(보수적).
 }

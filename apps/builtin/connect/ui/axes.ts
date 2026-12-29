@@ -33,8 +33,8 @@ export function skipKey(app: string, axis: 'use' | 'get'): string { return `${ap
  */
 export const COLLECT_PRESET_APP: Record<string, string> = {
   slack: 'slack', notion: 'notion', github: 'github', gitlab: 'gitlab', linear: 'linear',
-  figma: 'figma', clickup: 'clickup', outlook: 'outlook', zotero: 'zotero',
-  gdrive: 'google', google_drive: 'google', gmail: 'google', gcal: 'google', google_calendar: 'google',
+  figma: 'figma', clickup: 'clickup', outlook: 'outlook', onedrive: 'onedrive', dropbox: 'dropbox', zotero: 'zotero',
+  gdrive: 'google', google_drive: 'google', gmail: 'google', gcal: 'google', gcalendar: 'google', google_calendar: 'google',
 };
 
 /**
@@ -43,7 +43,7 @@ export const COLLECT_PRESET_APP: Record<string, string> = {
  *  말하므로, 목록도 같은 말을 해야 한다. 칸을 지우지 않는 이유는 상세와 같다 — 틀이 흔들리면 앱마다 다른
  *  화면이 된다.
  */
-export const COLLECT_APPS: readonly string[] = ['slack', 'notion', 'google', 'linear', 'gitlab', 'figma', 'clickup', 'github', 'outlook', 'zotero'];
+export const COLLECT_APPS: readonly string[] = ['slack', 'notion', 'google', 'linear', 'gitlab', 'figma', 'clickup', 'github', 'outlook', 'onedrive', 'dropbox', 'zotero'];
 
 export interface CollectorLike { preset_key?: string | null; enabled?: boolean | null; config?: Record<string, unknown> | null }
 /**
@@ -51,7 +51,7 @@ export interface CollectorLike { preset_key?: string | null; enabled?: boolean |
  *  이런 앱은 남의 수집기가 켜져 있어도 내 연결로는 안 모인다 — 목록이 «켜짐» 이라 말하면 거짓 초록이다. 그래서 남의 연결로 도는 것은 안 센다.
  *  워크스페이스의 것(슬랙 봇 · 노션 — token_source 가 구성원이 아닌 것)은 누구에게나 센다. ClickUp 은 워크스페이스에 하나라 여기 없다.
  */
-export const PER_MEMBER_COLLECT: ReadonlySet<string> = new Set(['zotero', 'slack', 'github', 'gitlab', 'linear', 'figma', 'outlook', 'google']);
+export const PER_MEMBER_COLLECT: ReadonlySet<string> = new Set(['zotero', 'slack', 'github', 'gitlab', 'linear', 'figma', 'outlook', 'onedrive', 'dropbox', 'google']);
 /** 앱 하나에 걸린 수집기 셈 — 켜진 것 · 만들어는 뒀지만 꺼진 것. */
 export interface CollectTally { on: number; off: number }
 

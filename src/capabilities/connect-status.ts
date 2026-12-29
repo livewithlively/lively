@@ -20,12 +20,13 @@ import { slackCollectState } from "./slack-connect.js";
 import { notionCollectState } from "./notion-connect.js";
 import { googleCollectState, memberGoogleConnection } from "./google-connect.js";
 import {
-  clickupCollectCapabilities, figmaCollectCapabilities, githubCollectCapabilities, gitlabCollectCapabilities,
+  clickupCollectCapabilities, figmaCollectCapabilities, fileAppCollectCapabilities, githubCollectCapabilities, gitlabCollectCapabilities,
   linearCollectCapabilities, outlookCollectCapabilities, zoteroCollectCapabilities,
 } from "./member-collect-apps.js";
+import { FILE_APP_LIST } from "../org/credentials/file-app-oauth.js";
 import { githubAppReady } from "../org/credentials/oauth-broker.js";
 import { z } from "zod";
-import { decideRoutes, isMemberTokenRoute, type AppRouteFacts, type ConnectRoute, type MemberOff, type MemberTokenRoute } from "../org/connect-routes.js";
+import { connectionOnlyFor, decideRoutes, isMemberTokenRoute, type AppRouteFacts, type ConnectionOnly, type ConnectRoute, type MemberOff, type MemberTokenRoute } from "../org/connect-routes.js";
 import { connectRoutePrefs, setConnectRoutePref } from "../org/store/connect-route-pref.js";
 import { TOGGLE_APPS, memberAiOffByApp, memberToolsOffApps, setMemberAiRoute, setMemberTools } from "../org/store/connect-pref.js";
 import { AI_ROUTE_APPS, AI_ROUTE_COLLECTS, aiRouteAppOf } from "../org/connect-ai-off.js";
@@ -65,7 +66,7 @@ interface AppSpec {
   probe: (user: LivelyUser) => Promise<Probe>;
   /**
    * (#4970) 이 앱에 있는 «길» — 우선순위 판정은 org/connect-routes.ts.
-   *  app = 라이블리 앱(OAuth 앱 · 공식 API) · aiApp = 구성원 Claude 커넥터로 모으는 앱 키(수집은 슬랙·지메일·노션만 — web/lib/claude-connectors CLAUDE_COLLECT_APP_KEYS)
+   *  app = 라이블리 앱(OAuth 앱 · 공식 API) · aiApp = 구성원 Claude 커넥터의 앱 키(모으는 앱은 web/lib/claude-connectors CLAUDE_COLLECT_APP_KEYS)
    *  · token = 개인 토큰·API 키.
    *  · chatgptApp = (#5999) 구성원 ChatGPT 계정에 연결해 둔 앱으로 잇는 길의 앱 키 — **ChatGPT 길을 여는 앱 표가 이 칸이다.**
    *    슬랙(2026-12-21 상민), 구글(gmail), 아웃룩, 원드라이브, 드롭박스에 제공한다. 까닭은 org/connect-ai-off.ts 의 표에 있다. 출시 스위치가 켜진
@@ -73,10 +74,28 @@ interface AppSpec {
    *  ★ aiApp · chatgptApp 은 여기 손으로 적지 않는다 — org/connect-ai-off.ts 의 AI_ROUTE_APPS 에서 온다(aiRoutes). 구성원이 끈 길을
    *    수집 단위에 맞추는 쪽(담당 판정 · 수집 실행)이 같은 표를 읽는다: 두 벌이면 화면은 «꺼 둠» 인데 그 사람 메일함은 계속 모인다.
    */
-  routes: { connectionOnly?: true; app?: true; aiApp?: string; token?: true; chatgptApp?: string };
+  routes: {
+    /** 연결 확인까지만 하는 AI 길. 아웃룩의 Claude 길은 직접 읽을 수 있는 워크스페이스에서만 모은다(connectionOnlyOf). */
+    connectionOnly?: ConnectionOnly;
+    app?: true; appWhenReady?: true; aiApp?: string; token?: true; chatgptApp?: string;
+  };
   /** (#6921) AI 가 직접 쓰는 데 쓰는 외부 도구 서버 이름 — 수집의 허용과 로그인이 다른 앱만(노션 · 리니어). 응답의 direct_use 가 된다. */
   useServer?: string;
 }
+
+/**
+ * (#6921) 구성원 AI 계정에 연결한 앱을 이 워크스페이스에서 직접 읽어 저장할 수 있나 — 정책 · 읽을 자리 · 자료 공개범위.
+ *  수집 실행이 «나만» 자료를 저장하기 전에 보는 조건과 같다(terminal/direct-collect-run permitsPlan). 못 읽으면 아니다.
+ */
+async function canReadDirectNow(policy: "allowed" | "blocked" | "unknown"): Promise<boolean> {
+  return policy === "allowed"
+    && await import("../terminal/direct-collect-seat.js").then((m) => m.directCollectionAvailable())
+    && await import("../v6/visibility-axes.js").then((m) => m.axisOn("source", { fresh: true })).catch(() => false);
+}
+
+/** 지금 이 워크스페이스에서 연결 확인까지만 하는 AI 길 — 직접 읽을 수 없으면 직접 읽기로만 모으는 길(아웃룩의 Claude)도 연결 전용이다. */
+const connectionOnlyOf = (spec: Pick<AppSpec, "routes">, canReadDirect: boolean): ConnectionOnly | undefined =>
+  spec.routes.connectionOnly && !canReadDirect ? true : spec.routes.connectionOnly;
 
 /** (#5999) 그 앱의 `ai` 길 칸(aiApp · chatgptApp) — 앱 키 대응 표(AI_ROUTE_APPS) 한 곳에서. */
 function aiRoutes(app: string): { aiApp?: string; chatgptApp?: string } {
@@ -194,19 +213,13 @@ export const CONNECT_APPS: readonly AppSpec[] = [
       };
     },
   },
-  { app: "outlook", label: "아웃룩", needsApp: true, registerBy: "admin", routes: { app: true, ...aiRoutes("outlook"), connectionOnly: true }, probe: memberCollectProbe(outlookCollectCapabilities, "outlook") },
-  {
-    app: "onedrive", label: "원드라이브", needsApp: false, registerBy: "admin",
-    routes: { ...aiRoutes("onedrive"), connectionOnly: true },
-    // 연결은 AI 계정에서 확인한다. 독립적인 라이블리 앱 자격과 수집기가 없다.
-    probe: async () => ({ app_ready: false, me_connected: false, collecting: false }),
-  },
-  {
-    app: "dropbox", label: "드롭박스", needsApp: false, registerBy: "admin",
-    routes: { ...aiRoutes("dropbox"), connectionOnly: true },
-    // (#6546) 원드라이브와 같은 연결 전용 앱이다 — Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱에 연결만 확인한다. 라이블리 앱 자격 · 수집기가 없다.
-    probe: async () => ({ app_ready: false, me_connected: false, collecting: false }),
-  },
+  { app: "outlook", label: "아웃룩", needsApp: true, registerBy: "admin", routes: { app: true, ...aiRoutes("outlook"), connectionOnly: "chatgpt" }, probe: memberCollectProbe(outlookCollectCapabilities, "outlook") },
+  //  (#6921) 파일 앱 — 라이블리 앱 길로 파일을 모으고, AI 계정 길(#6531 · #6546)은 연결 확인까지다.
+  //   라이블리가 앱을 쥐는데 아직 준비되지 않았으면 앱 길을 싣지 않는다(appWhenReady) — 그 워크스페이스는 AI 계정 길만 있던 때와 같다.
+  ...FILE_APP_LIST.map((a): AppSpec => ({
+    app: a.app, label: a.label, needsApp: false, registerBy: "admin",
+    routes: { app: true, appWhenReady: true, ...aiRoutes(a.app), connectionOnly: true }, probe: memberCollectProbe(fileAppCollectCapabilities[a.app], a.app),
+  })),
   { app: "clickup", label: "클릭업", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(clickupCollectCapabilities, "clickup") },
   { app: "figma", label: "피그마", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(figmaCollectCapabilities, "figma") },
   { app: "zotero", label: "조테로", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(zoteroCollectCapabilities, "zotero") },
@@ -267,10 +280,10 @@ export interface ConnectAppStatus {
 export interface StalledCollector { id: number; label: string; note: string }
 
 /** (#5999) 구성원 토큰 수집기가 사람마다 하나인 프리셋 — ClickUp 만 워크스페이스에 하나라 빠진다. */
-const PER_MEMBER_PRESETS: ReadonlySet<string> = new Set(["slack", "github", "gitlab", "linear", "figma", "outlook", "zotero", "gdrive", "gmail"]);
+const PER_MEMBER_PRESETS: ReadonlySet<string> = new Set(["slack", "github", "gitlab", "linear", "figma", "outlook", "zotero", "gdrive", "gmail", "gcalendar", "onedrive", "dropbox"]);
 
-/** 앱 → 그 앱의 수집기 프리셋(멈춤 판정용). 구글만 둘이다(드라이브·지메일 — google-connect.ts). */
-const PRESETS_OF_APP: Readonly<Record<string, readonly string[]>> = { google: ["gdrive", "gmail"] };
+/** 앱 → 그 앱의 수집기 프리셋(멈춤 판정용). 구글만 셋이다(드라이브·지메일·캘린더 — google-connect.ts). */
+const PRESETS_OF_APP: Readonly<Record<string, readonly string[]>> = { google: ["gdrive", "gmail", "gcalendar"] };
 
 /**
  * (#5040) 그 앱의 수집기 중 켜져 있는데 자동 수집이 멈춘 것. 순수 — 시험이 직접 부른다.
@@ -300,6 +313,14 @@ export function stalledOf(
 export function markStalled(routes: ConnectRoute[], stalled: ReadonlyArray<StalledCollector>): ConnectRoute[] {
   if (!stalled.length) return routes;
   return routes.map((r) => r.state === "collecting" && r.kind !== "ai" ? { ...r, stalled: true as const } : r);
+}
+
+/** (#6921) 연결된 아웃룩의 Claude 길에 «왜 안 모이나» 를 싣는다 — 못 읽으면 종전대로. */
+async function withOutlookTrouble(app: string, routes: ConnectRoute[], member: string): Promise<ConnectRoute[]> {
+  const at = app === "outlook" ? routes.findIndex((r) => r.kind === "ai" && !r.provider && r.state === "connected" && !r.connection_only) : -1;
+  if (at < 0) return routes;
+  const trouble = await import("../org/collect/outlook-trouble.js").then((m) => m.outlookTrouble(member)).catch(() => null);
+  return trouble ? routes.map((r, i) => (i === at ? { ...r, trouble } : r)) : routes;
 }
 
 /**
@@ -350,9 +371,12 @@ export function routeFactsOf(
      *  생략이면 끈 것이 없다(종전). 부르는 쪽이 앱마다 넘긴다(핸들러 — memberAiOffByApp).
      */
     memberOff?: { claude?: MemberOff; chatgpt?: MemberOff } | null;
+    /** (#6921) 직접 읽어 저장할 수 있나(canReadDirectNow). 생략이면 아니다 — 직접 읽기로만 모으는 길을 연결 전용으로 낸다. */
+    canReadDirect?: boolean;
   },
 ): AppRouteFacts {
-  const f: AppRouteFacts = spec.routes.connectionOnly ? { connectionOnly: true } : {};
+  const only = connectionOnlyOf(spec, ctx.canReadDirect === true);
+  const f: AppRouteFacts = only ? { connectionOnly: only } : {};
   //  한 수집기를 앱 연결·개인 토큰이 함께 쓰는 앱(깃허브): 모으는 중이면 어느 길로인가 — 수집기가 실제로 쓰는 칸(via.collecting)이 정본이다.
   //   그걸 못 읽었으면 앱이 없으면 토큰, 내가 토큰만 있으면 토큰, 그 밖엔 앱으로 어림한다.
   const shared = !!(spec.routes.app && spec.routes.token);
@@ -360,7 +384,7 @@ export function routeFactsOf(
     : !p.collecting ? false
     : p.via?.collecting ? p.via.collecting === "token" || !p.app_ready
     : (!!p.via?.token && !p.via?.app) || !p.app_ready;
-  if (spec.routes.app) {
+  if (spec.routes.app && (p.app_ready || !spec.routes.appWhenReady || ctx.heldBy !== "lively")) {
     f.app = {
       ready: p.app_ready, heldBy: ctx.heldBy, canRegister: ctx.canRegister, canCollect: ctx.canCollect,
       meConnected: shared ? !!p.via?.app : p.me_connected,
@@ -398,12 +422,13 @@ const orgConnectStatus: Capability = {
     "routes[](연결할 수 있는 길, 우선순위 순: kind app=라이블리 앱 · ai=구성원 Claude 커넥터(ai_app) · token=개인 토큰 — " +
     "구성원 토큰 길(app·token)은 둘 다 되는 앱이어도 이 사람이 쓸 길 하나만 온다 / " +
     "state collecting·set_scope·connected·connect·register·reconnect·ask_admin·preparing·off / needs=claude_login 이면 Claude 로그인부터 / " +
-    "ai 길에 provider=chatgpt 가 있으면 구성원 ChatGPT 계정에 연결해 둔 앱의 길이다(없으면 Claude) — 그 워크스페이스에서 켜졌을 때만 맨 뒤에 싣고, 수집을 맡고 있을 때만 권하는 길 계산에 넣는다. connection_only=true 이면 두 AI 모두 연결 확인까지만 하고 수집을 시작하지 않는다. " +
+    "ai 길에 provider=chatgpt 가 있으면 구성원 ChatGPT 계정에 연결해 둔 앱의 길이다(없으면 Claude) — 그 워크스페이스에서 켜졌을 때만 맨 뒤에 싣고, 수집을 맡고 있을 때만 권하는 길 계산에 넣는다. connection_only=true 인 길은 연결 확인까지만 하고 수집을 시작하지 않는다. " +
     "ai_collect=true 면 이 계정에 연결한 앱으로 수집 가능하고, collecting 이면 지금 그 계정이 담당한다 · needs=chatgpt_login 이면 ChatGPT 로그인부터 · ai_connect_url = ChatGPT 웹에서 그 앱을 붙이는 화면 주소(있을 때만) / " +
     "token 길이 reconnect 면 저장한 토큰을 연결로 세지 않는 것이다 — token_check=rejected(그 앱이 토큰을 거절했다 · 새로 넣어야 한다)·unchecked(아직 확인하지 못했다 · 토큰은 그대로 두고 me_credential_verify 로 다시 확인한다), token_note 는 사람에게 전할 말 / " +
     "off 면 off_reason=blocked(관리자가 끔)·unknown(설정을 못 읽음 — 관리자가 껐다고 말하지 않는다)·" +
     "member(이 사람이 가져오기에서 이 길을 꺼 두었다 — 그 사람의 AI 계정으로 이 앱을 모으지 않는다. 대신 켜지 말고 그 사실을 알린다. 사람이 켜 달라고 하면 me_connect_route_set — 켜면 응답의 warning 대로 다시 켰다고 알린다) / " +
-    "collecting 인데 stalled=true 면 자동 수집이 멈췄다(연속 실패로 자동 정지 — «모으는 중» 이라 말하지 않는다)) · " +
+    "collecting 인데 stalled=true 면 자동 수집이 멈췄다(연속 실패로 자동 정지 — «모으는 중» 이라 말하지 않는다) / " +
+    "trouble{code·text} 이 있으면 연결은 됐지만 자료가 모이지 않는다 — text 를 그대로 알린다) · " +
     "stalled_collectors[]{id·label·note}(멈춘 수집기와 그 이유 — 원인을 고친 뒤 org_collector_upsert {id, enabled:true} 로 다시 켠다) · " +
     "recommended(권하는 길의 자리) · blocked_before(그 앞의 막힌 길) · registration(앱 등록 안내 — 라이블리 앱 길이 register·ask_admin 일 때만) · " +
     "can_edit_registration(셀프호스트에서 등록한 앱을 이 사람이 보고 바꾸고 지울 수 있나 — org_connect_registration · org_connect_unregister) · " +
@@ -442,13 +467,12 @@ const orgConnectStatus: Capability = {
         .then((me) => ({ mine: aiStatusByName(me?.connectors ?? []), login: chatgptLoginOf(me?.scan) }))
         .catch(() => ({ mine: null, login: null }))
       : null;
-    const canReadChatgpt = chatgptAccount && aiPolicy === "allowed"
-      && await import("../terminal/direct-collect-seat.js").then((m) => m.directCollectionAvailable())
-      && await import("../v6/visibility-axes.js").then((m) => m.axisOn("source", { fresh: true })).catch(() => false);
+    const canReadDirect = await canReadDirectNow(aiPolicy);
+    const canReadChatgpt = !!chatgptAccount && canReadDirect;
     const assignedChatgpt = canReadChatgpt && user.userId
       ? await import("../org/collect/unit-store.js").then((m) => m.listAssignedUnits(user.userId!, { provider: "chatgpt" })).catch(() => [])
       : [];
-    const chatgpt = chatgptAccount ? { ...chatgptAccount, canRead: !!canReadChatgpt, assigned: new Set(assignedChatgpt.map((u) => u.app)) } : null;
+    const chatgpt = chatgptAccount ? { ...chatgptAccount, canRead: canReadChatgpt, assigned: new Set(assignedChatgpt.map((u) => u.app)) } : null;
     //  (#5040) 자동 수집 멈춤 — 수집기 목록을 한 번 읽어 앱마다 가른다. 못 읽으면 멈춤 표시 없이 종전대로(fail-open).
     const collectors = await listCollectors().catch(() => [] as CollectorView[]);
     //  (#5999 결정 6) 워크스페이스가 정한 길 — 못 읽으면 정하지 않은 것으로(자동).
@@ -474,7 +498,7 @@ const orgConnectStatus: Capability = {
           canRegister, canCollect, meConnected: p.me_connected, collecting: p.collecting,
         });
         const pref = prefs[a.app] ?? null;
-        const d = decideRoutes(routeFactsOf(a, p, { heldBy, canRegister, canCollect, aiPolicy, aiMine, aiLogin, chatgpt, memberOff: memberOffOf(a.app) }), { pref });
+        const d = decideRoutes(routeFactsOf(a, p, { heldBy, canRegister, canCollect, aiPolicy, aiMine, aiLogin, chatgpt, memberOff: memberOffOf(a.app), canReadDirect }), { pref });
         const routeChoice = d.member_token_kinds.length > 1
           ? { kinds: d.member_token_kinds, pref: pref && d.member_token_kinds.includes(pref) ? pref : null, can_set: admin } : null;
         const appRoute = d.routes.find((r) => r.kind === "app");
@@ -485,7 +509,7 @@ const orgConnectStatus: Capability = {
         const note = [...stalled.map((s) => s.note), p.note].filter(Boolean).join(" ") || null;
         return {
           ...common, app_ready: p.app_ready, me_connected: p.me_connected, collecting: p.collecting, next, note,
-          routes: markStalled(d.routes, stalled), recommended: d.recommended, blocked_before: d.blocked_before, ...(registration ? { registration } : {}),
+          routes: await withOutlookTrouble(a.app, markStalled(d.routes, stalled), user.userId), recommended: d.recommended, blocked_before: d.blocked_before, ...(registration ? { registration } : {}),
           can_edit_registration: canEditRegistration, stalled_collectors: stalled,
           ...(routeChoice ? { route_choice: routeChoice } : {}),
         };
@@ -632,10 +656,11 @@ const meConnectRouteSet: Capability = {
         .catch(() => logger.warn({ app, provider }, "[connect] 꺼 둔 앱의 실행은 다음 상태 확인에서 중단합니다"));
     }
     const warn = input.enabled && changed;
-    const connectionOnly = !!spec.routes.connectionOnly;
-    const canCollect = provider === "claude" || (warn && collectsApp("chatgpt", unitApp) && await memberAiConnectorsPolicy() === "allowed"
-      && await import("../terminal/direct-collect-seat.js").then((m) => m.directCollectionAvailable())
-      && await import("../v6/visibility-axes.js").then((m) => m.axisOn("source", { fresh: true })).catch(() => false));
+    //  직접 읽기로 모으는 길인가 — ChatGPT 길 전부와, 연결 전용이 한쪽만인 앱(아웃룩)의 Claude 길.
+    const viaDirect = provider === "chatgpt" ? collectsApp("chatgpt", unitApp) : spec.routes.connectionOnly === "chatgpt";
+    const canReadDirect = warn && viaDirect && await canReadDirectNow(await memberAiConnectorsPolicy());
+    const connectionOnly = connectionOnlyFor(connectionOnlyOf(spec, canReadDirect), provider);
+    const canCollect = provider === "claude" || canReadDirect;
     const warning = warn ? memberRouteReenabledWarning(spec.label, provider, unitApp === app || connectionOnly ? null : connectorOfApp(unitApp), canCollect, connectionOnly) : null;
     return { ok: true, app, provider, enabled: input.enabled, changed, ...(warning ? { warning } : {}) };
   },

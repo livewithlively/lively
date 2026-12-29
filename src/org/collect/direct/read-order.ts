@@ -10,9 +10,13 @@ import {
 } from "../collect-plan.js";
 import {
   gmailMailbox, gmailSearchPage, isGmailSearch, parseGmailMessages, parseNotionFetch, parseNotionList, parseSlackChannelList, parseSlackChannelMessages, parseSlackSearch,
-  parseSlackThread, type Capture,
+  parseSlackThread, readCapture, type Capture,
 } from "../connector-parse.js";
 import { PLANNED_LINKS_PER_RUN, SAME_APP_LINKS_PER_UNIT, extractAppLinks, plannedLinkInstruction, type AppLink } from "../link-plan.js";
+import {
+  OUTLOOK_SKIP_FOLDERS, outlookMailbox, outlookNextArgs, outlookPlan, outlookProbeArgs, outlookSearchArgs, parseOutlookMessage, parseOutlookSearch,
+  type OutlookHit, type OutlookMsg,
+} from "../outlook-parse.js";
 import type { CollectProvider } from "../run-provider.js";
 import { AppStop, type ReadIo, type ReadResult } from "./access.js";
 import { OVERSIZE_RESULT, type FailCode } from "./channel.js";
@@ -22,7 +26,7 @@ const SLACK_LIST_PAGES = 20, NOTION_LIST_PAGES = 10;
 
 /** 쪽을 끝까지(상한까지) 넘긴다 — first 는 이미 부른 첫 쪽. next 가 다음 쪽 값을 주지 않거나 같은 값이 되풀이되면 멈춘다. */
 async function pages(io: ReadIo, app: string, tool: string, args: Record<string, unknown>, o: {
-  cursor: string; max: number; first?: ReadResult; next: (cap: Capture) => string | null | undefined;
+  cursor: string | ((value: string) => Record<string, unknown>); max: number; first?: ReadResult; next: (cap: Capture) => string | null | undefined;
 }): Promise<{ caps: Capture[]; failure: FailCode | null }> {
   const caps: Capture[] = [];
   const seen = new Set<string>();
@@ -33,7 +37,7 @@ async function pages(io: ReadIo, app: string, tool: string, args: Record<string,
     const cur = o.next(r.capture);
     if (!cur || seen.has(cur) || n >= o.max) return { caps, failure: null };
     seen.add(cur);
-    r = await io.call(app, tool, { ...args, [o.cursor]: cur });
+    r = await io.call(app, tool, { ...args, ...(typeof o.cursor === "string" ? { [o.cursor]: cur } : o.cursor(cur)) });
   }
 }
 
@@ -141,6 +145,64 @@ async function chatgptGmailUnit(io: ReadIo, u: PlannedUnit, noteRead: NotePrimar
   for (const id of new Set(found.caps.flatMap((c) => gmailSearchPage(c).threads.flatMap((t) => t.msgs)))) await io.call("gmail", "read_email", { message_id: id });
 }
 
+// ── 아웃룩(#6921) ────────────────────────────────────────────────────────────
+
+/** 메일함 주소를 주는 도구가 따로 있다. 저장 단계도 이 원문으로 메일함을 다시 본다(harvestUnits). */
+async function outlookBox(io: ReadIo, mailbox: string | null): Promise<void> {
+  const r = await io.call("outlook", "get_me", {}, { hold: true });
+  if (r.code === "blocked" || r.code === "tool-missing") throw new AppStop(r.code);
+  checkBox(r.capture ? outlookMailbox(r.capture) : null, mailbox);
+  io.keep(r);
+}
+
+/** 전체 검색 → (비었으면) 확인 검색 · (있으면) 받지 않는 폴더 검색 → 남은 메일을 하나씩 연다. 무엇을 더 묻고 여는지는 저장 단계와 같은 함수가 정한다. */
+async function outlookUnit(io: ReadIo, u: PlannedUnit, noteRead: NotePrimaryRead): Promise<void> {
+  const searches: Capture[] = [], failed: Capture[] = [];
+  const search = async (folder?: string): Promise<FailCode | null> => {
+    const r = await pages(io, "outlook", "outlook_email_search", outlookSearchArgs(u, folder), {
+      cursor: outlookNextArgs, max: PAGES_PER_UNIT, next: (c) => parseOutlookSearch(c).outCursor,
+    });
+    searches.push(...r.caps);
+    return r.failure;
+  };
+  const once = async (args: Record<string, unknown>): Promise<OutlookHit[]> => {
+    const r = await io.call("outlook", "outlook_email_search", args);
+    if (r.capture) { searches.push(r.capture); return parseOutlookSearch(r.capture).hits; }
+    const c = readCapture(r.file);
+    if (c) failed.push(c);
+    return [];
+  };
+  const open = async (h: OutlookHit): Promise<OutlookMsg | null> => {
+    const r = await io.call("outlook", "read_resource", { uri: h.uri });
+    return r.capture ? parseOutlookMessage(r.capture) : null;
+  };
+  const failure = await search();
+  const pagesRead = searches.map(parseOutlookSearch);
+  noteRead(failure ?? (pagesRead.some((p) => p.wellFormed) ? null : "other"));
+  if (failure || pagesRead.some((p) => !p.wellFormed)) return;
+  if (!pagesRead.some((p) => p.hits.length)) { await once(outlookProbeArgs()); return; }
+  let plan = outlookPlan(u, searches, failed);
+  if (!plan.sorted) {
+    for (const folder of OUTLOOK_SKIP_FOLDERS) if (await search(folder)) return;
+    //  폴더 검색의 답을 믿어도 되는지 — 폴더마다의 확인, 그다음 없는 이름의 확인(많아야 두 번 묻는다).
+    for (let n = 0; n < 2; n++) {
+      plan = outlookPlan(u, searches, failed);
+      for (const args of plan.ask) await once(args);
+    }
+    plan = outlookPlan(u, searches, failed);
+  }
+  let read = 0, lost = 0;
+  for (const h of plan.open) if (await open(h)) read++; else lost++;
+  const folderOf = async (hits: readonly OutlookHit[]): Promise<boolean> => {
+    for (const h of hits) { const m = await open(h); if (m) read++; if (m?.folderId) return true; }
+    return false;
+  };
+  //  구간 안의 지운 메일이 안 열리면 그 폴더의 다른 메일로 폴더 id 를 안다.
+  for (const s of plan.samples) if (!await folderOf(s.hits)) await folderOf((await once(outlookProbeArgs(s.folder))).filter((h) => !s.hits.some((x) => x.key === h.key)));
+  //  하나도 안 열렸으면 그 메일 탓인지 열기가 고장인지 모른다 — 구간 밖의 메일을 하나 열어 가른다(저장하지 않는다).
+  if (lost && !read) for (const h of await once(outlookProbeArgs())) if (!plan.open.some((x) => x.key === h.key) && await open(h)) break;
+}
+
 // ── 목록 실행 ────────────────────────────────────────────────────────────────
 
 /** ingestListing과 같은 원문 판정으로 목록 실행의 성패를 가린다. */
@@ -170,6 +232,8 @@ export async function readListing(io: ReadIo, provider: CollectProvider, app: st
       firstFailure ??= result.failure;
     }
     requireParsedListing(app, caps, firstFailure);
+  } else if (app === "outlook") {
+    await outlookBox(io, mailbox);
   } else if (provider === "chatgpt") {
     await chatgptBox(io, mailbox);
   } else {
@@ -227,6 +291,7 @@ export async function readUnits(io: ReadIo, provider: CollectProvider, plan: Col
       }
       //  메일함 단위의 ref 는 메일함 주소다 — 그 사람의 것이 아니면 부르지도 않는다.
       if (u.ref.toLowerCase() !== o.mailbox) throw new AppStop("mailbox");
+      if (u.app === "outlook") { await outlookBox(io, o.mailbox); return outlookUnit(io, u, noteRead); }
       if (provider === "claude") return claudeGmailUnit(io, u, o.mailbox, noteRead);
       await chatgptBox(io, o.mailbox);
       return chatgptGmailUnit(io, u, noteRead);

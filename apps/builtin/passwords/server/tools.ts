@@ -168,8 +168,8 @@ const browserFillSecret: Capability = {
     }
     //  (#6211) 명령이 갈 컴퓨터를 먼저 본다 — 그 컴퓨터에서 넣을 수 없는 로그인이면 화면에 보내기 전에 «어느 컴퓨터에서» 를 알려 준다.
     //   모르면 판정하지 않고 종전대로 화면(데스크톱 앱)이 판정한다 — 옛 화면이라 열쇠 번호를 안 알렸거나, 고를 컴퓨터가 없거나,
-    //   이 세션의 컴퓨터가 방금 끊겨 다시 붙기를 기다리는 중일 때(pick 이 null — 그 뒤 하나 남은 컴퓨터로 옮겨 가도 앱이 제 파일로 거절한다).
-    const target = lively.browser.pick(member, session, input.computer ?? null);
+    //   이 세션의 컴퓨터가 방금 끊겨 다시 붙기를 기다리는 중일 때(pick 이 null).
+    const target = await lively.browser.pick(member, session, input.computer ?? null);
     const verdict = fillPlace(item, target, devices.map((d) => d.key_id), lively.browser.computers(member), new Map(devices.map((d) => [d.key_id, d.label])));
     if (verdict) await refuse(409, verdict.reason, verdict.message);
     let relayArgs: Record<string, unknown>;
