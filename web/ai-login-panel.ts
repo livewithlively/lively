@@ -519,7 +519,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     const failEl = el('p', { class: 'ob-gs-fail', role: 'alert', hidden: true });
     const sInst = step(APP_GUIDE.install, prep, inst);
     const sLogin = step(APP_GUIDE.login(brand), loginRow, twice);
-    const sAllow = step(APP_GUIDE.allow, el('span', { class: 'ob-gs-hint', text: APP_GUIDE.allowDo }));
+    const sAllow = step(APP_GUIDE.allow, el('span', { class: 'ob-gs-hint', say: APP_GUIDE.allowDo }));
     let round = { index: 1, total: 1 };
     let pctNow: number | null = null;
     /** 지금 단계를 칸에 적고 위로 알린다(머리말 AiLoginPhase). 밀린 앞 로그인(live 거짓)은 알리지 않는다. */

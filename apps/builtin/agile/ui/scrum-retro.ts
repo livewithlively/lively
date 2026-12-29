@@ -12,7 +12,7 @@
 //  CSS 는 agile.css — 모든 이름에 aj- 가 붙는다(h() 가 붙인다). 색은 3판 토큰만.
 /* eslint-disable @typescript-eslint/no-explicit-any, no-var */
 import { api as netApi, deviceStore, loadPeopleAvatars, onPeopleChanged, personDisplayName, personFace, state } from '@lively/shell';
-import { toast as shellToast, touchOnly, touchText } from '@lively/ui';
+import { sayPlain, toast as shellToast, touchOnly, touchText } from '@lively/ui';
 import { scrumSlackControls } from './slack-publish.js';
 import {
   C_SIM, KPT_SECS, SIM,
@@ -511,7 +511,7 @@ function ListEditor(o?: any) {
     var it = items[i], ta = taAt(i); if (!ta) return;
     var ph = '';
     if (!it.t) { if (items.length === 1) ph = o.placeholder || ''; else if (doc.activeElement === ta) ph = o.rowHint || ''; }
-    if (ta.placeholder !== ph) ta.placeholder = ph;
+    ph = sayPlain(ph); if (ta.placeholder !== ph) ta.placeholder = ph;
   }
   function updateRow(row?: any, it?: any, i?: any) {
     row.dataset.i = i;

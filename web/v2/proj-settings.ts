@@ -8,7 +8,7 @@
 //  저장은 **손대면 곧바로** — 이름·상태는 고른 그 자리에서, 본문은 타자가 멎으면(1.2s) 자동으로.
 //  '적용'도 '[본문 저장]'도 두지 않는다(#1719 원준 2026-08-21): 한 창 안에서 어떤 칸은 즉시 남고
 //  어떤 칸만 버튼을 요구하면 규칙이 둘로 갈린다 — 사람은 버튼을 못 보고 창을 닫고, 쓴 글이 사라진다.
-import { api, el, toast } from '../core.js';
+import { api, el, sayPlain, toast } from '../core.js';
 import { clearUnsaved, keepUnsaved } from './unsaved-store.js';   // #4084 — 창이 닫힌 뒤 실패한 본문 저장의 글을 글칸 밖에
 import { autoSaveCore } from '../lib/autosave.js';
 import { pnIcon } from './panes-parts.js';
@@ -139,7 +139,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
 
   // ── 할 일 ──
   const taskList = el('div', { class: 'pn-set-tasks' });
-  const taskIn = el('input', { class: 'pn-set-tin', type: 'text', enterkeyhint: 'done', placeholder: touchText('할 일을 적고 [완료]를 누르세요.', '할 일을 적고 Enter를 누르세요.'), 'aria-label': '새 할 일' }) as HTMLInputElement;
+  const taskIn = el('input', { class: 'pn-set-tin', type: 'text', enterkeyhint: 'done', placeholder: sayPlain(touchText('할 일을 적고 [완료]를 누르세요.', '할 일을 적고 Enter를 누르세요.')), 'aria-label': '새 할 일' }) as HTMLInputElement;
   taskIn.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || e.isComposing) return;
     const name = taskIn.value.trim();
@@ -187,7 +187,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
   //  보내고 나면 창을 닫고 아카이브 화면으로 — 사라진 것이 어디로 갔는지 바로 보여 준다.
   const archived = !!p.archived_at;
   const archBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: archived ? '보관 해제' : '보관',
-    title: archived ? '원래 위치(사이드바, 보드)로 되돌립니다' : '사이드바와 보드에서 빼고 [지난 세션]의 [보관한 프로젝트]로 옮깁니다' }) as HTMLButtonElement;
+    title: archived ? '원래 위치(사이드바, 보드)로 되돌립니다' : '사이드바와 보드에서 빼고 ‘지난 세션’의 ‘보관한 프로젝트’로 옮깁니다' }) as HTMLButtonElement;
   archBtn.onclick = () => {
     void (async () => {
       if (!archived && !await confirmProjectArchive({ name: String(p.name || ''), liveN: 0 })) return;

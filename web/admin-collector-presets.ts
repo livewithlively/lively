@@ -124,7 +124,7 @@ function presetForm(p: any | null, builtin: any[], reload: () => void, privateNe
   const S = 'width:100%;padding:7px 9px;font:inherit;box-sizing:border-box';
   const F = (label: string, hint: string | null, ctrl: any) => el('div', { class: 'ctx-field' },
     el('div', { class: 'field-label', text: label }),
-    hint ? el('p', { class: 'admin-hint ctx-field-hint', text: hint }) : null, ctrl);
+    hint ? el('p', { class: 'admin-hint ctx-field-hint', say: hint }) : null, ctrl);
   const cfg = (p?.driverConfig ?? {}) as any;
   const map = (cfg.map ?? {}) as any;
   const publicOnly = privateNet ? '' : PUBLIC_ONLY;

@@ -9,7 +9,7 @@
 //   ② 키보드 먼저 — 열리면 검색칸에 초점, 치면 거르고 Enter 로 연다. ↓ 로 타일에 들어가 화살표로 옮긴다(⊞ 와 같은 손).
 //  이미 열린 앱(여러 개 띄울 수 있는 것)은 타일 모서리 ＋ 배지 = 하나 더 · 아래 회색 점 = 지금 열려 있음(⊞ 의 점 문법).
 //  떠 있는 자리 · 바깥 누름 · Esc 닫기는 anchoredPopover(lib/overlay)가 한다 — 판의 모양만 여기서.
-import { anchoredPopover, el } from '../core.js';
+import { anchoredPopover, el, sayInto } from '../core.js';
 import { appMatches, appRank } from '../lib/app-match.js';
 import { pnIcon } from './panes-kit.js';
 
@@ -70,7 +70,7 @@ export function openAppDrawer(anchor: HTMLElement, o: DrawerOpts): DrawerHandle 
       const it = shown[i];
       input.setAttribute('aria-activedescendant', tiles[i].id);
       descN.textContent = it.more ? `${it.name} 하나 더` : it.name;
-      descT.textContent = it.more ? MORE_HINT : it.hint;
+      sayInto(descT, it.more ? MORE_HINT : it.hint);
     } else {
       input.removeAttribute('aria-activedescendant');
       const q = input.value.trim();

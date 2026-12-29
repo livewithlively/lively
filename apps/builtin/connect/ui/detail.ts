@@ -368,7 +368,7 @@ function actRow(a: ActRow): HTMLElement {
 function setRow(label: string, note: string, body: Node[], hint = ''): HTMLElement {
   return el('div', { class: 'cn-set' },
     el('span', { class: 'cn-set-lb' }, el('b', { text: label }), ...(note ? [el('i', { text: note })] : [])),
-    el('span', { class: 'cn-set-bd' }, ...body, ...(hint ? [el('span', { class: 'cn-set-hint', text: hint })] : [])));
+    el('span', { class: 'cn-set-bd' }, ...body, ...(hint ? [el('span', { class: 'cn-set-hint', say: hint })] : [])));
 }
 
 /** 세그먼트 — 주기·기간처럼 «하나만 고르는» 값. 값은 opts 의 id. */
@@ -645,7 +645,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     //  #4211 — 연결 **전에** 관리자 링크를 곁에 둔다. 회사 계정은 Microsoft 화면에서 막히고 이 화면으로 안 돌아오는 일이 많다.
     readActs.appendChild(el('div', { style: 'flex:1 1 100%' }, outlookAdminConsentBox(null, { app: svc.key })));
   } else if (spec && (spec.help || spec.docUrl) && !account) {
-    readActs.appendChild(el('span', { class: 'h', style: 'margin-left:0', text: String(spec.help || '') }));
+    readActs.appendChild(el('span', { class: 'h', style: 'margin-left:0', say: String(spec.help || '') }));
     if (spec.docUrl) readActs.appendChild(el('a', { class: 'btn btn-ghost btn-sm', href: spec.docUrl, target: '_blank', rel: 'noopener noreferrer', glyph: '발급 페이지 열기 ↗' }));
   }
   //  #4970 — 깃허브·깃랩은 개인 토큰 칸이 **늘** 있어야 한다. 깃랩은 계정 로그인 토큰으로는 자료를 못 읽고(수집은 read_api 개인 토큰),
@@ -876,7 +876,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     ...(arrived ? [arrived] : []),
     el('div', { class: 'cn-head' }, svcTile(svc.key, svc.label, st === 'on'),
       el('div', { class: 'cn-head-tt' }, el('h1', { class: 'v2-title', text: svc.label }),
-        el('p', { class: 'v2-desc', style: 'margin-top:4px', text: String((svc as any).blurb || '') }))),
+        el('p', { class: 'v2-desc', style: 'margin-top:4px', say: String((svc as any).blurb || '') }))),
     //  ══ (#5999 결정 4) 화면은 둘이다 — ① 연결(한 번) ② 켜고 끄기. 나머지는 «더 보기» 에 접는다 ══
     //   종전엔 «연결하는 길» · «연결 두 가지» · «가져올 자료 정하기» · «보는 사람» 넷이 늘 펼쳐져, 처음 온 사람이 무엇부터 할지 찾아야 했다.
     ...(parts?.connect ? [el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, sectHead('1', '연결', '한 번만 하면 됩니다'), parts.connect)] : []),
