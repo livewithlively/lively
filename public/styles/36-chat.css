@@ -260,6 +260,16 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
 .sc-wait[hidden] { display: none; }
 .sc-wait-t { font-size: 13px; color: var(--ink); line-height: 1.5; min-width: 0; flex: 1; }
 .sc-wait-acts { display: inline-flex; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+/* #6999 — 로그인이 끊겨 AI 가 꺼졌을 때의 카드(web/session-login-bar.ts). 안내 줄의 모양 그대로이고, 로그인을 누르면 그 아래에 로그인 칸이 펼쳐진다. */
+.sc-login { flex-wrap: wrap; }
+.sc-login-body { flex: 1 1 100%; min-width: 0; max-height: min(60vh, 480px); overflow-y: auto; }
+.sc-login-body[hidden] { display: none; }
+.sc-login-body > * { max-width: 600px; box-sizing: border-box; }
+.sc-login-body .aiacct-login { margin: 2px 0 4px; }
+.sc-login-body .cnh-remote-head { display: grid; gap: 4px; padding: 16px 20px 0; }
+.sc-login-body .cnh-remote-head > * { margin: 0; }
+.sc-login-note { margin: 0 0 4px; font-size: 13px; line-height: 1.5; color: var(--ink-sub); }
+@media (max-width: 640px) { .sc-login .sc-wait-t { flex: 1 1 calc(100% - 24px); } }
 /* #4695 T5 — 하네스를 끄기 전에 남긴 «답을 기다리던 질문» 카드. 확인 대기 줄(.sc-wait)의 모양을 그대로 쓰고 질문·선택지만 더한다. */
 .sc-stopq { align-items: flex-start; }
 .sc-stopq-item { margin-top: 6px; }

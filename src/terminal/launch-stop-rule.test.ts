@@ -34,7 +34,8 @@ const ALIVE = "echo SHELL_ALIVE\n";   // 폴백 셸이 떴을 때만 실행된�
 //  ⚠ #4783 — 런처는 하네스가 끝나면 **이 세션의 자격으로 게이트웨이에 보고한다**(report). 시험을 세션 안(웹 터미널)에서 돌리면 부모의
 //   LIVELY_SESSION_ID·LIVELY_TOKEN 이 그대로 물려 와서 **이 시험을 돌린 세션 자신을 «끝남» 으로 적는다**. 그래서 세션 env 를 걷고,
 //   HOME 도 빈 자리로 둔다(~/.lively/gateway-url · 세션 토큰 파일을 실제 것으로 읽지 않게). 보고를 보는 시험은 가짜 curl 로 따로 준다.
-const SESSION_ENV = new Set(["LIVELY_SESSION_ID", "LIVELY_TOKEN", "LIVELY_GATEWAY_URL", "LVLY_TENANT_SLUG"]);
+//   tmux 판도 물려주지 않는다 — 런처가 판의 글을 읽으므로(#6999 login_lost) 시험을 돌린 세션의 화면이 결과를 바꾼다.
+const SESSION_ENV = new Set(["LIVELY_SESSION_ID", "LIVELY_TOKEN", "LIVELY_GATEWAY_URL", "LVLY_TENANT_SLUG", "TMUX", "TMUX_PANE"]);
 const BASE_ENV: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => !SESSION_ENV.has(k) && v !== undefined)) as Record<string, string>;
 const HOME0 = join(dir, "home0");
 mkdirSync(HOME0, { recursive: true });
@@ -99,6 +100,45 @@ test("L4b ②→① 새 대화가 한동안 돌다 죽으면 셸 없이 끝낸�
   assert.deepEqual(argsLines(r.out), ["ARGS:--resume c-1", "ARGS:"]);
   assert.equal(r.code, 4);
   assert.doesNotMatch(r.out, /SHELL_ALIVE/);
+});
+/** 판에 남은 글을 돌려주는 가짜 tmux. 무엇으로 불렸나를 파일에 적는다. null 이면 tmux 가 실패한다. */
+function fakeTmux(name: string, pane: string | null): { env: Record<string, string>; calls: () => string[] } {
+  const bin = join(dir, `tmux-${name}`), log = join(bin, "calls");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "pane"), pane ?? "");
+  writeFileSync(join(bin, "tmux"), `#!/bin/sh\necho "$*" >> '${log}'\ncase "$1" in capture-pane) ${pane === null ? "exit 1" : `cat '${join(bin, "pane")}'`};; esac\n`);
+  chmodSync(join(bin, "tmux"), 0o755);
+  return { env: { PATH: `${bin}:${process.env.PATH}`, TMUX_PANE: "%7" }, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []) };
+}
+//  #6999 — 로그인이 끊긴 codex 도 1 로 끝난다. 그때 새 대화로 바꾸면 그것도 죽고, 하던 대화만 화면에서 사라졌다. 글은 codex 0.180.0 에서 실제로 받은 것이다.
+test("L12 이어 열기가 로그인 탓에 죽으면 새 대화로 바꾸지 않는다 — 안내 + 셸", () => {
+  const h = fakeHarness("login-lost", { resumeRc: 1, rc: 0 });
+  for (const [i, text] of [
+    "Error loading configuration: Failed to load cloud config bundle (workspace-managed policies).",
+    "Error: account/read failed: account/read failed: workspace routing discovery unauthorized (401) (code -32603)",
+    "Your access token could not be refreshed. Please log out and sign in again.",
+  ].entries()) {
+    const t = fakeTmux(`lost-${i}`, `${text}\n`), r = run(stop(h, ["--resume", "c-1", "--model", "m"], 2, "codex"), t.env);
+    assert.deepEqual(argsLines(r.out), ["ARGS:--resume c-1 --model m"], text);
+    assert.doesNotMatch(r.out, new RegExp(RETRY));
+    assert.match(r.out, /SHELL_ALIVE/, "사람이 원인을 읽을 자리는 남는다");
+    assert.ok(t.calls().some((c) => /^capture-pane .*-t %7/.test(c)), "[배선] 이 판의 글을 읽었다");
+  }
+});
+test("L13 대화를 못 찾아 죽었거나 · 판의 글을 읽을 수 없으면 종전대로 새 대화로 한 번 더 띄운다", () => {
+  const h = fakeHarness("not-found", { resumeRc: 1, rc: 0 });
+  const envs: Array<[string, Record<string, string>]> = [
+    ["못 찾음(codex)", fakeTmux("nf1", "ERROR: No saved session found with ID 01a2f401-3c52-7083-8e77-fe95c8f0c14e.\n").env],   // 대화 번호 안의 401 은 오류가 아니다
+    ["못 찾음(claude)", fakeTmux("nf2", "No conversation found with session ID: 1401b\n").env],
+    ["빈 화면", fakeTmux("empty", "").env], ["tmux 실패", fakeTmux("fail", null).env], ["판 번호 없음", { TMUX_PANE: "" }],
+  ];
+  for (const [name, env] of envs) assert.deepEqual(argsLines(run(stop(h, ["--resume", "c-1"], 2, "codex"), env).out), ["ARGS:--resume c-1", "ARGS:"], name);
+});
+test("L14 새로 연 판이 로그인 탓에 죽은 것은 종전 그대로다 — 한 번만 띄우고 안내 + 셸", () => {
+  const h = fakeHarness("login-lost-new", { resumeRc: 0, rc: 1 });
+  const r = run(stop(h, ["--model", "m"], 0, "codex"), fakeTmux("new", "Failed to load cloud config bundle\n").env);
+  assert.deepEqual(argsLines(r.out), ["ARGS:--model m"]);
+  assert.match(r.out, /SHELL_ALIVE/);
 });
 test("L5 새 대화로 연 세션(이어 열기 인자 0)이 곧바로 죽으면 다시 띄우지 않고 안내 + 셸", () => {
   const h = fakeHarness("new-dead", { resumeRc: 0, rc: 1 });

@@ -173,8 +173,13 @@ async function sh(osUser: string | null, script: string): Promise<string> {
 async function spawnAt(user: LivelyUser | null, osUser: string | null, seatKey: string, script: string): Promise<string> {
   if (!user || !sessionExecConfigured()) return sh(osUser, script);
   const sid = await ensureHarnessSeat(user, seatKey);
+  return (await runInSessionSh(sid, script)) ?? sh(osUser, script);   // 중계가 갑자기 빠졌으면 종전 자리로 접는다
+}
+
+/** 이미 떠 있는 그 세션의 컨테이너에서 셸 한 벌을 돌린다. 세션 컨테이너가 없는 배포면 null. */
+export async function runInSessionSh(sid: string, script: string): Promise<string | null> {
   const argv = sessionSpawnArgv(sid, ["sh", "-c", script]);
-  if (!argv.length) return sh(osUser, script);   // 중계가 갑자기 빠졌다 — 종전 자리로 접는다
+  if (!argv.length) return null;
   return new Promise((resolve, reject) => {
     const p = spawn(argv[0], argv.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
     let out = ""; let err = "";

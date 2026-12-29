@@ -31,9 +31,9 @@ import { withPreissuedIdentity } from "./node-session-preissue.js";   // #4135 �
 import { autoTrustWorkspace } from "./session-create-guards.js";
 import { mirrorNodeSession } from "./node-session-state.js";   // #1791 — 노드 세션 desired-state(정본 = DB, 게이트웨이가 쓴다)
 import { chatIoCaps } from "./harness-io/adapter.js";           // #1746 — 하네스별 대화창 능력(읽기·승인)
-import { getNode } from "../node/store.js";
+import { getNode, type OrgNode } from "../node/store.js";
 import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
-import { ensureGuestAwake } from "../node/guest.js";   // #6707 고객 기기의 격리 실행 환경
+import { ensureGuestAwake, guestOf } from "../node/guest.js";   // #6707 고객 기기의 격리 실행 환경
 import { nodeRpc, nodeSupports, nodeOnline, isSelfNode, nodeAgentStale } from "../node/registry.js";
 import type { NodeOp } from "../node/protocol.js";
 import { nodeOfflineNote } from "../node/offline-note.js";      // #1849 — 오프라인 원인 추정 한 문장
@@ -227,12 +227,20 @@ export async function requireCreatableNode(requesterId: string, nodeId: string):
   // #1849 — 새 세션을 못 여는 것도 같은 뿌리다(실측: 사용자는 "세션도 안 열림"으로 겪었다).
   //  왜 오프라인인지 추정이 서면 함께 말한다 — 이 자리가 사용자가 실제로 막히는 지점이다.
   //  #6707 — 격리 실행 환경은 쓰지 않으면 꺼 둔다. 그 기기의 앱에 깨워 달라고 하고 붙을 때까지 기다린다.
-  //  #6745 — 거기서 여는 세션도 중앙에 해 둔 AI 로그인을 쓴다. 토큰이 끝나 가면 여기서 새로 받아 둔다.
-  if (await ensureGuestAwake(n)) { await (await import("../ai-accounts/guest-login.js")).guestLogins().then((g) => g.beforeSession(n.id, n.owner_member)); return; }
+  if (await ensureGuestAwake(n)) { await lendLogins(n); return; }
   if (!nodeOnline(nodeId)) {
     const extra = await nodeOfflineNote(nodeId).catch(() => null);
     throw new HttpError(409, "노드가 오프라인입니다(에이전트 연결 대기)" + (extra ? `\n\n${extra}` : ""));
   }
+}
+
+/**
+ * 격리 실행에 세션을 띄우기 직전에 부른다. 거기서 도는 세션도 중앙에 해 둔 AI 로그인을 쓴다(#6745) — 토큰이 끝나 가면 새로 받아 두고, 방금 다시
+ *  로그인했으면 그것이 간 다음에 돌아온다(#6999: 끊긴 로그인으로 켜진 코덱스는 곧바로 꺼진다). 격리 실행이 아니면 아무것도 하지 않는다. 못 줘도 던지지 않는다.
+ */
+export async function lendLogins(n: OrgNode | null | undefined): Promise<void> {
+  if (!n || !guestOf(n.guest)) return;
+  await (await import("../ai-accounts/guest-login.js")).guestLogins().then((g) => g.beforeSession(n.id, n.owner_member));
 }
 
 /** 원격 ExecutionHost에는 조직 DB가 없다. 게이트웨이가 앱 권한·토큰·자산을 확정해 내부 봉투로 넘긴다. */
