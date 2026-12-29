@@ -160,7 +160,7 @@ function quickAdd(cycleId: number | null, placeholder: string, extra: Record<str
   const btns = el('div', { class: 'aj-pl-addbtns' }, more2, go2) as HTMLElement;
   btns.hidden = true;
   //  단추를 먼저 보이거나 숨긴 뒤 높이를 잰다 — 순서가 바뀌면 글 칸 폭이 달라져 첫 줄이 잘린다.
-  const fit = (): void => { btns.hidden = !input.value.trim(); input.style.height = 'auto'; input.style.height = `${input.scrollHeight}px`; };
+  const fit = (): void => { btns.hidden = !input.value.trim(); input.style.height = 'auto'; input.style.height = input.value ? `${input.scrollHeight}px` : ''; };
   input.addEventListener('input', () => {
     //  붙여 넣은 글의 줄바꿈은 빈칸 하나로 — 항목은 한 줄이다.
     if (/[\r\n]/.test(input.value)) input.value = input.value.replace(/\s*[\r\n]+\s*/g, ' ');

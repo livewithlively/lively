@@ -211,20 +211,24 @@ export function menuPop<T>(anchor: HTMLElement, items: Array<{ value: T; label: 
 }
 
 // ── 시간 막대 ─────────────────────────────────────────────────────────────
-const W = 1200, GUT = 52, PADR = 44, Y = { c: 22, d: 60 } as const, HH = 100;
+const GUT = 52, PADR = 44, Y = { c: 22, d: 60 } as const, HH = 100;
+/** 그리는 폭 — svg 는 화면 폭에 맞춰 줄어든다. 좁은 화면에서 1200 을 줄이면 11px 글자가 7px 로 찍히므로 처음부터 좁게 그린다(#6920). */
+const drawW = (): number => (innerWidth <= 900 ? 600 : 1200);
 
 /** 하루 — 실행마다. 겹칠 때 읽히는 순서로(바뀐 것 없음 → 바뀐 실행 → 실패). 오늘이면 «지금» 선. */
 export function dayTimeline(runs: AutoRun[], d0: number, onRun: (r: AutoRun) => void): HTMLElement {
+  const W = drawW();
   const now = Date.now(), end = addDays(d0, 1);
   const lastT = end > now ? now + 4 * MIN : end;
   const first = runs.length ? Math.max(d0, Math.min(...runs.map((r) => r.t)) - 20 * MIN) : d0;
   const from = Math.min(first, lastT - 6 * 36e5);
   const x = (t: number): number => GUT + ((t - from) / Math.max(1, lastT - from)) * (W - GUT - PADR);
   const svg: SVGElement = sv('svg', { viewBox: `0 0 ${W} ${HH}`, role: 'img', 'aria-label': mdw(d0) + ' 자동 실행' });
-  const hr = 36e5;
+  const hr = 36e5, sparse = x(hr) - x(0) < 28;   // 칸이 좁으면 시각은 짝수 시에만 적는다 — 옆 글자와 붙는다
   for (let t = Math.ceil(from / hr) * hr; t <= lastT; t += hr) {
-    const gx = x(t);
-    svg.append(sv('line', { class: 't-grid', x1: gx, x2: gx, y1: 6, y2: HH - 22 }), sv('text', { class: 't-axis', x: gx, y: HH - 6, 'text-anchor': 'middle' }, new Date(t).getHours() + '시'));
+    const gx = x(t), h = new Date(t).getHours();
+    svg.append(sv('line', { class: 't-grid', x1: gx, x2: gx, y1: 6, y2: HH - 22 }));
+    if (!sparse || h % 2 === 0) svg.append(sv('text', { class: 't-axis', x: gx, y: HH - 6, 'text-anchor': 'middle' }, h + '시'));
   }
   const byId = new Map(runs.map((r) => [r.key, r]));
   for (const k of ['c', 'd'] as const) {
@@ -261,6 +265,7 @@ export function dayTimeline(runs: AutoRun[], d0: number, onRun: (r: AutoRun) => 
 
 /** 여러 날 — 날마다 점 하나. 크기 = 그 기간 안에서 가장 바쁜 날 대비 √(면적이 양에 비례) · 칸 폭을 넘지 않게. 주말은 옅게. */
 export function daysTimeline(days: DayAgg[], from0: number, to0: number, onDay: (d0: number) => void): HTMLElement {
+  const W = drawW();
   const nDays = Math.round((to0 - from0) / DAY) + 1;
   const end = addDays(to0, 1);
   const x = (t: number): number => GUT + ((t - from0) / (end - from0)) * (W - GUT - PADR);
@@ -369,7 +374,8 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
     seg.querySelectorAll('button').forEach((b) => b.classList.toggle('is-on', b.getAttribute('data-p') === st.period));
     paintSeg();
     const r = relDay(st.end);
-    lbl.replaceChildren(document.createTextNode(st.period === 'day' ? mdw(st.end) : md(s) + ' – ' + md(st.end)));
+    const d1 = innerWidth <= 640 ? sd : md;   // 휴대폰에서는 「12월 23일 – 12월 29일」 이 양쪽 화살표를 덮는다
+    lbl.replaceChildren(document.createTextNode(st.period === 'day' ? mdw(st.end) : d1(s) + ' – ' + d1(st.end)));
     if (st.period === 'day' ? !!r : st.end === t0) lbl.append(el('small', { text: st.period === 'day' ? r! : '오늘까지' }));
     next.disabled = st.end >= t0;
     prev.disabled = addDays(s, -1) < addDays(t0, -(KEEP_DAYS - 1));
