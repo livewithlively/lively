@@ -27,7 +27,10 @@ final class LivelyDockController: UITabBarController, UITabBarControllerDelegate
         }
         view.backgroundColor = .clear
         view.isHidden = true
-        tabBar.tintColor = UIColor(red: 22.0 / 255, green: 199.0 / 255, blue: 154.0 / 255, alpha: 1)
+        let mint = UIColor(red: 22.0 / 255, green: 199.0 / 255, blue: 154.0 / 255, alpha: 1)
+        tabBar.tintColor = mint
+        // A vertical tab bar ignores the bar's own tint and takes the controller's, which was system blue.
+        view.tintColor = mint
         tabBarMinimizeBehavior = .never
     }
 
