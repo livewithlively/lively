@@ -95,7 +95,6 @@
 @media (max-width: 900px) {
   .v2-trash-know { flex-direction: column; align-items: stretch; }
   .v2-trash-klist { width: auto; max-width: none; max-height: 300px; overflow-y: auto; }
-  .v2-trash .v2-bin-top { flex-wrap: wrap; }
 }
 
 /* 폰 — 셸의 고른 알약 효과(lib/selection-motion.ts) 위에서 글자색을 지킨다 */
