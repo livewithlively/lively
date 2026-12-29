@@ -24,6 +24,7 @@ import { memberExecConfigured } from "./terminal-isolation.js";   // #2148 — �
 import { execTopology } from "../exec-topology.js";   // #4067 — 세션 이미지의 하네스 목록(설치 판정을 자리 없이)
 import { roots, HARNESSES } from "./catalog.js";
 import { getOpt } from "./tmux-exec.js";
+import { perTenantState } from "../org/tenant-context.js";
 import { loadDesiredOne } from "../sessions/session-desired.js";
 
 const execFileAsync = promisify(execFile);
@@ -334,7 +335,7 @@ export async function provisionMemberOs(memberId: string): Promise<{ slug: strin
     timeout: 180_000,
     env: { ...process.env, LIVELY_TOKEN: token, MEMBER_NAME: member.display_name || slug, MEMBER_EMAIL: member.email || "" },
     cwd: REPO_ROOT, maxBuffer: 4 * 1024 * 1024,
-  });
+  }).finally(() => forgetMemberOsStatus(memberId));   // 계정만 만들고 뒤에서 실패할 수 있다
   return { slug, osUser: osUsername(slug) };
 }
 
@@ -648,7 +649,32 @@ export function judgeMemberOs(i: {
   return { loggedIn: orphanHome ? null : false, orphanHome };                 // 홈도 없으면 확실히 미로그인
 }
 
-export async function memberOsStatus(memberId: string): Promise<MemberOsStatus> {
+/**
+ * 방금 확인한 로그인 상태(#6820) — 확인 한 번이 도우미 프로그램 둘을 띄우고, 매니지드에서는 그것이 모두 게이트웨이의 CPU 를 쓴다.
+ *  열어 둔 «가져오기» 화면 하나가 8초마다 일곱 번 물었다.
+ *  보여 주기만 하는 화면은 5초 안에 확인한 답을 함께 쓴다(recentMemberOsStatus). 화면이 되묻는 8초보다 짧아, 되물을 때마다 새로 본다.
+ *  로그인을 보고 무엇을 정하는 곳(로그인 확인 · 로그아웃 · 작업 접수)은 memberOsStatus 를 부른다. 늘 새로 보고, 그 답을 다음 화면이 쓴다.
+ *  확인하지 못한 답은 남기지 않는다. 서버가 그 사람의 계정이나 로그인 파일을 바꾸면 forgetMemberOsStatus 로 버린다.
+ */
+const RECENT_LOGIN_MS = 5_000;
+const recentLogins = perTenantState(() => new Map<string, { at: number; out: Promise<MemberOsStatus> }>());   // 구성원 id 는 워크스페이스마다 겹친다
+
+export function recentMemberOsStatus(memberId: string): Promise<MemberOsStatus> {
+  const kept = recentLogins().get(memberId);
+  return kept && performance.now() - kept.at < RECENT_LOGIN_MS ? kept.out : memberOsStatus(memberId);
+}
+
+export function forgetMemberOsStatus(memberId: string): void { recentLogins().delete(memberId); }
+
+export function memberOsStatus(memberId: string): Promise<MemberOsStatus> {
+  const recent = recentLogins(), asked = { at: performance.now(), out: readMemberOsStatus(memberId) };
+  recent.set(memberId, asked);
+  const drop = (): void => { if (recent.get(memberId) === asked) recent.delete(memberId); };
+  asked.out.then((st) => { if (st.loggedIn === null) drop(); }, drop);
+  return asked.out;
+}
+
+async function readMemberOsStatus(memberId: string): Promise<MemberOsStatus> {
   const osUser = osUsername(userSlug({ userId: memberId } as LivelyUser));
   const ready = isolationInfraReady();
   const provisioned = await osUserExists(osUser);
@@ -781,13 +807,18 @@ export async function aiAccountStatus(user: LivelyUser, osSt?: MemberOsStatus,
   return out;
 }
 
+/** 보여 주기만 하는 화면이 읽는 AI 계정 목록 — 로그인은 5초 안에 확인한 답이 있으면 그것을 쓴다(recentMemberOsStatus). */
+export async function recentAiAccounts(user: LivelyUser): Promise<AiAccountStatus[]> {
+  return aiAccountStatus(user, await recentMemberOsStatus(ownerId(user)));
+}
+
 // #1884 헤드리스 하네스 선택 입력 — 이 멤버가 **어느 하네스로든** 로그인돼 있나. 격리 홈(box_) drop-priv 확인과
 //  비격리 프로필/공유 경로 판정을 aiAccountStatus 한 번으로 합친다(격리면 그 안에서 memberOsStatus 결과를 재사용).
 //  loggedIn=null('모름' — 맥 키체인 접근 불가 등)은 넣지 않는다: 모르는 걸 로그인으로 치면 자격 없는 하네스로 잡이
 //  나가 무출력 hang 이 된다(#1101 부류). 못 찾으면 [] — 호출자(node/headless-harness)가 claude 기본으로 접는다.
-export async function memberLoggedInHarnessesAny(memberId: string): Promise<string[]> {
+export async function memberLoggedInHarnessesAny(memberId: string, osSt?: MemberOsStatus): Promise<string[]> {
   const user = { userId: memberId, email: "", scopes: [], projects: [] } as LivelyUser;
-  const osSt = await memberOsStatus(memberId);
+  osSt ??= await memberOsStatus(memberId);
   const accts = await aiAccountStatus(user, osSt);
   return [...new Set([...osSt.loggedInHarnesses, ...accts.filter((a) => a.loggedIn === true).map((a) => a.key)])];
 }
@@ -854,6 +885,7 @@ export async function aiAccountLogout(user: LivelyUser, key: string): Promise<vo
   const rel = HARNESS_CRED[key];
   if (acct.scope === "isolated") {
     await memberFileRemove(osUsername(userSlug(user)), rel);
+    forgetMemberOsStatus(ownerId(user));
     return;
   }
   await fsp.rm(path.join(profileConfigDir(user), ".credentials.json"), { force: true });
