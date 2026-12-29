@@ -12,7 +12,8 @@
 //    · 컬럼 정렬(#541): 저장(localStorage)·헤더 클릭 바인딩만 여기 있고, **비교자**(pjvColSortCmp·pjvManualCmp)는
 //      행 렌더러의 것이라 projects/rows.ts 에 남는다(보드가 양쪽에서 각각 받는다).
 import { api, el, toast } from '../core.js';
-import { pjvPopover } from './popover.js';
+import { showRowMenu } from '../v2/ctx-menu.js';
+import { bindCtx } from '../v2/ctx-registry.js';
 import { PJV_FIELD_BY_KEY } from './fields.js';
 import { pjvBoardView, pjvReloadKeepScroll, pjvSortCtx } from './state.js';   // #1313 R31 — 보드 상태 싱글턴/스크롤 보존/정렬 컨텍스트는 state.js 소유(배럴 우회 = 역방향 엣지 아님)
 
@@ -278,7 +279,7 @@ function pjvPersistListColSet(list, key, arr) {
   list.settings = list.settings || {};
   list.settings[key] = arr;
   api('/api/ui/v6/project-lists/' + list.id + '/settings', { method: 'POST', body: JSON.stringify({ settings: { [key]: arr } }) })
-    .catch((e) => toast('컬럼 표시 설정 저장 실패 — ' + (e && e.message || e), true));
+    .catch((e) => toast('표시할 열을 저장하지 못했습니다. ' + (e && e.message || e), true));
 }
 function pjvGetHiddenCols(surface, listId?) {
   const l = pjvListOf(listId);
@@ -359,15 +360,15 @@ function pjvStdColHead(surface, key, label) {
   const nameEl = el('span', { class: 'pjv-thcol-name', text: label, title: label });
   if (surface === 'proj' && key !== 'sess') pjvHeadSortable(nameEl, key); // 클릭 정렬(#541) — 내 세션 제외
   const cell = el('div', { class: 'pjv-tcell pjv-colhead pjv-stdcol', 'data-col': key }, nameEl); // data-col: 열 순서 드래그(#611)
-  const menuBtn = el('button', { class: 'pjv-thcol-menu', type: 'button', text: '⋯', 'aria-label': label + ' 컬럼 옵션' });
+  const menuBtn = el('button', { class: 'pjv-thcol-menu', type: 'button', glyph: '⋯', 'aria-label': label + ' 컬럼 옵션' });
   menuBtn.onclick = (e) => {
     e.stopPropagation();
-    const menu = el('div', { class: 'pjv-menu' });
-    const close = pjvPopover(menuBtn, menu);
-    const hide = el('button', { class: 'pjv-menu-item', type: 'button' }, el('span', { text: '이 컬럼 숨기기' }));
-    hide.onclick = () => { close(); const card = cell.closest('.pjv-tasks-card'); pjvSetStdColVisible(surface, key, false, card); };
-    menu.append(hide, el('div', { class: 'pjv-menu-hint', text: '되살리기: 컬럼 추가(＋) → 기본 컬럼' }));
+    showRowMenu(menuBtn, [{ label: '이 컬럼 숨기기', icon: 'x', run: () => {
+      pjvSetStdColVisible(surface, key, false, cell.closest('.pjv-tasks-card'));
+      toast('컬럼을 숨겼습니다. 표 오른쪽 끝 [+]의 「기본 컬럼」에서 다시 켤 수 있습니다.');
+    } }], { title: label, sub: '컬럼' });
   };
+  bindCtx(cell, () => ({ rows: [], more: menuBtn }));   // #6565 우클릭 = 이 ⋯
   cell.append(menuBtn);
   cell.append(pjvColResizeHandle(key)); // 컬럼 폭 드래그(#666) — 헤더 우측 경계
   return cell;
@@ -443,9 +444,9 @@ function pjvHeadSortable(labelEl, colKey) {
   if (!pjvSortCtx) return;
   const ctx = pjvSortCtx;
   const cur = ctx.colSort;
-  if (cur && cur.key === colKey) labelEl.append(el('span', { class: 'pjv-sort-ind', text: cur.dir === -1 ? '↓' : '↑', 'aria-hidden': 'true' }));
+  if (cur && cur.key === colKey) labelEl.append(el('span', { class: 'pjv-sort-ind', glyph: cur.dir === -1 ? '↓' : '↑', 'aria-hidden': 'true' }));
   labelEl.classList.add('pjv-sortable'); // 커서/호버 어포던스는 실제 리스너가 붙은 헤더만(#541 리뷰 — 거짓 어포던스 방지)
-  labelEl.title = '클릭해서 정렬 (오름 → 내림 → 해제)';
+  labelEl.title = '클릭해서 정렬 (오름차순, 내림차순, 해제 순서)';
   labelEl.addEventListener('click', (e) => {
     e.stopPropagation();
     const now = ctx.colSort;

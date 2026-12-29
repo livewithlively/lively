@@ -8,7 +8,7 @@ const root = process.env.SRC_ROOT || process.cwd();
 const chrome = findChrome();
 if (!chrome) { console.log('skip Chrome unavailable (set CHROME_BIN)'); process.exit(0); }
 const source = process.env.SETUP_FILM_SOURCE;
-const bundle = buildSync({ stdin: { contents: source ? readFileSync(source, 'utf8') : "export * from './web/v2/setup-film.ts';", resolveDir: source ? path.join(root, 'web/v2') : root, loader: 'ts' }, bundle: true, format: 'iife', globalName: 'SF', write: false }).outputFiles[0].text;
+const bundle = buildSync({ stdin: { contents: source ? readFileSync(source, 'utf8') : "export * from './web/v2/setup-film.ts'; export { state } from './web/core.ts';", resolveDir: source ? path.join(root, 'web/v2') : root, loader: 'ts' }, bundle: true, format: 'iife', globalName: 'SF', write: false }).outputFiles[0].text;
 async function run() {
   const results = [], calls = [];
   const check = (name, pass) => { results.push({ name, pass: !!pass }); if (!pass) throw new Error(name); };
@@ -35,6 +35,7 @@ async function run() {
   window.fetch = async (url, init) => {
     const p = new URL(String(url), location.href).pathname; calls.push({ p, method: init?.method || 'GET' });
     if (p === '/api/ui/me/liv-profile') { if (profilePending && !init?.method) return profilePending; return new Response(JSON.stringify(profileFail ? { error: 'unavailable' } : profile), { status: profileFail ? 500 : 200, headers: { 'content-type': 'application/json' } }); }
+    if (p === '/api/ui/me/team-onboarding' && team?.__fail) return new Response('{}', { status: 502 });
     if (p === '/api/ui/me/team-onboarding' && team) return new Response(JSON.stringify(team), { headers: { 'content-type': 'application/json' } });
     return new Response('{}', { headers: { 'content-type': 'application/json' } });
   };
@@ -87,39 +88,51 @@ async function run() {
   b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
   await freshModule().maybeOpenSetupFilm(); await sleep();
   check('finished team onboarding uses the installation film as before', film() && line().includes('1/3'));
-  q('.wf-modal')?.closest('.wf-back, .modal-back, [role="dialog"]')?.remove(); document.getElementById('v2-root').inert = false; team = null;
+  q('.wf-close').click(); await sleep(); dismiss(); localStorage.removeItem('lv:setup-film-closed');
+  //  (#6783) 리브는 들어왔고 처음 설정은 남은 본인 — 사원증 화면에서 새로고침해도 영상이 온보딩 창 위에 겹치지 않는다.
+  const withMe = async (me) => { const m = freshModule(); m.state.me = me; await m.maybeOpenSetupFilm(); await sleep(); };
+  team = { on: true, can_run: false, done: true, mine: true };
+  b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/welcome';
+  await withMe({ first_run: true, team_first_run: true, welcome_done: false });
+  check('reload at the end of team onboarding keeps the installation film away', !film() && b.changes.size === 0);
+  b = bridge(); b.value = ready(); window.livelyDesktop = { computer: b.api }; profile = {};
+  await withMe({ first_run: true, team_first_run: true, welcome_done: false });
+  check('reload at the end of team onboarding keeps the welcome film away', !film() && b.changes.size === 0);
+  await withMe({ first_run: false, welcome_done: true });
+  check('the person who finished everything still gets the welcome film', film());
+  q('.wf-close').click(); await sleep(); dismiss(); profile = { welcome_film_seen_at: 'seen-on-other-computer' };
+  team = { __fail: true }; b = bridge(); window.livelyDesktop = { computer: b.api };
+  await withMe({ first_run: true, team_first_run: true, welcome_done: false });
+  check('an unreadable team status does not put the film over team onboarding', !film() && b.changes.size === 0);
+  team = null; localStorage.removeItem('lv:setup-film-closed');
   b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
   await freshModule().maybeOpenSetupFilm(); await sleep();
   check('seen account on new computer uses original film over home', film() && !!q('.wf-modal video') && !q('.ds-screen') && line().includes('1/3'));
-  check('workspace stays locked behind the original modal', document.getElementById('v2-root').inert);
-  q('.wf-close').click(); await sleep(); check('X before readiness is blocked with existing wait notice', film() && !!q('.wf-remind')); dismiss();
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(); check('Escape cannot bypass preparation', film() && !!q('.wf-remind')); dismiss();
-  q('.wf-modal').click(); await sleep(); check('backdrop cannot bypass preparation', film()); dismiss();
+  check('the workspace behind the film is never locked', !document.getElementById('v2-root').inert);
+  check('the footer says installation goes on after closing', /지금 닫아도 설치는 뒤에서 계속돼요/.test(q('.sf-prep-s')?.textContent || ''));
   b.step('cli', '완료'); b.step('workroot', '진행 중');
   check('existing footer reports 2/3 workroot and exactly three segments', line().includes('2/3') && document.querySelectorAll('.sf-prep-bar i').length === 3);
   b.step('workroot', '완료'); b.step('node', '진행 중'); check('existing footer advances to 3/3 node connection', line().includes('3/3'));
-  b.step('node', '완료'); b.emit({ ...ready(), node: { id: 'new-mac', running: true, connected: false } });
-  q('.wf-close').click(); await sleep(); check('a completed progress event cannot replace actual node connection', film()); dismiss();
-  await advance(30_000); q('.wf-close').click(); await sleep();
-  check('★ a healthy first installation is not released after 30 seconds', film() && /몇 분 걸려요/.test(q('.sf-prep-s')?.textContent || '') && q('.sf-prep').dataset.kind === 'run'); dismiss();
-  await advance(5 * 60_000 - 30_000 - 10); q('.wf-close').click(); await sleep(); check('one step may take almost five minutes while the film stays locked', film()); dismiss();
-  await advance(20); await sleep();
-  check('after five minutes on one step the footer says it is slow, not broken', /닫아도 설치는 멈추지 않아요/.test(q('.sf-prep-s')?.textContent || '') && !/실패|마치지 못/.test(q('.sf-prep')?.textContent || ''));
-  q('.wf-close').click(); await sleep();
-  check('stalled 3/3 releases the workspace after five minutes without completing setup', !film() && !document.getElementById('v2-root').inert && b.changes.size === 0 && !calls.some((c) => c.p === '/api/ui/me/liv-profile' && c.method === 'POST') && location.hash === '#/');
-  b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/s/progressing';
-  await freshModule().maybeOpenSetupFilm(); b.step('cli', '진행 중');
-  await advance(4 * 60_000); b.step('cli', '완료'); b.step('workroot', '진행 중');
-  await advance(4 * 60_000); q('.wf-close').click(); await sleep();
-  check('★ steps that keep advancing stay locked past five minutes', film() && line().includes('2/3')); dismiss();
-  b.step('workroot', '완료'); b.step('node', '진행 중'); await advance(2 * 60_000); await sleep();
-  check('after ten minutes in all the film releases even while steps advance (#6450)', !q('.sf-retry').hidden);
-  b.step('node', '완료'); b.step('node', '진행 중'); q('.wf-close').click(); await sleep();
-  check('a later step does not take back a release already shown', !film() && location.hash === '#/s/progressing'); dismiss();
-  b = bridge(); window.livelyDesktop = { computer: b.api };
-  await freshModule().maybeOpenSetupFilm(); b.step('cli', '진행 중'); await advance(5 * 60_000 + 10); await sleep();
-  b.step('cli', '완료'); b.step('workroot', '진행 중'); q('.wf-close').click(); await sleep();
-  check('★ a stall release stays open when the next step starts', !film()); dismiss(); location.hash = '#/';
+  b.step('node', '완료'); b.emit({ ...ready(), node: { id: 'new-mac', running: true, connected: false } }); await sleep();
+  check('a completed progress event cannot replace actual node connection', q('.sf-prep').dataset.kind === 'run' && line().includes('3/3'));
+  await advance(30_000); await sleep();
+  check('★ a healthy first installation is not called slow after 30 seconds', /몇 분 걸려요/.test(q('.sf-prep-s')?.textContent || '') && q('.sf-prep').dataset.kind === 'run');
+  await advance(5 * 60_000); await sleep();
+  check('after five minutes on one step the footer says it is slow, not broken', /닫아도 설치는 멈추지 않아요/.test(q('.sf-prep-s')?.textContent || '') && !/실패|마치지 못/.test(q('.sf-prep')?.textContent || '') && !q('.sf-retry').hidden);
+  q('.wf-close').click(); await sleep(); check('a slow installation closes at once', !film() && b.changes.size === 0); dismiss();
+
+  //  설치 중에 닫기 — ✕ · Esc · 바깥 누르기 모두 곧바로 닫히고, 그 컴퓨터에서는 다시 뜨지 않는다.
+  const seenPosts = () => calls.filter((c) => c.p === '/api/ui/me/liv-profile' && c.method === 'POST').length;
+  const ways = { X: () => q('.wf-close').click(), Escape: () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), backdrop: () => q('.wf-modal').click() };
+  for (const [name, close] of Object.entries(ways)) {
+    localStorage.removeItem('lv:setup-film-closed'); b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/s/during'; const had = seenPosts();
+    await freshModule().maybeOpenSetupFilm(); b.step('cli', '진행 중'); check('film shows while installing: ' + name, film() && line().includes('1/3'));
+    close(); await sleep();
+    check('★ ' + name + ' closes the film at once while installing', !film() && !q('.wf-remind')); check(name + ' keeps the current page and releases listeners', location.hash === '#/s/during' && b.changes.size === 0 && b.progress.size === 0 && !document.getElementById('v2-root').inert);
+    check(name + ' records the film as seen', seenPosts() === had + 1);
+    await freshModule().maybeOpenSetupFilm(); await sleep(); check('★ a film closed during installation does not come back at the next launch: ' + name, !film() && b.changes.size === 0);
+  }
+  localStorage.removeItem('lv:setup-film-closed'); location.hash = '#/';
   b = bridge(); window.livelyDesktop = { computer: b.api };
   await freshModule().maybeOpenSetupFilm();
   await finish(b);
@@ -152,7 +165,7 @@ async function run() {
   await freshModule().maybeOpenSetupFilm(); check('failed profile read cannot hide preparation on a deep link', film());
   const posts = () => calls.filter((c) => c.p === '/api/ui/me/liv-profile' && c.method === 'POST').length;
   const beforeFailure = posts();
-  b.fail = true; await advance(2000); await sleep(); q('.wf-close').click(); await sleep();
+  b.fail = true; await advance(2000); await sleep();
   check('★ one failed state query during installation is not shown as a failure', film() && q('.sf-prep').dataset.kind === 'run' && !/마치지 못/.test(q('.sf-prep').textContent || '')); dismiss();
   await advance(60_000); await sleep();
   check('state queries failing for a minute are reported', q('.sf-prep').dataset.kind === 'fail');
@@ -162,8 +175,7 @@ async function run() {
   check('dismissing setup preserves an explicitly opened session', location.hash === '#/s/deep-link');
   b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm();
   b.next = new Promise(() => {}); await advance(17_000); await sleep();
-  q('.wf-modal').click(); await sleep();
-  check('★ one slow state answer during installation keeps the film locked', film() && q('.sf-prep').dataset.kind === 'run'); dismiss();
+  check('★ one slow state answer during installation is not shown as a failure', film() && q('.sf-prep').dataset.kind === 'run'); dismiss();
   b.hang = true; await advance(60_000 + 15_000 + 2_000); await sleep();
   q('.wf-modal').click(); await sleep();
   check('unresponsive state query lets the user dismiss without marking seen', !film() && posts() === beforeFailure && !b.changes.size);
@@ -180,8 +192,8 @@ async function run() {
   b = bridge(); b.value = idle(); window.livelyDesktop = { computer: b.api }; profile = { welcome_film_seen_at: 'already-seen' };
   await freshModule().maybeOpenSetupFilm(); await sleep(); check('★ nothing is installing: a film already seen is not shown at every launch', !film() && b.changes.size === 0 && b.progress.size === 0);
   b = bridge(); b.value = idle(); window.livelyDesktop = { computer: b.api }; profile = {};
-  await freshModule().maybeOpenSetupFilm(); b.emit(base()); await sleep(); q('.wf-close').click(); await sleep();
-  check('an installation that starts late still shows its progress and waits', film() && line().includes('1/3') && q('.sf-prep').dataset.kind === 'run'); await finish(b); profile = { welcome_film_seen_at: 'already-seen' };
+  await freshModule().maybeOpenSetupFilm(); b.emit(base()); await sleep(); await sleep();
+  check('an installation that starts late still shows its progress', film() && line().includes('1/3') && q('.sf-prep').dataset.kind === 'run'); await finish(b); profile = { welcome_film_seen_at: 'already-seen' };
 
   b = bridge(); b.value = ready(); window.livelyDesktop = { computer: b.api }; profile = { welcome_film_seen_at: 'already-seen' };
   const oldRoute = location.hash; await freshModule().maybeOpenSetupFilm(); check('prepared seen computer has no repeated film or route change', !film() && oldRoute === location.hash && b.changes.size === 0);
@@ -199,9 +211,8 @@ async function run() {
   q('video').dispatchEvent(new Event('error')); check('video load failure leaves preparation footer visible and locked', film() && !!q('.sf-prep') && !q('.wf-note').hidden); await finish(b);
 
   b = bridge(); window.livelyDesktop = { computer: b.api }; await freshModule().maybeOpenSetupFilm(); b.emit(ready());
-  let resolveStale; b.next = new Promise((r) => { resolveStale = r; }); await advance(2000); q('.wf-close').click();
-  b.emit({ ...ready(), node: { id: 'new-mac', running: false, connected: false } }); resolveStale(ready()); await sleep();
-  check('fresh close verification rejects late healthy state after disconnect', film()); dismiss(); await finish(b);
+  let resolveStale; b.next = new Promise((r) => { resolveStale = r; }); await advance(2000); q('.wf-close').click(); await sleep();
+  check('★ closing never waits for a status answer', !film() && b.changes.size === 0); resolveStale(ready()); await sleep(); dismiss();
   check('all film scenarios leave AI installation and login untouched', aiCalls === 0);
   document.getElementById('out').textContent = JSON.stringify(results) + 'ENDRESULT';
 }

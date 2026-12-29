@@ -358,7 +358,7 @@ export const HARNESS = {
     autoApprove: { kind: "toml-approval", key: (_s, tool) => tool },
     contextEnvelope: "json",               // SessionStart 는 JSON 봉투 필수(raw 는 무시된다)
     // 러너 상한 — user-install CODEX_RUNNER_EVENTS 의 timeout 과 같은 값이다(그쪽을 바꾸면 여기도, #5034).
-    runnerCapMs: { UserPromptSubmit: 15000, SessionStart: 10000 },
+    runnerCapMs: { UserPromptSubmit: 15000, SessionStart: 10000, PreToolUse: 15000 },
     // 우리가 같은 세션에 «다시 읽어라» 신호를 주지 않는다는 뜻이다. ⚠ 0.172 codex 는 스스로 스킬 폴더를 감시해 재시작 없이 반영한다
     //  (app-server SkillsWatcher — 10초 스로틀 뒤 캐시 비우고 다음 턴에 스킬 목록을 다시 싣는다. TUI·exec 도 같은 in-process app-server, #6302
     //  소스 확인). 그래서 «재시작해야 반영»은 0.172 기준으로 틀린 말이다. 그래도 false 로 둔다 — true 면 session-preload·sync 가
@@ -482,11 +482,12 @@ export const HARNESS = {
       command: { root: (h) => j(h, "config", "workflows"), dir: false, ext: ".md", compose: "antigravity-workflow" },
     },
     tools: {
-      // 실측(#1689): 신규 파일 생성 = write_to_file. replace_file_content 는 바이너리 강정황(발화 미실측).
+      // 실측(#1689 · 1.1.13): 신규 파일 생성 = write_to_file. replace_file_content 는 바이너리 강정황(발화 미실측).
       //  ⚠ 스텝타입 유도 목록(propose_code 등)에 없는 이름이었다 — 툴 이름은 실측만 믿는다.
-      edit: ["write_to_file", "replace_file_content"],
+      //  1.4.12 부터 write_file · edit_file · read_file 로 바뀌었다(#6950 실측). 멤버마다 판이 달라 옛 이름도 함께 둔다.
+      edit: ["write_to_file", "replace_file_content", "write_file", "edit_file"],
       shell: ["run_command"],
-      read: ["view_file", "grep_search", "list_dir"],
+      read: ["view_file", "read_file", "grep_search", "list_dir"],
       skill: [],                           // 전용 Skill 툴 없음 — 스킬 본문은 view_file(IsSkillFile) 로 읽는다
       fork: [],                            // invoke_subagent 는 설정 상속이지 대화 상속이 아니다(#4201 §2-4) → 기록 fork 대상 아님
       // ⚠ antigravity 의 MCP 호출은 이름이 전부 `call_mcp_tool` 이고 서버·툴은 args(ServerName/ToolName)에 온다

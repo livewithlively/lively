@@ -185,7 +185,7 @@ if (R.fatal || R.err) { fail++; console.error(`FAIL  페이지가 던졌다: ${S
 const prompts = (calls) => (calls || []).filter((c) => c.p.endsWith("/prompt")).map((c) => c.text);
 const restores = (calls) => (calls || []).filter((c) => c.p.endsWith("/restore")).length;
 const k1 = R.k1 || {};
-check(k1.value === "다음엔 이걸 해 줘" && /보내지 못한 말을 입력칸에 돌려 두었어요/.test(k1.note) && !k1.card, "K1 쓰다 만 글 → 입력칸 · 안내 · 질문 카드 없음", k1);
+check(k1.value === "다음엔 이걸 해 줘" && /보내지 못한 글을 입력칸에 되돌려 놓았습니다/.test(k1.note) && !k1.card, "K1 쓰다 만 글 → 입력칸 · 안내 · 질문 카드 없음", k1);
 check(!!R.k2 && R.k2.value === "", "K2 사람이 비운 뒤 다시 열어도 같은 쪽지로 다시 채우지 않는다", R.k2);
 const k3 = R.k3 || {};
 check(k3.card && /가장 좋아하는 색은\?/.test(k3.text) && Js(k3.btns) === Js(["빨강", "파랑"]), "K3 질문 카드 — 질문 글 · 선택지 단추(직접 쓰기·메타 없음)", { card: k3.card, btns: k3.btns });

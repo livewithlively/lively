@@ -17,7 +17,7 @@ import type { WorkRequest, WorkResult } from "../agent-runtime/contract.js";
 import type { WorkLook } from "../agent-runtime/work.js";
 import { blockFrom } from "../agent-runtime/account-plan.js";
 import { onAgentRunEnded } from "./agent-handle.js";
-import { accountId, type Account } from "../ai-accounts/choose.js";
+import { type AccountBlock, accountId, type Account, type StuckOwner } from "../ai-accounts/choose.js";
 import { LATE_LOGIN } from "../ai-accounts/logins.js";
 import { createPicker } from "../ai-accounts/pick.js";
 import type { AccountRow } from "../ai-accounts/store.js";
@@ -31,7 +31,7 @@ const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await t
 
 interface World {
   /** 사람이 시키지 않은 실행이 계정 때문에 멈췄다고 넘긴 것(#6745). */
-  stops: Array<{ appId: string; code: string; message: string; expired: readonly string[] }>;
+  stops: Array<{ appId: string; code: string; message: string; expired: readonly StuckOwner[] }>;
   sessions: Record<string, { owner: string; members: string[]; human?: boolean }>;
   runs: Map<number, AiRunRow>; calls: NewLlmCall[]; jobs: Map<number, AgentJobRow>; submitted: SubmitJobInput[]; llm: SingleShotInput[]; canceled: number[];
   settings: AiAccountSettings; key: string | null; policy: AiRunPolicy; llmReply: (i: SingleShotInput, n: number) => SingleShotOutput; submitThrows?: HttpError;
@@ -64,7 +64,7 @@ interface World {
    * #6745 정한 차례로 고르기(가짜는 저장소와 로그인뿐 — 고르는 규칙은 진짜다). logins = 중앙에 로그인한 사람(기본은 아무도 없다 → API 키) · team = 워크스페이스 계정(앞에서부터) ·
    *  blocks = 실행이 남긴 막힘 · notes = 실행 행의 account_note · surface = 이 배포의 자리 · dailyFull = 키의 하루 한도를 다 썼나.
    */
-  logins: Set<string>; /** 자동 실행용으로 저장한 로그인만 있는 사람 — 중앙 홈에는 로그인이 없다. */ storedOnly: Set<string>; team: string[]; blocks: Map<string, { limitedUntil: number | null; refusedAt: number | null }>; notes: Map<number, RunAccountNote>; surface: { jobs: boolean; homeless: boolean };
+  logins: Set<string>; /** 자동 실행용으로 저장한 로그인만 있는 사람 — 중앙 홈에는 로그인이 없다. */ storedOnly: Set<string>; team: string[]; blocks: Map<string, AccountBlock>; notes: Map<number, RunAccountNote>; surface: { jobs: boolean; homeless: boolean };
 }
 const member = (id: string, extra: Partial<LivelyUser> = {}): LivelyUser => ({ userId: id, email: `${id}@x`, scopes: ["context"], projects: ["*"], ...extra });
 const appUser = (id: string, app: string): LivelyUser => member(id, { appId: app });
@@ -2456,6 +2456,11 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     const { w, d } = world({ logins: new Set(["boss", "team2"]), team: ["boss", "team2"], key: null, unattended: true }); await submitRun(AGENT, srv(), { source: "web" }, d); end(w, 101, { text: LIMIT }); await syncRun(run1(w), d); assert.equal(w.stops.length, 0); end(w, 102, { text: LIMIT }); await syncRun(run1(w), d);
     assert.equal(run1(w).status, "failed"); assert.deepEqual(w.stops.map((x) => [x.code, x.message]), [["limit_reached", "쓸 수 있는 AI 계정의 한도가 찼어요."]]);
     ok("O12b ★ 사람이 시키지 않은 실행이 계정 때문에 멈추면 알릴 것을 한 번 넘긴다 — 다음 계정으로 이어 가면 넘기지 않는다"); }
+  { //  구독이 막힌 계정(#6830) — 로그인이 풀린 것처럼 다음 계정으로 넘어가고, 남은 계정이 없으면 구독이라고 말한다.
+    const OFF = "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access", { w, d } = world({ logins: new Set(["boss", "team2"]), team: ["boss", "team2"], key: null, unattended: true });
+    await submitRun(AGENT, srv(), { source: "web" }, d); end(w, 101, { text: OFF }); await syncRun(run1(w), d); assert.equal(last(w).accountMember, "team2"); assert.equal(w.stops.length, 0); assert.equal(w.blocks.get("login:anthropic:boss")!.plan, true);
+    end(w, 102, { text: OFF }); await syncRun(run1(w), d); assert.equal(run1(w).status, "failed"); assert.match(run1(w).error!, /구독을 쓸 수 없/); assert.deepEqual(w.stops.map((x) => [x.code, x.message, x.expired]), [["login_required", "AI 계정의 구독을 쓸 수 없어요.", [{ member: "boss", why: "plan" }, { member: "team2", why: "plan" }]]]);
+    ok("O12c ★ 구독이 막힌 계정도 다음 계정으로 넘어가고, 남은 계정이 없으면 구독이라고 말한다"); }
   { const { w, d } = world({ logins: new Set(["alice", "boss"]), team: ["boss"], key: null }); await submitRun(AGENT, alice, ui, d); for (const id of [101, 102]) { end(w, id, { text: LIMIT }); await syncRun(run1(w), d); }
     assert.equal(run1(w).status, "failed"); assert.match(run1(w).error!, /한도가 찼어요/); assert.equal(w.submitted.length, 2);
     const other = world({ logins: new Set(["alice", "boss"]), team: ["boss"] }); await submitRun(AGENT, alice, ui, other.d); end(other.w, 101, { error: "실행 시간 상한을 넘겨 멈췄습니다" }); assert.equal((await syncRun(run1(other.w), other.d))!.error, "실행 시간 상한을 넘겨 멈췄습니다"); assert.equal(other.w.submitted.length, 1); assert.equal(other.w.blocks.size, 0);

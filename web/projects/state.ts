@@ -7,7 +7,7 @@
 //   반드시 아래 세터를 거친다: consumeKeepScroll() · setSortCtx() · setGroupCtx() · clearSortCtx().
 //   (객체·Map 싱글턴은 프로퍼티 변형이라 세터가 필요 없다 — pjvBoardView.kanban = … 등은 그대로.)
 import { api, state } from '../core.js';
-import { migrateStoredView } from '../lib/board-view.js';   // #4865 — 옛 기억(리스트 표시 없음)을 읽을 때만 새 형식으로
+import { migrateStoredView, parseClosedView } from '../lib/board-view.js';   // #4865 — 옛 기억(리스트 표시 없음)을 읽을 때만 새 형식으로
 
 // ── 인라인 편집(상태 아이콘·우선순위·담당자 등) 후 재렌더 시 스크롤 위치 보존 (#358) ──
 //  상태 아이콘 클릭 등 인라인 편집은 전체 재페인트(reload)를 부른다. 기본 경로는 먼저 스켈레톤으로
@@ -91,10 +91,17 @@ function pjvRestoreScroll(y, host?) {
 }
 
 // ══ 보기 상태 싱글턴 — 세션 유지(reload 무관). 화면 여러 곳이 같은 객체를 읽고 프로퍼티를 토글한다. ══
-// 닫힌(완료=Closed) 항목 표시 상태 — 클릭업 'Closed' 토글. 세션 동안 유지(reload 무관). 기본 숨김.
-const pjvClosedView = { tasks: false, subtasks: false };
+// 닫힌(완료=Closed) 항목 표시 상태 — 클릭업 'Closed' 토글. 기본 숨김. 사람이 켜고 끈 값은 이 브라우저에 남는다(#6950 — 종전엔 새로고침하면 꺼졌다).
+const PJV_CLOSED_KEY = 'pjv:closedView';
+function pjvClosedSaved() { try { return parseClosedView(localStorage.getItem(PJV_CLOSED_KEY)); } catch (_) { return parseClosedView(null); } }
+const pjvClosedView = { tasks: pjvClosedSaved().tasks, subtasks: pjvClosedSaved().tasks };
 // 프로젝트 보드(#/projects2 대시보드)의 완료 그룹 표시 토글 — 태스크 리스트의 Closed 와 동형. 기본 숨김.
-const pjvProjClosedView = { done: false };
+//  보드가 스스로 켜는 자리(아카이브로 들어갈 때 · 검색 결과 «N개 더 보기»)는 done 만 직접 바꾼다 — 사람이 고른 값이 아니라 남기지 않는다.
+const pjvProjClosedView = { done: pjvClosedSaved().projects };
+// 사람이 누르는 완료 표시 스위치 — 화면 값과 저장을 함께 바꾼다. 태스크는 하위 태스크까지 한 동작이다.
+function pjvSaveClosed(patch) { try { localStorage.setItem(PJV_CLOSED_KEY, JSON.stringify({ ...pjvClosedSaved(), ...patch })); } catch (_) { /* noop */ } }
+function pjvSetTasksClosed(on) { pjvClosedView.tasks = on; pjvClosedView.subtasks = on; pjvSaveClosed({ tasks: on }); }
+function pjvSetProjectsClosed(on) { pjvProjClosedView.done = on; pjvSaveClosed({ projects: on }); }
 // '내 할당만' 토글(보드) — 내가 만든·팀원인 프로젝트만. 세션 유지(reload 무관). 기본 OFF.
 const pjvBoardMineOnly = { on: false };
 // 보드 보기 — 묶는 기준을 독립 토글. byArea=폴더 사이드바(좌측 폴더 목록에서 하나 골라 그 안만, 기본 꺼짐, 헤더 '폴더' 버튼 전담) /
@@ -322,6 +329,8 @@ export {
   pjvScrollTop,
   pjvScrollTopNow,
   pjvSetFolderOpen,
+  pjvSetProjectsClosed,
+  pjvSetTasksClosed,
   pjvSidebarSel,
   pjvSideDrag,
   pjvSidePrefsApply,

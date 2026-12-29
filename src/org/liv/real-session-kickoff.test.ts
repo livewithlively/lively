@@ -43,7 +43,7 @@ test("★★ 2턴 스윕은 세션(deliverPrompt) 길만 — 대화 턴(viaChat)
   assert.match(SWEEP, /const kickSid = c\.welcome\.session_id \? String\(c\.welcome\.session_id\) : null;/, "후보 세션 id 를 session_id 에서 안 읽는다");
   //  #4032 — 2턴은 **지금의 리브 세션**(복원 이정표를 따라간 id)에 넣는다. 옛 킥오프 id 만 보면 되살린 대화를 두고 새 세션을 또 연다.
   assert.match(SWEEP, /const sid = \(await withTenant\(tenant, \(\) => currentLivSessionId\(c\.id\)\)\.catch\(\(\) => null\)\) \?\? kickSid;/, "★ 2턴이 지금의 리브 세션을 안 본다");
-  assert.match(SWEEP, /await withTenant\(tenant, \(\) => deliverPrompt\(sid, prompt, \{ owner: c\.id \}\)\);/, "증류 지시를 세션에 deliverPrompt 로 안 넣는다");
+  assert.match(SWEEP, /await withTenant\(tenant, \(\) => deliverPrompt\(sid, prompt\)\);/, "증류 지시를 세션에 deliverPrompt 로 안 넣는다");
   assert.match(STORE, /WHERE \(welcome->>'session_id' IS NOT NULL OR welcome->>'flow' = 'files'\s+OR \(welcome->>'flow' = 'connect' AND welcome->>'upload_started_at' IS NOT NULL\)\)/,
     "후보 SQL 이 세션(+ #5060 세션 없이 새로 여는 갈래 — second-turn opensFreshSession 과 같은 조건)만 보지 않는다");
   assert.doesNotMatch(STORE, /liv_turn_id|liv_chat_id/, "LivWelcome 에 대화 턴 좌표가 남아 있다");
@@ -57,9 +57,9 @@ test("★★ 2턴 판정은 session_id 만 킥오프로 본다(liv_turn_id 제�
 });
 
 test("★★ 화면 — 킥오프 세션의 첫 지시(서버가 넣은 것)는 숨기고 «맞추는 중» 을 띄운다", () => {
-  assert.match(CHAT, /const livKickoff = \(\): boolean => String\(target\.label \|\| ''\) === LIV_KICKOFF_LABEL;/, "livKickoff 판정이 없다");
+  assert.match(CHAT, /const livKickoff = \(\): boolean => isLivKickoff\(String\(target\.label \|\| ''\)\);/, "livKickoff 판정이 없다");
   assert.match(CHAT, /if \(livKickoff\(\) && !kickoffOpened\) \{/, "★ 킥오프 첫 지시를 숨기는 가드가 없다(지시문이 사람 말풍선으로 뜬다)");
   assert.match(CHAT, /cur\.t\.work\.append\(el\('div', \{ class: 'sc-liv-boot'/, "«맞추는 중» 로딩을 안 그린다");
   assert.match(CHAT, /cur\.t\.work\.querySelector\('\.sc-liv-boot'\)\?\.remove\(\);/, "첫 답이 와도 로딩을 안 걷는다");
-  assert.match(CHAT, /livKickoff\(\) && notYet \? \(canType\(\) \? '리브가 워크스페이스를 맞추고 있어요/, "빈 트랜스크립트일 때 킥오프 로딩 문구가 없다(죽은 세션은 «멈췄어요»로 가른다)");
+  assert.match(CHAT, /livKickoff\(\) && notYet \? \(canType\(\) \? '리브가 워크스페이스를 맞추고 있습니다/, "빈 트랜스크립트일 때 킥오프 로딩 문구가 없다(죽은 세션은 «멈췄어요»로 가른다)");
 });

@@ -3,7 +3,7 @@
 이번 주기에 끝내기로 한 일(계획 · 백로그)과 날마다의 스크럼, 주기 끝의 회고를 사람과 에이전트가 같은 기록에 적는 앱입니다.
 
 - `lively-app.json` 이름, 권한, 주소(`#/agile`)
-- `ui/main.ts` 화면 입구, `ui/app.ts` 계획과 백로그, `ui/scrum-retro.ts` 화면 틀과 스크럼, 회고, `ui/slack-publish.ts` 스크럼을 슬랙에 올리는 단추
+- `ui/main.ts` 화면 입구, `ui/app.ts` 계획과 백로그, `ui/scrum-retro.ts` 화면 틀과 스크럼, 회고, `ui/slack-publish.ts` 스크럼을 슬랙에 올리는 단추(스크럼 리마인더가 올라오는 워크스페이스와 설정해 둔 사람에게만 보입니다)
 - `shared/model.ts` 묶기와 날짜, 줄 다듬기, 슬랙 글 읽기. 화면 없이 시험합니다(`scripts/agile-app.test.mjs`)
 - `server/index.ts` 서버 입구, `server/lively.ts` 게이트웨이가 준 손잡이를 두는 자리
 - `server/specs.ts` AI 도구와 REST 주소의 정의, `server/plan.ts` 계획과 스크럼, 회고의 구현, `server/schema.ts` 표

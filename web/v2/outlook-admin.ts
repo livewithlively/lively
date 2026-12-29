@@ -9,10 +9,10 @@ import { copyText } from '../ui-primitives.js';
 
 /** 연결 전 안내 — 회사 계정만 해당한다는 것과, 막히면 무엇을 하는지. */
 export const OUTLOOK_ADMIN_TIP =
-  '회사 계정(Microsoft 365)은 회사 관리자가 한 번 «조직 전체 허용»을 해야 연결돼요. Microsoft 화면에 «관리자 승인 필요»가 뜨면 아래 링크를 회사 관리자에게 보내 주세요. 개인 outlook.com 계정은 바로 연결됩니다.';
+  '회사 계정(Microsoft 365)은 회사 관리자가 [조직 전체 허용]을 한 번 해야 연결돼요. Microsoft 화면에 "관리자 승인 필요"가 나오면 아래 링크를 회사 관리자에게 보내 주세요. 개인 outlook.com 계정은 바로 연결돼요.';
 
 /** 관리자가 허용한 **뒤**에 할 일 — 연결을 다시 누르면 끝난다(관리자 허용은 Microsoft 쪽에 기록돼 자동으로 이어지지 않는다). */
-export const OUTLOOK_ADMIN_AFTER = '관리자가 허용하면 여기서 [Outlook 연결]을 한 번 더 누르세요 — 이번엔 막히지 않습니다.';
+export const OUTLOOK_ADMIN_AFTER = '관리자가 허용하면 여기서 [Outlook 연결]을 다시 누르세요. 이번에는 연결돼요.';
 
 /**
  * 관리자에게 보낼 링크 상자. url 을 모르면(아직 안 받았으면) 서버에 묻는다. 끝내 없으면(앱 미준비) 아무것도 안 그린다 —
@@ -23,11 +23,11 @@ export function outlookAdminConsentBox(url: string | null | undefined, opts: { s
   const paint = (u: string | null): void => {
     if (!u) { host.replaceChildren(); host.hidden = true; return; }
     host.hidden = false;
-    const link = el('a', { href: u, target: '_blank', rel: 'noopener noreferrer', text: '관리자로 직접 열기 ↗', class: 'btn btn-ghost btn-sm' });
+    const link = el('a', { href: u, target: '_blank', rel: 'noopener noreferrer', glyph: '관리자로 직접 열기 ↗', class: 'btn btn-ghost btn-sm' });
     const copy = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '관리자에게 보낼 링크 복사' });
     copy.addEventListener('click', async () => {
-      if (await copyText(u)) toast('링크를 복사했어요 — 회사 관리자에게 보내 주세요');
-      else toast('복사하지 못했어요 — [관리자로 직접 열기]의 주소를 보내 주세요', true);
+      if (await copyText(u)) toast('링크를 복사했습니다. 회사 관리자에게 보내 주세요');
+      else toast('복사하지 못했습니다. [관리자로 직접 열기]의 주소를 보내 주세요', true);
     });
     host.replaceChildren(
       el('span', { text: opts.strong ? `회사 관리자의 허용이 먼저 필요해요. ${OUTLOOK_ADMIN_AFTER}` : OUTLOOK_ADMIN_TIP }),

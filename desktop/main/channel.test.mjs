@@ -314,8 +314,10 @@ t("W2 main — 스킴 · 앱 식별자 · 업데이트 · 옛 설치본 정리 �
   assert.match(main, /channel: CHANNEL\.label \|\| null/);
   assert.equal((main.match(/title: channelTitle\("라이블리"\)/g) || []).length, 3, "창을 만드는 세 자리(로그인 · 워크스페이스 · 자식 창)의 제목");
   assert.match(main, /if \(CHANNEL\.label\) \{\n  app\.on\("browser-window-created"/, "페이지가 제목을 바꾸면 표시가 사라진다");
-  assert.match(read("../renderer/app.js"), /view\.channel \? `라이블리 \$\{view\.channel\}` : "라이블리"/);
-  assert.match(read("../renderer/index.html"), /<span id="brand-name">라이블리<\/span>/);
+  //  로그인 창에는 로고가 없다(#6914 온보딩과 같은 모양) — 시험용 번들만 카드 아래에 «QA 버전 …» 을 보인다.
+  assert.match(read("../renderer/app.js"), /\$\("channel"\)\.textContent = view\.channel \|\| "";\n  \$\("meta"\)\.classList\.toggle\("qa", !!view\.channel\);/);
+  assert.match(read("../renderer/index.html"), /<p class="meta" id="meta"><b id="channel"><\/b><span id="ver"><\/span><\/p>/);
+  assert.match(read("../renderer/style.css"), /\n\.meta\.qa \{[^}]*clip-path: none;[^}]*\}/, "시험용 번들의 표시가 보이지 않는다");
 });
 
 // ── P. 패키지 안 package.json 을 읽는 길 — 임시 폴더에 번들과 같은 모양을 만들어 본다 ─────────────
@@ -417,7 +419,11 @@ t("Q1 ★ QA 빌드 설정 — 운영 설정을 물려받되 이름 · 식별자
   const appFiles=cfg.files.slice(0,cfg.files.findIndex(item=>typeof item!=="string"));
   assert.ok(appFiles.includes("main/**/*"));
   assert.equal(appFiles.at(-1),"!**/*.test.mjs");
-  assert.equal(cfg.icon, base.icon);
+  // 아이콘은 운영과 달라야 한다(두 앱이 독에 나란히 놓인다). 빌드가 부르는 생성기가 그 파일을 실제로 만든다.
+  assert.equal(cfg.icon, "build/icon-qa.png");
+  assert.notEqual(cfg.icon, base.icon);
+  assert.equal(cfg.mac.icon, undefined); assert.equal(cfg.win.icon, undefined); assert.equal(cfg.nsis.installerIcon, undefined);
+  assert.match(readFileSync(new URL("../tools-gen-icon.mjs", import.meta.url), "utf8"), /build\/icon-qa\.png/);
   assert.equal(cfg.mac.hardenedRuntime, base.mac.hardenedRuntime);
   assert.deepEqual(cfg.win.signtoolOptions, base.win.signtoolOptions);
   assert.equal(cfg.nsis.oneClick, base.nsis.oneClick);
@@ -495,6 +501,14 @@ t("Q3 ★ QA 워크플로 — 굴러가는 사전 릴리스 하나에 고정 이
   //  브랜치 푸시로는 돌지 않는다 — 운영 서명으로 굽는 일은 사람이 고른 ref(수동 실행) · 운영 릴리스 태그로만 한다(리뷰 지적 · #6074).
   assert.doesNotMatch(on, /\n  push:/, "브랜치 푸시만으로 운영 서명 번들이 나간다");
   assert.ok(!/tags:/.test(on), "태그로 직접 돈다 — 태그 때는 release-desktop 이 부른다");
+  // 올릴지는 두 부름 모두 `publish` 입력(기본 true)이 정한다. 한쪽에만 두면 다른 쪽에서는 null 이고, GitHub 표현식은 null 과 false 를
+  //  모두 0 으로 바꿔 견주므로 `inputs.publish != false` 가 거짓이 된다 — 운영 릴리스 네 번(v0.1.461 ~ v0.1.464)이 굽기만 하고 올리지 않았다(#6880).
+  const call = on.indexOf("\n  workflow_call:");
+  for (const [how, part] of [["수동 실행", on.slice(0, call)], ["운영 릴리스가 부를 때", on.slice(call)]]) {
+    assert.match(part, /\n      publish:[^\n]*\n(?:        description:[^\n]*\n)?        type: boolean\n        default: true(?:\n|$)/, `${how}: publish 입력(기본 true)이 없다`);
+  }
+  const publish = wf.slice(wf.indexOf("\n  publish:\n"));
+  assert.match(publish, /^\n  publish:\n    needs: build\n    if: inputs\.publish *(?:#[^\n]*)?\n/, "올리는 잡의 조건이 publish 입력 하나가 아니다");
   // 빌드 — QA 설정으로만, 게시 없이.
   const builds = [...wf.matchAll(/npx electron-builder [^\n]*/g)].map((m) => m[0]);
   assert.equal(builds.length, 3, "빌드 줄 수가 바뀌었다(mac 서명 · mac ad-hoc · win)");
@@ -545,6 +559,7 @@ t("Q4 운영 릴리스 워크플로 — 태그 때 QA 워크플로를 부르고,
   assert.match(job, /\n    uses: \.\/\.github\/workflows\/desktop-qa\.yml\n/);
   assert.match(job, /\n      ref: \$\{\{ github\.ref_name \}\}\n/);
   assert.match(job, /\n    secrets: inherit\n/);
+  assert.ok(!/\n      publish:/.test(job), "운영 릴리스가 QA 번들의 게시를 바꾼다 — 기본값(올린다)을 쓴다");
   assert.ok(!/\n    needs:/.test(job), "QA 잡이 운영 빌드에 매였다 — 서로 막지 않아야 한다");
   assert.ok(!/\n    needs:[^\n]*\bqa\b/.test(rel), "운영 빌드가 QA 잡을 기다린다");
   for (const line of [

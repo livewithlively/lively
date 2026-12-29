@@ -209,10 +209,9 @@ export function takePaneStats() { return reader?.takeStats(); }
  *                 살아 있는 백그라운드 작업 자체는 회수 ⑥(#2652 — 프로세스 표)이 따로 지킨다.
  *  · stopped    → **낡은 busy 보고를 누른다**(#3870). 사람이 끊은 턴엔 Stop 훅이 안 떠 마지막 보고가 busy 로 남는다 — 그 보고가
  *                 working · harnessWorking · 실행 단계(busy)를 만료까지 붙들던 것을 푼다. 그 밖엔 아무것도 안 준다(대기와 같다).
- *  · app-server 세션은 화면이 아니라 런타임이 정본이다(pane 은 셸) — 아무것도 주지 않는다.
  */
-export function screenRunEffects(run: ScreenRun | null, appServer: boolean): { turn: boolean; background: boolean; stopped: boolean } {
-  if (appServer || !run) return { turn: false, background: false, stopped: false };
+export function screenRunEffects(run: ScreenRun | null): { turn: boolean; background: boolean; stopped: boolean } {
+  if (!run) return { turn: false, background: false, stopped: false };
   return { turn: run === "turn", background: run === "background", stopped: run === "stopped" };
 }
 

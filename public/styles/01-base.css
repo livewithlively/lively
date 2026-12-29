@@ -15,7 +15,7 @@
   /* 브랜드 */
   --blue:          #2263EF;   /* 5.12 — 글자·라인용. 채움은 --blue-fill(#2D6BF0) 이 따로 유지한다 */
   --blue-deep:     #1E54CC;
-  --brand-mint:    #16C79A;  /* (theme-invariant) 브랜드 키트 기준색 */
+  --brand-mint:    #16C79A;  /* 브랜드 키트 기준색 — 다크는 #36E0A8(90-dark.css). 라이트 값을 다크에 그대로 두면 단추마다 초록이 달라진다 */
   --mint:          var(--brand-mint);
   --mint-deep:     #0FA37E;
   --mint-bright:   #36E0A8;
@@ -91,6 +91,7 @@
   --gray-bg:       #F6F7F9;
   --gray-bg-2:     #F4F5F7;   /* 사이드바 판 */
   --purple:        #8B7BD8;
+  --on-bright-fill: #FFFFFF;  /* 테마마다 밝기가 바뀌는 채움(보라 · 호박) 위 글자 — 다크에선 채움이 밝아져 짙은 글자가 된다 */
   --purple-text:   #6C6483;
   --teal-deep:     #12797B;
   --ok-ink:        #14532D;
@@ -121,6 +122,12 @@
   --overlay-pill-2:  rgba(255, 255, 255, .75);
   --overlay-ring:    rgba(255, 255, 255, .95);
 
+  /* 공통 조작부(#6920 · 91-controls.css) — 선택 탭의 홈과 손잡이, 드롭다운 화살표 */
+  --seg-track:     rgba(118, 118, 128, .12);
+  --seg-thumb:     #FFFFFF;
+  --seg-edge:      rgba(255, 255, 255, .9);   /* 누르는 동안 유리 가장자리의 빛 */
+  --ctl-chev:      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235B6474' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+
   /* 채널 토큰 — rgba(var(--x), α) 꼴로 α 를 자리마다 유지한 채 색만 테마를 탄다 */
   --shadow-ink:    21, 35, 59;    /* 그림자·스크림 — 다크에선 순흑 */
   /* 선 아이콘의 획(#4233, 원준 2026-09-27 고름: 1.7). 아이콘 클래스는 전부 이 값을 읽는다. */
@@ -144,6 +151,7 @@
   --gi-c-preview: #0E7C9B;   /* 미리보기(#6702) — 청록 */
   --gi-c-agile: #0F8A5F;   /* 애자일(#5975) — 짙은 초록. 리브 민트와 구분하는 앱 아이콘 색 */
   /* 런치패드 스포트라이트 칸 — 흐린 배경 위 유리 한 겹. 다크에서 뒤집힌다. */
+  --v2-pad-veil:       rgba(var(--tint-ink), .28);
   --v2-pad-field:      rgba(255, 255, 255, .70);
   --v2-pad-field-line: rgba(255, 255, 255, .82);
   --tint-ink:      21, 35, 59;    /* 잉크 틴트 배경(호버 등) — 다크에선 밝은 잉크로 뒤집혀 '밝아지는' 호버가 된다 */

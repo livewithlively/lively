@@ -4,7 +4,7 @@
 //   온보딩 W6 "이렇게 나눴는데 맞나요?" 승인 때 켠다(ensureLocalFilesDistiller({enable:true})).
 //  스코프는 catch-all(match_system='local', 채널 제한 없음 — 함정 ①): 로컬 자료가 어느 증류기에도 안 잡혀 사라지는 일이 없다.
 //  판단 단위는 스레드가 아니라 **파일**(thread_aware=false) — 파일 1개가 곧 한 문서다.
-import { itemsPool, upsertCronJob } from "../core.js";
+import { currentTenant, itemsPool, upsertCronJob } from "../core.js";
 import type { DistillerUpsertInput } from "./distiller-store.js";
 import { upsertDistiller } from "./distiller-store.js";
 import { getDistiller } from "./distiller.js";
@@ -144,13 +144,16 @@ export async function ensureLocalFilesDistiller(opts: EnsureLocalDistillerOpts =
   return { distiller: row, created, enabled: !!row.enabled, job };
 }
 
-// 첫 업로드 때 한 번만(프로세스당) — 실패해도 업로드·자료 등록엔 영향 없다.
-let ensuredOnce: Promise<void> | null = null;
+// 첫 업로드 때 워크스페이스마다 한 번만(프로세스당) — 실패해도 업로드·자료 등록엔 영향 없다.
+const ensured = new Map<string, Promise<void>>();
 export function ensureLocalFilesDistillerOnce(actor?: string | null): Promise<void> {
-  if (!ensuredOnce) {
-    ensuredOnce = ensureLocalFilesDistiller({ actor: actor ?? null, enable: false })
+  const workspace = currentTenant()?.id ?? "";
+  let once = ensured.get(workspace);
+  if (!once) {
+    once = ensureLocalFilesDistiller({ actor: actor ?? null, enable: false })
       .then(() => undefined)
-      .catch((e) => { ensuredOnce = null; console.warn(`[local-ingest] 증류 업무 프리셋 준비 실패: ${(e as Error)?.message ?? e}`); });
+      .catch((e) => { ensured.delete(workspace); console.warn(`[local-ingest] 증류 업무 프리셋 준비 실패: ${(e as Error)?.message ?? e}`); });
+    ensured.set(workspace, once);
   }
-  return ensuredOnce;
+  return once;
 }

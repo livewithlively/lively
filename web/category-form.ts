@@ -105,10 +105,10 @@ function openCategoryForm(existing, reload, opts) {
       wrap.append(el('label', { class: 'catform-repo' }, cb, el('span', { text: r })));
     }
     repoField = el('div', { class: 'field', style: 'margin-top:12px' },
-      el('label', { class: 'field-label', text: '연결 레포 (선택)' }),
+      el('label', { class: 'field-label', text: '연결한 코드 저장소 (선택)' }),
       wrap,
       el('p', { class: 'admin-hint', style: 'margin:6px 0 0' },
-        '이 분류가 사는 코드 레포입니다. 코드 스캔이 추정하는 것과 별개로, 여기서 직접 정합니다.'));
+        '이 분류와 연결할 코드 저장소입니다. 코드를 읽어 추정한 값과 별개로 여기서 직접 정합니다.'));
   }
 
   // 묶음(#1631) — 화면에서만 보이는 2단. 고를 묶음이 없으면(서버 미지원·빈 목록) **칸 자체를 숨긴다**:
@@ -129,9 +129,9 @@ function openCategoryForm(existing, reload, opts) {
   const back = overlayBox(editing ? '분류 수정' : '새 분류',
     el('div', { class: 'field' }, el('label', { class: 'field-label', text: '이름' }), nameIn),
     el('div', { class: 'field', style: 'margin-top:12px' }, el('label', { class: 'field-label', text: '키' }), keyIn),
-    el('div', { class: 'field', style: 'margin-top:12px' }, el('label', { class: 'field-label', text: '정의 — 무엇을 담고 무엇을 담지 않나 (필수)' }), shouldIn,
+    el('div', { class: 'field', style: 'margin-top:12px' }, el('label', { class: 'field-label', text: '정의: 무엇을 담고 무엇을 담지 않는지 (필수)' }), shouldIn,
       el('p', { class: 'admin-hint', style: 'margin:6px 0 0' },
-        '이 분류로 무엇이 들어오고 무엇은 옆 분류로 가는지 적어 주세요. 이 글이 없으면 분류가 이름의 어감으로만 판정합니다. 400~600자 권장.')),
+        '이 분류에 들어올 것과 다른 분류로 갈 것을 적어 주세요. 이 글이 없으면 AI가 분류 이름만 보고 정합니다. 400~600자를 권장합니다.')),
     el('div', { class: 'field', style: 'margin-top:12px' }, el('label', { class: 'field-label', text: '설명 (선택)' }), descIn),
     groupField,
     repoField,
@@ -154,12 +154,12 @@ function openCategoryForm(existing, reload, opts) {
         toast('저장했습니다');
       } else {
         const key = (keyIn.value.trim() || slugifyKey(name));
-        if (!key) { saveBtn.disabled = false; keyIn.focus(); toast('키를 입력하세요(이름에 영문이 없으면 자동 생성이 안 됩니다)', true); return; }
+        if (!key) { saveBtn.disabled = false; keyIn.focus(); toast('키를 입력하세요. 이름에 영문이 없으면 키가 자동으로 만들어지지 않습니다.', true); return; }
         //  정의는 **만들 때 필수**다(#1631) — 서버도 40자 하한으로 막지만, 여기서 먼저 막아야
         //   사람이 «왜 실패했는지» 를 그 칸 옆에서 안다(서버 오류 토스트는 어느 칸인지 안 알려 준다).
         if (shouldIn.value.trim().length < 40) {
           saveBtn.disabled = false; shouldIn.focus();
-          toast('정의를 40자 이상 적어 주세요 — 무엇을 담고 무엇을 담지 않는지가 있어야 분류가 됩니다', true);
+          toast('정의를 40자 이상 적어 주세요. 무엇을 담고 무엇을 담지 않는지 있어야 분류할 수 있습니다', true);
           return;
         }
         const r = await api('/api/ui/categories', { method: 'POST', body: JSON.stringify({
@@ -174,7 +174,7 @@ function openCategoryForm(existing, reload, opts) {
       }
       back.remove();
       reload();
-    } catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('분류를 저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) go(); });   // IME 가드(#505)

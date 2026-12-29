@@ -32,7 +32,7 @@ async function startGateway() {
     const url = new URL(req.url || "/", "http://test");
     const session = String(req.headers["x-lively-session"] || "");
     const body = await bodyOf(req);
-    hits.push({ method: req.method, path: url.pathname, session, body });
+    hits.push({ method: req.method, path: url.pathname, session, body, content: url.searchParams.get("content") });
     res.setHeader("content-type", "application/json");
 
     const context = /^\/api\/ui\/execution-sessions\/([^/]+)\/project-context$/.exec(url.pathname);
@@ -108,7 +108,9 @@ async function main() {
       const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s });
       assert.equal(out, "");
       assert.equal(gw.hits.length - before, 1);
-      ok("이미 연결된 세션 → 생성 없음");
+      //  #6793 — 붙었나만 본다: 본문(AGENTS.md)을 청하지 않는다. 청하면 서버가 매 지시마다 AGENTS.md 를 다시 맞추고 읽어 보낸다(매니지드 0.99초).
+      assert.equal(gw.hits[gw.hits.length - 1].content, "0", "프로젝트 문맥을 본문까지 청했다");
+      ok("이미 연결된 세션 → 생성 없음 · 문맥은 본문 없이(content=0) 묻는다");
     }
     {
       const cwd = path.join(root, "marker"); await fsp.mkdir(path.join(cwd, ".lively"), { recursive: true });

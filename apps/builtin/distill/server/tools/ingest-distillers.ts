@@ -343,7 +343,7 @@ export const ingestDistillersCapabilities: Capability[] = [
     "모델: 기본 claude-haiku-5-5. 작은 모델이 확신 없이 버린 단위 · 2단계에서 전부 skip 으로 뒤집은 단위만 escalate_model(기본 claude-sonnet-5-5)이 다시 본다. " +
     "모델 호출은 워크스페이스 API 키(org_credential_set kind=anthropic_api_key)로 나간다 — 없으면 409.\n" +
     "by=lively 면 위 단계와 모델 설정 대신 **라이블리 AI로** 돌린다 — 정기 작업이 실제로 도는 길과 같고 키가 필요 없다. 저장도 크레딧 차감도 하지 않는다. 라이블리 AI를 쓸 수 없는 워크스페이스에서는 409. " +
-    "결과는 items[](만들거나 고칠 글과, 저장했다면 생겼을 problems) · skipped[] · left[] · used(크레딧은 0) · looked[](무엇을 찾고 읽었고, 저장 전 확인에서 무엇이 걸렸나) · pace[](걸음마다 끝난 때, ms) · hidden[](이 자료에서 이미 나와 감춘 지식)이다.",
+    "결과는 items[](만들거나 고칠 글과, 저장했다면 생겼을 problems) · skipped[] · left[] · missed[](글은 나왔지만 다 쓰지 못한 자료와 쓰지 못한 내용) · used(크레딧은 0) · looked[](무엇을 찾고 읽었고, 저장 전 확인에서 무엇이 걸렸나) · pace[](걸음마다 끝난 때, ms) · hidden[](이 자료에서 이미 나와 감춘 지식)이다.",
     [{ method: "POST", paths: ["/api/ui/org/distillers/trial"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
       const { startTrial } = await import("../distill/lean/live.js");

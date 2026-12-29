@@ -64,10 +64,10 @@ export function composerMention(): ComposerMention {
 
   function paintChips(): void {
     chips.hidden = !chosen.length;
-    chips.replaceChildren(...chosen.map((m) => el('span', { class: 'pn-att-c ppl', title: `${m.name} 을(를) 이 세션에 초대해요 — 열리면 함께 봅니다. ${sessionInviteGenericNote(accessConfig())}`.trim() },
+    chips.replaceChildren(...chosen.map((m) => el('span', { class: 'pn-att-c ppl', title: `${m.name} 님을 이 세션에 초대해요. 세션이 열리면 함께 봐요. ${sessionInviteGenericNote(accessConfig())}`.trim() },
       personFace(m.id, 'v2-ppl-ava', m.name),
       el('span', { class: 'n', text: m.name + (m.kind === 'agent' ? ' (AI)' : '') }),
-      el('button', { class: 'pn-att-x', type: 'button', title: '초대 빼기', 'aria-label': '초대 빼기', text: '✕',
+      el('button', { class: 'pn-att-x', type: 'button', title: '초대 빼기', 'aria-label': '초대 빼기', glyph: '✕',
         onclick: () => { const i = chosen.indexOf(m); if (i >= 0) chosen.splice(i, 1); paintChips(); ta?.focus(); } }))),
       //  #5598 — 세션에 초대하면 그 세션이 속한 프로젝트에도 초대된다. 사람을 고른 그 줄 끝에 한마디로 말한다(올려야 보이는 설명에만 두지 않는다).
       //   축이 꺼진 워크스페이스에서는 말하지 않는다(모든 프로젝트를 이미 전원이 본다 — lib/proj-access sessionInviteGenericNote).

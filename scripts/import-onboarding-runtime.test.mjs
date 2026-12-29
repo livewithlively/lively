@@ -26,7 +26,7 @@ async function run() {
   const centralLogouts = [], pcActions = [], changesCentral = [];
   let pendingPcIdentity, delayPcIdentity = false;
   const drawer = () => document.querySelector('.cnh-account-drawer');
-  const press = async (box, label) => { [...box.querySelectorAll('button')].find(b => b.textContent === label).click(); await sleep(); };
+  const press = async (box, label) => { [...box.querySelectorAll('button')].find(b => b.textContent === label || b.getAttribute('aria-label') === label).click(); await sleep(); };
   window.fetch = async (url, init) => {
     const target = new URL(String(url), location.href), p = target.pathname;
     if (p.endsWith('/ai-accounts/identity')) {
@@ -72,7 +72,7 @@ async function run() {
   await press(item(0), '계정 관리');
   check('no logout is offered without explicit central capability', drawer().textContent.includes('중앙 컴퓨터') && !drawer().querySelector('.cnh-account-out'));
   check('central account drawer shows the provider email', drawer().textContent.includes('로그인 계정') && drawer().textContent.includes('central@example.test'));
-  await press(drawer(), '×');
+  await press(drawer(), '계정 관리 닫기');
   accounts[0].canLogout = true; await mounted.reload();
   await press(item(0), '계정 관리');
   check('central drawer shows connected app and distillation status', drawer().textContent.includes('노션') && drawer().textContent.includes('별도 승인 완료'));
@@ -129,7 +129,7 @@ async function run() {
   await press(item(1), '계정 관리');
   check('old desktop cannot log out central by mistake', drawer().textContent.includes('업데이트') && !drawer().querySelector('.cnh-account-out'));
   check('current PC asks for the registered PC and provider', drawer().textContent.includes('laptop@example.test') && !drawer().textContent.includes('central@example.test'));
-  await press(drawer(), '×');
+  await press(drawer(), '계정 관리 닫기');
   const pc = window.livelyDesktop.computer;
   pc.aiPcLogout = async ({harness}) => { pcActions.push('out ' + harness); return {ok:true}; };
   pc.aiPcLogin = async ({harness}) => { pcActions.push('in ' + harness); return {ok:true}; };
@@ -138,7 +138,7 @@ async function run() {
   pc.aiPcLogout = async () => ({ok:false,cancelled:true});
   await press(item(1), '계정 관리'); await press(drawer(), '계정 변경');
   check('native cancellation never starts re-login', !!drawer() && pcActions.length === 2 && centralLogouts.length === 1);
-  await press(drawer(), '×');
+  await press(drawer(), '계정 관리 닫기');
   delayPcIdentity = true;
   await press(item(1), '계정 관리');
   check('account lookup stays pending in its own device drawer', drawer().textContent.includes('확인 중'));

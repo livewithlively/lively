@@ -13,7 +13,7 @@
 //  «태스크에 붙이기» = POST /v6/projects/:id/sessions/:sid/task {taskId}(세션 = 태스크 #4084 의 잇기 규칙 그대로).
 import { api, el, personFace, relTime, toast } from '../core.js';
 import { pjvPopover } from './popover.js';
-import { type CtxRow, type Fill, type SessView, SEP, absUrl, btn, copyRow, emptyNote, footText, hubCtx, hubIcon, lastTurns, enterSession, openRouteRow, sessDot, sessView } from './detail-hub-kit.js';
+import { type CtxRow, type Fill, type SessView, SEP, btn, copyLinkRow, emptyNote, footText, hubCtx, hubIcon, lastTurns, enterSession, sessDot, windowRow, sessView } from './detail-hub-kit.js';
 import { type SessionGroupDef, nodeLabel, orderHubSessions, sessionGroupsFor, sessionIsPast, sessionLastActivity, sessionTaskIndex, sortSessions } from './detail-hub-model.js';
 
 // 2칸 이상 도구 줄의 필터·묶기 — 페이지 안에서만 산다(프로젝트별).
@@ -48,7 +48,7 @@ export const fillSessions: Fill = (ctx, f, body, foot, sub, acts) => {
     const noTask = ss.filter((s) => !hasTask(s)).length;
     sub.textContent = !ss.length ? '' : (w <= 1 && h <= 1 && waiting) ? '확인 필요 ' + waiting : ss.length + (live.length ? ' · 사용 중 ' + live.length : '');
     if (!ss.length) {
-      body.append(emptyNote('아직 세션이 없어요.'), el('div', {}, newBtn()));
+      body.append(emptyNote('아직 세션이 없습니다.'), el('div', {}, newBtn()));
       foot.append(footText('세션 0'));
       return;
     }
@@ -57,33 +57,30 @@ export const fillSessions: Fill = (ctx, f, body, foot, sub, acts) => {
     const taskChip = (s: any): HTMLElement | null => {
       const t = taskIdx.get(String(s.id));
       if (!t) return null;
-      const c = el('button', { class: 'pjh-tb', type: 'button', title: '태스크: ' + t.name + ' — 누르면 태스크 열기' }, hubIcon('tasks', 11), el('span', { text: t.name }));
+      const c = el('button', { class: 'pjh-tb', type: 'button', title: '태스크: ' + t.name + '. 누르면 태스크를 엽니다' }, hubIcon('tasks', 11), el('span', { text: t.name }));
       c.onclick = (e) => { e.stopPropagation(); if (o.openTask) o.openTask(Number(t.id)); else location.hash = '#/projects2/t/' + t.id; };
       return c;
     };
     const attachTo = async (s: any, t: any): Promise<void> => {
       try {
         await api(o.base + pid + '/sessions/' + encodeURIComponent(s.id) + '/task', { method: 'POST', body: JSON.stringify({ taskId: t.id }) });
-        toast('«' + (t.name || t.id) + '» 에 붙였습니다 — 태스크가 진행 중이 됩니다');
+        toast('"' + (t.name || t.id) + '" 태스크에 연결했습니다. 태스크가 진행 중으로 바뀝니다');
         o.reload();
-      } catch (err: any) { toast('붙이지 못했습니다 — ' + (err && err.message || err), true); }
+      } catch (err: any) { toast('연결하지 못했습니다. ' + (err && err.message || err), true); }
     };
     //  우클릭 — 줄 · «지금» 카드 · 옆 칸이 같은 행을 쓴다. 「태스크에 붙이기」 는 하위 메뉴로 열린 태스크를 편다.
     const sessRows = (s: any): Array<CtxRow | null> => {
-      const v = V(s); const t = taskIdx.get(String(s.id));
+      const t = taskIdx.get(String(s.id));
       const href = '#/s/' + encodeURIComponent(String(s.id));
       return [
-        { label: v.live ? '입장' : '열기', icon: 'term', run: () => enterSession(s) },
-        openRouteRow('새 탭에서 열기', href),
+        { label: '열기', icon: 'term', run: () => enterSession(s) },
+        ...windowRow(href),
         SEP,
         t ? { label: '태스크 열기', icon: 'doc', hint: String(t.name || '').slice(0, 18), run: () => { if (o.openTask) o.openTask(Number(t.id)); else location.hash = '#/projects2/t/' + t.id; } } : null,
         !t && openTasks.length ? { label: '태스크에 붙이기', icon: 'link', sub: openTasks.slice(0, 14).map((x) => ({ label: String(x.name || ('#' + x.id)).slice(0, 44), run: () => { void attachTo(s, x); } })) } : null,
-        !t && !openTasks.length ? { label: '태스크에 붙이기', icon: 'link', off: true, hint: '열린 태스크 없음' } : null,
         { label: '세션 기록', icon: 'clock', run: () => { if (o.sessionLog) o.sessionLog(); else ctx.openTool('sessions'); } },
         SEP,
-        copyRow('세션 이름 복사', String(s.label || s.id)),
-        copyRow('세션 id 복사', String(s.id)),
-        copyRow('링크 복사', absUrl(href), '링크를 복사했어요', 'link'),
+        copyLinkRow(href),
       ];
     };
     const withMenu = <T extends HTMLElement>(node: T, s: any): T => hubCtx(node, String(s.label || s.id), '세션 · ' + V(s).label, () => sessRows(s));
@@ -94,7 +91,7 @@ export const fillSessions: Fill = (ctx, f, body, foot, sub, acts) => {
         const menu = el('div', { class: 'pjv-menu pjh-pop' });
         const close = pjvPopover(b, menu);
         menu.append(el('div', { class: 'pjh-pop-h', text: '어느 태스크에 붙일까요' }));
-        if (!openTasks.length) { menu.append(el('div', { class: 'pjv-menu-hint', text: '열린 태스크가 없습니다 — 태스크 위젯에서 먼저 적으세요.' })); return; }
+        if (!openTasks.length) { menu.append(el('div', { class: 'pjv-menu-hint', text: '열린 태스크가 없습니다. 태스크 위젯에서 먼저 적으세요.' })); return; }
         const list = el('div', {});
         const paint = (q: string) => {
           list.replaceChildren(...openTasks.filter((t) => !q || String(t.name || '').toLowerCase().includes(q)).slice(0, 12).map((t) =>
@@ -102,9 +99,9 @@ export const fillSessions: Fill = (ctx, f, body, foot, sub, acts) => {
               ev.stopPropagation(); close();
               try {
                 await api(o.base + pid + '/sessions/' + encodeURIComponent(s.id) + '/task', { method: 'POST', body: JSON.stringify({ taskId: t.id }) });
-                toast('«' + (t.name || t.id) + '» 에 붙였습니다 — 태스크가 진행 중이 됩니다');
+                toast('"' + (t.name || t.id) + '" 태스크에 연결했습니다. 태스크가 진행 중으로 바뀝니다');
                 o.reload();   // tasks[].sessions 가 바뀐다 — 상세 전체 재조회(태스크 위젯 칩도 같이 바뀐다)
-              } catch (err: any) { toast('붙이지 못했습니다 — ' + (err && err.message || err), true); }
+              } catch (err: any) { toast('연결하지 못했습니다. ' + (err && err.message || err), true); }
             } })));
         };
         if (openTasks.length > 6) {
@@ -139,7 +136,7 @@ export const fillSessions: Fill = (ctx, f, body, foot, sub, acts) => {
         const v = V(x), gone = sessionIsPast(x), mine = isMine(x);
         const label = gone ? (mine ? '다시 실행' : '기록 보기') : v.key === 'waiting' ? '답하기' : '입장';
         const b = el('button', { class: 'pjh-sbtn' + (!gone && v.key === 'waiting' ? '' : ' ghost'), type: 'button',
-          title: gone ? (mine ? '다시 실행 — 꺼진 세션을 다시 켜고 대화를 이어 갑니다' : '기록 보기 — 이 세션의 대화 기록을 엽니다') : '세션 화면으로 갑니다', 'aria-label': label },
+          title: gone ? (mine ? '다시 실행. 꺼진 세션을 다시 켜고 대화를 계속합니다' : '이 세션의 대화 기록 보기') : '세션 화면으로 갑니다', 'aria-label': label },
           hubIcon(gone && mine ? 'replay' : 'term', 13), el('span', { class: 'pjh-sbtn-l', text: label }));
         b.onclick = (e) => { e.stopPropagation(); enterSession(x); };
         return b;
@@ -266,7 +263,7 @@ export const fillSessions: Fill = (ctx, f, body, foot, sub, acts) => {
       const nameCell = modal
         ? el('div', { class: 'pjh-sr-t two' },
           el('div', { class: 'pjh-sr-l1' }, sessDot(v), el('span', { class: 'pjh-sr-n', text: s.label || s.id }), el('span', { class: 'pjh-sr-acts' }, enterBtn(s))),
-          el('div', { class: 'pjh-sr-l2' }, el('span', { class: 'pjh-sr-node', title: '도는 자리 — ' + (s.node ? String(s.node.name || s.node.id || '') : '중앙') }, hubIcon('monitor', 12), el('span', { text: nodeLabel(s.node) })), taskChip(s)))
+          el('div', { class: 'pjh-sr-l2' }, el('span', { class: 'pjh-sr-node', title: '실행 중인 컴퓨터: ' + (s.node ? String(s.node.name || s.node.id || '') : '중앙') }, hubIcon('monitor', 12), el('span', { text: nodeLabel(s.node) })), taskChip(s)))
         : el('div', { class: 'pjh-sr-t' }, sessDot(v), el('span', { class: 'pjh-sr-n', text: s.label || s.id }), w >= 2 ? taskChip(s) : null,
           el('span', { class: 'pjh-sr-acts' }, enterBtn(s), hasTask(s) ? null : attachBtn(s)));
       const r = el('div', { class: 'pjh-sr' + (modal ? ' two' : '') + (sidePane && tools.picked === s.id ? ' on' : ''), 'data-sid': String(s.id), style: 'grid-template-columns:' + gridCols },

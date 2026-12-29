@@ -1,13 +1,13 @@
 // v2/welcome-film.ts — 영상 재생기(#5550, 원준 2026-11-16 «리니어는 온보딩하면 맨 처음에 온보딩 영상 띄워 주잖아, 그거 비슷한 거»).
 //
 //  영상은 셋이다(원준 2026-11-19 «앞으로 사용 가이드 같은 거 영상으로 하는 거 좋은 것 같아» · 상민 2026-11-24 둘러보기 영상 추가).
-//   · 라이블리 둘러보기 INTRO_FILM — 개념(AI 세션 · 프로젝트 · 자료 · 지식)과 누구에게 보이는지. CLI 설치 끝 상자의 링크가 연다. 2분 30초 남짓.
+//   · 라이블리 둘러보기 INTRO_FILM — 개념(AI 세션 · 프로젝트 · 자료 · 지식)과 누구에게 보이는지. CLI 설치 끝 상자의 링크가 연다. 1분 남짓.
 //   · 온보딩 영상(기초) WELCOME_FILM — 앱의 처음 설정에서 설치를 기다리며 한 번 뜬다(setup-film.ts · 원준 2026-12-14). 옛 처음 설정이
 //     표식(welcome_film_due_at)만 남기고 아직 못 본 사람은 평소 화면(셸)에서 한 번 뜬다(share-guide.ts · #5598).
-//     맞이 인사 → 사이드바(워크스페이스 · 고정 앱 둘 ·
-//     최근 연 앱 · 앱 · 내 프로필) → 홈(프로젝트 · 선행 · 시키기) → 세션 → 곁칸(프로젝트 태스크 · 자료 · 웹) → 앱 찾기. 1분 40초 남짓(1.15배로 굽는다).
-//   · 사용 가이드(라이블리 동작원리) GUIDE_FILM — 모으기 · 정리하기 · 건네기 · 다시 쌓기를 원리 그림과 실제 화면(수집기 · 증류기 ·
-//     실시간 현황 · WIKI · AI 주입기 · 세션 터미널)으로 보여 준다. 3분 40초 남짓.
+//     레일(워크스페이스 · 홈 · 가져오기 · 최근 연 앱 · 내 프로필) → 사이드바 → 홈(프로젝트 · 실행 조건 · 시키기) → 세션 →
+//     우측 사이드바(자료) → 앱 찾기 → 검색. 1분 10초 남짓.
+//   · 사용 가이드(라이블리 동작원리) GUIDE_FILM — 수집 · 증류 · 주입 · 다시 저장을 실제 화면(수집 · 증류의 흐름 지도 · 자료 ·
+//     WIKI 와 검토 대기 · 세션 터미널 · 우측 사이드바의 지식)으로 보여 준다. 1분 10초 남짓.
 //  ★ 홍보 장면 없이 **제품 화면 그대로**, 밝은 바탕(원준 2026-11-17). 끝까지 봐야 하는 것이 아니다 — 창은 언제든 닫힌다
 //   (하나만 다르다 — 처음 설정의 설치 영상은 이 컴퓨터 준비가 끝나기 전에는 닫히지 않는다 · setup-film.ts · 원준 2026-12-14).
 //  둘 다 [사용 가이드] 첫 화면에서 다시 본다(openWelcomeFilm(film)).
@@ -16,9 +16,9 @@
 //  · 소리: 영상마다 sound 로 정한다. 내레이션이 있는 영상은 **음소거로 시작한다** — 브라우저의 자동 재생 정책(소리 없는 영상만
 //    스스로 튼다)에 걸리지 않고, 사무실에서 열어도 놀라지 않는다. 사람이 [소리 켜기](영상 오른쪽 위 · 조작줄의 스피커)를 누를 때만
 //    들린다(원준 2026-11-17). 내레이션이 없는 영상(sound: false)에는 소리 단추를 세우지 않는다 — 눌러도 아무 소리가 없는 단추는 고장으로 보인다.
-//  · 원본은 scripts/welcome-film/ (tour.* · guide.* · gen-tour.mjs · gen-guide.mjs · gen-common.mjs · engine.js) 이고
-//    `render.mjs --page tour|guide` 로 굽는다(내레이션은 `narrate.mjs`).
-//    제품의 스타일시트 · 아이콘 표 · 서비스 로고 표를 그대로 읽어 그리므로, 화면이 바뀌면 원본의 장면을 고쳐 다시 굽는다.
+//  · 원본은 scripts/guide-shots/scenes/ (intro.mjs · tour.mjs · guide.mjs) 이고 `node scripts/guide-shots/film.mjs intro tour guide` 로 굽는다(#6917).
+//    실제 화면 코드를 예시 데이터로 띄워 찍으므로, 화면이 바뀌면 다시 굽기만 하면 된다(단추 이름이 바뀌었으면 그 장면의 선택자를 고친다).
+//    세 편 모두 내레이션이 없다(자막으로 설명한다).
 //  · 조작은 우리가 그린다(브라우저 기본 조작줄은 테마 · 글꼴이 달라 화면에서 뜬다): 누르면 멈춤/재생 · 진행 줄 · 다시 보기 · 전체 화면.
 //    «움직임 줄이기» 를 켠 사람에게는 스스로 틀지 않는다(포스터와 재생 단추만 선다).
 //  · 못 읽으면(옛 서버 · 끊긴 망) onError 로 알린다 — 창은 «불러오지 못했어요» 한 줄을 세운다.
@@ -40,23 +40,23 @@ export const WELCOME_FILM: FilmSpec = {
   src: 'media/welcome-film.mp4',
   poster: 'media/welcome-film-poster.jpg',
   label: '온보딩 영상(기초)',
-  blurb: '사이드바와 홈, 세션, 우측 사이드바를 1분 40초 남짓 영상으로 둘러봅니다. 소리는 없습니다.',
+  blurb: '레일과 사이드바, 홈, 세션, 우측 사이드바, 앱 찾기를 1분 10초 남짓 영상으로 둘러봅니다. 소리는 없습니다.',
   sound: false,
 };
 export const GUIDE_FILM: FilmSpec = {
   src: 'media/welcome-guide.mp4',
   poster: 'media/welcome-guide-poster.jpg',
   label: '사용 가이드(라이블리 동작원리)',
-  blurb: '자료를 모아 지식으로 정리하고 AI에게 건네는 원리를, 실제 화면에서 어디서 보이는지와 함께 4분 남짓 영상으로 설명합니다. 소리는 없습니다.',
+  blurb: '자료를 모아 지식으로 정리하고 AI에게 전달하는 원리를 실제 화면과 함께 1분 10초 남짓 영상으로 설명합니다. 소리는 없습니다.',
   sound: false,
 };
 /** 라이블리 둘러보기(#5598) — AI 세션 · 프로젝트 · 자료 · 지식이 무엇이고 어떻게 이어지며 누구에게 보이는지. 안내 카드 5장과 같은 이야기의 영상판.
- *  CLI 설치 끝 상자의 «안내 영상 보기» 링크(#/film/intro)가 이 영상을 연다. 원본은 scripts/welcome-film/intro.* (`render.mjs --page intro`). */
+ *  CLI 설치 끝 상자의 «안내 영상 보기» 링크(#/film/intro)가 이 영상을 연다. 원본은 scripts/guide-shots/scenes/intro.mjs (`film.mjs intro`). */
 export const INTRO_FILM: FilmSpec = {
   src: 'media/welcome-intro.mp4',
   poster: 'media/welcome-intro-poster.jpg',
   label: '라이블리 둘러보기',
-  blurb: 'AI 세션 · 프로젝트 · 자료 · 지식이 어떻게 이어지고 누구에게 보이는지를 2분 30초 남짓 영상으로 설명합니다. 소리는 없습니다.',
+  blurb: 'AI 세션 · 프로젝트 · 자료 · 지식이 어떻게 이어지고 누구에게 보이는지를 1분 남짓 영상으로 설명합니다. 소리는 없습니다.',
   sound: false,
 };
 /** 사용 가이드 첫 화면에 늘어놓는 순서 — 개념 → 화면 → 원리. */
@@ -267,9 +267,6 @@ export interface FilmWindowOpts {
   first?: boolean;
   /** 영상 아래에 붙일 것(처음 설정의 설치 진행 줄 — setup-film.ts). */
   foot?: HTMLElement;
-  /** 지금 닫아도 되나 — 아니면 창은 남고 onBlocked 를 부른다(✕ · Esc · 바깥 누르기 모두). */
-  canClose?: () => boolean | Promise<boolean>;
-  onBlocked?: () => void;
   /** 사람이 창을 닫았다. */
   onClose?: () => void;
 }
@@ -283,16 +280,11 @@ export function openWelcomeFilm(film: FilmSpec = WELCOME_FILM, win: FilmWindowOp
   const back = document.activeElement as HTMLElement | null;
   const close = el('button', { class: 'wf-close', type: 'button', 'aria-label': '닫기' },
     sv('svg', { class: 'wf-ic', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M6 6l12 12 M18 6 6 18' }))) as HTMLButtonElement;
-  //  닫기를 막는 창에서는 «다시 열어 주세요» 를 말하지 않는다 — 닫을 수 없는 동안이다.
-  const note = el('p', { class: 'wf-note', hidden: true, text: win.canClose ? '영상을 불러오지 못했어요.' : '영상을 불러오지 못했어요. 잠시 뒤에 다시 열어 주세요.' }) as HTMLElement;
+  const note = el('p', { class: 'wf-note', hidden: true, text: '영상을 불러오지 못했어요. 잠시 뒤에 다시 열어 주세요.' }) as HTMLElement;
   const player = mountWelcomeFilm({ film, autoplay: true, onError: () => { player.root.hidden = true; note.hidden = false; } });
   const box = el('div', { class: 'wf-modal-box' }, player.root, note, ...(win.foot ? [win.foot] : []), close) as HTMLElement;
   const modal = el('div', { class: 'wf-modal' + (win.first ? ' wf-first' : '') + (win.foot ? ' wf-setup' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': film.label }, box) as HTMLElement;
-  //  닫기를 막는 창이면 뒤 화면을 잠근다 — 누르기만이 아니라 Tab 으로도 못 간다(아니면 뒤의 단추로 처음 설정을 끝낼 수 있다).
-  //   이미 떠 있는 대화창은 영상보다 위에 있으니 그대로 둔다. 원래 잠겨 있던 것은 풀지 않는다.
-  const locked: HTMLElement[] = [];
-  const closeNow = (): void => {
-    locked.splice(0).forEach((n) => { n.inert = false; });
+  const shut = (): void => {
     win.onClose?.();
     player.destroy();
     modal.remove();
@@ -306,32 +298,15 @@ export function openWelcomeFilm(film: FilmSpec = WELCOME_FILM, win: FilmWindowOp
     }
     try { back?.focus(); } catch (_) { /* 사라진 요소 */ }
   };
-  let checking = false;
-  const shut = (): void => {
-    if (checking) return;
-    const allowed = win.canClose?.();
-    if (allowed instanceof Promise) {
-      checking = true; close.disabled = true;
-      void allowed.then((ok) => { if (ok) closeNow(); else win.onBlocked?.(); }, () => { win.onBlocked?.(); })
-        .finally(() => { checking = false; close.disabled = false; });
-    } else if (allowed === false) win.onBlocked?.();
-    else closeNow();
-  };
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || document.fullscreenElement) return;
-    if (win.canClose && document.querySelector('.ov-back:not(.closing)')) return;   // 영상 위에 대화창이 있다 — Esc 는 그 창의 것이다
+    if (win.foot && document.querySelector('.ov-back:not(.closing)')) return;   // 영상 위에 대화창이 있다 — Esc 는 그 창의 것이다
     e.stopPropagation(); shut();
   };
   modal.addEventListener('click', (e) => { if (e.target === modal) shut(); });
   close.addEventListener('click', shut);
   document.addEventListener('keydown', onKey, true);
   document.body.append(modal);
-  if (win.canClose) {
-    for (const n of Array.from(document.body.children) as HTMLElement[]) {
-      if (n === modal || n.inert || n.matches('script, .ov-back')) continue;
-      n.inert = true; locked.push(n);
-    }
-  }
   close.focus();
   return true;
 }

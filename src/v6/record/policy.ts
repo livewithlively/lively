@@ -16,13 +16,13 @@ import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
 import { listEnabledProxyTools } from "../../org/store/tools.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
-import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunKit, type RunSkill } from "../../agent-runtime/contract.js";
+import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type KitAbility, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunKit, type RunSkill } from "../../agent-runtime/contract.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";
-import { ACCESS_TOOL, actorKey, isPersonalCapability, josa, plainText, provenMember, toolsOfCapability } from "./access-spec.js";
+import { ACCESS_TOOL, actorKey, isPersonalCapability, josa, plainText, provenMember, toolsOfCapability, unattended } from "./access-spec.js";
 import { askConfirm, authorize, decide, endRunAccess, liveGrantById } from "./access.js";
-import { appMayCall, effectiveRequesters, externalMayRequest, personMayRequest, RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
+import { appMayCall, effectiveRequesters, externalMayRequest, likesMember, personMayRequest, RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 import { AgentIdentityNotReady, ensureAgentMember } from "./agent-member.js";
 import { ceilingOf } from "./ceiling.js";
 import { CONFIRM_ONLY, type ConfirmCard } from "./confirm-tools.js";
@@ -30,7 +30,7 @@ import { chosenTexts, ensureDefaultAgent, readDefaultAgent } from "./default-age
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
 import { askerOf } from "./member-tools.js";
 import { composeInstructions } from "./run-instructions.js";
-import { runAssetsOf, runSkillsOf } from "./run-assets.js";
+import { runAssetsOf, runSkillsOf, withoutDefaultHooks } from "./run-assets.js";
 import { kitOf } from "./run-kit.js";
 import { runChoiceOf, setupOf } from "./run-setup.js";
 import { agentById, closeRunRow, hasPersonalUse, loadRun, saveRun, type RunRow } from "./run-store.js";
@@ -102,6 +102,15 @@ export async function resolvePolicy(i: PolicyInput): Promise<PolicyResult> {
   }
 }
 
+/** 구성원이 맡겼거나 스스로 하는 일이고, 다른 조직 사람이 보지 않는 자리인가 — 구성원과 같은 기본값은 여기서만 쓴다. */
+const amongMembers = (agentKey: string, requester: Requester, audience: Audience): boolean => !audience.hasExternal && askerOf(requester, agentKey) !== "outside";
+/**
+ * 구성원과 같은 시작 문구 · 스킬 · 훅을 싣는 실행인가(#6818). 워크스페이스의 절차와 지식 목록이 든 글이라, 그 밖의 자리에서는 넓히기 전 그대로 그 에이전트에게 배정한 것만 싣는다.
+ *  기본 에이전트는 전부터 어디서나 함께 받았다 — 그대로 둔다. 도구의 선은 따로 있다(ceiling · member-tools).
+ */
+const likesPeople = async (agent: Row, requester: Requester, audience: Audience): Promise<boolean> =>
+  amongMembers(String(agent.key), requester, audience) || (await readDefaultAgent())?.id === Number(agent.id);
+
 async function resolve(i: PolicyInput): Promise<PolicyResult> {
   if (i.workspaceId !== currentWorkspaceId()) return no("wrong_workspace", "이 워크스페이스의 요청이 아닙니다");
   if (!RUN_ID_RE.test(String(i.runId ?? ""))) return no("bad_input", "실행 번호가 올바르지 않습니다");
@@ -128,20 +137,19 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const requesterKey = actorKey(i.requester.actor);
   const requesterMember = me !== null && (await livePerson(me)) ? me : null;
   const facts = { runId: i.runId, conversationId: i.conversationId ?? null, agentId: Number(agent.id), requesterKey, identity, requesterMember, requester: i.requester, audience: i.audience };
-  const [{ tools, confirm, borrows }, base, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), readDefaultAgent(), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
-  const its = { key: String(agent.key), isDefault: base?.id === Number(agent.id) };
-  const assets = await runAssetsOf(its, personal ? me : null);
+  const [{ tools, confirm, borrows }, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
+  const key = String(agent.key), likePeople = await likesPeople(agent, i.requester, i.audience), assets = await runAssetsOf(key, personal ? me : null, likePeople);
   //  맡긴 사람이 지금도 활성인지 · 맡길 수 있는지는 위(mayAsk)에서 봤다.
-  const setup = setupOf({ agentKey: its.key, requester: i.requester, audience: i.audience, byMember: typeof askerOf(i.requester) === "object", identity: identity.kind, holdsPrivate: borrows || !!run?.privateOwner, choice: runChoiceOf(agent.run_setup) });
+  const setup = setupOf({ agentKey: key, requester: i.requester, audience: i.audience, byMember: typeof askerOf(i.requester, key) === "object", identity: identity.kind, holdsPrivate: borrows || !!run?.privateOwner, choice: runChoiceOf(agent.run_setup) });
   const { runOpenings } = await import("../../org/delivery/publish.js");
-  const openings = await runOpenings(assets.filter((a) => a.kind === "opening"), identity.memberId, its.isDefault);
+  const openings = await runOpenings(assets.filter((a) => a.kind === "opening"), identity.memberId, likePeople);
   const say = (extra: string, texts = openings): string => composeInstructions({
-    agent: { key: String(agent!.key), name: String(agent!.name), stage: String(agent!.stage), charter_md: agent!.charter_md ?? null, instructions_md: agent!.instructions_md ?? null },
+    agent: { key, name: String(agent!.name), stage: String(agent!.stage), charter_md: agent!.charter_md ?? null, instructions_md: agent!.instructions_md ?? null },
     sponsorName: sponsorName || String(agent!.sponsor_member), mode: i.mode, identity: identity.kind, requester: i.requester, requesterName: requesterName || i.requester.actor.displayName || "",
-    audience: i.audience, openings: texts, chosen: chosenTexts(agent!), extra, confirms: confirm.size > 0, likeMember: its.isDefault && base?.likeMember === true, computer: setup.builtin ? setup.home : null,
+    audience: i.audience, openings: texts, chosen: chosenTexts(agent!), extra, confirms: !confirm.size ? null : unattended(i.requester) ? "sponsor" : "me", likeMember: likesMember(agent!) && amongMembers(key, i.requester, i.audience), computer: setup.builtin ? setup.home : null,
   });
   const room = RUN_INSTRUCTIONS_MAX - say("", []).length - 2;   // 시작 문구는 제 자리를 따로 쓴다
-  const extra = room > 400 ? await agentMemorySkillsMd(String(agent.key), identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(its, null, setup.builtin, assets)).map((s) => s.id)) }) : "";
+  const extra = room > 400 ? await agentMemorySkillsMd(key, identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(key, null, setup.builtin, assets)).map((s) => s.id)) }) : "";
   const instructions = say(extra);
   const list = [...tools].sort();
   const pub = assets.map(({ kind, id, version }) => ({ kind, id, version }));
@@ -149,7 +157,7 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const saved = await saveRun({ ...facts, mode: i.mode, requester: i.requester, audience: i.audience, version });
   if (!saved) return no("no_such_run", "이미 끝난 실행입니다");   // 세는 사이에 닫혔다
   return { ok: true, policy: {
-    agent: { key: String(agent.key), name: String(agent.name), memberId: agentMember, sponsor: String(agent.sponsor_member) },
+    agent: { key, name: String(agent.name), memberId: agentMember, sponsor: String(agent.sponsor_member) },
     identity, version, instructions, assets: pub, tools: list, output: saved.output, setup,
   } };
 }
@@ -203,16 +211,16 @@ export interface AskAgain { effect: "ask_again"; message: string; tools: ToolNam
 export async function requestAccess(runId: string, i: { capability: string; resource?: string; reason: string; showTo?: "here" | "requester" }): Promise<Awaited<ReturnType<typeof authorize>> | AskAgain> {
   const run = await loadRun(runId);
   if (!run || run.closed) return { effect: "deny", code: "no_such_run", message: "이미 끝난 실행입니다" };
-  //  정해 둔 업무 · 신호는 앞에 사람이 없다 — 허락을 기다리며 서 있으면 다음 차례까지 막는다. 가진 권한으로 하고, 모자란 것은 책임자에게 남긴다.
-  if (run.mode === "autonomous") return { effect: "deny", code: "unattended", message: "사람이 지켜보고 있지 않은 업무라 지금은 허락을 받을 수 없습니다. 가진 권한으로 할 수 있는 만큼 하고, 필요한 권한은 question_raise 로 책임자에게 남깁니다" };
   const { onlyMember } = await import("./access-spec.js");
   const audience = i.showTo === "requester" && run.requesterMember ? onlyMember(run.requesterMember) : run.audience;
   const agent = await agentById(run.agentId);
   if (!agent) return { effect: "deny", code: "agent_stopped", message: "이 에이전트는 지금 멈춰 있습니다" };
-  const [{ agentToolChoices }, { toolCandidates }, { forbidden, tools, resourceOnly }] = await Promise.all([import("./agent-run.js"), import("../../mcp/mcp-surface.js"), ceilingOf(agent, run)]);
+  const [{ agentToolChoices }, { toolCandidates }, { forbidden, tools, resourceOnly }] = await Promise.all([import("./agent-tools.js"), import("../../mcp/mcp-surface.js"), ceilingOf(agent, run)]);
   //  이미 가진 것 — 이름이 어느 목록에 있든(바깥 앱의 도구 포함) 그대로 쓰라고 답한다.
   const held = i.capability.trim().replace(/^mcp__[a-z0-9-]+__/i, "");
   if (tools.has(held) && !resourceOnly.has(held) && !(i.resource ?? "").trim()) return { effect: "allow" };
+  //  정해 둔 업무 · 신호는 앞에 사람이 없다 — 허락을 기다리며 서 있으면 다음 차례까지 막는다. 가진 권한으로 하고, 모자란 것은 책임자에게 남긴다.
+  if (run.mode === "autonomous") return { effect: "deny", code: "unattended", message: "사람이 지켜보고 있지 않은 업무라 지금은 허락을 받을 수 없습니다. 가진 권한으로 할 수 있는 만큼 하고, 필요한 권한은 question_raise 로 책임자에게 남깁니다" };
   const real = new Map(toolCandidates().map((t) => [t.name, t])), line = (s: unknown): string => String(s ?? "").split("\n")[0].slice(0, 160);
   //  손발로 가질 수 있는 도구와, 부탁한 사람이 연결한 앱을 읽는 도구(그 사람이 허락해야 한다 — 빌려줄 수 없는 사람에게는 보이지 않는다). 금지된 것은 뺀다.
   const can = [...(await agentToolChoices()).map((t) => ({ name: t.name, title: t.title, about: t.description, reads: real.get(t.name)?.mutates === false })),
@@ -245,16 +253,23 @@ export async function requestConfirm(run: RunRow, me: string, tool: string, key:
 }
 
 /** 깔 것을 물은 실행 — 토큰처럼 열린 실행에만 준다. computer 는 구간을 띄울 때의 정책(resolve)과 같은 판정이다. */
-async function kitRun(runId: string): Promise<{ its: { key: string; isDefault: boolean }; member: string | null; computer: boolean }> {
+async function kitRun(runId: string): Promise<{ key: string; member: string | null; computer: boolean; likePeople: boolean }> {
   const run = await loadRun(runId), agent = run && !run.closed ? await agentById(run.agentId) : null;
   if (!run || !agent) throw new Error("열린 실행이 아니라 스킬 · 훅을 싣지 않습니다");
-  const key = String(agent.key), { builtin } = setupOf({ agentKey: key, requester: run.requester, audience: run.audience, byMember: typeof askerOf(run.requester) === "object", identity: run.identity.kind, holdsPrivate: false, choice: runChoiceOf(null) });
-  return { its: { key, isDefault: (await readDefaultAgent())?.id === Number(agent.id) }, member: run.identity.kind === "member" ? run.identity.memberId : null, computer: builtin };
+  const key = String(agent.key), { builtin } = setupOf({ agentKey: key, requester: run.requester, audience: run.audience, byMember: typeof askerOf(run.requester, key) === "object", identity: run.identity.kind, holdsPrivate: false, choice: runChoiceOf(null) });
+  return { key, member: run.identity.kind === "member" ? run.identity.memberId : null, computer: builtin, likePeople: await likesPeople(agent, run.requester, run.audience) };
 }
+/** 실을 자산 — 훅을 부르지 못하는 AI 도구면 기본값으로 온 훅을 뺀다. 스킬과 훅이 같은 것을 본다. */
+const kitAssets = async ({ key, member, likePeople }: Awaited<ReturnType<typeof kitRun>>, can?: KitAbility): Promise<ReturnType<typeof withoutDefaultHooks>> => { const all = await runAssetsOf(key, member, likePeople); return can?.hooks === false ? withoutDefaultHooks(all) : { assets: all, left: [] }; };
 /** 그 실행의 신원에 배정된 스킬. */
-export async function runSkills(runId: string): Promise<RunSkill[]> { const { its, member, computer } = await kitRun(runId); return runSkillsOf(its, member, computer); }
+export async function runSkills(runId: string, can?: KitAbility): Promise<RunSkill[]> { const run = await kitRun(runId); return runSkillsOf(run.key, run.member, run.computer, (await kitAssets(run, can)).assets); }
 /** 컴퓨터를 쓰는 실행에 더 까는 서브에이전트 · 커맨드 · 훅. */
-export async function runKit(runId: string): Promise<RunKit> { const { its, member, computer } = await kitRun(runId); return computer ? kitOf(await runAssetsOf(its, member)) : { files: [], hooks: null }; }
+export async function runKit(runId: string, can?: KitAbility): Promise<RunKit> {
+  const run = await kitRun(runId);
+  if (!run.computer) return { files: [], hooks: null };
+  const { assets, left } = await kitAssets(run, can);
+  return { ...kitOf(assets), ...(left.length ? { left } : {}) };
+}
 
 /** 지금 답을 볼 수 있는 범위 — 도구가 개인 자료를 읽는 순간 좁아진 값(run-gate usedLent)을 그대로 읽는다. 기억해 두지 않는다. */
 export async function outputNow(runId: string): Promise<Audience | null> {

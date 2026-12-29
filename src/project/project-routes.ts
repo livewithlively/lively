@@ -22,7 +22,7 @@ import { SESSION_STARTING_GRACE_MS } from "../terminal/sessions.js";   // #4065 
 import { dropTrashedRows, mergeSessionViews } from "../sessions/session-merge.js"; // #1716 — 출처가 겹쳐도 세션 카드는 1장
 import { trashMapFor } from "../sessions/session-trash.js";
 import { projectSessionBelongs } from "./project-session-scope.js";   // #4135 — 프로젝트 세션 판정 한 자리(projectId 우선)   // #3778 — 휴지통에 있는 세션은 이 목록에 서지 않는다
-import { ensureAgentsMd, readProjectAgentsMd } from "../v6/agents-md.js";
+import { ensureAgentsMd, forgetAgentsMd, readProjectAgentsMd } from "../v6/agents-md.js";
 import { provisionProjectRepos } from "./project-provision.js";
 import { startProjectProvision, projectProvisionStatus } from "./project-provision-jobs.js";
 import { provisionProjectOnNode, provisionStatusOnNode, nodeProjectSessions } from "../node/provision-remote.js";
@@ -46,6 +46,7 @@ import { logger } from "../log.js";
 import { previewContentType, rangeResponse } from "../files/byte-range.js";   // #5480 — 미리보기 상한 대신 구간 응답
 import { writeZipStream, zipEntryName, ZipAbortedError, type ZipStreamEntry } from "../files/zip-stream.js";   // #6005 폴더 내려받기
 import { projectFoldersUnder, isFolderOrAncestorOf } from "../v6/shared-folder-store.js";
+import { perTenantState } from "../org/tenant-context.js";
 import { uploadEntryOf } from "../ingest/upload-entry.js";   // #4233: 들어온 길(up-sync 훅은 세션 헤더를 싣는다 → AI 가 만든 파일)   // #3787 D: 업로드 마무리는 브라우즈 라우트와 한 함수
 import { bindSessionTask, sessionTaskList, setSessionTaskOrder, taskForProjectSession, taskKickoffPrompt, tasksKickoffPrompt } from "../v6/session-task.js";   // #4084 — 태스크에서 연 세션 · #4135 허브 「태스크에 붙이기」
 
@@ -58,10 +59,10 @@ export const ZIP_MAX_PICKS = 200;
 
 /** 한 사람이 동시에 받는 zip 수(리뷰 N2) — 같은 요청을 여럿 열어 게이트웨이의 압축 · 읽기를 묶어 두지 못하게. 화면은 한 번에 하나만 보낸다. */
 export const ZIP_MAX_PER_USER = 2;
-const zipRunning = new Map<string, number>();
+const zips = perTenantState(() => new Map<string, number>());   // 구성원 id 는 워크스페이스마다 겹친다
 /** 자리를 잡으면 놓는 함수를, 이미 가득이면 null(순수에 가까운 계수기 — 시험이 직접 부른다). */
 export function takeZipSlot(who: string, max = ZIP_MAX_PER_USER): (() => void) | null {
-  const n = zipRunning.get(who) ?? 0;
+  const zipRunning = zips(), n = zipRunning.get(who) ?? 0;
   if (n >= max) return null;
   zipRunning.set(who, n + 1);
   let done = false;
@@ -240,6 +241,20 @@ export async function planProjectZip(store: ProjectStorage, rels: readonly strin
 function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, deps: ProjectDeps): void {
   const { prefix } = deps;
   const isV6 = prefix.includes("/v6/");  // AGENTS.md 생성·규칙 엔드포인트는 v6 전용(getProject 가 v6).
+  //  #6793 — 이 프로젝트의 파일·규칙을 바꾸는 요청이면 «AGENTS.md 를 맞춰 둔 자리» 기억을 지운다(agents-md.ts ensureAgentsMd).
+  //   매니페스트가 바뀐 것 없는 호출에서 저장소를 건드리지 않게 된 대신, 게이트웨이로 들어온 변경 뒤에는 바로 다음 호출이 끝까지 간다.
+  //   들어올 때와 **끝났을 때** 두 번 지운다 — 올리기는 본문을 받는 동안 길게 열려 있고, 그사이 다른 요청이 옛 파일을 보고
+  //   «맞춰 뒀다» 고 적을 수 있다. 읽기(GET·HEAD)는 건드리지 않는다. 막는 것이 없다 — 판정·권한은 아래 각 라우트가 종전대로 한다.
+  if (isV6) {
+    app.use(`${prefix}/:id`, (req, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        const id = Number(req.params.id);
+        forgetAgentsMd(id);
+        res.once("close", () => forgetAgentsMd(id));   // 다 보냈을 때도, 도중에 끊겼을 때도 온다
+      }
+      next();
+    });
+  }
 
   // 프로젝트 + 폴더 절대경로(검증됨). v6 는 folder 비면 ensureFolder 로 생성.
   //  #452: 프로젝트 리소스(파일·세션·규칙·provision·타임라인)는 어사이니/멤버십 무관 **로그인 전원** 접근.

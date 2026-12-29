@@ -53,9 +53,10 @@ import { desktopDownloader, desktopOs } from './desktop-download.js';
 import { bgUploadLeaveOnce } from './bg-upload.js';
 import {
   addInviteChips, afterGetStep, coverAtBoot, dlFace, dlFaceFor, dlFinal, dlWay, fmtBytes, gatePlan, gateProgress, gateTitle, installArt, installDone, installStepArt, installSteps, markWebChosen, nextGateStep,
-  noteGateClear, parseInviteEmails, readGateClear, readGateSaved, readGateUpload, readPrior, readWebChosen, splitInviteDraft, wsInitial, COVER_MAX_MS, DL_DONE_ADVANCE_MS, HELPER_READY_MS, PID_RE,
+  noteGateClear, parseInviteEmails, readGateClear, readGateSaved, readGateUpload, readPrior, readWebChosen, splitInviteDraft, teamGateAway, wsInitial, COVER_MAX_MS, DL_DONE_ADVANCE_MS, HELPER_READY_MS, PID_RE,
   type DlFace, type DlProgress, type GatePlan, type GateState, type GateStep, type GateUpload, type InviteChip, type PriorProgress,
 } from '../lib/app-gate-rules.js';
+import { touchText } from '../lib/touch-only.js';
 
 export interface AppGate {
   state: GateState;
@@ -67,6 +68,8 @@ export interface AppGate {
   download: { base: string; progress: string } | null;
   workspace: { id: string; name: string } | null;
   can_invite: boolean;
+  /** 팀 온보딩(lvly.io/team)이 세운 워크스페이스 — 받기 · 받는 중 얼굴이 팀용(리브 소개)이다. 없거나 거짓이면 일반 얼굴. */
+  team?: boolean;
 }
 const NO_GATE: AppGate = { state: null, open_url: null, launch_url: null, download: null, workspace: null, can_invite: false };
 
@@ -81,7 +84,7 @@ export const AG_COPY = {
   inviteGo: '초대 보내기', inviteSkip: '건너뛰기', inviteNext: '다음',
   inviteDone: (n: number): string => n > 1 ? `초대 메일 ${n}통을 보냈어요` : '초대 메일을 보냈어요',
   //  초대 칸(#6173) — 한 명씩 칩으로. 아래 줄은 해요체로(2026-12-13).
-  inviteHint: '이메일을 입력하고 Enter를 누르면 한 명씩 추가돼요. 여러 주소를 한 번에 붙여 넣어도 돼요.',
+  inviteHint: touchText('이메일을 입력하고 [완료]를 누르면 한 명씩 추가돼요. 여러 주소를 한 번에 붙여 넣어도 돼요.', '이메일을 입력하고 Enter를 누르면 한 명씩 추가돼요. 여러 주소를 한 번에 붙여 넣어도 돼요.'),
   inviteMore: '한 명 더 추가',
   inviteInputLabel: '초대할 이메일 주소', inviteListLabel: '초대할 사람',
   inviteRemove: (email: string) => `${email} 빼기`,
@@ -121,7 +124,7 @@ export const AG_COPY = {
   openedBody: '이 탭은 닫아도 됩니다.',
   openedClose: '탭 닫기',
   openedCount: (s: number) => `${s}초 뒤에 이 탭을 닫아요`,
-  openedCant: (mac: boolean) => `브라우저가 막았어요. ${mac ? '⌘W' : 'Ctrl+W'} 로 닫아 주세요.`,
+  openedCant: (mac: boolean) => touchText('이 창을 자동으로 닫지 못했어요. 직접 닫아 주세요.', `브라우저가 막았어요. ${mac ? '⌘W' : 'Ctrl+W'}로 닫아 주세요.`),
   openedWeb: '브라우저에서 계속 사용',
   /** (#6543) 중앙 컴퓨터 안내 창에서 연 문 — 받는 중 · 설치 안내에서 쓰던 화면으로 돌아가는 링크. */
   noticeBack: '브라우저로 돌아가기',
@@ -152,6 +155,7 @@ async function readAppGate(): Promise<{ gate: AppGate; answered: boolean }> {
       download: d && typeof d.base === 'string' && d.base && typeof d.progress === 'string' && d.progress ? { base: d.base, progress: d.progress } : null,
       workspace: r.workspace && typeof r.workspace.id === 'string' ? { id: r.workspace.id, name: String(r.workspace.name ?? '') } : null,
       can_invite: r.can_invite === true,
+      ...(r.team === true ? { team: true } : {}),
     } };
   } catch (_) { return { gate: NO_GATE, answered: false }; }
 }
@@ -196,11 +200,31 @@ export async function appGateOnce(): Promise<AppGate> {
 /** 부팅 때 읽은 처음 설정의 진행 — 자리를 남길 때 그 위에 얹는다(더 나아간 사람의 자리를 덮지 않게). */
 let prior: PriorProgress | null = null;
 
+/**
+ * 팀 온보딩 중인 사람이 브라우저로 왔을 때 문 상태를 기다리는 한도 · 다시 묻는 간격 · «대상 아님» 을 다시 확인하는 횟수(#6783).
+ *  한도가 짧으면 답이 늦은 날 앱 받기 창 대신 브라우저의 옛 처음 설정이 선다(QA 실측 2026-12-25: 답이 4초 걸리자 그랬다). 기다리는 동안은 덮개가 화면을 가린다.
+ *  «대상 아님» 은 계정 서버를 못 읽었을 때의 답이기도 하다(delivery/managed-cp.ts readAppGate) — 그래서 두 번 더 묻되, 정말 대상이 아닌 사람을 오래 붙들지 않는다.
+ */
+const TEAM_GATE_WAIT_MS = 20_000, TEAM_GATE_AGAIN_MS = 2500, TEAM_GATE_NULLS = 3;
+/** 답을 받을 때까지 겹쳐 묻는다 — 매달린 요청 하나가 다음 물음을 막지 않게. 먼저 온 답을 쓴다. */
+function readTeamGate(maxMs: number, againMs: number): Promise<{ gate: AppGate; answered: boolean }> {
+  return new Promise((done) => {
+    let nulls = 0, over = false;
+    const end = (r: { gate: AppGate; answered: boolean }): void => { if (over) return; over = true; clearInterval(every); clearTimeout(last); done(r); };
+    const ask = (): void => { void readAppGate().then((r) => { if (r.gate.state != null || (r.answered && ++nulls >= TEAM_GATE_NULLS)) end(r); }); };
+    const every = setInterval(ask, againMs), last = setTimeout(() => end({ gate: NO_GATE, answered: false }), maxMs);
+    ask();
+  });
+}
+
 /** 부팅 때 한 번 — 문 상태와 판정 재료를 모아 «무엇을 띄울까» 를 정한다. 기다리는 한도를 넘으면 아무것도 띄우지 않는다. */
-export async function planAppGate(waitMs = 3500): Promise<{ gate: AppGate; plan: GatePlan }> {
+export async function planAppGate(waitMs = 3500, leave = (u: string): void => { location.replace(u); }, againMs = TEAM_GATE_AGAIN_MS): Promise<{ gate: AppGate; plan: GatePlan }> {
   const none = { gate: NO_GATE, plan: { mode: 'none' } as GatePlan };
-  const got = await withTimeout((async () => {
-    const read = readAppGate();
+  const me = state.me as { first_run?: boolean; team_first_run?: boolean } | null;
+  const teamMe = managedWs() && !inDesktopApp() && !webChosen() && me?.first_run === true && me.team_first_run === true;
+  if (teamMe) { waitMs = Math.max(waitMs, TEAM_GATE_WAIT_MS); if (cover) { if (coverT) clearTimeout(coverT); coverT = setTimeout(dropAppGateCover, waitMs); } }
+  const got: { gate: AppGate; plan: GatePlan; away?: string } = await withTimeout((async (): Promise<{ gate: AppGate; plan: GatePlan; away?: string }> => {
+    const read = teamMe ? readTeamGate(waitMs - 500, againMs) : readAppGate();
     lastGate = read.then((r) => r.gate);   // 부팅은 늘 새로 묻는다 — 그 답을 처음 설정 화면이 이어 쓴다
     const { gate, answered } = await read;
     //  다음 부팅의 덮개 — 답을 받았을 때만 적는다(대기면 덮고, 그 밖이면 덮지 않는다).
@@ -210,12 +234,19 @@ export async function planAppGate(waitMs = 3500): Promise<{ gate: AppGate; plan:
     if (inDesktopApp() || gate.state !== 'pending') return { gate, plan: { mode: 'none' } as GatePlan };
     //  이 탭에서 «브라우저에서 사용» 을 골랐다 — 잠그지 않는다. 자리(진행)는 읽을 일이 없다.
     if (webChosen()) return { gate, plan: gatePlan({ state: gate.state, inDesktop: false, firstRun: false, canInvite: gate.can_invite, saved: null, webChosen: true }) };
+    //  팀 온보딩을 시작한 본인은 이 화면을 세우지 않는다 — 계정 서버의 앱 받기 창으로 보낸다(아래). 자리(진행)는 읽을 일이 없다.
+    //   팀 표시는 서버가 1.5초 안에 못 읽으면 빠진다 — 내 정보에 이미 실려 있으면 그것을 믿는다(빠지면 동료 초대부터 묻는 화면이 선다).
+    const away = teamGateAway(teamMe ? { ...gate, team: true } : gate);
+    if (away) return { gate, plan: { mode: 'none' } as GatePlan, away };
     const firstRun = (state.me as { first_run?: boolean } | null)?.first_run === true;
     const w = await (api('/api/ui/me/welcome').catch(() => null) as Promise<{ progress?: unknown } | null>);
     prior = readPrior(w?.progress);
     const plan = gatePlan({ state: gate.state, inDesktop: false, firstRun, canInvite: gate.can_invite, saved: readGateSaved(prior?.state.gate) });
     return { gate, plan };
   })(), waitMs, none);
+  //  가입 직후에 본 그 창으로 — 열어 둔 탭 · 즐겨찾기로 여기 바로 닿은 사람이 동료 초대부터 묻는 일반 화면을 보지 않는다(원준 2026-12-25).
+  //   덮개를 둔 채 넘어간다: 부팅은 여기서 멈추고(답하지 않는다) 셸도 처음 설정도 그리지 않는다.
+  if (got.away) { leave(got.away); return new Promise<never>(() => { /* 화면이 넘어간다 */ }); }
   //  모달이 서지 않는다 — 덮개를 곧바로 걷는다(서면 startAppGate 가 모달을 세운 뒤 걷는다).
   if (got.plan.mode === 'none') dropAppGateCover();
   return got;
@@ -318,23 +349,30 @@ const DL_SLOW_ASK_MS = 3000;
  *  ★ 끝을 모를 때(blind — 맥 · 브라우저가 받는다)는 **돌지 않는다**: 빈 고리에 받기 그림만 둔다. 끝을 모르는 채 돌면
  *   다 받은 뒤에도 «받는 중» 으로 보인다(2026-12-12 원준 «10초면 받는데 계속 내려받는 중이라고 떠 있고 완료됐다는 느낌이 안 든다»).
  */
-/** 받은 양 — 화면 아래 직선 막대 하나(원준 2026-12-22 «하단에 직선형 프로그레스바»). 이름(apg-ring*)은 종전 고리의 것을 그대로 쓴다. */
-function ringNode(): { node: HTMLElement; set(face: DlFace): void } {
+const RING_R = 52;
+const RING_C = 2 * Math.PI * RING_R;
+/** bar — 팀 온보딩은 고리 대신 화면 아래 직선 막대다(원준 2026-12-22 «하단에 직선형 프로그레스바»). 이름(apg-ring*)은 둘이 함께 쓴다. */
+function ringNode(bar: boolean): { node: HTMLElement; set(face: DlFace): void } {
   const fill = el('i', { class: 'apg-bar-fill' }) as HTMLElement;
+  const arc = sv('circle', { class: 'apg-ring-arc', cx: '60', cy: '60', r: String(RING_R), 'stroke-dasharray': String(RING_C), 'stroke-dashoffset': String(RING_C) }) as SVGElement;
   const big = el('b', { class: 'apg-ring-pct' }) as HTMLElement;
   const sub = el('span', { class: 'apg-ring-sub' }) as HTMLElement;
   //  받기 그림(아래 화살표 + 받침) — 받은 양을 모를 때만 보인다(56-app-gate.css).
   const ico = sv('svg', { class: 'apg-ring-ico', viewBox: '0 0 24 24', 'aria-hidden': 'true' },
     sv('path', { d: 'M12 4.5v10.5M7.5 10.5 12 15l4.5-4.5M5.5 19.5h13' })) as SVGElement;
-  const node = el('div', { class: 'apg-ring apg-bar', role: 'progressbar', 'aria-label': '앱 내려받기', 'aria-valuemin': '0', 'aria-valuemax': '100' },
-    el('div', { class: 'apg-bar-row' }, ico, big, sub), el('div', { class: 'apg-bar-track' }, fill)) as HTMLElement;
+  const node = el('div', { class: bar ? 'apg-ring apg-bar' : 'apg-ring', role: 'progressbar', 'aria-label': '앱 내려받기', 'aria-valuemin': '0', 'aria-valuemax': '100' },
+    ...(bar
+      ? [el('div', { class: 'apg-bar-row' }, ico, big, sub), el('div', { class: 'apg-bar-track' }, fill)]
+      : [sv('svg', { class: 'apg-ring-svg', viewBox: '0 0 120 120', 'aria-hidden': 'true' }, sv('circle', { class: 'apg-ring-bg', cx: '60', cy: '60', r: String(RING_R) }), arc),
+        el('div', { class: 'apg-ring-mid' }, big, sub, ico)])) as HTMLElement;
   return {
     node,
     set(face: DlFace): void {
       node.dataset.face = face.kind;
       const pct = face.kind === 'done' ? 100 : face.kind === 'progress' ? face.pct : null;
       node.classList.toggle('apg-spin', face.kind === 'waiting' || face.kind === 'counting');
-      fill.style.width = face.kind === 'blind' ? '0%' : pct == null ? '28%' : pct + '%';
+      if (bar) fill.style.width = face.kind === 'blind' ? '0%' : pct == null ? '28%' : pct + '%';
+      else arc.setAttribute('stroke-dashoffset', String(face.kind === 'blind' ? RING_C : pct == null ? RING_C * 0.72 : RING_C * (1 - pct / 100)));
       if (pct == null) node.removeAttribute('aria-valuenow'); else node.setAttribute('aria-valuenow', String(pct));
       big.textContent = pct == null ? (face.kind === 'stopped' ? AG_COPY.recvStopped : face.kind === 'counting' ? fmtBytes(face.sent) : '') : pct + '%';
       sub.textContent = face.kind === 'progress' ? `${fmtBytes(face.sent)} / ${fmtBytes(face.total)}` : face.kind === 'done' ? AG_COPY.recvDone : '';
@@ -345,7 +383,7 @@ function ringNode(): { node: HTMLElement; set(face: DlFace): void } {
 /** 받는 동안 넘겨 보는 리브 소개 — 한 장에 한 문장과 그림 하나(원준 2026-12-22). 글은 우리 것이고, 둘째 장(혼자 쓰는 AI 와 견줌)만 짜임을 Viktor 에게서 빌렸다. */
 //  t = [앞, 힘준 말, 뒤] — 힘준 말만 민트로 선다.
 const TOUR: ReadonlyArray<{ key: string; t: readonly [string, string, string]; s: string }> = [
-  { key: 'slack', t: ['리브는 슬랙에서 일하는 ', 'AI 팀원', '이에요'], s: '채널에서 @리브를 부르면 그 자리에서 답해요.' },
+  { key: 'slack', t: ['리브는 슬랙에서 일하는 ', 'AI 팀원', '이에요'], s: '채널에서 @리브를 부르면 그 채널에서 답해요.' },
   { key: 'multi', t: ['다른 AI는 혼자 쓰고, 리브는 ', '팀이 함께', ' 써요'], s: '리브 하나를 팀 모두가 불러요. 답은 채널에 남아요.' },
   { key: 'memory', t: ['우리 팀이 나눈 대화를 ', '다 알아', '요'], s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
   { key: 'sub', t: ['쓰던 ', 'Claude나 ChatGPT', '로 생각해요'], s: '이미 있는 구독 계정으로 한 번만 로그인하면 돼요.' },
@@ -452,7 +490,9 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   if (o.plan.mode === 'none') { dropAppGateCover(); return null; }
   const goTo = o.go ?? ((u: string): void => { location.href = u; });
   const back = el('div', { class: 'apg-back', 'data-in': 'web', role: 'dialog', 'aria-modal': 'true' }) as HTMLElement;
-  const card = el('div', { class: 'apg-card' }) as HTMLElement;
+  /** 팀 온보딩의 워크스페이스인가 — 받기 · 받는 중의 얼굴만 가른다(걸음 · 받는 길 · 저장은 같다). */
+  const team = o.gate.team === true;
+  const card = el('div', { class: 'apg-card', ...(team ? { 'data-team': 'true' } : {}) }) as HTMLElement;
   back.appendChild(card);
   document.body.appendChild(back);
   o.shell.lock(true);
@@ -572,7 +612,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
       list.replaceChildren(...chips.map((c) => el('li', { class: 'apg-chip' + (c.kind === 'bad' ? ' apg-chip-bad' : c.kind === 'self' ? ' apg-chip-self' : ''), 'data-kind': c.kind,
         ...(c.kind === 'bad' ? { title: AG_COPY.inviteChipBad } : c.kind === 'self' ? { title: AG_COPY.inviteChipSelf } : {}) },
         el('span', { class: 'apg-chip-t', text: c.email }),
-        el('button', { class: 'apg-chip-x', type: 'button', 'aria-label': AG_COPY.inviteRemove(c.email), text: '×', onclick: (e: Event) => {
+        el('button', { class: 'apg-chip-x', type: 'button', 'aria-label': AG_COPY.inviteRemove(c.email), glyph: '×', onclick: (e: Event) => {
           e.stopPropagation();
           chips = chips.filter((x) => x.email !== c.email); drawChips(); judge(); input.focus();
         } }))));
@@ -633,7 +673,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
           const mailed = r?.invite?.delivery === 'email';
           if (!mailed) allMailed = false;
           //  메일이 못 나갔으면 링크를 그대로 보여 준다 — «보냈다» 고 말하지 않는다(우리가 안 보냈다).
-          sent.appendChild(el('li', {}, el('b', { text: email }), el('span', { text: mailed ? ' — 초대 메일을 보냈습니다' : ' — 메일을 보내지 못했습니다. 아래 링크를 직접 전달하세요.' }),
+          sent.appendChild(el('li', {}, el('b', { text: email }), el('span', { text: mailed ? ': 초대 메일을 보냈습니다' : ': 메일을 보내지 못했습니다. 아래 링크를 직접 전달하세요.' }),
             !mailed && r?.invite?.url ? el('code', { class: 'apg-link', text: String(r.invite.url) }) : null));
           sentAny = true;
         } catch (e: any) { failed.push(`${email} — ${e?.message || e}`); }
@@ -659,12 +699,13 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     const say = can ? line('apg-body', el('b', { text: AG_COPY.getGo }), AG_COPY.getTail) : line('apg-body', AG_COPY.getNoDevice);
     //  이미 설치한 사람은 받지 않고 곧장 연다 · 앱을 못 쓰는 자리에서는 브라우저로 — 여는 주소가 없으면 그 링크는 없다.
     const web = link(AG_COPY.getWeb, 'web', useWeb);
-    //  (원준 2026-12-22 «브라우저에서 사용 저거 있어도 돼?») 앱을 열 길이 있으면 이 얼굴에 브라우저 링크를 두지 않는다 — 처음 설정은 앱에서만 이어진다.
-    //   눌러도 앱이 열리지 않은 사람(launchMiss)에게만 그 링크가 다시 선다 — 앱을 끝내 못 쓰는 사람이 갇히지 않게.
+    //  (원준 2026-12-22 «브라우저에서 사용 저거 있어도 돼?») 팀 온보딩은 앱을 열 길이 있으면 이 얼굴에 브라우저 링크를 두지 않는다 — 처음 설정은 앱에서만 이어진다.
+    //   눌러도 앱이 열리지 않은 사람(launchMiss)에게만 그 링크가 다시 선다 — 앱을 끝내 못 쓰는 사람이 갇히지 않게. 일반 워크스페이스는 늘 둔다.
     const alt = canLaunch()
-      ? line('apg-sub', AG_COPY.getHave, link(AG_COPY.getOpen, 'open', () => launch()), ...(launchMiss ? [' · ', web] : []))
+      ? line('apg-sub', AG_COPY.getHave, link(AG_COPY.getOpen, 'open', () => launch()), ...(!team || launchMiss ? [' · ', web] : []))
       : line('apg-sub', AG_COPY.getCant, web);
-    //  (#6584) 워크스페이스 이름 타일 + «○○ 시작» 대신 리브 얼굴과 앱을 받아야 하는 까닭 세 가지를 보인다. 받을 수 없는 기기에서는 종전 한 줄(getNoDevice)을 그대로 둔다.
+    if (!team) return [tile(), title(gateTitle(o.gate.workspace?.name)), say, el('div', { class: 'apg-acts' }, get) as HTMLElement, alt, missLine()].filter(Boolean) as HTMLElement[];
+    //  (#6584) 팀 온보딩 — 워크스페이스 이름 타일 + «○○ 시작» 대신 리브 얼굴과 앱을 받아야 하는 까닭 세 가지를 보인다. 받을 수 없는 기기에서는 종전 한 줄(getNoDevice)을 그대로 둔다.
     const face = el('img', { class: 'apg-liv', src: 'media/liv-mascot.webp', alt: '', width: '96', height: '96', draggable: 'false' }) as HTMLImageElement;
     face.onerror = () => { face.replaceWith(tile()); };
     const logo = (k: string): HTMLElement => { const n = el('span', { class: 'apg-why-lg' }) as HTMLElement; if (k === 'slack') n.append(svcLogo('slack') as Node); else n.innerHTML = AI_LOGO[k] ?? ''; return n; };
@@ -676,7 +717,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   /* ── 받는 중 ── */
   function paintRecv(): HTMLElement[] {
     const os = desktopOs();
-    const ring = ringNode();
+    const ring = ringNode(team);
     const head = title(AG_COPY.recvTitle);
     const say = el('p', { class: 'apg-note apg-dl-say', 'aria-live': 'polite' }) as HTMLElement;
     const again = el('button', { class: 'btn btn-ghost', type: 'button', text: AG_COPY.recvAgain, 'data-act': 'again' }) as HTMLButtonElement;
@@ -732,7 +773,11 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     };
     again.onclick = () => { startDownload(); watch(); };
     watch();
-    //  (원준 2026-12-22) 받는 동안 리브 소개를 한 장씩 넘겨 보이고, 받은 양은 맨 아래 직선 막대 하나로 둔다.
+    if (!team) {
+      const dlBox = el('section', { class: 'apg-dl', 'aria-label': '내려받기' }, ring.node, say) as HTMLElement;
+      return [head, dlBox, el('div', { class: 'apg-acts' }, again, next) as HTMLElement, noticeBack()].filter(Boolean) as HTMLElement[];
+    }
+    //  (원준 2026-12-22) 팀 온보딩 — 받는 동안 리브 소개를 한 장씩 넘겨 보이고, 받은 양은 맨 아래 직선 막대 하나로 둔다.
     const tour = tourNode(() => !gone && step === 'recv' && gen === recvGen, o.tourEveryMs ?? TOUR_EVERY_MS);
     const left = el('section', { class: 'apg-dl', 'aria-label': '내려받기' }, head, ring.node, say) as HTMLElement;
     return [tour, left, el('div', { class: 'apg-acts' }, again, next) as HTMLElement, noticeBack()].filter(Boolean) as HTMLElement[];

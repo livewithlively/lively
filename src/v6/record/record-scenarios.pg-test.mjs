@@ -109,7 +109,7 @@ try {
     const agentRow = async () => (await itemsPool.query(`SELECT instructions_md, tools, routines FROM agent WHERE key='dyn-cfg'`)).rows[0];
     const ROUTINE = { key: "weekly", title: "주간 점검", cron: "0 9 * * 1", task_md: "지난주 전환을 재고 다음 주에 할 실험 하나를 정한다" };
     // D1 사람(관리자)이 화면에서 바꾼다 → 바로 반영 · 변경안이 판 이력으로 남는다
-    const d1 = await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", instructions_md: "숫자를 먼저 말한다. 실험은 한 번에 하나.", tools: ["knowledge_search"], routines: [ROUTINE], reason: "설정을 코어로 옮긴다", apply: true });
+    const d1 = await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", instructions_md: "숫자를 먼저 말한다. 실험은 한 번에 하나.", tools: ["knowledge_search"], like_member: true, tools_off: ["project_create_v6"], routines: [ROUTINE], reason: "설정을 코어로 옮긴다", apply: true });
     const r1 = await agentRow();
     chk("D1 설정(일하는 방식 · 손발 · 리듬)을 화면에서 바꾸면 바로 반영된다", d1.status === "applied" && r1.instructions_md === "숫자를 먼저 말한다. 실험은 한 번에 하나." && JSON.stringify(r1.tools) === '["knowledge_search"]' && r1.routines?.[0]?.key === "weekly" && r1.routines[0].enabled === true, { d1, r1 });
     const cron = (await itemsPool.query(`SELECT action, cron_expr, enabled, last_run_at FROM org_cron WHERE id='agent:dyn-cfg:weekly'`)).rows[0];
@@ -523,6 +523,15 @@ try {
         VALUES ('slack', $1, $2, $3::jsonb, $4::jsonb, 'observed', 'slack', $5, $6, $7, $8, 'connector:slack', $9) RETURNING id`,
         [text.split("\n")[0], text, JSON.stringify(raw), JSON.stringify(fields), INST, `${CH}:${ts}`, root ? `${CH}:${thread}` : null, when, vis])).rows[0].id;
     };
+    //  #6805 — 스크럼을 슬랙에 올리는 단추는 댓글을 달 리마인더가 올라오는 곳에만 선다. 화면은 내 게시 설정이 답한 reminder 로 정한다.
+    {
+      const settings = appTools.find((c) => c.name === "agile_slack_publish_settings"), me = { userId: "m-growth", projects: ["*"], scopes: ["memory", "context", "items"] };
+      const reminder = async () => (await settings.handler({}, me)).reminder, ago = (days) => new Date(Date.now() - days * 86400e3).toISOString(), ASK = "10:30까지 스크럼 내용을 적어주세요.";
+      const seen = [await reminder()], put0 = [];
+      for (const [days, o] of [[1, {}], [20, { bot: true }], [2, { bot: true, vis: "members" }], [3, { bot: true }]]) { put0.push(await put(ago(days), "U0SALES01", ASK, o)); seen.push(await reminder()); }
+      await itemsPool.query(`DELETE FROM source WHERE id = ANY($1)`, [put0]);
+      chk("★ L0 게시 단추 — 리마인더가 없거나, 사람이 쓴 글이거나, 14일보다 오래됐거나, 내가 볼 수 없으면 내지 않는다 · 봇의 리마인더가 올라오면 낸다", seen.join() === "false,false,false,false,true", seen);
+    }
     const R5 = "2027-07-05T01:00:00Z", R6 = "2027-07-06T01:00:00Z", R7 = "2027-07-07T01:00:00Z";
     for (const r of [R5, R6, R7]) await put(r, null, "10:30까지 스크럼 내용을 적어주세요.", { bot: true });
     const S5 = "2027-07-05T01:30:00Z", S6 = "2027-07-06T01:30:00Z", G5 = "2027-07-05T01:40:00Z", G6 = "2027-07-06T01:40:00Z", LATE = "2027-07-08T15:00:00Z", S7 = "2027-07-07T01:30:00Z";

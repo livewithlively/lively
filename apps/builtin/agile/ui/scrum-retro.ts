@@ -12,7 +12,7 @@
 //  CSS 는 agile.css — 모든 이름에 aj- 가 붙는다(h() 가 붙인다). 색은 3판 토큰만.
 /* eslint-disable @typescript-eslint/no-explicit-any, no-var */
 import { api as netApi, deviceStore, loadPeopleAvatars, onPeopleChanged, personDisplayName, personFace, state } from '@lively/shell';
-import { toast as shellToast } from '@lively/ui';
+import { toast as shellToast, touchOnly, touchText } from '@lively/ui';
 import { scrumSlackControls } from './slack-publish.js';
 import {
   C_SIM, KPT_SECS, SIM,
@@ -503,7 +503,7 @@ function ListEditor(o?: any) {
     var gut = o.checkable
       ? h('button', { type: 'button', class: 'gut cb', role: 'checkbox', tabindex: '-1', 'data-menu': 'le', html: ICON.check })
       : h('span', { class: 'gut dot', 'data-menu': 'le' });
-    var ta = h('textarea', { class: 'le-ta', rows: '1', spellcheck: 'false', autocomplete: 'off', 'aria-label': o.label || '' });
+    var ta = h('textarea', { class: 'le-ta', rows: '1', spellcheck: 'false', autocomplete: 'off', enterkeyhint: touchOnly() ? 'done' : null, 'aria-label': o.label || '' });
     row.appendChild(gut); row.appendChild(ta); row.appendChild(h('span', { class: 'tail' }));
     return row;
   }
@@ -524,7 +524,7 @@ function ListEditor(o?: any) {
     if (tail.dataset.c !== want) {
       tail.dataset.c = want; tail.textContent = '';
       if (it.c) tail.appendChild(h('span', { class: 'carry-badge', title: md(it.c) + '에 처음 계획해 넘겨 온 일입니다.', html: ICON.carry + '<span>' + md(it.c) + '</span>' }));
-      if (pin) tail.appendChild(h('span', { class: 'pi-badge', title: '계획 항목 «' + pin + '» 의 일입니다.' }, pin));
+      if (pin) tail.appendChild(h('span', { class: 'pi-badge', title: '계획 항목 "' + pin + '"의 일입니다.' }, pin));
     }
     phFor(i);
     autosize(ta);
@@ -991,8 +991,8 @@ function raiseToBacklog(text: string, from: string): void {
   var statement = String(text || '').replace(/\s+/g, ' ').trim();
   if (!statement) return;
   post('/api/ui/record/plan/items', { statement: statement, owner: { none: true }, detail_md: from }).then(function () {
-    toast('백로그에 올렸어요', '백로그에서 보기', function () { navTab('backlog'); });
-  }, function (e: any) { toast('백로그에 올리지 못했어요. ' + ((e && e.message) || '')); });
+    toast('백로그에 올렸습니다', '백로그에서 보기', function () { navTab('backlog'); });
+  }, function (e: any) { toast('백로그에 올리지 못했습니다. ' + ((e && e.message) || '')); });
 }
 function itemMenu(m?: any, day?: any, sec?: any, n?: any) {
   var r = scrumOf(m, day), it = parseItems(r && r[sec])[n]; if (!it) return null;
@@ -1057,7 +1057,7 @@ function buildCompose(day?: any) {
       cur ? null : h('button', { type: 'button', class: 'chip', onclick: function () { editDay(null); } }, dow(t) < 5 ? '오늘로 돌아가기' : '다음 영업일로'),
       ctx.slack.mount('head', copyButton('copy-head')))));
   // 내 한 주 — 날을 누르면 그날 것을 고친다
-  ctx.weekEl = h('div', { class: 'wds', role: 'group', 'aria-label': '내 한 주 — 날을 누르면 그날 스크럼을 고칩니다' });
+  ctx.weekEl = h('div', { class: 'wds', role: 'group', 'aria-label': '내 한 주입니다. 날짜를 누르면 그날 스크럼을 고칩니다' });
   ctx.el.appendChild(ctx.weekEl);
 
   // ① 직전 영업일 한 일 — 줄마다 끝냄 표시 · «오늘로» 이어 쓰기
@@ -1065,7 +1065,7 @@ function buildCompose(day?: any) {
   ctx.carryAll = h('button', { type: 'button', class: 'chip carry-all', hidden: true });
   ctx.review = h('div', { class: 'review', role: 'list', 'aria-label': '직전 영업일에 하기로 한 일' });
   ctx.extra = ListEditor({
-    items: parseItems(pr && pr.extra), levels: 2, label: '직전 영업일에 한 일 추가', placeholder: '한 일을 더 적고 Enter를 누르세요.', rowHint: '적고 Enter',
+    items: parseItems(pr && pr.extra), levels: 2, label: '직전 영업일에 한 일 추가', placeholder: touchText('한 일을 더 적고 [완료]를 누르세요.', '한 일을 더 적고 Enter를 누르세요.'), rowHint: touchText('적고 [완료]를 누르세요', '적고 Enter를 누르세요'),
     onChange: function (ed) { saveScrum(pd, { extra: ed.dump() }); renderSoon(); renderPreview(ctx); },
     onRoute: function (lines) { return route(ctx, lines); }
   });
@@ -1073,7 +1073,7 @@ function buildCompose(day?: any) {
   // ② 오늘 할 일
   var planName = ctx.planName = ctx.word + ' 할 일';
   ctx.plan = ListEditor({
-    items: parseItems(r && r.plan), checkable: true, levels: 2, label: planName, placeholder: planName + '을 적고 Enter를 누르세요.', rowHint: '적고 Enter',
+    items: parseItems(r && r.plan), checkable: true, levels: 2, label: planName, placeholder: planName + touchText('을 적고 [완료]를 누르세요.', '을 적고 Enter를 누르세요.'), rowHint: touchText('적고 [완료]를 누르세요', '적고 Enter를 누르세요'),
     onChange: function (ed) { saveScrum(day, { plan: ed.dump() }, true); renderReview(ctx); renderSoon(); },
     onRoute: function (lines) { return route(ctx, lines); },
     extraMenu: planItemMenu,
@@ -1091,7 +1091,7 @@ function buildCompose(day?: any) {
   ctx.pv = h('div', { class: 'pv-t pv-r' });
   ctx.pvd = h('details', { class: 'pv' }, h('summary', null, '슬랙에 올릴 글 미리 보기'), ctx.pv);
   ctx.pvd.addEventListener('toggle', function () { renderPreview(ctx); });
-  ctx.el.appendChild(h('div', { class: 'c-foot' }, ctx.slack.mount('foot', copyButton('copy-foot')), ctx.pvd, h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' },
+  ctx.el.appendChild(h('div', { class: 'c-foot' }, ctx.slack.mount('foot', copyButton('copy-foot')), ctx.pvd, touchOnly() ? null : h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' },
     h('kbd', null, 'Enter'), ' 다음 줄 · ', h('kbd', null, '⇧Enter'), ' 줄 안에서 줄바꿈 · ', h('kbd', null, 'Tab'), ' 세부 항목으로 들여쓰기 · ', h('kbd', null, KM + 'Enter'), ' 끝냄 표시 · ', h('kbd', null, KM + 'Z'), ' 되돌리기 · ', h('kbd', null, KA + '⇧↑↓'), ' 줄 옮기기. 글머리를 우클릭하면 메뉴가 열립니다. 슬랙 스크럼을 통째로 붙여 넣으면 칸에 나눠 담습니다.'))));
   renderReview(ctx);
   ctx.slack.start();
@@ -1456,8 +1456,9 @@ function boardCell(m?: any, d?: any, flow?: any, t?: any) {
   var c = h('div', { class: 'wk-c' + (d === t ? ' today' : '') + (has ? '' : ' is-empty'), 'data-menu': 'sc', 'data-m': m, 'data-day': d, 'aria-label': shortName(m) + ' ' + mdw(d) + ' 스크럼' });
   var who = h('span', { class: 'wk-who' }, person(m));
   if (!has) {
-    c.appendChild(h('div', { class: 'wk-ch empty' }, who, d <= t && dow(d) < 5 ? h('p', { class: 'wk-none' }, d === t ? '아직 안 썼습니다.' : '안 썼습니다.') : null));
-    if (isMe(m) && d === planDay()) c.appendChild(h('button', { type: 'button', class: 'chip', onclick: function () { editDay(d); } }, '스크럼 쓰기'));
+    var none = h('div', { class: 'wk-ch empty' }, who, d <= t && dow(d) < 5 ? h('p', { class: 'wk-none' }, d === t ? '아직 안 썼습니다.' : '안 썼습니다.') : null);
+    c.appendChild(none);
+    if (isMe(m) && d === planDay()) (narrow(599) ? none : c).appendChild(h('button', { type: 'button', class: 'chip', onclick: function () { editDay(d); } }, '스크럼 쓰기'));
     return c;
   }
   var head = h('div', { class: 'wk-ch' }, who);
@@ -1537,7 +1538,7 @@ function renderThreads() {
     h('span', { class: 'tl-legend', 'aria-hidden': 'true' }, h('i', { class: 'mk done', html: ICON.check }), '끝냄', h('i', { class: 'mk' }), '안 끝냄', h('i', { class: 'lg-ln' }), '안 끝내고 넘김', h('i', { class: 'lg-ln again' }), '끝낸 뒤 또 적음')));
   days.forEach(function (d) {
     head.appendChild(h('button', { type: 'button', class: 'tl-dh' + (d === t ? ' today' : '') + (d === sel ? ' sel' : ''), 'aria-pressed': String(d === sel), 'data-day': d, title: mdLong(d) + ' 스크럼 보기',
-      onclick: function () { S.day = d; renderTeam(); var p = $('.aj-dayp'); if (p && narrow(1279)) p.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, h('b', null, DOW[dow(d)]), h('span', null, md(d)), d === t ? h('em', null, '오늘') : null));
+      onclick: function () { S.day = d; renderTeam(); var p = $('.aj-dayp'); if (p && narrow(1279)) p.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, h('b', null, DOW[dow(d)]), h('span', null, h('i', null, md(d).split('/')[0] + '/'), md(d).split('/')[1]), d === t ? h('em', null, '오늘') : null));
   });
   tl.appendChild(head);
   ms.forEach(function (m) { personBlock(tl, m, days, sel, t); });
@@ -1553,7 +1554,6 @@ function personBlock(tl?: any, m?: any, days?: any, sel?: any, t?: any) {
   });
   tl.appendChild(ph);
   var th = weekThreads(m, days, 'plan');
-  if (!th.length) tl.appendChild(h('div', { class: 'tl-row tl-none' }, h('div', { class: 'tl-lab' }, h('span', { class: 'emptyline' }, '이 주에 쓴 스크럼이 없습니다.'))));
   th.forEach(function (tr) { threadRows(tl, m, tr, days, sel, 'plan'); });
   if (S.showExtra) {
     var xt = weekThreads(m, days, 'extra');
@@ -1697,7 +1697,7 @@ var PH: any = {
   problem: ['아쉬웠거나 막혔던 것', '비난이나 자책 대신 사실과 원인 중심으로 불편했던 지점을 적습니다.', '요구사항 변경을 늦게 공유해 재작업 시간이 길어졌다.'],
   tries: ['다음번에 시도할 액션', 'Problem을 해결할 구체적이고 실행 가능한 행동 1~2가지를 정합니다.', '변경 사항이 생기면 당일 채널에 바로 공유하고 영향 범위를 함께 적는다.']
 };
-var TIPS: any = [['사실 기반', '추상적인 감상보다 구체적인 상황과 결과를 적습니다.'], ['실행 중심', '개선할 점은 «더 열심히 하기»보다 «어떻게 행동을 바꿀지»로 적습니다.'], ['우선순위 제한', '개선 항목은 한 번에 너무 많이 잡지 않고 핵심만 골라 다음 주기에 적용합니다.']];
+var TIPS: any = [['사실 기반', '추상적인 감상보다 구체적인 상황과 결과를 적습니다.'], ['실행 중심', '개선할 점은 \'더 열심히 하기\'보다 \'어떻게 행동을 바꿀지\'로 적습니다.'], ['우선순위 제한', '개선 항목은 한 번에 너무 많이 잡지 않고 핵심만 골라 다음 주기에 적용합니다.']];
 function tipsBox() {
   var box = h('details', { class: 'tips' }, h('summary', null, '작성 팁과 예시'));
   var ul = h('ul');
@@ -1722,7 +1722,7 @@ function routeRetro(ctx?: any, lines?: any) {
     var arr = got[k]; if (arr.length && arr.every(function (x) { return x.l === 1; })) arr.forEach(function (x) { x.l = 0; });
     if (arr.length) ctx.eds[k].append(arr);
   });
-  toast('붙여 넣은 회고를 Keep · Problem · Try 로 나눠 담았습니다.');
+  toast('붙여 넣은 회고를 Keep, Problem, Try로 나눠 담았습니다.');
   return true;
 }
 // ───────── 회고 — 팀 회고(읽기): Keep · Problem · Try 세 칸, 칸 안에서 사람별로
@@ -2035,7 +2035,7 @@ function buildRetroEditor(key: string): any {
   KPT.forEach(function (k: any, idx: number) {
     var sec = k[0];
     ctx.eds[sec] = ListEditor({
-      items: parseItems(r && r[sec]), levels: 2, label: k[1], placeholder: PH[sec][1], rowHint: '적고 Enter · Tab 들여쓰기',
+      items: parseItems(r && r[sec]), levels: 2, label: k[1], placeholder: PH[sec][1], rowHint: touchText('적고 [완료]를 누르세요', '적고 Enter를 누르세요. Tab을 누르면 들여씁니다'),
       onChange: function (ed: any) { var f: any = {}; f[sec] = ed.dump(); saveRetro(key, f); renderSoon(); },
       onRoute: function (lines: any) { return routeRetro(ctx, lines); }
     });
@@ -2043,7 +2043,7 @@ function buildRetroEditor(key: string): any {
   });
   ctx.el.appendChild(row);
   ctx.el.appendChild(h('div', { class: 'c-foot' },
-    h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' }, h('kbd', null, 'Enter'), ' 다음 줄 · ', h('kbd', null, 'Tab'), ' 세부 항목으로 들여쓰기 · ', h('kbd', null, KM + 'Z'), ' 되돌리기. 슬랙의 회고 글(Keep · Problem · Try)을 통째로 붙여 넣으면 칸마다 나눠 담습니다.')),
+    touchOnly() ? null : h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' }, h('kbd', null, 'Enter'), ' 다음 줄 · ', h('kbd', null, 'Tab'), ' 세부 항목으로 들여쓰기 · ', h('kbd', null, KM + 'Z'), ' 되돌리기. 슬랙의 회고 글(Keep · Problem · Try)을 통째로 붙여 넣으면 칸마다 나눠 담습니다.')),
     tipsBox()));
   return ctx;
 }
@@ -2136,8 +2136,8 @@ function retroItemMenu(m: string, key: string, sec: string, n: number): any {
   var own = isMe(m), cur = rkey(), older = key !== cur, out: any[] = [];
   if (own && sec === 'tries' && older) out.push({ label: it.d ? '지킴 취소' : '지켰음 표시', run: function () { toggleRetroItem(m, key, sec, n); } });
   if (own && older && retroEd && retroEd.week === cur) {
-    out.push({ label: '이번 회고 Try로 이어 가기', run: function () { retroEd.eds.tries.append([{ t: it.t, l: 0, c: it.c || (S.prev && S.prev.cycle ? S.prev.cycle.period[0] : null), cf: it.id || null }]); updateTryBtn(retroEd); toast('이번 회고 Try에 넣었습니다.', '되돌리기', retroEd.eds.tries.undo); } });
-    out.push({ label: '이번 회고 Problem에 옮겨 적기', run: function () { retroEd.eds.problem.append([{ t: it.t, l: 0 }]); toast('이번 회고 Problem에 넣었습니다.', '되돌리기', retroEd.eds.problem.undo); } });
+    out.push({ label: '이번 회고 Try로 이어 가기', run: function () { retroEd.eds.tries.append([{ t: it.t, l: 0, c: it.c || (S.prev && S.prev.cycle ? S.prev.cycle.period[0] : null), cf: it.id || null }]); updateTryBtn(retroEd); toast('이번 회고 Try에 추가했습니다.', '되돌리기', retroEd.eds.tries.undo); } });
+    out.push({ label: '이번 회고 Problem에 옮겨 적기', run: function () { retroEd.eds.problem.append([{ t: it.t, l: 0 }]); toast('이번 회고 Problem에 추가했습니다.', '되돌리기', retroEd.eds.problem.undo); } });
   }
   out.push({ label: '글 복사', run: function () { copyText(it.t); } });
   if (sec === 'problem' || sec === 'tries') out.push({ label: '백로그에 올리기', run: function () {
@@ -2370,7 +2370,7 @@ function renderSlack(): void {
     if (pl.skipped.length) notes.push('이미 적힌 ' + pl.skipped.length + '개 날은 그대로 둡니다.');
     if (pl.unknown) notes.push('구성원과 이어지지 않은 슬랙 사람 ' + pl.unknown + '명의 글은 뺐습니다.');
     if (pl.truncated) notes.push('글이 많아 앞부분만 읽었습니다.');
-    if (pl.rows.length) notes.push('끝냄은 다음 영업일 글의 «직전 영업일 한 일» 로 맞춥니다.');
+    if (pl.rows.length) notes.push('끝냄은 다음 영업일 글의 [직전 영업일 한 일]로 맞춥니다.');
     if (notes.length) card.appendChild(h('p', { class: 'slk-note' }, notes.join(' ')));
   }
   var n = pl && !s.busy && !s.err ? pl.rows.length : 0;
@@ -2447,7 +2447,18 @@ function renderBar(): void {
     onclick: function () { S.showExtra = !S.showExtra; savePrefs(); renderAll(); } }, h('i'), '계획 밖에 한 일'));
   if (scrum && S.mode === 'team') tools.appendChild(h('button', { type: 'button', class: 'chip', 'aria-expanded': String(!!S.slack), title: '슬랙 채널의 스크럼 글로 이 주의 빈 날을 채웁니다. 이미 적힌 날은 건드리지 않습니다.',
     onclick: function () { if (S.slack) { S.slack = null; renderSlack(); renderBar(); } else openSlack(); } }, '슬랙에서 가져오기'));
+  if (scrum && S.mode === 'team') tools.appendChild(barMore('스크럼', function () {
+    return [{ label: S.showExtra ? '계획 밖에 한 일 숨기기' : '계획 밖에 한 일 보기', run: function () { S.showExtra = !S.showExtra; savePrefs(); renderAll(); } },
+      { label: '슬랙에서 가져오기', run: function () { if (!S.slack) openSlack(); } }];
+  }));
   if (tools.firstChild) bar.appendChild(tools);
+}
+/** 휴대폰의 [⋯] — 조작 줄이 넉 줄로 접히지 않게 덜 쓰는 것을 단추 하나에 모은다. 넓은 화면에서는 단추가 그대로 서고 이것이 숨는다(agile.css .aj-barmore). */
+export function barMore(title: string, items: () => any[]): any {
+  return h('button', { type: 'button', class: 'ib barmore', 'aria-label': title + ' 메뉴', 'aria-haspopup': 'menu', html: ICON.more, onclick: function (e: any) {
+    var b = e.currentTarget.getBoundingClientRect();
+    Menu.open({ title: title, items: items() }, { x: b.left, y: b.bottom + 4, y2: b.top - 4 }, null);
+  } });
 }
 function weekNav(): any {
   var cur = S.week === mondayOf(todayKey());

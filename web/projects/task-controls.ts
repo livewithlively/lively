@@ -21,7 +21,7 @@ async function pjvPatchTask(taskId, patch, reload) {
   try {
     await api('/api/ui/v6/tasks/' + taskId, { method: 'POST', body: JSON.stringify(patch) });
     pjvReloadKeepScroll(reload);  // 태스크/하위태스크 상태·필드 변경 후 스크롤 보존(#358)
-  } catch (e) { toast('수정 실패 — ' + e.message, true); }
+  } catch (e) { toast('수정하지 못했습니다. ' + e.message, true); }
 }
 
 // 상태 점(클릭→메뉴) — #731 프로젝트 행(pjvProjStatusDot)과 동일한 디자인으로 통일. 소속(루트 프로젝트) 리스트가
@@ -87,7 +87,7 @@ function pjvAssigneeWrite(ids) {
 }
 // 저장만(전체 reload 없이) — 다중 토글 중 메뉴를 닫지 않으려고 낙관적 갱신 + 백그라운드 저장.
 function pjvSaveTask(taskId, patch) {
-  return api('/api/ui/v6/tasks/' + taskId, { method: 'POST', body: JSON.stringify(patch) }).catch((e) => toast('수정 실패 — ' + e.message, true));
+  return api('/api/ui/v6/tasks/' + taskId, { method: 'POST', body: JSON.stringify(patch) }).catch((e) => toast('수정하지 못했습니다. ' + e.message, true));
 }
 
 // 담당자 셀(다중) — 페이스파일 아바타(최대 3 + N) / 빈 아이콘. 메뉴=팀원 토글(체크 유지, 닫지 않음) + 담당 없음.
@@ -126,7 +126,7 @@ function pjvAssigneeControl(t, members, apply, opts?: { names?: boolean }) {
         const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
           personFace(m.member_id, 'pjv-ava', m.display_name || m.member_id),
           el('span', { class: 'pjv-asg-mname', text: m.display_name || m.member_id }),
-          el('span', { class: 'pjv-asg-check', text: on ? '✓' : '' }));
+          el('span', { class: 'pjv-asg-check', glyph: on ? '✓' : '' }));
         item.onclick = (ev) => { ev.stopPropagation(); const c = pjvAssignees(t); setIds(c.includes(m.member_id) ? c.filter((x) => x !== m.member_id) : [...c, m.member_id]); };
         return item;
       }));
@@ -163,7 +163,7 @@ function pjvPriorityControl(t, apply) {
   const m = t.priority ? PJV_PRIORITY[t.priority] : null;
   const btn = el('button', { class: 'pjv-cell-btn' + (m ? '' : ' empty'), type: 'button', title: '우선순위' });
   btn.append(m
-    ? el('span', { class: 'pjv-flag ' + m.cls }, el('span', { class: 'pjv-flag-glyph', text: '⚑' }), el('span', { class: 'pjv-flag-label', text: m.label }))
+    ? el('span', { class: 'pjv-flag ' + m.cls }, el('span', { class: 'pjv-flag-glyph', glyph: '⚑' }), el('span', { class: 'pjv-flag-label', text: m.label }))
     : pjvIcon('priority'));
   btn.onclick = (e) => {
     e.stopPropagation();
@@ -173,7 +173,7 @@ function pjvPriorityControl(t, apply) {
       const pm = PJV_PRIORITY[key];
       const sel = t.priority === key;
       const item = el('button', { class: 'pjv-menu-item' + (sel ? ' sel' : ''), type: 'button' },
-        el('span', { class: 'pjv-flag ' + pm.cls }, el('span', { class: 'pjv-flag-glyph', text: '⚑' })),
+        el('span', { class: 'pjv-flag ' + pm.cls }, el('span', { class: 'pjv-flag-glyph', glyph: '⚑' })),
         el('span', { text: pm.label }));
       item.onclick = () => { close(); if (!sel) apply({ priority: key }); };
       menu.append(item);
@@ -192,7 +192,7 @@ function pjvPriorityControl(t, apply) {
 //  저장 경로(pjvPatchTask·pjvSaveTask)와 같은 자리가 맞고, 소비자 셋 모두 이미 이 모듈을 직결하므로 새 간선은 0.
 function pjvSaveProjMembers(id, ids) {
   return api('/api/ui/v6/projects/' + id + '/members', { method: 'POST', body: JSON.stringify({ members: ids }) })
-    .catch((e) => toast('팀원 저장 실패 — ' + e.message, true));
+    .catch((e) => toast('팀원을 저장하지 못했습니다. ' + e.message, true));
 }
 
 export {

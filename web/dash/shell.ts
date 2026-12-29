@@ -13,6 +13,7 @@
 //   방향은 한 갈래다 — shell → widget-* → chrome/status/icons/prefs/resize. 위젯이 셸을 되부르지 않는다(순환 금지).
 //   ⚠ dashLayout()·dashInitColResize 가 저장층이 아니라 여기 있는 이유: 둘 다 레지스트리(DASH_W 의 col·wide·row·off)를
 //    읽는다. 저장층으로 내리면 prefs/resize → shell 역방향이 생겨 순환이 된다. 저장 키·writer 만 그쪽에 있고 여기서 부른다.
+import { greetingAt } from '../lib/greeting.js';
 import { api, el } from '../core.js';
 import { skeleton } from '../learn.js';
 //  프로젝트 생성은 '내 프로젝트' 섹션 인라인 추가와 같은 팝업을 그대로 쓴다(#853 — 같은 개념은 같은 창).
@@ -29,6 +30,7 @@ import { fillNotifications } from './widget-notifications.js';
 import { dashModal, fillActivity, fillMyTasks, fillReviewQueue } from './widget-tasks-review-log.js';
 import { fillLivelyLog, fillLivelyLogTimeline } from './widget-lively-log.js';
 import { fillPreviews } from './widget-previews.js';
+import { touchText } from '../lib/touch-only.js';
 
 // ── 위젯 레지스트리 + 배치(#1232) — '대시보드 편집' 모달이 이 표 하나만 보고 화면을 조립한다. ──
 //  위젯을 새로 만들면 여기에 한 줄 + fill 매핑(renderMyDashboard 의 위젯별 호출)만 추가하면 편집 모달에 자동으로 나온다.
@@ -46,13 +48,13 @@ const DASH_WIDGETS = [
   //   라이블리 로그(#1570 시안 D → #1715 기본 승격): 기본 배치 3열 상단 — 사용자 결정(2026-08-15).
   //    같은 기록(mcp_call_log)을 두 위젯이 다르게 읽는다 — 무엇을 언제 했는지 **시간순 그대로**가 기본이고,
   //    기간 브리핑(lvlog)은 원하는 사람만 꺼낸다(2026-08-07 결정의 반대 방향 — 그때는 브리핑이 기본이었다).
-  { key: 'lvlogd', title: '라이블리 로그', desc: '라이블리가 한 일 시간순 — 감사 기록을 쉬운 말로', col: 3, row: 5 },
+  { key: 'lvlogd', title: '라이블리 로그', desc: '라이블리가 한 일을 시간순으로, 쉬운 말로 보여 줍니다', col: 3, row: 5 },
   // ↓ 기본 숨김 — 조직이 그 기능을 실제로 쓸 때만 값이 찬다(안 쓰면 빈 칸). 편집에서 [표시]로 꺼내 쓴다.
   //   검토 대기: 검토 게이트를 켠 조직에서만 / 내 할 일: 태스크에 담당자·마감을 쓰는 팀에서만.
   //   내 라이블리 사용 내역(#1570 시안 A): 위 라이블리 로그와 같은 기록의 기간 브리핑 — 원하는 사람만 꺼낸다.
-  { key: 'lvlog', title: '내 라이블리 사용 내역', desc: '주간 브리핑 — 근거로 쓴 지식·활동 구성', col: 3, row: 5, off: true },
+  { key: 'lvlog', title: '내 라이블리 사용 내역', desc: '주간 브리핑. 근거로 쓴 지식과 활동', col: 3, row: 5, off: true },
   { key: 'review', title: '검토 대기 지식', desc: '승인해야 검색·세션주입에 반영돼요', col: 3, row: 4, off: true },
-  { key: 'task', title: '내 할 일', desc: '내가 담당인 태스크 — 마감 임박순', col: 5, row: 4, off: true },
+  { key: 'task', title: '내 할 일', desc: '내가 담당인 태스크. 마감이 가까운 순', col: 5, row: 4, off: true },
   //   미리보기: 화면을 고치는 사람만 값이 찬다 — 기본 숨김, '대시보드 편집'에서 꺼내 쓴다.
   { key: 'prev', title: '미리보기', desc: '띄워 둔 화면을 우측 사이드바에서 바로 봐요', col: 4, row: 4, off: true },
 ];
@@ -154,8 +156,8 @@ async function renderMyDashboard(view) {
       // #req 탭 이동 대신 대시보드 위에 생성 팝업을 그대로 띄운다(세션=openTermCreateForm). 생성 후 대시보드 재렌더로 즉시 반영.
       //  프로젝트 생성은 '내 프로젝트' 섹션 인라인 추가와 **같은 팝업**(openProjectV2Form — 리스트 선택·설명·태스크·레포·팀원·AI세션 실행)으로 통일.
       //  stay:true = 생성 후 상세로 튀지 않고 여기서 재렌더만.
-      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '+ 새 프로젝트', onclick: () => openProjectV2Form(() => renderMyDashboard(view), { stay: true }) }),
-      el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '+ 새 AI 세션', onclick: async (e: any) => {
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '+ 새 프로젝트', onclick: () => openProjectV2Form(() => renderMyDashboard(view), { stay: true }) }),
+      el('button', { class: 'btn btn-primary btn-sm', type: 'button', glyph: '+ 새 AI 세션', onclick: async (e: any) => {
         const b = e.currentTarget; b.disabled = true;
         try { const cfg = await api('/api/ui/terminal/config'); openTermCreateForm(cfg, null, () => renderMyDashboard(view)); }
         catch { location.hash = '#/terminal'; }
@@ -209,7 +211,7 @@ async function renderMyDashboard(view) {
 }
 // 인사 스트립의 [⚙ 대시보드 편집] — 위젯 헤더 ⚙(dashCtl)와 같은 프리미티브(dash-wh-btn + dashGearIcon).
 function dashLayoutBtn(view) {
-  const b = el('button', { class: 'dash-wh-btn dash-wh-btn-gear', type: 'button', title: '대시보드 편집 — 위젯 표시·배치', 'aria-label': '대시보드 편집' }, dashGearIcon());
+  const b = el('button', { class: 'dash-wh-btn dash-wh-btn-gear', type: 'button', title: '대시보드 편집(위젯 표시, 배치)', 'aria-label': '대시보드 편집' }, dashGearIcon());
   b.onclick = () => openDashLayoutModal(() => renderMyDashboard(view));
   return b;
 }
@@ -217,14 +219,7 @@ function dashLayoutBtn(view) {
 // ── 인사 스트립 조각들 ──
 //  myDisplayName 은 dash/chrome.ts 에 있다(#1313 R43) — 최신 알림의 멘션 판정도 같은 이름을 봐야 하는데,
 //  여기 두면 shell → widget-notifications → shell 순환이 된다.
-function greeting() {
-  const h = new Date().getHours();
-  if (h < 5) return '늦은 밤이에요';
-  if (h < 11) return '좋은 아침이에요';
-  if (h < 17) return '좋은 오후예요';
-  if (h < 22) return '좋은 저녁이에요';
-  return '늦은 밤이에요';
-}
+const greeting = (): string => greetingAt(new Date().getHours());
 function todayLabel() {
   return new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' });
 }
@@ -237,7 +232,7 @@ async function fillOnboarding(slot) {
     const me = await api('/api/ui/me/onboarding').catch(() => null);
     if (me && me.status && !me.status.complete) {
       const s = me.status;
-      slot.replaceChildren(el('a', { class: 'dash-ob', href: '#/start', title: '시작하기 — 준비 상황 보기' },
+      slot.replaceChildren(el('a', { class: 'dash-ob', href: '#/start', title: '시작하기(준비 상황 보기)' },
         el('span', { text: `시작하기 ${s.done}/${s.total}` }),
         el('span', { class: 'dash-ob-bar' }, el('span', { class: 'dash-ob-fill', style: 'width:' + (s.pct || 0) + '%' }))));
       return;
@@ -293,7 +288,7 @@ function dashInitColResize(zonesEl, colKeys: string[][]) {
     frMode = true;
   };
   const mkHandle = (idx) => {
-    const h = el('div', { class: 'dash-col-handle', role: 'separator', 'aria-orientation': 'vertical', title: '열 폭 조절 (더블클릭=기본, ←/→ 미세조절)', tabindex: '0' }, el('span', { class: 'dash-col-grip' }));
+    const h = el('div', { class: 'dash-col-handle', role: 'separator', 'aria-orientation': 'vertical', title: '열 폭 조절(두 번 누르면 기본값, 좌우 방향키로 조금씩)', tabindex: '0' }, el('span', { class: 'dash-col-grip' }));
     let startX = 0, w0 = 0, w1 = 0, dragging = false;
     const onMove = (e) => {
       if (!dragging) return;
@@ -353,7 +348,7 @@ function openDashLayoutModal(onApply) {
     const c = el('div', { class: 'dash-lay-card' + (ci < 0 ? ' off' : ''), draggable: 'true', tabindex: '0', 'data-wkey': k,
       'aria-label': w.title + ' — ' + (ci < 0 ? '숨김' : DASH_COL_LABELS[ci] + ' ' + (i + 1) + '번째'),
       'aria-keyshortcuts': ci < 0 ? 'Enter' : 'ArrowLeft ArrowRight ArrowUp ArrowDown Delete',
-      title: ci < 0 ? '표시하려면 Enter 또는 [표시]' : '방향키로 옮겨요 — ←→ 열 이동 · ↑↓ 순서 · Delete 숨김' });
+      title: ci < 0 ? '표시하려면 Enter 또는 [표시]' : '방향키로 옮겨요. 좌우는 열 이동, 위아래는 순서, Delete는 숨김' });
     c.append(el('div', { class: 'dash-lay-top' }, dashGripIcon(),
       el('span', { class: 'dash-lay-txt' },
         el('span', { class: 'dash-lay-name', text: w.title }),
@@ -375,7 +370,7 @@ function openDashLayoutModal(onApply) {
         mv('↑', '위로', i === 0, () => { place(k, ci, i - 1); commit(k); }),
         mv('↓', '아래로', i === keys.length - 1, () => { place(k, ci, i + 1); commit(k); }),
         mv('→', '오른쪽 열로', ci === lay.cols.length - 1, () => { place(k, ci + 1, lay.cols[ci + 1].length); commit(k); }));
-      const off = el('button', { class: 'dash-lay-x', type: 'button', text: '✕', title: w.title + ' 숨기기', 'aria-label': w.title + ' 숨기기' });
+      const off = el('button', { class: 'dash-lay-x', type: 'button', glyph: '✕', title: w.title + ' 숨기기', 'aria-label': w.title + ' 숨기기' });
       off.onclick = () => { hide(k); commit(k); };
       ctl.append(el('span', { class: 'dash-lay-ctl-sp' }), off);
     }
@@ -439,7 +434,7 @@ function openDashLayoutModal(onApply) {
     const reset = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '기본 배치로 되돌리기' });
     reset.onclick = () => { dashResetLayout(); lay = dashDefaultLayout(); draw(); scheduleApply(); };
     body.replaceChildren(
-      el('p', { class: 'dash-lay-hint', text: '화면에 보일 위젯과 자리를 정합니다. 카드를 끌어 옮기거나, 카드를 고른 뒤 버튼·방향키(←→ 열 이동 · ↑↓ 순서)를 쓰세요. 열 폭과 높이는 대시보드에서 위젯 사이 경계를 끌어 조절합니다.' }),
+      el('p', { class: 'dash-lay-hint', text: touchText('화면에 보일 위젯과 위치를 정합니다. 카드를 누른 뒤 버튼으로 옮기세요.', '화면에 보일 위젯과 위치를 정합니다. 카드를 끌어 옮기거나, 카드를 고른 뒤 버튼이나 방향키(좌우는 열 이동, 위아래는 순서)를 쓰세요. 열 폭과 높이는 대시보드에서 위젯 사이 경계를 끌어 조절합니다.') }),
       cols,
       el('div', { class: 'dash-lay-th', text: '숨긴 위젯' }),
       tray,

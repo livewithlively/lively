@@ -21,9 +21,9 @@ const START = '이 앱이 AI에게 일을 시킬 수 있어요.';
 const END = '실행 기록은 이 앱의 AI 실행 목록에 남아요.';
 const ORDER = '내 Claude 구독부터 쓰고, 없거나 한도가 차면 워크스페이스 계정'; // 지정이 없거나 내 요청에 못 쓴다
 const KEY_LAST = 'API 키를 차례로 써요';
-const API = '워크스페이스 API 키로 돌아요';
+const API = '워크스페이스 API 키로 실행돼요(워크스페이스가';
 const NOT_MINE = '내 Claude 구독은 쓰지 않아요';
-const MINE = '내 Claude 구독으로 돌아요';
+const MINE = '내 Claude 구독으로 실행돼요';
 const SEAT_OFF = '공용 계정 지정이 아직 켜지지 않아';
 const NO_SEAT = '본인이나 그분 세션에 초대받은 사람';
 const MIXED = '작업마다 실행 계정이 달라요';
@@ -31,7 +31,7 @@ const UNKNOWN = '워크스페이스가 정한 실행 계정';
 const OLD_FALLBACK = '없으면 내 Claude 구독으로 돌아요';
 const OLD_FIXED = '워크스페이스 API 키가 있으면 그 돈으로, 없으면 내 Claude 구독으로 돌아요';
 const seatName = (m) => `공용 계정(${m})`; // 공용 계정 — 한 문장에도, 작업마다의 짧은 이름에도 같은 글귀
-const othersRuns = (m) => `${m}님의 Claude 구독으로 돌아요`;
+const othersRuns = (m) => `${m}님의 Claude 구독으로 실행돼요`;
 // 작업마다 다를 때 늘어놓는 짧은 이름
 const SHORT_API = '워크스페이스 API 키';
 const SHORT_ORDER = '내 Claude 구독부터 차례로';
@@ -338,7 +338,7 @@ test('P7 ★ 본인 구독을 지정해 둔 것이 아니면 «내 Claude 구독
 
 // ── 작업마다 계정이 다를 때 ──────────────────────────────────────────────────
 //  P8 은 블라인드 작성 뒤 코드 리뷰에서 더한 사양이다(2026-11-04) — 서버는 켜진 공용 계정을 구성원 누구의 요청이든 받는다(plan.ts subscriptionRefusal).
-const ANYONE = '구성원 누구의 요청이든 이 구독으로 돌아요';
+const ANYONE = '구성원 누구의 부탁이든 이 구독으로 실행돼요';
 test('P8 본인 구독이 켜진 공용 계정이면 «내 구독» 에 더해 누구의 요청이든 돈다고 말한다 · 꺼졌거나 지정이 없으면 그 말이 없다 · 남이 보면 본인 한정 단서가 없다', () => {
   const on = run({ settings: { apps: { [APP]: { default: sub(ME) } } }, seats: [{ member: ME, on: true }] });
   has(on, MINE);
@@ -349,7 +349,7 @@ test('P8 본인 구독이 켜진 공용 계정이면 «내 구독» 에 더해 �
   //  남(KIM)이 같은 공용 계정을 보면 — 공용 계정이라 말하고, «내가 이 앱에 물은 요청만» 같은 본인 한정 단서는 달지 않는다.
   const other = run({ settings: { apps: { [APP]: { default: sub(SEAT) } } }, seats: [{ member: SEAT, on: true }] }, KIM);
   has(other, seatName(SEAT));
-  lacks(other, '내가 이 앱에 물은 요청만');
+  lacks(other, '내가 이 앱에 부탁한 일만');
 });
 
 test('J1 ★ 작업마다 계정이 다르면 «작업마다 실행 계정이 달라요» + 서로 다른 계정마다 짧은 이름', () => {

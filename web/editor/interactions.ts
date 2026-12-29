@@ -159,9 +159,9 @@ export function createInteractions(ctx: EditorCtx) {
       return b;
     };
     menu.append(
-      item('⧉', '복제 — ⌘D', () => duplicateBlock(block)),
-      item('↑', '위로 이동 — ⌘⇧↑', () => moveBlockDir(block, -1)),
-      item('↓', '아래로 이동 — ⌘⇧↓', () => moveBlockDir(block, 1)),
+      item('⧉', '복제 (⌘D)', () => duplicateBlock(block)),
+      item('↑', '위로 이동 (⌘⇧와 위쪽 방향키)', () => moveBlockDir(block, -1)),
+      item('↓', '아래로 이동 (⌘⇧와 아래쪽 방향키)', () => moveBlockDir(block, 1)),
       item('✕', '삭제', () => deleteBlock(block), true));
     document.body.append(menu);
     const r = anchor.getBoundingClientRect();

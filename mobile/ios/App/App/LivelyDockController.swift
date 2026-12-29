@@ -3,10 +3,12 @@ import UIKit
 /// UIKit tracks and draws the glass; the single web view still owns every page.
 @available(iOS 26.0, *)
 final class LivelyDockController: UITabBarController, UITabBarControllerDelegate {
+    /// The last value is an SF Symbol, or an image in the asset catalog when Lively has its own
+    /// icon for the page. "ProjectTab" is `proj` in web/lib/icon-paths.ts, the icon the pages use.
     static let pages = [
         ("home", "홈", "house.fill"),
         ("sessions", "세션", "bubble.left.and.bubble.right"),
-        ("projects", "프로젝트", "scope"),
+        ("projects", "프로젝트", "ProjectTab"),
         ("sources", "자료", "folder"),
         ("search", "검색", "magnifyingglass"),
     ]
@@ -16,11 +18,11 @@ final class LivelyDockController: UITabBarController, UITabBarControllerDelegate
     init() {
         super.init(nibName: nil, bundle: nil)
         delegate = self
-        viewControllers = Self.pages.map { _, title, symbol in
+        viewControllers = Self.pages.map { _, title, icon in
             let page = UIViewController()
             page.view.backgroundColor = .clear
             page.view.isUserInteractionEnabled = false
-            page.tabBarItem = UITabBarItem(title: title, image: UIImage(systemName: symbol), selectedImage: nil)
+            page.tabBarItem = UITabBarItem(title: title, image: UIImage(systemName: icon) ?? UIImage(named: icon), selectedImage: nil)
             return page
         }
         view.backgroundColor = .clear

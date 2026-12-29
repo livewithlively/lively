@@ -3,7 +3,7 @@
 // ── 엣지 표 ──
 //  A1 busy→idle 은 답이다 · A2 busy→waiting 도 답(물음)이다
 //  A3 idle→busy(시작)·idle→idle(하트비트)·(없음)→idle 은 답이 아니다
-//  L1 작업 폴더 이름이 liv 면 리브 세션 · L2 이름이 «리브 — 대화» 또는 킥오프 이름이면 리브 세션
+//  L1 작업 폴더 이름이 liv 면 리브 세션 · L2 이름이 «리브와 대화» 또는 킥오프 이름이면(옛 이름 포함) 리브 세션
 //  L3 폴더가 liv 가 아닌 다른 이름이면(이름도 아니면) 리브가 아니다 · L4 윈도 경로·끝 슬래시도 같은 판정
 //  X1 마지막 assistant 의 text 블록만 발췌(도구 호출·생각은 건너뛴다) · X2 서브에이전트 가지(isSidechain)는 건너뛴다
 //  X3 assistant 줄이 없으면 빈 문자열 · X4 200자에서 자른다
@@ -27,9 +27,9 @@ test("L1~L4 리브 세션 판정", () => {
   assert.equal(looksLikeLivSession({ dir: "/home/box_jang/liv/" }), true);
   assert.equal(looksLikeLivSession({ dir: "C:\\Users\\jang\\liv" }), true);
   assert.equal(looksLikeLivSession({ dir: "/home/box_jang/project/4135", label: "9/22 UI 수정" }), false);
-  assert.equal(looksLikeLivSession({ label: "리브 — 대화" }), true);
-  assert.equal(looksLikeLivSession({ label: "리브 — 처음 설정 점검" }), true);
+  for (const label of ["리브와 대화", "리브의 처음 설정 점검", "리브 — 대화", "리브 — 처음 설정 점검"]) assert.equal(looksLikeLivSession({ label }), true, label);
   assert.equal(looksLikeLivSession({ label: "리브에게 물어볼 것 정리" }), false);
+  assert.equal(looksLikeLivSession({ label: "constructor" }), false);
   assert.equal(looksLikeLivSession({}), false);
 });
 

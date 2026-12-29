@@ -12,7 +12,7 @@ import { audit } from "../../org/store/audit.js";
 
 /** 「에이전트」 앱의 빌트인 패키지 id(apps/builtin/agent-record) — 스위치가 켜진 워크스페이스에만 깔린다(apps/seed). */
 export const AGENT_RECORD_APP_ID = "agent-record";
-/** 「애자일」 앱의 빌트인 패키지 id(apps/builtin/agile · #5975) — 제 스위치(agileEnabled)가 따로 있다. 기본은 꺼짐이다. */
+/** 「애자일」 앱의 빌트인 패키지 id(apps/builtin/agile · #5975) — 제 스위치(agileEnabled)가 따로 있다. 기본은 켜짐이다. */
 export const AGILE_APP_ID = "agile";
 /** 「애자일」 의 AI 도구 — 계획 · 스크럼 · 회고. 이 앱을 쓰는 워크스페이스의 도구 목록에만 싣는다(정의는 apps/builtin/agile/server/specs.ts). */
 export const isAgileTool = (name: string): boolean => /^(plan|scrum|retro)_/.test(name);
@@ -38,28 +38,28 @@ export async function agentRecordEnabled(): Promise<boolean> {
 /** 보여 주기만 하는 자리(세션의 도구 목록 · 내 정보 · 관리 화면의 목록)용 — 읽지 못하면 꺼짐으로 접는다(안 보일 뿐이다). */
 export const agentRecordEnabledSafe = (): Promise<boolean> => agentRecordEnabled().catch(() => false);
 
-/**
- * 이 워크스페이스에서 「애자일」(계획 · 스크럼 · 회고 — #5975)을 쓰나. 계획의 기록이 에이전트 기록과 한 묶음이라 그 스위치가 켜진 곳에서만 뜻이 있다.
- *  에이전트를 모두에게 켤 때(2026-12-21) 스위치를 나눴다 — 앞서 켜서 쓰던 곳만 그대로 두고, 다른 워크스페이스에는 이 앱을 내지 않는다.
- *  칸이 아직 없는 DB(롤 창)는 에이전트 스위치를 따른다 — 그때까지는 둘이 한 스위치였다.
- */
-export async function agileEnabled(): Promise<boolean> {
-  if (!(await agentRecordEnabled())) return false;
+/** 「애자일」 스위치에 적힌 값. 설정 행이 없는 워크스페이스는 기본값(켜짐)이고, 칸이 아직 없는 DB(롤 창)도 켜짐으로 읽는다 — 그때까지는 에이전트와 한 스위치였다. */
+async function agileSwitch(): Promise<boolean> {
   try {
     const r = await itemsPool.query(`SELECT agile FROM org_runtime_config WHERE id = 1 AND tenant_id = ${TENANT_DEFAULT_EXPR}`);
-    return (r.rows[0] as { agile?: unknown } | undefined)?.agile === true;
+    return r.rows.length === 0 || (r.rows[0] as { agile?: unknown }).agile === true;
   } catch (e) {
     if (NOT_INSTALLED.has(String((e as { code?: string })?.code))) return true;
     throw e;
   }
 }
+/**
+ * 이 워크스페이스에서 「애자일」(계획 · 스크럼 · 회고 — #5975)을 쓰나. 계획의 기록이 에이전트 기록과 한 묶음이라 그 스위치가 켜진 곳에서만 뜻이 있다.
+ *  에이전트를 모두에게 켤 때(2026-12-21) 스위치를 나누면서 쓰던 곳에만 남겼다가, 기본 앱으로 모두에게 켰다(#6805 · 대표 결정 2026-12-24).
+ */
+export const agileEnabled = async (): Promise<boolean> => (await agentRecordEnabled()) && agileSwitch();
 /** 이 워크스페이스의 에이전트가 늘 갖는 기록 도구 — 「애자일」 을 쓰지 않는 곳에서는 그 앱의 도구가 빠진다(사람의 AI 와 같다). */
 export const recordToolsHere = async (names: readonly string[]): Promise<string[]> => ((await agileEnabled()) ? [...names] : names.filter((n) => !isAgileTool(n)));
 /** 보여 주기만 하는 자리용 — 읽지 못하면 꺼짐으로 접는다. */
 export const agileEnabledSafe = (): Promise<boolean> => agileEnabled().catch(() => false);
 /** 「애자일」 을 쓰거나 그만 쓴다. 값이 바뀌었을 때만 감사 기록에 남긴다. 누가 바꿀 수 있는가는 부르는 쪽(capabilities/record-switch)이 본다. */
 export async function setAgileEnabled(enabled: boolean, actor?: string, source?: string, meta?: { tokenHashPrefix?: string | null; ip?: string | null }): Promise<{ enabled: boolean; changed: boolean }> {
-  const before = (await itemsPool.query(`SELECT agile FROM org_runtime_config WHERE id = 1 AND tenant_id = ${TENANT_DEFAULT_EXPR}`)).rows[0]?.agile === true;
+  const before = await agileSwitch();
   await itemsPool.query(`INSERT INTO org_runtime_config(id, agile) VALUES(1, $1) ON CONFLICT (tenant_id, id) DO UPDATE SET agile = EXCLUDED.agile`, [enabled]);
   if (before !== enabled) await audit("org_runtime_config", "1", "update", { agile: before }, { agile: enabled }, actor, source, meta);
   return { enabled, changed: before !== enabled };

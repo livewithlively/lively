@@ -30,20 +30,20 @@ export function defaultsSummary(d: SessionDefaults): string {
 //   vis: capabilities/activity.ts 가 유일한 강제 지점(작업 기록을 프로젝트에 붙일 때만).
 const HELP = {
   mode: [
-    '이 세션의 AI 가 라이블리에 쌓인 회사 자료(지식·프로젝트·작업 기록)를 쓸 수 있는지 정해요.',
-    '「일반」은 읽기와 쓰기가 모두 됩니다. 「읽기전용」은 읽기만 되고, 라이블리에 무언가를 저장하는 기능이 그 세션에서 아예 사라져요 — AI 는 그런 기능이 있는 줄도 모릅니다. 「인코그니토」는 라이블리 기능이 하나도 연결되지 않아, 회사 자료를 읽지도 쓰지도 못해요.',
+    '이 세션의 AI가 라이블리에 저장된 회사 자료(지식, 프로젝트, 작업 기록)를 쓸 수 있는지 정합니다.',
+    '「일반」은 읽고 저장할 수 있습니다. 「읽기전용」은 읽기만 할 수 있고, AI가 라이블리에 저장하는 기능을 쓸 수 없습니다. 「인코그니토」는 라이블리 기능을 연결하지 않아, 회사 자료를 읽거나 저장할 수 없습니다.',
     '보통은 「일반」입니다. 회사에 남기면 안 되는 내용을 다룰 때 「읽기전용」, 라이블리와 완전히 분리해 AI 만 쓰고 싶을 때 「인코그니토」를 고르세요.',
   ],
   approve: [
-    'AI 가 파일을 고치거나 명령을 실행하기 전에 나에게 물어볼지 정해요. 고른 값은 Claude·Codex 어느 AI 로 열어도 똑같이 적용돼요.',
-    '「확인 후 실행」은 실행할 때마다 먼저 물어보고, 내가 허락해야 진행해요. 「오토모드」는 AI 가 스스로 검토해서 진행하고, 위험해 보이는 일만 막아요 — 나에게는 묻지 않아요. 「자동 승인」은 검토 없이 전부 바로 실행해요.',
-    '보통은 「오토모드」를 권해요. 자동 승인은 가장 빠르지만 잘못된 명령도 그대로 실행돼요. 여러 사람이 함께 쓰는 폴더에서 하나하나 보고 싶다면 「확인 후 실행」을 고르세요.',
+    'AI가 파일을 고치거나 명령을 실행하기 전에 나에게 물어볼지 정합니다. 고른 값은 Claude·Codex 어느 AI로 열어도 똑같이 적용됩니다.',
+    '「확인 후 실행」은 실행할 때마다 먼저 묻고, 내가 허락해야 진행합니다. 「오토모드」는 AI가 스스로 검토해서 진행하고, 위험해 보이는 일만 막습니다. 나에게는 묻지 않습니다. 「자동 승인」은 검토 없이 모두 바로 실행합니다.',
+    '보통은 「오토모드」를 권합니다. 자동 승인은 가장 빠르지만 잘못된 명령도 그대로 실행됩니다. 여러 사람이 함께 쓰는 폴더에서 하나하나 보고 싶다면 「확인 후 실행」을 고르세요.',
   ],
   vis: [
-    'AI 가 내 확인 없이 남기는 작업 기록을, 어떤 프로젝트에까지 붙일 수 있는지 정해요.',
-    '「제한 없음」이면 어느 프로젝트에나 기록해요. 「공개 프로젝트 제외」로 두면, 회사 누구나 볼 수 있는 프로젝트에 기록하려 할 때 막히고 오류가 납니다 — 볼 사람을 지정해 둔 프로젝트에만 기록할 수 있어요. 「자동」은 세션이 열린 폴더를 보고 둘 중 하나로 정해요.',
-    '이 설정은 작업 기록에만 적용돼요. AI 가 저장하는 지식은 이 설정을 따르지 않습니다. 그리고 「공개 프로젝트 제외」와 그 아래 항목은 지금 동작이 같아요.',
-    '읽기전용·인코그니토에서는 기록을 남기지 않으니 이 항목은 고를 수 없어요.',
+    'AI가 내 확인 없이 남기는 작업 기록을, 어떤 프로젝트에까지 붙일 수 있는지 정합니다.',
+    '「제한 없음」이면 어느 프로젝트에나 기록합니다. 「공개 프로젝트 제외」로 두면, 회사 누구나 볼 수 있는 프로젝트에는 기록하지 못하고 오류가 납니다. 볼 사람을 지정한 프로젝트에만 기록합니다. 「자동」은 세션이 열린 폴더를 보고 둘 중 하나로 정합니다.',
+    '이 설정은 작업 기록에만 적용됩니다. AI가 저장하는 지식은 이 설정을 따르지 않습니다. 그리고 「공개 프로젝트 제외」와 그 아래 항목은 지금 동작이 같습니다.',
+    '읽기전용·인코그니토에서는 기록을 남기지 않으니 이 항목은 고를 수 없습니다.',
   ],
 };
 
@@ -114,10 +114,10 @@ export function openSessionDefaults(opts: { caps: ApproveCaps }): Promise<boolea
       //  고른 칸을 지금 AI 가 argv 로 말하지 못하면 사실대로 적는다(칸은 잠그지 않는다 — 기본값은 AI 를 바꿔도 남는 설정이다).
       const unsupported = approve === 'bypass' ? !a.hasAutoApprove : approve === 'auto' ? !a.hasAutoMode : !a.hasAskMode;
       okHint.textContent = unsupported
-        ? '선택한 AI에서는 이 승인 방식을 쓸 수 없어요. 새 세션에는 해당 AI의 기본 승인 방식을 적용해요.'
-        : approve === 'bypass' ? '자동 승인은 빠르지만 실수도 그대로 실행돼요. 보통은 「오토모드」를 권해요.'
-          : approve === 'auto' ? '나에게 묻지 않고 진행해요. 위험해 보이는 명령은 AI 가 스스로 막아요.'
-            : '명령마다 허락을 구해요. 오래 걸리는 일에는 자리를 지켜야 해요.';
+        ? '선택한 AI에서는 이 승인 방식을 쓸 수 없습니다. 새 세션에는 해당 AI의 기본 승인 방식을 적용합니다.'
+        : approve === 'bypass' ? '자동 승인은 빠르지만 실수도 그대로 실행됩니다. 보통은 「오토모드」를 권합니다.'
+          : approve === 'auto' ? '나에게 묻지 않고 진행합니다. 위험해 보이는 명령은 AI가 스스로 막습니다.'
+            : '명령마다 허락을 구합니다. 오래 걸리는 일도 그때마다 답해야 진행됩니다.';
     };
     const okSeg = segmented('실행 승인', APPROVE_OPTS.map((o) => ({ v: o.v, t: o.t, d: o.d })), approve, (v) => { approve = v as ApproveMode; syncOk(); });
     syncOk();
@@ -130,7 +130,7 @@ export function openSessionDefaults(opts: { caps: ApproveCaps }): Promise<boolea
     const syncVis = (): void => {
       const locked = mode !== 'normal';
       visSel.disabled = locked;
-      visHint.textContent = locked ? '읽기전용·인코그니토에서는 기록을 남기지 않아 고를 수 없어요.' : 'AI 가 내 확인 없이 남기는 작업 기록에만 적용돼요.';
+      visHint.textContent = locked ? '읽기전용·인코그니토에서는 기록을 남기지 않아 고를 수 없습니다.' : 'AI가 내 확인 없이 남기는 작업 기록에만 적용됩니다.';
     };
     syncVis();
 
@@ -139,12 +139,12 @@ export function openSessionDefaults(opts: { caps: ApproveCaps }): Promise<boolea
       saveSessionDefaults({ mode, approve, writeVis: visSel.value });
       finish(true);
     } }) as HTMLButtonElement;
-    const close = el('button', { class: 'v2-def-x', type: 'button', 'aria-label': '닫기', text: '✕', onclick: () => finish(false) });
+    const close = el('button', { class: 'v2-def-x', type: 'button', 'aria-label': '닫기', glyph: '✕', onclick: () => finish(false) });
 
     const box = el('div', { class: 'ov-box v2-def-box', role: 'dialog', 'aria-modal': 'true', 'aria-label': '새 세션 기본값' },
       el('div', { class: 'ov-head' }, el('h3', { text: '새 세션 기본값' }), close),
       el('div', { class: 'v2-def-body' },
-        el('p', { class: 'v2-def-lead', text: '새 세션에 기본으로 적용할 실행 방식을 정해요.' }),
+        el('p', { class: 'v2-def-lead', text: '새 세션에 기본으로 적용할 실행 방식을 정합니다.' }),
         field('라이블리 모드', HELP.mode, modeSeg.el),
         field('실행 승인', HELP.approve, okSeg.el, okHint),
         visAxisOn('session_cap') ? field('작업 기록 범위', HELP.vis, visSel, visHint) : null),

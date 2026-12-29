@@ -11,6 +11,7 @@
 //  C3  아주 오래 지남                           → 다음 바닥에 닿지 않는다
 //  S1  보이는 값은 내려가지 않는다
 //  S2  끝나기 전에는 99 를 넘지 않는다 · 끝나면 100
+//  B1  보이기 시작하는 값 — 종전 3 · 슬랙이 먼저 끝난 차례는 슬랙 몫을 얹어 28(#6783)
 //  T1  고른 도구 셋 중 하나 끝                → 바닥 33 · 다음 바닥 66 · 다 끝나도 99(설문이 남았다) · 도구 0 · 범위 밖은 자른다
 //  A1  서버 걸음 없음 · 박자 0                  → 진행 0 · 첫 칩
 //  A2  박자가 늘면 진행이 늘고 칩이 넘어간다 · 서버 걸음 없이 0.72 를 넘지 않는다
@@ -27,7 +28,7 @@ const out = mkdtempSync(path.join(tmpdir(), "team-progress-"));
 execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/typescript/bin/tsc"),
   [path.join(root, "apps/builtin/connect/ui/team-progress.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
   { stdio: "inherit" });
-const { TEAM_SHARE, teamToolSpan, teamPercentSpan, teamPercentCreep, teamPercentShown, teamAgentProgress } = await import(path.join(out, "team-progress.js"));
+const { TEAM_SHARE, teamToolSpan, teamPercentSpan, teamPercentCreep, teamPercentShown, teamPercentStart, teamAgentProgress } = await import(path.join(out, "team-progress.js"));
 
 test("P 바닥과 다음 바닥", () => {
   assert.equal(TEAM_SHARE.reduce((a, b) => a + b, 0), 100, "세 칸의 몫은 합 100");
@@ -53,6 +54,12 @@ test("S 보이는 값", () => {
   assert.equal(teamPercentShown(47, 51.9, false), 51);
   assert.equal(teamPercentShown(0, 120, false), 99, "S2");
   assert.equal(teamPercentShown(12, 12, true), 100, "S2 끝");
+});
+
+test("B 보이기 시작하는 값", () => {
+  assert.equal(teamPercentStart(false), 3, "B1 종전");
+  assert.equal(teamPercentStart(true), 28, "B1 슬랙이 먼저 끝났다");
+  assert.ok(teamPercentStart(true) < teamPercentSpan([1, 1, 0], 2, 0.18).floor, "★ AI 로그인이 끝나면 앞으로 간다");
 });
 
 test("T 고른 도구를 이어서 연결하는 동안", () => {

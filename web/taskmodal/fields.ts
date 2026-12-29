@@ -4,7 +4,7 @@
 //   직결한다. R56 이 배럴 경유를 택했던 근거(projects/fields → projects 역방향 엣지 pjvHeadSortable)는 R36 이
 //   그 심볼을 projects/columns.ts 로 내리면서 **소멸했다** — 지금 projects/{fields,status,task-controls,popover}
 //   넷 다 배럴을 되짚지 않는다. 그래서 직결이 간선을 늘리지 않고, 되레 taskmodal→projects 되짚기가 사라진다.
-import { api, el, personFace, toast } from '../core.js';
+import { api, el, loadPeopleAvatars, personDisplayName, personFace, toast } from '../core.js';
 import { pjvFieldControl } from '../projects/fields.js';
 import { pjvPopover } from '../projects/popover.js';
 import { PJV_PRIORITY, PJV_PRIORITY_ORDER, PJV_STATUS_CATS, PJV_STATUS_ORDER, PJV_TASK_STATUS, pjvCatMeta, pjvCustomStatusDot, pjvFmtDate, pjvIsOverdue, pjvListStatusDefs, pjvNativeStatusOf, pjvResolveStatusDef, pjvStatusIcon, pjvStatusIconStd, pjvStatusMeta } from '../projects/status.js';
@@ -13,7 +13,7 @@ import { pjvFmtClock, pjvFmtDuration } from './util.js';
 
 function pjvtmFieldRow(glyph, label, control) {
   return el('div', { class: 'pjv-tm-field' },
-    el('span', { class: 'pjv-tm-field-ico', 'aria-hidden': 'true', text: glyph }),
+    el('span', { class: 'pjv-tm-field-ico', 'aria-hidden': 'true', glyph }),
     el('span', { class: 'pjv-tm-field-label', text: label }),
     el('div', { class: 'pjv-tm-field-val' }, control));
 }
@@ -114,11 +114,12 @@ function pjvtmFieldReadonly(f, v) {
     else if (typeof v === 'object') txt = JSON.stringify(v);
     else txt = String(v);
   }
-  return el('span', { class: 'pjv-tm-cfield-ro' + (has ? '' : ' empty'), text: has ? txt : 'Empty' });
+  return el('span', { class: 'pjv-tm-cfield-ro' + (has ? '' : ' empty'), text: has ? txt : '없음' });
 }
 
 function pjvtmAssigneeField(t, members, refresh) {
-  const nameOf = (id) => { const m = members.find((x) => x.member_id === id); return m ? (m.display_name || m.member_id) : id; };
+  //  맡은 사람이 프로젝트 팀원 목록에 없을 수 있다 — 그때 아이디(minho)가 그대로 보였다. 사람 명부의 이름을 쓴다.
+  const nameOf = (id) => { const m = members.find((x) => x.member_id === id); return (m && m.display_name) || personDisplayName(id) || id; };
   const btn = el('button', { class: 'pjv-tm-valbtn', type: 'button' });
   function render() {
     const ids = pjvAssignees(t);
@@ -127,7 +128,7 @@ function pjvtmAssigneeField(t, members, refresh) {
       const faces = el('span', { class: 'pjv-asg-faces' });
       for (const id of ids.slice(0, 4)) faces.append(personFace(id, 'pjv-ava', nameOf(id)));
       btn.replaceChildren(faces, el('span', { class: 'pjv-tm-valtext', text: ids.length === 1 ? nameOf(ids[0]) : ids.length + '명' }));
-    } else { btn.replaceChildren(el('span', { text: 'Empty' })); }
+    } else { btn.replaceChildren(el('span', { text: '없음' })); }
   }
   btn.onclick = (e) => {
     e.stopPropagation();
@@ -147,7 +148,7 @@ function pjvtmAssigneeField(t, members, refresh) {
         const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
           personFace(m.member_id, 'pjv-ava', m.display_name || m.member_id),
           el('span', { class: 'pjv-asg-mname', text: m.display_name || m.member_id }),
-          el('span', { class: 'pjv-asg-check', text: on ? '✓' : '' }));
+          el('span', { class: 'pjv-asg-check', glyph: on ? '✓' : '' }));
         item.onclick = (ev) => { ev.stopPropagation(); const c = pjvAssignees(t); setIds(c.includes(m.member_id) ? c.filter((x) => x !== m.member_id) : [...c, m.member_id]); };
         return item;
       }));
@@ -156,6 +157,7 @@ function pjvtmAssigneeField(t, members, refresh) {
     rebuild();
   };
   render();
+  if (pjvAssignees(t).some((id) => nameOf(id) === id)) void loadPeopleAvatars().then(render);   // 명부가 아직 안 왔으면 온 뒤 이름으로 바꾼다
   return btn;
 }
 
@@ -179,7 +181,7 @@ function pjvtmDatesField(t, refresh) {
     };
     return b;
   };
-  wrap.append(mk('start_date', 'Start'), el('span', { class: 'pjv-tm-datearrow', text: '→' }), mk('due_date', 'Due'));
+  wrap.append(mk('start_date', '시작일'), el('span', { class: 'pjv-tm-datearrow', glyph: '→' }), mk('due_date', '마감일'));
   return wrap;
 }
 
@@ -187,8 +189,8 @@ function pjvtmPriorityField(t, refresh) {
   const m = t.priority ? PJV_PRIORITY[t.priority] : null;
   const btn = el('button', { class: 'pjv-tm-valbtn' + (m ? '' : ' empty'), type: 'button' });
   btn.append(m
-    ? el('span', { class: 'pjv-flag ' + m.cls }, el('span', { class: 'pjv-flag-glyph', text: '⚑' }), el('span', { class: 'pjv-flag-label', text: m.label }))
-    : el('span', { text: 'Empty' }));
+    ? el('span', { class: 'pjv-flag ' + m.cls }, el('span', { class: 'pjv-flag-glyph', glyph: '⚑' }), el('span', { class: 'pjv-flag-label', text: m.label }))
+    : el('span', { text: '없음' }));
   btn.onclick = (e) => {
     e.stopPropagation();
     const menu = el('div', { class: 'pjv-menu' });
@@ -197,7 +199,7 @@ function pjvtmPriorityField(t, refresh) {
       const pm = PJV_PRIORITY[key];
       const sel = t.priority === key;
       const item = el('button', { class: 'pjv-menu-item' + (sel ? ' sel' : ''), type: 'button' },
-        el('span', { class: 'pjv-flag ' + pm.cls }, el('span', { class: 'pjv-flag-glyph', text: '⚑' })),
+        el('span', { class: 'pjv-flag ' + pm.cls }, el('span', { class: 'pjv-flag-glyph', glyph: '⚑' })),
         el('span', { text: pm.label }));
       item.onclick = () => { close(); if (!sel) pjvPatchTask(t.id, { priority: key }, refresh); };
       menu.append(item);
@@ -217,19 +219,19 @@ function pjvtmTimeField(d, t, refresh) {
   const running = time.running;
   const playBtn = el('button', { class: 'pjv-tm-timebtn' + (running ? ' on' : ''), type: 'button',
     title: running ? '타이머 정지' : '타이머 시작' },
-    el('span', { text: running ? '⏸' : '▶' }),
-    el('span', { text: running ? '정지' : 'Start' }));
+    el('span', { glyph: running ? '⏸' : '▶' }),
+    el('span', { text: running ? '정지' : '시작' }));
   playBtn.onclick = async () => {
     playBtn.disabled = true;
     try { await api('/api/ui/v6/tasks/' + t.id + '/time', { method: 'POST', body: JSON.stringify({ action: running ? 'stop' : 'start' }) }); refresh(); }
-    catch (e) { toast('실패 — ' + e.message, true); playBtn.disabled = false; }
+    catch (e) { toast('시간 기록을 바꾸지 못했습니다. ' + e.message, true); playBtn.disabled = false; }
   };
   wrap.append(playBtn);
   if (time.total_seconds > 0 || running) {
     wrap.append(el('span', { class: 'pjv-tm-timer-live', text: pjvFmtClock(time.total_seconds || 0) }));
   }
   // 더보기(수동 입력 + 엔트리 목록)
-  const more = el('button', { class: 'pjv-tm-timemore', type: 'button', title: '시간 기록', text: '⋯' });
+  const more = el('button', { class: 'pjv-tm-timemore', type: 'button', title: '시간 기록', glyph: '⋯' });
   more.onclick = (e) => { e.stopPropagation(); pjvtmTimePop(more, d, t, refresh); };
   wrap.append(more);
   return wrap;
@@ -247,7 +249,7 @@ function pjvtmTimePop(anchor, d, t, refresh) {
     if (secs <= 0) { toast('시간을 입력하세요', true); return; }
     addBtn.disabled = true;
     try { await api('/api/ui/v6/tasks/' + t.id + '/time', { method: 'POST', body: JSON.stringify({ action: 'add', seconds: secs }) }); close(); refresh(); }
-    catch (e) { toast('실패 — ' + e.message, true); addBtn.disabled = false; }
+    catch (e) { toast('시간을 추가하지 못했습니다. ' + e.message, true); addBtn.disabled = false; }
   };
   pop.append(el('div', { class: 'pjv-tm-tmanual' },
     el('span', { class: 'pjv-tm-tlabel', text: '수동 입력' }),
@@ -260,10 +262,10 @@ function pjvtmTimePop(anchor, d, t, refresh) {
       const row = el('div', { class: 'pjv-tm-tentry' },
         el('span', { text: pjvFmtDuration(en.duration_seconds || 0) }),
         el('span', { class: 'pjv-tm-tentry-src', text: en.source === 'manual' ? '수동' : '타이머' }),
-        el('button', { class: 'pjv-tm-tentry-x', type: 'button', title: '삭제', text: '✕',
+        el('button', { class: 'pjv-tm-tentry-x', type: 'button', title: '삭제', glyph: '✕',
           onclick: async () => {
             try { await api('/api/ui/v6/tasks/' + t.id + '/time', { method: 'POST', body: JSON.stringify({ action: 'delete', entry_id: en.id }) }); close(); refresh(); }
-            catch (e) { toast('실패 — ' + e.message, true); } } }));
+            catch (e) { toast('시간 기록을 삭제하지 못했습니다. ' + e.message, true); } } }));
       list.append(row);
     }
     pop.append(list);

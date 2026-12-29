@@ -35,6 +35,9 @@ export const filledMailOwners = (): Promise<Map<number, string>> => orNone(new M
 export const agentInCharge = (): Promise<InCharge | null> => orNone(null, async () =>
   ((await itemsPool.query(`SELECT a.key, a.name, a.stage, a.member_id AS member FROM org_distill_agent d JOIN agent a ON a.key = d.agent_key WHERE d.id = 1`)).rows[0] as InCharge | undefined) ?? null);
 
+/** 맡은 에이전트의 key — 업무가 쓸 AI 계정을 고를 때 이 에이전트에 할당된 것을 본다(#6830). 못 읽으면 없는 것으로 본다 — 계정 하나를 덜 보는 것이 증류를 멈추는 것보다 낫다. */
+export const agentKeyInCharge = (): Promise<string | null> => agentInCharge().then((a) => a?.key ?? null, (err) => { lively.log.warn("담당 에이전트를 읽지 못해 할당된 AI 계정 없이 고른다", { err }); return null; });
+
 /** 멈춰 있는 담당 에이전트 — 있으면 기본 업무도 쉰다. 못 읽으면 쉬지 않는다(증류를 멈추는 쪽이 더 나쁘다). */
 export async function pausedAgent(): Promise<InCharge | null> {
   try {

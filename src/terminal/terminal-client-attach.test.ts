@@ -188,7 +188,7 @@ async function makeCtx(opts: CtxOpts = {}): Promise<Harness> {
     mod, main, zone, fetched, sent, asked, session,
     //  알림(body 의 toast)과 올리기 칸(#5361 — 터미널 판 안)에 뜬 글. 칸의 글은 자손에 나뉘어 있어 잇는다.
     toasts: () => [
-      ...body.children.filter((c: any) => c instanceof FakeNode && c.tag === "div").map((c: any) => c.textContent),
+      ...body.children.filter((c: any) => c instanceof FakeNode && c.tag === "div").map((c: any) => deepText(c)),
       ...zone.children.filter((c: any) => c instanceof FakeNode && c.className === "upq").map((c: any) => deepText(c)),
     ],
     dock: () => main.find((n) => n.attrs.id === "mdock"),

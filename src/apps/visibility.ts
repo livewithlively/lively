@@ -40,8 +40,16 @@ export function appVisibilityOf(app: { visibility?: unknown }): AppVisibility {
  *  address — 앱 주소(<앱>-<워크스페이스>[-draft].lvly.app)의 `/_lively/*` 로 들어온 호출이면 그 주소의 판(#4482 v2-3). 그때는 보는 판을
  *   사람이 아니라 **주소**가 정한다(addressViewFor) — 공개 주소의 화면은 초안을 고친 사람에게도 공개 판이라, 그 화면이 부르는 도구 · 표도
  *   공개 판의 선언이어야 한다(설계 §14 덧붙임 «남은 확인 2»). 앞단이 서명한 값에서만 채운다(apps/app-front-api.ts).
+ *  entrustedBy — 에이전트의 실행이면 그 일을 맡긴 사람(#6818). 에이전트가 만든 앱의 주인은 그 사람이고, 그 사람의 일을 할 때만 에이전트가 이어서 고친다.
  */
-export interface Viewer { userId: string; scopes?: readonly string[]; address?: "pub" | "draft" }
+export interface Viewer { userId: string; scopes?: readonly string[]; address?: "pub" | "draft"; entrustedBy?: string }
+/** 요청 주체를 앱의 «보는 사람» 으로. 앱 주소의 판(address)은 그 주소의 화면이 부르는 자리(app-store)만 더한다. */
+export const viewerOfUser = (u: { userId?: string; scopes?: readonly string[]; entrustedBy?: string } | undefined): Viewer =>
+  ({ userId: String(u?.userId ?? ""), scopes: u?.scopes ?? [], ...(u?.entrustedBy ? { entrustedBy: u.entrustedBy } : {}) });
+/** 이 사람이 만들거나 고친 것은 누구의 것인가 — 에이전트가 한 것은 맡긴 사람의 것이다(에이전트의 이름으로 두면 아무도 보거나 공개할 수 없다). */
+export const ownerFor = (who: Viewer): string => who.entrustedBy ?? who.userId;
+/** 지금 걸린 초안이 이 사람의 것인가 — 에이전트는 맡긴 사람의 초안을 이어서 고친다. */
+export const ownsDraft = (app: { draft_by?: string | null }, who: Viewer): boolean => !!app.draft_by && (app.draft_by === who.userId || app.draft_by === who.entrustedBy);
 
 /** 판정에 쓰는 앱의 칸들(org_app 의 부분). */
 export interface AppVisState {
@@ -50,14 +58,16 @@ export interface AppVisState {
   draft_by: string | null;
   published_version_no: number | null;
   content_hash?: string | null;
+  made_by?: string | null;
 }
 
 export const isAdminViewer = (who: Viewer): boolean => (who.scopes ?? []).includes("admin");
 
 /** 이 사람이 이 앱의 책임자인가. 책임자 칸이 비었으면(만든 사람이 떠났거나 처음부터 없던 앱) 관리자가 책임자다. */
-export function isAppOwner(app: Pick<AppVisState, "owner_member">, who: Viewer): boolean {
+export function isAppOwner(app: Pick<AppVisState, "owner_member" | "made_by">, who: Viewer): boolean {
   if (!who.userId) return false;
-  if (app.owner_member) return app.owner_member === who.userId;
+  //  #6818 — 에이전트는 제가 만든 앱을, 그 앱을 부탁한 사람의 일을 하는 동안만 책임자처럼 다룬다. 그 사람이 직접 만든 비공개 앱은 부탁만으로 열리지 않는다.
+  if (app.owner_member) return app.owner_member === who.userId || (!!who.entrustedBy && app.owner_member === who.entrustedBy && app.made_by === who.userId);
   return isAdminViewer(who);
 }
 
@@ -65,12 +75,12 @@ export function isAppOwner(app: Pick<AppVisState, "owner_member">, who: Viewer):
  * 이 앱을 직접 열 수 있나(상세 · 화면 · 내려받기 · 동의 · 붙이기 · 도구 다리 · 데이터). 공개 앱은 누구나,
  *  나만 보는 앱은 책임자와 관리자(관리 화면에서 보고 지울 수 있어야 한다). 못 보면 «없는 앱» 과 같이 다룬다(404).
  */
-export function canSeeApp(app: Pick<AppVisState, "visibility" | "owner_member">, who: Viewer): boolean {
+export function canSeeApp(app: Pick<AppVisState, "visibility" | "owner_member" | "made_by">, who: Viewer): boolean {
   return appVisibilityOf(app) === "all" || isAppOwner(app, who) || isAdminViewer(who);
 }
 
 /** 목록(앱 찾기 · 붙이기 고르기 · 앱빌더)에 서나 — 나만 보는 앱은 책임자에게만. 관리자에게도 남이 만들고 있는 앱은 목록에 서지 않는다. */
-export function listsAppFor(app: Pick<AppVisState, "visibility" | "owner_member">, who: Viewer): boolean {
+export function listsAppFor(app: Pick<AppVisState, "visibility" | "owner_member" | "made_by">, who: Viewer): boolean {
   return appVisibilityOf(app) === "all" || isAppOwner(app, who);
 }
 
@@ -92,7 +102,7 @@ export function appViewFor(app: AppVisState, who: Viewer): AppView {
   if (who.address) return addressViewFor(app, who, who.address);   // #4482 앱 주소로 들어온 호출 — 주소의 판
   if (!canSeeApp(app, who)) return "none";
   if (!hasPendingDraft(app)) return "installed";
-  return app.draft_by === who.userId ? "installed" : "published";
+  return ownsDraft(app, who) ? "installed" : "published";
 }
 
 /**
@@ -112,13 +122,13 @@ export function hasPendingDraft(app: Pick<AppVisState, "visibility" | "draft_by"
 export function addressViewFor(app: AppVisState, who: Viewer, variant: "pub" | "draft"): AppView {
   if (!canSeeApp(app, who)) return "none";
   const pending = hasPendingDraft(app);
-  if (variant === "draft") return pending && app.draft_by !== who.userId ? "none" : "installed";
+  if (variant === "draft") return pending && !ownsDraft(app, who) ? "none" : "installed";
   return pending ? "published" : "installed";
 }
 
 /** 주소 종류를 정하지 않고 열 때 고를 주소 — 이 사람이 고친 초안이 걸려 있으면 초안 주소, 아니면 공개 주소(라이블리 화면이 이 사람에게 보이는 판과 같다 · appViewFor). */
 export function addressVariantFor(app: AppVisState, who: Viewer): "pub" | "draft" {
-  return appVisibilityOf(app) === "all" && !!app.draft_by && app.draft_by === who.userId && app.published_version_no != null ? "draft" : "pub";
+  return appVisibilityOf(app) === "all" && ownsDraft(app, who) && app.published_version_no != null ? "draft" : "pub";
 }
 
 /**
@@ -144,7 +154,7 @@ export function publishDenial(app: AppVisState & { title?: string; id?: string }
   }
   if (!app.draft_by) return null;   // 이미 공개 판 그대로 — 할 일 없음(호출부가 changed:false 로 답한다)
   if (editDenial && !isAdminViewer(who)) return editDenial;
-  if (app.draft_by === who.userId || isAppOwner(app, who) || isAdminViewer(who)) return null;
+  if (ownsDraft(app, who) || isAppOwner(app, who) || isAdminViewer(who)) return null;
   return `${name} 의 지금 초안은 ${app.draft_by} 님이 고친 것이라 그 사람이나 책임자 · 관리자만 공개할 수 있습니다`;
 }
 
@@ -155,25 +165,25 @@ export function publishDenial(app: AppVisState & { title?: string; id?: string }
  *  옛 판으로 되돌려 공개한 경우 — 공개 판 번호보다 큰 옛 이력 판을 초안으로 잘못 가리지 않게 — 에만 더 본다. 공개 판이 없으면 아무것도 가리지 않는다.
  */
 export function isOthersPendingVersion(
-  app: Pick<AppVisState, "visibility" | "owner_member" | "published_version_no">, v: { version_no: number; saved_by: string | null; saved_at: string; origin?: string },
+  app: Pick<AppVisState, "visibility" | "owner_member" | "made_by" | "published_version_no">, v: { version_no: number; saved_by: string | null; saved_for?: string | null; saved_at: string; origin?: string },
   who: Viewer, publishedAt: number | null,
 ): boolean {
   if (appVisibilityOf(app) !== "all" || app.published_version_no == null || v.version_no <= app.published_version_no) return false;
   if (v.origin === "builtin") return false;   // 릴리스 원본 판은 누구의 초안도 아니다
   if (publishedAt != null) { const t = Date.parse(v.saved_at); if (!Number.isFinite(t) || t <= publishedAt) return false; }
   if (isAppOwner(app, who) || isAdminViewer(who)) return false;
-  return v.saved_by !== who.userId;
+  return (v.saved_for ?? v.saved_by) !== ownerFor(who);   // #6818 부탁받은 에이전트가 저장한 판은 맡긴 사람의 초안이다
 }
 
 /** 「나만 보기로 되돌리기」(공개 취소)를 할 수 있나 — 책임자 · 관리자만. 공개 앱을 쓰던 다른 사람은 그 순간부터 못 연다. */
-export function unpublishDenial(app: Pick<AppVisState, "owner_member"> & { title?: string; id?: string }, who: Viewer): string | null {
+export function unpublishDenial(app: Pick<AppVisState, "owner_member" | "made_by"> & { title?: string; id?: string }, who: Viewer): string | null {
   if (isAppOwner(app, who) || isAdminViewer(who)) return null;
   return `「${app.title || app.id || "앱"}」 의 공개를 거둘 수 있는 사람은 책임자와 관리자입니다`;
 }
 
 /** 앱을 켜고 끌 수 있나(org_app_set_enabled · POST /api/ui/apps/:id/enabled) — 구성원이 만든 앱은 책임자 · 관리자만(리뷰 N9 · 감사 1-7:
  *  보이기만 하면 누구나 남의 공개 앱을 워크스페이스 전체에서 끌 수 있었다). 기본 앱(빌트인)은 워크스페이스 운영이라 구성원 누구나(workspace-manage-scope). */
-export function enabledDenial(app: Pick<AppVisState, "owner_member"> & { title?: string; id?: string; source?: unknown }, who: Viewer): string | null {
+export function enabledDenial(app: Pick<AppVisState, "owner_member" | "made_by"> & { title?: string; id?: string; source?: unknown }, who: Viewer): string | null {
   const src = app.source as { kind?: unknown } | null | undefined;
   if (src && typeof src === "object" && src.kind === "builtin") return null;
   if (isAppOwner(app, who) || isAdminViewer(who)) return null;

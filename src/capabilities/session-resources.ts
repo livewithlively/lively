@@ -144,16 +144,23 @@ export interface ResourceHandoff {
 let handoff: ResourceHandoff | null = null;
 export function bindResourceHandoff(h: ResourceHandoff | null): void { handoff = h; }
 
-/** 못 바꾼 요청에 다음 길을 붙인다. 길을 못 찾아도 앞의 답은 그대로 돌려준다. */
-export async function withNextStep(r: ResourceReport, seat: ResourceSeat, user: LivelyUser, q: Request, h = handoff): Promise<ResourceReport> {
+/**
+ * 못 바꾼 요청에 다음 길을 붙인다. 길을 못 찾아도 앞의 답은 그대로 돌려준다.
+ *  사람이 연 대화는 턴이 끝난 뒤 새 사양으로 다시 연다. 등록 에이전트, 작업, 상시 세션은 다시 열어 잇지 못하므로 쓰는 양이 줄 때 적용한다(later).
+ *  옮길 수 없는 대화도 그렇다. 기록을 남기지 않는 세션, 아직 대화 번호가 없는 새 세션, 앱으로 연 세션이다.
+ */
+export async function withNextStep(r: ResourceReport, seat: ResourceSeat, user: LivelyUser, q: Request, h = handoff, later?: () => Promise<ResourceReport>): Promise<ResourceReport> {
   const need = { ...(q.cpus != null ? { cpus: q.cpus } : {}), ...(q.memMb != null ? { memMb: q.memMb } : {}) };
-  if (!h || q.action !== "resize") return r;
+  if (q.action !== "resize") return r;
   if (r.status === "restart-required") {
-    const plan = await h.respec(seat, user, { ...need, reason: String(r.reason ?? "restart-required"), ...(q.chosen ? { chosen: true as const } : {}) }).catch(() => null);
-    if (plan?.status !== "reserved") return plan ? { ...r, handoff: plan.status } : r;
-    return { ...r, appliesAt: "next-turn", handoff: "reserved", ...(plan.expiresAt ? { expiresAt: plan.expiresAt } : {}) };
+    const plan = h ? await h.respec(seat, user, { ...need, reason: String(r.reason ?? "restart-required"), ...(q.chosen ? { chosen: true as const } : {}) }).catch(() => null) : null;
+    if (plan?.status === "reserved") return { ...r, appliesAt: "next-turn", handoff: "reserved", ...(plan.expiresAt ? { expiresAt: plan.expiresAt } : {}) };
+    // 그사이 쓰는 양이 줄었으면 바로 적용된다. 미루기를 모르는 실행기는 다시 거절하므로 앞의 답이 남는다.
+    const put = later && r.reason === "memory-in-use" && (!h || plan?.status === "unsupported") ? await later().catch(() => null) : null;
+    if (put?.status === "releasing" || put?.status === "applied") return put;
+    return plan ? { ...r, handoff: plan.status } : r;
   }
-  if (r.status !== "limit" && r.status !== "capacity") return r;
+  if (!h || (r.status !== "limit" && r.status !== "capacity")) return r;
   const found = await h.places(seat, user, need).catch(() => []);
   return found.length ? { ...r, alternatives: [...(Array.isArray(r.alternatives) ? r.alternatives as ResourcePlace[] : []), ...found] } : r;
 }
@@ -178,14 +185,15 @@ const priced = async (r: ResourceReport): Promise<ResourceReport> =>
 export const sessionResourceCapabilities: Capability[] = [{
   name: "session_resources", title: "현재 실행의 자원 조회와 조절",
   description: "지금 이 실행의 CPU와 메모리를 조회하고 바꾼다. 큰 빌드·시험·데이터 처리를 시작하기 직전이나, 메모리가 모자라 프로세스가 종료됐을 때(코드 137, oomKills 증가. lastKilled에 무엇이 끝났는지 있다) 쓴다.\n"
-    + "순서: ① inspect로 지금 쓰는 양(usedMb, 파일 캐시를 빼면 heldMb), 상한(cpus·memMb), 예약(requestMb), 지금 받을 수 있는 최대치(available)를 본다. ② 모자라면 직전 응답의 version과 목표값으로 resize한다. ③ 일이 끝나면 release로 돌려준다. "
+    + "순서: ① inspect로 지금 쓰는 양(usedMb, 파일 캐시를 빼면 heldMb), 상한(cpus·memMb), 예약(requestMb), 지금 받을 수 있는 최대치(available)를 본다. available.memMb가 memMb보다 작으면 이 컴퓨터에 남은 메모리가 그만큼뿐이다. 늘려도 더 쓰지 못하니 동시 실행 수를 줄이거나 일을 나눈다. ② 모자라면 직전 응답의 version과 목표값으로 resize한다. ③ 일이 끝나면 release로 돌려준다. "
     + "같은 프로세스에 바로 적용되며 세션을 다시 띄우지 않는다. 세션이 다시 뜨거나, 중앙에서 늘려 놓고 한 시간 쓰지 않으면 기본 사양으로 돌아가므로, 무거운 일을 시작할 때마다 다시 조회한다.\n"
     + "applied=적용함. stale=그사이 바뀌었으니 다시 조회한다. limit=허용된 최대치(ceiling)를 넘음. capacity=지금 여유가 없음. alternatives가 있으면 그 자리로 옮기면 받을 수 있다. "
-    + "restart-required=실행 중에는 못 바꿈. 상한은 그대로다. appliesAt이 next-turn이면 이번 턴이 끝난 뒤 새 사양으로 이어진다. releasing=CPU는 돌려줬고, 메모리는 아직 많이 쓰는 중이라 그대로 두었다. appliesAt이 when-free면 사용이 줄 때 자동으로 돌려주고, null이면 다 쓴 뒤 다시 release한다. "
+    + "restart-required=실행 중에는 못 바꿈. 상한은 그대로다. appliesAt이 next-turn이면 이번 턴이 끝난 뒤 새 사양으로 이어진다. releasing=메모리는 아직 많이 쓰는 중이라 그대로 두었다(CPU는 적용했다). appliesAt이 when-free면 쓰는 양이 줄 때 targetMemMb로 저절로 줄고, null이면 다 쓴 뒤 다시 release한다. "
     + "reconcile-required나 통신 오류면 같은 변경을 반복하지 말고 먼저 조회한다.\n"
     + "enforced가 false면 걸린 상한이 없는 실행이다. host에 남은 양을 이미 쓸 수 있으니 늘릴 필요가 없다. "
     + "credit이 있으면 라이블리 서버의 실행이다. 늘린 만큼 컴퓨팅 크레딧이 빨리 줄어든다(credit.perHour가 1시간에 쓰는 크레딧, 기본 사양은 1). 필요한 만큼만 늘리고 일이 끝나면 바로 release한다. "
     + "small이 있으면 작은 사양으로 시작한 실행이다. heldMb가 small.memMb 안이면 크레딧을 덜 쓴다. 더 필요하면 상한(memMb)까지 그대로 쓰면 되고, 그만큼은 resize로 미리 늘리지 않는다. "
+    + "lastEnd가 있으면 이 세션이 앞서 통째로 꺼진 까닭이다(processes=한꺼번에 띄운 프로그램이 너무 많음, memory=메모리가 모자람, crash=격리 실행 프로그램의 오류). "
     + "늘린 뒤에도 프로그램에 보이는 총 메모리는 visibleMemMb 그대로다. 총량으로 크기를 정하는 프로그램에는 직접 알려 준다(예: NODE_OPTIONS=--max-old-space-size=4096).",
   // 읽기전용은 지식·프로젝트에 적지 않는다는 뜻이다. 자기 실행의 상한은 거기에 들지 않으므로 읽기전용 세션도 쓴다.
   // 같은 까닭으로 맥락 권한도 묻지 않는다. 그 권한이 없는 앱과 구성원의 실행도 쓰고, 누구의 실행인지는 resourceSeat이 가린다.
@@ -217,7 +225,8 @@ async function apply(q: Request, seat: ResourceSeat, user: LivelyUser): Promise<
     if (seat.node && !isSessionHostNode(seat.node)) {
       if (!nodeOnline(seat.node)) return { status: "unavailable", reason: "node-offline" };
       if (!nodeSupports(seat.node, "resources")) return { status: "unsupported", reason: "node-update-required" };
-      return await withNextStep(await nodeRpc<ResourceReport>(seat.node, "resources", { id: seat.session, request: ask }), seat, user, q);
+      const node = seat.node, send = (request: ResourceRequest) => nodeRpc<ResourceReport>(node, "resources", { id: seat.session, request });
+      return await withNextStep(await send(ask), seat, user, q, undefined, () => send({ ...ask, whenFree: true }));
     }
     const policy = await effectiveSessionMemoryPolicy(() => getRuntimeConfig().then((c) => c.session_memory_policy));
     const tenant = tenantSlug();
@@ -232,9 +241,9 @@ async function apply(q: Request, seat: ResourceSeat, user: LivelyUser): Promise<
     const { assertCloudCompute } = await import("./delivery/plan-gate.js");
     await assertCloudCompute();
     // 노드가 달라도 워크스페이스 한도를 함께 지키도록, 이 워크스페이스의 변경을 차례로 보내고 앞에서 늘어난 몫을 함께 알린다.
-    const report = await growing.run(tenant!, async () => rememberHeld(tenant!, seat.session, await localSessionResources(seat.session,
-      { ...ask, limits: { ...centralLimits(policy), heldMb: heldByOthers(tenant!, seat.session) } })));
-    return await priced(await withNextStep(report, seat, user, q));
+    const send = (request: ResourceRequest) => growing.run(tenant!, async () => rememberHeld(tenant!, seat.session, await localSessionResources(seat.session,
+      { ...request, limits: { ...centralLimits(policy), heldMb: heldByOthers(tenant!, seat.session) } })));
+    return await priced(await withNextStep(await send(ask), seat, user, q, undefined, () => send({ ...ask, whenFree: true })));
   } catch (e) {
     if (e instanceof HttpError) throw e;
     throw new HttpError(503, "실행기의 적용 결과를 확인할 수 없습니다. inspect로 다시 조회하세요.");

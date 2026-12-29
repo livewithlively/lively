@@ -150,8 +150,8 @@ const run = (codeA, codeB, ciA = ci, ciB = ci, sid = "vp_1") => {
   assert.equal(V.addPeer(peer(B), who, A.id.key_id), true);
   assert.equal(V.addPeer(peer(B), who, A.id.key_id), false, "중복");
   assert.equal(V.addPeer(peer(A), who, A.id.key_id), false, "나 자신은 더하지 않는다");
-  assert.throws(() => V.addPeer({ ...peer(S), enc_pub: "short" }, who), /모양/);
-  assert.throws(() => V.addPeer({ ...peer(S), key_id: "ZZ" + S.id.key_id.slice(2) }, who), /모양/);
+  assert.throws(() => V.addPeer({ ...peer(S), enc_pub: "short" }, who), /모양|읽지 못했습니다/);
+  assert.throws(() => V.addPeer({ ...peer(S), key_id: "ZZ" + S.id.key_id.slice(2) }, who), /모양|읽지 못했습니다/);
   assert.deepEqual(V.peers(bob), [], "사람 칸마다 따로");
   assert.equal(V.addPeer({ ...peer(S), label: "a\u0000b" + "x".repeat(200) }, who), true);
   assert.equal(V.peers(who).find((p) => p.key_id === S.id.key_id).label.length, 80, "이름은 80자 · 제어 문자 없음");

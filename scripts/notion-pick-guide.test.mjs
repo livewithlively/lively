@@ -28,7 +28,7 @@ test("배선 · 소스 두 벌과 빌드된 모듈을 실제로 읽었다(vacuou
 });
 
 test("① 안내 문장은 한 벌이다 — 화면이 apps/builtin/connect/ui/notion-pick.ts 의 NOTION_PICK_TIP 을 가져다 쓴다", () => {
-  assert.equal(M.NOTION_PICK_TIP, "노션 화면엔 «전체 선택»이 없어요. 사이드바 맨 위 페이지만 검색해서 고르면 그 아래 페이지는 전부 함께 들어옵니다.",
+  assert.equal(M.NOTION_PICK_TIP, "노션 화면에는 전체 선택이 없습니다. 사이드바 맨 위 페이지만 검색해서 고르면 그 아래 페이지도 모두 함께 들어옵니다.",
     "승인된 안내 문장이 바뀌었다");
   for (const [name, src] of [["connect.ts", CON]]) {
     assert.match(src, /import \{[^}]*\bNOTION_PICK_TIP\b[^}]*\} from '\.\/notion-pick\.js'/, `${name} 가 안내 문장을 가져오지 않는다`);
@@ -63,7 +63,7 @@ test("③ W7 끝나기 전인 곳은 빼고 더한다", () => {
 });
 
 test("③ 문장 — 1개 이상이면 수를, 0 이면 «아직 하나도 못 모았다»를 말한다(«0개를 모았어요» 금지)", () => {
-  assert.equal(M.notionCollectedLine(1234), "노션 페이지 1,234개를 모았어요.");
+  assert.equal(M.notionCollectedLine(1234), "노션 페이지 1,234개를 모았습니다.");
   assert.ok(!M.notionCollectedLine(0).includes("0개"), "0 을 «0개를 모았어요»로 말한다");
 });
 

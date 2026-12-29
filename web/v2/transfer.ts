@@ -14,6 +14,7 @@
 import { api, apiUrl, currentWorkspace, el, secretInput, toast, TOKEN_KEY } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { icon } from './icons.js';
+import { touchOnly } from '../lib/touch-only.js';
 
 // ── 서버 모양 ────────────────────────────────────────────────────────────────
 interface Cat { key: string; name: string | null; count: number; archived: number; restricted: number }
@@ -29,7 +30,7 @@ const UNSORTED_REF = '__none__';
 const UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
 const STATUS_LABEL: Record<string, string> = {
   new: '새 문서', name_taken: '이름이 겹침', reimport_update: '원본이 바뀜', reimport_unchanged: '바뀐 것 없음',
-  reimport_local_changed: '여기서 고침', reimport_conflict: '양쪽 다 고침', reimport_deleted: '여기서 지움', invalid: '들일 수 없음',
+  reimport_local_changed: '여기서 고침', reimport_conflict: '양쪽 다 고침', reimport_deleted: '여기서 지움', invalid: '가져올 수 없음',
 };
 const BATCH_LABEL: Record<string, string> = {
   planned: '미리보기', applying: '들이는 중', applied: '들임', partial: '일부만 들임', failed: '실패',
@@ -159,7 +160,7 @@ function exportPane(): HTMLElement {
   const refreshPreview = (): void => {
     syncGo();
     window.clearTimeout(pvTimer);
-    if (!hasSelection()) { previewBox.replaceChildren(el('p', { class: 'v2-wspop-hint', text: '분류나 문서를 고르면 무엇이 몇 건 담기는지 여기에 나옵니다.' })); return; }
+    if (!hasSelection()) { previewBox.replaceChildren(el('p', { class: 'v2-wspop-hint', text: '분류나 문서를 고르면 무엇이 몇 건 포함되는지 여기에 나옵니다.' })); return; }
     pvTimer = window.setTimeout(async () => {
       const seq = ++pvSeq;
       try {
@@ -211,7 +212,7 @@ function exportPane(): HTMLElement {
         if (s.size) picked.set(key, s); else picked.delete(key);
       }
     } catch (e) {
-      toast(`문서 목록을 불러오지 못했습니다 — ${(e as Error).message}`);
+      toast(`문서 목록을 불러오지 못했습니다. ${(e as Error).message}`);
     }
     paintList(); paintSearch(); refreshPreview();
   };
@@ -242,7 +243,7 @@ function exportPane(): HTMLElement {
       const more = el('button', { class: 'btn-text v2xfer-more', type: 'button', 'aria-expanded': String(open), disabled: n === 0,
         text: open ? '접기' : '문서 고르기', onclick: async () => {
           if (expanded.has(c.key)) expanded.delete(c.key);
-          else { expanded.add(c.key); try { await loadDocs(c.key); } catch (e) { toast((e as Error).message); expanded.delete(c.key); } }
+          else { expanded.add(c.key); try { await loadDocs(c.key); } catch (e) { toast('문서 목록을 불러오지 못했습니다. ' + (e as Error).message); expanded.delete(c.key); } }
           paintList();
         } });
       const sub = (picked.get(c.key)?.size ?? 0) > 0 && !catAll.has(c.key) ? ` · ${picked.get(c.key)!.size}건 고름` : '';
@@ -319,9 +320,9 @@ function exportPane(): HTMLElement {
       const a = el('a', { href: url, download: name }) as HTMLAnchorElement;
       document.body.append(a); a.click(); a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      toast(`파일을 받았습니다(${name}). 받는 워크스페이스의 [워크스페이스 설정 ▸ 워크스페이스 간 옮기기 ▸ 가져오기]에서 올려 주세요.`);
+      toast(`「${name}」 파일을 받았습니다. 받는 워크스페이스의 [워크스페이스 설정]에서 [워크스페이스 간 옮기기], [가져오기]를 차례로 열어 올려 주세요.`);
     } catch (e) {
-      toast((e as Error).message);
+      toast('파일을 만들지 못했습니다. ' + (e as Error).message);
     } finally {
       label.textContent = was;
       syncGo();
@@ -334,7 +335,7 @@ function exportPane(): HTMLElement {
       cats = r.categories;
       paintList();
     } catch (e) {
-      listBox.replaceChildren(el('p', { class: 'v2xfer-err', text: `분류를 불러오지 못했습니다 — ${(e as Error).message}` }));
+      listBox.replaceChildren(el('p', { class: 'v2xfer-err', text: `분류를 불러오지 못했습니다. ${(e as Error).message}` }));
     }
   })();
   refreshPreview();
@@ -375,11 +376,11 @@ function importPane(): HTMLElement {
 function startView(onPlan: (b: Batch, p: Plan, t: Array<{ key: string; name: string | null }>) => void, onResult: (b: Batch) => void): HTMLElement {
   const fileIn = el('input', { type: 'file', accept: '.zip,.lively,application/zip,application/octet-stream', hidden: true }) as HTMLInputElement;
   const pick = el('button', { class: 'btn btn-primary', type: 'button' }, icon('upload'), ' 파일 고르기') as HTMLButtonElement;
-  const status = el('p', { class: 'v2-wspop-hint', 'aria-live': 'polite', text: '다른 워크스페이스에서 [내보내기]로 받은 .zip 또는 .lively 파일을 올려 주세요. 올려도 바로 들어가지 않습니다 — 먼저 미리보기를 보여 드립니다.' });
+  const status = el('p', { class: 'v2-wspop-hint', 'aria-live': 'polite', text: '다른 워크스페이스에서 [내보내기]로 받은 .zip 또는 .lively 파일을 올려 주세요. 바로 가져오지 않고 먼저 미리보기를 보여 드립니다.' });
   const pw = secretInput({ placeholder: '내보낼 때 정한 비밀번호', 'aria-label': '파일 비밀번호' });
   const pwGo = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '열기' });
   const pwRow = el('div', { class: 'v2xfer-pw', hidden: true }, pw, pwGo);
-  const drop = el('div', { class: 'v2xfer-drop' }, el('span', { class: 'v2xfer-drop-ic' }, icon('upload')), el('span', { text: '여기에 파일을 끌어다 놓아도 됩니다.' }));
+  const drop = el('div', { class: 'v2xfer-drop', hidden: touchOnly() }, el('span', { class: 'v2xfer-drop-ic' }, icon('upload')), el('span', { text: '여기에 파일을 끌어다 놓아도 됩니다.' }));
   let current: File | null = null;
 
   const upload = async (file: File, password?: string): Promise<void> => {
@@ -387,11 +388,11 @@ function startView(onPlan: (b: Batch, p: Plan, t: Array<{ key: string; name: str
     //  100MB 를 넘으면 올리지 않고 바로 알린다(서버 상한 BUNDLE_MAX_BYTES 와 같은 값) — 잘못 고른 큰 파일을 끝까지 올린 뒤
     //   «요청 실패 (413)» 만 보던 것(2026-11-18 — 설치 파일 zip 을 잘못 올림). 문구는 서버 UPLOAD_TOO_LARGE 와 같다.
     if (file.size > UPLOAD_MAX_BYTES) {
-      status.textContent = '파일이 100MB 를 넘습니다 — 옮기기 파일이 맞는지 확인해 주세요. 맞다면 보내는 쪽에서 자료를 빼거나 분류를 나눠 다시 내보내 주세요';
+      status.textContent = '파일이 100MB를 넘습니다. 옮기기 파일이 맞는지 확인해 주세요. 맞다면 보내는 쪽에서 자료를 빼거나 분류를 나눠 다시 내보내 주세요';
       return;
     }
     pick.disabled = true;
-    status.textContent = `«${file.name}» 을 읽는 중입니다…`;
+    status.textContent = `${file.name} 파일을 읽는 중입니다…`;
     try {
       //  비밀번호는 머리글이 아니라 본문 앞 틀로 싣는다(src/transfer/frame.ts — 머리글은 프록시 기록에 남을 수 있다).
       const body: Blob = password ? new Blob([`LIVELY-PW1\n${utf8Base64(password)}\n`, file]) : file;
@@ -442,17 +443,17 @@ function startView(onPlan: (b: Batch, p: Plan, t: Array<{ key: string; name: str
             const g = await api(`/api/ui/transfer/imports/${b.id}`) as { batch: Batch; target_categories: Array<{ key: string; name: string | null }> };
             if (g.batch.state === 'planned' && g.batch.plan) onPlan(g.batch, g.batch.plan, g.target_categories);
             else onResult(g.batch);
-          } catch (e) { toast((e as Error).message); }
+          } catch (e) { toast('가져오기 기록을 불러오지 못했습니다. ' + (e as Error).message); }
         };
         return el('div', { class: 'v2xfer-histrow' },
           el('div', { class: 'v2xfer-hist-t' },
             el('b', { text: b.file_name || `가져오기 #${b.id}` }),
-            el('span', { text: `${b.origin?.name ? `«${b.origin.name}» 에서 · ` : ''}${new Date(b.created_at).toLocaleString()}${what ? ` · ${what}` : ''}` })),
+            el('span', { text: `${b.origin?.name ? `${b.origin.name}에서 · ` : ''}${new Date(b.created_at).toLocaleString()}${what ? ` · ${what}` : ''}` })),
           el('span', { class: 'v2xfer-state', text: BATCH_LABEL[b.state] ?? b.state }),
           el('button', { class: 'btn-text', type: 'button', text: b.state === 'planned' ? '이어서 보기' : '보기', onclick: openIt }));
       }));
     } catch (e) {
-      history.replaceChildren(el('p', { class: 'v2xfer-err', text: `지난 가져오기를 불러오지 못했습니다 — ${(e as Error).message}` }));
+      history.replaceChildren(el('p', { class: 'v2xfer-err', text: `지난 가져오기를 불러오지 못했습니다. ${(e as Error).message}` }));
     }
   })();
 
@@ -476,7 +477,7 @@ function planView(batch: Batch, plan: Plan, targets: Array<{ key: string; name: 
 
   const s = plan.summary;
   const created = new Date(plan.bundle_created_at);
-  const intro = el('p', { class: 'v2xfer-intro', text: `${plan.origin.name ? `«${plan.origin.name}» 에서 ` : ''}${isNaN(created.getTime()) ? '' : `${created.toLocaleString()} 에 `}만든 파일입니다. 지식 ${s.total ?? 0}건이 들어 있습니다.` });
+  const intro = el('p', { class: 'v2xfer-intro', text: `${plan.origin.name ? `${plan.origin.name}에서 ` : ''}${isNaN(created.getTime()) ? '' : `${created.toLocaleString()} 에 `}만든 파일입니다. 지식 ${s.total ?? 0}건이 들어 있습니다.` });
   const chips = el('div', { class: 'v2xfer-chips' });
   const paintChips = (): void => {
     const count: Record<string, number> = { create: 0, rename: 0, update: 0, overwrite: 0, skip: 0 };
@@ -486,7 +487,7 @@ function planView(batch: Batch, plan: Plan, targets: Array<{ key: string; name: 
       el('span', { class: 'v2xfer-chip', text: `새 이름으로 ${count.rename}` }),
       el('span', { class: 'v2xfer-chip', text: `갱신·덮어쓰기 ${count.update + count.overwrite}` }),
       el('span', { class: 'v2xfer-chip', text: `건너뛰기 ${count.skip}` }),
-      s.invalid ? el('span', { class: 'v2xfer-chip v2xfer-chip--warn', text: `들일 수 없음 ${s.invalid}` }) : null,
+      s.invalid ? el('span', { class: 'v2xfer-chip v2xfer-chip--warn', text: `가져올 수 없음 ${s.invalid}` }) : null,
     ].filter(Boolean));
   };
 
@@ -496,15 +497,15 @@ function planView(batch: Batch, plan: Plan, targets: Array<{ key: string; name: 
     //  제안이 «만들기» 면 그 key 를 보여 준다. 제안이 «맞추기»(같은 key·이름이 있다)인데 사람이 만들기를 고르면 서버가 비어 있는
     //   새 key(-2 …)로 **새로** 만든다 — 그래서 그때는 key 를 장담하지 않는다.
     sel.append(el('option', { value: '__create__', text: c.suggestion.action === 'create' ? `새 분류로 만들기 (${c.suggestion.key})` : '새 분류로 따로 만들기' }));
-    for (const t of targets) sel.append(el('option', { value: t.key, text: `여기의 «${t.name || t.key}» 에 넣기` }));
+    for (const t of targets) sel.append(el('option', { value: t.key, text: `여기의 ${t.name || t.key} 분류로 가져오기` }));
     sel.value = c.suggestion.action === 'map' ? c.suggestion.to : '__create__';
     catChoice.set(c.ref, sel);
     //  묶음(#1631) — 묶음이 있는 워크스페이스에서는 새 분류가 반드시 묶음 하나에 들어간다. «새 분류로 만들기» 일 때만 보인다.
     //   기본값은 서버가 이름 규칙으로 고른 것(c.group) — 묶음은 화면 층이라 나중에 분류 설정에서 옮길 수도 있다.
     let gsel: HTMLSelectElement | null = null;
     if (groups.length) {
-      gsel = el('select', { class: 'v2xfer-sel', 'aria-label': `${c.name || c.ref} 를 새로 만들 때 넣을 묶음` }) as HTMLSelectElement;
-      for (const g of groups) gsel.append(el('option', { value: g.key, text: `묶음 «${g.name || g.key}»` }));
+      gsel = el('select', { class: 'v2xfer-sel', 'aria-label': `${c.name || c.ref} 분류를 새로 만들 때 쓸 묶음` }) as HTMLSelectElement;
+      for (const g of groups) gsel.append(el('option', { value: g.key, text: `${g.name || g.key} 묶음` }));
       gsel.value = c.group && groups.some((g) => g.key === c.group) ? c.group : groups[0].key;
       const g = gsel;
       const sync = (): void => { g.hidden = sel.value !== '__create__'; };
@@ -561,18 +562,18 @@ function planView(batch: Batch, plan: Plan, targets: Array<{ key: string; name: 
     }
     const overwrites = Object.values(knowledge).filter((a) => a === 'overwrite' || a === 'update').length;
     const creates = plan.knowledge.filter((it) => { const a = knowledge[it.ref] ?? it.action; return a === 'create' || a === 'rename'; }).length;
-    if (!creates && !overwrites) { toast('들일 문서가 없습니다 — 처리 방법을 하나 이상 바꿔 주세요.'); return; }
+    if (!creates && !overwrites) { toast('가져올 문서가 없습니다. 처리 방법을 하나 이상 바꿔 주세요.'); return; }
     const lines = [`새로 만드는 지식 ${creates}건`];
-    if (overwrites) lines.push(`지금 내용을 바꾸는 지식 ${overwrites}건 — 바꾸기 전 판을 남겨 두어 [되돌리기]로 돌릴 수 있습니다.`);
+    if (overwrites) lines.push(`지금 내용을 바꾸는 지식이 ${overwrites}건 있습니다. 바꾸기 전 내용을 저장해 두므로 [되돌리기]로 되돌릴 수 있습니다.`);
     if (!await confirmDialog({ title: '이 내용으로 가져올까요?', lines, confirmText: '가져오기' })) return;
     go.disabled = true;
     go.textContent = '가져오는 중…';
     try {
       const r = await api(`/api/ui/transfer/imports/${batch.id}/apply`, { method: 'POST', body: JSON.stringify({ knowledge, categories, include_sources: srcCb.checked }) }) as { batch: Batch };
-      toast(r.batch.state === 'partial' ? '일부 문서를 들이지 못했습니다 — 결과에서 이유를 확인해 주세요.' : '가져왔습니다.');
+      toast(r.batch.state === 'partial' ? '일부 문서를 가져오지 못했습니다. 결과에서 이유를 확인해 주세요.' : '가져왔습니다.');
       onResult(r.batch);
     } catch (e) {
-      toast((e as Error).message);
+      toast('가져오지 못했습니다. ' + (e as Error).message);
       go.disabled = false;
       go.textContent = '가져오기';
     }
@@ -587,7 +588,7 @@ function planView(batch: Batch, plan: Plan, targets: Array<{ key: string; name: 
       ...plan.problems.map((p) => el('p', { class: 'v2xfer-err', text: `${p.path}: ${p.reason}` }))),
     plan.categories.length ? el('section', { class: 'v2wss-sec' },
       el('h3', { class: 'v2wss-sec-t', text: '분류 맞추기' }),
-      el('p', { class: 'v2-wspop-hint', text: '보낸 곳의 분류를 여기의 어느 분류에 넣을지 정합니다.' }),
+      el('p', { class: 'v2-wspop-hint', text: '보낸 곳의 분류를 여기의 어느 분류로 가져올지 정합니다.' }),
       ...catRows) : null,
     el('section', { class: 'v2wss-sec' },
       el('h3', { class: 'v2wss-sec-t', text: `확인할 문서 ${reviewRows.length}건` }),
@@ -622,11 +623,11 @@ function resultView(batch: Batch, back: () => void): HTMLElement {
       const r = await api(`/api/ui/transfer/imports/${batch.id}/undo`, { method: 'POST', body: '{}' }) as { batch: Batch };
       toast('되돌렸습니다.');
       root.replaceWith(resultView(r.batch, back));
-    } catch (e) { toast((e as Error).message); undoBtn.disabled = false; }
+    } catch (e) { toast('되돌리지 못했습니다. ' + (e as Error).message); undoBtn.disabled = false; }
   });
   const root = el('div', {},
     el('section', { class: 'v2wss-sec' },
-      el('h3', { class: 'v2wss-sec-t', text: `결과 — ${BATCH_LABEL[batch.state] ?? batch.state}` }),
+      el('h3', { class: 'v2wss-sec-t', text: `결과: ${BATCH_LABEL[batch.state] ?? batch.state}` }),
       el('div', { class: 'v2xfer-chips' },
         el('span', { class: 'v2xfer-chip', text: `만듦 ${c.created ?? 0}` }),
         el('span', { class: 'v2xfer-chip', text: `갱신 ${c.updated ?? 0}` }),

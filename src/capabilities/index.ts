@@ -94,6 +94,7 @@ import { connectStatusCapabilities } from "./connect-status.js";
 import { connectRegisterCapabilities } from "./connect-register.js";
 import { memberCollectAppCapabilities } from "./member-collect-apps.js";
 import "./connect-autostart-wire.js";   // #5999 — 연결을 허용하면 기본 범위로 수집을 켠다(자격 계층의 onAppConnected 고리에 건다 · 기능 목록은 없다)
+import "./connect-mcp-tools.js";   // #6921 — 외부 도구 서버에 로그인하면 비어 있는 도구 목록을 받는다(onServerConsented 고리 · 기능 목록은 없다)
 import { orgAppTools, orgAppToolsSetWrite } from "./app-tools.js";
 import { appInstanceCapabilities } from "./app-instances.js";
 import { appNotificationCapabilities } from "./app-notifications.js";
@@ -115,6 +116,7 @@ import { appCallCapabilities } from "./app-call.js";   // #6667 앱이 다른 �
 import { conversationAskCapabilities } from "./conversation-ask.js";   // #6667 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만)
 import { sessionAgentCapabilities } from "./session-agent.js";   // #5827 4단계 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기)   // #5827 에이전트 지금 깨우기(사람의 화면 · 책임자 · 관리자)
 import { aiAccountCapabilities } from "./ai-accounts.js";   // #6745 내 AI 계정 · 워크스페이스 AI 계정
+import { agentAccountCapabilities } from "./agent-accounts.js";   // #6818 에이전트의 바깥 앱 계정(책임자 · 관리자 · 화면)
 import { agentGitCapabilities } from "./agent-git.js";   // #6667 에이전트 자신의 git 자격(책임자 · 관리자 · 화면)
 import { agentAccessCapabilities } from "./agent-access.js";   // #6666 에이전트의 권한 요청 · 판정 · 거두기 · 실행 계정
 import type { Capability, RestMount } from "./types.js";
@@ -241,6 +243,7 @@ const all: Capability[] = [
   ...messengerCapabilities, // #6668 메신저 대화: 라이블리 슬랙 앱 설치 · 주소록(admin) · 내 메신저 계정 잇기. 대화 방식 켜기는 org_bridge_set.
   ...aiAccountCapabilities, // #6745 AI 계정의 목록 · 순서 · 승격 · 할당(사람의 화면 · REST)
   ...agentGitCapabilities,
+  ...agentAccountCapabilities,
   ...agentAccessCapabilities, // #6666 access_request(도는 에이전트만 · MCP) · 판정함의 권한 요청 · 허용 거두기 · 내 권한 쓰게 하기 · 실행 계정(사람의 화면 · REST)
 ];
 // MCP 표면 = expose.mcp:true 인 capability 전부(registerMcpCapabilities 자동등록) + db 직접등록 3툴(db_query·db_schema·db_sources, tools/db.ts).

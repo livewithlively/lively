@@ -633,6 +633,18 @@ await t("H7 ChatGPT 로만 볼 수 있는 단위의 로그인 끊김 — ChatGPT
     assert.equal((await broke("cr-h7c", later)).notified, 1, "다시 로그인한 뒤의 새 끊김을 알리지 않았다");
   } finally { chatgptEnabled = false; unitRows.pop(); }
 });
+await t("★ H7b 구독을 쓸 수 없어 멈춘 수집 — 제공자마다 그 이름으로 구독이라고 알린다(#6830)", async () => {
+  chatgptEnabled = true; unitRows.push(viaChatgpt(83, "m83"), unit(84, "slack", "Slack", "C0000000084", ["m84"]));
+  try {
+    for (const [member, provider, ai, said] of [["m83", "chatgpt", "ChatGPT", "To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus."],
+      ["m84", "claude", "Claude", "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access"]] as const) {
+      const r = await recordCollectOutcome({ member, runId: `cr-h7b-${provider}`, provider, exit: { error: `${provider} exit 1`, code: 1 }, summary: { result: { subtype: "success", text: said } }, requested: ["Slack"], at: iso(T0 + 5 * H), notify: notify as never, now: T0 + 5 * H + 1000 });
+      assert.deepEqual([r.changes[0]!.state, r.notified], ["login_broken", 1], provider); const got = notices.at(-1)!;
+      assert.deepEqual([got.memberId, got.title, got.dedupe_key], [member, `${ai} 구독을 쓸 수 없어 수집이 멈췄어요`, `collect-unit:${provider}:plan`]);
+      assert.match(String(got.body), new RegExp(`내 ${ai} 구독을 쓸 수 없어요.*결제.*고친 뒤에는`)); assert.doesNotMatch(String(got.body), /로그인이 끊/);
+    }
+  } finally { chatgptEnabled = false; unitRows.pop(); unitRows.pop(); }
+});
 
 await t("H8 ChatGPT 에서 앱 연결이 끊긴 것 — ChatGPT 의 앱 설정으로 안내한다 · Claude 판의 끊김은 이 단위의 알림을 만들지 않는다", async () => {
   chatgptEnabled = true; unitRows.push(viaChatgpt(82, "m82"));

@@ -13,6 +13,7 @@ import { api, el, state, toast } from '../core.js';
 import { runPrefs } from './run-picker.js';
 import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { pickRunNode } from './node-pick.js';   // #6023 «어느 컴퓨터에서 열까요»
+import { openWithRoom } from './computer-full.js';   // #6824 고른 컴퓨터가 꽉 찼으면 고르게 한다
 import { toolExplain } from '../lib/tool-explain.js';   // #4632 동의 창 도구 칩의 쉬운 설명
 import { aiRunConsentText, type AiAccountSnapshot } from '../lib/ai-run-consent.js';   // 동의 창 «AI 실행» 줄 — 이 앱이 실제로 쓰는 실행 계정
 import { declaresServer } from '../lib/app-screen.js';   // #4485 후속 — 화면 앱 판정 한 벌
@@ -178,7 +179,7 @@ export async function spawnAppSession(
         id = await postAppSession(appId, opts);
       } else throw e;
     }
-    return { id };
+    return id ? { id } : null;
   } catch (e: any) {
     toast('앱을 열지 못했어요. ' + (e && e.message ? e.message : e), true);
     return null;
@@ -197,22 +198,25 @@ export async function openAppSession(appId: string, opts?: { title?: string; pro
   return true;
 }
 
+/** 만든 세션의 번호. 고른 컴퓨터가 꽉 차서 사람이 그만두었으면 빈 글이다. */
 async function postAppSession(appId: string, opts?: { title?: string; projectId?: number | null; initialPrompt?: string; node?: string }): Promise<string> {
   const p = runPrefs();
   const projectId = Number(opts?.projectId || 0);
   const endpoint = projectId > 0 ? `/api/ui/v6/projects/${projectId}/sessions` : '/api/ui/terminal/sessions';
-  const out: any = await api(endpoint, {
+  const harness = await runAi(p);
+  const out: any = await openWithRoom((again) => api(endpoint, {
     method: 'POST',
     body: JSON.stringify({
       label: (opts?.title || appId).slice(0, 28),
-      harness: await runAi(p),
+      harness,
       flags: p.flags && typeof p.flags === 'object' ? p.flags : {},
       autoApprove: !!p.autoApprove, appId,
       ...(projectId > 0 ? {} : { rootKey: 'personal' }),
       ...(opts?.initialPrompt ? { initialPrompt: opts.initialPrompt } : {}),
-      ...(typeof opts?.node === 'string' ? { node: opts.node } : {}),   // #6023 안 주면 종전대로 싣지 않는다(서버 규칙)
+      ...(typeof (again ?? opts?.node) === 'string' ? { node: again ?? opts?.node } : {}),   // #6023 안 주면 종전대로 싣지 않는다(서버 규칙)
     }),
-  });
+  }));
+  if (!out) return '';
   const id = out && out.session && out.session.id ? String(out.session.id) : '';
   if (!id) throw new Error('세션 번호를 받지 못했어요.');
   return id;
@@ -278,7 +282,7 @@ function appConsent(app: SessionApp, aiRunText?: string): Promise<boolean> {
         //  로그인·파일) 돌고, 받는 길은 이 앱 화면에서 내가 보낸 것뿐이다(앱 서버 · 자동화 · 작업 안에서는 거절 — agent-jobs/service.ts).
         app.tools.includes('agent_job_run') ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '에이전트 작업' }),
           el('div', { class: 'v2-consent-chips' },
-            el('span', { class: 'v2-consent-chip', text: '이 앱 화면에서 내가 보낸 지시를 별도 작업 컨테이너에서 내 이름으로 돌려요. 내 Claude 구독을 쓰고 내 홈의 파일과 로그인에 닿아요. 앱 서버나 자동화가 혼자 보내지는 않아요.' }))) : null,
+            el('span', { class: 'v2-consent-chip', text: '이 앱 화면에서 내가 보낸 지시를 별도의 작업 공간에서 내 이름으로 실행해요. 내 Claude 구독을 쓰고, 내 홈 폴더의 파일과 로그인 정보를 쓸 수 있어요. 앱 서버나 자동화가 혼자 보내지는 않아요.' }))) : null,
         // AI 실행(#4488 앱 v2-9) — '앱이 AI 를 돌리나(누구 돈 · 누구 계정으로)'. 이 앱에 지정해 둔 계정이 있으면 그것이고, 없으면 내 구독부터 차례대로
         //  고른다(#6745 · src/ai-runs/service.ts accountFor). 그래서 고정 문구 대신 이 앱이 실제로 쓰는 계정을 말한다 —
         //  API 키 · 공용 시트(#5081) · 내 구독 · 남의 구독 · 차례대로(lib/ai-run-consent · ensureAppGrant 가 설정을 읽어 넘긴다).
@@ -301,7 +305,7 @@ function appConsent(app: SessionApp, aiRunText?: string): Promise<boolean> {
         //  동의한 구성원이 함께 보고(세션에 붙이면 .lively/apps/<앱>/ 로도 보인다), 다른 폴더 · 다른 앱 폴더에는 닿지 않는다.
         app.appFolder ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '앱 폴더' }),
           el('div', { class: 'v2-consent-chips' },
-            el('span', { class: 'v2-consent-chip', text: '이 앱 전용 폴더에 파일을 올리고 받을 수 있어요(내 이름으로 올려요). 이 앱에 동의한 구성원이 그 파일을 함께 봐요. 다른 폴더에는 닿지 않아요.' }))) : null,
+            el('span', { class: 'v2-consent-chip', text: '이 앱 전용 폴더에 파일을 올리고 받을 수 있어요(내 이름으로 올려요). 이 앱에 동의한 구성원이 그 파일을 함께 봐요. 다른 폴더는 볼 수 없어요.' }))) : null,
         // 선언된 사이트 — 앱이 화면에 싣거나 직접 연결하는 곳. 없으면 줄 자체를 안 그린다(없는 걸 설명하지 않는다).
         app.sites.length ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '사이트' }),
           el('div', { class: 'v2-consent-chips' }, ...chips(app.sites.map((d) => d === '*' ? '모든 사이트(화면에 싣기)' : d), ''))) : null,

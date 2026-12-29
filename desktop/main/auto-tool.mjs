@@ -5,11 +5,12 @@
 //
 //  무엇을: 계정으로 워크스페이스에 들어온 직후 한 번 묻고(네이티브 확인) «명령어 설치 · 로그인 저장» · 작업 폴더 등록 ·
 //   웹에서 이 PC 쓰기 켜기를 밟는다. AI 도구는 깔지 않는다(설정 칸 · AI 계정 연결에서 사람이 고른다).
+//   이어서 격리 실행을 뒤에서 준비한다(#6707, 상민 2026-12-23). 진행은 이 판의 줄이 아니라 설정 ▸ 내 컴퓨터가 보인다(main apply · guest-app begin).
 //  ★ 웹에서 이 PC 쓰기를 처음부터 켠다(원준 2026-12-10, #6004) — AI 는 중앙 컴퓨터가 아니라 그 사람의 PC 에서 돈다.
 //   온보딩을 다 끝냈는데 그 토글이 꺼져 있으면 AI 를 돌릴 곳이 없다. 그래서 묻는 때는 둘이다:
 //    · 명령어가 없는 PC
 //    · 명령어는 있는데 이 PC 가 웹에서 이 PC 쓰기에 한 번도 등록된 적이 없는 PC(노드 미등록). 등록됐는데 꺼져 있으면 사람이 끈 것이다 — 묻지 않는다.
-//  ★ [나중에] 는 없다(원준 2026-12-10). 사람이 앱의 [계속하기](옛 이름 [Lively 앱 열기]) 로 로그인했으면 단추는 [설정하기] 하나였다 —
+//  ★ [나중에] 는 없다(원준 2026-12-10). 사람이 앱의 [로그인하기](옛 이름 [Lively 앱 열기] · [계속하기]) 로 로그인했으면 단추는 [설정하기] 하나였다 —
 //  ★ (#6066, 원준 2026-12-11) 그 판은 이제 **묻지 않고 곧바로** 준비를 시작한다(askless). 고를 단추가 하나뿐인 창은 동의가 아니라 멈춤이었고,
 //   로그인 자체를 이 앱에서 사람이 시작했다. 그동안 워크스페이스 화면이 온보딩 영상을 띄우고 그 아래에 이 준비의 진행을 보인다(web/v2/setup-film.ts).
 //   링크로 들어온 판(누가 시작했는지 모른다)은 그대로 [설정하기] · [취소] 로 묻는다.
@@ -83,14 +84,14 @@ export const ANSWER_CANCEL = 1;
  *                   참이면 confirm 을 부르지 않고 [설정하기] 로 친다. 던지거나 참이 아니면 묻는다(모르면 묻는다).
  *  · confirm(target) 네이티브 확인 — 사람이 누른 단추 번호(ANSWER_*). 창을 못 띄웠거나 모르는 값이면 «묻지 못했다» 로 읽는다.
  *  · declined()     [취소] 를 적는다(다음 실행에서도 묻지 않게). 못 적어도 거절은 거절이다.
- *  · apply(target)  실제로 까는 일(main applySetup)
+ *  · apply(target, { fresh })  실제로 까는 일(main applySetup). fresh 는 판정할 때 명령어가 없었다는 뜻이다 — 라이블리를 처음 설치하는 컴퓨터.
  *  · release()      «작업 중» 을 놓는다 — 잡은 판마다 한 번, 어떤 끝이든.
  *  kick 은 던지지 않는다. 답: 안 깔았으면 `{ ran:false, why }`(why = 판정의 사유 · unseen · declined), 깔았으면 `{ ran:true, ok, error? }`.
  *   «묻지 못했다»(unseen)는 «해 봤다» 로 치지 않는다 — 다음 입장에서 다시 본다. 사람이 답했으면(설치든 나중에든) 그 실행에서 다시 묻지 않는다.
  *  wait 은 도는 판이 끝나길 기다린다(없으면 곧바로) — AI 로그인 · 설정 시작이 «작업 중» 으로 거절하지 않고 이어 가게.
  */
 /**
- * 묻지 않아도 되는가(#6066) — 사람이 이 앱의 [계속하기] 로 시작한 로그인이 **연 바로 그 워크스페이스**에 까는 판일 때만 참.
+ * 묻지 않아도 되는가(#6066) — 사람이 이 앱의 [로그인하기] 로 시작한 로그인이 **연 바로 그 워크스페이스**에 까는 판일 때만 참.
  *  appLoginGateway 는 그 로그인 뒤 첫 입장의 주소(main enterWorkspaceInApp 이 적는다 · 다른 입장 · 계정이 바뀌면 지운다).
  *  계정 입장(mode account)만 — 회사 서버 토큰 판은 그 표식이 서지 않는다. 모르면(빈 값 · 다른 곳 · 모양이 이상함) 거짓 = 묻는다.
  * @param {{ accountByApp:boolean, appLoginGateway:string|null, target:any }} o
@@ -100,6 +101,12 @@ export function asklessFor({ accountByApp, appLoginGateway, target } = {}) {
   if (!target || typeof target !== "object" || target.error) return false;
   return target.mode === "account" && target.gateway === appLoginGateway;
 }
+
+/**
+ * 격리 실행(#6707)을 이어서 말없이 준비해도 되는가. 라이블리가 없던 컴퓨터이고, 까는 몇 분 동안 같은 사람이 같은 워크스페이스에 있었을 때만 참이다.
+ *  노드만 새로 켜는 컴퓨터(명령어를 이미 쓰던 사람)이거나, 로그아웃했거나, 누구인지 모르면 거짓이다. 그때는 화면이 지금처럼 한 번 묻는다.
+ */
+export const quietGuestOk = ({ fresh, before, now, sameTarget } = {}) => fresh === true && typeof before === "string" && !!before && before === now && sameTarget === true;
 
 export function createAutoTool(d) {
   let cur = null;
@@ -139,7 +146,7 @@ export function createAutoTool(d) {
             try { await d.declined(); } catch { /* 못 적으면 다음 실행에서 다시 물을 뿐이다 */ }
             return { ran: false, why: "declined" };
           }
-          const r = await d.apply(target);
+          const r = await d.apply(target, { fresh: f.cliFound === false });
           const ok = !!(r && r.ok === true);
           return ok ? { ran: true, ok } : { ran: true, ok, error: (r && typeof r.error === "string" && r.error) || "라이블리 도구를 설치하지 못했습니다." };
         } catch (e) {

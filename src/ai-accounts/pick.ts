@@ -2,7 +2,7 @@
 //  · 목록 — 요청자의 계정 · 에이전트에 할당된 계정 · 워크스페이스 계정을 저장소에서 읽는다. 구성원이 중앙에 해 둔 로그인과 워크스페이스 API 키는 적힌 행이 없어도 있다.
 //  · 형편 — 로그인이 있나 · 한도가 찼나 · 할당한 뒤 다른 계정으로 바뀌었나. 차례가 온 계정만 본다(로그인 확인은 그 사람의 자리에서 파일을 읽어 비싸다).
 //  실제 의존은 live.ts 가 잇는다. 여기는 DB 를 모른다.
-import { accountId, candidates, choose, refusalOf, WORKSPACE_KEY, type Account, type AccountState, type Ask, type Asker, type Assigned, type Candidate, type Listed, type PassedCode, type Pools, type Provider, type Refusal, type Why } from "./choose.js";
+import { accountId, candidates, choose, refusalOf, stuckOwners, WORKSPACE_KEY, type Account, type AccountBlock, type AccountState, type Ask, type Asker, type Assigned, type Candidate, type Listed, type PassedCode, type Pools, type Provider, type Refusal, type StuckOwner, type Why } from "./choose.js";
 import type { AccountRow, AssignedRow } from "./store.js";
 
 /** 예전 방식의 지정(org_agent_account) — 새로 할당하기 전까지 그 범위에서만 쓴다. shared = 공용 구독을 골라 둔 것 — 그 구독들은 이제 워크스페이스 계정이다. */
@@ -28,7 +28,7 @@ export interface PickDeps {
   /** 지금 로그인해 둔 계정의 표지. 알 수 없으면 null. */
   refOf(a: Account): Promise<string | null>;
   /** 실행이 남긴 막힘. */
-  block(a: Account): Promise<{ limitedUntil: number | null; refusedAt: number | null }>;
+  block(a: Account): Promise<AccountBlock>;
   now(): number;
 }
 
@@ -44,7 +44,7 @@ export interface PickAsk {
 }
 /** 실행 기록에 남기는 것 — 무엇으로 돌았고 왜 그것인지 · 앞에서 넘긴 계정과 까닭. */
 export interface AccountNote { account: Account; why: Why; passed: Array<{ account: Account; why: Why; code: PassedCode; until: number | null }> }
-export interface Picked { use: Candidate | null; note: AccountNote | null; refusal: Refusal | null; /** 쓸 계정이 없을 때 — 로그인이 풀린(또는 바뀐) 계정의 주인들. 알림을 보내는 데만 쓰고 다른 사람에게 보이지 않는다(ai-accounts/stopped). */ expired?: string[] }
+export interface Picked { use: Candidate | null; note: AccountNote | null; refusal: Refusal | null; /** 쓸 계정이 없을 때 — 주인이 고쳐야 하는 계정의 주인들(ai-accounts/stopped). */ expired?: StuckOwner[] }
 
 export interface AccountPicker {
   pools(q: Pick<PickAsk, "asker" | "agentKey">): Promise<{ pools: Pools; keys: boolean }>;
@@ -117,7 +117,7 @@ export function createPicker(d: PickDeps): AccountPicker {
     async pick(q) {
       const { pools: p, keys } = await pools(q), a = askOf(q, keys);
       const got = await choose(candidates(p, a), state, { now: d.now(), ...(q.tried ? { tried: q.tried } : {}) });
-      if (!got.use) return { use: null, note: null, refusal: refusalOf(p, a, got.passed), expired: [...new Set(got.passed.flatMap((x) => ((x.code === "login" || x.code === "changed") && x.owner ? [x.owner] : [])))] };
+      if (!got.use) return { use: null, note: null, refusal: refusalOf(p, a, got.passed), expired: stuckOwners(got.passed) };
       return { use: got.use, note: { account: got.use.account, why: got.use.why, passed: got.passed.map((x) => ({ account: x.account, why: x.why, code: x.code, until: x.until })) }, refusal: null };
     },
     entitled: async (a, q) => (await listedAs(a, q)) !== null,

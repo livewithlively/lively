@@ -111,6 +111,24 @@ export function openTargetFor(url, gatewayUrl) {
   return origin && u.origin === origin ? "child" : "external";
 }
 
+/** 앱 안에서 다시 들어간 뒤 이 시간 안에 또 로그인 화면으로 보내지면 되풀이하지 않는다. */
+export const REENTER_GAP_MS = 30_000;
+/**
+ * 워크스페이스 화면이 401 을 받아 계정 서버의 로그인 화면으로 가려 한다(web/core.ts showGate) — 앱이 무엇을 할지 (#6924).
+ *  종전에는 바깥 주소로 보고 시스템 브라우저를 열었다. 브라우저에 로그인이 살아 있으면 앱에서 보던 화면이 브라우저에 떴다.
+ *  - "external" 회사 서버에 직접 로그인한 판 — 앱이 다시 들어갈 계정 세션이 없다(종전 그대로)
+ *  - "ignore"   로그아웃했거나 계정을 바꾸는 중이다 — 내려갈 옛 화면의 요청이다
+ *  - "reenter"  계정 세션으로 그 워크스페이스에 다시 들어간다
+ *  - "stop"     방금 다시 들어갔는데 또 왔다 — 되풀이하지 않고 사유를 말한다
+ * @param {{ account:boolean, gateway:string|null, loaded:boolean, last:number, now:number }} o
+ *  account = 계정 세션으로 로그인했나 · gateway = 계정으로 보는 워크스페이스 · loaded = 앱이 싣기로 한 화면이 있나 · last = 마지막으로 다시 들어간 때
+ */
+export function loginBouncePlan({ account, gateway, loaded, last = 0, now }) {
+  if (!gateway) return account ? "ignore" : "external";
+  if (!loaded) return "ignore";
+  return last && now - last < REENTER_GAP_MS ? "stop" : "reenter";
+}
+
 /**
  * 로그인돼 있나 — **한 자리**(#5965 2026-12-07 결정 «창은 하나»). 창 선택·트레이·앱 주소가 전부 이걸 본다.
  *
@@ -136,6 +154,15 @@ export function signedInOf(s) {
 export function startupWindow({ signedIn, startedHidden }) {
   if (!signedIn) return "signin";
   return startedHidden ? "none" : "app";
+}
+/**
+ * 앱을 켜자마자 로그인을 저절로 시작할까(순수) — 설치하고 **처음 연** 사람만이다(#6914 원준 2026-12-27).
+ *  그 사람은 방금 브라우저에서 가입하고 앱을 받았다. 로그인하라고 묻지 않고 그 로그인을 받아 온다(main.mjs loginStart "cloud").
+ *  두 번째부터는 [로그인하기] 를 누를 때까지 기다린다 — 컴퓨터를 켤 때마다 브라우저가 열리면 안 된다.
+ *  회사 서버를 쓰는 컴퓨터(own)도 기다린다 — 계정 서버의 로그인 화면을 열어도 들어갈 곳이 없다.
+ */
+export function startupLogin({ first, openedBefore, startedHidden, own }) {
+  return first === "signin" && !openedBefore && !startedHidden && !own;
 }
 
 /**
@@ -196,12 +223,13 @@ export function webBootPayload({ gatewayUrl, token, appVersion, platform }) {
   };
 }
 
-/** 웹 창 기본 크기 — 로그인 창(작다)과 다르다. 웹 UI 는 3열 셸이라 좁으면 접힌다. */
-//  로그인 창 — 단추 하나와 작은 링크뿐이라 작고, 크기를 바꾸지 않는다. 460×600 은 단추 아래가 휑했다(원준 2026-12-11 «여백이 너무 많다»).
-//   높이는 가장 긴 화면(서버 주소로 연결 — 설명 세 줄 · 입력칸 · 아래 단추 줄)이 들어가는 만큼이다.
-export const SIGNIN_WINDOW = { width: 420, height: 470 };
+/** 창 기본 크기 — 워크스페이스 창과 로그인 창이 같은 값을 쓴다(#6914). 로그인이 끝나면 같은 자리에서 화면만 바뀐 것처럼 보인다. */
 export const APP_WINDOW_DEFAULT = { width: 1280, height: 840 };
 export const APP_WINDOW_MIN = { width: 900, height: 600 };
+/** 로그인 창 맨 윗줄의 색 — 온보딩 창 뒤 그림의 맨 윗줄과 같다(public/styles/41-onboarding.css #360D37). 윈도우의 창 단추 자리도 이 색이다(안 맞추면 오른쪽 위에 흰 네모가 남는다). */
+export const SIGNIN_TOP = { color: "#360D37", symbolColor: "#ffffff" };
+/** 로그인 정보가 이만큼 안 넘어오면 «브라우저에서 로그인하세요» 로 바꾼다 — 브라우저에 로그인돼 있으면 보통 그 전에 끝난다. */
+export const SIGNIN_OPENING_MS = 8000;
 
 // ── 커스텀 타이틀바 (#1541) ──────────────────────────────────────────────────
 // OS 기본 타이틀바를 걷고(frameless) 페이지 위 36px 를 우리 타이틀바로 쓴다. 규약:

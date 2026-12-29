@@ -2,10 +2,11 @@
 import { itemsPool, one, q } from "../db/client.js";
 import { logger } from "../log.js";
 import { getNode } from "../node/store.js";
-import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports, onNodeLease, onStopKey } from "../node/registry.js";
+import { isGuestNode, listCentralSessions, nodeOnline, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSettling, nodeSupports, onNodeLease, onStopKey } from "../node/registry.js";
 import { redactString } from "../org/ingest/redact.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
-import { boxes, boxRow, capsOf, centralLogin, computeSpent, grownSpec, quieted, resting } from "./box-live.js";
+import { CAPTURE_HOOK } from "../sessions/session-log-gate.js";
+import { boxes, boxRow, capsOf, centralLogin, computeSpent, deliverQueued, discarded, grownSpec, picked, quieted, resting } from "./box-live.js";
 import type { SessionInfo } from "../terminal/catalog.js";
 import { parseReportedPhase } from "../terminal/phase.js";
 import { getOpt, sessionGoneVerdict } from "../terminal/tmux-exec.js";
@@ -16,9 +17,11 @@ import { forgetOldFiles } from "./transfer-files.js";
 import { bindResourceHandoff } from "../capabilities/session-resources.js";
 import { runGuard } from "./run-guard.js";
 import { centralRuns, eitherBackend, homeNode, runs as runBackend } from "./run-live.js";
-import { behind, bindTransferBackend, lookAgain, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
-import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeTurnEffects, effectKinds, endSessionEffect, inputClosed, lastTransfer, sessionPoint, type EffectAnswer } from "./turn-transfer-store.js";
+import { behind, bindTransferBackend, knewCut, lookAgain, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
+import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeCutEffects, closeTurnEffects, effectKinds, endSessionEffect, holdPick, inputClosed, lastTransfer, picking, sessionPoint, type EffectAnswer } from "./turn-transfer-store.js";
+import type { Pause } from "./box-driver.js";
 import type { StopMark } from "./transfer-artifacts.js";
+import { REOPENED } from "./transfer-texts.js";
 import type { LeaseSeat } from "../node/protocol.js";
 import type { Attempt } from "./turn-transfer.js";
 
@@ -26,13 +29,13 @@ let bound=false;
 export function bindExecution():void {
   if (bound) return;
   bound=true;
-  const backend:TransferBackend={...eitherBackend({...portableTransferBackend(boxes),idle:isIdle,pendingWork,grown:grownSpec},runBackend),
+  const backend:TransferBackend={...eitherBackend({...portableTransferBackend(boxes),idle:isIdle,lingers,pendingWork,grown:grownSpec},runBackend),
     later(run,ms) {
       const tenant=currentTenant();
       const go=()=>void run().catch(e=>logger.warn({err:(e as Error).message},"세션 이동을 정비로 미룬다"));
       setTimeout(()=>tenant ? withTenant(tenant,go) : go(),ms).unref();
     },
-    resting,
+    resting,discarded,picked,online:p=>p.kind==="node" && nodeOnline(p.id),settling:p=>p.kind==="node" && nodeSettling(p.id),
     placeName:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id};
   bindTransferBackend(()=>backend);
   onNodeLease(answerLeases);
@@ -42,7 +45,8 @@ export function bindExecution():void {
     async respec(seat,user,need) {
       const a=await boxes.resolve(seat.session), c=a && await capsOf(a.place);
       if (!a || c && !c.features.includes("end")) return {status:"unsupported"};
-      return requestRespec(seat.session,undefined,user.userId||user.email||"",need);
+      const me=user.userId||user.email||"", ask=()=>requestRespec(seat.session,undefined,me,need);
+      return need.chosen ? whilePicking(seat.session,me,ask) : ask();
     },
     places:(seat,user,need)=>placesFor(seat.session,user.userId||user.email||"",need),
   });
@@ -55,10 +59,34 @@ export async function trackedAt(session:string):Promise<"moving"|{node:string}|n
   return moving ? "moving" : l && !l.revoked && !await resting({kind:"node",id:l.node}) ? {node:l.node} : null;
 }
 
-/** 옮긴 적이 있는 세션이 지금 도는 노드. 중앙이면 빈 글이고, 옮긴 적이 없으면 null이다. */
+/**
+ * 사람이 컴퓨터를 고른 순간부터 옛 자리의 입력을 막고 work를 한다. 자리를 잡아 장부에 적기까지 몇 초, 꺼 둔 컴퓨터를 켜면 1분이 걸린다. 그사이 온 말이
+ * 옛 자리에서 돌면 그 턴이 끝날 때까지 옮기지 못한다. 답하는 중인 세션이면 곧바로 풀어 하던 자리로 보낸다. 자리를 잡으면 장부가 이어서 막는다.
+ */
+export async function whilePicking<T>(session:string,owner:string,work:()=>Promise<T>):Promise<T> {
+  if (!session.startsWith("box-") || (await boxRow(session))?.owner!==owner) return work();
+  const free=holdPick(session), open=async()=>{
+    if (!free() || await inputClosed(session)) return;
+    await deliverQueued(session,(await boxes.attemptOf(session))?.place ?? {kind:"central"});
+  };
+  const failed=(e:Error)=>logger.warn({session,err:e.message},"고르는 동안 기다리던 말을 바로 전하지 못했다. 정비가 다시 한다");
+  const look=(async()=>{
+    const a=await boxes.resolve(session);
+    if (a?.place.kind==="node" && !nodeOnline(a.place.id)) return; // 끊긴 컴퓨터로는 풀어도 전할 수 없다. 풀면 그 말이 고른 자리보다 먼저 중앙을 잡는다.
+    const now=a && await lately(a);
+    if (!a || !(now?.settled || now?.ended && serving.has(session) || await gone(a) || await cutShort(a))) await open();
+  })().catch(failed);
+  try { return await work(); } finally { await look; await open().catch(failed); }
+}
+
+/**
+ * 옮긴 적이 있는 세션이 지금 도는 노드. 중앙이면 빈 글이고, 옮긴 적이 없으면 null이다. 그 자리에서 다시 열어 도는 세션도 같다(reopen-in-place). 안내를
+ * 전하다 실패하면 맡긴 임대가 없어, 남은 말을 그 컴퓨터로 보낼 근거가 이것뿐이다.
+ */
 export async function movedTo(session:string):Promise<string|null> {
   if (!session.startsWith("box-")) return null;
-  const r=await one(itemsPool,`SELECT node_id FROM org_session_state WHERE id=$1 AND EXISTS(SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND stage='running')`,[session]);
+  const r=await one(itemsPool,`SELECT node_id FROM org_session_state WHERE id=$1 AND (EXISTS(SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND stage='running')
+    OR exited_at IS NULL AND end_note->>'why' IS NULL AND EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND starts_with(text,$2)))`,[session,REOPENED]);
   return r ? r.node_id ?? "" : null;
 }
 
@@ -117,8 +145,14 @@ async function answerLeases(node:string,asked:LeaseSeat[]) {
 const eligible=async(a:Attempt)=>!!(await boxRow(a.run))?.folder && !await boxes.unkept(a.run) && await centralLogin(a.identity,a.harness)!==false;
 /** 평소의 기록이 한 번은 올라온 다음에 임대를 둔다. 그 컴퓨터에서 처음부터 기록을 끄고 연 세션은 서버가 모르고, 올라오는 것만 없다. */
 const guarded=async(a:Attempt)=>await eligible(a) && await boxes.recorded(a);
-/** 노드에서 도는 세션을 이어받을 수 있는 상태로 만든다. */
-async function adopt(a:Attempt,moving=false):Promise<LeaseRow|null> {
+const adopting=new Map<string,Promise<LeaseRow|null>>();
+/** 노드에서 도는 세션을 이어받을 수 있는 상태로 만든다. 턴의 단계와 도중의 저장이 함께 부르면 한 번만 한다. 따로 하면 못 맡은 쪽이 맡은 쪽의 임대를 지운다. */
+function adopt(a:Attempt):Promise<LeaseRow|null> {
+  const now=adopting.get(a.attempt) ?? take(a).finally(()=>adopting.delete(a.attempt));
+  adopting.set(a.attempt,now);
+  return now;
+}
+async function take(a:Attempt,moving=false):Promise<LeaseRow|null> {
   if (!moving && !await guarded(a) || a.place.kind!=="node" || !nodeSupports(a.place.id,"exec")) return null;
   const talk=await boxes.talkOf(a), no=await offerLease(a,a.run,ask,{talk:talk?.conversation},talk);
   if (!no) { watch(a.run); return leaseOf(a.run); }
@@ -140,7 +174,7 @@ async function adoptFirst(a:Attempt,begun:()=>void):Promise<LeaseRow|null> {
 async function retell(a:Attempt,l:LeaseRow):Promise<LeaseRow|null> {
   const said=await boxes.introduce(a,l.state.talk);
   if (said==="not-kept") { await dropLease(a); return null; }
-  if (said) await noteLease(a.run,a.attempt,{talk:said.conversation});
+  if (said) await noteLease(a.run,a.attempt,{talk:said.conversation,stopMark:null,dropped:null}); // 멈춘 자국은 앞 대화의 것이다
   return l;
 }
 const telling=new Set<string>();
@@ -157,7 +191,7 @@ export const runs=runGuard({ask,online:nodeOnline,watch,home:homeNode,central:as
 export async function holdForMove(a:Attempt):Promise<void> {
   if (a.place.kind!=="node") return;
   const l=await leaseOf(a.run);
-  if (!l || l.revoked) await adopt(a,true);
+  if (!l || l.revoked) await take(a,true);
 }
 /** 옮기기를 마쳤거나 옮기지 않기로 했다. 평소에 임대를 두지 않는 세션이면 거둔다. 다음 갱신 때 그 컴퓨터가 풀어 준다. */
 export async function letGo(a:Attempt):Promise<void> {
@@ -170,7 +204,7 @@ export async function letGo(a:Attempt):Promise<void> {
  * waits가 false면 남은 백그라운드 작업이 전부터 띄워 둔 개발 서버 따위뿐이다. AI가 결과를 기다리지 않는다(kit/hooks/bg-jobs.mjs).
  * quiet는 이 세션이 지금 읽기전용이라는 훅의 말이다. 옛 훅은 알리지 않는다.
  */
-export interface Phase { quiet?:true; phase:string; bg:number|null; wake:number|null; cron:number|null; harness:string; waits?:boolean; /** 사람이 턴을 멈췄다 */ stopped?:true }
+export interface Phase { quiet?:true; phase:string; bg:number|null; wake:number|null; cron:number|null; harness:string; waits?:boolean; /** 사람이 턴을 멈췄다 */ stopped?:true; /** 답이 나오기 전에 취소한 말의 번호 */ cancelled?:string }
 /** 턴이 끝났고 뒤에 남은 일이 없나. 클로드는 남은 일의 수를 알려 준다. 알려 주지 않는 하네스는 0으로 본다. */
 export function settledTurn(p:Phase):boolean {
   if (p.phase!=="idle" || p.stopped) return false; // 멈췄을 때는 뒤에 남은 작업이 있는지 모른다.
@@ -178,53 +212,156 @@ export function settledTurn(p:Phase):boolean {
 }
 /** 사람의 말을 기다리기만 하나. 띄워 둔 서버만 남은 세션도 여기에 든다. 끊겨도 스스로 이어받지 않고, 말을 걸면 잇는다. */
 export const restingTurn=(p:Phase):boolean=>settledTurn(p) || (p.phase==="idle" && p.waits===false);
+/** 단계를 임대의 state에 적는 꼴로 바꾼다. 하던 일이 있는지(pendingWork)는 이 꼴로 본다. */
+export const phaseState=(p:Phase & {at:number})=>({phase:p.phase,settled:settledTurn(p),resting:restingTurn(p),phaseAt:p.at,...(p.cancelled ? {cancelled:p.cancelled} : {})});
 /** 턴이 끝난 뒤 훅의 저장과 하네스의 뒷정리를 기다리는 간격. */
 const SETTLE_MS=[1_500,1_500,2_000,4_000,10_000];
 /** 세션마다 마지막으로 들은 단계. 앞 보고를 다루느라 기다리는 사이 새 보고가 왔으면 그것을 적는다. */
-const heard=new Map<string,Phase & {at:number}>();
+const heard=new Map<string,Phase & {at:number; came:number}>();
+/** 훅이 이 게이트웨이에 마지막으로 알린 단계. 게이트웨이가 다시 떴으면 없다. */
+export const lastHeard=(session:string)=>{ const p=heard.get(session); return p ? phaseState(p) : null; };
 /** 마지막으로 끝난 턴에 예약해 둔 일이 있다고 알린 세션. */
 const booked=new Map<string,Pick<Phase,"wake"|"cron">>();
+/** 마지막으로 끝난 턴에 전부터 켜 둔 서버만 남았다고 알린 세션. */
+const serving=new Set<string>();
 const confirming=new Map<string,Promise<void>>(), endedAgain=new Set<string>();
 const ending=new Map<string,Promise<void>>(); // 턴이 끝났다는 보고를 받고 확정을 시작하기까지. 그 사이에도 몇 번 묻느라 시간이 든다.
 /** 방금 끝난 턴을 확정하는 중이면 잠깐 기다린다. 새 턴이 먼저 시작되면 그 턴은 확정되지 않아, 끊겼을 때 한 턴 더 되감긴다. */
 export const settling=(session:string,ms=5_000):Promise<unknown>=>Promise.race([
   (async()=>{ await ending.get(session); await confirming.get(session); })(),new Promise(r=>{ setTimeout(r,ms).unref(); })]);
+
+// ── 답을 하던 도중 ── 턴이 길면 끝나기 전에도 저장한다. 끊기면 그 턴을 처음부터 다시 하지 않고 마지막 도구 다음부터 잇는다.
+// 컴퓨터의 훅(kit/hooks/save-point.mjs)이 턴이 시작된 때나 마지막 저장에서 1분이 지난 것을 스스로 알고, 도구가 끝난 직후에 저장을 맡긴다. 훅은 기다리지 않고
+// 끝나지만 그때부터 정한 동안 다음 도구를 시작하지 않는다. 저장이 끝났다는 답을 들으면 곧바로 시작한다. 그래서 담는 폴더에 다음 도구가 한 일이 섞이지 않는다.
+// 이미 백그라운드에서 돌던 명령과 하위 에이전트가 한 일은 섞일 수 있다. 턴이 끝날 때의 확정도 같다.
+/** 저장하는 간격. 오래 걸리는 저장은 걸린 때의 열 배까지, 잇달아 못 하면 그때마다 두 배로 뜸하게 한다. */
+const POINT_MS=60_000, FAR_MS=10*POINT_MS;
+/** 훅이 다음 도구를 붙들어 두는 때에서 뺄 것. 부탁이 늦게 닿을 수 있는 때(2초)와 여유다. 남은 때까지 담지 못한 것은 버린다. */
+const HOLD_MAX_MS=12_000, MARGIN_MS=3_000;
+/** 부탁의 답. saving이면 저장을 시작했다. wait는 다시 물을 때까지의 때(ms)다. record면 그 훅으로 기록을 한 번 올린 다음에 다시 부탁한다. */
+export type PointAnswer={go:true; saving?:true; wait?:number; record?:string};
+/** free는 다음 도구가 시작해도 되는 때, ended는 저장이 끝난 때다. */
+interface Saving extends Pause { free:Promise<void>; ended:Promise<void> }
+const pauses=new Map<string,Saving>(), nextPoint=new Map<string,{at:number;miss:number}>();
+/** 세션마다 다음 도구가 시작하며 놓아준 마지막 부탁. 그보다 늦게 닿으면 받지 않는다. */
+const passed=new Map<string,string>();
+const remember=<T>(m:Map<string,T>,session:string,v:T)=>{ if (m.size>5_000) m.clear(); m.set(session,v); };
+/** 도구가 막 끝났고 저장할 때가 되었다. 저장은 답을 보낸 뒤에 한다. 결과는 훅이 끝나야 원문에 적힌다. hold는 훅이 다음 도구를 붙들어 두는 때다. */
+export async function askedPoint(session:string,call:string,hold=HOLD_MAX_MS):Promise<PointAnswer> {
+  const now=pauses.get(session), began=Date.now(), room=Math.min(hold,HOLD_MAX_MS)-MARGIN_MS;
+  if (passed.get(session)===call || !(room>0)) return {go:true,wait:10_000};
+  if (now) { now.calls.add(call); return began<now.until && !now.over ? {go:true,saving:true} : {go:true,wait:10_000}; }
+  let free=()=>{}, ended=()=>{};
+  const h:Saving={calls:new Set([call]),until:began+room,free:new Promise(r=>{ free=r; }),ended:new Promise(r=>{ ended=r; })};
+  pauses.set(session,h); // 답을 듣고 나면 다음 도구가 이것을 보고 기다린다. 확인하는 동안에도 두 번 시작하지 않는다.
+  const timer=setTimeout(free,room), close=()=>{ clearTimeout(timer); pauses.delete(session); free(); ended(); }, no=(wait:number,o:{record?:string}={}):PointAnswer=>{ close(); return {go:true,wait,...o}; };
+  try {
+    const a=session.startsWith("box-") ? await boxes.resolve(session) : null, l=a && await leaseOf(session);
+    if (!a || a.place.kind!=="node" || l && (l.revoked || l.attempt!==a.attempt)) return no(60*POINT_MS);
+    const left=Math.max(nextPoint.get(session)?.at ?? 0,Number(l?.state.confirmedAt ?? 0)+POINT_MS)-began;
+    if (left>0 || confirming.has(session) || ending.has(session)) return no(left>0 ? left : 10_000);
+    if (!l && !await eligible(a)) return no(FAR_MS);
+    if (!await boxes.recorded(a)) return no(0,{record:CAPTURE_HOOK}); // 대화의 첫 턴이라 아직 올라온 기록이 없다. 기록할지는 늘 그 훅이 정한다.
+    void savePoint(session,a,h).catch(e=>logger.warn({session,err:(e as Error).message},"답을 하던 도중에 저장하지 못했다")).finally(close);
+    return {go:true,saving:true};
+  } catch (e) { close(); throw e; }
+}
+async function savePoint(session:string,a:Attempt,h:Pause):Promise<void> {
+  const began=Date.now(), had=await leaseOf(session), l=had ?? await adopt(a);
+  if (!l) return remember(nextPoint,session,{at:began+FAR_MS,miss:0});
+  if (!had && !h.over) await noteLease(session,a.attempt,{phase:"busy",settled:false,resting:false,phaseAt:heard.get(session)?.at ?? began}); // 방금 도구가 끝났다. 일하는 중이다.
+  if (!await retell(a,l)) return;
+  const r=await boxes.halfway(session,h), took=Date.now()-began, miss=r==="confirmed" ? 0 : (nextPoint.get(session)?.miss ?? 0)+1;
+  if (r==="confirmed") {
+    // 멈춘 자국이 저장한 데보다 앞이면 지난 일이다. 저장하는 사이 멈췄으면 남겨 둔다.
+    const s=(await leaseOf(session))?.state, bytes=(await sessionPoint(a))?.checkpoint.seal?.bytes ?? 0, old=!(typeof s?.stopMark==="number" && s.stopMark>=bytes);
+    await noteLease(session,a.attempt,{confirmedAt:Date.now(),confirmHeld:null,missed:0,...(old ? {stopMark:null,dropped:null} : {})});
+  } else logger.info({session,node:l.node,why:r,took,miss},"답을 하던 도중의 저장을 건너뛰었다");
+  // 함께 부른 도구가 더 돌고 있었거나 말을 보내는 중이었으면 곧 다시 해 본다.
+  const soon=typeof r!=="string" && (r.code==="tools" || r.code==="not-settled" && (r.detail as {code?:string}|undefined)?.code==="sending"), every=soon ? 10_000 : Math.max(POINT_MS,took*10);
+  remember(nextPoint,session,{at:began+Math.min(FAR_MS,every*2**Math.max(0,miss-1)),miss});
+}
+/** 다음 도구가 시작하려 한다. 저장하는 중이면 끝날 때까지 답하지 않는다. after는 훅의 마지막 부탁이고, quit이면 이미 충분히 기다렸으니 그 저장을 버리라는 뜻이다. */
+export async function heldTool(session:string,after:string,quit=false):Promise<{go:true}> {
+  const h=pauses.get(session);
+  if (after) remember(passed,session,after);
+  if (h) { h.pressed=true; if (quit) h.over=true; else await h.free; }
+  return {go:true};
+}
+/** 턴이 끝났다. 도중의 저장이 아직 돌면 그만두게 하고 끝나기를 잠깐 기다린다. */
+async function overPoint(session:string):Promise<void> {
+  const h=pauses.get(session);
+  if (!h) return;
+  h.over=true;
+  await Promise.race([h.ended,new Promise(r=>{ setTimeout(r,15_000).unref(); })]);
+}
+
+const measuring=new Map<string,Promise<unknown>>(), reopening=new Map<string,Promise<void>>();
+/**
+ * 확정과 그 자리에서 다시 열기(reopen-in-place)는 한 번에 하나만 한다. 꺼진 세션을 확정하려면 그 컴퓨터가 같은 번호로 컨테이너를 잠깐 열어 파일을 담고
+ * 닫는다(node/member-files). 그 사이에 다시 연 세션은 그 컨테이너에 들어갔다가 함께 닫힌다.
+ */
+async function confirmAlone(session:string) {
+  while (reopening.has(session)) await reopening.get(session);
+  const r=boxes.confirm(session);
+  measuring.set(session,r);
+  try { return await r; } finally { measuring.delete(session); }
+}
+/** 이제부터 free를 부를 때까지 새로 확정하지 않는다. quiet는 하던 확정이 끝나기를 기다린다. 제때 끝나지 않으면 false다. */
+export function holdConfirm(session:string):{quiet:(ms:number)=>Promise<boolean>;free:()=>void} {
+  let open=()=>{};
+  reopening.set(session,new Promise<void>(r=>{ open=r; }));
+  return {
+    quiet:async ms=>{ await Promise.race([measuring.get(session)?.catch(()=>undefined),new Promise(r=>{ setTimeout(r,ms).unref(); })]); return !measuring.has(session); },
+    free:()=>{ reopening.delete(session); open(); },
+  };
+}
 /**
  * 훅이 알린 단계. 응답을 보낸 뒤에 부른다. 턴이 끝났으면 예약한 이동을 시작하고, 없으면 중앙에 확정한다. 백그라운드 작업이 남았으면 옮기지는
- * 않지만 확정은 한다. 확정하지 않으면 개발 서버를 띄워 둔 동안의 턴이 모두 되감긴다.
+ * 않지만 확정은 한다. 확정하지 않으면 개발 서버를 띄워 둔 동안의 턴이 모두 되감긴다. came은 그 보고가 온 때다.
  */
-export async function onPhase(session:string,p:Phase):Promise<void> {
-  if (p.phase!=="idle") return follow(session,p,()=>undefined);
+export async function onPhase(session:string,p:Phase,came=Date.now()):Promise<void> {
+  if (p.phase!=="idle") return follow(session,p,came,()=>undefined);
   let begun=()=>{};
   const hold=new Promise<void>(r=>{ begun=()=>{ if (ending.get(session)===hold) ending.delete(session); r(); }; });
   ending.set(session,hold);
-  try { await follow(session,p,begun); } finally { begun(); }
+  try { await follow(session,p,came,begun); } finally { begun(); }
 }
-async function follow(session:string,p:Phase,begun:()=>void):Promise<void> {
-  if (p.quiet) quieted.add(session); else if (!p.stopped) quieted.delete(session); // 멈추기를 눌러 여기서 만든 단계는 훅의 말이 아니다
-  if (p.phase==="idle" && !p.stopped) { if (p.wake || p.cron) booked.set(session,{wake:p.wake,cron:p.cron}); else booked.delete(session); }
+async function follow(session:string,p:Phase,came:number,begun:()=>void):Promise<void> {
+  // 훅이 기다리다 끊은 보고는 뒤에 온 보고보다 늦게 다뤄질 수 있다. 그러면 지금의 단계를 덮지 않고, 끝난 턴의 확정만 한다.
+  const late=()=>came<(heard.get(session)?.came ?? 0);
+  if (!late()) {
+    if (p.quiet) quieted.add(session); else if (!p.stopped) quieted.delete(session); // 멈추기를 눌러 여기서 만든 단계는 훅의 말이 아니다
+    if (p.phase==="idle" && !p.stopped) { if (p.wake || p.cron) booked.set(session,{wake:p.wake,cron:p.cron}); else booked.delete(session); }
+    if (p.phase==="idle" && !p.stopped && restingTurn(p) && !settledTurn(p)) serving.add(session); else serving.delete(session);
+  }
   // 평소의 중앙 세션은 여기서 끝난다. 다른 컴퓨터에서 돌거나 떠나기로 한 세션만 자세히 본다.
   if (!await one(itemsPool,`SELECT 1 FROM org_session_state s WHERE id=$1 AND (node_id IS NOT NULL OR
     EXISTS(SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND stage='reserved'))`,[session])) return;
-  if (heard.size>5_000) heard.clear();
-  heard.set(session,{...p,at:Date.now()});
+  if (!late()) { if (heard.size>5_000) heard.clear(); heard.set(session,{cancelled:heard.get(session)?.cancelled,...p,came,at:Date.now()}); }
+  else if (p.phase!=="idle") return;
   const a=await boxes.resolve(session);
   if (!a) {
     const l=await leaseOf(session);
     if (l && !l.revoked && await boxes.unkept(session)) await dropLease(l); // 도는 도중 기록을 남기지 않기로 바뀌었다
     return;
   }
+  if (p.phase==="idle") await overPoint(session);
   let lease=a.place.kind==="node" ? await leaseOf(session) ?? await adopt(a) : null;
   if (lease && !lease.revoked && lease.attempt===a.attempt) lease=await retell(a,lease);
   const mark=async()=>{
     const n=heard.get(session) ?? {...p,at:Date.now()};
-    if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{phase:n.phase,settled:settledTurn(n),resting:restingTurn(n),phaseAt:n.at,waiting:null,...(n.phase==="idle" ? {endedAt:n.at} : {}),...(n.phase==="idle" && !n.stopped ? {wake:n.wake,cron:n.cron} : {})});
+    if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{...phaseState(n),waiting:null,...(n.phase==="idle" ? {endedAt:n.at} : {}),...(n.phase==="idle" && !n.stopped ? {bg:n.bg,wake:n.wake,cron:n.cron} : {})});
   };
   await mark();
   if (p.phase==="waiting") await askedSessionEffect(a);
-  if (p.phase!=="idle") return;
-  if (lease && (settledTurn(p) || p.bg===0)) await closeTurnEffects(a); // 백그라운드 작업이 남았으면 그 작업이 한 바깥 동작의 결과는 아직 모른다.
-  if ((settledTurn(p) || (p.stopped && await halted(a))) && await leavesNow(session,begun)) return;
+  if (p.phase!=="idle" || p.cancelled) return; // 취소한 말은 확정할 턴이 아니다. 앞 턴은 끝났을 때 확정했다.
+  // 백그라운드 작업이 남았으면 그 작업이 한 바깥 동작의 결과는 아직 모른다. 맡아 두지 않은 세션도 닫는다. 하나라도 열려 있으면 떠날 수 없다.
+  // 늦게 다룬 보고면 다음 턴이 이미 돌고 있다. 그 턴이 하는 동작까지 닫거나 그 턴을 두고 떠나지 않는다. 그 턴이 끝날 때 함께 한다.
+  if (!late() && (settledTurn(p) || p.bg===0)) await closeTurnEffects(a);
+  if (!late() && (settledTurn(p) || (p.stopped && await halted(a))) && await leavesNow(session,begun)) return;
+  // 켜 둔 서버만 남았다. 사람이 고른 이동이면 정말 남았는지 그 컴퓨터에 묻고, 남았으면 무엇인지 화면에 보인다. 떠나지 못할 수 있으니 확정은 그대로 한다.
+  if (!late() && serving.has(session)) void lookAgain(session).catch(e=>logger.warn({session,err:(e as Error).message},"옮기기로 한 세션을 다시 보지 못했다"));
   if (!lease && a.place.kind==="node" && (lease=await adoptFirst(a,begun))) await mark();
   if (!lease) return;
   if (confirming.has(session)) return void endedAgain.add(session); // 확정하는 사이 다음 턴도 끝났다. 끝난 다음 한 번 더 본다.
@@ -239,7 +376,7 @@ async function follow(session:string,p:Phase,begun:()=>void):Promise<void> {
       let r:Awaited<ReturnType<typeof boxes.confirm>>="skipped";
       for (const ms of SETTLE_MS) {
         await new Promise(f=>setTimeout(f,ms));
-        r=await boxes.confirm(session);
+        r=await confirmAlone(session);
         if (typeof r==="string") break;
         await noteLease(session,a.attempt,{confirmHeld:r,missed});
         if (r.code==="not-kept" || r.code==="old-node") return void await dropLease(a); // 사람이 그 컴퓨터에서 기록을 껐거나, 껐는지 알 수 없는 옛 판이다
@@ -247,6 +384,7 @@ async function follow(session:string,p:Phase,begun:()=>void):Promise<void> {
         if (r.code==="too-long") break;
       }
       if (typeof r==="string") await noteLease(session,a.attempt,{confirmHeld:null,...(r==="confirmed"?{confirmedAt:Date.now(),missed:0,dropped:null}:{})});
+      if (r==="confirmed") nextPoint.delete(session);
     } while (endedAgain.has(session));
   } finally { confirming.delete(session); endedAgain.delete(session); free(); }
 }
@@ -278,9 +416,33 @@ export async function stoppedInputs(session:string,ended:number,pressed:number,m
 }
 const looking=new Map<string,number>(); // 보는 동안 또 누른 시각. 아직 없으면 0이다.
 const pressedAt=new Map<string,number>(); // 멈추기를 마지막으로 누른 때
+const CLOCK_MS=1_000, LATE_MS=30_000;
+/**
+ * 답 없이 선 말 뒤로 이때를 지나 적힌 줄이 없으면 멈추기를 눌러 취소한 말이다. 그 컴퓨터의 시계가 조금 빠를 수 있어 1초를 더한다. 앱은 게스트의 시계가 그보다
+ * 어긋나면 20초 안에 맞춘다. 늦은 시계로 적힌 말은 누른 다음 곧바로 다시 보냈어도 취소한 것으로 보일 수 있다. 누른 적이 없으면 아주 오래전이다.
+ */
+export const stopReach=(session:string)=>(pressedAt.get(session) ?? 0)+CLOCK_MS;
+/**
+ * 멈추기를 눌러 취소한 말의 번호. 클로드는 답이 나오기 전에 취소한 말을 입력칸에 되돌리고, 취소했다고 알리지도 원문에 적지도 않는다(2.1.357 실측). 누른
+ * 때 서 있던 말에 4초가 지나도 답이 없으면 취소한 것으로 본다. 잘못 보았어도 답이 나오면 원문과 다음 단계 보고가 바로잡는다. 그래서 쉬는 중으로만
+ * 적고, 멈춘 턴에 전한 말(stoppedInputs)처럼 버리지는 않는다. 누른 지 오래되었으면 그새 새로 시킨 말과 가를 수 없다. 연결이 끊겨 읽지 못했으면 누른 지
+ * 30초까지 다시 읽는다. 그때는 누른 뒤로 적힌 줄이 없는 말만 센다.
+ */
+async function takenBack(session:string,pressed:number) {
+  const a=await boxes.resolve(session), l=await leaseOf(session);
+  if (a?.place.kind!=="node" || !isGuestNode(a.place.id) && (!l || l.revoked) || Date.now()-pressed>1_000) return null; // 다시 열 세션도 이어받을 세션도 아니면 알 까닭이 없다
+  const look=async(ms:number)=>{
+    for (let before:number|undefined;;before=pressed+CLOCK_MS) {
+      await new Promise(f=>setTimeout(f,before ? 5_000 : ms));
+      try { return await boxes.unanswered(session,before); } catch (e) { if (Date.now()-pressed>LATE_MS) throw e; }
+    }
+  };
+  const word=await look(600);
+  return word && await look(3_700)===word ? word : null;
+}
 /**
  * 사람이 화면에서 멈추기를 누르거나 터미널에 멈추는 키를 쳤다. 다른 뜻으로 친 키일 수 있어 대화 원문에서 확인한다. 멈췄으면 그 턴을 끝난 것으로 적고
- * 확정한다. 그러지 않으면 곧 끊겼을 때 멈춘 지시를 하던 일로 보고 중앙이 다시 실행한다.
+ * 확정한다. 그러지 않으면 곧 끊겼을 때 멈춘 지시를 하던 일로 보고 다시 실행한다.
  */
 export async function stopPressed(session:string,pressed=Date.now(),d={stopped:boxes.stopped,ended:onPhase}):Promise<void> {
   if (!session.startsWith("box-")) return;
@@ -289,8 +451,9 @@ export async function stopPressed(session:string,pressed=Date.now(),d={stopped:b
   if (looking.has(session)) { looking.set(session,pressed); return; }
   looking.set(session,0);
   const look=async(ms:number)=>{ await new Promise(f=>setTimeout(f,ms)); return d.stopped(session).catch(()=>null); };
-  let a:Attempt|null=null, again=0;
+  let a:Attempt|null=null, again=0, cancelled:string|null=null;
   try {
+    const back=takenBack(session,pressed).catch(()=>null);
     for (const ms of [600,1_200,2_500]) {
       const l=await leaseOf(session);
       if (!l || l.revoked) { // 이어받을 대상이 아닌 세션(중앙 등)이다. 옮기기로 하고 기다리는 중이면 지금 떠날 수 있다.
@@ -311,28 +474,42 @@ export async function stopPressed(session:string,pressed=Date.now(),d={stopped:b
       if (mark.end) a=await boxes.resolve(session); // 그새 다른 말을 걸었으면 그 턴은 계속 돈다.
       break;
     }
+    if (!a && (cancelled=await back)) a=await boxes.resolve(session);
   } finally { again=looking.get(session) ?? 0; looking.delete(session); }
   // 확정은 여러 번 다시 하느라 오래 걸릴 수 있다. 그동안 또 멈추는 것을 놓치지 않는다.
-  await Promise.all([a && d.ended(session,{phase:"idle",bg:null,wake:null,cron:null,harness:a.harness,waits:false,stopped:true}),again && stopPressed(session,again,d)]);
+  await Promise.all([a && d.ended(session,{phase:"idle",bg:null,wake:null,cron:null,harness:a.harness,waits:false,stopped:true,...(cancelled ? {cancelled} : {})}),again && stopPressed(session,again,d)]);
 }
-/** 끊긴 컴퓨터의 세션을 사람이 끝냈다. 그 컴퓨터에는 닿지 않으므로 실행권만 거둔다. 돌아오면 스스로 끝내고, 중앙은 이어받지 않는다. */
+/**
+ * 사람이 세션을 끝냈다. 실행권을 거둔다. 중앙은 이어받지 않고, 그 컴퓨터에서 아직 돌고 있으면 닿는 대로 스스로 끝낸다. 오류로 끝났거나 혼자 사라져
+ * 까닭이 이미 적힌 세션은 사람이 끝냈다는 것이 행에 남지 않아(markSessionEnded), 임대를 두면 하던 일로 보고 이어받는다.
+ */
 export async function endLost(session:string):Promise<boolean> {
   const l=await leaseOf(session);
-  return !!l && !l.revoked && !nodeOnline(l.node) && await revokeLease(itemsPool,{run:session,attempt:l.attempt,place:{kind:"node",id:l.node}});
+  return !!l && !l.revoked && await revokeLease(itemsPool,{run:session,attempt:l.attempt,place:{kind:"node",id:l.node}});
 }
 
 /**
  * 사람이 턴을 멈추고 새로 시작하지 않았나. 하네스는 멈춘 것을 알려 오지 않아 마지막 보고가 «일하는 중»으로 남으므로 대화 원문에서 확인한다. 켜 둔 작업이
- * 있는지는 떠나려고 잴 때 그 컴퓨터가 답한다. 예약해 둔 일은 옮기면 사라지므로 마지막으로 알린 것이 있으면 기다린다. 사람이 고른 것만 본다. AI가 스스로
- * 청한 이동이면 새 자리에서 멈춘 일을 이어서 하게 된다.
+ * 있는지는 떠나려고 잴 때 그 컴퓨터가 답한다. 예약해 둔 일은 옮기면 사라지므로 마지막으로 알린 것이 있으면 기다린다. cut은 멈추며 결과를 받지 못한 도구다.
  */
-async function halted(a:Attempt):Promise<boolean> {
-  const m=await lastTransfer(a.run);
-  if (m?.stage!=="reserved" || !m.request.chosen) return false;
+async function cutShort(a:Attempt):Promise<{cut:Parameters<typeof closeCutEffects>[1]}|null> {
   const l=await leaseOf(a.run), s=booked.get(a.run) ?? (l?.attempt===a.attempt ? l.state : {});
-  if (Number(s.cron) || Number(s.wake)*1000>Date.now()) return false;
-  const mark=await boxes.stopped(a.run,true).catch(()=>null);
-  return mark?.end===true && !await inFlight(a.run,mark.last);
+  if (Number(s.cron) || Number(s.wake)*1000>Date.now()) return null;
+  for (const far of [false,true]) {
+    const mark=await boxes.stopped(a.run,true,far).catch(()=>null);
+    if (mark?.end!==true) return null;
+    const flying=await inFlight(a.run,mark.last);
+    if (!flying) return {cut:mark.cut};
+    if (mark.last!==null) return null; // 끝자락에 사람의 말이 없으면 아직 안 적힌 것인지 더 앞에 있는 것인지 모른다. 넓혀 다시 본다.
+  }
+  return null;
+}
+/** 사람이 고른 이동이 떠나기를 기다리나. AI가 스스로 청한 이동이면 새 자리에서 멈춘 일을 이어서 하게 되므로 멈춘 것을 쉬는 것으로 보지 않는다. */
+const chosenToLeave=async(a:Attempt)=>{ const m=await lastTransfer(a.run); return m?.stage==="reserved" && m.request.chosen===true; };
+async function halted(a:Attempt):Promise<boolean> {
+  const at=await chosenToLeave(a) ? await cutShort(a) : null;
+  if (at?.cut.length) await closeCutEffects(a,at.cut);
+  return !!at;
 }
 const IN_FLIGHT="2 minutes", head=(t:unknown)=>String(t ?? "").replace(/\s+/g," ").trim().slice(0,200);
 /**
@@ -347,26 +524,40 @@ async function inFlight(run:string,last:string|null):Promise<boolean> {
     )>GREATEST(to_timestamp($2::float8/1000),now()-interval '${IN_FLIGHT}') AS later`,[run,pressedAt.get(run) ?? null]);
   return !!r && (r.later===true || [r.sent,r.typed].some(t=>head(t) && head(t)!==head(last)));
 }
-/** 지금 쉬고 있나. 사람이 멈춘 것도 쉬는 것이다. */
-const isIdle=async(a:Attempt):Promise<boolean>=>a.run.startsWith("box-") && (await saysIdle(a) || await halted(a));
-/** 하네스가 훅으로 남긴 마지막 보고를 직접 읽는다. 목록은 몇 초 늦어 방금 끝난 턴을 놓친다. */
-async function saysIdle(a:Attempt):Promise<boolean> {
-  const settled=(r:{phase:string;bg?:number;wake?:number;cron?:number})=>settledTurn({phase:r.phase,bg:r.bg??null,wake:r.wake??null,cron:r.cron??null,harness:a.harness});
-  const still=(s:SessionInfo|undefined)=>!!s && (s.lastReport ? settled(s.lastReport) : !s.working && !s.awaiting);
-  // 쉬느라 하네스를 끈 세션은 물을 판이 없다. 꺼진 것이 확인되면 쉬는 것이다.
+/** 지금 쉬고 있나. 사람이 멈춘 것도 쉬는 것이다. 사람이 고른 이동이면 켜 둔 서버만 남은 것도 그렇다. 정말 남았는지는 떠나려고 잴 때 그 컴퓨터가 답한다. 모르면 null이다. */
+async function isIdle(a:Attempt):Promise<boolean|null> {
+  if (!a.run.startsWith("box-")) return false;
+  const now=await lately(a);
+  if (now?.settled || await gone(a) || now?.ended && serving.has(a.run) && await chosenToLeave(a) || await halted(a)) return true;
+  return now ? false : null;
+}
+/** 답은 끝났는데 떠나지 못하는 까닭. 답하는 중이면 null, 모르면 undefined다. */
+async function lingers(a:Attempt):Promise<{code:string}|null|undefined> {
+  const now=await lately(a);
+  return !now ? undefined : !now.ended || !now.booked && !now.bg ? null : {code:now.booked ? "booked" : "jobs"};
+}
+/** 쉬느라 하네스를 끈 세션은 물을 판이 없다. 꺼진 것이 확인되면 쉬는 것이다. */
+const gone=async(a:Attempt)=>await (a.place.kind==="node" ? nodeSessionGone(a.place.id,a.run) : sessionGoneVerdict(a.run))===true;
+/**
+ * 하네스가 마지막으로 알린 지금. ended는 답이 끝났다, settled는 뒤에 남은 일도 없다, bg는 그때 남은 백그라운드 작업의 수, booked는 예약해 둔 일이 남았다는
+ * 뜻이다. 목록은 몇 초 늦어 방금 끝난 턴을 놓치므로 보고를 먼저 읽는다.
+ */
+async function lately(a:Attempt):Promise<{ended:boolean;settled:boolean;bg:number;booked:boolean}|null> {
+  const read=(r:{phase:string;bg?:number|null;wake?:number|null;cron?:number|null},settled?:boolean)=>({ended:r.phase==="idle",
+    settled:settled ?? settledTurn({phase:r.phase,bg:r.bg??null,wake:r.wake??null,cron:r.cron??null,harness:a.harness}),bg:Number(r.bg ?? 0),booked:!!r.cron || Number(r.wake)*1000>Date.now()});
+  const row=(s:SessionInfo|undefined)=>!s ? null : s.lastReport ? read(s.lastReport) : read({phase:s.working || s.awaiting ? "busy" : "idle"},!s.working && !s.awaiting);
   if (a.place.kind==="node") {
-    const l=await leaseOf(a.run);
-    return (l?.attempt===a.attempt && typeof l.state.phase==="string" ? l.state.settled===true : still(nodeSessionRow(a.place.id,a.run))) ||
-      await nodeSessionGone(a.place.id,a.run)===true;
+    const l=await leaseOf(a.run), s=l?.state as Parameters<typeof read>[0] & {settled?:unknown};
+    return l?.attempt===a.attempt && typeof s.phase==="string" ? read(s,s.settled===true) : row(nodeSessionRow(a.place.id,a.run));
   }
   const said=parseReportedPhase(await getOpt(a.run,"@box_state").catch(()=>""));
-  return (said ? settled(said) : still((await listCentralSessions().catch(()=>[])).find(x=>x.id===a.run))) || await sessionGoneVerdict(a.run)===true;
+  return said ? read(said) : row((await listCentralSessions().catch(()=>[])).find(x=>x.id===a.run));
 }
 /** 자리를 옮기기로 한 세션. 옮기는 쪽이 끝내므로, 쉬는 하네스를 끄는 정비는 건드리지 않는다. */
 export const leaving=async(sessions:string[]):Promise<string[]>=>!sessions.length ? [] : (await q(itemsPool,
   "SELECT DISTINCT run_ref FROM org_execution_transfer WHERE run_ref=ANY($1::text[]) AND stage NOT IN ('running','aborted')",[sessions])).map(r=>String(r.run_ref));
 // 끊기던 때 턴이 돌거나 AI가 맡긴 작업의 결과를 기다리고 있었거나, 마지막 확정 뒤에 받은 말이 있으면 하던 일이 있는 것이다. 보냈는지 모르는 말도 여기에 든다.
-export async function pendingWork(a:Attempt,l:LeaseRow):Promise<boolean> {
+export async function pendingWork(a:Attempt,l:Pick<LeaseRow,"state">):Promise<boolean> {
   if (typeof l.state.phase==="string" && l.state.settled!==true && l.state.resting!==true) return true;
   // 쉬고 있었으면 그 턴이 끝나기 전에 전한 말은 이미 처리한 것이다. 중앙에 남기지 못했어도 스스로 다시 하지 않는다.
   const c=(await sessionPoint(a))?.checkpoint, ended=l.state.settled===true || l.state.resting===true ? Number(l.state.phaseAt) : null;
@@ -375,19 +566,26 @@ export async function pendingWork(a:Attempt,l:LeaseRow):Promise<boolean> {
     [a.run,c?.inputSeq??0,c?.seal?.queued??[],ended]);
 }
 
+/** 끊긴 컴퓨터의 세션을 다른 컴퓨터에서 이을 수 없는 까닭. 그 컴퓨터에만 있거나(only-there) 중앙에 저장한 적이 없다(unconfirmed). 붙어 있거나 막 끊겼거나 이을 수 있으면 null이다. */
+export async function strandedThere(session:string):Promise<"only-there"|"unconfirmed"|null> {
+  const a=await boxes.resolve(session);
+  if (a?.place.kind!=="node" || nodeOnline(a.place.id) || nodeSettling(a.place.id)) return null;
+  const l=await leaseOf(session);
+  return !l || l.revoked || l.attempt!==a.attempt ? "only-there" : await sessionPoint(a) ? null : "unconfirmed";
+}
 /**
- * 꺼진 컴퓨터의 세션을 중앙에서 잇는다: 그 세션에 말을 걸었거나 사람이 중앙을 골랐다.
+ * 꺼진 컴퓨터의 세션에 말을 걸었다. 중앙에서 잇는다. 옮기기로 한 곳이 있으면 그곳에서 잇는다.
  * 그 컴퓨터가 아직 쓰고 있을 수 있는 동안에는 기다린다. 임대가 남았으면 끝나는 때에 맞춰 이어받는다.
- * chosen은 저장된 곳부터 다시 하는 것을 알고 고른 경우다. 말만 걸었으면 끝난 턴을 여럿 되감지 않는다.
  */
-export async function promptForLost(session:string,chosen=false):Promise<"started"|"soon"|"unconfirmed"|"behind"|"login"|"unavailable"|"no"> {
+export async function promptForLost(session:string):Promise<"started"|"soon"|"unconfirmed"|"behind"|"login"|"unavailable"|"no"> {
   const l=await leaseOf(session);
   if (!l || l.revoked || nodeOnline(l.node)) return "no";
   const a=await boxes.resolve(session);
   if (!a || a.attempt!==l.attempt) return "no";
   if (!await sessionPoint(a)) return "unconfirmed";
-  if (!chosen && behind(l)) { await noteLease(session,l.attempt,{waiting:"behind"}); return "behind"; }
-  if (await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
+  const last=await lastTransfer(session), open=last?.stage==="reserved" && last.from.attempt===a.attempt && !last.request.respec ? last : null; // 옮기기로 한 곳
+  if (behind(l) && !(open && await knewCut(open,l))) { await noteLease(session,l.attempt,{waiting:"behind"}); return "behind"; }
+  if (open?.to.place.kind!=="node" && await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
   const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
   const go=async()=>{ const now=await leaseOf(session); return now && !now.revoked && now.expired ? takeOver(now,true) : "stale"; };
   if (left<=0) { const got=await go(); return got==="login" || got==="unavailable" || got==="unconfirmed" ? got : "started"; }
@@ -398,8 +596,11 @@ export async function promptForLost(session:string,chosen=false):Promise<"starte
 
 const replaying=async(run:string)=>!!await one(itemsPool,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND replay_of IS NOT NULL AND settled_at IS NULL LIMIT 1",[run]);
 /** 하네스가 바깥에 쓰는 도구를 부르기 직전과 직후에 알린다. 이어받을 대상이 아닌 세션은 그대로 지나간다. */
-export async function sessionEffect(session:string,b:Record<string,unknown>):Promise<EffectAnswer> {
-  const kept=await boxes.resolve(session), a=kept ?? await boxes.attemptOf(session), call=typeof b.call==="string" ? b.call.slice(0,200) : "";
+export async function sessionEffect(session:string,b:Record<string,unknown>):Promise<EffectAnswer|PointAnswer> {
+  const call=typeof b.call==="string" ? b.call.slice(0,200) : "";
+  if (b.phase==="hold") return heldTool(session,typeof b.after==="string" ? b.after.slice(0,200) : "",b.quit===true);
+  if (b.phase==="point") return call && b.quiet!==true ? askedPoint(session,call,typeof b.hold==="number" ? b.hold : undefined) : {go:true,wait:POINT_MS};
+  const kept=await boxes.resolve(session), a=kept ?? await boxes.attemptOf(session);
   // 기록을 남기지 않는 세션은 적지 않는다. 다만 이어받은 뒤에 그렇게 바뀌었으면, 끊기기 전에 한 일을 되풀이하지 않게 확인이 끝날 때까지 견주기는 한다.
   const quiet=!kept || b.quiet===true;
   if (!a || !call || (quiet && !await replaying(session))) return {go:true};
@@ -419,7 +620,6 @@ export async function sweepExecution():Promise<void> {
   }
   await recoverTransfers();
   await takeOverOverdue();
-  const {deliverQueued}=await import("./box-live.js");
   for (const r of await q(itemsPool,`SELECT DISTINCT l.run_ref,l.node_id FROM org_execution_lease l JOIN org_session_outbox o ON o.session_id=l.run_ref AND o.status='queued'
       WHERE l.revoked_at IS NULL LIMIT 50`)) {
     if (nodeOnline(String(r.node_id))) await deliverQueued(String(r.run_ref),{kind:"node",id:String(r.node_id)}).catch(()=>undefined);
@@ -442,12 +642,12 @@ export async function leftBehind(session:string):Promise<boolean> {
 
 /**
  * 되살리기 전의 관문. 옮기는 사이에는 어디에도 떠 있지 않은 것이 정상이다. 여기서 되살리면 같은 대화가 두 곳에서 돈다.
- * 떠날 자리를 재기 시작했으면(sealed) 거기서도 새로 열지 않는다. 쉬던 세션을 그 사이 깨우면 잰 뒤의 일이 옮긴 자리에 없다.
+ * 옛 자리의 입력을 막았으면(sealed) 거기서도 새로 열지 않는다. 쉬던 세션을 그 사이 깨우면 잰 뒤의 일이 옮긴 자리에 없다. 사람이 컴퓨터를 고르는 중에도 같다.
  * go는 평소대로, here는 옮긴 자리에 이미 떠 있다, moving은 아직 옮기는 중이다.
  */
 export async function restoreGate(session:string,waitMs=25_000):Promise<"go"|"here"|"moving"> {
   for (const until=Date.now()+waitMs;;) {
-    const m=await latest(session);
+    const m=picking(session) ? {stage:"sealed"} : await latest(session);
     // 방금 도착했으면 떠난 자리의 판이 사라진 것을 본 화면이 부른 것이다. 도착한 다음 하네스가 또 끝났을 수도 있어 그 자리에 묻는다.
     if (!m || !["sealed",...BETWEEN].includes(m.stage)) return m?.stage==="running" && m.age<waitMs/1000 &&
       await (m.node ? nodeSessionGone(m.node,session) : sessionGoneVerdict(session))!==true ? "here" : "go";

@@ -36,8 +36,24 @@ export async function movedRuns(runs:readonly string[]):Promise<string[]> {
   if (!runs.length) return [];
   return (await q(itemsPool,"SELECT DISTINCT run_ref FROM org_execution_transfer WHERE run_ref=ANY($1::text[])",[runs])).map(r=>String(r.run_ref));
 }
-/** 원본의 입력을 막았거나 자리를 바꾸는 사이인가. 이때 넣은 글은 사라진다. */
-export const inputClosed=async(run:string)=>!!await one(itemsPool,`SELECT 1 FROM (SELECT stage,note FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1) m
+// 사람이 컴퓨터를 고른 순간부터 그 자리를 잡아 장부에 적기까지. 꺼 둔 컴퓨터를 켜면 1분까지 걸린다. 그동안은 이 프로세스만 안다.
+const picks=new Map<string,number>(), pickKey=(run:string)=>currentWorkspaceId()+"\0"+run;
+export const picking=(run:string)=>picks.has(pickKey(run));
+/** 고르는 동안 원본의 입력을 막는다. 돌려준 함수가 푼다. 처음 부를 때만 참이다. */
+export function holdPick(run:string):()=>boolean {
+  const key=pickKey(run);
+  let held=true;
+  picks.set(key,(picks.get(key) ?? 0)+1);
+  return ()=>{
+    if (!held) return false;
+    held=false;
+    const left=picks.get(key)!-1;
+    if (left) picks.set(key,left); else picks.delete(key);
+    return true;
+  };
+}
+/** 원본의 입력을 막았거나 자리를 바꾸는 사이인가. 이때 온 말은 줄에 세워 두었다가 도착한 자리에 전한다. 멈춘 판에 넣은 글은 사라진다. */
+export const inputClosed=async(run:string)=>picking(run) || !!await one(itemsPool,`SELECT 1 FROM (SELECT stage,note FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1) m
   WHERE stage IN ('fenced','stopped','starting') OR stage='reserved' AND COALESCE(note->>'sealed','false')='true'`,[run]);
 /** 그 실행의 지금 자리를 정하는 마지막 인계. 확정 전에 그만둔 것은 세지 않는다. */
 export const lastTransfer=async (run:string,db:Db=itemsPool):Promise<Transfer|null>=>extracted(await one(db,`SELECT payload FROM org_execution_transfer
@@ -220,6 +236,9 @@ export const askedSessionEffect=(a:Attempt)=>itemsPool.query(`UPDATE org_executi
 /** 턴이 끝났다. 하네스가 모든 호출의 결과를 받았으므로, 끝을 적지 못한 호출도 결과를 모르는 것이 아니다. */
 export const closeTurnEffects=(a:Attempt)=>itemsPool.query(
   "UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL AND done_at IS NULL",[a.run,a.attempt]).then(()=>undefined);
+/** 사람이 턴을 멈출 때 함께 멈춘 호출이다. 하네스는 그 끝을 훅으로 알리지 않는다. 백그라운드에서 아직 도는 것은 여기에 들지 않는다. */
+export const closeCutEffects=(a:Attempt,calls:readonly string[])=>itemsPool.query(
+  "UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id=ANY($3::text[]) AND done_at IS NULL",[a.run,a.attempt,calls]).then(()=>undefined);
 /** 이어받으며 되감은 동작. 이어 가는 AI와 사람에게 무엇을 확인해야 하는지 알린다. */
 export const replayedEffects=async (move:string,limit=20):Promise<{label:string;done:boolean;asked:boolean}[]>=>(await q(itemsPool,
   `SELECT COALESCE(NULLIF(label,''),'이름 없는 동작') AS label,done_at IS NOT NULL AS done,asked_at IS NOT NULL AS asked FROM org_execution_effect WHERE replay_of=$1 AND settled_at IS NULL ORDER BY op LIMIT $2`,[move,limit]))
@@ -270,6 +289,12 @@ export function transferJournal(): TransferJournal {
         WHERE move_id=$2 AND payload=$3::jsonb AND clock_timestamp()>=to_timestamp($4::double precision/1000)
         AND clock_timestamp()<to_timestamp($5::double precision/1000) RETURNING id`,
         [JSON.stringify({...prev,seat}),prev.id,JSON.stringify(prev),prev.seat.expiresAt,seat.expiresAt]);
+    }),
+    lose: (prev,lost) => withTx(async c => {
+      await lock(c,prev.from);
+      if (prev.stage!=="reserved" || !!prev.lost===!!lost || prev.request.respec || !await canWrite(c,prev.from)) return false;
+      return !!await one(c,`UPDATE org_execution_transfer SET payload=$1::jsonb,note=COALESCE(note,'{}'::jsonb)||'{"held":null}'::jsonb,updated_at=now()
+        WHERE move_id=$2 AND stage='reserved' AND payload=$3::jsonb RETURNING id`,[JSON.stringify({...prev,lost:lost ?? undefined}),prev.id,JSON.stringify(prev)]);
     }),
     redirect: (prev,next) => withTx(async c => {
       const a=prev.from;

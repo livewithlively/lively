@@ -26,17 +26,18 @@
   }
   html[data-theme="dark"] {
     --bg: #111726; --bg2: #1A2336; --fg: #EAF0FA; --fg-dim: #B0BDD5; --border: #273349;
-    --accent: #2BD3A5; --danger: #F49B91; --term-bg: #111726;
+    --accent: #36E0A8; --danger: #F49B91; --term-bg: #111726;
   }
   body.mobile {
     --composer-mint: #16C79A;
     --bg2: color-mix(in srgb, var(--composer-mint) 5%, var(--bg));
   }
-  html[data-theme="dark"] body.mobile { --composer-mint: #2BD3A5; }
+  html[data-theme="dark"] body.mobile { --composer-mint: #36E0A8; }
   body.mobile .msend.on { background: var(--composer-mint); color: #15233B; }
   body.mobile :is(.mattach, .msend:not(.on)) {
-    background: color-mix(in srgb, var(--fg) 12%, var(--bg));
+    background: var(--bg); border: 1px solid color-mix(in srgb, var(--fg) 20%, transparent);
   }
+  body.mobile .msend:not(.on) { color: var(--fg-dim); }
   body.mobile .term-sel { background: color-mix(in srgb, var(--composer-mint) 34%, transparent); }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
@@ -135,11 +136,43 @@
     box-shadow: 0 12px 34px rgba(0,0,0,.28); max-width: 88%; }
   .drop-note b { display: block; font-size: 14.5px; color: var(--fg); margin-bottom: 4px; }
   .drop-note span { font-size: 12.5px; color: var(--fg-dim); }
-  /* 파일 올리기 진행(#5361) — 터미널 판(#panes) 오른쪽, 글을 치는 줄의 반대쪽(data-side · #6694). 올리는 동안은 걷히지 않는다(알림은 2.8초 뒤 사라져, 큰 파일이
+  /* 파일 올리기 진행(#5361) — 터미널 판(#panes) 오른쪽, 글을 치는 칸 바로 위(data-side · #6694 · #6919). 올리는 동안은 걷히지 않는다(알림은 2.8초 뒤 사라져, 큰 파일이
      올라가는지 알 길이 없었다). 폰에선 #panes 가 입력 바 위에서 끝나므로 바를 덮지 않는다. 판 끝(드롭존) 안이라 이 칸 위에 놓아도 올라간다. */
+  /* 알림 — 셸의 알림(styles/03-components.css .toast)과 같은 꼴(#6919). 이 페이지는 셸 토큰을 못 받아 값을 옮겨 적는다 */
+  /* 상자(.tnote-at)가 자리를 잡고 안의 .tnote 가 움직인다. 상자는 들고 나는 쪽을 잘라(--cut) 그쪽에 있는 입력칸을 덮지 않는다 */
+  .tnote-at { position: fixed; right: 16px; z-index: 100; width: 380px; max-width: calc(100% - 32px); clip-path: inset(-100vh -100vw var(--cut, -12px) -100vw); }
+  .tnote-at[data-side="top"] { clip-path: inset(var(--cut, -12px) -100vw -100vh -100vw); }
+  .tnote { position: relative; box-sizing: border-box; display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 10px;
+    padding: 14px 42px 14px 14px; border: 1px solid #DFE2E8; border-radius: 12px; background: #FFFFFF; color: #15233B; box-shadow: 0 8px 30px rgba(21,35,59,.12);
+    font: 500 14px/20px Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+    opacity: 0; transform: translateY(var(--from, 100%)); transition: transform .4s ease, opacity .4s ease; }   /* 움직임도 셸과 같다 — 선 쪽(--from)에서 들어와 같은 길로 나간다 */
+  .on > .tnote { opacity: 1; transform: none; }
+  .off > .tnote, .swap > .tnote { opacity: 0; pointer-events: none; transition: transform .19s ease-out, opacity .19s ease-out; }
+  .off > .tnote { transform: translateY(var(--from, 100%)); }
+  .tnote-i { width: 20px; height: 20px; fill: none; stroke: #FFFFFF; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tnote-i circle { fill: #0FA37E; stroke: none; }
+  .tnote[data-kind="info"] .tnote-i circle { fill: #5B6474; }
+  .tnote[data-kind="error"] .tnote-i circle { fill: #E5484D; }
+  .tnote-t { min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+  .tnote-h, .tnote-d { display: block; }
+  .tnote-two .tnote-h { font-weight: 700; }
+  .tnote-d { margin-top: 3px; font-size: 13px; line-height: 19px; color: #49566B; }
+  .tnote-x { position: absolute; right: 10px; top: 12px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; font: 500 12px/1 inherit; cursor: pointer; opacity: .7; }
+  .tnote-x::before { content: ""; position: absolute; inset: -8px; }
+  .tnote-x:hover { opacity: 1; }
+  .tnote[data-kind="error"] { background: #FDECEC; border-color: #F5C6C6; color: #8C2020; }
+  .tnote[data-kind="error"] .tnote-d { color: inherit; }
+  html[data-theme="dark"] .tnote { background: #1A2336; border-color: #2B3951; color: #EAF0FA; box-shadow: 0 8px 30px rgba(0,0,0,.12); }
+  html[data-theme="dark"] .tnote-d { color: #B0BDD5; }
+  html[data-theme="dark"] .tnote[data-kind="info"] .tnote-i { stroke: #1A2336; }
+  html[data-theme="dark"] .tnote[data-kind="info"] .tnote-i circle { fill: #9AA9C4; }
+  html[data-theme="dark"] .tnote[data-kind="error"] { background: #3A1B1E; border-color: #5C2B2F; color: #F6B3AB; }
+  html[data-theme="dark"] .tnote[data-kind="error"] .tnote-d { color: inherit; }
+  @media (max-width: 640px) { .tnote-at { right: 8px; left: 8px; width: auto; max-width: none; } }
+  @media (prefers-reduced-motion: reduce) { .tnote, .off > .tnote { transform: none; transition: opacity .18s ease; } }
   .upq { position: absolute; right: 12px; top: 12px; z-index: 6; width: min(320px, calc(100% - 24px));
     max-height: calc(100% - 24px); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-  .upq[data-side="bottom"] { top: auto; bottom: 12px; }
+  .upq[data-side="bottom"], .upq[data-side="input"] { top: auto; bottom: 12px; }
   /* 금방 끝나는 올리기(붙여넣은 이미지 대부분)는 칸을 띄우지 않는다 — 0.7초를 넘긴 줄만 보인다. 못 올린 줄은 바로 보인다. */
   @keyframes upq-in { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
   .upq-row { animation: upq-in .15s ease .7s both; }
@@ -180,7 +213,7 @@
     cursor: pointer; font: inherit; font-weight: 600; color: var(--fg); background: var(--bg);
     border: 1px solid var(--border); border-radius: 7px; padding: 7px 12px; white-space: nowrap;
   }
-  .codex-question-bar button.primary { color: #10283b; background: #2bd3a5; border-color: transparent; }
+  .codex-question-bar button.primary { color: #10283b; background: #36E0A8; border-color: transparent; }
   .codex-question-bar button:hover { border-color: var(--accent); filter: brightness(.95); }
   .codex-question-rows button {
     position: absolute; z-index: 6; left: 0; width: 100%; padding: 0; cursor: pointer;
@@ -325,6 +358,13 @@
   .mpicks { flex: none; display: flex; align-items: center; gap: 6px; padding-right: 6px; border-right: 1px solid var(--border); }
   .mpicks[hidden] { display: none; }
   .mkey.mpick { font-size: 15px; font-weight: 600; }
+  /* 글쇠 줄은 어느 폭에서나 한 줄에 다 든다(#6920) — 줄이 넘쳐 끝의 글쇠가 잘려 보였다. 번호를 고르는 동안은 그때 쓰지 않는 셋(방식 · 복사 · 붙여넣기)을
+     접는다. 번호가 여섯 개를 넘을 때만(many) 종전처럼 옆으로 민다. */
+  .mkeys:not(.many) { gap: 4px; overflow: visible; }
+  .mkeys:not(.many) .mkey { flex: 1 1 0; width: auto; min-width: 0; padding: 0; text-align: center; }
+  .mkeys:not(.many) .mkey:not(:has(> svg), .mpick) { flex-grow: 1.3; font-size: 14px; }
+  .mkeys:not(.many) > .mpicks { flex: var(--n, 1) 1 0; gap: 4px; padding-right: 4px; }
+  .mkeys.picking:not(.many) > .mkey.idle { display: none; }
   /*  일하는 방식 고르기(모드 시트) — 줄마다 이름 + 한 줄 설명, 지금 방식에 «지금». */
   .mmode { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; }
   .mmode + .mmode { border-top: 1px solid var(--border); }
@@ -338,6 +378,7 @@
   .msheet-back { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, .38); display: flex; align-items: flex-end; }
   .msheet { width: 100%; max-height: calc(100% - 16px); display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
     border-radius: 16px 16px 0 0; box-shadow: 0 -6px 24px rgba(0, 0, 0, .18); padding-bottom: var(--sa-b, env(safe-area-inset-bottom)); }
+  .msheet:focus { outline: none; }
   .msheet-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 18px; border-bottom: 1px solid var(--border); }
   .msheet-head h3 { flex: 1; margin: 0; font-size: 17px; font-weight: 700; }
   .msheet-done { border: 0; background: none; color: var(--accent); font: inherit; font-size: 16px; font-weight: 700; padding: 6px 8px; }
@@ -352,10 +393,12 @@
   .mstep { flex: none; display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
   .mstep-b { width: 42px; height: 36px; border: 0; background: var(--bg2); color: var(--fg); font-size: 20px; line-height: 1; }
   .mstep-v { min-width: 40px; text-align: center; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .mswitch { -webkit-appearance: none; appearance: none; flex: none; width: 50px; height: 30px; border-radius: 15px; background: var(--border); position: relative; margin: 0; transition: background .15s; }
-  .mswitch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .15s; }
+  .mswitch { -webkit-appearance: none; appearance: none; flex: none; width: 63px; height: 28px; border-radius: 14px; background: var(--border); position: relative; margin: 0; transition: background .22s; }
+  .mswitch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 39px; height: 24px; border-radius: 12px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .28s cubic-bezier(.3, .8, .3, 1); }
   .mswitch:checked { background: var(--accent); }
   .mswitch:checked::after { transform: translateX(20px); }
+  .mswitch[switch] { -webkit-appearance: auto; appearance: auto; background: none; accent-color: var(--accent); }   /* 아이폰은 애플 부품(web/lib/apple-switch.ts) */
+  .mswitch[switch]::after { display: none; }
   .mset-note { font-size: 12.5px; color: var(--fg-dim); margin: 4px 2px 0; }
   .mhelp-sec { padding: 12px 2px 4px; }
   .mhelp-sec + .mhelp-sec { border-top: 1px solid var(--border); }

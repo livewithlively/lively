@@ -40,7 +40,7 @@ function pjvtmEmojiPicker(anchor, onPick) {
 function pjvtmMentionMenu(anchor, members, insert) {
   const menu = el('div', { class: 'pjv-menu' });
   const close = pjvPopover(anchor, menu);
-  if (!members || !members.length) { menu.append(el('div', { class: 'pjv-menu-empty', text: '팀원이 없어요' })); return; }
+  if (!members || !members.length) { menu.append(el('div', { class: 'pjv-menu-empty', text: '팀원이 없습니다' })); return; }
   for (const m of members) {
     const nm = m.display_name || m.member_id;
     const item = el('button', { class: 'pjv-menu-item', type: 'button' },
@@ -52,7 +52,7 @@ function pjvtmMentionMenu(anchor, members, insert) {
 // 공유 폴더 첨부 — 파일 클릭 시 작성기에 [📎 이름](#file:상대경로) 마크다운 삽입(렌더 후 authDownload 로 다운로드).
 function pjvtmAttachPicker(anchor, o) {
   const pid = o.d.project && o.d.project.id;
-  if (!pid) { toast('이 태스크의 프로젝트 폴더를 찾을 수 없어요', true); return; }
+  if (!pid) { toast('이 태스크의 프로젝트 폴더를 찾을 수 없습니다', true); return; }
   const B = '/api/ui/v6/projects/' + pid;
   const crumb = el('div', { class: 'pjv-files-crumb' });
   const rowsBox = el('div', { class: 'pjv-files-browser' });
@@ -63,7 +63,7 @@ function pjvtmAttachPicker(anchor, o) {
     busy(rowsBox, el('div', { class: 'pjv-files-empty', text: '불러오는 중…' }));
     let data: any;
     try { data = await api(B + '/files?path=' + encodeURIComponent(curPath)); }
-    catch (e) { rowsBox.replaceChildren(el('div', { class: 'pjv-files-empty', text: '공유 폴더를 불러오지 못했어요' })); return; }
+    catch (e) { rowsBox.replaceChildren(el('div', { class: 'pjv-files-empty', text: '공유 폴더를 불러오지 못했습니다' })); return; }
     crumb.replaceChildren(el('button', { class: 'pjv-files-crumb-btn', type: 'button', text: '루트', onclick: () => { curPath = ''; load(); } }));
     let acc = '';
     for (const p of (curPath ? curPath.split('/') : [])) {
@@ -72,11 +72,11 @@ function pjvtmAttachPicker(anchor, o) {
     }
     rowsBox.replaceChildren();
     const items = data.items || [];
-    if (!items.length) { rowsBox.append(el('div', { class: 'pjv-files-empty', text: '빈 폴더예요' })); return; }
+    if (!items.length) { rowsBox.append(el('div', { class: 'pjv-files-empty', text: '빈 폴더입니다' })); return; }
     for (const it of items) {
       const childPath = curPath ? curPath + '/' + it.name : it.name;
       if (it.type === 'dir') rowsBox.append(el('button', { class: 'pjv-files-row dir', type: 'button', onclick: () => { curPath = childPath; load(); } },
-        fileIconSvg(it.name, true), el('span', { class: 'pjv-files-name', text: it.name }), el('span', { class: 'pjv-files-chev', text: '›' })));
+        fileIconSvg(it.name, true), el('span', { class: 'pjv-files-name', text: it.name }), el('span', { class: 'pjv-files-chev', glyph: '›' })));
       else rowsBox.append(el('button', { class: 'pjv-files-row file', type: 'button', onclick: () => { o.insertAtCursor('[📎 ' + it.name + '](#file:' + encodeURIComponent(childPath) + ') '); close(); } },
         fileIconSvg(it.name, false), el('span', { class: 'pjv-files-name', text: it.name }), el('span', { class: 'pjv-files-size', text: fmtSize(it.size) })));
     }
@@ -91,7 +91,7 @@ function pjvtmWireFileLinks(node, cctx) {
     a.classList.add('pjv-tm-filelink');
     a.addEventListener('click', (e) => {
       e.preventDefault();
-      if (!cctx.projectId) { toast('프로젝트 폴더를 찾을 수 없어요', true); return; }
+      if (!cctx.projectId) { toast('프로젝트 폴더를 찾을 수 없습니다', true); return; }
       authDownload('/api/ui/v6/projects/' + cctx.projectId + '/file?download=1&path=' + encodeURIComponent(rel), a.textContent.replace(/^📎\s*/, ''));
     });
   });

@@ -5,7 +5,7 @@
 //   · params.classifier 지정 → 그 분류기 하나 · 미지정 → 켜진 분류기 전부(병렬 접수, 증류 잡과 동형)
 //   · 분류기가 하나도 없으면 **종전 전역 동작 그대로**(무중단 — listUnmappedKnowledge(50) + 기존 프롬프트)
 import { enqueueHeadlessTask, explicitRunner, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, listUnmappedKnowledge, resolveJobRunner, resolveSessionTmux } from "../core.js";
-import { isHeld, pausedAgent } from "../agent/in-charge.js";
+import { agentKeyInCharge, isHeld, pausedAgent } from "../agent/in-charge.js";
 import { listClassifiers, getClassifier, classifierInbox, markClassifierSeen, recordClassifierRun, type ClassifierRow } from "../store/classifiers.js";
 import { isActiveLane, isAutoDisabledLane, isClaimingLane, laneMarker } from "../distill/lanes.js";
 
@@ -72,7 +72,7 @@ export async function runClassifyKnowledgeHeadless(params: Record<string, unknow
   if (targets.length) {
     // 어느 분류기도 돌릴 계정이 없으면 종전과 같은 실패 — 연속 실패 차단기(#1675 ④)가 세는 자리다.
     if (!requester && !targets.some((c) => explicitRunner(c.requester))) return HEADLESS_REQUESTER_MISSING;
-    const out: unknown[] = [];
+    const out: unknown[] = [], agentKey = await agentKeyInCharge();
     for (const c of targets) {
       try {
         const runner = explicitRunner(c.requester) ?? requester;
@@ -85,6 +85,7 @@ export async function runClassifyKnowledgeHeadless(params: Record<string, unknow
           marker: laneMarker(jobId, c.key),
           extra: { classifier: c.key, unmapped: inbox.length },
           execProfile: "context",   // #4012 T3 — 기본 제공 맥락 잡: 매니지드에선 중앙 샌드박스로만 간다
+          agentKey,
         });
         // '봤다'는 **배치를 낸 시점에** 기록한다(LLM 자기보고 아님 — #1289 교훈).
         //  이게 없으면 LLM 이 '못 정하겠다'고 넘긴 지식이 updated_at DESC 맨 앞에 영원히 남는다.
@@ -116,7 +117,7 @@ export async function runClassifyKnowledgeHeadless(params: Record<string, unknow
   catch (e) { return { status: "error", summary: { error: (e as Error)?.message ?? String(e) } }; }
   if (!inbox.length) return { status: "ok", summary: { skipped: "미분류 지식 없음", unmapped: 0 } };
   const prompt = (typeof params.prompt === "string" && params.prompt.trim()) ? params.prompt.trim() : buildClassifyKnowledgePrompt(inbox.length);
-  return enqueueHeadlessTask({ prompt, requester, jobId, harness: headlessHarness(params), ...headlessRun({}, params), extra: { unmapped: inbox.length }, execProfile: "context" });
+  return enqueueHeadlessTask({ prompt, requester, jobId, harness: headlessHarness(params), ...headlessRun({}, params), extra: { unmapped: inbox.length }, execProfile: "context", agentKey: await agentKeyInCharge() });
 }
 
 /** 담당 에이전트가 멈춰 있으면 카테고리를 붙이는 일도 기다린다(#6744 — agent/in-charge.ts). */

@@ -56,8 +56,8 @@ eq(L.checklistRows({ ...base, descriptionChars: 0 }).find((r) => r.key === "proj
 eq(L.checklistRows({ ...base, rulesLines: null }).find((r) => r.key === "rules").st, "opt", "C4 규칙을 모르면 opt(채울 것으로 세지 않는다)");
 eq(L.checklistRows({ ...base, rulesLines: 0 }).find((r) => r.key === "rules").st, "todo", "C4 규칙 0줄이면 todo");
 eq(L.checklistRows({ ...base, prior: [{ id: 4443, name: "곁칸" }] }).find((r) => r.key === "prior"), { key: "prior", name: "선행 프로젝트", value: "#4443 곁칸", st: "done", action: "바꾸기" }, "C5 선행 있음 → done 바꾸기");
-eq(L.checklistRows(base).find((r) => r.key === "knowledge").value, "추천 4건 · 아직 안 넣음", "C6 지식 0 · 추천 4");
-eq(L.checklistRows({ ...base, required: 3 }).find((r) => r.key === "knowledge"), { key: "knowledge", name: "지식", value: "3건 넣음", st: "done", action: "더" }, "C6 지식 3 → done");
+eq(L.checklistRows(base).find((r) => r.key === "knowledge").value, "추천 4건 · 아직 추가하지 않음", "C6 지식 0 · 추천 4");
+eq(L.checklistRows({ ...base, required: 3 }).find((r) => r.key === "knowledge"), { key: "knowledge", name: "지식", value: "3건 추가함", st: "done", action: "더" }, "C6 지식 3 → done");
 
 // ── 다녀온 사이 ──
 const T0 = Date.parse("2026-10-19T03:00:00Z");

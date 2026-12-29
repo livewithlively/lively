@@ -99,7 +99,8 @@ test("W1 ★ 샌드박스 판 하네스 선택은 로그인 프로브를 부르�
 test("W2 ★ 접수 — 샌드박스로 갈 맥락 잡은 자격으로, 그 밖은 종전(로그인 프로브)으로", () => {
   const body = fnBody("src/scheduler/actions/_headless.ts", "export async function enqueueHeadlessTask(");
   assert.match(body, /const context = isContextJob\(\{ exec_profile: o\.execProfile \?\? null \}\);\s*const sandboxed = context && sandboxAvailable\(\);/);
-  assert.match(body, /harness = sandboxed\s*\? await resolveSandboxHarness\(o\.requester, o\.harness \?\? null\)\s*: await resolveHeadlessHarness\(o\.requester, o\.harness \?\? null, context\);/);
+  //  #6830 — 샌드박스로 가는 정리 업무는 고른 AI 계정의 회사가 곧 하네스다. 고른 것이 없을 때만 종전 두 갈래로 간다.
+  assert.match(body, /harness = account \? account\.harness : sandboxed\s*\? await resolveSandboxHarness\(o\.requester, o\.harness \?\? null\)\s*: await resolveHeadlessHarness\(o\.requester, o\.harness \?\? null, context\);/);
   assert.equal((body.match(/resolveHeadlessHarness\(/g) || []).length, 1, "프로브 경로 호출은 비샌드박스 갈래 한 곳뿐");
 });
 test("W3 배정과 같은 술어 — 스케줄러도 sandboxAvailable·isContextJob 으로 샌드박스 판을 가른다", () => {

@@ -46,7 +46,7 @@ async function reposPanel(detail, data, opts: { host?: string | null } = {}) {
         deprecated ? el('span', { class: 'dm-tag', text: '폐기됨' }) : null,
         meta);
       const acts = canEdit ? el('div', { class: 'wikicat-row-acts' },
-        el('button', { class: 'btn btn-ghost btn-sm', text: '⟳ 최신화', title: '이 레포의 공유 클론을 upstream 기준으로 최신화합니다(fetch + fast-forward). 게이트웨이 계정이 가져오므로 모든 구성원이 최신 코드를 읽을 수 있습니다.', onclick: (e) => repoRefreshShared(r.name, e) }),
+        el('button', { class: 'btn btn-ghost btn-sm', glyph: '⟳ 최신화', title: '이 레포의 공유 클론을 upstream 기준으로 최신화합니다(fetch + fast-forward). 게이트웨이 계정이 가져오므로 모든 구성원이 최신 코드를 읽을 수 있습니다.', onclick: (e) => repoRefreshShared(r.name, e) }),
         el('button', { class: 'btn btn-ghost btn-sm', text: '수정', onclick: () => openRepoForm(r, reload) }),
         el('button', { class: 'btn btn-ghost btn-sm', text: deprecated ? '복귀' : '폐기', onclick: () => repoSetDeprecated(r.name, deprecated, reload) }),
         el('button', { class: 'btn btn-ghost btn-sm repo-del-btn', text: '삭제', onclick: () => repoHardDelete(r.name, reload) })) : null;
@@ -65,7 +65,7 @@ async function reposPanel(detail, data, opts: { host?: string | null } = {}) {
     //   [git 인증] 칸에 모아 두고 있어서, 여기서도 그리면 같은 열쇠 창을 여는 버튼이 한 화면에 둘이 된다.
     (canEdit || (state.admin.canEdit && !embeddedHost(detail))) ? el('div', { class: 'admin-actions', style: 'margin:0 0 14px' },
       //  곳이 정해진 패널은 그 곳의 길로 바로 — 깃허브 · 깃랩은 그 계정의 저장소 목록, 다른 Git 저장소는 주소 입력.
-      canEdit ? el('button', { class: 'btn btn-ghost btn-sm', text: host ? '+ 저장소 추가' : '+ 레포 추가', onclick: () => (host === 'other'
+      canEdit ? el('button', { class: 'btn btn-ghost btn-sm', glyph: host ? '+ 저장소 추가' : '+ 레포 추가', onclick: () => (host === 'other'
         ? openRepoForm(null, reload)
         : openRepoChoices(host === 'github' || host === 'gitlab' ? host : null, reload, () => openRepoForm(null, reload))) }) : null,
       (state.admin.canEdit && !embeddedHost(detail)) ? el('button', { class: 'btn btn-ghost btn-sm', text: '게이트웨이 git 계정 관리', onclick: () => openGitCredentialManager('gateway') }) : null) : null,
@@ -161,14 +161,14 @@ function openRepoForm(repo, reload) {
   const boxw = back.querySelector('.ov-box'); if (boxw) boxw.classList.add('ov-box-wide');
   saveBtn.onclick = async () => {
     const nm = nameInp.value.trim();
-    if (!nm) { toast('레포 이름이 필요합니다', true); return; }
+    if (!nm) { toast('저장소 이름을 입력하세요.', true); return; }
     saveBtn.disabled = true;
     try {
       if (isNew) await api('/api/ui/domainmap/repo/create', { method: 'POST', body: JSON.stringify({ name: nm }) });
       else if (nm !== repo.name) await api('/api/ui/domainmap/repo/rename', { method: 'POST', body: JSON.stringify({ name: repo.name, newName: nm }) });
       await api('/api/ui/domainmap/repo/source', { method: 'POST', body: JSON.stringify({ name: nm, git_url: urlInp.value.trim() || null, default_branch: branchInp.value.trim() || 'main' }) });
-      toast(isNew ? '레포를 추가했습니다' : '저장했습니다'); back.remove(); reload();
-    } catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+      toast(isNew ? '저장소를 추가했습니다.' : '저장했습니다.'); back.remove(); reload();
+    } catch (e) { toast('저장소를 저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
 }
 
@@ -194,7 +194,7 @@ async function openRepoPicker(onPick) {
       const hit = opts.filter((o) => !q || (o.full_path + ' ' + o.name).toLowerCase().includes(q));
       list.replaceChildren(...(hit.length ? hit.map((o) => {
         const dup = existing.has(o.name);
-        return el('label', { class: 'conn-pick-item', onclick: () => { onPick(o); back.remove(); toast(`‘${o.full_path}’ 를 채웠습니다 — [레포 추가]를 눌러야 등록됩니다`); } },
+        return el('label', { class: 'conn-pick-item', onclick: () => { onPick(o); back.remove(); toast(`「${o.full_path}」 정보를 입력했습니다. [레포 추가]를 눌러야 등록됩니다.`); } },
           el('span', { text: o.private ? '🔒' : '🌐' }),
           el('span', { class: 'conn-pick-label', text: o.full_path }),
           el('span', { class: 'mini-meta mono', text: (o.default_branch || '?') + (dup ? ' · 이미 등록됨' : '') }));
@@ -211,7 +211,7 @@ async function openRepoPicker(onPick) {
 
 async function repoSetDeprecated(name, isDeprecated, reload) {
   try { await api('/api/ui/domainmap/repo/deprecate', { method: 'POST', body: JSON.stringify({ name, undo: isDeprecated }) }); toast(isDeprecated ? '복귀했습니다' : '폐기했습니다'); reload(); }
-  catch (e) { toast('실패 — ' + e.message, true); }
+  catch (e) { toast('저장소 상태를 바꾸지 못했습니다. ' + e.message, true); }
 }
 
 async function repoHardDelete(name, reload) {
@@ -224,7 +224,7 @@ async function repoHardDelete(name, reload) {
       await api('/api/ui/domainmap/repo/delete', { method: 'POST', body: JSON.stringify({ name, force: true }) });
     }
     toast('삭제했습니다'); reload();
-  } catch (e) { toast('실패 — ' + e.message, true); }
+  } catch (e) { toast('저장소를 삭제하지 못했습니다. ' + e.message, true); }
 }
 
 export {

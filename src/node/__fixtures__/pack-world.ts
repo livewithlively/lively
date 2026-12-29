@@ -29,7 +29,7 @@ if (process.platform==="darwin") try {
 export type Tap=(op:string,args:any[],result?:any)=>unknown;
 export const taps=new Set<Tap>();
 // 엿보기 전의 것. 시험이 상태를 만들고 볼 때 쓴다.
-export const {chmod,cp:copyTree,lstat,mkdir,mkdtemp,readFile,readdir,readlink,realpath,rm,symlink,unlink,utimes,writeFile}=fsp;
+export const {chmod,cp:copyTree,lstat,mkdir,mkdtemp,readFile,readdir,readlink,realpath,rename,rm,symlink,unlink,utimes,writeFile}=fsp;
 for (const op of ["chmod","copyFile","mkdir","open","rename","rm","rmdir","unlink","writeFile"]) {
   const real=(fsp as any)[op];
   (fsp as any)[op]=async(...args:any[])=>{

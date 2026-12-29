@@ -21,14 +21,14 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
   // '＋ 새 세션' — 대시보드와 **같은 모달**을 연다(#1145 안 1). 종전엔 드롭다운으로 '내 PC / 웹'을 먼저 고른
   //  뒤에야 (그것도 서로 다른) 모달이 떴다 — 경로마다 다른 폼이 뜨는 게 이 프로젝트가 없애려던 바로 그 문제다.
   //  이제 웹/내 PC 는 그 모달 **맨 위 2택**이고, 프로젝트 맥락(폴더 고정·가시성)은 opts.project 로 넘긴다.
-  const newBtn = el('button', { class: 'btn btn-ghost btn-sm', 'data-tour': 'proj-new-session', text: '＋ 새 세션' });
+  const newBtn = el('button', { class: 'btn btn-ghost btn-sm', 'data-tour': 'proj-new-session', glyph: '＋ 새 세션' });
   newBtn.onclick = async (e) => {
     e.stopPropagation();
     newBtn.disabled = true;
     try {
       const cfg = await api('/api/ui/terminal/config');
       openTermCreateForm(cfg, null, () => load(), { project: { id, name: projectName, base: B } });
-    } catch (err: any) { toast('세션 설정을 불러오지 못했습니다 — ' + ((err && err.message) || err), true); }
+    } catch (err: any) { toast('세션 설정을 불러오지 못했습니다. ' + ((err && err.message) || err), true); }
     finally { newBtn.disabled = false; }
   };
   // 세션 기록(#905 C1) — 끝난 세션 포함 중앙 대화록. 공간 아끼려 섹션 대신 여기 버튼→모달.
@@ -37,7 +37,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
   // 미리보기(#1036) — 작업 화면을 따로 띄워 본다. 세션 기록과 같은 이유로 섹션이 아니라 버튼→모달
   //  (상세 페이지는 이미 길다). 관련 레포가 없는 프로젝트에는 아예 두지 않는다.
   const previewBtn = projectRepos.length
-    ? el('button', { class: 'btn btn-ghost btn-sm', title: '작업 중인 화면을 따로 띄워 확인', text: '🖥 미리보기' }) : null;
+    ? el('button', { class: 'btn btn-ghost btn-sm', title: '작업 중인 화면을 따로 띄워 확인', glyph: '🖥 미리보기' }) : null;
   if (previewBtn) previewBtn.addEventListener('click', () => openProjectPreviewModal(id, projectName, projectRepos));
   card.append(el('div', { class: 'card-head' }, el('h3', { text: '터미널 세션' }),
     el('div', { class: 'card-head-actions' }, ...(previewBtn ? [previewBtn] : []), sessLogBtn, newBtn)));
@@ -99,7 +99,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
     const canEditStatus = isMe && !m.guest;
     const status = el('div', { class: 'proj-person-status' + (canEditStatus ? ' me' : '') + (m.guest ? ' guest' : hasStatus ? ' filled' : ' empty'),
       text: m.guest ? '팀원 아님' : hasStatus ? m.status_message : (canEditStatus ? '✎ 상태 남기기' : '') });
-    if (canEditStatus && hasStatus) status.append(el('span', { class: 'proj-status-pen', text: ' ✎' }));
+    if (canEditStatus && hasStatus) status.append(el('span', { class: 'proj-status-pen', glyph: ' ✎' }));
     if (canEditStatus) { status.title = '클릭해서 상태 메시지 수정'; status.onclick = (ev) => { ev.stopPropagation(); editStatus(m); }; }
     const wrap = el('div', { class: 'proj-person' + (selected === m.member_id ? ' active' : '') },
       avatar, el('div', { class: 'proj-person-name', text: m.display_name || m.member_id }), status);
@@ -126,7 +126,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
     render();
     api(B + id + '/members', { method: 'POST', body: JSON.stringify({ members: list.map((x) => x.member_id) }) })
       .then(() => toast('순서를 저장했습니다'))
-      .catch((e) => toast('순서 저장 실패 — ' + e.message, true));
+      .catch((e) => toast('순서를 저장하지 못했습니다. ' + e.message, true));
   }
   function renderPanel(panel) {
     const m = ppl().find((x) => x.member_id === selected);
@@ -136,14 +136,14 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
       el('span', { class: 'proj-panel-cnt', text: String(mine.length) }));
     // ＋ 새 세션 버튼은 카드 헤더 우상단에 항상 있으므로 패널에선 중복 제거(같은 동작).
     panel.append(head);
-    if (!mine.length) { panel.append(el('div', { class: 'empty', text: selected === meId ? '아직 만든 세션이 없어요. ‘＋ 새 세션’으로 시작하세요.' : '아직 만든 세션이 없습니다.' })); return; }
+    if (!mine.length) { panel.append(el('div', { class: 'empty', text: selected === meId ? '아직 만든 세션이 없습니다. ‘＋ 새 세션’으로 시작하세요.' : '아직 만든 세션이 없습니다.' })); return; }
     panel.append(el('div', { class: 'proj-sess-list' }, ...mine.map(sessRow)));
   }
   function sessRow(s) {
     const acts: any[] = [];
     if (s.owned) acts.push(
       el('button', { class: 'btn btn-ghost btn-sm', text: '이름변경', onclick: () => openSessionRename(s, load) }),
-      el('button', { class: 'btn btn-ghost btn-sm', title: '이 세션을 끝냅니다 — 작업 폴더·파일은 그대로, 대화록은 세션 기록에 남습니다', text: '종료', onclick: () => removeSession(s, load) }));
+      el('button', { class: 'btn btn-ghost btn-sm', title: '이 세션을 끝냅니다. 작업 폴더와 파일은 그대로 두고, 대화는 세션 기록에 남습니다', text: '종료', onclick: () => removeSession(s, load) }));
     acts.push(el('button', { class: 'btn btn-ghost btn-sm', text: 'ℹ 정보', onclick: () => openSessionInfo(s) }));  // 세션 메타 팝업(#480 요청2)
     // 노드 세션(#905 C4)은 &node= 로 입장해야 게이트웨이가 그 노드로 attach 를 릴레이한다.
     const openQ = sessionTermUrl(s.id, { label: s.label, node: s.node && s.node.id });
@@ -152,7 +152,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
       el('div', { class: 'proj-sess-main' },
         el('div', { class: 'proj-sess-name' }, (s.label || s.id),
           s.attached ? el('span', { class: 'proj-sess-live', text: '● 사용 중' }) : null),
-        el('div', { class: 'proj-sess-meta', text: (s.harness || 'shell') + ' · 만든이 ' + ownerName(s.owner) + (s.node ? ' · 🖥 ' + (s.node.name || s.node.id) + (s.node.online ? '' : ' (끊김)') : '') })),
+        el('div', { class: 'proj-sess-meta', text: (s.harness || 'shell') + ' · 만든이 ' + ownerName(s.owner) + (s.node ? ' · ' + (s.node.name || s.node.id) + (s.node.online ? '' : ' (끊김)') : '') })),
       el('div', { class: 'proj-sess-acts' }, ...acts));
   }
   // 세션 메타 팝업(#480 요청2) — 목록이 이미 담아 보내는 값만으로 구성(추가 백엔드 없음). 실시간 상태는 미포함(요청).
@@ -164,13 +164,13 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
     const rows: any[] = [
       ['이름', s.label || s.id],
       ['종류', harnessTxt],
-      ...(s.node ? [['실행 노드', '🖥 ' + (s.node.name || s.node.id) + (s.node.online ? '' : ' — 연결 끊김')]] : []),  // #905 C4
-      ['자동 승인', s.autoApprove ? '켜짐 — 권한 확인 없이 실행' : '꺼짐'],
-      ['사용 중', s.attached ? '예 — 지금 열려 있음' : '아니오'],
+      ...(s.node ? [['실행 노드', (s.node.name || s.node.id) + (s.node.online ? '' : ' (연결 끊김)')]] : []),  // #905 C4
+      ['자동 승인', s.autoApprove ? '켜짐(권한을 묻지 않고 실행)' : '꺼짐'],
+      ['사용 중', s.attached ? '예(지금 열려 있음)' : '아니오'],
       ['만든이', ownerName(s.owner)],
       ['만든 시각', s.created ? (new Date(s.created * 1000).toLocaleString('ko-KR') + ' · ' + relTime(s.created * 1000)) : '—'],
       ['작업 폴더', s.dir || '—'],
-      ['공개 범위', inviteNames.length ? ('초대: ' + inviteNames.join(', ')) : '비공개 — 프로젝트 세션은 팀원 공용'],
+      ['공개 범위', inviteNames.length ? ('초대: ' + inviteNames.join(', ')) : '비공개. 프로젝트 세션은 팀원이 함께 씁니다'],
       ['세션 ID', s.id],
     ];
     const rowEl = (kv) => el('div', { style: 'display:flex;gap:10px;padding:7px 0;border-bottom:1px solid rgba(127,127,127,.12)' },
@@ -178,7 +178,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
       el('div', { style: 'flex:1;min-width:0;word-break:break-all', text: kv[1] }));
     const enterBtn = el('button', { class: 'btn btn-primary', text: '입장',
       onclick: () => window.open(sessionTermUrl(s.id, { label: s.label, node: s.node && s.node.id }), '_blank') });
-    const back = overlayBox('세션 정보 — ' + (s.label || s.id),
+    const back = overlayBox('세션 정보: ' + (s.label || s.id),
       el('div', {}, ...rows.map(rowEl)),
       el('div', { class: 'ov-actions' }, enterBtn, el('button', { class: 'btn btn-ghost', text: '닫기', onclick: () => back.remove() })));
   }
@@ -186,7 +186,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
     const input = el('input', { type: 'text', value: m.status_message || '', placeholder: '현재 상태 (예: 결제 모듈 작업 중)', maxlength: '200' });
     const saveBtn = el('button', { class: 'btn btn-primary', text: '저장' });
     const back = overlayBox('내 상태 메시지',
-      el('p', { class: 'admin-hint', text: '이 프로젝트에서의 ‘현재 상태’예요 — 이 프로젝트 팀원에게만 보이고, 다른 프로젝트엔 영향을 주지 않아요.' }),
+      el('p', { class: 'admin-hint', text: '이 프로젝트에서의 현재 상태입니다. 이 프로젝트 팀원에게만 보이고, 다른 프로젝트에는 영향을 주지 않습니다.' }),
       el('div', { class: 'field' }, input),
       el('div', { class: 'ov-actions' }, saveBtn, el('button', { class: 'btn btn-ghost', text: '취소', onclick: () => back.remove() })));
     setTimeout(() => input.focus(), 0);
@@ -196,7 +196,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
         const r = await api(base + id + '/my-status', { method: 'POST', body: JSON.stringify({ message: input.value.trim() }) });
         m.status_message = r.status_message;
         back.remove(); toast('상태를 저장했습니다'); render();
-      } catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+      } catch (e) { toast('상태를 저장하지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
     };
     saveBtn.onclick = go;
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
@@ -214,7 +214,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
 async function openProjectSessionForm(id, reload, base, projectName, _projectRepos?) {
   let cfg: any;
   try { cfg = await api('/api/ui/terminal/config'); }
-  catch (e: any) { toast('세션 설정을 불러오지 못했습니다 — ' + ((e && e.message) || e), true); return; }
+  catch (e: any) { toast('세션 설정을 불러오지 못했습니다. ' + ((e && e.message) || e), true); return; }
   openTermCreateForm(cfg, null, () => reload && reload(), {
     project: { id, name: projectName, base: base || '/api/ui/v6/projects/' },
   });
@@ -236,7 +236,7 @@ function openSessionRename(s, reload) {
       // 노드 세션(#905 C4)은 node 를 함께 보내야 편집이 그 노드에 릴레이된다(안 보내면 게이트웨이 로컬 편집→소유권 오판 403).
       await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id), { method: 'POST', body: JSON.stringify({ label, node: (s.node && s.node.id) || undefined }) });
       back.remove(); toast('이름을 변경했습니다'); reload();
-    } catch (e) { toast('실패 — ' + e.message, true); saveBtn.disabled = false; }
+    } catch (e) { toast('이름을 바꾸지 못했습니다. ' + e.message, true); saveBtn.disabled = false; }
   };
   saveBtn.onclick = go;
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
@@ -256,8 +256,8 @@ async function removeSession(s, reload) {
   if (!ok) return;
   try {
     const how = await retireSession(s);
-    toast(how === 'trashed' ? '휴지통으로 보냈어요 — 휴지통에서 되돌릴 수 있어요' : await endedToast(1, [s])); reload();
-  } catch (e) { toast('실패 — ' + e.message, true); }
+    toast(how === 'trashed' ? '휴지통으로 보냈습니다. 휴지통에서 되돌릴 수 있습니다' : await endedToast(1, [s])); reload();
+  } catch (e) { toast('세션을 종료하지 못했습니다. ' + e.message, true); }
 }
 
 export { openProjectSessionForm, projectTerminalSection };

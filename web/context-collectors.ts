@@ -26,6 +26,7 @@ import { CTX_TAB } from './lib/ctx-names.js';   // #4233 앱 · 탭 이름은 �
 import { LIV_ROW, livIcon, livMark, livSum, madeBy } from './liv-mark.js';   // #4135 «리브가 세팅한 것» 공통 표시
 import { countLiv } from './lib/liv-mark.js';
 import { type RunsByMachine, collectorLast, fetchRecentRuns, historyBox, issueInline, machineRuns } from './context-machine-runs.js';   // #4135 행 안의 최근 실행
+import { touchText } from './lib/touch-only.js';
 
 let editingId: number | null = null;
 let creatingPreset: string | null = null;   // 프리셋을 고른 뒤 생성 폼
@@ -74,7 +75,7 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
   try { d = await api('/api/ui/org/collectors'); }
   catch (e) {
     host.replaceChildren(el('div', { class: 'card' },
-      el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message })));
+      el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const collectors: any[] = d.collectors || [];
@@ -95,10 +96,10 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
       el('h3', { class: 'cxc-title' }, el('span', { text: CTX_TAB.sources }), el('span', { class: 'cxc-title-n num', text: '수집기 ' + collectors.length + '개' }),
         livSum(collectors.length, countLiv(collectors, isLivMade))),
       el('p', { class: 'cxc-lead' }, ...uiText(canEdit
-        ? '외부 앱을 연결하면 리브가 수집기를 자동으로 만들어 둡니다. 직접 만드는 것은 토큰을 손으로 넣어 붙일 때뿐입니다.'
+        ? '외부 앱을 연결하면 리브가 수집기를 자동으로 만듭니다. 토큰을 직접 입력해 연결할 때만 수집기를 직접 만드세요.'
         : '외부 앱을 연결하면 리브가 수집기를 자동으로 만들어 둡니다. 무엇이 언제 모이는지 여기서 봅니다.'))));
   if (canEdit) {
-    const add = el('button', { class: 'btn btn-primary', type: 'button', text: '+ 수집기 만들기' });
+    const add = el('button', { class: 'btn btn-primary', type: 'button', glyph: '+ 수집기 만들기' });
     add.addEventListener('click', () => { choosingPreset = true; creatingPreset = null; editingId = null; reload(); });
     head.append(el('div', { class: 'cxc-head-acts' }, add));
   } else {
@@ -122,8 +123,8 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
       el('p', { class: 'cxc-empty-t', text: '아직 수집기가 없습니다' }),
       el('p', { class: 'cxc-empty-d', text: canEdit
         ? '[가져오기]에서 슬랙·노션 같은 앱을 연결하면 리브가 첫 수집기를 만들어 둡니다.'
-        : '외부 앱이 아직 연결되지 않았습니다 — 가져오기에서 연결하면 수집기가 자동으로 생깁니다.' }),
-      canEdit ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/connect', text: '가져오기 열기 →' }) : null));
+        : '외부 앱을 아직 연결하지 않았습니다. 가져오기에서 연결하면 수집기가 자동으로 생깁니다.' }),
+      canEdit ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/connect', text: '가져오기 열기' }) : null));
   }
   for (const c of collectors) {
     list.append(collectorRow(c, collectors, presets, reload, canEdit, runs));
@@ -144,7 +145,7 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
     //  전력으로 비활성해 둔 것이다(#1534). 실제로 이 필터 없이 짰더니 화면이 정확히 그걸 집었다.
     matchId: (id) => id.startsWith('collector-'),
     readOnly: true,   // 잡의 주인은 수집기(enabled → syncCollectorJob). 여기서 켜고 끄면 주인과 어긋난다.
-    missingLine: '자동 수집이 아직 없습니다 — 켜진 수집기가 없기 때문입니다.',
+    missingLine: '자동 수집을 하지 않고 있습니다. 켜진 수집기가 없습니다.',
     managedElsewhere: '수집기를 켜면 그 수집기의 자동 수집이 함께 켜지고, 끄면 같이 멈춥니다.',
     unitName: '수집기',
   }, reload));
@@ -153,7 +154,7 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
 // ── '내 컴퓨터' 행(#1881 L5) — 로컬 업로드가 자료로 쌓이는 현황. 만들 것도 켤 것도 없다. ──
 //  숫자 셋: 자료 n건(source_list kind=local_file total) · 마지막 접수 · 읽지 않은 폴더(local 채널 중 미증류 남은 것).
 async function localRow() {
-  let meta = '파일이나 폴더를 자료 칸·세션 입력창에 끌어다 놓으면 그대로 자료가 됩니다.';
+  let meta = touchText('자료 칸의 [＋ 올리기]로 올린 파일도 자료가 됩니다.', '파일이나 폴더를 자료 칸이나 세션 입력창에 끌어다 놓아도 자료가 됩니다.');
   let folders = '';
   try {
     const [src, ch] = await Promise.all([
@@ -165,7 +166,7 @@ async function localRow() {
     const undone = (ch?.channels || []).filter((c: any) => c.kind === 'local_file' && Number(c.undistilled) > 0);
     if (total > 0) {
       meta = `자료 ${total.toLocaleString()}건` + (last ? ` · 마지막 접수 ${last}` : '');
-      if (undone.length) folders = `아직 읽지 않은 폴더 ${undone.length}개 — ` + undone.slice(0, 3).map((c: any) => `${c.channel ?? '(폴더 없음)'} ${c.undistilled}건`).join(' · ') + (undone.length > 3 ? ' …' : '');
+      if (undone.length) folders = `아직 읽지 않은 폴더 ${undone.length}개: ` + undone.slice(0, 3).map((c: any) => `${c.channel ?? '(폴더 없음)'} ${c.undistilled}건`).join(' · ') + (undone.length > 3 ? ' …' : '');
     }
   } catch { /* 조회 실패 — 안내 문구만 남긴다 */ }
   const tile = el('span', { class: 'svc-tile cxc-tile cxc-tile-local', 'aria-hidden': 'true' }, computerIcon());
@@ -199,7 +200,7 @@ function collectorRow(c: any, all: any[], presets: any[], reload: () => void, ca
   let lastSlot: HTMLElement;
   if (failed) {
     const act = liv
-      ? el('a', { class: 'btn-text', href: connectHref(c.preset_key), text: '연결 다시 잇기 →' })
+      ? el('a', { class: 'btn-text', href: connectHref(c.preset_key), text: '다시 연결하기' })
       : el('button', { class: 'btn-text', type: 'button', text: '로그 보기' });
     if (!liv) act.addEventListener('click', () => openRunLog(c, c.last_run.id));
     lastSlot = issueInline(Date.parse(c.last_run.started_at) || null, c.last_run.status === 'canceled' ? '중지됨' : c.last_run.error, act);
@@ -235,8 +236,8 @@ function collectorRow(c: any, all: any[], presets: any[], reload: () => void, ca
     sw.disabled = true;
     try {
       await api('/api/ui/org/collectors', { method: 'POST', body: JSON.stringify({ id: c.id, enabled: next }) });
-      toast(next ? `켰습니다 — ${intervalLabel(c.sync_interval_sec)} 자동으로 모읍니다` : '껐습니다'); reload();
-    } catch (e) { toast((e as Error).message, true); sw.checked = !next; sw.disabled = false; }
+      toast(next ? `켰습니다. ${intervalLabel(c.sync_interval_sec)} 자동으로 모읍니다` : '껐습니다'); reload();
+    } catch (e) { toast('수집기 설정을 바꾸지 못했습니다. ' + (e as Error).message, true); sw.checked = !next; sw.disabled = false; }
   });
   const sync = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '지금 수집' });
   sync.addEventListener('click', async () => {
@@ -244,7 +245,7 @@ function collectorRow(c: any, all: any[], presets: any[], reload: () => void, ca
       const r = await api(`/api/ui/org/collectors/${c.id}/sync`, { method: 'POST', body: '{}' });
       toast(r.already_running ? '이미 수집하는 중입니다' : '수집을 시작했습니다');
       openRunLog(c, r.run_id);
-    } catch (e) { toast('실패 — ' + (e as Error).message, true); }
+    } catch (e) { toast('수집을 시작하지 못했습니다. ' + (e as Error).message, true); }
   });
   const edit = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: editingId === c.id ? '닫기' : '설정', 'aria-expanded': String(editingId === c.id) });
   edit.addEventListener('click', () => { editingId = editingId === c.id ? null : c.id; creatingPreset = null; choosingPreset = false; reload(); });
@@ -270,23 +271,23 @@ function collectorRow(c: any, all: any[], presets: any[], reload: () => void, ca
  */
 function tokenlessIssue(c: any, all: any[], canEdit: boolean, reload: () => void): HTMLElement {
   const app = connectAppOf(c.preset_key);
-  if (!app) return el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { text: '접속 토큰이 없어 수집할 수 없습니다 — [설정]에서 넣어 주세요.' }));
+  if (!app) return el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { text: '접속 토큰이 없어 수집할 수 없습니다. [설정]에서 넣어 주세요.' }));
   const takers = all.filter((x) => x.id !== c.id && x.preset_key === c.preset_key && isLivMade(x));
   if (takers.length) {
     const on = takers.filter((x) => x.enabled);
     const names = (on.length ? on : takers).map((x) => `«${x.label || x.key}»`).join(', ');
     const text = on.length
-      ? `쓰지 않는 칸입니다 — 이 앱은 [가져오기]에서 연결한 ${names} 수집기가 토큰 없이 모으고 있습니다. 지워도 됩니다.`
-      : `쓰지 않는 칸입니다 — 이 앱은 [가져오기]에서 연결한 ${names} 수집기가 맡습니다(지금은 꺼져 있습니다). 토큰을 넣지 않아도 됩니다.`;
+      ? `지금 쓰지 않는 수집기입니다. [가져오기]에서 연결한 ${names} 수집기가 토큰 없이 모으고 있습니다. 지워도 됩니다.`
+      : `지금 쓰지 않는 수집기입니다. [가져오기]에서 연결한 ${names} 수집기가 맡습니다(지금은 꺼져 있습니다). 토큰을 입력하지 않아도 됩니다.`;
     const box = el('div', { class: 'cxc-issue is-quiet' }, infoIcon(), el('span', { text }));
     if (canEdit) box.append(removeUnusedBtn(c, reload));
     return box;
   }
   const how = TOKEN_APPS.has(app)
-    ? '토큰을 손으로 넣지 않아도 됩니다 — [가져오기]에서 연결하면 도우미가 토큰을 대신 만들어 넣고 리브가 수집기를 만들어 둡니다.'
-    : '토큰을 넣지 않아도 됩니다 — [가져오기]에서 이 앱을 연결하면 리브가 수집기를 만들어 모읍니다.';
+    ? '토큰을 직접 입력하지 않아도 됩니다. [가져오기]에서 연결하면 AI가 토큰을 만들어 입력하고 리브가 수집기를 만듭니다.'
+    : '토큰을 입력하지 않아도 됩니다. [가져오기]에서 이 앱을 연결하면 리브가 수집기를 만들어 모읍니다.';
   return el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { text: how }),
-    el('a', { class: 'btn-text', href: connectHref(c.preset_key), text: '가져오기에서 연결 →' }));
+    el('a', { class: 'btn-text', href: connectHref(c.preset_key), text: '가져오기에서 연결' }));
 }
 
 /** 쓰지 않는 칸 지우기(#6533) — 편집기의 [이 수집기 삭제] 와 같은 확인 창 · 같은 길. */
@@ -300,7 +301,7 @@ function removeUnusedBtn(c: any, reload: () => void): HTMLButtonElement {
     });
     if (!ok) return;
     try { await api(`/api/ui/org/collectors/${c.id}/remove`, { method: 'POST', body: '{}' }); toast('지웠습니다'); reload(); }
-    catch (e) { toast((e as Error).message, true); }
+    catch (e) { toast('수집기를 삭제하지 못했습니다. ' + (e as Error).message, true); }
   });
   return b;
 }
@@ -326,7 +327,7 @@ function presetChooser(presets: any[], reload: () => void) {
       b.append(tile,
         el('span', { class: 'cxc-preset-x' },
           el('span', { class: 'cxc-preset-t', text: p.label }),
-          el('span', { class: 'cxc-preset-d', text: p.description || driverHint(p.driver) || '토큰을 넣어 직접 붙입니다' })));
+          el('span', { class: 'cxc-preset-d', text: p.description || driverHint(p.driver) || '토큰을 입력해 직접 연결합니다' })));
       b.addEventListener('click', () => { creatingPreset = p.key; choosingPreset = false; reload(); });
       g.append(b);
     }
@@ -337,20 +338,20 @@ function presetChooser(presets: any[], reload: () => void) {
   cancel.addEventListener('click', () => { choosingPreset = false; reload(); });
   card.append(el('div', { class: 'cxc-chooser-head' },
     el('div', {}, el('b', { class: 'cxc-chooser-t', text: '어느 앱의 수집기를 만들까요?' }),
-      el('p', { class: 'cxc-lead' }, ...uiText('이미 [가져오기]에서 연결한 앱이라면 거기서 「자료 가져오기」를 켜는 쪽이 쉽습니다 — 토큰 없이 리브가 만들어 둡니다.'))),
+      el('p', { class: 'cxc-lead' }, ...uiText('이미 [가져오기]에서 연결한 앱이면 거기서 「자료 가져오기」를 켜세요. 토큰 없이 리브가 수집기를 만듭니다.'))),
     cancel));
   if (builtin.length) card.append(el('p', { class: 'cxc-sub', text: '기본 제공' }), grid(builtin));
   if (custom.length) card.append(el('p', { class: 'cxc-sub', text: '직접 정의한 방식' }), grid(custom));
   card.append(el('p', { class: 'cxc-foot' },
     el('span', { text: '찾는 앱이 없나요? ' }),
-    el('a', { href: '#/context/sources/presets', text: '사내 API·RSS·웹훅을 코드 없이 새 방식으로 정의 →' })));
+    el('a', { href: '#/context/sources/presets', text: '사내 API, RSS, 웹훅을 코드 없이 새 방식으로 정의' })));
   return card;
 }
 
 function driverHint(driver: string): string {
   return driver === 'http' ? '사내 API 를 직접 정의한 방식'
     : driver === 'rss' ? 'RSS·Atom 피드'
-    : driver === 'webhook' ? '외부에서 밀어 넣는 방식'
+    : driver === 'webhook' ? '외부에서 라이블리로 보내는 방식'
     : driver === 'clone' ? '기본 제공을 변형한 템플릿' : '';
 }
 
@@ -369,20 +370,20 @@ const SCOPE_KEYS = new Set([
 
 /** 기본 설정 칸의 사람 말 — 서버 힌트는 개발자용으로 길다(노션 루트 페이지 힌트 90자). 기본 칸에는 이름·자리표시자를 짧게 다시 쓴다. */
 const FRIENDLY: Record<string, { label?: string; ph?: string; hint?: string }> = {
-  channels: { label: '모을 채널', ph: '비우면 전체 — 채널 이름을 쉼표로 구분', },
+  channels: { label: '모을 채널', ph: '채널 이름을 쉼표로 구분. 비우면 전체', },
   noise_exclude: { label: '빼는 채널', ph: '예: alerts, monitoring' },
   root_pages: { label: '모을 페이지', ph: '비우면 연결할 때 고른 페이지 전부', hint: '여기 적은 페이지와 그 아래 페이지만 모읍니다.' },
   exclude_pages: { label: '빼는 페이지', ph: '비우면 없음', hint: '여기 적은 페이지와 그 아래는 모으지 않습니다.' },
   include_list_ids: { label: '모을 리스트', ph: '비우면 전체' },
   exclude_list_ids: { label: '빼는 리스트', ph: '비우면 없음' },
-  repos: { label: '저장소', ph: 'owner/repo 또는 주소 — 여러 개면 공백으로 구분' },
-  projects: { label: '프로젝트', ph: 'group/project 또는 주소 — 여러 개면 공백으로 구분' },
-  teams: { label: '팀', ph: '비우면 워크스페이스 전체 — 팀 키를 공백으로 구분' },
-  file_keys: { label: '파일', ph: '피그마 파일 주소를 그대로 붙여넣기 — 여러 개면 공백으로 구분' },
+  repos: { label: '저장소', ph: 'owner/repo 또는 주소. 여러 개면 공백으로 구분' },
+  projects: { label: '프로젝트', ph: 'group/project 또는 주소. 여러 개면 공백으로 구분' },
+  teams: { label: '팀', ph: '팀 키를 공백으로 구분. 비우면 워크스페이스 전체' },
+  file_keys: { label: '파일', ph: '피그마 파일 주소를 그대로 붙여넣기. 여러 개면 공백으로 구분' },
   team_ids: { label: '팀', ph: 'figma.com/files/team/<여기>/… 주소의 팀 id' },
-  exclude_files: { label: '빼는 파일', ph: '이름에 이 말이 들어간 파일은 건너뜀 — 예: archive' },
-  folders: { label: '모을 폴더', ph: '비우면 드라이브 전체 — 폴더 id 를 쉼표로 구분' },
-  query: { label: '검색 조건', ph: '비우면 전체 — Gmail 검색식 그대로(예: -from:noreply)' },
+  exclude_files: { label: '빼는 파일', ph: '이름에 이 말이 있는 파일은 건너뜀 (예: archive)' },
+  folders: { label: '모을 폴더', ph: '폴더 ID를 쉼표로 구분. 비우면 드라이브 전체' },
+  query: { label: '검색 조건', ph: 'Gmail 검색식 그대로(예: -from:noreply). 비우면 전체' },
 };
 
 /** 기본 설정에 보일 칸인가. 나머지는 전부 고급 설정으로 — 리브가 정해 둔 값을 굳이 보여 주지 않는다. */
@@ -409,7 +410,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
     hint ? el('p', { class: 'cxc-hint', text: hint }) : null);
 
   const labelIn = el('input', { type: 'text', class: 'cxc-in', value: c?.label ?? '',
-    placeholder: isNew ? `${preset.label} — 예: 제품팀 채널` : '' }) as HTMLInputElement;
+    placeholder: isNew ? `${preset.label} (예: 제품팀 채널)` : '' }) as HTMLInputElement;
   const keyIn = el('input', { type: 'text', class: 'cxc-in', value: c?.key ?? '',
     placeholder: '비우면 자동으로 만듭니다', ...(isNew ? {} : { disabled: true }) }) as HTMLInputElement;
   const enabledChk = el('input', { type: 'checkbox' }) as HTMLInputElement;
@@ -426,7 +427,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
       type: 'text', class: 'cxc-in',
       value: f.secret ? '' : (c?.config?.[f.key] ?? ''),
       // 고급 칸은 힌트가 아래에 서므로 자리표시자를 비운다(같은 문장이 칸 안팎에 두 번 서지 않게).
-      placeholder: f.secret ? (isSet ? '● 설정됨 — 바꿀 때만 입력' : (f.hint || '')) : basic ? (fr.ph ?? f.hint ?? '') : '',
+      placeholder: f.secret ? (isSet ? '설정됨. 바꿀 때만 입력하세요' : (f.hint || '')) : basic ? (fr.ph ?? f.hint ?? '') : '',
       ...(f.secret ? { class: 'cxc-in secret-input', autocomplete: 'off', spellcheck: 'false' } : {}),
     }) as HTMLInputElement;
     inputs[f.key] = { el: inp, secret: !!f.secret };
@@ -448,14 +449,14 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
 
   // 산출 정책(T3) — 고급. 기본값이면 사람이 알 필요가 없다.
   const outSel = el('select', { class: 'cxc-in' }) as HTMLSelectElement;
-  outSel.append(el('option', { value: 'preset', text: '기본 — 이 앱에 맞는 방식으로(리브가 정합니다)' }));
-  outSel.append(el('option', { value: 'source', text: '자료로 저장 — 증류할 때 골라 지식으로' }));
-  outSel.append(el('option', { value: 'knowledge', text: '지식 직행 — 가져오는 즉시 지식으로' }));
-  outSel.append(el('option', { value: 'both', text: '둘 다 — 원문을 남기면서 지식도' }));
+  outSel.append(el('option', { value: 'preset', text: '기본. 이 앱에 맞는 방식으로 리브가 정합니다' }));
+  outSel.append(el('option', { value: 'source', text: '자료로 저장. 증류할 때 골라 지식으로 만듭니다' }));
+  outSel.append(el('option', { value: 'knowledge', text: '바로 지식으로. 가져오는 즉시 지식이 됩니다' }));
+  outSel.append(el('option', { value: 'both', text: '둘 다. 원문을 남기고 지식도 만듭니다' }));
   outSel.value = c?.output_mode ?? 'preset';
   const catIn = el('input', { type: 'text', class: 'cxc-in',
     value: (c?.output_config?.target_category as string) ?? '', placeholder: '비우면 카테고리 붙이기 업무가 정합니다' }) as HTMLInputElement;
-  const catField = F('지식 분류 고정', '지식 직행일 때, 만들어진 지식을 항상 이 분류에 넣습니다.', catIn);
+  const catField = F('지식 분류 고정', '바로 지식으로 만들 때, 만들어진 지식을 항상 이 카테고리로 분류합니다.', catIn);
   const syncCatVis = () => { catField.hidden = outSel.value !== 'knowledge' && outSel.value !== 'both'; };
   outSel.addEventListener('change', syncCatVis); syncCatVis();
 
@@ -463,14 +464,14 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
 
   // ── 머리 — 무엇의 설정인가 + (리브가 만든 것이면) 어디서 왔는지. ──
   box.append(el('div', { class: 'cxc-ed-head' },
-    el('span', { class: 'cxc-ed-tt' }, el('b', { class: 'cxc-ed-t', text: isNew ? `새 수집기 — ${preset.label}` : '수집기 설정' }),
+    el('span', { class: 'cxc-ed-tt' }, el('b', { class: 'cxc-ed-t', text: isNew ? `새 수집기: ${preset.label}` : '수집기 설정' }),
       liv ? livMark('외부 앱을 연결할 때 리브가 자동으로 만들었습니다') : null)));
   if (liv) {
     box.append(el('div', { class: 'cxc-note' },
       livIcon('cxc-ic'),
       el('div', {},
-        el('p', {}, ...uiText(`리브가 [가져오기 ▸ ${preset.label}]에서 연결할 때 자동으로 만든 수집기입니다. 계정과 토큰은 그 연결을 그대로 쓰므로 여기서 넣을 것이 없습니다.`)),
-        el('a', { class: 'btn btn-ghost btn-sm', href: connectHref(c.preset_key), text: '연결 관리 →' }))));
+        el('p', {}, ...uiText(`리브가 [가져오기]에서 ${preset.label}을(를) 연결할 때 자동으로 만든 수집기입니다. 계정과 토큰은 그 연결을 그대로 쓰므로 여기서 입력할 것이 없습니다.`)),
+        el('a', { class: 'btn btn-ghost btn-sm', href: connectHref(c.preset_key), text: '연결 관리' }))));
   } else {
     //  (#6533) [가져오기]에 있는 앱이면 토큰보다 그 길을 먼저 말한다 — 이 칸은 토큰을 손으로 넣을 때만 쓴다.
     //   토큰이 필요한 앱도 가져오기에서는 도우미가 그 서비스 화면에서 대신 만들어 넣는다.
@@ -480,9 +481,9 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
         livIcon('cxc-ic'),
         el('div', {},
           el('p', {}, ...uiText(TOKEN_APPS.has(app)
-            ? '토큰을 손으로 넣지 않아도 됩니다 — [가져오기]에서 연결하면 도우미가 토큰을 대신 만들어 넣고 리브가 수집기를 만들어 둡니다. 여기서는 토큰을 직접 넣을 때만 씁니다.'
-            : '토큰 없이 붙이는 길이 있습니다 — [가져오기]에서 이 앱을 연결하면 리브가 수집기를 만들어 둡니다. 여기서는 토큰을 직접 넣을 때만 씁니다.')),
-          el('a', { class: 'btn btn-ghost btn-sm', href: connectHref(preset.key), text: '가져오기에서 연결 →' }))));
+            ? '토큰을 직접 입력하지 않아도 됩니다. [가져오기]에서 연결하면 AI가 토큰을 만들어 입력하고 리브가 수집기를 만듭니다. 여기는 토큰을 직접 입력할 때만 씁니다.'
+            : '토큰 없이 연결할 수 있습니다. [가져오기]에서 이 앱을 연결하면 리브가 수집기를 만듭니다. 여기는 토큰을 직접 입력할 때만 씁니다.')),
+          el('a', { class: 'btn btn-ghost btn-sm', href: connectHref(preset.key), text: '가져오기에서 연결' }))));
     }
   }
   if (!liv && preset.guide?.steps?.length) {
@@ -496,7 +497,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
     for (const st of preset.guide.steps) ol.append(el('li', { text: st }));
     guideEl.append(ol);
     if (preset.guide.url) {
-      guideEl.append(el('p', {}, el('a', { class: 'btn btn-ghost btn-sm', href: preset.guide.url, target: '_blank', rel: 'noopener noreferrer', text: '발급 페이지 열기 ↗' })));
+      guideEl.append(el('p', {}, el('a', { class: 'btn btn-ghost btn-sm', href: preset.guide.url, target: '_blank', rel: 'noopener noreferrer', glyph: '발급 페이지 열기 ↗' })));
     }
     box.append(guideEl);
   }
@@ -507,17 +508,17 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
     F('이름', null, labelIn),
     ...basicEls,
     F('얼마나 자주', '자주 가져올수록 최신이지만 외부 서비스 호출도 늘어납니다.', intervalSel),
-    isNew ? el('label', { class: 'cxc-check' }, enabledChk, ' 만들자마자 켜기 — 위 주기로 자동 수집합니다') : null);
+    isNew ? el('label', { class: 'cxc-check' }, enabledChk, ' 만들고 바로 켜기. 위 주기로 자동 수집합니다') : null);
   box.append(basic);
 
   // ── 고급 설정 — 접힘. 리브가 정해 둔 것들. ──
   const adv = el('details', { class: 'cxc-adv' },
     el('summary', {},
       el('span', { class: 'cxc-adv-t', text: '고급 설정' }),
-      el('span', { class: 'cxc-adv-d', text: liv ? '리브가 알맞게 정해 두었습니다 — 보통은 바꿀 일이 없습니다.' : '보통은 바꿀 일이 없습니다.' })));
+      el('span', { class: 'cxc-adv-d', text: liv ? '리브가 알맞게 정해 두었습니다. 보통은 바꾸지 않아도 됩니다.' : '보통은 바꿀 일이 없습니다.' })));
   const advBody = el('div', { class: 'cxc-adv-body' },
     ...advEls,
-    F('수집 결과', '가져온 내용을 자료로 쌓을지, 바로 지식으로 만들지 정합니다.', outSel),
+    F('수집 결과', '가져온 내용을 자료로 저장할지, 바로 지식으로 만들지 정합니다.', outSel),
     catField,
     F('식별자', isNew ? '영문·숫자 슬러그. 비우면 자동으로 만듭니다.' : '만든 뒤에는 바꾸지 않습니다.', keyIn),
     F('메모', null, noteIn));
@@ -536,7 +537,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
     //  리브가 만든 수집기는 토큰이 금고에 있으므로 시크릿 필수 검사를 건너뛴다(칸이 고급에 접혀 있고 비어 있는 게 정상).
     const missing = liv ? [] : (preset.fields || []).filter((f: any) =>
       f.required && !(f.secret ? (secrets[f.key] || c?.secretsSet?.[f.key]) : config[f.key]));
-    if (missing.length) { toast(`${missing.map((f: any) => f.label || f.key).join(', ')} 을(를) 입력하세요`, true); adv.open = true; return; }
+    if (missing.length) { toast(`입력하지 않은 항목이 있습니다. ${missing.map((f: any) => f.label || f.key).join(', ')}`, true); adv.open = true; return; }
 
     saveBtn.disabled = true; saveBtn.textContent = '저장 중…';
     try {
@@ -553,7 +554,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
       }) });
       toast(isNew ? '수집기를 만들었습니다' : '저장했습니다');
       editingId = null; creatingPreset = null; reload();
-    } catch (e) { toast('실패 — ' + (e as Error).message, true); saveBtn.disabled = false; saveBtn.textContent = isNew ? '수집기 만들기' : '저장'; }
+    } catch (e) { toast('저장하지 못했습니다. ' + (e as Error).message, true); saveBtn.disabled = false; saveBtn.textContent = isNew ? '수집기 만들기' : '저장'; }
   });
   const cancelBtn = el('button', { class: 'btn-text', type: 'button', text: isNew ? '취소' : '닫기' });
   cancelBtn.addEventListener('click', () => { editingId = null; creatingPreset = null; reload(); });
@@ -578,7 +579,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
       });
       if (!ok) return;
       try { await api(`/api/ui/org/collectors/${c.id}/remove`, { method: 'POST', body: '{}' }); toast('삭제했습니다'); editingId = null; reload(); }
-      catch (e) { toast((e as Error).message, true); }
+      catch (e) { toast('수집기를 삭제하지 못했습니다. ' + (e as Error).message, true); }
     });
     foot.append(del);
   }
@@ -643,13 +644,13 @@ function pickChips(c: any, f: any, inp: HTMLInputElement, emptyText: string, nou
     if (!list.length) { chips.append(el('span', { class: 'cxc-pchips-empty', text: emptyText || '비어 있음' })); return; }
     for (const [i, id] of list.entries()) {
       const label = names.get(normId(id));
-      const rm = el('button', { class: 'cxc-pchip-x', type: 'button', 'aria-label': (label || '이 항목') + ' 빼기', text: '×' });
+      const rm = el('button', { class: 'cxc-pchip-x', type: 'button', 'aria-label': (label || '이 항목') + ' 빼기', glyph: '×' });
       rm.addEventListener('click', () => {
         inp.value = ids().filter((x) => x !== id).join(',');
         inp.dispatchEvent(new Event('input', { bubbles: true }));
         paint();
       });
-      chips.append(el('span', { class: 'cxc-pchip' + (label ? '' : ' is-raw'), title: label ? id : '이름을 찾지 못했습니다 — ' + id },
+      chips.append(el('span', { class: 'cxc-pchip' + (label ? '' : ' is-raw'), title: label ? id : '이름을 찾지 못했습니다. ' + id },
         el('span', { class: 'cxc-pchip-t', text: label || shortId(id, i) }), rm));
     }
   };
@@ -657,7 +658,7 @@ function pickChips(c: any, f: any, inp: HTMLInputElement, emptyText: string, nou
   void discoverOptions(c).then((fields) => {
     for (const o of ((fields && fields[f.key]) || [])) names.set(normId(o.id), o.label);
     if (!fields && ids().length) {
-      why.textContent = `${c.preset_label || '외부 앱'}에서 ${noun} 이름을 불러오지 못해 번호로 보입니다 — 연결이 끊겼을 수 있습니다. 위 [연결 관리]에서 확인하세요.`;
+      why.textContent = `${c.preset_label || '외부 앱'}에서 ${noun} 이름을 불러오지 못해 번호로 보입니다. 연결이 끊겼을 수 있습니다. 위 [연결 관리]에서 확인하세요.`;
       why.hidden = false;
     }
     paint();
@@ -677,11 +678,11 @@ function pickChips(c: any, f: any, inp: HTMLInputElement, emptyText: string, nou
 // ── 보조 오버레이 ──────────────────────────────────────────────────────────
 async function openScopePicker(c: any, f: any, inp: HTMLInputElement, onApply?: (picked: Array<{ id: string; label: string }>) => void) {
   const box = el('div', {}, el('p', { class: 'admin-hint', text: '목록을 불러오는 중…' }));
-  const back = overlay(`${f.label || f.key} — 목록에서 고르기`, box);
+  const back = overlay(`${f.label || f.key}: 목록에서 고르기`, box);
   try {
     const r = await api(`/api/ui/org/collectors/${c.id}/discover`, { method: 'POST', body: '{}' });
     const opts: any[] = (r.fields && r.fields[f.key]) || [];
-    if (!opts.length) { box.replaceChildren(el('p', { class: 'admin-hint', text: r.note || '고를 항목이 없습니다 — 직접 입력하세요.' })); return; }
+    if (!opts.length) { box.replaceChildren(el('p', { class: 'admin-hint', text: r.note || '고를 항목이 없습니다. 직접 입력하세요.' })); return; }
     const selected = new Set(String(inp.value || '').split(',').map(normId).filter(Boolean));
     const checks = new Map<string, HTMLInputElement>();
     const rows = opts.map((o) => {
@@ -696,7 +697,7 @@ async function openScopePicker(c: any, f: any, inp: HTMLInputElement, onApply?: 
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       onApply?.(opts.filter((o) => checks.get(o.id)?.checked).map((o) => ({ id: String(o.id), label: String(o.label) })));
       back.remove();
-      toast('골랐습니다 — [저장]을 눌러야 반영됩니다');
+      toast('골랐습니다. [저장]을 눌러야 반영됩니다');
     });
     box.replaceChildren(el('div', { class: 'ctx-pick-list' }, ...rows), el('div', { class: 'ctx-actions' }, apply));
   } catch (e) { box.replaceChildren(el('p', { class: 'admin-hint', text: '조회 실패: ' + (e as Error).message })); }
@@ -704,10 +705,10 @@ async function openScopePicker(c: any, f: any, inp: HTMLInputElement, onApply?: 
 
 async function openPreview(c: any) {
   const box = el('div', {}, el('p', { class: 'admin-hint', text: '실제로 한 번 호출해 보는 중…' }));
-  overlay(`미리 보기 — ${c.label || c.key}`, box);
+  overlay(`미리 보기: ${c.label || c.key}`, box);
   try {
     const r = await api(`/api/ui/org/collectors/${c.id}/preview`, { method: 'POST', body: '{}' });
-    if (!r.ok) { box.replaceChildren(el('p', { class: 'admin-hint', text: '가져오지 못했습니다 — ' + (r.error || '알 수 없는 오류') })); return; }
+    if (!r.ok) { box.replaceChildren(el('p', { class: 'admin-hint', text: '가져오지 못했습니다. ' + (r.error || '알 수 없는 오류') })); return; }
     const sample: any[] = r.sample || [];
     if (!sample.length) {
       // ⚠ 0건의 원인을 **단정하지 않는다.** 예전엔 "설정(범위·필드 매핑)을 확인하세요"라고 못박았는데,
@@ -725,7 +726,7 @@ async function openPreview(c: any) {
         s.body_preview ? el('div', { class: 'ctx-preview-b', text: s.body_preview }) : null));
     }
     box.replaceChildren(
-      el('p', { class: 'admin-hint', text: `이 설정으로 지금 이런 것들이 들어옵니다(샘플 ${sample.length}건 — 저장하지 않았습니다).` }),
+      el('p', { class: 'admin-hint', text: `이 설정으로 지금 들어오는 내용입니다(예시 ${sample.length}건, 저장하지 않았습니다).` }),
       list);
   } catch (e) { box.replaceChildren(el('p', { class: 'admin-hint', text: '실패: ' + (e as Error).message })); }
 }
@@ -734,7 +735,7 @@ async function openPreview(c: any) {
 async function openRunLog(c: any, runId: number) {
   const status = el('div', { class: 'admin-hint', text: '불러오는 중…' });
   const pre = el('pre', { class: 'run-log' });
-  const back = overlay(`수집 로그 — ${c.label || c.key}`, status, pre);
+  const back = overlay(`수집 기록: ${c.label || c.key}`, status, pre);
   let offset = 0, timer: any = null;
   const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
   const tick = async () => {
@@ -744,7 +745,7 @@ async function openRunLog(c: any, runId: number) {
       if (r.log_chunk) pre.append(document.createTextNode(r.log_chunk));
       if (r.next_offset != null) offset = r.next_offset;
       pre.scrollTop = pre.scrollHeight;
-      status.textContent = (r.status === 'ok' ? '성공' : r.status === 'running' ? '진행 중 — 자동 갱신' : r.status === 'canceled' ? '중지됨' : '실패')
+      status.textContent = (r.status === 'ok' ? '성공' : r.status === 'running' ? '진행 중(자동으로 새로 고침)' : r.status === 'canceled' ? '중지됨' : '실패')
         + ` · ${r.mode === 'full' ? '전체' : '증분'}`;
       if (r.status !== 'running') stop();
     } catch (e) { status.textContent = '로그를 불러오지 못했습니다: ' + (e as Error).message; stop(); }

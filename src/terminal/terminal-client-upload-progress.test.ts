@@ -315,12 +315,12 @@ t("U6 경계 숫자·문장 — 신고 파일 크기 · 단위 경계 · 다 보
   const job = (state: string, extra: Record<string, unknown> = {}): any => ({ id: 1, key: "k", dir: "uploads", name: "a", reserved: true, size: 100, loaded: 0, state, error: "", note: "", ...extra });
   const texts = [
     q.upStatusText(job("wait")), q.upStatusText(job("send", { loaded: 40 })), q.upStatusText(job("send", { loaded: 100 })),
-    q.upStatusText(job("done")), q.upStatusText(job("done", { note: "경로를 입력창에 넣었어요." })),
+    q.upStatusText(job("done")), q.upStatusText(job("done", { note: "경로를 입력창에 넣었습니다." })),
     q.upStatusText(job("fail", { error: "파일이 너무 큽니다(1GB 초과)" })), q.upStatusText(job("fail")), q.upStatusText(job("cancel")),
   ];
-  for (const s of texts) assert.match(s, /(요\.|다\(1GB 초과\))$/, `어미로 끝나지 않은 문장: ${s}`);
-  assert.equal(texts[1], "100B 중 40B를 올렸어요.");
-  assert.equal(texts[2], "다 보냈어요. 저장을 마치는 중이에요.", "다 보냈으면 서버 저장을 기다린다고 말한다");
+  for (const s of texts) assert.match(s, /[다요](\(1GB 초과\))?\.$/, `어미로 끝나지 않은 문장: ${s}`);
+  assert.equal(texts[1], "100B 중 40B를 올렸습니다.");
+  assert.equal(texts[2], "다 보냈습니다. 저장을 마치는 중입니다.", "다 보냈으면 서버 저장을 기다린다고 말한다");
 });
 
 t("U7 클립보드 이름 — 브라우저가 붙인 이름만 바꾼다(사람이 지은 이름은 그대로) · 시각이 밀리초까지", async () => {
@@ -389,7 +389,7 @@ t("P2 진행률 — 보낸 바이트가 오면 퍼센트·막대·«N 중 M를 �
   assert.equal(part(row, "upq-pct").textContent, "50%");
   assert.equal(part(row, "upq-bar").attrs["aria-valuenow"], "50");
   assert.equal(part(row, "upq-bar").children[0].style.width, "50%");
-  assert.equal(part(row, "upq-sub").textContent, "245.7MB 중 122.8MB를 올렸어요.");
+  assert.equal(part(row, "upq-sub").textContent, "245.7MB 중 122.8MB를 올렸습니다.");
 });
 t("P3 경계 — 크기만큼 다 보냈는데 서버 답이 오기 전엔 «저장을 마치는 중» 이고 [취소]를 감춘다(멈춰도 파일이 남을 수 있는 구간)", async () => {
   const h = await makeCtx();
@@ -399,7 +399,7 @@ t("P3 경계 — 크기만큼 다 보냈는데 서버 답이 오기 전엔 «저
   h.xhrs[0].progress(257_607_548);
   const [row] = rows(h);
   assert.equal(part(row, "upq-pct").textContent, "100%");
-  assert.equal(part(row, "upq-sub").textContent, "다 보냈어요. 저장을 마치는 중이에요.");
+  assert.equal(part(row, "upq-sub").textContent, "다 보냈습니다. 저장을 마치는 중입니다.");
   assert.equal(btnOf(row).hidden, true);
   assert.equal(pathsSent(h).length, 0, "서버 답 전엔 경로를 넣지 않는다");
 });
@@ -442,7 +442,7 @@ t("P5 ★신고 — 올리는 중 같은 파일을 다시 놓으면 다시 올�
   dropOnTerm(h, [REC()]);   // 같은 파일(이름·크기·수정 시각)을 다시 놓았다 — 브라우저는 새 File 객체를 준다
   await tick(30);
   assert.equal(h.puts().length, 1, `두 번째 업로드가 나갔다: ${JSON.stringify(h.puts())}`);
-  assert.ok(h.toasts().some((s) => /이미 올리고 있는 파일이에요/.test(s) && s.includes(REC_NAME)), `알림: ${JSON.stringify(h.toasts())}`);
+  assert.ok(h.toasts().some((s) => /이미 올리고 있는 파일입니다/.test(s) && s.includes(REC_NAME)), `알림: ${JSON.stringify(h.toasts())}`);
   assert.equal(rows(h).length, 1, "줄도 하나");
   assert.equal(rows(h)[0].cls.has("upq-flash"), true, "이미 올라가는 줄을 짚어 준다");
   h.xhrs[0].respond(200, { path: "/w/uploads/" + REC_NAME });
@@ -483,8 +483,8 @@ t("P7 [취소] — 보내던 요청을 끊고 줄을 걷는다 · 경로 0 · �
   assert.equal(h.xhrs[0].aborted, true, "요청을 끊는다");
   assert.equal(panel(h), null, "줄과 칸이 걷힌다");
   assert.equal(pathsSent(h).length, 0);
-  assert.ok(h.toasts().some((s) => /취소했어요/.test(s)), "취소했다고 알린다");
-  assert.ok(!h.toasts().some((s) => /못했어요|실패/.test(s)), "실패로 말하지 않는다");
+  assert.ok(h.toasts().some((s) => /취소했습니다/.test(s)), "취소했다고 알린다");
+  assert.ok(!h.toasts().some((s) => /못했(어요|습니다)|실패/.test(s)), "실패로 말하지 않는다");
   assert.equal(guards(h), 0, "창 닫기 경고를 거둔다");
 });
 t("P8 서버가 거절하면(413) — 이유와 함께 줄이 남는다(저절로 걷히지 않는다) · [닫기]로 걷힌다 · 경로 0", async () => {
@@ -495,7 +495,7 @@ t("P8 서버가 거절하면(413) — 이유와 함께 줄이 남는다(저절�
   h.xhrs[0].respond(413, { error: "파일이 너무 큽니다(1GB 초과)" });
   await until(() => !!rows(h)[0] && rows(h)[0].attrs["data-state"] === "fail", "실패 줄");
   const [row] = rows(h);
-  assert.equal(part(row, "upq-sub").textContent, "올리지 못했어요. 파일이 너무 큽니다(1GB 초과)");
+  assert.equal(part(row, "upq-sub").textContent, "올리지 못했습니다. 파일이 너무 큽니다(1GB 초과).");
   await tick(120);   // 시간이 지나도
   assert.equal(rows(h).length, 1, "실패 줄은 사람이 닫을 때까지 남는다");
   assert.equal(btnOf(row).textContent, "닫기");
@@ -504,7 +504,7 @@ t("P8 서버가 거절하면(413) — 이유와 함께 줄이 남는다(저절�
   assert.equal(pathsSent(h).length, 0);
   assert.equal(guards(h), 0);
 });
-t("P9 네트워크가 끊기면 «네트워크 연결이 끊겼어요.» · 본문 없는 403 은 막은 곳(보안 프로그램)을 짚는다 · 앞 파일이 실패해도 다음은 간다", async () => {
+t("P9 네트워크가 끊기면 «네트워크 연결이 끊겼습니다.» · 본문 없는 403 은 막은 곳(보안 프로그램)을 짚는다 · 앞 파일이 실패해도 다음은 간다", async () => {
   const h = await makeCtx();
   h.mod.setupTermDrop();
   dropOnTerm(h, [file("a.mp4", 10, 1), file("b.mp4", 10, 2)]);
@@ -513,8 +513,8 @@ t("P9 네트워크가 끊기면 «네트워크 연결이 끊겼어요.» · 본�
   await until(() => h.xhrs.length === 2, "둘째 XHR");
   h.xhrs[1].respond(403, null);
   await until(() => rows(h).length === 2 && rows(h).every((r) => r.attrs["data-state"] === "fail"), "두 줄 다 실패");
-  assert.equal(part(rows(h)[0], "upq-sub").textContent, "올리지 못했어요. 네트워크 연결이 끊겼어요.");
-  assert.match(part(rows(h)[1], "upq-sub").textContent, /오류를 돌려줬어요\(403\)\..*보안 프로그램/);
+  assert.equal(part(rows(h)[0], "upq-sub").textContent, "올리지 못했습니다. 네트워크 연결이 끊겼습니다.");
+  assert.match(part(rows(h)[1], "upq-sub").textContent, /서버 오류로 올리지 못했습니다\(403\)\..*보안 프로그램/);
 });
 t("P10 창 닫기 경고 — 올리는 동안 beforeunload 를 하나만 걸고(부르면 막는다) 다 끝나면 뗀다", async () => {
   const h = await makeCtx();
@@ -550,7 +550,7 @@ t("P12 여러 파일을 한 번에 — 두 줄이 바로 뜨고(둘째는 «차�
   dropOnTerm(h, [file("1.png", 10, 1, "image/png"), file("2.png", 20, 2, "image/png")]);
   await until(() => h.xhrs.length === 1, "첫 XHR");
   assert.equal(rows(h).length, 2, "둘 다 바로 보인다");
-  assert.equal(part(rows(h)[1], "upq-sub").textContent, "차례를 기다리고 있어요.");
+  assert.equal(part(rows(h)[1], "upq-sub").textContent, "차례를 기다리고 있습니다.");
   assert.equal(btnOf(rows(h)[1]).textContent, "취소");
   await tick(20);
   assert.equal(h.xhrs.length, 1, "하나씩 보낸다");
@@ -704,8 +704,8 @@ t("N6 올리는 중 Enter — 맡아 두고 알린다 · 그 뒤 친 글은 줄 
   await until(() => h.xhrs.length === 1, "XHR");
   key(h, "봐줘"); key(h, "\r"); key(h, "다음"); key(h, "\x1b[I");
   assert.deepEqual(h.sent.slice(1), ["봐줘", "\x1b[I"], "Enter 와 뒤 글은 아직 · 저절로 나가는 초점 보고는 지난다");
-  assert.ok(h.toasts().some((s) => /다 올리면 바로 보낼게요/.test(s)));
-  assert.match(part(rows(h)[0], "upq-sub").textContent, /다 올리면 바로 보낼게요\.$/);
+  assert.ok(h.toasts().some((s) => /다 올리면 바로 보내겠습니다/.test(s)));
+  assert.match(part(rows(h)[0], "upq-sub").textContent, /다 올리면 바로 보내겠습니다\.$/);
   okAll(h, 0);
   await until(() => h.sent.length === 5, "보냄");
   assert.deepEqual(h.sent.slice(3), ["\r", "다음"]);
@@ -715,13 +715,27 @@ t("N6 올리는 중 Enter — 맡아 두고 알린다 · 그 뒤 친 글은 줄 
 });
 //  입력 줄이 놓인 자리(커서 줄)를 바꾼다 — 24줄 화면. 판은 창의 40..740 에 있다.
 let drawn: Array<() => void> = [];   // 화면에 글이 그려질 때를 듣는 것들
-const caretAt = (h: Harness, row: number, mdock: any = null): void => {
+const caretAt = (h: Harness, row: number, mdock: any = null, more: any = {}): void => {
   (h.zone as any).getBoundingClientRect = () => ({ top: 40, bottom: 740, height: 700, left: 0, right: 900, width: 900 });
   (globalThis as any).innerHeight = 800;
-  h.mod.__injectRefsForTest({ mdockEl: mdock, term: { cols: 80, rows: 24, onWriteParsed: (f: () => void) => { drawn.push(f); return { dispose: () => { drawn = drawn.filter((x) => x !== f); } }; }, textarea: new FakeNode("textarea"), modes: {}, buffer: { active: { type: "normal", length: 0, baseY: 0, cursorX: 0, cursorY: row, getLine: () => null } } } });
+  h.mod.__injectRefsForTest({ mdockEl: mdock, term: { cols: 80, rows: 24, onWriteParsed: (f: () => void) => { drawn.push(f); return { dispose: () => { drawn = drawn.filter((x) => x !== f); } }; }, textarea: new FakeNode("textarea"), modes: {}, buffer: { active: { type: "normal", length: 0, baseY: 0, cursorX: 0, cursorY: row, getLine: () => null } }, ...more } });
 };
+//  글이 있는 화면 — 80칸 24줄을 800x680 으로 그린다(한 줄 28.33px · 판 위쪽 50 에서 시작, 오른쪽 끝 890).
+const drawnScreen = (lines: string[], row: number, view = 0): any => {
+  const cell = (ch: string) => ({ getChars: () => ch, getWidth: () => 1, isBgDefault: () => true, isInverse: () => 0, isDim: () => 0 });
+  return {
+    element: { querySelector: () => ({ getBoundingClientRect: () => ({ top: 50, bottom: 730, height: 680, left: 90, right: 890, width: 800 }) }) },
+    buffer: { active: { type: "alternate", length: 24, baseY: view, viewportY: 0, cursorX: 2, cursorY: row, getLine: (y: number) => ({ getCell: (x: number) => cell((lines[y - view] || "")[x] || " ") }) } },
+  };
+};
+const RULE = "─".repeat(80);
+/** Claude Code 화면 — 입력칸(가로줄 두 개 사이)이 top 행의 가로줄에서 시작하고 글이 n 줄이다. */
+const claudeAt = (top: number, n = 1): string[] => { const l: string[] = []; l[top] = RULE; for (let i = 0; i < n; i++) l[top + 1 + i] = (i ? "  " : "❯ ") + "글"; l[top + 1 + n] = RULE; l[top + 2 + n] = "  ? for shortcuts"; return l; };
+const ruleY = (row: number): number => 50 + (row + .5) * 680 / 24;
+const toastBox = (h: Harness): FakeNode => h.body.children.filter((c: any) => c instanceof FakeNode && c.className !== "upq").at(-1) as FakeNode;
+const num = (style: any, key: string): number => Number((String(style).match(new RegExp("(?:^|;)" + key + ":(-?[0-9.]+)px")) || [])[1]);
 const lastToast = (h: Harness): string => { const n = h.body.children.filter((c: any) => c instanceof FakeNode && c.className !== "upq").at(-1); return String(n.attrs.style || n.style.cssText || ""); };
-t("V1 입력 줄이 아래에 있으면 칸과 알림은 위에 선다 — 치던 글을 덮지 않는다", async () => {
+t("V1 화면을 읽지 못하는데 입력 줄이 아래에 있으면 칸과 알림은 위에 선다 — 치던 글을 덮지 않는다", async () => {
   for (const row of [23, 12]) {
     const h = await warm(); caretAt(h, row);
     h.zone.fire("paste", pasteEv(clip()));
@@ -758,7 +772,44 @@ t("V3 못 올린 줄이 남은 동안 입력 줄이 내려오면 위로 비킨�
   assert.equal(panel(h)!.attrs["data-side"], "top", "다시 내려오지 않는다");
   btnOf(rows(h)[0]).fire("click", {});
   assert.equal(panel(h), null);
-  assert.equal(drawn.length, 0, "칸을 걷으면 듣기도 멈춘다");
+  toastBox(h).find((n) => n.className === "tnote-x")!.click();
+  assert.equal(drawn.length, 0, "칸과 알림을 걷으면 듣기도 멈춘다");
+});
+t("V4 입력칸이 있으면 칸과 알림은 그 위 가로줄 바로 위, 오른쪽 끝에 선다", async () => {
+  const h = await warm(); (globalThis as any).innerWidth = 1000; caretAt(h, 20, null, drawnScreen(claudeAt(19), 20));
+  h.zone.fire("paste", pasteEv(clip()));
+  await until(() => h.xhrs.length === 1, "XHR");
+  const p = panel(h)!; assert.equal(p.attrs["data-side"], "input");
+  assert.equal(num(p.attrs.style, "bottom"), 740 - ruleY(19) + 8); assert.equal(num(p.attrs.style, "right"), 10);
+  (p as any).getBoundingClientRect = () => ({ height: 80 });
+  key(h, "\r");
+  assert.equal(num(lastToast(h), "bottom"), 800 - ruleY(19) + 8 + 88, "올리는 칸 위에 선다"); assert.equal(num(lastToast(h), "right"), 110);
+  assert.match(lastToast(h), /--cut:-8px/, "가로줄 아래는 잘라 낸다"); assert.doesNotMatch(lastToast(h), /top:/);
+  okAll(h, 0); await until(() => !panel(h), "끝");
+});
+t("V5 떠 있는 동안 입력칸이 자라면 따라 올라간다 · 다시 그리는 사이 가로줄이 없는 것은 따르지 않는다", async () => {
+  drawn = [];
+  const h = await warm(); (globalThis as any).innerWidth = 1000; caretAt(h, 20, null, drawnScreen(claudeAt(19), 20));
+  h.zone.fire("paste", pasteEv(clip())); await until(() => h.xhrs.length === 1, "XHR"); key(h, "\r");
+  caretAt(h, 20, null, drawnScreen(claudeAt(15, 5), 20)); drawn[0]();
+  assert.equal(num(lastToast(h), "bottom"), 800 - ruleY(15) + 8); assert.equal(num(panel(h)!.attrs.style, "bottom"), 740 - ruleY(15) + 8);
+  caretAt(h, 23, null, drawnScreen([], 23)); drawn[0]();
+  assert.equal(num(lastToast(h), "bottom"), 800 - ruleY(15) + 8, "그대로 있는다");
+  okAll(h, 0); await until(() => !panel(h), "끝");
+});
+t("V6 입력칸 위에 자리가 없거나 지난 대화를 올려 보는 중이면 판 아래쪽이다 · 가로줄이 없는 앱은 글을 치는 첫 행 위다", async () => {
+  const place = async (lines: string[], row: number, view = 0, viewportY = 0): Promise<any> => {
+    const h = await warm(), scr = drawnScreen(lines, row, view); scr.buffer.active.viewportY = viewportY; (globalThis as any).innerWidth = 1000; caretAt(h, row, null, scr);
+    h.zone.fire("paste", pasteEv(clip())); await until(() => h.xhrs.length === 1, "XHR");
+    const at = { side: panel(h)!.attrs["data-side"], bottom: num(panel(h)!.attrs.style, "bottom") }; okAll(h, 0); await until(() => !panel(h), "끝"); return at;
+  };
+  assert.equal((await place(claudeAt(2), 3)).side, "bottom", "위에 두 줄뿐이다");
+  assert.equal((await place(claudeAt(19), 20, 30, 0)).side, "bottom", "30줄 위를 보고 있다");
+  assert.equal((await place(claudeAt(19), 20, 30, 30)).side, "input");
+  const codex: string[] = []; codex[18] = "› 첫 줄"; codex[19] = "  둘째 줄";
+  assert.deepEqual(await place(codex, 19), { side: "input", bottom: 740 - (50 + 18 * 680 / 24) + 8 }, "여러 줄이면 첫 줄 위");
+  assert.deepEqual(await place(["$ ls"], 23), { side: "input", bottom: 740 - (50 + 23 * 680 / 24) + 8 }, "셸은 커서 줄 위");
+  assert.equal((await place(["$ "], 0)).side, "bottom", "막 연 셸");
 });
 t("N7 경계 — 올리기가 끝난 뒤 · 경로를 먼저 넣지 않은 올리기(탐색기) 중의 Enter 는 맡지 않는다", async () => {
   const h = await warm();
@@ -788,8 +839,8 @@ t("N9 맡은 동안 못 올렸다 — Enter 를 보내지 않는다 · 친 글�
   await until(() => h.sent.includes("글"), "글");
   await tick(120);
   assert.equal(h.sent.includes("\r"), false, "없는 파일을 가리키는 글을 보내지 않는다");
-  assert.ok(h.toasts().some((s) => /보내지 않았어요/.test(s)));
-  assert.equal(part(rows(h)[0], "upq-sub").textContent, "올리지 못했어요. 파일이 너무 큽니다(1GB 초과) 입력창에 넣은 경로는 지워 주세요.");
+  assert.ok(h.toasts().some((s) => /다 올리지 못해 보내지 않았습니다/.test(s)));
+  assert.equal(part(rows(h)[0], "upq-sub").textContent, "올리지 못했습니다. 파일이 너무 큽니다(1GB 초과). 입력창에 넣은 경로는 지워 주세요.");
   key(h, "\r");
   assert.equal(h.sent.at(-1), "\r", "그 뒤 Enter 는 막지 않는다");
 });
@@ -800,7 +851,7 @@ t("N10 맡은 동안 Esc — 보내기만 거둔다(AI 에게 Esc 가 안 간다
   key(h, "\r"); key(h, "\x1b");
   assert.equal(h.sent.length, 1, JSON.stringify(h.sent));
   assert.equal(h.xhrs[0].aborted, false);
-  assert.doesNotMatch(part(rows(h)[0], "upq-sub").textContent, /바로 보낼게요/);
+  assert.doesNotMatch(part(rows(h)[0], "upq-sub").textContent, /바로 보내겠습니다/);
   okAll(h, 0); await until(() => !panel(h), "끝"); await tick(100);
   assert.equal(h.sent.length, 1, "거둔 Enter 는 나중에도 안 나간다");
 });
@@ -812,7 +863,7 @@ t("N11 [취소] — 터미널 줄에 남은 경로를 지워 달라고 말한다
   btnOf(rows(h)[0]).click();
   await tick(20);
   assert.equal(h.sent.includes("\r"), false);
-  assert.ok(h.toasts().some((s) => /취소했어요.*경로는 지워 주세요/.test(s)), JSON.stringify(h.toasts()));
+  assert.ok(h.toasts().some((s) => /취소했습니다.*경로는 지워 주세요/.test(s)), JSON.stringify(h.toasts()));
 });
 t("N12 폰 — 고른 사진의 경로가 올라가기 전에 글 상자에 들어가고, 못 올리면 그 경로만 지운다(쓰던 글 보존)", async () => {
   const h = await makeCtx({ mobile: true, dir: DIR });
@@ -825,7 +876,7 @@ t("N12 폰 — 고른 사진의 경로가 올라가기 전에 글 상자에 들�
   h.xhrs[0].netFail();
   await until(() => h.xhrs.length === 2, "둘째");
   assert.equal(comp.value, "이거 '" + DIR + "/2.jpg' ");
-  assert.equal(part(rows(h)[0], "upq-sub").textContent, "올리지 못했어요. 네트워크 연결이 끊겼어요.", "지웠으니 지워 달라고 하지 않는다");
+  assert.equal(part(rows(h)[0], "upq-sub").textContent, "올리지 못했습니다. 네트워크 연결이 끊겼습니다.", "지웠으니 지워 달라고 하지 않는다");
   assert.equal(pathsSent(h).length, 0);
 });
 t("N13 폰 — 올리는 중 [보내기]: 글은 터미널로 가고 Enter 는 다 올라간 뒤에 나간다", async () => {

@@ -13,7 +13,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 export const VAULT_LOCAL_FILE = "vault-local.json";
 export const LOCAL_FIELDS = ["username", "password", "otp"];
 export const AI_POLICIES = ["always", "ask", "never"];
-export const POLICY_LABEL = { always: "바로 넣기", ask: "매번 묻기", never: "쓰지 않음" };
+export const POLICY_LABEL = { always: "바로 입력", ask: "매번 묻기", never: "쓰지 않음" };
 export const LOCAL_META_INFO = "lively-vault-local-v1";
 const ITEM_ID_RE = /^vi_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MEMBER_RE = /^[A-Za-z0-9._@-]{1,128}$/;
@@ -27,12 +27,12 @@ const RAW32_RE = /^[A-Za-z0-9_-]{43}$/;
 const TOMB_KEEP_MS = 90 * 24 * 60 * 60_000;
 
 // ── 사이트 규칙 — 서버 apps/app-credential/plan.ts normalizeHost 와 같다 ───────────────────────────
-const SHARED_SUFFIXES = new Set([
+export const SHARED_SUFFIXES = new Set([
   "github.io", "gitlab.io", "herokuapp.com", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "appspot.com", "web.app", "firebaseapp.com",
   "cloudfront.net", "amazonaws.com", "azurewebsites.net", "blob.core.windows.net", "onrender.com", "fly.dev", "glitch.me", "repl.co", "ngrok.io",
   "ngrok-free.app", "trycloudflare.com", "blogspot.com", "wordpress.com", "ondigitalocean.app", "railway.app", "deno.dev", "supabase.co",
 ]);
-const SECOND_LEVEL = /^(co|or|go|ne|re|pe|ac|ed|gov|mil|com|net|org|edu)\.[a-z]{2}$/;
+export const SECOND_LEVEL = /^(co|or|go|ne|re|pe|ac|ed|gov|mil|com|net|org|edu)\.[a-z]{2}$/;
 
 export class LocalInputError extends Error {}
 const bad = (msg) => new LocalInputError(msg);
@@ -41,17 +41,17 @@ export function normalizeHost(raw) {
   const s = (typeof raw === "string" ? raw.trim() : "").toLowerCase().replace(/\.$/, "");
   const sub = s.startsWith(".");
   const name = sub ? s.slice(1) : s;
-  if (!name) throw bad("사이트 칸이 비었습니다");
-  if (name.includes("*")) throw bad(`사이트에 별표는 쓰지 않습니다 — 아래 주소까지 넣으려면 앞에 점을 붙입니다(예 .example.com): ${s}`);
-  if (/[:/\s@?#[\]]/.test(name)) throw bad(`사이트는 호스트 이름만 적습니다(주소 · 포트 · 경로 없이 — 예 github.com): ${s.slice(0, 80)}`);
-  if (/^[0-9.]+$/.test(name)) throw bad(`사이트에 IP 주소는 쓰지 않습니다 — 사이트의 이름을 적으세요: ${s}`);
+  if (!name) throw bad("웹사이트 주소를 입력하세요.");
+  if (name.includes("*")) throw bad(`웹사이트 주소에는 별표(*)를 쓸 수 없습니다. 하위 주소에서도 입력하려면 앞에 점을 붙이세요(예: .example.com). 입력한 주소: ${s}`);
+  if (/[:/\s@?#[\]]/.test(name)) throw bad(`웹사이트 주소는 github.com처럼 이름만 입력하세요. 포트와 기호는 빼야 합니다. 입력한 주소: ${s.slice(0, 80)}`);
+  if (/^[0-9.]+$/.test(name)) throw bad(`IP 주소는 쓸 수 없습니다. github.com처럼 웹사이트 이름을 입력하세요. 입력한 주소: ${s}`);
   const labels = name.split(".");
-  if (labels.length < 2) throw bad(`사이트는 점이 있는 이름입니다(예 github.com): ${s}`);
-  if (!labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l))) throw bad(`사이트 이름 꼴이 아닙니다(영문 소문자 · 숫자 · - · 점 — 한글 주소는 xn-- 꼴로): ${s.slice(0, 80)}`);
-  if (name === "localhost" || name.endsWith(".localhost") || name.endsWith(".local") || name.endsWith(".internal")) throw bad(`사이트에 내부 이름은 쓰지 않습니다: ${s}`);
+  if (labels.length < 2) throw bad(`웹사이트 주소를 끝까지 입력하세요(예: github.com). 입력한 주소: ${s}`);
+  if (!labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l))) throw bad(`웹사이트 주소에는 영문, 숫자, 하이픈, 점만 쓸 수 있습니다. 한글 주소는 xn--으로 시작하는 주소로 바꿔 입력하세요. 입력한 주소: ${s.slice(0, 80)}`);
+  if (name === "localhost" || name.endsWith(".localhost") || name.endsWith(".local") || name.endsWith(".internal")) throw bad(`내부 네트워크 주소는 쓸 수 없습니다. 입력한 주소: ${s}`);
   const shared = [...SHARED_SUFFIXES].some((x) => name === x || name.endsWith(`.${x}`));
   if (sub && (shared || SECOND_LEVEL.test(name))) {
-    throw bad(`'${s}' 는 남들도 저마다 아래 이름을 받는 공용 주소입니다 — 사이트의 주소를 정확히 적으세요(예 login.example.co.kr)`);
+    throw bad(`${s}의 하위 주소는 여러 사람이 나눠 씁니다. 로그인하는 주소를 점 없이 정확히 입력하세요(예: login.example.co.kr).`);
   }
   return sub ? `.${name}` : name;
 }
@@ -59,19 +59,19 @@ export function normalizeHost(raw) {
 /** 사이트 목록 — 서버 apps/builtin/passwords/server/plan.ts normalizeHosts 와 같다. */
 export function normalizeHosts(v) {
   const arr = Array.isArray(v) ? v : typeof v === "string" ? v.split(/[\s,]+/) : null;
-  if (!arr) throw bad("사이트를 적으세요(예 github.com)");
+  if (!arr) throw bad("웹사이트 주소를 입력하세요(예: github.com).");
   const out = [...new Set(arr.filter((x) => String(x ?? "").trim() !== "").map((x) => normalizeHost(String(x).replace(/^https?:\/\//i, "").replace(/\/.*$/, ""))))];
-  if (!out.length) throw bad("이 값을 넣을 사이트를 하나 이상 적으세요 — 적은 사이트에서만 넣습니다");
-  if (out.length > 20) throw bad("사이트는 20개까지입니다");
+  if (!out.length) throw bad("웹사이트 주소를 입력하세요(예: github.com). AI는 이 주소의 로그인 화면에서만 입력합니다.");
+  if (out.length > 20) throw bad("웹사이트 주소는 20개까지 입력할 수 있습니다.");
   return out;
 }
 
 /** 탭 주소에서 저장할 사이트 — https · 기본 포트일 때만(넣기와 같은 규칙). */
 export function siteOfTabUrl(url) {
   let u;
-  try { u = new URL(String(url)); } catch { return { ok: false, reason: "탭 주소를 읽지 못했습니다 — 로그인 화면을 연 뒤 다시 부탁하세요." }; }
-  if (u.protocol !== "https:") return { ok: false, reason: `https 주소가 아닙니다(${u.protocol.replace(":", "") || "빈 주소"}) — 로그인 값은 https 사이트에만 저장 · 입력합니다.` };
-  if (u.port !== "") return { ok: false, reason: `기본 포트가 아닙니다(${u.host}) — 같은 호스트의 다른 서비스일 수 있어 저장하지 않습니다.` };
+  try { u = new URL(String(url)); } catch { return { ok: false, reason: "탭 주소를 읽지 못했습니다. 로그인 화면을 연 뒤 다시 부탁하세요." }; }
+  if (u.protocol !== "https:") return { ok: false, reason: `https 주소가 아닙니다(${u.protocol.replace(":", "") || "빈 주소"}). 로그인은 https 사이트에서만 저장하고 입력합니다.` };
+  if (u.port !== "") return { ok: false, reason: `기본 포트가 아닙니다(${u.host}). 같은 주소의 다른 서비스일 수 있어 저장하지 않습니다.` };
   try { return { ok: true, host: normalizeHost(u.hostname) }; } catch (e) { return { ok: false, reason: String(e?.message || e) }; }
 }
 
@@ -123,29 +123,29 @@ export function totpCode(seed, nowMs = Date.now()) {
 const hasCtl = (s) => /[\u0000-\u001f\u007f]/.test(s);
 function textOf(v, label, max, { trim = true } = {}) {
   if (v === undefined || v === null || v === "") return null;
-  if (typeof v !== "string") throw bad(`${label}은(는) 글입니다`);
+  if (typeof v !== "string") throw bad(`${label} 칸의 값을 읽지 못했습니다.`);
   const s = trim ? v.trim() : v;
   if (!s) return null;
-  if (s.length > max) throw bad(`${label}은(는) ${max}자까지입니다`);
-  if (hasCtl(s)) throw bad(`${label}에 줄바꿈 · 제어 문자는 넣지 않습니다`);
+  if (s.length > max) throw bad(`${label} 칸에는 ${max}자까지 입력할 수 있습니다.`);
+  if (hasCtl(s)) throw bad(`${label} 칸에는 줄바꿈을 쓸 수 없습니다.`);
   return s;
 }
 
 /** 저장 창이 보낸 값 → { title, hosts, values, ai_policy }. 규칙은 서버 normalizeItemInput(만들 때)과 같다. */
 export function normalizeSaveInput(raw) {
   const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
-  if (!o) throw bad("입력이 비었습니다");
+  if (!o) throw bad("입력한 값이 없습니다.");
   const title = textOf(o.title, "이름", 120);
-  if (!title) throw bad("이름을 적으세요 — 예 «깃허브 회사 계정»");
+  if (!title) throw bad("이름을 입력하세요(예: 깃허브 회사 계정).");
   const hosts = normalizeHosts(o.hosts);
   const username = textOf(o.username, "아이디", 500);
   //  비밀번호는 앞뒤 공백까지 그대로(공백으로 끝나는 비밀번호가 있다) — 줄바꿈 · 제어 문자만 거절.
   const password = textOf(o.password, "비밀번호", 4000, { trim: false });
   const otp = textOf(o.otp, "2단계 인증 키", 2000);
-  if (otp !== null && !parseOtpSeed(otp)) throw bad("2단계 인증 키를 읽지 못했습니다 — 사이트가 보여 준 글(예 JBSW Y3DP EHPK 3PXP) 또는 otpauth:// 주소를 넣으세요");
-  if (username === null && password === null && otp === null) throw bad("아이디 · 비밀번호 · 2단계 인증 키 중 하나는 넣으세요");
+  if (otp !== null && !parseOtpSeed(otp)) throw bad("2단계 인증 키가 올바르지 않습니다. 사이트가 QR 코드와 함께 보여 준 글자(예: JBSWY3DPEHPK3PXP)나 otpauth:// 주소를 입력하세요.");
+  if (username === null && password === null && otp === null) throw bad("아이디, 비밀번호, 2단계 인증 키 중 하나는 입력하세요.");
   const ai_policy = o.ai_policy === undefined || o.ai_policy === null ? "ask" : o.ai_policy;
-  if (!AI_POLICIES.includes(ai_policy)) throw bad("AI 사용 권한은 바로 넣기 · 매번 묻기 · 쓰지 않음 중 하나입니다");
+  if (!AI_POLICIES.includes(ai_policy)) throw bad("AI 사용 권한을 고르세요.");
   const values = {};
   if (username !== null) values.username = username;
   if (password !== null) values.password = password;
@@ -182,9 +182,9 @@ export function localMetaMessage(m) {
   return [LOCAL_META_INFO, String(m.op), String(m.id), String(m.member), String(m.key_id), String(m.ts), sha].join("\n");
 }
 
-/** 사람에게 보일 «어디에 저장했나» — 창이 그대로 보인다. */
-export function whereText(label, title) {
-  return `이 컴퓨터(${label || "데스크톱 앱"}) ▸ 암호 관리 ▸ 내 로그인 ▸ «${title}»`;
+/** 사람에게 보일 저장 위치 — 저장 창이 그대로 보인다. 다시 볼 곳([암호 관리])은 창이 다른 줄에 따로 적는다(원준 2026-12-28 «이게 어딘지 감이 안 온다»). */
+export function whereText(label) {
+  return label ? `이 컴퓨터 (${label})` : "이 컴퓨터";
 }
 
 /**
@@ -196,6 +196,8 @@ export function createLocalVault(io) {
   let cache = null;
   //  «이 사이트는 묻지 않기»(자동 저장 묻기 — vault-autosave.mjs) — { "<출처>|<워크스페이스>|<사람>": [호스트] }. 칸과 같은 파일 · 같은 잠금.
   let never = {};
+  //  새 로그인의 기본값(저장 창의 [기본값으로 저장]) — { "<출처>|<워크스페이스>|<사람>": { ai_policy } }. 이 컴퓨터에만 있다(다른 컴퓨터로 보내지 않는다).
+  let defaults = {};
   //  다른 컴퓨터 승인 뒤 동기화(#5918 — vault-pair.mjs) — 모두 { whoKey: … } 로 사람 칸마다:
   //   peers   믿는 컴퓨터 [{ key_id, enc_pub, sign_pub, label }] — 더하기는 승인 · 믿는 컴퓨터의 서명 우편으로만, 빼기는 서버의 «연결 끊김» 으로도
   //   pending 아직 믿는 컴퓨터들에 보내지 않은 이 컴퓨터의 바뀜 { id: "put:<n>" | "del:<n>" } — n 은 바뀔 때마다 커지는 번호
@@ -206,23 +208,23 @@ export function createLocalVault(io) {
   let markSeq = 0;
   function load() {
     if (cache) return cache;
-    if (!io.available()) throw new Error("이 컴퓨터의 키체인을 쓸 수 없어 암호 관리 로그인을 저장 · 사용할 수 없습니다.");
+    if (!io.available()) throw new Error("이 컴퓨터의 키체인을 쓸 수 없어 로그인을 저장하거나 사용할 수 없습니다.");
     const raw = io.read();
     if (!raw) { cache = {}; return cache; }
     let j;
     try { j = JSON.parse(raw); } catch { j = null; }
-    if (!j || j.v !== 1 || typeof j.blob !== "string") throw new Error("이 컴퓨터의 암호 관리 파일이 깨졌습니다 — 덮어쓰지 않았습니다. 라이블리 팀에 알려 주세요.");
+    if (!j || j.v !== 1 || typeof j.blob !== "string") throw new Error("이 컴퓨터의 암호 관리 파일이 손상되어 읽지 못했습니다. 파일은 그대로 두었습니다. 라이블리 팀에 알려 주세요.");
     //  ⚠ 못 열면(키체인이 잠시 잠김 등) 새로 만들지 않고 던진다 — 빈 파일로 덮어쓰면 저장한 로그인이 통째로 사라진다.
     const inner = JSON.parse(io.decrypt(Buffer.from(j.blob, "base64")));
     const items = inner.items;
     never = inner.never && typeof inner.never === "object" ? inner.never : {};
     const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-    peers = obj(inner.peers); pending = obj(inner.pending); tombs = obj(inner.tombs);
+    peers = obj(inner.peers); pending = obj(inner.pending); tombs = obj(inner.tombs); defaults = obj(inner.defaults);
     cache = items && typeof items === "object" ? items : {};
     return cache;
   }
   function flush(items) {
-    io.write(JSON.stringify({ v: 1, blob: io.encrypt(JSON.stringify({ items, never, peers, pending, tombs })).toString("base64"), updated_at: new Date().toISOString() }));
+    io.write(JSON.stringify({ v: 1, blob: io.encrypt(JSON.stringify({ items, never, defaults, peers, pending, tombs })).toString("base64"), updated_at: new Date().toISOString() }));
     cache = items;
   }
   const whoKey = (who) => `${who.origin}|${String(who.ws || "")}|${who.member}`;
@@ -252,9 +254,9 @@ export function createLocalVault(io) {
     },
     /** 새 칸 — normalizeSaveInput 을 지난 것만. */
     create(input, who, now = Date.now()) {
-      if (!whoOk(who)) throw new Error("누구의 로그인인지 모릅니다 — 화면을 새로 고친 뒤 다시 하세요.");
+      if (!whoOk(who)) throw new Error("로그인한 계정을 확인하지 못했습니다. 화면을 새로 고친 뒤 다시 시도하세요.");
       const items = { ...load() };
-      if (Object.keys(items).length >= MAX_LOCAL_ITEMS) throw bad(`이 컴퓨터에는 로그인을 ${MAX_LOCAL_ITEMS}개까지 둡니다`);
+      if (Object.keys(items).length >= MAX_LOCAL_ITEMS) throw bad(`이 컴퓨터에는 로그인을 ${MAX_LOCAL_ITEMS}개까지 저장할 수 있습니다.`);
       const id = `vi_${randomUUID()}`;
       const at = new Date(now).toISOString();
       items[id] = { id, origin: who.origin, ws: wsOf(who.ws), member: who.member, title: input.title, hosts: input.hosts, values: input.values, ai_policy: input.ai_policy, created_at: at, updated_at: at };
@@ -265,13 +267,13 @@ export function createLocalVault(io) {
     /** 고치기 — 준 것만(values 를 주면 통째로 바꾼다). */
     update(id, patch, who, now = Date.now()) {
       const cur = this.get(id, who);
-      if (!cur) throw bad("이 컴퓨터에 그 로그인이 없습니다");
+      if (!cur) throw bad("이 컴퓨터에 그 로그인이 없습니다.");
       const items = { ...load() };
       const next = { ...cur, ...("title" in patch ? { title: patch.title } : {}), ...("hosts" in patch ? { hosts: patch.hosts } : {}),
         ...("values" in patch ? { values: patch.values } : {}), ...("ai_policy" in patch ? { ai_policy: patch.ai_policy } : {}),
         //  고친 때는 앞으로만 — 같은 1/1000초에 두 번 고쳐도 믿는 컴퓨터가 뒤의 것을 «옛것» 으로 버리지 않게(나중 것만 받는다 · applyRemote).
         updated_at: new Date(Math.max(now, (Date.parse(cur.updated_at) || 0) + 1)).toISOString() };
-      if (!fieldsOf(next.values).length) throw bad("아이디 · 비밀번호 · 2단계 인증 키를 모두 비울 수는 없습니다");
+      if (!fieldsOf(next.values).length) throw bad("아이디, 비밀번호, 2단계 인증 키를 모두 비울 수는 없습니다.");
       items[id] = next;
       markPending(who, id, "put");
       flush(items);
@@ -289,13 +291,27 @@ export function createLocalVault(io) {
       return Array.isArray(never[whoKey(who)]) ? [...never[whoKey(who)]] : [];
     },
     addNever(host, who) {
-      if (!whoOk(who)) throw new Error("누구의 로그인인지 모릅니다 — 화면을 새로 고친 뒤 다시 하세요.");
+      if (!whoOk(who)) throw new Error("로그인한 계정을 확인하지 못했습니다. 화면을 새로 고친 뒤 다시 시도하세요.");
       const items = load();
       const k = whoKey(who);
       const h = normalizeHost(host);
       const list = Array.isArray(never[k]) ? never[k] : [];
       if (!list.includes(h)) never = { ...never, [k]: [...list, h].slice(-500) };
       flush(items);
+    },
+    /** 새 로그인을 저장할 때 먼저 골라 둘 AI 사용 권한 — 사람이 정하지 않았으면 «매번 묻기». */
+    defaultPolicy(who) {
+      if (!whoOk(who)) return "ask";
+      load();
+      const p = defaults[whoKey(who)]?.ai_policy;
+      return AI_POLICIES.includes(p) ? p : "ask";
+    },
+    setDefaultPolicy(policy, who) {
+      if (!whoOk(who)) throw new Error("로그인한 계정을 확인하지 못했습니다. 화면을 새로 고친 뒤 다시 시도하세요.");
+      if (!AI_POLICIES.includes(policy)) throw bad("AI 사용 권한이 맞지 않습니다.");
+      const items = load(), before = defaults;
+      defaults = { ...defaults, [whoKey(who)]: { ai_policy: policy } };
+      try { flush(items); } catch (err) { defaults = before; throw err; }   // 못 썼으면 저장한 척하지 않는다
     },
     remove(id, who) {
       const cur = this.get(id, who);
@@ -312,14 +328,14 @@ export function createLocalVault(io) {
     peers(who) { if (!whoOk(who)) return []; load(); return (peers[whoKey(who)] || []).map((x) => ({ ...x })); },
     /** 믿는 컴퓨터를 더한다 — 승인이 끝났을 때 · 믿는 컴퓨터의 서명 우편(peer)으로만. 이미 있으면 그대로. */
     addPeer(peer, who, selfKey) {
-      if (!whoOk(who)) throw new Error("누구의 로그인인지 모릅니다 — 화면을 새로 고친 뒤 다시 하세요.");
+      if (!whoOk(who)) throw new Error("로그인한 계정을 확인하지 못했습니다. 화면을 새로 고친 뒤 다시 시도하세요.");
       const p = peerOf(peer);
-      if (!p) throw bad("컴퓨터 열쇠의 모양이 맞지 않습니다");
+      if (!p) throw bad("컴퓨터 정보를 읽지 못했습니다.");
       if (selfKey && p.key_id === selfKey) return false;
       const items = load();
       const list = peers[whoKey(who)] || [];
       if (list.some((x) => x.key_id === p.key_id)) return false;
-      if (list.length >= MAX_PEERS) throw bad(`믿는 컴퓨터는 ${MAX_PEERS}대까지입니다`);
+      if (list.length >= MAX_PEERS) throw bad(`승인한 컴퓨터는 ${MAX_PEERS}대까지 둘 수 있습니다.`);
       peers = { ...peers, [whoKey(who)]: [...list, p] };
       flush(items);
       return true;
@@ -446,10 +462,10 @@ export const WS_RE = /^[a-z0-9._-]{0,64}$/;
  *  @returns {{ ok: true, p } | { ok: false, reason }}   파일을 못 열면 던진다(메인이 failed 로 돌린다).
  */
 export function localFillFor(vault, L, meKeyId, origin, nowMs = Date.now()) {
-  if (!L || typeof L !== "object") return { ok: false, reason: "넣을 로그인이 지정되지 않았습니다." };
+  if (!L || typeof L !== "object") return { ok: false, reason: "입력할 로그인이 지정되지 않았습니다." };
   //  값을 가진 컴퓨터 — keys(다른 컴퓨터 승인으로 여러 대) 또는 옛 서버의 key 한 대.
   const holders = Array.isArray(L.keys) && L.keys.length ? L.keys.map(String) : [String(L.key || "")];
-  if (!meKeyId || !holders.includes(meKeyId)) return { ok: false, reason: "이 로그인은 다른 컴퓨터에 저장돼 있습니다 — 그 컴퓨터의 라이블리 데스크톱 앱에서만 넣습니다(다른 컴퓨터 승인을 하면 이 컴퓨터에서도 넣습니다)." };
+  if (!meKeyId || !holders.includes(meKeyId)) return { ok: false, reason: "이 로그인은 다른 컴퓨터에 저장되어 있습니다. 그 컴퓨터의 라이블리 데스크톱 앱에서만 입력합니다. 다른 컴퓨터 승인을 하면 이 컴퓨터에서도 입력합니다." };
   const item = vault.get(String(L.item || ""), { origin, member: String(L.member || ""), ws: String(L.ws || "") });
   return localFillPayload(item, String(L.field || ""), String(L.policy || "never"), nowMs);
 }
@@ -459,18 +475,18 @@ export function localFillFor(vault, L, meKeyId, origin, nowMs = Date.now()) {
  *  @returns {{ ok: true, p: { value, field, hosts, item, policy } } | { ok: false, reason }}
  */
 export function localFillPayload(item, field, serverPolicy, nowMs = Date.now()) {
-  if (!item) return { ok: false, reason: "이 컴퓨터에 그 로그인이 없습니다 — [암호 관리]에서 이 컴퓨터에 저장돼 있는지 보세요." };
-  if (!LOCAL_FIELDS.includes(field)) return { ok: false, reason: "넣을 칸 종류가 맞지 않습니다." };
+  if (!item) return { ok: false, reason: "이 컴퓨터에 그 로그인이 없습니다. [암호 관리]에서 이 컴퓨터에 저장되어 있는지 확인하세요." };
+  if (!LOCAL_FIELDS.includes(field)) return { ok: false, reason: "입력할 칸의 종류가 맞지 않습니다." };
   const policy = strictestPolicy(item.ai_policy, serverPolicy);
-  if (policy === "never") return { ok: false, reason: `«${item.title}» 은(는) AI 가 쓰지 않도록 막아 둔 로그인입니다.` };
+  if (policy === "never") return { ok: false, reason: `${item.title} 로그인은 AI 사용 권한이 [쓰지 않음]입니다.` };
   const raw = item.values?.[field];
-  if (typeof raw !== "string" || !raw) return { ok: false, reason: `«${item.title}» 에는 ${field === "username" ? "아이디" : field === "password" ? "비밀번호" : "2단계 인증 키"}가 없습니다.` };
+  if (typeof raw !== "string" || !raw) return { ok: false, reason: `${item.title} 로그인에 저장된 ${field === "username" ? "아이디" : field === "password" ? "비밀번호" : "2단계 인증 키"}가 없습니다.` };
   let value = raw;
   if (field === "otp") {
     const seed = parseOtpSeed(raw);
-    if (!seed) return { ok: false, reason: "2단계 인증 키를 읽지 못했습니다 — [암호 관리]에서 키를 다시 넣으세요." };
+    if (!seed) return { ok: false, reason: "2단계 인증 키를 읽지 못했습니다. [암호 관리]에서 키를 다시 입력하세요." };
     value = totpCode(seed, nowMs);
   }
-  if (!Array.isArray(item.hosts) || !item.hosts.length) return { ok: false, reason: "이 로그인에 사이트가 없습니다." };
+  if (!Array.isArray(item.hosts) || !item.hosts.length) return { ok: false, reason: "이 로그인에 웹사이트 주소가 없습니다." };
   return { ok: true, p: { value, field, hosts: item.hosts, item: item.title, policy } };
 }

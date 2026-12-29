@@ -37,11 +37,11 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
         //  여는 데 오래 걸리면(큰 동영상을 내려받는 중 · 느린 통신) 빠져나갈 단추를 함께 보인다. 여는 일은 계속한다.
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             guard let self, !self.finished, self.spinner.isAnimating else { return }
-            self.showPanel("아직 여는 중이에요.", detail: nil, below: self.spinner)
+            self.showPanel("아직 여는 중입니다.", detail: nil, below: self.spinner)
         }
         Task { @MainActor in
             guard let snap = ShareStore.load() else {
-                showMessage("라이블리 앱에서 먼저 로그인해 주세요.", detail: "앱을 한 번 열어 워크스페이스에 들어가면 여기서 바로 보낼 수 있어요.")
+                showMessage("라이블리 앱에서 먼저 로그인해 주세요.", detail: "앱을 한 번 열어 워크스페이스에 들어가면 여기서 바로 보낼 수 있습니다.")
                 return
             }
             snapshot = snap
@@ -162,7 +162,7 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
         var comps = URLComponents(url: snap.workspace, resolvingAgainstBaseURL: false)
         comps?.queryItems = [URLQueryItem(name: "share", value: "1")]
         comps?.fragment = nil
-        guard let url = comps?.url else { showMessage("워크스페이스 주소가 이상해요.", detail: nil); return }
+        guard let url = comps?.url else { showMessage("워크스페이스 주소 형식이 올바르지 않습니다.", detail: nil); return }
         let planting = Task { @MainActor in await self.plant(snap.cookies, in: cfg.websiteDataStore) }
         await collect()
         trace("받은 것 \(items.count)개 · 글 \(sharedText.isEmpty ? "없음" : "있음")")
@@ -224,7 +224,7 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
     /// 서버가 오류로 답하면(502 · 404) 그 문서를 드러내지 않는다 — 우리 문서가 아니라 [닫기] 도 없다.
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         guard navigationResponse.isForMainFrame, let status = (navigationResponse.response as? HTTPURLResponse)?.statusCode, status >= 400 else { return .allow }
-        showMessage("라이블리에 연결하지 못했어요.", detail: "서버가 제대로 답하지 않았어요(\(status)). 잠시 뒤 다시 공유해 주세요.")
+        showMessage("라이블리에 연결하지 못했어요.", detail: "서버 오류로 보내지 못했습니다(\(status)). 잠시 뒤 다시 공유해 주세요.")
         return .cancel
     }
 
@@ -253,7 +253,7 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
 
     /// 메모리가 모자라면 iOS 가 웹 화면만 먼저 끈다 — 흰 창으로 남기지 않는다.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        showMessage("화면이 멈췄어요.", detail: "닫고 다시 공유해 주세요.")
+        showMessage("화면이 멈췄습니다.", detail: "닫고 다시 공유해 주세요.")
     }
 
     // ── 3. 문서와 주고받기 ──────────────────────────────────────────────────────
@@ -283,7 +283,7 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
     private func startUpload(id: String, to url: URL) {
         guard uploads[id] == nil, let item = items.first(where: { $0.id == id }), let snap = snapshot else { return }
         guard url.scheme == "https", let host = url.host, host.lowercased() == snap.workspace.host?.lowercased(), url.path.hasPrefix("/api/ui/") else {
-            emit(["id": id, "ok": false, "error": "올릴 주소가 이 워크스페이스가 아니에요"])
+            emit(["id": id, "ok": false, "error": "파일을 올릴 주소가 이 워크스페이스의 주소와 다릅니다"])
             return
         }
         var req = URLRequest(url: url)
@@ -303,9 +303,9 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
                     self?.emit(["id": id, "ok": true, "body": json ?? [:]])
                 } else {
                     let why = (json?["error"] as? String) ?? ""
-                    let msg = status == 401 ? "로그인이 풀렸어요. 라이블리 앱을 한 번 열어 주세요"
-                        : status == 413 ? "파일이 너무 커요"
-                        : "서버가 받지 않았어요(\(status))" + (why.isEmpty ? "" : " " + why)
+                    let msg = status == 401 ? "로그아웃되었습니다. 라이블리 앱을 열어 다시 로그인해 주세요"
+                        : status == 413 ? "파일이 너무 큽니다"
+                        : "서버 오류로 파일을 올리지 못했습니다(\(status))" + (why.isEmpty ? "" : " " + why)
                     self?.emit(["id": id, "ok": false, "error": msg])
                 }
             } catch {

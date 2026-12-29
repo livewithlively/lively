@@ -19,7 +19,7 @@ import { parseTickSkip, tickStepRunner } from "./ops/housekeeping-tick.js"; // #
 import path from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
 // 자산 세대 계산의 정본 — 서빙(여기)과 굽기(scripts/stamp-assets.mjs)가 같은 것을 쓴다(#2643).
-import { listLocalAssets, assetFingerprint, computeAssetVersion, entryPage } from "./web-assets.js";
+import { listLocalAssets, assetFingerprint, computeAssetVersion, entryPage, relayAlone, RELAY_CODE_MARK, RELAY_PAGE } from "./web-assets.js";
 import { stateDir } from "./ops/state-dir.js";
 import { fileURLToPath } from "node:url";
 import type { BearerVerifier } from "./auth/bearer.js";
@@ -48,6 +48,7 @@ import { activeProviders } from "./auth/providers.js";
 import { ssoLogoutRedirect } from "./auth/logout-redirect.js";
 import { ee } from "./enterprise/registry.js"; // #1601 외부 IdP 로그인(SSO)은 Enterprise — 미탑재면 local 만 남는다
 import { gatewayUrlForRequest } from "./gateway-url.js";
+import { calledByOperator, currentTenant } from "./org/tenant-context.js";
 import { registerDesktopLoginRoutes } from "./auth/desktop-login.js";   // #6238 데스크톱 앱이 이 서버의 브라우저 로그인을 넘겨받는 입구(셀프호스팅)
 import { startDeviceAuth, pollDeviceAuth } from "./org/auth/device-auth.js";
 import { exchangeSessionCode, exchangeLandingPath } from "./org/store.js"; // #1454 S1 — 세션 SSO 브리지(1회용 코드 → 세션)
@@ -460,7 +461,8 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
       res.setHeader("Cache-Control", "no-store");
       //  #5100 앱 맥락 범위 — 앱 토큰(앱 서버 · 앱 작업이 부르는 REST)이면 그 앱의 읽기 범위 안에서 돌린다. 앱 토큰이 아니면 그대로.
       const out = await runWithAppReadScope(user, () => cap.handler(input, user, {
-        source: "web",
+        //  #6818 — 에이전트의 실행은 셸에서 REST 로 불러도 AI 가 한 일이다. «사람(웹)» 으로 적으면 제 글의 검토를 스스로 마치거나 사람이 정한 값을 덮는다.
+        source: user.run ? "mcp" : "web", ...(user.confirmed ? { confirmed: true } : {}),
         actor: user.confirmed ? user.userId : caller.userId || caller.email,   // #6666 본인이 확인한 일은 그 사람이 한 일이다(MCP 어댑터와 같다)
         // 세션(#852) — REST(스크립트)도 x-lively-session 을 실으면 MCP 와 같은 규칙으로 기록된다(형식 검증 + 소비처 canAttach).
         //  ⚠ agent 는 일부러 안 채운다 — 여기서 User-Agent 를 읽으면 curl/스크립트의 UA("curl/8.4.0")가
@@ -472,6 +474,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
         incognito, // #1007+ — me 가 mode 반환
         viewer: viewerOf(user), // #1291 — 열람 신원. MCP 어댑터와 같은 규칙(v2: admin 도 특권이 아니다 — 우회는 긴급열람으로만).
         client: clientFromHeaders(req.headers), // 웹 화면 표식 — 서술 형식의 사람 판정(데스크톱 앱 · 토큰 로그인 웹은 쿠키가 아니라 토큰으로 온다)
+        ...(calledByOperator(req.headers, currentTenant()?.id) ? { operator: true } : {}),
       }));
       //  #6666 본인이 빌려준 자료를 연 호출이면 그 자료만 남긴다(MCP 어댑터와 같다).
       res.json(lentCall(caller, user) ? lentView(cap.name, out) : out);
@@ -611,9 +614,19 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
     res.setHeader("Cache-Control", "no-store"); // HTML 진입점은 항상 최신 — 버전 스탬프가 언제나 최신이도록
     res.type("html").send(stampHtml(readFileSync(full, "utf8"), assetVersion()));
   };
+  //  결과 한 장(relayAlone) — 그리는 코드까지 문서 하나에 넣어 보낸다(더 받을 것은 그림 하나다). 빌드가 덜 된 자리면 false — 전체 화면이 같은 것을 그린다.
+  const sendRelay = (res: express.Response): boolean => {
+    try {
+      const page = readFileSync(path.join(publicDir, RELAY_PAGE), "utf8"), code = readFileSync(path.join(publicDir, "app/lib/relay-return.js"), "utf8");
+      if (!page.includes(RELAY_CODE_MARK) || /<\/script|^\s*import\b/im.test(code)) return false;
+      res.setHeader("Cache-Control", "no-store");
+      res.type("html").send(page.replace(RELAY_CODE_MARK, () => code)); return true;
+    } catch { return false; }
+  };
   const serveStatic: express.RequestHandler = (req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") { next(); return; }
     let rel = decodeURIComponent(req.path).replace(/^\/+/, "");
+    if (rel === "" && relayAlone(req.query, req.headers.cookie) && sendRelay(res)) return;
     if (rel === "") rel = entryPage(req.query.share, (p) => existsSync(path.join(publicDir, p))); // /ui · /ui/ → index.html(공유 창은 제 묶음)
     const full = safeAsset(rel);
     if (!full) { res.status(400).end(); return; }

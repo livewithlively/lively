@@ -36,6 +36,9 @@ import { installGlobalUndo } from './undo.js';
 import { setUnauthorizedHandler } from './lib/net.js';
 import { relayReturnOf, renderPublicRelayLanding } from './lib/relay-return.js';   // #5965 [허용] 뒤 돌아온 탭 — 로그인 없이 결과 한 장
 import { DESKTOP_LOGIN_RESUME, desktopLoginPending, oidcReturnTo } from './lib/desktop-login-return.js';   // #6238 앱 넘겨받기 도중의 로그인 — 마치면 넘김 입구로
+import { installAppleSwitches } from './lib/apple-switch.js';
+import { installSelectionMotion } from './lib/selection-motion.js';   // #6920 선택 탭의 움직이는 표시 — 셸 · 액자 · 클래식이 같은 것을 쓴다
+import { installPhoneSave } from './lib/phone-save.js';   // #6565 아이폰 앱의 내려받기 → 공유 창
 import { initScreenLang } from './lib/screen-lang.js';   // #5141 화면 영어 보기 — 켜져 있으면 셸·액자 모두 영어로
 import { takeShellSwitch, uiMode } from './lib/state.js';
 import { mountDesktopUpdate } from './desktop-update.js';   // 데스크톱 앱이 받아 둔 업데이트 — 클래식 셸 상단 띠(#1838)
@@ -43,6 +46,7 @@ import { mountClassicCtx } from './classic-ctx.js';   // #3784 클래식 화면 
 import { installOmniForwarder } from './v2/omni-frame.js';   // #4530 액자 안 ⌘K → 셸 통합검색
 import { renderMessengerLinkAlone } from './v2/messenger-link.js';   // #6709 슬랙 계정 연결 — 셸 없이 그 화면만
 import { bootV2 } from './v2/main.js'; // #1719 새 1탭 셸 — boot() 가 ui_mode 로 고른다. 정적 import(스탬프 경로 단일화), 부르기 전엔 아무 일도 안 함.
+import './v2/native-bars.js'; // #6915 접는 아이폰 — 앱이 막대를 두는 자리(html 클래스). 액자 안 화면도 같은 팔레트를 쓴다
 import { renderShareSignedOut, SHARE_SHEET } from './v2/share-sheet.js'; // #6565 휴대폰 공유 창(?share=1)
 import { applyTheme, nextTheme, setThemePref, themeIconSvg, themePref, themeTitle, watchTheme } from './theme.js'; // #1683 다크모드 — 3단 테마
 
@@ -72,6 +76,9 @@ function gateOrRelayLanding(message?: string): void {
 //  pre-paint(index.html)가 이미 첫 페인트 전에 data-theme 을 찍었고, 여기는 런타임 전환·다른 탭 동기화 담당.
 applyTheme();
 watchTheme();
+installSelectionMotion(document);
+installAppleSwitches(document);
+installPhoneSave();   // #6565 로그인 화면 · 액자(?embed=1)까지 모든 판에 — 아이폰 앱이 아니면 아무것도 하지 않는다
 {
   // 클래식 상단바 순환 버튼(시스템→라이트→다크). v2 셸은 사이드바에 자체 토글(web/v2/side.ts).
   const tb = document.getElementById('theme-btn');
@@ -328,7 +335,7 @@ async function boot() {
     state.me = await api('/api/ui/me');
   } catch (e) {
     if (e.status === 401) return; // 위에 배선한 401 처리기가 이미 게이트를 띄웠다
-    showGate('서버에 연결하지 못했습니다 — ' + e.message);
+    gateOrRelayLanding('서버에 연결하지 못했습니다. ' + e.message);   // [허용] 을 누르고 온 탭이면 결과를 보인다 — 허용은 이미 끝났다
     return;
   }
   if (!state.me || !state.me.userId) { gateOrRelayLanding(); return; }
@@ -414,7 +421,7 @@ async function boot() {
       if (/^(https?:\/\/|\/|#)/.test(href)) {
         const external = /^https?:\/\//.test(href);
         kids.push(el('a', {
-          class: 'org-banner-link', href, text: '자세히 →',
+          class: 'org-banner-link', href, text: '자세히',
           target: external ? '_blank' : null, rel: external ? 'noopener' : null,
         }));
       }
@@ -562,7 +569,7 @@ const AUTH_ERROR_TEXT: Record<string, string> = {
   oidc_no_email: '로그인한 계정에서 검증된 이메일을 받지 못했습니다. 관리자에게 문의하세요.',
   oidc_off: '이 배포에는 회사 계정 로그인이 설정되어 있지 않습니다.',
   // 계정 연결(내 정보 ▸ 회사 계정 로그인)에서 돌아온 실패들(#1520 A).
-  oidc_link_session: '연결하는 동안 로그인이 풀렸습니다. 다시 로그인한 뒤 연결해 주세요.',
+  oidc_link_session: '연결하는 동안 로그아웃되었습니다. 다시 로그인한 뒤 연결해 주세요.',
   oidc_link_taken: '이 회사 계정은 이미 다른 구성원에게 연결되어 있습니다. 관리자에게 문의하세요.',
   oidc_link_no_member: '연결할 구성원을 찾지 못했습니다.',
   exchange: '자동 로그인 링크가 만료되었습니다. 다시 로그인하세요.',

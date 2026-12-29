@@ -58,12 +58,12 @@ export function forkPlaceDefault(f: { nodes: RunNode[]; source: string; mine: bo
 /** «띄울 컴퓨터» 칸의 선택지 — 중앙 + 내가 쓸 수 있는 컴퓨터. 지금 못 쓰는 곳은 잠그고 이유를 괄호로 붙인다(실행 컴퓨터 칸과 같은 말). */
 export function forkPlaceOptions(nodes: RunNode[], harness: string, source: string): Array<{ v: string; t: string; off: boolean }> {
   //  «원래 자리» — 길게 쓰면(«원래 세션이 있는 곳») 공유 컴퓨터 이름 뒤에서 칸 밖으로 잘렸다(원준 2026-12-06 스크린샷).
-  const here = (id: string) => (id === source ? ' · 원래 자리' : '');
+  const here = (id: string) => (id === source ? ' · 원래 컴퓨터' : '');
   return [
     { v: '', t: '중앙 컴퓨터' + here(''), off: false },
     ...nodesInOrder(nodes).map((n) => ({
       v: n.id,
-      t: '🖥 ' + nodeLabel(nodes, n) + (n.shared ? ' (공유)' : '') + here(n.id)
+      t: nodeLabel(nodes, n) + (n.shared ? ' (공유)' : '') + here(n.id)
         + (!n.online ? ' (지금 꺼짐)' : !forkNodeUsable(n, harness) ? ' (이 AI 를 못 찾음)' : ''),
       off: !forkNodeUsable(n, harness),
     })),
@@ -85,7 +85,7 @@ export function forkOthers(owner: unknown, invites: unknown, me: unknown): numbe
 export function failText(e: unknown): string {
   const m = String((e && (e as { message?: unknown }).message) || e || '').trim();
   if (!m || /failed to fetch|networkerror|load failed|network request failed/i.test(m)) {
-    return '서버에 닿지 못했습니다. 연결을 확인하고 다시 시도해 주세요.';
+    return '서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.';
   }
   return m;
 }
@@ -159,7 +159,7 @@ export function openForkPopover(anchor: HTMLElement, t: ForkTarget, onOpen: (new
       if (!id) throw new Error('복제된 세션 id 를 받지 못했습니다.');
       rememberCreated(r.session);   // 노드 세션은 목록에 한 박자 늦게 뜬다 — 라우트가 이 한 장으로 먼저 그린다
       close();
-      toast('세션을 복제했어요. 새 탭에 열었습니다.');
+      toast('세션을 복제했습니다. 새 탭에 열었습니다.');
       onOpen(id);
     } catch (e: any) {
       //  서버의 거절 문장(누구 세션인지 · 아직 대화가 없는지 · 그 컴퓨터가 꺼져 있는지)을 그대로 보여 준다 — 창은 닫지 않는다.

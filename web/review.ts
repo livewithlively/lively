@@ -256,7 +256,7 @@ export async function reviewQueuePanel(detail, data?): Promise<void> {
     el('b', { text: String(v ?? 0) }), el('span', { text: label }));
   const stats = obs ? el('div', { class: 'rq-stats' },
     stat(items.filter((i) => i.kind === 'new').length, '새 지식 대기', '승인해야 검색·주입에 반영됩니다'),
-    stat(items.filter((i) => i.kind === 'edit').length, '수정 대기', '기존 지식을 고친 건 — diff 를 확인하세요'),
+    stat(items.filter((i) => i.kind === 'edit').length, '수정 대기', '기존 지식을 고친 건입니다. 바뀐 부분을 확인하세요'),
     stat((obs.approved || 0) + (obs.rev_approved || 0), '최근 승인', obs.days + '일 내 승인'),
     stat((obs.rejected || 0) + (obs.rev_rejected || 0), '최근 반려', obs.days + '일 내 반려·되돌리기'),
     stat(obs.agent_auto, '검토 없이 반영', obs.days + '일 내 에이전트가 게이트 없이 즉시 반영한 신규 지식')) : null;
@@ -343,7 +343,7 @@ function renderRow(it: QItem, idx: number, paint: () => void, drop: (k: string) 
         el('span', { text: ' ' }),
         el('span', { class: 'del', text: '−' + (it.removed ?? 0) }))
       : null,
-    it.conflict ? el('span', { class: 'rq-warn', title: '제안 이후 라이브 본문이 또 바뀌었습니다 — 승인하면 그 변경을 덮어씁니다', text: '⚠ 충돌' }) : null,
+    it.conflict ? el('span', { class: 'rq-warn', title: '제안한 뒤에 지금 본문이 또 바뀌었습니다. 승인하면 그 변경을 덮어씁니다', text: '⚠ 충돌' }) : null,
     it.type ? el('span', { text: TYPE_LABEL[it.type] || it.type }) : null,
     el('span', { text: whoText }),
     el('span', { text: relTime(it.at) }));
@@ -381,7 +381,7 @@ async function fillExpand(exp: any, it: QItem): Promise<void> {
         const sim = await api('/api/ui/knowledge/similar?' + new URLSearchParams({ name: it.name, limit: '3' }));
         const hits = ((sim && sim.similar) || []).filter((s: any) => Number(s.score) >= 0.6);
         if (hits.length) {
-          const strip = el('div', { class: 'rq-dup' }, el('span', { text: '⚠ 비슷한 기존 지식이 있습니다 — 중복이면 반려하고 기존 지식을 갱신하게 하세요: ' }));
+          const strip = el('div', { class: 'rq-dup' }, el('span', { text: '⚠ 비슷한 지식이 이미 있습니다. 중복이면 반려하고 기존 지식을 고치게 하세요: ' }));
           hits.forEach((h: any, i: number) => {
             if (i) strip.append(el('span', { text: ' · ' }));
             strip.append(el('a', { href: knHref(h.name), text: (h.title || h.name) + ' (' + Math.round(Number(h.score) * 100) + '%)' }));
@@ -395,13 +395,13 @@ async function fillExpand(exp: any, it: QItem): Promise<void> {
     }
     const r = await api('/api/ui/knowledge-revisions/' + it.revId);
     const rev = r.revision, cur = r.current;
-    if (!cur) { exp.replaceChildren(el('p', { class: 'rq-exp-note rq-warn', text: '대상 지식이 삭제되었습니다 — 반려로 정리하세요.' })); return; }
+    if (!cur) { exp.replaceChildren(el('p', { class: 'rq-exp-note rq-warn', text: '대상 지식이 삭제되었습니다. 반려해 주세요.' })); return; }
     // staged: 승인하면 바뀔 것(라이브 → 제안). applied: 이미 바뀐 것(수정 전 → 라이브).
     const [beforeTxt, afterTxt, note] = rev.mode === 'staged'
       ? [cur.body_md, rev.new_body_md, '승인하면 아래 변경이 라이브 본문에 적용됩니다(지금 라이브는 왼쪽 상태 그대로).']
       : [rev.base_body_md || '', cur.body_md, '이미 반영된 변경입니다. 되돌리면 수정 전 상태로 복구됩니다.'];
     exp.replaceChildren(
-      el('p', { class: 'rq-exp-note', text: note + (rev.edits > 1 ? ` (에이전트가 ${rev.edits}번 저장 — 마지막 검토 이후 누적 변화)` : '') }),
+      el('p', { class: 'rq-exp-note', text: note + (rev.edits > 1 ? ` (에이전트가 ${rev.edits}번 저장. 마지막 검토 이후의 변경을 합친 것)` : '') }),
       diffView(beforeTxt, afterTxt));
   } catch (e) {
     exp.replaceChildren(errorNote(e, '내용을 불러오지 못했습니다'));
@@ -483,13 +483,13 @@ async function approve(it: QItem, drop: (k: string) => void): Promise<void> {
   try {
     if (it.kind === 'new') {
       await api('/api/ui/knowledge/' + encodeURIComponent(it.name) + '/lifecycle', { method: 'POST', body: JSON.stringify({ lifecycle: 'active' }) });
-      toast('승인 — 지식으로 반영했습니다');
+      toast('승인했습니다. 지식으로 반영했습니다');
     } else {
       await api('/api/ui/knowledge-revisions/' + it.revId + '/review', { method: 'POST', body: JSON.stringify({ decision: 'approve' }) });
-      toast(it.mode === 'staged' ? '승인 — 수정을 반영했습니다' : '확인 — 검토 완료로 표시했습니다');
+      toast(it.mode === 'staged' ? '승인했습니다. 수정을 반영했습니다' : '검토를 마친 것으로 표시했습니다');
     }
     drop(it.key);
-  } catch (e: any) { toast('실패 — ' + e.message, true); }
+  } catch (e: any) { toast('승인하지 못했습니다. ' + e.message, true); }
 }
 
 async function reject(it: QItem, drop: (k: string) => void): Promise<void> {
@@ -502,13 +502,13 @@ async function reject(it: QItem, drop: (k: string) => void): Promise<void> {
   try {
     if (it.kind === 'new') {
       await api('/api/ui/knowledge/' + encodeURIComponent(it.name) + '/delete', { method: 'POST' });
-      toast('반려했습니다(휴지통)');
+      toast('반려하고 휴지통으로 보냈습니다.');
     } else {
       await api('/api/ui/knowledge-revisions/' + it.revId + '/review', { method: 'POST', body: JSON.stringify({ decision: 'reject' }) });
       toast(it.mode === 'staged' ? '제안을 반려했습니다' : '수정을 되돌렸습니다');
     }
     drop(it.key);
-  } catch (e: any) { toast('실패 — ' + e.message, true); }
+  } catch (e: any) { toast('반려하지 못했습니다. ' + e.message, true); }
 }
 
 // 일괄 승인 — 화면당 채운 파란 버튼 1개 예산(styles.css §0.5)은 여기에 쓴다.
@@ -532,7 +532,7 @@ function bulkBar(items: QItem[], paint: () => void, drop: (k: string) => void) {
         ok++; drop(key);
       } catch { fail++; }
     }
-    toast(fail ? `${ok}건 승인 · ${fail}건 실패` : `${ok}건을 승인했습니다`, !!fail);
+    toast(fail ? `${ok}건을 승인했고 ${fail}건은 승인하지 못했습니다.` : `${ok}건을 승인했습니다.`, !!fail);
     paint();
   };
   return el('div', { class: 'rq-bulk' },
@@ -551,6 +551,7 @@ function installKeys(listBox: any, visible: () => QItem[], paint: () => void, dr
   };
   document.addEventListener('keydown', (e: any) => {
     if (!document.body.contains(listBox)) { rqKeys?.abort(); rqKeys = null; return; }   // 다른 탭으로 이동 → 자가 해제
+    if (!listBox.getClientRects().length) return;   // 셸의 다른 탭을 보는 중 — 이 화면은 숨은 채 떠 있다(#6844)
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (inEditable(e.target)) return;
     const vis = visible();

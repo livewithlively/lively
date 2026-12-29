@@ -9,6 +9,7 @@ interface Settings {
   logins: Array<{ id: string; title: string; ai: string }>;
   channels: Array<{ id: string; name: string }>;
   slack_users: string[];
+  reminder: boolean;
 }
 const endpoint = '/api/ui/record/scrum/slack/publish';
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
@@ -22,7 +23,7 @@ function message(error: unknown): string { return error instanceof Error ? error
 /** Both responsive placements share one posting state; nothing posts until the user presses the button. */
 export function scrumSlackControls(day: string, beforeSend: () => Promise<void>) {
   let data: Settings | null = null, pending = false, disposed = false, timer: ReturnType<typeof setTimeout> | undefined;
-  const views: Array<{ root: HTMLElement; post: HTMLButtonElement; status: HTMLElement }> = [];
+  const views: Array<{ root: HTMLElement; post: HTMLButtonElement; configure: HTMLButtonElement; copy: HTMLButtonElement; status: HTMLElement }> = [];
   let dialog: HTMLDialogElement | null = null;
   function schedule() {
     clearTimeout(timer);
@@ -30,7 +31,10 @@ export function scrumSlackControls(day: string, beforeSend: () => Promise<void>)
   }
   function paint() {
     const post = data?.post?.day === day ? data.post : null;
+    //  댓글을 달 리마인더가 없는 워크스페이스에는 복사만 남긴다. 설정해 둔 사람에게는 늘 보인다.
+    const usable = !!data?.config || !!data?.reminder;
     for (const view of views) {
+      view.post.hidden = view.configure.hidden = !usable; view.copy.classList.toggle('aj-primary', !usable);
       view.post.textContent = pending || post?.status === 'working' ? '올리고 있습니다…' : post?.status === 'sent' ? '슬랙에 올렸습니다' : post?.status === 'unknown' ? '게시 결과 확인' : '슬랙에 올리기';
       view.post.disabled = pending || post?.status === 'working' || post?.status === 'sent';
       view.status.replaceChildren();
@@ -50,7 +54,7 @@ export function scrumSlackControls(day: string, beforeSend: () => Promise<void>)
   }
   async function settings() {
     if (pending || disposed) return;
-    try { await load(); } catch (error) { toast(message(error)); return; }
+    try { await load(); } catch (error) { toast('슬랙 설정을 불러오지 못했습니다. ' + message(error)); return; }
     if (!data || disposed) return;
     if (dialog?.isConnected) { dialog.showModal(); return; }
     const d = dialog = element('dialog', 'aj-slack-dialog');
@@ -123,17 +127,17 @@ export function scrumSlackControls(day: string, beforeSend: () => Promise<void>)
       await beforeSend();
       const pref = await api(endpoint, { method: 'POST', body: JSON.stringify({ day }) }) as { config: Config; post: Post | null };
       data = { ...data, ...pref };
-    } catch (e) { toast(message(e)); } finally { pending = false; if (!disposed) paint(); }
+    } catch (e) { toast('슬랙에 올리지 못했습니다. ' + message(e)); } finally { pending = false; if (!disposed) paint(); }
   }
   return {
     mount(position: 'head' | 'foot', copy: HTMLButtonElement) {
       const root = element('div', 'aj-slack-controls aj-copy-' + position);
       const row = element('div', 'aj-slack-actions');
       const post = button('슬랙에 올리기', () => { void publish(); }, true); post.classList.add('aj-slack-post');
-      copy.classList.remove('aj-primary', 'aj-copy-head', 'aj-copy-foot');
+      copy.classList.remove('aj-copy-head', 'aj-copy-foot');
       const configure = button('슬랙 설정', () => { void settings(); }); configure.classList.add('aj-slack-settings');
       const status = element('p', 'aj-slack-status'); status.setAttribute('role', 'status'); status.hidden = true;
-      row.append(post, copy, configure); root.append(row, status); views.push({ root, post, status }); paint(); return root;
+      row.append(post, copy, configure); root.append(row, status); views.push({ root, post, configure, copy, status }); paint(); return root;
     },
     start() { void load().catch(() => {}); },
     dispose() { disposed = true; clearTimeout(timer); dialog?.close(); },

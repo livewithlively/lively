@@ -31,10 +31,12 @@ export async function runAgentRoutine(params: Record<string, unknown>, job: Cron
   }
   //  개인 계정을 지정한 에이전트는 그 계정의 주인이 만든 정기 업무만 돈다 — 마지막으로 고친 사람이 지금 모양을 만든 사람이다.
   const row = (await itemsPool.query(`SELECT COALESCE(updated_by, created_by) AS by FROM org_cron WHERE id = $1`, [job.id])).rows[0] as { by?: string | null } | undefined;
+  //  에이전트가 낸 변경(agent:<key>)은 사람이 확정해 이 행이 됐다. 만든 «사람» 은 없다 — 그 에이전트 자신의 리듬이다(policy.mayAsk). 그대로 넘기면 그런 구성원이 없다고 매번 거절된다.
+  const createdBy = row?.by && !row.by.startsWith("agent:") ? row.by : null;
   try {
     const { startAgentWork } = await import("../../agent-runtime/work.js");
     //  이 차례의 번호 — 앞 차례의 시각이다(엔진은 이 차례를 마친 뒤에 새 시각을 적는다). 배포 중에 두 게이트웨이가 같은 차례를 함께 불러도 한 번만 시작한다.
-    const out = await startAgentWork({ agentKey, routine, trigger: "schedule", createdBy: row?.by ?? null, asker: str(rt.asked_by) || null, eventId: `cron:${job.id}:${job.last_run_at ? +new Date(job.last_run_at) : "first"}` });
+    const out = await startAgentWork({ agentKey, routine, trigger: "schedule", createdBy, asker: str(rt.asked_by) || null, eventId: `cron:${job.id}:${job.last_run_at ? +new Date(job.last_run_at) : "first"}` });
     if (out.status === "accepted") return { status: "ok", summary: { run: `conversation:${out.runId}`, agent: agentKey, routine } };
     if (out.status === "duplicate") return { status: "ok", summary: { run: out.runId ? `conversation:${out.runId}` : null, agent: agentKey, routine, note: "이 차례는 이미 시작했습니다" } };
     if (out.status === "busy") return { status: "skipped", summary: { reason: "앞 실행이 아직 끝나지 않았습니다", run: `conversation:${out.runId}`, agent: agentKey, routine } };

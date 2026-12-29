@@ -21,6 +21,7 @@ import type { LivelyUser } from "../../context.js";
 import type { Capability, CapabilityCtx } from "../types.js";
 import { isAdmin } from "../principal.js";
 import { anyInjectedDoc } from "../../org/store/sections.js";
+import { perTenantState } from "../../org/tenant-context.js";
 
 /**
  * 지식 행을 돌려주는 도구의 응답에서 보는 사람에게 안 보이는 지식을 가리키는 포인터(supersedes·superseded_by)를 비운다.
@@ -43,14 +44,14 @@ export function withPointerMask(caps: Capability[], key = "knowledge"): Capabili
 // 공개범위(#1291) — name 을 가진 행 배열에서 안 보이는 것을 걸러낸다. 목록 표면 공용.
 //  대부분의 조직에서 members 지식은 0건이라 첫 조회에서 바로 통과한다(문서마다 판정하지만 값싼 경로).
 // members 지식이 하나라도 있나 — 목록 필터의 단축 판정용(5초 캐시).
-let restrictedKAt = 0, restrictedK = false;
+const restricted = perTenantState(() => ({ at: 0, any: false }));
 async function anyRestrictedKnowledgeCached(): Promise<boolean> {
-  const now = Date.now();
-  if (now - restrictedKAt < 5_000) return restrictedK;
+  const own = restricted(), now = Date.now();
+  if (now - own.at < 5_000) return own.any;
   try {
-    restrictedK = await anyRestrictedKnowledge(); restrictedKAt = now;
-  } catch { restrictedK = true; }   // 판정 불가면 개별 판정으로(닫는 쪽)
-  return restrictedK;
+    own.any = await anyRestrictedKnowledge(); own.at = now;
+  } catch { own.any = true; }   // 판정 불가면 개별 판정으로(닫는 쪽)
+  return own.any;
 }
 
 // 쓰기 전 게이트 — 안 보이는 문서는 고칠 수도, 지울 수도, 옮길 수도 없다.

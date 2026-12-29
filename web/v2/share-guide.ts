@@ -30,6 +30,7 @@ import { I, SG_STEPS, projModeOf, type ProjMode } from '../lib/share-guide-rules
 export { SHARE_GUIDE_ROUTE, shareGuideAutoAllowed, welcomeFilmAutoDue } from '../lib/share-guide-rules.js';
 import { shareGuideAutoAllowed, welcomeFilmAutoDue, type FilmFacts } from '../lib/share-guide-rules.js';
 import { WELCOME_FILM, openWelcomeFilm } from './welcome-film.js';   // 온보딩 영상(기초) — 처음 설정을 지나 셸에 온 사람에게 한 번
+import { setGlyph } from '../lib/glyph-icon.js';
 
 interface Opts {
   /** 마지막 단추 글 — 승인 페이지는 «확인했어요 · 터미널로». */
@@ -47,8 +48,8 @@ interface Opts {
 export interface ShareGuide { el: HTMLElement; destroy(): void }
 
 const POP = {
-  ro: { pick: 1, name: '읽기전용', flag: 'readonly', txt: '<strong>읽기전용</strong> — AI가 회사 자료는 읽지만, 라이블리에 <strong>지식을 저장하지 않아요.</strong>', cap: '이 세션은 회사 자료를 읽되, 지식은 남기지 않아요' },
-  ic: { pick: 2, name: '인코그니토', flag: 'incognito', txt: '<strong>인코그니토</strong> — 라이블리를 아예 쓰지 않아요. 회사 자료도 읽지 않고, <strong>아무것도 남지 않아요.</strong>', cap: '라이블리 없이 열려요 · 아무것도 남지 않아요' },
+  ro: { pick: 1, name: '읽기전용', flag: 'readonly', txt: '<strong>읽기전용</strong>은 AI가 회사 자료를 읽지만 라이블리에 <strong>지식을 저장하지 않아요.</strong>', cap: '이 세션은 회사 자료를 읽되, 지식은 남기지 않아요' },
+  ic: { pick: 2, name: '인코그니토', flag: 'incognito', txt: '<strong>인코그니토</strong>는 라이블리를 아예 쓰지 않아요. 회사 자료도 읽지 않고, <strong>아무것도 남지 않아요.</strong>', cap: '라이블리 없이 열려요 · 아무것도 남지 않아요' },
 } as const;
 const GEAR = '<svg class="sg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
 
@@ -106,10 +107,10 @@ export function mountShareGuide(host: HTMLElement, opts: Opts = {}): ShareGuide 
           </div></div>
         <div class="sg-mcap${popMode === 'ic' ? ' sg-ic-mode' : ''}" style="--d:3.7s">${P.cap}</div>`;
     } else {
-      const opts3 = [['일반', '라이블리를 읽고 씀'], ['읽기전용', '읽되 기록하지 않음'], ['인코그니토', '라이블리를 전혀 안 씀']]
+      const opts3 = [['일반', '라이블리를 읽고 기록합니다'], ['읽기전용', '읽기만 하고 기록하지 않습니다'], ['인코그니토', '라이블리를 사용하지 않습니다']]
         .map(([t, d], i) => `<span class="${i === 0 ? 'sg-was' : i === P.pick ? 'sg-sel sg-on' : ''}">${t}<small>${d}</small></span>`).join('');
       mini.innerHTML = `
-        <div class="sg-cmp"><div class="sg-cmp-in">무엇이든 시키세요<br><span>@이름 을 적으면 그 사람을 이 세션에 초대해요</span></div>
+        <div class="sg-cmp"><div class="sg-cmp-in">무엇이든 시키세요<br><span>@이름을 적으면 그 사람을 이 세션에 초대해요</span></div>
           <div class="sg-cmp-row"><span class="sg-cmp-ctl">중앙 컴퓨터 · Claude · Opus</span><span class="sg-sp"></span><span class="sg-cmp-gear">${GEAR}</span><span class="sg-cmp-plus">＋</span><span class="sg-cmp-send">시키기</span></div></div>
         <div class="sg-cmp-tip">새 세션 기본값 — ${P.name}</div>
         <div class="sg-mdl"><div class="sg-mdl-h">새 세션 기본값<span>✕</span></div>
@@ -175,7 +176,7 @@ export function mountShareGuide(host: HTMLElement, opts: Opts = {}): ShareGuide 
   try {
   if (opts.closable) {
     const x = document.createElement('button');
-    x.type = 'button'; x.className = 'sg-close'; x.setAttribute('aria-label', '닫기'); x.textContent = '×';
+    x.type = 'button'; x.className = 'sg-close'; x.setAttribute('aria-label', '닫기'); setGlyph(x, '×');
     x.addEventListener('click', () => opts.onClose?.());
     q('stage').appendChild(x);
   }

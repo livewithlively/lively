@@ -30,6 +30,8 @@ test("바뀌지 않은 결과를 성공으로 말하지 않는다", () => {
   assert.equal(specOutcome({ status: "restart-required", appliesAt: "next-turn" }).ok, true);
   assert.match(specOutcome({ status: "releasing", appliesAt: "when-free" }).text, /자동으로 돌려줍니다/);
   assert.match(specOutcome({ status: "releasing", appliesAt: null }).text, /다시 기본 사양을 골라/);
+  assert.equal(specOutcome(central({ status: "releasing", appliesAt: "when-free", targetMemMb: 1024 })).text, "메모리는 아직 쓰는 중이라 그대로입니다. 사용이 줄면 1GB로 자동으로 줄어듭니다.");
+  assert.match(specOutcome(central({ status: "releasing", appliesAt: "when-free", targetMemMb: 2560 })).text, /^CPU를 돌려줬습니다/, "기본까지 돌려주는 것은 전과 같이 말한다");
   for (const r of [{ status: "restart-required", reason: "memory-in-use", appliesAt: null }, { status: "capacity", reason: "node-memory" }, { status: "capacity", reason: "workspace-memory" },
     { status: "limit" }, { status: "stale" }, { status: "reconcile-required" }, { status: "unsupported", reason: "node-update-required" }]) {
     const said = specOutcome(r);
@@ -43,7 +45,7 @@ test("메모리가 모자라 종료한 프로그램과, 여유가 있는 다른 
   assert.deepEqual([killedText(central(), now), killedText(central({ lastKilled: null }), now)], ["", ""]);
   const place = [{ place: { kind: "central" }, cpus: 1.75, memMb: 5120 }];
   for (const r of [{ status: "capacity", reason: "node-memory" }, { status: "capacity", reason: "workspace-memory" }, { status: "limit" }]) {
-    assert.match(specOutcome({ ...r, alternatives: place }).text, /«사용하는 컴퓨터»를 바꾸면/); assert.doesNotMatch(specOutcome({ ...r, alternatives: [] }).text, /사용하는 컴퓨터/);
+    assert.match(specOutcome({ ...r, alternatives: place }).text, /\[사용하는 컴퓨터\]를 바꾸면/); assert.doesNotMatch(specOutcome({ ...r, alternatives: [] }).text, /사용하는 컴퓨터/);
   }
 });
 

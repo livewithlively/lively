@@ -225,7 +225,7 @@ export function cronAlertFor(prev: CronPhase | null, cur: CronPhase, job: CronJo
         + (delegatedWork(job.last_summary)
           ? `이 잡은 스스로 멈추지 않습니다 — 조치하지 않으면 같은 실패가 주기마다 반복됩니다.\n`
           : `연속 실패 상한에 닿으면 자동 정지됩니다(상한이 0 이면 계속 반복됩니다).\n`)
-        + `→ 관리 ▸ 스케줄 에서 마지막 실행 요약(last_summary)으로 원인을 확인하세요.`,
+        + `→ 자동화 ▸ 예약 에서 마지막 실행 요약(last_summary)으로 원인을 확인하세요.`,
       detail,
     };
   }

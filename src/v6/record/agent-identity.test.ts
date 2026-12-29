@@ -1,7 +1,7 @@
 // 에이전트 신원(#5827 1단계)의 순수 규칙 — 요청 관계 · 손발 허용 목록 · 판정 카드의 요청 관계 문구 · 이어진 구성원에게 줄 수 없는 저장.
 //  DB 쪽(구성원 만들기 · 토큰 · 실행 · 노출 경고)은 agent-identity.pg-test.mjs.
-//  이게 틀리면: 관계 밖 사람 · 앱이 에이전트를 부리거나, «모두» 와 사람 목록이 섞여 넓어지거나, 에이전트가 자기 계정 · 연결 · 승인 · 스케줄 · 실행 띄우기 · 바깥 전송
-//   도구를 손발로 받거나, 판정 카드가 요청 관계를 칸 이름 · JSON 으로 보이거나, 에이전트 구성원이 관리자가 된다.
+//  이게 틀리면: 관계 밖 사람 · 앱이 에이전트를 부리거나, «모두» 와 사람 목록이 섞여 넓어지거나, 에이전트가 다른 사람의 화면 · 계정 · 실행을 다루거나, 바깥 사람이 보는 자리에서
+//   구성원의 도구를 쓰거나, 판정 카드가 요청 관계를 칸 이름 · JSON 으로 보이거나, 에이전트 구성원이 관리자가 된다.
 //
 //  사양 엣지 표(행 = 단언 하나 이상)
 //   Q1 요청 관계 받기 — 겹치면 한 번 · all 이 있으면 사람 · 팀은 뺀다(앱은 남긴다) · 앞뒤 빈칸 뗌 · id 가 수여도 글로
@@ -11,14 +11,14 @@
 //   Q5 사람 판정 — 책임자는 늘 · 모두 · 그 사람 · 그 사람의 팀 · 관계 밖 · 사람 없음(null)
 //   Q6 앱 판정 — 목록의 앱만 · 사람 칸(all)은 앱을 열지 않는다 · 앱 없음
 //   A1 손발 허용 — 라이블리 안 읽기 · 일 묶음(지식 · 자료 · 프로젝트 · 태스크 · 활동 · 데이터 조회 · 코드 읽기 · 팀)
-//   A2 손발 막음(묶음 밖) — me_* · workspace_* · cron_* · 실행 띄우기 · session_* · app_* · store_* · browser_* · link_preview · 바깥 앱 · org_*
-//   A3 손발 막음(묶음 안) — 지우기 · 비우기 · 되살리기 · 공개범위 · 구성원 바꾸기 · 저장소 만들기 · 카테고리 고치기 · 공유 폴더 고치기
+//   A2 에이전트가 갖지 않는 것(#6818) — 사람의 화면 · 작업 세션 · 알림 · 비밀 값 · 실행 띄우기 · 워크스페이스를 드나들기. 그 밖은 구성원과 같이 갖는다
+//   A2b · A3 다른 조직 사람이 보는 자리 — 넓히기 전의 목록 그대로: 설정은 읽기만 · 지우기 · 공개범위 · 구성원 · 저장소 · 카테고리 · 공유 폴더 고치기는 없다
 //   C1 판정 한 줄 — 요청 관계 «전 → 뒤»(모두 · 사람 · 팀 이름) · 부를 수 있는 앱 +/− · 만들기에 요청 관계 · 같으면 적지 않음 · 정하기 전(null) → 무엇
 //   M1 이어진 구성원 — 종류 바꾸기 · 관리자 · 소유자 역할 · admin · runtime scope 는 거절 · 구성원 역할 · 안전 scope 는 받는다
 //   M2 구성원 id 후보 — 기본 agent-<key> · -2 … -9(아홉) · 워크스페이스 꼬리표를 주면(registry 보조 워크스페이스) agent-<key>-<꼬리표> … 로 갈린다(겹치지 않는다)
 import assert from "node:assert/strict";
 import { normalizeRequesters, effectiveRequesters, personMayRequest, appMayCall, agentChangeEffect, REQUESTERS_MAX } from "./agent-spec.js";
-import { agentToolAllowed } from "./agent-run.js";
+import { agentToolAllowed, narrowToolAllowed, whyLeftOut } from "./agent-tools.js";
 import { agentMemberRefusal } from "../../org/store/members.js";
 import { memberIdCandidates } from "./agent-member.js";
 
@@ -77,31 +77,34 @@ t("Q6 앱 판정 — 목록의 앱만 · all 은 앱을 열지 않는다 · 앱 
   assert.equal(appMayCall([{ kind: "app", id: "chat-app" }], null), false);
 });
 
-t("A1 손발 허용 — 라이블리 안에서 읽고 일하는 묶음", () => {
+t("A1 손발 허용 — 라이블리 안에서 읽고 일하는 묶음 · 구성원이 하는 설정과 앱의 일", () => {
   for (const n of ["knowledge_search", "knowledge_save", "source_get", "project_get_v6", "task_comment_v6", "task_set_status_v6", "board_fields_v6", "activity_log",
-    "db_query", "db_schema", "repo_grep", "repo_file", "team_list", "whoami", "nas_find", "file_url", "category_list"]) assert.equal(agentToolAllowed(n), true, n);
+    "db_query", "db_schema", "repo_grep", "repo_file", "team_list", "whoami", "nas_find", "file_url", "category_list"]) { assert.equal(agentToolAllowed(n), true, n); assert.equal(narrowToolAllowed(n, true), n !== "file_url", `좁은 자리 ${n}`); }
+  for (const n of ["cron_set", "cron_run_now", "app_save", "store_query", "store_insert", "link_preview", "org_apps", "org_collector_upsert", "category_create", "repo_create", "me_credentials", "session_resources", "session_move"]) assert.equal(agentToolAllowed(n), true, n);
 });
 
-t("A2 손발 막음 — 묶음 밖(자기 계정 · 연결 · 승인 · 스케줄 · 실행 띄우기 · 세션 · 앱 · 바깥 · 관리)", () => {
-  for (const n of ["me_app_grant", "me_credential_set", "workspace_link_set", "workspace_promote", "workspace_promotion_resolve", "cron_set", "cron_run_now",
-    "agent_job_run", "app_ai_run", "delegate_run", "broker_run", "session_task", "session_app_attach", "app_save", "app_notify", "store_query", "store_sql",
-    "browser_navigate", "browser_read", "link_preview", "slack_send_message", "slack_read_channel", "github_create_issue", "org_member_upsert", "org_apps"])
-    assert.equal(agentToolAllowed(n), false, n);
+t("★ A2 에이전트가 갖지 않는 것 — 사람의 화면 · 세션 · 알림 · 비밀 값 · 실행 띄우기 · 워크스페이스 드나들기. 까닭이 함께 있다", () => {
+  for (const n of ["me_app_grant", "me_credential_set", "me_oauth_connect", "me_notifications", "notify_prefs_set", "workspace_link_set", "workspace_promote", "workspace_promotion_resolve", "workspace_invite",
+    "agent_job_run", "app_ai_run", "delegate_run", "broker_run", "session_task", "session_app_attach", "session_ask_secret", "app_notify", "browser_navigate", "browser_read", "vault_list", "run_start", "run_say", "preview_env_ensure"]) {
+    assert.equal(agentToolAllowed(n), false, n); assert.ok((whyLeftOut(n) ?? "").length > 10, `${n} 을 왜 못 쓰는지 말하지 못한다`);
+  }
+  assert.equal(whyLeftOut("knowledge_save"), null);
 });
 
-t("A2b 워크스페이스가 어떻게 돌아가는지는 읽기만 — 읽는 도구라고 확인된 때만 연다", () => {
+t("★ A2b 다른 조직 사람이 보는 자리 — 워크스페이스가 어떻게 돌아가는지는 읽기만 · 읽는 도구라고 확인된 때만 연다", () => {
   for (const n of ["org_members", "org_collectors", "org_pipeline_overview", "org_apps", "cron_list", "collect_units", "feed_target_list", "shared_folder_acl_get", "deleted_list"]) {
-    assert.equal(agentToolAllowed(n, true), true, n); assert.equal(agentToolAllowed(n), false, `★ 읽는지 모르는데 열었다: ${n}`);
+    assert.equal(narrowToolAllowed(n, true), true, n); assert.equal(narrowToolAllowed(n), false, `★ 읽는지 모르는데 열었다: ${n}`);
   }
   for (const n of ["org_app_ui", "org_outlook_admin_consent", "org_collect_scope_options", "collect_claude_run_get", "me_credentials", "session_apps", "run_list", "browser_read", "vault_list", "delegate_list", "agent_job_get", "app_spec", "store_tables", "workspace_people", "notify_feed"])
-    assert.equal(agentToolAllowed(n, true), false, `★ 본인의 것 · 앱의 것 · 실행을 열었다: ${n}`);
+    assert.equal(narrowToolAllowed(n, true), false, `★ 본인의 것 · 앱의 것 · 실행을 열었다: ${n}`);
+  for (const n of ["cron_set", "app_save", "store_sql", "org_collector_upsert", "org_harness_asset_upsert", "link_preview", "me_oauth_connectors"]) assert.equal(narrowToolAllowed(n), false, `★ 바깥 사람이 보는 자리에서 열었다: ${n}`);
 });
 
-t("A3 손발 막음 — 묶음 안의 지우기 · 공개범위 · 구성원 · 조직의 틀", () => {
+t("★ A3 다른 조직 사람이 보는 자리 — 지우기 · 공개범위 · 구성원 · 조직의 틀은 없다", () => {
   for (const n of ["knowledge_delete", "source_delete", "task_delete_v6", "project_delete_v6", "project_trash_v6", "project_purge_v6", "content_restore",
     "project_set_access_v6", "project_set_members_v6", "project_list_set_members_v6", "project_list_set_teams_v6", "repo_create", "repo_delete", "repo_rename",
     "category_create", "category_update", "category_edge_set", "nas_manage", "shared_folder_acl_set", "category_edge_remove", "category_group_remove"])
-    assert.equal(agentToolAllowed(n), false, n);
+    assert.equal(narrowToolAllowed(n), false, n);
 });
 
 t("C1 판정 한 줄 — 요청 관계 · 부를 수 있는 앱", () => {

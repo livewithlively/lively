@@ -104,7 +104,7 @@ export function createToolbar(ctx: EditorCtx) {
   let toolsBlock: HTMLElement | null = null;   // 현재 선택이 속한 블록(전환 대상)
   const turnLabel = el('span', { class: 'be-turn-label', text: '텍스트' });
   const turnBtn = el('button', { class: 'be-tool be-tool-turn', type: 'button', title: '블록 유형 전환' },
-    turnLabel, el('span', { class: 'be-turn-caret', 'aria-hidden': 'true', text: '⌄' }));
+    turnLabel, el('span', { class: 'be-turn-caret', 'aria-hidden': 'true', glyph: '⌄' }));
   turnBtn.addEventListener('mousedown', (e) => e.preventDefault());
   turnBtn.onclick = () => {
     const old = document.querySelector('.be-turnpop');
@@ -118,7 +118,7 @@ export function createToolbar(ctx: EditorCtx) {
       const cur = curTypeKey(block) === (it.k === 'text' ? 'p' : it.k);
       const b = el('button', { class: 'be-turnpop-item' + (cur ? ' on' : ''), type: 'button' },
         el('span', { class: 'be-slash-ic', text: it.ic }), el('span', { text: it.label }),
-        cur ? el('span', { class: 'be-turnpop-check', text: '✓' }) : null);
+        cur ? el('span', { class: 'be-turnpop-check', glyph: '✓' }) : null);
       b.addEventListener('mousedown', (e) => e.preventDefault());
       b.onclick = () => { close(); it.apply(block); };
       pop.append(b);
@@ -139,12 +139,12 @@ export function createToolbar(ctx: EditorCtx) {
   tools.append(
     turnBtn,
     el('span', { class: 'be-tools-sep', 'aria-hidden': 'true' }),
-    addTool('b', 'B', '굵게 — ⌘B', () => document.execCommand('bold'), 'be-tool-b'),
-    addTool('i', 'i', '기울임 — ⌘I', () => document.execCommand('italic'), 'be-tool-i'),
-    addTool('u', 'U', '밑줄 — ⌘U', () => document.execCommand('underline'), 'be-tool-u'),
+    addTool('b', 'B', '굵게 (⌘B)', () => document.execCommand('bold'), 'be-tool-b'),
+    addTool('i', 'i', '기울임 (⌘I)', () => document.execCommand('italic'), 'be-tool-i'),
+    addTool('u', 'U', '밑줄 (⌘U)', () => document.execCommand('underline'), 'be-tool-u'),
     addTool('s', 'S', '취소선', () => document.execCommand('strikeThrough'), 'be-tool-s'),
-    addTool('code', '</>', '인라인 코드 — ⌘E', () => toggleWrap('code'), 'be-tool-code'),
-    addTool('mark', '형광', '하이라이트 — ⌘⇧H', () => toggleWrap('mark'), 'be-tool-mark'),
+    addTool('code', '</>', '코드 (⌘E)', () => toggleWrap('code'), 'be-tool-code'),
+    addTool('mark', '형광', '하이라이트 (⌘⇧H)', () => toggleWrap('mark'), 'be-tool-mark'),
     el('span', { class: 'be-tools-sep', 'aria-hidden': 'true' }),
     addTool('a', '링크', '링크 걸기', () => openLinkPop(), 'be-tool-link'),
   );

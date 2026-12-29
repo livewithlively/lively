@@ -4,6 +4,12 @@
 /* z-index 1600 = 모달(.pjv-tm-back·.pjv-pm-back·.pjh-mback 210 · .ov-back 1450)과 팝오버(1500) 위 · 토스트(2000) 아래.
    종전 120 은 모달 뒤였다 — 모달 안에서 우클릭하면 메뉴가 떴는데도 안 보였다(브라우저 메뉴는 이미 막은 뒤라 «아무 일도 없는» 것으로 읽혔다, #4135 2026-09-27). */
 .pn-ctx { min-width: 188px; max-width: 320px; padding: 5px; gap: 1px; outline: 0; z-index: 1600; user-select: none; -webkit-user-select: none; }
+/* 낮은 화면에서 행이 눌려 글자가 잘리지 않게 — 줄어드는 대신 메뉴가 굴러간다(높이 상한은 42-v2-panes.css .pn-ctx). */
+.pn-ctx > * { flex: none; }
+/* 콘솔의 지시 문장 메뉴 — 짧은 이름 아래에 들어갈 문장을 흐리게, 길면 줄을 바꾼다(바탕 모양은 49-v2-console.css). */
+.pn-con-menu .pn-con-mi { flex-direction: column; align-items: stretch; gap: 1px; }
+.pn-con-menu .pn-con-mi-t { flex: none; font-weight: 600; }
+.pn-con-menu .pn-con-mi small { white-space: normal; }
 .pn-ctx.pn-ctx-sub { z-index: 1601; }
 /* 등장 · 퇴장(lib/pop-motion.ts, #5869 안 05) — 메뉴 · 워크스페이스 메뉴 · 프로젝트 고르기 목록이 한 줄을 같이 쓴다. 하위 메뉴(손 얹어 열림)는 뺀다.
    ⚠ 항목(.pn-ctx-i · .v2-wspop-row · .v2-dest-row)에는 transition 을 달지 않는다 — 손 얹음은 전환 없이. */
@@ -30,3 +36,46 @@
   .pn-ctx { min-width: 220px; }
   .pn-ctx-i { min-height: 36px; font-size: 14px; }
 }
+
+/* ── 폰의 아래 판(web/v2/ctx-menu.ts showSheet, #6565 원준 2026-12-27) — 아이폰 앱들의 [⋯] 처럼 화면 아래에서 올라온다. ──
+   엔진이 폰 폭(640px 이하)에서만 이 클래스를 단다. 폭 조건을 여기서 다시 묻지 않는다.
+   50-mobile.css 의 .pn-ctx-i 규칙(떠 있는 메뉴용 — 액자 안은 여전히 그쪽이다)이 뒤에 실려, 여기는 .pn-ctx-sheet 를 앞에 달아 이긴다. */
+.pn-ctx-scrim { position: fixed; inset: 0; z-index: 1599; background: rgba(var(--shadow-ink), .42); touch-action: none; transition: opacity var(--dur-4) var(--ease-sheet); }
+.pn-ctx.pn-ctx-sheet { left: 0; right: 0; top: auto; bottom: 0; box-sizing: border-box; min-width: 0; max-width: none; max-height: 82vh; max-height: min(82dvh, 700px);
+  padding: 0 14px calc(14px + env(safe-area-inset-bottom, 0px)); gap: 0; overflow: hidden; border: 0; border-radius: 22px 22px 0 0;
+  background: var(--canvas); box-shadow: 0 -12px 40px rgba(var(--shadow-ink), .22); transition: transform var(--dur-4) var(--ease-sheet); }
+@starting-style { .pn-ctx-scrim { opacity: 0; } .pn-ctx.pn-ctx-sheet { transform: translateY(100%); } }
+.pn-ctx-scrim.pop-out { opacity: 0; transform: none; transition: opacity 280ms var(--ease-sheet) !important; }
+.pn-ctx.pn-ctx-sheet.pop-out { opacity: 1; transform: translateY(100%); transition: transform 280ms var(--ease-sheet) !important; }
+@media (prefers-reduced-motion: reduce) { .pn-ctx-scrim, .pn-ctx.pn-ctx-sheet { transition: none; } }
+/* 손잡이 — 보이는 것은 36×5, 누르는 자리는 판 폭 전체 × 22 */
+.pn-ctx-grab { flex: none; align-self: stretch; height: 22px; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.pn-ctx-grab::before { content: ''; display: block; width: 36px; height: 5px; margin: 0 auto; border-radius: 3px; background: color-mix(in srgb, var(--ink) 26%, transparent); }
+.pn-ctx-sh-head { flex: none; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0 4px 14px; }
+.pn-ctx-sh-head:empty { display: none; }
+.pn-ctx-sheet .pn-ctx-title { flex: 1; min-width: 0; gap: 2px; margin: 0; padding: 0; border: 0; }
+.pn-ctx-sheet .pn-ctx-title-t { font-size: 17px; line-height: 22px; font-weight: 600; }
+.pn-ctx-sheet .pn-ctx-title-s { font-size: 14px; line-height: 18px; color: var(--muted); }
+.pn-ctx-lead { flex: none; display: grid; place-items: center; width: 44px; height: 44px; overflow: hidden; border-radius: 10px; background: var(--surface); }
+.pn-ctx-lead > img { width: 100%; height: 100%; object-fit: cover; }
+.pn-ctx-back { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin: -11px -8px -11px -12px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
+.pn-ctx-back .pn-ctx-svg { width: 24px; height: 24px; }
+.pn-ctx-sh-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-radius: 14px; }
+.pn-ctx-grp { overflow: hidden; border-radius: 14px; background: var(--surface); }
+.pn-ctx-grp + .pn-ctx-grp { margin-top: 10px; }
+.pn-ctx-sheet .pn-ctx-head { padding: 16px 16px 6px; font-size: 14px; line-height: 18px; font-weight: 400; letter-spacing: 0; color: var(--muted); }
+.pn-ctx-sheet .pn-ctx-head:first-child { padding-top: 2px; }
+.pn-ctx-sheet .pn-ctx-i { position: relative; display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 13px 16px; border-radius: 0; font-size: 17px; line-height: 24px; white-space: normal; -webkit-tap-highlight-color: transparent; }
+.pn-ctx-sheet .pn-ctx-i:hover, .pn-ctx-sheet .pn-ctx-i.danger:hover { background: none; }
+.pn-ctx-sheet .pn-ctx-i:active, .pn-ctx-sheet .pn-ctx-i:focus-visible { background: var(--bg-punch); }
+.pn-ctx-sheet .pn-ctx-i:focus:not(:focus-visible):not(:active) { background: none; }
+/* 줄 사이 금 — 글이 시작하는 자리부터(아이콘 밑은 비운다) */
+.pn-ctx-sheet .pn-ctx-i + .pn-ctx-i::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--line-row); }
+.pn-ctx-sh-list.has-ic .pn-ctx-i + .pn-ctx-i::before { left: 52px; }
+.pn-ctx-sheet .pn-ctx-ic { flex: none; display: inline-flex; width: 22px; color: var(--ink-sub); }
+.pn-ctx-sheet .danger .pn-ctx-ic { color: inherit; }
+.pn-ctx-sheet .pn-ctx-ic .pn-ctx-svg { width: 22px; height: 22px; }
+.pn-ctx-sheet .pn-ctx-i .pn-ctx-l { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.pn-ctx-sheet .pn-ctx-i .pn-ctx-hint { flex: 0 1 auto; max-width: 55%; margin-left: 0; font-size: 15px; line-height: 20px; text-align: right; color: var(--muted); }
+.pn-ctx-sheet .pn-ctx-i .pn-ctx-chev { margin: 0 -4px 0 -6px; }
+.pn-ctx-sheet .pn-ctx-i .pn-ctx-chev .pn-ctx-svg { width: 18px; height: 18px; }

@@ -42,7 +42,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"></head><body><div
   btn('모델이 부르기').click(); R.u2 = window.__posts.length;
   btn('직접 부르기').click(); await until(() => card() && btn('직접 부르기')?.getAttribute('aria-pressed') === 'true'); R.u1b = face(); R.u1posts = JSON.stringify(window.__posts);
   window.__fail = true; btn('모델이 부르기').click(); await until(() => window.__posts.length === 2); await until(() => document.getElementById('toasts').textContent.includes('권한이 없습니다') || document.body.textContent.includes('권한이 없습니다'));
-  await until(() => card() && !btn('모델이 부르기').disabled); R.u5 = { ...face(), toast: document.body.textContent.includes('바꾸지 못했습니다 — 권한이 없습니다') };
+  await until(() => card() && !btn('모델이 부르기').disabled); R.u5 = { ...face(), toast: document.body.textContent.includes('바꾸지 못했습니다. 권한이 없습니다') };
   window.__fail = false; window.__runner = { value: 'model', can_direct: false }; await draw(); R.u3 = { ...face(), disabled: btn('직접 부르기').disabled };
   window.__runner = null; await draw(); R.u4 = { card: !!card(), size: h.textContent.includes('수집 세션 크기') };
   document.getElementById('out').textContent = JSON.stringify(R) + 'ENDRESULT';
@@ -59,7 +59,7 @@ check(J(R.u1a.on) === J(["모델이 부르기"]) && /사용 한도를 쓰고, �
 check(R.u2 === 0, "U2 지금 값을 다시 누르면 보내지 않는다");
 check(R.u1posts === J([{ runner: "direct" }]) && J(R.u1b.on) === J(["직접 부르기"]) && /읽는 데 Claude 사용 한도를 쓰지 않습니다/.test(R.u1b.text), "U1 ★ 직접 부르기로 바꾸면 runner 만 보내고 다시 읽어 그 값으로 선다");
 check(J(R.u5.on) === J(["직접 부르기"]) && R.u5.toast, "U5 저장이 실패하면 까닭을 알리고 지금 값 그대로 선다");
-check(R.u3.disabled === true && /직접 부르기를 돌릴 자리가 없어 고를 수 없습니다/.test(R.u3.text), "U3 자리가 없는 서버 — 고를 수 없고 까닭을 말한다");
+check(R.u3.disabled === true && /직접 부르기를 실행할 수 없어 고를 수 없습니다/.test(R.u3.text), "U3 자리가 없는 서버 — 고를 수 없고 까닭을 말한다");
 check(R.u4.card === false && R.u4.size === true, "U4 옛 서버 — 칸이 없고 다른 칸은 그대로");
 console.log(`\ncontext-claude-runs-runtime: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

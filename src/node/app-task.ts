@@ -71,7 +71,7 @@ export async function takeAppTask(id: number, owner: string, staleMs: number = A
 
 /** 행을 닫는다. 내 것이 아니면 손대지 않고 false. 실패로 닫으면 그 배치의 판정 기록이 지워져 자료가 대기열로 돌아간다(markFinished). */
 export async function closeAppTask(id: number, owner: string, ok: boolean, result: Record<string, unknown>, error?: string | null): Promise<boolean> {
-  return markFinished(id, ok, result, error ?? null, owner);
+  return markFinished(id, ok, result, error ?? null, { owner });
 }
 
 /** 아무도 이어받지 않은 채 오래된 행을 실패로 닫는다. 앱이 꺼져 있으면 이어받을 쪽이 없어 «도는 중» 으로 남기 때문이다. 10분 정비가 부른다. */

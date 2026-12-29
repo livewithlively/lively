@@ -23,7 +23,7 @@ const ps = (s) => new Promise((r) => {
 });
 const targets = async () => { try { const r = await fetch("http://127.0.0.1:9345/json/list"); return r.ok ? await r.json() : []; } catch { return []; } };
 
-const p = spawn(EXE, ["--remote-debugging-port=9345", "--no-sandbox"], { env: { ...process.env, LIVELY_HOME: BOX }, stdio: ["ignore", "pipe", "pipe"] });
+const p = spawn(EXE, ["--hidden", "--remote-debugging-port=9345", "--no-sandbox"], { env: { ...process.env, LIVELY_HOME: BOX }, stdio: ["ignore", "pipe", "pipe"] });
 let log = "";
 p.stdout.on("data", (d) => { log += d; }); p.stderr.on("data", (d) => { log += d; });
 p.on("error", (e) => { log += "SPAWN ERR " + e.message; });

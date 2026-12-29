@@ -1,8 +1,12 @@
-// 사용 가이드 안에서 찾기(#4179). 원고(docs-content.ts)를 글자로 풀어 문서와 절 단위로 찾는다.
+// 사용 가이드 안에서 찾기(#4179 · #6917 에서 윗층 원고까지 넓혔다).
 //  서버를 부르지 않는다. 원고가 번들에 들어 있으므로 브라우저에서 바로 찾는다.
-//  잣대: 검색어를 공백으로 나눈 낱말이 전부 들어 있어야 맞는다(대소문자 구분 없음). 제목 > 찾는 말(keys) > 절 제목 > 본문 순으로 앞에 선다.
+//  잣대: 검색어를 공백으로 나눈 낱말이 전부 들어 있어야 맞는다(대소문자 구분 없음).
+//   설명서는 제목 > 찾는 말(keys) > 절 제목 > 본문 순으로 앞에 선다(guideSearch).
+//   guideFind 는 걸음 · 원리 · 앱 · 하고 싶은 일을 설명서보다 앞에 세운다. 처음 온 사람에게는 짧은 글이 먼저다.
 import { DOC_PAGES, type DocPage } from './docs-content.js';
+import { APP_CARDS, CONCEPTS, LESSONS, TASK_GROUPS } from './guide-content.js';
 import { splitGuideSections } from './render.js';
+import { guideHref, guideHrefOf } from './route.js';
 
 export interface GuideHit { slug: string; page: string; sec: string; secId: string; snippet: string; score: number }
 
@@ -41,9 +45,11 @@ function snippetOf(text: string, word: string): string {
   return (from > 0 ? '…' : '') + text.slice(from, to).trim() + (to < text.length ? '…' : '');
 }
 
-/** 찾는다. 결과는 점수 높은 순으로 max 개. */
+const wordsOf = (q: string): string[] => String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+
+/** 설명서에서 찾는다. 결과는 점수 높은 순으로 max 개. */
 export function guideSearch(q: string, max = 10): GuideHit[] {
-  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const words = wordsOf(q);
   if (!words.length) return [];
   if (!index) index = build();
   const hits: GuideHit[] = [];
@@ -65,4 +71,35 @@ export function guideSearch(q: string, max = 10): GuideHit[] {
   }
   hits.sort((a, b) => b.score - a.score);
   return hits.slice(0, max);
+}
+
+/** 찾기 결과 한 줄. kind 는 줄 머리의 이름표다. */
+export interface GuideFound { kind: '단계' | '원리' | '앱' | '하는 법' | '설명서'; title: string; sub: string; href: string; snippet: string }
+
+interface Short { kind: GuideFound['kind']; title: string; href: string; text: string; lead: string }
+let shorts: Short[] | null = null;
+function buildShorts(): Short[] {
+  const out: Short[] = [];
+  for (const l of LESSONS) out.push({ kind: '단계', title: l.title, href: guideHrefOf({ view: 'start', slug: l.id }), lead: l.goal, text: plainOf(l.md) });
+  for (const c of CONCEPTS) out.push({ kind: '원리', title: c.title, href: guideHrefOf({ view: 'how', slug: c.id }), lead: c.one, text: plainOf(c.md) });
+  for (const a of APP_CARDS) out.push({ kind: '앱', title: a.title, href: guideHrefOf({ view: 'apps', slug: '', anchor: a.id }), lead: a.what, text: a.when });
+  for (const g of TASK_GROUPS) for (const t of g.links) out.push({ kind: '하는 법', title: t.label, href: t.href, lead: g.title, text: '' });
+  return out;
+}
+
+/** 가이드 전체에서 찾는다. 짧은 글(걸음 · 원리 · 앱 · 하는 법)이 앞에 서고 설명서가 뒤따른다. */
+export function guideFind(q: string, max = 12): GuideFound[] {
+  const words = wordsOf(q);
+  if (!words.length) return [];
+  if (!shorts) shorts = buildShorts();
+  const scored: Array<{ hit: GuideFound; score: number }> = [];
+  for (const s of shorts) {
+    const title = s.title.toLowerCase(), rest = (s.lead + ' ' + s.text).toLowerCase();
+    if (!words.every((w) => title.includes(w) || rest.includes(w))) continue;
+    const inTitle = words.every((w) => title.includes(w));
+    scored.push({ score: inTitle ? 200 : 70, hit: { kind: s.kind, title: s.title, sub: '', href: s.href, snippet: inTitle || !s.text ? s.lead : snippetOf(s.lead + ' ' + s.text, words[0]) } });
+  }
+  for (const h of guideSearch(q, max)) scored.push({ score: h.score, hit: { kind: '설명서', title: h.page, sub: h.sec, href: guideHref(h.slug, h.secId || undefined), snippet: h.snippet } });
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, max).map((x) => x.hit);
 }

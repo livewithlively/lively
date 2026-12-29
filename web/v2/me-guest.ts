@@ -5,7 +5,7 @@ import { el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { TOOL_LOGO } from '../lib/ai-logos.js';
 import { readComputerState } from '../lib/computer-rules.js';
-import { defaultTools, folderNote, guestSwitch, guestView, readGuestState, shouldPromptGuest, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
+import { defaultTools, folderNote, guestSwitch, guestView, KEEP_USING, memoryNote, readGuestState, shouldPromptGuest, shouldPromptPlatform, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
 import { connectedAi, onConnectedAi } from './ai-connected.js';
 
 interface GuestBridge {
@@ -14,6 +14,7 @@ interface GuestBridge {
   accounts?(ids: string[]): Promise<unknown>;   // 옛 앱에는 없다
   disable(): Promise<unknown>; resume(): Promise<unknown>; remove(): Promise<unknown>;
   addFolder(): Promise<unknown>; removeFolder(id: string): Promise<unknown>; setLan(on: boolean): Promise<unknown>;
+  setMemory?(gb: number, restart?: boolean): Promise<unknown>;   // 옛 앱에는 없다
   onChange(cb: (s: unknown) => void): () => void;
 }
 interface Desktop { guest?: GuestBridge; computer?: { state?: () => Promise<unknown> } }
@@ -37,6 +38,17 @@ async function ask(fn: () => Promise<unknown>): Promise<{ ok: boolean; cancelled
     const r = (await fn() ?? {}) as { ok?: unknown; cancelled?: unknown; text?: unknown };
     return { ok: r.ok === true, cancelled: r.cancelled === true, text: typeof r.text === 'string' ? r.text : '' };
   } catch (e) { return { ok: false, cancelled: false, text: String((e as { message?: string })?.message || e) }; }
+}
+
+/**
+ * 이 컴퓨터의 격리 실행에 AI 도구를 받을지 앱의 창으로 묻는다. 무엇을 어디서 얼마나 받는지와 약관은 그 창이 말하므로, 화면이 먼저 묻지 않는다(확인은 한 번, 상민 2026-12-23).
+ *  다른 컴퓨터거나 앱 안이 아니거나 앱이 답하지 못했으면 null 이다. 그때는 부르는 쪽이 묻는다.
+ */
+export async function askGuestTool(node: string, id: string): Promise<'ok' | 'cancelled' | null> {
+  const bridge = guestBridge();
+  if (!bridge || !node || await guestNodeHere() !== node) return null;
+  const r = await ask(() => bridge.tool(id));
+  return r.cancelled ? 'cancelled' : r.ok ? 'ok' : null;
 }
 
 const logo = (id: string): HTMLElement => { const s = el('span', { class: 'v2mc-logo' }) as HTMLElement; s.innerHTML = TOOL_LOGO[id] || ''; return s; };
@@ -64,7 +76,7 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
     const r = await ask(fn);
     busy = false;
     if (r.ok && done) toast(done);
-    else if (!r.ok && !r.cancelled) toast(r.text || `${what}을(를) 하지 못했습니다.`, true);
+    else if (!r.ok && !r.cancelled) toast(`${what}을(를) 하지 못했습니다. ` + r.text, true);
     await refresh();
   }
   const btn = (text: string, onclick: () => void, cls = 'btn btn-ghost btn-sm', key = ''): HTMLButtonElement => {
@@ -87,11 +99,18 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
   };
   async function power(on: boolean): Promise<void> {
     if (!on && cur?.sessions) {
-      const yes = await confirmDialog({ title: '격리 실행을 끌까요?', danger: true, confirmText: '끄기',
-        message: `지금 돌고 있는 작업 ${cur.sessions}개가 멈춥니다.`, note: '다시 켜면 멈춘 작업을 이어서 열 수 있습니다.' });
+      const yes = await confirmDialog({ title: '분리된 공간에서 실행하는 기능을 끌까요?', danger: true, confirmText: '끄기',
+        message: `지금 실행 중인 작업 ${cur.sessions}개가 멈춥니다.`, note: '다시 켜면 멈춘 작업을 이어서 열 수 있습니다.' });
       if (!yes) { paint(); return; }
     }
     await run(on ? '켜기' : '끄기', () => (on ? bridge!.resume() : bridge!.disable()));
+  }
+
+  /** 켜져 있는 채로 고른 메모리를 지금 바꾼다. 다시 켜야 해서 도는 작업이 멈춘다. */
+  async function memoryNow(gb: number): Promise<void> {
+    if (cur?.sessions && !await confirmDialog({ title: '분리된 공간에서 실행하는 기능을 다시 켤까요?', danger: true, confirmText: '다시 켜기',
+      message: `지금 실행 중인 작업 ${cur.sessions}개가 멈춥니다.`, note: '다시 켜지면 멈춘 작업을 이어서 열 수 있습니다.' })) return;
+    await run('메모리 변경', () => bridge!.setMemory!(gb, true));
   }
 
   let usable = false;
@@ -103,7 +122,7 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
     const s = cur, view = guestView(s), on = guestSwitch(s), wait = view.action === 'enable' && connected === undefined, v = wait ? { ...view, action: null } : view;
     if (wait) reading ??= connectedAi().then((ids) => { connected = ids; paint(); });
     const kids: (HTMLElement | null)[] = [
-      el('div', { class: 'v2me-sec-h' }, el('h4', { class: 'v2me-sec-t', text: '이 컴퓨터에서 격리 실행' }),
+      el('div', { class: 'v2me-sec-h' }, el('h4', { class: 'v2me-sec-t', text: '이 컴퓨터의 분리된 공간에서 실행' }),
         el('span', { class: 'pill' + (v.tone === 'ok' ? ' pill-ok' : v.tone === 'warn' ? ' pill-warn' : ''), text: v.pill, 'data-guest-pill': s.state })),
       el('p', { class: 'v2me-sec-d', text: 'AI가 이 컴퓨터 안의 전용 공간에서만 일합니다. 이 컴퓨터의 파일은 직접 연결한 폴더만 볼 수 있습니다. 준비하면 앱과 웹에서 이 컴퓨터에 여는 세션은 여기서 실행합니다.' }),
       el('p', { class: 'v2mg-now', role: 'status', text: v.text }),
@@ -118,7 +137,7 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
     if (on !== null) {
       kids.push(sw('이 컴퓨터에서 실행', s.size ? `켜져 있는 동안 CPU ${s.size.cpus}개와 메모리를 최대 ${s.size.memoryGb}GB까지 씁니다.` : '끄면 새 세션은 격리하지 않고 열거나 중앙 컴퓨터에서 엽니다.', on, (x) => { void power(x); }, 'power'));
       if (on) kids.push(...settings(s));
-      kids.push(el('div', { class: 'v2mc-acts' }, btn('이 컴퓨터에서 지우기', () => { void run('지우기', () => bridge!.remove(), '격리 실행을 지웠습니다.'); }, 'btn btn-ghost btn-sm', 'remove')));
+      kids.push(el('div', { class: 'v2mc-acts' }, btn('이 컴퓨터에서 지우기', () => { void run('지우기', () => bridge!.remove(), '분리된 공간을 이 컴퓨터에서 지웠습니다.'); }, 'btn btn-ghost btn-sm', 'remove')));
     }
     if (s.notices) kids.push(el('p', { class: 'v2mg-foot' }, el('a', { href: s.notices, target: '_blank', rel: 'noopener', text: '오픈소스 고지' })));
     node.replaceChildren(...kids.filter((k): k is HTMLElement => !!k));
@@ -131,12 +150,18 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
     const folders = s.folders.map((f) => el('li', { class: 'v2mg-folder' + (f.ok ? '' : ' is-off'), 'data-guest-folder': f.id },
       el('span', { class: 'v2mg-folder-t' }, el('b', { text: f.name }), el('span', { text: folderNote(f) })),
       btn('연결 해제', () => { void run('연결 해제', () => bridge!.removeFolder(f.id), '폴더 연결을 해제했습니다. AI가 더는 이 폴더를 볼 수 없습니다.'); }, 'btn btn-ghost btn-sm', 'folder-remove')));
+    const m = bridge!.setMemory && s.memory, note = memoryNote(s);
+    const pick = m && el('select', { class: 'term-input ig-sel', 'aria-label': '분리된 공간이 쓸 메모리', 'data-guest-memory': '' },
+      ...m.choices.map((gb) => el('option', { value: String(gb), text: `${gb}GB${gb === m.usual ? ' (기본)' : ''}` }))) as HTMLSelectElement;
+    if (m && pick) { pick.value = String(m.gb); pick.disabled = busy; pick.onchange = () => { void run('메모리 변경', () => bridge!.setMemory!(Number(pick.value))); }; }
     return [
+      ...(m && pick ? [el('div', { class: 'v2mg-part' }, el('div', { class: 'v2mg-mem' }, el('b', { class: 'v2mg-part-t', text: '메모리' }), pick), el('p', { class: 'v2me-sec-d', text: note.text }),
+        note.later ? el('div', { class: 'v2mc-acts' }, btn('지금 바꾸기', () => { void memoryNow(m.gb); }, 'btn btn-ghost btn-sm', 'memory')) : null)] : []),
       el('div', { class: 'v2mg-part' }, el('b', { class: 'v2mg-part-t', text: 'AI 도구' }), tools),
       el('div', { class: 'v2mg-part' }, el('b', { class: 'v2mg-part-t', text: '연결한 폴더' }),
         folders.length ? el('ul', { class: 'v2mg-folders' }, ...folders) : el('p', { class: 'v2me-sec-d', text: '아직 연결한 폴더가 없습니다. 프로젝트의 파일은 연결하지 않아도 쓸 수 있습니다.' }),
         el('div', { class: 'v2mc-acts' }, btn('폴더 연결', () => { void run('폴더 연결', () => bridge!.addFolder(), '폴더를 연결했습니다.'); }, 'btn btn-ghost btn-sm', 'folder-add'))),
-      sw('사내 네트워크 접속 허용', '사내 저장소나 데이터베이스처럼 이 컴퓨터가 닿는 사설망의 서버에 AI가 접속할 수 있습니다.', s.lan, (x) => { void run('네트워크 설정', () => bridge!.setLan(x)); }, 'lan'),
+      sw('사내 네트워크 접속 허용', '회사 안에서만 열리는 저장소나 데이터베이스처럼, 이 컴퓨터가 접속할 수 있는 서버에 AI도 접속할 수 있습니다.', s.lan, (x) => { void run('네트워크 설정', () => bridge!.setLan(x)); }, 'lan'),
     ];
   }
   async function refresh(): Promise<void> {
@@ -168,6 +193,7 @@ const GLANCE_MS = 700;
 /**
  * 앱과 웹에서 여는 세션은 격리 실행이 기본이다. 준비하지 않은 컴퓨터면 앱의 확인 창으로 한 번 묻고, 나머지는 뒤에서 한다(상민 2026-12-23).
  *  웹 창으로 먼저 묻지 않는다. 내려받기를 허락하는 창은 페이지가 대신 누를 수 없는 앱의 것 하나면 된다.
+ *  라이블리를 처음 설치한 컴퓨터는 앱이 묻지 않고 준비를 시작한다(상민 2026-12-23). 받는 동안 아무것도 띄우지 않고(원준 2026-12-25 «굳이 이걸 왜 띄워»), Windows 기능의 승인이 남았으면 그것만 묻는다. 진행은 설정 «내 컴퓨터» 에 있다.
  *  waitFree 는 다른 창이 닫히기를 기다린다(pc-link-prompt.ts 와 같은 규칙). 돌려주는 값은 시험이 본다.
  */
 export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; openComputer?: () => void; pollMs?: number; maxWaitMs?: number }): Promise<'none' | 'later' | 'started'> {
@@ -175,7 +201,7 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
   if (!bridge) return 'none';
   const later = (): 'later' => {
     try { localStorage.setItem(SNOOZE_KEY, String(Date.now())); } catch (_) { /* 다음에 또 묻는다 */ }
-    toast('나중에 설정의 「내 컴퓨터」에서 격리 실행을 준비할 수 있습니다.');
+    toast('설정의 「내 컴퓨터」에서 언제든 준비할 수 있습니다.');
     return 'later';
   };
   let glances = 0;
@@ -185,16 +211,18 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
     if (!guest) return 'none';
     //  로그인 직후에는 앱이 이 계정을 아직 따라오지 못해 «꺼짐» 으로 답한다. 앱이 다른 설치를 하는 중일 수도 있다. 그 답으로 «묻지 않는다» 고 정하지 않는다.
     if (guest.state === 'off') continue;
-    if (!shouldPromptGuest({ guest, snoozedAt: snoozed(), now: Date.now() })) return 'none';
+    const facts = { guest, snoozedAt: snoozed(), now: Date.now() }, platform = shouldPromptPlatform(facts);
+    //  묻지 않고 시작한 준비는 Windows 의 승인이 필요한지 드러날 때까지 지켜본다. 앱은 그것을 확인하기 전에도 «준비 중» 이라고 답한다.
+    if (!platform && !shouldPromptGuest(facts)) { if (guest.quiet && guest.state === 'preparing') continue; return 'none'; }
     if (readComputerState(await computer?.state?.().catch(() => null))?.busy) continue;
-    const connected = await connectedAi();
+    const connected = platform ? null : await connectedAi();
     if (!(await o.waitFree()) || !watching()) continue;
-    const asked = Date.now(), r = await ask(() => bridge.enable({ harnesses: defaultTools(guest, connected), accounts: accountsOf(guest, connected) }));
-    if (r.cancelled) { if (Date.now() - asked >= GLANCE_MS || ++glances > 2) return later(); continue; }
     const action = o.openComputer ? { label: '진행 보기', run: o.openComputer } : undefined;
-    if (!r.ok) { toast(r.text || '준비를 시작하지 못했습니다.', { error: true, ...(action ? { action } : {}) }); return 'none'; }
+    const asked = Date.now(), r = await ask(() => (platform ? bridge.platform() : bridge.enable({ harnesses: defaultTools(guest, connected), accounts: accountsOf(guest, connected) })));
+    if (r.cancelled) { if (Date.now() - asked >= GLANCE_MS || ++glances > 2) return later(); continue; }
+    if (!r.ok) { toast('준비를 시작하지 못했습니다. ' + (r.text || (action ? '[진행 보기]에서 다시 시도하세요.' : '')), { error: true, ...(action ? { action } : {}) }); return 'none'; }
     const reboot = readGuestState(await bridge.state().catch(() => null))?.state === 'needs-reboot';
-    toast(reboot ? '컴퓨터를 다시 시작하면 격리 실행 준비를 이어갑니다. 그동안 계속 일할 수 있습니다.' : '격리 실행을 준비하고 있습니다. 그동안 계속 일할 수 있습니다.', action ? { action } : {});
+    toast(reboot ? `컴퓨터를 다시 시작해 주세요. 그 전까지 ${KEEP_USING}` : `준비하고 있습니다. ${KEEP_USING}`, action ? { action } : {});
     return 'started';
   }
 }
@@ -202,6 +230,7 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
 /**
  * 연결한 AI 계정을 앱에 알린다. 준비한 뒤에 다른 계정을 연결하면 앱이 그 계정의 도구를 격리 실행에 받는다.
  *  앱은 켜지고 조금 뒤에야 이 계정을 따라온다. 그 전에 한 말은 사라지므로, 준비를 허락한 상태가 된 다음에 말한다.
+ *  받는다고 사람에게 알리지는 않는다. 온보딩 도중에 뜨는 알림이라 뺐다(원준 2026-12-28 · #6894).
  */
 export function followAccounts(): void {
   const bridge = guestBridge();

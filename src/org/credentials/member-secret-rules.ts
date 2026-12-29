@@ -15,15 +15,19 @@ export const ADMIN_ONLY_KINDS: ReadonlySet<string> = new Set(["aws_role_arn"]);
 
 /** DB 소스 비밀번호의 금고 종류(#5999) — owner 는 조직(gateway), scope_key 는 소스 이름. 쓰고 읽는 길은 db/source-password.ts 하나다. */
 export const DB_SOURCE_PASSWORD_KIND = "db_source_password";
+/** 비밀값(#6811)의 금고 종류 — owner 는 본인(member:<id>), scope_key 는 이름. 쓰고 읽는 길은 session-secret.ts 하나다. */
+export const SESSION_SECRET_KIND = "session_secret";
 
 /**
  * **예약 kind** — 금고의 일반 길(me_credential_* · org_credential_* · 동적 도구 · MCP 대리 · 앱 자격의 자격 해소)로는 쓰지도 읽지도 못한다.
  *  db_source_password: 등록된 DB 의 접속 비밀번호다. 일반 길에 열려 있으면 «외부 도구 서버의 인증 종류를 db_source_password 로 적기»
  *   한 줄로 그 비밀번호가 Authorization 머리에 실려 남의 서버로 나간다(MCP 대리 · http 도구 · 앱 자격이 모두 kind 를 설정에서 읽는다).
  *   그래서 입구마다 막지 않고 저장소(member-secret-store.ts)가 일반 함수 전부에서 이 kind 를 거절한다 — 전용 함수(…Reserved…)만 닿는다.
+ *  session_secret: 사람이 제 샌드박스 세션에만 넣으려고 저장한 값이다. 같은 까닭으로 외부 도구의 인증에 실리면 안 되고, 이름 · 크기 규칙이 달라
+ *   (session-secret-rules.ts) 일반 저장 길을 타면 세션을 깨는 이름이 들어온다.
  *  ⚠ 여기에 kind 를 더하면 그 kind 는 일반 길에서 통째로 사라진다(목록에도 안 보인다). 전용 모듈을 먼저 만든다.
  */
-export const RESERVED_KINDS: ReadonlySet<string> = new Set([DB_SOURCE_PASSWORD_KIND]);
+export const RESERVED_KINDS: ReadonlySet<string> = new Set([DB_SOURCE_PASSWORD_KIND, SESSION_SECRET_KIND]);
 
 /** 예약 kind 인가 — 정규화(앞뒤 공백 · 대소문자)한 뒤 본다. 원문으로 비교하면 공백 하나로 빠져나간다. */
 export function isReservedKind(kind: unknown): boolean {
@@ -32,7 +36,7 @@ export function isReservedKind(kind: unknown): boolean {
 
 /** 예약 kind 를 일반 길로 건드렸을 때의 말(입구들이 같은 문장을 쓴다). */
 export const RESERVED_KIND_MESSAGE =
-  "이 자격 종류는 라이블리가 전용 길로만 다룹니다 — DB 소스 비밀번호는 session_ask_secret { db_source } 로 받고 org_db_source_upsert · org_db_source_remove 로 관리합니다";
+  "이 자격 종류는 라이블리가 전용 길로만 다룹니다 — DB 소스 비밀번호는 session_ask_secret { db_source } 로 받고 org_db_source_upsert · org_db_source_remove 로 관리합니다. 비밀값은 session_ask_secret { env } 로 받고 me_session_secrets · me_session_secret_delete 로 관리합니다";
 
 /** 호스트 kind 한 줄 — 빈 scope 가 뜻이 있나(기본 칸) · 사람이 그 칸을 직접 등록하는 화면. */
 export interface HostScopedKind { emptyOk: boolean; connect: string }

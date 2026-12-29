@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import type { RunAccountRef, Requester } from "./contract.js";
 import { U1, U1_MATCHED, U3_COLLEAGUE, U4_EXTERNAL } from "./examples.js";
 import { LATE_LOGIN } from "../ai-accounts/logins.js";
-import { accountKey, aiAccountOf, askerOf, NO_SURFACE, READY, refused, runRefOf, sameAccount, seatKey, troubleOf, UNSURE } from "./account-plan.js";
+import { PLAN_STOPPED } from "../agent-jobs/plan.js";
+import { accountKey, aiAccountOf, askerOf, blockFrom, NO_SURFACE, READY, refused, runRefOf, sameAccount, seatKey, troubleOf, UNSURE } from "./account-plan.js";
 
 let n = 0;
 const t = (name: string, fn: () => void): void => { try { fn(); n++; console.log(`ok  ${name}`); } catch (e) { console.error(`FAIL ${name}\n${(e as Error).message}`); process.exitCode = 1; } };
@@ -59,5 +60,14 @@ t("실패 글 — 한도 · 크레딧 · 로그인을 읽고, 그 밖의 실패�
     "Failed to authenticate: OAuth token revoked. Log in again.", "Login expired · Run /login to sign in again"]) assert.equal(troubleOf(x, NOW)?.kind, "login", x);
   for (const [x, at] of [["You've hit your 5-hour limit · resets 11pm (UTC)", Date.UTC(2026, 11, 21, 23)], ["You've hit your org's monthly usage limit", NOW + 3600_000]] as const) assert.deepEqual(troubleOf(x, NOW), { kind: "limit", until: at });
   for (const x of [null, "", "실행 시간 상한을 넘겨 멈췄습니다", "src/pages/login.tsx 를 읽지 못했다", "rate limit 문서를 정리했다", "API Error: 529 Overloaded", `실행 환경을 만들지 못했습니다: ${LATE_LOGIN}`]) assert.equal(troubleOf(x, NOW), null, String(x));
+});
+t("★ 구독을 쓸 수 없는 것도 계정 탓이다 — 그 계정을 쉬게 하되 까닭을 함께 적는다. 앞뒤의 로그인 · 한도 판정은 그대로다(#6830)", () => {
+  const OFF = "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access", CODEX = "To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.";
+  for (const x of [OFF, "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due", CODEX, PLAN_STOPPED, `하네스가 오류로 끝났습니다(success): ${OFF}`]) assert.deepEqual(troubleOf(x, NOW), { kind: "plan" }, x);
+  assert.equal(troubleOf("Your organization has disabled API key authentication", NOW)?.kind, "login");
+  for (const x of ["You're out of extra usage · resets 9pm (UTC)", "Your org is out of usage"]) assert.equal(troubleOf(x, NOW)?.kind, "limit", x);
+  assert.deepEqual(blockFrom({ ok: false, text: OFF }, NOW), { limitedUntil: null, refusedAt: NOW, plan: true });
+  assert.deepEqual(blockFrom({ ok: false, text: "Not logged in · Please run /login" }, NOW), { limitedUntil: null, refusedAt: NOW });
+  assert.deepEqual([blockFrom({ ok: true, text: OFF }, NOW), blockFrom({ ok: false, text: "빌드 실패" }, NOW)], [null, undefined]);
 });
 console.log(`\n${n} 통과`);

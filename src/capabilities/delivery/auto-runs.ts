@@ -15,6 +15,7 @@
 //  #6111 실행 기록 — 증류 배치마다 판이 끝날 때 스트림에서 잰 토큰 · 비용 · 왕복 · 도구 호출(org_task.result.metrics, node/run-metrics.ts)을
 //   목록 줄(usage 요약) · 한 건 펼치기(도구별 내역) · 날짜별 합계(날짜별 · 레인별 합)에 싣는다. 원문은 없다(수 · 도구 이름뿐).
 import { failReason } from "../../org/store/run-fail-reason.js";
+import { saysUsageLimit } from "../../scheduler/actions/quota-hold.js";
 import { sanitizeRunMetrics, type RunMetrics, type ToolTally } from "../../node/run-metrics.js";
 import type { Capability } from "../types.js";
 import { z } from "zod";
@@ -118,13 +119,20 @@ async function collectorRuns(since: Date, until: Date, limit = MAX_COLLECT): Pro
 async function distillRuns(since: Date, until: Date): Promise<AutoRunRow[]> {
   return (await distillRunsWithMetrics(since, until)).rows;
 }
+/** (순수) 끝난 배치의 사정 한 줄. 한도는 요약(said)에만 적히고 error 에는 «exit 1» 뿐이라, 그대로 보이면 왜 멈췄는지 알 수 없다.
+ *  요약은 읽은 자료의 내용을 담을 수 있다 — 한도인지만 보고 글은 싣지 않는다. */
+export function runError(status: string, error: unknown, said: unknown): string | null {
+  if (status === "canceled") return "중지됨";
+  if (status !== "failed") return null;
+  return typeof said === "string" && saysUsageLimit(said) ? "AI 계정의 사용 한도가 다 찼습니다. 풀리면 이어서 돕니다" : String(error || "실패").slice(0, 300);
+}
 /** 배치들($1 = 작업 번호)이 읽은 자료 — 업무의 배치와, 맡은 업무가 없는 자료의 배치. */
 const READ_BY = `(SELECT task_id, source_id FROM org_distiller_seen WHERE task_id = ANY($1::bigint[]) UNION ALL SELECT task_id, source_id FROM org_stranded_seen WHERE task_id = ANY($1::bigint[]))`;
 /** distillRuns + 줄마다 실행 기록 전체(도구별 내역 포함 — 날짜별 합계가 레인별 도구 합을 낸다). 목록 줄에는 요약(usage)만 싣는다. */
 async function distillRunsWithMetrics(since: Date, until: Date): Promise<{ rows: AutoRunRow[]; metrics: Map<number, RunMetrics> }> {
   const metrics = new Map<number, RunMetrics>();
   const t = await itemsPool.query(
-    `SELECT id, requester_session, status, created_at, started_at, finished_at, error, result->'metrics' AS metrics, exec_profile = 'app' AS by_lively, result->>'credits' AS credits
+    `SELECT id, requester_session, status, created_at, started_at, finished_at, error, CASE WHEN status = 'failed' THEN left(result->>'summary', 300) END AS said, result->'metrics' AS metrics, exec_profile = 'app' AS by_lively, result->>'credits' AS credits
        FROM org_task
       WHERE created_at >= $1 AND created_at < $2 AND (requester_session LIKE 'cron:%#%' OR (exec_profile = 'app' AND requester_session LIKE 'cron:%'))
       ORDER BY created_at DESC LIMIT ${MAX_TASKS}`, [since, until]);
@@ -186,7 +194,7 @@ async function distillRunsWithMetrics(since: Date, until: Date): Promise<{ rows:
       system: null, lane,
       started_at: new Date(row.started_at || row.created_at).toISOString(), finished_at: row.finished_at ? new Date(row.finished_at).toISOString() : null,
       status: st === "done" ? "ok" : st === "failed" ? "error" : st,
-      error: st === "failed" ? String(row.error || "실패").slice(0, 300) : st === "canceled" ? "중지됨" : null,
+      error: runError(st, row.error, row.said),
       inserted: lane === "category" ? 0 : Number(made?.inserted || 0),
       //  카테고리 붙이기는 지식을 새로 만들지 않는다 — 칸을 붙인 수를 «고친 지식» 으로 센다.
       updated: lane === "category" ? Number(cMade.get(id) || 0) : Number(made?.updated || 0),
@@ -205,7 +213,9 @@ type RunItem = { tag: "new" | "mod"; title: string; where: string | null; href: 
 //  종전 #/knowledge/<이름> 은 WIKI 의 하위 화면 자리(new · review · sources …)라, 모르는 이름이면 WIKI 첫 화면으로 떨어졌다
 //  (원준 2026-10-30: "자동 실행 기록에서 새 지식을 누르면 그 지식이 아니라 위키 첫 페이지로 간다").
 const knowledgeHref = (name: string): string => "#/k/" + encodeURIComponent(name).replace(/\(/g, "%28").replace(/\)/g, "%29");
-type RunDetail = { items: RunItem[]; log?: string | null; summary?: string | null; usage?: RunMetrics | null };
+type RunDetail = { items: RunItem[]; log?: string | null; summary?: string | null; notes?: string[]; usage?: RunMetrics | null };
+/** 라이블리 AI 로 돈 배치가 남긴 말(넘긴 까닭 · 원문에서 확인하지 못해 뺀 말 · 쓰지 못한 내용). */
+export const runNotes = (raw: unknown): string[] => (Array.isArray(raw) ? raw : []).filter((x): x is string => typeof x === "string" && !!x.trim()).slice(0, 40).map((x) => x.slice(0, 5000));
 async function runDetail(kind: string, id: number, user: LivelyUser): Promise<RunDetail> {
   const viewer = viewerOf(user);
   const items: RunItem[] = [];
@@ -249,11 +259,12 @@ async function runDetail(kind: string, id: number, user: LivelyUser): Promise<Ru
     }
     return { items, log };
   }
-  const t = await itemsPool.query(`SELECT id, requester, requester_session, created_at, started_at, finished_at, left(result->>'summary', 2000) AS summary, result->'metrics' AS metrics FROM org_task WHERE id = $1`, [id]);
+  const t = await itemsPool.query(`SELECT id, requester, requester_session, created_at, started_at, finished_at, left(result->>'summary', 2000) AS summary, result->'notes' AS notes, result->'metrics' AS metrics FROM org_task WHERE id = $1`, [id]);
   const task = t.rows[0] as any;
   if (!task) throw new HttpError(404, "그 실행이 없습니다");
   //  그 배치 AI 의 마지막 말(요약)은 읽은 자료 내용을 담을 수 있다 — 자료 가시성을 우회하지 않도록 관리자·그 레인의 실행 계정에게만.
-  const summary = (isAdmin(user) || (viewer && viewer === String(task.requester || ""))) ? (task.summary ? String(task.summary) : null) : null;
+  //   남긴 말(notes)도 자료의 내용이 담기므로 같은 사람에게만 준다.
+  const told = isAdmin(user) || !!(viewer && viewer === String(task.requester || "")), summary = told && task.summary ? String(task.summary) : null;
   const isCat = CLASSIFY_JOB_RE.test(String(task.requester_session || "").split("#")[0]);
   const p: unknown[] = [id];
   const vis = await knowledgeVisWhere(viewer, p);
@@ -276,7 +287,7 @@ async function runDetail(kind: string, id: number, user: LivelyUser): Promise<Ru
     items.push({ tag: x.is_new ? "new" : "mod", title: String(x.title || x.name), where: x.where_ ? String(x.where_) : null, href: knowledgeHref(x.name) });
   }
   //  #6111 실행 기록 전체(도구별 호출 · 오류 · 결과 글자 수) — 수와 도구 이름뿐이라 요약(summary)과 달리 가리지 않는다.
-  return { items, summary, usage: sanitizeRunMetrics(task.metrics) };
+  return { items, summary, notes: told ? runNotes(task.notes) : [], usage: sanitizeRunMetrics(task.metrics) };
 }
 
 type DayKind = { runs: number; failed: number; inserted: number; updated: number; read: number };
@@ -458,7 +469,7 @@ export const autoRunsCapabilities: Capability[] = [
     }, false),
   restWork("org_auto_run_detail", "자동 실행 한 건 — 무엇이 바뀌었나",
     "kind=c(수집 실행 id) · kind=d(증류 배치 = 작업 id). 수집은 그 실행이 새로 넣거나 바꾼 자료·지식과 로그 끝부분, 증류는 그 배치가 만들거나 고친 지식(카테고리 붙이기는 붙인 칸)과 " +
-    "배치 AI 의 마지막 말(관리자·그 업무의 실행 계정에게만) · usage(실행 기록 전체 — 토큰 네 종류 · 비용 · 시간 · 왕복 · 도구 이름별 호출·오류·결과 글자 수). 보는 사람의 공개범위로 거른다 — 못 보는 것은 목록에 없다.",
+    "배치 AI 의 마지막 말 · notes(라이블리 AI 로 돈 배치가 넘긴 까닭 · 원문에서 확인하지 못해 뺀 말 · 쓰지 못한 내용)(둘 다 관리자·그 업무의 실행 계정에게만) · usage(실행 기록 전체 — 토큰 네 종류 · 비용 · 시간 · 왕복 · 도구 이름별 호출·오류·결과 글자 수). 보는 사람의 공개범위로 거른다 — 못 보는 것은 목록에 없다.",
     [{ method: "GET", paths: ["/api/ui/org/auto-runs/:kind/:id"], parse: (req) => ({ kind: String(req.params?.kind || ""), id: Number(req.params?.id) }) }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const kind = String(input.kind || "");

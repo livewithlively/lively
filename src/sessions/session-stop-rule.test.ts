@@ -41,8 +41,7 @@ test("V4 사람 세션이 아니면(위탁·앱·로그인·상시) 끄지 않�
 test("V5 grok·opencode·셸은 이 규칙 밖(옛 회수 방식)", () => {
   for (const harness of ["grok", "opencode", "shell", ""]) assert.equal(keepWhy(done({ harness })), "harness", harness);
 });
-test("V6 codex app-server · 대화 런타임(chat) 세션은 이 규칙 밖", () => {
-  assert.equal(keepWhy(done({ harness: "codex", runtime: "app-server", lastReport: null })), "runtime");
+test("V6 없앤 대화 모드로 열린 세션은 이 규칙 밖", () => {
   assert.equal(keepWhy(done({ runtime: "chat" })), "runtime");
 });
 test("V7 대화 id 를 모르면 끄지 않는다(다시 열 때 옆 세션 대화·빈 피커) — claude·codex·agy 모두", () => {
@@ -147,10 +146,11 @@ const row = (o: Partial<SessionInfo> = {}): SessionInfo => ({
 } as SessionInfo);
 const st = (o: Partial<SessionState> = {}): SessionState => ({ id: "box-a-1", owner: "a", kind: "human", claude_session_id: "c-1", ...o } as SessionState);
 
-test("F1 재료 — codex 표식이 app-server 면 runtime app-server · chat 런타임은 chat · 그 밖 tui", () => {
-  assert.equal(stopFactsOf(row({ harness: "codex", runtimeRaw: "app-server" }), st(), new Set()).runtime, "app-server");
+test("F1 재료 — 없앤 대화 모드로 열린 세션(app-server · chat 표식, 표식 없는 codex)은 chat · 그 밖 tui", () => {
+  assert.equal(stopFactsOf(row({ harness: "codex", runtimeRaw: "app-server" }), st(), new Set()).runtime, "chat");
+  assert.equal(stopFactsOf(row({ harness: "codex" }), st(), new Set()).runtime, "chat");
   assert.equal(stopFactsOf(row({ harness: "codex", runtimeRaw: "terminal" }), st(), new Set()).runtime, "tui");
-  assert.equal(stopFactsOf(row({ runtimeChoice: "chat" }), st(), new Set()).runtime, "chat");
+  assert.equal(stopFactsOf(row({ runtimeRaw: "chat" }), st(), new Set()).runtime, "chat");
   assert.equal(stopFactsOf(row(), st(), new Set()).runtime, "tui");
 });
 test("F2 재료 — 상시 세션은 행 표식이나 상시 세션 목록 어느 쪽으로든 · 장부 행이 없으면 hasState 거짓 · 대화 id 는 장부 행의 것", () => {
@@ -256,6 +256,27 @@ test("S3 질의+안 봄 60분 → 질문·선택지를 쪽지로 남기고 끈�
   assert.equal(note.question.kind, "ask");
   assert.equal(note.question.items[0].text, "가장 좋아하는 색은?");
   assert.deepEqual(note.question.items[0].options.map((x) => x.label), ["빨강", "파랑"]);
+});
+test("S3-1 ★ #6820 정비가 함께 쓰는 목록(5초 안)은 거르는 데만 쓴다 — 끌 것이 보이면 새로 읽은 목록으로 판정한다", async () => {
+  const sweep = async (recent: SessionInfo[], fresh: SessionInfo[], now = (): number => NOW * 1000) => {
+    const asked: string[] = [], reaped: string[] = [];
+    await sweepSessionStopRule({
+      enabled: () => true, loadPolicy: async () => ({}), listStates: async () => [stOf("box-a-1")], listManaged: async () => [],
+      listLive: async (o) => { asked.push(o?.recent ? "함께" : "새로"); return o?.recent ? recent : fresh; },
+      view: () => NOT_VIEWING, jobVerdicts: verdictsOf(), quotaWait: async () => null, capture: async () => CLAUDE_DRAFT_SCREEN, keys: async () => {},
+      saveNote: async () => {}, reap: async (id) => { reaped.push(id); }, sleep: async () => {}, now, arm: () => {},
+    });
+    return { asked, reaped };
+  };
+  const done = [liveDone("box-a-1")], working = [liveDone("box-a-1", { working: true, agentState: "busy" })];
+  assert.deepEqual(await sweep(working, done), { asked: ["함께"], reaped: [] }, "끌 것이 없는데 목록을 또 읽었다");
+  assert.deepEqual(await sweep(done, working), { asked: ["함께", "새로"], reaped: [] }, "★ 묵은 목록만 믿고, 그사이 일을 시작한 세션을 껐다");
+  assert.deepEqual(await sweep(done, []), { asked: ["함께", "새로"], reaped: [] }, "★ 묵은 목록만 믿고, 이미 없는 세션을 껐다");
+  assert.deepEqual(await sweep(done, done), { asked: ["함께", "새로"], reaped: ["box-a-1"] });
+  //  거르는 사이 1초가 넘어가 3분이 차도 이번 판은 묵은 목록으로 끄지 않는다(거르기와 판정이 같은 시각을 쓴다).
+  let n = 0;
+  const almost = [liveDone("box-a-1", { lastActive: NOW - 179, lastReport: { phase: "idle", at: NOW - 179, bg: 0, wake: 0, cron: 0 } })];
+  assert.deepEqual(await sweep(almost, working, () => (NOW + (n++ ? 1 : 0)) * 1000), { asked: ["함께"], reaped: [] }, "★ 새로 읽지 않은 목록으로 껐다");
 });
 test("S4 하네스가 띄운 작업이 살아 있으면(⑥) 끄지 않는다 — 판정이 실패하면 그 판은 아무것도 안 끈다", async () => {
   const a = await sweepWith([liveDone("box-a-1")], [stOf("box-a-1")], { jobs: ["box-a-1"] });
@@ -375,7 +396,7 @@ test("S14 판정 뒤 끄기 직전에 사람이 돌아왔으면(보는 중 · �
   for (const back of [{ viewing: true, unknown: false, endedAtMs: 0 }, { viewing: false, unknown: true, endedAtMs: 0 }]) {
     resetStopRule();
     let calls = 0;
-    const { reaped, notes, r } = await sweepWith([liveDone("box-a-1")], [stOf("box-a-1")], { view: () => (calls++ === 0 ? NOT_VIEWING : back) });
+    const { reaped, notes, r } = await sweepWith([liveDone("box-a-1")], [stOf("box-a-1")], { view: () => (calls++ < 2 ? NOT_VIEWING : back) });   // 앞의 둘 = 거르기 · 판정(#6820)
     assert.deepEqual(reaped, [], JSON.stringify(back));
     assert.deepEqual(notes, [], "쪽지도 남기지 않는다(그 사람이 지금 보고 있다)");
     assert.equal(r.kept["viewing-now"], 1);
@@ -433,7 +454,7 @@ test("S16 질문 탭을 넘기기 전에 사람이 돌아왔으면 → 키를 �
   const r = await sweepSessionStopRule({
     enabled: () => true, loadPolicy: async () => ({}), listLive: async () => [liveDone("box-a-8", { awaiting: true, agentState: "waiting", lastActive: NOW - 4000 })],
     listStates: async () => [stOf("box-a-8")], listManaged: async () => [],
-    view: () => (calls++ === 0 ? NOT_VIEWING : { viewing: true, unknown: false, endedAtMs: 0 }),
+    view: () => (calls++ < 2 ? NOT_VIEWING : { viewing: true, unknown: false, endedAtMs: 0 }),   // 앞의 둘 = 거르기 · 판정(#6820)
     jobVerdicts: verdictsOf(), quotaWait: async () => null, capture: async () => tabs0, keys: async (_id, k) => { keys.push(k); }, saveNote: async () => {},
     reap: async (id) => { reaped.push(id); }, sleep: async () => {}, now: () => NOW * 1000, arm: () => {},
   });
@@ -465,7 +486,6 @@ test("B2 규칙이 판정하지 않는 세션 = 옛 시계가 맡는다", () => 
   assert.equal(decided(done({ convMapped: false })), false, "대화 id 없음");
   assert.equal(decided(done({ kind: "task" })), false, "위탁");
   assert.equal(decided(done({ runtime: "chat" })), false, "대화창 런타임");
-  assert.equal(decided(done({ harness: "codex", runtime: "app-server", lastReport: null })), false, "codex app-server");
   assert.equal(decided(done({ lastReport: { phase: "idle", at: NOW - 600, bg: 0 } })), false, "옛 훅 — 예약을 모른다");
   assert.equal(decided(done({ lastReport: null })), false, "보고 없음 — 예약을 모른다");
   assert.equal(decided(done(), NOT_VIEWING, { doneMin: 0, askingMin: 60 }), false, "그 상태의 시계를 꺼 둠");

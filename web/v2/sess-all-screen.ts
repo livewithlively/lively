@@ -4,8 +4,11 @@ import { sessText, sidePeople } from './side.js';
 import { isMachineOpened, livWorkName, machineOpenedWhy } from '../lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션은 「AI가 연 세션」 칩으로만 · 왜 열렸나
 import { isMineSess, projName, type Sess, type V2Data } from './views.js';
 import type { PastPeriod } from '../lib/past-sess.js';
+import { phoneWidth } from '../lib/phone-layout.js';
+import { foldWide } from './native-bars.js';
 import { mainGroupBy, ownerCounts, selectAllSess, SESS_GROUP_BYS, type SessSort } from '../lib/sess-all.js';   // #4158 — [AI 세션] 전체 목록의 잣대(순수) · #4233 묶기 · 열 머리 정렬
 import { sessGroupName, sessScope } from './sess-scope.js';   // #4233 2안 — 묶기 기준 · 고른 카드는 사이드바가 쥐고 여기선 읽기만
+import { sessionMenuRows } from './ctx-shell.js';   // #6565 — ⋯ 는 사이드바 세션 줄과 같은 메뉴
 import { sessFilterPicks, sessTable, svgI, IC_SEARCH, IC_PLUS } from './sess-table.js';   // #4865 — 세션 표 한 벌(프로젝트 보드 「리스트」 뷰와 같이 쓴다)
 import { verdictStands, type SessRowVerdict } from './sess-visibility.js';   // #4158 — 홈 목록에서의 자리(판정은 셸이 홈과 같은 재료로 넘긴다)
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
@@ -102,11 +105,17 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
         oninput: (e: Event) => { ui.q = (e.target as HTMLInputElement).value; ui.shown = PAGE; repaint(); },
         onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape') { ui.q = ''; ui.searching = false; repaint(); } } })
     : el('button', { class: 'v2-sa-tb ic', type: 'button', 'aria-label': '찾기', title: '세션 찾기', onclick: () => { ui.searching = true; repaint(); host.querySelector<HTMLElement>('[data-pick="q"]')?.focus(); } }, svgI(IC_SEARCH));
-  const tools = el('div', { class: 'v2-sa-tools' }, ...picks,
-    el('span', { class: 'sp' }), search,
-    hooks.onNew ? el('button', { class: 'v2-sa-new', type: 'button', title: '새 세션 — 홈에서 무엇이든 시키면 열려요', onclick: () => hooks.onNew?.() },
+  //  휴대폰(#6920) — 찾기 · 새 세션 · 메뉴는 제목 줄 오른쪽에 선다. 도구 줄에는 거르는 것만 남아 머리가 두 줄이다. 찾는 동안은 찾는 칸이 제목 줄을 쓴다.
+  const phone = phoneWidth(host, () => { if (host.querySelector('.v2-sa:not(.v2-wk)')) repaint(); });
+  const finding = ui.searching || !!ui.q;
+  const acts = [search,
+    phone && finding ? el('button', { class: 'v2-sa-cancel', type: 'button', text: '취소', onclick: () => { ui.q = ''; ui.searching = false; repaint(); } }) : null,
+    hooks.onNew ? el('button', { class: 'v2-sa-new', type: 'button', title: '새 세션. 홈에서 무엇이든 시키면 열립니다', onclick: () => hooks.onNew?.() },
       svgI(IC_PLUS), el('span', { text: '새 세션' })) : null,
-    el('details', { class: 'v2-session-manage-menu' }, el('summary', { 'aria-label': '세션 메뉴', text: '···' }), el('a', { href: '#/terminal', text: '세션 관리' })));
+    el('details', { class: 'v2-session-manage-menu' }, el('summary', { 'aria-label': '세션 메뉴', glyph: '···' }), el('a', { href: '#/terminal', text: '세션 관리' }))];
+  //  펼친 화면(#6915) — 목록 옆 567폭에 거르개와 단추가 한 줄에 다 서지 못해 찾기 · 새 세션이 화면 밖으로 밀렸다. 단추는 제목 줄로 올린다.
+  const actsUp = phone || foldWide();
+  const tools = el('div', { class: 'v2-sa-tools' }, ...picks, ...(actsUp ? [] : [el('span', { class: 'sp' }), ...acts]));
 
   //  「지금 볼 것」 카드 줄은 걷었다(원준 2026-09-27): «AI 세션의 목표는 기존에 만들었던 세션들에 대한 정보를 얻거나
   //   거기로 가는 것이 우선인데, 실행 상태별로 보여주는 것은 이 탭의 취지와 안 맞는다». 상태로 좁히는 길은
@@ -116,19 +125,19 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
   const { list, more } = sessTable({
     vis, by: mby, ui, now, cols: sc.proj === null, meId, open,
     projName: (pid) => projName(data, pid ?? null), ownerName, groupLabel: (key) => sessGroupName(mby, key, data, ownerName),
-    //  치우기는 **홈 목록에 서 있는 내 세션**에만 — 안 서 있는 줄에서 «목록에서 치우기» 는 뜻이 없다(홈의 × 도 선 줄에만 있다).
-    menuRows: (it) => { const s = it.s; const v = hooks.verdict(s); return v && verdictStands(v) ? [{ label: '홈에서 치우기', hint: '세션은 그대로 돌아요', run: () => hooks.onDismiss(s) }] : []; },
+    //  숨기기는 **홈 목록에 서 있는 내 세션**에만 — 안 서 있는 줄에서 «목록에서 숨기기» 는 뜻이 없다(홈의 × 도 선 줄에만 있다).
+    menuRows: (it, btn) => { const v = hooks.verdict(it.s); return sessionMenuRows(it.s, btn, v && verdictStands(v) ? () => hooks.onDismiss(it.s) : undefined); },
     rowClass: (it) => (hooks.verdict(it.s) === 'dismissed' ? ' dism' : ''),
     //  #5579 — AI · 예약 작업이 연 세션은 이름 옆에 «왜 열렸나» 한 줄(원준 «그리고 그 세션이 왜 열렸는지»). 치운 꼬리표보다 앞선다 — 이 칩을
     //   켠 사람이 줄마다 알고 싶은 것은 그 세션이 무슨 일로 섰나다.
     rowTag: (it) => (it.machine ? el('span', { class: 'v2-sa-why', text: machineOpenedWhy(it.s), title: machineOpenedWhy(it.s) })
-      : hooks.verdict(it.s) === 'dismissed' ? el('span', { class: 'v2-bin-tag', text: '치움', title: '내가 홈 목록에서 치운 세션이에요. 열면 홈 목록에 돌아와요' }) : null),
+      : hooks.verdict(it.s) === 'dismissed' ? el('span', { class: 'v2-bin-tag', text: '치움', title: '내가 홈 목록에서 치운 세션입니다. 열면 홈 목록에 돌아옵니다' }) : null),
     repaint,
   });
-  const empty = ui.machine ? '이 조건에 맞는 AI가 연 세션이 없어요. 칩을 끄면 사람이 연 세션으로 돌아가요.'
+  const empty = ui.machine ? '이 조건에 맞는 AI가 연 세션이 없습니다. 거르기를 풀면 사람이 연 세션으로 돌아갑니다.'
     : !inProj.length
-    ? (sc.group === null && sc.proj === null ? '아직 세션이 없어요. 홈에서 무엇이든 시켜 보세요.' : '고른 묶음에 세션이 없어요.')
-    : '이 조건에 맞는 세션이 없어요. 기간 · 사람 · 상태를 바꿔 보세요.';
+    ? (sc.group === null && sc.proj === null ? '아직 세션이 없습니다. 홈에서 무엇이든 시켜 보세요.' : '고른 묶음에 세션이 없습니다.')
+    : '이 조건에 맞는 세션이 없습니다. 기간 · 사람 · 상태를 바꿔 보세요.';
 
   const hadPick = document.activeElement instanceof HTMLElement && host.contains(document.activeElement) ? (document.activeElement.dataset.pick || '') : '';
   const act = document.activeElement;
@@ -136,12 +145,15 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
   const bodyOld = host.querySelector<HTMLElement>('.v2-sa-body');
   const scrollTop = bodyOld ? bodyOld.scrollTop : 0;
   replaceKids(host, el('div', { class: 'v2-sa' },
-    el('div', { class: 'v2-sa-top' },
+    phone ? el('div', { class: 'v2-sa-top' + (finding ? ' finding' : '') },
+      ...(finding ? [] : [el('b', { class: 'now', text: crumbs.length ? crumbs[crumbs.length - 1] : '세션 목록' }), el('span', { class: 'desc', text: vis.length.toLocaleString('en-US') }), el('span', { class: 'sp' })]), ...acts)
+    : el('div', { class: 'v2-sa-top' },
       el('span', { class: 'crumb', text: '세션 목록' }), el('span', { class: 'sl', text: '/' }),
       el('span', { class: 'crumb k', 'data-by': sc.by, text: byLabel }), el('span', { class: 'sl', text: '/' }),
       ...crumbs.slice(0, -1).flatMap((c) => [el('span', { class: 'crumb', text: c }), el('span', { class: 'sl', text: '/' })]),
       el('b', { class: 'now', text: crumbs.length ? crumbs[crumbs.length - 1] : '전체' }),
-      el('span', { class: 'desc', text: vis.length === inProj.length ? `${inProj.length}개` : `${vis.length}개 표시 · 전체 ${inProj.length}` })),
+      el('span', { class: 'desc', text: vis.length === inProj.length ? `${inProj.length.toLocaleString('ko-KR')}개` : `${vis.length.toLocaleString('ko-KR')}개 표시 · 전체 ${inProj.length.toLocaleString('ko-KR')}` }),
+      ...(actsUp ? [el('span', { class: 'sp' }), ...acts] : [])),
     tools,
     el('div', { class: 'v2-sa-body' },
       list,

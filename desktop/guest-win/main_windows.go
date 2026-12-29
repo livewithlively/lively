@@ -21,22 +21,6 @@ import (
 
 const guestOwner = 200000 // 게스트에서 세션이 쓰는 사용자 번호
 
-var outMu sync.Mutex
-
-func write(line []byte) {
-	outMu.Lock()
-	defer outMu.Unlock()
-	os.Stdout.Write(append(line, '\n'))
-}
-func emit(event map[string]any) {
-	b, _ := json.Marshal(map[string]any{"host": event})
-	write(b)
-}
-func fail(reason string) {
-	emit(map[string]any{"event": "failed", "reason": reason})
-	os.Exit(1)
-}
-
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -44,6 +28,10 @@ func main() {
 			emit(readiness())
 		case "folder":
 			emit(checkFolder(os.Stdin))
+		case "warm":
+			emit(warm(os.Stdin))
+		case "attach":
+			os.Exit(attach(os.Stdin, os.Stdout))
 		case "enable-platform":
 			os.Exit(enablePlatform())
 		case "request-platform":
@@ -73,6 +61,33 @@ func checkFolder(in io.Reader) map[string]any {
 		out["reason"] = st.Reason
 	}
 	return out
+}
+
+// childEnv 는 가상 머신 프로그램에 줄 환경이다. 앱의 환경을 그대로 넘기지 않는다. SystemDrive 가 없으면 Windows 가 «%SystemDrive%» 라는 이름의 폴더를 만든다.
+func childEnv() (env []string) {
+	for _, k := range []string{"SystemRoot", "SystemDrive", "ProgramData", "TEMP", "TMP"} {
+		env = append(env, k+"="+os.Getenv(k))
+	}
+	return
+}
+
+// warm 은 방금 받은 프로그램을 한 번 불러 둔다. 백신은 처음 여는 파일을 검사한다. 미리 해 두지 않으면 세션을 열려고 켤 때 그 시간을 기다린다(느린 컴퓨터에서 30초를 넘긴다).
+func warm(in io.Reader) map[string]any {
+	var ask struct {
+		Dir     string `json:"dir"`
+		Sandbox string `json:"sandbox"`
+	}
+	line, _ := bufio.NewReader(in).ReadBytes('\n')
+	if json.Unmarshal(line, &ask) != nil || !filepath.IsAbs(ask.Dir) {
+		return map[string]any{"event": "warm", "ok": false, "reason": "bad-path"}
+	}
+	_ = tieChildren() // 앱이 도중에 멈추면(끄기, 지우기) 부른 프로그램도 함께 끝난다. 남으면 그 폴더를 지우지 못한다
+	c := exec.Command(sandboxIn(ask.Dir, ask.Sandbox), "--version")
+	c.Dir, c.Env, c.SysProcAttr = ask.Dir, childEnv(), &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	if err := c.Run(); err != nil {
+		return map[string]any{"event": "warm", "ok": false, "reason": err.Error()}
+	}
+	return map[string]any{"event": "warm", "ok": true, "program": filepath.Base(c.Path)}
 }
 
 // 이 실행기가 어떤 이유로 끝나도 QEMU 가 남지 않게 한다. 자식은 같은 작업 묶음에 자동으로 들어간다.
@@ -131,12 +146,8 @@ func run() {
 	}
 	ctlListener, filesListener := listen(controlSocket), listen(filesSocket)
 
-	qemu := exec.Command(filepath.Join(spec.Root, filepath.FromSlash(spec.Qemu), "qemu-system-x86_64.exe"), spec.args()...)
-	qemu.Dir = spec.Root
-	//  앱의 환경을 그대로 넘기지 않는다. SystemDrive 가 없으면 Windows 가 «%SystemDrive%» 라는 이름의 폴더를 만든다.
-	for _, k := range []string{"SystemRoot", "SystemDrive", "ProgramData", "TEMP", "TMP"} {
-		qemu.Env = append(qemu.Env, k+"="+os.Getenv(k))
-	}
+	qemu := exec.Command(sandboxIn(filepath.Join(spec.Root, filepath.FromSlash(spec.Qemu)), spec.Sandbox), spec.args()...)
+	qemu.Dir, qemu.Env = spec.Root, childEnv()
 	qemu.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW | windows.BELOW_NORMAL_PRIORITY_CLASS}
 	tail := &lastLines{}
 	qemu.Stderr = tail
@@ -169,37 +180,37 @@ func run() {
 		qemu.Process.Kill()
 		fail("start: timeout " + tail.String())
 	}
-	emit(map[string]any{"event": "started", "cpus": spec.CPUs, "memoryMb": spec.MemoryMB, "pid": qemu.Process.Pid})
-
-	go fromGuest(ctl)
+	apps := &keeper{linger: time.Duration(spec.Linger) * time.Second, now: wallClock, tick: 2 * time.Second, gone: func() bool { _, err := os.Stat(settingsFile); return os.IsNotExist(err) }}
+	if spec.Linger > 0 {
+		apps.door = openDoor()
+	}
 	stop := make(chan struct{})
 	var once sync.Once
-	stopGuest := func() { once.Do(func() { close(stop) }) }
-	go func() {
-		for {
-			line, err := in.ReadBytes('\n')
-			if err != nil {
-				stopGuest()
-				return
-			}
-			if !strings.HasPrefix(string(line), `{"host":`) {
-				ctl.Write(line)
-				continue
-			}
-			var c Command
-			if json.Unmarshal(line, &c) != nil {
-				continue
-			}
-			switch c.Host {
-			case "share":
-				emit(map[string]any{"event": "shared", "folders": folders.Set(c.Shares)})
-			case "stop":
-				stopGuest()
-			default:
-				emit(map[string]any{"event": "unknown-command"})
-			}
+	stopGuest := func() { once.Do(func() { apps.close(); close(stop) }) } // 끄는 중인 가상 머신에 새 앱이 붙지 않게 문부터 닫는다
+	apps.each = func(line []byte) {
+		if !strings.HasPrefix(string(line), `{"host":`) {
+			ctl.Write(line)
+			return
 		}
-	}()
+		var c Command
+		if json.Unmarshal(line, &c) != nil {
+			return
+		}
+		switch c.Host {
+		case "share":
+			emit(map[string]any{"event": "shared", "folders": folders.Set(c.Shares)})
+		case "hello": // 다시 붙은 앱이 무엇이 도는지 묻는다. 앞의 앱이 준 구성을 그대로 돌려준다
+			emit(map[string]any{"event": "hello", "v": 1, "pid": os.Getpid(), "spec": json.RawMessage(first)})
+		case "stop":
+			stopGuest()
+		default:
+			emit(map[string]any{"event": "unknown-command"})
+		}
+	}
+	// stays 는 앱이 떠나도 켜 둔 채 기다릴 수 있다는 뜻이다. 앱은 이것을 보고 세션을 둔 채 업데이트한다.
+	emit(map[string]any{"event": "started", "cpus": spec.CPUs, "memoryMb": spec.MemoryMB, "pid": qemu.Process.Pid, "stays": apps.door != nil})
+	go fromGuest(ctl)
+	go func() { apps.run(in); stopGuest() }()
 
 	select {
 	case err := <-exited:

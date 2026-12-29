@@ -3,6 +3,11 @@
 //  작업 1건 = 세션 노드의 gVisor 컨테이너 1개(사람 세션과 같은 브로커·번들, 다른 인스턴스). 끝나면 결과를 적고 바로 걷는다.
 //  이 파일은 DB·브로커·tmux 를 모른다 — service.ts 가 사실을 모아 여기 묻고, 답대로 움직인다(엣지 표로 시험한다).
 import type { AgentJobPolicy } from "../org/policies/agent-job-policy.js";
+import type { AssignFailCode } from "../node/assign-outcome.js";
+import { SUMMARY_CAP } from "../node/headless.js";
+import { sanitizeRunMetrics } from "../node/run-metrics.js";
+import { redactTaskShapes, redactTaskText } from "../node/task-secrets.js";
+import type { WorkReport } from "./work-runner.js";
 
 export type AgentJobStatus = "queued" | "starting" | "running" | "done" | "failed" | "timeout" | "canceled";
 export const LIVE_JOB_STATUSES: readonly AgentJobStatus[] = Object.freeze(["starting", "running"]);
@@ -89,6 +94,12 @@ export function jobSessionId(jobId: number, hex8: string): string {
   return `job-${jobId}-${hex8}`;
 }
 export const JOB_SESSION_ID_RE = /^job-[1-9][0-9]{0,15}-[0-9a-f]{8}$/;
+/** (순수) 위탁의 판인가(#6830) — 컨테이너가 아니라 시킨 사람의 자리에서 그 사람의 설정으로 돌아 사람 세션과 같은 꼴의 번호를 쓴다(node/work-pane). 작업 컨테이너는 모두 job- 이다. */
+export const isWorkSession = (sid: string | null | undefined): boolean => !!sid?.startsWith("box-");
+/** (순수) 스스로 말하지 못해 게이트웨이가 지켜보는 판인가(#6830) — 중앙 샌드박스의 정리 업무다. 그런 판만 제 폴더를 cwd 에 적는다(agent-runtime/delegated-sandbox). */
+export const isWatched = (j: { session_id: string | null; cwd: string }): boolean => isWorkSession(j.session_id) && j.cwd.startsWith("/");
+/** 셸이 있는 작업의 MCP 연결에 붙이는 표시(#6705). 게이트웨이가 이것을 보고 서버 안내문을 싣는다. 안내에만 쓰고 권한은 정하지 않는다. */
+export const JOB_SHELL_HEADER = "x-lively-job-shell";
 
 /**
  * (순수) 작업의 판정 · 권한 기준 구성원 — 구독 실행은 실행 계정 구성원, API 키 실행(#4488 v2-9)은 보낸 사람. 동시 상한 셈 · 활성 판정
@@ -323,14 +334,15 @@ export const PRUNE_BATCH = 1000;
 export const PRUNE_ROUNDS_MAX = 10;
 
 /** 판의 시작 실패 보고(#4829 — runner.ts BOOT_SOURCE 의 boot-failed 본문): 어느 단계 · 게이트웨이가 준 상태 코드(못 닿았으면 0) · 짧은 말. */
-export interface BootFailure { stage: "boot" | "runner"; status: number | null; message: string }
+export interface BootFailure { /** prepare = 판을 띄우기 전(위탁의 폴더 · 저장소를 준비하다 — node/work-pane). */ stage: "boot" | "runner" | "prepare"; status: number | null; message: string }
 
-/** (순수) 시작 실패 보고를 거른다 — 판은 작업 AI 와 같은 uid 라 보고를 믿지 않고 칸마다 거르고 자른다(한 줄 · 300자). */
+/** (순수) 시작 실패 보고를 거른다 — 판은 작업 AI 와 같은 uid 라 보고를 믿지 않고 칸마다 거르고 자른다(한 줄 · 300자, 저장소의 까닭이 실리는 준비 단계는 500자). */
 export function parseBootFailure(body: unknown): BootFailure {
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const status = typeof b.status === "number" && Number.isInteger(b.status) && b.status >= 0 && b.status < 1000 ? b.status : null;
-  const message = typeof b.message === "string" ? wellFormed(noNul(b.message).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 300)) : "";
-  return { stage: b.stage === "runner" ? "runner" : "boot", status, message };
+  const stage = b.stage === "runner" || b.stage === "prepare" ? b.stage : "boot";
+  const message = typeof b.message === "string" ? wellFormed(noNul(b.message).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, stage === "prepare" ? 500 : 300)) : "";
+  return { stage, status, message };
 }
 
 /**
@@ -340,7 +352,8 @@ export function parseBootFailure(body: unknown): BootFailure {
  */
 export function bootFailureError(f: BootFailure, jobStatus: AgentJobStatus): string {
   const detail = f.message ? `: ${f.message}` : "";
-  const s = f.stage === "runner" ? `작업 컨테이너의 실행기가 시작하자마자 멈췄습니다${detail}`
+  const s = f.stage === "prepare" ? f.message || "작업할 자리를 준비하지 못했습니다"
+    : f.stage === "runner" ? `작업 컨테이너의 실행기가 시작하자마자 멈췄습니다${detail}`
     : f.status === 401 && jobStatus === "running" ? "작업 컨테이너가 시작 응답을 받지 못했습니다(게이트웨이는 시작을 받았지만 응답이 컨테이너에 닿지 않았습니다)"
       : f.status === 200 ? `작업 컨테이너가 게이트웨이의 시작 응답을 읽지 못했습니다${detail}`
       : !f.status ? `작업 컨테이너가 게이트웨이에 닿지 못했습니다${detail}`
@@ -385,7 +398,15 @@ export interface AgentJobStep {
  *  문구는 Claude Code 2.1.353 이 실제로 쓰는 것과 제공사가 주는 본문에서 모았다(#6667 — 틀린 토큰은 «Failed to authenticate. API Error: 401 OAuth access token is invalid.»
  *   이라 종전 목록에 걸리지 않았고, 그래서 다음 공용 구독으로 넘어가지 않았다. 매니지드 QA 실측 2026-12-21).
  */
-export const AUTH_FAIL_RE = /(not logged in|\brun \/login(?![\w./-])|login (?:expired|reached its time limit)|invalid api key|authentication_error|failed to authenticate|oauth (?:access )?token (?:is invalid|revoked|expired|has (?:expired|been revoked))|organization has been disabled|credit balance is too low)/i;
+export const AUTH_FAIL_RE = /(not logged in|\brun \/login(?![\w./-])|login (?:expired|reached its time limit)|invalid api key|authentication_error|failed to authenticate|oauth (?:access )?token (?:is invalid|revoked|expired|has (?:expired|been revoked))|organization has (?:been disabled|disabled api key authentication)|belongs to a disabled organization|credit balance is too low)/i;
+/**
+ * 로그인은 되어 있는데 그 계정의 구독으로는 쓸 수 없다고 하네스가 하는 말(#6830) — 구독이 끝났다 · 결제가 밀렸다 · 조직이 사용을 껐다 · 자리(seat)가 없다. 다시 로그인해도 풀리지 않는다.
+ *  문구는 운영에서 본 것(2.1.273 «Your organization has disabled Claude subscription access …» · 2.1.358 «Claude Code can't use your Claude subscription …»)과 실행 파일(2.1.358 · codex 0.180.0)에서 모았다.
+ *  2026-12-27~28 에 정리 업무 339건이 앞의 말로 몇 초 만에 실패했는데, 계정 탓으로 읽지 못해 다음 계정으로 넘어가지 않았고 아무에게도 알리지 않았다.
+ */
+export const PLAN_FAIL_RE = /(can.t use your claude subscription|organization has disabled claude subscription access|doesn.t allow claude code for this account|to use codex with your chatgpt plan)/i;
+/** 구독을 쓸 수 없어 끝난 작업의 오류. */
+export const PLAN_STOPPED = "AI 연결 필요 — 실행 계정의 구독을 쓸 수 없습니다. 구독이 끝났거나, 결제가 밀렸거나, 조직에서 사용을 껐습니다";
 
 /**
  * (순수) 판의 마지막 보고 → 작업 상태·오류 문장.
@@ -398,6 +419,7 @@ export function finalOutcome(r: RunnerReport, accountKind: "subscription" | "api
   if (r.stopped === "timeout") return { status: "timeout", error: "실행 시간 상한을 넘겨 멈췄습니다" };
   if (r.result && !r.result.is_error && typeof r.result.text === "string") return { status: "done", error: null };
   const blob = `${r.result?.text ?? ""}\n${r.stderr_tail ?? ""}`;
+  if (PLAN_FAIL_RE.test(blob)) return { status: "failed", error: PLAN_STOPPED };
   if (AUTH_FAIL_RE.test(blob)) {
     if (accountKind !== "api_key") return { status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다" };
     return { status: "failed", error: /credit balance is too low/i.test(blob) ? "AI 연결 필요 — 워크스페이스 API 키의 크레딧이 모자랍니다" : "AI 연결 필요 — 워크스페이스 API 키가 맞지 않습니다. 관리자가 새 키를 등록해야 합니다" };
@@ -452,6 +474,45 @@ export function parseRunnerReport(body: unknown): RunnerReport {
     transcript_note: str(b.transcript_note, TRANSCRIPT_NOTE_MAX) || null,
     steps: parseSteps(b.steps),
   };
+}
+
+/**
+ * (순수) 위탁의 판이 보낸 마지막 보고(work-runner.ts)를 모양대로 고른다 — AI 와 같은 계정으로 도는 프로세스가 보낸 값이다. 종료 코드가 없으면 실패로 본다.
+ *  작업 행에 그대로 적히므로 토큰 모양을 여기서 가린다(규칙은 위탁의 결과와 같다 — node/task-secrets).
+ */
+export function parseWorkReport(body: unknown): WorkReport {
+  const w = ((body as { work?: unknown } | null | undefined)?.work ?? {}) as Record<string, unknown>;
+  const str = (v: unknown, max: number): string => (typeof v === "string" ? wellFormed(noNul(v).slice(0, max)) : "");
+  const metrics = sanitizeRunMetrics(w.metrics), zone = str(w.tz, 64);
+  return {
+    exit: w.exit === null ? null : int32(w.exit) ?? 1,
+    stop: w.stop === "timeout" || w.stop === "stall" || w.stop === "canceled" || w.stop === "closed" ? w.stop : null,
+    summary: redactTaskShapes(str(w.summary, SUMMARY_CAP)), failure: redactTaskText(str(w.failure, SUMMARY_CAP)), said: redactTaskText(str(w.said, 2048)),
+    conversation: convIdOf(w.conversation), error: redactTaskText(str(w.error, 2048)),
+    metrics: metrics && clean(metrics) as typeof metrics,
+    tz: zone && isZone(zone) ? zone : null,
+  };
+}
+
+/** 위탁의 판이 어떻게 끝났나 — 끝난 작업의 결과(org_agent_job.result)에 적는다. 이것을 보고 다시 띄울지, 닫을지는 agent-runtime/delegated.endOf 가 정한다. */
+export interface WorkMark {
+  /** 판이 알린 마지막 보고. */
+  work?: WorkReport;
+  /** 뜨지 못했다. fatal = 다시 해도 안 된다. */
+  unlaunched?: { code: AssignFailCode; fatal?: true };
+  /** 뜬 뒤에 답이 끊겼다. */
+  lost?: true;
+}
+/** (순수) 위탁의 판이 시작하지 못했다는 보고를 그 표시로. 저장소의 자격 · 등록(4xx)은 다시 해도 같다. 실행기가 떴다가 곧바로 멈춘 것은 표시가 없다 — 그 까닭 그대로 실패다. */
+export function bootMark(f: BootFailure, jobStatus: AgentJobStatus): WorkMark {
+  if (jobStatus !== "running") return { unlaunched: { code: "spawn_error", ...(f.stage === "prepare" && Math.trunc((f.status ?? 0) / 100) === 4 ? { fatal: true as const } : {}) } };
+  return f.stage === "boot" ? { lost: true } : {};
+}
+/** 글자 칸과 칸 이름에서 jsonb 가 받지 않는 글자를 뺀다 — 하나라도 있으면 보고 전체가 500 이 된다. */
+const clean = (v: unknown): unknown => typeof v === "string" ? wellFormed(noNul(v))
+  : v && typeof v === "object" ? (Array.isArray(v) ? v.map(clean) : Object.fromEntries(Object.entries(v).map(([k, x]) => [wellFormed(noNul(k)), clean(x)]))) : v;
+function isZone(tz: string): boolean {
+  try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; }
 }
 
 /**

@@ -1035,6 +1035,20 @@ try {
     chk("J6 옛 설정(동시 1)에서 다른 칸 고치기는 된다 · 공용 시트 상한은 읽을 때 1 · 직접 2 로 적으면 400",
       j6err === null && r6?.workspace_setting.keep_days === 30 && r6?.policy.max_running_per_service_seat === 1 && j6seat?.status === 400,
       JSON.stringify({ err: j6err?.message, setting: r6?.workspace_setting, seat: r6?.policy.max_running_per_service_seat, status: j6seat?.status }));
+    //  J7 #6830 — 매니지드의 동시 실행 수는 라이블리가 정한다. 틀리면: 고객이 AI 에게 시켜 우리 서버의 자리를 마음대로 늘리거나, «기본값으로» 한 번에 우리가 정해 둔 값이 사라진다.
+    const boss = { ...admin, userId: "admin" }, tryset = async (i, who, op = false) => { try { return { r: await set.handler(i, who, op ? { ...ctx, operator: true } : ctx) }; } catch (e) { return { status: e.status, code: e.body?.code }; } };
+    const now = async () => (await itemsPool.query(`SELECT agent_job_policy FROM org_runtime_config WHERE id=1`)).rows[0].agent_job_policy, same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+    await set.handler({ reset: true }, admin, ctx); const self = await tryset({ max_running: 6 }, boss), SEATS = { max_running: 8, max_running_per_member: 3, max_running_per_service_seat: 8 };
+    const was = process.env.LIVELY_TENANT_HEADER_SECRET; process.env.LIVELY_TENANT_HEADER_SECRET = "pg-test";
+    try {
+      const op = await tryset(SEATS, boss, true), stored8 = await now();
+      const no = [await tryset({ max_running: 20 }, admin), await tryset({ max_running: 20 }, boss), await tryset({ max_running_per_member: null }, admin), await tryset({ keep_days: 30, max_running_per_service_seat: 1 }, admin)], untouched = same(await now(), SEATS);
+      const keep = await tryset({ keep_days: 30 }, admin), kept = await now(), back = await tryset({ reset: true }, admin), left = await now(), clear = await tryset({ max_running: null, max_running_per_member: null, max_running_per_service_seat: null }, boss, true);
+      chk("J7 ★ 매니지드 — 계정 서버가 정하고, 워크스페이스 관리자는 세 칸 중 하나도 바꾸거나 비우지 못한다 — 운영 계정의 이름으로 만든 토큰으로도(함께 보낸 다른 칸도 저장하지 않는다)",
+        self.r?.seats_by === "workspace" && op.r?.seats_by === "lively" && op.r.policy.max_running === 8 && same(stored8, SEATS) && no.every((x) => x.status === 403 && x.code === "seats_by_lively") && untouched, JSON.stringify({ op: op.status, no, stored8 }));
+      chk("J8 ★ 매니지드 — 다른 칸은 고치고 되돌릴 수 있고, 그래도 라이블리가 정한 값은 남는다 · 계정 서버는 한 칸씩 비울 수 있다",
+        !!keep.r && same(kept, { ...SEATS, keep_days: 30 }) && !!back.r && same(left, SEATS) && !!clear.r && same(await now(), {}), JSON.stringify({ kept, left, now: await now() }));
+    } finally { if (was === undefined) delete process.env.LIVELY_TENANT_HEADER_SECRET; else process.env.LIVELY_TENANT_HEADER_SECRET = was; }
   }
 } catch (e) {
   bad("예외", String((e && e.stack) || e));

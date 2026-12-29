@@ -1,38 +1,63 @@
-/* 지난 세션 — 폰에서 표를 카드로 편다(#6213). 줄과 표의 기본 모양은 셸의 .v2-bin-* 이다(public/styles/40-v2.css). */
-.v2-past-row-menu summary::-webkit-details-marker { display: none; }
-.v2-past-row-menu { display: none; }
+/* 지난 세션 — 폰에서 표를 두 줄짜리 목록으로 편다(#6213 · #6920). 줄과 표의 기본 모양은 셸의 .v2-bin-* 이다(public/styles/40-v2.css). */
+.v2-past-more { display: none; }
+/* 도구 줄 — 칸이 좁으면 찾는 칸이 먼저 줄고, 정렬이 혼자 둘째 줄로 떨어지지 않는다. */
+.v2-past-page .v2-bin-tools > .v2-bin-search { flex: 1 1 120px; min-width: 120px; max-width: 240px; }
+.v2-past-page .v2-bin-selbar { border-bottom: 0; }
+/* 이름과 프로젝트가 남는 폭을 나눠 쓰고 넘치면 말줄임 — 상태 · 시각은 제 글자만큼만. */
+.v2-bin-tbl.past td.c-name { width: 46%; max-width: 0; }
+.v2-bin-tbl.past td.c-in { width: 30%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.v2-bin-tbl.arch .c-cb input { display: block; margin: 0; }
+.v2-bin-tbl.arch td.c-kind .v2-dot { margin-right: 6px; }
+.v2-bin-tbl.arch tr.g .n { margin-left: 6px; }
+.v2-bin-tbl.arch tr.g .v2-bin-gt { max-width: 100%; vertical-align: middle; }
+.v2-bin-tbl.arch tr.g .v2-bin-gt > * { flex: none; }
+.v2-bin-tbl.arch tr.g .v2-bin-gt > b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) {
-  .v2-past-page.v2-binpage { padding: 16px 12px 24px; }
+  .v2-past-page.v2-binpage { padding: 16px 16px 28px; }
   .v2-past-page .v2-bin-top .v2-title { font-size: 24px; font-weight: 700; }
   .v2-past-page .v2-bin-top .v2-desc { margin-top: 6px; font-size: 14px; line-height: 1.5; }
-  .v2-past-page .v2-bin-sec { margin-top: 18px; }
-  .v2-past-page .v2-bin-tools { gap: 10px; padding: 0 0 12px; }
+  .v2-past-page .v2-bin-tools { gap: 8px; padding: 0; }
   .v2-past-page .v2-bin-chips { flex: 1 1 100%; overflow-x: auto; min-width: 0; }
-  .v2-past-page .v2-bin-chip { flex: none; min-height: 44px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
-  .v2-past-page .v2-bin-pick, .v2-past-page .v2-bin-sort { min-height: 44px; font-size: 14px; }
+  .v2-past-page .v2-bin-chip { flex: none; white-space: nowrap; }
   .v2-past-page .v2-bin-tools > .sp { display: none; }
-  .v2-past-page .v2-bin-search { order: -1; flex: 1 1 100%; width: 100%; min-width: 0; min-height: 44px; border-radius: 10px; font-size: 16px; }
-  .v2-past-page .v2-bin-selbar { min-height: 44px; flex-wrap: wrap; padding: 6px 0; font-size: 13px; }
-  .v2-past-page .v2-bin-tblwrap { overflow: visible; }
-  .v2-past-page .v2-bin-tbl.past, .v2-past-page .v2-bin-tbl.past tbody { display: block; width: 100%; min-width: 0; }
-  .v2-past-page .v2-bin-tbl.past thead { display: none; }
-  .v2-past-page .v2-bin-tbl.past tr { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: 6px; row-gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--line-row); }
-  .v2-past-page .v2-bin-tbl.past td { display: flex; align-items: center; gap: 6px; min-width: 0; width: auto; max-width: none; padding: 0; border: 0; }
-  .v2-past-page .v2-bin-tbl.past .c-cb { grid-column: 1; grid-row: 1 / 3; justify-content: center; }
-  .v2-past-page .v2-bin-tbl.past .c-cb input { width: 20px; height: 20px; }
-  .v2-past-page .v2-bin-tbl.past .c-name { grid-column: 2; grid-row: 1; }
-  .v2-past-page .v2-bin-tbl.past .c-name > svg { display: none; }
-  .v2-past-page .v2-bin-tbl.past .c-name a { min-width: 0; font-size: 17px; font-weight: 600; line-height: 23px; white-space: normal; overflow-wrap: anywhere; }
-  .v2-past-page .v2-bin-tbl.past .c-kind { grid-column: 2; grid-row: 2; font-size: 15px; color: var(--muted); }
-  .v2-past-page .v2-bin-tbl.past .c-when { grid-column: 3; grid-row: 2; justify-content: flex-end; font-size: 12px; white-space: nowrap; }
-  .v2-past-page .v2-bin-tbl.past .c-in { grid-column: 2; grid-row: 3; font-size: 13px; }
-  .v2-past-page .v2-bin-tbl.past .c-acts { grid-column: 3; grid-row: 1; justify-content: flex-end; overflow: visible; }
-  .v2-past-page .v2-bin-tbl.past .c-acts > .acts { display: none; }
-  .v2-past-page .v2-bin-tbl.past tr.g { background: var(--bg-tint); margin-top: 12px; padding: 8px 0; }
-  .v2-past-page .v2-bin-tbl.past tr.g td:not(.c-cb) { grid-column: 2 / 4; grid-row: 1; flex-wrap: wrap; font-size: 14px; }
-  .v2-past-page .v2-bin-tbl.past tr.g .v2-bin-gt { min-height: 44px; max-width: 100%; font-size: 14px; }
-  .v2-past-page .v2-past-row-menu { display: block; position: relative; }
-  .v2-past-row-menu summary { display: grid; place-items: center; width: 44px; height: 44px; list-style: none; font-size: 20px; cursor: pointer; }
-  .v2-past-row-menu > .acts { position: absolute; top: 42px; right: 0; z-index: 5; flex-direction: column; align-items: stretch; min-width: 140px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); box-shadow: 0 8px 24px rgba(var(--shadow-ink), .15); }
-  .v2-past-row-menu > .acts .btn-text { min-height: 44px; padding: 10px 12px; font-size: 14px; text-align: left; }
+  .v2-past-page .v2-bin-tools > .v2-bin-search { order: -1; flex: 1 1 100%; min-width: 0; max-width: none; }
+  .v2-past-page .v2-bin-selbar { min-height: 44px; margin: 0; padding: 4px 0 0; font-size: 14px; }
+  .v2-past-page .v2-bin-selbar .btn-text { min-height: 36px; padding-inline: 6px; font-size: 14px; }
+  .v2-past-page .v2-bin-tblwrap { margin-top: 12px; border: 0; border-radius: 0; overflow: visible; }
+  .v2-past-page .v2-bin-tbl.arch, .v2-past-page .v2-bin-tbl.arch tbody { display: block; width: 100%; min-width: 0; overflow: visible; }
+  .v2-past-page .v2-bin-tbl.arch thead { display: none; }
+  /* 한 줄 = 고르기 · 이름 / 상태와 시각 · 메뉴 */
+  .v2-past-page .v2-bin-tbl.arch tr { display: grid; grid-template-columns: 36px auto auto minmax(0, 1fr) 40px; column-gap: 0; row-gap: 2px; align-content: center; min-height: 64px; padding: 9px 0; border-bottom: 1px solid var(--line-row); box-sizing: border-box; }
+  .v2-past-page .v2-bin-tbl.arch td { display: flex; align-items: center; min-width: 0; width: auto; max-width: none; height: auto; padding: 0; border: 0; background: none; }
+  .v2-past-page .v2-bin-tbl.arch .c-cb { grid-column: 1; grid-row: 1 / 3; align-self: stretch; }
+  .v2-past-page .v2-bin-tbl.arch .c-cb input { width: 20px; height: 20px; }
+  .v2-past-page .v2-bin-tbl.arch .c-name { grid-column: 2 / 5; grid-row: 1; gap: 6px; overflow: hidden; }
+  .v2-past-page .v2-bin-tbl.arch .c-name > svg, .v2-past-page .v2-bin-tbl.arch .c-name > .mono { display: none; }
+  .v2-past-page .v2-bin-tbl.arch .c-name > a.t { min-width: 0; font-size: 16px; font-weight: 600; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .v2-past-page .v2-bin-tbl.arch .c-name > .v2-bin-tag { flex: none; margin: 0; }
+  .v2-past-page .v2-bin-tbl.arch :is(.c-kind, .c-when, .c-in) { grid-row: 2; font-size: 13px; line-height: 18px; color: var(--muted); white-space: nowrap; }
+  .v2-past-page .v2-bin-tbl.arch .c-when .m { font-size: 13px; }
+  .v2-past-page .v2-bin-tbl.arch .c-kind { grid-column: 2; }
+  .v2-past-page .v2-bin-tbl.arch .c-when { grid-column: 3; }
+  .v2-past-page .v2-bin-tbl.arch .c-in { grid-column: 4; overflow: hidden; }
+  .v2-past-page .v2-bin-tbl.arch .c-in > svg { display: none; }
+  .v2-past-page .v2-bin-tbl.arch .c-in > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .v2-past-page .v2-bin-tbl.past :is(.c-when, .c-in)::before { content: "·"; margin: 0 5px; color: var(--muted-2); }
+  .v2-past-page .v2-bin-tbl.arch:not(.past) .c-in { grid-column: 2; }
+  .v2-past-page .v2-bin-tbl.arch:not(.past) .c-in > span:last-child::before { content: "세션 "; }
+  .v2-past-page .v2-bin-tbl.arch:not(.past) .c-when::before { content: "·"; margin: 0 5px; color: var(--muted-2); }
+  .v2-past-page .v2-bin-tbl.arch .c-acts { grid-column: 5; grid-row: 1 / 3; justify-content: flex-end; }
+  .v2-past-page .v2-bin-tbl.arch .c-acts > .acts { display: none; }
+  .v2-past-page .v2-bin-tbl.arch .v2-past-more { display: inline-grid; width: 36px; height: 44px; margin-right: -8px; opacity: 1; font-size: 18px; }
+  /* 묶음 머리 — 이름과 개수가 한 줄. 이름이 길면 이름만 줄고 [프로젝트 열기]는 남는다. */
+  .v2-past-page .v2-bin-tbl.arch tr.g { grid-template-columns: 36px minmax(0, 1fr) auto; column-gap: 0; align-items: center; min-height: 44px; margin-top: 12px; padding: 0; background: none; }
+  .v2-past-page .v2-bin-tbl.arch tbody > tr.g:first-child { margin-top: 0; }
+  .v2-past-page .v2-bin-tbl.arch tr.g .c-cb { grid-row: 1; }
+  .v2-past-page .v2-bin-tbl.arch tr.g td:not(.c-cb):not(.c-acts) { grid-column: 2; grid-row: 1; font-size: 14px; }
+  .v2-past-page .v2-bin-tbl.arch tr.g .c-acts { grid-column: 3; grid-row: 1; padding-left: 12px; }
+  .v2-past-page .v2-bin-tbl.arch tr.g .c-acts .btn-text { padding-inline: 0; font-size: 13px; color: var(--muted); }
+  .v2-past-page .v2-bin-tbl.arch tr.g .v2-bin-gt { flex: 0 1 auto; min-width: 0; min-height: 44px; gap: 6px; font-size: 14px; }
+  .v2-past-page .v2-bin-tbl.arch tr.g .v2-bin-gt > .v2-car { width: 16px; min-width: 0; margin-left: -4px; }
+  .v2-past-page .v2-bin-tbl.arch tr.g .v2-bin-gt > svg { display: none; }
+  .v2-past-page .v2-bin-tbl.arch tr.g .v2-bin-tag { flex: none; }
 }

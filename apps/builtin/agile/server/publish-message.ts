@@ -54,15 +54,19 @@ export function scrumMessage(previous: PublishEntry | undefined, current: Publis
 function object(raw: unknown): Record<string, unknown> {
   try { const value = typeof raw === 'string' ? JSON.parse(raw) : raw; return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}; } catch { return {}; }
 }
+const messageOf = (row: ReminderRow): Record<string, unknown> => { const envelope = object(row.raw); return object(envelope.raw ?? envelope); };
+/** 댓글로 스크럼을 받는 리마인더인가 — 봇이 올린 «10:30까지 스크럼을 적어 주세요» 글. 올릴 글을 고를 때와 게시 단추를 보일지 정할 때 함께 쓴다. */
+export function isScrumReminder(row: ReminderRow): boolean {
+  const raw = messageOf(row), text = String(raw.text ?? row.body_md ?? '');
+  return !!(row.fields?.bot_id || raw.bot_id) && text.includes('스크럼') && /10\s*:\s*30/.test(text);
+}
 export function reminderTarget(rows: ReminderRow[], channel: string, day: string, tz: string): ReminderTarget {
   const matches = new Map<string, ReminderTarget>();
   for (const row of rows) {
-    const fields = row.fields ?? {}, envelope = object(row.raw), raw = object(envelope.raw ?? envelope);
+    const fields = row.fields ?? {}, raw = messageOf(row);
     const ts = fields.ts ?? raw.ts ?? row.external_id.split(':').at(-1);
     if (!slackTs(ts) || !row.external_id.startsWith(channel + ':') || dayInZone(new Date(Number(ts) * 1000), tz) !== day) continue;
-    if (!fields.bot_id && !raw.bot_id) continue;
-    const text = String(raw.text ?? row.body_md ?? '');
-    if (!text.includes('스크럼') || !/10\s*:\s*30/.test(text)) continue;
+    if (!isScrumReminder(row)) continue;
     const teamValue = raw.team ?? raw.team_id, team = typeof teamValue === 'string' && /^T[A-Z0-9]{6,}$/.test(teamValue) ? teamValue : null;
     let url: URL;
     try { url = new URL(String(row.external_url)); } catch { continue; }

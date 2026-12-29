@@ -26,7 +26,7 @@ const chk = (ok, l, d = "") => { console.log(`[${ok ? "PASS" : "FAIL"}] ${l}${d 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // LIVELY_HOME 을 빈 폴더로 → '아무것도 설치 안 된 새 PC' 가 되어 앱이 창을 먼저 띄운다(첫 실행 경로).
-const p = spawn(electron, [DESKTOP, "--remote-debugging-port=9333"], {
+const p = spawn(electron, [DESKTOP, "--hidden", "--remote-debugging-port=9333"], {
   env: { ...process.env, LIVELY_HOME: BOX, ELECTRON_DISABLE_SECURITY_WARNINGS: "1" },
   stdio: ["ignore", "pipe", "pipe"],
 });

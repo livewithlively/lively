@@ -12,7 +12,7 @@ export interface AppendGateInput {
   enabled: boolean; harnesses: string[];
   requester: string; harness: string | null; owner: string | null; atOffset: number;
   purged?: boolean;   // 이 좌표가 완전 삭제된 적 있나(#1850) — 있으면 다시 받지 않는다.
-  mode: SessionMode;  // 보낸 실행 세션의 모드(#5048, requestCaptureMode) — normal 이 아니면 받지 않는다. 필수: 빠뜨린 호출자가 게이트를 조용히 잃지 않게.
+  mode: SessionMode;  // 보낸 실행 세션의 모드(#5048, requestCapture) — normal 이 아니면 받지 않는다. 필수: 빠뜨린 호출자가 게이트를 조용히 잃지 않게.
 }
 export function checkAppendGate(g: AppendGateInput): { status: number; message: string } | null {
   if (!g.requester) return { status: 403, message: "사용자 신원이 없습니다" };
@@ -31,7 +31,9 @@ export function checkAppendGate(g: AppendGateInput): { status: number; message: 
 }
 
 //  기록은 조직 훅이 올린다. 조직이 그 훅을 끄거나 그 사람을 빼거나 본인이 끄면 평소의 기록이 없다. 턴마다 여러 번 묻는 값이라 잠깐 기억한다.
-const CAPTURE_HOOK = "session-log-capture", HOOK_MS = 30_000, captures = new Map<string, { at: number; on: Promise<boolean> }>();
+/** 대화 기록을 올리는 조직 훅. 턴이 끝날 때 돈다. */
+export const CAPTURE_HOOK = "session-log-capture";
+const HOOK_MS = 30_000, captures = new Map<string, { at: number; on: Promise<boolean> }>();
 /** 기억을 비운다. 시험에서만 부른다. */
 export const forgetCaptures = (): void => captures.clear();
 function captured(owner: string, harness: string): Promise<boolean> {

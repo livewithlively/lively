@@ -344,7 +344,7 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const BOTH = ["claude", "codex"];
 check(!!R.P1 && R.P1.shown === "codex" && R.P1.sent === "codex" && R.P1.hits >= 1, "P1 고른 적 없음 · ChatGPT 만 연결 → AI 칸 codex · [시키기] 값 codex(서버에 물었다)", R.P1);
 //  (#6237) P2 · P3 — 중앙에서 Claude 로 열리려는데 중앙에 Claude 로그인이 없다: 보내기 전에 창을 띄운다(종전엔 그대로 열어 세션 안에서 로그인을 물었다).
-check(!!R.P2 && R.P2.shown === "claude" && R.P2.out === null && !!R.P2.dialog && R.P2.dialog.title === "중앙 컴퓨터에 Claude 로그인이 필요해요"
+check(!!R.P2 && R.P2.shown === "claude" && R.P2.out === null && !!R.P2.dialog && R.P2.dialog.title === "중앙 컴퓨터에 Claude 로그인이 필요합니다"
   && eq(R.P2.dialog.buttons, ["취소", "중앙 컴퓨터에 로그인"]) && R.P2.opened.length === 0 && R.P2.left === false && R.P2.hits >= 1,
   "P2 고른 적 없음 · 연결 없음 → AI 칸 claude · [시키기] 는 중앙 로그인 창 · [취소] 면 보내지 않고 창이 닫힌다", R.P2);
 check(!!R.P3 && R.P3.shown === "claude" && R.P3.out === null && !!R.P3.dialog && R.P3.hits >= 1,
@@ -352,7 +352,7 @@ check(!!R.P3 && R.P3.shown === "claude" && R.P3.out === null && !!R.P3.dialog &&
 check(!!R.C1 && R.C1.out === null && R.C1.left === false && R.C1.opened.length === 1
   && R.C1.opened[0] === "#/connect/_ai?login=claude&back=%23%2Fp%2F7",
   "C1 [중앙 컴퓨터에 로그인] → 보내지 않고 가져오기의 Claude 중앙 로그인 자리를 새 탭으로(돌아올 주소 = 지금 주소)", R.C1);
-check(!!R.C2 && R.C2.label === "중앙 컴퓨터 (로그인 필요)" && !!R.C2.dialog && eq(R.C2.dialog.buttons, ["취소", "🖥 mac 에서 열기", "중앙 컴퓨터에 로그인"])
+check(!!R.C2 && R.C2.label === "중앙 컴퓨터 (로그인 필요)" && !!R.C2.dialog && eq(R.C2.dialog.buttons, ["취소", "mac 에서 열기", "중앙 컴퓨터에 로그인"])
   && !!R.C2.out && R.C2.out.node === "mac" && R.C2.out.harness === "claude",
   "C2 중앙을 골랐는데 중앙엔 로그인 없음 · 내 PC 엔 있음 → 칸 «(로그인 필요)» · 창의 [mac 에서 열기] → 그 PC 로", R.C2);
 check(!!R.C3 && /\(로그인 필요\)$/.test(R.C3.mac) && R.C3.auto === "자동 · 중앙 컴퓨터" && R.C3.dialog === null && !!R.C3.out && R.C3.out.node === "",

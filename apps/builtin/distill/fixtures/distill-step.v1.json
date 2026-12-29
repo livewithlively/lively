@@ -14,7 +14,7 @@
       "target_category": null, "default_type": null, "name_prefix": null, "by_thread": true
     },
     "workspace": {
-      "today": "2026-12-23", "policy": "인입 정책 요약", "writing": "조직의 서술 형식 안내", "locks": true,
+      "today": "2026-12-23", "policy": "인입 정책 요약", "review": false, "writing": "조직의 서술 형식 안내", "locks": true,
       "categories": [{ "key": "runtime-ops", "name": "실행 환경", "covers": "다루는 범위" }]
     },
     "sources": [
@@ -54,12 +54,13 @@
       "v": 1, "next": "done",
       "items": [
         { "op": "create", "name": "release-day-tuesday", "title": "배포는 화요일에 한다", "type": "decision", "category": "runtime-ops", "lifecycle": "active", "body": "본문", "sources": [102], "why": "새 결정" },
-        { "op": "append", "name": "deploy-stall-2310", "title": null, "body": "덧붙일 글", "sources": [102], "why": "원인이 밝혀졌다" },
+        { "op": "append", "name": "deploy-stall-2310", "title": null, "body": "덧붙일 글", "sources": [102], "why": "원인이 밝혀졌다", "dropped": "원문에서 확인하지 못해 뺀 말" },
         { "op": "edit", "name": "deploy-stall-2310", "title": "배포가 멈추는 원인과 고침", "edits": [{ "old": "원인은 모른다", "new": "원인은 이미지 내보내기의 제한 시간이다" }], "sources": [102], "why": "낡은 문장" },
         { "op": "cite", "name": "deploy-stall-2310", "sources": [102], "why": "내용이 이미 있다" }
       ],
       "skipped": [{ "sources": [104], "why": "잡담" }],
       "left": [{ "sources": [103], "why": "cost" }],
+      "missed": [{ "sources": [102], "why": "failed", "points": ["끝내 쓰지 못한 항목"] }],
       "used": { "read_units": 2, "items": 3, "credits": 62 }
     },
     "wait": { "v": 1, "next": "wait", "reason": "daily", "until": "2026-12-24T00:00:00+09:00", "message": "오늘 증류가 쓸 수 있는 양을 다 썼습니다. 내일 이어서 합니다." },

@@ -220,7 +220,7 @@ async function runSweep(): Promise<{ fired: number; waited: number; gaveUp: numb
       //   새 세션 화면 기본(opus/high)으로 돈다. 못 올려도 2턴은 넣는다 — 낮은 등급의 2턴이 2턴 없음보다 낫다.
       await withTenant(tenant, () => raiseLivForDistill(sid, c.id))
         .catch((err) => logger.warn({ err, member: c.id, session: sid }, "리브 2턴 — 증류 등급으로 올리기 실패(그대로 넣는다)"));
-      await withTenant(tenant, () => deliverPrompt(sid, prompt, { owner: c.id }));
+      await withTenant(tenant, () => deliverPrompt(sid, prompt));
       //  (상민 2026-12-17) 가져오기 칸은 끝났다 — 그 세션에 남은 «지금 칸» 을 걷는다(턴 끝 훅이 정리 지시의 턴을 지난 칸으로 붙들지 않게 — sessions/connect-step.ts).
       try {
         const { dropStep, stepKey } = await import("../../sessions/connect-step.js");

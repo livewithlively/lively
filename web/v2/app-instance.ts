@@ -223,7 +223,7 @@ export async function closeAppInstance(id: string): Promise<void> {
 
 export async function restartAppInstance(id: string): Promise<AppInstanceRecord> {
   const out: any = await api('/api/ui/app-instances/' + encodeURIComponent(id) + '/restart', { method: 'POST', body: '{}' });
-  if (!out?.instance?.id) throw new Error('앱의 뒤에서 도는 코드를 다시 실행하지 못했어요.');
+  if (!out?.instance?.id) throw new Error('앱을 실행하는 데 필요한 프로그램을 다시 시작하지 못했어요.');
   return remember(out.instance as AppInstanceRecord);
 }
 
@@ -257,7 +257,7 @@ export async function chooseAppExecution(title: string, runtime: AppWorkerRuntim
       .map((n: any) => ({ id: String(n.id), name: String(n.name || n.id), online: true, agent_latest: true }));
   } catch { /* 선택 창에서 중앙 실행은 계속 가능하다. remote 전용은 아래에서 막는다. */ }
   if (runtime.placement === 'remote' && !nodes.length) {
-    toast('이 앱을 실행할 수 있는 최신 원격 노드가 온라인 상태가 아닙니다.', true);
+    toast('이 앱을 실행할 수 있는 최신 버전의 컴퓨터가 연결되어 있지 않아요.', true);
     return null;
   }
   if (runtime.placement === 'any' && !nodes.length) return { kind: 'central' };
@@ -277,7 +277,7 @@ function executionDialog(title: string, allowCentral: boolean, nodes: ExecutionN
     const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') finish(null); };
     const choices: HTMLElement[] = [];
     if (allowCentral) choices.push(el('button', { class: 'v2-exec-opt', type: 'button', onclick: () => finish({ kind: 'central' }) },
-      el('b', { text: '이 게이트웨이' }),
+      el('b', { text: '라이블리 서버' }),
       el('span', { text: '조직 서버에서 계속 실행해요.' }),
       el('small', { text: '기본' })));
     for (const node of nodes) choices.push(el('button', { class: 'v2-exec-opt', type: 'button', onclick: () => finish({ kind: 'remote', node_id: node.id }) },
@@ -288,7 +288,7 @@ function executionDialog(title: string, allowCentral: boolean, nodes: ExecutionN
       onclick: (event: Event) => { if (event.target === overlay) finish(null); } },
       el('div', { class: 'v2-exec' },
         el('h3', { text: josa('「' + title + '」', '을') + ' 어디에서 실행할까요?' }),
-        el('p', { text: '앱 화면은 지금 탭에 열려요. 아래에서 고르는 것은 앱의 뒤에서 도는 코드가 실행될 컴퓨터예요.' }),
+        el('p', { text: '앱 화면은 지금 탭에 열려요. 아래에서는 앱의 프로그램을 실행할 컴퓨터를 골라요.' }),
         el('div', { class: 'v2-exec-list' }, ...choices),
         el('div', { class: 'v2-exec-actions' }, el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '취소', onclick: () => finish(null) }))));
     document.body.append(overlay);

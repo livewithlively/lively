@@ -15,6 +15,7 @@ import { dashListStatusDefs } from './status.js';
 import { dashProjFolderIcon, dashStarIcon } from './icons.js';
 import { dashPopover } from './chrome.js';
 import type { ProjCtx } from './widget-projects.js';
+import { touchText } from '../lib/touch-only.js';
 
 // 리스트별 필터 팝오버(#1236 고도화) — 이름 + 상태(리스트 커스텀 상태 어휘)·담당·우선순위·태그·마감.
 //  세션 위젯 필터(#1098)와 같은 다중선택 문법: '전체' 행(=이 축 안 거름) + 체크 행 + 다른 축만 적용한 개수.
@@ -44,7 +45,7 @@ function projOpenListFilter(ctx: ProjCtx, anchor, listId, l, rawAll, onChange) {
       const cur = new Set(lf[axis]);
       const pl = pool(axis);
       const allRow = el('button', { class: 'dash-pop-opt dash-pop-opt--all' + (cur.size === 0 ? ' sel' : ''), type: 'button', 'aria-pressed': String(cur.size === 0) },
-        el('span', { class: 'dash-pop-box', text: cur.size === 0 ? '✓' : '' }),
+        el('span', { class: 'dash-pop-box', glyph: cur.size === 0 ? '✓' : '' }),
         el('span', { class: 'dash-pop-name', text: '전체' }),
         el('span', { class: 'dash-pop-cnt', text: String(pl.length) }));
       allRow.onclick = () => { save({ [axis]: [] }); apply(); };
@@ -54,7 +55,7 @@ function projOpenListFilter(ctx: ProjCtx, anchor, listId, l, rawAll, onChange) {
         const n = pl.filter(o.match).length;
         // 0건 항목도 숨기지 않는다(#1098 동형) — '이 리스트엔 긴급이 없구나'가 그 자리에서 읽히게.
         const row = el('button', { class: 'dash-pop-opt' + (on ? ' sel' : '') + (n === 0 && !on ? ' zero' : ''), type: 'button', 'aria-pressed': String(on) },
-          el('span', { class: 'dash-pop-box', text: on ? '✓' : '' }), o.deco || null,
+          el('span', { class: 'dash-pop-box', glyph: on ? '✓' : '' }), o.deco || null,
           el('span', { class: 'dash-pop-name', text: o.label }),
           el('span', { class: 'dash-pop-cnt', text: String(n) }));
         row.onclick = () => { const next = new Set(cur); if (on) next.delete(o.key); else next.add(o.key); save({ [axis]: [...next] }); apply(); };
@@ -113,9 +114,9 @@ function projOpenListFilter(ctx: ProjCtx, anchor, listId, l, rawAll, onChange) {
 //  예전엔 Enter 가 POST /project-lists 를 곧장 때려 **스페이스 밖에 뜬 리스트**가 만들어졌다 — 그 경로를 없앴다.
 function projListAddCard(ctx: ProjCtx) {
   const card = el('div', { class: 'pjv-ov-card dash-ov-addcard', role: 'button', tabindex: '0', title: '리스트 추가·불러오기' });
-  const showBtn = () => card.replaceChildren(el('span', { class: 'dash-ov-add-plus', text: '+' }), el('span', { class: 'dash-ov-add-lbl', text: '리스트' }));
+  const showBtn = () => card.replaceChildren(el('span', { class: 'dash-ov-add-plus', glyph: '+' }), el('span', { class: 'dash-ov-add-lbl', text: '리스트' }));
   const showInput = () => {
-    const input: any = el('input', { class: 'dash-ov-add-input', type: 'text', placeholder: '리스트 찾기 · Enter로 새로 만들기', 'aria-label': '리스트 이름 검색 또는 새 리스트 이름' });
+    const input: any = el('input', { class: 'dash-ov-add-input', type: 'text', placeholder: touchText('리스트 찾기 또는 새 리스트 이름', '리스트 찾기 또는 새 이름을 적고 Enter'), 'aria-label': '리스트 이름 검색 또는 새 리스트 이름' });
     let panel: any = null; let closePop: any = null;
     let opts: any[] = [];   // 제안 항목 [{ id, run() }] — 마지막 항목은 항상 '새로 만들기'
     let active = -1;        // 활성 제안(-1 = 없음 → Enter 는 새로 만들기)
@@ -146,7 +147,7 @@ function projListAddCard(ctx: ProjCtx) {
           const row = el('div', { class: 'dash-pop-row dash-addpop-row', role: 'button', tabindex: '-1' },
             el('span', { class: 'dash-pop-txt' }, el('span', { class: 'dash-pop-name' },
               ctx.favLists.has(Number(l.id)) ? el('span', { class: 'dash-pop-fav', title: '즐겨찾기' }, dashStarIcon(true)) : null, l.name || '(이름 없음)')),
-            on ? el('span', { class: 'dash-addpop-badge', text: '표시 중' }) : el('span', { class: 'dash-addpop-badge is-add', text: '＋ 불러오기' }));
+            on ? el('span', { class: 'dash-addpop-badge', text: '표시 중' }) : el('span', { class: 'dash-addpop-badge is-add', glyph: '＋ 불러오기' }));
           const run = () => (on ? (() => { ctx.selectedListId = Number(l.id); done(); ctx.draw(); })() : pick(l));
           row.addEventListener('mousedown', (e: any) => e.preventDefault()); // blur 로 입력이 접히기 전에 클릭이 먹게
           row.addEventListener('click', run);
@@ -161,7 +162,7 @@ function projListAddCard(ctx: ProjCtx) {
       // 맨 아래 = 새로 만들기(Enter 기본 동작). 이름이 없으면 팝업이 빈 이름으로 열린다(거기서 입력해도 된다).
       const mk = el('div', { class: 'dash-pop-row dash-addpop-row dash-addpop-create', role: 'button', tabindex: '-1' },
         el('span', { class: 'dash-pop-txt' },
-          el('span', { class: 'dash-pop-name', text: q ? '＋ ‘' + (input.value || '').trim() + '’ 새로 만들기' : '＋ 새 리스트 만들기' }),
+          el('span', { class: 'dash-pop-name', glyph: ['＋', q ? '‘' + (input.value || '').trim() + '’ 새로 만들기' : '새 리스트 만들기'] }),
           el('span', { class: 'dash-pop-desc', text: '스페이스·폴더를 고르는 설정 창이 열려요' })));
       mk.addEventListener('mousedown', (e: any) => e.preventDefault());
       mk.addEventListener('click', create);
@@ -273,7 +274,7 @@ function projOpenOvPrefs(ctx: ProjCtx, anchor) {
       // 검색 중에는 강제로 펼친다(찾은 결과가 접힌 폴더에 숨지 않게).
       const opened = !!q || ctx.ovOpen.has(Number(f.id));
       const isSpace = pjvFolderIsSpace(f);
-      const car = el('span', { class: 'dash-pop-caret', text: opened ? '▾' : '▸', 'aria-hidden': 'true' });
+      const car = el('span', { class: 'dash-pop-caret', glyph: opened ? '▾' : '▸', 'aria-hidden': 'true' });
       const icon = isSpace
         ? el('span', { class: 'pjv-side-space-avatar dash-pop-spaceav', text: (String(f.name || 'S').trim()[0] || 'S').toUpperCase(), style: 'background:' + (f.color || avatarColor('space' + f.id)) })
         : el('span', { class: 'dash-pop-foldico' }, dashProjFolderIcon());   // #4233 — 둥근 선 폴더

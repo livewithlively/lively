@@ -38,7 +38,9 @@ export function delegateUsage() {
     "  status <번호>        위탁 레코드(JSON)",
     "  logs <번호>          진행 미러 — 끝나면 결과 출력 후 종료 (--json)",
     "  cancel <번호>        취소",
-    "  list                 최근 위탁 목록",
+    "  list                 최근 위탁 목록(상태 · 컴퓨터 · 맡은 에이전트)",
+    "",
+    "이 세션에 붙인 에이전트가 맡아 일하고, 없으면 기본 에이전트가 맡습니다. 돌던 AI 계정의 한도가 차거나 로그인이 풀리면 같은 컴퓨터에서 다음 AI 계정으로 이어서 합니다.",
     "",
     "예",
     "  lively delegate \"npm test 전체 실행하고 실패만 보고\" --repo lively --ram 4096 --timeout 1800",
@@ -275,7 +277,7 @@ async function cmdDelegate(rest) {
   if (p.error) die(`${p.error}\n\n${delegateUsage()}`, 2);
   if (p.action === "status") { const { task } = await api(`/api/ui/delegate/${p.id}`); process.stdout.write(JSON.stringify(task, null, 2) + "\n"); return; }
   if (p.action === "cancel") { await api(`/api/ui/delegate/${p.id}/cancel`, { method: "POST", body: {} }); say(green(`위탁 #${p.id} 취소됨`)); return; }
-  if (p.action === "list") { const { tasks } = await api("/api/ui/delegate"); for (const t of (tasks || [])) say(`#${t.id}  ${t.status}${t.node_id ? "  @" + t.node_id : ""}  ${dim((t.prompt || "").slice(0, 60).replace(/\s+/g, " "))}`); return; }
+  if (p.action === "list") { const { tasks } = await api("/api/ui/delegate"); for (const t of (tasks || [])) say(`#${t.id}  ${t.status}${t.node_id ? "  @" + t.node_id : ""}${t.agent ? "  " + t.agent.name : ""}  ${dim((t.prompt || "").slice(0, 60).replace(/\s+/g, " "))}`); return; }
   if (p.action === "logs") { await streamAndExit(p.id, p.json); return; }
   // 기본: 위탁 실행.
   const { prompt, need, detach, json: jsonMode } = p;

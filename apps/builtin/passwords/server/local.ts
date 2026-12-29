@@ -65,17 +65,17 @@ export function parseLocalMeta(raw: unknown): LocalMeta {
 export function localMetaVerdict(
   m: LocalMeta, sig: unknown, member: string, dev: { key_id: string; sign_pub: string; revoked_at: string | null } | null, now = Date.now(),
 ): string | null {
-  if (m.member !== member) return "다른 사람의 로그인 메타입니다";
-  if (!dev || dev.revoked_at) return "이 로그인을 가진 컴퓨터가 연결돼 있지 않습니다 — [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결하세요";
-  if (dev.key_id !== m.key_id) return "메타의 컴퓨터와 서명한 컴퓨터가 다릅니다";
-  if (!(Math.abs(now - m.ts) <= LOCAL_META_SKEW_MS)) return "메타의 서명 시각이 지금과 5분 넘게 다릅니다 — 다시 하세요. 되풀이되면 이 컴퓨터의 시계(날짜 · 시간 자동 설정)를 확인하세요";
-  if (typeof sig !== "string" || !verifySig(dev.sign_pub, localMetaMessage(m), sig)) return "컴퓨터의 서명이 맞지 않습니다";
+  if (m.member !== member) return "다른 사람의 로그인입니다";
+  if (!dev || dev.revoked_at) return "이 로그인을 저장한 컴퓨터가 연결되어 있지 않습니다. [암호 관리]의 [연결된 컴퓨터]에서 이 컴퓨터를 연결하세요";
+  if (dev.key_id !== m.key_id) return "로그인을 저장한 컴퓨터와 확인을 보낸 컴퓨터가 다릅니다";
+  if (!(Math.abs(now - m.ts) <= LOCAL_META_SKEW_MS)) return "이 컴퓨터의 시계가 실제 시각과 5분 넘게 다릅니다. 날짜와 시간을 자동으로 설정한 뒤 다시 저장하세요";
+  if (typeof sig !== "string" || !verifySig(dev.sign_pub, localMetaMessage(m), sig)) return "이 컴퓨터가 보낸 확인이 올바르지 않습니다. [암호 관리]의 [연결된 컴퓨터]에서 이 컴퓨터의 연결을 끊고 다시 연결하세요";
   return null;
 }
 
-/** AI 와 사람에게 줄 «어디에 저장됐나» — 서버가 만든 문장(AI 가 제 말로 지어내지 않게). */
+/** AI와 사람에게 줄 «어디에 저장됐나» — 서버가 만든 문장(AI 가 제 말로 지어내지 않게). */
 export function whereSentence(title: string, deviceLabel: string, aiPolicyLabel: string, hosts: readonly string[]): string {
-  return `«${title}» 로그인을 ${deviceLabel} 컴퓨터의 [암호 관리] ▸ 내 로그인에 저장했습니다. ` +
-    `아이디 · 비밀번호 · 2단계 인증 키는 그 컴퓨터의 키체인에만 있고 라이블리 서버와 AI 에게는 가지 않았습니다. ` +
-    `넣는 사이트: ${hosts.map((h) => h.replace(/^\./, "")).join(", ")}(https 로그인 화면만) · AI 사용 권한: ${aiPolicyLabel}.`;
+  return `${title} 로그인을 ${deviceLabel} 컴퓨터에 저장했습니다. 라이블리 앱의 [암호 관리]에서 다시 볼 수 있습니다. ` +
+    `아이디, 비밀번호, 2단계 인증 키는 그 컴퓨터의 키체인에 저장되며 라이블리 서버와 AI는 값을 볼 수 없습니다. ` +
+    `${hosts.map((h) => h.replace(/^\./, "")).join(", ")}의 로그인 화면(https)에서만 입력합니다. AI 사용 권한은 [${aiPolicyLabel}]입니다.`;
 }

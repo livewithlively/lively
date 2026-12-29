@@ -1,6 +1,7 @@
 // 크론 액션: 일반 에이전트 태스크(agent_inject·agent_headless) — R16 원문 이동.
 import { resolveSessionTmux, injectToSession, resolveJobRunner, HEADLESS_REQUESTER_MISSING, headlessRun, headlessHarness, enqueueHeadlessTask } from "./_headless.js";
 import { nodePinTarget } from "../node-pin.js";
+import { runLimitMin } from "../run-limit.js";
 import { pinFireGate } from "../node-pin-store.js";
 
 // 일반 에이전트 태스크 — (세션=환경·맥락) × (params.prompt=작업)을 그대로 세션에 주입. 인박스 체크 없음(스케줄될 때마다 수행).
@@ -43,9 +44,16 @@ export async function runAgentHeadless(params: Record<string, unknown>, jobId: s
     if (!requester) return HEADLESS_REQUESTER_MISSING;
   }
   const repo = (typeof params.repo === "string" && params.repo.trim()) ? params.repo.trim() : null;
+  //  #6830 — 맡을 에이전트를 정한 작업. 그 에이전트가 멈춰 있으면 그동안 쉰다. 고장으로 세지 않는다 — 다시 일하게 하면 다음 차례부터 돈다.
+  //   1회성은 미룬다(deferred) — 쉰 것으로 적으면 한 번도 돌지 못하고 꺼진다. 그 에이전트가 없거나 물러났거나 시킬 수 없으면 고장이다 — 쉰 것으로 적으면 아무도 모른 채 영영 돌지 않는다.
+  const agent = typeof params.agent_key === "string" ? params.agent_key.trim() : "";
+  const by = agent ? await (await import("../../v6/record/task-agent.js")).agentOfJob(agent, requester) : null;
+  if (by?.broken) return { status: "error", summary: { error: by.broken, agent } };
+  if (by?.rest) return job?.run_once ? { status: "deferred", summary: { deferred: by.rest, agent } } : { status: "skipped", summary: { skipped: by.rest, agent } };
+  const limitMin = runLimitMin(params.timeout_min);
   return enqueueHeadlessTask({
     prompt, requester, jobId, repo, harness: headlessHarness(params), ...headlessRun({}, params),
-    ...(nodePref ? { nodePref } : {}),
-    extra: { repo, prompt_chars: prompt.length, ...(nodePref ? { node: nodePref } : {}) },
+    ...(nodePref ? { nodePref } : {}), ...(by ? { agentKey: by.key } : {}), ...(limitMin ? { timeoutSec: limitMin * 60 } : {}),
+    extra: { repo, prompt_chars: prompt.length, ...(nodePref ? { node: nodePref } : {}), ...(agent ? { agent } : {}) },
   });
 }

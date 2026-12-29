@@ -152,6 +152,7 @@ const browserStatus: Capability = {
   handler: async (_input, user: LivelyUser, ctx?: CapabilityCtx) => {
     const key = guard(user);
     const session = ctx?.session ?? null;
+    await browserRelay.settle(key);   // (#6584) 방금 끊긴 화면이면 다시 붙기를 잠깐 기다린다
     const hosts = browserRelay.hostsFor(key);
     if (!hosts.length) return { connected: false, message: NO_HOST_MESSAGE };
     //  컴퓨터마다 한 화면(고르기 순서의 앞) — 한 컴퓨터에 창이 둘이어도 한 줄.
@@ -502,7 +503,7 @@ const browserDialog: Capability = {
  */
 export const SHORT_WAIT_S = 50;
 const handoffInput = {
-  message: z.string().min(1).max(500).describe("사람에게 부탁할 일 — 예: «구글 로그인을 해 주세요(2단계 인증 포함). 끝나면 [완료]를 눌러 주세요.»"),
+  message: z.string().min(1).max(500).describe("사람에게 부탁할 일. 알림과 웹 페이지 위에 그대로 보인다. 사람이 할 일만 누르는 순서대로 두세 문장으로 적고, 단추 이름은 화면에 있는 그대로 [대괄호]로 적는다. 비유 · 줄임말 · 줄표를 쓰지 않는다. 예: 「구글에 로그인해 주세요. 2단계 인증까지 마친 뒤 [완료]를 눌러 주세요.」"),
   wait_seconds: z.number().int().min(0).max(880).optional().describe("사람이 [완료]를 누를 때까지 기다릴 최대 초(기본 300 · 0 이면 알리기만 하고 바로 돌아온다)"),
   tab: tabField,
   computer: computerField,

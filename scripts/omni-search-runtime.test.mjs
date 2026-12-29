@@ -118,7 +118,7 @@ async function PAGE_MAIN() {
   //  폰 폭 · 손가락 화면 흉내 — omni.ts 의 isNarrow · noHover 가 읽는 두 질의만 가로챈다(A18).
   const MQ = { narrow: false, noHover: false };
   const realMM = window.matchMedia.bind(window);
-  window.matchMedia = (q) => (/max-width: 640px/.test(q) ? { matches: MQ.narrow } : /hover: none/.test(q) ? { matches: MQ.noHover } : realMM(q));
+  window.matchMedia = (q) => (/max-width: 640px/.test(q) ? { matches: MQ.narrow, addEventListener() {} } : /hover: none/.test(q) ? { matches: MQ.noHover, addEventListener() {} } : realMM(q));
   localStorage.setItem("lively_ui_token", "t");
   for (const k of ["lively.omni.sort", "lively.omni.sort.v2", "lively.omni.opened", "lively.omni.queries"]) localStorage.removeItem(k);
 
@@ -400,7 +400,7 @@ async function PAGE_MAIN() {
     document.querySelector(".v2-opv-btn.pri")?.click();
     R.pvOpen = OPENED.length > nPv ? OPENED[OPENED.length - 1] : null;
     await search("슬랙");
-    await hover("«슬랙» 로 새 세션 시작", 200);
+    await hover("\"슬랙\"으로 새 세션 시작", 200);
     R.pvCmd = pvShape();
     document.querySelector(".v2-opv-btn.pri")?.click();
     R.cmdRan = NEWSESS.slice();
@@ -663,7 +663,7 @@ async function PAGE_MAIN() {
     R.sheet = { up: !!$(".v2-omni-card.sheet"), opened: OPENED.length - nT, open: OM.omniIsOpen() };
     await search("슬랙");
     const nNew = NEWSESS.length;
-    rowEl("«슬랙» 로 새 세션 시작")?.click();
+    rowEl("\"슬랙\"으로 새 세션 시작")?.click();
     await sleep(40);
     R.sheet.cmd = NEWSESS.length - nNew;
     MQ.narrow = false;
@@ -942,7 +942,7 @@ check(/상민의 세션/.test(row(R.def, "슬랙 팀원 세션")?.ctx || ""), "G
 // G7
 {
   const task = row(R.def, "슬랙 토큰 갱신");
-  check(!!task && task.badge === "태스크" && /슬랙 연동 ›/.test(task.ctx), "G7 태스크 줄 = 태스크 배지 · 상위 이름 ›", JSON.stringify(task));
+  check(!!task && task.badge === "태스크" && /슬랙 연동/.test(task.ctx), "G7 태스크 줄 = 태스크 배지 · 상위 이름", JSON.stringify(task));
   check(row(R.def, "슬랙 연동")?.st === "완료", "G7 완료 프로젝트는 «완료» 표시", JSON.stringify(row(R.def, "슬랙 연동")));
   check(titles(R.def).filter((t) => t === "새 작업").length === 2, "G7 이름이 같은 다른 프로젝트 둘은 둘 다 보인다", JSON.stringify(titles(R.def)));
   check(!/자동 생성|첫 지시|>|##/.test(row(R.def, "슬랙 연동")?.sub || "") && /슬랙 연동 붙여 줘/.test(row(R.def, "슬랙 연동")?.sub || ""), "G7 자동 생성 안내문 대신 첫 지시 글", JSON.stringify(row(R.def, "슬랙 연동")));
@@ -1014,7 +1014,7 @@ check(R.srcEnter?.tab === "src" && R.srcEnter.early === 0 && /결과가 다 오�
 check((R.navTabIndex || []).length === 2 && R.navTabIndex.every((x) => x === -1) && !(R.kb?.tabs || []).includes("v2-opv-navb"), "A19 ‹ › 는 Tab 길에 없다(키보드는 Shift+↑↓)", JSON.stringify({ idx: R.navTabIndex, tabs: R.kb?.tabs }));
 check(/자료에서 찾는 중입니다/.test(R.srcWait?.none || "") && !/결과가 없습니다/.test(R.srcWait?.none || "") && R.srcWait.bar === true && R.srcWait.nums.sess !== "",
   "A14 자료가 오는 동안 = «찾는 중»(«결과가 없습니다» 아님) · 다른 탭의 숫자는 그대로", JSON.stringify(R.srcWait));
-check((R.srcTab?.other || []).length === 0 && JSON.stringify(R.srcTab.rows) === JSON.stringify(["슬랙 수집 원문|Slack · general", "슬랙 연동 메모.md|올린 파일"]) && R.srcTab.nums.src === "2" && R.srcTab.none === false,
+check((R.srcTab?.other || []).length === 0 && JSON.stringify(R.srcTab.rows) === JSON.stringify(["슬랙 수집 원문|슬랙 · general", "슬랙 연동 메모.md|올린 파일"]) && R.srcTab.nums.src === "2" && R.srcTab.none === false,
   "A14 자료 탭은 자료만 묻는다(다른 채널 0) · 오면 줄과 숫자가 선다 — 둘째 줄은 출처를 사람 말로", JSON.stringify(R.srcTab));
 check(/프로젝트.*에는 없고 다른 종류에 있습니다/.test(R.noneGo?.text || "") && /전체에서 1개 보기/.test(R.noneGo.btn || "") && R.noneGo.after === "all" && (R.noneGo.rows || []).includes("다른말 문서"),
   "A16 이 탭이 비었고 다른 종류에 있으면 «전체에서 N개 보기» 로 건넌다", JSON.stringify(R.noneGo));
@@ -1030,7 +1030,7 @@ check(!(R.todayReqs || []).some((l) => /mode=count/.test(l)) && (R.defReqs || []
 check(R.srcTab?.on === "src" && R.srcTab.reqs === 1, "A8 자료 탭은 눌렀을 때 묻는다(한 번)", JSON.stringify(R.srcTab));
 check(JSON.stringify(R.topGuar) === JSON.stringify(["보장 문서 1", "보장 문서 2", "대화로만 맞은 세션"]), "A9 이름에 낱말이 든 지식 셋이 있어도 맨 위 셋의 끝자리에 대화로 맞은 세션이 선다", JSON.stringify(R.topGuar));
 check(!!R.guarRow && /어떤 프로젝트/.test(R.guarRow.sub) && /보장되지/.test(R.guarRow.sub) && R.guarRow.marks.includes("보장"), "A9 셸이 모르는 세션 줄의 둘째 줄 = 서버가 준 프로젝트 이름 + 맞은 말 한 조각(색칠)", JSON.stringify(R.guarRow));
-check(R.pvCmd?.kind === "명령" && JSON.stringify(R.pvCmd.btns) === JSON.stringify(["새 세션 시작"]) && (R.pvCmd.lines || []).some((x) => /입력칸에 «슬랙» 를 넣어 둡니다/.test(x)) && JSON.stringify(R.cmdRan) === JSON.stringify(["슬랙"]),
+check(R.pvCmd?.kind === "명령" && JSON.stringify(R.pvCmd.btns) === JSON.stringify(["새 세션 시작"]) && (R.pvCmd.lines || []).some((x) => /입력칸에 "슬랙"을 적어 둡니다/.test(x)) && JSON.stringify(R.cmdRan) === JSON.stringify(["슬랙"]),
   "A10 명령 줄 = 무엇을 하는지 + [새 세션 시작] — 누르면 그 글로 새 세션", JSON.stringify({ pv: R.pvCmd, ran: R.cmdRan }));
 // 검색 품질 Q1~Q7
 {
@@ -1045,14 +1045,14 @@ check(R.pvCmd?.kind === "명령" && JSON.stringify(R.pvCmd.btns) === JSON.string
     "Q1 «덜 맞는 결과» 는 날짜 묶음 아래 · 바로 가기 위", JSON.stringify(heads));
   check((group(R.tiered, "가장 맞는 결과")?.rows || []).every((r) => !/빠진|비슷한|스친/.test(r.t)), "Q1 맨 위 «가장 맞는 결과» 에 덜 맞는 세션이 없다", JSON.stringify(group(R.tiered, "가장 맞는 결과")));
   const w = R.tieredWhy || {};
-  check(w["빠진 낱말 세션"] === "«물소» 없음" && w["비슷한 글자 세션"] === "«층 시험» (으)로 찾음" && w["스친 세션"] === "AI 가 잠깐 한 말" && w["맞는 세션 최근"] === "",
+  check(w["빠진 낱말 세션"] === "\"물소\" 없음" && w["비슷한 글자 세션"] === "\"층 시험\"(으)로 찾음" && w["스친 세션"] === "AI 가 잠깐 한 말" && w["맞는 세션 최근"] === "",
     "Q2 덜 맞는 줄의 둘째 줄 앞에 왜 그런지 — 맞는 줄에는 없다", JSON.stringify(w));
   check(JSON.stringify(R.tieredWeakCls) === JSON.stringify(["빠진 낱말 세션", "비슷한 글자 세션", "스친 세션"]), "Q2 덜 맞는 줄은 가볍게 그린다(weak)", JSON.stringify(R.tieredWeakCls));
   const w2 = row(R.tiered, "비슷한 글자 세션");
   check(!!w2 && w2.marks.includes("층 시험") && (R.tieredPv?.marks || []).includes("층 시험") && /층 시험 물소/.test((R.tieredPv?.msgs || []).join()),
     "Q3 비슷한 글자로 맞은 자리의 실제 글(«층 시험»)을 목록과 미리보기에서 칠한다", JSON.stringify({ row: w2, pv: R.tieredPv }));
   check(R.tieredNums?.sess === "2", "Q4 «세션» 탭 숫자 = 맞는 결과만(덜 맞는 셋은 세지 않는다)", JSON.stringify(R.tieredNums));
-  check(/«층시험» 은\(는\) 글자 그대로는 없어 비슷한 글자로 찾았습니다/.test(R.tieredNote || ""), "Q4 아래 줄이 비슷한 글자로 찾았다고 말한다", JSON.stringify(R.tieredNote));
+  check(/"층시험" 그대로인 글이 없어 비슷한 글로 찾았습니다/.test(R.tieredNote || ""), "Q4 아래 줄이 비슷한 글자로 찾았다고 말한다", JSON.stringify(R.tieredNote));
   const o = R.logOpen?.row || {};
   check(R.logOpen?.n === 1 && R.logOpen.opened === 1 && R.logOpen.closed === true && o.action === "open" && o.q === "층시험 물소" && o.tab === "all" && o.opened?.kind === "sess"
     && o.opened.key === "c:n1:conv-w2" && o.opened.rank === R.logOpen.rank && o.opened.tier === "weak" && o.counts?.sess === 2 && o.counts.weak === 3 && JSON.stringify(o.loosened) === JSON.stringify(["층시험"]),
@@ -1167,11 +1167,11 @@ check(R.expandedOpen === "true" && R.afterEsc && R.afterEsc.menu === false && R.
   check(!(R.storedKeys || []).some((k) => /period|기간/i.test(k)), "G16 기간은 저장하지 않는다", JSON.stringify(R.storedKeys));
 }
 // G17
-check(/대화 색인을 만드는 중입니다/.test(R.defNote || "") && /3개/.test(R.defNote || ""), "G17 색인이 밀려 있으면 수를 말한다", JSON.stringify(R.defNote));
-check(R.emptyRows === 0 && /결과가 없습니다/.test(R.emptyNote || "") && /오늘 안의 결과만 봤습니다/.test(R.emptyNote || "") && /«자료» 탭/.test(R.emptyNote || ""), "G17 결과 없음 + 기간 → 목록 자리에 기간 이유와 자료 탭 안내", JSON.stringify({ n: R.emptyRows, note: R.emptyNote }));
+check(/대화 검색을 준비하고/.test(R.defNote || "") && /3개/.test(R.defNote || ""), "G17 색인이 밀려 있으면 수를 말한다", JSON.stringify(R.defNote));
+check(R.emptyRows === 0 && /결과가 없습니다/.test(R.emptyNote || "") && /오늘 안의 결과만 봤습니다/.test(R.emptyNote || "") && /\[자료\] 탭/.test(R.emptyNote || ""), "G17 결과 없음 + 기간 → 목록 자리에 기간 이유와 자료 탭 안내", JSON.stringify({ n: R.emptyRows, note: R.emptyNote }));
 check(/대화 결과를 가져오지 못했습니다/.test(R.failNote || "") && /시간 안에 끝나지 않았습니다/.test(R.failNote || "") && R.failRows > 0, "G17 대화 채널 503 — 다른 결과는 두고 «가져오지 못했다»", JSON.stringify({ note: R.failNote, rows: R.failRows }));
 check(!reqOf(R.longReqs, "/api/ui/v6/session-search").length && /검색어가 길어/.test(R.longNote || ""), "G17 200자 넘는 검색어는 대화 채널을 부르지 않고 이유를 말한다", JSON.stringify({ reqs: R.longReqs, note: R.longNote }));
-check(/확인하지 못했습니다/.test(R.unknownNote || "") && !/색인을 만드는 중/.test(R.unknownNote || ""), "G17 밀린 수를 모르면 그렇다고 말한다", JSON.stringify(R.unknownNote));
+check(/확인하지 못했습니다/.test(R.unknownNote || "") && !/대화 검색을 준비하고 있습니다/.test(R.unknownNote || ""), "G17 밀린 수를 모르면 그렇다고 말한다", JSON.stringify(R.unknownNote));
 check(/서버에 오류가 났습니다/.test(R.err500Note || "") && !/internal_error/.test(R.err500Note || ""), "G17 500 internal_error 는 읽을 수 있는 말로", JSON.stringify(R.err500Note));
 // G19·G20
 check(/k-minutes/.test(R.wsOpened?.ws2 || "") && R.wsOpened?.baseSame === true, "G19 최근 연 것은 워크스페이스별 열쇠에 — 기본 열쇠는 그대로", JSON.stringify(R.wsOpened));

@@ -153,4 +153,28 @@ async function run(opts: { live: SessionInfo[]; states?: string[]; managed?: str
   ok("한 건이 실패해도 나머지는 계속 백필한다");
 }
 
+{
+  //  #6820 — 정비가 함께 쓰는 목록(5초 안)은 거르는 데만 쓴다. 만들 것이 보이면 목록을 새로 읽고, 행은 그 앞과 뒤에서 읽어 합친다.
+  const sweep = async (recent: SessionInfo[], fresh: SessionInfo[], rows: { before: string[]; after: string[] }) => {
+    const log: string[] = [], upserts: string[] = [];
+    let asked = 0;
+    await backfillSessionStates({
+      listLive: async (o) => { log.push(o?.recent ? "함께" : "새로"); if (!o?.recent) asked++; return o?.recent ? recent : fresh; },
+      listStates: async () => { log.push("행"); return (asked ? rows.after : rows.before).map((id) => ({ id })); },
+      listManaged: async () => [],
+      resolveRoot: (async (_u: unknown, key: string) => ({ base: BASES.find((x) => x.key === key)!.base, abs: "" })) as never,
+      upsert: (async (row: { id: string }) => { upserts.push(row.id); }) as never,
+    });
+    return { log, upserts };
+  };
+  const one = [sess({ id: "box-n" })];
+  assert.deepEqual(await sweep(one, one, { before: ["box-n"], after: ["box-n"] }), { log: ["함께", "행"], upserts: [] }, "만들 것이 없는데 목록을 또 읽었다");
+  assert.deepEqual(await sweep(one, [], { before: [], after: [] }), { log: ["함께", "행", "새로", "행"], upserts: [] }, "★ 그사이 지운 세션의 행을 되살렸다 — 목록에 유령 카드가 선다");
+  assert.deepEqual(await sweep(one, one, { before: [], after: ["box-n"] }), { log: ["함께", "행", "새로", "행"], upserts: [] }, "★ 그사이 적힌 행을 기본값으로 덮었다 — 읽기 전용 · 시크릿이 풀린다");
+  const two = [sess({ id: "box-n" }), sess({ id: "box-d" })];   // box-d 는 새 목록을 읽는 사이에 지웠다(tmux 를 끈 뒤 행을 지운다)
+  assert.deepEqual((await sweep(two, two, { before: ["box-d"], after: [] })).upserts, ["box-n"], "★ 목록을 읽는 사이에 지운 세션의 행을 되살렸다");
+  assert.deepEqual((await sweep(one, one, { before: [], after: [] })).upserts, ["box-n"]);
+  ok("함께 쓰는 목록으로 거르고, 만들 때는 새 목록의 앞뒤에서 읽은 행을 합쳐 본다(#6820)");
+}
+
 console.log(`\nsession-state-backfill: ${pass} passed`);

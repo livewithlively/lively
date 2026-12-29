@@ -80,6 +80,10 @@ test("세운 다음 사람이 다시 말하면 확인한 것으로 본다. 같�
   assert.match(r.deny, /같은 도구로 시작한 동작이 있습니다\.\n- send \(.*끝났는지 모름\)\n- send \(.*끝남\)/); assert.deepEqual(k.sent[0].kinds, ["curl"]); assert.equal(existsSync(join(k.lively, "exec", ID + ".held")), false, "다시 부르면 지나간다");
 });
 
+test("하네스가 훅을 끊기 전에 답한다. 남은 때가 모자라면 덜 되풀이하고 막는다(#6706)", async (t) => {
+  for (const [left, tries] of [[60_000, 3], [4_000, 2], [100, 1]]) { const w = world(t, () => null), r = await before(w.bash("git push"), { ...w.o, by: Date.now() + left }); assert.match(r.deny, /보류했습니다/); assert.equal(w.sent.length, tries, left + "ms"); }
+});
+
 test("승인 창에서 멈춰 있던 동작은 막지 않고 까닭을 붙여 사람에게 다시 묻는다", async (t) => {
   const w = world(t, () => ({ go: true, ask: { at: Date.now() } })), r = await before(w.bash("git push"), w.o);
   assert.equal(r.deny, undefined); assert.match(r.ask, /승인을 기다리던 동작/); assert.equal(existsSync(join(w.lively, "exec", ID + ".held")), false);

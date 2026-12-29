@@ -111,7 +111,7 @@ test("[K7] 실측 근거가 파일에 남아 있다 — 왜 이 축을 만들었
 /** 순회해야 하는 주기 정비 — 테넌트 스코프 데이터를 만지므로 primary 만 돌면 나머지가 방치된다. */
 const MUST_FANOUT = [
   "outbox", "awaiting-notify", "builtin-app-seed", "embedding-backfill",
-  "device-auth-reap", "oauth-reap", "session-log-reap", "session-title-backfill",
+  "device-auth-reap", "oauth-reap", "session-log-reap",
   "session-state-backfill", "ghost-instance-sweep",
   //  #2509 — 유휴 회수는 **가른 뒤** 순회 대상이 됐다. 이 축은 워크스페이스의 성질(그 세션의 마지막 활동)이라
   //   primary 만 돌면 비-primary 세션은 TTL 을 켜 놔도 영영 안 걷힌다.
@@ -222,7 +222,7 @@ test("[R4] 순회 목록과 제외 목록이 겹치지 않는다 — 두 표가 
  *  타이머 쪽만 주기를 기다리면 두 배포의 동작이 갈린다.
  */
 const NEEDS_BOOT_ONESHOT = [
-  "embedding-backfill", "session-title-backfill", "session-state-backfill", "builtin-app-seed", "outbox",
+  "embedding-backfill", "session-state-backfill", "builtin-app-seed", "outbox",
   "conv-index",   // #4517 — 배포 직후가 옛 기록이 가장 많이 밀린 때다
   "session-card", // #4530 — 배포 직후엔 카드가 하나도 없다(색인 정비 조금 뒤에 한 번 돈다)
 ];

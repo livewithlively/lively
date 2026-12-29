@@ -1,10 +1,10 @@
 // projects/detail-hub-kit.ts — 프로젝트 허브 위젯들이 같이 쓰는 **부품과 계약**(#3916·#4164·#4135).
 //  detail-hub.ts(격자·편집 모드)와 위젯 채움 모듈(detail-hub-tasks·detail-hub-sessions …)이 여기서 같은 아이콘·단추·줄·세션 상태를 받는다.
 //  ⚠ 리프만 문다(core · lib/session-open · v2/sess-tail · session-status · popover · detail-hub-layout 타입). 섹션 모듈은 detail.ts 가 공장(HubOpts)으로 넘긴다.
-import { el, sv, toast } from '../core.js';
+import { el, sv } from '../core.js';
 import { ICONS } from '../lib/icon-paths.js';   // #4233 — 공유 폴더 = 우측 사이드바 「자료」와 같은 둥근 폴더(한 벌)
 import { openSessionWindow } from '../lib/session-open.js';
-import { copyText, type CtxRow } from '../v2/ctx-menu.js';
+import type { CtxRow } from '../v2/ctx-menu.js';
 import { bindCtx, bindCtxSurface, requestOpenRoute } from '../v2/ctx-registry.js';
 import { EMBEDDED } from '../v2/embed.js';
 import { fetchTurns } from '../v2/sess-tail.js';
@@ -20,7 +20,7 @@ export interface HubTasksListOpts {
   cap?: number[];
   onMore?: () => void;
   noMore?: boolean;
-  rowOpts?: { assigneeNames?: boolean };
+  rowOpts?: { assigneeNames?: boolean; doneSubs?: boolean };
   fields?: any[];
   members?: any[];   // 담당자 칸의 이름 — 프로젝트 구성원이 비어 있으면 허브가 명부로 채워 넘긴다
 }
@@ -212,12 +212,7 @@ export async function lastTurns(s: any, n = 4): Promise<Array<{ who: string; tex
 //  요소에 제공자를 묶어 두면(bindCtx) 뿌리가 눌린 자리에서 위로 올라가며 찾는다. 행은 **누를 때** 만든다(그 사이 바뀐 값을 읽게).
 export type { CtxRow };
 type RowsOf = () => Array<CtxRow | null | false | undefined>;
-const clean = (rows: RowsOf): CtxRow[] => {
-  const out: CtxRow[] = [];
-  for (const r of rows()) { if (!r) continue; if (r.sep && (!out.length || out[out.length - 1].sep)) continue; out.push(r); }   // 구분선이 맨 앞·연달아 서지 않게
-  while (out.length && out[out.length - 1].sep) out.pop();
-  return out;
-};
+const clean = (rows: RowsOf): CtxRow[] => rows().filter(Boolean) as CtxRow[];   // 구분선 정리는 메뉴가 한다(ctx-menu tidyRows)
 /** 줄·낱장 하나에 메뉴를 건다. title = 메뉴 머리(그 항목의 이름), sub = 종류. */
 export function hubCtx<T extends HTMLElement>(node: T, title: string, sub: string, rows: RowsOf): T {
   bindCtx(node, () => ({ title, sub, rows: clean(rows) }));
@@ -229,14 +224,8 @@ export function hubCtxSurface<T extends HTMLElement>(node: T, rows: RowsOf, titl
   return node;
 }
 export const SEP: CtxRow = { sep: true, label: '' };
-export const copyRow = (label: string, text: string, done = '복사했어요', icon = 'copy'): CtxRow =>
-  ({ label, icon, run: () => { void copyText(text).then((ok) => { if (ok) toast(done); }); } });
-/** 복사해 줄 주소 — 액자(embed=1) 안에서도 셸 주소로(그 표식을 뗀다). */
-export const absUrl = (href: string): string => {
-  try { const u = new URL(href, location.href); u.searchParams.delete('embed'); return u.toString(); } catch (_) { return href; }
-};
-/** 셸 탭으로 연다(액자 안이면 부모 창에 부탁한다 — ctx-registry.requestOpenRoute). */
-export const openRouteRow = (label: string, href: string, icon = 'columns', hint = '셸 탭'): CtxRow => ({ label, icon, hint, run: () => requestOpenRoute(href, true) });
+//  「새 창에서 열기 · 링크 복사 · 복사」 행은 앱 공통 한 벌을 그대로 쓴다(#6565 — 종전엔 여기 사본이 있어 이름이 갈렸다).
+export { copyLinkRow, copyRow, windowRow } from '../v2/ctx-registry.js';
 /** 세션 화면으로 간다 — 셸이 홈에서 연다(액자 안이면 부모 창에 부탁한다).
  *  ⚠ 액자 안에서 location.hash 를 바꾸지 않는다 — 액자 안 클래식 화면은 `#/s/` 를 몰라 클래식 홈으로 떨어진다(#3870). */
 export const openSessionRoute = (sid: string): void => requestOpenRoute('#/s/' + encodeURIComponent(sid), true);

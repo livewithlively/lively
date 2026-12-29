@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { FIND_ROLLOUT_JS, FORK_STAGE_CHUNK, ensureCodexRollout, findCodexRolloutAt, forkHomes, forkSourceChunks, forkStageDir, openLocalForkSource, placeForkCopy, removeForkCopy, runForkStage, waitForkPlaced, wholeLines, writeForkCopy, type ForkSource, type ForkStageReply } from "./session-fork-copy.js";
+import { FIND_ROLLOUT_JS, FORK_STAGE_CHUNK, ensureCodexRollout, findCodexRolloutAt, forkHomes, forkSourceChunks, forkStageDir, openLocalForkSource, placeForkCopy, removeForkCopy, stageOnNode, runForkStage, waitForkPlaced, wholeLines, writeForkCopy, type ForkSource, type ForkStageReply } from "./session-fork-copy.js";
 import { claudeProjectsDirName } from "./terminal-transcript.js";
 import { MEMBER_HOME_BASE, profileConfigDir } from "./profiles.js";
 import type { LivelyUser } from "../context.js";
@@ -412,4 +412,31 @@ test("X6 복사하는 동안 생긴 Codex 기록을 보존한다", async () => {
     assert.equal(fs.readFileSync(file, "utf8"), "live record\n");
     assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(file)]);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test("C12 ★노드에 두기(stageOnNode) — 다 보낸 뒤 commit, 다 뒀다는 답까지 기다리고, 실패하면 받던 조각을 치운다", async () => {
+  const world = (o: { failAt?: string; states?: string[] } = {}) => {
+    const log: string[] = [], got: Buffer[] = [], stages = new Set<unknown>(), states = [...(o.states ?? ["running", "done"])];
+    const rpc = async (a: Record<string, unknown>): Promise<unknown> => {
+      const what = a.data ? "data" : a.commit ? `commit ${a.total}` : a.status ? "status" : "abort";
+      log.push(what); stages.add(a.stage);
+      if (o.failAt && what.startsWith(o.failAt)) throw new Error("끊김");
+      if (a.data) got.push(Buffer.from(String(a.data), "base64"));
+      return a.status ? { ok: true, state: states.shift(), file: "/n/conv.jsonl", error: "디스크" } : { ok: true };
+    };
+    return { log, got, stages, rpc };
+  };
+  const data = Buffer.alloc(FORK_STAGE_CHUNK + 10, 0x61);
+  const ok = world();
+  const placed = await stageOnNode(ok.rpc, { convId: "c" }, bufSource(data));
+  assert.equal(placed.file, "/n/conv.jsonl");
+  assert.deepEqual(ok.log, ["data", "data", `commit ${data.length}`, "status", "status"], "🔴 commit 의 끝을 기다리지 않는다");
+  assert.ok(Buffer.concat(ok.got).equals(data));
+  await placed.abort();
+  assert.equal(ok.log.at(-1), "abort");
+  assert.equal(ok.stages.size, 1, "🔴 한 번의 두기가 표(stage)를 둘 쓴다");
+  for (const bad of [world({ failAt: "data" }), world({ failAt: "commit" }), world({ states: ["error"] })]) {
+    await assert.rejects(stageOnNode(bad.rpc, {}, bufSource(data)));
+    assert.equal(bad.log.at(-1), "abort", "🔴 보내다 실패했는데 받던 조각을 남긴다");
+  }
 });

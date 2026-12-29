@@ -4,11 +4,12 @@
 //   T6 승인 대상은 사람이 읽는 말로
 //   T8 받지 못한 신호 — 까닭마다 한 문장, 사과가 겹치지 않는다
 //   T7 카드 제목의 이름은 글자 그대로 — 꾸밈으로 읽히지 않는다
+//   T9 팀 온보딩이 끝나기 전의 답 — 이름은 글자 그대로 · 모르면 이름 없이 · 한도나 시간 초과는 이 답으로 바꾸지 않는다
 //   T4 받지 않은 요청 — 우리 쪽 고장은 까닭을 말하지 않는다   T5 규약의 실행 계정 까닭이 빠짐없이 들어 있다
 import test from "node:test";
 import assert from "node:assert/strict";
 import { bodyText } from "./slack/blocks.js";
-import { accountText, failureText, literal, refusalText, resourceText, SORRY, taskMissed } from "./texts.js";
+import { accountText, failureText, literal, mayBeWaiting, refusalText, resourceText, SORRY, taskMissed, WAITING_FOR_AI } from "./texts.js";
 
 const LEAK = "유하나(hana@corp.example)의 «재무» 자료 토큰이 만료됐습니다";
 const ACCOUNT = ["no_account", "consent_required", "use_not_allowed", "login_required", "limit_reached", "executor_off", "unsupported", "unknown"] as const;
@@ -69,4 +70,12 @@ test("T3 신원의 까닭은 요청한 사람에게만 그대로", () => {
 test("T4 우리 쪽 고장은 까닭을 말하지 않는다", () => {
   for (const c of ["bad_input", "wrong_workspace", "no_such_run"] as const) assert.equal(refusalText(c, LEAK), SORRY);
   assert.equal(refusalText("policy_denied", "  "), SORRY);
+});
+
+test("T9 AI 계정을 아직 연결하지 않은 팀의 답", () => {
+  assert.equal(WAITING_FOR_AI("이하나"), "아직 일을 시작할 수 없어요.\n이하나 님이 Lively 앱에서 AI 계정을 연결하면 바로 답할게요.");
+  assert.equal(WAITING_FOR_AI(null), "아직 일을 시작할 수 없어요.\nLively 앱에서 AI 계정을 연결하면 바로 답할게요.");
+  assert.ok(WAITING_FOR_AI("<!channel>*하나*").includes("\\<\u2060!channel\\>\\*하나\\* 님이"), WAITING_FOR_AI("<!channel>*하나*"));
+  assert.deepEqual(["no_account", "login_required", "account_unavailable", "off", "policy_denied"].map(mayBeWaiting), [true, true, true, true, true]);
+  assert.deepEqual(["limit_reached", "timeout", "job_failed", "executor_off", "unknown", "limit"].map(mayBeWaiting), [false, false, false, false, false, false]);
 });

@@ -1,8 +1,8 @@
 // 에이전트의 실행 계정 — 순수 판정(#6667 · #6745). 대화의 요청을 계정 고르는 규칙(ai-accounts/choose)의 말로 옮기고, 그 답을 실행기와 사람의 말로 옮긴다.
 //  어느 계정을 어떤 차례로 쓰는지는 여기서 정하지 않는다. 계정 주인은 비용을 내는 사람일 뿐이다 — 도구 권한 · 실행 신원 · 개인 자료는 신원 모듈의 몫이다.
-import { accountId, WORKSPACE_KEY, type Account, type Asker, type Candidate, type Refusal } from "../ai-accounts/choose.js";
+import { accountId, WORKSPACE_KEY, type Account, type AccountBlock, type Asker, type Candidate, type Refusal } from "../ai-accounts/choose.js";
 import type { AccountRef, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
-import { AUTH_FAIL_RE } from "../agent-jobs/plan.js";
+import { AUTH_FAIL_RE, PLAN_FAIL_RE, PLAN_STOPPED } from "../agent-jobs/plan.js";
 import { quotaHoldUntil } from "../scheduler/actions/quota-hold.js";
 
 export const accountKey = (a: AccountRef): string => ("memberId" in a ? `${a.kind}:${a.memberId}:${a.provider}` : `${a.kind}:${a.provider}`);
@@ -37,21 +37,24 @@ export const UNSURE = no("unknown", "에이전트를 돌릴 계정이 준비됐�
 export const NO_SURFACE = no("executor_off", "이 워크스페이스에는 에이전트를 띄울 자리가 없어요.", { who: "admin", text: "관리자가 에이전트 작업(LIVELY_AGENT_JOBS=docker)을 켭니다" });
 export const refused = (r: Refusal): ExecutionAvailability => no(r.code, r.message, r.fix, r.until);
 
-export type AccountTrouble = { kind: "limit"; until: number } | { kind: "login" };
+/** plan = 로그인은 되어 있는데 구독을 쓸 수 없다(agent-jobs/plan.PLAN_FAIL_RE). */
+export type AccountTrouble = { kind: "limit"; until: number } | { kind: "login" | "plan" };
 /** 실행이 끝났다 → 그 계정에 적을 막힘. 잘 돌았으면 null(적힌 막힘을 지운다), 계정 탓이 아닌 실패면 undefined(아무것도 적지 않는다). */
-export function blockFrom(o: { ok: boolean; text: string | null | undefined }, atMs: number): { limitedUntil: number | null; refusedAt: number | null } | null | undefined {
+export function blockFrom(o: { ok: boolean; text: string | null | undefined }, atMs: number, localTz: string | null = null): AccountBlock | null | undefined {
   if (o.ok) return null;
-  const t = troubleOf(o.text, atMs);
-  return t ? { limitedUntil: t.kind === "limit" ? t.until : null, refusedAt: t.kind === "login" ? atMs : null } : undefined;
+  const t = troubleOf(o.text, atMs, localTz);
+  if (!t) return undefined;
+  return t.kind === "limit" ? { limitedUntil: t.until, refusedAt: null } : { limitedUntil: null, refusedAt: atMs, ...(t.kind === "plan" ? { plan: true } : {}) };
 }
 /** 크레딧이 떨어진 공용 키 — 언제 채워질지 모르니 한 시간마다 한 번 해 본다. */
 const CREDIT_RETRY_MS = 60 * 60_000;
-/** 실패 글에서 계정 때문에 난 실패를 읽는다. 계정 탓이 아니면 null. */
-export function troubleOf(text: string | null | undefined, atMs: number): AccountTrouble | null {
+/** 실패 글에서 계정 때문에 난 실패를 읽는다. 계정 탓이 아니면 null. localTz = 그 실행이 돈 컴퓨터의 시간대(quota-hold — 모르면 비운다). */
+export function troubleOf(text: string | null | undefined, atMs: number, localTz: string | null = null): AccountTrouble | null {
   if (!text) return null;
   if (text.includes("ChatGPT 사용 한도 초과") || /credit balance is too low/i.test(text)) return { kind: "limit", until: atMs + CREDIT_RETRY_MS };
   //  «You're out of extra usage» · «Your org is out of usage» — 한도 글과 달리 «hit your … limit» 이 없다. 풀리는 때가 적혀 있으면 그때까지, 없으면 한 시간 쉰다.
-  const until = quotaHoldUntil(/\bout of (?:extra )?usage\b/i.test(text) ? `You've hit your limit · ${text}` : text, atMs);
+  const until = quotaHoldUntil(/\bout of (?:extra )?usage\b/i.test(text) ? `You've hit your limit · ${text}` : text, atMs, localTz);
   if (until !== null) return { kind: "limit", until };
+  if (PLAN_FAIL_RE.test(text) || text.includes(PLAN_STOPPED)) return { kind: "plan" };
   return AUTH_FAIL_RE.test(text) || text.includes("AI 연결 필요") ? { kind: "login" } : null;
 }

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   planClaims, sweepDecision, timeoutSecOf, finalOutcome, parseRunnerReport, jobSessionId, appFolderCwd, projectFolderCwd,
   convIdOf, parseBootFailure, bootFailureError, appServerOwnJobRefusal, homelessJobRefusal, jobAppTokenOpts, jobIdentityMember, sharedSeatJobRefusal, HOMELESS_OS_USER, JOB_SESSION_ID_RE,
+  bootMark, isWatched, isWorkSession, parseWorkReport,
   TIMEOUT_GRACE_SEC, RESULT_TEXT_MAX, TAIL_MAX, type RunnerReport, type SharedSeatJobFacts, type SweepFacts, TRANSCRIPT_NOTE_MAX, parseSteps, STEP_INPUT_MAX, STEPS_MAX,
 } from "./plan.js";
 import { memberSlug, osUsername } from "../terminal/terminal-isolation.js";
@@ -245,6 +246,23 @@ t("F4c 자격 실패는 고칠 것을 말한다 — 구독이면 로그인, API 
   assert.match(outcome(poor, "api_key").error!, /^AI 연결 필요 — 워크스페이스 API 키의 크레딧/);
   assert.equal(outcome(rep({ result: res({}) }), "api_key").status, "done");
 });
+t("★ F4d 구독을 쓸 수 없는 것은 로그인과 다르게 말한다 — 다시 로그인해도 풀리지 않는다(#6830)", () => {
+  //  2.1.273(운영의 샌드박스) · 2.1.358(개인 · 팀 · 계정 제한) · codex 0.180.0 이 실제로 쓰는 말.
+  const plan = [
+    "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access",
+    "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)",
+    "Claude Code can\u2019t use your Claude subscription, usually because your organization's payment is past due, its plan has ended, or you don't have a seat that includes Claude Code",
+    "Your organization doesn't allow Claude Code for this account. Ask an admin of your organization, or sign in with a different account (claude auth login).",
+    "To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.",
+  ];
+  for (const text of plan) for (const r of [rep({ result: res({ is_error: true, text }) }), rep({ exit_code: 1, stderr_tail: text })]) {
+    const o = outcome(r); assert.equal(o.status, "failed"); assert.match(o.error!, /^AI 연결 필요 — .*구독을 쓸 수 없습니다/, text); assert.doesNotMatch(o.error!, /로그인|Claude/);
+  }
+  assert.equal(outcome(rep({ result: res({ text: plan[0]! }) })).status, "done", "답을 낸 실행은 그 말을 옮겨 적었을 뿐이다");
+  //  키가 막힌 것은 구독이 아니다 — 새 키를 등록해야 한다.
+  for (const text of ["Your organization has disabled API key authentication · Use a Claude subscription", "Your ANTHROPIC_API_KEY belongs to a disabled organization · Update or unset the environment variable", "This organization has been disabled."])
+    assert.match(outcome(rep({ result: res({ is_error: true, text }) }), "api_key").error!, /^AI 연결 필요 — 워크스페이스 API 키가 맞지 않/, text);
+});
 t("F6 result 없음 · 자격과 무관한 stderr → failed(종료코드 · stderr 꼬리)", () => {
   const o = outcome(rep({ exit_code: 137, signal: "SIGKILL", stderr_tail: "a\nb\nsegfault" }));
   assert.equal(o.status, "failed");
@@ -406,6 +424,36 @@ t("HL2 전용 계정 이름은 어떤 구성원 계정과도 겹치지 않는다
 t("HL3 작업 AI 의 앱 토큰 — 홈 없는 작업이면 앱 서버 급 주체(능력 API · /mcp 만 · EXEMPT 없음) · 사람 자리는 종전 꼴(그 칸 없음)", () => {
   assert.deepEqual(jobAppTokenOpts({ homeless: true }, 900), { ttlSec: 900, appServerPrincipal: true });
   assert.deepEqual(jobAppTokenOpts({ homeless: false }, 900), { ttlSec: 900 });
+});
+
+// ── #6830 위탁의 판 ──
+t("WK1 위탁의 판인가 — 세션 번호로 가른다. 모르는 것은 아니다", () => {
+  assert.deepEqual(["box-alice-0a1b2c3d", "job-12-0a1b2c3d", "alice-main", "", null, undefined].map(isWorkSession), [true, false, false, false, false, false]);
+  //  지켜보는 판 — 제 폴더를 적은 위탁의 판만이다. 작업 컨테이너의 폴더는 아무리 절대 경로여도 아니다.
+  const at = "/var/lib/lvly/tasks/acme/5-a1/out";
+  assert.deepEqual([["box-alice-0a1b2c3d", at], ["box-alice-0a1b2c3d", "."], ["box-alice-0a1b2c3d", ""], ["job-12-0a1b2c3d", at], [null, at]].map(([session_id, cwd]) => isWatched({ session_id: session_id!, cwd: cwd! })), [true, false, false, false, false]);
+});
+t("WK2 자리를 준비하지 못했다는 보고 — 판이 말한 까닭을 그대로 오류로 쓴다. 비었으면 채운다", () => {
+  const f = parseBootFailure({ stage: "prepare", status: 401, message: "저장소\n인증 실패" });
+  assert.deepEqual(f, { stage: "prepare", status: 401, message: "저장소 인증 실패" });
+  assert.equal(bootFailureError(f, "starting"), "저장소 인증 실패");
+  assert.ok(bootFailureError({ stage: "prepare", status: 0, message: "" }, "starting"));
+  assert.equal(parseBootFailure({ stage: "prepare", message: "가".repeat(900) }).message.length, 500);
+});
+t("WK3 뜨지 못한 모양 — 4xx 로 막힌 준비만 다시 하지 않는다. 뜬 뒤라면 첫 답을 못 받은 것과 본체가 멈춘 것을 가른다", () => {
+  const mark = (stage: "boot" | "runner" | "prepare", status: number | null, job: "starting" | "running" = "starting") => bootMark({ stage, status, message: "x" }, job), un = { unlaunched: { code: "spawn_error" } };
+  assert.deepEqual([399, 400, 401, 499, 500, 502, 0, null].map((s) => JSON.stringify(mark("prepare", s)).includes("fatal")), [false, true, true, true, false, false, false, false]);
+  assert.deepEqual([mark("boot", 401), mark("runner", 0)], [un, un], "뜨기 전이면 무엇이든 못 뜬 것이다");
+  assert.deepEqual([mark("boot", 401, "running"), mark("runner", 0, "running")], [{ lost: true }, {}]);
+});
+t("WK4 위탁의 마지막 보고 — 모르는 것은 실패로 읽고, 길이를 자르고, 자격의 꼴을 가린다", () => {
+  assert.deepEqual(parseWorkReport(null), { exit: 1, stop: null, summary: "", failure: "", said: "", conversation: null, error: "", metrics: null, tz: null });
+  assert.deepEqual([{ exit: "0" }, { exit: 0.5 }, { exit: 0 }, { exit: 143 }, { exit: null }].map((work) => parseWorkReport({ work }).exit), [1, 1, 0, 143, null], "null 은 모른다는 뜻이다");
+  assert.deepEqual(["timeout", "stall", "canceled", "closed", "done", 1].map((stop) => parseWorkReport({ work: { stop } }).stop), ["timeout", "stall", "canceled", "closed", null, null]);
+  const token = `sk-ant-oat01-${"a".repeat(90)}`, r = parseWorkReport({ work: { summary: `${"가".repeat(9000)}`, error: `토큰 ${token}`, failure: `f ${token}`, said: `s ${token}`, tz: "Asia/Seoul" } });
+  assert.equal(r.summary.length, 8192);
+  assert.ok(![r.error, r.failure, r.said, parseWorkReport({ work: { summary: `요약 ${token}` } }).summary].some((x) => x.includes(token)));
+  assert.deepEqual([r.tz, parseWorkReport({ work: { tz: "Nowhere/City" } }).tz], ["Asia/Seoul", null]);
 });
 
 console.log(`# ${pass} pass`);

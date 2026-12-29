@@ -6,28 +6,15 @@
 import { z } from "zod";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
-import { itemsPool } from "../db/client.js";
 import { audit } from "../org/store/audit.js";
 import { deleteGitCredential, getGitCredentialPublic, listGitCredentialsPublic, memberOwner, type GitCredentialPublic } from "../org/credentials/git-credential-store.js";
 import { secretsEnabled } from "../org/credentials/secret-box.js";
 import { ensureAgentMember, memberOfAgentKey } from "../v6/record/agent-member.js";
-import { agentRecordEnabled } from "../v6/record/enabled.js";
+import { agentForOwner, retiredMeanwhile, retiredRefusal, type OwnedAgent } from "./agent-owned.js";
 import { applyGitCredential, parseGitHost } from "./delivery/git-credentials.js";
-import { isAdmin } from "./principal.js";
-import { isHumanSurface } from "./record-identity.js";
-import { HttpError } from "./rest-util.js";
 
-const ENTITY = "agent_git_credential";
-interface AgentRow { id: number; key: string; name: string; stage: string; sponsor_member: string }
-/** 이 에이전트의 자격을 다룰 수 있는 사람인가 — 화면에 로그인한 책임자 본인이나 관리자. */
-async function agentFor(input: { agent?: unknown }, user: LivelyUser, ctx: CapabilityCtx | undefined): Promise<AgentRow> {
-  if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
-  if (!(await isHumanSurface(user, ctx))) throw new HttpError(403, "에이전트의 코드 저장소 자격은 사람이 화면에서 다룹니다", { body: { code: "human_only" } });
-  const key = typeof input.agent === "string" ? input.agent.trim() : "", a = (await itemsPool.query(`SELECT id, key, name, stage, sponsor_member FROM agent WHERE key = $1`, [key])).rows[0] as AgentRow | undefined;
-  if (!a) throw new HttpError(404, `에이전트 '${key}' 가 없습니다`);
-  if (!isAdmin(user) && a.sponsor_member !== user.userId) throw new HttpError(403, "코드 저장소 자격은 이 에이전트의 책임자나 관리자가 다룹니다", { body: { code: "not_sponsor" } });
-  return a;
-}
+const ENTITY = "agent_git_credential", WHAT = "코드 저장소 자격";
+const agentFor = (input: { agent?: unknown }, user: LivelyUser, ctx: CapabilityCtx | undefined): Promise<OwnedAgent> => agentForOwner(input, user, ctx, WHAT);
 /** 화면에 보일 한 줄 — 누가 언제 넣었나는 지금 들어 있는 것의 기준이다(다시 넣으면 새 사람 · 새 때). */
 const shown = (c: GitCredentialPublic): Record<string, unknown> => ({ host: c.host, kind: c.kind, label: c.label, username: c.https_username, ssh_public_key: c.ssh_public_key, created_by: c.updated_by, created_at: c.updated_at, last_used_at: c.last_used_at });
 const facts = (c: Pick<GitCredentialPublic, "host" | "kind"> | null): { host: string; kind: string } | null => (c ? { host: c.host, kind: c.kind } : null);
@@ -57,13 +44,11 @@ const put: Capability = {
   expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/record/agents/:agent/git-credential"], parse: body }] },
   handler: async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
     const a = await agentFor(input, user, ctx);
-    const retired = (): HttpError => new HttpError(409, `«${a.name}» 는 물러난 에이전트라 자격을 넣지 않습니다`, { body: { code: "retired" } });
-    if (a.stage === "retired") throw retired();
+    if (a.stage === "retired") throw retiredRefusal(a, WHAT);
     const host = parseGitHost(input), owner = memberOwner(await ensureAgentMember(a)), before = await getGitCredentialPublic(owner, host);
     const done = await applyGitCredential(owner, input, user.userId);
-    //  넣는 사이에 물러났으면 거둔다 — 물러나는 트랜잭션이 이 줄을 쥐고 있으면 끝날 때까지 기다렸다가 본다(FOR SHARE). 그보다 늦게 물러나면 그쪽이 지운다.
-    if ((await itemsPool.query(`SELECT stage FROM agent WHERE id = $1 FOR SHARE`, [a.id])).rows[0]?.stage === "retired") { await deleteGitCredential(owner, host); throw retired(); }
-    await audit(ENTITY, `${a.key}/${host}`, before ? "update" : "create", facts(before), facts(done.credential), user.userId, ctx?.source ?? "web");
+    if (await retiredMeanwhile(a)) { await deleteGitCredential(owner, host); throw retiredRefusal(a, WHAT); }
+    await audit(ENTITY, `${a.key}/${host}`, before ? "update" : "insert", facts(before), facts(done.credential), user.userId, ctx?.source ?? "web");
     return { agent: a.key, credential: shown(done.credential), ...(done.public_key ? { public_key: done.public_key } : {}) };
   },
 };

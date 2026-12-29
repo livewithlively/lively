@@ -105,16 +105,16 @@ if (M) {
   // C — 지표 설명 한 줄과 색
   const prim = (o) => ({ role: "primary", unit: "%", baseline: 3.1, target: 3.26, low: null, high: null, latest: at(3.18), ...o });
   const guard = (o) => ({ role: "guardrail", unit: "%", baseline: null, target: null, low: null, high: 4, latest: at(3.8), ...o });
-  eq(M.measureCaption(prim({})), { text: "3.1 → 목표 3.26% · 50%", tone: "" }, "C1 대표 — 기준선 → 목표 · 달성률");
+  eq(M.measureCaption(prim({})), { text: "3.1에서 목표 3.26%까지 · 50%", tone: "" }, "C1 대표 — 기준선 → 목표 · 달성률");
   eq(M.measureCaption(prim({ latest: at(2.98) })), { text: "기준선 3.1% 보다 낮음 · 목표 3.26%", tone: "warn" }, "C2 기준선보다 나빠지면 달성률 대신 그 사실을 주의 색으로");
   eq(M.measureCaption(prim({ baseline: 4, target: 3, latest: at(4.5) })), { text: "기준선 4% 보다 높음 · 목표 3%", tone: "warn" }, "C2 낮을수록 좋은 지표가 올랐으면 «높음»");
-  eq(M.measureCaption(prim({ latest: null })), { text: "3.1 → 목표 3.26%", tone: "" }, "C3 지금 값이 없으면 달성률을 적지 않는다");
+  eq(M.measureCaption(prim({ latest: null })), { text: "3.1에서 목표 3.26%까지", tone: "" }, "C3 지금 값이 없으면 달성률을 적지 않는다");
   eq(M.measureCaption(prim({ baseline: null, latest: null })), { text: "목표 3.26%", tone: "" }, "C3 목표만 있으면 목표만");
   eq(M.measureCaption(prim({ baseline: null, target: null, latest: null })), { text: "", tone: "" }, "C3 아무것도 없으면 빈 글");
-  eq(M.measureCaption(guard({})), { text: "4% 이하 · 선 안", tone: "" }, "C4 선을 지키면 «선 안»");
-  eq(M.measureCaption(guard({ latest: at(4.2) })), { text: "4% 이하 · 선을 넘음", tone: "bad" }, "C4 선을 넘으면 위험 색");
+  eq(M.measureCaption(guard({})), { text: "4% 이하 · 한도 안", tone: "" }, "C4 선을 지키면 «선 안»");
+  eq(M.measureCaption(guard({ latest: at(4.2) })), { text: "4% 이하 · 한도를 넘음", tone: "bad" }, "C4 선을 넘으면 위험 색");
   eq(M.measureCaption(guard({ latest: null })), { text: "4% 이하", tone: "" }, "C4 값이 없으면 선만");
-  eq(M.measureCaption(guard({ high: null, low: 90, latest: at(95) })), { text: "90% 이상 · 선 안", tone: "" }, "C4 아래 선은 «이상»");
+  eq(M.measureCaption(guard({ high: null, low: 90, latest: at(95) })), { text: "90% 이상 · 한도 안", tone: "" }, "C4 아래 선은 «이상»");
 
   // P — 예상 한 줄
   const pred = (o) => ({ id: 1, kind: "numeric", metric_label: "유료 전환율", unit: "%", low: 3.25, high: 3.5, outcome: null, ...o });
@@ -126,14 +126,14 @@ if (M) {
   eq(M.predictionText(pred({ low: 0, high: 5 })), "유료 전환율 0~5%", "P1 아래가 0 인 범위(0 은 값이다)");
   eq(M.predictionText(pred({ metric_label: null })), "지표 3.25~3.5%", "P1 지표 이름이 없으면 «지표»");
   eq(M.predictionText({ id: 2, kind: "signal", signal_md: "문의가 는다", low: null, high: null, outcome: null }), "문의가 는다", "P2 신호는 그 문장");
-  eq(M.predictionText({ id: 3, kind: "none", none_reason: "되돌리기 쉬움", low: null, high: null, outcome: null }), "예상을 적지 않음 — 되돌리기 쉬움", "P2 적지 않은 예상은 이유와 함께");
+  eq(M.predictionText({ id: 3, kind: "none", none_reason: "되돌리기 쉬움", low: null, high: null, outcome: null }), "예상을 적지 않음: 되돌리기 쉬움", "P2 적지 않은 예상은 이유와 함께");
 
   // O — 결과 한 줄과 색
   eq(M.outcomeText(pred({ outcome: { actual: 3.3, baseline: 3.1, in_range: true } })), { text: "3.1 → 3.3% · 예상 안", tone: "good" }, "O1 범위 안 = 좋음");
   eq(M.outcomeText(pred({ outcome: { actual: 3.02, baseline: null, in_range: false } })), { text: "3.02% · 예상 밖", tone: "bad" }, "O1 범위 밖 = 나쁨");
-  eq(M.outcomeText(pred({ outcome: { actual: 3.02, baseline: 2.95, in_range: null, def_changed: true } })), { text: "2.95 → 3.02% · 범위 판정 없음(계산법이 바뀜)", tone: "mute" }, "O1 판정이 비면 중립 — 계산법이 바뀌었다고 적는다");
+  eq(M.outcomeText(pred({ outcome: { actual: 3.02, baseline: 2.95, in_range: null, def_changed: true } })), { text: "2.95 → 3.02% · 범위를 정하지 않음(계산법이 바뀜)", tone: "mute" }, "O1 판정이 비면 중립 — 계산법이 바뀌었다고 적는다");
   eq(M.outcomeText(pred({ outcome: { actual: 3.02, baseline: null } })).tone, "mute", "O1 판정 칸이 아예 없어도 중립(밖으로 보지 않는다)");
-  eq(M.outcomeText(pred({ due: "2027-02-15" })), { text: "02.15 에 봄", tone: "wait" }, "O2 결과 전 — 볼 날을 기다림 색으로");
+  eq(M.outcomeText(pred({ due: "2027-02-15" })), { text: "02.15에 결과 확인", tone: "wait" }, "O2 결과 전 — 볼 날을 기다림 색으로");
   eq(M.outcomeText(pred({})).tone, "wait", "O2 볼 날이 없어도 기다림 색");
   const sig = (o) => M.outcomeText({ id: 2, kind: "signal", low: null, high: null, outcome: { actual: null, baseline: null, in_range: null, signal_observed: o } }).tone;
   eq([sig("yes"), sig("partly"), sig("no")], ["good", "mute", "bad"], "O3 신호 — 봤다 · 일부 · 못 봤다");
@@ -142,10 +142,10 @@ if (M) {
   // R — 결정 한 줄의 결과
   eq(M.rowOutcome({ status: "rejected", predictions: [pred({ due: "2027-02-15" })] }), null, "R1 받아들이지 않은 결정은 결과를 기다리지 않는다");
   eq(M.rowOutcome({ status: "cancelled", predictions: [pred({ due: "2027-02-15" })] }), null, "R1 접은 결정도 기다리지 않는다");
-  eq(M.rowOutcome({ status: "decided", predictions: [pred({ due: "2027-02-15" })] }), { text: "02.15 에 봄", tone: "wait" }, "R2 진행 중인 결정은 볼 날을 보인다");
+  eq(M.rowOutcome({ status: "decided", predictions: [pred({ due: "2027-02-15" })] }), { text: "02.15에 결과 확인", tone: "wait" }, "R2 진행 중인 결정은 볼 날을 보인다");
   eq(M.rowOutcome({ status: "reviewed", predictions: [pred({ outcome: { actual: 3.3, baseline: 3.1, in_range: true } })] }), { text: "3.3% · 예상 안", tone: "good" }, "R3 결과가 있으면 값과 판정만(앞 값은 싣지 않는다)");
   eq(M.rowOutcome({ status: "reviewed", predictions: [pred({ outcome: { actual: 3.02, baseline: 2.95, in_range: false } })] }), { text: "3.02% · 예상 밖", tone: "bad" }, "R3 범위 밖");
-  eq(M.rowOutcome({ status: "measured", predictions: [pred({ outcome: { actual: 3.02, baseline: 2.95, in_range: null, def_changed: true } })] }), { text: "3.02% · 판정 없음", tone: "mute" }, "R3 판정이 비면 «판정 없음»");
+  eq(M.rowOutcome({ status: "measured", predictions: [pred({ outcome: { actual: 3.02, baseline: 2.95, in_range: null, def_changed: true } })] }), { text: "3.02% · 범위를 정하지 않음", tone: "mute" }, "R3 판정이 비면 «범위를 정하지 않음»");
   eq(M.rowOutcome({ status: "rejected", predictions: [pred({ outcome: { actual: 3.3, baseline: 3.1, in_range: true } })] }), { text: "3.3% · 예상 안", tone: "good" }, "R3 받아들이지 않은 결정이어도 적힌 결과는 보인다");
   const none = { id: 9, kind: "none", none_reason: "되돌리기 쉬움", low: null, high: null, outcome: null };
   eq(M.rowOutcome({ status: "decided", predictions: [none] }), null, "R4 예상이 «적지 않음» 뿐이면 보이지 않는다");
@@ -206,6 +206,7 @@ if (M) {
   {
     const name = (id) => ({ "m-growth": "그로스" }[id] ?? id);
     eq([M.actorLabel("agent:conversion", name), M.actorLabel("role:admin", name), M.actorLabel("right:7", name), M.actorLabel("system", name)], ["에이전트 conversion", "관리자", "결정권에 따라", "시스템"], "L1 에이전트 · 관리자 · 결정권 · 시스템");
+    eq([M.actorLabel("policy:own-schedule", name), M.actorLabel("policy:app-agent", name)], ["에이전트가 스스로", "정해 둔 규칙에 따라"], "L1 사람이 판정하지 않은 확정 — 규칙 이름을 그대로 보이지 않는다(#6802)");
     eq(M.actorLabel("m-growth", name), "그로스", "L1 구성원은 이름으로");
     eq(M.actorLabel("m-growth"), "m-growth", "L1 이름 함수가 없으면 id 그대로");
     eq([M.actorLabel(null, name), M.actorLabel(undefined), M.actorLabel("")], ["", "", ""], "L1 없으면 빈 글");
@@ -225,7 +226,7 @@ if (M) {
   {
     const goals = [{ measures: [{ role: "guardrail", label: "g1" }, { role: "secondary", label: "s" }] }, { measures: [{ role: "primary", label: "p" }, { role: "guardrail", label: "g2" }] }, {}];
     eq(M.primaryOf(goals)?.label, "p", "Q1 대표 지표 = 여러 목적에 걸쳐 역할이 대표인 첫 지표");
-    eq(M.guardsOf(goals).map((m) => m.label), ["g1", "g2"], "Q1 넘으면 안 되는 선은 전부");
+    eq(M.guardsOf(goals).map((m) => m.label), ["g1", "g2"], "Q1 지켜야 할 한도는 전부");
     eq(M.primaryOf([{ measures: [{ role: "secondary", label: "s" }] }]), null, "Q1 대표가 없으면 없음");
     eq([M.primaryOf(null), M.guardsOf(undefined), M.guardsOf([{ measures: null }])], [null, [], []], "Q1 목적이 없거나 지표 칸이 비어도 오류 없이");
   }
@@ -348,7 +349,7 @@ if (M) {
   eq(["0 9 * * 1-5", "0 9 * * *", "0 9 * * 1"].map(M.cronLabel), ["평일 아침 9시", "매일 아침 9시", "매주 월요일 아침 9시"], "D1 고르기 쉬운 때는 그 이름");
   eq(["30 8 * * *", "0 14 * * 1-5", "15 13 * * 3", "0 * * * *", "45 * * * *"].map(M.cronLabel), ["매일 오전 8시 30분", "평일 오후 2시", "매주 수요일 오후 1시 15분", "매시간", "매시간 45분"], "D1 흔한 꼴은 말로");
   eq([M.cronLabel("0 12 * * *"), M.cronLabel("0 0 * * *"), M.cronLabel("0  9  * * 1-5")], ["매일 오후 12시", "매일 오전 12시", "평일 아침 9시"], "D1 낮 12시 · 밤 12시 · 겹빈칸");
-  eq([M.cronLabel("*/10 * * * *"), M.cronLabel("0 9 1 * *"), M.cronLabel(""), M.cronLabel(null)], ["*/10 * * * *", "0 9 1 * *", "정해 둔 때 없음(바깥 앱 신호로 — 지금 깨우기도 된다)", "정해 둔 때 없음(바깥 앱 신호로 — 지금 깨우기도 된다)"], "D1 그 밖은 cron 그대로 · 빈 값은 «정해 둔 때 없음»(#5827 2단계)");
+  eq([M.cronLabel("*/10 * * * *"), M.cronLabel("0 9 1 * *"), M.cronLabel(""), M.cronLabel(null)], ["*/10 * * * *", "0 9 1 * *", "정해 둔 시간 없음. 바깥 앱이 알리거나 [지금 실행]을 누르면 실행해요", "정해 둔 시간 없음. 바깥 앱이 알리거나 [지금 실행]을 누르면 실행해요"], "D1 그 밖은 cron 그대로 · 빈 값은 «정해 둔 때 없음»(#5827 2단계)");
   eq([M.nextRoutineKey([]), M.nextRoutineKey(["r1", "r3"]), M.nextRoutineKey(["r2"])], ["r1", "r2", "r1"], "D2 겹치지 않는 가장 작은 r<n>");
   const key = M.newAgentKey(1764565200000);
   ok(/^[a-z][a-z0-9-]{1,39}$/.test(key) && key !== M.newAgentKey(1764565200001), "D3 새 에이전트 key 는 서버 꼴이고 때마다 다르다", key);
@@ -362,7 +363,7 @@ if (M) {
   eq([M.withNow(M.RUN_MODELS, "claude-old-1").at(-1), M.withNow(M.RUN_MODELS, "claude-opus-5-5").length, M.withNow([], "", "x")], [{ value: "claude-old-1", label: "claude-old-1" }, M.RUN_MODELS.length, []], "D4 목록에 없는 지금 값도 한 줄로 보인다 — 저장할 때 말없이 기본값으로 바뀌지 않게");
   eq(M.specPatch(base, { ...base, name: " 가격 담당 ", stage: "paused" }), { name: "가격 담당", stage: "paused" }, "D4 바뀐 칸만 · 글은 앞뒤 빈칸을 뗀다");
   eq(["running", "queued", "failed", "done", "canceled"].map(M.runTone), ["live", "live", "bad", "off", "off"], "D5 실행 상태의 색");
-  eq([M.RUN_STATUS.running, M.RUN_STATUS.done, M.RUN_STATUS.failed], ["도는 중", "끝남", "실패"], "D5 실행 상태의 말");
+  eq([M.RUN_STATUS.running, M.RUN_STATUS.done, M.RUN_STATUS.failed], ["실행 중", "끝남", "실패"], "D5 실행 상태의 말");
   eq([M.runCost({ tokens: 1234, cost_usd: 0.042 }), M.runCost({ tokens: 25400 }), M.runCost({ cost_usd: 0.004 }), M.runCost({})], ["1,234 토큰 · $0.04", "25천 토큰", "$0.004", ""], "D6 실행 비용");
   eq([M.whenLabel(null), M.whenLabel("아님")], ["", ""], "D7 빈 값 · 틀린 값은 빈 글");
   ok(/^\d{2}\.\d{2} \d{2}:\d{2}$/.test(M.whenLabel("2026-12-01T00:30:00Z")), "D7 때는 월.일 시:분", M.whenLabel("2026-12-01T00:30:00Z"));
@@ -389,30 +390,30 @@ if (M) {
   //  X6 슬랙(#5827 2단계) — 못 셈 · 어느 채널이든 · 상한은 «없음» 이 아니라 경고 · 바깥 사람은 두 열쇠(다리 경로 · 요청 관계)가 다 있어야 «받아요»
   const sl = (o) => M.exposureLines({ ...base, slack: { outside: 0, anywhere: false, external_routes: [], ...o } });
   const err = sl({ errors: ["C0ERR0001: not_in_channel"] });
-  ok(err.tone === "warn" && err.lines.some((l) => /다 세지 못했어요 — C0ERR0001: not_in_channel/.test(l)), "X6 못 센 채널은 경고 · 까닭", err);
+  ok(err.tone === "warn" && err.lines.some((l) => /다 세지 못했어요\. C0ERR0001: not_in_channel/.test(l)), "X6 못 센 채널은 경고 · 까닭", err);
   ok(sl({ anywhere: true }).tone === "warn" && sl({ outside: 3, capped: true }).lines.some((l) => /3명 이상/.test(l)), "X6 어느 채널이든 · 상한(이상)은 경고");
-  ok(sl({ external_routes: [{ bridge: "team-bot", seq: 2 }], external_allowed: false }).lines.some((l) => /«바깥 사람» 이 없어 받지 않아요/.test(l))
-    && sl({ external_routes: [], external_allowed: true }).lines.some((l) => /켠 다리가 없어 아직 받지 않아요/.test(l))
+  ok(sl({ external_routes: [{ bridge: "team-bot", seq: 2 }], external_allowed: false }).lines.some((l) => /바깥 사람이 없어 받지 않아요/.test(l))
+    && sl({ external_routes: [], external_allowed: true }).lines.some((l) => /켠 봇 연결이 없어 아직 받지 않아요/.test(l))
     && sl({ external_routes: [{ bridge: "team-bot", seq: 2 }], external_allowed: true }).tone === "warn", "X6 바깥 사람은 두 열쇠가 다 있어야 받는다");
   const e1 = M.exposureLines({ ...base, people: 3, direct_people: 0, knowledge: { count: 2, top: [{ name: "인사", n: 2 }] } });
   ok(e1.tone === "warn" && /3명이 원래 볼 수 없는 자료/.test(e1.head) && /그 가운데 0명은 이 에이전트에게 요청해/.test(e1.head), "X2 두 수를 늘 함께 — 바로 받는 사람 0명도 적는다", e1.head);
   ok(/약 300명/.test(M.exposureLines({ ...base, people: 300, direct_people: 7, capped: true }).head), "X2 상한이면 «약»");
   const e3 = M.exposureLines({ ...base, people: 2, direct_people: 1, projects: 4 });
-  ok(e3.lines.includes("비공개 프로젝트 4개") && e3.lines.some((l) => /요청할 수 있는 사람.*좁히면 줄고/.test(l)), "X3 비공개 프로젝트 줄 · 무엇이 수를 줄이는지 한 줄", e3.lines);
+  ok(e3.lines.includes("비공개 프로젝트 4개") && e3.lines.some((l) => /요청할 수 있는 사람.*줄이면 줄어요/.test(l)), "X3 비공개 프로젝트 줄 · 무엇이 수를 줄이는지 한 줄", e3.lines);
   eq([M.toolNeedsGrant("db_query", { db_sources: [] }), M.toolNeedsGrant("db_query", { db_sources: ["crm"] }), M.toolNeedsGrant("db_query", null), M.toolNeedsGrant("knowledge_search", { db_sources: [] })],
-    ["관리자가 «권한» 에서 데이터소스를 줘야 써요", null, null, null], "X4 데이터 도구는 신원에 데이터소스가 없을 때만 표시");
-  ok(/x\.kind === 'agent_change'/.test(UI) && /\/api\/ui\/record\/changes\/\$\{encodeURIComponent/.test(UI) && /node\.hidden = false/.test(UI) && /toolNeedsGrant\(String\(c\.name\), spec\.identity\)/.test(UI),
+    ["관리자가 [권한]에서 데이터소스를 허용해야 써요", null, null, null], "X4 데이터 도구는 신원에 데이터소스가 없을 때만 표시");
+  ok(/x\.kind === 'agent_change'/.test(UI) && /\/api\/ui\/record\/changes\/\$\{encodeURIComponent/.test(UI) && /node\.hidden = false/.test(UI) && /toolNeedsGrant\(r\.name, spec\.identity\)/.test(UI),
     "X5 화면 배선 — 판정 카드의 노출 · 노출 칸 숨김 풀기 · 손발 표시");
   //  X7(#5827 2단계 R2) — 쓰기 범위가 바뀌는 변경안 카드도 노출을 읽는다 · 화면 저장이 리듬의 시간 상한을 지운다면 안 된다 · 타일은 «관리자가 판정»
-  ok(/Array\.isArray\(dt\.patch\?\.writes\)/.test(UI) && /timeout_min: r\.timeout_min/.test(UI) && /바꾸면 관리자가 판정해요/.test(UI) && !/바꾸면 책임자가 판정해요/.test(UI),
+  ok(/Array\.isArray\(dt\.patch\?\.writes\)/.test(UI) && /timeout_min: r\.timeout_min/.test(UI) && /따로 골라요\. 바꾸면 관리자가 승인해요/.test(UI) && !/바꾸면 책임자가 판정해요/.test(UI),
     "X7 쓰기 범위 카드의 노출 · 리듬 시간 상한 지킴 · 관리자 판정 문구");
   //  X8(#5827 4단계 R1) — 기본 에이전트 카드는 만든 에이전트가 없어도 보인다 · 세션 수는 최근 7일 · 판정 카드는 대화에서 낸 사람을 보인다
-  ok(/el\('div', \{\}, el\('div', \{ class: 'ag-cards' \}, base\)/.test(UI) && /최근 7일 이 에이전트로 일한 세션/.test(UI) && /님의 대화 세션에서/.test(UI) && !/지금 붙은 세션/.test(UI),
+  ok(/el\('div', \{\}, el\('div', \{ class: 'ag-cards' \}, base\)/.test(UI) && /최근 7일 이 에이전트로 일한 세션/.test(UI) && /님의 대화 세션/.test(UI) && !/지금 붙은 세션/.test(UI),
     "X8 기본 에이전트 카드 늘 · 세션 수 말 · 대화에서 낸 사람");
   //  X9(#6107) — 판정함 맨 위의 «관리자 세션의 바로 확정» 스위치: 관리자에게만 · 사람의 화면에서 그 주소로 켜고 끈다 · 판정함 머리 다음에 선다
   const sa = UI.slice(UI.indexOf("function sessionApplyCard("), UI.indexOf("function sessionApplyCard(") + 1600);
   ok(/if \(!hasScope\('admin'\)\) return null;/.test(sa) && /featureOn\('record_session_apply'\)/.test(sa) && /api\('\/api\/ui\/org\/record-session-apply', \{ method: 'POST'/.test(sa)
-    && /enabled: !on/.test(sa) && /'판정함'[\s\S]{0,200}\)\)\),\s*sessionApplyCard\(redraw\),/.test(UI),
+    && /enabled: !on/.test(sa) && /'승인 요청'[\s\S]{0,200}\)\)\),\s*sessionApplyCard\(redraw\),/.test(UI),
     "X9 관리자 세션의 바로 확정 스위치 — 관리자만 · 그 주소로 켜고 끔 · 판정함 머리 다음");
 }
 

@@ -27,6 +27,7 @@ import { secretAuthRetryFailed } from "./secret-store.js";
 import { logger } from "../log.js";
 import type { FieldMeta } from "./mask.js";
 import { CappedRows } from "./result-cap.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 // ── 소스 풀 — 호출자(tools/db · catalog)가 쓰는 면은 getConnection · query 둘이다. ──
 //  #1764: 시크릿 저장소 참조(gcp-sm: · aws-sm:) 소스는 인증 실패(ER_ACCESS_DENIED_ERROR 1045) 때 시크릿을 fresh 로 다시 읽고,
@@ -125,14 +126,14 @@ export class SourceMysqlPool implements MysqlSourcePool {
 }
 
 // ── 풀 레지스트리 — pool.ts(pg) 패턴 미러: 키 `name@fingerprint`, 생성 프라미스 즉시 등록(경쟁 차단). ──
-const pools = new Map<string, Promise<MysqlSourcePool>>();
+const allPools = perTenantState(() => new Map<string, Promise<MysqlSourcePool>>());
 const fingerprint = (src: DbSource): string => `${src.url}|${src.authMode}|${src.secretSource ?? ""}`;
 
 export async function getMysqlPool(source: string): Promise<MysqlSourcePool> {
   const cfg = getSourceConfig(source);
   if (!cfg) throw new Error(`알 수 없는 db source '${source}'`);
   if (cfg.driver !== "mysql") throw new Error(`db source '${source}' 는 mysql 드라이버가 아닙니다`);
-  const key = `${source}@${fingerprint(cfg)}`;
+  const pools = allPools(), key = `${source}@${fingerprint(cfg)}`;
   const existing = pools.get(key);
   if (existing) return existing;
   for (const [k, op] of pools) {
@@ -155,6 +156,7 @@ export async function getMysqlPool(source: string): Promise<MysqlSourcePool> {
 
 // 소스 upsert/remove 시 호출(pool.invalidatePool 이 위임) — 해당 이름의 모든 풀 detach 후 drain.
 export function invalidateMysqlPool(source: string): void {
+  const pools = allPools();
   for (const [k, p] of pools) {
     if (k === source || k.startsWith(`${source}@`)) {
       pools.delete(k);

@@ -13,7 +13,9 @@
 //   카드에 따로 보인다(vaultAskDest). me_credential_set 은 값을 넣는 쪽이 칸도 고르므로 둘 다 필요 없다.
 //  세 번째 자리(#5999) — **DB 소스의 접속 비밀번호**(db_source). 조직 금고의 그 소스 전용 칸(db/source-password.ts)으로 간다.
 //   본인 금고와 달리 조직의 것이라 DB 소스를 등록할 수 있는 사람(관리자)만 걸 수 있고, 저장 위치 문장도 서버가 만든다(dbSourceAskDest).
+//  네 번째 자리(#6811) — 요청자 본인의 **비밀값**(env). 저장하면 그 사람의 모든 샌드박스 세션에 환경변수나 파일로 들어간다.
 import { selfCredentialTargetVerdict, HOST_SCOPED_KINDS } from "../credentials/member-secret-rules.js";
+import { sessionSecretAuto, sessionSecretNameProblem, type SessionSecretType } from "../credentials/session-secret-rules.js";
 
 /**
  * DB 소스 이름의 글자 — db/secret-ref.ts DB_SOURCE_NAME_RE 와 **같은 정규식**이다(영문 · 숫자 · 한글 · _ · - 100자까지).
@@ -53,12 +55,13 @@ export function askTargetVerdict(c: AskTargetCollector | null | undefined, field
 export type LivAskTarget =
   | { target: "collector"; collector_id: number; field: string }
   | { target: "vault"; vault_kind: string; vault_scope: string }
-  | { target: "db_source"; db_source: string };
+  | { target: "db_source"; db_source: string }
+  | { target: "session_secret"; name: string; type: SessionSecretType };
 
 /** 저장된 요청의 모양(자격 요청 payload — asks/kinds/secret.ts SecretAskPayload — 의 판정에 필요한 부분). */
 export interface LivAskLike {
   kind?: string; at?: string; target?: string;
-  collector_id?: number; field?: string; vault_kind?: string; vault_scope?: string; db_source?: string;
+  collector_id?: number; field?: string; vault_kind?: string; vault_scope?: string; db_source?: string; env?: string; env_file?: boolean;
 }
 
 const present = (v: unknown): boolean => v !== undefined && v !== null && String(v).trim() !== "";
@@ -68,14 +71,15 @@ const present = (v: unknown): boolean => v !== undefined && v !== null && String
  *  둘 다 오면 어디에 넣을지 서버가 고르게 되는데, 그 선택이 틀리면 값이 엉뚱한 칸에 들어간다. 그래서 고르지 않고 거절한다.
  */
 export function askTargetChoice(input: Record<string, unknown>):
-  { ok: true; target: "collector" | "vault" | "db_source" } | { ok: false; reason: "both" | "none" } {
+  { ok: true; target: LivAskTarget["target"] } | { ok: false; reason: "both" | "none" } {
   const col = present(input.collector_id) || present(input.field);
   const vault = present(input.vault_kind) || present(input.vault_scope);
   const db = present(input.db_source);
-  const n = Number(col) + Number(vault) + Number(db);
+  const env = present(input.env);
+  const n = Number(col) + Number(vault) + Number(db) + Number(env);
   if (n > 1) return { ok: false, reason: "both" };
   if (n === 0) return { ok: false, reason: "none" };
-  return { ok: true, target: col ? "collector" : vault ? "vault" : "db_source" };
+  return { ok: true, target: col ? "collector" : vault ? "vault" : db ? "db_source" : "session_secret" };
 }
 
 export type DbSourceAskVerdict =
@@ -108,6 +112,17 @@ export function dbSourceAskDest(name: string, host: string | null, replaces: boo
   const where = host
     ? `이 값은 워크스페이스 금고에 DB 소스 «${name}» 의 접속 비밀번호로 저장되고, ${host} 에 접속할 때 쓰입니다.`
     : `이 값은 워크스페이스 금고에 DB 소스 «${name}» 의 접속 비밀번호로 저장됩니다. 이 소스는 아직 등록되지 않았습니다 — 등록되면 그 접속 주소로 이 비밀번호가 쓰입니다.`;
+  return replaces ? `${where} 이미 저장된 값을 바꿉니다.` : where;
+}
+
+/**
+ * 카드에 보일 **저장 위치**(비밀값 #6811) — 서버가 만든다. 이름을 고른 것은 AI 라서, 사람은 이 문장으로 그 값이 어디에 들어가는지 안다.
+ *  AI 계정과 겹치는 이름은 세션에 저절로 들어가지 않는다(session-secret-rules.ts).
+ */
+export function sessionSecretAskDest(name: string, type: SessionSecretType, replaces: boolean): string {
+  const where = !sessionSecretAuto(name)
+    ? `이 값은 내 비밀값 ${name} 에 저장됩니다. AI 계정과 겹치는 이름이라 세션에 저절로 들어가지 않고, lively env 로 실행한 명령에만 들어갑니다.`
+    : `이 값은 내 비밀값 ${name} 에 저장되고, 앞으로 여는 내 모든 샌드박스 세션에 ${type === "file" ? "파일로 들어갑니다(환경변수에는 그 파일의 경로)" : "환경변수로 들어갑니다"}.`;
   return replaces ? `${where} 이미 저장된 값을 바꿉니다.` : where;
 }
 
@@ -212,6 +227,9 @@ export function askTargetOf(ask: LivAskLike | null | undefined): LivAskTarget | 
   if (ask.target === "db_source") {
     return typeof ask.db_source === "string" && DB_SOURCE_NAME_RE.test(ask.db_source) ? { target: "db_source", db_source: ask.db_source } : null;
   }
+  if (ask.target === "session_secret") {
+    return ask.env && !sessionSecretNameProblem(ask.env) ? { target: "session_secret", name: ask.env, type: ask.env_file ? "file" : "env" } : null;
+  }
   if (ask.target && ask.target !== "collector") return null;
   return Number.isInteger(ask.collector_id) && ask.field
     ? { target: "collector", collector_id: ask.collector_id as number, field: ask.field } : null;
@@ -301,15 +319,15 @@ export function askStillOpen(
   ask: LivAskLike | null | undefined,
   collectors: ReadonlyArray<Pick<AskTargetCollector, "id" | "secretsSet">>,
   vault: ReadonlyArray<VaultSlot> = [],
-  /** DB 소스 비밀번호 요청일 때 그 소스의 금고 칸(없으면 null) — 본인 금고 칸과 같은 규칙으로 읽는다(요청 뒤에 채워졌으면 끝난 일). */
-  dbSourceSlot: Pick<VaultSlot, "has_secret" | "updated_at"> | null = null,
+  /** DB 소스 비밀번호 · 비밀값 요청일 때 그 칸(없으면 null) — 본인 금고 칸과 같은 규칙으로 읽는다(요청 뒤에 채워졌으면 끝난 일). */
+  slot: Pick<VaultSlot, "has_secret" | "updated_at"> | null = null,
 ): boolean {
   const target = askTargetOf(ask);
   if (!target) return false;
-  if (target.target === "vault" || target.target === "db_source") {
+  if (target.target !== "collector") {
     const row = target.target === "vault"
       ? vault.find((r) => r.kind === target.vault_kind && r.scope_key === target.vault_scope)
-      : dbSourceSlot;
+      : slot;
     if (!row?.has_secret) return true;
     //  이미 차 있던 칸을 다시 묻는 건 **교체** 요청이다(토큰 재발급). 값이 있다는 것만으로 닫으면 그 칸은 영영 안 뜬다 —
     //   요청 뒤에 채워졌을 때만 끝난 일로 본다. 시각을 모르면 종전처럼 «차 있으면 끝» 으로 읽는다.

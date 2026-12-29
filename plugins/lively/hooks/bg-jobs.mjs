@@ -39,7 +39,9 @@
 //
 //  증분: 대화 기록은 덧붙이기만 한다(Claude Code 의 jsonl). 읽은 끝(size)과 열린·닫힌 id 를 플래그 디렉터리에 두고 새로 붙은 바이트만
 //   읽는다. 경로가 다르거나 파일이 줄었으면 처음부터 다시 읽는다(같은 경로가 더 큰 다른 내용으로 바뀌는 일은 덧붙이기 규약상 없다고 본다).
-//  알려진 한계(둘 다 «화면을 믿는» 안전한 쪽이다): 상한(MAX_SCAN_BYTES)을 넘는 첫 읽기는 포기한다(null — 훅은 턴 끝의 길목이다).
+//  알려진 한계(둘 다 «화면을 믿는» 안전한 쪽이다): 상한(MAX_SCAN_BYTES)을 넘는 첫 읽기는 포기한다(null — 훅은 턴 끝의 길목이다). 상한은 다른 컴퓨터로
+//   옮길 수 있는 대화의 크기와 같다(#6706 — agent-runtime/talk-log.ts). 옮겨 간 컴퓨터에서는 처음부터 읽는데, 거기서 «모른다» 고 하면 서버는 도는
+//   일이 있을지 모른다고 보고 다시 옮겨 주지 않는다. 313MB 를 처음 읽는 데 2초(2026-12-24 맥미니)이고, 다음 턴부터는 덧붙은 만큼만 읽는다.
 //   이어 열기(resume)로 옛 기록이 새 파일에 복사되면, 옛 프로세스와 함께 죽은 작업은 끝남 줄 없이 열린 채로 남는다.
 //   플래그 없이 백그라운드로 도는 에이전트(fork 등)는 띄움 문구로만 알아본다 — 그 문구가 바뀌면 못 막는다(도구 이름이 바뀌어도 같다).
 import { openSync, readSync, closeSync, statSync, readFileSync, writeFileSync, mkdirSync, readdirSync, readlinkSync, realpathSync, existsSync } from "node:fs";
@@ -60,7 +62,7 @@ const NOTICE = "<task-notification>";
 //  뒤의 셋은 «띄우라고 부른 도구» 와 그 오류 결과를 보려는 것이다(띄움 문구를 못 알아본 경우를 «모른다» 로 돌리려고).
 const HINTS = ["in background with ID", "moved to the background", "Async agent launched", "Monitor started", NOTICE, "Successfully stopped task", "Successfully killed shell",
   '"run_in_background":true', '"name":"Monitor"', '"is_error":true', '"backgroundTaskId":'];
-export const MAX_SCAN_BYTES = 96 * 1024 * 1024;
+export const MAX_SCAN_BYTES = 1024 * 1024 * 1024;
 const CHUNK = 4 * 1024 * 1024;
 const MAX_IDS = 4000;
 

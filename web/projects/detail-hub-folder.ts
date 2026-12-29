@@ -21,6 +21,7 @@ import { UP_CONFIRM, authDownload, upControl, upDirSupported, upDropZone, upPrec
 import { pjvPopover } from './popover.js';
 import { type CtxRow, type Fill, SEP, btn, copyRow, emptyNote, footText, hubCtx, hubCtxSurface, hubIcon } from './detail-hub-kit.js';
 import { recentFiles, splitDirs } from './detail-hub-model.js';
+import { touchOnly, touchText } from '../lib/touch-only.js';
 
 // 프로젝트별 «보고 있는 폴더»·«고른 파일» — 다시 그려도 남는다.
 type Nav = { path: string; picked: string; sort: 'recent' | 'name' | 'size' };
@@ -95,7 +96,7 @@ function previewStage(pid: number, B: string, f: Picked): { node: HTMLElement; s
       node.classList.add('k-' + k.kind);
       node.replaceChildren(...(out.tools.length ? [el('div', { class: 'pjh-fprev-tools' }, ...out.tools)] : []), el('div', { class: 'pjh-fprev-body' }, out.body));
     } catch (_) {
-      if (node.isConnected) node.replaceChildren(msg('미리보기를 불러오지 못했습니다 — 「열기」 로 확인하세요.'));
+      if (node.isConnected) node.replaceChildren(msg('미리보기를 불러오지 못했습니다. [열기]를 눌러 확인하세요.'));
     }
   };
   const start = (): void => {
@@ -137,14 +138,13 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
   const itemRows = (it: { name: string; type: string; size?: number }, rel: string, goDir: (rel: string) => void, after: () => void): Array<CtxRow | null> => {
     const isDir = it.type === 'dir';
     return [
-      { label: isDir ? '폴더 열기' : '열기', icon: isDir ? 'folder' : 'open', run: () => { if (isDir) goDir(rel); else openFile(rel, it.name); } },
+      { label: '열기', icon: isDir ? 'folder' : 'open', run: () => { if (isDir) goDir(rel); else openFile(rel, it.name); } },
       isDir ? null : { label: '내려받기', icon: 'download', run: () => download(rel, it.name) },
       SEP,
-      o.shareBase ? { label: '공유 링크 복사', icon: 'link', run: () => shareLink(rel, isDir) } : null,
-      copyRow('이름 복사', it.name),
+      { label: '이름 바꾸기', icon: 'pen', run: () => renameEntry(pid, rel, it.name, isDir, after, B) },
+      o.shareBase ? { label: '링크 복사', icon: 'link', run: () => shareLink(rel, isDir) } : null,
       copyRow('경로 복사', rel),
       SEP,
-      { label: '이름 바꾸기', icon: 'pen', run: () => renameEntry(pid, rel, it.name, isDir, after, B) },
       { label: '삭제', icon: 'trash', danger: true, run: () => { void deleteEntry(pid, rel, it.name, isDir, after, B); } },
     ];
   };
@@ -219,8 +219,9 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
           el('div', {}, el('b', { text: '두 번' }), ' 누르면 파일이 열리고 폴더로 들어갑니다'),
           el('div', {}, el('b', { text: '오른쪽 단추' }), ' 로 이름 바꾸기 · 옮기기 · 삭제 · 공유 링크')),
         acts(o.shareBase && st.cwd ? sbtn('이 폴더 공유 링크', 'link', () => shareLink(st.cwd, true)) : null));
-      hubCtx(side, name, '지금 폴더', () => [copyRow('경로 복사', st.cwd || '/'), o.shareBase && st.cwd ? { label: '공유 링크 복사', icon: 'link', run: () => shareLink(st.cwd, true) } : null]);
+      hubCtx(side, name, '지금 폴더', () => [o.shareBase && st.cwd ? { label: '링크 복사', icon: 'link', run: () => shareLink(st.cwd, true) } : null, copyRow('경로 복사', st.cwd || '/')]);
     }
+    side.classList.toggle('now', !st.selected.length);
     side.replaceChildren(...kids.filter(Boolean));
     if (starter) starter();
   };
@@ -252,11 +253,11 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
           const total = (v.files as any[]).reduce((a, x) => a + (Number(x.size) || 0), 0);
           const here = st.cwd ? '«' + (st.cwd.split('/').pop() || '') + '»' : '맨 위';
           footTxt.textContent = ctx.narrow ? here + ' · 파일 ' + v.files.length + ' · 폴더 ' + v.dirs.length
-            : here + ' · 파일 ' + v.files.length + ' · 폴더 ' + v.dirs.length + ' · ' + fmtSize(total) + (st.selected.length ? ' — ' + st.selected.length + '개 고름' : ' — 한 번 누르면 고르고, 두 번 누르면 엽니다');
+            : here + ' · 파일 ' + v.files.length + ' · 폴더 ' + v.dirs.length + ' · ' + fmtSize(total) + (st.selected.length ? ' — ' + st.selected.length + '개 고름' : '. 한 번 누르면 고르고, 두 번 누르면 엽니다');
         },
         extraRows: (x, many) => [
-          o.shareBase && many.length === 1 ? { label: '공유 링크 복사', run: () => shareLink(x.path, x.type === 'dir') } : null,
-          many.length === 1 ? { label: '경로 복사', run: copyRow('경로 복사', x.path).run } : null,
+          o.shareBase && many.length === 1 ? { label: '링크 복사', icon: 'link', run: () => shareLink(x.path, x.type === 'dir') } : null,
+          many.length === 1 ? copyRow('경로 복사', x.path) : null,
         ].filter(Boolean) as CtxRow[],
       });
       //  폴더로 들어가기 — 부품의 경로 줄·두 번 누르기와 같은 길을 밖에서 부른다: 그 폴더의 낱장을 두 번 누른 것과 같다.
@@ -320,16 +321,16 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
     upToast(r);
     refresh();
   }
-  const dropBox = (wide = false): HTMLElement => el('div', { class: 'pjh-drop' + (wide ? ' wide' : '') }, hubIcon('up', 14), el('span', { text: wide ? '파일을 여기에 끌어다 놓기' : '끌어다 놓기' }));
+  const dropBox = (wide = false): HTMLElement => el('div', { class: 'pjh-drop' + (wide ? ' wide' : ''), style: touchOnly() ? 'display:none' : null }, hubIcon('up', 14), el('span', { text: wide ? '파일을 여기에 끌어다 놓기' : '끌어다 놓기' }));
   const makeFolder = async (name: string): Promise<boolean> => {
     try { await api(B + pid + '/folder?path=' + enc(relOf(name)), { method: 'POST' }); toast('폴더를 만들었습니다'); return true; }
-    catch (err: any) { toast('폴더 만들기 실패 — ' + (err && err.message || err), true); return false; }
+    catch (err: any) { toast('폴더를 만들지 못했습니다. ' + (err && err.message || err), true); return false; }
   };
   const mkdirBtn = (): HTMLElement => {
     const b = btn('＋ 폴더', 'btn-ghost');
     b.onclick = (e) => {
       e.stopPropagation();
-      const inp = el('input', { type: 'text', class: 'pjh-search-in', placeholder: '새 폴더 이름 (Enter)', maxlength: '80' }) as HTMLInputElement;
+      const inp = el('input', { type: 'text', class: 'pjh-search-in', enterkeyhint: 'done', placeholder: touchText('새 폴더 이름', '새 폴더 이름을 적고 Enter'), maxlength: '80' }) as HTMLInputElement;
       const menu = el('div', { class: 'pjv-menu pjh-pop' }, el('div', { class: 'pjh-pop-h', text: '새 폴더' }), inp);
       const close = pjvPopover(b, menu);
       setTimeout(() => inp.focus(), 0);
@@ -357,7 +358,7 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
     //  #5630 — 격자 위젯은 바닥 줄이 없다. 올리기 · 새 폴더는 머리의 아이콘 둘(어느 크기든 같은 자리). 끌어다 놓기는 카드 전체가 받는다.
     if (!f.modal) {
       const mk = mkdirBtn(); mk.className = 'pjh-hbtn'; mk.title = '새 폴더'; mk.setAttribute('aria-label', '새 폴더'); mk.replaceChildren(hubIcon('folderPlus', 15));
-      const upIc = el('button', { class: 'pjh-hbtn', type: 'button', title: '파일 올리기 — 카드에 끌어다 놓아도 돼요', 'aria-label': '파일 올리기', onclick: (e: Event) => { e.stopPropagation(); up.btn.click(); } }, hubIcon('up', 15));
+      const upIc = el('button', { class: 'pjh-hbtn', type: 'button', title: '파일 올리기. 카드에 끌어다 놓아도 됩니다', 'aria-label': '파일 올리기', onclick: (e: Event) => { e.stopPropagation(); up.btn.click(); } }, hubIcon('up', 15));
       acts.querySelectorAll('.pjh-hbtn').forEach((n) => n.remove());   // 폴더를 옮겨 다시 그릴 때 겹치지 않게
       acts.prepend(mk, upIc);
     }
@@ -368,12 +369,12 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
     //  빈 자리 우클릭 — 새 폴더 · 올리기 · 크게 열기. 새 폴더는 곁칸처럼 먼저 만들고 그 자리에서 이름을 묻는다.
     hubCtxSurface(card, () => [
       { label: '새 폴더', icon: 'folder', run: () => { const nm = freeName(new Set(items.map((x) => String(x.name))), '새 폴더'); void makeFolder(nm).then((ok) => { if (!ok) return; refresh(); renameEntry(pid, relOf(nm), nm, true, refresh, B); }); } },
-      { label: '파일 올리기…', icon: 'upload', run: () => (up.fileIn as HTMLInputElement).click() },
-      upDirSupported() ? { label: '폴더째 올리기…', icon: 'upload', run: () => (up.dirIn as HTMLInputElement).click() } : null,
+      { label: '파일 올리기', icon: 'upload', run: () => (up.fileIn as HTMLInputElement).click() },
+      upDirSupported() ? { label: '폴더 올리기', icon: 'upload', run: () => (up.dirIn as HTMLInputElement).click() } : null,
       nav.path ? { label: '위 폴더로', icon: 'chevL', run: () => goDir(dirOf(nav.path)) } : null,
       SEP,
       { label: '크게 열기', icon: 'window', run: open },
-      nav.path && o.shareBase ? { label: '이 폴더 공유 링크 복사', icon: 'link', run: () => shareLink(nav.path, true) } : null,
+      nav.path && o.shareBase ? { label: '링크 복사', icon: 'link', run: () => shareLink(nav.path, true) } : null,
     ], '공유 폴더 · ' + here);
 
     const frow = (it: Entry, short = false): HTMLElement => {
@@ -417,13 +418,13 @@ export const fillFolder: Fill = (ctx, f, body, foot, sub, acts) => {
     };
 
     if (!rootItems.length && !nav.path) {
-      body.append(emptyNote('아직 올린 파일이 없습니다 — 여기에 끌어다 놓거나 업로드하세요.'), dropBox(true), progBox);
+      body.append(emptyNote(touchText('아직 올린 파일이 없습니다. [업로드]를 눌러 파일을 올리세요.', '아직 올린 파일이 없습니다. 여기에 끌어다 놓거나 업로드하세요.')), dropBox(true), progBox);
       foot.append(footText('맨 위'), up.btn, up.fileIn, up.dirIn, btn('폴더 열기', 'btn-ghost', open));
       return;
     }
 
     // 끌어다 놓기 낱장(격자의 마지막 자리) — 누르면 업로드 고르기(바닥의 [업로드] 와 같은 문). 한 줄 높이의 바닥은 [폴더 열기] 만(시안).
-    const dropCard = (): HTMLElement => el('div', { class: 'pjh-fc drop', title: '파일을 끌어다 놓거나 눌러서 고르기', onclick: () => up.btn.click() }, hubIcon('up', 14), el('span', { text: '끌어다 놓기' }));
+    const dropCard = (): HTMLElement => el('div', { class: 'pjh-fc drop', title: '파일을 끌어다 놓거나 눌러서 고르기', onclick: () => up.btn.click() }, hubIcon('up', 14), el('span', { text: touchText('파일 고르기', '끌어다 놓기') }));
     if (w <= 1 && h <= 1) {
       const list = el('div', { class: 'pjh-frl short' });   // 1×1: 한 줄짜리 줄 셋(32px) + 끌어다 놓기 34px = 138px 안
       for (const it of recentFiles(items as any[], 3) as Entry[]) list.append(frow(it, true));

@@ -38,7 +38,7 @@ export async function prepareMemberSeat(d: SeatPrepDeps, o: { retry?: boolean; s
 }
 
 export const SEAT_WAIT_MS = 25_000;
-const PREPARING_MSG = "이 서버에서 쓰실 개인 계정을 아직 준비하고 있어요(처음 한 번만) — 잠시 뒤 다시 눌러 주세요.";
+const PREPARING_MSG = "로그인에 필요한 개인 계정을 서버에 만들고 있습니다. 처음 한 번만 만듭니다. 몇 분 뒤 다시 시도하세요.";
 
 /** start — 계정이 다 만들어질 때까지 기다린다(waitMs 까지 — 넘으면 409). 격리 박스에서 끝내 없으면 503(다시 시도할 수 있다). */
 export async function awaitMemberSeat(d: SeatPrepDeps, o: { waitMs?: number } = {}): Promise<void> {
@@ -62,6 +62,6 @@ export async function awaitMemberSeat(d: SeatPrepDeps, o: { waitMs?: number } = 
   const st = await d.state();
   if (st === "preparing") throw new HttpError(409, PREPARING_MSG);
   if (st === "absent" || st === "failed") {
-    throw new HttpError(503, "이 서버에서 쓸 개인 계정을 만들지 못했어요 — 잠시 뒤 다시 시도해 주세요. 계속 안 되면 관리자에게 알려 주세요.");
+    throw new HttpError(503, "로그인에 필요한 개인 계정을 서버에 만들지 못했습니다. 다시 시도하세요. 계속 안 되면 관리자에게 알리세요.");
   }
 }

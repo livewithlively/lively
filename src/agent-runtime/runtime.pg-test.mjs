@@ -42,7 +42,7 @@ function world(share = null) {
   };
   w.rt = createRuntime({
     policy: () => w.policy, messenger: (s) => (s === "slack" || s === "lively" ? w.messenger : null), executor: w.exec, account: async (q) => { w.asked.push(q); const a = typeof w.account === "function" ? w.account(q) : w.account; return { use: a.account, ...a }; },
-    isManager: async (_db, m) => m === "boss", stopped: (x) => { w.stops.push(x); }, later: (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); }, now: () => w.now ?? Date.now(),
+    isManager: async (_db, m) => m === "boss", get places() { return w.places; }, stopped: (x) => { w.stops.push(x); }, later: (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); }, now: () => w.now ?? Date.now(),
   });
   w.drain = async () => { while (w.quick.length) await w.quick.shift()(); };
   w.send = async (kind, payload, o = {}) => {
@@ -538,6 +538,7 @@ const T = {
   async "K1 받고 곧바로 죽어도 정비가 띄운다"() { const w = world(); const r = await w.say("해 줘", { hold: true }); w.quick.length = 0; const v = world(w); await v.rt.sweep(); await v.drain(); return [w.exec.of(r.runId).length === 1 && w.kinds(r.runId)[0] === "accepted", w.kinds(r.runId)]; },
   async "K2 끝났다는 알림을 놓쳐도 정비가 맞춘다 — 한 번만"() { const { w, id } = await running(); w.exec.end(w.ref(id), { status: "done", text: "답" }); const v = world(w); await v.rt.sweep(); await v.drain(); await v.rt.sweep(); await v.drain(); return [w.kinds(id).filter((k) => k === "completed").length === 1 && w.last(id).payload.text === "답" && w.policy.closed.includes(id), w.kinds(id)]; },
   async "K3 실행하던 곳이 사라졌으면 다시 띄우지 않고 알린다"() { const { w, id } = await running(); w.exec.lose(w.ref(id)); await w.rt.sweep(); await w.drain(); const e = w.last(id); return [e.kind === "failed" && e.payload.code === "executor_lost" && w.exec.of(id).length === 1, e]; },
+  async "K3-1 사라진 실행을 여기서 잇지 못했어도, 그사이 다른 쪽이 옮기고 있으면 실패로 끝내지 않는다"() { const { w, id } = await running(); let seen = 0; w.places = { next: async () => null, leaving: async () => ++seen > 1, strand: async () => false }; w.exec.lose(w.ref(id)); await w.rt.segmentEnded(w.ref(id)); await w.drain(); const r = await w.run(id); return [seen === 2 && !r.ended_at && !w.kinds(id).includes("failed"), [seen, r.state, w.kinds(id)]]; },
   async "K4 답을 저장하고 보내기 전에 죽어도 답은 나간다"() { const { w, id } = await running(); w.exec.end(w.ref(id), { status: "done", text: "답" }); await w.rt.segmentEnded(w.ref(id)); w.quick.length = 0; const v = world(w); await v.rt.sweep(); await v.drain(); return [w.last(id).kind === "completed" && w.policy.closed.includes(id), w.kinds(id)]; },
   async "K5 답을 고른 뒤 죽어도 이어 간다"() { const { w, id, waitId } = await waiting(); await w.send("choice", { waitId, optionIds: ["a"] }, { hold: true }); w.quick.length = 0; const v = world(w); await v.rt.sweep(); await v.drain(); return [w.exec.of(id).length === 2, w.exec.of(id).length]; },
   async "K6 중단을 받고 죽어도 정비가 실행기에 다시 멈추라고 한다"() { const { w, id } = await running(); await w.send("cancel", {}, { hold: true }); w.quick.length = 0; const v = world(w); await v.rt.sweep(); await v.drain(); return [w.exec.cancelled.includes(w.ref(id)), w.exec.cancelled]; },
@@ -643,14 +644,14 @@ const T = {
   },
   async "J8b ★ 정해 둔 때에 도는 업무가 계정 때문에 시작하지 못하거나 도중에 멈추면 알린다 — 사람이 깨웠거나 답할 자리가 있으면 그 자리에서 말하므로 알리지 않는다"() {
     const no = { ...READY, available: false, code: "login_required", message: "로그인이 풀렸어요.", fix: { who: "account_owner", text: "다시 로그인해 주세요." } };
-    const w = world(); w.account = { account: AUTO(), use: null, availability: no, expired: ["u9"] }; await w.work(); const start = w.stops.splice(0);
+    const w = world(); w.account = { account: AUTO(), use: null, availability: no, expired: [{ member: "u9", why: "login" }] }; await w.work(); const start = w.stops.splice(0);
     await w.work({ trigger: "manual", actor: U1 }); await w.work({ trigger: "event", reply: w.at() }); await w.say("해 줘"); const quiet = w.stops.splice(0);
     //  도는 중에 한도가 찼다 — 남은 계정이 있으면 이어 가고(알리지 않는다), 없으면 알린다.
     w.account = pool("s1", "s2"); const r = await w.work(); await w.end(r.runId, blocked("s1")); const moved = w.stops.splice(0); await w.end(r.runId, blocked("s2")); const mid = w.stops.splice(0);
     //  시작했다가 띄울 때 보니 계정이 없다 · 계정이 아니라 다른 까닭으로 실패했다.
     w.account = pool("s1"); const late = await w.work({ hold: true }); w.account = { account: AUTO(), use: null, availability: no, expired: [] }; await w.drain(); const gone = w.stops.splice(0);
     w.account = pool("s1"); const other = await w.work(); await w.end(other.runId, { status: "failed", code: "timeout", message: "시간이 지났어요" }); const fine = w.stops.splice(0);
-    return [J(start) === J([{ agentKey: "liv", title: "하루 점검", asker: null, code: "login_required", message: "로그인이 풀렸어요.", fix: "다시 로그인해 주세요.", expired: ["u9"] }]) && quiet.length === 0 && moved.length === 0
+    return [J(start) === J([{ agentKey: "liv", title: "하루 점검", asker: null, code: "login_required", message: "로그인이 풀렸어요.", fix: "다시 로그인해 주세요.", expired: [{ member: "u9", why: "login" }] }]) && quiet.length === 0 && moved.length === 0
       && mid.length === 1 && mid[0].code === "limit_reached" && mid[0].message === "모두 찼어요" && mid[0].title === "하루 점검" && gone.length === 1 && gone[0].code === "login_required" && fine.length === 0 && late.status === "accepted", { start, quiet, moved, mid, gone, fine }];
   },
   async "J9 신원 모듈이 없거나 · 다른 워크스페이스거나 · 입력이 틀리면 거절한다"() {

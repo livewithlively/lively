@@ -19,15 +19,15 @@
 //
 //  모양(#6694, 원준 2026-12-22 — 이미지를 눌러도 볼 수 없고 칩이 보기 싫다) — 이름만 적힌 알약 대신 **내용이 보이는 타일**이다.
 //   · 이미지 = 정사각 썸네일. 고른 파일에서 바로 그리므로(objectURL) 다 올라가기 전에도 보이고, 누르면 크게 뜬다(lib/image-viewer.ts).
-//   · 그 밖의 파일 = 아이콘 · 이름 · 종류와 크기.
+//   · 그 밖의 파일 = 아이콘 · 이름 · 종류와 크기. 누르면 같은 창에 내용이 뜬다(PDF · 문서 · 표 · 영상 …).
 //   여러 개를 넣으면 한꺼번에 서고, 진행률은 그 타일 위의 고리로 보인다. ✕ 는 올리는 중이면 취소를 겸한다.
 //   타일은 한 번 만들고 고쳐 쓴다 — 진행률이 올 때마다 다시 만들면 이미지가 깜빡이고 누르던 단추가 사라진다.
 //   이름은 글칸에 넣지 않는다 — 보낼 때 지시 끝에 «첨부한 자료» 로 붙는다(tail).
 import { apiUrl, el, toast } from '../core.js';
-import { openImages } from '../lib/image-viewer.js';
+import { openViewer } from '../lib/image-viewer.js';
 import { fmtSize } from '../projects/files-format.js';
 import { authUploadProgress, upDropZone, upIsAbort } from '../projects/files-upload.js';
-import { attachName, pnIcon } from './panes-kit.js';
+import { attachName, authHeaders, pnIcon } from './panes-kit.js';
 
 // 서버 상한과 같은 값(terminal-files.ts·project-routes.ts MAX_UPLOAD = 1GB) — 서버까지 갔다 413 으로 돌아오기 전에 거른다.
 const MAX_ATTACH = 1024 * 1024 * 1024;
@@ -37,7 +37,8 @@ const VIEWABLE = /^image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)$/i;
 // ref = 서버가 준 **노드 무관 좌표**(`personal:<멤버>/<rel>` · `project:<id>/<rel>`). 지시문에 싣는 값이다.
 //  abs = 서버가 준 절대경로 — 타일 툴팁 표시용(게이트웨이 좌표라 세션이 다른 기계면 존재하지 않는다).
 //  pct = 올린 비율(null = 다 올렸다) · url = 썸네일 주소(그릴 수 있는 이미지일 때만 — 뺄 때 놓아 준다).
-interface Att { name: string; ref: string; abs: string; pct: number | null; ctl: AbortController | null; url: string; tile: HTMLElement; paint(): void }
+//  at = 올린 주소 — 앱이 쥔 파일(external)의 미리보기를 여기서 받는다.
+interface Att { name: string; file: Picked; at: string; ref: string; abs: string; pct: number | null; ctl: AbortController | null; url: string; tile: HTMLElement; paint(): void }
 
 // 붙이는 것 — 이 문서가 쥔 File, 또는 앱이 쥐고 있어 이름 · 크기만 아는 것(#6565 휴대폰 공유 시트 · 파일 카드로 보인다).
 type Picked = File | { size: number; type?: string };
@@ -87,25 +88,32 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
   }
 
   function view(a: Att, opener: HTMLElement): void {
-    const shown = items.filter((x) => x.url);
-    openImages(shown.map((x) => ({ src: x.url, name: x.name })), shown.indexOf(a), opener);
+    openViewer(items.map((x) => (x.url ? { name: x.name, src: x.url } : { name: x.name, size: x.file.size, read: () => read(x) })), items.indexOf(a), opener);
   }
 
-  function fileCard(f: Picked, name: string): HTMLElement {
-    const ext = (/\.([^.]{1,8})$/.exec(name) || [])[1];
-    return el('span', { class: 'att-file' },
+  /** 첨부의 내용 — 이 문서가 쥔 파일은 그대로(올리는 중에도), 앱이 쥔 것은 다 올라간 뒤 올린 자리에서 받는다. */
+  async function read(a: Att): Promise<Response> {
+    if (a.file instanceof Blob) return new Response(a.file);
+    if (a.pct != null) throw new Error('아직 올리는 중이에요. 다 올라가면 볼 수 있어요.');
+    return fetch(a.at, { headers: authHeaders() });
+  }
+
+  function fileCard(a: Att): HTMLElement {
+    const ext = (/\.([^.]{1,8})$/.exec(a.name) || [])[1];
+    const card: HTMLElement = el('button', { class: 'att-file', type: 'button', 'aria-label': '미리보기: ' + a.name, onclick: () => view(a, card) },
       el('span', { class: 'att-ic' }, pnIcon('doc', 'pn-i')),
       el('span', { class: 'att-tx' },
-        el('span', { class: 'att-n', text: name }),
-        el('span', { class: 'att-m', text: (ext ? ext.toUpperCase() + ' · ' : '') + fmtSize(f.size) })));
+        el('span', { class: 'att-n', text: a.name }),
+        el('span', { class: 'att-m', text: (ext ? ext.toUpperCase() + ' · ' : '') + fmtSize(a.file.size) })));
+    return card;
   }
 
   function add(f: Picked, name: string): Att {
     const ring = el('span', { class: 'att-ring', role: 'progressbar', 'aria-label': name + ' 올리는 중', 'aria-valuemin': '0', 'aria-valuemax': '100' });
-    const x = el('button', { class: 'att-x', type: 'button', text: '✕' });
+    const x = el('button', { class: 'att-x', type: 'button', glyph: '✕' });
     const tile = el('span', { class: 'att-tile' }, ring, x);
     const a: Att = {
-      name, ref: '', abs: '', pct: 0, ctl: new AbortController(), url: f instanceof Blob && VIEWABLE.test(f.type) ? URL.createObjectURL(f) : '', tile,
+      name, file: f, at: '', ref: '', abs: '', pct: 0, ctl: new AbortController(), url: f instanceof Blob && VIEWABLE.test(f.type) ? URL.createObjectURL(f) : '', tile,
       paint() {
         const busy = a.pct != null;
         const pct = String(Math.floor(a.pct || 0));
@@ -123,17 +131,17 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
     };
     if (a.url) {
       const img = el('img', { class: 'att-img', alt: '', draggable: 'false' }) as HTMLImageElement;
-      const open = el('button', { class: 'att-open', type: 'button', 'aria-label': '크게 보기 — ' + name, onclick: () => view(a, open) }, img);
+      const open = el('button', { class: 'att-open', type: 'button', 'aria-label': '크게 보기: ' + name, onclick: () => view(a, open) }, img);
       //  못 그리는 파일(깨졌다 · 형식이 다르다)이면 파일 카드로 바꾼다 — 깨진 그림을 두지 않는다.
       img.onerror = () => {
         if (items.indexOf(a) < 0) return;
         URL.revokeObjectURL(a.url); a.url = '';
-        tile.classList.remove('img'); open.replaceWith(fileCard(f, name));
+        tile.classList.remove('img'); open.replaceWith(fileCard(a));
       };
       img.src = a.url;
       tile.classList.add('img');
       tile.prepend(open);
-    } else tile.prepend(fileCard(f, name));
+    } else tile.prepend(fileCard(a));
     a.paint();
     items.push(a);
     chips.append(tile);
@@ -156,7 +164,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
     // 먼저 전부 세운다 — 붙여넣거나 놓은 그 순간 모두 보인다. 올리기는 하나씩.
     const batch: Array<[Att, File]> = [];
     for (const f of files) {
-      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} — 파일이 너무 커요(상한 1GB). 나눠서 올려주세요.`, true); continue; }
+      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} 파일이 너무 큽니다. 한 번에 1GB까지 올릴 수 있습니다. 나눠서 올려 주세요.`, true); continue; }
       batch.push([add(f, attachName(f, items.map((a) => a.name))), f]);
     }
     for (const [a, f] of batch) {
@@ -177,21 +185,21 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
         opts.onChanged?.();                   // 프로젝트 자료 칸이 같은 화면에 있으면 바로 보이게
       } catch (e: any) {
         drop(a);
-        if (!upIsAbort(e)) toast(nm + ' 올리기 실패 — ' + (e && e.message ? e.message : e), true);
+        if (!upIsAbort(e)) toast(nm + ' 파일을 올리지 못했습니다. ' + (e && e.message ? e.message : e), true);
       }
     }
     if (ok && !opts.dead?.()) {
       // 자료가 된 파일은 그 사실을 말한다(#1881) — 라이블리가 읽고 정리해 두는 대상임을 올린 순간 알린다.
       const n = srcCount; srcCount = 0;
-      toast(n > 0 ? `올렸어요 — 자료함에 ${n}건 담았고, 라이블리가 읽어 둡니다. 이 세션에 시킬 때도 함께 넘어갑니다.`
-        : (opts.projectId() > 0 ? '자료에 올렸어요 — 이 세션에 시킬 때 함께 넘어갑니다.' : '올렸어요 — 이 세션에 시킬 때 함께 넘어갑니다.'));
+      toast(n > 0 ? `${n}건을 자료함에 저장했습니다. 이 세션에 시키는 일에도 함께 전달됩니다.`
+        : (opts.projectId() > 0 ? '자료에 올렸습니다. 이 세션에 시킬 때 함께 전달됩니다.' : '올렸습니다. 이 세션에 시킬 때 함께 전달됩니다.'));
     }
   }
 
   const fileIn = el('input', { type: 'file', multiple: '', hidden: true, 'aria-hidden': 'true', tabindex: '-1' }) as HTMLInputElement;
   fileIn.addEventListener('change', () => { void attachFiles(Array.from(fileIn.files || [])); fileIn.value = ''; });
   const btn = el('button', { class: 'v2-launch-att', type: 'button', title: '파일 첨부', 'aria-label': '파일 첨부', onclick: () => fileIn.click() },
-    el('span', { 'aria-hidden': 'true', text: '＋' }));
+    el('span', { 'aria-hidden': 'true', glyph: '＋' }));
 
   return {
     chips, btn, fileIn,
@@ -223,10 +231,11 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
     clear() { for (const a of [...items]) { a.ctl?.abort(); drop(a); } },
     external(f, io) {
       if (btn.inert) return null;
-      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} — 파일이 너무 커요(상한 1GB). 나눠서 올려주세요.`, true); return null; }
+      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} 파일이 너무 큽니다. 한 번에 1GB까지 올릴 수 있습니다. 나눠서 올려 주세요.`, true); return null; }
       const a = add(f, attachName({ name: f.name, type: f.type || '' }, items.map((x) => x.name)));
       a.ctl?.signal.addEventListener('abort', () => io.cancel(), { once: true });
-      io.start(urlFor(a.name));
+      a.at = urlFor(a.name);
+      io.start(a.at);
       const live = (): boolean => items.indexOf(a) >= 0 && a.pct != null;   // ✕ 로 이미 뺐거나 끝난 것은 건드리지 않는다
       return {
         progress(pct) { if (live()) { a.pct = Math.max(0, Math.min(100, pct)); a.paint(); } },
@@ -241,7 +250,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
         fail(msg) {
           if (!live()) return;
           drop(a);
-          toast(a.name + ' 올리기 실패 — ' + msg, true);
+          toast(a.name + ' 파일을 올리지 못했습니다. ' + msg, true);
         },
       };
     },

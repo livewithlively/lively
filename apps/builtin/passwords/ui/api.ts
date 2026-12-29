@@ -15,8 +15,8 @@ export interface BrowserVault {
   sign: (a: Record<string, unknown>) => Promise<{ ok: boolean; sig?: string; key_id?: string; error?: string }>;
   fill?: (a: Record<string, unknown>) => Promise<any>;
   //  이 컴퓨터에만 두는 개인 로그인(새 앱부터) — 있고 없음이 능력 선언이다.
-  save?: (a: { id?: number; member: string; title?: string; message?: string; hosts?: string[] }) => Promise<LocalSaveResult>;
-  edit?: (a: { item: string; member: string }) => Promise<LocalSaveResult>;
+  save?: (a: { id?: number; member: string; title?: string; message?: string; hosts?: string[]; icon?: string }) => Promise<LocalSaveResult>;
+  edit?: (a: { item: string; member: string; icon?: string }) => Promise<LocalSaveResult>;
   local?: (a: { member: string; drop?: string[] }) => Promise<{ ok: boolean; items?: Array<{ meta: LocalMeta; sig: string }>; error?: string }>;
   remove?: (a: { item: string; member: string }) => Promise<{ ok: boolean; removed?: boolean; declined?: boolean; error?: string }>;
   policy?: (a: { item: string; member: string; ai_policy: string }) => Promise<LocalSaveResult>;

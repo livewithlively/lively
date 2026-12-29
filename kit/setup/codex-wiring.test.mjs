@@ -225,9 +225,10 @@ let toml = install();
   const { harness } = await import(pathToFileURL(join(KIT, "hooks", "harness-registry.mjs")).href);
   const caps = harness("codex").runnerCapMs || {};
   const runnerT = (ev) => (hookEntries(toml).find((e) => runnerEventOf(e) === ev) || {}).timeout;
-  const capMiss = ["UserPromptSubmit", "SessionStart"].filter((ev) => Number(runnerT(ev)) * 1000 !== caps[ev]);
+  //  #6706 — 도구 앞의 훅도 같다. 바깥 동작을 막는 문이 이 상한 안에서 답해야 한다. 끊기면 막지 못한다.
+  const capMiss = ["UserPromptSubmit", "SessionStart", "PreToolUse"].filter((ev) => Number(runnerT(ev)) * 1000 !== caps[ev]);
   capMiss.length === 0
-    ? ok(`⑨e 러너 상한(UserPromptSubmit ${runnerT("UserPromptSubmit")}s · SessionStart ${runnerT("SessionStart")}s) = harness-registry codex.runnerCapMs`)
+    ? ok(`⑨e 러너 상한(UserPromptSubmit ${runnerT("UserPromptSubmit")}s · SessionStart ${runnerT("SessionStart")}s · PreToolUse ${runnerT("PreToolUse")}s) = harness-registry codex.runnerCapMs`)
     : bad("⑨e 러너 상한 ↔ runnerCapMs", `어긋남=${capMiss.join(",")} toml=${JSON.stringify(capMiss.map(runnerT))} caps=${JSON.stringify(caps)}`);
   // #1884 — lively-local(로컬 조작 MCP) 도 codex 에 심는다(stdio 경로일 때 — 이 번들은 CLI 동봉이라 stdio).
   /\[mcp_servers\.lively-local\]\s*\ncommand = "[^"]+"\s*\nargs = \["mcp-local"\]/.test(toml)

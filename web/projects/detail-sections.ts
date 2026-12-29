@@ -35,7 +35,7 @@ function openProjectSettings(id, p, reload, meId, base) {
     let ready = false; let timer: any = null; let field: any;
     const doSave = async () => {
       try { await postFn(); dirty = true; toast(savedMsg); }
-      catch (e) { toast(savedMsg.replace('저장됨', '저장 실패') + ' — ' + e.message, true); }
+      catch (e) { toast(savedMsg.replace('저장했습니다.', '저장하지 못했습니다. ') + e.message, true); }
     };
     field = compactPicker(label, makePicker, Object.assign({}, opts, { onChange: () => {
       if (!ready) { ready = true; return; }          // 로드 완료 시 첫 onChange = 현재값 반영일 뿐, 저장 아님
@@ -53,17 +53,17 @@ function openProjectSettings(id, p, reload, meId, base) {
       inheritedCat
         ? el('span', { class: 'ps-cat-chip', text: (inheritedCat.name || inheritedCat.key) })
         : el('span', { class: 'ps-cat-none', text: '미분류' }),
-      el('span', { class: 'ps-cat-inherit-hint', text: '소속 리스트에서 상속 — 리스트 설정에서 변경' })));
+      el('span', { class: 'ps-cat-inherit-hint', text: '소속 리스트의 카테고리를 그대로 씁니다. 리스트 설정에서 바꿀 수 있습니다' })));
   const repoField = autoField('관련 레포',
     (onChange) => repoPicker((p.repos) || [], { onChange }),
     { emptyText: '선택 안 함' },
     () => api(B + id + '/repos', { method: 'POST', body: JSON.stringify({ repos: repoField.getSelected() }) }),
-    '관련 레포 저장됨');
+    '관련 저장소를 저장했습니다.');
   const memberField = autoField('팀원',
     (onChange) => memberPicker(((p.members) || []).map((m) => m.member_id), { onChange }),
     { emptyText: '나만 참여', avatars: true, maxChips: 6 },
     () => api(B + id + '/members', { method: 'POST', body: JSON.stringify({ members: memberField.getSelected() }) }),
-    '팀원 저장됨');
+    '팀원을 저장했습니다.');
 
   // 어떤 경로로 닫히든(닫기·배경·Esc) dirty 면 상세 재렌더 — overlayBox 는 콜백이 없어 back 분리를 감지.
   if (typeof MutationObserver !== 'undefined') {
@@ -74,7 +74,7 @@ function openProjectSettings(id, p, reload, meId, base) {
   back.querySelector('.proj-settings').append(
     el('section', { class: 'ps-block' },
       el('h3', { class: 'ps-block-title', text: '분류 · 연결' }),
-      el('p', { class: 'ps-block-hint', text: '바꾸면 바로 저장돼요. (이름·설명은 프로젝트 화면에서 제목/본문을 눌러 바로 고칠 수 있어요.)' }),
+      el('p', { class: 'ps-block-hint', text: '바꾸면 바로 저장됩니다. (이름·설명은 프로젝트 화면에서 제목/본문을 눌러 바로 고칠 수 있습니다.)' }),
       el('div', { class: 'ps-meta' }, catRow, repoField.row, memberField.row)),
     projectRulesBlock(id),
     // (필요/산출 지식 블록은 본문 아래 '지식 흐름' 섹션 projectKnowledgeSection 으로 이관 — #245.)
@@ -89,7 +89,7 @@ function openProjectSettings(id, p, reload, meId, base) {
 function projectDangerBlock(id, p, meId, back) {
   // #3778 — 삭제 = 휴지통으로 보내기(새 셸 사이드바·프로젝트 정보 창과 같은 길). 태스크·팀원·연결은 그대로 남고 휴지통에서 통째로 복원된다.
   //  종전엔 `/delete`(하드 삭제)였고 문구는 «영구 삭제·되돌릴 수 없음» 이었다.
-  const delBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: '휴지통으로 보내기' });
+  const delBtn = el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: '휴지통으로' });
   delBtn.onclick = async () => {
     delBtn.disabled = true;
     const sent = await trashProjectFlow({ id: Number(id), name: String(p.name || '') });
@@ -99,7 +99,7 @@ function projectDangerBlock(id, p, meId, back) {
   };
   return el('section', { class: 'ps-block' },
     el('h3', { class: 'ps-block-title', text: '프로젝트 삭제' }),
-    el('p', { class: 'ps-block-hint', text: '프로젝트와 그 안의 내 세션이 함께 휴지통으로 갑니다. 휴지통에서 [복원]하면 태스크·팀원·연결까지 그대로 돌아오고, 완전히 지우는 건 휴지통 안에서만 할 수 있어요.' }),
+    el('p', { class: 'ps-block-hint', text: '프로젝트와 그 안의 내 세션이 함께 휴지통으로 갑니다. 휴지통에서 [복원]하면 태스크, 팀원, 연결까지 그대로 돌아오고, 완전히 지우는 일은 휴지통 안에서만 할 수 있습니다.' }),
     el('div', { class: 'ps-rules-actions' }, delBtn));
 }
 
@@ -125,12 +125,12 @@ function projectRulesBlock(id) {
       await api(url, { method: 'POST', body: JSON.stringify({ rules: ta.value }) });
       status.textContent = '저장됨 · 다음 세션부터 적용'; toast('프로젝트 규칙을 저장했습니다');
     }
-    catch (e) { status.textContent = ''; toast('저장 실패 — ' + e.message, true); }
+    catch (e) { status.textContent = ''; toast('저장하지 못했습니다. ' + e.message, true); }
     saveBtn.disabled = false;
   };
   return el('section', { class: 'ps-block' },
     el('h3', { class: 'ps-block-title', text: '프로젝트 규칙' }),
-    el('p', { class: 'ps-block-hint', text: '이 프로젝트에서 터미널 세션을 열면, 여기 적은 규칙이 그 AI에게 자동으로 주입됩니다. (프로젝트 폴더의 AGENTS.md 규칙 영역으로 저장)' }),
+    el('p', { class: 'ps-block-hint', text: '이 프로젝트에서 세션을 열면 AI가 여기 적은 규칙을 읽고 따릅니다.' }),
     ta,
     el('div', { class: 'ps-rules-actions' }, saveBtn, status));
 }
@@ -208,8 +208,8 @@ function projectTimelineSection(id, members, base) {
     el('div', { class: 'card-head' }, el('h3', { text: '작업 타임라인' })),
     el('p', { class: 'proj-tl-note' },
       el('span', { class: 'proj-tl-note-ic', text: 'ⓘ' }),
-      el('span', {}, '여기엔 ', el('b', { text: '이 프로젝트에 연결된 작업' }),
-        '이 모여요 — 이 프로젝트의 터미널 세션에서 AI와 함께 진행했거나, 이 프로젝트로 직접 기록된 작업입니다(다른 프로젝트의 작업은 섞이지 않아요). ',
+      el('span', {}, el('b', { text: '이 프로젝트에 연결된 작업' }),
+        '이 여기에 표시됩니다. 이 프로젝트의 터미널 세션에서 AI와 함께 진행했거나, 이 프로젝트로 직접 기록한 작업입니다. 다른 프로젝트의 작업은 나오지 않습니다. ',
         el('b', { text: '확실하게 진행이 된 일을 위주로' }),
         ' 프로젝트 진행의 큰 맥락을 확인하는 용도로 사용해주세요.')),
     chipsBar, body);
@@ -247,7 +247,7 @@ function projectTimelineSection(id, members, base) {
     body.replaceChildren(list);
     if (acts.length > LIMIT) {
       const rest = acts.slice(LIMIT);
-      const moreBtn = el('button', { class: 'btn btn-ghost btn-sm proj-tl-more', text: '＋ ' + rest.length + '개 더 보기' });
+      const moreBtn = el('button', { class: 'btn btn-ghost btn-sm proj-tl-more', glyph: ['＋', rest.length + '개 더 보기'] });
       moreBtn.onclick = () => { for (const a of rest) list.append(actRow(a)); moreBtn.remove(); };
       body.append(moreBtn);
     }

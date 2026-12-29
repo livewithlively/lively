@@ -23,6 +23,19 @@ export type RouteState =
 export interface RouteIn {
   kind: RouteKind; state: RouteState; ai_app?: string; connection_only?: boolean; provider?: 'chatgpt'; ai_collect?: true; needs?: 'claude_login' | 'chatgpt_login';
   off_reason?: 'blocked' | 'unknown' | 'member'; stalled?: true; ai_connect_url?: string;
+  /** (#6921) 토큰 길이 reconnect 인 까닭 — 앱이 거절함 · 아직 확인하지 못함. token_note 는 서버가 준 한 문장(무엇을 어떻게). */
+  token_check?: TokenCheckIn; token_note?: string;
+}
+export type TokenCheckIn = 'rejected' | 'unchecked';
+/** 저장했지만 연결로 세지 않는 토큰의 말과 단추 — 목록 · 상세 · 온보딩 · [나] 창이 같은 말을 쓴다. */
+export const TOKEN_CHECK_WORD: Readonly<Record<TokenCheckIn, { word: string; button: string }>> = {
+  rejected: { word: '토큰을 다시 입력해 주세요', button: '토큰 다시 넣기' },
+  unchecked: { word: '아직 확인하지 못했어요', button: '다시 확인' },
+};
+/** 토큰 칸의 meta(서버 credentials/token-check.ts 가 적는다)에서 — 연결로 세는 토큰이면 null. */
+export function tokenCheckOf(meta: unknown): TokenCheckIn | null {
+  const st = (meta as { token_check?: { state?: unknown } } | null | undefined)?.token_check?.state;
+  return st === 'rejected' || st === 'unchecked' ? st : null;
 }
 
 export interface RegistrationIn {
@@ -45,6 +58,10 @@ export interface ConnectAppIn {
   recommended: number | null;
   blocked_before: number[] | null;
   registration?: RegistrationIn | null;
+  /** (#5999 결정 4) 이 사람이 «AI 가 내 계정으로 직접 사용» 을 켜 두었나 — 없으면 켜짐. */
+  tools_on?: boolean;
+  /** (#6921) AI 가 직접 쓰려면 허용이 한 번 더 필요한 앱(노션 · 리니어)의 그 허용 — 없거나 null 이면 따로 할 것이 없다. */
+  direct_use?: { server: string; connected: boolean; tools: number } | null;
   error?: string;
 }
 
@@ -59,6 +76,8 @@ export interface RowView {
   bucket: RowBucket;
   /** 연결은 끝났고 사용자가 수집을 켤 수 있다. */
   collectionOff?: true;
+  /** (#6921) 토큰은 저장돼 있지만 앱이 거절했거나 아직 확인하지 못했다. */
+  tokenCheck?: TokenCheckIn;
   /** 권하는 길보다 앞의 막힌 길 — 한 줄(없으면 null). «더 좋은 길이 왜 아닌가» 를 말한다. */
   blockedNote: string | null;
 }
@@ -88,8 +107,8 @@ export function routeSoonNote(r: RouteIn): string | null {
   if (r.connection_only || routeCollects(r) || r.state === 'off') return null;
   const ai = aiBrand(r);
   return r.state === 'connected'
-    ? `${ai} 로 모으기는 준비 중이에요 — 연결은 돼 있고, 수집은 아직 시작되지 않아요.`
-    : `${ai} 로 모으기는 준비 중이에요 — 연결은 지금 해 둘 수 있어요.`;
+    ? `${ai}로 자료를 모으는 기능은 준비 중입니다. 연결은 돼 있지만 수집은 아직 시작되지 않습니다.`
+    : `${ai}로 자료를 모으는 기능은 준비 중입니다. 연결은 지금 해 둘 수 있습니다.`;
 }
 
 // ── (#5999 · 2026-12-14) 내가 끄는 `ai` 길 — 윤상민 «클로드로 연결돼 있는데 해제 왜 못하냐» ──────────────────────
@@ -134,29 +153,29 @@ export function readSlackOff(raw: unknown): SlackOff | null {
   if (o.scope !== 'team' && o.scope !== 'mine' && o.scope !== 'none') return null;
   return { scope: o.scope, left: o.left === 'others' || o.left === 'bot' ? o.left : null, others: typeof o.others === 'number' && o.others > 0 ? Math.floor(o.others) : 0 };
 }
-const slackLeft = (p: SlackOff): string => (p.left === 'others' ? `다른 구성원 ${p.others || 1}명의 연결은 그대로예요. 켜 둔 팀 수집도 계속돼요.`
-  : p.left === 'bot' ? '워크스페이스의 슬랙 수집은 계속돼요. 멈추려면 워크스페이스 관리자가 연결을 끊어야 해요.' : '');
+const slackLeft = (p: SlackOff): string => (p.left === 'others' ? `다른 구성원 ${p.others || 1}명의 연결은 그대로입니다. 켜 둔 팀 수집도 계속됩니다.`
+  : p.left === 'bot' ? '워크스페이스의 슬랙 수집은 계속됩니다. 멈추려면 워크스페이스 관리자가 연결을 끊어야 합니다.' : '');
 /** 끊기 전 확인 창의 글 — 무엇이 멈추고 무엇이 남는지. */
 export function slackOffConfirm(p: SlackOff): { title: string; message: string; lines: string[]; confirmText: string } {
   return {
     title: p.scope === 'team' ? '슬랙 연결을 끊을까요?' : '내 슬랙 연결을 끊을까요?', confirmText: '연결 끊기',
-    message: p.scope === 'team' ? '이 워크스페이스에서 슬랙 자료를 더 가져오지 않고, 저장해 둔 슬랙 연결을 지워요.' : '저장해 둔 내 슬랙 로그인을 지워요. AI가 내 계정으로 슬랙을 쓰지 않고, 내 로그인으로 하던 자료 가져오기도 멈춰요.',
-    lines: [slackLeft(p), '이미 가져온 자료는 자료함에 남아요. 다시 연결한 뒤 [자료 가져오기]를 켜면 이어서 가져와요.', '슬랙에서 리브와 나누는 대화는 그대로예요.'].filter(Boolean),
+    message: p.scope === 'team' ? '이 워크스페이스에서 슬랙 자료를 더 가져오지 않고, 저장해 둔 슬랙 연결을 지웁니다.' : '저장해 둔 내 슬랙 로그인을 지웁니다. AI가 내 계정으로 슬랙을 쓰지 않고, 내 로그인으로 하던 자료 가져오기도 멈춥니다.',
+    lines: [slackLeft(p), '이미 가져온 자료는 자료함에 남습니다. 다시 연결한 뒤 [자료 가져오기]를 켜면 계속 가져옵니다.', '슬랙에서 리브와 나누는 대화는 그대로입니다.'].filter(Boolean),
   };
 }
 /** 앱 상세의 [연결 지우기] 옆 한 줄 — 범위마다 멈추는 것이 다르다. */
 export function slackOffDetail(p: SlackOff): string {
   return p.scope === 'team' ? '연결을 지우면 이 워크스페이스의 슬랙 자료 가져오기가 멈추고, 이미 가져온 자료는 자료함에 남습니다.'
-    : ['연결을 지우면 내 로그인으로 하던 직접 사용과 자료 가져오기가 멈춰요.', slackLeft(p), '이미 가져온 자료는 자료함에 남아요.'].filter(Boolean).join(' ');
+    : ['연결을 지우면 내 로그인으로 하던 직접 사용과 자료 가져오기가 멈춥니다.', slackLeft(p), '이미 가져온 자료는 자료함에 남습니다.'].filter(Boolean).join(' ');
 }
 /** 끊은 뒤의 알림 한 줄. */
 export function slackOffToast(p: SlackOff): string {
-  return p.scope === 'team' ? '슬랙 연결을 끊었어요. 이미 가져온 자료는 남아 있어요.' : ['내 슬랙 연결을 끊었어요.', slackLeft(p)].filter(Boolean).join(' ');
+  return p.scope === 'team' ? '슬랙 연결을 끊었습니다. 이미 가져온 자료는 남아 있습니다.' : ['내 슬랙 연결을 끊었습니다.', slackLeft(p)].filter(Boolean).join(' ');
 }
 /** 끊을 것이 없는데 슬랙이 이어져 있을 때 — 단추 자리에 둘 까닭. 할 말이 없으면 null. */
 export function slackOffNote(p: SlackOff): string | null {
-  return p.scope !== 'none' ? null : p.left === 'others' ? `다른 구성원 ${p.others || 1}명이 연결해 두었어요. 내가 끊을 연결은 없어요.`
-    : p.left === 'bot' ? '워크스페이스의 슬랙 수집이 켜져 있어요. 워크스페이스 관리자가 끊을 수 있어요.' : null;
+  return p.scope !== 'none' ? null : p.left === 'others' ? `다른 구성원 ${p.others || 1}명이 연결해 두었습니다. 내가 끊을 연결은 없습니다.`
+    : p.left === 'bot' ? '워크스페이스의 슬랙 수집이 켜져 있습니다. 워크스페이스 관리자가 끊을 수 있습니다.' : null;
 }
 /** 여럿을 한국어로 잇는다 — «Claude» · «Claude 와 ChatGPT». */
 function andList(xs: string[]): string {
@@ -178,9 +197,9 @@ export function aiOffConfirm(label: string, routes: ReadonlyArray<Pick<RouteIn, 
   const ai = andList(brands);
   const collects = routes.some((r) => routeCollects(r));
   return {
-    title: collects ? `${label}${eulReul(label)} ${ai} 로 모으는 것을 끌까요?` : `${label}${eulReul(label)} ${ai} 로 잇는 것을 끌까요?`,
-    message: collects ? `앞으로 내 ${ai} 계정으로 ${label} 자료를 모으지 않아요.` : `앞으로 라이블리가 내 ${ai} 계정의 ${label} 연결을 쓰지 않아요.`,
-    note: `이미 모은 자료는 남아요. ${ai} 안의 ${label} 연결은 그대로예요 — 그것까지 끊으려면 ${ai} 설정에서 해제해 주세요.`,
+    title: collects ? `${label}${eulReul(label)} ${ai}로 모으는 것을 끌까요?` : `${label}${eulReul(label)} ${ai}로 연결하는 것을 끌까요?`,
+    message: collects ? `앞으로 내 ${ai} 계정으로 ${label} 자료를 모으지 않습니다.` : `앞으로 라이블리가 내 ${ai} 계정의 ${label} 연결을 쓰지 않습니다.`,
+    note: `이미 모은 자료는 남습니다. ${ai} 안의 ${label} 연결도 그대로입니다. 그 연결까지 끊으려면 ${ai} 설정에서 해제해 주세요.`,
     confirmText: '끄기',
   };
 }
@@ -188,21 +207,21 @@ export function aiOffConfirm(label: string, routes: ReadonlyArray<Pick<RouteIn, 
 export function aiOffToast(label: string, routes: ReadonlyArray<Pick<RouteIn, 'kind' | 'provider'>>, on: boolean): string {
   const ai = andList([...new Set(routes.map((r) => aiBrand(r)))]);
   if (routes.every(r => !routeCollects(r))) return on
-    ? `${ai}의 ${label} 연결을 다시 켰어요. 자동 수집은 시작되지 않아요.`
-    : `라이블리에서 ${label} 연결을 껐어요. ${ai}의 연결은 그대로예요.`;
-  return on ? `다시 켰어요 — 내 ${ai} 계정으로 ${label} 자료를 이어서 모아요.` : `껐어요 — 내 ${ai} 계정으로 ${label} 자료를 모으지 않아요. 이미 모은 자료는 남아요.`;
+    ? `${ai}의 ${label} 연결을 다시 켰습니다. 자동 수집은 시작되지 않습니다.`
+    : `라이블리에서 ${label} 연결을 껐습니다. ${ai}의 연결은 그대로입니다.`;
+  return on ? `다시 켰습니다. 내 ${ai} 계정으로 ${label} 자료를 계속 모읍니다.` : `껐습니다. 내 ${ai} 계정으로 ${label} 자료를 모으지 않습니다. 이미 모은 자료는 남습니다.`;
 }
 /** 꺼진 `ai` 길의 목록 한 줄(권하는 길이 그 길일 때) — 까닭마다 다른 말. */
 function offRow(r: RouteIn): Omit<RowView, 'blockedNote'> {
-  if (r.off_reason === 'member') return { word: '내가 꺼 둔 길이에요 — 다시 켜면 이어서 모아요', button: '다시 켜기', bucket: 'soon' };
-  return { word: r.off_reason === 'unknown' ? '지금 확인하지 못했어요 — 잠시 뒤 다시 열어 주세요' : '이 워크스페이스는 이 길을 쓰지 않아요', button: null, bucket: 'soon' };
+  if (r.off_reason === 'member') return { word: '꺼 둔 연결 방법입니다. 다시 켜면 계속 모읍니다', button: '다시 켜기', bucket: 'soon' };
+  return { word: r.off_reason === 'unknown' ? '지금 확인하지 못했습니다. 잠시 뒤 다시 열어 주세요' : '이 워크스페이스는 이 연결 방법을 쓰지 않습니다', button: null, bucket: 'soon' };
 }
 /** 꺼진 `ai` 길의 상세 한 마디 — 까닭마다 다른 말. «이 워크스페이스는 … 쓰지 않아요» 는 관리자가 끈 길에만 맞다. */
 function offStateText(r: RouteIn, label: string): string {
   if (r.off_reason === 'member') {
-    return routeCollects(r) ? `내가 꺼 둔 길이에요. 내 ${aiBrand(r)} 계정으로 ${aiName(r, label)} 자료를 모으지 않아요.` : '내가 꺼 둔 길이에요.';
+    return routeCollects(r) ? `꺼 둔 연결 방법입니다. 내 ${aiBrand(r)} 계정으로 ${aiName(r, label)} 자료를 모으지 않습니다.` : '꺼 둔 연결 방법입니다.';
   }
-  return r.off_reason === 'unknown' ? '이 길의 설정을 지금 확인하지 못했어요. 잠시 뒤 다시 열어 주세요.' : '이 워크스페이스는 관리자 설정으로 이 길을 쓰지 않아요.';
+  return r.off_reason === 'unknown' ? '이 연결 방법의 설정을 확인하지 못했습니다. 잠시 뒤 다시 열어 주세요.' : '이 워크스페이스는 관리자 설정으로 이 연결 방법을 쓰지 않습니다.';
 }
 
 /**
@@ -212,8 +231,8 @@ function offStateText(r: RouteIn, label: string): string {
 const CONNECTION_ONLY_COPY: Readonly<Record<string, { name: string; claude: string; chatgpt: string }>> = {
   dropbox: {
     name: 'Dropbox',
-    claude: 'Claude 에 드롭박스를 연결해 두면 Claude 가 내 드롭박스 파일을 찾아 읽을 수 있어요.',
-    chatgpt: 'ChatGPT 의 Dropbox 앱으로 내 드롭박스 파일을 찾아 읽을 수 있어요.',
+    claude: 'Claude에 드롭박스를 연결해 두면 Claude가 내 드롭박스 파일을 찾아 읽을 수 있습니다.',
+    chatgpt: 'ChatGPT의 Dropbox 앱으로 내 드롭박스 파일을 찾아 읽을 수 있습니다.',
   },
 };
 function connectionOnlyCopy(r: Pick<RouteIn, 'ai_app'>): { name: string; claude: string; chatgpt: string } | null {
@@ -234,14 +253,14 @@ function aiName(r: RouteIn, label: string): string {
 
 /** 막힌 길 한 마디 — 그 길이 왜 지금 안 되는가. */
 export function blockedWord(r: RouteIn, appReady: boolean | null): string | null {
-  if (r.kind === 'app' && r.state === 'preparing') return '라이블리 앱은 라이블리가 준비하고 있어요';
-  if (r.kind === 'app' && r.state === 'ask_admin') return appReady === false ? '라이블리 앱은 관리자가 먼저 등록해야 해요' : '라이블리 앱은 관리자가 수집을 켜야 해요';
+  if (r.kind === 'app' && r.state === 'preparing') return '라이블리 앱은 라이블리가 준비하고 있습니다';
+  if (r.kind === 'app' && r.state === 'ask_admin') return appReady === false ? '라이블리 앱은 관리자가 먼저 등록해야 합니다' : '라이블리 앱은 관리자가 수집을 켜야 합니다';
   if (r.kind === 'ai' && r.state === 'off') {
     const name = `${routeName(r)}${isChatgptRoute(r) ? '은' : '는'}`;
-    if (r.off_reason === 'member') return `${name} 내가 꺼 두었어요`;
-    return r.off_reason === 'unknown' ? `${name} 지금 확인하지 못했어요` : `${name} 이 워크스페이스에서 쓰지 않아요`;
+    if (r.off_reason === 'member') return `${name} 내가 꺼 두었습니다`;
+    return r.off_reason === 'unknown' ? `${name} 지금 확인하지 못했습니다` : `${name} 이 워크스페이스에서 쓰지 않습니다`;
   }
-  if (r.state === 'ask_admin') return `${ROUTE_NAME[r.kind]}은 관리자가 수집을 켜야 해요`;
+  if (r.state === 'ask_admin') return `${ROUTE_NAME[r.kind]} 수집은 관리자가 켜야 합니다`;
   return null;
 }
 
@@ -254,7 +273,7 @@ export function blockedWord(r: RouteIn, appReady: boolean | null): string | null
  */
 export function rowView(a: ConnectAppIn): RowView {
   const routes = Array.isArray(a.routes) ? a.routes : null;
-  if (a.error || !routes) return { word: '상태를 불러오지 못했어요', button: null, bucket: 'err', blockedNote: null };
+  if (a.error || !routes) return { word: '상태를 불러오지 못했습니다', button: null, bucket: 'err', blockedNote: null };
   const base = rowOfRecommended(a, routes);
   const mine = routes.filter((x) => memberOffRoute(x));
   if (base.bucket !== 'soon' || base.linked || !mine.length) return base.row;
@@ -266,7 +285,7 @@ export function rowView(a: ConnectAppIn): RowView {
   //  «다시 켜면 이어서 모아요» 는 모을 수 있는 길을 껐을 때만 참이다 — 아직 모으지 못하는 길(ChatGPT)만 껐으면 그 말을 뺀다(chatgptRowView 와 같은 말).
   return mine.some((x) => routeCollects(x))
     ? { blockedNote, ...offRow({ kind: 'ai', state: 'off', off_reason: 'member' } as RouteIn) }
-    : { blockedNote, word: '내가 꺼 둔 길이에요', button: '다시 켜기', bucket: 'soon' };
+    : { blockedNote, word: '꺼 둔 연결 방법입니다', button: '다시 켜기', bucket: 'soon' };
 }
 
 /** 권하는 길 하나의 줄. linked — 그 길로 이미 이어져 있다(«연결됨 — 수집은 관리자가 켜요» 는 묶음이 soon 이어도 이어진 것이다). */
@@ -279,7 +298,7 @@ function rowOfRecommended(a: ConnectAppIn, routes: RouteIn[]): { row: RowView; b
 }
 
 function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowView {
-  if (!r) return { word: '연결할 길이 없어요', button: null, bucket: 'soon', blockedNote: null };
+  if (!r) return { word: '연결할 방법이 없습니다', button: null, bucket: 'soon', blockedNote: null };
   const blockedNote = (a.blocked_before || [])
     .map((j) => routes[j]).filter((x): x is RouteIn => !!x)
     .map((x) => blockedWord(x, a.app_ready)).filter((x): x is string => !!x)
@@ -290,7 +309,7 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
   switch (r.state) {
     case 'collecting':
       //  (#5040) 수집기는 켜져 있는데 자동 수집이 멈췄으면 «모으는 중» 이 거짓이다 — 셀프호스트에서 이틀 동안 그렇게 보였다.
-      if (r.stalled) return { blockedNote, word: '자동 수집이 멈췄어요 — 원인을 보고 다시 켜 주세요', button: '원인 보기', bucket: 'half' };
+      if (r.stalled) return { blockedNote, word: '자동 수집이 멈췄습니다. 원인을 확인하고 다시 켜 주세요', button: '원인 보기', bucket: 'half' };
       return { blockedNote, word: `${name}${r.kind === 'ai' ? '로' : '으로'} 모으는 중`, button: null, bucket: 'on' };
     case 'connected':
       //  (#6539) 라이블리 앱 길도 «연결됨» 일 수 있다(모으지 않는 구글 캘린더 줄) — 받침에 맞춰 «앱으로» 라 쓴다.
@@ -298,20 +317,21 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
     case 'set_scope':
       return { blockedNote, word: '연결됨 · 수집 꺼짐', button: '수집 설정', bucket: 'half', collectionOff: true };
     case 'reconnect':
-      return { blockedNote, word: `${name} — 다시 로그인이 필요해요`, button: '다시 연결', bucket: 'half' };
+      if (r.token_check) return { blockedNote, ...TOKEN_CHECK_WORD[r.token_check], bucket: 'half', tokenCheck: r.token_check };
+      return { blockedNote, word: `${name}: 다시 로그인해야 합니다`, button: '다시 연결', bucket: 'half' };
     case 'register': {
       const min = a.registration?.minutes;
-      return { blockedNote, word: `라이블리 앱 등록부터 해요${min ? `(약 ${min}분)` : ''}`, button: '앱 등록', bucket: 'off' };
+      return { blockedNote, word: `라이블리 앱 등록부터 합니다${min ? `(약 ${min}분)` : ''}`, button: '앱 등록', bucket: 'off' };
     }
     case 'connect':
-      if (r.kind === 'app') return { blockedNote, word: '아직 연결 전 — 계정으로 한 번 허용하면 돼요', button: '연결', bucket: 'off' };
-      if (r.kind === 'token') return { blockedNote, word: '아직 연결 전 — 개인 토큰으로 연결해요', button: '토큰 넣기', bucket: 'off' };
-      if (r.needs === 'claude_login') return { blockedNote, word: 'Claude 로그인부터 하면 모을 수 있어요', button: 'Claude 로그인', bucket: 'off' };
-      return { blockedNote, word: 'Claude 에 연결해 둔 앱으로 모을 수 있어요', button: 'Claude 로 연결', bucket: 'off' };
+      if (r.kind === 'app') return { blockedNote, word: '아직 연결하지 않았습니다. 계정으로 한 번 허용하면 됩니다', button: '연결', bucket: 'off' };
+      if (r.kind === 'token') return { blockedNote, word: '아직 연결하지 않았습니다. 개인 토큰으로 연결합니다', button: '토큰 넣기', bucket: 'off' };
+      if (r.needs === 'claude_login') return { blockedNote, word: 'Claude 로그인부터 하면 모을 수 있습니다', button: 'Claude 로그인', bucket: 'off' };
+      return { blockedNote, word: 'Claude에 연결해 둔 앱으로 모을 수 있습니다', button: 'Claude로 연결', bucket: 'off' };
     case 'ask_admin':
-      return { blockedNote, word: r.kind === 'app' && a.app_ready === false ? '관리자가 라이블리 앱을 먼저 등록해야 해요' : '연결됨 — 수집은 관리자가 켜요', button: null, bucket: 'soon' };
+      return { blockedNote, word: r.kind === 'app' && a.app_ready === false ? '관리자가 라이블리 앱을 먼저 등록해야 합니다' : '연결됨. 수집은 관리자가 켭니다', button: null, bucket: 'soon' };
     case 'preparing':
-      return { blockedNote, word: '라이블리가 준비하고 있어요', button: null, bucket: 'soon' };
+      return { blockedNote, word: '라이블리가 준비하고 있습니다', button: null, bucket: 'soon' };
     case 'off':
       return { blockedNote, ...offRow(r) };
   }
@@ -319,8 +339,8 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
 
 /** (#6533) ChatGPT 계정으로 모으는 것 — 사람에게 보이는 이름(구글의 길이 모으는 것은 지메일이다)과 무엇을 모으는지. 서버 COLLECT_APPS.chatgpt 의 앱과 같다. */
 const CHATGPT_WHAT: Readonly<Record<string, { name: string; blurb: string }>> = {
-  gmail: { name: '지메일', blurb: '지메일에서 내 메일함을 모아요.' },
-  slack: { name: '슬랙', blurb: '슬랙에서 내가 볼 수 있는 대화 가운데 고른 곳을 모아요.' },
+  gmail: { name: '지메일', blurb: '지메일에서 내 메일함을 모읍니다.' },
+  slack: { name: '슬랙', blurb: '슬랙에서 내가 볼 수 있는 대화 가운데 고른 곳을 모읍니다.' },
 };
 export function chatgptWhat(r: Pick<RouteIn, 'ai_app'>, label = ''): string {
   return (r.ai_app && Object.prototype.hasOwnProperty.call(CHATGPT_WHAT, r.ai_app) ? CHATGPT_WHAT[r.ai_app]!.name : '') || label;
@@ -329,15 +349,15 @@ export function chatgptWhat(r: Pick<RouteIn, 'ai_app'>, label = ''): string {
 /** (#5999) ChatGPT 길의 목록 한 줄 — Claude 길과 같은 자리의 말을 ChatGPT 이름으로. 모으지 못하는 동안에는 «모으기는 준비 중» 을 붙인다. */
 function connectionRowView(r: RouteIn): Omit<RowView, 'blockedNote'> {
   const ai = aiBrand(r);
-  const soon = r.connection_only || routeCollects(r) ? '' : ' — 모으기는 준비 중이에요';
+  const soon = r.connection_only || routeCollects(r) ? '' : ': 자료 모으기는 준비 중입니다';
   switch (r.state) {
-    case 'collecting': return { word: [`${ai} 로`, chatgptWhat(r), '모으는 중'].filter(Boolean).join(' '), button: null, bucket: 'on' };
-    case 'connected': return { word: `${ai} 로 연결됨${soon}`, button: null, bucket: 'on' };
-    case 'reconnect': return { word: `${ai} — 다시 로그인이 필요해요`, button: '다시 연결', bucket: 'half' };
-    case 'off': return r.off_reason === 'member' ? { word: '내가 꺼 둔 길이에요', button: '다시 켜기', bucket: 'soon' } : offRow(r);
+    case 'collecting': return { word: [`${ai}로`, chatgptWhat(r), '모으는 중'].filter(Boolean).join(' '), button: null, bucket: 'on' };
+    case 'connected': return { word: `${ai}로 연결됨${soon}`, button: null, bucket: 'on' };
+    case 'reconnect': return { word: `${ai}: 다시 로그인해야 합니다`, button: '다시 연결', bucket: 'half' };
+    case 'off': return r.off_reason === 'member' ? { word: '꺼 둔 연결 방법입니다', button: '다시 켜기', bucket: 'soon' } : offRow(r);
     default:
-      if (r.needs === 'chatgpt_login') return { word: `${ai} 로그인부터 하면 연결할 수 있어요`, button: `${ai} 로그인`, bucket: 'off' };
-      return { word: `${ai} 에 앱을 연결해 둘 수 있어요${soon}`, button: `${ai} 로 연결`, bucket: 'off' };
+      if (r.needs === 'chatgpt_login') return { word: `${ai} 로그인부터 하면 연결할 수 있습니다`, button: `${ai} 로그인`, bucket: 'off' };
+      return { word: `${ai}에 앱을 연결해 둘 수 있습니다${soon}`, button: `${ai}로 연결`, bucket: 'off' };
   }
 }
 
@@ -352,22 +372,22 @@ const WORKSPACE_LINKED: ReadonlySet<string> = new Set(['notion']);
 export function routeBlurb(r: RouteIn, label: string, app?: string): string {
   if (r.kind === 'app') {
     return app && WORKSPACE_LINKED.has(app)
-      ? `${label}의 공식 연결이에요. 한 사람이 연결하면 워크스페이스가 함께 모아요.`
-      : `${label}의 공식 연결이에요. 내 계정으로 한 번 허용하면 내가 볼 수 있는 것을 모아요. 다른 구성원도 각자 연결하면 그 사람이 보는 것까지 모여요.`;
+      ? `${label}의 공식 연결입니다. 한 사람이 연결하면 워크스페이스가 함께 모읍니다.`
+      : `${label}의 공식 연결입니다. 내 계정으로 한 번 허용하면 내가 볼 수 있는 것을 모읍니다. 다른 구성원도 각자 연결하면 그 사람이 보는 것까지 모입니다.`;
   }
   if (r.connection_only) {
     const own = connectionOnlyCopy(r);
     if (own) return isChatgptRoute(r) ? own.chatgpt : own.claude;
-    if (!isChatgptRoute(r)) return '마이크로소프트 365에 한 번 연결하면 아웃룩과 원드라이브를 함께 쓸 수 있어요.';
+    if (!isChatgptRoute(r)) return '마이크로소프트 365에 한 번 연결하면 아웃룩과 원드라이브를 함께 쓸 수 있습니다.';
     return r.ai_app === 'sharepoint'
-      ? '셰어포인트 앱으로 회사·학교 계정의 원드라이브 파일을 찾아요. 개인 계정은 지원하지 않아요.'
-      : '아웃룩 메일 앱에서 내 메일을 검색하고 읽을 수 있어요.';
+      ? '셰어포인트 앱으로 회사·학교 계정의 원드라이브 파일을 찾습니다. 개인 계정은 지원하지 않습니다.'
+      : '아웃룩 메일 앱에서 내 메일을 검색하고 읽을 수 있습니다.';
   }
   if (isChatgptRoute(r)) return routeCollects(r)
-    ? `내 ${aiBrand(r)} 계정에 연결한 ${CHATGPT_WHAT[r.ai_app ?? '']?.blurb ?? `${aiName(r, label)}에서 자료를 모아요.`}`
-    : `내 ${aiBrand(r)} 계정에 ${aiName(r, label)} 앱을 연결해 두는 길이에요. 내가 볼 수 있는 것만 읽어요.`;
-  if (r.kind === 'ai') return `내가 Claude 에 연결해 둔 ${aiName(r, label)} 커넥터로 모아요. 내가 볼 수 있는 것만 모아요.`;
-  return `${label}에서 만든 토큰으로 연결해요. 그 토큰이 볼 수 있는 것을 모아요.`;
+    ? `내 ${aiBrand(r)} 계정에 연결한 ${CHATGPT_WHAT[r.ai_app ?? '']?.blurb ?? `${aiName(r, label)}에서 자료를 모읍니다.`}`
+    : `내 ${aiBrand(r)} 계정에 ${aiName(r, label)} 앱을 연결하는 방법입니다. 내가 볼 수 있는 것만 읽습니다.`;
+  if (r.kind === 'ai') return `내가 Claude에 연결해 둔 ${aiName(r, label)} 커넥터로 모읍니다. 내가 볼 수 있는 것만 모읍니다.`;
+  return `${label}에서 만든 토큰으로 연결합니다. 그 토큰이 볼 수 있는 것을 모읍니다.`;
 }
 
 /**
@@ -377,11 +397,11 @@ export function routeBlurb(r: RouteIn, label: string, app?: string): string {
 export function connectHeadWord(r: RouteIn): string {
   switch (r.state) {
     case 'collecting': case 'set_scope': case 'connected': return '연결됨';
-    case 'reconnect': return '다시 연결이 필요해요';
-    case 'register': return '앱 등록부터 해요';
-    case 'ask_admin': return '관리자가 먼저 해야 해요';
+    case 'reconnect': return r.token_check ? TOKEN_CHECK_WORD[r.token_check].word : '다시 연결이 필요합니다';
+    case 'register': return '앱 등록부터 합니다';
+    case 'ask_admin': return '관리자가 먼저 해야 합니다';
     case 'preparing': return '준비 중';
-    case 'off': return '쓰지 않아요';
+    case 'off': return '쓰지 않습니다';
     case 'connect': default: return '아직 연결 전';
   }
 }
@@ -395,23 +415,23 @@ export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_
   const L = a.label;
   if (isChatgptRoute(r)) return chatgptStateText(r, L);
   switch (r.state) {
-    case 'collecting': return r.stalled ? '자동 수집이 멈췄어요 — 같은 실패가 이어져 자동으로 껐어요.' : '모으고 있어요.';
-    case 'connected': return `Claude 에 ${aiName(r, L)} 커넥터가 연결돼 있어요.`;
-    case 'set_scope': return '수집이 꺼져 있어요.';
-    case 'reconnect': return r.kind === 'ai' ? `Claude 에서 ${aiName(r, L)} 커넥터에 다시 로그인해야 해요.` : '다시 로그인해야 해요.';
+    case 'collecting': return r.stalled ? '자동 수집이 멈췄습니다. 같은 오류가 반복되어 자동으로 껐습니다.' : '모으고 있습니다.';
+    case 'connected': return `Claude에 ${aiName(r, L)} 커넥터가 연결돼 있습니다.`;
+    case 'set_scope': return '수집이 꺼져 있습니다.';
+    case 'reconnect': return r.token_check ? (r.token_note ?? '') : r.kind === 'ai' ? `Claude에서 ${aiName(r, L)} 커넥터에 다시 로그인해야 합니다.` : '다시 로그인해야 합니다.';
     case 'register': {
       const g = a.registration;
-      return g ? `회사 앱을 라이블리에 한 번 등록하면 연결할 수 있어요 — 약 ${g.minutes}분 걸려요.` : '회사 앱을 라이블리에 한 번 등록하면 연결할 수 있어요.';
+      return g ? `회사 앱을 라이블리에 한 번 등록하면 연결할 수 있습니다. 약 ${g.minutes}분 걸립니다.` : '회사 앱을 라이블리에 한 번 등록하면 연결할 수 있습니다.';
     }
     case 'connect':
-      if (r.kind === 'app') return `${L} 화면에서 [허용]을 한 번 누르면 연결돼요.`;
-      if (r.kind === 'token') return `${L}에서 토큰을 만들어 넣으면 돼요.`;
+      if (r.kind === 'app') return `${L} 화면에서 [허용]을 한 번 누르면 연결됩니다.`;
+      if (r.kind === 'token') return `${L}에서 토큰을 만들어 입력하면 됩니다.`;
       return r.needs === 'claude_login'
-        ? '먼저 라이블리에 Claude 로그인이 필요해요 — 라이블리가 그 로그인으로 Claude 에 연결된 앱을 읽어요.'
-        : `Claude 에서 ${aiName(r, L)} 커넥터를 연결하면 여기서 보여요.`;
+        ? '먼저 라이블리에서 Claude에 로그인해야 합니다. 라이블리가 그 로그인으로 Claude에 연결된 앱을 읽습니다.'
+        : `Claude에서 ${aiName(r, L)} 커넥터를 연결하면 여기서 보입니다.`;
     case 'ask_admin':
-      return r.kind === 'app' && a.app_ready === false ? '관리자가 먼저 앱을 등록해야 해요.' : '연결은 됐어요. 수집을 켜는 건 관리자가 해요.';
-    case 'preparing': return '라이블리가 준비하고 있어요. 준비를 마치면 여기서 바로 연결할 수 있어요.';
+      return r.kind === 'app' && a.app_ready === false ? '관리자가 먼저 앱을 등록해야 합니다.' : '연결했습니다. 수집은 관리자가 켭니다.';
+    case 'preparing': return '라이블리가 준비하고 있습니다. 준비를 마치면 여기서 바로 연결할 수 있습니다.';
     case 'off': return offStateText(r, L);
   }
 }
@@ -420,14 +440,14 @@ export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_
 function chatgptStateText(r: RouteIn, label: string): string {
   const ai = aiBrand(r), app = aiName(r, label);
   switch (r.state) {
-    case 'collecting': return `${ai} 계정으로 ${chatgptWhat(r, label)} 수집을 켰어요.`;
-    case 'connected': return `${ai} 에 ${app} 앱이 연결돼 있어요.`;
-    case 'reconnect': return `${ai} 에서 ${app} 앱에 다시 로그인해야 해요.`;
+    case 'collecting': return `${ai} 계정으로 ${chatgptWhat(r, label)} 수집을 켰습니다.`;
+    case 'connected': return `${ai}에 ${app} 앱이 연결돼 있습니다.`;
+    case 'reconnect': return `${ai}에서 ${app} 앱에 다시 로그인해야 합니다.`;
     case 'off': return offStateText(r, label);
     default:
       return r.needs === 'chatgpt_login'
-        ? `먼저 라이블리에 ${ai} 로그인이 필요해요 — 라이블리가 그 로그인으로 ${ai} 에 연결된 앱을 읽어요.`
-        : `${ai} 에서 ${app} 앱을 연결하면 여기서 보여요.`;
+        ? `먼저 라이블리에서 ${ai}에 로그인해야 합니다. 라이블리가 그 로그인으로 ${ai}에 연결된 앱을 읽습니다.`
+        : `${ai}에서 ${app} 앱을 연결하면 여기서 보입니다.`;
   }
 }
 
@@ -438,24 +458,24 @@ function chatgptStateText(r: RouteIn, label: string): string {
  */
 export function chatgptScanErrorText(error: string | null | undefined): string {
   switch (String(error || '')) {
-    case 'not-logged-in': return 'ChatGPT 에 로그인돼 있지 않아요 — AI 계정에서 ChatGPT 로그인을 해 주세요.';
-    case 'not-chatgpt-login': case 'api-key-login': return 'ChatGPT 계정이 아니라 API 키로 로그인돼 있어 연결한 앱이 보이지 않아요.';
-    case 'login-expired': return 'ChatGPT 로그인이 만료됐어요 — AI 계정에서 다시 로그인해 주세요.';
-    case 'external-policy': return '그 ChatGPT 워크스페이스가 앱 사용을 막아 두었어요 — ChatGPT 워크스페이스 관리자에게 물어봐 주세요.';
-    case 'no-cli': return '이 자리에 ChatGPT 를 확인할 프로그램이 없어요.';
-    case 'timeout': return '확인하는 데 시간이 너무 오래 걸렸어요.';
-    case 'unconfirmed-empty': return '연결해 둔 앱이 한 번에 모두 보이지 않았어요. 로그인이 풀렸을 수도 있어 한 번 더 확인하면 반영합니다.';
-    default: return '확인하지 못했어요.';
+    case 'not-logged-in': return 'ChatGPT에 로그인되어 있지 않습니다. [AI 계정]에서 ChatGPT에 로그인해 주세요.';
+    case 'not-chatgpt-login': case 'api-key-login': return 'ChatGPT 계정 대신 API 키로 로그인되어 있어 연결한 앱이 보이지 않습니다.';
+    case 'login-expired': return 'ChatGPT 로그인이 만료됐습니다. [AI 계정]에서 다시 로그인해 주세요.';
+    case 'external-policy': return 'ChatGPT 워크스페이스에서 앱 사용을 막아 두었습니다. ChatGPT 워크스페이스 관리자에게 문의해 주세요.';
+    case 'no-cli': return 'ChatGPT 연결을 확인하는 프로그램이 이 컴퓨터에 없습니다.';
+    case 'timeout': return '확인하는 데 시간이 너무 오래 걸렸습니다.';
+    case 'unconfirmed-empty': return '연결한 앱이 한꺼번에 모두 보이지 않습니다. 로그아웃되었을 수 있어, 다시 확인한 뒤에 반영합니다.';
+    default: return '확인하지 못했습니다.';
   }
 }
 /** (#5999) 확인을 건너뛴 사유(skipped) → 사람 말. 건너뛰지 않았거나 모르는 값이면 null. */
 export function chatgptSkipText(skipped: string | null | undefined): string | null {
   switch (String(skipped || '')) {
-    case 'switch-off': return '이 워크스페이스는 아직 ChatGPT 길을 쓰지 않아요.';
-    case 'shared-home': return '이 자리는 여럿이 함께 쓰는 자리라 ChatGPT 연결이 누구 것인지 알 수 없어요 — 확인하지 않았어요.';
-    case 'policy-off': return '이 워크스페이스는 구성원이 AI 계정에 연결한 앱을 쓰지 않아요(관리자 설정).';
-    case 'policy-unknown': return '이 길의 설정을 지금 확인하지 못했어요. 잠시 뒤 다시 눌러 주세요.';
-    case 'recent': return '방금 확인한 값이에요. 잠시 뒤 다시 눌러 주세요.';
+    case 'switch-off': return '이 워크스페이스는 아직 ChatGPT 연결 방법을 쓰지 않습니다.';
+    case 'shared-home': return '여러 사람이 함께 쓰는 컴퓨터라 ChatGPT 연결이 누구의 것인지 알 수 없어 확인하지 않았습니다.';
+    case 'policy-off': return '이 워크스페이스는 구성원이 AI 계정에 연결한 앱을 쓰지 않습니다. 관리자가 정한 설정입니다.';
+    case 'policy-unknown': return '이 연결 방법의 설정을 확인하지 못했습니다. 잠시 뒤 다시 눌러 주세요.';
+    case 'recent': return '방금 확인한 값입니다. 잠시 뒤 다시 눌러 주세요.';
     default: return null;
   }
 }
@@ -515,7 +535,7 @@ export function routeChoiceView(a: Pick<ConnectAppIn, 'route_choice'>): { value:
   return {
     value: c.pref && c.kinds.includes(c.pref) ? c.pref : 'auto',
     options: [
-      { value: 'auto', text: '자동 — 지금 쓸 수 있는 길 중 앞선 것(권장)' },
+      { value: 'auto', text: '자동. 지금 쓸 수 있는 방법 중 권장하는 것을 씁니다' },
       ...c.kinds.map((k) => ({ value: k, text: ROUTE_NAME[k] })),
     ],
   };

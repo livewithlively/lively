@@ -9,7 +9,7 @@
 //   H2 금지 · 필수인 것은 본인이 못 바꾼다(409) · 기본값은 바꾼다   H3 훅 — 같은 규칙 · 짝훅은 못 끈다
 //   H4 시작 문구 — 한 사람에게 끄면 그 사람의 세션 문구에서만 빠진다 · 관리자만 배정한다   H5 도구 — 사람에게 금지하면 도구 목록에서 빠지고 불러도 막힌다 · 화면(REST)은 그대로
 //   H6 없는 자산 · 없는 대상 · 에이전트가 가질 수 없는 도구 · 사람에게 도구 켜기 · 잠긴 스킬 → 거절하고 적지 않는다
-//   H7 실행에 실리는 자산 — 채널: 에이전트의 것만(개인으로 켠 것 X) · 1:1: 합치되 한 번씩 · 이름이 같아도 id 가 다르면 둘 다 · 한쪽의 금지가 이긴다 · 다른 에이전트의 것 X
+//   H7 실행에 실리는 자산 — 채널: 모두의 것과 에이전트의 것(개인으로 켠 것 X) · 다른 조직 사람이 보거나 구성원이 맡기지 않은 일: 에이전트의 것만 · 1:1: 합치되 한 번씩 · 이름이 같아도 id 가 다르면 둘 다 · 한쪽의 금지가 이긴다 · 다른 에이전트의 것 X
 //   H8 규칙을 지우면 종전으로 돌아간다 · 감사가 남는다 · 다른 워크스페이스의 규칙은 닿지 않는다(표의 격리 — access-policy.pg-test 가 잰다)
 import "../../../scripts/test-apps-root.mjs";
 import "../../../scripts/test-tmux-isolation.mjs";
@@ -164,15 +164,24 @@ try {
   // ── H7 ──
   for (const x of await listHarnessRules()) await set(x.asset_kind, x.asset_id, x.subject_kind, x.subject_id, null);
   const ids = async (agent, member) => (await runAssetsOf(agent, member)).filter((a) => /^hr-/.test(a.id)).map((a) => `${a.kind}:${a.id}`);
-  const L = { key: liv.key, isDefault: true }, O = { key: "ops", isDefault: false };
+  const L = liv.key, O = "ops", EVERYONE = ["hook:hr-guard", "hook:hr-hook", "opening:hr-tone", "skill:hr-all", "skill:hr-risky", "skill:hr-twin-a", "skill:hr-twin-b"];
   const inChannel = await ids(L, null), dm = await ids(L, ANA), ops = await ids(O, null);
-  chk("★ H7 채널의 기본 에이전트 — 모두에게 가는 것만. 한 사람에게만 가는 것 · 개인으로 켠 것 · 다른 에이전트의 것은 섞이지 않는다", J(inChannel.sort()) === J(["hook:hr-guard", "hook:hr-hook", "opening:hr-tone", "skill:hr-all", "skill:hr-risky", "skill:hr-twin-a", "skill:hr-twin-b"]), inChannel);
+  chk("★ H7 채널의 에이전트 — 모두에게 가는 것만. 한 사람에게만 가는 것 · 개인으로 켠 것 · 다른 에이전트의 것은 섞이지 않는다", J(inChannel.sort()) === J(EVERYONE), inChannel);
   chk("H7 1:1 — 그 사람의 것이 더해지고 같은 자산은 한 번 · 이름이 같은 둘은 둘 다", dm.includes("skill:hr-ana-only") && new Set(dm).size === dm.length && dm.includes("skill:hr-twin-a") && dm.includes("skill:hr-twin-b"), dm);
-  chk("H7 다른 에이전트 — 자기 것만(종전 그대로)", J(ops) === J(["skill:hr-owned"]), ops);
-  await set("skill", "hr-twin-a", "member", ANA, "forbid"); await set("skill", "hr-all", "agent", liv.key, "forbid"); await set("skill", "hr-all", "agent", "ops", "on"); await set("opening", "hr-tone", "agent", "ops", "on");
+  chk("★ H7 기본 에이전트가 아니어도 같다 — 구성원 모두가 받는 것과 제 것(#6818)", J(ops.sort()) === J([...EVERYONE, "skill:hr-owned"].sort()), ops);
+  //  코덱스는 훅을 부르지 못한다. 모두의 기본값으로 온 훅은 빼고 돌지만, 누군가 짚어 켠 훅(must)이 있으면 실행을 멈춘다 — 1:1 이면 그 사람을 짚어 켠 것도.
+  const musts = async (agent, member) => (await runAssetsOf(agent, member)).filter((a) => a.kind === "hook" && /^hr-/.test(a.id) && a.must).map((a) => a.id).sort(), hookTo = (target_members) => upsertOrgHook({ id: "hr-hook", event: "Stop", harness: "all", source_code: "//", enabled: true, target_members }), must = { none: await musts(L, ANA) };
+  await set("hook", "hr-hook", "member", ANA, "on"); must.rule = [await musts(L, ANA), await musts(L, null), await musts(L, BEN)]; await set("hook", "hr-hook", "member", ANA, null);
+  await hookTo([ANA]); must.target = [await musts(L, ANA), await musts(L, null), await musts(L, BEN)]; await hookTo(null);
+  await setAssetPref("org_hook", "hr-guard", ANA, true); must.pref = [await musts(L, ANA), await musts(L, null), await musts(L, BEN)]; await sql(`DELETE FROM org_asset_pref WHERE member_id = $1 AND target_kind = 'org_hook'`, [ANA]);
+  chk("★ H7 그 사람에게만 가게 한 훅 · 그 사람에게 배정한 훅 · 본인이 켠 훅은 그 사람과의 1:1 에서 꼭 돌아야 하는 것이다 — 모두의 기본값은 아니다", J(must) === J({ none: [], rule: [["hr-hook"], [], []], target: [["hr-hook"], [], []], pref: [["hr-guard"], [], []] }), must);
+  const idsFar = async (agent) => (await runAssetsOf(agent, null, false)).filter((a) => /^hr-/.test(a.id)).map((a) => `${a.kind}:${a.id}`), far = await idsFar(O); await set("skill", "hr-twin-a", "people", "", "on"); await set("skill", "hr-twin-b", "agent", "ops", "on"); const far2 = await idsFar(O); await set("skill", "hr-twin-a", "people", "", null); await set("skill", "hr-twin-b", "agent", "ops", null);
+  chk("★ H7 구성원과 같은 기본값을 쓰지 않는 자리 — 제 것과 이 에이전트에게 배정한 것만이다 · 사람에게 켠 배정을 따르지 않는다", J(far) === J(["skill:hr-owned"]) && J(far2.sort()) === J(["skill:hr-owned", "skill:hr-twin-b"]), [far, far2]);
+  await set("skill", "hr-twin-a", "member", ANA, "forbid"); await set("skill", "hr-all", "agent", liv.key, "forbid"); await set("skill", "hr-all", "agent", "ops", "on"); await set("skill", "hr-ana-only", "agent", "ops", "on"); await set("skill", "hr-twin-a", "agent", "ops", "off"); await set("opening", "hr-tone", "agent", "ops", "forbid");
   const dm2 = await ids(L, ANA), ops2 = await ids(O, null);
   chk("★ H7 충돌 — 사람에게 금지된 것 · 에이전트에게 금지된 것 모두 1:1 에 실리지 않는다", !dm2.includes("skill:hr-twin-a") && !dm2.includes("skill:hr-all") && dm2.includes("skill:hr-twin-b"), dm2);
-  chk("H7 같은 자산을 베끼지 않고 다른 에이전트에도 배정한다", J(ops2.sort()) === J(["opening:hr-tone", "skill:hr-all", "skill:hr-owned"]), ops2);
+  chk("★ H7 에이전트마다 더하고 뺀다 — 몇 사람만 받는 것을 배정하면 실리고 · 끄거나 금지하면 그 에이전트에게서만 빠진다", J(ops2.sort()) === J(["hook:hr-guard", "hook:hr-hook", "skill:hr-all", "skill:hr-ana-only", "skill:hr-owned", "skill:hr-risky", "skill:hr-twin-b"]), ops2);
+  await set("skill", "hr-ana-only", "agent", "ops", null); await set("opening", "hr-tone", "agent", "ops", null);
   await set("skill", "hr-owned", "all", "", "on");
   const leaked = await ids(L, null);
   await set("skill", "hr-owned", "all", "", null);
@@ -196,8 +205,8 @@ try {
   for (const id of [...Object.keys(TRAPS), "hr-risky"]) await set("skill", id, "agent", "ops", "on");
   await set("hook", "hr-guard", "agent", "ops", "require");
   const skillIds = async (computer) => (await runSkillsOf(O, null, computer)).map((x) => x.id).filter((id) => /^hr-/.test(id)).sort(), files = await skillIds(false), withPc = await skillIds(true), shown = Object.fromEntries((await agentAssets(O)).assets.filter((a) => /^hr-/.test(a.id)).map((a) => [a.id, a]));
-  chk("★ H7b 깔리는 스킬 — 사람만 부르는 것 · 다른 하네스 · 빈 본문은 배정해도 빠진다 · 짝훅이 있는 것은 훅이 도는(컴퓨터를 쓰는) 실행에만 깔린다", J(files) === J(["hr-all", "hr-owned"]) && J(withPc) === J(["hr-all", "hr-owned", "hr-risky"]), [files, withPc]);
-  await set("hook", "hr-guard", "agent", "ops", null); const alone = (await agentAssets(O)).assets.find((a) => a.id === "hr-risky"), gone = await skillIds(true); await set("hook", "hr-guard", "agent", "ops", "require");
+  chk("★ H7b 깔리는 스킬 — 사람만 부르는 것 · 다른 하네스 · 빈 본문은 배정해도 빠진다 · 짝훅이 있는 것은 훅이 도는(컴퓨터를 쓰는) 실행에만 깔린다", J(files) === J(["hr-all", "hr-owned", "hr-twin-b"]) && J(withPc) === J(["hr-all", "hr-owned", "hr-risky", "hr-twin-b"]), [files, withPc]);
+  await set("hook", "hr-guard", "agent", "ops", null); await sql(`INSERT INTO org_harness_rule(asset_kind, asset_id, subject_kind, subject_id, rule) VALUES ('hook', 'hr-guard', 'agent', 'ops', 'off')`); const alone = (await agentAssets(O)).assets.find((a) => a.id === "hr-risky"), gone = await skillIds(true); await sql(`DELETE FROM org_harness_rule WHERE asset_id = 'hr-guard' AND subject_id = 'ops'`); await set("hook", "hr-guard", "agent", "ops", "require");
   chk("★ H7b 짝훅을 받지 않는 에이전트에는 그 스킬이 어느 실행에도 깔리지 않고, 화면이 까닭을 말한다", alone.on === true && alone.not_carried === "paired_hook" && !gone.includes("hr-risky"), [alone, gone]);
   chk("★ H7b 설정 화면 — 배정했지만 실리지 않는 것은 까닭을 함께 준다 · 실리는 훅과 그 훅이 지키는 스킬에는 까닭이 없다", Object.entries(TRAPS).every(([id, why]) => shown[id]?.on === true && shown[id].not_carried === why)
     && shown["hr-all"].on === true && shown["hr-all"].not_carried === null && shown["hr-guard"].on === true && shown["hr-guard"].not_carried === null && shown["hr-risky"].on === true && shown["hr-risky"].not_carried === null && shown["hr-tone"].not_carried === null, shown);
@@ -212,20 +221,29 @@ try {
   chk("★ H7b 실행 정책 — 본문을 두 번 싣지 않는다 · 깔 스킬과 지시의 이름이 같다 · 본문만 고쳐도 판이 바뀐다", p1.ok && p2.ok && /스킬 도구로 먼저 연다: [^\n]*hr-all/.test(p1.policy.instructions) && !/본문 hr-/.test(p1.policy.instructions) && J(sk1) === J(withPc)
     && p1.policy.instructions === p2.policy.instructions && p1.policy.version !== p2.policy.version, [p1, sk1]);
   for (const id of Object.keys(TRAPS)) await set("skill", id, "agent", "ops", null);
-  await set("hook", "hr-guard", "agent", "ops", null);
+  await set("hook", "hr-guard", "agent", "ops", null); await set("skill", "hr-twin-a", "agent", "ops", null);
+  //  다른 조직 사람이 보는 대화 · 누가 썼는지 모르는 봇의 글이 깨운 일 — 넓히기 전 그대로 제 것과 배정한 것만. 기본 에이전트는 전부터 어디서나 함께 받았다.
+  const BOT = { actor: { system: "slack", externalId: "BHR", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: ANA, appId: null }, WHO = { actor: { system: "slack", externalId: "UHR1", kind: "person", memberId: ANA, standing: "member", assurance: "proven", displayName: "아나" }, trigger: "message", createdBy: null, appId: null };
+  const outer = async (runId, agentKey, requester, hasExternal) => { const auto = requester.trigger === "event", r = await P.resolvePolicy({ workspaceId: currentWorkspaceId(), conversationId: auto ? null : runId, runId, agentKey, requester, audience: { ...X.T1, hasExternal }, mode: auto ? "autonomous" : "shared" });
+    return r.ok ? { tone: /HR_TONE_BODY/.test(r.policy.instructions), assets: r.policy.assets.filter((a) => /^hr-/.test(a.id)).map((a) => a.id).sort(), skills: (await P.runSkills(runId)).map((x) => x.id).filter((id) => /^hr-/.test(id)).sort() } : r; };
+  const ext = await outer("hr-ext", "ops", WHO, true), bot = await outer("hr-bot", "ops", BOT, false), inside = await outer("hr-in", "ops", WHO, false), livExt = await outer("hr-ext-liv", liv.key, WHO, true);
+  chk("★ H7b 다른 조직 사람이 보거나 구성원이 맡기지 않은 일에는 워크스페이스의 시작 문구 · 스킬 · 훅이 새로 실리지 않는다 — 제 것과 배정한 것만", [ext, bot].every((x) => x.tone === false && J(x.assets) === J(["hr-all", "hr-owned"]) && J(x.skills) === J(["hr-all", "hr-owned"])) && inside.tone === true && inside.assets.includes("hr-hook"), [ext, bot, inside]);
+  chk("★ H7b 기본 에이전트는 전과 같이 어디서나 함께 받는다", livExt.tone === true && livExt.assets.includes("hr-hook"), livExt);
   await sql(`DELETE FROM org_harness_asset WHERE id = ANY($1)`, [Object.keys(TRAPS).filter((id) => id !== "hr-risky")]);
 
-  // ── H7c 정기 업무 · 지금 깨우기 — 등록된 에이전트가 맡은 일로 도는 길. 배정이 없으면 시작 문구도 도구도 늘지 않는다 ──
+  // ── H7c 정기 업무 · 지금 깨우기 — 등록된 에이전트가 맡은 일로 도는 길. 사람 없이 돌아도 구성원의 세션과 같은 것을 받는다(#6818). 제 손발만 쓰는 에이전트(like_member 꺼짐)에는 배정한 도구만 는다 ──
   let workSeq = 0; const OPENING = /이 워크스페이스에서 일하는 법/, itself = (k) => ({ system: "lively", externalId: `agent:${k}`, kind: "automation", memberId: null, standing: "unknown", assurance: "none" });
   const plan = async (k, requester = { actor: itself(k), trigger: "schedule", createdBy: null, appId: null }) => { const r = await P.resolvePolicy({ workspaceId: currentWorkspaceId(), conversationId: null, runId: `hr-work-${++workSeq}`, agentKey: k, requester, audience: { scope: "group", placeKey: `lively:work:${k}`, memberId: null, hasExternal: false }, mode: "autonomous" }); return r.ok ? r.policy : { instructions: "", tools: [], refused: r }; };
-  await set("opening", "hr-tone", "agent", "ops", null);
-  const bare = await plan("ops"), livPlan = await plan(liv.key);
-  chk("★ H7c 배정하지 않은 에이전트 — 모두에게 가는 시작 문구가 있어도 지시에 실리지 않고 도구도 늘지 않는다 · 기본 에이전트만 배정 없이 받는다",
-    bare.tools.length > 0 && !OPENING.test(bare.instructions) && !/HR_TONE_BODY/.test(bare.instructions) && !bare.tools.includes("project_list_v6") && /HR_TONE_BODY/.test(livPlan.instructions), [bare.refused, bare.instructions.slice(-300), livPlan.tools.length]);
-  //  기본 에이전트는 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓴다 — 정해 둔 업무는 다, 구성원이 깨우면 그 사람만큼, 누가 썼는지 모르는 글이 깨우면 없다.
+  const opsDefine = (o) => record.call("agent_define", { surface: "web", member: BOSS, admin: true }, { key: "ops", reason: "시험", apply: true, ...o });
+  const full = await plan("ops"), livPlan = await plan(liv.key);
+  chk("★ H7c 배정이 없어도 모두에게 가는 시작 문구와 구성원의 기본 도구를 받는다 — 기본 에이전트와 같다", [full, livPlan].every((p) => OPENING.test(p.instructions) && /HR_TONE_BODY/.test(p.instructions)) && J([...full.tools].sort()) === J([...livPlan.tools].sort()) && full.tools.length > 200, [full.refused, full.tools.length, livPlan.tools.length, full.tools.filter((t) => !livPlan.tools.includes(t)), livPlan.tools.filter((t) => !full.tools.includes(t))]);
+  await opsDefine({ like_member: false }); await set("opening", "hr-tone", "agent", "ops", "off");
+  const bare = await plan("ops");
+  chk("★ H7c 구성원의 기본 도구를 끈 에이전트 — 고른 것과 늘 켜진 것만 갖는다 · 시작 문구는 배정으로 끈다", bare.tools.length > 0 && !/HR_TONE_BODY/.test(bare.instructions) && !bare.tools.includes("project_list_v6"), [bare.refused, bare.instructions.slice(-300), bare.tools.length]);
+  //  에이전트는 구성원의 AI 가 쓰는 도구를 함께 쓴다 — 정해 둔 업무는 다, 구성원이 깨우면 그 사람만큼, 누가 썼는지 모르는 글이 깨우면 없다.
   const FOLLOWS = ["project_list_v6", "task_create_v6", "knowledge_save", "org_members"], person = (id) => ({ system: "lively", externalId: id, kind: "person", memberId: id, standing: "member", assurance: "proven" });
   const byAna = await plan(liv.key, { actor: person(ANA), trigger: "manual", createdBy: null, appId: null }), byBot = await plan(liv.key, { actor: { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: ANA, appId: null });
-  chk("★ H7d 정기 업무 · 지금 깨우기도 같다 — 기본 에이전트만 구성원과 같은 기본 도구를 받는다 · 누가 썼는지 모르는 봇 글이 깨운 일에는 없다", [livPlan, byAna].every((p) => FOLLOWS.every((t) => p.tools.includes(t)) && !p.tools.some((t) => /(_purge|_trash)(_v6)?$|^(bridge_post|cron_set)$/.test(t))) && byBot.tools.length > 0 && FOLLOWS.every((t) => !byBot.tools.includes(t)), [byBot.refused, [livPlan, byAna, byBot].map((p) => FOLLOWS.filter((t) => p.tools.includes(t))), [livPlan, byAna].map((p) => p.tools.filter((t) => /(_purge|_trash)(_v6)?$|^(bridge_post|cron_set)$/.test(t)))]);
+  chk("★ H7d 정기 업무 · 지금 깨우기도 같다 — 구성원과 같은 기본 도구를 받는다 · 완전히 지우기와 바깥 채널에 쓰기는 없다 · 누가 썼는지 모르는 봇 글이 깨운 일에는 기본 도구가 없다", [full, livPlan, byAna].every((p) => FOLLOWS.every((t) => p.tools.includes(t)) && !p.tools.some((t) => /_purge(_v6)?$|^bridge_post$/.test(t))) && byBot.tools.length > 0 && FOLLOWS.every((t) => !byBot.tools.includes(t)), [byBot.refused, [livPlan, byAna, byBot].map((p) => FOLLOWS.filter((t) => p.tools.includes(t))), [livPlan, byAna].map((p) => p.tools.filter((t) => /_purge(_v6)?$|^bridge_post$/.test(t)))]);
   await set("opening", "hr-tone", "agent", "ops", "require"); await set("tool", "project_list_v6", "agent", "ops", "on");
   //  배정할 때는 거절되는 것들 — 배정한 뒤에 관리 도구가 됐거나 사라진 경우를 표에 바로 적어 만든다.
   await sql(`INSERT INTO org_harness_rule(asset_kind, asset_id, subject_kind, subject_id, rule) SELECT 'tool', t, 'agent', 'ops', 'on' FROM unnest(ARRAY['org_member_upsert','project_delete_v6','run_say','no_such_tool']) t`);
@@ -241,13 +259,13 @@ try {
   await sql(`ALTER TABLE org_harness_rule RENAME COLUMN rule_x TO rule`);
   chk("★ H7c 배정을 읽지 못하면 넓은 도구로 돌지 않는다 — 배정 없이 좁게 돌거나, 잠시 뒤 다시 하도록 미룬다", broken.refused ? broken.refused.code === "policy_unavailable" : broken.tools.every((t) => bare.tools.includes(t)), broken.refused ?? broken.tools);
 
-  //  기본 에이전트는 사람에게 기본으로 적용되는 것을 따른다 — 워크스페이스에 나중에 더해진 것도 그대로 따라온다.
+  //  에이전트는 사람에게 기본으로 적용되는 것을 따른다 — 워크스페이스에 나중에 더해진 것도 그대로 따라온다.
   await set("opening", "hr-tone", "agents", "", null); await set("tool", "project_list_v6", "agents", "", null);
-  const LIVE = { key: liv.key, isDefault: true }, got = async (who) => (await runAssetsOf(who, null)).map((a) => a.id);
-  await skill("hr-new", {}); const fresh7 = await got(LIVE), other7 = await got({ key: "ops", isDefault: false });
+  const LIVE = liv.key, got = async (who) => (await runAssetsOf(who, null)).map((a) => a.id);
+  await skill("hr-new", {}); const fresh7 = await got(LIVE), other7 = await got("ops");
   await set("skill", "hr-new", "people", "", "off"); const quiet7 = await got(LIVE), row7 = (await agentAssets(LIVE)).assets.find((a) => a.id === "hr-new");
-  await set("skill", "hr-new", "agent", liv.key, "on"); const own7 = await got(LIVE); await set("skill", "hr-new", "agent", liv.key, null); await set("skill", "hr-new", "people", "", null);
-  chk("★ H7e 사람 모두에게 새로 켜진 스킬은 기본 에이전트에게도 저절로 실리고 · 사람 전체에게 끄면 함께 꺼지고 · 따로 적으면 그것이 이긴다 · 다른 에이전트는 그대로", fresh7.includes("hr-new") && !other7.includes("hr-new") && !quiet7.includes("hr-new") && row7?.on === false && row7?.rule === "off" && row7?.own_rule === null && own7.includes("hr-new"), [fresh7.includes("hr-new"), other7.includes("hr-new"), quiet7.includes("hr-new"), row7, own7.includes("hr-new")]);
+  await set("skill", "hr-new", "agent", liv.key, "on"); const own7 = await got(LIVE), otherQuiet7 = await got("ops"); await set("skill", "hr-new", "agent", liv.key, null); await set("skill", "hr-new", "people", "", null);
+  chk("★ H7e 사람 모두에게 새로 켜진 스킬은 에이전트에게도 저절로 실리고 · 사람 전체에게 끄면 함께 꺼지고 · 따로 적으면 그 에이전트에게만 그것이 이긴다", fresh7.includes("hr-new") && other7.includes("hr-new") && !quiet7.includes("hr-new") && !otherQuiet7.includes("hr-new") && row7?.on === false && row7?.rule === "off" && row7?.own_rule === null && own7.includes("hr-new"), [fresh7.includes("hr-new"), other7.includes("hr-new"), quiet7.includes("hr-new"), row7, own7.includes("hr-new")]);
   await sql(`DELETE FROM org_harness_asset WHERE id = 'hr-new'`);
 
   // ── H8 ──

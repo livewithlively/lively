@@ -9,9 +9,10 @@ import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { SOFT_CAPS, applySoftCaps, softCapHint } from "./soft-cap.js";
 import {
-  AGENT_JOB_POLICY_RANGE, DEFAULT_AGENT_JOB_POLICY, agentJobPolicyPatchError, agentJobPolicySource, invalidateAgentJobPolicyCache, resolveAgentJobPolicy,
+  AGENT_JOB_POLICY_RANGE, AGENT_JOB_SEAT_KEYS, AgentJobPolicyInputError, DEFAULT_AGENT_JOB_POLICY, agentJobPolicySource, invalidateAgentJobPolicyCache, nextAgentJobPolicyRow, resolveAgentJobPolicy,
   type AgentJobPolicy,
 } from "../org/policies/agent-job-policy.js";
+import { managedMode } from "../org/tenant-context.js";
 import { PROMPT_MAX } from "../agent-jobs/plan.js";
 
 const deps = async () => (await import("../agent-jobs/live.js")).liveAgentJobDeps();
@@ -96,6 +97,13 @@ const agentJobCancel: Capability = {
 // ── 워크스페이스 상한 — org_runtime_config.agent_job_policy 한 칸(앱 판 상한 app_bundle_limits 와 같은 꼴) ──
 const KEYS = Object.keys(DEFAULT_AGENT_JOB_POLICY) as Array<keyof AgentJobPolicy>;
 
+/**
+ * (순수) 이 호출이 동시 실행 수를 정할 수 있나(#6830). 자가호스팅은 관리자가 서버 주인이라 스스로 정한다. 매니지드는 라이블리가 워크스페이스마다 정하고, 계정 서버가 내려보낸다.
+ *  부른 사람의 이름은 보지 않는다 — 워크스페이스 관리자는 운영 계정의 이름으로 토큰을 만들 수 있다. 계정 서버만 낼 수 있는 증명을 본다(ctx.operator).
+ */
+export const mayDecideSeats = (operator: boolean, managed: boolean = managedMode()): boolean => !managed || operator;
+export const SEATS_BY_LIVELY = "에이전트가 동시에 몇 개까지 도는지는 라이블리가 정합니다. 더 필요하면 라이블리에 문의해 주세요.";
+
 async function limitsSnapshot(): Promise<Record<string, unknown>> {
   const { agentJobPolicyRow } = await import("../agent-jobs/store.js");
   const row = await agentJobPolicyRow();
@@ -109,6 +117,7 @@ async function limitsSnapshot(): Promise<Record<string, unknown>> {
     source: agentJobPolicySource(row),
     defaults: DEFAULT_AGENT_JOB_POLICY,
     range: AGENT_JOB_POLICY_RANGE,
+    seats_by: managedMode() ? "lively" : "workspace",   // 동시 실행 수를 누가 정하나(#6830)
     surface,
   };
 }
@@ -130,14 +139,15 @@ const agentJobLimits: Capability = {
 };
 
 const agentJobLimitsSetInput = {
-  ...Object.fromEntries(KEYS.map((k) => [k, z.number().int().min(AGENT_JOB_POLICY_RANGE[k][0]).max(AGENT_JOB_POLICY_RANGE[k][1]).optional()])),
+  ...Object.fromEntries(KEYS.map((k) => [k, z.number().int().min(AGENT_JOB_POLICY_RANGE[k][0]).max(AGENT_JOB_POLICY_RANGE[k][1]).nullable().optional()])),
   reset: z.boolean().optional().describe("true 면 워크스페이스 값을 지워 기본으로"),
 } as Record<string, z.ZodTypeAny>;
 
 const agentJobLimitsSet: Capability = {
   name: "agent_job_limits_set",
   title: "에이전트 작업 상한 고치기",
-  description: "이 워크스페이스의 작업 컨테이너 상한을 고친다(배포 없이 바로 먹는다). 준 값만 바뀌고 reset:true 면 기본으로 되돌린다. " +
+  description: "이 워크스페이스의 작업 컨테이너 상한을 고친다(배포 없이 바로 먹는다). 준 값만 바뀌고, null 을 주면 그 칸만, reset:true 면 모두 기본으로 되돌린다. " +
+    "동시 실행 수(max_running · max_running_per_member · max_running_per_service_seat)는 매니지드에서 라이블리가 정해 여기서 바꾸지 못한다. " +
     "범위: " + KEYS.map((k) => `${k} ${AGENT_JOB_POLICY_RANGE[k][0]}~${AGENT_JOB_POLICY_RANGE[k][1]}`).join(" · ") + ". 관리자.",
   scope: "admin",
   input: agentJobLimitsSetInput,
@@ -149,25 +159,16 @@ const agentJobLimitsSet: Capability = {
   } }] },
   handler: async (input: Record<string, unknown>, user: LivelyUser, ctx) => {
     const { agentJobPolicyRow, writeAgentJobPolicyRow } = await import("../agent-jobs/store.js");
+    const by = user?.userId || user?.email || "unknown", seats = mayDecideSeats(ctx?.operator === true);
+    if (!seats && input.reset !== true && AGENT_JOB_SEAT_KEYS.some((k) => input[k] !== undefined)) throw new HttpError(403, SEATS_BY_LIVELY, { body: { code: "seats_by_lively" } });
     const before = await agentJobPolicyRow();
-    let next: Record<string, number> = {};
-    if (input.reset !== true) {
-      for (const k of KEYS) if (typeof before[k] === "number") next[k] = before[k] as number;
-      for (const k of KEYS) {
-        if (input[k] === undefined) continue;
-        const n = Number(input[k]);
-        const [lo, hi] = AGENT_JOB_POLICY_RANGE[k];
-        if (!Number.isInteger(n) || n < lo || n > hi) throw new HttpError(400, `${k} 는 ${lo}~${hi} 정수여야 합니다`);
-        next[k] = n;
-      }
-      //  축 사이 관계를 어기면 거절한다(조용히 접지 않는다 — agentJobPolicyPatchError 머리말).
-      const bad = agentJobPolicyPatchError(next);
-      if (bad) throw new HttpError(400, bad);
-    }
+    let next: ReturnType<typeof nextAgentJobPolicyRow>;
+    try { next = nextAgentJobPolicyRow(before, input, !seats); }
+    catch (e) { if (e instanceof AgentJobPolicyInputError) throw new HttpError(400, e.message); throw e; }
     await writeAgentJobPolicyRow(next);
     invalidateAgentJobPolicyCache();
     const { audit } = await import("../org/store/audit.js");
-    await audit("org_runtime_config", "1", "agent_job_policy", before, next, user?.userId || user?.email || "unknown", ctx?.source ?? "web");
+    await audit("org_runtime_config", "1", "agent_job_policy", before, next, by, ctx?.source ?? "web");
     return { ok: true, ...(await limitsSnapshot()) };
   },
 };

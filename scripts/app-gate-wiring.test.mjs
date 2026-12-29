@@ -87,7 +87,7 @@ ok(!/onAppIntroDone/.test(MAIN), "W6 ★ 앱에는 모달이 없다 — 앱 소�
 //  (2026-12-13 공동창업자 «동료 초대 뜨기 바로 전에 잠깐 워크스페이스 반짝». 덮개의 동작 자체는 app-gate-modal.test.mjs C 가 잰다.)
 {
   const iHidden = MAIN.indexOf("root.hidden = false;");
-  const iRelay = MAIN.indexOf("if (landing) { renderRelayLanding(root, landing); return; }");
+  const iRelay = MAIN.indexOf("if (landing) { renderRelayLanding(root, landing, team); return; }");
   const iCover = MAIN.indexOf("coverAppGate();");
   const iFirstAwait = MAIN.indexOf("await ", iHidden);
   const iFirstPaint = MAIN.indexOf("root.replaceChildren(", iHidden);
@@ -139,6 +139,10 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
   const OBC = read("public/styles/41-onboarding.css");
   ok(/#v2-root\.ob-import > \.v2-rail, #v2-root\.ob-import > \.v2-topbar, #v2-root\.ob-import \.v2-tabs, #v2-root\.ob-import > \.v2-split-x \{\s*\n?\s*filter: blur\([^)]*\); opacity: \.45; pointer-events: none;/.test(OBC),
     "G4 잠긴 셸은 흐리게 보인다(누를 수 없는 것이 눈에도 보인다)");
+  //  (원준 2026-12-24 «뒤 화면에 라이블리 가져오기 배경이 뜨는데 안 보이게») 팀 창이 펴진 동안에만(가져오기 화면의 data-cover) 흐린 셸까지 걷는다.
+  const cover = (OBC.replace(/\/\*[\s\S]*?\*\//g, "").match(/#v2-root\.ob-import:has\(\.cnh\[data-cover="true"\]\)[^{]*\{[^}]*\}/g) || []).join("\n");
+  ok(["> .v2-rail", "> .v2-topbar", ".v2-tabs", "> .v2-mtabs"].every((x) => cover.includes(x)) && /opacity: 0;/.test(cover), "G4c ★ 팀 창이 펴진 동안에는 흐린 레일 · 맨윗줄 · 탭 줄 · 폰 아래 탭이 비치지 않는다");
+  ok(/root\.dataset\.cover = [^;]*teamRun\(\)/.test(read("apps/builtin/connect/ui/app.ts")), "G4c 그 표시는 팀 차례의 창에서만 켜진다");
 }
 {
   const wel = (MAIN.match(/\} else if \(page === 'welcome'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
@@ -207,6 +211,9 @@ ok(/<link rel="stylesheet" href="\.\/styles\/56-app-gate\.css">/.test(HTML), "H1
   ok(clash.length === 0, "H2 ★ 문 모달의 클래스를 다른 스타일시트가 쓰지 않는다(규칙이 서로 새지 않는다)", clash.join(", "));
   //  화면 코드가 붙이는 클래스는 그 시트에 있는 이름이다(이름만 바꾸고 한쪽을 빠뜨리면 모달이 맨몸으로 뜬다).
   const GATE_TS = code(read("web/v2/app-gate.ts"));
+  //  W10 ★ 팀 온보딩을 시작한 본인은 이 화면을 세우지 않고 계정 서버의 앱 받기 창으로 간다 — 부팅은 답하지 않고 멈춘다(셸 · 처음 설정이 그려지지 않는다)
+  ok(/const away = teamGateAway\(teamMe \? \{ \.\.\.gate, team: true \} : gate\);\s*if \(away\) return/.test(GATE_TS) && /if \(got\.away\) \{ leave\(got\.away\); return new Promise<never>\(/.test(GATE_TS) && /leave = \(u: string\): void => \{ location\.replace\(u\); \}/.test(GATE_TS)
+    && GATE_TS.indexOf("if (got.away)") < GATE_TS.indexOf("if (got.plan.mode === 'none') dropAppGateCover()"), "W10 ★ 팀 온보딩의 본인은 앱 받기 창으로 보낸다 · 덮개를 걷기 전에");
   const used = rootCls ? [...new Set([...GATE_TS.matchAll(/[\s'"`.]([a-zA-Z][\w]*-[\w-]+)/g)].map((m) => m[1]).filter((c) => c.startsWith(rootCls)))] : [];
   const missing = used.filter((c) => !classes.includes(c));
   ok(used.length >= 5 && missing.length === 0, "H2 화면 코드가 붙이는 모달 클래스는 모두 그 시트에 있다", `used=${used.length} missing=${missing.join(",")}`);

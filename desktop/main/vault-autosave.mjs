@@ -135,10 +135,3 @@ export function sameSite(a, b) {
   if (a === b) return true;
   return siteKey(a) === siteKey(b);
 }
-
-/** 묻는 창의 말 — 사람에게 보이는 글. */
-export function askMessage(mode, host, username) {
-  return mode === "update"
-    ? `«${host}» 에 ${username ? `${username} 으로 ` : ""}방금 다른 비밀번호로 로그인했습니다 — 이 컴퓨터에 저장한 비밀번호를 바꿀까요?`
-    : `«${host}» 에 방금 로그인했습니다 — 이 로그인을 이 컴퓨터에 저장하면 다음부터 AI 가 대신 로그인할 수 있습니다(값은 이 컴퓨터의 키체인에만 둡니다).`;
-}

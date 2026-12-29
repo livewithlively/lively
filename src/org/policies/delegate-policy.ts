@@ -51,6 +51,14 @@ export interface DelegatePolicy {
    *  기본은 켬이다 — 이번 사고의 24시간은 "아무도 안 멈췄다"가 만든 시간이다.
    */
   auth_fail_stop_cron: boolean;
+  /**
+   * 새로 접수하는 위탁 · 정기 작업 · 정리 업무(증류 · 카테고리 붙이기 · 관리기)를 **에이전트의 실행으로 돌릴지**(#6830). 기본 꺼짐 = 위탁 스케줄러가 직접 띄운다.
+   *
+   * 접수할 때만 본다 — 이미 접수된 것은 그때 정해진 길로 끝까지 간다. 그래서 켜고 끄는 데 도는 위탁을 멈출 필요가 없다.
+   *  ⚠ 정리 업무를 이 길로 옮기기 전 버전과 게이트웨이를 교대할 때는 올릴 때도 되돌릴 때도 먼저 끄고, 이 길로 접수한 정리 업무가 모두 끝난 뒤에 한다. 그 버전은 중앙 샌드박스의 판을 지켜볼 줄 몰라, 끊긴 것으로 보고 같은 일을 다시 띄운다.
+   *  옮기는 동안만 있는 스위치다. 옛 길을 지울 때 함께 지운다.
+   */
+  agent_runs: boolean;
 }
 
 export type DelegatePolicyPatch = Partial<DelegatePolicy>;
@@ -60,6 +68,7 @@ export const DEFAULT_DELEGATE_POLICY: DelegatePolicy = {
   keep_failed_sessions: 5,
   failed_session_ttl_min: 120,
   auth_fail_stop_cron: true,
+  agent_runs: false,
 };
 
 // 관리탭·검증 노출 상수.
@@ -96,6 +105,7 @@ const policy = definePolicy<DelegatePolicy>({
     keep_failed_sessions: { env: "LIVELY_KEEP_FAILED_SESSIONS", min: KEEP_FAILED_MIN, max: KEEP_FAILED_MAX },
     failed_session_ttl_min: { env: "LIVELY_FAILED_SESSION_TTL_MIN", min: FAILED_TTL_MIN_MIN, max: FAILED_TTL_MIN_MAX },
     auth_fail_stop_cron: { kind: "bool", env: "LIVELY_AUTH_FAIL_STOP_CRON" },
+    agent_runs: { kind: "bool", env: "LIVELY_DELEGATE_AGENT_RUNS" },
   },
 });
 

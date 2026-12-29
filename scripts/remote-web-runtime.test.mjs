@@ -415,9 +415,9 @@ async function PAGE_MAIN() {
     await sleep(100);
     const behindAt = isBehind();
     clickImg(1);
-    const said = /따라오는 중/.test($(".pn-remote-note", cur.paneRoot)?.textContent || "");
+    const said = /아직 스크롤되는 중/.test($(".pn-remote-note", cur.paneRoot)?.textContent || "");
     await sleep(600);
-    const stillSaid = isBehind() && /따라오는 중/.test($(".pn-remote-note", cur.paneRoot)?.textContent || "");   // 다음 응답이 기본 안내로 덮지 않았다
+    const stillSaid = isBehind() && /아직 스크롤되는 중/.test($(".pn-remote-note", cur.paneRoot)?.textContent || "");   // 다음 응답이 기본 안내로 덮지 않았다
     const caught = await waitFor(() => !isBehind(), 5000);
     const caughtAfter = Math.round(performance.now() - t - 1100);
     //  «안 보냈다» 는 줄이 다 빈 뒤에 센다 — 보내는 판이라면 그 누르기는 굴리기 뒤에 줄을 서 늦게 나간다(일찍 세면 못 본다).
@@ -505,7 +505,7 @@ async function PAGE_MAIN() {
     const text = $(".pn-remote-note", cur.paneRoot)?.textContent || "";
     F.actStatus = 200; F.actError = "";
     await settle(1500, 15000);
-    R.r13f = { ok, failed, behindAt, honest: /화면이 아직 오지 않아/.test(text), notCatching: !/따라오는 중/.test(text) };
+    R.r13f = { ok, failed, behindAt, honest: /화면이 아직 오지 않아/.test(text), notCatching: !/아직 스크롤되는 중/.test(text) };
   } catch (e) { R.errR13f = String(e && e.stack || e); F.actStatus = 200; F.actError = ""; }
 
   // ── R13h · 한 번 거절한 뒤 한참(3.5초) 지나 다시 굴리면 — 누르지 않았으니 거절 알림은 다시 안 뜬다 ─────────────
@@ -531,7 +531,7 @@ async function PAGE_MAIN() {
     const text = $(".pn-remote-note", cur.paneRoot)?.textContent || "";
     await settle(1500, 15000);
     F.delay.act = 600; F.shotDelayScript = [];
-    R.r13h = { ok, behind1, behind2, quiet: !/따라오는 중|오지 않아/.test(text), text: text.slice(0, 40) };
+    R.r13h = { ok, behind1, behind2, quiet: !/아직 스크롤되는 중|오지 않아/.test(text), text: text.slice(0, 40) };
   } catch (e) { R.errR13h = String(e && e.stack || e); }
 
   // ── R13g · PageDown 으로 굴리고 곧바로 누르면 — 그것도 따라오는 중이다 ─────────────────────
@@ -644,7 +644,7 @@ async function PAGE_MAIN() {
     const toastText = document.getElementById("toasts").textContent || "";
     await settle(800, 5000);
     delete navigator.clipboard;
-    R.r17 = { ok, toast: /https 아님/.test(toastText), evals: since(t, (c) => c.op === "eval").length, errs: pageErrors.slice(errs0) };
+    R.r17 = { ok, toast: /https로 시작하지 않는/.test(toastText), evals: since(t, (c) => c.op === "eval").length, errs: pageErrors.slice(errs0) };
   } catch (e) { R.errR17 = String(e && e.stack || e); try { delete navigator.clipboard; } catch (_) { /* 이미 */ } }
 
   // ── R18 · 늦게 온 옛 «없음» 답이 방금 선 원격 화면을 되돌리지 않는다 ─────────────────

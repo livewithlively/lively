@@ -24,6 +24,9 @@
 //   S18 저장 직후 — 그 문서의 조각만 곧 임베딩해 뜻으로 찾힌다 · 밀린 일은 안 건드린다 · 일시중지 · 하루 상한 · 문서당 상한(뒤 조각부터)
 //   S19 약함 판정 — 조각으로 찾으면 조각으로 잰다(끝 절로만 맞는 문서가 «약하다» 가 안 된다)
 //   S20 기록의 길 — 낱말 색인이 없으면 hybrid-chunk-grep
+//   S21 임베딩을 기다리는 동안(#6820) — 조각이 찼나 세기 · 낱말 후보 고르기가 이미 돈다 · 결과는 같다 · 낱말 후보는 한 번만 고른다
+//   S22 미리 고르던 낱말 후보가 실패하면 — 새로 골라 답한다
+//   S23 임베딩이 실패하면 — 미리 고른 낱말 후보로 답한다
 import pg from "pg";
 import http from "node:http";
 
@@ -67,11 +70,13 @@ const near = (i, c) => Array.from({ length: DIMS }, (_, j) => (j === i ? c : j =
 const lit = (v) => "[" + v.join(",") + "]";
 const FAR = basis(900);
 const seen = [];
+let hold = null;   // 답하기 전에 기다릴 일(S21) · false 를 돌려주면 500 으로 답한다(S23)
 const server = http.createServer((req, res) => {
   let body = ""; req.on("data", (c) => { body += c; });
-  req.on("end", () => {
+  req.on("end", async () => {
     const input = (JSON.parse(body || "{}").input ?? []).map(String);
     seen.push(...input);
+    if (hold && (await hold()) === false) { res.writeHead(500); res.end("{}"); return; }
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ data: input.map((t, index) => ({ index, embedding: basis(Number(/질의(\d+)/.exec(t)?.[1] ?? 800)) })) }));
   });
@@ -376,6 +381,42 @@ try {
   const s19b = await ks.knowledgeSearchStrength("질의10 다른 말로 묻는 문장", [`${T}-r3`]);
   chk("S19 조각을 안 쓰면 문서 벡터로 잰다", Number(s19b.topSim) < 0.1, JSON.stringify(s19b));
   await capOf("org_embeddings_chunk_search").handler({ enabled: true }, admin, { source: "web" });
+
+  // ── S21 · S22 · S23 ──
+  {
+    const LEX_CAND = /SELECT k\.name FROM bm b JOIN/, CHUNK_COUNT = /AS vtype/;
+    const real = pg.Client.prototype.query;
+    let sqls = [], failLex = 0;
+    pg.Client.prototype.query = function (...a) {
+      const text = typeof a[0] === "string" ? a[0] : a[0]?.text ?? "";
+      sqls.push(text);
+      if (failLex > 0 && LEX_CAND.test(text)) { failLex--; return Promise.reject(new Error("시험 — 낱말 후보 실패")); }
+      return real.apply(this, a);
+    };
+    const ran = (re) => sqls.filter((x) => re.test(x)).length;
+    try {
+      const before = await search("질의2 끝 절을 묻는 문장");
+      let during = null;
+      hold = async () => {
+        const until = Date.now() + 3000;
+        while (!(ran(LEX_CAND) && ran(CHUNK_COUNT)) && Date.now() < until) await sleep(5);
+        during = { lex: ran(LEX_CAND), chunk: ran(CHUNK_COUNT) };
+      };
+      fresh(); sqls = [];
+      const s21 = await search("질의2 끝 절을 묻는 문장");
+      chk("S21 임베딩을 기다리는 동안 조각을 세고 낱말 후보를 고른다", during?.lex === 1 && during?.chunk === 1, JSON.stringify(during));
+      chk("S21 결과가 같다", s21.route === "hybrid-chunk" && JSON.stringify(s21.rows) === JSON.stringify(before.rows), JSON.stringify([s21.route, s21.n, before.n]));
+      chk("S21 낱말 후보는 한 번만 고른다", ran(LEX_CAND) === 1, String(ran(LEX_CAND)));
+
+      hold = null; fresh(); sqls = []; failLex = 1;
+      const s22 = await search("질의2 끝 절을 묻는 문장");
+      chk("S22 미리 고르던 낱말 후보가 실패해도 새로 골라 답한다", failLex === 0 && ran(LEX_CAND) === 2 && s22.route === "hybrid" && s22.n.length > 0, JSON.stringify([s22.route, s22.n, ran(LEX_CAND)]));
+
+      hold = async () => false; fresh(); sqls = [];
+      const s23 = await search("희귀낱말가나 찾기");
+      chk("S23 임베딩이 실패하면 낱말 후보로 답한다", s23.route === "lexical" && s23.n[0] === `${T}-lex` && ran(LEX_CAND) === 1, JSON.stringify([s23.route, s23.n, ran(LEX_CAND)]));
+    } finally { pg.Client.prototype.query = real; hold = null; fresh(); }
+  }
 
   // ── S20 ──
   await q(`DELETE FROM knowledge_lex_doc`);

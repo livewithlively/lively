@@ -133,6 +133,14 @@ const call = (cap: ReturnType<typeof makeHeadlessLoginCapability>, input: Record
   ok("H9 한 벌 — 화면 REST 와 도구가 같은 서비스");
 }
 
+// ── H9b(#6830) 승인은 되어 있는데 그 계정의 구독을 쓸 수 없다 — 다시 받는 것만으로는 풀리지 않으니 사람에게 구독부터 확인하게 한다 ──
+{
+  const of = async (plan: boolean) => String((await call(fake({ status: async () => ({ harnesses: [{ key: "claude", connected: true, failure: { at: "2026-12-28T04:00:00Z", reason: "auth_failure", message: "m", task_id: 1, ...(plan ? { plan: true } : {}) } }] }) as never }).cap, { action: "state" })).next);
+  const plan = await of(true), login = await of(false);
+  assert.match(plan, /구독을 쓸 수 없습니다.*결제.*restart:true/, "★ H9b 구독이 막혔는데 승인만 다시 받으라고 한다"); assert.match(login, /저장된 승인이 실패하고 있습니다.*restart:true/); assert.doesNotMatch(login, /구독/);
+  ok("★ H9b 구독이 막힌 계정 — 구독부터 확인하게 한다");
+}
+
 // ── H10(#5999 결정 8) 이 사람의 승인이 쓰이지 않으면 묻지 않는다 — 걸린 시도도 읽지 않는다(자리를 깨우지 않는다) ──
 {
   const st = (row: Record<string, unknown>, runner: Record<string, unknown> | null = { member: "boss", name: "보스" }) =>

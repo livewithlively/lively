@@ -14,6 +14,7 @@
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { isEncrypted, tryDecryptSecret } from "../org/credentials/secret-box.js";
+import { currentTenant } from "../org/tenant-context.js";
 import { resolveSlackTokenSource, vaultReader } from "../org/credentials/slack-token-source.js";
 import { resolveNotionTokenSource, notionVaultReader } from "../org/credentials/notion-token-source.js";
 import { resolveFigmaTokenSource, figmaVaultReader } from "../org/credentials/figma-token-source.js";
@@ -409,7 +410,7 @@ export interface CollectorBinding {
 }
 
 // ── 해소 캐시 ──
-//  ⚠ 키에 **수집기 id 가 반드시 들어간다**(`<collectorId|_>:<system>`). system 만으로 키를 잡으면 게이트웨이에서
+//  ⚠ 키에 **수집기 id 가 반드시 들어간다**(`<워크스페이스>:<collectorId|_>:<system>`). system 만으로 키를 잡으면 게이트웨이에서
 //   먼저 조회한 수집기의 토큰이 캐시에 눌러앉아, 그 다음 요청이 다른 수집기를 물어도 그 값을 돌려준다 —
 //   '남의 워크스페이스 토큰으로 호출'이라는 조용하고 위험한 오작동이 된다.
 const _cache = new Map<string, Promise<Record<string, string | undefined>>>();
@@ -480,6 +481,9 @@ export function collectorClaimKey(system: string): string {
   return `${b?.presetKey ?? system}:${b?.instanceKey ?? "_"}`;
 }
 
+/** 이 설정에는 토큰이 없다 — 물어볼 수 없었을 뿐, 거절당한 것도 자료가 사라진 것도 아니다. */
+export class NotConnected extends Error { override name = "NotConnected"; }
+
 /**
  * 커넥터 config 해소. 반환 객체의 키 = CONNECTOR_SPECS[system].fields[].key.
  * 백엔드 = 바인딩된 수집기 → org_connector(레거시 기본) → env 폴백. 미지정/빈 문자열은 undefined 로
@@ -490,7 +494,7 @@ export function resolveConnectorConfig(system: string): Promise<Record<string, s
   // 바인딩의 프리셋이 물어본 system 과 다르면 그 바인딩은 이 조회에 무관하다 — 레거시 키로 떨어뜨려
   //  캐시가 인스턴스별로 쪼개지지 않게 한다(한 프로세스가 남의 system 을 곁다리로 읽는 경로).
   const scope = bound && bound.presetKey === system ? String(bound.id) : "_";
-  const cacheKey = `${scope}:${system}`;
+  const cacheKey = `${currentTenant()?.id ?? ""}:${scope}:${system}`;   // 수집기를 묶지 않은 기본 설정(_)은 워크스페이스마다 다르다
   let p = _cache.get(cacheKey);
   if (!p) {
     p = loadConnectorConfig(system, bound && bound.presetKey === system ? bound : null);

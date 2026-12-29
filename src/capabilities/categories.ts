@@ -398,13 +398,13 @@ const categoryEdgeList: Capability = {
 const categoryEdgeSetInput = {
   from_category_id: z.number().int().positive(),
   to_category_id: z.number().int().positive(),
-  relation: z.string().max(64).optional(),
+  relation: z.string().max(64).optional().describe("«종류 접두: 설명» 꼴, 64자 이내 — 예: «depends_on: 정산 집계가 결제 상태값을 읽는다»"),
 };
 type CategoryEdgeSetInput = z.infer<z.ZodObject<typeof categoryEdgeSetInput>>;
 const categoryEdgeSet: Capability = {
   name: "category_edge_set",
   title: "should 엣지 저작",
-  description: "도메인間 의도된 의존(should 엣지)을 추가/갱신. is 엣지는 스캔 전용.",
+  description: "도메인間 의도된 의존(should 엣지)을 추가/갱신. is 엣지는 스캔 전용. 같은 방향(from→to)의 should 엣지는 하나뿐이라 다시 걸면 relation 이 덮인다 — 관계가 둘이면 접두를 나열한다(예: «depends_on·related: 결제 상태값»).",
   scope: "context",
   input: categoryEdgeSetInput,
   expose: {

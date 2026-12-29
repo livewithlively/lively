@@ -45,7 +45,9 @@ let nodeQueries = 0;
 const NODE_ROWS = [{ id: "n-mac", name: "상민 맥북" }];
 (itemsPool as unknown as { query: unknown }).query = async (sqlIn: unknown) => {
   const sql = String(sqlIn).replace(/\s+/g, " ").trim();
-  if (sql.startsWith("SELECT id, owner, label, harness,") && sql.includes("FROM org_session_state WHERE superseded_by IS NULL")) { stateQueries++; return { rows }; }
+  //  목록은 묶음마다 지문을 묻고 달라진 묶음의 행만 받는다(db/changed-rows). 여기서는 묶음이 하나고 물을 때마다 지문이 달라, 늘 행을 받는다.
+  if (sql.includes("FROM org_session_state WHERE superseded_by IS NULL") && sql.includes("GROUP BY 1")) return { rows: [{ bucket: 0, mark: `m${stateQueries}` }] };
+  if (sql.startsWith("SELECT id, owner, label, label_source, harness,") && sql.includes("FROM org_session_state WHERE superseded_by IS NULL")) { stateQueries++; return { rows: rows.map((r) => ({ ...r, _id: r.id, _bucket: 0, _mark: "늘 다름" })) }; }
   //  노드 행 보강(decorateNodeRows)이 이름을 찾는 조회 — 이 시험 프로세스엔 연결된 노드가 없어 DB 갈래로 온다.
   if (sql.startsWith("SELECT * FROM org_node ORDER BY created_at")) { nodeQueries++; return { rows: NODE_ROWS }; }
   throw new Error(`시험 페이크가 모르는 SQL: ${sql.slice(0, 80)}`);
@@ -190,6 +192,25 @@ test("[4065-B16] ★ 시작 중 노드 행도 노드 이름을 채운다 · 라�
   assert.equal(deadNode!.node?.name, "상민 맥북", "중단됨 노드 행 보강(종전 동작)이 깨졌다");
   assert.equal(startingPlain!.node, undefined, "노드 없는 행에 노드를 지어 붙였다");
   assert.deepEqual(liveRow.node, { id: "n-mac", name: "스냅샷 이름", online: true }, "라이브 행을 덮었다");
+});
+
+test("[6909] 되살릴 수 없는 노드 행도 자리표시자로 남기지 않는다", async () => {
+  rows = [row({ created: NOW_S - 3600, node_id: "n-mac", discovered: true, root_key: null })];
+  const [r] = await listRestorableSessions(user, new Set(), { startingGraceMs: SESSION_STARTING_GRACE_MS, nowMs: NOW });
+  assert.equal(!!r!.restorable, false, "전제: 되살릴 수 없는 행");
+  await decorateNodeRows([r!]);
+  assert.equal(r!.node?.name, "상민 맥북");
+});
+
+test("[6909] 막 끊긴 컴퓨터는 곧 붙을 수 있는 동안이라고 한다", async () => {
+  const { settlingAt, NODE_SETTLE_MS: S } = await import("../node/registry.js");
+  assert.deepEqual([
+    settlingAt(false, undefined, 1000, 1000 + S - 1),   // 서버가 막 떴고 아직 안 붙었다
+    settlingAt(false, undefined, 1000, 1000 + S),
+    settlingAt(false, 90_000, 0, 90_000 + S - 1),       // 붙어 있다가 막 끊겼다
+    settlingAt(false, 90_000, 0, 90_000 + S),
+    settlingAt(true, 90_000, 0, 90_001),                // 붙어 있다
+  ], [true, false, true, false, false]);
 });
 
 test("[4065-B15] ★ 배선 — 목록 두 곳은 켜고, 휴지통 묶음은 안 켠다", () => {

@@ -1429,7 +1429,7 @@ body[data-ui="v2"][data-route="liv"] { overflow: hidden; }
 .v2-kn-foot { flex: none; margin-top: 0; padding: 14px 16px 18px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; }
 
 /* ── 런치패드 ── */
-.v2-pad { position: fixed; inset: 0; z-index: 900; background: rgba(var(--tint-ink), .28); backdrop-filter: blur(11px); display: flex; flex-direction: column; align-items: center; padding: 48px 24px; overflow: auto; }
+.v2-pad { position: fixed; inset: 0; z-index: 900; background: var(--v2-pad-veil); backdrop-filter: blur(11px); display: flex; flex-direction: column; align-items: center; padding: 48px 24px; overflow: auto; }
 /* 여는 전환(#5869 안 09) — **마우스로 열었을 때만**(data-by="pointer", apps.ts) 덮개 전체가 150ms 로 떠오른다. opacity 하나만 움직인다.
    키보드로 열면 즉시, 터치 화면도 즉시(폰에서는 이 덮개가 구역을 오가는 길이라 자주 연다). 닫힘은 언제나 즉시.
    ⚠ blur 반지름을 전환하지 않는다(화면 전체를 매 프레임 다시 흐린다) · 타일을 따로 움직이지 않는다. */
@@ -2245,23 +2245,23 @@ input.v2-pad-search::-webkit-search-cancel-button { -webkit-appearance: none; ap
 .v2-relay-title{font-size:20px; font-weight:700; letter-spacing:-.01em; margin:0 0 8px; color:var(--ink)}
 .v2-relay-sub{margin:0 0 22px; font-size:14px; color:var(--ink-sub)}
 .v2-relay-err{margin:-8px 0 22px; padding:8px 12px; width:100%; box-sizing:border-box; border-radius:10px; background:var(--line-row); color:var(--ink-sub); font-size:12.5px; word-break:break-word}
-.v2-relay-card .v2-relay-close{width:100%; box-sizing:border-box; justify-content:center; text-align:center; text-decoration:none; padding:11px 16px; font-size:15px; font-weight:600; border-radius:11px}
-.v2-relay-card .v2-relay-close + .v2-relay-close{margin-top:8px}
+.v2-relay-card .v2-relay-close{width:100%; padding:11px 16px; font-size:15px; font-weight:600; border-radius:11px}
 .v2-relay-blocked{margin:12px 0 0; font-size:12.5px; color:var(--ink-sub)}
 .v2-relay-alt{margin-top:16px; font-size:12.5px; color:var(--muted); text-decoration:none}
 .v2-relay-alt:hover{color:var(--ink); text-decoration:underline}
-/* 원준 2026-12-23 «저 버튼 왜 또 파래 · 화면 자체가 안 예뻐» — 허용 뒤 돌아온 탭(성공 · 실패 한 벌). 상자를 걷고 리브 얼굴 · 큰 제목 · 잉크 단추 하나로 선다. 가입 창과 같은 말투다. */
+/* 원준 2026-12-23 «저 버튼 왜 또 파래 · 화면 자체가 안 예뻐» — 팀 온보딩에서 허용 뒤 돌아온 탭(relay_team=1 · 성공 · 실패 한 벌). 일반 워크스페이스는 위의 상자 그대로다. 상자를 걷고 리브 얼굴 · 큰 제목 · 잉크 단추 하나로 선다. 가입 창과 같은 말투다. */
 .v2-relay-page:has(> .v2-relay-liv){background:var(--paper, var(--bg-tint))}
 .v2-relay-card.v2-relay-liv{max-width:400px; padding:0; border:0; background:none; box-shadow:none}
 .v2-relay-face{position:relative; width:112px; height:112px; margin-bottom:28px; border-radius:50%; background:color-mix(in srgb, #16C79A 13%, var(--paper, var(--bg-tint)))}
 .v2-relay-face img{display:block; width:100%; height:100%; border-radius:50%; object-fit:cover; transform:scale(1.06) translateY(3%)}
 .v2-relay-face span{position:absolute; right:-2px; bottom:-2px; display:grid; place-items:center; width:34px; height:34px; box-sizing:border-box; border:3px solid var(--paper, var(--bg-tint)); border-radius:50%; background:#16C79A; color:#fff}
-.v2-relay-face.is-err span{background:var(--danger)}
+.v2-relay-face.is-err img{transform:none}   /* 시무룩한 리브(liv-sad.webp)는 얼굴이 동그라미에 맞게 잘려 있다 */
 .v2-relay-face svg{display:block; width:18px; height:18px}
 .v2-relay-liv .v2-relay-title{margin:0; font-size:28px; line-height:1.35; letter-spacing:-.025em}
 .v2-relay-liv .v2-relay-sub{margin:10px 0 0; font-size:16px; color:var(--ink-sub)}
 .v2-relay-liv .v2-relay-err{width:auto; margin:18px 0 0; padding:10px 16px; font-size:14px; color:var(--ink)}
-.v2-relay-liv .v2-relay-close{height:54px; margin-top:10px; padding:0 20px; border:1px solid var(--line); border-radius:999px; background:none; color:var(--ink); font-size:16px; font-weight:700; line-height:52px; box-shadow:none}
+.v2-relay-liv .v2-relay-close{box-sizing:border-box; justify-content:center; text-align:center; text-decoration:none; height:54px; margin-top:10px; padding:0 20px; border:1px solid var(--line); border-radius:999px; background:none; color:var(--ink); font-size:16px; font-weight:700; line-height:52px; box-shadow:none}
+.v2-relay-liv .v2-relay-close + .v2-relay-close{margin-top:8px}
 .v2-relay-liv .v2-relay-close.btn-primary{margin-top:32px; border-color:var(--ink); background:var(--ink); color:var(--bg)}
 .v2-relay-card.v2-relay-liv .v2-relay-close.btn-primary:hover{background:color-mix(in srgb, var(--ink) 88%, var(--bg))}
 .v2-relay-liv .v2-relay-alt{margin-top:20px; font-size:14px}

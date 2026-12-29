@@ -215,8 +215,8 @@ export function createPreview(deps: PvDeps): Preview {
           hits.length > 1 ? el('span', { class: 'v2-opv-nav' },
             //  ‹ › 는 Tab 으로 닿지 않게 한다 — 누르는 순간 이 자리가 다시 그려져 단추가 사라지고, 초점이 창 밖으로 새어 Tab 순환이 풀렸다
             //   (격리 리뷰). 키보드로는 Shift+↑↓ 가 같은 일을 한다.
-            el('button', { type: 'button', tabindex: '-1', class: 'v2-opv-navb', title: '앞의 맞은 말 (Shift ↑)', 'aria-label': '앞의 맞은 말', text: '‹', onclick: (e: MouseEvent) => { e.stopPropagation(); nav(-1); } }),
-            el('button', { type: 'button', tabindex: '-1', class: 'v2-opv-navb', title: '다음 맞은 말 (Shift ↓)', 'aria-label': '다음 맞은 말', text: '›', onclick: (e: MouseEvent) => { e.stopPropagation(); nav(1); } })) : null),
+            el('button', { type: 'button', tabindex: '-1', class: 'v2-opv-navb', title: '앞의 맞은 말 (Shift ↑)', 'aria-label': '앞의 맞은 말', glyph: '‹', onclick: (e: MouseEvent) => { e.stopPropagation(); nav(-1); } }),
+            el('button', { type: 'button', tabindex: '-1', class: 'v2-opv-navb', title: '다음 맞은 말 (Shift ↓)', 'aria-label': '다음 맞은 말', glyph: '›', onclick: (e: MouseEvent) => { e.stopPropagation(); nav(1); } })) : null),
         ...[msg(hit.before, 'dim'), msg(hit, 'hit'), msg(hit.after, 'dim')].filter((x): x is HTMLElement => !!x));
     } else if (d && (d.first || d.last)) {
       //  낱말이 말에는 없다(이름·프로젝트·고친 파일로 맞았거나 검색어가 없다) — 처음과 끝으로 무슨 세션인지 보인다.
@@ -338,7 +338,7 @@ export function createPreview(deps: PvDeps): Preview {
     const feed: any[] = ((d && d.feed) || []).slice(-3).reverse();
     const feedText = (f: any): string => {
       if (f.field === 'created') return '만듦';
-      if (f.field === 'status') return `상태 ${f.from || ''} → ${f.to || ''}`.trim();
+      if (f.field === 'status') return `상태가 ${f.from || ''}에서 ${f.to || ''}(으)로 바뀜`.trim();
       if (f.kind === 'comment') return '댓글: ' + short(f.body || f.text || '', 60);
       return String(f.label || f.field || '고침');
     };
@@ -394,7 +394,7 @@ export function createPreview(deps: PvDeps): Preview {
     const lead = leadLines(def, 6, 260);
     const mis = ((d && d.mismatches) || []).length;
     frame(h, [
-      facts(fact(IC.tag, String((c.group && c.group.name) || c.group_key || '')), fact(IC.clock, iso(c.updated_at) ? deps.when(iso(c.updated_at)) + ' 고침' : ''), fact(IC.flag, mis ? `자리가 어긋난 지식 ${mis}` : '')),
+      facts(fact(IC.tag, String((c.group && c.group.name) || c.group_key || '')), fact(IC.clock, iso(c.updated_at) ? deps.when(iso(c.updated_at)) + ' 고침' : ''), fact(IC.flag, mis ? `분류가 맞지 않는 지식 ${mis}` : '')),
       lead.length ? sec('이 분류에 들어가는 것') : null,
       lead.length ? el('div', { class: 'v2-opv-blocks' }, el('div', { class: 'v2-opv-block' }, ...lead.map((t) => para('v2-opv-line', t)))) : el('p', { class: 'v2-opv-empty', text: '정의가 아직 없는 분류입니다.' }),
     ]);

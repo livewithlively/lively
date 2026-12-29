@@ -70,7 +70,10 @@ export async function prepareGitAuth(secret: GitCredentialSecret | null): Promis
       await fsp.chmod(keyFile, 0o600).catch(() => { /* */ });
       const known = path.join(dir, "known_hosts");
       // IdentitiesOnly=yes → 주입 키만(에이전트/기본키 무시). accept-new → 첫 접속 호스트키 자동수락(무인).
-      const sshCmd = `ssh -i ${keyFile} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${known} -o BatchMode=yes`;
+      //  윈도우의 경로는 역슬래시와 빈칸이 든다 — git 이 이 줄을 sh 로 읽으므로 빗금으로 바꾸고 따옴표로 싼다(ssh 는 -o 의 값도 빈칸에서 가른다).
+      const win = process.platform === "win32", at = (p: string) => p.replaceAll("\\", "/");
+      const sshCmd = win ? `ssh -i "${at(keyFile)}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=\\"${at(known)}\\"" -o BatchMode=yes`
+        : `ssh -i ${keyFile} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${known} -o BatchMode=yes`;
       return { env: { GIT_SSH_COMMAND: sshCmd, GIT_TERMINAL_PROMPT: "0" }, cleanup };
     }
     if (secret.kind === "https" && secret.https_token) {

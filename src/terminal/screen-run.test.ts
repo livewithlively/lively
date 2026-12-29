@@ -240,19 +240,16 @@ t("K6 codex — 승인 창이면 아니고, 컴포저가 돌아오면 answered",
 
 // ── 화면 실행 상태가 행에 주는 것(phase.screenRunEffects) ──
 t("E1 turn → 작업 중(working·harnessWorking·마지막 작업 시각) · 표식 없음", () => {
-  assert.deepEqual(screenRunEffects("turn", false), { turn: true, background: false, stopped: false });
+  assert.deepEqual(screenRunEffects("turn"), { turn: true, background: false, stopped: false });
 });
 t("E2 ★ background → 표식 하나만(파란 점) — working 이 아니다(리브 2턴·대화창·회수·CP 유휴가 «턴이 돈다» 로 읽는다)", () => {
-  assert.deepEqual(screenRunEffects("background", false), { turn: false, background: true, stopped: false });
+  assert.deepEqual(screenRunEffects("background"), { turn: false, background: true, stopped: false });
 });
-t("E3 모른다 → 아무것도 없다 · app-server 세션은 화면이 정본이 아니다", () => {
-  assert.deepEqual(screenRunEffects(null, false), { turn: false, background: false, stopped: false });
-  assert.deepEqual(screenRunEffects("turn", true), { turn: false, background: false, stopped: false });
-  assert.deepEqual(screenRunEffects("background", true), { turn: false, background: false, stopped: false });
+t("E3 모른다 → 아무것도 없다", () => {
+  assert.deepEqual(screenRunEffects(null), { turn: false, background: false, stopped: false });
 });
-t("E4 stopped → 표식 하나(낡은 busy 보고를 누르는 재료) · 작업 중도 백그라운드도 아니다 · app-server 는 아무것도 없다", () => {
-  assert.deepEqual(screenRunEffects("stopped", false), { turn: false, background: false, stopped: true });
-  assert.deepEqual(screenRunEffects("stopped", true), { turn: false, background: false, stopped: false });
+t("E4 stopped → 표식 하나(낡은 busy 보고를 누르는 재료) · 작업 중도 백그라운드도 아니다", () => {
+  assert.deepEqual(screenRunEffects("stopped"), { turn: false, background: false, stopped: true });
 });
 
 // ── 우선순위표(phase.resolveAgentPhase 5번) ──
@@ -380,7 +377,7 @@ ${RULE}
 ${RULE}
   ⏵⏵ bypass permissions on · 1 shell · ← for agents · ↓ to manage`));
   assert.equal(run, "background", "화면은 여전히 background 로 읽힌다(어댑터는 바꾸지 않았다)");
-  const screen = screenRunEffects(run, false);
+  const screen = screenRunEffects(run);
   assert.equal(backgroundHolds(screen.background, parseReportedPhase("idle 1791274163 bg=0")), false);
   assert.equal(backgroundHolds(screen.background, parseReportedPhase("idle 1791274163")), true);
 });
@@ -395,13 +392,13 @@ t("W1 화면 판정이 대기 판정과 같은 캡처에서 나와 screenRunEffe
   //  #3870 — 읽을 행은 screenReadPlan 이 고른다(busy 보고가 있는 행도 든다). 그 행에선 stopped 만 받고 대기 판정은 안 받는다(#853 오탐).
   assert.match(src, /plan: screenReadPlan\(\{ offline: r\.offline, spinning: r\.busy, reported: r\.reportedFresh, nowSec \}\) \}\)\)\.filter\(\(x\) => x\.plan !== "none"\)/, "읽을 행은 screenReadPlan 이 고른다");
   assert.match(src, /if \(plan === "stopped"\) \{ if \(v\.run === "stopped"\) screenRuns\.set\(r\.name, v\.run\); return; \}\s*if \(plan === "answered"\) \{ if \(!v\.answered\) return; answeredIds\.add\(r\.name\); \}\s*if \(v\.waiting\) waitingIds\.add\(r\.name\);/, "busy 보고 행에선 stopped 만 · waiting 보고 행에선 «답했다» 가 확실할 때만(#6787)");
-  assert.match(src, /awaiting: appServer \? asPhase === "waiting" : !!\(\(r\.reportedFresh\?\.phase === "waiting" && !answered\) \|\| waitingIds\.has\(r\.name\)\)/, "#6787 확인 필요 — 답한 질문의 보고는 세지 않는다");
+  assert.match(src, /awaiting: !!\(\(r\.reportedFresh\?\.phase === "waiting" && !answered\) \|\| waitingIds\.has\(r\.name\)\)/, "#6787 확인 필요 — 답한 질문의 보고는 세지 않는다");
   assert.match(src, /scrapedAnswered: answered,/, "#6787 단계 판정에도 같은 답이 간다");
   assert.ok(!/const needScrape = rows\.filter\(/.test(src), "busy 보고 행을 통째로 빼던 옛 고르기가 남아 있지 않다");
-  assert.match(src, /const screen = screenRunEffects\(screenRuns\.get\(r\.name\) \?\? null, appServer\);/, "행에 주는 것은 screenRunEffects 가 정한다");
+  assert.match(src, /const screen = screenRunEffects\(screenRuns\.get\(r\.name\) \?\? null\);/, "행에 주는 것은 screenRunEffects 가 정한다");
   assert.match(src, /resolveAgentPhase\(\{[^}]*scrapedTurn: screen\.turn, scrapedStopped: screen\.stopped \}\)/, "단계 판정(agentState)엔 turn 과 stopped");
-  assert.match(src, /working: appServer \? asPhase === "busy" : !!\(r\.busy \|\| r\.shellWorking \|\| \(r\.reportedFresh\?\.phase === "busy" && !screen\.stopped\) \|\| screen\.turn\)/, "working — turn 은 더하고, stopped 는 busy 보고만 누른다(스피너 · pane 추정은 그대로)");
-  assert.match(src, /harnessWorking: appServer \? asPhase === "busy" : !!r\.harnessBusy && !\(screen\.stopped && !r\.busy\) \|\| screen\.turn,/, "하네스가 말하는 작업 중 — stopped 는 스피너 없는 보고만 누른다");
+  assert.match(src, /working: !!\(r\.busy \|\| r\.shellWorking \|\| \(r\.reportedFresh\?\.phase === "busy" && !screen\.stopped\) \|\| screen\.turn\)/, "working — turn 은 더하고, stopped 는 busy 보고만 누른다(스피너 · pane 추정은 그대로)");
+  assert.match(src, /harnessWorking: !!r\.harnessBusy && !\(screen\.stopped && !r\.busy\) \|\| screen\.turn,/, "하네스가 말하는 작업 중 — stopped 는 스피너 없는 보고만 누른다");
   assert.match(src, /\.\.\.\(backgroundHolds\(screen\.background, r\.reportedLast\) \? \{ background: true \} : \{\}\)/, "background 는 따로 실린다(사이드바 점) — 턴 끝에 센 열린 작업이 0 이면 빠진다(#4588)");
   assert.match(src, /reportedLast: offline \? null : parseReportedPhase\(p\.stateRaw\),/, "#4588 만료와 무관한 마지막 보고가 행까지 온다");
   assert.match(src, /if \(screen\.turn\) \{[^\n]*\n\s*r\.lastBusy = nowSec;/, "turn 만 마지막 작업 시각을 민다");

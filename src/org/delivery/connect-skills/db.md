@@ -14,8 +14,8 @@ AI 가 조회할 수 있게 데이터베이스를 등록한다 — PostgreSQL ·
 
 - Supabase: `https://supabase.com/dashboard/projects` → 프로젝트 → [Connect] → «Session pooler» 의 접속 문자열(IPv4 로 닿는다). 사용자 이름은 `postgres.<프로젝트 ref>` 꼴이다.
 - Neon: `https://console.neon.tech` → 프로젝트 → [Connect] → 접속 문자열의 호스트 · 데이터베이스 · 역할.
-- Amazon RDS · Aurora: AWS 콘솔 ▸ RDS ▸ Databases → 그 DB 의 Endpoint · Port. «Publicly accessible» 이 No 면 라이블리 클라우드가 닿지 못한다 — 아래 «닿지 못할 때» 로 간다.
-- Google Cloud SQL: 콘솔 ▸ SQL → 인스턴스의 Public IP. 공개 IP 가 없으면 닿지 못한다 — 아래 «닿지 못할 때» 로 간다.
+- Amazon RDS · Aurora: `https://console.aws.amazon.com/rds/home#databases:` → 오른쪽 위 리전을 확인하고 → 그 DB 의 Endpoint · Port. «Publicly accessible» 이 No 면 라이블리 클라우드가 닿지 못한다 — 아래 «닿지 못할 때» 로 간다.
+- Google Cloud SQL: `https://console.cloud.google.com/sql/instances` → 프로젝트 → 인스턴스의 Public IP. 공개 IP 가 없으면 닿지 못한다 — 아래 «닿지 못할 때» 로 간다.
 - 직접 운영하는 PostgreSQL · MySQL: 볼 화면이 없다 — 접속 주소 한 줄을 **요청 카드로** 받는다. 대화 글로 묻지 않는다(사람은 대화를 보지 않는다 — 공통 규칙 «가져오기가 맡긴 연결의 끝»).
   `session_ask_choice { question:"<서비스> 접속 주소를 알려 주세요(비밀번호는 빼고요)", why:"호스트 · 포트 · 데이터베이스 이름 · 사용자 이름이 든 한 줄이면 돼요. 예: mysql://읽기전용계정@db.example.com:3306/shop", options:[{ id:"skip", label:"이 앱은 건너뛸게요" }, { id:"later", label:"주소를 알아보고 나중에 할게요" }], allow_other:true }` — 사람이 «직접 적기» 칸에 쓴 주소가 이 대화에 들어온다. 비밀번호가 섞여 오면 그 값은 쓰지도 다시 보이지도 않고, 4의 입력칸으로 다시 받는다. 건너뛰기 · 나중이면 `session_connect_step { outcome:"skipped" }`.
 - **닿지 못할 때**(공개 접속이 꺼져 있음 · 공개 IP 없음 · 사설 주소): 무엇이 막고 있는지 한 줄로 알리고, 사람이 고를 길을 `session_ask_choice` 로 건다 — 선택지 첫째는 «이 앱은 건너뛰고 다음 앱으로»(id `skip`), 그 밖은 그 사람이 할 수 있는 것만(«읽기 전용 복제본 · 다른 데이터베이스로 잇기» · «접속을 열고 다시 할게요»). 설정을 당신이 바꾸지 않는다. 건너뛰기면 `session_connect_step { outcome:"skipped", why }` 를 부르고 한 줄로 알린 뒤 턴을 끝낸다 — 가져오기 창이 남은 다음 앱을 곧바로 맡긴다. «여기서 멈출게요» 같은 선택지를 쓰지 않는다(차례 전체를 멈추는 것으로 읽힌다).

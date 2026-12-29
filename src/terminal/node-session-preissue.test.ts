@@ -42,7 +42,7 @@ type RevokeMode = "ok" | "reject" | "throwSync";
 interface MintCall { which: "hook" | "mcp"; memberId: string; boxId: string }
 
 /** 가짜 민터·회수기 — 호출을 전부 기록하고, 모드에 따라 토큰(`<which>:<boxId>`)·null·거부·동기 예외를 낸다. */
-function fakeDeps(modes: { hook?: MintMode; mcp?: MintMode; revoke?: RevokeMode } = {}) {
+function fakeDeps(modes: { hook?: MintMode; mcp?: MintMode; revoke?: RevokeMode; /** 비밀값을 저장한 사람 */ secrets?: string } = {}) {
   const calls: MintCall[] = [];
   const revokeCalls: string[] = [];
   const mint = (which: "hook" | "mcp", mode: MintMode) => (memberId: string, boxId: string): Promise<string | null> => {
@@ -54,6 +54,7 @@ function fakeDeps(modes: { hook?: MintMode; mcp?: MintMode; revoke?: RevokeMode 
   };
   const revokeMode: RevokeMode = modes.revoke ?? "ok";
   const deps: PreissueDeps = {
+    hasSecrets: async (memberId) => { if (modes.secrets === "reject") throw new Error("DB 가 안 닿는다"); return modes.secrets === memberId; },
     mintHook: mint("hook", modes.hook ?? "ok"),
     mintMcp: mint("mcp", modes.mcp ?? "ok"),
     revoke: (sessionId: string): Promise<unknown> => {
@@ -98,6 +99,11 @@ function withoutPreissued(o: CreateInput): Record<string, unknown> {
   const { preissued: _p, ...rest } = o as unknown as Record<string, unknown>;
   return rest;
 }
+
+test("#6811 만든 사람이 비밀값을 저장해 두었는지를 함께 실어 보낸다 — 남의 것은 보지 않고, 확인하지 못하면 없는 것으로 보낸다", async () => {
+  const sent = async (secrets?: string) => ((await preissueNodeSession(wonjoon, minimalInput(), fakeDeps({ secrets }).deps)).preissued)?.secrets;
+  assert.deepEqual([await sent("wonjoon-jang"), await sent("sangmin-kim"), await sent(), await sent("reject")], [true, false, false, false]);
+});
 
 // ═══ 1. sessionPrefix · acceptPreissuedId — 순수 판정 ═══════════════════════
 test("C1-0 sessionPrefix — `box-<slug>-` 꼴(소문자·숫자·하이픈, slug 최대 24자) · 같은 사용자면 같고 다른 사용자면 다르다", () => {
@@ -185,7 +191,7 @@ test("C1-4 형식 위반 — 대문자·이상한 글자·16진수 길이 위반
 });
 
 // ═══ 2. preissueNodeSession — 게이트웨이의 사전 발급 ═════════════════════════
-test("C2-1 돌려주는 값은 { ...input, preissued: { id, hookToken, mcpToken } } — input 의 다른 필드는 그대로", async () => {
+test("C2-1 돌려주는 값은 { ...input, preissued: { id, hookToken, mcpToken, secrets } } — input 의 다른 필드는 그대로", async () => {
   const k = fakeDeps();
   const input = minimalInput();
   const snapshot = JSON.parse(JSON.stringify(input)) as Record<string, unknown>;
@@ -193,7 +199,7 @@ test("C2-1 돌려주는 값은 { ...input, preissued: { id, hookToken, mcpToken 
   assert.ok(out && typeof out === "object", "객체가 아니다");
   assert.deepEqual(withoutPreissued(out), snapshot, "input 의 다른 필드가 바뀌었다");
   const p = preissuedOf(out);
-  assert.deepEqual(Object.keys(p).sort(), ["hookToken", "id", "mcpToken"], "preissued 의 키");
+  assert.deepEqual(Object.keys(p).sort(), ["hookToken", "id", "mcpToken", "secrets"], "preissued 의 키");
   assert.equal(typeof p.id, "string");
   assert.equal(p.hookToken, `hook:${p.id}`, "hookToken 이 민터가 준 값이 아니다");
   assert.equal(p.mcpToken, `mcp:${p.id}`, "mcpToken 이 민터가 준 값이 아니다");

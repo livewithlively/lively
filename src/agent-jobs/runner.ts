@@ -18,6 +18,8 @@
 //  판은 작업 AI 와 같은 uid 로 돈다 — 작업 AI 가 판의 보고를 흉내 낼 수 있다(제 작업의 결과를 제가 적는 것이라 새 권한은 아니다).
 //  그래서 게이트웨이는 보고를 칸마다 거르고 자른다(plan.parseRunnerReport) · 콜백은 그 작업 하나만 연다(비밀) · 끝난 작업엔 410.
 
+import { CARRY_ON, RENEW_BEFORE_MS, REVIVE_MS } from "./pane-terms.js";
+
 /** 컨테이너 안에서 게이트웨이에 닿는 주소(세션 루프백 — tenant-image/session-loopback.cjs 가 127.0.0.1·::1 둘 다 듣는다). */
 export const RUNNER_GATEWAY = { host: "127.0.0.1", port: 8080 } as const;
 /** 같은 자리의 주소 — MCP(/mcp) · LLM 프록시(/api/llm/anthropic)가 이 아래다(#5082 — 박스 위 판은 launch-host.hostGateway 의 그 박스 포트). */
@@ -48,6 +50,8 @@ export const JOB_DIR_ENV = "LVLY_JOB_DIR";
 /** #6704 하네스를 띄울 실행 파일(JSON 배열) — 이름만으로 띄울 수 없는 컴퓨터(윈도우)에서만 준다. */
 export const JOB_HARNESS_ENV = "LVLY_JOB_HARNESS";
 export const JOB_DIR_PLACEHOLDER = "{{LVLY_JOB_DIR}}";
+/** 첫 말에 실을 몸글(JSON) — 그 컴퓨터가 정한 자리를 알린다(node/work-pane #6830). 없으면 빈 몸글이다. */
+export const JOB_SAY_ENV = "LVLY_JOB_SAY";
 /** 브로커 tmux 인자 상한(lvly-cloud validateTmuxArgv) — 부트가 넘으면 판이 아예 안 뜬다. */
 export const TMUX_ARG_MAX = 4096;
 
@@ -73,15 +77,26 @@ export const BOOT_SOURCE = [
   `try{new Function("job","require",j.code)(j,require)}catch(x){fail("runner",0,x&&x.message,5)}return}`,
   `if(r.statusCode>=500&&++n<30)return void setTimeout(go,1000);`,
   `fail("boot",r.statusCode,b.slice(0,300),3)})});`,
-  `q.on("error",x=>{if(++n<30)return void setTimeout(go,500);fail("boot",0,x.message,3)});q.end("{}")};go();`,
+  `q.on("error",x=>{if(++n<30)return void setTimeout(go,500);fail("boot",0,x.message,3)});q.end(e.${JOB_SAY_ENV}||"{}")};go();`,
 ].join("");
 
-/** 부트 응답 — 판 본체가 받는 job 객체(게이트웨이 service.ts 가 만든다). */
+/**
+ * (순수) ChatGPT 계정으로 도는 에이전트 실행의 codex 인자(#6696).
+ *  · `--dangerously-bypass-approvals-and-sandbox` — 사람이 승인할 자리가 없다(무인). Claude 계정의 실행(claudeJobArgv 의 `--dangerously-skip-permissions`) · 위탁의 codex(node/tasks.ts
+ *    HEADLESS)와 같은 범위다(#6830 — 상민 2026-12-24 «자율실행할때도 에이전트가 기본적으로 일반 사용자의 세션 설정 및 권한을 다 가지는게 맞다»).
+ *    종전의 `--sandbox workspace-write` 로는 일을 하지 못했다. 실측(2026-12-25, codex-cli 0.180.0 · 이 판과 가짜 모델 서버):
+ *     ① 중앙 컴퓨터(gVisor)에서는 샌드박스가 서지 않아 셸 명령이 하나도 돌지 않는다(`bwrap: loopback: Failed RTM_NEWADDR`).
+ *     ② 샌드박스와 상관없이, «읽기만» 표시(annotations.readOnlyHint)가 없는 도구는 «interactive approval is unavailable in exec mode» 로 거절된다 — 라이블리의 기본 도구에는 그 표시가 없다.
+ *     둘 다 실행은 성공으로 끝난다(모델이 그 답을 읽고 말을 맺는다). 이 인자로는 셸 · 커밋 · 네트워크 · 세 도구가 모두 됐다.
+ *  · 셸이 열려도 설정으로 모델 요청의 주소를 바꾸지는 못했다(같은 실측 — 작업 폴더의 .codex/config.toml 을 미리 둔 것, 도는 중에 설정 폴더의 config.toml 을 바꾼 것 둘 다). 셸은 설정 폴더의
+ *    로그인 파일을 읽을 수 있다 — 그래서 갱신 자격은 싣지 않고 곧 끝나는 접근 토큰만 둔다(job-bridge.ts codexScheduleEnv).
+ */
 export function codexScheduleArgv(model: string | null, effort: Effort | null): string[] {
-  return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "workspace-write", "--model", model ?? "gpt-6.2-sol",
+  return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--model", model ?? "gpt-6.2-sol",
     ...(effort ? ["-c", "model_reasoning_effort=" + JSON.stringify(effort)] : []), "-"];
 }
 
+/** 부트 응답 — 판 본체가 받는 job 객체(게이트웨이 service.ts 가 만든다). */
 export interface RunnerJob {
   codex?: boolean;
   id: number;
@@ -157,12 +172,7 @@ export interface RunnerJob {
 
 /** 빌린 토큰이 끝나는 때를 판에 알리는 env 이름 — 판이 읽고 지운다(하네스에는 가지 않는다). */
 export const TOKEN_UNTIL_ENV = "LVLY_JOB_TOKEN_UNTIL";
-/** 이만큼 남으면 새 토큰을 청한다. Claude Code 는 5분쯤 아래로 남아야 갱신하므로(ai-accounts/logins.CLAUDE_NEED_MS 와 같은 값) 그보다 일찍 청해도 새 토큰이 없다. */
-export const RENEW_BEFORE_MS = 4 * 60_000;
-/** 토큰이 끊겨 턴이 실패했을 때 새 토큰을 기다리는 시간 — 중앙이 갱신하는 데 20초쯤 걸린다. 넘으면 인증 실패로 끝내 다음 계정으로 잇는다. */
-export const REVIVE_MS = 45_000;
-/** 끊긴 대화를 이어 갈 때의 말 — 앞 대화에 부탁이 이미 있다. */
-export const CARRY_ON = "이어서 한다.";
+export { CARRY_ON, RENEW_BEFORE_MS, REVIVE_MS };
 
 /**
  * ② 본체 — `new Function("job","require", RUNNER_SOURCE)(job, require)` 로 돈다(ES2020 · 노드 내장만).
@@ -437,6 +447,7 @@ const onCodexEvent = (e) => {
     const message = String(e.error?.message || e.message || "");
     if (/usage_limit_reached|hit your .*limit|usage limit|quota exceeded/i.test(message)) codexFailure = "ChatGPT 사용 한도 초과";
     if (/unauthorized|invalid[_ ]token|authentication failed|login required/i.test(message)) codexFailure = "AI 연결 필요 — ChatGPT";
+    if (/to use codex with your chatgpt plan/i.test(message)) codexFailure = message.slice(0, 300);   // 구독이 없다는 말은 그대로 넘긴다 — 게이트웨이가 로그인과 가른다(plan.PLAN_FAIL_RE)
   }
   if (e.type === "turn.completed") {
     last = { result: codexText, is_error: false, usage: e.usage, num_turns: 1 };

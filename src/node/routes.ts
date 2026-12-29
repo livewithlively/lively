@@ -13,7 +13,8 @@ import type { BearerVerifier } from "../auth/bearer.js";
 import type { LivelyUser } from "../context.js";
 import { wrap, HttpError } from "../http/rest-util.js";
 import { isAwakeMode, type KeepAwakeStatus } from "./keep-awake.js";
-import { touchNode, authNodeTokenDetailed, createNode, deleteNode, getNode, listNodes, revokeNodeToken, rotateNodeToken, setNodeEnabled, setNodeName, setNodeShared, setNodeStopRule, loadRecentLinkEvents, type OrgNode } from "./store.js";
+import { touchNode, authNodeTokenDetailed, createNode, deleteNode, getNode, listNodes, revokeNodeToken, rotateNodeToken, setNodeEnabled, setNodeName, setNodeShared, setNodeStopRule, setNodeTaskSlots, loadRecentLinkEvents, type OrgNode } from "./store.js";
+import { TASK_SLOTS_MAX, defaultTaskSlots, parseTaskSlots } from "./task-slots.js";   // #6830
 import { effectiveNodeStopRule, mergeNodeStopRuleOverride, nodeStopRuleNote, parseNodeStopRuleOverride, type NodeStopRuleEffective, type NodeStopRuleOverride } from "../sessions/node-stop-rule-policy.js";   // #5043
 import { effectiveSessionReclaimPolicy, normalizeSessionReclaimPolicy, type SessionReclaimPolicy } from "../sessions/session-reclaim-policy.js";
 import { getRuntimeConfig } from "../org/store.js";
@@ -89,6 +90,8 @@ interface NodeView extends Omit<OrgNode, "token_hash"> {
    *  아니면 null. 실측에서 이 상태가 며칠간 무신호로 지속돼 하네스 검출이 통째로 실패했다 — 그 침묵을 메우는 자리다.
    */
   stale_note: string | null;
+  /** #6830 — 한꺼번에 맡는 위탁의 수를 정하지 않았을 때 따르는 값(정한 값은 task_slots). */
+  task_slots_default: number;
   /** #5043 — 이 컴퓨터에 직접 정한 하네스 종료 규칙 값(거른 것 — 칸이 없으면 워크스페이스 기본값을 따른다). */
   stop_rule: ReturnType<typeof parseNodeStopRuleOverride>;
   /** #5043 — 실제로 적용되는 값과 출처. 워크스페이스 정책을 못 읽은 응답(토큰 회전 등)에선 null. */
@@ -131,7 +134,7 @@ function toView(
   const served = servedAgentVersion();
   const diag = diagnoseLink(linkEvents?.get(n.id) ?? [], now);   // #1849
   return {
-    ...rest, online: lv?.online ?? false, sessions: lv?.sessions ?? 0,
+    ...rest, online: lv?.online ?? false, sessions: lv?.sessions ?? 0, task_slots_default: defaultTaskSlots(n.kind),
     agent_ver_latest: served,
     agent_latest: agentIsLatest(n.agent_ver, served),
     // #1713 — 이 노드에서 열 수 있는 하네스(미보고 = 구 번들 → 기준선). 노드 화면이 그대로 보여준다.
@@ -310,6 +313,16 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     await setNodeName(n.id, name);
     logger.info({ node: n.id, by: idOf(userOf(req)) }, "노드 이름 변경");
     res.json({ ok: true, id: n.id, name });
+  }));
+
+  // #6830 — 한꺼번에 맡는 위탁의 수. 주인 또는 관리자. null 이면 기본값으로 되돌린다. 이미 도는 위탁은 멈추지 않고, 다음 배정부터 적용된다.
+  app.post("/api/ui/nodes/:id/task-slots", auth, wrap(async (req, res) => {
+    const n = await requireOwn(req);
+    const slots = parseTaskSlots(((req.body ?? {}) as Record<string, unknown>).slots);
+    if (slots === undefined) throw new HttpError(400, `동시에 받는 작업 수는 0~${TASK_SLOTS_MAX} 사이의 정수로 적어 주세요. 비우면 기본값을 따릅니다.`);
+    await setNodeTaskSlots(n.id, slots);
+    logger.info({ node: n.id, by: idOf(userOf(req)), slots }, "노드가 한꺼번에 맡는 위탁 수 변경");
+    res.json({ ok: true, id: n.id, task_slots: slots });
   }));
 
   // 공유 전환(#4004) — **자기 컴퓨터는 주인이 직접 켜고 끈다.** 관리자 여부는 켜기의 조건이 아니다.

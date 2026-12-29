@@ -170,8 +170,8 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
     -- #5827 · #6666 에이전트(기본 에이전트 리브 · 목적과 결정의 기록 · 「에이전트」 앱) 스위치. 기본 켜짐 — 기존 기본값은 테넌트 컬럼이 준비된 뒤 migrateAgentRecordDefault 에서 바꾼다.
     --  꺼진 워크스페이스에는 기록 도구 · 주소 · 앱이 없다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다(이 표의 긴 읽기 · 쓰기 문장에 끼우지 않는다).
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS agent_record BOOLEAN NOT NULL DEFAULT true;
-    -- #5975 「애자일」(계획 · 스크럼 · 회고) 스위치. 기본 꺼짐 — 에이전트를 모두에게 켤 때 앞서 켜서 쓰던 곳만 켠 채로 남겼다(migrateAgentRecordDefault).
-    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS agile BOOLEAN NOT NULL DEFAULT false;
+    -- #5975 · #6805 「애자일」(계획 · 스크럼 · 회고) 스위치. 기본 켜짐 — 기존 기본값은 테넌트 컬럼이 준비된 뒤 migrateAgileDefault 에서 바꾼다.
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS agile BOOLEAN NOT NULL DEFAULT true;
     -- #6107 관리자 세션의 바로 확정 스위치. 기본 꺼짐 — 켜면 관리자의 대화 세션에서 «바로 확정»(apply)으로 낸 변경안이 판정함을 거치지 않고 반영된다.
     --  에이전트의 실행 · 에이전트로 일하는 세션은 이 스위치와 상관없이 판정을 받는다. 사람이 화면에서만 켠다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다.
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS record_session_apply BOOLEAN NOT NULL DEFAULT false;
@@ -328,49 +328,32 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
 }
 
 /**
- * 이전 기본값으로 꺼져 있던 에이전트를 모든 워크스페이스에 켠다(#6666 · 대표 결정 2026-12-21). 감사 이력에 관리자가 직접 끈 기록이 있는 곳은 그대로 둔다.
- *  앞서 켜서 쓰던 곳은 「애자일」 도 함께 쓰고 있었으므로, 스위치를 나누면서 그곳만 켠 채로 남긴다. 기본값이 이미 켜짐이면(새 DB · 두 번째 부팅) 아무것도 하지 않는다.
+ * 꺼짐이 기본이던 스위치 하나를 켜짐으로 바꾼다. 이미 있던 워크스페이스도 켜되, 감사 이력에 관리자가 직접 끈 기록이 있는 곳은 그대로 둔다.
+ *  기본값이 이미 켜짐이면(새 DB · 두 번째 부팅) 아무것도 하지 않는다 — 그 뒤에 끈 것을 다음 부팅이 되돌리지 않는다.
  */
-export async function migrateAgentRecordDefault(pool: Pool): Promise<void> {
+async function turnOnByDefault(pool: Pool, column: "agent_record" | "agile" | "vault"): Promise<void> {
   await pool.query(`
     DO $$ BEGIN
       -- 스키마 초기화가 겹쳐도 기본값 판정과 이전이 한 번에 끝나야 한다.
       LOCK TABLE org_runtime_config IN ACCESS EXCLUSIVE MODE;
       IF EXISTS (SELECT 1 FROM pg_attribute a
                    JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-                  WHERE a.attrelid = 'org_runtime_config'::regclass AND a.attname = 'agent_record'
+                  WHERE a.attrelid = 'org_runtime_config'::regclass AND a.attname = '${column}'
                     AND pg_get_expr(d.adbin, d.adrelid) = 'false') THEN
-        UPDATE org_runtime_config SET agile = true WHERE agent_record = true;
-        UPDATE org_runtime_config AS config SET agent_record = true
-         WHERE config.agent_record = false
+        UPDATE org_runtime_config AS config SET ${column} = true
+         WHERE config.${column} = false
            AND NOT EXISTS (SELECT 1 FROM org_content_audit AS audit
                             WHERE audit.tenant_id = config.tenant_id
                               AND audit.entity = 'org_runtime_config' AND audit.entity_key = '1' AND audit.op = 'update'
-                              AND audit.after->'agent_record' = 'false'::jsonb);
-        ALTER TABLE org_runtime_config ALTER COLUMN agent_record SET DEFAULT true;
+                              AND audit.after->'${column}' = 'false'::jsonb);
+        ALTER TABLE org_runtime_config ALTER COLUMN ${column} SET DEFAULT true;
       END IF;
     END $$;
   `);
 }
-
-/** 이전 기본값으로 꺼진 암호 관리를 켜고, 같은 워크스페이스의 감사 이력에 남은 명시적 끄기는 보존한다(#6283). */
-export async function migrateVaultDefault(pool: Pool): Promise<void> {
-  await pool.query(`
-    DO $$ BEGIN
-      -- 스키마 초기화가 겹쳐도 기본값 판정과 이전이 한 번에 끝나야 한다.
-      LOCK TABLE org_runtime_config IN ACCESS EXCLUSIVE MODE;
-      IF EXISTS (SELECT 1 FROM pg_attribute a
-                   JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-                  WHERE a.attrelid = 'org_runtime_config'::regclass AND a.attname = 'vault'
-                    AND pg_get_expr(d.adbin, d.adrelid) = 'false') THEN
-        UPDATE org_runtime_config AS config SET vault = true
-         WHERE config.vault = false
-           AND NOT EXISTS (SELECT 1 FROM org_content_audit AS audit
-                            WHERE audit.tenant_id = config.tenant_id
-                              AND audit.entity = 'org_runtime_config' AND audit.entity_key = '1' AND audit.op = 'update'
-                              AND audit.after->'vault' = 'false'::jsonb);
-        ALTER TABLE org_runtime_config ALTER COLUMN vault SET DEFAULT true;
-      END IF;
-    END $$;
-  `);
-}
+/** 에이전트를 모든 워크스페이스에 켠다(#6666 · 대표 결정 2026-12-21). */
+export const migrateAgentRecordDefault = (pool: Pool): Promise<void> => turnOnByDefault(pool, "agent_record");
+/** 「애자일」 을 기본 앱으로 켠다(#6805 · 대표 결정 2026-12-24). 에이전트를 끈 워크스페이스에서는 이 값과 상관없이 보이지 않는다(v6/record/enabled.agileEnabled). */
+export const migrateAgileDefault = (pool: Pool): Promise<void> => turnOnByDefault(pool, "agile");
+/** 암호 관리를 켠다(#6283). */
+export const migrateVaultDefault = (pool: Pool): Promise<void> => turnOnByDefault(pool, "vault");

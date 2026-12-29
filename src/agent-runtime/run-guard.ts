@@ -3,6 +3,7 @@
 // 이어받지 않기로 정한 실행이다. 답을 주기 전의 임대에는 preparing을 적어 둔다. 그 컴퓨터는 아직 아무것도 시작하지 않았으므로 끊기면 기다리지 않고 잇는다.
 import { itemsPool, one } from "../db/client.js";
 import { logger } from "../log.js";
+import { currentTenant } from "../org/tenant-context.js";
 import type { Placement } from "./executor.js";
 import { dropLease, grantLease, lastConfirmed, leaseOf, noteLease, offerLease, type AskNode } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
@@ -42,21 +43,28 @@ export function runGuard(d:GuardDeps) {
   }
   const unguarded=(s:RunSeat,why:string)=>logger.info({run:s.run,session:s.session,node:s.node,why},"실행의 임대를 두지 못했다. 연결이 끊기면 이어받지 않는다");
 
-  async function strand(x:Stranded):Promise<boolean> {
+  // 끝났다는 알림과 정비가 같은 끊김을 함께 볼 수 있다. 따로 판단하면 늦은 쪽은 먼저 온 쪽이 거둔 임대만 보고 이을 수 없다고 답한다.
+  const going=new Map<string,Promise<boolean>>();
+  function strand(x:Stranded):Promise<boolean> {
+    const key=(currentTenant()?.id ?? "")+":"+x.segment, job=going.get(key) ?? stranded(x).finally(()=>going.delete(key));
+    going.set(key,job);
+    return job;
+  }
+  async function stranded(x:Stranded):Promise<boolean> {
     const run="r"+x.id, l=await leaseOf(run);
     if (l && !l.revoked && l.state.preparing===true) {
       const from=!!await carriedPoint(l);
       // 늦게 돌아온 판이 시작하지 못하게 먼저 닫는다. 그 사이 답을 듣고 시작했으면 닫히지 않는다.
       const shut=await one(itemsPool,`UPDATE org_execution_lease SET ${from ? "lease_until=clock_timestamp()-make_interval(secs=>$3::double precision/1000)" : "revoked_at=now()"}
         WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL AND state->>'preparing'='true' ${from ? "" : "AND $3::float8>0"} RETURNING id`,[run,l.attempt,LEASE_GRACE_MS+1_000]);
-      return !shut ? strand(x) : from ? await takeOver((await leaseOf(run))!,true)==="started" : anew(x);
+      return !shut ? stranded(x) : from ? await takeOver((await leaseOf(run))!,true)==="started" : anew(x);
     }
     // 임대가 남았으면 끝나기를 기다린다. 그 컴퓨터가 아직 쓰고 있을 수 있다.
     if (l && !l.revoked) return l.expired ? await takeOver(l,true)==="started" : !d.online(l.node);
     // 답을 기다리는 동안 자리만 옮긴 실행이다. 그 자리에서는 뜬 작업이 없어 임대도 없다. 넘겨받은 지점에서 곧바로 잇는다.
     const m=await lastTransfer(run);
     if (m?.stage==="running" && m.to.place.kind==="node" && x.moved?.attempt===m.to.attempt && l?.attempt!==m.to.attempt && !await everRan(x.id,m.to.attempt))
-      return await grantLease(itemsPool,m.to,-(LEASE_GRACE_MS+1_000),PREPARING) && strand(x);
+      return await grantLease(itemsPool,m.to,-(LEASE_GRACE_MS+1_000),PREPARING) && stranded(x);
     return !l && !await everRan(x.id) && anew(x);
   }
   /** 이 실행(또는 그 시도)의 판이 뜬 적이 있나. */

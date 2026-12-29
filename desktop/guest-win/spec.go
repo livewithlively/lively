@@ -2,7 +2,7 @@
 // 맥 실행기(desktop/guest-mac)와 표준 입출력 규약이 같다.
 //   - 첫 줄로 구성을 받는다. 그 뒤의 줄은 게스트의 관리 통로로 보낸다.
 //   - {"host":...} 줄은 이 실행기에 대한 명령이고, 이 실행기가 알리는 일도 {"host":...} 로 나간다.
-//   - 표준 입력이 닫히면 게스트를 끈다. 앱 없이 남아 도는 가상 머신을 만들지 않기 위해서다.
+//   - 앱이 떠나면(표준 입력이 닫히면) Linger 초까지 켜 둔 채 새로 뜬 앱이 다시 붙기를 기다린다(link.go). 오지 않으면 게스트를 끈다. 돌볼 앱 없이 남아 도는 가상 머신을 만들지 않기 위해서다.
 package main
 
 import (
@@ -18,6 +18,7 @@ import (
 type Spec struct {
 	Root     string `json:"root"`
 	Qemu     string `json:"qemu"`
+	Sandbox  string `json:"sandbox"` // 앱에 든 서명된 가상 머신 프로그램. 이것만 절대 경로다
 	Kernel   string `json:"kernel"`
 	Initrd   string `json:"initrd"`
 	System   string `json:"system"`
@@ -28,6 +29,7 @@ type Spec struct {
 	Debug    bool   `json:"debug"`
 	Append   string `json:"append"`
 	Console  string `json:"console"`
+	Linger   int    `json:"linger"` // 앱이 떠난 뒤 켜 둔 채 기다리는 시간(초). 0 이면 바로 끈다
 }
 
 type Command struct {
@@ -38,6 +40,7 @@ type Command struct {
 const (
 	controlSocket = "run/ctl.sock"
 	filesSocket   = "run/files.sock"
+	settingsFile  = "settings.json" // 앱의 설정. 앱을 삭제하면 이것부터 사라진다
 )
 
 func (s Spec) check() error {
@@ -52,6 +55,9 @@ func (s Spec) check() error {
 		if !filepath.IsLocal(filepath.FromSlash(p)) || strings.Trim(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/") != "" {
 			return fmt.Errorf("bad-spec: %s", name)
 		}
+	}
+	if s.Sandbox != "" && (!filepath.IsAbs(s.Sandbox) || filepath.Base(s.Sandbox) != sandboxName) {
+		return errors.New("bad-spec: sandbox")
 	}
 	if s.CPUs < 1 || s.CPUs > 255 || s.MemoryMB < 1024 {
 		return errors.New("bad-spec: size")

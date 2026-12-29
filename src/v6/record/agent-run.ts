@@ -5,9 +5,9 @@
 import { noteNames, noteView } from "../../ai-accounts/note.js";
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
+import { redactTaskText } from "../../node/task-secrets.js";
 import type { Routine } from "./agent-spec.js";
-import { toolMeta, type Q, type Row } from "./service.js";
-import { toolCandidates } from "../../mcp/mcp-surface.js";
+import type { Q, Row } from "./service.js";
 
 /** 리듬 행의 id — 앱 설치의 'app:<앱>:<key>' 와 같은 앵커. 일반 크론 도구(cron_set)는 콜론 id 를 받지 않는다. */
 export const routineCronId = (agentKey: string, routine: string): string => `agent:${agentKey}:${routine}`;
@@ -46,12 +46,43 @@ export async function readOr<T>(q: Q, name: string, read: () => Promise<T>, fall
   }
 }
 
+/** 일정만 바꾸는 반영(#6802) — before = 바뀌기 전의 리듬. self 면 에이전트가 스스로 바꾼 것, 아니면 책임자가 시킨 것이다. */
+export interface ScheduleOnly { before: readonly Routine[]; self: boolean }
+/**
+ * 때 · 켬 · 끔만 바뀐 리듬의 행만 맞춘다 — 할 일을 정한 사람은 그대로이므로 고친 쪽(updated_by)을 바꾸지 않는다. 바꾸면 그 사람의 권한과 계정으로 돌던 일이
+ *  판정 없이 다른 권한과 계정으로 돌고, 떠난 사람이 만들어 멈춰 있던 일이 되살아난다(scheduler/actions/agent-routine 의 createdBy).
+ *  스스로 바꾼 것이면 ① 고장으로 멈춘 행(auto_disabled_at)은 되살리지 않는다 ② 마지막으로 일을 시작한 때에서 한 시간이 지난 뒤의 첫 매치부터 돈다 —
+ *   돌 때마다 «1분 뒤» 로 바꾸면 한 시간에 한 번이라는 때를 지키면서도 쉬지 않고 돌 수 있다. last_run_at 이 앞날이면 그 뒤의 첫 매치에 돈다(scheduler/cron-due).
+ */
+async function syncScheduleOnly(q: Q, agent: Row, own: ScheduleOnly): Promise<number> {
+  const live = RUNS_IN.has(String(agent.stage)), was = new Map(own.before.map((r) => [r.key, r]));
+  let n = 0;
+  for (const r of (Array.isArray(agent.routines) ? agent.routines : []) as Routine[]) {
+    const old = was.get(r.key), on = r.enabled !== false;
+    if (!old || (old.cron === r.cron && (old.enabled !== false) === on)) continue;
+    const from = own.self
+      ? `GREATEST(now(), (SELECT date_trunc('minute', max(x.created_at)) + interval '59 minutes' FROM org_agent_run x WHERE x.work IS NOT NULL AND x.work->>'agentKey' = $4))` : `now()`;
+    await q.all(`UPDATE org_cron SET cron_expr = $2,
+                        enabled = $3 AND ($5 IS FALSE OR auto_disabled_at IS NULL),
+                        last_run_at = CASE WHEN cron_expr IS DISTINCT FROM $2 THEN ${from} ELSE last_run_at END,
+                        last_status = CASE WHEN cron_expr IS DISTINCT FROM $2 THEN NULL ELSE last_status END,
+                        last_summary = CASE WHEN cron_expr IS DISTINCT FROM $2 THEN NULL ELSE last_summary END,
+                        fail_streak = CASE WHEN $3 AND $5 IS FALSE THEN 0 ELSE fail_streak END,
+                        auto_disabled_at = CASE WHEN $3 AND $5 IS FALSE THEN NULL ELSE auto_disabled_at END,
+                        version = version + 1, updated_at = now()
+                  WHERE id = $1 AND $4::text IS NOT NULL`, [routineCronId(String(agent.key), r.key), r.cron, live && on, String(agent.key), own.self]);
+    n++;
+  }
+  return n;
+}
+
 /**
  * 리듬을 정기 작업 행에 맞춘다(같은 트랜잭션) — 리듬마다 'agent:<key>:<리듬>' 행 하나. 없는 리듬의 행은 지운다. 멈춤 · 물러남이면 끈다.
  *  새 행과 시각이 바뀐 행은 last_run_at 을 지금으로 둔다 — 정기 작업은 «마지막 실행 뒤 첫 매치» 에 돈다(scheduler/cron-due). 비워 두면 저장하자마자 한 번 돈다.
  *   시각이 바뀌면 지난 결과(last_status · last_summary)도 지운다 — 예전 시각의 결과를 새 시각의 «지난번» 으로 보이지 않게(routineStatusOf).
  */
-export async function syncRoutineCrons(q: Q, agent: Row, actor: string): Promise<{ upserted: number; removed: number }> {
+export async function syncRoutineCrons(q: Q, agent: Row, actor: string, own?: ScheduleOnly): Promise<{ upserted: number; removed: number }> {
+  if (own) return { upserted: await syncScheduleOnly(q, agent, own), removed: 0 };
   const prefix = `agent:${agent.key}:`;
   const routines = Array.isArray(agent.routines) ? (agent.routines as Routine[]) : [];
   const live = RUNS_IN.has(String(agent.stage));
@@ -152,7 +183,7 @@ async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: st
     const rows = await q.all(
       `SELECT r.id, r.state, r.mode, r.audience->>'scope' AS scope, r.audience->>'placeKey' LIKE 'lively:work:%' AS own_place, r.work, r.created_at, r.ended_at, r.error_message, left(r.result_text, 2000) AS result_text, u.*,
               (SELECT s.account FROM org_agent_run_segment s WHERE s.run_id = r.id AND s.account IS NOT NULL ORDER BY s.n DESC LIMIT 1) AS picked
-         FROM (SELECT * FROM org_agent_run WHERE COALESCE(agent->>'key', asked_agent, work->>'agentKey') = $1 ORDER BY id DESC LIMIT $2) r LEFT JOIN LATERAL (${SPENT}) u ON true ORDER BY r.id DESC`, [agent.key, limit]);
+         FROM (SELECT * FROM org_agent_run WHERE COALESCE(agent->>'key', asked_agent, work->>'agentKey') = $1 AND work->>'delegated' IS NULL ORDER BY id DESC LIMIT $2) r LEFT JOIN LATERAL (${SPENT}) u ON true ORDER BY r.id DESC`, [agent.key, limit]);
     await q.all(`RELEASE SAVEPOINT core_runs_of_agent`);
     const responsible = viewer.admin === true || (!!viewer.member && viewer.member === String(agent.sponsor_member));
     const spent = (r: Row): { tokens: number | null; cost_usd: number | null } => (r.work || responsible
@@ -167,89 +198,32 @@ async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: st
     return [];
   }
 }
-/** 그 에이전트의 실행 기록(최근 것부터) — 옛 길과 실행 코어의 것을 때로 섞는다. */
+const firstLine = (s: unknown): string => String(s ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+/**
+ * 그 에이전트가 맡은 위탁(#6830) — 구성원의 세션이나 정기 작업이 맡긴 일이다. 정리 업무(증류 …) · 노드 작업 · 앱의 실행은 제 화면이 따로 있어 싣지 않는다.
+ *  ★ 위탁은 시킨 사람의 일이다. 무엇을 시켰고 어떻게 끝났는지는 그 사람과 관리자만 보고, 비용은 책임자도 본다. 그 밖에는 언제 돌았고 어떻게 끝났는지뿐이다.
+ */
+async function taskRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: string | null; admin?: boolean }): Promise<Row[]> {
+  const num = (v: unknown): number | null => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  const rows = await readOr(q, "task_runs_of_agent", () => q.all(
+    `SELECT t.id, t.requester, t.status, t.created_at, t.finished_at, left(t.prompt, 400) AS prompt, left(t.error, 2000) AS error, left(t.result->>'summary', 2000) AS summary,
+            t.result#>>'{metrics,input_tokens}' AS tokens_in, t.result#>>'{metrics,output_tokens}' AS tokens_out, t.result#>>'{metrics,cost_usd}' AS cost_usd,
+            t.requester_session LIKE 'cron:%' AS scheduled, c.label AS job
+       FROM (SELECT * FROM org_task WHERE agent_key = $1 AND exec_profile IS NULL ORDER BY id DESC LIMIT $2) t
+       LEFT JOIN org_cron c ON t.requester_session LIKE 'cron:%' AND c.id = split_part(substr(t.requester_session, 6), '#', 1) ORDER BY t.id DESC`, [agent.key, limit]), () => [] as Row[]);
+  return rows.map((r) => {
+    const own = viewer.admin === true || (!!viewer.member && viewer.member === r.requester), pays = own || (!!viewer.member && viewer.member === String(agent.sponsor_member));
+    const tokens = [num(r.tokens_in), num(r.tokens_out)];
+    return { id: Number(r.id), ref: `node:${r.id}`, source: "delegate", routine: null, status: r.status, at: r.created_at, ended_at: r.finished_at,
+      label: r.scheduled ? (own && r.job) || "예약 작업" : (own && redactTaskText(firstLine(r.prompt)).slice(0, 80)) || "맡긴 일",
+      error: own && r.error ? redactTaskText(r.error).slice(0, 300) : null, ...(own && r.status === "done" && r.summary ? { result: redactTaskText(r.summary) } : {}),
+      tokens: pays && tokens.some((n) => n !== null) ? (tokens[0] ?? 0) + (tokens[1] ?? 0) : null, cost_usd: pays ? num(r.cost_usd) : null };
+  });
+}
+/** 그 에이전트의 실행 기록(최근 것부터) — 실행 코어 · 위탁 · 옛 길의 것을 때로 섞는다. */
 export async function runsOfAgent(q: Q, agent: Row, limit = 20, viewer: { member?: string | null; admin?: boolean } = {}): Promise<Row[]> {
-  const all = [...await coreRunsOf(q, agent, limit, viewer), ...await oldRunsOf(q, agent, limit)];
+  const all = [...await coreRunsOf(q, agent, limit, viewer), ...await taskRunsOf(q, agent, limit, viewer), ...await oldRunsOf(q, agent, limit)];
   return all.sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, limit);
-}
-
-/**
- * 고를 수 있는 손발 — 그 에이전트를 돌리는 앱이 동의받은 도구(매니페스트 permissions.tools) 가운데 기록 도구가 아닌 것.
- *  기록 도구는 늘 켜져 있어(ceiling.ts) 고르지 않는다. 그 앱 밖의 도구는 여기 보이지 않는다.
- *  이름 · 설명은 도구 후보(mcp-surface)에서 — 지금 이 게이트웨이에 없는 도구는 빠진다.
- */
-/**
- * 앱 문맥이 있어야 도는 도구(#5827 1단계) — 앱 토큰의 appId 로 «어느 앱의 표 · 알림 · 자격 · 작업» 인지 정한다. 에이전트는 자기 신원(구성원 토큰 · appId 없음)으로
- *  일하므로 이 도구들은 부르면 실패한다. 손발 후보에서도, 손발을 정하지 않은 에이전트의 호환 상한(그 앱 작업의 선언)에서도 뺀다(격리 리뷰 R1 F9).
- *  앱의 표를 에이전트가 쓰는 길(신원–앱 매핑)은 4단계에서 연다.
- */
-export function isAppContextTool(name: string): boolean {
-  return name.startsWith("store_") || APP_CONTEXT_TOOL_SET.has(name);
-}
-const APP_CONTEXT_TOOL_SET: ReadonlySet<string> = new Set(["app_notify", "app_credential_call", "slack_bridge_call", "slack_bridge_file",
-  "app_job_start", "app_job_get", "app_jobs", "app_job_cancel", "session_app_attach", "session_app_detach", "session_apps"]);
-
-/** 손발 후보의 묶음 — 화면이 묶어 보인다. */
-export function toolGroupOf(name: string): string {
-  const pre: Array<[RegExp, string]> = [[/^knowledge_|^category_/, "지식"], [/^source_/, "자료"], [/^(project|task|board)_/, "프로젝트 · 태스크"],
-    [/^activity_/, "활동"], [/^repo_/, "코드 저장소"], [/^db_/, "데이터"], [/^nas_|^file_/, "파일 · 공유 폴더"], [/^team_|^whoami$/, "사람 · 팀"], [/^bridge_/, "바깥 앱"],
-    [WORKSPACE_READ_RE, "워크스페이스 설정 보기"]];
-  return pre.find(([re]) => re.test(name))?.[1] ?? "그 밖";
-}
-
-/**
- * 손발로 고를 수 있는 도구인가(#5827 1단계 · 격리 리뷰 R2 S5) — **허용 목록**이다. 에이전트는 자기 신원으로 일하고, 그 신원의 권한(관리자가 정한다)이
- *  할 수 있는 일의 끝이다. 그런데 어떤 도구는 그 끝을 넘는 일을 한다 — 그래서 묶음으로 열고, 묶음 안에서도 막는다.
- *  연다: 라이블리 안에서 읽고 일하는 묶음(지식 · 자료 · 프로젝트 · 태스크 · 활동 · 데이터 조회 · 코드 읽기 · 팀 · 파일 주소 · 공유 폴더 읽기).
- *  막는다(묶음 밖이라 안 열린다): 자기 계정 · 연결 · 동의(me_*) · 워크스페이스 연결 · 승격 · 초대(workspace_*) · 정기 작업(cron_*) · 실행 띄우기(agent_job_run ·
- *   app_ai_run · delegate_* · broker_run) · 세션(session_* 중 실행 토큰으로 자기 작업만 조정하는 session_resources 제외) · 앱 만들기 · 앱 문맥(app_* · store_* — 4단계) · 바깥 전송 · 바깥 읽기(browser_* · link_preview ·
- *   슬랙 · 깃허브 … — 2단계에서 앱마다 범위와 함께) · 관리(org_*).
- *  묶음 안에서도 막는다: 지우기 · 비우기 · 되살리기(사람의 일) · 공개범위 · 구성원 바꾸기(누가 보는지를 바꾼다) · 저장소 만들기 · 이름 바꾸기 · 카테고리 고치기(조직의 틀).
- *  읽기만 연다(#6666): 워크스페이스가 어떻게 돌아가는지 — 수집 · 증류 · 정기 작업 · 하네스 · 사람 목록. 일반 구성원이면 누구나 보는 것이다. 바꾸는 것은 위와 같이 막는다.
- */
-const AGENT_TOOL_FAMILIES: readonly string[] = ["knowledge_", "source_", "project_", "task_", "board_", "activity_", "repo_", "team_", "file_", "nas_", "category_"];
-//  bridge_post — 바깥 앱에 쓰기(#5827 2단계). 손발로 골라도 그 에이전트의 쓰기 범위(agent.writes) 밖에는 쓰지 못한다.
-const AGENT_TOOL_SINGLES: ReadonlySet<string> = new Set(["db_query", "db_schema", "db_sources", "whoami", "context_overview", "debt_list", "list_unmapped", "bridge_post", "session_move", "session_resources"]);
-const AGENT_TOOL_DENY: readonly RegExp[] = [
-  /(_delete|_purge|_trash|_restore|_remove)(_v6)?$/,
-  /^project_(set_access|set_members|list_set_members|list_set_teams|list_set_settings|list_delete|folder_delete)(_v6)?$/,
-  /^repo_(create|delete|rename|deprecate|set_source|refresh)$/,
-  /^category_(create|update|edge_set|group_upsert|set_repos)$/,
-  /^nas_manage$/, /^shared_folder_acl_set$/,
-];
-const WORKSPACE_READ_RE = /^(org|cron|collect|feed_target)_|^(shared_folder_acl_get|deleted_list)$/;
-//  부르는 사람 자신의 연결 · 실행을 보거나, 사람이 누를 링크 · 화면을 돌려주는 것 — 에이전트에게는 뜻이 없다.
-const WORKSPACE_READ_SKIP: ReadonlySet<string> = new Set(["org_app_ui", "org_slack_app_manifest", "org_outlook_admin_consent", "org_connect_registration", "org_collect_scope_options", "org_github_connect_status",
-  "org_liv_answers", "org_mcp_server_presets", "org_http_tool_presets", "org_asset_prefs", "collect_claude_run_get", "collect_unit_find", "org_app_activity", "org_classifier_list",
-  //   상태와 목록이 아니라 담긴 내용이 나온다(실행 로그 · 자료 표본 · 채널 이름 · 사람의 외부 계정) — 에이전트의 답은 그 채널에 있는 사람이 모두 본다.
-  "org_connector_run_log", "org_auto_run_detail", "org_distill_duty_preview", "org_distill_duty_category_preview", "org_source_channels", "org_manager_findings", "org_connector_members"]);
-/** reads 는 읽기만 하는 도구인가(mcp-surface 의 mutates === false). 모르면 넘기지 않는다 — 워크스페이스 설정 묶음은 읽기로 확인된 것만 연다. */
-export function agentToolAllowed(name: string, reads = false): boolean {
-  if (isAppContextTool(name)) return false;
-  if (WORKSPACE_READ_RE.test(name)) return reads && !WORKSPACE_READ_SKIP.has(name);
-  if (!(AGENT_TOOL_SINGLES.has(name) || AGENT_TOOL_FAMILIES.some((p) => name.startsWith(p)))) return false;
-  return !AGENT_TOOL_DENY.some((re) => re.test(name));
-}
-
-/**
- * 에이전트가 고를 수 있는 손발(#5827 1단계 · 대표 결정 2026-12-02) — 돌리는 앱의 동의 목록이 아니라 게이트웨이 도구 가운데 허용 목록(agentToolAllowed) 안에서 고른다.
- *  빼는 것: 기록 도구(늘 켜져 있다) · 메타 도구 · 관리자 · 실행 환경 범위 도구(에이전트 구성원은 관리자가 될 수 없다).
- */
-export async function agentToolChoices(base: readonly string[] = []): Promise<Array<{ name: string; title: string; description: string; group: string }>> {
-  const baseSet = new Set(base);
-  const out: Array<{ name: string; title: string; description: string; group: string }> = [];
-  for (const c of toolCandidates()) {
-    //  기록 도구(늘 켜짐)는 기록 서비스의 등록(toolMeta)으로 뺀다 — base 를 주면 그것도 뺀다(실행 접수는 능력 층의 이름 목록을 준다).
-    if (baseSet.has(c.name) || toolMeta(c.name) || !agentToolAllowed(c.name, c.mutates === false)) continue;
-    if (c.scope === "admin" || c.scope === "runtime" || c.need?.perm === "admin" || c.need?.perm === "secrets") continue;
-    out.push({ name: c.name, title: c.title, description: String(c.description ?? "").split("\n")[0].slice(0, 160), group: toolGroupOf(c.name) });
-  }
-  return out.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
-}
-
-/** 손발로 받을 수 있는 이름(agent_define 이 본다). */
-export async function agentToolNames(base: readonly string[] = []): Promise<Set<string>> {
-  return new Set((await agentToolChoices(base)).map((c) => c.name));
 }
 
 /** 그 에이전트에게 남긴 피드백(최근 것부터) — 누가 · 언제 · 전달됐나. */
@@ -285,7 +259,8 @@ export async function routineStatusOf(q: Q, agentKey: string, now: Date = new Da
   for (const r of rows) {
     const key = String(r.id).slice(`agent:${agentKey}:`.length);
     let next: Date | null = null;
-    try { next = r.enabled && r.cron_expr ? nextCronTime(parseCron(String(r.cron_expr)), now, tz) : null; } catch { next = null; }
+    //  스스로 정한 때는 한 시간을 띄우려고 last_run_at 이 앞날일 수 있다(syncScheduleOnly) — 정기 작업은 그 뒤의 첫 때에 돈다(cron-due). 그대로 보인다.
+    try { next = r.enabled && r.cron_expr ? nextCronTime(parseCron(String(r.cron_expr)), new Date(Math.max(+now, +new Date(r.last_run_at ?? now))), tz) : null; } catch { next = null; }
     const s = r.last_summary;
     const note = s == null ? null : typeof s === "string" ? s : typeof s.reason === "string" ? s.reason : null;
     //  last_run_at 은 저장할 때도 적는다(저장하자마자 돌지 않게 — syncRoutineCrons). 정기 작업이 실제로 돈 적이 있을 때(last_status)만 «지난번» 이다.

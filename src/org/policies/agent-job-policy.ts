@@ -159,6 +159,33 @@ export function agentJobPolicyPatchError(next: Partial<AgentJobPolicy>): string 
   return null;
 }
 
+/** 동시에 몇 개까지 도나를 정하는 칸. 매니지드에서는 라이블리가 워크스페이스마다 정한다(#6830 · 상민님 2026-12-24) — 우리 서버의 자리를 나눠 쓰는 값이다. */
+export const AGENT_JOB_SEAT_KEYS = ["max_running", "max_running_per_member", "max_running_per_service_seat"] as const satisfies ReadonlyArray<keyof AgentJobPolicy>;
+const isSeat = (k: string): boolean => (AGENT_JOB_SEAT_KEYS as readonly string[]).includes(k);
+
+/** 범위 밖이거나 축 사이 관계를 어긴 입력. 문장이 그대로 사람에게 간다. */
+export class AgentJobPolicyInputError extends Error { override name = "AgentJobPolicyInputError"; }
+/**
+ * (순수) 저장된 값 + 이번 입력 → 저장할 값. 준 칸만 바뀐다. null 은 그 칸을 비워 기본값으로 돌린다. reset 은 모두 비운다(다른 입력은 보지 않는다).
+ *  keepSeats = 이 사람은 동시 실행 수를 정하지 못한다(매니지드의 워크스페이스 관리자) — 되돌리기가 라이블리가 정해 둔 값까지 지우지 않게 한다.
+ */
+export function nextAgentJobPolicyRow(before: Record<string, unknown>, input: Record<string, unknown>, keepSeats: boolean): AgentJobPolicyPatch {
+  const next: AgentJobPolicyPatch = {};
+  for (const k of Object.keys(DEFAULT_AGENT_JOB_POLICY) as Array<keyof AgentJobPolicy>) {
+    const v = input[k], kept = before[k];
+    if (typeof kept === "number" && (input.reset !== true || (keepSeats && isSeat(k)))) next[k] = kept;
+    if (input.reset === true || v === undefined) continue;
+    if (v === null) { delete next[k]; continue; }
+    const [lo, hi] = AGENT_JOB_POLICY_RANGE[k];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < lo || v > hi) throw new AgentJobPolicyInputError(`${k} 는 ${lo}~${hi} 정수여야 합니다`);
+    next[k] = v;
+  }
+  //  축 사이 관계를 어기면 거절한다(조용히 접지 않는다 — agentJobPolicyPatchError 머리말).
+  const bad = input.reset === true ? null : agentJobPolicyPatchError(next);
+  if (bad) throw new AgentJobPolicyInputError(bad);
+  return next;
+}
+
 /** 유효 정책의 출처 — 관리 설정 저장값인지, .env 시드인지, 코드 기본값인지. */
 export function agentJobPolicySource(dbRaw: unknown): "db" | "env" | "default" {
   return policy.source(dbRaw);

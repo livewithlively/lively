@@ -144,7 +144,7 @@ function defaultDeps(): NodeStopDeps {
     reap: (nodeId, id, owner) => reapNodeSession(nodeId, id, owner),
     remind: async (nodeId, id, owner, text) => {
       const { deliverPrompt } = await import("../terminal/deliver-prompt.js");
-      await deliverPrompt(id, text, { owner, nodeId });
+      await deliverPrompt(id, text, { nodeId });
     },
     dropStrayReminders: async () => {
       const { itemsPool } = await import("../db/client.js");

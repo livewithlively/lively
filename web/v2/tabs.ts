@@ -417,7 +417,7 @@ export function createTabs(centerHost: HTMLElement, asideHost: HTMLElement, hook
       const node = el('div', {
         class: 'v2-tab' + (on ? ' on' : ''), role: 'tab', 'aria-selected': String(on),
         'data-tab': t.id,
-        title: hooks.canRename && hooks.canRename(t) ? t.title + ' — 두 번 누르면 이름을 바꿉니다' : t.title,
+        title: hooks.canRename && hooks.canRename(t) ? t.title + '. 두 번 누르면 이름을 바꿉니다' : t.title,
         onclick: () => { if (dragJustMoved) return; activate(t); },
         ondblclick: () => startRename(t, node),
         onpointerdown: (e: PointerEvent) => beginDrag(t, node, e),
@@ -443,7 +443,7 @@ export function createTabs(centerHost: HTMLElement, asideHost: HTMLElement, hook
     //     (브라우저 탭의 ⌄ 목록과 같은 문법 — 줄 밖으로 밀린 탭이 사라진 것처럼 보이지 않게 하는 장치다.)
     const menuBtn = el('button', {
       class: 'v2-tab-menu', type: 'button', title: '열린 탭 전체를 목록으로 봅니다',
-      'aria-label': `열린 탭 ${tabs.length}개 — 목록`,
+      'aria-label': `열린 탭 ${tabs.length}개`,
       onclick: (e: MouseEvent) => openTabMenu(e.currentTarget as HTMLElement),
     }, el('span', { class: 'n', text: String(tabs.length) }),
       sv('svg', { viewBox: '0 0 24 24', class: 'v2-tab-ic', 'aria-hidden': 'true' }, sv('path', { d: 'M6 9l6 6 6-6' })));
@@ -473,7 +473,7 @@ export function createTabs(centerHost: HTMLElement, asideHost: HTMLElement, hook
       rows.push({ tab: t, node: row });
       list.append(row);
     }
-    const find = el('input', { class: 'v2-tabpop-find', type: 'search', placeholder: '탭 찾기 — 이름 일부', 'aria-label': '탭 찾기' }) as HTMLInputElement;
+    const find = el('input', { class: 'v2-tabpop-find', type: 'search', placeholder: '이름 일부로 탭 찾기', 'aria-label': '탭 찾기' }) as HTMLInputElement;
     find.addEventListener('input', () => {
       const q = find.value.trim().toLowerCase();
       for (const r of rows) r.node.hidden = !!q && !r.tab.title.toLowerCase().includes(q);

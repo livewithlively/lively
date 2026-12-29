@@ -55,7 +55,7 @@ async function renderLearnTour(view) {
     el('p', { class: 'guide-lead', text: '실제 화면 위에서 지금 눌러야 할 곳을 표시하며 한 단계씩 안내합니다. 처음부터 쭉 볼 수도 있고, 아래에서 원하는 섹션만 골라 볼 수도 있습니다. 진행 중 언제든 화면 위 ✕ 버튼이나 ESC 키로 멈출 수 있습니다.' }),
     isGuideTourDone() ? el('p', { class: 'admin-hint', text: '✓ 세 섹션을 모두 봤어요 — 언제든 다시 볼 수 있어요.' }) : null,
     el('div', { class: 'step-cta' },
-      el('button', { class: 'btn btn-primary', text: '▶ 처음부터 쭉 보기 (약 3분)', onclick: () => startGuideTour() })),
+      el('button', { class: 'btn btn-primary', glyph: '▶ 처음부터 쭉 보기 (약 3분)', onclick: () => startGuideTour() })),
     el('p', { class: 'admin-hint', style: 'margin:6px 0 0', text: '프로젝트 → 도메인 맵 → WIKI 순서로 진행돼요.' }));
 
   // 섹션 한 줄(#780) — 골라 들어가는 게 주 동선이라 진입 버튼을 각 줄에 두고, 본 섹션은 ✓ 로 표시한다.
@@ -66,7 +66,7 @@ async function renderLearnTour(view) {
       el('div', { class: 'guide-path-title' }, el('span', { text: title }),
         isSectionDone(key) ? el('span', { class: 'admin-hint', style: 'margin-left:8px;font-weight:400', text: '✓ 봤어요' }) : null),
       el('p', { class: 'guide-path-desc', text: desc }),
-      el('button', { class: 'btn btn-sm btn-ghost guide-path-btn', text: '▶ ' + title.split(' — ')[0] + '만 보기', onclick: () => startGuideTour([key]) })));
+      el('button', { class: 'btn btn-sm btn-ghost guide-path-btn', glyph: ['▶', title.split(' — ')[0] + '만 보기'], onclick: () => startGuideTour([key]) })));
   // ui_nav 게이팅(#1454 S2) — 꺼진 탭의 섹션 코스는 진입 버튼을 내지 않는다(첫 스텝이 숨은 탭을 짚는
   //  막다른 투어가 된다). nav 매핑: projects→projects2 · domainmap→context(#/categories 는 그리로 리다이렉트) ·
   //  wiki→knowledge. 남은 코스만 번호를 다시 매긴다.
@@ -85,9 +85,9 @@ async function renderLearnTour(view) {
     el('div', { class: 'card-head' }, el('h2', { text: '더 해보기' })),
     el('p', { class: 'admin-hint', text: 'AI 세션을 직접 만들어 첫 대화까지 해보는 실습 가이드는 별도로 있어요.' }),
     el('div', { class: 'step-cta', style: 'margin-bottom:0' },
-      el('a', { class: 'btn btn-sm btn-ghost', href: '#/dashboard?tour=1', text: '홈에서 따라하며 만들기 →' }),
+      el('a', { class: 'btn btn-sm btn-ghost', href: '#/dashboard?tour=1', glyph: '홈에서 따라하며 만들기 →' }),
       // #762 '#/learn/install' 페이지 숨김 → 같은 설치 화면을 품은 '시작하기'(#/start)로 링크(복원 시 '#/learn/install'·'내 AI 세션 생성'으로 되돌리기).
-      el('a', { class: 'btn btn-sm btn-ghost', href: '#/start', text: '내 컴퓨터에 설치하기 — 시작하기 →' })));
+      el('a', { class: 'btn btn-sm btn-ghost', href: '#/start', glyph: '내 컴퓨터에 설치하기 — 시작하기 →' })));
 
   docsShell(view, 'tour', docsEyebrow('tour'), head, el('div', { class: 'guide-cards' }, intro, courses, extra));
 }
@@ -115,7 +115,7 @@ function openInstallModal() {
   const back = el('div', { class: 'pjv-pm-back' });
   const box = el('div', { class: 'pjv-pm' });
   const bodyEl = el('div', { class: 'pjv-pm-body' });
-  const closeBtn = el('button', { class: 'pjv-pm-x', type: 'button', title: '닫기 (Esc)', 'aria-label': '닫기', text: '✕' });
+  const closeBtn = el('button', { class: 'pjv-pm-x', type: 'button', title: '닫기 (Esc)', 'aria-label': '닫기', glyph: '✕' });
   box.append(el('div', { class: 'pjv-pm-head' }, el('b', { class: 'pjv-pm-title', text: '내 컴퓨터에 설치' }), closeBtn), bodyEl);
   back.append(box);
 
@@ -196,11 +196,11 @@ function webGuideNodes() {
   //  §0.5 예산: 채운 blue primary 는 이 화면 1개뿐(따라하며 만들기).
   const tourBtn = el('a', {
     class: 'btn btn-primary', href: '#/dashboard?tour=1',
-    text: '홈에서 따라하며 만들기 →',
+    glyph: '홈에서 따라하며 만들기 →',
   });
   const newWinBtn = el('a', {
     class: 'btn btn-ghost', href: '#/dashboard?tour=1', target: '_blank', rel: 'noopener',
-    text: '새 창으로 열기 ↗',
+    glyph: '새 창에서 열기 ↗',
   });
 
   const steps = el('div', { class: 'card' },
@@ -292,7 +292,7 @@ function localGuideNodes(gw, slot, data, opts?: any) {
   // 고급 · CI — 자동화(스크립트·프로비저닝)는 브라우저 승인 대신 토큰을 직접 쓴다(`lively login --token`).
   //  일반 사용자는 볼 일 없으니 접어 둔다(#880: mint 는 더 이상 기본 흐름이 아니다).
   const advanced = el('details', { class: 'install-maint' },
-    el('summary', { text: '＋ 고급: CI·자동화용 토큰 발급 (일반 설치엔 필요 없어요)' }),
+    el('summary', { glyph: '＋ 고급: CI·자동화용 토큰 발급 (일반 설치엔 필요 없어요)' }),
     el('p', { class: 'admin-hint', text: '스크립트·서버처럼 브라우저를 못 여는 곳에서는 토큰을 직접 씁니다: lively login --token <토큰>. 아래에서 본인 토큰을 발급하세요(비밀번호처럼 취급 — 공유 금지).' }),
     tokenMintBox());
 
@@ -345,7 +345,7 @@ function localGuideNodes(gw, slot, data, opts?: any) {
       cmdLine('lively status'), el('p', { class: 'step-note', text: '지금 설치 상태 · 버전 · MCP 등록 여부.' }),
       cmdLine('lively run 123'), el('p', { class: 'step-note', text: '프로젝트를 내 PC 에서 열기(프로젝트 번호). 프로젝트 화면의 [💻 내 PC에서 열기] 가 만들어 주는 명령과 같습니다.' })));
   const maint = el('details', { class: 'install-maint' },
-    el('summary', { text: '＋ 나중에 필요할 때: 명령어 · 업데이트 · 제거 (지금은 안 봐도 됩니다)' }),
+    el('summary', { glyph: '＋ 나중에 필요할 때: 명령어 · 업데이트 · 제거 (지금은 안 봐도 됩니다)' }),
     cheats,
     auto,
     ...deployCommands(gw, os).filter((c) => c.kind !== 'install').map(staticBlock));
@@ -407,7 +407,7 @@ function checklist(items) {
   const wrap = el('div', { class: 'install-checks' });
   for (const [k, v] of items) {
     wrap.append(el('div', { class: 'install-check' },
-      el('span', { class: 'check-mark', 'aria-hidden': 'true', text: '✓' }),
+      el('span', { class: 'check-mark', 'aria-hidden': 'true', glyph: '✓' }),
       el('div', { class: 'check-main' },
         el('div', { class: 'check-k', text: k }),
         el('div', { class: 'check-v', text: v }))));
@@ -428,7 +428,7 @@ async function onboardingBanner() {
     return el('a', { class: 'card', href: '#/onboarding', style: 'display:block;text-decoration:none;color:inherit' },
       el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:12px' },
         el('strong', { text: `온보딩 진행 ${s.done}/${s.total} (${s.pct}%)` }),
-        el('span', { class: 'accent', text: '진행상황 보기 →' })),
+        el('span', { class: 'accent', glyph: '진행상황 보기 →' })),
       obProgress(s.pct),
       el('p', { class: 'admin-hint', style: 'margin:0', text: '남은 단계를 채우면 AI 세션이 그만큼 더 풍부한 회사 맥락으로 시작합니다(재설치 불필요).' }));
   } catch { return null; }
@@ -455,13 +455,13 @@ async function renderOnboarding(view) {
       // 선택 항목은 **미완이어도 경고처럼 보이면 안 된다** — 진행률에서 빠지는데 화면만 빨갛게 남으면
       //  "뭔가 덜 됐다"는 잘못된 압박이 된다. 번호 대신 '—', 배지로 '선택'을 명시한다.
       steps.append(el('div', { class: 'card', style: 'display:flex;gap:12px;align-items:flex-start;margin-bottom:10px;opacity:' + (it.done || it.optional ? '0.65' : '1') },
-        el('div', { style: `flex:0 0 28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--on-fill);background:${it.done ? 'var(--ok-2)' : it.optional ? 'var(--muted-3)' : 'var(--muted-2)'}`, text: it.done ? '✓' : it.optional ? '–' : String(i + 1) }),
+        el('div', { style: `flex:0 0 28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--on-fill);background:${it.done ? 'var(--ok-2)' : it.optional ? 'var(--muted-3)' : 'var(--muted-2)'}`, glyph: it.done ? '✓' : it.optional ? '–' : String(i + 1) }),
         el('div', { style: 'flex:1;min-width:0' },
           el('div', { style: 'font-weight:600' }, it.label,
             it.optional ? el('span', { class: 'admin-only-badge', style: 'margin-left:6px', text: '선택' }) : null,
             it.count !== undefined ? el('span', { class: 'admin-hint', text: ` · 현재 ${it.count}` }) : null),
           el('div', { class: 'admin-hint', style: 'margin:2px 0 0', text: it.how }),
-          it.href ? el('a', { class: 'accent', href: it.href, text: it.done ? '보기 →' : '바로가기 →', style: 'display:inline-block;margin-top:6px;text-decoration:none' }) : null)));
+          it.href ? el('a', { class: 'accent', href: it.href, glyph: it.done ? '보기 →' : '바로가기 →', style: 'display:inline-block;margin-top:6px;text-decoration:none' }) : null)));
     });
     slot.replaceChildren(summary, steps);
   } catch (e) {

@@ -96,6 +96,7 @@ const row = (id: string, owner: string, ago: number, over: Partial<SessionInfo> 
 
 /** 호출 기록이 남는 가짜 의존. */
 function fake(o: {
+  /** 정비가 함께 쓰는 묵은 목록 — 안 주면 live 와 같다 */ recent?: HelperLive[];
   live?: HelperLive[]; states?: Record<string, { owner: string; kind?: string | null } | undefined>;
   asks?: Record<string, number>; queued?: Record<string, number>; helpers?: Record<string, string[]>; helperThrows?: string[];
   view?: Record<string, { viewing: boolean; unknown: boolean; endedAtMs: number }>;
@@ -106,7 +107,7 @@ function fake(o: {
   const log = { list: 0, state: [] as string[], asks: [] as string[], queued: [] as string[], jobs: [] as string[], helperIds: [] as string[],
     central: [] as string[], node: [] as Array<{ node: string; id: string; owner: string }> };
   const deps: HelperCloseDeps = {
-    list: async () => { log.list++; if (o.listThrows) throw new Error("목록 오류"); return o.live ?? []; },
+    list: async (q) => { log.list++; if (o.listThrows) throw new Error("목록 오류"); return (q?.recent ? o.recent : undefined) ?? o.live ?? []; },
     state: async (id) => { log.state.push(id); if (o.stateThrows?.includes(id)) throw new Error("장부 DB 오류"); return o.states && id in o.states ? o.states[id] : { owner: (o.live ?? []).find((x) => x.row.id === id)?.row.owner ?? "", kind: "task" }; },   // 도우미가 태어나는 종류(openLivSession) — H4b 가 소스와 맞춘다
     openAsks: async (_m, id) => { log.asks.push(id); if (o.asksThrows) throw new Error("물음 DB 오류"); return o.asks?.[id] ?? 0; },
     queued: async (id) => { log.queued.push(id); if (o.queuedThrows) throw new Error("대기 줄 DB 오류"); return o.queued?.[id] ?? 0; },
@@ -496,6 +497,17 @@ await t("S10 ★ 넘김 대기 중인 도우미는 정비가 닫지 않는다 ·
   assert.deepEqual([m.closed, m.why, door.log.central.length], [false, "handoff", 0], "★ 문이 넘김 대기 중인 도우미를 닫았다");
 });
 
+await t("S10-1 ★ #6820 정비가 함께 쓰는 목록(5초 안)은 거르는 데만 쓴다 — 닫는 판단은 새로 읽은 목록으로 한다", async () => {
+  const quiet = [central(row("box-h", "u1", 86_400))];
+  const none = fake({ recent: [central(row("box-h", "u1", 30))], live: quiet, helpers: { u1: ["box-h"] } });
+  assert.deepEqual([(await sweepConnectHelperIdle(none.deps)).closed, none.log.list], [[], 1], "닫을 것이 없는데 목록을 또 읽었다");
+  const working = fake({ recent: quiet, live: [central(row("box-h", "u1", 0, { working: true }))], helpers: { u1: ["box-h"] } });
+  const r = await sweepConnectHelperIdle(working.deps);
+  assert.deepEqual([r.closed, r.kept, working.log.central, working.log.list], [[], { working: 1 }, [], 2], "★ 묵은 목록만 믿고, 그사이 일을 시작한 도우미를 닫았다");
+  const gone = fake({ recent: quiet, live: [], helpers: { u1: ["box-h"] } });
+  assert.deepEqual([(await sweepConnectHelperIdle(gone.deps)).kept, gone.log.central], [{ gone: 1 }, []]);
+});
+
 await t("S11 한 세션의 판정이 던져도 그 판의 남은 후보는 닫는다", async () => {
   const live = [central(row("box-bad", "u1", 86_400)), central(row("box-ok", "u2", 86_400))];
   const { deps, log } = fake({ live, helpers: { u1: ["box-bad"], u2: ["box-ok"] }, stateThrows: ["box-bad"] });
@@ -522,7 +534,7 @@ await t("W2 실제 닫기 = 보관(reclaim · 안 본 결과 없음) · W3 목�
   assert.match(src, /secondTurnBound\(\(await getLivProfile\(member\)\)\?\.welcome, sid, nowMs, SECOND_TURN_STALE_MS\)/, "2턴 대기 판정이 2턴 판정의 상한을 안 쓴다");
   assert.doesNotMatch(src, /deleteSessionState|killSession\(/, "★ 장부 행을 지우는 길을 쓴다 — «도우미» 표시와 대화 기록이 사라진다");
   //  목록은 중앙 한 곳(listCentralSessions) + 노드별 스냅샷. 대기 알림의 계수가 든 길(nodeSessionsInScope)은 부르지 않는다.
-  assert.match(src, /reg\.listCentralSessions\(\)/);
+  assert.match(src, /reg\.listCentralSessions\(o\)/);
   assert.match(src, /reg\.nodeSnapshotsInScope\(\)/);
   assert.match(src, /if \(n\.self \|\| n\.declared \|\| !n\.online \|\| !\(n\.stateAgeMs <= reg\.NODE_STATE_STALE_MS\)\) continue;/, "끊겼거나 낡은 컴퓨터의 스냅샷으로 판정한다");
   assert.doesNotMatch(src.replace(/^\s*(\/\/|\*|\/\*).*$/gm, ""), /nodeSessionsInScope\(/);

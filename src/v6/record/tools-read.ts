@@ -11,8 +11,10 @@ import { isSlackTransport } from "../../org/bridge/plan.js";
 import { nodeUsable, runChoiceOf } from "./run-setup.js";
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256, steeredBy,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
-import { runsOfAgent, feedbackOf, routineStatusOf, readOr, agentToolChoices } from "./agent-run.js";
-import { agentChangeEffect, effectiveRequesters, normalizeRequesters, normalizeWrites, personMayRequest, type Requester, type WriteScope } from "./agent-spec.js";
+import { runsOfAgent, feedbackOf, routineStatusOf, readOr } from "./agent-run.js";
+import { ALWAYS_TOOLS } from "./access-spec.js";
+import { agentToolChoices } from "./agent-tools.js";
+import { agentChangeEffect, effectiveRequesters, likesMember, normalizeRequesters, normalizeWrites, personMayRequest, toolsOffOf, type Requester, type WriteScope } from "./agent-spec.js";
 import { audienceOf, exposureOf, workspacePeople } from "./exposure.js";
 import { identitySummary } from "./agent-member.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
@@ -758,10 +760,9 @@ export function registerReads(def: Def): void {
     //  #5827 1단계 — 에이전트는 자기 신원(구성원)으로 일한다. 설정에는 요청 관계(정하기 전이면 «모두 + 돌리던 앱») · 신원의 권한 요약 · 게이트웨이 도구 전체의 손발 후보를 싣는다.
     //   «돌리는 앱» · 책임자 동의는 없어졌다(에이전트는 책임자 이름으로 돌지 않는다).
     const memberId: string | null = await viewMember(c, a);
-    //  #6666 — 기본 에이전트는 일반 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓴다(켜고 끈다). 지금 무엇이 거기 드는지 이름으로 보인다.
-    const base = await (await import('./default-agent.js')).readDefaultAgent(), isBase = base?.id === Number(a.id);
-    const spec = { instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools.map(currentToolName) : null,
-      like_member: isBase ? base!.likeMember : null, member_tools: isBase && memberId ? await (await import('./member-tools.js')).memberToolsView(memberId) : null,
+    //  #6818 — 에이전트는 일반 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓴다(통째로 끄거나 하나씩 뺀다). 지금 무엇이 거기 드는지 이름으로 보인다.
+    const spec = { instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools.map(currentToolName).filter((t: string) => !ALWAYS_TOOLS.includes(t)) : null,
+      like_member: likesMember(a), tools_off: toolsOffOf(a), member_tools: await (await import('./member-tools.js')).memberToolsView(memberId ?? ''), tool_rules: await (await import('./ceiling.js')).toolRulesView(String(a.key)),
       routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
       requesters: effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), requesters_set: Array.isArray(a.requesters),
       tool_choices: await agentToolChoices(),
@@ -778,8 +779,8 @@ export function registerReads(def: Def): void {
     //  보는 사람이 이 에이전트에게 일을 맡길 수 있나(피드백 · 요청) — 화면이 피드백 칸을 보일지 정한다(서버도 같은 판정으로 막는다 — tools-write feedback_add).
     const viewerTeams = c.member ? (await q.all(`SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [c.member])).map((r: V) => String(r.id)) : [];
     const viewerMayRequest = personMayRequest(spec.requesters, c.member ?? null, viewerTeams, String(a.sponsor_member));
-    //  #6744 — 앱에서 맡은 일(증류 업무 …). 앱이 답하지 못하면 빈 목록이다(화면의 나머지는 그대로 보인다).
-    const duties = (await (await import('../../apps/builtin-servers.js')).emitToApps('agent.duties', { agent: String(a.key) })).flat();
+    //  #6744 — 앱에서 맡은 일(증류 업무 …)과 맡기로 정해 둔 정기 작업(#6830).
+    const duties = await (await import('./duties.js')).dutiesOfAgent(String(a.key));
     return { agent: { key: a.key, name: a.name, default: await isDefaultAgent(q, a.id), stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, created: day(a.created_at) }, as_of: day(c.now),
       goals, waiting, duties, questions, decisions, beliefs, beliefs_hidden: Math.max(0, hiddenBeliefs), principles, boundaries, rights, reviews, changes, stages, summary, due: await dueForAgent(q, c, a),
       spec, runs: await runsOfAgent(q, a, 20, { member: c.member, admin: c.admin }), feedback: await feedbackOf(q, Number(a.id), 30), viewer_may_request: viewerMayRequest };

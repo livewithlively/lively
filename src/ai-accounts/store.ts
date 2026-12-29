@@ -1,7 +1,7 @@
 // AI 계정 보관소 — 목록 · 차례 · 승격 · 할당 · 막힘의 저장(#6745). 누가 무엇을 할 수 있는지는 부르는 쪽이 본다. 고르는 규칙은 choose.ts 다.
 //  자격(토큰 · 키)은 여기 없다. 표가 아직 없는 배포 창에서는 «적힌 것이 없다» 로 읽는다 — 이미 연결한 로그인은 행이 없어도 쓰인다.
 import { itemsPool, one, q, type Db } from "../db/client.js";
-import { accountId, type Account } from "./choose.js";
+import { accountId, type Account, type AccountBlock } from "./choose.js";
 
 export interface AccountRow extends Account {
   /** 로그인한 사람. 워크스페이스에 바로 등록한 로그인과 API 키는 null. */
@@ -101,19 +101,28 @@ export async function setKeys(db: Db, agentKey: string, on: boolean, by: string)
   await put(db, "org_ai_agent_setting", { agent_key: agentKey }, { use_keys: on, updated_by: by });
 }
 
-// ── 막힘 — 사용 한도 · 로그인 끊김. 실행이 그 까닭으로 끝났을 때 적고, 다음 실행을 띄우기 전에 본다. ──
-export interface Block { limitedUntil: number | null; refusedAt: number | null }
-export async function blockOf(a: Account, db: Db = itemsPool): Promise<Block> {
-  const r = await orNull(db, one(db, `SELECT limited_until, login_failed_at FROM org_model_account_state WHERE account_key=$1`, [accountId(a)]));
-  return { limitedUntil: r?.limited_until ? +new Date(r.limited_until) : null, refusedAt: r?.login_failed_at ? +new Date(r.login_failed_at) : null };
+// ── 막힘 — 사용 한도 · 로그인 끊김 · 구독을 쓸 수 없음. 실행이 그 까닭으로 끝났을 때 적고, 다음 실행을 띄우기 전에 본다. ──
+/** again = 거절된 뒤 다시 해 봤는데 또 거절됐다 — 정리 업무가 적고, 정리 업무만 본다(duty.ts). */
+export async function blockOf(a: Account, db: Db = itemsPool): Promise<AccountBlock & { again: boolean }> {
+  const r = await orNull(db, one(db, `SELECT * FROM org_model_account_state WHERE account_key=$1`, [accountId(a)]));
+  return { limitedUntil: r?.limited_until ? +new Date(r.limited_until) : null, refusedAt: r?.login_failed_at ? +new Date(r.login_failed_at) : null, ...(r?.login_failed_at && r.login_failed_why === "plan" ? { plan: true } : {}), again: r?.login_failed_again === true };
 }
 /** null 이면 막힘을 지운다(잘 돌았거나 다시 로그인했다). */
-export async function setBlock(a: Account, b: Block | null, db: Db = itemsPool): Promise<void> {
+export async function setBlock(a: Account, b: AccountBlock | null, db: Db = itemsPool): Promise<void> {
   const at = (ms: number | null): Date | null => (ms === null ? null : new Date(ms));
   try {
     if (!b) await db.query(`DELETE FROM org_model_account_state WHERE account_key=$1`, [accountId(a)]);
     else await put(db, "org_model_account_state", { account_key: accountId(a) }, { limited_until: at(b.limitedUntil), login_failed_at: at(b.refusedAt) });
+    //  한도에 닿았으면 로그인은 살아 있었다 — 그 전에 되풀이해 거절된 것을 다음 거절에 이어서 세지 않는다.
+    if (b && b.refusedAt === null) await markRefusedAgain(a, false, db);
+    //  거절된 까닭 — 비어 있으면 로그인이다. 위와 따로, 맨 나중에 쓴다 — 이 칸이 아직 없는 배포 창에서도 막힘은 적힌다.
+    if (b) await db.query(`UPDATE org_model_account_state SET login_failed_why=$2 WHERE account_key=$1 AND login_failed_why IS DISTINCT FROM $2`, [accountId(a), b.refusedAt !== null && b.plan ? "plan" : null]);
   } catch (e) { if (!missingTable(e)) throw e; }
+}
+
+/** setBlock 이 적은 거절이 «다시 해 봤는데 또» 인가. 따로 쓴다 — 이 칸이 아직 없는 배포 창에서도 거절은 적힌다. */
+export async function markRefusedAgain(a: Account, again: boolean, db: Db = itemsPool): Promise<void> {
+  try { await db.query(`UPDATE org_model_account_state SET login_failed_again=$2 WHERE account_key=$1`, [accountId(a), again]); } catch (e) { if (!missingTable(e)) throw e; }
 }
 
 /** 이 워크스페이스의 계정 목록을 고치는 동안 다른 쪽을 기다리게 한다(트랜잭션이 끝나면 풀린다). */

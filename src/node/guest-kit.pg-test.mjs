@@ -37,6 +37,7 @@ try {
   await itemsPool.query(`UPDATE org_member SET scopes='["items","admin"]'::jsonb WHERE id=$1`, [ME]);
   const later = await verifyDbToken(a.json.token);
   chk("K1 그 토큰은 그 사람의 것이고, 발급한 때가 아니라 지금의 권한을 따른다", who.userId === ME && !who.scopes.includes("admin") && later.scopes.includes("admin"), JSON.stringify([who, later]));
+  chk("K1 그 토큰으로 온 요청은 어느 격리 실행의 것인지 안다", who.guestNode === g.node && (await verifyDbToken(g.token))?.guestNode === undefined, JSON.stringify(who));
   const kit = await call("GET", "/node/guest-kit", g.token);
   chk("K1 묶음은 gzip 이다", kit.status === 200 && kit.bytes[0] === 0x1f && kit.bytes[1] === 0x8b, `${kit.status} ${kit.bytes.length}`);
   chk("K2 그 토큰으로는 다시 토큰을 받지 못한다", (await call("POST", "/node/guest-kit", a.json.token)).status === 403);

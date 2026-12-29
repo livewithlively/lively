@@ -46,7 +46,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { autoToolPlan, firstRunRows, createAutoTool, ANSWER_INSTALL, ANSWER_CANCEL } from "./auto-tool.mjs";
+import { autoToolPlan, firstRunRows, createAutoTool, ANSWER_INSTALL, ANSWER_CANCEL, quietGuestOk } from "./auto-tool.mjs";
 import { autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine } from "./computer-bridge.mjs";
 
 const GW = "https://ws-1.example.test";
@@ -380,7 +380,7 @@ test("C1 · C2 · N1 (#6004) 밟는 줄은 명령어 · 작업 폴더 · 웹에�
 
 test("C3 ★ 확인 창 — 한 줄로 무엇이 되는지만(작은 부연 글 없음) · [나중에] 없음 · 앱에서 로그인했으면 [설정하기] 하나", () => {
   const own = autoToolConfirmSpec({ canCancel: false });
-  assert.deepEqual(own.buttons, ["설정하기"], "앱의 [계속하기] 로 로그인했는데 미룰 단추가 있다");
+  assert.deepEqual(own.buttons, ["설정하기"], "앱의 [로그인하기] 로 로그인했는데 미룰 단추가 있다");
   assert.deepEqual([own.defaultId, own.cancelId], [ANSWER_INSTALL, ANSWER_INSTALL]);
   assert.equal(own.message, "이 PC에서 라이블리 AI를 쓸 수 있게 설정합니다");
   assert.equal(own.detail, undefined, "작은 부연 글이 있다");
@@ -407,6 +407,15 @@ test("D1 워크스페이스 화면을 실은 뒤에 설치를 권한다 — 입�
   assert.ok(load > 0 && kick > load, "화면을 싣기 전에 걸거나 걸지 않는다");
   assert.ok(!/await\s+kickAutoTool\(\)/.test(fn), "입장이 설치가 끝나길 기다린다");
 });
+test("D1b ★ 화면이 스스로 새로고침해 첫 싣기가 밀린 것(ERR_ABORTED)은 입장 실패가 아니다 — 계정 홈으로 되돌리지 않고 이어 간다", () => {
+  const fn = fnOf("async function enterWorkspaceInApp(");
+  const at = fn.indexOf("await appWin.loadURL(exchange.href);"), caught = fn.slice(at, fn.indexOf("resetNotifyBinding();", at));
+  assert.match(caught, /catch \(e\) \{[\s\S]*if \(!loadReplaced\(e\)\) throw e;/, "밀린 싣기를 실패로 던진다 — 「라이블리 화면을 열지 못했습니다」 창이 뜬다");
+  assert.match(caught, /if \(superseded\(\) \|\| !appWin \|\| appWin\.isDestroyed\(\)\) throw enterError\("superseded"/, "닫힌 창이나 뒤의 입장을 이어 만진다");
+  const src = main.slice(main.indexOf("const loadReplaced = ")); const loadReplaced = new Function(src.slice(0, src.indexOf("\n")) + " return loadReplaced;")();
+  assert.equal(loadReplaced(Object.assign(new Error("ERR_ABORTED (-3) loading 'https://x/'"), { code: "ERR_ABORTED", errno: -3 })), true);
+  for (const e of [Object.assign(new Error("ERR_FAILED (-2)"), { code: "ERR_FAILED", errno: -2 }), Object.assign(new Error("x"), { code: "ERR_CONNECTION_REFUSED", errno: -102 }), new Error("x"), null]) assert.equal(loadReplaced(e), false);
+});
 test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이다 — 사실은 그때 다시 재고, 깔 때는 도구 목록이 비고 줄은 firstRunRows 다", () => {
   const at = main.indexOf("const autoTool = createAutoTool({");
   assert.ok(at > 0, "권하는 자리가 없다");
@@ -422,7 +431,12 @@ test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이
   //  N5 — 노드 상태: 이번 실행에서 읽은 적이 없으면 null(모름 → 묻지 않는다). 게이트웨이 박스면 묻지 않는다.
   assert.match(blk, /nodeRegistered: nodeKnown \? !!state\.nodeRegistered : null,/);
   assert.match(blk, /nodeSelfBox: state\.nodeSelfBox === true,/);
-  assert.match(blk, /apply: \(target\) => applySetup\(\{ tools: \[\], target, rows: firstRunRows\(\{ workRoot: tildePath\(WORK_ROOT\) \}\), still: \(\) => sameLoginTarget\(target, aiLoginTargetNow\(\)\) \}\),/);
+  assert.match(blk, /await applySetup\(\{ tools: \[\], target, rows: firstRunRows\(\{ workRoot: tildePath\(WORK_ROOT\) \}\), still \}\);/);
+  assert.match(blk, /still = \(\) => sameLoginTarget\(target, aiLoginTargetNow\(\)\);/, "까는 사이에 워크스페이스를 옮긴 것을 모른다");
+  //  격리 실행의 묻지 않는 준비(#6707)는 여기서만 시작하고, 해도 되는지는 quietGuestOk 가 정한다(G1 이 표로 본다). 까기 전에 적어 둔 사람과 견준다.
+  assert.match(blk, /const before = accountEmail,[^\n]*\n\s+const r = await applySetup\(/, "까는 사이에 사람이 바뀐 것을 모른다");
+  assert.match(blk, /if \(quietGuestOk\(\{ fresh, before, now: accountEmail, sameTarget: still\(\) \}\)\) await guest\?\.begin\(target\.gateway\);\n\s+return r;/);
+  assert.equal(main.split("guest?.begin(").length - 1, 1, "묻지 않는 준비를 시작하는 자리가 둘이다");
   assert.match(blk, /if \(computerBusy === "tool-install"\) computerBusy = null;/, "끝난 뒤에도 «작업 중» 이 남는다(또는 남의 표시를 지운다)");
   //  사실은 그 자리에서 다시 잰다(파일 유무) — 30초 폴링의 옛 값으로 판단하지 않고, 입장마다 상태 전체를 다시 읽지도 않는다.
   assert.match(blk, /cliFound: !!locateCli\(existsSync\),/);
@@ -440,6 +454,21 @@ test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이
   //  applySetup 을 부르는 자리는 셋(설정 · AI 로그인의 도구 설치 · 이 자리)이고 셋 다 네이티브 확인 뒤다(desktop-core.test.mjs CB14 가 수를 못박는다).
   assert.equal(main.split("applySetup(").length - 1, 4);
 });
+test("G1 ★ 격리 실행을 묻지 않고 준비할 판 — 라이블리가 없던 컴퓨터에서 같은 사람이 같은 곳에 있을 때만", () => {
+  const ok = { fresh: true, before: "kim@example.com", now: "kim@example.com", sameTarget: true };
+  assert.equal(quietGuestOk(ok), true);
+  for (const [why, o] of [
+    ["명령어를 이미 쓰던 컴퓨터(노드만 새로 켠다)", { fresh: false }], ["판정을 모른다", { fresh: undefined }], ["까는 사이에 다른 사람이 로그인했다", { now: "lee@example.com" }],
+    ["까는 사이에 로그아웃했다", { now: null }], ["처음부터 누구인지 몰랐다", { before: null, now: null }], ["빈 글", { before: "", now: "" }], ["다른 워크스페이스로 옮겼다", { sameTarget: false }],
+  ]) assert.equal(quietGuestOk({ ...ok, ...o }), false, `묻지 않고 준비한다: ${why}`);
+  assert.equal(quietGuestOk(), false);
+});
+test("G2 ★ 까는 일은 «라이블리가 없던 컴퓨터인가» 를 판정한 때의 사실로 받는다 — 깔고 나면 언제나 명령어가 있다", async () => {
+  for (const [cliFound, fresh] of [[false, true], [true, false], [undefined, false]]) {
+    const got = [], { s, slot } = rig({ apply: async (_t, o) => { got.push(o); return { ok: true }; } }); Object.assign(s.facts, { cliFound, nodeRegistered: false });
+    await slot.kick(); assert.deepEqual(got, [{ fresh }], String(cliFound));
+  }
+});
 test("D7 ★ [취소] 를 줄 판 — 앱의 로그인(loginStart)이면 없음 · 앱 주소가 계정을 들여오거나 바꾸면 있음 · 로그아웃 · 다시 켬도 있음", () => {
   assert.match(main, /^let accountByApp = false;$/m, "앱을 다시 켜서 누가 로그인했는지 모를 때 [취소] 없이 묻는다");
   const ls = fnOf("async function loginStart(");
@@ -447,7 +476,7 @@ test("D7 ★ [취소] 를 줄 판 — 앱의 로그인(loginStart)이면 없음 
   assert.ok(plant > 0 && ok > plant && mark > ok, "세션을 심고 확인하기 전에 «앱에서 로그인함» 으로 적는다");
   assert.equal(main.split("accountByApp = true;").length - 1, 1, "앱의 로그인 말고도 [취소] 를 빼는 자리가 있다");
   const dl = fnOf("async function routeDeepLink(");
-  const before = dl.indexOf("const before = state.accountLoggedIn ? accountEmail : null;"), sw = dl.indexOf("await switchAccountSession(x.session);");
+  const before = dl.indexOf("const before = state.accountLoggedIn ? accountEmail : null;"), sw = dl.indexOf("await switchAccountSession(x.session,");
   assert.ok(before > 0 && sw > before, "링크가 계정을 바꾸기 전의 계정을 적어 두지 않는다");
   assert.match(dl, /if \(!before \|\| before\.toLowerCase\(\) !== String\(x\.account\.email \|\| ""\)\.toLowerCase\(\)\) \{ accountByApp = false;/, "링크가 들여온 계정에 [취소] 없이 묻는다");
   assert.match(main, /if \(!next\.accountLoggedIn && selectedGatewayUrl\) \{[^\n]*accountByApp = false;/, "로그아웃 뒤에도 앱 로그인으로 친다");

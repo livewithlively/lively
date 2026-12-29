@@ -65,9 +65,9 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
  *  리프레시 토큰이 없으면 한 시간쯤 뒤 서버의 세션이 조용히 죽는다 — 그런 파일을 «연결됨» 으로 받지 않는다.
  */
 export function checkCodexAuthImport(raw: unknown): { ok: true; content: string; account: string } | { ok: false; error: string } {
-  const BAD = "ChatGPT 로그인 결과를 읽지 못했어요. 다시 시도해 주세요.";
+  const BAD = "ChatGPT 로그인 정보를 읽지 못했습니다. 다시 시도하세요.";
   if (typeof raw !== "string" || !raw.trim()) return { ok: false, error: BAD };
-  if (Buffer.byteLength(raw, "utf8") > IMPORT_MAX) return { ok: false, error: "ChatGPT 로그인 결과가 너무 커요. 다시 시도해 주세요." };
+  if (Buffer.byteLength(raw, "utf8") > IMPORT_MAX) return { ok: false, error: "ChatGPT 로그인 정보의 크기가 너무 큽니다. 다시 시도하세요." };
   let v: unknown;
   try { v = JSON.parse(raw); } catch { return { ok: false, error: BAD }; }
   if (!isObj(v)) return { ok: false, error: BAD };
@@ -75,7 +75,7 @@ export function checkCodexAuthImport(raw: unknown): { ok: true; content: string;
   const tokens = isObj(v.tokens) ? v.tokens : null;
   const has = (k: string): boolean => !!tokens && typeof tokens[k] === "string" && !!(tokens[k] as string).trim();
   if (!info || info.mode !== "chatgpt" || !has("access_token") || !has("refresh_token")) {
-    return { ok: false, error: "ChatGPT 계정 로그인이 아니에요. ChatGPT 계정으로 다시 로그인해 주세요." };
+    return { ok: false, error: "ChatGPT 계정으로 로그인한 정보가 아닙니다. ChatGPT 계정으로 다시 로그인하세요." };
   }
   //  API 키 칸은 비운다(머리말) — 기기 코드 로그인이 남기는 파일과 같은 모양(null)이다.
   const out: Record<string, unknown> = { ...v };
@@ -126,7 +126,7 @@ export async function importAiLogin(user: LivelyUser, body: unknown, inject: Par
     await d.installLogin({ memberId: me, harness: inp.harness, files: [{ path: CODEX_AUTH_PATH, content: c.content }], account: null });
   } catch (e) {
     //  사유는 멤버 파일 op 의 오류 문장이다(경로 · 코드) — 자격 값은 거기 없지만 한 번 더 가린다.
-    throw new HttpError(500, `로그인을 내 계정에 저장하지 못했어요 — ${redactSecrets(String((e as Error)?.message ?? e)).slice(0, 160)}`);
+    throw new HttpError(500, `로그인 정보를 저장하지 못했습니다. ${redactSecrets(String((e as Error)?.message ?? e)).slice(0, 160)}`);
   }
   logger.info({ member: me, harness: inp.harness, via: "app" }, "ai-login: 앱 로그인 설치");
   return { ok: true };

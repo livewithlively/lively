@@ -23,8 +23,8 @@ export const UPF_COPY = {
   askDir: '폴더는 안에 든 파일까지 함께 지워져요.',
   askBack: '자료로 만든 파일은 휴지통에서 되살릴 수 있어요. 영상 · 압축처럼 자료가 아닌 파일은 되살릴 수 없어요.',
   askGo: '지우기',
-  done: (n: number): string => `${n.toLocaleString('ko-KR')}개를 지웠어요`,
-  fail: (n: number): string => ` · ${n.toLocaleString('ko-KR')}개는 못 지웠어요`,
+  done: (n: number): string => `${n.toLocaleString('ko-KR')}개를 지웠어요.`,
+  fail: (n: number): string => ` ${n.toLocaleString('ko-KR')}개는 지우지 못했어요.`,
   dirN: (n: number, more: boolean): string => `파일 ${n.toLocaleString('ko-KR')}${more ? '개 넘게' : '개'}`,
 } as const;
 
@@ -75,7 +75,7 @@ export function openUploadFiles(): Promise<void> {
     const note = el('p', { class: 'upf-note', text: UPF_COPY.askBack }) as HTMLElement;
     const closeBtn = el('button', { class: 'btn btn-ghost', type: 'button', text: UPF_COPY.close }) as HTMLButtonElement;
     const delBtn = el('button', { class: 'btn btn-danger', type: 'button', 'data-upf': 'del', text: UPF_COPY.del(0) }) as HTMLButtonElement;
-    const xBtn = el('button', { class: 'upf-x', type: 'button', 'aria-label': UPF_COPY.close, text: '✕' }) as HTMLButtonElement;
+    const xBtn = el('button', { class: 'upf-x', type: 'button', 'aria-label': UPF_COPY.close, glyph: '✕' }) as HTMLButtonElement;
     const box = el('div', { class: 'ov-box upf', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'upfT' },
       el('div', { class: 'upf-h' }, el('h2', { class: 'upf-t', id: 'upfT', text: UPF_COPY.title }), xBtn),
       crumb, status, head, list,
@@ -102,7 +102,7 @@ export function openUploadFiles(): Promise<void> {
       const parts = at.split('/');
       const nodes: Node[] = [el('button', { class: 'upf-cr', type: 'button', text: UPF_COPY.back, onclick: () => go('') })];
       parts.forEach((p, i) => {
-        nodes.push(el('span', { class: 'upf-sep', text: '›', 'aria-hidden': 'true' }));
+        nodes.push(el('span', { class: 'upf-sep', glyph: '›', 'aria-hidden': 'true' }));
         const to = parts.slice(0, i + 1).join('/');
         nodes.push(i === parts.length - 1 ? el('b', { text: p }) : el('button', { class: 'upf-cr', type: 'button', text: p, onclick: () => go(to) }));
       });

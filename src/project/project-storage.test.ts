@@ -760,7 +760,9 @@ test("W3 생성기·주입·자료 원본·노드 업로드 정본·첫 지시 �
   }
   const agents = src("../v6/agents-md.ts");
   assert.match(agents, /await st\.writeText\(file, content\)/, "AGENTS.md 를 저장소로 쓰지 않는다");
-  assert.match(agents, /nextClaudeMd\(await st\.readText\(claude\), found\.from\)/, "CLAUDE.md 를 사람 글 보존 판정 없이 쓴다");
+  //  #6793 — CLAUDE.md 는 폴더 만들기 · AGENTS.md 읽기와 함께 한 번만 읽고, 그 글로 사람 글 보존 판정을 한다.
+  assert.match(agents, /Promise\.all\(\[st\.mkdirp\(st\.base\), st\.readText\(file\), st\.readText\(claude\)\]\)/, "CLAUDE.md 를 저장소로 읽지 않는다");
+  assert.match(agents, /nextClaudeMd\(claudePrev, found\.from\)/, "CLAUDE.md 를 사람 글 보존 판정 없이 쓴다");
   assert.match(src("../terminal/terminal-files.ts"), /await gw\.store\.writeBuffer\(absGw, bodyBuf\)/, "노드 업로드 정본이 저장소를 안 지난다");
   assert.match(src("../terminal/terminal-files.ts"), /osUser: gw\.store\.osUser/, "노드 업로드 마무리가 경계를 모른다");
   assert.match(src("../terminal/session-project-routes.ts"), /projectStorage\(project\.folder, \{ user: u \}, /, "주입이 요청자 권한 저장소를 안 연다");

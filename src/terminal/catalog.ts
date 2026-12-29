@@ -237,7 +237,7 @@ export interface Harness {
   //   그 모델의 기본으로 되돌리므로, 화면은 모델을 바꿀 때 지금 강도를 함께 실어 이 한 줄로 보낸다(#5332 실측).
   runtimeCmd?: { model?: (v: string) => string; effort?: (v: string) => string; both?: (model: string, effort: string) => string };
   // TUI 로 띄울 때 **늘** 붙이는 인자(#5332). 이어 열기·복제 서브커맨드 뒤에 붙는다(codex `resume`/`fork` 도 같은 옵션을 받는다 — --help 확인).
-  //  대화 런타임·app-server·로그인 세션(pane 이 셸)에는 붙지 않는다 — 그 길은 이 cmd 를 실행하지 않는다.
+  //  로그인 세션(pane 이 셸)에는 붙지 않는다 — 그 길은 이 cmd 를 실행하지 않는다.
   tuiArgv?: string[];
   // TUI 로 띄울 때 붙이되 **그 판이 아는 경우에만** 붙이는 인자(#5332). 런처가 세션이 도는 기계에서 `<bin> --help` 를 보고
   //  그 낱말이 있으면 argv 끝에 붙인다(harnessLaunchArgv · LAUNCH_PROBE). 판을 게이트웨이에서 미리 알 길이 없어서다 —
@@ -629,16 +629,8 @@ export interface SessionInfo {
    */
   hasSessionToken?: boolean;
   /**
-   * 이 세션이 **어느 모드로 떴나**(#2439) — 없으면 배포 기본을 따른다.
-   *  ⚠ 화면(runtimeMode)과 배달(deliver-prompt)이 **같은 값**을 봐야 한다. 갈리면 pane 은 셸인데
-   *   대화는 아무도 안 받는 세션이 된다(2026-09-01 실측).
-   */
-  runtimeChoice?: "chat" | "terminal";
-  /**
-   * 그 표식의 **원시값**(@box_runtime: "chat"|"terminal"|"app-server") — #4135.
-   *  codex 모드는 위 두 낱말로 접히지 않으므로(그 세션이 app-server 로 떴는지를 말해야 한다) 원시값을 함께 싣는다.
-   *  ⚠ **목록 행에 실려야** 뜻이 있다. 중간 객체까지만 오면 화면·배달이 «표식 없음» 으로 읽어 배포 기본으로
-   *   되돌아간다 — 그게 실측된 사고다(2026-09-26: 터미널로 뜬 세션을 목록이 app-server 라고 말했다).
+   * 세션 표식(@box_runtime)의 원시값 — 없앤 대화 모드로 열린 채 남은 세션을 가른다(legacy-chat-session.ts).
+   *  ⚠ **목록 행에 실려야** 뜻이 있다. 중간 객체까지만 오면 배달이 «표식 없음» 으로 읽어 멀쩡한 codex 세션을 막는다(실측 2026-09-26).
    */
   runtimeRaw?: string;
   id: string; label: string; harness: string; dir: string; autoApprove: boolean;
@@ -685,7 +677,7 @@ export interface SessionInfo {
   awaiting?: boolean;
   // #3894 — **working 의 출처**(회수 판정 전용). working 은 아래 둘의 합집합이라 그 값만으로는 «누가 작업 중이라고 말하나»
   //  를 못 가른다. 회수 상한(busy_idle_minutes)은 스스로 증명 못 하는 보호에만 걸리므로 그 구분이 필요하다.
-  //  · harnessWorking — 하네스가 스스로 말한다(스피너·신선한 훅 busy 보고·app-server 턴). 하네스 종류와 무관하게 잰다
+  //  · harnessWorking — 하네스가 스스로 말한다(스피너·신선한 훅 busy 보고). 하네스 종류와 무관하게 잰다
   //    — 셸 세션 안에서 `lively run` 으로 도는 AI 는 agentState 가 shell 이어도 여기서는 참이다(phase.ts harnessReportsBusy).
   //  · paneWorking — pane 포그라운드가 셸이 아니라는 추정(shellWorking). 참이면 lastActive 는 그 추정이 밀어 올린 값이다.
   //  둘 다 없는 행(구 노드·관측 못 한 행)은 회수기가 agentState 로 짐작한다.
@@ -714,6 +706,9 @@ export interface SessionInfo {
   // #2197 — 사람이 **마지막으로 시킨 말**(훅 UserPromptSubmit 보고 → org_session_state.last_prompt, 300자 상한). 사이드바 세션 행
   //  둘째 줄의 정본. 없으면 undefined → 화면이 대화 꼬리 조회로 폴백(옛 훅·코덱스·셸 세션).
   lastPrompt?: string;
+  // #6835 — 그 말을 시킨 때(epoch초, org_session_state.last_prompt_at). 홈 «최근 세션» 이 도는 세션을 «지금» 이 아니라 «시킨 때» 자리에 세운다
+  //  (web/v2/recent-sess.ts). lastPrompt 가 없으면 이 값도 없다.
+  lastPromptAt?: number;
   // 이름을 누가 지었나(org_session_state.label_source — human·agent·rule·id). 화면은 human 인 이름을 프로젝트명과 같아도 걷지 않는다.
   labelSource?: string;
   // 이 세션이 맡은 태스크 번호(execution_session.task_id — 세션 = 태스크, #4084). 세션 머리줄이 이름 뒤에 `#번호` 로 적는다.
@@ -761,17 +756,13 @@ export interface SessionInfo {
   //  answer=승인·거부·중단을 화면에서 대신 누를 수 있나(승인 키 실측 있음). 화면이 이걸로 버튼·안내를 **정직하게** 그린다(없는 능력의
   //  버튼을 두지 않는다 — 막다른 컨트롤 금지). 없으면(구 서버) 화면은 둘 다 있는 것으로 본다(종전 동작).
   chat?: { read: boolean; answer: boolean };
-  /** #2439 — 이 세션의 런타임 모드. "chat" 이면 작업·승인·슬래시가 이벤트로 오고 pane 은 셸이다.
-   *  없으면(구 서버) 화면은 "terminal" 로 본다 — 없는 통로를 열지 않는다(무회귀). */
-  runtimeMode?: string;
-  /** #2055 — 대화 런타임: "tmux"(pane 의 TUI) · "app-server"(pane 은 셸, 대화는 JSON-RPC). 화면의 기본 보기가 이걸 따른다. */
-  chatMode?: string;
   // #1791 — 이 세션이 도는 노드(라이브 노드 스냅샷 행은 node/registry 가 채우고, **복원 가능 노드 세션 행**은
   //  listRestorableSessions 가 desired-state 의 node_id 로 채운다 — 이름·온라인 여부는 routes 가 레지스트리로 보강). 없으면 게이트웨이 박스.
   //  프론트는 이 값으로 &node= 를 릴레이한다(입장·삭제·복원 결과 열기).
   // platform(#6314) — 실행 노드 process.platform(win32/darwin/…). 세션 제목이 Windows 에서만 pane 을 빼는 근거.
   //  구 게이트웨이·자리표시자는 생략(화면은 노드 맵으로 채우거나 모를 때는 pane 규칙을 쓴다).
-  node?: { id: string; name: string; online: boolean; platform?: string | null };
+  /** settling — 막 끊겨 곧 다시 붙을 수 있다(#6909). 화면은 이 동안 «끊겼다» 고 하지 않는다. */
+  node?: { id: string; name: string; online: boolean; settling?: true; platform?: string | null };
 }
 export interface PreparedAppSession {
   appId: string;
@@ -796,13 +787,6 @@ export interface CreateInput {
    *  새로 여는 세션은 비워 둔다(받아 온 이름은 사람 것 · 없으면 rule/id — session-label-source.openingLabelSource).
    */
   labelSource?: LabelSource;
-  /**
-   * 이 세션의 **대화 런타임 모드** — "chat" 이면 pane 이 셸이고 대화는 런타임이 쥔다 (#2439).
-   *  ⚠ 이 축이 없어서 «한 세션만 켜 보기» 가 불가능했고, 확인하려면 **남의 기본까지** 바꿔야 했다.
-   *   그래서 두 번이나 배포 기본을 뒤집었다가 세션을 죽였다(2026-09-01). 세션 단위로 고를 수 있으면
-   *   그 사고 없이 확인하고, 확인한 뒤에 기본을 옮길 수 있다.
-   */
-  runtime?: "chat" | "terminal";
   // #1291 v2 — 기록 범위(write cap)와 read 축소. 미지정이면 실행 폴더에서 파생한다(신규·복원이 같은 규칙).
   //  writeVis: 'open'|'audience'|'private' — 이 세션이 **사용자 승인 없이** 만들 수 있는 맥락의 최대 가시성.
   //  restrictRead: 프로젝트 세션을 owner∪invites 로 더 좁힌다(프로젝트 대상 안에서만 축소 가능).
@@ -819,7 +803,8 @@ export interface CreateInput {
   //  보아 프로젝트 문맥·업싱크·이름짓기가 전부 안 됐다(2026-09-25 맥미니 실측). 게이트웨이가 relay 전에 id 를 정하고 그 id 로
   //  토큰을 구워 함께 보낸다(node-session-preissue.ts) — 노드는 접두어·형식이 맞으면 값을 믿고 그대로 싣는다(hostProfile 과 같은
   //  규약: 정책은 게이트웨이, 노드는 기계적 실행). 중앙 경로엔 없다(createSession 이 스스로 굽는다). null 토큰 = 안 싣는다.
-  preissued?: { id: string; hookToken: string | null; mcpToken: string | null };
+  //  secrets(#6811) — 만든 사람이 세션에 넣을 비밀값을 저장해 두었다. 노드는 DB 를 못 보므로 실어 보내고, 값은 세션이 떠서 스스로 받는다.
+  preissued?: { id: string; hookToken: string | null; mcpToken: string | null; secrets?: boolean };
   // #4694 — **같은 id 로 다시 띄운다**(복원 전용). 끊긴 세션을 새 id 가 아니라 그 id 그대로 되살려 주소·장부 행·이름·핀·소속·
   //  아웃박스가 그대로 이어지게 한다(종전엔 새 id + 옛 행 이정표 superseded_by — #2231·#2402·#3555·#3891 이 그 대가였다).
   //  preissued 와 다른 점: 접두어·형식이 안 맞으면 조용히 새 id 를 만들지 않고 **던진다**(부르는 쪽이 그 id 를 기대한다) ·
@@ -855,6 +840,9 @@ export interface CreateInput {
   carryConv?: { convId: string; transcriptPath?: string | null };
   /** #6704 — 옮겨 온 세션이다. 바깥에 쓰는 동작을 중앙에 적고 부른다(kit/hooks/effect-gate.mjs). 이동 드라이버만 싣는다. */
   trackEffects?: boolean;
+  /** #6706 — 오래된 대화를 줄여서 열지 묻지 않고 그대로 이어 연다(RESUME_AS_IS_ENV). 라이블리가 넣은 말로 하던 일을 잇는 세션만 싣는다. 그 자리에는 고를 사람이
+   *  없다. 이 칸을 모르는 옛 노드는 종전대로 묻는다. */
+  resumeAsIs?: boolean;
   // #6053 — **복원 전용**: 이어받는(resume) codex 대화의 기록 파일 경로(그 세션 행의 transcript_path — 훅이 보고한 값).
   //  여럿이 쓰는 컴퓨터가 세션을 구성원별 CODEX_HOME 으로 띄우게 된 뒤(#6355), 그 전에 만든 대화의 기록은 그 컴퓨터의 기본
   //  codex 홈(~/.codex)에 남아 `codex resume <id>` 가 못 찾았다. 노드가 이 경로를 근거로 그 기록을 구성원 홈에 **복사**해 둔다
@@ -1146,23 +1134,6 @@ export function paneLaunchArgv(argv: readonly string[], platform: string = proce
 //   들어가야 하는 인젝션 경계다(위 LAUNCH_SH 주석). 검증 없이 급조한 래퍼를 끼우는 것보다 안 감싸는 게 낫다.
 //   하네스 세션은 ConPTY 에 UTF-8 을 직접 쓰고 xterm.js 가 UTF-8 로 디코드한다. 빈 Windows pane은
 //   실행 정책에 막힌 PowerShell을 피하려고 cmd.exe를 raw argv로 직접 실행한다(#3982).
-/**
- * 셸 pane 에서 **그 대화를 이어 여는 한 줄** (#4135) — 순수. 못 만들면 빈 문자열.
- *
- *  쓰는 자리: 대화를 터미널로 넘길 때(codex app-server 가 스레드를 놓은 직후). 그 pane 은 셸이라
- *  argv 가 아니라 **사람이 치는 명령 한 줄**이 필요하다.
- *
- *  ⚠ 이 글자는 **셸로 들어간다.** id 는 `RESUME_ID_RE`(영숫자·`._-`, 64자)를 통과한 것만 쓴다 — 따옴표·세미콜론·
- *   공백이 든 값은 명령을 조립하지 않고 빈 문자열을 낸다(그 경우 화면이 사람에게 수동 안내로 떨어진다).
- *  ⚠ 명령 모양은 하네스 표(resumeArgv)가 소유한다 — 여기서 `codex resume` 를 손으로 적지 않는다(두 벌 금지).
- */
-export function harnessResumeCommand(harnessKey: string, convId: string): string {
-  const h = HARNESSES.find((x) => x.key === harnessKey);
-  const id = String(convId || "");
-  if (!h?.resumeArgv || !RESUME_ID_RE.test(id)) return "";
-  return [h.bin || h.key, ...h.resumeArgv(id), ...(h.tuiArgv ?? [])].join(" ");   // #5332 — TUI 로 뜨는 길이라 tuiArgv 도 붙는다
-}
-
 // ── 판이 아는 인자만 붙이기 (#5332 — Harness.tuiProbeArgv) ──
 //  런처 스크립트의 `shift` 바로 뒤(그때 "$1" 이 실행 파일이다)에 끼우는 줄들. 값은 카탈로그 리터럴이고 아래 모양만 통과시켜
 //  스크립트에 그대로 적는다(따옴표·공백·셸 문자가 들어올 수 없다). 붙이는 자리는 argv **끝** — 이어 열기 인자 수(nres)로
@@ -1278,50 +1249,6 @@ export function harnessLoginArgv(harnessKey: string): string[] | null {
   return ["sh", "-c", LOGIN_SH, "lively-login", intro, done, c.bin];
 }
 
-// codex app-server 모드의 pane (#2055) — TUI 대신 **셸**을 띄우고, 왜 그런지 한 화면으로 알려 준다.
-//  왜 셸인가: codex 는 스레드당 writer 가 하나다(실측). pane 에 TUI 를 띄우면 대화창이 쥔 대화와 **다른 대화**가
-//  열려, 터미널에서 보는 것과 대화창에서 보는 것이 갈린다. 그래서 대화는 대화창(app-server)이 전담하고
-//  pane 은 사람이 직접 명령을 치는 자리로 남는다.
-//  ⚠ 안내에 `codex` 를 그냥 치라고 쓰지 않는다 — 그건 **새 대화**를 연다. 이어가려면 대화창이 스레드를
-//   놓아 준 뒤 `codex resume <id>` 다(그 id 는 화면이 알려 준다).
-const APP_SERVER_SH = [
-  'printf \'\\n%s\\n\\n\' "$1"',
-  'exec "${SHELL:-/bin/sh}" -il',
-].join("\n");
-export function codexAppServerPaneArgv(platform: string = process.platform): string[] {
-  return chatRuntimePaneArgv({ label: "Codex", bin: "codex", mode: "App Server" }, platform);
-}
-
-/**
- * 대화 런타임 세션의 **pane argv** — 하네스 TUI 대신 셸을 띄운다 (#2439).
- *
- *  ── 왜 셸인가 ───────────────────────────────────────────────────────────────────
- *  대화를 런타임이 쥐는데 pane 에 TUI 까지 띄우면 **한 대화에 하네스가 둘** 붙는다.
- *  실측(2026-09-01, box-yoon-a7da7c38): 웹 프롬프트는 `transport:"chat-runtime"` 으로 갔는데 같은
- *  세션 기록에 TUI 가 쓰는 줄(mode·permission-mode·atis-latch)이 함께 있었다. 사람 눈에는
- *  «선택지가 대화창에 안 뜨고(TUI 가 쥔다) 시간만 올라가는» 화면이 된다.
- *
- *  ⚠ 이 안내는 **사람이 읽고 헤매지 않게** 하는 자리다. 셸만 띄우고 아무 말도 안 하면
- *   «AI 가 안 뜬다» 고 오해한다 — 그래서 무엇이 어디에 있는지 첫 화면에 적는다.
- *  ⚠ 그 하네스 명령을 여기서 그냥 치라고 쓰지 않는다 — 그건 **새 대화**를 연다.
- */
-export function chatRuntimePaneArgv(o: { label: string; bin: string; mode?: string }, platform: string = process.platform): string[] {
-  const line = "─".repeat(60);
-  const intro = [line,
-    `이 세션의 ${o.label} 대화는 **대화창**이 맡습니다${o.mode ? `(${o.mode})` : ""}.`,
-    "이 터미널은 명령을 직접 치는 자리입니다 — 파일·빌드·git 을 그대로 쓰세요.",
-    `여기서  ${o.bin}  을 실행하면 대화창과 **다른 대화**가 열립니다(같은 대화는 한 곳만 쥘 수 있습니다).`,
-    "대화를 이 터미널로 옮기려면 대화창에서 [터미널로 넘기기] 를 누르세요.",
-    line].join("\n");
-  // Windows pane은 실행 정책에 막힌 PowerShell과 그것을 먼저 고르는 psmux 기본 셸 선택을 모두 피한다.
-  // cmd.exe를 raw argv로 직접 실행하면 따옴표·공백을 셸 문자열로 합치지 않으면서 pane이 실제로 남는다(#3982).
-  // 안내문은 Windows에서 생략되지만 화면은 chatMode/runtimeMode로 이미 대화창을 연다.
-  if (platform === "win32") {
-    return ["cmd.exe", "/K"];
-  }
-  return ["sh", "-c", APP_SERVER_SH, "lively-chat-pane", intro];
-}
-
 // 실행 모드(#1007+) → 격리 pane 에 실을 `-e` env 인자. 순수 함수라 단위테스트로 계약을 못박는다(terminal-sessions.test.ts).
 //  incognito 는 readonly 보다 강함(lively 전체 차단 + LIVELY_OFF 로 훅까지 off). 둘 다면 incognito.
 //  ⚠ **전이기 dual-env**: 새 LIVELY_MODE(주 신호) + 구 LIVELY_READONLY/LIVELY_INCOGNITO 를 함께 실어, x-lively-mode 헤더가 아직
@@ -1420,6 +1347,11 @@ function managedStatusLineSpec(): { type: string; command: string } {
   return { type: "command", command: `N="${bundled}"; [ -x "$N" ] || N=node; exec "$N" "${script}"` };
 }
 
+// 마지막 답이 70분을 넘긴 긴 대화를 이어 열면 Claude Code는 «Resume from summary / Resume full session as-is» 창에서 기다린다. 미리 만들어 둔 요약
+//  (<대화>/precompact.json)이 있을 때만 뜬다. 고를 때까지는 넣은 말도 들어가지 않는다. 이 값이면 묻지 않고 그대로 연다(실측 2026-12-28, claude 2.1.358).
+//  공개 문서에 없는 변수다. 사라지면 창이 다시 뜬다.
+const RESUME_AS_IS_ENV = { CLAUDE_CODE_RESUME_THRESHOLD_MINUTES: "100000000" };
+
 /**
  * 하네스 스폰 argv 에 얹을 설정 인자.
  *  · claude — `--settings` 하나에 theme·statusLine·(막을 때) env 를 **한 객체로 합쳐 한 번만** 준다.
@@ -1428,7 +1360,7 @@ function managedStatusLineSpec(): { type: string; command: string } {
  *  · 그 밖 — statusLine 주입 경로도 끌 커넥터 값도 없어 종전 테마 argv 그대로(무회귀).
  *  blockMemberAiConnectors — 구성원 AI 계정 커넥터를 막은 워크스페이스인가(판정: claude-ai-connectors-policy.memberAiConnectorsBlocked).
  */
-export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean; accepted?: boolean }): string[] {
+export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean; accepted?: boolean; asIs?: boolean }): string[] {
   const key = String(harnessKey || "");
   if (key !== "claude") {
     const theme = harnessThemeArgv(key, opts.theme);
@@ -1441,7 +1373,7 @@ export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown;
   // psmux 직접 실행 경계가 보존하므로 Windows에서도 안전하다(#3982).
   if (opts.managed && opts.platform !== "win32") s.statusLine = managedStatusLineSpec();
   //  #4427 — 구성원 AI 계정 커넥터를 막은 워크스페이스: claude.ai 커넥터를 싣지 않는다(claude-ai-connectors-off.ts 머리말 — 실측·경계).
-  if (opts.blockMemberAiConnectors) s.env = { ...CLAUDE_AI_CONNECTORS_OFF_ENV };
+  if (opts.blockMemberAiConnectors || opts.asIs) s.env = { ...(opts.blockMemberAiConnectors ? CLAUDE_AI_CONNECTORS_OFF_ENV : {}), ...(opts.asIs ? RESUME_AS_IS_ENV : {}) };
   //  #6704 — 옮겨 온 대화다. 앞 컴퓨터에서 이미 자동 승인으로 돌고 있었으므로 이 홈에서 처음이라고 «Bypass Permissions mode» 확인을 다시 받지 않는다.
   //   받는 동안 이어받은 일이 멈춘다. 이 실행에만 듣고 사람의 설정 파일은 바뀌지 않는다(실측 2026-12-23, claude 2.1.357).
   if (opts.accepted) s.skipDangerousModePermissionPrompt = true;
@@ -1524,8 +1456,7 @@ export function harnessThemeEnvArgs(harnessKey: string, theme: unknown, platform
 export const CODEX_SQLITE_HOME_IN_CONTAINER = "/tmp/lively-codex-sqlite";
 
 /** 하네스 상태 DB 를 세션 컨테이너 안으로 옮기는 env (순수, 단일 출처). 해당 없으면 빈 객체.
- *  두 실행 통로가 쓴다 — tmux pane(아래 harnessStateEnvArgs · sessions.ts)과 매니지드 app-server 의 컨테이너 exec
- *  (codex-chat-runtime.ts managedAppServerEnv — 그 exec 은 pane 의 자식이 아니라 tmux `-e` 가 안 닿는다). */
+ *  tmux pane 이 쓴다(아래 harnessStateEnvArgs · sessions.ts). */
 export function harnessStateEnv(harnessKey: string, opts: { inSessionContainer: boolean }): Record<string, string> {
   if (harnessKey !== "codex" || !opts.inSessionContainer) return {};
   return { CODEX_SQLITE_HOME: CODEX_SQLITE_HOME_IN_CONTAINER };

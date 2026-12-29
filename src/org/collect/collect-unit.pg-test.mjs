@@ -289,7 +289,7 @@ try {
     chk("E2-1 A 의 로그인이 끊기면 ch1 은 다음 후보가 맡는다(C — B 는 다시 들어와 줄 맨 뒤)",
       o.changes[0]?.state === "login_broken" && !la.includes("ch1") && lc.includes("ch1") && !lb.includes("ch1"), JSON.stringify({ o, la, lb, lc }));
     chk("E2-2 «다시 로그인» 은 혼자 보는 단위(solo-a)의 A 에게만 한 번",
-      notices.length === 1 && notices[0].memberId === A && /solo-a/.test(notices[0].body) && notices[0].appId === "ai-session" && notices[0].href === "#/me/ai?for=work",
+      notices.length === 1 && notices[0].memberId === A && /solo-a/.test(notices[0].body) && notices[0].appId === "ai-session" && notices[0].href === "#/me/ai",
       JSON.stringify(notices));
     const again = await outcome(A, "cr-pg-1", "broken", at(1));
     const st1 = await healthRow(A);

@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { plainOrigin, WorkspacePackError, type WorkspaceManifest } from "./workspace-pack.js";
 import { runPackJob, type PackApi } from "./workspace-pack-job.js";
-import { central, code, commit, copyTree, git, headers, HOME, listing, type Machine, messy, mkdir, put, read, readdir, readFile, rev, sha, tapped, view, world, writeFile } from "./__fixtures__/pack-world.js";
+import { central, code, commit, copyTree, git, headers, HOME, listing, type Machine, messy, mkdir, put, read, readdir, readFile, rev, rm, sha, tapped, view, world, writeFile } from "./__fixtures__/pack-world.js";
 
 describe("작업 폴더 주고받기",{concurrency:8},()=>{
 
@@ -33,9 +33,10 @@ test("서버를 거쳐 보내고 받는다. 바뀐 것이 없으면 내용을 �
   // 받는 쪽에 등록되지 않은 저장소는 묶음만으로 만든다.
   s.base=null; const whole=await runPackJob({...pull(c),repos:{}}); assert.deepEqual([whole.ok,whole.digest],[true,whole.expected],JSON.stringify(whole));
   assert.deepEqual(await view(join(c.root,"repo")),await view(r));
-  // 다른 세션 몫은 담지 않는다.
+  // 다른 세션 몫은 담지 않는다. 다시 열기 전의 번호로 적힌 것은 이 세션의 것이고, 나눠 쓰지 않는 폴더(owners 없음)는 모두 담는다.
   await writeFile(join(await rev(r,"--absolute-git-dir"),"lively-owner.json"),"{\"session\":\"s-2\"}");
-  assert.deepEqual([(await runPackJob({...push,op:"digest",session:"s-1",cwd:""})).repos,(await runPackJob({...push,op:"digest",session:"s-1",cwd:"repo/dir"})).repos],[0,1]);
+  const repos=async(o:object)=>(await runPackJob({...push,op:"digest",session:"s-1",cwd:"",...o})).repos;
+  assert.deepEqual([await repos({owners:["s-1"]}),await repos({owners:["s-1"],cwd:"repo/dir"}),await repos({owners:["s-1","s-2"]}),await repos({})],[0,1,1,1]);
   assert.deepEqual([await readdir(a.tmp),await readdir(b.tmp)],[[],[]]);
 });
 
@@ -74,6 +75,12 @@ test("묶음 하나가 서버의 파일 한도를 넘으면 올리기 전에 그
   assert.notEqual((await next(100_000)).whole!.sha256,whole!.sha256);
   assert.deepEqual((await next(60_000)).whole,whole);
   await assert.rejects(next(30_000),(e:unknown)=>code("too-large")(e) && (e as WorkspacePackError).path==="안쪽/repo");
+});
+
+test("git 정보가 망가진 저장소는 빼고 보낸다. 지금 일하는 저장소면 보내지 않고 알린다",async t=>{
+  const w=await world(t), s=await central(t), a=await w.machine("a"), r=await w.worktree(a); await put(a.root,{"f":"1"}); await rm((await git(r,"rev-parse","--absolute-git-dir")).trim(),{recursive:true});
+  const job={op:"push",root:a.root,url:s.url,headers,tmp:a.tmp}, no=await runPackJob({...job,cwd:"repo/dir"}); assert.deepEqual([no.ok,no.code,no.path,s.manifest],[false,"broken-repo","repo",null],JSON.stringify(no));
+  const sent=await runPackJob({...job,cwd:""}); assert.deepEqual([sent.ok,sent.files,sent.repos,(s.manifest as WorkspaceManifest).skipped.filter(x=>x.reason!=="local-state")],[true,1,0,[{path:"repo",reason:"other-session",unreadable:true}]],JSON.stringify(sent));
 });
 
 test("중앙 안에서는 주소 없이 함수로 바로 주고받는다",async t=>{

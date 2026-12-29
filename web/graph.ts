@@ -364,7 +364,7 @@ function buildScene() {
 // ── 상단 바 ──
 function topBar() {
   const input = el('input', { type: 'search', placeholder: '지식 검색…', 'aria-label': '지식 검색', autocomplete: 'off', spellcheck: 'false' });
-  const clr = el('button', { class: 'clr', type: 'button', 'aria-label': '검색 지우기', text: '✕', style: 'display:none' });
+  const clr = el('button', { class: 'clr', type: 'button', 'aria-label': '검색 지우기', glyph: '✕', style: 'display:none' });
   const run = (v: string) => {
     query = v.trim().toLowerCase();
     clr.style.display = query ? '' : 'none';
@@ -384,7 +384,7 @@ function topBar() {
       el('div', { class: 'cart-stat', text: NODES.length + ' 지식 · ' + CATS.length + ' 도메인' })),
     el('div', { class: 'atlas-spacer' }),
     el('div', { class: 'atlas-search' }, el('span', { class: 'mag', text: '🔎' }), input, clr),
-    el('button', { class: 'atlas-btn', type: 'button', title: '이 창 닫기', onclick: () => window.close() }, el('span', { class: 'ic', text: '✕' }), '닫기'));
+    el('button', { class: 'atlas-btn', type: 'button', title: '이 창 닫기', onclick: () => window.close() }, el('span', { class: 'ic', glyph: '✕' }), '닫기'));
 }
 
 // ── 범례(좌하단) — 클릭=영역 단독 강조 토글. ──
@@ -417,7 +417,7 @@ function legend() {
 function zoomBox() {
   const pct = el('div', { class: 'zoom-pct', id: 'atlas-pct', text: '100%' });
   const cluster = el('div', { class: 'zoom-cluster' },
-    el('button', { type: 'button', 'aria-label': '확대', title: '확대', text: '+', onclick: () => zoomBy(1.25) }),
+    el('button', { type: 'button', 'aria-label': '확대', title: '확대', glyph: '+', onclick: () => zoomBy(1.25) }),
     el('button', { type: 'button', 'aria-label': '축소', title: '축소', text: '−', onclick: () => zoomBy(1 / 1.25) }),
     el('button', { class: 'zoom-fit', type: 'button', title: '전체 맞춤', text: '맞춤', onclick: () => fit(true) }));
   return el('div', { class: 'atlas-zoom' }, pct, cluster);

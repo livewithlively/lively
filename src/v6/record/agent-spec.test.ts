@@ -20,12 +20,13 @@
 //   E1 판정 한 줄(만들기) — 이름 · 책임자(표시 이름) · 단계 · 돌리는 앱 · 손발 · 리듬. 앱 · 손발 · 리듬이 없으면 그 칸을 적지 않는다. 이름이 없으면 key
 //   E2 판정 한 줄(고치기 · 전 값을 앎) — 이름 · 단계 · 책임자 · 돌리는 앱은 «전 → 뒤» · 칸 이름(영어) · 날 값을 쓰지 않는다 · 앱이 없으면 «기본 앱»
 //   E3 긴 글 — 맡은 역할 · 일하는 방식은 바뀐다는 것만 · 일하는 방식을 비우면 «비움»
+//   E4b 구성원과 같은 기본 도구를 쓰는 에이전트의 손발 — 더한 것으로 적는다 · 기본 도구에서 뺀 것과 다시 쓰는 것(#6818)
 //   E4 손발 — 둘 다 고른 목록이면 더한 것(+) · 뺀 것(−)만 · 한쪽이 «고르지 않음» · «기록 도구만» 이면 무엇에서 무엇으로 · 경계: 6개까지 적고 7개째부터 «외 n개»
 //   E5 리듬 — 더함 · 뺌 · 고침(이름 · 시각 · 할 일) · 켬 · 끔 · 객체가 «[object Object]» 로 새지 않는다
 //   E6 바뀌지 않은 칸은 적지 않는다 · 아무것도 안 바뀌면 «바뀌는 것 없음»
 //   E7 전 값을 모름(판정이 끝난 변경안) — 바뀐 뒤 값만(화살표 없음)
 import assert from "node:assert/strict";
-import { normalizeTools, normalizeRoutines, settleAskers, feedbackSection, agentChangeEffect } from "./agent-spec.js";
+import { normalizeTools, normalizeRoutines, fillRoutines, scheduleOnlyChange, settleAskers, feedbackSection, agentChangeEffect } from "./agent-spec.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => {
@@ -122,7 +123,7 @@ t("I6 피드백 절 — 이름에 줄바꿈 · «[책임자]» 를 넣어 책임
 });
 
 const NAMES = { member: (id: string) => ({ "m-kim": "김하나", "m-park": "박둘" } as Record<string, string>)[id] ?? id, app: (id: string) => (id === "agents" ? "«에이전트»(agents)" : id) };
-const NOW = { key: "raon", name: "라온", stage: "working", sponsor_member: "m-kim", app_id: "agents", charter_md: "맥락을 지킨다", instructions_md: "숫자부터",
+const NOW = { key: "raon", name: "라온", stage: "working", sponsor_member: "m-kim", app_id: "agents", charter_md: "맥락을 지킨다", instructions_md: "숫자부터", like_member: false,
   tools: ["knowledge_search", "knowledge_get"], routines: [R({ key: "scrum" }), R({ key: "measure", title: "측정", cron: "0 10 * * 1-5" })] };
 const fx = (patch: Record<string, unknown>, before: Record<string, unknown> | null = NOW): string => agentChangeEffect({ patch }, before, NAMES);
 
@@ -130,7 +131,11 @@ t("E1 판정 한 줄(만들기) — 이름 · 책임자 · 단계 · 앱 · 손�
   assert.equal(agentChangeEffect({ create: { key: "raon", name: "라온", sponsor_member: "m-kim", stage: "working", app_id: "agents" } }, null, NAMES),
     "새 에이전트를 만든다: «라온» — 책임자 김하나 · 단계 일하는 중 · 돌리는 앱 «에이전트»(agents)");
   assert.equal(agentChangeEffect({ create: { key: "ops", sponsor_member: "m-x", stage: "learning", tools: [], routines: [R()] } }, null, NAMES),
-    "새 에이전트를 만든다: «ops» — 책임자 m-x · 단계 파악하는 중 · 손발 기록 도구만 · 리듬 «아침 스크럼»");
+    "새 에이전트를 만든다: «ops» — 책임자 m-x · 단계 파악하는 중 · 리듬 «아침 스크럼»", "구성원과 같은 기본 도구를 쓰는 것이 기본이라, 더한 것이 없으면 적지 않는다");
+  assert.equal(agentChangeEffect({ create: { key: "ops", sponsor_member: "m-x", tools: ["bridge_post"], tools_off: ["cron_set"] } }, null, NAMES),
+    "새 에이전트를 만든다: «ops» — 책임자 m-x · 단계 파악하는 중 · 더한 손발 bridge_post · 기본 도구에서 뺌 cron_set");
+  assert.equal(agentChangeEffect({ create: { key: "ops", sponsor_member: "m-x", like_member: false, tools: [] } }, null, NAMES),
+    "새 에이전트를 만든다: «ops» — 책임자 m-x · 단계 파악하는 중 · 구성원과 같은 기본 도구를 쓰지 않는다(손발에서 고른 것만) · 손발 기록 도구만");
 });
 t("E2 고치기 — 이름 · 단계 · 책임자 · 앱은 «전 → 뒤», 칸 이름 · 날 값이 없다, 앱이 없으면 «기본 앱»", () => {
   const s = fx({ name: "라온2", stage: "paused", sponsor_member: "m-park", app_id: null });
@@ -149,6 +154,15 @@ t("E4 손발 — 더한 것 · 뺀 것만, 한쪽이 «고르지 않음 · 기�
   const six = Array.from({ length: 6 }, (_, n) => `tool_${n}`), seven = [...six, "tool_6"];
   assert.equal(fx({ tools: [...NOW.tools, ...six] }), `에이전트를 고친다 — 손발 ${six.map((x) => `+${x}`).join(" ")}`);
   assert.equal(fx({ tools: [...NOW.tools, ...seven] }), `에이전트를 고친다 — 손발 ${six.map((x) => `+${x}`).join(" ")} 외 1개`);
+});
+t("E4b 구성원과 같은 기본 도구를 쓰는 에이전트 — 고른 목록은 더한 것이고, 비어 있으면 더한 것이 없는 것이다", () => {
+  const LIKE = { ...NOW, like_member: true }, FRESH = { ...NOW, like_member: null, tools: null };
+  assert.equal(fx({ tools: [] }, LIKE), "에이전트를 고친다 — 더한 손발 2개 → 없음");
+  assert.equal(fx({ tools: ["bridge_post"] }, FRESH), "에이전트를 고친다 — 더한 손발 없음 → bridge_post", "정하지 않은 에이전트도 기본 도구를 쓴다");
+  assert.equal(fx({ tools: [] }, FRESH), "에이전트를 고친다(바뀌는 것 없음)");
+  assert.equal(fx({ like_member: false, tools: [] }, LIKE), "에이전트를 고친다 — 구성원과 같은 기본 도구를 쓰지 않는다(손발에서 고른 것만) · 손발 2개 → 기록 도구만");
+  assert.equal(fx({ like_member: true }, NOW), "에이전트를 고친다 — 구성원과 같은 기본 도구를 쓴다");
+  assert.equal(fx({ tools_off: ["cron_set", "file_url"] }, { ...LIKE, tools_off: ["file_url", "task_create_v6"] }), "에이전트를 고친다 — 기본 도구에서 뺌 cron_set · 다시 씀 task_create_v6");
 });
 t("E5 리듬 — 더함 · 뺌 · 고침 · 켬 · 끔, 객체가 새지 않는다", () => {
   const s = fx({ routines: [R({ key: "scrum", enabled: false }), R({ key: "weekly", title: "주간 회고", cron: "0 10 * * 1" })] });
@@ -183,5 +197,28 @@ t("Q3 ★ 본인이 아닌 사람이 할 일이나 때를 바꾸면 지워진다
   assert.deepEqual(settle([R({ key: "other" })], now, "u2"), { by: [null], errors: 0 }, "다른 업무로 옮겨 붙지 않는다");
 });
 t("Q4 부탁한 사람이 바뀌면 변경안의 글에 보인다", () => assert.match(fx({ routines: [R({ asked_by: "u1" })] }, { ...NOW, routines: [R()] }), /리듬 고침/));
+
+// ── 스스로 바꾸는 일정(#6802) — 이게 틀리면: 때만 바꾼 척하며 할 일 · 권한이 판정 없이 바뀐다. DB · 신원 쪽은 own-schedule.pg-test.mjs. ──
+t("O1 있던 리듬은 key 와 바꿀 칸만 적어도 된다 — 적은 칸이 이긴다 · 시간 상한은 null 로 지운다 · 새 리듬은 채우지 않는다 · 목록이 아니면 그대로", () => {
+  const now = [{ ...R({ timeout_min: 40 }), enabled: false }], key = String(now[0].key);
+  assert.deepEqual(normalizeRoutines(fillRoutines([{ key, cron: "0 7 * * *" }], now), cron), { routines: [{ ...now[0], cron: "0 7 * * *" }], errors: [] });
+  assert.equal(normalizeRoutines(fillRoutines([{ key, timeout_min: null, enabled: true }], now), cron).routines[0].timeout_min, undefined);
+  assert.equal((fillRoutines([{ key, task_md: "" }], now) as Array<{ task_md: string }>)[0].task_md, "", "빈 글을 적었으면 빈 글이다 — 받는 쪽이 거절한다");
+  assert.ok(normalizeRoutines(fillRoutines([{ key: "brand-new", cron: "0 7 * * *" }], now), cron).errors.length >= 2);
+  assert.equal(fillRoutines("x", now), "x"); assert.deepEqual(fillRoutines([3, null], now), [3, null]); assert.deepEqual(fillRoutines([{ key }], null), [{ key }]);
+});
+t("O2 ★ 때와 켬 · 끔만 바뀌었을 때만 일정 변경이다 — 하나라도 섞이거나 바뀐 것이 없으면 아니다", () => {
+  const now = [R({ timeout_min: 40 }), R({ key: "measure", title: "측정", enabled: false })], often = (c: string): boolean => c === "잦음";
+  const of = (f: (rs: Array<Record<string, unknown>>) => unknown[]) => { const n = normalizeRoutines(f(now.map((r) => ({ ...r }))), () => true); assert.deepEqual(n.errors, []); return scheduleOnlyChange(now, n.routines, often); };
+  const k = String(now[0].key);
+  assert.deepEqual(of(([a, b]) => [{ ...a, cron: "0 7 * * *" }, b]), { tooOften: [], turnedOn: [] }); assert.deepEqual(of(([a, b]) => [b, { ...a, enabled: false }]), { tooOften: [], turnedOn: [] }, "차례는 보지 않는다");
+  assert.deepEqual(of(([a, b]) => [{ ...a, cron: "잦음" }, { ...b, enabled: true }]), { tooOften: [k], turnedOn: ["measure"] });
+  for (const [why, f] of Object.entries<(rs: Array<Record<string, unknown>>) => unknown[]>({ 그대로: (rs) => rs, 할일: ([a, b]) => [{ ...a, cron: "0 7 * * *", task_md: "딴 일" }, b], 이름: ([a, b]) => [{ ...a, cron: "0 7 * * *", title: "딴 이름" }, b], 상한: ([a, b]) => [{ ...a, cron: "0 7 * * *", timeout_min: 90 }, b],
+    상한지움: ([a, b]) => [{ ...a, cron: "0 7 * * *", timeout_min: null }, b], 더함: (rs) => [...rs, R({ key: "more", title: "더" })], 뺌: ([a]) => [{ ...a, cron: "0 7 * * *" }], 때를비움: ([a, b]) => [{ ...a, cron: "" }, b], 갈아끼움: ([a]) => [a, R({ key: "swap", title: "측정" })] })) assert.equal(of(f), null, why);
+});
+t("O3 부탁한 사람은 때를 바꿀 때 지워지는 것만 받는다 — 새로 적거나 때를 두고 지우면 일정 변경이 아니다", () => {
+  const now = [R({ asked_by: "u1" })], at = (o: Record<string, unknown>) => scheduleOnlyChange(now, normalizeRoutines([{ ...R(), ...o }], () => true).routines, () => false);
+  assert.ok(at({ cron: "0 7 * * *" })); assert.ok(at({ cron: "0 7 * * *", asked_by: "u1" })); assert.equal(at({ enabled: false }), null); assert.equal(at({ cron: "0 7 * * *", asked_by: "u2" }), null); assert.ok(at({ enabled: false, asked_by: "u1" }));
+});
 
 console.log(`# ${pass} pass`);
