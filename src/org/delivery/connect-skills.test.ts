@@ -785,7 +785,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   // S15c
   const db = fs.readFileSync(path.join(SRC_DIR, "db.md"), "utf8");
   assert.doesNotMatch(db, /호스트 · 포트 · 데이터베이스 · 사용자 이름을 한 번에 묻는다/, "★ S15c 직접 운영 서버의 접속 정보를 대화로 묻던 줄이 남았다(MySQL 실측)");
-  assert.match(db, /직접 운영하는 PostgreSQL · MySQL: 볼 화면이 없다 — 접속 주소 한 줄을 \*\*요청 카드로\*\* 받는다/, "★ S15c 직접 운영 서버의 접속 주소를 카드로 받지 않는다");
+  assert.match(db, /직접 운영하는 PostgreSQL · MySQL · MariaDB: 볼 화면이 없다 — 접속 주소 한 줄을 \*\*요청 카드로\*\* 받는다/, "★ S15c 직접 운영 서버의 접속 주소를 카드로 받지 않는다");
   assert.match(db, /session_ask_choice \{ question:"<서비스> 접속 주소를 알려 주세요\(비밀번호는 빼고요\)"[^\n]*allow_other:true \}/);
   assert.doesNotMatch(db, /Publicly accessible» 이 No 면 라이블리 클라우드가 닿지 못한다 — 그 사실을 말하고 멈춘다/, "★ S15c RDS 가 닿지 못할 때 «멈춘다» 가 남았다(PostgreSQL 실측)");
   const unreach = db.split("\n").find((l) => l.startsWith("- **닿지 못할 때**")) ?? "";

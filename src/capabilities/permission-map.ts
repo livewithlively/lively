@@ -157,7 +157,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_member_upsert", "org_member_reset_password", "org_member_remove", "org_runtime_update", "org_agent_record_set", "org_record_session_apply_set", "org_team_onboarding_run", "org_vault_set", "org_context_job_runner_fill", "org_recall_v2", "org_recall_v2_budget", "org_recall_v2_set",
     "org_record_scope_get", "org_record_scope_set", "org_storage_status", "org_workspace_status", "org_workspace_analyze", "org_workspace_reclaim",
     "org_canary_status", "org_canary_run", "org_canary_probes", "org_db_sources", "org_db_source_upsert", "org_db_source_remove",
-    "org_db_source_schema", "org_db_table_policy_set", "org_db_column_mask_set", "org_audit_list", "workspace_activate",
+    "org_db_source_collect", "org_db_source_collect_set", "org_db_source_schema", "org_db_table_policy_set", "org_db_column_mask_set", "org_audit_list", "workspace_activate",
     "vis_axis_list", "vis_axis_set", "project_access_set", "project_access_existing",
     "project_access_existing_close", "org_app_job_set", "managed_session_list", "managed_session_set", "managed_session_delete",
     "managed_session_ensure", "collect_claude_run_stats", "collect_session_policy_set", "member_ai_connectors_policy_set", "org_context_job_session_login_set", "org_connect_route_set", "stack_profile_set",

@@ -275,7 +275,7 @@ export function codePaneTitle(host: string): string {
  *  줄 하나는 **데이터베이스가 있는 곳**이다. 앞의 넷은 관리형 서비스이고, 끝의 «다른 데이터베이스» 가 직접 운영하는 서버와 목록에 없는 곳을 받는다.
  *  (#6539 · 원준 2026-12-17 «MySQL · PostgreSQL 은 DB 엔진이라 저기랑 층위가 다르다») 엔진(src/db/sources.ts driver = postgres | mysql)은
  *   줄이 아니라 등록할 때 고르는 값이다 — 종전의 PostgreSQL · MySQL 두 줄은 «다른 데이터베이스» 한 줄이 됐다.
- *  ⚠ MariaDB 는 아직 붙지 않는다 — mysql 엔진이 쿼리마다 먼저 보내는 `SET SESSION max_execution_time` 을 MariaDB 가 모른다(11.8 실측 ERROR 1193).
+ *  MariaDB 도 mysql 엔진으로 붙는다(#6921 · 11.4 실측) — 제한 시간 설정만 다르고 그 차이는 src/db/mysql-engine.ts 가 맡는다.
  */
 export const DB_KINDS: ReadonlyArray<{ id: string; icon: string; label: string }> = [
   { id: 'rds', icon: 'aws', label: 'Amazon RDS · Aurora' },
