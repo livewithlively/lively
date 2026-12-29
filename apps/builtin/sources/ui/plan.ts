@@ -30,7 +30,7 @@ export const SYS_LABEL: Record<string, string> = {
 };
 export const KIND_LABEL: Record<string, string> = {
   transcript: '전사록', minutes: '회의록', email: '이메일', slack: '슬랙', discord: '디스코드',
-  notion_doc: '노션', clickup_doc: '클릭업', drive_file: '구글드라이브', local_file: '파일',
+  notion_doc: '노션', clickup_doc: '클릭업', drive_file: '구글드라이브', onedrive_file: '원드라이브', dropbox_file: '드롭박스', calendar_event: '캘린더', local_file: '파일',
   figma_comment: '피그마 코멘트', github_issue: '깃허브', gitlab_issue: '깃랩', linear_issue: '리니어', zotero_item: 'Zotero 논문', other: '기타',
 };
 export const sysLabel = (s: string): string => SYS_LABEL[s] || s;

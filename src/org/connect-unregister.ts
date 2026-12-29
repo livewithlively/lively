@@ -10,6 +10,7 @@
 //   근거는 코드의 사실 하나다: 기한이 있는 연결은 기한을 늘릴 때 그 앱의 등록 값을 쓴다(oauth-proxy-auth refreshBlob ·
 //   oauth-broker ensureGoogleAccessToken). 기한이 없는 연결(슬랙 — 토큰 회전 off)과 노션 워크스페이스(갱신 호출부 없음)는
 //   등록 값 없이 계속 쓰이고, 깃허브 저장소 가져오기는 쓸 때마다 앱 키로 자격을 찍는다(github-app-git githubAppGitSecret).
+import { FILE_APPS } from "./credentials/file-app-oauth.js";
 import { CLIENT_SCOPE } from "./credentials/member-secret-store.js";
 import { NOTION_PUBLIC_KIND } from "./credentials/notion-oauth.js";
 import { GOOGLE_KIND, GOOGLE_LEGACY_KINDS } from "./credentials/google-oauth.js";
@@ -27,6 +28,8 @@ export const REGISTRATION_SLOTS: Readonly<Record<string, readonly VaultSlot[]>> 
   google: [GOOGLE_KIND, ...GOOGLE_LEGACY_KINDS].map((kind) => ({ kind, scope_key: CLIENT_SCOPE })),
   linear: [{ kind: LINEAR_APP_KIND, scope_key: CLIENT_SCOPE }],
   outlook: [{ kind: MICROSOFT_KIND, scope_key: CLIENT_SCOPE }],
+  onedrive: [{ kind: FILE_APPS.onedrive.clientKind, scope_key: CLIENT_SCOPE }],   // 아웃룩과 같은 칸 — 한쪽에서 지우면 둘 다 지워진다
+  dropbox: [{ kind: FILE_APPS.dropbox.clientKind, scope_key: CLIENT_SCOPE }],
   github: [{ kind: GITHUB_APP_KIND, scope_key: CLIENT_SCOPE }, { kind: GITHUB_APP_KIND, scope_key: GITHUB_APP_KEY_SCOPE }],
 });
 
@@ -43,7 +46,10 @@ export const APP_LINKS: Readonly<Record<string, { memberKinds: readonly string[]
   notion: { memberKinds: [], place: { kind: NOTION_PUBLIC_KIND, what: "notion_workspace", nameKey: "workspace_name" } },
   google: { memberKinds: [GOOGLE_KIND, ...GOOGLE_LEGACY_KINDS] },
   linear: { memberKinds: [LINEAR_APP_KIND] },
-  outlook: { memberKinds: [MICROSOFT_KIND] },
+  //  아웃룩과 원드라이브는 앱 등록이 하나다 — 끊기는 사람을 말할 때 두 연결을 함께 센다(#6921).
+  outlook: { memberKinds: [MICROSOFT_KIND, FILE_APPS.onedrive.kind] },
+  onedrive: { memberKinds: [MICROSOFT_KIND, FILE_APPS.onedrive.kind] },
+  dropbox: { memberKinds: [FILE_APPS.dropbox.kind] },
   github: { memberKinds: ["github_pat"], place: { kind: GITHUB_INSTALL_KIND, what: "github_install" } },
 });
 
@@ -51,6 +57,7 @@ export const APP_LINKS: Readonly<Record<string, { memberKinds: readonly string[]
 export const RELAY_ENV: Readonly<Record<string, string>> = Object.freeze({
   slack: "SLACK_OAUTH_RELAY_URL", notion: "NOTION_OAUTH_RELAY_URL", google: "GOOGLE_OAUTH_RELAY_URL",
   linear: "LINEAR_OAUTH_RELAY_URL", outlook: "MICROSOFT_OAUTH_RELAY_URL", github: "GITHUB_OAUTH_RELAY_URL",
+  onedrive: FILE_APPS.onedrive.env.relay, dropbox: FILE_APPS.dropbox.env.relay,
 });
 export function relayHeld(app: string, env: NodeJS.ProcessEnv = process.env): boolean {
   const k = RELAY_ENV[app];

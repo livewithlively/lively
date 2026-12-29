@@ -1576,11 +1576,9 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     const cols: any[] = (s && s.collectors) || [];
     const of = (k: string) => cols.find((c) => c.service === k) || {};
     const drive = of('drive'), gmail = of('gmail');
-    // 도구 전용(수집기 없음) — 일정은 자료로 모으지 않고 AI 가 그때그때 읽는다. 서버가 tools 로 내려 준다.
-    const tools: any[] = (s && s.tools) || [];
-    const cal = tools.find((t) => t.service === 'calendar') || {};
+    const cal = of('calendar');
     const connected = !!(s && s.connected);
-    const anyOn = !!(drive.enabled || gmail.enabled);
+    const anyOn = !!(drive.enabled || gmail.enabled || cal.enabled);
 
     // 서비스 선택 — 체크박스가 곧 요청 scope 다(안 고른 건 동의도 안 받는다 = 최소 권한).
     // Gmail 을 팔지 않는 게이트웨이(옛 판·판매 목록 밖)는 서버가 offered:false 로 알려 준다. 칸을 아예 내밀지 않되,
@@ -1594,7 +1592,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     gChk.checked = !!gmail.enabled;
     const calOffered = cal.offered !== false;
     const cChk = el('input', { type: 'checkbox' }) as HTMLInputElement;
-    cChk.checked = !!cal.scope_ok; // 수집기가 없으니 '켜짐'의 뜻은 '허용했나' 하나뿐이다
+    cChk.checked = !!cal.enabled;
     const picked = (): string[] => [
       ...(dChk.checked ? ['drive'] : []),
       ...(gmailOffered && gChk.checked ? ['gmail'] : []),
@@ -1607,7 +1605,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
 
     const notes: string[] = [];
     if (anyOn) {
-      const on = [drive.enabled ? 'Google Drive' : '', gmail.enabled ? 'Gmail' : ''].filter(Boolean).join(' · ');
+      const on = [drive.enabled ? 'Google Drive' : '', gmail.enabled ? 'Gmail' : '', cal.enabled ? '캘린더' : ''].filter(Boolean).join(' · ');
       notes.push(`${on}에서 가져오고 있습니다. 켠 사람(${(s.connected && s.connected.kind) ? '내' : '내'})의 구글 연결을 씁니다.`);
     } else if (connected) notes.push('연결돼 있습니다. 가져올 서비스를 고르고 켜면 바로 시작합니다.');
     else if (s && s.ready) notes.push('켜면 구글 화면이 열립니다. [허용]을 누르면 바로 시작합니다.');
@@ -1628,7 +1626,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     const svcRow = el('div', { class: 'cn-sec-form' },
       el('label', { class: 'cn-toggle' }, dChk, el('span', { text: ' Google Drive 문서' })),
       ...(calOffered ? [el('label', { class: 'cn-toggle' }, cChk,
-        el('span', { text: ' 캘린더 일정 (AI가 읽기만 하고 자료로 저장하지 않음)' }))] : []),
+        el('span', { text: ' 캘린더 일정' }))] : []),
       ...(gmailOffered ? [el('label', { class: 'cn-toggle' }, gChk, el('span', { text: ' Gmail 메일' }))]
         : gmailLegacy ? [el('p', { class: 'cn-help' }, ...uiText('· Gmail 메일 (예전에 켠 그대로 가져오는 중)'))]
         : []));
@@ -1641,11 +1639,8 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
       calOffered && !cal.scope_ok && cChk.checked ? '캘린더' : '',
     ].filter(Boolean);
     if (connected && missing.length) {
-      // 캘린더는 '모으기'가 아니라 '읽기'다 — 문구가 하는 일과 어긋나면 사람이 다른 걸 기대한다.
-      const onlyCal = missing.length === 1 && missing[0] === '캘린더';
       extra.push(el('p', { class: 'cn-help' }, ...uiText(
-        `${missing.join(' · ')} 권한은 아직 허용하지 않았습니다. [권한 넓히기]를 눌러 허용하면 ` +
-        (onlyCal ? 'AI가 일정을 읽을 수 있습니다.' : '바로 시작합니다.'))));
+        `${missing.join(' · ')} 권한은 아직 허용하지 않았습니다. [권한 넓히기]를 눌러 허용하면 바로 시작합니다.`)));
     }
     if (connected) {
       // ★ 이미 가진 범위만 골라 놓고 누르면 구글 화면을 한 바퀴 돌고도 **아무것도 안 바뀐다** —
@@ -1692,7 +1687,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
           });
         } else if (r && r.ok) {
           const skipped = (r.skipped || []) as Array<{ service: string; reason: string }>;
-          if (skipped.length) toast(`${skipped.map((x) => x.service === 'gmail' ? 'Gmail' : 'Google Drive').join(' · ')} 권한은 아직 허용하지 않아 켜지 못했습니다. [권한 넓히기]를 눌러 주세요`, true);
+          if (skipped.length) toast(`${skipped.map((x) => x.service === 'gmail' ? 'Gmail' : x.service === 'calendar' ? '캘린더' : 'Google Drive').join(' · ')} 권한은 아직 허용하지 않아 켜지 못했습니다. [권한 넓히기]를 눌러 주세요`, true);
           else toast(chk.checked ? '자료 가져오기를 켰습니다. 첫 수집은 잠시 뒤 시작됩니다' : '자료 가져오기를 껐습니다');
         }
       } catch (e: any) { toast('자료 가져오기 설정을 바꾸지 못했습니다. ' + ((e && e.message) || ''), true); }

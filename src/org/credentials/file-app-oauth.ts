@@ -63,6 +63,12 @@ export function buildFileAppAuthorizeUrl(a: FileAppOAuth, p: { clientId: string;
   return u.toString();
 }
 
+/** AI 도구가 자격을 못 찾았을 때 할 말 — 누를 단추를 말한다(microsoftToolAuthHint 와 같은 역할). */
+export function fileAppToolAuthHint(authKind: string | null | undefined): string | null {
+  const a = fileAppByKind(authKind);
+  return a ? `${a.label} 연결이 없습니다. [가져오기 ▸ ${a.label}]에서 연결하세요.` : null;
+}
+
 export interface FileAppInstall { access_token: string; refresh_token: string; expires_at: number | null; scope: string; email: string | null; account_id: string | null }
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 

@@ -14,6 +14,9 @@ import { gitlabConnector } from "./gitlab.js";
 import { linearConnector } from "./linear.js";
 import { outlookConnector } from "./outlook.js";
 import { zoteroConnector } from "./zotero.js";
+import { onedriveConnector } from "./onedrive.js";
+import { dropboxConnector } from "./dropbox.js";
+import { gcalendarConnector } from "./gcalendar.js";
 
 export const connectors: Record<string, Connector> = {
   slack: slackConnector,
@@ -30,4 +33,7 @@ export const connectors: Record<string, Connector> = {
   linear: linearConnector,   // 이슈·댓글·문서 → source (#2247) — 라이블리 Linear 앱 토큰(linear_app), GraphQL
   outlook: outlookConnector, // 메일 → source(email) (#4211) — [Outlook 연결](microsoft_oauth) 토큰, Graph v1.0
   zotero: zoteroConnector,   // 논문(서지 + 주석 + 노트) → source(zotero_item) — 개인 API 키(zotero_token), Web API v3
+  onedrive: onedriveConnector,   // 파일 → source(onedrive_file) (#6921) — [원드라이브 연결](onedrive_oauth) 토큰, Graph delta
+  dropbox: dropboxConnector,     // 파일 → source(dropbox_file) (#6921) — [드롭박스 연결](dropbox_oauth) 토큰, API v2
+  gcalendar: gcalendarConnector, // 일정 → source(calendar_event) (#6921) — [Google 연결] 토큰, Calendar API v3
 };

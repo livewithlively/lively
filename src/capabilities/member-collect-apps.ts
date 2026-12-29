@@ -18,6 +18,8 @@ import { MICROSOFT_KIND } from "../org/credentials/microsoft-oauth.js";
 import { startMicrosoftConsent, completeMicrosoftInstall, microsoftReady, microsoftAdminConsentLink, onMicrosoftInstalled } from "../org/credentials/oauth-broker.js";
 import { ensureHttpToolPresetGroup } from "../org/delivery/http-tool-preset-apply.js";
 import { managedMode } from "../org/tenancy/state.js";
+import { completeFileAppInstall, fileAppReady, onFileAppInstalled, startFileAppConsent } from "../org/credentials/oauth-broker.js";
+import { FILE_APP_LIST, FILE_APPS, type FileAppId } from "../org/credentials/file-app-oauth.js";
 
 /** 토글이 만드는 인스턴스 키 — 관리탭에서 손으로 만든 것('_' 등)과 겹치지 않게 고정 이름. */
 export const MEMBER_INSTANCE = "lively-member";
@@ -227,6 +229,67 @@ const orgLinearOauthComplete: Capability = {
   },
 };
 
+// ── 파일 앱(#6921) — 원드라이브 · 드롭박스. 앱마다 같은 세 가지(모으기 · 연결 시작 · 중계 완료)를 FILE_APPS 표에서 만든다. ──
+//  모인 파일은 켠 사람만 본다(collect/unit-plan.ts 의 개인 앱). AI 커넥터(Claude · ChatGPT)로 연결하는 길은 따로 그대로 있다.
+const FILE_APP_CAPITAL: Record<FileAppId, string> = { onedrive: "OneDrive", dropbox: "Dropbox" };
+const fileAppCollect = (app: FileAppId): Capability[] => {
+  const a = FILE_APPS[app];
+  return makeMemberTokenCollect({
+    system: app, preset: app, instance: MEMBER_INSTANCE, perMember: true, unitManaged: true, credKind: a.kind, appLabel: FILE_APP_CAPITAL[app],
+    label: `${FILE_APP_CAPITAL[app]} — 내 파일`,
+    note: `[${a.label} 자료 가져오기] 토글로 만들어진 수집기 — 켠 사람의 ${a.label} 연결로 파일을 모읍니다(#6921). 토큰 칸은 없습니다.`,
+    connectHint: `[가져오기 ▸ ${a.label}]에서 [${a.label} 연결]을 누르고 [허용]하세요`,
+    scopeKeys: ["folders"],
+    scopeHint: "비워 두면 내 파일 전부를 가져옵니다 — 좁히려면 폴더 경로를 한 줄에 하나씩 넣으세요(예: /기획/2026).",
+    outcome: `내 ${a.label}의 파일을 글로 바꿔 자료함에 모으고(나만 본다) 파일을 정리하는 증류 업무를 준비한다. 고친 파일은 다시 읽고 지운 파일은 자료함에서도 지운다. 자격이 없으면 needs_connect 와 함께 동의 URL 을 준다(토글이 곧 연결).`,
+    connectStart: async (actor) => ({ authorization_url: (await startFileAppConsent(actor, app)).authorizationUrl ?? "" }),
+    extraState: async () => {
+      const ready = await fileAppReady(app);
+      return {
+        app_ready: ready, managed: managedMode(),
+        //  회사 Microsoft 계정은 관리자가 먼저 허용해야 할 수 있다(아웃룩과 같다 — 막힌 사람은 우리에게 돌아오지 않는다).
+        ...(app === "onedrive" ? { admin_consent_url: ready ? await microsoftAdminConsentLink(null, app).catch(() => null) : null } : {}),
+      };
+    },
+  });
+};
+export const fileAppCollectCapabilities: Readonly<Record<FileAppId, Capability[]>> = { onedrive: fileAppCollect("onedrive"), dropbox: fileAppCollect("dropbox") };
+
+const fileAppConnectCapabilities: Capability[] = FILE_APP_LIST.flatMap((a): Capability[] => [
+  {
+    name: `org_${a.app}_connect`, title: `${a.label} 연결 시작`,
+    description: `${a.label} 연결을 시작한다(구성원) — 반환된 authorization_url 을 열어 [허용]하면 내 금고(${a.kind})에 저장되고, 파일을 찾고 읽는 도구(${a.app}_*)가 준비된다. 읽기 권한만 받는다. 이미 연결돼 있어도 다시 연결할 수 있다(계정 바꾸기).`,
+    scope: "memory", input: {},
+    expose: { mcp: true, rest: [{ method: "POST", paths: [`/api/ui/org/${a.app}/connect`], parse: () => ({}) }] },
+    handler: async (_input, user) => {
+      if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+      try {
+        const c = await startFileAppConsent(user.userId, a.app);
+        return { ok: true, authorization_url: c.authorizationUrl, message: `이 URL 의 ${a.label} 화면에서 [허용]하세요.` };
+      } catch (err) { throw new HttpError(409, (err as Error).message); }
+    },
+  },
+  {
+    //  매니지드 중계 완료 — 계정 서버가 admin 토큰으로 부른다. state 검증 · 저장은 브로커. 응답에 토큰 없음.
+    name: `org_${a.app}_oauth_complete`, title: `${a.label} OAuth 릴레이 완료(CP 전용)`,
+    description: `라이블리 컨트롤플레인이 ${a.label}와 교환한 토큰 응답을 이 게이트웨이의 서명 state 와 함께 넣는다. 연결자의 금고 슬롯(${a.kind})에 저장한다. 사람이 직접 부를 일은 없다.`,
+    scope: "admin",
+    input: { state: z.string().describe("이 게이트웨이가 발급한 서명 state"), token: z.record(z.unknown()).describe("토큰 엔드포인트 응답 JSON 원문") },
+    expose: { mcp: false, rest: [{ method: "POST", paths: [`/api/ui/org/${a.app}/oauth-complete`], parse: (req) => req.body ?? {} }] },
+    handler: async (input, user) => {
+      const i = (input ?? {}) as { state?: unknown; token?: unknown };
+      if (typeof i.state !== "string" || !i.state) throw new HttpError(400, "state 는 필수입니다");
+      if (!i.token || typeof i.token !== "object") throw new HttpError(400, "token 은 필수입니다");
+      try {
+        const r = await completeFileAppInstall(a.app, i.state, i.token, user?.userId ?? "cp-relay");
+        return { ok: true, member: r.memberId, email: r.email };
+      } catch (err) { throw new HttpError(400, (err as Error).message); }
+    },
+  },
+]);
+//  첫 연결이 곧 도구 준비 시점이다(아웃룩과 같다).
+onFileAppInstalled(async (app, memberId) => { await ensureHttpToolPresetGroup(app, { actor: memberId, source: `${app}-connect` }); });
+
 // 범위 선택지(#2243) — «외부 앱에 들어가지 않고» 우리 화면에서 토글로 고르게 하는 목록.
 //  그 사람의 자격으로 조회하고, 실패는 freeform 으로 떨어뜨린다(막다른 길 금지 — collect-scope-options.ts 머리말).
 const orgCollectScopeOptions: Capability = {
@@ -261,4 +324,5 @@ const orgCollectScopeOptions: Capability = {
 };
 
 export const memberCollectAppCapabilities = [...figmaCollectCapabilities, ...clickupCollectCapabilities, ...githubCollectCapabilities, ...gitlabCollectCapabilities, ...linearCollectCapabilities, orgLinearCollectConnect, orgLinearOauthComplete, orgCollectScopeOptions,
-  ...outlookCollectCapabilities, orgOutlookConnect, orgOutlookAdminConsent, orgOutlookOauthComplete, ...zoteroCollectCapabilities];
+  ...outlookCollectCapabilities, orgOutlookConnect, orgOutlookAdminConsent, orgOutlookOauthComplete, ...zoteroCollectCapabilities,
+  ...Object.values(fileAppCollectCapabilities).flat(), ...fileAppConnectCapabilities];

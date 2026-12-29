@@ -32,7 +32,7 @@ import { firstReadDaysOf } from "./collect-plan.js";   // T13 — 단위 meta.fi
 import {
   ANY_CONNECTOR, COLLECT_ROUTES, MAIL_APPS, UNIT_STATES, UNIT_VISIBILITIES,
   assigneeProvider, canAdvanceCursor, canEditUnit, canonicalCoord, classifyCollectRun, collectorAuthFailed, computeAudience, connectorKey,
-  defaultVisibilityForKind, healthIndex, healthKey, healthRowOf, isCollectorRoute, isWidening, listingClaimAllowed, noticeTargets, normalizeListing,
+  collectorDefaultVisibility, defaultVisibilityForKind, healthIndex, healthKey, healthRowOf, isCollectorRoute, isWidening, listingClaimAllowed, noticeTargets, normalizeListing,
   parseHealthKey, planUnit, retryDelayMs, splitOverreach, unitAccess, visibilityChangeError,
   type AssigneeState, type AudienceUnit, type CollectRoute, type CollectRunExit, type CollectRunSummary,
   type HealthChange, type HealthIndex, type NoticeTarget, type PlanCollector, type PlanHealth, type PlanUnit, type UnitKind,
@@ -1481,6 +1481,7 @@ export async function splitUnit(
 /** 자료(source)로 들어오고 그릇(채널·저장소·팀·폴더·파일)이 있는 수집기 — 모인 그릇이 곧 단위다. */
 export const CONTAINER_KIND: Record<string, UnitKind> = {
   slack: "channel", github: "repo", gitlab: "project", linear: "team", discord: "channel", gdrive: "folder", figma: "file",
+  onedrive: "folder", dropbox: "folder", gcalendar: "other",
 };
 
 export interface ReconcileResult {
@@ -1529,7 +1530,7 @@ export async function syncCollectorUnits(): Promise<ReconcileResult> {
     const c = canonicalCoord(u.app, u.instance, u.ref);
     //  공개범위는 처음 생길 때만 종류별 첫 제안으로(메일함 = 나만, 주인 = 수집기 자격 주인). 주인을 모르는 «나만» 은 «볼 수 있는 사람만» 으로.
     //   수집기가 모은 자료 자체는 수집기 쪽 정책을 따른다 — 이 칸은 수집기가 끊겨 구성원이 이어 모은 자료에만 쓰인다.
-    const first = defaultVisibilityForKind(u.kind);
+    const first = collectorDefaultVisibility(u.kind, u.app) === "me" ? "me" : defaultVisibilityForKind(u.kind);
     const vis = first === "me" && !u.owner ? "viewers" : first;
     const r = await itemsPool.query(
       `INSERT INTO collect_unit(app, instance, ref, kind, name, route, collector_id, state, last_item_at, visibility, owner_member, updated_by)

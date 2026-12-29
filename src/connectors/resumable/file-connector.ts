@@ -54,6 +54,16 @@ export interface FileApp {
   pathIsIdentity?: boolean;
 }
 
+/** 파일 하나의 글 — 수집기와 AI 도구(connected_file_read)가 같은 글을 본다. */
+export function remoteFileBody(app: FileApp, f: RemoteFile, signal?: AbortSignal): Promise<string | undefined> {
+  const mime = mimeOf(f.name, f.mime);
+  return fileBody({
+    name: f.name, mime, size: f.size, where: `${app.system}: ${f.id}`,
+    download: () => app.download(f, signal),
+    stub: () => binaryStub({ name: f.name, mime, size: f.size, url: f.url, owner: f.owner?.email, modified: f.modified }),
+  });
+}
+
 export const RETRY_MAX = 5;
 interface FileState { account: string; scope: string; cursor: string; retry?: Record<string, number> }
 export const normPath = (p: string): string => ("/" + p.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")).normalize("NFC").toLowerCase();
@@ -108,13 +118,8 @@ export function makeFileConnector(app: FileApp, deps: FileConnectorDeps = {}): C
 
   async function bodyOf(f: RemoteFile): Promise<string | undefined> {
     const signal = AbortSignal.timeout(timeout);
-    const mime = mimeOf(f.name, f.mime);
     try {
-      return await fileBody({
-        name: f.name, mime, size: f.size, where: `${app.system}: ${f.id}`,
-        download: () => app.download(f, signal),
-        stub: () => binaryStub({ name: f.name, mime, size: f.size, url: f.url, owner: f.owner?.email, modified: f.modified }),
-      });
+      return await remoteFileBody(app, f, signal);
     } catch (e) {
       if (signal.aborted) throw new TransientError(`본문 받기 시간 초과(${timeout}ms)`);
       //  받는 도중 끊긴 것도 다시 하면 된다. 그 밖(자격이 끊김 등)은 실행을 멈춰야 하는 실패라 그대로 올린다.

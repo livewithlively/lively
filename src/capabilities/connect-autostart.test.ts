@@ -43,7 +43,7 @@ const t = async (name: string, fn: () => void | Promise<void>) => {
   catch (e) { fail++; console.log(`FAIL ${name}\n     ${(e as Error).message.split("\n")[0]}`); }
 };
 
-const APPS = ["slack", "linear", "github", "google", "outlook"] as const;
+const APPS = ["slack", "linear", "github", "google", "outlook", "onedrive", "dropbox"] as const;
 type App = (typeof APPS)[number];
 const USER = { userId: "u1", email: "u1@example.invalid", scopes: ["memory"], projects: ["*"] } as never;
 
@@ -65,7 +65,7 @@ function fake(o: {
     principal: async () => { log.principal++; return o.member === false ? null : (o.email === undefined ? USER : ({ ...(USER as object), email: o.email } as never)); },
     canCollect: () => o.can !== false,
     visibilityOn: async () => { log.vis++; return o.vis !== false; },
-    apps: { slack: mk("slack"), linear: mk("linear"), github: mk("github"), google: mk("google"), outlook: mk("outlook") },
+    apps: { slack: mk("slack"), linear: mk("linear"), github: mk("github"), google: mk("google"), outlook: mk("outlook"), onedrive: mk("onedrive"), dropbox: mk("dropbox") },
   };
   return { deps, log };
 }

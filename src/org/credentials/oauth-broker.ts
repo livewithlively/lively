@@ -744,20 +744,21 @@ export async function startMicrosoftConsent(memberId: string): Promise<ConsentSt
  *  Microsoft 는 «관리자 승인 필요» 화면에서 사람을 멈춰 세우고 우리 콜백으로 안 돌려보내는 경우가 많다.
  *  · 매니지드: CP 의 고정 주소(`…/oauth/microsoft/admin-consent?gw=`) — 관리자는 라이블리 계정이 없어도 된다.
  *  · 직결: Microsoft adminconsent URL 을 바로 만든다(돌아오는 곳은 이 게이트웨이 콜백 — index.ts 가 admin_consent 를 받는다).
- *  null = 아직 앱이 없다(링크를 만들 수 없다).
+ *  null = 아직 앱이 없다(링크를 만들 수 없다). app 을 주면 그 파일 앱(원드라이브)의 권한을 허용하는 링크다 — 아웃룩과 권한이 다르다(#6921).
  */
-export async function microsoftAdminConsentLink(tenant?: string | null): Promise<string | null> {
+export async function microsoftAdminConsentLink(tenant?: string | null, app?: "onedrive"): Promise<string | null> {
   const relay = process.env.MICROSOFT_OAUTH_RELAY_URL?.trim();
   if (relay) {
     const u = new URL(relayAdminConsentUrl(relay, (await getOrgProfile()).gateway_url ?? ""));
     if (tenant) u.searchParams.set("tenant", tenant);
+    if (app) u.searchParams.set("app", app);
     return u.toString();
   }
   const client = await loadMicrosoftClient();
   if (!client) return null;
   //  state 는 **서명하지 않는다** — 돌아오는 쪽이 아무것도 저장하지 않고 «허용됐습니다» 한 장만 보여 주기 때문이다(부작용 0).
   //   관리자는 대개 이 워크스페이스 사람이 아니고, 링크는 며칠 뒤에 열릴 수도 있다(만료 state 로 막으면 안 된다).
-  return buildMicrosoftAdminConsentUrl({ clientId: client.client_id, redirectUri: await callbackUrl(), state: MICROSOFT_ADMIN_STATE, tenant: tenant ?? undefined });
+  return buildMicrosoftAdminConsentUrl({ clientId: client.client_id, redirectUri: await callbackUrl(), state: MICROSOFT_ADMIN_STATE, tenant: tenant ?? undefined, scope: app && FILE_APPS[app].scopes.join(" ") });
 }
 /** 직결 관리자 허용의 state 표식 — 콜백이 «관리자 허용 복귀»를 알아본다(보안 경계 아님: 그 복귀는 아무것도 바꾸지 않는다). */
 export const MICROSOFT_ADMIN_STATE = "lively-microsoft-admin-consent";
@@ -771,11 +772,12 @@ export async function describeMicrosoftConsentError(
 ): Promise<{ text: string; adminLink: string | null } | null> {
   let p: StatePayload;
   try { p = verifyState(String(stateToken ?? "")); } catch { return null; }
-  if (!isMicrosoftServer(p.s)) return null;
+  const oneDrive = p.s === FILE_APPS.onedrive.server;
+  if (!isMicrosoftServer(p.s) && !oneDrive) return null;
   const kind = classifyMicrosoftAuthError(error, description);
   return {
     text: microsoftAuthErrorText(kind, description),
-    adminLink: kind === "other" ? null : await microsoftAdminConsentLink().catch(() => null),
+    adminLink: kind === "other" ? null : await microsoftAdminConsentLink(null, oneDrive ? "onedrive" : undefined).catch(() => null),
   };
 }
 

@@ -20,9 +20,10 @@ import { slackCollectState } from "./slack-connect.js";
 import { notionCollectState } from "./notion-connect.js";
 import { googleCollectState, memberGoogleConnection } from "./google-connect.js";
 import {
-  clickupCollectCapabilities, figmaCollectCapabilities, githubCollectCapabilities, gitlabCollectCapabilities,
+  clickupCollectCapabilities, figmaCollectCapabilities, fileAppCollectCapabilities, githubCollectCapabilities, gitlabCollectCapabilities,
   linearCollectCapabilities, outlookCollectCapabilities, zoteroCollectCapabilities,
 } from "./member-collect-apps.js";
+import { FILE_APP_LIST } from "../org/credentials/file-app-oauth.js";
 import { githubAppReady } from "../org/credentials/oauth-broker.js";
 import { z } from "zod";
 import { decideRoutes, isMemberTokenRoute, type AppRouteFacts, type ConnectRoute, type MemberOff, type MemberTokenRoute } from "../org/connect-routes.js";
@@ -73,7 +74,7 @@ interface AppSpec {
    *  ★ aiApp · chatgptApp 은 여기 손으로 적지 않는다 — org/connect-ai-off.ts 의 AI_ROUTE_APPS 에서 온다(aiRoutes). 구성원이 끈 길을
    *    수집 단위에 맞추는 쪽(담당 판정 · 수집 실행)이 같은 표를 읽는다: 두 벌이면 화면은 «꺼 둠» 인데 그 사람 메일함은 계속 모인다.
    */
-  routes: { connectionOnly?: true; app?: true; aiApp?: string; token?: true; chatgptApp?: string };
+  routes: { connectionOnly?: true; app?: true; appWhenReady?: true; aiApp?: string; token?: true; chatgptApp?: string };
   /** (#6921) AI 가 직접 쓰는 데 쓰는 외부 도구 서버 이름 — 수집의 허용과 로그인이 다른 앱만(노션 · 리니어). 응답의 direct_use 가 된다. */
   useServer?: string;
 }
@@ -195,18 +196,12 @@ export const CONNECT_APPS: readonly AppSpec[] = [
     },
   },
   { app: "outlook", label: "아웃룩", needsApp: true, registerBy: "admin", routes: { app: true, ...aiRoutes("outlook"), connectionOnly: true }, probe: memberCollectProbe(outlookCollectCapabilities, "outlook") },
-  {
-    app: "onedrive", label: "원드라이브", needsApp: false, registerBy: "admin",
-    routes: { ...aiRoutes("onedrive"), connectionOnly: true },
-    // 연결은 AI 계정에서 확인한다. 독립적인 라이블리 앱 자격과 수집기가 없다.
-    probe: async () => ({ app_ready: false, me_connected: false, collecting: false }),
-  },
-  {
-    app: "dropbox", label: "드롭박스", needsApp: false, registerBy: "admin",
-    routes: { ...aiRoutes("dropbox"), connectionOnly: true },
-    // (#6546) 원드라이브와 같은 연결 전용 앱이다 — Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱에 연결만 확인한다. 라이블리 앱 자격 · 수집기가 없다.
-    probe: async () => ({ app_ready: false, me_connected: false, collecting: false }),
-  },
+  //  (#6921) 파일 앱 — 라이블리 앱 길로 파일을 모으고, AI 계정 길(#6531 · #6546)은 연결 확인까지다.
+  //   라이블리가 앱을 쥐는데 아직 준비되지 않았으면 앱 길을 싣지 않는다(appWhenReady) — 그 워크스페이스는 AI 계정 길만 있던 때와 같다.
+  ...FILE_APP_LIST.map((a): AppSpec => ({
+    app: a.app, label: a.label, needsApp: false, registerBy: "admin",
+    routes: { app: true, appWhenReady: true, ...aiRoutes(a.app), connectionOnly: true }, probe: memberCollectProbe(fileAppCollectCapabilities[a.app], a.app),
+  })),
   { app: "clickup", label: "클릭업", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(clickupCollectCapabilities, "clickup") },
   { app: "figma", label: "피그마", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(figmaCollectCapabilities, "figma") },
   { app: "zotero", label: "조테로", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(zoteroCollectCapabilities, "zotero") },
@@ -267,10 +262,10 @@ export interface ConnectAppStatus {
 export interface StalledCollector { id: number; label: string; note: string }
 
 /** (#5999) 구성원 토큰 수집기가 사람마다 하나인 프리셋 — ClickUp 만 워크스페이스에 하나라 빠진다. */
-const PER_MEMBER_PRESETS: ReadonlySet<string> = new Set(["slack", "github", "gitlab", "linear", "figma", "outlook", "zotero", "gdrive", "gmail"]);
+const PER_MEMBER_PRESETS: ReadonlySet<string> = new Set(["slack", "github", "gitlab", "linear", "figma", "outlook", "zotero", "gdrive", "gmail", "gcalendar", "onedrive", "dropbox"]);
 
-/** 앱 → 그 앱의 수집기 프리셋(멈춤 판정용). 구글만 둘이다(드라이브·지메일 — google-connect.ts). */
-const PRESETS_OF_APP: Readonly<Record<string, readonly string[]>> = { google: ["gdrive", "gmail"] };
+/** 앱 → 그 앱의 수집기 프리셋(멈춤 판정용). 구글만 셋이다(드라이브·지메일·캘린더 — google-connect.ts). */
+const PRESETS_OF_APP: Readonly<Record<string, readonly string[]>> = { google: ["gdrive", "gmail", "gcalendar"] };
 
 /**
  * (#5040) 그 앱의 수집기 중 켜져 있는데 자동 수집이 멈춘 것. 순수 — 시험이 직접 부른다.
@@ -360,7 +355,7 @@ export function routeFactsOf(
     : !p.collecting ? false
     : p.via?.collecting ? p.via.collecting === "token" || !p.app_ready
     : (!!p.via?.token && !p.via?.app) || !p.app_ready;
-  if (spec.routes.app) {
+  if (spec.routes.app && (p.app_ready || !spec.routes.appWhenReady || ctx.heldBy !== "lively")) {
     f.app = {
       ready: p.app_ready, heldBy: ctx.heldBy, canRegister: ctx.canRegister, canCollect: ctx.canCollect,
       meConnected: shared ? !!p.via?.app : p.me_connected,
