@@ -25,7 +25,7 @@ import { pathMatches as pathMatchesPure, pathLinkTarget, isPathLink, knowledgeCa
 import type { UpJob } from './upload-queue.js';
 import { findInputBox, paletteColor } from './input-fold.js';   // #5820 폰 — Claude Code 빈 입력칸 접기(순수 판정)
 import { askRuleOf, readAsk, type AskRule } from './ask-screen.js';   // #6787 묻는 창이 떠 있나 — 세션 화면에 바로 알린다(규칙은 서버 하네스 어댑터)
-import { loginLostOnScreen, loginLostRuleOf, type LoginLostRule } from './login-lost.js';   // #6999 로그인이 없거나 끊겼나 — 규칙은 위와 같이 서버가 보낸다
+import { loginOnScreen, loginLostRuleOf, type LoginLostRule, type LoginSeen } from './login-lost.js';   // #6999 로그인이 없거나 끊겼나 — 규칙은 위와 같이 서버가 보낸다
 import { codexQuestion, questionShortcut, QUESTION_LEFT, QUESTION_RIGHT, type CodexQuestion } from './codex-questions.js';
 
 // xterm.js 는 CDN 클래식 스크립트로 먼저 로드된다(terminal.html) — 번들 대상이 아니라 전역으로 온다.
@@ -657,7 +657,7 @@ function applyTermUi(meta) {
   if (wasCodex !== (TERM_UI.harness === 'codex') && term?.options) syncAppTheme(false);
   paintTermUiDeps();
   if (TERM_UI.harness === 'codex' && questionBar) scheduleScan();
-  askTick?.();   // 규칙이 화면보다 늦게 왔다 — 이미 그려진 화면을 지금 읽는다
+  askTick?.(); loginTick?.();   // 규칙이 화면보다 늦게 왔다 — 이미 그려진 화면을 지금 읽는다
   while (termUiWaiters.length) { const f = termUiWaiters.shift(); try { f && f(); } catch (_) { /* noop */ } }
 }
 /** 화면 사실에 매인 화면 조각을 다시 칠한다 — 메타보다 먼저 그려진 조각(폰 글쇠 줄)이 있다.
@@ -5525,22 +5525,25 @@ export function watchAsk(): void {
   try { if (term.onWriteParsed) term.onWriteParsed(() => { fresh = true; heardAt = Date.now(); soon(); }); } catch (_) { /* 구 xterm — 목록 관측만 남는다(종전) */ }
 }
 /**
- * #6999 — 로그인이 없거나 끊긴 화면이 떴다 · 그 뒤로 다른 글이 왔다를 세션 화면에 알린다(lively-term-login).
+ * #6999 — 로그인이 없거나 끊긴 화면이 떴다 · 입력칸이 떠 있다를 세션 화면에 알린다(lively-term-login).
  *  Codex 는 이것을 대화 기록에 남기지 않아 이 화면만 안다. 세션 화면은 서버에 확인한 뒤에 카드를 세운다(web/session-login-bar.ts).
  */
+let loginTick: (() => void) | null = null;
 export function watchLogin(): void {
   if (!(EMBED && window.parent !== window)) return;
-  let said = false;
+  let said: LoginSeen | null = null;   // 첫 화면은 무엇이든 알린다 — 세션 화면에 앞 액자의 말이 남아 있을 수 있다
   let timer: ReturnType<typeof setTimeout> | null = null;
   const tick = (): void => {
     timer = null;
     if (sessionEnded || !TERM_UI.loginLost) return;
-    const lost = loginLostOnScreen(screenTail(term.rows), TERM_UI.loginLost);
-    if (lost === said) return;
-    said = lost;
-    try { window.parent.postMessage({ type: 'lively-term-login', id: SESSION_ID, lost }, location.origin); } catch (_) { /* 부모가 없거나 닫혔다 */ }
+    const seen = loginOnScreen(screenTail(term.rows), TERM_UI.loginLost);
+    if (seen === said) return;
+    said = seen;
+    try { window.parent.postMessage({ type: 'lively-term-login', id: SESSION_ID, seen }, location.origin); } catch (_) { /* 부모가 없거나 닫혔다 */ }
   };
-  try { if (term.onWriteParsed) term.onWriteParsed(() => { if (!timer) timer = setTimeout(tick, 400); }); } catch (_) { /* 구 xterm — 읽지 않는다 */ }
+  const soon = (): void => { if (!timer) timer = setTimeout(tick, 400); };
+  loginTick = soon;
+  try { if (term.onWriteParsed) term.onWriteParsed(soon); } catch (_) { /* 구 xterm — 하네스 정보가 왔을 때 한 번만 읽는다 */ }
 }
 /**
  * #4794 — 이 액자가 지금 사람 눈에 안 보이나. 세션 화면이 숨긴 채 먼저 붙여 둔 액자(36-chat.css .sc-term-warm — visibility:hidden · inert)다.

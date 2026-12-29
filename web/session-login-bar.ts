@@ -11,6 +11,7 @@ import { api, el, replaceKids, toast } from './core.js';
 import { aiLoginPanel, confirmSharedLogin, type AiLoginAccount, type AiLoginPanel } from './ai-login-panel.js';
 import { AI_BRAND } from './lib/ai-logos.js';
 import { readImportDevices } from './lib/import-devices.js';
+import type { LoginSeen } from './standalone/login-lost.js';
 import { devicePanel } from './v2/device-ai-panel.js';
 
 export type LoginAlive = 'alive' | 'dead' | 'none' | 'unknown';
@@ -69,8 +70,8 @@ export interface LoginBar {
   bar: HTMLElement;
   /** 세션의 상태가 바뀌었다. */
   row(): void;
-  /** 터미널에 로그인 오류나 로그인 고르기가 떴다(true) · 그 뒤로 다른 글이 왔다(false). */
-  term(lost: boolean): void;
+  /** 터미널 화면이 달라졌다(standalone/login-lost.ts). */
+  term(seen: LoginSeen): void;
   destroy(): void;
 }
 
@@ -96,7 +97,9 @@ export function createLoginBar(d: LoginBarDeps): LoginBar {
   /** 무엇 때문에 보고 있나 — off: AI 가 꺼져 있다 · term: 터미널에 로그인 오류나 로그인 고르기가 떴다. */
   let why: '' | 'off' | 'term' = '';
   let phase: 'idle' | 'wait' | 'ask' | 'told' | 'login' | 'opening' | 'failed' = 'idle';
-  let said: Reply | null = null, failed = '', askedAt = 0, shown = '', turn = 0, termLost = false, gone = false;
+  let said: Reply | null = null, failed = '', askedAt = 0, shown = '', turn = 0, gone = false;
+  /** 지금 터미널에 보이는 것. 그 터미널이 끝나면 버린다. */
+  let seen: LoginSeen = '';
   /** 서버가 이 화면에서 살필 세션이 아니라고 답한 세션 — 다시 묻지 않는다. */
   let notOurs = '';
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -160,18 +163,25 @@ export function createLoginBar(d: LoginBarDeps): LoginBar {
     said = r; phase = 'told'; paint();
   }
 
+  /** 이 화면이 보기에 꺼져 있나. 서버는 시작하지 못한 것까지만 안다 — 터미널에 입력칸이 떠 있으면 사람이 거기서 다시 켠 것이다. */
+  function offNow(r: LoginBarRow): '' | 'failed' | 'off' {
+    const off = notOurs === r.id ? '' : aiOff(r);
+    return off === 'failed' && seen === 'on' ? '' : off;
+  }
   function row(): void {
     if (gone || phase === 'opening') return;
-    const r = d.row(), off = notOurs === r.id ? '' : aiOff(r);
+    const r = d.row();
+    if (!r.alive || r.moving) seen = '';
+    const off = offNow(r);
     //  컴퓨터를 바꾸면 새 자리에서 새로 켜진다. 로그인하는 중이어도 걷는다. 마친 뒤에 다시 열면 옮기는 세션을 끄게 된다.
     if (r.moving) { if (why) stop(); return; }
     if (phase === 'login') return;
     if (!off) {
       //  AI 가 다시 켜졌다. 다시 열지 못한 까닭은 AI 가 실제로 켜질 때까지 남긴다.
-      const on = r.alive && r.agentState !== 'exited';
+      const on = r.alive && (r.agentState !== 'exited' || seen === 'on');
       if (why === 'off' && (phase !== 'failed' || on || !r.mine)) stop();
       //  새 답을 쓰고 있다. 그 턴도 끊기면 터미널이 다시 알린다.
-      else if (why === 'term' && !termLost && r.agentState === 'busy') stop();
+      else if (why === 'term' && seen !== 'lost' && r.agentState === 'busy') stop();
       else if (why) paint();
       return;
     }
@@ -181,14 +191,14 @@ export function createLoginBar(d: LoginBarDeps): LoginBar {
     if (why === 'off' && off !== 'failed') return;       // 이미 기다리고 있다
     why = 'off'; phase = 'wait';
     clearTimeout(timer);
-    timer = setTimeout(() => { if (gone) return; if (aiOff(d.row())) void ask(); else stop(); }, wait);
+    timer = setTimeout(() => { if (gone) return; if (offNow(d.row())) void ask(); else stop(); }, wait);
   }
 
-  function term(lost: boolean): void {
-    termLost = lost;
-    if (gone || !lost || phase !== 'idle') { row(); return; }
+  function term(now: LoginSeen): void {
+    seen = now;
     const r = d.row();
-    if (r.harness !== 'codex' || !r.mine || r.moving || notOurs === r.id || aiOff(r)) return;
+    if (gone || seen !== 'lost' || phase !== 'idle' || offNow(r)) { row(); return; }
+    if (r.harness !== 'codex' || !r.mine || r.moving || notOurs === r.id) return;
     why = 'term';
     void ask();
   }

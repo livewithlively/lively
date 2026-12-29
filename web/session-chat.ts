@@ -1247,7 +1247,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       const restored = applyStopNote();
       const note = stopNoteOf(target.raw?.stopNote);
       sayDead(restored.draft ? '보내지 못한 글을 입력칸에 되돌려 놓았습니다. 보내면 이 세션이 다시 열리고 글이 전달됩니다.'
-        : note ? `${stopNoteWhy(note)}. 아래에 글을 보내면 다시 실행해 답합니다.`
+        : note && !endedInError(target.raw) ? `${stopNoteWhy(note)}. 아래에 글을 보내면 다시 실행해 답합니다.`   // 고장으로 끝났으면 쪽지보다 그 사유가 먼저다(sessEndKind 와 같은 차례)
         : `${why}입니다. 아래에 글을 보내면 다시 열립니다.`);   // 해요체 · «—» 없이(점검 7-1)
       view.busy(false);
       return;
@@ -1719,8 +1719,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       paintState();
       return;
     }
-    //  #6999 — 쓰던 중에 로그인이 끊겼다는 오류가 떴다 · 그 뒤로 다른 글이 왔다.
-    if (m && m.type === 'lively-term-login') { if (String(m.id || '') === target.id) loginBar.term(!!m.lost); return; }
+    //  #6999 — 로그인이 없거나 끊긴 화면이 떴다 · 입력칸이 떠 있다.
+    if (m && m.type === 'lively-term-login') { if (String(m.id || '') === target.id) loginBar.term(m.seen); return; }
     //  폰 — 터미널의 글 상자에 쓰는 중이면 아래 탭 바를 걷는다(50-mobile.css .sc-kb). 이 화면이 사라지면 표시도 같이 사라진다.
     if (m && m.type === 'lively-term-composer') { wrap.classList.toggle('sc-kb', !!m.focus); return; }
     if (!m || m.type !== 'lively-term-status') return;

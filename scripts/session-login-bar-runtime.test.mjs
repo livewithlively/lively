@@ -23,6 +23,9 @@
 //   C18 카드가 서 있는데 컴퓨터를 바꾸기 시작했다            → 로그인하는 중이어도 카드를 걷는다 · 로그인이 끝나도 옮기는 세션을 끄지 않는다
 //   C19 다시 열 때 서버에 청하는 것                      → 이어 열 대화가 있으면 하던 설정 그대로 · 없으면 대화 목록 대신 새 대화
 //   C20 로그인이 없어 터미널에 로그인 고르기가 떴다            → 같은 카드 · 로그인을 마치면 보관하고 다시 연다
+//   C21 서버는 시작하지 못했다는데 터미널에 입력칸이 떠 있다      → 사람이 그 셸에서 다시 켠 것이다. 카드를 걷는다 · 입력칸이 사라지면 다시 선다
+//   C22 서버가 꺼진 것을 직접 본 세션의 터미널에 입력칸 모양이 남아 있다 → 지난 화면이다. 카드를 그대로 둔다
+//   C23 입력칸이 떠 있던 세션이 꺼졌다가 또 시작하지 못했다       → 앞 터미널의 말로 카드를 막지 않는다
 //
 //  서버와 터미널 액자만 가짜다. 크롬이 없는 면에서는 건너뛴다(종료코드 0).
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -44,7 +47,7 @@ const sc = buildSync({
 const FRAME = `<!doctype html><meta charset="utf-8"><script>
   var id = new URLSearchParams(location.search).get('session');
   var say = function (o) { parent.postMessage(Object.assign({ id: id }, o), location.origin); };
-  window.login = function (lost) { say({ type: 'lively-term-login', lost: lost }); };
+  window.login = function (seen) { say({ type: 'lively-term-login', seen: seen }); };
   say({ type: 'lively-term-status', text: '연결됨', cls: 'ok' });
   setTimeout(function () { say({ type: 'lively-term-painted' }); }, 200);
 </script>`;
@@ -187,12 +190,12 @@ async function PAGE_MAIN() {
     const r = {};
     const s = server("c11"), v = mount("c11", row("c11")); await sleep(1500);
     r.quiet = { asks: s.asks, card: v.card() };
-    v.frame().login(true); await sleep(1000); r.dead = v.card();
-    v.frame().login(false); await sleep(300); r.scrolled = v.card();               // 글이 화면에서 벗어났을 뿐이다
+    v.frame().login("lost"); await sleep(1000); r.dead = v.card();
+    v.frame().login(""); await sleep(300); r.scrolled = v.card();               // 글이 화면에서 벗어났을 뿐이다
     v.h.update(row("c11", { agent: "busy" })); await sleep(300); r.busy = v.card();
     v.done();
     const s2 = server("c11ok", { answer: async () => { await sleep(2000); return J({ ai: "codex", state: "alive", seat: "central" }); } }), w = mount("c11ok", row("c11ok")); await sleep(1500);
-    w.frame().login(true); await sleep(1000); r.asking = w.card(); await sleep(2000); r.alive = { asks: s2.asks, card: w.card() };
+    w.frame().login("lost"); await sleep(1000); r.asking = w.card(); await sleep(2000); r.alive = { asks: s2.asks, card: w.card() };
     w.done(); return r;
   });
   await scene("c12", async () => {
@@ -227,7 +230,7 @@ async function PAGE_MAIN() {
   });
   await scene("c18", async () => {
     const r = {};
-    for (const [name, first, start] of [["login", off("c18-login", { end: "launch_fail" }), async (v) => { v.click("ChatGPT 로그인"); await sleep(1500); }], ["term", row("c18-term"), async (v) => { v.frame().login(true); await sleep(1000); }]]) {
+    for (const [name, first, start] of [["login", off("c18-login", { end: "launch_fail" }), async (v) => { v.click("ChatGPT 로그인"); await sleep(1500); }], ["term", row("c18-term"), async (v) => { v.frame().login("lost"); await sleep(1000); }]]) {
       const s = server(first.id), v = mount(first.id, first), o = {};
       await sleep(1500); await start(v); o.before = v.card();
       s.place = MOVE; v.h.update(row(first.id, { alive: false, agent: "" })); await sleep(1500); o.moving = v.card();
@@ -246,9 +249,29 @@ async function PAGE_MAIN() {
   });
   await scene("c20", async () => {
     const s = server("c20", { state: "none" }), v = mount("c20", row("c20", { agent: "waiting" })), r = {};
-    await sleep(1500); v.frame().login(true); await sleep(1000); r.card = v.card();
+    await sleep(1500); v.frame().login("lost"); await sleep(1000); r.card = v.card();
     v.click("ChatGPT 로그인"); await sleep(1500); login.exited = true; login.code = 0; await sleep(3500); login.exited = false; login.code = 1;
     r.after = { calls: s.calls, card: v.card() }; v.done(); return r;
+  });
+  await scene("c21", async () => {
+    const bad = () => off("c21", { end: "launch_fail" }), s = server("c21"), v = mount("c21", bad()), r = {};
+    await sleep(1500); r.before = v.card();
+    v.frame().login("on"); await sleep(300); r.on = v.card(); v.h.update(bad()); await sleep(8000); r.still = { card: v.card(), asks: s.asks };
+    v.frame().login(""); await sleep(1000); r.gone = v.card();
+    v.done(); return r;
+  });
+  await scene("c22", async () => {
+    const v = (server("c22"), mount("c22", off("c22"))), r = {};
+    await sleep(1500); v.frame().login("on"); await sleep(6500); r.card = v.card(); v.frame().login("on"); await sleep(300); r.after = v.card();
+    v.done(); return r;
+  });
+  await scene("c23", async () => {
+    const bad = () => off("c23", { end: "launch_fail" }), dead = () => row("c23", { alive: false, agent: "", end: "launch_fail" }), v = (server("c23"), mount("c23", bad())), r = {};
+    await sleep(1500); v.frame().login("on"); await sleep(300); r.on = v.card();
+    //  목록은 꺼진 줄을 되풀이해 준다. 화면은 두 번째부터 다시 켜졌다는 줄을 믿는다(applyRow 의 걸쇠).
+    v.h.update(dead()); await sleep(1000); v.h.update(dead()); await sleep(500); r.dead = v.card();
+    v.h.update(bad()); await sleep(1500); r.again = v.card(); r.framed = !!v.box.querySelector(".sc-term iframe");
+    v.done(); return r;
   });
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
@@ -262,7 +285,7 @@ const page = `<!doctype html><html lang="ko"><head><meta charset="utf-8">${CSS.m
 <script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script></body></html>`;
 let dom;
 try {
-  dom = await dumpDom(chrome, { html: page, serve: true, prefix: "session-login-", virtualTimeBudget: 420000, timeoutMs: 90000, args: ["--window-size=1200,900"], copy: [...CSS, write("frame.html", FRAME)] });
+  dom = await dumpDom(chrome, { html: page, serve: true, prefix: "session-login-", virtualTimeBudget: 460000, timeoutMs: 90000, args: ["--window-size=1200,900"], copy: [...CSS, write("frame.html", FRAME)] });
 } finally { rmSync(files, { recursive: true, force: true }); }
 const res = readOut(dom);
 if (res.text === null) { console.error(`FAIL  페이지가 결과를 안 냈다(out=${JSON.stringify(res.out)}): ${dom.slice(0, 400)}`); process.exit(1); }
@@ -279,7 +302,7 @@ const DEAD = "ChatGPT 로그인이 끊겼습니다. 다시 로그인하면 이 �
 const NONE = "ChatGPT에 로그인되어 있지 않습니다. 로그인하면 이 대화를 이어서 엽니다.";
 const ALIVE = "Codex가 꺼져 있습니다. ChatGPT 로그인은 되어 있습니다. [다시 열기]를 누르면 이 대화를 이어서 엽니다.";
 const UNKNOWN = "Codex가 꺼져 있습니다. ChatGPT 로그인 상태는 확인하지 못했습니다. [다시 열기]를 누르세요. 그래도 꺼지면 ChatGPT에 로그인하세요.";
-const { c1 = {}, c1b = {}, c1c = {}, c2 = {}, says = {}, c7 = {}, c8 = {}, c8gone = {}, c9 = {}, c10 = {}, c11 = {}, c12 = {}, c13 = {}, c14 = {}, c15 = {}, c18 = {}, c19 = {}, c20 = {} } = R;
+const { c1 = {}, c1b = {}, c1c = {}, c2 = {}, says = {}, c7 = {}, c8 = {}, c8gone = {}, c9 = {}, c10 = {}, c11 = {}, c12 = {}, c13 = {}, c14 = {}, c15 = {}, c18 = {}, c19 = {}, c20 = {}, c21 = {}, c22 = {}, c23 = {} } = R;
 check(c1.before && c1.before.asks === 0 && c1.before.card === null, "C1 꺼진 지 6초가 안 됐으면 아직 묻지 않는다", c1);
 check(c1.checking && c1.checking.asks === 1 && is(c1.checking.card, CHECKING, []), "C1 6초가 지나면 확인하고, 그동안 꺼져 있다고 말한다", c1.checking);
 check(is(c1.dead, DEAD, [LOGIN]), "C3 끊겼으면 그렇게 말하고 로그인 단추 하나를 준다", c1.dead);
@@ -311,6 +334,10 @@ check(c15.open && c15.open.body && c15.open.started === 1 && c15.back && is(c15.
 for (const k of ["login", "term"]) check(c18[k] && c18[k].before && c18[k].moving === null && c18[k].after.card === null && eq(c18[k].after.calls, []), `C18 컴퓨터를 바꾸기 시작하면 걷고, 옮기는 세션을 끄지 않는다 — ${k}`, c18[k] ?? c18);
 check(eq(c19.talk, ["보관", OPEN]) && eq(c19.none, ["보관", OPEN + "(목록 대신 새 대화)", "새로 그림"]), "C19 이어 열 대화가 있으면 하던 설정 그대로, 없으면 목록 대신 새 대화로 연다", c19);
 check(is(c20.card, NONE, [LOGIN]) && c20.after && eq(c20.after.calls, ["보관", OPEN]) && c20.after.card === null, "C20 로그인 고르기가 떠도 같은 카드로 로그인하고 다시 연다", c20);
+check(is(c21.before, DEAD, [LOGIN]) && c21.on === null && c21.still && c21.still.card === null && c21.still.asks === 1, "C21 터미널에 입력칸이 떠 있으면 시작하지 못했다는 카드를 걷는다", c21);
+check(is(c21.gone, DEAD, [LOGIN]), "C21 그 입력칸이 사라지면 다시 선다", c21.gone);
+check(is(c22.card, DEAD, [LOGIN]) && is(c22.after, DEAD, [LOGIN]), "C22 꺼진 것을 서버가 직접 봤으면 터미널에 남은 화면으로 걷지 않는다", c22);
+check(c23.on === null && is(c23.dead, DEAD, [LOGIN]) && c23.framed && is(c23.again, DEAD, [LOGIN]), "C23 앞 터미널의 말이 다음 카드를 막지 않는다", c23);
 check(!(R.pageErrors || []).length, "E 페이지 오류 없음", R.pageErrors);
 console.log(`\nsession-login-bar-runtime: ${pass} 통과 · ${fail} 실패`);
 process.exit(fail ? 1 : 0);
