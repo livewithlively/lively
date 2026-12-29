@@ -31,10 +31,10 @@ test("모든 수집기는 기본 정리 규칙이 있거나 없는 까닭이 적
   }
 });
 
-test("처음부터 «나만» 인 앱의 규칙은 그 회차를 돌리는 사람의 눈으로 자료를 고른다", () => {
+test("처음부터 볼 사람이 정해진 앱의 규칙은 그 회차를 돌리는 사람의 눈으로 자료를 고른다", () => {
   for (const app of Object.keys(connectors)) {
     const draft = importDraft(app, "collector");
-    if (!draft || collectorDefaultVisibility("folder", app) !== "me" && !["gmail", "outlook"].includes(app)) continue;
+    if (!draft || collectorDefaultVisibility("folder", app) !== "me" && !["gmail", "outlook", "database"].includes(app)) continue;
     assert.equal(mailLaneForRun({ ...draft, requester: null } as unknown as DistillerRow, "me").requester, "me", `${app}: 공개 자료만 읽어 하나도 정리되지 않는다`);
   }
 });
