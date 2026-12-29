@@ -99,7 +99,8 @@ async function PAGE_MAIN() {
   const side = () => $('#app .pn-pane[data-zone="side"]');
   const tabNames = () => $$('#app .pn-pane[data-zone="side"] .pn-tab').map((b) => b.getAttribute("aria-label"));
   const actTab = () => $$('#app .pn-pane[data-zone="side"] .pn-tab').find((b) => b.getAttribute("aria-selected") === "true")?.getAttribute("aria-label") || null;
-  const webTabs = () => tabNames().filter((n) => n === "웹").length;
+  // #7010 웹 탭의 이름은 사이트마다 다르다. 탭 종류는 슬롯으로 세고 제목은 별도로 검증한다.
+  const webTabs = () => $$('#app .pn-pane[data-zone="side"] .pn-tabwrap').filter((w) => /^web(?:#\d+)?$/.test(w.dataset.tab)).length;
   //  웹 칸 주소 기억(panes-parts WEB_URL_KEY) — 웹 칸에 실었으면 슬롯마다 그 주소가 남는다
   const webMem = () => Object.keys(JSON.parse(localStorage.getItem("pn_web_url") || "{}") || {}).length;
   const sideText = () => (side() ? side().textContent : "");
@@ -175,7 +176,7 @@ async function PAGE_MAIN() {
     await mount();
     const c9 = chatClick(O + "/preview/p1/ui/");
     await sleep(300);
-    R.L9 = snap({ ...c9 });
+    R.L9 = snap({ ...c9, expected: new URL(O).host });
   } catch (e) { R.err = String(e && e.stack || e); }
 
   R.pageErrors = pageErrors;
@@ -210,7 +211,7 @@ check(noWeb(L5) && L5.acks.includes("lively:open-in-pane:ok") && L5.text, "L5 �
 check(noWeb(L6) && L6.acks.length === 1 && L6.acks[0].handled === true && L6.text, "L6 터미널 open-file-in-pane 남의 프로젝트 경로 → handled:true · 뷰어 · 웹 없음", L6);
 check(noWeb(L7) && L7.handled && L7.text, "L7 개인 폴더 파일 → 뷰어(root=personal) · 웹 없음", L7);
 check(noWeb(L8) && L8.handled && L8.opened.length === 1 && /#\/f\?root=shared&path=project%2F99%2Fdir$/.test(L8.opened[0]), "L8 남의 프로젝트 폴더 → 새 탭 하나(곁칸 웹 칸 아님) · 웹 없음", L8);
-check(!!L9 && L9.handled && L9.web === 1, "L9 (회귀) 미리보기 링크는 종전대로 웹 칸", L9);
+check(!!L9 && L9.handled && L9.web === 1 && L9.webMem === 1 && L9.act === L9.expected, "L9 미리보기 링크는 웹 칸에서 열리고 사이트 이름이 보인다", L9);
 check(Array.isArray(R.pageErrors) && R.pageErrors.length === 0, "E1 페이지 오류 없음", R.pageErrors);
 
 console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\npane-our-link: ${pass}건 통과`);

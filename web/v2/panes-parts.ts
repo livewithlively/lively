@@ -820,14 +820,17 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
     t.urls.push(u);
     t.at = t.urls.length - 1;
   };
-  /** 이 칸에 주소를 싣는 **유일한 자리** — 주소칸·기억·다닌 길·단추 상태가 한 번에 맞는다. */
-  const load = (u: string, record: boolean): void => {
-    asleep = '';                                 // 사람이 새 주소로 갔다 — 재우기 전 주소로 되돌릴 이유가 없어졌다
-    input.value = u;
+  function showLabel(u: string): void {
     //  탭 이름 = 지금 보는 사이트(#762) — 웹 칸도 여럿 뜰 수 있으므로 「웹」 「웹」 이 되지 않게. 남의 사이트를 끼운 iframe 은 제목을
     //   읽을 수 없어 사이트 이름이다(데스크톱 앱 · 원격 브라우저 칸은 페이지 제목 — webTabName).
     ctx.setTabTitle?.(webTabName(null, u));
     ctx.setTabFavicon?.(webTabIcon(u));            // 남의 사이트 iframe 은 파비콘도 못 읽는다 — 그 사이트의 /favicon.ico
+  }
+  /** 이 칸에 주소를 싣는 **유일한 자리** — 주소칸·기억·다닌 길·단추 상태가 한 번에 맞는다. */
+  const load = (u: string, record: boolean): void => {
+    asleep = '';                                 // 사람이 새 주소로 갔다 — 재우기 전 주소로 되돌릴 이유가 없어졌다
+    input.value = u;
+    showLabel(u);
     frame.setAttribute('src', u);
     if (record) pushTrail(u);
     syncNav();
@@ -942,6 +945,7 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
   function adopt(): void {
     asleep = '';                                 // 세션이 바뀌면 그 세션의 주소가 정답이다(재우기 전 주소는 남의 것)
     const u = store()[keyOf()] || '';
+    showLabel(safeWebUrl(u));
     const t = trail();
     if (u && t.urls[t.at] !== u) pushTrail(u);      // 이 세션의 길이 비어 있으면 지금 주소를 첫 걸음으로
     if (u === (frame.getAttribute('src') || '')) { input.value = u; syncNav(); return; }
@@ -958,7 +962,7 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
   const offContent = ctx.onContent?.(() => {
     const u = safeWebUrl(store()[keyOf()]);
     if (!u) return;
-    if (asleep) { asleep = u; input.value = u; return; }
+    if (asleep) { asleep = u; input.value = u; showLabel(u); return; }
     if (document.activeElement === input) return;
     if (u !== (frame.getAttribute('src') || '')) adopt();
   }) ?? null;
@@ -1074,6 +1078,7 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     if (!u) return;
     if (!EMBEDDED) rememberUrl(key, u);
     const t = tab();
+    if (u !== t.url) t.title = '';
     t.url = u;
     thenGo(t, () => {
       if (t.isReady) { try { t.view.loadURL(u).catch(() => { /* 실패는 did-fail-load 가 적는다 */ }); } catch { t.view.setAttribute('src', u); } }
@@ -1245,7 +1250,7 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     const t = getTab(key);
     if (!u || !t || u === t.url) return;
     if (t.aiBusy > 0 || (t.aiAt > 0 && Date.now() - t.aiAt < 60_000) || t.handoff || t.dialogs.length) return;
-    if (t.asleep) { t.asleep = u; t.url = u; sync(); return; }
+    if (t.asleep) { t.asleep = u; t.url = u; t.title = ''; t.favicon = null; sync(); return; }
     if (document.activeElement === input) return;
     go(u);
   }) ?? null;
