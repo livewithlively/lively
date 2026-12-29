@@ -25,7 +25,7 @@
 //   줄어든다. 그래서 페이지가 열릴 때마다 1 로 되돌린다.
 //
 // ⚠ 이 모듈은 데스크톱 앱 안(hasBrowserSurface)에서만 쓴다. 브라우저에서 연 웹 UI 에는 webview 가 없다.
-import { normWebUrl } from './web-url.js';
+import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
 import { callSource, pageSameTab, sameTabUntil } from '../lib/browser-page.js';
 import { handoffNoteOf, handoffReasonOf, type HandoffReason } from './browser-host-kit.js';   // #6509 [못 해요] 의 까닭
 
@@ -237,6 +237,7 @@ export function rememberUrl(key: string, url: string): void {
 
 /** 웹 칸 저장값에서 그 열쇠의 주소를 잊는다(다음에 그 열쇠로 탭을 열면 빈 페이지). 떠 있는 탭은 건드리지 않는다 — 떠 있으면 blankTab. */
 export function forgetUrl(key: string): void {
+  retired.delete(key);
   try {
     const m = storedUrls();
     if (!(key in m)) return;
@@ -244,6 +245,17 @@ export function forgetUrl(key: string): void {
     localStorage.setItem(WEB_URL_KEY, JSON.stringify(m));
     urlTouched();
   } catch { /* 저장소가 막혀도 탭은 산다 */ }
+}
+
+// #7010 오래 안 본 탭을 내린 뒤에도 같은 창에서 같은 세션·탭·주소로 돌아오면 이름과 그림을 쓴다.
+// 임시 로그인 탭은 제외하고, 페이지가 준 제목과 그림은 서버나 디스크에 따로 저장하지 않는다.
+const retired = new Map<string, { url: string; name: string | null; icon: string | null }>();
+export function webTabPreview(key: string, savedUrl: string): { name: string | null; icon: string | null } {
+  const t = getTab(key);
+  if (t) return { name: webTabName(t.title, t.url), icon: webTabIcon(t.url, t.favicon) };
+  const old = retired.get(key);
+  if (old && old.url === savedUrl) return old;
+  return { name: webTabName(null, savedUrl), icon: webTabIcon(savedUrl) };
 }
 
 export function getTab(key: string): BTab | null { return tabs.get(key) || null; }
@@ -262,6 +274,7 @@ export function tabVisible(t: BTab): boolean {
 export function ensureTab(key: string, url?: string): BTab {
   const had = tabs.get(key);
   if (had) return had;
+  retired.delete(key);
   const host = ensureLayer();
   //  'about:blank' 은 «빈 탭으로» 라는 뜻이다 — 주소 정규화에 넣으면 검색어로 읽혀 구글 검색이 열린다.
   const start = url === 'about:blank' ? '' : url ? (normWebUrl(url) || url) : (storedUrls()[key] || '');
@@ -308,6 +321,7 @@ function mountView(t: BTab, start: string, note = ''): void {
   let hold = !!note;
   if (note) t.lastError = note;
   const syncUrl = (): void => {
+    if (t.asleep) return;   // 절전용 about:blank 는 원래 페이지의 제목과 주소를 바꾸지 않는다
     try {
       const u = view.getURL();
       if (u && u !== 'about:blank' && u !== t.url && getTab(key) === t) { t.url = u; rememberUrl(key, u); }
@@ -327,7 +341,7 @@ function mountView(t: BTab, start: string, note = ''): void {
   view.addEventListener('did-stop-loading', () => { t.loading = false; syncUrl(); });
   //  #5918 넣은 값이 있던 문서는 떠났다 — 읽기 잠금을 푼다(eval 표시는 남는다). 앞 문서의 제목도 버린다 — 새 문서의 제목(page-title-updated)이
   //   오기 전까지 새 주소 옆에 옛 제목이 탭 이름으로 남았다(격리 리뷰). 그사이 탭 이름은 사이트 이름이다(webTabName).
-  view.addEventListener('did-navigate', () => { t.secretAt = 0; t.title = ''; zoomOne(); syncUrl(); });
+  view.addEventListener('did-navigate', () => { t.secretAt = 0; if (t.asleep) return; t.title = ''; zoomOne(); syncUrl(); });
   //  다시 세운 사정(hold)은 다른 주소로 실제로 갔을 때 놓는다(위 mountView 머리).
   view.addEventListener('did-navigate', () => {
     if (!hold) return;
@@ -336,9 +350,10 @@ function mountView(t: BTab, start: string, note = ''): void {
     if (u && u !== 'about:blank') { hold = false; t.lastError = ''; emit({ type: 'nav', key }); }
   });
   view.addEventListener('did-navigate-in-page', (e: any) => { if (!e || e.isMainFrame !== false) syncUrl(); });
-  view.addEventListener('page-title-updated', (e: any) => { t.title = String(e?.title || t.title); emit({ type: 'nav', key }); });
+  view.addEventListener('page-title-updated', (e: any) => { if (t.asleep) return; t.title = String(e?.title || t.title); emit({ type: 'nav', key }); });
   //  탭 아이콘 = 그 사이트의 파비콘(원준 2026-12-07). 알린 페이지의 주소를 같이 적는다 — 다른 사이트로 옮겨 간 뒤엔 쓰지 않는다(webTabIcon).
   view.addEventListener('page-favicon-updated', (e: any) => {
+    if (t.asleep) return;
     const href = String((Array.isArray(e?.favicons) && e.favicons[0]) || '');
     let page = t.url;
     try { page = String(view.getURL() || t.url); } catch (_) { /* 아직 붙지 않은 webview — 알던 주소로 */ }
@@ -424,6 +439,10 @@ function reviveTab(t: BTab, why: string): void {
 export function destroyTab(key: string, forget = false): void {
   const t = tabs.get(key);
   if (!t) return;
+  if (!forget && !t.dockOptions?.temporary && t.url && storedUrls()[key] === t.url) {
+    retired.set(key, { url: t.url, ...webTabPreview(key, t.url) });
+    if (retired.size > 128) retired.delete(retired.keys().next().value!);
+  }
   tabs.delete(key);
   if (t.handoff) { const h = t.handoff; t.handoff = null; h.resolve({ done: false, declined: true }); }
   t.dialogs.length = 0;   // webview 를 내리면 게스트가 닫히고 데스크톱이 그 대화상자를 거둔다(콜백 없이) — 여기선 목록만 비운다
@@ -443,6 +462,7 @@ export function blankTab(t: BTab): void {
   try { const m = storedUrls(); delete m[t.key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); urlTouched(); } catch { /* noop */ }
   t.url = '';
   t.title = '';
+  t.favicon = null;
   t.asleep = '';
   t.lastError = '';
   t.home = '';

@@ -37,6 +37,7 @@ export function webTabName(title: string | null | undefined, url: string | null 
   let t = String(title || '').replace(/\s+/g, ' ').trim();
   //  제목이 아직 없는 문서는 webview 의 getTitle() 이 **주소를** 돌려준다(크로미움의 표시용 제목) — 그건 제목이 아니다.
   const bare = (s: string): string => s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/+$/, '');
+  if (t === 'about:blank') t = '';
   if (t && u && bare(t) === bare(u)) t = '';
   if (t) return t.length > 80 ? t.slice(0, 79) + '…' : t;
   if (!u) return null;

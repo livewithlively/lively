@@ -24,7 +24,7 @@
 //
 //  이 파일이 모르는 것: 각 칸에 들어가는 내용(v2/panes-parts.ts) · 프로젝트 설정 창(v2/proj-settings.ts).
 import { anchoredPopover, api, apiUrl, el, sv, toast, TOKEN_KEY } from '../core.js';
-import { PANE_DEFAULT_APPS_KEY, PANE_ED_PATH_KEY, PANE_ED_TABS_KEY, PANE_LAYOUT_KEY, PANE_WEB_URL_KEY, onPaneSync, paneSyncTouch, type PaneSyncEvent } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버(옛 #2460 «이 창의 사실» 을 뒤집었다)
+import { PANE_DEFAULT_APPS_KEY, PANE_ED_PATH_KEY, PANE_ED_TABS_KEY, PANE_LAYOUT_KEY, PANE_WEB_URL_KEY, onPaneSync, paneSyncTouch, safeWebUrl, type PaneSyncEvent } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버(옛 #2460 «이 창의 사실» 을 뒤집었다)
 import { canOpenInAside, openInAside } from './aside-slot.js';
 import { makeSplitter } from './split.js';
 import { mountSideSwap, type SideSwapHandle } from './side-swap.js';   // 곁칸이 절반을 넘으면 자리를 바꾼다(#1819)
@@ -54,7 +54,7 @@ import { bottomShown, bulkTargets, dropAppsTab, fitName, landZone, landingAfterC
 import { beginTabDrag, cancelTabDrag, consumeDragClick, type DragBar, type TabDragHost } from './pane-tabdrag.js';
 import { seedTasksTab } from '../lib/task-pane.js';   // #4084 — 저장된 배치에 «태스크» 탭을 한 번만 들인다
 import { hasBrowserSurface } from './browser-surface.js';
-import { ensureTab, getTab, onTabEvent, sessionOfKey, slotOfKey, storedUrls, tabsOfSession, type BTab, type TabOpenRequest } from './browser-tabs.js';   // #4993 AI 가 쓰는 탭 → 그 세션의 웹 칸 · #6305 새 탭 링크
+import { ensureTab, getTab, onTabEvent, sessionOfKey, slotOfKey, storedUrls, tabsOfSession, webTabPreview, type BTab, type TabOpenRequest } from './browser-tabs.js';   // #4993 AI 가 쓰는 탭 → 그 세션의 웹 칸 · #6305 새 탭 링크
 import { onBrowserEvent } from './live-sync.js';
 import { ASK_FOCUS_EVT, SESSASK_TAB, pendingAskFocus, sessAskTabTitle } from './session-ask-pane.js';   // #5713 요청 = 곁칸의 파생 탭
 import { watchAsks } from '../asks/api.js';
@@ -1226,6 +1226,30 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   // #4993 — AI 가 이 세션의 브라우저 탭을 쓰기 시작했다(또는 사람에게 부탁했다) → 그 웹 칸을 켜서 사람이 보게 한다.
   //  탭 열쇠의 번호가 곧 웹 칸의 번호다(첫 탭 = 'web', 둘째 = 'web#2' — browser-tabs slotOfKey). 이 세션을 보는 곁칸만 듣는다.
   const liveBrowser = hasBrowserSurface() && !EMBEDDED;
+  // #7010 탭 줄은 처음부터 보이지만 웹 칸은 누를 때만 만든다. 페이지를 열거나 깨우지 않고 표시만 복원한다.
+  function restoreWebLabels(pane: Pane, list: TabKey[]): boolean {
+    if (EMBEDDED) return false;
+    let urls: Record<string, string> | undefined;
+    let changed = false;
+    for (const slot of list) {
+      if (tabBase(slot) !== 'web' || pane.parts.has(slot)) continue;
+      const key = slotStoreKey(ctx.memKey(), slot);
+      const saved = getTab(key) ? '' : safeWebUrl((urls ??= storedUrls())[key]);
+      const { name, icon } = webTabPreview(key, saved);
+      if (name === (tabTitles.get(slot) ?? null) && icon === (tabFavs.get(slot) ?? null)) continue;
+      if (name) tabTitles.set(slot, name); else tabTitles.delete(slot);
+      if (icon) tabFavs.set(slot, icon); else tabFavs.delete(slot);
+      changed = true;
+    }
+    return changed;
+  }
+  const offWebLabels = liveBrowser ? onTabEvent((ev) => {
+    if (dead || ev.type !== 'nav' || sessionOfKey(ev.key) !== ctx.memKey()) return;
+    const slot = slotOfKey(ev.key);
+    for (const pane of panes.values()) {
+      if (zoneTabs(pane.zone).includes(slot) && restoreWebLabels(pane, [slot])) paintTabs(pane.zone);
+    }
+  }) : null;
   const offReveal = liveBrowser ? onTabEvent((ev) => {
     if (ev.type !== 'reveal' || dead || (curSession() || '') !== ev.session) return;
     const slot = ev.slot as TabKey;
@@ -2129,6 +2153,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       return;
     }
     const list = zoneTabs(zone);
+    restoreWebLabels(pane, list);
     let act = lay.act[zone];
     //  좁은 폭의 곁칸 — 서랍에서 켠 것 > 곁칸의 켜짐 > 아래 칸의 켜짐. 접힌 열쇠는 lay.act.side 에 적지 않는다(데스크톱 배치 보존).
     if (n && zone === 'side') act = sideActNarrow && list.includes(sideActNarrow) ? sideActNarrow : (act && list.includes(act) ? act : (lay.act.bottom && list.includes(lay.act.bottom) ? lay.act.bottom : null));
@@ -2555,6 +2580,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const actHere = !!c.act?.has(actKey());
     //  이 화면과 무관한 변화(다른 세션의 웹 주소 · 다른 프로젝트의 문서)만 왔으면 그리지 않는다 — 내용은 부품이 제 열쇠로 다시 읽는다(아래 content).
     if (!layoutTouched && !viewersHere && !kdocHere && !actHere) {
+      if ([...(c.web ?? [])].some((k) => sessionOfKey(k) === mem)) {
+        for (const pane of panes.values()) if (restoreWebLabels(pane, zoneTabs(pane.zone))) paintTabs(pane.zone);
+      }
       if (ev.content) for (const fn of [...contentSubs]) { try { fn(); } catch (_) { /* 한 칸이 넘어져도 나머지는 간다 */ } }
       return;
     }
@@ -2777,6 +2805,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     destroy(): void {
       if (typeof narrowMq.removeEventListener === 'function') narrowMq.removeEventListener('change', onNarrow); else (narrowMq as any).removeListener(onNarrow);
       wrap.removeEventListener('pn:open-web', onOpenWeb);
+      offWebLabels?.();
       offReveal?.();   // #4993
       offOpen?.();   // #6305
       offRemoteReveal?.();   // #5317 — 다른 창의 브라우저 호스트 표시 사건
