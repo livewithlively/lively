@@ -10,7 +10,7 @@
 //   S8 저장 응답의 시점 위반에 기준 날짜(anchors)와 고치는 법(fix)이 실리고 ask_human 은 없다(기준 날짜를 찾았으므로)
 //   S10 조직이 형식 적용에서 뺀 지식(writing_format.exempt_knowledge): 길이 거부 규칙에 걸리는 저장도 받고 안내를 싣지 않는다 ·
 //       홈 경로를 바꾸지 않는다 · 에이전트의 형식 정리 저장(style_fix)은 400 · 읽기는 style.exempt · 목록에 없는 지식은 종전대로 422
-//   S11 파기(휴지통 완전 삭제 · 세션 흔적 지우기)한 지식을 같은 이름으로 다시 만들면, 이미 색인을 든 프로세스도 기준 날짜를
+//   S11 휴지통에서 완전히 지운 지식을 같은 이름으로 다시 만들면, 이미 색인을 든 프로세스도 기준 날짜를
 //       비워진 옛 판이 아니라 새 판에서 찾는다
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
@@ -257,23 +257,22 @@ try {
     const contentPurge = trashCapabilities.find((c) => c.name === "content_purge");
     const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
     const anchorOf = async (name) => (await knowledgeGet.handler({ name }, { userId: AGENT }, mcp)).style?.findings?.find((f) => f.rule === "undated_status")?.anchors?.[0];
-    for (const [label, purge] of [
-      ["휴지통 완전 삭제", async (name) => {
-        await knowledgeDelete.handler({ name }, { userId: AGENT }, web);
-        await contentPurge.handler({ entity: "knowledge", key: name }, { userId: AGENT }, web);
-      }],
-      ["세션 흔적 지우기", async (name) => { await purgeFootprint({ knowledge: [name] }, null, null, AGENT); }],
-    ]) {
-      const name = `${P}purged-${label === "휴지통 완전 삭제" ? "trash" : "footprint"}`;
+    {
+      const name = `${P}purged-trash`;
       const body = "배포 절차를 정한다.\n\n- 결제 연동은 아직 배포 대기 중이다.\n- 재시도는 3회다.";
       await save({ name, title: "배포 절차", body_md: body, category: CAT, type: "how-to" });
       await itemsPool.query(`UPDATE org_content_audit SET at = '2026-09-05T03:00:00Z' WHERE entity='knowledge' AND entity_key=$1`, [name]);
       const first = await anchorOf(name);   // 이 프로세스 색인에 옛 판(2026-09-05)이 든다
-      chk(`S11 ${label} 전제 — 파기 전 기준 날짜는 옛 판의 날이다`, first?.date === "2026-09-05", JSON.stringify(first));
-      await purge(name);
+      chk(`S11 휴지통 완전 삭제 전제 — 파기 전 기준 날짜는 옛 판의 날이다`, first?.date === "2026-09-05", JSON.stringify(first));
+      const before = await rowOf(name);
+      await purgeFootprint({ knowledge: [name] }, null, AGENT);
+      chk("S11 세션 삭제 뒤에도 지식과 최초 작성일이 남는다",
+        (await rowOf(name))?.body_md === before.body_md && (await anchorOf(name))?.date === first.date);
+      await knowledgeDelete.handler({ name }, { userId: AGENT }, web);
+      await contentPurge.handler({ entity: "knowledge", key: name }, { userId: AGENT }, web);
       await save({ name, title: "배포 절차", body_md: body, category: CAT, type: "how-to" });
       const again = await anchorOf(name);
-      chk(`S11 ${label} 뒤 같은 이름으로 다시 만든 지식의 기준 날짜는 비워진 옛 판이 아니라 새 판의 날이다`,
+      chk(`S11 휴지통 완전 삭제 뒤 같은 이름으로 다시 만든 지식의 기준 날짜는 비워진 옛 판이 아니라 새 판의 날이다`,
         [today(), new Date().toISOString().slice(0, 10)].includes(again?.date) && again.basis === "first_version", JSON.stringify(again));
     }
   }
