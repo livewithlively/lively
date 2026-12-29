@@ -29,6 +29,7 @@
 .v2-trash-grp { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--bg); }
 .v2-trash-gh { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px; background: var(--bg-tint); border-bottom: 1px solid var(--line-row); }
 .v2-trash-gh b { font-size: 13.5px; font-weight: 800; color: var(--ink-sub); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-trash-gh .btn-text { flex: none; white-space: nowrap; }
 .v2-trash-gh .c { flex: none; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .v2-trash-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-bottom: 1px solid var(--line-row); color: var(--ink-sub); font-size: 13px; }
 .v2-trash-row:last-child { border-bottom: 0; }
@@ -95,6 +96,17 @@
 @media (max-width: 900px) {
   .v2-trash-know { flex-direction: column; align-items: stretch; }
   .v2-trash-klist { width: auto; max-width: none; max-height: 300px; overflow-y: auto; }
+}
+/* 태블릿 · 펼친 아이폰 듀오 — 「지난 세션」처럼 탭과 찾기를 한 줄에 놓는다. 찾기를 제목 옆에 두면 설명의 끝 낱말만 다음 줄로 떨어진다. */
+@media (min-width: 641px) and (max-width: 900px) {
+  .v2-trash { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; }
+  .v2-trash > * { grid-column: 1 / -1; min-width: 0; }
+  .v2-trash > .v2-bin-top { display: contents; }
+  .v2-trash > .v2-bin-top > div:first-child { grid-area: 1 / 1 / auto / -1; }
+  .v2-trash > .v2-trash-seg { grid-area: 2 / 1; justify-self: start; }
+  .v2-trash .v2-trash-tools { grid-area: 2 / 2; justify-content: flex-end; margin-top: 22px; }
+  .v2-trash .v2-trash-tools > .v2-bin-search { flex: 0 1 180px; min-width: 0; }
+  .v2-trash .v2-trash-tools > .v2-bin-emptyb { flex: none; }
 }
 
 /* 폰 — 셸의 고른 알약 효과(lib/selection-motion.ts) 위에서 글자색을 지킨다 */
