@@ -402,7 +402,7 @@ async function moveOn(t: DelegateTask, o: { summary?: string; error?: string; re
     const duty = boxed ? await nextDuty(t) : null, next = boxed ? null : await nextAccount(t, accountPlace(t.node_id), { first: await leaseEnvFor(t), waitMs: BOOT_WAIT_MS });
     if (boxed && !duty) return null;
     if (next?.state === "none") {
-      return { code: cause.code, why: `${why}, ${next.refuses === "windows" ? "이어서 쓸 AI 계정은 있지만 윈도우 컴퓨터에서는 다른 ChatGPT 로그인으로 실행하지 못합니다. 맥이나 리눅스 컴퓨터에 맡기면 이어 갈 수 있습니다."
+      return { code: cause.code, why: `${why}, ${next.refuses === "windows" ? "이어서 쓸 AI 계정은 있지만 윈도우 컴퓨터에서는 다른 ChatGPT 로그인으로 실행하지 못합니다. 그 계정을 쓸 수 있는 맥이나 리눅스 컴퓨터에 맡기면 이어 갑니다."
         : next.refuses ? "이어서 쓸 AI 계정은 있지만 이 컴퓨터의 라이블리가 오래되어 받지 못합니다. 그 컴퓨터의 라이블리를 업데이트하면 다음부터 이어 갑니다."
         : "이어서 쓸 다른 AI 계정이 없습니다(개인 계정은 그 주인의 컴퓨터에서만 씁니다)."}` };
     }

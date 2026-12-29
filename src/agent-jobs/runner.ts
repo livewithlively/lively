@@ -247,7 +247,8 @@ if (process.env.${JOB_HARNESS_ENV} && argv[0] === "claude") argv.splice(0, 1, ..
 if (J.computer) env.LVLY_NODE = process.execPath; // 배정된 훅을 이 판과 같은 node 로 부른다(run-hook-call) — PATH 에 node 가 없는 컴퓨터에서 막는 훅이 소리 없이 꺼지지 않게
 // 모델 계정의 토큰은 env 로 물려주지 않는다 — 하네스가 띄우는 셸은 같은 사용자라 프로세스 목록 · /proc 로 하네스의 env 를 읽을 수 있다. 하네스에게만 닿는 파일 번호로 한 번 넘긴다.
 //  실측(2026-12-22, claude 2.1.353): 모델 서버에는 그 토큰으로 가고, 셸의 env · ps 에는 보이지 않는다.
-//  윈도우의 하네스는 파일 번호로 받지 못한다 — «Not logged in» 으로 끝나, 멀쩡한 계정이 로그인 거절로 적힌다. 거기서만 환경으로 준다(실측 2026-12-29, claude 2.1.356: 하네스가 제 셸의 환경에서는 뺀다).
+//  윈도우의 하네스는 파일 번호로 받지 못한다 — «Not logged in» 으로 끝나, 멀쩡한 계정이 로그인 거절로 적힌다. 거기서만 환경으로 준다.
+//   실측 2026-12-29: 하네스가 띄우는 것에는 그 토큰을 물려주지 않는다 — 셸(윈도우 2.1.356 · 리눅스 2.1.358), MCP 서버와 훅(리눅스 2.1.358). 윈도우의 MCP 서버와 훅은 재지 않았다.
 const TOKEN_FD = 4;
 const seatToken = env.CLAUDE_CODE_OAUTH_TOKEN || null, byFd = !!seatToken && process.platform !== "win32";
 // 그 토큰이 끝나는 때(ms · 모르거나 오래가는 토큰이면 0) — 입력을 열어 둔 작업은 끝나기 조금 전에 새 토큰을 받아 바꿔 넣는다(renewal).
