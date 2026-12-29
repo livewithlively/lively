@@ -12,9 +12,12 @@
   container: gd / size; --gd-top: 52px; --gd-vh: calc(100cqh - var(--gd-top)); font-size: 15px; line-height: 1.6;
   --gd-stage: linear-gradient(112deg, #2257D8 0%, #2D6BF0 34%, #1AA3CF 70%, #16C79A 100%);
   --gd-soft: radial-gradient(60% 80% at 12% 8%, var(--d3-blue-tint), transparent 72%), radial-gradient(55% 75% at 92% 96%, var(--d3-mint-tint), transparent 72%), var(--d3-surface); }
-/* 휴대폰과 아이폰 앱 — 강조색이 민트 한 벌이라 무대도 민트다. */
-html.v2-phone-app .gd { --gd-stage: linear-gradient(112deg, #0A6E5F 0%, #0B7F6D 45%, #16B08C 100%); }
-@media (max-width: 640px) { .gd { --gd-stage: linear-gradient(112deg, #0A6E5F 0%, #0B7F6D 45%, #16B08C 100%); } }
+/* 휴대폰과 아이폰 앱 — 무대는 잉크 한 색이다. 초록으로 번지는 그라데이션은 탁해 보였다(원준 2026-12-29). 다크는 창보다 한 층 밝은 남색. */
+html.v2-phone-app .gd { --gd-stage: #15233B; }
+html.v2-phone-app:root[data-theme="dark"] .gd { --gd-stage: #1C2639; }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) .gd { --gd-stage: #1C2639; } }
+@media (max-width: 640px) { .gd { --gd-stage: #15233B; } :root[data-theme="dark"] .gd { --gd-stage: #1C2639; } }
+@media (max-width: 640px) and (prefers-color-scheme: dark) { :root:not([data-theme]) .gd { --gd-stage: #1C2639; } }
 .gd *, .gd *::before, .gd *::after { box-sizing: border-box; }
 /*  바탕 정리는 :where 로 무게를 낮춘다. 아래의 클래스 하나짜리 규칙이 이긴다. */
 .gd :where(a) { color: inherit; text-decoration: none; }
@@ -327,6 +330,11 @@ a:hover > .gh-h2-ic, a:hover > span > .gh-h2-ic { transform: translateX(3px); }
 .gh-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
 .gh-step { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .gh-step-pic { position: relative; display: block; aspect-ratio: 16 / 11; border-radius: var(--d3-r5); overflow: hidden; background: color-mix(in srgb, color-mix(in srgb, var(--d3-blue) var(--p), var(--d3-mint)) 24%, var(--d3-surface)); }
+/* 다크의 휴대폰은 강조색이 민트 하나라 섞으면 탁한 청록이 된다. 남색으로 둔다. */
+html.v2-phone-app:root[data-theme="dark"] .gh-step-pic { background: #26334B; }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) .gh-step-pic { background: #26334B; } }
+@media (max-width: 640px) { :root[data-theme="dark"] .gh-step-pic { background: #26334B; } }
+@media (max-width: 640px) and (prefers-color-scheme: dark) { :root:not([data-theme]) .gh-step-pic { background: #26334B; } }
 .gh-step-pic img { position: absolute; left: 10%; top: 15%; display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; object-position: top left; border-radius: 10px; background: #fff; box-shadow: 0 14px 34px -14px rgba(var(--shadow-ink), .4), 0 0 0 1px rgba(var(--shadow-ink), .06); transition: transform var(--dur-3) var(--ease-out); }
 .gh-step:hover .gh-step-pic img { transform: translate(-3%, -4%); }
 .gh-step-n { position: absolute; left: 12px; top: 12px; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: var(--d3-surface); box-shadow: var(--d3-shadow-1); font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--d3-ink); }

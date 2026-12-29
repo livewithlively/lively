@@ -50,12 +50,17 @@ html.v2-phone-app:root[data-theme], html.v2-phone-app:root:not([data-theme]) {
   accent-color: var(--phone-mint-ink);
   --bg-punch: var(--phone-mint-tint); --bg-note: var(--phone-mint-wash); --bg-sel: var(--phone-mint-selection);
 }
-html.v2-phone-app:root[data-theme="dark"] { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg)); --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg)); --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg)); --phone-mint-panel: #0B6B62; }
-@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg)); --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg)); --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg)); --phone-mint-panel: #0B6B62; } }
+html.v2-phone-app:root[data-theme="dark"] { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); --phone-mint-wash: #1A2336; --phone-mint-tint: #1F2A40; --phone-mint-selection: #26334B; --phone-mint-panel: #1C2639; }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); --phone-mint-wash: #1A2336; --phone-mint-tint: #1F2A40; --phone-mint-selection: #26334B; --phone-mint-panel: #1C2639; } }
 html.v2-phone-app:root:is([data-theme], :not([data-theme])) :is(.ds3, .h3-page, body:has(main > .h3-page)), html.v2-phone-app:root.ds3 {
   --d3-blue: var(--phone-mint-ink); --d3-blue-ink: var(--phone-mint-ink); --d3-blue-tint: var(--d3-mint-tint);
   --d3-aura-b: color-mix(in srgb, var(--d3-mint) 10%, transparent); --bg-sel: color-mix(in srgb, var(--d3-mint) 13%, var(--bg));
 }
+html.v2-phone-app:root[data-theme="dark"] :is(.ds3, .h3-page, body:has(main > .h3-page)), html.v2-phone-app:root[data-theme="dark"].ds3 { --d3-canvas: #111726; --d3-surface: #1A2336; --d3-sunken: #1F293D; --d3-aura-b: transparent; --bg: #1A2336; --surface: #1F293D; --canvas: #111726; }
+html.v2-phone-app:root[data-theme="dark"] .aj-page.ds3 { --bg: #111726; }
+html.v2-phone-app:root[data-theme="dark"] :is(.aj-page > .aj-top, .gd .gd-top) { background: #111726; }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) :is(.aj-page > .aj-top, .gd .gd-top) { background: #111726; } }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) :is(.ds3, .h3-page, body:has(main > .h3-page)), html.v2-phone-app:root:not([data-theme]).ds3 { --d3-canvas: #111726; --d3-surface: #1A2336; --d3-sunken: #1F293D; --d3-aura-b: transparent; --bg: #1A2336; --surface: #1F293D; --canvas: #111726; } html.v2-phone-app:root:not([data-theme]) .aj-page.ds3 { --bg: #111726; } }
 html.v2-phone-app #v2-root {
   --phone-accent: var(--mint);
   --phone-accent-text: var(--ink);
@@ -69,8 +74,8 @@ html.v2-phone-app #v2-root {
 
 /* 앱이 그리는 열의 색과 내 워크스페이스 얼굴 — phone-chrome.ts 가 이 값을 읽어 앱에 보낸다. 넓은 폭에는 정의가 없어 다른 색이 갔다. */
 html.v2-phone-app:root { --v2-phone-header-bg: #D0F5EB; --v2-phone-header-ink: #163C30; }
-html.v2-phone-app:root[data-theme="dark"] { --v2-phone-header-bg: #0B7F6D; --v2-phone-header-ink: #EDF9F4; }
-@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --v2-phone-header-bg: #0B7F6D; --v2-phone-header-ink: #EDF9F4; } }
+html.v2-phone-app:root[data-theme="dark"] { --v2-phone-header-bg: #111726; --v2-phone-header-ink: #EAF0FA; }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --v2-phone-header-bg: #111726; --v2-phone-header-ink: #EAF0FA; } }
 html.v2-fold .v2-mws-face { background: var(--ink); color: var(--bg); }
 
 /* ── 2. 뼈대 — [목록 | 내용]. 레일 · 맨 윗줄 · 경계 손잡이는 없다 ── */

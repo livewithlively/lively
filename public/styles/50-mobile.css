@@ -90,19 +90,19 @@
   html:root[data-theme="dark"] {
     --phone-mint-ink: var(--phone-mint-dark-ink);
     --phone-mint-stroke: var(--mint);
-    --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg));
-    --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg));
-    --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg));
-    --phone-mint-panel: #0B6B62;
+    --phone-mint-wash: #1A2336;
+    --phone-mint-tint: #1F2A40;
+    --phone-mint-selection: #26334B;
+    --phone-mint-panel: #1C2639;
   }
   @media (prefers-color-scheme: dark) {
     html:root:not([data-theme]) {
       --phone-mint-ink: var(--phone-mint-dark-ink);
       --phone-mint-stroke: var(--mint);
-      --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg));
-      --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg));
-      --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg));
-      --phone-mint-panel: #0B6B62;
+      --phone-mint-wash: #1A2336;
+      --phone-mint-tint: #1F2A40;
+      --phone-mint-selection: #26334B;
+      --phone-mint-panel: #1C2639;
     }
   }
   /* iOS 기본 단추 글자색과 CSS 변수를 쓰는 단추가 같은 민트 축을 따른다. */
@@ -123,6 +123,10 @@
     --d3-aura-b: color-mix(in srgb, var(--d3-mint) 10%, transparent);
     --bg-sel: color-mix(in srgb, var(--d3-mint) 13%, var(--bg));
   }
+  /* 다크의 프로젝트 화면 — 위 막대와 다른 화면의 바탕(#111726)을 잇는다. 거의 검은 바탕을 따로 쓰면 막대 아래에서 색이 끊긴다. */
+  :root[data-theme="dark"] :is(.ds3, .h3-page, body:has(main > .h3-page)), :root[data-theme="dark"].ds3 { --d3-canvas: #111726; --d3-surface: #1A2336; --d3-sunken: #1F293D; --d3-aura-b: transparent; --bg: #1A2336; --surface: #1F293D; --canvas: #111726; }
+  :root[data-theme="dark"] .aj-page.ds3 { --bg: #111726; }   /* 애자일은 --bg 를 창 바탕으로 쓴다 */
+  @media (prefers-color-scheme: dark) { :root:not([data-theme]) :is(.ds3, .h3-page, body:has(main > .h3-page)), :root:not([data-theme]).ds3 { --d3-canvas: #111726; --d3-surface: #1A2336; --d3-sunken: #1F293D; --d3-aura-b: transparent; --bg: #1A2336; --surface: #1F293D; --canvas: #111726; } :root:not([data-theme]) .aj-page.ds3 { --bg: #111726; } }
 }
 
 @media (max-width: 640px) {
@@ -850,7 +854,7 @@
     --v2-phone-icon: 22px;
     --v2-phone-touch: 44px;
     /* UIKit 머리줄도 이 computed 값을 읽는다. 상태 영역과 웹 머리줄은 한 색이다.
-       Light #D0F5EB: HSB 163.8°/15.1%/96.1%; Dark #0B7F6D — 흰 글자 대비 4.9. 옛 #153D33 은 채도가 없어 칙칙한 초록으로 보였다(원준 2026-12-29). */
+       Light #D0F5EB: HSB 163.8°/15.1%/96.1%; Dark 는 본문과 같은 남색 — 넓은 면을 초록(#153D33 · #0B7F6D)으로 칠하면 민트가 아니라 탁한 초록으로 보인다(원준 2026-12-29). 민트는 단추와 점에만 쓴다. */
     --v2-phone-header-bg: #D0F5EB;
     --v2-phone-header-ink: #163C30;
     --v2-phone-header-glass: rgb(255 255 255 / .26);
@@ -858,19 +862,19 @@
     --v2-phone-header-shine: rgb(255 255 255 / .72);
   }
   :root[data-theme="dark"] {
-    --v2-phone-header-bg: #0B7F6D;
-    --v2-phone-header-ink: #EDF9F4;
+    --v2-phone-header-bg: #111726;
+    --v2-phone-header-ink: #EAF0FA;
     --v2-phone-header-glass: rgb(255 255 255 / .08);
-    --v2-phone-header-line: rgb(228 255 245 / .2);
-    --v2-phone-header-shine: rgb(255 255 255 / .22);
+    --v2-phone-header-line: rgb(255 255 255 / .12);
+    --v2-phone-header-shine: rgb(255 255 255 / .12);
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme]) {
-      --v2-phone-header-bg: #0B7F6D;
-      --v2-phone-header-ink: #EDF9F4;
+      --v2-phone-header-bg: #111726;
+      --v2-phone-header-ink: #EAF0FA;
       --v2-phone-header-glass: rgb(255 255 255 / .08);
-      --v2-phone-header-line: rgb(228 255 245 / .2);
-      --v2-phone-header-shine: rgb(255 255 255 / .22);
+      --v2-phone-header-line: rgb(255 255 255 / .12);
+      --v2-phone-header-shine: rgb(255 255 255 / .12);
     }
   }
 

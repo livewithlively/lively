@@ -158,16 +158,18 @@ async function run() {
   check('top onboarding step badge uses mint as well', mint(hubRoot.querySelector('.cnh-ck[data-state="cur"] i'), 'backgroundColor'));
   const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'); canvas.width = canvas.height = 1;
   const luminance = (color) => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); const rgb = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map((n) => { n /= 255; return n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4; }); return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722; };
-  const readableGradient = (label, background) => {
+  const readableGradient = (label, background, flat) => {
     const image = getComputedStyle(background).backgroundImage;
     const stops = image.match(/rgb\([^)]+\)/g) || [];
     const fg = luminance(getComputedStyle(label).color);
-    return image.startsWith('linear-gradient') && new Set(stops).size >= 2 &&
+    return image.startsWith('linear-gradient') && (flat ? new Set(stops).size === 1 : new Set(stops).size >= 2) &&
       stops.every(color => luminance(color) < .07 && (fg + .05) / (luminance(color) + .05) >= 4.5);
   };
+  // 다크에서는 초록으로 번지지 않는 한 색이다(#6920 원준 2026-12-29).
   for (const theme of ['light', 'dark']) {
     document.documentElement.dataset.theme = theme;
-    check(theme + ' guide and welcome titles stay readable across dark gradients', readableGradient(hubRoot.querySelector('.cnh-coach-t'), coach) && readableGradient(hubRoot.querySelector('.cnh-w-t'), hubRoot.querySelector('.cnh-welcome')));
+    const flat = theme === 'dark';
+    check(theme + ' guide and welcome titles stay readable on their dark background', readableGradient(hubRoot.querySelector('.cnh-coach-t'), coach, flat) && readableGradient(hubRoot.querySelector('.cnh-w-t'), hubRoot.querySelector('.cnh-welcome'), flat));
   }
   document.documentElement.dataset.theme = 'light';
   const later = [...hubRoot.querySelectorAll('button')].find((b) => b.textContent === '나중에 할게요'); later.click(); await sleep();
