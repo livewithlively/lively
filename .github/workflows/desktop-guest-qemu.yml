@@ -1,5 +1,5 @@
 name: desktop-guest-qemu
-# 공개된 직전 판의 라이브러리 명세로 앱용 실행기를 만든다. 서명·공개 없이 시험할 파일만 남긴다.
+# 실행기를 받은 뒤 실제 게스트에서 메모리와 네트워크를 함께 확인한다.
 on:
   workflow_dispatch:
   push:
@@ -8,46 +8,7 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
-    runs-on: windows-latest
-    timeout-minutes: 65
-    steps:
-      - name: 이 커밋에서 실행기를 만드는 세 파일만 받는다
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p desktop/guest-win/qemu
-          for name in build.sh discard-win32.h prepare-win32.sh; do
-            curl -fsSL --max-time 70 --retry 4 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/desktop/guest-win/qemu/$name" -o "desktop/guest-win/qemu/$name"
-          done
-      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            make tar xz bison flex diffutils
-            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-pip
-            mingw-w64-ucrt-x86_64-python-setuptools mingw-w64-ucrt-x86_64-python-wheel
-            mingw-w64-ucrt-x86_64-glib2 mingw-w64-ucrt-x86_64-libslirp mingw-w64-ucrt-x86_64-zlib-ng-compat
-      - name: 공개된 명세 확인과 윈도우 실행기 빌드
-        shell: msys2 {0}
-        run: |
-          set -euo pipefail
-          cd desktop/guest-win/qemu
-          curl -fsSL --retry 4 https://github.com/livewithlively/lively/releases/download/guest-qemu-11.2.0-1/inputs.json -o inputs.json
-          echo 'ede7a8bfe921130e62c7841d7fff97dd0405281659dc65c62b865a0c2be48c1d  inputs.json' | sha256sum -c -
-          bash build.sh /d/q ./out
-          sha256sum out/qemu-system-x86_64.exe out/source/*
-      - uses: actions/upload-artifact@v4
-        with:
-          name: guest-qemu
-          path: desktop/guest-win/qemu/out
-          if-no-files-found: error
-          retention-days: 10
-          compression-level: 0
   verify:
-    needs: build
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -62,16 +23,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: actions/download-artifact@v4
-        with:
-          name: guest-qemu
-          path: dist-guest
       - name: 실제 윈도우 가상 머신에 할당하고 반환하는 시험
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p t/qemu
-          cp dist-guest/qemu-system-x86_64.exe LivelySandbox.exe
+          curl --retry 4 -fsSL https://github.com/livewithlively/lively/releases/download/guest-qemu-11.2.0-2/qemu-system-x86_64.exe -o LivelySandbox.exe
+          echo 'a6afe968bff03bac6b60aae3135f95b513380f0390adab97c08420c10e975622  LivelySandbox.exe' | sha256sum -c -
           (
             cd t
             url=$(node -p 'require("../desktop/main/guest-release.json").base')

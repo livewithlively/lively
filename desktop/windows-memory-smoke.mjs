@@ -75,6 +75,41 @@ try {
   }
   console.log(cycles);
   assert(cycles.every(({grow,shrink})=>grow>480 && shrink>480),"가상 머신의 실제 점유량이 두 번 모두 변해야 한다");
+  const {createServer} = await import("node:net");
+  const server = createServer(socket=>{ socket.on("error",()=>{}); socket.pipe(socket); });
+  await new Promise((resolve,reject)=>server.on("error",reject).listen(0,"127.0.0.1",resolve));
+  const probe = `
+    const net=require("node:net"), dns=require("node:dns").promises, assert=require("node:assert/strict");
+    const open=()=>new Promise((resolve,reject)=>{
+      const s=net.connect({port:${server.address().port},host:"192.0.2.2"},()=>resolve(s));
+      s.on("error",reject);
+      s.setTimeout(45000,()=>s.destroy(Error("timeout")));
+    });
+    const exchange=(socket,sequence)=>new Promise((resolve,reject)=>{
+      socket.once("error",reject);
+      socket.once("data",data=>{assert.equal(data.toString(),sequence);resolve()});
+      socket.write(sequence);
+    });
+    const timer=setTimeout(()=>process.exit(3),55000);
+    (async()=>{
+      const sockets=[];
+      dns.setServers(["192.0.2.3"]);
+      for(const size of [1,60,64,66,120,500]){
+        while(sockets.length<size) sockets.push(await open());
+        await exchange(sockets[0],"first"+size);
+        await exchange(sockets[size-1],"last"+size);
+        const extra=await open();
+        await exchange(extra,"more"+size);extra.destroy();
+        assert((await dns.resolve4("github.com")).length>0);
+        console.log("network-ok",size);
+      }
+      for(const s of sockets) s.destroy();
+      clearTimeout(timer);
+    })().catch(e=>{console.error(e.message);process.exit(2)});
+  `;
+  try {
+    console.log(await run("node -e '"+probe+"'"));
+  } finally { server.close(); }
 } finally {
   if(vm.exitCode==null)send({host:"stop"});
   await Promise.race([exited,deadline(40000)]).catch(()=>vm.kill());
