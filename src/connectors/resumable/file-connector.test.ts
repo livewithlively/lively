@@ -179,6 +179,12 @@ await t("원드라이브: 글을 못 받은 파일은 빈 글로 덮지 않고 �
   const last = await r2.run();
   assert.equal(last.length, 1); assert.equal(last[0].body, undefined); assert.equal(r2.state!.retry, undefined);
 });
+await t("원드라이브: 다시 받기로 한 파일이 그사이 지워졌으면 목록에서 빼고 자료도 지운다", async () => {
+  const r = setup(makeOneDriveConnector);
+  od({ drive: "D1", delta: { first: page([root, file("a", "a.txt")], "d1"), d1: page([], "d1") }, items: {}, content: () => new Response("", { status: 503 }) });
+  await r.run(); assert.deepEqual(r.state!.retry, { a: 1 });
+  await r.run(); assert.equal(r.state!.retry, undefined, "없는 파일을 실행마다 다시 묻는다");
+});
 await t("원드라이브: 폴더 범위 — 고른 폴더와 그 아래만, 범위를 바꾸면 처음부터 다시", async () => {
   const r = setup(makeOneDriveConnector);
   const first = page([root, folder("F", "기획"), folder("G", "기획안"), file("a", "a.txt", "F"), file("b", "b.txt", "G"), file("c", "c.txt")], "d1");
