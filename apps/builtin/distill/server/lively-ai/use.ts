@@ -104,6 +104,15 @@ export async function foretell(c: Choice, from: string): Promise<void> {
   } catch (err) { lively.log.warn("증류의 기본값이 바뀔 날을 알리지 못했다", { err: (err as Error)?.message }); }
 }
 
+/** 계정 서버에 묻고, 들은 기본값과 그 값이 바뀔 날을 적어 둔다. 모두 연결한 AI 계정을 쓰기로 고른 워크스페이스는 물을 것이 없다(null). */
+export async function hear(c: Choice): Promise<Use | null> {
+  if (c.workspace !== null && !usesLively(c)) return null;
+  const u = await useNow();
+  if (u.base) await keepBase(c, u.base);
+  if (u.from) await foretell(c, u.from);
+  return u;
+}
+
 /** 그 주의 월요일(한국 시간). 크레딧은 월요일 0시에 새로 채워진다. */
 export function weekOf(now: Date): string {
   const d = new Date(now.getTime() + 9 * 3600_000);

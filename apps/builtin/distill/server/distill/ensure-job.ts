@@ -36,7 +36,7 @@ export type DistillJobPlan =
   | { action: "create"; jobId: string; reason: string };
 
 /** params.distiller 를 정규화 — 문자열이 아니거나 공백뿐이면 '지정 없음'(= 전체 접수). */
-function pinnedTo(row: DistillJobRow): string {
+export function pinnedTo(row: Pick<DistillJobRow, "params">): string {
   const v = (row.params ?? {}).distiller;
   return typeof v === "string" ? v.trim() : "";
 }
@@ -119,6 +119,14 @@ export function servedDistillers<T extends { key?: unknown; id?: unknown }>(enab
   const byKey = new Set<string>();
   for (const pin of dedicated) (/^\d+$/.test(pin) ? byId : byKey).add(pin);
   return enabled.filter((d) => !byKey.has(String(d.key ?? "")) && !byId.has(String(d.id ?? "")));
+}
+
+/** 이 잡이 배치를 낼 증류기(순수) — 묶인 잡은 그 하나, 전체 잡은 전용 잡이 맡은 것을 뺀 나머지. */
+export function runBy<T extends { key?: unknown; id?: unknown }>(job: Pick<DistillJobRow, "params">, enabled: readonly T[], dedicated: ReadonlySet<string>): T[] {
+  const pin = pinnedTo(job);
+  if (!pin) return servedDistillers(enabled, dedicated);
+  const others = new Set(servedDistillers(enabled, new Set([pin])));
+  return enabled.filter((d) => !others.has(d));
 }
 
 /** 이 워크스페이스의 `distill_sources_headless` 잡 전부(꺼진 것 포함). 못 읽으면 던진다 — 폴백은 호출부가 정한다. */
