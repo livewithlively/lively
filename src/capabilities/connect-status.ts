@@ -60,7 +60,7 @@ interface AppSpec {
   label: string;
   /** 앱 등록(OAuth 앱 client)이 있어야 연결할 수 있는가. 개인 토큰 앱·토큰으로도 되는 앱은 false. */
   needsApp: boolean;
-  /** 앱 등록에 필요한 권한 — admin(org_credential_set) | manage(워크스페이스 관리, org_github_app_register). */
+  /** 조직 앱 등록과 개인 연결을 구분한다. */
   registerBy: "admin" | "manage";
   probe: (user: LivelyUser) => Promise<Probe>;
   /**
@@ -160,7 +160,7 @@ export const CONNECT_APPS: readonly AppSpec[] = [
   },
   { app: "linear", label: "리니어", needsApp: true, registerBy: "admin", routes: { app: true }, useServer: "linear", probe: memberCollectProbe(linearCollectCapabilities, "linear") },
   {
-    app: "github", label: "깃허브", needsApp: false, registerBy: "manage", routes: { app: true, token: true },
+    app: "github", label: "깃허브", needsApp: false, registerBy: "admin", routes: { app: true, token: true },
     probe: async (user) => {
       const base = await memberCollectProbe(githubCollectCapabilities, "github")(user);
       // GitHub App 이 없어도 개인 토큰으로 연결된다 — 그래서 막지 않고(needsApp=false) 준비 여부만 알린다.

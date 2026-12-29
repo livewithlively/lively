@@ -14,7 +14,7 @@ export const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "
 export const J = JSON.stringify;
 
 /** 시험 하나를 돌린다 — 이름마다 제 데이터베이스를 만들고, 끝나면 지운다. 시작할 때 W1 의 기본 에이전트는 손발을 하나하나 고른 상태다(like_member 꺼짐 · 책임자 sp). */
-export async function policyWorld(name, body) {
+export async function policyWorld(name, body, { withBuiltinTools = false } = {}) {
   const BASE = process.env.ITEMS_DATABASE_URL;
   if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
   const DB = `lively_pgt_${name}_6666`;
@@ -80,6 +80,7 @@ export async function policyWorld(name, body) {
     const { registerMcpTransport } = await import(`${D}/boot/mcp-transport.js`);
     const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
     const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
+    if (withBuiltinTools) await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools();
     setToolCandidates(buildToolCandidates());
 
     // ── 사람과 자료 — 구성원은 전역 신원이고, 자료 · 에이전트는 워크스페이스마다 따로다 ──
@@ -130,8 +131,8 @@ export async function policyWorld(name, body) {
     registerWebUi(app, verifier);
     server = http.createServer(app); await new Promise((r) => server.listen(0, "127.0.0.1", r));
     const at = `http://127.0.0.1:${server.address().port}`;
-    const rest = async (tok, method, p, body, ws = W1) => {
-      const res = await fetch(`${at}${p}`, { method, headers: { authorization: `Bearer ${tok}`, "x-t": ws === W2 ? "2" : "1", ...(body ? { "content-type": "application/json" } : {}) }, body: body ? J(body) : undefined });
+    const rest = async (tok, method, p, body, ws = W1, session) => {
+      const res = await fetch(`${at}${p}`, { method, headers: { authorization: `Bearer ${tok}`, "x-t": ws === W2 ? "2" : "1", ...(session ? { "x-lively-session": session } : {}), ...(body ? { "content-type": "application/json" } : {}) }, body: body ? J(body) : undefined });
       const text = await res.text(); let json = null; try { json = JSON.parse(text); } catch { /* 글 */ }
       return { status: res.status, json, text: text.slice(0, 300) };
     };
@@ -154,7 +155,7 @@ export async function policyWorld(name, body) {
     /** 그 토큰으로 도구 하나를 부른다 — 되었나 · 글 · JSON. */
     const callIt = async (tok, name, args) => { const x = (await mcp(tok, "tools/call", { name, arguments: args })).result, text = x?.content?.[0]?.text ?? ""; let json = null; try { json = JSON.parse(text); } catch { /* 글 */ } return { ok: !!x && !x.isError, text, json }; };
 
-    await body({ D1, P, T1, U1, U1_MATCHED, U2, U3_COLLEAGUE, U4_EXTERNAL, W1, W2, access, ask, attempt, callIt, chk, decide, define, ensureDefaultAgent, inW, itemsPool, lively, mcp, mintToken, open, own, reads, record, requestAccess, rest, sameAudience, scopes, setAgentRecordEnabled, setHarnessRule, setPersonalUse, sql, token, upsertMember, verifyDbToken });
+    await body({ D1, P, T1, U1, U1_MATCHED, U2, U3_COLLEAGUE, U4_EXTERNAL, W1, W2, access, ask, at, attempt, callIt, chk, decide, define, ensureDefaultAgent, inW, itemsPool, lively, mcp, mintToken, open, own, reads, record, requestAccess, rest, sameAudience, scopes, setAgentRecordEnabled, setHarnessRule, setPersonalUse, sql, token, upsertMember, verifyDbToken });
   } catch (e) {
     fail++;
     console.error("FAIL 예외 —", e?.stack || e);

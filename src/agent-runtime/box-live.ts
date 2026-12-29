@@ -138,6 +138,8 @@ export async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   } as CreateInput;
   if (to.place.kind==="central") return {user,input:{...input,invites:s.invites,carryConv:{convId:conversation,transcriptPath:null}} as CreateInput,invites:[]};
   const hostProfile=await isHostProfile(to.place.id,r.owner);
+  const { resumeSessionAssets } = await import("./session-assets.js");
+  input.assetScope = await resumeSessionAssets(r.id, r.owner, input.harness, r.id, nodeSupports(to.place.id, "sessionAssets"));
   // 같은 번호로 구우면 앞서 구운 토큰이 먼저 죽는다. 옛 자리의 훅과 도구는 이 순간부터 거절된다.
   return {user,invites:Array.isArray(s.invites)?s.invites:[],hostProfile,input:{...input,invites:[],hostProfile,preissued:await preissuedFor(r.owner,r.id)} as CreateInput};
 }

@@ -20,7 +20,7 @@ export const newToken = (): string => crypto.randomBytes(24).toString("base64url
 export interface Conv { install: string; key: string }
 /** 받은 일과 받을 때 이미 정한 것. agentKey = 다리 경로가 고른 에이전트 · outside = 라이블리 구성원이 아닌 사람의 요청도 받는 경로인가. */
 /** byRoute = 부르지 않은 글을 경로가 골랐다 — 받지 못해도 쓴 사람에게 안내하지 않는다(채널의 보통 글이다). */
-export interface Inbound { signal: Signal; agentKey: string | null; outside: boolean; task?: Task; byRoute?: true }
+export interface Inbound { signal: Signal; agentKey: string | null; outside: boolean; routeSeq?: number; task?: Task; byRoute?: true }
 /**
  * 대화가 아니라 그 에이전트의 업무를 깨우는 글 — routine 은 에이전트 설정의 업무 key(없으면 이 글을 할 일로 준다). 봇 글(sender.bot)이면 신호, 사람의 글이면 그 사람이 깨운 것이다.
  *  own = 관리자가 경로에 «이 봇» 이라고 못 박은 봇의 글 — 그 에이전트 자신의 일로 친다. 자신의 일에는 셸까지 켜지므로, 정하지 않은 봇의 글에는 붙이지 않는다.
@@ -34,15 +34,16 @@ export interface InboxRow extends Conv { id: number; eventKey: string; inbound: 
  *  열쇠만 남고 일이 사라지거나(다시 와도 «이미 받음»), 일만 남고 열쇠가 없는(두 번 처리) 상태가 생기지 않는다.
  *  altKey — 같은 글을 다른 이벤트로도 보내는 메신저의 둘째 열쇠. opens 면 대화 행을 함께 만든다(바로 뒤에 온 답글이 이 대화의 것임을 알게).
  */
-export async function claimAndPut(c: Conv, key: string, altKey: string | null, kind: string, inbound: Inbound, opens: boolean): Promise<"stored" | "duplicate"> {
+export async function claimAndPut(c: Conv, key: string, altKey: string | null, kind: string, inbound: Inbound | null, opens: boolean): Promise<"stored" | "duplicate"> {
   return withTx(async (db) => {
     const claim = async (k: string, outcome: string | null): Promise<boolean> => ((await db.query(
       `INSERT INTO ${T_EVENT}(bridge_id, event_key, kind, outcome) VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id, bridge_id, event_key) DO NOTHING RETURNING id`, [c.install, k, kind, outcome])).rowCount ?? 0) > 0;
-    if (!(await claim(key, "conversation"))) return "duplicate";
+    if (!(await claim(key, inbound ? "conversation" : "filtered:담당 은퇴"))) return "duplicate";
     if (altKey && !(await claim(altKey, null))) {
       await db.query(`UPDATE ${T_EVENT} SET outcome = 'duplicate:같은 글' WHERE bridge_id = $1 AND event_key = $2`, [c.install, key]);
       return "duplicate";
     }
+    if (!inbound) return "stored";  // 중단한 호출은 사건 번호만 보존하고 대화·본문을 저장하지 않는다.
     if (opens) await db.query(`INSERT INTO ${T_CONV}(installation_id, conversation_key) VALUES ($1,$2) ON CONFLICT (tenant_id, installation_id, conversation_key) DO NOTHING`, [c.install, c.key]);
     const p = inbound.signal.place;
     await db.query(
@@ -51,6 +52,22 @@ export async function claimAndPut(c: Conv, key: string, altKey: string | null, k
       [c.install, key, c.key, p.channel, p.ts, p.root, p.scope, inbound.signal.sender.externalId, JSON.stringify(inbound)]);   // 봇 글이면 보낸 쪽은 그 봇의 id 다
     return "stored";
   });
+}
+/** 요청이 기다리는 동안 연결을 끊거나 경로를 바꾸면 예전 권한으로 실행하지 않는다.
+ * 구판에서 받은 요청에는 순번이 없다. 같은 담당·업무의 당시 규칙이어야 한다. */
+export async function routeStillAssigned(row: InboxRow): Promise<boolean> {
+  const { agentKey, routeSeq, task } = row.inbound;
+  if (!agentKey) return true;
+  const found = await rows(`SELECT 1 FROM ${T_IN} i
+    JOIN org_slack_bridge b ON b.id=i.installation_id AND b.tenant_id=i.tenant_id
+    JOIN org_bridge_agent_route r ON r.bridge_id=b.id AND r.tenant_id=b.tenant_id
+    LEFT JOIN agent a ON a.key=r.agent_key AND a.tenant_id=r.tenant_id
+    WHERE i.id=$1 AND i.installation_id=$2 AND i.event_key=$3 AND i.done_at IS NULL AND b.enabled
+      AND r.enabled AND r.agent_key=$4 AND ($5::int IS NULL OR r.seq=$5)
+      AND r.routine IS NOT DISTINCT FROM $6::text AND r.created_at<=i.created_at
+      AND a.stage IS DISTINCT FROM 'retired' LIMIT 1`,
+  [row.id, row.install, row.eventKey, agentKey, routeSeq ?? null, task?.routine ?? null]);
+  return found.length > 0;
 }
 
 export async function conversationExists(c: Conv): Promise<boolean> {

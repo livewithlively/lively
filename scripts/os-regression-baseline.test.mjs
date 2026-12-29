@@ -1,0 +1,194 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { compare, controlResults, coverage, runnerResults, tapCounts, totals } from "./os-regression-baseline.mjs";
+import controlReport from "./os-regression-baseline-control.mjs";
+import { serialLog } from "./os-regression-baseline-serial.mjs";
+import { collectionMethod, isolatedEnv } from "./os-regression-baseline-measure.mjs";
+import { serverURL } from "./os-regression-baseline-v8.mjs";
+import { collectEffects } from "./os-regression-baseline-effects.mjs";
+
+const tap = "# tests 4\n# pass 3\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n";
+const lcov = "TN:\nSF:dist/f.js\nFNF:2\nFNH:1\nBRF:4\nBRH:2\nLF:10\nLH:8\nend_of_record\n";
+const running = "── ✓ dist/f.test.js (0.3s) ──\n" + tap;
+const snapshot = () => ({
+  schema: 1, repository: "lively", method: { command: "test", coverage: "v8", environment: "linux" },
+  files: { "src/f.test.ts": { group: "unit", blob: "source" }, "src/f.pg-test.mjs": { group: "postgres", blob: "pg" } },
+  results: runnerResults(running), exit: 0,
+  coverage: coverage(lcov, "lively"), effects: { writes: 1, notifications: 0, sends: 1 },
+});
+
+test("직렬 러너의 실제 출력 구간만 구분해 여러 바이트의 글자·실패·빈 출력도 복원한다", () => {
+  const prefix = Buffer.from("준비 중\n"), first = Buffer.from(tap + "글\n"), last = Buffer.from("오류\n");
+  const bytes = Buffer.concat([prefix, first, last]);
+  const row = (file, from, to, status = 0) => JSON.stringify({ file, from, to, status, ms: 208 });
+  const stop = prefix.length + first.length;
+  const report = [row("dist/ok.test.js", prefix.length, stop), row("kit/empty.test.mjs", stop, stop),
+    row("dist/ng.test.js", stop, bytes.length, 1)].join("\n");
+  const log = serialLog(bytes, report);
+  const lint = "/tmp/archive/kit/testlib/test-isolation-lint.test.mjs";
+  assert.equal(serialLog(bytes, row(lint, 0, prefix.length) + "\n" + report), log);
+  assert.throws(() => serialLog(bytes, row(lint, 0, prefix.length, 1) + "\n" + report));
+  assert.doesNotMatch(log, /준비 중/);
+  assert.match(log, /글/);
+  const results = runnerResults(log);
+  assert.equal(results["src/ok.test.ts"].tap.pass, 3);
+  assert.equal(results["kit/empty.test.mjs"].passed, true);
+  assert.equal(results["src/ng.test.ts"].passed, false);
+  assert.throws(() => serialLog(bytes.subarray(0, -1), report));
+  assert.throws(() => serialLog(bytes, report + "\n" + report));
+});
+
+test("대상 밖 소스와 개인 환경은 수집에서 제외한다", () => {
+  assert.equal(serverURL("file:///work/dist/test.js?run=2", "/work"), "file:///work/dist/test.js");
+  for (const path of ["file:///work/dist/x.test.js","file:///work/other/x.js","file:///work/dist/node_modules/x.js","node:fs"])
+    assert.equal(serverURL(path, "/work"), null);
+  const env = isolatedEnv("/tmp/local");
+  assert.equal(env.HOME, "/tmp/local");
+  assert.ok(Object.keys(env).every(key => ["HOME", "PATH", "USER", "LANG", "TZ", "CI", "GOMAXPROCS", "CHROME_BIN", "LD_LIBRARY_PATH"].includes(key)));
+  assert.match(collectionMethod("lively", "10.1.3").coverage, /c8@10\.1\.3/);
+  assert.match(collectionMethod("lvly-cloud").coverage, /test-coverage/);
+  assert.throws(() => collectionMethod("other"));
+});
+
+test("실행기의 축약·상세·실패 출력을 파일별로 나누고 원본 경로로 되돌린다", () => {
+  const results = runnerResults(running +
+    "✓ (2/3) scripts/empty.test.mjs  0.2s\n" +
+    "──── ✗ FAIL dist/builtin-apps/demo/server/send.test.js — exit 1 (0.4s) ────\n실패\n");
+  assert.deepEqual(results["src/f.test.ts"].tap, { tests: 4, pass: 3, fail: 0, cancelled: 0, skipped: 1, todo: 0 });
+  assert.equal(results["scripts/empty.test.mjs"].tap, null);
+  const custom = runnerResults("── ✓ kit/check.test.mjs (0.5s) ──\nok  첫째\nok  둘째\n");
+  assert.equal(custom["kit/check.test.mjs"].checks, 2);
+  assert.ok(compare({ ...snapshot(), results: custom },
+    { ...snapshot(), results: runnerResults("── ✓ kit/check.test.mjs (0.5s) ──\nok  첫째\n") }).length);
+  assert.equal(results["apps/builtin/demo/server/send.test.ts"].passed, false);
+  assert.throws(() => runnerResults(""), /파일별 결과/);
+  assert.throws(() => runnerResults(running + running), /중복/);
+  assert.throws(() => tapCounts("# tests 5"), /집계/);
+  assert.throws(() => tapCounts(tap.replace("pass 3", "pass 2")), /합/);
+});
+
+test("파일 실행 결과와 45초 초과 판정을 구분하고 새 초과를 잡는다", () => {
+  const slow = runnerResults(running.replace("0.3s", "45.1s") +
+    "✓ (2/3) scripts/short.test.mjs  45.0s\n" +
+    "✓ (3/3) scripts/over.test.mjs  50.2s\n");
+  assert.equal(slow["src/f.test.ts"].passed, true);
+  assert.equal(slow["src/f.test.ts"].overBudget, true);
+  assert.ok(!slow["scripts/short.test.mjs"].overBudget);
+  assert.equal(slow["scripts/over.test.mjs"].overBudget, true);
+  assert.match(compare(snapshot(), { ...snapshot(), results: slow }).join(" "), /시간 초과/);
+});
+
+test("제어 서버가 완료한 각 파일만 집계하고 개인 정보가 있는 시험 이름은 쓰지 않는다", async () => {
+  const file = process.cwd() + "/dist/task.test.js";
+  const counts = { tests: 3, passed: 1, failed: 1, cancelled: 0, skipped: 1, todo: 0 };
+  const event = (name, file, passed) => ({ type: "test:complete", data: { file, name, nesting: 0, details: { passed } } });
+  const events = [
+    event("이름이 들어간 시험", file, true),
+    { type: "test:summary", data: { file, counts } },
+    event("dist/task.test.js", file, false),
+    event("dist/simple.test.js", process.cwd() + "/dist/simple.test.js", true),
+    { type: "test:summary", data: { counts } },
+  ];
+  let log = "";
+  for await (const row of controlReport(events)) log += row;
+  assert.equal(log.includes("이름"), false);
+  const result = controlResults(log);
+  assert.equal(result["control/src/task.test.ts"].passed, false);
+  assert.equal(result["control/src/task.test.ts"].tap.skipped, 1);
+  assert.equal(result["control/src/simple.test.ts"].tap, null);
+  assert.throws(() => controlResults(log + log), /중복/);
+  assert.throws(() => controlResults(log.replace('"tests":3', '"tests":4')), /합/);
+  assert.throws(() => controlResults(log.replace("dist/task", "/tmp/task")), /경로/);
+  assert.throws(() => controlResults(""), /파일별/);
+});
+
+test("실행 줄·분기·함수의 분자와 분모를 합하고 비어 있거나 중복된 보고를 거절한다", () => {
+  assert.deepEqual(totals(coverage(lcov + lcov.replace("dist/f", "dist/g"), "lively")),
+    { lines: [16, 20], branches: [4, 8], functions: [2, 4] });
+  assert.ok(coverage(lcov, "lvly-cloud")["control/src/f.ts"]);
+  assert.throws(() => coverage("", "lively"), /비어/);
+  assert.throws(() => coverage(lcov + lcov, "lively"), /중복/);
+  assert.throws(() => coverage(lcov.replace("BRF:4", ""), "lively"), /항목/);
+  assert.throws(() => coverage(lcov.replace("LH:8", "LH:11"), "lively"), /합/);
+  assert.throws(() => coverage(lcov.replace("end_of_record", ""), "lively"), /잘렸/);
+});
+
+test("기존 시험 대체·누락·건너뜀·새 실패·부수 효과 변경을 한 가지씩 넣어 회귀로 검출한다", () => {
+  assert.deepEqual(compare(snapshot(), snapshot()), []);
+  for (const change of [
+    s => { delete s.files["src/f.pg-test.mjs"]; },
+    s => { s.files["src/f.test.ts"].blob = "different"; },
+    s => { delete s.results["src/f.test.ts"]; },
+    s => { s.results["src/f.test.ts"].passed = false; },
+    s => { s.results["src/f.test.ts"].tap.skipped++; },
+    s => { s.results["src/f.test.ts"].tap.pass--; },
+    s => { s.results["src/f.test.ts"].tap = null; },
+    s => { s.results["src/f.test.ts"].skipNotes++; },
+    s => { s.results["src/new.test.ts"] = { passed: false }; },
+    s => { s.exit = 1; },
+    s => { s.method.coverage = "narrower"; },
+    s => { s.effects.sends++; },
+    s => { s.effects.notifications++; },
+    s => { s.effects.writes--; },
+  ]) {
+    const after = snapshot();
+    change(after);
+    assert.ok(compare(snapshot(), after).length > 0, String(change));
+  }
+});
+
+test("전체 비율이 올라도 파일별 감소를 막고 새 파일 때문에 전체 비율이 내려가도 막는다", () => {
+  const after = snapshot();
+  after.coverage["src/g.ts"] = { lines: [20, 20], branches: [12, 12], functions: [8, 8] };
+  after.coverage["src/f.ts"].branches = [1, 2]; // 동일 비율이어도 실행했던 분기가 빠졌다.
+  assert.deepEqual(compare(snapshot(), after), ["커버리지 감소 src/f.ts branches"]);
+  after.coverage["src/f.ts"].branches = [2, 4];
+  after.coverage["src/g.ts"].lines = [0, 20];
+  assert.deepEqual(compare(snapshot(), after), ["커버리지 감소 전체 lines"]);
+  delete after.coverage["src/f.ts"];
+  assert.ok(compare(snapshot(), after).some(s => s.includes("누락")));
+});
+
+test("명시한 경로 이동만 인정하고 여러 파일의 수치를 하나로 대체할 수 없다", () => {
+  const after = snapshot();
+  after.coverage["src/g.ts"] = after.coverage["src/f.ts"];
+  delete after.coverage["src/f.ts"];
+  assert.deepEqual(compare(snapshot(), after, { "src/f.ts": "src/g.ts" }), []);
+  assert.throws(() => compare(snapshot(), after, { "src/f.ts": "src/f.test.ts" }), /중복/);
+  assert.throws(() => compare(snapshot(), after, { "src/nonexistent.ts": "src/g.ts" }), /없는 파일/);
+});
+
+test("실제 앱 설치·권한·알림·게시·위탁 진입점의 결과와 부수 효과를 대역으로 고정한다", async () => {
+  const { install, chat, notifications, post, delegate } = await collectEffects(process.cwd());
+  const writes = ["install:sample-app", "version:sample-app@1.1.0"];
+  assert.deepEqual(install.new.result.seeded, ["sample-app"]);
+  assert.deepEqual(install.existing.result.updated, ["sample-app"]);
+  assert.deepEqual(install.new.writes, writes);
+  assert.deepEqual(install.existing.writes, writes);
+  assert.deepEqual(install.off.writes, []);
+  assert.deepEqual(install.custom.writes, []);
+  assert.deepEqual(install.override.writes, writes.slice(1));
+
+  assert.deepEqual(chat.sent.deliveries, [{ session: "box-a", member: "owner", text: "(앱 「sample-app」에서 보냄)\n안녕하세요" }]);
+  for (const blocked of [chat.revoked, chat.detached, chat.wrongOwner]) {
+    assert.equal(blocked.status, 403);
+    assert.deepEqual(blocked.deliveries, []);
+  }
+  assert.deepEqual(chat.gone, { status: 409, draft: true, deliveries: [] });
+  assert.deepEqual(notifications.waiting.calls, [{ memberId: "owner", href: "#/s/box-a", kind: "session", dedupe_key: "ai-session:awaiting:box-a" }]);
+  assert.equal(notifications.waiting.first.notified, 1);
+  assert.equal(notifications.waiting.again.notified, 0);
+  assert.equal(notifications.answered.calls.length, 0);
+  assert.equal(notifications.denied.first.denied, 1);
+  assert.equal(notifications.denied.first.notified, 0);
+
+  assert.deepEqual(Object.values(post).map(p => [p.status, p.actions.filter(a => a === "send").length, p.checks]), [
+    ["sent", 1, 2], ["failed", 0, 2], ["unknown", 1, 2], ["preview", 0, 1], ["sent", 0, 1], ["sent", 1, 2],
+  ]);
+  assert.deepEqual(post.retry.actions, ["open", "open", "prepare", "send", "check"]);
+  assert.deepEqual(delegate, {
+    completed: { decision: "finish", ok: true }, canceled: { decision: "stopped", ok: null },
+    retry: { decision: "again", ok: null }, timeout: { decision: "finish", ok: false },
+    denied: { decision: "refuse", ok: null },
+  });
+});

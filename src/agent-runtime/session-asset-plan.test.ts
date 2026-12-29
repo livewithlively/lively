@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chooseSessionAssets, checkSessionBinding, inheritedSessionAssets, type SessionAsset } from "./session-asset-plan.js";
+
+const doc: SessionAsset = { kind: "skill", id: "guide", version: "1", source: "workspace", harness: "all" };
+const hook: SessionAsset = { kind: "hook", id: "check", version: "2", source: "workspace", harness: "all", event: "PreToolUse" };
+const extra: SessionAsset = { ...hook, id: "recall", event: "UserPromptSubmit", source: "agent:guide" };
+const policy = { harness: "claude", catalog: [doc, hook, extra] };
+
+test("지정하지 않으면 기존 목록을 유지하고 빈 선택은 모두 뺀다", () => {
+  assert.deepEqual(chooseSessionAssets({ ...policy, selection: {} }).active, policy.catalog);
+  assert.deepEqual(chooseSessionAssets({ ...policy, selection: { hooks: [], skills: [] } }).active, []);
+});
+
+test("한 홈의 두 대화에서 출처와 버전이 다른 선택을 서로 물려받지 않는다", () => {
+  const first = chooseSessionAssets({ ...policy, selection: { hooks: ["agent:guide/recall"], skills: [] } });
+  const second = chooseSessionAssets({ ...policy, selection: { hooks: ["check"] } });
+  assert.deepEqual(first.active, [extra]);
+  assert.deepEqual(second.active, [doc, hook]);
+  assert.equal(first.excluded.find(x => x.id === "check")?.reason, "not_selected");
+  assert.throws(() => chooseSessionAssets({ ...policy, selection: { hooks: ["unknown"] } }));
+  assert.throws(() => chooseSessionAssets({ ...policy, catalog: [...policy.catalog, { ...extra, source: "workspace" }], selection: { hooks: ["recall"] } }));
+});
+
+test("필수 검사와 짝이 있는 절차는 검사만 끄고 절차를 실행하지 못한다", () => {
+  assert.throws(() => chooseSessionAssets({ ...policy, selection: { hooks: [], guards: ["check"] } }));
+  assert.throws(() => chooseSessionAssets({ ...policy, catalog: [{ ...hook, required: true }], selection: { hooks: [] } }));
+  assert.throws(() => chooseSessionAssets({ ...policy, harness: "unsupported", selection: { guards: ["check"] } }));
+  const selected = chooseSessionAssets({ ...policy, catalog: [{ ...doc, pairedHook: "check" }, hook], selection: { hooks: [] } });
+  assert.equal(selected.active.length, 0);
+  assert.equal(selected.excluded.find(x => x.id === "guide")?.reason, "paired_hook");
+});
+
+test("지원하지 않는 자산은 이유를 남기고, 원본 승인과 범위를 넘지 않는다", () => {
+  for (const event of ["SessionEnd", "SubagentStop", "PreCompact", "PostCompact", "Notification"]) {
+    const allowed = chooseSessionAssets({ ...policy, harness: "codex", catalog: [{ ...hook, event }], selection: {} });
+    assert.deepEqual(allowed.active.map(a => a.event), [event]);
+  }
+  const selected = chooseSessionAssets({ ...policy, harness: "codex", catalog: [{ ...doc, kind: "command" }, extra], selection: {} });
+  assert.deepEqual(selected.active, [extra]);
+  assert.equal(selected.excluded[0].reason, "unsupported");
+  assert.throws(() => chooseSessionAssets({ ...policy, selection: { hooks: ["other"] } }));
+  assert.throws(() => chooseSessionAssets({ ...policy, catalog: [{ ...hook, source: "app:untrusted" }], selection: { guards: ["check"] } }));
+});
+
+test("앱의 승인을 받은 훅도 앱과 훅을 함께 고른 대화에서만 실행한다", () => {
+  const appHook: SessionAsset = { ...hook, source: "app:sample", approved: true };
+  const pick = (selection: Parameters<typeof chooseSessionAssets>[0]["selection"]) =>
+    chooseSessionAssets({ ...policy, catalog: [appHook], selection });
+  assert.deepEqual(pick({ apps: ["sample"] }).active, []);
+  assert.deepEqual(pick({ hooks: ["check"] }).active, []);
+  assert.deepEqual(pick({ apps: ["other"], hooks: ["app:sample/check"] }).active, []);
+  assert.deepEqual(pick({ apps: ["sample"], hooks: ["app:sample/check"] }).active, [appHook]);
+  assert.throws(() => pick({ apps: ["sample"], hooks: ["check"], guards: ["check"] }));
+});
+
+test("세션의 발급 신원·웍스·사람·실행·설정 판과 하네스를 모두 대조한다", () => {
+  const binding = { workspaceId: "org", sessionId: "box-one", memberId: "me", runId: "session:box-one", revision: "r1", harness: "claude" };
+  assert.equal(checkSessionBinding(binding, { ...binding }), true);
+  for (const key of Object.keys(binding)) assert.equal(checkSessionBinding(binding, { ...binding, [key]: "other" }), false);
+  assert.equal(checkSessionBinding(binding, { ...binding, revision: "" }), false);
+});
+
+test("전환은 같은 원본과 판만 잇고 필수 항목이 사라지면 중단한다", () => {
+  const command: SessionAsset = { ...doc, kind: "command", id: "do", harness: "claude" };
+  const old = [doc, hook, command];
+  const before = { selection: { skills: ["guide"], hooks: ["check"], commands: ["do"] }, active: old };
+  const input = { previous: before, visible: old, catalog: [doc, hook, extra], harness: "codex", requested: {} };
+  const result = inheritedSessionAssets(input);
+  assert.deepEqual(result.applied.active, [doc, hook]);
+  assert.equal(result.applied.excluded.find(a => a.id === "do")?.reason, "unsupported");
+  assert.deepEqual(result.selection.hooks, ["workspace/check"]);
+  assert.throws(() => inheritedSessionAssets({ ...input, requested: { hooks: ["agent:guide/recall"] } }));
+  assert.deepEqual(inheritedSessionAssets({ ...input, catalog: [{ ...doc, source: "app:other" }, { ...hook, version: "new" }] }).applied.active, []);
+  const mandatory = { ...input, previous: { ...before, active: [{ ...hook, required: true }] } };
+  assert.equal(inheritedSessionAssets(mandatory).applied.active[0].required, true);
+  assert.throws(() => inheritedSessionAssets({ ...mandatory, visible: [] }));
+  assert.throws(() => inheritedSessionAssets({ ...mandatory, requested: { hooks: [] } }));
+  assert.throws(() => inheritedSessionAssets({ ...mandatory, harness: "unsupported" }));
+});

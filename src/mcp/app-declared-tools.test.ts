@@ -44,9 +44,10 @@ await t("L2 초안 걸린 공개 앱 — 초안 만든 사람은 초안의 도�
   assert.deepEqual(names(rows, who("owner")), ["wiki:shared"], "책임자라도 남이 만든 초안은 공개 판으로 본다");
 });
 
-await t("L2b 공개 판 행이 없으면(불변식 위반) 설치된 상태의 도구로 — 앱이 사라지는 쪽으로 틀리지 않는다", () => {
+await t("L2b 공개 판이 사라져도 다른 사람이 작업 중인 비공개 도구가 노출되지 않는다", () => {
   const rows = [row({ id: "wiki", draft_by: "drafter", published_version_no: 3, mcp_tools: [decl("installed_tool")], published: null })];
-  assert.deepEqual(names(rows, who("alice")), ["wiki:installed_tool"]);
+  assert.deepEqual(names(rows, who("alice")), []);
+  assert.deepEqual(names(rows, who("drafter")), ["wiki:installed_tool"]);
 });
 
 await t("L2c 공개 판 행이 없다는 경고는 (앱, 판)마다 한 번만 — 목록 짜기는 MCP 요청마다 돈다", () => {

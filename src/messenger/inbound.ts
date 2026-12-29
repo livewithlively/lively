@@ -50,6 +50,10 @@ export async function handleSignal(row: store.InboxRow, inst: Installation, rt: 
   const s = row.inbound.signal;
   const say = (text: string): Promise<void> => inst.adapter.whisper(quietPlace(s.place), s.sender.externalId, text).catch((e) => { inst.problem(`안내를 보내지 못했습니다: ${String((e as Error)?.message ?? e).slice(0, 200)}`); });
   if (s.kind === "press") return press(row, s, inst, rt, say, now);
+  if (s.kind === "post" && row.inbound.agentKey && !(await store.routeStillAssigned(row))) {
+    await store.forgetUnstarted(row);
+    return done("filtered:호출 중단");
+  }
   //  계정을 잇는 말(번호 · «계정 연결») — 일을 시키는 말이 아니라서 에이전트에게 넘기지 않는다. 업무를 깨우는 경로보다도 먼저 본다.
   if (s.kind === "post" && s.called && !s.sender.bot && !row.inbound.byRoute && !s.attachments.length) {
     const l = await linkByText(inst, s.sender.externalId, await inst.adapter.readable(s.text), rt);
@@ -179,6 +183,7 @@ async function startTask(row: store.InboxRow, s: Post, agentKey: string, task: s
   }
   const where = await whereOf(inst, s.place, person), who = person?.externalId ?? null;
   const context = s.place.root !== null && s.place.ts ? (await pastLines(inst, s.place)).slice(-CONTEXT_LINES_MAX) : [];
+  if (!(await store.routeStillAssigned(row))) return done("filtered:호출 중단");
   const res = await rt.startWork({
     v: CONTRACT_VERSION, workspaceId: currentWorkspaceId(), eventId: row.eventKey, agentKey, routine: task.routine,
     requester: { actor: person ?? (task.own ? itself(agentKey) : theBot(inst.adapter.system, s.sender.externalId)), trigger: person ? "manual" : "event", createdBy: person ? null : task.maker ?? null, appId: null },
@@ -197,6 +202,7 @@ async function startTask(row: store.InboxRow, s: Post, agentKey: string, task: s
     //  앞의 것이 아직 돈다. 신호도 조용히 넘기지 않는다 — 앞의 것이 멈춰 있으면 날마다 빠지는데 아무도 모르게 된다.
     case "busy": await tell(TASK_BUSY, TASK_SKIPPED); return done(`busy:${res.runId}`);
     case "refused":
+      if (!(await store.routeStillAssigned(row))) return done("filtered:호출 중단");
       if (res.code === "policy_unavailable" && row.attempts < STARTING_TRIES) throw new NotYet(3_000);   // 배포 직후 잠깐이다
       inst.problem(`업무를 시작하지 못했습니다(에이전트 ${agentKey}${task.routine ? ` · 업무 ${task.routine}` : ""} · ${res.code}): ${res.message}`);
       await tell(refusalText(res.code, res.message), taskMissed(res.code));

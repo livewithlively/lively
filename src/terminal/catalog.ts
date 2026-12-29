@@ -772,6 +772,10 @@ export interface PreparedAppSession {
 }
 
 export interface CreateInput {
+  /** 새 대화에서 사람이 직접 고른 담당. 세션 권한은 만든 사람에게 그대로 둔다. */
+  agentKey?: string;
+  /** 대화에서 선택한 자산의 이름. 서버가 배정한 실제 범위는 assetScope로만 전달한다. */
+  sessionAssets?: Partial<Record<"skills" | "hooks" | "subagents" | "commands" | "apps", string[]>>;
   creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   // #2162 — **이 세션을 누가·무엇을 위해 여나.** 필수다: 새 세션 경로를 만들며 종류를 잊으면 컴파일이 안 된다.
   //  종전엔 종류 신호가 서버(managed·loginFor·appId)와 훅(env)으로 갈라져 겹치지도 이어지지도 않았고,
@@ -805,6 +809,8 @@ export interface CreateInput {
   //  규약: 정책은 게이트웨이, 노드는 기계적 실행). 중앙 경로엔 없다(createSession 이 스스로 굽는다). null 토큰 = 안 싣는다.
   //  secrets(#6811) — 만든 사람이 세션에 넣을 비밀값을 저장해 두었다. 노드는 DB 를 못 보므로 실어 보내고, 값은 세션이 떠서 스스로 받는다.
   preissued?: { id: string; hookToken: string | null; mcpToken: string | null; secrets?: boolean };
+  /** 서버가 미리 발급한 이번 대화에만 적용한다. */
+  assetScope?: import("../agent-runtime/session-asset-plan.js").SessionAssetScope;
   // #4694 — **같은 id 로 다시 띄운다**(복원 전용). 끊긴 세션을 새 id 가 아니라 그 id 그대로 되살려 주소·장부 행·이름·핀·소속·
   //  아웃박스가 그대로 이어지게 한다(종전엔 새 id + 옛 행 이정표 superseded_by — #2231·#2402·#3555·#3891 이 그 대가였다).
   //  preissued 와 다른 점: 접두어·형식이 안 맞으면 조용히 새 id 를 만들지 않고 **던진다**(부르는 쪽이 그 id 를 기대한다) ·

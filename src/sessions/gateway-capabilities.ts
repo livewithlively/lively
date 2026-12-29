@@ -31,6 +31,10 @@ import type { SessionHostTargetWhy } from "../node/self-node.js";               
 import { onNode } from "../exec-topology.js";
 
 export interface GatewayCapabilities {
+  sessionAssets?: {
+    resume: (sessionId: string, owner: string, harness: string, targetId?: string) => Promise<import("../agent-runtime/session-asset-plan.js").SessionAssetScope | undefined>;
+    end: (sessionId: string, runId?: string) => Promise<void>;
+  };
   /** 멤버의 등록 git 자격을 그 홈에 반영한다(세션 시작 경로). DB 를 탄다 → 게이트웨이 전용.
    *  #3668 T2 — 첫 인자는 실행 자리다(`{osUser, sessionId}` 면 `git config` 가 그 세션 컨테이너에서 돈다). */
   materializeMemberGit?: (at: ExecAt, memberId: string, opts?: { evenIfEmpty?: boolean }) => Promise<void>;
@@ -126,7 +130,7 @@ export interface GatewayCapabilities {
 }
 
 /** 선언된 능력 이름 — 배선 가드가 이 목록으로 index.ts 를 검사한다(추가하면 가드가 자동으로 요구한다). */
-export const GATEWAY_CAPABILITY_NAMES = ["materializeMemberGit", "resolveGitSecret", "leaseGitSecretForNode", "memberHasSessionSecrets", "kitSeedDeps", "mintAppToken", "materializeAppAssets", "harnessSeat", "outboxHost", "assertSessionCwdVisible", "sessionAppFolders", "memberAiConnectorsPolicy", "assertCloudCompute"] as const;
+export const GATEWAY_CAPABILITY_NAMES = ["materializeMemberGit", "resolveGitSecret", "leaseGitSecretForNode", "memberHasSessionSecrets", "kitSeedDeps", "mintAppToken", "materializeAppAssets", "harnessSeat", "outboxHost", "assertSessionCwdVisible", "sessionAppFolders", "sessionAssets", "memberAiConnectorsPolicy", "assertCloudCompute"] as const;
 
 const caps: GatewayCapabilities = {};
 

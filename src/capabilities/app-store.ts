@@ -22,6 +22,7 @@ import { qualifiedAppTable, assertIdent, isBuiltinSource, assertMatchIdent, asse
 import { appSchemaFor, ensureAppTables, tableSpecsOf, type AppTableSpec, type ProtectColumns } from "../apps/store-schema.js";
 import { logger } from "../log.js";
 import { requireAttachedApp, requireUsableApp, publishAppEventToSession } from "../apps/session-apps.js";
+import { requireSessionAssetAccess } from "../agent-runtime/session-assets.js";
 import { planAppSql, APP_SQL_MAX_LEN, APP_SQL_MAX_PARAMS, type AppSqlPlan } from "../apps/app-sql.js";
 import { runAppSql, runAppSqlBatch, takeAppCall, assertAppDataQuota, appSqlTenantId, recordPlanMicros, appSqlStats, currentAppSqlLimits, type AppSqlResult, type AppSqlWireResult } from "../apps/app-sql-exec.js";
 import { ensureAppSqlRole } from "../apps/store-schema.js";
@@ -61,9 +62,11 @@ async function resolveStoreApp(user: LivelyUser | undefined, input: Record<strin
   }
   if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
   if (user.run || user.confirmed) return runStoreApp(user, want, tool);
-  const sessionId = String(ctx?.session ?? "").trim();
+  const sessionId = String(ctx?.session ?? user.sessionCredential?.sessionId ?? "").trim();
   if (!sessionId) throw new HttpError(400, "store_* 는 앱 화면·앱 세션, 또는 앱이 붙은 세션에서만 쓸 수 있습니다 — 세션 오른쪽에 앱을 붙이세요");
-  return requireAttachedApp({ sessionId, member: user.userId, appId: want || null, tool, scopes: user.scopes });
+  const appId = await requireAttachedApp({ sessionId, member: user.userId, appId: want || null, tool, scopes: user.scopes });
+  await requireSessionAssetAccess(user, sessionId, appId, tool);
+  return appId;
 }
 
 /** 쓰기 뒤 — 그 사람의 스트림에 «이 앱의 이 테이블이 바뀌었다». 비치명(publishAppEvent 가 삼킨다). */

@@ -192,6 +192,9 @@ export interface SessionProjectContext {
    */
   naming_open?: boolean;
   name?: string; content?: string;
+  /** 프로젝트가 없어도 대화에 배정된 역할은 세션 소유자에게 전달한다. */
+  agent_context?: string;
+  run_guide?: { revision: string; body: string };
 }
 
 /** cwd·마커와 무관한 동적 프로젝트 문맥. nodeId 를 주면 그 노드에서의 폴더·동기화 모드까지 함께 답한다(#3787).
@@ -212,7 +215,21 @@ export async function sessionProjectContext(
     found: true, changed: known !== current.desired_revision, session_id: id, project_id: current.project_id,
     revision: current.desired_revision, applied_revision: current.applied_revision, binding_epoch: current.binding_epoch,
   };
-  if (current.project_id == null) return base;
+  let handled = !!u.run;
+  if (base.changed && includeContent && !handled && !u.appId && u.toolCeiling == null) {
+    const { readGuide } = await import("../agent-runtime/guide-store.js");
+    const { guideFor, joinGuide } = await import("../agent-runtime/guidance.js");
+    const { sessionPurpose } = await import("../agent-runtime/session-ledger.js");
+    const [guide, purpose] = await Promise.all([readGuide(), sessionPurpose(id,me)]);
+    handled = purpose === null;
+    if (purpose) base.run_guide = { revision: guide.revision, body: joinGuide(guideFor(guide, purpose)) };
+  }
+  if (current.project_id == null) {
+    if (handled || !includeContent || !base.changed) return base;
+    const { sessionAgentSection } = await import("../v6/record/session-agent.js");
+    const role = await sessionAgentSection(id, me);
+    return role ? { ...base, agent_context: role } : base;
+  }
   const project = await loadProject(current.project_id);
   if (!project) return { ...base, project_id: null };
   //  #4135 — 호출자(훅)가 node 를 안 밝혀도 세션 행에서 읽는다: 노드 세션의 pane 엔 LIVELY_NODE_ID 가 없어서 여태 folder·sync 가
@@ -256,7 +273,7 @@ export async function sessionProjectContext(
   //  #5827 4단계 — 이 세션에 이 사람이 붙인 에이전트가 있으면 그 에이전트의 맥락 글(맡은 역할 · 일하는 방식 · 피드백 · 기억 · 스킬)을 맨 앞에 둔다 —
   //   맥락 훅은 앞 24KB 만 싣는다(AGENTS.md 는 128KB 까지) · 끝에 두면 큰 프로젝트에서 잘렸다(격리 리뷰 4단계 R1 F4).
   //   붙이기 · 떼기가 리비전을 올리므로 바뀐 턴에 다시 실린다. 조회 실패는 문맥 전달을 막지 않는다.
-  const agentMd = await import("../v6/record/session-agent.js").then((m) => m.sessionAgentSection(id, me)).catch(() => "");
+  const agentMd = handled ? "" : await import("../v6/record/session-agent.js").then((m) => m.sessionAgentSection(id, me)).catch(() => "");
   const body = section ? `${content}\n\n${section}` : content;
   return { ...base, name: project.name, content: agentMd ? `${agentMd}\n\n---\n\n${body}` : body };
 }

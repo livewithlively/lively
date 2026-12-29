@@ -264,7 +264,7 @@ export async function mintSessionHookToken(memberId: string, boxId: string): Pro
   const dangerous = DANGEROUS_SCOPES as ReadonlySet<string>;
   const scopes = effectiveScopes(member).filter((s) => isScope(s) && !dangerous.has(s));   // 세션 최소권한(admin/runtime 제외)
   const { token } = await mintToken(
-    { userId: memberId, memberId, scopes, label: `${SESSION_TOKEN_LABEL}${boxId}` },
+    { userId: memberId, memberId, scopes, sessionCredential: { sessionId: boxId, purpose: "hook" }, label: `${SESSION_TOKEN_LABEL}${boxId}` },
     "createSession", "terminal-sessions",
   );
   return token;
@@ -296,7 +296,7 @@ export async function mintSessionMcpToken(memberId: string, boxId: string): Prom
   // #2174 — 추종으로 굽는다. 이 토큰은 세션 수명 내내 살아 있어서, 그 사이 멤버 권한이 바뀌면 세션만 옛 권한에
   //  묶인다(세션을 껐다 켜야 반영되는 건 사람이 알 길이 없다). 추종이면 다음 호출부터 바로 맞는다.
   const { token } = await mintToken(
-    { userId: memberId, memberId, scopes, label: `${SESSION_MCP_TOKEN_LABEL}${boxId}`, followMemberScopes: true },
+    { userId: memberId, memberId, scopes, sessionCredential: { sessionId: boxId, purpose: "mcp" }, label: `${SESSION_MCP_TOKEN_LABEL}${boxId}`, followMemberScopes: true },
     "createSession", "terminal-sessions",
   );
   return token;

@@ -194,7 +194,7 @@ async function snapshot() {
       if (sent) {
         //  실행 인자는 통째로 견준다. 빼는 것은 이 시험을 돌린 자리에 달린 값(위탁 번호 · 주소 · 워크스페이스)뿐이다.
         const { taskId, gatewayUrl, tenantSlug, prompt: typedPrompt, ...rest } = sent;
-        launch = { launch: { ...filled(rest), same_prompt: typedPrompt === prompt } };
+        launch = { launch: { ...filled(rest), same_prompt: typedPrompt === expectedPrompt(prompt) } };
       }
       return { task: label(id), marker, ...filled(row), status, node, ...launch, prompt: lines(masked(prompt)) };
     }),
@@ -216,6 +216,12 @@ async function snapshot() {
 }
 /** 업무를 담당 에이전트에게 잇는다(둘째 바퀴에서만). 증류가 달라져 되돌렸거나 담당이 빈 업무가 남았으면 던진다. */
 let withAgent = false, handed = 0;
+let freshGuide = false;
+// 기존 두 바퀴는 한 글자도 바뀌면 실패한다. 새 웍스는 공통·증류 안내만 앞에 한 번 붙는다.
+const expectedPrompt = prompt => !freshGuide ? prompt : [
+  "## 공통 안내\n필요한 맥락을 먼저 확인하고 맡은 일을 검증까지 마친다. 확인한 사실과 판단을 구분하고 근거를 남긴다.",
+  "## 이번 실행 안내\n원문과 출처를 보존하고, 원문을 볼 수 있는 범위를 지킨다.",prompt,
+].join("\n\n");
 async function handOver() {
   if (!withAgent) return;
   await emitToApps("workspace.upkeep", null);
@@ -229,7 +235,13 @@ async function handOver() {
 /** 정기 작업 하나를 지금 돌리고 그 결과를 뜬다. */
 async function run(id, input = {}) {
   await handOver();
-  const r = await cronRunNow.handler({ id, ...input }, { userId: OWNER }, {});
+  const [job] = await sql("SELECT params FROM org_cron WHERE id=$1",[id]);
+  const caller = job?.params?.requester?.trim() || OWNER;
+  if (caller !== OWNER) {
+    const denied = await cronRunNow.handler({id,...input},{userId:OWNER},{}).then(()=>0,e=>e.status);
+    if (denied !== 403) throw Error("다른 계정의 예약을 실행할 수 있었다.");
+  }
+  const r = await cronRunNow.handler({ id, ...input }, { userId: caller }, {});
   const snap = await snapshot();   // 위탁 번호를 먼저 매긴다 — 요약의 task_id 가 같은 번호를 쓴다
   return { job: id, ...input, status: r.status, summary: stable(r.summary), ...snap };
 }
@@ -252,7 +264,7 @@ async function sandboxed() {
     const { "prompt.txt": prompt, "mcp.json": mcp, ...rest } = files;
     out.push({
       marker: row.requester_session, ...header, same_task: String(task_id) === id && env.LIVELY_TASK_ID === id, env_names: Object.keys(env).sort(), creds: sent.creds.map((c) => c.name),
-      same_prompt: prompt === row.prompt, ...(mcp ? { "mcp.json": JSON.parse(mcp) } : {}), ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, lines(v)])),
+      same_prompt: prompt === expectedPrompt(row.prompt), ...(mcp ? { "mcp.json": JSON.parse(mcp) } : {}), ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, lines(v)])),
     });
   }
   return out;
@@ -780,16 +792,21 @@ S["부르는 자리 · 도구와 REST 주소"] = async () => {
 // ── 돌리기 ──
 let failed = 0;
 const ONCE = new Set(["부르는 자리 · 파일을 올릴 때와 처음 설정을 마칠 때"]);   // 첫 업로드의 증류기 초안은 게이트웨이가 뜬 뒤 한 번만 만든다 — 둘째 바퀴에는 생기지 않는다
-const rounds = [{ name: "", actual: {}, threw: new Set() }, { name: " · 담당을 채운 채", actual: {}, threw: new Set() }];
+const rounds = [{ name: "", actual: {}, threw: new Set() }, { name: " · 담당을 채운 채", actual: {}, threw: new Set() }, { name:" · 새 웍스 안내", actual:{}, threw:new Set() }];
 try {
   for (const m of [OWNER, JOBR, LANER, WSR, LONE]) await sql(`INSERT INTO org_member(id, email, display_name, state) VALUES($1,$2,$1,'active')`, [m, `${m}@parity.test`]);
+  await sql("INSERT INTO org_managed_session(id,account,session_id) VALUES($1,$2,$1)", [PINNED,OWNER]);
   for (const m of [OWNER, JOBR, LANER, WSR]) await connectNode(m);
   await until("가짜 노드가 붙음", async () => schedulableRemotes().length === 4 && (await sql(`SELECT 1 FROM org_node WHERE agent_harnesses IS NOT NULL`)).length === 4);
   for (const round of WRITE ? rounds.slice(0, 1) : rounds) {
-    if (round !== rounds[0]) {
+    freshGuide = round === rounds[2];
+    await sql("UPDATE org_runtime_config SET use_run_guide=$1 WHERE id=1",[freshGuide]);
+    if (round === rounds[1]) {
       withAgent = true;
       await sql(`INSERT INTO org_member(id, email, display_name, kind, state, scopes) VALUES('t-admin','t-admin@parity.test','t-admin','human','active','["admin"]')`);   // 에이전트의 책임자
       await setAgentRecordEnabled(true, "t-admin", "parity");
+      const init = cap((await loadBuiltinServers()).flatMap(({server})=>server.tools ?? []), "org_distill_agent_set");
+      await init.handler({initial_setup:true},{userId:"t-admin",tokenSource:"session",scopes:["admin"]},{source:"web",actor:"t-admin"});
     }
     for (const [name, scenario] of Object.entries(S)) {
       if (withAgent && ONCE.has(name)) continue;

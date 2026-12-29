@@ -372,7 +372,13 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const livId = Number((await sql(W1, `SELECT id FROM agent WHERE key='liv'`))[0].id);
   await inW(W1, () => setPersonalUse(livId, "u1", false));
   const revoked = await rest(dmTok, "GET", "/api/ui/knowledge/doc-u1"), dmRe = await open({ run: dm.id, audience: D1, conv: "d2" });
-  chk("★ T2 동의를 거두면 다음 호출부터 거절 · 이어 하면 에이전트 신원으로 내려간다", revoked.status === 403 && revoked.json?.code === "consent_revoked" && dmRe.r.policy.identity.kind === "agent", [revoked, dmRe.r.policy?.identity]);
+  const dmNext = await open({audience:D1, conv:"d2-again"});
+  const [previousDM] = await sql(W1, "SELECT identity_kind, identity_member FROM agent_run_policy WHERE run_id=$1",[dm.id]);
+  chk("★ T2 동의를 거두면 호출과 같은 실행의 재개 모두 거절하고 이전 신원을 보존한다", revoked.status === 403 &&
+    revoked.json?.code === "consent_revoked" && !dmRe.r.ok && dmRe.r.code === "policy_denied" &&
+    previousDM.identity_kind === "member" && previousDM.identity_member === "u1", [revoked,dmRe.r,previousDM]);
+  chk("★ T2 새 대화는 에이전트 신원으로 내려가 이전 개인 자료에 접근하지 못한다", dmNext.r.policy?.identity.kind === "agent" &&
+    (await reads(await token(dmNext.id),"doc-u1")) === null, dmNext.r.policy?.identity);
   const BOSS = { ...U1, externalId: "U0000099", memberId: "boss" }, DB1 = { scope: "person", placeKey: "slack:dm:D0000099", memberId: "boss", hasExternal: false };
   await inW(W1, () => setPersonalUse(livId, "boss", true));
   const bossDm = await open({ actor: BOSS, audience: DB1, conv: "d9" }), bossId = await inW(W1, async () => verifyDbToken(await token(bossDm.id)));

@@ -274,6 +274,30 @@ try {
   await seedSession(TA, O1, "pgt-alice");
   await seedSession(TB, O5, "pgt-bob");
   chk("O1 세션 행이 있으면 그 주인", (await SA.sessionOwnerStrict(O1)) === "pgt-alice");
+  // 공통 속성은 앱을 시작하지 않고 같은 판·신원 경계에서 읽는다.
+  const { appPropertiesCapability } = await import(`${D}/capabilities/app-properties.js`);
+  const props = appPropertiesCapability(() => new Map());
+  const propsUser = { userId: "pgt-alice", scopes: [] };
+  const readProps = (id, more = {}) => props.handler({ kind: "installed", id, ...more }, propsUser);
+  await seedOrgApp(TA, "prop-closed", { status: "disabled", enabled: false });
+  await seedOrgApp(TA, "prop-hidden", { visibility: "me", owner: "pgt-bob" });
+  await seedOrgApp(TB, "prop-other");
+  await seedApp(TA, O1, "prop-closed", "pgt-alice", T0);
+  const propsQuery = { id: "prop-closed", kind: "installed", session_id: O1 };
+  const parsed = props.expose.rest[0].parse({ query: propsQuery });
+  const shown = await props.handler(parsed, propsUser);
+  chk("속성 조회는 사용을 멈춘 앱도 보여 주고 서버를 시작하지 않는다", props.expose.mcp && shown.status === "disabled" && shown.running === false
+    && shown.session_id === O1 && !(await getApp("prop-closed")).enabled);
+  chk("다른 웍스나 개인 앱은 조회 목록과 상세에서 모두 제외한다", !!(await errOf(readProps("prop-hidden"))) &&
+    !!(await errOf(readProps("prop-other"))) && !(await props.handler({}, propsUser)).apps.some(a => ["prop-hidden","prop-other"].includes(a.id)));
+  chk("호출자의 세션 접근, 입력 형식과 앱 신원을 함께 확인한다",
+    !!(await errOf(props.handler(propsQuery, { ...propsUser, userId: "pgt-bob" }))) &&
+    !!(await errOf(props.handler(propsQuery, { ...propsUser, appId: "unrelated" }))) &&
+    !!(await errOf(props.handler({ ...propsQuery, unknown: true }, propsUser))));
+  await seedOrgApp(TA, "prop-draft", { owner: "pgt-bob" });
+  await dbc.query("UPDATE org_app SET published_version_no=4, draft_by='pgt-bob', current_version_no=5, content_hash='new' WHERE tenant_id=$1 AND id='prop-draft'", [TA]);
+  chk("공개 판이 사라져도 초안으로 대체하지 않는다", !!(await errOf(readProps("prop-draft"))));
+
   chk("O2 행이 없으면 tmux 의 @box_owner", (await SA.sessionOwnerStrict(TMUX_SID)) === "pgt-tmux-owner");
   chk("O3 행도 tmux 표식도 없으면 null", (await SA.sessionOwnerStrict("box-pgt-none-00001103")) === null);
   chk("O5 B 에만 있는 세션 행의 주인을 A 에서 주지 않는다", (await SA.sessionOwnerStrict(O5)) === null && (await inB(() => SA.sessionOwnerStrict(O5))) === "pgt-bob");

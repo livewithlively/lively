@@ -35,15 +35,18 @@ async function freshFeedback(a: Row): Promise<Array<{ id: number; author: string
   return rows.filter((f) => ok.get(f.author_member)).map((f) => ({ id: Number(f.id), author: f.author, at: kstDay(new Date(f.created_at)), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member }));
 }
 
-export async function workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null; asked?: boolean }): Promise<WorkBriefResult> {
+export async function workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null; asked?: boolean; signalId?: string }): Promise<WorkBriefResult> {
   if (!(await agentRecordEnabled())) return { ok: false, code: "off", message: "이 워크스페이스에는 에이전트가 켜져 있지 않습니다" };
   const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [i.agentKey])).rows[0] as Row | undefined;
   if (!a) return { ok: false, code: "policy_denied", message: `에이전트 '${i.agentKey}' 가 없습니다` };
   if (!RUNS_IN.has(String(a.stage))) { const name = plainText(a.name, 120); return { ok: false, code: "policy_denied", message: `«${name}»${josa(name, "은", "는")} 지금 ${a.stage === "paused" ? "멈춰" : "물러나"} 있습니다` }; }
   const routines = Array.isArray(a.routines) ? (a.routines as Routine[]) : [], r = i.routine === null ? null : routines.find((x) => x.key === i.routine) ?? null;
   if (i.routine !== null && !r) return { ok: false, code: "bad_input", message: `에이전트 '${i.agentKey}' 에 리듬 '${i.routine}' 이(가) 없습니다. 있는 리듬: ${routines.map((x) => x.key).join(", ") || "(없음)"}` };
+  if (r?.enabled === false && i.trigger !== "manual") return { ok: false, code: "policy_denied", message: "사용을 중지한 업무입니다." };
   const byWords = !r && i.trigger === "manual" && i.asked === true, task = r ? r.task_md.trim() : byWords ? ASKED : NO_ROUTINE[i.trigger];
-  const fb = feedbackSection(await freshFeedback(a), BRIEF_MAX - task.length);
+  const condition = i.signalId
+    ? await (await import("../../agent-runtime/event-queue.js")).signalOptions(i.signalId,i.agentKey,i.routine) : undefined;
+  const fb = feedbackSection(r?.execution?.feedback === false || condition?.feedback === false ? [] : await freshFeedback(a), BRIEF_MAX - task.length);
   return { ok: true, brief: { title: r ? r.title : i.trigger === "manual" && !byWords ? "지금 깨움" : "요청", text: fb.text ? `${task}\n\n${fb.text}` : task, timeoutMin: typeof r?.timeout_min === "number" ? r.timeout_min : null, feedbackIds: fb.ids } };
 }
 

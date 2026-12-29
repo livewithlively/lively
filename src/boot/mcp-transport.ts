@@ -13,6 +13,7 @@ import type { LivelyUser } from "../context.js";
 import { sessionedEnabled, newSessionId, getSession, putSession, dropSession } from "../mcp-sessions.js";
 import { logger } from "../log.js";
 import { gatedOffToolNames, withToolsOff } from "../mcp/mcp-surface.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
 import { useCurrentNames } from "../mcp/tool-names.js";
 import { forbiddenToolsFor } from "../org/store/harness-rules.js";
 import { APP_ONLY_TOOLS, RUN_ONLY_TOOLS } from "../agent-runtime/contract.js";
@@ -96,7 +97,17 @@ export function registerMcpTransport(app: express.Express, auth: express.Request
           sessionIdGenerator: newSessionId,
           onsessioninitialized: (id: string) => putSession(id, { transport, server }),
         });
-        transport.onclose = () => { if (transport.sessionId) { dropSession(transport.sessionId); server.close(); } };
+        // 같은 연결을 쓸 때는 서버가 처음 등록한 도구 목록을 재사용한다. 현재 꺼진 도구만 뺀다.
+        const send = transport.send.bind(transport);
+        transport.send = async (message, options) => {
+          if ("result" in message && Array.isArray(message.result.tools)) {
+            const tools = await optionalAppGate.visibleTools(message.result.tools);
+            return send({ ...message, result: { ...message.result, tools } }, options);
+          }
+          return send(message, options);
+        };
+        // SDK가 이 콜백 뒤에 프로토콜을 정리한다. 여기서 server.close()를 부르면 같은 전송을 다시 닫는다.
+        transport.onclose = () => { if (transport.sessionId) dropSession(transport.sessionId); };
         await server.connect(transport);
         await transport.handleRequest(req, res, req.body);
       } catch (err) {

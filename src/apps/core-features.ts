@@ -53,7 +53,7 @@ import {
 import { getTeam, memberTeams } from "../v6/team-store.js";
 import { canSeeProjectRowVis, projectVisFor, projectVisPredicate, PUBLIC_VIEWER } from "../v6/visibility.js";
 import { lintWriting } from "../v6/writing-lint.js";
-import { setVaultEnabled, vaultEnabled } from "../vault/enabled.js";
+import { setVaultEnabled, vaultAvailable } from "../vault/enabled.js";
 import { hostAllowed, normalizeHost } from "./app-credential/plan.js";
 import { notifyAdmins } from "./notify.js";
 
@@ -107,7 +107,9 @@ export const coreFeatures = {
   /** 앱의 이름으로 관리자 모두에게 알린다. 매니페스트에 알림 권한(permissions.notifications)을 선언해야 나간다. */
   notifyAdmins,
   /** 앱의 일을 맡을 에이전트. agentRecordEnabled 는 이 워크스페이스가 에이전트 기능을 쓰나(Safe 는 읽지 못하면 아니라고 답한다). */
-  agents: { agentRecordEnabled, agentRecordEnabledSafe, ensureAppAgent },
+  agents: { agentRecordEnabled, agentRecordEnabledSafe, ensureAppAgent,
+    isHumanSurface: async (...args: Parameters<typeof import("../capabilities/record-identity.js").isHumanSurface>) =>
+      (await import("../capabilities/record-identity.js")).isHumanSurface(...args) },
   /** 서버 관리자가 받는 경보. 사람이 봐야 하는 어긋남에만 쓴다. */
   sendBoxAlert,
   /** 워크스페이스 API 키로 모델을 바로 부른다. */
@@ -156,7 +158,7 @@ export const coreFeatures = {
   /** 이 워크스페이스가 애자일을 쓰나. 스위치는 코어 설정 표에 있고 시더와 내 정보도 읽는다. */
   agileEnabled,
   /** 암호 관리의 워크스페이스 스위치. 코어 설정 표에 있고 시더와 내 정보도 읽는다. */
-  vaultSwitch: { on: vaultEnabled, set: setVaultEnabled },
+  vaultSwitch: { on: vaultAvailable, set: setVaultEnabled },
   /** 기본 앱 하나를 지금 깐다 — 스위치를 켠 자리에서. 부팅의 시딩은 꺼진 워크스페이스를 건너뛴다. */
   installBuiltin: async (id: string): Promise<"installed" | "unchanged" | "failed"> => {
     const { seedBuiltinApps } = await import("./seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다

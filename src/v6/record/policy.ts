@@ -20,16 +20,21 @@ import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type K
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";
-import { ACCESS_TOOL, actorKey, isPersonalCapability, josa, plainText, provenMember, toolsOfCapability, unattended } from "./access-spec.js";
+import { ACCESS_TOOL, ALWAYS_TOOLS, actorKey, isPersonalCapability, josa, plainText, provenMember, toolsOfCapability, unattended } from "./access-spec.js";
+import { applyWorkSettings, carryChosen, selectedTools, type WorkScope } from "../../agent-runtime/work-settings.js";
+import type { Routine } from "./agent-spec.js";
 import { askConfirm, authorize, decide, endRunAccess, liveGrantById } from "./access.js";
 import { appMayCall, effectiveRequesters, externalMayRequest, likesMember, personMayRequest, RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 import { AgentIdentityNotReady, ensureAgentMember } from "./agent-member.js";
-import { ceilingOf } from "./ceiling.js";
+import { ceilingOf, readOnlyTools } from "./ceiling.js";
 import { CONFIRM_ONLY, type ConfirmCard } from "./confirm-tools.js";
 import { chosenTexts, ensureDefaultAgent, readDefaultAgent } from "./default-agent.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
 import { askerOf } from "./member-tools.js";
 import { composeInstructions } from "./run-instructions.js";
+import { readGuide } from "../../agent-runtime/guide-store.js";
+import { defaultGuide, guideFor, type Purpose } from "../../agent-runtime/guidance.js";
+import { admittedWork } from "../../agent-runtime/admission.js";
 import { runAssetsOf, runSkillsOf, withoutDefaultHooks } from "./run-assets.js";
 import { kitOf } from "./run-kit.js";
 import { runChoiceOf, setupOf } from "./run-setup.js";
@@ -125,6 +130,10 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   if (!RUNS_IN.has(String(agent.stage))) { const name = plainText(agent.name, 120); return no("policy_denied", `«${name}»${josa(name, "은", "는")} 지금 멈춰 있습니다`); }
   const diff = run ? changed(run, i, agent) : null;
   if (diff) return no("policy_denied", `${diff}. 새로 부탁해 주세요`);
+  if (run && run.requester.signalId !== i.requester.signalId) return no("policy_denied", "실행을 요청한 사건이 바뀌었습니다.");
+  if (i.requester.signalId && !await (await import("../../agent-runtime/event-queue.js")).validSignal(i.requester.signalId, String(agent.key))) {
+    return no("not_allowed", "호출 규칙이나 업무, 앱의 권한이 바뀌었습니다.");
+  }
   const refusal = await mayAsk(agent, i.requester);
   if (refusal) return no("not_allowed", refusal);
   //  «개인» 은 여기서 다시 센다 — 부르는 쪽이 개인이라 했어도 본인 확인 · 혼자 보는 자리가 아니면 받지 않는다. 거꾸로(개인으로 볼 수 있는데 공유로 부름)는 더 좁은 것이라 그대로 둔다.
@@ -138,11 +147,46 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const requesterMember = me !== null && (await livePerson(me)) ? me : null;
   const facts = { runId: i.runId, conversationId: i.conversationId ?? null, agentId: Number(agent.id), requesterKey, identity, requesterMember, requester: i.requester, audience: i.audience };
   const [{ tools, confirm, borrows }, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
-  const key = String(agent.key), likePeople = await likesPeople(agent, i.requester, i.audience), assets = await runAssetsOf(key, personal ? me : null, likePeople);
+  const key = String(agent.key), likePeople = await likesPeople(agent, i.requester, i.audience);
+  const duty = i.dutyId ? ((agent.routines ?? []) as Routine[]).find(r => r.key === i.dutyId) : null;
+  if (i.dutyId && (!duty || (!duty.enabled && i.requester.trigger !== "manual"))) {
+    return no("not_allowed", "맡았던 업무가 중지되었거나 보관되었습니다.");
+  }
+  const condition = i.requester.signalId
+    ? await (await import("../../agent-runtime/event-queue.js")).signalOptions(i.requester.signalId,key,i.dutyId ?? null) : undefined;
   //  맡긴 사람이 지금도 활성인지 · 맡길 수 있는지는 위(mayAsk)에서 봤다.
-  const setup = setupOf({ agentKey: key, requester: i.requester, audience: i.audience, byMember: typeof askerOf(i.requester, key) === "object", identity: identity.kind, holdsPrivate: borrows || !!run?.privateOwner, choice: runChoiceOf(agent.run_setup) });
+  const inherited = setupOf({ agentKey: key, requester: i.requester, audience: i.audience, byMember: typeof askerOf(i.requester, key) === "object", identity: identity.kind, holdsPrivate: borrows || !!run?.privateOwner, choice: runChoiceOf(agent.run_setup) });
+  const work = applyWorkSettings(inherited, i.dutyId ?? null, duty?.execution, duty?.timeout_min, condition);
+  const { setup, scope } = work;
+  const assets = carryChosen(await runAssetsOf(key, personal ? me : null, likePeople), scope);
   const { runOpenings } = await import("../../org/delivery/publish.js");
-  const openings = await runOpenings(assets.filter((a) => a.kind === "opening"), identity.memberId, likePeople);
+  const [guide, authored] = await Promise.all([
+    amongMembers(key, i.requester, i.audience) ? readGuide() : defaultGuide(true),
+    runOpenings(assets.filter((a) => a.kind === "opening"), identity.memberId, likePeople),
+  ]);
+  const selected = selectedTools(tools, scope, ALWAYS_TOOLS);
+  const allowedTools = (scope.readOnly ? await readOnlyTools(selected) : selected).sort();
+  const decision = admittedWork({
+    i, workspaceId: currentWorkspaceId(), key, agentMember, identity, guide, setup,
+    tools: allowedTools, revision: guide.revision, previous: run ?? undefined,
+    overrides: {
+      duty: { ...(duty?.timeout_min ? { timeoutSec: duty.timeout_min * 60 } : {}),
+        ...(duty?.execution?.model ? { model:duty.execution.model } : {}),
+        ...(duty?.execution?.effort ? { effort:duty.execution.effort } : {}) },
+      trigger: { ...(condition?.timeoutSec ? { timeoutSec:condition.timeoutSec } : {}),
+        ...(work.effective.values.purpose ? { purpose: work.effective.values.purpose } : {}) },
+    },
+  });
+  if (!decision.ok) return no("policy_denied", decision.code === "new_session"
+    ? "실행 신원이나 대화의 공개 범위가 바뀌었습니다. 새 대화에서 부탁해 주세요."
+    : "이 요청에 적용할 실행 설정을 확인하지 못했습니다.");
+  const { plan } = decision;
+  const v = work.effective.values;
+  const details = [
+    ...(Array.isArray(v.goals) ? v.goals : []), v.completion, v.response,
+  ].filter((x): x is string => typeof x === "string" && !!x.trim()).join("\n");
+  const openings = guideFor(guide, plan.settings.values.purpose as Purpose,
+    details ? [...authored, { id: "업무 완료 기준과 답변 방식", body: details }] : authored);
   const say = (extra: string, texts = openings): string => composeInstructions({
     agent: { key, name: String(agent!.name), stage: String(agent!.stage), charter_md: agent!.charter_md ?? null, instructions_md: agent!.instructions_md ?? null },
     sponsorName: sponsorName || String(agent!.sponsor_member), mode: i.mode, identity: identity.kind, requester: i.requester, requesterName: requesterName || i.requester.actor.displayName || "",
@@ -151,11 +195,12 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const room = RUN_INSTRUCTIONS_MAX - say("", []).length - 2;   // 시작 문구는 제 자리를 따로 쓴다
   const extra = room > 400 ? await agentMemorySkillsMd(key, identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(key, null, setup.builtin, assets)).map((s) => s.id)) }) : "";
   const instructions = say(extra);
-  const list = [...tools].sort();
+  const list = plan.settings.values.tools as string[];
   const pub = assets.map(({ kind, id, version }) => ({ kind, id, version }));
-  const version = sha({ agent: agent.id, identity, instructions, tools: list, assets: pub, mode: i.mode, setup }).slice(0, 24);
-  const saved = await saveRun({ ...facts, mode: i.mode, requester: i.requester, audience: i.audience, version });
-  if (!saved) return no("no_such_run", "이미 끝난 실행입니다");   // 세는 사이에 닫혔다
+  const version = sha({ agent: agent.id, identity, instructions, tools: list, assets: pub, mode: i.mode, setup,
+    source: plan.source, duty: plan.dutyId, guide: plan.revision, scope }).slice(0, 24);
+  const saved = await saveRun({ ...facts, execution:scope, mode: i.mode, requester: i.requester, audience: i.audience, version });
+  if (!saved) return no("no_such_run", "실행이 끝났거나 실행 범위가 바뀌었습니다. 새로 부탁해 주세요.");
   return { ok: true, policy: {
     agent: { key, name: String(agent.name), memberId: agentMember, sponsor: String(agent.sponsor_member) },
     identity, version, instructions, assets: pub, tools: list, output: saved.output, setup,
@@ -174,11 +219,12 @@ export async function mintRunToken(i: Parameters<PolicyPort["mintRunToken"]>[0])
   if (i.grantId !== undefined) {
     const g = await liveGrantById(i.grantId, run);
     if (!g?.lender || (g.kind !== "data" && g.kind !== "personal")) throw new Error("살아 있는 허용이 아니라 토큰을 굽지 않습니다");
-    member = g.lender; ceiling = [...toolsOfCapability(g.capability)];
+    member = g.lender; ceiling = selectedTools(toolsOfCapability(g.capability),run.execution ?? {},ALWAYS_TOOLS);
   } else {
     if (run.identity.kind === "member" && !(await hasPersonalUse(run.agentId, member))) throw new Error("본인이 개인 권한 사용을 거둬 토큰을 굽지 않습니다");
-    ceiling = [...(await ceilingOf(agent, run)).tools];
+    ceiling = selectedTools((await ceilingOf(agent, run)).tools, run.execution ?? {}, ALWAYS_TOOLS);
   }
+  if (run.execution?.readOnly) ceiling = await readOnlyTools(ceiling);
   const m = await getMember(member);
   if (!m || m.state !== "active") throw new Error("실행의 신원이 활성이 아니라 토큰을 굽지 않습니다");
   const ttl = Math.min(TOKEN_TTL_MAX, Math.max(60, Math.floor(Number(i.ttlSec) || 0)));
@@ -253,14 +299,17 @@ export async function requestConfirm(run: RunRow, me: string, tool: string, key:
 }
 
 /** 깔 것을 물은 실행 — 토큰처럼 열린 실행에만 준다. computer 는 구간을 띄울 때의 정책(resolve)과 같은 판정이다. */
-async function kitRun(runId: string): Promise<{ key: string; member: string | null; computer: boolean; likePeople: boolean }> {
+async function kitRun(runId: string): Promise<{ key: string; member: string | null; computer: boolean; likePeople: boolean; scope: WorkScope }> {
   const run = await loadRun(runId), agent = run && !run.closed ? await agentById(run.agentId) : null;
   if (!run || !agent) throw new Error("열린 실행이 아니라 스킬 · 훅을 싣지 않습니다");
   const key = String(agent.key), { builtin } = setupOf({ agentKey: key, requester: run.requester, audience: run.audience, byMember: typeof askerOf(run.requester, key) === "object", identity: run.identity.kind, holdsPrivate: false, choice: runChoiceOf(null) });
-  return { key, member: run.identity.kind === "member" ? run.identity.memberId : null, computer: builtin, likePeople: await likesPeople(agent, run.requester, run.audience) };
+  return { key, member: run.identity.kind === "member" ? run.identity.memberId : null, computer: builtin && !run.execution?.readOnly, scope: run.execution ?? {}, likePeople: await likesPeople(agent, run.requester, run.audience) };
 }
 /** 실을 자산 — 훅을 부르지 못하는 AI 도구면 기본값으로 온 훅을 뺀다. 스킬과 훅이 같은 것을 본다. */
-const kitAssets = async ({ key, member, likePeople }: Awaited<ReturnType<typeof kitRun>>, can?: KitAbility): Promise<ReturnType<typeof withoutDefaultHooks>> => { const all = await runAssetsOf(key, member, likePeople); return can?.hooks === false ? withoutDefaultHooks(all) : { assets: all, left: [] }; };
+const kitAssets = async ({ key, member, likePeople, scope }: Awaited<ReturnType<typeof kitRun>>, can?: KitAbility): Promise<ReturnType<typeof withoutDefaultHooks>> => {
+  const all = carryChosen(await runAssetsOf(key, member, likePeople), scope);
+  return can?.hooks === false ? withoutDefaultHooks(all) : { assets: all, left: [] };
+};
 /** 그 실행의 신원에 배정된 스킬. */
 export async function runSkills(runId: string, can?: KitAbility): Promise<RunSkill[]> { const run = await kitRun(runId); return runSkillsOf(run.key, run.member, run.computer, (await kitAssets(run, can)).assets); }
 /** 컴퓨터를 쓰는 실행에 더 까는 서브에이전트 · 커맨드 · 훅. */

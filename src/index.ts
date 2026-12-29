@@ -28,7 +28,9 @@ import { tenantContextMiddleware } from "./org/tenant-middleware.js";
 import { outboxRequestSweepMiddleware } from "./sessions/outbox-request-sweep.js";
 import { lookupWorkspace, workspaceForSession } from "./org/tenancy/registry.js";
 import { setToolCandidates } from "./mcp/mcp-surface.js";
-import { finishConsent, abandonConsent, describeMicrosoftConsentError, withConsentWorkspace, MICROSOFT_ADMIN_STATE } from "./org/credentials/oauth-broker.js";
+import { finishConsent, abandonConsent, describeMicrosoftConsentError, MICROSOFT_ADMIN_STATE } from "./org/credentials/oauth-broker.js";
+import { withBrowserConsent } from "./auth/browser-consent.js";
+import { HttpError } from "./http-error.js";
 import { parseInstallCallback } from "./org/credentials/github-app.js";
 import { buildInstallBundle } from "./org/delivery/publish.js";
 import { domainmapWebhookRouter } from "./domainmap/webhook.js";
@@ -158,6 +160,10 @@ console.log(`[boot] ${installTenantBinding()}`);
   };
   registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberHasSessionSecrets: hasSessionSecrets, memberAiConnectorsPolicy, assertCloudCompute,
     mintAppToken, materializeAppAssets: materializeAppAssets as never,
+    sessionAssets: {
+      resume: async (id, owner, harness, targetId) => (await import("./agent-runtime/session-assets.js")).resumeSessionAssets(id, owner, harness, targetId),
+      end: async (id, runId) => (await import("./agent-runtime/session-assets.js")).endSessionAssets(id, runId),
+    },
     harnessSeat: { ensure: ensureHarnessSeat, drop: dropProbeSeat },
     outboxHost: { pick: sessionHostTargetFor, rpc: nodeRpc, defersHere: gatewayDefersHere },
     assertSessionCwdVisible: (user, rootKey, subpath) => assertSessionCwdVisibleTo(viewerOf(user), rootKey, subpath),
@@ -342,7 +348,7 @@ app.get("/install", bearerWithResourceMetadata(verifier, "deny"), async (_req, r
 });
 
 // OAuth 콜백(#746 T2) — 인가서버가 code+state 로 리다이렉트하는 착지점. 브라우저-facing 이라 bearer 인증 밖:
-//  보안은 서명된 state(HMAC·만료·멤버 귀속)가 담보한다 — 위조 불가 → 타인 vault 에 토큰 주입 불가. finishConsent 가 검증·교환·저장.
+//  연결을 시작한 워크스페이스에서 현재 브라우저의 로그인과 서명된 신청자를 대조한 뒤 교환·저장한다.
 //  #2232 — 성공 페이지는 **원래 탭이 곧바로 알게** 신호를 쏜다(BroadcastChannel 'lively-connect', 같은 출처의 온보딩·외부 앱 연결
 //   화면이 듣는다). 이 창은 [허용]을 누르느라 열린 새 탭이라 «이제 뭘 하지?» 가 되기 쉽다 — 돌아가라고 글로 말한다.
 const escHtml = (s: string): string => String(s).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c] as string));
@@ -360,19 +366,22 @@ app.get("/oauth/callback", async (req, res) => {
   if (q.error) {
     //  Microsoft 연결이면 «관리자 허용이 먼저»인지 가려 **다음 한 걸음**(관리자에게 보낼 링크)을 함께 준다.
     const st = String(q.state ?? "");
-    const ms = q.state ? await withConsentWorkspace(st, () => describeMicrosoftConsentError(st, q.error, q.error_description)).catch(() => null) : null;
-    if (q.state) await withConsentWorkspace(st, () => abandonConsent(st)).catch(() => { /* best-effort 정리 */ }); // 거부 시 임시 PKCE verifier 정리(리뷰 #1)
+    const ms = q.state ? await withBrowserConsent(st, req.headers, async () => {
+      const reason = await describeMicrosoftConsentError(st, q.error, q.error_description).catch(() => null);
+      await abandonConsent(st).catch(() => { /* 거부 시 임시 PKCE 정보를 정리한다. */ });
+      return reason;
+    }).catch(() => null) : null;
     if (ms) return res.status(400).send(oauthPage(ms.text, false, ms.adminLink ? { label: "회사 관리자에게 보낼 «조직 전체 허용» 링크", href: ms.adminLink } : null));
     return res.status(400).send(oauthPage(`인증이 거부되었습니다: ${q.error}`));
   }
   if (!q.code || !q.state) return res.status(400).send(oauthPage("code 또는 state 가 없습니다."));
   try {
     //  GitHub App 은 설치 직후 installation_id 를 함께 보낸다(#1881 G5) — 숫자만 통과시킨다(그 값이 API 경로에 들어간다).
-    //  콜백 요청엔 워크스페이스 신호가 없다 — 서버·프로필이 있는 워크스페이스 문맥은 state 로 연다(withConsentWorkspace).
-    const r = await withConsentWorkspace(String(q.state), () => finishConsent(String(q.state), String(q.code), undefined,
+    const r = await withBrowserConsent(String(q.state), req.headers, () => finishConsent(String(q.state), String(q.code), undefined,
       { installationId: parseInstallCallback(q).installationId }));
     res.send(oauthPage(`연결이 완료되었습니다 — ${r.serverName}. 이 창을 닫아도 됩니다.`, true));
   } catch (err) {
+    if (err instanceof HttpError) return res.status(err.status).send(oauthPage(err.message));
     logger.warn({ err: (err as Error).message }, "oauth 콜백 실패");
     res.status(400).send(oauthPage(`연결에 실패했습니다: ${(err as Error).message}`));
   }

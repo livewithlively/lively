@@ -1,0 +1,172 @@
+// 에이전트의 이벤트 구독·앱 요청 한 건. 시간 예약은 기존 업무의 cron을 계속 사용한다.
+// 새 호출 경로를 만들어도 앱이 에이전트를 부를 수 있는 권한은 절대 추가하지 않는다.
+import { isDeepStrictEqual } from "node:util";
+import { getApp } from "../../org/store/apps.js";
+import { hasPendingDraft } from "../../apps/visibility.js";
+import { asPublished } from "../../apps/app-view.js";
+import { getAppVersionHead } from "../../org/store/apps.js";
+import { resolveDeclarations } from "../../apps/app-contributions.js";
+import { editTrigger, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
+import { appMayCall, effectiveRequesters, type Routine } from "./agent-spec.js";
+import { applyWorkSettings } from "../../agent-runtime/work-settings.js";
+import { PLAIN_SETUP } from "../../agent-runtime/contract.js";
+import { runChoiceOf } from "./run-setup.js";
+import { managedAgent, dutyRevision } from "./self-duty.js";
+import { fail, gate, OWN_SCHEDULE_REVIEWER, propose, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
+
+export async function publishedSource(id: string, q?: Q): Promise<SourceApp | null> {
+  const app = await getApp(id, q?.tx);
+  if (!app || app.visibility !== "all" || !app.enabled || app.status !== "active") return null;
+  if (!hasPendingDraft(app)) return app;
+  const head = await getAppVersionHead(app.id, app.published_version_no!);
+  return head ? asPublished(app, head) : null;
+}
+const requesters = (agent: Row) => effectiveRequesters(agent.requesters, agent.app_id ?? null, "agent-record");
+const active = (agent: Row) => ["learning", "probation", "working"].includes(agent.stage);
+type Entry = TriggerRow & { app_install: string };
+const get = (q: Q, agent: string, key: string): Promise<Entry | null> =>
+  q.one("SELECT * FROM agent_work_trigger WHERE agent_key=$1 AND key=$2", [agent, key]);
+interface Change {
+  key: string;
+  revision: number;
+  spec: TriggerSpec;
+  archived: boolean;
+  app_install: string;
+}
+function inheritedSettings(a: Row, spec: TriggerSpec) {
+  if (!spec.enabled) return null;
+  const duty = ((a.routines ?? []) as Routine[]).find(d => d.key === spec.duty);
+  if (!duty) return fail("not_found", "호출할 업무를 찾지 못했습니다.");
+  return applyWorkSettings({ ...PLAIN_SETUP, ...runChoiceOf(a.run_setup) }, duty.key, duty.execution, duty.timeout_min, spec.execution).effective;
+}
+
+async function validated(q: Q, agent: Row, before: Entry | null, i: Input): Promise<Change> {
+  const key = i.trigger;
+  if (typeof key !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(key)) return fail("invalid", "호출 규칙의 고정 이름을 확인해 주세요.");
+  const revision = before?.revision ?? 0;
+  if (revision !== i.revision) fail("stale", "다른 변경이 먼저 적용되었습니다. 최신 호출 규칙을 확인해 주세요.");
+  let patch: unknown = i.patch;
+  let archived = i.remove === true;
+  if (i.undo !== undefined) {
+    if (!Number.isSafeInteger(i.undo) || i.undo <= 0 || patch !== undefined || i.remove !== undefined) return fail("invalid", "되돌릴 변경 번호만 지정해 주세요.");
+    const old = await q.one(`SELECT payload FROM change_request WHERE id=$1 AND target_id=$2 AND kind='agent_change'
+      AND target_kind='agent' AND status='applied' AND payload->'work_trigger'->>'key'=$3`, [i.undo, agent.id, key]);
+    if (!old || !before || old.payload.work_trigger.revision + 1 !== revision) return fail("stale", "이 호출 규칙의 마지막 변경만 되돌릴 수 있습니다.");
+    patch = old.payload.before?.work_trigger?.spec;
+    archived = !patch || !!old.payload.before.work_trigger.archived;
+  } else if (before?.archived) return fail("bad_state", "보관한 호출 규칙은 마지막 변경을 되돌려 복구해 주세요.");
+  if (archived) {
+    if (!before || (i.undo === undefined && patch !== undefined)) return fail("invalid", "보관할 호출 규칙을 확인해 주세요.");
+    return { key, revision, archived, app_install: before.app_install, spec: { ...before.spec, enabled:false } };
+  }
+  const source = (patch as { app?: unknown } | undefined)?.app ?? before?.spec.app;
+  const allowed = typeof source === "string" && appMayCall(requesters(agent), source);
+  const app = allowed ? await publishedSource(String(source), q) : null;
+  try {
+    const spec = editTrigger(before?.spec ?? null, patch, { app, allowed, duties: agent.routines ?? [] });
+    inheritedSettings(agent,spec);
+    return { key, revision, archived, spec, app_install: app?.installed_at ?? before?.app_install ?? "" };
+  } catch (e) {
+    return fail("invalid", (e as Error).message);
+  }
+}
+
+async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean) {
+  const agent = await managedAgent(q,c,i.agent,!preview);
+  if (!active(agent)) return fail("agent_stopped", "이 에이전트는 지금 일하지 않습니다.");
+  const before = await get(q,agent.key,String(i.trigger ?? ""));
+  const next = await validated(q,agent,before,i);
+  if (before && isDeepStrictEqual(before.spec,next.spec) && before.archived === next.archived && before.app_install === next.app_install) {
+    return { decision: "unchanged", status: "unchanged", revision: before.revision };
+  }
+  const check = c.agent ? await gate(q, agent,"authority",{ change:true }) : null;
+  if (check?.tier === "forbidden") return fail("forbidden", "호출 규칙을 변경할 수 없습니다.");
+  const self = !!c.agent && !!c.self_run && !c.steered_by;
+  let why = check?.right?.tier === "pre_approval" ? "책임자가 사전 승인을 설정했습니다." : null;
+  if (self && (before?.locked || next.spec.enabled)) {
+    const locked = before?.locked || await q.one(`SELECT 1 FROM agent_work_trigger
+      WHERE agent_key=$1 AND locked AND spec->>'app'=$2 AND spec->>'kind'=$3 AND spec->>'name'=$4 AND spec->>'duty'=$5 LIMIT 1`,
+      [agent.key,next.spec.app,next.spec.kind,next.spec.name,next.spec.duty]);
+    if (locked) why = "사람이 중지한 호출입니다.";
+  }
+  const by = c.agent && !why ? self ? OWN_SCHEDULE_REVIEWER : String(agent.sponsor_member) : null;
+  if (preview) return { decision: by || (!c.agent && c.surface === "web" && i.apply) ? "apply" : "review",
+    effective: inheritedSettings(agent,next.spec), reason: why, before: before?.spec ?? null, after: next.archived ? null : next.spec, revision: next.revision };
+  if (typeof i.reason !== "string" || !i.reason.trim()) return fail("reason_required", "호출 규칙을 바꾸는 이유를 적어 주세요.");
+  const response = await propose(q,c,{
+    kind:"agent_change", target_kind:"agent", target_id:agent.id, reason:i.reason, agent, apply:i.apply,
+    payload:{ agent_id:agent.id, work_trigger:next, duty_revision:dutyRevision(agent), ...(i.undo ? { undo:i.undo } : {}) },
+    own_schedule: c.agent ? { by, self, duty: next.spec.duty, why: why ?? "허용된 업무의 호출 규칙을 변경했습니다." } : null,
+  });
+  return { ...response, decision: response.status === "applied" ? "apply" : "review", revision: response.trigger?.revision ?? next.revision };
+}
+
+export async function applyTriggerChange(q: Q, cr: Row, by: string) {
+  const agent = await q.one("SELECT * FROM agent WHERE id=$1 FOR NO KEY UPDATE",[cr.target_id]);
+  if (!agent || !active(agent)) return fail("agent_stopped", "이 에이전트는 지금 일하지 않습니다.");
+  const next: Change = cr.payload.work_trigger;
+  const before = await get(q,agent.key,next.key);
+  if ((before?.revision ?? 0) !== next.revision || dutyRevision(agent) !== cr.payload.duty_revision) return fail("stale", "신청 뒤에 업무나 호출 설정이 바뀌었습니다.");
+  if (next.spec.enabled && !next.archived) {
+    const app = await publishedSource(next.spec.app,q);
+    if (!app || app.installed_at !== next.app_install) return fail("stale", "앱이 중지되었거나 다시 설치되었습니다.");
+    try {
+      editTrigger(null,next.spec,{ app, allowed: appMayCall(requesters(agent),app.id), duties:agent.routines ?? [] });
+      inheritedSettings(agent,next.spec);
+    } catch (e) { return fail("invalid",(e as Error).message); }
+    if (next.spec.kind === "request") {
+      await q.all("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["app-request:" + next.spec.app + ":" + next.spec.name]);
+      if (await q.one(`SELECT 1 FROM agent_work_trigger WHERE NOT archived AND spec->>'enabled'='true'
+        AND spec->>'kind'='request' AND spec->>'app'=$1 AND spec->>'name'=$2
+        AND NOT (agent_key=$3 AND key=$4) LIMIT 1`,[next.spec.app,next.spec.name,agent.key,next.key])) {
+        return fail("exists","이 요청에 이미 담당 업무가 있습니다. 그 규칙을 먼저 중지해 주세요.");
+      }
+    }
+  }
+  const lock = !next.spec.enabled && by !== OWN_SCHEDULE_REVIEWER;
+  const after = await q.one(`INSERT INTO agent_work_trigger(agent_key,key,revision,spec,app_install,locked,archived,updated_by)
+    VALUES($1,$2,$3,$4::jsonb,$5,$6,$7,$8) ON CONFLICT(tenant_id,agent_key,key) DO UPDATE SET
+    revision=EXCLUDED.revision,spec=EXCLUDED.spec,app_install=EXCLUDED.app_install,locked=EXCLUDED.locked,
+    archived=EXCLUDED.archived,updated_by=EXCLUDED.updated_by,updated_at=now()
+    RETURNING key,revision,spec,locked,archived`,[agent.key,next.key,next.revision+1,JSON.stringify(next.spec),next.app_install,lock,next.archived,cr.proposed_by]);
+  await q.all(`UPDATE agent_event_queue SET state='canceled',reason='changed',updated_at=now()
+    WHERE agent_key=$1 AND trigger_key=$2 AND state='queued'`,[agent.key,next.key]);
+  return { before: before ?? null, after };
+}
+
+// 있어도 켜져 있지 않은 업무로 대기 신호를 넘기지 않는다. 보관한 업무가 같은 이름으로 새로 생겨도 예전 호출은 켜지지 않는다.
+export async function suspendTriggers(q: Q, agent: Row, retired: boolean) {
+  const duties = ((agent.routines ?? []) as Routine[]).map(d => d.key);
+  await q.all("SAVEPOINT stop_agent_triggers");
+  try {
+    await q.all(`UPDATE agent_work_trigger SET locked=locked OR $2, revision=revision+1, updated_at=now(),
+      spec=jsonb_set(spec,'{enabled}','false'::jsonb) WHERE agent_key=$1 AND NOT archived AND spec->>'enabled'='true'
+      AND ($2 OR NOT (spec->>'duty'=ANY($3::text[])))`,[agent.key,retired,duties]);
+    await q.all(`UPDATE agent_event_queue SET state='canceled',reason='removed',updated_at=now()
+      WHERE agent_key=$1 AND state='queued' AND ($2 OR NOT (duty_key=ANY($3::text[])))`,[agent.key,retired,duties]);
+    await q.all("RELEASE SAVEPOINT stop_agent_triggers");
+  } catch (e) {
+    if ((e as {code?:string}).code !== "42P01") throw e;
+    await q.all("ROLLBACK TO SAVEPOINT stop_agent_triggers");
+  }
+}
+
+export function registerTriggerTools(def: Def) {
+  const read = { kind: "read", surfaces: ["mcp","web"] } as const;
+  def("agent_triggers",read,async (q,c,i) => {
+    const agent = await managedAgent(q,c,i.agent,false);
+    const triggers = await q.all(`SELECT key,revision,spec,locked,archived,updated_at FROM agent_work_trigger
+      WHERE agent_key=$1 ORDER BY key`,[agent.key]);
+    const sources = [];
+    for (const r of requesters(agent)) if (r.kind === "app" && r.id) {
+      const app = await publishedSource(r.id,q);
+      if (!app) continue;
+      const { events, requests } = resolveDeclarations(app.manifest);
+      if (events.length || requests.length) sources.push({ app:r.id, events, requests });
+    }
+    const schedules = ((agent.routines ?? []) as Routine[]).filter(d => d.cron).map(d => ({ duty:d.key, cron:d.cron, enabled:d.enabled }));
+    return { agent:agent.key, editable:active(agent), triggers, sources, schedules };
+  });
+  def("agent_trigger_preview",read,(q,c,i) => changeTrigger(q,c,i,true));
+  def("agent_trigger_set",{kind:"write",surfaces:read.surfaces},(q,c,i) => changeTrigger(q,c,i,false));
+}

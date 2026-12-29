@@ -9,6 +9,7 @@ import express from "express";
 import { runSchedulerTickOnce } from "./scheduler/engine.js";
 import { seedDefaultContent } from "./org/delivery/seed-content.js";
 import { requireAppTool } from "./apps/principal.js";
+import { withRequestKey } from "./capabilities/request-once.js";
 import { lentCall, lentView } from "./v6/record/access-spec.js";
 import { appRegrantError } from "./apps/app-consent-gap.js";   // #1644 — 앱 주체의 scope 가 예전 범위 동의라 막힌 것이면 «다시 동의»
 import { pruneCallLog } from "./org/policies/call-log-prune.js";
@@ -460,7 +461,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
       // /api/ui 응답은 전부 비공개(토큰 발급 평문 포함) — 프록시/브라우저 캐시 금지.
       res.setHeader("Cache-Control", "no-store");
       //  #5100 앱 맥락 범위 — 앱 토큰(앱 서버 · 앱 작업이 부르는 REST)이면 그 앱의 읽기 범위 안에서 돌린다. 앱 토큰이 아니면 그대로.
-      const out = await runWithAppReadScope(user, () => cap.handler(input, user, {
+      const out = await runWithAppReadScope(user, () => withRequestKey(cap, user, input, req.headers['idempotency-key'], () => cap.handler(input, user, {
         //  #6818 — 에이전트의 실행은 셸에서 REST 로 불러도 AI 가 한 일이다. «사람(웹)» 으로 적으면 제 글의 검토를 스스로 마치거나 사람이 정한 값을 덮는다.
         source: user.run ? "mcp" : "web", ...(user.confirmed ? { confirmed: true } : {}),
         actor: user.confirmed ? user.userId : caller.userId || caller.email,   // #6666 본인이 확인한 일은 그 사람이 한 일이다(MCP 어댑터와 같다)
@@ -468,6 +469,8 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
         //  ⚠ agent 는 일부러 안 채운다 — 여기서 User-Agent 를 읽으면 curl/스크립트의 UA("curl/8.4.0")가
         //   author_agent 를 이겨 버린다(normalizeHarness 는 모르는 값을 원문 보존). REST 는 body.author_agent 폴백 유지.
         session: sessionFromHeaders(req.headers) ?? undefined,
+        nested: String(req.headers["x-lively-nested"] ?? "").trim() === "1" || undefined,
+        requestKey: req.headers["idempotency-key"],
         tokenHashPrefix: user.tokenHashPrefix,
         ip: req.ip,
         readOnly, // #1007 — me 가 반환(모드 관측). 강제는 위 게이트가 이미 수행.
@@ -475,7 +478,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
         viewer: viewerOf(user), // #1291 — 열람 신원. MCP 어댑터와 같은 규칙(v2: admin 도 특권이 아니다 — 우회는 긴급열람으로만).
         client: clientFromHeaders(req.headers), // 웹 화면 표식 — 서술 형식의 사람 판정(데스크톱 앱 · 토큰 로그인 웹은 쿠키가 아니라 토큰으로 온다)
         ...(calledByOperator(req.headers, currentTenant()?.id) ? { operator: true } : {}),
-      }));
+      })));
       //  #6666 본인이 빌려준 자료를 연 호출이면 그 자료만 남긴다(MCP 어댑터와 같다).
       res.json(lentCall(caller, user) ? lentView(cap.name, out) : out);
     });

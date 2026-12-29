@@ -1,0 +1,117 @@
+import { policyWorld, D } from "./test-world.mjs";
+
+await policyWorld("session_runs", async ({ W1, W2, inW, sql, chk, scopes, mintToken, rest, callIt, define, ensureDefaultAgent, open, P }) => {
+  const { observeInput, observeRestore, observeTransfer, applyNotice, sessionPurpose, recordEntry } = await import(D+"/agent-runtime/session-ledger.js");
+  const { conversationPlan } = await import(D+"/agent-runtime/admission.js");
+  const { readGuide } = await import(D+"/agent-runtime/guide-store.js");
+  const { attachSessionAgent } = await import(D+"/v6/record/session-agent.js");
+  const { sessionChoices } = await import(D+"/terminal/opening.js");
+  const auth = async (id, w=W1) => (await inW(w,()=>mintToken({ userId:id, memberId:id, scopes, label:"device-cli" },"pgt"))).token;
+  const [owner,other,there]=await Promise.all([auth("u1"),auth("u2"),auth("u1",W2)]);
+  const me="u1", session="box-u1-12345678";
+  const state={id:session,owner:me,harness:"claude",node_id:null,invites:[],project_id:null,kind:"human",app_id:null,incognito:false,read_only:false};
+  const submit=(event,o={})=>inW(W1,()=>observeInput({...state,...o},event));
+  const post=(notice)=>inW(W1,()=>applyNotice(session,me,notice));
+  const runs=async(tok=owner,w=W1,where=session)=>{
+    const r=await rest(tok,"GET","/api/ui/session-runs?session="+where,undefined,w);
+    if(r.status!==200)throw Error("이력 조회 "+r.status+" "+JSON.stringify(r.json).slice(0,200));
+    return r.json.runs;
+  };
+  const entry=async (sessionId,source,parent) => inW(W1,async()=>{
+    const guide=await readGuide();
+    const decision=conversationPlan({workspaceId:W1,sessionId,member:me,agentKey:null,source,harness:"claude",node:null,guide,revision:guide.revision});
+    if(!decision.ok)throw Error(decision.code);
+    await recordEntry(decision.plan,parent);
+    return sessionPurpose(sessionId,me);
+  });
+  let bad=0;
+  for(const raw of [{hooks:[""]},{identity:"admin"},{hooks:{list:["one"]}},{apps:[2]},null]){
+    try{sessionChoices(raw);}catch{bad++;}
+  }
+  chk("세션 설정은 항목·빈 목록·미지정을 가른다",bad===5&&sessionChoices(undefined)===undefined&&sessionChoices({hooks:[]}).hooks.length===0);
+  chk("세션별 최초 경로에서 목적 선택",await entry(session,"project")==="conversation");
+  await Promise.all([submit("no1",{incognito:true}),submit("no2",{read_only:true}),submit("no3",{harness:"shell"})]);
+  chk("기록하지 않는 대화와 셸은 실행을 만들지 않는다",(await runs()).length===0);
+  await Promise.all([submit("first"),submit("first"),submit("first")]);
+  const a=await runs();
+  chk("실제 동시 요청 세 건은 실행 하나, 구간 하나",a.length===1&&a[0].segments.length===1&&a[0].source==="project"&&a[0].identity==="member"&&a[0].supplements===0);
+  chk("같은 구성원 번호의 다른 웍스와 같은 웍스의 다른 구성원은 읽지 못한다",
+    (await runs(other)).length===0&&(await runs(there,W2)).length===0);
+  const m=await callIt(owner,"session_runs",{session});
+  chk("API와 도구가 같은 실행을 응답하며 원문·계정·권한을 노출하지 않는다",m.ok&&m.json.runs[0].run===a[0].run&&!/prompt|account|credential|tools/.test(m.text));
+  await submit("supplement");await post({action:"phase",phase:"waiting",event:"supplement"});await submit("approved");
+  let r=await runs();
+  chk("승인·보충은 실행 수를 늘리지 않는다",r.length===1&&r[0].approvals===1&&r[0].supplements===1&&r[0].segments.length===1);
+  await post({action:"move",event:"move1",node:"next",harness:"claude"});
+  await post({action:"retry",event:"retry1",node:"next",harness:"codex"});
+  await post({action:"phase",phase:"idle",event:"first"});
+  r=await runs();
+  chk("이동과 재시도는 구간만 늘리고 뒤늦은 종료를 버린다",r.length===1&&r[0].state==="running"&&r[0].segments.length===3&&r[0].segments[2].harness==="codex");
+  await post({action:"phase",phase:"idle",event:"retry1",bg:0});
+  await submit("first");
+  r=await runs();
+  chk("종료한 입력을 재전송해도 첫 실행을 다시 열지 않는다",r.length===1&&r[0].state==="done"&&r[0].segments.every(x=>x.ended_at));
+  await submit("next"); await submit("new-audience",{invites:["u2"]});
+  r=await runs();
+  chk("독립 요청과 공개 대상이 바뀐 요청은 별개 실행이다",r.length===3&&r[1].state==="interrupted"&&r[2].run===a[0].run);
+  await post({action:"cancel"}); await post({action:"failed"});
+  chk("먼저 결정된 종료 사유를 유지한다",(await runs())[0].state==="cancelled");
+  await define(W1,{key:"a2",name:"새 담당",sponsor_member:"sp",charter_md:"업무",requesters:[{kind:"all"}]});
+  await inW(W1,()=>attachSessionAgent(session,me,"a2"));
+  await submit("a2");
+  const parent=(await runs())[0];
+  const child="box-u1-90123456";
+  await entry(child,"cli",session);await submit("fork",{id:child});
+  const fork=(await runs(owner,W1,child))[0];
+  chk("담당 변경은 과거 이력을 바꾸지 않고 분기는 부모 실행 번호를 유지한다",parent.agent==="a2"&&a[0].agent!=="a2"&&fork.parent===parent.run&&fork.run!==parent.run);
+  const moving = {workspace:W1,run:session,conversation:session,attempt:"1",identity:me,account:"own",
+    audience:"private",harness:"claude",place:{kind:"central"}};
+  const moved = {...moving,attempt:"2",place:{kind:"node",id:"best"}};
+  const m1 = {from:moving,to:moved,id:"go",created:Date.now()+500,stage:"running"};
+  const transfer = data => inW(W1,()=>observeTransfer(data));
+  await transfer({...m1,stage:"starting"});await transfer({...m1,created:1});
+  await transfer({...m1,to:{...moved,identity:"u2"}});
+  chk("확정 전·과거의 이동·다른 사람의 이동을 현재 실행에 넣지 않는다",(await runs())[0].segments.length===1);
+  await post({action:"phase",phase:"waiting",event:"a2"});
+  await Promise.all([transfer(m1),transfer(m1)]);
+  const moved1=(await runs())[0];
+  chk("확정한 이동은 한 구간만 추가하고 대기 상태를 이어받는다",moved1.run===parent.run&&moved1.segments.length===2&&moved1.state==="waiting");
+  const back={...m1,from:moved,to:{...moving,attempt:"3"},id:"back",created:Date.now()+500,lost:{at:Date.now()}};
+  await transfer(back);await transfer(m1);
+  const moved2=(await runs())[0];
+  chk("연결 끊김과 중복 보고가 겹쳐도 실행은 한 건이다",moved2.run===parent.run&&moved2.segments.length===3&&moved2.segments[2].reason==="retry",moved2);
+  const target="box-u1-98989901",foreign="box-u2-98989901",another="box-u1-98989902";
+  await sql(W1,`INSERT INTO org_session_state(id,owner,harness,superseded_by,created) VALUES
+    ($1,'u1','claude',$2,123),($2,'u1','claude',null,128),($3,'u2','claude',null,129),($4,'u1','claude',null,130)`,[session,target,foreign,another]);
+  await inW(W1,()=>attachSessionAgent(target,me,"a2"));
+  const restore=(a,b)=>inW(W1,()=>observeRestore(a,b));
+  await restore(session,foreign);await restore(session,another);
+  chk("같은 웍스에서도 소유자가 다르거나 승계가 확정되지 않은 세션을 섞지 않는다",
+    !(await runs(other,W1,foreign)).length&&!(await runs(owner,W1,another)).length);
+  await restore(session,target);await restore(session,target);
+  await post({action:"cancel"});
+  const restored=(await runs(owner,W1,target))[0];
+  chk("새 번호로 복원을 두 번 보고하고 예전 번호로 종료해도 한 구간만 이어진다",
+    restored?.run===parent.run&&restored.state==="waiting"&&restored.segments.length===4,restored);
+  await submit("a2",{id:target});
+  await submit("allow",{id:target});
+  const answered=(await runs(owner,W1,target))[0];
+  chk("승인 전에 재전송한 입력을 한 번만 세고 새 승인은 원래 실행에 이어진다",
+    answered?.run===parent.run&&answered.approvals===1&&answered.supplements===0);
+  await inW(W1,()=>applyNotice(target,me,{action:"phase",phase:"idle",event:"allow"}));
+  await restore(target,target);
+  chk("끝난 뒤 같은 번호를 다시 열어도 닫은 실행을 살리지 않는다",(await runs())[0].state==="done");
+  await submit("later",{id:target});
+  await restore(target,target);await restore(target,target);
+  const again=(await runs(owner,W1,target))[0];
+  chk("같은 번호의 재시작은 중복 구간을 만들지 않는다",again.run!==parent.run&&again.segments.length===2);
+  await sql(W1,"UPDATE org_session_state SET superseded_by=$1 WHERE id=$2",[another,target]);
+  await restore(target,another);
+  chk("다른 담당이 복원할 때에는 이전 실행을 닫고 이력을 연결하지 않는다",
+    (await runs())[0].state==="interrupted"&&!(await runs(owner,W1,another)).length);
+  const w=await open({conv:"c314"});
+  const switched=await inW(W1,()=>P.resolvePolicy({...w.input,audience:{...w.input.audience,hasExternal:!w.input.audience.hasExternal}}));
+  chk("실제 정책 재확인에서도 공개 범위가 바뀌면 재개를 거절한다",w.r.ok&&!switched.ok);
+  const rows=await sql(W1,"SELECT id FROM session_run");
+  chk("다른 웍스에 기록되지 않았다",rows.length===6&&(await sql(W2,"SELECT id FROM session_run")).length===0);
+});

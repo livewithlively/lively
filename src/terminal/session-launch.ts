@@ -20,6 +20,8 @@ import { rememberUsedModel } from "./last-used-model.js";
 //  ⚠ 이 파일은 게이트웨이 전용이다(DB·레지스트리를 만진다) — 노드 번들에 싣지 않는다.
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
+import { checkAgentSession, initialAgentKey } from "./initial-agent.js";
+import { checkOpening, needsOpening, openConversationSession, sessionChoices } from "./opening.js";
 import { logger } from "../log.js";
 import { isWorkSession, sessionKindFromRequest } from "../sessions/session-kind.js";
 import { creationOriginForCaller, ownedCreationParent } from "../sessions/session-creation.js";
@@ -75,6 +77,8 @@ export function sessionInputFromBody(headers: Record<string, unknown>, b: Record
   const requestedKind = sessionKindFromRequest(b);
   return {
     creationOrigin,
+    agentKey: initialAgentKey(b.agent_key),
+    sessionAssets: sessionChoices(b.session_assets),
     label: String(b.label ?? ""),
     rootKey: String(b.rootKey ?? ""), subpath: String(b.subpath ?? ""),
     harness: String(b.harness ?? ""),
@@ -285,6 +289,10 @@ async function attachLaunchTask(session: { id: string; label?: string | null }, 
 }
 
 export interface LaunchOpts {
+  /** 화면 입력이 아닌 호출 서버가 시작 경로를 확인한 경우에만 지정한다. */
+  source?: import("../agent-runtime/launch-plan.js").LaunchSource;
+  /** 서버가 요청자의 소유를 확인한 대화를 복제·전환할 때에만 선택 범위를 이어받는다. */
+  previousId?: string;
   requestHeaders?: Record<string, unknown>;
   /** 실행 노드(#1744). '' = 중앙 컴퓨터(기본). 노드면 그 PC 에서 세션이 뜨고 첫 지시는 노드가 로컬로 넣는다. */
   nodeId: string;
@@ -327,6 +335,8 @@ export type LaunchedSession = Omit<SessionInfo, "node"> & { node?: { id: string;
  */
 export async function launchSession(user: LivelyUser, input: CreateInput, opts: LaunchOpts): Promise<LaunchedSession> {
   const me = idOf(user);
+  checkAgentSession(user, input);
+  checkOpening(user, input);
   if (opts.requestHeaders) await resolveCreationParent(input, opts.requestHeaders, me);
   const nodeId = String(opts.nodeId || "").trim();
   if (nodeId) {
@@ -338,7 +348,9 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     //  #4135 — 세션 id·훅·MCP 토큰은 게이트웨이가 여기서 굽는다(노드는 DB 가 없다). user 객체는 relay 에 싣는 것과 같아야 한다(접두어).
     const relayUser = { userId: me } as LivelyUser;
     const session = await withPreissuedIdentity(relayUser, plan.createInput, (created) =>
-      relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites: opts.invites }));
+      openConversationSession(created, me, nodeId,
+        () => relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites: opts.invites }),
+        (id) => relayNodeOp(nodeId, "kill", { user: { userId: me }, id }), opts.source, opts.previousId));
     await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: me }, id: session.id }));
     await registerSessionInstance(session.id, me, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
     if (input.projectId && input.projectSrc !== "org") {
@@ -362,7 +374,10 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     return { ...withChatFields(session), node: { id: nodeId, online: true },
       kind: input.kind, creationOrigin: input.creationOrigin, labelSource: session.labelSource ?? plan.createInput.labelSource };
   }
-  const session = await createSession(user, input);
+  const session = needsOpening(input)
+    ? await withPreissuedIdentity(user, input, (created) => openConversationSession(created, me, null,
+      () => createSession(user, created), (id) => killSession(user, id, {}), opts.source, opts.previousId))
+    : await createSession(user, input);
   // #4084 — 중앙 세션은 createSession 이 소속을 이미 썼다. 첫 지시는 하네스 입력창이 뜬 뒤(수 초) 들어가므로 여기서
   //  붙이면 첫 턴 문맥에 태스크가 실린다. 첫 지시 본문도 태스크 번호를 말하므로 경합해도 모델은 자기 일을 안다.
   if (input.projectId && input.projectSrc !== "org") await attachLaunchTask(session, me, input);

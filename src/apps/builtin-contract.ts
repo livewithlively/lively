@@ -48,6 +48,8 @@ export interface AppFunctions {
   "distill.runPlan": { input: { action: string; params: Record<string, unknown>; createdBy: string | null }; output: object };
   /** 규칙 칸(org_task.run_rules)이 생기기 전에 접수된 위탁의 규칙 — 표식으로 알아본다. */
   "distill.legacyTaskRules": { input: { marker: string }; output: TaskRules | null };
+  /** 대기 중인 자료 처리 업무를 지금도 처음 맡긴 에이전트가 맡는지 확인한다. */
+  "distill.stillAssigned": { input: { key: string }; output: boolean };
   /** 이 지식을 다시 읽어 보라는 열린 발견. */
   "knowledge.reviewHints": { input: { name: string }; output: Array<{ kind: string; finding_id: number; detected_at: string }> };
   /** 이 구성원이 암호 관리에서 쓸 수 있는 로그인 가운데 이 https 주소의 것이 있나. 암호 관리를 쓰지 않는 워크스페이스면 null. */

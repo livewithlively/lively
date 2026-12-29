@@ -1,7 +1,13 @@
 // 로드된 앱 패키지 1건을 설치/업데이트한다 — 저널드 2-phase(runInstall) + update-diff(빠진 component 회수).
 //  builtin 시더(seed.ts)와 설치 verb(delivery/apps.ts org_app_install)의 **공용 코어** — 두 경로가 같은
 //  설치 시맨틱을 쓰도록 한 곳에 둔다(선례: seed 가 인라인하던 diff/runInstall 블록을 여기로 승격).
-import { getApp, listComponents, upsertUiAsset, pruneUiAssets, upsertRuntimeAsset, pruneRuntimeAssets } from "../org/store/apps.js";
+import { getApp, withAppInstallLock, getAppsByIds, listComponents, upsertUiAsset, pruneUiAssets, upsertRuntimeAsset, pruneRuntimeAssets } from "../org/store/apps.js";
+import { packageOf } from "./product-packages.js";
+import { buildInfo } from "../build-info.js";
+import { checkCoreVersion } from "./package-version.js";
+import { requiredApps, validateDependencies } from "./app-contributions.js";
+import { canSeeApp, appViewFor, type Viewer } from "./visibility.js";
+import { viewAppFor } from "./app-view.js";
 import type { LoadedApp } from "./loader.js";
 import { ensureAppTables, appSchemaFor, cleanupDroppedTables, checkAppTableFuse, archivedFuseHint, emptyTableReport, type AppTableReport, type DroppedTablesReport, type ProtectColumns } from "./store-schema.js";
 import { isBuiltinSource, physicalTableName } from "./store-ddl.js";
@@ -37,6 +43,10 @@ function installerOf(ctx: WriteCtx): string | null {
  *  **호출부**의 몫(builtin 시더만 content-owned 스킵을 한다 — verb 는 관리자 명시 요청이라 항상 재전개).
  */
 export interface InstallOptions {
+  /** 주기 시딩은 설치 잠금 안에서 출처와 상태를 다시 확인한다. */
+  automatic?: boolean;
+  /** 처음 설치하는 기본 앱에만 적용한다. 기존 웍스의 꺼짐·켜짐은 보존한다. */
+  initialEnabled?: boolean;
   /**
    * #4667 매니페스트에서 빠져도 지우지 않을 표 — 공개 앱에 초안을 깔 때 **공개 판이 선언한 표**. 표는 판마다가 아니라 앱에 한 벌이라,
    *  초안이 뺀 표를 지우면 공개 판을 쓰는 사람들의 데이터가 사라진다. 「공개하기」(capabilities/apps.ts publishCurrent)가 그때 정리한다.
@@ -49,19 +59,53 @@ export interface InstallOptions {
   protect?: ProtectColumns;
 }
 
+/** 설치·재활성화 시 요청자가 볼 수 있는 의존 앱의 실제 판만 좁혀 읽는다. */
+export async function requireActiveDependencies(id: string, manifest: unknown, who: Viewer): Promise<void> {
+  const dependencies = requiredApps(manifest);
+  if (!dependencies.length) return;
+  const pending = new Set(dependencies.map(d => d.app));
+  const seen = new Set([id]);
+  const rows = [];
+  while (pending.size) {
+    const ids = [...pending].filter(key => !seen.has(key));
+    pending.clear();
+    for (const key of ids) seen.add(key);
+    for (const app of await getAppsByIds(ids)) {
+      if (!canSeeApp(app, who)) continue;
+      const current = await viewAppFor(app, who);
+      if (current.view !== appViewFor(app, who)) continue;
+      rows.push(current.app);
+      for (const dep of requiredApps(current.app.manifest)) if (!seen.has(dep.app)) pending.add(dep.app);
+    }
+  }
+  validateDependencies({ id, dependencies }, rows);
+}
+
 export async function installLoadedApp(loaded: LoadedApp, source: unknown, ctx: WriteCtx, opts: InstallOptions = {}): Promise<InstallOutcome> {
-  //  #5050 mcp_tools 를 선언한 앱 — 이름 검사부터 설치 끝까지 워크스페이스의 도구 이름 자리를 쥔다(앱마다인 설치 락만으로는 다른 두 앱이 같은 이름으로
-  //   동시에 검사를 지난다). 선언하지 않은 앱 · 기본 앱은 종전 그대로(잠금 없음).
-  if (!isBuiltinSource(source) && declaresMcpTools(loaded.manifest)) return withMcpToolNamesLock(() => installLoadedAppNow(loaded, source, ctx, opts));
-  return installLoadedAppNow(loaded, source, ctx, opts);
+  const apply = () => installLoadedAppNow(loaded, source, ctx, opts);
+  // 직접 설치는 권한 확인부터 호출자가 앱 잠금을 잡는다. 자동 보충은 여기서 같은 잠금을 잡는다.
+  const register = () => loaded.manifest.dependencies?.length || (!isBuiltinSource(source) && declaresMcpTools(loaded.manifest))
+    ? withMcpToolNamesLock(apply) : apply();
+  return opts.automatic ? withAppInstallLock(loaded.manifest.id, register) : register();
 }
 
 async function installLoadedAppNow(loaded: LoadedApp, source: unknown, ctx: WriteCtx, opts: InstallOptions): Promise<InstallOutcome> {
   const id = loaded.manifest.id;
+  checkCoreVersion(buildInfo().version, loaded.manifest.min_core);
   const existing = await getApp(id);
+  const shipped = isBuiltinSource(source);
+  if ((existing && shipped !== isBuiltinSource(existing.source))
+    || (!existing && !shipped && packageOf({ kind: "builtin", id }))) {
+    throw new HttpError(409, "다른 앱이 쓰는 식별자입니다. 다른 이름으로 등록해 주세요.");
+  }
+  if (opts.automatic && existing && (!existing.enabled || existing.status === "disabled" || isOverrideSource(existing.source))) {
+    throw new HttpError(409, "앱의 사용 상태나 수정판이 바뀌어 자동 갱신을 보류했습니다.");
+  }
+  await requireActiveDependencies(id, loaded.manifest, { userId: String(ctx.actor ?? "") });
   const meta: InstallAppMeta = {
     id, title: loaded.manifest.title, version: loaded.manifest.version,
     manifest: loaded.manifest, source, content_hash: loaded.contentHash,
+    initialEnabled: !existing && isBuiltinSource(source) ? opts.initialEnabled : undefined,
   };
   const deps = makeDeployDeps(id, ctx);
 

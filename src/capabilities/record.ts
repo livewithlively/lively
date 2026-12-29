@@ -95,11 +95,16 @@ function capOf(spec: RecordToolSpec): Capability {
     handler: Object.keys(spec.input).length
       ? async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
         await requireAgentRecord();
-        const out = await call(
-          spec.tool,
-          await recordCtxOf(user, ctx, { askedAgent: input?.agent, withSessionReads: spec.tool === "decision_record" && input?.state === "final" }),
-          input ?? {},
-        );
+        const actor = await recordCtxOf(user, ctx, {
+          askedAgent: input?.agent, withSessionReads: spec.tool === "decision_record" && input?.state === "final",
+        });
+        if (["plan_cycle_set", "plan_item_set", "plan_item_link"].includes(spec.tool)) {
+          if (!permits(user, "memory", { perm: "content", level: "write" }))
+            throw new HttpError(403, "계획을 고치려면 내용 편집 권한이 필요합니다.");
+          // 앱 자체·앱에서 빌린 자격은 구성원의 계획 관리 권한을 넘겨받지 않는다.
+          if (actor.member && !user.appId && !user.appServer) actor.can_manage_plan = true;
+        }
+        const out = await call(spec.tool, actor, input ?? {});
         //  맡은 업무의 이름에는 채널 이름이 들어 있다 — 그 업무의 목록을 볼 수 없는 사람(게스트)에게는 싣지 않는다(#6744).
         return spec.tool === "agent_overview" && !permits(user, "memory", { perm: "pipeline", level: "read" }) ? { ...(out as object), duties: [] } : out;
       }

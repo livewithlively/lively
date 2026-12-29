@@ -186,7 +186,8 @@ export function makeDeployDeps(appId: string, ctx: WriteCtx): InstallDeps {
   return {
     async upsertApp(meta, status) {
       await upsertApp(
-        { id: meta.id, title: meta.title, version: meta.version, manifest: meta.manifest, source: meta.source, content_hash: meta.content_hash, status },
+        { id: meta.id, title: meta.title, version: meta.version, manifest: meta.manifest, source: meta.source,
+          content_hash: meta.content_hash, status, enabled: meta.initialEnabled },
         ctx,
       );
     },

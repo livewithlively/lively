@@ -78,6 +78,40 @@ async function main() {
   const sid = (n) => { const id = `box-test-${process.pid}-${n}`; sids.push(id); return id; };
   try {
     {
+      const a = sid("role-a"), b = sid("role-b");
+      gw.states.set(a, { found: true, project_id: null, revision: 1, agent_context: "문장 점검 담당" });
+      gw.states.set(b, { found: true, project_id: null, revision: 1, agent_context: "자료 조사 담당" });
+      const talk = s => runHook(root, gw.base, { LIVELY_SESSION_ID: s });
+      const [left, right] = await Promise.all([talk(a), talk(b)]);
+      assert.equal(left.trim(), "문장 점검 담당");
+      assert.equal(right.trim(), "자료 조사 담당");
+      assert.equal((await talk(a)).trim(), "");
+      gw.states.set(a, { found: true, project_id: null, revision: 2 });
+      assert.match(await talk(a), /담당.*해제/);
+      assert.equal((await talk(b)).trim(), "");
+      ok("프로젝트 없는 같은 홈의 두 대화도 각각 지정한 담당만 주입하고 해제한다");
+    }
+    {
+      const id = sid("guide");
+      const prompt = () => runHook(root, gw.base, { LIVELY_SESSION_ID: id });
+      const state = (revision, project_id, version, body) => gw.states.set(id, {
+        found: true, project_id, revision, run_guide: { revision: version, body },
+      });
+      state(1, null, "0", "웍스 안내 첫 판");
+      assert.equal((await prompt()).trim(), "웍스 안내 첫 판");
+      assert.equal((await prompt()).trim(), "");
+      state(2, 11, "0", "웍스 안내 첫 판");
+      const changed = await prompt();
+      assert.match(changed, /프로젝트 11 규칙/);
+      assert.doesNotMatch(changed, /웍스 안내/);
+      state(3, 11, "1", "웍스 안내 둘째 판");
+      const second = await prompt();
+      assert.equal(second.split("웍스 안내 둘째 판").length, 2);
+      state(4, null, "2", "");
+      assert.match(await prompt(), /안내문을 해제/);
+      ok("공통 안내는 새 판마다 한 번만 받으며 프로젝트 이동으로 반복되지 않는다");
+    }
+    {
       const s = sid("f1"); gw.states.set(s, { found: true, project_id: 11, revision: 1, binding_epoch: 1 });
       const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s });
       assert.ok(out.includes("# 프로젝트 11 규칙") && out.includes("#11"));

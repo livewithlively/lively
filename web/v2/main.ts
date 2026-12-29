@@ -1975,7 +1975,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
   //  그때 '이건 앱인가 OS 표면인가'를 반드시 고르게 된다(가드: scripts/shell-surface-registry.test.mjs).
   //  #4233. 옛 주소(맥락 관리의 카테고리 탭 시절)는 새 앱의 정본 주소로 바로 넘긴다. native 앱 넘기기(아래 #/app/<key>)와 같은 규율:
   //   replace 라 뒤로가기에 빈 칸을 남기지 않는다.
-  const aliasTo = aliasRoute(page, segs);
+  const aliasTo = aliasRoute(page, segs, params);
   if (aliasTo) {
     const to = aliasTo;
     tab.route = to;

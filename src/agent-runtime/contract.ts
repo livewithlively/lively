@@ -19,7 +19,7 @@ export const CONVERSATION_AGENT_TOOL = "conversation_agent";
 /** 도는 에이전트가 사람에게 고르기를 묻는 도구(capabilities/conversation-ask). */
 export const CONVERSATION_ASK_TOOL = "conversation_ask";
 /** 앱의 자격으로만 부르는 도구(capabilities/app-call) — 사람의 세션 도구 목록에는 싣지 않는다. */
-export const APP_ONLY_TOOLS: readonly string[] = Object.freeze(["app_call", "app_call_get"]) as readonly string[];
+export const APP_ONLY_TOOLS: readonly string[] = Object.freeze(["app_call", "app_call_get", "app_signal", "app_signal_get", "app_signal_cancel"]) as readonly string[];
 /** 실행 토큰(도는 에이전트)에게만 뜻이 있는 도구 — 사람의 세션 도구 목록에는 싣지 않는다(boot/mcp-transport). access_request 는 신원 모듈의 «모자란 권한 청하기» 다. */
 export const RUN_ONLY_TOOLS: readonly string[] = Object.freeze([CONVERSATION_ASK_TOOL, CONVERSATION_AGENT_TOOL, "access_request"]) as readonly string[];
 
@@ -76,6 +76,8 @@ export interface Requester {
   asker?: string | null;
   /** 앱의 부탁인데 누가 시켰는지 모르거나 구성원이 아닌 사람이 시켰다. */
   outside?: boolean;
+  /** 서버가 수신한 사건·업무 요청의 번호. 실행·재개 직전의 구독과 동의를 다시 본다. */
+  signalId?: string;
 }
 
 /**
@@ -270,6 +272,10 @@ export interface DeliveryTarget { workspaceId: string; installationId: string; c
 // ── B → A 판정 ─────────────────────────────────────────────────────────────────────────────
 
 export interface PolicyInput {
+  /** 접수 지점에서 이미 확정한 업무와 원사건. 사용자의 설정 입력과 분리한다. */
+  dutyId?: string | null;
+  eventId?: string | null;
+  installationId?: string | null;
   workspaceId: string;
   conversationId: string | null;
   runId: string;
@@ -405,7 +411,7 @@ export interface PolicyPort {
    * 그 에이전트가 이번에 할 일 — routine 이 있으면 설정에 적힌 그 업무, 없으면 trigger 에 맞는 말(깨우기면 «밀린 것부터», asked 면 «부탁한 말대로»). 에이전트가 없거나 멈췄거나 그런 업무가 없으면 까닭.
    *  아무것도 바꾸지 않는다. 그 할 일로 실행이 뜨면 workTaken 으로 알린다.
    */
-  workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null; asked?: boolean }): Promise<WorkBriefResult>;
+  workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null; asked?: boolean; signalId?: string }): Promise<WorkBriefResult>;
   /** 그 할 일이 실제로 떴다 — 실은 피드백을 «전했다» 로 적는다. 띄우지 못한 일의 피드백은 다음 실행에 다시 실린다. 같은 일에 여러 번 불러도 같다. */
   workTaken(runId: string, brief: WorkBrief): Promise<void>;
   /** 실행이 끝났다 — «이번만» 허용과 실행 토큰을 곧바로 끊는다. 여러 번 불러도 같다. */

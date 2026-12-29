@@ -281,6 +281,15 @@ select.ag-in { padding-right: 28px; }
 .ag-tool small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ag-tool.off strong { color: var(--d3-ink-4); text-decoration: line-through; }
 .ag-rts { display: flex; flex-direction: column; gap: 10px; }
+.ag-duty-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.ag-rts .ag-rt-s:empty { display: none; }
+.ag-trigger-form { min-width: 0; margin: 0; padding: 0; border: 0; }
+.ag-work-options > .ag-trigger-form { margin-top: 10px; }
+.ag-work-options > summary::after { content: '＋'; margin-left: auto; color: var(--d3-ink-3); }
+.ag-work-options[open] > summary::after { content: '−'; }
+.ag-work-picks .ag-tools { max-height: 240px; overflow: auto; margin-top: 6px; }
+.ag-work-picks .ag-tool > span, .ag-rts .ag-rt-s { overflow-wrap: anywhere; }
+.ag-memory-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* #5827 1단계 — 요청할 수 있는 사람 · 노출 경고 · 손발 묶음 */
 .ag-req { display: flex; flex-direction: column; gap: 8px; }
 .ag-req .ag-tool { align-items: flex-start; padding-inline: 0; }

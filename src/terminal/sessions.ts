@@ -47,6 +47,7 @@ import { ensureCodexHooksTrusted } from "./codex-hook-trust-apply.js";   // #413
 import { autoTrustWorkspace } from "./session-create-guards.js";
 import { ensureGitHome } from "../org/credentials/git-credential-materialize.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #2165 — DB 를 타는 자격 주입은 게이트웨이 능력이다
+import { sessionTokenFilePath } from "./session-token-file.js";
 import { memberAiConnectorsBlocked } from "./claude-ai-connectors-policy.js";   // #4427 · #6302 — 판(claude·codex)·대화 런타임 한 벌 판정
 // #1780 D3·D4 — 앱 세션: 앱 토큰 발급 + 세션 폴더에 앱 홈·앱 하네스 자산 물질화.
 import { appPluginArgs, writeAppHome, materializePreparedAppAssets, directFsWriter, type AppFsWriter } from "../apps/session-assets.js";
@@ -630,6 +631,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   if (input.reuseId !== undefined && !reuseId) throw new HttpError(400, "같은 id 로 되살릴 수 없는 세션 id 입니다(접두어·형식 불일치)");
   const preId = reuseId ?? acceptPreissuedId(user, input.preissued?.id);
   if (input.preissued && !preId) logger.warn({ got: input.preissued.id, prefix: sessionPrefix(user) }, "preissued 세션 id 거절 — 접두어·형식 불일치, 스스로 만든다");
+  if (input.assetScope && input.assetScope.sessionId !== preId) throw new Error("세션과 실행 설정이 맞지 않습니다.");
   const id = preId ?? `${sessionPrefix(user)}${crypto.randomBytes(4).toString("hex")}`;
   // cwd는 사용자가 고른 workspace 좌표 그대로다. 미지정이면 personal workspace 루트이며,
   // 세션 id 폴더나 프로젝트 표현 파일을 만들지 않는다.
@@ -656,6 +658,25 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  격리(멤버 700 홈) 세션은 게이트웨이가 그 안에 직접 못 쓰므로 멤버 uid 백엔드 writer 를 넘긴다(비격리는 직접 fs).
   let appEnv: string[] = [];
   let appSessionHome: string | null = null;
+  const previous = reuseId ?? input.carryAppsFrom;
+  const prepared = input.assetScope ?? (previous
+    ? await gatewayCapability("sessionAssets")?.resume(previous, ownerId(user), input.harness, id) : undefined);
+  if (prepared && prepared.sessionId !== id) throw new Error("세션과 실행 설정이 맞지 않습니다.");
+  const { files, ...binding } = prepared ?? {};
+  const assetScope = prepared ? binding : undefined;
+  let assetHome: string | null = null;
+  if (files?.length) {
+    if (input.appId) throw new Error("전용 앱 세션에는 다른 자산을 추가할 수 없습니다.");
+    // 재시작할 때 지난 폴더를 다시 쓰면 뗀 항목이 남는다. 이번에 승인한 파일만 새 폴더에 둔다.
+    const suffix = crypto.randomBytes(12).toString("hex");
+    assetHome = (await resolveRootPath(user, "personal", `${SESSION_HOME_SUBDIR}/${id}/assets-${suffix}`, osUser)).abs;
+    const writer: AppFsWriter = osUser
+      ? { mkdirp: d => memberMkdir(osUser, d), writeFile: (p, data, mode) => memberWriteFile(osUser, p, data, mode) }
+      : directFsWriter;
+    if (osUser) await memberMkdir(osUser, assetHome); else await fsp.mkdir(assetHome, { recursive: true, mode: 0o700 });
+    await materializePreparedAppAssets(assetHome, files, writer);
+    if (assetScope && input.harness === "codex") Object.assign(assetScope, { skillDir: path.join(assetHome, "plugin", "skills") });
+  }
   if (input.appId) {
     const appId = input.appId;
     const writer: AppFsWriter = osUser ? { mkdirp: (d) => memberMkdir(osUser, d), writeFile: (p, data, mode) => memberWriteFile(osUser, p, data, mode) } : directFsWriter;
@@ -732,6 +753,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       cmd.push(...ra);
       resumeArgc = ra.length;
     }
+    if (assetHome) cmd.push(...appPluginArgs(harness.key, assetHome));
     //  터미널 화면 전용 인자는 서브커맨드(resume·fork) 뒤에 둔다.
     //   셸 pane 으로 뜨는 길(로그인)은 이 cmd 를 실행하지 않으므로 거기엔 영향이 없다.
     if (harness.tuiArgv?.length) cmd.push(...harness.tuiArgv);
@@ -864,6 +886,18 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  ⚠ 격리(sudo → box-spawn) 분기는 env_reset 이 털어가므로 sudoers 가 명시 보존해야 한다(deploy/linux/sudoers-lively).
   //   구 sudoers 면 미보존 → 헤더 빈 값 → 미기록 = 종전 동작(무회귀).
   args.push("-e", `LIVELY_SESSION_ID=${id}`);
+  if (assetScope) {
+    args.push("-e", "LIVELY_ASSET_SCOPE=" + JSON.stringify(assetScope));
+    if (osUser) {
+      // sudo가 환경 변수를 지워도 하네스가 이 대화에 발급한 자격만 읽게 한다.
+      const hook = input.preissued?.hookToken ?? await mintSessionHookToken(ownerId(user), id);
+      const mcp = input.preissued?.mcpToken ?? await mintSessionMcpToken(ownerId(user), id);
+      const file = sessionTokenFilePath(id, `${MEMBER_HOME_BASE}/${osUser}`);
+      if (!hook || !mcp || !file) throw new Error("이 대화의 실행 자격을 확인할 수 없습니다.");
+      await memberMkdir(osUser, path.dirname(file));
+      await memberWriteFile(osUser, file, JSON.stringify({ hook, mcp, assetScope, at: Date.now() }), 0o600);
+    }
+  }
   if (onNode() && process.env.LIVELY_GATEWAY_URL) {
     args.push("-e", "LIVELY_GATEWAY_URL=" + process.env.LIVELY_GATEWAY_URL);
     if (process.env.LIVELY_LINK_KEY) {
@@ -1092,6 +1126,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //   (input.preissued, id 가 위에서 받아 준 그것일 때만)을 그대로 싣는다. 중앙 경로는 종전대로 여기서 굽는다.
     const pre = input.preissued && input.preissued.id === id ? input.preissued : null;
     const hookToken = pre ? pre.hookToken : await mintSessionHookToken(ownerId(user), id).catch(() => null);
+    if (assetScope && !hookToken) throw new Error("이 대화의 훅 실행 자격이 없습니다.");
     if (hookToken) args.push("-e", `LIVELY_TOKEN=${hookToken}`);
     // MCP 신원(#2234) — 훅과 **같은 이유, 다른 채널**이다. MCP 는 stdio 프록시로 붙고 그 프록시는 매 호출
     //  공유 `~/.lively/token`(= 키트를 깐 사람) 을 읽으므로, 이 pane 의 MCP 가 전부 남의 신원으로 나갔다.
@@ -1100,6 +1135,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //  ⚠ 훅 토큰과 **따로** 싣는다 — 권한 폭이 다르다(훅=세션 최소권한, MCP=그 멤버가 가진 만큼).
     //  ⚠ 값이 없으면(멤버 미상·scope 0) 아무것도 안 실어 종전 경로(공유 파일)로 떨어진다 — 무회귀.
     const mcpToken = pre ? pre.mcpToken : await mintSessionMcpToken(ownerId(user), id).catch(() => null);
+    if (assetScope && !mcpToken) throw new Error("이 대화의 도구 실행 자격이 없습니다.");
     if (mcpToken) args.push("-e", `LIVELY_MCP_TOKEN=${mcpToken}`);
     // #3982 — psmux는 `--`가 없으면 pane argv를 한 PowerShell 명령 문자열로 다시 합친다. 실행 경계를 명시해
     // 대화 안내·설정 같은 공백/따옴표가 셸 문법이나 사용자의 zsh/PowerShell 명령으로 재해석되지 않게 한다.
@@ -1466,6 +1502,7 @@ export async function killSession(user: LivelyUser, id: string, opts?: { admin?:
   }
   // 세션 스코프 자격 회수 — 이 box 에 실어 준 훅 토큰은 세션과 함께 죽는다(회수/삭제 둘 다. 복원은 새 box id 라 새로 굽는다).
   await retireSessionTokens(id).catch((e) => console.warn(`[terminal] 세션 훅 토큰 회수 실패(${id}):`, (e as Error)?.message ?? e));   // #5611 — 훅 토큰은 유예 뒤
+  await gatewayCapability("sessionAssets")?.end(id);
   if (opts?.preserveState) return;   // 보관(회수)은 **복원 가능**하다 — desired-state 를 남긴다
   await deleteSessionState(id).catch((e) => console.warn(`[terminal] desired-state 삭제 실패(${id}):`, (e as Error)?.message ?? e));
 }

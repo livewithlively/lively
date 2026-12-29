@@ -119,6 +119,8 @@ try {
   const gw = express();
   gw.use(express.json({ limit: "1mb" }));
   registerMcpTransport(gw, bearerWithResourceMetadata(new BearerVerifier()));
+  const { registerWebUi } = await import(`${D}/web.js`);
+  registerWebUi(gw,new BearerVerifier());
   server = http.createServer(gw);
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const GW = `http://127.0.0.1:${server.address().port}`;
@@ -170,7 +172,7 @@ try {
     return {
       //  도구가 하나도 없는 서버(인코그니토 — 빈 표면)는 tools 기능 자체를 알리지 않아 tools/list 가 -32601 이다 — 빈 목록으로 읽는다.
       list: async () => { try { return (await c.listTools()).tools; } catch (e) { if (/-32601/.test(String(e?.message))) return []; throw e; } },
-      call: async (name, args = {}) => { try { return await c.callTool({ name, arguments: args }); } catch (e) { return { thrown: String(e?.message ?? e) }; } },
+      call: async (name, args = {}, _meta) => { try { return await c.callTool({ name, arguments: args, _meta }); } catch (e) { return { thrown: String(e?.message ?? e) }; } },
       close: () => c.close().catch(() => undefined),
     };
   };
@@ -549,6 +551,57 @@ try {
         && J(m5._meta?.["lively/missing"]) === J({ scopes: [], tools: ["store_query"] }), J(m5));
   }
 
+  {
+    // 같은 등록부의 기본 기능과 설치한 앱. 브라우저와 도구가 HTTP로 실제 게이트웨이를 부른다.
+    const owner = (await mintToken({ userId:"alice",memberId:"alice",scopes:MEMBER_SCOPES },"pgt")).token;
+    const ops = await mcp(owner);
+    const api = async (path, body, headers={})=>{
+      const r = await fetch(GW+"/api/ui/operations"+path,{method:body?"POST":"GET",
+        headers:{authorization:"Bearer "+owner, "content-type":"application/json", ...headers},
+        ...(body?{body:J(body)}:{})});
+      return {status:r.status,data:await r.json()};
+    };
+    const native = await api("?name=run_settings"), nativeTool = await ops.call("app_operations",{name:"run_settings"});
+    chk("O1 기본 기능의 규격·이름·주소가 두 경로에서 일치",native.status===200 && native.data.operations?.[0]?.api?.includes("GET /api/ui/run-settings") &&
+      !nativeTool.isError && J(native.data)===J(JSON.parse(textOf(nativeTool))),native.status);
+    const bad = await api("/source_artifact",{source_id:"bad"});
+    chk("O2 도구만 있었던 자료 원문도 실제 API에서 인자 검사",bad.status===400 && bad.data.code==="bad_args",bad.status);
+    const pair = "paired-tasks";
+    const definitions = [T("paired_lookup", {input:CRM[0].input}), T("paired_write",{level:"L1",input:CRM[1].input})];
+    await install(pair,"업무 시험",definitions);
+    const before = await api("?name=paired_lookup");
+    chk("O3 동의 전에는 설치 앱의 실행 규격과 판을 내보내지 않는다",
+      before.data.operations?.[0]?.consent===false && !before.data.operations[0].contract && !before.data.operations[0].input);
+    await grant("alice",pair);
+    const find = async name => (await api("?name="+name)).data.operations[0];
+    const spec = async (name,args) => {
+      const {app,contract,release}=await find(name);return {app,name,contract,release,arguments:args};
+    };
+    const lookup=await spec("paired_lookup",{q:"연결"}), a=await api("/apps/read",lookup), b=await ops.call(lookup.name,lookup.arguments);
+    chk("O4 설치한 앱의 조회와 응답이 두 경로에서 일치",a.status===200 && !b.isError && textOf(a.data)===textOf(b),a.status);
+    const wrong = await api("/apps/read",{...lookup,arguments:{}}), n=calls.length;
+    const write=await spec("paired_write",{kind:"add"}), reject=await api("/apps/read",write);
+    chk("O5 필수 인자 생략·읽기에서 쓰기 거절, 실행 0회",wrong.status===400 && reject.status===403 && calls.length===n,[wrong.status,reject.status]);
+    const key="first-attempt", [one,two] = await Promise.all([api("/apps/write",write,{"Idempotency-Key":key}),
+      ops.call(write.name,write.arguments,{"lively/idempotencyKey":key})]);
+    chk("O6 같은 쓰기를 HTTP와 MCP가 동시에 접수해도 한 번만 실행",calls.length===n+1 &&
+      (one.status===200 && two.isError || one.status===409 && !two.isError),[one.status,two.isError,calls.length-n]);
+    const repeat = await api("/apps/write",{...write,request_id:key});
+    const changed = await api("/apps/write",{...write,request_id:key,arguments:{kind:"remove"}});
+    chk("O7 재전송·같은 번호로 내용 변경을 구별",repeat.status===409 && repeat.data.code==="request_finished" &&
+      changed.status===409 && changed.data.code==="request_conflict" && calls.length===n+1,[repeat.status,changed.status]);
+    await revoke("alice",pair);
+    const lost = await api("/apps/read",lookup);
+    chk("O8 동의 철회 뒤 기존 호출은 재실행하지 않는다",lost.status===403 && calls.length===n+1,lost.status);
+    await grant("alice",pair);
+    await install(pair,"수정한 업무 시험",definitions);
+    const stale = await api("/apps/read",lookup);
+    chk("O9 이름과 입력이 같아도 설치 판이 달라지면 새 규격이 필요하다",stale.status===409 && stale.data.code==="tool_changed" && calls.length===n+1,stale.status);
+    await install(pair,"정리된 업무 시험",[]);
+    const gone = await api("/apps/read",lookup);
+    chk("O10 없어진 기능은 전에 받은 번호로 실행할 수 없다",gone.status===404 && calls.length===n+1,gone.status);
+    await ops.close();
+  }
   chk("G2 배선 — 시험 실행기가 실제로 불렸다(HTTP 경로 · OAuth 클라이언트 표지)", calls.length >= 8 && calls.some((c) => c.caller.oauthClientId === CID), `calls=${calls.length}`);
   for (const c of [A, B, B2, Dn, O, Bs, RO, IN, AT, A14, NS, A20]) await c.close();
 } catch (e) {

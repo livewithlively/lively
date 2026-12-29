@@ -19,7 +19,7 @@ export interface AgentRouteMatch {
   /** 봇 글 경로(from_bot)에서 이 봇들만(슬랙 bot id · 사용자 id — 비면 채널의 어느 봇이든) */
   bots?: string[];
 }
-export interface AgentRoute { seq: number; agent_key: string; match: AgentRouteMatch; routine: string | null; external: boolean; enabled: boolean }
+export interface AgentRoute { seq: number; agent_key: string; match: AgentRouteMatch; routine: string | null; external: boolean; enabled: boolean; retired?: true }
 
 /** 들어온 글 한 개의 자리 — 받는 코드(슬랙)가 이벤트에서 꺼낸다. */
 export interface AgentPlace {
@@ -99,9 +99,10 @@ export function normalizeAgentRoutes(v: unknown): { routes: AgentRoute[]; errors
 }
 
 /** (순수) 그 자리에 맞는 첫 경로 — 꺼진 경로는 건너뛴다. 없으면 null. */
-export function matchAgentRoute(routes: readonly AgentRoute[], p: AgentPlace): AgentRoute | null {
+export function matchAgentRoute(routes: readonly AgentRoute[], p: AgentPlace, keepRetired = false): AgentRoute | null {
   for (const r of [...routes].sort((a, b) => a.seq - b.seq)) {
-    if (!r.enabled) continue;
+    // 수신 때는 은퇴로 중단한 규칙도 자리를 지킨다. 뒤에 있는 넓은 규칙이나 기본 담당에게 새지 않는다.
+    if (!r.enabled && !(keepRetired && r.retired)) continue;
     const m = r.match;
     if (m.on !== p.on) continue;
     if (m.places?.length && !m.places.includes(p.channel)) continue;

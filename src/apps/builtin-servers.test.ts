@@ -9,17 +9,28 @@ import type { CronJob } from "../scheduler/registry.js";
 import { appJob, appLog, askApp, assertNoOverlap, emitToApps, loadBuiltinServers, runAppBoot, setBuiltinServersForTest } from "./builtin-servers.js";
 
 let installed: Record<string, boolean> = {};
+let appStatus = "active";
 (itemsPool as unknown as { query: unknown }).query = async (sql: string, [id]: [string]) => {
-  assert.match(sql, /SELECT enabled FROM org_app WHERE id=\$1/);
-  return { rows: id in installed ? [{ enabled: installed[id] }] : [] };
+  assert.match(sql, /SELECT enabled, status FROM org_app WHERE id=\$1/);
+  assert.match(sql, /source->>'kind' = 'builtin'/);
+  return { rows: id in installed ? [{ enabled: installed[id], status: appStatus }] : [] };
 };
-beforeEach(() => { installed = {}; });
+beforeEach(() => { installed = {}; appStatus = "active"; });
 
 //  규약의 이름 표(AppEvents · AppFunctions)는 비어 있다 — 시험은 이름을 빌려 쓴다.
 const emit = emitToApps as unknown as (name: string, payload: unknown) => Promise<unknown[]>;
 const ask = askApp as unknown as (name: string, input: unknown) => Promise<unknown>;
 const use = (apps: Record<string, unknown>): void => setBuiltinServersForTest(Object.entries(apps).map(([id, server]) => ({ id, server: server as BuiltinAppServer })));
 const job = { id: "j", action: "sweep", interval_sec: 60 } as CronJob;
+
+test("설치가 실패하거나 중단된 기본 앱을 실행하지 않는다", async () => {
+  installed = { a: true };
+  use({ a: { functions: { count: async () => 1 } } });
+  for (const status of ["failed", "disabled", "installing"]) {
+    appStatus = status;
+    assert.equal(await ask("count", null), null);
+  }
+});
 
 test("설치 기록이 없으면 켜진 것으로 본다. 끈 기록이 있을 때만 «없음» 이다", async () => {
   use({ a: { events: { "x.made": async (p: number) => p + 1 }, functions: { "x.count": async () => 3 }, jobs: { sweep: async () => ({ status: "ok", summary: 1 }) } } });

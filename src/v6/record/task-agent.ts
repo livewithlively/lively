@@ -1,6 +1,7 @@
 // 위탁을 맡은 에이전트(#6830) — 누가 맡나 · 그 에이전트로 일하게 하는 글 · 이름.
 //  위탁을 띄우고 지켜보는 것은 위탁의 스케줄러(node/task-scheduler)다. 여기서는 에이전트의 실행(agent-runtime)과 같게 두는 것만 정한다. 그 에이전트가 맡은 위탁의 목록은 agent-run.ts 에 있다.
 //  도구 권한은 시킨 사람의 것 그대로다 — 에이전트의 손발 설정은 에이전트가 스스로 도는 실행에만 쓰인다(session-agent.ts 와 같다).
+import { HttpError } from "../../http-error.js";
 import { defaultAgentKey } from "../../agent-runtime/live.js";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
@@ -11,16 +12,24 @@ import { agentBar, agentContextMd, attachSessionAgent, sessionAgentOf, sessionAg
 
 const warn = (what: string, at: Record<string, unknown>, e: unknown): void => logger.warn({ ...at, err: (e as Error)?.message }, `[위탁] ${what}`);
 
-/**
- * 이 위탁을 맡을 에이전트 — 시킨 세션에 붙어 있고 지금 쓸 수 있는 에이전트, 없으면 워크스페이스의 기본 에이전트다. session = 시킨 세션(정기 작업이나 세션 밖이면 null).
- *  에이전트 기록을 끈 워크스페이스면 null. 던지지 않는다 — 누가 맡았는지 몰라도 위탁은 돈다.
- */
-export async function agentOfTask(o: { requester: string; session: string | null }): Promise<string | null> {
+/** 맡기로 명시한 에이전트와 기록에만 쓰는 기본 담당을 구별한다. */
+export async function taskAssignment(o: { requester: string; session: string | null }): Promise<{ agentKey:string | null; agentBinding?:"session" }> {
+  let own: string | null = null;
   try {
-    if (!(await agentRecordEnabled())) return null;
-    const own = await sessionAgentOf(o.session, o.requester);
-    return own && (await sessionAgentUsable(own, o.requester)) ? own : await defaultAgentKey();
-  } catch (e) { warn("맡을 에이전트를 알아내지 못했다", { requester: o.requester }, e); return null; }
+    if (!(await agentRecordEnabled())) return {agentKey:null};
+    own = await sessionAgentOf(o.session,o.requester);
+    if (!own) return {agentKey:await defaultAgentKey()};
+  } catch (e) {
+    warn("맡을 에이전트를 알아내지 못했다",{requester:o.requester},e);
+    return {agentKey:null};
+  }
+  const bar = await agentBar(own,o.requester);
+  if (bar) throw new HttpError(409,bar === "off" ? "에이전트 기능을 껐습니다." : BARS[bar]);
+  return {agentKey:own,agentBinding:"session"};
+}
+
+export async function agentOfTask(o: { requester: string; session: string | null }): Promise<string | null> {
+  return (await taskAssignment(o)).agentKey;
 }
 
 const BARS: Record<Exclude<AgentBar, "off">, string> = {
@@ -41,6 +50,24 @@ export async function agentOfJob(key: string, requester: string): Promise<{ key:
 /** 그 정기 작업에 지금 정해 둔 에이전트. */
 const setOnJob = async (id: string): Promise<string | null> => ((await itemsPool.query(`SELECT btrim(params->>'agent_key') AS key FROM org_cron WHERE id = $1 AND action = 'agent_headless'`, [id])).rows[0] as { key: string | null } | undefined)?.key || null;
 
+export async function taskAgentBlock(t: Pick<DelegateTask,"agent_key"|"agent_binding"|"requester_session"|"requester">): Promise<string | null> {
+  if (!t.agent_binding) return null;
+  const key = t.agent_key;
+  const changed = "업무를 맡긴 뒤 담당이 바뀌었습니다. 지금 담당을 확인하고 다시 맡겨 주세요.";
+  if (!key) return changed;
+  if (t.agent_binding === "collect") {
+    // 자료마다 의뢰자가 다르다. 원래 자료 공개 범위와 실행 비용은 그대로 두고 증류 담당만 확인한다.
+    const { askApp } = await import("../../apps/builtin-servers.js");
+    return await askApp("distill.stillAssigned", { key }) === true ? null : changed;
+  }
+  const job = cronJobIdFromMarker(t.requester_session);
+  const selected = t.agent_binding === "schedule" ? (job && await setOnJob(job)) :
+    t.agent_binding === "session" ? await sessionAgentOf(t.requester_session,t.requester) : null;
+  if (selected !== key) return changed;
+  const bar = await agentBar(key,t.requester);
+  return bar ? bar === "off" ? "에이전트 기능을 껐습니다." : BARS[bar] : null;
+}
+
 /**
  * 이 위탁의 판이 그 에이전트로 일하게 할 글. 시킨 세션에 그 에이전트가 지금도 붙어 있거나, 정기 작업에 지금도 정해 두었을 때만 준다.
  *  붙인 에이전트가 없는 세션은 조직 하네스 그대로 일하고, 그 세션이 시킨 위탁도 같다. 정리 업무는 지시가 따로 있다. 던지지 않는다 — 글이 없어도 위탁은 돈다.
@@ -50,7 +77,7 @@ export async function personaOf(t: Pick<DelegateTask, "id" | "requester" | "requ
   try {
     const job = cronJobIdFromMarker(t.requester_session), chosen = job ? await setOnJob(job) : await sessionAgentOf(t.requester_session, t.requester);
     if (chosen !== t.agent_key || !(await sessionAgentUsable(t.agent_key, t.requester))) return null;
-    const md = await agentContextMd(t.agent_key, t.requester);
+    const md = await agentContextMd(t.agent_key, t.requester, job ? undefined : t.requester_session ?? undefined);
     return md ? { key: t.agent_key, md: `${md}\n\n---\n이 판은 위탁이다. 위 글의 «너와 대화하는 사람»은 이 일을 시킨 사람이다. 도중에 물어볼 수 없으므로 아래 지시를 끝까지 하고 결과를 마지막 말에 적는다.` } : null;
   } catch (e) { warn("에이전트의 글을 싣지 못했다", { task: t.id, agent: t.agent_key }, e); return null; }
 }

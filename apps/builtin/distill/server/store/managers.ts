@@ -3,7 +3,7 @@
 //  이 파일에서 가장 조심한 것은 **멱등 발견**이다. 관리기는 주기적으로 도는데 같은 문제는 매번 다시 발견된다.
 //  그때마다 새 행을 만들면 큐가 같은 항목의 사본으로 뒤덮여 아무도 안 보고, 무엇보다 사람이 내린 '반려'가
 //  다음 주기에 무의미해진다(반려한 것이 새 항목으로 또 올라온다). 그래서 재발견은 카운트만 올린다.
-import { audit, dismissManagerContradiction, itemsPool, linkManagerContradiction, q } from "../core.js";
+import { audit, dismissManagerContradiction, itemsPool, knowledgeVisWhere, linkManagerContradiction, q } from "../core.js";
 import type { PoolClient } from "pg";
 import { isApplicableAction } from "../manage/action-whitelist.js";
 import type { Finding } from "../manage/detectors.js";
@@ -160,7 +160,7 @@ export interface FindingRow {
 }
 
 export async function listFindings(opts: {
-  managerId?: number; kind?: string; state?: string; severity?: string; limit?: number; offset?: number;
+  viewer?: string | null; managerId?: number; kind?: string; state?: string; severity?: string; limit?: number; offset?: number;
 } = {}): Promise<FindingRow[]> {
   const params: unknown[] = [];
   const w: string[] = [];
@@ -169,6 +169,14 @@ export async function listFindings(opts: {
   if (opts.state) { params.push(opts.state); w.push(`f.state = $${params.length}`); }
   else w.push(`f.state = 'open'`); // 기본은 열린 것만 — 큐는 '할 일'이지 이력이 아니다
   if (opts.severity) { params.push(opts.severity); w.push(`f.severity = $${params.length}`); }
+  if (opts.viewer !== undefined) {
+    const primary = await knowledgeVisWhere(opts.viewer, params);
+    const secondary = await knowledgeVisWhere(opts.viewer, params, "paired");
+    // 모순의 요약·근거는 두 문서에 대한 정보다. 한쪽이 없거나 비공개면 행 전체를 제외한다.
+    w.push(`(f.target_kind <> 'knowledge' OR (k.name IS NOT NULL AND ${primary}))`);
+    w.push(`(f.kind <> 'contradiction' OR EXISTS (
+      SELECT 1 FROM knowledge paired WHERE paired.name = f.dedup_key AND ${secondary}))`);
+  }
   params.push(Math.min(Math.max(1, opts.limit ?? 100), 500)); const limP = `$${params.length}`;
   params.push(Math.max(0, opts.offset ?? 0)); const offP = `$${params.length}`;
 

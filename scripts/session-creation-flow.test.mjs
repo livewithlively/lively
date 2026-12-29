@@ -7,7 +7,21 @@ const text = fs.readFileSync(new URL('../src/terminal/session-launch.ts', import
 const source = ts.createSourceFile('session-launch.ts', text, ts.ScriptTarget.Latest, true);
 const functions = ['launchSession', 'attachLaunchTask'];
 const code = source.statements.filter(s => ts.isFunctionDeclaration(s) && functions.includes(s.name?.text))
-  .map(s => s.getText(source).replace(/^export /, '')).concat(instanceFunctions()).join('\n');
+  .map(s => s.getText(source).replace(/^export /, '')).concat(instanceFunctions(),
+    guards('initial-agent', ['checkAgentSession']), guards('opening', ['checkOpening', 'needsOpening'])).join('\n');
+
+// 담당 · 세션 도구 검사는 실제 서버 함수를 거친다. 계정·DB와 실행기 호출만 모의 처리한다.
+function guards(file, names) {
+  const path = '../src/terminal/' + file + '.ts';
+  const module = ts.createSourceFile(path, fs.readFileSync(new URL(path, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+  const fns = module.statements.filter(s => ts.isFunctionDeclaration(s) && names.includes(s.name?.text));
+  assert.equal(fns.length, names.length);
+  return fns.map(s => s.getText(module).replace(/^export /, ''));
+}
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
 
 function instanceFunctions() {
   const names = new Set(['registerSessionInstance', 'reviveSessionInstance']);
@@ -19,10 +33,15 @@ const compiled = ts.transpileModule(code, { compilerOptions: { target: ts.Script
 for (const nodeId of ['', 'mac']) {
   for (const kind of ['human', 'auxiliary']) {
     test(`creation ${nodeId || 'central'}/${kind}: only human work creates an initial home instance and task`, async () => {
-      const calls = { instances: 0, tasks: 0, created: [], mirrored: [] };
+      const calls = { instances: 0, tasks: 0, created: [], mirrored: [], opened: [] };
       const session = { id: 'box-alice-12345678', label: 'deploy', harness: 'shell', flags: {} };
       const create = async (input) => { calls.created.push(input); return { ...session, label: input.label, harness: input.harness }; };
       const deps = {
+        HttpError,
+        openConversationSession: async (input, member, node, start) => {
+          calls.opened.push({ member, node, agent: input.agentKey, assets: input.sessionAssets, prior: calls.created.length });
+          return start();
+        },
         idOf: u => u.userId, isWorkSession: k => k === 'human',
         createSession: async (_u, input) => create(input),
         createAppInstance: async () => { calls.instances++; },
@@ -49,6 +68,12 @@ for (const nodeId of ['', 'mac']) {
       assert.equal(result.kind, kind);
       assert.deepEqual(result.creationOrigin, origin);
       if (nodeId) assert.deepEqual(calls.mirrored[0].creationOrigin, origin);
+      const withAgent = { ...input, harness: 'codex', agentKey: 'writer', sessionAssets: { hooks: [], apps: ['bulletin'] } };
+      const run = next => launch({ userId: 'alice' }, next, { nodeId, invites: [] });
+      await assert.rejects(() => run({ ...withAgent, harness: 'shell' }), { status: 400 });
+      await assert.rejects(() => run({ ...withAgent, agentKey: undefined, resume: 'existing' }), { status: 400 });
+      if (kind === 'auxiliary') await assert.rejects(() => run(withAgent), { status: 400 });
+      assert.equal(calls.created.length, 1, 'invalid selections cannot start a session');
       // 기존 노드가 이름만 돌려줘도 첫 화면과 복원 기록에 임시 제목의 출처가 함께 남아야 한다.
       if (nodeId && kind === 'human') {
         const first = await launch({ userId: 'alice' }, { ...input, harness: 'codex', label: '', initialPrompt: '배포 확인.' }, { nodeId, invites: [] });
@@ -56,6 +81,16 @@ for (const nodeId of ['', 'mac']) {
           assert.equal(row.label, '배포 확인');
           assert.equal(row.labelSource, 'rule');
         }
+      }
+      if (kind === 'human') {
+        const prior = calls.created.length;
+        await run(withAgent);
+        assert.deepEqual(calls.opened.at(-1), {
+          member: 'alice', node: nodeId || null, agent: 'writer', assets: withAgent.sessionAssets, prior,
+        }, 'agent and assets are applied before the first launch');
+        assert.equal(calls.created.length, prior + 1);
+        assert.equal(calls.instances, prior + 1);
+        assert.equal(calls.tasks, prior + 1);
       }
     });
   }

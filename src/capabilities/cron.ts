@@ -11,6 +11,7 @@ import { askApp } from "../apps/builtin-servers.js";
 import { isValidCron, nextCronTime, parseCron } from "../scheduler/cron-expr.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 cron_expr 해석 기준 시간대(폼 힌트용)
 import { isAdmin } from "./principal.js";
+import { requireScheduleOwner } from "../auth/member-operation.js";
 import { getNode } from "../node/store.js";
 import { nodeHarnesses } from "../node/protocol.js";
 import { nodePinTarget, pinSaveVerdict, pinSaveRequester, pinHandleAllowed } from "../scheduler/node-pin.js";
@@ -193,6 +194,20 @@ const cronSet: Capability = {
     const narrowingOnly = !!existing && input.enabled === false
       && [input.label, input.action, input.params, input.interval_sec, input.cron_expr, input.note, input.run_once, input.max_fail_streak].every((v) => v === undefined);
     let saveParams: Record<string, unknown> | null = inputParams;
+    // 지정 노드의 실행 계정은 아래 pinSaveVerdict가 직접 정한다. 기존 설정에 새 입력을 덮기 전에도 확인한다.
+    const changesRun = !existing || inputParams || input.action !== undefined || input.enabled === true ||
+      input.interval_sec !== undefined || cronProvided || input.run_once !== undefined || input.max_fail_streak !== undefined;
+    if (!narrowingOnly && changesRun) {
+      const member = user?.userId ?? "";
+      if (existing && !oldTarget) await requireScheduleOwner(member, existing);
+      if (!newTarget) {
+        await requireScheduleOwner(member, { action: finalAction, params: finalParams, created_by: existing?.created_by });
+        // 사람이 직접 지정한 지시는 실행 시점에 웍스의 다른 실행 계정으로 바뀌지 않게 한다.
+        if (finalAction === "agent_inject" || finalAction === "agent_headless") {
+          saveParams = { ...finalParams, requester: member };
+        }
+      }
+    }
     if (oldTarget && existing) {
       await assertPinHandle({ action: existing.action, params: existing.params }, user, ctx, narrowingOnly ? "narrow" : "widen");
     }
@@ -310,6 +325,7 @@ const cronRunNow: Capability = {
     const state = await getCronJobState(id);
     if (state?.action === "node_action") throw new HttpError(400, "노드 작업은 즉시 실행하지 않습니다 — 노드 화면의 [정리](미리보기 → 적용)를 쓰세요");
     await assertPinHandle(state, user, ctx, "widen");
+    if (state && !nodePinTarget(state.action, state.params)) await requireScheduleOwner(user?.userId ?? "", state);
     const agentKey = agentOnJob(state?.action, state?.params);
     if (agentKey) await assertMayAsk(agentKey, String(ctx?.actor ?? user?.userId ?? ""));
     if (input.lanes_only !== true) return runCronById(id);

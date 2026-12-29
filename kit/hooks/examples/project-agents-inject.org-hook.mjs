@@ -242,13 +242,24 @@ export function executionSessionId(input = {}, env = process.env) {
   const revision = Number(body.revision || 0);
   const projectId = Number(body.project_id || 0);
   if (!Number.isSafeInteger(revision) || revision < 0) return;
+  // 담당·프로젝트가 바뀌어도 같은 판의 공통 문구는 되풀이하지 않는다. 본문은 디스크에 남기지 않는다.
+  const guide = body.found === true && typeof body.run_guide?.body === "string" ? body.run_guide : null;
+  const guideState = guide ? { guide: String(guide.revision) } : {};
+  if (guide && String(guide.revision) !== prev?.guide) {
+    if (guide.body.trim()) await writeStdout(guide.body.trim() + "\n\n");
+    else if (prev?.guide != null) await writeStdout("[라이블리] 웍스의 실행 안내문을 해제했습니다. 이전 판은 더 이상 적용되지 않습니다.\n");
+  }
   if (!Number.isInteger(projectId) || projectId <= 0) {
     if (prev?.project_id) {
       await writeStdout(
         `[라이블리] 이 세션은 프로젝트 #${prev.project_id} 에서 떼어졌습니다 — 앞서 주입된 #${prev.project_id} 의 ` +
         "프로젝트 규칙·태스크 맥락은 **더 이상 적용되지 않습니다**. 그 규칙을 근거로 판단하지 마세요.\n");
     }
-    writeState({ revision, project_id: null });
+    const role = body.found === true && typeof body.agent_context === "string" ? body.agent_context.trim() : "";
+    if (role) await writeStdout(role.slice(0, MAX_INJECT) + "\n");
+    else if (prev?.agent) await writeStdout("[라이블리] 이 대화의 담당 에이전트가 해제됐습니다. 앞서 받은 담당의 역할과 지침을 더 이상 사용하지 마세요.\n");
+    // 내용은 저장하지 않는다. 다른 세션·사람의 기억과 섞이지 않게 주입 여부만 남긴다.
+    writeState({ ...guideState, revision, project_id: null, ...(role ? { agent: true } : {}) });
     await acknowledge(revision);
     return;
   }
@@ -263,6 +274,6 @@ export function executionSessionId(input = {}, env = process.env) {
     ? `[라이블리] 이 세션이 프로젝트 #${prev.project_id} → **#${projectId}** 로 옮겨졌습니다. 앞서 주입된 #${prev.project_id} 의 규칙은 **더 이상 적용되지 않습니다** — 아래 것으로 대체하세요.\n\n`
     : `[라이블리] 이 세션이 속한 프로젝트 **#${projectId}** 의 AGENTS.md 입니다 — 이 프로젝트에서 일하는 동안의 규칙·맥락입니다.\n\n`;
   await writeStdout(head + clipped + "\n");
-  writeState({ revision, project_id: projectId });
+  writeState({ ...guideState, revision, project_id: projectId });
   await acknowledge(revision);
 })().then(() => process.exit(0)).catch(() => process.exit(0));

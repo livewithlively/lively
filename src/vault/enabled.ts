@@ -30,18 +30,33 @@ export async function vaultEnabled(): Promise<boolean> {
   }
 }
 
+/** 기존의 관리자 스위치와 등록부가 모두 허용할 때에만 사용자 암호를 다룬다. */
+export async function vaultAvailable(): Promise<boolean> {
+  if (!await vaultEnabled()) return false;
+  const { appIsOn } = await import("../apps/builtin-servers.js");
+  return appIsOn(VAULT_APP_ID);
+}
+
 /** 보여 주기만 하는 자리용 — 읽지 못하면 꺼짐으로 접는다(안 보일 뿐이다). */
-export const vaultEnabledSafe = (): Promise<boolean> => vaultEnabled().catch(() => false);
+export const vaultEnabledSafe = (): Promise<boolean> => vaultAvailable().catch(() => false);
 
 /**
  * 스위치를 켜거나 끈다. 설정 행이 아직 없는 워크스페이스면 행을 만든다(다른 칸은 표의 기본값). 값이 바뀌었을 때만 감사 기록에 남긴다.
  *  누가 바꿀 수 있는가(관리자 · 앱의 자격은 안 됨)는 부르는 쪽(암호 관리 앱의 org_vault_set)이 본다.
  */
 export async function setVaultEnabled(enabled: boolean, actor?: string, source?: string, meta?: { tokenHashPrefix?: string | null; ip?: string | null }): Promise<{ enabled: boolean; changed: boolean }> {
-  const before = await vaultEnabled();
-  await itemsPool.query(
-    `INSERT INTO org_runtime_config(id, vault) VALUES(1, $1)
-     ON CONFLICT (tenant_id, id) DO UPDATE SET vault = EXCLUDED.vault`, [enabled]);
-  if (before !== enabled) await audit("org_runtime_config", "1", "update", { vault: before }, { vault: enabled }, actor, source, meta);
-  return { enabled, changed: before !== enabled };
+  const { withAppInstallLock, getApp, setAppEnabled } = await import("../org/store/apps.js");
+  const { isBuiltinSource } = await import("../apps/store-ddl.js");
+  return withAppInstallLock(VAULT_APP_ID, async () => {
+    const before = await vaultEnabled();
+    const app = await getApp(VAULT_APP_ID);
+    const updateApp = !!app && isBuiltinSource(app.source) && app.enabled !== enabled;
+    // 명시적인 관리 작업에서만 기본 앱 기록도 바꾼다. 동명 웍스 앱은 그대로 둔다.
+    await itemsPool.query(
+      `INSERT INTO org_runtime_config(id, vault) VALUES(1, $1)
+       ON CONFLICT (tenant_id, id) DO UPDATE SET vault = EXCLUDED.vault`, [enabled]);
+    if (before !== enabled) await audit("org_runtime_config", "1", "update", { vault: before }, { vault: enabled }, actor, source, meta);
+    if (updateApp) await setAppEnabled(VAULT_APP_ID, enabled, { actor, source, ...meta });
+    return { enabled, changed: updateApp || before !== enabled };
+  });
 }

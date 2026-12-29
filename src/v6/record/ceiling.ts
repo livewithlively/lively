@@ -79,6 +79,12 @@ async function writers(): Promise<(tool: string) => boolean> {
   return (t) => !reads.has(t);
 }
 
+export async function readOnlyTools(names: string[]): Promise<string[]> {
+  const [writes, { RECORD_TOOL_SPECS }] = await Promise.all([writers(), import("../../capabilities/record-spec.js")]);
+  const reads = new Set(RECORD_TOOL_SPECS.filter(s => s.kind === "read").map(s => s.name));
+  return names.filter(t => reads.has(t) || !writes(t));
+}
+
 /** only 를 주면 그 도구 하나를 판정하는 데 필요한 것만 읽는다(부를 때의 검사). */
 export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "conversationId" | "agentId" | "requesterKey" | "identity" | "requesterMember" | "requester" | "audience">, only?: string): Promise<Ceiling> {
   const [{ RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS }, { toolRulesOf }, { liveGrants }] = await Promise.all([

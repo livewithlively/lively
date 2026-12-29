@@ -141,6 +141,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   const policyInput = (run: RunRow): PolicyInput => ({
     workspaceId: currentWorkspaceId(), conversationId: outId("c", run.conversation_id), runId: outId("r", run.id), requester: run.requester,
     agentKey: run.asked_agent ?? run.agent?.key ?? null, audience: run.audience, mode: run.mode,
+    dutyId: run.work?.routine ?? null, eventId: run.source_event,
   });
 
   // ── 받기 ────────────────────────────────────────────────────────────────────────────────
@@ -190,7 +191,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     if (req.workspaceId !== currentWorkspaceId()) return refused("wrong_workspace", "다른 워크스페이스의 요청입니다");
     if (d.policy() === closedPolicy) return refused("policy_unavailable", NOT_READY);
     const { requester, agentKey, routine } = req, trigger = requester.trigger as WorkTrigger;
-    const b = await d.policy().workBrief({ agentKey, routine, trigger, wokenBy: trigger === "manual" ? requester.actor.memberId : null, asked: req.text.trim() !== "" });
+    const b = await d.policy().workBrief({ agentKey, routine, trigger, wokenBy: trigger === "manual" ? requester.actor.memberId : null, asked: req.text.trim() !== "", ...(requester.signalId ? {signalId:requester.signalId} : {}) });
     if (!b.ok) return refused(b.code, b.message);
     const { availability: can, expired } = await d.account({ agentKey, requester });
     if (!can.available) tellStop(requester, !!(req.reply || req.handed), { agentKey, title: b.brief.title, stop: can, expired });
@@ -555,7 +556,8 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const prompt = [...(resume ? [say, requestText] : [requestText, say]), instructions].filter(Boolean).join("\n\n");
     const { ref } = await d.executor.start({
       key: segmentKey(seg), runId: outId("r", run.id), conversationId: outId("c", run.conversation_id), prompt, policy: pr.policy, account: acc.use, requester: run.requester, mode: run.mode, audience: run.audience, at: seg.moved, resumeRef: resume ? prev!.exec_ref : null,
-      timeoutMin: run.work?.timeoutMin ?? pr.policy.setup?.timeoutMin ?? null, title: run.work ? `${pr.policy.agent.name} · ${run.work.title}` : null,
+      timeoutMin: run.work?.timeoutMin && pr.policy.setup?.timeoutMin
+        ? Math.min(run.work.timeoutMin,pr.policy.setup.timeoutMin) : run.work?.timeoutMin ?? pr.policy.setup?.timeoutMin ?? null, title: run.work ? `${pr.policy.agent.name} · ${run.work.title}` : null,
     });
     const late = await st.withTx(async (c) => {
       await st.lockConversation(c, run.conversation_id);
@@ -848,6 +850,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       await each("줄", await st.stalledConversations(), startNext);
       await each("사건", await st.undeliveredConversations(), flush);
       await each("정책 닫기", await st.unclosedPolicies(), closePolicy);
+      await import("./event-queue.js").then(m => m.deliverSignals(startWork));
     } catch (e) { if (!st.notMigrated(e)) throw e; }
   });
 

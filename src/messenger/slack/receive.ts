@@ -98,16 +98,22 @@ export async function receiveSlack(bridge: BridgeRow, bot: BotIdentity, env: Soc
   if (!signal || !v.key) return { took: false };
   let key: string;
   try { key = conversationKeyOf(placeOfKey(signal.place)); } catch { return { took: false }; }   // 자리의 꼴이 우리가 아는 것이 아니다 — 여기서 던지는 것은 표에 닿지 못한 것뿐이게 한다
-  let agentKey: string | null = null, outside = false, byRoute = false, task: store.Task | undefined;
+  let routeSeq: number | undefined, agentKey: string | null = null, outside = false, byRoute = false, task: store.Task | undefined;
   if (signal.kind === "post") {
     const byBot = signal.sender.bot === true, at = slackAgentPlace(env, v)!;
     //  에이전트 경로 — 부른 글 · 봇 글 · 아무도 부르지 않은 새 글에서 본다. 이미 하던 대화의 답글은 그 대화의 말이다: 경로로 다른 에이전트에 새지 않고, 그 안의 봇 글은 깨우지 않는다(봇끼리 서로 부르지 않게).
     const inTalk = !signal.called && signal.place.root !== null && await store.conversationExists({ install: bridge.id, key });
-    const routes = inTalk && !byBot ? [] : await agentRoutesOf(bridge.id), as = (on: "mention" | "message"): AgentRoute | null => (at.on === "dm" ? null : matchAgentRoute(routes, { ...at, on }));
+    const routes = inTalk && !byBot ? [] : await agentRoutesOf(bridge.id), as = (on: "mention" | "message"): AgentRoute | null => (at.on === "dm" ? null : matchAgentRoute(routes, { ...at, on }, true));
     //  같은 글이 글 · 멘션 두 이벤트로 오므로, 어느 이벤트로 왔는지가 아니라 어떤 글인지로 찾는다: 부른 글은 멘션 경로 먼저 · 없으면 글 경로. 봇 글은 글 경로만.
-    const route = at.on === "dm" ? matchAgentRoute(routes, at) : (signal.called ? as("mention") : null) ?? as("message");
+    const route = at.on === "dm" ? matchAgentRoute(routes, at, true) : (signal.called ? as("mention") : null) ?? as("message");
     if (byBot && route?.match.from_bot !== true) return { took: false };   // 봇 글은 봇 글 경로로만 — 채널의 아무 알림이나 에이전트를 깨우지 않게
     if (byBot && inTalk) return { took: true, conv: null, why: "idle" };
+    if (route?.retired) {
+      // 이 사건은 처리한 것으로만 남긴다. 담당을 바꾼 뒤 재전달돼도 옛 글로 새 담당을 부르지 않는다.
+      const stored = await store.claimAndPut({ install: bridge.id, key }, v.key, v.alt_key, v.kind, null, false);
+      return { took: true, conv: null, why: stored === "duplicate" ? "duplicate" : "idle" };
+    }
+    routeSeq = route?.seq;
     if (!signal.called && !route && !inTalk) return { took: false };
     if (byBot || route?.routine) {
       const own = byBot && !!route!.match.bots?.length, maker = byBot && !own ? await routeMaker(bridge.id, route!.seq) : null;
@@ -122,6 +128,6 @@ export async function receiveSlack(bridge: BridgeRow, bot: BotIdentity, env: Soc
     if (owner && parseConversationKey(owner.key)) key = owner.key;
   }
   const conv = { install: bridge.id, key };
-  const done = await store.claimAndPut(conv, v.key, v.alt_key, v.kind, { signal, agentKey, outside, ...(task ? { task } : {}), ...(byRoute ? { byRoute: true as const } : {}) }, signal.kind === "post" && signal.called);
+  const done = await store.claimAndPut(conv, v.key, v.alt_key, v.kind, { signal, agentKey, outside, ...(routeSeq ? { routeSeq } : {}), ...(task ? { task } : {}), ...(byRoute ? { byRoute: true as const } : {}) }, signal.kind === "post" && signal.called);
   return done === "duplicate" ? { took: true, conv: null, why: "duplicate" } : { took: true, conv };
 }

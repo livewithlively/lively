@@ -3,6 +3,11 @@ import type { Capability, CapabilityCtx } from "../types.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
 import type { LivelyUser } from "../../context.js";
+import { permits } from "../../auth/permissions.js";
+import { isAdmin } from "../principal.js";
+import { APP_ID_RE } from "../../apps/manifest.js";
+import { getApp } from "../../org/store/apps.js";
+import { itemsPool } from "../../db/client.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import { assertHookId } from "../../org/asset-id.js";
 import { assertNoHardSecrets } from "../../org/ingest/redact.js";
@@ -12,6 +17,7 @@ import {
 import { previewHooks } from "../../org/delivery/hooks-preview.js";
 import { effectiveHooks, isSeedHook, lockedFieldViolations, seedHookIds, seedHookLockMessage } from "../../org/delivery/seed-hook-lock.js";
 import { checkAssetOwner, setAssetOwner } from "./harness-assets.js";
+import { sessionHooks } from "../../agent-runtime/session-assets.js";
 import { HOOK_HARNESSES, HOOK_HARNESSES_MSG, parseTargetMembers, restRead, restRuntime, str, wctx } from "./shared.js";
 
 // 커스텀 훅(org_hook)이 붙을 수 있는 이벤트 — DB 제약(org_hook_event_chk)·run-custom 배선(runnerHooksBlock)과 일치 유지.
@@ -51,19 +57,48 @@ export function resolveHookMatcher(raw: unknown): string | null | undefined {
   return str(raw, "matcher", 500);
 }
 
+// 전용 훅은 승인을 받는 앱이나 위탁받은 토큰이 스스로 허용할 수 없다.
+async function hookOwner(raw: unknown, user: LivelyUser, remove = false): Promise<string | undefined> {
+  if (raw === undefined) return undefined;
+  if (user.appId || user.appServer || user.toolCeiling != null || user.entrustedBy || user.sessionCredential
+    || user.tokenSource === "static" || user.tokenSource === "surface"
+    || !isAdmin(user) || !permits(user, "runtime", { perm: "harness", level: "write" })) {
+    throw new HttpError(403, "실행 권한이 있는 관리자가 직접 앱 전용 훅을 등록해 주세요.");
+  }
+  if (typeof raw !== "string" || !APP_ID_RE.test(raw)) throw new HttpError(400, "앱 식별자를 확인해 주세요.");
+  if (!remove && !await getApp(raw)) throw new HttpError(404, "설치된 앱을 찾을 수 없습니다.");
+  return raw;
+}
+
+const hookAppId = z.string().regex(APP_ID_RE).optional().describe("이 앱에만 허용할 때 소유 앱 id를 지정하세요. 기존 훅의 소유자는 바꿀 수 없습니다.");
+
 export const hooksCapabilities: Capability[] = [
   // ════════ 커스텀 훅 CRUD (runtime 권한) ════════
   restRuntime("org_hooks", "커스텀 훅 목록",
     "조직 커스텀 훅 전체(소스 포함) — runtime 권한 전용. 멤버 런너 fetch 는 org_runner_hooks(별도).",
-    [{ method: "GET", paths: ["/api/ui/org/hooks"], parse: () => ({}) }],
+    [{ method: "GET", paths: ["/api/ui/org/hooks"], parse: req => ({ app_id: req.query?.app_id }) }],
     // 화면 = 실제 실행본. 시드 훅은 DB 행이 무엇이든 코드 본문으로 덮어 보낸다(#1836) — 관리탭이 '보고 있는 것'과
     //  런너가 '실행하는 것'이 갈라지지 않게. locked_hook_ids 로 프론트가 read-only·배지를 그린다.
-    async () => ({ hooks: effectiveHooks(await listOrgHooks()), locked_hook_ids: seedHookIds(), meaning: MEANING["custom-hook"] })),
+    async (input, user) => ({
+      hooks: effectiveHooks(await listOrgHooks(await hookOwner(input?.app_id, user))),
+      locked_hook_ids: seedHookIds(), meaning: MEANING["custom-hook"],
+    }), { app_id: hookAppId }),
   restRuntime("org_hook_upsert", "커스텀 훅 추가·수정",
     "구성원 머신에서 실행되는 커스텀 훅을 저장한다(runtime). 본문은 멤버 디스크에 굳히지 않고 런너가 매 세션 fetch.",
     [{ method: "POST", paths: ["/api/ui/org/hook"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
       const id = assertHookId(input.id);
+      const appId = await hookOwner(input.app_id, user);
+      if (appId) {
+        if (isSeedHook(id) || input.agent_key !== undefined) {
+          throw new HttpError(409, "기본 훅이나 에이전트의 훅을 앱에 등록할 수 없습니다.");
+        }
+        if (input.enabled !== undefined && typeof input.enabled !== "boolean") {
+          throw new HttpError(400, "훅의 사용 여부를 켬 또는 끔으로 지정해 주세요.");
+        }
+        const paired = await itemsPool.query(`SELECT 1 FROM org_harness_asset WHERE paired_hook_id=$1 LIMIT 1`, [id]);
+        if (paired.rowCount) throw new HttpError(409, "다른 자산의 필수 검사에 쓰는 훅입니다.");
+      }
       // ── 시드 훅 잠금(#1836) — 라이블리가 배포하는 훅은 코드가 SoT. 조직은 enabled·target_members·sort 만 정한다.
       //  같은 값을 다시 보내는 건 통과시킨다(시딩·동기화 스크립트의 멱등 재전송은 막을 이유가 없다).
       {
@@ -89,7 +124,7 @@ export const hooksCapabilities: Capability[] = [
       if (timeout !== undefined && (!Number.isFinite(timeout) || timeout < 1 || timeout > 120)) throw new HttpError(400, "timeout_sec 은 1~120 사이 정수여야 합니다");
       const targetMembers = parseTargetMembers(input.target_members); // #699: null/빈=전원, 배열=지정, undefined=보존
       const hook = await upsertOrgHook({
-        id,
+        id, app_id: appId,
         label: input.label == null ? undefined : str(input.label, "label", 200).trim(),
         harness: harness as HookHarness | undefined, event, matcher, source_code: sourceCode,
         timeout_sec: timeout === undefined ? undefined : Math.floor(timeout),
@@ -109,6 +144,7 @@ export const hooksCapabilities: Capability[] = [
       return { hook };
     }, {
       id: z.string().describe("훅 id(슬러그) — 있으면 수정, 없으면 생성"),
+      app_id: hookAppId,
       event: z.enum(["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "Notification", "PreCompact", "PostCompact"])
         .optional()
         .describe("발화 라이프사이클 이벤트. Codex 는 Notification 을 뺀 9개를 발화한다(SessionEnd 는 0.149.1 부터) — Codex 에는 Notification 이 없고 승인 대기는 PermissionRequest 다. 미전송=기존 유지(#970, 신규 훅은 필수)"),
@@ -134,10 +170,11 @@ export const hooksCapabilities: Capability[] = [
         throw new HttpError(409, `'${rmId}' 는 라이블리가 배포하는 기본 훅이라 제거할 수 없습니다 — 지워도 다음 업데이트에 다시 설치됩니다. `
           + `쓰지 않으려면 enabled=false 로 끄세요(그 상태는 업데이트에도 보존됩니다).`);
       }
-      await removeOrgHook(rmId, wctx(user, ctx));
+      await removeOrgHook(rmId, wctx(user, ctx), await hookOwner(input.app_id, user, true));
       return { ok: true };
     }, {
       id: z.string().describe("제거할 훅 id — 다음 세션부터 런너가 fetch/실행하지 않는다(미접속 머신은 직전 상태 유지)"),
+      app_id: hookAppId,
     }),
 
   // ── 훅 주입 가시화(J절) — 설치된 세션 훅이 각자 실제로 무엇을 주입하는지 최종 메시지 미리보기. ──
@@ -154,11 +191,19 @@ export const hooksCapabilities: Capability[] = [
   restRead("org_runner_hooks", "런너 훅 fetch",
     "멤버 런너가 현재 활성 커스텀 훅(소스+content_hash)을 받아 실행한다. harness/event 로 필터. #699: user.userId 로 per-member 유효성(개인 오버라이드·target_members) 적용.",
     [{ method: "GET", paths: ["/api/ui/org/runner/hooks"],
-      parse: (req) => ({ harness: req.query.harness, event: req.query.event }) }],
+      parse: (req) => ({
+        harness: req.query.harness, event: req.query.event, session_id: req.headers?.["x-lively-session"],
+        run_id: req.query.run_id, revision: req.query.revision,
+      }) }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const harness = typeof input.harness === "string" && input.harness ? input.harness : undefined;
       const event = typeof input.event === "string" && input.event ? input.event : undefined;
-      let hooks = await listEnabledHooks(harness, user?.userId || null);
+      const scoped = await sessionHooks(user, {
+        sessionId: typeof input.session_id === "string" ? input.session_id : undefined,
+        runId: typeof input.run_id === "string" ? input.run_id : undefined,
+        revision: typeof input.revision === "string" ? input.revision : undefined, harness,
+      });
+      let hooks = scoped?.hooks ?? await listEnabledHooks(harness, user?.userId || null);
       if (event) hooks = hooks.filter((h) => h.event === event);
       // relay_decisions(#892) — 러너가 PreToolUse 에서 하네스로 전파할 결정값. 이미 매 이벤트 오는 응답에
       //  얹으므로 왕복이 늘지 않는다. 구버전 러너는 이 필드를 무시하고, 신 러너는 필드가 없으면 자체 기본값을 쓴다.
@@ -166,8 +211,9 @@ export const hooksCapabilities: Capability[] = [
       const relay = rc.hook_relay_decisions;
       // 시드 훅은 코드 본문으로 덮어 내려준다(#1836) — 과거에 편집된 행이 남아 있어도 실행은 항상 최신 제품 코드다.
       //  content_hash 도 함께 덮이므로 런너의 무결성 게이팅은 그대로 성립한다.
-      return { hooks: effectiveHooks(hooks).map((h) => ({
+      return { ...(scoped ? { scope: scoped.scope } : {}), hooks: effectiveHooks(hooks).map((h) => ({
         id: h.id, event: h.event, matcher: h.matcher, source_code: h.source_code,
+        ...(scoped?.scope.requiredHooks.includes(h.id) ? { required: true } : {}),
         content_hash: h.content_hash, timeout_sec: h.timeout_sec,
         // 동시 실행이 켜졌으면 러너가 sort 가 같은 훅을 한 묶음으로 동시에 돌린다. 구 러너는 이 필드를 무시하고 종전처럼 차례로 돈다.
         sort: h.sort,
@@ -180,7 +226,10 @@ export const hooksCapabilities: Capability[] = [
       //  process = 전부 종전처럼 훅마다 프로세스(되돌리기).
       runtime: rc.hooks.runtime };
     },
-    false, { harness: z.string().optional(), event: z.string().optional() }),   // #1403 — types.ts input 규약
+    false, {
+      harness: z.string().optional(), event: z.string().optional(), session_id: z.string().optional(),
+      run_id: z.string().optional(), revision: z.string().optional(),
+    }),
 
   // ── 런너 실패 보고(#892) — 멤버 러너가 훅 크래시/타임아웃을 알린다. scope null(인증된 멤버면 OK). ──
   // 종전엔 훅이 죽어도 러너가 크래시를 삼켜 아무도 몰랐다(spec-blind guard/tracker 가 등록 이래 내내 죽어 있었음).

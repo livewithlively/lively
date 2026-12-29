@@ -62,7 +62,11 @@ export function generatePkce(): Pkce {
 
 // ── 서명된 state — CSRF·위변조 방지 + 콜백 라우팅용 문맥 운반(멤버·서버·토큰scope·nonce·만료). HMAC-SHA256. ──
 //  포맷: base64url(payloadJSON) "." base64url(hmac). nonce 는 pkce vault 슬롯 키에도 쓰인다(콜백이 verifier 를 찾음).
-export interface StatePayload { chooseRepos?: true; m: string; s: string; k: string; n: string; e: number; w?: string } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec, workspace
+// m 은 계정을 저장할 구성원이다. 에이전트를 대신해 사람이 연결할 때만 시작한 사람(by)도 서명한다.
+export interface StatePayload { chooseRepos?: true; by?: string; m: string; s: string; k: string; n: string; e: number; w?: string } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec, workspace
+function consentInitiator(member: string, actor?: string): { by?: string } {
+  return actor && actor !== member ? { by: actor } : {};
+}
 export function signState(p: Omit<StatePayload, "e" | "w">, ttlSec = 600): string {
   const w = currentTenant()?.slug;
   const payload: StatePayload = { ...p, e: Math.floor(Date.now() / 1000) + ttlSec, ...(w ? { w } : {}) };
@@ -80,6 +84,7 @@ export function verifyState(token: string): StatePayload {
   try { payload = JSON.parse(Buffer.from(parts[0], B64).toString("utf8")); }
   catch { throw new Error("state 페이로드 파싱 실패"); }
   if (!payload || typeof payload.m !== "string" || typeof payload.s !== "string" || typeof payload.k !== "string" || typeof payload.n !== "string" || typeof payload.e !== "number"
+      || (payload.by !== undefined && (typeof payload.by !== "string" || !payload.by.trim()))
       || (payload.w !== undefined && typeof payload.w !== "string")) {
     throw new Error("state 페이로드 필드 누락");
   }
@@ -158,7 +163,7 @@ export class VaultOAuthProvider implements OAuthClientProvider {
     if (opts.state) { this._state = opts.state; this._nonce = verifyState(opts.state).n; }
     else {
       this._nonce = crypto.randomBytes(16).toString(B64);
-      this._state = signState({ m: opts.memberId, s: opts.serverName, k: opts.tokenScopeKey ?? "", n: this._nonce });
+      this._state = signState({ ...consentInitiator(opts.memberId, opts.actor), m: opts.memberId, s: opts.serverName, k: opts.tokenScopeKey ?? "", n: this._nonce });
     }
   }
   private owner(): string { return memberOwner(this.o.memberId); }
@@ -282,11 +287,11 @@ export async function slackAppReady(): Promise<boolean> {
   const c = await loadOAuthClient(srv.auth_kind ?? "slack_oauth");
   return !!(c?.client_id && c.client_secret);
 }
-async function startSlackConsent(memberId: string, serverName: string, srv: { authKind: string; scopeKey: string }, redirectUrl: string): Promise<ConsentStart> {
+async function startSlackConsent(memberId: string, serverName: string, srv: { authKind: string; scopeKey: string }, redirectUrl: string, actor?: string): Promise<ConsentStart> {
   const existing = await getMemberSecret(memberOwner(memberId), srv.authKind, srv.scopeKey);
   if (decodeTokenBlob(existing?.secret)) return { authorized: true };
   const nonce = crypto.randomBytes(16).toString(B64);
-  const state = signState({ m: memberId, s: serverName, k: srv.scopeKey, n: nonce });
+  const state = signState({ ...consentInitiator(memberId, actor), m: memberId, s: serverName, k: srv.scopeKey, n: nonce });
   // 매니지드(#1881 T5): 라이블리 CP 가 슬랙 앱(client)을 쥐고 콜백을 받는다 — 이 게이트웨이는 client 를 모른다.
   //  서명 state 를 들고 CP 시작점으로 보내면 CP 가 슬랙 동의 → 교환 → 이 게이트웨이의 /api/ui/org/slack/oauth-complete 로
   //  결과를 넣어 준다(state 검증은 여기서 — CP 는 state 를 열어 보지 않는다). gw 는 CP 가 테넌트를 알아보는 열쇠.
@@ -598,7 +603,7 @@ export async function startGoogleConsent(
   memberId: string, services: readonly GoogleService[] = GOOGLE_DEFAULT_SERVICES, actor?: string,
 ): Promise<ConsentStart> {
   const nonce = crypto.randomBytes(16).toString(B64);
-  const state = signState({ m: memberId, s: GOOGLE_SERVER, k: "", n: nonce });
+  const state = signState({ ...consentInitiator(memberId, actor), m: memberId, s: GOOGLE_SERVER, k: "", n: nonce });
   // 매니지드(G4): 라이블리 CP 가 구글 클라이언트를 쥐고 콜백을 받는다 — 슬랙 T5·노션 N4 와 같은 규약(gw=테넌트 열쇠).
   //  ⚠ CP 의 **로그인용** 구글 클라이언트와 다른 자격이어야 한다 — 로그인 앱에 데이터 범위를 얹으면 그 앱이 통째로
   //   검증 대상 + 100명 한도가 되어 가입 자체가 막힌다(지식 google-single-connect-design-1881 §6②).
@@ -720,9 +725,9 @@ export async function microsoftReady(): Promise<boolean> {
  * 연결 시작. 이미 토큰이 있어도 **항상 새 동의**를 연다([다시 연결]·계정 바꾸기가 정상 경로다 — 같은 슬롯을 덮어쓴다).
  *  prompt=select_account 라 이미 허용한 사람은 계정만 고르고 곧장 돌아온다(동의 화면이 다시 뜨지 않는다).
  */
-export async function startMicrosoftConsent(memberId: string): Promise<ConsentStart> {
+export async function startMicrosoftConsent(memberId: string, actor?: string): Promise<ConsentStart> {
   const nonce = crypto.randomBytes(16).toString(B64);
-  const state = signState({ m: memberId, s: MICROSOFT_SERVER, k: "", n: nonce });
+  const state = signState({ ...consentInitiator(memberId, actor), m: memberId, s: MICROSOFT_SERVER, k: "", n: nonce });
   const relay = process.env.MICROSOFT_OAUTH_RELAY_URL?.trim();
   if (relay) {
     const gatewayUrl = (await getOrgProfile()).gateway_url ?? "";
@@ -877,10 +882,10 @@ async function unlessRetired<T extends { memberId: string }>(done: T): Promise<T
 export async function startConsent(memberId: string, serverName: string, actor?: string): Promise<ConsentStart> {
   // #1881 G2 구글 직결 — MCP 서버 행이 없으므로 loadProxyServer 앞에서 갈라야 한다(노션 공개 통합과 같은 규약).
   if (isGoogleServer(serverName)) return startGoogleConsent(memberId, GOOGLE_DEFAULT_SERVICES, actor);
-  if (isMicrosoftServer(serverName)) return startMicrosoftConsent(memberId); // #4211 Outlook — 서버 행 없음(구글과 같은 규약)
+  if (isMicrosoftServer(serverName)) return startMicrosoftConsent(memberId, actor); // #4211 Outlook — 서버 행 없음(구글과 같은 규약)
   const srv = await loadProxyServer(serverName);
   const redirectUrl = await callbackUrl();
-  if (isSlackOAuthKind(srv.authKind)) return startSlackConsent(memberId, serverName, srv, redirectUrl);
+  if (isSlackOAuthKind(srv.authKind)) return startSlackConsent(memberId, serverName, srv, redirectUrl, actor);
   const provider = new VaultOAuthProvider({ memberId, serverName, authKind: srv.authKind, tokenScopeKey: srv.scopeKey, redirectUrl, clientName: srv.clientName, scope: srv.scope, actor });
   const res = await auth(provider, { serverUrl: srv.url, scope: srv.scope, fetchFn: await gatewaySsrfFetch() });
   if (res === "AUTHORIZED") return { authorized: true }; // 유효 토큰 이미 있음

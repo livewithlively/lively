@@ -138,7 +138,7 @@ export function openingsSection(openings: ReadonlyArray<Opening>, o: { chars?: n
 }
 
 /** 자기 일정은 스스로 바꾼다(#6802 tools-write.ownSchedule 과 같은 규칙) — «수습은 제안만 한다» 보다 앞선다. */
-export const SCHEDULE_LINE = "- 네 리듬이 도는 때를 바꾸거나 켜고 끄는 것은 agent_define {key, routines, reason} 으로 바로 된다(수습이어도 같다). routines 에는 네 리듬을 모두 적되 바꾸지 않는 칸은 빼도 된다 — 빠진 리듬은 없어진다. 바꾼 때는 네가 마지막으로 일을 시작한 때에서 한 시간이 지난 뒤부터 돈다. 한 시간에 한 번보다 잦은 때, 리듬을 모두 합쳐 하루 24번을 넘는 것, 사람이 끈 리듬을 다시 켜는 것, 책임자가 아닌 사람이 시킨 것은 책임자가 판정한다.";
+export const SCHEDULE_LINE = "- 네 업무·일정은 agent_duties로 확인하고 agent_duty_set에 revision, duty, patch, reason을 넣어 하나씩 만들거나 고치고 켜고 끈다. 앱 사건·요청은 agent_triggers에서 확인하고 agent_trigger_set으로 조정한다. 기본은 바로 적용된다. 사람이 중지했거나 승인 규칙 또는 실행 한도에 걸리면 agent_duty_preview에서 이유를 확인한다. 전체 일정은 agent_define으로도 바꿀 수 있다.";
 
 /** 실행 지시 — 넘치면 기억 · 스킬부터 줄인다. 역할 · 자리의 주의 · 권한 안내는 줄이지 않고, 시작 문구는 제 자리(OPENINGS_MAX_BYTES)를 따로 쓴다. */
 export function composeInstructions(o: RunInstructionsInput): string {
@@ -159,10 +159,10 @@ export function composeInstructions(o: RunInstructionsInput): string {
         "- 무엇을 하기로 정했으면 decision_record(예상과 근거를 적는다). 금지된 유형의 일은 하지 않고, 사전 승인 유형은 승인을 기다린다.",
         "- 잰 값은 metric_point_record, 결과는 outcome_record, 사람에게 물을 것은 question_raise, 일하며 굳어진 방식은 principle_propose.",
         "- agent_brief 의 결정 · 변경안 중 steered_by 가 있는 것은 사람이 대화 세션에서 이 에이전트로 낸 것이다 — 잇거나 접거나 거두지 않는다.",
-        SCHEDULE_LINE, "- 네 역할 · 손발을 바꾸거나 리듬을 더하고 빼고 할 일을 고치고 싶으면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n")
+        SCHEDULE_LINE, "- 네 역할이나 쓸 수 있는 도구를 바꾸려면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n")
       : ["## 남기기", "- 무엇을 하기로 정했으면 decision_record, 잰 값은 metric_point_record, 사람에게 물을 것은 question_raise 로 적는다.",
         ...(o.audience.scope === "person" ? ["- 1:1 대화에서 들은 개인 이야기는 기록에 옮기지 않는다. 기록은 다른 구성원도 본다."] : []),
-        SCHEDULE_LINE, "- 네 역할 · 손발을 바꾸거나 리듬을 더하고 빼고 할 일을 고치고 싶으면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n"),
+        SCHEDULE_LINE, "- 네 역할이나 쓸 수 있는 도구를 바꾸려면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n"),
   ].join("\n\n");
   const more = (o.extra ?? "").trim(), extra = more && head.length + more.length + 2 <= RUN_INSTRUCTIONS_MAX ? more : "";
   const openings = openingsSection(o.openings, { chosen: o.chosen, bytes: INSTRUCTIONS_MAX_BYTES - argBytes(head) - argBytes(extra) - 8 });

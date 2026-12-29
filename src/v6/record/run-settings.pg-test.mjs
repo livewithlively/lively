@@ -1,0 +1,57 @@
+// 웍스의 안내문은 공통 한 벌과 실제 경로 한 벌만 적용하고 사람의 설정과 작업 도구를 구분한다.
+import { policyWorld } from "./test-world.mjs";
+await policyWorld("run_settings", async ({ W1, W2, inW, open, sql, mintToken, rest, callIt, mcp, at, chk, token, scopes }) => {
+  const auth = async (id, ws = W1) => (await inW(ws, () => mintToken({
+    userId: id, memberId: id, scopes: id === "boss" ? [...scopes, "admin"] : scopes, label: "device-cli",
+  }, "pgt"))).token;
+  const boss = await auth("boss"), human = await auth("u1"), other = await auth("u1", W2);
+  const route = "/api/ui/run-settings";
+  const api = (key, body) => rest(key, "POST", route, body);
+  const first = await rest(boss,"GET",route);
+  const same = await callIt(boss,"run_settings",{fields:true});
+  const ws2 = await rest(other,"GET",route,undefined,W2);
+  chk("API와 도구가 같은 안내와 7개 층, 120개 항목을 읽는다", first.status === 200 && first.json?.editable &&
+    same.ok && same.json?.revision === first.json.revision && same.json.common === first.json.common &&
+    same.json.layers?.length === 7 && same.json.fields?.length === 120, [first.status, same.ok]);
+  const patch = { revision: first.json?.revision, common: "공통-621", purposes: { slack: "슬랙-622", manual: "직접-623", conversation: "대화-624" } };
+  const denied = await api(human,patch), unknown = await api(boss,{ ...patch, newField: true });
+  chk("일반 구성원의 수정과 잘못된 입력을 저장하지 않는다", denied.status === 403 && unknown.status === 400, [denied.status,unknown.status]);
+  const preview = await callIt(human,"run_settings_preview",{purpose:"slack",patch});
+  const before = await rest(boss,"GET",route);
+  chk("미리보기는 선택한 안내 하나만 합치고 저장하지 않는다", preview.ok && preview.json?.text?.includes("슬랙-622")
+    && !preview.json.text.includes("직접-623") && before.json?.revision === first.json?.revision);
+  const wrote = await callIt(boss,"run_settings_set",patch);
+  const conflict = await api(boss,patch), current = await rest(human,"GET",route);
+  const after = await rest(other,"GET",route,undefined,W2);
+  chk("도구가 새 판을 저장한 뒤 같은 판의 화면 저장은 거절한다", wrote.ok && current.json?.common === patch.common &&
+    current.json?.editable === false && conflict.status === 409, [wrote.ok, current.status, conflict.status]);
+  chk("설정과 이력은 웍스마다 분리한다", ws2.status===200 && after.json?.common === ws2.json?.common && after.json?.common !== patch.common
+    && (await sql(W1,"SELECT count(*)::int n FROM agent_run_settings WHERE subject='guide'"))[0]?.n === 1
+    && (await sql(W2,"SELECT count(*)::int n FROM agent_run_settings WHERE subject='guide'"))[0]?.n === 0);
+  const w = await open({ conv:"guide-test" });
+  const rendered = w.r.policy?.instructions ?? "";
+  chk("실제 슬랙 실행에는 그 판의 공통 안내와 슬랙 문구가 한 번씩만 실린다", w.r.ok &&
+    rendered.split(patch.common).length === 2 && rendered.split(patch.purposes.slack).length === 2 && !rendered.includes(patch.purposes.manual)
+    && !rendered.includes(patch.purposes.conversation), [w.r.ok, w.input.requester.actor.system]);
+  const work = await token(w.id);
+  const refused = await api(work,{ ...patch, revision: current.json?.revision });
+  chk("작업 신원은 전체 실행 설정을 고치지 못한다", [401,403].includes(refused.status), refused.status);
+  const simultaneous = await Promise.all(["짧게", "직접"].map(common => api(boss,{ revision: current.json?.revision, common })));
+  chk("동시 저장 두 건 중 한 건만 적용한다", simultaneous.map(x=>x.status).sort().join(",") === "200,409", simultaneous.map(x=>x.status));
+  const final = (await rest(boss,"GET",route)).json;
+  const change = { revision:final.revision, common:"테스트용 개인 문구 812" };
+  const key = "guide-save-11";
+  const viaMcp=await mcp(boss,"tools/call",{name:"run_settings_set",arguments:change,_meta:{"lively/idempotencyKey":key}});
+  const repeat = (who,ws,body) => fetch(at+route, { method:"POST",
+    headers:{ authorization:"Bearer "+who, "content-type":"application/json", "idempotency-key":key, "x-t":ws === W2 ? "2" : "1" },
+    body:JSON.stringify(body) });
+  const replay = await repeat(boss,W1,change);
+  const deniedAgain = await repeat(human,W1,change);
+  const second = await repeat(await auth("boss", W2),W2,{ ...change,revision:ws2.json.revision });
+  const history = await sql(W1,"SELECT request_key,payload_hash,state FROM org_operation_request");
+  chk("한 업무에 MCP 요청 번호와 API 요청 번호를 함께 쓰고, 다른 웍스·사람은 같은 번호를 쓸 수 있다",
+    !!viaMcp.result && !viaMcp.result.isError && replay.status===409 && (await replay.json()).code==="request_finished" &&
+    second.status===200 && deniedAgain.status===403, [viaMcp.status,replay.status,second.status,deniedAgain.status]);
+  chk("요청 번호와 안내 본문을 재전송 기록에 남기지 않는다",history.length===1 && history[0].state==="finished" &&
+    !JSON.stringify(history).includes(change.common) && !JSON.stringify(history).includes(key),history.length);
+});

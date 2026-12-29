@@ -171,7 +171,9 @@ export const harnessAssetsCapabilities: Capability[] = [
       //  #5827 4단계 — 짝훅이 주인 있는 훅이면 잇지 않는다: 그 훅은 구성원 컴퓨터에서 돌지 않아 이 스킬의 위험 통제가 꺼진다(저장 순서와 무관하게 · 격리 리뷰 4단계 R2 N9).
       if (pairedHookId) {
         const { itemsPool } = await import("../../db/client.js");
-        const hk = (await itemsPool.query(`SELECT to_jsonb(h)->>'agent_key' AS k FROM org_hook h WHERE id = $1`, [pairedHookId]).catch(() => ({ rows: [] }))).rows[0] as { k?: string | null } | undefined;
+        const hk = (await itemsPool.query(`SELECT to_jsonb(h)->>'agent_key' AS k, to_jsonb(h)->>'app_id' AS app_id
+          FROM org_hook h WHERE id = $1`, [pairedHookId])).rows[0];
+        if (hk?.app_id) throw new HttpError(400, "앱 전용 훅은 공용 자산의 필수 검사로 지정할 수 없습니다.");
         if (hk?.k) throw new HttpError(400, `짝훅(${pairedHookId})은 에이전트 '${hk.k}' 의 훅이라 구성원 컴퓨터에서 돌지 않는다 — 짝훅으로 쓰지 못한다`);
       }
       //  #5827 4단계 — 주인 에이전트는 저장 전에 본다(격리 리뷰 4단계 R1 F7). 미전송 = 그대로.

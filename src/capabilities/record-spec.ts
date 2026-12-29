@@ -6,6 +6,8 @@
 //  안쪽이 객체인 입력(선택지 · 예상 · 근거 …)은 꼴을 설명 글에 적는다(코어의 입력 스키마는 맨 위가 평평한 객체여야 한다 — capabilities/types.ts).
 //  쓰는 도구는 모두 op_key(재시도 열쇠)를 받는다. 정의에 없는 입력은 구현이 거절한다.
 import { z } from "zod";
+import { triggerPatch } from "../agent-runtime/work-trigger.js";
+import { dutyOptions } from "../agent-runtime/work-settings.js";
 
 export interface RecordToolSpec {
   /** 능력 이름(MCP 도구 이름) */
@@ -28,6 +30,30 @@ const obj = (d: string) => z.object({}).passthrough().optional().describe(d);
 const objs = (d: string) => z.array(z.object({}).passthrough()).optional().describe(d);
 const ints = (d: string) => z.array(z.number().int()).optional().describe(d);
 const strs = (d: string) => z.array(z.string()).optional().describe(d);
+
+const dutyEdit = {
+  undo: int("되돌릴 업무 변경 번호. patch와 remove를 함께 쓰지 않습니다."),
+  reason: str("바꾸는 이유"),
+  agent: str("에이전트 이름. 자신의 실행에서는 생략할 수 있습니다."),
+  duty: str("바꾸거나 만들 업무의 고정 이름"),
+  revision: str("agent_duties에서 받은 최신 판. 저장할 때 필요합니다."),
+  patch: z.object({
+    title: str("업무 제목"), task_md: str("일할 때 할 일"), cron: str("정기 실행 시각. 비우면 예약만 해제합니다."),
+    enabled: bool("업무 활성화 여부"), timeout_min: z.number().int().nullable().optional().describe("실행 제한 시간(분), null은 기본값"),
+    execution: dutyOptions.nullable().optional().describe("모델·추론 강도·도구와 자산 선택, 읽기 전용, 완료 조건과 응답 방식을 지정합니다. null은 전체 초기화입니다."),
+  }).strict().optional(),
+  remove: bool("이 업무와 연결된 일정을 함께 보관합니다. patch와 함께 쓸 수 없습니다."),
+  apply: bool("책임자가 직접 확정할 때 씁니다. 에이전트의 자기 업무에는 필요 없습니다."),
+};
+
+const triggerEdit = {
+  agent: dutyEdit.agent,
+  trigger: str("이 호출 규칙의 고정 이름"),
+  revision: int("agent_triggers에서 받은 최신 판. 처음 만들 때는 0"),
+  patch: triggerPatch.optional().describe("kind(event 또는 request), app, name, duty를 지정합니다. 조건은 match에 값으로 적습니다. 지연은 delay_seconds, 재시도는 retries, 일일 상한은 daily_limit입니다."),
+  undo: int("되돌릴 변경 번호"), remove: bool("호출 규칙을 보관합니다."),
+  reason: str("바꾸는 이유"), apply: dutyEdit.apply,
+};
 
 const specs: RecordToolSpec[] = [
   {
@@ -423,6 +449,51 @@ const specs: RecordToolSpec[] = [
       apply: bool("바로 확정 — 화면에서, 그리고 관리자의 대화 세션에서 된다(조직 설정 «관리자 세션의 바로 확정» 이 켜졌을 때 · 에이전트로 일하는 세션 · 에이전트의 실행은 제외). 안 되는 자리면 거절되니 그때는 apply 없이 내 변경안으로 남긴다"),
       op_key: str("재시도 열쇠 — 같은 열쇠로 다시 부르면 처음의 응답을 그대로 돌려주고 다시 쓰지 않는다(호출마다 새로 짓는다)"),
     },
+  },
+  {
+    name: "agent_recommendations", tool: "agent_recommendations", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/recommendations/:app" },
+    title: "앱이 추천한 담당", description: "설치한 앱의 공개 추천안과 연결할 수 있는 담당을 확인합니다. 추천 내용은 참고 자료이며 승인 전에는 에이전트에 적용되지 않습니다.",
+    input: { app: str("앱 이름") },
+  },
+  {
+    name: "agent_from_app", tool: "agent_from_app", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/recommendations/:app" },
+    title: "앱 담당 제안", description: "공개된 추천안에서 새 담당을 제안하거나, 기존 담당에게 해당 앱이 요청할 수 있도록 제안합니다. 담당의 도구와 업무는 바뀌지 않습니다. 별도 판정이 필요합니다.",
+    input: { app: str("앱 이름"), template: str("추천안의 key"), revision: str("추천안을 조회한 판"),
+      agent: str("담당의 고정 이름"), create: bool("새 담당은 true, 기존 담당은 false"), sponsor_member: str("새로 만들 때 책임질 사람"),
+      reason: str("추천안을 선택한 이유"), apply: bool("판정 권한이 있는 사람이 직접 확정합니다."), op_key: str("재시도 열쇠") },
+  },
+  {
+    name: "agent_triggers", tool: "agent_triggers", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/triggers" },
+    title: "업무 호출 규칙", description: "연결된 업무와 예약, 신청할 수 있는 앱의 사건과 업무 요청, 호출 규칙을 조회합니다.",
+    input: { agent: dutyEdit.agent },
+  },
+  {
+    name: "agent_trigger_preview", tool: "agent_trigger_preview", face: "mcp", kind: "read", rest: { method: "POST", path: "/api/ui/record/agents/:agent/trigger/preview" },
+    title: "호출 규칙 미리보기", description: "설정의 변경 전후와 승인 필요 여부를 확인합니다. 저장하거나 실행하지 않습니다.",
+    input: triggerEdit,
+  },
+  {
+    name: "agent_trigger_set", tool: "agent_trigger_set", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/agents/:agent/trigger" },
+    title: "업무 호출 규칙 변경", description: "자기 업무를 언제 어떤 앱이 부르는지 설정합니다. 허용된 앱과 업무 안에서 만들고 변경하고 끄고 켜는 일은 기본으로 바로 적용됩니다. 예약 시각은 agent_duty_set에서 설정합니다.",
+    input: { ...triggerEdit, op_key: str("재시도 열쇠") },
+  },
+  {
+    name: "agent_duties", tool: "agent_duties", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/duties" },
+    title: "맡은 업무",
+    description: "내 업무와 일정, 설정을 바꿀 수 있는지, 현재 판을 조회합니다.",
+    input: { agent: dutyEdit.agent },
+  },
+  {
+    name: "agent_duty_preview", tool: "agent_duty_preview", face: "mcp", kind: "read", rest: { method: "POST", path: "/api/ui/record/agents/:agent/duty/preview" },
+    title: "업무 변경 미리보기",
+    description: "업무 하나의 변경 전후와 즉시 적용 여부, 승인이 필요한 이유를 조회합니다. 저장하거나 실행하지 않습니다.",
+    input: dutyEdit,
+  },
+  {
+    name: "agent_duty_set", tool: "agent_duty_set", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/agents/:agent/duty" },
+    title: "업무 변경",
+    description: "agent_duties에서 받은 revision과 업무 이름 duty로 업무 하나를 추가·수정·중지·재개·보관합니다. 자기 업무는 기본으로 바로 적용됩니다. 다른 업무는 유지됩니다.",
+    input: { ...dutyEdit, op_key: str("재시도 시 같은 요청임을 식별할 값") },
   },
   {
     name: "agent_define", tool: "agent_define", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/agents/define" },

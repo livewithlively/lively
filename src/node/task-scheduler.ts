@@ -713,13 +713,22 @@ const NOT_QUEUED: AssignResult = { assigned: false, code: "in_flight", reason: "
  * 판에 보낼 글 — [맡은 에이전트의 글] · [앞 판이 도중에 끊겼으면 이어 가는 안내] · 받은 지시(#6830). 행의 prompt 는 받은 지시 그대로 둔다.
  *  as = 그 에이전트로 일하게 했으면 그 key(뜬 뒤 세션에 붙인다). 지시를 명령 인자로 받는 하네스에서 상한을 넘으면 에이전트의 글을 싣지 않는다 — 넘긴 채 띄우면 실행조차 되지 않는다.
  */
-export async function promptOf(t: DelegateTask): Promise<{ prompt: string; as: string | null }> {
-  if (t.exec_profile === ACTION_PROFILE) return { prompt: t.prompt, as: null };
-  const note = resumeNote(movesOf(t.result), t.harness), plain = note ? `${note}\n\n${t.prompt}` : t.prompt;
-  const who = await (await import("../v6/record/task-agent.js")).personaOf(t);
-  if (!who) return { prompt: plain, as: null };
-  const prompt = `${who.md}\n\n${plain}`;
-  return HEADLESS[t.harness]?.promptViaArgv && Buffer.byteLength(prompt) > ARGV_PROMPT_MAX ? { prompt: plain, as: null } : { prompt, as: who.key };
+export async function promptOf(t: DelegateTask, node?: string | null) {
+  const { taskPurpose, taskOpening, taskMessage } = await import("../agent-runtime/task-opening.js");
+  if (!taskPurpose(t)) return { prompt: t.prompt, as: null, opening: null };
+  const { readGuide } = await import("../agent-runtime/guide-store.js");
+  const { currentWorkspaceId } = await import("../agent-runtime/ports.js");
+  const { personaOf } = await import("../v6/record/task-agent.js");
+  const [guide,who] = await Promise.all([readGuide(),personaOf(t)]);
+  const context = taskOpening(t,currentWorkspaceId(),guide,node ?? t.node_id ?? null);
+  const note = resumeNote(movesOf(t.result), t.harness);
+  const {prompt,as,guideIncluded} = taskMessage(t.prompt,note,who,context?.body ?? "",
+    HEADLESS[t.harness]?.promptViaArgv ? ARGV_PROMPT_MAX : undefined);
+  const opening = context && {
+    purpose:context.purpose, version:context.plan.revision, principal:context.plan.identity,
+    included:guideIncluded, actor:as,
+  };
+  return {prompt,as,opening};
 }
 
 /** 그 로그인으로 도는 Codex 판이 이미 있으면 그 까닭 — 둘이 함께 토큰을 갱신하면 한쪽이 다른 쪽의 갱신 토큰을 무효로 만들 수 있다(#4012 T2). 끝나면 풀리는 것이라 배압이다. */
@@ -761,6 +770,13 @@ export async function sandboxLogin(t: DelegateTask, own?: Record<string, string>
 
 async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Map<string, number>): Promise<AssignResult> {
   const r = await withAssignClaim(t.id, async () => (await getTask(t.id))?.status === "queued", async (): Promise<AssignResult> => {
+    if (t.agent_binding) {
+      const reason = await (await import("../v6/record/task-agent.js")).taskAgentBlock(t);
+      if (reason) {
+        if (!(await markFinished(t.id,false,{reason:"binding_changed"},reason,"queued"))) return NOT_QUEUED;
+        return {assigned:false,code:"binding_changed",reason};
+      }
+    }
     const { nodes, env: own } = await candidatesFor(t, counts, extra);
     //  #4012 T3 — 맥락 잡은 멤버·워커 고정(node_pref)을 따르지 않는다: 기본 제공 잡은 중앙에서 돈다(상민님 결정).
     const sandboxJob = sandboxAvailable() && isContextJob(t);
@@ -789,7 +805,7 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
     const login = sandboxJob ? await sandboxLogin(t, own) : null;
     if (login && "assigned" in login) return login;
     const env = next ? next.env : login ? login.env : own;
-    const { prompt, as } = await promptOf(t);
+    const { prompt, as } = await promptOf(t,pick.id);
     const runArgs: Record<string, unknown> = {
       user: { userId: t.requester }, taskId: t.id, rootKey: "shared", subpath: t.subpath,
       prompt, harness: t.harness, repo: t.repo, gitRef: t.git_ref, flags: t.flags ?? {}, env,

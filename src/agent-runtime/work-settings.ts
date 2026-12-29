@@ -1,0 +1,70 @@
+// 업무는 이미 할 수 있는 일 안에서 실행 환경과 전달받을 자산을 고른다.
+// 기존 모델 계정과 노드의 사용 권한, 조직이 요구하는 훅과 도구는 여기서 줄이거나 늘리지 않는다.
+import { z } from "zod";
+import { type RunSetup, type PolicyAsset } from "./contract.js";
+import { PURPOSES } from "./guidance.js";
+import { effectiveSettings, type SettingLayers } from "./settings.js";
+
+const label = z.string().trim().min(1).max(500).refine(s => !s.includes("\0"));
+const ids = z.array(z.string().min(1).max(128).regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.:@-]*$/)).max(256);
+const selections = { tools: ids, skills: ids, subagents: ids, commands: ids, hooks: ids, apps: ids };
+export const dutyOptions = z.object({
+  ...selections, model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{1,63}$/),
+  effort: z.enum(["low","medium","high","xhigh","max"]),
+  // 담당자가 이미 승인한 컴퓨터 대신 웍스 내부를 고를 수 있다. 다른 컴퓨터 허가는 담당자 설정에서 한다.
+  node: z.literal("workspace"), purpose: z.enum(PURPOSES), completion: label, response: label,
+  goals: z.array(label).max(5), readOnly: z.literal(true), feedback: z.boolean(),
+}).partial().strict();
+export const triggerOptions = z.object({
+  ...selections, timeoutSec: z.number().int().min(60).max(10800).multipleOf(60),
+  purpose: z.enum(PURPOSES), response: label, readOnly: z.literal(true), feedback: z.literal(false),
+}).partial().strict();
+export type DutyOptions = z.infer<typeof dutyOptions>;
+export type TriggerOptions = z.infer<typeof triggerOptions>;
+type Choosable = keyof typeof selections;
+export type WorkScope = Partial<Record<Choosable,string[]>> & { readOnly?: boolean; dutyId?: string | null };
+
+export function applyWorkSettings(base: Readonly<RunSetup>, dutyId: string | null, options?: DutyOptions, timeout?: number | null,
+  condition?: TriggerOptions) {
+  const duty = dutyOptions.parse(options ?? {});
+  const trigger = triggerOptions.parse(condition ?? {});
+  // 선택 목록은 상위의 배정 가운데 골라 받을 이름이다. 누락된 이름은 런타임이
+  // 채우지 않는다. 기존 도구/자산의 권한 검사는 실제 주체가 확정된 뒤에 한다.
+  const layers: SettingLayers = {
+    agent: { ...(base.model ? { model:base.model } : {}), ...(base.effort ? { effort:base.effort } : {}),
+      ...(base.node ? { node:base.node } : {}), ...(base.timeoutMin ? { timeoutSec:base.timeoutMin*60 } : {}) },
+    duty: { ...duty, ...(timeout ? { timeoutSec:timeout*60 } : {}) },
+    trigger: { ...trigger },
+  };
+  // 트리거에서만 지정한 선택은 현재 주체가 가진 전체 후보에서 거른다.
+  for (const k of Object.keys(selections) as Choosable[]) {
+    if (duty[k] === undefined && trigger[k] !== undefined) layers.duty![k] = trigger[k];
+  }
+  const effective = effectiveSettings(layers);
+  const v = effective.values;
+  const setup: RunSetup = {
+    ...base, model: duty.model ?? base.model, effort: duty.effort ?? base.effort,
+    ...(duty.node === "workspace" ? { node:null } : {}),
+    ...(v.readOnly === true ? { builtin:false, home:"fresh" } : {}),
+    ...(typeof v.timeoutSec === "number" ? { timeoutMin:v.timeoutSec/60 } : {}),
+  };
+  const scope: WorkScope = { ...(dutyId ? { dutyId } : {}), ...(v.readOnly === true ? { readOnly:true } : {}) };
+  for (const k of Object.keys(selections) as Choosable[]) if (Array.isArray(v[k])) scope[k] = v[k] as string[];
+  return { setup, scope, effective, layers };
+}
+
+export function selectedTools(allowed: Iterable<string>, scope: WorkScope, mandatory: readonly string[]): string[] {
+  return [...allowed].filter(k => scope.tools === undefined || scope.tools.includes(k) || mandatory.includes(k));
+}
+
+type Carried = Pick<PolicyAsset,"kind"|"id"> & { must?:boolean; pairedHook?:string };
+const fields = { skill:"skills", hook:"hooks", subagent:"subagents", command:"commands", mcp:"apps" } as const;
+export function carryChosen<T extends Carried>(all: T[], scope: WorkScope): T[] {
+  const want = (a:T) => {
+    if (a.must || a.kind === "opening") return true;
+    const chosen = scope[fields[a.kind]];
+    return !chosen || chosen.includes(a.id);
+  };
+  const paired = new Set(all.filter(want).map(a=>a.pairedHook).filter(Boolean));
+  return all.filter(a=>want(a) || (a.kind === "hook" && paired.has(a.id)));
+}

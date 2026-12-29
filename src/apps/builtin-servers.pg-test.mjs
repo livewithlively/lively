@@ -41,6 +41,10 @@ try {
 
   assert.equal(await appIsOn("notes"), true, "설치 기록이 없으면 켜진 것");
   await itemsPool.query(`INSERT INTO org_app(id, title, version, enabled, source) VALUES('notes','메모','1.0.0',true,'{"kind":"builtin"}')`);
+  assert.equal(await appIsOn("notes"), false, "등록 중에는 실행하지 않는다");
+  await itemsPool.query("UPDATE org_app SET status='failed' WHERE id='notes'");
+  assert.equal(await appIsOn("notes"), false, "설치 실패 후에는 실행하지 않는다");
+  await itemsPool.query("UPDATE org_app SET status='active' WHERE id='notes'");
   assert.equal(await appIsOn("notes"), true);
   await itemsPool.query("UPDATE org_app SET enabled=false WHERE id='notes'");
   assert.deepEqual([await askApp("count", null), await emitToApps("made", null)], [null, []]);

@@ -36,7 +36,7 @@ import { Worker } from "node:worker_threads";
 import crypto from "node:crypto";
 // 주입 봉투는 하네스별 규약이다 — 표에서 파생한다. ⚠ HARNESS 상수는 종전 계산식 유지(빈 문자열 가능):
 //  이 값이 게이트웨이 질의(`?harness=`)에 그대로 실리므로 여기서 기본값을 채우면 서버가 받는 값이 바뀐다.
-import { harness, isForeignGrokInvocation, isForeignCursorInvocation, sessionTokenFromFile } from "./harness-registry.mjs";
+import { harness, isForeignGrokInvocation, isForeignCursorInvocation, sessionTokenFromFile, sessionTokenFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
 import { workspaceCreds, inScopeNow, startedOutside, clearStartedOutside, sessionOffToolText, sessionModeNow, readonlyToolText, readonlyUnknownToolText } from "./record-scope.mjs";
 import { isInjectedPrompt } from "./prompt-origin.mjs";
@@ -162,6 +162,31 @@ let TOKEN = sessionTokenFromFile("hook", HOME, (p) => readFileSync(p, "utf8")) |
 let GW_PICKED = pickCred("LIVELY_GATEWAY_URL", readLocal("gateway-url")).replace(/\/$/, "");
 let GW = GW_PICKED || "http://localhost:8080";
 
+// 게이트웨이가 대화를 만들 때 확정한 실행과 설정 판. 세션 번호만 있으면 기존 공통 목록을 쓴다.
+// 격리 환경은 sudo가 환경을 지운 경우에도 같은 세션 자격 파일에서 실행 범위를 읽을 수 있다.
+const ASSET_SCOPE = (() => {
+  const raw = process.env.LIVELY_ASSET_SCOPE;
+  let scope;
+  if (raw) {
+    try { scope = JSON.parse(raw); } catch { return { invalid: true }; }
+  } else {
+    const file = sessionTokenFile(HOME);
+    if (!file) return null;
+    try { scope = JSON.parse(readFileSync(file, "utf8"))?.assetScope; } catch { return null; }
+    if (!scope) return null;
+  }
+  if (!scope?.runId || !scope.revision || scope.sessionId !== executionSessionId() || !Array.isArray(scope.requiredEvents)) return { invalid: true };
+  return scope;
+})();
+
+function stopRequiredHook() {
+  const reason = "이 대화에 필요한 검사를 마치지 못했습니다. 연결과 실행 설정을 확인해 주세요.";
+  const response = EVENT === "PreToolUse"
+    ? { hookSpecificOutput: { hookEventName: EVENT, permissionDecision: "deny", permissionDecisionReason: reason } }
+    : { decision: "block", reason };
+  process.stdout.write(JSON.stringify(response) + "\n");
+}
+
 async function emitContext(text) {
   if (!text) return;
   // PostToolUse 는 Claude Code에서도 JSON이 필요하다(#637 Stage2).
@@ -201,13 +226,20 @@ async function fetchHooks(input) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), SESSIONEND ? FETCH_MS_SESSIONEND : FETCH_MS);
   try {
-    const url = `${GW}/api/ui/org/runner/hooks?harness=${encodeURIComponent(HARNESS || "")}&event=${encodeURIComponent(EVENT)}`;
+    let url = `${GW}/api/ui/org/runner/hooks?harness=${encodeURIComponent(HARNESS || "")}&event=${encodeURIComponent(EVENT)}`;
+    if (ASSET_SCOPE) {
+      if (ASSET_SCOPE.invalid) return null;
+      url += "&run_id=" + encodeURIComponent(ASSET_SCOPE.runId) + "&revision=" + encodeURIComponent(ASSET_SCOPE.revision);
+    }
     const res = await fetch(url, { signal: ctl.signal, headers: { authorization: `Bearer ${TOKEN}`, ...scopeHeaders(input) } });
     if (!res.ok) return null;
     const j = await res.json();
+    if (ASSET_SCOPE && (j?.scope?.sessionId !== ASSET_SCOPE.sessionId || j?.scope?.runId !== ASSET_SCOPE.runId
+      || j?.scope?.revision !== ASSET_SCOPE.revision || !Array.isArray(j?.hooks))) return null;
+    if (!ASSET_SCOPE && j?.scope) return null;
     const runtime = RUNTIMES.has(j?.runtime) ? j.runtime : null;
     if (!Array.isArray(j?.hooks)) return { hooks: [], relay: DEFAULT_RELAY, concurrent: false, runtime };
-    return { hooks: j.hooks, relay: Array.isArray(j?.relay_decisions) ? j.relay_decisions : DEFAULT_RELAY, concurrent: j?.concurrent === true, runtime };
+    return { hooks: j.hooks, skills: j.scope?.skills, relay: Array.isArray(j?.relay_decisions) ? j.relay_decisions : DEFAULT_RELAY, concurrent: j?.concurrent === true, runtime };
   } catch { return null; }
   finally { clearTimeout(t); }
 }
@@ -1097,13 +1129,14 @@ async function main() {
   if (!UNATTENDED && (EVENT === "SessionStart" || EVENT === "UserPromptSubmit") && harness(HARNESS).id === "claude") {
     try { parentSession = noteClaudeSession({ payload: input }); } catch { parentSession = ""; }
   }
-  const late = EVENT === "UserPromptSubmit" && !HOOK_ONLY.size ? await lateOrgContext(input) : "";
+  let late = EVENT === "UserPromptSubmit" && !HOOK_ONLY.size ? await lateOrgContext(input) : "";
 
   // 예산의 기준은 이 프로세스가 뜬 시각이다 — 하네스의 상한도 러너를 띄운 순간부터 센다.
   const capMs = BUDGETED ? capOf(harness(HARNESS), EVENT) : 0;
   const budgetMs = BUDGETED ? envMs("LIVELY_HOOK_EVENT_BUDGET_MS", capMs > 0 ? capMs - Math.min(5000, Math.floor(capMs / 3)) : 0) : 0;
   const deadline = budgetMs > 0 ? performance.timeOrigin + budgetMs : Infinity;
-  const key = listCacheKey(input);
+  // 세션 전용 목록은 매번 확인한다. 공통 디스크 캐시를 읽거나 다른 대화가 읽을 파일에 남기지 않는다.
+  const key = ASSET_SCOPE ? null : listCacheKey(input);
   let cfg = loadFreshCache(key);                                                   // 방금 받은 목록이면 다시 묻지 않는다
   if (!cfg && LIST_STALE_OK) {                                                     // 조금 지난 목록이면 그것으로 먼저 돌고, 새 목록은 그동안 받아 둔다
     cfg = loadFreshCache(key, LIST_CACHE_KEEP_MS);
@@ -1111,11 +1144,22 @@ async function main() {
   }
   if (!cfg) {
     const fetched = await fetchHooks(input);
+    if (ASSET_SCOPE && !fetched) {
+      if (ASSET_SCOPE.invalid || ASSET_SCOPE.requiredEvents.includes(EVENT)) return stopRequiredHook();
+      return emitContext(late);
+    }
     cfg = fetched === null ? (loadCache() || { hooks: [], relay: DEFAULT_RELAY, concurrent: false, runtime: null }) : fetched; // 미도달 → grace 캐시
-    if (fetched !== null) saveCache(fetched, key);                                 // 성공 → 캐시 갱신
+    if (!ASSET_SCOPE && fetched !== null) saveCache(fetched, key);                                 // 성공 → 캐시 갱신
+  }
+  // 코덱스는 사용자 설정을 바꾸지 않고 이 대화에 준비한 스킬 경로만 시작할 때 알린다.
+  // 원본이 사라졌거나 앱 사용을 그쳤으면 서버가 이름을 싣지 않는다.
+  if (EVENT === "SessionStart" && HARNESS === "codex" && ASSET_SCOPE?.skillDir && Array.isArray(cfg.skills)) {
+    const paths = cfg.skills.filter(s => typeof s === "string" && /^[a-z0-9][a-z0-9_-]*$/.test(s))
+      .map(s => join(ASSET_SCOPE.skillDir, s, "SKILL.md"));
+    if (paths.length) late = "이 대화에서 선택한 스킬입니다. 필요할 때 해당 파일을 읽어 주세요.\n" + paths.join("\n");
   }
   const relay = cfg.relay.filter((d) => RANK[d]); // 잡값 방어
-  const hooks = cfg.hooks.filter((hk) => hk && (hk.event === EVENT) && matches(hk, toolName) && picked(hk));
+  const hooks = cfg.hooks.filter((hk) => hk && (hk.event === EVENT) && matches(hk, toolName) && ((ASSET_SCOPE && hk.required) || picked(hk)));
   if (!hooks.length && !asking) return emitContext(late);
 
   // 하네스가 밀어 넣은 프롬프트(작업 끝 알림·하위 에이전트 보고 등)면 훅 입력에 표시를 싣는다. 걸러 내지는 않는다 —
@@ -1168,6 +1212,7 @@ async function main() {
   const roomToReport = !Number.isFinite(deadline) || deadline - Date.now() > 100;
   const notable = reportable.length && roomToReport ? throttleFailures(reportable) : [];
   if (notable.length) await reportFailures(notable, input, deadline);
+  if (ASSET_SCOPE && fails.some(f => hooks.some(h => h.required && h.id === f.hook_id))) return stopRequiredHook();
 
   // PreToolUse 는 결정 이벤트 — 파싱·병합해 단일 결정 JSON 으로 전파(exit 0 + JSON stdout = 하네스 계약).
   //  훅이 죽었으면 systemMessage 로 사용자에게도 알린다(조용한 죽음 방지 — 이 이벤트는 이미 JSON 출력이라 무위험).
@@ -1202,4 +1247,7 @@ async function main() {
   }
 }
 
-main().then(settleRefresh).then(() => lastly?.()).then(() => process.exit(0)).catch(() => process.exit(0));
+main().then(settleRefresh).then(() => lastly?.()).then(() => process.exit(0)).catch(() => {
+  if (ASSET_SCOPE?.invalid || ASSET_SCOPE?.requiredEvents?.includes(EVENT)) stopRequiredHook();
+  process.exit(0);
+});

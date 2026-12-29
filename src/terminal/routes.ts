@@ -28,6 +28,7 @@ import {   // #5965 — 헤드리스 발급 · 판 위임 · 로그인 자리 �
   loginJobCancelFor, loginJobPasteFor, loginJobStartFor, loginSeatOf, seatDepsOf, type LoginPurpose,
 } from "./headless-login-service.js";
 import { logger } from "../log.js";
+import { applyNotice, eventRef, observeInput, observeRestore, recordNotice } from "../agent-runtime/session-ledger.js";
 import { carrySessionDismissals, closeSessionAppInstances } from "../org/store/app-instances.js";   // 세션의 앱 인스턴스 정체성(#1954)
 import { accountRoutesActive, publishNotify, sessionEventKey } from "../v6/notify-bus.js";
 import { hereSlug, notifyAccountOf } from "../v6/notify-scope.js";
@@ -253,6 +254,7 @@ async function carryAsksToRestored(oldId: string, newId: string): Promise<void> 
   //  #6256 후속(상민님 2026-12-15) — 곁칸 기억(웹 주소 · 뷰어 파일 · 열어 둔 뷰어 탭 · 켜 둔 탭)도 새 id 로 옮기고, 옮긴 사람들의 열린 화면에
   //   «바뀌었다» 를 민다(pane-state-store carryPaneStateToSession). 응답 **전에** 해서 화면이 이어진 세션을 열 때쯤 이미 받아 두게 한다 —
   //   안 하면 탭 목록(프로젝트마다)은 남고 주소(세션마다)는 옛 id 에 묶여, 이어진 세션의 웹 탭이 빈 페이지로 선다. 비치명.
+  await recordNotice(oldId, () => observeRestore(oldId, newId));
   await import("../v6/pane-state-store.js").then(async (m) => {
     const out = await m.carryPaneStateToSession(oldId, newId);
     if (!out.copied) return;
@@ -1529,24 +1531,12 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const source = relayNodeId(st.node_id, isSelfNode) || (await remoteNodeOfSession(id, sessionGone)) || "";
     //  #6024 — 전환 창의 «어느 컴퓨터에서 열까요»(b.node — '' = 중앙 · 노드 id · 안 보냄 = 종전대로 원래 자리). 판정은 session-handoff.handoffPlace.
     const { target: nodeId, moved } = handoffPlace({ source, requested: b.node });
-    if (nodeId) {
-      await requireCreatableNode(me, nodeId);
-      const hostProfile = await getNode(nodeId).then((n) => !!n && nodeHostProfile(n, me)).catch(() => false);
-      const relayUser = { userId: me } as LivelyUser;
-      const session = await withPreissuedIdentity(relayUser, input, (created) =>   // #4135 — id·훅·MCP 토큰은 게이트웨이가 굽는다
-        relayNodeOp<SessionInfo>(nodeId, "create", { user: relayUser, input: { ...created, invites: [], hostProfile }, invites: st.invites }));
-      await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: me }, id: session.id }));
-      await registerSessionInstance(session.id, me, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
-      await mirrorNodeSession({ ...session, invites: st.invites }, nodeId, input, me);
-      res.json({ ok: true, from: id, session: { ...session, node: { id: nodeId, online: true, platform: nodePlatform(nodeId) } } });
-      return;
+    if (!nodeId && !moved && !(await canAttach(id, me))) {
+      throw new HttpError(409, "원래 세션이 이미 닫혀 전환할 수 없습니다 — 이어서 열기를 사용해 주세요.");
     }
-    //  원래 세션이 중앙에 있을 때만 «아직 이 컴퓨터에 있나» 를 본다 — 다른 컴퓨터의 세션을 중앙으로 옮겨 여는 전환(#6024)은 이 컴퓨터의 tmux 에 원래 세션이 없다.
-    if (!moved && !(await canAttach(id, me))) throw new HttpError(409, "원래 세션이 이미 닫혀 전환할 수 없습니다 — 이어서 열기를 사용해 주세요.");
-    const session = await createSession(userOf(req), input);
-    await recordSessionTenant(session.id, () => killSession(userOf(req), session.id, {}));
-    await registerSessionInstance(session.id, idOf(userOf(req)), { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
-    res.json({ ok: true, from: id, session });
+    const session = await launchSession(userOf(req), input, { nodeId, invites: st.invites ?? [], previousId: id });
+    const reply = nodeId ? { ...session, node: { id: nodeId, online: true, platform: nodePlatform(nodeId) } } : session;
+    res.json({ ok: true, from: id, session: reply });
   }));
   // 같은 세션 안에서 AI 바꾸기(#6520) — 순서와 까닭은 session-switch-ai 머리말. 여기는 «기록이 어디 있고 어디에 두나» 만 정한다.
   //  이 라우트는 세션을 **멈춘 채로** 끝낸다. 화면이 이어서 /restore {fresh:true} 를 불러 새 AI 로 띄운다(모델 바꾸기 #5332 와 같은 길).
@@ -1636,6 +1626,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
           try { await relayNodeOp(nodeId, "kill", { user: { userId: me }, id }); }
           catch (e) { if (await isGone() !== true) throw e; }
           await markSessionEnded(id, { why: "stop", by: me }).catch((e) => logger.warn({ err: e, id }, "끝난 사유 기록 실패(비치명)"));
+          void recordNotice(String(id), () => applyNotice(String(id), me, { action: "cancel" }));
         }
         await retireSessionTokens(id).catch((e) => logger.warn({ err: e, id }, "노드 세션 훅·MCP 토큰 회수 실패(비치명)"));
       },
@@ -1731,6 +1722,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       }
     }
     const input = sessionForkInput(st!, String(convId), me);
+    const previousId = owner === me ? id : undefined;
     input.theme = themeOf(req, b);
     //  #5925 — 복제본의 초대는 **기본 0명**(누른 사람만 본다). 복제 창의 «원래 함께하던 사람도 초대» 를 고르면(share)
     //   원래 세션의 주인·초대받은 사람 전부에서 나를 뺀 명단. 누른 사람이 주인이어도 같은 규칙이다(session-fork.forkInvites).
@@ -1746,7 +1738,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       //  내 세션을 원래 자리에서 — 대화 기록이 이미 내 자리에 있다. 그 자리(노드면 그 PC)에서 하네스의 복제 수단으로 연다.
       //   노드 세션의 초대는 구성원 디렉터리로 다시 걸러 넘긴다(노드는 DB 가 없다 — 새 세션과 같은 규율).
       const invites = nodeId ? await validateInvites(shareWith, owner) : [];
-      session = await launchSession(user, input, { nodeId, invites, ...(nodeId ? { nodeOp: "forkSession" as const } : {}) });
+      session = await launchSession(user, input, { previousId, nodeId, invites, ...(nodeId ? { nodeOp: "forkSession" as const } : {}) });
     } else {
       //  #5925 — 대화 기록을 **고른 컴퓨터의 내 자리**로 복사한 뒤 그 컴퓨터에서 내 이름으로 띄운다(session-fork 머리말).
       const target = place.target;
@@ -1834,8 +1826,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       }
       try {
         session = target
-          ? await launchSession(user, input, { nodeId: target, invites: await validateInvites(shareWith, me), nodeOp: "forkSession", hostProfile: targetHostProfile })
-          : await launchSession(user, input, { nodeId: "", invites: [] });
+          ? await launchSession(user, input, { previousId, nodeId: target, invites: await validateInvites(shareWith, me), nodeOp: "forkSession", hostProfile: targetHostProfile })
+          : await launchSession(user, input, { previousId, nodeId: "", invites: [] });
       } catch (e) {
         //  띄우지 못했으면 옮겨 둔 대화 사본을 남기지 않는다 — 쓰일 데가 없고 크기가 클 수 있다(격리 리뷰).
         const left = copied as { undo: () => Promise<void> } | null;
@@ -2144,6 +2136,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         //  #4783 — 사람이 멈췄다(끝난 사유). 노드에 끄기를 **보낸 뒤** 적는다 — 노드 세션은 그 컴퓨터의 런처가 보고하지 않아 앞설 쪽이 없고,
         //   못 끈 채 적으면 그 판의 다음 끝이 이 기록에 막힌다(첫 사실이 이긴다 — markSessionEnded).
         if (st) await markSessionEnded(id, { why: "stop", by: me }).catch((e) => logger.warn({ err: e, id }, "끝난 사유 기록 실패(비치명)"));
+        if (st) void recordNotice(String(id), () => applyNotice(String(id), st.owner, { action: "cancel" }));
         res.json({ ok: true, reclaimed: true, killed });
         return;
       }
@@ -2506,6 +2499,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //   markSessionSuperseded)를 **하지 않는다** — 특히 «옛 id 인스턴스 닫기» 는 같은 id 에선 방금 되살린 이 세션의 인스턴스를 닫는다.
       //  ⚠ 소속 기록이 실패해도 행은 남긴다(preserveState) — 이 행은 이 호출 전부터 있던 복원 좌표다(지우면 대화 매핑의 유일한 사본까지 사라진다).
       await recordSessionTenant(id, () => killSession(owner, id, { preserveState: true }));
+      if (boxPlan.resume) await recordNotice(id, () => observeRestore(id, id));
       //  미전달 지시는 이미 이 id 의 큐에 있다 — 죽은 동안 쌓인 재시도 대기(최대 5분)를 기다리지 않게 지금 깨운다.
       //   배달자는 하네스 입력창이 보일 때만 넣는다(waitReady) — 복원 중(--resume)인 화면에 붙여 넣지 않는다.
       try {
@@ -2683,6 +2677,8 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  #5790 — 턴이 끝났다(idle) → 이 세션이 프로젝트 폴더에 만든 결과물을 자료로. 중앙 세션은 공유 저장소에 직접 써서
       //   업로드(=자료 등록)가 없다(노드 세션은 project-push 훅이 올린다). 판정·상한·한 번에 하나는 그 모듈이 쥔다 — 응답을 막지 않는다.
       execPhase(res, String(id), came, phase ?? "", st.harness, bg, sched, body.waits, body.quiet);
+      if (phase && !body.quiet && !st.incognito && !st.read_only) void recordNotice(String(id), () =>
+        applyNotice(String(id), me, { action: "phase", phase, event: eventRef(body.input_ref), bg, waits: body.waits !== false }));
       if (phase === "idle") void sweepSessionOutputs(st);
       res.json({ ok: true });
       return;
@@ -2712,6 +2708,8 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const change = relayedChange(relay);   // #5964 — 모양을 다시 본다(구 노드는 change 가 없다 → null)
       //  #5964 — 위 중앙 갈래와 같다. 릴레이가 실패했으면(노드가 새기지 못했다) 알림 판정에도 넘기지 않는다 — 없는 끝을 밀지 않게.
       if (relay !== null) execPhase(res, String(id), came, phase ?? "", ns.harness || st?.harness || "", bg, sched, body.waits, body.quiet);
+      if (relay !== null && phase && !body.quiet && !st?.incognito && !st?.read_only) void recordNotice(String(id), () =>
+        applyNotice(String(id), me, { action: "phase", phase, event: eventRef(body.input_ref), bg, waits: body.waits !== false }));
       if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo, st); });
     }
     res.json({ ok: true });
@@ -2737,7 +2735,9 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     if (foreign) { res.json(foreign); return; }
     //  #5048 — 읽기전용·인코그니토 세션의 말은 저장하지 않는다(훅도 안 보내지만, env 가 빠진 경로의 둘째 겹). 판정은 대화 기록과 한 벌.
     if (captureMode(modeFromHeaders(req.headers), st) !== "normal") throw new HttpError(403, "읽기전용·인코그니토 세션은 지시를 기록하지 않습니다");
+    const reference = eventRef((req.body as Record<string, unknown>)?.input_ref);
     await setLastPrompt(id, prompt, me);
+    void recordNotice(id, () => observeInput(st, reference));
     res.json({ ok: true });
   }));
 
@@ -2858,6 +2858,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //  #6704 — 다른 컴퓨터로 옮긴 세션의 옛 판이 닫히며 보내는 보고다. 새 자리의 세션을 «끝남» 으로 적지 않는다.
     if (await leftBehind(req.params.id)) { res.json({ ok: false }); return; }
     const ok = await markSessionExited(req.params.id, idOf(userOf(req)), reason);
+    if (ok) void recordNotice(String(req.params.id), () => applyNotice(String(req.params.id), idOf(userOf(req)), { action: "cancel" }));
     res.json({ ok }); // ok=false: 그 box 의 소유자가 아니거나 desired-state 레코드 없음(무해)
   }));
 
@@ -2875,6 +2876,8 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     if ((claimed && claimed !== req.params.id) || await leftBehind(req.params.id)) { res.json({ ok: false }); return; }   // 뒤는 #6704 — /exited 와 같다
     //  기동 실패(launch_fail)는 **임시 사유**다 — 셸이 남아 사람이 하네스를 다시 띄우면 판이 이어진다(SessionEndNote.prov 머리말).
     const ok = await markSessionEnded(req.params.id, { why: v.why, code: v.code, ...(v.prov ? { prov: true } : {}) }, { owner: idOf(userOf(req)), t0: v.t0 });
+    if (ok && !v.prov) void recordNotice(String(req.params.id), () =>
+      applyNotice(String(req.params.id), idOf(userOf(req)), { action: v.code === 0 ? "cancel" : "failed" }));
     res.json({ ok });   // ok=false: 남의 세션 · 행 없음 · 이미 적힘 · 옛 판의 보고(전부 무해)
   }));
 }
