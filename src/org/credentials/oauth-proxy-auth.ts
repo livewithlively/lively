@@ -17,6 +17,7 @@ import { presetOAuthTokenUrl } from "../delivery/mcp-server-presets.js";
 import { GOOGLE_KIND, GOOGLE_LEGACY_KINDS, GOOGLE_TOKEN_URL, googleUnifiedKindFor } from "./google-oauth.js";
 import { resolveGoogleOAuthClient, googleVaultReader } from "./google-token-source.js";
 import { LINEAR_APP_KIND, LINEAR_TOKEN_URL } from "./linear-oauth.js";
+import { relayOAuthClient, resolveOAuthAppClient } from "./platform-oauth-client.js";
 import { GITHUB_APP_KIND, GITHUB_TOKEN_URL } from "./github-app.js";
 import { MICROSOFT_KIND, MICROSOFT_TOKEN_URL, resolveMicrosoftOAuthClient } from "./microsoft-oauth.js";
 import { refreshUnderSlotLock, type SlotLockDeps } from "./oauth-refresh-lock.js";
@@ -177,15 +178,14 @@ async function vaultClient(authKind: string): Promise<OAuthClientInfo | null> {
  *  규칙(릴레이면 플랫폼 먼저 · 직결이면 금고 먼저)은 kind 별 해소기가 갖는다.
  */
 export function githubRefreshClient(env: NodeJS.ProcessEnv): OAuthClientInfo | null {
-  const client_id = env.GITHUB_OAUTH_CLIENT_ID?.trim();
-  const client_secret = env.GITHUB_OAUTH_CLIENT_SECRET?.trim();
-  if (!env.GITHUB_OAUTH_RELAY_URL?.trim() || !client_id || !client_secret) return null;
-  return { client_id, client_secret };
+  return relayOAuthClient("GITHUB", env);
 }
 
 async function defaultLoadClient(authKind: string): Promise<OAuthClientInfo | null> {
   if (authKind === GITHUB_USER_TOKEN_KIND) return githubRefreshClient(process.env) ?? vaultClient(authKind);
   if (authKind === MICROSOFT_KIND) return resolveMicrosoftOAuthClient(() => vaultClient(authKind));
+  //  [Linear 모아 두기](linear_app) — 액세스 토큰이 24시간이다. 이 줄이 없어 매니지드에서는 연결 다음 날 수집이 끊겼다(#6921).
+  if (authKind === LINEAR_APP_KIND) return resolveOAuthAppClient("LINEAR", () => vaultClient(authKind));
   //  [Google 연결](google_oauth) — 릴레이면 플랫폼 클라이언트(GOOGLE_OAUTH_CLIENT_*)가 먼저다(#4211). 종전엔 금고만 봐서 매니지드에선
   //   «OAuth 클라이언트 정보가 없습니다» 로 1시간 뒤 구글 도구가 끊겼다(플랫폼 클라이언트는 수집기 해소에만 걸려 있었다).
   //   구 kind(google_drive_oauth 등)는 그 kind 의 금고 client 로 발급된 토큰이라 종전대로 제 kind 를 본다.

@@ -17,6 +17,7 @@
 //  ④ 갱신에도 client_secret 이 필요하다(웹 앱 = confidential client). 매니지드 테넌트 금고엔 클라이언트가 없으므로
 //     공유 게이트웨이 env 의 **플랫폼 클라이언트**로 갱신한다(resolveMicrosoftOAuthClient). 없으면 연결 1시간 뒤 전멸한다
 //     (구글 #4211 §8 에서 같은 구멍을 찾았다).
+import { envOAuthClient, resolveOAuthAppClient } from "./platform-oauth-client.js";
 import type { FetchLike } from "./slack-oauth.js";
 
 export const MICROSOFT_LOGIN = "https://login.microsoftonline.com";
@@ -281,9 +282,7 @@ export function microsoftToolAuthHint(authKind: string | null | undefined, scope
  *  신뢰 경계 판단은 구글 플랫폼 클라이언트(#4211 §8)와 같다 — 공유 게이트웨이는 이미 전 테넌트 금고를 푸는 키를 쥐고 있다.
  */
 export function envMicrosoftOAuthClient(env: NodeJS.ProcessEnv = process.env): { client_id: string; client_secret: string } | null {
-  const client_id = env.MICROSOFT_OAUTH_CLIENT_ID?.trim();
-  const client_secret = env.MICROSOFT_OAUTH_CLIENT_SECRET?.trim();
-  return client_id && client_secret ? { client_id, client_secret } : null;
+  return envOAuthClient("MICROSOFT", env);
 }
 
 /**
@@ -295,11 +294,7 @@ export async function resolveMicrosoftOAuthClient(
   vaultClient: () => Promise<{ client_id: string; client_secret?: string } | null>,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ client_id: string; client_secret: string; source: "platform" | "vault" } | null> {
-  const platform = envMicrosoftOAuthClient(env);
-  if (platform && env.MICROSOFT_OAUTH_RELAY_URL?.trim()) return { ...platform, source: "platform" };
-  const v = await vaultClient().catch(() => null);
-  if (v?.client_id && v.client_secret) return { client_id: v.client_id, client_secret: v.client_secret, source: "vault" };
-  return platform ? { ...platform, source: "platform" } : null;
+  return resolveOAuthAppClient("MICROSOFT", vaultClient, env);
 }
 
 /** 릴레이 시작점(`…/oauth/microsoft/start`) → 같은 CP 의 관리자 허용 시작점(`…/oauth/microsoft/admin-consent`). 순수. */

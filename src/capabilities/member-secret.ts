@@ -130,9 +130,9 @@ export async function saveOwnCredential(
     try { await ensureHttpToolPresetGroup("github", { actor, source: "github-token" }); }
     catch { logger.warn("깃허브 개인 토큰 저장 후 도구 준비 실패"); }
   }
-  //  (#6921) 피그마 · 깃랩도 같다 — 도구 묶음이나 허용 주소가 빠진 워크스페이스에서는 토큰을 넣어도 AI 가 쓸 도구가 없었다.
+  //  (#6921) 피그마 · 깃랩 · 클릭업도 같다 — 도구 묶음이나 허용 주소가 빠진 워크스페이스에서는 토큰을 넣어도 AI 가 쓸 도구가 없었다.
   //   깃랩 묶음은 gitlab.com 고정이라 회사 깃랩(다른 호스트)의 토큰에는 심지 않는다.
-  const group = v.kind === "figma_token" ? "figma"
+  const group = v.kind === "figma_token" ? "figma" : v.kind === "clickup_token" ? "clickup"
     : v.kind === "gitlab_pat" && (!v.scope_key || v.scope_key.toLowerCase() === GITLAB_HOST) ? "gitlab" : null;
   if (group && secret) {
     try { await ensureHttpToolPresetGroup(group, { actor, source: `${group}-token` }); }

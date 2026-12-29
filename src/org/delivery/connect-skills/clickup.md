@@ -35,6 +35,10 @@
 - 켜기: `org_clickup_collect_set { enabled:true, scope:{ include_list_ids:"901,902" } }` — 범위는 꼭 `scope` 안에. 빼고 싶은 리스트만 정하려면 `exclude_list_ids`.
   - ⚠ `_set {enabled:true}` 는 가져오기를 **부른 사람의 연결**로 바꾼다. `member` 가 이 사람이 아니면 먼저 말하고 동의를 받는다.
 
+## AI 가 바로 읽기
+
+토큰을 저장하면 AI 가 그 사람의 클릭업을 직접 읽는 도구가 워크스페이스에 생긴다(수집을 켜지 않아도 된다. 읽기만 한다). `clickup_list_workspaces` 로 워크스페이스 id 를 얻고, 찾을 때는 `clickup_search_tasks`, 리스트를 따라 볼 때는 `clickup_list_spaces` → `clickup_list_folders` · `clickup_list_lists` → `clickup_list_tasks`, 하나를 읽을 때는 `clickup_get_task` · `clickup_get_task_comments` · `clickup_get_comment_replies` 를 쓴다. 클릭업에는 검색 API 가 없어 찾기는 최근에 바뀐 작업부터 읽어 거른다 — 결과의 `complete` 가 false 면 `next_page` 로 이어 찾은 뒤에 없다고 말한다.
+
 ## 확인
 
 - 켜면 첫 가져오기가 바로 시작된다. 기다리지 말고 곧바로 한 번만 `org_clickup_collect` 의 `last_run` 을 보고, 프로젝트 탭에 클릭업 작업이 보이는지 `project_list_v6` 로 확인한다.
