@@ -140,9 +140,10 @@ function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: t
     c.left = () => { c.to = null; if (c.told) return; if (c.stays) m.log.push(["떠남"]); else off(); };
     c.stdin.on("end", c.left);
     const step = c.step = (q) => {
+      if (q.host === "reclaim") { m.log.push(["반환", q.mb, q.expiresAt]); return; }
       if (q.host === "stop") { if (m.deferStop) m.finishStop = off; else off(); return; }
-      if (q.host === "hello") return say({ host: { event: "hello", v: 1, pid: 2 ** 30, spec: c.spec } });   // 있을 수 없는 번호다. 시험이 남의 프로세스를 끄지 않는다
-      if (q.kernel) { c.spec = q; c.stays = q.linger > 0 && m.stays !== false; c.kernel = q.kernel; m.specs.push(q); m.onBoot?.(); m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); const why = m.refuse?.(q); if (why) { say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb } }); say({ host: { event: "stopped", error: why } }); } if (!boot(++m.boots, q) || why) return setImmediate(() => c.stop(1)); say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb, stays: c.stays } }); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
+      if (q.host === "hello") return say({ host: { event: "hello", v: 1, pid: 2 ** 30, spec: c.spec, reclaim: m.reclaim } });   // 있을 수 없는 번호다. 시험이 남의 프로세스를 끄지 않는다
+      if (q.kernel) { c.spec = q; c.stays = q.linger > 0 && m.stays !== false; c.kernel = q.kernel; m.specs.push(q); m.onBoot?.(); m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); const why = m.refuse?.(q); if (why) { say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb } }); say({ host: { event: "stopped", error: why } }); } if (!boot(++m.boots, q) || why) return setImmediate(() => c.stop(1)); say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb, stays: c.stays, reclaim: m.reclaim } }); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
       if (q.host === "share") { m.onShare?.(c); m.log.push(["호스트 공유", q.shares.map((s) => s.tag)]); return say({ host: { event: "shared", folders: q.shares.map((s) => (m.shareFails.has(s.path) ? { tag: s.tag, ok: false, reason: "folder-unavailable" } : { tag: s.tag, ok: true, source: `virtiofs:${s.tag}` })) } }); }
       m.log.push([q.op, q.args]);
       if (m.guestFails.has(q.op)) return say({ id: q.id, ok: false, error: "실패" });
@@ -166,7 +167,7 @@ function guestOn(m, o = {}) {
   const dir = o.dir ?? tmp(), reports = [], calls = []; let at = 1_000_000;
   const g = createGuest({ dir, runner: "/runner", hostMemory: o.hostMemory ?? (() => null), sandbox: o.sandbox, release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, ...(o.diskFree ? { diskFree: o.diskFree } : {}), idleMs: 600_000, addresses: () => m.addresses ?? ["192.168.0.7"], onChange: o.onChange, onFirstReady: o.onFirstReady, onRestart: o.onRestart, edition: o.edition, log: (x) => { (m.said ??= []).push(x); },
     api: async (method, path, body) => { if (o.slowReport && path.endsWith("/guest") && body?.state === "off") await new Promise((r) => setTimeout(r, o.slowReport)); calls.push([method, path, body]); const e = o.fail?.(method, path, body); if (e) throw e instanceof Error ? e : Object.assign(Error("서버"), { status: e }); if (path === "/api/ui/nodes/guest") return { node: `guest-${calls.length}`.replace(/\d+$/, "1"), token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } }; if (path.endsWith("/guest")) { reports.push(`${body.state}${body.reason ? `/${body.reason}` : ""}`); return { ok: true, ...(o.online ? { online: o.online(reports.length) } : {}) }; } return {}; } });
-  return { g, dir, reports, calls, pass: (ms) => { at += ms; }, settings: () => JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) };
+  return { g, dir, reports, calls, now: () => at, pass: (ms) => { at += ms; }, settings: () => JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) };
 }
 const KIM = { gateway: "https://acme.test", member: "kim" }, LEE = { gateway: "https://acme.test", member: "lee" };
 async function ready(m, o) { const x = guestOn(m, o); await x.g.setAccount(KIM); assert.equal(await x.g.enable(o?.harnesses ?? []), true, (m.said ?? []).join("\n")); m.take(); return x; }
@@ -862,4 +863,66 @@ test("앱에 담는 QEMU ★ 이미지의 묶음과 함께 시험한 것이 아�
   for (const u of [spec.url, spec.source]) assert.match(u, /^https:\/\/github\.com\/livewithlively\/lively\/releases\//);
   assert.throws(() => sandboxFor({ sha256: "f".repeat(64) }), /묶음이 바뀌었다/);
   assert.throws(() => sandboxFor(undefined, { ...spec, sha256: "0".repeat(64) }), /아직 적지 않았다/);
+});
+
+test("실행 중 반환 — 지원하는 실행기에만 줄어든 양을 요청하고 작업과 설정을 유지한다", async () => {
+  for (const supported of [true, undefined]) {
+    const m = machine(); m.reclaim = supported; m.sandboxes = 1;
+    const x = await ready(m);
+    const sample = async (available, age = 0) => {
+      x.pass(20_000);
+      m.status = { at: x.now() - age, memMb: { total: 8032, available } };
+      await x.g.tick();
+      return m.take().filter(([op]) => op === "반환");
+    };
+    assert.deepEqual(await sample(4200), []);
+    assert.deepEqual(await sample(3200), []);
+    assert.deepEqual(await sample(4000), supported ? [["반환", 768, x.now() + 3000]] : []);
+    assert.deepEqual(await sample(4000), []);
+    assert.deepEqual(await sample(3300), []);
+    assert.deepEqual(await sample(6000, 12_000), []);
+    assert.deepEqual(await sample(6000), []);
+    assert.deepEqual([m.boots, m.vms.length, x.g.state().sessions, x.g.state().size.memoryMb], [1, 1, 1, 8192]);
+    await x.g.quit();
+  }
+});
+
+test("실행 중 반환 — 앱이 다시 붙은 뒤 새로 잰 값만 사용한다", async () => {
+  const { m, again } = await away(2);
+  m.reclaim = true;
+  const y = again(); await arrive(y); m.take();
+  for (const available of [3100, 3800]) {
+    y.pass(20_000);
+    m.status = { at: y.now(), memMb: { total: 8032, available } };
+    await y.g.tick();
+  }
+  assert.deepEqual(m.take().filter(([op]) => op === "반환"), [["반환", 640, y.now() + 3000]]);
+  assert.deepEqual([m.boots, m.vms.length, y.g.state().sessions], [0, 1, 2]);
+  await y.g.quit();
+});
+
+test("실행 중 반환 — 상태 수집이 늦거나 다시 확인한 사이 작업이 생기면 이전 값은 쓰지 않는다", async () => {
+  for (const change of ["지연", "작업", "조회 실패"]) {
+    const m = machine(); m.reclaim = true; m.sandboxes = 1;
+    let during;
+    const x = await ready(m, { hostMemory: () => during?.() });
+    x.pass(61_000);
+    m.status = { at: x.now(), memMb: { total: 8000, available: 2500 } };
+    await x.g.tick();
+    x.pass(20_000);
+    m.status = { at: x.now(), memMb: { total: 8000, available: 4000 } };
+    if (change === "지연") {
+      m.unknown = (_, op) => { if (op === "status") { x.pass(4000); m.status.at = x.now(); } };
+    } else {
+      m.sandboxes = 0;
+      during = () => {
+        if (change === "작업") { m.sandboxes = 1; m.status.memMb = { total: 8000, available: 500 }; }
+        else m.guestFails.add("status");
+        return { pressure: true };
+      };
+    }
+    await x.g.tick();
+    assert.ok(!m.ops().includes("반환"), change);
+    await x.g.quit();
+  }
 });

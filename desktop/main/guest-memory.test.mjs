@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readHostMemory, startupMemoryMb } from "./guest-memory.mjs";
+import { memoryReclaimer, readHostMemory, startupMemoryMb } from "./guest-memory.mjs";
 
 test("맥은 빈 메모리의 양 대신 운영체제의 경고와 심각 단계를 본다", async () => {
   for (const [level, expected] of [["1", false], ["2", true], ["4", true], ["", undefined], ["0", undefined], ["21", undefined]]) {
@@ -35,4 +35,31 @@ test("윈도우의 이번 크기는 여유 메모리에 맞춰 줄이고 설정�
   }
   assert.equal(startupMemoryMb(3072, { pressure: true }), 3072);
   assert.equal(startupMemoryMb(8192, null), 8192);
+});
+
+test("돌려줄 메모리가 많으면 나눠 요청하고, 그 사이 다시 쓴 양은 뺀다", () => {
+  const observe = memoryReclaimer(8192);
+  const sample = (available, s) => observe({ total: 8000, available }, s * 1000);
+  assert.equal(sample(2400, 0), 0);
+  assert.equal(sample(5700, 20), 1024);
+  assert.equal(sample(4700, 21), 0);
+  assert.equal(sample(5000, 40), 1024);
+  assert.equal(sample(5000, 60), 512);
+  assert.equal(sample(5000, 80), 0);
+  assert.equal(sample(2500, 100), 0);
+  assert.equal(sample(7000, 160), 0);
+});
+
+test("반환 요청은 다음 작업에 쓸 여유를 남기고 값이 잘못되면 기록을 버린다", () => {
+  for (const [total, free, want] of [[2048, 1250, 0], [2048, 2048, 640], [4000, 1536, 512], [8000, 1900, 256]]) {
+    const observe = memoryReclaimer(8192);
+    assert.equal(observe({ total, available: 100 }, 0), 0);
+    assert.equal(observe({ total, available: free }, 20_000), want);
+  }
+  for (const available of [undefined, NaN, -50, 3300, 2000.5]) {
+    const observe = memoryReclaimer(3072);
+    observe({ total: 3000, available: 1000 }, 0);
+    assert.equal(observe({ total: 3000, available }, 20_000), 0);
+    assert.equal(observe({ total: 3000, available: 2900 }, 40_000), 0);
+  }
 });

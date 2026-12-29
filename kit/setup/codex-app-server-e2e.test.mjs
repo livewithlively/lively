@@ -12,6 +12,7 @@
 //   C1 앱 확인 — codex 가 0 으로 끝나며 묻는 것마다 답하고, 그 답을 «로그인 없음» 으로 읽는다
 //   D1 직접 수집 — 로그인이 없으면 login 으로 멈추고, 앱과 도구 목록의 모양을 읽는다
 //   D2 직접 수집 — 스레드와 도구 부르기가 우리 인자를 받는다
+//   D3 직접 수집 — codex 가 모르는 요청에 주는 답을 «통로가 바뀌었다» 로 읽고, 스레드가 없다는 답은 그렇게 읽지 않는다
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -26,7 +27,7 @@ const dist = (file) => import(new URL(`../../dist/${file}`, import.meta.url).hre
 const { CodexAppServer, stdioTransport } = await dist("terminal/harness-io/codex-app-server.js");
 const { ensureCodexHooksTrusted } = await dist("terminal/codex-hook-trust-apply.js");
 const { codexProbeScript, parseCodexProbeOutput } = await dist("terminal/member-ai-connector-probe-codex.js");
-const { CodexChannel } = await dist("org/collect/direct/channel-codex.js");
+const { CodexChannel, notUnderstood } = await dist("org/collect/direct/channel-codex.js");
 const { harnessEnv } = await dist("org/collect/direct/channel-proc.js");
 
 //  macOS 의 임시 폴더는 심볼릭 링크다 — codex 는 푼 경로로 답한다.
@@ -95,8 +96,15 @@ async function collect() {
   try {
     await assert.rejects(channel.open(), { code: "login" });
     assert.equal((await channel.apps(["gmail"])).get("gmail").status, "missing");
+    ok("D1 직접 수집 — 로그인 없음 · 목록의 모양");
+
+    const refusal = async (method, params) => (await channel.ask(method, params, 10_000)).msg.error;
+    const call = { server: "codex_apps", tool: "none", threadId: "00000000-0000-7000-8000-000000000000", arguments: {} };
+    assert.equal(notUnderstood(await refusal("lively/none", {})), true);
+    assert.equal(notUnderstood(await refusal("mcpServer/tool/call", { ...call, tool: undefined })), true);
+    assert.equal(notUnderstood(await refusal("mcpServer/tool/call", call)), false);
+    ok("D3 직접 수집 — 알아듣지 못한 답 가리기");
   } finally { await channel.close(); }
-  ok("D1 직접 수집 — 로그인 없음 · 목록의 모양");
 }
 
 //  하나가 실패해도 나머지가 끝나기를 기다린다 — 도는 codex 를 두고 나가면 지운 임시 폴더를 다시 만든다.

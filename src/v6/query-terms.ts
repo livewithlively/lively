@@ -154,9 +154,13 @@ export function likePattern(s: string): string {
   return '%' + String(s).replace(/[\\%_]/g, '\\$&') + '%';
 }
 
-/** 이 낱말이 맞는지 볼 LIKE 꼴들 — 친 그대로, 그리고 조사를 뗀 꼴이 다르면 그것까지. */
+/** 이 낱말이 맞는지 볼 꼴들 — 친 그대로, 그리고 조사를 뗀 꼴이 다르면 그것까지. */
+export function termWords(term: QueryTerm): string[] {
+  return term.stem !== term.t && term.stem.length >= 2 ? [term.t, term.stem] : [term.t];
+}
+/** termWords 의 LIKE 꼴. */
 export function termPatterns(term: QueryTerm): string[] {
-  return term.stem !== term.t && term.stem.length >= 2 ? [likePattern(term.t), likePattern(term.stem)] : [likePattern(term.t)];
+  return termWords(term).map(likePattern);
 }
 
 /** 다른 표기(alts)의 LIKE 꼴들 — 없으면 빈 목록. */

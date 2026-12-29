@@ -250,6 +250,8 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
     const {settling}=await import("./execution-watch.js");
     for (;;) {
       await settling(session).catch(()=>undefined);
+      // 끊긴 자리로 보낼 수 없는 말을 잠깐이라도 sending으로 바꾸면 대화 복구가 전송 중으로 오인한다.
+      if (!nodeOnline(place.id)) return;
       const next=await one(itemsPool,`UPDATE org_session_outbox SET status='sending',attempts=attempts+1,updated_at=now() WHERE id=(
         SELECT id FROM org_session_outbox WHERE session_id=$1 AND status='queued' ORDER BY seq,id LIMIT 1)
         AND NOT EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status='sending') RETURNING id,text`,[session]);

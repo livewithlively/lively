@@ -37,8 +37,8 @@ export interface Candidate {
 export interface Lost {
   /** 단절로 판단한 시각과 그때 중앙이 가진 임대의 끝(중앙 시계, ms). */
   at:number; leaseUntil:number;
-  /** 마지막으로 중앙에 확정된 기록의 번호. */
-  confirmed:number;
+  /** 저장 지점 번호. 폴더를 담지 못해 새 말에 한해 검증한 대화는 이 이동에만 붙인다. */
+  confirmed:number|Checkpoint;
   /** 끊길 때 하던 턴도 전하지 못한 말도 없었다. 이어 갈 일이 없으므로 새 자리에서 말을 걸지 않는다. */
   idle?:true;
   /** 사람이 멈춘 턴에 전했던 말(입력함의 번호). 다시 전하지 않는다. */

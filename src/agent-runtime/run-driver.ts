@@ -49,7 +49,7 @@ export function runDriver(d:RunDeps):TransferBackend {
     async idle(a) { const s=await runSeat(a.run); return !!s?.waiting && !s.open; },
     async pendingWork(a) { return (await runSeat(a.run))?.open===true; },
     async checkpoint(a,m) {
-      if (m.lost) return confirmedAt(a,m.lost.confirmed);
+      if (m.lost) return typeof m.lost.confirmed==="number" ? confirmedAt(a,m.lost.confirmed) : null;
       const s=await runSeat(a.run), p=(await lastConfirmed(a))?.checkpoint ?? null;
       if (p?.seal?.last && p.seal.session===s?.session) return p;
       if (s?.waiting && s.attempt!==a.attempt) return carriedPoint(a); // 기다리는 동안 자리만 옮겨 와 아직 아무것도 하지 않았다

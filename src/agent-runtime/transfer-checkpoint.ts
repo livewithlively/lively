@@ -9,6 +9,10 @@ import { inId } from "./plan.js";
 import type { Attempt, Checkpoint, Seal, Transfer } from "./turn-transfer.js";
 import { isDigest, sha256, unreadOf, versionOf, type FileDigest, type Said } from "./transfer-artifacts.js";
 import { readTalk, talkAt, TALK_MAX, type Talk } from "./talk-log.js";
+import type { LeaseRow } from "./execution-lease.js";
+
+/** 작업 폴더를 옮기지 않는 판. 빈 폴더와 다르다. */
+export const NO_FILES=sha256("lively:no-files");
 
 export interface ProjectVersion { project:number|null; digest:string }
 export interface TurnReceipt {
@@ -184,10 +188,45 @@ export async function captureConfirmed(db:Db,a:Attempt,receipt:TurnReceipt,say?:
   try { return (await snapshot(db,a,receipt,{lost:false,running:true,halfway})).checkpoint; } catch (e) { await say?.(whyOf(e)); return null; }
 }
 
+// #7072. 폴더를 묶기 전에 원문은 이미 중앙에 올라온다(box-driver.measure). 파일만 실패했고
+// 그 뒤 새로 보낸 말이 기다릴 때는 끝난 대화를 잇는다. 이 판으로 하던 일을 되감지는 않는다.
+export const canTryTalk=(l:LeaseRow)=>l.run.startsWith("box-") && l.state.phase==="idle" && l.state.settled===true &&
+  (l.state.confirmHeld as {code?:string}|undefined)?.code==="files" && typeof l.state.talk==="string" && typeof l.state.phaseAt==="number";
+
+export async function queuedTalk(a:Attempt,l:LeaseRow):Promise<Checkpoint|null> {
+  if (!canTryTalk(l) || !l.expired || l.revoked || a.place.kind!=="node" || l.node!==a.place.id || l.attempt!==a.attempt) return null;
+  const id=String(l.state.talk);
+  const log=await one(itemsPool,`SELECT b.project_id,t.bytes FROM org_session_state b
+    JOIN session s ON s.session_id=$3 AND s.node_id=b.node_id AND s.owner=b.owner AND s.harness=b.harness
+    JOIN session_log t ON t.session_id=s.session_id AND t.node_id=s.node_id
+    WHERE b.id=$1 AND b.node_id=$2 AND b.owner=$4 AND b.harness=$5 AND b.project_id IS NOT NULL
+      AND NOT b.incognito AND NOT b.read_only AND s.parent_session_id IS NULL
+      AND (b.last_prompt_at IS NULL OR b.last_prompt_at<=t.updated_at)
+      AND EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=b.id AND status='queued' AND kind='prompt' AND created_at>=to_timestamp($6::float8/1000))
+      AND NOT EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=b.id AND status IN ('sent','delivered')
+        AND (delivered_at IS NULL OR delivered_at>to_timestamp($6::float8/1000)))`,
+    [a.run,l.node,id,a.identity,a.harness,l.state.phaseAt]);
+  const bytes=Number(log?.bytes);
+  if (!log || !(bytes>0 && bytes<=TALK_MAX)) return null;
+  // 긴 기록을 읽는 동안에는 행을 잠그지 않는다. snapshot이 같은 대화의 길이·지문과 턴 끝,
+  // 곁 파일, 진행 중인 전송과 바깥 동작을 다시 확인한다. 임대를 거두기 직전에도 확인한다.
+  const talk=await readTalk(itemsPool,l.node,id,a.harness,bytes);
+  if (!talk) return null;
+  const receipt:TurnReceipt={session:a.run,transcript:{bytes,sha256:talk.sha256},files:{project:Number(log.project_id),digest:NO_FILES},
+    unknownWrites:0,runningJobs:0,conflicted:false};
+  try {
+    return await withTx(async db=>{
+      const {checkpoint,verified}=await snapshot(db,a,receipt,{lost:false});
+      return verified.conversation===id && verified.pendingInputIds.length && !verified.openWaitIds.length ? checkpoint : null;
+    });
+  } catch (e) { if (e instanceof Unsettled) return null; throw e; }
+}
+
 // 이전 토큰을 거두기 직전에 같은 트랜잭션에서 다시 확인한다. 준비 후 들어온 입력도 이때는 충돌이다.
 export async function confirmTurnCheckpoint(db:Db,m:Transfer,p:Checkpoint) {
   try {
-    const saved=await snapshot(db,m.from,receiptOf(p),m.lost ? {lost:true,pinned:pinOf(p)} : {lost:false});
+    // 대화만 잇는 경우에는 과거 시점으로 되감으면 안 된다. 원문이 더 길어졌으면 다시 판단한다.
+    const saved=await snapshot(db,m.from,receiptOf(p),m.lost ? {lost:typeof m.lost.confirmed==="number",pinned:pinOf(p)} : {lost:false});
     return isDeepStrictEqual(saved.checkpoint,p);
   } catch (e) {
     logger.warn({move:m.id,session:m.from.run,err:(e as Error).message},"세션 이동: 확정한 내용을 중앙의 기록과 맞추지 못했다");
