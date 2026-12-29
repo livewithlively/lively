@@ -323,12 +323,11 @@ select.ag-in { padding-right: 28px; }
   .ag-tile.h1, .ag-tile.h2, .ag-tile.h3 { min-height: 0; max-height: 520px; }
   .ag-row { grid-template-columns: 8px minmax(0, 1fr) 44px; }
   .ag-row-p, .ag-row-o { display: none !important; }
-  .ag-tile.stats { flex-direction: column; gap: 14px; }
+  .ag-tile.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+  .ag-card { min-height: 0; }
   .ag-stat + .ag-stat { border-left: 0; }
   .ag-list.cols { grid-template-columns: minmax(0, 1fr); }
   .ag-sponsor > small { display: none; }
-  html.v2-fold .ag-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  html.v2-fold .ag-tile.w1 { grid-column: span 1; }
   .ag-gl, .ag-gl.d1, .ag-gl.d2 { grid-template-columns: 24px minmax(0, 1fr); }
   .ag-gl-m { grid-column: 2; }
   .ag-gl.d1, .ag-gl.d2 { padding-left: 18px; }

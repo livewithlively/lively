@@ -3,6 +3,7 @@
 //  딸려 온다(압축 775KB). 이 파일이 새로 들이는 것은 그대로 공유 창의 무게가 된다 — scripts/share-bundle-runtime.test.mjs 가 상한을 지킨다.
 import { el, spin12, sv, toast } from '../core.js';
 import { composerAttach, type ComposerAttach } from './compose-attach.js';
+import { foldWide } from './native-bars.js';
 import { touchOnly } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다(앱 웹뷰가 키보드를 올려 머리줄을 가린다)
 import { projMatches } from '../lib/proj-match.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 프로젝트 고르기 목록의 등장 · 퇴장
@@ -74,6 +75,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
   // ⚠ 종전 placeholder 는 «프로젝트 없이 열리고, 소속은 나중에 세션에서 정해요» 였는데 **사실과 반대**였다
   //  (8/25 이후 서버가 늘 프로젝트를 만든다). 이제 어디에 열리는지는 **위 칸이 말하므로** 여기선 말하지 않는다.
   const phone = matchMedia('(max-width: 640px)').matches;
+  const short = phone || foldWide();   // 펼친 화면은 목록 옆 567폭이라 긴 안내 글이 칸에서 잘렸다 — 접었을 때와 같은 짧은 글을 쓴다
   const ta = el('textarea', { class: 'v2-launch-in', rows: '2', placeholder: phone ? '무엇을 할까요?' : '무엇이든 시키세요\n@이름을 적으면 그 사람을 이 세션에 초대해요', 'aria-label': '할 일' }) as HTMLTextAreaElement;
   ta.value = draft?.text || o.text || '';   // 쓰다 만 지시를 되받는다(#2037) · 공유 시트는 받은 글(#6565)
 
@@ -180,8 +182,8 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
       },
     };
   }
-  const destPre = destBox({ label: '선행', placeholder: phone ? '선행 프로젝트' : '참고할 선행 프로젝트가 있다면 고르세요', allowNew: false });
-  const destMain = destBox({ label: '프로젝트', placeholder: phone ? '프로젝트' : '프로젝트를 고르거나 새 프로젝트 이름을 적으세요', allowNew: true,
+  const destPre = destBox({ label: '선행', placeholder: short ? '선행 프로젝트' : '참고할 선행 프로젝트가 있다면 고르세요', allowNew: false });
+  const destMain = destBox({ label: '프로젝트', placeholder: short ? '프로젝트' : '프로젝트를 고르거나 새 프로젝트 이름을 적으세요', allowNew: true,
     onPick: () => destPre.lock(destMain.get().kind === 'proj' ? '프로젝트 상세에서 바꿔요' : null) });
   const destWrap = el('div', { class: 'v2-dest-grid' }, destMain.wrap, destPre.wrap);
   const dest = (): Dest => destMain.get();

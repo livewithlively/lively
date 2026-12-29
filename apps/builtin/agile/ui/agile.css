@@ -882,7 +882,10 @@
 .aj-page .aj-pl-chain { margin-top: 16px; font-size: 13px; color: var(--sub); }
 
 @container aj (max-width: 1100px) {
-  .aj-page .aj-pl-board { grid-template-columns: repeat(var(--n, 4), minmax(232px, 1fr)); }
+  /* 네 칸이 다 보이게 — 232 를 바닥으로 두면 867 · 768 폭에서 마지막 칸이 잘렸다. */
+  .aj-page .aj-pl-board { grid-template-columns: repeat(var(--n, 4), minmax(180px, 1fr)); }
+  .aj-page .aj-pl-colh { padding-inline: 14px; }
+  .aj-page .aj-pl-list { padding-inline: 10px; }
   .aj-page .aj-pl-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .aj-page .aj-pl-groups { grid-template-columns: minmax(0, 1fr); }
 }

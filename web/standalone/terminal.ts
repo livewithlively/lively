@@ -690,7 +690,7 @@ export const FONTS = [
 //  ANSI 16색도 브랜드 계열로 맞추되 각 배경 위에서 4.5:1 이상을 실측해 정했다(저휘도 모니터 가독).
 //  예외는 ANSI black 하나 — 다크 배경 위에서 흐린 게 맞다(그 슬롯의 뜻이 '가장 어두운 색'이다).
 const ANSI_DARK = {
-  black: '#2B3549', red: '#F07E7E', green: '#37B592', yellow: '#F0A32B',
+  black: '#2B3549', red: '#F07E7E', green: '#3ACDA0', yellow: '#F0A32B',
   blue: '#6E9AF8', magenta: '#A29AE8', cyan: '#3EC4C6', white: '#B0BDD5',
   brightBlack: '#74839F', brightRed: '#F6B3AB', brightGreen: '#43E5B0', brightYellow: '#F0C97E',
   brightBlue: '#8FB2FA', brightMagenta: '#C0B8FF', brightCyan: '#6FE0E2', brightWhite: '#EAF0FA',
