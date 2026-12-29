@@ -41,7 +41,7 @@ test('T6 T7 T9 오류 칸의 그 글이 아니면 아니다', () => {
   assert.equal(lost(['› sign in again 이 뭐야', ''], COMPOSER), false, '사람의 말');
   assert.equal(lost(['■ stream disconnected before completion: error sending request', ''], COMPOSER), false, '연결 끊김');
   assert.equal(lost(["■ You've hit your usage limit. Try again later.", ''], COMPOSER), false, '한도');
-  assert.equal(lost(OWN, ['  Would you like to run the following command?', '› 1. Yes, proceed', '  2. No']), false, '묻는 창');
+  for (const error of [OWN, LENT]) assert.equal(lost(error, ['  Would you like to run the following command?', '› 1. Yes, proceed', '  2. No']), false, '묻는 창');
 });
 test('T8 T10 규칙이나 화면이 없으면 아니다', () => {
   assert.equal(loginLostOnScreen([...OWN, ...COMPOSER], null), false);

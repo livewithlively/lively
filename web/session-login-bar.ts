@@ -208,6 +208,7 @@ export function createLoginBar(d: LoginBarDeps): LoginBar {
         if (r?.state === 'alive') void reopen(); else if (r) toast(`${BRAND} 로그인을 확인하지 못했습니다. 로그인을 마친 뒤 [상태 새로고침]을 다시 누르세요.`, true);
       };
       show(aiLoginPanel(a, refreshed, { guide: true, central: true, onDone: () => { if (mineNow()) void reopen(); } }));
+      body.append(el('p', { class: 'sc-login-note', text: `코드 입력 화면이 나오지 않으면 ${BRAND} 설정의 보안에서 기기 코드 로그인을 켜세요.` }));   // 꺼져 있으면 브라우저에서 막힌다. 다른 컴퓨터의 칸(device-ai-panel)에는 이미 있다
       return;
     }
     const dev = readImportDevices(list?.devices).find((x) => x.id === node);

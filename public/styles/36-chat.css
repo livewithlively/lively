@@ -264,7 +264,12 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
 .sc-login { flex-wrap: wrap; }
 .sc-login-body { flex: 1 1 100%; min-width: 0; max-height: min(60vh, 480px); overflow-y: auto; }
 .sc-login-body[hidden] { display: none; }
-.sc-login-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-sub); }
+.sc-login-body > * { max-width: 600px; box-sizing: border-box; }
+.sc-login-body .aiacct-login { margin: 2px 0 4px; }
+.sc-login-body .cnh-remote-head { display: grid; gap: 4px; padding: 16px 20px 0; }
+.sc-login-body .cnh-remote-head > * { margin: 0; }
+.sc-login-note { margin: 0 0 4px; font-size: 13px; line-height: 1.5; color: var(--ink-sub); }
+@media (max-width: 640px) { .sc-login .sc-wait-t { flex: 1 1 calc(100% - 24px); } }
 /* #4695 T5 — 하네스를 끄기 전에 남긴 «답을 기다리던 질문» 카드. 확인 대기 줄(.sc-wait)의 모양을 그대로 쓰고 질문·선택지만 더한다. */
 .sc-stopq { align-items: flex-start; }
 .sc-stopq-item { margin-top: 6px; }
