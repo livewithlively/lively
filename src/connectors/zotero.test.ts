@@ -45,6 +45,9 @@ t("colorName·noteHtmlToText·creatorsLine·yearOf", () => {
   assert.equal(noteHtmlToText("<h1>요약</h1><p>첫 줄&nbsp;&amp; 둘</p><ul><li>가</li><li>나</li></ul>x<br>y &#44277;"), "요약\n첫 줄 & 둘\n\n- 가\n- 나\nx\ny 공");
   assert.equal(creatorsLine([{ lastName: "Kim", firstName: "A" }, { name: "WHO" }, { lastName: "Lee" }, { lastName: "Park" }, { lastName: "X", creatorType: "translator" }]),
     "A Kim, WHO, Lee 외 1명");
+  assert.equal(creatorsLine([{ name: "최은결", creatorType: "presenter" }, { name: "도운 이", creatorType: "contributor" }]), "최은결", "발표 자료의 발표자가 빠지면 누가 만든 자료인지 알 수 없다");
+  assert.equal(creatorsLine([{ name: "옮긴 이", creatorType: "translator" }]), "옮긴 이", "만든 사람이 없으면 남은 사람이라도 적는다");
+  assert.equal(creatorsLine(undefined), "");
   assert.equal(yearOf("2023-05-01"), "2023");
   assert.equal(yearOf("Spring 1998"), "1998");
   assert.equal(yearOf(""), "");
