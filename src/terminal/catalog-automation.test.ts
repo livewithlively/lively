@@ -14,6 +14,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { automationFlags, AUTOMATION_DEFAULTS, HARNESSES } from "./catalog.js";
+import { codexScheduleArgv } from "../agent-jobs/runner.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
@@ -130,6 +131,15 @@ t("15. 정리 업무의 설정 화면과 도구 설명이 말하는 기본값이
   const said = `(${Object.entries(AUTOMATION_DEFAULTS).map(([key, def]) => `${key}=${def.model}`).join(" · ")})`;
   for (const f of ["classifiers", "ingest-distillers", "managers"])
     assert.ok(read(`apps/builtin/distill/server/tools/${f}.ts`).includes(said), `${f} 도구 설명이 말하는 기본값이 다르다. 맞는 글: ${said}`);
+});
+
+//  다른 자리에 따로 적어 둔 Codex 모델도 지금 고를 수 있는 것이어야 한다. 하나라도 남으면 그 자리만 계속 실패한다.
+t("16. ★ 화면과 실행기에 따로 적어 둔 Codex 모델이 모두 지금 고를 수 있는 것이다", () => {
+  const read = (p: string): string => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8"), choices = HARNESSES.find((h) => h.key === "codex")!.flags.find((f) => f.name === "--model")!.choices!;
+  const found = (p: string, re: RegExp): string[] => { const m = re.exec(read(p)); assert.ok(m, `${p}: 모델을 적은 자리를 찾지 못했다`); return m[1]!.match(/gpt-[\w.-]+/g) ?? []; };
+  const at = { "프로젝트 화면의 예비 목록": found("web/projects/selection.ts", /codex: \{ label: 'Codex'[^\n]*?models: \[([^\]]*)\]/),
+    "앱 빌더": found("apps/builtin/builder/ui/studio-ai.ts", /key: 'codex', (model: '[^']+')/), "에이전트의 실행": codexScheduleArgv(null, null).filter((a) => a.startsWith("gpt-")) };
+  for (const [where, models] of Object.entries(at)) { assert.ok(models.length, where); for (const m of models) assert.ok(choices.includes(m), `${where}: ${m} 은 이제 고를 수 없다`); }
 });
 
 console.log(`terminal/catalog-automation.test OK (${pass})`);

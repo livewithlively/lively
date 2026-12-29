@@ -193,8 +193,9 @@ export interface Harness {
   effortsByModel?: Record<string, string[]>;
   /**
    * 그 회사가 **없앤 모델** → 대신 쓰라고 정한 모델(#6830). 없앤 이름은 --model 선택지에서 뺀다 — 무인 실행은 그것만으로 기본값을 쓴다(automationFlags).
-   *  그런데 저장해 둔 세션 설정(세션 복제 · 상시 세션 · 프로젝트의 실행 기본값)에는 그 이름이 남아 있다. 그 이름으로 세션을 만들면
-   *  대신할 모델로 연다(harness-models currentModel). 표에 없으면 «허용 목록에 없습니다» 로 세션이 열리지 않는다.
+   *  그런데 저장해 둔 세션 설정(세션 복제 · 상시 세션 · 프로젝트의 실행 기본값)과 지난 대화에는 그 이름이 남아 있다. 그 이름으로 세션을
+   *  만들거나 그 모델로 끝난 대화를 이어 열면 대신할 모델로 연다(harness-models currentModel). 표에 없으면 «허용 목록에 없습니다» 로
+   *  세션이 열리지 않는다. 에이전트 설정과 위탁에 적힌 이름도 바꾼다(movedModel).
    */
   movedModels?: Record<string, string>;
   // #1516 런처 안내의 하네스별 부분(harnessFailNotice 가 읽는다 — 문구를 그 함수에 하드코딩하지 않는다).
@@ -341,7 +342,8 @@ export const HARNESSES: Harness[] = [
       "gpt-6-luna": ["low", "medium", "high", "xhigh", "max"],
       "gpt-5.6-luna": ["low", "medium", "high", "xhigh", "max"],
     },
-    // 대신할 모델은 OpenAI 가 정한 짝이다(learn.chatgpt.com/docs/models — 2026-12-23 부터 Codex 도 쓰던 대화를 이 모델로 옮긴다).
+    // 대신할 모델은 OpenAI 가 정한 짝이다(learn.chatgpt.com/docs/models). 그 문서는 2026-12-23 부터 쓰던 대화도 옮긴다고 하지만 CLI 0.180.0 으로
+    //  이어 연 대화는 옛 모델 그대로 매 턴 실패했다(실측 2026-12-29, resume · 터미널 화면). 그래서 이어 열 때도 우리가 바꾼다(sessions.ts).
     movedModels: { "gpt-5.6-sol": "gpt-6.2-sol", "gpt-5.6-terra": "gpt-6.1-terra" },
     // #5332 실측(codex-cli 0.166.0, tmux) — 떠 있는 세션에서 그 자리에서 바뀐다(새 세션으로 넘길 일이 아니다):
     //   `/model gpt-6.1-sol`                  → «Model changed to gpt-6.1-sol medium for this session only» (강도는 그 모델 기본으로 되돌아간다)
@@ -595,6 +597,15 @@ function flagAccepts(harnessKey: string, flag: string, value: string): boolean {
   const def = HARNESSES.find((h) => h.key === harnessKey)?.flags.find((f) => f.name === flag);
   if (!def) return false;
   return !def.choices || def.choices.includes(value);
+}
+
+/**
+ * 없앤 모델이면 대신할 모델, 아니면 그대로(순수, #6830) — 에이전트 설정과 위탁에 적힌 모델이 지난다. 그대로 두면 그 실행이 매번 실패한다.
+ *  세션은 그 컴퓨터의 목록까지 보고 정한다(harness-models currentModel).
+ */
+export function movedModel(harnessKey: string, model: string): string {
+  const moved = HARNESSES.find((h) => h.key === harnessKey)?.movedModels;
+  return moved && Object.hasOwn(moved, model) ? moved[model]! : model;
 }
 
 /**
