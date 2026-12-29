@@ -24,7 +24,9 @@ final class ScreenTests: XCTestCase {
     }
     private func shot(_ name: String) {
         let dir = URL(fileURLWithPath: env("SHOT_DIR"))
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: dir.appendingPathComponent(name + ".png"))
+        // 접는 아이폰은 화면이 둘이고 main 은 늘 바깥 화면이다 — 앱이 보이는 화면을 찍는다.
+        try? app.screenshot().pngRepresentation.write(to: dir.appendingPathComponent(name + ".png"))
+        if name == "home" || name == "session" { for (i, s) in XCUIScreen.screens.enumerated() { try? s.screenshot().pngRepresentation.write(to: dir.appendingPathComponent("\(name)-screen\(i).png")) } }
     }
     private func note(_ name: String, _ s: String) { try? s.write(to: URL(fileURLWithPath: env("SHOT_DIR")).appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8) }
     private func answerAlerts() {
@@ -38,7 +40,7 @@ final class ScreenTests: XCTestCase {
 
     func testScreens() throws {
         app.launch(); pause(4); answerAlerts(); shot("entry")
-        app.open(URL(string: "lively://open?ws=demo")!); pause(6); answerAlerts(); pause(2)
+        app.open(URL(string: "lively://open?ws=00000000-0000-4000-8000-000000000001")!); pause(6); answerAlerts(); pause(2)
         note("screens", "count=\(XCUIScreen.screens.count) app=\(app.frame)\n" + app.debugDescription)
         guard let all = get("/__ctl/list", [Scene].self) else { shot("fail-list"); XCTFail("시험 서버에서 장면 목록을 받지 못했다"); return }
         let only = Set(env("ONLY").split(separator: ",").map(String.init)); var log: [String] = []
@@ -46,7 +48,7 @@ final class ScreenTests: XCTestCase {
             guard let now = get("/__ctl/scene?id=" + (s.id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s.id), Now.self) else { log.append("\(s.id) scene?"); continue }
             var st = waitDone(now.n, "done", 45)
             if st?.done != true {   // 화면이 답하지 않는다 — 앱을 다시 열어 한 번 더
-                shot("stuck-\(s.id)"); app.terminate(); app.open(URL(string: "lively://open?ws=demo")!); pause(4); answerAlerts(); st = waitDone(now.n, "done", 45)
+                shot("stuck-\(s.id)"); app.terminate(); app.open(URL(string: "lively://open?ws=00000000-0000-4000-8000-000000000001")!); pause(4); answerAlerts(); st = waitDone(now.n, "done", 45)
             }
             answerAlerts()
             if s.menu == "profile" { let b = app.navigationBars.buttons["한도윤"].firstMatch; if b.waitForExistence(timeout: 5) { b.tap() } else { let c = app.buttons["한도윤"].firstMatch; if c.exists { c.tap() } else { log.append("\(s.id) no profile button") } }; pause(1.2) }
