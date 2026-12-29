@@ -763,7 +763,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (link.kind === 'web' && isCrossOrigin(link.url)) { e.preventDefault(); window.open(link.url, '_blank', 'noopener'); }
   });
   //  tui — Claude Code 의 입력줄엔 자리표시 글이 없다(`❯ ` 뒤가 빈 줄). 무엇을 하는 칸인지는 aria-label 로만 남긴다.
-  const placeholderOf = (s: string): string => codex ? 'Ask Codex to do anything' : tui ? '' : s;
+  const placeholderOf = (s: string): string => matchMedia('(max-width: 640px)').matches ? s : codex ? 'Ask Codex to do anything' : tui ? '' : s;   // 폰은 어느 AI 든 같은 입력칸이라 빈칸으로 두지 않는다(#6920)
   const input = el('textarea', { class: 'livc-input', rows: '1', placeholder: placeholderOf(opts.placeholder), 'aria-label': opts.placeholder }) as HTMLTextAreaElement;
   /** 답 글을 그리는 렌더러 — tui 는 줄 단위(tuiMarkdown), 그 밖은 앱 마크다운. */
   //   표의 꼴(상자/세로)은 글이 앉는 칸 수로 정한다 — 목록 폭 ÷ 칸 폭 − ⏺ 자리(2칸). 아직 화면에 안 붙었으면 터미널 기본 80칸.
@@ -795,18 +795,17 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     if (/^\s*\|.*\|\s*$/m.test(s)) { md.dataset.cols = String(cols); tableMds.set(md, s); }
     return md;
   };
-  // desktop: 보내기는 ⏎ 글리프 아이콘 버튼(입력 상자 안 오른쪽), 멈춤은 ■ — Claude Desktop 과 같은 자리·같은 문법.
+  // desktop: 보내기는 ↑ 아이콘 버튼(입력 상자 안 오른쪽), 멈춤은 ■ — Claude Desktop 과 같은 자리·같은 문법.
   //  tui: Claude Code 엔 단추가 없다(Enter 가 보내고 Esc 가 멈춘다) — 두 단추는 손가락 화면(자판에 Esc 가 없다)에서만 선다(38-chat-tui.css).
   const send = desktop || tui
-    ? el('button', { class: tui ? 'tui-send' : 'dt-send', type: 'submit', title: '보내기 (Enter)', 'aria-label': '보내기', text: tui ? '' : '⏎' }) as HTMLButtonElement
+    ? el('button', { class: tui ? 'tui-send' : 'dt-send', type: 'submit', title: '보내기 (Enter)', 'aria-label': '보내기' }) as HTMLButtonElement
     : el('button', { class: 'btn btn-sm livc-send', type: 'submit', text: '보내기' }) as HTMLButtonElement;
   const stop = desktop || tui
     ? el('button', { class: tui ? 'tui-send tui-stop' : 'dt-send dt-stop', type: 'button', title: '멈춤 (Esc)', 'aria-label': '멈춤', hidden: true }) as HTMLButtonElement
     : el('button', { class: 'btn btn-sm livc-send livc-send-stop', type: 'button', text: '멈춤', hidden: true, title: 'Esc' }) as HTMLButtonElement;
-  if (tui) setGlyph(send, '↑');
-  if (desktop || tui) setGlyph(stop, '■');
-  //  폰은 [＋] 가 입력칸 왼쪽, 보내기가 오른쪽이다(#6920) — 켜져 있는 세션의 입력 줄(terminal.html #mdock)과 같은 자리.
-  const attachFirst = tui && matchMedia('(max-width: 640px)').matches ? opts.compose?.button : undefined;
+  if (desktop || tui) { setGlyph(send, '↑'); setGlyph(stop, '■'); }
+  //  폰과 대화 화면(리브)은 [＋] 가 입력칸 왼쪽, 보내기가 오른쪽이다(#6920) — 켜져 있는 세션의 입력 줄(terminal.html #mdock)과 같은 자리.
+  const attachFirst = desktop || (tui && matchMedia('(max-width: 640px)').matches) ? opts.compose?.button : undefined;
   const note = el('div', { class: 'livc-note' });
   //  tui 상태 줄 왼쪽 — 권한 모드가 있으면 그것(`⏵⏵ auto mode on`), 없으면 `? for shortcuts`(입력칸이 비었을 때 ? 를 치면 단축키 표).
   //   도는 동안엔 그 뒤에 `· esc to interrupt` 가 붙는다(Claude Code 2.1.299 는 이 말을 스피너가 아니라 상태 줄에 둔다 — 실측).
@@ -838,8 +837,8 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     : desktop
     ? el('form', { class: 'livc-compose dt-compose' },
         opts.compose?.chips ?? undefined,
-        el('div', { class: 'dt-box' }, input, el('div', { class: 'dt-box-acts' }, stop, send)),
-        el('div', { class: 'dt-bar' }, el('div', { class: 'dt-bar-l' }, opts.bar?.left ?? undefined), el('div', { class: 'dt-bar-r' }, opts.bar?.right ?? undefined, opts.compose?.button ?? undefined)),
+        el('div', { class: 'dt-box' }, attachFirst, input, el('div', { class: 'dt-box-acts' }, stop, send)),
+        el('div', { class: 'dt-bar' }, el('div', { class: 'dt-bar-l' }, opts.bar?.left ?? undefined), el('div', { class: 'dt-bar-r' }, opts.bar?.right ?? undefined, attachFirst ? undefined : opts.compose?.button ?? undefined)),
         opts.compose?.fileInput ?? undefined) as HTMLFormElement
     : el('form', { class: 'livc-compose' }, opts.compose?.chips ?? undefined, input, stop, opts.compose?.button ?? undefined, send, opts.compose?.fileInput ?? undefined) as HTMLFormElement;
   const footSlot = el('div', { class: 'livc-foot' }, form);

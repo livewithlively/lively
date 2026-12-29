@@ -442,7 +442,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
       onSession = key.startsWith('s:');
       paintFoldSide();
       if (key === 'home') dockPage = 'home';
-      else if (key === 'app:sessions' || key === 'raw:sessions') dockPage = 'sessions';
+      else if (key === 'app:sessions' || key === 'app:terminal' || key === 'raw:sessions') dockPage = 'sessions';
       else if (key === 'app:projects2' || key.startsWith('raw:projects2') || key.startsWith('p:')) dockPage = 'projects';
       else if (key === 'sources' || key === 'app:sources' || /^#?\/sources(?:\/|$)/.test(route)) dockPage = 'sources';
       else dockPage = 'home'; // Apps opened from home remain in the home section.

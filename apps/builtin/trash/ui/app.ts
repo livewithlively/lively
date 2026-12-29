@@ -7,7 +7,7 @@ import {
   purgedToast, purgeSessionRecord, sessionNames, sessionTrashOp, sessText, setTrashConfirmSkipped, setTrashCounts, trashConfirmSkipped, type Proj, type Sess, type V2Data,
 } from '@lively/shell';
 import {
-  confirmDialog, el, fillSlide, fillWhere, fmtSize, guard, holdButton, projIcon, renderMarkdown, replaceKids, rowCheck as cb, sessDot as dot, sessIcon, toast, when, whenCell,
+  confirmDialog, el, fillSlide, fillWhere, fmtSize, guard, holdButton, projIcon, renderMarkdown, replaceKids, rowCheck as cb, sessDot as dot, sessIcon, showCtxMenu, toast, when, whenCell,
 } from '@lively/ui';
 import {
   auditProjItems, bundleOpen, extraCountsOf, fileTrashUrl, groupByProject, knowItems, levelLabel, matchesQuery, pickInitialTab, srcItems, TRASH_TABS,
@@ -103,7 +103,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
   };
   const logSid = (s: Sess): string => s.logId || (s.stateKey === 'log' ? s.id : '');
   const logNode = (s: Sess): string => String((s.logNode ?? s.node) || '');
-  const defaultChoice = { log: true, knowledge: [] as string[], revert: [] as string[], projects: [] as number[], sources: [] as number[], tasks: [] as number[], categories: [] as number[], activities: false };
+  const defaultChoice = { log: true, projects: [] as number[], sources: [] as number[], tasks: [] as number[], categories: [] as number[], activities: false };
 
   // ── 되돌리기(세션 · 프로젝트) ──
   const restoreItems = (list: Item[]): Promise<void> => guard(async () => {
@@ -144,7 +144,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     });
     if (!choices) return;
     confirmed = true;
-    let logs = 0, failed = 0; const sum = { kn: 0, rv: 0, pj: 0, src: 0, tk: 0, ct: 0 };
+    let logs = 0, failed = 0; const sum = { pj: 0, src: 0, tk: 0, ct: 0 };
     // ⚠ 같은 창에서 프로젝트도 지울 때, 세션 발자국의 projects 에 그 프로젝트가 있으면 세션 쪽이 먼저 지워
     //  아래 프로젝트 삭제가 404 로 헛돈다(순서 경합). 지금 지우려는 프로젝트 id 는 세션 선택에서 뺀다 —
     //  그 행은 아래 /projects/:id/purge 가 지운다(서버가 묶음 세션 결과물까지 마저 되돌린다 — #1850 P4).
@@ -154,7 +154,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
       try {
         const c = choices.get(sid) || defaultChoice;
         const r = await purgeSessionRecord(sid, logNode(s), { ...c, projects: c.projects.filter((id) => !purgingPj.has(id)) });
-        logs++; sum.kn += r.knowledge_deleted; sum.rv += r.knowledge_reverted; sum.pj += r.projects_deleted; sum.src += r.sources_deleted; sum.tk += r.tasks_deleted; sum.ct += r.categories_deleted;
+        logs++; sum.pj += r.projects_deleted; sum.src += r.sources_deleted; sum.tk += r.tasks_deleted; sum.ct += r.categories_deleted;
       } catch { failed++; }
     }
     let sessDone = 0, pjDone = 0; let why = '';
@@ -171,7 +171,6 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     if (!parts.length) { toast('지우지 못했어요. ' + (why || '처리된 항목이 없어요'), true); refresh(); return; }
     const tail: string[] = [];
     if (logs) tail.push(`대화 기록 ${logs}건 파기`);
-    if (sum.kn) tail.push(`지식 ${sum.kn}건 삭제`); if (sum.rv) tail.push(`지식 ${sum.rv}건 되돌림`);
     if (sum.pj) tail.push(`프로젝트 ${sum.pj}건 삭제`); if (sum.src) tail.push(`자료 ${sum.src}건 삭제`);
     if (sum.tk) tail.push(`태스크 ${sum.tk}건 삭제`); if (sum.ct) tail.push(`분류 ${sum.ct}건 삭제`);
     if (failed) tail.push(`⚠ ${failed}건은 지우지 못했어요${why ? '. ' + why : ''}`);
@@ -291,6 +290,10 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
   search.addEventListener('input', () => { ui.q = search.value; ui.shown = PAGE; renderTrash(host, data, changed); });
   const pick = (key: string, label: string): HTMLInputElement => cb(ui.sel.has(key), label + ' 선택', (on) => { if (on) ui.sel.add(key); else ui.sel.delete(key); paintBar(); });
   const acts = (...kids: Array<HTMLElement | null>): HTMLElement => el('span', { class: 'acts' }, ...kids.filter(Boolean) as HTMLElement[]);
+  /** 폰의 줄 끝 [⋯] — 되돌리기 · 완전 삭제가 줄마다 글자로 서면 이름 자리가 없어 메뉴 판으로 연다. 완전 삭제는 늘 확인창을 거친다. */
+  const rowMore = (title: string, back: string, onBack: () => void, onGone: () => void): HTMLElement => el('button', { class: 'v2-sa-more v2-trash-more', type: 'button', 'aria-label': title + ' 메뉴', glyph: '⋯',
+    onclick: (ev: MouseEvent) => { ev.stopPropagation(); const b = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+      showCtxMenu(b.right - 200, b.bottom + 4, [{ label: back, icon: 'undo', run: onBack }, { label: '완전 삭제', icon: 'trash', danger: true, run: onGone }], { title }); } });
   const tx = (text: string, title: string, onclick: () => void, danger = false): HTMLElement =>
     el('button', { class: 'btn-text' + (danger ? ' danger' : ''), type: 'button', text, title, onclick });
   const more = (total: number): HTMLElement | null => total > ui.shown
@@ -333,17 +336,18 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     if (!visSess.length) { replaceKids(body, emptyNote('세션', '[지난 세션] 화면이나 사이드바 지난 세션 행의 휴지통 단추로 보낼 수 있어요.')); return; }
     const groups = groupByProject(visSess.slice(0, ui.shown), (s) => s.projectId, (pid) => projName(data, pid) || `#${pid}`);
     replaceKids(body, ...groups.map((g) => el('section', { class: 'v2-trash-grp' },
-      el('div', { class: 'gh' }, projIcon(!!g.id), el('b', { text: g.name }), el('span', { class: 'c', text: `${g.rows.length}개` }), el('span', { class: 'sp' }),
+      el('div', { class: 'v2-trash-gh' }, projIcon(!!g.id), el('b', { text: g.name }), el('span', { class: 'c', text: g.rows.length.toLocaleString('en-US') }), el('span', { class: 'sp' }),
         tx('이 묶음 되돌리기', `「${g.name}」에 있던 ${g.rows.length}개를 지난 세션으로 되돌려요`, () => void restoreItems(g.rows.map(sessItem)))),
       ...g.rows.map((s) => el('div', { class: 'v2-trash-row' }, pick('s:' + s.id, sessName(s)), sessIcon(),
-        el('a', { class: 't', href: '#/s/' + encodeURIComponent(s.id), text: sessName(s), title: (s.label || '') + '\n세션 대화를 엽니다' }),
-        el('span', { class: 'chip', text: logSid(s) ? '대화 기록 있음' : '기록 없음' }),
+        el('span', { class: 'tw' }, el('a', { class: 't', href: '#/s/' + encodeURIComponent(s.id), text: sessName(s), title: (s.label || '') + '\n세션 대화를 엽니다' }),
+          el('span', { class: 'chip', text: logSid(s) ? '대화 기록 있음' : '기록 없음' })),
         el('span', { class: 'sp' }),
         acts(tx('되돌리기', '지난 세션으로 되돌려요', () => void restoreItems([sessItem(s)])),
           //  기록 없는 세션 하나 = 되돌릴 수 없다 · 하나다 · 고를 것이 없다 → 꾹 누르기(안 11). 대화 기록이 있는 세션은 함께 지울 것을 고르므로 확인창 그대로.
           logSid(s) ? tx('완전 삭제', '되살릴 수 없게 지웁니다', () => void purgeSession(s), true)
             : holdButton({ text: '완전 삭제', title: '되살릴 수 없게 지웁니다', run: () => void purgeLocalNow(s), ask: () => void purgeSession(s) })),
-        el('span', { class: 'w' }, whenCell(s.trashedAt)))))),
+        el('span', { class: 'w' }, whenCell(s.trashedAt)),
+        rowMore(sessName(s), '되돌리기', () => void restoreItems([sessItem(s)]), () => void purgeSession(s)))))),
       ...[more(visSess.length)].filter(Boolean) as HTMLElement[]);
   };
 
@@ -360,12 +364,13 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
         el('div', { class: 'v2-trash-row p' }, pick('p:' + p.id, p.name),
           bundle.length ? el('button', { class: 'v2-bin-gt', type: 'button', 'aria-expanded': String(open), title: open ? '안의 세션 접기' : '안의 세션 펴기',
             onclick: () => { ui.projOpen.set(p.id, !open); renderTrash(host, data, changed); } }, el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' })) : null,
-          projIcon(), el('span', { class: 't', text: p.name, title: p.name }), el('span', { class: 'mono', text: `#${p.id}` }),
-          el('span', { class: 'm', text: bundle.length ? `세션 ${bundle.length}개와 함께` : '안에 든 세션 없음' }),
+          projIcon(), el('span', { class: 'tw' }, el('span', { class: 't', text: p.name, title: p.name }),
+            el('span', { class: 'sub' }, el('span', { class: 'mono', text: `#${p.id}` }), el('span', { class: 'm', text: bundle.length ? `세션 ${bundle.length}개와 함께` : '안에 든 세션 없음' }))),
           el('span', { class: 'sp' }),
           acts(tx('복원', '프로젝트와 함께 보낸 세션이 원래 위치로 돌아가요', () => void restoreItems([it])),
             tx('완전 삭제', '되살릴 수 없게 지웁니다', () => void purgeItems([it], `「${p.name}」${eulReul(p.name)} 완전히 지울까요?`), true)),
-          el('span', { class: 'w' }, whenCell(p.trashed_at))),
+          el('span', { class: 'w' }, whenCell(p.trashed_at)),
+          rowMore(p.name, '복원', () => void restoreItems([it]), () => void purgeItems([it], `「${p.name}」${eulReul(p.name)} 완전히 지울까요?`))),
         open ? el('div', { class: 'v2-trash-kids' }, ...bundle.slice(0, 8).map((s) => el('a', { class: 'k', href: '#/s/' + encodeURIComponent(s.id), title: '세션 대화를 엽니다' },
           dot(s.stateKey), el('span', { class: 'kt', text: sessText(s, p.name).main || s.id }), el('span', { class: 'kv', text: s.stateLabel }))),
           bundle.length > 8 ? el('p', { class: 'km', text: `외 ${bundle.length - 8}개. 복원하면 전부 돌아와요.` }) : null) : null);
@@ -380,10 +385,11 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
           el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }), el('b', { text: '이름과 본문만 되살릴 수 있는 것' }), el('span', { class: 'c', text: ` · ${visOld.length}` })),
         el('p', { class: 'd', text: '프로젝트 앱에서 [삭제]로 지운 프로젝트와 태스크예요. 태스크·팀원·연결은 지울 때 함께 사라져서, 되살려도 이름과 본문만 돌아옵니다.' }),
         ui.oldOpen ? el('div', { class: 'v2-trash-grp' }, ...visOld.slice(0, ui.shown).map((d) => el('div', { class: 'v2-trash-row' }, pick('project:' + d.key, d.label), projIcon(),
-          el('span', { class: 't', text: d.label, title: d.label }), el('span', { class: 'mono', text: `#${d.key}` }), el('span', { class: 'chip', text: levelLabel(d.level) }),
+          el('span', { class: 'tw' }, el('span', { class: 't', text: d.label, title: d.label }), el('span', { class: 'sub' }, el('span', { class: 'mono', text: `#${d.key}` }), el('span', { class: 'chip', text: levelLabel(d.level) }))),
           el('span', { class: 'sp' }),
           acts(tx('복원', '이름과 본문만 되살립니다', () => void restoreLoose([oldLoose(d)], '항목', OLD_BACK)), tx('완전 삭제', '남은 이름과 본문을 지웁니다', () => void purgeLoose([oldLoose(d)], '항목', OLD_LOST), true)),
-          el('span', { class: 'w' }, whenCell(d.at)))),
+          el('span', { class: 'w' }, whenCell(d.at)),
+          rowMore(d.label, '복원', () => void restoreLoose([oldLoose(d)], '항목', OLD_BACK), () => void purgeLoose([oldLoose(d)], '항목', OLD_LOST)))),
           visOld.length > ui.shown ? note(`${visOld.length - ui.shown}개가 더 있어요. 위 [외 n개 더 보기]를 누르거나 이름으로 찾아 보세요.`) : null) : null));
     }
     replaceKids(body, ...kids);
@@ -403,7 +409,8 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
           el('span', { class: 's', text: where || (x.origin === 'file' ? '프로젝트 파일' : '적어 둔 자료') }),
           el('div', { class: 'f' }, whenCell(x.at), el('span', { class: 'sp' }),
             tx('복원', x.origin === 'file' ? '파일을 원래 위치로 되돌려요' : '자료를 되살립니다', () => void restoreLoose([one], '자료', SRC_BACK)),
-            tx('완전 삭제', '되살릴 수 없게 지웁니다', () => void purgeLoose([one], '자료', SRC_LOST), true))));
+            tx('완전 삭제', '되살릴 수 없게 지웁니다', () => void purgeLoose([one], '자료', SRC_LOST), true))),
+        rowMore(x.title, '복원', () => void restoreLoose([one], '자료', SRC_BACK), () => void purgeLoose([one], '자료', SRC_LOST)));
     })), ...[more(visSrc.length)].filter(Boolean) as HTMLElement[]);
   };
 
@@ -455,7 +462,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
   // ── 조립 ──
   replaceKids(segEl, ...TRASH_TABS.map((t) => el('button', { class: 'v2-trash-segb' + (t.key === tab ? ' on' : ''), type: 'button', role: 'tab', 'aria-selected': String(t.key === tab),
     onclick: () => { ui.tab = t.key; ui.shown = PAGE; try { localStorage.setItem(TAB_STORE, t.key); } catch { /* 기억 못 해도 화면은 선다 */ } renderTrash(host, data, changed); } },
-    el('span', { text: t.label }), el('span', { class: 'n', text: (t.key === 'sess' || extras || (t.key === 'proj' && tps.length)) ? String(counts[t.key]) : '…' }))));
+    el('span', { text: t.label }), el('span', { class: 'n', text: (t.key === 'sess' || extras || (t.key === 'proj' && tps.length)) ? counts[t.key].toLocaleString('en-US') : '…' }))));
   emptyBtn.textContent = `${T.label} 비우기`;
   emptyBtn.title = `휴지통의 ${T.label} 탭에 든 것을 전부 완전히 지웁니다`;
   emptyBtn.hidden = counts[tab] === 0;

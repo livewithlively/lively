@@ -1259,7 +1259,7 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
       const sel = select(open.map((c) => ({ value: String(c.id), label: `${c.title} · ${CYCLE_STATUS_LABEL[c.status] ?? c.status}` })), String(target?.id ?? ''),
         (v) => { bl.target = Number(v) || null; target = open.find((c) => c.id === bl.target) ?? target; paintCols(); }, '넣을 주기');
       sel.classList.add('aj-bl-sel');
-      pickTarget = el('label', { class: 'aj-bl-target' }, el('span', { class: 'aj-pl-fl' }, '넣을 주기'), sel);
+      pickTarget = el('label', { class: `aj-bl-target${open.length === 1 ? ' one' : ''}` }, el('span', { class: 'aj-pl-fl' }, '넣을 주기'), sel);
     } else pickTarget = chipBtn('새 주기 만들기', () => go('#/agile?new=cycle'), '', 'plus');
     //  한눈에 보기 — 기본은 숨김. 켜면 판이 칸들 위에 나오고, 켠 것은 사람마다 기억한다.
     const n = backlogCounts(items, today);

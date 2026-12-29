@@ -19,6 +19,7 @@
 //  D3 물은 이름이 아니라 다른 이름의 기록을 지웠어도, 물은 이름으로 다시 올라오는 것을 받지 않는다      D4 다시 열어도 남은 다른 벌이 대신 나오지 않는다
 //  D5 완전히 지운 뒤에 세션이 자리를 옮겼거나 행이 지워져 이름이 달라져도 다시 받지 않는다. 다만 떠난 자리에 남은 것을 지웠다고, 지금 도는 자리에 쌓이는
 //     기록까지 멈추지는 않는다
+//  D6 예전 화면이 지식 삭제와 되돌리기를 요청해도 지식과 출처, 수정 이력은 남는다.
 import http from "node:http";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -190,6 +191,38 @@ try {
       chk(`D1 ★ 그 컴퓨터의 이름으로 물어 이름 없이 쌓인 기록을 지운다 (${how})`, fp.status === 200 && !!fp.window && r.ok === true && JSON.stringify(await under(s.conv)) === "{}", { fp: fp.status, r, at: await under(s.conv) });
       chk(`D1 원문 파일이 남은 컴퓨터를 알려 준다 (${how})`, r.localPending === GUEST, r.localPending);
       chk(`D1 지운 다음에 그 세션이 올려도 받지 않는다 (${how})`, (await post(s.conv, talk("이름 없이"), { box: s.id })).status === 410, "");
+    }
+  }
+  { // D6
+    const s = await box(GUEST), made = P + "-made", edited = P + "-edited";
+    await appendSessionLog({ nodeId: "", sessionId: s.conv, atOffset: 0, data: talk("지식 작성"), harness: "claude", owner: ME });
+    try {
+      await sql("UPDATE session SET first_seen=now()-interval '1 hour', last_seen=now()+interval '1 hour' WHERE session_id=$1", [s.conv]);
+      await sql(`INSERT INTO knowledge(name,title,body_md,created_at) VALUES
+        ($1,'새 글','작성본',now()), ($2,'기존 글','수정본',now()-interval '2 days')`, [made, edited]);
+      await sql(`INSERT INTO org_content_audit(entity,entity_key,op,after,actor,at) VALUES
+        ('knowledge',$1,'save','{"body_md":"작성본"}',$3,now()),
+        ('knowledge',$2,'save','{"body_md":"수정 전"}',$3,now()-interval '2 days')`, [made, edited, ME]);
+      const act = (await sql("INSERT INTO activity(type,title,session_id,author_person) VALUES('feature','기록',$1,$2) RETURNING id", [s.id, ME])).rows[0].id;
+      await sql("INSERT INTO activity_knowledge(activity_id,name,relation) VALUES($1,$2,'produced'),($1,$3,'produced')", [act, made, edited]);
+      const src = (await sql("INSERT INTO source(name,provenance,author) VALUES($1,'authored',$2) RETURNING id", [made, ME])).rows[0].id;
+      await sql("INSERT INTO knowledge_source(name,source_id,relation) VALUES($1,$2,'cites')", [made, src]);
+      const fp = await (await fetch(`${base}/${s.conv}/footprint?node=${GUEST}`, { headers: as(ME) })).json();
+      chk("D6 지식과 출처는 선택지에 없고 작업 기록은 있다", fp.activities === 1 && !fp.knowledge_created?.length && !fp.knowledge_edited?.length && !fp.sources.some(x => x.id === src), fp);
+      const r = await (await fetch(`${base}/${s.conv}/purge?node=${GUEST}`, {
+        method: "POST", headers: { ...as(ME), "content-type": "application/json" },
+        body: JSON.stringify({ knowledge: [made], revert: [edited], sources: [src], activities: true }),
+      })).json();
+      chk("D6 대화와 작업 기록만 지운다", r.ok && r.activities_deleted === 1 && r.knowledge_deleted === 0 && r.knowledge_reverted === 0 && r.sources_deleted === 0 && !Object.keys(await under(s.conv)).length, r);
+      const rows = (await sql("SELECT name,body_md FROM knowledge WHERE name IN ($1,$2)", [made, edited])).rows;
+      chk("D6 작성본과 수정본이 남는다", rows.some(x => x.name === made && x.body_md === "작성본") && rows.some(x => x.name === edited && x.body_md === "수정본"), rows);
+      chk("D6 출처와 이력이 남는다", (await sql(`SELECT 1 FROM knowledge_source ks JOIN org_content_audit a ON a.entity_key=ks.name
+        WHERE ks.name=$1 AND ks.source_id=$2 AND a.entity='knowledge' AND a.after->>'body_md'='작성본'`, [made, src])).rowCount === 1);
+    } finally {
+      await sql("DELETE FROM activity WHERE session_id=$1", [s.id]);
+      await sql("DELETE FROM knowledge WHERE name IN ($1,$2)", [made, edited]);
+      await sql("DELETE FROM source WHERE name=$1", [made]);
+      await sql("DELETE FROM org_content_audit WHERE entity='knowledge' AND entity_key IN ($1,$2)", [made, edited]);
     }
   }
   { // D3 · D4

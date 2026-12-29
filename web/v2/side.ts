@@ -1467,7 +1467,7 @@ function secHead(title: string, count: number | null, ...acts: Array<HTMLElement
   //   "1열 레일에 이미 있는데 왜 2열에 또"). 종전 코드는 조건까지 뒤집혀 레일이 **열렸을 때** 이름을 그렸다.
   return el('div', { class: 'v2-app-space-head' },
     el('span', { class: 'v2-k', text: title }),
-    count != null ? el('span', { class: 'v2-app-count', text: String(count) }) : null,
+    count != null ? el('span', { class: 'v2-app-count', text: count.toLocaleString('en-US') }) : null,
     ...acts);
 }
 

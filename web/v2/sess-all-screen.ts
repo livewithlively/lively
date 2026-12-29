@@ -131,7 +131,7 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
       : hooks.verdict(it.s) === 'dismissed' ? el('span', { class: 'v2-bin-tag', text: '치움', title: '내가 홈 목록에서 치운 세션입니다. 열면 홈 목록에 돌아옵니다' }) : null),
     repaint,
   });
-  const empty = ui.machine ? '이 조건에 맞는 AI가 연 세션이 없습니다. 칩을 끄면 사람이 연 세션으로 돌아갑니다.'
+  const empty = ui.machine ? '이 조건에 맞는 AI가 연 세션이 없습니다. 거르기를 풀면 사람이 연 세션으로 돌아갑니다.'
     : !inProj.length
     ? (sc.group === null && sc.proj === null ? '아직 세션이 없습니다. 홈에서 무엇이든 시켜 보세요.' : '고른 묶음에 세션이 없습니다.')
     : '이 조건에 맞는 세션이 없습니다. 기간 · 사람 · 상태를 바꿔 보세요.';
@@ -143,13 +143,13 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
   const scrollTop = bodyOld ? bodyOld.scrollTop : 0;
   replaceKids(host, el('div', { class: 'v2-sa' },
     phone ? el('div', { class: 'v2-sa-top' + (finding ? ' finding' : '') },
-      ...(finding ? [] : [el('b', { class: 'now', text: crumbs.length ? crumbs[crumbs.length - 1] : '세션 목록' }), el('span', { class: 'desc', text: String(vis.length) }), el('span', { class: 'sp' })]), ...acts)
+      ...(finding ? [] : [el('b', { class: 'now', text: crumbs.length ? crumbs[crumbs.length - 1] : '세션 목록' }), el('span', { class: 'desc', text: vis.length.toLocaleString('en-US') }), el('span', { class: 'sp' })]), ...acts)
     : el('div', { class: 'v2-sa-top' },
       el('span', { class: 'crumb', text: '세션 목록' }), el('span', { class: 'sl', text: '/' }),
       el('span', { class: 'crumb k', 'data-by': sc.by, text: byLabel }), el('span', { class: 'sl', text: '/' }),
       ...crumbs.slice(0, -1).flatMap((c) => [el('span', { class: 'crumb', text: c }), el('span', { class: 'sl', text: '/' })]),
       el('b', { class: 'now', text: crumbs.length ? crumbs[crumbs.length - 1] : '전체' }),
-      el('span', { class: 'desc', text: vis.length === inProj.length ? `${inProj.length}개` : `${vis.length}개 표시 · 전체 ${inProj.length}` })),
+      el('span', { class: 'desc', text: vis.length === inProj.length ? `${inProj.length.toLocaleString('ko-KR')}개` : `${vis.length.toLocaleString('ko-KR')}개 표시 · 전체 ${inProj.length.toLocaleString('ko-KR')}` })),
     tools,
     el('div', { class: 'v2-sa-body' },
       list,
