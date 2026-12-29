@@ -225,11 +225,12 @@ async function onboardingHoldsDistill(): Promise<boolean> {
   }
 }
 
-// 메일함과 개인 앱(파일 · 캘린더 #6921)은 «나만»이다. 예약으로 실행할 때에 한해 그 회차의 실제 실행 계정으로 먼저 읽는다.
+// 메일함과 개인 앱(파일 · 캘린더 #6921)은 «나만»이고, 데이터베이스는 조회할 수 있는 사람만 본다. 예약으로 실행할 때에 한해 그 회차의 실제 실행 계정으로 먼저 읽는다.
 // 한 번 정한 값을 배치에도 실어 조회와 실행 사이에 설정이 바뀌어도 다른 계정으로 보내지 않는다.
 // 세션 주입과 다른 기존 규칙의 공개 자료 기본값은 유지한다.
 const PERSONAL_LANES: Readonly<Record<string, string>> = {
   "gmail-threads": "gmail", "outlook-threads": "outlook", "onedrive-documents": "onedrive", "dropbox-documents": "dropbox", "gcalendar-events": "gcalendar",
+  "database-structure": "database",   // 그 DB 를 조회할 수 있는 사람만 본다 — 여기서 빠지면 공개 자료만 읽어 하나도 정리되지 않는다
 };
 export function mailLaneForRun(d: DistillerRow, inherited?: string): DistillerRow {
   if (!inherited || d.requester?.trim()) return d;
