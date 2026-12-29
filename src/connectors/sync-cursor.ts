@@ -12,12 +12,19 @@ export interface CursorPlanInput {
   prevMs: number;
   /** 이번 run 이 관측한 최대 updated_at ms. */
   maxMs: number;
+  /**
+   * 이 수집을 시작한 때(ms · DB 시계). 커서는 이보다 뒤로 가지 않는다(#6921) — 오래 도는 실행은 먼저 읽은 채널 · 저장소에
+   *  그 뒤로 생긴 것을 못 봤는데, 마지막에 읽은 쪽의 새 글이 커서를 그 너머로 밀면 다음 증분도 건너뛴다.
+   */
+  startMs?: number;
   /** 항목 단위 미러 실패 수(#541) — 1건이라도 있으면 시각커서 전진 금지. */
   mirrorFailures: number;
   /** 커서에 저장돼 있던 재시도 목록(변경 여부 대사용). */
   prevRetry: string[];
   /** 커넥터 postSync 훅의 반환값(훅 없으면 null). */
   post: PostSyncResult | null;
+  /** 커서에 저장돼 있던 이어 읽기 표식(변경 여부 대사용). */
+  prevState?: unknown;
 }
 
 export interface CursorPlan {
@@ -32,23 +39,30 @@ export interface CursorPlan {
 /**
  * 커서 기록 계획 — 전진/동결 판정 한 곳.
  *  · 훅이 freezeCursor 를 반환하면 무조건 동결(적재분은 멱등 보존, 다음 run 이 같은 윈도 재수집).
- *  · 시각커서는 **미러 실패 0 이고 관측 최대가 이전보다 클 때만** 전진(시계 추측 금지: 0건/무진전이면 유지).
+ *  · 시각커서는 **미러 실패 0 이고 관측 최대가 이전보다 클 때만** 전진하고, 수집을 시작한 때를 넘지 않는다(시계 추측 금지: 0건/무진전이면 유지).
+ *  · 이어 읽기 표식(post.state, #6921)은 **미러 실패가 0일 때만** 기록한다 — 시각이 안 올라도(지운 것뿐인 실행 · 0건) 표식은 나아간다.
  *  · 재시도 목록만 바뀐 경우(#586 부분 성공)는 기존 시각커서를 그대로 보존한 채 retry_ids 만 기록한다.
  */
 export function planCursorWrite(inp: CursorPlanInput): CursorPlan {
   if (inp.post?.freezeCursor) return { freeze: true, advance: false, write: null };
   const retryIds = inp.post?.retryIds ?? null;
-  const advance = inp.mirrorFailures === 0 && inp.maxMs > inp.prevMs;
+  const maxMs = inp.startMs !== undefined && Number.isFinite(inp.startMs) ? Math.min(inp.maxMs, inp.startMs) : inp.maxMs;
+  const advance = inp.mirrorFailures === 0 && maxMs > inp.prevMs;
   const retryChanged = retryIds != null
     && (retryIds.length !== inp.prevRetry.length || retryIds.some((x) => !inp.prevRetry.includes(x)));
-  if (!advance && !retryChanged) return { freeze: false, advance, write: null };
+  const state = inp.mirrorFailures === 0 ? inp.post?.state : undefined;
+  const stateChanged = state !== undefined && JSON.stringify(state) !== JSON.stringify(inp.prevState);
+  //  표식을 쓰는 커넥터인데 이번에 못 적으면(적재 실패) 저장돼 있던 표식을 지킨다 — 커서는 통째로 덮어써진다.
+  const keepState = state ?? (inp.post?.state !== undefined ? inp.prevState : undefined);
+  if (!advance && !retryChanged && !stateChanged) return { freeze: false, advance, write: null };
   return {
     freeze: false,
     advance,
     write: {
-      ...(advance ? { max_updated_iso: new Date(inp.maxMs).toISOString() }
+      ...(advance ? { max_updated_iso: new Date(maxMs).toISOString() }
         : (typeof inp.prevIso === "string" && inp.prevIso ? { max_updated_iso: inp.prevIso } : {})),
       ...(retryIds != null ? { retry_ids: retryIds } : {}),
+      ...(keepState !== undefined ? { state: keepState } : {}),
     },
   };
 }

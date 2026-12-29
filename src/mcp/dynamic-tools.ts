@@ -10,6 +10,7 @@ import { redactDeep } from "../org/ingest/redact.js";
 import { scrubPii } from "../org/ingest/pii-scrub.js";
 import { markExternalTool } from "../org/policies/tool-log.js";
 import { googleToolAuthHint } from "../org/credentials/google-oauth.js";
+import { fileAppToolAuthHint } from "../org/credentials/file-app-oauth.js";
 import { microsoftToolAuthHint } from "../org/credentials/microsoft-oauth.js";
 import { gitlabCom, resolveProxyBearer, resolveToolSecret } from "../org/credentials/oauth-proxy-auth.js";
 import { GATEWAY_OWNER } from "../org/credentials/member-secret-store.js";
@@ -23,6 +24,7 @@ import type { Need } from "../auth/permissions.js";
 import { isScope } from "../auth/scopes.js";
 import { logger } from "../log.js";
 import { assertSafeJsonSchema, jsonSchemaToZodShape } from "./json-schema.js";
+import { runView, VIEW_FETCH_MAX_BYTES, VIEW_TIMEOUT_MS } from "../org/delivery/http-tool-view.js";
 
 // http_proxy·MCP 프록시 호출 scope 로 허용되는 집합(B19) — fleet 제어(admin/runtime)·무권한(null) 불가.
 //  프록시 툴이 admin 표면을 자가호출하지 못하게 하는 2차 게이트(#746 T1 도 재사용).
@@ -111,7 +113,7 @@ export function applyUrlTemplate(rawUrl: string, args: Record<string, unknown>):
   const queryPart = qAt >= 0 ? rawUrl.slice(qAt) : "";
   const phAt = pathPart.indexOf("{");
   const fixedPrefix = phAt >= 0 ? pathPart.slice(0, phAt) : pathPart; // 첫 경로 자리표시 앞까지는 어떤 인자로도 바뀌지 않아야 한다
-  const filledPath = pathPart.replace(URL_PLACEHOLDER_RE, (_m, key: string) => {
+  const filledPath = pathPart.replace(URL_PLACEHOLDER_RE, (m: string, key: string, at: number) => {
     const raw = args?.[key];
     if (raw === undefined || raw === null || (typeof raw !== "string" && typeof raw !== "number")) {
       throw new Error(`경로 인자 '${key}' 가 필요합니다`);
@@ -120,7 +122,7 @@ export function applyUrlTemplate(rawUrl: string, args: Record<string, unknown>):
     if (!v) throw new Error(`경로 인자 '${key}' 가 비어 있습니다`);
     if (v === "." || v === "..") throw new Error(`경로 인자 '${key}' 값이 허용되지 않습니다`);
     consumed.add(key);
-    return encodeURIComponent(v);
+    return encodeURIComponent(inQuotedLiteral(pathPart, at, m.length) ? v.replace(/'/g, "''") : v); // 경로 안 문자열 리터럴(Graph search(q='…'))도 쿼리의 ④ 와 같다
   });
 
   const url = new URL(filledPath + fillQueryTemplate(queryPart, args ?? {}, consumed));
@@ -215,7 +217,7 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
     if (!resolved || !resolved.secret) {
       // 구글은 붙여넣기 경로를 없앴으므로(#1881) 그쪽으로 안내하면 사람이 갈 곳이 없다 — 눌러야 할 버튼을 말해 준다.
       throw new Error(
-        googleToolAuthHint(tool.auth_kind, null) ?? microsoftToolAuthHint(tool.auth_kind, null) ??
+        googleToolAuthHint(tool.auth_kind, null) ?? microsoftToolAuthHint(tool.auth_kind, null) ?? fileAppToolAuthHint(tool.auth_kind) ??
         `자격 없음 — 이 툴은 '${tool.auth_kind}' 자격이 필요합니다. ` +
         (allowFallback ? "개인 자격을 '내 자격'(me_credential_set)에 등록하거나 관리자에게 통합 자격 설정을 요청하세요."
                        : "이 등급(L2/집행)은 개인 자격이 필수입니다 — '내 자격'(me_credential_set)에 등록하세요."),
@@ -246,20 +248,25 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
 
   const method = (tool.method || "GET").toUpperCase();
   // scheme/host 는 저장값 고정(B17). path 는 관리자가 URL 에 뚫어 둔 자리표시에 한해 인자가 **한 칸**을 채운다(#1655).
-  const { url: base, body } = buildProxyRequest(tool.url, method, args ?? {});
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-
   const guarded = call?.run?.execution && tool.level !== "L0";
-  const send = () => safeFetch(base.toString(), {
-    method, headers, body,
-    allowlist: cfg.url_allowlist,
-    selfHosts,
-    maxBytes: 256 * 1024,
-    timeoutMs: 8000,
-    allowHttp: false,
-    maxRedirects: guarded ? 0 : 2,
-    sensitiveHeaders, // 커스텀 자격 헤더명도 크로스-오리진 리다이렉트에서 벗긴다(#746)
-  });
+  const requestWith = (callArgs: Record<string, unknown>, limit: { maxBytes: number; timeoutMs: number }) => {
+    const { url: base, body } = buildProxyRequest(tool.url!, method, callArgs);
+    return () => safeFetch(base.toString(), {
+      method, headers: body !== undefined ? { ...headers, "Content-Type": "application/json" } : headers, body,
+      allowlist: cfg.url_allowlist,
+      selfHosts,
+      ...limit,
+      allowHttp: false,
+      maxRedirects: guarded ? 0 : 2,
+      sensitiveHeaders, // 커스텀 자격 헤더명도 크로스-오리진 리다이렉트에서 벗긴다(#746)
+    });
+  };
+  //  (#6921) 상류가 개수 상한도 검색도 주지 않는 목록은 넉넉히 받아 필요한 칸만 남긴다. 조회(L0)에만 쓰고, 아래의 가림 처리는 추린 결과에 그대로 걸린다.
+  //   묶음 정의가 이 파일을 부르므로 여기서는 쓸 때 불러온다(순환 방지).
+  const view = tool.level === "L0" ? (await import("../org/delivery/http-tool-presets.js")).httpToolViewFor(tool) : null;
+  const send = view
+    ? () => runView(view, args ?? {}, (a) => requestWith(a, { maxBytes: VIEW_FETCH_MAX_BYTES, timeoutMs: VIEW_TIMEOUT_MS })())
+    : requestWith(args ?? {}, { maxBytes: 256 * 1024, timeoutMs: 8000 });
   const res = tool.level !== "L0"
     ? await externalWrite(call, tool.name, args, send,
         r => r.status >= 200 && r.status < 300 && !r.truncated && !envelopeFailed(r.body))

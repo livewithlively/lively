@@ -25,9 +25,10 @@ export const APP_TOOL_PREFIX: Readonly<Record<string, readonly string[]>> = Obje
   github: ["github_"], gitlab: ["gitlab_", "ext__gitlab__"], slack: ["slack_"], figma: ["figma_"],
   notion: ["notion_", "ext__notion__"], google: ["google_"], linear: ["ext__linear__", "linear_"],
   clickup: ["clickup_"], prometheus: ["prom_", "prometheus_"], zotero: ["zotero_"], outlook: ["outlook_"],
+  onedrive: ["onedrive_"], dropbox: ["dropbox_"],
 });
 /** 구성원이 끌 수 있는 앱 — 외부 앱 연결 화면에 서는 앱. 그 밖(관리자가 붙인 사내 도구 등)은 이 스위치가 없다. */
-export const TOGGLE_APPS: ReadonlySet<string> = new Set(["github", "gitlab", "slack", "figma", "notion", "google", "linear", "clickup", "zotero", "outlook"]);
+export const TOGGLE_APPS: ReadonlySet<string> = new Set(["github", "gitlab", "slack", "figma", "notion", "google", "linear", "clickup", "zotero", "outlook", "onedrive", "dropbox"]);
 
 /** (순수) 도구 이름 → 앱 키(스위치가 있는 앱만). 모르는 도구면 null — 막지 않는다. */
 export function appOfToolName(name: string): string | null {

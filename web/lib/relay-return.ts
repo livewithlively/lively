@@ -20,7 +20,7 @@ export const relayTeamOf = (q: URLSearchParams): boolean => q.get(RELAY_TEAM_PAR
 
 /** CP 중계가 돌려보내는 앱(lvly-cloud control 의 *-relay) — 표지 이름과 화면 이름. */
 export const RELAY_RETURN_APPS: ReadonlyArray<readonly [string, string]> = [
-  ['slack', '슬랙'], ['notion', '노션'], ['outlook', '아웃룩'],
+  ['slack', '슬랙'], ['notion', '노션'], ['outlook', '아웃룩'], ['onedrive', '원드라이브'], ['dropbox', '드롭박스'],
   ['google', '구글'], ['github', '깃허브'], ['linear', '리니어'],
   ['slack_agent', '슬랙 리브'],   // #6668 리브 슬랙 앱 설치(자료 연결 앱 'slack' 과 다른 앱)
 ];

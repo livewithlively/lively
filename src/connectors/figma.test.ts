@@ -4,8 +4,10 @@
 //  이 테스트가 지키는 것: 피그마 수집의 **범위 선언은 사람이 붙여넣은 링크**다. 그 파싱이 조용히 틀리면
 //  수집기는 "파일 0개"로 죽거나(그나마 낫다) 엉뚱한 키를 훑는다. 그래서 링크 형태를 표로 박아 둔다.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   parseFigmaFileKey, figmaCommentText, figmaCommentToItem, isExcludedFile, splitList, figmaFileUrl,
+  figmaCommentWanted, figmaLedger,
   type FigmaComment,
 } from "./figma.js";
 import { routeIngestV6 } from "../org/ingest/ingest-classify.js";
@@ -125,6 +127,21 @@ t("★ 자료 kind 가 figma 전용이다 — other 로 뭉뚱그리면 자료�
   assert.equal(sourceKindOf("figma"), "figma_comment");
   assert.ok((SOURCE_KINDS as readonly string[]).includes("figma_comment"),
     "표준 kind 목록에 없으면 source_list(kind=…) 필터가 그 값을 거부한다");
+});
+
+// ── 증분(#6921) — 고친 코멘트 · 나중에 '해결됨' 이 된 코멘트 · 나중에 더한 파일 ──
+t("figmaCommentWanted: 커서보다 오래돼도 달라졌거나 처음 보는 파일이면 넣고, 그대로면 건너뛴다", () => {
+  const md5 = (x: string): string => createHash("md5").update(x).digest("hex");
+  const since = Date.parse("2026-12-28T00:00:00Z"); const old = "2026-12-01T00:00:00Z";
+  const L = figmaLedger([{ external_id: "F1:1", body_md5: md5("이틀 안에"), resolved_at: null }]);
+  const c = (over: Partial<FigmaComment>): FigmaComment => ({ id: "1", created_at: old, message: "이틀 안에", ...over });
+  assert.equal(figmaCommentWanted("F1", c({}), since, L), false, "그대로인 코멘트");
+  assert.equal(figmaCommentWanted("F1", c({ message: "사흘 안에" }), since, L), true, "고친 글");
+  assert.equal(figmaCommentWanted("F1", c({ resolved_at: "2026-12-28T03:00:00Z" }), since, L), true, "나중에 해결됨");
+  assert.equal(figmaCommentWanted("F2", c({}), since, L), true, "나중에 더한 파일의 옛 코멘트");
+  assert.equal(figmaCommentWanted("F1", c({ id: "9" }), since, L), false, "아는 파일의 모으지 않은 옛 코멘트 — 사람이 지웠을 수 있다");
+  assert.equal(figmaCommentWanted("F1", c({ id: "9", created_at: "2026-12-28T01:00:00Z" }), since, L), true, "새 코멘트");
+  assert.equal(figmaCommentWanted("F2", c({}), since, undefined), false, "이미 모은 것을 못 읽었으면 종전대로");
 });
 
 console.log(`\nfigma connector tests: ${pass} passed`);

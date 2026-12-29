@@ -11,7 +11,7 @@ import { axisOn } from "../v6/visibility-axes.js";
 import { ensureHttpToolPresetGroup } from "../org/delivery/http-tool-preset-apply.js";
 import { onAppConnected } from "../org/credentials/oauth-broker.js";
 import { canManageWorkspace } from "./principal.js";
-import { githubCollectCapabilities, linearCollectCapabilities, outlookCollectCapabilities } from "./member-collect-apps.js";
+import { fileAppCollectCapabilities, githubCollectCapabilities, linearCollectCapabilities, outlookCollectCapabilities } from "./member-collect-apps.js";
 import { slackCollectState, slackConnectCapabilities } from "./slack-connect.js";
 import { googleCollectState, googleConnectCapabilities } from "./google-connect.js";
 import {
@@ -52,6 +52,9 @@ export function realAutostartDeps(): AutostartDeps {
       linear: memberApp(linearCollectCapabilities, "linear", false),
       github: memberApp(githubCollectCapabilities, "github", false),
       outlook: memberApp(outlookCollectCapabilities, "outlook", true),
+      //  (#6921) 개인 파일도 메일과 같다 — 공개범위가 적용되는 워크스페이스에서만 저절로 켠다.
+      onedrive: memberApp(fileAppCollectCapabilities.onedrive, "onedrive", true),
+      dropbox: memberApp(fileAppCollectCapabilities.dropbox, "dropbox", true),
       slack: {
         plan: async (user) => slackPlan(await slackCollectState(user.userId)),
         enable: (user, input) => call(cap(slackConnectCapabilities, "org_slack_collect_set"), input, user),

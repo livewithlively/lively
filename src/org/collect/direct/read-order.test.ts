@@ -551,7 +551,8 @@ await t("S4 표의 모든 도구가 종전 관문의 낱말 판정(읽기 낱말
   }
 });
 await t("S5 이 시험에서 읽는 순서가 부른 것은 전부 표 안이고, 표의 도구는 모두 한 번은 불렸다(죽은 줄 없음)", () => {
-  const table = Object.entries(DIRECT_TOOLS).flatMap(([p, apps]) => Object.entries(apps).flatMap(([a, tools]) => tools.map((x) => `${p}/${a}/${x}`)));
+  //  아웃룩(#6921)의 읽는 순서와 도구는 outlook.test.ts 가 본다.
+  const table = Object.entries(DIRECT_TOOLS).flatMap(([p, apps]) => Object.entries(apps).filter(([a]) => a !== "outlook").flatMap(([a, tools]) => tools.map((x) => `${p}/${a}/${x}`)));
   assert.deepEqual([...new Set(SPENT)].sort(), [...table].sort());
 });
 

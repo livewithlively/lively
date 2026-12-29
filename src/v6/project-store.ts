@@ -6,7 +6,7 @@ import { q, one, withTx, type Db } from "../db/client.js";
 import { assigneeIds, assignmentOf, taskParticipants } from "./task-assignees.js";
 import type { CheckTaskAssignees } from "./task-participation.js";
 import { listProjectFields, getFieldValuesForTasks } from "./task-field-store.js";
-import { getTaskTags, getTaskTime, getTaskAttachments } from "./task-detail-store.js"; // 프로젝트 노드(project.id)도 같은 task_tag_link/task_time_entry/task_attachment 테이블 사용
+import { getTaskTags, getTaskTime, getTaskAttachments, getTaskChecklists } from "./task-detail-store.js"; // 프로젝트 노드(project.id)도 같은 task_tag_link/task_time_entry/task_attachment 테이블 사용
 import { auditOrgContent, restoreSnapshot, type WriteCtx } from "./content-audit.js";
 // 필요지식 추천(벡터검색 #172) — 카테고리 인지 유사 지식 회수. knowledge-store 는 project-store 를 import 안 함(무순환).
 import { findRecommendedKnowledge, type KnowledgeRecommendRow } from "./knowledge-store.js";
@@ -367,6 +367,7 @@ export interface ProjectDetail extends ProjectRow {
   list: { id: number; name: string; color: string | null } | null; // 소속 리스트(미분류면 null) — 상세 '리스트' 필드 표시용.
   field_values: Record<string, unknown>; // #541: 프로젝트 행 자신의 커스텀필드 값(ClickUp 최상위 태스크 값 — 메타패널 표시).
   attachments: unknown[]; // #541: 이 프로젝트 행의 task_attachment(ClickUp 첨부/인라인 이미지 이관).
+  checklists: unknown[]; // #6921: 이 프로젝트 행의 체크리스트(ClickUp 최상위 작업의 checklists[]). 종전엔 저장만 되고 어디에도 안 나왔다(태스크 상세는 level=task|subtask 만 연다).
 }
 
 // viewer(#1291) — 이 신원에게 안 보이는 프로젝트면 **없는 것처럼** undefined 를 돌려준다(호출부가 404 로 바꾼다).
@@ -467,7 +468,7 @@ export async function getProject(id: number, viewer?: Viewer): Promise<ProjectDe
 
   // 프로젝트 자체의 태그·시간추적·첨부(클릭업식 메타) — 태스크와 동일 테이블을 project.id 로 사용.
   //  첨부(#541): ClickUp 최상위 태스크의 attachments[] 가 이 project 행의 task_attachment 로 이관됨.
-  const [tags, time, attachments] = await Promise.all([getTaskTags(id), getTaskTime(id), getTaskAttachments(id)]);
+  const [tags, time, attachments, checklists] = await Promise.all([getTaskTags(id), getTaskTime(id), getTaskAttachments(id), getTaskChecklists(id)]);
 
   // 관련 레포(project_repo) — 레포 레지스트리 이름 배열(AGENTS.md '관련 레포' + 모달 기본값).
   const repoRows = await q(itemsPool, `SELECT repo FROM project_repo WHERE project_id=$1 ORDER BY sort, repo`, [id]);
@@ -481,7 +482,7 @@ export async function getProject(id: number, viewer?: Viewer): Promise<ProjectDe
   return {
     ...project, list, members, tasks, categories, knowledge, edges, fields, tags, time, repos,
     // #541: 프로젝트 행 자신의 커스텀필드 값 + 이관 첨부(상세 메타패널·첨부 섹션 소비).
-    field_values: valuesByTask.get(id) ?? {}, attachments,
+    field_values: valuesByTask.get(id) ?? {}, attachments, checklists,
   };
 }
 

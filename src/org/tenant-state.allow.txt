@@ -203,6 +203,7 @@ src/org/collect/unit-store.ts NO_OFF
 src/org/credentials/credential-verify.ts VERIFIERS
 src/org/credentials/oauth-broker.ts appConnectedHook
 src/org/credentials/oauth-broker.ts serverConsentedHook
+src/org/credentials/oauth-broker.ts fileAppInstalledHook
 src/org/credentials/oauth-broker.ts microsoftInstalledHook
 src/org/credentials/oauth-broker.ts notionInstalledHook
 src/org/credentials/oauth-refresh-lock.ts heldSlotLocks
@@ -520,6 +521,7 @@ src/apps/session-app-folders.ts lanes
 src/apps/session-app-folders.ts runInfo
 src/apps/worker-service.ts starts
 src/connectors/run-tracker.ts liveRuns
+src/db/mysql-engine.ts mariadbPools 열쇠가 접속 풀 객체다
 src/mcp-sessions.ts sessions
 src/messenger/slack/installation.ts bots
 src/node/sandbox-task.ts lastStatusAt
@@ -578,6 +580,9 @@ src/v6/record/session-agent.ts sectionCache
 
 # 다른 프로세스에서만 쓴다 — 노드가 도는 컴퓨터 · 수집기의 자식 프로세스
 src/broker/mcp.ts clients
+src/connectors/dropbox.ts dropboxConnector — 바뀌는 것은 수집 한 번의 결과뿐이고 수집기 자식 프로세스만 쓴다. 게이트웨이가 부르는 fetchArtifact 는 쓰지 않는다
+src/connectors/gcalendar.ts gcalendarConnector — 바뀌는 것은 수집 한 번의 결과뿐이고 수집기 자식 프로세스만 쓴다. 게이트웨이가 부르는 fetchArtifact 는 쓰지 않는다
+src/connectors/onedrive.ts onedriveConnector — 바뀌는 것은 수집 한 번의 결과뿐이고 수집기 자식 프로세스만 쓴다. 게이트웨이가 부르는 fetchArtifact 는 쓰지 않는다
 src/connectors/config.ts _boundCollector
 src/connectors/config.ts _scopeOverride
 src/connectors/job-entry.ts *
@@ -600,6 +605,7 @@ src/v6/mirror/mirror-source.ts _hook
 apps/builtin/distill/server/distill/coverage-version.ts version — 섞여도 한 번 더 셀 뿐이다
 src/capabilities/link-preview.ts cache — 열쇠가 같으면 값도 같다(주소의 공개 내용)
 src/connectors/config.ts _warnedConfigRead — 같은 로그를 되풀이하지 않는 데만 쓴다
+src/connectors/slack.ts lastWaitLog — 속도 제한 안내를 1분에 한 줄로 줄이는 데만 쓴다
 src/connectors/google-auth.ts cache — 열쇠가 같으면 값도 같다(계정의 갱신 토큰)
 src/ee/auth/oidc.ts discoveryCache — 발급자 주소를 견준 뒤에만 쓴다
 src/ee/auth/oidc.ts jwksCache — 발급자 주소를 견준 뒤에만 쓴다

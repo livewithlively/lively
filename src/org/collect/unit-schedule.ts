@@ -45,8 +45,8 @@ export async function noteUnitRead(unitId: number, note: ReadNote & { now?: numb
   try {
     client = await itemsPool.connect();
     await client.query("BEGIN");
-    const r = await client.query(`SELECT interval_sec, interval_auto, sched FROM collect_unit WHERE id = $1 FOR UPDATE`, [unitId]);
-    const row = r.rows[0] as { interval_sec: number | null; interval_auto: boolean; sched: Record<string, unknown> | null } | undefined;
+    const r = await client.query(`SELECT interval_sec, interval_auto, sched, meta->'skipped_mails' AS skipped FROM collect_unit WHERE id = $1 FOR UPDATE`, [unitId]);
+    const row = r.rows[0] as { interval_sec: number | null; interval_auto: boolean; sched: Record<string, unknown> | null; skipped: { count?: unknown } | null } | undefined;
     if (!row) { await client.query("ROLLBACK"); return null; }
     const sched = row.sched && typeof row.sched === "object" && !Array.isArray(row.sched) ? row.sched : {};
     const lease = sched.lease && typeof sched.lease === "object" ? sched.lease as Record<string, unknown> : null;
@@ -76,15 +76,21 @@ export async function noteUnitRead(unitId: number, note: ReadNote & { now?: numb
       measured_at: new Date(nowMs).toISOString(),
     };
     const nextAt = new Date(verdict.nextSec * 1000).toISOString();
+    const at = new Date(nowMs).toISOString();
+    //  (#6921) 건너뛴 메일은 다시 모으지 않으므로 누적해서 남긴다 — 제목 · 주소는 적지 않는다.
+    const meta = {
+      activity,
+      ...(note.skipped ? { skipped_mails: { count: (Number(row.skipped?.count) || 0) + note.skipped.count, last_received_at: note.skipped.last, at } } : {}),
+    };
     //  sched 는 통째로 다시 쓴다 — 이 판이 건 임대(lease)는 이 판정이 대신한다.
     await client.query(
       `UPDATE collect_unit SET
           next_at = $2::timestamptz,
           sched = $3::jsonb,
           interval_sec = CASE WHEN interval_auto THEN $4::int ELSE interval_sec END,
-          meta = meta || jsonb_build_object('activity', $5::jsonb)
+          meta = meta || $5::jsonb
         WHERE id = $1`,
-      [unitId, nextAt, JSON.stringify({ hist, fails: verdict.fails, why: verdict.why, at: new Date(nowMs).toISOString() }), interval, JSON.stringify(activity)]);
+      [unitId, nextAt, JSON.stringify({ hist, fails: verdict.fails, why: verdict.why, at, ...(note.halted ? { halted: note.halted } : {}) }), interval, JSON.stringify(meta)]);
     await client.query("COMMIT");
     return { next_at: nextAt, why: verdict.why, interval_sec: auto ? interval : (row.interval_sec ?? interval) };
   } catch (e) {
