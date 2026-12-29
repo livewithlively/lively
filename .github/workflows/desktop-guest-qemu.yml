@@ -23,22 +23,31 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: 실제 윈도우 가상 머신에 할당하고 반환하는 시험
+      - name: 실행기와 이미지 공개본 대조
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p t/qemu
-          curl --retry 4 -fsSL https://github.com/livewithlively/lively/releases/download/guest-qemu-11.2.0-2/qemu-system-x86_64.exe -o LivelySandbox.exe
+          curl --connect-timeout 15 --max-time 140 --retry 2 -fsSL https://github.com/livewithlively/lively/releases/download/guest-qemu-11.2.0-2/qemu-system-x86_64.exe -o LivelySandbox.exe
           echo 'a6afe968bff03bac6b60aae3135f95b513380f0390adab97c08420c10e975622  LivelySandbox.exe' | sha256sum -c -
           (
             cd t
             url=$(node -p 'require("../desktop/main/guest-release.json").base')
             for f in vmlinuz initrd.img system.squashfs session.squashfs qemu.tar.gz; do
-              curl -fsSL --retry 4 -o "$f" "${url}win32-x64-$f"
+              curl -fsSL --connect-timeout 15 --max-time 180 --retry 2 -o "$f" "${url}win32-x64-$f"
             done
             node -p 'require("../desktop/main/guest-release.json").platforms["win32-x64"].files.map(f => f.sha256+"  "+f.name).join("\n")' | sha256sum -c -
             tar -xzf qemu.tar.gz -C qemu
           )
+      - name: 실행기 단위 시험과 빌드
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
           from=$(sha256sum t/qemu/qemu-system-x86_64.exe | cut -d' ' -f1)
-          (cd desktop/guest-win && go test ./... && go build -trimpath -ldflags "-s -w -X main.sandboxFrom=$from" -o ../../runner.exe .)
+          (cd desktop/guest-win && go test -timeout 90s ./... && go build -trimpath -ldflags "-s -w -X main.sandboxFrom=$from" -o ../../runner.exe .)
+      - name: 같은 프로세스에서 메모리 두 번 반환하고 연결 500개까지 시험
+        shell: bash
+        timeout-minutes: 7
+        run: |
           node desktop/windows-memory-smoke.mjs t runner.exe LivelySandbox.exe
