@@ -44,9 +44,9 @@ const iso = (ms) => new Date(ms).toISOString();
 const unitBy = async (ref, app = "slack") => (await itemsPool.query(`SELECT * FROM collect_unit WHERE app=$1 AND ref=$2`, [app, ref])).rows[0];
 async function makeUnit(ref, member, o = {}) {
   const app = o.app ?? "slack";
-  const connector = { notion: "Notion", gmail: "Gmail" }[app] ?? "Slack";
-  const kind = { notion: "page", gmail: "mailbox" }[app] ?? "channel";
-  await store.recordUnitListing({ member, app, connector, instance: app === "notion" || app === "gmail" ? "" : TEAM, provider: o.provider,
+  const connector = { notion: "Notion", gmail: "Gmail", outlook: "Microsoft 365" }[app] ?? "Slack";
+  const kind = { notion: "page", gmail: "mailbox", outlook: "mailbox" }[app] ?? "channel";
+  await store.recordUnitListing({ member, app, connector, instance: kind === "channel" ? TEAM : "", provider: o.provider,
     items: [{ ref, kind, name: `#${ref}` }], verified: true });
   const u = await unitBy(ref, app);
   await itemsPool.query(`UPDATE collect_unit SET state=$2 WHERE id=$1`, [u.id, o.state ?? "active"]);
@@ -58,7 +58,7 @@ async function addMembers() {
 }
 async function cleanup() {
   await itemsPool.query(`DELETE FROM collect_unit WHERE (app = 'slack' AND (instance=$1 OR ref LIKE 'C0CISCH%')) OR (app = 'gdrive' AND ref = $2)
-    OR (app = 'notion' AND ref = $3) OR (app = 'gmail' AND ref = ANY($4::text[]))`, [TEAM, GDRIVE_REF, NOTION_REF, [...MEMBERS.map(mail), INVALID_MAIL_REF]]);
+    OR (app = 'notion' AND ref = $3) OR (app IN ('gmail', 'outlook') AND ref = ANY($4::text[]))`, [TEAM, GDRIVE_REF, NOTION_REF, [...MEMBERS.map(mail), INVALID_MAIL_REF]]);
   await itemsPool.query(`DELETE FROM source WHERE (external_system='slack' AND external_instance=$1) OR (external_system='notion' AND external_id=$2)`, [TEAM, NOTION_REF]);
   await itemsPool.query(`DELETE FROM collect_assignee_state WHERE member_id = ANY($1::text[])`, [MEMBERS]);
   await itemsPool.query(`DELETE FROM collect_run WHERE member_id = ANY($1::text[])`, [MEMBERS]);
@@ -75,8 +75,8 @@ function deps(o = {}) {
       force: true, now: () => o.now ?? NOW, running: () => new Set(o.running ?? []),
       policy: async () => (policies ? (policies.length > 1 ? policies.shift() : policies[0]) : (o.policy ?? "allowed")),
       maxConcurrent: o.max ?? 2, dailyMax: o.dailyMax, callDeadlineMs: o.deadlineMs,
-      start: async (m, provider = "claude") => {
-        const route = `${m}:${provider}`;
+      start: async (m, provider = "claude", app = null) => {
+        const route = `${m}:${provider}${app ? `:${app}` : ""}`;
         attempts.push(route);
         if (o.hang?.includes(route) || o.hang?.includes(m)) return new Promise(() => {});   // 중계가 멈춘 띄우기 — 끝나지 않는다
         const error = o.startErr?.[route] ?? o.startErr?.[m];
@@ -621,6 +621,53 @@ try {
     } finally {
       await setSwitch(config.collect_chatgpt_enabled);
     }
+  }
+
+  // ── R13L 직접 읽기로만 모으는 앱(아웃룩 #6921)은 같은 Claude 계정이라도 제 갈래다 ──
+  {
+    await cleanup(); await addMembers();
+    await isolate();
+    sched._resetCollectScheduleForTest();
+    const claude = `${A}:claude`, outlook = `${A}:claude:outlook`;
+    const { setVisAxes, visAxes } = await import(`${DIST}/v6/visibility-axes.js`);
+    const { source: sourceAxis } = await visAxes();
+    await setVisAxes({ source: true });
+    const tick = async (o) => {
+      const t = deps(o);
+      return { ...await sched.collectScheduleTick(t.d), attempts: t.attempts };
+    };
+    const slack = await makeUnit(CH(65), A), box = await makeUnit(mail(A), A, { app: "outlook" });
+    await itemsPool.query(`UPDATE collect_unit SET next_at=$2 WHERE id=$1`, [slack.id, new Date(NOW)]);
+    await itemsPool.query(`UPDATE collect_unit SET next_at=$2 WHERE id=$1`, [box.id, new Date(NOW - 60_000)]);
+    let r = await tick();
+    chk("R13L1 아웃룩 메일함의 때가 되면 앱을 정한 판을 띄운다 — 더 오래 기다린 갈래부터 한 판",
+      box.kind === "mailbox" && r.due_units === 2 && r.due_members === 1 && r.attempts.join() === outlook && r.started.length === 1, JSON.stringify(r));
+    r = await tick({ max: 1, startErr: { [outlook]: httpErr(503, "직접 실행 자리 부족") } });
+    const retry = await tick({ max: 1 });
+    chk("R13L2 아웃룩 판을 못 띄워도 같은 계정의 다른 앱은 이번 틱과 다음 틱에 돈다",
+      r.attempts.join() === [outlook, claude].join() && r.started.length === 1 && retry.attempts.join() === claude, JSON.stringify({ r, retry }));
+    for (const [app, rest] of [["outlook", claude], ["slack", outlook]]) {
+      sched._resetCollectScheduleForTest();
+      await runRow(`cr-lane-${app}`, A, { outcome: "ok", ended: new Date(NOW - 1000), ingest: { state: "failed" }, plan: { mode: "collect", units: [{ id: 1, app }] } });
+      r = await tick();
+      chk(`R13L3 저장에 실패한 ${app} 판의 이력은 그 갈래만 쉬게 한다`, r.attempts.join() === rest && r.started.length === 1, JSON.stringify(r));
+      await itemsPool.query(`DELETE FROM collect_run WHERE run_id=$1`, [`cr-lane-${app}`]);
+    }
+    sched._resetCollectScheduleForTest();
+    await setMemberAiRoute(A, "outlook", "claude", false);
+    r = await tick();
+    chk("R13L4 본인이 아웃룩을 끄면 그 갈래가 빠지고 슬랙은 이어진다", r.due_units === 1 && r.attempts.join() === claude, JSON.stringify(r));
+    //  «나만» 축이 꺼지면 띄워도 거절된다(409) — 거절은 물러서기를 남기지 않으므로 처음부터 싣지 않아야 틱마다 되풀이되지 않는다.
+    sched._resetCollectScheduleForTest();
+    await setMemberAiRoute(A, "outlook", "claude", true);
+    await setVisAxes({ source: false });
+    r = await tick();
+    chk("R13L5 ★ «나만» 축이 꺼진 동안에는 아웃룩 판을 띄우지 않는다 · 슬랙은 이어진다", r.due_units === 1 && r.attempts.join() === claude, JSON.stringify(r));
+    await setVisAxes({ source: true });
+    sched._resetCollectScheduleForTest();
+    r = await tick();
+    chk("R13L5 축을 다시 켜면 다음 틱에 이어진다", r.attempts[0] === outlook, JSON.stringify(r));
+    await setVisAxes({ source: sourceAxis });
   }
 
   // ── R14 직접 실행의 결과 복구와 회수 ──

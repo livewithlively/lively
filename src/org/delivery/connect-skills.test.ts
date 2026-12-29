@@ -868,6 +868,34 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok("S16 드롭박스 연결 스킬 — 카탈로그 · 길 고르기 · 확인 · 계정 선택은 사람에게 · 관리자가 막으면 멈춤 · 마이크로소프트 말 없음 · 길 스킬과 입구에 드롭박스");
 }
 
+// ── S18 (#6921) 아웃룩의 Claude 길은 메일을 모은다 — ChatGPT 길과 원드라이브 · 드롭박스는 연결 확인까지 그대로 ──
+//   S18a 아웃룩 스킬 — 연결 전용인 길만 상태 확인으로 끝내고, Claude 길에 그 칸이 없으면 첫 수집까지 간다
+//   S18b Claude 스킬 0절 — 갈림은 connection_only 칸이다 · 모으는 것은 메일뿐(일정 · 원드라이브 파일은 아니다)
+//   S18c ★ 처음 수집을 앱을 정해 따로 돌린다(앱 없는 실행에는 아웃룩이 실리지 않는다) · 목록 실행의 앱에 outlook 이 있다
+//   S18d 메일함 주소가 라이블리 계정과 같을 때만 · 다른 계정으로 바꾸면 원드라이브 연결도 함께 끊긴다고 알린다
+//   S18f ★ 다른 메일함은 `ingest.mailbox` 로 안다(refused 는 안 온다) · 주소를 모르는 것을 «다른 계정» 이라 하지 않는다 · 멈춤과 건너뜀을 알린다
+//   S18e ChatGPT 스킬은 아웃룩을 모은다고 하지 않는다 · 입구의 연결 전용 줄에 아웃룩의 갈림이 있다
+{
+  const read = (f: string) => fs.readFileSync(path.join(SRC_DIR, f), "utf8");
+  const ol = read("outlook.md"), c = read("claude-connector.md"), gpt = read("chatgpt-connector.md"), router = read("_router.md");
+  assert.match(ol, /`connection_only:true` 인 길은 같은 제공자의 상태만 확인하고 끝낸다\. Claude 길에 그 칸이 없으면 `liv-connect-claude` 절차로[^\n]*첫 수집까지/, "★ S18a");
+  const zero = c.slice(c.indexOf("## 0. 길 상태"), c.indexOf("## 원칙"));
+  assert.match(zero, /아웃룩 길에 `connection_only` 가 없으면 Microsoft 365로 \*\*메일을 모으는 길\*\*이다[^\n]*3부터 이어 간다[^\n]*일정과 원드라이브 파일은 모으지 않는다/, "★ S18b");
+  assert.match(c, /mode:"listing", app:"slack"\|"gmail"\|"notion"\|"outlook"/, "S18c 목록 실행");
+  assert.match(c.slice(c.indexOf("## 5. 처음 수집")), /아웃룩은 `collect_claude_run \{ mode:"collect", app:"outlook" \}` 로 따로 돌린다/, "★ S18c 아웃룩의 첫 수집이 시작되지 않는다");
+  assert.match(c, /지메일과 아웃룩은 메일함이 \*\*라이블리 계정 이메일과 같은 주소일 때만\*\*/, "★ S18d");
+  assert.match(c, /아웃룩은 `ingest\.mailbox` 가 `"other"`/, "★ S18f 다른 계정의 갈림");
+  assert.match(c.slice(c.indexOf("## 3."), c.indexOf("## 4.")), /`ingest\.mailbox` 로 온다: `"other"` 면[^\n]*라이블리 이메일과 달라서[^\n]*`"unknown"` 이면[^\n]*다른 계정이라고 말하지 않고/, "★ S18f 목록 실행");
+  assert.match(c.slice(c.indexOf("## 5. 처음 수집")), /`ingest\.mailbox` 를 먼저 본다[^\n]*`ingest\.stuck` 이 1 이상이면[^\n]*연결을 마쳤다고 하지 않는다[^\n]*`ingest\.skipped`/, "★ S18f 멈춤 · 건너뜀");
+  assert.match(c, /`trouble` 이 있으면[^\n]*`trouble\.text` 를 그대로 알린다/, "★ S18f 연결 상태의 까닭");
+  assert.match(c, /Microsoft 365 연결을 끊으면 원드라이브 연결도 함께 끊긴다/, "S18d 함께 끊기는 연결을 알리지 않는다");
+  assert.doesNotMatch(gpt, /아웃룩[^.\n]*(모은다|모읍니다|수집한다)/, "★ S18e ChatGPT 로 아웃룩을 모은다고 말한다");
+  assert.match(router, /아웃룩의 Claude 길에 이 칸이 없으면[^\n]*첫 수집까지/, "★ S18e 입구 스킬이 아웃룩의 수집을 막는다");
+  const spec = CONNECT_SKILL_SPECS.find((x) => x.id === "liv-connect-claude")!;
+  assert.ok(spec.summary.includes("아웃룩") && spec.description.includes("아웃룩"), "S18 목록의 설명에 아웃룩이 없다");
+  ok("S18 아웃룩 — Claude 길은 첫 수집까지 · ChatGPT 길은 연결 확인까지");
+}
+
 // ── S17 (#6584 · 대표 결정 2026-12-18) 슬랙에서 답하는 AI 팀원 — 팀 랜딩 온보딩에서만 ──
 //  사양 엣지 표
 //   S17a ★ 절이 슬랙 스킬에 있고, 맨 앞에서 «연결 상태에 team_onboarding 칸이 있을 때만» 이라고 가른다 — 칸이 없으면 따르지도 꺼내지도 않는다

@@ -17,8 +17,10 @@
 //   (공개 채널=모두 · DM=나만)은 서버가 연 목록만 쓴다(리뷰 2026-10-16 B2).
 //
 //  설계 정본: 지식 connect-collect-tobe-claude-connector-4213 §2. 사양·엣지 표: as-built 지식 «수집 단위 표».
+import { MAIL_APPS } from "./connector-names.js";
 import { detectAuthFailure, isPlanFailure } from "../../node/task-failure.js";
 import { COLLECT_PROVIDERS, isCollectProvider, type CollectProvider } from "./run-provider.js";
+export { MAIL_APPS };
 
 export const COLLECT_ROUTES = ["lively_collector", "member_ai", "liv_direct"] as const;
 export type CollectRoute = (typeof COLLECT_ROUTES)[number];
@@ -511,9 +513,6 @@ export function normalizeListing(items: ReadonlyArray<{ ref?: unknown; name?: un
   }
   return [...out.values()];
 }
-
-/** 메일이 단위인 앱 — 단위 = 메일함(본인 주소). 같은 메일이 여러 메일함에 들어오는 것이 정상이라 자료 합치기도 허락한다. */
-export const MAIL_APPS: ReadonlySet<string> = new Set(["gmail", "outlook"]);
 
 /**
  * 메일함 단위는 본인 주소일 때만 «본인이 볼 수 있다» 로 적는다 — 남의 메일함을 자기 것이라 적어 그 메일을 받아 보는 길을 막는다.

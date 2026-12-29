@@ -1664,6 +1664,21 @@ async function PAGE_MAIN() {
         srv = base(); return result;
       });
     }
+    //  (#6921) 아웃룩 — Claude 길은 모으는 길, ChatGPT 길은 연결 전용. 앱이 준비 중인 워크스페이스의 상세와 [Claude로 연결].
+    await step("mxOutlook", async () => {
+      const D = mkDrive(); srv = base(); srv.codex = true; srv.claude = true;
+      srv.apps = srv.apps.filter(a => a.app !== "outlook").concat({ app: "outlook", label: "아웃룩", app_ready: false, recommended: 1, blocked_before: [0], routes: [
+        { kind: "app", state: "preparing" }, { kind: "ai", state: "connect", ai_app: "outlook" },
+        GPT("connect", { ai_app: "outlookmail", ai_connect_url: "https://chatgpt.com/apps/outlook/connector_x", connection_only: true })] });
+      await mount("normal", { drive: D, userId: "u-mx-outlook" });
+      await press(tile("app:outlook"), 120);
+      await press(q(".cnh-sel-manual"), 250);
+      const box = q("#cn-routes");
+      const seen = { desc: q(".v2-connect-app .v2-desc")?.textContent ?? null, text: box?.textContent, btns: [btnOf(box, "Claude로 연결"), btnOf(box, "ChatGPT로 연결")].map(Boolean), tools: !!q("#cn-tool") };
+      await press(btnOf(box, "Claude로 연결"), 400);
+      const r = { seen, starts: D.start.map(x => x.text) };
+      srv = base(); return r;
+    });
     await step("msNative", async () => {
       const D = mkDrive(); srv = base(); srv.claude = true;
       srv.apps = srv.apps.filter(a => a.app !== "outlook").concat({
@@ -2406,8 +2421,12 @@ async function PAGE_MAIN() {
       const otherProvider = plan();
       srv.myUnits = [{ ...unit, ...read, read_by: "previous-assignee" }]; await focus(700);
       const previousAssignee = plan();
+      //  (#6921) 전에 읽은 단위가 있어도 지금 다른 계정의 메일함이 연결돼 있으면 «연결됨» 이 아니다.
+      const sound = srv.apps, trouble = { code: "mailbox", text: "Claude에 연결한 아웃룩 계정이 라이블리 이메일과 다릅니다." };
+      srv.apps = srv.apps.map((a) => a.app === "google" ? AIR(a.app, a.label, { state: "connected", trouble }) : a);
       srv.myUnits = [{ ...unit, ...read }]; await focus(700);
-      const r = { linked, unread, otherProvider, previousAssignee, collected: plan(), reads: srv.unitReads || [] }; srv = base(); return r;
+      const otherMailbox = plan(); srv.apps = sound; await focus(700);
+      const r = { linked, unread, otherProvider, previousAssignee, otherMailbox, collected: plan(), reads: srv.unitReads || [] }; srv = base(); return r;
     });
     await step("lg12", async () => {
       const one = async (head, text, o, uid) => {
@@ -5438,6 +5457,15 @@ for (const app of ["outlook", "onedrive"]) for (const ai of ["Claude", "ChatGPT"
 t("클로드만 연결된 아웃룩에서 자체 연결을 누르면 허용 절차를 시작한다", () => {
   assert.deepEqual(got("msNative"), { starts: 0, consent: 1 });
 });
+t("MX6921 ★ 아웃룩 상세 — Claude 로는 모으고 ChatGPT 로는 연결만이라고 말한다 · [Claude로 연결] 은 도우미에게 맡긴다", () => {
+  const r = got("mxOutlook");
+  assert.equal(r.seen.desc, "연결할 AI 계정을 선택하세요. Claude로 연결하면 내 메일을 수집할 수 있습니다. ChatGPT로 연결하면 수집은 하지 않습니다.", "★ 모으는 길이 있는데 수집하지 않는다고 말한다");
+  assert.match(r.seen.text, /Microsoft 365 커넥터로 내 아웃룩 메일을 모읍니다/);
+  assert.match(r.seen.text, /Microsoft Outlook Email/);
+  assert.deepEqual({ btns: r.seen.btns, tools: r.seen.tools }, { btns: [true, true], tools: false });
+  assert.equal(r.starts.length, 1);
+  assert.match(r.starts[0], /liv-connect-claude 스킬로 아웃룩을 Claude 로 연결해 줘/);
+});
 const MS_VIA = (app, ai) => (ai === "Claude" ? "라이블리 liv-connect-claude 스킬로 " : "라이블리 liv-connect 스킬로 ") + app + (app === "아웃룩" ? "을 " : "를 ") + ai + " 로 연결해 줘." + HOW;
 t("MS6531a ★ Claude 만 연결 — 아웃룩 칸은 체크칸 · 슬랙과 함께 골라 한 번에 · 아웃룩 차례에 묻지 않고 Claude 로 맡긴다", () => {
   const r = got("ms6531one");
@@ -6114,7 +6142,7 @@ t("LG17 Claude 연결 뒤 그 경로에서 자료를 읽어야 연결 차례가 
   const r = got("lg17");
   const doing = ["login:claude:done", "app:google:claude:doing"];
   assert.deepEqual(r.linked, { starts: [GOOGLE_CLAUDE], plan: doing });
-  assert.deepEqual([r.unread, r.otherProvider, r.previousAssignee], [doing, doing, doing]);
+  assert.deepEqual([r.unread, r.otherProvider, r.previousAssignee, r.otherMailbox], [doing, doing, doing, doing]);
   assert.deepEqual(r.collected, ["login:claude:done", "app:google:claude:done"]);
   assert.ok(r.reads.some((x) => x.app === "gmail" && x.state === "active"));
 });
