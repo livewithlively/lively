@@ -413,6 +413,33 @@ try {
     assert.equal(bgLeft().length, 0, "뒤에서 도는 판을 띄우지 않았다");
     ok("⑨ 뒤에서 못 돌리는 자리 — 내려갈 때 앞에서 올린다");
   }
+  for (const harness of ["claude", "codex"]) {
+    reset(); CAPTURE.harnesses = [harness];
+    const sid = "isolated-" + harness;
+    const folder = harness === "claude" ? "projects" : "sessions";
+    const profile = path.join(root, "profile", harness, folder);
+    const view = path.join(root, ".lively", "session-views", (harness === "claude" ? "1" : "2").repeat(32));
+    const rel = path.join("logged", (harness === "codex" ? "rollout-2026-12-29-" : "") + sid + ".jsonl");
+    const source = path.join(profile, rel), tp = path.join(view, folder, rel);
+    await fsp.mkdir(path.dirname(source), { recursive: true });
+    await fsp.mkdir(view, { recursive: true });
+    await fsp.symlink(profile, path.join(view, folder), process.platform === "win32" ? "junction" : "dir");
+    const env = { ...BG_ENV, [harness === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"]: view,
+      LIVELY_SESSION_HISTORY_ROOT: profile };
+    const content = U("이 대화만") + A("종료 중");
+    await fsp.writeFile(source, content);
+    if (harness === "codex") await fsp.rm(view, { recursive: true });  // 늦게 시작한 훅
+    await runHook(END(sid, tp), { env, harness });
+    if (harness === "claude") await fsp.rm(view, { recursive: true }); // 뒤에서 올리기 직전
+    const tail = A("마지막 줄");
+    await fsp.appendFile(source, tail);
+    await waitFor(() => serverText(sid) === content + tail, 10_000, "원본의 종료 녹취");
+    await waitFor(() => bgLeft().length === 0, 10_000, "종료 기록을 모두 올렸다");
+    const count = requests.length;
+    await runHook(END("another", tp), { harness, env: { ...env, LIVELY_LOGCAP_BG_OFF: "1" } });
+    assert.equal(requests.length, count, "다른 대화 번호로 원본을 열 수 없다");
+    ok("⑨ " + harness + " 임시 설정을 지워도 원래 프로필의 마지막 줄까지 올린다");
+  }
 
   // ── #6089 사람이 터미널에서 직접 연 세션 — env 에 LIVELY_NODE_ID 가 없어도 이 컴퓨터의 노드 설정으로 노드를 적는다 ──
   //  종전엔 '' (= 중앙 박스)로 적혀, [이어서 대화하기]가 이 대화를 중앙 대화로 알고 이 컴퓨터를 찾지 못했다(맥미니 실측 4건).

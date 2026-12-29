@@ -22,8 +22,9 @@
 //     배선 사양은 setup/codex-wiring.test.mjs 가 claude 와의 패리티로 못박는다.
 
 import {
-  readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, chmodSync, realpathSync,
+  readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, chmodSync, realpathSync, renameSync,
 } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -405,6 +406,27 @@ function wireCliPath() {
     } catch (e) { console.warn(`  ⚠️ ${rc.replace(HOME, "~")} 쓰기 실패(${e.message}) — 수동으로 ~/.lively/bin 을 PATH 에 추가하세요.`); }
   }
   if (wired) console.log("    (현재 셸 즉시 반영 안 됨 — 새 터미널 또는 `source ~/.zshrc`)");
+}
+
+// 노드와 별도로 설치되는 훅과 두 도구가 같은 배포본인지 대화 시작 전에 확인한다.
+// 구판 번들에서 빠진 파일은 이전 설치본에서 가져오지 않는다.
+function recordSessionKit() {
+  const files = {};
+  for (const name of ["hooks/run-custom.mjs", "hooks/sync-harness-assets.mjs", "lib/session-mcp.mjs",
+      "lib/lively-mcp-gateway.mjs", "lib/lively-mcp-local.mjs"]) {
+    const src = cloneAbs(name.startsWith("hooks/") ? join(".claude", name) : join("cli", name.slice(4)));
+    if (!existsSync(src) || !existsSync(join(LIVELY, name))) return;
+    files[name] = createHash("sha256").update(readFileSync(src)).digest("hex");
+  }
+  const file = join(LIVELY, "lib", "session-kit.json");
+  const tmp = file + "." + randomUUID();
+  // 아래 내용은 실제 사용자 프로필의 배선을 대조하는 기준이다. 설치 성공을 뜻하지 않는다.
+  const codex = Object.fromEntries(CODEX_RUNNER_EVENTS.map(([event, matcher, timeout]) =>
+    [event, cdxHook(event, codexRunnerCmd(event), timeout, matcher).join("\n").trimEnd()]));
+  codex.Notification = cdxHook("PermissionRequest", codexRunnerCmd("Notification"), 5).join("\n").trimEnd();
+  const runners = { claude: runnerHooksBlock(), codex };
+  writeFileSync(tmp, JSON.stringify({version:2, files, runners}), {mode:0o600, flag:"wx"});
+  renameSync(tmp, file);
 }
 
 // CLI 본체 + 심 설치. 번들에 cli/lively.mjs 가 없으면(구버전 번들) 조용히 건너뛴다(하위호환).
@@ -1856,6 +1878,7 @@ async function installShared(workRoots) {
 
   // lively CLI(#864) — 이 한 줄이 기존 멤버 전원에게 `lively` 를 배달한다(자동 업데이트가 이 설치기를 돌리므로).
   installCli();
+  recordSessionKit();
 
   // 런타임 자산(발행 묶음 .lively/ — 게이트웨이가 org_runtime_config·org_mcp_server 에서 주입) → ~/.lively 복사.
   //  훅(hooks-config.json)·register-clients(mcp-servers.json)가 런타임에 읽음. 없으면 스킵(구버전 번들 호환).

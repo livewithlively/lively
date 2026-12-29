@@ -18,7 +18,8 @@ import type { LivelyUser } from "../context.js";
 import { hiddenProjects } from "../v6/visibility.js";
 import { invitesWithout, leaveRefusal, newInvitees, notifySessionInvitees } from "./session-invite.js";   // #3870 — 초대 알림 · 초대받은 사람의 나가기   // #3870 — 초대받은 사람의 복제: 그 세션 프로젝트를 지금 볼 수 있나
 import { withPreissuedIdentity } from "./node-session-preissue.js";   // #4135 — 노드 세션의 id·훅·MCP 토큰은 relay 전에 게이트웨이가 굽는다
-import { retireSessionTokens, resolveRootPath } from "./profiles.js";                 // #4135 — 노드 세션을 죽일 때 그 토큰을 거둔다(#5611 — 훅 토큰은 유예 뒤)
+import { resolveRootPath } from "./profiles.js";
+import { prepareSessionTermination } from "../agent-runtime/session-termination.js";
 import { wrap, HttpError } from "../http/rest-util.js";
 import { aiLoginStep, isAiLoginHarness, parseAiLogin, type AiLoginHarness } from "./ai-login-flow.js";   // #2055 터미널 없는 AI 로그인
 import { cancelAiLogin, dropLoginSession, pasteAiLogin, readAiLogin, startAiLogin, touchHarnessSeat } from "./ai-login-run.js";
@@ -48,7 +49,7 @@ import { locateTranscript } from "./harness-io/locate.js";              // #1437
 import { sessionPromptsFromTranscript } from "./session-prompts.js";   // #4135 — 💬 질문 목록의 비-claude 갈래
 import { transcriptFsFor, type TranscriptFs } from "./harness-io/transcript-fs.js";   //  하기 위한 파사드(chat-routes 대화창과 같은 관문)
 import { resolveSessionDir } from "../sessions/session-desired.js";
-import { getSessionState, deleteSessionState, setClaudeSessionId, markSessionExited, markSessionEnded, markSessionSuperseded, resolveSessionSuccessor, retiredSessionIds, conversationPeers, clearSessionStopNote, switchSessionAi, switchedFromFiles, type SessionState } from "../sessions/session-state.js";   // #2231 — 복원된 옛 id 는 지우지 않고 이정표로 남긴다 · #3891 같은 대화를 도는 세션 후보
+import { getSessionState, setClaudeSessionId, markSessionExited, markSessionEnded, markSessionSuperseded, resolveSessionSuccessor, retiredSessionIds, conversationPeers, clearSessionStopNote, switchSessionAi, switchedFromFiles, type SessionState } from "../sessions/session-state.js";   // #2231 — 복원된 옛 id 는 지우지 않고 이정표로 남긴다 · #3891 같은 대화를 도는 세션 후보
 import { harnessEndVerdict, markLaunchFailed } from "../sessions/session-end.js";   // #4783 — 하네스가 스스로 끝났다는 런처 보고의 판정(순수) · #6999 시작하지 못한 세션의 목록 줄
 import { conversationHolderOnNode, heldRestoreMessage } from "./restore-held.js";   // #6163 — 대화를 쥔 프로세스가 살아 있으면 복원이 새로 띄우지 않는다
 import { restoreKey, restoreSerial } from "./restore-line.js";   // #6827 — 자동 다시 열기와 같은 줄에 선다
@@ -1573,6 +1574,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const convId = st.claude_session_id || durable?.conv_uuid || convIdFromTranscriptPath(from, st.transcript_path) || "";
     facts.hasConv = !!convId;
     refuse();
+    const { checkSessionHarnessSwitch } = await import("../agent-runtime/session-assets.js");
+    await checkSessionHarnessSwitch(id, me, from, to, !nodeId || nodeSupports(nodeId, "sessionAssetsV2"));
     const reported = st.transcript_path || null;
     const lost = (): HttpError => new HttpError(409, "이 세션의 대화 기록을 찾지 못해 옮길 수 없습니다.");
 
@@ -1622,8 +1625,10 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         }
       },
       async stop() {
+        const finish = await prepareSessionTermination(id, { owner: st.owner, nodeId: st.node_id ?? null, created: st.created });
         if (!nodeId) {
           if (await sessionGoneVerdict(id) !== true) await killSession(user, id, { preserveState: true, end: { why: "stop", by: me } });
+          else await finish();
           return;
         }
         //  «없다» 는 확답일 때만 끄기를 건너뛴다(DELETE 라우트의 노드 갈래와 같은 규칙).
@@ -1631,10 +1636,9 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         if (await isGone() !== true) {
           try { await relayNodeOp(nodeId, "kill", { user: { userId: me }, id }); }
           catch (e) { if (await isGone() !== true) throw e; }
-          await markSessionEnded(id, { why: "stop", by: me }).catch((e) => logger.warn({ err: e, id }, "끝난 사유 기록 실패(비치명)"));
+          await finish({ stopBy: me });
           void recordNotice(String(id), () => applyNotice(String(id), me, { action: "cancel" }));
-        }
-        await retireSessionTokens(id).catch((e) => logger.warn({ err: e, id }, "노드 세션 훅·MCP 토큰 회수 실패(비치명)"));
+        } else await finish();
       },
     };
 
@@ -2113,8 +2117,11 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       if (st && st.node_id !== nodeId) throw new HttpError(404, "그 노드에 이 세션이 없습니다");
       const admin = !!userOf(req).scopes?.includes("admin");
       if (st && st.owner !== me && !admin) throw new HttpError(403, "본인 세션이 아닙니다");
+      // 재기동이 끝나기 전에 이 요청의 답을 기다리는 경우가 있다. 복원 줄은 잡지 않는다.
+      const finish = await prepareSessionTermination(id, { nodeId, owner: st?.owner, created: st?.created });
+      const online = nodeOnline(nodeId);
       let killed = false;
-      if (nodeOnline(nodeId)) {
+      if (online) {
         //  #6827 — 혼자 사라진 세션을 다시 여는 중일 수 있다. 그 사이에는 노드가 «없다»고 답해 끄라는 말이 나가지 않으므로, 끝내기로 한 것을 먼저 알린다.
         noteStopAsked(nodeId, id);
         // 노드가 답해서 '없다'고 할 때만 kill 을 건너뛴다. 못 물으면(타임아웃) 살아 있다고 보고 kill 을 보낸다 — kill 이
@@ -2130,11 +2137,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
           }
         }
       }
-      // #4135 — 게이트웨이가 relay 전에 구워 실어 준 이 세션의 훅·MCP 토큰(preissued)을 여기서 거둔다(MCP 는 즉시,
-      //  훅은 유예 뒤) — 노드의 killSession 은 DB 가 없어 못 거둔다. 보관(reclaim)도 판은 내리므로 같이
-      //  거둔다(복원은 새로 굽는다). 거둔 개수 0 은 오류가 아니다(이 변경 전에 뜬 세션 = 실어 준 적 없음).
-      //  #5611 — 훅 토큰은 즉시가 아니라 유예 뒤에 죽는다(retireSessionTokens): 내려가는 세션의 SessionEnd 훅이 그 토큰으로 마지막 답을 올린다.
-      await retireSessionTokens(id).catch((e) => logger.warn({ err: e, id }, "노드 세션 훅·MCP 토큰 회수 실패(비치명)"));
+      // 노드에는 중앙 DB가 없다. 이 요청이 내린 실행의 자격과 훅을 중앙에서 함께 닫는다.
       // 보관(reclaim=1)이면 **행을 남긴다** — tmux 만 내리고 좌표·대화 id 는 DB 에 그대로 두어 restorable 로 남는다.
       //  복원 경로(POST …/restore)가 st.node_id 를 보고 그 노드에 다시 create 를 릴레이하므로 노드 세션도 되살아난다.
       //  기본(완전 삭제)은 종전과 같다: 노드가 꺼져 있어 tmux 를 못 건드려도 사용자가 '복원 안 함'을 명시했으니 행은 지운다.
@@ -2144,20 +2147,13 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         //  — 사용자에겐 '눌러도 안 없어지는 ×' 였다. 그 PC 가 켜져야 그 세션을 멈출 수 있다는 게 사실이므로 그대로 말한다.
         //  #6706 — 끊긴 컴퓨터의 세션을 중앙이 이어받을 참이면 실행권을 거둘 수 있다. 그 컴퓨터는 돌아오는 대로 스스로 끝낸다.
         //  #6827 — 붙어 있어도 거둔다. 아래의 «사람이 멈췄다»는 먼저 적힌 까닭(오류 · 혼자 사라짐)이 있으면 남지 않는다.
-        const cut = await (await import("../agent-runtime/execution-watch.js")).endLost(id);
-        if (!killed && !nodeOnline(nodeId) && !cut) {
-          throw new HttpError(503, "그 컴퓨터(" + nodeId + ")가 지금 연결돼 있지 않아 이 세션을 멈출 수 없어요 — 켜지면 다시 시도해 주세요");
-        }
-        //  #4783 — 사람이 멈췄다(끝난 사유). 노드에 끄기를 **보낸 뒤** 적는다 — 노드 세션은 그 컴퓨터의 런처가 보고하지 않아 앞설 쪽이 없고,
-        //   못 끈 채 적으면 그 판의 다음 끝이 이 기록에 막힌다(첫 사실이 이긴다 — markSessionEnded).
-        if (st) await markSessionEnded(id, { why: "stop", by: me }).catch((e) => logger.warn({ err: e, id }, "끝난 사유 기록 실패(비치명)"));
+        await finish({ stopBy: me, cutLease: true, offline: !online });
         if (st) void recordNotice(String(id), () => applyNotice(String(id), st.owner, { action: "cancel" }));
         res.json({ ok: true, reclaimed: true, killed });
         return;
       }
       //  #6706 — 닿지 않는 컴퓨터면 실행권도 거둔다. 남겨 두면 그 컴퓨터가 돌아왔을 때 지운 세션이 이어서 돈다.
-      if (!killed) await (await import("../agent-runtime/execution-watch.js")).endLost(id).catch(() => false);
-      await deleteSessionState(id).catch((e) => logger.warn({ err: e, id }, "노드 세션 desired-state 삭제 실패(비치명)"));
+      await finish({ forget: true, cutLease: !killed, offline: !online });
       //  이 경로는 노드에 kill 을 **릴레이**하므로 게이트웨이 killSession 을 안 거친다 — 인스턴스는 여기서 닫는다(#1954 후속).
       await closeSessionAppInstances(id, "kill").catch((e) => logger.warn({ err: e, id }, "앱 인스턴스 닫기 실패(비치명)"));
       forgetTenantMap();
@@ -2170,12 +2166,16 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const reclaim = reclaimQ;
     // #1059 E — restorable(이미 tmux 에서 죽은) 세션의 '삭제' = desired-state 레코드 제거(복원 목록에서 지움).
     //  killSession 의 assertManage 는 tmux @box_owner 메타를 읽는데 세션이 gone 이면 그 메타가 없어 403 이 된다.
-    //  그래서 gone + DB 레코드 존재 시엔 DB 레코드의 owner 로 권한을 확인하고 레코드만 지운다(멱등).
-    if (!reclaim && await sessionGone(req.params.id)) {
+    //  이미 사라진 중앙 세션도 소유자와 실행 판을 확인하고, 상태 행을 지우기 전에 자격·훅을 닫는다.
+    if (await sessionGone(req.params.id)) {
       const st = await getSessionState(req.params.id);
       if (st) {
         if (st.owner !== idOf(u) && !u.scopes?.includes("admin")) throw new HttpError(403, "본인 세션이 아닙니다");
-        await deleteSessionState(req.params.id);
+        if (st.node_id && !isSelfNode(st.node_id)) throw new HttpError(409, "이 대화가 다른 컴퓨터로 이동했습니다. 새로고침한 뒤 다시 시도해 주세요.");
+        const finish = await prepareSessionTermination(st.id, { owner: st.owner, nodeId: st.node_id ?? null, created: st.created });
+        if (!await sessionGone(st.id)) throw new HttpError(409, "이 대화가 다시 열렸습니다. 새로고침한 뒤 다시 시도해 주세요.");
+        await finish(reclaim ? { stopBy: idOf(u) } : { forget: true });
+        if (reclaim) { res.json({ ok: true, reclaimed: true }); return; }
         await closeSessionAppInstances(req.params.id, "kill").catch((e) => logger.warn({ err: e, id: req.params.id }, "앱 인스턴스 닫기 실패(비치명)"));
         forgetTenantMap();
         res.json({ ok: true, forgot: true });
@@ -2362,8 +2362,29 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const op: NodeOp = input.appId ? "createAppSession" : "create";
       const relayUser = { userId: owner } as LivelyUser;
       await lendLogins(home);   // #6999 — 세션 화면에서 다시 로그인하고 곧바로 여는 자리다. 새 로그인이 간 다음에 띄운다
-      const session = await withPreissuedIdentity(relayUser, remoteInput, (created) =>   // #4135 — 복원도 새 id·토큰 한 벌로 뜬다
-        relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites }));
+      const session = await withPreissuedIdentity(relayUser, remoteInput, async (created) => {
+        // 복원은 새 번호와 자격을 쓴다. 선택이 있는 대화에서 지원하지 않는 노드로 일반 생성을 보내지 않는다.
+        const pre = created.preissued!;
+        const { resumeSessionAssets, endSessionAssets } = await import("../agent-runtime/session-assets.js");
+        created.assetScope = await resumeSessionAssets(id, owner, created.harness, pre.id, nodeSupports(nodeId, "sessionAssetsV2"), pre);
+        let carried = false;
+        try {
+          if (created.assetScope) {
+            const { carrySessionApps } = await import("../apps/session-apps.js");
+            carried = (await carrySessionApps(id, pre.id)) > 0;
+          }
+          const opened = await relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites });
+          if (created.assetScope && opened.id !== pre.id) throw new HttpError(409, "복원한 실행 번호가 달라 대화 설정을 적용할 수 없습니다. 실행 컴퓨터를 업데이트해 주세요.");
+          return opened;
+        } catch (error) {
+          // 새 번호만 되돌린다. 다른 번호로 답했을 때 그 번호를 근거로 다른 판을 내리면 안 된다.
+          if (created.assetScope) await endSessionAssets(pre.id, created.assetScope.runId)
+            .catch(e => logger.warn({ err: e, id: pre.id }, "복원하지 못한 대화의 실행 설정을 닫지 못했습니다."));
+          if (carried) await (await import("../apps/session-apps.js")).dropSessionApps(pre.id)
+            .catch(e => logger.warn({ err: e, id: pre.id }, "복원하지 못한 대화의 앱 연결을 정리하지 못했습니다."));
+          throw error; // withPreissuedIdentity가 방금 발급한 자격만 회수한다.
+        }
+      });
       await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: owner }, id: session.id }));
       await registerSessionInstance(session.id, owner, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
       // #4135 — 복원도 생성(launchSession ⑦)과 같은 뒷일: 프로젝트 소속을 DB(execution_session)에 확정한다. 종전엔 이 줄이 없어

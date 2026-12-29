@@ -311,6 +311,17 @@ bashKept ? ok("⑤ 다른 matcher 의 동일 스크립트 항목 보존") : bad(
   writeFileSync(join(member, "config.toml"), SEED);
   install(homeA, member);
   const cfgA = readFileSync(join(member, "config.toml"), "utf8");
+  const manifest = join(homeA, ".lively", "lib", "session-kit.json");
+  !existsSync(manifest) ? ok("설치 파일이 부족한 구판은 대화별 실행을 지원한다고 표시하지 않는다") : bad("구판 지원 표시");
+  cpSync(join(HERE, "..", "cli"), join(bundle, "cli"), {recursive: true});
+  install(homeA, member);
+  const { createHash } = await import("node:crypto");
+  const installed = existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")) : null;
+  const parts = ["hooks/run-custom.mjs", "hooks/sync-harness-assets.mjs", "lib/session-mcp.mjs",
+    "lib/lively-mcp-gateway.mjs", "lib/lively-mcp-local.mjs"];
+  installed?.version === 2 && parts.every(f => installed.files[f] ===
+    createHash("sha256").update(readFileSync(join(homeA, ".lively", f))).digest("hex"))
+    ? ok("대화별 실행을 지원하는 설치본은 실제 훅과 도구 파일을 식별한다") : bad("설치본의 대화별 실행 지원 표시");
   tables(join(member, "config.toml")) === 1 && cfgA.startsWith(SEED) && !existsSync(join(homeA, ".codex", "config.toml"))
     ? ok("⑯a ★ CODEX_HOME(구성원 홈)의 config.toml 에 배선 · 있던 설정 줄 보존 · <HOME>/.codex 는 안 만든다")
     : bad("⑯a ★ CODEX_HOME 에 배선이 안 갔다", `memberTables=${tables(join(member, "config.toml"))} seedKept=${cfgA.startsWith(SEED)} hostCreated=${existsSync(join(homeA, ".codex", "config.toml"))}`);

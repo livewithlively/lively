@@ -202,7 +202,7 @@ const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask
 //  resources(#6705) = 그 세션의 CPU·메모리를 조회하고 바꾼다(terminal/local-resources). 선언하지 않은 옛 번들엔 보내지 않는다 —
 //   게이트웨이가 «그 컴퓨터의 라이블리를 갱신해야 한다» 고 답한다.
 // 대화별 자산은 서버가 실행 번호·설정 판을 붙여 처음부터 보낸다. 구 노드는 명시 선택을 받지 않는다.
-const NODE_OPS_NEW = ["runWork", "stopWork", "provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "sessionAssets", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "runJob", "stopJob", "pcAi", "pcAiMember", "setKeepAwake", "resources", "exec", "lendLogin"] as const;
+const NODE_OPS_NEW = ["runWork", "stopWork", "provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "sessionAssets", "sessionAssetsV2", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "runJob", "stopJob", "pcAi", "pcAiMember", "setKeepAwake", "resources", "exec", "lendLogin"] as const;
 
 // 이 빌드가 아는 op 전량. **타입이 이 배열에서 파생**되므로 목록과 타입이 어긋날 수 없다.
 export const NODE_OPS = [...NODE_OPS_V1, ...NODE_OPS_NEW] as const;

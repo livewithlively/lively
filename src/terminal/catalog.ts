@@ -941,13 +941,16 @@ export interface CreateInput {
 // 기본값(off)을 읽으면 마우스 추적을 끈 채 시작한다. 현재 pane의 세션에서 먼저 켠다.
 const CODEX_TMUX_MOUSE_SETUP = 'if [ "$1" = codex ] && [ -n "${TMUX_PANE:-}" ]; then tmux set-option -t "$TMUX_PANE" mouse on >/dev/null 2>&1 || true; fi';
 
+// 실행별 설정을 준비한 경우에만 이 판의 정리 절차를 붙인다. 재시도와 복구 셸은 유지한다.
+export const HARNESS_EXIT = 'lively_finish() { exit "$1"; }';
 const LAUNCH_SH = [
   'set -m',
+  HARNESS_EXIT,
   'notice=$1; notfound=$2; shift 2',
   CODEX_TMUX_MOUSE_SETUP,
   '"$@"',
   'rc=$?',
-  '[ "$rc" -eq 0 ] && exit 0',
+  '[ "$rc" -eq 0 ] && lively_finish 0',
   // 127 = 명령을 못 찾음(셸 규약) — "하네스가 죽었다"와 원인·처방이 전혀 다르다(#1541 실측: GUI 가 구운 좁은
   //  PATH 로 노드가 떠서 pane 이 claude 를 못 찾음). 이 갈래만 다른 안내를 찍는다.
   'if [ "$rc" -eq 127 ]; then printf \'\\n%s\\n\' "$notfound"; else printf \'\\n%s\\n\' "$notice"; fi',
@@ -977,6 +980,7 @@ const LAUNCH_SH = [
 //   · 게이트웨이 주소·워크스페이스 머리글은 훅과 같은 출처다(kit/hooks/work-flag.mjs SCOPE_HDRS).
 const LAUNCH_STOP_SH = [
   'set -m',
+  HARNESS_EXIT,
   'notice=$1; notfound=$2; nres=$3; shift 3',
   CODEX_TMUX_MOUSE_SETUP,
   'case "$nres" in ""|*[!0-9]*) nres=0;; esac',
@@ -1013,7 +1017,7 @@ const LAUNCH_STOP_SH = [
   't0=$(clock)',
   '"$@"',
   'rc=$?',
-  '[ "$rc" -eq 0 ] && { report 0 0; exit 0; }',
+  '[ "$rc" -eq 0 ] && { report 0 0; lively_finish 0; }',
   'early; e=$?',
   //  ② 이어 열기가 곧바로 죽었다 → 이어 열기 인자를 빼고 새 대화로 한 번 더. 갈래는 **종료코드 1** 뿐이다 — 없는 대화 id 로 열면 claude·codex 가
   //   1 로 끝난다(T2 실측). 그 밖(127 실행 파일 없음 · 137 메모리 부족 강제 종료 · 143 신호)은 «대화를 못 찾았다» 가 아니다 — 새 대화로 열면
@@ -1028,11 +1032,11 @@ const LAUNCH_STOP_SH = [
   '  t0=$(clock)',
   '  "$@"',
   '  rc=$?',
-  '  [ "$rc" -eq 0 ] && { report 0 0; exit 0; }',
+  '  [ "$rc" -eq 0 ] && { report 0 0; lively_finish 0; }',
   '  early; e=$?',
   'fi',
   //  ① 한동안 돌던 하네스가 죽었다 → 셸 없이 끝낸다(tmux 가 끝나면 컨테이너도 걷힌다 — 다시 열면 이어진다).
-  '[ "$e" -eq 1 ] && { report "$rc" 0; exit "$rc"; }',
+  '[ "$e" -eq 1 ] && { report "$rc" 0; lively_finish "$rc"; }',
   //  ③ 기동하자마자 죽었다(또는 시계를 못 읽었다) → 원인을 읽고 고칠 수 있게 안내와 셸을 남긴다(종전 런처와 같다).
   'if [ "$rc" -eq 127 ]; then printf \'\\n%s\\n\' "$notfound"; else printf \'\\n%s\\n\' "$notice"; fi',
   //  #4783 — 기동 직후에 죽었으면 «기동 실패», 시계를 못 읽어 모르면 «비정상 종료» 로 알린다(어느 쪽이든 오류다). 안내를 먼저 찍고 알린다.

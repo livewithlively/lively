@@ -183,6 +183,8 @@ export interface WorkRequest {
   agentKey: string;
   /** 에이전트 설정에 정해 둔 업무(리듬)의 key. 할 일은 신원 모듈이 그 설정에서 읽는다(workBrief). */
   routine: string | null;
+  /** 실행을 접수할 때만 확인한다. 기록하거나 하네스에 전달하지 않는다. */
+  scheduleClaim?: ScheduleClaim;
   /** 맡긴 쪽. trigger 는 WorkTrigger 가운데 하나. 정기 업무의 createdBy 는 그 업무를 마지막으로 고친 사람이다(개인 계정을 쓸 수 있는지 본다). */
   requester: Requester;
   /** 덧붙이는 말. manual · app_call 이면 맡긴 쪽의 부탁이고(업무가 없으면 이것이 곧 할 일이다), schedule · event 면 함께 온 글이라 자료로 다룬다. 비어도 된다. */
@@ -346,6 +348,7 @@ export interface KitAbility { hooks: boolean }
 
 /** 정해 둔 업무(리듬) · 깨우기의 할 일 — 실행에 넣을 첫 말(이번에 처음 전하는 피드백 포함). */
 export interface WorkBrief { title: string; text: string; timeoutMin: number | null; feedbackIds: number[] }
+export interface ScheduleClaim { version: number; cron: string; token: string }
 export interface WorkBriefInput {
   agentKey: string;
   routine: string | null;
@@ -354,7 +357,7 @@ export interface WorkBriefInput {
   asked?: boolean;
   signalId?: string;
   /** 서버가 확인한 호출 경로. 접수 없이 문구만 읽는 자리에서는 생략한다. */
-  request?: { requester: Requester; audience: Audience; eventId: string };
+  request?: { requester: Requester; audience: Audience; eventId: string; scheduleClaim?: ScheduleClaim };
 }
 export type AccountTarget = Pick<RunSetup, "model" | "node" | "builtin">;
 export type WorkBriefResult =

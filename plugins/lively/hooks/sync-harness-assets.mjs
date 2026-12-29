@@ -28,9 +28,9 @@
 // 보안: id 슬러그 재검증 + 경로 containment(대상 디렉터리 밖이면 skip) + 심링크 통과 거부(멤버 파일 탈취 방지).
 // 페일오픈: 어떤 실패든 조용히 exit 0 — 실제 작업 세션을 절대 막지 않는다. 토큰 값은 절대 출력/로깅하지 않는다.
 // 비활성화(incognito): LIVELY_OFF=1 → no-op. 어드민 토글: hooks-config.json hooks.sync_harness_assets===false.
-import { readFileSync, writeFileSync, mkdirSync, rmSync, rmdirSync, existsSync, lstatSync, readdirSync, renameSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync, rmdirSync, existsSync, lstatSync, readdirSync, renameSync, statSync, linkSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join, dirname, basename, relative, isAbsolute } from "node:path";
 // 하네스별 규약(경로·확장자·본문형식·재로드)은 **표 한 벌**에서 온다 — 종전엔 placement()·assetDirs() 두 곳이
 //  따로 하드코딩돼 어긋날 수 있었다(어긋나면 관측·로컬토글에서 그 종류가 통째로 안 보인다).
@@ -414,22 +414,43 @@ function writeAsset(asset, prevEntry) {
   const file = place.file;
   const root = place.root;
   if (!within(root, file)) return { ok: false }; // containment 위반(있을 수 없지만 방어)
-  // 심링크 거부 — 파일 자신 + 스킬 디렉터리(있으면)
-  if (anySymlink([file, place.skillDir].filter(Boolean))) return { ok: false, symlink: true, id };
+  // 링크된 파일과 다른 사용자의 설치본은 변경하지 않는다.
+  const chain = [root, place.skillDir, file].filter(Boolean);
+  if (anySymlink(chain)) return { ok: false, symlink: true, id };
+  const inspect = () => lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  let before;
+  try { before = inspect(); } catch { return { ok: false }; }
+  if (before && (!before.isFile() || before.nlink !== 1n || process.geteuid && before.uid !== BigInt(process.geteuid()))) return { ok: false };
   // ★ 비파괴① — lively 가 심지 않은 기존 파일(멤버 본인 자산)은 절대 덮지 않는다. 슬러그 충돌(admin id == 멤버 로컬 스킬 id)
   //  시 org 자산을 그 멤버엔 미배포하고 멤버 파일을 보존한다(managed=매니페스트에 이 id 가 있었나 = lively 소유였나).
   const managed = !!prevEntry && prevEntry.file === file;
   if (!managed && existsSync(file) && !isOurCopy(file)) return { ok: false, collision: true, id };
 
   const content = composeFile(asset);
-  const entry = { kind, hash: asset.content_hash || "", file, ...(Number.isInteger(asset.version) ? { version: asset.version } : {}) };
-  // content_hash 동일 + 파일 존재 = 변경 없음(재작성 skip)
-  if (managed && prevEntry.hash && prevEntry.hash === entry.hash && existsSync(file)) return { ok: true, changed: false, entry };
+  // 서버의 content_hash는 하네스마다 다른 표지·형식까지 담지 않는다. 대화별 사본은 설치 바이트로 확인한다.
+  const materializedHash = createHash("sha256").update(content).digest("hex");
+  const entry = { kind, materializedHash, hash: asset.content_hash || "", file, ...(Number.isInteger(asset.version) ? { version: asset.version } : {}) };
+  if (managed && prevEntry.hash && prevEntry.hash === entry.hash && before) return { ok: true, changed: false, entry };
+  // 설치 도중 보이는 0바이트 파일을 대화 실행기가 개인 파일로 오인하지 않도록 완성한 판만 공개한다.
+  // 처음 설치할 때는 다른 대화나 사용자가 방금 만든 파일도 덮어쓰지 않는다.
+  const pending = join(dirname(file), ".lively-asset-" + randomUUID() + ".tmp");
+  let written = false;
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, content, { mode: 0o644 });
+    if (anySymlink(chain)) return { ok: false };
+    writeFileSync(pending, content, { mode: 0o644, flag: "wx" });
+    written = true;
+    const now = inspect();
+    if (anySymlink(chain)) return { ok: false };
+    if (!before) linkSync(pending, file);
+    else {
+      if (!now || now.dev !== before.dev || now.ino !== before.ino || now.ctimeNs !== before.ctimeNs) return { ok: false };
+      renameSync(pending, file);
+      written = false;
+    }
     return { ok: true, changed: true, entry };
   } catch { return { ok: false }; }
+  finally { if (written) { try { rmSync(pending); } catch { /* 직접 만든 임시 파일만 정리한다. */ } } }
 }
 
 // 새 위치와 이전 위치를 모두 레지스트리에서 가져온다.
@@ -756,7 +777,7 @@ async function main() {
     // desired 지만 이번에 (재)작성 안 됨(일시 실패 등) → 소유권 유지 위해 이전 매니페스트 엔트리 보존(파일 prune 방지).
     if (desiredBy.has(id)) {
       // 쓰지 못한 판은 이전 것과 짝훅이 같다고 확인할 수 없다. 이름은 다음 성공 때만 기록한다.
-      const { paired: oldPair, pairedHookId: _oldId, ...rest } = e;
+      const { paired: oldPair, pairedHookId: _oldId, materializedHash: _oldHash, ...rest } = e;
       const d = desiredBy.get(id);
       next[id] = { ...rest, ws: d.ws, ...(oldPair || d.paired ? { paired: true } : {}) };
       continue;

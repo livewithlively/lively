@@ -3,7 +3,7 @@
 //  피드백은 구성원 누구나 남긴다. 그래서 지시가 아니라 인용한 의견으로 싣고, 실을 때 지금의 요청 관계로 다시 거른다(agent-spec.feedbackSection).
 import { createHash } from "node:crypto";
 import { itemsPool } from "../../db/client.js";
-import type { Audience, PolicyInput, Requester, RunSetup, WorkBrief, WorkBriefInput, WorkBriefResult, WorkTrigger } from "../../agent-runtime/contract.js";
+import type { Audience, PolicyInput, Requester, RunSetup, ScheduleClaim, WorkBrief, WorkBriefInput, WorkBriefResult, WorkTrigger } from "../../agent-runtime/contract.js";
 import { applyWorkSettings, type TriggerOptions } from "../../agent-runtime/work-settings.js";
 import { isOwnWork, runChoiceOf, setupOf } from "./run-setup.js";
 import { askerOf } from "./member-tools.js";
@@ -51,7 +51,7 @@ export function workSettings(agent: Row, duty: Routine | null | undefined, condi
 /** 정기 실행에서 비용을 부담할 수 있는 사람은 부탁자와 일정을 만든 사람이다.
  * 접수할 때 읽은 업무와 계정의 근거를 고정한다. 공개·권한 정책은 매번 다시 적용한다. */
 export async function scheduleRevision(agent: Row, duty: Routine | null | undefined,
-  { requester, eventId }: Pick<PolicyInput, "requester" | "eventId">, setup: RunSetup,
+  { requester, eventId, scheduleClaim }: Pick<PolicyInput, "requester" | "eventId"> & { scheduleClaim?: ScheduleClaim }, setup: RunSetup,
   adminNow: (id: string) => Promise<boolean>): Promise<string | null> {
   const key = String(agent.key), asker = requester.asker ?? null;
   if (!eventId || !isOwnWork(requester, key) || requester.trigger !== "schedule") return null;
@@ -62,11 +62,15 @@ export async function scheduleRevision(agent: Row, duty: Routine | null | undefi
     if (!asker || requester.createdBy || !await adminNow(asker)) return null;
   } else {
     if (!duty?.cron || (duty.asked_by ?? null) !== asker) return null;
+    // 접수 뒤에는 점유를 반환하므로 정책 재검사에서는 아래에서 만든 업무 판을 대조한다.
+    if (scheduleClaim && scheduleClaim.cron !== duty.cron) return null;
     const { rows } = await itemsPool.query<ScheduleRow>(
       `SELECT COALESCE(updated_by, created_by) AS author, to_jsonb(c)->>'version' AS version
          FROM org_cron c WHERE id=$1 AND enabled AND action='agent_routine' AND cron_expr=$2
-          AND params->>'agent_key'=$3 AND params->>'routine'=$4`,
-      [routineCronId(key, duty.key), duty.cron, key, duty.key]);
+          AND params->>'agent_key'=$3 AND params->>'routine'=$4
+          AND ($5::text IS NULL OR (to_jsonb(c)->>'version'=$5 AND to_jsonb(c)->>'claim_id'=$6
+               AND (to_jsonb(c)->>'claim_until')::timestamptz>clock_timestamp()))`,
+      [routineCronId(key, duty.key), duty.cron, key, duty.key, scheduleClaim?.version ?? null, scheduleClaim?.token ?? null]);
     schedule = rows[0];
     if (!schedule || (schedule.author?.startsWith("agent:") ? null : schedule.author) !== requester.createdBy) return null;
   }

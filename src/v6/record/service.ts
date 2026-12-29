@@ -324,6 +324,18 @@ async function onlyOpensExternal(q: Q, agentId: unknown, payload: Row | undefine
   return keys(patch.requesters) === keys([...before, { kind: "external" }]);
 }
 
+/** 바로 확정을 요청한 사람에게만 적용한다. 미리보기에서도 같은 조건에서 같은 거절 사유를 돌려준다. */
+export async function humanMayApply(c: RecordCtx, judge: string, onboarding = false): Promise<boolean> {
+  if (c.surface !== "web") {
+    const adminSession = c.surface === "mcp" && !!c.admin && !c.agent && !steeredBy(c);
+    if (!adminSession) fail("human_only", "바로 확정은 화면이나 관리자의 대화 세션에서 된다 — 이 세션은 해당하지 않는다. apply 없이 내면 변경안으로 남는다");
+    if (!onboarding && !(await recordSessionApplyEnabled())) {
+      fail("human_only", "이 워크스페이스는 조직 설정 «관리자 세션의 바로 확정» 이 꺼져 있어 세션에서 바로 확정하지 못한다 — 관리자가 「에이전트 ▸ 판정함」 위에서 켤 수 있다. apply 없이 내면 변경안으로 남는다");
+    }
+  }
+  return !!c.admin || c.member === judge;
+}
+
 export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id, payload, reason, agent, decision_id, review_id, task_id, apply, noAuto, own_schedule }: ProposeArgs): Promise<Row> {
   const via = viaOf(c), by = actorOf(c), steered = steeredBy(c);
   const who = agent ?? c.agent;
@@ -354,14 +366,7 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
     const onboardingCreate = fromSession && c.team_onboarding === true && kind === "agent_change" && !!payload?.create && !target_id;
     //  (#6666) 기본 에이전트가 이미 있는 워크스페이스의 온보딩 — 새로 만들지 않고 그 에이전트가 «바깥 사람» 의 요청도 받게만 한다(사람이 그 자리에서 동의했다). 그 한 가지뿐이다.
     const onboardingOpen = fromSession && c.team_onboarding === true && kind === "agent_change" && !!target_id && (await onlyOpensExternal(q, target_id, payload));
-    if (fromSession) {
-      const adminSession = c.surface === "mcp" && !!c.admin && !c.agent && !steered;
-      if (!adminSession) fail("human_only", "바로 확정은 화면이나 관리자의 대화 세션에서 된다 — 이 세션은 해당하지 않는다. apply 없이 내면 변경안으로 남는다");
-      if (!onboardingCreate && !onboardingOpen && !(await recordSessionApplyEnabled())) {
-        fail("human_only", "이 워크스페이스는 조직 설정 «관리자 세션의 바로 확정» 이 꺼져 있어 세션에서 바로 확정하지 못한다 — 관리자가 「에이전트 ▸ 판정함」 위에서 켤 수 있다. apply 없이 내면 변경안으로 남는다");
-      }
-    }
-    if (c.admin || c.member === judge) {
+    if (await humanMayApply(c, judge, onboardingCreate || onboardingOpen)) {
       const r = await review(q, c, cr, { action: "approve", by: String(c.member),
         note: onboardingCreate ? ONBOARDING_CREATE_NOTE : onboardingOpen ? "팀 랜딩 온보딩 도구가 기본 에이전트의 바깥 사람 요청을 켬(관리자가 안내를 듣고 동의했다)"
           : fromSession ? "관리자가 대화 세션에서 바로 확정(조직 설정 «관리자 세션의 바로 확정»)" : "낸 사람이 바로 확정" });

@@ -18,7 +18,7 @@
 //  (terminal/node-session-state.ts). 노드가 이 표를 읽지 않아도 되는 이유: 노드는 자기 tmux(@box_*)로 충분하고,
 //  가시성·복원 판정은 전부 게이트웨이 몫이다(F7 정책/실행 분리).
 import { changedRowsCache } from "../db/changed-rows.js";
-import { boundTenantId, itemsPool, withTx } from "../db/client.js";
+import { boundTenantId, itemsPool, withTx, type Db } from "../db/client.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { creationOriginOf, type SessionCreationOrigin } from "./session-creation.js";
 import { type LabelSource } from "./session-label-source.js";
@@ -478,7 +478,7 @@ export async function markSessionOomKilled(id: string): Promise<boolean> {
  *    (판 시작이 바뀌었으면) 아무것도 안 바꾼다 — 안 그러면 옛 판의 확답이 살아 있는 새 판에 «고장» 으로 적힌다(격리 리뷰).
  *  반환 = 적었나(false: 행 없음 · 이미 적힘 · 남의 행 · 옛 판의 보고 · 다른 판). best-effort — 호출부는 실패해도 끄기를 계속한다.
  */
-export async function markSessionEnded(id: string, e: SessionEndInput, guard: { owner?: string; t0?: number; created?: number } = {}, nowSec = Math.floor(Date.now() / 1000)): Promise<boolean> {
+export async function markSessionEnded(id: string, e: SessionEndInput, guard: { owner?: string; t0?: number; created?: number } = {}, nowSec = Math.floor(Date.now() / 1000), db: Db = itemsPool): Promise<boolean> {
   if (onNode()) return false;   // 노드엔 DB 가 없다(노드 세션의 행은 게이트웨이가 고친다)
   const vals: unknown[] = [id, JSON.stringify(buildEndNote(e, nowSec)), e.why === "stop"];
   let where = `id=$1 AND (end_note IS NULL OR end_note->>'why' IS NULL
@@ -486,7 +486,7 @@ export async function markSessionEnded(id: string, e: SessionEndInput, guard: { 
   if (guard.owner !== undefined) { vals.push(guard.owner); where += ` AND owner=$${vals.length}`; }
   if (guard.t0 !== undefined) { vals.push(Math.floor(guard.t0) + END_REPORT_CLOCK_SLACK_SEC); where += ` AND COALESCE(created, 0) <= $${vals.length}`; }
   if (guard.created !== undefined) { vals.push(Math.floor(guard.created)); where += ` AND COALESCE(created, 0) = $${vals.length}`; }
-  const r = await itemsPool.query(`UPDATE org_session_state SET end_note=$2::jsonb, updated_at=now() WHERE ${where}`, vals);
+  const r = await db.query(`UPDATE org_session_state SET end_note=$2::jsonb, updated_at=now() WHERE ${where}`, vals);
   return (r.rowCount ?? 0) > 0;
 }
 
@@ -1084,8 +1084,8 @@ export async function retiredSessionIds(ids: string[]): Promise<Set<string>> {
 }
 
 // desired-state 삭제 — 사용자가 **명시적으로 kill** 한 세션만(복원 안 함). reaper 회수는 보존(restorable) 하므로 호출 안 함.
-export async function deleteSessionState(id: string): Promise<void> {
+export async function deleteSessionState(id: string, db: Db = itemsPool): Promise<void> {
   if (onNode()) return;   // #1791 — 노드엔 DB 가 없다(노드 세션 kill 은 게이트웨이 DELETE 라우트가 행을 지운다)
-  await itemsPool.query("DELETE FROM org_session_state WHERE id=$1", [id]);
+  await db.query("DELETE FROM org_session_state WHERE id=$1", [id]);
   invalidateDisplayRead();
 }

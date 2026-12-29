@@ -5,7 +5,7 @@
 //  실행: node scripts/run-tests.mjs sync-harness-assets-workspaces
 //  W1~W13 은 사양 행위 1~13 에 하나씩 대응한다. W23~W29 는 메인테이너 리뷰에서 더했다 — 한 HOME 을 여러 Claude 프로필이 같이 쓰는 박스 ·
 //  종전 형식 항목 · 매니지드에서 판정값을 못 받은 받기 · 변이 실험에서 살아남은 분기(멤버 파일 보존 · 목록 배열 없음 · 자리 다른 해시 같음).
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, openSync, closeSync, linkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawn } from "node:child_process";
@@ -379,9 +379,24 @@ try {
     await sync(null);
     eq("W22 세션 목록의 짝훅 자산 유지 · 주인 team-a", [onDisk("guard22")[0], claudeList().guard22?.ws, claudeList().guard22?.paired], [true, "team-a", true]);
     eq("W22a 다른 대화에서 선택한 훅과 비교할 수 있게 짝훅 이름도 유지", claudeList().guard22?.pairedHookId, "guard22-hook");
+    eq("W22c 하네스의 표지까지 포함한 실제 설치본을 확인한다", claudeList().guard22?.materializedHash, hash(readFileSync(skillFile("guard22"), "utf8")));
     ASSETS = { [PRIMARY]: [], "team-a": [skill("guard22")] };
     await sync("team-a");
     eq("W22b 짝훅 관계를 해제하면 이전 이름과 표식 모두 없어짐", Object.keys(claudeList().guard22).filter(k => k.startsWith("paired")), []);
+    const installed = skillFile("guard22");
+    const old = readFileSync(installed, "utf8"), fd = openSync(installed, "r");
+    try {
+      ASSETS["team-a"] = [skill("guard22", "교체한 새 본문")];
+      await sync("team-a");
+      eq("W22d 이미 읽고 있던 사본을 중간에 바꾸지 않는다", [readFileSync(fd, "utf8") === old, readSkill("guard22").includes("교체한 새 본문")], [true, true]);
+    } finally { closeSync(fd); }
+    const other = join(HOME, "my-file");
+    linkSync(installed, other);
+    const kept = readFileSync(other, "utf8");
+    ASSETS["team-a"] = [skill("guard22", "따로 연결된 파일은 건드리지 않는다")];
+    await sync("team-a");
+    eq("W22e 다른 파일과 연결된 판을 덮어쓰거나 새 판으로 인증하지 않는다",
+      [readFileSync(other, "utf8") === kept, !!claudeList().guard22?.materializedHash], [true, false]);
   }
 
   // W23~W25 — 한 HOME(받은 목록 하나)을 여러 Claude 프로필(CLAUDE_CONFIG_DIR)이 같이 쓰는 박스. 비격리 중앙 박스는 구성원마다

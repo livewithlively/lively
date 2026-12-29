@@ -267,6 +267,84 @@ await t("[K12] ★ 마커가 있어도 심어 둔 토큰이 거절되면 새 토
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, ".claude", "settings.json"), "utf8")).token, dead.minted[0], "설정도 새 토큰으로 다시 만든다");
 });
 
+await t("[K13] 대화별 실행은 실행 계정에 설치된 파일을 확인한다. 구판의 훅 캐시로 통과할 수 없다", async () => {
+  const { sessionKitReady } = await import("./member-kit-seed.js");
+  const { createHash } = await import("node:crypto");
+  const home = path.join(tmp, "user-kit"), kit = path.join(home, ".lively");
+  for (const dir of ["lib", "hooks"]) fs.mkdirSync(path.join(kit, dir), { recursive:true });
+  const runner = path.join(kit, "hooks/run-custom.mjs");
+  fs.writeFileSync(runner, "old");
+  const file = path.join(kit, "lib/session-kit.json");
+  let harness = "claude";
+  const source = path.join(home,"actual-profile");
+  fs.mkdirSync(source);
+  const request = () => ({ harness, source, scope:{requiredEvents:[], profileEvents:["PreToolUse"]} });
+  const check = async (expected: boolean) => {
+    assert.equal(await sessionKitReady(home, null, request()), expected);
+    assert.equal(await sessionKitReady(home, { osUser:"box_u-k13", sessionId:"box-u-k13-4b6ca04d" }, request()), expected);
+  };
+  process.env.LIVELY_SESSION_EXEC = `${process.execPath} ${sessionRelay}`;
+  resetLog(); resetSessionLog();
+  try {
+    await check(false);
+    fs.writeFileSync(path.join(kit, "hooks-config.json"), JSON.stringify({ hooks: ["prior"] }));
+    await check(false);
+    fs.writeFileSync(file, "bad json");
+    await check(false);
+    const files: Record<string,string> = {};
+    for (const f of ["hooks/run-custom.mjs","hooks/sync-harness-assets.mjs","lib/session-mcp.mjs",
+        "lib/lively-mcp-gateway.mjs","lib/lively-mcp-local.mjs"]) {
+      fs.writeFileSync(path.join(kit, f), "installed-" + f);
+      files[f] = createHash("sha256").update("installed-" + f).digest("hex");
+    }
+    fs.writeFileSync(file, JSON.stringify({ version:1, files }));
+    await check(false);
+    const events = ["SessionStart","SessionEnd","PreToolUse"];
+    const claude = Object.fromEntries(events.map(event => [event, [
+      { hooks:[{ type:"command",command:'"node" "$HOME/.lively/hooks/run-custom.mjs" ' + event }] }
+    ]]));
+    const codex = Object.fromEntries(events.map(event => [event, [
+      "[[hooks."+event+"]]", "[[hooks."+event+".hooks]]", 'type = "command"',
+      "command = " + JSON.stringify('env LIVELY_HARNESS=codex "node" "' + runner + '" ' + event), 'timeout = 10'
+    ].join("\n")]));
+    fs.writeFileSync(file, JSON.stringify({ version:2, files, runners:{claude, codex} }));
+    await check(false); // 설치했지만 아직 이 프로필에 연결하지 않았다.
+    const settings = path.join(source,"settings.json");
+    const writeClaude = (hooks: unknown, disabled=false) => fs.writeFileSync(settings, JSON.stringify({ hooks, disableAllHooks:disabled }));
+    writeClaude(claude,true);
+    await check(false);
+    writeClaude({...claude,PreToolUse:[]});
+    await check(false);
+    writeClaude(claude);
+    fs.writeFileSync(settings, fs.readFileSync(settings,"utf8").replaceAll("run-custom.mjs","old-custom.mjs"));
+    await check(false);
+    writeClaude(claude);
+    await check(true);
+    harness = "codex";
+    await check(false);
+    const config = path.join(source,"config.toml");
+    const toml = Object.values(codex).join("\n\n")+"\n";
+    fs.writeFileSync(config, toml.replaceAll("run-custom.mjs","old-custom.mjs"));
+    await check(false);
+    fs.writeFileSync(config, "[features]\nhooks = false\n"+toml);
+    await check(false);
+    fs.writeFileSync(config, toml.replace(codex.PreToolUse, ""));
+    await check(false);
+    fs.writeFileSync(config, toml);
+    await check(true);
+    for (const f of Object.keys(files)) {
+      fs.writeFileSync(path.join(kit,f), "old");
+      await check(false);
+      fs.writeFileSync(path.join(kit,f), "installed-" + f);
+    }
+    assert.equal(calls().length, 0);
+    assert.ok(sessionCalls().length >= 10 && sessionCalls().every(c => c.osUser === "box-u-k13-4b6ca04d"));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(kit, "hooks-config.json"), "utf8")), { hooks:["prior"] });
+  } finally {
+    delete process.env.LIVELY_SESSION_EXEC;
+  }
+});
+
 installTenantSlugResolver(() => null);
 delete process.env.LIVELY_MEMBER_EXEC;
 fs.rmSync(tmp, { recursive: true, force: true });

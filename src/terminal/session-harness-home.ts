@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { constants, promises as fsp, type BigIntStats } from "node:fs";
 import type { SessionAssetScope } from "../agent-runtime/session-asset-plan.js";
 import type { ExecAt } from "./terminal-member-fs.js";
+import { HARNESS_EXIT } from "./catalog.js";
 
 interface SessionHomeInput {
   harness: string;
@@ -21,9 +22,9 @@ const viewPath = (home: string, workspace: string, id: string, nonce: string) =>
   path.join(home, ".lively", "session-views", digest(workspace, id, nonce).slice(0, 32));
 
 export function sessionHarnessHome({ harness, home, sessionId, profile, workspace, manifestHome, scope }: SessionHomeInput) {
-  const kinds = scope?.fileKinds ?? [], hooks = scope?.activeHookIds;
-  // 코덱스는 프록시가 받을 env_vars도 현 세션의 설정 사본에만 보완한다.
-  if (!kinds.length && !hooks && !(scope && harness === "codex")) return null;
+  if (!scope) return null;
+  // 도구만 지정해도 현재 웍스의 설치본만 고정한다. 구판이 짝훅을 알려 주지 않으면 단독 스킬만 남긴다.
+  const kinds = scope.fileKinds ?? [], hooks = scope.activeHookIds ?? [];
   if (harness !== "claude" && harness !== "codex") {
     throw new Error("이 실행 도구에서는 대화별 스킬과 짝훅을 구분할 수 없습니다. 클로드나 코덱스로 열어 주세요.");
   }
@@ -32,6 +33,7 @@ export function sessionHarnessHome({ harness, home, sessionId, profile, workspac
   const nonce = crypto.randomBytes(16).toString("hex");
   return {
     key, home, source, harness, kinds, hooks, workspace: workspace || "primary",
+    history: path.join(source, harness === "claude" ? "projects" : "sessions"),
     claudeState: path.join(profile || home, ".claude.json"),
     manifest: path.join(manifestHome || home, ".lively", "managed-harness-assets.json"),
     nonce, dir: viewPath(home, workspace || "primary", sessionId || "", nonce),
@@ -39,11 +41,55 @@ export function sessionHarnessHome({ harness, home, sessionId, profile, workspac
 }
 type Home = NonNullable<ReturnType<typeof sessionHarnessHome>>;
 export type SessionHome = Home | null;
-export const sessionHomeEnv = (view: Home) => [view.key + "=" + view.dir, "LIVELY_NO_AUTO_UPDATE=1"];
+export const sessionHomeEnv = (view: Home) => [view.key + "=" + view.dir, "LIVELY_SESSION_HISTORY_ROOT=" + view.history, "LIVELY_NO_AUTO_UPDATE=1"];
 
-/** 격리 경계를 넘은 뒤에만 적용한다. sudoers로 사용자의 설정 경로를 넘기지 않는다. */
-export const sessionHomeLaunch = (view: SessionHome, launch: string[]) =>
-  view ? ["env", ...sessionHomeEnv(view), ...launch] : launch;
+/** 사용자 전환 이후의 하네스에만 대화 설정과 공개 시도 번호를 준다. 자격과 범위는 파일에만 둔다. */
+export function sessionHomeLaunch(view: SessionHome, launch: string[], attempt = ""): string[] {
+  if (!view && (!attempt || !launch.length)) return launch; // 빈 명령은 box-spawn이 여는 로그인 셸이다.
+  if (!launch.length || attempt && !/^[A-Za-z0-9_.:-]{1,128}$/.test(attempt))
+    throw new Error("대화 실행 명령과 시도 번호를 확인해 주세요.");
+  return ["env", ...(view ? [...sessionHomeEnv(view), "LIVELY_SESSION_ASSET_FILE=1"] : []),
+    ...(attempt ? ["LIVELY_SESSION_ATTEMPT=" + attempt] : []), ...launch];
+}
+
+// 명시 종료와 하네스 자체 종료는 같은 실경로·장치·파일 번호·생성 시각을 대조한다.
+const DISPOSE = String.raw`function stamp(dir) {
+  const st = fs.lstatSync(dir, { bigint: true });
+  if (!st.isDirectory()) throw { code: "REPLACED" };
+  return [fs.realpathSync(dir), String(st.dev), String(st.ino), String(st.birthtimeNs)].join("\n");
+}
+function dispose(dir, created, checkOnly) {
+  const parent = path.dirname(dir);
+  const base = stamp(parent);
+  const proof = "\n" + base;
+  const sameParent = created.endsWith(proof);
+  // 상위 경로가 사라졌거나 바뀐 경우, 권한 오류, 연결 실패는 «이 실행의 경로가 없다»는 증거가 아니다.
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })) {
+    return { absent: sameParent && base === stamp(parent) };
+  }
+  if (checkOnly || stamp(dir) + (sameParent ? proof : "") !== created) return { removed: false };
+  fs.rmSync(dir, { recursive: true });
+  return { removed: true };
+}`;
+
+// 하네스가 스스로 끝나면 그 파일을 읽던 계정이 직접 정리한다. 서버에 삭제를 요청하거나
+// 종료 보고의 사용자·경로를 신뢰하지 않는다. 실행기가 준비한 값은 셸 구문과 분리한다.
+const ON_EXIT = String.raw`const fs = require("node:fs"), path = require("node:path");
+${DISPOSE}
+const { id, key, dir, created } = JSON.parse(Buffer.from(process.argv[1], "base64url").toString("utf8"));
+if (process.env.LIVELY_SESSION_ID === id && process.env[key] === dir) dispose(dir, created);`;
+
+export function bindSessionHomeExit(args: string[], launch: readonly string[], id: string, view: SessionHome, created?: string) {
+  if (!created || !view || viewPath(view.home, view.workspace, id, view.nonce) !== view.dir ||
+      launch[0] !== "sh" || launch[1] !== "-c" || launch[3] !== "lively-launch" || !launch[2]?.includes(HARNESS_EXIT)) return args;
+  const at = args.findIndex((arg, i) => arg === launch[2] && args[i - 1] === "-c" && args[i - 2] === "sh" && args[i + 1] === "lively-launch");
+  if (at < 0) return args;
+  const encoded = Buffer.from(JSON.stringify({ id, key: view.key, dir: view.dir, created })).toString("base64url");
+  const command = `lively_finish() { node -e '${ON_EXIT}' '${encoded}' >/dev/null 2>&1 || :; exit "$1"; }`;
+  const wrapped = args.slice();
+  wrapped[at] = launch[2].replace(HARNESS_EXIT, () => command);
+  return wrapped;
+}
 
 // 같은 코드를 실제로 읽을 사용자 권한으로 실행한다. 입력은 셸 명령이나 환경에 넣지 않는다.
 // 멤버 중계에는 입력 종료 신호가 없으므로 JSON 한 줄을 받은 즉시 응답한다.
@@ -56,36 +102,48 @@ function read(file) {
   catch (e) { if (e.code === "ENOENT") return null; throw e; }
 }
 
-function inventory(plan) {
-  const raw = read(plan.manifest);
-  const files = new Map();
-  if (!plan.kinds.length && !plan.hooks) return files;
-  if (raw === null) return files;
+// 링크를 따라가거나 같은 이름으로 교체된 파일을 다시 열지 않는다. 권한을 확인한
+// 시점의 바이트만 새 대화에 쓴다. 홈 자체는 프로필 링크일 수 있다.
+function assetBytes(root, file) {
+  const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
+  const expected = join(fs.realpathSync(root), path.relative(root, file));
+  const original = fs.lstatSync(file, { bigint: true });
+  if (!original.isFile() || original.nlink !== 1n || original.size > 8_388_608n ||
+      (process.geteuid && original.uid !== BigInt(process.geteuid())) || fs.realpathSync(file) !== expected) return null;
+  const same = st => st.dev === original.dev && st.ino === original.ino && st.size === original.size &&
+    st.mtimeNs === original.mtimeNs && st.ctimeNs === original.ctimeNs;
+  const fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
   try {
-    const entries = JSON.parse(raw)[plan.harness] ?? {};
-    for (const entry of Object.values(entries)) {
-      if (typeof entry?.file === "string") files.set(path.resolve(entry.file), entry);
+    if (!same(fs.fstatSync(fd, { bigint: true }))) return null;
+    const result = Buffer.alloc(Number(original.size));
+    let offset = 0;
+    while (offset < result.length) {
+      const n = fs.readSync(fd, result, offset, result.length - offset, offset);
+      if (!n) return null;
+      offset += n;
+    }
+    return same(fs.fstatSync(fd, { bigint: true })) && same(fs.lstatSync(file, { bigint: true })) &&
+      fs.realpathSync(file) === expected ? result : null;
+  } finally { fs.closeSync(fd); }
+}
+
+function inventory(plan) {
+  const files = new Map();
+  if (!fs.existsSync(plan.manifest)) return files;
+  try {
+    const raw = assetBytes(path.dirname(path.dirname(plan.manifest)), plan.manifest);
+    if (!raw) throw Error();
+    const entries = JSON.parse(raw.toString("utf8"))[plan.harness] ?? {};
+    for (const [id, entry] of Object.entries(entries)) {
+      if (typeof entry?.file === "string") files.set(path.resolve(entry.file), { ...entry, id });
     }
   } catch { throw { code: "MANIFEST" }; }
   return files;
 }
 
-// sync-harness-assets.mjs의 PROVENANCE_HEAD. 목록 쓰기 전 중단된 사본도 출처 표시로 구분한다.
-function keep(file, kinds, files, plan) {
-  if (!plan.kinds.length && !plan.hooks) return true;
-  const entry = files.get(path.resolve(file));
-  if (!entry) {
-    const text = read(file);
-    if (text === null) return false;
-    if (!/^(?:<!-- |# )라이블리가 materialize 한 사본입니다\./m.test(text)) return true;
-  }
-  const possible = kinds.includes(entry?.kind) ? [entry.kind] : kinds;
-  if (possible.some(kind => plan.kinds.includes(kind))) return false;
-  if (!plan.hooks) return true;
-  // 목록이 없거나 이전 판의 paired:true만 있으면 짝훅 유무와 이름을 확인할 수 없다.
-  if (!entry) return false;
-  if (!entry.paired && !entry.pairedHookId) return true;
-  return entry.ws === plan.workspace && plan.hooks.includes(entry.pairedHookId);
+function selected(entry, id, kinds, plan) {
+  if (entry.id !== id || entry.ws !== plan.workspace || !kinds.includes(entry.kind) || plan.kinds.includes(entry.kind)) return false;
+  return !(entry.paired || entry.pairedHookId) || plan.hooks.includes(entry.pairedHookId);
 }
 
 function link(from, to) {
@@ -94,19 +152,39 @@ function link(from, to) {
 }
 
 function assets(plan, name, kinds, files) {
-  const src = join(plan.source, name), dest = join(plan.dir, name);
+  const src = join(plan.source, name), dest = join(plan.dir, name), skill = name === "skills";
   fs.mkdirSync(dest, { mode: 0o700 });
-  if (!fs.existsSync(src)) return;
-  for (const leaf of fs.readdirSync(src)) {
-    const origin = join(src, leaf);
-    if (!fs.existsSync(origin)) continue;
-    // 스킬 아래 개인 폴더(.system 등)는 그대로 둔다. 웍스 설치기는 바로 아래 한 칸만 쓴다.
-    const folder = fs.statSync(origin).isDirectory();
-    const file = name === "skills" ? join(origin, "SKILL.md") : origin;
-    if (name === "skills" ? folder && fs.existsSync(file) : !folder && /\.(md|toml)$/i.test(leaf)) {
-      if (!keep(file, kinds, files, plan)) continue;
+  if (!fs.existsSync(src) || !fs.lstatSync(src).isDirectory()) return;
+  for (const leaf of fs.readdirSync(src, { withFileTypes: true })) {
+    const origin = join(src, leaf.name), target = join(dest, leaf.name);
+    if (leaf.name.startsWith(".lively-asset-") || leaf.isSymbolicLink() || !fs.existsSync(origin)) continue;
+    const file = skill ? join(origin, "SKILL.md") : origin;
+    if (skill ? !leaf.isDirectory() : !leaf.isFile() || !/\.(md|toml)$/i.test(leaf.name)) {
+      link(origin, target);
+      continue;
     }
-    link(origin, join(dest, leaf));
+    const entry = files.get(path.resolve(file));
+    const id = skill ? leaf.name : path.parse(leaf.name).name;
+    if (entry && !selected(entry, id, kinds, plan)) continue;
+    if (skill && !fs.existsSync(file)) {
+      // 빈 개인 폴더에 다음 일반 배포가 SKILL.md를 넣어도 이 대화에서는 보이지 않아야 한다.
+      if (entry) continue;
+      if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)) { link(origin, target); continue; }
+      fs.mkdirSync(target, { mode: 0o700 });
+      for (const child of fs.readdirSync(origin)) {
+        if (child !== "SKILL.md" && !child.startsWith(".lively-asset-")) link(join(origin, child), join(target, child));
+      }
+      continue;
+    }
+    let bytes;
+    try { bytes = assetBytes(plan.source, file); } catch { continue; }
+    if (!bytes) continue;
+    // sync-harness-assets.mjs의 출처 표식이 남고 목록 저장이 실패한 사본도 개인 파일로 보지 않는다.
+    const managed = /^(?:<!-- |# )라이블리가 materialize 한 사본입니다\./m.test(bytes.toString("utf8"));
+    if (!entry && !managed) { link(origin, target); continue; }
+    if (!entry || !managed || require("node:crypto").createHash("sha256").update(bytes).digest("hex") !== entry.materializedHash) continue;
+    if (skill) fs.mkdirSync(target, { mode: 0o700 });
+    fs.writeFileSync(skill ? join(target, "SKILL.md") : target, bytes, { mode: 0o600, flag: "wx" });
   }
 }
 
@@ -143,7 +221,10 @@ function populate(plan) {
     if (["skills", "agents", "commands", "tmp", "locks", ".claude.json"].includes(name)) continue;
     const from = join(source, name), to = join(dir, name);
     if (!fs.existsSync(from)) continue;
-    if (!claude && name === "config.toml") {
+    if (claude && name === "settings.json") {
+      // 다른 프로필을 연결하거나 훅을 갱신해도 이미 시작한 대화의 설정은 그대로 둔다.
+      fs.writeFileSync(to, read(from), { mode: 0o600, flag: "wx" });
+    } else if (!claude && name === "config.toml") {
       // codex-run-home.ts의 규칙. 같은 훅의 이미 신뢰한 지문만 새 설정 경로로 옮긴다.
       const roots = [source, fs.realpathSync(source)].map(root => '[hooks.state."' + root + path.sep);
       const body = codexServers(read(from)).split("\n").map(line => {
@@ -156,23 +237,15 @@ function populate(plan) {
   if (claude && fs.existsSync(plan.claudeState)) link(plan.claudeState, join(dir, ".claude.json"));
 }
 
-function stamp(dir) {
-  const st = fs.lstatSync(dir, { bigint: true });
-  if (!st.isDirectory()) throw { code: "REPLACED" };
-  return [fs.realpathSync(dir), String(st.dev), String(st.ino), String(st.birthtimeNs)].join("\n");
-}
+${DISPOSE}
 
-function run({ plan, created }) {
+function run({ plan, created, checkOnly }) {
   const { dir } = plan, base = path.dirname(dir);
-  if (created) {
-    if (!fs.existsSync(dir) || !fs.lstatSync(base).isDirectory() || stamp(dir) !== created) return { removed: false };
-    fs.rmSync(dir, { recursive: true });
-    return { removed: true };
-  }
+  if (created) return dispose(dir, created, checkOnly);
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   if (!fs.lstatSync(base).isDirectory()) throw { code: "REPLACED" };
   fs.mkdirSync(dir, { mode: 0o700 });
-  const proof = stamp(dir);
+  const proof = stamp(dir) + "\n" + stamp(base);
   try {
     populate(plan);
     return { created: proof };
@@ -189,11 +262,11 @@ require("node:readline").createInterface({ input: process.stdin }).once("line", 
   process.stdout.write(JSON.stringify(result), () => process.exit(0));
 });`;
 
-interface Response { created?: string; removed?: boolean; error?: string }
-type Cleanup = () => Promise<void>;
+interface Response { created?: string; removed?: boolean; absent?: boolean; error?: string }
+type Cleanup = (checkOnly?: boolean) => Promise<boolean>;
 
-async function run(plan: Home | Pick<Home, "dir">, at: ExecAt | null, created?: string): Promise<Response> {
-  const input = { plan, created };
+async function run(plan: Home | Pick<Home, "dir">, at: ExecAt | null, created?: string, checkOnly = false): Promise<Response> {
+  const input = { plan, created, checkOnly };
   if (at) {
     const { nodeJsonAt } = await import("./terminal-member-fs.js");
     return nodeJsonAt<Response>(at, PREPARE, input, { timeoutMs: 20_000 });
@@ -220,7 +293,7 @@ export async function prepareSessionHome(plan: Home, at: ExecAt | null): Promise
   }
   // 판이 이미 사라졌어도 공유된 구성원 홈은 해당 사용자로 정리할 수 있다.
   const owner = at && typeof at !== "string" ? at.osUser : at;
-  return Object.assign(() => removePrepared(plan.dir, owner, created), { created });
+  return Object.assign((checkOnly = false) => removePrepared(plan.dir, owner, created, undefined, checkOnly), { created });
 }
 
 /** 재시작 후에도 종료를 확인한 한 판만 정리한다.
@@ -233,6 +306,7 @@ export interface SessionHomeRecovery {
   control: string;
   observe(nonce?: string): Promise<string>;
   identity(): Promise<Identity | null>;
+  psmux?: (argv: string[]) => Promise<string>;
 }
 export function sessionHomeRefArgv(id: string, nonce?: string) {
   const format = "#{session_name}:#{pid}:#{session_id}:#{session_created}:#{@box_home_ref}";
@@ -289,36 +363,102 @@ async function recover(id: string, r: SessionHomeRecovery): Promise<Cleanup | un
     // 원래 경로는 대조만 한다. 실행기에서 다시 계산한 경로 외에는 실행할 사용자에게 넘기지 않는다.
     if (saved.dir !== ref.dir || typeof saved.created !== "string" || !saved.created) return;
     const receipt = { file: ref.file, proof: receiptProof(st) };
-    return () => removePrepared(ref.dir, ref.actor, saved.created, receipt);
+    return checkOnly => removePrepared(ref.dir, ref.actor, saved.created, receipt, checkOnly);
   } finally { await fd.close(); }
 }
 
-async function removePrepared(dir: string, owner: string | null, created: string, receipt?: Receipt) {
-  const removed = await run({ dir }, owner, created).catch(() => null);
-  if (removed?.removed && receipt) {
-    try {
-      const st = await fsp.lstat(receipt.file, { bigint: true });
-      if (st.isFile() && receiptProof(st) === receipt.proof && await fsp.realpath(receipt.file) === receipt.file) {
-        await fsp.unlink(receipt.file);
-        await fsp.rmdir(path.dirname(receipt.file)); // 같은 대화의 다른 실행이 있으면 그대로 둔다.
-      }
-    } catch { /* 다른 실행이 시작되어 비어 있지 않거나 이미 정리된 경우 */ }
-  }
-  if (!removed || removed.error) console.warn("[terminal] 이번 실행의 임시 설정 폴더를 정리할 수 없습니다.");
+async function removePrepared(dir: string, owner: string | null, created: string, receipt?: Receipt, checkOnly = false) {
+  const result = await run({ dir }, owner, created, checkOnly).catch(() => null);
+  if (!checkOnly && (!result || result.error)) console.warn("[terminal] 이번 실행의 임시 설정 폴더를 정리할 수 없습니다.");
+  if (!(result?.absent === true || (!checkOnly && result?.removed === true))) return false;
+  if (!receipt) return true;
+  try {
+    const st = await fsp.lstat(receipt.file, { bigint: true });
+    if (!st.isFile() || receiptProof(st) !== receipt.proof || await fsp.realpath(receipt.file) !== receipt.file) return false;
+    await fsp.unlink(receipt.file);
+    await fsp.rmdir(path.dirname(receipt.file)).catch(() => {}); // 같은 대화의 다른 실행이 있으면 그대로 둔다.
+    return true;
+  } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT"; }
 }
 
-const active = new Map<string, { cleanup: Cleanup; stamp?: string }>();
+interface ActiveHome {
+  id: string;
+  workspace: string;
+  nextProbe?: number;
+  cleanup: Cleanup;
+  stamp?: string;
+  direct?: { id: string; pid: Promise<number | null> };
+}
+const active = new Map<string, ActiveHome>();
+// 같은 번호가 다시 열려도 이전 실행 자체가 끝나야 그 기록을 지운다. 사용자의 홈은 열거하지 않는다.
+const watching = new Set<ActiveHome>();
+const probing = new Set<string>();
+
+/** 실행기가 실제로 받은 목록에 없을 때 그 실행의 폴더가 이미 사라졌는지만 원래 계정으로 확인한다. */
+export async function expireMissingSessionHomes(workspace: string, live: ReadonlySet<string>) {
+  if (!watching.size || probing.has(workspace)) return;
+  probing.add(workspace);
+  try {
+    for (const known of [...watching]) {
+      if (known.workspace !== workspace || (known.nextProbe ?? 0) > Date.now()) continue;
+      const key = digest(workspace, known.id);
+      if (active.get(key) === known && live.has(known.id)) continue;
+      if (await known.cleanup(true)) {
+        watching.delete(known);
+        if (active.get(key) === known) active.delete(key);
+      } else known.nextProbe = Date.now() + 60_000;
+    }
+  } finally { probing.delete(workspace); }
+}
+
+// Windows의 psmux는 하네스를 셸 없이 직접 실행한다. 기동한 노드가 그 판의 실제
+// 프로세스와 고유 설정 경로를 함께 확인할 때만 기억한다. 등록 파일이나 종료 보고는 쓰지 않는다.
+async function directPanePid(read: NonNullable<SessionHomeRecovery["psmux"]>, id: string, view: Home) {
+  const pane = async () => (await read(["list-panes", "-t", id, "-F", "#{session_name}\t#{pane_pid}"])).trim();
+  const first = await pane();
+  const fields = first.split("\t");
+  if (fields.length !== 2 || fields[0] !== id || !/^[1-9]\d*$/.test(fields[1])) return null;
+  const pid = Number(fields[1]);
+  if (!Number.isSafeInteger(pid) || pid > 0x7fffffff) return null;
+  const setting = await read(["show-environment", "-t", id, view.key]);
+  if (setting.trimEnd() !== view.key + "=" + view.dir || await pane() !== first) return null;
+  process.kill(pid, 0); // 신호를 보내지 않고 지금 실제로 살아 있는 PID인지 확인한다.
+  return pid;
+}
+
+async function directPaneGone(direct: NonNullable<ActiveHome["direct"]>) {
+  const pid = await direct.pid;
+  if (pid == null) return false;
+  try { process.kill(pid, 0); return false; }
+  catch (e) { return (e as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
+/** 노드가 정상적으로 읽은 목록에서 사라지고, 원래 프로세스도 끝났을 때만 이 실행의 사본을 정리한다. */
+export async function closeEndedPsmuxHomes(live: ReadonlySet<string>, unknown: ReadonlySet<string>) {
+  for (const [key, known] of [...active]) {
+    const pane = known.direct;
+    if (!pane || live.has(pane.id) || unknown.has(pane.id)) continue;
+    if (!await directPaneGone(pane) || active.get(key) !== known) continue;
+    active.delete(key);
+    await known.cleanup();
+  }
+}
 const activeKey = (id: string, r?: SessionHomeRecovery) => digest(r?.workspace || "", id);
-export async function openSessionHome(id: string, plan: SessionHome, at: ExecAt | null, launch: () => Promise<unknown>, recovery?: SessionHomeRecovery) {
+export async function openSessionHome(id: string, plan: SessionHome, at: ExecAt | null, launch: (created?: string) => Promise<unknown>, recovery?: SessionHomeRecovery) {
   const key = activeKey(id, recovery);
   const prepared = plan ? await prepareSessionHome(plan, at) : null;
-  try { await launch(); }
+  try { await launch(prepared?.created); }
   catch (e) { await prepared?.(); throw e; }
   // 다른 자리에서 같은 대화를 연 사실만으로 이전 판의 종료를 단정하지 않는다.
   if (!prepared || !plan) { active.delete(key); return; }
-  const current: { cleanup: Cleanup; stamp?: string } = { cleanup: prepared };
+  const current: ActiveHome = { id, workspace: recovery?.workspace || "", cleanup: prepared };
   active.set(key, current);
   if (!recovery) return;
+  if (recovery.psmux && !at && plan.dir === viewPath(plan.home, recovery.workspace, id, plan.nonce)) {
+    // psmux 조회는 첫 화면과 나란히 진행한다. 재시작 뒤에는 이 증거가 없으므로 추정하지 않는다.
+    current.direct = { id, pid: directPanePid(recovery.psmux, id, plan).catch(() => null) };
+    return;
+  }
   try {
     const actor = at && typeof at !== "string" ? at.osUser : at;
     const ref = await receiptFor(id, recovery, { plan, actor });
@@ -329,12 +469,12 @@ export async function openSessionHome(id: string, plan: SessionHome, at: ExecAt 
       await fd.writeFile(JSON.stringify(data));
       const receipt = { file: ref.file, proof: receiptProof(await fd.stat({ bigint: true })) };
       current.stamp = ref.stamp;
-      current.cleanup = () => removePrepared(plan.dir, actor, prepared.created, receipt);
+      current.cleanup = checkOnly => removePrepared(plan.dir, actor, prepared.created, receipt, checkOnly);
     } finally { await fd.close(); }
   } catch {
     // 임시 상태 보관 실패로 이미 시작된 판을 다시 띄우지 않는다.
     console.warn("[terminal] 실행기 재시작 뒤에 쓸 대화 설정 정리 기록을 저장하지 못했습니다.");
-  }
+  } finally { watching.add(current); }
 }
 
 export async function closeSessionHome(id: string, close: () => Promise<unknown>, recovery?: SessionHomeRecovery) {
@@ -347,6 +487,9 @@ export async function closeSessionHome(id: string, close: () => Promise<unknown>
     else if (known.stamp && known.stamp !== (await recovery.observe().catch(() => "")).trim()) cleanup = undefined;
   }
   const confirmed = await close();
-  if (known && known === active.get(key)) active.delete(key);
-  if (confirmed !== false) await cleanup?.(); // 이미 없거나 옮긴 판은 이 자리에서의 종료를 확인하지 못했다.
+  if (known?.direct && (confirmed === false || !await directPaneGone(known.direct))) return;
+  // «이미 없음»일 때는 이 요청에서 사용자 파일을 절대로 지우지 않는다.
+  const done = cleanup ? await cleanup(confirmed === false) : false;
+  if (known && done) watching.delete(known);
+  if (known && known === active.get(key) && (done || confirmed !== false)) active.delete(key);
 }
