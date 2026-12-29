@@ -710,7 +710,7 @@
 .aj-page .aj-pl-addrow { display: flex; align-items: flex-start; gap: 8px; padding: 0 12px; border: 1px dashed var(--line); border-radius: var(--r2); color: var(--faint); transition: border-color .12s; }
 .aj-page .aj-pl-addrow:focus-within { border-style: solid; border-color: var(--mint); }
 .aj-page .aj-pl-addrow svg { flex: none; width: 15px; height: 15px; margin-top: 13px; }
-.aj-page .aj-pl-add { flex: none; width: 100%; min-width: 0; min-height: 42px; padding: 11px 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-in); line-height: 1.4; outline: 0; resize: none; overflow: hidden; overflow-wrap: anywhere; box-sizing: border-box; }
+.aj-page .aj-pl-add { flex: none; width: 100%; min-width: 0; min-height: 42px; padding: 11px 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-in); line-height: 1.4; outline: 0; resize: none; field-sizing: content; overflow: hidden; overflow-wrap: anywhere; box-sizing: border-box; }
 .aj-page .aj-pl-add::placeholder { color: var(--faint); }
 .aj-page .aj-pl-addcol { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .aj-page .aj-pl-addbtns { flex: none; align-self: flex-end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 0 0 8px; }
@@ -882,7 +882,10 @@
 .aj-page .aj-pl-chain { margin-top: 16px; font-size: 13px; color: var(--sub); }
 
 @container aj (max-width: 1100px) {
-  .aj-page .aj-pl-board { grid-template-columns: repeat(var(--n, 4), minmax(232px, 1fr)); }
+  /* 네 칸이 다 보이게 — 232 를 바닥으로 두면 867 · 768 폭에서 마지막 칸이 잘렸다. */
+  .aj-page .aj-pl-board { grid-template-columns: repeat(var(--n, 4), minmax(180px, 1fr)); }
+  .aj-page .aj-pl-colh { padding-inline: 14px; }
+  .aj-page .aj-pl-list { padding-inline: 10px; }
   .aj-page .aj-pl-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .aj-page .aj-pl-groups { grid-template-columns: minmax(0, 1fr); }
 }

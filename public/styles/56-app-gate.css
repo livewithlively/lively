@@ -2,7 +2,7 @@
    ★ 전체 화면이다(2026-12-11 원준 — 홈 위에 뒤가 비치는 모달은 없앤다 · 앱을 다 깐 뒤에 처음 설정). 이 층이 화면을 불투명하게 덮고 셸에는 inert 를 건다.
    색·모양은 제품 토큰(--surface · --ink · --ink-sub · --muted · --line)을 그대로 쓴다.
    ★ 강조색은 브랜드 민트다(#6543 · 2026-12-18 원준 «받는 중 화면 컬러도 전부 민트로»). 받기 고리 · 걸음 점 · 주 단추 · 링크 밑줄 · 초점 테 · 그림의 강조가
-    --apg-accent(라이트 #16C79A · 다크 #2BD3A5)를 쓴다. 민트 위 글자는 잉크(--on-mint-fill — 흰 글자는 민트 위에서 2.17:1)다.
+    --apg-accent(라이트 #16C79A · 다크 #36E0A8)를 쓴다. 민트 위 글자는 잉크(--on-mint-fill — 흰 글자는 민트 위에서 2.17:1)다.
     진한 초록(#0E7F62 등)은 행동색으로 쓰지 않는다(#6233 원준 «민트가 초록이 다 됐네»). 그림의 Applications 폴더(--node-blue-soft)는 맥의 실제 폴더 색이라 그대로 둔다.
    z-index: 셸의 창들(.v2me-back 70 · 100) 위, 확인창(.ov-back 200) 아래 — 초대 확인창이 이 위에 떠야 한다. */
 .apg-back { --apg-accent: var(--mint); --apg-accent-hover: color-mix(in srgb, var(--mint) 88%, #000); --apg-on-accent: var(--on-mint-fill);

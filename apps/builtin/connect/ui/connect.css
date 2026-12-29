@@ -494,10 +494,12 @@
 
 /* 두 테마에서 모두 밝은 글씨를 쓰는 안내 영역. */
 .cnh-welcome, .cnh-coach {
-  --guide-shade: #111b1e;
-  background: linear-gradient(105deg, var(--guide-shade) 8%, #213c36);
+  --guide-shade: #111b1e; --guide-mint: #213c36;
+  background: linear-gradient(105deg, var(--guide-shade) 8%, var(--guide-mint));
   color: var(--on-fill);
 }
+:root[data-theme="dark"] :is(.cnh-welcome, .cnh-coach) { --guide-mint: #0A524B; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.cnh-welcome, .cnh-coach) { --guide-mint: #0A524B; } }
 .cnh-welcome { display: flex; align-items: center; gap: 22px; margin: 0 0 22px; padding: 16px 20px; border-radius: 16px; }
 .cnh-w-txt { min-width: 0; flex: 1 1 auto; }
 .cnh-w-t { font-size: 16px; font-weight: 800; letter-spacing: -.01em; color: #fff; }
@@ -1189,6 +1191,8 @@
 .cnh-account-id, .cnh-account-actions, .cnh-account-row { display: flex; align-items: center; gap: 12px; }
 .cnh-account-actions { flex-wrap: wrap; margin-top: 22px; }
 .cnh-account-drawer .cnh-account-actions .btn-primary { color: var(--on-fill); background: #173a33; border-color: transparent; }
+:root[data-theme="dark"] .cnh-account-drawer .cnh-account-actions .btn-primary { background: #0B7F6D; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cnh-account-drawer .cnh-account-actions .btn-primary { background: #0B7F6D; } }
 .cnh-account-drawer .btn-ghost { background: transparent; border-color: transparent; }
 .cnh-account-drawer .btn-ghost:hover { background: var(--bg-tint); }
 .cnh-account-id { margin: 28px 0; font-size: 18px; }
@@ -1894,7 +1898,7 @@
 .cnh-tnotice-art { background: var(--d3-fill); }
 .cnh-idc { animation: cnh-idc-in .5s cubic-bezier(.2, .8, .2, 1) both; }
 /* 띠의 글자는 늘 흰색이다. --d3-primary 는 어두운 화면에서 흰색으로 바뀌어 글자가 묻혔다(원준 2026-12-28) — 밝은 화면은 남색, 어두운 화면은 짙은 민트로 정해 둔다. */
-.cnh-idc-top { background: #15233B; } :root[data-theme="dark"] .cnh-idc-top { background: #12604C; } @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cnh-idc-top { background: #12604C; } }
+.cnh-idc-top { background: #15233B; } :root[data-theme="dark"] .cnh-idc-top { background: #0B7F6D; } @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cnh-idc-top { background: #0B7F6D; } }
 .cnh-tart[data-art="survey"] .cnh-liv { box-shadow: 0 0 0 1px var(--d3-line); }
 .cnh-tart-chip { padding: 8px 12px 8px 8px; border-radius: 12px; box-shadow: 0 0 0 1px var(--d3-line), var(--d3-shadow-1); }
 .cnh-tend:not([data-stage="slack"]) .cnh-tend-t, .cnh-tend:not([data-stage="slack"]) .cnh-tend-col .cnh-tend-t { font-weight: 700; letter-spacing: -.02em; }

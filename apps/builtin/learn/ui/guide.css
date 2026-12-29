@@ -12,6 +12,9 @@
   container: gd / size; --gd-top: 52px; --gd-vh: calc(100cqh - var(--gd-top)); font-size: 15px; line-height: 1.6;
   --gd-stage: linear-gradient(112deg, #2257D8 0%, #2D6BF0 34%, #1AA3CF 70%, #16C79A 100%);
   --gd-soft: radial-gradient(60% 80% at 12% 8%, var(--d3-blue-tint), transparent 72%), radial-gradient(55% 75% at 92% 96%, var(--d3-mint-tint), transparent 72%), var(--d3-surface); }
+/* 휴대폰과 아이폰 앱 — 강조색이 민트 한 벌이라 무대도 민트다. */
+html.v2-phone-app .gd { --gd-stage: linear-gradient(112deg, #0A6E5F 0%, #0B7F6D 45%, #16B08C 100%); }
+@media (max-width: 640px) { .gd { --gd-stage: linear-gradient(112deg, #0A6E5F 0%, #0B7F6D 45%, #16B08C 100%); } }
 .gd *, .gd *::before, .gd *::after { box-sizing: border-box; }
 /*  바탕 정리는 :where 로 무게를 낮춘다. 아래의 클래스 하나짜리 규칙이 이긴다. */
 .gd :where(a) { color: inherit; text-decoration: none; }

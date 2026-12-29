@@ -762,8 +762,10 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     //   그 사이트로 넘겼다 — 보던 세션 화면이 사라진다.
     if (link.kind === 'web' && isCrossOrigin(link.url)) { e.preventDefault(); window.open(link.url, '_blank', 'noopener'); }
   });
+  //  휴대폰 폭이거나 손가락 기기면 터미널 모양의 입력줄 대신 휴대폰의 입력칸이다(58-mobile-session-input.css 와 같은 조건).
+  const plainInput = matchMedia('(max-width: 640px)').matches || touchOnly();
   //  tui — Claude Code 의 입력줄엔 자리표시 글이 없다(`❯ ` 뒤가 빈 줄). 무엇을 하는 칸인지는 aria-label 로만 남긴다.
-  const placeholderOf = (s: string): string => matchMedia('(max-width: 640px)').matches ? s : codex ? 'Ask Codex to do anything' : tui ? '' : s;   // 폰은 어느 AI 든 같은 입력칸이라 빈칸으로 두지 않는다(#6920)
+  const placeholderOf = (s: string): string => plainInput ? s : codex ? 'Ask Codex to do anything' : tui ? '' : s;   // 폰은 어느 AI 든 같은 입력칸이라 빈칸으로 두지 않는다(#6920)
   const input = el('textarea', { class: 'livc-input', rows: '1', placeholder: placeholderOf(opts.placeholder), 'aria-label': opts.placeholder }) as HTMLTextAreaElement;
   /** 답 글을 그리는 렌더러 — tui 는 줄 단위(tuiMarkdown), 그 밖은 앱 마크다운. */
   //   표의 꼴(상자/세로)은 글이 앉는 칸 수로 정한다 — 목록 폭 ÷ 칸 폭 − ⏺ 자리(2칸). 아직 화면에 안 붙었으면 터미널 기본 80칸.
@@ -805,7 +807,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     : el('button', { class: 'btn btn-sm livc-send livc-send-stop', type: 'button', text: '멈춤', hidden: true, title: 'Esc' }) as HTMLButtonElement;
   if (desktop || tui) { setGlyph(send, '↑'); setGlyph(stop, '■'); }
   //  폰과 대화 화면(리브)은 [＋] 가 입력칸 왼쪽, 보내기가 오른쪽이다(#6920) — 켜져 있는 세션의 입력 줄(terminal.html #mdock)과 같은 자리.
-  const attachFirst = desktop || (tui && matchMedia('(max-width: 640px)').matches) ? opts.compose?.button : undefined;
+  const attachFirst = desktop || (tui && plainInput) ? opts.compose?.button : undefined;
   const note = el('div', { class: 'livc-note' });
   //  tui 상태 줄 왼쪽 — 권한 모드가 있으면 그것(`⏵⏵ auto mode on`), 없으면 `? for shortcuts`(입력칸이 비었을 때 ? 를 치면 단축키 표).
   //   도는 동안엔 그 뒤에 `· esc to interrupt` 가 붙는다(Claude Code 2.1.299 는 이 말을 스피너가 아니라 상태 줄에 둔다 — 실측).

@@ -1826,9 +1826,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       ctl('글꼴',
         pick(TERM_FONTS.map((f) => [f.v, f.label] as [string, string]), p0.fontFamily, (v) => save((p) => { p.fontFamily = v; }), '글꼴')),
       ctl('글자 크기', stepper(p0.fontSize, 9, 30, 1, '글자 크기', (n) => save((p) => { p.fontSize = n; }))),
-      //  휴대폰에는 마우스도 트랙패드도 없다 — 쓸 수 없는 칸은 세우지 않는다(#6920).
-      phoneNow() ? null : ctl('마우스 휠 속도', stepper(p0.scrollSpeed, 1, 12, 1, '마우스 휠 속도', (n) => save((p) => { p.scrollSpeed = n; }))),
-      phoneNow() ? null : ctl('트랙패드 민감도', stepper(p0.padGain, 0.5, 6, 0.5, '트랙패드 민감도', (n) => save((p) => { p.padGain = n; }))),
+      //  손가락 기기에는 마우스도 트랙패드도 없다 — 쓸 수 없는 칸은 세우지 않는다(#6920). 펼친 화면은 폭이 넓어 폭으로 가르면 다시 나왔다.
+      phoneNow() || touchOnly() ? null : ctl('마우스 휠 속도', stepper(p0.scrollSpeed, 1, 12, 1, '마우스 휠 속도', (n) => save((p) => { p.scrollSpeed = n; }))),
+      phoneNow() || touchOnly() ? null : ctl('트랙패드 민감도', stepper(p0.padGain, 0.5, 6, 0.5, '트랙패드 민감도', (n) => save((p) => { p.padGain = n; }))),
     ].filter((x): x is HTMLElement => !!x);
   }
 

@@ -15,7 +15,7 @@
   --bg-tint-2: #1C2639;
   --bg-punch: #1D2A47;
   --bg-note: #1A2742;
-  --bg-success: #152B26;
+  --bg-success: #0E3B38;
   --bg-sel: #1B2843;
   --canvas: #0C111D;
   --surface: #1A2336;
@@ -26,9 +26,10 @@
   --blue-fill: #2D6BF0;
   --blue-fill-deep: #1E54CC;
   --on-blue-fill: var(--on-fill);
-  --mint: #2BD3A5;
-  --mint-deep: #3DBD97;
-  --mint-bright: #43E5B0;
+  --brand-mint: #36E0A8;
+  --mint: #36E0A8;
+  --mint-deep: #4BE3B6;
+  --mint-bright: #5CEFC2;
   --teal: #3EC4C6;
   --coral: #EF8A80;
   --coral-text: #F49B91;
@@ -54,7 +55,7 @@
 
   /* 네트워크 보조 노드 */
   --node-blue-soft: #4C6DA8;
-  --node-mint-soft: #3E8F77;
+  --node-mint-soft: #2FBF93;
 
   /* 상태 계열(시맨틱) — FG 는 밝힌 값, BG 는 딥 틴트 */
   --danger: #F07E7E;
@@ -72,11 +73,11 @@
   --warn-bg-2: #302410;
   --warn-line: #57431A;
   --warn-line-2: #4A3C22;
-  --ok: #37B592;
-  --ok-2: #3DB183;
-  --ok-bg: #12291F;
-  --ok-line: #24463C;
-  --ok-line-2: #284F41;
+  --ok: #3FDDAA;
+  --ok-2: #3FDDAA;
+  --ok-bg: #0E3B38;
+  --ok-line: #1B6458;
+  --ok-line-2: #217465;
 
   /* 중성 그레이(신형 화면 계열) */
   --gray-text: #93A2BB;
@@ -91,11 +92,11 @@
   --on-bright-fill: #15182B;
   --purple-text: #A9A1C6;
   --teal-deep: #4CC6C8;
-  --ok-ink: #7FD7B0;
-  --liv-tint: #17382F;
-  --liv-tint-2: #152E28;
-  --liv-sum-bg: #17382F;
-  --liv-sum-ink: #8FE3C2;
+  --ok-ink: #74F2D0;
+  --liv-tint: #0E3B38;
+  --liv-tint-2: #0E302F;
+  --liv-sum-bg: #0E3B38;
+  --liv-sum-ink: #8CF5D8;
 
   --md-mark-bg: #4A3A10;
   --callout-purple-bg: #262038;
@@ -121,9 +122,9 @@
      ⚠ 다크에서도 뒤 화면이 밝을 수 있다(문서 미리보기). 그 위에서도 3:1 이 되게 타일을 .82 로 둔다. */
   --gi-tile:       rgba(20, 28, 44, .82);
   --gi-tile-line:  rgba(234, 240, 250, .15);
-  --gi-c-home:  #919EB8;  --gi-c-chat:  #739DF5;  --gi-c-proj:  #9D92EE;  --gi-c-wiki:  #34B45B;
+  --gi-c-home:  #919EB8;  --gi-c-chat:  #739DF5;  --gi-c-proj:  #9D92EE;  --gi-c-wiki:  #4CD97B;
   --gi-c-src:   #E08A1E;  --gi-c-tags:  #E37EA3;  --gi-c-ctx:   #10ACD3;  --gi-c-sess:  #949EAF;
-  --gi-c-learn: #E7845B;  --gi-c-web:   #5DA3E6;  --gi-c-liv:   #2BD3A5;  --gi-c-term:  #8E9EBC;
+  --gi-c-learn: #E7845B;  --gi-c-web:   #5DA3E6;  --gi-c-liv:   #36E0A8;  --gi-c-term:  #8E9EBC;
   --gi-c-sys:   #909EB8;  --gi-c-apps:  #909EB8;  --gi-c-bell:  #D0A1E4;  --gi-c-agent: #739DF5;
   --gi-c-deck:  #E8737F;
   --gi-c-builder: #C084FC;
@@ -132,7 +133,7 @@
   --gi-c-lock: #8F98F5;
   --gi-c-clock: #F0A860;
   --gi-c-preview: #6CC3DC;
-  --gi-c-agile: #5FD3A6;
+  --gi-c-agile: #5CEBB8;
   --v2-pad-veil: rgba(9, 13, 23, .5);
   --v2-pad-field: rgba(26, 36, 54, .62);
   --v2-pad-field-line: rgba(234, 240, 250, .15);
@@ -154,7 +155,7 @@
   --bg-tint-2: #1C2639;
   --bg-punch: #1D2A47;
   --bg-note: #1A2742;
-  --bg-success: #152B26;
+  --bg-success: #0E3B38;
   --bg-sel: #1B2843;
   --canvas: #0C111D;
   --surface: #1A2336;
@@ -165,9 +166,10 @@
   --blue-fill: #2D6BF0;
   --blue-fill-deep: #1E54CC;
   --on-blue-fill: var(--on-fill);
-  --mint: #2BD3A5;
-  --mint-deep: #3DBD97;
-  --mint-bright: #43E5B0;
+  --brand-mint: #36E0A8;
+  --mint: #36E0A8;
+  --mint-deep: #4BE3B6;
+  --mint-bright: #5CEFC2;
   --teal: #3EC4C6;
   --coral: #EF8A80;
   --coral-text: #F49B91;
@@ -193,7 +195,7 @@
 
   /* 네트워크 보조 노드 */
   --node-blue-soft: #4C6DA8;
-  --node-mint-soft: #3E8F77;
+  --node-mint-soft: #2FBF93;
 
   /* 상태 계열(시맨틱) — FG 는 밝힌 값, BG 는 딥 틴트 */
   --danger: #F07E7E;
@@ -211,11 +213,11 @@
   --warn-bg-2: #302410;
   --warn-line: #57431A;
   --warn-line-2: #4A3C22;
-  --ok: #37B592;
-  --ok-2: #3DB183;
-  --ok-bg: #12291F;
-  --ok-line: #24463C;
-  --ok-line-2: #284F41;
+  --ok: #3FDDAA;
+  --ok-2: #3FDDAA;
+  --ok-bg: #0E3B38;
+  --ok-line: #1B6458;
+  --ok-line-2: #217465;
 
   /* 중성 그레이(신형 화면 계열) */
   --gray-text: #93A2BB;
@@ -230,11 +232,11 @@
   --on-bright-fill: #15182B;
   --purple-text: #A9A1C6;
   --teal-deep: #4CC6C8;
-  --ok-ink: #7FD7B0;
-  --liv-tint: #17382F;
-  --liv-tint-2: #152E28;
-  --liv-sum-bg: #17382F;
-  --liv-sum-ink: #8FE3C2;
+  --ok-ink: #74F2D0;
+  --liv-tint: #0E3B38;
+  --liv-tint-2: #0E302F;
+  --liv-sum-bg: #0E3B38;
+  --liv-sum-ink: #8CF5D8;
 
   --md-mark-bg: #4A3A10;
   --callout-purple-bg: #262038;
@@ -260,9 +262,9 @@
      ⚠ 다크에서도 뒤 화면이 밝을 수 있다(문서 미리보기). 그 위에서도 3:1 이 되게 타일을 .82 로 둔다. */
   --gi-tile:       rgba(20, 28, 44, .82);
   --gi-tile-line:  rgba(234, 240, 250, .15);
-  --gi-c-home:  #919EB8;  --gi-c-chat:  #739DF5;  --gi-c-proj:  #9D92EE;  --gi-c-wiki:  #34B45B;
+  --gi-c-home:  #919EB8;  --gi-c-chat:  #739DF5;  --gi-c-proj:  #9D92EE;  --gi-c-wiki:  #4CD97B;
   --gi-c-src:   #E08A1E;  --gi-c-tags:  #E37EA3;  --gi-c-ctx:   #10ACD3;  --gi-c-sess:  #949EAF;
-  --gi-c-learn: #E7845B;  --gi-c-web:   #5DA3E6;  --gi-c-liv:   #2BD3A5;  --gi-c-term:  #8E9EBC;
+  --gi-c-learn: #E7845B;  --gi-c-web:   #5DA3E6;  --gi-c-liv:   #36E0A8;  --gi-c-term:  #8E9EBC;
   --gi-c-sys:   #909EB8;  --gi-c-apps:  #909EB8;  --gi-c-bell:  #D0A1E4;  --gi-c-agent: #739DF5;
   --gi-c-deck:  #E8737F;
   --gi-c-builder: #C084FC;
@@ -271,7 +273,7 @@
   --gi-c-lock: #8F98F5;
   --gi-c-clock: #F0A860;
   --gi-c-preview: #6CC3DC;
-  --gi-c-agile: #5FD3A6;
+  --gi-c-agile: #5CEBB8;
   --v2-pad-veil: rgba(9, 13, 23, .5);
   --v2-pad-field: rgba(26, 36, 54, .62);
   --v2-pad-field-line: rgba(234, 240, 250, .15);

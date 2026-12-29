@@ -5,6 +5,7 @@ import { isMachineOpened, livWorkName, machineOpenedWhy } from '../lib/liv-work.
 import { isMineSess, projName, type Sess, type V2Data } from './views.js';
 import type { PastPeriod } from '../lib/past-sess.js';
 import { phoneWidth } from '../lib/phone-layout.js';
+import { foldWide } from './native-bars.js';
 import { mainGroupBy, ownerCounts, selectAllSess, SESS_GROUP_BYS, type SessSort } from '../lib/sess-all.js';   // #4158 — [AI 세션] 전체 목록의 잣대(순수) · #4233 묶기 · 열 머리 정렬
 import { sessGroupName, sessScope } from './sess-scope.js';   // #4233 2안 — 묶기 기준 · 고른 카드는 사이드바가 쥐고 여기선 읽기만
 import { sessionMenuRows } from './ctx-shell.js';   // #6565 — ⋯ 는 사이드바 세션 줄과 같은 메뉴
@@ -112,7 +113,9 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
     hooks.onNew ? el('button', { class: 'v2-sa-new', type: 'button', title: '새 세션. 홈에서 무엇이든 시키면 열립니다', onclick: () => hooks.onNew?.() },
       svgI(IC_PLUS), el('span', { text: '새 세션' })) : null,
     el('details', { class: 'v2-session-manage-menu' }, el('summary', { 'aria-label': '세션 메뉴', glyph: '···' }), el('a', { href: '#/terminal', text: '세션 관리' }))];
-  const tools = el('div', { class: 'v2-sa-tools' }, ...picks, ...(phone ? [] : [el('span', { class: 'sp' }), ...acts]));
+  //  펼친 화면(#6915) — 목록 옆 567폭에 거르개와 단추가 한 줄에 다 서지 못해 찾기 · 새 세션이 화면 밖으로 밀렸다. 단추는 제목 줄로 올린다.
+  const actsUp = phone || foldWide();
+  const tools = el('div', { class: 'v2-sa-tools' }, ...picks, ...(actsUp ? [] : [el('span', { class: 'sp' }), ...acts]));
 
   //  「지금 볼 것」 카드 줄은 걷었다(원준 2026-09-27): «AI 세션의 목표는 기존에 만들었던 세션들에 대한 정보를 얻거나
   //   거기로 가는 것이 우선인데, 실행 상태별로 보여주는 것은 이 탭의 취지와 안 맞는다». 상태로 좁히는 길은
@@ -149,7 +152,8 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
       el('span', { class: 'crumb k', 'data-by': sc.by, text: byLabel }), el('span', { class: 'sl', text: '/' }),
       ...crumbs.slice(0, -1).flatMap((c) => [el('span', { class: 'crumb', text: c }), el('span', { class: 'sl', text: '/' })]),
       el('b', { class: 'now', text: crumbs.length ? crumbs[crumbs.length - 1] : '전체' }),
-      el('span', { class: 'desc', text: vis.length === inProj.length ? `${inProj.length.toLocaleString('ko-KR')}개` : `${vis.length.toLocaleString('ko-KR')}개 표시 · 전체 ${inProj.length.toLocaleString('ko-KR')}` })),
+      el('span', { class: 'desc', text: vis.length === inProj.length ? `${inProj.length.toLocaleString('ko-KR')}개` : `${vis.length.toLocaleString('ko-KR')}개 표시 · 전체 ${inProj.length.toLocaleString('ko-KR')}` }),
+      ...(actsUp ? [el('span', { class: 'sp' }), ...acts] : [])),
     tools,
     el('div', { class: 'v2-sa-body' },
       list,

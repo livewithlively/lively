@@ -118,7 +118,7 @@ async function PAGE_MAIN() {
   //  폰 폭 · 손가락 화면 흉내 — omni.ts 의 isNarrow · noHover 가 읽는 두 질의만 가로챈다(A18).
   const MQ = { narrow: false, noHover: false };
   const realMM = window.matchMedia.bind(window);
-  window.matchMedia = (q) => (/max-width: 640px/.test(q) ? { matches: MQ.narrow } : /hover: none/.test(q) ? { matches: MQ.noHover } : realMM(q));
+  window.matchMedia = (q) => (/max-width: 640px/.test(q) ? { matches: MQ.narrow, addEventListener() {} } : /hover: none/.test(q) ? { matches: MQ.noHover, addEventListener() {} } : realMM(q));
   localStorage.setItem("lively_ui_token", "t");
   for (const k of ["lively.omni.sort", "lively.omni.sort.v2", "lively.omni.opened", "lively.omni.queries"]) localStorage.removeItem(k);
 

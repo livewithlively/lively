@@ -58,7 +58,7 @@
     --phone-mint-light-ink: #087B65;
     --phone-mint-stroke: #0C9477;
     --phone-mint-badge: color-mix(in srgb, var(--mint) 38%, var(--bg));
-    --phone-mint-dark-ink: #6BE3C2;
+    --phone-mint-dark-ink: #74F2D0;
     --phone-mint-ink: var(--phone-mint-light-ink);
     --phone-mint-ink-alt: color-mix(in srgb, var(--phone-mint-ink) 65%, var(--ink));
     --phone-mint-soft: color-mix(in srgb, var(--mint) 52%, var(--bg));
@@ -90,11 +90,19 @@
   html:root[data-theme="dark"] {
     --phone-mint-ink: var(--phone-mint-dark-ink);
     --phone-mint-stroke: var(--mint);
+    --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg));
+    --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg));
+    --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg));
+    --phone-mint-panel: #0B6B62;
   }
   @media (prefers-color-scheme: dark) {
     html:root:not([data-theme]) {
       --phone-mint-ink: var(--phone-mint-dark-ink);
       --phone-mint-stroke: var(--mint);
+      --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg));
+      --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg));
+      --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg));
+      --phone-mint-panel: #0B6B62;
     }
   }
   /* iOS 기본 단추 글자색과 CSS 변수를 쓰는 단추가 같은 민트 축을 따른다. */
@@ -597,6 +605,9 @@
   .pjv-proj-card .pjv-list-head-main { flex: 1 1 auto; flex-wrap: wrap; row-gap: 3px; }
   .pjv-proj-card .pjv-list-head-main .pjv-tgroup-label { white-space: normal; overflow-wrap: anywhere; flex: 1 1 55%; min-width: 0; line-height: 1.3; }
   .pjv-proj-card .pjv-list-box > .pjv-tgroup-body { padding: 0 4px; }
+}
+/* 목록과 나란히 서는 펼친 화면 · 태블릿 세로(900 까지)도 같은 목록이다 — 네 칸을 가로로 세우면 칸이 120px 라 글이 세 글자에서 잘리고 자동 작업 칸이 카드를 덮었다. */
+@media (max-width: 900px) {
   /* 수집 · 증류 — 흐름 지도를 한 화면에 드는 세로 목록으로(#6920). 저장되는 곳은 카드 한 줄, 그 사이의 자동 작업은 선 위의 한 줄이다.
      자료 갈래와 최근 지식은 그 카드를 누르면 나오는 화면에 있어 여기서는 뺀다. */
   .cxm-cap > .cxm-cap-more { display: none; }
@@ -626,18 +637,24 @@
   .cxm-mc-n { color: var(--ink); font-size: 14px; }
   .cxm-mc-ic, .cxm-mc-s, .cxm-mc-hint, .cxm-mc-e > .cxm-dot { display: none; }
   .cxm-mc-p { order: 2; height: auto; margin-left: auto; padding: 0; background: none; font-size: 13px; }
-  .cxm-mc-p.is-ok { color: var(--phone-mint-ink); }
+  .cxm-mc-p.is-ok { color: var(--phone-mint-ink, var(--mint-deep)); }
   .cxm-mc-p.is-warn { color: var(--warn-ink); }
   .cxm-mc-p.is-dn { color: var(--muted); }
   .cxm-mc-e { order: 1; color: var(--muted); font-size: 13px; }
+  .cxr-tl { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .cxr-tl svg { min-width: 600px; }   /* 좁은 화면에서 막대를 줄이면 글자가 읽히지 않는다 — 600(web/context-runs.ts drawW)보다 좁으면 옆으로 밀어 본다(처음엔 «지금» 쪽) */
+  .cxr > .cxr-head { gap: 10px; padding-inline: 12px; }
+  .cxr-stp-lbl { min-width: 126px; padding-inline: 0; }
+  .cxr > .cxr-head > .cxr-sub { order: 4; width: 100%; }   /* 횟수는 둘째 줄 — 한 줄에 다 세우면 「자세히 보기」 혼자 아래로 떨어졌다 */
   .cxm-mc-x { order: 3; flex: 0 0 100%; margin: 1px 0 0; padding: 0; border: 0; color: var(--warn-ink); font-size: 13px; text-align: left; }
+}
+@media (max-width: 640px) {
   .cxm-cell, .cxm-cell-inbox { flex-wrap: wrap; }
   .cxm-cell-inbox > .btn { width: 100%; justify-content: center; }
   /* 자동 실행 패널(#4172) — 머리는 두 줄로, 줄은 요약을 아래로 내린다(시간 · 로고 · 이름 / 요약). */
   .cxr > .cxr-head { gap: 10px; padding: 12px; }
   .cxr-sched { margin-left: 0; order: 3; width: 100%; flex-wrap: wrap; gap: 4px 12px; }
-  .cxr-tl { padding: 8px 12px 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .cxr-tl svg { min-width: 760px; }   /* 폰에서 막대를 줄이면 글자가 읽히지 않는다 — 옆으로 밀어 본다(처음엔 «지금» 쪽) */
+  .cxr-tl { padding: 8px 12px 0; }
   .cxr-legend { padding: 2px 12px 8px; }
   .cxr-legend .cxr-sp { display: none; }
   .cxr-feed { padding: 2px 4px 6px; }
@@ -833,7 +850,7 @@
     --v2-phone-icon: 22px;
     --v2-phone-touch: 44px;
     /* UIKit 머리줄도 이 computed 값을 읽는다. 상태 영역과 웹 머리줄은 한 색이다.
-       Light #D0F5EB: HSB 163.8°/15.1%/96.1%; Dark #153D33: 165°/65.6%/23.9%. */
+       Light #D0F5EB: HSB 163.8°/15.1%/96.1%; Dark #0B7F6D — 흰 글자 대비 4.9. 옛 #153D33 은 채도가 없어 칙칙한 초록으로 보였다(원준 2026-12-29). */
     --v2-phone-header-bg: #D0F5EB;
     --v2-phone-header-ink: #163C30;
     --v2-phone-header-glass: rgb(255 255 255 / .26);
@@ -841,7 +858,7 @@
     --v2-phone-header-shine: rgb(255 255 255 / .72);
   }
   :root[data-theme="dark"] {
-    --v2-phone-header-bg: #153D33;
+    --v2-phone-header-bg: #0B7F6D;
     --v2-phone-header-ink: #EDF9F4;
     --v2-phone-header-glass: rgb(255 255 255 / .08);
     --v2-phone-header-line: rgb(228 255 245 / .2);
@@ -849,7 +866,7 @@
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme]) {
-      --v2-phone-header-bg: #153D33;
+      --v2-phone-header-bg: #0B7F6D;
       --v2-phone-header-ink: #EDF9F4;
       --v2-phone-header-glass: rgb(255 255 255 / .08);
       --v2-phone-header-line: rgb(228 255 245 / .2);

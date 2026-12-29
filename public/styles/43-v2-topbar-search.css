@@ -544,3 +544,11 @@ button.v2-opv-trow { cursor: pointer; } button.v2-opv-trow:hover { background: v
   #v2-root.has-topbar.topbar-web.side-closed > .v2-topbar > .v2-side-nav > .v2-nav-sp { display: block; }
   #v2-root.has-topbar.topbar-web.side-closed > .v2-topbar > .v2-side-nav .v2-nav-core { flex: 0 1 auto; }
 }
+
+/* 손가락 기기 — 글쇠 안내를 세우지 않는다(펼친 화면 · 태블릿은 폭이 넓어 컴퓨터용 안내가 그대로 나왔다). 닫기는 글자 단추다. */
+@media (hover: none) and (pointer: coarse) {
+  .v2-omni-hints, .v2-opv-btn .v2-opv-kbd, .v2-omni-close .v2-omni-esc { display: none; }
+  .v2-omni-close { height: 36px; padding: 0 10px; font-size: 15px; color: var(--blue); }
+  .v2-omni-close-t { display: inline; }
+  .v2-omni-foot:has(.v2-omni-note[hidden]) { display: none; }
+}

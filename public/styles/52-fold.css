@@ -19,7 +19,7 @@ html.v2-phone-app:root[data-theme], html.v2-phone-app:root:not([data-theme]) {
   --phone-mint-light-ink: #087B65;
   --phone-mint-stroke: #0C9477;
   --phone-mint-badge: color-mix(in srgb, var(--mint) 38%, var(--bg));
-  --phone-mint-dark-ink: #6BE3C2;
+  --phone-mint-dark-ink: #74F2D0;
   --phone-mint-ink: var(--phone-mint-light-ink);
   --phone-mint-ink-alt: color-mix(in srgb, var(--phone-mint-ink) 65%, var(--ink));
   --phone-mint-soft: color-mix(in srgb, var(--mint) 52%, var(--bg));
@@ -50,8 +50,12 @@ html.v2-phone-app:root[data-theme], html.v2-phone-app:root:not([data-theme]) {
   accent-color: var(--phone-mint-ink);
   --bg-punch: var(--phone-mint-tint); --bg-note: var(--phone-mint-wash); --bg-sel: var(--phone-mint-selection);
 }
-html.v2-phone-app:root[data-theme="dark"] { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); }
-@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); } }
+html.v2-phone-app:root[data-theme="dark"] { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg)); --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg)); --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg)); --phone-mint-panel: #0B6B62; }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --phone-mint-ink: var(--phone-mint-dark-ink); --phone-mint-stroke: var(--mint); --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg)); --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg)); --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg)); --phone-mint-panel: #0B6B62; } }
+html.v2-phone-app:root:is([data-theme], :not([data-theme])) :is(.ds3, .h3-page, body:has(main > .h3-page)), html.v2-phone-app:root.ds3 {
+  --d3-blue: var(--phone-mint-ink); --d3-blue-ink: var(--phone-mint-ink); --d3-blue-tint: var(--d3-mint-tint);
+  --d3-aura-b: color-mix(in srgb, var(--d3-mint) 10%, transparent); --bg-sel: color-mix(in srgb, var(--d3-mint) 13%, var(--bg));
+}
 html.v2-phone-app #v2-root {
   --phone-accent: var(--mint);
   --phone-accent-text: var(--ink);
@@ -65,8 +69,8 @@ html.v2-phone-app #v2-root {
 
 /* 앱이 그리는 열의 색과 내 워크스페이스 얼굴 — phone-chrome.ts 가 이 값을 읽어 앱에 보낸다. 넓은 폭에는 정의가 없어 다른 색이 갔다. */
 html.v2-phone-app:root { --v2-phone-header-bg: #D0F5EB; --v2-phone-header-ink: #163C30; }
-html.v2-phone-app:root[data-theme="dark"] { --v2-phone-header-bg: #153D33; --v2-phone-header-ink: #EDF9F4; }
-@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --v2-phone-header-bg: #153D33; --v2-phone-header-ink: #EDF9F4; } }
+html.v2-phone-app:root[data-theme="dark"] { --v2-phone-header-bg: #0B7F6D; --v2-phone-header-ink: #EDF9F4; }
+@media (prefers-color-scheme: dark) { html.v2-phone-app:root:not([data-theme]) { --v2-phone-header-bg: #0B7F6D; --v2-phone-header-ink: #EDF9F4; } }
 html.v2-fold .v2-mws-face { background: var(--ink); color: var(--bg); }
 
 /* ── 2. 뼈대 — [목록 | 내용]. 레일 · 맨 윗줄 · 경계 손잡이는 없다 ── */
@@ -137,7 +141,6 @@ html.v2-fold .v2-tx-lane { grid-template-columns: minmax(0, 1fr); }
 /* 액자 화면의 제목을 안쪽 본문의 왼쪽 시작선과 맞춘다. */
 html.v2-fold .v2-app > .v2-frame-h { padding-inline: 16px; }
 html.v2-fold .v2-app:has(> .v2-frame[data-app-key="system"]) > .v2-frame-h { padding-inline: 24px; }
-html.v2-phone-app .cxm-st { min-width: 0; }
 html.v2-phone-app .cxm-kn-row { grid-template-columns: minmax(0, 1fr); }
 html.v2-phone-app .cxm-kn-m { display: none; }   /* 100폭 칸에서 시각이 지식 제목을 11px 로 눌렀다 */
 
@@ -152,12 +155,42 @@ html.v2-fold #v2-root:has(> .v2-main > .v2-tabpane:not([hidden]) .ag-page) > .v2
   /* 막대가 없는 화면 맨 위에 민트 띠만 남지 않게 — 애자일 탭 줄 · 통합 검색 머리는 본문 색으로 잇는다. */
   html.v2-bars-side :is(.aj-page > .aj-top, .v2-omni-top) { --v2-phone-header-bg: var(--bg); --v2-phone-header-ink: var(--ink); --v2-phone-header-line: var(--line); }
 }
-/* 세션 목록 — 찾기 칸을 열면 [+ 새 세션]이 화면 밖으로 밀리던 것(567폭). 찾는 동안 단추는 그림만 남고 칸이 남은 폭을 쓴다. */
-html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-tools:has(> .v2-sa-q) > .v2-sa-q { flex: 1 1 100px; width: auto; min-width: 100px; }
-html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-tools:has(> .v2-sa-q) > .sp, html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-tools:has(> .v2-sa-q) > .v2-sa-new span { display: none; }
-html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-tools > .v2-sa-new { flex: none; }
+/* 세션 목록 — 찾기 · 새 세션 · ⋯ 는 제목 줄에 선다(sess-all-screen.ts). 거르는 줄은 넘치면 둘째 줄로 접힌다. */
+html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-top > .sp { flex: 1; }
+html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-top > .v2-sa-tb.ic { flex: none; width: 36px; height: 36px; border-radius: 50%; }
+html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-top > .v2-sa-new { flex: none; box-sizing: border-box; height: var(--ctl-h); border-radius: 999px; font-size: var(--ctl-fs); }
+html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-top > .v2-sa-q { box-sizing: border-box; flex: 1 1 auto; min-width: 110px; height: var(--ctl-h); }
+html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-top:has(> .v2-sa-q) > :is(.crumb, .sl, .now, .desc, .sp) { display: none; }   /* 찾는 동안은 찾기가 줄을 다 쓴다 — 경로가 한 글자씩 접혔다 */
+html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-top:has(> .v2-sa-q) > .v2-sa-new > span { display: none; }
+html.v2-fold .v2-sa:not(.v2-wk) > .v2-sa-tools { height: auto; flex-wrap: wrap; padding-block: 2px 12px; overflow: visible; }
 /* 세션 목록의 표 — 목록 칸 옆(567폭)에서는 고정 폭 여섯 칸이 자리를 다 써서 세션 이름이 사라졌다. 이름 · 상태 · 마지막 활동만 남긴다.
    나머지(프로젝트 · 사람 · 생성 시각)는 왼쪽 목록을 접으면 다시 나온다. */
 html.v2-fold #v2-root:not(.app-ctx, .fold-side-off, .side-off, .solo, .m-aside) .v2-sa:not(.v2-wk) :is(.v2-sa-head, .v2-sa-gh, .v2-sa-row):not(.pp) { grid-template-columns: minmax(0, 1fr) auto 72px 32px; column-gap: 12px; }
-html.v2-fold #v2-root:not(.app-ctx, .fold-side-off, .side-off, .solo, .m-aside) .v2-sa:not(.v2-wk) :is(.v2-sa-gh:not(.pp) .hc, .v2-sa-head:not(.pp) .hc:not(:first-child), .v2-sa-row:not(.pp) :is(.c-proj, .c-who, .c-made)) { display: none; }
+html.v2-fold #v2-root:not(.app-ctx, .fold-side-off, .side-off, .solo, .m-aside) .v2-sa:not(.v2-wk) :is(.v2-sa-gh:not(.pp) .hc, .v2-sa-head:not(.pp), .v2-sa-row:not(.pp) :is(.c-proj, .c-who, .c-made)) { display: none; }
 html.v2-fold #v2-root:not(.app-ctx, .fold-side-off, .side-off, .solo, .m-aside) .v2-sa:not(.v2-wk) .v2-sa-row:not(.pp) .c-when { text-align: right; }
+
+/* ── 8. 목록 옆(567폭)에서 어긋나 있던 자리(#6920) ── */
+/* 홈 — 두 칸의 안내 글이 이름표 노릇을 한다(접었을 때와 같다). 셋째 고르기가 둘째 줄로 밀리고 세로 선만 남던 것. */
+html.v2-fold .v2-home-launch .v2-dest-lbl { display: none; }
+html.v2-fold .v2-home-launch .v2-dest-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+html.v2-fold .v2-home-launch .v2-run-sep { display: none; }
+html.v2-fold .v2-home-launch .v2-launch-act { gap: 6px; }
+/* 세션 위의 프로젝트 줄 — 번호 · 상태 · 공개 범위가 이름보다 먼저 자리를 차지해 이름이 네 글자에서 잘렸다. 왼쪽 목록을 접으면 다시 나온다. */
+html.v2-fold #v2-root:not(.app-ctx, .fold-side-off, .side-off, .solo) .pn-door.in-sess .pn-door-l > :not(.pn-title) { display: none; }
+/* 자료 칸(400폭) — 찾는 칸이 64px 로 눌려 «자료 찾기» 가 잘렸다. 찾기가 첫 줄을 다 쓰고 단추는 둘째 줄에 선다. */
+html.v2-fold .pn-pane .pn-fhead .pn-frow1 ~ .pn-ftools { flex-wrap: wrap; row-gap: 8px; }
+html.v2-fold .pn-pane .pn-fhead .pn-frow1 ~ .pn-ftools > input.pn-ffind { order: -1; box-sizing: border-box; flex: 1 0 100%; width: 100%; margin-left: 0; height: 36px; padding: 0 14px; border-radius: 999px; font-size: 16px; }
+/* 자료 — 출처 나무까지 열면 세 칸이다. 앞의 두 칸을 줄여 원문을 읽을 폭을 남긴다. */
+html.v2-fold:not(.v2-fold-split) #v2-root.fold-side-own:has(> .v2-main > .v2-tabpane:not([hidden]) .v2-src) { --fold-side: 250px; }
+html.v2-fold:not(.v2-fold-split) #v2-root.fold-side-own .v2-src > .v2-srl { flex-basis: 240px; width: 240px; }
+/* 앱 찾기 — 컴퓨터의 어두운 막 대신 휴대폰과 같은 밝은 흐림을 깐다. */
+html.v2-phone-app .v2-pad:not(.v2-pad--phone) {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 40%, transparent), color-mix(in srgb, var(--bg) 67%, transparent)), color-mix(in srgb, var(--bg) 27%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(125%); backdrop-filter: blur(16px) saturate(125%);
+}
+/* 가져오기 — 카드 안의 이름과 설명이 «ChatG…» «파일을 계…» 로 잘렸다. */
+html.v2-fold .cnh .cnh-ai .ob-ai-card, html.v2-fold .cnh .cnh-ai .ob-ai-card.ob-on { padding-inline: 4px; }
+html.v2-fold .cnh .cnh-ai .ob-ai-unavailable { word-break: keep-all; }
+html.v2-fold .cnh .cnh-duo > [data-sec="files"] > .cnh-fcols { grid-template-rows: auto auto; }
+html.v2-fold .cnh .cnh-sync { flex: none; height: auto; min-height: 52px; padding-block: 8px; }
+html.v2-fold .cnh .cnh-sync-m > span { overflow: visible; white-space: normal; text-overflow: clip; line-height: 15px; }

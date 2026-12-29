@@ -37,12 +37,12 @@
   --d3-line: #252D3D;    --d3-line-2: #333C4F;
   --d3-ink: #EEF1F6;     --d3-ink-2: #C4CBD8;    --d3-ink-3: #9BA5B6;   --d3-ink-4: #6E788A;
   --d3-primary: #EEF1F6; --d3-primary-hover: #FFFFFF; --d3-on-primary: #131C2E;
-  --d3-mint: #2BD3A5;    --d3-mint-ink: #6BE3C2;   --d3-mint-tint: rgba(43, 211, 165, .15);
+  --d3-mint: #36E0A8;    --d3-mint-ink: #74F2D0;   --d3-mint-tint: rgba(54, 224, 168, .16);
   --d3-blue: #6E9AF8;    --d3-blue-ink: #A3BFFB;   --d3-blue-tint: color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 154, 248)) 17%, transparent);
   --d3-amber: #F0A32B;   --d3-amber-ink: #F4C577;  --d3-amber-tint: rgba(240, 163, 43, .16);
   --d3-red: #EF6B6F;     --d3-red-ink: #F7A8AA;    --d3-red-tint: rgba(239, 107, 111, .16);
   --d3-violet: #9A8FF2;  --d3-violet-ink: #BCB4F8; --d3-violet-tint: rgba(154, 143, 242, .18);
-  --d3-aura-a: rgba(43, 211, 165, .10);  --d3-aura-b: color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 154, 248)) 10%, transparent);
+  --d3-aura-a: rgba(54, 224, 168, .12);  --d3-aura-b: color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 154, 248)) 10%, transparent);
   --d3-shadow-1: 0 0 0 1px rgba(255, 255, 255, .06);
   --d3-shadow-2: 0 0 0 1px rgba(255, 255, 255, .10), 0 14px 28px -14px rgba(0, 0, 0, .6);
   --d3-shadow-pop: 0 0 0 1px rgba(255, 255, 255, .10), 0 14px 36px -8px rgba(0, 0, 0, .7);
@@ -58,12 +58,12 @@
     --d3-line: #252D3D;    --d3-line-2: #333C4F;
     --d3-ink: #EEF1F6;     --d3-ink-2: #C4CBD8;    --d3-ink-3: #9BA5B6;   --d3-ink-4: #6E788A;
     --d3-primary: #EEF1F6; --d3-primary-hover: #FFFFFF; --d3-on-primary: #131C2E;
-    --d3-mint: #2BD3A5;    --d3-mint-ink: #6BE3C2;   --d3-mint-tint: rgba(43, 211, 165, .15);
+    --d3-mint: #36E0A8;    --d3-mint-ink: #74F2D0;   --d3-mint-tint: rgba(54, 224, 168, .16);
     --d3-blue: #6E9AF8;    --d3-blue-ink: #A3BFFB;   --d3-blue-tint: color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 154, 248)) 17%, transparent);
     --d3-amber: #F0A32B;   --d3-amber-ink: #F4C577;  --d3-amber-tint: rgba(240, 163, 43, .16);
     --d3-red: #EF6B6F;     --d3-red-ink: #F7A8AA;    --d3-red-tint: rgba(239, 107, 111, .16);
     --d3-violet: #9A8FF2;  --d3-violet-ink: #BCB4F8; --d3-violet-tint: rgba(154, 143, 242, .18);
-    --d3-aura-a: rgba(43, 211, 165, .10);  --d3-aura-b: color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 154, 248)) 10%, transparent);
+    --d3-aura-a: rgba(54, 224, 168, .12);  --d3-aura-b: color-mix(in srgb, var(--phone-mint-pigment, rgb(110, 154, 248)) 10%, transparent);
     --d3-shadow-1: 0 0 0 1px rgba(255, 255, 255, .06);
     --d3-shadow-2: 0 0 0 1px rgba(255, 255, 255, .10), 0 14px 28px -14px rgba(0, 0, 0, .6);
     --d3-shadow-pop: 0 0 0 1px rgba(255, 255, 255, .10), 0 14px 36px -8px rgba(0, 0, 0, .7);
@@ -295,8 +295,8 @@ body:has(main > .h3-page) {
 .pjh-sc:hover .pjh-sc-go, .pjh-sc:focus-visible .pjh-sc-go, .pjh-sc-go.on { opacity: 1; transform: none; }
 
 /* 다크 — «지금» 판은 창보다 한 층 밝은 남색 */
-:root[data-theme="dark"] .h3-now { --n-bg: #1A2740; --n-bg2: var(--phone-mint-panel, #20355C); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .h3-now { --n-bg: #1A2740; --n-bg2: var(--phone-mint-panel, #20355C); } }
+:root[data-theme="dark"] .h3-now { --n-bg: #1A2740; --n-bg2: var(--phone-mint-panel, #20355C); --n-sub: rgba(255, 255, 255, .8); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .h3-now { --n-bg: #1A2740; --n-bg2: var(--phone-mint-panel, #20355C); --n-sub: rgba(255, 255, 255, .8); } }
 
 /* ── 좁은 화면 ── */
 @media (max-width: 900px) {

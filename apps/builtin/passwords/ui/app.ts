@@ -445,8 +445,8 @@ function navPane(st: VState): HTMLElement {
     navBtn(label, ic, ui.view === 'items' && ui.scope === scope, st.items.filter((i) => inScope(i, st, scope)).length,
       () => go({ view: 'items', scope, mode: 'view', site: null, sel: null }));
   const active = st.devices.filter((d) => !d.revoked_at).length;
-  //  휴대폰 — 메뉴가 세 줄로 늘어섰다. 자주 가는 두 갈래와 [＋] 만 두고 나머지는 ⋯ 안으로.
-  const narrow = matchMedia('(max-width: 640px)');
+  //  좁은 화면(휴대폰 · 펼친 아이폰 · 태블릿 세로) — 메뉴가 두세 줄로 늘어섰다. 자주 가는 두 갈래와 [＋] 만 두고 나머지는 ⋯ 안으로.
+  const narrow = matchMedia('(max-width: 900px)');
   narrow.addEventListener('change', () => { if (nav.isConnected && ctx) nav.replaceWith(navPane(ctx.st)); }, { once: true });   // 접는 폰을 펼치거나 창을 넓히면 메뉴 구성이 바뀐다
   if (narrow.matches) {
     const shares = [...st.groups.map((g) => ({ scope: `group:${g.id}`, name: g.name })), ...(st.legacy_teams || []).map((t) => ({ scope: `team:${t.id}`, name: `${t.name} (예전 팀 공유)` }))];
