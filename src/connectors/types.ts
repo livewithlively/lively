@@ -1,5 +1,6 @@
 // 커넥터 SPI (DESIGN §8) — 각 소스는 backfill + (선택)subscribe 를 구현해 RawItem 스트림을 뱉는다.
 // 코어 적재는 소스 무관: 커넥터가 "소스 → canonical RawItem" 변환을 책임진다.
+import type { SweepProgress } from "./sweep-progress.js";
 import type { Readable } from "node:stream";
 import type pg from "pg";
 import type { RawItem } from "../items/store.js";
@@ -12,6 +13,8 @@ export interface BackfillOpts {
   ledger?: unknown;
   /** 이전 run 의 귀속 실패(ext id) — 커서는 전진했고 이 항목들만 강제 재수집(부분 성공 시맨틱, notion #586). */
   retryIds?: string[];
+  /** 전량 수집의 진도(#6921) — 끊긴 첫 수집을 이어 읽는다. 전량이 아니거나 [전체 다시 수집]이면 없다. */
+  sweep?: SweepProgress;
 }
 
 /**
