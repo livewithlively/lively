@@ -84,6 +84,15 @@ await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, T2, W1
       && await has(memberOwner("u1"), "slack_oauth", "") && await has(GATEWAY_OWNER, "slack_bridge_bot", "liv-t77ab"), f1);
     chk("U5 토큰은 답에 없고 첫 인사는 보내지 않는다(온보딩을 마칠 때 보낸다)", !J([f1, f2]).includes(NEW) && !J([f1, f2]).includes("test-user") && !f1.greeted && slack.visible("D0000001").length === hello);
     chk("U5 같은 응답이 두 번 와도 다리는 하나고 설정은 그대로다", !f2.created && f2.bridge_id === f1.bridge_id && J(b2.conversation) === J(b1.conversation) && J(b2.slack_app) === J(b1.slack_app), f2);
+    // 공유 계정 없이 설치자 본인의 계정만 있는 팀. 첫 DM도 그 사람이 보낸 메시지와 같은 자격으로 확인한다.
+    const { greetSlackInstaller } = await import(`${D}/messenger/slack/install.js`);
+    const ready = rt.availability;
+    rt.availability = async ({ requester: r }) => r?.trigger === "message" && r.actor.assurance === "proven" && r.actor.memberId === "u1" && r.actor.externalId === "U0000001"
+      ? ready() : { available: false, code: "no_account" };
+    await inT(() => greetSlackInstaller("liv-t77ab"));
+    const greeting = slack.visible("D0000001").at(-1)?.text ?? "";
+    chk("U5 개인 계정으로 답할 수 있으면 설치자에게 계정 없음 안내를 보내지 않는다", greeting.includes("할 일을 적어 주세요") && !greeting.includes("계정이 없어"), greeting);
+    rt.availability = ready;
     const by = (await inT(async () => (await import(`${D}/org/credentials/member-secret-store.js`)).getMemberSecretPublic(GATEWAY_OWNER, "slack_bridge_bot", "liv-t77ab"))); chk("U5 설치한 사람은 지목한 구성원이다(계정 서버의 자격이 아니다)", by.updated_by === "u1" && by.meta.installer === "U0000001", by);
     const su = await inT(async () => { const { signupInstall } = await import(`${D}/org/team-onboarding/slack.js`); return [await signupInstall("liv-t77ab", "u1"), await signupInstall("liv-t77ab", "u2"), await signupInstall("liv-none", "u1")]; });
     chk("U5 가입하며 추가한 설치임을 온보딩이 안다 — 그 사람의 것일 때만", J(su) === J([true, false, false]), su);
@@ -175,7 +184,10 @@ await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, T2, W1
     { const k = rt.of(T1).length; await dm("U0000001", got.code); await waitReq(k + 1); await quiet(); chk("C5 다른 슬랙 계정이 그 번호를 보내면 아무것도 잇지 않는다(번호를 본 남) — 그 사람에게는 보통 글이다", (await ids()).length === 0 && last().payload.text === got.code, last()?.payload); }
     await said("안녕", "messenger-link"); const mid = await open(t1, u3); chk("C6 번호를 보내기 전에 다른 말을 해도 받아 둔 번호는 살아 있다", mid.status === "code", mid);
     await owner(`ALTER TABLE person_identity ADD CONSTRAINT pgt_block CHECK (external_id <> 'U0000003') NOT VALID`); setTimeout(() => void owner(`ALTER TABLE person_identity DROP CONSTRAINT pgt_block`), 1500);   // 번호가 맞았는데 신원을 적지 못하는 동안
+    const ready = rt.availability;
+    rt.availability = async ({ requester: r }) => r?.actor.memberId === "u3" && r.actor.assurance === "proven" ? ready() : { available: false, code: "no_account" };
     const done = await said(`${got.code.slice(0, 3)} ${got.code.slice(3)}`, "연결했어요");
+    rt.availability = ready;
     chk("C7 그 슬랙 계정이 번호를 보내면 이어진다(적다가 실패하면 같은 번호로 다시 한다) — 이름의 별표는 글자로 · 바로 무엇을 하면 되는지 말한다", J((await ids()).map((x) => x.person_id)) === J(["u3"]) && done.includes("유세 \\*찬\\* 님 계정과 연결했어요") && done.includes("할 일을 적어 주세요"), done);
     chk("C7 기다리던 화면은 이어졌다고 안다 · 남이 그 링크를 열면 끝난 링크", (await open(t1, u3)).status === "linked" && (await open(t1, u6, true)).status === "expired");
     { const k = rt.of(T1).length; await dm("U0000003", "이제 시작"); await waitReq(k + 1); chk("C8 이은 뒤의 요청은 그 구성원의 것이다", last().actorRef.memberId === "u3" && last().actorRef.assurance === "proven", last().actorRef);
@@ -218,6 +230,13 @@ await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, T2, W1
     chk("S4 설치 주소를 받아 대신 허용한 슬랙 관리자 — 설치를 시작한 구성원에게 이어지지 않고 그 이름도 말하지 않는다 · 이미 설치된 곳이어도 권한다", token("D0000009").length > 20 && (await ids("U0000009")).length === 0 && !J(slack.texts("D0000009")).includes("윤팔"), slack.texts("D0000009"));
     slack.people.U0000010 = { profile: { display_name: "구성원 구", email: "nine@corp.example" }, is_email_confirmed: true }; await inT(() => bridges.setBridgeEnabled(B, false, "t")); await setup("u8", "U0000010");
     chk("S5 이메일이 같은 구성원에게는 보통 첫 인사", slack.texts("D0000010").at(-1)?.includes("할 일을 적어 주세요") && !J(slack.texts("D0000010")).includes("messenger-link"), slack.texts("D0000010"));
+    const ready = rt.availability;
+    let recipient;
+    rt.availability = async ({ requester }) => { recipient = requester?.actor; return { available: false, code: "no_account" }; };
+    await inT(() => bridges.setBridgeEnabled(B, false, "t")); await setup("u8", "U0000010");
+    const confirm = slack.texts("D0000010").at(-1) ?? "";
+    chk("S5 이메일만 맞고 공유 계정이 없으면 설치를 시작한 사람 대신 실제 수신자에게 본인 확인을 안내한다", recipient?.memberId === "u9" && recipient.assurance === "matched" && confirm.includes("messenger-link") && !confirm.includes("계정이 없어"), confirm);
+    rt.availability = ready;
     //  한 사람이 슬랙 팀 둘에 계정이 있을 때 — 승인 카드를 보낼 자리는 이 팀의 계정이다
     slack.people.U0000011 = { team_id: "T-OTHER", profile: { display_name: "다른 팀의 나" } }; await inT(async () => { const { getMember } = await import(`${D}/org/store/members.js`); const m = await getMember("u8"); await upsertMember({ id: "u8", identities: [{ system: "slack", external_id: "U0000011" }, ...m.identities] }, "pgt"); });
     const { openInstallation } = await import(`${D}/messenger/installation.js`); chk("S6 슬랙 계정이 팀마다 하나씩이면 이 팀의 것을 고른다", await inT(async () => (await openInstallation(B)).externalOf("u8")) === "U0000008");

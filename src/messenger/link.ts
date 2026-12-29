@@ -82,7 +82,10 @@ export async function linkByText(inst: Installation, externalId: string, text: s
     if (t.state !== "ok") return { say: t.state === "spent" ? CODE_SPENT : CODE_WRONG, outcome: `link:${t.state}` };
     const b = await bind(inst, externalId, t.member);   // 잇기가 던지면 번호는 살아 있다 — 다시 처리할 때 같은 번호로 잇는다
     await store.finishCode(t.id, t.member);
-    return b.state === "linked" ? { say: LINKED_NOW(nameOf(b.member), await notReadyWhy(rt).catch(() => null)), outcome: "link:linked" } : { say: b.state === "taken" ? LINK_TAKEN : LINK_FAILED, outcome: `link:${b.state}` };
+    if (b.state !== "linked") return { say: b.state === "taken" ? LINK_TAKEN : LINK_FAILED, outcome: `link:${b.state}` };
+    // 번호를 확인하기 전과 달리 방금 이은 구성원으로 판정한다.
+    const why = await inst.actor(externalId).then((actor) => notReadyWhy(rt, actor)).catch(() => SORRY);
+    return { say: LINKED_NOW(nameOf(b.member), why), outcome: "link:linked" };
   }
   if (!isLinkText(text)) return null;
   const a = await inst.actor(externalId);
@@ -92,14 +95,13 @@ export async function linkByText(inst: Installation, externalId: string, text: s
 
 // ── 설치한 사람 ────────────────────────────────────────────────────────────────────────────────
 /** 지금 일을 시작할 수 없는 까닭 — 시작할 수 있으면 null. 누구의 계정인지 드러나지 않는 고정 문장만 쓴다. */
-export async function notReadyWhy(rt: RuntimePort): Promise<string | null> {
-  const a = await rt.availability({ agentKey: null, requester: null });
+export async function notReadyWhy(rt: RuntimePort, actor: ActorRef): Promise<string | null> {
+  // 첫 DM도 수신자가 직접 말을 걸 때와 같은 기준으로 확인한다. 개인 계정은 본인 확인을 마친 구성원만 쓴다.
+  const a = await rt.availability({ agentKey: null, requester: { actor, trigger: "message", createdBy: null, appId: null } });
   return a.available ? null : accountText(a.code) ?? SORRY;
 }
 /** 설치한 사람이 아직 이어지지 않았으면 연결부터 권하는 첫 인사, 아니면 null. 설치를 시작한 구성원에게 저절로 잇지 않는다 — [허용]을 다른 사람(슬랙 관리자)이 눌렀을 수 있다. */
-export async function installerText(inst: Installation, externalId: string): Promise<string | null> {
-  const a = await inst.actor(externalId);
-  if (a.kind !== "person" || a.memberId || a.standing !== "colleague") return null;
+export async function installerLinkText(inst: Installation, a: ActorRef): Promise<string | null> {
   const url = await linkOf(a, inst);
   return url && HELLO_LINK(url, MINUTES);
 }
