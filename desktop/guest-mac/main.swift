@@ -14,7 +14,7 @@ struct Spec: Decodable {
   let append: String?
   let linger: Double?
 }
-struct Command: Decodable { let host: String; let shares: [Folder]?; let mb: UInt64? }
+struct Command: Decodable { let host: String; let shares: [Folder]?; let mb: UInt64?; let expiresAt: Double? }
 
 // ── 앱과의 통로 ──
 // 처음에는 앱이 띄운 표준 입출력이고, 앱이 새로 떠서 다시 붙으면 appSocket 의 연결이다. 한 번에 하나만 붙는다.
@@ -246,9 +246,10 @@ final class Runner: NSObject, VZVirtualMachineDelegate {
   // 일시적으로 비운 쪽은 다시 수요가 생길 때 바로 쓸 수 있게 한다.
   // 앱과의 연결이 끊어져도 실행기 자체가 원래 크기로 되돌린다.
   private var reclaiming = false
-  func reclaim(_ mb: UInt64) {
+  func reclaim(_ mb: UInt64, before expiresAt: Double) {
     queue.async {
-      guard !self.stopping, !self.reclaiming, self.machine.state == .running,
+      let remaining = expiresAt - Date().timeIntervalSince1970 * 1000
+      guard remaining > 0, remaining <= 3000, !self.stopping, !self.reclaiming, self.machine.state == .running,
             let balloon = self.machine.memoryBalloonDevices.first as? VZVirtioTraditionalMemoryBalloonDevice,
             mb >= 256, mb <= 1024 else { return }
       let full = self.fullMemory
@@ -342,7 +343,7 @@ func hear(_ app: Lines) {
   while let line = app.next() {
     if line.starts(with: Data("{\"host\":".utf8)), let c = try? JSONDecoder().decode(Command.self, from: line) {
       switch c.host {
-      case "reclaim": if let mb = c.mb { runner.reclaim(mb) }
+      case "reclaim": if let mb = c.mb, let end = c.expiresAt { runner.reclaim(mb, before: end) }
       case "share": runner.share(c.shares ?? [])
       // 다시 붙은 앱이 무엇이 도는지 묻는다. 앞의 앱이 준 구성을 그대로 돌려준다.
       case "hello": emit(["event": "hello", "v": 1, "reclaim": true, "pid": getpid(), "spec": (try? JSONSerialization.jsonObject(with: head)) ?? [:]])

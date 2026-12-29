@@ -900,3 +900,29 @@ test("실행 중 반환 — 앱이 다시 붙은 뒤 새로 잰 값만 사용한
   assert.deepEqual([m.boots, m.vms.length, y.g.state().sessions], [0, 1, 2]);
   await y.g.quit();
 });
+
+test("실행 중 반환 — 상태 수집이 늦거나 다시 확인한 사이 작업이 생기면 이전 값은 쓰지 않는다", async () => {
+  for (const change of ["지연", "작업", "조회 실패"]) {
+    const m = machine(); m.reclaim = true; m.sandboxes = 1;
+    let during;
+    const x = await ready(m, { hostMemory: () => during?.() });
+    x.pass(61_000);
+    m.status = { at: x.now(), memMb: { total: 8000, available: 2500 } };
+    await x.g.tick();
+    x.pass(20_000);
+    m.status = { at: x.now(), memMb: { total: 8000, available: 4000 } };
+    if (change === "지연") {
+      m.unknown = (_, op) => { if (op === "status") { x.pass(4000); m.status.at = x.now(); } };
+    } else {
+      m.sandboxes = 0;
+      during = () => {
+        if (change === "작업") { m.sandboxes = 1; m.status.memMb = { total: 8000, available: 500 }; }
+        else m.guestFails.add("status");
+        return { pressure: true };
+      };
+    }
+    await x.g.tick();
+    assert.ok(!m.ops().includes("반환"), change);
+    await x.g.quit();
+  }
+});
