@@ -37,6 +37,10 @@ import {
   mergeMicrosoftTokens, microsoftInstallToSlot, microsoftInstallFromSlot, resolveMicrosoftOAuthClient, relayAdminConsentUrl,
   classifyMicrosoftAuthError, microsoftAuthErrorText, MICROSOFT_KIND, MICROSOFT_SERVER, type MicrosoftInstall,
 } from "./microsoft-oauth.js";
+import {
+  buildFileAppAuthorizeUrl, exchangeFileAppCode, FILE_APPS, fileAppByServer, fileAppEmail, fileAppRelay, fileAppSlot, parseFileAppTokens, resolveFileAppClient,
+  type FileAppId, type FileAppInstall, type FileAppOAuth,
+} from "./file-app-oauth.js";
 
 const STATE_KEY_ENV = "CONNECTOR_SECRET_KEY"; // 상태 서명키는 봉투암호화 키와 같은 마스터에서 도메인 분리 파생(신규 env 불요).
 const STATE_INFO = "lively-oauth-state-v1";
@@ -309,7 +313,7 @@ async function startSlackConsent(memberId: string, serverName: string, srv: { au
  *  ⚠ 저장을 막지 않는다 — 고리가 던져도 연결은 이미 저장됐고, 화면의 토글로 켤 수 있다(노션 · 아웃룩 고리와 같은 규약).
  *  방향을 뒤집어 고리로 받는 이유: 저장은 자격 계층, «그래서 수집을 켠다» 는 전달 계층이라 직접 부르면 순환 import 가 된다.
  */
-export type ConnectedApp = "slack" | "linear" | "github" | "google" | "outlook";
+export type ConnectedApp = "slack" | "linear" | "github" | "google" | "outlook" | FileAppId;
 export type AppConnectedHook = (app: ConnectedApp, memberId: string, chooseRepos?: boolean) => Promise<void>;
 let appConnectedHook: AppConnectedHook | null = null;
 export function onAppConnected(fn: AppConnectedHook | null): void { appConnectedHook = fn; }
@@ -815,6 +819,48 @@ export async function completeMicrosoftInstall(stateToken: string, tokenResponse
   return unlessRetired({ ok: true, memberId: p.m, email: saved.email, account_type: (microsoftInstallToSlot(saved).meta.account_type as string | null) ?? null });
 }
 
+// ── 파일 앱 직결(#6921 원드라이브 · 드롭박스) — 앱마다 다른 것은 file-app-oauth.ts 의 표에 있고 여기는 한 벌이다.
+const loadFileAppClient = (a: FileAppOAuth) => resolveFileAppClient(a, () => loadOAuthClient(a.clientKind));
+/** 연결을 시작할 수 있는가 — 계정 서버가 중계하거나 이 게이트웨이가 앱을 안다. */
+export async function fileAppReady(app: FileAppId): Promise<boolean> {
+  const a = FILE_APPS[app];
+  return !!fileAppRelay(a) || !!(await loadFileAppClient(a));
+}
+export async function startFileAppConsent(memberId: string, app: FileAppId): Promise<ConsentStart> {
+  const a = FILE_APPS[app];
+  const state = signState({ m: memberId, s: a.server, k: "", n: crypto.randomBytes(16).toString(B64) });
+  const relay = fileAppRelay(a);
+  if (relay) return { authorized: false, state, authorizationUrl: relayStartUrl(relay, state, (await getOrgProfile()).gateway_url ?? "") };
+  const client = await loadFileAppClient(a);
+  if (!client) throw new Error(`${a.label} 앱이 아직 등록되지 않았습니다. 관리자가 Client ID와 Secret을 조직 자격(kind ${a.clientKind}, scope_key oauth:client)에 넣어야 합니다.`);
+  return { authorized: false, state, authorizationUrl: buildFileAppAuthorizeUrl(a, { clientId: client.client_id, redirectUri: await callbackUrl(), state }) };
+}
+/** 연결 직후 도구를 심는 고리 — 상위 계층이 꽂는다(onMicrosoftInstalled 와 같은 이유). */
+let fileAppInstalledHook: ((app: FileAppId, memberId: string) => Promise<void>) | null = null;
+export function onFileAppInstalled(fn: (app: FileAppId, memberId: string) => Promise<void>): void { fileAppInstalledHook = fn; }
+async function saveFileAppInstall(a: FileAppOAuth, memberId: string, got: FileAppInstall, actor?: string): Promise<string | null> {
+  const email = await fileAppEmail(a, got, await gatewaySsrfFetch());
+  const slot = fileAppSlot({ ...got, email });
+  //  이전 연결과 합치지 않는다 — 다른 계정으로 다시 연결했을 때 옛 계정의 갱신 토큰 · 표시가 섞이면 안 된다.
+  await setMemberSecret(memberOwner(memberId), a.kind, "", slot, actor ?? "oauth");
+  await fileAppInstalledHook?.(a.app, memberId).catch((e) => logger.warn({ err: (e as Error)?.message, app: a.app }, "파일 앱 연결 후 도구 준비 실패 — 연결은 저장됐습니다"));
+  await fireAppConnected(a.app, memberId);
+  return email;
+}
+async function finishFileAppConsent(a: FileAppOAuth, p: StatePayload, code: string, actor?: string): Promise<void> {
+  const client = await loadFileAppClient(a);
+  if (!client) throw new Error(`${a.label} 앱의 Client ID와 Secret이 없어 연결을 마칠 수 없습니다.`);
+  await saveFileAppInstall(a, p.m, await exchangeFileAppCode(a, {
+    clientId: client.client_id, clientSecret: client.client_secret, code, redirectUri: await callbackUrl(), fetchFn: await gatewaySsrfFetch(),
+  }), actor);
+}
+/** 릴레이 완료 — 계정 서버가 교환한 토큰 응답 원문. 요청한 앱과 state 의 앱이 같아야 한다. */
+export async function completeFileAppInstall(app: FileAppId, stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string; email: string | null }> {
+  const p = verifyRelayState(stateToken), a = FILE_APPS[app];
+  if (fileAppByServer(p.s) !== a) throw new Error(`이 state 는 ${a.label} 연결이 아닙니다`);
+  return unlessRetired({ ok: true, memberId: p.m, email: await saveFileAppInstall(a, p.m, parseFileAppTokens(a, tokenResponse), actor ?? "cp-relay") });
+}
+
 /**
  * 릴레이 완료(#2243 G) — CP 가 GitHub 과 교환한 토큰 응답 원문 + 설치 id. state 검증·귀속은 여기서.
  *
@@ -878,6 +924,8 @@ export async function startConsent(memberId: string, serverName: string, actor?:
   // #1881 G2 구글 직결 — MCP 서버 행이 없으므로 loadProxyServer 앞에서 갈라야 한다(노션 공개 통합과 같은 규약).
   if (isGoogleServer(serverName)) return startGoogleConsent(memberId, GOOGLE_DEFAULT_SERVICES, actor);
   if (isMicrosoftServer(serverName)) return startMicrosoftConsent(memberId); // #4211 Outlook — 서버 행 없음(구글과 같은 규약)
+  const fileApp = fileAppByServer(serverName);
+  if (fileApp) return startFileAppConsent(memberId, fileApp.app); // #6921 원드라이브 · 드롭박스
   const srv = await loadProxyServer(serverName);
   const redirectUrl = await callbackUrl();
   if (isSlackOAuthKind(srv.authKind)) return startSlackConsent(memberId, serverName, srv, redirectUrl);
@@ -909,6 +957,11 @@ export async function finishConsent(
   }
   if (isMicrosoftServer(p.s)) { // #4211 Outlook 직결 — MCP 서버 행 없음, form 교환(client_secret), PKCE 없음
     await finishMicrosoftConsent(p, code, actor);
+    return unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
+  }
+  const fileApp = fileAppByServer(p.s);
+  if (fileApp) { // #6921 원드라이브 · 드롭박스
+    await finishFileAppConsent(fileApp, p, code, actor);
     return unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
   }
   if (isGoogleServer(p.s)) { // #1881 G2 구글 직결 — MCP 서버 행 없음, form 교환 + PKCE
@@ -968,7 +1021,7 @@ export async function withConsentWorkspace<T>(
 export async function abandonConsent(stateToken: string): Promise<void> {
   let p: StatePayload;
   try { p = verifyState(stateToken); } catch { return; }
-  if (isNotionPublicServer(p.s) || isLinearAppServer(p.s) || isMicrosoftServer(p.s)) return; // 노션 공개 통합·Linear 앱·Microsoft — PKCE 슬롯이 없어 정리할 것도 없다
+  if (isNotionPublicServer(p.s) || isLinearAppServer(p.s) || isMicrosoftServer(p.s) || fileAppByServer(p.s)) return; // 노션 공개 통합·Linear 앱·Microsoft — PKCE 슬롯이 없어 정리할 것도 없다
   if (isGoogleServer(p.s)) { // #1881 G2 구글 직결 — PKCE 를 쓰므로 취소 경로에서도 verifier 를 지운다
     await deleteMemberSecret(memberOwner(p.m), GOOGLE_KIND, PKCE_SCOPE).catch(() => { /* best-effort */ });
     return;
