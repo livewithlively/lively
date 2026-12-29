@@ -18,17 +18,37 @@ const out={}, host=document.getElementById('host'), box=document.getElementById(
 const show=()=>{ M.toast('저장했습니다.',false,60000); return box.lastElementChild; };
 const rest=el=>{ for(const a of el.getAnimations()) a.finish(); const r=el.getBoundingClientRect(); return {bottom:Math.round(r.bottom),right:Math.round(innerWidth-r.right)}; };
 const shut=async()=>{ for(const e of [...box.children]) e.querySelector('.toast-x').click(); await sleep(260); };
+const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 const run=async()=>{
  host.innerHTML='<div class="sc-wrap"><iframe class="sc-term-frame"></iframe></div>'; await sleep(80);
  const w=host.querySelector('iframe').contentWindow, hears=new Set(); let spot={side:'input',y:420,right:590,gap:8,line:true};
- w.livelyNoticeSpot=()=>spot; w.livelyNoticeWatch=f=>{ hears.add(f); return ()=>hears.delete(f); }; const tell=async()=>{ hears.forEach(f=>f()); await sleep(80); };
+ w.livelyNoticeSpot=()=>spot; w.livelyNoticeWatch=f=>{ hears.add(f); return ()=>hears.delete(f); };
+ const tell=async()=>{
+   hears.forEach(f=>f());
+   await frame(); // 알림이 위치를 다시 잴 프레임을 먼저 예약했다.
+ };
  let el=show(); out.p4={under:(()=>{ const r=el.getBoundingClientRect(), hit=document.elementFromPoint(r.left+100,50+420+4); return !!(hit&&box.contains(hit)); })(),start:el.getBoundingClientRect().bottom};
  out.p1={...rest(el),edge:innerWidth-690,hears:hears.size};
  spot={...spot,y:360}; await tell(); out.p2=rest(el);
- spot={side:'input',y:480,right:590,gap:8,line:false}; await tell(); spot={side:'bottom',y:500,right:600,gap:12,line:false}; await tell(); out.p3=rest(el);
+ spot={side:'input',y:480,right:590,gap:8,line:false}; await tell(); out.p3={lineMissing:rest(el).bottom};
+ spot={side:'bottom',y:500,right:600,gap:12,line:false}; await tell(); out.p3.bottomMode=rest(el).bottom;
  await shut(); out.p5={hears:hears.size};
  host.innerHTML='<div class="sc-wrap"><div class="sc-chat"><div class="livc-scroller"></div><div class="livc-foot">입력칸</div></div></div>';
- el=show(); out.p6={...rest(el),edge:innerWidth-700+16}; host.querySelector('.livc-scroller').style.height='340px'; await sleep(120); out.p6.grown=rest(el).bottom; await shut();
+ el=show(); out.p6={...rest(el),edge:innerWidth-700+16};
+ const scroller=host.querySelector('.livc-scroller');
+ await new Promise(resolve=>{
+   const observer=new ResizeObserver(([entry])=>{
+     if(entry.contentRect.height!==340) return;
+     observer.disconnect();
+     resolve();
+   });
+   observer.observe(scroller);
+   scroller.style.height='340px';
+ });
+ // 어느 높이 관찰자가 먼저 통지를 받든 알림이 예약한 위치 갱신까지 기다린다.
+ await frame();
+ await frame();
+ out.p6.grown=rest(el).bottom; await shut();
  host.innerHTML=''; el=show(); out.p7={...rest(el),h:innerHeight,cut:box.style.clipPath};
 };
 run().then(()=>{},e=>{out.error=String(e&&e.stack||e);}).then(()=>{ document.getElementById('out').textContent=JSON.stringify(out)+'END'+'RESULT'; document.getElementById('pending').removeAttribute('src'); });
@@ -39,7 +59,7 @@ const r = JSON.parse(got.text);
 assert.ok(!r.error, r.error);
 assert.deepEqual([r.p1.bottom, r.p1.right, r.p1.hears], [50 + 420 - 8, r.p1.edge, 1], 'P1 ' + JSON.stringify(r.p1));
 assert.equal(r.p2.bottom, 50 + 360 - 8, 'P2 ' + JSON.stringify(r.p2));
-assert.equal(r.p3.bottom, 50 + 360 - 8, 'P3 ' + JSON.stringify(r.p3));
+assert.deepEqual(r.p3, { lineMissing: 50 + 360 - 8, bottomMode: 50 + 360 - 8 }, 'P3 ' + JSON.stringify(r.p3));
 assert.ok(r.p4.start > 50 + 420 && !r.p4.under, 'P4 들어오는 동안 입력칸을 덮었다 ' + JSON.stringify(r.p4));
 assert.equal(r.p5.hears, 0, 'P5');
 assert.deepEqual([r.p6.bottom, r.p6.right, r.p6.grown], [50 + 400 - 8, r.p6.edge, 50 + 340 - 8], 'P6 ' + JSON.stringify(r.p6));
