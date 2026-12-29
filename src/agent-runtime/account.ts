@@ -143,7 +143,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       //  그 사이 에이전트의 모델을 다른 회사 것으로 바꿨어도 도는 실행은 끝까지 둔다 — 그 계정을 쓸 자격만 본다.
       const a = aiAccountOf(x.account), q = { ...ask, provider: x.account.provider };
       if (!(await d.picker.entitled(a, q))) return "이 일에 쓰던 AI 계정의 할당이나 승격이 해제돼 멈췄어요.";
-      return !x.lending || (await d.picker.lendable(a, q)) ? null : "이 일에 쓰던 AI 계정이 다른 계정으로 바뀌어 멈췄어요.";
+      return !x.lending || (await d.picker.lendable(a, q)) ? null : "이 작업에 쓰던 AI 계정이 다른 계정으로 바뀌어 작업을 멈췄습니다.";
     },
     async note(account, o) {
       const b = blockFrom(o, d.now());

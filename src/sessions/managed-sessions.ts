@@ -110,9 +110,7 @@ export function normalizeManagedSubpath(raw: unknown): string | null {
   }
   if (isProjectSubpath(seg.join("/"))) {
     throw new HttpError(400,
-      "프로젝트 폴더(project/… · legacy-project/…)는 상시세션의 작업 폴더로 쓸 수 없습니다 — " +
-      "프로젝트 폴더 세션은 전원 공동 세션이라(#452) 상시세션의 정리·가시성·첫 지시 규칙과 맞지 않습니다. " +
-      "비워서 managed/<id> 를 쓰거나 다른 하위 폴더를 지정하세요");
+      "프로젝트 폴더는 항상 켜 두는 AI의 작업 폴더로 쓸 수 없습니다. 프로젝트 폴더의 세션은 구성원 모두가 함께 쓰기 때문입니다. 칸을 비워 기본 폴더를 쓰거나 다른 하위 폴더를 입력해 주세요.");
   }
   return seg.join("/");
 }

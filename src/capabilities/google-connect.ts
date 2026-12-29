@@ -283,7 +283,7 @@ const orgGoogleCollectConnect: Capability = {
     const services: GoogleService[] = googleOfferedServices(asked);
     const dropped = asked.filter((s) => !services.includes(s));
     if (services.length === 0) {
-      throw new HttpError(400, `지금 연결할 수 있는 서비스가 없습니다 — ${dropped.join("·")} 는 1차 런칭 대상이 아닙니다`);
+      throw new HttpError(400, `지금 연결할 수 있는 서비스가 없습니다. ${dropped.join("·")}은(는) 아직 지원하지 않습니다.`);
     }
     const c = await startGoogleConsent(user.userId, services, user.userId);
     return {

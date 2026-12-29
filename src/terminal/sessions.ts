@@ -674,7 +674,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       // 중앙 실행은 종전대로 이 호스트에서 grant 를 재검하고 토큰·자산을 준비한다.
       const mintAppToken = gatewayCapability("mintAppToken");
       const materializeAppAssets = gatewayCapability("materializeAppAssets");
-      if (!mintAppToken || !materializeAppAssets) throw new HttpError(503, "앱 세션은 게이트웨이에서만 새로 띄울 수 있습니다");
+      if (!mintAppToken || !materializeAppAssets) throw new HttpError(503, "앱 세션은 중앙 컴퓨터에서만 새로 열 수 있습니다.");
       const { token } = await mintAppToken(memberId, appId, "app-spawn");
       const gwUrl = await gatewayUrl();
       await writeAppHome(sessionHome, token, gwUrl, writer);
@@ -687,7 +687,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   }
 
   const harness = HARNESSES.find((h) => h.key === input.harness);
-  if (!harness) throw new HttpError(400, "허용되지 않은 하네스입니다");
+  if (!harness) throw new HttpError(400, "지원하지 않는 AI 프로그램입니다.");
   const cmd: string[] = [];
   //  #4695 T5 — 실행 파일 바로 뒤에 붙인 이어 열기 인자 수. 하네스 종료 규칙 세션의 런처가 «이어 열기가 곧바로 죽으면 이 인자를 빼고 새 대화로
   //   한 번 더» 띄울 때 쓴다(catalog LAUNCH_STOP_SH ②). 복제(fork)는 이어 열기가 아니다 — 세지 않는다.

@@ -143,7 +143,7 @@ await t("E13 띄울 수 없는 것(셸·카탈로그 밖)은 건너뛰고 다음
 
 await t("E14 확보가 일반 Error 로 던지면 원인을 말하는 503", async () => {
   const { deps } = fake({ ensureThrows: new Error("tmux 를 못 띄웠다") });
-  await assert.rejects(openLiv(user, { job: "liv" }, deps), (e: unknown) => e instanceof HttpError && e.status === 503 && /리브를 열지 못했습니다 — tmux 를 못 띄웠다/.test(e.message));
+  await assert.rejects(openLiv(user, { job: "liv" }, deps), (e: unknown) => e instanceof HttpError && e.status === 503 && /리브를 열지 못했습니다\. \(tmux 를 못 띄웠다\)/.test(e.message));
 });
 
 await t("E15 확보가 HttpError 로 던지면 그대로(409)", async () => {

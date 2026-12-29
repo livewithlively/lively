@@ -37,7 +37,7 @@ const meOauthConnect: Capability = {
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/me/oauth/connect"], parse: (req) => req.body ?? {} }] },
   handler: async (input, user) => {
     if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
-    if (!secretsEnabled()) throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — OAuth 토큰을 저장할 수 없습니다");
+    if (!secretsEnabled()) throw new HttpError(400, "라이블리 서버에 암호화 키(CONNECTOR_SECRET_KEY)가 설정되지 않아 인증 정보를 저장할 수 없습니다. 관리자에게 서버 설정을 요청해 주세요.");
     const name = s((input as Record<string, unknown>)?.server);
     if (!name) throw new HttpError(400, "server 는 필수입니다");
     await requireOAuthServer(name);

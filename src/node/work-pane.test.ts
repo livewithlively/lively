@@ -100,7 +100,7 @@ try {
     assert.ok(alive(w.pid())); assert.doesNotMatch(read(at("kept")), /SECRET|LVLY_JOB_|LVLY_WORK_AT/); await stopWork(w.sessionId); await until("셸이 닫힘", () => !alive(w.pid() || 2 ** 30)); w.close();
   });
   await t("N3 저장소를 준비하지 못하면 띄우지 않고 까닭과 상태 코드를 알린다 · 까닭에 자격 글자가 없다", async () => {
-    for (const [mode, status, why] of [["denied", 401, /인증 실패/], ["down", 502, /resolve host/]] as const) {
+    for (const [mode, status, why] of [["denied", 401, /git 계정이 등록되지 않았거나/], ["down", 502, /resolve host/]] as const) {
       const w = await world(), before = runs().length; startWork(w.input(repo(mode))); await until("알림", () => w.of("boot-failed").length === 1); const { auth, ws, body } = w.of("boot-failed")[0]!;
       assert.deepEqual([auth, ws, body.stage, body.status], [`Bearer BOOT-SECRET-${w.n}`, "acme", "prepare", status]); assert.match(body.message, why); assert.doesNotMatch(body.message, /SECRET/);
       await worksSettled(5000); assert.equal(w.pane(), false); assert.equal(runs().length, before); w.close();

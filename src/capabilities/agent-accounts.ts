@@ -129,7 +129,7 @@ const key: Capability = {
     if (a.stage === "retired") throw retiredRefusal(a, WHAT);
     const app = await appOf(input);
     if (app.server) throw new HttpError(400, "로그인해서 연결하는 앱입니다");
-    if (typeof input.secret !== "string" || !input.secret.trim()) throw new HttpError(400, "열쇠 값을 넣어 주세요");
+    if (typeof input.secret !== "string" || !input.secret.trim()) throw new HttpError(400, "키를 입력해 주세요.");
     if (input.meta !== undefined && (input.meta === null || typeof input.meta !== "object" || Array.isArray(input.meta))) throw new HttpError(400, "meta 는 객체여야 합니다");
     const member = await ensureAgentMember(a), owner = memberOwner(member), had = (await listMemberSecretsPublic(owner)).some((c) => c.has_secret && sameSlot(app, c));
     await saveOwnCredential(member, { kind: app.kind, scope_key: app.scope_key, secret: input.secret, meta: (input.meta ?? {}) as Record<string, unknown>, label: typeof input.label === "string" && input.label.trim() ? input.label.trim() : null }, user.userId);

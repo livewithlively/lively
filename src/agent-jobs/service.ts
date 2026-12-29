@@ -362,7 +362,7 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
 export async function enqueueAgentJob(job: NewAgentJob, p: AgentJobPolicy, d: AgentJobDeps): Promise<AgentJobRow> {
   const put = await d.store.insertAgentJob(job, p);
   if ("full" in put) {
-    throw new HttpError(429, `작업 대기열이 찼습니다(대기 ${put.full.queued}건 · 실행 ${put.full.running}건) — 잠시 뒤 다시 보내 주세요`);
+    throw new HttpError(429, `기다리는 작업이 많아 새 작업을 받지 못했습니다. 지금 ${put.full.queued}건이 대기 중이고 ${put.full.running}건이 실행 중입니다. 잠시 뒤 다시 보내 주세요.`);
   }
   logger.info({ job: put.row.id, requester: job.requester, app: job.appId, project: job.projectId, account: job.accountKind }, "[agent-job] 접수");
   //  자리가 있으면 곧바로 띄운다 — 응답을 붙잡지 않게 뒤로 미룬다(같은 테넌트 맥락으로).

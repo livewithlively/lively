@@ -297,7 +297,7 @@ const collectUnitsSync: Capability = {
     //  자료 전체를 훑는 일이라 연타를 막는다(스케줄러가 6시간마다 이미 한다).
     const key = currentTenant()?.id ?? "_";
     const last = syncAt.get(key) ?? 0;
-    if (Date.now() - last < SYNC_COOLDOWN_MS) throw new HttpError(429, "방금 다시 맞췄습니다 — 1분 뒤에 다시 해 주세요");
+    if (Date.now() - last < SYNC_COOLDOWN_MS) throw new HttpError(429, "조금 전에 목록을 새로 맞췄습니다. 1분 뒤에 다시 시도해 주세요.");
     syncAt.set(key, Date.now());
     return { ok: true, ...(await syncCollectorUnits()) };
   }),

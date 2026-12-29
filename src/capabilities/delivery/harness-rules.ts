@@ -75,10 +75,10 @@ export const harnessRulesCapabilities: Capability[] = [
         if (kind !== "opening" && kind !== "tool" && kind !== "hook" && isLockedSkill(id)) throw new HttpError(409, lockedSkillMessage(id));
         if (kind === "hook" && (rule === "forbid" || rule === "off")) {
           const users = (await itemsPool.query(`SELECT id FROM org_harness_asset WHERE paired_hook_id = $1 AND enabled ORDER BY id LIMIT 3`, [id])).rows as Array<{ id: string }>;
-          if (users.length) throw new HttpError(400, `이 훅은 스킬(${users.map((u) => u.id).join(" · ")})의 짝훅입니다 — 끄면 그 스킬의 위험 통제가 꺼집니다. 스킬을 먼저 금지하세요`);
+          if (users.length) throw new HttpError(400, `스킬 ${users.map((u) => u.id).join(" · ")}의 위험한 동작을 막는 훅이라 끌 수 없습니다. 그 스킬을 먼저 금지해 주세요.`);
         }
         if (kind === "tool" && (rule === "on" || rule === "require")) {
-          if (subject.kind !== "agent" && subject.kind !== "agents") throw new HttpError(400, "도구를 켜는 배정은 에이전트에게만 합니다 — 사람은 권한이 되는 도구를 모두 쓰고, 막을 때만 금지로 배정합니다");
+          if (subject.kind !== "agent" && subject.kind !== "agents") throw new HttpError(400, "도구를 켜는 규칙은 에이전트에게만 지정할 수 있습니다. 사람은 권한이 있는 도구를 모두 쓸 수 있으니, 막을 때만 금지로 지정해 주세요.");
           const { grantableTools } = await import("../../v6/record/ceiling.js");
           if (!(await grantableTools()).has(id)) throw new HttpError(400, `'${id}' 은(는) 에이전트가 가질 수 있는 도구가 아닙니다`);
         }

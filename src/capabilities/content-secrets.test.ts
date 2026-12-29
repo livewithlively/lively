@@ -48,7 +48,7 @@ const call = async (name: string, input: unknown): Promise<Outcome> => {
   } catch (e) {
     const err = e as { status?: number; message?: string };
     const message = String(err?.message ?? e);
-    return { blocked: err?.status === 400 && /평문 시크릿/.test(message), status: err?.status, message };
+    return { blocked: err?.status === 400 && /비밀값이 그대로/.test(message), status: err?.status, message };
   }
 };
 

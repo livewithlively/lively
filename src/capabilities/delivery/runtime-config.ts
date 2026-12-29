@@ -206,7 +206,7 @@ export const runtimeConfigCapabilities: Capability[] = [
         const stored = (await getRuntimeConfig()).storage_policy;
         // 비율도 남은 공간도 0 이면 막는 기준이 없다 — normalize 가 바닥을 기본값으로 되돌리기 전에 여기서 알린다.
         if ((patchIn.disk_critical_pct ?? stored.disk_critical_pct) === 0 && (patchIn.disk_critical_free_gb ?? stored.disk_critical_free_gb) === 0) {
-          throw new HttpError(400, "위험 임계치(%)와 위험 판정 여유(GB)를 둘 다 0 으로 둘 수 없습니다 — 디스크 가드가 꺼집니다");
+          throw new HttpError(400, "저장 공간의 위험 기준과 막지 않을 여유를 둘 다 0으로 둘 수 없습니다. 저장 공간이 부족할 때 새 세션을 막는 기능이 꺼집니다.");
         }
         const merged = normalizeStoragePolicy({ ...stored, ...patchIn });
         if (patchIn.disk_warn_pct !== undefined && merged.disk_critical_pct > 0 && patchIn.disk_warn_pct >= merged.disk_critical_pct) {
@@ -922,7 +922,7 @@ export const runtimeConfigCapabilities: Capability[] = [
       const { getMember } = await import("../../org/store/members.js");
       const m = await getMember(id);
       const refusal = runnerFillRefusal(id, m);
-      if (refusal || !m) throw new HttpError(400, `${refusal} — 기본 실행 멤버로 정할 수 없습니다`);
+      if (refusal || !m) throw new HttpError(400, `${refusal}은(는) 워크스페이스 실행 계정으로 정할 수 없습니다. 활동 중인 사람 구성원만 정할 수 있습니다.`);
       const { fillContextJobRunnerIfUnset, getContextJobPolicySource } = await import("../../org/store/runtime-config.js");
       const filled = await fillContextJobRunnerIfUnset(m.id, actorOf(user), "context-job-runner-fill");
       const c = await getRuntimeConfig();

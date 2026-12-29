@@ -352,7 +352,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     } catch (e) {
       //  시간 상한(statement_timeout → 57014)에 걸렸다 — «못 찾았다» 가 아니라 «끝까지 못 봤다» 다. 화면이 그 차이를 말한다.
       //   #4530 — 낱말을 더 넣으라고 하지 않는다: 낱말마다 «어디든 든 세션» 을 모으므로 낱말이 늘면 일이 늘어난다. 기간(since)은 줄인다.
-      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "대화 검색이 시간 안에 끝나지 않았습니다 — 기간을 좁히거나 잠시 뒤 다시 찾아 주세요");
+      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "대화 검색이 제한 시간 안에 끝나지 않았습니다. 기간을 좁히거나 잠시 뒤 다시 찾아 주세요.");
       throw e;
     }
     //  밀린 색인 수는 안내용이다 — 세지 못하면 null(모른다)로 준다. 0 으로 주면 «다 색인됐다» 는 거짓말이 된다.
@@ -410,7 +410,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         nodeId, sessionId, q, since, limit: Number(req.query.limit) || undefined,
       });
     } catch (e) {
-      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "미리보기를 시간 안에 만들지 못했습니다 — 잠시 뒤 다시 골라 주세요");
+      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "미리보기를 제한 시간 안에 만들지 못했습니다. 잠시 뒤 다시 선택해 주세요.");
       throw e;
     }
     if (!out) throw new HttpError(404, "세션을 찾을 수 없습니다");
@@ -455,7 +455,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         limit: Number(src.limit) || 30,
       });
     } catch (e) {
-      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "대화 검색이 시간 안에 끝나지 않았습니다 — 기간을 좁히거나 잠시 뒤 다시 찾아 주세요");
+      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "대화 검색이 제한 시간 안에 끝나지 않았습니다. 기간을 좁히거나 잠시 뒤 다시 찾아 주세요.");
       throw e;
     }
     const pending = await convIndexPending(base).catch(() => null);
@@ -471,7 +471,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
   //  ⚠ 경로를 `/v6/sessions/…` 아래에 두지 않는다 — 위 session-search 와 같은 까닭(테넌트 미들웨어가 세션 id 로 읽는다).
   //  시간 상한(statement_timeout → 57014)에 걸렸다 — «한 일이 없다» 가 아니라 «끝까지 못 읽었다» 다.
   const journalTimeout = (e: unknown): never => {
-    if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "작업 일지를 시간 안에 만들지 못했습니다 — 기간을 좁히거나 잠시 뒤 다시 열어 주세요");
+    if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "작업 일지를 제한 시간 안에 만들지 못했습니다. 기간을 좁히거나 잠시 뒤 다시 열어 주세요.");
     throw e;
   };
   app.get("/api/ui/v6/session-journal", auth, wrap(async (req, res) => {
@@ -828,7 +828,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         const placed = await ensureCodexRollout(
           { size: log.data.length, read: async (a, z) => log.data.subarray(a, z) },
           { osUser, codexHome: forkHomes(user, osUser).codexHome }, sessionId, nl >= 0 ? logText.slice(0, nl) : logText,
-        ).catch((e) => { throw new HttpError(503, "이 Codex 대화를 이어 열 자리에 되살리지 못했어요 — 잠시 뒤 다시 눌러 주세요.", { cause: e }); });
+        ).catch((e) => { throw new HttpError(503, "이 Codex 대화 기록을 불러오지 못해 이어서 열지 못했습니다. 잠시 뒤 다시 눌러 주세요.", { cause: e }); });
         logger.info({ sessionId, found: placed.found, created: placed.created }, "기록 이어 열기: codex 대화를 그 사람 자리에서 잇는다(#6302)");
       } else {
         await materializeTranscriptIfMissing(cwd, sessionId, log.data);

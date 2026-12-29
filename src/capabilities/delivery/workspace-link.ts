@@ -123,9 +123,9 @@ export const workspaceLinkCapabilities: Capability[] = [
       if (!targetRef) throw new HttpError(400, "ref(지식 name 또는 프로젝트 id)가 필요합니다");
       const scopeKey = String(input.link ?? input.scope_key ?? "").trim();
       const links = await listLinkedWorkspaces(id);
-      if (!links.length) throw new HttpError(400, "연결한 팀 워크스페이스가 없습니다 — 먼저 workspace_link_set 으로 연결하세요");
+      if (!links.length) throw new HttpError(400, "연결한 팀 워크스페이스가 없습니다. 먼저 [연결한 팀]에서 팀을 연결해 주세요.");
       const link = scopeKey ? links.find((l) => l.scope_key === scopeKey) : (links.length === 1 ? links[0] : null);
-      if (!link) throw new HttpError(400, scopeKey ? `연결 '${scopeKey}' 가 없습니다` : "연결이 여러 개입니다 — link=scope_key 로 올릴 팀을 지정하세요");
+      if (!link) throw new HttpError(400, scopeKey ? `연결을 찾을 수 없습니다: ${scopeKey}` : "연결한 팀이 여러 개입니다. 올릴 팀을 선택해 주세요.");
 
       // 대상이 실제로 있는지 먼저 확인(없는 걸 큐에 넣지 않게).
       let title: string | null = null;
