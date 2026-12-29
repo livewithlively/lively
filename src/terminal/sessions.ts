@@ -795,7 +795,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       //  #4695 T5 — 하네스 종료 규칙을 따르는 세션(매니지드 ∧ 사람 세션 ∧ claude·codex·agy)은 런처 ①②③(비정상 종료 처리)을 쓴다.
       //   그 밖(셀프호스트·위탁·앱·grok·opencode)은 종전 런처 그대로 — 셸로 떨어진다.
       //  #6999 — 격리 실행(node/guest-ai guestMember)은 중앙의 로그인을 빌려 쓴다. 실패 안내가 거기서 로그아웃하라고 하지 않게 한다.
-      : harnessLaunchArgv(harness.key, cmd, process.platform, { stopRule: input.kind === "human" && tmuxInSessionContainer(tenantSlug()), resumeArgc, lent: !!process.env.LIVELY_GUEST_MEMBER });
+      : harnessLaunchArgv(harness.key, cmd, process.platform, { stopRule: input.kind === "human" && tmuxInSessionContainer(tenantSlug()), resumeArgc, resume: input.resume, lent: !!process.env.LIVELY_GUEST_MEMBER });
   //  #6811 — 샌드박스에서 띄울 명령. 비밀값을 저장한 사람이 직접 연 세션이면 그것을 넣고 띄운다. 노드에는 DB 가 없어 게이트웨이가 미리 실어 보낸 답을 쓴다.
   const boxed = await launchWithSecrets(launch, {
     sandbox: !!osUser, kind: input.kind,
