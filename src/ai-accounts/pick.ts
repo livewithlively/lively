@@ -36,6 +36,7 @@ export interface PickAsk {
   asker: Asker;
   agentKey: string | null;
   provider: Provider;
+  autoPersonal?: boolean;
   scheduleBy?: string | null;
   place?: Ask["place"];
   usable?: Ask["usable"];
@@ -107,7 +108,7 @@ export function createPicker(d: PickDeps): AccountPicker {
     return { present: now === null ? null : true, changed: now !== null && now !== c.ref, ...block };
   }
 
-  const askOf = (q: PickAsk, keys: boolean): Ask => ({ asker: q.asker, provider: q.provider, keys, scheduleBy: q.scheduleBy ?? null, place: q.place ?? null, ...(q.usable ? { usable: q.usable } : {}) });
+  const askOf = (q: PickAsk, keys: boolean): Ask => ({ asker: q.asker, provider: q.provider, keys, ...(q.autoPersonal ? { autoPersonal: true } : {}), scheduleBy: q.scheduleBy ?? null, place: q.place ?? null, ...(q.usable ? { usable: q.usable } : {}) });
   const listedAs = async (a: Account, q: PickAsk): Promise<Candidate | null> => {
     const { pools: p, keys } = await pools(q);
     return candidates(p, askOf(q, keys)).find((c) => accountId(c.account) === accountId(a)) ?? null;

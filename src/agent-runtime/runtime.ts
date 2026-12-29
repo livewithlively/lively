@@ -14,7 +14,7 @@ import {
   type WorkRequest, type WorkResult, type WorkTrigger,
 } from "./contract.js";
 import type { StuckOwner } from "../ai-accounts/choose.js";
-import type { Judged } from "./account.js";
+import type { AgentAccounts } from "./account.js";
 import { sameAccount } from "./account-plan.js";
 import type { Stranded } from "./run-guard.js";
 import { SegmentStartError, type Placement, type SegmentEnd, type SegmentExecutor, type SegmentOutcome } from "./executor.js";
@@ -32,7 +32,7 @@ export interface RuntimeDeps {
   messenger(system: string): MessengerPort | null;
   executor: SegmentExecutor;
   /** 그 에이전트에 지정된 계정과, 이 요청에 지금 쓸 수 있나(use = 실제로 로그인할 계정). requester 가 null 이면 준비 여부만. not = 이 실행에서 이미 막힌 계정. */
-  account(q: { agentKey: string | null; requester: Requester | null; not?: readonly string[]; builtin?: boolean }): Promise<Judged>;
+  account: AgentAccounts["judge"];
   /** 요청자가 아니어도 이 실행을 멈출 수 있는 사람인가(그 에이전트의 책임자 · 관리자). 잠금을 쥔 연결(db)로 읽는다. */
   isManager(db: Db, memberId: string, agentKey: string | null): Promise<boolean>;
   /** 볼 자리가 없는 일이 AI 계정 때문에 멈췄다 — 고칠 수 있는 사람에게 알린다(ai-accounts/stopped). 기다리지 않는다. */
@@ -517,7 +517,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   async function nextSeat(run: RunRow, seg: SegmentRow, o: SegmentEnd): Promise<{ go: boolean; why?: ExecutionAvailability; expired?: StuckOwner[] }> {
     if (o.status !== "failed" || !o.seat || run.ended_at || run.cancel_requested_at) return { go: false };
     if (o.touched !== false && !(seg.exec_ref && (await d.executor.resumable(seg.exec_ref)))) return { go: false };
-    const next = await d.account({ agentKey: run.agent?.key ?? run.asked_agent, requester: run.requester, not: [...spentSeats(await st.segmentsOf(itemsPool, run.id)), o.seat], builtin: false });
+    const next = await d.account({ agentKey: run.agent?.key ?? run.asked_agent, requester: run.requester, bound: run.account, not: [...spentSeats(await st.segmentsOf(itemsPool, run.id)), o.seat], builtin: false });
     return next.availability.available ? { go: true } : { go: false, ...(next.availability.code === "unknown" ? {} : { why: next.availability }), ...(next.expired ? { expired: next.expired } : {}) };
   }
 
@@ -527,7 +527,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const pr = await d.policy().resolvePolicy(policyInput(run));
     if (!pr.ok) return settle(seg.id, { status: "failed", code: pr.code, message: pr.message });
     const before = (await st.segmentsOf(itemsPool, run.id)).filter((s) => s.id !== seg.id);
-    const acc = await d.account({ agentKey: pr.policy.agent.key, requester: run.requester, not: spentSeats(before), builtin: pr.policy.setup?.builtin === true });
+    const acc = await d.account({ agentKey: pr.policy.agent.key, requester: run.requester, bound: run.account, not: spentSeats(before), builtin: pr.policy.setup?.builtin === true });
     //  Claude 와 ChatGPT 사이는 다음 요청부터 바꾼다. 이 규칙이 생기기 전에 시작한 실행(계정 하나를 못 박아 둔 것)은 그대로 이어 간다.
     if (run.account?.kind === "auto" && !sameAccount(run.account, acc.account)) {
       return settle(seg.id, { status: "failed", code: "account_changed", message: "그 사이 이 에이전트의 모델이 바뀌어 이어 가지 않았어요. 다시 맡겨 주세요." });
