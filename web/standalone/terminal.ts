@@ -25,7 +25,7 @@ import { pathMatches as pathMatchesPure, pathLinkTarget, isPathLink, knowledgeCa
 import type { UpJob } from './upload-queue.js';
 import { findInputBox, paletteColor } from './input-fold.js';   // #5820 폰 — Claude Code 빈 입력칸 접기(순수 판정)
 import { askRuleOf, readAsk, type AskRule } from './ask-screen.js';   // #6787 묻는 창이 떠 있나 — 세션 화면에 바로 알린다(규칙은 서버 하네스 어댑터)
-import { loginLostOnScreen, loginLostRuleOf } from './login-lost.js';   // #6999 쓰던 중에 로그인이 끊겼나 — 규칙은 위와 같이 서버가 보낸다
+import { loginLostOnScreen, loginLostRuleOf, type LoginLostRule } from './login-lost.js';   // #6999 로그인이 없거나 끊겼나 — 규칙은 위와 같이 서버가 보낸다
 import { codexQuestion, questionShortcut, QUESTION_LEFT, QUESTION_RIGHT, type CodexQuestion } from './codex-questions.js';
 
 // xterm.js 는 CDN 클래식 스크립트로 먼저 로드된다(terminal.html) — 번들 대상이 아니라 전역으로 온다.
@@ -616,8 +616,8 @@ interface TermUiProfile {
   copyBridge: boolean; copySelectionKey?: 'ctrl-insert'; pasteBurst: boolean; permModes: boolean;
   /** #6787 — 없으면(구 서버 · 미실측 하네스) 묻는 창을 판정하지 않는다. */
   ask: AskRule | null;
-  /** #6999 — 쓰던 중에 로그인이 끊겼다는 오류 글. 없으면 읽지 않는다. */
-  loginLost: RegExp | null;
+  /** #6999 — 로그인이 없거나 끊겼을 때 화면에 남는 것. 없으면 읽지 않는다. */
+  loginLost: LoginLostRule | null;
 }
 const TERM_UI_FALLBACK: TermUiProfile = {
   //  ⚠ 이름표의 기본값은 **'AI'** 다 — 서버가 이름을 안 주면(구서버·셸 세션) «클로드» 라고 단언하지 않는다.
@@ -5525,8 +5525,8 @@ export function watchAsk(): void {
   try { if (term.onWriteParsed) term.onWriteParsed(() => { fresh = true; heardAt = Date.now(); soon(); }); } catch (_) { /* 구 xterm — 목록 관측만 남는다(종전) */ }
 }
 /**
- * #6999 — 쓰던 중에 로그인이 끊겼다는 오류가 떴다 · 그 뒤로 다른 글이 왔다를 세션 화면에 알린다(lively-term-login).
- *  Codex 는 이 오류를 대화 기록에 남기지 않아 이 화면만 안다. 세션 화면은 서버에 확인한 뒤에 카드를 세운다(web/session-login-bar.ts).
+ * #6999 — 로그인이 없거나 끊긴 화면이 떴다 · 그 뒤로 다른 글이 왔다를 세션 화면에 알린다(lively-term-login).
+ *  Codex 는 이것을 대화 기록에 남기지 않아 이 화면만 안다. 세션 화면은 서버에 확인한 뒤에 카드를 세운다(web/session-login-bar.ts).
  */
 export function watchLogin(): void {
   if (!(EMBED && window.parent !== window)) return;
@@ -5818,7 +5818,7 @@ export async function boot() {
   //  회귀 테스트가 실제 배선 그대로 직접 호출할 수 있게 분리(#1117). userTyped(#1059)·드리프트 가드(#1302)도 본체에.
   term.onData(handleTermData);
   watchAsk();          // #6787 — 묻는 창이 떴다 · 닫혔다를 세션 화면에 바로 알린다
-  watchLogin();        // #6999 — 쓰던 중에 로그인이 끊겼다는 오류를 세션 화면에 알린다
+  watchLogin();        // #6999 — 로그인이 없거나 끊긴 것을 세션 화면에 알린다
   watchFirstPaint();   // #4794 — 액자 안이면 하네스가 처음 그린 순간을 세션 화면에 알린다(그때 터미널로 넘긴다)
   // 탭이 백그라운드→포그라운드로 돌아올 때: 끊겨 있으면 재연결, 연결돼 있으면 '이 탭'으로 창 크기를 다시 요구한다.
   //  서버는 window-size latest 라, 지금 보는 탭이 refresh-client 를 보내 '최근 활동'이 되면 pane 이 이 탭 크기로
