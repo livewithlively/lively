@@ -370,8 +370,8 @@ try {
     const pgCross = await errOf(getPool("empty"));
     const myCross = await errOf(getMysqlPool("shop"));
     chk("R3 표의 auth_ref 가 다른 소스를 가리키면 접속을 만들지 않는다(pg · mysql) — 그 소스의 값을 읽지도 않는다",
-      /다른 데이터베이스의 비밀번호/.test(String(pgCross?.message)) && /lively:empty만/.test(String(pgCross?.message))
-      && /다른 데이터베이스의 비밀번호/.test(String(myCross?.message)) && /lively:shop만/.test(String(myCross?.message)), J([pgCross?.message, myCross?.message]));
+      /다른 소스의 금고 칸/.test(String(pgCross?.message)) && /lively:empty 만/.test(String(pgCross?.message))
+      && /다른 소스의 금고 칸/.test(String(myCross?.message)) && /lively:shop 만/.test(String(myCross?.message)), J([pgCross?.message, myCross?.message]));
     await q(`UPDATE org_db_source SET auth_ref='lively:'||name WHERE name IN ('empty','shop')`);
     await refreshSources(true);
   }
