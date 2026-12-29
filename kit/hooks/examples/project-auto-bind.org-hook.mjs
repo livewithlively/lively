@@ -1,6 +1,7 @@
 // org_hook(event=UserPromptSubmit, harness=all) — 미연결 실행 세션의 첫 실질 지시로 프로젝트를 만들고 DB에 붙인다.
 // cwd의 project.json은 보지 않는다. 관리형 세션은 LIVELY_SESSION_ID, 외부 Codex는 훅 stdin session_id가 신원이다.
 // `lively run <프로젝트#>` 로 연 세션(LIVELY_RUN_PROJECT)은 새로 만들지 않고 그 프로젝트에 붙인다.
+// 갈라진 대화(/branch · 다른 계정으로 이어받기)는 원래 대화의 프로젝트를 잇는다(러너가 lively_parent_session 으로 알려 준다).
 // 어떤 실패든 무출력 exit 0. 생성 후 바인딩 실패 시 방금 만든 프로젝트만 휴지통으로 보내고 다음 턴에 재시도한다.
 import fs from "node:fs";
 import path from "node:path";
@@ -15,6 +16,11 @@ const FLAG_DIR = path.join(os.tmpdir(), "lively-hooks");
 const MAX_TITLE = 28;
 const MAX_BODY = 3500;
 const FETCH_MS = 5000;
+// 러너는 LIVELY_HOOK_TIMEOUT_MS 에 이 훅을 강제 종료한다 — 그 전에 스스로 끝나야 플래그를 되돌리고 결과를 말할 수 있다.
+const DEADLINE = Date.now() + (Number(process.env.LIVELY_HOOK_TIMEOUT_MS) || 8000) - 700;
+const CREATE_MIN_MS = 1000;
+const RECHECK_MS = 1500;   // 만들기 응답을 못 받았을 때 «그래도 붙었나» 를 되묻는 데 남겨 두는 시간
+const budget = (reserve = 0) => Math.max(200, Math.min(FETCH_MS, DEADLINE - Date.now() - reserve));
 const AUTO_MARK = "<!-- lively:auto-created-from-first-prompt -->";
 
 // #2162 — **사람의 작업 세션인가.** 서버가 pane 에 실어 준 종류(LIVELY_SESSION_KIND)를 본다.
@@ -62,7 +68,8 @@ function executionSessionId(input = {}, env = process.env) {
 }
 
 export function titleFrom(prompt) {
-  const first = String(prompt ?? "").split(/\r?\n/).map((s) => s.trim()).find((s) => s) || String(prompt ?? "").trim();
+  const line = String(prompt ?? "").split(/\r?\n/).map((s) => s.trim()).find((s) => s) || String(prompt ?? "").trim();
+  const first = line.replace(/https?:\/\/\S+/g, " ").trim() || line;
   // 한 줄로 접고 끝의 문장부호를 뗀다 — 잘린 자리에 남는 `?`·`.` 는 이름이 아니라 문장의 흔적이다.
   const title = first.replace(/\s+/g, " ").trim().replace(/[.。!?？…]+$/, "").trim();
   return title.length > MAX_TITLE ? title.slice(0, MAX_TITLE - 1).trimEnd() + "…" : title;
@@ -77,8 +84,8 @@ export function runProjectId(env = process.env) {
 }
 
 // request 와 같되 HTTP 상태까지 돌려준다 — { ok, status(0 = 못 닿음·시간 초과), json }.
-async function requestStatus(base, token, executionId, url, method, body) {
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), FETCH_MS);
+async function requestStatus(base, token, executionId, url, method, body, reserve = 0) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), budget(reserve));
   try {
     const res = await fetch(base + url, {
       method, signal: ctl.signal,
@@ -86,7 +93,7 @@ async function requestStatus(base, token, executionId, url, method, body) {
         authorization: "Bearer " + token, "x-lively-session": executionId, "content-type": "application/json",
         ...(String(process.env.LVLY_TENANT_SLUG || "").trim() ? { "x-lively-workspace": String(process.env.LVLY_TENANT_SLUG).trim() } : {}),
       },
-      body: JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     let json = null; try { json = await res.json(); } catch { /* 본문 없음 */ }
     return { ok: res.ok, status: res.status, json };
@@ -94,7 +101,7 @@ async function requestStatus(base, token, executionId, url, method, body) {
 }
 
 async function request(base, token, executionId, url, method = "GET", body) {
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), FETCH_MS);
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), budget());
   try {
     const res = await fetch(base + url, {
       method, signal: ctl.signal,
@@ -136,7 +143,7 @@ async function request(base, token, executionId, url, method = "GET", body) {
   //  주고받는 세션은 **영영 프로젝트가 안 생겼다**(플래그를 안 쓰고 미루므로 다음 프롬프트에 다시 보지만, 계속
   //  짧으면 계속 미뤄진다). 귀속은 기본값이어야 한다 — 짧은 제목은 정련(project-bind-nudge)이 고친다.
   //  슬래시·뱅·하네스 주입물만 미룬다(사람의 지시가 아니다 — 플래그를 소모하지 않으므로 다음 프롬프트에 다시 본다).
-  const createOk = !!prompt && !(prompt.startsWith("/") || prompt.startsWith("!") || prompt.startsWith("<"));
+  const createOk = !!prompt && !input.lively_prompt_injected && !(prompt.startsWith("/") || prompt.startsWith("!") || prompt.startsWith("<"));
   // `lively run <프로젝트#>` 로 연 세션은 붙일 프로젝트가 이미 정해져 있다 — 제목 재료(사람의 지시)를 기다릴 까닭이 없다.
   const runPid = runProjectId(process.env);
   if (!createOk && !runPid) return;
@@ -191,8 +198,26 @@ async function request(base, token, executionId, url, method = "GET", body) {
       try { fs.mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 }); fs.writeFileSync(refused, String(r.status)); } catch { /* 못 남기면 다음 턴에 한 번 더 물을 뿐이다 */ }
     }
   }
+  // ── 갈라진 대화 — 원래 대화의 프로젝트를 잇는다 ──────────────────────────────────────────
+  const parent = String(input.lively_parent_session || "");
+  if (!current.found && SID_RE.test(parent) && parent !== executionId) {
+    const from = await requestStatus(base, token, parent, `/api/ui/execution-sessions/${encodeURIComponent(parent)}/project-context?knownRevision=-1&content=0`, "GET");
+    if (!from.ok && !(from.status >= 400 && from.status < 500)) return;   // 못 닿음 — 새로 만들지 않고 다음 턴에 다시 본다
+    const pid = Number(from.json?.project_id);
+    if (Number.isInteger(pid) && pid > 0) {
+      const r = await requestStatus(base, token, executionId, `/api/ui/terminal/sessions/${encodeURIComponent(executionId)}/project`, "POST", { projectId: pid });
+      if (r.ok && r.json?.ok) {
+        process.stdout.write(
+          `[라이블리] 이 대화는 다른 대화에서 이어진 것이라 그 대화의 **프로젝트 #${pid}** 에 붙였습니다 — ` +
+          `여기서 남기는 지식·작업기록이 #${pid} 에 귀속됩니다. 새 프로젝트를 만들지 마세요.\n`);
+        return;
+      }
+      if (!(r.status >= 400 && r.status < 500)) return;
+    }
+  }
   if (!createOk) return;
 
+  if (DEADLINE - Date.now() < CREATE_MIN_MS + RECHECK_MS) return;   // 플래그를 쓴 채 강제 종료되면 이 세션은 다시 만들지 못한다
   // revision별 single-flight. 예전 성공 플래그가 detach 뒤의 새 미연결 epoch까지 영구 차단하면 안 된다.
   const revision = Number.isSafeInteger(Number(current.revision)) && Number(current.revision) >= 0 ? Number(current.revision) : 0;
   const flag = path.join(FLAG_DIR, `${executionId}.${revision}.projauto`);
@@ -204,13 +229,23 @@ async function request(base, token, executionId, url, method = "GET", body) {
     "> ⚙ 세션의 첫 지시에서 **자동 생성**된 프로젝트입니다 — 제목·본문·분류는 작업이 구체화되면 보강됩니다.",
     "", "## 첫 지시(원문)", "", prompt.length > MAX_BODY ? prompt.slice(0, MAX_BODY) + "\n\n…(이하 생략)" : prompt, "", AUTO_MARK,
   ].join("\n");
-  const created = await request(base, token, executionId, "/api/ui/v6/projects", "POST", { name: title, description });
-  const pid = Number(created?.project?.id);
+  //  게이트웨이가 만들면서 붙인다(bound) — 응답이 끊겨도 소속은 서버에 남으므로 되묻는다. bound 를 모르는 옛 게이트웨이면 아래에서 따로 붙인다.
+  const made = await requestStatus(base, token, executionId, "/api/ui/v6/projects", "POST", { name: title, description }, RECHECK_MS);
+  let pid = Number(made.json?.project?.id);
+  let bound = made.ok && made.json?.bound === true;
+  if (bound && made.json?.created === false) return;   // 이미 붙어 있던 프로젝트 — 맥락 주입 훅이 알린다
+  if (made.status === 0) {
+    const now = await request(base, token, executionId, `/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context?knownRevision=-1&content=0`);
+    pid = Number(now?.project_id);
+    bound = pid > 0;
+  }
   if (!Number.isInteger(pid) || pid <= 0) { undo(); return; }
-  const bound = await request(base, token, executionId, `/api/ui/terminal/sessions/${encodeURIComponent(executionId)}/project`, "POST", { projectId: pid });
-  if (!bound?.ok) {
-    await request(base, token, executionId, `/api/ui/v6/projects/${pid}/delete`, "POST", {});
-    undo(); return;
+  if (!bound) {
+    const b = await request(base, token, executionId, `/api/ui/terminal/sessions/${encodeURIComponent(executionId)}/project`, "POST", { projectId: pid });
+    if (!b?.ok) {
+      await request(base, token, executionId, `/api/ui/v6/projects/${pid}/delete`, "POST", {});
+      undo(); return;
+    }
   }
   process.stdout.write(
     `[라이블리] 이 실행 세션은 프로젝트에 안 붙어 있어서, 방금 지시로 **프로젝트 #${pid}** 를 만들고 붙였습니다 — ` +
