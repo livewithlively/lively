@@ -23,6 +23,7 @@ import type { Need } from "../auth/permissions.js";
 import { isScope } from "../auth/scopes.js";
 import { logger } from "../log.js";
 import { assertSafeJsonSchema, jsonSchemaToZodShape } from "./json-schema.js";
+import { runView, VIEW_FETCH_MAX_BYTES, VIEW_TIMEOUT_MS } from "../org/delivery/http-tool-view.js";
 
 // http_proxy·MCP 프록시 호출 scope 로 허용되는 집합(B19) — fleet 제어(admin/runtime)·무권한(null) 불가.
 //  프록시 툴이 admin 표면을 자가호출하지 못하게 하는 2차 게이트(#746 T1 도 재사용).
@@ -246,20 +247,25 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
 
   const method = (tool.method || "GET").toUpperCase();
   // scheme/host 는 저장값 고정(B17). path 는 관리자가 URL 에 뚫어 둔 자리표시에 한해 인자가 **한 칸**을 채운다(#1655).
-  const { url: base, body } = buildProxyRequest(tool.url, method, args ?? {});
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-
   const guarded = call?.run?.execution && tool.level !== "L0";
-  const send = () => safeFetch(base.toString(), {
-    method, headers, body,
-    allowlist: cfg.url_allowlist,
-    selfHosts,
-    maxBytes: 256 * 1024,
-    timeoutMs: 8000,
-    allowHttp: false,
-    maxRedirects: guarded ? 0 : 2,
-    sensitiveHeaders, // 커스텀 자격 헤더명도 크로스-오리진 리다이렉트에서 벗긴다(#746)
-  });
+  const requestWith = (callArgs: Record<string, unknown>, limit: { maxBytes: number; timeoutMs: number }) => {
+    const { url: base, body } = buildProxyRequest(tool.url!, method, callArgs);
+    return () => safeFetch(base.toString(), {
+      method, headers: body !== undefined ? { ...headers, "Content-Type": "application/json" } : headers, body,
+      allowlist: cfg.url_allowlist,
+      selfHosts,
+      ...limit,
+      allowHttp: false,
+      maxRedirects: guarded ? 0 : 2,
+      sensitiveHeaders, // 커스텀 자격 헤더명도 크로스-오리진 리다이렉트에서 벗긴다(#746)
+    });
+  };
+  //  (#6921) 상류가 개수 상한도 검색도 주지 않는 목록은 넉넉히 받아 필요한 칸만 남긴다. 조회(L0)에만 쓰고, 아래의 가림 처리는 추린 결과에 그대로 걸린다.
+  //   묶음 정의가 이 파일을 부르므로 여기서는 쓸 때 불러온다(순환 방지).
+  const view = tool.level === "L0" ? (await import("../org/delivery/http-tool-presets.js")).httpToolViewFor(tool) : null;
+  const send = view
+    ? () => runView(view, args ?? {}, (a) => requestWith(a, { maxBytes: VIEW_FETCH_MAX_BYTES, timeoutMs: VIEW_TIMEOUT_MS })())
+    : requestWith(args ?? {}, { maxBytes: 256 * 1024, timeoutMs: 8000 });
   const res = tool.level !== "L0"
     ? await externalWrite(call, tool.name, args, send,
         r => r.status >= 200 && r.status < 300 && !r.truncated && !envelopeFailed(r.body))

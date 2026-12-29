@@ -9,8 +9,8 @@
 //  매니지드는 CP 가 client 를 쥐고 콜백을 받아 /api/ui/org/linear/oauth-complete 로 넣어 준다(LINEAR_OAUTH_RELAY_URL).
 //
 //  이 파일은 **순수 + fetch** 만 — 금고 읽기/쓰기는 oauth-broker 가 한다. PKCE 는 안 쓴다(confidential client, secret 교환).
-//  Linear 토큰: access_token 은 사실상 만료가 없고(expires_in 이 오면 meta 에 남긴다) refresh_token 은 주지 않는다 —
-//  만료가 오면 재연결이 유일 경로다(그때는 토글이 needs_connect 로 다시 안내한다).
+//  Linear 토큰: access_token 은 24시간이면 끝나고 refresh_token 이 함께 온다. 갱신할 때마다 refresh_token 도 새 것으로 바뀐다 — oauth-proxy-auth 가
+//   만료를 보고 갱신해 금고에 다시 쓴다. 갱신에 쓸 앱은 platform-oauth-client 가 정한다(릴레이로 받은 토큰은 플랫폼 앱으로만 갱신된다, #6921).
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { FetchLike } from "./slack-oauth.js";
 
