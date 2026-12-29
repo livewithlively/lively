@@ -22,7 +22,7 @@ export async function readHostMemory({ platform = process.platform, run = sysctl
   return null;
 }
 
-/** 기본값으로 켤 때만 이번 실행을 줄인다. 맥의 압박이 높으면 절반, 윈도우는 다른 앱에 2GiB를 남긴다.
+/** 기본값으로 켤 때만 이번 실행을 줄인다. 맥의 압박이 높으면 절반, 윈도우는 최소 3GiB 안에서 다른 앱에 2GiB를 남기도록 한다.
  *  세션 실행 중에 가상 머신을 줄이려고 다시 켜면 작업이 끊긴다. 다음에 켤 때 새로 판단한다. */
 export function startupMemoryMb(requested, host) {
   if (!host) return requested;

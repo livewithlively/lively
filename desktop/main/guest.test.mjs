@@ -172,6 +172,27 @@ const KIM = { gateway: "https://acme.test", member: "kim" }, LEE = { gateway: "h
 async function ready(m, o) { const x = guestOn(m, o); await x.g.setAccount(KIM); assert.equal(await x.g.enable(o?.harnesses ?? []), true, (m.said ?? []).join("\n")); m.take(); return x; }
 
 // #7024. 같은 실행기를 켰다 끄면서 실제로 보낸 크기와 살아 있는 가상 머신 수를 본다.
+test("메모리 부족 — 오래 걸린 준비가 끝난 뒤부터 첫 작업을 기다린다", async () => {
+  const m = machine(), x = guestOn(m, { hostMemory: () => ({ pressure: true }) });
+  m.onShare = () => { m.onShare = null; x.pass(70_000); };
+  await x.g.setAccount(KIM); await x.g.enable();
+  assert.equal(m.onShare, null);
+  await x.g.tick();
+  assert.equal(m.vms.length, 1);
+  await x.g.quit();
+});
+test("메모리 부족 — 자동 축소와 다음 실행에 적용할 변경을 구별하고 업데이트 때도 이어받는다", async () => {
+  const m = machine(), x = await ready(m, { hostMemory: () => ({ pressure: true }) });
+  assert.equal(x.g.state().memory.reduced, true);
+  m.sandboxes = 1; await x.g.tick();
+  assert.equal(x.g.leave(), true); await until(() => m.ops().includes("떠남"));
+  const y = guestOn(m, { dir: x.dir });
+  assert.equal(await y.g.adopt(), true);
+  assert.equal(y.g.state().memory.reduced, true);
+  await y.g.setMemory(6);
+  assert.equal(y.g.state().memory.reduced, false);
+  await y.g.quit();
+});
 test("메모리 부족 — 이번에만 작게 켜고, 마지막 작업이 끝나면 회수한다", async () => {
   const m = machine(); let pressure = true;
   const x = await ready(m, { hostMemory: () => ({ pressure }) });
@@ -211,6 +232,22 @@ test("메모리 부족 — 깨운 뒤 첫 작업을 열 시간은 기다리고 �
   assert.deepEqual([m.boots, m.vms.length, x.g.state().state], [2, 1, "ready"]);
   await x.g.quit();
 });
+test("메모리 부족 — 종료를 기다리던 깨움은 절전과 계정 전환을 넘지 않는다", async () => {
+  for (const change of ["절전", "계정 전환"]) {
+    const m = machine(), x = await ready(m, { hostMemory: () => ({ pressure: true }) });
+    x.pass(60_000); m.deferStop = true;
+    const stopping = x.g.tick(); await until(() => !!m.finishStop, "종료 요청", 1500);
+    const next = x.g.wake();
+    if (change === "절전") await x.g.suspend();
+    else await x.g.setAccount(LEE);
+    m.deferStop = false; m.finishStop();
+    await stopping;
+    assert.equal(await next, false, change);
+    assert.equal(m.boots, 1);
+    await x.g.quit();
+  }
+});
+
 test("메모리 부족 — 회수 직전 작업·설치·깨움·잠자기·미확인 상태를 보호한다", async () => {
   for (const change of ["작업", "설치", "깨움", "절전", "수 미상", "조회 실패"]) {
     const m = machine(); let during;

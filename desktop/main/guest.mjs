@@ -184,7 +184,10 @@ export function createGuest(o) {
   // ── 켜기 ──
   function start() {
     if (over) return Promise.resolve(false);
-    if (idleStopping) return idleStopping.then(() => start());
+    if (idleStopping) {
+      const me = account;
+      return idleStopping.then(() => account === me && !asleep && !over && wanted() && start());
+    }
     starting ??= boot().catch(async (e) => {
       log(`켜기 실패: ${e.stack ?? e}`);
       await halt();
@@ -242,7 +245,7 @@ export function createGuest(o) {
       await Promise.all(lack.map((id) => installHarness(id).catch((e) => log(`${id} 설치: ${e.message}`)))); same();
       if (missing().length === a.harnesses.length) throw Object.assign(Error("AI 도구를 하나도 설치하지 못했다"), { at: "download" });
     }
-    tries = 0; set("ready");
+    tries = 0; protectStartup(); set("ready");
     if (!a.told) { a.told = true; save(); onFirstReady(); }
     return true;
   }
@@ -259,6 +262,7 @@ export function createGuest(o) {
     const data = join("data", `${me.key}.${platform === "win32" ? "qcow2" : "img"}`);
     await ensureDisk(join(dir, data), platform);
     const size = guestSize(r, settings.memoryGb), rel = (f) => platform === "win32" ? `files/${spec.version}/${f}` : join(at, f);
+    const requestedMb = size.memoryMb;
     if (!settings.memoryGb) {
       const mb = startupMemoryMb(size.memoryMb, await hostMemory()); same();
       if (mb < size.memoryMb) log(`메모리 여유가 적어 이번에는 ${mb}MB로 켠다(기본 ${size.memoryMb}MB)`);
@@ -272,6 +276,8 @@ export function createGuest(o) {
     let l;
     for (let i = 0; ; i++) {
       const t = now(); refused = "";
+      // 업데이트로 다시 붙을 때도 자동으로 줄인 크기와 사람이 바꾼 설정을 구별한다.
+      if (boot1.app && boot1.memoryMb < requestedMb) boot1.app.reducedFromMb = requestedMb;
       l = await launch(boot1); same();
       if (l) break;
       //  윈도우는 켤 때 가상 머신의 메모리를 전부 잡는다. 다른 프로그램이 많이 쓰고 있어 잡지 못했으면 줄여서 켠다(#6824).
@@ -281,11 +287,11 @@ export function createGuest(o) {
       if (now() - t > 15_000 || i >= 5) throw Error("start: no-ready");
       await pause(4000); same();
     }
-    current = { spec, memoryMb: boot1.memoryMb, config };
+    current = { spec, memoryMb: boot1.memoryMb, reducedFromMb: boot1.app?.reducedFromMb, config };
     await l.call("clock", { at: now() });
     await configure(l); same();
     await connected(a.node, same);
-    phase = "running"; protectStartup(); shares = new Map(); mute = 0; offline = 0; toolTries = {};
+    phase = "running"; shares = new Map(); mute = 0; offline = 0; toolTries = {};
     lastStatus = await l.call("status").catch(() => null); keepTools();
   }
   async function configure(l) {
@@ -352,13 +358,13 @@ export function createGuest(o) {
     const s = await l.call("status").catch((e) => { log(`다시 붙은 뒤 상태 확인: ${e.message}`); return null; });   // 바빠서 답이 늦은 것은 tick 이 가린다
     if (account !== me || (me && me.key !== key) || !spec || !a.node || !a.enabled || a.off || s?.configured === false) { log("켜져 있던 가상 머신을 맡을 수 없어 끈다"); await stop(l); return false; }
     account ??= { gateway, member, key }; link = l; phase = "running"; void l.exited.then((x) => ended(l, x));
-    current = { spec, memoryMb: hello.spec.memoryMb, config: null };
+    current = { spec, memoryMb: hello.spec.memoryMb, reducedFromMb: hello.spec.app.reducedFromMb, config: null };
     lastStatus = { ...s, sandboxes: s?.sandboxes ?? 1 };   // 세지 못했으면 도는 것으로 친다. 없다고 치면 앱을 종료할 때 도는 세션까지 꺼진다
-    protectStartup(); shares = new Map(); toldNetwork = null; mute = 0; offline = 0; toolTries = {}; tries = 0; if (s) keepTools();
+    shares = new Map(); toldNetwork = null; mute = 0; offline = 0; toolTries = {}; tries = 0; if (s) keepTools();
     log(`켜져 있던 가상 머신에 다시 붙었다: ${version}, 세션 ${s?.sandboxes ?? "?"}개`);
     await syncNetwork(l).catch((e) => log(`네트워크 설정: ${e.message}`)); await syncFolders().catch((e) => log(`폴더 연결: ${e.message}`));
     if (link !== l) return false;
-    set("ready"); if (s?.network === "closed") void tick();   // 앞의 앱이 세션의 통신을 막아 둔 채 떠났다(잠들었다 깨는 참이었다). tick 이 연다
+    protectStartup(); set("ready"); if (s?.network === "closed") void tick();   // 앞의 앱이 세션의 통신을 막아 둔 채 떠났다(잠들었다 깨는 참이었다). tick 이 연다
     if (release && version !== release.version && settings.bad !== trial && !await haveRelease(files, release.version)) fetchRelease().catch((e) => log(`새 판 받기: ${e.message}`));   // 앱이 새로워졌다. 다음에 켤 때 새 판을 쓴다
     return true;
   }
@@ -523,7 +529,7 @@ export function createGuest(o) {
       && !installing.size && lastStatus?.sandboxes === 0 && now() >= protectUntil;
     if (!safe()) return false;
     const elapsed = shouldStop({ sandboxes: 0, busySince, now: now(), idleMs });
-    if (!elapsed && !(await hostMemory())?.pressure) return false;
+    if (!elapsed && (await hostMemory())?.pressure !== true) return false;
     if (!safe()) return false;
     const latest = await l.call("status", {}, 3000).catch(() => null);
     if (!safe()) return false;
@@ -693,7 +699,7 @@ export function createGuest(o) {
       if (gb === usual) delete settings.memoryGb; else settings.memoryGb = gb;
       save(); onChange();
       const l = link;
-      if (phase !== "running" || current.memoryMb === gb * 1024) return;
+      if (phase !== "running" || current.memoryMb === gb * 1024 || current.reducedFromMb === gb * 1024) return;
       const s = await l.call("status").catch(() => null);
       if (link !== l || starting) return;
       if (s?.sandboxes === 0 && !installing.size) { await halt(); set("idle"); await settle(); }
@@ -732,7 +738,7 @@ export function createGuest(o) {
       const a = mine(), size = readiness && guestSize(readiness, settings.memoryGb);
       return { laterAt: settings.laterAt ?? null, quiet: !!a?.ahead, state: view.state, reason: view.reason, text: reasonText(view.reason, platform), percent: view.percent ?? null, enabled: wanted(), prepared: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
         bytes: kept ? 0 : release?.bytes ?? 0, notices: release ? new URL("NOTICES.txt", release.base).href : null, node: a?.node ?? null,
-        size: size && { ...size, memoryMb: phase === "running" ? current.memoryMb : size.memoryMb }, memory: size && { ...guestMemory(readiness.memoryMb), gb: size.memoryMb / 1024 },
+        size: size && { ...size, memoryMb: phase === "running" ? current.memoryMb : size.memoryMb }, memory: size && { ...guestMemory(readiness.memoryMb), gb: size.memoryMb / 1024, reduced: current?.reducedFromMb === size.memoryMb },
         folders: (a?.folders ?? []).map((f) => ({ id: f.id, name: f.name, write: f.write, ok: phase !== "running" || shares.get(f.id)?.ok !== false, reason: shares.get(f.id)?.reason ?? null })),
         harnesses: (release?.harnesses ?? []).map((h) => ({ id: h.id, name: h.name, vendor: h.vendor, bytes: h.bytes, version: h.version, wanted: !!a?.harnesses.includes(h.id), installing: installing.has(h.id), installed: phase === "running" ? installed(h.id) : !!a?.tools?.ids.includes(h.id) })) };
     },
