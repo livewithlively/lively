@@ -75,7 +75,7 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     chk("2 ★ 이관이 아직인 DB — 오류 없이 접수되고 종전 길로 돈다", a.status === "running" && b.length === 0 && runs(mini, a.id).length === 1 && works(mini, a.id).length === 0 && c.some((x) => x.id === a.id), { a, b });
     await owner(`ALTER TABLE org_task ADD COLUMN agent_run BIGINT`); await owner(`CREATE UNIQUE INDEX IF NOT EXISTS org_task_agent_run_uniq ON org_task(agent_run) WHERE agent_run IS NOT NULL`); await clear();
     await setting(false); const d = await give(); chk("1 ★ 설정이 꺼져 있으면 종전 길이다 — 실행이 생기지 않는다", d.status === "running" && d.agent_run === null && (await count("org_agent_run")) === 0 && runs(mini, d.id).length === 1, d); await clear();
-    await setting(true); const e = await create({ execProfile: "context" }); chk("3 정리 업무는 종전 길이다", e.agent_run === null && (await count("org_agent_run")) === 0, e); await clear();
+    await setting(true); const e = await create({ execProfile: "app" }), e1 = await inT(() => tasks.createTask({ requester: "sang", prompt: "p", execProfile: "action", nodePref: "mini", requesterSession: "node-action:x" })); chk("3 ★ 라이블리 AI 의 묶음과 노드 작업은 이 길이 아니다", e.agent_run === null && e1.agent_run === null && (await count("org_agent_run")) === 0, { e, e1 }); await clear();
     const real = fs.promises.readFile; fs.promises.readFile = (u, ...a) => (String(u).endsWith("/work-runner.js") ? Promise.reject(new Error("없다")) : real.call(fs.promises, u, ...a)); syncBuiltinESMExports();
     const fresh = await import(`${D}/agent-runtime/delegated-live.js?fresh`), f = await inT(() => fresh.takesDelegated("codex")); fs.promises.readFile = real; syncBuiltinESMExports(); const g = await inT(() => fresh.takesDelegated("codex")), h = await inT(() => fresh.takesDelegated("없는것"));
     chk("3' 판의 본체가 묶이지 않은 배포와 모르는 하네스는 종전 길이다", f === false && g === true && h === false, { f, g, h }); await clear(); }
@@ -175,6 +175,18 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     const b = await again(r); chk("17' ★ 되살아난 옛 판은 410 을 받고 끝난다", b.t.status === "running" && b.t.attempt === 2 && (await beat(r.p, r.w).catch((e) => e.status)) === 410 && (await report(r.p, r.w, OK).catch((e) => e.status)) === 410 && (await task(r.t.id)).status === "running", b.t);
     await hush(r.t); await sweep(); const y = await settled(b); chk("17'' ★ 두 번째도 끊기면 실패다", y.status === "failed" && y.error === "node-lost(mini)" && (await runOf(r.t)).state === "failed", y); await clear(); }
 
+  // ── 실행 목록 — 위탁은 위탁의 번호(node:)로만 보이고 멈춘다. 그 뒤에 있는 실행을 대화처럼 멈추면 접수 기록만 열린 채 남는다 ──
+  { const r = await running(), { runsCapabilities } = await at("capabilities/runs.js"), run = Number(r.t.agent_run), stop = await inT(() => runsCapabilities.find((c) => c.name === "run_cancel").handler({ ref: `conversation:r${run}` }, { userId: "won", scopes: ["items", "context", "memory", "admin", "runtime"] })).then(() => 200, (e) => e.status);
+    const { seenRuns } = await at("agent-runtime/store.js"), seen = await inT(() => seenRuns("sang", { admin: true, open: false, limit: 100 })); chk("L1 ★ 위탁의 실행은 대화 목록에 없고 그 번호로 멈출 수도 없다", run > 0 && stop === 404 && seen.length === 0 && (await task(r.t.id)).status === "running" && (await runOf(r.t)).cancel_requested_at === null, { stop, seen: seen.length }); await end(r, OK); await clear(); }
+
+  // ── S25 · S26 셀프호스팅의 정리 업무 — 중앙 샌드박스가 없는 곳. 중앙 샌드박스의 것은 delegated-sandbox.pg-test 가 본다 ──
+  { const duty = (o = {}) => running({ by: "won", node: "wons", harness: "claude", execProfile: "context", requesterSession: "cron:keeper#a", ...o }, wons);
+    const a = await duty({ runRules: { harnessArgs: { claude: ["--strict-mcp-config"] } } }), dirs = await inT(() => tasks.openTaskDirsOn("wons")), x = await end(a, OK), run = await runOf(a.t);
+    chk("S25 ★ 정리 업무도 위탁과 같은 길로 간다 — 적어 둔 실행 인자가 판까지 가고, 접수 기록 하나에 실행 하나가 남는다", Number(a.t.agent_run) > 0 && a.w.work.flags.includes("--strict-mcp-config") && x.status === "done" && x.result.summary === "끝" && run.state === "done" && run.requester.trigger === "schedule", { a: a.t, x });
+    chk("S26 ★ 그 컴퓨터의 저장소를 정리할 때 도는 정리 업무의 폴더도 알려 준다", J(dirs) === J([a.t.task_dir]) && J(await inT(() => tasks.openTaskDirsOn("wons"))) === "[]", dirs);
+    const b = await duty(); await sql(`UPDATE org_agent_job SET last_tick_at = now() - interval '91 seconds', started_at = now() - interval '91 seconds' WHERE id=$1`, [b.p.jobId]); await sweep(); const y = await settled(b);
+    chk("S25' ★ 답이 끊긴 정리 업무는 처음부터 다시 돌리지 않는다 — 이미 만든 지식을 또 만든다", y.status === "failed" && y.error === "node-lost(wons)" && y.attempt === 1 && works(wons, b.t.id).length === 1 && (await runOf(b.t)).state === "failed", y); await clear(); }
+
   // ── 19 · 30 취소 ──
   { const call = (name, input, who = "sang") => inT(() => delegateCapabilities.find((x) => x.name === name).handler(input, { userId: who, scopes: ["items", "context"] }, {}));
     const a = await create({ node: "없음" }); await call("delegate_cancel", { id: Number(a.id) }); chk("19 기다리는 위탁을 취소하면 실행도 닫힌다", (await task(a.id)).status === "canceled" && (await runOf(a)).state === "cancelled");
@@ -202,6 +214,8 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     chk("14 ★ 이을 계정이 없으면 마지막 까닭으로 실패다", z.status === "failed" && z.result.account_moves.length === 1 && /이어서 쓸 다른 AI 계정이 없습니다/.test(z.error) && (await runOf(c.t)).state === "failed", z); await free();
     await claudeIn("sang", 2); const e = await running(); await sql(`UPDATE org_task SET result = $2::jsonb WHERE id=$1`, [e.t.id, J({ account_moves: Array.from({ length: 4 }, () => ({ code: "limit", said: "한도", at: new Date().toISOString() })) })]); const v = await end(e, LIMIT);
     chk("14' ★ 네 번 넘겼으면 다섯 번째는 없다", v.status === "failed" && v.result.account_moves.length === 4, v); await free(); }
+  { await inT(() => store.assignAccount(itemsPool, acct("sang", "openai"), { agentKey: "scout", owner: "sang", ref: null })); const r = await running({ execProfile: "context", agentKey: "scout", requesterSession: "cron:keeper#b" }); await end(r, { exit: 1, summary: "반쯤 했다", said: LIMIT.summary, metrics: M(3) }); const b = await again(r), x = await end(b, OK);
+    chk("S25'' ★ 셀프호스팅의 정리 업무는 정해 둔 사람의 자격으로 시작하고, 한도에 닿으면 맡은 에이전트에 할당된 계정부터 잇는다 — 일하다 끊긴 것도 위탁처럼 잇는다", r.t.ai_account === null && b.t.ai_account === "login:openai:sang" && b.t.result.account_from === "assigned" && b.w.work.prompt.length > r.w.work.prompt.length && x.status === "done" && x.result.account_moves.length === 1 && x.result.account_moves[0].midway && (await runOf(r.t)).segs.length === 2, { r: r.t, b: b.t, x }); await inT(() => store.unassignAccount(itemsPool, acct("sang", "openai"), "scout")); await free(); }
   { const r = await running(); await end(r, LIMIT); await sql(`UPDATE org_task SET created_at = now() - interval '1 hour' WHERE id=$1`, [r.t.id]); const b = await again(r); chk("7' 계정을 넘긴 직후에는 그때부터 잰다", b.t.status === "running", b.t);
     await clear(); }
 

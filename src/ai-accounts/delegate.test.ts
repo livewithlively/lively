@@ -61,6 +61,12 @@ test("R4 대화 번호를 모르면 그렇다고 하고 폴더를 보게 한다"
 test("X4 ★ 정리 업무도 잇는다 — 중앙 샌드박스에서 돈 판은 아니다(접수할 때 계정을 고르므로 다음 차례가 다시 고른다)", () => {
   assert.equal(canMove(row({ exec_profile: "context" })), true);
   assert.equal(canMove(row({ exec_profile: "context" }), true), false);
+  //  중앙 샌드박스 — 에이전트의 실행으로 돌고, 접수할 때 고른 계정으로 돈 것만 잇는다. 하나라도 빠지면 다음 차례가 고른다.
+  for (const [agent_run, ai_account, can] of [["7", "login:openai:kim", true], [null, "login:openai:kim", false], [undefined, "login:openai:kim", false], ["7", null, false], ["7", undefined, false]] as const) {
+    assert.equal(canMove(row({ exec_profile: "context", agent_run, ai_account }), true), can, `${agent_run} ${ai_account}`);
+  }
+  assert.equal(canMove(row({ exec_profile: "app", agent_run: "7", ai_account: "login:openai:kim" }), true), false);
+  assert.equal(canMove(row({ exec_profile: "context", agent_run: "7", ai_account: "login:openai:kim", result: { account_moves: Array.from({ length: MAX_MOVES }, () => ({ account: null, code: "limit", until: null })) } }), true), false, "상한만큼 이었으면 그만둔다");
   assert.equal(canMove(row(), true), false);
 });
 test("M10 · M11 · X6 노드 작업 · 앱의 작업과 다른 하네스는 대상이 아니다", () => {

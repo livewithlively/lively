@@ -251,6 +251,11 @@
   .v2-home-launch .v2-phone-home-run-toggle > .where { flex: 0 1 auto; min-width: 0; line-height: 1.3; }
   .v2-home-launch .v2-phone-home-run-toggle > .which { flex: none; line-height: 1.3; }
   .v2-home-launch .v2-phone-home-run-toggle > svg { width: 14px; height: 14px; margin-left: 1px; stroke-width: 2.2; }
+  /* 폭 390 아래(접은 아이폰 382 · 작은 아이폰 375) — 「중앙 컴퓨터」가 몇 px 모자라 잘렸다. 단추 사이와 안쪽 여백에서 낸다. */
+  @media (max-width: 389px) {
+    .v2-home-launch .v2-launch-row, .v2-home-launch .v2-launch-act { gap: 6px; }
+    .v2-home-launch .v2-launch-row .v2-phone-home-run-toggle { gap: 3px; padding: 0 8px 0 11px; font-size: 13.5px; }
+  }
   /* 애플 유리판이 깔린 칸 — 웹의 바탕과 그림자는 비우고, 판이 앉을 상자만 글 뒤에 남긴다. 상자가 좁으면 판의 그림자가 직선으로 잘린다. 옆은 화면 끝까지 16, 위아래는 40 (web/lib/native-glass.ts 의 PAD_X · PAD_Y). */
   .v2-home-launch :is(.v2-dest, .v2-launch) { isolation: isolate; }
   .lv-native-glass { position: absolute; z-index: -1; inset: -40px -16px; overflow-x: hidden; overflow-y: scroll; scrollbar-width: none; pointer-events: none; }
@@ -934,6 +939,8 @@ input[type="search"]::-webkit-search-cancel-button {
 .v2-home-eyebrow { gap: 14px; }
 .v2-home-eyebrow > .sep { display: none; }
 .v2-home-eyebrow > .st::before { content: none; }
+/* 종의 숫자 — 두 자리가 되면 왼쪽으로 자라 종을 통째로 가렸다. 종의 오른쪽 어깨에서 시작해 오른쪽으로 자란다. */
+@media (min-width: 641px) { .v2-home-eyebrow > .v2-bell > .v2-bell-n { top: 0; left: 18px; right: auto; } }
 /* 통합 검색 — 상자 안에 입력 상자가 또 있었다. */
 .v2-omni .v2-omni-in, .v2-omni .v2-omni-in:focus { border: 0; background: none; box-shadow: none; }
 /* 왼쪽 막대 — 워크스페이스 색이 막대와 같으면 얼굴이 사라졌고, 네 글자 넘는 앱 이름이 잘렸다. */

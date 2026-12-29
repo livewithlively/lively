@@ -172,6 +172,7 @@ export async function harvestSandboxReturn(
     if (!returned || !returned.trim()) return "none";
     const owner = memberOwnerOf(t.requester);
     const stored = await d.getStored(owner);
+    if (stored?.trim() === returned.trim()) return "none";   // 갱신하지 않았거나 이미 거두었다
     const v = codexReturnVerdict(stored, returned);
     if (!v.accept) {
       d.warn("codex 판이 돌려준 자격을 받지 않았다", { task: t.id, requester: t.requester, why: v.why });

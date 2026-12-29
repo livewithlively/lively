@@ -12,9 +12,10 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
   schedulingRoute, sandboxAvailable, sandboxCoordsOfDir, sandboxRunScript, sandboxMcpConfig, judgeSandboxTask,
-  callTaskOp, spawnSandboxTask, checkSandboxTask, SandboxBusyError, SANDBOX_EXIT_GATEWAY, SANDBOX_EXIT_NOCRED,
+  callTaskOp, spawnSandboxTask, checkSandboxTask, SandboxBusyError, SandboxUnsureError, sandboxEnd, sandboxOutput, sandboxTaskDir, sandboxTaskLive, sandboxTaskUp, SANDBOX_EXIT_GATEWAY, SANDBOX_EXIT_NOCRED,
   type SandboxSpawnDeps, type TaskOpReply,
 } from "./sandbox-task.js";
+import { workedIn } from "../ai-accounts/delegate.js";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "sbx-core-"));
 const GW = "https://acme.app.lvly.io";
@@ -295,7 +296,7 @@ function fakeOp(reply: (req: Req) => TaskOpReply | "silent" | "close" | "garbage
   await op.close();
 
   const unreachable = await callTaskOp({ op: "hello" }, {}, { sock: path.join(TMP, "none.sock") });
-  assert.equal(unreachable.code, "op_unreachable", "O2");
+  assert.deepEqual([unreachable.code, unreachable.error], ["op_unreachable", "ENOENT"], "O2");
   const closer = await fakeOp(() => "close");
   assert.equal((await callTaskOp({ op: "hello" }, {}, { sock: closer.sock })).code, "op_bad_reply", "O3");
   await closer.close();
@@ -406,6 +407,24 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
   }
 }
 
+{
+  //  P10 #6830 — 부르는 쪽이 세션 번호를 정해 두었으면 그것으로 띄우고, 실패해도 토큰을 거두지 않는다(떴는지 모르는 판의 것일 수 있다). 자리 없음도 같다.
+  const sessionId = "box-alice-0a1b2c3d", won = deps(() => ({ ok: true, task_dir: "/x/acme/77-a3" }));
+  assert.deepEqual(await spawnSandboxTask(INPUT({ sessionId, attempt: 3 }), won.d), { sessionId, taskDir: "/x/acme/77-a3/out", workspace: "/task/work" }, "P10");
+  assert.equal((won.log.calls[0]!.env as Record<string, string>).LIVELY_SESSION_ID, sessionId, "P10 판도 그 번호를 안다");
+  for (const code of ["busy", "spawn_failed", "op_timeout"]) {
+    const f = deps(() => ({ ok: false, code, error: "x" }));
+    await assert.rejects(spawnSandboxTask(INPUT({ sessionId }), f.d)); assert.deepEqual(f.log.revoked, [], `P10 ${code}`);
+  }
+  //  P11 #6830 — op 의 답을 들었나. 답을 듣지 못했으면 판이 떴을 수도 있어 «모른다» 로 알린다. 붙지도 못했으면 뜨지 않은 것이 확실하다.
+  for (const [code, error, unsure] of [
+    ["op_timeout", "45000ms", true], ["op_bad_reply", "", true], ["op_unreachable", "ECONNRESET", true], ["op_unreachable", "EPIPE", true], ["op_unreachable", undefined, true],
+    ["op_unreachable", "ENOENT", false], ["op_unreachable", "ECONNREFUSED", false], ["op_unreachable", "EACCES", false], ["spawn_failed", "op_timeout", false],
+  ] as const) {
+    await assert.rejects(spawnSandboxTask(INPUT(), deps(() => ({ ok: false, code, error })).d), (e: Error) => e instanceof SandboxUnsureError === unsure && !(e instanceof SandboxBusyError), `P11 ${code} ${error}`);
+  }
+}
+
 // ── K: 감시 ─────────────────────────────────────────────────────────────────
 {
   const root = fs.mkdtempSync(path.join(TMP, "tasks-"));
@@ -502,6 +521,51 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
   const o5 = await checkSandboxTask({ taskId: 105, taskDir: d5, harness: "claude" }, 5_000_000);
   assert.equal(o5?.ok, false, "K4 기동 실패");
   assert.match(String(o5?.error), /226\/NAMESPACE/);
+
+  //  K12 #6830 — 한 줄도 내지 못하고 끝난 판. 종료 줄은 판이 한 말이 아니다: 요약이 비고 실행 기록도 없어야 «시작도 못 했다» 로 읽힌다.
+  for (const [id, harness] of [[113, "claude"], [114, "codex"]] as const) {
+    const o = await checkSandboxTask({ taskId: id, taskDir: mk(id, failed, "Error: 401 Unauthorized\n"), harness }, 5_100_000);
+    assert.deepEqual([o?.ok, o?.summary, o?.metrics, o?.error], [false, "", null, "exit 1 (exit-code) — Error: 401 Unauthorized"], `K12 ${harness}`);
+    assert.equal(workedIn({ tools: o?.metrics?.tool_calls ?? null, summary: o?.summary }), false, `K12 ${harness} 시작도 못 했다`);
+  }
+  //  K13 #6830 — 끝난 판이 남긴 것. 끝난 때는 종료 줄이 적힌 때다. 종료 줄 없이 사라졌으면 모른다. 신호로 멈춘 판은 종료 코드가 없다.
+  const d13 = mk(116, '{"type":"system"}\n' + endLine({ exit_code: "killed", exit_status: "TERM", result: "timeout" })), at = new Date("2026-12-28T00:10:00Z");
+  fs.utimesSync(path.join(d13, "stream.jsonl"), at, at);
+  const e13 = await sandboxEnd(d13, 5_200_000);
+  assert.deepEqual([e13?.ok, e13?.exit, e13?.stream, e13?.endedAt], [false, null, '{"type":"system"}\n', +at], "K13");
+  statusReply = () => ({ ok: true, load: "not-found", active: "inactive", result: "success", exec_code: "0", exec_status: "0" });
+  const d14 = mk(117, '{"type":"system"}\n'), e14 = await sandboxEnd(d14, 5_300_000);
+  assert.deepEqual([e14?.ok, e14?.exit, e14?.stream, e14?.endedAt], [false, null, '{"type":"system"}\n', null], "K13 사라진 판");
+  const echo = `${endLine()}{"type":"result","is_error":false,"result":"끝"}\n`;   // 판이 종료 줄과 같은 글을 스스로 냈다. 맨 끝이 아니면 종료 줄이 아니다.
+  assert.equal((await sandboxEnd(mk(122, echo), 5_350_000))?.stream, echo, "K13 가운데의 같은 글은 자르지 않는다");
+
+  //  K14 #6830 — 띄웠는지 모르는 판이 떴나. 유닛이 없어도 글을 남겼으면 떴던 것이다 — op 가 답하지 않아도 안다. 글이 없는데 답도 없으면 모른다.
+  const none = mk(119, ""), asked = statusCalls();
+  assert.equal(await sandboxTaskUp(d13), true, "K14 이미 끝난 판"); assert.equal(await sandboxTaskUp(d14), true, "K14 글을 남기고 사라진 판"); assert.equal(statusCalls(), asked, "K14 글이 있으면 묻지 않는다");
+  assert.equal(await sandboxTaskUp(none), false, "K14 유닛도 글도 없다");
+  assert.equal(await sandboxTaskUp(sandboxTaskDir("acme", 999, 2)), false, "K14 폴더도 없다");
+  for (const [reply, up] of [[{ ok: true, load: "loaded", active: "activating" }, true], [{ ok: true, load: "loaded", active: "failed" }, true], [{ ok: false, code: "op_unreachable" }, null]] as const) {
+    statusReply = () => reply as TaskOpReply; assert.equal(await sandboxTaskUp(none), up, `K14 ${JSON.stringify(reply)}`);
+  }
+  statusReply = () => { fs.writeFileSync(path.join(none, "stream.jsonl"), endLine()); return { ok: true, load: "not-found", active: "inactive" }; };
+  assert.equal(await sandboxTaskUp(none), true, "K14 묻는 사이 끝나 치워진 판");
+  assert.equal(await sandboxTaskUp("/work/shared/delegated/task-9/.lively-task/9"), null, "K14 샌드박스 좌표 아님");
+  assert.equal(sandboxTaskDir("acme", 117, 1), d14, "K14 op 가 만드는 폴더와 같은 자리다");
+  //  K15 — 낸 글의 크기. 읽지 못한 것은 아무것도 내지 않은 것이 아니다.
+  assert.deepEqual([await sandboxOutput(mk(118, "")), await sandboxOutput(d14), await sandboxOutput(path.join(root, "없음"))], [0, 18, null], "K15");
+  //  K16 #6830 — 끝을 확인하지 못해도 끝난 것으로 본다(op 가 내내 답하지 않는다). 남긴 글은 그대로 준다. 방금 상태를 물었어도 기다리지 않는다. 종료 줄이 있으면 그것을 따른다.
+  statusReply = () => ({ ok: false, code: "op_timeout" });
+  const d16 = mk(120, '{"type":"system"}\n'), T16 = 5_400_000;
+  assert.equal(await sandboxEnd(d16, T16), null, "K16 아직 기다린다"); assert.equal(await sandboxEnd(d16, T16 + 1), null, "K16 간격");
+  const e16 = await sandboxEnd(d16, T16 + 1, true);
+  assert.deepEqual([e16?.ok, e16?.exit, e16?.stream, e16?.endedAt, !!e16?.reason], [false, null, '{"type":"system"}\n', T16 + 1, true], "K16");
+  assert.deepEqual([(await sandboxEnd(d13, T16 + 2, true))?.endedAt, (await sandboxEnd(mk(121, endLine()), T16 + 3, true))?.ok], [+at, true], "K16 종료 줄");
+  //  K17 #6830 — 종료 줄이 있어도 유닛에 도는 것이 남아 있을 수 있다(멈추는 중). 답이 없으면 모른다.
+  for (const [active, live] of [["active", true], ["activating", true], ["deactivating", true], ["reloading", true], ["failed", false], ["inactive", false], ["", false]] as const) {
+    statusReply = () => ({ ok: true, load: "loaded", active }); assert.equal(await sandboxTaskLive(d13), live, `K17 ${active || "빈 값"}`);
+  }
+  statusReply = () => ({ ok: false, code: "op_timeout" }); assert.equal(await sandboxTaskLive(d13), null, "K17 답이 없다");
+  assert.equal(await sandboxTaskLive("/work/shared/delegated/task-9/.lively-task/9"), null, "K17 샌드박스 좌표 아님");
 
   const before = statusCalls();
   assert.equal(await checkSandboxTask({ taskId: 9, taskDir: "/work/shared/delegated/task-9/.lively-task/9" }, 6_000_000), null, "K5 샌드박스 좌표 아님");

@@ -863,7 +863,7 @@ export const runtimeConfigCapabilities: Capability[] = [
         keep_failed_sessions: z.number().int().min(KEEP_FAILED_MIN).max(KEEP_FAILED_MAX).optional().describe("실패로 끝난 위탁의 워커 세션을 몇 건까지 검시용으로 남길지(#1675 ①). 0=즉시 전량 회수. 종전엔 무제한이라 하루에 2,300개가 쌓여 스왑을 고갈시켰다 — 원문(stream.jsonl·stderr.log)은 세션과 무관하게 작업 폴더에 남는다"),
         failed_session_ttl_min: z.number().int().min(FAILED_TTL_MIN_MIN).max(FAILED_TTL_MIN_MAX).optional().describe("남겨둔 실패 세션도 이 분을 넘기면 회수(#1675 ①). 0=무제한(개수 상한만). 검시는 사고 직후에 하지 이틀 뒤에 하지 않는다"),
         auth_fail_stop_cron: z.boolean().optional().describe("자격(인증) 실패를 감지하면 그 위탁을 낸 크론을 자동 정지할지(#1675 ③). 기본 켬. 끄면 알림만 가고 크론은 계속 돌아 같은 실패를 반복한다"),
-        agent_runs: z.boolean().optional().describe("새로 접수하는 위탁과 정기 작업을 에이전트의 실행으로 돌릴지(#6830). 기본 꺼짐. 접수할 때만 본다 — 이미 접수된 것은 그때 정해진 길로 끝까지 간다. 옛 길을 지울 때 함께 없앤다"),
+        agent_runs: z.boolean().optional().describe("새로 접수하는 위탁 · 정기 작업 · 정리 업무(증류 · 카테고리 붙이기 · 관리기)를 에이전트의 실행으로 처리할지(#6830). 기본 꺼짐. 접수할 때만 본다 — 이미 접수된 것은 그때 정해진 길로 끝까지 간다. 옛 길을 지울 때 함께 없앤다"),
       }).optional().describe("위탁 태스크 정책(#1101) — 무출력 stall 상한. 자격 부재로 claude -p 가 hang 하면 종전엔 timeout(1h)까지 무출력으로 매달렸다. 레포 준비가 느린 박스는 늘리고, 배치 드레인은 줄여 빨리 실패를 본다"),
       context_job_policy: z.object({
         runner_member: z.string().nullable().optional().describe("「수집 · 증류」의 자동 실행 잡(증류: 자료 → 지식 · 카테고리 붙이기, 그리고 관리 등 LLM 잡)을 **이 멤버의 자격으로** 돌린다(#4012 T1). 멤버 id(또는 이메일). null=해제 → 종전 동작(잡 params.requester > created_by). 사람이 안 보는 자리에서 도는 잡의 과금·귀속이 «누가 마지막으로 그 잡을 저장했나» 로 정해지지 않게 하는 자리다. 업무·잡이 자기 requester 를 명시했으면 그쪽이 이긴다(더 구체적인 지정)"),

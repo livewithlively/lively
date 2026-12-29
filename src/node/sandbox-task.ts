@@ -8,7 +8,7 @@
 //
 // ── 이 파일이 지는 것 ────────────────────────────────────────────────────────
 //  ① op 클라이언트(한 연결 = 한 op) ② 판 안 스크립트·MCP 설정 조립(순수) ③ 종결 판정(순수)
-//  ④ 띄우기·감시·정지·치우기 배선. 스케줄러(task-scheduler)와 위탁 도구(delegate)만 부른다 — 노드 번들 밖이다.
+//  ④ 띄우기·감시·정지·치우기 배선. 스케줄러(task-scheduler) · 에이전트의 실행(agent-runtime/delegated-sandbox) · 위탁 도구(delegate)가 부른다 — 노드 번들 밖이다.
 //
 // ── 좌표 ────────────────────────────────────────────────────────────────────
 //  node_id = `central`(종전 어휘) · session_id = `box-<멤버>-<8hex>`(MCP 세션 헤더 규약 EXECUTION_SESSION_ID_RE) ·
@@ -88,6 +88,8 @@ export function sandboxCoordsOfDir(dir: string | null | undefined, root: string 
   };
 }
 export const isSandboxTaskDir = (dir: string | null | undefined): boolean => sandboxCoordsOfDir(dir) !== null;
+/** 그 판이 쓸 폴더 — op 가 정하는 자리(taskop.taskDirOf)와 같다. 띄우기 전에 행에 적어 두려고 여기서도 셈한다(#6830). */
+export const sandboxTaskDir = (slug: string, taskId: number, attempt: number): string => `${sandboxDataRoot()}/${slug}/${taskId}-a${attempt}/out`;
 
 // ── op 클라이언트 ────────────────────────────────────────────────────────────
 export interface TaskOpPart { name: string; data: Buffer }
@@ -342,6 +344,13 @@ export class SandboxBusyError extends Error {
   constructor(message: string) { super(message); this.name = "SandboxBusyError"; }
 }
 
+/** 부탁했는데 답을 듣지 못했다 — 판이 떴을 수도 있다(#6830). 떴는지는 sandboxTaskUp 으로 확인한다. */
+export class SandboxUnsureError extends Error {
+  constructor(message: string) { super(message); this.name = "SandboxUnsureError"; }
+}
+/** (순수) op 가 답을 한 것인가. 붙지도 못했으면 뜨지 않은 것이 확실하다. */
+const heard = (r: TaskOpReply): boolean => r.code !== "op_timeout" && r.code !== "op_bad_reply" && (r.code !== "op_unreachable" || /^(ENOENT|ECONNREFUSED|EACCES)$/.test(r.error ?? ""));
+
 async function bindSessionToCurrentTenant(sessionId: string): Promise<void> {
   const { currentTenant } = await import("../org/tenant-context.js");
   const t = currentTenant();
@@ -372,7 +381,7 @@ async function defaultSpawnDeps(): Promise<SandboxSpawnDeps> {
 }
 
 export async function spawnSandboxTask(
-  input: RunTaskInput & { attempt: number; timeoutSec?: number },
+  input: RunTaskInput & { attempt: number; timeoutSec?: number; /** 부르는 쪽이 정해 둔 세션 번호. 받았으면 실패해도 토큰을 거두지 않는다 — 떴는지 모르는 판의 토큰일 수 있어, 그 판을 걷는 쪽이 거둔다. */ sessionId?: string },
   inject: Partial<SandboxSpawnDeps> = {},
 ): Promise<RunTaskResult> {
   const harness = input.harness;
@@ -409,7 +418,7 @@ export async function spawnSandboxTask(
   //  기본 의존성은 **빠진 것이 있을 때만** 불러온다 — 시험이 전부 주입하면 DB 모듈을 끌어오지 않는다.
   const complete = inject.mint && inject.revoke && inject.bind && inject.call;
   const d = { ...(complete ? {} : await defaultSpawnDeps()), ...inject } as SandboxSpawnDeps;
-  const sessionId = `${sessionPrefix(input.user)}${crypto.randomBytes(4).toString("hex")}`;
+  const sessionId = input.sessionId ?? `${sessionPrefix(input.user)}${crypto.randomBytes(4).toString("hex")}`;
   const mcpToken = await d.mint(runner, sessionId);
   if (!mcpToken) throw new Error(`실행 멤버(${runner})의 lively 토큰을 발급하지 못했다 — 멤버 디렉터리에 없거나 권한이 비었다`);
   creds.push({ name: "lively", data: Buffer.from(mcpToken, "utf8") });
@@ -438,9 +447,9 @@ export async function spawnSandboxTask(
     }
     if (r.ok) return { sessionId, taskDir: `${String(r.task_dir)}/out`, workspace: "/task/work" };
     if (r.code === "busy" || r.code === "exists") throw new SandboxBusyError(`샌드박스 자리 없음 — ${r.error ?? r.code}`);
-    throw new Error(`샌드박스 판을 못 띄웠다(${r.code}): ${r.error ?? ""}`);
+    throw new (heard(r) ? Error : SandboxUnsureError)(`샌드박스 판을 못 띄웠다(${r.code}): ${r.error ?? ""}`);
   } catch (e) {
-    await Promise.resolve(d.revoke(sessionId)).catch(() => { /* 다음 회수에서 */ });
+    if (!input.sessionId) await Promise.resolve(d.revoke(sessionId)).catch(() => { /* 다음 회수에서 */ });
     throw e;
   }
 }
@@ -462,40 +471,77 @@ async function readOut(dir: string): Promise<{ tail: string; nonce: string | nul
   return { tail: got.tail ? got.tail.buf.toString("utf8") : "", nonce };
 }
 
+/** 종료 줄은 op 가 붙인 것이다. 남겨 두면 한 줄도 내지 못한 판의 요약이 이 줄이 되어, 일을 한 판으로 읽힌다(ai-accounts/delegate.workedIn). */
+const withoutEnd = (stream: string): string => {
+  const at = stream.lastIndexOf('{"type":"lvly_task_end"');
+  return at >= 0 && !stream.slice(at).trim().includes("\n") ? stream.slice(0, at) : stream;
+};
+/** 끝난 판이 남긴 것(종료 줄은 뺀다). endedAt = 종료 줄이 적힌 때(ms) — 종료 줄 없이 사라졌으면 null, 확인하지 못한 채 끝난 것으로 보면 그때다. */
+export interface SandboxEnd { ok: boolean; exit: number | null; reason: string | null; stream: string; stderr: string; endedAt: number | null }
 /**
- * 끝났나 — 끝났으면 결과, 아니면 null(= 계속 감시). `checkTask` 와 같은 반환 계약이다.
+ * 끝났으면 그 판이 남긴 것, 아니면 null(= 계속 본다).
  *  순서: 스트림 꼬리(싸다) → 종료 줄이면 끝. 없으면(간격을 두고) 상태 → 스트림을 **다시** 읽고 판정.
+ *  giveUp(#6830) = 끝난 것을 확인하지 못해도 지금 끝난 것으로 본다 — op 가 내내 답하지 않을 때 끝이 있게 한다.
  */
+export async function sandboxEnd(taskDir: string, now: number = Date.now(), giveUp = false): Promise<SandboxEnd | null> {
+  const c = sandboxCoordsOfDir(taskDir);
+  if (!c) return null;
+  let out = await readOut(taskDir);
+  let unit: SandboxUnitState | null = null;
+  if (!lastEndLine(out.tail, out.nonce)) {
+    if (!giveUp && now - (lastStatusAt.get(c.unit) ?? 0) < STATUS_EVERY_MS) return null;
+    lastStatusAt.set(c.unit, now);
+    const st = await callTaskOp({ op: "status", unit: c.unit });
+    if (st.ok) unit = { load: String(st.load ?? ""), active: String(st.active ?? ""), result: String(st.result ?? ""), exec_code: String(st.exec_code ?? ""), exec_status: String(st.exec_status ?? "") };
+    out = await readOut(taskDir);
+  }
+  const v = judgeSandboxTask({ tail: out.tail, nonce: out.nonce, unit });
+  if (v.state === "running" && !giveUp) return null;
+  lastStatusAt.delete(c.unit);
+  const { ok, exit, reason } = v.state === "done" ? v : { ok: false, exit: null, reason: "판이 끝난 것을 확인하지 못했다" };
+  const file = path.join(taskDir, "stream.jsonl"), written = lastEndLine(out.tail, out.nonce) ? await fs.promises.stat(file).then((x) => x.mtimeMs, () => null) : v.state === "running" ? now : null;
+  const rest = await localTaskFs.readMany([
+    { key: "stream", path: file, max: 64 * 1024 * 1024 },
+    { key: "stderr", path: path.join(taskDir, "stderr.log"), max: 16 * 1024, tail: true },
+  ]).catch(() => ({} as Record<string, { buf: Buffer } | null>));
+  return {
+    ok, exit, reason, endedAt: written,
+    stream: withoutEnd(rest.stream ? rest.stream.buf.toString("utf8") : ""), stderr: rest.stderr ? rest.stderr.buf.toString("utf8").trim().slice(-2048) : "",
+  };
+}
+
+/** `checkTask` 와 같은 반환 계약으로 — 스케줄러가 직접 지켜보는 판이 쓴다. */
 export async function checkSandboxTask(
   w: { taskId: number; taskDir: string; harness?: string | null },
   now: number = Date.now(),
 ): Promise<TaskOutcome | null> {
-  const c = sandboxCoordsOfDir(w.taskDir);
-  if (!c) return null;
-  let out = await readOut(w.taskDir);
-  let unit: SandboxUnitState | null = null;
-  if (!lastEndLine(out.tail, out.nonce)) {
-    if (now - (lastStatusAt.get(c.unit) ?? 0) < STATUS_EVERY_MS) return null;
-    lastStatusAt.set(c.unit, now);
-    const st = await callTaskOp({ op: "status", unit: c.unit });
-    if (st.ok) unit = { load: String(st.load ?? ""), active: String(st.active ?? ""), result: String(st.result ?? ""), exec_code: String(st.exec_code ?? ""), exec_status: String(st.exec_status ?? "") };
-    out = await readOut(w.taskDir);
-  }
-  const v = judgeSandboxTask({ tail: out.tail, nonce: out.nonce, unit });
-  if (v.state === "running") return null;
-  lastStatusAt.delete(c.unit);
-  const rest = await localTaskFs.readMany([
-    { key: "stream", path: path.join(w.taskDir, "stream.jsonl"), max: 64 * 1024 * 1024 },
-    { key: "stderr", path: path.join(w.taskDir, "stderr.log"), max: 16 * 1024, tail: true },
-  ]).catch(() => ({} as Record<string, { buf: Buffer } | null>));
-  const stream = rest.stream ? rest.stream.buf.toString("utf8") : "";
-  const summary = extractResult(stream, w.harness ?? undefined).slice(0, SUMMARY_CAP);
-  //  #6111 — 판 안 끝 줄(lvly_task_end)은 claude·codex 규칙이 알아보지 못하는 줄이라 건너뛴다. 던지지 않는다(못 재면 null).
-  const metrics = tryRunMetrics(stream, w.harness ?? undefined);
-  if (v.ok) return { taskId: w.taskId, ok: true, exit: v.exit, summary, metrics };
-  const stderr = rest.stderr ? rest.stderr.buf.toString("utf8").trim().slice(-2048) : "";
-  return { taskId: w.taskId, ok: false, exit: v.exit, summary, error: [v.reason, stderr].filter(Boolean).join(" — "), metrics, failure: extractFailure(stream, w.harness ?? undefined) || undefined };
+  const end = await sandboxEnd(w.taskDir, now);
+  if (!end) return null;
+  const { ok, exit, stream, stderr } = end, harness = w.harness ?? undefined;
+  const summary = extractResult(stream, harness).slice(0, SUMMARY_CAP);
+  const metrics = tryRunMetrics(stream, harness);
+  if (ok) return { taskId: w.taskId, ok: true, exit, summary, metrics };
+  return { taskId: w.taskId, ok: false, exit, summary, error: [end.reason, stderr].filter(Boolean).join(" — "), metrics, failure: extractFailure(stream, harness) || undefined };
 }
+
+/**
+ * 띄웠는지 모르는 판이 떴나(#6830) — 유닛이 있거나, 글을 남겼다(종료 줄도 글이다). null = 지금은 알 수 없다.
+ *  글을 남기고 사라진 판(박스가 다시 떴다)도 뜬 것이다 — 뜨지 않은 것으로 보면 같은 일을 처음부터 또 한다.
+ */
+export async function sandboxTaskUp(taskDir: string): Promise<boolean | null> {
+  const wrote = async (): Promise<boolean> => ((await sandboxOutput(taskDir)) ?? 0) > 0;
+  if (await wrote()) return true;
+  const c = sandboxCoordsOfDir(taskDir), st = c && await callTaskOp({ op: "status", unit: c.unit });
+  if (!st?.ok) return null;
+  return st.load !== "not-found" || wrote();   // 묻는 사이 끝나 치워졌을 수 있다
+}
+/** 유닛에 아직 도는 것이 있나(#6830). 멈추라고 하면 종료 줄은 곧바로 적히지만, 신호를 듣지 않는 하네스는 systemd 가 강제로 끝낼 때까지(90초) 남는다. null = 지금은 알 수 없다. */
+export async function sandboxTaskLive(taskDir: string): Promise<boolean | null> {
+  const c = sandboxCoordsOfDir(taskDir), st = c && await callTaskOp({ op: "status", unit: c.unit });
+  return st?.ok ? ["active", "activating", "deactivating", "reloading"].includes(String(st.active)) : null;
+}
+/** 도는 판이 지금까지 낸 글의 크기(바이트). 읽지 못하면 null — 아무것도 내지 않은 것(0)과 가른다. */
+export const sandboxOutput = (taskDir: string): Promise<number | null> => fs.promises.stat(path.join(taskDir, "stream.jsonl")).then((x) => x.size, () => null);
 
 /** 판을 멈춘다(비대기). `gone` 은 «멈추라고 전했다». 못 닿았으면 false — 회수기가 다시 본다. */
 export async function stopSandboxTask(taskDir: string): Promise<{ gone: boolean; reached: boolean; why?: string }> {

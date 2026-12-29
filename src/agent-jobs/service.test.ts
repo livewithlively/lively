@@ -8,7 +8,7 @@ import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import zlibSync from "node:zlib";
 import {
-  submitAgentJob, onBoot, onBootFailed, onTick, onResult, onTranscript, transcriptGate, sweepAgentJobs, cancelAgentJobFor, getAgentJobFor, listAgentJobsFor, canSeeJob, reapJob, pruneAgentJobRecords,
+  submitAgentJob, onBoot, onBootFailed, onTick, onResult, onTranscript, transcriptGate, sweepAgentJobs, cancelAgentJobFor, endWork, stopAgentJob, getAgentJobFor, listAgentJobsFor, canSeeJob, reapJob, pruneAgentJobRecords,
   assertSharedSeatJob,
   enqueueAgentJob, publicJob,
   REAP_DELAY_MS, REAP_GIVE_UP_MS, MAX_LAUNCH_ATTEMPTS, LAUNCH_RETRY_GAP_SEC, stoppedReason, type AgentJobDeps,
@@ -993,11 +993,11 @@ await t("R3 작업의 것이 아닌 세션 id 가 실린 끝난 행 — kill 을
 
 // ── #6830 위탁의 판(box-) ── 여기서는 적고 넘기는 것만 본다. 넘겨받은 쪽(접수 기록 · 실행)은 agent-runtime/delegated-live.pg-test 가 실제 DB 로 본다.
 interface Seat { said: unknown[]; ended: number[]; endThrows: boolean; keep: boolean; refuse: string | null }
-/** 위탁의 판이 자리를 잡은 작업 — 도는 중이면 콜백 비밀은 "cb" 다. */
-function workWorld(status: "starting" | "running"): { w: World; id: number; seat: Seat; row: () => AgentJobRow } {
+/** 위탁의 판이 자리를 잡은 작업 — 도는 중이면 콜백 비밀은 "cb" 다. cwd = 게이트웨이가 지켜보는 판이면 그 폴더. */
+function workWorld(status: "starting" | "running", cwd = "."): { w: World; id: number; seat: Seat; row: () => AgentJobRow } {
   const w = world(), id = 77, seat: Seat = { said: [], ended: [], endThrows: false, keep: false, refuse: null }, at = new Date(1_000_000_000_000), run = status === "running";
   w.rows.set(id, {
-    id, status, requester: "lively:alice", account_kind: "subscription", account_member: "alice", app_id: null, project_id: null, cwd: "", harness: "claude", model: null, label: "위탁 #5", prompt: "",
+    id, status, requester: "lively:alice", account_kind: "subscription", account_member: "alice", app_id: null, project_id: null, cwd, harness: "claude", model: null, label: "위탁 #5", prompt: "",
     resume_conversation: null, resume_job_id: null, timeout_sec: 600, bare: false, homeless: false, session_id: "box-alice-0a1b2c3d", boot_hash: run ? null : hashJobSecret("bt"), fail_hash: hashJobSecret("bt"),
     secret_hash: run ? hashJobSecret("cb") : null, mcp_token_hash: null, conversation_id: null, output_tail: "", result: null, exit_code: null, error: null, cancel_requested: false, cancel_reason: null,
     attempts: 1, created_at: at, claimed_at: at, started_at: run ? at : null, last_tick_at: run ? at : null, ended_at: null, reaped: false,
@@ -1105,6 +1105,41 @@ await t("K7 뜨지 못한 판 — 다시 띄워도 되는지와 답이 끊긴 �
   const w = world(), { id, boot } = await startedJob(w);
   await onBootFailed(id, boot, { stage: "boot", status: 500, message: "x" }, w.deps);
   assert.equal(w.rows.get(id)!.result, null);
+});
+
+await t("K8 게이트웨이가 지켜보는 판 — 말이 없어도, 시간 상한을 넘겨도 감시가 끝내지 않는다(지켜보는 쪽이 본다). 시킨 사람이 비활성이 되면 멈추라고 한다", async () => {
+  for (const status of ["starting", "running"] as const) {
+    const { w, seat, row } = workWorld(status, "/var/lib/lvly/tasks/acme/5-a1/out");
+    w.setNow(1_000_000_000_000 + 3_600_000);
+    assert.deepEqual([(await sweepAgentJobs(w.deps)).ended, row().status, seat.ended, w.killed], [0, status, [], []]);
+    seat.refuse = "시킨 사람이 활성 구성원이 아닙니다";
+    await sweepAgentJobs(w.deps);
+    assert.deepEqual([row().status, row().cancel_requested], [status, status === "running"], "뜨는 중이면 떴는지부터 확인한다");
+  }
+});
+
+await t("K9 멈추라고 할 때 — 지켜보는 판은 뜨는 중에도 표시만 한다(뒤늦게 뜬 판을 아무도 보지 않게 되지 않도록). 스스로 말하는 판은 그 자리에서 끝낸다", async () => {
+  const box = workWorld("starting", "/var/lib/lvly/tasks/acme/5-a1/out"), own = workWorld("starting");
+  assert.equal((await stopAgentJob(box.id, null, box.w.deps))?.cancel_requested, true);
+  assert.deepEqual([box.row().status, box.seat.ended], ["starting", []]);
+  await stopAgentJob(own.id, null, own.w.deps);
+  assert.deepEqual([own.row().status, own.seat.ended], ["canceled", [own.id]]);
+});
+
+await t("K10 끝난 모양을 적는다 — 종료 코드를 모르면 실패다. 이미 끝난 작업이면 바꾸지 않는다", async () => {
+  const work = { exit: 0, stop: null, summary: "끝", failure: "", said: "", conversation: null, error: "", metrics: null, tz: "UTC" } as const;
+  for (const [over, status, error] of [
+    [{}, "done", null], [{ exit: null }, "failed", "exit=?"], [{ exit: 3 }, "failed", "exit=3"], [{ exit: null, stop: "timeout" }, "timeout", "exit=? (timeout)"],
+    [{ exit: 0, stop: "canceled" }, "canceled", "exit=0 (canceled)"], [{ exit: null, stop: "stall" }, "failed", "exit=? (stall)"],
+  ] as const) {
+    const { w, id, row } = workWorld("running", "/var/lib/lvly/tasks/acme/5-a1/out"), said = { ...work, ...over };
+    assert.ok(await endWork(id, said, w.deps));
+    assert.deepEqual([row().status, row().error, row().result], [status, error, { work: said }], JSON.stringify(over));
+    assert.equal(await endWork(id, { ...work, summary: "또" }, w.deps), null);
+    assert.deepEqual(row().result, { work: said });
+  }
+  const early = workWorld("starting", "/var/lib/lvly/tasks/acme/5-a1/out");
+  assert.equal(await endWork(early.id, work, early.w.deps), null, "뜬 것으로 적기 전이다");
 });
 
 await t("R4 토큰 폐기 실패 — 걷음으로 적지 않는다(다음 감시가 다시 폐기한다)", async () => {

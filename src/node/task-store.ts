@@ -59,8 +59,8 @@ export async function createTask(input: {
      Math.min(Math.max(60, input.timeoutSec ?? 3600), 6 * 3600), Math.min(Math.max(1, input.maxAttempts ?? 2), 5),
      ...extraVals],
   ))[0] as DelegateTask;
-  //  위탁은 에이전트의 실행으로 돈다(#6830). 접수 기록과 실행을 한 거래로 만든다 — 실행 없는 접수 기록이 남으면 아무도 끝내지 않는다. 정리 업무와 노드 작업은 이 길이 아니다.
-  if (!execProfile) {
+  //  위탁과 정리 업무는 에이전트의 실행으로 돈다(#6830). 접수 기록과 실행을 한 거래로 만든다 — 실행 없는 접수 기록이 남으면 아무도 끝내지 않는다. 노드 작업과 앱의 실행은 이 길이 아니다.
+  if (!execProfile || execProfile === "context") {
     const live = await import("../agent-runtime/delegated-live.js");
     if (await live.takesDelegated(harness || "claude")) return live.acceptDelegated(insert);
   }
@@ -106,14 +106,14 @@ export async function queuedTasks(): Promise<DelegateTask[]> {
   const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='queued' AND ${NOT_APP} ORDER BY id LIMIT 20`);
   return r.rows as DelegateTask[];
 }
-/** 이 게이트웨이가 지켜보는 판. 에이전트의 실행으로 도는 위탁은 판이 스스로 알리므로 뺀다(#6830 — 칸이 아직 없을 수 있어 to_jsonb 로 읽는다). */
+/** 스케줄러가 곧바로 띄우고 지켜보는 판. 에이전트의 실행으로 도는 위탁은 그쪽(agent-runtime/delegated-live)이 끝을 맞추므로 뺀다(#6830 — 칸이 아직 없을 수 있어 to_jsonb 로 읽는다). */
 export async function runningTasks(): Promise<DelegateTask[]> {
   const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='running' AND ${NOT_APP} AND to_jsonb(org_task)->>'agent_run' IS NULL ORDER BY id`);
   return r.rows as DelegateTask[];
 }
 /** 그 컴퓨터에서 도는 위탁의 작업 폴더 — 정리 작업에 실어 보낸다(#6830). 노드 에이전트가 다시 뜨면 제가 띄운 판의 목록이 비어, 도는 위탁의 저장소 폴더를 지울 수 있다. */
 export async function openTaskDirsOn(nodeId: string): Promise<string[]> {
-  return (await q(itemsPool, `SELECT task_dir FROM org_task WHERE status='running' AND node_id=$1 AND task_dir IS NOT NULL AND exec_profile IS NULL`, [nodeId])).map((r) => String(r.task_dir));
+  return (await q(itemsPool, `SELECT task_dir FROM org_task WHERE status='running' AND node_id=$1 AND task_dir IS NOT NULL AND COALESCE(exec_profile,'') NOT IN ('action','app')`, [nodeId])).map((r) => String(r.task_dir));
 }
 // 노드별 점유 슬롯(스케줄 시 용량 계산) — running + 이번 tick 에 막 배정된 것 포함(호출부 인메모리 가산).
 //  #6097 — 노드 작업(exec_profile='action')은 **세지 않는다**. 하네스 위탁과 슬롯을 따로 쓴다: 멤버 노드 슬롯은 1 이라 같이 세면
@@ -129,9 +129,9 @@ export async function runningCountByNode(): Promise<Map<string, number>> {
  *  계정을 적지 않은 판은 의뢰자의 ChatGPT 로그인으로 돈다(#6830) — 둘이 같은 로그인이면 함께 센다.
  *  `except` 는 지금 배정하려는 태스크 자신(재시도 중인 행이 자기를 세지 않게).
  */
-export async function runningCountFor(o: { account: string; harness: string; taskDirPrefix: string; except?: number }): Promise<number> {
+export async function runningCountFor(o: { account: string; harness: string; taskDirPrefix: string; except?: number }, db: Db = itemsPool): Promise<number> {
   const like = `${o.taskDirPrefix.replace(/[\\%_]/g, "\\$&")}/%`;
-  const r = await itemsPool.query(
+  const r = await db.query(
     `SELECT count(*)::int AS n FROM org_task
       WHERE status='running' AND COALESCE(ai_account, 'login:openai:' || requester)=$1 AND harness=$2 AND task_dir LIKE $3 ESCAPE '\\' AND id <> $4`,
     [o.account, o.harness, like, o.except ?? 0]);
@@ -301,16 +301,16 @@ const orphanMark = (o?: { node: string | null; session: string | null } | null):
 
 /**
  * 계정 탓에 끝난 판을 거두고, 같은 컴퓨터에서 다음 AI 계정으로 돌게 다시 줄을 세운다(#6830). 넘어간 까닭은 결과(account_moves)에 쌓인다.
- *  어느 계정으로 돌지는 다시 띄울 때 고른다. 노드를 잃고 다시 해 볼 횟수(max_attempts)는 쓰지 않는다. orphan = 걷지 못한 앞 판의 세션.
+ *  어느 계정으로 돌지는 다시 띄울 때 고른다(use = 여기서 정해 두는 것 — 중앙 샌드박스의 정리 업무는 접수할 때처럼 미리 고른다). 노드를 잃고 다시 해 볼 횟수(max_attempts)는 쓰지 않는다. orphan = 걷지 못한 앞 판의 세션.
  *  false = 그 사이 취소됐거나 다른 쪽이 먼저 닫았다.
  */
-export async function requeueOnAccount(id: number, o: { session: string | null; node: string; move: Move; orphan?: { node: string | null; session: string | null } | null }, db: Db = itemsPool): Promise<boolean> {
+export async function requeueOnAccount(id: number, o: { session: string | null; node: string; move: Move; use?: { account: string; from: string } | null; orphan?: { node: string | null; session: string | null } | null }, db: Db = itemsPool): Promise<boolean> {
   const r = await db.query(
-    `UPDATE org_task SET status='queued', node_id=NULL, session_id=NULL, task_dir=NULL, node_lost_at=NULL, ai_account=NULL, max_attempts=max_attempts+1,
+    `UPDATE org_task SET status='queued', node_id=NULL, session_id=NULL, task_dir=NULL, node_lost_at=NULL, ai_account=$5, max_attempts=max_attempts+1,
         result = (COALESCE(result,'{}'::jsonb) - '{last_assign,account_from}'::text[]) || $3::jsonb
           || jsonb_build_object('account_moves', CASE WHEN jsonb_typeof(result->'account_moves')='array' THEN result->'account_moves' ELSE '[]'::jsonb END || $4::jsonb),
         updated_at=now() WHERE id=$1 AND status='running' AND session_id IS NOT DISTINCT FROM $2`,
-    [id, o.session, JSON.stringify({ retry_on: o.node, requeued_at: new Date().toISOString(), ...orphanMark(o.orphan) }), JSON.stringify([o.move])]);
+    [id, o.session, JSON.stringify({ retry_on: o.node, requeued_at: new Date().toISOString(), ...(o.use ? { account_from: o.use.from } : {}), ...orphanMark(o.orphan) }), JSON.stringify([o.move]), o.use?.account ?? null]);
   return !!r.rowCount;
 }
 /** 줄을 선 때 — 다시 선 줄이면 그때부터다(대기 상한은 줄마다 잰다). */

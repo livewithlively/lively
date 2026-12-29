@@ -55,8 +55,8 @@ export interface WorkAt {
 /** 하네스가 스스로 끝나지 않은 까닭. closed = 판이 밖에서 닫혔다(사람이 세션을 닫았거나 컴퓨터가 꺼진다). */
 export type WorkStop = "timeout" | "stall" | "canceled" | "closed";
 export interface WorkReport {
-  /** 하네스의 종료 코드. 신호로 끝났으면 셸처럼 128 을 더한 수, 띄우지 못했으면 127. */
-  exit: number;
+  /** 하네스의 종료 코드. 신호로 끝났으면 셸처럼 128 을 더한 수, 띄우지 못했으면 127. null = 모른다(중앙 샌드박스에서 신호로 끝났거나 기록 없이 사라진 판). */
+  exit: number | null;
   stop: WorkStop | null;
   /** 마지막 답(8KB). 하네스가 한 줄도 내지 않았으면 빈 글이다 — 일을 했는지 가르는 근거라 지어내지 않는다(ai-accounts/delegate.workedIn). */
   summary: string;
